@@ -1,43 +1,43 @@
-# Chuyển đổi API Future, callback và loại trả về bất đồng bộ
+# Migrating Future APIs, Callbacks, and Asynchronous Return Types
 
-## 1. Vì sao nâng cấp Spring AMQP dễ làm sai hành vi bất đồng bộ?
+## 1. Why Spring AMQP Upgrades Easily Break Asynchronous Behavior
 
-Trong module **SPRING_AMQP**, ứng dụng dùng `RabbitTemplate` để publish, `@RabbitListener` để consume, exchange/queue/binding để định tuyến, publisher confirm để theo dõi việc broker chấp nhận gửi và consumer ACK để xác nhận đã xử lý delivery. Khi nâng cấp Java, Spring Framework, Spring Boot hoặc Spring AMQP, các đoạn code cũ dựa trên **`Future`, `ListenableFuture` và callback** có thể cần chuyển sang **`CompletableFuture` / `CompletionStage`**, hoặc thay kiểu trả về của listener.
+In the **SPRING_AMQP** module, applications use `RabbitTemplate` to publish, `@RabbitListener` to consume, exchanges/queues/bindings for routing, publisher confirms to track broker acceptance, and consumer ACKs to confirm delivery processing. When upgrading Java, Spring Framework, Spring Boot, or Spring AMQP, legacy code based on **`Future`, `ListenableFuture`, and callbacks** may need to migrate to **`CompletableFuture` / `CompletionStage`**, or change listener return types.
 
-Vấn đề không chỉ là đổi tên interface. Một thay đổi nhỏ có thể làm sai **thời điểm ACK**, **đường xử lý exception**, **timeout** hoặc **ngữ nghĩa thành công**.
+The issue is not just renaming interfaces. A small change can alter **ACK timing**, **exception paths**, **timeouts**, or **success semantics**.
 
-Ví dụ producer ghi log:
+For example, a producer logs:
 
 ```text
 Order event published successfully
 ```
 
-nhưng dòng log đó có thể xuất hiện ở ba thời điểm khác nhau:
+but that log line can appear at three different points in time:
 
-1. Sau khi phương thức `RabbitTemplate.send(...)` **trả về**.
-2. Sau khi broker gửi **publisher confirm ACK**.
-3. Sau khi consumer **commit nghiệp vụ** và ACK delivery.
+1. After `RabbitTemplate.send(...)` **returns**.
+2. After the broker sends a **publisher confirm ACK**.
+3. After the consumer **commits business work** and ACKs the delivery.
 
-Chỉ (2) là kết quả publisher confirm, còn (3) thuộc luồng consumer; không được thay thế lẫn nhau. Với RPC, một future nhận **reply message** lại là cột mốc thứ tư: có reply không chứng minh các side effect khác đã thành công nếu hợp đồng responder không định nghĩa như vậy.
+Only (2) is a publisher confirm result, while (3) belongs to the consumer flow; they must not be substituted for one another. With RPC, a future receiving a **reply message** is a fourth milestone: receiving a reply does not prove other side effects succeeded unless the responder's contract defines it that way.
 
-Bài này thuộc chương **Nâng cấp và tương thích** của module **SPRING_AMQP**, tập trung vào việc **chuyển đổi API Future, callback và loại trả về bất đồng bộ** mà vẫn giữ đúng hợp đồng xử lý đáng tin cậy.
+This lesson belongs to the **Upgrades and Compatibility** chapter of the **SPRING_AMQP** module and focuses on **migrating Future APIs, callbacks, and asynchronous return types** while preserving reliable processing contracts.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `java.util.concurrent.Future`, Spring `ListenableFuture`, Java `CompletableFuture`, `CompletionStage` và Reactor `Mono`.
-2. Chuyển callback `addCallback` sang `whenComplete`, `handle`, `thenCompose` và `exceptionally` theo đúng ngữ nghĩa.
-3. Chuyển đường xác nhận publish sang `CorrelationData.getFuture()` và tách **ACK/NACK/returned/timeout**.
-4. Nâng cấp client request/reply sử dụng `AsyncRabbitTemplate` mà không biến xử lý bất đồng bộ thành blocking.
-5. Đổi listener đồng bộ hoặc kiểu future cũ sang `@RabbitListener` trả về `CompletableFuture` phù hợp phiên bản Spring AMQP.
-6. Giữ an toàn **consumer ACK/NACK, transaction, idempotency, prefetch và retry** khi tương tác hoàn tất ở thread khác.
-7. Kiểm thử future có thể điều khiển được, tình huống lỗi/bị timeout/cancel, và kiểm chứng consumer ACK bằng RabbitMQ thật.
-8. Xây kế hoạch chuyển đổi dependency, source code, configuration, runtime và rollback từng bước.
+1. Distinguish `java.util.concurrent.Future`, Spring `ListenableFuture`, Java `CompletableFuture`, `CompletionStage`, and Reactor `Mono`.
+2. Migrate `addCallback` callbacks to `whenComplete`, `handle`, `thenCompose`, and `exceptionally` with exact semantics.
+3. Migrate publish confirmation paths to `CorrelationData.getFuture()` and separate **ACK/NACK/returned/timeout**.
+4. Upgrade request/reply clients using `AsyncRabbitTemplate` without turning async handling into blocking calls.
+5. Migrate synchronous listeners or legacy future types to `@RabbitListener` returning `CompletableFuture` compatible with your Spring AMQP version.
+6. Safely preserve **consumer ACK/NACK, transactions, idempotency, prefetch, and retry** when work completes on another thread.
+7. Test controllable futures, failure/timeout/cancellation cases, and verify consumer ACKs against a real RabbitMQ broker.
+8. Build a step-by-step migration plan for dependencies, source code, configuration, runtime, and rollback.
 
-## 2. Trước tiên: bạn đang dùng future của luồng nào?
+## 2. First: Which Flow's Future Are You Using?
 
-Trong Spring AMQP có **ba luồng bất đồng bộ độc lập** thường cùng xuất hiện trong một ứng dụng:
+In Spring AMQP there are **three independent asynchronous flows** that often coexist in one application:
 
 ```mermaid
 flowchart TD
@@ -56,19 +56,19 @@ flowchart TD
     C -. "listener return Future<br/>business finished?" .-> DB
 ```
 
-| Future hoặc callback | Nơi tạo | Khi hoàn tất | **Không** chứng minh |
+| Future or Callback | Where Created | When Completed | Does **Not** Prove |
 |---|---|---|---|
-| **Publisher confirm future** qua `CorrelationData` | Producer khi gọi RabbitTemplate | Broker confirm ACK/NACK hoặc lỗi/timeout theo cơ chế xử lý | Consumer nhận hay DB commit |
-| **Request/reply future** qua `AsyncRabbitTemplate` | RPC caller | Nhận và convert reply, hoặc lỗi/timeout | Mọi side effect của hệ thống đã hoàn thành, nếu responder không cam kết |
-| **Async listener return** từ `@RabbitListener` | Consumer listener method | Công việc do listener trả future đã thành công hoặc thất bại | Publisher đã nhận confirm/return; những job fire-and-forget không nằm trong future |
+| **Publisher confirm future** via `CorrelationData` | Producer when calling RabbitTemplate | Broker confirms ACK/NACK or errors/times out per handling mechanism | Consumer received or DB committed |
+| **Request/reply future** via `AsyncRabbitTemplate` | RPC caller | Reply received and converted, or error/timeout | All system side effects completed, unless committed by responder |
+| **Async listener return** from `@RabbitListener` | Consumer listener method | Work represented by the returned future succeeded or failed | Publisher received confirm/return; fire-and-forget jobs outside the future |
 
-Điểm phân biệt quan trọng nhất: **một `CompletableFuture` chỉ đại diện cho công việc được gắn với nó**. Không được xem tất cả future là bằng chứng “message hoàn tất end-to-end”.
+The most important distinction: **a `CompletableFuture` only represents the work bound to it**. Never treat every future as proof that "the message completed end-to-end".
 
-## 3. Các kiểu Java cần hiểu trước khi migrate
+## 3. Java Types to Understand Before Migrating
 
-### 3.1. Future cơ bản
+### 3.1. Basic Future
 
-`java.util.concurrent.Future<T>` có các thao tác:
+`java.util.concurrent.Future<T>` provides these operations:
 
 ```java
 T get() throws InterruptedException, ExecutionException;
@@ -78,16 +78,16 @@ boolean isDone();
 boolean cancel(boolean mayInterruptIfRunning);
 ```
 
-Hạn chế:
+Limitations:
 
-- `get()` **chặn thread**.
-- Interface không định nghĩa sẵn một pipeline callback/composition phong phú.
-- `isDone()` cho biết future đã ở trạng thái kết thúc, **không phân biệt thành công hay lỗi**.
-- `cancel(...)` không đồng nghĩa hủy được network publish hoặc rollback DB transaction.
+- `get()` **blocks the thread**.
+- The interface does not define a rich callback/composition pipeline.
+- `isDone()` indicates the future has reached a terminal state, **without distinguishing success from failure**.
+- `cancel(...)` does not mean cancelling a network publish or rolling back a DB transaction.
 
 ### 3.2. Spring ListenableFuture
 
-Trong các ứng dụng Spring cũ, `org.springframework.util.concurrent.ListenableFuture<T>` hỗ trợ đăng ký callback:
+In older Spring applications, `org.springframework.util.concurrent.ListenableFuture<T>` supports registering callbacks:
 
 ```java
 future.addCallback(
@@ -95,13 +95,13 @@ future.addCallback(
         error -> handleFailure(error));
 ```
 
-Đây là kiểu **Spring-specific** (không phải `com.google.common.util.concurrent.ListenableFuture` của Guava). Spring Framework đã chuyển trọng tâm sang `CompletableFuture`/`CompletionStage`; ở các dòng framework mới, API ListenableFuture có thể bị deprecated hoặc không còn được hỗ trợ ở thư viện tương ứng.
+This is a **Spring-specific** type (not Guava's `com.google.common.util.concurrent.ListenableFuture`). Spring Framework has shifted focus to `CompletableFuture`/`CompletionStage`; in newer framework lines, `ListenableFuture` APIs may be deprecated or unsupported in corresponding libraries.
 
-**Không tìm/copy hướng dẫn chỉ theo tên “ListenableFuture” mà bỏ qua package và phiên bản**. Cần kiểm tra xem method hiện tại thật sự trả `ListenableFuture`, `CompletableFuture` hay một subclass của chúng.
+**Do not search/copy guides merely by the name "ListenableFuture" while ignoring package and version**. Check whether the current method actually returns `ListenableFuture`, `CompletableFuture`, or one of their subclasses.
 
-### 3.3. CompletableFuture và CompletionStage
+### 3.3. CompletableFuture and CompletionStage
 
-`CompletableFuture<T>` là class Java có thể hoàn tất bằng giá trị, hoàn tất lỗi hoặc bị hủy. Nó triển khai `CompletionStage<T>`, cho phép ghép pipeline:
+`CompletableFuture<T>` is a Java class that can complete with a value, complete exceptionally, or be cancelled. It implements `CompletionStage<T>`, allowing pipeline composition:
 
 ```java
 CompletableFuture<String> f = new CompletableFuture<>();
@@ -111,56 +111,56 @@ f.thenApply(String::trim)
  .whenComplete((value, error) -> recordOutcome(value, error));
 ```
 
-Một số điểm khác biệt:
+Key differences:
 
-- `thenApply` biến đổi giá trị **đồng bộ trên một stage**.
-- `thenCompose` ghép một hàm trả về **stage mới**, tránh `CompletableFuture<CompletableFuture<T>>`.
-- `whenComplete` quan sát thành công/lỗi, thường **giữ nguyên** outcome nếu callback không làm phát sinh lỗi mới.
-- `handle` nhận cả giá trị và lỗi, **biến đổi** outcome thành một giá trị mới.
-- `exceptionally` là fallback cho nhánh lỗi; nếu trả về giá trị hợp lệ, downstream có thể hiểu là **thành công**.
-- `thenApplyAsync`/`thenComposeAsync`/`whenCompleteAsync` chỉ định thực thi không đồng bộ, có thể chọn `Executor` riêng.
-- `join()` và `get()` vẫn **blocking** dù object là CompletableFuture.
+- `thenApply` transforms a value **synchronously on a stage**.
+- `thenCompose` chains a function returning a **new stage**, avoiding `CompletableFuture<CompletableFuture<T>>`.
+- `whenComplete` observes success/failure and generally **preserves** the outcome unless the callback throws a new exception.
+- `handle` receives both value and error, **transforming** the outcome into a new value.
+- `exceptionally` is a fallback for the error branch; if it returns a valid value, downstream stages may treat it as **success**.
+- `thenApplyAsync`/`thenComposeAsync`/`whenCompleteAsync` specify asynchronous execution and can accept a dedicated `Executor`.
+- `join()` and `get()` are still **blocking** even though the object is a `CompletableFuture`.
 
-`CompletionStage<T>` thích hợp làm **hợp đồng public API** khi caller chỉ cần composition mà không cần quyền gọi `complete(...)` hoặc `cancel(...)`. Tuy nhiên một số API framework, đặc biệt các adapter listener, có thể yêu cầu **kiểu trả về cụ thể** `CompletableFuture<?>`. Khi dùng annotation, phải ưu tiên hợp đồng thực tế của version đang chạy.
+`CompletionStage<T>` works well as a **public API contract** when callers only need composition without permission to call `complete(...)` or `cancel(...)`. However, some framework APIs—especially listener adapters—may require the **concrete return type** `CompletableFuture<?>`. When using annotations, prioritize the actual contract of the running version.
 
 ### 3.4. Reactor Mono
 
-`reactor.core.publisher.Mono<T>` là kiểu Publisher thường dùng trong ứng dụng reactive. Với các dòng Spring AMQP hỗ trợ async listener return, `Mono<?>` có thể được sử dụng. Tuy nhiên:
+`reactor.core.publisher.Mono<T>` is a Publisher type commonly used in reactive applications. In Spring AMQP lines supporting async listener returns, `Mono<?>` can be used. However:
 
-- `Mono` có semantics subscription, lazy/eager và cancellation **khác** một `CompletableFuture` đã khởi chạy.
-- Chuyển `CompletableFuture` thành `Mono` không tự biến `RabbitTemplate` blocking thành nonblocking.
-- Phải kiểm tra phiên bản Spring AMQP, Reactor dependency và contract của listener adapter trước khi dùng.
-- Không thay toàn bộ code bằng Reactor chỉ để đổi kiểu trả về khi hệ thống hiện tại dùng Java CompletableFuture tốt và đủ rõ.
+- `Mono` has subscription, lazy/eager, and cancellation semantics **different** from an already-started `CompletableFuture`.
+- Converting a `CompletableFuture` to a `Mono` does not automatically turn a blocking `RabbitTemplate` into a nonblocking one.
+- You must verify the Spring AMQP version, Reactor dependency, and listener adapter contract before using it.
+- Do not rewrite an entire codebase in Reactor just to change a return type when the existing system uses Java `CompletableFuture` cleanly and clearly.
 
-## 4. Lập bản đồ API theo phiên bản, không dựa vào trí nhớ
+## 4. Map APIs by Version, Not by Memory
 
-Một đợt nâng cấp có thể đồng thời thay đổi:
+An upgrade can simultaneously change:
 
 - Java language/runtime;
 - Spring Boot BOM;
 - Spring Framework core;
 - `spring-amqp` / `spring-rabbit`;
 - RabbitMQ Java Client;
-- Micrometer/Observation, Reactor và thư viện test.
+- Micrometer/Observation, Reactor, and test libraries.
 
-### 4.1. Những dịch chuyển thường gặp
+### 4.1. Common Transitions
 
-| Khu vực | Kiểu code cũ thường thấy | Hướng chuyển phù hợp |
+| Area | Common Legacy Code | Recommended Migration Direction |
 |---|---|---|
-| Callback future Spring | `ListenableFuture.addCallback(success, failure)` | `CompletableFuture.whenComplete(...)` hoặc `handle(...)` |
-| Gắn callback chung | `SuccessCallback`/`FailureCallback` | `CompletionStage` composition, outcome mapping có kiểu rõ |
-| Publish confirms | `RabbitTemplate.ConfirmCallback` cấp template | `CorrelationData.getFuture()` cho từng publish; có thể giữ callback chung nếu cần |
-| Request/reply bất đồng bộ | `AsyncRabbitTemplate` trả RabbitFuture theo phiên bản | Xử lý qua API tương thích `CompletableFuture` và deadline rõ |
-| Listener async | `ListenableFuture<?>` ở code Spring AMQP cũ | `CompletableFuture<?>` hoặc kiểu được adapter phiên bản mới hỗ trợ |
-| Reactor adaptation | Callback thủ công | `Mono.fromFuture(...)`/`fromCompletionStage(...)` khi đúng semantics |
-| Test async | `get()` + `Thread.sleep` | Controllable CompletableFuture + timeout hữu hạn; integration cho broker ACK |
-| Failure logging | Callback lỗi chỉ log | Propagate/surface lỗi theo `CompletionStage` và retry/outbox policy |
+| Spring future callback | `ListenableFuture.addCallback(success, failure)` | `CompletableFuture.whenComplete(...)` or `handle(...)` |
+| Shared callback attachment | `SuccessCallback`/`FailureCallback` | `CompletionStage` composition, strongly typed outcome mapping |
+| Publish confirms | Template-level `RabbitTemplate.ConfirmCallback` | `CorrelationData.getFuture()` per publish; keep shared callback if needed |
+| Async request/reply | `AsyncRabbitTemplate` returning version-specific RabbitFuture | Handle via `CompletableFuture`-compatible API with clear deadlines |
+| Async listener | `ListenableFuture<?>` in legacy Spring AMQP code | `CompletableFuture<?>` or type supported by the new version's adapter |
+| Reactor adaptation | Manual callbacks | `Mono.fromFuture(...)`/`fromCompletionStage(...)` when semantics match |
+| Async tests | `get()` + `Thread.sleep` | Controllable `CompletableFuture` + bounded timeout; integration tests for broker ACK |
+| Failure logging | Error callback only logs | Propagate/surface errors via `CompletionStage` and retry/outbox policy |
 
-**Không coi bảng là cam kết mọi API đều tồn tại ở mọi release.** Ví dụ `@RabbitListener` hỗ trợ các kiểu return bất đồng bộ được mở rộng qua các bản Spring AMQP khác nhau; `ListenableFuture` ở code cũ có thể không còn là kiểu hợp lệ khi nâng cấp major version. Dùng **Javadoc của phiên bản được BOM khóa** và một test biên dịch cho từng signature, thay vì đoán rằng một overload của version mới giống 100% bản cũ.
+**Do not treat the table as a guarantee that every API exists in every release.** For example, `@RabbitListener` support for async return types has expanded across Spring AMQP releases; `ListenableFuture` in legacy code may no longer be valid after a major version upgrade. Use the **Javadoc pinned by your BOM** and a compilation test for each signature, rather than guessing that an overload in a new version matches the old one 100%.
 
-### 4.2. Kiểm tra build trước khi sửa code
+### 4.2. Verify the Build Before Editing Code
 
-Với Maven dự án Spring Boot:
+For a Spring Boot Maven project:
 
 ```xml
 <dependency>
@@ -175,25 +175,25 @@ Với Maven dự án Spring Boot:
 </dependency>
 ```
 
-Phụ thuộc `spring-amqp` và `spring-rabbit` nên do **một BOM tương thích** quản lý. Khi migrate:
+`spring-amqp` and `spring-rabbit` dependencies should be managed by **one compatible BOM**. When migrating:
 
-1. Ghi **version hiện tại** của Spring Boot, Framework, Spring AMQP, RabbitMQ Java Client, Java.
-2. Tra release notes / migration guide cho đường nâng cấp cụ thể.
-3. Kiểm tra dependency tree có **hai phiên bản Spring AMQP** cùng tồn tại qua transitive dependency không.
-4. Đối chiếu import của `Future`, `ListenableFuture`, `CompletableFuture`, `CorrelationData`, `AsyncRabbitTemplate`.
-5. Chạy compile/tests trên một nhánh nâng cấp riêng theo kế hoạch, không thay production trước khi test.
-6. Nếu đi qua nhiều major version, chia upgrade dependency và refactor API thành những bước có thể rollback.
+1. Record the **current versions** of Spring Boot, Framework, Spring AMQP, RabbitMQ Java Client, and Java.
+2. Check release notes / migration guides for the specific upgrade path.
+3. Check the dependency tree for **two Spring AMQP versions** coexisting via transitive dependencies.
+4. Cross-check imports of `Future`, `ListenableFuture`, `CompletableFuture`, `CorrelationData`, and `AsyncRabbitTemplate`.
+5. Compile and run tests on a dedicated upgrade branch per plan; do not change production before testing.
+6. If crossing multiple major versions, split dependency upgrades and API refactors into rollbackable steps.
 
-**Ví dụ trong bài** sử dụng phong cách API **Spring AMQP 3.x / Spring Boot 3.x** cho AMQP 0-9-1 với các phương thức ổn định được sử dụng rộng rãi. Với Spring AMQP 4.x, đối chiếu lại Java baseline, dependency và API thực tế trước khi copy.
+**Examples in this lesson** use the **Spring AMQP 3.x / Spring Boot 3.x** API style for AMQP 0-9-1 with widely used stable methods. For Spring AMQP 4.x, cross-check the Java baseline, dependencies, and actual APIs before copying.
 
-## 5. Chuyển addCallback sang whenComplete/handle
+## 5. Migrating addCallback to whenComplete/handle
 
-### 5.1. Đoạn code cũ
+### 5.1. Legacy Code
 
-Giả sử `ListenableFuture<Quote>` trả kết quả báo giá:
+Suppose `ListenableFuture<Quote>` returns a price quote result:
 
 ```java
-// Code minh họa phong cách API cũ:
+// Illustrative legacy API style:
 ListenableFuture<Quote> future = oldQuoteClient.request(quoteId);
 
 future.addCallback(
@@ -207,9 +207,9 @@ future.addCallback(
         });
 ```
 
-Khi đổi return type thành `CompletableFuture<Quote>`, không còn `addCallback(...)` với signature đó.
+When changing the return type to `CompletableFuture<Quote>`, `addCallback(...)` with that signature is no longer available.
 
-### 5.2. Dùng whenComplete để quan sát, không đổi outcome
+### 5.2. Using whenComplete to Observe Without Changing the Outcome
 
 ```java
 CompletableFuture<Quote> future =
@@ -227,19 +227,19 @@ CompletableFuture<Quote> observed =
 return observed;
 ```
 
-Khác biệt so với một callback chỉ ghi log: `observed` vẫn là một future **thành công hoặc thất bại** theo kết quả upstream (trừ khi observer ném exception mới). Caller vẫn có quyền nhận lỗi. Không làm như sau nếu caller cần biết lỗi:
+Difference from a log-only callback: `observed` remains a future that **succeeds or fails** according to the upstream outcome (unless the observer throws a new exception). The caller still receives the error. Do not do the following if the caller needs to know about failures:
 
 ```java
-// Anti-pattern: nuốt lỗi rồi coi message đã thành công.
+// Anti-pattern: swallowing errors and treating the message as successful.
 return future.exceptionally(error -> {
     log.warn("Request failed", error);
     return null;
 });
 ```
 
-Lệnh `exceptionally(... -> null)` có thể chuyển một failure thành **normal completion** với null. Trong listener async, điều này nguy hiểm vì framework có thể cho rằng công việc **đã thành công**, dẫn đến ACK sớm cho message chưa được xử lý.
+Calling `exceptionally(... -> null)` can turn a failure into a **normal completion** with `null`. In an async listener, this is dangerous because the framework may assume the work **succeeded**, leading to premature ACK of an unprocessed message.
 
-### 5.3. Dùng handle để biến kết quả thành một kiểu outcome
+### 5.3. Using handle to Transform the Result into an Outcome Type
 
 ```java
 public record Outcome<T>(
@@ -263,36 +263,36 @@ CompletionStage<Outcome<Quote>> outcome =
         });
 ```
 
-Cách này phù hợp khi **hợp đồng public** là trả một outcome object thay vì throw. Nhưng nếu callback gắn với consumer ACK, cần xem **outcome.failure** là một response thành công hay phải giữ future **exceptionally completed**; không được đổi lỗi thành giá trị rồi giả định listener vẫn NACK.
+This pattern fits when the **public contract** is to return an outcome object instead of throwing. However, if the callback is tied to consumer ACK, decide whether `outcome.failure` is a valid response or whether the future must stay **exceptionally completed**; never convert an error into a value and assume the listener will still NACK.
 
-### 5.4. thenApply khác thenCompose
+### 5.4. thenApply vs. thenCompose
 
 ```java
 CompletableFuture<Order> orderFuture = loadOrderAsync(orderId);
 
-// Map đồng bộ:
+// Synchronous mapping:
 CompletableFuture<String> id =
         orderFuture.thenApply(Order::id);
 
-// Compose sang API async khác:
+// Composing into another async API:
 CompletableFuture<Receipt> receipt =
         orderFuture.thenCompose(this::chargeAsync);
 ```
 
-Sai lầm thường gặp:
+Common mistake:
 
 ```java
 CompletableFuture<CompletableFuture<Receipt>> nested =
         orderFuture.thenApply(this::chargeAsync);
 ```
 
-Nếu listener hoặc service return **outer future** hoàn tất quá sớm mà không flatten, nó có thể xác nhận delivery khi request thanh toán trong future bên trong vẫn đang chạy. Dùng `thenCompose` để trả **một stage phản ánh toàn bộ side effect cần hoàn thành**.
+If a listener or service returns the **outer future** that completes too early without flattening, it may acknowledge delivery while the inner payment future is still running. Use `thenCompose` to return **a single stage reflecting all side effects that must finish**.
 
-## 6. Publisher confirm: callback chung khác future cho từng publish
+## 6. Publisher Confirms: Shared Callback vs. Per-Publish Future
 
-### 6.1. RabbitTemplate ConfirmCallback cũ
+### 6.1. Legacy RabbitTemplate ConfirmCallback
 
-Nhiều ứng dụng dùng callback chung:
+Many applications use a shared callback:
 
 ```java
 rabbitTemplate.setConfirmCallback(
@@ -305,13 +305,13 @@ rabbitTemplate.setConfirmCallback(
         });
 ```
 
-Callback này nhận publisher confirm theo template. Khi nhiều request publish đồng thời, **không thể dùng một biến `lastAck` toàn cục** để xác định kết quả của một event. Muốn correlation phải gắn ID vào `CorrelationData` và lưu trạng thái pending đúng cách.
+This callback receives template-level publisher confirms. When many requests publish concurrently, **you cannot use a global `lastAck` variable** to determine the result of a single event. For correlation, attach an ID to `CorrelationData` and store pending state properly.
 
-`RabbitTemplate` cũng có `ReturnsCallback` để nhận message unroutable nếu đã cấu hình đúng `mandatory` và publisher returns. Việc dùng callback hay future không làm **confirm ACK tự đồng nghĩa routing thành công**.
+`RabbitTemplate` also provides `ReturnsCallback` to receive unroutable messages when `mandatory` and publisher returns are properly configured. Using a callback or a future does not make **confirm ACK automatically mean successful routing**.
 
-### 6.2. Cấu hình broker confirms và returns
+### 6.2. Configuring Broker Confirms and Returns
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -326,14 +326,14 @@ spring:
       mandatory: true
 ```
 
-Đây là đường **RabbitMQ AMQP 0-9-1** của `spring.rabbitmq.*`, không phải RabbitMQ Streams hay generic AMQP 1.0. Cấu hình chính xác còn phụ thuộc Spring Boot version và topology.
+This is the **RabbitMQ AMQP 0-9-1** configuration path under `spring.rabbitmq.*`, not RabbitMQ Streams or generic AMQP 1.0. Exact configuration also depends on the Spring Boot version and topology.
 
-- `publisher-confirm-type: correlated`: bật correlated confirms.
-- `publisher-returns: true`: bật hỗ trợ returned/unroutable messages.
-- `template.mandatory: true`: yêu cầu trả message không định tuyến được theo semantics của broker, trừ các đường alternate exchange/route phù hợp.
-- Không gán `publisher-confirm-type: simple` rồi kỳ vọng mọi `CorrelationData.getFuture()` hoạt động như correlated confirms.
+- `publisher-confirm-type: correlated`: enables correlated confirms.
+- `publisher-returns: true`: enables support for returned/unroutable messages.
+- `template.mandatory: true`: requests returning unroutable messages per broker semantics, except where alternate exchanges/routes apply.
+- Do not set `publisher-confirm-type: simple` and expect every `CorrelationData.getFuture()` to behave like correlated confirms.
 
-### 6.3. Lấy CompletableFuture từ CorrelationData
+### 6.3. Getting CompletableFuture from CorrelationData
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -411,20 +411,20 @@ public class FutureOrderPublisher {
 }
 ```
 
-**Hợp đồng của ví dụ:**
+**Contract of the example:**
 
-- `eventId` là ID ổn định của **business event**; `attemptId` phân biệt lần publish để đối chiếu confirm.
-- `send(...)` trả `void`, còn `correlation.getFuture()` là tín hiệu **broker confirm**; không dùng việc `send(...)` trả về làm thành công end-to-end.
-- `getReturned()` được kiểm tra sau khi confirm future hoàn tất. Với correlated returns trong Spring AMQP, framework có quy tắc phối hợp return/confirm để returned message khả dụng trước khi confirm future hoàn tất theo contract tương ứng.
-- `CONFIRMED_NOT_RETURNED` không được gọi là “CONSUMED” hay “DELIVERED”. Broker có thể route tới queue khác hoặc không có consumer.
-- Nếu `send` ném exception đồng bộ, ví dụ trả `SEND_ERROR` để code gọi xử lý; **không suy chắc broker chưa bao giờ nhận** nếu sự cố xảy ra tại ranh giới mạng.
-- `observed` vẫn chưa có **timeout**; nếu broker/client không hoàn tất confirm, future có thể pending. Production cần deadline, lưu pending state, recovery/outbox và alert.
+- `eventId` is the stable ID of the **business event**; `attemptId` distinguishes publish attempts to correlate confirms.
+- `send(...)` returns `void`, while `correlation.getFuture()` is the **broker confirm** signal; never treat `send(...)` returning as end-to-end success.
+- `getReturned()` is checked after the confirm future completes. With correlated returns in Spring AMQP, the framework coordinates return/confirm so the returned message is available before the confirm future completes per the corresponding contract.
+- `CONFIRMED_NOT_RETURNED` must not be called "CONSUMED" or "DELIVERED". The broker may route to another queue or have no consumers.
+- If `send` throws synchronously, the example returns `SEND_ERROR` for the caller to handle; **do not assume the broker never received it** if the failure occurred at a network boundary.
+- `observed` still lacks a **timeout**; if the broker/client never completes the confirm, the future can remain pending. Production needs deadlines, persisted pending state, recovery/outbox, and alerts.
 
-Trong ứng dụng thật, thay việc trả enum đơn giản bằng một trạng thái có **attempt ID, thời điểm, lỗi và destination**. Không nuốt exception mà không lưu hoặc truyền tình trạng về bên chịu trách nhiệm retry.
+In a real application, replace returning a simple enum with a status object containing **attempt ID, timestamp, error, and destination**. Do not swallow exceptions without persisting or propagating status to the component responsible for retry.
 
-### 6.4. Thêm deadline không làm thay đổi kết quả publish trên broker
+### 6.4. Adding a Deadline Does Not Change the Publish Result on the Broker
 
-Một stage được biến đổi có thể có deadline:
+A transformed stage can have a deadline:
 
 ```java
 CompletableFuture<PublishOutcome> bounded =
@@ -435,60 +435,60 @@ CompletableFuture<PublishOutcome> bounded =
                         5, java.util.concurrent.TimeUnit.SECONDS);
 ```
 
-Đoạn này chỉ minh họa ý tưởng **timeout trên stage đã map**, với `mapConfirm` là hàm tự định nghĩa. Khi hết hạn, `bounded` có thể hoàn tất với outcome chưa rõ; **nó không hủy lệnh basic.publish đã đến broker**. Trong production, nên có outcome riêng `UNKNOWN_TIMEOUT` và reconcile với outbox/broker/consumer state trước khi gửi lại.
+This snippet only illustrates **timeouts on a mapped stage**, with `mapConfirm` as a user-defined helper. Upon expiration, `bounded` may complete with an unknown outcome; **it does not cancel the `basic.publish` already sent to the broker**. In production, use a distinct `UNKNOWN_TIMEOUT` outcome and reconcile against outbox/broker/consumer state before resending.
 
-Đặc biệt: `orTimeout(...)` và `completeOnTimeout(...)` **làm biến đổi chính CompletableFuture được gọi**, không phải luôn tạo ra một future mới độc lập. Không gọi chúng tùy ý trực tiếp trên `CorrelationData.getFuture()` khi các thành phần khác vẫn cần quan sát broker confirm nguyên gốc; hãy áp deadline trên **stage dẫn xuất**, hoặc xây wrapper có scheduler riêng.
+Specifically: `orTimeout(...)` and `completeOnTimeout(...)` **mutate the CompletableFuture they are called on**, rather than always creating an independent new future. Do not invoke them arbitrarily directly on `CorrelationData.getFuture()` when other components still need to observe the raw broker confirm; apply deadlines on a **derived stage**, or build a wrapper with its own scheduler.
 
-### 6.5. Confirm ACK có thể cùng tồn tại với return
+### 6.5. Confirm ACK Can Coexist with Return
 
 ```text
-Exchange tồn tại.
-Routing key không khớp binding.
+Exchange exists.
+Routing key matches no binding.
 Publisher mandatory=true.
 Broker basic.return: NO_ROUTE.
 Broker publisher confirm: ACK.
 ```
 
-Hai tín hiệu **không mâu thuẫn**: broker đã xử lý publish nhưng không có route đích phù hợp. Nếu chỉ migrate `ConfirmCallback` thành `whenComplete(confirm)` mà **bỏ quên ReturnsCallback/getReturned()**, code mới có thể đánh dấu event là “đã gửi tới queue” sai sự thật.
+The two signals **do not contradict each other**: the broker processed the publish, but no target route matched. If you migrate `ConfirmCallback` to `whenComplete(confirm)` while **forgetting `ReturnsCallback`/`getReturned()`**, new code can falsely mark an unroutable event as "sent to queue".
 
-### 6.6. Những điều không nên làm khi migrate confirms
+### 6.6. What Not to Do When Migrating Confirms
 
-- Không cài `setConfirmCallback(...)` **trong từng HTTP request**; callback là cấu hình ở cấp `RabbitTemplate`, có thể bị ghi đè giữa các request.
-- Không tạo một `CompletableFuture<Boolean>` rồi gọi `complete(true)` ngay sau `convertAndSend`; đó chỉ đo call thành công đồng bộ.
-- Không dùng `confirm.isAck()` làm bằng chứng consumer ACK hoặc DB commit.
-- Không dùng `exceptionally(error -> null)` để biến confirm thất bại thành success.
-- Không giữ hàng triệu pending futures trong RAM mà không timeout/backpressure.
-- Không retry với event ID mới sau timeout; consumer phải idempotent theo **business eventId**.
+- Do not call `setConfirmCallback(...)` **inside each HTTP request**; the callback is a `RabbitTemplate`-level configuration and can overwrite across requests.
+- Do not create a `CompletableFuture<Boolean>` and call `complete(true)` right after `convertAndSend`; that only measures synchronous call completion.
+- Do not use `confirm.isAck()` as proof of consumer ACK or DB commit.
+- Do not use `exceptionally(error -> null)` to turn confirm failures into success.
+- Do not retain millions of pending futures in RAM without timeouts/backpressure.
+- Do not retry with a new event ID after a timeout; consumers must be idempotent on the **business eventId**.
 
-## 7. Chuyển callback/observer mà không làm mất lỗi
+## 7. Migrating Callbacks/Observers Without Losing Errors
 
-`CompletableFuture` có nhiều phương thức nghe tương tự, nhưng semantics không giống nhau:
+`CompletableFuture` has several methods that sound similar, but their semantics differ:
 
-| Phương thức | Chạy khi nào? | Stage kết quả | Thích hợp |
+| Method | When Does It Run? | Resulting Stage | Best Used For |
 |---|---|---|---|
-| `thenApply` | Upstream thành công | Giá trị đã map; lỗi upstream đi tiếp | Convert reply, enrich result |
-| `thenCompose` | Upstream thành công | Stage async được flatten | Chain DB/API async theo đúng completion |
-| `thenAccept` | Upstream thành công | `CompletionStage<Void>` | Side effect là bước cần hoàn tất |
-| `whenComplete` | Thành công **hoặc** lỗi | Giữ kết quả/lỗi gốc trừ observer throw | Metrics, logging |
-| `handle` | Thành công **hoặc** lỗi | Có thể đổi cả lỗi thành giá trị | Chuẩn hóa outcome |
-| `exceptionally` | Khi lỗi | Fallback success hoặc throw mới | Recover có chủ đích |
-| `whenCompleteAsync` | Thành công/lỗi, observer chạy qua executor | Giữ outcome/lỗi theo semantics | Observer chậm cần tách thread |
-| `allOf` | Khi tất cả futures hoàn tất | `CompletableFuture<Void>`, có thể lỗi nếu một future lỗi | Fan-out rồi đợi tất cả |
-| `anyOf` | Khi một future hoàn tất | Future của kết quả bất kỳ | Hedge/winner khi business cho phép |
+| `thenApply` | Upstream succeeds | Mapped value; upstream error propagates | Converting replies, enriching results |
+| `thenCompose` | Upstream succeeds | Flattened async stage | Chaining DB/async APIs along true completion |
+| `thenAccept` | Upstream succeeds | `CompletionStage<Void>` | Side effect that must finish as a step |
+| `whenComplete` | Success **or** error | Preserves original result/error unless observer throws | Metrics, logging |
+| `handle` | Success **or** error | Can convert even errors into values | Normalizing outcomes |
+| `exceptionally` | On error | Fallback success or new throw | Intentional recovery |
+| `whenCompleteAsync` | Success/error, observer runs on executor | Preserves outcome/error per semantics | Slow observer needing thread isolation |
+| `allOf` | When all futures complete | `CompletableFuture<Void>`, fails if any fails | Fan-out then wait for all |
+| `anyOf` | When one future completes | Future of whichever completed first | Hedging/winner when business allows |
 
-### 7.1. Observer có thể vô tình làm hỏng pipeline
+### 7.1. An Observer Can Accidentally Break the Pipeline
 
 ```java
 CompletableFuture<Receipt> observed =
         chargeFuture.whenComplete((receipt, error) -> {
             metrics.counter("charge.completed").increment();
-            auditLogger.write(receipt, error); // Có thể ném exception.
+            auditLogger.write(receipt, error); // May throw an exception.
         });
 ```
 
-Nếu `auditLogger.write(...)` ném lỗi, stage `observed` có thể hoàn tất exceptionally dù charge đã thành công. Điều đó **có thể dẫn tới retry charge không cần thiết** nếu adapter dựa vào `observed` để quyết định ACK.
+If `auditLogger.write(...)` throws, the `observed` stage can complete exceptionally even though the charge succeeded. That **can cause an unnecessary charge retry** if an adapter relies on `observed` to decide ACK.
 
-Giải pháp: những observer không được phép ảnh hưởng outcome nên có exception boundary riêng, hoặc gửi log/metric qua API nonblocking được kiểm soát:
+Solution: observers that must not alter the outcome should have their own exception boundary, or emit logs/metrics via a controlled nonblocking API:
 
 ```java
 CompletableFuture<Receipt> observed =
@@ -497,14 +497,14 @@ CompletableFuture<Receipt> observed =
                 metrics.counter("charge.completed").increment();
                 auditLogger.writeSafe(receipt, error);
             } catch (RuntimeException observerError) {
-                // Log observer error riêng, không đổi business outcome.
+                // Log observer error separately; do not alter business outcome.
             }
         });
 ```
 
-Đây là ví dụ về **isolation policy** cho observability, không phải gợi ý bỏ qua lỗi audit pháp lý. Nếu audit **là một phần bắt buộc của transaction**, nó phải nằm trong business future/transaction và failure phải đi theo đường nghiệp vụ, không phải observer “best effort”.
+This is an example of an **isolation policy** for observability, not a suggestion to ignore mandatory legal audit errors. If auditing **is a mandatory part of the transaction**, it must live inside the business future/transaction and failures must follow the business path, not a "best effort" observer.
 
-### 7.2. Một chain đúng ranh giới
+### 7.2. A Properly Bounded Chain
 
 ```java
 CompletionStage<Receipt> result =
@@ -514,23 +514,23 @@ CompletionStage<Receipt> result =
             .thenCompose(this::commitOrderAsync);
 ```
 
-Future này chỉ hoàn tất khi **cả chain** hoàn tất. Đừng viết:
+This future only completes when **the entire chain** completes. Do not write:
 
 ```java
 CompletableFuture<Void> wrong =
         CompletableFuture.runAsync(() -> {
-            reserveStockAsync(command); // Tạo future nhưng bỏ quên.
-            chargeAsync(command);       // Tạo future nhưng bỏ quên.
+            reserveStockAsync(command); // Created future and dropped it.
+            chargeAsync(command);       // Created future and dropped it.
         }, executor);
 ```
 
-`wrong` có thể hoàn tất ngay sau khi khởi chạy hai call, khiến listener ACK trước side effects. Với Spring AMQP, thiết kế async return **bắt buộc** gắn đúng toàn bộ công việc quyết định message đã xử lý hay chưa.
+`wrong` can complete immediately after launching the two calls, causing the listener to ACK before side effects occur. In Spring AMQP, async return design **must** bind all work that determines whether the message has been processed.
 
-## 8. AsyncRabbitTemplate: Future của request/reply khác Future của publisher confirm
+## 8. AsyncRabbitTemplate: Request/Reply Future vs. Publisher Confirm Future
 
-### 8.1. Tình huống request/reply
+### 8.1. Request/Reply Scenario
 
-Một ứng dụng gửi yêu cầu báo giá tới `quotes.requests` và đợi bên xử lý trả về reply:
+An application sends a quote request to `quotes.requests` and waits for the worker to return a reply:
 
 ```mermaid
 sequenceDiagram
@@ -548,11 +548,11 @@ sequenceDiagram
     AT-->>C: Complete reply Future
 ```
 
-`AsyncRabbitTemplate` quản lý correlation/request-reply và trả future cho **reply**. Đừng nhầm nó với `CorrelationData.getFuture()` dùng xác nhận broker **đã nhận publish**.
+`AsyncRabbitTemplate` manages correlation/request-reply and returns a future for the **reply**. Do not confuse it with `CorrelationData.getFuture()`, which confirms that the broker **accepted the publish**.
 
-### 8.2. Cách dùng CompletableFuture-style
+### 8.2. CompletableFuture-Style Usage
 
-Giả sử đã có bean `AsyncRabbitTemplate` được cấu hình đầy đủ theo phiên bản Spring AMQP và reply mechanism của dự án:
+Assuming an `AsyncRabbitTemplate` bean is properly configured for the project's Spring AMQP version and reply mechanism:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -571,8 +571,8 @@ public class AsyncQuoteClient {
     public CompletableFuture<String> requestQuote(
             String productId) {
 
-        // Converter và responder của ví dụ này được quy định
-        // trả String cho tương thích với cast bên dưới.
+        // The converter and responder in this example are assumed
+        // to return String to match the cast below.
         var rpcFuture = asyncTemplate.convertSendAndReceive(
                 "quotes.exchange",
                 "quote.request",
@@ -583,24 +583,24 @@ public class AsyncQuoteClient {
 }
 ```
 
-Đây là **mẫu sử dụng**: `var` giúp dùng return subtype thực tế (ví dụ `RabbitConverterFuture`) trong một phiên bản có API CompletableFuture-compatible. Nếu converter trả Map/DTO thay vì String, cast này sẽ lỗi; cần cấu hình converter, reply DTO và API type conversion phù hợp phiên bản.
+This is a **usage pattern**: `var` allows using the actual return subtype (such as `RabbitConverterFuture`) in a version with a `CompletableFuture`-compatible API. If the converter returns a Map/DTO instead of a String, this cast will fail; configure converters, reply DTOs, and type conversion APIs to match your version.
 
-Để chạy thật, ứng dụng phải:
+To run in production, the application must:
 
-- Cấu hình bean `AsyncRabbitTemplate`, reply container/direct-reply-to theo cơ chế được hỗ trợ.
-- Đảm bảo RPC responder gửi reply theo `replyTo`/correlationId`.
-- Chọn converter tương thích hai phía.
-- Đặt reply timeout và giới hạn outstanding requests.
-- Có queue/exchange/binding và permissions phù hợp.
+- Configure the `AsyncRabbitTemplate` bean and reply container/direct-reply-to using a supported mechanism.
+- Ensure the RPC responder sends replies using `replyTo`/`correlationId`.
+- Choose compatible converters on both sides.
+- Set a reply timeout and bound outstanding requests.
+- Have matching queues/exchanges/bindings and permissions.
 
-**Không tự tạo bean `AsyncRabbitTemplate` bằng cách đoán constructor từ ví dụ của major version khác**. Xem Javadoc của BOM đang dùng; request/reply container, direct reply-to và lifecycle của template phải tương thích.
+**Do not construct an `AsyncRabbitTemplate` bean by guessing constructors from examples of a different major version**. Check the Javadoc from your active BOM; request/reply containers, direct reply-to, and template lifecycle must match.
 
-### 8.3. Chuyển ListenableFuture callback của RPC
+### 8.3. Migrating RPC ListenableFuture Callbacks
 
-Phong cách cũ:
+Legacy style:
 
 ```java
-// Min hoạ API cũ đã có ListenableFuture-compatible reply.
+// Illustrates legacy API with ListenableFuture-compatible reply.
 var future = asyncTemplate.convertSendAndReceive(
         "quotes.exchange", "quote.request", request);
 
@@ -609,7 +609,7 @@ future.addCallback(
         error -> onTimeoutOrFailure(error));
 ```
 
-Phong cách mới:
+Modern style:
 
 ```java
 var future = asyncTemplate.convertSendAndReceive(
@@ -624,45 +624,45 @@ future.whenComplete((reply, error) -> {
 });
 ```
 
-Đoạn cũ mô tả **phong cách version có `addCallback`**; một số version mới không còn method đó. Không viết code cùng lúc gọi cả `addCallback` và `whenComplete` trên một kiểu future khi method không tồn tại.
+The legacy snippet illustrates **the style for versions with `addCallback`**; newer versions no longer have that method. Do not write code calling both `addCallback` and `whenComplete` on a future type where the method does not exist.
 
-### 8.4. Timeout RPC khác confirm timeout
+### 8.4. RPC Timeout vs. Confirm Timeout
 
-- **Confirm timeout:** broker chưa xác nhận publish theo ranh giới publisher.
-- **RPC reply timeout:** caller chưa nhận được phản hồi từ responder, dù request có thể đã được broker giao và responder đã thực thi side effect.
-- **Business deadline:** workflow đã quá hạn theo nghiệp vụ; không luôn đồng nghĩa broker đã loại message.
+- **Confirm timeout:** the broker has not confirmed the publish at the publisher boundary.
+- **RPC reply timeout:** the caller has not received a response from the responder, even though the request may already have been delivered by the broker and the responder may have executed side effects.
+- **Business deadline:** the workflow has expired by business rules; does not always mean the broker discarded the message.
 
-Nếu RPC timeout sau khi responder đã commit nhưng trước khi reply đến caller, retry request có thể **thực thi lại nghiệp vụ**. Với lệnh có side effect, phải có **idempotency key**/inbox hoặc thiết kế request-reply chỉ cho truy vấn idempotent.
+If an RPC times out after the responder has committed but before the reply reaches the caller, retrying the request may **re-execute business logic**. For commands with side effects, use an **idempotency key**/inbox or limit request-reply to idempotent queries.
 
-### 8.5. Cancellation không rollback broker side effect
+### 8.5. Cancellation Does Not Roll Back Broker Side Effects
 
-`future.cancel(true)` hoặc client HTTP disconnect **không tự rút lại message đã publish vào RabbitMQ**. Hủy future phía caller có thể ngăn code chờ reply nhưng broker/responder vẫn có thể xử lý. Không dùng cancellation làm guarantee “order không được tạo”.
+`future.cancel(true)` or an HTTP client disconnect **does not retract a message already published to RabbitMQ**. Cancelling the future on the caller side stops the code from waiting for a reply, but the broker/responder may still process it. Never use cancellation as a guarantee that "the order was not created".
 
-Nếu caller cần hủy nghiệp vụ, định nghĩa một **CancelCommand** riêng có trạng thái/phiên bản và authorization, rồi xử lý trường hợp race khi original command đã commit.
+If a caller needs to cancel a business action, define an explicit **CancelCommand** with state/versioning and authorization, and handle race conditions when the original command has already committed.
 
-## 9. @RabbitListener trả CompletableFuture: ACK vào thời điểm nào?
+## 9. @RabbitListener Returning CompletableFuture: When Does ACK Happen?
 
-Đây là phần **rủi ro nhất khi nâng cấp**. Với listener đồng bộ, nhiều ứng dụng dùng `AcknowledgeMode.AUTO`:
+This is the **riskiest part during an upgrade**. With synchronous listeners, many applications use `AcknowledgeMode.AUTO`:
 
 ```java
 @RabbitListener(queues = "orders.work")
 public void handle(OrderCommand command) {
     orderService.applyOnceAndCommit(command);
-    // Container AUTO thường ACK sau khi method trả về thành công.
+    // Container AUTO typically ACKs after the method returns normally.
 }
 ```
 
-Khi đổi thành xử lý bất đồng bộ, code dưới đây **sai**:
+When switching to asynchronous processing, the code below is **wrong**:
 
 ```java
 @RabbitListener(queues = "orders.work")
 public void broken(OrderCommand command) {
-    orderService.applyAsync(command); // Không return future.
-    // Method void trả về sớm -> có thể ACK khi công việc còn chạy.
+    orderService.applyAsync(command); // Does not return the future.
+    // void method returns early -> may ACK while work is still running.
 }
 ```
 
-Cách đúng là trả future **đại diện cho toàn bộ công việc**:
+The right way is to return a future **representing all the work**:
 
 ```java
 @RabbitListener(queues = "orders.work")
@@ -671,11 +671,11 @@ public CompletableFuture<Void> handle(OrderCommand command) {
 }
 ```
 
-Với phiên bản Spring AMQP **hỗ trợ async listener return types**, framework có cơ chế defer ACK/NACK đến khi future hoàn tất. Cấu hình, quy tắc auto-setting `MANUAL` và kiểu return được hỗ trợ thay đổi theo release; phải **xem documentation của chính Spring AMQP đang dùng**. Không suy rằng mọi phiên bản Spring AMQP 2.x đều hiểu `CompletableFuture<?>` giống Spring AMQP 3.x.
+In Spring AMQP versions **that support async listener return types**, the framework defers ACK/NACK until the future completes. Configuration, auto-setting `MANUAL` rules, and supported return types vary across releases; always **check the documentation of the exact Spring AMQP version you are using**. Do not assume every Spring AMQP 2.x version handles `CompletableFuture<?>` identically to Spring AMQP 3.x.
 
-### 9.1. Manual acknowledge mode và ai là người ACK?
+### 9.1. Manual Acknowledge Mode and Who Sends the ACK?
 
-Với asynchronous return, framework cần giữ delivery cho tới khi future hoàn tất. Một cấu hình rõ:
+With an asynchronous return, the framework needs to hold the delivery until the future finishes. An explicit configuration:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -705,15 +705,15 @@ public class AsyncListenerConfig {
 }
 ```
 
-**Lưu ý không mâu thuẫn:** trong code listener async ở bài này, `MANUAL` là **chế độ container để adapter có thể defer ACK**, nhưng **framework xử lý acknowledgment theo kết quả future** đối với return type được hỗ trợ. Không vừa return `CompletableFuture` để framework ACK/NACK, vừa tự `Channel.basicAck` trên cùng delivery trừ khi API/version cho phép và được thiết kế có chủ đích; double ACK có thể khiến channel lỗi.
+**Note without contradiction:** in the async listener code in this lesson, `MANUAL` is the **container mode that allows the adapter to defer ACK**, while **the framework performs acknowledgment based on the future's outcome** for supported return types. Do not both return a `CompletableFuture` for framework ACK/NACK and manually call `Channel.basicAck` on the same delivery unless your API/version allows it and it is intentionally designed; double ACKs can cause channel errors.
 
-Với listener tự ACK bằng `Channel`, đó là một hợp đồng **khác**: ứng dụng phải quản lý mọi success/failure branch và thời điểm settlement. Đừng trộn lẫn hai mô hình.
+For listeners that manually ACK via `Channel`, that is a **different** contract: the application must manage every success/failure branch and settlement timing. Do not mix the two models.
 
-### 9.2. Transaction phải nằm trong luồng được đợi
+### 9.2. Transactions Must Live Inside the Awaited Flow
 
-Nếu xử lý chạy trong executor khác, `@Transactional` trên method listener không có nghĩa transaction tự lan sang thread mới. Spring transaction thường được gắn với thread/context của invocation.
+If work runs on another executor, `@Transactional` on the listener method does not automatically propagate the transaction to the new thread. Spring transactions are typically bound to the invocation thread/context.
 
-Ví dụ tách đúng hai bean:
+Example cleanly separating two beans:
 
 ```java
 public record OrderCommand(
@@ -730,10 +730,10 @@ public class TransactionalOrderWorker {
 
     @Transactional
     public void applyOnceAndCommit(OrderCommand command) {
-        // 1. Kiểm tra idempotency key trong cùng transaction.
+        // 1. Check idempotency key inside the same transaction.
         // 2. Validate business state/version.
-        // 3. Ghi database hoặc outbox.
-        // Khi method kết thúc, transaction proxy commit hoặc throw.
+        // 3. Write to database or outbox.
+        // When the method finishes, the transaction proxy commits or throws.
     }
 }
 ```
@@ -788,36 +788,36 @@ public class AsyncOrderListener {
 }
 ```
 
-Đây là **bộ khung**: `orderExecutor` cần là bean giới hạn concurrency và quản lý lifecycle; `OrderCommand` cần converter/validation đúng với payload. `TransactionalOrderWorker` là bean riêng để `@Transactional` được gọi qua Spring proxy, tránh lỗi self-invocation.
+This is a **skeleton**: `orderExecutor` must be a concurrency-bounded bean with lifecycle management; `OrderCommand` needs a converter/validation matching the payload. `TransactionalOrderWorker` is a separate bean so `@Transactional` is invoked through the Spring proxy, avoiding self-invocation bugs.
 
-**Không dùng `ForkJoinPool.commonPool()` vô hạn** cho hàng nghìn tác vụ DB/network có thể block. Executor có queue capacity, rejection policy và giới hạn song song tương ứng với DB pool. Khi task submission bị reject, listener phải hoàn tất exceptionally/throw để broker có đường retry thay vì ACK giả.
+**Do not use an unbounded `ForkJoinPool.commonPool()`** for thousands of potentially blocking DB/network tasks. The executor should have queue capacity, a rejection policy, and concurrency limits aligned with the DB pool. When task submission is rejected, the listener must complete exceptionally/throw so the broker has a retry path instead of a false ACK.
 
-### 9.3. Khi future thành công
+### 9.3. When the Future Succeeds
 
 ```text
 Broker deliver
-  -> listener return CompletableFuture chưa done
-  -> executor xử lý / DB commit
-  -> CompletableFuture completed normally
-  -> adapter/container settle delivery theo contract
+  -> listener returns an incomplete CompletableFuture
+  -> executor processes / DB commits
+  -> CompletableFuture completes normally
+  -> adapter/container settles delivery per contract
 ```
 
-Nếu worker nhận thấy event ID đã được xử lý trước đó, nó có thể kết thúc thành công **sau khi kiểm chứng idempotency**, giúp listener ACK duplicate an toàn. Không cần làm lại side effect.
+If the worker sees that the event ID was already processed, it can finish normally **after verifying idempotency**, allowing the listener to ACK the duplicate safely without repeating side effects.
 
-### 9.4. Khi future thất bại
+### 9.4. When the Future Fails
 
 ```text
 Broker deliver
-  -> listener return CompletableFuture
+  -> listener returns CompletableFuture
   -> DB timeout / exception
-  -> CompletableFuture exceptionally completed
-  -> adapter/container xử lý negative outcome
-  -> broker redelivery hoặc DLQ theo error policy
+  -> CompletableFuture completes exceptionally
+  -> adapter/container handles negative outcome
+  -> broker redelivery or DLQ per error policy
 ```
 
-Một lỗi transient có thể retry, nhưng poison message không nên requeue vô hạn. Cấu hình `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException`, retry interceptor/recoverer, DLX và listener error handler vẫn quan trọng.
+Transient errors can be retried, while poison messages should not requeue forever. Configuration of `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException`, retry interceptors/recoverers, DLX, and listener error handlers remains critical.
 
-Đừng viết:
+Do not write:
 
 ```java
 @RabbitListener(queues = "orders.work",
@@ -826,16 +826,16 @@ public CompletableFuture<Void> unsafe(OrderCommand command) {
     return service.applyAsync(command)
             .exceptionally(error -> {
                 log.error("DB failed", error);
-                return null; // LỖI: chuyển thất bại thành hoàn tất bình thường.
+                return null; // BUG: turns failure into normal completion.
             });
 }
 ```
 
-Đây là bug migration nguy hiểm: lỗi DB có thể bị nuốt, listener adapter thấy future thành công và ACK, trong khi transaction thực sự chưa commit.
+This is a dangerous migration bug: DB errors can be swallowed, causing the listener adapter to see a successful future and ACK even though the transaction never committed.
 
-### 9.5. @SendTo và async reply
+### 9.5. @SendTo and Async Replies
 
-Nếu listener còn là **request/reply responder**:
+If the listener is also a **request/reply responder**:
 
 ```java
 @RabbitListener(queues = "quotes.requests")
@@ -845,31 +845,31 @@ public CompletableFuture<QuoteReply> calculate(QuoteRequest request) {
 }
 ```
 
-Đây là mẫu có ý tưởng: return future chứa reply; adapter chỉ có thể gửi reply khi future hoàn tất và contract reply-to/`@SendTo` hợp lệ. `@SendTo` import từ Spring Messaging, kiểu return và converter cụ thể phải được xác minh với phiên bản/framework configuration.
+This illustrates the pattern: return a future holding the reply; the adapter can only send the reply once the future completes and the `replyTo`/`@SendTo` contract is valid. Verify the `@SendTo` import from Spring Messaging, exact return type, and converter against your version/framework configuration.
 
-Trường hợp lỗi cần trả failure reply hay NACK original request là **quyết định nghiệp vụ**, không mặc nhiên cùng một hành vi. Không tự động chuyển exception thành “null reply” để ACK command khi responder thất bại.
+Whether an error should return a failure reply or NACK the original request is a **business decision**, not automatically the same behavior. Do not silently convert exceptions into a "null reply" to ACK a command when the responder fails.
 
-## 10. CompletableFuture đã hoàn tất trước khi listener return
+## 10. CompletableFuture Already Completed Before the Listener Returns
 
-Một listener có thể trả:
+A listener can return:
 
 ```java
 return CompletableFuture.completedFuture(null);
 ```
 
-Điều này phù hợp **chỉ khi** business work thực sự đã hoàn tất đồng bộ trước đó. Nếu trả một completed future để “làm hài lòng kiểu API” rồi chạy background job riêng, container sẽ thấy hoàn tất quá sớm.
+This is appropriate **only when** the business work has genuinely completed synchronously beforehand. If you return a completed future just to "satisfy the API signature" while spawning a separate background job, the container will see completion too early.
 
-Tương tự:
+Similarly:
 
 ```java
 CompletableFuture<Void> future = new CompletableFuture<>();
 executor.execute(() -> expensiveBusinessWork(command));
 
-future.complete(null); // Sai: chưa đợi expensiveBusinessWork.
+future.complete(null); // Wrong: did not wait for expensiveBusinessWork.
 return future;
 ```
 
-Một cách đúng hơn:
+A better approach:
 
 ```java
 return CompletableFuture.runAsync(
@@ -877,29 +877,29 @@ return CompletableFuture.runAsync(
         executor);
 ```
 
-Hãy trả về **cùng stage thực sự gắn với business completion**. Với các thao tác gồm nhiều bước, dùng `thenCompose` hoặc `allOf` có chủ đích, nhưng chú ý thứ tự/transaction giữa các bước.
+Return **the exact stage genuinely tied to business completion**. For multi-step operations, use `thenCompose` or `allOf` deliberately, paying attention to ordering and transactions across steps.
 
-## 11. Future, callback và timeout: bốn trạng thái khác nhau
+## 11. Futures, Callbacks, and Timeouts: Four Distinct States
 
-Khi một async call “không có phản hồi”, cần phân loại:
+When an async call "has no response", classify it as follows:
 
-| Trạng thái | Future | Có biết message đã được xử lý? | Hành động |
+| State | Future | Do We Know the Message Was Processed? | Action |
 |---|---|---|---|
-| Pending | Chưa complete | Chưa | Theo dõi deadline, pending count, metrics |
-| Normal completion | Có giá trị | Chỉ theo hợp đồng future đó | Map outcome và bước kế tiếp |
-| Exceptional completion | Có lỗi | Chưa chắc side effect chưa xảy ra | Error classification, retry/reconcile |
-| Timeout | Caller hết thời gian đợi | **Không chắc** broker/responder/DB đã hoàn tất | Đánh dấu UNKNOWN, kiểm tra trạng thái |
-| Cancellation | Caller hủy chờ | Không rollback publish/side effect | Nếu cần cancel nghiệp vụ, gửi cancel command riêng |
+| Pending | Not yet complete | Not yet | Monitor deadline, pending count, metrics |
+| Normal completion | Has a value | Only per that future's contract | Map outcome and proceed to next step |
+| Exceptional completion | Has an error | Side effects might still have occurred | Error classification, retry/reconcile |
+| Timeout | Caller timed out waiting | **Uncertain** whether broker/responder/DB finished | Mark UNKNOWN, check state |
+| Cancellation | Caller stopped waiting | Does not roll back publish/side effects | If business cancel is needed, send explicit cancel command |
 
-### 11.1. get(timeout) không biến luồng thành async
+### 11.1. get(timeout) Does Not Make a Flow Asynchronous
 
 ```java
 Quote quote = quoteFuture.get(5, TimeUnit.SECONDS);
 ```
 
-`get` vẫn chặn **thread hiện tại** trong tối đa 5 giây. Nếu gọi trong request thread hoặc `@RabbitListener` thread, có thể làm giảm throughput, giữ prefetch/unacked và tạo vòng chờ giữa các queue.
+`get` still blocks **the current thread** for up to 5 seconds. If called on a request thread or `@RabbitListener` thread, it can reduce throughput, hold prefetch/unacked slots, and create cross-queue wait loops.
 
-Khi API public là bất đồng bộ, ưu tiên trả `CompletionStage`:
+When the public API is async, prefer returning `CompletionStage`:
 
 ```java
 public CompletionStage<Quote> request(String productId) {
@@ -908,22 +908,22 @@ public CompletionStage<Quote> request(String productId) {
 }
 ```
 
-Nếu một boundary bắt buộc blocking (ví dụ CLI job chạy một lần), hãy dùng timeout hữu hạn, xử lý `InterruptedException` đúng và không khóa thread pool chứa callback của chính future đang đợi.
+If a boundary forces blocking (e.g., a one-off CLI job), use a bounded timeout, handle `InterruptedException` properly, and avoid blocking the thread pool that runs callbacks of the awaited future itself.
 
-### 11.2. Timeout không phải definitive publish failure
+### 11.2. Timeout Is Not a Definitive Publish Failure
 
-Với publish confirm, timeout có thể xảy ra **sau khi broker đã ghi message nhưng trước khi ACK đến producer**. Tự động resend có thể tạo duplicate. Giải pháp:
+With publish confirms, a timeout can occur **after the broker has persisted the message but before the ACK reaches the producer**. Blindly resending can create duplicates. Solutions:
 
-- Sử dụng **eventId** cố định giữa các attempt.
-- Lưu outbox row và trạng thái publish attempt.
-- Chỉ cập nhật outbox thành done khi có bằng chứng xác nhận phù hợp.
-- Với kết quả UNKNOWN, retry idempotently theo thiết kế.
-- Consumer phải kiểm tra duplicate trong transaction.
-- Đo stale/pending futures để phát hiện connection và broker issue.
+- Use a stable **eventId** across attempts.
+- Store an outbox row and publish attempt state.
+- Only mark the outbox done upon appropriate confirmation evidence.
+- For UNKNOWN results, retry idempotently by design.
+- Consumers must check for duplicates inside a transaction.
+- Measure stale/pending futures to detect connection and broker issues.
 
-### 11.3. Không làm mất nguyên nhân lỗi khi unwrap
+### 11.3. Do Not Lose the Root Cause When Unwrapping
 
-`CompletableFuture` có thể bọc lỗi trong `CompletionException`; `Future.get()` có thể bọc trong `ExecutionException`. Khi logging/classifying, đọc cause chain có kiểm soát:
+`CompletableFuture` can wrap errors in `CompletionException`; `Future.get()` can wrap them in `ExecutionException`. When logging/classifying, unwrap the cause chain cleanly:
 
 ```java
 static Throwable rootCause(Throwable error) {
@@ -939,18 +939,18 @@ static Throwable rootCause(Throwable error) {
 }
 ```
 
-Đừng loại bỏ stack trace/cause rồi thay tất cả thành `IllegalStateException("Failed")`; như vậy khó phân biệt lỗi conversion, timeout, auth, DB hoặc broker. Tuy nhiên không log raw payload/credential nếu exception chứa dữ liệu nhạy cảm.
+Do not strip stack traces/causes and replace everything with `IllegalStateException("Failed")`; doing so makes it hard to distinguish conversion, timeout, auth, DB, or broker errors. However, do not log raw payloads or credentials if an exception contains sensitive data.
 
-## 12. Threading: callback chạy ở đâu?
+## 12. Threading: Where Do Callbacks Run?
 
-Một điểm thay đổi tinh vi khi chuyển từ callback framework sang Java CompletableFuture là **thread thực thi continuation**.
+A subtle shift when moving from framework callbacks to Java `CompletableFuture` is **which thread executes continuations**.
 
-- `whenComplete(...)` có thể chạy trên thread đang complete future, hoặc ngay trên thread đăng ký nếu future đã completed; không được giả định nó luôn chạy trong HTTP request thread.
-- `whenCompleteAsync(...)`/`thenApplyAsync(...)` có thể chạy trong common pool nếu không cung cấp executor. Với tác vụ DB/API, common pool không phải lựa chọn mặc định an toàn.
-- `@Transactional`, MDC logging context, security context và tracing scope **không tự động truyền** sang thread khác.
-- Một callback dài chạy trên thread confirm của client có thể trì hoãn xử lý confirmations khác nếu bạn chặn/block quá lâu.
+- `whenComplete(...)` may run on the thread completing the future, or immediately on the registering thread if the future is already completed; never assume it always runs on the HTTP request thread.
+- `whenCompleteAsync(...)`/`thenApplyAsync(...)` may run on the common pool if no executor is provided. For DB/API tasks, the common pool is not a safe default.
+- `@Transactional`, MDC logging context, security context, and tracing scopes **do not automatically propagate** across threads.
+- A long-running callback on the client's confirm thread can delay processing other confirmations if you block for too long.
 
-### 12.1. Dùng executor rõ ràng cho business continuation
+### 12.1. Use an Explicit Executor for Business Continuations
 
 ```java
 CompletionStage<Receipt> receipt =
@@ -958,13 +958,13 @@ CompletionStage<Receipt> receipt =
                 this::writeLedgerAsync, businessExecutor);
 ```
 
-`businessExecutor` phải là executor được quản lý, có giới hạn workers/queue capacity, graceful shutdown và metrics. Với Reactor, dùng scheduler phù hợp và kiểm tra context propagation tương tự.
+`businessExecutor` must be a managed executor with bounded workers/queue capacity, graceful shutdown, and metrics. With Reactor, use an appropriate scheduler and verify context propagation similarly.
 
-**Không gọi `Thread.sleep` hoặc blocking DB query trong publisher confirm callback**. Tối ưu là cập nhật state nhỏ hoặc enqueue một tác vụ có backpressure, để connection/callback thread được trả sớm.
+**Do not call `Thread.sleep` or blocking DB queries inside a publisher confirm callback**. Ideally, perform a lightweight state update or enqueue a backpressure-bounded task so the connection/callback thread is released promptly.
 
-### 12.2. Context propagation không tự xảy ra
+### 12.2. Context Propagation Does Not Happen Automatically
 
-Ví dụ:
+For example:
 
 ```text
 HTTP thread:
@@ -973,36 +973,36 @@ HTTP thread:
   SecurityContext initialized
 
 CompletableFuture continuation:
-  Thread khác
-  traceId có thể missing
-  SecurityContext có thể missing
+  Different thread
+  traceId may be missing
+  SecurityContext may be missing
 ```
 
-Nếu downstream cần tenant/authorization, **không** dựa duy nhất vào thread-local context được kế thừa ngẫu nhiên. Truyền danh tính đáng tin qua parameter/context và dùng Micrometer Context Propagation hoặc framework mechanism đã được kiểm thử để chuyển trace/security context khi thích hợp.
+If downstream code needs tenant or authorization info, **do not** rely solely on accidentally inherited thread-local context. Pass trusted identity via parameters/context and use Micrometer Context Propagation or a tested framework mechanism to transfer trace/security context when appropriate.
 
-Không tự copy toàn bộ security token vào message header hoặc log chỉ để giữ correlation; áp dụng minimal data và authorization ở consumer.
+Do not copy entire security tokens into message headers or logs just to keep correlation; apply data minimization and authorization at the consumer.
 
-## 13. Backpressure: chuyển sang async không có nghĩa tải vô hạn
+## 13. Backpressure: Going Async Does Not Mean Unlimited Load
 
-Một cách migrate sai:
+A broken migration:
 
 ```java
 for (OrderEvent event : millionsOfEvents) {
     publisher.publish(event.id(), event.json());
-    // Không đợi, không giới hạn in-flight futures.
+    // No waiting, no bound on in-flight futures.
 }
 ```
 
-Producer có thể tạo hàng triệu futures, payload buffers, correlation states và socket writes; broker/DB không xử lý kịp.
+The producer can create millions of futures, payload buffers, correlation states, and socket writes while the broker/DB cannot keep up.
 
-### 13.1. Giới hạn pending confirms
+### 13.1. Bounding Pending Confirms
 
-Ý tưởng:
+Concept:
 
 ```java
 Semaphore inFlight = new Semaphore(200);
 
-// Trước khi publish phải reserve capacity.
+// Reserve capacity before publishing.
 inFlight.acquire();
 try {
     CompletionStage<PublishOutcome> stage =
@@ -1021,17 +1021,17 @@ try {
 }
 ```
 
-Đây là **mẫu điều tiết khái niệm**. Với thread bị `InterruptedException` ở `acquire()` phải xử lý interruption theo contract. Trong production, việc timeout, shutdown, callback không bao giờ chạy hoặc `recordPublishOutcome` lỗi phải được thiết kế để permit không bị rò rỉ; có thể dùng một bounded dispatcher/outbox relay, trạng thái pending và scheduler riêng. Đừng sử dụng code này nguyên xi khi chưa phân tích hết các đường completion.
+This is a **conceptual throttling pattern**. Threads hitting `InterruptedException` on `acquire()` must handle interruption per contract. In production, timeouts, shutdown, callbacks that never fire, or failures in `recordPublishOutcome` must be handled so permits never leak; consider a bounded dispatcher/outbox relay, pending state storage, and a dedicated scheduler. Do not use this snippet verbatim without analyzing every completion path.
 
-### 13.2. Async listener vẫn bị giới hạn bởi prefetch
+### 13.2. Async Listeners Are Still Bounded by Prefetch
 
-Nếu có 4 consumer với prefetch 10, broker có thể cấp một cửa sổ khoảng 40 delivery chưa ACK cho pod đó. Với `@RabbitListener` async, một delivery chưa hoàn tất future vẫn có thể giữ ACK pending.
+If there are 4 consumers with prefetch 10, the broker can grant a window of about 40 unacked deliveries to that pod. With an async `@RabbitListener`, a delivery whose future has not completed still holds a pending ACK.
 
-Nếu future DB treo, `unacked` có thể cao dù listener method đã return. **Không tăng prefetch vô hạn để che handler latency**; giới hạn executor queue, DB pool và số async tasks đang chạy.
+If DB futures stall, `unacked` can stay high even though the listener method returned. **Do not raise prefetch indefinitely to mask handler latency**; bound the executor queue, DB pool, and number of concurrent async tasks.
 
-### 13.3. Batch và fan-out
+### 13.3. Batches and Fan-Out
 
-Nếu một event tạo hai future publish tới hai exchange:
+If one event creates two publish futures to two exchanges:
 
 ```java
 CompletionStage<PublishOutcome> billing =
@@ -1040,44 +1040,44 @@ CompletionStage<PublishOutcome> risk =
         riskPublisher.publish(eventId, riskJson);
 ```
 
-Không dùng completion của `billing` để đánh dấu **toàn event** đã phát tới cả hai đích. Dùng kết quả theo **destination**; với `allOf`/`thenCombine` phải kiểm tra outcome từng nhánh, gồm return/NACK/timeout. Hai broker publishes không phải transaction nguyên tử. Khi cần độ tin cậy, dùng **transactional outbox theo destination** và consumer idempotent.
+Do not use `billing` completion to mark the **entire event** as sent to both destinations. Track results **per destination**; with `allOf`/`thenCombine`, inspect each branch's outcome, including returns/NACKs/timeouts. Two broker publishes are not an atomic transaction. When reliability is required, use a **per-destination transactional outbox** and idempotent consumers.
 
-## 14. Tương thích lỗi khi chuyển listener từ sync sang async
+## 14. Error Compatibility When Moving a Listener from Sync to Async
 
-| Trước migrate | Sau migrate sai | Hậu quả |
+| Before Migration | Broken Post-Migration | Consequence |
 |---|---|---|
-| Listener sync throw exception khi DB fail | Future `exceptionally(error -> null)` | Framework có thể ACK lỗi |
-| DB commit trong listener thread | Chạy `supplyAsync` nhưng `@Transactional` chỉ đặt trên listener | Transaction không áp vào thread thực thi |
-| ACK sau callback sync | Listener `void` gọi async method và return | ACK sớm |
-| Consumer prefetch 10 | Async tasks không giới hạn queue executor | Heap/threads/DB pool quá tải |
-| Retry interceptor xử lý sync throw | Async future lỗi ở thread khác | Retry/error policy có thể khác, cần test |
-| `@SendTo` reply sync | Future completed nhưng reply object không convert được | RPC caller timeout hoặc reply fail |
-| One event per transaction | Async fan-out hai DB operations độc lập | Không còn atomicity như trước |
-| Callback metrics chỉ log | `whenComplete` ném exception | Future kết quả có thể bị biến thành failure |
+| Sync listener throws on DB failure | Future `exceptionally(error -> null)` | Framework may ACK the error |
+| DB commit on listener thread | Runs `supplyAsync` while `@Transactional` is only on the listener | Transaction does not apply to execution thread |
+| ACK after sync callback | `void` listener calls async method and returns | Premature ACK |
+| Consumer prefetch 10 | Async tasks on unbounded executor queue | Heap/threads/DB pool exhausted |
+| Retry interceptor handles sync throw | Async future fails on another thread | Retry/error policy may differ; must test |
+| `@SendTo` sync reply | Future completes but reply object fails conversion | RPC caller times out or reply fails |
+| One event per transaction | Async fan-out of two independent DB ops | Atomicity is lost |
+| Metrics callback only logs | `whenComplete` throws exception | Result future can be turned into failure |
 
-### 14.1. Listener exception phân loại thế nào?
+### 14.1. How Should Listener Exceptions Be Classified?
 
-Nên phân biệt:
+Distinguish between:
 
-- **Permanent input error:** JSON sai, schema/version không hỗ trợ, business validation không thể sửa; có thể reject không requeue, DLQ.
-- **Transient infrastructure error:** DB timeout, API 503, broker reconnect; retry có giới hạn và backoff.
-- **Unknown outcome:** remote side effect có thể đã xảy ra trước timeout; cần tra trạng thái theo idempotency key trước khi retry.
-- **Duplicate event:** business state đã commit trước đó; coi là xử lý thành công và ACK.
-- **Programming error:** bug Java/NPE; alert + DLQ/quarantine sau chính sách retry, không hot-loop vô hạn.
+- **Permanent input error:** malformed JSON, unsupported schema/version, unrecoverable business validation failure; reject without requeue and route to DLQ.
+- **Transient infrastructure error:** DB timeout, API 503, broker reconnect; bounded retry with backoff.
+- **Unknown outcome:** remote side effect may have occurred before timeout; check state by idempotency key before retrying.
+- **Duplicate event:** business state already committed earlier; treat as success and ACK.
+- **Programming error:** Java bug/NPE; alert + DLQ/quarantine after retry policy, no infinite hot-loop.
 
-Một future hoàn tất exceptionally cần được adapter/container và error policy xử lý đúng. **Không giả định mọi exception đều requeue hoặc mọi exception đều DLQ theo mặc định**, vì `defaultRequeueRejected`, retry advice/recoverer và DLX có thể thay đổi đường đi.
+An exceptionally completed future must be handled properly by the adapter/container and error policy. **Do not assume every exception requeues or every exception goes to the DLQ by default**, since `defaultRequeueRejected`, retry advice/recoverers, and DLX can alter the path.
 
-### 14.2. Retry không phải “lặp lại future cũ”
+### 14.2. Retrying Is Not "Re-Running the Old Future"
 
-Nếu một future đã completed exceptionally, gọi `future.get()`/`whenComplete` lại **không khởi chạy công việc từ đầu**. Retry cần tạo **một attempt mới** (theo chính sách) qua hàm gửi/xử lý, sử dụng event ID ổn định và giới hạn attempt.
+Once a future has completed exceptionally, calling `future.get()`/`whenComplete` again **does not re-run the work from scratch**. Retrying requires creating **a new attempt** (per policy) via the send/process function, using a stable event ID and attempt limit.
 
-Tương tự, `CompletableFuture.exceptionallyCompose` (nếu Java version hỗ trợ) giúp compose fallback stage, nhưng không tự biết message có nên được retry không. Một retry policy cần attempt count, timeout/backoff, error classification, idempotency và quan sát.
+Similarly, `CompletableFuture.exceptionallyCompose` (if supported by your Java version) helps compose a fallback stage, but does not inherently know whether a message should be retried. A retry policy needs attempt counts, timeout/backoff, error classification, idempotency, and observability.
 
-## 15. Compatibility checklist: từ Spring AMQP cũ tới mới
+## 15. Compatibility Checklist: Legacy to Modern Spring AMQP
 
-### 15.1. Audit các call sites
+### 15.1. Audit Call Sites
 
-Tìm trong **code dự án của bạn** các pattern:
+Search in **your project code** for these patterns:
 
 ```text
 ListenableFuture
@@ -1100,47 +1100,47 @@ AcknowledgeMode.MANUAL
 Channel.basicAck(
 ```
 
-Đây là **danh sách cần tự rà soát trong dự án**, không phải chỉ thị worker mở rộng phạm vi đọc những repository/file khác. Trong pipeline đào tạo, ví dụ giúp người học biết tìm gì khi có quyền truy cập code của mình.
+This is a **self-audit checklist for your project**, not an instruction for workers to expand scope and read unrelated repositories/files. In training pipelines, the list helps learners know what to search when accessing their own code.
 
-### 15.2. Ma trận thay đổi cần review
+### 15.2. Change Review Matrix
 
-| Hạng mục | Câu hỏi migration |
+| Item | Migration Question |
 |---|---|
-| Dependency | Spring Boot BOM đã khóa các module Spring AMQP tương thích chưa? |
-| JDK | Java baseline có hỗ trợ CompletableFuture methods đang dùng không? |
-| Import | `ListenableFuture` là Spring hay Guava? Method mới trả kiểu nào? |
-| Callback | Success/failure mapping đã giữ nguyên logic nghiệp vụ chưa? |
-| Confirm | Có dùng correlated confirm và correlation per publish không? |
-| Return | Có giữ mandatory return detection khi đổi callback sang future không? |
-| Timeout | Timeout là `UNKNOWN` hay bị biến thành `FAILED_NOT_SENT`? |
-| RPC | Future trả **reply** hay publisher confirm? Reply converter có tương thích không? |
-| Listener async | Adapter hỗ trợ `CompletableFuture`/`Mono` cho version này chưa? |
-| Ack mode | Framework hay application ACK? Có double ACK hoặc ACK sớm không? |
-| Exception | Future lỗi có được propagate tới listener error handling không? |
-| Transaction | DB commit diễn ra trong đúng thread/proxy/transaction? |
-| Executor | Có bounded queue, shutdown và metrics không? |
-| Observability | Attempt ID và business event ID được tách biệt chưa? |
-| Integration | Đã test broker thật cho confirm/return/reply/consumer ACK chưa? |
-| Rollback | Có thể rollback code/DB schema/queue contract trong giai đoạn chuyển đổi không? |
+| Dependency | Has the Spring Boot BOM locked compatible Spring AMQP modules? |
+| JDK | Does the Java baseline support the `CompletableFuture` methods in use? |
+| Import | Is `ListenableFuture` Spring or Guava? What type does the new method return? |
+| Callback | Does success/failure mapping preserve original business logic? |
+| Confirm | Are correlated confirms and per-publish correlation used? |
+| Return | Is mandatory return detection preserved when switching callbacks to futures? |
+| Timeout | Is timeout classified as `UNKNOWN` rather than `FAILED_NOT_SENT`? |
+| RPC | Does the future return a **reply** or a publisher confirm? Are reply converters compatible? |
+| Async listener | Does the adapter support `CompletableFuture`/`Mono` in this version? |
+| Ack mode | Framework or application ACK? Is there any double ACK or premature ACK? |
+| Exception | Do failed futures propagate to listener error handling? |
+| Transaction | Does DB commit occur on the right thread/proxy/transaction? |
+| Executor | Does it have a bounded queue, graceful shutdown, and metrics? |
+| Observability | Are attempt ID and business event ID separated? |
+| Integration | Have confirm/return/reply/consumer ACK been tested against a real broker? |
+| Rollback | Can code/DB schema/queue contracts roll back during the transition? |
 
-### 15.3. Không đổi tất cả cùng lúc
+### 15.3. Do Not Change Everything at Once
 
-Một kế hoạch ít rủi ro:
+A low-risk plan:
 
-1. **Baseline:** đo producer confirms, consumer ACK, reply timeout, redelivery, DLQ, DB commits và SLO.
-2. **Compatibility layer:** gom async API cũ về một interface do ứng dụng sở hữu (ví dụ `CompletionStage<PublishOutcome>`) thay vì để các service phụ thuộc subtype framework.
-3. **Adapter implementation:** chuyển riêng code publisher confirm trước, giữ contract/exchange/queue/binding cũ.
-4. **RPC migration:** chuyển request/reply future với test timeout, reply conversion và correlation.
-5. **Listener migration:** đổi những listener có I/O chậm sang `CompletableFuture` khi version hỗ trợ, bảo vệ ACK và transaction.
-6. **Bounded concurrency:** cấu hình executor, prefetch, error policy và DB pool theo năng lực thật.
-7. **Integration:** test returned unroutable, broker NACK/connection lost, reply timeout, consumer crash trước ACK và duplicate.
-8. **Canary:** triển khai ít instance, so metrics và business state với baseline.
-9. **Ramp:** tăng lưu lượng, giám sát DLQ/redo/pending futures và p95/p99.
-10. **Rollback readiness:** lưu trước cấu hình và contract; giữ đường quay lại nếu có lỗi.
+1. **Baseline:** measure producer confirms, consumer ACKs, reply timeouts, redeliveries, DLQs, DB commits, and SLOs.
+2. **Compatibility layer:** wrap legacy async APIs behind an application-owned interface (e.g., `CompletionStage<PublishOutcome>`) instead of coupling services to framework subtypes.
+3. **Adapter implementation:** migrate publisher confirm code separately first, keeping exchanges/queues/bindings/contracts unchanged.
+4. **RPC migration:** migrate request/reply futures with tests for timeouts, reply conversion, and correlation.
+5. **Listener migration:** switch slow-I/O listeners to `CompletableFuture` where supported, safeguarding ACKs and transactions.
+6. **Bounded concurrency:** size executors, prefetch, error policies, and DB pools to real capacity.
+7. **Integration:** test unroutable returns, broker NACK/connection loss, reply timeouts, consumer crashes before ACK, and duplicates.
+8. **Canary:** deploy to a few instances; compare metrics and business state against baseline.
+9. **Ramp:** increase traffic while monitoring DLQ/redeliveries/pending futures and p95/p99 latency.
+10. **Rollback readiness:** save prior configs and contracts; preserve a return path if issues occur.
 
-## 16. Viết abstraction để giảm phụ thuộc vào kiểu Future
+## 16. Writing Abstractions to Reduce Coupling to Future Types
 
-Thay vì service nghiệp vụ truyền trực tiếp `CorrelationData` hoặc `RabbitConverterFuture` qua nhiều layer, tạo port riêng:
+Instead of passing `CorrelationData` or `RabbitConverterFuture` directly across business service layers, define a dedicated port:
 
 ```java
 import java.util.concurrent.CompletionStage;
@@ -1172,7 +1172,7 @@ public record BusinessEvent(
 }
 ```
 
-Adapter RabbitTemplate implement port:
+A `RabbitTemplate` adapter implements the port:
 
 ```text
 Application service
@@ -1181,17 +1181,17 @@ Application service
    -> CorrelationData / publisher confirms / returns
 ```
 
-Khi nâng cấp Spring AMQP, thay adapter và tests tương ứng, không buộc toàn domain xử lý `CorrelationData`, `ReturnedMessage` hoặc `RabbitConverterFuture`. Domain dùng outcome rõ ràng để quyết định outbox retry, còn transport adapter chịu trách nhiệm mapping.
+When upgrading Spring AMQP, update the adapter and its tests without forcing the entire domain to handle `CorrelationData`, `ReturnedMessage`, or `RabbitConverterFuture`. The domain uses clear outcomes to decide outbox retries, while the transport adapter owns the mapping.
 
-**Không nên giấu tính chất UNKNOWN:** nếu port trả một boolean `true/false`, rất khó phân biệt return, broker NACK, synchronous exception và timeout. Dùng enum + metadata an toàn để hỗ trợ incident reconciliation.
+**Do not hide `UNKNOWN`:** if the port returns a boolean `true/false`, it becomes very hard to distinguish returns, broker NACKs, synchronous exceptions, and timeouts. Use an enum plus safe metadata to support incident reconciliation.
 
-## 17. Kiểm thử migration với CompletableFuture điều khiển được
+## 17. Testing Migrations with Controllable CompletableFutures
 
-### 17.1. Unit test publisher confirm không cần broker
+### 17.1. Unit Testing Publisher Confirms Without a Broker
 
-Mockito có thể capture `CorrelationData` và **tự hoàn tất future** trong test. Điều này xác minh mapping outcome ở application, không kiểm tra thực tế broker confirm.
+Mockito can capture `CorrelationData` and **manually complete the future** in a test. This verifies application outcome mapping, not actual broker confirms.
 
-Giả định dùng `FutureOrderPublisher` ở mục 6:
+Assuming `FutureOrderPublisher` from Section 6:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1260,9 +1260,9 @@ class FutureOrderPublisherTest {
 }
 ```
 
-Trong unit test, `RabbitTemplate` là mock nên `send` không gửi network; future chỉ hoàn tất khi test chủ động `complete(...)`. Nếu API `CorrelationData.Confirm`/`getFuture()` khác trên version đang migrate, cập nhật theo Javadoc của version đó.
+In a unit test, `RabbitTemplate` is mocked so `send` sends nothing over the network; the future only completes when the test explicitly calls `complete(...)`. If the `CorrelationData.Confirm`/`getFuture()` API differs on your target version, update per that version's Javadoc.
 
-### 17.2. Test callback không làm mất exception
+### 17.2. Testing That Callbacks Do Not Lose Exceptions
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1280,7 +1280,7 @@ class CallbackMigrationTest {
 
         CompletableFuture<String> observed =
                 source.whenComplete((result, error) -> {
-                    // Chỉ ghi metric/log, không recover lỗi.
+                    // Record metrics/logs only; do not recover the error.
                 });
 
         source.completeExceptionally(
@@ -1300,16 +1300,16 @@ class CallbackMigrationTest {
 
         assertDoesNotThrow(mistakenlyRecovered::join);
 
-        // Đây là minh họa nguy cơ: future đã trở thành normal completion.
+        // Illustrates the risk: the future has become a normal completion.
     }
 }
 ```
 
-Đây là **unit test cho semantics Java Future**; nó không chứng minh RabbitMQ đã ACK/NACK. Nhưng nó giúp phát hiện sớm một regression quan trọng khi thay callback/error handling.
+This is a **unit test for Java Future semantics**; it does not prove RabbitMQ ACKed/NACKed anything. However, it catches a critical regression early when replacing callbacks/error handling.
 
-### 17.3. Test async listener gắn đúng future
+### 17.3. Testing That Async Listeners Return the Right Future
 
-Ví dụ service mock trả future có thể điều khiển:
+Example mocking the service to return a controllable future:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1342,11 +1342,11 @@ class AsyncOrderListenerUnitTest {
 }
 ```
 
-Unit test chỉ chứng minh listener **trả đúng stage**. Muốn kiểm tra **ACK chờ future hoàn tất** và negative outcome xử lý đúng, bắt buộc dùng integration test với listener container và RabbitMQ thật.
+A unit test only proves that the listener **returns the right stage**. To verify **that ACK waits for future completion** and negative outcomes are handled properly, you must run an integration test with the listener container and a real RabbitMQ broker.
 
-## 18. Integration test: xác minh ACK không đến sớm
+## 18. Integration Tests: Verifying ACK Does Not Happen Early
 
-Một test RabbitMQ thực nên dùng listener/callback có thể điều khiển completion:
+A real RabbitMQ test should use a listener/callback with controllable completion:
 
 ```mermaid
 sequenceDiagram
@@ -1358,69 +1358,69 @@ sequenceDiagram
     T->>Q: Publish eventId=evt-100
     Q->>L: Deliver
     L->>F: Return pending future
-    Note over Q,L: Delivery vẫn chưa được settle thành công
+    Note over Q,L: Delivery is still not settled successfully
     T->>Q: Query unacked/consumer state
     T->>F: complete(null)
     F-->>L: Normal completion
     L-->>Q: ACK via framework/adapter
-    T->>Q: Assert unacked giảm
+    T->>Q: Assert unacked decreased
 ```
 
-Một plan kiểm thử:
+A test plan:
 
-1. Dùng broker test riêng, exchange/queue/binding thật, `prefetch=1` và một consumer để dễ suy luận.
-2. Publish event có `eventId` duy nhất.
-3. Listener trả `CompletableFuture<Void>` chưa hoàn tất.
-4. Chờ điều kiện **delivery đã được giao** bằng latch/metrics, xác minh `unacked=1` và DB chưa commit.
-5. Hoàn tất future thành công **sau khi** tạo business result; chờ broker ACK, xác minh `unacked=0`.
-6. Lặp lại với `completeExceptionally(...)`; xác minh reject/requeue/DLQ theo chính sách.
-7. Kill consumer giữa DB commit và ACK; khởi động lại, xác minh idempotency ngăn side effect trùng.
-8. Test shutdown/scale-in khi future pending để kiểm tra redelivery, timeout và cleanup.
-9. Test future timeout và mất connection để không đánh đồng UNKNOWN với failed-not-sent.
-10. Đối chiếu RabbitMQ metrics/consumer logs và DB để tránh chỉ nhìn một snapshot.
+1. Use a dedicated test broker, real exchange/queue/binding, `prefetch=1`, and a single consumer for clear reasoning.
+2. Publish an event with a unique `eventId`.
+3. Have the listener return an incomplete `CompletableFuture<Void>`.
+4. Wait until **delivery has occurred** using a latch/metrics; assert `unacked=1` and DB has not committed.
+5. Complete the future normally **after** creating the business result; wait for broker ACK and verify `unacked=0`.
+6. Repeat with `completeExceptionally(...)`; verify reject/requeue/DLQ per policy.
+7. Kill the consumer between DB commit and ACK; restart and verify idempotency prevents duplicate side effects.
+8. Test shutdown/scale-in while a future is pending to verify redelivery, timeouts, and cleanup.
+9. Test future timeout and connection loss so UNKNOWN is not conflated with failed-not-sent.
+10. Cross-check RabbitMQ metrics/consumer logs and DB state instead of looking at a single snapshot.
 
-`TestRabbitTemplate` có thể giúp gọi listener trực tiếp mà không có broker, nhưng **không mô phỏng exchange/binding/confirm/consumer ACK thật**. Test về timing ACK và DLQ cần integration.
+`TestRabbitTemplate` can invoke listeners directly without a broker, but **does not simulate real exchanges/bindings/confirms/consumer ACKs**. Testing ACK timing and DLQ behavior requires integration tests.
 
-### 18.1. Không dùng Thread.sleep làm oracle
+### 18.1. Do Not Use Thread.sleep as an Oracle
 
 ```java
 Thread.sleep(300);
 assertEquals(1, queueUnacked);
 ```
 
-dễ flaky: CI chậm, broker/network/timing khác. Dùng Awaitility hoặc polling có timeout hữu hạn; đồng thời bảo đảm sau test queue được dọn, không ảnh hưởng những suite khác.
+This is flaky under slow CI, varying broker/network speeds, or timing differences. Use Awaitility or bounded-timeout polling, and ensure the queue is cleaned up after tests so other suites are unaffected.
 
-### 18.2. Những dữ liệu cần giữ khi so bản cũ và mới
+### 18.2. Data to Preserve When Comparing Old and New Versions
 
-- Số publish attempts, confirmed ACK/NACK, returns, timeout.
-- Số RPC requests, replies, reply timeouts và late replies.
-- Listener delivery/ACK/requeue/DLQ, duplicate rate.
-- DB unique commit count và transaction failures.
-- Thời gian từ event creation đến business commit p50/p95/p99.
-- Số pending futures, executor queue depth, rejected tasks.
-- Connection/channel count, consumer readiness, resource alarms.
+- Publish attempts, confirmed ACK/NACK, returns, and timeout counts.
+- RPC requests, replies, reply timeouts, and late replies.
+- Listener delivery/ACK/requeue/DLQ counts and duplicate rates.
+- DB unique commit counts and transaction failures.
+- Time from event creation to business commit at p50/p95/p99.
+- Pending future counts, executor queue depth, and rejected tasks.
+- Connection/channel counts, consumer readiness, and resource alarms.
 
-Nếu version mới có ít log lỗi hơn nhưng DLQ cao hơn, đó không phải improvement; có thể lỗi bị xử lý khác hoặc bị nuốt ở stage.
+If the new version has fewer error logs while DLQ depth rises, that is not an improvement; errors may simply be routed differently or swallowed in a stage.
 
-## 19. Request/reply, @RabbitListener, publisher confirms: bảng quyết định
+## 19. Request/Reply, @RabbitListener, Publisher Confirms: Decision Table
 
-| Tình huống | API chính | Kiểu async phù hợp | Điều kiện thành công |
+| Scenario | Primary API | Appropriate Async Type | Success Condition |
 |---|---|---|---|
-| Producer chỉ cần gọi gửi | `RabbitTemplate.send` | Không cần future của reply | Không throw đồng bộ, **chưa** đảm bảo broker |
-| Producer cần xác nhận broker | `CorrelationData.getFuture()` | `CompletableFuture<Confirm>` và mapping outcome | Confirm ACK, return được kiểm tra |
-| Producer cần chắc chắn vào đúng queue | Confirm + mandatory returns + topology contract | `CompletionStage<PublishReceipt>` | ACK và không return **cộng** kiểm tra topology/observability |
-| RPC caller chờ kết quả responder | `AsyncRabbitTemplate` | Future reply theo version / CompletableFuture-compatible | Reply nhận đúng correlation và hợp đồng |
-| Consumer xử lý đồng bộ | `@RabbitListener void/DTO` | Không cần | Method xong sau DB commit |
-| Consumer xử lý bất đồng bộ | `@RabbitListener CompletableFuture<?>` | Future phản ánh toàn bộ business work | Future normal completion sau commit |
-| Consumer cần reply bất đồng bộ | `@RabbitListener` + `@SendTo` hoặc reply-to header | Future chứa reply | Business + reply contract hoàn tất phù hợp |
-| Consumer tự ACK | `AcknowledgeMode.MANUAL` + `Channel` | App-owned settlement | ACK/NACK đúng delivery; không double ACK |
-| Reactive consumer | `Mono<?>` nếu version hỗ trợ | Reactor type | Publisher completion/failure được adapter xử lý |
+| Producer only fires send | `RabbitTemplate.send` | No reply future needed | Does not throw synchronously; **not** yet broker-guaranteed |
+| Producer needs broker confirmation | `CorrelationData.getFuture()` | `CompletableFuture<Confirm>` and outcome mapping | Confirm ACK and return checked |
+| Producer must be sure it reached a queue | Confirm + mandatory returns + topology contract | `CompletionStage<PublishReceipt>` | ACK and not returned **plus** topology/observability checks |
+| RPC caller awaits responder result | `AsyncRabbitTemplate` | Version-appropriate / `CompletableFuture`-compatible reply future | Reply received with matching correlation and contract |
+| Consumer processes synchronously | `@RabbitListener void/DTO` | Not needed | Method finishes after DB commit |
+| Consumer processes asynchronously | `@RabbitListener CompletableFuture<?>` | Future representing all business work | Future completes normally after commit |
+| Consumer replies asynchronously | `@RabbitListener` + `@SendTo` or reply-to header | Future holding the reply | Business work + reply contract complete properly |
+| Consumer manually ACKs | `AcknowledgeMode.MANUAL` + `Channel` | App-owned settlement | Proper ACK/NACK per delivery; no double ACK |
+| Reactive consumer | `Mono<?>` if supported by version | Reactor type | Publisher completion/failure handled by adapter |
 
-**Ghi nhớ:** “đã nhận reply” khác “broker đã confirm publish”, và “listener future thành công” khác “consumer ACK đã được broker quan sát” nếu còn một khoảng lỗi giữa hai thời điểm.
+**Remember:** "received a reply" differs from "broker confirmed publish", and "listener future succeeded" differs from "consumer ACK observed by broker" if a failure window remains between the two points.
 
-## 20. Những anti-pattern cần kiểm tra trong code đã migrate
+## 20. Anti-Patterns to Check in Migrated Code
 
-### Anti-pattern 1 — Blocking để khỏi đổi public API
+### Anti-Pattern 1 — Blocking to Avoid Changing Public APIs
 
 ```java
 public Quote quote(String productId) {
@@ -1428,42 +1428,42 @@ public Quote quote(String productId) {
 }
 ```
 
-Đây là boundary **blocking**. Nó có thể chấp nhận ở một job đồng bộ có timeout/giới hạn concurrency, nhưng không nên được gọi là async migration. Nếu đang ở listener/Netty request thread, có thể giảm throughput hoặc gây deadlock.
+This is a **blocking** boundary. It may be acceptable in a synchronous batch job with timeouts/concurrency bounds, but should not be called an async migration. On listener or Netty request threads, it can degrade throughput or cause deadlocks.
 
-### Anti-pattern 2 — whenComplete rồi return stage nguồn sai
+### Anti-Pattern 2 — Calling whenComplete and Returning the Wrong Source Stage
 
 ```java
 CompletableFuture<Void> business = applyAsync(command);
 
 business.whenComplete((v, e) -> updateMandatoryAudit(e));
 
-// Nếu audit là một phần công việc bắt buộc,
-// return business không đợi audit stage hoàn tất.
+// If audit is a mandatory part of the work,
+// returning business does not wait for the audit stage to finish.
 return business;
 ```
 
-Nếu `updateMandatoryAudit` là bước phải hoàn tất trước ACK, return stage dẫn xuất `business.whenComplete(...)` hoặc một `thenCompose`/transaction outbox thích hợp. Nếu audit chỉ là observability best effort, giữ side effect riêng nhưng chặn exception như mục 7.
+If `updateMandatoryAudit` must finish before ACK, return the derived stage `business.whenComplete(...)` or an appropriate `thenCompose`/transactional outbox. If auditing is only best-effort observability, keep the side effect isolated and catch exceptions as shown in Section 7.
 
-### Anti-pattern 3 — complete ngay sau schedule
+### Anti-Pattern 3 — Completing Immediately After Scheduling
 
 ```java
 CompletableFuture<Void> result = new CompletableFuture<>();
 executor.execute(() -> process(command));
-result.complete(null); // Future success trước khi process xong.
+result.complete(null); // Future succeeds before process finishes.
 return result;
 ```
 
-Đây là đường **ACK sớm** với async listener.
+This creates a **premature ACK** path in an async listener.
 
-### Anti-pattern 4 — exceptional fallback trả null
+### Anti-Pattern 4 — Exceptional Fallback Returning null
 
 ```java
 return process(command).exceptionally(error -> null);
 ```
 
-Nếu failure cần NACK/retry, code này đã biến lỗi thành success.
+If failure requires NACK/retry, this code turns errors into success.
 
-### Anti-pattern 5 — retry future object thay vì retry operation
+### Anti-Pattern 5 — Retrying the Future Object Instead of the Operation
 
 ```java
 for (int attempt = 0; attempt < 3; attempt++) {
@@ -1472,29 +1472,29 @@ for (int attempt = 0; attempt < 3; attempt++) {
 }
 ```
 
-Cùng future đã thất bại sẽ không tự khởi chạy lại. Retry cần **gọi tạo operation/future mới** có backoff, deadline và idempotency.
+Re-joining the same failed future will not re-run the operation. Retrying must **invoke a new operation/future** with backoff, deadlines, and idempotency.
 
-### Anti-pattern 6 — không giới hạn in-flight
+### Anti-Pattern 6 — Unbounded In-Flight Work
 
 ```java
 events.forEach(e -> templatePublisher.publish(e));
 ```
 
-Khi publisher đang chậm, futures/payload có thể tăng vô hạn. Dùng bounded dispatcher/outbox relay.
+When the publisher slows down, futures/payloads can grow without bound. Use a bounded dispatcher/outbox relay.
 
-### Anti-pattern 7 — hoàn tất future bằng publisher confirm rồi xóa outbox của cả workflow
+### Anti-Pattern 7 — Completing the Future on Publisher Confirm and Deleting the Entire Workflow Outbox
 
-Confirm của một publish không chứng minh consumer đã xử lý hoặc các destination còn lại đã nhận. Outbox có thể đánh dấu **đã xác nhận publish tới destination** theo hợp đồng, nhưng business saga còn cần trạng thái riêng.
+One publish confirm does not prove the consumer processed the event or that other destinations received it. An outbox can mark **publish confirmed for a destination** per contract, while the business saga still tracks its own state.
 
-### Anti-pattern 8 — nhầm ACK của Rabbit với HTTP 202
+### Anti-Pattern 8 — Confusing Rabbit ACK with HTTP 202
 
-HTTP API trả `202 Accepted` có thể chỉ nói request đã được chấp nhận vào hàng đợi. Nó không thay thế publisher confirm hoặc consumer DB commit. Định nghĩa SLA rõ và trả correlation ID để truy vấn trạng thái.
+An HTTP API returning `202 Accepted` may only mean the request was accepted into a queue. It does not replace publisher confirms or consumer DB commits. Define SLAs clearly and return a correlation ID for status queries.
 
-## 21. Kế hoạch rollout theo phiên bản và hợp đồng
+## 21. Version- and Contract-Driven Rollout Plan
 
-### 21.1. Baseline trước nâng cấp
+### 21.1. Pre-Upgrade Baseline
 
-Ghi một bảng với các trường:
+Record a sheet with these fields:
 
 ```text
 Runtime:
@@ -1504,7 +1504,7 @@ Runtime:
   Spring AMQP:
   RabbitMQ Java Client:
   RabbitMQ Server:
-  Reactor (nếu có):
+  Reactor (if any):
 
 APIs:
   ListenableFuture call sites:
@@ -1523,171 +1523,171 @@ Measurements:
   Pending future count:
 ```
 
-Chỉ sau khi có baseline mới đổi dependency và code. Nếu ứng dụng không có observability, đây là lúc bổ sung metrics trong một bước thay đổi **độc lập** để phân biệt regression.
+Only change dependencies and code after capturing the baseline. If the application lacks observability, add metrics in an **independent** step first so regressions can be isolated.
 
-### 21.2. Staging upgrade
+### 21.2. Staging Upgrade
 
-- Compile + unit test tất cả future signatures mới.
-- Test `CorrelationData.getFuture()` bằng controllable futures và RabbitMQ thật.
-- Test returned unroutable khi `mandatory=true`.
-- Test một RPC thành công, RPC timeout, late reply và exception tại responder.
-- Test async listener success/exception và ACK timing với RabbitMQ thật.
-- Test redelivery sau crash giữa DB commit và ACK.
-- Test context propagation, executor saturation và graceful shutdown.
-- Test route qua exchange/queue/binding hiện tại không thay đổi khi refactor.
+- Compile and unit-test all new future signatures.
+- Test `CorrelationData.getFuture()` with controllable futures and a real RabbitMQ broker.
+- Test unroutable returns with `mandatory=true`.
+- Test successful RPC, RPC timeout, late reply, and responder exceptions.
+- Test async listener success/exception and ACK timing with a real RabbitMQ broker.
+- Test redelivery after a crash between DB commit and ACK.
+- Test context propagation, executor saturation, and graceful shutdown.
+- Test routing across existing exchanges/queues/bindings unchanged by the refactor.
 
-### 21.3. Canary production
+### 21.3. Production Canary
 
-Giới hạn một phần pod/traffic hoặc một queue riêng nếu kiến trúc hỗ trợ. Quan sát:
+Limit to a subset of pods/traffic or a separate queue if supported by the architecture. Watch:
 
-- Unexpected publisher returns hoặc confirm timeouts.
-- Pending/in-flight futures tăng.
-- Listener `unacked` không giảm.
-- Retry/DLQ/duplicate rate tăng.
-- DB applied event rate giảm.
-- RPC replies timeout dù requests vẫn đến.
-- CPU/threads/executor queue tăng do callback blocking.
+- Unexpected publisher returns or confirm timeouts.
+- Growing pending/in-flight futures.
+- Listener `unacked` not draining.
+- Increasing retry/DLQ/duplicate rates.
+- Dropping DB applied-event rates.
+- RPC replies timing out while requests still arrive.
+- Rising CPU/threads/executor queues from blocking callbacks.
 
-Nếu những metric đó vượt ngưỡng, rollback phiên bản/traffic theo runbook, nhưng không purge queue hoặc tự đổi event IDs. Một rollback có thể khiến event/schema version mới và cũ chạy song song; cần backward/forward compatibility của message schema.
+If those metrics exceed thresholds, roll back version/traffic per runbook, but never purge queues or change event IDs. A rollback can cause old and new event/schema versions to run concurrently, requiring backward/forward message schema compatibility.
 
-## 22. Bài thực hành
+## 22. Hands-On Exercises
 
-### Bài 1 — Tìm đúng future type
+### Exercise 1 — Identify the Exact Future Type
 
-Cho một codebase mẫu có `Future`, Spring `ListenableFuture` và `CompletableFuture`. Lập bảng import, return type và nơi thực sự hoàn tất của từng future. Phân biệt Spring ListenableFuture với Guava ListenableFuture.
+Given a sample codebase containing `Future`, Spring `ListenableFuture`, and `CompletableFuture`, build a table of imports, return types, and where each future actually completes. Distinguish Spring `ListenableFuture` from Guava `ListenableFuture`.
 
-**Kết quả:** không migrate chỉ bằng search-and-replace tên method.
+**Outcome:** do not migrate solely by search-and-replacing method names.
 
-### Bài 2 — Từ addCallback sang whenComplete
+### Exercise 2 — From addCallback to whenComplete
 
-Viết hai unit test: callback được gọi khi success và khi exception. Đảm bảo future dẫn xuất từ `whenComplete` vẫn lỗi khi upstream fail.
+Write two unit tests: callback invoked on success and on exception. Ensure the future derived from `whenComplete` still fails when upstream fails.
 
-**Kết quả:** không nuốt exception.
+**Outcome:** errors are not swallowed.
 
-### Bài 3 — whenComplete vs handle vs exceptionally
+### Exercise 3 — whenComplete vs. handle vs. exceptionally
 
-Tạo `CompletableFuture.failedFuture(new IllegalStateException(...))`. Quan sát kết quả của ba operator. Chứng minh `exceptionally(error -> null)` làm failed future thành normal completion.
+Create `CompletableFuture.failedFuture(new IllegalStateException(...))`. Observe the results of all three operators. Demonstrate how `exceptionally(error -> null)` turns a failed future into a normal completion.
 
-**Kết quả:** mô tả rủi ro ACK sớm trong listener.
+**Outcome:** articulate the risk of premature ACK in listeners.
 
-### Bài 4 — thenApply và thenCompose
+### Exercise 4 — thenApply and thenCompose
 
-Dùng hai thao tác giả `loadOrderAsync` và `chargeAsync`. So sánh return type của `thenApply(chargeAsync)` và `thenCompose(chargeAsync)`.
+Use two mock operations `loadOrderAsync` and `chargeAsync`. Compare the return types of `thenApply(chargeAsync)` and `thenCompose(chargeAsync)`.
 
-**Kết quả:** future cuối chỉ complete khi charge xong.
+**Outcome:** the final future only completes once charging finishes.
 
-### Bài 5 — CorrelationData publisher confirm
+### Exercise 5 — CorrelationData Publisher Confirm
 
-Tạo `FutureOrderPublisher`, dùng Mockito capture `CorrelationData`. Hoàn tất future với ACK và NACK, assert outcome từng tình huống.
+Create `FutureOrderPublisher` and use Mockito to capture `CorrelationData`. Complete the future with ACK and NACK, asserting the outcome for each case.
 
-**Kết quả:** không dùng `RabbitTemplate.send` return làm broker success.
+**Outcome:** do not use `RabbitTemplate.send` returning as broker success.
 
-### Bài 6 — Confirm ACK nhưng returned
+### Exercise 6 — Confirm ACK Yet Returned
 
-Provision direct exchange/queue/binding trong RabbitMQ test, bật mandatory/returns. Publish routing key sai. Quan sát confirm ACK và returned message theo `CorrelationData`.
+Provision a direct exchange/queue/binding in a test RabbitMQ instance with mandatory/returns enabled. Publish with a mismatched routing key. Observe confirm ACK and the returned message on `CorrelationData`.
 
-**Kết quả:** phân biệt confirmed với routed.
+**Outcome:** distinguish confirmed from routed.
 
-### Bài 7 — Publish timeout là UNKNOWN
+### Exercise 7 — Publish Timeout as UNKNOWN
 
-Giả lập confirm bị trì hoãn quá deadline. Đảm bảo trạng thái publish **không bị gắn là chắc chắn chưa gửi**; thử retry cùng event ID và kiểm tra consumer idempotent.
+Simulate confirm delayed beyond the deadline. Ensure publish state **is not marked definitively unsent**; retry with the same event ID and verify consumer idempotency.
 
-**Kết quả:** không tạo side effect trùng khi mạng lỗi.
+**Outcome:** no duplicate side effects under network failure.
 
-### Bài 8 — AsyncRabbitTemplate reply
+### Exercise 8 — AsyncRabbitTemplate Reply
 
-Tạo RPC responder trả String/DTO với converter thích hợp, dùng `AsyncRabbitTemplate` request/reply future. Thử reply thành công, timeout và responder lỗi.
+Create an RPC responder returning a String/DTO with a matching converter and call it using `AsyncRabbitTemplate` request/reply futures. Test successful reply, timeout, and responder error.
 
-**Kết quả:** phân biệt reply future với publisher confirm future.
+**Outcome:** distinguish the reply future from the publisher confirm future.
 
-### Bài 9 — Listener void fire-and-forget
+### Exercise 9 — Fire-and-Forget void Listener
 
-Viết listener `void` gọi một phương thức async rồi return. Ghi thời điểm listener return, business commit và broker ACK trong integration test.
+Write a `void` listener that calls an async method and returns. Record listener return time, business commit time, and broker ACK time in an integration test.
 
-**Kết quả:** tái hiện nguy cơ ACK trước commit.
+**Outcome:** reproduce the risk of ACK before commit.
 
-### Bài 10 — Listener trả CompletableFuture
+### Exercise 10 — Listener Returning CompletableFuture
 
-Đổi listener ở bài 9 thành `CompletableFuture<Void>` được adapter version hỗ trợ. Cho future pending trong vài giây, quan sát `unacked`; complete sau DB commit.
+Change the listener from Exercise 9 to return a `CompletableFuture<Void>` supported by your adapter version. Keep the future pending for several seconds and observe `unacked`; complete it after DB commit.
 
-**Kết quả:** ACK diễn ra theo hoàn tất future, không theo thời điểm listener method trả về.
+**Outcome:** ACK occurs upon future completion, not when the listener method returns.
 
-### Bài 11 — Future lỗi và retry/DLQ
+### Exercise 11 — Failed Future and Retry/DLQ
 
-Cho async listener future hoàn tất exceptionally vì DB timeout, rồi lỗi schema không khôi phục được. Kiểm tra retry giới hạn, backoff, DLQ và không ACK thành công nhầm.
+Make the async listener future complete exceptionally for a DB timeout and then for an unrecoverable schema error. Verify bounded retries, backoff, DLQ routing, and no accidental success ACK.
 
-**Kết quả:** lỗi được phân loại đúng, không requeue vô hạn.
+**Outcome:** errors are classified properly without infinite requeuing.
 
-### Bài 12 — @Transactional và async thread
+### Exercise 12 — @Transactional and Async Threads
 
-Tạo `@Transactional` trên method listener rồi chạy DB update qua `runAsync`; quan sát ranh giới transaction. Chuyển nghiệp vụ sang bean `TransactionalOrderWorker` riêng được Spring proxy.
+Put `@Transactional` on a listener method and run DB updates via `runAsync`; observe transaction boundaries. Move the business logic to a separate `TransactionalOrderWorker` bean proxied by Spring.
 
-**Kết quả:** commit xảy ra trong thread thực thi đúng transaction, future không thành công trước commit.
+**Outcome:** commits happen on the execution thread inside the proper transaction, and the future does not succeed before commit.
 
-### Bài 13 — Giới hạn executor và pending futures
+### Exercise 13 — Bounding Executors and Pending Futures
 
-Giả lập broker confirmations chậm và event burst. So sánh trạng thái heap/pending futures trước và sau khi dùng bounded dispatcher; kiểm thử exception/cancel/timeout để permit không bị rò.
+Simulate slow broker confirmations and event bursts. Compare heap/pending futures before and after using a bounded dispatcher; test exceptions/cancellations/timeouts to verify permits do not leak.
 
-**Kết quả:** async không đồng nghĩa unlimited concurrency.
+**Outcome:** async does not mean unlimited concurrency.
 
-### Bài 14 — Async RPC cancellation
+### Exercise 14 — Async RPC Cancellation
 
-Hủy future của request/reply ở caller sau khi request đã publish. Quan sát responder vẫn có thể xử lý. Thiết kế idempotency key hoặc cancel command chính thức.
+Cancel a request/reply future on the caller after the request is published. Observe that the responder may still process it. Design an idempotency key or formal cancel command.
 
-**Kết quả:** cancellation của future không rollback broker.
+**Outcome:** cancelling a future does not roll back the broker.
 
-### Bài 15 — Metrics và thread context
+### Exercise 15 — Metrics and Thread Context
 
-Gắn trace/event ID ở request thread, dùng `thenComposeAsync` trên executor riêng. Xác minh trace context không tự được bảo đảm, áp context propagation đúng cách. Không gắn event ID làm Prometheus label.
+Attach a trace/event ID on the request thread and use `thenComposeAsync` on a dedicated executor. Verify trace context is not preserved automatically, and apply context propagation properly. Do not use event ID as a Prometheus label.
 
-**Kết quả:** có trace xuyên thread mà không gây high cardinality.
+**Outcome:** traces propagate across threads without causing high cardinality.
 
-### Bài 16 — Canaries và rollback
+### Exercise 16 — Canaries and Rollback
 
-Lập migration checklist từ ListenableFuture/ConfirmCallback sang CompletableFuture/CorrelationData và listener async, xác định ba metric phải theo dõi, một điều kiện rollback và một kiểm thử duplicate bắt buộc.
+Create a migration checklist from `ListenableFuture`/`ConfirmCallback` to `CompletableFuture`/`CorrelationData` and async listeners, specifying three metrics to monitor, one rollback condition, and one mandatory duplicate test.
 
-**Kết quả:** một kế hoạch nâng cấp **có thể kiểm chứng** và **có thể quay lại**, không chỉ compile pass.
+**Outcome:** a **verifiable** and **reversible** upgrade plan, not just a clean compile.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. `java.util.concurrent.Future` và `CompletableFuture` khác nhau ở tính năng composition gì?
-2. Spring `ListenableFuture` khác Guava `ListenableFuture` ở package nào?
-3. Vì sao không thể thay `addCallback` bằng một lệnh `whenComplete` mà không xem cách xử lý exception?
-4. `whenComplete`, `handle` và `exceptionally` ảnh hưởng outcome thế nào?
-5. `thenApply` và `thenCompose` khác nhau khi callback trả một future mới ra sao?
-6. Publisher confirm future của `CorrelationData` hoàn tất ở ranh giới nào?
-7. `CorrelationData.getReturned()` khác `confirm.isAck()` ở ý nghĩa nào?
-8. Vì sao publisher confirm ACK có thể xuất hiện cùng unroutable return?
-9. Timeout chờ confirm có chứng minh message chưa đến broker không?
-10. Vì sao `AsyncRabbitTemplate.convertSendAndReceive` future không phải consumer ACK?
-11. RPC reply timeout có bảo đảm responder chưa xử lý command không?
-12. Hủy một RPC future có tự hủy message đang ở RabbitMQ không?
-13. Nếu `@RabbitListener void` gọi method async rồi return, ACK có thể xảy ra lúc nào?
-14. Khi listener trả `CompletableFuture<Void>`, đâu là thời điểm adapter biết kết quả nghiệp vụ?
-15. Vì sao không nên tự `basicAck` lần nữa khi framework đã quản lý ACK theo async return?
-16. `@Transactional` trên listener thread có tự áp cho future chạy trên worker thread không?
-17. Vì sao `exceptionally(error -> null)` nguy hiểm cho ACK/NACK?
-18. Khi future bị complete exceptionally, gọi `get()` lần nữa có retry operation không?
-19. `CompletableFuture.join()` có nonblocking không?
-20. Một callback `whenComplete` ném lỗi có thể tác động tới future dẫn xuất thế nào?
-21. Tăng async concurrency và prefetch cùng lúc có thể gây vấn đề gì cho DB?
-22. Tại sao cần tách business event ID và publish attempt ID?
-23. Có thể dùng chỉ Mockito để khẳng định consumer ACK sau khi future hoàn tất không?
-24. Test broker thực nào quan trọng nhất trước khi đưa async listener mới vào production?
-25. Vì sao không được suy Future completion là exactly-once end-to-end delivery?
+1. How do `java.util.concurrent.Future` and `CompletableFuture` differ in composition capabilities?
+2. Which package distinguishes Spring `ListenableFuture` from Guava `ListenableFuture`?
+3. Why can you not replace `addCallback` with `whenComplete` without checking how exceptions are handled?
+4. How do `whenComplete`, `handle`, and `exceptionally` affect the outcome?
+5. How do `thenApply` and `thenCompose` differ when a callback returns a new future?
+6. At what boundary does `CorrelationData`'s publisher confirm future complete?
+7. How does `CorrelationData.getReturned()` differ in meaning from `confirm.isAck()`?
+8. Why can a publisher confirm ACK appear alongside an unroutable return?
+9. Does a timeout waiting for confirm prove the message never reached the broker?
+10. Why is the `AsyncRabbitTemplate.convertSendAndReceive` future not a consumer ACK?
+11. Does an RPC reply timeout guarantee the responder has not processed the command?
+12. Does cancelling an RPC future automatically cancel the message in RabbitMQ?
+13. If `@RabbitListener void` calls an async method and returns, when can ACK occur?
+14. When a listener returns `CompletableFuture<Void>`, when does the adapter learn the business outcome?
+15. Why should you not call `basicAck` manually again when the framework manages ACKs via async return?
+16. Does `@Transactional` on the listener thread automatically apply to a future running on a worker thread?
+17. Why is `exceptionally(error -> null)` dangerous for ACK/NACK?
+18. Once a future has completed exceptionally, does calling `get()` again retry the operation?
+19. Is `CompletableFuture.join()` nonblocking?
+20. How can a `whenComplete` callback that throws an error affect the derived future?
+21. What problems can raising async concurrency and prefetch together cause for the DB?
+22. Why must you separate business event IDs from publish attempt IDs?
+23. Can you use Mockito alone to prove consumer ACK happens after future completion?
+24. What real-broker test is most critical before shipping a new async listener to production?
+25. Why must future completion never be assumed to mean end-to-end exactly-once delivery?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Không có một “future RabbitMQ” chung:** publisher confirm, RPC reply và async listener return có **ranh giới thành công khác nhau**.
-- Khi chuyển `ListenableFuture.addCallback` sang `CompletableFuture`, chọn `whenComplete`/`handle`/`thenCompose` theo semantics; tránh `exceptionally(error -> null)` biến lỗi thành success.
-- Với **RabbitTemplate publisher confirms**, dùng `CorrelationData.getFuture()` và kiểm tra cả `confirm.isAck()` lẫn `getReturned()`; ACK chỉ nói broker đã confirm, không chứng minh queue/consumer/DB hoàn thành.
-- Với **AsyncRabbitTemplate**, future thường đại diện cho **RPC reply**; timeout/cancel ở caller không rollback side effect phía responder.
-- Với **@RabbitListener trả CompletableFuture**, future phải đại diện cho **toàn bộ công việc đến DB commit**; cấu hình/manual ACK semantics của adapter đúng phiên bản, không double ACK.
-- **Executor, transaction, context propagation, timeout và in-flight limits** là một phần của migration, không phải phần “tối ưu sau”.
-- **Có thể redeliver ở crash window giữa DB commit và ACK**; event ID ổn định, outbox/inbox, idempotency và retry/DLQ có giới hạn vẫn cần thiết.
-- Nâng cấp an toàn cần **compile theo BOM, unit test controlled futures, broker integration, canary metrics và rollback plan**.
+- **There is no single "RabbitMQ future":** publisher confirms, RPC replies, and async listener returns have **different success boundaries**.
+- When migrating `ListenableFuture.addCallback` to `CompletableFuture`, choose `whenComplete`/`handle`/`thenCompose` by semantics; avoid `exceptionally(error -> null)` turning errors into success.
+- For **`RabbitTemplate` publisher confirms**, use `CorrelationData.getFuture()` and check both `confirm.isAck()` and `getReturned()`; ACK only means the broker confirmed receipt, not that the queue/consumer/DB finished.
+- For **`AsyncRabbitTemplate`**, the future typically represents the **RPC reply**; caller timeout/cancel does not roll back side effects on the responder.
+- For **`@RabbitListener` returning `CompletableFuture`**, the future must represent **all work through DB commit**; configure manual ACK semantics per your exact adapter version and avoid double ACKs.
+- **Executors, transactions, context propagation, timeouts, and in-flight limits** are part of the migration, not "later optimizations".
+- **Redelivery can occur in the crash window between DB commit and ACK**; stable event IDs, outbox/inbox, idempotency, and bounded retry/DLQ remain essential.
+- Safe upgrades require **BOM-aligned compilation, controllable-future unit tests, broker integration tests, canary metrics, and a rollback plan**.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP — Reference Documentation](https://docs.spring.io/spring-amqp/reference/)
 - [Spring AMQP — RabbitTemplate, Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html)

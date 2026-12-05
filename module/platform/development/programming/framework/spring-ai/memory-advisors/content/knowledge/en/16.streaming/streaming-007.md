@@ -1,92 +1,92 @@
-# Tránh gọi repository chặn luồng trên luồng xử lý phản ứng trong Spring AI Streaming
+# Avoiding Blocking Repository Calls on Reactive Threads in Spring AI Streaming
 
-## 1. Vấn đề thực tế: streaming token vẫn có thể bị nghẽn vì bộ nhớ
+## 1. Real-World Problem: Token Streaming Can Still Stall Because of Memory
 
-Một ứng dụng Spring WebFlux trả lời câu hỏi bằng `ChatClient.stream().content()`. Trình duyệt nhận từng đoạn văn bản liên tục qua Server-Sent Events (SSE). Nhóm phát triển bổ sung bộ nhớ hội thoại bằng `ChatMemory` và một repository JDBC để nhớ thông tin sau khi ứng dụng restart.
+A Spring WebFlux application answers questions using `ChatClient.stream().content()`. The browser receives incremental text chunks via Server-Sent Events (SSE). The team adds conversational memory using `ChatMemory` and a JDBC repository to retain context across application restarts.
 
-Ban đầu chatbot hoạt động bình thường. Khi nhiều người dùng gửi câu hỏi cùng lúc, các kết nối SSE chậm bất thường, request khác cũng tăng độ trễ. Quan sát thread cho thấy một số luồng xử lý reactive đang chờ kết nối database.
+Initially the chatbot runs smoothly. When many users send questions concurrently, SSE connections slow down abnormally and unrelated requests also see rising latency. Thread inspection reveals several reactive threads blocked waiting for database connections.
 
-Vấn đề không nằm ở việc “streaming không hỗ trợ memory”. Nó nằm ở chỗ **một lời gọi truy xuất bộ nhớ đồng bộ có thể giữ luồng Reactor đang phải phục vụ nhiều kết nối**.
+The issue is not "streaming doesn't support memory." The issue is that **a synchronous memory lookup can hold a Reactor thread that is supposed to serve many concurrent connections**.
 
-Ví dụ kiểu mã cần tránh:
+Pattern to avoid:
 
 ```java
 Flux<String> reply(String conversationId, String question) {
-    // NGUY HIỂM trong endpoint WebFlux nếu backend memory dùng I/O đồng bộ:
+    // DANGEROUS in a WebFlux endpoint if the memory backend uses synchronous I/O:
     List<Message> history = chatMemory.get(conversationId);
 
-    // Mã mới trả Flux, nhưng thao tác đọc phía trên đã chặn caller.
+    // The method returns a Flux, yet the read above already blocked the caller.
     return callModelWithHistory(history, question);
 }
 ```
 
-Ngược lại, một Advisor **tích hợp sẵn** của Spring AI có thể đã thực hiện việc chuyển scheduler thích hợp cho nhánh streaming. Vì vậy không nên sửa dựa trên giả định “cứ có `ChatMemoryRepository` là chắc chắn block event loop”. Cần phân biệt **API lưu trữ đồng bộ**, **vị trí gọi**, **scheduler của Advisor** và **luồng thực tế thực thi**.
+Conversely, a **built-in** Spring AI Advisor may already perform appropriate scheduler offloading for the streaming branch. Do not apply fixes assuming "any `ChatMemoryRepository` definitely blocks the event loop." Distinguish **synchronous storage APIs**, **call sites**, **Advisor schedulers**, and the **actual executing threads**.
 
-Bài thuộc chương **Streaming** của module **SPRING_AI_MEMORY_ADVISORS**. Module học quản lý ngữ cảnh hội thoại trong Spring AI bằng `ChatMemory`, `ChatMemoryRepository`, Memory Advisor gắn với `ChatClient`, giới hạn cửa sổ ngữ cảnh, truy hồi ngữ nghĩa qua Vector Store, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+This lesson belongs to the **Streaming** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module covers managing conversational context in Spring AI using `ChatMemory`, `ChatMemoryRepository`, Memory Advisors on `ChatClient`, context window limits, semantic retrieval via Vector Store, and controlling privacy, cost, and consistency.
 
-**Mục tiêu bài:** nhận diện và loại bỏ việc gọi repository chặn luồng **trực tiếp trên luồng xử lý phản ứng**, mà vẫn giữ đúng vai trò message, vòng đời lưu phản hồi và hành vi streaming.
+**Lesson goal:** identify and eliminate blocking repository calls **directly on reactive processing threads**, while preserving message roles, response persistence lifecycles, and streaming behavior.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt reactive publisher với thao tác I/O thực sự không chặn.
-2. Xác định những vị trí đọc/ghi `ChatMemory` có nguy cơ chặn luồng.
-3. Kiểm tra scheduler của Memory Advisor tích hợp sẵn trên phiên bản Spring AI đang dùng.
-4. Dùng `Mono.fromCallable(...)` hoặc `Mono.fromRunnable(...)` kết hợp `Schedulers.boundedElastic()` để cô lập thao tác đồng bộ do ứng dụng tự viết.
-5. Hiểu khác biệt `subscribeOn` và `publishOn`, đặc biệt khi xây một `Flux` nhiều bước.
-6. Thiết kế chính sách ghi memory khi stream hoàn tất, bị hủy, lỗi hoặc retry.
-7. Kiểm thử thread, độ trễ, backpressure, tính nhất quán và phân quyền theo `conversationId`.
+1. Distinguish a reactive publisher from genuinely non-blocking I/O operations.
+2. Identify `ChatMemory` read/write sites that risk blocking threads.
+3. Verify the scheduler used by built-in Memory Advisors on your active Spring AI version.
+4. Use `Mono.fromCallable(...)` or `Mono.fromRunnable(...)` with `Schedulers.boundedElastic()` to isolate application-written synchronous operations.
+5. Understand the difference between `subscribeOn` and `publishOn`, especially when building multi-step `Flux` pipelines.
+6. Design memory persistence policies for stream completion, cancellation, errors, and retries.
+7. Test threads, latency, backpressure, consistency, and authorization by `conversationId`.
 
-## 2. Reactor “không chặn” nghĩa là gì?
+## 2. What Does Reactor "Non-Blocking" Mean?
 
-WebFlux và Project Reactor dùng các kiểu `Mono<T>` hoặc `Flux<T>` để mô tả luồng dữ liệu bất đồng bộ. Với một mô hình xử lý dựa trên event loop, một nhóm nhỏ thread có thể phục vụ nhiều kết nối trong lúc chờ I/O mạng.
+WebFlux and Project Reactor use `Mono<T>` and `Flux<T>` to model asynchronous data streams. Under an event-loop execution model, a small pool of threads serves many connections while waiting on network I/O.
 
-Khi một thread event loop phải đợi một truy vấn JDBC hoặc một lời gọi HTTP đồng bộ, nó không thể tiếp tục xử lý các sự kiện khác trong khoảng chờ đó. Hậu quả có thể là latency tăng cho cả những request không liên quan.
+When an event-loop thread waits on a JDBC query or a synchronous HTTP call, it cannot process other events during that wait. Consequently, latency rises even for unrelated requests.
 
 ```mermaid
 flowchart TD
-    R[Request WebFlux / SSE] --> E[Reactor event-loop]
-    E --> A[Chuẩn bị prompt]
-    A --> B{Đọc memory bằng cách nào?}
-    B -->|Gọi JDBC đồng bộ ngay trên event-loop| X[Thread chờ DB]
-    X --> Y[Giảm khả năng phục vụ request khác]
-    B -->|Offload thao tác đồng bộ| W[boundedElastic worker]
+    R[WebFlux / SSE Request] --> E[Reactor event-loop]
+    E --> A[Prepare prompt]
+    A --> B{How is memory read?}
+    B -->|Synchronous JDBC directly on event-loop| X[Thread waits on DB]
+    X --> Y[Degrades capacity for other requests]
+    B -->|Offload synchronous work| W[boundedElastic worker]
     W --> DB[(ChatMemoryRepository)]
     DB --> W
-    W --> N[Tiếp tục reactive pipeline]
+    W --> N[Resume reactive pipeline]
     N --> M[ChatModel streaming]
-    M --> S[SSE đến client]
+    M --> S[SSE to client]
 ```
 
-### Lưu ý về bản chất của các kiểu Reactor
+### Note on the Nature of Reactor Types
 
-Chỉ vì một phương thức trả `Mono` hay `Flux` **không đủ** để kết luận nó không chặn.
+Merely returning `Mono` or `Flux` **is insufficient** to prove a method is non-blocking.
 
-Ví dụ:
+For example:
 
 ```java
 Mono<List<Message>> historyMono = Mono.just(chatMemory.get(id));
 ```
 
-`chatMemory.get(id)` được **thực thi ngay** để tạo đối số cho `Mono.just(...)`. Nếu thao tác này chạm JDBC đồng bộ, thread gọi phương thức vẫn bị chặn trước khi `Mono` được tạo.
+`chatMemory.get(id)` executes **eagerly** to produce the argument to `Mono.just(...)`. If that call hits synchronous JDBC, the calling thread blocks before the `Mono` is even constructed.
 
-Tương tự, bên trong `map(...)` hoặc `doOnNext(...)`, gọi trực tiếp `repository.save(...)` vẫn là lời gọi đồng bộ; không phải cứ nằm trong một operator Reactor là tự trở nên bất đồng bộ.
+Similarly, inside `map(...)` or `doOnNext(...)`, calling `repository.save(...)` directly remains a synchronous call; sitting inside a Reactor operator does not automatically make blocking I/O asynchronous.
 
-## 3. ChatClient streaming và repository là hai loại công việc khác nhau
+## 3. ChatClient Streaming and Repositories Are Different Kinds of Work
 
-Trong Spring AI, `ChatClient` cung cấp đường gọi streaming thường gặp:
+In Spring AI, `ChatClient` provides the standard streaming call path:
 
 ```java
 Flux<String> output = chatClient.prompt()
-        .user("Giải thích sự khác nhau giữa ChatMemory và Vector Store.")
+        .user("Explain the difference between ChatMemory and Vector Store.")
         .stream()
         .content();
 ```
 
-`Flux<String>` cung cấp các đoạn text trong quá trình model sinh phản hồi, khi nhà cung cấp và model hỗ trợ streaming. Đây không phải một `String` hoàn chỉnh ngay lập tức.
+`Flux<String>` emits text segments while the model generates a response, provided the provider and model support streaming. It is not an immediate complete `String`.
 
-Trong khi đó, API `ChatMemory` legacy có các thao tác dạng đồng bộ:
+Meanwhile, the legacy `ChatMemory` API exposes synchronous operations:
 
 ```java
 List<Message> history = chatMemory.get(conversationId);
@@ -94,23 +94,23 @@ chatMemory.add(conversationId, messages);
 chatMemory.clear(conversationId);
 ```
 
-Backend của `ChatMemoryRepository` có thể là in-memory hoặc cơ sở dữ liệu dùng driver đồng bộ. Các method `get`/`add` trong giao diện trên **không trả publisher** và không tự biểu đạt thời điểm hoàn tất bất đồng bộ cho Reactor.
+The backend behind `ChatMemoryRepository` may be in-memory or a database using a synchronous driver. The `get`/`add` methods in that interface **do not return publishers** and do not express asynchronous completion to Reactor.
 
-| Thành phần | Hình thức API thường gặp | Vị trí cần chú ý |
+| Component | Typical API Shape | What to Watch |
 | --- | --- | --- |
-| `ChatClient.stream().content()` | `Flux<String>` | Provider streaming, subscription, cancel |
-| `ChatMemory.get(id)` | `List<Message>` | Có thể đọc database đồng bộ |
-| `ChatMemory.add(id, messages)` | `void` | Có thể đọc/ghi/evict và lưu đồng bộ |
-| `ChatMemoryRepository` JDBC hoặc adapter sync | Method đồng bộ | I/O blocking, connection pool |
-| `VectorStore.similaritySearch(...)` ở implementation sync | Danh sách document | Cũng có thể chặn khi truy vấn mạng/database |
-| `MessageChatMemoryAdvisor` | `CallAdvisor`/`StreamAdvisor` | Cần kiểm tra scheduler nhánh streaming |
-| Custom `StreamAdvisor` | `Flux<ChatClientResponse>` | Không gọi blocking I/O trực tiếp trong `map/doOnNext` |
+| `ChatClient.stream().content()` | `Flux<String>` | Provider streaming, subscription, cancellation |
+| `ChatMemory.get(id)` | `List<Message>` | May perform synchronous database reads |
+| `ChatMemory.add(id, messages)` | `void` | May read/write/evict and persist synchronously |
+| JDBC `ChatMemoryRepository` or sync adapter | Synchronous methods | Blocking I/O, connection pool |
+| `VectorStore.similaritySearch(...)` on sync impl | List of documents | Can also block on network/database queries |
+| `MessageChatMemoryAdvisor` | `CallAdvisor`/`StreamAdvisor` | Verify scheduler on the streaming branch |
+| Custom `StreamAdvisor` | `Flux<ChatClientResponse>` | Never call blocking I/O directly inside `map/doOnNext` |
 
-**Phân biệt:** API đồng bộ là dấu hiệu cần kiểm tra, nhưng một Advisor có thể bao bọc lời gọi đó trong scheduler thích hợp. Nơi thread chạy quan trọng hơn tên của repository.
+**Distinction:** a synchronous API is a signal to inspect further, yet an Advisor may already wrap that call on an appropriate scheduler. Which thread executes the work matters more than the repository's class name.
 
-## 4. Đọc bộ nhớ có thể chặn ở đâu?
+## 4. Where Can Memory Reads Block?
 
-Một lượt streaming có các thời điểm cần dùng memory:
+A streaming turn accesses memory at several points:
 
 ```mermaid
 sequenceDiagram
@@ -119,32 +119,32 @@ sequenceDiagram
     participant A as Memory Advisor
     participant R as ChatMemoryRepository
     participant L as ChatModel
-    B->>A: Request kèm conversationId
-    A->>R: Đọc lịch sử theo ID
+    B->>A: Request with conversationId
+    A->>R: Read history by ID
     R-->>A: User/Assistant messages
-    A->>L: Prompt gồm history + question
+    A->>L: Prompt with history + question
     loop Streaming
-        L-->>A: Chunk tiếp theo
-        A-->>B: Chuyển chunk cho client
+        L-->>A: Next chunk
+        A-->>B: Forward chunk to client
     end
-    Note over A,R: Sau hoàn tất, policy có thể ghi phản hồi
-    A->>R: Cập nhật memory theo chính sách
-    R-->>A: Thành công hoặc lỗi
+    Note over A,R: On completion, policy may save reply
+    A->>R: Update memory per policy
+    R-->>A: Success or error
 ```
 
-Trong vòng đời này, ba điểm cần soi:
+Across this lifecycle, examine three points:
 
-1. **Trước khi model chạy:** đọc history để xây prompt. Nếu repository chậm, người dùng chưa nhận token đầu tiên.
-2. **Trong khi stream phát tín hiệu:** một custom Advisor có thể gọi repository cho mỗi chunk. Đây là thiết kế thường không hiệu quả và nguy hiểm.
-3. **Sau khi stream hoàn tất hoặc thay đổi trạng thái:** ghi user/assistant message hoặc trạng thái lượt. Nếu ghi đồng bộ trong callback của streaming thread, có thể giữ thread phục vụ tín hiệu.
+1. **Before the model runs:** reading history to build the prompt. If the repository is slow, the user waits longer for the first token.
+2. **While the stream emits signals:** a custom Advisor might hit the repository on every chunk. This design is typically inefficient and dangerous.
+3. **After the stream finishes or changes state:** persisting user/assistant messages or turn status. Synchronous writes inside a streaming thread callback can stall the signal-delivery thread.
 
-Ngoài ra, việc **kiểm tra ownership** của `conversationId`, ghi audit log, truy hồi Vector Store hoặc gọi tool cũng có thể dùng các dịch vụ đồng bộ. Không nên chỉ offload mỗi `ChatMemory.get(...)` rồi quên các thao tác I/O khác.
+In addition, **verifying ownership** of `conversationId`, writing audit logs, querying a Vector Store, or invoking tools may also use synchronous services. Never offload only `ChatMemory.get(...)` while forgetting other I/O calls.
 
-## 5. Đừng kết luận Advisor tích hợp sẵn luôn chặn event loop
+## 5. Do Not Assume Built-In Advisors Always Block the Event Loop
 
-Tài liệu chính thức Spring AI mô tả các Advisor tích hợp thực hiện nhánh streaming theo hướng reactive và sử dụng một `Scheduler` có thể cấu hình từ builder; nhiều API Advisor có phương thức `scheduler(Scheduler)`.
+Official Spring AI docs explain that built-in Advisors implement the streaming branch reactively and use a `Scheduler` configurable from their builder; many Advisor APIs expose a `scheduler(Scheduler)` method.
 
-Ví dụ ở dòng `MessageChatMemoryAdvisor` có hỗ trợ builder:
+For instance, `MessageChatMemoryAdvisor` variants supporting the builder allow:
 
 ```java
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -157,18 +157,18 @@ MessageChatMemoryAdvisor memoryAdvisor =
                 .build();
 ```
 
-Với `ChatMemory` có repository JDBC đồng bộ, một scheduler phù hợp giúp các bước blocking của nhánh streaming không phải thực hiện ngay trên event loop. **Không có nghĩa rằng mọi custom callback của bạn cũng được chuyển thread tự động.**
+With `ChatMemory` backed by a synchronous JDBC repository, an appropriate scheduler keeps the blocking steps of the streaming path off the event loop. **This does not mean your own custom callbacks automatically switch threads.**
 
-### Phải kiểm tra phiên bản
+### Always Check Your Version
 
-- `MessageChatMemoryAdvisor.Builder.scheduler(...)` có trong Javadoc của những dòng hỗ trợ; đối chiếu BOM và JAR thực sự.
-- Scheduler mặc định của Advisor có thể đã phù hợp. Không thêm scheduler riêng chỉ vì một hướng dẫn chung.
-- Từ Spring AI 2.1, `ChatMemory` và `MessageChatMemoryAdvisor` legacy được đánh dấu deprecated; Session Memory cung cấp hướng thay thế. Tài liệu Session Advisor cũng mô tả việc thực thi đọc/ghi trên Scheduler cho streaming.
-- `.call()` và `.stream()` là hai nhánh thực thi khác nhau. Một cấu hình an toàn cho stream không tự chứng minh lời gọi đồng bộ trong một endpoint WebFlux sẽ không block.
+- `MessageChatMemoryAdvisor.Builder.scheduler(...)` exists in Javadocs of supporting versions; verify against your actual BOM and JARs.
+- The Advisor's default scheduler may already be suitable. Do not attach a custom scheduler blindly based on generic advice.
+- Starting in Spring AI 2.1, legacy `ChatMemory` and `MessageChatMemoryAdvisor` are marked deprecated; Session Memory provides the replacement. Session Advisor docs likewise describe running reads/writes on a Scheduler for streaming.
+- `.call()` and `.stream()` are two distinct execution paths. A stream-safe configuration does not prove a synchronous `.call()` inside a WebFlux endpoint won't block.
 
-**Thứ tự kiểm tra nên là:** dùng API có sẵn phù hợp phiên bản → xem scheduler đang được Advisor dùng → quan sát thread thực tế → chỉ tùy biến khi đã xác định điểm blocking.
+**Verification order should be:** use the version-appropriate built-in API → inspect the scheduler the Advisor uses → observe actual runtime threads → customize only after pinpointing a real blocking site.
 
-### Ví dụ ChatClient dùng Memory Advisor
+### Example ChatClient with Memory Advisor
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -201,22 +201,22 @@ class StreamingMemoryConfiguration {
                 .build();
 
         return builder
-                .defaultSystem("Bạn là trợ lý học Spring AI, trả lời tiếng Việt.")
+                .defaultSystem("You are a Spring AI learning assistant. Answer clearly in English.")
                 .defaultAdvisors(advisor)
                 .build();
     }
 }
 ```
 
-Ví dụ theo nhóm API `ChatMemory` legacy. Spring AI có thể đã auto-configure `ChatMemory`; cần tránh bean trùng. Khi dự án dùng Session Memory hoặc phiên bản khác, tên class/builder có thể thay đổi.
+This example uses the legacy `ChatMemory` API group. Spring AI may already auto-configure a `ChatMemory` bean; avoid duplicate bean definitions. When using Session Memory or another release, class and builder names may differ.
 
-## 6. Cách gọi sai: chặn trước khi trả Flux
+## 6. Wrong Pattern: Blocking Before Returning the Flux
 
 ```java
 import reactor.core.publisher.Flux;
 
 Flux<String> streamBad(String id, String question) {
-    List<Message> history = chatMemory.get(id); // Gọi ngay trên thread hiện tại.
+    List<Message> history = chatMemory.get(id); // Executes immediately on caller thread.
     List<Message> messages = new ArrayList<>(history);
     messages.add(new UserMessage(question));
     return chatClientWithoutMemoryAdvisor
@@ -226,20 +226,20 @@ Flux<String> streamBad(String id, String question) {
 }
 ```
 
-Đoạn code dùng API tạo prompt hợp lệ nhưng **vẫn đọc repository sai vị trí**. Trong phần thực hành phía sau, ta sẽ đưa `chatMemory.get(...)` vào `Mono.fromCallable(...)` để loại bỏ thao tác blocking trên luồng gọi.
+This code uses valid prompt-building APIs yet **reads the repository at the wrong place**. In the hands-on section later, we will wrap `chatMemory.get(...)` inside `Mono.fromCallable(...)` to eliminate blocking on the caller thread.
 
-Vấn đề cốt lõi: `chatMemory.get(id)` chạy **trước** khi Reactor có cơ hội lên lịch subscription. Kể cả sau đó bạn viết:
+The core issue: `chatMemory.get(id)` runs **before** Reactor has any chance to schedule subscription. Even if you subsequently write:
 
 ```java
 return streamBad(id, question)
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-thì `streamBad(...)` đã chạy phần đọc memory trước khi `subscribeOn(...)` được gắn. Bởi vậy không thể sửa bằng cách thêm `subscribeOn` ở một vị trí tùy ý sau một thao tác blocking đã thực thi.
+`streamBad(...)` has already executed the memory read before `subscribeOn(...)` is attached. You cannot fix an already-executed blocking call by appending `subscribeOn` downstream.
 
-## 7. Cách đúng: bao bọc từng thao tác blocking trong Mono lười
+## 7. Right Pattern: Wrap Each Blocking Call in a Lazy Mono
 
-Project Reactor khuyến nghị một mẫu rõ ràng khi tích hợp API đồng bộ:
+Project Reactor recommends a clear pattern for integrating synchronous APIs:
 
 ```java
 import java.util.List;
@@ -252,16 +252,16 @@ Mono<List<Message>> historyMono =
                 .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Điều gì diễn ra?
+What happens here?
 
-1. `Mono.fromCallable(...)` nhận lambda, **không gọi repository ngay lúc khai báo**.
-2. Khi có subscription, `subscribeOn(Schedulers.boundedElastic())` đưa công việc nguồn sang scheduler phù hợp với việc chờ I/O đồng bộ.
-3. Sau khi `get(...)` trả danh sách, phần reactive tiếp theo nhận history.
-4. Nếu read lỗi, `Mono` phát tín hiệu `onError` thay vì che giấu lỗi.
+1. `Mono.fromCallable(...)` takes a lambda and **does not invoke the repository at declaration time**.
+2. Upon subscription, `subscribeOn(Schedulers.boundedElastic())` runs the source work on a scheduler suited for blocking I/O.
+3. Once `get(...)` returns the list, downstream reactive stages receive the history.
+4. If the read throws, the `Mono` emits `onError` instead of swallowing the failure.
 
-**Mẫu này đúng cho chỗ đọc.** Nó không tự bảo đảm các thao tác ghi ở cuối stream cũng đã được offload; ghi phải được xử lý riêng.
+**This pattern fixes the read site.** It does not automatically offload writes at the end of the stream; writes must be handled separately.
 
-### Ghi memory dưới dạng Mono<Void>
+### Writing Memory as a Mono<Void>
 
 ```java
 import java.util.List;
@@ -276,28 +276,28 @@ Mono<Void> saveMessages(String id, List<Message> messages) {
 }
 ```
 
-`Mono.fromRunnable` dùng cho công việc đồng bộ không trả kết quả. Trong pipeline, **phải compose/chain publisher này** để nó được thực thi:
+`Mono.fromRunnable` handles synchronous work with no return value. In the pipeline, **compose/chain this publisher** so it actually executes:
 
 ```java
 return saveMessages(id, messages)
-        .thenReturn("Đã lưu");
+        .thenReturn("Saved");
 ```
 
-Không nên gọi `saveMessages(...)` rồi bỏ Mono không được subscribe, vì khi đó công việc có thể không chạy. Đồng thời không tự `subscribe()` bên trong business service để “đẩy ghi sang nền”: làm vậy tách lỗi và vòng đời commit khỏi request.
+Never invoke `saveMessages(...)` and discard the `Mono` without subscribing, or the write will never run. At the same time, never call `subscribe()` inside a business service to "push writes to the background": doing so detaches error handling and commit lifecycle from the request.
 
-## 8. subscribeOn và publishOn: giống tên nhưng không thay nhau được
+## 8. subscribeOn vs. publishOn: Similar Names, Not Interchangeable
 
-| Operator | Chức năng điển hình | Dùng cho repository đồng bộ thế nào? |
+| Operator | Typical Role | How to Use for Synchronous Repositories? |
 | --- | --- | --- |
-| `subscribeOn(scheduler)` | Chọn scheduler cho subscription của chuỗi upstream | Đặt sát `Mono.fromCallable`/`fromRunnable` bọc I/O |
-| `publishOn(scheduler)` | Chuyển nơi chạy tín hiệu của các operator downstream | Có thể hữu ích cho xử lý downstream, nhưng không tự chuyển blocking đã xảy ra ở upstream |
-| `flatMap(...)` | Ghép publisher bất đồng bộ | Chỉ an toàn nếu blocking call bên trong được bao bọc đúng |
-| `map(...)` | Biến đổi dữ liệu đồng bộ | Không trực tiếp gọi repository chậm trong mapper |
-| `doOnNext(...)` | Side-effect quan sát tín hiệu | Không phải cơ chế ghi database đáng tin hoặc tự offload |
-| `doFinally(...)` | Quan sát COMPLETE/ERROR/CANCEL | Không nên dùng cho thao tác I/O blocking trực tiếp |
-| `then(...)`/`concatWith(...)` | Thiết lập thứ tự giữa các publisher | Phù hợp khi cần stream hoàn tất trước khi ghi |
+| `subscribeOn(scheduler)` | Selects scheduler for upstream subscription | Place right next to `Mono.fromCallable`/`fromRunnable` wrapping I/O |
+| `publishOn(scheduler)` | Switches execution thread for downstream operators | Useful for downstream work, but cannot undo blocking that already happened upstream |
+| `flatMap(...)` | Chains asynchronous publishers | Safe only if inner blocking calls are properly wrapped |
+| `map(...)` | Synchronous data transformation | Never call slow repositories directly in a mapper |
+| `doOnNext(...)` | Signal observation side-effect | Not a reliable or auto-offloaded database write mechanism |
+| `doFinally(...)` | Observes COMPLETE/ERROR/CANCEL | Should not perform direct blocking I/O |
+| `then(...)`/`concatWith(...)` | Establishes ordering between publishers | Ideal when stream must complete before writing |
 
-### Ví dụ sai: blocking bên trong map
+### Bad Example: Blocking Inside map
 
 ```java
 return questionMono.map(question -> {
@@ -306,9 +306,9 @@ return questionMono.map(question -> {
 });
 ```
 
-`map` sẽ chạy theo scheduler của tín hiệu tại vị trí đó. Nếu đó là event-loop thread, thao tác JDBC sẽ chặn nó.
+`map` runs on whatever scheduler carries the signal at that point. If that is an event-loop thread, JDBC blocks it.
 
-### Cách có kiểm soát
+### Controlled Approach
 
 ```java
 return questionMono.flatMap(question ->
@@ -319,58 +319,58 @@ return questionMono.flatMap(question ->
 );
 ```
 
-Cách này vẫn chưa quyết định **nên lưu user message trước khi model trả lời hay không**; đó là lựa chọn về tính nhất quán, không phải vấn đề scheduler. Ví dụ chỉ minh họa cách tách blocking I/O khỏi signal thread.
+This snippet still does not decide **whether the user message should be saved before the model responds**; that is a consistency choice, not a scheduler question. The example purely illustrates isolating blocking I/O from the signal thread.
 
-### Không chuyển toàn bộ stream sang boundedElastic một cách mù quáng
+### Do Not Blindly Shift the Entire Stream onto boundedElastic
 
-`flux.publishOn(Schedulers.boundedElastic())` ở đầu pipeline có thể chuyển cả khâu xử lý token sang worker, thêm chi phí scheduling và **không chắc** bao phủ chỗ read đã xảy ra trước đó. Tốt hơn là xác định chính xác vị trí I/O đồng bộ và bọc nó bằng một publisher riêng.
+Putting `flux.publishOn(Schedulers.boundedElastic())` at the start of a pipeline shifts all token processing onto worker threads, adds scheduling overhead, and **does not retroactively cover** an eager read that ran earlier. Better to pinpoint synchronous I/O and wrap each call in its own lazy publisher.
 
-## 9. Thiết kế hai lựa chọn: Advisor sẵn có hoặc tự điều phối
+## 9. Two Architectural Options: Built-In Advisor or Manual Orchestration
 
-Có hai hướng kiến trúc hợp lệ nhưng khác trách nhiệm.
+Both architectures are valid, with different responsibilities.
 
-### Hướng A — tiếp tục dùng Memory Advisor
+### Option A — Keep Using a Memory Advisor
 
 ```text
 WebFlux endpoint
   -> ChatClient.stream()
-      -> Memory Advisor (scheduler phù hợp)
-          -> ChatMemory / repository đồng bộ
+      -> Memory Advisor (appropriate scheduler)
+          -> ChatMemory / synchronous repository
           -> ChatModel streaming
-          -> Memory Advisor cập nhật khi đáp ứng điều kiện
+          -> Memory Advisor updates when criteria are met
   -> SSE client
 ```
 
-Ưu điểm: ít code, theo hợp đồng Spring AI và xử lý những phần memory mà Advisor được thiết kế để quản lý.
+Advantage: minimal code, adheres to Spring AI contracts, and delegates memory management to the Advisor.
 
-Cần làm:
+Required actions:
 
-- Xác minh scheduler của Advisor ở đúng phiên bản.
-- Không tự gọi `chatMemory.get` hoặc `add` thêm ở controller theo cách blocking.
-- Không tự thêm history khi Advisor đã bổ sung.
-- Kiểm tra behavior khi stream complete/cancel/error và khi tool calls xảy ra.
-- Quan sát thread tên `reactor-http-...`, `boundedElastic-...` hoặc thread pool khác trong test, không đoán theo tên class.
+- Verify the Advisor's scheduler in your exact version.
+- Never make extra blocking `chatMemory.get` or `add` calls in the controller.
+- Never manually inject history when the Advisor already does so.
+- Test behavior on stream complete/cancel/error and tool calls.
+- Observe actual thread names like `reactor-http-...`, `boundedElastic-...`, or other pools in tests—do not guess from class names.
 
-### Hướng B — tự điều phối đọc, stream và ghi
+### Option B — Orchestrate Read, Stream, and Write Manually
 
 ```text
 Authorized request
-  -> Mono.fromCallable(memory.get) trên boundedElastic
-  -> Dựng Prompt từ history + current UserMessage
-  -> ChatClient KHÔNG gắn Memory Advisor
+  -> Mono.fromCallable(memory.get) on boundedElastic
+  -> Build Prompt from history + current UserMessage
+  -> ChatClient WITHOUT Memory Advisor
   -> Flux<String> model chunks
-  -> Tích lũy text hợp lệ
-  -> Mono.fromRunnable(memory.add) trên boundedElastic
+  -> Accumulate valid text
+  -> Mono.fromRunnable(memory.add) on boundedElastic
   -> Complete stream
 ```
 
-Hướng này phù hợp khi cần chính sách ghi riêng, nhất là dự án có thể phải giữ transcript đầy đủ, theo dõi trạng thái lượt hoặc kiểm soát cancel. Nhưng nó đòi hỏi ứng dụng chịu trách nhiệm **không ghi trùng**, **giữ role**, **không nhầm tool parts** và **xử lý concurrency**.
+This option fits when custom persistence rules are required—for example, keeping full transcripts, tracking turn states, or handling cancellation explicitly. However, the app becomes responsible for **no duplicate writes**, **preserving roles**, **not mangling tool parts**, and **managing concurrency**.
 
-Không được trộn hai hướng bằng cách vừa để `MessageChatMemoryAdvisor` tự ghi, vừa tự `chatMemory.add` cùng cặp user/assistant.
+Never mix the two options by letting `MessageChatMemoryAdvisor` write automatically while also calling `chatMemory.add` manually for the same user/assistant pair.
 
-## 10. Mã mẫu: streaming với repository đồng bộ được offload
+## 10. Sample Code: Streaming with an Offloaded Synchronous Repository
 
-Ví dụ sau dùng `ChatClient.prompt(Prompt)` và `ChatClient.stream().content()` để minh họa việc đọc/ghi đúng scheduler. Đây là đường **tự điều phối**: `ChatClient` được truyền vào **không có Memory Advisor mặc định**.
+The example below uses `ChatClient.prompt(Prompt)` and `ChatClient.stream().content()` to demonstrate reads and writes on proper schedulers. This is the **manual orchestration** path: the passed `ChatClient` **has no default Memory Advisor**.
 
 ```java
 import java.util.ArrayList;
@@ -414,7 +414,7 @@ class OffloadedMemoryStreamingService {
 
         UserMessage current = new UserMessage(question);
 
-        // Đọc history là I/O đồng bộ, chạy ở worker thích hợp.
+        // Reading history is synchronous I/O, run on a suitable worker.
         Mono<List<Message>> history =
                 Mono.fromCallable(
                         () -> chatMemory.get(authorizedConversationId))
@@ -423,11 +423,11 @@ class OffloadedMemoryStreamingService {
         return history.flatMapMany(previous -> Flux.defer(() -> {
             List<Message> messages = new ArrayList<>();
             messages.add(new SystemMessage(
-                    "Bạn là trợ lý học Spring AI. Trả lời bằng tiếng Việt."));
+                    "You are a Spring AI learning assistant. Answer clearly in English."));
             messages.addAll(previous);
-            messages.add(current); // Chỉ thêm câu hỏi hiện tại một lần.
+            messages.add(current); // Add the current question once.
 
-            // Chỉ dành cho luồng text đơn giản một lần đăng ký.
+            // Intended for a simple single-subscription text stream.
             StringBuilder completedText = new StringBuilder();
 
             Flux<String> modelText = clientWithoutMemoryAdvisor
@@ -447,7 +447,7 @@ class OffloadedMemoryStreamingService {
 
             return modelText
                     .doOnNext(completedText::append)
-                    // Chỉ ghi sau khi Flux từ model COMPLETE thành công.
+                    // Persist only after the model Flux COMPLETES normally.
                     .concatWith(persistCompletedTurn.thenMany(
                             Flux.<String>empty()));
         }));
@@ -455,114 +455,114 @@ class OffloadedMemoryStreamingService {
 }
 ```
 
-### Giải thích kỹ vòng đời
+### Detailed Lifecycle Explanation
 
-- `Mono.fromCallable(...)` trì hoãn `chatMemory.get` đến lúc subscribe và đưa nó sang `boundedElastic`.
-- `Flux.defer(...)` tạo `StringBuilder` mới **cho mỗi subscription** và dựng Prompt từ history đã đọc.
-- `ChatClient.prompt(new Prompt(messages))` tạo prompt có `SystemMessage`, history và đúng một `UserMessage` mới.
-- `.stream().content()` gửi chunk dần cho client; `doOnNext` chỉ thêm văn bản vào buffer trong bộ nhớ JVM, **không gọi I/O chặn**.
-- `concatWith(...)` đảm bảo đường persist chỉ được subscribe **sau khi modelText hoàn tất thành công**.
-- `Mono.fromRunnable(...).subscribeOn(...)` chuyển thao tác `ChatMemory.add` ra khỏi thread đang phát token.
-- Nếu model phát `onError` hoặc subscription bị hủy trước khi hoàn tất, nhánh `concatWith` thường **không chạy**, nên cặp message không được ghi bởi đường này.
+- `Mono.fromCallable(...)` defers `chatMemory.get` until subscription and schedules it on `boundedElastic`.
+- `Flux.defer(...)` allocates a fresh `StringBuilder` **per subscription** and builds the Prompt from retrieved history.
+- `ChatClient.prompt(new Prompt(messages))` constructs the prompt with `SystemMessage`, history, and exactly one new `UserMessage`.
+- `.stream().content()` streams chunks to the client; `doOnNext` only appends text to an in-memory JVM buffer, **performing zero blocking I/O**.
+- `concatWith(...)` ensures the persistence Mono is subscribed to **only after `modelText` completes successfully**.
+- `Mono.fromRunnable(...).subscribeOn(...)` moves `ChatMemory.add` off the token-emitting thread.
+- If the model emits `onError` or the subscription cancels early, the `concatWith` tail **does not run**, so the turn pair is not saved by this path.
 
-**Cảnh báo:** đây là mẫu minh họa cho chat **text-only**, không phải giải pháp production đầy đủ. `StringBuilder` không thay thế một aggregator hiểu tool/media/reasoning parts; hãy dùng cơ chế tập hợp `ChatResponse` phù hợp khi cần lưu message giàu cấu trúc. Một request có thể đã đưa token tới client nhưng bị cancel trước commit; ứng dụng phải định nghĩa trạng thái và chính sách retry.
+**Warning:** this illustrates **text-only** chat, not a complete production solution. A `StringBuilder` does not replace an aggregator that understands tool/media/reasoning parts; use proper `ChatResponse` aggregation when storing structured messages. A request can also deliver tokens to the client yet cancel before commit; the app must define states and retry rules.
 
-### Vì sao không tự subscribe trong service?
+### Why Not Self-Subscribe Inside the Service?
 
-Không viết:
+Do not write:
 
 ```java
-chatMemoryWriteMono.subscribe(); // Fire-and-forget dễ mất lỗi và tách lifecycle.
+chatMemoryWriteMono.subscribe(); // Fire-and-forget loses errors and detaches lifecycle.
 return modelText;
 ```
 
-Bởi vì lúc đó lỗi ghi có thể không đi vào kết quả request; việc ghi có thể tiếp tục sau khi user đã hủy, và khó đảm bảo thứ tự với lượt tiếp theo. Nếu cần ghi bất đồng bộ độc lập request, hãy sử dụng một cơ chế job/event/outbox thực sự có quản lý trạng thái và idempotency, không dùng `subscribe()` tùy tiện.
+Write failures could go unreported to the request; writes could proceed after user cancellation, and ordering against the next turn becomes fragile. When asynchronous persistence decoupled from the HTTP request is truly needed, use a managed job/event/outbox mechanism with state tracking and idempotency—never an ad-hoc `subscribe()`.
 
-## 11. Ranh giới của mẫu code: streaming không đồng nghĩa ghi thành công
+## 11. Pattern Boundary: Streaming Does Not Equal Successful Persistence
 
-Mẫu trên phát token trước và chỉ ghi sau. Hãy phân biệt hai thứ:
+The pattern above streams tokens first and persists afterward. Distinguish two facts:
 
-- **Delivery:** người dùng có thể đã thấy nội dung phản hồi trên SSE.
-- **Persistence:** repository đã chấp nhận và lưu cặp message theo chính sách.
+- **Delivery:** the user may have seen response text over SSE.
+- **Persistence:** the repository accepted and stored the message pair per policy.
 
-Ví dụ:
+Example timeline:
 
 ```text
-12:00:00.000  Model bắt đầu stream
-12:00:00.800  Client thấy chunk "Bạn có thể dùng..."
-12:00:01.400  Model hoàn tất
-12:00:01.450  Ghi memory bắt đầu
+12:00:00.000  Model starts streaming
+12:00:00.800  Client sees chunk "You can use..."
+12:00:01.400  Model finishes
+12:00:01.450  Memory write starts
 12:00:02.100  JDBC timeout
 ```
 
-Ở tình huống trên, client đã nhận câu trả lời, nhưng request có thể kết thúc bằng lỗi ghi sau các chunk. Lượt tiếp theo sẽ không có memory đầy đủ. Không được suy rằng “đã stream xong” đồng nghĩa “lưu bền vững thành công”.
+Here, the client saw the answer, yet the request fails with a write error after the chunks. The next turn will lack complete memory. Never infer from "stream finished" that "durable save succeeded."
 
-### Khi cần cam kết mạnh hơn
+### When Stronger Guarantees Are Required
 
-Nếu sản phẩm yêu cầu **không báo hoàn tất trước khi ghi thành công**, có thể:
+If the product requires **not reporting completion before persistence succeeds**, you can:
 
-1. Gửi các chunk kèm trạng thái `IN_PROGRESS`.
-2. Sau khi lưu thành công, phát một sự kiện ứng dụng `COMMITTED` hoặc `DONE`.
-3. Nếu ghi thất bại, phát sự kiện `PERSISTENCE_FAILED`/kết thúc có kiểm soát.
-4. Trên retry, dựa vào `requestId` và trạng thái lưu để tránh tạo câu trả lời trùng.
+1. Stream chunks alongside an `IN_PROGRESS` state.
+2. After persistence succeeds, emit an application `COMMITTED` or `DONE` event.
+3. If persistence fails, emit a `PERSISTENCE_FAILED` event / controlled termination.
+4. On retry, rely on `requestId` and persistence state to avoid generating duplicate replies.
 
-Đây là giao thức **tự xây**, không phải tên SSE event bắt buộc của Spring AI. Một khi HTTP response headers/SSE stream đã bắt đầu, không thể tùy ý đổi HTTP status của toàn request sang 500 như một response đồng bộ chưa gửi dữ liệu.
+This is a **custom application protocol**, not mandatory Spring AI SSE event names. Once HTTP response headers/SSE stream have started, you cannot retroactively change the entire HTTP status to 500 like an unsent synchronous response.
 
-### Lựa chọn khác: chỉ trả sau commit
+### Alternative: Respond Only After Commit
 
-Nếu phải chắc chắn commit trước khi bất kỳ câu trả lời nào xuất hiện, ứng dụng có thể buffer toàn bộ output, ghi repository rồi mới gửi dữ liệu cho client. Cách này **đánh đổi khả năng streaming thực sự** lấy tính nhất quán mạnh hơn về thứ tự công bố và lưu trữ. Không nên gọi mô hình buffer-to-completion như thế là trải nghiệm streaming token.
+If persistence must succeed before any answer appears, the app can buffer all output, write to the repository, and then send data to the client. This **trades away true streaming** in exchange for strict publish-vs-persist consistency. Never describe such a buffer-to-completion flow as token-by-token streaming.
 
-## 12. Cancellation và lỗi: đừng lưu partial response như hoàn chỉnh
+## 12. Cancellation and Errors: Never Save Partial Responses as Complete
 
-Các tín hiệu quan trọng của Reactor:
+Key Reactor signals:
 
-| Tín hiệu | Ý nghĩa | Chính sách memory gợi ý |
+| Signal | Meaning | Recommended Memory Policy |
 | --- | --- | --- |
-| `onNext(chunk)` | Một chunk mới | Buffer/hiển thị, không ghi DB mỗi chunk |
-| `onComplete` | Publisher hoàn tất | Có thể tiến hành persist completed turn |
-| `onError` | Luồng thất bại | Ghi lỗi ở audit/event store, quyết định có giữ user input không |
-| `cancel` | Subscriber ngừng nhận dữ liệu | Quyết định rõ việc giữ partial, hủy model, retry |
-| `doFinally(signalType)` | Quan sát kết thúc gồm cancel/error/complete | Logging/metrics nhẹ; không làm I/O blocking trực tiếp |
+| `onNext(chunk)` | New chunk arrived | Buffer/display; never write DB per chunk |
+| `onComplete` | Publisher finished | May proceed to persist completed turn |
+| `onError` | Stream failed | Log error in audit/event store; decide whether to retain user input |
+| `cancel` | Subscriber stopped receiving | Explicitly decide partial retention, model cancellation, retry |
+| `doFinally(signalType)` | Observes completion including cancel/error/complete | Lightweight logging/metrics; no direct blocking I/O |
 
-**Điểm tinh tế:** `onComplete` của `.stream().content()` chỉ có nghĩa Flux đã hoàn tất theo contract của publisher. Nếu provider kết thúc vì **truncated/filtered/tool call**, nghiệp vụ có thể không coi đó là câu trả lời đầy đủ. Khi cần phân biệt finish reason hoặc usage, hãy dùng đường `.stream().chatResponse()`/loại response có metadata, theo API phiên bản, thay vì chỉ nối `String` chunks.
+**Subtle detail:** `onComplete` from `.stream().content()` only means the `Flux` ended per its publisher contract. If the provider stopped due to **truncation/content filter/tool call**, business rules may not consider it a complete answer. When you need finish reason or usage, use `.stream().chatResponse()` or metadata-rich response types per your API version rather than joining raw `String` chunks.
 
-### Có nên lưu text khi client hủy?
+### Should Text Be Saved When the Client Cancels?
 
-Không có một chính sách phổ quát:
+There is no single universal rule:
 
-- **Không lưu:** tránh lịch sử chứa câu trả lời dở dang; nhưng người dùng có thể đã đọc một phần mà lần sau model không biết.
-- **Lưu partial có đánh dấu:** phù hợp với transcript/audit riêng, không nên giả làm `AssistantMessage` hoàn chỉnh trong ChatMemory.
-- **Tiếp tục công việc phía server và commit:** chỉ khi kiến trúc cho phép và nghiệp vụ thực sự cần, với khả năng chống trùng/cost control.
+- **Do not save:** prevents unfinished answers from entering history; however, the user may have read text that the model won't recall next turn.
+- **Save tagged partial:** fits dedicated transcripts/audit logs; must never masquerade as a complete `AssistantMessage` in `ChatMemory`.
+- **Continue server-side work and commit:** only if architecture permits and business rules demand it, with deduplication and cost caps.
 
-Nếu cần lưu trạng thái sau cancel nhưng subscriber đã hủy, không dựa vào `concatWith` sẽ chạy. Phải có cơ chế lưu bền vững độc lập request, được thiết kế có chủ đích.
+If state must be saved on cancel after the subscriber disconnected, do not rely on `concatWith` running. Use an intentionally designed request-independent persistence mechanism.
 
-## 13. Vì sao không ghi một message cho mỗi token?
+## 13. Why Not Save One Message per Token?
 
-Một ví dụ phản mẫu:
+Anti-pattern example:
 
 ```java
 return modelText.doOnNext(chunk ->
         chatMemory.add(id, List.of(new AssistantMessage(chunk))));
 ```
 
-Nó có thể gây:
+This causes:
 
-1. **Blocking I/O trên signal thread** mỗi lần nhận chunk.
-2. Hàng trăm hoặc hàng nghìn lệnh ghi cho một câu trả lời.
-3. Lịch sử chứa nhiều `AssistantMessage` rời rạc, không phải một lượt hoàn chỉnh.
-4. `MessageWindowChatMemory` có thể evict dữ liệu không mong muốn khi liên tục nhận chunks.
-5. Khi stream lỗi giữa chừng, memory chứa nội dung partial không có trạng thái.
-6. Nếu provider phát lại một chunk hoặc client retry, repository có thể chứa trùng.
-7. Rủi ro contention lớn khi nhiều cuộc hội thoại đang streaming.
+1. **Blocking I/O on the signal thread** for every received chunk.
+2. Hundreds or thousands of writes for a single answer.
+3. History cluttered with fragmented `AssistantMessage`s instead of one coherent turn.
+4. `MessageWindowChatMemory` prematurely evicting earlier context as chunks flood in.
+5. Untagged partial content left in memory when streams fail mid-way.
+6. Duplicate entries in the repository if chunks replay or clients retry.
+7. Severe write contention across concurrent conversations.
 
-**Thực hành đúng:** tập hợp kết quả theo **lượt hoàn chỉnh** và ghi ở thời điểm đã định nghĩa rõ, hoặc dùng API Session/Advisor có sẵn giúp quản lý lifecycle. Với response có tool calls/media, cần aggregator hiểu cấu trúc message chứ không chỉ ghép text.
+**Proper practice:** aggregate results per **complete turn** and write at a well-defined point, or use built-in Session/Advisor APIs that manage lifecycle. For responses with tool calls or media, use an aggregator that understands message structure rather than plain text joining.
 
-## 14. Custom StreamAdvisor: chỗ nào phải đưa việc blocking ra scheduler?
+## 14. Custom StreamAdvisor: Where Must Blocking Work Move to a Scheduler?
 
-Trong Spring AI, `StreamAdvisor` có nhánh `adviseStream(...)` và `StreamAdvisorChain.nextStream(...)`. Một Advisor tự viết có thể muốn đọc thêm dữ liệu nghiệp vụ trước khi model chạy:
+In Spring AI, `StreamAdvisor` exposes `adviseStream(...)` and `StreamAdvisorChain.nextStream(...)`. A custom Advisor might fetch extra business data before the model runs:
 
 ```java
-// Pseudocode mô tả CẤU TRÚC, không cố định constructor/API mọi version.
+// Structural pseudocode; constructors/APIs vary by version.
 Flux<ChatClientResponse> adviseStream(
         ChatClientRequest request,
         StreamAdvisorChain chain) {
@@ -576,27 +576,27 @@ Flux<ChatClientResponse> adviseStream(
 }
 ```
 
-`blockingDataSource` và `enrich` là thành phần **do ứng dụng tự xây**. Cần kiểm tra chữ ký `StreamAdvisor` và kiểu request/response theo version. Mục đích là minh họa **nguồn đồng bộ được trì hoãn và offload**, còn chuỗi streaming vẫn được compose bằng Reactor.
+`blockingDataSource` and `enrich` are **application-built components**. Check exact `StreamAdvisor` signatures and request/response types for your version. The goal is illustrating **deferred, offloaded synchronous sources** while keeping the stream composed reactively.
 
-### Ví dụ anti-pattern trong Advisor
+### Anti-Pattern Inside an Advisor
 
 ```java
 return chain.nextStream(request)
         .map(response -> {
-            jdbcRepository.save(entity); // Không được bảo đảm an toàn trên signal thread.
+            jdbcRepository.save(entity); // Not guaranteed safe on the signal thread.
             return response;
         });
 ```
 
-Nếu phải ghi dữ liệu dựa trên response, hãy chuyển sang một luồng ghi có quản lý thứ tự và scheduler, **không** chỉ gắn `publishOn` ở đâu đó mà không kiểm tra thread đang thực thi.
+If persisting response-driven data, hand it off to an ordered, scheduler-managed write flow—**do not** slap `publishOn` somewhere blindly without checking which threads run what.
 
-### Thêm guard ở đâu?
+### Where to Place Guards?
 
-Nếu một authorization check dùng database đồng bộ, nó cũng phải offload khi chạy bên trong reactive pipeline. Nhưng điều quan trọng hơn là check **trước khi truy xuất memory của conversation**; không được chỉ chuyển lịch sử sang `boundedElastic` rồi đọc dữ liệu trái quyền trên một thread khác.
+If an authorization check hits a synchronous database, it must also be offloaded inside a reactive pipeline. Even more importantly, enforce checks **before retrieving conversation memory**; never simply offload history loading onto `boundedElastic` and read unauthorized data on a worker thread.
 
-## 15. Spring WebFlux controller: trả publisher, không tự block hoặc subscribe
+## 15. Spring WebFlux Controller: Return the Publisher, Never Block or Subscribe Manually
 
-Một endpoint SSE đơn giản:
+A simple SSE endpoint:
 
 ```java
 import org.springframework.http.MediaType;
@@ -619,128 +619,128 @@ class StreamingController {
     Flux<String> stream(@RequestParam String conversationId,
                         @RequestParam String question) {
 
-        // MINH HỌA: production phải xác thực, kiểm tra ownership và
-        // nên dùng POST cho nội dung câu hỏi nhạy cảm/truy vấn dài.
+        // ILLUSTRATIVE: production must authenticate, verify ownership, and
+        // prefer POST for sensitive questions or long payloads.
         return service.stream(conversationId, question);
     }
 }
 ```
 
-`GetMapping` dùng cho minh họa luồng SSE nhanh; nó **không phải thiết kế production được khuyến nghị cho dữ liệu chat nhạy cảm** vì query string có thể vào URL logs/cache. Khi triển khai thật, dùng một route phù hợp, xác thực và phân quyền trước service; nếu bước authorization dùng database sync trong WebFlux, bản thân nó cũng phải được thiết kế reactive hoặc offload.
+`GetMapping` is used here for a quick SSE demo; it is **not recommended for production sensitive chat data** because query strings land in URL logs and caches. In real systems, use an appropriate route, authenticate and authorize before calling the service, and if authorization hits a sync DB in WebFlux, make it reactive or offload it too.
 
-**Không viết:**
+**Do not write:**
 
 ```java
 String text = service.stream(id, question)
         .collectList()
-        .block()  // Chặn luồng nhận request; phá lợi ích streaming.
+        .block()  // Blocks request thread; destroys streaming benefits.
         .toString();
 ```
 
-Cũng không viết:
+Nor write:
 
 ```java
 service.stream(id, question).subscribe(System.out::println);
 return Flux.empty();
 ```
 
-Framework phải sở hữu subscription và vòng đời response. Tự subscribe trong controller tạo một công việc tách khỏi kết nối client, làm mất backpressure/cancellation và khó quản lý lỗi.
+The framework must own the subscription and response lifecycle. Calling `subscribe()` inside a controller detaches work from the client connection, breaking backpressure, cancellation, and error propagation.
 
-## 16. Đọc/ghi nhiều lần: batching, boundedElastic và tải cao
+## 16. High-Frequency Reads/Writes: Batching, boundedElastic, and Load
 
-`Schedulers.boundedElastic()` hữu ích để thích ứng với thư viện blocking nhưng **không làm JDBC thành driver non-blocking**. Mỗi truy vấn còn chờ vẫn dùng một thread trong thời gian đó.
+`Schedulers.boundedElastic()` adapts blocking libraries, yet **it does not convert JDBC into a non-blocking driver**. Each pending query still ties up a worker thread for its duration.
 
-### Khi lưu lượng tăng
+### Under Rising Traffic
 
-| Triệu chứng | Điều có thể xảy ra |
+| Symptom | What Can Happen |
 | --- | --- |
-| Nhiều request cùng lúc | Nhiều công việc chờ I/O trong boundedElastic |
-| Connection pool nhỏ | Worker chờ lấy connection, tăng latency |
-| Database chậm | Queue tăng, time-to-first-token kéo dài |
-| Mỗi token ghi một lần | Số công việc/số ghi tăng đột biến |
-| Mỗi request tạo scheduler riêng | Tốn thread, memory và khó kiểm soát tài nguyên |
-| Quên giới hạn số hội thoại đồng thời | Cạn thread/connection hoặc backlog lớn |
+| Many concurrent requests | Many tasks waiting on I/O inside `boundedElastic` |
+| Small connection pool | Workers block waiting for DB connections, spiking latency |
+| Slow database | Queues grow, lengthening time-to-first-token |
+| Writing once per token | Task and write volume explodes |
+| Creating a fresh scheduler per request | Wastes threads/memory and complicates resource lifecycle |
+| Unbounded concurrent conversations | Exhausts threads/connections or builds huge backlogs |
 
-Nên sử dụng scheduler được chia sẻ hoặc **một scheduler chuyên biệt có giới hạn** khi cần cô lập tải, có kế hoạch đóng tài nguyên đúng vòng đời ứng dụng. Không tạo `Schedulers.newBoundedElastic(...)` mới cho từng message hoặc từng subscription.
+Use the shared scheduler or **a single bounded dedicated scheduler** when load isolation is needed, with proper shutdown cleanup on application exit. Never create a new `Schedulers.newBoundedElastic(...)` per message or subscription.
 
-Nếu throughput lớn và hệ thống đã có driver **reactive thật sự**, cân nhắc xây tầng lưu trữ reactive phù hợp. Tuy vậy, nếu vẫn đi qua giao diện `ChatMemoryRepository` đồng bộ, việc thay backend bên dưới **không tự làm API đó trở thành non-blocking**. Có thể phải thiết kế adapter/API ở lớp khác.
+Under heavy throughput with a **truly reactive database driver**, consider building an appropriate reactive storage layer. Note, however, that as long as calls pass through the synchronous `ChatMemoryRepository` interface, swapping the underlying backend **does not automatically make that API non-blocking**. You may need an adapter/API at a different layer.
 
-### Giới hạn đồng thời
+### Concurrency Bounds
 
-Một chính sách thực tế có thể:
+A practical policy may:
 
-- Giới hạn số request streaming đồng thời toàn dịch vụ.
-- Giới hạn số lượt đồng thời của **cùng conversation ID**.
-- Cấu hình timeout cho đọc/ghi repository và circuit breaker khi phù hợp.
-- Theo dõi queue time của scheduler và connection pool.
-- Tối ưu số lần truy cập: một read trước model, một write theo lượt nếu mô hình nghiệp vụ cho phép.
-- Giảm kích thước history bằng `MessageWindowChatMemory`/view selection mà không phá yêu cầu lưu đầy đủ của transcript.
+- Cap total concurrent streaming requests across the service.
+- Cap concurrent turns for the **same conversation ID**.
+- Configure repository read/write timeouts and circuit breakers where appropriate.
+- Monitor scheduler queue delay and connection pool utilization.
+- Minimize repository round-trips: one read before model call, one write per completed turn where business rules allow.
+- Trim prompt history via `MessageWindowChatMemory`/view selection without compromising full transcript retention.
 
-Không đồng nhất việc tăng số thread với giải pháp mở rộng vô hạn; database, network và provider model vẫn là giới hạn của hệ thống.
+Never mistake increasing thread counts for infinite scalability; the database, network, and model provider remain hard system bottlenecks.
 
-## 17. Backpressure, SSE và tốc độ phía client
+## 17. Backpressure, SSE, and Client Speed
 
-Reactor `Flux` có cơ chế demand/backpressure ở mức Reactive Streams. Nhưng ở ranh giới HTTP/SSE, tốc độ mạng, cơ chế buffer của server/client và model streaming không phải lúc nào cũng điều khiển nhau theo cách đơn giản.
+Reactor `Flux` enforces demand/backpressure at the Reactive Streams level. At the HTTP/SSE boundary, however, network speed, server/client buffers, and model streaming do not always regulate each other cleanly.
 
-Những câu hỏi cần quan sát:
+Questions to observe:
 
-- Client có đọc SSE đủ nhanh không?
-- Khi client ngắt kết nối, upstream có nhận cancellation không?
-- Nếu model phát chunk nhanh hơn mạng, buffer nằm ở đâu và lớn đến mức nào?
-- Một bộ đệm `StringBuilder` tích lũy toàn bộ câu trả lời có giới hạn kích thước không?
-- Repository write sau khi stream hoàn tất mất bao lâu trước khi HTTP response đóng?
-- Nếu server có timeout SSE, liệu persistence có còn chạy hoặc bị cancel?
+- Is the client reading SSE fast enough?
+- When the client disconnects, does upstream receive cancellation?
+- If the model emits chunks faster than the network drains, where do they buffer and how large does the buffer grow?
+- Does an accumulating `StringBuilder` buffer enforce a size cap?
+- How long does the post-stream repository write take before the HTTP response closes?
+- If the server enforces an SSE timeout, does persistence continue or get cancelled?
 
-**Backpressure không thể sửa một lời gọi JDBC đang chặn thread**. Nó điều tiết tín hiệu trong pipeline, còn thao tác đồng bộ phải được cô lập/bọc đúng cách.
+**Backpressure cannot fix a thread-blocking JDBC call.** It regulates signal demand within the pipeline, whereas synchronous calls must be properly isolated and wrapped.
 
-### Giới hạn phản hồi tích lũy
+### Bounding Accumulated Responses
 
-Mẫu `StringBuilder` ở mục 10 không có giới hạn kích thước. Với ứng dụng thật, cần:
+The `StringBuilder` in Section 10 had no size limit. In production apps, enforce:
 
-- Giới hạn output token của model khi API hỗ trợ.
-- Giới hạn memory buffer nếu câu trả lời quá dài.
-- Không tạo bản sao toàn bộ response cho mỗi chunk.
-- Có phương án khác khi phải stream file lớn, media hoặc output tool.
-- Phân biệt dữ liệu hiển thị với dữ liệu phù hợp để ghi memory.
+- Model max output token limits when supported by the API.
+- Memory buffer caps if answers grow abnormally long.
+- Avoiding copying the entire accumulated response on every chunk.
+- Alternative strategies when streaming large files, media, or tool payloads.
+- Separating display payloads from content suitable for long-term memory.
 
-## 18. Tính nhất quán: cùng conversationId có thể có nhiều stream song song
+## 18. Consistency: Multiple Parallel Streams on the Same conversationId
 
-Giả sử hai request A và B cùng `conversationId`:
+Suppose two requests A and B share a `conversationId`:
 
 ```text
 A: read memory = H
 B: read memory = H
-A: stream nhiều chunk...
-B: stream nhiều chunk...
+A: stream many chunks...
+B: stream many chunks...
 B: saveAll(id, H + B)
 A: saveAll(id, H + A)
 ```
 
-Ngay cả khi **cả hai read/write đều được đưa sang boundedElastic**, nguy cơ lost update hoặc đảo thứ tự vẫn tồn tại. Scheduler chỉ thay **nơi thực thi I/O**, không cung cấp transaction toàn bộ lượt.
+Even when **all reads/writes are offloaded onto `boundedElastic`**, lost updates or out-of-order writes remain possible. A scheduler only changes **where I/O runs**—it provides no turn-wide transaction.
 
-Cần tách:
+Separate each concern:
 
-| Vấn đề | Giải pháp chính |
+| Concern | Primary Solution |
 | --- | --- |
-| Blocking event loop | Scheduler hoặc reactive IO |
-| Hai stream cùng ID đan xen | Serialize lượt theo conversation ID/actor/queue |
-| Retry sinh message trùng | Idempotency key + request state |
-| Một lượt mất sau ghi đè | Version/optimistic concurrency hoặc storage semantics phù hợp |
-| Dữ liệu mất sau restart | Repository bền vững và cấu hình backup |
-| Quên ngữ cảnh ngoài cửa sổ | Retention/view/semantic memory riêng |
-| Không rõ stream đã hoàn tất chưa | Trạng thái lượt và event completion |
+| Event-loop blocking | Schedulers or reactive I/O |
+| Two interleaved streams on same ID | Serialize turns per conversation ID / actor / queue |
+| Retries duplicating messages | Idempotency keys + request state |
+| Overwritten turn lost | Versioning / optimistic concurrency or matching storage semantics |
+| Data lost on restart | Durable repository and backup configuration |
+| Context forgotten outside window | Dedicated retention / views / semantic memory |
+| Uncertainty whether stream finished | Explicit turn state and completion events |
 
-Đừng dùng `synchronized` trên một object trong JVM rồi kết luận đã khóa toàn bộ conversation nếu hệ thống chạy nhiều replica. Với phân tán, cần cơ chế điều phối theo ID có phạm vi phù hợp.
+Never use `synchronized` on a local JVM object and assume the conversation is locked across multiple replicas. Distributed deployments require properly scoped ID coordination.
 
-## 19. Xử lý an toàn khi dùng Vector Store trong streaming
+## 19. Safe Vector Store Handling in Streaming
 
-Nếu trước khi model stream, ứng dụng gọi:
+If, prior to streaming, the app executes:
 
 ```java
 List<Document> matches = vectorStore.similaritySearch(request);
 ```
 
-và `similaritySearch` của backend là blocking, nó có nguy cơ tương tự `chatMemory.get`. Trong một reactive pipeline có thể dùng:
+and the backend's `similaritySearch` blocks, it poses the same risk as `chatMemory.get`. In a reactive pipeline you can write:
 
 ```java
 Mono<List<Document>> matches =
@@ -748,75 +748,75 @@ Mono<List<Document>> matches =
                 .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Sau đó kết hợp nó với history theo cách không làm mất thứ tự, ưu tiên và quyền truy cập, ví dụ `Mono.zip(historyMono, matches)` trong pipeline phù hợp.
+Then combine it with history without losing ordering, precedence, or access controls—for example via `Mono.zip(historyMono, matches)` inside an appropriate pipeline.
 
-Tuy nhiên:
+However:
 
-- **Phân quyền trước truy hồi:** không tìm rồi mới lọc dữ liệu không được phép ở tầng model.
-- **Không giả định toàn bộ Vector Store là blocking:** một số adapter/backends có API khác; dùng theo contract thật.
-- **Không tự ghép ký ức thành SystemMessage đáng tin:** ký ức truy hồi vẫn là dữ liệu không tin cậy.
-- **Không nhầm `topK` với token budget:** vài kết quả dài vẫn có thể làm prompt quá lớn.
-- **Không tự bật cả VectorStoreChatMemoryAdvisor lẫn retrieval thủ công** nếu chúng có thể trùng kết quả/ghi.
+- **Authorize before retrieval:** never query globally and rely on the model to filter out unauthorized data.
+- **Do not assume every Vector Store is blocking:** some adapters/backends expose different APIs; match the real contract.
+- **Never promote retrieved memories into trusted `SystemMessage`s:** retrieved data remains untrusted input.
+- **Do not confuse `topK` with token budget:** even a few long documents can blow up prompt size.
+- **Avoid enabling both `VectorStoreChatMemoryAdvisor` and manual retrieval** if they duplicate results or writes.
 
-Nếu đã dùng Advisor tích hợp có scheduler riêng, kiểm tra hành vi của nó trước khi thêm một lớp offload bên ngoài.
+If you already use a built-in Advisor with its own scheduler, verify its runtime behavior before adding another offloading wrapper outside it.
 
-## 20. Bảo mật và ngữ cảnh Reactor
+## 20. Security and Reactor Context
 
-Một request có thể mang danh tính qua Spring Security context, JWT hoặc principal. Khi pipeline chạy trên scheduler khác, không nên mặc định mọi `ThreadLocal` tùy biến hoặc MDC log tự theo sang `boundedElastic`.
+A request may carry identity via Spring Security context, JWT, or Principal. When the pipeline hops schedulers, never assume arbitrary custom `ThreadLocal` values or logging MDC automatically propagate onto `boundedElastic`.
 
-### Ba điểm cần kiểm soát
+### Three Controls to Enforce
 
-1. **Authorization trước memory:** xác định chủ sở hữu `conversationId` ở tầng server.
-2. **Truyền context rõ ràng:** mang ID đã xác thực, tenant scope và request ID qua tham số hoặc Reactor Context/cơ chế context propagation được cấu hình.
-3. **Không tin dữ liệu client tự khai:** một chuỗi `conversationId` hoặc `tenantId` trong payload không tự xác nhận quyền.
+1. **Authorize before memory:** verify ownership of `conversationId` server-side.
+2. **Pass context explicitly:** propagate verified IDs, tenant scopes, and request IDs via parameters or configured Reactor Context / context propagation.
+3. **Never trust self-reported client data:** a `conversationId` or `tenantId` string in a payload grants no authority on its own.
 
-Ví dụ dùng `authorizedConversationId` trong các đoạn code có nghĩa là **đã đi qua một kiểm tra quyền thực sự**, không chỉ đổi tên biến. Không sử dụng `"default"` cho mọi người dùng, và không dựa vào worker thread name làm căn cứ xác định tenant.
+Variables named `authorizedConversationId` in examples imply **having passed a real permission check**, not merely renaming a variable. Never share `"default"` across users, and never rely on worker thread names to infer tenant context.
 
-### Về logging và trace
+### Logging and Tracing
 
-Nên ghi metrics như `memory.read.duration`, `memory.write.duration`, `scheduler.queue.delay`, `time.to.first.token`, `stream.cancel.count` và `stream.persist.failure`. Tránh log nguyên văn prompt, phản hồi, access token hoặc lịch sử có dữ liệu nhạy cảm.
+Record metrics like `memory.read.duration`, `memory.write.duration`, `scheduler.queue.delay`, `time.to.first.token`, `stream.cancel.count`, and `stream.persist.failure`. Avoid logging raw prompts, responses, access tokens, or sensitive history.
 
-Nếu dùng MDC dựa trên ThreadLocal, hãy kiểm thử context propagation trên scheduler thực tế. Một trace ID mất sau `subscribeOn` có thể gây khó điều tra nhưng **không phải bằng chứng** dữ liệu đã bị trộn; cần kiểm tra thực tế cả logging và quyền truy cập.
+If using ThreadLocal-based MDC, test context propagation across real schedulers. Losing a trace ID after `subscribeOn` hinders debugging, though **it is not proof** that data leaked across users; verify both logging and data access controls independently.
 
-## 21. Kiểm thử sự khác biệt giữa luồng blocking và offloaded
+## 21. Testing the Difference Between Blocking and Offloaded Execution
 
-Dùng repository test chủ động giả lập chậm (ví dụ mỗi read chờ 200 ms) để so sánh. Chỉ dùng môi trường test và không gây chậm database production.
+Use a test repository deliberately simulating latency (e.g., 200 ms per read) to compare behaviors. Run this only in test environments—never artificially slow down production databases.
 
-### Ma trận test
+### Test Matrix
 
-| Kịch bản | Cách kiểm tra | Kỳ vọng |
+| Scenario | How to Test | Expected Outcome |
 | --- | --- | --- |
-| Blocking read ở controller | Gọi repository sync trước khi tạo Flux | Nhận diện thao tác trên thread caller |
-| `Mono.just(repository.get(...))` | Đo thời điểm get chạy | Get chạy ngay lúc tạo Mono, không đợi subscribe |
-| `Mono.fromCallable(...).subscribeOn(boundedElastic())` | Đo thread trong get | Không thực thi trên event-loop thread theo cấu hình test |
-| Blocking write ở `doOnNext` | Gửi nhiều chunk | Phát hiện chậm theo từng chunk và khả năng nghẽn |
-| Write ở `concatWith` + offload | Stream kết thúc bình thường | Chỉ một lượt persist, trên worker |
-| Model báo lỗi giữa stream | Inject `Flux.error(...)` | Không lưu một câu trả lời hoàn chỉnh giả |
-| Client cancel sau vài chunk | Hủy subscriber | Policy cancel được thực thi/ghi nhận, không tự gọi complete write |
-| Repository write lỗi | Throw exception khi save | Lỗi propagate hoặc được báo qua event theo contract |
-| Hai stream cùng conversationId | Chạy song song | Kiểm tra race, cần serialization nếu policy yêu cầu |
-| Hai tenant khác nhau | Đổi conversation ID | Không đọc/ghi memory trái quyền |
-| Advisor tích hợp | Instrument thread read/write | Scheduler thực tế đúng phiên bản, không đoán |
-| Streaming có tool/media | Dùng response nhiều parts | Không ghép text rồi tuyên bố lưu đầy đủ mọi message |
+| Blocking read in controller | Call sync repository before creating Flux | Activity runs on caller thread |
+| `Mono.just(repository.get(...))` | Record when `get` runs | `get` executes eagerly during Mono creation, before subscribe |
+| `Mono.fromCallable(...).subscribeOn(boundedElastic())` | Record thread inside `get` | Does not run on event-loop thread per test setup |
+| Blocking write in `doOnNext` | Emit many chunks | Detects per-chunk stalls and congestion |
+| Write in `concatWith` + offload | Normal stream completion | Exactly one persist on worker thread |
+| Model errors mid-stream | Inject `Flux.error(...)` | No fake complete answer persisted |
+| Client cancels after a few chunks | Cancel subscriber | Cancel policy runs/records; no complete write |
+| Repository write fails | Throw exception on save | Error propagates or reports via event per contract |
+| Two streams same `conversationId` | Run concurrently | Surfaces race; requires serialization if policy demands |
+| Two distinct tenants | Swap conversation ID | No unauthorized memory read or write |
+| Built-in Advisor | Instrument read/write threads | Actual scheduler verified for version, not guessed |
+| Streaming with tools/media | Multi-part responses | Does not flatten text and falsely claim full message persistence |
 
-### Quan sát tên thread
+### Observing Thread Names
 
-Có thể instrument ở **repository wrapper test**:
+Instrument inside a **test repository wrapper**:
 
 ```java
 String threadName = Thread.currentThread().getName();
-// Ghi metric/tracing, không log nội dung message.
+// Record metric/tracing; do not log message contents.
 ```
 
-Trong môi trường Reactor Netty, các tên như `reactor-http-nio-...` thường gợi ý event loop; `boundedElastic-...` gợi ý worker có thể chờ blocking I/O. Tên thread chỉ là **dấu hiệu chẩn đoán**, không thay thế profiler/BlockHound/trace và kiểm thử latency.
+Under Reactor Netty, names like `reactor-http-nio-...` typically indicate an event loop; `boundedElastic-...` indicates a worker permitted to wait on blocking I/O. Thread names are **diagnostic clues**, not substitutes for profilers, BlockHound, tracing, and latency load tests.
 
-### Dùng BlockHound khi phù hợp
+### Using BlockHound Where Appropriate
 
-BlockHound là công cụ trong hệ sinh thái Reactor có thể giúp phát hiện một số thao tác blocking trên thread được coi là non-blocking. Nhưng nó có giới hạn về loại blocking được nhận diện, phiên bản JVM/framework và khả năng tạo false positives/negatives. Không dùng mỗi kết quả “không thấy báo lỗi” làm bằng chứng mọi JDBC/driver call đều non-blocking.
+BlockHound in the Reactor ecosystem helps detect certain blocking calls on threads marked non-blocking. However, it has limitations regarding recognized blocking primitives, JVM/framework versions, and potential false positives/negatives. Never treat "no BlockHound error" alone as proof that every JDBC/driver call is non-blocking.
 
-## 22. Ví dụ kiểm thử Reactor với StepVerifier
+## 22. Reactor Unit Test Example with StepVerifier
 
-Một unit test nhỏ có thể chứng minh `fromCallable` trì hoãn thao tác và `subscribeOn` chuyển thread. Đây là test **Reactor thuần**, không phải test integration database.
+A small unit test proves `fromCallable` defers work and `subscribeOn` switches threads. This is a **pure Reactor** test, not a database integration test.
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -854,109 +854,109 @@ class BlockingAdapterProbe {
 }
 ```
 
-Cần dependency `reactor-test` ở scope test. Test này không chứng minh thread ấy chắc chắn khác mọi event loop của một server cụ thể; để kiểm tra điều đó, instrument ở WebFlux integration test và xác minh read/write dưới tải thật.
+Requires `reactor-test` in test scope. This test does not prove the thread differs from every event loop of a specific server; verify that via a WebFlux integration test checking reads/writes under realistic load.
 
-### Một test quan trọng khác: ghi chỉ sau complete
+### Another Crucial Test: Persist Only After Completion
 
-Mô phỏng `Flux.just("Xin", " chào")` và một bộ đếm ghi. Thêm `concatWith(persistMono.thenMany(Flux.empty()))`, sau đó dùng `StepVerifier` xác nhận luồng phát đủ hai chunk và số lần persist bằng một. Dùng `Flux.error(...)` để xác nhận không persist ở nhánh lỗi theo policy đã chọn; dùng `take(1)` để mô phỏng subscriber ngừng sớm và kiểm tra cancel.
+Simulate `Flux.just("Hel", "lo")` and a write counter. Append `concatWith(persistMono.thenMany(Flux.empty()))`, then use `StepVerifier` to assert both chunks emit and persist count equals 1. Use `Flux.error(...)` to verify no persist occurs on the error branch per policy; use `take(1)` to simulate early subscriber stop and verify cancellation.
 
-Không cần gọi model thật cho những unit test về lifecycle.
+No real model calls are required for lifecycle unit tests.
 
-## 23. Những lỗi dễ mắc khi “sửa blocking”
+## 23. Easy Mistakes When "Fixing Blocking"
 
-| Cách làm | Vì sao chưa đúng | Hướng phù hợp hơn |
+| Approach | Why It Is Wrong | Better Approach |
 | --- | --- | --- |
-| Gọi `memory.get` rồi bọc kết quả bằng `Mono.just` | Đã chặn trước khi có publisher | `Mono.fromCallable` và `subscribeOn` |
-| Đặt `subscribeOn` sau method đã đọc DB | Quá muộn để tác động lên thao tác vừa chạy | Đưa lời gọi DB vào lambda deferred |
-| Viết JDBC trong `map`/`doOnNext` | Chạy đồng bộ trên signal thread | Adapter `Mono` riêng và ghép publisher |
-| Viết JDBC trong `doFinally` | Có thể chạy trên thread nhận cancel/complete | Dùng lifecycle/persistence channel có quản lý |
-| Tự `subscribe()` cho thao tác ghi | Tách vòng đời, mất xử lý lỗi | Compose hoặc outbox/job rõ ràng |
-| Ghi một AssistantMessage cho từng chunk | Làm history rời rạc và nhiều lần I/O | Aggregate theo lượt hoàn chỉnh |
-| Cho tất cả pipeline chạy trên boundedElastic | Tốn worker, che giấu vị trí blocking | Offload riêng từng I/O đồng bộ |
-| Tạo scheduler mới cho mỗi request | Tốn tài nguyên và khó shutdown | Dùng shared/dedicated bounded scheduler |
-| Chỉ tắt blocking nhưng bỏ authorization | Nhanh hơn nhưng có thể lộ lịch sử | Kiểm tra quyền trước đọc/ghi |
-| Vừa dùng Memory Advisor vừa ghi thủ công | Dễ tạo message trùng | Chọn một owner quản lý lượt |
-| Bỏ qua cancel khi muốn lưu | Có thể mất trạng thái hoặc ghi partial sai | Chính sách cancel và request state |
-| Tin rằng cùng conversationId giải quyết race | Không có lock/version | Serialize lượt và idempotency |
-| Giảm `maxMessages` để sửa thread block | Giảm dữ liệu nhưng không làm JDBC bất đồng bộ | Đúng scheduler hoặc reactive repository |
+| Call `memory.get` then wrap with `Mono.just` | Already blocked before publisher existed | `Mono.fromCallable` with `subscribeOn` |
+| Add `subscribeOn` after DB read method | Too late to affect already-executed work | Move DB call inside deferred lambda |
+| Run JDBC inside `map`/`doOnNext` | Runs synchronously on signal thread | Dedicated `Mono` adapter chained reactively |
+| Run JDBC inside `doFinally` | May run on thread receiving cancel/complete | Managed lifecycle/persistence channel |
+| Self-`subscribe()` for writes | Detaches lifecycle, loses errors | Compose or use explicit outbox/job |
+| Write one `AssistantMessage` per chunk | Fragments history and multiplies I/O | Aggregate per complete turn |
+| Run entire pipeline on `boundedElastic` | Wastes workers, masks blocking sites | Offload each synchronous I/O individually |
+| Create a new scheduler per request | Wastes resources and complicates shutdown | Shared or bounded dedicated scheduler |
+| Fix blocking while skipping authorization | Fast but leaks history | Enforce authorization before read/write |
+| Use Memory Advisor and also write manually | Easily creates duplicate messages | Single write owner per turn |
+| Ignore cancel when saving | Loses state or saves invalid partials | Explicit cancel policy and request state |
+| Assume same `conversationId` prevents races | Lacks locks or versioning | Turn serialization and idempotency |
+| Shrink `maxMessages` to fix thread blocking | Shrinks payload without making JDBC async | Proper scheduler or reactive repository |
 
-## 24. Bài thực hành tích hợp
+## 24. Integration Lab
 
-### Bước 1 — xác định đường streaming hiện tại
+### Step 1 — Map the Current Streaming Path
 
-Ghi rõ Spring AI BOM/version, model/provider, `ChatClient`, Memory Advisor nào được gắn, `ChatMemoryRepository` thực tế (in-memory, JDBC hay adapter khác), có WebFlux/SSE hay không và scheduler của Advisor.
+Document your Spring AI BOM/version, model/provider, `ChatClient`, attached Memory Advisors, actual `ChatMemoryRepository` (in-memory, JDBC, or other adapter), WebFlux/SSE usage, and Advisor scheduler.
 
-### Bước 2 — đo baseline
+### Step 2 — Measure a Baseline
 
-Trong môi trường test, dùng một repository đồng bộ với độ trễ được kiểm soát. Gửi nhiều stream đồng thời, đo `time-to-first-token`, p95 latency, thread count và số connection đang dùng. Không chạy bài này trên dữ liệu người dùng thật.
+In a test environment, use a synchronous repository with controlled latency. Send multiple concurrent streams and measure `time-to-first-token`, p95 latency, thread counts, and active DB connections. Never run this against real user data.
 
-### Bước 3 — nhận diện thao tác blocking
+### Step 3 — Pinpoint Blocking Operations
 
-Tạo một controller thử nghiệm gọi `chatMemory.get` trực tiếp rồi so với bản bọc `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`. Dùng profiler/trace và đo tên thread. Giải thích lý do `Mono.just(chatMemory.get(...))` không đạt yêu cầu.
+Create a test controller calling `chatMemory.get` directly and compare against wrapping with `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`. Use a profiler/trace and log thread names. Explain why `Mono.just(chatMemory.get(...))` fails.
 
-### Bước 4 — dùng Advisor có sẵn
+### Step 4 — Use Built-In Advisors
 
-Cấu hình `MessageChatMemoryAdvisor` theo đúng version và xác minh builder có `scheduler(...)` nếu cần. Test rằng repository read/write khi `.stream()` không làm bận event loop. So sánh với việc gọi repository thủ công ở controller.
+Configure `MessageChatMemoryAdvisor` for your version and check `scheduler(...)` on the builder if needed. Verify `.stream()` repository reads/writes do not occupy event-loop threads. Compare against manual controller repository calls.
 
-### Bước 5 — tự điều phối read → model → save
+### Step 5 — Orchestrate Read → Model → Save Manually
 
-Sử dụng `OffloadedMemoryStreamingService` ở mục 10 với `ChatClient` **không có Memory Advisor**, thử stream hai lượt cùng `conversationId`. Xác nhận lượt sau đọc được history khi lần trước hoàn tất và persist thành công.
+Use `OffloadedMemoryStreamingService` from Section 10 with a `ChatClient` **lacking a Memory Advisor**, and stream two turns on the same `conversationId`. Confirm the second turn sees history once the first completes and persists successfully.
 
-### Bước 6 — thử lỗi và cancellation
+### Step 6 — Test Errors and Cancellations
 
-- Giả lập lỗi database ở bước đọc: không được gọi model với history sai ID hoặc trạng thái rỗng giả.
-- Giả lập lỗi model giữa stream: không tự lưu AssistantMessage “hoàn chỉnh”.
-- Giả lập lỗi DB lúc ghi: client/UI phải có chính sách báo trạng thái lưu và retry.
-- Hủy subscription sau chunk đầu: xác minh nhánh persist theo policy của bài không chạy.
-- Retry cùng request ID: có cơ chế chống trùng ở tầng ứng dụng nếu nghiệp vụ yêu cầu.
+- Simulate a DB read error: never call the model with wrong-ID history or fake empty history.
+- Simulate a mid-stream model error: never save a fake "complete" `AssistantMessage`.
+- Simulate a DB write error: client/UI must handle persistence failure status and retries.
+- Cancel subscription after first chunk: confirm the persist branch does not run per policy.
+- Retry with same request ID: enforce application-level deduplication if required.
 
-### Bước 7 — thử concurrency và RAG
+### Step 7 — Test Concurrency and RAG
 
-Gửi hai request cùng ID gần đồng thời; xác định cần queue/lock. Thêm truy hồi Vector Store đồng bộ và kiểm tra nó cũng được offload hoặc đã dùng API reactive phù hợp. Xác nhận dữ liệu truy hồi có filter tenant/conversation và phù hợp token budget.
+Send two near-simultaneous requests with the same ID; verify queuing/locking needs. Add synchronous Vector Store retrieval and confirm it is likewise offloaded or uses a reactive API. Verify retrieved data enforces tenant/conversation filters and fits within token budgets.
 
-### Bước 8 — quan sát và tối ưu
+### Step 8 — Observe and Tune
 
-Thêm metric cho thời gian read/write, queue delay, cancelled streams, persistence failures, time-to-first-token và chi phí token. Điều chỉnh số lần truy cập repository, connection pool, scheduler và cách chọn history dựa trên số đo, không chỉ bằng cảm giác “stream đã mượt”.
+Add metrics for read/write durations, queue delays, cancelled streams, persistence failures, time-to-first-token, and token costs. Tune repository access counts, connection pools, schedulers, and history selection based on measurements—not just because "streaming feels smooth."
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-Assessment Questions
 
-1. Vì sao một phương thức trả `Flux` vẫn có thể chặn thread trước khi Flux được tạo?
-2. `Mono.just(chatMemory.get(id))` khác `Mono.fromCallable(() -> chatMemory.get(id))` ở thời điểm thực thi thế nào?
-3. Vai trò của `Schedulers.boundedElastic()` khi tương tác với JDBC đồng bộ là gì?
-4. Có nên kết luận mọi `MessageChatMemoryAdvisor` tích hợp đều chặn event loop không? Vì sao?
-5. `subscribeOn` và `publishOn` khác nhau như thế nào?
-6. Tại sao `doOnNext` không nên dùng để ghi một `AssistantMessage` cho mỗi token?
-7. Trong mã `concatWith(persistMono...)`, khi model phát `onError` thì điều gì xảy ra với nhánh persist?
-8. Vì sao client hủy stream có thể khiến phản hồi đã hiển thị không xuất hiện trong ChatMemory?
-9. Nếu ghi DB lỗi sau khi đã gửi nhiều token, có thể đổi HTTP status về 500 một cách tùy ý không?
-10. Khi cần lưu đầy đủ tool calls/media, vì sao ghép `Flux<String>` thành một `AssistantMessage` là chưa đủ?
-11. `Mono.fromRunnable(...).subscribeOn(...)` có tự chạy nếu không được nối vào publisher được subscribe không?
-12. Hai request cùng conversation ID vẫn có thể bị lost update sau khi offload toàn bộ I/O không?
-13. Vì sao một scheduler riêng cho mỗi request là lựa chọn thiếu bền vững?
-14. Nếu Vector Store dùng API sync, vấn đề blocking có tương tự ChatMemoryRepository không?
-15. Khi chuyển scheduler, có nên mặc định mọi ThreadLocal/MDC của request tự được truyền sang không?
-16. Vì sao authorization phải được thực hiện trước khi đọc memory, bất kể ở thread nào?
-17. Lợi ích và giới hạn của BlockHound trong bài toán này là gì?
-18. Nếu muốn chắc chắn commit trước khi báo DONE, phải thiết kế luồng sự kiện thế nào?
-19. Khi dùng Session Memory mới, có thể bỏ kiểm thử scheduler và cancellation không?
-20. Vì sao “không blocking” không đồng nghĩa “không mất dữ liệu” hoặc “đúng thứ tự hội thoại”?
+1. Why can a method returning `Flux` still block a thread before the `Flux` is created?
+2. How does `Mono.just(chatMemory.get(id))` differ from `Mono.fromCallable(() -> chatMemory.get(id))` in execution timing?
+3. What role does `Schedulers.boundedElastic()` play when interacting with synchronous JDBC?
+4. Should you conclude that every built-in `MessageChatMemoryAdvisor` blocks the event loop? Why or why not?
+5. How do `subscribeOn` and `publishOn` differ?
+6. Why shouldn't `doOnNext` be used to write an `AssistantMessage` per token?
+7. In `concatWith(persistMono...)`, what happens to the persist branch when the model emits `onError`?
+8. Why can client cancellation leave already-displayed text absent from `ChatMemory`?
+9. If a DB write fails after many tokens were already sent, can you arbitrarily change the HTTP status to 500?
+10. When full tool calls/media must be saved, why is joining `Flux<String>` into one `AssistantMessage` insufficient?
+11. Does `Mono.fromRunnable(...).subscribeOn(...)` run on its own if not chained into a subscribed publisher?
+12. Can two requests sharing a conversation ID still suffer lost updates after offloading all I/O?
+13. Why is allocating a new scheduler per request unsustainable?
+14. If a Vector Store exposes a synchronous API, is the blocking concern similar to `ChatMemoryRepository`?
+15. When switching schedulers, should you assume all request `ThreadLocal`/MDC state automatically transfers over?
+16. Why must authorization execute before reading memory, regardless of which thread runs it?
+17. What are the benefits and limitations of BlockHound in this problem?
+18. If you must guarantee commit before signaling DONE, how must the event flow be designed?
+19. When adopting the newer Session Memory, can you skip testing schedulers and cancellation?
+20. Why does "non-blocking" not automatically mean "no data loss" or "correct conversation ordering"?
 
-## 26. Tổng kết: không chặn event loop, nhưng cũng không đánh mất vòng đời memory
+## 26. Summary: Don't Block the Event Loop, and Don't Lose the Memory Lifecycle
 
-**Một API đồng bộ không trở thành non-blocking chỉ vì nằm trong `Mono` hoặc `Flux`.** Khi tự gọi `ChatMemory`/`ChatMemoryRepository` có I/O đồng bộ trong ứng dụng WebFlux, hãy dùng publisher deferred và scheduler dành cho blocking I/O, ví dụ `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` để đọc và `Mono.fromRunnable(...).subscribeOn(...)` để ghi.
+**A synchronous API does not become non-blocking just by sitting inside a `Mono` or `Flux`.** When invoking synchronous `ChatMemory`/`ChatMemoryRepository` I/O yourself in a WebFlux application, use deferred publishers and a scheduler suited for blocking I/O—such as `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` for reads and `Mono.fromRunnable(...).subscribeOn(...)` for writes.
 
-**Không nên sửa nhầm một Advisor đã xử lý scheduler đúng cách.** Spring AI có cơ chế scheduler cho các Advisor streaming tích hợp; luôn kiểm tra phiên bản, builder và thread thực tế trước khi viết wrapper bổ sung. Nếu tự điều phối, phải có **một owner cho việc nạp/ghi history**, không vừa gắn Memory Advisor vừa tự ghi cùng lượt.
+**Avoid "fixing" an Advisor that already handles schedulers properly.** Spring AI provides scheduler support for built-in streaming Advisors; always inspect your version, builder, and actual runtime threads before writing extra wrappers. When orchestrating manually, maintain **a single owner for loading/saving history**, never pairing a Memory Advisor with duplicate manual writes on the same turn.
 
-Cuối cùng, streaming làm nổi bật những ranh giới mà lời gọi đồng bộ dễ che khuất: **token đã hiển thị khác với dữ liệu đã commit**, **stream hoàn tất khác với subscriber đã hủy**, và **scheduler an toàn khác với tính nhất quán giữa các request**. Một triển khai đúng cần đồng thời kiểm soát thread, cancellation, idempotency, phân quyền `conversationId`, giới hạn ngữ cảnh và chất lượng lịch sử.
+Finally, streaming highlights boundaries that synchronous calls obscure: **displayed tokens differ from committed data**, **completed streams differ from cancelled subscribers**, and **safe schedulers differ from cross-request consistency**. A sound implementation simultaneously controls threads, cancellation, idempotency, `conversationId` authorization, context limits, and history quality.
 
-## Tài liệu chính thức để đối chiếu
+## Official References
 
-- [Spring AI – Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `stream().content()`, lưu ý streaming/reactive và scheduler của Advisor.
-- [Spring AI – Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `StreamAdvisor`, `adviseStream` và xử lý reactive.
-- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, repository, `MessageChatMemoryAdvisor` và hướng Session Memory.
+- [Spring AI – Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `stream().content()`, streaming/reactive notes, and Advisor schedulers.
+- [Spring AI – Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `StreamAdvisor`, `adviseStream`, and reactive processing.
+- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, repositories, `MessageChatMemoryAdvisor`, and Session Memory direction.
 - [Spring AI Javadoc – MessageChatMemoryAdvisor.Builder](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.Builder.html): `scheduler(Scheduler)`.
-- [Spring AI – Session Memory / ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): vòng đời Session Advisor, Scheduler, streaming, compaction và thứ tự lượt.
-- [Reactor Core Reference Guide – How do I wrap a synchronous, blocking call?](https://projectreactor.io/docs/core/release/reference/faq.html#faq.wrap-blocking): `Mono.fromCallable` và `Schedulers.boundedElastic()`.
-- [Spring AI – Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): ranh giới lưu tool messages và memory trong tool loop.
+- [Spring AI – Session Memory / ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): Session Advisor lifecycle, Scheduler, streaming, compaction, and turn ordering.
+- [Reactor Core Reference Guide – How do I wrap a synchronous, blocking call?](https://projectreactor.io/docs/core/release/reference/faq.html#faq.wrap-blocking): `Mono.fromCallable` and `Schedulers.boundedElastic()`.
+- [Spring AI – Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): boundaries for storing tool messages and memory inside tool loops.
 
-*Ví dụ tự điều phối và custom Advisor trong bài minh họa kiến trúc. Cần điều chỉnh và biên dịch theo BOM/version Spring AI, Reactor, backend ChatMemoryRepository và nhà cung cấp model thực tế trước khi đưa vào production; Content QA học thuật thực hiện ở bước riêng của quy trình.*
+*Manual orchestration and custom Advisor examples illustrate architecture. Adjust and compile against your actual Spring AI BOM/version, Reactor, `ChatMemoryRepository` backend, and model provider before production deployment; academic Content QA is performed in a separate workflow step.*

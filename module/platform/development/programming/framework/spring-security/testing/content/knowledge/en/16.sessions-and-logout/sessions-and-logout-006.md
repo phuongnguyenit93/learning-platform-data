@@ -1,28 +1,28 @@
-# Chính sách tạo phiên trong ứng dụng stateful hoặc stateless
+# Session Creation Policies in Stateful or Stateless Applications
 
-## 1. Vì sao phải chọn chính sách tạo phiên?
+## 1. Why Choose a Session Creation Policy?
 
-Trong chương **Phiên và đăng xuất** của module **SPRING_SECURITY_TESTING**, một quyết định quan trọng khi cấu hình Spring Security là ứng dụng có cần duy trì trạng thái đăng nhập qua nhiều request hay không. Ứng dụng web truyền thống thường dùng HTTP session để giữ trạng thái đăng nhập. Ngược lại, API stateless thường xác thực độc lập từng request bằng bearer token hoặc credentials gửi kèm.
+In the **Sessions and Logout** chapter of the **SPRING_SECURITY_TESTING** module, a key decision when configuring Spring Security is whether the application needs to maintain login state across multiple requests. Traditional web applications usually use an HTTP session to retain login state. Conversely, stateless APIs typically authenticate each request independently using bearer tokens or attached credentials.
 
-**SessionCreationPolicy** quy định Spring Security có tạo HTTP session và có sử dụng session để lấy SecurityContext hay không. Lựa chọn sai có thể làm ứng dụng tạo session ngoài ý muốn, không tiếp nối được đăng nhập, hoặc khiến API phụ thuộc trạng thái phiên trong khi kiến trúc yêu cầu stateless.
+**SessionCreationPolicy** governs whether Spring Security creates an HTTP session and whether it uses a session to obtain the SecurityContext. Picking the wrong policy can cause the application to create unintended sessions, fail to preserve login across requests, or leave an API dependent on session state when the architecture calls for statelessness.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bốn chính sách **ALWAYS**, **IF_REQUIRED**, **NEVER** và **STATELESS**.
-- Giải thích sự khác nhau giữa **NEVER** và **STATELESS**.
-- Cấu hình stateful form login và stateless resource server.
-- Kiểm chứng việc tạo và tái sử dụng session bằng **MockMvc**.
-- Dùng **spring-security-test** để kiểm thử endpoint stateless với JWT giả lập.
-- Tổ chức ứng dụng có cả web stateful và API stateless bằng nhiều SecurityFilterChain.
-- Nhận biết cách tiếp cận tương ứng của ứng dụng Reactive với WebSession và SecurityContextRepository.
+- Distinguish among the four policies **ALWAYS**, **IF_REQUIRED**, **NEVER**, and **STATELESS**.
+- Explain the difference between **NEVER** and **STATELESS**.
+- Configure stateful form login and a stateless resource server.
+- Verify session creation and reuse with **MockMvc**.
+- Use **spring-security-test** to test stateless endpoints with a mock JWT.
+- Organize an application that combines stateful web pages and stateless APIs using multiple SecurityFilterChains.
+- Recognize the corresponding approach in Reactive applications using WebSession and SecurityContextRepository.
 
-## 2. Stateful và stateless là hai cách duy trì trạng thái xác thực
+## 2. Stateful and Stateless Are Two Ways to Maintain Authentication State
 
-### Stateful: server giữ trạng thái đăng nhập
+### Stateful: The Server Retains Login State
 
-Trong mô hình stateful, server lưu thông tin xác thực sau khi người dùng đăng nhập. Với ứng dụng Servlet, thông tin đó thường nằm trong **SecurityContext** được lưu vào **HttpSession** thông qua **SecurityContextRepository**.
+In a stateful model, the server stores authentication information after the user logs in. In a Servlet application, that information typically resides in the **SecurityContext** saved to **HttpSession** via **SecurityContextRepository**.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -30,22 +30,22 @@ sequenceDiagram
     participant S as Spring Security
     participant H as HttpSession
     B->>S: POST /login + credentials
-    S->>S: Xác thực người dùng
-    S->>H: Lưu SecurityContext
+    S->>S: Authenticate user
+    S->>H: Save SecurityContext
     S-->>B: Redirect + session cookie
     B->>S: GET /profile + cookie
-    S->>H: Nạp SecurityContext
+    S->>H: Load SecurityContext
     H-->>S: Authentication
     S-->>B: 200 OK
 ~~~
 
-Trình duyệt gửi cookie session ở request sau. Server tra cứu session, nạp Authentication và áp dụng quy tắc phân quyền. Người dùng không phải gửi lại mật khẩu trong mỗi request.
+The browser sends the session cookie on subsequent requests. The server looks up the session, loads Authentication, and applies authorization rules. The user does not need to resend their password with every request.
 
-Mô hình này thường phù hợp với ứng dụng web có form login, trang cá nhân, giỏ hàng và các thao tác tương tác dựa trên session.
+This model generally fits web applications with form login, profile pages, shopping carts, and session-based interactions.
 
-### Stateless: mỗi request tự mang thông tin xác thực
+### Stateless: Every Request Carries Its Own Authentication
 
-Trong mô hình stateless, server không dựa vào HTTP session để khôi phục Authentication cho request tiếp theo. Client gửi bearer token, JWT hoặc credentials theo cơ chế được cấu hình ở từng request.
+In a stateless model, the server does not rely on an HTTP session to restore Authentication for subsequent requests. The client sends a bearer token, JWT, or credentials according to the configured mechanism on each request.
 
 ~~~mermaid
 sequenceDiagram
@@ -53,38 +53,38 @@ sequenceDiagram
     participant S as Spring Security
     participant R as Resource Server
     C->>S: GET /api/orders + Bearer token
-    S->>S: Xác minh token và tạo Authentication
-    S->>R: Chuyển request đã xác thực
+    S->>S: Verify token and build Authentication
+    S->>R: Dispatch authenticated request
     R-->>C: 200 OK
     C->>S: GET /api/orders + Bearer token
-    S->>S: Xác minh token cho request mới
-    S->>R: Chuyển request đã xác thực
+    S->>S: Verify token for the new request
+    S->>R: Dispatch authenticated request
     R-->>C: 200 OK
 ~~~
 
-Mỗi request được xác thực độc lập. Việc request trước đã thành công không khiến request sau tự động được xác thực nếu request sau thiếu token.
+Each request is authenticated independently. A prior request succeeding does not cause the next request to be authenticated automatically if the next request lacks a token.
 
-**Stateless không có nghĩa ứng dụng không được phép dùng session cho bất kỳ mục đích nào.** Chính sách STATELESS nói về cách Spring Security quản lý SecurityContext: không tạo session để lưu ngữ cảnh và không dùng session để lấy ngữ cảnh xác thực. Code ứng dụng, thư viện khác hoặc servlet container vẫn có thể tạo session nếu chúng được lập trình để làm vậy. Nếu yêu cầu là API tuyệt đối không phát sinh session, cần kiểm thử cả hành vi của ứng dụng và hạ tầng liên quan.
+**Stateless does not mean the application is forbidden from using a session for any purpose.** The STATELESS policy describes how Spring Security manages SecurityContext: it does not create a session to store the context and does not use a session to retrieve authentication context. Application code, other libraries, or the servlet container can still create a session if programmed to do so. If the requirement is that an API must never produce a session at all, test both application behavior and related infrastructure.
 
-## 3. Bốn giá trị SessionCreationPolicy
+## 3. The Four SessionCreationPolicy Values
 
-Spring Security cung cấp enum **SessionCreationPolicy** với bốn chính sách thường dùng:
+Spring Security provides the **SessionCreationPolicy** enum with four commonly used policies:
 
-| Chính sách | Spring Security tạo session? | Có dùng session sẵn có để lấy SecurityContext? | Tình huống thường gặp |
+| Policy | Does Spring Security create a session? | Does it use an existing session to obtain SecurityContext? | Common Use Cases |
 | --- | --- | --- | --- |
-| **ALWAYS** | Có, luôn tạo | Có | Ứng dụng chủ động yêu cầu mọi request có session |
-| **IF_REQUIRED** | Chỉ khi cần | Có | Web app stateful, lựa chọn phổ biến |
-| **NEVER** | Không tự tạo | Có | Không muốn Security tự tạo session nhưng vẫn chấp nhận session do thành phần khác tạo |
-| **STATELESS** | Không tạo để lưu SecurityContext | Không | API xác thực độc lập bằng token |
+| **ALWAYS** | Yes, always creates | Yes | Applications that explicitly require every request to have a session |
+| **IF_REQUIRED** | Only when needed | Yes | Stateful web apps; the most common choice |
+| **NEVER** | Does not create one itself | Yes | Does not want Security to create sessions, but accepts sessions created elsewhere |
+| **STATELESS** | Does not create one to store SecurityContext | No | APIs authenticating independently with tokens |
 
-Trong cấu hình Servlet, chọn một giá trị tại `sessionCreationPolicy(...)`:
+In a Servlet configuration, pick a value in `sessionCreationPolicy(...)`:
 
 ~~~java
 .sessionManagement(session -> session
     .sessionCreationPolicy(SessionCreationPolicy.ALWAYS)
 )
 
-// Các lựa chọn thay thế:
+// Alternatives:
 // SessionCreationPolicy.IF_REQUIRED
 // SessionCreationPolicy.NEVER
 // SessionCreationPolicy.STATELESS
@@ -92,40 +92,40 @@ Trong cấu hình Servlet, chọn một giá trị tại `sessionCreationPolicy(
 
 ### 3.1. ALWAYS
 
-Spring Security luôn tạo HTTP session, kể cả khi request hiện tại chưa cần lưu SecurityContext. Điều này có thể hữu ích với ứng dụng được thiết kế xoay quanh session, nhưng cũng làm tăng số session phía server và tài nguyên quản lý.
+Spring Security always creates an HTTP session, even when the current request does not yet need to store a SecurityContext. This can be useful for applications designed around sessions, though it increases server-side session count and management overhead.
 
-Nếu phần lớn request chỉ đọc dữ liệu công khai, ALWAYS có thể tạo nhiều session không cần thiết. Hãy xác nhận ứng dụng thực sự cần hành vi đó trước khi chọn.
+If most requests only read public data, ALWAYS can create many unnecessary sessions. Confirm that the application genuinely needs this behavior before choosing it.
 
 ### 3.2. IF_REQUIRED
 
-Spring Security chỉ tạo session khi một thành phần cần lưu dữ liệu vào đó. Đây là lựa chọn phù hợp với nhiều ứng dụng web stateful: trang công khai có thể không cần session, còn form login hoặc request cache có thể cần session.
+Spring Security creates a session only when a component needs to store data in it. This fits many stateful web applications: public pages may not need a session, while form login or request caching might.
 
-Không nên hiểu IF_REQUIRED là “chỉ tạo session sau đăng nhập”. CSRF token, request cache, ứng dụng hoặc thư viện khác cũng có thể là lý do tạo session, tùy cấu hình.
+Do not interpret IF_REQUIRED as "only create a session after login." CSRF tokens, request caches, application code, or other libraries can also trigger session creation depending on configuration.
 
 ### 3.3. NEVER
 
-Spring Security không tự tạo session, nhưng **vẫn sử dụng session đã tồn tại** để đọc hoặc lưu SecurityContext khi cần. Vì thế, nếu một thành phần khác đã tạo session và lưu dữ liệu xác thực ở đó, Spring Security vẫn có thể sử dụng session ấy.
+Spring Security does not create a session itself, yet **it still uses an existing session** to read or store SecurityContext when present. Thus, if another component already created a session and stored authentication data there, Spring Security can still use that session.
 
-NEVER phù hợp khi ứng dụng muốn hạn chế việc Spring Security tạo session nhưng vẫn phải tương thích với session do tầng ứng dụng tạo. Nó không tương đương STATELESS.
+NEVER fits applications that want to prevent Spring Security from creating sessions while remaining compatible with sessions created by the application layer. It is not equivalent to STATELESS.
 
 ### 3.4. STATELESS
 
-Spring Security không tạo session để lưu SecurityContext và không đọc SecurityContext từ session có sẵn. Đây là lựa chọn cho API stateless, chẳng hạn resource server nhận bearer token.
+Spring Security neither creates a session to store SecurityContext nor reads SecurityContext from an existing session. This is the choice for stateless APIs, such as a resource server accepting bearer tokens.
 
-Trong cấu hình stateless, request cache mặc định cũng được xử lý theo hướng không dùng HTTP session. Tuy vậy, nếu ứng dụng tự tạo session ở controller hoặc filter khác, chính sách này không tự ngăn code ứng dụng làm điều đó.
+In a stateless configuration, the default request cache is also handled without using an HTTP session. However, if application code manually creates a session in a controller or another filter, this policy does not stop application code from doing so.
 
-### Phân biệt NEVER và STATELESS
+### Distinguishing NEVER and STATELESS
 
-Đây là điểm thường gây nhầm:
+This is a frequent source of confusion:
 
-- **NEVER:** Spring Security không tạo session mới, nhưng nếu request có session thì vẫn có thể đọc SecurityContext từ session.
-- **STATELESS:** Spring Security không dùng session để lưu hoặc nạp SecurityContext, kể cả khi request mang một session có sẵn.
+- **NEVER:** Spring Security does not create a new session, but if the request already has a session, it can still read SecurityContext from that session.
+- **STATELESS:** Spring Security does not use a session to save or load SecurityContext, even if the request carries an existing session.
 
-Nếu hệ thống yêu cầu mỗi request phải xác thực độc lập bằng token, hãy dùng STATELESS. Nếu chỉ muốn Spring Security không chủ động tạo session nhưng vẫn chấp nhận trạng thái phiên đã được tạo bởi thành phần khác, hãy xem xét NEVER.
+If the system requires each request to authenticate independently with a token, use STATELESS. If you only want Spring Security not to proactively create a session while still honoring session state created by another component, consider NEVER.
 
-## 4. Cấu hình stateful cho ứng dụng web
+## 4. Stateful Configuration for a Web Application
 
-Ví dụ sử dụng Spring Boot 3.x, Spring Security 6.x, Spring MVC và form login. Ứng dụng có người dùng alice và endpoint profile cần xác thực.
+The example uses Spring Boot 3.x, Spring Security 6.x, Spring MVC, and form login. The application has user alice and a profile endpoint requiring authentication.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -178,7 +178,7 @@ class WebSecurityConfig {
 }
 ~~~
 
-Controller mẫu:
+Sample controller:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -200,15 +200,15 @@ class WebController {
 }
 ~~~
 
-Trong cấu hình này, **IF_REQUIRED** cho phép ứng dụng duy trì đăng nhập qua session. Form login mặc định xử lý POST /login và lưu SecurityContext theo repository được cấu hình. Request sau có cùng session có thể truy cập /profile.
+In this configuration, **IF_REQUIRED** allows the application to maintain login via a session. Default form login handles POST /login and saves SecurityContext according to the configured repository. A subsequent request with the same session can access /profile.
 
-Nếu chuyển sang **ALWAYS**, chỉ cần thay giá trị policy. Với **NEVER**, Spring Security không chủ động tạo session; tuy nhiên session có sẵn vẫn có thể được dùng. Với **STATELESS**, cần cân nhắc cả cơ chế xác thực: form login dựa trên session thường không còn là lựa chọn phù hợp cho hành trình đăng nhập nhiều request.
+To switch to **ALWAYS**, simply change the policy value. With **NEVER**, Spring Security does not proactively create a session; however, an existing session can still be used. With **STATELESS**, consider the authentication mechanism as well: session-based form login is generally no longer suitable for multi-request login journeys.
 
-## 5. Kiểm thử stateful bằng MockMvc
+## 5. Testing Stateful Behavior with MockMvc
 
-Mục tiêu là xác minh request công khai không nhất thiết tạo session, nhưng sau khi đăng nhập thành công, session chứa SecurityContext và có thể được dùng để gọi request tiếp theo.
+The goal is to verify that a public request does not necessarily create a session, whereas after successful login, the session holds a SecurityContext and can be used for the next request.
 
-Ví dụ test dưới đây chạy với cấu hình IF_REQUIRED ở mục 4:
+The test example below runs against the IF_REQUIRED configuration from section 4:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -272,13 +272,13 @@ class StatefulSessionPolicyTest {
 }
 ~~~
 
-Hai test này minh họa hành vi của cấu hình mẫu. Test đầu giả định endpoint /public và các thành phần liên quan không tự tạo session. Test thứ hai chứng minh form login đã lưu SecurityContext và request sau sử dụng đúng session.
+These two tests illustrate the sample configuration's behavior. The first test assumes `/public` and related components do not create a session on their own. The second test proves that form login saved the SecurityContext and the subsequent request uses that same session.
 
-**MockMvc không tự giữ cookie giữa các lần perform.** Vì vậy phải lấy MockHttpSession từ request login rồi truyền bằng .session(session). Nếu không truyền session, request mới là một request độc lập và thường không nhận được danh tính đã đăng nhập.
+**MockMvc does not automatically keep cookies across perform calls.** Therefore, you must capture MockHttpSession from the login request and pass it via .session(session). Without passing the session, the new request is independent and will not receive the logged-in identity.
 
-### Kiểm tra ALWAYS
+### Testing ALWAYS
 
-Với policy ALWAYS, có thể kiểm tra một request công khai đã tạo session:
+With the ALWAYS policy, you can verify that a public request creates a session:
 
 ~~~java
 MvcResult result = mockMvc.perform(get("/public"))
@@ -288,11 +288,11 @@ MvcResult result = mockMvc.perform(get("/public"))
 assertThat(result.getRequest().getSession(false)).isNotNull();
 ~~~
 
-Assertion này chỉ phù hợp khi endpoint không bị chặn trước filter chain và không có cấu hình khác thay đổi cách quản lý session. Nó giúp nhận diện việc Spring Security chủ động tạo session ngay cả khi endpoint không yêu cầu Authentication.
+This assertion only fits when the endpoint is not blocked earlier in the filter chain and no other configuration alters session management. It helps observe Spring Security proactively creating a session even when the endpoint does not require Authentication.
 
-### Kiểm tra NEVER
+### Testing NEVER
 
-Với NEVER, request công khai không có session đầu vào không nên khiến Spring Security tự tạo session nếu không có thành phần nào khác cần session:
+With NEVER, a public request without an input session should not cause Spring Security to create a session if no other component needs one:
 
 ~~~java
 MvcResult result = mockMvc.perform(get("/public"))
@@ -302,7 +302,7 @@ MvcResult result = mockMvc.perform(get("/public"))
 assertThat(result.getRequest().getSession(false)).isNull();
 ~~~
 
-Để kiểm tra vế “vẫn dùng session có sẵn”, có thể chuẩn bị một session chứa SecurityContext hợp lệ rồi gửi nó vào request. Ví dụ:
+To test the "still uses an existing session" side, you can prepare a session containing a valid SecurityContext and pass it into the request. For example:
 
 ~~~java
 import java.util.List;
@@ -334,11 +334,11 @@ mockMvc.perform(get("/profile").session(existing))
         .andExpect(content().string("alice"));
 ~~~
 
-Đây là cách kiểm tra khả năng đọc session sẵn có, không phải kiểm thử quy trình đăng nhập. Authentication được chuẩn bị trực tiếp trong test nên không xác minh mật khẩu hay filter xử lý form login.
+This tests the ability to read an existing session, not the login workflow. Authentication is prepared directly in the test and therefore does not verify passwords or the form login filter.
 
-## 6. Cấu hình stateless cho REST API
+## 6. Stateless Configuration for a REST API
 
-Với API sử dụng JWT bearer token, mỗi request phải mang token. Ví dụ sau cấu hình một resource server:
+For APIs using JWT bearer tokens, every request must carry a token. The following example configures a resource server:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -379,9 +379,9 @@ class ApiSecurityConfig {
 }
 ~~~
 
-Resource server cần cấu hình nguồn xác minh JWT, chẳng hạn issuer URI hoặc JWK Set URI, trong cấu hình ứng dụng. Ví dụ trên tập trung vào chính sách session; nó không tự cung cấp khóa ký hoặc cấu hình decoder.
+The resource server needs a JWT verification source configured, such as an issuer URI or JWK Set URI, in application configuration. The example above focuses on the session policy; it does not supply signing keys or decoder configuration on its own.
 
-Endpoint API:
+API endpoint:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -398,18 +398,18 @@ class OrderController {
 }
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- **STATELESS** chỉ rõ Spring Security không duy trì SecurityContext qua HttpSession.
-- **NullSecurityContextRepository** không lưu hoặc tải SecurityContext từ session.
-- **NullRequestCache** tránh lưu request cần xác thực vào HTTP session để chuyển hướng sau đăng nhập.
-- **oauth2ResourceServer().jwt()** xác thực bearer JWT trên từng request.
+- **STATELESS** makes explicit that Spring Security does not maintain SecurityContext via HttpSession.
+- **NullSecurityContextRepository** neither saves nor loads SecurityContext from the session.
+- **NullRequestCache** avoids storing unauthenticated requests in the HTTP session for post-login redirects.
+- **oauth2ResourceServer().jwt()** validates the bearer JWT on each request.
 
-Với bearer token trong Authorization header, việc client gửi token ở từng request là trách nhiệm của client. Nếu request thiếu token hoặc token không hợp lệ, API phải từ chối theo entry point và access denied handler đã cấu hình.
+With a bearer token in the Authorization header, sending the token on every request is the client's responsibility. If a request is missing a token or has an invalid token, the API must reject it via the configured entry point and access denied handler.
 
-### 6.1. Kiểm thử API stateless bằng MockMvc và jwt()
+### 6.1. Testing a Stateless API with MockMvc and jwt()
 
-Spring Security Test cung cấp request post-processor **jwt()** để gắn một JwtAuthenticationToken giả lập vào request. Cần dependency **spring-security-test** và các phụ thuộc resource server phù hợp.
+Spring Security Test provides the **jwt()** request post-processor to attach a simulated JwtAuthenticationToken to a request. You need the **spring-security-test** dependency and the corresponding resource server dependencies.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -452,13 +452,13 @@ class StatelessApiSecurityTest {
 }
 ~~~
 
-**jwt() tạo Authentication giả lập cho test**, giúp kiểm tra quy tắc authorization và luồng xử lý của ứng dụng sau khi có principal. Nó không kiểm tra chữ ký JWT thật, thời hạn token, issuer, audience hay kết nối JWK. Muốn kiểm chứng decoder và việc xác minh token, cần thêm test với token thực phù hợp hoặc test tích hợp resource server.
+**jwt() creates a simulated Authentication for testing**, which helps verify authorization rules and application logic once a principal is present. It does not verify real JWT signatures, token expiration, issuer, audience, or JWK connectivity. To verify the decoder and real token validation, add tests using appropriate real tokens or resource server integration tests.
 
-Assertion không có session trong test giả định endpoint và các filter liên quan không tự gọi getSession() để tạo session. Nếu code ứng dụng tạo session độc lập, test sẽ phát hiện điều đó; cần xác định thành phần nào tạo session thay vì cho rằng STATELESS cấm mọi code tạo session.
+The assertion that no session exists assumes the endpoint and related filters do not call getSession() themselves to create a session. If application code independently creates a session, the test will catch it; identify which component created the session rather than assuming STATELESS forbids all code from creating sessions.
 
-## 7. Ứng dụng kết hợp web stateful và API stateless
+## 7. Applications Combining Stateful Web and Stateless APIs
 
-Nhiều sản phẩm có cả trang web dùng form login và API cho mobile hoặc service-to-service. Không nhất thiết ép toàn bộ ứng dụng theo một chính sách. Có thể định tuyến request đến các SecurityFilterChain riêng bằng **securityMatcher** và thứ tự **@Order**.
+Many products have both web pages using form login and APIs for mobile or service-to-service clients. You do not have to force the entire application into a single policy. You can route requests to separate SecurityFilterChains using **securityMatcher** and **@Order** precedence.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -517,29 +517,29 @@ class MixedSecurityConfig {
 }
 ~~~
 
-**Thứ tự chain rất quan trọng.** Chain API được xét trước và chỉ khớp /api/**. Các request còn lại đi vào chain web. Nếu không có chain phù hợp hoặc matcher được khai báo sai, request có thể nhận cấu hình bảo mật ngoài dự kiến. Hãy kiểm thử riêng endpoint trong từng vùng.
+**Chain ordering is critical.** The API chain is evaluated first and matches only /api/**. Remaining requests fall through to the web chain. If no chain matches or a matcher is misconfigured, requests may receive an unexpected security configuration. Test endpoints in each zone separately.
 
-Một bộ test cho ứng dụng hỗn hợp nên xác minh:
+A test suite for a mixed application should verify:
 
-- Trang web có thể đăng nhập bằng form và tiếp tục truy cập với cùng session.
-- API chấp nhận JWT hợp lệ ở từng request.
-- API không nhận Authentication chỉ vì client có session cookie của trang web.
-- Request không có credentials bị từ chối ở cả hai vùng theo entry point tương ứng.
-- CSRF và cookie được cấu hình theo cách xác thực thực tế của từng vùng.
+- Web pages can log in via form login and continue accessing pages with the same session.
+- APIs accept valid JWTs on each request.
+- APIs do not accept an Authentication simply because the client holds a web session cookie.
+- Requests without credentials are rejected in both zones according to their respective entry points.
+- CSRF and cookies are configured according to each zone's actual authentication mechanism.
 
-### Lưu ý về CSRF
+### Note on CSRF
 
-Không nên tắt CSRF chỉ vì đã đặt STATELESS. Rủi ro CSRF phụ thuộc cách client gửi credentials. Bearer token được JavaScript chủ động đặt trong Authorization header có đặc tính khác với cookie tự động được trình duyệt gửi. Nếu API dùng cookie để mang thông tin xác thực, CSRF vẫn có thể là mối quan tâm. Chỉ vô hiệu hóa CSRF khi kiến trúc xác thực và cách trình duyệt gửi credentials đã được đánh giá phù hợp.
+Do not disable CSRF simply because STATELESS is set. CSRF risk depends on how the client sends credentials. A bearer token explicitly placed by JavaScript in the Authorization header behaves differently from a cookie automatically sent by the browser. If an API uses cookies to carry authentication credentials, CSRF can still be a concern. Disable CSRF only when the authentication architecture and how browsers transmit credentials have been properly evaluated.
 
-## 8. Reactive: WebSession và SecurityContextRepository
+## 8. Reactive: WebSession and SecurityContextRepository
 
-Ứng dụng WebFlux không dùng HttpSession/MockHttpSession của Servlet. Khái niệm tương ứng là **WebSession** và **ServerSecurityContextRepository**.
+WebFlux applications do not use Servlet's HttpSession/MockHttpSession. The corresponding concepts are **WebSession** and **ServerSecurityContextRepository**.
 
-- **WebSessionServerSecurityContextRepository** lưu SecurityContext vào WebSession để duy trì đăng nhập qua các request Reactive.
-- **NoOpServerSecurityContextRepository** không lưu SecurityContext để dùng lại giữa các request.
-- **WebTestClient** cùng **spring-security-test** cung cấp tiện ích mock JWT và mock user cho kiểm thử Reactive.
+- **WebSessionServerSecurityContextRepository** saves SecurityContext into WebSession to preserve login across Reactive requests.
+- **NoOpServerSecurityContextRepository** does not persist SecurityContext for reuse across requests.
+- **WebTestClient** together with **spring-security-test** provides mock JWT and mock user utilities for Reactive testing.
 
-Ví dụ API Reactive stateless:
+Example stateless Reactive API:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -569,7 +569,7 @@ class ReactiveApiSecurityConfig {
 }
 ~~~
 
-Với ứng dụng Reactive stateful, có thể cấu hình repository dựa trên WebSession:
+For a stateful Reactive application, you can configure a WebSession-based repository:
 
 ~~~java
 import org.springframework.security.web.server.context.WebSessionServerSecurityContextRepository;
@@ -579,9 +579,9 @@ http.securityContextRepository(
 );
 ~~~
 
-Đoạn cấu hình thứ hai đặt trong quá trình xây dựng **SecurityWebFilterChain** của WebFlux. Không có enum SessionCreationPolicy tương đương được dùng theo cách Servlet ở đây; chính repository xác định SecurityContext được lưu vào WebSession hay không.
+This second configuration snippet goes inside the WebFlux **SecurityWebFilterChain** builder. There is no equivalent SessionCreationPolicy enum used the Servlet way here; the repository itself determines whether SecurityContext is saved into WebSession.
 
-Ví dụ kiểm thử Reactive API bằng WebTestClient:
+Example testing a Reactive API with WebTestClient:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
@@ -618,29 +618,29 @@ class ReactiveStatelessSecurityTest {
 }
 ~~~
 
-Hai request trên được thực hiện riêng biệt. Request đầu có JWT giả lập trong phạm vi test; request sau dùng WebTestClient gốc, không mang mock JWT. Test chứng minh một request không kế thừa Authentication của request trước qua SecurityContext đã lưu. Cũng như MockMvc, **mockJwt() không kiểm tra chữ ký token thật**.
+These two requests run independently. The first request carries a simulated JWT within the test scope; the second uses the base WebTestClient without a mock JWT. The test proves that one request does not inherit the previous request's Authentication through a saved SecurityContext. As with MockMvc, **mockJwt() does not verify real token signatures**.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Request web sau login không nhận người dùng | Đang dùng STATELESS, không truyền cùng session hoặc repository không lưu context | Kiểm tra policy, session và SecurityContextRepository |
-| API tạo session dù đã đặt STATELESS | Controller/filter/thư viện khác gọi tạo session | Kiểm tra request.getSession(), request cache và các thành phần ứng dụng |
-| NEVER bị hiểu nhầm là stateless | NEVER vẫn có thể dùng session có sẵn | Gửi request với session chứa SecurityContext để kiểm chứng |
-| IF_REQUIRED vẫn tạo session trên request công khai | CSRF, request cache hoặc code ứng dụng cần session | Xác định thành phần tạo session |
-| jwt() test pass nhưng token thật bị từ chối | Mock JWT bỏ qua decoder và xác minh chữ ký | Viết test tích hợp cho JwtDecoder và cấu hình issuer/JWK |
-| API và web nhận cùng cấu hình | securityMatcher hoặc @Order sai | Kiểm tra chain nào xử lý từng URL |
-| Reactive test dùng MockHttpSession | Nhầm stack Servlet với WebFlux | Dùng WebSession, WebTestClient và repository Reactive |
-| POST API trả 403 | CSRF đang bật và request thiếu token | Xác minh cơ chế credentials; gửi CSRF token nếu endpoint cần |
+| Post-login web request does not recognize user | Using STATELESS, not passing the same session, or repository does not save context | Check policy, session, and SecurityContextRepository |
+| API creates a session despite STATELESS | Another controller/filter/library triggers session creation | Inspect request.getSession(), request cache, and application components |
+| NEVER mistaken for stateless | NEVER can still use an existing session | Send a request with a session containing a SecurityContext to verify |
+| IF_REQUIRED still creates a session on public requests | CSRF, request cache, or app code needs a session | Identify which component creates the session |
+| jwt() test passes but real tokens are rejected | Mock JWT skips the decoder and signature verification | Write integration tests for JwtDecoder and issuer/JWK config |
+| API and web receive the same configuration | Wrong securityMatcher or @Order | Check which chain handles each URL |
+| Reactive test uses MockHttpSession | Confusing Servlet stack with WebFlux | Use WebSession, WebTestClient, and Reactive repositories |
+| API POST returns 403 | CSRF is enabled and request lacks a token | Verify credential mechanism; send CSRF token if endpoint requires it |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-1. Chạy hai test stateful ở mục 5. Xác minh endpoint công khai không cần session và login tạo SecurityContext trong session.
-2. Đổi policy thành ALWAYS, gọi /public và kiểm tra session được tạo dù endpoint không cần Authentication.
-3. Đổi sang NEVER. Gọi endpoint công khai không có session, sau đó chuẩn bị một session chứa SecurityContext và kiểm tra request sử dụng được session có sẵn.
-4. Đổi sang STATELESS và cấu hình resource server JWT. Gửi request với jwt() rồi kiểm tra session không được tạo; bỏ jwt() và xác minh request bị từ chối.
-5. Tạo hai SecurityFilterChain cho /api/** và phần web còn lại. Kiểm tra API không kế thừa đăng nhập bằng session của trình duyệt.
-6. Với WebFlux, thử thay NoOpServerSecurityContextRepository bằng WebSessionServerSecurityContextRepository và quan sát khác biệt giữa request có và không có WebSession.
-7. Nếu hệ thống dùng cookie để xác thực, đánh giá CSRF trước khi thay đổi cấu hình bảo vệ.
+1. Run the two stateful tests in section 5. Verify that the public endpoint does not require a session and that login creates a SecurityContext in the session.
+2. Change the policy to ALWAYS, call /public, and verify a session is created even though the endpoint does not need Authentication.
+3. Switch to NEVER. Call the public endpoint with no session, then prepare a session containing a SecurityContext and verify the request uses the existing session.
+4. Switch to STATELESS and configure a JWT resource server. Send a request with jwt() and verify no session is created; omit jwt() and verify the request is rejected.
+5. Create two SecurityFilterChains for /api/** and the rest of the web app. Verify that the API does not inherit browser session login.
+6. With WebFlux, try replacing NoOpServerSecurityContextRepository with WebSessionServerSecurityContextRepository and observe the difference between requests with and without WebSession.
+7. If the system uses cookies for authentication, evaluate CSRF before altering protection settings.
 
-Khi chọn SessionCreationPolicy, hãy bắt đầu từ cách ứng dụng xác thực và duy trì danh tính. Web app cần tiếp nối đăng nhập thường dùng IF_REQUIRED; API bearer token thường dùng STATELESS; ALWAYS và NEVER dành cho những nhu cầu cụ thể cần được kiểm thử rõ ràng. Bằng chứng quan trọng là hành vi thực tế của request: session có được tạo khi cần, được dùng đúng nơi, và không vô tình trở thành nguồn xác thực cho một API được thiết kế stateless.
+When choosing a SessionCreationPolicy, start from how the application authenticates and maintains identity. Web apps that need login continuation typically use IF_REQUIRED; bearer-token APIs typically use STATELESS; ALWAYS and NEVER serve specific needs that must be tested explicitly. The essential evidence is actual request behavior: whether sessions are created when needed, used in the right places, and never inadvertently become an authentication source for an API designed to be stateless.

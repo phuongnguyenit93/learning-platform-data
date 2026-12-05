@@ -1,35 +1,35 @@
-# Xác định ranh giới kiểm thử giữa client, authorization server và resource server
+# Defining Testing Boundaries Between Client, Authorization Server, and Resource Server
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một hệ thống OAuth2 thực tế, việc đăng nhập và gọi API thường đi qua nhiều thành phần. OAuth2 client điều hướng người dùng hoặc lấy token, authorization server (AS) xác thực client/người dùng và cấp token, còn resource server (RS) nhận access token rồi quyết định có cho phép truy cập tài nguyên hay không.
+In a real-world OAuth2 system, logging in and calling APIs typically span multiple components. The OAuth2 client redirects the user or obtains tokens, the authorization server (AS) authenticates the client/user and issues tokens, and the resource server (RS) receives the access token and decides whether to allow access to a resource.
 
-Nếu gom tất cả thành một bài test có tên `oauth2LoginWorks`, rất khó biết thành phần nào đã được kiểm chứng. Một test dùng principal giả lập có thể chứng minh ứng dụng hiển thị đúng tên người dùng, nhưng không chứng minh redirect, PKCE, code exchange, chữ ký token hay API authorization hoạt động.
+If everything is lumped into a single test named `oauth2LoginWorks`, it is very hard to know which component has actually been verified. A test using a mock principal may prove that the application displays the user's name correctly, but it does not prove that redirects, PKCE, code exchange, token signatures, or API authorization work.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trách nhiệm và ranh giới tin cậy của OAuth2 client, authorization server và resource server.
-- Xác định test nào thuộc ứng dụng client, test nào thuộc AS và test nào thuộc RS.
-- Kiểm thử Authorization Code flow, PKCE, client authentication, token issuance và bearer-token validation theo đúng chủ thể.
-- Phân biệt access token dùng gọi API với ID token dùng để xác nhận đăng nhập OIDC.
-- Chọn giữa mock principal, mock token, HTTP stub, test realm của IdP và E2E.
-- Thiết kế contract test giữa các thành phần mà không nhầm việc kiểm tra client với việc kiểm tra nhà cung cấp danh tính bên ngoài.
+- Distinguish the responsibilities and trust boundaries of the OAuth2 client, authorization server, and resource server.
+- Determine which tests belong to the client application, which belong to the AS, and which belong to the RS.
+- Test the Authorization Code flow, PKCE, client authentication, token issuance, and bearer-token validation by the appropriate owner.
+- Distinguish an access token used to call APIs from an ID token used to confirm OIDC login.
+- Choose between mock principals, mock tokens, HTTP stubs, an IdP test realm, and E2E tests.
+- Design contract tests between components without confusing client verification with testing an external identity provider.
 
-Bài này thuộc module **SPRING_SECURITY_TESTING**, tập trung vào kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive.
+This lesson belongs to the **SPRING_SECURITY_TESTING** module, focusing on verifying authentication, authorization, and real HTTP protection with `spring-security-test` on Servlet and Reactive applications.
 
-## 1. Ba thành phần, ba trách nhiệm kiểm thử
+## 1. Three Components, Three Testing Responsibilities
 
-OAuth2 là giao thức ủy quyền. Trong Authorization Code flow, client nhận authorization code từ authorization server, đổi code lấy token, sau đó dùng access token gọi resource server. OIDC bổ sung lớp xác thực người dùng trên OAuth2, thường thông qua ID token.
+OAuth2 is an authorization protocol. In the Authorization Code flow, the client receives an authorization code from the authorization server, exchanges the code for tokens, and then uses the access token to call the resource server. OIDC adds a user authentication layer on top of OAuth2, typically via an ID token.
 
-| Thành phần | Vai trò | Câu hỏi kiểm thử chính |
+| Component | Role | Primary Testing Question |
 | --- | --- | --- |
-| OAuth2 client | Ứng dụng cần quyền truy cập tài nguyên thay mặt người dùng hoặc chính ứng dụng. | Client tạo authorization request đúng, bảo vệ callback, đổi code, lưu/refresh token và gửi access token đúng cách không? |
-| Authorization server (AS) | Xác thực người dùng/client, áp dụng consent và policy, cấp hoặc từ chối token. | AS kiểm tra client, redirect URI, grant, scope, PKCE, consent, code reuse và token policy đúng không? |
-| Resource server (RS) | API nhận access token và bảo vệ tài nguyên. | RS đọc bearer token, xác minh token, ánh xạ scope thành authority và áp dụng authorization đúng không? |
+| OAuth2 client | Application that needs permission to access resources on behalf of the user or itself. | Does the client build the authorization request properly, protect the callback, exchange the code, store/refresh tokens, and send the access token correctly? |
+| Authorization server (AS) | Authenticates users/clients, enforces consent and policies, and issues or rejects tokens. | Does the AS validate the client, redirect URI, grant, scope, PKCE, consent, code reuse, and token policy properly? |
+| Resource server (RS) | API that receives access tokens and protects resources. | Does the RS read the bearer token, verify the token, map scopes to authorities, and enforce authorization properly? |
 
-Ba vai trò có thể nằm ở ba sản phẩm độc lập hoặc được triển khai trong cùng một hệ thống. Ranh giới kiểm thử vẫn cần giữ rõ theo trách nhiệm. Nếu ứng dụng đang dùng một IdP bên ngoài, nhóm phát triển client/RS thường kiểm tra hợp đồng tích hợp với IdP; họ không thể thay thế test nội bộ của nhà cung cấp đó.
+The three roles may reside in three independent products or be deployed within the same system. Testing boundaries still need to be kept clear by responsibility. If the application uses an external IdP, the client/RS development team typically tests the integration contract with the IdP; they cannot replace the provider's internal tests.
 
-### 1.1. Luồng Authorization Code cơ bản
+### 1.1. Basic Authorization Code Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -38,61 +38,61 @@ sequenceDiagram
     participant A as Authorization Server
     participant R as Resource Server
 
-    B->>C: Mở trang cần đăng nhập
-    C->>B: Redirect tới /authorize (state, PKCE, scope)
+    B->>C: Open page requiring login
+    C->>B: Redirect to /authorize (state, PKCE, scope)
     B->>A: Authorization request
-    A->>B: Login / consent nếu cần
+    A->>B: Login / consent if needed
     B->>C: Redirect callback (code, state)
-    C->>C: Kiểm tra state
+    C->>C: Verify state
     C->>A: POST /token (code, verifier, client authentication)
-    A->>C: Access token (+ ID token nếu OIDC)
-    C->>C: Lưu authorized client / session
+    A->>C: Access token (+ ID token if OIDC)
+    C->>C: Store authorized client / session
     C->>R: API request + Bearer access token
-    R->>R: Validate token và authorize
+    R->>R: Validate token and authorize
     R->>C: API response
 ~~~
 
-Sơ đồ thể hiện các bước chính. Trong triển khai thực tế, redirect, session, client authentication, token format và endpoint cụ thể phụ thuộc registration và policy của AS.
+The diagram shows the main steps. In real implementations, the specific redirects, sessions, client authentication, token formats, and endpoints depend on the registration and AS policy.
 
-### 1.2. Ranh giới tin cậy
+### 1.2. Trust Boundaries
 
-- Browser là môi trường không đáng tin cậy để giữ client secret. Public client phải dùng PKCE; không nhúng client secret vào ứng dụng chạy trên trình duyệt hoặc thiết bị người dùng.
-- Client phải bảo vệ giao dịch authorization đang chờ, đặc biệt là `state`; với OIDC, còn phải kiểm tra `nonce` trong ID token.
-- AS là nguồn quyết định token được phát hành cho client nào, với scope và audience nào.
-- RS chỉ tin token theo chính sách issuer, chữ ký hoặc introspection, thời hạn và audience của API.
-- Access token là credential nhạy cảm. Không đưa token vào URL, log, screenshot, assertion message hoặc báo cáo CI.
+- The browser is an untrusted environment for holding a client secret. Public clients must use PKCE; never embed a client secret in an application running in the browser or on a user's device.
+- The client must protect pending authorization transactions, especially `state`; with OIDC, it must also validate `nonce` in the ID token.
+- The AS is the authority that decides which client a token is issued for, with which scopes and audience.
+- The RS only trusts tokens according to its policy for issuer, signature or introspection, expiration, and API audience.
+- An access token is a sensitive credential. Do not put tokens in URLs, logs, screenshots, assertion messages, or CI reports.
 
-## 2. Lập bản đồ test theo chủ sở hữu
+## 2. Mapping Tests by Owner
 
-Trước khi viết test, hãy ghi rõ thành phần nào sở hữu hành vi và bằng chứng nào cần thu thập.
+Before writing a test, explicitly write down which component owns the behavior and what evidence needs to be collected.
 
-| Hành vi | Chủ sở hữu chính | Test phù hợp |
+| Behavior | Primary Owner | Appropriate Test |
 | --- | --- | --- |
-| Tạo authorization request, redirect URI, scope | Client | Unit/configuration + client integration |
-| Sinh và lưu state, PKCE verifier | Client | Unit + callback integration |
-| Kiểm tra state ở callback | Client | HTTP integration / browser flow |
-| Xác thực người dùng và consent | AS | AS integration với test user/realm |
-| Xác thực client ở token endpoint | AS | AS protocol test |
-| Kiểm tra redirect URI, grant type, PKCE | AS | AS negative/positive protocol test |
-| Phát authorization code và token | AS | AS protocol/contract test |
-| Đổi code và xử lý token response | Client và AS ở hai phía hợp đồng | Client integration với AS stub hoặc test AS |
-| Lưu authorized client và refresh token | Client | Client integration |
-| Bearer token validation và authorization | RS | Resource server integration |
-| Introspection opaque token | RS gọi AS | RS integration với introspection stub/test AS |
-| Scope thành authority và bảo vệ endpoint | RS | Converter unit + HTTP allow/deny |
-| Cookie, session, login/logout, redirect trên browser | Client và AS phối hợp | E2E |
+| Build authorization request, redirect URI, scope | Client | Unit/configuration + client integration |
+| Generate and store state, PKCE verifier | Client | Unit + callback integration |
+| Validate state at callback | Client | HTTP integration / browser flow |
+| User authentication and consent | AS | AS integration with test user/realm |
+| Client authentication at token endpoint | AS | AS protocol test |
+| Validate redirect URI, grant type, PKCE | AS | AS negative/positive protocol test |
+| Issue authorization code and token | AS | AS protocol/contract test |
+| Exchange code and handle token response | Client and AS on opposite sides of the contract | Client integration with AS stub or test AS |
+| Store authorized client and refresh token | Client | Client integration |
+| Bearer token validation and authorization | RS | Resource server integration |
+| Opaque token introspection | RS calling AS | RS integration with introspection stub/test AS |
+| Scope-to-authority mapping and endpoint protection | RS | Converter unit + HTTP allow/deny |
+| Cookies, session, login/logout, browser redirects | Client and AS together | E2E |
 
-Một test có thể chạm nhiều thành phần, nhưng phải chỉ rõ hợp đồng nào đang được kiểm tra. Ví dụ client integration gọi token endpoint giả lập sẽ kiểm tra client gửi request đúng và xử lý response đúng; nó không chứng minh AS thật đã phát token theo policy đúng.
+A test may touch multiple components, but it must specify which contract is being tested. For example, a client integration test calling a mocked token endpoint verifies that the client sends the right request and handles the response properly; it does not prove that the real AS issued a token under the right policy.
 
-## 3. OAuth2 client: kiểm thử phía ứng dụng khởi tạo ủy quyền
+## 3. OAuth2 Client: Testing the Application That Initiates Authorization
 
-OAuth2 client có thể là ứng dụng web dùng đăng nhập OIDC, backend gọi API thay mặt người dùng, hoặc service machine-to-machine dùng client credentials. Những bài test này thuộc phía client.
+An OAuth2 client can be a web application using OIDC login, a backend calling APIs on behalf of a user, or a machine-to-machine service using client credentials. These tests belong to the client side.
 
-### 3.1. Kiểm tra cấu hình client registration
+### 3.1. Testing Client Registration Configuration
 
-Với Spring Security, client registration mô tả client ID, client secret (nếu là confidential client), authorization URI, token URI, redirect URI, scopes và client authentication method.
+With Spring Security, a client registration describes the client ID, client secret (if it is a confidential client), authorization URI, token URI, redirect URI, scopes, and client authentication method.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~yaml
 spring:
@@ -115,229 +115,229 @@ spring:
             issuer-uri: https://idp.test.example
 ~~~
 
-Test cấu hình nên xác minh:
+Configuration tests should verify:
 
-- Registration ID và client ID đúng môi trường.
-- Authorization grant type và client authentication method phù hợp với loại client.
-- Redirect URI trùng chính xác với URI được đăng ký ở AS.
-- Scope tối thiểu cần thiết, không yêu cầu quyền dư thừa.
-- Provider metadata/issuer trỏ tới môi trường test phù hợp.
-- Client secret chỉ được nạp từ secret store của môi trường test khi cần; không commit secret thật vào repository.
+- The registration ID and client ID match the environment.
+- The authorization grant type and client authentication method match the client type.
+- The redirect URI matches the exact URI registered at the AS.
+- Scopes are minimal and necessary, without requesting excessive permissions.
+- Provider metadata/issuer points to the appropriate test environment.
+- The client secret is loaded from the test environment's secret store only when needed; never commit real secrets to the repository.
 
-Một test bind properties hoặc kiểm tra bean registration giúp phát hiện sai cấu hình sớm. Nó chưa chứng minh AS chấp nhận registration đó.
+A test that binds properties or inspects registration beans catches misconfiguration early. It does not yet prove that the AS accepts that registration.
 
-### 3.2. Kiểm tra authorization request
+### 3.2. Testing the Authorization Request
 
-Khi client bắt đầu Authorization Code flow, request cần có các tham số phù hợp với registration và policy:
+When the client starts the Authorization Code flow, the request must include parameters matching the registration and policy:
 
 - `response_type=code`.
-- `client_id` đúng.
-- `redirect_uri` đúng và đã đăng ký.
-- `scope` đúng.
-- `state` khó đoán, gắn với giao dịch đang chờ và được kiểm tra ở callback.
-- `code_challenge` và `code_challenge_method` khi dùng PKCE.
-- `nonce` trong OIDC request nếu cấu hình yêu cầu.
+- Correct `client_id`.
+- Correct, registered `redirect_uri`.
+- Correct `scope`.
+- Unpredictable `state`, bound to the pending transaction and validated on callback.
+- `code_challenge` and `code_challenge_method` when using PKCE.
+- `nonce` in OIDC requests if required by configuration.
 
-Client test nên xác minh redirect location và các tham số. Không chỉ assert status redirect; cần parse URI và kiểm tra giá trị cụ thể. Không ghi nguyên state, nonce hoặc verifier vào log test nếu không cần thiết.
+Client tests should verify the redirect location and parameters. Do not only assert the redirect status; parse the URI and check the exact values. Do not log raw state, nonce, or verifier values in test logs unnecessarily.
 
-### 3.3. Kiểm tra callback và state
+### 3.3. Testing the Callback and State
 
-Callback của client phải từ chối giao dịch không khớp state. Những trường hợp cần có:
+The client's callback must reject transactions with a mismatched state. Cases to include:
 
-| Kịch bản callback | Kỳ vọng |
+| Callback Scenario | Expectation |
 | --- | --- |
-| State khớp giao dịch đã khởi tạo | Tiếp tục xử lý code. |
-| State thiếu | Từ chối callback. |
-| State sai hoặc đã hết hạn | Từ chối callback. |
-| State được dùng lại | Không chấp nhận như giao dịch mới. |
-| Callback có error từ AS | Xử lý lỗi theo hợp đồng, không tạo session đã đăng nhập. |
-| Callback code thiếu hoặc không hợp lệ | Không thiết lập principal thành công. |
+| State matches the initiated transaction | Continue processing the code. |
+| State missing | Reject the callback. |
+| Wrong or expired state | Reject the callback. |
+| Reused state | Do not accept as a new transaction. |
+| Callback has an error from AS | Handle the error per contract, do not create an authenticated session. |
+| Callback code missing or invalid | Do not establish a successful principal. |
 
-Không dùng `oauth2Login()` để tuyên bố callback/state đã được kiểm tra. Configurer đó dựng một OAuth2 authentication đã thành công cho test. Muốn kiểm tra callback thực, phải chạy authorization redirect và callback qua filter chain/client flow.
+Do not use `oauth2Login()` to claim that callback/state handling has been tested. That configurer constructs an already-succeeded OAuth2 authentication for tests. To test the real callback, run the authorization redirect and callback through the filter chain/client flow.
 
-### 3.4. Kiểm tra token exchange và PKCE
+### 3.4. Testing Token Exchange and PKCE
 
-Sau callback, client gửi authorization code tới token endpoint. Với PKCE, client gửi `code_verifier` tương ứng với challenge đã đưa trong authorization request. AS kiểm tra verifier trước khi phát token.
+After the callback, the client sends the authorization code to the token endpoint. With PKCE, the client sends the `code_verifier` corresponding to the challenge included in the authorization request. The AS verifies the verifier before issuing a token.
 
-Client test với HTTP stub nên xác minh:
+Client tests with an HTTP stub should verify:
 
-- Client gọi đúng token endpoint.
-- Gửi đúng grant type và authorization code.
-- Gửi đúng redirect URI khi flow yêu cầu.
-- Gửi code verifier đã lưu cho giao dịch đó.
-- Thực hiện client authentication theo registration nếu là confidential client.
-- Xử lý response thành công, lỗi OAuth2 và response không hợp lệ.
-- Không log access token, refresh token hoặc client secret.
+- The client calls the right token endpoint.
+- It sends the right grant type and authorization code.
+- It sends the right redirect URI when required by the flow.
+- It sends the code verifier stored for that transaction.
+- It performs client authentication per the registration if it is a confidential client.
+- It handles success responses, OAuth2 errors, and invalid responses.
+- It does not log the access token, refresh token, or client secret.
 
-Stub xác minh request client gửi đi. Một test với AS test thật mới xác minh cả hai phía của hợp đồng.
+A stub verifies the request sent by the client. A test against a real test AS verifies both sides of the contract.
 
-### 3.5. Kiểm tra authorized client và refresh token
+### 3.5. Testing Authorized Client and Refresh Token
 
-Client có thể lưu access token cùng refresh token trong `OAuth2AuthorizedClient` hoặc kho lưu trữ tương ứng. Test cần bao phủ:
+The client may store the access token along with the refresh token in `OAuth2AuthorizedClient` or an equivalent repository. Tests need to cover:
 
-- Authorized client gắn đúng principal và registration.
-- Access token được dùng cho đúng resource server.
-- Token hết hạn dẫn đến refresh theo policy.
-- Refresh thành công cập nhật token được lưu.
-- Refresh bị từ chối hoặc refresh token hết hạn dẫn đến trạng thái đăng nhập/ủy quyền phù hợp.
-- Token không bị chia sẻ nhầm giữa user, tenant hoặc client registration.
-- Logout hoặc revoke xóa/invalidates dữ liệu theo hợp đồng của ứng dụng.
+- The authorized client is bound to the right principal and registration.
+- The access token is used for the right resource server.
+- An expired token triggers a refresh according to policy.
+- A successful refresh updates the stored token.
+- A rejected refresh or expired refresh token leads to the appropriate login/authorization state.
+- Tokens are not accidentally shared across users, tenants, or client registrations.
+- Logout or revocation deletes/invalidates data according to the application's contract.
 
-Nếu refresh token rotation được AS hỗ trợ, kiểm tra client thay token cũ bằng token mới và không tiếp tục dùng token đã bị thu hồi.
+If refresh token rotation is supported by the AS, verify that the client replaces the old token with the new one and does not continue using the revoked token.
 
-### 3.6. Kiểm tra client gọi API
+### 3.6. Testing the Client Calling APIs
 
-Khi client gọi resource server, test phải xác minh access token được gửi trong header `Authorization: Bearer ...` cho đúng đích. Kiểm tra không gửi token tới host không tin cậy hoặc endpoint không thuộc resource server dự kiến.
+When the client calls a resource server, tests must verify that the access token is sent in the `Authorization: Bearer ...` header to the right destination. Verify that tokens are not sent to untrusted hosts or endpoints outside the expected resource server.
 
-Có thể dùng HTTP mock server để bắt request và xác minh:
+An HTTP mock server can be used to capture requests and verify:
 
-- HTTP method và URL.
-- Bearer header được thêm đúng.
-- Không gửi refresh token đến resource server.
-- Khi API trả `401`, client xử lý token hết hạn hoặc yêu cầu đăng nhập lại theo policy.
-- Khi API trả `403`, client không tự coi đó là lỗi token hết hạn và lặp refresh vô hạn.
+- HTTP method and URL.
+- The Bearer header is added properly.
+- The refresh token is not sent to the resource server.
+- When the API returns `401`, the client handles the expired token or requires re-authentication according to policy.
+- When the API returns `403`, the client does not treat it as an expired token error and enter an infinite refresh loop.
 
-## 4. Authorization server: kiểm thử nơi phát hành token
+## 4. Authorization Server: Testing Where Tokens Are Issued
 
-Authorization server sở hữu endpoint authorization, token, consent, metadata, JWKS và có thể cả introspection/revocation. Nếu nhóm phát triển chính AS, phải kiểm tra logic và protocol của chính AS. Nếu AS là dịch vụ bên ngoài, nhóm client/RS kiểm tra hợp đồng tương tác với AS qua stub hoặc test realm; không khẳng định đã kiểm thử nội bộ của nhà cung cấp.
+The authorization server owns the authorization, token, consent, metadata, JWKS, and potentially introspection/revocation endpoints. If the team develops the AS itself, it must test the logic and protocol of the AS directly. If the AS is an external service, the client/RS team tests the interaction contract with the AS via stubs or a test realm; do not claim to have tested the provider's internal logic.
 
-### 4.1. Client registration và client authentication
+### 4.1. Client Registration and Client Authentication
 
-AS cần xác minh client được đăng ký và dùng đúng phương thức xác thực. Các ca nên kiểm tra:
+The AS must verify that the client is registered and uses the proper authentication method. Cases to test:
 
-- Client ID tồn tại và đang hoạt động.
-- Client secret hoặc private key hợp lệ với confidential client.
-- Client public không bị yêu cầu gửi secret không thể bảo vệ.
-- Client authentication method được hỗ trợ và khớp registration.
-- Client bị vô hiệu hóa hoặc credential sai bị từ chối.
-- Client không thể dùng registration của ứng dụng khác.
+- Client ID exists and is active.
+- Client secret or private key is valid for confidential clients.
+- Public clients are not required to send a secret they cannot protect.
+- Client authentication method is supported and matches the registration.
+- Disabled clients or invalid credentials are rejected.
+- A client cannot use another application's registration.
 
-Không đưa secret thật vào test fixture. Dùng client/secret chỉ dành cho môi trường kiểm thử.
+Do not put real secrets into test fixtures. Use clients/secrets dedicated exclusively to the test environment.
 
-### 4.2. Authorization endpoint và consent
+### 4.2. Authorization Endpoint and Consent
 
-Với Authorization Code flow, AS cần kiểm tra:
+For the Authorization Code flow, the AS must validate:
 
-- Client ID và redirect URI hợp lệ.
-- Response type được hỗ trợ.
-- Scope được phép cấp cho client và user.
-- User đã xác thực.
-- Consent được yêu cầu/ghi nhận theo policy.
-- State được giữ nguyên khi redirect về client.
-- PKCE challenge/method hợp lệ theo policy.
-- Authorization code có thời hạn ngắn, gắn với client, redirect URI và giao dịch tương ứng.
+- Valid client ID and redirect URI.
+- Supported response type.
+- Scopes allowed to be granted to the client and user.
+- Authenticated user.
+- Consent required/recorded per policy.
+- State preserved when redirecting back to the client.
+- Valid PKCE challenge/method per policy.
+- Short-lived authorization code, bound to the corresponding client, redirect URI, and transaction.
 
-Các test negative quan trọng:
+Important negative tests:
 
-| Đầu vào | Kết quả cần xác minh |
+| Input | Outcome to Verify |
 | --- | --- |
-| Redirect URI chưa đăng ký hoặc không khớp | AS không redirect code tới URI đó. |
-| Response type không hỗ trợ | Trả lỗi OAuth2 phù hợp. |
-| Scope vượt quyền client/user | Từ chối hoặc chỉ cấp scope hợp lệ theo policy đã công bố. |
-| PKCE challenge sai định dạng hoặc thiếu khi bắt buộc | Từ chối authorization request. |
-| User từ chối consent | Không phát authorization code có quyền đã từ chối. |
-| Client bị disable | Không cấp authorization code. |
+| Unregistered or mismatched redirect URI | The AS does not redirect the code to that URI. |
+| Unsupported response type | Return an appropriate OAuth2 error. |
+| Scope exceeding client/user permissions | Reject or issue only valid scopes per published policy. |
+| Malformed or missing PKCE challenge when required | Reject the authorization request. |
+| User denies consent | Do not issue an authorization code with the denied permissions. |
+| Disabled client | Do not issue an authorization code. |
 
-Không chỉ kiểm tra trang login hiển thị được. Cần kiểm tra AS không phát code hoặc token khi điều kiện bảo mật không thỏa.
+Do not just test that the login page renders. Verify that the AS does not issue a code or token when security conditions are not met.
 
-### 4.3. Token endpoint và authorization code một lần
+### 4.3. Token Endpoint and One-Time Authorization Codes
 
-AS phải kiểm tra authorization code ở token endpoint. Test cần chứng minh:
+The AS must validate the authorization code at the token endpoint. Tests need to prove:
 
-- Code hợp lệ, chưa hết hạn và thuộc client đúng thì được đổi token.
-- Code đã dùng không thể đổi lần hai.
-- Code hết hạn bị từ chối.
-- Code gắn với redirect URI/client khác không thể được đổi.
-- PKCE verifier sai bị từ chối.
-- Client authentication sai bị từ chối với confidential client.
-- Grant type không được hỗ trợ bị từ chối.
-- Scope hoặc audience được cấp theo policy, không tự mở rộng.
+- A valid, unexpired code belonging to the right client can be exchanged for a token.
+- An already-used code cannot be exchanged a second time.
+- An expired code is rejected.
+- A code bound to a different redirect URI/client cannot be exchanged.
+- A wrong PKCE verifier is rejected.
+- Wrong client authentication is rejected for confidential clients.
+- Unsupported grant types are rejected.
+- Scopes or audience are issued per policy, not arbitrarily expanded.
 
-Một test phát hiện code reuse đặc biệt quan trọng: sau lần đổi thành công, gửi lại cùng code và xác minh AS không phát token thứ hai.
+A test detecting code reuse is especially important: after a successful exchange, resend the same code and verify that the AS does not issue a second token.
 
-### 4.4. Refresh, revoke và introspection
+### 4.4. Refresh, Revoke, and Introspection
 
-Tùy AS có hỗ trợ các grant/endpoint này, kiểm tra:
+Depending on whether the AS supports these grants/endpoints, test:
 
-- Refresh token hợp lệ chỉ cấp access token theo scope được phép.
-- Refresh token đã hết hạn, bị revoke hoặc bị rotation thay thế không được chấp nhận.
-- Token revocation endpoint xác minh client và xử lý token đúng.
-- Introspection chỉ tiết lộ trạng thái token cho resource server/client được phép.
-- Token inactive không được RS chấp nhận.
-- Metadata và JWKS công bố đúng issuer, key ID và public key.
+- A valid refresh token only issues access tokens with allowed scopes.
+- Expired, revoked, or rotation-replaced refresh tokens are rejected.
+- The token revocation endpoint authenticates the client and handles the token properly.
+- Introspection only reveals token status to authorized resource servers/clients.
+- Inactive tokens are not accepted by the RS.
+- Metadata and JWKS publish the right issuer, key ID, and public key.
 
-Không phải mọi AS đều hỗ trợ cùng tính năng. Bộ test phải bám theo protocol/profile và hợp đồng mà hệ thống đã chọn.
+Not every AS supports the same features. The test suite must follow the protocol/profile and contract chosen by the system.
 
-### 4.5. Nếu AS là dịch vụ bên ngoài
+### 4.5. When the AS Is an External Service
 
-Khi ứng dụng tích hợp với một IdP do nhà cung cấp quản lý:
+When an application integrates with a vendor-managed IdP:
 
-- Dùng sandbox/test realm và client registration riêng.
-- Kiểm tra discovery metadata, authorization endpoint, token endpoint và JWKS.
-- Có thể dùng stub cho lỗi timeout, malformed response, key rotation và negative cases khó tái tạo.
-- Chạy một số contract smoke test với sandbox để xác nhận kết nối và cấu hình.
-- Không gọi môi trường production trong test tự động thông thường.
-- Không tuyên bố test client đã xác minh nội bộ của AS.
+- Use a dedicated sandbox/test realm and client registration.
+- Check discovery metadata, authorization endpoint, token endpoint, and JWKS.
+- Use stubs for timeouts, malformed responses, key rotation, and negative cases that are hard to reproduce.
+- Run a few contract smoke tests against the sandbox to confirm connectivity and configuration.
+- Do not call the production environment in routine automated tests.
+- Do not claim that client tests have verified the internal behavior of the AS.
 
-## 5. Resource server: kiểm thử nơi access token được tiêu thụ
+## 5. Resource Server: Testing Where Access Tokens Are Consumed
 
-Resource server không chịu trách nhiệm đăng nhập người dùng hoặc điều hướng tới authorization endpoint. Nhiệm vụ của nó là nhận access token, xác minh token theo policy và quyết định request có được phép truy cập tài nguyên không.
+The resource server is not responsible for logging users in or redirecting to the authorization endpoint. Its job is to receive the access token, verify the token per policy, and decide whether the request is allowed to access the resource.
 
-### 5.1. JWT access token
+### 5.1. JWT Access Tokens
 
-Với JWT, RS cần xác minh các điều kiện phù hợp với cấu hình:
+With JWTs, the RS must verify the conditions matching its configuration:
 
-- Chữ ký bằng key tin cậy và thuật toán được chấp nhận.
-- Issuer (`iss`) đúng.
-- Expiration (`exp`) và not-before (`nbf`) hợp lệ.
-- Audience (`aud`) có chứa API/resource server này nếu policy yêu cầu.
-- Claim scope/role được ánh xạ thành authority đúng.
-- Token không được dùng sai mục đích hoặc sai loại.
+- Signature with a trusted key and accepted algorithm.
+- Correct issuer (`iss`).
+- Valid expiration (`exp`) and not-before (`nbf`).
+- Audience (`aud`) contains this API/resource server if required by policy.
+- Scope/role claims are mapped to authorities properly.
+- The token is not misused for the wrong purpose or wrong type.
 
-Test mock `jwt()` trong MockMvc có thể kiểm tra authorization với JWT đã dựng sẵn. Nó không gọi decoder, không xác minh chữ ký, không kiểm tra JWKS và không chứng minh issuer/audience validator đang hoạt động.
+A mock `jwt()` test in MockMvc can verify authorization with a pre-built JWT. It does not invoke the decoder, verify the signature, check JWKS, or prove that issuer/audience validators are active.
 
-Để kiểm tra xác thực thật, gửi bearer token đã ký qua header và để `JwtDecoder` của RS xử lý. Dùng key test riêng để tạo token hợp lệ và token có chữ ký/claim sai.
+To test real validation, send a signed bearer token in the header and let the RS's `JwtDecoder` process it. Use a dedicated test key to generate valid tokens as well as tokens with invalid signatures/claims.
 
-### 5.2. Opaque access token
+### 5.2. Opaque Access Tokens
 
-Với opaque token, RS gọi `OpaqueTokenIntrospector` tới introspection endpoint. Phân biệt:
+With opaque tokens, the RS calls `OpaqueTokenIntrospector` against the introspection endpoint. Distinguish between:
 
-- `opaqueToken()`: dựng principal đã xác thực để kiểm tra downstream authorization.
-- Introspection stub: chạy introspector HTTP thật của RS và xác minh request/response.
-- AS test realm: kiểm tra tích hợp với provider thật trong môi trường test.
+- `opaqueToken()`: builds an authenticated principal to test downstream authorization.
+- Introspection stub: runs the RS's real HTTP introspector and verifies the request/response.
+- AS test realm: tests integration with the real provider in a test environment.
 
-Introspection cần kiểm tra token active/inactive, scope, subject, audience/expiry nếu provider trả và client authentication. Nếu endpoint lỗi hoặc timeout, RS phải xử lý theo policy an toàn đã chọn.
+Introspection must check active/inactive token status, scope, subject, audience/expiry if returned by the provider, and client authentication. If the endpoint errors or times out, the RS must handle it according to the chosen fail-safe policy.
 
-### 5.3. Authorization sau xác thực
+### 5.3. Post-Authentication Authorization
 
-Sau khi token được xác minh, RS còn phải áp dụng scope/role và policy tài nguyên:
+After the token is verified, the RS must still enforce scopes/roles and resource policies:
 
-- `orders.read` chỉ đọc đơn hàng trong phạm vi được phép.
-- `orders.approve` chỉ duyệt đơn đang chờ duyệt.
-- Tenant/ownership phải được kiểm tra ở dữ liệu thực.
-- User hợp lệ nhưng thiếu authority thường nhận `403 Forbidden`.
-- Token thiếu, sai chữ ký, hết hạn hoặc không được tin thường nhận `401 Unauthorized`.
+- `orders.read` only reads orders within the permitted range.
+- `orders.approve` only approves pending orders.
+- Tenant/ownership must be checked against real data.
+- Valid users lacking authorities typically receive `403 Forbidden`.
+- Missing, invalidly signed, expired, or untrusted tokens typically receive `401 Unauthorized`.
 
-Kiểm tra cả response body, headers, dữ liệu trả về và side effect. Request bị từ chối không được thay đổi trạng thái nghiệp vụ hoặc gọi downstream service trái phép.
+Verify the response body, headers, returned data, and side effects. Rejected requests must not alter business state or call downstream services without authorization.
 
-## 6. Dùng Spring Security Test đúng ranh giới
+## 6. Using Spring Security Test at the Right Boundaries
 
-Các helper của `spring-security-test` rất hữu ích, nhưng mỗi helper tạo ra một loại bằng chứng khác nhau.
+The helpers in `spring-security-test` are very useful, but each helper produces a different kind of evidence.
 
-| Helper / cơ chế | Thành phần thường được kiểm tra | Nó không tự chứng minh |
+| Helper / Mechanism | Component Typically Tested | What It Does Not Prove on Its Own |
 | --- | --- | --- |
-| `@WithMockUser` | Method security hoặc logic ứng dụng với user giả lập. | Password login, token issuance, protocol OAuth2/OIDC. |
-| MockMvc `user()` | URL authorization với principal giả lập. | User store hoặc authentication provider thật. |
-| MockMvc `jwt()` | Authorization sau khi JWT principal đã được dựng. | JWT signature, decoder, issuer/JWKS. |
-| WebTestClient `mockJwt()` | Reactive authorization với JWT mock. | Reactive decoder xác minh bearer token. |
-| MockMvc `opaqueToken()` | Authorization với opaque principal mock. | HTTP introspection thực. |
-| `oauth2Login()` / `oidcLogin()` | Logic ứng dụng sau khi OAuth2/OIDC principal đã đăng nhập. | Redirect, callback, state, nonce, code exchange hoặc ID token signature. |
-| `oauth2Client()` / configurer client tương ứng | Thiết lập authorized client cho test xử lý phía sau. | Token endpoint thật đã cấp token hoặc refresh protocol chạy đúng. |
-| Bearer header + decoder/introspector thật | Xác thực access token tại RS. | AS bên ngoài phát hành token theo policy đúng nếu chỉ dùng key/stub cục bộ. |
+| `@WithMockUser` | Method security or application logic with a mocked user. | Password login, token issuance, OAuth2/OIDC protocol. |
+| MockMvc `user()` | URL authorization with a mocked principal. | Real user store or authentication provider. |
+| MockMvc `jwt()` | Authorization after a JWT principal has already been built. | JWT signature, decoder, issuer/JWKS. |
+| WebTestClient `mockJwt()` | Reactive authorization with a mocked JWT. | Reactive decoder verifying the bearer token. |
+| MockMvc `opaqueToken()` | Authorization with a mocked opaque principal. | Real HTTP introspection. |
+| `oauth2Login()` / `oidcLogin()` | Application logic after an OAuth2/OIDC principal has logged in. | Redirects, callback, state, nonce, code exchange, or ID token signature. |
+| `oauth2Client()` / corresponding client configurer | Sets up an authorized client for downstream test processing. | That the real token endpoint issued a token or that the refresh protocol ran properly. |
+| Bearer header + real decoder/introspector | Access token validation at the RS. | That an external AS issues tokens under the right policy if only local keys/stubs are used. |
 
-### 6.1. Test logic sau OIDC login bằng mock
+### 6.1. Testing Post-OIDC-Login Logic with a Mock
 
-Ví dụ controller đọc claim từ OIDC principal:
+Example controller reading claims from an OIDC principal:
 
 ~~~java
 @GetMapping("/profile")
@@ -346,7 +346,7 @@ String profile(@AuthenticationPrincipal OidcUser user) {
 }
 ~~~
 
-Có thể dùng `oidcLogin()` để kiểm tra controller/service xử lý claim và authority:
+You can use `oidcLogin()` to test controller/service processing of claims and authorities:
 
 ~~~java
 mvc.perform(get("/profile")
@@ -357,11 +357,11 @@ mvc.perform(get("/profile")
     .andExpect(content().string("Mai Nguyen"));
 ~~~
 
-Test này kiểm tra logic sau khi principal OIDC đã có. Nó không xác minh chữ ký ID token hoặc thực hiện Authorization Code flow.
+This test verifies the logic after the OIDC principal already exists. It does not verify the ID token signature or execute the Authorization Code flow.
 
-### 6.2. Test resource server với JWT mock và bearer token thực
+### 6.2. Testing a Resource Server with a Mock JWT and a Real Bearer Token
 
-Test authorization nhanh:
+Fast authorization test:
 
 ~~~java
 mvc.perform(get("/api/orders")
@@ -371,7 +371,7 @@ mvc.perform(get("/api/orders")
     .andExpect(status().isOk());
 ~~~
 
-Test decoder thực:
+Real decoder test:
 
 ~~~java
 mvc.perform(get("/api/orders")
@@ -379,162 +379,162 @@ mvc.perform(get("/api/orders")
     .andExpect(status().isOk());
 ~~~
 
-Hai test trả lời hai câu hỏi khác nhau. Test đầu cô lập authorization; test sau đi qua bearer-token filter và decoder được cấu hình trong ứng dụng.
+The two tests answer two different questions. The first isolates authorization; the second passes through the bearer-token filter and the decoder configured in the application.
 
-## 7. Contract test giữa các ranh giới
+## 7. Contract Testing Across Boundaries
 
-Một contract test tốt xác định request và response mà hai thành phần trao đổi, thay vì giả định toàn bộ implementation của bên kia.
+A good contract test defines the requests and responses exchanged by two components, rather than assuming the entire implementation of the other side.
 
-### 7.1. Client ↔ Authorization server
+### 7.1. Client ↔ Authorization Server
 
-Contract cần bao phủ:
+The contract needs to cover:
 
-- Authorization URI và các query parameter.
-- Redirect URI và callback.
-- Token endpoint, grant type và client authentication.
+- Authorization URI and query parameters.
+- Redirect URI and callback.
+- Token endpoint, grant type, and client authentication.
 - PKCE verifier/challenge.
-- Response token, token type, expiry và scope.
-- OAuth2 error response như `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_scope` hoặc `unauthorized_client`.
-- Refresh/revoke nếu ứng dụng sử dụng.
+- Token response, token type, expiry, and scope.
+- OAuth2 error responses such as `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_scope`, or `unauthorized_client`.
+- Refresh/revoke if used by the application.
 
-Client test với stub chứng minh client tuân thủ hợp đồng đã mô phỏng. Một smoke test với AS sandbox chứng minh cấu hình và kết nối hiện tại tương thích ở mức cơ bản.
+Client tests with a stub prove that the client complies with the simulated contract. A smoke test against the AS sandbox proves that the current configuration and connectivity are compatible at a basic level.
 
-### 7.2. Resource server ↔ Authorization server
+### 7.2. Resource Server ↔ Authorization Server
 
-Với JWT:
+For JWTs:
 
-- RS lấy JWKS từ endpoint đã cấu hình.
-- Key ID và public key tương ứng xác minh được token.
-- Issuer và audience khớp policy.
-- RS xử lý key rotation và lỗi tải JWKS theo cấu hình.
+- The RS fetches JWKS from the configured endpoint.
+- The corresponding key ID and public key can verify the token.
+- Issuer and audience match policy.
+- The RS handles key rotation and JWKS fetch failures per configuration.
 
-Với opaque token:
+For opaque tokens:
 
-- RS gọi đúng introspection endpoint.
-- Gửi client authentication theo cấu hình.
-- Gửi token trong request theo chuẩn.
-- Xử lý `active=true` và `active=false`.
-- Xử lý timeout, lỗi HTTP và response không hợp lệ theo policy.
+- The RS calls the right introspection endpoint.
+- Sends client authentication per configuration.
+- Sends the token in the request per specification.
+- Handles `active=true` and `active=false`.
+- Handles timeouts, HTTP errors, and invalid responses per policy.
 
-### 7.3. Client ↔ Resource server
+### 7.3. Client ↔ Resource Server
 
-Contract cần xác minh:
+The contract needs to verify:
 
-- Client gửi access token đúng audience/resource.
-- Không gửi ID token thay cho access token.
-- RS trả 401 khi access token không hợp lệ.
-- RS trả 403 khi token hợp lệ nhưng thiếu quyền.
-- Client xử lý 401 và 403 khác nhau.
-- Response error không khiến client lặp refresh vô hạn hoặc rò rỉ token.
+- The client sends an access token with the right audience/resource.
+- Does not send an ID token instead of an access token.
+- The RS returns 401 when the access token is invalid.
+- The RS returns 403 when the token is valid but lacks permissions.
+- The client handles 401 and 403 differently.
+- Error responses do not cause the client to loop refreshes infinitely or leak tokens.
 
-## 8. OIDC: ID token và access token có mục đích khác nhau
+## 8. OIDC: ID Token and Access Token Have Different Purposes
 
-OIDC mở rộng OAuth2 để client xác minh người dùng đã đăng nhập. Hai token thường xuất hiện trong flow có mục đích khác nhau:
+OIDC extends OAuth2 so the client can verify that the user has logged in. The two tokens that commonly appear in the flow serve different purposes:
 
-| Token | Bên nhận/chủ thể sử dụng | Mục đích |
+| Token | Recipient / Consumer | Purpose |
 | --- | --- | --- |
-| ID token | OAuth2/OIDC client | Thông tin xác thực về lần đăng nhập và subject, với audience dành cho client. |
-| Access token | Resource server | Cấp quyền truy cập API theo audience/scope/resource policy. |
-| Refresh token | OAuth2 client gửi tới token endpoint | Xin access token mới theo policy; không gửi tới API. |
+| ID token | OAuth2/OIDC client | Authentication assertions about the login event and subject, with audience aimed at the client. |
+| Access token | Resource server | Grants API access permission per audience/scope/resource policy. |
+| Refresh token | OAuth2 client sent to the token endpoint | Requests a new access token per policy; not sent to APIs. |
 
-Client cần kiểm tra các claim ID token theo OIDC, bao gồm issuer, audience, thời hạn và nonce khi được dùng trong request. RS cần xác minh access token theo policy của API.
+The client must validate ID token claims per OIDC, including issuer, audience, expiration, and nonce when used in the request. The RS must verify the access token per the API's policy.
 
-Không dùng ID token làm bearer token cho API chỉ vì nó cũng là JWT. Audience của ID token thường là client, còn API cần access token dành cho resource server. Test phải phát hiện trường hợp client gửi nhầm ID token hoặc RS chấp nhận token sai audience.
+Do not use an ID token as a bearer token for an API just because it is also a JWT. The audience of an ID token is typically the client, whereas the API needs an access token intended for the resource server. Tests must catch cases where the client mistakenly sends an ID token or the RS accepts a token with the wrong audience.
 
-## 9. Chọn chiến lược theo loại flow
+## 9. Choosing a Strategy by Flow Type
 
-| Flow | Client cần test | AS cần test | RS cần test |
+| Flow | Client Needs to Test | AS Needs to Test | RS Needs to Test |
 | --- | --- | --- | --- |
-| Authorization Code + PKCE | Redirect, state, verifier, callback, code exchange, session. | Redirect URI, challenge, code một lần, token issuance. | Access token validation và scope authorization. |
-| Authorization Code confidential client | Client authentication và callback/code exchange. | Client credential, redirect URI, grant và scope. | Như trên. |
-| Client Credentials | Client lấy token bằng client identity, cache/refresh nếu policy có. | Client authentication, allowed grant/scope/audience. | Token client-only và quyền API tương ứng. |
-| Refresh Token | Client refresh, cập nhật token, xử lý invalid_grant. | Rotation, expiry, revoke và client binding. | Access token mới được xác minh theo policy. |
-| OIDC login | State, nonce, ID token, session/logout. | Authentication, consent, ID token claims/signature. | RS vẫn kiểm tra access token; không dùng ID token thay thế. |
-| Opaque access token | Client dùng token đúng cách. | Introspection/revocation state. | Gọi introspection và áp dụng scope/authority. |
+| Authorization Code + PKCE | Redirect, state, verifier, callback, code exchange, session. | Redirect URI, challenge, one-time code, token issuance. | Access token validation and scope authorization. |
+| Authorization Code confidential client | Client authentication and callback/code exchange. | Client credentials, redirect URI, grant, and scope. | Same as above. |
+| Client Credentials | Client obtains token using client identity, cache/refresh if policy includes it. | Client authentication, allowed grant/scope/audience. | Client-only token and corresponding API permissions. |
+| Refresh Token | Client refreshes, updates token, handles invalid_grant. | Rotation, expiry, revoke, and client binding. | New access token is validated per policy. |
+| OIDC login | State, nonce, ID token, session/logout. | Authentication, consent, ID token claims/signature. | RS still checks the access token; does not substitute the ID token. |
+| Opaque access token | Client uses token properly. | Introspection/revocation state. | Calls introspection and enforces scopes/authorities. |
 
-Không phải flow nào cũng có đủ ba thành phần trong cùng một sản phẩm. Ví dụ client credentials không có người dùng tương tác hoặc browser redirect; test không cần tạo giả định về login UI.
+Not every flow involves all three components in the same product. For instance, client credentials has no interactive user or browser redirect; tests do not need to assume a login UI.
 
-## 10. Test môi trường và dữ liệu an toàn
+## 10. Safe Test Environments and Data
 
-Test OAuth2/OIDC thường dùng credential và token có khả năng truy cập tài nguyên. Quản lý fixture như secret:
+OAuth2/OIDC tests often use credentials and tokens capable of accessing resources. Manage fixtures like secrets:
 
-- Dùng client registration, account, key pair và token chỉ dành cho test.
-- Không dùng tài khoản người dùng thật hoặc secret production.
-- Không commit client secret, private key, refresh token hoặc access token.
-- Không log Authorization header, code, verifier, state, nonce hoặc token response đầy đủ.
-- Cô lập redirect URI và callback host trong test.
-- Dọn session, cookie, authorized client và test user sau test.
-- Giới hạn scope ở mức tối thiểu.
-- Khi dùng sandbox, bảo đảm dữ liệu và tài nguyên đều là test data.
+- Use client registrations, accounts, key pairs, and tokens dedicated solely to testing.
+- Do not use real user accounts or production secrets.
+- Do not commit client secrets, private keys, refresh tokens, or access tokens.
+- Do not log Authorization headers, codes, verifiers, states, nonces, or full token responses.
+- Isolate redirect URIs and callback hosts in tests.
+- Clean up sessions, cookies, authorized clients, and test users after tests.
+- Limit scopes to the minimum required.
+- When using a sandbox, ensure all data and resources are test data.
 
-Với token được tạo trong test, đặt thời gian có kiểm soát hoặc dùng clock/fixture phù hợp để tránh test chập chờn do token hết hạn trong lúc chạy.
+For tokens generated in tests, set controlled lifetimes or use an appropriate clock/fixture to avoid flaky tests caused by tokens expiring mid-run.
 
-## 11. Ma trận chọn mức kiểm thử
+## 11. Test-Level Selection Matrix
 
-| Câu hỏi | Mức phù hợp | Bằng chứng |
+| Question | Appropriate Level | Evidence |
 | --- | --- | --- |
-| Client properties có đúng không? | Unit/configuration | Registration, scopes, redirect URI, provider metadata. |
-| Client tạo authorization request đúng không? | Client integration | Redirect URI và query parameters. |
-| Callback có kiểm tra state không? | Client HTTP/protocol integration | State khớp được xử lý; state sai bị từ chối. |
-| AS có từ chối redirect URI sai không? | AS protocol test | Không phát authorization code tới URI không đăng ký. |
-| AS có từ chối PKCE verifier sai không? | AS token endpoint test | `invalid_grant` hoặc lỗi tương ứng; không phát token. |
-| RS có kiểm tra chữ ký JWT không? | RS integration | Bearer token ký bằng key không tin cậy bị 401. |
-| RS có gọi introspection không? | RS integration với stub/test AS | Request HTTP và xử lý active/inactive. |
-| API có kiểm tra scope/tenant không? | HTTP authorization test | Cặp allow/deny và side-effect assertions. |
-| Login/logout/session có đúng trên browser không? | E2E | Redirect, cookie, session, logout và truy cập sau login. |
+| Are client properties right? | Unit/configuration | Registration, scopes, redirect URI, provider metadata. |
+| Does the client build the authorization request right? | Client integration | Redirect URI and query parameters. |
+| Does the callback validate state? | Client HTTP/protocol integration | Matching state is processed; wrong state is rejected. |
+| Does the AS reject invalid redirect URIs? | AS protocol test | No authorization code issued to unregistered URIs. |
+| Does the AS reject wrong PKCE verifiers? | AS token endpoint test | `invalid_grant` or equivalent error; no token issued. |
+| Does the RS verify JWT signatures? | RS integration | Bearer token signed by an untrusted key gets 401. |
+| Does the RS call introspection? | RS integration with stub/test AS | HTTP request and active/inactive handling. |
+| Does the API check scope/tenant? | HTTP authorization test | Allow/deny pairs and side-effect assertions. |
+| Do login/logout/sessions work in the browser? | E2E | Redirects, cookies, session, logout, and post-login access. |
 
-## 12. Những lỗi thường gặp khi nhầm ranh giới
+## 12. Common Mistakes When Confusing Boundaries
 
-### 12.1. Dùng oauth2Login() để kết luận code flow thành công
+### 12.1. Using oauth2Login() to Conclude the Code Flow Succeeded
 
-`oauth2Login()` dựng principal đã đăng nhập cho test. Nó không redirect tới AS, không đổi authorization code và không xác minh state/nonce. Dùng nó cho logic sau đăng nhập; thêm protocol test khi cần kiểm chứng flow.
+`oauth2Login()` constructs a logged-in principal for tests. It does not redirect to the AS, exchange an authorization code, or verify state/nonce. Use it for post-login logic; add protocol tests when you need to verify the flow.
 
-### 12.2. Dùng jwt() để kết luận JWT signature hợp lệ
+### 12.2. Using jwt() to Conclude JWT Signatures Are Valid
 
-JWT mock bỏ qua decoder. Gửi bearer token có chữ ký qua filter chain để test decoder, validators và JWKS.
+Mock JWTs bypass the decoder. Send a signed bearer token through the filter chain to test the decoder, validators, and JWKS.
 
-### 12.3. Test client bằng mock authorized client rồi kết luận AS đã cấp token
+### 12.3. Testing the Client with a Mock Authorized Client and Concluding the AS Issued a Token
 
-Authorized client mock giúp kiểm tra logic sử dụng token ở phía client. Nó không gọi token endpoint. Dùng stub hoặc AS test thật để kiểm tra code exchange và refresh.
+A mock authorized client helps verify token-usage logic on the client side. It does not call the token endpoint. Use a stub or a real test AS to test code exchange and refresh.
 
-### 12.4. Test RS với token giả lập rồi kết luận AS policy đúng
+### 12.4. Testing the RS with Mocked Tokens and Concluding AS Policies Are Right
 
-RS test bằng key test chứng minh RS tin và xác minh token theo cấu hình. Nó không chứng minh AS thật chỉ cấp scope đúng hoặc xử lý consent đúng. Cần AS protocol test hoặc contract test với test realm.
+Testing the RS with a test key proves that the RS trusts and verifies tokens per its configuration. It does not prove that the real AS only grants the right scopes or handles consent properly. You need AS protocol tests or contract tests against a test realm.
 
-### 12.5. Dùng ID token gọi API
+### 12.5. Using an ID Token to Call an API
 
-ID token xác nhận thông tin đăng nhập cho client. API cần access token dành cho audience/resource tương ứng. Test nên có ca từ chối ID token nếu audience/issuer/policy không phù hợp với RS.
+An ID token confirms login details for the client. An API requires an access token intended for the corresponding audience/resource. Tests should include a case rejecting an ID token if its audience/issuer/policy does not match the RS.
 
-### 12.6. Gộp mọi lỗi thành 401
+### 12.6. Collapsing Every Error into 401
 
-Token hợp lệ nhưng thiếu scope thường là lỗi authorization và có thể trả 403. Token thiếu hoặc không hợp lệ thường là 401. Client cần xử lý hai trường hợp khác nhau theo hợp đồng API.
+A valid token lacking a scope is typically an authorization error and may return 403. A missing or invalid token is typically 401. The client needs to handle the two cases differently per the API contract.
 
-### 12.7. Chỉ chạy sandbox test
+### 12.7. Running Only Sandbox Tests
 
-Sandbox giúp kiểm tra tương thích với provider hiện tại, nhưng có thể không tái hiện timeout, key rotation, malformed response hoặc lỗi hiếm. Dùng stub để kiểm tra các nhánh lỗi có kiểm soát, thêm smoke test sandbox cho cấu hình thật.
+A sandbox verifies compatibility with the current provider, but may not reproduce timeouts, key rotation, malformed responses, or rare errors. Use stubs to test error branches in a controlled way, and add sandbox smoke tests for real configuration.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercise
 
-Giả sử một portal Spring Security dùng OIDC để đăng nhập, gọi API orders bằng access token, và API orders là resource server.
+Suppose a Spring Security portal uses OIDC to log in, calls the orders API using an access token, and the orders API is a resource server.
 
-1. **Client unit/config:** xác minh registration, issuer, redirect URI, scopes và client authentication method.
-2. **Client protocol:** kiểm tra authorization request có state, PKCE challenge và OIDC nonce phù hợp.
-3. **Client callback:** test state hợp lệ, thiếu, sai và callback error; không dùng `oauth2Login()` cho các ca protocol này.
-4. **Client token exchange:** dùng HTTP stub để kiểm tra code, verifier, redirect URI, client authentication và xử lý token response.
-5. **AS contract:** dùng test realm/stub kiểm tra redirect URI, PKCE, consent, code reuse, client authentication và refresh policy.
-6. **RS JWT:** gửi access token đã ký qua bearer header; kiểm tra signature, issuer, audience, expiry và scope.
-7. **RS opaque:** nếu hỗ trợ, kiểm tra introspection active/inactive, client authentication và timeout.
-8. **API authorization:** dùng `jwt()`/`mockJwt()` để kiểm tra nhanh scope, tenant và ownership; xác minh response và side effects.
-9. **OIDC:** xác minh client kiểm tra ID token/nonce; xác minh RS không nhận nhầm ID token làm access token.
-10. **E2E:** dùng browser và IdP test realm để kiểm tra login, redirect, session, gọi API, logout và truy cập sau logout.
-11. **Báo cáo:** với mỗi test, ghi rõ chủ sở hữu hành vi, thành phần thật hay mock, hợp đồng được kiểm tra và phần còn nằm ngoài phạm vi.
+1. **Client unit/config:** verify registration, issuer, redirect URI, scopes, and client authentication method.
+2. **Client protocol:** verify the authorization request has appropriate state, PKCE challenge, and OIDC nonce.
+3. **Client callback:** test valid, missing, and wrong state plus callback errors; do not use `oauth2Login()` for these protocol cases.
+4. **Client token exchange:** use an HTTP stub to verify code, verifier, redirect URI, client authentication, and token response handling.
+5. **AS contract:** use a test realm/stub to verify redirect URI, PKCE, consent, code reuse, client authentication, and refresh policy.
+6. **RS JWT:** send a signed access token via the bearer header; verify signature, issuer, audience, expiry, and scope.
+7. **RS opaque:** if supported, verify active/inactive introspection, client authentication, and timeouts.
+8. **API authorization:** use `jwt()`/`mockJwt()` to quickly verify scope, tenant, and ownership; assert responses and side effects.
+9. **OIDC:** verify the client checks the ID token/nonce; verify the RS does not mistakenly accept an ID token as an access token.
+10. **E2E:** use a browser and an IdP test realm to verify login, redirects, session, API calls, logout, and post-logout access.
+11. **Report:** for each test, document the behavior owner, whether components are real or mocked, the contract tested, and what remains out of scope.
 
-**Tiêu chí hoàn thành:** bạn có thể chỉ ra test nào chứng minh client gửi request đúng, test nào chứng minh AS cấp token đúng, test nào chứng minh RS xác minh token và bảo vệ API đúng, cùng những phần chỉ được kiểm tra khi chạy flow tích hợp.
+**Completion criteria:** you can point out which tests prove the client sends the right requests, which prove the AS issues tokens properly, which prove the RS validates tokens and protects APIs properly, along with the parts only verified when running the integrated flow.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-OAuth2 client, authorization server và resource server là ba ranh giới có trách nhiệm khác nhau. Client điều phối authorization request, callback, code exchange và việc sử dụng token. AS xác thực client/người dùng, áp dụng consent/policy và phát hành token. RS xác minh access token rồi kiểm tra scope, role, tenant và quyền trên tài nguyên.
+The OAuth2 client, authorization server, and resource server are three boundaries with distinct responsibilities. The client orchestrates authorization requests, callbacks, code exchange, and token usage. The AS authenticates clients/users, enforces consent/policies, and issues tokens. The RS validates the access token and then enforces scopes, roles, tenants, and resource permissions.
 
-`@WithMockUser`, `oauth2Login()`, `oidcLogin()`, `jwt()` và các helper tương ứng giúp kiểm tra logic khi principal đã được dựng. Chúng không thay thế protocol test. Muốn kiểm tra state, PKCE, token exchange, client authentication, chữ ký JWT, introspection hoặc session thực, hãy chạy thành phần chịu trách nhiệm qua stub, test realm hoặc môi trường tích hợp phù hợp.
+`@WithMockUser`, `oauth2Login()`, `oidcLogin()`, `jwt()`, and similar helpers help test logic once the principal is already built. They do not replace protocol tests. To verify state, PKCE, token exchange, client authentication, JWT signatures, introspection, or real sessions, run the responsible component through an appropriate stub, test realm, or integration environment.
 
-Một báo cáo test tốt phải nói rõ **thành phần nào đang được kiểm tra, bên kia ranh giới là mock hay hệ thống thật, và bằng chứng bao phủ đến bước nào của OAuth2/OIDC**.
+A good test report must clearly state **which component is under test, whether the other side of the boundary is mocked or a real system, and how far along the OAuth2/OIDC flow the evidence covers**.

@@ -1,28 +1,28 @@
-# Vai trò của HTTP client trong lấy danh sách dịch vụ
+# Role of the HTTP Client in Retrieving Service Lists
 
-## Mục tiêu và bối cảnh
+## Purpose and Context
 
-Trong chương **Discovery Server** của module **SPRING_CLOUD_KUBERNETES**, HTTP client là thành phần giúp ứng dụng lấy thông tin discovery qua một giao diện HTTP trung gian. Ứng dụng sử dụng dữ liệu đó để biết có những dịch vụ nào và mỗi dịch vụ có các instance nào.
+In the **Discovery Server** chapter of the **SPRING_CLOUD_KUBERNETES** module, the HTTP client is the component that enables an application to retrieve discovery information through an intermediate HTTP interface. The application uses that data to know which services exist and which instances each service has.
 
-Bài học tập trung vào luồng lấy danh mục, cách tích hợp với `DiscoveryClient` của Spring và những điều phải kiểm tra trước khi dùng kết quả. Ví dụ dùng:
+This lesson focuses on the catalog-retrieval flow, integration with Spring's `DiscoveryClient`, and what must be checked before using the results. The examples use:
 
-- `order-service`: ứng dụng Spring Boot cần tra cứu dịch vụ.
-- `kubernetes-discovery`: Kubernetes Service đưa request tới Discovery Server trong namespace `platform`.
-- `catalog-api`: dịch vụ nghiệp vụ trong namespace `demo`, có hai instance HTTP trên cổng `8080`.
+- `order-service`: a Spring Boot application that needs to look up services.
+- `kubernetes-discovery`: a Kubernetes Service routing requests to Discovery Server in the `platform` namespace.
+- `catalog-api`: a business service in the `demo` namespace, with two HTTP instances on port `8080`.
 
-Các tên, IP và kết quả dưới đây là dữ liệu minh họa. Giả định những thành phần này đã được triển khai và có kết nối mạng phù hợp; bài không yêu cầu dựng toàn bộ cụm.
+The names, IPs, and outputs below are illustrative data. Assume these components are already deployed with appropriate network connectivity; the lesson does not require building an entire cluster.
 
-## 1. HTTP client đứng ở đâu trong kiến trúc?
+## 1. Where Does the HTTP Client Sit in the Architecture?
 
-Có ba vai trò dễ bị gọi chung là “client”:
+There are three roles easily lumped together as "client":
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| HTTP client ở tầng vận chuyển | Gửi request, nhận status/header/body, quản lý kết nối và lỗi truyền tải |
-| HTTP DiscoveryClient trong ứng dụng | Dùng giao tiếp HTTP với Discovery Server và cung cấp giao diện discovery của Spring |
-| Kubernetes client phía Discovery Server | Đọc tài nguyên Kubernetes để hình thành thông tin dịch vụ và endpoint |
+| Transport-level HTTP client | Sends requests, receives status/headers/body, manages connections and transport errors |
+| HTTP DiscoveryClient in the application | Uses HTTP communication with Discovery Server and provides Spring's discovery interface |
+| Kubernetes client on the Discovery Server side | Reads Kubernetes resources to form service and endpoint information |
 
-Ứng dụng nghiệp vụ có thể tiếp tục lập trình theo giao diện `DiscoveryClient`. Cách lấy dữ liệu bên dưới là HTTP thay vì mỗi ứng dụng trực tiếp giữ một Kubernetes client để đọc API.
+Business applications can continue programming against the `DiscoveryClient` interface. The underlying retrieval mechanism is HTTP rather than each application directly holding a Kubernetes client to read the API.
 
 ~~~mermaid
 sequenceDiagram
@@ -32,26 +32,26 @@ sequenceDiagram
     participant K8s as Kubernetes API
     App->>DC: getServices()
     DC->>Server: GET /apps
-    Note over Server,K8s: Server đọc/theo dõi tài nguyên theo cấu hình
-    Server->>K8s: Truy cập API bằng danh tính của server
-    K8s-->>Server: Dữ liệu Service và endpoint
-    Server-->>DC: JSON danh mục dịch vụ
+    Note over Server,K8s: Server reads/watches resources per configuration
+    Server->>K8s: Access API using the server's identity
+    K8s-->>Server: Service and endpoint data
+    Server-->>DC: Service catalog JSON
     DC-->>App: List<String>
     App->>DC: getInstances("catalog-api")
     DC->>Server: GET /apps/catalog-api
-    Server-->>DC: JSON các instance
+    Server-->>DC: Instances JSON
     DC-->>App: List<ServiceInstance>
 ~~~
 
-Sơ đồ diễn tả trách nhiệm và luồng dữ liệu, không cam kết mỗi request HTTP tới server đều tạo một request mới tới Kubernetes API. Server có thể trả lời từ dữ liệu đã được đồng bộ; client hoặc các lớp tích hợp cũng có thể có cache.
+The diagram illustrates responsibilities and data flow; it does not promise that every HTTP request to the server triggers a fresh request to the Kubernetes API. The server can respond from already-synchronized data; the client or integration layers may also maintain caches.
 
-Spring Cloud Kubernetes cung cấp starter `spring-cloud-starter-kubernetes-discoveryclient` cho cách discovery qua HTTP với Discovery Server. Hai lựa chọn Fabric8 và Kubernetes Java Client phục vụ cách đọc Kubernetes theo triển khai tương ứng. [Tài liệu Kubernetes DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
+Spring Cloud Kubernetes provides the `spring-cloud-starter-kubernetes-discoveryclient` starter for HTTP-based discovery with Discovery Server. The Fabric8 and Kubernetes Java Client options serve direct Kubernetes reading depending on the implementation. [Kubernetes DiscoveryClient documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
 
-**HTTP client giúp lấy thông tin về đích; nó không tự thực hiện toàn bộ lời gọi nghiệp vụ tới đích đó.**
+**The HTTP client retrieves information about targets; it does not itself execute the entire business call to those targets.**
 
-## 2. Hai câu hỏi khác nhau: có dịch vụ nào và có instance nào?
+## 2. Two Different Questions: Which Services Exist and Which Instances Exist?
 
-Giao diện Spring cần được đọc theo đúng mức dữ liệu:
+Spring's interface should be read at the right data level:
 
 ~~~java
 List<String> serviceIds = discoveryClient.getServices();
@@ -60,13 +60,13 @@ List<ServiceInstance> instances =
         discoveryClient.getInstances("catalog-api");
 ~~~
 
-`getServices()` trả về danh sách tên dịch vụ, chẳng hạn:
+`getServices()` returns a list of service names, for example:
 
 ~~~json
 ["catalog-api", "payment-api"]
 ~~~
 
-`getInstances("catalog-api")` trả về những đối tượng mô tả đích cụ thể, chẳng hạn:
+`getInstances("catalog-api")` returns objects describing concrete targets, for example:
 
 ~~~text
 serviceId    host          port
@@ -74,19 +74,19 @@ catalog-api  10.42.1.21    8080
 catalog-api  10.42.2.35    8080
 ~~~
 
-Tên dịch vụ không mang ý nghĩa “chắc chắn có instance dùng được ngay”. Service có thể tồn tại trong Kubernetes trong khi backend chưa sẵn sàng hoặc đang được thay thế.
+A service name does not mean "there are definitely usable instances right now." A Service can exist in Kubernetes while the backend is not yet ready or is being replaced.
 
-Cũng không nên lấy `getServices().size()` để suy ra số Pod. Hai dịch vụ có thể có số replica rất khác nhau; một dịch vụ có thể có nhiều instance.
+Nor should you use `getServices().size()` to infer the number of Pods. Two services can have very different replica counts; one service can have multiple instances.
 
-Với phạm vi nhiều namespace, tên Service có thể trùng. Khi cần phân biệt đích, phải xem phạm vi discovery và dữ liệu namespace liên quan, thay vì giả định một tên ngắn là duy nhất trên toàn cụm.
+With multi-namespace scope, Service names can collide. When targets must be distinguished, inspect the discovery scope and associated namespace data rather than assuming a short name is unique across the cluster.
 
-## 3. HTTP API mang dữ liệu gì?
+## 3. What Data Does the HTTP API Carry?
 
-Discovery Server công bố các endpoint HTTP để truy vấn danh mục và instance. Hình dạng dữ liệu trên đường truyền không giống hoàn toàn kiểu trả về của `DiscoveryClient` trong ứng dụng. [API của Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html#_endpoints)
+Discovery Server exposes HTTP endpoints to query the catalog and instances. The wire format does not identically match the return types of `DiscoveryClient` in the application. [Discovery Server API](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html#_endpoints)
 
-### 3.1. GET /apps: danh mục và dữ liệu instance theo dịch vụ
+### 3.1. GET /apps: Catalog and Instance Data per Service
 
-Ví dụ phản hồi được rút gọn về một dịch vụ:
+Example response abbreviated to one service:
 
 ~~~json
 [
@@ -124,11 +124,11 @@ Ví dụ phản hồi được rút gọn về một dịch vụ:
 ]
 ~~~
 
-Đây là mảng đối tượng, mỗi đối tượng có `name` và `serviceInstances`. Không được giải mã trực tiếp body này thành `List<String>` chỉ vì phương thức `getServices()` trả về `List<String>`.
+This is an array of objects, each having `name` and `serviceInstances`. Do not decode this body directly into `List<String>` just because the `getServices()` method returns `List<String>`.
 
-Lớp adapter của discovery chịu trách nhiệm cung cấp dữ liệu theo giao diện Spring. Nếu tự viết công cụ HTTP, bạn phải hiểu schema phản hồi và tự trích xuất tên khi cần.
+The discovery adapter layer is responsible for exposing the data through Spring's interface. If writing your own HTTP tool, understand the response schema and extract names yourself when needed.
 
-### 3.2. GET /apps/{name}: các instance của một dịch vụ
+### 3.2. GET /apps/{name}: Instances of a Single Service
 
 ~~~http
 GET /apps/catalog-api HTTP/1.1
@@ -136,7 +136,7 @@ Host: kubernetes-discovery.platform.svc.cluster.local
 Accept: application/json
 ~~~
 
-Body là mảng mô tả instance, không còn lớp bọc `name` và `serviceInstances` của toàn danh mục:
+The body is an array of instance descriptors, without the outer `name` and `serviceInstances` wrapper of the full catalog:
 
 ~~~json
 [
@@ -154,43 +154,43 @@ Body là mảng mô tả instance, không còn lớp bọc `name` và `serviceIn
 ]
 ~~~
 
-Mảng một phần tử này chỉ minh họa schema. Số phần tử thực tế phụ thuộc dữ liệu mà server đang nhìn thấy và chính sách discovery.
+This single-element array only illustrates the schema. The actual element count depends on the data the server sees and discovery policy.
 
-### 3.3. GET /app/{name}/{instanceid}: một instance cụ thể
+### 3.3. GET /app/{name}/{instanceid}: A Specific Instance
 
-Endpoint tra một instance dùng đường dẫn `/app` số ít:
+The endpoint looking up a single instance uses the singular `/app` path:
 
 ~~~text
 /app/catalog-api/catalog-instance-a
 ~~~
 
-Không suy đoán đường dẫn từ việc thêm hoặc bỏ chữ `s`. Với ứng dụng Spring thông thường, nên dùng giao diện discovery mà starter cung cấp; endpoint tra một instance có ích khi khảo sát API hoặc chẩn đoán.
+Do not guess paths by adding or removing the letter `s`. For normal Spring applications, use the discovery interface provided by the starter; the single-instance lookup endpoint is useful when exploring the API or troubleshooting.
 
-`instanceId` trong ví dụ là định danh minh họa. Không tự suy ra giá trị đó từ tên Pod hay IP nếu chưa biết triển khai đang sinh định danh như thế nào.
+`instanceId` in the example is an illustrative identifier. Do not infer its value from Pod names or IPs without knowing how the deployment generates identifiers.
 
-## 4. HTTP client phải làm những việc nào?
+## 4. What Tasks Must the HTTP Client Perform?
 
-Để biến một URL thành danh sách dùng được, tầng client phải đi qua nhiều bước:
+To turn a URL into a usable list, the client layer goes through multiple steps:
 
-1. **Xác định URL server:** có scheme, host, cổng và đường dẫn phù hợp.
-2. **Thiết lập đường truyền:** phân giải tên, mở kết nối và thực hiện TLS nếu dùng HTTPS.
-3. **Gửi HTTP request:** chọn method, đường dẫn và các header cần thiết.
-4. **Kiểm tra kết quả HTTP:** phân biệt thành công với lỗi xác thực, lỗi đường dẫn hoặc lỗi phía server.
-5. **Giải mã body:** đọc JSON theo schema mà server thực sự trả về.
-6. **Chuyển thành dữ liệu discovery:** cung cấp tên dịch vụ hoặc đối tượng `ServiceInstance` cho ứng dụng.
-7. **Bộc lộ lỗi và thông tin quan sát:** để ứng dụng biết request thất bại hoặc dữ liệu không giải mã được.
+1. **Resolve the server URL:** with appropriate scheme, host, port, and path.
+2. **Establish transport:** resolve DNS, open a connection, and perform TLS if using HTTPS.
+3. **Send the HTTP request:** choose method, path, and required headers.
+4. **Inspect the HTTP response:** distinguish success from authentication errors, path errors, or server-side errors.
+5. **Decode the body:** parse JSON according to the schema the server actually returns.
+6. **Map to discovery data:** provide service names or `ServiceInstance` objects to the application.
+7. **Surface errors and observability data:** so the application knows when a request failed or data could not be decoded.
 
-Starter thực hiện việc tích hợp theo thư viện và phiên bản tương ứng. Danh sách trên mô tả trách nhiệm cần có, không có nghĩa người dùng phải tự viết lại từng bước.
+The starter performs the integration according to the corresponding library and version. The list above describes the required responsibilities, not that users must rewrite every step themselves.
 
-Một phản hồi HTTP 200 chưa đủ chứng minh danh sách đúng. Ví dụ reverse proxy có thể trả về trang HTML đăng nhập với status 200; client cần phát hiện body không phải schema JSON mong đợi.
+An HTTP 200 response alone does not prove the list is valid. For example, a reverse proxy might return an HTML login page with status 200; the client must detect when the body does not match the expected JSON schema.
 
-Ngược lại, nhận được một JSON hợp lệ cũng chưa chứng minh tất cả instance đều đang nhận request thành công. Discovery mô tả đích theo dữ liệu hiện có; khả năng gọi đích còn phụ thuộc mạng, cổng, TLS và trạng thái ứng dụng.
+Conversely, receiving valid JSON does not prove every instance is currently accepting requests successfully. Discovery describes targets based on current data; ability to call a target still depends on network, port, TLS, and application health.
 
-## 5. Tích hợp HTTP DiscoveryClient trong ứng dụng Spring
+## 5. Integrating HTTP DiscoveryClient in a Spring Application
 
-### 5.1. Dependency
+### 5.1. Dependencies
 
-Trong dự án đã quản lý bộ phiên bản Spring Boot/Spring Cloud tương thích, thêm starter HTTP discovery:
+In a project already managing compatible Spring Boot/Spring Cloud versions, add the HTTP discovery starter:
 
 ~~~xml
 <dependency>
@@ -199,7 +199,7 @@ Trong dự án đã quản lý bộ phiên bản Spring Boot/Spring Cloud tươn
 </dependency>
 ~~~
 
-Ví dụ controller bên dưới dùng Spring MVC, nên ứng dụng cũng cần web starter nếu chưa có:
+The controller example below uses Spring MVC, so the application also needs the web starter if not already present:
 
 ~~~xml
 <dependency>
@@ -208,11 +208,11 @@ Ví dụ controller bên dưới dùng Spring MVC, nên ứng dụng cũng cần
 </dependency>
 ~~~
 
-Version của dependency cần do bộ quản lý phiên bản dự án cung cấp; không chọn ngẫu nhiên một tag server và một phiên bản client khác dòng. Khi nâng cấp, kiểm tra tính tương thích của cả hai phía HTTP và các tính năng đang dùng.
+Dependency versions should come from the project's version management; do not randomly combine a server tag with a client version from a different release line. When upgrading, check compatibility on both HTTP sides and across active features.
 
-Không thêm đồng thời nhiều starter discovery chỉ để “chắc chắn có client”. Nếu classpath có nhiều triển khai, hãy xác minh bean hoặc lớp tổng hợp nào thực sự xử lý lời gọi.
+Do not add multiple discovery starters simultaneously just to "make sure a client exists." If the classpath has multiple implementations, verify which bean or composite layer actually handles the calls.
 
-### 5.2. URL bootstrap của Discovery Server
+### 5.2. Discovery Server Bootstrap URL
 
 ~~~yaml
 spring:
@@ -225,22 +225,22 @@ spring:
         discovery-server-url: http://kubernetes-discovery.platform.svc.cluster.local:80
 ~~~
 
-`spring.cloud.kubernetes.discovery.discovery-server-url` là thuộc tính URL của Discovery Server. [Danh mục thuộc tính Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html)
+`spring.cloud.kubernetes.discovery.discovery-server-url` is the Discovery Server URL property. [Spring Cloud Kubernetes property reference](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html)
 
-Trong ví dụ:
+In the example:
 
-- `kubernetes-discovery` là tên Kubernetes Service dẫn tới Discovery Server.
-- `platform` là namespace của server.
-- `80` là cổng Service mà client gọi.
-- `demo` là namespace dữ liệu nghiệp vụ server sẽ khám phá; nó không xuất hiện trong URL bootstrap này.
+- `kubernetes-discovery` is the Kubernetes Service name leading to Discovery Server.
+- `platform` is the server's namespace.
+- `80` is the Service port the client calls.
+- `demo` is the business data namespace the server will discover; it does not appear in this bootstrap URL.
 
-Cổng Service có thể là `80` trong khi container server nghe `8761`. HTTP client phải dùng cổng ở điểm truy cập mà nó kết nối, không tự lấy cổng container thay vào URL.
+The Service port can be `80` while the server container listens on `8761`. The HTTP client must use the port on the access endpoint it connects to, rather than substituting the container port into the URL.
 
-Tên DNS trên dành cho ngữ cảnh mạng trong cụm và giả định miền `cluster.local`. Nếu chạy ứng dụng bên ngoài cụm, cần một địa chỉ truy cập thích hợp. Ngoài ra, truy cập được Discovery Server chưa đồng nghĩa truy cập được các PodIP mà server trả về.
+The DNS name above is for in-cluster networking and assumes the `cluster.local` domain. If running the application outside the cluster, an appropriate reachable address is required. Furthermore, being able to reach Discovery Server does not mean being able to reach the PodIPs the server returns.
 
-URL bootstrap cần tìm được bằng một cơ chế sẵn có như DNS hoặc cấu hình. Không thiết kế đường lấy địa chỉ Discovery Server lại phụ thuộc chính danh mục chưa tải được từ server.
+The bootstrap URL must be discoverable via an already available mechanism such as DNS or configuration. Do not design obtaining Discovery Server's address so that it depends on the very catalog not yet fetched from the server.
 
-### 5.3. Lớp khởi động
+### 5.3. Startup Class
 
 ~~~java
 package example.discovery;
@@ -259,9 +259,9 @@ public class OrderApplication {
 }
 ~~~
 
-Ví dụ giả định ứng dụng chạy trong môi trường kích hoạt cấu hình Kubernetes phù hợp với bộ phiên bản đang dùng. Nếu bean discovery không được tạo, kiểm tra dependency, điều kiện auto-configuration và môi trường thay vì thêm một URL vào mọi nhóm thuộc tính có chữ “client”.
+The example assumes the application runs in an environment activating Kubernetes configuration appropriate for the versions in use. If the discovery bean is not created, check dependencies, auto-configuration conditions, and environment instead of adding a URL under every property group containing the word "client".
 
-### 5.4. Quan sát dữ liệu qua giao diện Spring
+### 5.4. Observing Data via the Spring Interface
 
 ~~~java
 package example.discovery;
@@ -316,24 +316,24 @@ public class DiscoveryInspectionController {
 }
 ~~~
 
-Đoạn mã dùng Java 17. Nó gọi `DiscoveryClient`, không tự xử lý JSON của `/apps`. Chỉ cho phép truy cập các endpoint quan sát này trong phạm vi môi trường thực hành hoặc nơi đã có kiểm soát truy cập phù hợp.
+The snippet uses Java 17. It calls `DiscoveryClient` and does not parse `/apps` JSON directly. Only allow access to these inspection endpoints within a practice environment or where appropriate access control is already in place.
 
-Đây là ví dụ đồng bộ cho Spring MVC. Nếu xây ứng dụng reactive, chọn giao diện và cách thực thi phù hợp; không chặn event loop bằng lời gọi discovery đồng bộ.
+This is a synchronous example for Spring MVC. If building a reactive application, choose an appropriate reactive interface and execution model; do not block the event loop with synchronous discovery calls.
 
-## 6. Cấu hình nào thuộc server, cấu hình nào thuộc client?
+## 6. Which Configuration Belongs to the Server, and Which Belongs to the Client?
 
-Một URL đúng không quyết định server được phép nhìn thấy dữ liệu nào.
+A correct URL does not determine what data the server is allowed to see.
 
-| Vấn đề | Nơi xử lý chính |
+| Concern | Primary place handled |
 | --- | --- |
-| Ứng dụng gọi Discovery Server ở đâu | Cấu hình URL phía ứng dụng HTTP client |
-| Server đọc namespace nào | Cấu hình discovery phía Discovery Server |
-| Server được phép đọc tài nguyên nào | ServiceAccount và RBAC của Discovery Server |
-| Có đưa endpoint chưa ready vào danh sách không | Chính sách discovery tại thành phần đọc dữ liệu Kubernetes |
-| Client tới server được không | DNS, mạng, cổng, TLS và cơ chế truy cập HTTP |
-| Ứng dụng gọi được instance không | Đường mạng và giao thức từ ứng dụng tới đích |
+| Where the application calls Discovery Server | URL configuration on the HTTP client application |
+| Which namespaces the server reads | Discovery configuration on Discovery Server |
+| Which resources the server may read | ServiceAccount and RBAC of Discovery Server |
+| Whether unready endpoints are included in the list | Discovery policy at the component reading Kubernetes data |
+| Whether the client can reach the server | DNS, network, port, TLS, and HTTP access mechanisms |
+| Whether the application can call an instance | Network path and protocol from the application to the target |
 
-Ví dụ phần biến môi trường đặt trong container **Discovery Server** để giới hạn namespace:
+Example environment variable snippet placed in the **Discovery Server** container to restrict namespaces:
 
 ~~~yaml
 env:
@@ -343,17 +343,17 @@ env:
     value: "demo"
 ~~~
 
-Đây là một đoạn cấu hình container, không phải manifest triển khai hoàn chỉnh. Phạm vi namespace của HTTP discovery cần được thiết lập ở server, nơi đọc Kubernetes API. [Cấu hình phạm vi Kubernetes DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
+This is a container configuration snippet, not a complete deployment manifest. Namespace scope for HTTP discovery must be set on the server, where the Kubernetes API is read. [Kubernetes DiscoveryClient scope configuration](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html)
 
-Server cũng cần RBAC phù hợp trong namespace được đọc. Nếu server chạy ở `platform` nhưng đọc dữ liệu `demo`, việc gán quyền chỉ trong `platform` không tự cho nó quyền đọc `demo`.
+The server also needs appropriate RBAC in the target namespace being read. If the server runs in `platform` but reads `demo` data, granting permissions only in `platform` does not automatically grant permission to read `demo`.
 
-Ứng dụng chỉ sử dụng HTTP discovery không cần quyền Kubernetes API chỉ cho thao tác này. Điều đó không miễn quyền cho các chức năng khác nếu ứng dụng còn trực tiếp đọc ConfigMap hoặc Secret.
+An application using only HTTP discovery does not need Kubernetes API permissions for this operation alone. That does not exempt other features if the application also directly reads ConfigMaps or Secrets.
 
-Quyền Kubernetes API của server và quyền gọi HTTP tới server là hai lớp khác nhau. RBAC không tự trở thành cơ chế xác thực cho endpoint `/apps`. Cần giới hạn truy cập danh mục theo mô hình triển khai, nhất là khi phản hồi chứa IP nội bộ và metadata.
+The server's Kubernetes API permissions and HTTP call permissions to the server are two distinct layers. RBAC does not automatically become an authentication mechanism for the `/apps` endpoint. Restrict catalog access according to the deployment model, especially when responses contain internal IPs and metadata.
 
-## 7. Sau khi có danh sách, ai chọn instance và ai gửi request nghiệp vụ?
+## 7. After Getting the List, Who Selects an Instance and Who Sends Business Requests?
 
-Giả sử HTTP DiscoveryClient đã trả về:
+Suppose HTTP DiscoveryClient has returned:
 
 ~~~text
 catalog-api -> [
@@ -362,62 +362,62 @@ catalog-api -> [
 ]
 ~~~
 
-Đến đây, việc lấy thông tin discovery đã cung cấp các ứng viên. Để gọi một API, còn cần:
+At this point, retrieving discovery information has supplied the candidates. Calling an API still requires:
 
 ~~~text
-danh sách ứng viên
-    -> chọn một instance
-    -> xây hoặc điều chỉnh URI nghiệp vụ
-    -> gửi request bằng HTTP client nghiệp vụ
-    -> xử lý phản hồi nghiệp vụ
+candidate list
+    -> select an instance
+    -> build or adapt the business URI
+    -> send request via the business HTTP client
+    -> handle business response
 ~~~
 
-Spring Cloud LoadBalancer có thể tham gia lựa chọn instance khi được tích hợp và cấu hình tương ứng. Việc inject `DiscoveryClient` rồi đọc danh sách không tự tạo một HTTP client đã bật load balancing.
+Spring Cloud LoadBalancer can participate in instance selection when integrated and configured accordingly. Injecting `DiscoveryClient` and reading the list does not automatically create an HTTP client with load balancing enabled.
 
-Cũng cần phân biệt hai kết nối độc lập:
+Also distinguish two independent connections:
 
 ~~~text
-Kết nối discovery:
+Discovery connection:
 order-service -> kubernetes-discovery:80 -> GET /apps/catalog-api
 
-Kết nối nghiệp vụ:
+Business connection:
 order-service -> 10.42.1.21:8080 -> GET /products/42
 ~~~
 
-Discovery Server không mặc nhiên đứng giữa và chuyển tiếp `GET /products/42`. Vì vậy, cấu hình proxy cho đường discovery không tự giải quyết khả năng truy cập PodIP ở đường nghiệp vụ.
+Discovery Server does not automatically sit in the middle and forward `GET /products/42`. Therefore, proxy settings for the discovery path do not solve PodIP reachability on the business path.
 
-Tương tự, server trả một URI `http://...` không có nghĩa mọi đường gọi đều nên bỏ TLS. Scheme và cổng phải phù hợp với giao thức thực tế của instance.
+Similarly, the server returning an `http://...` URI does not mean every call path should drop TLS. Scheme and port must match the instance's actual protocol.
 
-## 8. Timeout, lỗi và dữ liệu cũ phải được xử lý rõ ràng
+## 8. Timeouts, Errors, and Stale Data Must Be Handled Explicitly
 
-### 8.1. Giới hạn thời gian chờ
+### 8.1. Waiting Time Limits
 
-HTTP discovery là phụ thuộc qua mạng. Nếu không giới hạn thời gian chờ, lỗi server hoặc đường truyền có thể làm các request ứng dụng chờ lâu.
+HTTP discovery is a network dependency. Without waiting time limits, server or network issues can make application requests hang for a long time.
 
-Khi cấu hình transport mà phiên bản starter thực sự sử dụng, xem xét:
+When configuring the transport actually used by your starter version, consider:
 
-| Giới hạn | Mục đích |
+| Limit | Purpose |
 | --- | --- |
-| Thời gian thiết lập kết nối | Tránh chờ quá lâu khi không tới được server |
-| Thời gian chờ phản hồi | Giới hạn thời gian server hoặc đường truyền giữ request |
-| Ngân sách tổng cho thao tác | Kiểm soát cả nhiều lần thử và thời gian chờ giữa các lần |
-| Giới hạn kết nối và hàng đợi | Tránh nhiều request discovery làm cạn tài nguyên client |
+| Connection establishment time | Avoid waiting too long when the server is unreachable |
+| Response wait time | Limit how long the server or network holds the request |
+| Overall operation budget | Bound multiple attempts and delays between attempts |
+| Connection and queue limits | Prevent many discovery requests from exhausting client resources |
 
-Tên thuộc tính và điểm tùy biến phụ thuộc HTTP transport, starter và phiên bản. Không mặc nhiên dùng timeout của Kubernetes client phía server để điều khiển kết nối HTTP phía ứng dụng: đó là hai đoạn đường truyền khác nhau.
+Property names and customization points depend on the HTTP transport, starter, and version. Do not assume server-side Kubernetes client timeouts govern client-side HTTP connections from the application: those are two different network hops.
 
-### 8.2. Không biến mọi lỗi thành “không có dịch vụ”
+### 8.2. Do Not Turn Every Error into "No Services Available"
 
-Phải phân biệt:
+Distinguish between:
 
 ~~~text
-A. Server phản hồi thành công và danh sách thật sự rỗng
-B. Request không tới được server
-C. Server báo lỗi HTTP
-D. Body không giải mã được theo schema
-E. Ứng dụng đang dùng bản dữ liệu cũ theo chính sách cache
+A. Server responds successfully and the list is genuinely empty
+B. Request fails to reach the server
+C. Server returns an HTTP error
+D. Body cannot be decoded according to schema
+E. Application is using stale data per cache policy
 ~~~
 
-Nếu tự viết lớp bọc như sau, lỗi vận hành bị che khuất:
+Writing a wrapper like the following hides operational errors:
 
 ~~~java
 try {
@@ -427,41 +427,41 @@ try {
 }
 ~~~
 
-Đoạn trên là phản ví dụ về xử lý lỗi, không phải mã cần thêm vào ứng dụng. Khi mọi trường hợp trở thành `[]`, người vận hành không biết cụm thật sự trống hay discovery đã mất kết nối.
+The snippet above is an anti-pattern for error handling, not code to add to an application. When every case turns into `[]`, operators cannot tell whether the cluster is truly empty or discovery has lost connectivity.
 
-Hành vi cụ thể của starter khi lỗi cần được xác nhận với phiên bản sử dụng. Thiết kế quan sát nên giữ được nguyên nhân lỗi và phân biệt dữ liệu lấy mới với dữ liệu dự phòng.
+The starter's exact error behavior must be confirmed for the version in use. Observability design should preserve error causes and distinguish freshly fetched data from fallback data.
 
-### 8.3. Retry có giới hạn
+### 8.3. Bounded Retries
 
-Các request đọc danh mục phù hợp hơn với việc thử lại có kiểm soát khi xảy ra lỗi tạm thời, nhưng retry không nên chạy vô hạn hoặc áp dụng như nhau cho mọi lỗi.
+Catalog read requests are better suited to controlled retries on transient failures, but retries should not run indefinitely or apply identically to every error.
 
-Ví dụ, lỗi kết nối ngắn hạn có thể phục hồi; URL sai dẫn đến 404 cần sửa cấu hình. Nếu server dùng xác thực HTTP và trả 401/403, tăng số lần thử không thay thế được việc sửa danh tính hoặc quyền truy cập.
+For example, brief connection errors may recover; a wrong URL causing 404 requires fixing configuration. If the server uses HTTP authentication and returns 401/403, increasing attempt counts is no substitute for fixing identity or access permissions.
 
-Tổng thời gian các lần thử phải nằm trong ngân sách của thao tác. Nếu nhiều ứng dụng cùng retry ngay khi server chậm, tải tăng có thể làm server khó phục hồi hơn.
+Total retry duration must stay within the operation's time budget. If many applications retry simultaneously whenever the server slows down, the added load can make recovery harder for the server.
 
-### 8.4. Cache và tính cập nhật
+### 8.4. Caching and Freshness
 
-Dữ liệu đi qua nhiều bước cập nhật:
+Data passes through multiple update steps:
 
 ~~~text
-trạng thái Kubernetes
-    -> dữ liệu mà server đã đồng bộ
-    -> phản hồi HTTP
-    -> cache phía client hoặc thành phần dùng discovery, nếu có
-    -> danh sách dùng để chọn đích
+Kubernetes state
+    -> data synchronized by the server
+    -> HTTP response
+    -> client-side or consumer cache, if present
+    -> list used for target selection
 ~~~
 
-Không suy ra mỗi lần gọi `getServices()` đều bảo đảm một bản chụp mới nhất của toàn cụm. Cũng không suy ra HTTP client mặc nhiên có một cache với TTL cố định.
+Do not assume every `getServices()` call guarantees the freshest cluster-wide snapshot. Nor assume the HTTP client automatically includes a cache with a fixed TTL.
 
-Nếu chọn dùng dữ liệu cũ khi discovery lỗi, phải có giới hạn tuổi dữ liệu và cách quan sát. Một Pod đã bị xóa có thể vẫn còn trong bản cache cũ; danh sách không rỗng không đồng nghĩa các địa chỉ còn dùng được.
+If choosing to use stale data when discovery fails, establish a data age limit and observability. A deleted Pod can still linger in an old cache; a non-empty list does not mean the addresses are still usable.
 
-## 9. Quan sát và kiểm chứng theo từng chặng
+## 9. Observing and Verifying Hop by Hop
 
-Các thao tác dưới đây dành cho môi trường thực hành đã triển khai các thành phần trong ví dụ.
+The steps below are for a practice environment where the example components are already deployed.
 
-### Bước 1: Gọi trực tiếp HTTP endpoint của server
+### Step 1: Call the Server's HTTP Endpoints Directly
 
-Từ nơi có DNS và đường mạng phù hợp:
+From a location with appropriate DNS and network path:
 
 ~~~sh
 curl -i --connect-timeout 2 --max-time 5 \
@@ -471,67 +471,67 @@ curl -i --connect-timeout 2 --max-time 5 \
   http://kubernetes-discovery.platform.svc.cluster.local:80/apps/catalog-api
 ~~~
 
-Các giá trị thời gian là lựa chọn minh họa cho lệnh kiểm tra, không phải mặc định của starter. Với PowerShell, có thể dùng `curl.exe` và đặt mỗi lệnh trên một dòng; cú pháp xuống dòng bằng dấu `\` ở trên dành cho shell kiểu POSIX.
+The timeout values are illustrative choices for the test command, not starter defaults. In PowerShell, you can use `curl.exe` and put each command on a single line; the `\` line-continuation syntax above is for POSIX-style shells.
 
-Kiểm tra cả HTTP status, content type và cấu trúc body. Body `/apps` phải được đọc theo danh mục gồm `name` và `serviceInstances`, trong khi `/apps/catalog-api` trả về danh sách instance.
+Check HTTP status, content type, and body structure. The `/apps` body must be read as a catalog containing `name` and `serviceInstances`, whereas `/apps/catalog-api` returns an instance list.
 
-### Bước 2: Gọi endpoint quan sát của ứng dụng
+### Step 2: Call the Application's Inspection Endpoints
 
 ~~~text
 GET /internal/discovery/services
 GET /internal/discovery/instances/catalog-api
 ~~~
 
-Nếu gọi trực tiếp server thành công nhưng ứng dụng thất bại, tập trung vào URL thực tế đã bind, bean discovery đang được dùng, TLS/proxy phía ứng dụng, lỗi giải mã và cache.
+If calling the server directly succeeds while the application fails, focus on the actually bound URL, active discovery bean, application-side TLS/proxy, decoding errors, and caching.
 
-Nếu ứng dụng trả danh sách khác server, ghi thời điểm lấy cả hai kết quả và kiểm tra các lớp trung gian. Không kết luận dữ liệu sai chỉ từ hai lần đọc cách nhau trong lúc Pod đang thay đổi.
+If the application returns a different list from the server, record timestamps for both reads and inspect intermediate layers. Do not conclude data is wrong solely from two reads taken apart while Pods are changing.
 
-### Bước 3: Kiểm tra dữ liệu đầu vào của server
+### Step 3: Check the Server's Input Data
 
-Người có quyền vận hành kiểm tra namespace, selector, endpoint và log của server. Nếu thấy lỗi `Forbidden` từ Kubernetes API trong log server, xử lý quyền của ServiceAccount server với tài nguyên đó.
+An authorized operator checks the server's namespaces, selectors, endpoints, and logs. If `Forbidden` errors from the Kubernetes API appear in server logs, fix the server ServiceAccount's permissions for that resource.
 
-Một HTTP client nhận lỗi không có nghĩa ServiceAccount của ứng dụng thiếu quyền đọc Kubernetes. Xác định request lỗi ở chặng **ứng dụng → server** hay **server → Kubernetes API** trước khi sửa RBAC.
+An HTTP client receiving an error does not mean the application's ServiceAccount lacks Kubernetes read permissions. Determine whether the request failed on **application → server** or **server → Kubernetes API** before changing RBAC.
 
-### Bước 4: Kiểm tra khả năng gọi instance
+### Step 4: Verify Ability to Call Instances
 
-Từ chính môi trường của `order-service`, thử đích và cổng mà discovery trả về bằng một endpoint nghiệp vụ đã biết. Nếu việc lấy danh mục thành công mà kết nối tới instance thất bại, tiếp tục điều tra đường nghiệp vụ.
+From `order-service`'s own environment, test the target and port returned by discovery using a known business endpoint. If retrieving the catalog succeeds while connecting to instances fails, continue investigating the business path.
 
-Tình huống điển hình: laptop gọi được Discovery Server qua một địa chỉ được công bố, nhận về `10.42.1.21:8080`, nhưng mạng laptop không có route tới PodIP đó. HTTP discovery vẫn có thể hoạt động đúng; cần giải quyết cách truy cập đích phù hợp với kiến trúc.
+Typical scenario: a laptop can call Discovery Server via an exposed address and receives `10.42.1.21:8080`, yet the laptop's network has no route to that PodIP. HTTP discovery may still be working properly; resolve target reachability in a manner suited to the architecture.
 
-### Bước 5: Quan sát thay đổi và sự cố có kiểm soát
+### Step 5: Observe Controlled Changes and Outages
 
-Trong môi trường thử nghiệm, quan sát khi một instance không còn đủ điều kiện discovery hoặc khi Discovery Server tạm không truy cập được.
+In a test environment, observe what happens when an instance ceases to meet discovery conditions or when Discovery Server becomes temporarily unreachable.
 
-Ghi lại kết quả request, độ trễ, số instance và thời điểm dữ liệu thay đổi. Xác nhận ứng dụng phân biệt được lỗi lấy danh mục với danh mục hợp lệ không có instance.
+Record request outcomes, latency, instance counts, and timestamps when data changes. Confirm the application distinguishes a catalog retrieval error from a valid catalog with zero instances.
 
-Các chỉ số hữu ích gồm số request discovery theo kết quả, độ trễ, số lần retry, lỗi giải mã, số instance và tuổi bản cập nhật thành công nếu ứng dụng có theo dõi.
+Useful metrics include discovery request count by outcome, latency, retry count, decoding errors, instance count, and age of the last successful update if tracked by the application.
 
-## 10. Những hiểu nhầm thường gây sai thiết kế
+## 10. Misconceptions That Commonly Cause Design Errors
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| HTTP DiscoveryClient chính là Kubernetes Java Client trong ứng dụng | Nó giao tiếp với Discovery Server; server đảm nhiệm đường đọc Kubernetes trong mô hình này |
-| GET /apps trả về một mảng tên | API trả các đối tượng danh mục; giao diện Spring mới cung cấp danh sách tên |
-| Có tên Service nghĩa là có Pod nhận traffic | Phải xem danh sách instance và điều kiện backend |
-| Đã lấy được danh sách thì gọi nghiệp vụ chắc chắn thành công | Cần kiểm tra đường mạng, cổng, giao thức và sức khỏe đích |
-| Cấp Role cho ứng dụng sẽ sửa mọi lỗi discovery | Quyền phải cấp cho đúng danh tính ở đúng chặng đang lỗi |
-| Đổi namespace ở client luôn đổi phạm vi server đọc | Phạm vi dữ liệu HTTP discovery được cấu hình tại server |
-| Discovery Server đăng ký ứng dụng giống mọi registry khác | Dữ liệu ở đây được lấy từ Kubernetes; không tự suy ra cần đăng ký hoặc gửi lease từ ứng dụng |
-| Discovery Server tự proxy mọi request nghiệp vụ | Chức năng đang xét là cung cấp dữ liệu discovery |
-| Mọi lỗi đều nên chuyển thành danh sách rỗng | Phải giữ sự khác biệt giữa dữ liệu hợp lệ và lỗi lấy dữ liệu |
+| HTTP DiscoveryClient is Kubernetes Java Client inside the application | It communicates with Discovery Server; the server handles reading Kubernetes in this model |
+| GET /apps returns an array of names | The API returns catalog objects; Spring's interface exposes the list of names |
+| Having a Service name means Pods are receiving traffic | Check the instance list and backend conditions |
+| Getting the list guarantees business calls succeed | Check network path, port, protocol, and target health |
+| Granting a Role to the application fixes every discovery error | Permissions must be granted to the right identity on the failing hop |
+| Changing namespace in the client always changes server read scope | HTTP discovery data scope is configured on the server |
+| Discovery Server registers applications like any other registry | Data here comes from Kubernetes; do not assume applications register or send leases |
+| Discovery Server automatically proxies all business requests | The function under discussion is providing discovery data |
+| Every error should be converted into an empty list | Keep the distinction between valid data and data-retrieval errors |
 
-Cổng `8761` xuất hiện trong ví dụ triển khai Discovery Server không đủ để kết luận hệ thống đang dùng Eureka hoặc cần cấu hình Eureka client. Chọn giao thức và starter dựa trên thành phần thực sự triển khai.
+Port `8761` appearing in a Discovery Server deployment example is not enough to conclude the system uses Eureka or needs Eureka client configuration. Choose protocols and starters based on the component actually deployed.
 
-## 11. Chọn tính năng thực sự cần cho triển khai
+## 11. Selecting Only the Features Truly Needed for Deployment
 
-HTTP discovery hữu ích khi muốn tập trung việc đọc Kubernetes API tại server và cho các ứng dụng lấy thông tin qua giao diện HTTP. Đổi lại, server trở thành một phụ thuộc cần vận hành: có đường truy cập ổn định, dữ liệu được cập nhật, quyền phù hợp và khả năng phục vụ tải truy vấn.
+HTTP discovery is useful when you want to centralize Kubernetes API reads on a server and let applications fetch information over an HTTP interface. In exchange, the server becomes an operated dependency: requiring stable reachability, up-to-date data, appropriate permissions, and capacity for query load.
 
-Tập trung Kubernetes access không loại bỏ toàn bộ tải discovery. Nhiều client gọi `/apps` thường xuyên vẫn tạo nhiều request HTTP và có thể truyền nhiều dữ liệu. Nếu chỉ cần một dịch vụ, không nên định kỳ lấy toàn danh mục rồi gọi tiếp từng dịch vụ chỉ để tạo một bản sao giống dữ liệu vừa tải.
+Centralizing Kubernetes access does not eliminate all discovery load. Many clients polling `/apps` frequently still generate substantial HTTP traffic and may transfer large payloads. If only one service is needed, avoid periodically fetching the entire catalog and calling services only to maintain a duplicate copy of what was just downloaded.
 
-Nếu ứng dụng chỉ cần gọi một Kubernetes Service qua DNS và không cần liệt kê instance hoặc dùng metadata, đánh giá xem có thật sự cần Discovery Server và client tương ứng hay không.
+If an application only needs to call one Kubernetes Service over DNS and does not need to enumerate instances or read metadata, evaluate whether Discovery Server and its client are genuinely needed.
 
-ConfigMap và Secret có thể cung cấp cấu hình URL hoặc thông tin xác thực khi kiến trúc cần, nhưng việc cấu hình mới có hiệu lực phụ thuộc cơ chế nạp lại của ứng dụng. Configuration Watcher không đồng nghĩa HTTP client đang theo dõi thay đổi của danh mục dịch vụ.
+ConfigMap and Secret can supply URL configuration or credentials when the architecture requires them, but whether updated config takes effect depends on the application's reload mechanism. Configuration Watcher does not mean the HTTP client is watching changes in the service catalog.
 
-Catalog watch của discovery là cơ chế khác với theo dõi cấu hình. Khi dùng tính năng này với HTTP discovery, phải kiểm tra khả năng hỗ trợ và cấu hình ở cả server lẫn client theo phiên bản; một request `GET /apps` thông thường không tự trở thành luồng Kubernetes watch.
+Discovery catalog watch is a different mechanism from configuration watching. When using that feature with HTTP discovery, check support and configuration on both server and client for your version; a plain `GET /apps` request does not automatically become a Kubernetes watch stream.
 
-Khi đánh giá vai trò HTTP client, hãy kiểm tra đủ ba kết quả: **lấy được phản hồi HTTP hợp lệ, chuyển được phản hồi thành dữ liệu discovery đúng cấu trúc và đưa dữ liệu đó tới đúng thành phần sử dụng**. Việc lựa chọn instance và gọi nghiệp vụ cần được xác minh ở bước tiếp theo của đường xử lý.
+When evaluating the HTTP client's role, verify all three outcomes: **obtaining a valid HTTP response, converting that response into properly structured discovery data, and delivering that data to the right consuming component**. Instance selection and business invocation must be verified in the next step of the processing pipeline.

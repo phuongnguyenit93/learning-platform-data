@@ -1,41 +1,41 @@
-# Đo thông lượng, độ trễ và kích thước thông điệp thực tế
+# Measuring Throughput, Latency, and Actual Message Size
 
-## 1. Hiệu năng Spring AMQP phải được đo ở đúng ranh giới
+## 1. Spring AMQP Performance Must Be Measured at the Right Boundaries
 
-Trong hệ thống sử dụng **Spring AMQP** với `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding, một thao tác publish có thể nhanh nhưng **toàn bộ xử lý nghiệp vụ vẫn chậm**. Producer chỉ thực hiện lệnh gửi; broker còn phải định tuyến, ghi dữ liệu, có thể nhân bản queue, chuyển delivery cho consumer; consumer giải mã payload, thực hiện transaction, xác nhận ACK và có thể retry.
+In a system using **Spring AMQP** with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings, a publish operation can be fast while **the overall business processing remains slow**. The producer only issues the send command; the broker still has to route, persist data, possibly replicate the queue, and deliver to consumers; the consumer decodes the payload, executes a transaction, sends an ACK, and may retry.
 
-Vì vậy câu hỏi “RabbitMQ xử lý được bao nhiêu message mỗi giây?” cần được chia thành các câu hỏi đo được:
+Therefore, the question "How many messages per second can RabbitMQ handle?" needs to be broken down into measurable questions:
 
-- Producer **đã thử gửi** bao nhiêu message mỗi giây?
-- Broker **đã xác nhận publish** bao nhiêu message mỗi giây?
-- Có bao nhiêu message **được định tuyến tới queue** và bao nhiêu delivery được giao cho consumer?
-- Consumer **hoàn tất nghiệp vụ thành công**, commit DB và ACK được bao nhiêu message mỗi giây?
-- Người dùng hoặc dịch vụ downstream phải chờ **bao lâu từ lúc phát sinh sự kiện đến khi trạng thái nghiệp vụ có hiệu lực**?
-- Một message thực tế lớn bao nhiêu: **body đã serialize**, header, metadata, overhead giao thức, kích thước sau nén và tải mạng?
-- Khi tốc độ đến vượt tốc độ xử lý, **backlog tăng nhanh thế nào**, độ trễ ở p95/p99 thay đổi ra sao?
+- How many messages per second did the producer **attempt to send**?
+- How many messages per second did the broker **confirm as published**?
+- How many messages were **routed to queues** and how many deliveries were dispatched to consumers?
+- How many messages per second did the consumer **successfully complete business logic**, commit to the DB, and ACK?
+- How long must users or downstream services wait **from the moment an event occurs until the business state takes effect**?
+- How large is an actual message: **serialized body**, headers, metadata, protocol overhead, compressed size, and network load?
+- When the arrival rate exceeds the processing rate, **how fast does the backlog grow**, and how does p95/p99 latency change?
 
-Bài học thuộc chương **Hiệu năng** của module **SPRING_AMQP**, tiếp nối việc cấu hình RabbitTemplate, @RabbitListener, exchange/queue/binding, publisher confirms, consumer acknowledgments, retry, dead-letter, transaction và observability nhằm xây hệ thống bất đồng bộ **đúng và đáng tin cậy**, không chỉ có con số benchmark cao.
+This lesson belongs to the **Performance** chapter of the **SPRING_AMQP** module, continuing from configuring RabbitTemplate, @RabbitListener, exchange/queue/binding, publisher confirms, consumer acknowledgments, retry, dead-lettering, transactions, and observability to build asynchronous systems that are **correct and reliable**, not just ones with high benchmark numbers.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa throughput, latency, queue waiting time, consumer processing time và payload size **không nhập nhằng**.
-2. Dùng **Micrometer** để ghi số message, byte, latency histogram và outcome trên producer/consumer Spring AMQP.
-3. Quan sát **RabbitMQ Prometheus metrics** và đối chiếu với số liệu từ ứng dụng, DB và hạ tầng.
-4. Tính tốc độ đến, tốc độ rời queue, mức backlog tăng/giảm và diễn giải p50/p95/p99.
-5. Đo kích thước **JSON thật sau chuyển đổi**, thay vì dùng độ dài chuỗi hoặc kích thước DTO trong RAM.
-6. Thiết kế thử tải với workload thực, các mức payload, header, prefetch, concurrency, confirms, retry và queue type.
-7. Nhận biết giới hạn của mỗi phép đo, sai lệch đồng hồ, phép benchmark tự tạo và **coordinated omission**.
-8. Đưa ra quyết định tuning theo dữ liệu, đồng thời giữ nguyên hợp đồng về ordering, idempotency và độ bền.
+1. Define throughput, latency, queue waiting time, consumer processing time, and payload size **unambiguously**.
+2. Use **Micrometer** to record message counts, bytes, latency histograms, and outcomes on Spring AMQP producers and consumers.
+3. Observe **RabbitMQ Prometheus metrics** and reconcile them with application, DB, and infrastructure metrics.
+4. Calculate arrival rate, departure rate, backlog growth/drain rate, and interpret p50/p95/p99.
+5. Measure **actual JSON size after conversion**, instead of using string length or in-memory DTO size.
+6. Design load tests with realistic workloads, varying payload sizes, headers, prefetch, concurrency, confirms, retries, and queue types.
+7. Recognize the limitations of each measurement, clock skew, synthetic benchmarks, and **coordinated omission**.
+8. Make data-driven tuning decisions while preserving ordering, idempotency, and durability contracts.
 
-## 2. Cùng một luồng, nhiều điểm bắt đầu và kết thúc
+## 2. Same Flow, Multiple Start and End Points
 
-Xét nghiệp vụ cập nhật đơn hàng:
+Consider an order update business flow:
 
 ```mermaid
 flowchart LR
-    A["Order service<br/>tạo event"]
+    A["Order service<br/>creates event"]
     B["Serialize JSON"]
     C["RabbitTemplate<br/>publish"]
     D["RabbitMQ exchange<br/>route + queue"]
@@ -46,163 +46,163 @@ flowchart LR
     D -. "publisher confirm" .-> C
 ```
 
-Từng chỉ số đo một đoạn khác nhau của luồng:
+Each metric measures a different segment of the flow:
 
-| Chỉ số | Điểm bắt đầu | Điểm kết thúc | Có nói lên nghiệp vụ đã hoàn tất? |
+| Metric | Start Point | End Point | Indicates Business Completion? |
 |---|---|---|---|
-| Producer call duration | Trước `convertAndSend`/`send` | Phương thức gửi trả về | **Không** |
-| Serialization latency | Trước serialize DTO | Nhận được body bytes | **Không** |
-| Publisher confirm latency | Trước publish | Future/callback nhận confirm | **Không** |
-| Time to delivery | Timestamp trước publish | Consumer bắt đầu nhận | **Chưa** |
-| Consumer processing latency | Trước xử lý trong listener | DB commit/service hoàn tất | Chỉ phần xử lý ứng dụng |
-| Delivery-to-ACK latency | Broker giao delivery | Broker ghi nhận ACK | Gần hơn, nhưng phải hiểu nguồn metric |
-| End-to-end business latency | Event nghiệp vụ phát sinh | Trạng thái cần thiết commit thành công | **Có**, nếu định nghĩa đúng |
-| Queue age/backlog delay | Message vào queue | Message được nhận để xử lý | Cho biết chờ đợi; không bằng thời gian DB |
+| Producer call duration | Before `convertAndSend`/`send` | Send method returns | **No** |
+| Serialization latency | Before DTO serialization | Body bytes obtained | **No** |
+| Publisher confirm latency | Before publish | Future/callback receives confirm | **No** |
+| Time to delivery | Timestamp before publish | Consumer begins receiving | **Not yet** |
+| Consumer processing latency | Before processing in listener | DB commit/service completes | Application processing part only |
+| Delivery-to-ACK latency | Broker dispatches delivery | Broker records ACK | Closer, but must understand metric source |
+| End-to-end business latency | Business event occurs | Required state commits successfully | **Yes**, if defined properly |
+| Queue age/backlog delay | Message enters queue | Message is received for processing | Shows waiting time; not equal to DB time |
 
-**Không dùng một con số latency duy nhất mà không ghi điểm đầu/cuối.** “p99 = 250 ms” vô nghĩa nếu không biết đó là publisher call, confirm, consumer handler hay end-to-end.
+**Never use a single latency number without stating its start/end points.** "p99 = 250 ms" is meaningless if you don't know whether it refers to the publisher call, confirm, consumer handler, or end-to-end.
 
-### 2.1. Publisher confirm không phải consumer ACK
+### 2.1. Publisher Confirm Is Not Consumer ACK
 
-- **Publisher confirm ACK**: broker chấp nhận publish theo ngữ nghĩa confirms của RabbitMQ. Nếu message không được route vào queue mà `mandatory` không được xử lý, producer vẫn có thể thấy **confirm ACK**.
-- **Publisher return**: broker trả message unroutable khi publisher dùng `mandatory` và có returns support; cần quan sát riêng.
-- **Consumer ACK**: consumer xác nhận delivery trên đúng channel sau khi đã xử lý theo hợp đồng của nó.
-- **DB commit**: transaction nghiệp vụ đã commit, nhưng consumer ACK có thể chưa tới broker.
+- **Publisher confirm ACK**: the broker accepts the publish according to RabbitMQ confirm semantics. If a message is not routed to any queue and `mandatory` is not handled, the producer may still see a **confirm ACK**.
+- **Publisher return**: the broker returns an unroutable message when the publisher uses `mandatory` and has returns support enabled; this must be observed separately.
+- **Consumer ACK**: the consumer acknowledges the delivery on the appropriate channel after processing it according to its contract.
+- **DB commit**: the business transaction has committed, but the consumer ACK may not have reached the broker yet.
 
-Do đó `publisher_confirm_acks_per_second` không thể dùng làm `orders_processed_per_second`. Đếm message đã xử lý tại **ranh giới DB commit/idempotency** hoặc business completion.
+Hence `publisher_confirm_acks_per_second` cannot be used as `orders_processed_per_second`. Count processed messages at the **DB commit/idempotency boundary** or business completion boundary.
 
-### 2.2. Định nghĩa “một message” phải nhất quán
+### 2.2. Defining "One Message" Must Be Consistent
 
-Một sự kiện nghiệp vụ `OrderPaid` có thể được publish một lần nhưng route vào ba queue. Khi đó:
+A single `OrderPaid` business event might be published once but routed to three queues. In that case:
 
 ```text
 1 business event
-  -> 1 publish tới exchange
+  -> 1 publish to exchange
   -> 3 queue copies
   -> 3 consumer deliveries
-  -> 3 business projections khác nhau
+  -> 3 different business projections
 ```
 
-Nếu một delivery bị redeliver ba lần trước khi thành công, broker có thể ghi bốn deliveries nhưng vẫn chỉ là **một event unique**. Các phép đo vì thế phải phân biệt:
+If a delivery is redelivered three times before succeeding, the broker may record four deliveries while it is still **one unique event**. Measurements must therefore distinguish:
 
 - `publish_attempts`;
 - `publish_confirms_ack` / `publish_confirms_nack` / `publish_returns`;
-- `deliveries` (có thể gồm redelivery);
+- `deliveries` (may include redeliveries);
 - `consumer_attempts` / `consumer_failures`;
 - `business_events_committed_unique`;
 - `duplicate_events_ignored`.
 
-Đặt tên metric theo **điểm đo**, không theo kỳ vọng.
+Name metrics after the **measurement point**, not after expectations.
 
-## 3. Thông lượng: đơn vị, công thức và cách diễn giải
+## 3. Throughput: Units, Formulas, and Interpretation
 
-**Thông lượng (throughput)** là lượng công việc hoàn tất tại một ranh giới trong một đơn vị thời gian. Với một cửa sổ đo có độ dài `T` giây:
+**Throughput** is the amount of work completed at a boundary per unit of time. For a measurement window of length `T` seconds:
 
 \[
-\text{throughput} = \frac{\text{số lượng hoàn tất trong cửa sổ}}{T}
+\text{throughput} = \frac{\text{completions within the window}}{T}
 \]
 
-Có thể biểu diễn theo **messages/second**, **unique business events/second**, **bytes/second** hoặc **transactions/second**.
+It can be expressed in **messages/second**, **unique business events/second**, **bytes/second**, or **transactions/second**.
 
-### 3.1. Ví dụ số liệu trong một phút
+### 3.1. Example Metrics Over One Minute
 
-Giả sử trong một phút ổn định:
+Suppose during a steady-state minute:
 
-| Điểm đo | Số lượng trong 60 giây | Tốc độ |
+| Measurement Point | Count in 60 Seconds | Rate |
 |---|---:|---:|
-| Producer gọi gửi | 60.000 | 1.000 attempt/s |
-| Broker confirm ACK trong cửa sổ | 59.400 | 990 confirm/s |
-| RabbitMQ deliveries | 55.200 | 920 delivery/s |
-| Business transaction commit thành công | 49.800 | 830 commit/s |
-| Event ID unique được áp dụng | 49.200 | 820 unique event/s |
-| Redelivery được quan sát | 1.200 | 20 redelivery/s |
+| Producer send calls | 60,000 | 1,000 attempt/s |
+| Broker confirm ACKs in window | 59,400 | 990 confirm/s |
+| RabbitMQ deliveries | 55,200 | 920 delivery/s |
+| Successful business transaction commits | 49,800 | 830 commit/s |
+| Unique event IDs applied | 49,200 | 820 unique event/s |
+| Observed redeliveries | 1,200 | 20 redelivery/s |
 
-Các con số này **chỉ minh họa**, không phải benchmark RabbitMQ. Không được lấy `60.000 - 49.200` rồi kết luận chính xác có `10.800` message mất: một phần có thể còn chờ confirm, nằm trong queue, ở trạng thái unacked, retry hoặc được route nhiều đích. Để đối soát cần cùng cửa sổ đo, cùng phạm vi queue, event ID và trạng thái in-flight.
+These numbers are **illustrative only**, not a RabbitMQ benchmark. You must not take `60,000 - 49,200` and conclude that exactly `10,800` messages were lost: some may still be awaiting confirms, sitting in the queue, in an unacked state, retrying, or routed to multiple destinations. Reconciliation requires the same measurement window, the same queue scope, event IDs, and in-flight state.
 
-### 3.2. Tốc độ đến, tốc độ rời và backlog
+### 3.2. Arrival Rate, Departure Rate, and Backlog
 
-Với **một queue không có thêm luồng chuyển trạng thái phức tạp**, có thể ước lượng:
+For **a single queue without complex additional state transitions**, you can estimate:
 
 \[
 \frac{\Delta \text{backlog}}{\Delta t}
 \approx \lambda_{\text{queue-in}} - \mu_{\text{queue-out}}
 \]
 
-Trong đó:
+Where:
 
-- `λ`: message vào queue trên giây;
-- `μ`: message rời queue sau xử lý/ACK hoặc bị loại theo các cơ chế tương ứng trên giây;
-- `backlog`: số message còn chờ hoặc tổng trạng thái liên quan, cần định nghĩa nhất quán.
+- `λ`: messages entering the queue per second;
+- `μ`: messages leaving the queue after processing/ACK or dropped by corresponding mechanisms per second;
+- `backlog`: number of waiting messages or total related state, defined consistently.
 
-Ví dụ queue nhận khoảng **1.000 message/s** nhưng chỉ hoàn tất **830 message/s** trong một khoảng ổn định, phần chênh **170 message/s** tương đương backlog có thể tăng **10.200 message/phút**, nếu không có TTL, drop, dead-letter hoặc thay đổi luồng khác. Cần xác minh bằng `messages_ready`, `messages_unacknowledged`, ingress và ACK rates của đúng queue.
+For example, if a queue receives about **1,000 message/s** but only completes **830 message/s** during a steady period, the **170 message/s** difference means the backlog can grow by **10,200 messages/minute**, assuming no TTL, drops, dead-lettering, or other flow changes. Verify using `messages_ready`, `messages_unacknowledged`, ingress, and ACK rates for that exact queue.
 
-**Cảnh báo:** `messages_ready` và `messages_unacknowledged` là **snapshot**, không phải throughput. Queue có `ready=0` nhưng consumer xử lý quá chậm với prefetch lớn vẫn có thể tồn tại hàng nghìn message `unacked`.
+**Warning:** `messages_ready` and `messages_unacknowledged` are **snapshots**, not throughput. A queue with `ready=0` whose consumers are too slow with a large prefetch can still hold thousands of `unacked` messages.
 
-### 3.3. Tốc độ theo byte
+### 3.3. Byte-Based Rate
 
-Kích thước message ảnh hưởng throughput mạng/đĩa:
+Message size affects network/disk throughput:
 
 \[
 \text{payload throughput (byte/s)}
 = \text{messages/s} \times \text{mean serialized body bytes}
 \]
 
-Nếu rate là **800 message/s**, body trung bình **4 KiB** thì tổng body là khoảng **3.200 KiB/s ≈ 3,125 MiB/s** theo đơn vị nhị phân. Đây chỉ là **body bytes**, chưa bao gồm AMQP header, framing, replication, confirm, TCP/TLS, ACK và overhead broker.
+If the rate is **800 message/s** with an average body of **4 KiB**, the total body rate is about **3,200 KiB/s ≈ 3.125 MiB/s** in binary units. This is only **body bytes**, excluding AMQP headers, framing, replication, confirms, TCP/TLS, ACKs, and broker overhead.
 
-Một workload có 50.000 message/s × 200 byte rất khác 5.000 message/s × 200 KiB. Báo cáo “message/s” mà không có phân bố payload size có thể gây hiểu lầm lớn.
+A workload of 50,000 message/s × 200 bytes is very different from 5,000 message/s × 200 KiB. Reporting "message/s" without a payload size distribution can be deeply misleading.
 
-## 4. Độ trễ: không chỉ có trung bình
+## 4. Latency: Beyond the Average
 
-Giả sử hai hệ thống cùng có average latency = 50 ms nhưng một hệ thống có nhiều request kéo dài 3 giây. Đối với người dùng và SLA, **tail latency** thường quan trọng hơn số trung bình.
+Suppose two systems both have an average latency = 50 ms, but one system has many requests taking 3 seconds. For users and SLAs, **tail latency** is usually more important than the average.
 
 ### 4.1. p50, p95, p99
 
-| Percentile | Ý nghĩa trực quan |
+| Percentile | Intuitive Meaning |
 |---|---|
-| `p50` | Khoảng 50% quan sát có latency không lớn hơn giá trị này |
-| `p95` | Khoảng 95% quan sát có latency không lớn hơn giá trị này |
-| `p99` | Khoảng 99% quan sát có latency không lớn hơn giá trị này |
-| `max` | Giá trị lớn nhất quan sát trong cửa sổ (rất nhạy với nhiễu) |
+| `p50` | Roughly 50% of observations have latency no greater than this value |
+| `p95` | Roughly 95% of observations have latency no greater than this value |
+| `p99` | Roughly 99% of observations have latency no greater than this value |
+| `max` | Maximum value observed in the window (very sensitive to noise) |
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Phép đo | p50 | p95 | p99 |
+| Measurement | p50 | p95 | p99 |
 |---|---:|---:|---:|
 | Publish → confirm | 8 ms | 25 ms | 90 ms |
 | Listener business processing | 20 ms | 80 ms | 220 ms |
-| Event → DB commit | 55 ms | 250 ms | 1.200 ms |
+| Event → DB commit | 55 ms | 250 ms | 1,200 ms |
 
-Không cộng các **percentile riêng rẽ** để suy ra percentile end-to-end. Ví dụ `p99(confirm) + p99(handler)` **không phải** `p99(end-to-end)` do tương quan và phân bố độ trễ khác nhau. Muốn có end-to-end p99, phải đo end-to-end trên chính từng event.
+Do not sum **separate percentiles** to derive an end-to-end percentile. For instance, `p99(confirm) + p99(handler)` is **not** `p99(end-to-end)` due to correlation and differing latency distributions. To obtain end-to-end p99, you must measure end-to-end on each individual event.
 
-### 4.2. Queue waiting time thường chi phối p99 khi bão hòa
+### 4.2. Queue Waiting Time Often Dominates p99 Under Saturation
 
-Khi producer gửi nhanh hơn consumer xử lý, message phải chờ trong queue. Producer confirm vẫn có thể ổn định vì broker tiếp nhận nhanh, nhưng **event-to-commit latency tăng liên tục**.
+When the producer sends faster than the consumer processes, messages must wait in the queue. Producer confirms may still stay stable because the broker ingests quickly, but **event-to-commit latency rises continuously**.
 
 ```mermaid
 flowchart TD
-    A["Producer arrival rate tăng"]
-    B["Consumer/DB service rate đạt trần"]
-    C["Queue ready/unacked tăng"]
-    D["Queue waiting time tăng"]
-    E["E2E p95/p99 vượt SLO"]
+    A["Producer arrival rate increases"]
+    B["Consumer/DB service rate hits ceiling"]
+    C["Queue ready/unacked grows"]
+    D["Queue waiting time increases"]
+    E["E2E p95/p99 breaches SLO"]
     A --> B --> C --> D --> E
 ```
 
-Kết luận: **confirm latency thấp không đủ chứng minh throughput end-to-end tốt**. Mỗi báo cáo phải kèm queue depth và completion rate.
+Conclusion: **low confirm latency is not enough to prove good end-to-end throughput**. Every report must include queue depth and completion rate.
 
-### 4.3. Thời gian đơn điệu và đồng hồ giữa các máy
+### 4.3. Monotonic Time and Cross-Host Clocks
 
-Có hai kiểu đo:
+There are two measurement modes:
 
-1. **Cùng một JVM/process:** dùng `System.nanoTime()` để đo *duration*. Nó là nguồn monotonic phục vụ hiệu số thời gian, không phải epoch timestamp.
-2. **Giữa producer và consumer trên hai máy:** cần timestamp tương ứng với **wall clock** như epoch milliseconds, đồng bộ đồng hồ bằng NTP/chrony và theo dõi clock skew. Không được trừ `System.nanoTime()` của máy consumer với nanoTime của máy producer.
+1. **Within the same JVM/process:** use `System.nanoTime()` to measure *duration*. It is a monotonic source for elapsed time differences, not an epoch timestamp.
+2. **Between producer and consumer on two machines:** you need timestamps aligned to **wall clock** such as epoch milliseconds, with clocks synchronized via NTP/chrony and clock skew monitored. Never subtract `System.nanoTime()` on the consumer machine from `System.nanoTime()` on the producer machine.
 
-Nếu producer ghi `producedAtEpochMs` và consumer đo `System.currentTimeMillis() - producedAtEpochMs`, kết quả có thể âm hoặc sai khi đồng hồ lệch. Khi đó phải gắn nhãn **clock skew / invalid sample**, đồng bộ clock hoặc chuyển sang phép đo sử dụng hạ tầng tracing đáng tin cậy. Event time và processing time cũng khác nhau: event có thể được tạo nhiều phút trước khi publisher phát vào RabbitMQ.
+If the producer writes `producedAtEpochMs` and the consumer measures `System.currentTimeMillis() - producedAtEpochMs`, the result can be negative or wrong when clocks drift. In that case, tag it as **clock skew / invalid sample**, synchronize the clocks, or switch to measurements using reliable tracing infrastructure. Event time and processing time also differ: an event may be created minutes before the publisher dispatches it to RabbitMQ.
 
-**Với SLA người dùng**, định nghĩa start là **lúc nghiệp vụ phát sinh** hay **lúc publish**. Hai thời điểm có thể khác xa nhau nếu dùng transactional outbox/relay.
+**For user SLAs**, clearly define whether start is **when the business event occurs** or **when it is published**. These two moments can be far apart when using a transactional outbox/relay.
 
-## 5. Kích thước message thật là gì?
+## 5. What Is the Real Message Size?
 
-Một Java DTO không có kích thước cố định “trên wire”. Ví dụ:
+A Java DTO does not have a fixed size "on the wire". For example:
 
 ```java
 public record OrderCreatedEvent(
@@ -212,34 +212,34 @@ public record OrderCreatedEvent(
         String note) {}
 ```
 
-Body sau serialize JSON có thể là:
+The JSON-serialized body might be:
 
 ```json
 {
   "eventId": "evt-1001",
   "orderId": "order-77",
   "producedAtEpochMs": 1740000000000,
-  "note": "Giao hàng tiêu chuẩn"
+  "note": "Standard delivery"
 }
 ```
 
-Để đo đúng phải phân biệt:
+To measure accurately, distinguish:
 
-| Đại lượng | Ví dụ | Đo ở đâu? |
+| Quantity | Example | Where to Measure? |
 |---|---|---|
-| **Body bytes đã serialize** | UTF-8 JSON bytes | `Message.getBody().length` sau `MessageConverter` |
-| AMQP properties và headers | `contentType`, `messageId`, `correlationId`, custom headers | `MessageProperties`; kích thước bảng cần cách đo rõ |
-| AMQP protocol overhead | Method/header/body frames, framing | Packet capture hoặc đo tổng lưu lượng và protocol |
-| TLS/TCP overhead | TLS records, TCP/IP headers, retries | Network metrics/capture phù hợp |
-| Disk/replication overhead | Queue writes, quorum replica copies | RabbitMQ và OS storage metrics |
-| Kích thước sau giải nén | JSON body được giải nén | Ngay sau giải nén với giới hạn an toàn |
-| Java heap footprint | DTO, byte[], String, listener buffers | Profiling JVM; **không bằng body bytes** |
+| **Serialized body bytes** | UTF-8 JSON bytes | `Message.getBody().length` after `MessageConverter` |
+| AMQP properties and headers | `contentType`, `messageId`, `correlationId`, custom headers | `MessageProperties`; table size requires an explicit measurement method |
+| AMQP protocol overhead | Method/header/body frames, framing | Packet capture or measuring total traffic and protocol framing |
+| TLS/TCP overhead | TLS records, TCP/IP headers, retries | Appropriate network metrics/capture |
+| Disk/replication overhead | Queue writes, quorum replica copies | RabbitMQ and OS storage metrics |
+| Decompressed size | Decompressed JSON body | Immediately after decompression with safe bounds |
+| Java heap footprint | DTO, byte[], String, listener buffers | JVM profiling; **not equal to body bytes** |
 
-**`String.length()` không phải kích thước byte UTF-8**. Tiếng Việt, emoji và nhiều ký tự Unicode có độ dài byte khác số UTF-16 code units trong Java. Hãy đo `byte[].length` sau serialize bằng encoder được dùng thực tế.
+**`String.length()` is not UTF-8 byte length**. Vietnamese characters, emojis, and many Unicode characters have a different byte length than the number of UTF-16 code units in Java. Measure `byte[].length` after serializing with the actual encoder in use.
 
-### 5.1. Vì sao header cũng quan trọng?
+### 5.1. Why Headers Matter Too
 
-Hai message có body cùng 512 byte nhưng khác header:
+Two messages with the same 512-byte body but different headers:
 
 ```text
 Message A:
@@ -249,22 +249,22 @@ Message A:
 
 Message B:
   body = 512 B
-  30 custom headers, mỗi value dài 2 KiB
+  30 custom headers, each value 2 KiB long
 ```
 
-Body size giống nhau, nhưng **wire traffic và chi phí parse header** khác biệt. Header `x-death` có thể phình theo đường retry/dead-letter. Không giả định `MessageProperties.getContentLength()`, `body.length` hay `headers.size()` đều bằng **đúng tổng byte trên mạng**.
+The body size is identical, but **wire traffic and header parsing cost** differ significantly. The `x-death` header can also bloat along retry/dead-letter paths. Do not assume `MessageProperties.getContentLength()`, `body.length`, or `headers.size()` equals the **exact total bytes on the network**.
 
-Trong benchmark nghiêm ngặt, thu thập song song:
+In a rigorous benchmark, collect in parallel:
 
-- histogram `bodyBytes` sau conversion;
-- tổng số application headers và phân bố kích thước các header đã được định nghĩa;
-- lưu lượng mạng thật mỗi connection hoặc node;
+- `bodyBytes` histogram after conversion;
+- total application header count and size distribution of defined headers;
+- actual network traffic per connection or node;
 - publish count, replication traffic, disk writes;
-- tỉ lệ nén, CPU giải nén nếu workflow có compression.
+- compression ratio and decompression CPU if the workflow uses compression.
 
-### 5.2. Đo kích thước JSON bằng ObjectMapper cấu hình thật
+### 5.2. Measuring JSON Size with the Actual Configured ObjectMapper
 
-Nếu ứng dụng dùng một `ObjectMapper` nhất quán để serialize event, có thể đo trực tiếp:
+If the application uses a consistent `ObjectMapper` to serialize events, you can measure directly:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -283,11 +283,11 @@ public class JsonSizeProbe {
 }
 ```
 
-Điều quan trọng là **dùng cùng configuration** như lúc publish thật: field naming, date formatting, custom serializers, null inclusion, polymorphism, encoding... Nếu test `ObjectMapper` mặc định nhưng production dùng converter khác, số byte benchmark không đại diện.
+The key is to **use the exact same configuration** as real publishing: field naming, date formatting, custom serializers, null inclusion, polymorphism, encoding, etc. If you test with a default `ObjectMapper` while production uses a differently configured converter, the benchmark byte counts are not representative.
 
-### 5.3. MessagePostProcessor thấy body sau conversion
+### 5.3. MessagePostProcessor Sees the Body After Conversion
 
-Với `RabbitTemplate.convertAndSend`, `MessagePostProcessor` được chạy sau bước tạo Spring AMQP `Message` thông qua converter. Vì vậy callback có thể đo body bytes chuẩn bị gửi:
+With `RabbitTemplate.convertAndSend`, `MessagePostProcessor` runs after the Spring AMQP `Message` is created by the converter. Thus the callback can measure the body bytes ready to be sent:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -302,54 +302,54 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-Đoạn này **chỉ đo body bytes** (và không tự động có publisher confirm). Nó không đo chính xác mọi AMQP frames hoặc phần replication. Nếu message được nén/chỉnh body ở postprocessor khác, hãy bảo đảm **thứ tự postprocessor** tương ứng với thứ muốn đo.
+This snippet **only measures body bytes** (and does not automatically capture publisher confirms). It does not measure exact AMQP frames or replication overhead. If the message is compressed or its body modified in another post-processor, ensure the **post-processor order** matches what you intend to measure.
 
-### 5.4. Đừng kiểm tra size rồi vô tình tạo “compression bomb”
+### 5.4. Avoid Checking Size Only to Accidentally Create a "Compression Bomb"
 
-Nếu producer gửi gzip body 2 KiB mà consumer giải nén thành 50 MiB, message trên broker có thể nhỏ nhưng consumer chịu nhiều CPU/memory. Với payload nén, ghi nhận **compressed bytes và decompressed bytes**, đặt trần cả hai, đo thời gian nén/giải nén và giới hạn độ giãn nở.
+If a producer sends a 2 KiB gzip body that the consumer decompresses into 50 MiB, the message on the broker may look small while the consumer suffers high CPU/memory usage. For compressed payloads, record both **compressed bytes and decompressed bytes**, cap both, measure compression/decompression time, and limit expansion ratios.
 
-## 6. Xác định kịch bản benchmark đại diện hệ thống thật
+## 6. Defining Benchmark Scenarios Representative of the Real System
 
-Đo với 1 KiB ASCII lặp lại không đủ nếu production có PDF, JSON nested, Unicode, headers dài và business logic gọi DB.
+Testing with repeated 1 KiB ASCII payloads is insufficient if production has PDFs, nested JSON, Unicode, long headers, and business logic calling a DB.
 
-### 6.1. Workload mix
+### 6.1. Workload Mix
 
-Ví dụ giả định một ứng dụng xử lý đơn hàng:
+Hypothetical example of an order processing application:
 
-| Loại event | Tỷ trọng | Body size dự kiến | Side effect |
+| Event Type | Share | Expected Body Size | Side Effect |
 |---|---:|---|---|
-| `OrderCreated` | 55% | 0,5–2 KiB | Insert projection |
-| `OrderPaid` | 25% | 1–4 KiB | Update đơn, ghi ledger |
+| `OrderCreated` | 55% | 0.5–2 KiB | Insert projection |
+| `OrderPaid` | 25% | 1–4 KiB | Update order, write ledger |
 | `OrderShipmentUpdated` | 15% | 2–16 KiB | Update + webhook/outbox |
-| `OrderDocumentAttached` | 5% | 16–128 KiB | Ghi metadata, tham chiếu object storage |
+| `OrderDocumentAttached` | 5% | 16–128 KiB | Write metadata, object storage reference |
 
-Đây là **dữ liệu minh họa**. Với thực tế, hãy trích **phân bố kích thước đã loại dữ liệu nhạy cảm**, giữ đúng tỉ trọng, schema version, số header và mức trùng/retry. File lớn thường nên được gửi dưới dạng **object storage reference** thay vì nhét toàn bộ binary vào message, tùy hợp đồng hệ thống.
+This is **illustrative data**. In practice, extract a **sanitized size distribution**, preserving proportions, schema versions, header counts, and duplicate/retry rates. Large files should typically be sent as an **object storage reference** rather than stuffing full binaries into messages, depending on the system contract.
 
-Đo ít nhất ba bộ:
+Measure at least three suites:
 
-1. **Small:** 512 B–2 KiB, hầu hết event metadata.
-2. **Mixed:** workload mô phỏng histogram production, gồm Unicode và trace headers.
-3. **Large/edge:** 32 KiB–128 KiB hoặc ngưỡng hợp đồng thật, bao gồm các header điển hình.
+1. **Small:** 512 B–2 KiB, mostly metadata events.
+2. **Mixed:** workload simulating the production histogram, including Unicode and trace headers.
+3. **Large/edge:** 32 KiB–128 KiB or actual contract thresholds, including typical headers.
 
-### 6.2. Giữ ổn định những biến số có ảnh hưởng
+### 6.2. Keep Influential Variables Constant
 
-| Biến | Vì sao ảnh hưởng benchmark |
+| Variable | Why It Affects the Benchmark |
 |---|---|
-| RabbitMQ version, queue type | Classic/quorum và version có đường ghi/replication khác nhau |
-| Replication/member placement | Thay đổi chi phí disk/network và khả năng chịu lỗi |
-| Durable queue/message persistence | Publish không bền có thể nhanh hơn nhưng khác yêu cầu nghiệp vụ |
-| Publisher confirms/mandatory returns | Ảnh hưởng throughput/latency, đặc biệt khi có backpressure |
-| Prefetch, consumer concurrency | Quyết định lượng in-flight và số handler chạy đồng thời |
-| DB/API latency | Thường là bottleneck chính, không phải broker |
-| Payload size/encoding/compression | Ảnh hưởng CPU, network và disk |
-| VM/container limits | CPU throttling, RAM, file descriptors và IOPS |
-| Routing topology | 1 queue hay nhiều queue, fanout, DLX, priority |
-| Producer load model | Open-loop/closed-loop khác nhau; ảnh hưởng tail latency |
-| Broker resource alarms | Memory/disk alarm và flow control có thể làm publisher chậm/block |
+| RabbitMQ version, queue type | Classic/quorum and versions have different write/replication paths |
+| Replication/member placement | Changes disk/network cost and fault tolerance |
+| Durable queue/message persistence | Non-durable publishing may be faster but violates business requirements |
+| Publisher confirms/mandatory returns | Affects throughput/latency, especially under backpressure |
+| Prefetch, consumer concurrency | Determines in-flight volume and concurrent handlers |
+| DB/API latency | Often the primary bottleneck, not the broker |
+| Payload size/encoding/compression | Impacts CPU, network, and disk |
+| VM/container limits | CPU throttling, RAM, file descriptors, and IOPS |
+| Routing topology | 1 queue vs multiple queues, fanout, DLX, priority |
+| Producer load model | Open-loop vs closed-loop differ; affects tail latency |
+| Broker resource alarms | Memory/disk alarms and flow control can slow/block publishers |
 
-**Không tối ưu bằng cách tắt durability/confirms trong benchmark rồi so sánh với SLA production yêu cầu thông điệp đáng tin cậy.** So sánh phải giữ nguyên yêu cầu reliability.
+**Do not optimize by disabling durability/confirms in a benchmark and comparing it against a production SLA that requires reliable messaging.** Comparisons must preserve reliability requirements.
 
-### 6.3. Kiến trúc đo
+### 6.3. Measurement Architecture
 
 ```mermaid
 flowchart LR
@@ -366,13 +366,13 @@ flowchart LR
     DB -.-> M
 ```
 
-Load generator **không nên đo bằng cùng một tài nguyên bottleneck** nếu có thể: một producer chạy trên cùng container thiếu CPU với broker có thể làm số liệu phản ánh resource contention của phép thử hơn là năng lực broker.
+The load generator **should not contend with the same bottlenecked resources** if avoidable: a producer running inside the same CPU-starved container as the broker can cause numbers to reflect test resource contention rather than broker capacity.
 
-## 7. Micrometer ở producer: bytes, attempts, publish-to-confirm
+## 7. Micrometer on the Producer: Bytes, Attempts, Publish-to-Confirm
 
-Một producer đo “đã gọi `convertAndSend`” không đủ. Khi cần xác nhận publish, Spring AMQP hỗ trợ **correlated publisher confirms**.
+A producer that only measures "called `convertAndSend`" is not enough. When publish confirmation is required, Spring AMQP supports **correlated publisher confirms**.
 
-### 7.1. Cấu hình publisher confirms và returns
+### 7.1. Configuring Publisher Confirms and Returns
 
 ```yaml
 spring:
@@ -383,11 +383,11 @@ spring:
       mandatory: true
 ```
 
-Cấu hình này cho phép producer gắn `CorrelationData` với publish. Khi có confirm, `getFuture()` hoàn tất với kết quả ACK/NACK theo contract. Khi message **unroutable**, publisher return là tín hiệu cần quan sát riêng; **confirm ACK vẫn có thể dương** ngay cả khi message bị return.
+This configuration allows the producer to attach `CorrelationData` to a publish. When a confirm arrives, `getFuture()` completes with an ACK/NACK result per contract. When a message is **unroutable**, a publisher return is a signal that must be observed separately; **a confirm ACK can still be positive** even when the message is returned.
 
-### 7.2. Ví dụ producer chủ động đo dữ liệu thật
+### 7.2. Producer Example Actively Measuring Real Data
 
-Ví dụ Spring Boot 3.x, Spring AMQP 3.x, Jackson và Micrometer. `OrderCreatedEvent` ở mục 5 là DTO minh họa; service tạo nó với `eventId` ổn định và `producedAtEpochMs` khi nghiệp vụ phát sinh, **không thay ID/timestamp tùy tiện mỗi lần retry**.
+Example using Spring Boot 3.x, Spring AMQP 3.x, Jackson, and Micrometer. `OrderCreatedEvent` from section 5 is an illustrative DTO; the service constructs it with a stable `eventId` and `producedAtEpochMs` when the business event occurs, **without arbitrarily changing ID/timestamp on each retry**.
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -427,8 +427,8 @@ public class MeasuredOrderPublisher {
                 .record(System.nanoTime() - serializationStarted,
                         TimeUnit.NANOSECONDS);
 
-        // Đây là bytes của body sau JSON serialize,
-        // không phải tổng số bytes trên mạng.
+        // These are the body bytes after JSON serialization,
+        // not the total bytes on the network.
         metrics.summary("bench.producer.body.bytes")
                 .record(body.length);
 
@@ -471,7 +471,7 @@ public class MeasuredOrderPublisher {
         metrics.counter("bench.publisher.attempts").increment();
 
         try {
-            // Dùng send(...) khi tự serialize body để biết bytes thật.
+            // Use send(...) when serializing the body manually to know the actual bytes.
             template.send("orders.events", "order.created",
                     message, correlation);
         } catch (AmqpException ex) {
@@ -483,21 +483,21 @@ public class MeasuredOrderPublisher {
 }
 ```
 
-Đoạn code có chủ ý phân biệt:
+The code intentionally distinguishes:
 
 - `serialization`: Java DTO → JSON bytes;
-- `body.bytes`: đúng số byte Spring Message body được chuẩn bị gửi;
-- `attempts`: số lần ứng dụng gọi publish;
-- `confirm.latency`: từ trước `send` tới completion của publisher confirm;
-- `confirm{outcome=ack|nack|error}` và `returns`: kết quả broker ở các đường khác nhau.
+- `body.bytes`: exact Spring Message body bytes prepared for sending;
+- `attempts`: number of times the application invoked publish;
+- `confirm.latency`: from before `send` until completion of the publisher confirm;
+- `confirm{outcome=ack|nack|error}` and `returns`: broker outcomes across different paths.
 
-**Không suy diễn quá mức từ snippet:** asynchronous confirm có thể không tới trước timeout hoặc lúc JVM dừng; ví dụ này **chưa** triển khai timeout tracking/cleanup cho publish đang chờ, chưa bảo đảm bảng outbox, chưa có backpressure theo số pending confirms, chưa tự đối soát outstanding publish. Với production, cần thêm những thành phần đó và **đối chiếu return đúng thời điểm** theo API/version Spring AMQP.
+**Do not over-extrapolate from this snippet:** asynchronous confirms may not arrive before a timeout or JVM shutdown; this example does **not** implement timeout tracking/cleanup for pending publishes, does not guarantee an outbox table, lacks backpressure on pending confirms, and does not automatically reconcile outstanding publishes. In production, you must add those components and **reconcile returns at the right time** according to your Spring AMQP API/version.
 
-`CorrelationData` phải có identity ổn định và duy nhất cho lần publish cần đối chiếu. Nếu một event được gửi tới nhiều destination, có thể dùng một `correlation ID` phân biệt **event + destination + attempt**, trong khi **business eventId** giữ nguyên để consumer idempotent. Không dùng event ID làm metric tag riêng cho từng message vì cardinality sẽ nổ.
+`CorrelationData` must have a stable, unique identity for the publish being reconciled. If one event is sent to multiple destinations, you can use a `correlation ID` that distinguishes **event + destination + attempt**, while keeping the **business eventId** intact for consumer idempotency. Do not use event IDs as per-message metric tags because cardinality will explode.
 
-### 7.3. Khi nào đo publish call duration?
+### 7.3. When to Measure Publish Call Duration?
 
-Có thể ghi thêm thời gian phương thức `template.send(...)` trả về:
+You can also record how long `template.send(...)` takes to return:
 
 ```java
 long t0 = System.nanoTime();
@@ -507,13 +507,13 @@ metrics.timer("bench.publisher.call.latency")
                 java.util.concurrent.TimeUnit.NANOSECONDS);
 ```
 
-Nhưng đây chỉ là **client call duration**, không phải broker confirm. Một call trả về nhanh và chưa có confirm vẫn là một publish có kết quả **chưa rõ**. Không thay confirm timer bằng call timer.
+However, this is only **client call duration**, not broker confirm. A call that returns quickly without a confirm yet is still a publish with an **unknown** outcome. Do not replace the confirm timer with the call timer.
 
-## 8. Micrometer ở consumer: processing, duplicates và e2e
+## 8. Micrometer on the Consumer: Processing, Duplicates, and E2E
 
-Khi listener nhận message, cần đo **thời gian xử lý đến khi service hoàn thành**, đồng thời ghi outcome. Nếu consumer dùng `AcknowledgeMode.AUTO`, container thường ACK sau khi listener **trả về thành công**, không phải trước khi service commit.
+When a listener receives a message, measure **processing duration until service completion**, while recording the outcome. If the consumer uses `AcknowledgeMode.AUTO`, the container usually sends the ACK after the listener **returns successfully**, not before the service commits.
 
-### 8.1. Listener đo thời gian bằng System.nanoTime()
+### 8.1. Listener Timing with System.nanoTime()
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -560,8 +560,8 @@ public class MeasuredOrderListener {
             OrderCreatedEvent event = mapper.readValue(
                     message.getBody(), OrderCreatedEvent.class);
 
-            // Service cần transaction và idempotency.
-            // true = sự kiện mới thực sự được áp dụng.
+            // The service requires a transaction and idempotency.
+            // true = a new event was actually applied.
             boolean applied = service.applyOnceAndCommit(event);
 
             outcome = applied ? "applied" : "duplicate";
@@ -575,7 +575,7 @@ public class MeasuredOrderListener {
                 metrics.timer("bench.order.event_to_commit")
                         .record(clockDelta, TimeUnit.MILLISECONDS);
             } else {
-                // Clock skew hoặc event quá cũ: cần metric riêng.
+                // Clock skew or event too old: requires a separate metric.
                 metrics.counter("bench.order.invalid_time_sample")
                         .increment();
             }
@@ -589,13 +589,13 @@ public class MeasuredOrderListener {
 }
 ```
 
-Ví dụ yêu cầu `OrderProjectionService.applyOnceAndCommit(event)` là **một service do ứng dụng tự triển khai**, hoàn tất transaction trước khi trả về. Nếu nó throw, listener tiếp tục throw để container xử lý theo retry/reject policy. `outcome=failure` ghi cả lỗi parser lẫn lỗi DB trong ví dụ, có thể mở rộng thành nhóm lỗi có **cardinality thấp**.
+The example requires `OrderProjectionService.applyOnceAndCommit(event)` to be **an application-implemented service** that completes its transaction before returning. If it throws, the listener rethrows so the container handles it according to the retry/reject policy. `outcome=failure` captures both parser errors and DB errors in this example, and can be expanded into **low-cardinality** error groups.
 
-**Quan trọng về tên metric:** `event_to_commit` trong snippet được đo **ngay sau khi service trả về sau commit**, có thêm một khoảng rất nhỏ để ghi metric. Nó **chưa đo thời điểm broker nhận consumer ACK**, vì ACK thường do container thực hiện sau khi listener return. Không đặt tên là “end-to-end ACK latency”.
+**Important note on metric naming:** `event_to_commit` in the snippet is measured **right after the service returns from commit**, plus a tiny overhead to record the metric. It does **not** measure when the broker receives the consumer ACK, because the ACK is typically performed by the container after the listener returns. Do not name it "end-to-end ACK latency".
 
-`event.producedAtEpochMs()` trong ví dụ được giả định tạo ở nguồn; nếu clock producer/consumer khác máy, sample lệch đồng hồ có thể sai. Trong nghiên cứu nghiêm ngặt nên dùng clock synchronized và kiểm tra quality; hoặc bổ sung timestamp lúc consumer receive và trace tương quan. Giới hạn 24 giờ trong ví dụ là **quy ước lọc sample**, không phải đặc tính RabbitMQ; không dùng nó để giấu các event quá hạn một cách âm thầm.
+`event.producedAtEpochMs()` in the example is assumed to be generated at the source; if producer and consumer clocks are on different hosts, clock-skewed samples may be inaccurate. In rigorous studies, use synchronized clocks and validate sample quality, or add consumer-receive timestamps and correlated tracing. The 24-hour cap in the example is a **sample filtering convention**, not a RabbitMQ property; do not use it to silently hide overdue events.
 
-### 8.2. Cấu hình concurrency và prefetch minh họa
+### 8.2. Illustrative Concurrency and Prefetch Configuration
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -624,20 +624,20 @@ public class BenchListenerConfig {
 }
 ```
 
-Một listener container có bốn consumer active và prefetch 20 có thể giữ khoảng **tối đa 80 delivery chưa ACK theo các điều kiện QoS tương ứng**. Đây là **cửa sổ tối đa gần đúng**, không phải cam kết có đúng 80 job đồng thời chạy. Khi concurrency nhiều hơn một, thứ tự hoàn tất của các message trên một queue có thể khác thứ tự broker giao; **không tăng concurrency tùy tiện nếu nghiệp vụ cần per-key ordering**.
+A listener container with four active consumers and prefetch 20 can hold roughly **up to 80 unacknowledged deliveries under corresponding QoS conditions**. This is an **approximate upper window**, not a guarantee that exactly 80 jobs run concurrently. When concurrency is greater than one, completion order of messages on a single queue can differ from broker delivery order; **do not increase concurrency arbitrarily if the business logic requires per-key ordering**.
 
-### 8.3. Đo commit thành công, không chỉ callback được gọi
+### 8.3. Measure Successful Commits, Not Just Callback Invocations
 
-Một listener được gọi 1.000 lần có thể gồm 100 redeliveries và 20 lần lỗi DB. Nếu bạn báo throughput từ `deliveries`, số liệu bị thổi phồng. Để đo **unique business completion**:
+A listener invoked 1,000 times might include 100 redeliveries and 20 DB errors. If you report throughput from `deliveries`, the numbers are inflated. To measure **unique business completion**:
 
-- Đếm trong service sau khi transaction commit thành công hoặc cập nhật counter theo hợp đồng nhất quán.
-- Phân biệt `applied` với `duplicate`, `failed`, `invalid`.
-- Nếu metric callback xảy ra sau commit nhưng tiến trình crash trước increment, counter có thể thiếu; để đối soát tuyệt đối dùng **DB state/outbox/inbox** làm nguồn sự thật.
-- Đối chiếu với ACK/deliver metrics của RabbitMQ, chấp nhận các cửa sổ không nguyên tử giữa DB và ACK.
+- Count inside the service after the transaction commits successfully, or update counters under a consistent contract.
+- Distinguish `applied` from `duplicate`, `failed`, and `invalid`.
+- If the metric callback runs after commit and the process crashes before incrementing, the counter may undercount; for absolute reconciliation use **DB state/outbox/inbox** as the source of truth.
+- Cross-check against RabbitMQ ACK/deliver metrics, accepting the non-atomic window between DB commit and ACK.
 
-## 9. Cấu hình Spring AMQP và Micrometer Observation
+## 9. Configuring Spring AMQP and Micrometer Observation
 
-Trong Spring Boot/Spring AMQP tương thích, có thể bật observation cho producer và listener. Ví dụ cấu hình thường dùng ở các nhánh Spring Boot 3.x:
+In compatible Spring Boot/Spring AMQP versions, observation can be enabled for producers and listeners. Common configuration example for Spring Boot 3.x branches:
 
 ```yaml
 management:
@@ -661,13 +661,13 @@ spring:
         observation-enabled: true
 ```
 
-Cấu hình này giả định có **Micrometer Registry/Prometheus** và dependencies tương thích; `micrometer-registry-prometheus` cùng actuator thường cần khi xuất metrics. Tên property/hành vi có thể khác ở các dòng Boot, hãy kiểm chứng trên chính phiên bản ứng dụng.
+This configuration assumes a **Micrometer Registry/Prometheus** and compatible dependencies; `micrometer-registry-prometheus` along with actuator are typically required when exporting metrics. Property names/behavior may differ across Boot versions, so verify on your exact application version.
 
-**Lưu ý không đếm trùng:** Spring AMQP observation sẵn có có thể ghi các span/timer cho send/receive; các metric `bench.*` của bài là **custom application measurements** với điểm đầu/cuối riêng. Khi xây dashboard, không cộng chúng như thể tất cả là các event độc lập.
+**Avoid double counting:** Built-in Spring AMQP observation may record spans/timers for send/receive; the `bench.*` metrics in this lesson are **custom application measurements** with their own start/end boundaries. When building dashboards, do not sum them together as if all were independent events.
 
-### 9.1. Histogram thay vì chỉ quan sát average
+### 9.1. Histograms Instead of Only Observing Averages
 
-Nếu muốn p95/p99 trong Prometheus/Grafana theo service, nên cấu hình **histogram buckets** phù hợp SLO thay vì chỉ lấy trung bình. Micrometer `Timer` hỗ trợ `publishPercentileHistogram()` hoặc phân phối theo cấu hình properties:
+If you want per-service p95/p99 in Prometheus/Grafana, configure **histogram buckets** aligned with your SLO instead of just taking averages. Micrometer `Timer` supports `publishPercentileHistogram()` or distribution via configuration properties:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -680,11 +680,11 @@ Timer confirmTimer = Timer.builder(
         .register(meterRegistry);
 ```
 
-Trong Prometheus, histogram có thể tổng hợp trên nhiều instance bằng các phép truy vấn thích hợp như `histogram_quantile` từ bucket rate. **Không lấy trung bình cộng các p99 từ từng instance** để suy ra p99 của hệ thống; percentile không có tính cộng gộp như count/sum.
+In Prometheus, histograms can be aggregated across multiple instances using appropriate queries such as `histogram_quantile` over bucket rates. **Do not average per-instance p99 values** to derive system-wide p99; percentiles are not additive like counts/sums.
 
-### 9.2. Giữ tag cardinality thấp
+### 9.2. Keep Tag Cardinality Low
 
-Nên dùng các tag:
+Good tags to use:
 
 ```text
 queue=orders.bench
@@ -693,7 +693,7 @@ outcome=applied|duplicate|failure
 region=vn|sg
 ```
 
-Tránh:
+Avoid:
 
 ```text
 event_id=evt-100000123
@@ -702,95 +702,95 @@ payload_hash=...
 trace_id=...
 ```
 
-Tag có hàng triệu giá trị khác nhau khiến Prometheus/metrics backend phình to, tăng CPU/memory và chi phí lưu trữ. ID chi tiết nên nằm trong **trace/log có sampling và kiểm soát dữ liệu**, không đưa làm time-series label.
+Tags with millions of distinct values bloat Prometheus/metrics backends, increasing CPU, memory, and storage costs. Detailed IDs belong in **sampled and data-controlled traces/logs**, not as time-series labels.
 
-## 10. Thu thập metrics RabbitMQ tại broker
+## 10. Collecting RabbitMQ Metrics at the Broker
 
-RabbitMQ có plugin Prometheus và các cơ chế quản trị/quan sát hỗ trợ hiển thị trạng thái node, queue, channel, connection và consumer. Với môi trường lab có quyền quản trị:
+RabbitMQ provides a Prometheus plugin and management/observability mechanisms to expose node, queue, channel, connection, and consumer state. In a lab environment with administrative privileges:
 
 ```bash
 rabbitmq-plugins enable rabbitmq_prometheus
 ```
 
-Endpoint Prometheus thường là `http://broker:15692/metrics` (phụ thuộc cấu hình và hệ thống mạng). Không công khai endpoint metrics chứa metadata nhạy cảm ra Internet; cấu hình truy cập theo chính sách bảo mật.
+The Prometheus endpoint is typically `http://broker:15692/metrics` (depending on configuration and network setup). Do not expose metrics endpoints containing sensitive metadata to the public Internet; configure access per security policy.
 
-Đối với RabbitMQ, hãy theo dõi **các nhóm chỉ số**, vì tên chính xác và mức chi tiết metric có thể thay đổi theo plugin, phiên bản và chế độ scrape:
+For RabbitMQ, monitor **metric groups**, as exact metric names and granularity can vary by plugin, version, and scrape mode:
 
-| Nhóm | Nên tìm |
+| Group | What to Look For |
 |---|---|
 | Queue depth | Messages ready, unacknowledged, total |
 | Message rates | Publish, deliver/get, ACK, redeliver, reject |
-| Publisher result | Publish confirm và returned/unroutable, nếu instrumentation cung cấp |
-| Consumer | Consumer count, consumer capacity/utilization nếu khả dụng |
+| Publisher result | Publish confirms and returned/unroutable, if instrumentation provides them |
+| Consumer | Consumer count, consumer capacity/utilization if available |
 | Resources | Memory, disk free, alarms, file descriptors, sockets |
-| Node/connection | Node up, connections/channels, blocked publishers, reconnect |
+| Node/connection | Node up, connections/channels, blocked publishers, reconnects |
 | Quorum queue | Leader, member placement, quorum availability, replication-related pressure |
 | Storage/network | Disk I/O, network bytes, TCP retransmits, CPU pressure |
 
-**Không dùng một metric `queue_messages_ready=0` để kết luận consumer đã hoàn thành nghiệp vụ.** Message có thể ở `unacked` hoặc route sang nhiều queue. Cũng không dùng ack rate làm unique business completion khi consumer có duplicate hoặc nghiệp vụ trả về “duplicate: already applied”.
+**Never use a single `queue_messages_ready=0` metric to conclude consumers have finished business work.** Messages can be `unacked` or routed to multiple queues. Similarly, do not use the ACK rate as unique business completion when consumers receive duplicates or business logic returns "duplicate: already applied".
 
-### 10.1. Dashboard tối thiểu
+### 10.1. Minimum Dashboard
 
 ```text
-Hàng 1: Publish attempts/s | Confirm ACK/s | Business commits/s
-Hàng 2: Queue ready       | Queue unacked | Queue waiting age
-Hàng 3: Confirm p50/p95/p99 | Handler p50/p95/p99 | E2E p50/p95/p99
-Hàng 4: Body bytes p50/p95/p99 | Network byte/s | Disk IOPS
-Hàng 5: Redelivery/s | Retry/s | DLQ/s | Consumer errors/s
-Hàng 6: CPU/Garbage Collection | DB pool | Broker memory/disk alarms
+Row 1: Publish attempts/s | Confirm ACK/s | Business commits/s
+Row 2: Queue ready       | Queue unacked | Queue waiting age
+Row 3: Confirm p50/p95/p99 | Handler p50/p95/p99 | E2E p50/p95/p99
+Row 4: Body bytes p50/p95/p99 | Network byte/s | Disk IOPS
+Row 5: Redelivery/s | Retry/s | DLQ/s | Consumer errors/s
+Row 6: CPU/Garbage Collection | DB pool | Broker memory/disk alarms
 ```
 
-Cần đảm bảo các chart có cùng **cửa sổ thời gian** và đơn vị. Dễ xảy ra lỗi nếu chart A dùng rate 1 phút, chart B dùng giá trị trung bình 5 phút rồi so chúng trong một phép đánh giá bottleneck.
+Ensure all charts share the same **time window** and units. Mistakes happen easily if chart A uses a 1-minute rate while chart B uses a 5-minute average and you compare them in a single bottleneck assessment.
 
-### 10.2. Diễn giải một triệu chứng
+### 10.2. Interpreting a Symptom
 
-Giả sử:
+Suppose:
 
-- Publisher confirm p99 vẫn thấp.
-- Queue `ready` tăng nhanh.
-- Consumer unique commit/s không tăng dù producer tăng rate.
-- DB CPU và transaction duration tăng.
+- Publisher confirm p99 stays low.
+- Queue `ready` grows rapidly.
+- Consumer unique commits/s do not increase even as producer rate rises.
+- DB CPU and transaction duration increase.
 
-Khả năng cao bottleneck nằm ở consumer/DB hoặc mức concurrency thích hợp, **không nhất thiết ở RabbitMQ publish**. Tuning producer thêm thread có thể làm backlog và p99 end-to-end xấu hơn.
+The bottleneck is very likely in the consumer/DB or concurrency configuration, **not necessarily in RabbitMQ publishing**. Tuning producer threads further can worsen backlog and end-to-end p99.
 
-Một triệu chứng khác: consumer CPU thấp, queue `ready` nhiều, `unacked` thấp; có thể thiếu consumer, lỗi container subscription, route, prefetch nhỏ hoặc blocked worker. Phải đối chiếu metrics và log, không kết luận chỉ từ một chart.
+Another symptom: low consumer CPU, high queue `ready`, low `unacked`; this could mean missing consumers, container subscription errors, routing issues, tiny prefetch, or blocked workers. Correlate metrics and logs rather than concluding from a single chart.
 
-## 11. Kiểm thử hiệu năng: open-loop và closed-loop
+## 11. Performance Testing: Open-Loop vs. Closed-Loop
 
-Hai cách tạo tải có thể cho kết quả khác nhau:
+Two load generation models can yield very different results:
 
-### 11.1. Open-loop / fixed arrival rate
+### 11.1. Open-Loop / Fixed Arrival Rate
 
-Load generator phát theo lịch **không đợi** completion của event trước mới phát tiếp, ví dụ 500, 800, 1.000, 1.200 message/s. Cách này gần với hệ thống có tải đến độc lập, giúp thấy backlog, queue age và tail latency khi vượt năng lực.
+The load generator dispatches on a schedule **without waiting** for previous events to complete—for example 500, 800, 1,000, 1,200 message/s. This approximates systems with independent incoming load, revealing backlog buildup, queue age, and tail latency when capacity is exceeded.
 
-Nhưng load generator phải đo được việc nó **không đáp ứng lịch** (missed sends), hoặc báo workload bị thấp đi do thread generator bị block. Nếu không, benchmark dễ bị **coordinated omission**: phép thử vô tình ngừng phát khi hệ thống chậm nên không ghi lại các độ trễ đáng lẽ đã xảy ra.
+However, the load generator must measure when it **fails to meet its schedule** (missed sends), or report reduced workload due to blocked generator threads. Otherwise, the benchmark suffers from **coordinated omission**: the test inadvertently stops sending when the system slows down, failing to record latencies that should have occurred.
 
-### 11.2. Closed-loop / fixed concurrency
+### 11.2. Closed-Loop / Fixed Concurrency
 
-Load generator giữ N hoạt động song song: mỗi hoạt động hoàn tất rồi mới phát công việc tiếp theo. Phù hợp đo một số đường request-response hoặc loop controlled benchmark, nhưng khi hệ thống chậm, **arrival rate tự giảm**.
+The load generator maintains N concurrent operations: each operation finishes before starting the next. This fits certain request-response paths or loop-controlled benchmarks, but when the system slows down, **the arrival rate drops automatically**.
 
-Vì vậy:
+Therefore:
 
-- **Closed-loop** có thể cho throughput/latency nhìn “đẹp” ở điểm bão hòa do generator tự chậm lại.
-- **Open-loop** cho phép quan sát queue tăng và SLO bị phá, nhưng cần bộ phát đủ mạnh và cơ chế đo scheduled vs actual arrival.
-- Báo cáo phải ghi rõ mô hình nào; không so số liệu hai mô hình như cùng điều kiện.
+- **Closed-loop** can make throughput/latency look "good" at saturation because the generator throttles itself.
+- **Open-loop** lets you observe queue growth and SLO breaches, but requires a sufficiently powerful generator and mechanisms to measure scheduled vs. actual arrivals.
+- Reports must explicitly state which model was used; never compare numbers from the two models as if conditions were identical.
 
-### 11.3. Đặt thời lượng đo đủ dài
+### 11.3. Set Adequate Measurement Duration
 
-Một phiên benchmark thường có:
+A benchmark session typically includes:
 
-1. **Warm-up:** JVM JIT, cache và connection/channel ổn định.
-2. **Steady-state:** đo trong cửa sổ đủ dài để p99 có đủ mẫu, tránh chỉ đo các giây đầu.
-3. **Ramp:** tăng arrival rate qua nhiều mức, không chỉ một giá trị.
-4. **Drain:** dừng producer nhưng tiếp tục đo thời gian để queue xử lý hết backlog.
-5. **Recovery:** thử reconnect, broker failover hoặc DB chậm để quan sát đáp ứng dưới lỗi.
-6. **Cooldown/cleanup:** dọn test queue và dữ liệu, reset điều kiện cho lần kế tiếp.
+1. **Warm-up:** stabilize JVM JIT, caches, and connections/channels.
+2. **Steady-state:** measure over a window long enough for p99 to have sufficient samples, avoiding measuring only the initial seconds.
+3. **Ramp:** step arrival rate across multiple levels, not just one value.
+4. **Drain:** stop the producer but keep measuring how long the queue takes to process the remaining backlog.
+5. **Recovery:** test reconnects, broker failover, or slow DB to observe behavior under faults.
+6. **Cooldown/cleanup:** clear test queues and data, resetting conditions for the next run.
 
-Ví dụ lab: warm-up 60 giây; đo 3–5 phút mỗi mức; drain tới khi `ready` và `unacked` về mức kỳ vọng; lặp 3 lần cho mỗi cấu hình. Đây là **đề xuất thực hành**, không phải một chuẩn cố định. Với p99.9 và workload ít message/s, cần thời gian/số mẫu lớn hơn.
+Lab example: 60-second warm-up; 3–5 minutes measurement per level; drain until `ready` and `unacked` return to expected levels; repeat 3 times per configuration. These are **practical recommendations**, not a fixed standard. For p99.9 and low message/s workloads, larger durations/sample counts are needed.
 
-## 12. RabbitMQ PerfTest và benchmark ứng dụng khác nhau ra sao?
+## 12. How RabbitMQ PerfTest and Application Benchmarks Differ
 
-RabbitMQ có công cụ **PerfTest** để tạo tải publish/consume và đo năng lực của đường message broker. Một ví dụ lệnh CLI (đối chiếu `--help` với phiên bản PerfTest đang dùng):
+RabbitMQ provides the **PerfTest** tool to generate publish/consume load and measure broker message path capacity. Example CLI command (check `--help` for your PerfTest version):
 
 ```bash
 rabbitmq-perf-test \
@@ -803,25 +803,25 @@ rabbitmq-perf-test \
   --time 120
 ```
 
-Các cờ/phương thức chạy có thể khác theo packaging và version của PerfTest. Lệnh trên chỉ thể hiện cấu trúc thử nghiệm: **hai producer**, **bốn consumer**, **body giả 1 KiB**, **target rate 1.000/s**, thời gian giả định 120 giây. Chạy `rabbitmq-perf-test --help` hoặc tài liệu của artifact đã cài đặt trước khi dùng nguyên xi.
+Flags and execution methods may vary by PerfTest packaging and version. The command above simply illustrates the test structure: **two producers**, **four consumers**, **1 KiB synthetic body**, **target rate 1,000/s**, assumed duration 120 seconds. Run `rabbitmq-perf-test --help` or check documentation for the installed artifact before running verbatim.
 
-**PerfTest không thay thế Spring AMQP business benchmark.** Nó giúp tách bottleneck broker/network khỏi chi phí JSON, Micrometer, DB, HTTP call, idempotency và exception/retry của code nghiệp vụ.
+**PerfTest does not replace a Spring AMQP business benchmark.** It helps isolate broker/network bottlenecks from the cost of JSON, Micrometer, DB, HTTP calls, idempotency, and business exception/retry logic.
 
-| Công cụ | Phù hợp | Không đo được |
+| Tool | Good For | Cannot Measure |
 |---|---|---|
-| RabbitMQ PerfTest | Broker path, queue type, network, publisher/consumer load, payload size mẫu | Logic thực của service, DB transaction và idempotency |
-| JUnit/JMH microbenchmark | Serialization, mapping nhỏ trong JVM | Broker network, queue waiting và end-to-end |
-| Spring application load test | Payload thật, listener, DB, confirm/ACK | Không luôn dễ tách riêng hiệu năng broker |
-| RabbitMQ Prometheus + Micrometer | Dữ liệu vận hành liên tục, SLO trend, tài nguyên | Không thay thế controlled experiment |
-| Distributed tracing | Mẫu per-event, đường đi qua services | Sampling và clock skew có thể làm thiếu dữ liệu |
+| RabbitMQ PerfTest | Broker path, queue type, network, publisher/consumer load, sample payload sizes | Real service logic, DB transactions, and idempotency |
+| JUnit/JMH microbenchmark | Serialization, small in-JVM mapping | Broker network, queue waiting, and end-to-end |
+| Spring application load test | Real payloads, listeners, DB, confirm/ACK | Not always easy to isolate broker performance |
+| RabbitMQ Prometheus + Micrometer | Continuous operational data, SLO trends, resources | Does not replace controlled experiments |
+| Distributed tracing | Per-event samples, cross-service path | Sampling and clock skew can cause gaps |
 
-Tốt nhất là **kết hợp**: PerfTest kiểm tra baseline broker, application benchmark phản ánh SLA thật, metrics/tracing giải thích bottleneck.
+Best practice is to **combine them**: PerfTest establishes the broker baseline, application benchmarks reflect real SLAs, and metrics/tracing explain bottlenecks.
 
-## 13. Prefetch và concurrency: đo thay vì đoán
+## 13. Prefetch and Concurrency: Measure Instead of Guessing
 
-### 13.1. Prefetch ảnh hưởng in-flight và phân bố tải
+### 13.1. Prefetch Affects In-Flight Volume and Load Distribution
 
-Trong Spring AMQP với SimpleRabbitListenerContainerFactory:
+In Spring AMQP with `SimpleRabbitListenerContainerFactory`:
 
 ```yaml
 spring:
@@ -834,31 +834,31 @@ spring:
         acknowledge-mode: auto
 ```
 
-Một consumer có prefetch 20 có thể giữ một cửa sổ delivery chưa ACK; bốn consumer tương đương một giới hạn gần đúng `4 × 20 = 80` delivery chưa ACK trong một cách triển khai phổ biến. Con số thực tế còn phụ thuộc broker QoS, consumer state và timing.
+One consumer with prefetch 20 can hold a window of unacknowledged deliveries; four consumers amount to an approximate limit of `4 × 20 = 80` unacknowledged deliveries in a common setup. Actual numbers depend on broker QoS, consumer state, and timing.
 
-| Prefetch | Concurrency | Cửa sổ in-flight gần đúng | Rủi ro cần đo |
+| Prefetch | Concurrency | Approximate In-Flight Window | Risk to Measure |
 |---:|---:|---:|---|
-| 1 | 1 | 1 | Idle khi round-trip/handler latency, throughput thấp |
-| 10 | 4 | 40 | Cân bằng throughput với lượng giữ ở consumer |
-| 50 | 4 | 200 | Memory/unacked tăng, message có thể tập trung không đều |
-| 100 | 16 | 1.600 | DB pool và thread count dễ quá tải |
+| 1 | 1 | 1 | Idle time during round-trip/handler latency, low throughput |
+| 10 | 4 | 40 | Balances throughput against consumer buffering |
+| 50 | 4 | 200 | Higher memory/unacked, messages may distribute unevenly |
+| 100 | 16 | 1,600 | DB pool and thread counts easily overloaded |
 
-Các con số là **ước lượng về quyền nhận**, không phải số message đang xử lý trong CPU cùng lúc.
+These numbers are **estimates of receive allowance**, not the number of messages executing on CPU simultaneously.
 
-### 13.2. Tăng concurrency có thể giảm hiệu năng
+### 13.2. Increasing Concurrency Can Degrade Performance
 
-Tăng `concurrency=4` lên 32 không bảo đảm throughput tăng tám lần:
+Raising `concurrency=4` to 32 does not guarantee an 8x throughput increase:
 
-- Nếu DB có pool chỉ 10 connections, 32 listener threads có thể đợi DB nhiều hơn.
-- Nếu queue yêu cầu **per-aggregate ordering**, nhiều consumer có thể khiến các event cùng aggregate hoàn tất lệch thứ tự.
-- Nếu message body lớn, nhiều in-flight làm heap/GC tăng.
-- Nếu broker có quorum queue replica I/O bottleneck, tăng consumer không sửa được giới hạn ghi đĩa.
-- Nếu downstream rate-limit, tăng concurrency làm retry/429 tăng và throughput **giảm**.
+- If the DB pool only has 10 connections, 32 listener threads may spend more time waiting for the DB.
+- If the queue requires **per-aggregate ordering**, multiple consumers can cause events for the same aggregate to finish out of order.
+- If message bodies are large, more in-flight messages increase heap/GC pressure.
+- If the broker hits quorum queue replica I/O bottlenecks, adding consumers will not fix disk write limits.
+- If downstream rate-limits requests, higher concurrency triggers more retries/429s and **lowers** throughput.
 
-Dùng một **sweep** kiểm soát:
+Use a controlled **sweep**:
 
 ```text
-Cùng workload, durability, broker, DB và payload distribution
+Same workload, durability, broker, DB, and payload distribution
 1. concurrency=1,  prefetch=1
 2. concurrency=2,  prefetch=10
 3. concurrency=4,  prefetch=20
@@ -866,124 +866,124 @@ Cùng workload, durability, broker, DB và payload distribution
 5. concurrency=8,  prefetch=50
 ```
 
-Ghi **unique commits/s**, p95/p99 end-to-end, queue age, DB pool wait, CPU/GC, redeliveries. Chọn điểm đáp ứng SLO có dư địa an toàn, không chỉ điểm throughput đỉnh.
+Record **unique commits/s**, end-to-end p95/p99, queue age, DB pool wait, CPU/GC, and redeliveries. Choose the point that meets SLOs with safety headroom, not just peak throughput.
 
-### 13.3. ACK và batching
+### 13.3. ACKs and Batching
 
-Spring AMQP cho phép điều chỉnh consumer acknowledgment và một số chiến lược batching theo container. Nhưng ACK trễ hoặc batch nhiều có thể:
+Spring AMQP lets you tune consumer acknowledgments and certain batching strategies per container. However, delayed ACKs or large batches can:
 
-- Tăng số message chưa ACK và thời gian giữ tài nguyên.
-- Khi consumer crash, làm nhiều delivery phải redeliver.
-- Tăng latency cho một message đang chờ batch hoàn tất.
-- Thay đổi sự cân bằng giữa throughput và mức replay sau lỗi.
+- Increase unacknowledged message counts and resource hold times.
+- Force many deliveries to be redelivered if a consumer crashes.
+- Increase latency for a message waiting for a batch to complete.
+- Shift the trade-off between throughput and replay scope after failures.
 
-Nếu cần high throughput, thử batching **với ràng buộc durability, idempotency và ordering**. Không mặc định rằng “ít ACK hơn” luôn tốt cho SLA nghiệp vụ.
+If high throughput is needed, test batching **within durability, idempotency, and ordering constraints**. Do not assume "fewer ACKs" is always better for business SLAs.
 
-## 14. Áp dụng Little’s Law để kiểm tra số liệu
+## 14. Applying Little’s Law to Sanity-Check Metrics
 
-Trong một hệ thống **ổn định**, trung bình:
+In a **stable** system, on average:
 
 \[
 L = \lambda \times W
 \]
 
-Ở đây:
+Where:
 
-- `L`: số công việc trung bình **đang nằm trong hệ thống được đo**;
-- `λ`: throughput trung bình qua hệ thống, jobs/s;
-- `W`: thời gian trung bình một công việc ở trong hệ thống, giây.
+- `L`: average number of work items **inside the measured system**;
+- `λ`: average throughput through the system, jobs/s;
+- `W`: average time a work item spends in the system, seconds.
 
-Ví dụ throughput thực `800/s` và thời gian trung bình từ khi queue nhận tới khi xử lý xong là `0,05s` thì trung bình có khoảng `40` công việc trong phạm vi đo đó.
+For example, if real throughput is `800/s` and average time from queue entry to processing completion is `0.05s`, there are on average about `40` work items within that measured boundary.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Chỉ dùng công thức cho một ranh giới được định nghĩa nhất quán (queue + consumer hay toàn pipeline).
-- Trong pha backlog đang tăng vô hạn, hệ thống **không ổn định**, không lấy snapshot rồi áp dụng như steady state.
-- Little’s Law nói về **giá trị trung bình**, không dự báo trực tiếp p99.
-- Nếu đo `ready` nhưng `W` bao gồm thời gian đang xử lý `unacked`, phạm vi không khớp.
-- Với fanout nhiều queue, “một event” có thể sinh nhiều delivery; không trộn đơn vị event và delivery.
+- Only apply the formula to a consistently defined boundary (queue + consumer vs. entire pipeline).
+- During unbounded backlog growth, the system is **unstable**; do not take a snapshot and apply the formula as steady state.
+- Little’s Law describes **averages**, not p99 directly.
+- If you measure `ready` while `W` includes `unacked` processing time, the boundaries do not match.
+- With multi-queue fanout, "one event" can produce multiple deliveries; do not mix event and delivery units.
 
-Công thức là cách **kiểm tra tính hợp lý** của báo cáo, không thay thế đo đạc.
+The formula is a **sanity check** for reports, not a substitute for measurement.
 
-## 15. Chọn SLO và nhận biết điểm bão hòa
+## 15. Choosing SLOs and Identifying Saturation Points
 
-SLO cần kết hợp tối thiểu ba chiều:
+SLOs should combine at least three dimensions:
 
-1. **Completion throughput:** ví dụ xử lý được tối thiểu 800 **unique order events/s**.
-2. **End-to-end latency:** ví dụ p99 từ event creation đến DB commit **không quá 2 giây** ở tải mục tiêu.
-3. **Backlog/recovery:** ví dụ khi producer ngừng, queue test phải **drain trong 5 phút**; sau một lần restart không mất event và chỉ sinh redelivery được idempotency xử lý.
+1. **Completion throughput:** e.g., process at least 800 **unique order events/s**.
+2. **End-to-end latency:** e.g., p99 from event creation to DB commit **at most 2 seconds** under target load.
+3. **Backlog/recovery:** e.g., when the producer stops, the test queue must **drain within 5 minutes**; after a restart, zero events are lost and only redeliveries handled by idempotency occur.
 
-Tất cả giá trị trên là **SLO minh họa**, không phải SLO chuẩn RabbitMQ. Hãy chọn theo nhu cầu thực của hệ thống.
+All values above are **illustrative SLOs**, not standard RabbitMQ SLOs. Choose targets based on your system's real requirements.
 
-### 15.1. Điểm gãy của throughput
+### 15.1. Throughput Knee / Breakdown Point
 
-Khi tăng arrival rate từng nấc, thường quan sát:
+As arrival rate increases in steps, you typically observe:
 
 ```text
-Tải thấp:
-  throughput tăng cùng arrival rate, p99 ổn
+Low load:
+  throughput scales with arrival rate, p99 stays flat
 
-Gần bão hòa:
-  throughput tăng chậm, p99 bắt đầu tăng mạnh
+Near saturation:
+  throughput grows slowly, p99 begins rising sharply
 
-Vượt năng lực:
-  throughput gần như không tăng, queue depth và p99 tăng
+Beyond capacity:
+  throughput barely increases, queue depth and p99 climb
 
-Khủng hoảng tài nguyên:
-  GC, disk alarm, DB pool wait hoặc retries bùng lên
-  throughput có thể giảm
+Resource crisis:
+  GC, disk alarms, DB pool waits, or retries spike
+  throughput may drop
 ```
 
-**Capacity có ý nghĩa** là điểm tải cao nhất còn đáp ứng **tất cả SLO** với headroom, không phải đỉnh messages/s trong 10 giây.
+**Meaningful capacity** is the highest load point that still satisfies **all SLOs** with headroom, not a 10-second messages/s spike.
 
-### 15.2. Không lấy TPS từ lần test chỉ đo mấy giây
+### 15.2. Do Not Derive TPS from a Few-Second Test
 
-Một spike 30 giây có thể được RabbitMQ hấp thụ vào queue mà consumer chưa xử lý xong. Nếu báo producer 20.000 message/s trong 30 giây và kết luận hệ thống xử lý bền vững 20.000 event/s, đó là **đánh đồng broker buffering với business capacity**.
+A 30-second burst can be absorbed into RabbitMQ queues before consumers finish processing it. Reporting 20,000 message/s from the producer over 30 seconds and claiming the system sustainably processes 20,000 event/s **confuses broker buffering with business capacity**.
 
-Cần steady-state hoặc đo **drain time** và lượng backlog cuối. Đo cả xác suất backlog tiếp tục tăng khi duy trì tải.
+Use steady-state windows or measure **drain time** and final backlog size. Also measure whether backlog continues growing when load is sustained.
 
-## 16. Retry, dead-letter và idempotency ảnh hưởng hiệu năng
+## 16. How Retry, Dead-Letter, and Idempotency Affect Performance
 
-Không thể tách hiệu năng khỏi reliability:
+Performance cannot be separated from reliability:
 
-| Cơ chế | Tác động lên metrics |
+| Mechanism | Impact on Metrics |
 |---|---|
-| Publisher retry | Attempts/s có thể lớn hơn unique events/s |
-| Consumer redelivery | Deliveries/s có thể lớn hơn unique commits/s |
-| Retry có backoff | Độ trễ e2e tăng; giảm hot-loop và giảm tải downstream |
-| Dead-letter | Queue nguồn có thể giảm backlog nhưng không có nghĩa nghiệp vụ hoàn tất |
-| Quorum replication | Tốn thêm disk/network nhưng tăng khả năng chịu lỗi |
-| Idempotency DB | Thêm chi phí unique check/transaction; cần đo độ trễ |
-| Transactional outbox | Thêm một bước lưu DB/relay; đổi lại không bỏ sót lúc crash |
-| Compression | Giảm network bytes, tăng CPU nén/giải nén |
-| Consumer batching | Có thể tăng throughput nhưng tăng retry unit và tail latency |
+| Publisher retry | Attempts/s may exceed unique events/s |
+| Consumer redelivery | Deliveries/s may exceed unique commits/s |
+| Retry with backoff | Increases E2E latency; prevents hot-loops and reduces downstream load |
+| Dead-letter | Source queue backlog may drop, but business work is not complete |
+| Quorum replication | Adds disk/network cost while improving fault tolerance |
+| DB idempotency | Adds unique check/transaction cost; measure its latency |
+| Transactional outbox | Adds a DB write/relay step; prevents missing events on crash |
+| Compression | Reduces network bytes, increases compression/decompression CPU |
+| Consumer batching | Can raise throughput but enlarges retry units and tail latency |
 
-### 16.1. Đừng đếm DLQ như success
+### 16.1. Do Not Count DLQ as Success
 
-Nếu 1.000 message được nhận, 900 commit, 50 duplicate và 50 vào DLQ:
+If 1,000 messages are received, 900 commit, 50 are duplicates, and 50 go to the DLQ:
 
-- Broker có thể báo 1.000 deliveries và một số ACK/reject outcomes.
-- Business thực sự áp dụng **900 event mới**.
-- 50 duplicate đã được xử lý an toàn nhưng **không tăng số nghiệp vụ duy nhất**.
-- 50 message DLQ là **chưa hoàn tất** và cần quy trình phục hồi.
+- The broker may report 1,000 deliveries and corresponding ACK/reject outcomes.
+- Business logic actually applied **900 new events**.
+- 50 duplicates were handled safely but **did not increase unique business work**.
+- 50 DLQ messages are **incomplete** and require a recovery workflow.
 
-Dashboard phải có bộ đếm DLQ/retry và unique event, không chỉ tổng ACK.
+Dashboards must include DLQ/retry and unique event counters, not just total ACKs.
 
-### 16.2. Test failover và độ trễ phục hồi
+### 16.2. Testing Failover and Recovery Latency
 
-Khi consumer chết giữa DB commit và ACK:
+When a consumer dies between DB commit and ACK:
 
-- Broker có thể redeliver message.
-- Unique commit throughput tạm giảm rồi hồi phục.
-- p99 e2e có thể spike.
-- Duplicate rate tăng.
-- Idempotency ngăn side effect lặp, nhưng có chi phí DB query/lock.
+- The broker may redeliver the message.
+- Unique commit throughput dips temporarily and then recovers.
+- E2E p99 may spike.
+- Duplicate rate increases.
+- Idempotency prevents duplicate side effects, at the cost of DB queries/locks.
 
-Benchmark một hệ thống “không có lỗi bao giờ” không phản ánh đường vận hành quan trọng. Nên có bài test **mất consumer, broker node, DB timeout, thiếu disk** trong môi trường kiểm soát để đo recovery và mức độ suy giảm.
+Benchmarking an "error-free" system misses critical operational paths. Include controlled tests for **consumer loss, broker node loss, DB timeouts, and low disk** to measure recovery and degradation.
 
-## 17. Một kế hoạch benchmark thực hành từ đầu đến cuối
+## 17. An End-to-End Practical Benchmark Plan
 
-### 17.1. Topology lab
+### 17.1. Lab Topology
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -1018,36 +1018,36 @@ public class BenchmarkTopology {
 }
 ```
 
-**Chỉ chạy trên môi trường benchmark có namespace riêng**; không tự tạo queue `orders.bench` trên broker dùng chung nếu có thể làm ảnh hưởng production. Với Spring Boot, bean `RabbitAdmin` có thể khai báo topology khi kết nối mở; cách provisioning và số replica nên nhất quán trong từng lần test.
+**Run only in an isolated benchmark environment with its own namespace**; do not create `orders.bench` on a shared broker where it could affect production. With Spring Boot, the `RabbitAdmin` bean can declare the topology when a connection opens; provisioning and replica counts should remain consistent across test runs.
 
-### 17.2. Ma trận tham số
+### 17.2. Parameter Matrix
 
-| Run | Payload | Rate mục tiêu | Concurrency | Prefetch | Durability |
+| Run | Payload | Target Rate | Concurrency | Prefetch | Durability |
 |---|---|---:|---:|---:|---|
 | A | 1 KiB | 200/s | 1 | 1 | Durable + persistent |
-| B | 1 KiB | 800/s | 4 | 20 | Như A |
-| C | Mixed production-like | 800/s | 4 | 20 | Như A |
-| D | Mixed | 1.200/s | 4 | 20 | Như A |
-| E | Mixed | 1.200/s | 8 | 20 | Như A |
-| F | 64 KiB | 300/s | 4 | 20 | Như A |
-| G | Mixed + 1% retry | 800/s | 4 | 20 | Như A |
+| B | 1 KiB | 800/s | 4 | 20 | Same as A |
+| C | Mixed production-like | 800/s | 4 | 20 | Same as A |
+| D | Mixed | 1,200/s | 4 | 20 | Same as A |
+| E | Mixed | 1,200/s | 8 | 20 | Same as A |
+| F | 64 KiB | 300/s | 4 | 20 | Same as A |
+| G | Mixed + 1% retry | 800/s | 4 | 20 | Same as A |
 
-Giữ nguyên broker version/queue type, machine resources, DB và publisher confirm mode trong các run mà bạn muốn **so sánh nhân quả**. Khi thử queue type khác, hãy đánh dấu đó là một biến độc lập riêng.
+Keep the broker version/queue type, machine resources, DB, and publisher confirm mode unchanged across runs you want to **compare causally**. When testing a different queue type, mark it as a separate independent variable.
 
-### 17.3. Quy trình mỗi run
+### 17.3. Procedure for Each Run
 
-1. **Dọn test queue và database** theo cách không ảnh hưởng hệ thống khác; xác nhận điểm bắt đầu tương đương.
-2. Ghi metadata: phiên bản RabbitMQ, Spring AMQP, JVM, queue type, replica, resource limit, xác nhận publish, schema payload, consumer settings.
-3. Warm-up để JIT, TLS/connection, cache và pool ổn định.
-4. Bắt đầu producer theo lịch open-loop, ghi intended/sent/confirmed counts.
-5. Thu thập Micrometer, RabbitMQ Prometheus và OS/DB metrics cùng timestamp.
-6. Duy trì tải trong cửa sổ đo, ghi p50/p95/p99, throughput và queue depth.
-7. Dừng producer; tiếp tục quan sát tới khi queue về trạng thái drain đã định nghĩa.
-8. Xuất kết quả, đánh dấu timeouts, negative/skewed latency samples và redeliveries.
-9. Lặp lại run ít nhất vài lần để phân biệt nhiễu ngẫu nhiên với cải thiện thực.
-10. Chỉ thay **một nhóm biến** giữa các run so sánh trực tiếp, tránh thay prefetch, concurrency, DB pool và queue type cùng lúc.
+1. **Clean test queues and database** without affecting other systems; verify an equivalent starting state.
+2. Record metadata: RabbitMQ version, Spring AMQP version, JVM, queue type, replicas, resource limits, publish confirm settings, payload schema, consumer settings.
+3. Warm up so JIT, TLS/connections, caches, and pools stabilize.
+4. Start the producer on an open-loop schedule, recording intended/sent/confirmed counts.
+5. Collect Micrometer, RabbitMQ Prometheus, and OS/DB metrics with synchronized timestamps.
+6. Sustain load for the measurement window, recording p50/p95/p99, throughput, and queue depth.
+7. Stop the producer; continue observing until the queue reaches the defined drain state.
+8. Export results, flagging timeouts, negative/skewed latency samples, and redeliveries.
+9. Repeat runs at least several times to separate random noise from real improvements.
+10. Change only **one group of variables** between directly compared runs, avoiding changing prefetch, concurrency, DB pool, and queue type simultaneously.
 
-### 17.4. Mẫu báo cáo
+### 17.4. Report Template
 
 ```text
 Run ID: benchmark-2026-11-26-B
@@ -1090,171 +1090,171 @@ Result:
   Reproducibility/confidence:
 ```
 
-Các nhãn trong mẫu chỉ là cấu trúc. Báo cáo phải **điền con số đo được**, không lấy giá trị minh họa của bài này làm kết quả benchmark.
+The labels in the template are structure only. Reports must **fill in measured numbers**, never using illustrative values from this lesson as benchmark results.
 
-## 18. Diễn giải kết quả và chọn hướng tối ưu
+## 18. Interpreting Results and Choosing Optimization Directions
 
-| Tín hiệu | Giả thuyết chính | Thử nghiệm kế tiếp |
+| Signal | Primary Hypothesis | Next Experiment |
 |---|---|---|
-| Producer CPU cao, serialization p99 tăng | Converter/JSON hoặc large payload | Profile serializer, giảm payload, cân nhắc schema gọn |
-| Publish calls nhanh, confirm p99 tăng, broker disk pressure | Ghi đĩa/quorum I/O chậm | Đo storage, replication, disk alarms |
-| Confirm tốt, queue ready tăng, DB pool chờ | Consumer/DB bottleneck | Tối ưu query/index/transaction, điều chỉnh concurrency |
-| Unacked cao, ready thấp, completion thấp | Handler giữ nhiều delivery | Giảm prefetch, đo DB/API latency, kiểm tra thread |
-| p99 tăng mạnh khi rate vừa tăng nhẹ | Hệ thống gần bão hòa | Giảm target rate, thêm headroom, tìm bottleneck |
-| Large body làm network đầy | Payload quá lớn, không hiệu quả serialization | Tách object storage reference, thử compression có kiểm soát |
-| Retry/deliveries cao, unique commits thấp | Poison messages hoặc idempotency/retry issue | Phân loại lỗi, backoff, DLQ, fix source |
-| Nhiều consumer nhưng DB throughput không tăng | DB lock contention, pool nhỏ, hot keys | Kiểm tra lock, connection pool, partition key |
-| Queue backlog không drain sau dừng producer | Consumer không hoạt động hoặc retry loop | Kiểm tra listener state, DLQ, logs và broker |
-| Latency mẫu âm hoặc bất thường | Clock skew, timestamp sai nghĩa | Kiểm tra NTP, timezone, event timestamp |
-| CPU/GC tăng theo prefetch | Nhiều message giữ trong heap | Giảm prefetch, giới hạn message size, profile JVM |
-| Queue throughput tốt nhưng event-to-commit rất cao | Outbox/queue waiting/downstream | Tách latency decomposition, đo age từng tầng |
+| High producer CPU, rising serialization p99 | Converter/JSON or large payload | Profile serializer, trim payload, consider leaner schema |
+| Fast publish calls, rising confirm p99, broker disk pressure | Slow disk writes/quorum I/O | Measure storage, replication, disk alarms |
+| Healthy confirms, growing queue ready, DB pool waiting | Consumer/DB bottleneck | Optimize queries/indexes/transactions, tune concurrency |
+| High unacked, low ready, low completion | Handler holding many deliveries | Lower prefetch, measure DB/API latency, inspect threads |
+| p99 spikes sharply on slight rate increase | System near saturation | Lower target rate, add headroom, locate bottleneck |
+| Large bodies saturate network | Oversized payloads, inefficient serialization | Move to object storage references, test controlled compression |
+| High retries/deliveries, low unique commits | Poison messages or idempotency/retry issue | Classify errors, backoff, DLQ, fix root cause |
+| More consumers do not raise DB throughput | DB lock contention, small pool, hot keys | Inspect locks, connection pool, partition keys |
+| Queue backlog does not drain after producer stops | Inactive consumers or retry loops | Check listener state, DLQ, logs, and broker |
+| Negative or anomalous latency samples | Clock skew, misdefined timestamp | Check NTP, timezone, event timestamp |
+| CPU/GC increases with prefetch | Many messages held in heap | Lower prefetch, cap message size, profile JVM |
+| Good queue throughput but very high event-to-commit | Outbox/queue waiting/downstream delay | Decompose latency, measure age at each stage |
 
-**Một thay đổi chỉ được xem là tối ưu khi cải thiện mục tiêu ở workload đại diện**, không làm tỷ lệ lỗi, durability, ordering hoặc recovery vượt quá giới hạn chấp nhận được.
+**A change counts as an optimization only if it improves the target on a representative workload** without pushing error rates, durability, ordering, or recovery beyond acceptable limits.
 
-## 19. Những sai lầm đo lường phổ biến
+## 19. Common Measurement Mistakes
 
-### 19.1. “Gửi được 10.000/s tức xử lý được 10.000/s”
+### 19.1. "Can Send 10,000/s Means Can Process 10,000/s"
 
-Không. Producer chỉ có thể đẩy message vào broker nhanh hơn consumer xử lý. Cần đo **unique commits/s** và thời gian drain.
+No. The producer may simply push messages into the broker faster than consumers can process them. Measure **unique commits/s** and drain time.
 
-### 19.2. “Queue ready bằng 0 nên hệ thống không backlog”
+### 19.2. "Queue Ready Is 0 So There Is No Backlog"
 
-Không. Có thể nhiều message `unacked`, retry/delay queue khác, outbox relay pending hoặc DB transaction chậm. Cần tổng hợp tất cả thành phần trong ranh giới SLA.
+No. There may be many `unacked` messages, other retry/delay queues, pending outbox relays, or slow DB transactions. Aggregate all components within the SLA boundary.
 
-### 19.3. “Average latency thấp nên p99 cũng ổn”
+### 19.3. "Average Latency Is Low So p99 Must Be Fine"
 
-Không. Percentile đuôi nhạy với GC, disk flush, lock contention và queue waiting. Bật histogram với bucket phù hợp và đủ mẫu.
+No. Tail percentiles are sensitive to GC, disk flushes, lock contention, and queue waiting. Enable histograms with appropriate buckets and sufficient samples.
 
-### 19.4. “Body của DTO khoảng 1 KiB”
+### 19.4. "The DTO Body Is Around 1 KiB"
 
-Chưa chắc. Phải đo **serialized UTF-8 bytes**, kiểm tra headers, compression và actual network throughput. Kích thước object trong heap không phải kích thước message trên wire.
+Not necessarily. You must measure **serialized UTF-8 bytes**, check headers, compression, and actual network throughput. Object size in heap is not message size on the wire.
 
-### 19.5. “Nâng prefetch/concurrency tối đa sẽ nhanh nhất”
+### 19.5. "Maxing Out Prefetch/Concurrency Is Always Fastest"
 
-Không. Nó có thể tăng unacked, DB contention, memory và làm hỏng per-key ordering. Tuning theo SLO và dữ liệu đo.
+No. It can increase unacked counts, DB contention, memory usage, and break per-key ordering. Tune based on SLOs and measured data.
 
-### 19.6. “Publisher confirm ACK là business success”
+### 19.6. "Publisher Confirm ACK Means Business Success"
 
-Không. Confirm phản ánh broker acceptance, return phản ánh routing, consumer ACK phản ánh delivery outcome và DB commit phản ánh side effect. Tất cả là các mốc khác nhau.
+No. Confirm reflects broker acceptance, return reflects routing, consumer ACK reflects delivery outcome, and DB commit reflects side effects. Each is a distinct milestone.
 
-### 19.7. “Một benchmark không retry đủ đại diện”
+### 19.7. "A Retry-Free Benchmark Is Representative Enough"
 
-Không. Redelivery, poison message, DLQ, idempotency, failover và outbox thay đổi chi phí. Cần workload có tỉ lệ lỗi thực hoặc một số thử nghiệm failure injection có kiểm soát.
+No. Redeliveries, poison messages, DLQ, idempotency, failover, and outbox alter costs. Include realistic error rates or controlled failure-injection tests.
 
-### 19.8. “Một mẫu p99 từ 100 message rất đáng tin”
+### 19.8. "A p99 Sample from 100 Messages Is Reliable"
 
-Không. Percentile cao cần đủ số quan sát và phương pháp thống kê phù hợp. Với quá ít message, p99 gần như chỉ là một trong những quan sát lớn nhất, dễ biến động; cần báo size của tập mẫu, cửa sổ đo và khoảng biến thiên qua nhiều lần chạy.
+No. High percentiles require sufficient observations and sound statistical methods. With too few messages, p99 is nearly one of the largest single observations and fluctuates wildly; report sample size, measurement window, and variance across multiple runs.
 
-## 20. Bài thực hành có kiểm chứng
+## 20. Verifiable Hands-On Exercises
 
-### Bài 1 — Phân biệt ba loại throughput
+### Exercise 1 — Distinguish Three Kinds of Throughput
 
-Dùng broker test riêng, gửi 60.000 message trong một phút. Thu thập `attempts`, confirms, deliveries, successful commits và redeliveries. Chứng minh vì sao không dùng attempts/s làm KPI business throughput.
+Use a dedicated test broker and send 60,000 messages in one minute. Collect `attempts`, confirms, deliveries, successful commits, and redeliveries. Demonstrate why attempts/s cannot serve as a business throughput KPI.
 
-**Kết quả cần nộp:** bảng tốc độ theo từng ranh giới, độ lệch và giải thích message đang in-flight.
+**Deliverable:** a table of rates at each boundary, discrepancies, and an explanation of in-flight messages.
 
-### Bài 2 — Đo body bytes đúng sau JSON conversion
+### Exercise 2 — Measure Exact Body Bytes After JSON Conversion
 
-Tạo `OrderCreatedEvent` với note tiếng Việt, emoji, ASCII và một trường dài. So sánh `String.length()`, `getBytes(UTF_8).length`, `mapper.writeValueAsBytes` và `Message.getBody().length`.
+Create an `OrderCreatedEvent` with Vietnamese notes, emojis, ASCII, and a long field. Compare `String.length()`, `getBytes(UTF_8).length`, `mapper.writeValueAsBytes`, and `Message.getBody().length`.
 
-**Kết quả:** histogram body bytes, giải thích vì sao Unicode và cấu hình JSON ảnh hưởng kích thước.
+**Result:** a body bytes histogram explaining why Unicode and JSON configuration affect size.
 
-### Bài 3 — Capture publisher confirm latency
+### Exercise 3 — Capture Publisher Confirm Latency
 
-Bật `correlated` confirms và returns. Dùng `CorrelationData.getFuture()` đo publish-to-confirm latency. Gửi tới routing key hợp lệ và routing key không bind. Ghi nhận ACK/NACK và return **riêng**.
+Enable `correlated` confirms and returns. Use `CorrelationData.getFuture()` to measure publish-to-confirm latency. Send to both a valid routing key and an unbound routing key. Record ACK/NACK and returns **separately**.
 
-**Kết quả:** nhận thấy confirm ACK có thể đi cùng một returned message.
+**Result:** observe that a confirm ACK can accompany a returned message.
 
-### Bài 4 — p50/p95/p99 của consumer
+### Exercise 4 — Consumer p50/p95/p99
 
-Thêm Micrometer `Timer` trong listener và các mẫu xử lý có độ trễ giả lập khác nhau. Vẽ histogram hoặc tính percentile trên mẫu đủ lớn. So sánh average với p99 và giải thích tail latency.
+Add a Micrometer `Timer` inside the listener and simulate processing samples with varying latencies. Plot a histogram or compute percentiles over a sufficiently large sample. Compare average vs. p99 and explain tail latency.
 
-**Kết quả:** báo cáo chính xác điểm bắt đầu/kết thúc của timer.
+**Result:** report the exact start/end points of the timer.
 
-### Bài 5 — Prefetch × concurrency
+### Exercise 5 — Prefetch × Concurrency
 
-Thử lần lượt prefetch 1, 10, 20, 50 với concurrency 1, 4, 8. Giữ DB và payload không đổi. Đo ready/unacked, throughput unique, p99 và heap.
+Test prefetch 1, 10, 20, 50 with concurrency 1, 4, 8 in sequence. Keep DB and payload constant. Measure ready/unacked, unique throughput, p99, and heap.
 
-**Kết quả:** chọn cấu hình đáp ứng SLO, không chỉ throughput cao nhất.
+**Result:** select the configuration that meets SLOs, not merely the highest throughput.
 
-### Bài 6 — So sánh small, mixed và large message
+### Exercise 6 — Compare Small, Mixed, and Large Messages
 
-Thiết kế ba workload 1 KiB, production-like mixture và 64 KiB. Giữ số message/s mục tiêu giống nhau nếu broker chịu được. Ghi body bytes/s, network bytes/s, memory, disk và p99.
+Design three workloads: 1 KiB, production-like mixture, and 64 KiB. Keep the same target message/s if the broker sustains it. Record body bytes/s, network bytes/s, memory, disk, and p99.
 
-**Kết quả:** giải thích vì sao throughput theo message/s không đủ để so sánh workloads.
+**Result:** explain why message/s throughput alone is insufficient to compare workloads.
 
-### Bài 7 — Tạo backlog có chủ đích
+### Exercise 7 — Intentionally Build a Backlog
 
-Phát open-loop 1.000 message/s trong khi consumer chỉ xử lý khoảng 700–800/s. Đo ready và unacked tăng. Sau 2 phút dừng producer, đo drain time.
+Generate open-loop load at 1,000 message/s while consumers only process around 700–800/s. Measure ready and unacked growth. Stop the producer after 2 minutes and measure drain time.
 
-**Kết quả:** đối chiếu chênh lệch arrival/departure với tốc độ tăng backlog, nêu giới hạn do retry/drop.
+**Result:** reconcile the arrival/departure delta with backlog growth rate, noting limits from retries/drops.
 
-### Bài 8 — Coordinated omission
+### Exercise 8 — Coordinated Omission
 
-So sánh generator closed-loop có 10 concurrent operations và generator open-loop target 1.000/s trong lúc consumer/DB bị chậm 2 giây. Ghi target rate, actual rate, missed schedule và p99.
+Compare a closed-loop generator with 10 concurrent operations against an open-loop generator targeting 1,000/s while consumer/DB stalls for 2 seconds. Record target rate, actual rate, missed schedules, and p99.
 
-**Kết quả:** chỉ ra vì sao closed-loop có thể báo latency ít xấu hơn do tự giảm tải khi hệ thống chậm.
+**Result:** show why closed-loop can report less severe latency by throttling itself when the system slows down.
 
-### Bài 9 — Retry và duplicate làm méo KPI
+### Exercise 9 — Retries and Duplicates Distorting KPIs
 
-Mô phỏng 2% message lỗi tạm thời, có retry backoff và một số redelivery sau crash. Đo deliveries/s, unique commits/s và duplicate/s.
+Simulate 2% transient failures with retry backoff and occasional crash redeliveries. Measure deliveries/s, unique commits/s, and duplicates/s.
 
-**Kết quả:** dashboard phân biệt công việc thật và các lần thử lại.
+**Result:** a dashboard separating real business work from retry attempts.
 
-### Bài 10 — Broker resource limit
+### Exercise 10 — Broker Resource Limits
 
-Trên test broker, hạn chế CPU hoặc disk IOPS; giữ producer và consumer như baseline. Quan sát confirm p99, disk/network metrics, queue depth và throughput.
+On a test broker, constrain CPU or disk IOPS while keeping producer and consumer at baseline. Observe confirm p99, disk/network metrics, queue depth, and throughput.
 
-**Kết quả:** phân biệt bottleneck broker với bottleneck DB hoặc JVM.
+**Result:** distinguish a broker bottleneck from a DB or JVM bottleneck.
 
-### Bài 11 — End-to-end latency qua hai JVM
+### Exercise 11 — End-to-End Latency Across Two JVMs
 
-Đặt producer và consumer trên hai host, gửi `producedAtEpochMs` và event ID. Đồng bộ clock, đo event-to-commit latency và kiểm tra negative samples. Lặp lại khi cố ý tạo clock skew trong môi trường lab.
+Deploy producer and consumer on two hosts, sending `producedAtEpochMs` and event ID. Synchronize clocks, measure event-to-commit latency, and check for negative samples. Repeat while intentionally introducing clock skew in the lab.
 
-**Kết quả:** giải thích tại sao không trừ `System.nanoTime()` của hai máy khác nhau.
+**Result:** explain why `System.nanoTime()` must never be subtracted across two different machines.
 
-### Bài 12 — Xây báo cáo benchmark có quyết định
+### Exercise 12 — Build a Decision-Ready Benchmark Report
 
-Hoàn thiện mẫu `benchmark report` ở mục 17 cho ba run: baseline, tuned và fault-injection. Tất cả phải kèm SLO, workload mix, queue type, confirms, p95/p99, throughput unique, body bytes và backlog/drain time.
+Complete the `benchmark report` template in section 17 for three runs: baseline, tuned, and fault-injection. All must include SLOs, workload mix, queue type, confirms, p95/p99, unique throughput, body bytes, and backlog/drain time.
 
-**Kết quả:** đề xuất tuning có bằng chứng, ghi rõ trade-off về durability, ordering và recovery.
+**Result:** evidence-backed tuning recommendations clearly stating trade-offs in durability, ordering, and recovery.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Producer attempts/s, publisher confirms/s, deliveries/s và unique commits/s khác nhau ra sao?
-2. Publisher confirm ACK có chứng minh consumer đã commit DB không? Nếu message unroutable thì sao?
-3. Vì sao không lấy `messages_ready` làm throughput?
-4. Queue có `ready=0` nhưng `unacked=500` thì có thể đang xảy ra điều gì?
-5. p99 là gì và vì sao không nên chỉ báo average?
-6. Có thể cộng `p99(confirm)` với `p99(consumer)` để ra p99 end-to-end không?
-7. Khi nào dùng `System.nanoTime()`, khi nào dùng epoch milliseconds?
-8. Vì sao không được trừ `System.nanoTime()` của hai JVM khác nhau?
-9. `String.length()` có cho biết kích thước UTF-8 trên wire không?
-10. Đâu là sự khác biệt giữa body bytes, AMQP header bytes, network bytes và disk replication bytes?
-11. Nếu producer tạo 2.000 message/s nhưng consumer chỉ commit 1.200 unique/s, điều gì xảy ra khi duy trì tải lâu?
-12. Tăng prefetch từ 10 lên 100 có luôn cải thiện throughput không?
-13. Khi có nhiều consumer, tại sao concurrency có thể ảnh hưởng đến per-key ordering?
-14. Closed-loop load test dễ che giấu loại lỗi đo lường nào khi hệ thống bị chậm?
-15. Vì sao RabbitMQ PerfTest không thay thế application benchmark có DB transaction?
-16. Trong điều kiện nào có thể vận dụng Little’s Law? Công thức đó có cho trực tiếp p99 không?
-17. Metric label nào tạo cardinality cao và vì sao nên tránh?
-18. Vì sao retry, DLQ và duplicate phải được tính riêng khi báo cáo business throughput?
-19. Kết quả benchmark 10 giây với backlog tăng có chứng minh capacity bền vững không?
-20. Những tín hiệu nào cho thấy DB, chứ không phải RabbitMQ broker, đang là bottleneck?
+1. How do producer attempts/s, publisher confirms/s, deliveries/s, and unique commits/s differ?
+2. Does a publisher confirm ACK prove the consumer committed to the DB? What if the message is unroutable?
+3. Why shouldn't `messages_ready` be used as throughput?
+4. If a queue has `ready=0` but `unacked=500`, what might be happening?
+5. What is p99, and why shouldn't you report only the average?
+6. Can you add `p99(confirm)` and `p99(consumer)` to get end-to-end p99?
+7. When should you use `System.nanoTime()`, and when should you use epoch milliseconds?
+8. Why must you not subtract `System.nanoTime()` across two different JVMs?
+9. Does `String.length()` give the UTF-8 size on the wire?
+10. What is the difference between body bytes, AMQP header bytes, network bytes, and disk replication bytes?
+11. If the producer generates 2,000 message/s but the consumer only commits 1,200 unique/s, what happens under sustained load?
+12. Does raising prefetch from 10 to 100 always improve throughput?
+13. With multiple consumers, why can concurrency affect per-key ordering?
+14. What measurement error does a closed-loop load test easily hide when the system slows down?
+15. Why doesn't RabbitMQ PerfTest replace an application benchmark with DB transactions?
+16. Under what conditions can Little’s Law be applied? Does it directly yield p99?
+17. Which metric labels create high cardinality, and why should they be avoided?
+18. Why must retries, DLQ, and duplicates be counted separately when reporting business throughput?
+19. Does a 10-second benchmark with a growing backlog prove sustainable capacity?
+20. What signals indicate that the DB, rather than the RabbitMQ broker, is the bottleneck?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Đo ở đúng ranh giới:** producer call, broker confirm, queue delivery, consumer handling, DB commit và consumer ACK là những mốc khác nhau.
-- **Thông lượng nghiệp vụ** cần tính **unique successful completions/s**, đồng thời theo dõi retry, redelivery, DLQ và backlog; chỉ đo publish/s có thể đánh giá sai khả năng phục vụ.
-- **Độ trễ** phải định nghĩa start/end rõ, đo p50/p95/p99, phân biệt đồng hồ monotonic cùng process với wall clock giữa các host; không cộng percentile rời rạc.
-- **Kích thước message thật** phải đo body **sau serialize**, headers và overhead phù hợp; body bytes không bằng wire bytes hay RAM bytes.
-- **Benchmark có kiểm soát** cần workload đại diện, steady-state, queue drain, failure modes, metric theo broker và ứng dụng, so sánh cùng durability và topology.
-- **Tối ưu không được phá tính đúng đắn:** prefetch, concurrency, batching, compression và queue type chỉ nên đổi khi vẫn đáp ứng SLO, ordering, idempotency và khôi phục sau lỗi.
-- Trong **Spring AMQP**, phối hợp Micrometer, publisher confirms/returns, RabbitMQ Prometheus, consumer transaction, retry/DLQ và thông tin payload size để ra quyết định kỹ thuật dựa trên số đo thay vì đoán.
+- **Measure at the right boundaries:** producer call, broker confirm, queue delivery, consumer handling, DB commit, and consumer ACK are distinct milestones.
+- **Business throughput** must count **unique successful completions/s**, while tracking retries, redeliveries, DLQ, and backlog; measuring publish/s alone can misrepresent serving capacity.
+- **Latency** requires clear start/end definitions, p50/p95/p99 measurement, and distinguishing in-process monotonic clocks from cross-host wall clocks; never sum separate percentiles.
+- **Actual message size** must measure the **serialized** body, headers, and relevant overhead; body bytes do not equal wire bytes or RAM bytes.
+- **Controlled benchmarks** require representative workloads, steady-state windows, queue drain, failure modes, broker and application metrics, and comparisons with identical durability and topology.
+- **Optimizations must not break correctness:** prefetch, concurrency, batching, compression, and queue type should only change when SLOs, ordering, idempotency, and fault recovery remain intact.
+- In **Spring AMQP**, combine Micrometer, publisher confirms/returns, RabbitMQ Prometheus, consumer transactions, retry/DLQ, and payload size data to make engineering decisions based on measurements rather than guesswork.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — RabbitTemplate và RabbitMQ support](https://docs.spring.io/spring-amqp/reference/amqp.html)
+- [Spring AMQP — RabbitTemplate and RabbitMQ Support](https://docs.spring.io/spring-amqp/reference/amqp.html)
 - [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer.html)
 - [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html)
 - [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html)

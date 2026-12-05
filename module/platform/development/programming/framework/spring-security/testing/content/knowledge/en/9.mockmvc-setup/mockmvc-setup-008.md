@@ -1,22 +1,22 @@
-# @Import cấu hình kiểm thử mà không thay chính sách cần xác minh
+# @Import Test Configuration Without Replacing the Policy Under Verification
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong mô-đun **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào **Spring MVC slice test** với `@WebMvcTest`: bổ sung cấu hình cần thiết cho test context nhưng vẫn giữ nguyên chính sách bảo mật mà test cần xác minh.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on **Spring MVC slice tests** with `@WebMvcTest`: supplementing the configuration needed by the test context while preserving the security policy the test intends to verify.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt cấu hình bảo mật của ứng dụng với cấu hình hỗ trợ riêng cho test.
-2. Dùng `@Import` để đưa custom `SecurityFilterChain` và `@TestConfiguration` vào MVC slice.
-3. Cung cấp mock cho controller dependency mà không tạo một security policy khác.
-4. Nhận biết test chain có thể che khuất hoặc thay đổi policy cần kiểm tra.
-5. Viết ca public, anonymous, thiếu role, đủ role và CSRF để xác minh cấu hình thật.
+1. Distinguish the application's security configuration from test-only support configuration.
+2. Use `@Import` to bring a custom `SecurityFilterChain` and `@TestConfiguration` into an MVC slice.
+3. Supply mocks for controller dependencies without creating a different security policy.
+4. Recognize when a test chain can shadow or alter the policy under test.
+5. Write public, anonymous, insufficient-role, authorized-role, and CSRF cases to verify the real configuration.
 
-## 1. Mục đích của @Import trong MVC slice
+## 1. Purpose of @Import in an MVC Slice
 
-`@WebMvcTest` tạo một test context tập trung vào Spring MVC. Nó chọn controller và hạ tầng web cần thiết, nhưng không nạp toàn bộ cấu hình ứng dụng như `@SpringBootTest`. Vì vậy, một cấu hình `SecurityFilterChain` tùy chỉnh có thể không nằm trong lát cắt nếu test không đưa nó vào.
+`@WebMvcTest` creates a test context focused on Spring MVC. It selects the controller and required web infrastructure, yet does not load the entire application configuration like `@SpringBootTest`. Therefore, a custom `SecurityFilterChain` configuration may not appear in the slice unless the test brings it in.
 
-`@Import` cho phép khai báo rõ những cấu hình hoặc bean cần bổ sung:
+`@Import` lets you explicitly declare configurations or beans to include:
 
 ~~~java
 @WebMvcTest(ArticleController.class)
@@ -27,9 +27,9 @@ class ArticleControllerSecurityTest {
 }
 ~~~
 
-Trong ví dụ, `SecurityConfiguration` là cấu hình cần xác minh. `@Import` đưa chính cấu hình đó vào slice để Spring tạo security filters theo policy đã khai báo.
+In the example, `SecurityConfiguration` is the configuration under verification. `@Import` brings that exact configuration into the slice so Spring constructs security filters according to the declared policy.
 
-Khi controller cần service, repository hoặc client không có trong slice, test có thể bổ sung bean hỗ trợ riêng. Một cách tổ chức rõ ràng là import **cả cấu hình bảo mật cần kiểm tra và cấu hình fixture của test**:
+When the controller needs services, repositories, or clients absent from the slice, the test can supply separate support beans. A clean way to organize this is importing **both the security configuration under test and a test fixture configuration**:
 
 ~~~java
 @WebMvcTest(ArticleController.class)
@@ -42,16 +42,16 @@ class ArticleControllerSecurityTest {
 }
 ~~~
 
-Hai cấu hình có hai trách nhiệm khác nhau:
+The two configurations carry two distinct responsibilities:
 
-| Cấu hình | Trách nhiệm | Có thay đổi security policy không? |
+| Configuration | Responsibility | Does it change the security policy? |
 | --- | --- | --- |
-| `SecurityConfiguration` của ứng dụng | Định nghĩa URL matcher, role, authentication, CSRF và filter chain | Đây là policy đang được kiểm tra |
-| `ArticleMvcTestSupport` | Cung cấp mock service, fixture hoặc bean phụ trợ cho MVC slice | Không, nếu chỉ cung cấp dependency hỗ trợ |
+| Application's `SecurityConfiguration` | Defines URL matchers, roles, authentication, CSRF, and filter chain | This is the policy under test |
+| `ArticleMvcTestSupport` | Provides mock services, fixtures, or helper beans for the MVC slice | No, if it only supplies supporting dependencies |
 
-Nguyên tắc là **import cấu hình bảo mật thật mà bạn muốn kiểm tra, rồi bổ sung đúng các dependency còn thiếu**. Không tạo một security policy khác chỉ để test dễ chạy.
+The rule is **import the real security configuration you want to test, then add only the missing dependencies**. Do not create a different security policy just to make tests easier to run.
 
-## 2. Bean graph của test context
+## 2. Bean Graph of the Test Context
 
 ~~~mermaid
 flowchart TB
@@ -67,17 +67,17 @@ flowchart TB
     D --> J
 ~~~
 
-Một slice có thể gồm controller thật, cấu hình `SecurityFilterChain` thật, cấu hình method security nếu cần, mock cho service/client ngoài phạm vi, cùng converter/advice/filter tùy chỉnh mà request sử dụng.
+A slice can include the real controller, real `SecurityFilterChain` configuration, method security configuration if needed, mocks for out-of-scope services/clients, plus custom converters/advice/filters used by the request.
 
-Không cần đưa mọi bean production vào một slice. Nhưng mọi bean được tham chiếu bởi cấu hình đã import phải được giải quyết khi context khởi tạo. Ví dụ, nếu `SecurityConfiguration` nhận `JwtDecoder` qua tham số `@Bean`, test cần cung cấp decoder phù hợp, kể cả khi request dùng JWT giả lập để kiểm tra authorization.
+You do not need to bring every production bean into a slice. However, every bean referenced by imported configurations must be resolvable when the context initializes. For example, if `SecurityConfiguration` takes a `JwtDecoder` via a `@Bean` parameter, the test must provide a suitable decoder, even when requests use mocked JWTs to test authorization.
 
-## 3. Ví dụ: import policy thật và fixture test riêng
+## 3. Example: Importing Real Policy and Separate Test Fixtures
 
-Ví dụ dùng Spring Boot 3.x, Spring Security 6.x, Java 17+ và JUnit Jupiter. Chính sách yêu cầu role `ADMIN` để đọc trang quản trị, role `EDITOR` để tạo bài viết và cho phép truy cập endpoint public. CSRF được giữ mặc định.
+The example uses Spring Boot 3.x, Spring Security 6.x, Java 17+, and JUnit Jupiter. The policy requires role `ADMIN` to read the admin page, role `EDITOR` to create articles, and permits access to the public endpoint. CSRF is kept at its default.
 
-### 3.1. Controller và service
+### 3.1. Controller and Service
 
-Tệp `src/main/java/example/ArticleService.java`:
+File `src/main/java/example/ArticleService.java`:
 
 ~~~java
 package example;
@@ -88,7 +88,7 @@ public interface ArticleService {
 }
 ~~~
 
-Tệp `src/main/java/example/ArticleController.java`:
+File `src/main/java/example/ArticleController.java`:
 
 ~~~java
 package example;
@@ -131,9 +131,9 @@ public class ArticleController {
 }
 ~~~
 
-### 3.2. Security policy của ứng dụng
+### 3.2. Application Security Policy
 
-Tệp `src/main/java/example/SecurityConfiguration.java`:
+File `src/main/java/example/SecurityConfiguration.java`:
 
 ~~~java
 package example;
@@ -162,11 +162,11 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Đây là policy cần kiểm tra. Test sẽ import class này và không khai báo một `SecurityFilterChain` thay thế.
+This is the policy under test. The test will import this class and will not declare a substitute `SecurityFilterChain`.
 
-### 3.3. Test-only configuration
+### 3.3. Test-Only Configuration
 
-Tệp `src/test/java/example/ArticleMvcTestSupport.java`:
+File `src/test/java/example/ArticleMvcTestSupport.java`:
 
 ~~~java
 package example;
@@ -185,20 +185,20 @@ class ArticleMvcTestSupport {
 }
 ~~~
 
-`ArticleMvcTestSupport` chỉ cung cấp một mock `ArticleService` để controller được khởi tạo trong slice. Nó không định nghĩa `SecurityFilterChain`, không tắt CSRF và không thay đổi authorization rules. Vì service implementation nằm ngoài MVC slice, test kiểm tra routing và security mà không cần database hoặc business service thật.
+`ArticleMvcTestSupport` only supplies a mock `ArticleService` so the controller can be instantiated in the slice. It does not define a `SecurityFilterChain`, does not disable CSRF, and does not alter authorization rules. Because the service implementation is outside the MVC slice, the test verifies routing and security without requiring a real database or business service.
 
-Nếu muốn stub hoặc verify mock, test có thể inject `ArticleService` rồi dùng Mockito:
+If you want to stub or verify the mock, the test can inject `ArticleService` and use Mockito:
 
 ~~~java
 when(articleService.findById("42")).thenReturn("Spring Security");
 verify(articleService).create();
 ~~~
 
-Các lệnh trên cần static import `when` và `verify` từ `org.mockito.Mockito`.
+The statements above require static imports for `when` and `verify` from `org.mockito.Mockito`.
 
-### 3.4. Test import cả hai cấu hình
+### 3.4. Test Importing Both Configurations
 
-Tệp `src/test/java/example/ArticleControllerSecurityTest.java`:
+File `src/test/java/example/ArticleControllerSecurityTest.java`:
 
 ~~~java
 package example;
@@ -286,27 +286,27 @@ class ArticleControllerSecurityTest {
 }
 ~~~
 
-Test này sử dụng controller thật, security policy thật và service mock. `@WithMockUser` tạo danh tính giả lập để kiểm tra authorization; `with(csrf())` cung cấp token hợp lệ cho request POST. Những ca bị từ chối giúp xác nhận filter chain đang thực thi policy đã import.
+This test uses the real controller, the real security policy, and the mock service. `@WithMockUser` creates a mocked identity to check authorization; `with(csrf())` provides a valid token for the POST request. Denied cases confirm that the filter chain is enforcing the imported policy.
 
-### 3.5. Kết quả mong đợi
+### 3.5. Expected Results
 
-| Request | Danh tính | Kết quả |
+| Request | Identity | Result |
 | --- | --- | --- |
-| `GET /api/public` | Ẩn danh | 200 |
-| `GET /api/admin` | Ẩn danh | 401 với HTTP Basic |
+| `GET /api/public` | Anonymous | 200 |
+| `GET /api/admin` | Anonymous | 401 with HTTP Basic |
 | `GET /api/admin` | VIEWER | 403 |
 | `GET /api/admin` | ADMIN | 200 |
-| `GET /api/articles/42` | USER | 200, service mock trả dữ liệu |
-| `POST /api/articles` | EDITOR + CSRF hợp lệ | 201 |
-| `POST /api/articles` | EDITOR, thiếu CSRF | 403 |
+| `GET /api/articles/42` | USER | 200, mock service returns data |
+| `POST /api/articles` | EDITOR + valid CSRF | 201 |
+| `POST /api/articles` | EDITOR, missing CSRF | 403 |
 
-401/403 có thể khác nếu ứng dụng dùng form login hoặc entry point tùy chỉnh. Bảng trên mô tả kết quả của cấu hình HTTP Basic trong ví dụ.
+401/403 may differ if the application uses form login or a custom entry point. The table above describes results for the HTTP Basic configuration in the example.
 
-## 4. Những điều không nên import vào test
+## 4. What Not to Import into Tests
 
-### 4.1. Không tạo một SecurityFilterChain thứ hai chỉ để test
+### 4.1. Do Not Create a Second SecurityFilterChain Just for Tests
 
-Một cách dễ làm sai mục tiêu là viết cấu hình test:
+An easy way to defeat the test's purpose is writing a test configuration:
 
 ~~~java
 @TestConfiguration
@@ -321,34 +321,34 @@ class UnsafeTestSecurityConfiguration {
 }
 ~~~
 
-Nếu import cấu hình này thay cho policy production, test có thể chạy xanh vì mọi request đều được cho phép. Nhưng nó không còn kiểm tra authorization hoặc CSRF mà ứng dụng thực sự sử dụng.
+If this configuration is imported instead of the production policy, tests may pass green because every request is permitted. Yet they no longer check the authorization or CSRF the application actually uses.
 
-Khi có nhiều bean `SecurityFilterChain`, `FilterChainProxy` chọn **chuỗi đầu tiên khớp request** theo thứ tự. Một test chain với matcher rộng có thể đứng trước và che khuất chain cần kiểm tra. `@Primary` không phải cơ chế sắp thứ tự các chain trong `FilterChainProxy`; hãy xem `@Order` và `securityMatcher(...)`.
+When multiple `SecurityFilterChain` beans exist, `FilterChainProxy` selects **the first chain matching the request** in order. A test chain with a broad matcher can sit ahead and shadow the chain under test. `@Primary` is not the ordering mechanism for chains in `FilterChainProxy`; look at `@Order` and `securityMatcher(...)`.
 
-Chỉ khai báo chain riêng trong test khi mục tiêu thực sự là kiểm tra một policy test-specific. Khi đó cần nói rõ test đang kiểm tra policy nào và không dùng kết quả để kết luận policy production đã được xác minh.
+Only declare a separate chain in a test when the actual goal is testing a test-specific policy. Even then, clearly state which policy the test verifies and do not use its results to conclude the production policy is verified.
 
-### 4.2. Không vô hiệu hóa filter để tránh lỗi context
+### 4.2. Do Not Disable Filters to Dodge Context Errors
 
-`@AutoConfigureMockMvc(addFilters = false)` hoặc cấu hình builder không tích hợp Spring Security có thể làm request đi thẳng tới controller. Nếu test nhằm kiểm tra bảo mật HTTP, không dùng cách này để né lỗi bean hoặc làm assertion trở nên xanh.
+`@AutoConfigureMockMvc(addFilters = false)` or builder configurations without Spring Security integration can let requests go straight to the controller. If the test is meant to check HTTP security, do not use this approach to dodge bean errors or make assertions turn green.
 
-Nếu context thiếu service, provider hoặc decoder, hãy bổ sung đúng dependency cần thiết hoặc mock dependency ngoài phạm vi. Đừng bỏ `SecurityFilterChain` chỉ để khởi tạo slice thành công.
+If the context lacks a service, provider, or decoder, add the right required dependency or mock out-of-scope dependencies. Do not drop `SecurityFilterChain` just to make the slice start cleanly.
 
-### 4.3. Không mock chính sách đang kiểm tra
+### 4.3. Do Not Mock the Policy Under Verification
 
-Nếu thay `SecurityFilterChain` bằng mock, test không kiểm tra được matcher, filter, CSRF hay authorization rules thật. Hãy mock các collaborator nằm phía sau policy (service, client, repository hoặc provider nếu authentication không phải mục tiêu), còn chain cần xác minh phải là cấu hình thật.
+If `SecurityFilterChain` is replaced by a mock, the test cannot verify real matchers, filters, CSRF, or authorization rules. Mock collaborators sitting behind the policy (services, clients, repositories, or providers when authentication is not the target), while the chain under verification must remain the real configuration.
 
-## 5. @Import, @TestConfiguration và @MockitoBean
+## 5. @Import, @TestConfiguration, and @MockitoBean
 
-Ba cơ chế này phối hợp được, nhưng mục đích khác nhau:
+These three mechanisms work together, yet serve different purposes:
 
-| Cơ chế | Vai trò | Dùng khi |
+| Mechanism | Role | Use when |
 | --- | --- | --- |
-| `@Import(SecurityConfiguration.class)` | Đưa cấu hình bảo mật cụ thể vào slice | Cần xác minh policy thật |
-| `@Import(TestSupportConfiguration.class)` | Bổ sung bean chỉ dành cho test | Cần fixture, converter hoặc dependency hỗ trợ |
-| `@MockitoBean` | Thay một bean trong context bằng Mockito mock | Cần cô lập collaborator đã được đăng ký trong context |
-| `@MockBean` | Cơ chế mock bean của Spring Boot ở các phiên bản cũ | Dự án chưa dùng Spring Framework 6.2+ |
+| `@Import(SecurityConfiguration.class)` | Brings a specific security configuration into the slice | Verifying the real policy |
+| `@Import(TestSupportConfiguration.class)` | Adds test-only beans | Fixtures, converters, or helper dependencies are needed |
+| `@MockitoBean` | Replaces a bean in the context with a Mockito mock | Isolating a collaborator already registered in the context |
+| `@MockBean` | Spring Boot's mock bean mechanism in older versions | Project is not yet using Spring Framework 6.2+ |
 
-Ví dụ dùng `@MockitoBean` thay cho test configuration cung cấp service:
+Example using `@MockitoBean` instead of a test configuration providing the service:
 
 ~~~java
 @WebMvcTest(ArticleController.class)
@@ -362,13 +362,13 @@ class ArticleControllerSecurityTest {
 }
 ~~~
 
-`@MockitoBean` thuộc `org.springframework.test.context.bean.override.mockito.MockitoBean` và có trong Spring Framework 6.2+. Với dự án Spring Boot cũ hơn, `@MockBean` là lựa chọn tương ứng (đã deprecated ở một số phiên bản Boot mới). Không cần đồng thời dùng cả `@MockitoBean` lẫn một `@TestConfiguration` khai báo bean cùng kiểu cho cùng mục đích.
+`@MockitoBean` belongs to `org.springframework.test.context.bean.override.mockito.MockitoBean` and is available in Spring Framework 6.2+. For older Spring Boot projects, `@MockBean` is the corresponding choice (deprecated in some newer Boot versions). Do not simultaneously use both `@MockitoBean` and a `@TestConfiguration` declaring a bean of the same type for the same purpose.
 
-**Chú ý khi thay bean:** nếu security configuration nhận `UserDetailsService`, `AuthenticationProvider`, `JwtDecoder` hoặc dependency khác qua tham số method `@Bean`, Spring cần có bean tương ứng để dựng chain. Có thể dùng `@MockitoBean` để cung cấp dependency khi test không kiểm tra implementation của nó. Nếu test cần xác minh authentication thật, hãy dùng implementation phù hợp và dữ liệu kiểm thử thay vì mock.
+**Note when replacing beans:** if the security configuration receives `UserDetailsService`, `AuthenticationProvider`, `JwtDecoder`, or other dependencies via `@Bean` method parameters, Spring needs corresponding beans to build the chain. `@MockitoBean` can supply a dependency when the test does not check its implementation. If the test needs to verify real authentication, use an appropriate implementation and test data rather than a mock.
 
-## 6. Khi SecurityConfiguration có nhiều dependency
+## 6. When SecurityConfiguration Has Multiple Dependencies
 
-Giả sử chain của ứng dụng bật JWT resource server:
+Suppose the application's chain enables a JWT resource server:
 
 ~~~java
 @Bean
@@ -386,18 +386,18 @@ SecurityFilterChain apiChain(HttpSecurity http, JwtDecoder jwtDecoder)
 }
 ~~~
 
-Nếu import class cấu hình này, slice cần `JwtDecoder`. Khi chỉ kiểm tra authorization bằng JWT giả lập, có thể cung cấp mock decoder để dựng chain rồi dùng `with(jwt())` trên request. Post-processor `jwt()` tạo authentication giả lập, không gọi decoder để xác minh chữ ký.
+If this configuration class is imported, the slice requires a `JwtDecoder`. When only checking authorization with a mocked JWT, you can supply a mock decoder to build the chain and then use `with(jwt())` on requests. The `jwt()` post-processor creates a mocked authentication without invoking the decoder to verify signatures.
 
-Nếu mục tiêu là kiểm tra token thật, cung cấp decoder test phù hợp và gửi header `Authorization: Bearer ...` qua filter chain. Không dùng mock decoder hoặc `with(jwt())` để kết luận chữ ký, issuer, audience hay thời hạn token đã được xác minh.
+If the goal is testing real tokens, provide a suitable test decoder and send an `Authorization: Bearer ...` header through the filter chain. Do not use a mock decoder or `with(jwt())` to conclude that signatures, issuers, audiences, or token expirations are verified.
 
-Tương tự, nếu cấu hình authentication dùng `UserDetailsService` và `PasswordEncoder`, hãy xác định test đang kiểm tra:
+Similarly, if authentication configuration uses `UserDetailsService` and `PasswordEncoder`, identify what the test is checking:
 
-- **Authorization:** có thể dùng `@WithMockUser`; không cần thực hiện user lookup hoặc kiểm tra password.
-- **Authentication:** cần provider và dependency phù hợp, gửi credentials qua filter thực và kiểm tra kết quả xác thực.
+- **Authorization:** `@WithMockUser` can be used; no user lookup or password check is needed.
+- **Authentication:** the appropriate provider and dependencies are needed; submit credentials through the real filter and verify the authentication outcome.
 
-## 7. Method security và cấu hình bổ trợ
+## 7. Method Security and Supporting Configurations
 
-URL authorization trong `SecurityFilterChain` và method security là hai lớp khác nhau. Nếu test cần kiểm tra `@PreAuthorize`, phải import cấu hình có `@EnableMethodSecurity` và gọi bean thật được Spring proxy:
+URL authorization in `SecurityFilterChain` and method security are two distinct layers. If a test needs to verify `@PreAuthorize`, import the configuration with `@EnableMethodSecurity` and invoke the real Spring-proxied bean:
 
 ~~~java
 @Configuration
@@ -406,72 +406,72 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-Nếu service bị mock bằng `@MockitoBean`, method body và interceptor bảo mật trên implementation thật không chạy. Khi đó test vẫn có thể kiểm tra URL rule, nhưng không chứng minh method security của service.
+If the service is mocked with `@MockitoBean`, the method body and security interceptor on the real implementation do not run. In that case the test can still check URL rules, yet does not prove service-level method security.
 
-Những cấu hình bổ trợ khác có thể được import khi thuộc phạm vi test:
+Other supporting configurations that can be imported when within test scope:
 
-- `@ControllerAdvice` hoặc `@RestControllerAdvice` để xác minh định dạng lỗi.
-- CORS configuration khi kiểm thử preflight `OPTIONS`.
-- Custom servlet filter nếu filter đó là một phần của đường đi request.
-- Converter, formatter hoặc argument resolver tùy chỉnh nếu binding phụ thuộc chúng.
-- Authentication entry point hoặc access denied handler riêng nếu chain tham chiếu các bean đó.
+- `@ControllerAdvice` or `@RestControllerAdvice` to verify error formatting.
+- CORS configuration when testing `OPTIONS` preflight requests.
+- Custom servlet filters if those filters are part of the request path.
+- Custom converters, formatters, or argument resolvers if binding depends on them.
+- Custom authentication entry points or access denied handlers if the chain references those beans.
 
-Chỉ import những gì test cần. Một slice quá rộng sẽ mất ưu điểm nhanh và cô lập; một slice quá hẹp có thể bỏ sót chính sách hoặc dependency cần xác minh.
+Import only what the test needs. An overly broad slice loses speed and isolation benefits; an overly narrow slice can omit policies or dependencies that need verification.
 
-## 8. Chẩn đoán khi kết quả không như mong đợi
+## 8. Diagnosing Unexpected Results
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Endpoint public trả 401 | Custom chain chưa import; default security đang áp dụng | Import policy thật và kiểm tra matcher |
-| Endpoint admin trả 200 cho ẩn danh | Filter không được đăng ký hoặc request không khớp chain | Kiểm tra filter, `securityMatcher` và ca bị từ chối |
-| ADMIN vẫn bị 403 | Authority/prefix không đúng hoặc chain khác được chọn | Kiểm tra `hasRole`, `hasAuthority`, `@Order` |
-| Context không khởi tạo | Thiếu dependency của cấu hình đã import | Bổ sung bean test hoặc mock đúng collaborator |
-| POST trả 403 | Thiếu CSRF token hoặc không đủ quyền | Tách ca POST có CSRF và ca thiếu token |
-| Kết quả xanh với mọi role | Test chain `permitAll()` đã che policy thật | Bỏ chain test và import cấu hình production |
-| Method security không chặn | Chưa bật `@EnableMethodSecurity`, hoặc service bị mock | Dùng bean thật đã proxy và import cấu hình method security |
-| Bean override conflict | Cấu hình test và ứng dụng cùng khai báo một bean không được phép thay thế | Dùng `@MockitoBean` có chủ đích hoặc chỉ cung cấp bean còn thiếu |
+| Public endpoint returns 401 | Custom chain not imported; default security is active | Import the real policy and check matchers |
+| Admin endpoint returns 200 to anonymous | Filters not registered or request matches no chain | Check filters, `securityMatcher`, and denied cases |
+| ADMIN still receives 403 | Wrong authority/prefix or another chain selected | Check `hasRole`, `hasAuthority`, `@Order` |
+| Context fails to start | Missing dependency of imported configuration | Add test beans or mock the right collaborators |
+| POST returns 403 | Missing CSRF token or insufficient permissions | Separate POST with CSRF and missing-token cases |
+| Green results for every role | Test `permitAll()` chain shadowed the real policy | Remove the test chain and import the production config |
+| Method security does not deny | `@EnableMethodSecurity` not enabled, or service mocked | Use real proxied bean and import method security config |
+| Bean override conflict | Test and app configs declare a non-overridable bean | Use `@MockitoBean` intentionally or supply only missing beans |
 
 Checklist:
 
-1. Test đang import đúng `SecurityConfiguration` cần xác minh?
-2. Có cấu hình test nào định nghĩa thêm `SecurityFilterChain` không?
-3. Nếu có nhiều chain, thứ tự và matcher có khiến chain khác được chọn trước không?
-4. Những dependency được chain tham chiếu đã có trong slice chưa?
-5. MockMvc có thực sự đăng ký security filters?
-6. Có ca ẩn danh, thiếu quyền, đủ quyền và CSRF không?
-7. Test có vô tình mock provider/decoder trong khi mục tiêu là authentication không?
+1. Is the test importing the exact `SecurityConfiguration` under verification?
+2. Does any test configuration define an extra `SecurityFilterChain`?
+3. If multiple chains exist, do ordering and matchers cause another chain to be picked first?
+4. Are dependencies referenced by the chain present in the slice?
+5. Does MockMvc actually register security filters?
+6. Are there anonymous, insufficient-role, authorized-role, and CSRF cases?
+7. Did the test accidentally mock the provider/decoder when the goal is authentication?
 
-Khi cần, bật log `org.springframework.security.web.FilterChainProxy` ở mức `DEBUG` hoặc `TRACE` để quan sát request được chọn chain nào. Log hỗ trợ chẩn đoán; assertion về response và các ca bị từ chối vẫn là bằng chứng hành vi chính.
+When needed, enable `org.springframework.security.web.FilterChainProxy` logging at `DEBUG` or `TRACE` to observe which chain gets chosen for requests. Logs aid diagnosis; response assertions and denied test cases remain the primary behavioral evidence.
 
-## 9. Phân biệt @WebMvcTest với @SpringBootTest
+## 9. Distinguishing @WebMvcTest from @SpringBootTest
 
-| Tiêu chí | `@WebMvcTest` | `@SpringBootTest` + `@AutoConfigureMockMvc` |
+| Criterion | `@WebMvcTest` | `@SpringBootTest` + `@AutoConfigureMockMvc` |
 | --- | --- | --- |
-| Context | MVC slice, cần import cấu hình ngoài phạm vi slice | Application context rộng hơn |
-| Tốc độ | Thường nhanh hơn | Thường chậm hơn |
-| Dependency controller | Thường mock hoặc import có chọn lọc | Có thể dùng bean thật |
-| Custom security policy | Nên import rõ ràng để biết chain nào được kiểm tra | Thường được nạp theo cấu hình ứng dụng |
-| Mục tiêu | Controller, mapping, response và policy chọn lọc | Tích hợp nhiều bean/config |
-| HTTP server thật? | Không | Không với `WebEnvironment.MOCK`; có với `RANDOM_PORT` |
+| Context | MVC slice, requires importing out-of-slice configs | Broader application context |
+| Speed | Usually faster | Usually slower |
+| Controller dependencies | Usually mocked or selectively imported | Can use real beans |
+| Custom security policy | Should be imported explicitly so it is clear which chain is tested | Usually loaded with application configuration |
+| Goal | Controller, mappings, responses, and targeted policy | Integration of multiple beans/configs |
+| Real HTTP server? | No | No with `WebEnvironment.MOCK`; yes with `RANDOM_PORT` |
 
-`@WebMvcTest` phù hợp khi câu hỏi tập trung vào một controller và policy có thể import rõ ràng. `@SpringBootTest` phù hợp hơn khi cần xác minh nhiều cấu hình hoặc authentication dependency trong application context. Khi cần TLS, proxy hoặc servlet container, dùng `RANDOM_PORT` và HTTP client thật.
+`@WebMvcTest` fits when the question focuses on one controller and a clearly importable policy. `@SpringBootTest` fits better when you need to verify multiple configurations or authentication dependencies inside the application context. When TLS, proxies, or a servlet container are needed, use `RANDOM_PORT` and a real HTTP client.
 
-**Với Reactive/WebFlux**, dùng `WebTestClient`, `SecurityWebFilterChain` và `SecurityMockServerConfigurers.springSecurity()`. `@WebMvcTest` và servlet `SecurityFilterChain` trong bài này chỉ dành cho Spring MVC.
+**For Reactive/WebFlux**, use `WebTestClient`, `SecurityWebFilterChain`, and `SecurityMockServerConfigurers.springSecurity()`. `@WebMvcTest` and servlet `SecurityFilterChain` in this lesson apply only to Spring MVC.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Import đúng policy.** Tạo `@WebMvcTest` không import custom chain, quan sát phản hồi của endpoint public và admin. Sau đó import `SecurityConfiguration` và viết lại các ca 200/401/403.
+**Exercise 1 — Import the right policy.** Create a `@WebMvcTest` without importing the custom chain; observe responses for public and admin endpoints. Then import `SecurityConfiguration` and rewrite the 200/401/403 cases.
 
-**Bài 2 — Bổ sung fixture.** Tạo `@TestConfiguration` chỉ cung cấp mock `ArticleService`. Import nó cùng `SecurityConfiguration` và giải thích vì sao mock service không làm thay đổi role rules.
+**Exercise 2 — Add fixtures.** Create a `@TestConfiguration` providing only a mock `ArticleService`. Import it alongside `SecurityConfiguration` and explain why mocking the service does not alter role rules.
 
-**Bài 3 — Phát hiện chain thay thế.** Tạo một test config có `SecurityFilterChain` dùng `permitAll()`. Quan sát vì sao test không còn kiểm chứng policy production; kiểm tra thứ tự chain khi có nhiều bean.
+**Exercise 3 — Detect a shadowing chain.** Create a test config with a `SecurityFilterChain` using `permitAll()`. Observe why the test no longer verifies the production policy; inspect chain ordering when multiple beans exist.
 
-**Bài 4 — Dependency của authentication.** Thêm `AuthenticationProvider`, `UserDetailsService`, `PasswordEncoder` hoặc `JwtDecoder` vào security configuration. Quyết định bean nào cần thật và bean nào có thể mock theo mục tiêu authorization/authentication.
+**Exercise 4 — Authentication dependencies.** Add `AuthenticationProvider`, `UserDetailsService`, `PasswordEncoder`, or `JwtDecoder` to the security configuration. Decide which beans must be real and which can be mocked based on authorization vs. authentication goals.
 
-**Bài 5 — Method security.** Import cấu hình `@EnableMethodSecurity`, dùng service thật được proxy và kiểm tra `@PreAuthorize`. So sánh với test dùng service mock.
+**Exercise 5 — Method security.** Import `@EnableMethodSecurity` configuration, use a real proxied service, and check `@PreAuthorize`. Compare with a test using a mocked service.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-**`@Import` nên bổ sung đúng cấu hình và bean còn thiếu cho MVC slice.** Hãy import `SecurityConfiguration` thật để kiểm tra policy của ứng dụng, và dùng `@TestConfiguration`, `@MockitoBean` hoặc `@MockBean` để cung cấp dependency phục vụ test.
+**`@Import` should supply the exact configurations and missing beans for an MVC slice.** Import the real `SecurityConfiguration` to test the application's policy, and use `@TestConfiguration`, `@MockitoBean`, or `@MockBean` to provide test-supporting dependencies.
 
-Tránh tạo một `SecurityFilterChain` test quá rộng hoặc tắt filter để làm test xanh, vì khi đó test có thể không còn xác minh chính sách cần bảo vệ ứng dụng. Hãy kiểm tra cả request được phép và bị từ chối, đồng thời phân biệt rõ mock authorization với authentication thực tế.
+Avoid creating an overly broad test `SecurityFilterChain` or disabling filters to make tests turn green, as doing so may stop verifying the policy meant to protect the application. Test both allowed and denied requests, and clearly distinguish mocked authorization from real authentication.

@@ -1,8 +1,8 @@
-# RabbitListenerConfigurer và đăng ký endpoint bằng mã
+# RabbitListenerConfigurer and Programmatic Endpoint Registration
 
-## 1. Vì sao cần đăng ký listener bằng mã?
+## 1. Why Register Listeners Programmatically?
 
-Trong phần lớn dự án **SPRING_AMQP**, bạn chỉ cần khai báo một phương thức nhận message:
+In most **SPRING_AMQP** projects, you only need to declare a message-handling method:
 
 ```java
 @RabbitListener(queues = "orders.created.q")
@@ -11,57 +11,57 @@ public void onOrderCreated(String orderId) {
 }
 ```
 
-Spring AMQP quét annotation, tạo **listener endpoint**, dùng **listener container factory** tạo container và bắt đầu tiêu thụ message từ queue. Cách này rất phù hợp khi số listener, queue và phương thức xử lý đã biết từ lúc viết code.
+Spring AMQP scans annotations, creates a **listener endpoint**, uses a **listener container factory** to build the container, and begins consuming messages from the queue. This works well when the number of listeners, queues, and handler methods is known at compile time.
 
-Nhưng đôi khi ứng dụng cần **đăng ký endpoint bằng chương trình**:
+Sometimes, however, an application needs **programmatic endpoint registration**:
 
-- Một thư viện tự tạo consumer mà không muốn ép người dùng đặt `@RabbitListener` trên từng phương thức.
-- Danh sách endpoint được tổng hợp lúc ứng dụng khởi động từ cấu hình đã kiểm soát.
-- Mỗi module có callback raw AMQP `Message` và muốn dùng chung container infrastructure.
-- Ứng dụng nhiều tenant cần bật/tắt listener theo tenant khi chạy.
-- Cần lựa chọn listener container factory hoặc cấu hình message-handler method factory một cách tập trung.
+- A library creates consumers without forcing callers to place `@RabbitListener` on individual methods.
+- The list of endpoints is assembled at application startup from validated configuration.
+- Each module provides a raw AMQP `Message` callback and wants to share the container infrastructure.
+- A multi-tenant application needs to toggle per-tenant listeners at runtime.
+- A centralized hook needs to choose the listener container factory or configure the message-handler method factory.
 
-Spring AMQP cung cấp **`RabbitListenerConfigurer`** cùng **`RabbitListenerEndpointRegistrar`** để đăng ký endpoint ở giai đoạn thiết lập listener, và **`RabbitListenerEndpointRegistry`** để tra cứu, quản lý hoặc đăng ký container khi ứng dụng đang hoạt động.
+Spring AMQP provides **`RabbitListenerConfigurer`** and **`RabbitListenerEndpointRegistrar`** to register endpoints during listener setup, and **`RabbitListenerEndpointRegistry`** to look up, manage, or register containers while the application is running.
 
-Bài thuộc chương **Listener khai báo**, với mục tiêu hiểu đúng cách Spring tạo listener từ cấu hình thay vì chỉ sử dụng annotation. Các ví dụ kết nối `RabbitTemplate`, exchange, queue, binding và acknowledgement; đồng thời làm rõ retry, dead-letter, giao dịch, idempotency và quan sát để luồng bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Declarative Listeners** chapter and aims to clarify how Spring creates listeners from configuration rather than solely via annotations. The examples tie together `RabbitTemplate`, exchanges, queues, bindings, and acknowledgements while also addressing retries, dead-lettering, transactions, idempotency, and observability for reliable asynchronous flows.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu vai trò khác nhau của `RabbitListenerConfigurer`, `RabbitListenerEndpointRegistrar`, `SimpleRabbitListenerEndpoint`, listener container factory và `RabbitListenerEndpointRegistry`.
-2. Đăng ký một listener không có `@RabbitListener` thông qua `configureRabbitListeners(...)`.
-3. Dùng ID endpoint để truy vấn, dừng và khởi động lại listener container.
-4. Phân biệt **đăng ký trong lúc khởi tạo** với **đăng ký động sau khi ứng dụng đã chạy**.
-5. Nhận diện rủi ro ID trùng, queue chưa tồn tại, nhiều consumer tranh chấp, khởi động sai thời điểm và callback ném lỗi.
-6. Quyết định khi nào nên dùng `@RabbitListener`, khi nào dùng registrar/registry mà không phức tạp hóa hệ thống.
+1. Distinguish the roles of `RabbitListenerConfigurer`, `RabbitListenerEndpointRegistrar`, `SimpleRabbitListenerEndpoint`, the listener container factory, and `RabbitListenerEndpointRegistry`.
+2. Register a listener without `@RabbitListener` via `configureRabbitListeners(...)`.
+3. Use an endpoint ID to query, stop, and restart a listener container.
+4. Distinguish **startup-time registration** from **dynamic runtime registration after startup**.
+5. Identify risks of duplicate IDs, missing queues, competing consumers, mis-timed startup, and throwing callbacks.
+6. Decide when to use `@RabbitListener` vs. registrar/registry without overcomplicating the system.
 
-## 2. Năm thành phần và ranh giới trách nhiệm
+## 2. Five Components and Responsibility Boundaries
 
 ```mermaid
 flowchart TD
-    C["RabbitListenerConfigurer<br/>configureRabbitListeners"] --> R["RabbitListenerEndpointRegistrar<br/>thu thập đăng ký"]
+    C["RabbitListenerConfigurer<br/>configureRabbitListeners"] --> R["RabbitListenerEndpointRegistrar<br/>collects registrations"]
     R --> E["RabbitListenerEndpoint<br/>id, queues, callback"]
-    F["RabbitListenerContainerFactory<br/>cấu hình container"] --> G["RabbitListenerEndpointRegistry"]
+    F["RabbitListenerContainerFactory<br/>configures container"] --> G["RabbitListenerEndpointRegistry"]
     E --> G
-    G --> L["MessageListenerContainer<br/>kết nối và consume"]
+    G --> L["MessageListenerContainer<br/>connects and consumes"]
     L --> Q["RabbitMQ Queue"]
-    L --> H["MessageListener hoặc<br/>handler method"]
+    L --> H["MessageListener or<br/>handler method"]
 ```
 
-| Thành phần | Chức năng chính | Có tự xử lý business message không? |
+| Component | Primary Function | Handles Business Messages Directly? |
 | --- | --- | --- |
-| `RabbitListenerConfigurer` | Hook để cấu hình cơ chế listener và đăng ký endpoint khi infrastructure được khởi tạo | Không |
-| `RabbitListenerEndpointRegistrar` | Tiếp nhận `registerEndpoint(...)` và chuyển các endpoint đến registry/factory thích hợp | Không |
-| `RabbitListenerEndpoint` | Mô tả listener: ID, queue và callback/phương thức đích | Không tự chạy |
-| `RabbitListenerContainerFactory` | Tạo/configure listener container cho endpoint | Không tự xử lý business |
-| `RabbitListenerEndpointRegistry` | Quản lý các container do listener endpoint infrastructure tạo, tra cứu bằng ID, quản lý lifecycle | Không trực tiếp xử lý body |
-| `MessageListenerContainer` | Mở consumer, nhận delivery và gọi callback; quản lý concurrency, prefetch, ACK/lỗi | Có vai trò thực thi |
-| `MessageListener` / method handler | Xử lý message nghiệp vụ | Có |
+| `RabbitListenerConfigurer` | Hook to configure the listener mechanism and register endpoints during infrastructure init | No |
+| `RabbitListenerEndpointRegistrar` | Accepts `registerEndpoint(...)` and forwards endpoints to the appropriate registry/factory | No |
+| `RabbitListenerEndpoint` | Describes a listener: ID, queues, and callback/target method | Does not run on its own |
+| `RabbitListenerContainerFactory` | Creates/configures the listener container for an endpoint | Does not handle business logic |
+| `RabbitListenerEndpointRegistry` | Manages containers created by listener endpoint infrastructure, looks up by ID, manages lifecycle | Does not process message bodies directly |
+| `MessageListenerContainer` | Opens consumers, receives deliveries, invokes callbacks; manages concurrency, prefetch, ACK/errors | Performs execution mechanics |
+| `MessageListener` / handler method | Executes business message processing | Yes |
 
-**Điểm then chốt:** đăng ký một `SimpleRabbitListenerEndpoint` chỉ là **khai báo cách nhận**; container được tạo và chạy thông qua infrastructure. Nếu queue chưa tồn tại, không có connection hoặc container chưa start thì callback chưa nhận được message.
+**Key point:** registering a `SimpleRabbitListenerEndpoint` only **declares how to consume**; the container is created and run by the infrastructure. If the queue does not exist, there is no connection, or the container has not started, the callback will not receive messages.
 
-Các class thường dùng và package:
+Common classes and packages:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.EnableRabbit;
@@ -72,11 +72,11 @@ import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
 ```
 
-Tên gần giống nhưng khác vai trò: **registrar** dùng ở lúc khai báo endpoint; **registry** quản lý các container đã được đăng ký. Không dùng chúng như hai tên thay thế cho nhau.
+Similar names, different roles: **registrar** is used while declaring endpoints; **registry** manages registered containers. Never use the two terms interchangeably.
 
-## 3. Luồng khởi tạo khi dùng @RabbitListener
+## 3. Initialization Flow When Using `@RabbitListener`
 
-Trước khi tự đăng ký endpoint, hãy nhìn cách Spring làm việc với annotation:
+Before registering endpoints yourself, see how Spring handles annotations:
 
 ```mermaid
 sequenceDiagram
@@ -86,38 +86,38 @@ sequenceDiagram
     participant G as Endpoint Registry
     participant F as Container Factory
     participant M as RabbitMQ
-    B->>A: Khởi tạo beans có @RabbitListener
-    A->>R: Tạo endpoint từ annotation
-    A->>A: Gọi RabbitListenerConfigurer
-    A->>R: Thêm programmatic endpoints
-    R->>G: Đăng ký các endpoints
-    G->>F: Tạo listener container
-    F-->>G: Container đã cấu hình
-    G->>M: Container khởi động và consume queue
+    B->>A: Initialize beans with @RabbitListener
+    A->>R: Create endpoints from annotations
+    A->>A: Invoke RabbitListenerConfigurer
+    A->>R: Add programmatic endpoints
+    R->>G: Register endpoints
+    G->>F: Create listener container
+    F-->>G: Configured container
+    G->>M: Container starts and consumes queue
 ```
 
-`@EnableRabbit` kích hoạt cơ chế xử lý `@RabbitListener`/endpoint trong cấu hình Spring. Spring Boot có auto-configuration hỗ trợ listener infrastructure trong những cấu hình thông thường; ví dụ này dùng `@EnableRabbit` tường minh để người đọc thấy điều kiện kích hoạt.
+`@EnableRabbit` activates `@RabbitListener`/endpoint processing in Spring configuration. Spring Boot provides auto-configuration supporting listener infrastructure in standard setups; this example includes `@EnableRabbit` explicitly so learners see what activates it.
 
-Từ đây có **hai con đường tạo endpoint**:
+From here, there are **two ways to create endpoints**:
 
-- **Annotation:** framework phát hiện `@RabbitListener` rồi tạo endpoint.
-- **Programmatic:** code của bạn tạo endpoint và gọi `registrar.registerEndpoint(...)`.
+- **Annotation-driven:** the framework detects `@RabbitListener` and builds the endpoint.
+- **Programmatic:** your code creates the endpoint and calls `registrar.registerEndpoint(...)`.
 
-Hai con đường cùng sử dụng listener container infrastructure và registry. Khác biệt là **nguồn khai báo endpoint**.
+Both paths use the same listener container infrastructure and registry. The difference lies in the **source of endpoint declarations**.
 
-Không cần tự mở RabbitMQ `Channel` hay gọi `basicConsume` chỉ để có programmatic endpoint. Container tiếp tục quản lý kết nối, xử lý lỗi và ACK.
+You do not need to manually open a RabbitMQ `Channel` or call `basicConsume` just to build a programmatic endpoint. The container still manages connections, error handling, and ACKs.
 
-## 4. RabbitListenerConfigurer: điểm mở rộng chuẩn lúc khởi tạo
+## 4. `RabbitListenerConfigurer`: Standard Startup Extension Point
 
-### 4.1. Hợp đồng của interface
+### 4.1. Interface Contract
 
-`RabbitListenerConfigurer` là một Spring callback có phương thức:
+`RabbitListenerConfigurer` is a Spring callback interface with one method:
 
 ```java
 void configureRabbitListeners(RabbitListenerEndpointRegistrar registrar);
 ```
 
-Bạn triển khai interface trong một bean Spring, thường là `@Configuration`:
+Implement the interface on a Spring bean, typically `@Configuration`:
 
 ```java
 @Configuration
@@ -128,16 +128,16 @@ public class ProgrammaticListeners
     @Override
     public void configureRabbitListeners(
             RabbitListenerEndpointRegistrar registrar) {
-        // Tạo endpoint và gọi registrar.registerEndpoint(...).
+        // Create endpoint and call registrar.registerEndpoint(...).
     }
 }
 ```
 
-Infrastructure gọi method này trong quá trình chuẩn bị các listener endpoint. Bạn **không cần tự gọi** `configureRabbitListeners(...)` và không nên giữ registrar làm bộ điều khiển thêm/bớt listener vô thời hạn sau startup.
+The infrastructure calls this method while preparing listener endpoints. You **should not call** `configureRabbitListeners(...)` yourself, nor keep the registrar around to add/remove listeners indefinitely after startup.
 
-### 4.2. SimpleRabbitListenerEndpoint: endpoint từ raw MessageListener
+### 4.2. `SimpleRabbitListenerEndpoint`: Endpoint from a Raw `MessageListener`
 
-Khi muốn đăng ký trực tiếp callback nhận `org.springframework.amqp.core.Message`, sử dụng:
+When you want to register a callback accepting `org.springframework.amqp.core.Message` directly, use:
 
 ```java
 SimpleRabbitListenerEndpoint endpoint =
@@ -148,54 +148,54 @@ endpoint.setQueueNames("orders.process.q");
 
 endpoint.setMessageListener(message -> {
     byte[] body = message.getBody();
-    // Xử lý body và MessageProperties tại đây.
+    // Process body and MessageProperties here.
 });
 
 registrar.registerEndpoint(endpoint);
 ```
 
-Các thuộc tính chính:
+Key APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `setId(...)` | ID duy nhất trong registry; dùng để tra cứu, start/stop container |
-| `setQueueNames(...)` | Tên queue đã được broker khai báo hoặc sẽ được provisioning |
-| `setMessageListener(...)` | Callback raw message; thường là `MessageListener` |
-| `registerEndpoint(endpoint)` | Đăng ký dùng listener container factory mặc định |
-| `registerEndpoint(endpoint, factory)` | Đăng ký với factory được chỉ định rõ |
+| `setId(...)` | Unique ID in the registry; used to look up and start/stop the container |
+| `setQueueNames(...)` | Queue names already declared on the broker or provisioned separately |
+| `setMessageListener(...)` | Raw message callback; typically a `MessageListener` |
+| `registerEndpoint(endpoint)` | Registers using the default listener container factory |
+| `registerEndpoint(endpoint, factory)` | Registers with an explicitly specified factory |
 
-**`setId` là ID listener endpoint, không phải tên RabbitMQ queue.** Một queue có thể có nhiều competing consumers, nhưng mỗi endpoint trong registry phải có **ID riêng** để tránh xung đột quản lý.
+**`setId` is the listener endpoint ID, not the RabbitMQ queue name.** One queue can have multiple competing consumers, yet each endpoint in the registry must have a **unique ID** to avoid management conflicts.
 
-### 4.3. Registrar và factory mặc định
+### 4.3. Registrar and Default Factory
 
-Khi gọi:
+When calling:
 
 ```java
 registrar.registerEndpoint(endpoint);
 ```
 
-Spring cần một listener container factory mặc định. Trong ứng dụng Spring Boot AMQP với listener type **simple**, factory mặc định thường có bean name `rabbitListenerContainerFactory` và có kiểu `SimpleRabbitListenerContainerFactory`.
+Spring requires a default listener container factory. In a Spring Boot AMQP application with listener type **simple**, the default factory normally has bean name `rabbitListenerContainerFactory` and type `SimpleRabbitListenerContainerFactory`.
 
-Nếu dùng factory riêng, bạn có thể đăng ký tường minh:
+When using a custom factory, register it explicitly:
 
 ```java
 registrar.registerEndpoint(endpoint, customFactory);
 ```
 
-Hoặc cấu hình default container factory cho registrar theo API của phiên bản đang dùng.
+Or configure the default container factory on the registrar according to your version's API.
 
-Nếu một ứng dụng chỉ có `RabbitTemplate` mà thiếu listener infrastructure hoặc container factory thích hợp, việc có endpoint object **không đủ** để tạo consumer. Cần khai báo/auto-configure factory và kích hoạt annotation listener infrastructure.
+If an application only has `RabbitTemplate` and lacks listener infrastructure or an appropriate container factory, creating an endpoint object **is not enough** to start a consumer. You must declare/auto-configure the factory and enable listener annotation infrastructure.
 
-## 5. Bài thực hành: hai cách đăng ký endpoint trong một ứng dụng
+## 5. Hands-On Lab: Two Ways to Register Endpoints in One Application
 
-Ta thiết kế:
+We design:
 
-- **Một direct exchange:** `demo.jobs.exchange`.
-- **Queue khởi tạo qua RabbitListenerConfigurer:** `demo.jobs.configured.q`.
-- **Queue đăng ký consumer lúc runtime:** `demo.jobs.runtime.q`.
-- **Một dead-letter exchange/queue:** `demo.jobs.dlx` → `demo.jobs.dead.q`.
-- **Một handler nghiệp vụ** dùng chung nhưng xử lý hai routing key khác nhau.
-- Producer `RabbitTemplate` gửi cả message tốt và lỗi để kiểm chứng lifecycle, ACK và DLQ.
+- **One direct exchange:** `demo.jobs.exchange`.
+- **Queue started via `RabbitListenerConfigurer`:** `demo.jobs.configured.q`.
+- **Queue whose consumer registers at runtime:** `demo.jobs.runtime.q`.
+- **One dead-letter exchange/queue:** `demo.jobs.dlx` → `demo.jobs.dead.q`.
+- **One shared business handler** processing two distinct routing keys.
+- A `RabbitTemplate` producer sending both valid and failing messages to verify lifecycle, ACKs, and the DLQ.
 
 ```mermaid
 flowchart LR
@@ -211,24 +211,24 @@ flowchart LR
     D --> DLQ["demo.jobs.dead.q"]
 ```
 
-**Tách queue để so sánh rõ:** nếu cả hai consumer cùng đọc một queue, chúng sẽ là competing consumers và **không** cùng nhận một bản sao message. Mỗi queue trong lab nhận các message theo routing key riêng.
+**Separate queues for clear comparison:** if both consumers read the same queue, they would act as competing consumers and **would not** both receive every message. Each queue in this lab receives messages via its own routing key.
 
-### 5.1. Chuẩn bị RabbitMQ và dependency
+### 5.1. Preparing RabbitMQ and Dependencies
 
-Yêu cầu Java 17+, Spring Boot có AMQP auto-configuration, Maven Wrapper hoặc Maven, và RabbitMQ.
+Requires Java 17+, Spring Boot with AMQP auto-configuration, Maven Wrapper or Maven, and RabbitMQ.
 
-Có thể chạy RabbitMQ local:
+You can run RabbitMQ locally:
 
 ```bash
 docker run -d --name rabbitmq-endpoint-lab \
   -p 5672:5672 -p 15672:15672 rabbitmq:4-management
 ```
 
-Nếu cổng `5672`/`15672` đang được broker khác dùng, hãy sử dụng broker hiện tại hoặc đổi mapping; không cố chạy hai broker chiếm cùng cổng.
+If ports `5672`/`15672` are already bound by another broker, use your existing broker or change the port mapping; do not run two brokers on the same ports.
 
-Management UI: `http://localhost:15672`. Tài khoản `guest/guest` chỉ thích hợp lab local với broker mặc định, không dùng làm cấu hình production.
+Management UI: `http://localhost:15672`. Default `guest/guest` credentials are only for a local lab broker—never use them in production.
 
-Dependency `pom.xml` trong dự án Spring Boot:
+`pom.xml` dependency in the Spring Boot project:
 
 ```xml
 <dependency>
@@ -237,11 +237,11 @@ Dependency `pom.xml` trong dự án Spring Boot:
 </dependency>
 ```
 
-Phần ví dụ bên dưới không cần Spring Web; listener container và `ApplicationRunner` đủ để chạy demo.
+The examples below do not need Spring Web; the listener container and `ApplicationRunner` are enough to run the demo.
 
-### 5.2. Cấu hình application.yml
+### 5.2. Configuring `application.yml`
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -261,16 +261,16 @@ spring:
         default-requeue-rejected: false
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `type: simple` chọn simple listener container factory trong Spring Boot.
-- `acknowledge-mode: auto`: container ACK **sau khi callback xử lý thành công**.
-- `concurrency: 1`, `prefetch: 10`: cấu hình ví dụ có một consumer, tối đa số delivery chưa ACK tùy QoS.
-- `default-requeue-rejected: false`: khi listener ném exception, thông thường container reject không requeue để message có thể đi DLQ.
+- `type: simple` selects the simple listener container factory in Spring Boot.
+- `acknowledge-mode: auto`: container ACKs **after the callback succeeds**.
+- `concurrency: 1`, `prefetch: 10`: example setup with one consumer and capped unacked deliveries per QoS.
+- `default-requeue-rejected: false`: when the listener throws an exception, the container rejects without requeuing so messages can enter the DLQ.
 
-**Cảnh báo:** đặt `default-requeue-rejected=false` mà **không có DLX/queue đích** có thể làm mất message lỗi. Trong hệ thống thật, phân loại lỗi tạm thời và đặt retry/backoff có giới hạn trước khi dead-letter khi cần.
+**Warning:** setting `default-requeue-rejected=false` **without a target DLX/queue** can drop failed messages. In real systems, classify transient errors and apply bounded retries with backoff before dead-lettering when appropriate.
 
-### 5.3. Cấu trúc project
+### 5.3. Project Structure
 
 ```text
 src/main/java/com/example/endpointdemo/
@@ -282,11 +282,11 @@ src/main/java/com/example/endpointdemo/
   DemoPublisher.java
 ```
 
-Tất cả file Java trong ví dụ dùng `package com.example.endpointdemo`. Đảm bảo các class nằm dưới package gốc của `@SpringBootApplication` để được component scan.
+All Java files in the example use `package com.example.endpointdemo`. Keep all classes under the root package of `@SpringBootApplication` so component scanning finds them.
 
-### 5.4. Khai báo exchange, queue, binding và DLQ
+### 5.4. Declaring Exchange, Queues, Bindings, and DLQ
 
-Tạo `JobTopology.java`:
+Create `JobTopology.java`:
 
 ```java
 package com.example.endpointdemo;
@@ -373,13 +373,13 @@ public class JobTopology {
 }
 ```
 
-`RabbitAdmin` của Spring Boot trong cấu hình thông thường có thể declare các `Queue`, `Exchange` và `Binding` bean khi tạo kết nối tới broker. Nếu ứng dụng không có quyền declare hoặc RabbitAdmin bị tắt, cần provision topology từ hạ tầng trước khi container bắt đầu.
+In a standard setup, Spring Boot's `RabbitAdmin` declares `Queue`, `Exchange`, and `Binding` beans when connecting to the broker. If the app lacks declare permissions or `RabbitAdmin` is disabled, provision the topology from infrastructure before containers start.
 
-Queue đã tồn tại với arguments khác có thể gây lỗi `PRECONDITION_FAILED`. Lab nên dùng tên riêng và dọn có chủ đích, **không xóa queue production** để xử lý lỗi redeclare.
+A queue that already exists with different arguments triggers `PRECONDITION_FAILED`. Labs should use distinct names and clean up intentionally—**never delete production queues** to silence redeclaration errors.
 
-### 5.5. Handler dùng chung cho các endpoint
+### 5.5. Shared Handler for Endpoints
 
-Tạo `JobProcessor.java`:
+Create `JobProcessor.java`:
 
 ```java
 package com.example.endpointdemo;
@@ -392,7 +392,7 @@ public class JobProcessor {
     public void process(String payload) {
         if (payload.startsWith("bad:")) {
             throw new IllegalArgumentException(
-                    "Job không hợp lệ: " + payload
+                    "Invalid job: " + payload
             );
         }
 
@@ -401,11 +401,11 @@ public class JobProcessor {
 }
 ```
 
-Handler dùng raw `String` cho dễ quan sát. Trong nghiệp vụ thật, hãy parse payload theo `contentType`/schema, validate dữ liệu và dùng khóa idempotency khi cập nhật DB hoặc gọi API có side effect.
+The handler uses raw `String` for easy observation. In real business logic, parse payloads according to `contentType`/schema, validate inputs, and apply idempotency keys when updating databases or calling side-effecting APIs.
 
-### 5.6. Đăng ký endpoint lúc khởi động với RabbitListenerConfigurer
+### 5.6. Registering an Endpoint at Startup with `RabbitListenerConfigurer`
 
-Tạo `ConfiguredListenerRegistration.java`:
+Create `ConfiguredListenerRegistration.java`:
 
 ```java
 package com.example.endpointdemo;
@@ -456,20 +456,20 @@ public class ConfiguredListenerRegistration
 }
 ```
 
-Tại sao đây là **programmatic registration**?
+Why is this **programmatic registration**?
 
-1. Code tự tạo `SimpleRabbitListenerEndpoint`.
-2. Code chọn ID và tên queue, gắn callback `MessageListener`.
-3. Code gọi `registrar.registerEndpoint(endpoint)`.
-4. Spring dùng factory mặc định tạo listener container, quản lý consumer và gọi callback khi có delivery.
+1. Code creates `SimpleRabbitListenerEndpoint` directly.
+2. Code assigns ID, queue name, and `MessageListener` callback.
+3. Code calls `registrar.registerEndpoint(endpoint)`.
+4. Spring uses the default factory to create the listener container, manage the consumer, and invoke the callback on deliveries.
 
-Không có phương thức nào trong `ConfiguredListenerRegistration` cần annotation `@RabbitListener`. `@EnableRabbit` cung cấp infrastructure để `RabbitListenerConfigurer` được gọi.
+No method in `ConfiguredListenerRegistration` needs `@RabbitListener`. `@EnableRabbit` provides the infrastructure that invokes `RabbitListenerConfigurer`.
 
-Vì callback nhận raw `org.springframework.amqp.core.Message`, ví dụ tự giải mã body UTF-8. `SimpleRabbitListenerEndpoint` **không tự suy luận một DTO** giống phương thức `@RabbitListener` có tham số kiểu `OrderCreatedEvent`.
+Because the callback receives a raw `org.springframework.amqp.core.Message`, the example decodes UTF-8 manually. `SimpleRabbitListenerEndpoint` **does not automatically infer a DTO** the way a `@RabbitListener` method with an `OrderCreatedEvent` parameter does.
 
-### 5.7. Đăng ký endpoint khi ứng dụng đang chạy
+### 5.7. Registering an Endpoint While the Application Is Running
 
-Tạo `RuntimeListenerManager.java`:
+Create `RuntimeListenerManager.java`:
 
 ```java
 package com.example.endpointdemo;
@@ -559,23 +559,23 @@ public class RuntimeListenerManager {
 }
 ```
 
-Đây là sự khác nhau cốt lõi:
+This is the core difference:
 
-| Giai đoạn | API đăng ký | Hệ quả |
+| Phase | Registration API | Effect |
 | --- | --- | --- |
-| Khi listener infrastructure đang khởi tạo | `registrar.registerEndpoint(endpoint)` trong `RabbitListenerConfigurer` | Endpoint trở thành một phần của đợt đăng ký ban đầu |
-| Sau khi ứng dụng chạy | `registry.registerListenerContainer(endpoint, factory, true)` | Registry tạo và có thể khởi động container mới ngay |
-| Khi cần quản lý listener đã có | `registry.getListenerContainer(id)` → `start()`/`stop()` | Điều khiển container hiện hữu mà không khai báo thêm endpoint |
+| While listener infrastructure initializes | `registrar.registerEndpoint(endpoint)` inside `RabbitListenerConfigurer` | Endpoint becomes part of initial startup registration |
+| After the application is running | `registry.registerListenerContainer(endpoint, factory, true)` | Registry creates and can immediately start a new container |
+| Managing an existing listener | `registry.getListenerContainer(id)` → `start()`/`stop()` | Controls an existing container without registering another endpoint |
 
-Tham số cuối `true` trong `registerListenerContainer(..., true)` yêu cầu **start immediately** trong điều kiện registry/lifecycle hiện tại cho phép. Nó **không tự tạo queue trên RabbitMQ**. Queue đích phải được provisioning và có quyền truy cập phù hợp.
+The final `true` in `registerListenerContainer(..., true)` requests **immediate start** when current registry/lifecycle state allows. It **does not automatically create the queue on RabbitMQ**. The target queue must already be provisioned and accessible.
 
-**Không gọi `registerListenerContainer` liên tục cho cùng ID** mà không kiểm tra registry; container ID phải duy nhất. Ở bản demo, `synchronized` chỉ bảo vệ các cuộc gọi trong **một instance**, không tạo cơ chế điều phối giữa nhiều instance ứng dụng trên cluster.
+**Do not call `registerListenerContainer` repeatedly for the same ID** without checking the registry; container IDs must be unique. In this demo, `synchronized` only guards calls within **one instance**, providing no coordination across multiple clustered instances.
 
-**Lưu ý khi dùng Boot:** Ví dụ đã chọn `spring.rabbitmq.listener.type=simple` nên factory mặc định dự kiến là `SimpleRabbitListenerContainerFactory`. Nếu bạn chuyển sang `direct`, kiểu factory mặc định có thể khác; cần inject interface/factory tương ứng và điều chỉnh cách cấu hình.
+**Boot note:** This example sets `spring.rabbitmq.listener.type=simple`, so the default factory is `SimpleRabbitListenerContainerFactory`. If you switch to `direct`, the default factory type differs; inject the matching interface/factory and adjust configuration accordingly.
 
-### 5.8. Publisher gửi dữ liệu qua RabbitTemplate
+### 5.8. Producer Sending Data via `RabbitTemplate`
 
-Tạo `DemoPublisher.java`:
+Create `DemoPublisher.java`:
 
 ```java
 package com.example.endpointdemo;
@@ -616,13 +616,13 @@ public class DemoPublisher {
 }
 ```
 
-Với `String`, `SimpleMessageConverter` thông thường đủ cho lab. Khi gửi DTO, cần cấu hình JSON converter/schema nhất quán giữa producer và consumer.
+With `String`, `SimpleMessageConverter` is sufficient for the lab. When sending DTOs, configure consistent JSON converters and schemas between producer and consumer.
 
-Producer không biết endpoint được khai báo bằng annotation hay mã. Nó chỉ biết **exchange, routing key và payload**; RabbitMQ định tuyến vào queue dựa trên binding.
+The producer has no knowledge of whether an endpoint was declared via annotation or programmatically. It only knows **exchange, routing key, and payload**; RabbitMQ routes to queues based on bindings.
 
-### 5.9. Khởi động project
+### 5.9. Starting the Project
 
-Tạo `EndpointDemoApplication.java`:
+Create `EndpointDemoApplication.java`:
 
 ```java
 package com.example.endpointdemo;
@@ -646,31 +646,31 @@ public class EndpointDemoApplication {
 }
 ```
 
-Chạy trong thư mục dự án Maven:
+Run from the Maven project directory:
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Hoặc PowerShell:
+Or in PowerShell:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-Trình tự lifecycle quan trọng:
+Important lifecycle sequence:
 
-1. Spring tạo beans và thực hiện đăng ký endpoint ban đầu qua `RabbitListenerConfigurer`.
-2. Listener container của `configured-job-listener` được Spring khởi động trong quá trình startup.
-3. `ApplicationRunner` publish các message vào hai queue.
-4. Sự kiện `ApplicationReadyEvent` diễn ra **sau các runner**, nên `RuntimeListenerManager` mới đăng ký listener runtime.
-5. Các message trong `demo.jobs.runtime.q` có thể chờ ở trạng thái **Ready** trước khi listener runtime bắt đầu; sau đó được giao xử lý.
+1. Spring creates beans and performs initial endpoint registration via `RabbitListenerConfigurer`.
+2. The `configured-job-listener` container is started by Spring during startup.
+3. `ApplicationRunner` publishes messages to both queues.
+4. `ApplicationReadyEvent` fires **after the runners**, so `RuntimeListenerManager` then registers the runtime listener.
+5. Messages in `demo.jobs.runtime.q` can sit in the **Ready** state before the runtime listener starts, and are delivered afterward.
 
-**Không cần runtime endpoint xuất hiện trước khi producer publish:** nếu queue và binding đã được khai báo đúng, message có thể được lưu chờ consumer. Dĩ nhiên cần xét durability, persistent delivery mode, publisher confirms và điều kiện broker thực tế trước khi coi điều này là một bảo đảm chống mất dữ liệu.
+**A runtime endpoint does not need to exist before the producer publishes:** once queues and bindings are declared properly, messages are held awaiting consumers. Naturally, consider durability, persistent delivery mode, publisher confirms, and real broker behavior before treating this as a data-loss guarantee.
 
-### 5.10. Kết quả kỳ vọng
+### 5.10. Expected Output
 
-Những dòng sau mang tính mô tả; thứ tự log giữa các thread/container có thể thay đổi:
+The following lines are illustrative; log ordering across threads/containers may vary:
 
 ```text
 [PUBLISH] key=jobs.configured payload=configured:job-101
@@ -690,40 +690,40 @@ Những dòng sau mang tính mô tả; thứ tự log giữa các thread/contain
 ... IllegalArgumentException ...
 ```
 
-Khi listener xử lý thành công và container nhận ACK:
+Once listeners finish processing and containers ACK:
 
-- Queue `demo.jobs.configured.q` thường không còn message ready/unacked.
-- Queue `demo.jobs.runtime.q` thường không còn message ready/unacked.
-- DLQ `demo.jobs.dead.q` dự kiến có **2 message lỗi** nếu việc reject/dead-letter thành công, không có consumer nào đọc DLQ và lab sạch.
-- Cả hai endpoint có thể được nhìn thấy trong registry bằng ID.
+- Queue `demo.jobs.configured.q` normally has 0 ready/unacked messages.
+- Queue `demo.jobs.runtime.q` normally has 0 ready/unacked messages.
+- DLQ `demo.jobs.dead.q` is expected to contain **2 failed messages** if reject/dead-lettering succeeded, no consumer is reading the DLQ, and the lab started clean.
+- Both endpoints are visible in the registry by ID.
 
-Mỗi lần chạy `ApplicationRunner` sẽ publish lại **bốn message**. Khi kiểm tra số lượng, hãy ghi rõ từng lần chạy hoặc reset dữ liệu lab theo cách có kiểm soát.
+Each run of `ApplicationRunner` publishes **four messages** again. When verifying counts, track each run or reset lab queues cleanly.
 
-## 6. RabbitListenerEndpointRegistry quản lý lifecycle như thế nào?
+## 6. How Does `RabbitListenerEndpointRegistry` Manage Lifecycle?
 
-### 6.1. Tra cứu container bằng endpoint ID
+### 6.1. Looking Up Containers by Endpoint ID
 
-Có thể inject `RabbitListenerEndpointRegistry` vào một service quản trị nội bộ:
+You can inject `RabbitListenerEndpointRegistry` into an internal management service:
 
 ```java
 MessageListenerContainer container =
         registry.getListenerContainer("configured-job-listener");
 
 if (container == null) {
-    System.out.println("Endpoint chưa được đăng ký");
+    System.out.println("Endpoint not registered yet");
 } else {
     System.out.println("Running = " + container.isRunning());
 }
 ```
 
-Dùng endpoint ID, **không dùng tên queue** để tìm container. Hai endpoint có thể cùng consume một queue nhưng vẫn có ID riêng.
+Use the endpoint ID, **not the queue name**, to look up a container. Two endpoints can consume from the same queue while maintaining distinct IDs.
 
-### 6.2. start và stop khác xóa queue
+### 6.2. `start` and `stop` Are Not Queue Deletion
 
-- `container.stop()` dừng consumer/container; **không** xóa queue, exchange hoặc binding.
-- Message mới tiếp tục vào queue theo routing, miễn topology và broker còn hoạt động.
-- `container.start()` kích hoạt nhận trở lại; message tồn backlog có thể được giao.
-- Việc stop có thể ảnh hưởng delivery đang xử lý tùy thời điểm/lifecycle; cần xem shutdown timeout và graceful shutdown nếu xử lý công việc lâu.
+- `container.stop()` stops the consumer/container; it **does not** delete the queue, exchange, or binding.
+- New messages continue entering the queue per routing as long as topology and the broker remain up.
+- `container.start()` resumes consumption; backlogged messages are delivered.
+- Stopping can affect in-flight deliveries depending on timing/lifecycle; review shutdown timeouts and graceful shutdown behavior for long-running work.
 
 ```mermaid
 stateDiagram-v2
@@ -732,57 +732,57 @@ stateDiagram-v2
     Running --> Stopped: stop
     Stopped --> Running: start
     Running --> Stopped: broker/channel unavailable
-    Stopped --> [*]: remove/destroy theo lifecycle có kiểm soát
+    Stopped --> [*]: remove/destroy under controlled lifecycle
 ```
 
-Sơ đồ chỉ minh họa logic quản lý; container cũng có quy trình recovery nếu kết nối broker lỗi, nên không đồng nhất mọi lỗi kết nối với lời gọi `stop()` quản trị.
+This diagram illustrates logical management states; containers also run recovery flows when broker connections drop, so do not equate every connection loss with an administrative `stop()` call.
 
-### 6.3. Stop không đồng nghĩa unregister
+### 6.3. Stopping Does Not Mean Unregistering
 
-`registry.getListenerContainer(id).stop()` **chỉ dừng** container; ID vẫn được registry quản lý. Vì thế gọi lại `registerListenerContainer` cùng ID có thể bị từ chối là đăng ký trùng.
+`registry.getListenerContainer(id).stop()` **only stops** the container; the ID remains registered in the registry. Consequently, calling `registerListenerContainer` again with the same ID can fail as a duplicate registration.
 
-Nếu cần thay một endpoint bằng cấu hình mới:
+When replacing an endpoint with new configuration:
 
-1. Dừng container hiện hữu và xử lý các delivery chưa ACK theo quy tắc của hệ thống.
-2. Sử dụng API unregister/lifecycle phù hợp với **phiên bản Spring AMQP** và hủy tài nguyên của container một cách có kiểm soát, nếu thật sự cần.
-3. Tạo endpoint mới với ID/quy tắc rõ ràng, đăng ký bằng factory đúng.
-4. Xác minh không còn hai consumer ngoài ý muốn ở queue cũ hoặc queue mới.
+1. Stop the existing container and settle any unacked deliveries per system rules.
+2. Use the unregister/lifecycle API appropriate for your **Spring AMQP version** and dispose of container resources safely if truly needed.
+3. Create the new endpoint with clear ID/rules and register it with the right factory.
+4. Confirm no unintended duplicate consumers remain on the old or new queue.
 
-**Đối với thay đổi định kỳ**, việc chỉ start/stop container đã có thường an toàn và đơn giản hơn tạo/hủy endpoint liên tục.
+**For periodic pauses**, simply calling `start`/`stop` on an existing container is usually safer and simpler than repeatedly creating and destroying endpoints.
 
-### 6.4. Registry không quản lý mọi container do bạn tạo
+### 6.4. The Registry Does Not Manage Every Container You Create
 
-`RabbitListenerEndpointRegistry` chủ yếu quản lý các listener container được tạo qua cơ chế endpoint/annotation registration. Nếu bạn tự khai báo một `SimpleMessageListenerContainer` thành bean riêng và gắn `MessageListener` thủ công, container đó thường thuộc lifecycle của bean Spring, không mặc nhiên xuất hiện như endpoint đã đăng ký trong registry.
+`RabbitListenerEndpointRegistry` primarily manages listener containers created via endpoint/annotation registration. If you declare a standalone `SimpleMessageListenerContainer` `@Bean` and attach a `MessageListener` manually, that container lives under Spring's bean lifecycle and does not automatically appear as a registered endpoint in the registry.
 
-Phân biệt:
+Distinction:
 
 ```text
-@RabbitListener hoặc registrar/registry
+@RabbitListener or registrar/registry
     → listener endpoint
-    → listener container do registry quản lý
+    → listener container managed by registry
 
-@Bean SimpleMessageListenerContainer tự tạo
-    → Spring bean container riêng
-    → không tự có endpoint ID trong RabbitListenerEndpointRegistry
+Manually declared @Bean SimpleMessageListenerContainer
+    → standalone Spring bean container
+    → no automatic endpoint ID in RabbitListenerEndpointRegistry
 ```
 
-Nếu mục tiêu là quản lý các endpoint bằng ID trong cùng registry, hãy tạo chúng qua đúng API đăng ký endpoint.
+If your goal is managing endpoints by ID in the same registry, create them through the endpoint registration APIs.
 
-## 7. Chọn container factory và điều chỉnh concurrency
+## 7. Choosing Container Factories and Tuning Concurrency
 
-### 7.1. Vì sao container factory quan trọng?
+### 7.1. Why Does the Container Factory Matter?
 
-Listener container factory cấu hình các đặc tính vận hành trước khi tạo consumer:
+The listener container factory configures operational characteristics before creating consumers:
 
-- `AcknowledgeMode.AUTO`, `MANUAL` hoặc `NONE`.
-- Prefetch, concurrency và số consumer.
+- `AcknowledgeMode.AUTO`, `MANUAL`, or `NONE`.
+- Prefetch, concurrency, and consumer counts.
 - Error handler, retry advice, requeue behavior.
-- Message converter và các adapter phù hợp khi dùng method handler.
-- Transaction và lifecycle của container, tùy cấu hình/queue type.
+- Message converter and matching adapters when using method handlers.
+- Container transactions and lifecycle, depending on config/queue type.
 
-Với endpoint mới, chọn factory nghĩa là **chọn chính sách vận hành cho consumer đó**, không chỉ chọn cách new một object.
+For a new endpoint, picking a factory means **choosing the operational policy for that consumer**, not merely instantiating an object.
 
-Ví dụ tạo factory riêng để giới hạn tài nguyên:
+Example creating a dedicated factory to cap resources:
 
 ```java
 @Bean("slowJobListenerFactory")
@@ -804,17 +804,17 @@ SimpleRabbitListenerContainerFactory slowJobListenerFactory(
 }
 ```
 
-Sau đó đăng ký endpoint với bean này:
+Then register the endpoint with this bean:
 
 ```java
 registrar.registerEndpoint(endpoint, slowJobListenerFactory);
 ```
 
-Hai snippet minh họa cấu hình **cùng phạm vi Spring**, nhưng muốn biên dịch cần inject hoặc lấy được tham chiếu `slowJobListenerFactory` ở vị trí gọi registrar. Không tạo một factory mới cho **từng message**.
+Both snippets illustrate configuration within the **same Spring scope**, though to compile you must inject or obtain `slowJobListenerFactory` where the registrar runs. Never create a new factory **per message**.
 
-### 7.2. Concurrency và prefetch không biến một queue thành broadcast
+### 7.2. Concurrency and Prefetch Do Not Turn a Queue into a Broadcast
 
-Khi bạn đăng ký hai endpoint cùng queue:
+When you register two endpoints on the same queue:
 
 ```text
 queue jobs.shared.q
@@ -822,86 +822,86 @@ queue jobs.shared.q
   └── endpoint worker-B
 ```
 
-Hai endpoint sẽ cạnh tranh nhận delivery; một message thông thường được xử lý bởi **một consumer** trong nhóm, không phải mỗi endpoint một bản sao.
+Both endpoints compete for deliveries; a given message is processed by **one consumer** in the group, not copied to every endpoint.
 
-Muốn hai dịch vụ cùng nhận event, tạo **hai queue riêng** và bind cùng exchange/routing key, hoặc dùng stream nếu thật sự cần nhiều nhóm đọc lại lịch sử event.
+If two services both need every event, create **two separate queues** bound to the same exchange/routing key, or evaluate streams when multiple groups genuinely need to replay event history.
 
-### 7.3. ID, queue name và bean name khác nhau
+### 7.3. IDs, Queue Names, and Bean Names Differ
 
-| Tên/ID | Ví dụ | Dùng ở đâu? |
+| Name / ID | Example | Where Used |
 | --- | --- | --- |
-| Endpoint ID | `configured-job-listener` | Registry tra cứu và quản lý container |
-| Queue name | `demo.jobs.configured.q` | RabbitMQ lưu và giao message |
-| Exchange name | `demo.jobs.exchange` | Publisher định tuyến message |
-| Routing key | `jobs.configured` | Exchange so với binding |
-| Container factory bean name | `rabbitListenerContainerFactory` | Infrastructure chọn cấu hình consumer |
+| Endpoint ID | `configured-job-listener` | Registry lookup and container lifecycle control |
+| Queue name | `demo.jobs.configured.q` | RabbitMQ storage and delivery |
+| Exchange name | `demo.jobs.exchange` | Publisher routing |
+| Routing key | `jobs.configured` | Exchange binding matching |
+| Container factory bean name | `rabbitListenerContainerFactory` | Infrastructure selecting consumer configuration |
 
-Việc đổi **endpoint ID** không đổi queue vật lý. Việc đổi **queue name** cần đảm bảo topology, dữ liệu tồn và publisher routing được điều chỉnh phù hợp.
+Changing an **endpoint ID** does not change the physical queue. Changing a **queue name** requires aligning topology, existing backlogs, and publisher routing.
 
-## 8. MethodRabbitListenerEndpoint và MessageHandlerMethodFactory
+## 8. `MethodRabbitListenerEndpoint` and `MessageHandlerMethodFactory`
 
-`SimpleRabbitListenerEndpoint` phù hợp khi tự gắn `MessageListener` nhận raw AMQP message. Nếu muốn đăng ký **một bean method** giống annotation-driven handler, có thể tìm hiểu `MethodRabbitListenerEndpoint`.
+`SimpleRabbitListenerEndpoint` fits when attaching a `MessageListener` that receives raw AMQP messages. If you want to register **a bean method** just like an annotation-driven handler, explore `MethodRabbitListenerEndpoint`.
 
-Khái niệm chính:
+Core concept:
 
 ```text
 SimpleRabbitListenerEndpoint
     setMessageListener(MessageListener)
-    -> callback nhận org.springframework.amqp.core.Message
+    -> callback receives org.springframework.amqp.core.Message
 
 MethodRabbitListenerEndpoint
     setBean(handler)
     setMethod(reflectedMethod)
-    -> Spring adapter xử lý tham số method, payload và headers
+    -> Spring adapter resolves method arguments, payload, and headers
 ```
 
-Cách chọn:
+Choosing between them:
 
-| Mục tiêu | Endpoint thường phù hợp |
+| Goal | Usually Appropriate Endpoint |
 | --- | --- |
-| Callback raw `Message` cho adapter chung | `SimpleRabbitListenerEndpoint` |
-| Cần method handler/DTO/`@Payload` theo hệ thống listener infrastructure | `MethodRabbitListenerEndpoint` hoặc đơn giản hơn là `@RabbitListener` |
-| Có nhiều handler method theo payload type | Tìm hiểu `MultiMethodRabbitListenerEndpoint` hoặc `@RabbitHandler` |
-| Chỉ muốn đổi queue name theo cấu hình | Thường dùng placeholder/SpEL trong `@RabbitListener` là đủ |
+| Raw `Message` callback for a generic adapter | `SimpleRabbitListenerEndpoint` |
+| Method handler / DTO / `@Payload` through listener infrastructure | `MethodRabbitListenerEndpoint`, or more simply `@RabbitListener` |
+| Multiple handler methods by payload type | Explore `MultiMethodRabbitListenerEndpoint` or `@RabbitHandler` |
+| Only swapping queue names via config | Placeholders/SpEL in `@RabbitListener` are usually enough |
 
-**Đăng ký method endpoint nâng cao** thường còn cần cấu hình `MessageHandlerMethodFactory` để mapping và validation tham số, cùng `MessageConverter` đúng. Spring cho phép `RabbitListenerConfigurer` tác động vào cơ chế này bằng registrar, ví dụ:
+**Advanced method endpoint registration** typically also requires configuring a `MessageHandlerMethodFactory` for parameter mapping/validation along with the right `MessageConverter`. Spring lets `RabbitListenerConfigurer` customize this via the registrar, e.g.:
 
 ```java
 @Override
 public void configureRabbitListeners(
         RabbitListenerEndpointRegistrar registrar) {
     registrar.setMessageHandlerMethodFactory(customHandlerMethodFactory);
-    // Có thể đăng ký các method endpoints tại đây.
+    // Method endpoints can also be registered here.
 }
 ```
 
-Đây là **đoạn minh họa**: `customHandlerMethodFactory` là một bean bạn phải tạo, ví dụ dựa trên `DefaultMessageHandlerMethodFactory` với validator phù hợp. Đừng chép snippet như một class tự chạy.
+This is an **illustrative snippet**: `customHandlerMethodFactory` is a bean you must supply, such as a `DefaultMessageHandlerMethodFactory` with an attached validator. Do not copy this snippet as a standalone class.
 
-Một số lỗi mapping xảy ra **trước khi business method được gọi**, ví dụ JSON không chuyển được thành DTO, thiếu header bắt buộc hoặc validation thất bại. Error handler/ACK/DLQ ở container phải xử lý được cả những lỗi đó.
+Some mapping errors occur **before the business method is invoked**, such as JSON failing to deserialize into a DTO, missing required headers, or validation failures. The container's error handler/ACK/DLQ must cover those failures too.
 
-Đối với service nghiệp vụ bình thường, `@RabbitListener` vẫn dễ đọc và có ít boilerplate hơn so với tự tạo method endpoint.
+For ordinary business services, `@RabbitListener` remains more readable and carries less boilerplate than building method endpoints manually.
 
-## 9. Khi nào dùng registrar, registry hay annotation?
+## 9. When to Use Registrar, Registry, or Annotations?
 
-| Yêu cầu | Cách nên cân nhắc | Lý do |
+| Requirement | Approach to Consider | Reason |
 | --- | --- | --- |
-| Một phương thức nhận từ queue cố định | `@RabbitListener` | Gọn, rõ, dễ test |
-| Queue name lấy từ properties lúc startup | `@RabbitListener(queues = "${app.queue}")` | Thường **không cần** programmatic registration |
-| Tạo hàng loạt callback raw từ cấu hình đã biết lúc startup | `RabbitListenerConfigurer` + registrar | Chủ động tạo nhiều endpoint mà vẫn dùng Spring container |
-| Chọn factory khác cho một nhóm endpoint | `registrar.registerEndpoint(endpoint, factory)` | Cấu hình concurrency/ACK riêng |
-| Bật consumer sau khi app đã sẵn sàng | `RabbitListenerEndpointRegistry.registerListenerContainer(...)` | Dynamic registration/lifecycle |
-| Tạm ngừng nhận một queue để bảo trì | Registry tra cứu rồi `stop()`/`start()` | Không cần đăng ký lại |
-| Một handler DTO có validation, headers | `@RabbitListener` hoặc method endpoint | Hỗ trợ method argument conversion |
-| Cần ACK/NACK chi tiết qua RabbitMQ Channel | `ChannelAwareMessageListener` hoặc `@RabbitListener` MANUAL | Channel trực tiếp với trách nhiệm xác nhận |
-| Nhiều tenant có queue riêng thay đổi liên tục | Registry và hệ thống provisioning/lifecycle có giới hạn | Cần kiểm soát quota, ID, quyền, duplicate và cleanup |
+| One method consuming from a fixed queue | `@RabbitListener` | Concise, clear, easy to test |
+| Queue name from properties at startup | `@RabbitListener(queues = "${app.queue}")` | Usually **no need** for programmatic registration |
+| Batch-creating raw callbacks from startup-known config | `RabbitListenerConfigurer` + registrar | Dynamically creates multiple endpoints using Spring containers |
+| Choosing a different factory for a group of endpoints | `registrar.registerEndpoint(endpoint, factory)` | Custom concurrency/ACK configuration |
+| Enabling consumers after app readiness | `RabbitListenerEndpointRegistry.registerListenerContainer(...)` | Dynamic registration/lifecycle |
+| Pausing a queue temporarily for maintenance | Registry lookup then `stop()`/`start()` | No re-registration needed |
+| DTO handler with validation and headers | `@RabbitListener` or method endpoint | Supports method argument conversion |
+| Fine-grained ACK/NACK via RabbitMQ Channel | `ChannelAwareMessageListener` or `@RabbitListener` `MANUAL` | Direct channel access with explicit ack responsibility |
+| Many tenants with constantly changing queues | Registry plus bounded provisioning/lifecycle management | Must enforce quotas, IDs, permissions, deduplication, and cleanup |
 
-**Điểm thực tế:** đăng ký bằng mã không mặc nhiên cải thiện reliability. Nó chủ yếu thay **cách mô tả và quản lý listener**. Publisher confirms, ACK, retry, dead-letter, idempotency và tài nguyên broker vẫn phải thiết kế như các consumer bình thường.
+**Practical takeaway:** programmatic registration does not automatically improve reliability. It mainly changes **how listeners are described and managed**. Publisher confirms, ACKs, retries, dead-lettering, idempotency, and broker resources must still be designed just like any other consumer.
 
-## 10. Xử lý lỗi và acknowledgement khi endpoint được đăng ký bằng mã
+## 10. Error Handling and Acknowledgements with Programmatic Endpoints
 
-### 10.1. AUTO: callback thành công thì container ACK
+### 10.1. `AUTO`: Container ACKs When Callback Succeeds
 
-Ví dụ ở mục 5 dùng `AcknowledgeMode.AUTO` qua factory mặc định. Khi callback:
+The Section 5 example uses `AcknowledgeMode.AUTO` via the default factory. Inside the callback:
 
 ```java
 endpoint.setMessageListener(message -> {
@@ -913,15 +913,15 @@ endpoint.setMessageListener(message -> {
 });
 ```
 
-Nếu `processor.process(payload)` trả về bình thường, container ACK. Nếu nó ném exception, container áp dụng cấu hình retry/reject/requeue.
+If `processor.process(payload)` returns normally, the container ACKs. If it throws an exception, the container applies configured retry/reject/requeue rules.
 
-**Không nhầm `AUTO` của Spring listener container với `autoAck=true`** trong RabbitMQ client: ở Spring AUTO, framework xác nhận sau callback thành công; ở Spring `NONE`, delivery được broker coi như đã giao mà không đợi ACK ứng dụng.
+**Do not confuse Spring listener container `AUTO` with `autoAck=true`** in the RabbitMQ client: in Spring `AUTO`, the framework acknowledges after the callback succeeds; in Spring `NONE`, the broker considers deliveries settled immediately without waiting for application ACKs.
 
-### 10.2. MANUAL: tự ACK/NACK nếu có Channel
+### 10.2. `MANUAL`: Handling ACK/NACK Yourself with `Channel`
 
-Nếu cần quản lý delivery trực tiếp, có thể dùng `ChannelAwareMessageListener` và factory `AcknowledgeMode.MANUAL` hoặc `@RabbitListener(ackMode = "MANUAL")`.
+When direct delivery control is needed, use `ChannelAwareMessageListener` with `AcknowledgeMode.MANUAL` or `@RabbitListener(ackMode = "MANUAL")`.
 
-Mẫu logic minh họa:
+Illustrative logic:
 
 ```java
 long tag = message.getMessageProperties().getDeliveryTag();
@@ -936,89 +936,89 @@ try {
 }
 ```
 
-Đây **không phải code chạy độc lập**: các phương thức, exception và `channel` phải được định nghĩa trong listener có channel phù hợp.
+This is **not standalone runnable code**: the helper methods, exceptions, and `channel` must exist inside a channel-aware listener.
 
-- `basicAck(tag, false)`: xác nhận một delivery trên channel.
-- `basicReject(tag, false)`: reject, không requeue; message có thể dead-letter.
-- `basicNack(tag, false, true)`: requeue; nếu cứ lỗi mãi có thể tạo vòng lặp nóng.
-- Delivery tag chỉ hợp lệ trên channel đã nhận message; ACK hai lần có thể làm channel bị đóng.
+- `basicAck(tag, false)`: confirms a single delivery on the channel.
+- `basicReject(tag, false)`: rejects without requeue; message may be dead-lettered.
+- `basicNack(tag, false, true)`: requeues; persistent errors will cause a hot loop.
+- Delivery tags are valid only on the channel that received the message; ACKing twice closes the channel.
 
-**Không dùng raw `SimpleRabbitListenerEndpoint` mặc định AUTO rồi gọi ACK thủ công bên ngoài** khi chưa thiết kế lại factory và listener callback phù hợp. Chọn mode nhất quán giữa container và code xử lý.
+**Never leave a raw `SimpleRabbitListenerEndpoint` on default `AUTO` while manually ACKing inside it** without reconfiguring the factory and listener callback consistently. Align the mode across container and handler code.
 
-### 10.3. Retry và dead-letter
+### 10.3. Retry and Dead-Lettering
 
-Trong ví dụ, payload `bad:...` gây `IllegalArgumentException`. Vì factory được cấu hình không requeue khi reject và queue có DLX, message lỗi có thể đến DLQ.
+In our example, payloads starting with `bad:...` throw `IllegalArgumentException`. Because the factory is configured not to requeue on reject and the queues define a DLX, failed messages route to the DLQ.
 
-Lưu ý:
+Notes:
 
-- **DLQ không được sinh chỉ vì ứng dụng ném exception.** RabbitMQ cần DLX, binding và queue đích.
-- **Không phải mọi exception nên DLQ ngay.** DB 503/network timeout có thể cần retry có giới hạn và backoff.
-- **Conversion error** có thể xảy ra trước method handler; error handling của container phải bao phủ.
-- **Dead-lettering cũng có điều kiện độ tin cậy:** đừng tự cho rằng message ở DLQ chắc chắn được bảo toàn trong mọi broker failure.
-- **Poison message** phải có đường xử lý hữu hạn để không chặn queue mãi.
+- **A DLQ does not appear just because an app throws an exception.** RabbitMQ requires a DLX, binding, and target queue.
+- **Not every exception should go straight to a DLQ.** DB 503s or network timeouts often warrant bounded retries with backoff.
+- **Conversion errors** can happen before method handlers run; container error handling must cover them.
+- **Dead-lettering also has reliability conditions:** never assume messages in a DLQ are immune to every broker failure scenario.
+- **Poison messages** need a bounded exit path so they do not block queues forever.
 
-## 11. Đăng ký động nhiều tenant: các bẫy dễ gặp
+## 11. Dynamic Multi-Tenant Registration: Common Traps
 
-Programmatic endpoints đặc biệt hữu ích khi số queue/consumer thay đổi trong thời gian chạy, nhưng cần quản lý thêm:
+Programmatic endpoints shine when queues/consumers change at runtime, yet introduce extra operational concerns:
 
-### 11.1. Bảo đảm queue tồn tại
+### 11.1. Ensure the Queue Exists
 
-`registry.registerListenerContainer(...)` **không tự mang nghĩa tạo queue và binding**. Queue có thể được provision bằng `RabbitAdmin` hoặc hạ tầng. Nếu queue chưa tồn tại, listener container có thể log lỗi, retry khởi động hoặc fail theo cấu hình missing queue/fatal declaration.
+`registry.registerListenerContainer(...)` **does not automatically create queues and bindings**. Queues can be provisioned by `RabbitAdmin` or infrastructure. If a queue does not exist, the listener container logs errors, retries startup, or fails depending on missing-queue/fatal declaration settings.
 
-Nếu người dùng nhập một tenant ID rồi hệ thống dùng trực tiếp làm queue name, hãy:
+If a user supplies a tenant ID used to derive a queue name:
 
-1. Kiểm tra tenant có quyền dùng queue đó không.
-2. Kiểm soát pattern tên để tránh truy cập resource không thuộc tenant.
-3. Provision exchange/queue/binding trước khi start listener.
-4. Giới hạn số container/consumer theo quota.
-5. Theo dõi và dọn endpoint khi tenant ngừng hoạt động.
+1. Verify the tenant is authorized for that queue.
+2. Validate naming patterns to prevent accessing resources belonging to other tenants.
+3. Provision the exchange/queue/binding before starting the listener.
+4. Cap total containers/consumers via quotas.
+5. Monitor and clean up endpoints when a tenant is deactivated.
 
-### 11.2. Mỗi instance ứng dụng có registry riêng
+### 11.2. Each Application Instance Has Its Own Registry
 
-Trong cluster có ba instance Spring Boot, mỗi process sở hữu registry **trong bộ nhớ của chính nó**. ID `tenant-42-listener` có thể tồn tại trên cả ba instance mà không phải một object dùng chung.
+In a three-instance Spring Boot cluster, each process holds its own **in-memory** registry. Endpoint ID `tenant-42-listener` can exist on all three instances without being a single shared object.
 
-Nếu cả ba cùng consume một RabbitMQ queue, chúng là competing consumers. Nếu chỉ muốn **một consumer chủ động**, cần cơ chế phân quyền/coordination phù hợp, hoặc sử dụng tính năng broker như single-active-consumer khi thích hợp; đặt cùng ID không tạo leader election liên tiến trình.
+If all three consume the same RabbitMQ queue, they are competing consumers. If you want **only one active consumer**, use proper coordination/leadership or broker features like single-active-consumer where appropriate; identical IDs do not perform cross-process leader election.
 
-### 11.3. Chống đăng ký trùng và race
+### 11.3. Preventing Duplicate Registration and Races
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Một sự kiện tenant-created được xử lý hai lần → cố đăng ký trùng ID.
-- Một container đã stop nhưng ID vẫn ở registry → không thể đăng ký mới cùng ID.
-- Hai thread cùng kiểm tra `getListenerContainer(id) == null` rồi cùng đăng ký → race nếu không đồng bộ.
-- App restart tự đăng ký lại listener, trong khi queue vẫn còn message chưa xử lý → các message cũ được xử lý, cần idempotency.
+- A tenant-created event is processed twice → attempts to register a duplicate ID.
+- A stopped container still has its ID in the registry → cannot register a new one with the same ID.
+- Two threads both see `getListenerContainer(id) == null` and both register → race condition without synchronization.
+- App restarts and re-registers listeners while the queue still holds unprocessed messages → old messages are processed, requiring idempotency.
 
-Đối với app một instance, có thể bảo vệ thao tác đăng ký với một service đồng bộ như ví dụ. Với nhiều instance, cần thiết kế phối hợp/ownership riêng nếu business không muốn nhiều consumer cho cùng queue.
+On a single instance, a synchronized service as shown in the example protects registration. Across multiple instances, design explicit coordination/ownership if business rules forbid multiple consumers per queue.
 
-### 11.4. Không dùng số lượng container vô hạn
+### 11.4. Never Create Unbounded Numbers of Containers
 
-Mỗi container/consumer cần thread, channel, network, prefetch và bộ nhớ. Tạo hàng chục nghìn container riêng cho mỗi tenant có thể làm broker và ứng dụng quá tải.
+Every container/consumer consumes threads, channels, network sockets, prefetch buffers, and memory. Spawning tens of thousands of dedicated containers per tenant can overwhelm both the broker and the application.
 
-Cân nhắc thay thế:
+Alternatives to consider:
 
-- Một tập queue theo shard/nhóm tenant thay vì queue riêng từng tenant.
-- Bổ sung tenant ID vào message header/body, rồi validate trong handler.
-- Pool xử lý hoặc mô hình workload phù hợp.
-- Nếu cần replay một lịch sử event nhiều nhóm độc lập, đánh giá RabbitMQ Streams thay vì tạo vô hạn work queues.
+- Sharded queues shared by tenant groups instead of one queue per tenant.
+- Putting the tenant ID in message headers/body and validating inside the handler.
+- Worker pools or appropriate workload-partitioning models.
+- When multiple independent groups need to replay event history, evaluate RabbitMQ Streams instead of creating endless work queues.
 
-## 12. Quan sát và thử nghiệm quản lý endpoint
+## 12. Observing and Testing Endpoint Management
 
-### 12.1. Kiểm tra trong RabbitMQ Management UI
+### 12.1. Inspecting in RabbitMQ Management UI
 
-Mở `http://localhost:15672` và xác minh:
+Open `http://localhost:15672` and verify:
 
-1. Exchange `demo.jobs.exchange` tồn tại, type **direct**.
-2. Hai work queue có binding key khác nhau.
-3. Khi ứng dụng khởi động, `demo.jobs.configured.q` có consumer được tạo lúc startup.
-4. `demo.jobs.runtime.q` có consumer sau khi `ApplicationReadyEvent` đăng ký runtime endpoint.
-5. DLQ `demo.jobs.dead.q` có hai message lỗi khi chúng đã được dead-letter và không có consumer đọc DLQ.
-6. Số Ready/Unacked và tốc độ delivery/ACK biến đổi theo quá trình xử lý.
+1. Exchange `demo.jobs.exchange` exists with type **direct**.
+2. Both work queues have distinct binding keys.
+3. On startup, `demo.jobs.configured.q` shows a consumer registered at startup.
+4. `demo.jobs.runtime.q` shows a consumer after `ApplicationReadyEvent` registers the runtime endpoint.
+5. DLQ `demo.jobs.dead.q` holds two failed messages once dead-lettered and with no DLQ consumer running.
+6. Ready/Unacked counts and deliver/ACK rates move as processing happens.
 
-**Ready bằng 0 không chứng minh message chưa từng vào queue.** Nó có thể đã được deliver và ACK rất nhanh. Xem delivery/ack rates và log để kết luận.
+**Zero Ready messages does not prove messages never entered the queue.** They may have been delivered and ACKed rapidly. Check delivery/ack rates and logs to confirm.
 
-### 12.2. Kiểm tra registry bằng ID
+### 12.2. Inspecting the Registry by ID
 
-Bạn có thể thêm code quan sát trong một service/runner:
+You can add inspection code in a service or runner:
 
 ```java
 var fixed = registry.getListenerContainer(
@@ -1037,39 +1037,39 @@ System.out.println(
 );
 ```
 
-Thời điểm chạy quan trọng: nếu kiểm tra trong `ApplicationRunner`, runtime listener **chưa chắc tồn tại**, vì ví dụ này chỉ đăng ký khi `ApplicationReadyEvent` xảy ra sau các runner. Nếu kiểm tra sau event đó, cả hai được kỳ vọng có mặt.
+Timing matters: if inspected inside `ApplicationRunner`, the runtime listener **may not exist yet**, because this example registers it on `ApplicationReadyEvent` after runners finish. After that event, both are expected to be present.
 
-### 12.3. Thí nghiệm dừng và chạy lại listener
+### 12.3. Experimenting with Stopping and Restarting a Listener
 
-Trong môi trường lab, gọi:
+In a lab environment, call:
 
 ```java
 runtimeListenerManager.stop();
 ```
 
-Sau đó publish thêm một message với routing key `jobs.runtime`. Nếu không có consumer khác trên cùng queue, message sẽ chờ tại `demo.jobs.runtime.q`. Tiếp tục:
+Then publish another message with routing key `jobs.runtime`. With no other consumer on that queue, the message waits in `demo.jobs.runtime.q`. Next:
 
 ```java
 runtimeListenerManager.start();
 ```
 
-Quan sát message đang chờ được giao khi container chạy lại.
+Watch the queued message get delivered as soon as the container restarts.
 
-**Dừng container không xóa queue hoặc backlog.** Nếu môi trường có consumer khác cùng queue, message có thể được consumer khác xử lý; đừng dựa vào một instance để kết luận toàn cluster đã ngừng tiêu thụ.
+**Stopping a container does not delete the queue or backlog.** If another instance has a consumer on the same queue, that consumer can still pick up the message; never judge cluster-wide consumption from a single instance.
 
-### 12.4. Thí nghiệm duplicate
+### 12.4. Duplicate Experiment
 
-Giả lập consumer ghi DB xong nhưng lỗi trước ACK. RabbitMQ có thể redeliver message; đăng ký endpoint bằng registrar không tự thay đổi điều này. Gắn một ID nghiệp vụ ổn định vào payload và dùng ràng buộc duy nhất/idempotency khi xử lý lại.
+Simulate a consumer committing to the DB and failing before ACK. RabbitMQ redelivers the message; registering an endpoint via the registrar does not alter this behavior. Attach a stable business ID to payloads and enforce unique constraints/idempotency on reprocessing.
 
-### 12.5. Thí nghiệm thiếu queue
+### 12.5. Missing Queue Experiment
 
-Trong một lab cô lập, đăng ký endpoint trỏ tới queue chưa được provision. Quan sát container log và cách `missingQueuesFatal`/retry cơ chế của container hoạt động theo phiên bản/cấu hình. Sau đó tạo queue/binding đúng và kiểm tra khôi phục.
+In an isolated lab, register an endpoint pointing to an unprovisioned queue. Observe container logs and how `missingQueuesFatal`/container retry behaves for your version and config. Then create the queue/binding and verify recovery.
 
-Không nên chạy thử bằng cách xóa queue đang chứa dữ liệu thật; việc xóa queue có thể làm mất backlog.
+Never test this by deleting a queue holding real data; deletion drops backlogs.
 
-## 13. Quan hệ với giao dịch, outbox và publisher confirms
+## 13. Relationship to Transactions, Outbox, and Publisher Confirms
 
-Tự đăng ký listener bằng code chỉ thay **cách tạo consumer**. Nó không nối transaction của database với RabbitMQ.
+Programmatic listener registration only changes **how consumers are created**. It does not link database transactions with RabbitMQ.
 
 ```mermaid
 sequenceDiagram
@@ -1079,83 +1079,83 @@ sequenceDiagram
     participant D as Business Database
     P->>B: Publish event
     B-->>P: Publisher confirm
-    B->>L: Deliver vào endpoint/container
-    L->>D: Ghi nghiệp vụ
+    B->>L: Deliver to endpoint/container
+    L->>D: Persist business state
     D-->>L: Commit
     L-->>B: Consumer ACK
 ```
 
-Nếu DB commit thành công nhưng connection đứt trước ACK, broker có thể redeliver. Nếu producer ghi DB rồi publish không có outbox, vẫn có thể xảy ra tình trạng DB commit nhưng event không được gửi.
+If the DB commits successfully and the connection drops before ACK, the broker redelivers. If a producer updates the DB and publishes without an outbox, the DB can commit while the event is never sent.
 
-Biện pháp theo yêu cầu nghiệp vụ:
+Safeguards required by business needs:
 
-- **Publisher confirms + returns:** xác minh broker xử lý publish và phát hiện unroutable khi mandatory phù hợp.
-- **Consumer ACK sau xử lý:** container AUTO hoặc code MANUAL theo vòng đời công việc.
-- **Idempotency:** ngăn side effect trùng khi delivery/retry xảy ra.
-- **Retry giới hạn và DLQ:** xử lý lỗi tạm thời và lỗi không thể phục hồi.
-- **Transactional outbox:** liên kết dữ liệu nghiệp vụ của producer với event cần phát.
-- **Observability:** trace event ID từ publisher qua queue, listener endpoint ID và consumer đến kết quả cuối.
+- **Publisher confirms + returns:** verify the broker accepted the publish and catch unroutable messages when mandatory is enabled.
+- **Post-processing consumer ACK:** container `AUTO` or code `MANUAL` aligned with the work lifecycle.
+- **Idempotency:** prevent duplicate side effects on redeliveries/retries.
+- **Bounded retries and DLQ:** separate transient from unrecoverable errors.
+- **Transactional outbox:** tie producer business writes atomically to outbound events.
+- **Observability:** trace event IDs from producer through queue, listener endpoint ID, and consumer to final state.
 
-**Không đánh đồng publisher confirm với consumer ACK.** Một producer có thể được confirm khi listener chưa start, hoặc listener có thể xử lý lỗi sau khi confirm đã gửi.
+**Never equate publisher confirms with consumer ACKs.** A publish can be confirmed before any listener starts, or a listener may fail processing long after the confirm arrived.
 
-## 14. Lỗi thường gặp
+## 14. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `configureRabbitListeners(...)` không được gọi | Thiếu infrastructure `@EnableRabbit` hoặc class không phải Spring bean | Bật listener infrastructure, kiểm tra component scan và configuration |
-| Endpoint đăng ký nhưng không nhận | Queue sai, chưa tồn tại, thiếu connection, consumer chưa start | Kiểm tra topology, queue names, log container, registry và consumer count |
-| `registerEndpoint(...)` báo thiếu factory | Không có default factory/bean name phù hợp | Cấu hình `rabbitListenerContainerFactory` hoặc truyền factory tường minh |
-| Đăng ký cùng ID bị lỗi | Endpoint ID đã tồn tại trong registry | Chọn ID duy nhất, kiểm tra container cũ; stop không phải unregister |
-| Hai endpoint cùng queue không cùng nhận mỗi message | Competing consumers | Tạo queue riêng nếu mỗi dịch vụ cần một bản sao |
-| Runtime endpoint xuất hiện trễ | Đăng ký ở `ApplicationReadyEvent` sau `ApplicationRunner` | Hiểu lifecycle, queue giữ backlog khi chưa có consumer |
-| `registry.getListenerContainer(id)` trả null | Dùng queue name thay ID, gọi quá sớm hoặc chưa đăng ký | Dùng đúng endpoint ID, kiểm tra thời điểm |
-| Manual ACK gây `unknown delivery tag` | ACK trùng hoặc tag thuộc channel khác | Chỉ ACK đúng channel/delivery tag |
-| Message lỗi lặp liên tục | Exception gây requeue không giới hạn | Retry/backoff giới hạn, DLQ/quarantine |
-| Message lỗi biến mất, DLQ trống | Không có DLX/binding hoặc reject không requeue | Kiểm tra topology và bảo đảm dead-letter |
-| Listener đang stop nhưng queue Ready tăng | Không còn consumer nhận, producer vẫn publish | Start listener có kiểm soát hoặc điều chỉnh producer/backpressure |
-| Số container tăng không kiểm soát | Tenant registration không có quota/lifecycle cleanup | Giới hạn consumer, theo dõi registry và tài nguyên |
-| Đổi queue name trong code nhưng message cũ không được xử lý | Queue cũ vẫn giữ backlog hoặc topology chưa migration | Lập kế hoạch chuyển queue và xử lý message tồn |
-| Test chỉ log `[PUBLISH]` rồi kết luận broker nhận | Chưa theo dõi confirms/returns | Cấu hình publisher confirms, returns và kiểm tra kết quả |
+| `configureRabbitListeners(...)` never called | Missing `@EnableRabbit` infrastructure or class is not a Spring bean | Enable listener infrastructure; check component scan and configuration |
+| Endpoint registered, but receives nothing | Wrong/missing queue, no connection, or consumer not started | Check topology, queue names, container logs, registry, and consumer count |
+| `registerEndpoint(...)` reports missing factory | No default factory or matching bean name | Configure `rabbitListenerContainerFactory` or pass factory explicitly |
+| Registering same ID fails | Endpoint ID already exists in registry | Pick unique IDs and check old containers; `stop` is not `unregister` |
+| Two endpoints on same queue don't both get every message | Competing consumers | Use separate queues if each service needs a copy |
+| Runtime endpoint appears late | Registered on `ApplicationReadyEvent` after `ApplicationRunner` | Account for lifecycle; queues buffer backlog until consumer starts |
+| `registry.getListenerContainer(id)` returns `null` | Passed queue name instead of ID, called too early, or unregistered | Use the exact endpoint ID and check timing |
+| Manual ACK causes `unknown delivery tag` | Double ACK or tag belongs to a different channel | ACK only on the owning channel with the exact delivery tag |
+| Failed message loops endlessly | Unbounded exception requeue | Bounded retry/backoff, DLQ/quarantine |
+| Failed message disappears, DLQ empty | Missing DLX/binding or rejected without requeue | Check topology and confirm dead-letter routing |
+| Listener stopped, yet queue Ready grows | No active consumer while producer keeps publishing | Start listener carefully or apply producer backpressure |
+| Container count grows unbounded | Tenant registration lacks quotas/lifecycle cleanup | Cap consumers and monitor registry and resources |
+| Changed queue name in code, old messages unprocessed | Old queue still holds backlog or topology un-migrated | Plan queue migration and drain old messages |
+| Test only logs `[PUBLISH]` and assumes broker received it | Confirms/returns not tracked | Enable publisher confirms/returns and verify results |
 
-## 15. Checklist trước khi áp dụng trong production
+## 15. Production Readiness Checklist
 
-1. **Vì sao không dùng `@RabbitListener`?** Nếu chỉ cần queue lấy từ properties và một method xử lý, annotation thường đủ.
-2. **Endpoint ID đã duy nhất và ổn định chưa?** ID cần dùng để quản lý lifecycle và logging.
-3. **Queue/binding/exchange đã được provision chưa?** Registrar/registry không thay cơ chế định tuyến.
-4. **Factory có cấu hình phù hợp không?** ACK mode, prefetch, concurrency, retry và error handler được kiểm tra.
-5. **Startup ordering có chủ đích không?** Phân biệt registrar lúc startup và registry khi runtime.
-6. **Runtime registration có giới hạn không?** Kiểm tra quota/tenant authorization/chống đăng ký trùng.
-7. **Dừng listener có an toàn không?** Xử lý in-flight delivery, graceful shutdown, backlog và restart.
-8. **Nếu consumer crash trước ACK?** Side effect có idempotency và transaction boundary rõ ràng chưa?
-9. **Nếu payload không parse được?** DLX/DLQ, cảnh báo và replay đã được kiểm thử chưa?
-10. **Có đo end-to-end không?** Theo dõi producer confirm, queue depth, consumer ID, lỗi, retry và kết quả nghiệp vụ.
+1. **Why not `@RabbitListener`?** If you only need a queue from properties and a handler method, annotations are usually enough.
+2. **Are endpoint IDs unique and stable?** IDs are needed for lifecycle control and logging.
+3. **Are queues/bindings/exchanges provisioned?** Registrar/registry do not replace routing setup.
+4. **Is the factory properly configured?** Verify ACK mode, prefetch, concurrency, retries, and error handlers.
+5. **Is startup ordering intentional?** Distinguish startup registrar registration from runtime registry registration.
+6. **Is runtime registration bounded?** Enforce quotas, tenant authorization, and duplicate guards.
+7. **Is stopping a listener safe?** Plan for in-flight deliveries, graceful shutdown, backlogs, and restarts.
+8. **What if a consumer crashes before ACK?** Ensure side effects are idempotent with clear transaction boundaries.
+9. **What if a payload fails to parse?** Test DLX/DLQ, alerts, and replay paths.
+10. **Is end-to-end observability in place?** Track producer confirms, queue depth, consumer IDs, errors, retries, and business outcomes.
 
-## 16. Tóm tắt
+## 16. Summary
 
-`RabbitListenerConfigurer` giúp bạn tham gia **quá trình cấu hình listener** của Spring AMQP. Trong `configureRabbitListeners(...)`, bạn tạo `RabbitListenerEndpoint`, chọn ID, queue, callback và gọi `RabbitListenerEndpointRegistrar.registerEndpoint(...)`.
+`RabbitListenerConfigurer` lets you participate in Spring AMQP's **listener configuration phase**. Inside `configureRabbitListeners(...)`, you build a `RabbitListenerEndpoint`, set its ID, queues, and callback, and call `RabbitListenerEndpointRegistrar.registerEndpoint(...)`.
 
-`RabbitListenerEndpointRegistry` là nơi truy vấn và quản lý **container theo endpoint ID**, và có thể đăng ký container mới ở **runtime** khi có factory phù hợp.
+`RabbitListenerEndpointRegistry` is where you query and control **containers by endpoint ID**, and it can also register new containers at **runtime** given an appropriate factory.
 
 ```text
-Lúc khởi động:
+At startup:
   RabbitListenerConfigurer
     → RabbitListenerEndpointRegistrar.registerEndpoint(...)
     → RabbitListenerEndpointRegistry
     → ListenerContainer → RabbitMQ queue
 
-Khi ứng dụng đã chạy:
+While running:
   RabbitListenerEndpointRegistry.registerListenerContainer(...)
-    → ListenerContainer (có thể start ngay)
+    → ListenerContainer (can start immediately)
     → RabbitMQ queue
 
-Điều khiển:
+Control:
   registry.getListenerContainer(endpointId)
     → start() / stop()
 ```
 
-**Chọn `@RabbitListener` cho đa số consumer nghiệp vụ; chọn programmatic endpoints khi có nhu cầu thật về callback/configuration động hoặc quản lý lifecycle.** Dù chọn cách nào, độ tin cậy phụ thuộc vào RabbitMQ topology, publisher confirms/returns, acknowledgement đúng thời điểm, retry/dead-letter, idempotency, transaction/outbox và quan sát hệ thống — không phải chỉ ở cách đăng ký listener.
+**Choose `@RabbitListener` for most business consumers; choose programmatic endpoints when you genuinely need dynamic callbacks/configuration or explicit lifecycle management.** Either way, reliability rests on RabbitMQ topology, publisher confirms/returns, timely acknowledgements, retry/dead-lettering, idempotency, transactions/outbox, and observability—not merely on how the listener is registered.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring AMQP Reference — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html)
 - [Spring AMQP Reference — Programmatic Endpoint Registration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html)

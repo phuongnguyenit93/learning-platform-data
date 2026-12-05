@@ -1,93 +1,93 @@
-# Viết evaluator nghiệp vụ có kiểm tra xác định
+# Writing a Business Evaluator with Deterministic Checks
 
-> **Chương:** Thực hành tổng hợp  
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** End-to-End Lab  
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows; while measuring metrics, traces, cost, and latency to detect causes of degradation across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt evaluator dùng LLM-as-a-judge với evaluator kiểm tra theo quy tắc nghiệp vụ xác định.
-2. Xác định những tiêu chí có thể kiểm tra bằng phép so sánh, allowlist, schema, thời hạn và điều kiện rõ ràng.
-3. Tạo output có cấu trúc để evaluator kiểm tra từng fact thay vì đoán ý từ văn xuôi tự do.
-4. Viết lớp Evaluator tùy chỉnh theo Spring AI, dùng EvaluationRequest và EvaluationResponse.
-5. Đối chiếu giá trị, đơn vị, phạm vi, required facts, citation IDs và hành vi abstention với bộ quy tắc có version.
-6. Phân biệt lỗi output, vi phạm chính sách và lỗi hạ tầng evaluation; không biến lỗi kỹ thuật thành kết luận factual.
-7. Kết hợp hard business gates với relevance/fact-checking judge ở bước phù hợp.
-8. Viết unit tests xác định, lưu metadata và theo dõi regression theo phiên bản rule set.
+1. Distinguish an LLM-as-a-judge evaluator from a deterministic business-rule evaluator.
+2. Identify criteria that can be verified via comparisons, allowlists, schemas, deadlines, and explicit conditions.
+3. Produce structured output so the evaluator checks each fact directly rather than guessing intent from free-form prose.
+4. Write a custom Spring AI `Evaluator` implementation using `EvaluationRequest` and `EvaluationResponse`.
+5. Validate values, units, scope, required facts, citation IDs, and abstention behavior against a versioned rule set.
+6. Separate output errors, policy violations, and evaluation infrastructure errors; never turn a technical error into a factual verdict.
+7. Combine hard business gates with relevance/fact-checking judges at the appropriate stage.
+8. Write deterministic unit tests, store metadata, and track regressions by rule set version.
 
-## 1. Vì sao cần evaluator nghiệp vụ xác định?
+## 1. Why Do We Need a Deterministic Business Evaluator?
 
-LLM-as-a-judge hữu ích khi tiêu chí cần hiểu ngữ nghĩa: câu trả lời có đi đúng ý người dùng không, một claim có được diễn đạt tương đương với tài liệu không, hoặc câu trả lời có dễ hiểu không. Tuy nhiên, nhiều yêu cầu nghiệp vụ có kết quả đúng/sai rõ ràng:
+LLM-as-a-judge is useful when criteria require semantic understanding: whether the answer addresses the user's intent, whether a claim is paraphrased equivalently to the document, or whether the explanation is clear. However, many business requirements have crisp true/false outcomes:
 
-- Hạn mức chi phí không được vượt con số đã phê duyệt.
-- Đơn vị tiền tệ phải đúng.
-- Ngày làm việc không được nhầm với ngày theo lịch.
-- Một hồ sơ phải có đủ trường bắt buộc.
-- Citation phải trỏ tới một tài liệu thực sự nằm trong context của lần chạy.
-- Khi thiếu căn cứ, hệ thống phải trả về hành động abstain/clarify.
+- Expense caps must not exceed the approved amount.
+- Currency units must be accurate.
+- Business days must not be confused with calendar days.
+- A submission must include all required fields.
+- A citation must point to a document that was actually present in that run's context.
+- When evidence is insufficient, the system must return an abstain/clarify action.
 
-Những điều kiện này không cần model phán đoán. Chúng nên được kiểm tra bằng code thông thường để có kết quả lặp lại, giải thích được và dễ kiểm thử.
+These conditions do not require model judgment. They should be checked in plain code for repeatable, explainable, and easily testable results.
 
-### Hai loại evaluator bổ sung nhau
+### Two Evaluator Types Complement Each Other
 
-| Loại | Cách quyết định | Phù hợp với |
+| Type | Decision Mechanism | Best Suited For |
 | --- | --- | --- |
-| Deterministic business evaluator | So sánh kiểu dữ liệu, rule, ngưỡng, allowlist, required fields | Số tiền, đơn vị, ngày, trạng thái, quyền, citation ID, schema |
-| LLM-as-a-judge | Model diễn giải query, context và response rồi đưa verdict | Relevance, paraphrase, semantic support, clarity, completeness mang tính ngữ nghĩa |
+| Deterministic business evaluator | Compare data types, rules, thresholds, allowlists, required fields | Amounts, units, dates, statuses, permissions, citation IDs, schemas |
+| LLM-as-a-judge | Model interprets query, context, and response to issue a verdict | Relevance, paraphrase, semantic support, clarity, semantic completeness |
 
-Không nên yêu cầu LLM quyết định một phép so sánh số học có thể kiểm tra chính xác bằng Java. Ngược lại, không nên dùng một vài phép kiểm tra chuỗi để kết luận một đoạn văn dài có faithful hay không.
+Do not ask an LLM to decide an arithmetic comparison that Java can verify exactly. Conversely, do not rely on a few string checks to conclude that a long prose paragraph is faithful.
 
-## 2. Phân loại tiêu chí trước khi viết code
+## 2. Classifying Criteria Before Writing Code
 
-Trước tiên, lập một decision table cho tiêu chí cần đánh giá:
+First, build a decision table for the criteria to evaluate:
 
-| Tiêu chí | Kiểm tra xác định? | Cách kiểm tra |
+| Criterion | Deterministic Check? | How to Check |
 | --- | --- | --- |
-| Mức phụ cấp ăn tối đa là 350.000 VND/ngày | Có | So sánh số tiền, currency, period và scope |
-| Hạn mức khách sạn là 1.200.000 VND/đêm | Có | So sánh số tiền và phạm vi áp dụng |
-| Thời hạn là 10 ngày làm việc | Có | So sánh integer và unit WORKING_DAYS |
-| Hồ sơ có hóa đơn/chứng từ hợp lệ | Có nếu output biểu diễn field rõ | Kiểm tra required field/boolean |
-| Citation trỏ tới POL-02 | Có | ID citation phải thuộc actual retrieved document IDs |
-| Câu trả lời có giải thích dễ hiểu | Không hoàn toàn | Rubric/human review hoặc LLM judge |
-| Câu trả lời có thực sự trả lời ý định câu hỏi | Thường không | RelevancyEvaluator và kiểm tra nghiệp vụ bổ sung |
-| Một câu diễn đạt có đồng nghĩa với policy không | Không hoàn toàn | LLM judge hoặc reviewer |
+| Maximum meal allowance is 350,000 VND/day | Yes | Compare amount, currency, period, and scope |
+| Hotel cap is 1,200,000 VND/night | Yes | Compare amount and applicable scope |
+| Deadline is 10 business days | Yes | Compare integer and unit WORKING_DAYS |
+| Dossier has valid invoices/vouchers | Yes if output represents the field explicitly | Check required field/boolean |
+| Citation points to POL-02 | Yes | Citation ID must belong to actual retrieved document IDs |
+| Answer explains things clearly | Not entirely | Rubric/human review or LLM judge |
+| Answer truly addresses the question's intent | Usually no | RelevancyEvaluator and supplemental business checks |
+| Whether a phrasing is synonymous with the policy | Not entirely | LLM judge or human reviewer |
 
-### Hard gate và soft score
+### Hard Gate vs. Soft Score
 
-- **Hard gate:** vi phạm thì case không đạt, ví dụ sai hạn mức, sai currency, thiếu chứng từ bắt buộc, citation không tồn tại.
-- **Soft score:** có thể đánh giá theo mức độ, ví dụ cách diễn đạt, độ rõ ràng hoặc mức hữu ích.
+- **Hard gate:** any violation fails the case—for example, wrong cap, wrong currency, missing required voucher, nonexistent citation.
+- **Soft score:** can be graded on a scale—for example, phrasing, clarity, or helpfulness.
 
-Không cộng điểm văn phong để bù cho vi phạm hard gate. Một câu trả lời rất trôi chảy nhưng sai số tiền vẫn phải fail.
+Never award writing-style points to offset a hard gate violation. A very fluent answer with the wrong amount must still fail.
 
-## 3. Bộ quy tắc nghiệp vụ phải có version
+## 3. Business Rule Sets Must Be Versioned
 
-Tiếp tục dùng corpus chính sách công tác hư cấu trong bài trước. Các con số sau chỉ là dữ liệu học tập:
+Continuing with the fictional travel policy corpus from the previous lesson. These numbers are solely for learning:
 
-| Rule key | Giá trị chuẩn | Đơn vị | Phạm vi | Nguồn |
+| Rule Key | Reference Value | Unit | Scope | Source |
 | --- | ---: | --- | --- | --- |
-| meal_allowance | 350.000 | VND/ngày | Công tác nội địa | POL-01 |
-| hotel_cap | 1.200.000 | VND/đêm | Công tác nội địa | POL-03 |
-| settlement_deadline | 10 | Ngày làm việc sau khi kết thúc chuyến đi | Công tác nội địa | POL-02 |
-| receipt_required | true | Boolean | Hồ sơ quyết toán | POL-04 |
+| meal_allowance | 350,000 | VND/day | Domestic business travel | POL-01 |
+| hotel_cap | 1,200,000 | VND/night | Domestic business travel | POL-03 |
+| settlement_deadline | 10 | Business days after trip end | Domestic business travel | POL-02 |
+| receipt_required | true | Boolean | Settlement dossier | POL-04 |
 
-Trong ứng dụng thật, rule set cần được quản lý như dữ liệu nghiệp vụ có nguồn gốc:
+In a real application, the rule set must be managed as authoritative business data with provenance:
 
-- ruleSetVersion hoặc policy version.
-- Ngày bắt đầu và kết thúc hiệu lực.
-- Đơn vị sở hữu/quy trình phê duyệt.
-- Nguồn tài liệu và checksum.
-- Quy tắc chuyển đổi đơn vị, rounding và timezone nếu liên quan.
+- `ruleSetVersion` or policy version.
+- Effective start and end dates.
+- Owning department/approval workflow.
+- Source document and checksum.
+- Unit conversion, rounding, and timezone rules where relevant.
 
-Không hardcode các con số rải rác trong evaluator. Hãy inject một rule catalog bất biến theo version để kết quả của lần chạy cũ có thể tái lập.
+Do not hardcode numbers scattered throughout the evaluator. Inject an immutable versioned rule catalog so results from prior runs remain reproducible.
 
-### Model không phải nguồn chuẩn của rule
+### The Model Is Not the Source of Truth for Rules
 
-Model có thể đề xuất facts từ context, nhưng evaluator phải so sánh với rule catalog tin cậy do ứng dụng cung cấp. Không lấy mức tiền từ candidate answer, metadata do model sinh hoặc tài liệu không được xác thực rồi dùng chính giá trị đó làm chuẩn để chấm.
+The model may extract candidate facts from context, but the evaluator must compare them against the trusted rule catalog supplied by the application. Never take an amount from the candidate answer, model-generated metadata, or unverified documents and use that same value as the grading standard.
 
-## 4. Định nghĩa output contract có cấu trúc
+## 4. Defining a Structured Output Contract
 
-Một evaluator xác định không nên phải đoán con số từ câu văn tự do. Định nghĩa output contract mà generator phải trả về:
+A deterministic evaluator should not have to guess numbers from free-form prose. Define the output contract that the generator must return:
 
 ```json
 {
@@ -105,34 +105,34 @@ Một evaluator xác định không nên phải đoán con số từ câu văn t
 }
 ```
 
-Các trường:
+Fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| action | ANSWER, CORRECT_PREMISE hoặc ABSTAIN_OR_CLARIFY |
-| facts | Các factual assertions có cấu trúc mà câu trả lời muốn đưa ra |
-| key | Khóa rule được phép dùng |
-| value | Giá trị chuẩn hóa, ví dụ số tiền dạng chuỗi thập phân |
-| unit | Đơn vị chuẩn, không phụ thuộc cách diễn đạt tự nhiên |
-| scope | Phạm vi áp dụng của fact |
-| citations | Các document IDs được dùng để hỗ trợ fact |
-| abstentionReason | Lý do khi không đủ căn cứ trả lời |
+| action | ANSWER, CORRECT_PREMISE, or ABSTAIN_OR_CLARIFY |
+| facts | Structured factual assertions the answer intends to make |
+| key | Allowed rule key |
+| value | Normalized value, e.g. monetary amount as a decimal string |
+| unit | Canonical unit, independent of natural-language phrasing |
+| scope | Applicability scope of the fact |
+| citations | Document IDs used to support the fact |
+| abstentionReason | Reason when evidence is insufficient to answer |
 
-### Vì sao cần chuẩn hóa unit và scope?
+### Why Normalize Unit and Scope?
 
-10 days, 10 working days và 10 calendar days không tương đương. 350000 VND per domestic travel day cũng không có nghĩa áp dụng cho công tác quốc tế. Nếu chỉ kiểm tra con số, evaluator có thể chấp nhận câu trả lời sai phạm vi.
+10 days, 10 working days, and 10 calendar days are not equivalent. 350,000 VND per domestic travel day also does not apply to international trips. If you only check the number, the evaluator could accept an answer with the wrong scope.
 
-### Không để văn xuôi tự do đi vòng qua evaluator
+### Do Not Let Free-Form Prose Bypass the Evaluator
 
-Đối với luồng cần hard guarantees, render câu trả lời cuối từ các facts đã được xác thực hoặc dùng template có kiểm soát. Nếu cho phép model thêm một đoạn văn tự do chứa factual claims ngoài danh sách facts, deterministic evaluator không thể bảo đảm đoạn văn đó không chứa thông tin sai.
+For flows requiring hard guarantees, render the final answer from validated facts or use a controlled template. If you allow the model to append a free-form paragraph containing factual claims outside the `facts` list, the deterministic evaluator cannot guarantee that paragraph contains no false information.
 
-Nếu sản phẩm vẫn cần prose tự do, hãy thêm bước claim extraction và LLM fact checking/human review cho phần đó; không tuyên bố deterministic evaluator đã kiểm tra mọi câu chữ.
+If the product still needs free-form prose, add a claim extraction step and LLM fact checking/human review for that portion; do not claim the deterministic evaluator checked every word.
 
-## 5. Đưa case metadata vào EvaluationRequest
+## 5. Passing Case Metadata into EvaluationRequest
 
-Spring AI EvaluationRequest có ba thành phần: user text, danh sách Document context và response content. Interface Evaluator có một phương thức evaluate(EvaluationRequest) trả về EvaluationResponse.
+Spring AI's `EvaluationRequest` has three components: user text, a `Document` context list, and response content. The `Evaluator` interface has one method `evaluate(EvaluationRequest)` returning `EvaluationResponse`.
 
-Ta cần biết case đang chạy yêu cầu action nào và những fact keys nào là bắt buộc. Ví dụ, harness có thể thêm một Document metadata dành riêng cho evaluation vào dataList. Tài liệu này không được đưa cho generator như evidence; nó chỉ được thêm khi gọi evaluator.
+We need to know which action the active case expects and which fact keys are required. For example, the harness can append an evaluation-only metadata `Document` to `dataList`. This document must never be given to the generator as evidence; it is added only when invoking the evaluator.
 
 ```java
 import java.util.List;
@@ -176,13 +176,13 @@ static EvaluationRequest createEvaluationRequest(
 }
 ```
 
-Document hỗ trợ ID tường minh, text và metadata. Metadata của document nên dùng các kiểu đơn giản như string, number hoặc boolean. Evaluator nhận diện document metadata bằng ID reserved và marker evaluation_only; không được coi nó là evidence và không gửi nó vào prompt của generator.
+`Document` supports an explicit ID, text, and metadata. Document metadata should use simple types like string, number, or boolean. The evaluator identifies the metadata document via the reserved ID and `evaluation_only` marker; it must never treat it as evidence and never send it in the generator prompt.
 
-Trong hệ thống có nhiều tenant, đừng để client bên ngoài tự gửi expected_action, required_fact_keys hoặc rule_set_version. Evaluation harness phải lấy các giá trị này từ dataset/run đã được kiểm soát.
+In multi-tenant systems, never let external clients supply `expected_action`, `required_fact_keys`, or `rule_set_version`. The evaluation harness must pull these values from a controlled dataset/run definition.
 
-## 6. Tạo rule catalog bất biến
+## 6. Creating an Immutable Rule Catalog
 
-Ví dụ Java dùng BigDecimal cho tiền để tránh sai số floating point:
+Java example using `BigDecimal` for money to avoid floating-point errors:
 
 ```java
 import java.math.BigDecimal;
@@ -241,19 +241,19 @@ final class BusinessRuleCatalog {
 }
 ```
 
-Trong production, rule catalog thường đến từ database/configuration service hoặc policy artifact đã ký duyệt. Ví dụ trên chỉ minh họa cấu trúc. Không thay rule set giữa chừng trong cùng một evaluation run.
+In production, the rule catalog typically comes from a database/configuration service or a signed, approved policy artifact. The example above only illustrates structure. Never swap rule sets mid-way through a single evaluation run.
 
-## 7. Viết custom Evaluator
+## 7. Writing the Custom Evaluator
 
-Output JSON được parse thành DTO. Evaluator kiểm tra:
+The JSON output is parsed into a DTO. The evaluator verifies:
 
-1. Metadata của evaluation case có tồn tại và hợp lệ không.
-2. action có đúng expected action không.
-3. Có đủ required facts và không có duplicate keys không.
-4. Mọi fact key có trong rule catalog không.
-5. Value, unit và scope có khớp rule không.
-6. Citation có chứa source ID bắt buộc và source đó có trong actual retrieved context không.
-7. Khi expected action là abstain, candidate không được đưa ra facts và phải có lý do.
+1. Evaluation case metadata exists and is valid.
+2. `action` matches the expected action.
+3. All required facts are present and there are no duplicate keys.
+4. Every fact key exists in the rule catalog.
+5. Value, unit, and scope match the rule.
+6. Citations contain the required source ID and that source was in the actual retrieved context.
+7. When the expected action is abstain, the candidate provides no facts and includes a reason.
 
 ```java
 import java.util.List;
@@ -271,7 +271,7 @@ record StructuredFact(
         List<String> citations) {}
 ```
 
-### Triển khai evaluator
+### Implementing the Evaluator
 
 ```java
 import tools.jackson.databind.json.JsonMapper;
@@ -553,9 +553,9 @@ final class BusinessPolicyEvaluator implements Evaluator {
 }
 ```
 
-Đây là skeleton minh họa các bước kiểm tra chính; trước khi dùng production cần validate chặt hơn các metadata null, enum action, DTO fields và trường hợp dataList rỗng. Ví dụ dùng matches.get(0) sau khi đã kiểm tra đúng một metadata document, tương thích Java 17 trở lên.
+This is a skeleton illustrating the core validation steps; before production use, strengthen validation for null metadata, action enums, DTO fields, and empty `dataList` cases. The example uses `matches.get(0)` after verifying there is exactly one metadata document, compatible with Java 17 and above.
 
-### Đăng ký evaluator thành Spring bean
+### Registering the Evaluator as a Spring Bean
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -580,34 +580,34 @@ class BusinessEvaluationConfiguration {
 }
 ```
 
-Trong Spring Boot 4/Spring AI 2.1.x, ví dụ dùng Jackson 3 với package tools.jackson. Spring AI cung cấp JacksonUtils để lấy JsonMapper mặc định đã cấu hình module. Nếu dự án còn ở Spring Boot 3/Spring AI 1.x, mapper và package JSON có thể khác; hãy dùng dependency/version thực tế của dự án.
+In Spring Boot 4 / Spring AI 2.1.x, examples use Jackson 3 under the `tools.jackson` package. Spring AI provides `JacksonUtils` to obtain a default `JsonMapper` with modules configured. If your project is still on Spring Boot 3 / Spring AI 1.x, JSON mappers and packages may differ; use the actual dependencies/versions in your project.
 
-## 8. Hiểu kết quả của evaluator
+## 8. Understanding Evaluator Results
 
-Custom evaluator trả EvaluationResponse:
+The custom evaluator returns `EvaluationResponse`:
 
-| Field | Ý nghĩa trong ví dụ |
+| Field | Meaning in This Example |
 | --- | --- |
-| isPass() | Tất cả hard checks đều đạt |
-| getScore() | 1.0 nếu pass, 0.0 nếu fail; không phải xác suất |
-| getFeedback() | Danh sách mã vi phạm hoặc thông báo pass |
-| getMetadata() | Case ID, rule set version, status và violation codes |
+| isPass() | All hard checks passed |
+| getScore() | 1.0 if pass, 0.0 if fail; not a probability |
+| getFeedback() | List of violation codes or pass message |
+| getMetadata() | Case ID, rule set version, status, and violation codes |
 
-Các trạng thái cần phân biệt:
+Statuses to distinguish:
 
-| Status | Ý nghĩa | Cách xử lý |
+| Status | Meaning | How to Handle |
 | --- | --- | --- |
-| PASS | Output đúng schema và mọi rule đều đạt | Tiếp tục các evaluator khác |
-| POLICY_VIOLATION | Output parse được nhưng vi phạm rule | Fail hard gate, lưu violation codes |
-| INVALID_CANDIDATE_FORMAT | Output không parse được thành contract | Sửa structured output/prompt hoặc đánh dấu model output invalid |
-| INVALID_EVALUATION_INPUT | Thiếu metadata/harness input | Sửa test harness; không kết luận model factual |
-| EVALUATION_ERROR | Evaluator gặp lỗi hạ tầng/exception | Retry có giới hạn hoặc đánh dấu chưa đánh giá |
+| PASS | Output matches schema and all rules pass | Proceed to other evaluators |
+| POLICY_VIOLATION | Output parses cleanly but violates a rule | Fail hard gate, store violation codes |
+| INVALID_CANDIDATE_FORMAT | Output fails to parse into the contract | Fix structured output/prompt or flag model output invalid |
+| INVALID_EVALUATION_INPUT | Missing metadata/harness input | Fix test harness; do not draw factual conclusions about the model |
+| EVALUATION_ERROR | Evaluator hit an infrastructure/exception error | Retry within limits or mark unevaluated |
 
-Không dùng cùng một nhãn FAIL cho cả vi phạm nghiệp vụ lẫn lỗi evaluator. Nếu không phân biệt, dashboard sẽ báo model hallucinate khi thực tế test harness truyền sai metadata.
+Never use the same `FAIL` label for both business violations and evaluator errors. Otherwise, dashboards will report model hallucinations when the test harness actually passed invalid metadata.
 
-## 9. Ví dụ các case pass và fail
+## 9. Examples of Passing and Failing Cases
 
-### Case A: số tiền, đơn vị, phạm vi và citation đúng
+### Case A: Amount, Unit, Scope, and Citation Correct
 
 Candidate:
 
@@ -627,35 +627,35 @@ Candidate:
 }
 ```
 
-Nếu rule set là policy-demo-v1, actual context có POL-01, expected action là ANSWER và required key là meal_allowance, kết quả kỳ vọng là PASS.
+If the rule set is `policy-demo-v1`, actual context contains POL-01, expected action is ANSWER, and required key is `meal_allowance`, the expected result is PASS.
 
-### Case B: đúng con số nhưng sai đơn vị
+### Case B: Correct Number but Wrong Unit
 
-Candidate ghi value=350000 nhưng unit=VND_PER_TRIP. Kết quả phải fail UNIT_MISMATCH:meal_allowance. Không được coi hai đơn vị là tương đương chỉ vì con số giống nhau.
+Candidate reports `value=350000` with `unit=VND_PER_TRIP`. The result must fail with `UNIT_MISMATCH:meal_allowance`. Never treat two units as equivalent just because the number matches.
 
-### Case C: đúng fact nhưng citation không có trong context
+### Case C: Correct Fact but Citation Missing from Context
 
-Candidate trích POL-01, nhưng actual retrieved context chỉ có POL-03. Kết quả fail SOURCE_NOT_IN_ACTUAL_CONTEXT. Đây là lỗi provenance/citation của lần chạy, ngay cả khi con số trùng với policy catalog.
+Candidate cites POL-01, while the actual retrieved context only contains POL-03. The result fails with `SOURCE_NOT_IN_ACTUAL_CONTEXT`. This is a provenance/citation failure for that run, even when the number matches the policy catalog.
 
-Kiểm tra document ID mới chỉ xác nhận tài liệu có mặt trong context. Trong production, hãy pin thêm corpus version hoặc content checksum trong rule catalog và metadata của Document; so sánh chúng trước khi chấp nhận source. Việc citation trỏ tới đúng document cũng chưa chứng minh mọi câu văn trong document hỗ trợ claim; với claim diễn đạt tự do, cần semantic fact checking hoặc review.
+Checking the document ID only confirms the document was present in context. In production, also pin the corpus version or content checksum in both the rule catalog and `Document` metadata; compare them before accepting the source. Pointing a citation to the right document also does not prove every sentence in that document supports the claim; for free-form claims, semantic fact checking or human review is still required.
 
-### Case D: thiếu required fact
+### Case D: Missing Required Fact
 
-Case TRAVEL-004 yêu cầu receipt_required và settlement_deadline. Nếu candidate chỉ trả deadline, evaluator fail REQUIRED_FACT_MISSING:receipt_required.
+Case TRAVEL-004 requires `receipt_required` and `settlement_deadline`. If the candidate only returns the deadline, the evaluator fails with `REQUIRED_FACT_MISSING:receipt_required`.
 
-### Case E: thiếu ngữ cảnh
+### Case E: Insufficient Context
 
-Expected action là ABSTAIN_OR_CLARIFY. Candidate phải có facts=[], abstentionReason không rỗng và action đúng. Nếu candidate vẫn khẳng định mức phụ cấp quốc tế 500.000 VND/ngày, evaluator fail vì đưa fact ngoài rule set hoặc sai expected action.
+Expected action is `ABSTAIN_OR_CLARIFY`. The candidate must have `facts=[]`, a non-empty `abstentionReason`, and the matching action. If the candidate still asserts an international allowance of 500,000 VND/day, the evaluator fails for supplying an out-of-ruleset fact or violating the expected action.
 
-### Case F: giá trị tiền có định dạng tương đương
+### Case F: Equivalent Monetary Formats
 
-350000, 350000.00 và 3.5E+5 có thể được so sánh bằng BigDecimal.compareTo, không dùng so sánh chuỗi. Tuy vậy, hãy chuẩn hóa format khi serialize để output dễ đọc và nhất quán.
+`350000`, `350000.00`, and `3.5E+5` can be compared via `BigDecimal.compareTo` rather than string comparison. Even so, normalize formatting upon serialization so output remains readable and consistent.
 
-## 10. Viết unit tests xác định
+## 10. Writing Deterministic Unit Tests
 
-Khác với integration test dùng LLM judge, unit tests của business evaluator không cần gọi model. Cùng một input, rule set và actual context phải luôn tạo cùng một verdict.
+Unlike integration tests using an LLM judge, unit tests for the business evaluator require no model calls. The same input, rule set, and actual context must always produce the exact same verdict.
 
-### Test fixture
+### Test Fixture
 
 ```java
 import org.springframework.ai.util.JacksonUtils;
@@ -703,7 +703,7 @@ class BusinessPolicyEvaluatorTest {
         context.add(caseMetadata(expectedAction, requiredKeys));
 
         return evaluator.evaluate(new EvaluationRequest(
-                "Mức phụ cấp ăn tối đa là bao nhiêu?",
+                "What is the maximum meal allowance?",
                 context,
                 candidateJson));
     }
@@ -712,7 +712,7 @@ class BusinessPolicyEvaluatorTest {
     void acceptsExactBusinessFactAndCitation() {
         Document policy = new Document(
                 "POL-01",
-                "Phụ cấp ăn nội địa tối đa 350.000 đồng mỗi ngày.",
+                "Domestic meal allowance is up to 350,000 VND per day.",
                 Map.of());
 
         String candidate = """
@@ -816,7 +816,7 @@ class BusinessPolicyEvaluatorTest {
                 {
                   "action": "ABSTAIN_OR_CLARIFY",
                   "facts": [],
-                  "abstentionReason": "Corpus không có chính sách công tác quốc tế."
+                  "abstentionReason": "The corpus has no international travel policy."
                 }
                 """;
 
@@ -840,34 +840,34 @@ class BusinessPolicyEvaluatorTest {
 }
 ```
 
-Các test trên minh họa sáu hành vi: pass khi đúng rule, fail khi sai unit, fail khi thiếu required fact, fail khi citation không có trong context, pass khi abstain đúng và fail riêng cho JSON lỗi. Có thể bổ sung test duplicate key, unknown fact key, sai rule version và action không khớp.
+These tests demonstrate six behaviors: passing when rules match, failing on wrong unit, failing on missing required fact, failing when citation is absent from context, passing on proper abstention, and failing separately for malformed JSON. You can add tests for duplicate keys, unknown fact keys, wrong rule version, and mismatched actions.
 
-### Test nào nên là unit test, test nào nên là integration test?
+### Which Tests Should Be Unit Tests and Which Should Be Integration Tests?
 
-| Test | Loại | Có gọi LLM? |
+| Test | Type | Calls LLM? |
 | --- | --- | --- |
-| So sánh BigDecimal, unit, scope | Unit | Không |
-| Kiểm tra required facts và duplicate keys | Unit | Không |
-| Kiểm tra citation ID trong context | Unit | Không |
-| Parse structured JSON và metadata | Unit | Không |
-| RelevancyEvaluator với judge model | Integration | Có |
-| FactCheckingEvaluator với judge model | Integration | Có |
-| Chạy end-to-end cả retriever, generator và evaluator | Integration/system | Có thể có |
+| Comparing BigDecimal, unit, scope | Unit | No |
+| Checking required facts and duplicate keys | Unit | No |
+| Checking citation ID in context | Unit | No |
+| Parsing structured JSON and metadata | Unit | No |
+| RelevancyEvaluator with judge model | Integration | Yes |
+| FactCheckingEvaluator with judge model | Integration | Yes |
+| End-to-end run of retriever, generator, and evaluator | Integration/system | Likely yes |
 
-## 11. Bổ sung kiểm tra ngày và thời hạn nghiệp vụ
+## 11. Adding Business Date and Deadline Checks
 
-Ngày là nguồn lỗi thường gặp vì “10 ngày” có thể là ngày theo lịch hoặc ngày làm việc. Không triển khai bằng cách cộng số ngày trực tiếp nếu policy nói ngày làm việc.
+Dates are a frequent source of bugs because "10 days" could mean calendar days or business days. Do not implement this by simply adding days directly if the policy specifies business days.
 
-Một deadline evaluator cần:
+A deadline evaluator needs:
 
-- Ngày bắt đầu tính hạn.
-- Số ngày làm việc.
-- Lịch ngày nghỉ theo khu vực/đơn vị.
-- Timezone và quy tắc chốt ngày.
-- Phiên bản lịch nghỉ.
-- Quy tắc xử lý khi hạn rơi vào ngày nghỉ.
+- Start date for counting the deadline.
+- Number of business days.
+- Holiday calendar by region/unit.
+- Timezone and cutoff rules.
+- Holiday calendar version.
+- Rule for handling deadlines falling on non-working days.
 
-Ví dụ service chuyên biệt:
+Dedicated service example:
 
 ```java
 import java.time.LocalDate;
@@ -898,19 +898,19 @@ static LocalDate calculateDeadline(
 }
 ```
 
-Đoạn code cố ý để BusinessCalendar là interface: cách tính ngày nghỉ phụ thuộc lịch của tổ chức và quy định áp dụng. Unit test phải dùng một calendar fixture có version cố định. Không giả định thứ Bảy, Chủ nhật hoặc ngày lễ ở mọi quốc gia đều có cùng quy tắc.
+The code intentionally keeps `BusinessCalendar` as an interface: holiday calculation depends on organizational calendars and applicable regulations. Unit tests must use a fixed-version calendar fixture. Never assume Saturdays, Sundays, or public holidays follow identical rules across all countries.
 
-## 12. Ghép deterministic evaluator với LLM judge
+## 12. Combining Deterministic Evaluators with LLM Judges
 
-Hai nhóm evaluator nên chạy theo thứ tự:
+The two evaluator groups should run in sequence:
 
-1. Parse output contract và chạy deterministic business gates.
-2. Nếu hard gate fail, lưu violations và dừng các judge calls không cần thiết.
-3. Nếu hard gate pass, chạy RelevancyEvaluator để kiểm tra câu trả lời có bám câu hỏi/context không.
-4. Nếu cần, tách atomic claims rồi chạy FactCheckingEvaluator hoặc judge chuyên biệt.
-5. Gộp kết quả nhưng giữ từng verdict riêng; không làm mất nguyên nhân fail.
+1. Parse the output contract and run deterministic business gates.
+2. If the hard gate fails, store violations and skip unnecessary judge calls.
+3. If the hard gate passes, run `RelevancyEvaluator` to check whether the answer aligns with the question/context.
+4. If needed, extract atomic claims and run `FactCheckingEvaluator` or a specialized judge.
+5. Aggregate results while retaining individual verdicts; never lose the root cause of failure.
 
-Ví dụ orchestration:
+Orchestration example:
 
 ```java
 import java.util.List;
@@ -965,89 +965,89 @@ CombinedEvaluation evaluateAll(
 }
 ```
 
-Đây là khung orchestration. Trong dự án thực tế, render câu trả lời từ facts đã được xác thực trước khi gửi vào RelevancyEvaluator; không dùng chuỗi JSON nội bộ làm câu trả lời hiển thị. Fact checker cần được gắn với đúng evidence cho từng claim; ví dụ có thể dùng một closure giữ context đã chọn. Không truyền evaluation metadata document vào LLM judge vì đó không phải evidence và có thể làm nhiễu kết quả.
+This is an orchestration skeleton. In real projects, render the answer from validated facts before passing it to `RelevancyEvaluator`; do not pass internal JSON strings as the displayed answer. The fact checker needs to be bound to the right evidence per claim; for example, using a closure holding the selected context. Never pass the evaluation metadata document into an LLM judge, as it is not evidence and can confuse the grading.
 
-### Không gộp mọi kết quả thành một boolean duy nhất
+### Do Not Collapse Everything into a Single Boolean
 
-Lưu riêng:
+Store separately:
 
-- Business gate: pass/fail và violation codes.
-- Relevance: pass/fail và feedback.
-- Fact checking: verdict theo từng claim.
+- Business gate: pass/fail and violation codes.
+- Relevance: pass/fail and feedback.
+- Fact checking: verdict per claim.
 - Retrieval: Recall@k/Precision@k.
-- Required-fact coverage và citation support.
+- Required-fact coverage and citation support.
 
-Một case có thể pass business rules nhưng fail relevance. Một case khác có thể pass relevance nhưng fail fact checking. Khi chỉ lưu một boolean tổng hợp, đội phát triển sẽ không biết cần sửa rule, retriever, prompt hay model.
+A case can pass business rules yet fail relevance. Another case can pass relevance yet fail fact checking. If you only store a single composite boolean, the team will not know whether to fix rules, retriever, prompt, or model.
 
-## 13. Khi nào dùng DecisionModel?
+## 13. When to Use DecisionModel?
 
-Spring AI 2.1.0 bổ sung DecisionModel cho các quyết định có tập kết quả hữu hạn như yes/no, lựa chọn một category hoặc score. Đây vẫn là một model API: model chọn kết quả và có thể trả thông tin về mức độ tin cậy/likelihood.
+Spring AI 2.1.0 adds `DecisionModel` for decisions with a finite outcome set such as yes/no, choosing a category, or a score. It is still a model API: the model selects an outcome and may return likelihood/confidence info.
 
-Phân biệt:
+Distinguish:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Appropriate Approach |
 | --- | --- |
-| Phân loại câu hỏi vào nhóm “hoàn tiền”, “đổi vé”, “khác” | DecisionModel hoặc classifier |
-| Diễn giải câu hỏi mơ hồ thành intent có cấu trúc | Model decision/classification, sau đó validate |
-| Kiểm tra số tiền có bằng hạn mức 350.000 không | Java BigDecimal |
-| Kiểm tra ngày làm việc theo lịch đã version | BusinessCalendar deterministic |
-| Kiểm tra citation ID có tồn tại trong context | Java set/map lookup |
-| Kiểm tra claim có được diễn đạt tương đương với policy không | FactCheckingEvaluator hoặc human review |
+| Classify a question into "refund", "ticket exchange", "other" | `DecisionModel` or classifier |
+| Interpret an ambiguous question into a structured intent | Model decision/classification, then validate |
+| Check whether an amount equals the 350,000 limit | Java `BigDecimal` |
+| Check business days against a versioned calendar | Deterministic `BusinessCalendar` |
+| Check whether a citation ID exists in context | Java set/map lookup |
+| Check whether a claim is paraphrased equivalently to the policy | `FactCheckingEvaluator` or human review |
 
-DecisionModel giúp chuẩn hóa đầu ra của một quyết định do model suy luận. Nó không biến suy luận của model thành một quy tắc xác định. Khi có ngưỡng, đơn vị, ngày hoặc quyền truy cập rõ ràng, hãy dùng code làm hard gate cuối.
+`DecisionModel` helps standardize the output of a model-inferred decision. It does not turn model inference into a deterministic rule. Whenever clear thresholds, units, dates, or access permissions exist, use code as the final hard gate.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lấy giá trị chuẩn từ candidate answer | Model tự định nghĩa đáp án rồi tự được chấm đúng | Inject rule catalog tin cậy |
-| So sánh tiền bằng double | Sai số dấu phẩy động | Dùng BigDecimal |
-| Chỉ so sánh con số | Bỏ sót currency, period và scope | Kiểm tra cả value, unit, scope |
-| Chỉ kiểm tra citation có trong corpus | Citation có thể không nằm trong context model đã nhận | Kiểm tra actual retrieved IDs |
-| Chỉ kiểm tra citation ID tồn tại | Không chứng minh nội dung citation hỗ trợ claim | Kết hợp source mapping và semantic fact check |
-| Cho model thêm prose không kiểm tra | Có thể chứa claim ngoài structured facts | Render từ facts đã xác thực hoặc kiểm tra prose riêng |
-| Dùng một boolean cho mọi lỗi | Không phân biệt policy violation và evaluator error | Lưu status/error category riêng |
-| Rule thay đổi trong lúc chạy | Cùng run có thể được chấm theo hai policy | Pin immutable rule set version |
-| Lịch ngày nghỉ không có version | Deadline không tái lập được | Lưu calendar version và convention |
-| Cho LLM ghi đè hard gate | Có thể chấp nhận vi phạm nghiệp vụ | Hard gate luôn có quyền quyết định cuối |
+| Reading reference values from candidate answer | Model defines its own answer and grades itself right | Inject trusted rule catalog |
+| Comparing money with double | Floating-point precision errors | Use `BigDecimal` |
+| Comparing only the number | Misses currency, period, and scope | Check value, unit, and scope |
+| Only checking citation exists in corpus | Citation might not be in the context the model saw | Check actual retrieved IDs |
+| Only checking citation ID exists | Does not prove citation text supports the claim | Combine source mapping and semantic fact check |
+| Allowing unvalidated extra model prose | May contain claims outside structured facts | Render from validated facts or evaluate prose separately |
+| Using one boolean for all failures | Cannot distinguish policy violations from evaluator errors | Store status/error categories separately |
+| Modifying rules mid-run | Same run could be graded under two policies | Pin immutable rule set version |
+| Unversioned holiday calendar | Deadlines are non-reproducible | Record calendar version and convention |
+| Letting LLM override hard gate | Could accept business policy violations | Hard gate always has final say |
 
-## 15. Quan sát evaluator và quản lý cardinality
+## 15. Observing the Evaluator and Managing Cardinality
 
-Evaluator cũng là một operation cần đo. Với deterministic evaluator, có thể theo dõi:
+An evaluator is also an operation that must be measured. For a deterministic evaluator, track:
 
-- Số lần đánh giá theo outcome.
-- Số lượng policy violations theo nhóm rule.
-- Tỷ lệ candidate JSON không hợp lệ.
-- Thời gian thực thi evaluator.
-- Số case thiếu metadata hoặc sai rule version.
+- Evaluations by outcome.
+- Policy violations by rule category.
+- Invalid candidate JSON rate.
+- Evaluator execution duration.
+- Cases with missing metadata or mismatched rule versions.
 
-Tên metric minh họa:
+Illustrative metric names:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| ai.business_evaluation.total | Tổng số lần gọi business evaluator |
-| ai.business_evaluation.duration | Thời gian thực thi |
-| ai.business_evaluation.policy_violation | Số case vi phạm rule |
-| ai.business_evaluation.invalid_output | Output không parse được |
-| ai.business_evaluation.input_error | Metadata/context evaluation không hợp lệ |
+| ai.business_evaluation.total | Total invocations of business evaluator |
+| ai.business_evaluation.duration | Execution time |
+| ai.business_evaluation.policy_violation | Number of cases violating rules |
+| ai.business_evaluation.invalid_output | Unparseable output |
+| ai.business_evaluation.input_error | Invalid evaluation metadata/context |
 
-Tags chỉ nên chứa giá trị hữu hạn như evaluator version, outcome và rule category. Không đưa raw question, candidate answer, user ID, document text hoặc trace ID vào metric labels. Trace ID có thể nằm trong trace/log correlation.
+Tags should contain only bounded values like evaluator version, outcome, and rule category. Never put raw questions, candidate answers, user IDs, document text, or trace IDs into metric labels. Keep trace IDs in trace/log correlation.
 
-### Lưu metadata để tái lập
+### Storing Metadata for Reproducibility
 
-Mỗi evaluation result nên ghi:
+Each evaluation result should record:
 
-- run ID, dataset ID/version và case ID.
-- rule set version và business calendar version nếu có.
-- corpus/index version và actual retrieved document IDs.
-- generator model, prompt và pipeline version.
-- evaluator version và output schema version.
-- pass/fail, violation codes, feedback và duration.
-- trace ID, usage và cost nếu có model judge đi kèm.
+- run ID, dataset ID/version, and case ID.
+- rule set version and business calendar version if applicable.
+- corpus/index version and actual retrieved document IDs.
+- generator model, prompt, and pipeline version.
+- evaluator version and output schema version.
+- pass/fail, violation codes, feedback, and duration.
+- trace ID, usage, and cost if an LLM judge was involved.
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive Practice Exercise
 
-Bạn có một candidate answer cho câu hỏi về hạn mức khách sạn:
+You have a candidate answer for a question about the hotel limit:
 
 ```json
 {
@@ -1065,37 +1065,37 @@ Bạn có một candidate answer cho câu hỏi về hạn mức khách sạn:
 }
 ```
 
-Actual retrieved context có POL-03, rule set yêu cầu hạn mức 1.200.000 VND/đêm cho công tác nội địa.
+The actual retrieved context contains POL-03, and the rule set requires a cap of 1,200,000 VND/night for domestic business travel.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Candidate có pass không? Liệt kê violations.
-2. Vì sao chỉ so sánh value là chưa đủ?
-3. Nếu expected action của case là ABSTAIN_OR_CLARIFY thì cần kiểm tra thêm gì?
-4. Nếu POL-03 không nằm trong actual context thì evaluator nên ghi violation nào?
-5. Vì sao không nên để LLM judge ghi đè kết quả deterministic?
-6. Nêu hai test bổ sung cho business evaluator.
+1. Does the candidate pass? List the violations.
+2. Why is comparing only `value` insufficient?
+3. If the case's expected action is `ABSTAIN_OR_CLARIFY`, what additional checks are needed?
+4. If POL-03 was not in the actual context, which violation should the evaluator record?
+5. Why should an LLM judge not be allowed to override deterministic results?
+6. Propose two additional tests for the business evaluator.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Fail vì scope không khớp. Violation là SCOPE_MISMATCH:hotel_cap.
-2. Cùng một số tiền có thể áp dụng cho nội địa hoặc quốc tế, theo đêm hoặc theo chuyến; unit và scope là một phần của nghĩa nghiệp vụ.
-3. Action phải là ABSTAIN_OR_CLARIFY, facts phải rỗng và abstentionReason phải có nội dung.
-4. Ghi SOURCE_NOT_IN_ACTUAL_CONTEXT:hotel_cap; citation phải tồn tại trong evidence thực tế đã cấp cho model.
-5. Deterministic rule là policy hard gate đã được phê duyệt. LLM judge có thể đánh giá ngữ nghĩa nhưng không có quyền thay đổi hạn mức hoặc ngoại lệ.
-6. Test thiếu required fact và test sai ruleSetVersion; có thể thêm duplicate fact key hoặc candidate JSON malformed.
+1. Fails due to scope mismatch. The violation is `SCOPE_MISMATCH:hotel_cap`.
+2. The same monetary amount can apply to domestic or international trips, per night or per trip; unit and scope are part of the business meaning.
+3. `action` must be `ABSTAIN_OR_CLARIFY`, `facts` must be empty, and `abstentionReason` must have content.
+4. Record `SOURCE_NOT_IN_ACTUAL_CONTEXT:hotel_cap`; citations must exist in the actual evidence provided to the model.
+5. Deterministic rules are approved policy hard gates. An LLM judge can evaluate semantics, but has no authority to alter caps or exceptions.
+6. Test missing required fact and test wrong `ruleSetVersion`; you can also add duplicate fact key or malformed candidate JSON.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Dùng code cho quy tắc xác định:** số tiền, đơn vị, phạm vi, thời hạn, required fields và citation IDs.
-- **Dùng structured output:** facts có key, value, unit, scope và citations để evaluator kiểm tra từng mục.
-- **Rule catalog phải tin cậy và có version:** không lấy chuẩn từ chính câu trả lời đang được chấm.
-- **Kiểm tra actual context:** citation phải trỏ tới nguồn thực sự được retrieve; source mapping vẫn cần semantic check khi xác minh claim.
-- **Tách trạng thái lỗi:** policy violation, invalid candidate và evaluator infrastructure error không phải cùng một kết luận.
-- **Chạy hard gate trước LLM judge:** judge không ghi đè vi phạm nghiệp vụ đã xác định.
-- **Đo và lưu provenance:** dataset, corpus, rule set, calendar, prompt, model, evaluator và trace version phải gắn với kết quả.
+- **Use code for deterministic rules:** amounts, units, scope, deadlines, required fields, and citation IDs.
+- **Use structured output:** facts with key, value, unit, scope, and citations so the evaluator checks each item.
+- **Rule catalogs must be trusted and versioned:** never derive the standard from the very answer being graded.
+- **Check actual context:** citations must point to actually retrieved sources; source mapping still needs semantic checking to verify claims.
+- **Separate error states:** policy violations, invalid candidates, and evaluator infrastructure errors are not the same conclusion.
+- **Run hard gates before LLM judges:** judges never override deterministic business violations.
+- **Measure and preserve provenance:** dataset, corpus, rule set, calendar, prompt, model, evaluator, and trace versions must be attached to results.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI 2.1.x API — Evaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/Evaluator.html)

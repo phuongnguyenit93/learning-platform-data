@@ -1,10 +1,10 @@
-# Kiểm tra proxy, CDN cùng header mà trình duyệt thực sự nhận
+# Verifying Proxies, CDNs, and the Headers the Browser Actually Receives
 
-## 1. Vì sao cấu hình Spring Security đúng vẫn có thể bảo vệ sai ở trình duyệt?
+## 1. Why Can a Valid Spring Security Configuration Still Enforce Wrong Protections in the Browser?
 
-Trong hệ thống production, phản hồi HTTP thường không đi trực tiếp từ ứng dụng Spring Security đến trình duyệt. Nó có thể đi qua API gateway, reverse proxy, WAF, load balancer, CDN và các lớp cache. Mỗi lớp có thể **thêm, bỏ, ghi đè, chuẩn hóa hoặc lưu cache header**. Do đó, một phép thử `MockMvc` cho thấy `Content-Security-Policy` (CSP) đúng trên máy chủ chưa đủ để chứng minh chính sách mà người dùng cuối nhận được cũng đúng.
+In a production system, HTTP responses rarely travel directly from the Spring Security application to the browser. They may pass through an API gateway, reverse proxy, WAF, load balancer, CDN, and caching layers. Each layer can **add, strip, override, normalize, or cache headers**. Therefore, a `MockMvc` test showing a valid `Content-Security-Policy` (CSP) on the server is not enough to prove that the policy end users receive is also right.
 
-Ví dụ, trang `https://app.example.test/account` được ứng dụng trả về:
+For example, the page `https://app.example.test/account` is returned by the application with:
 
 ```http
 HTTP/1.1 200 OK
@@ -14,179 +14,179 @@ Cache-Control: no-store
 X-Content-Type-Options: nosniff
 ```
 
-Tại biên hệ thống, CDN có thể đưa vào cache sai một trang dành riêng cho người dùng, proxy có thể thay `Content-Security-Policy` bằng chính sách khác, hoặc trình duyệt chỉ nhận phản hồi redirect không có HSTS do cấu hình phát header ở sai chặng. Khi đó, **chứng cứ cuối cùng nằm ở response thực tế được trình duyệt xử lý** và ở hành vi mà chính sách đó tạo ra.
+At the system edge, a CDN might mistakenly cache a user-specific page, a proxy might replace `Content-Security-Policy` with another policy, or the browser might only receive a redirect response without HSTS because header injection was configured at the wrong stage. In such cases, **the final evidence lies in the actual response processed by the browser** and in the behavior that policy produces.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, chủ đề này kết nối trực tiếp với CSRF, CORS, HSTS, CSP, security headers, HTTP firewall, cookie/session và kiểm thử Servlet lẫn Reactive. Mục tiêu không chỉ là đọc một dòng header, mà là chứng minh toàn bộ chuỗi phản hồi vẫn bảo vệ đúng với các request, tài khoản, origin, trạng thái cache và đường đi mạng cần hỗ trợ.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, this topic connects directly to CSRF, CORS, HSTS, CSP, security headers, HTTP firewall, cookies/sessions, and both Servlet and Reactive testing. The goal is not merely reading a single header line, but proving that the entire response chain still protects properly across the requests, accounts, origins, cache states, and network paths that must be supported.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Vẽ đường đi một response từ Spring Security qua proxy/CDN đến trình duyệt, xác định nơi header có thể thay đổi.
-2. So sánh **header ở ứng dụng**, **header tại edge** và **header mà trình duyệt dùng**, bao gồm redirect, cache và Service Worker.
-3. Chẩn đoán việc mất hoặc nhân đôi CSP, HSTS, CORS, `Set-Cookie`, `Cache-Control` và các header cô lập cross-origin.
-4. Xây kiểm thử bằng DevTools, `curl`, `MockMvc`/`WebTestClient` và Playwright cho những trường hợp khác nhau.
-5. Kiểm tra ranh giới tin cậy của forwarded headers khi reverse proxy kết thúc TLS, cũng như nguy cơ CDN lưu cache nội dung chứa thông tin riêng tư.
+1. Map the path of a response from Spring Security through a proxy/CDN to the browser, identifying where headers can change.
+2. Compare **application headers**, **edge headers**, and **headers used by the browser**, including redirects, caches, and Service Workers.
+3. Diagnose missing or duplicated CSP, HSTS, CORS, `Set-Cookie`, `Cache-Control`, and cross-origin isolation headers.
+4. Build tests using DevTools, `curl`, `MockMvc`/`WebTestClient`, and Playwright for different scenarios.
+5. Verify trust boundaries for forwarded headers when a reverse proxy terminates TLS, as well as the risk of CDNs caching responses containing private information.
 
-## 2. Các chặng ảnh hưởng đến một HTTP response
+## 2. Stages That Affect an HTTP Response
 
 ```mermaid
 flowchart LR
-    A["Spring Security / ứng dụng"] --> B["Reverse proxy / API gateway"]
+    A["Spring Security / application"] --> B["Reverse proxy / API gateway"]
     B --> C["Load balancer / WAF / CDN"]
-    C --> D["Trình duyệt: HTTP cache / Service Worker"]
-    D --> E["Trang web: CSP, CORS, cookie, JS runtime"]
-    A -. "Log, MockMvc / WebTestClient" .-> O["Bằng chứng ở origin"]
-    C -. "Edge logs, curl từ ngoài" .-> P["Bằng chứng tại edge"]
-    D -. "DevTools, Playwright" .-> Q["Bằng chứng ở browser"]
+    C --> D["Browser: HTTP cache / Service Worker"]
+    D --> E["Web page: CSP, CORS, cookies, JS runtime"]
+    A -. "Logs, MockMvc / WebTestClient" .-> O["Origin evidence"]
+    C -. "Edge logs, external curl" .-> P["Edge evidence"]
+    D -. "DevTools, Playwright" .-> Q["Browser evidence"]
 ```
 
-Sơ đồ mang tính khái quát: thứ tự giữa WAF, gateway, load balancer và CDN khác nhau theo hạ tầng. Có thể có nhiều proxy hoặc hai lớp CDN. Điều quan trọng là xác định **nơi kết thúc TLS**, **nơi lưu cache**, **nơi thêm header** và **nơi xác thực request**.
+This diagram is conceptual: the ordering among WAF, gateway, load balancer, and CDN varies by infrastructure. There may be multiple proxies or two CDN layers. What matters is identifying **where TLS terminates**, **where caching happens**, **where headers are added**, and **where requests are authenticated**.
 
-| Chặng | Có thể thay đổi điều gì? | Nguồn bằng chứng phù hợp |
+| Stage | What can change? | Appropriate evidence source |
 | --- | --- | --- |
-| Spring Security Servlet/Reactive | Header mặc định và cấu hình, CORS, CSRF, session/cookie, redirect khi login/logout | `MockMvc`, `WebTestClient`, application logs, kiểm tra response trực tiếp |
-| Reverse proxy | Thay `Host`, scheme qua `Forwarded`/`X-Forwarded-*`, thêm/xóa header, đổi redirect `Location`, xử lý lỗi | Proxy configuration/logs; yêu cầu đến cổng backend từ mạng tin cậy |
-| CDN/WAF | Cache response, biến thể theo header/cookie, chèn security header, tạo response 403/429/503, 301/302 | Edge response, `Age`, `Via`, header chẩn đoán cache và CDN logs |
-| Browser network stack | Làm theo redirect, CORS, mixed content, HSTS, cookie policy, 304/cache | DevTools Network/Security/Application, Playwright request/response |
-| Service Worker hoặc runtime trang | Trả response từ cache hoặc tự tạo response, xử lý `fetch`, đổi UI dù server đã từ chối | DevTools Application → Service Workers, runtime logs, browser test |
+| Spring Security Servlet/Reactive | Default and configured headers, CORS, CSRF, session/cookies, login/logout redirects | `MockMvc`, `WebTestClient`, application logs, direct response inspection |
+| Reverse proxy | Modify `Host`, scheme via `Forwarded`/`X-Forwarded-*`, add/remove headers, rewrite redirect `Location`, handle errors | Proxy configuration/logs; requests to the backend port from a trusted network |
+| CDN/WAF | Cache responses, vary by header/cookie, inject security headers, generate 403/429/503 or 301/302 responses | Edge response, `Age`, `Via`, cache diagnostic headers, and CDN logs |
+| Browser network stack | Follow redirects, CORS, mixed content, HSTS, cookie policy, 304/cache | DevTools Network/Security/Application, Playwright request/response |
+| Service Worker or page runtime | Return responses from cache or synthesize responses, intercept `fetch`, alter UI even when the server denied | DevTools Application → Service Workers, runtime logs, browser tests |
 
-**Ba khái niệm cần phân biệt:**
+**Three concepts to distinguish:**
 
-- **Header cấu hình:** giá trị mong muốn trong source code, property hoặc chính sách CDN.
-- **Header truyền trên đường mạng:** giá trị sau khi đi qua các tầng trung gian, có thể có ở nhiều response khác nhau trong chuỗi redirect.
-- **Chính sách hiệu lực ở trình duyệt:** kết quả browser thực thi sau quy tắc hợp nhất nhiều header, cache, cookie và hạn chế của từng API.
+- **Configured headers:** the intended values in source code, properties, or CDN policies.
+- **Headers transmitted over the wire:** the values after traversing intermediary tiers, potentially present across multiple responses in a redirect chain.
+- **Effective policy in the browser:** what the browser enforces after merging multiple headers, caches, cookies, and per-API restrictions.
 
-Không phải mọi header đều “ghi đè dòng cuối cùng”. Ví dụ nhiều chính sách CSP ở chế độ enforce có thể **đồng thời áp dụng**, khiến nội dung bị hạn chế hơn; còn nhiều header `Access-Control-Allow-Origin` với giá trị khác nhau thường làm CORS thất bại. Vì vậy, khi thấy duplicate header, không nên kết luận tất cả đều được xử lý theo một quy tắc.
+Not every header follows "last-line wins" overriding. For instance, multiple enforced CSP policies can **apply simultaneously**, making content more restricted; whereas multiple `Access-Control-Allow-Origin` headers with different values usually cause CORS to fail. Therefore, when seeing duplicate headers, do not assume they are all handled by one single rule.
 
-## 3. Xây ma trận kiểm thử trước khi đo
+## 3. Building a Test Matrix Before Measuring
 
-Hãy ghi nhận ít nhất các chiều sau cho **một endpoint quan trọng**:
+Record at least the following dimensions for **an important endpoint**:
 
-| Chiều | Biến thể nên có | Vì sao quan trọng? |
+| Dimension | Variants to include | Why does it matter? |
 | --- | --- | --- |
-| Môi trường | Local, staging qua edge, production qua edge | Bản phát hành origin có thể giống nhau nhưng quy tắc proxy/CDN khác nhau. |
-| Kiểu request | `GET` HTML, `POST` form/API, `OPTIONS` preflight, `HEAD` nếu dùng | Routing/cache và security chain có thể phụ thuộc method. |
-| Danh tính | Anonymous, đã xác thực A, đã xác thực B | Phát hiện lộ cache giữa các phiên và redirect khác nhau. |
-| Loại response | 200, 204, 301/302, 304, 401, 403, 404, 5xx | Proxy có thể tự tạo trang lỗi không đi qua security filter chain. |
-| Nguồn gọi | Cùng origin, origin frontend hợp lệ, origin không được phép | CORS, CSRF, cookie và policy thay đổi theo origin. |
-| Cache | Lần đầu, cache hit, cache miss, revalidation, sau khi purge | Header ở cache hit có thể khác response mới từ origin. |
-| Trình duyệt | Chromium và các engine thực sự cần hỗ trợ | Hỗ trợ cookie, CSP, COEP và cách hiển thị header có khác biệt. |
-| Hạ tầng | POP/region, CDN bật/tắt nếu có đường test an toàn | Giúp phân biệt lỗi edge với lỗi ứng dụng. |
+| Environment | Local, staging through edge, production through edge | Origin releases may be identical while proxy/CDN rules differ. |
+| Request type | `GET` HTML, `POST` form/API, `OPTIONS` preflight, `HEAD` if used | Routing/caching and the security chain may depend on the HTTP method. |
+| Identity | Anonymous, authenticated user A, authenticated user B | Detects cache leakage across sessions and different redirect flows. |
+| Response type | 200, 204, 301/302, 304, 401, 403, 404, 5xx | Proxies can generate error pages that bypass the security filter chain. |
+| Caller origin | Same-origin, allowed frontend origin, disallowed origin | CORS, CSRF, cookies, and policies vary by origin. |
+| Cache | First request, cache hit, cache miss, revalidation, after purge | Headers on a cache hit can differ from a fresh response from the origin. |
+| Browser | Chromium and the engines you genuinely need to support | Support for cookies, CSP, COEP, and how headers are displayed can differ. |
+| Infrastructure | POP/region, CDN on/off if a safe test path exists | Helps distinguish edge issues from application bugs. |
 
-Với mỗi trường hợp, lưu **URL đầy đủ, method, status, thời điểm, request ID, host, đường đi redirect, response headers và kết quả browser**. Tránh ghi nguyên token, cookie phiên, CSRF token, dữ liệu cá nhân vào log, HAR hay báo cáo test. Khi chia sẻ HAR, phải lọc các giá trị nhạy cảm trước.
+For each test case, record the **full URL, method, status, timestamp, request ID, host, redirect path, response headers, and browser outcome**. Avoid recording raw tokens, session cookies, CSRF tokens, or personal data in logs, HAR files, or test reports. When sharing a HAR file, strip sensitive values first.
 
-Một bản ghi kiểm thử có ích nên trả lời rõ: “Tôi đang đo **response nào**?” Ví dụ, request `GET /account` có thể trả `302 /login` rồi `200 /login`. Nếu chỉ xem header của trang login cuối cùng, rất dễ bỏ qua header trên 302 hoặc cookie/redirect bị proxy sửa.
+A useful test record should clearly answer: "Which **response** am I measuring?" For example, a `GET /account` request may return `302 /login` and then `200 /login`. If you only look at the headers of the final login page, it is very easy to miss headers on the 302 or cookies/redirects rewritten by a proxy.
 
-## 4. Đọc response mà trình duyệt thực sự nhận
+## 4. Reading the Response the Browser Actually Receives
 
-### 4.1. DevTools: đọc đúng request và trạng thái cache
+### 4.1. DevTools: reading the right request and cache state
 
-Quy trình thực hành trên trình duyệt mục tiêu:
+Practical workflow in the target browser:
 
-1. Mở DevTools → **Network**; bật **Preserve log** để giữ chuỗi redirect. Bật **Disable cache** khi cần thử response trực tiếp, sau đó **tắt lại** để kiểm tra cache hit và revalidation.
-2. Tải lại trang bằng URL production/staging **qua đúng domain và TLS termination** sẽ dùng thật. Chọn request có **Type = document** để đọc CSP, HSTS, COOP, COEP của HTML.
-3. Mở **Headers → Response Headers** để đọc header đã tới browser; đối chiếu **Status Code**, **Request URL**, **Request Headers**, **Remote Address** khi browser có cung cấp.
-4. Xem tất cả các request 301/302/307/308, không chỉ trang HTML cuối; ghi `Location`, `Set-Cookie` và header theo từng hop.
-5. Xem dấu hiệu **from memory cache**, **from disk cache**, **ServiceWorker** hoặc **304**. Một response hiển thị trên màn hình có thể không đến từ origin trong lần tải hiện tại.
-6. Kiểm tra **Console** để xác minh browser có chặn script, style, frame, CORS hay cookie; và **Application → Cookies / Service Workers** để biết cookie nào thực sự được nhận.
-7. Lặp lại với tài khoản và trạng thái cache khác. Khi kết luận một header còn thiếu, xác nhận đã chọn **đúng response** trước.
+1. Open DevTools → **Network**; enable **Preserve log** to keep the redirect chain. Enable **Disable cache** when testing a fresh response directly, then **turn it back off** to inspect cache hits and revalidation.
+2. Reload the page using the production/staging URL **through the exact domain and TLS termination** used in reality. Select the request with **Type = document** to read the HTML's CSP, HSTS, COOP, and COEP.
+3. Open **Headers → Response Headers** to inspect the headers that reached the browser; cross-check **Status Code**, **Request URL**, **Request Headers**, and **Remote Address** when the browser provides them.
+4. Inspect every 301/302/307/308 request, not just the final HTML page; record `Location`, `Set-Cookie`, and headers at each hop.
+5. Watch for **from memory cache**, **from disk cache**, **ServiceWorker**, or **304** indicators. A response displayed on screen might not have come from the origin during the current load.
+6. Check **Console** to verify whether the browser blocked scripts, styles, frames, CORS, or cookies; and check **Application → Cookies / Service Workers** to see which cookies were actually stored.
+7. Repeat with a different account and cache state. Before concluding a header is missing, confirm you selected **the right response** first.
 
-Lưu ý về `304 Not Modified`: browser có thể kết hợp metadata của 304 với **response 200 đã lưu trước đó** theo HTTP caching. Không nên chỉ nhìn 304 hiện tại rồi suy luận toàn bộ header của tài nguyên đã dùng. Kiểm tra response 200 ban đầu, giá trị trong cache và hành vi sau revalidation; thử tải bằng profile mới hoặc sau khi xóa cache.
+Note on `304 Not Modified`: the browser may combine metadata from the 304 with a **previously stored 200 response** according to HTTP caching rules. Do not look only at the current 304 and infer all headers of the used resource. Check the initial 200 response, cached values, and post-revalidation behavior; test in a clean profile or after clearing the cache.
 
-Khi trang có Service Worker, script có thể cung cấp response từ cache hoặc logic riêng. Cần thử cả trạng thái Service Worker đang kiểm soát trang và khi bỏ qua Service Worker trong DevTools, nếu nghiệp vụ cho phép. **Disable cache** ở tab Network không thay thế hoàn toàn việc kiểm tra Cache Storage của Service Worker.
+When a page uses a Service Worker, its script can serve responses from cache or custom logic. Test both with the Service Worker controlling the page and with Service Worker bypassed in DevTools, if business logic allows. **Disable cache** in the Network tab does not fully replace inspecting Service Worker Cache Storage.
 
-### 4.2. HTTP client là bằng chứng bổ trợ, không thay browser
+### 4.2. HTTP clients are supporting evidence, not a browser replacement
 
-Từ máy có thể truy cập endpoint, ví dụ:
+From a machine that can reach the endpoint, for example:
 
 ```bash
-# Xem response headers và giữ tất cả redirect
+# View response headers and preserve all redirects
 curl --silent --show-error --location \
   --dump-header headers.txt \
   --output /dev/null \
   https://app.example.test/account
 
-# Kiểm tra một request OPTIONS preflight với origin rõ ràng
+# Inspect an OPTIONS preflight request with an explicit origin
 curl --silent --show-error --include \
   --request OPTIONS https://api.example.test/api/profile \
   --header "Origin: https://app.example.test" \
   --header "Access-Control-Request-Method: GET"
 ```
 
-Đây là lệnh minh họa trên shell POSIX; điều chỉnh cách viết đường dẫn và xuống dòng nếu dùng PowerShell. Không đưa cookie/session/token production vào một lệnh được lưu trong lịch sử shell; dùng tài khoản thử và cách lưu bí mật phù hợp.
+These are illustrative commands for a POSIX shell; adjust path syntax and line continuations if using PowerShell. Never put production cookies/sessions/tokens into a command saved in shell history; use test accounts and appropriate secret storage.
 
-Khi dùng `curl`, cần chú ý:
+When using `curl`, keep in mind:
 
-- `curl -I` gửi **HEAD**, có thể đi qua route hoặc quy tắc CDN khác với `GET`; nên so sánh GET khi debug trang HTML.
-- `curl --location` theo redirect và ghi response theo từng chặng, nhưng không mô phỏng đầy đủ cookie jar, Service Worker, CORS hay CSP của browser.
-- CORS là chính sách được **trình duyệt** thực thi; một HTTP client có thể đọc response dù frontend JavaScript bị CORS từ chối.
-- Kết quả có thể thay đổi theo `User-Agent`, `Accept-Encoding`, `Origin`, `Cookie`, `Sec-Fetch-*`, geo/POP và trạng thái cache.
-- Đường kiểm tra trực tiếp origin, nếu được cho phép trong môi trường nội bộ, có thể dùng để khoanh vùng lỗi; nó **không phải** bằng chứng cho header nhận được trên production domain qua CDN.
+- `curl -I` sends **HEAD**, which may follow a different route or CDN rule than `GET`; compare against GET when debugging HTML pages.
+- `curl --location` follows redirects and prints responses per hop, but it does not fully simulate a browser's cookie jar, Service Worker, CORS, or CSP.
+- CORS is a policy enforced by **the browser**; an HTTP client can read a response even when frontend JavaScript is blocked by CORS.
+- Results can vary by `User-Agent`, `Accept-Encoding`, `Origin`, `Cookie`, `Sec-Fetch-*`, geo/POP, and cache status.
+- A direct-to-origin test path, if permitted in an internal environment, can help isolate faults; it is **not** evidence for the headers received on the production domain through a CDN.
 
-### 4.3. So sánh ba lớp theo một mẫu cố định
+### 4.3. Comparing three layers with a consistent template
 
-Ví dụ bảng chẩn đoán cho `GET /account`:
+Example diagnostic table for `GET /account`:
 
-| Header | Origin (kiểm thử integration) | Edge (HTTP client qua CDN) | Browser (request document) | Nhận định |
+| Header | Origin (integration test) | Edge (HTTP client via CDN) | Browser (document request) | Assessment |
 | --- | --- | --- | --- | --- |
-| `Content-Security-Policy` | Có `script-src 'self'` | Có hai chính sách | Hai chính sách cùng enforce | Script có thể bị chặn thêm; kiểm tra CDN inject. |
-| `Strict-Transport-Security` | Có trên HTTPS | Thiếu khi 302 đầu tiên | Browser nhận trên 200 cuối | Kiểm tra tất cả phản hồi HTTPS và chính sách redirect. |
-| `Cache-Control` | `private, no-store` | Thay thành `public, max-age=600` | 200 từ edge cache | Nguy cơ cache dữ liệu theo tài khoản, phải xử lý ngay. |
-| `Set-Cookie` | Đúng `Secure; HttpOnly` | Có nhưng `Path` đã đổi | Browser từ chối/lưu sai scope | Kiểm tra rewrite cookie và tab Application. |
-| `Access-Control-Allow-Origin` | Trả đúng origin được phép | Cache giữ giá trị của origin khác | Browser chặn CORS | Kiểm tra cache key, `Vary: Origin` và logic edge. |
+| `Content-Security-Policy` | Has `script-src 'self'` | Has two policies | Both policies enforced | Scripts may be blocked further; check CDN header injection. |
+| `Strict-Transport-Security` | Present on HTTPS | Missing on initial 302 | Browser receives on final 200 | Check all HTTPS responses and redirect policies. |
+| `Cache-Control` | `private, no-store` | Replaced with `public, max-age=600` | 200 from edge cache | Risk of caching user-specific data; must fix immediately. |
+| `Set-Cookie` | Correct `Secure; HttpOnly` | Present, but `Path` changed | Browser rejects/stores wrong scope | Check cookie rewriting and the Application tab. |
+| `Access-Control-Allow-Origin` | Returns allowed origin | Cache retains another origin's value | Browser blocks CORS | Check cache key, `Vary: Origin`, and edge logic. |
 
-Bảng này là **tình huống minh họa**, không phản ánh hệ thống thực nào. Đọc nó theo chiều từ trái sang phải giúp xác định chặng đầu tiên phát sinh khác biệt.
+This table is an **illustrative scenario**, not reflective of any real system. Reading it from left to right helps pinpoint the first stage where divergence occurs.
 
-## 5. HSTS và HTTPS: chẩn đoán lỗi ở TLS termination
+## 5. HSTS and HTTPS: Diagnosing TLS Termination Issues
 
-### 5.1. Trình duyệt chỉ chấp nhận HSTS từ HTTPS tin cậy
+### 5.1. Browsers only accept HSTS over trusted HTTPS
 
-Ví dụ header:
+Example header:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-HSTS thông báo trình duyệt chỉ kết nối bằng HTTPS với host đã nhận chính sách trong thời hạn quy định. Chỉ thị `includeSubDomains` ảnh hưởng các subdomain; chỉ bật sau khi xác minh mọi subdomain liên quan có HTTPS phù hợp. `preload` là cam kết rộng và dài hạn, cần quy trình đánh giá riêng trước khi đăng ký danh sách preload của browser.
+HSTS instructs the browser to connect only over HTTPS to the host that issued the policy for the specified duration. The `includeSubDomains` directive affects subdomains; enable it only after verifying that all relevant subdomains support HTTPS properly. `preload` is a broad, long-term commitment that requires a separate review process before submitting to browser preload lists.
 
-Một trang chỉ gửi HSTS trên HTTP không tạo được bảo đảm HSTS. Khi browser đã nhớ chính sách HSTS, yêu cầu HTTP có thể được nâng cấp nội bộ thành HTTPS, đôi khi DevTools thể hiện chuyển hướng nội bộ; đó không nhất thiết là `301` do máy chủ tạo. Kiểm tra trên profile mới nếu cần phân biệt chính sách đã lưu và header của response vừa nhận.
+A page that sends HSTS only over HTTP does not establish HSTS protection. Once the browser remembers an HSTS policy, HTTP requests can be upgraded internally to HTTPS, which DevTools sometimes shows as an internal redirect; that is not necessarily a server-generated `301`. Test with a fresh profile if you need to separate cached policy from the response header just received.
 
-### 5.2. Reverse proxy kết thúc TLS, Spring thấy HTTP
+### 5.2. Reverse proxy terminates TLS, Spring sees HTTP
 
-Một mô hình phổ biến:
+A common topology:
 
 ```text
-Browser --HTTPS--> CDN/load balancer --HTTP nội bộ--> Spring Boot
+Browser --HTTPS--> CDN/load balancer --internal HTTP--> Spring Boot
 ```
 
-Nếu ứng dụng nhìn request là `http` và chưa xử lý forwarded headers từ proxy tin cậy, nó có thể:
+If the application sees the request as `http` and is not configured to process forwarded headers from a trusted proxy, it may:
 
-- Không thêm HSTS khi Spring Security chỉ ghi header cho **secure request**.
-- Tạo redirect `Location: http://...` thay vì HTTPS, gây vòng lặp redirect hoặc mixed content.
-- Đặt scheme sai trong URL tuyệt đối, liên quan callback OAuth/OIDC, cookie hoặc redirect sau login.
-- Ghi nhận `request.isSecure() == false` dù trình duyệt đã dùng HTTPS.
+- Omit HSTS when Spring Security only writes the header for a **secure request**.
+- Generate `Location: http://...` redirects instead of HTTPS, causing redirect loops or mixed content.
+- Put the wrong scheme in absolute URLs affecting OAuth/OIDC callbacks, cookies, or post-login redirects.
+- Report `request.isSecure() == false` even though the browser used HTTPS.
 
-Spring Boot có thể cấu hình xử lý forwarded headers, tùy hạ tầng và servlet/reactive stack:
+Spring Boot can be configured to process forwarded headers, depending on infrastructure and servlet/reactive stack:
 
 ```properties
-# Ví dụ khi ứng dụng đứng sau reverse proxy tin cậy có chuẩn hóa header:
+# Example when the application sits behind a trusted reverse proxy that normalizes headers:
 server.forward-headers-strategy=framework
 ```
 
-Ở Servlet, Spring có cơ chế `ForwardedHeaderFilter`; ở WebFlux có `ForwardedHeaderTransformer`. Tùy container, `server.forward-headers-strategy=native` cũng là một lựa chọn khi nền tảng hỗ trợ. **Không tự động tin** giá trị `Forwarded` hoặc `X-Forwarded-Proto` từ Internet. Proxy ở biên cần loại bỏ giá trị do client gửi, sau đó đặt đúng scheme/host/port thực tế; origin chỉ chấp nhận đường vào từ proxy được tin cậy.
+In Servlet stacks, Spring provides `ForwardedHeaderFilter`; in WebFlux, `ForwardedHeaderTransformer`. Depending on the container, `server.forward-headers-strategy=native` is also an option when supported by the platform. **Never blindly trust** `Forwarded` or `X-Forwarded-Proto` values coming from the Internet. The edge proxy must strip client-supplied values and set the actual external scheme/host/port; the origin should accept inbound traffic only from trusted proxies.
 
-Nếu có chuỗi CDN → proxy → Spring qua nhiều hop, `X-Forwarded-Proto` phải phản ánh scheme **của request bên ngoài** và nằm trong chuỗi tin cậy đã kiểm soát. Việc proxy cuối cùng ghi `X-Forwarded-Proto: http` chỉ vì kết nối từ CDN tới proxy là HTTP có thể làm sai kết quả.
+If there is a multi-hop chain such as CDN → proxy → Spring, `X-Forwarded-Proto` must reflect the scheme **of the external request** within a controlled trust chain. Having the final proxy overwrite `X-Forwarded-Proto: http` simply because the connection from the CDN to that proxy used HTTP can produce the wrong result.
 
-**Phép thử:** gọi trang qua domain HTTPS, kiểm tra `Strict-Transport-Security` trên response browser; kiểm tra redirect `Location`; ở môi trường test, đối chiếu nhận thức secure của backend và forwarded headers sau proxy. Không sửa bằng cách tự gắn `Strict-Transport-Security` lên mọi HTTP response.
+**Test:** request the page via the HTTPS domain, inspect `Strict-Transport-Security` on the browser response; check redirect `Location` headers; in test environments, verify the backend's secure-request awareness and forwarded headers after the proxy. Do not work around this by attaching `Strict-Transport-Security` to every plain HTTP response.
 
-## 6. CSP, X-Frame-Options và các header phòng vệ: ai ghi giá trị cuối?
+## 6. CSP, X-Frame-Options, and Defensive Headers: Who Writes the Final Value?
 
-### 6.1. Header mặc định và header cần tự cấu hình
+### 6.1. Default headers vs. headers you must configure yourself
 
-Spring Security thường cung cấp các header mặc định phù hợp cho Servlet/Reactive, như `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control` và HSTS trên HTTPS. **CSP không phải chính sách mặc định được tự suy ra cho mọi ứng dụng**: nhóm phát triển phải định nghĩa và kiểm thử nguồn script/style/frame hợp lệ.
+Spring Security typically provides sensible default headers for Servlet and Reactive apps, such as `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control`, and HSTS on HTTPS. **CSP is not a default policy that can be auto-inferred for every application**: the engineering team must define and test valid sources for scripts, styles, and frames.
 
-Ví dụ một tài liệu HTML có:
+Example HTML document headers:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'
@@ -195,38 +195,38 @@ X-Frame-Options: DENY
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Các header trên chỉ là ví dụ. Nếu trang dùng inline script, CDN riêng, OAuth popup, iframe hoặc font cross-origin thì CSP cần được thiết kế theo tài nguyên thực; không nên mở `unsafe-inline` hoặc `*` hàng loạt chỉ để bỏ lỗi Console.
+These headers are examples only. If a page uses inline scripts, a separate CDN, OAuth popups, iframes, or cross-origin fonts, CSP must be designed around actual resources; do not broadly open `unsafe-inline` or `*` just to silence Console errors.
 
-### 6.2. CSP bị thêm hai lần không đồng nghĩa bản sau thay bản trước
+### 6.2. Adding CSP twice does not mean the second replaces the first
 
-Giả sử ứng dụng gửi:
+Suppose the application sends:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.test
 ```
 
-CDN lại chèn:
+And the CDN also injects:
 
 ```http
 Content-Security-Policy: default-src 'none'; script-src 'self'
 ```
 
-Browser có thể thực thi **cả hai chính sách**. Script từ `cdn.example.test` được ứng dụng cho phép vẫn bị chính sách CDN từ chối. Điều tra cần kiểm tra danh sách header và giá trị thực, không chỉ một dòng đơn lẻ trong một công cụ hiển thị.
+The browser can enforce **both policies**. Scripts from `cdn.example.test` permitted by the application are still rejected by the CDN's policy. Investigation must inspect the full list of headers and their actual values, not just a single row in one display view.
 
-Tương tự, CSP `frame-ancestors` trên **trang được nhúng** và `X-Frame-Options` có thể quyết định khả năng render iframe; trong khi `frame-src` trên **trang nhúng** quyết định được tải iframe từ đâu. Nếu edge chèn `X-Frame-Options: DENY` cho một endpoint cần được nhúng, có thể phá vỡ tích hợp dù ứng dụng đã thiết kế `frame-ancestors` phù hợp.
+Similarly, CSP `frame-ancestors` on the **embedded page** and `X-Frame-Options` can govern whether iframe rendering is allowed; meanwhile `frame-src` on the **embedding page** governs which iframe origins may be loaded. If the edge injects `X-Frame-Options: DENY` on an endpoint meant to be embedded, it can break integration even if the application already configured an appropriate `frame-ancestors` directive.
 
-Header `Content-Security-Policy-Report-Only` dùng để quan sát vi phạm mà chưa enforce, hữu ích khi triển khai chính sách mới qua CDN. Không xem việc chỉ có header report-only là bằng chứng ứng dụng đã chặn nguồn nguy hiểm.
+The `Content-Security-Policy-Report-Only` header lets you observe violations without enforcing them, which is useful when rolling out a new policy through a CDN. Do not treat the presence of a report-only header alone as proof that the application blocks dangerous sources.
 
-### 6.3. COOP, COEP và CORP cũng có thể hỏng tại edge
+### 6.3. COOP, COEP, and CORP can also break at the edge
 
-Một tài liệu cần cross-origin isolation thường phải có bộ điều kiện phù hợp như:
+A document requiring cross-origin isolation typically needs a compatible combination such as:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Trong browser, đo:
+In the browser, check:
 
 ```javascript
 ({
@@ -235,13 +235,13 @@ Trong browser, đo:
 })
 ```
 
-Nếu CDN chỉ chèn COOP mà không có COEP, trang thường không đạt `crossOriginIsolated === true`. Nếu chèn `COEP: require-corp` bất ngờ, ảnh, font, script hoặc iframe bên thứ ba có thể bị chặn vì thiếu CORS/CORP phù hợp. Nếu chèn `COOP: same-origin` lên route đăng nhập qua popup, liên kết `window.opener` có thể bị cắt. Chính sách nên theo **loại response và route**, được kiểm tra trong browser thực.
+If the CDN injects only COOP without COEP, the page generally will not achieve `crossOriginIsolated === true`. If `COEP: require-corp` is injected unexpectedly, third-party images, fonts, scripts, or iframes may be blocked due to missing CORS/CORP headers. If `COOP: same-origin` is applied to a popup-based login route, the `window.opener` reference may be severed. Policies should be scoped by **response type and route**, and verified in a real browser.
 
-## 7. CORS và CDN cache: header có thể hợp lệ cho origin A nhưng sai cho origin B
+## 7. CORS and CDN Caching: A Header Valid for Origin A Can Break Origin B
 
-### 7.1. Origin được cho phép phải khớp với request
+### 7.1. The allowed origin must match the request
 
-Giả sử SPA ở `https://app.example.test` gọi API tại `https://api.example.test`. Hai trang khác origin, dù có thể cùng site. Response API có thể trả:
+Suppose a SPA at `https://app.example.test` calls an API at `https://api.example.test`. The two are different origins, even though they may be same-site. The API response might return:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -249,25 +249,25 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Đối với credentialed cross-origin `fetch`, trình duyệt yêu cầu `Access-Control-Allow-Origin` là **origin cụ thể**, không phải `*`; `Access-Control-Allow-Credentials: true` và cấu hình credential/request cookie phải phù hợp. Các yêu cầu preflight còn cần kiểm tra method, header được phép và cách cache `OPTIONS`.
+For credentialed cross-origin `fetch` requests, the browser requires `Access-Control-Allow-Origin` to be a **specific origin**, not `*`; `Access-Control-Allow-Credentials: true` and credential/cookie settings must also align. Preflight requests additionally require checking allowed methods, allowed headers, and `OPTIONS` caching behavior.
 
-CORS không xác thực người dùng và không thay thế CSRF. Nếu browser tự động gửi cookie phiên, ứng dụng vẫn cần kiểm tra CSRF cho thao tác thay đổi trạng thái theo mô hình đã chọn.
+CORS does not authenticate users and does not replace CSRF protection. If the browser automatically sends a session cookie, the application still needs CSRF verification for state-changing operations under its chosen protection model.
 
-### 7.2. CDN cache nhầm biến thể CORS
+### 7.2. CDN accidentally caching the wrong CORS variant
 
-Một sự cố thường gặp:
+A common incident:
 
-1. Request từ `https://app.example.test` tới `/api/catalog` được server phản hồi với `Access-Control-Allow-Origin: https://app.example.test`.
-2. CDN cache response chỉ theo URL mà không phân biệt `Origin`.
-3. Request từ một origin khác nhận lại cùng header; trình duyệt origin thứ hai thấy header không khớp và chặn JavaScript đọc response.
+1. A request from `https://app.example.test` to `/api/catalog` receives `Access-Control-Allow-Origin: https://app.example.test` from the server.
+2. The CDN caches the response keyed only by URL without distinguishing `Origin`.
+3. A request from another origin receives the same cached header; the second origin's browser sees a mismatch and blocks JavaScript from reading the response.
 
-Nếu server quyết định ACAO theo `Origin`, response cần `Vary: Origin` theo ngữ nghĩa HTTP và cấu hình CDN cần **thực sự giữ đúng biến thể trong cache key hoặc bypass cache**. Không giả định mọi CDN đều tự động tuân thủ `Vary: Origin`. Chú ý biến thể preflight theo `Access-Control-Request-Method` và `Access-Control-Request-Headers` khi hệ thống/cache cần phân biệt chúng.
+If the server varies ACAO by `Origin`, the response needs `Vary: Origin` for proper HTTP semantics, and the CDN configuration must **actually include that variance in the cache key or bypass caching**. Never assume every CDN honors `Vary: Origin` automatically. Also watch preflight variation by `Access-Control-Request-Method` and `Access-Control-Request-Headers` when systems or caches must distinguish them.
 
-Không sửa bằng cách phản chiếu mọi `Origin` không kiểm soát rồi gắn `Access-Control-Allow-Credentials: true`. Phải duy trì danh sách origin đáng tin cậy và chính sách quyền truy cập ở server.
+Never "fix" this by reflecting arbitrary unvalidated `Origin` headers alongside `Access-Control-Allow-Credentials: true`. Maintain an explicit allowlist of trusted origins and enforce authorization on the server.
 
-### 7.3. Spring Security Servlet: tích hợp CORS trước authorization
+### 7.3. Spring Security Servlet: integrating CORS before authorization
 
-Ví dụ bean minh họa cho API được gọi từ một frontend được phép:
+Illustrative bean configuration for an API called by an allowed frontend:
 
 ```java
 import java.util.List;
@@ -309,90 +309,90 @@ class ApiCorsSecurityConfig {
 }
 ```
 
-Đây là mẫu cho ứng dụng Servlet; endpoint business, form login, CSRF repository và cách xác thực phải được cấu hình theo dự án. `http.cors(...)` phối hợp xử lý preflight để request `OPTIONS` hợp lệ không bị authentication filter từ chối trước khi CORS được xử lý. Không tắt CSRF chỉ vì muốn `POST` cross-origin hoạt động.
+This is a sample for Servlet applications; business endpoints, form login, CSRF repositories, and authentication mechanisms must be configured according to the project. `http.cors(...)` coordinates preflight handling so valid `OPTIONS` requests are not rejected by authentication filters before CORS is processed. Do not disable CSRF just to make cross-origin `POST` requests work.
 
-Với Spring Security WebFlux, dùng cấu hình CORS tương ứng trong `ServerHttpSecurity.cors(...)` và `CorsConfigurationSource`/WebFlux layer thích hợp; chính sách ở edge vẫn cần kiểm tra như Servlet. Nếu hệ thống có gateway CORS riêng, thống nhất tầng chịu trách nhiệm thay vì để cả gateway và ứng dụng sinh ACAO mâu thuẫn.
+With Spring Security WebFlux, use the corresponding CORS configuration in `ServerHttpSecurity.cors(...)` and `CorsConfigurationSource`/WebFlux layers; edge policies still require verification just like Servlet apps. If the architecture already has gateway-level CORS handling, standardize on a single responsible tier rather than letting both gateway and application emit conflicting ACAO headers.
 
-## 8. Cookie, session và CSRF khi response đi qua proxy
+## 8. Cookies, Sessions, and CSRF When Responses Traverse a Proxy
 
-### 8.1. Set-Cookie là header đặc biệt
+### 8.1. Set-Cookie is a special header
 
-Một phản hồi đăng nhập có thể gửi nhiều header `Set-Cookie` riêng biệt:
+A login response can emit multiple separate `Set-Cookie` headers:
 
 ```http
 Set-Cookie: JSESSIONID=abc; Path=/; Secure; HttpOnly; SameSite=Lax
-Set-Cookie: APP_THEME=dark; Path=/; Secure; SameSite=Lax
+Set-Cookie: APP_THEME=dark; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Không tự gom nhiều `Set-Cookie` vào một dòng phân tách bằng dấu phẩy. Cookie có thể chứa thuộc tính ngày hết hạn có dấu phẩy, và HTTP xử lý `Set-Cookie` như một trường đặc biệt. Đọc từng header trong Network và kiểm tra kết quả cookie jar ở Application.
+Do not fold multiple `Set-Cookie` headers into a single comma-separated line. Cookies can contain expiration date attributes with commas, and HTTP treats `Set-Cookie` as a special case. Inspect each header individually in Network and check the resulting cookie jar in Application.
 
-Proxy có thể rewrite `Domain` hoặc `Path`, xóa `Secure`, chèn cookie load-balancer, hoặc thay redirect. Các cấu hình này tác động đến việc browser có gửi cookie sau login/logout và liệu cookie có đi tới đúng origin hay không. Khi kết thúc TLS tại edge, backend hiểu sai scheme cũng có thể ảnh hưởng việc tạo URL/cookie.
+Proxies may rewrite `Domain` or `Path`, strip `Secure`, inject load-balancer cookies, or alter redirects. These settings affect whether the browser sends cookies after login/logout and whether cookies reach the intended origin. When TLS terminates at the edge, a backend misunderstanding the scheme can also affect generated URLs and cookie attributes.
 
-Browser có thể **từ chối Set-Cookie** dù Network thể hiện server đã gửi nó: cookie có `SameSite=None` mà thiếu `Secure`, domain không hợp lệ, bối cảnh third-party bị chặn, hoặc chính sách bảo mật khác của trình duyệt. `Set-Cookie` cũng không phải header mà frontend JavaScript được tự do đọc qua `fetch`: nó thuộc nhóm forbidden response-header name.
+The browser may **reject `Set-Cookie`** even when Network shows the server sent it: a cookie with `SameSite=None` missing `Secure`, an invalid domain, blocked third-party context, or other browser security policies. Nor can frontend JavaScript freely read `Set-Cookie` via `fetch`: it is a forbidden response-header name.
 
-### 8.2. Những điều cần kiểm sau login và logout
+### 8.2. What to verify after login and logout
 
-| Luồng | Response cần quan sát | Hành vi browser cần kiểm |
+| Flow | Responses to observe | Browser behavior to verify |
 | --- | --- | --- |
-| `GET /login` | CSP, cache, HSTS, cookie CSRF nếu có | Form nhận token hợp lệ; HTML không bị cache sai. |
-| `POST /login` | 302/303, `Location`, `Set-Cookie`, HSTS qua HTTPS | Session ID sau login hợp lệ; cookie có thuộc tính phù hợp. |
-| `GET /account` | `Cache-Control`, `Vary`, CSP, các security headers | Người A không thấy HTML của người B qua cache/back navigation. |
-| `POST /logout` | Redirect/status, cookie hết hạn, `Clear-Site-Data` nếu cấu hình | Session cũ không xác thực lại được; cookie và data client được dọn theo chính sách. |
-| `POST /api/update` từ frontend hợp lệ | Preflight (nếu có), CORS, CSRF, status | Yêu cầu hợp lệ hoạt động; thiếu CSRF bị từ chối khi cơ chế CSRF yêu cầu. |
+| `GET /login` | CSP, cache, HSTS, CSRF cookie if used | Form receives a valid token; HTML is not cached improperly. |
+| `POST /login` | 302/303, `Location`, `Set-Cookie`, HSTS over HTTPS | Post-login session ID is valid; cookies carry appropriate attributes. |
+| `GET /account` | `Cache-Control`, `Vary`, CSP, security headers | User A does not see User B's HTML via cache or back navigation. |
+| `POST /logout` | Redirect/status, expired cookies, `Clear-Site-Data` if configured | Old session can no longer authenticate; cookies and client data are cleared per policy. |
+| `POST /api/update` from allowed frontend | Preflight (if applicable), CORS, CSRF, status | Valid request succeeds; missing CSRF is rejected when CSRF protection requires it. |
 
-Đặc biệt, sau logout người dùng có thể vẫn thấy trang cũ qua history/DOM hoặc HTTP cache, dù session server đã bị vô hiệu hóa. **Không đánh giá logout chỉ qua việc cookie biến mất hay UI chuyển trang**: phải gửi lại credential cũ vào endpoint bảo vệ trong môi trường test và xác nhận bị từ chối.
+In particular, after logout a user might still see an old page via browser history/DOM or HTTP cache even though the server session was invalidated. **Do not evaluate logout solely by seeing cookies disappear or the UI navigate**: replay the old credentials against a protected endpoint in a test environment and confirm it is rejected.
 
-### 8.3. Cache authenticated content: rủi ro phải xử lý trước
+### 8.3. Caching authenticated content: a high-priority risk
 
-Một response HTML hoặc API có dữ liệu riêng của người dùng thường cần ngăn shared cache lưu và phát lại, ví dụ:
+An HTML or API response containing user-specific data usually needs to prevent shared caches from storing and replaying it, for example:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-`no-store` yêu cầu cache không lưu response; `private` chỉ dành cho private cache và không cho shared cache lưu. Tuy nhiên, nếu CDN có quy tắc “cache everything” bỏ qua header origin hoặc dùng cache key sai, người dùng khác có thể nhận nội dung riêng tư. Đây là lỗi nghiêm trọng dù tất cả CSP/HSTS đều có mặt.
+`no-store` instructs caches not to store the response; `private` restricts caching to private caches and forbids shared caches from storing it. However, if a CDN has a "cache everything" rule that ignores origin headers or uses an improper cache key, other users may receive private content. That is a severe bug even if all CSP/HSTS headers are present.
 
-Phép thử thực tế cần:
+Real-world testing should:
 
-1. Đăng nhập user A, tải trang private và nhận diện giá trị giả lập không nhạy cảm dành riêng cho A.
-2. Đăng nhập user B trên browser context khác, tải cùng URL qua cùng edge.
-3. So sánh nội dung/status/header; không chấp nhận lộ dữ liệu A cho B hoặc anonymous.
-4. Lặp lại với cache hit, cache miss và 304 nếu endpoint sử dụng caching có điều kiện.
-5. Đối chiếu cấu hình cache key và quy tắc bypass dựa trên `Cookie`/Authorization, cùng header thực nhận được. Không coi sự hiện diện của `Vary: Cookie` là phương án an toàn duy nhất cho dữ liệu riêng tư.
+1. Sign in as User A, load the private page, and identify a non-sensitive synthetic marker specific to A.
+2. Sign in as User B in a separate browser context and load the same URL through the same edge.
+3. Compare body/status/headers; zero leakage of A's data to B or anonymous callers is acceptable.
+4. Repeat across cache hit, cache miss, and 304 if the endpoint uses conditional caching.
+5. Cross-check cache-key configuration and bypass rules based on `Cookie`/`Authorization`, along with the headers actually received. Do not rely on `Vary: Cookie` alone as the sole safeguard for private data.
 
-Đối với tài nguyên tĩnh phiên bản hóa không chứa dữ liệu cá nhân, chính sách `public, max-age=...` hoặc `immutable` có thể phù hợp. Không áp dụng chính sách no-store cho mọi ảnh/font/JS một cách máy móc vì làm mất hiệu quả CDN mà không cải thiện các dữ liệu riêng tư tương ứng.
+For versioned static assets containing no personal data, `public, max-age=...` or `immutable` may be appropriate. Do not mechanically apply `no-store` to every image, font, and JS file, as that sacrifices CDN efficiency without improving protection for private data.
 
-## 9. Các response không đi qua ứng dụng cũng cần header
+## 9. Responses That Bypass the Application Still Need Headers
 
-Một số response do edge sinh ra trước khi request đến Spring Security:
+Some responses are generated by the edge before a request ever reaches Spring Security:
 
-- Redirect HTTP → HTTPS (301/308), redirect canonical host.
-- 403 từ WAF hoặc rate limiting; 404/5xx từ proxy khi origin down.
-- Response cache hit của CDN, stale content khi origin lỗi.
-- Redirect tới Identity Provider, hoặc error page do gateway viết.
-- 304/revalidation ở edge, asset được trả từ cache tĩnh.
+- HTTP → HTTPS redirects (301/308), canonical host redirects.
+- 403 from WAF or rate limiting; 404/5xx from proxy when the origin is down.
+- CDN cache hits, stale content served during origin outages.
+- Redirects to an Identity Provider, or error pages authored by a gateway.
+- Edge 304/revalidation responses, assets served from static cache.
 
-Với từng response, xác định header nào **cần** xuất hiện theo vai trò của nó. Ví dụ HSTS chỉ có tác dụng khi nhận qua HTTPS; CSP cho document HTML do edge tự sinh có thể cần để bảo vệ trang lỗi; CORS phải phù hợp khi API preflight/response được edge trả; cache header phải tránh lưu thông tin nhạy cảm. Không có một danh sách header giống hệt nhau áp dụng cho mọi loại resource và mọi status.
+For each response, determine which headers **must** appear based on its role. For instance, HSTS only takes effect when received over HTTPS; edge-generated HTML error documents may need CSP to protect error pages; CORS must be accurate when API preflights or responses are served by the edge; cache headers must prevent storing sensitive details. There is no single identical header list for every resource type and every status code.
 
-Trường hợp CDN sửa `Content-Type` hoặc thêm `X-Content-Type-Options: nosniff` có thể khiến script/style bị browser chặn nếu MIME type sai. Khi nhìn thấy lỗi resource tải thất bại, hãy kiểm tra MIME trên **response browser nhận được**, không chỉ server object metadata.
+Cases where the CDN alters `Content-Type` or adds `X-Content-Type-Options: nosniff` can cause browsers to block scripts or styles if the MIME type is wrong. When a resource fails to load, inspect the MIME type on **the response received by the browser**, not just origin object metadata.
 
-Với `Content-Security-Policy` dùng nonce theo request, không được lưu cache hoặc trộn nhầm **HTML có nonce** với header CSP từ request khác. Nonce trong HTML và CSP phải khớp trên cùng response. Nếu HTML được cache cho nhiều lượt tải, cần thiết kế cache policy và cơ chế nonce phù hợp; một nonce bị tái sử dụng lâu dài làm suy yếu mục tiêu chống injection.
+With per-request nonce-based `Content-Security-Policy`, never cache or mix **HTML containing a nonce** with a CSP header from another request. The nonce inside the HTML and the CSP header must match on the same response. If HTML is cached across multiple loads, design caching and nonce handling appropriately; a long-lived reused nonce undermines injection defense.
 
-## 10. Quy trình so sánh origin → proxy/CDN → browser
+## 10. Workflow to Compare Origin → Proxy/CDN → Browser
 
-### Bước 1: Chọn một điểm đo đơn giản, một điểm đo có xác thực
+### Step 1: Pick one simple probe and one authenticated probe
 
-Nên có:
+Include:
 
-- Trang HTML công khai có header xác định để đo CSP/HSTS/XFO.
-- API công khai nhỏ để đo CORS theo `Origin` và preflight.
-- Trang/API yêu cầu session để đo `Set-Cookie`, `Cache-Control`, CSRF và nguy cơ shared cache.
+- A public HTML page with deterministic headers to measure CSP/HSTS/XFO.
+- A small public API to measure CORS by `Origin` and preflight behavior.
+- A session-protected page/API to measure `Set-Cookie`, `Cache-Control`, CSRF, and shared-cache exposure.
 
-Tránh đưa token thật hoặc thông tin cá nhân vào trang chẩn đoán. Trong môi trường test, có thể thêm request ID không nhạy cảm để đối chiếu log.
+Avoid putting real tokens or personal data on diagnostic pages. In test environments, a non-sensitive request ID can be added for log correlation.
 
-### Bước 2: Lấy baseline tại ứng dụng
+### Step 2: Establish a baseline at the application
 
-Chạy kiểm thử Servlet `MockMvc` hoặc Reactive `WebTestClient` xác nhận header do Spring Security sinh ra, theo cấu hình cụ thể. Ví dụ Servlet với một endpoint công khai:
+Run Servlet `MockMvc` or Reactive `WebTestClient` tests confirming the headers emitted by Spring Security under your specific configuration. Servlet example with a public endpoint:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -401,8 +401,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import org.junit.jupiter.api.Test;
 
-// Trong lớp test đã tích hợp MockMvc với Spring Security,
-// endpoint /public/header-check trả 200:
+// In a test class integrating MockMvc with Spring Security,
+// endpoint /public/header-check returns 200:
 @Test
 void servletResponseHasSecurityHeaders() throws Exception {
     mvc.perform(get("/public/header-check").secure(true))
@@ -413,12 +413,12 @@ void servletResponseHasSecurityHeaders() throws Exception {
 }
 ```
 
-Test giả định cấu hình security headers theo chính sách đang dùng và `mvc` được khởi tạo. `secure(true)` mô phỏng request được coi là HTTPS; phải xác nhận HTTPS **thực** tại edge bằng một phép thử khác. Nếu ứng dụng chủ động tắt một header vì có chính sách thay thế, hãy kiểm tra giá trị được mong đợi thay vì ép một mặc định không áp dụng.
+This test assumes security headers follow your active policy and `mvc` is initialized. `secure(true)` simulates a request treated as HTTPS; **real** HTTPS at the edge must still be verified in another check. If the application intentionally disables a header because an alternative policy is in place, assert the expected value rather than forcing an inapplicable default.
 
-Với WebFlux, ví dụ tương đương:
+With WebFlux, an equivalent check looks like:
 
 ```java
-// Trong lớp test có WebTestClient client đã gắn Spring Security:
+// In a test class with WebTestClient client wired with Spring Security:
 client.get()
     .uri("/public/header-check")
     .exchange()
@@ -426,42 +426,42 @@ client.get()
     .expectHeader().valueEquals("X-Content-Type-Options", "nosniff");
 ```
 
-WebFlux test xác minh response của ứng dụng Reactive, không thay thế phép thử qua proxy/CDN.
+The WebFlux test verifies the Reactive application's response; it does not replace testing through the proxy/CDN.
 
-### Bước 3: Gọi qua edge và tìm khác biệt đầu tiên
+### Step 3: Call through the edge and find the first difference
 
-Dùng HTTP client từ mạng kiểm thử qua **domain mà người dùng truy cập**, giữ redirect và ghi header. Nếu có đường direct origin được cho phép, so sánh sau khi đi đúng cơ chế Host/TLS tương ứng. Cần lưu ý một origin trực tiếp có thể không có cùng xử lý forwarded headers và một số redirect sẽ khác; đó là đặc trưng cần giải thích, không mặc định coi mọi khác biệt đều là lỗi.
+Use an HTTP client from a test network through the **domain users actually access**, preserving redirects and logging headers. If a direct-to-origin path is permitted, compare only after supplying matching Host/TLS semantics. Note that hitting an origin directly may lack the same forwarded-header processing and some redirects will differ; that is an expected difference to explain, not automatically a bug.
 
-Ở CDN, kiểm tra các yếu tố biến đổi:
+At the CDN, inspect these sources of variation:
 
-| Vấn đề | Cần đối chiếu |
+| Issue | What to check |
 | --- | --- |
-| Header bị mất | Rule remove/override headers, cache object cũ, response do CDN tự tạo |
-| Header bị trùng | Ứng dụng và edge cùng ghi CSP/CORS/HSTS; cách browser diễn giải từng loại |
-| Header đổi theo cache | Cache key, TTL, `Vary`, bypass auth/cookie, purge/invalidation |
-| Redirect khác origin | Host rewrite, `X-Forwarded-Proto`, canonical domain, OAuth callback |
-| 200 và 304 khác metadata | ETag/Last-Modified, cached 200 ban đầu, cập nhật header sau revalidation |
-| Nhiều POP trả khác nhau | Triển khai rule chưa đồng bộ, rollout, regional configuration |
-| Lỗi chỉ ở user B | Session, cookie scope, CDN vary, WAF rule, authorization |
+| Missing header | Header-removal/override rules, stale cached object, CDN-generated response |
+| Duplicate headers | Both application and edge adding CSP/CORS/HSTS; how the browser interprets each |
+| Header varies with cache | Cache key, TTL, `Vary`, auth/cookie bypass, purge/invalidation |
+| Redirect points to wrong origin | Host rewrite, `X-Forwarded-Proto`, canonical domain, OAuth callback |
+| 200 and 304 differ in metadata | ETag/Last-Modified, initial cached 200, header updates on revalidation |
+| POPs return different results | Unsynchronized rule rollout, phased deployment, regional configuration |
+| Failure affects only User B | Session, cookie scope, CDN vary, WAF rule, authorization |
 
-### Bước 4: Xác minh bằng browser và một hành vi thật
+### Step 4: Verify in the browser with real behavior
 
-Ví dụ: nếu CSP chứa `frame-ancestors 'none'`, thử nhúng trang từ một origin khác và mong browser từ chối. Nếu CORS chỉ cho `https://app.example.test`, thử fetch từ origin đó và từ một origin khác; không chỉ đọc `Access-Control-Allow-Origin`. Nếu HSTS có mặt, thử một profile mới và kiểm tra response HTTPS thực tế. Nếu `Clear-Site-Data` được phát trên logout, xác nhận trạng thái browser sau logout thay vì chỉ assert header.
+For example: if CSP includes `frame-ancestors 'none'`, try framing the page from another origin and expect the browser to block it. If CORS only permits `https://app.example.test`, run `fetch` from that origin and from another origin rather than just reading `Access-Control-Allow-Origin`. If HSTS is enabled, test in a fresh profile and inspect actual HTTPS responses. If `Clear-Site-Data` is sent on logout, verify browser state afterward rather than merely asserting the header.
 
-Đây là điểm phân biệt **header được gửi** và **chính sách được thực thi**.
+This is the line between **headers sent** and **policies enforced**.
 
-## 11. Kiểm thử tự động bằng Playwright
+## 11. Automated Testing with Playwright
 
-Playwright chạy trong trình duyệt thực, phù hợp để kiểm tra response ở edge và hành vi SOP/CORS/CSP/cookie. Những đoạn dưới đây là ví dụ TypeScript dùng `@playwright/test`, giả định có môi trường HTTPS, endpoint và tài khoản test tương ứng. Các đường dẫn, CSP và cookie phải được điều chỉnh theo chính sách dự án; không coi chúng là test đã chạy.
+Playwright runs inside a real browser, making it suitable for verifying edge responses and SOP/CORS/CSP/cookie behavior. The snippets below are TypeScript examples using `@playwright/test`, assuming a working HTTPS environment, endpoints, and test accounts. Paths, CSP directives, and cookie names must be adapted to your project policy; do not treat these snippets as already-executed tests.
 
-### 11.1. Kiểm tra header của document cuối
+### 11.1. Inspecting headers on the final document
 
 ```typescript
 import { test, expect } from "@playwright/test";
 
 const APP = "https://app.example.test";
 
-test("document public nhận đúng security headers tại edge", async ({ page }) => {
+test("public document receives expected security headers at the edge", async ({ page }) => {
   const response = await page.goto(APP + "/public/header-check", {
     waitUntil: "domcontentloaded",
   });
@@ -474,19 +474,19 @@ test("document public nhận đúng security headers tại edge", async ({ page 
   expect(headers["content-security-policy"]).toContain("default-src");
   expect(headers["cache-control"]).toBeDefined();
 
-  // Trên trang thật, kiểm tra CSP không vô tình chặn nội dung hợp lệ.
+  // On the live page, ensure CSP does not accidentally block legitimate content.
   await expect(page.locator("main")).toBeVisible();
 });
 ```
 
-`response.headers()` là ảnh chụp response của request trang đã chọn, còn `page.goto()` thường trả response của navigation cuối sau redirect. Nếu muốn kiểm tra HSTS hoặc cookie trên **redirect đầu**, cần ghi toàn bộ chuỗi request/response chứ không chỉ response cuối.
+`response.headers()` captures the headers of the selected page response, whereas `page.goto()` usually returns the final navigation response after redirects. To check HSTS or cookies on the **initial redirect**, capture the entire request/response chain rather than only the final response.
 
-### 11.2. Thu toàn bộ response của chuỗi redirect
+### 11.2. Capturing every response in a redirect chain
 
 ```typescript
 import { test, expect } from "@playwright/test";
 
-test("ghi nhận redirect và headers ở từng hop", async ({ page }) => {
+test("record redirects and headers at each hop", async ({ page }) => {
   const observed: Array<{
     url: string;
     status: number;
@@ -509,20 +509,20 @@ test("ghi nhận redirect và headers ở từng hop", async ({ page }) => {
 
   await page.goto("https://app.example.test/account");
   expect(observed.length).toBeGreaterThan(0);
-  // Ghi observed vào attachment/test report nếu test lỗi.
+  // Attach observed to the test report if the test fails.
 });
 ```
 
-Mẫu trên chỉ thu response của host ứng dụng, không bao gồm response từ IdP hoặc subdomain khác. Nếu cần toàn chuỗi, mở rộng bộ lọc URL một cách có kiểm soát và loại bỏ dữ liệu nhạy cảm khỏi báo cáo.
+This pattern only captures responses from the application host, excluding responses from an IdP or other subdomains. If you need the full chain, broaden the URL filter carefully and scrub sensitive data from reports.
 
-Để kiểm tra chính xác redirect chain của một navigation cụ thể, có thể đi ngược từ `response.request().redirectedFrom()` trên request đã hoàn tất. Trong test quan trọng, nên xác định **response bắt buộc có header** và assert từng hop thay vì chỉ kiểm tra số lượng response.
+To inspect the exact redirect chain of one specific navigation, walk backwards from `response.request().redirectedFrom()` on the completed request. In critical tests, identify **which response must carry which header** and assert each hop rather than merely checking the response count.
 
-### 11.3. Test CORS bằng trình duyệt, không chỉ HTTP client
+### 11.3. Testing CORS in a real browser, not just an HTTP client
 
 ```typescript
 import { test, expect } from "@playwright/test";
 
-test("origin frontend hợp lệ đọc được API cross-origin", async ({ page }) => {
+test("allowed frontend origin can read cross-origin API", async ({ page }) => {
   await page.goto("https://app.example.test/public/cors-test");
 
   const result = await page.evaluate(async () => {
@@ -537,7 +537,7 @@ test("origin frontend hợp lệ đọc được API cross-origin", async ({ pag
   expect(result.text).toContain("pong");
 });
 
-test("origin không được phép không đọc được API", async ({ page }) => {
+test("disallowed origin cannot read API", async ({ page }) => {
   await page.goto("https://untrusted.example.net/cors-test");
 
   const blocked = await page.evaluate(async () => {
@@ -552,17 +552,17 @@ test("origin không được phép không đọc được API", async ({ page })
 });
 ```
 
-Fixture cần bảo đảm origin giả lập không được allowlist, endpoint có kết quả xác định và không có network failure độc lập. Test negative này xác nhận JavaScript **không đọc được** response; nếu cần biết nguyên nhân là CORS, kiểm tra Console/Network và thử một request cùng URL từ HTTP client để loại trừ lỗi kết nối.
+The test fixture must guarantee that the simulated untrusted origin is not allowlisted, that the endpoint has deterministic output, and that no unrelated network failure occurs. This negative test confirms JavaScript **cannot read** the response; to confirm the reason is CORS, inspect Console/Network and try the same URL from an HTTP client to rule out connectivity issues.
 
-Với API dùng cookie phiên, bổ sung test `credentials: "include"` và kiểm tra CSRF, `SameSite`, `Secure`, ACAO/ACAC, quyền truy cập theo tài khoản. Đừng dùng API công khai làm bằng chứng cho cơ chế credentialed CORS.
+For APIs using session cookies, add tests with `credentials: "include"` and verify CSRF, `SameSite`, `Secure`, ACAO/ACAC, and per-account authorization. Never use a public API as proof of credentialed CORS behavior.
 
-### 11.4. Kiểm tra cache private giữa hai browser context
+### 11.4. Verifying private caching across two browser contexts
 
 ```typescript
 import { test, expect } from "@playwright/test";
 
-test("hai phiên không nhận dữ liệu đã cache của nhau", async ({ browser }) => {
-  // storageState được tạo riêng cho user A và B bằng fixture đăng nhập thật.
+test("two sessions never receive each other's cached data", async ({ browser }) => {
+  // storageState files are generated separately for User A and B by a real login fixture.
   const contextA = await browser.newContext({
     storageState: "auth-user-a.json",
   });
@@ -593,14 +593,14 @@ test("hai phiên không nhận dữ liệu đã cache của nhau", async ({ brow
 });
 ```
 
-Trước khi sử dụng, phải tạo `auth-user-a.json` và `auth-user-b.json` bằng quy trình test bảo mật; file storage state có thể chứa cookie và token, **không đưa vào source control**. Fixture endpoint nên trả marker giả lập khác nhau, không chứa dữ liệu cá nhân. Kiểm tra cả anonymous và cache hit/miss để chứng minh CDN không phát nội dung giữa các danh tính.
+Before use, `auth-user-a.json` and `auth-user-b.json` must be created by your secure test setup; storage state files can hold cookies and tokens, so **do not commit them to source control**. The fixture endpoint should return distinct synthetic markers containing no personal data. Also test anonymous access and cache hit/miss states to prove the CDN does not serve content across identities.
 
-### 11.5. Chụp lỗi chính sách và kiểm tra cookie đã được lưu
+### 11.5. Capturing policy errors and inspecting stored cookies
 
 ```typescript
 import { test, expect } from "@playwright/test";
 
-test("đăng nhập qua edge lưu cookie có Secure/HttpOnly", async ({
+test("login through edge stores cookies with Secure/HttpOnly", async ({
   page,
   context,
 }) => {
@@ -612,91 +612,91 @@ test("đăng nhập qua edge lưu cookie có Secure/HttpOnly", async ({
   });
 
   await page.goto("https://app.example.test/login");
-  // Tại đây thực hiện login của tài khoản test bằng fixture phù hợp.
+  // Perform test-account login here using the appropriate fixture.
 
   const cookies = await context.cookies("https://app.example.test");
   const session = cookies.find((cookie) => cookie.name === "JSESSIONID");
-  // Assert sau khi fixture đã xác thực thành công:
+  // Assert after the fixture has completed authentication successfully:
   expect(session).toBeDefined();
   expect(session!.secure).toBe(true);
   expect(session!.httpOnly).toBe(true);
 
-  // Đính kèm consoleErrors vào report khi có lỗi chức năng;
-  // không phụ thuộc vào nguyên văn thông điệp của một browser.
+  // Attach consoleErrors to the report on functional failure;
+  // do not rely on the exact wording of a single browser engine.
 });
 ```
 
-Đoạn test trên **chỉ đầy đủ sau khi thêm thao tác login** vào vị trí chú thích. Nó phù hợp cho mô hình Servlet session với cookie `JSESSIONID`; nếu dự án dùng tên cookie khác hoặc token stateless, phải thay kỳ vọng. `context.cookies()` cho biết cookie browser đang giữ, khác với việc chỉ đọc `Set-Cookie` do server phát.
+The snippet above is **only complete once the login steps are added** at the comment. It targets a Servlet session model using `JSESSIONID`; if the project uses another cookie name or stateless tokens, adjust expectations accordingly. `context.cookies()` reports cookies currently held by the browser, which differs from only reading `Set-Cookie` emitted by the server.
 
-Không nên assert nguyên văn toàn bộ Console message vì nội dung có thể khác theo engine/version; dùng kết quả hành vi làm điều kiện chính, rồi dùng Console/Network để giải thích lỗi.
+Do not assert the exact wording of full Console messages because phrasing differs by engine and version; use behavioral outcomes as the primary assertion, then use Console/Network to diagnose failures.
 
-## 12. Tình huống chẩn đoán có giá trị thực tế
+## 12. Practical Diagnostic Scenarios
 
-### Tình huống A: CSP chạy đúng trên local nhưng lỗi trên production
+### Scenario A: CSP works locally but breaks in production
 
-**Quan sát:** `MockMvc` thấy `script-src 'self' https://cdn.example.test` nhưng browser production chặn JavaScript của CDN.
+**Observation:** `MockMvc` sees `script-src 'self' https://cdn.example.test`, yet the production browser blocks JavaScript from the CDN.
 
-**Điều tra:** mở response document trên Network, kiểm tra mọi trường `Content-Security-Policy`. CDN có thể bổ sung chính sách `script-src 'self'` làm trình duyệt thực thi cả hai. So sánh cache hit/miss, trang HTML qua redirect và CSP header tại từng hop; nếu dùng nonce, kiểm tra nonce của HTML và header có cùng response hay không.
+**Investigation:** inspect the document response in Network and check every `Content-Security-Policy` field. The CDN may be injecting an additional `script-src 'self'` policy, causing the browser to enforce both. Compare cache hits/misses, HTML pages across redirects, and CSP headers at each hop; if using nonces, check whether the HTML nonce and CSP header came from the same response.
 
-**Xử lý:** giao quyền quản lý CSP rõ ràng cho ứng dụng hoặc edge, thống nhất chính sách theo route và kiểm thử với report-only trước khi enforce. Không thêm `unsafe-inline` theo phản xạ.
+**Resolution:** assign clear ownership of CSP to either the application or the edge, align policies per route, and test with report-only before enforcing. Do not reflexively add `unsafe-inline`.
 
-### Tình huống B: HSTS mất khi chuyển qua load balancer
+### Scenario B: HSTS disappears behind a load balancer
 
-**Quan sát:** ở local HTTPS, HSTS xuất hiện; production HTTPS không có trên document.
+**Observation:** over local HTTPS, HSTS is present; over production HTTPS, it is missing from the document.
 
-**Điều tra:** Spring Security có thể đang nhận request HTTP nội bộ và không nhận scheme HTTPS qua forwarded headers tin cậy. Kiểm tra proxy chain, dấu hiệu redirect sang HTTP, header cuối cùng và chính sách edge; kiểm tra HSTS trên các response HTTPS thay vì request HTTP.
+**Investigation:** Spring Security may be receiving plain internal HTTP requests without recognizing HTTPS via trusted forwarded headers. Check the proxy chain, signs of redirects to HTTP, final headers, and edge policies; check HSTS on HTTPS responses rather than HTTP requests.
 
-**Xử lý:** sửa đường tin cậy cho scheme/host ở TLS termination, cấu hình `server.forward-headers-strategy` phù hợp, kiểm thử lại với domain thật. Không tin `X-Forwarded-Proto` do client tự gửi.
+**Resolution:** fix trust boundaries for scheme/host at TLS termination, configure `server.forward-headers-strategy` appropriately, and retest against the real domain. Never trust client-supplied `X-Forwarded-Proto`.
 
-### Tình huống C: CORS chỉ lỗi khi đổi môi trường hoặc POP
+### Scenario C: CORS fails only when changing environments or POPs
 
-**Quan sát:** từ origin frontend A fetch thành công, từ frontend B thất bại; hoặc cùng origin nhưng một POP trả ACAO khác.
+**Observation:** `fetch` succeeds from frontend origin A and fails from frontend B; or the same origin gets a different ACAO from one POP.
 
-**Điều tra:** server thay ACAO theo `Origin` nhưng CDN cache theo URL. Kiểm tra `Vary: Origin`, cache key, response trên cache hit, và preflight OPTIONS. Nếu response có hai ACAO do gateway và ứng dụng cùng thêm, browser cũng có thể từ chối.
+**Investigation:** the server varies ACAO by `Origin`, but the CDN caches by URL alone. Check `Vary: Origin`, cache keys, responses on cache hits, and `OPTIONS` preflights. If a response has two ACAO headers because both gateway and application added one, the browser may reject it as well.
 
-**Xử lý:** thống nhất tầng phát CORS, giữ allowlist, tách biến thể cache hoặc bypass cache. Test lại trên browser và các POP mục tiêu.
+**Resolution:** standardize which tier emits CORS, preserve the origin allowlist, partition cache keys properly or bypass cache. Retest in the browser across target POPs.
 
-### Tình huống D: Logout thành công nhưng trang cũ của người khác xuất hiện
+### Scenario D: Logout succeeds, yet another user's stale page appears
 
-**Quan sát:** user B nhận HTML chứa marker của user A sau khi A vừa truy cập, dù session của A đã logout.
+**Observation:** User B receives HTML containing User A's marker right after A visited, even though A's session logged out.
 
-**Điều tra:** ưu tiên kiểm tra shared cache CDN cho HTML/API private và cache key; không chỉ xem `JSESSIONID`. Kiểm tra `Cache-Control: private, no-store` tại origin và browser; xác minh edge có quy tắc “cache everything”, stale response hoặc bỏ qua `Cookie`.
+**Investigation:** prioritize checking shared CDN caching for private HTML/APIs and cache keys, not just `JSESSIONID`. Check `Cache-Control: private, no-store` at both origin and browser; check whether the edge has a "cache everything" rule, stale-response serving, or ignores `Cookie`.
 
-**Xử lý:** dừng cache shared cho dữ liệu cá nhân, sửa cache rules và invalidation, kiểm tra lại với hai phiên và anonymous. Đây là lỗi rò rỉ dữ liệu cần ưu tiên cao.
+**Resolution:** disable shared caching for personal data, fix cache rules and invalidation, and retest across two sessions plus anonymous requests. This is a high-priority data-leak bug.
 
-### Tình huống E: 200 OK nhưng trình duyệt vẫn không chạy được resource
+### Scenario E: 200 OK returned, yet the browser still refuses to execute the resource
 
-**Quan sát:** Network báo 200 cho script/image/font nhưng Console báo bị chặn.
+**Observation:** Network shows 200 for a script, image, or font, but Console reports it was blocked.
 
-**Điều tra:** 200 chỉ chứng minh HTTP server trả resource. Browser có thể từ chối do CSP, CORS, CORP/COEP, MIME `nosniff`, mixed content hoặc cookie. Đọc response của **resource** và CSP/COEP của **document**; không chỉ nhìn header của API.
+**Investigation:** 200 only proves the HTTP server returned the resource. The browser can reject it due to CSP, CORS, CORP/COEP, MIME `nosniff`, mixed content, or cookies. Read the response of the **resource** and the CSP/COEP of the **document**, not just API headers.
 
-**Xử lý:** sửa đúng policy và loại tài nguyên. Không tắt CORS, CSP hay COEP trên toàn site nếu chỉ một nguồn cần cấu hình phù hợp.
+**Resolution:** fix the exact policy or resource configuration. Do not turn off CORS, CSP, or COEP site-wide when only one origin needs proper setup.
 
-## 13. Checklist trước khi đưa chính sách qua CDN vào production
+## 13. Pre-Production Checklist for CDN-Fronted Policies
 
-| Nhóm | Câu hỏi xác nhận | Bằng chứng |
+| Category | Verification question | Evidence |
 | --- | --- | --- |
-| HTTPS/HSTS | Browser dùng HTTPS, redirect đúng scheme, HSTS có mặt trên response HTTPS cần thiết? | DevTools Security/Network, kiểm tra cả redirect |
-| CSP/clickjacking | Document cuối có đúng CSP và XFO/`frame-ancestors`, không nhân đôi mâu thuẫn? | Response headers, thử inline/script/frame bị chặn |
-| CORS | Preflight, ACAO, ACAC, `Vary` và cache key đúng theo origin? | API test theo ít nhất hai origin + browser fetch |
-| Cookie/session | Cookie được lưu đúng `Secure`, `HttpOnly`, `SameSite`, Path/Domain; session cũ bị từ chối sau logout? | DevTools Application, request replay an toàn trong test |
-| Cache | HTML/API private không lọt vào shared cache; asset tĩnh vẫn cache phù hợp? | Hai user/browser contexts, cache hit/miss, edge logs |
-| COOP/COEP/CORP | Trang cần cô lập đạt `crossOriginIsolated`; popup/iframe cần thiết còn hoạt động? | Browser runtime và test hành vi |
-| Lỗi ở edge | Trang 403/404/5xx do WAF/CDN có header đúng vai trò và không lộ thông tin? | Kiểm tra response do edge tự sinh |
-| Nhiều đường đi | Cache hit/miss, POP/region, staging/production, browser engines đã được đo? | Ma trận kết quả có request ID và thời điểm |
-| Vận hành | Ai quản lý từng header, thay đổi ở ứng dụng hay edge, cách rollback và theo dõi vi phạm? | Chính sách triển khai và kiểm tra sau phát hành |
+| HTTPS/HSTS | Does the browser use HTTPS, redirect with the right scheme, and include HSTS on required HTTPS responses? | DevTools Security/Network, including all redirects |
+| CSP/clickjacking | Does the final document have the right CSP and XFO/`frame-ancestors` with no conflicting duplicates? | Response headers; test blocked inline/script/frame cases |
+| CORS | Are preflight, ACAO, ACAC, `Vary`, and cache keys accurate per origin? | API tests from at least two origins + browser fetch |
+| Cookies/sessions | Are cookies stored with right `Secure`, `HttpOnly`, `SameSite`, Path/Domain; is the old session rejected after logout? | DevTools Application, safe request replay in tests |
+| Caching | Are private HTML/APIs excluded from shared caches while static assets still cache appropriately? | Two users/browser contexts, cache hit/miss, edge logs |
+| COOP/COEP/CORP | Do pages needing isolation reach `crossOriginIsolated`; do required popups/iframes still work? | Browser runtime and behavioral tests |
+| Edge errors | Do WAF/CDN-generated 403/404/5xx pages have role-appropriate headers and leak no sensitive details? | Inspect edge-generated responses |
+| Coverage across paths | Have cache hit/miss, POP/region, staging/production, and target browser engines been measured? | Result matrix with request IDs and timestamps |
+| Operations | Who owns each header, are changes made at app or edge, and how are rollbacks and violation monitoring handled? | Deployment policy and post-release checks |
 
-Khi kiểm thử phát hiện lỗi, ưu tiên kiểm tra **response browser dùng trong luồng có vấn đề**, sau đó truy ngược qua edge/proxy đến Spring Security. Đừng suy luận từ cấu hình tĩnh rằng chính sách đã có hiệu lực. Với bảo vệ HTTP, nguồn sự thật là **quyền truy cập và hành vi tại trình duyệt**, được xác nhận bằng test ở các tầng có thể đối chiếu.
+When testing uncovers a flaw, prioritize inspecting **the response the browser uses in the failing flow**, then trace backwards through the edge/proxy to Spring Security. Never infer from static configuration alone that a policy is in effect. For HTTP protections, the source of truth is **access control and browser behavior**, confirmed with tests across comparable layers.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): header mặc định, HSTS, CSP và các chính sách ở Servlet.
-- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): chính sách tương ứng trên WebFlux.
-- [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): cấu hình CORS trước Spring Security và tích hợp với `CorsConfigurationSource`.
-- [Spring Boot — How-to Configure a Proxy Server](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.use-behind-a-proxy-server): forwarded headers và cách nhận diện scheme/host sau proxy.
-- [MDN — HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching): `Cache-Control`, revalidation, shared/private cache.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): phạm vi và cách trình duyệt xử lý HSTS.
-- [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy): nhiều chính sách, report-only và hạn chế tài nguyên.
+- [Spring Security — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): default headers, HSTS, CSP, and Servlet policies.
+- [Spring Security — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): corresponding policies for WebFlux.
+- [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): configuring CORS before Spring Security and integrating `CorsConfigurationSource`.
+- [Spring Boot — How-to Configure a Proxy Server](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.use-behind-a-proxy-server): forwarded headers and detecting scheme/host behind a proxy.
+- [MDN — HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching): `Cache-Control`, revalidation, shared/private caches.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): scope and browser handling of HSTS.
+- [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy): multiple policies, report-only mode, and resource restrictions.
 - [MDN — Cross-Origin Resource Sharing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): preflight, credentialed requests, ACAO/ACAC.
-- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): cách browser lưu/từ chối cookie, thuộc tính scope và bảo mật.
-- [Playwright — Network](https://playwright.dev/docs/network): quan sát request/response, sự kiện mạng và test trong trình duyệt.
+- [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): how browsers store/reject cookies, scope and security attributes.
+- [Playwright — Network](https://playwright.dev/docs/network): observing requests/responses, network events, and browser testing.

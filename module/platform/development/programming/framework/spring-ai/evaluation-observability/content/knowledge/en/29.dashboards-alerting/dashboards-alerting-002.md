@@ -1,44 +1,44 @@
-# Theo dõi lưu lượng, độ trễ, lỗi và mức sử dụng token
+# Monitoring Traffic, Latency, Errors, and Token Usage
 
-## 1. Vì sao cần một bộ chỉ số vận hành riêng cho ứng dụng AI?
+## 1. Why AI Applications Need a Dedicated Operational Metrics Set
 
-Một chatbot có thể nhận 500 yêu cầu mỗi phút nhưng chỉ tạo ra 300 câu trả lời thành công. Một yêu cầu khác có thể gọi model ba lần do tool loop, tiêu thụ 8.000 tokens và mất 7 giây. Nếu dashboard chỉ đếm HTTP requests, bạn sẽ không thấy model đang bị gọi nhiều hơn, token usage tăng hay provider bắt đầu timeout.
+A chatbot might receive 500 requests per minute yet produce only 300 successful answers. Another request might call the model three times due to a tool loop, consume 8,000 tokens, and take 7 seconds. If a dashboard only counts HTTP requests, you will miss rising model call volume, increasing token usage, or provider timeouts.
 
-Khi vận hành Spring AI, cần trả lời được bốn câu hỏi:
+When operating Spring AI, you need to answer four questions:
 
-1. **Lưu lượng:** có bao nhiêu yêu cầu đi vào ứng dụng, bao nhiêu ChatClient invocations và bao nhiêu model operations?
-2. **Độ trễ:** người dùng chờ bao lâu, ChatClient mất bao lâu, model provider mất bao lâu?
-3. **Lỗi:** request nào thất bại, lỗi xảy ra ở ứng dụng, model, tool hay retrieval?
-4. **Token usage:** mỗi model dùng bao nhiêu input/output tokens, tốc độ tiêu thụ ra sao và chi phí ước tính thế nào?
+1. **Traffic:** How many requests enter the application, how many ChatClient invocations occur, and how many model operations run?
+2. **Latency:** How long do users wait, how long does ChatClient take, and how long does the model provider take?
+3. **Errors:** Which requests fail, and do errors happen in the application, model, tool, or retrieval layer?
+4. **Token usage:** How many input/output tokens does each model use, at what rate are they consumed, and what is the estimated cost?
 
-Bốn nhóm chỉ số này liên hệ với nhau nhưng có đơn vị đo khác nhau. Một HTTP request có thể gọi nhiều ChatClient invocations; một ChatClient invocation có thể gọi model nhiều lần; mỗi model operation có thể phát sinh nhiều tool calls. Không cộng các count thành một con số “AI requests” chung.
+These four metric groups are related, but they use different units of measurement. One HTTP request can trigger multiple ChatClient invocations; one ChatClient invocation can call a model multiple times; each model operation can spawn multiple tool calls. Do not sum these counts into a single generic "AI requests" number.
 
-Bài thuộc chương **Dashboard và cảnh báo** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+This lesson belongs to the **Dashboards and Alerting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module covers evaluating Spring AI applications with datasets, relevance, fact checking, and RAG/tool calling testing; as well as monitoring metrics, traces, cost, and latency to diagnose regressions across prompt, model, and pipeline versions.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt HTTP requests, ChatClient invocations, model operations và tool executions.
-- Dùng counter, gauge, timer và histogram đúng mục đích.
-- Đo throughput, mean latency, P95/P99, in-flight operations và error ratio.
-- Theo dõi input/output/total tokens theo model và provider.
-- Tính token rate, tokens trên mỗi ChatClient invocation và chi phí ước tính.
-- Viết PromQL cho dashboard và alert.
-- Điều tra provider throttling, timeout, retry, model loop và token spikes.
+- Distinguish HTTP requests, ChatClient invocations, model operations, and tool executions.
+- Use counters, gauges, timers, and histograms for their intended purposes.
+- Measure throughput, mean latency, P95/P99, in-flight operations, and error ratios.
+- Track input/output/total tokens by model and provider.
+- Compute token rates, tokens per ChatClient invocation, and estimated cost.
+- Write PromQL queries for dashboards and alerts.
+- Investigate provider throttling, timeouts, retries, model loops, and token spikes.
 
-## 2. Phân biệt các ranh giới đếm
+## 2. Distinguishing Counting Boundaries
 
-Trước khi tạo dashboard, xác định mỗi metric đếm một sự kiện nào.
+Before building a dashboard, identify which event each metric counts.
 
-| Ranh giới | Một đơn vị được ghi khi nào? | Ví dụ câu hỏi |
+| Boundary | When Is One Unit Recorded? | Example Question |
 |---|---|---|
-| HTTP request | Một request đến endpoint | API nhận bao nhiêu request/giây? |
-| User turn | Một lượt hội thoại logic | Có bao nhiêu yêu cầu mới từ người dùng? |
-| ChatClient invocation | Một lần gọi call() hoặc stream() | ChatClient được gọi bao nhiêu lần? |
-| Model operation | Một lần gọi ChatModel.call() hoặc stream() | Provider nhận bao nhiêu model calls? |
-| Tool execution | Một lần tool thực sự chạy | Công cụ nào được thực thi bao nhiêu lần? |
-| VectorStore operation | Một lần query/add/upsert/delete | Retrieval có tạo thêm tải không? |
+| HTTP request | One request arriving at an endpoint | How many requests/sec does the API receive? |
+| User turn | One logical conversational turn | How many new requests come from users? |
+| ChatClient invocation | One `call()` or `stream()` invocation | How many times is ChatClient called? |
+| Model operation | One `ChatModel.call()` or `stream()` call | How many model calls does the provider receive? |
+| Tool execution | One actual tool run | Which tool ran and how many times? |
+| VectorStore operation | One query/add/upsert/delete call | Is retrieval adding extra load? |
 
-Ví dụ:
+Example:
 
 ~~~text
 1 HTTP request
@@ -49,77 +49,77 @@ Ví dụ:
       1 VectorStore query
 ~~~
 
-Trong ví dụ, API nhận một request, nhưng model được gọi ba lần. Model operations không phải user requests. Nếu ứng dụng tự điều phối vòng lặp bằng nhiều ChatClient calls, một user turn còn có thể tạo nhiều ChatClient invocations.
+In this example, the API receives one request, yet the model is called three times. Model operations are not user requests. If the application orchestrates loops with multiple ChatClient calls, a single user turn can also generate multiple ChatClient invocations.
 
-Hãy giữ từng metric ở đúng ranh giới. Khi muốn tính model operations trung bình trên một ChatClient invocation, dùng tỷ lệ giữa hai counter có cùng scope traffic; không cộng hai count với nhau.
+Keep each metric at its proper boundary. When calculating average model operations per ChatClient invocation, take the ratio of two counters with the same traffic scope; do not add the two counts together.
 
-## 3. Bốn loại metric cần hiểu trước khi viết PromQL
+## 3. Four Metric Types to Understand Before Writing PromQL
 
-Prometheus/Micrometer thường dùng bốn loại metric cơ bản:
+Prometheus and Micrometer commonly use four basic metric types:
 
-| Loại | Đặc tính | Dùng cho |
+| Type | Behavior | Used For |
 |---|---|---|
-| Counter | Chỉ tăng, có thể reset khi process khởi động lại | Tổng requests, errors, tokens |
-| Gauge | Có thể tăng hoặc giảm | In-flight requests, queue depth, memory |
-| Timer | Đo thời gian và số lần event | Latency của ChatClient/model/tool |
-| Histogram | Phân phối các giá trị theo bucket | P50/P95/P99, tỷ lệ nằm trong ngưỡng |
+| Counter | Monotonically increasing; may reset on process restart | Total requests, errors, tokens |
+| Gauge | Can go up or down | In-flight requests, queue depth, memory |
+| Timer | Measures duration and event count | ChatClient/model/tool latency |
+| Histogram | Distribution of values across buckets | P50/P95/P99, ratio within threshold |
 
-Quy tắc quan trọng:
+Key rules:
 
-- Dùng rate() hoặc increase() trên counter/timer count để tính tốc độ hoặc số event trong cửa sổ.
-- Không dùng rate() trên gauge như số operation đang chạy.
-- Timer có seconds_sum và seconds_count; chia rate của sum cho rate của count để tính mean duration.
-- Histogram có thêm _bucket; dùng histogram_quantile() để tính percentile có thể tổng hợp qua nhiều instances.
+- Use `rate()` or `increase()` on counters/timer counts to compute rates or event counts over a window.
+- Do not apply `rate()` to a gauge such as active in-flight operations.
+- A timer provides `seconds_sum` and `seconds_count`; divide the rate of sum by the rate of count to get mean duration.
+- A histogram adds `_bucket` series; use `histogram_quantile()` to compute percentiles that can be aggregated across instances.
 
-Prometheus giải thích counter là số tích lũy, gauge là giá trị trạng thái và histogram là phân phối các observation theo bucket. [Prometheus — Metric Types](https://prometheus.io/docs/concepts/metric_types/) · [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/).
+Prometheus defines counters as cumulative numbers, gauges as current-state values, and histograms as bucketed distributions of observations. [Prometheus — Metric Types](https://prometheus.io/docs/concepts/metric_types/) · [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/).
 
-## 4. Những metric Spring AI 2.1.0 cần theo dõi
+## 4. Spring AI 2.1.0 Metrics to Monitor
 
-Spring AI 2.1.0 cung cấp Micrometer observations cho ChatClient, ChatModel, tool calling và VectorStore. Với Prometheus, các timer quan trọng gồm:
+Spring AI 2.1.0 provides Micrometer observations for ChatClient, ChatModel, tool calling, and VectorStore. For Prometheus, key timers include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| gen_ai_chat_client_operation_seconds_count | Số ChatClient operations hoàn tất |
-| gen_ai_chat_client_operation_seconds_sum | Tổng thời gian các ChatClient operations |
-| gen_ai_chat_client_operation_seconds_max | Duration lớn nhất quan sát được trong cửa sổ gần đây |
-| gen_ai_chat_client_operation_active_count | Số ChatClient operations đang chạy |
-| gen_ai_client_operation_seconds_count | Số model operations hoàn tất |
-| gen_ai_client_operation_seconds_sum | Tổng thời gian model operations |
-| gen_ai_client_operation_seconds_max | Duration lớn nhất của model operations |
-| gen_ai_client_operation_active_count | Số model operations đang chạy |
-| gen_ai_client_token_usage_total | Counter token usage do provider báo cáo |
-| db_vector_client_operation_seconds_count | Số VectorStore operations hoàn tất |
-| db_vector_client_operation_seconds_sum | Tổng thời gian VectorStore operations |
-| db_vector_client_operation_active_count | Số VectorStore operations đang chạy |
+| gen_ai_chat_client_operation_seconds_count | Completed ChatClient operations |
+| gen_ai_chat_client_operation_seconds_sum | Total duration of ChatClient operations |
+| gen_ai_chat_client_operation_seconds_max | Maximum duration observed in a recent window |
+| gen_ai_chat_client_operation_active_count | Currently running ChatClient operations |
+| gen_ai_client_operation_seconds_count | Completed model operations |
+| gen_ai_client_operation_seconds_sum | Total duration of model operations |
+| gen_ai_client_operation_seconds_max | Maximum duration of model operations |
+| gen_ai_client_operation_active_count | Currently running model operations |
+| gen_ai_client_token_usage_total | Provider-reported token usage counter |
+| db_vector_client_operation_seconds_count | Completed VectorStore operations |
+| db_vector_client_operation_seconds_sum | Total duration of VectorStore operations |
+| db_vector_client_operation_active_count | Currently running VectorStore operations |
 
-Các tags quan trọng của model operation:
+Important model operation tags:
 
-- gen_ai_operation_name: loại operation, ví dụ chat hoặc embedding.
-- gen_ai_system: provider, ví dụ openai, anthropic hoặc provider tương ứng.
-- gen_ai_request_model: model được yêu cầu.
-- gen_ai_response_model: model thực tế trả kết quả nếu provider cung cấp.
+- `gen_ai_operation_name`: operation type, e.g., `chat` or `embedding`.
+- `gen_ai_system`: provider, e.g., `openai`, `anthropic`, or the corresponding provider.
+- `gen_ai_request_model`: requested model.
+- `gen_ai_response_model`: actual model that returned the result, if provided by the provider.
 
-ChatClient timer đo toàn bộ call()/stream() invocation. Model timer đo từng ChatModel operation. Vì thế một ChatClient invocation có thể tạo nhiều model operations. [Spring AI 2.1.0 — Observability, More Metrics Reference](https://docs.spring.io/spring-ai/reference/observability/).
+The ChatClient timer measures the entire `call()`/`stream()` invocation. The model timer measures each individual ChatModel operation. Hence, a single ChatClient invocation can produce multiple model operations. [Spring AI 2.1.0 — Observability, More Metrics Reference](https://docs.spring.io/spring-ai/reference/observability/).
 
-### 4.1. Active count khác completed count
+### 4.1. Active Count Differs from Completed Count
 
-- *_active_count là gauge cho số operation đang chạy tại thời điểm scrape.
-- *_seconds_count là số operation đã hoàn tất.
-- *_seconds_sum là tổng duration của các operation đã hoàn tất.
+- `*_active_count` is a gauge for operations currently running at scrape time.
+- `*_seconds_count` is the count of completed operations.
+- `*_seconds_sum` is the total duration of completed operations.
 
-Active count giúp nhìn concurrency và tải đang nằm trong hệ thống. Nó không phải throughput. Để biết model calls mỗi giây, dùng rate(gen_ai_client_operation_seconds_count[5m]), không dùng active count.
+Active count shows concurrency and work currently inside the system. It is not throughput. To measure model calls per second, use `rate(gen_ai_client_operation_seconds_count[5m])`, not active count.
 
-## 5. Đo lưu lượng ChatClient
+## 5. Measuring ChatClient Traffic
 
-Throughput ChatClient có thể tính từ số invocation hoàn tất trong một đơn vị thời gian.
+ChatClient throughput can be calculated from completed invocations per unit of time.
 
 ~~~promql
 sum(rate(gen_ai_chat_client_operation_seconds_count[5m]))
 ~~~
 
-Kết quả là ChatClient invocations mỗi giây trên toàn bộ instances trong query.
+The result is ChatClient invocations per second across all instances in the query.
 
-Nếu cần tách call và stream, dùng tag spring_ai_chat_client_stream nếu registry xuất tag này:
+If you need to separate `call` and `stream`, use the `spring_ai_chat_client_stream` tag if your registry exports it:
 
 ~~~promql
 sum by (spring_ai_chat_client_stream) (
@@ -127,17 +127,17 @@ sum by (spring_ai_chat_client_stream) (
 )
 ~~~
 
-Cách đọc:
+How to read it:
 
-- false: ChatClient call không stream.
-- true: ChatClient stream.
-- Tổng hai nhóm là throughput ChatClient nếu tất cả operations đều có tag này.
+- `false`: non-streaming ChatClient calls.
+- `true`: streaming ChatClient calls.
+- The sum of the two groups equals ChatClient throughput if all operations carry this tag.
 
-Không đồng nhất ChatClient throughput với HTTP throughput. Một endpoint có thể thực hiện authentication, validation hoặc gọi nhiều ChatClient invocations cho một HTTP request.
+Do not equate ChatClient throughput with HTTP throughput. One endpoint may run authentication, validation, or invoke ChatClient multiple times per HTTP request.
 
-## 6. Đo số model operations theo provider và model
+## 6. Measuring Model Operations by Provider and Model
 
-Model operation count phản ánh tải thực tế gửi đến model layer:
+Model operation count reflects the actual load sent to the model layer:
 
 ~~~promql
 sum by (gen_ai_system, gen_ai_request_model) (
@@ -149,21 +149,21 @@ sum by (gen_ai_system, gen_ai_request_model) (
 )
 ~~~
 
-Biểu đồ cho biết số chat model operations mỗi giây, phân tách theo provider và requested model.
+The chart shows chat model operations per second, broken down by provider and requested model.
 
-Khi count tăng bất thường, kiểm tra:
+When counts spike unexpectedly, check:
 
-- ToolCallingAdvisor có tạo nhiều model rounds hơn không?
-- Retry hoặc structured-output validation có lặp không?
-- Ứng dụng có tự gọi ChatClient nhiều lần không?
-- Traffic người dùng có tăng thật không?
-- Fallback routing có chuyển traffic sang model khác không?
+- Is ToolCallingAdvisor creating more model rounds?
+- Are retries or structured-output validation looping?
+- Is the application calling ChatClient multiple times internally?
+- Did real user traffic actually increase?
+- Did fallback routing shift traffic to another model?
 
-Model operation count có thể tăng dù số user turns không đổi. Đây là tín hiệu hữu ích để phát hiện prompt hoặc advisor thay đổi làm tăng số lần gọi model.
+Model operation counts can rise even while user turns remain flat. This is a useful signal for detecting prompt or advisor changes that inflate model call rounds.
 
-## 7. Tính tỷ lệ model operations trên mỗi ChatClient invocation
+## 7. Calculating Model Operations per ChatClient Invocation
 
-Một chỉ số hiệu quả đơn giản:
+A simple efficiency ratio:
 
 \[
 ModelOperationsPerChatClient =
@@ -179,21 +179,21 @@ sum(rate(gen_ai_client_operation_seconds_count{gen_ai_operation_name="chat"}[5m]
 sum(rate(gen_ai_chat_client_operation_seconds_count[5m]))
 ~~~
 
-Ví dụ:
+Example:
 
-| Chỉ số | Version A | Version B |
+| Metric | Version A | Version B |
 |---|---:|---:|
 | ChatClient invocations/s | 100 | 100 |
 | Model operations/s | 150 | 240 |
-| Model operations / ChatClient | 1,5 | 2,4 |
+| Model operations / ChatClient | 1.5 | 2.4 |
 
-Traffic ChatClient không đổi nhưng số model operations tăng 60%. Có thể tool loop, retry hoặc advisor chain đang làm thêm việc.
+ChatClient traffic stayed flat, yet model operations increased by 60%. A tool loop, retry policy, or advisor chain may be doing extra work.
 
-Tỷ lệ này chỉ có ý nghĩa nếu model operations trong numerator thuộc cùng phạm vi ChatClient invocations trong denominator. Nếu ứng dụng gọi ChatModel trực tiếp ngoài ChatClient, hãy tách chúng hoặc dùng custom application metrics.
+This ratio is only meaningful if the model operations in the numerator belong to the same traffic scope as the ChatClient invocations in the denominator. If the application calls ChatModel directly outside ChatClient, separate them or use custom application metrics.
 
-## 8. Đo in-flight operations và concurrency
+## 8. Measuring In-Flight Operations and Concurrency
 
-Số operation đang chạy cho biết hệ thống có đang tích lũy công việc hay không.
+In-flight operation counts reveal whether work is piling up inside the system.
 
 ChatClient:
 
@@ -217,13 +217,13 @@ sum by (db_system) (
 )
 ~~~
 
-Nếu throughput không tăng nhưng in-flight model calls tăng liên tục, có thể model latency đang tăng hoặc request bị treo. Nếu cả active ChatClient và active model calls tăng cùng lúc, kiểm tra provider, thread/connection pool, timeout và backpressure.
+If throughput is flat while in-flight model calls steadily climb, model latency may be rising or requests may be hanging. If both active ChatClient and active model calls climb together, inspect the provider, thread/connection pools, timeouts, and backpressure.
 
-Đừng kết luận chỉ từ một điểm scrape. Quan sát xu hướng theo thời gian và đối chiếu với request rate, latency và error rate.
+Do not draw conclusions from a single scrape point. Watch trends over time and correlate them with request rate, latency, and error rate.
 
-## 9. Đo mean latency của ChatClient
+## 9. Measuring ChatClient Mean Latency
 
-Timer cung cấp tổng duration và số operation hoàn tất. Mean latency trong cửa sổ 5 phút:
+A timer provides total duration and completed operation count. Mean latency over a 5-minute window:
 
 ~~~promql
 sum(rate(gen_ai_chat_client_operation_seconds_sum[5m]))
@@ -231,9 +231,9 @@ sum(rate(gen_ai_chat_client_operation_seconds_sum[5m]))
 sum(rate(gen_ai_chat_client_operation_seconds_count[5m]))
 ~~~
 
-Đây là mean duration của ChatClient operations đã hoàn tất trong cửa sổ, không phải latency của một request cụ thể.
+This is the mean duration of ChatClient operations completed during the window, not the latency of any individual request.
 
-Nếu muốn chia theo chế độ call/stream:
+To split by call/stream mode:
 
 ~~~promql
 sum by (spring_ai_chat_client_stream) (
@@ -245,11 +245,11 @@ sum by (spring_ai_chat_client_stream) (
 )
 ~~~
 
-Mean hữu ích để theo dõi xu hướng tổng thể nhưng có thể che khuất một số request rất chậm. Luôn xem thêm percentile hoặc SLO ratio.
+Mean latency is useful for overall trend tracking, but it can mask a handful of very slow requests. Always pair it with percentiles or SLO ratios.
 
-## 10. Đo mean latency của ChatModel theo provider
+## 10. Measuring ChatModel Mean Latency by Provider
 
-Model latency giúp phân biệt chậm ở provider với chậm ở phần advisor, retrieval hoặc tool execution.
+Model latency helps separate provider slowness from slowness in advisors, retrieval, or tool execution.
 
 ~~~promql
 sum by (gen_ai_system, gen_ai_request_model) (
@@ -269,23 +269,23 @@ sum by (gen_ai_system, gen_ai_request_model) (
 )
 ~~~
 
-Nếu ChatClient latency tăng nhưng model latency ổn định, điều tra advisor, tools, memory, VectorStore và service overhead.
+If ChatClient latency rises while model latency holds steady, investigate advisors, tools, memory, VectorStore, and service overhead.
 
-Nếu model latency tăng trên một provider/model, kiểm tra:
+If model latency rises on a specific provider/model, check:
 
-- Provider status, rate limits và quota.
-- Input/output token count.
-- Model routing và fallback.
+- Provider status, rate limits, and quotas.
+- Input/output token counts.
+- Model routing and fallbacks.
 - Network/HTTP client latency.
-- Retry behavior hoặc provider queueing.
+- Retry behavior or provider-side queueing.
 
-ChatClient duration bao gồm nhiều thành phần và có thể chứa nhiều model calls; không thay user-facing latency bằng model latency.
+ChatClient duration spans multiple components and may contain several model calls; never substitute model latency for user-facing latency.
 
-## 11. Đo P95/P99 bằng histogram
+## 11. Measuring P95/P99 with Histograms
 
-Spring Boot không xuất histogram buckets cho mọi timer theo mặc định. Muốn tính percentile bằng Prometheus, bật histogram cho meter ID tương ứng.
+Spring Boot does not export histogram buckets for every timer by default. To compute percentiles in Prometheus, enable histograms for the corresponding meter IDs.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 management:
@@ -307,7 +307,7 @@ histogram_quantile(
 )
 ~~~
 
-P95 model operation theo provider:
+P95 model operation by provider:
 
 ~~~promql
 histogram_quantile(
@@ -322,13 +322,13 @@ histogram_quantile(
 )
 ~~~
 
-P99 có thể thay 0.95 bằng 0.99.
+For P99, replace `0.95` with `0.99`.
 
-Histogram phù hợp khi cần tổng hợp latency từ nhiều instances. Percentiles được tính riêng tại từng instance rồi lấy trung bình không phải P95 toàn hệ thống. Prometheus giải thích histogram bucket có thể được tổng hợp trước khi tính quantile; summary quantiles thì không thể cộng/trung bình một cách có ý nghĩa. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/).
+Histograms are suitable when aggregating latency across multiple instances. Averaging percentiles computed separately on each instance does not yield the system-wide P95. Prometheus explains that histogram buckets can be aggregated before calculating quantiles, whereas summary quantiles cannot be meaningfully summed or averaged. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/).
 
-## 12. Đo tỷ lệ request hoàn tất trong ngưỡng latency
+## 12. Measuring the Proportion of Requests Within a Latency Threshold
 
-Nếu SLO yêu cầu 95% ChatClient operations hoàn tất trong 4 giây, có thể đo trực tiếp tỷ lệ good events bằng histogram bucket le="4":
+If an SLO requires 95% of ChatClient operations to finish within 4 seconds, you can directly measure the ratio of good events using histogram bucket `le="4"`:
 
 ~~~promql
 sum(rate(gen_ai_chat_client_operation_seconds_bucket{le="4"}[5m]))
@@ -336,13 +336,13 @@ sum(rate(gen_ai_chat_client_operation_seconds_bucket{le="4"}[5m]))
 sum(rate(gen_ai_chat_client_operation_seconds_count[5m]))
 ~~~
 
-Bucket le="4" phải tồn tại trong metric exposition. Nếu không có bucket ở ngưỡng 4 giây, query này không trả về tỷ lệ mong muốn. Hãy cấu hình SLO bucket hoặc histogram boundaries phù hợp.
+The `le="4"` bucket must exist in the metric exposition. If no bucket exists at the 4-second boundary, this query will not return the desired ratio. Configure appropriate SLO buckets or histogram boundaries.
 
-Đây là cách đo tỷ lệ request trong ngưỡng. P95 vẫn hữu ích cho phân phối latency, nhưng tỷ lệ good events thường dễ gắn với SLO và error budget hơn.
+This directly measures the fraction of requests within threshold. P95 remains useful for inspecting distribution, while good-event ratios often tie more cleanly to SLOs and error budgets.
 
-## 13. Đo lỗi ở model operation
+## 13. Measuring Model Operation Errors
 
-Spring Boot DefaultMeterObservationHandler có thể thêm tag error vào timer của completed observations. Khi registry xuất tag này, có thể tính tỷ lệ model operations kết thúc bằng exception:
+Spring Boot's `DefaultMeterObservationHandler` can add an `error` tag to timers of completed observations. When the registry exports this tag, you can compute the proportion of model operations ending in an exception:
 
 ~~~promql
 sum(rate(
@@ -359,36 +359,36 @@ sum(rate(
 ))
 ~~~
 
-Query này giả định series có tag error và giá trị thành công là none. Hãy kiểm tra meter thực tế tại /actuator/metrics/gen.ai.client.operation hoặc /actuator/prometheus trước khi áp dụng.
+This query assumes the series includes an `error` tag whose success value is `none`. Inspect the actual meter at `/actuator/metrics/gen.ai.client.operation` or `/actuator/prometheus` before deploying.
 
-Nếu metric không có tag error, hãy tạo application counter cho model failures hoặc dùng HTTP/provider observations tương ứng. Không lọc theo message exception động vì nó tạo cardinality lớn.
+If the metric lacks an `error` tag, create an application counter for model failures or use the corresponding HTTP/provider observations. Never filter or label by dynamic exception messages, as that creates high cardinality.
 
-## 14. Phân biệt lỗi transport, model và lỗi nghiệp vụ
+## 14. Separating Transport, Model, and Business Errors
 
-Một request có thể hoàn tất kỹ thuật nhưng không đạt kết quả mong muốn.
+A request can succeed technically yet fail to achieve the expected outcome.
 
-| Loại lỗi | Ví dụ | Nơi đo phù hợp |
+| Error Type | Examples | Where to Measure |
 |---|---|---|
 | HTTP/application | 400, 401, 500 | HTTP server metrics |
-| Provider/transport | Timeout, 429, 5xx | ChatModel hoặc HTTP client observation |
-| Model response | Output bị cắt, finish reason không mong muốn | Model metadata và app metric |
-| Tool execution | Tool callback ném exception | Tool observation |
-| Retrieval | VectorStore timeout hoặc không tìm thấy context | VectorStore observation và retrieval metric |
-| Business outcome | Trả nhầm đơn hàng hoặc thiếu thông tin | Application outcome counter |
-| Answer quality | Không liên quan, hallucination, thiếu citation | Evaluation pipeline |
+| Provider/transport | Timeout, 429, 5xx | ChatModel or HTTP client observations |
+| Model response | Truncated output, unexpected finish reason | Model metadata and app metrics |
+| Tool execution | Tool callback throws exception | Tool observations |
+| Retrieval | VectorStore timeout or no context found | VectorStore observations and retrieval metrics |
+| Business outcome | Wrong order returned or missing details | Application outcome counters |
+| Answer quality | Irrelevant, hallucination, missing citation | Evaluation pipeline |
 
-Không dùng HTTP 200 làm bằng chứng câu trả lời tốt. Model có thể trả một response hợp lệ về giao thức nhưng sai về nội dung. Cần counter nghiệp vụ và evaluation score riêng.
+Do not use HTTP 200 as proof of a good answer. A model can return a protocol-valid response that is factually wrong. You need dedicated business counters and evaluation scores.
 
-### 14.1. Error ratio ở tầng user request
+### 14.1. User-Request Error Ratio
 
-Ví dụ ứng dụng tự định nghĩa hai counters:
+Suppose the application defines two counters:
 
 ~~~text
 app_ai_requests_total
 app_ai_request_failures_total
 ~~~
 
-Tỷ lệ lỗi:
+Error ratio:
 
 ~~~promql
 sum(rate(app_ai_request_failures_total[5m]))
@@ -396,21 +396,21 @@ sum(rate(app_ai_request_failures_total[5m]))
 sum(rate(app_ai_requests_total[5m]))
 ~~~
 
-Increment app_ai_request_failures_total khi request không hoàn thành theo contract của endpoint. Quy định rõ timeout, cancellation, validation failure và business rejection có được tính vào SLI hay không.
+Increment `app_ai_request_failures_total` when a request fails to fulfill the endpoint contract. Clearly specify whether timeouts, cancellations, validation failures, and business rejections count toward the SLI.
 
-Prometheus khuyến nghị có tổng số attempts và số failures riêng để tính failure ratio. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/).
+Prometheus recommends having separate total-attempts and failures counters to calculate failure ratios. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/).
 
-## 15. Theo dõi provider HTTP status và throttling
+## 15. Tracking Provider HTTP Status Codes and Throttling
 
-Model operation error không phải lúc nào cũng cho biết chính xác HTTP status của provider. Nếu cần phân biệt 429, 5xx, timeout và network error, instrument HTTP client/provider boundary.
+Model operation errors do not always reveal the exact HTTP status returned by the provider. If you need to distinguish 429, 5xx, timeouts, and network errors, instrument the HTTP client/provider boundary.
 
-Metric do ứng dụng định nghĩa có thể là:
+An application-defined metric might look like:
 
 ~~~text
 app_ai_provider_http_requests_total{provider,status_code}
 ~~~
 
-Ví dụ query tỷ lệ 429:
+Example 429 rate query:
 
 ~~~promql
 sum by (provider) (
@@ -422,31 +422,31 @@ sum by (provider) (
 )
 ~~~
 
-Nếu instrumentation chỉ cung cấp status_class, có thể đếm nhóm 4xx thay cho status code cụ thể. Không tự giả định HTTP status tag tồn tại trong gen_ai.client.operation; hãy kiểm tra observation và HTTP client metrics của provider.
+If instrumentation only provides `status_class`, you can count `4xx` instead of specific status codes. Do not assume an HTTP status tag exists on `gen_ai.client.operation`; verify your provider's observations and HTTP client metrics.
 
-Khi 429 tăng, xem request rate, in-flight model calls, quota, retry count và fallback rate. Retry quá nhiều có thể làm traffic và token usage tăng thêm, khiến throttling nghiêm trọng hơn.
+When 429s rise, inspect request rate, in-flight model calls, quotas, retry counts, and fallback rates. Excessive retries can amplify traffic and token usage, making throttling worse.
 
-## 16. Hiểu token usage: input, output và total
+## 16. Understanding Token Usage: Input, Output, and Total
 
-Spring AI ghi token usage theo thông tin provider báo cáo qua metric:
+Spring AI records provider-reported token usage via the metric:
 
-gen_ai_client_token_usage_total
+`gen_ai_client_token_usage_total`
 
-Tag gen_ai_token_type có ba loại:
+The `gen_ai_token_type` tag has three values:
 
-| Token type | Ý nghĩa |
+| Token Type | Meaning |
 |---|---|
-| input | Tokens gửi vào model, gồm prompt/context theo cách provider tính |
-| output | Tokens model tạo ra |
-| total | Tổng input + output |
+| input | Tokens sent to the model, including prompt/context as counted by the provider |
+| output | Tokens generated by the model |
+| total | Sum of input + output |
 
-Khi tổng hợp, chọn **input + output** hoặc **total**. Không cộng cả ba vì total đã bao gồm input và output.
+When aggregating, pick **input + output** or **total**. Never sum all three, because `total` already includes `input` and `output`.
 
-Provider không báo usage cho một model call thì counter không tăng cho call đó. Missing usage không có nghĩa call tiêu thụ zero tokens. Khi so sánh provider, hãy theo dõi coverage của usage data.
+If a provider does not report usage for a model call, the counter will not increment for that call. Missing usage does not mean the call consumed zero tokens. When comparing providers, track usage data coverage.
 
-## 17. Đo token rate theo model
+## 17. Measuring Token Rate by Model
 
-Token usage mỗi phút, tách model và token type:
+Token usage per minute, split by model and token type:
 
 ~~~promql
 sum by (gen_ai_request_model, gen_ai_token_type) (
@@ -458,9 +458,9 @@ sum by (gen_ai_request_model, gen_ai_token_type) (
 ) * 60
 ~~~
 
-Query loại total để tránh đếm trùng. Kết quả có input và output tokens mỗi phút theo model.
+This query excludes `total` to avoid double counting. The output shows input and output tokens per minute per model.
 
-Nếu muốn xem tổng tokens theo model, dùng duy nhất gen_ai_token_type="total":
+If you want total tokens per model, filter exclusively on `gen_ai_token_type="total"`:
 
 ~~~promql
 sum by (gen_ai_request_model) (
@@ -472,11 +472,11 @@ sum by (gen_ai_request_model) (
 ) * 60
 ~~~
 
-Token rate tăng có thể do traffic tăng, prompt/context dài hơn, nhiều model rounds hơn hoặc output dài hơn. So sánh cùng lúc ChatClient throughput và model operations để tìm nguyên nhân.
+A rising token rate can stem from higher traffic, longer prompts/context, more model rounds, or longer outputs. Compare ChatClient throughput and model operations alongside token rate to isolate the cause.
 
-## 18. Tính tokens trung bình trên mỗi ChatClient invocation
+## 18. Calculating Average Tokens per ChatClient Invocation
 
-Tỷ lệ token efficiency:
+Token efficiency ratio:
 
 \[
 TokensPerChatClient =
@@ -484,7 +484,7 @@ TokensPerChatClient =
 {\text{ChatClient invocations}}
 \]
 
-PromQL minh họa:
+Illustrative PromQL:
 
 ~~~promql
 sum(rate(
@@ -498,22 +498,22 @@ sum(rate(
 ))
 ~~~
 
-Kết quả là tokens trung bình trên một ChatClient invocation trong cửa sổ.
+The result is the average tokens per ChatClient invocation over the window.
 
-Chỉ số này có thể bị lệch nếu:
+This metric can be skewed if:
 
-- Một số ChatModel calls chạy ngoài ChatClient.
-- Provider không báo token usage cho một số calls.
-- Có batch/background model operations không thuộc user ChatClient traffic.
-- Token counter và ChatClient timer không cùng phạm vi request.
+- Some ChatModel calls run outside ChatClient.
+- The provider omits token usage for certain calls.
+- Batch/background model operations exist outside user ChatClient traffic.
+- The token counter and ChatClient timer cover different request scopes.
 
-Nếu cần tokens trên mỗi user turn thay vì ChatClient invocation, hãy instrument user-turn counter ở tầng ứng dụng và liên kết đúng scope.
+If you need tokens per user turn rather than per ChatClient invocation, instrument a user-turn counter at the application layer and align the scopes.
 
-## 19. Từ token usage đến chi phí ước tính
+## 19. From Token Usage to Estimated Cost
 
-Token count chưa phải chi phí. Mỗi model có thể có giá input/output khác nhau; cached input, batch pricing, region và currency cũng có thể khác.
+Token count is not cost. Each model can have different input/output prices; cached inputs, batch pricing, regions, and currencies can also differ.
 
-Công thức cơ bản:
+Basic formula:
 
 \[
 EstimatedCost =
@@ -522,92 +522,92 @@ InputTokens \times InputPrice
 OutputTokens \times OutputPrice
 \]
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Model | Input tokens | Output tokens | Giá input / 1M | Giá output / 1M |
+| Model | Input Tokens | Output Tokens | Input Price / 1M | Output Price / 1M |
 |---|---:|---:|---:|---:|
-| Model A | 800.000 | 100.000 | $2,00 | $8,00 |
-| Model B | 400.000 | 80.000 | $0,50 | $2,00 |
+| Model A | 800,000 | 100,000 | $2.00 | $8.00 |
+| Model B | 400,000 | 80,000 | $0.50 | $2.00 |
 
-Chi phí Model A:
+Model A cost:
 
 \[
 0.8 \times 2.00 + 0.1 \times 8.00 = \$2.40
 \]
 
-Chi phí Model B:
+Model B cost:
 
 \[
 0.4 \times 0.50 + 0.08 \times 2.00 = \$0.36
 \]
 
-Tổng ước tính là $2,76 theo bảng giá giả định. Khi chạy production, lấy bảng giá chính thức theo provider/model và lưu version, thời điểm hiệu lực, currency, cache/batch discount và quy tắc làm tròn.
+The estimated total is $2.76 under the assumed pricing table. In production, pull official pricing by provider/model and store the table version, effective date, currency, cache/batch discounts, and rounding rules.
 
-Không hardcode giá model vào dashboard query nếu bảng giá có thể thay đổi. Tốt hơn là ứng dụng hoặc cost pipeline tính chi phí và xuất counter riêng như:
+Do not hardcode model prices inside dashboard queries if pricing can change. It is better for the application or a cost pipeline to calculate cost and emit a dedicated counter such as:
 
 ~~~text
 app_ai_estimated_cost_usd_total{provider,model_family}
 ~~~
 
-Không dùng conversation ID hoặc user ID làm metric labels chỉ để tính chi phí từng người; lưu dữ liệu chi tiết ở billing/evaluation store có kiểm soát.
+Never use conversation ID or user ID as metric labels just to compute per-user cost; store detailed billing data in a controlled billing or evaluation store.
 
-## 20. Phân biệt token spikes với traffic spikes
+## 20. Distinguishing Token Spikes from Traffic Spikes
 
-Khi token rate tăng, hãy so sánh ít nhất bốn biểu đồ:
+When token rate spikes, compare at least four charts:
 
-1. HTTP requests/s hoặc user turns/s.
+1. HTTP requests/s or user turns/s.
 2. ChatClient invocations/s.
 3. Model operations/s.
 4. Input/output tokens/minute.
 
-Một số pattern thường gặp:
+Common patterns:
 
-| Quan sát | Khả năng cần điều tra |
+| Observation | Likely Cause to Investigate |
 |---|---|
-| HTTP traffic tăng, token rate tăng cùng tỷ lệ | Nhiều người dùng hơn |
-| ChatClient traffic ổn định, model operations tăng | Tool loop, retry hoặc advisor loop tăng |
-| Model operations ổn định, input tokens tăng | Prompt/context dài hơn, history lớn hơn, retrieval trả nhiều documents |
-| Input tokens ổn định, output tokens tăng | Completion dài hơn hoặc stop condition thay đổi |
-| Tokens tăng cùng 429 và retry | Throttling tạo thêm attempts |
-| Tokens/ChatClient tăng sau release | Prompt/model/tool-set/pipeline regression |
+| HTTP traffic rises, token rate rises proportionally | More users |
+| ChatClient traffic steady, model operations rise | Increased tool loops, retries, or advisor loops |
+| Model operations steady, input tokens rise | Longer prompt/context, larger history, or more retrieved documents |
+| Input tokens steady, output tokens rise | Longer completions or changed stop conditions |
+| Tokens rise alongside 429s and retries | Throttling triggering extra attempts |
+| Tokens/ChatClient rises after a release | Prompt/model/tool-set/pipeline regression |
 
-Các pattern là giả thuyết điều tra, không phải kết luận tự động. Mở trace và so sánh prompt/model/tool-set versions để xác định nguyên nhân.
+These patterns are investigative hypotheses, not automatic conclusions. Open sample traces and compare prompt/model/tool-set versions to confirm the root cause.
 
-## 21. Đo streaming latency: tổng thời gian và TTFT
+## 21. Measuring Streaming Latency: Total Duration and TTFT
 
-ChatClient stream observation đo thời gian của invocation tới khi stream hoàn tất. Nó không tự cho biết token đầu tiên xuất hiện sau bao lâu.
+The ChatClient stream observation measures invocation duration until the stream finishes. It does not tell you how long it took for the first token to appear.
 
-Nếu UX cần cảm nhận tốc độ streaming, instrument riêng:
+If UX depends on perceived streaming speed, instrument separately:
 
-- **TTFT:** thời gian từ subscription tới chunk đầu tiên có nội dung.
-- **Inter-token/chunk latency:** khoảng thời gian giữa các chunks.
-- **Stream completion time:** thời gian tới terminal signal complete/error/cancel.
+- **TTFT:** time from subscription until the first content chunk arrives.
+- **Inter-token/chunk latency:** interval between chunks.
+- **Stream completion time:** time until the terminal signal (`complete`/`error`/`cancel`).
 
-Có thể dùng Timer trong Flux.defer() và ghi timestamp ở doOnNext đầu tiên; khi stream kết thúc, ghi timer hoàn tất. Tách cancel khỏi complete vì stream bị client hủy không đồng nghĩa model trả xong.
+You can start a Timer inside `Flux.defer()` and record a timestamp on the first `doOnNext`; when the stream terminates, record the completion timer. Separate `cancel` from `complete` because a client-cancelled stream does not mean the model finished generating.
 
-Không log toàn bộ chunk text chỉ để đo timing. Chỉ lưu timestamp, chunk index hoặc kích thước nếu cần và được phép.
+Do not log full chunk text merely to measure timing. Record only timestamps, chunk indices, or sizes when needed and permitted.
 
-## 22. Dashboard đề xuất cho traffic, latency, errors và tokens
+## 22. Recommended Dashboard for Traffic, Latency, Errors, and Tokens
 
-Một dashboard vận hành cơ bản có thể chia thành các hàng:
+A foundational operational dashboard can be organized into rows:
 
-| Hàng | Panels | Metric |
+| Row | Panels | Metrics |
 |---|---|---|
-| Traffic | HTTP requests/s, ChatClient/s, model operations/s | Rate của completed counts |
-| Latency | ChatClient mean/P95, model mean/P95 | Timer sum/count, histogram |
+| Traffic | HTTP requests/s, ChatClient/s, model operations/s | Rate of completed counts |
+| Latency | ChatClient mean/P95, model mean/P95 | Timer sum/count, histograms |
 | Concurrency | Active ChatClient, active model calls | Active gauges |
-| Errors | HTTP failure ratio, model error ratio, provider 429/5xx, tool failures | Failure counters hoặc error tag |
-| Tokens | Input/output tokens/minute, tokens/ChatClient | Token counter và ratios |
+| Errors | HTTP failure ratio, model error ratio, provider 429/5xx, tool failures | Failure counters or error tag |
+| Tokens | Input/output tokens/minute, tokens/ChatClient | Token counters and ratios |
 | Cost | Estimated cost/hour, cost/task, cost/model | Cost pipeline |
-| Release context | Prompt/model/tool-set version, deployment | Version metadata và annotations |
+| Release context | Prompt/model/tool-set versions, deployments | Version metadata and annotations |
 
-Luôn hiển thị traffic cùng latency và errors. P95 tăng khi traffic thấp có thể chỉ là vài requests; P95 ổn định khi traffic giảm về zero cũng không có nghĩa dịch vụ khỏe. Cần synthetic request hoặc availability checks nếu service có thể im lặng khi không có traffic.
+Always display traffic alongside latency and errors. A rising P95 during low traffic may represent just a few requests; a flat P95 when traffic drops to zero does not mean the service is healthy. Use synthetic requests or availability checks if a service can go quiet during off-peak hours.
 
-## 23. Prometheus alert cho lỗi model và token usage
+## 23. Prometheus Alerts for Model Errors and Token Usage
 
-### 23.1. Model operation error ratio
+### 23.1. Model Operation Error Ratio
 
-Nếu timer có tag error:
+If the timer carries the `error` tag:
 
 ~~~yaml
 groups:
@@ -637,11 +637,11 @@ groups:
           description: "Inspect provider, model, timeout, rate limit and recent releases."
 ~~~
 
-Ngưỡng 5% và traffic tối thiểu chỉ là ví dụ. Cần hiệu chỉnh theo SLO, traffic và provider. Nếu metric không có error tag, dùng application/provider failure counters thay thế.
+The 5% threshold and minimum traffic condition are examples only. Tune them to your SLO, traffic, and provider. If the metric lacks an `error` tag, use application or provider failure counters instead.
 
-### 23.2. Token rate vượt ngưỡng
+### 23.2. Token Rate Exceeding Threshold
 
-Ví dụ cảnh báo tổng token rate cao:
+Example alert for high total token rate:
 
 ~~~yaml
 groups:
@@ -660,135 +660,135 @@ groups:
           description: "Compare traffic, model operations, input/output tokens and recent prompt changes."
 ~~~
 
-50.000 tokens/giây là giá trị giả định. Alert theo absolute token rate có thể không phù hợp khi traffic biến động. Trong production, cân nhắc alert theo cost budget, tokens trên mỗi task hoặc baseline theo giờ/ngày.
+50,000 tokens/second is a hypothetical value. Alerting on an absolute token rate may not fit fluctuating traffic. In production, consider alerting on cost budgets, tokens per task, or time-of-day/day-of-week baselines.
 
-## 24. Điều tra một đợt tăng latency hoặc token usage
+## 24. Investigating a Latency or Token Usage Spike
 
-Khi dashboard báo bất thường:
+When the dashboard signals an anomaly:
 
-1. Kiểm tra HTTP request rate và ChatClient throughput: traffic có tăng không?
-2. Kiểm tra model operations/ChatClient: số model rounds có tăng không?
-3. Xem model P95 theo provider/model: provider nào đang chậm?
-4. Xem active model calls: có concurrency tăng hoặc backlog không?
-5. Kiểm tra error ratio, timeout, 429, 5xx và retry.
-6. So input/output token rate: phần nào tăng?
-7. Mở trace mẫu để xem advisor, retrieval, tool và model operations.
-8. So prompt, model, tool-set, retriever và deployment version.
-9. Ước tính cost/task và kiểm tra budget.
-10. Chạy lại evaluation dataset để xác định quality regression.
+1. Check HTTP request rate and ChatClient throughput: did traffic increase?
+2. Check model operations/ChatClient: did the number of model rounds increase?
+3. Check model P95 by provider/model: which provider is slow?
+4. Check active model calls: is concurrency climbing or is a backlog forming?
+5. Check error ratios, timeouts, 429s, 5xx, and retries.
+6. Compare input vs. output token rates: which side grew?
+7. Open sample traces to inspect advisor, retrieval, tool, and model operations.
+8. Compare prompt, model, tool-set, retriever, and deployment versions.
+9. Estimate cost/task and check against budget.
+10. Re-run the evaluation dataset to check for quality regressions.
 
-Ví dụ: ChatClient throughput giữ nguyên, model operations/ChatClient tăng từ 1,4 lên 2,7 và input tokens/turn tăng 45%. Hãy kiểm tra tool loop, retry advisor, prompt history và RAG context size trước khi tăng quota provider.
+Example: ChatClient throughput stays constant, model operations/ChatClient climbs from 1.4 to 2.7, and input tokens/turn rises 45%. Inspect tool loops, retry advisors, prompt history, and RAG context size before requesting higher provider quotas.
 
-## 25. Cardinality và dữ liệu nhạy cảm
+## 25. Cardinality and Sensitive Data
 
-Metric labels phải có tập giá trị hữu hạn. Có thể dùng provider, model family, operation name, stream flag hoặc error class nếu danh mục được kiểm soát.
+Metric labels must have a bounded set of values. You can use provider, model family, operation name, stream flag, or error class if the catalog is controlled.
 
-Không dùng các giá trị sau làm metric labels:
+Do not use the following values as metric labels:
 
-- User ID, tenant ID hoặc account ID không giới hạn.
-- Conversation ID, trace ID, request ID.
-- Prompt text, completion text hoặc hash duy nhất của prompt.
-- Tool arguments/results và query text.
-- Dataset case ID nếu mỗi case là một giá trị riêng.
+- Unbounded user IDs, tenant IDs, or account IDs.
+- Conversation IDs, trace IDs, or request IDs.
+- Prompt text, completion text, or unique prompt hashes.
+- Tool arguments/results and query text.
+- Dataset case IDs if every case has a unique value.
 
-Các giá trị duy nhất theo request nên nằm trong trace hoặc evaluation store có access control và retention phù hợp.
+Per-request unique values belong in traces or an evaluation store with proper access controls and retention policies.
 
-Spring AI không export prompt/completion và tool arguments/results mặc định vì chúng có thể chứa dữ liệu nhạy cảm. Không bật logging content toàn cục chỉ để có thêm labels hoặc debug token spikes. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/).
+Spring AI does not export prompts/completions or tool arguments/results by default because they can contain sensitive data. Do not enable global content logging merely to add labels or debug token spikes. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/).
 
-## 26. Các sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng HTTP request count làm model call count | Bỏ sót tool loops và retries | Theo dõi ChatClient và ChatModel riêng |
-| Dùng active count làm throughput | Nhầm concurrency với tốc độ xử lý | Dùng rate của completed count |
-| Chỉ xem mean latency | Bỏ qua tail latency | Bật histogram và xem P95/P99 |
-| Cộng input, output và total tokens | Double count usage | Chọn input + output hoặc total |
-| Coi provider không báo usage là zero | Chi phí bị đánh giá thấp | Theo dõi usage coverage |
-| Coi HTTP 200 là answer success | Bỏ qua lỗi nghiệp vụ và factuality | Có business outcome/evaluation metrics |
-| Coi mọi model error là provider outage | Bỏ qua lỗi validation hoặc ứng dụng | Phân loại lỗi theo boundary |
-| Alert theo token rate tuyệt đối | Cảnh báo khi traffic tăng bình thường | So với baseline, cost/task và budget |
-| Dùng model latency thay ChatClient latency | Bỏ qua tools/RAG/advisors | Dashboard cả hai |
-| Không phân biệt call và stream | Trộn latency của hai kiểu UX | Dùng stream tag và TTFT riêng |
-| Dùng conversation ID làm metric label | Cardinality tăng không giới hạn | Dùng traces/evaluation store |
-| Không liên kết release version | Khó tìm nguyên nhân regression | Annotate deployment/prompt/model version |
+| Using HTTP request count as model call count | Misses tool loops and retries | Track ChatClient and ChatModel separately |
+| Using active count as throughput | Confuses concurrency with processing rate | Use `rate()` on completed counts |
+| Looking only at mean latency | Misses tail latency | Enable histograms and monitor P95/P99 |
+| Summing input, output, and total tokens | Double-counts usage | Choose `input + output` or `total` |
+| Treating missing provider usage as zero | Underestimates costs | Track usage reporting coverage |
+| Treating HTTP 200 as answer success | Misses business errors and hallucinations | Track business outcome and evaluation metrics |
+| Treating every model error as a provider outage | Misses validation or application bugs | Classify errors by boundary |
+| Alerting on absolute token rate | Fires during normal traffic growth | Compare against baseline, cost/task, and budget |
+| Using model latency as ChatClient latency | Ignores tools/RAG/advisors | Dashboard both layers |
+| Not separating `call` and `stream` | Mixes latencies of two UX modes | Use the stream tag and dedicated TTFT |
+| Using conversation ID as a metric label | Unbounded cardinality growth | Store in traces or evaluation stores |
+| Not linking release versions | Hard to isolate causes of regressions | Annotate deployment/prompt/model versions |
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-Check Exercises
 
-### Bài 1 — Traffic không đổi nhưng model calls tăng
+### Exercise 1 — Constant Traffic but Rising Model Calls
 
-ChatClient invocations/s giữ nguyên ở 50, model operations/s tăng từ 75 lên 150. Tỷ lệ model operations/ChatClient thay đổi thế nào?
+ChatClient invocations/s stays at 50 while model operations/s rises from 75 to 150. How did the model operations/ChatClient ratio change?
 
-**Đáp án:** Tăng từ 1,5 lên 3 model operations trên mỗi ChatClient invocation. Điều tra tool loop, retries, recursive advisors hoặc model calls bổ sung.
+**Answer:** It doubled from 1.5 to 3 model operations per ChatClient invocation. Investigate tool loops, retries, recursive advisors, or extra model calls.
 
-### Bài 2 — Active calls tăng
+### Exercise 2 — Active Calls Increasing
 
-gen_ai_client_operation_active_count tăng từ 10 lên 80, nhưng model calls/s không tăng. Có thể kết luận throughput tăng không?
+`gen_ai_client_operation_active_count` rises from 10 to 80, but model calls/s does not increase. Can you conclude that throughput increased?
 
-**Đáp án:** Không. Active count là concurrency snapshot. Có thể operation đang kéo dài hoặc bị treo; kiểm tra latency, timeout và provider status.
+**Answer:** No. Active count is a concurrency snapshot. Operations may be taking longer or hanging; check latency, timeouts, and provider status.
 
-### Bài 3 — Sum và count
+### Exercise 3 — Sum and Count
 
-Trong 5 phút, rate của model operation seconds sum là 24 giây/giây và rate của seconds count là 12 operations/giây. Mean latency là bao nhiêu?
+Over 5 minutes, the rate of model operation `seconds_sum` is 24 seconds/second and the rate of `seconds_count` is 12 operations/second. What is the mean latency?
 
-**Đáp án:** 24 / 12 = 2 giây mỗi model operation.
+**Answer:** 24 / 12 = 2 seconds per model operation.
 
-### Bài 4 — Input tokens tăng
+### Exercise 4 — Input Tokens Increasing
 
-Model operations/ChatClient không đổi nhưng input tokens/ChatClient tăng gấp đôi. Cần kiểm tra gì?
+Model operations/ChatClient stays constant, but input tokens/ChatClient doubles. What should you inspect?
 
-**Đáp án:** Prompt length, conversation history, retrieved context size, tool definitions và caching/provider usage semantics.
+**Answer:** Prompt length, conversation history, retrieved context size, tool definitions, and caching/provider usage semantics.
 
-### Bài 5 — Token type
+### Exercise 5 — Token Types
 
-Provider báo input 100.000, output 20.000 và total 120.000. Tổng usage là bao nhiêu?
+The provider reports input 100,000, output 20,000, and total 120,000. What is the total usage?
 
-**Đáp án:** 120.000 tokens. Không cộng ba giá trị thành 240.000.
+**Answer:** 120,000 tokens. Do not add all three values together to get 240,000.
 
-### Bài 6 — Error ratio thấp nhưng answer sai
+### Exercise 6 — Low Error Ratio but Wrong Answers
 
-Model error ratio là 0,1%, HTTP success rate là 99,9%, nhưng user feedback báo câu trả lời sai nhiều. Cần bổ sung gì?
+Model error ratio is 0.1% and HTTP success rate is 99.9%, yet user feedback reports many wrong answers. What is missing?
 
-**Đáp án:** Relevance/factuality evaluation, retrieval quality, tool correctness và business outcome metrics. Model operation thành công không đảm bảo nội dung đúng.
+**Answer:** Relevance/factuality evaluation, retrieval quality, tool correctness, and business outcome metrics. Successful model execution does not guarantee accurate content.
 
-### Bài 7 — P95 không có dữ liệu
+### Exercise 7 — P95 Shows No Data
 
-PromQL histogram_quantile() trả về no data. Cần kiểm tra gì?
+PromQL `histogram_quantile()` returns no data. What should you check?
 
-**Đáp án:** Histogram đã được bật cho đúng meter ID chưa, series _bucket có được xuất không, label le có tồn tại và query selector có khớp series không.
+**Answer:** Whether histograms are enabled for the exact meter ID, whether `_bucket` series are exported, whether the `le` label exists, and whether the query selector matches the series.
 
-### Bài 8 — Provider 429 tăng và retry tăng
+### Exercise 8 — Provider 429s and Retries Rising Together
 
-Model 429 tăng, retry cũng tăng và token rate tăng dù user traffic ổn định. Giải thích khả dĩ?
+Model 429s increase, retries also increase, and token rate climbs despite steady user traffic. What is a plausible explanation?
 
-**Đáp án:** Retry làm tăng model attempts và token usage. Cần kiểm tra retry policy, quota, backoff, concurrency và fallback routing.
+**Answer:** Retries multiply model attempts and token consumption. Check retry policies, quotas, backoff, concurrency, and fallback routing.
 
-## 28. Checklist triển khai
+## 28. Implementation Checklist
 
-- [ ] Đã định nghĩa riêng HTTP request, user turn, ChatClient invocation và model operation?
-- [ ] Đã theo dõi ChatClient throughput và model operations/s?
-- [ ] Đã có tỷ lệ model operations trên mỗi ChatClient invocation?
-- [ ] Đã theo dõi active ChatClient/model operations như gauge?
-- [ ] Đã có mean và P95/P99 latency?
-- [ ] Đã bật histogram cho meter ID phù hợp?
-- [ ] Đã có model/provider error ratio và user-visible error ratio?
-- [ ] Đã phân loại timeout, 429, 5xx và business failure?
-- [ ] Đã theo dõi input/output/total tokens đúng cách?
-- [ ] Đã đo token rate và tokens trên mỗi task?
-- [ ] Đã có cost estimation theo model và bảng giá versioned?
-- [ ] Đã tách streaming TTFT khỏi completion latency?
-- [ ] Đã giới hạn metric label cardinality?
-- [ ] Đã xác nhận metric names/tags qua Actuator và Prometheus exposition?
-- [ ] Đã liên kết dashboard với trace và deployment/prompt/model versions?
-- [ ] Đã có runbook cho token spike, latency spike và provider throttling?
+- [ ] Defined HTTP request, user turn, ChatClient invocation, and model operation boundaries separately?
+- [ ] Tracked ChatClient throughput and model operations/s?
+- [ ] Computed the model operations per ChatClient invocation ratio?
+- [ ] Tracked active ChatClient/model operations as gauges?
+- [ ] Configured mean and P95/P99 latency?
+- [ ] Enabled histograms for the appropriate meter IDs?
+- [ ] Tracked both model/provider error ratios and user-visible error ratios?
+- [ ] Categorized timeouts, 429s, 5xx, and business failures?
+- [ ] Tracked input/output/total tokens without double counting?
+- [ ] Measured token rate and tokens per task?
+- [ ] Set up cost estimation by model using a versioned pricing table?
+- [ ] Separated streaming TTFT from completion latency?
+- [ ] Bounded metric label cardinality?
+- [ ] Verified metric names/tags via Actuator and Prometheus exposition?
+- [ ] Linked dashboards to traces and deployment/prompt/model versions?
+- [ ] Prepared runbooks for token spikes, latency spikes, and provider throttling?
 
-## 29. Tài liệu tham khảo
+## 29. References
 
-1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations và Prometheus metrics của ChatClient, ChatModel, token usage, tools và VectorStore.
-2. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry, Actuator metrics endpoint, Prometheus scrape endpoint và histogram configuration.
-3. [Prometheus — Metric Types](https://prometheus.io/docs/concepts/metric_types/): counter, gauge, histogram và các kiểu metric.
-4. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): request count, in-progress work, failures, latency và cách đo subsystem.
-5. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): _sum, _count, bucket, quantiles và aggregation.
-6. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): timer count, total time, max, percentiles và histogram.
-7. [OpenTelemetry — Semantic Conventions for Generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): tên attributes và semantics cho model operations, token usage và provider.
+1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations and Prometheus metrics for ChatClient, ChatModel, token usage, tools, and VectorStore.
+2. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry, Actuator metrics endpoint, Prometheus scrape endpoint, and histogram configuration.
+3. [Prometheus — Metric Types](https://prometheus.io/docs/concepts/metric_types/): counters, gauges, histograms, and metric types.
+4. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): request counts, in-progress work, failures, latency, and subsystem measurement.
+5. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): `_sum`, `_count`, buckets, quantiles, and aggregation.
+6. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): timer count, total time, max, percentiles, and histograms.
+7. [OpenTelemetry — Semantic Conventions for Generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): attribute names and semantics for model operations, token usage, and providers.
 
-*Các PromQL, ngưỡng alert và giá model trong bài là ví dụ. Tên metric/tag thực tế phụ thuộc Spring AI, Spring Boot, registry và provider. Trước khi áp dụng production, xác nhận series tại /actuator/prometheus, kiểm tra coverage của token usage và hiệu chỉnh ngưỡng theo traffic, SLO, model pricing và baseline của hệ thống.*
+*The PromQL queries, alert thresholds, and model prices in this lesson are illustrative examples. Actual metric and tag names depend on Spring AI, Spring Boot, the registry, and the provider. Before deploying to production, verify series at `/actuator/prometheus`, check token usage coverage, and calibrate thresholds against your system's traffic, SLOs, model pricing, and baseline.*

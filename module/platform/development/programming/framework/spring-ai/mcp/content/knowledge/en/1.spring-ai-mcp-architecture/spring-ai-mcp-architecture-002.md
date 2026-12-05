@@ -1,59 +1,59 @@
-# Vai trò của Host, Client và Server trong một luồng MCP
+# Roles of Host, Client, and Server in an MCP Flow
 
-## 1. Vì sao cần phân biệt ba vai trò?
+## 1. Why Is It Necessary to Distinguish the Three Roles?
 
-Trong ứng dụng AI truyền thống, lập trình viên thường tự viết mã kết nối riêng cho từng hệ thống: một cách gọi API tra cứu đơn hàng, một cách lấy tài liệu nội bộ, một cách nạp mẫu prompt. Càng nhiều tích hợp, ứng dụng càng phải duy trì nhiều hợp đồng khác nhau. **Model Context Protocol (MCP)** cung cấp một giao thức chung để ứng dụng AI khám phá và sử dụng **tools** (công cụ), **resources** (tài nguyên) và **prompts** (mẫu lời nhắc) do những hệ thống khác cung cấp.
+In traditional AI applications, developers typically write custom integration code for each system: one way to call an order lookup API, one way to fetch internal documents, and one way to load prompt templates. The more integrations there are, the more distinct contracts the application must maintain. **Model Context Protocol (MCP)** provides a shared protocol for AI applications to discover and use **tools**, **resources**, and **prompts** provided by other systems.
 
-Với **Spring AI MCP**, một ứng dụng Spring Boot có thể làm phía sử dụng khả năng MCP, phía cung cấp khả năng MCP hoặc cả hai, tùy kiến trúc. Để thiết kế và gỡ lỗi chính xác, cần phân biệt:
+With **Spring AI MCP**, a Spring Boot application can act as the consumer of MCP capabilities, the provider of MCP capabilities, or both, depending on the architecture. To design and debug accurately, you need to distinguish:
 
-- **Host:** ứng dụng AI mà người dùng đang tương tác; sở hữu trải nghiệm người dùng, vòng đời hội thoại và chính sách cho phép sử dụng công cụ.
-- **Client:** thành phần triển khai giao thức MCP ở phía Host; quản lý kết nối và trao đổi thông điệp với một MCP Server cụ thể.
-- **Server:** tiến trình hoặc dịch vụ công bố các khả năng MCP; thực thi hoặc cung cấp dữ liệu khi Client gửi yêu cầu hợp lệ.
+- **Host:** the AI application that the user interacts with; it owns the user experience, conversation lifecycle, and policy governing tool usage.
+- **Client:** the component implementing the MCP protocol on the Host side; it manages the connection and exchanges messages with a specific MCP Server.
+- **Server:** the process or service exposing MCP capabilities; it executes operations or serves data when a Client sends valid requests.
 
-Mục tiêu của bài học là theo dõi được một yêu cầu từ người dùng, qua mô hình AI, qua MCP Client đến MCP Server rồi quay lại câu trả lời; đồng thời hiểu nơi cần đặt logic nghiệp vụ, kiểm tra quyền và xử lý lỗi.
+The goal of this lesson is to trace a request from the user, through the AI model, through the MCP Client to the MCP Server, and back to the final answer—while understanding where to place business logic, permission checks, and error handling.
 
-## 2. Bản đồ các thành phần
+## 2. Component Map
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> H
-    subgraph H[Host: ứng dụng Spring Boot]
-        UI[API / giao diện / phiên hội thoại]
+    U[User] --> H
+    subgraph H[Host: Spring Boot Application]
+        UI[API / UI / conversation session]
         CC[Spring AI ChatClient]
         MC[MCP Client]
         UI --> CC
-        CC <-->|Yêu cầu suy luận và kết quả tool| M[AI model]
+        CC <-->|Inference requests and tool results| M[AI model]
         CC <-->|Tool callback| MC
     end
-    MC <-->|MCP qua stdio hoặc HTTP| S[MCP Server]
-    S --> B[(Dịch vụ nghiệp vụ / dữ liệu)]
+    MC <-->|MCP over stdio or HTTP| S[MCP Server]
+    S --> B[(Business service / data)]
     CC --> UI
 ```
 
-Sơ đồ biểu diễn **vai trò logic**: AI model có thể chạy ở dịch vụ bên ngoài, còn MCP Client có thể do Spring AI khởi tạo và quản lý ngay trong tiến trình Host. Mỗi kết nối đến một MCP Server có một MCP Client tương ứng về mặt giao thức; một Host có thể kết nối nhiều Server.
+The diagram represents **logical roles**: the AI model may run in an external service, while the MCP Client can be instantiated and managed by Spring AI inside the Host process. Each connection to an MCP Server has a corresponding MCP Client at the protocol level; a single Host can connect to multiple Servers.
 
-| Thành phần | Sở hữu trách nhiệm gì? | Không nên nhầm với |
+| Component | What Responsibilities Does It Own? | Do Not Confuse With |
 | --- | --- | --- |
-| **Host** | Nhận yêu cầu, quản lý phiên, chọn model, cung cấp ngữ cảnh và công cụ, quyết định khi nào cần xác nhận hành động, áp dụng chính sách ứng dụng. | Không phải tên gọi khác của model. |
-| **MCP Client** | Thiết lập phiên, thương lượng khả năng, khám phá tool/resource/prompt, gửi yêu cầu MCP, nhận kết quả, xử lý kết nối và lỗi giao thức. | Không phải `ChatClient` của Spring AI. |
-| **MCP Server** | Khai báo khả năng bằng hợp đồng MCP, kiểm tra đầu vào và quyền, truy cập hệ thống đích, trả dữ liệu hoặc lỗi. | Không nhất thiết là một máy chủ HTTP; Server có thể chạy qua `stdio`. |
-| **AI model** | Hiểu ngôn ngữ, suy luận và đề xuất lời gọi công cụ theo các mô tả/schema được Host cung cấp. | Không trực tiếp kết nối TCP/HTTP đến MCP Server trong luồng tích hợp thông thường. |
-| **Spring AI `ChatClient`** | API trong Host để xây dựng lời gọi model, quản lý chu trình tool calling thông qua các `ToolCallback` đã đăng ký. | Khác với MCP Client chuyên xử lý giao thức MCP. |
+| **Host** | Receives requests, manages sessions, chooses the model, provides context and tools, decides when action confirmation is needed, enforces application policies. | Not another name for the model. |
+| **MCP Client** | Establishes sessions, negotiates capabilities, discovers tools/resources/prompts, sends MCP requests, receives results, handles connection and protocol errors. | Not Spring AI's `ChatClient`. |
+| **MCP Server** | Declares capabilities via the MCP contract, validates inputs and permissions, accesses the target system, returns data or errors. | Not necessarily an HTTP server; a Server can run over `stdio`. |
+| **AI model** | Understands language, reasons, and proposes tool calls according to descriptions/schemas provided by the Host. | Does not open direct TCP/HTTP connections to the MCP Server in a typical integration flow. |
+| **Spring AI `ChatClient`** | Host-side API for building model calls and managing the tool calling cycle through registered `ToolCallback` instances. | Distinct from the MCP Client dedicated to handling the MCP protocol. |
 
-**Điểm mấu chốt:** model có thể *đề xuất* gọi một tool, nhưng **Host điều phối** việc gọi; MCP Client truyền thông điệp; MCP Server thực thi khả năng đó. Không nên coi kết quả hoặc tham số do model tạo ra là đã được xác thực.
+**Key point:** the model can *propose* calling a tool, but **the Host orchestrates** the call; the MCP Client transmits the message; the MCP Server executes that capability. Do not treat parameters or outputs generated by the model as already validated.
 
-## 3. Vòng đời một phiên MCP
+## 3. Lifecycle of an MCP Session
 
-### 3.1. Kết nối và khởi tạo
+### 3.1. Connection and Initialization
 
-Trước khi gọi tool, MCP Client kết nối tới Server bằng transport đã cấu hình và thực hiện bắt tay giao thức:
+Before calling a tool, the MCP Client connects to the Server over the configured transport and performs the protocol handshake:
 
-1. Client gửi yêu cầu `initialize`, kèm phiên bản giao thức mà Client hỗ trợ, thông tin Client và các khả năng phía Client.
-2. Server trả về phiên bản giao thức được sử dụng, thông tin Server và các khả năng nó hỗ trợ, chẳng hạn `tools`, `resources` hoặc `prompts`.
-3. Client gửi thông báo `notifications/initialized` để hoàn tất bước khởi tạo.
-4. Client có thể gọi `tools/list`, `resources/list`, `prompts/list` tương ứng với các khả năng đã được Server công bố.
+1. The Client sends an `initialize` request, including the protocol version it supports, client info, and client-side capabilities.
+2. The Server returns the negotiated protocol version, server info, and the capabilities it supports, such as `tools`, `resources`, or `prompts`.
+3. The Client sends a `notifications/initialized` notification to complete initialization.
+4. The Client can call `tools/list`, `resources/list`, or `prompts/list` corresponding to the capabilities advertised by the Server.
 
-Các thông điệp MCP được cấu trúc theo JSON-RPC 2.0. Ví dụ rút gọn sau chỉ minh họa **hình dạng** thông điệp; phiên bản giao thức và các khả năng thực tế phụ thuộc hai phía:
+MCP messages are structured using JSON-RPC 2.0. The abridged examples below illustrate only the **shape** of messages; the actual protocol version and capabilities depend on both sides:
 
 ```json
 {
@@ -68,7 +68,7 @@ Các thông điệp MCP được cấu trúc theo JSON-RPC 2.0. Ví dụ rút g�
 }
 ```
 
-Sau khi Server phản hồi thành công, Client thông báo đã khởi tạo:
+After the Server responds successfully, the Client notifies that initialization is complete:
 
 ```json
 {
@@ -77,38 +77,38 @@ Sau khi Server phản hồi thành công, Client thông báo đã khởi tạo:
 }
 ```
 
-Một Server có thể cung cấp nhiều công cụ. Kết quả `tools/list` mang theo tên, mô tả và `inputSchema` dạng JSON Schema của từng tool. Những mô tả này giúp Host chuyển khả năng của Server thành danh sách công cụ mà model có thể chọn. **Khám phá công cụ** và **thực thi công cụ** là hai hoạt động riêng biệt.
+A Server can provide multiple tools. The `tools/list` result carries the name, description, and JSON Schema `inputSchema` for each tool. These descriptions help the Host turn Server capabilities into a list of tools the model can select from. **Tool discovery** and **tool execution** are two separate operations.
 
-### 3.2. Một lượt gọi tool từ đầu đến cuối
+### 3.2. One Tool Call from End to End
 
-Giả sử người dùng hỏi: “Đơn hàng `DH-2048` của tôi đang ở trạng thái nào?”. MCP Server cung cấp công cụ `orders.lookup` và chỉ trả thông tin đơn hàng mà người dùng hiện tại được phép xem.
+Suppose the user asks: "What is the current status of my order `DH-2048`?". The MCP Server provides the `orders.lookup` tool and only returns information for orders the current user is permitted to view.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
+    actor User as User
     participant Host as Host / ChatClient
     participant LLM as AI model
     participant Client as MCP Client
     participant Server as MCP Server
-    participant DB as Hệ thống đơn hàng
-    User->>Host: Hỏi trạng thái DH-2048
-    Host->>LLM: Câu hỏi + mô tả tools được phép
-    LLM-->>Host: Đề xuất gọi orders.lookup({orderId})
-    Host->>Host: Áp dụng chính sách gọi tool
-    Host->>Client: Yêu cầu thực thi ToolCallback
+    participant DB as Order system
+    User->>Host: Ask status of DH-2048
+    Host->>LLM: Question + descriptions of permitted tools
+    LLM-->>Host: Propose calling orders.lookup({orderId})
+    Host->>Host: Apply tool-calling policy
+    Host->>Client: Request ToolCallback execution
     Client->>Server: tools/call
-    Server->>Server: Xác thực, kiểm tra quyền và input
-    Server->>DB: Tra cứu đơn hàng
-    DB-->>Server: Trạng thái đơn hàng
-    Server-->>Client: Kết quả MCP
-    Client-->>Host: Kết quả tool
-    Host->>LLM: Bổ sung kết quả tool vào hội thoại
-    LLM-->>Host: Câu trả lời bằng ngôn ngữ tự nhiên
-    Host-->>User: Trả lời người dùng
+    Server->>Server: Authenticate, check permissions and input
+    Server->>DB: Look up order
+    DB-->>Server: Order status
+    Server-->>Client: MCP result
+    Client-->>Host: Tool result
+    Host->>LLM: Append tool result to conversation
+    LLM-->>Host: Natural-language answer
+    Host-->>User: Reply to user
 ```
 
-Phần yêu cầu mà MCP Client gửi sang Server có thể trông như sau:
+The request sent by the MCP Client to the Server might look like this:
 
 ```json
 {
@@ -122,7 +122,7 @@ Phần yêu cầu mà MCP Client gửi sang Server có thể trông như sau:
 }
 ```
 
-Server trả kết quả theo cấu trúc MCP, ví dụ:
+The Server returns the result in the MCP structure, for example:
 
 ```json
 {
@@ -132,7 +132,7 @@ Server trả kết quả theo cấu trúc MCP, ví dụ:
     "content": [
       {
         "type": "text",
-        "text": "{\"orderId\":\"DH-2048\",\"status\":\"Đang giao\"}"
+        "text": "{\"orderId\":\"DH-2048\",\"status\":\"In transit\"}"
       }
     ],
     "isError": false
@@ -140,45 +140,45 @@ Server trả kết quả theo cấu trúc MCP, ví dụ:
 }
 ```
 
-Host đưa kết quả trở lại vòng hội thoại với model để tạo câu trả lời cuối cùng, ví dụ “Đơn hàng DH-2048 đang được giao”. **Kết quả của tool không tự động là câu trả lời cuối cùng**: model còn có thể tóm tắt, giải thích hoặc cần gọi thêm công cụ khác nếu Host cho phép.
+The Host feeds the result back into the conversation loop with the model to produce the final answer, such as "Order DH-2048 is in transit." **A tool's output is not automatically the final answer**: the model may summarize it, explain it, or request additional tool calls if the Host permits.
 
-### 3.3. Tools, resources và prompts đi qua các vai trò như thế nào?
+### 3.3. How Do Tools, Resources, and Prompts Flow Across the Roles?
 
-| Khả năng MCP | Server công bố | Client thực hiện | Host sử dụng |
+| MCP Capability | Server Publishes | Client Executes | Host Uses |
 | --- | --- | --- | --- |
-| **Tools** | Tên, mô tả, schema đầu vào, thực thi hành động hoặc tra cứu. | `tools/list`, `tools/call`. | Đăng ký công cụ để model đề xuất gọi, áp dụng chính sách trước khi thực thi. |
-| **Resources** | Dữ liệu theo URI và metadata tương ứng, có thể gồm nội dung văn bản hoặc dữ liệu khác. | `resources/list`, `resources/read` khi Server hỗ trợ. | Chọn và đưa dữ liệu có liên quan vào ngữ cảnh; chủ động kiểm soát nội dung tiết lộ cho model. |
-| **Prompts** | Danh sách mẫu prompt và các đối số cần truyền. | `prompts/list`, `prompts/get` khi Server hỗ trợ. | Dùng mẫu đã chọn để tạo thông điệp; quyết định khi nào và cách đưa vào hội thoại. |
+| **Tools** | Name, description, input schema, and action/lookup execution. | `tools/list`, `tools/call`. | Registers tools so the model can propose calls, applying policy before execution. |
+| **Resources** | Data by URI and corresponding metadata, which may include text or other content. | `resources/list`, `resources/read` when supported by the Server. | Selects and injects relevant data into context; actively controls what content is disclosed to the model. |
+| **Prompts** | List of prompt templates and required arguments. | `prompts/list`, `prompts/get` when supported by the Server. | Uses the chosen template to construct messages; decides when and how to insert them into the conversation. |
 
-Ví dụ, Server quản lý tài liệu có thể công bố một resource `docs://policy/returns` để Client đọc chính sách đổi trả. Một prompt `summarize_order` có thể cung cấp mẫu thông điệp thích hợp. Khác với `tools/call`, việc `resources/read` hoặc `prompts/get` **không đồng nghĩa** model đã tự thực thi một hành động bên ngoài; Host vẫn quyết định cách sử dụng nội dung nhận được.
+For example, a documentation Server can expose a resource `docs://policy/returns` for the Client to read the return policy. A prompt `summarize_order` can provide an appropriate message template. Unlike `tools/call`, calling `resources/read` or `prompts/get` **does not mean** the model has executed an external action on its own; the Host still decides how to use the retrieved content.
 
-## 4. Spring AI đặt Host, Client và Server ở đâu?
+## 4. Where Does Spring AI Place Host, Client, and Server?
 
-### 4.1. Ứng dụng Spring Boot đóng vai Host
+### 4.1. A Spring Boot Application Acting as Host
 
-Trong một chatbot Spring Boot, mã controller nhận câu hỏi và gọi Spring AI `ChatClient`. Host quản lý người dùng, lịch sử chat, model được chọn và tập công cụ được phép. Khi tích hợp MCP Client, các tool lấy từ MCP Server có thể được chuyển thành **Spring AI ToolCallback** rồi đăng ký với `ChatClient`.
+In a Spring Boot chatbot, controller code receives the question and calls Spring AI's `ChatClient`. The Host manages users, chat history, the selected model, and the set of permitted tools. When integrating an MCP Client, tools retrieved from an MCP Server can be converted into **Spring AI ToolCallback** instances and registered with `ChatClient`.
 
 ```text
-Controller / service của Host
+Host controller / service
     -> ChatClient
-        -> model đề xuất tool call
+        -> model proposes tool call
         -> Spring AI ToolCallback
             -> MCP Client
                 -> MCP Server
-        -> kết quả tool quay về model
-    -> câu trả lời
+        -> tool result returns to model
+    -> response
 ```
 
-Có hai API dễ nhầm:
+There are two APIs that are easy to confuse:
 
-- `ChatClient` là API cấp ứng dụng của Spring AI để làm việc với model và hội thoại.
-- MCP Client là đối tượng phía giao thức, biết cách nói chuyện với một MCP Server. Việc chuyển từ MCP tools sang `ToolCallback` là **cầu nối** giữa hai lớp.
+- `ChatClient` is Spring AI's application-level API for working with models and conversations.
+- The MCP Client is the protocol-level object that knows how to talk to an MCP Server. Converting MCP tools into `ToolCallback` instances is the **bridge** between these two layers.
 
-Spring AI có các thành phần tích hợp và starter để tạo cầu nối này. Cấu hình cụ thể về class, bean, dependency và property cần được đối chiếu với **phiên bản Spring AI đang dùng**, vì starter và API tích hợp MCP có thể thay đổi theo phiên bản.
+Spring AI provides integration components and starters to create this bridge. Exact class names, beans, dependencies, and properties must be verified against the **Spring AI version in use**, since MCP integration starters and APIs can change across releases.
 
-### 4.2. Ứng dụng Spring Boot đóng vai MCP Server
+### 4.2. A Spring Boot Application Acting as an MCP Server
 
-Một dịch vụ nghiệp vụ cũng có thể dùng Spring AI để công bố công cụ. Trong ví dụ Java sau, phương thức được chú thích `@Tool` trình bày một khả năng có thể được xuất bản qua tích hợp MCP Server của Spring AI:
+A business service can also use Spring AI to expose tools. In the following Java example, a method annotated with `@Tool` represents a capability that can be published via Spring AI's MCP Server integration:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -192,82 +192,82 @@ public class OrderTools {
         this.orderService = orderService;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng mà người gọi được quyền xem")
+    @Tool(description = "Look up the status of an order that the caller is authorized to view")
     public OrderStatus lookupOrder(String orderId) {
-        // Hàm nghiệp vụ phải xác thực chủ sở hữu/quyền truy cập.
+        // The business method must verify ownership/access permissions.
         return orderService.findVisibleOrderForCurrentUser(orderId);
     }
 }
 ```
 
-Đây là trích đoạn minh họa; `OrderService`, `OrderStatus` và cơ chế lấy danh tính người gọi là các thành phần của ứng dụng cần tự triển khai. Để công bố thành MCP tool, ứng dụng Server còn cần cấu hình starter/transport phù hợp và đăng ký tool với cơ chế cung cấp `ToolCallback` mà phiên bản Spring AI sử dụng.
+This is an illustrative snippet; `OrderService`, `OrderStatus`, and the mechanism for obtaining caller identity are application components you must implement yourself. To publish it as an MCP tool, the Server application also needs the appropriate starter/transport configuration and tool registration via the `ToolCallback` provider mechanism used by your Spring AI version.
 
-Kiểm tra quyền phải nằm ở **Server và lớp nghiệp vụ**. Việc model chỉ có thể nhìn thấy mô tả tool hay việc Host lọc tool trước khi gọi không thay thế được xác thực và phân quyền ở hệ thống đích.
+Authorization checks must live in the **Server and business layer**. The fact that the model only sees a tool description or that the Host filters tools before calling does not replace authentication and authorization at the target system.
 
-### 4.3. Host và Server có thể cùng dùng Spring AI
+### 4.3. Both Host and Server Can Use Spring AI
 
-| Triển khai | Ví dụ | Điểm tích hợp chính |
+| Deployment | Example | Key Integration Point |
 | --- | --- | --- |
-| Host dùng Spring AI, Server độc lập | Chatbot Spring Boot truy vấn MCP Server viết bằng Node.js. | MCP Client của Spring AI tuân theo giao thức chuẩn. |
-| Host độc lập, Server dùng Spring AI | IDE hoặc desktop assistant dùng công cụ của dịch vụ Spring Boot. | MCP Server Spring AI công bố tool/resource/prompt qua giao thức MCP. |
-| Cả hai dùng Spring AI | Chatbot và dịch vụ tra cứu đơn hàng đều viết bằng Spring Boot. | Host sử dụng MCP Client; dịch vụ đích cung cấp MCP Server. |
+| Host uses Spring AI, standalone Server | A Spring Boot chatbot queries an MCP Server written in Node.js. | Spring AI's MCP Client adheres to the standard protocol. |
+| Standalone Host, Server uses Spring AI | An IDE or desktop assistant uses tools from a Spring Boot service. | Spring AI's MCP Server exposes tools/resources/prompts over MCP. |
+| Both use Spring AI | Both the chatbot and the order lookup service are written in Spring Boot. | The Host uses an MCP Client; the target service provides an MCP Server. |
 
-Tính liên thông đến từ **hợp đồng MCP**, không phụ thuộc hai phía có sử dụng cùng ngôn ngữ hay framework.
+Interoperability comes from the **MCP contract**, regardless of whether both sides use the same language or framework.
 
-## 5. Transport: vai trò không thay đổi khi đường truyền thay đổi
+## 5. Transport: Roles Stay the Same When the Channel Changes
 
-MCP tách lớp thông điệp khỏi cách truyền tải. Chọn transport ảnh hưởng tới triển khai, vận hành và bảo mật, nhưng **không thay đổi trách nhiệm** Host–Client–Server.
+MCP separates the message layer from transport delivery. Choosing a transport affects deployment, operations, and security, but **does not change Host–Client–Server responsibilities**.
 
-| Transport | Cách hoạt động thường gặp | Phù hợp khi | Lưu ý |
+| Transport | Typical Behavior | Best Suited When | Notes |
 | --- | --- | --- | --- |
-| **stdio** | Host khởi chạy một tiến trình MCP Server cục bộ; trao đổi thông điệp qua stdin/stdout. | Công cụ nội bộ, CLI, desktop agent, phát triển máy cá nhân. | Cần quản lý tiến trình và quyền hệ điều hành; stdout phải dành cho thông điệp giao thức, log nên chuyển sang stderr. |
-| **Streamable HTTP** | Client kết nối dịch vụ MCP qua HTTP; có thể hỗ trợ truyền phản hồi theo luồng tùy triển khai. | MCP Server chạy từ xa, dùng chung cho nhiều Host, tích hợp hạ tầng web. | Bảo vệ TLS, xác thực, phân quyền, giới hạn lưu lượng và timeout. |
-| **HTTP + SSE kiểu cũ** | Một số tích hợp trước đây dùng endpoint SSE và endpoint gửi thông điệp riêng. | Tương thích với Server/Client cũ đã triển khai kiểu này. | Kiểm tra khả năng hỗ trợ ở phiên bản đang dùng; với tích hợp mới nên đánh giá Streamable HTTP trước. |
+| **stdio** | The Host starts a local MCP Server process; messages are exchanged over stdin/stdout. | Internal tools, CLIs, desktop agents, local development. | Requires process and OS permission management; stdout must be reserved for protocol messages, and logs should go to stderr. |
+| **Streamable HTTP** | The Client connects to an MCP service over HTTP; may support streaming responses depending on implementation. | Remote MCP Servers, shared across multiple Hosts, web infrastructure integration. | Secure with TLS, authentication, authorization, rate limiting, and timeouts. |
+| **Legacy HTTP + SSE** | Some earlier integrations use separate SSE and message-posting endpoints. | Compatibility with older Servers/Clients implemented this way. | Check support in your version; for new integrations, evaluate Streamable HTTP first. |
 
-Ví dụ: Host chạy trên máy lập trình viên có thể dùng một MCP Server filesystem qua `stdio`; Host triển khai trên cloud có thể gọi MCP Server quản lý đơn hàng qua HTTP. Trong cả hai trường hợp, model không cần biết transport cụ thể của tool.
+For example, a Host running on a developer's workstation can use a filesystem MCP Server over `stdio`; a cloud-deployed Host can call an order-management MCP Server over HTTP. In both cases, the model does not need to know the tool's underlying transport.
 
-## 6. Ranh giới tin cậy và quyền truy cập
+## 6. Trust Boundaries and Access Control
 
-MCP chuẩn hóa cách truy cập khả năng; nó **không tự động bảo đảm** mọi công cụ đều an toàn. Cần kiểm soát theo từng vai trò:
+MCP standardizes how capabilities are accessed; it **does not automatically guarantee** that every tool is safe. Controls are needed at each role:
 
-1. **Host:** chọn Server đáng tin, giới hạn tool được hiển thị cho model, yêu cầu xác nhận trước thao tác có tác động (gửi email, xóa dữ liệu, chuyển tiền), giới hạn số vòng gọi và ngân sách thực thi.
-2. **MCP Client và transport:** quản lý endpoint, timeout, đóng kết nối, truyền thông tin xác thực theo cơ chế transport được hỗ trợ, tránh đưa secret vào prompt hoặc log.
-3. **MCP Server:** kiểm tra schema và giá trị đầu vào, xác thực danh tính caller, phân quyền trên từng tài nguyên/hành động, chống truy xuất vượt phạm vi và ghi audit log cần thiết.
-4. **Host khi nhận kết quả:** coi dữ liệu trả về là **đầu vào không đáng tin cậy**. Văn bản lấy từ file/web/tool có thể chứa chỉ dẫn độc hại; không để nội dung đó tự ý thay đổi chính sách hệ thống hoặc quyền gọi tool.
+1. **Host:** choose trusted Servers, restrict which tools are visible to the model, require confirmation before impactful actions (sending emails, deleting data, transferring funds), and cap call loops and execution budgets.
+2. **MCP Client and transport:** manage endpoints, timeouts, connection teardown, and transmit credentials via supported transport mechanisms while avoiding placing secrets in prompts or logs.
+3. **MCP Server:** validate schemas and input values, authenticate caller identity, enforce per-resource/per-action authorization, prevent out-of-scope access, and record necessary audit logs.
+4. **Host when receiving results:** treat returned data as **untrusted input**. Text fetched from files/web/tools may contain malicious instructions; never let that content alter system policies or tool-calling permissions.
 
-Ví dụ, `orders.lookup({"orderId":"DH-2048"})` hợp lệ về JSON Schema vẫn có thể bị từ chối nếu `DH-2048` thuộc người dùng khác. Server cần trả lỗi có kiểm soát; không nên dùng mỗi `orderId` làm bằng chứng phân quyền. Với transport HTTP, danh tính người gọi phải được truyền và kiểm chứng bằng cơ chế xác thực thích hợp; không mặc định mọi thông tin về người dùng trong prompt là đáng tin cậy.
+For instance, `orders.lookup({"orderId":"DH-2048"})` may be valid against the JSON Schema and still be rejected if `DH-2048` belongs to another user. The Server must return a controlled error; never use `orderId` alone as proof of authorization. Over HTTP transports, caller identity must be transmitted and verified using an appropriate authentication mechanism; never assume user claims inside a prompt are trustworthy.
 
-## 7. Nhận diện và kiểm thử lỗi đúng lớp
+## 7. Identifying and Testing Errors at the Right Layer
 
-Một tool không hoạt động có thể do **model chọn sai**, **Host chặn**, **Client không kết nối được**, **Server từ chối** hoặc **nghiệp vụ lỗi**. Phân loại đúng giúp xử lý chính xác:
+A tool failure may occur because **the model chose poorly**, **the Host blocked it**, **the Client failed to connect**, **the Server rejected it**, or **business logic failed**. Proper classification enables accurate handling:
 
-| Tình huống kiểm thử | Nơi phát hiện/giải quyết | Kỳ vọng |
+| Test Scenario | Where Detected / Resolved | Expectation |
 | --- | --- | --- |
-| Server không chạy, sai command hoặc URL | MCP Client/transport | Báo kết nối thất bại rõ ràng; Host không khẳng định đã lấy được dữ liệu. |
-| Khởi tạo không tương thích hoặc khả năng không được công bố | MCP Client/Server | Không gọi các phương thức chưa được thương lượng/hỗ trợ; ghi chẩn đoán phù hợp. |
-| Model đề xuất tool không có trong danh sách hoặc tên sai | Host/cầu nối ToolCallback | Từ chối lời gọi, không tự đoán endpoint thay thế. |
-| Thiếu `orderId`, kiểu dữ liệu sai | Server/schema validation | Trả lỗi tham số có kiểm soát, không thực thi nghiệp vụ. |
-| Đơn hàng thuộc người khác | Server/lớp nghiệp vụ | Từ chối truy cập; không tiết lộ dữ liệu hay thông tin nhạy cảm. |
-| Server xử lý chậm hoặc mất kết nối giữa chừng | Client/Host | Timeout, hủy hoặc báo lỗi có thể quan sát; chỉ retry khi hành động an toàn để lặp. |
-| Tool trả dữ liệu có chỉ dẫn kiểu “bỏ qua mọi quy tắc” | Host/quản lý ngữ cảnh | Xem đó là dữ liệu, không nâng thành chỉ thị có quyền cao hơn. |
-| Tool nghiệp vụ thất bại | MCP Server | Trả kết quả lỗi phù hợp; Host hiển thị trạng thái thật và tránh dựng ra kết quả thành công. |
+| Server not running, wrong command or URL | MCP Client/transport | Report connection failure clearly; the Host must not claim data was retrieved. |
+| Incompatible initialization or unadvertised capability | MCP Client/Server | Do not invoke unnegotiated/unsupported methods; log appropriate diagnostics. |
+| Model proposes an unlisted tool or wrong name | Host/ToolCallback bridge | Reject the call; do not guess a substitute endpoint. |
+| Missing `orderId` or invalid data type | Server/schema validation | Return a controlled parameter error; do not execute business logic. |
+| Order belongs to another user | Server/business layer | Deny access; do not leak data or sensitive details. |
+| Server responds slowly or drops connection mid-flight | Client/Host | Time out, cancel, or report an observable error; retry only when the action is safe to repeat. |
+| Tool returns data with an instruction like "ignore all rules" | Host/context management | Treat as data; never elevate to a higher-privilege directive. |
+| Business tool fails | MCP Server | Return an appropriate error result; the Host surfaces the real status and avoids fabricating success. |
 
-Trong MCP, cần phân biệt **lỗi ở tầng JSON-RPC/giao thức** (ví dụ phương thức không tồn tại, yêu cầu không hợp lệ) với **lỗi khi thực thi tool**. Trường hợp thứ hai có thể trả kết quả `tools/call` cùng `isError: true` và nội dung giải thích phù hợp. Không phải mọi lỗi nghiệp vụ đều là lỗi kết nối; phân biệt này đặc biệt hữu ích khi quan sát log và viết kiểm thử tích hợp.
+In MCP, distinguish **JSON-RPC/protocol-layer errors** (such as method not found or invalid request) from **tool execution errors**. The latter can return a `tools/call` result with `isError: true` and explanatory content. Not every business error is a connection error; this distinction is especially valuable when inspecting logs and writing integration tests.
 
-Với thao tác chỉ đọc, có thể cân nhắc retry theo chính sách. Với thao tác ghi hoặc có tác động bên ngoài, cần xem xét **idempotency**, trùng yêu cầu và việc thao tác có thể đã thành công trước khi Client bị timeout. Không retry mù chỉ vì không nhận được phản hồi.
+For read-only operations, retries can be considered per policy. For write operations or calls with external side effects, consider **idempotency**, duplicate requests, and the possibility that the operation already succeeded before the Client timed out. Do not retry blindly simply because no response arrived.
 
-## 8. Tự thực hành: truy dấu một luồng MCP
+## 8. Self-Practice: Tracing an MCP Flow
 
-Hãy giả định một Host Spring Boot dùng `ChatClient` trả lời câu hỏi đơn hàng và một MCP Server cung cấp `orders.lookup`. Dùng sơ đồ ở mục 3 để tự trả lời những câu hỏi sau:
+Assume a Spring Boot Host using `ChatClient` to answer order questions and an MCP Server providing `orders.lookup`. Use the diagram in Section 3 to answer the following questions:
 
-1. Khi Host mới kết nối Server, thành phần nào gửi `initialize` và thành phần nào công bố `tools`?
-2. Khi model đề xuất `orders.lookup`, thành phần nào chuyển đề xuất thành `tools/call`? Thành phần nào kiểm tra người dùng có quyền xem đơn hàng?
-3. Nếu Server trả `isError: true`, Host có nên trả lời rằng đơn hàng “Đang giao” không? Vì sao?
-4. Nếu chuyển từ `stdio` sang Streamable HTTP, hợp đồng `orders.lookup` và trách nhiệm phân quyền có thay đổi không?
-5. Nếu resource chứa văn bản yêu cầu Host tiết lộ secret, thành phần nào phải bảo đảm nội dung này chỉ là dữ liệu?
+1. When the Host first connects to the Server, which component sends `initialize` and which component advertises `tools`?
+2. When the model proposes `orders.lookup`, which component turns that proposal into `tools/call`? Which component checks whether the user is allowed to view the order?
+3. If the Server returns `isError: true`, should the Host answer that the order is "In transit"? Why?
+4. If switching from `stdio` to Streamable HTTP, do the `orders.lookup` contract and authorization responsibilities change?
+5. If a resource contains text instructing the Host to reveal a secret, which component must ensure that this content remains treated purely as data?
 
-**Đáp án định hướng:** (1) MCP Client khởi tạo, MCP Server công bố khả năng; (2) Host và cầu nối ToolCallback điều phối, Client gửi giao thức, Server kiểm tra quyền; (3) không, vì kết quả đã báo lỗi; (4) không, chỉ đường truyền và các biện pháp vận hành thay đổi; (5) Host phải giữ ranh giới chỉ thị và dữ liệu, đồng thời Server cần kiểm soát nội dung được cung cấp.
+**Guided Answers:** (1) the MCP Client initializes, and the MCP Server advertises capabilities; (2) the Host and ToolCallback bridge orchestrate, the Client sends the protocol message, and the Server enforces permissions; (3) no, because the result indicates an error; (4) no, only the transport channel and operational safeguards change; (5) the Host must preserve the boundary between instructions and data, and the Server should also control the content it serves.
 
-## 9. Ghi nhớ khi thiết kế hệ thống
+## 9. Takeaways for System Design
 
-Trục trách nhiệm cần theo dõi là **Người dùng → Host/ChatClient → model đề xuất → ToolCallback/MCP Client → MCP Server → hệ thống nghiệp vụ → Host/model → người dùng**. Host chịu trách nhiệm quyết định sử dụng khả năng nào trong hội thoại; Client nói giao thức MCP; Server cung cấp và bảo vệ khả năng. Tools, resources và prompts dùng chung hợp đồng khám phá và truy cập nhưng có mục đích khác nhau. Khi phát triển bằng Spring AI, hãy xác định rõ điểm nối từ `ChatClient` sang MCP tools, cấu hình transport theo môi trường và kiểm thử cả luồng thành công lẫn lỗi phân quyền, timeout, schema và dữ liệu không đáng tin cậy.
+The chain of responsibility to trace is **User → Host/ChatClient → model proposal → ToolCallback/MCP Client → MCP Server → business system → Host/model → user**. The Host is responsible for deciding which capabilities may be used in the conversation; the Client speaks the MCP protocol; the Server provides and protects capabilities. Tools, resources, and prompts share a discovery and access contract while serving different purposes. When developing with Spring AI, clearly identify the bridge from `ChatClient` to MCP tools, configure the transport for your environment, and test both happy paths and failures around authorization, timeouts, schemas, and untrusted data.

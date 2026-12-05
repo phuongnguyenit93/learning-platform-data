@@ -1,64 +1,64 @@
-# Nội dung dành cho người dùng khác chi tiết phục vụ chẩn đoán
+# User-Facing Content Differs from Diagnostic Details
 
-Một command CLI cần thông báo rõ cho người dùng biết thao tác đã thành công hay thất bại và họ nên làm gì tiếp theo. Khi có lỗi, đội phát triển lại cần thêm thông tin kỹ thuật như exception, nguyên nhân gốc, stack trace và ngữ cảnh thực thi để tìm vấn đề. Hai nhu cầu này liên quan nhưng không nên trộn thành một thông báo duy nhất.
+A CLI command needs to clearly inform the user whether an operation succeeded or failed and what they should do next. When an error occurs, the development team needs additional technical details such as the exception, root cause, stack trace, and execution context to pinpoint the problem. These two needs are related, yet they should never be merged into a single message.
 
-Thông báo hướng người dùng cần ngắn, chính xác và có thể hành động. Thông tin chẩn đoán cần đủ chi tiết để điều tra, nhưng phải được ghi vào kênh phù hợp và bảo vệ dữ liệu nhạy cảm. Spring Shell cung cấp `CommandContext`, `ExitStatusExceptionMapper` và các result handler để hỗ trợ việc tách hai lớp thông tin này.
+User-facing messages should be brief, accurate, and actionable. Diagnostic information needs enough detail for investigation, yet must be recorded in the proper channel while protecting sensitive data. Spring Shell provides `CommandContext`, `ExitStatusExceptionMapper`, and result handlers to support separating these two layers of information.
 
-Bài sử dụng Spring Shell 4.x, tham chiếu tài liệu 4.0.4.
+This lesson uses Spring Shell 4.x, referencing the 4.0.4 documentation.
 
-## 1. Hai đối tượng đọc thông tin khác nhau
+## 1. Two different audiences reading the information
 
-Người đang chạy command thường chỉ cần biết kết quả và cách xử lý tiếp theo. Người vận hành hoặc developer cần thông tin sâu hơn để xác định nguyên nhân. Có thể phân biệt như sau:
+A person running a command usually only needs to know the outcome and the next action. An operator or developer needs deeper information to determine the root cause. They can be separated as follows:
 
-| Nội dung | Dành cho | Ví dụ |
+| Content | Audience | Example |
 |---|---|---|
-| Kết quả thao tác | Người dùng | `Đã xuất báo cáo report-42.` |
-| Hướng dẫn sửa lỗi | Người dùng | `Không tìm thấy báo cáo. Kiểm tra mã báo cáo rồi thử lại.` |
-| Mã tham chiếu | Người dùng và bộ phận hỗ trợ | `Mã tham chiếu: 7a6...` |
-| Exception type và cause | Developer/vận hành | `AccessDeniedException`, `IOException` |
-| Stack trace | Developer/vận hành | Chuỗi lời gọi dẫn tới vị trí phát sinh lỗi |
-| Ngữ cảnh kỹ thuật | Developer/vận hành | command, report ID, thời điểm, correlation ID, endpoint đã che dữ liệu nhạy cảm |
+| Operation outcome | User | `Exported report report-42.` |
+| Troubleshooting guidance | User | `Report not found. Check the report ID and try again.` |
+| Reference ID | User and support team | `Reference ID: 7a6...` |
+| Exception type and cause | Developer/operator | `AccessDeniedException`, `IOException` |
+| Stack trace | Developer/operator | Call chain leading to the point of failure |
+| Technical context | Developer/operator | command, report ID, timestamp, correlation ID, sanitized endpoint |
 
-Ví dụ, nếu người dùng không có quyền ghi file, thông báo phù hợp là:
+For example, if the user lacks write permission for a file, an appropriate message is:
 
 ```text
-Không thể xuất báo cáo tới thư mục đã chọn.
-Hãy kiểm tra quyền ghi hoặc chọn thư mục khác.
-Mã tham chiếu: 7a6f2d...
+Unable to export report to the selected directory.
+Please check write permissions or choose another directory.
+Reference ID: 7a6f2d...
 ```
 
-Log chẩn đoán có thể ghi:
+The diagnostic log can record:
 
 ```text
 ERROR Report export failed: reportId=report-42, referenceId=7a6f2d..., cause=AccessDeniedException
 ```
 
-Stack trace và chi tiết hệ thống được giữ trong log hoặc công cụ chẩn đoán. Người dùng không cần đọc tên class nội bộ, đường dẫn tuyệt đối trên máy chủ hay chuỗi lời gọi Java để biết cách khắc phục.
+Stack traces and system details stay in logs or diagnostic tools. Users do not need to read internal class names, absolute server paths, or Java call stacks to know how to proceed.
 
-## 2. Thiết kế thông báo hướng người dùng
+## 2. Designing user-facing messages
 
-Một thông báo tốt thường trả lời ba câu hỏi:
+A good message typically answers three questions:
 
-1. **Điều gì đã xảy ra?** Nêu kết quả hoặc thao tác không hoàn tất.
-2. **Người dùng có thể làm gì?** Đưa ra bước tiếp theo cụ thể nếu có thể khắc phục.
-3. **Cần cung cấp thông tin gì khi nhờ hỗ trợ?** Đưa mã tham chiếu hoặc mã lỗi ổn định nếu cần điều tra.
+1. **What happened?** State the outcome or the incomplete operation.
+2. **What can the user do?** Give a concrete next step if recoverable.
+3. **What information should be provided when requesting support?** Supply a reference ID or stable error code if investigation is needed.
 
-Nên ưu tiên câu ngắn và dùng thuật ngữ mà người sử dụng CLI hiểu được. Ví dụ:
+Prefer short sentences and terminology familiar to CLI users. Examples:
 
-| Không nên hiển thị | Nên hiển thị |
+| Do not display | Display instead |
 |---|---|
-| `java.nio.file.AccessDeniedException: /srv/app/private/out.csv` | `Không có quyền ghi vào thư mục đích. Hãy chọn thư mục khác hoặc kiểm tra quyền ghi.` |
-| `NullPointerException at ReportService.java:84` | `Không thể tạo báo cáo do dữ liệu đầu vào chưa đầy đủ. Kiểm tra bộ lọc rồi thử lại.` |
-| `HTTP 503 from https://internal-host:8443` | `Dịch vụ báo cáo hiện chưa phản hồi. Hãy thử lại sau ít phút.` |
-| `ConstraintViolationException` | `Giá trị ngày kết thúc phải bằng hoặc sau ngày bắt đầu.` |
+| `java.nio.file.AccessDeniedException: /srv/app/private/out.csv` | `No write permission for the target directory. Choose another directory or check write permissions.` |
+| `NullPointerException at ReportService.java:84` | `Unable to generate report due to incomplete input data. Check the filters and try again.` |
+| `HTTP 503 from https://internal-host:8443` | `The reporting service is currently unresponsive. Please try again in a few minutes.` |
+| `ConstraintViolationException` | `End date must be on or after the start date.` |
 
-Không khẳng định nguyên nhân khi ứng dụng chưa xác định được nguyên nhân. Nếu chỉ biết thao tác thất bại, hãy nói rõ thao tác chưa hoàn tất và đưa mã tham chiếu để hỗ trợ điều tra.
+Do not assert a specific cause when the application has not identified it. If you only know the operation failed, state clearly that it did not complete and provide a reference ID for investigation.
 
-## 3. Dùng `CommandContext.outputWriter()` để ghi kết quả
+## 3. Using `CommandContext.outputWriter()` to write results
 
-Trong Spring Shell 4, `CommandContext` cung cấp `PrintWriter` qua `outputWriter()`. Tài liệu khuyến nghị dùng writer này để in nội dung command thay vì ghi trực tiếp bằng `System.out`.
+In Spring Shell 4, `CommandContext` provides a `PrintWriter` via `outputWriter()`. The documentation recommends using this writer to print command content rather than writing directly with `System.out`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.core.command.CommandContext;
@@ -68,34 +68,34 @@ import org.springframework.stereotype.Component;
 @Component
 class StatusCommands {
 
-    @Command(name = "system status", description = "Hiển thị trạng thái hệ thống")
+    @Command(name = "system status", description = "Display system status")
     public void status(CommandContext context) {
-        context.outputWriter().println("Hệ thống đang hoạt động.");
+        context.outputWriter().println("System is running.");
         context.outputWriter().flush();
     }
 }
 ```
 
-`flush()` đẩy nội dung đã ghi ra writer ngay tại thời điểm đó. Điều này hữu ích khi command tạo output theo từng giai đoạn hoặc cần hiển thị kết quả trước khi tiếp tục xử lý.
+`flush()` pushes written content to the writer immediately at that point. This is useful when a command produces output in stages or needs to show results before continuing work.
 
-`CommandContext` 4.x cung cấp `outputWriter`, `inputReader`, dữ liệu input đã parse và command registry. API này không có `errorWriter()` riêng. Vì vậy, không nên viết code dựa trên một phương thức `context.errorWriter()` không tồn tại. Hãy dùng result handling/exception mapping của Spring Shell cho lỗi command và logging framework cho thông tin chẩn đoán.
+4.x `CommandContext` provides `outputWriter`, `inputReader`, parsed input data, and the command registry. This API does not have a separate `errorWriter()`. Therefore, do not write code assuming a nonexistent `context.errorWriter()` method. Use Spring Shell's result handling/exception mapping for command errors and the logging framework for diagnostic information.
 
-## 4. Chọn dạng output theo mục đích command
+## 4. Choosing output format by command purpose
 
-Với command chỉ trả một kết quả đơn giản, kiểu trả về có thể là `String`, số hoặc object phù hợp với result handler. Khi cần định dạng nhiều dòng, bảng hoặc output có cấu trúc, có thể dùng `CommandContext.outputWriter()`.
+For commands returning a single simple value, the return type can be `String`, a number, or an object suited for the result handler. When formatting multiple lines, tables, or structured output, you can use `CommandContext.outputWriter()`.
 
-Ví dụ kết quả cho người dùng:
+Example result for human users:
 
 ```text
-Đã đồng bộ 18 tài khoản.
-Thành công: 16
-Bỏ qua: 2
-Thất bại: 0
+Synced 18 accounts.
+Succeeded: 16
+Skipped: 2
+Failed: 0
 ```
 
-Với automation, output nên ổn định và có thể phân tích bằng máy. Nếu command xuất JSON, đừng trộn thêm dòng chào mừng, log debug hoặc stack trace vào cùng stdout. Các dòng phụ có thể làm hỏng JSON hoặc CSV mà script đang đọc.
+For automation, output should be stable and machine-parseable. If a command emits JSON, never mix greeting lines, debug logs, or stack traces into the same stdout stream. Extra lines will break the JSON or CSV that scripts are reading.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -105,21 +105,21 @@ Ví dụ JSON:
 }
 ```
 
-Nếu cần hỗ trợ cả người dùng tương tác và script, hãy cân nhắc option định dạng như `--output json` hoặc `--output text`. Mỗi định dạng cần có schema/contract rõ ràng và được kiểm thử. Không thay đổi tên field hoặc cách biểu diễn lỗi một cách tùy tiện giữa các phiên bản.
+If you need to support both interactive users and scripts, consider a formatting option such as `--output json` or `--output text`. Each format needs a clear, tested schema/contract. Do not arbitrarily change field names or error representations across versions.
 
-## 5. Phân biệt output command với logging
+## 5. Distinguishing command output from logging
 
-Output command là một phần giao diện mà người dùng hoặc chương trình gọi command tiêu thụ. Logging ghi lại sự kiện và ngữ cảnh để vận hành, giám sát hoặc chẩn đoán.
+Command output is part of the interface consumed by users or calling programs. Logging records events and context for operations, monitoring, or diagnostics.
 
-| Kênh | Mục đích | Nội dung phù hợp |
+| Channel | Purpose | Appropriate content |
 |---|---|---|
-| Command output | Phản hồi trực tiếp cho người dùng | Kết quả, hướng dẫn, bảng dữ liệu, mã tham chiếu |
-| Application log | Chẩn đoán và vận hành | Exception, cause, stack trace, thời gian, ID nghiệp vụ đã lọc |
-| Process exit code | Báo thành công/thất bại cho hệ điều hành | Mã số ổn định theo quy ước ứng dụng |
+| Command output | Direct feedback to the user | Results, instructions, data tables, reference IDs |
+| Application log | Diagnostics and operations | Exceptions, causes, stack traces, timestamps, sanitized business IDs |
+| Process exit code | Report success/failure to the OS | Stable numeric codes per application convention |
 
-Không dùng `System.out.println()` thay cho logger trong service. Nếu stdout được pipe sang chương trình khác, log có thể bị hiểu nhầm là dữ liệu kết quả. Với CLI tương tác, log ghi ra console liên tục cũng có thể chen vào prompt và làm khó đọc. Có thể cấu hình logging backend ghi ra file hoặc một đích log riêng phù hợp môi trường.
+Do not use `System.out.println()` in place of a logger inside services. If stdout is piped into another program, logs can be mistaken for result data. In an interactive CLI, logs continuously printing to the console can also interleave with the prompt and hurt readability. You can configure the logging backend to write to a file or an environment-appropriate log sink.
 
-Ví dụ Spring Boot ghi log vào file:
+Spring Boot example logging to a file:
 
 ```yaml
 logging:
@@ -130,11 +130,11 @@ logging:
     com.example.admin: DEBUG
 ```
 
-Hãy chọn mức log theo môi trường. `DEBUG` và `TRACE` hữu ích khi điều tra nhưng có thể tạo lượng dữ liệu lớn hoặc vô tình ghi thêm thông tin nhạy cảm. Trên production, chỉ bật mức chi tiết khi có lý do và thời hạn rõ ràng.
+Choose log levels by environment. `DEBUG` and `TRACE` help during investigations but can produce high log volume or accidentally capture sensitive data. In production, enable verbose levels only with a clear justification and time limit.
 
-## 6. Ghi log chẩn đoán bằng SLF4J
+## 6. Writing diagnostic logs with SLF4J
 
-Dùng logger để ghi thông tin kỹ thuật tại tầng có đủ ngữ cảnh. Khi log exception, truyền chính exception vào logger để backend có thể ghi stack trace và cause.
+Use a logger to record technical information at the layer that has sufficient context. When logging an exception, pass the exception itself to the logger so the backend records its stack trace and causes.
 
 ```java
 import java.io.IOException;
@@ -166,7 +166,7 @@ class ReportService {
     }
 
     private String loadReportCsv(String reportId) {
-        // Thay bằng truy vấn repository; ví dụ này chỉ minh họa luồng xử lý.
+        // Replace with a repository query; this example only illustrates the processing flow.
         if (!"report-42".equals(reportId)) {
             throw new ReportNotFoundException(reportId);
         }
@@ -175,15 +175,15 @@ class ReportService {
 }
 ```
 
-Log có cấu trúc với placeholder `{}` giúp giữ riêng giá trị và thông điệp. Tránh nối chuỗi thủ công nếu logger hỗ trợ parameterized logging. Ghi exception ở một ranh giới xử lý phù hợp; nếu mọi tầng đều log cùng một exception rồi ném tiếp, một lỗi có thể tạo nhiều bản ghi giống nhau và gây nhiễu khi điều tra.
+Structured logging with `{}` placeholders keeps values separate from message templates. Avoid manual string concatenation when the logger supports parameterized logging. Log exceptions at an appropriate handling boundary; if every layer logs the same exception and rethrows it, one error generates duplicate entries and adds noise during investigations.
 
-Chỉ ghi dữ liệu cần thiết để chẩn đoán. Nếu đường dẫn, tên người dùng, câu truy vấn hoặc URL có thể chứa dữ liệu riêng tư, hãy rút gọn, che hoặc thay bằng định danh đã kiểm soát.
+Log only data needed for diagnostics. If paths, usernames, queries, or URLs could contain private data, truncate, mask, or replace them with controlled identifiers.
 
-## 7. Trả thông báo lỗi thân thiện bằng `ExitStatusExceptionMapper`
+## 7. Returning user-friendly error messages with `ExitStatusExceptionMapper`
 
-Spring Shell cung cấp `ExitStatusExceptionMapper` để ánh xạ exception phát sinh trong command thành `ExitStatus` có mã và thông báo phù hợp cho người dùng. Với command khai báo bằng annotation, có thể tham chiếu bean mapper qua thuộc tính `exitStatusExceptionMapper`.
+Spring Shell provides `ExitStatusExceptionMapper` to map exceptions thrown inside commands to an `ExitStatus` with a user-appropriate code and message. For commands declared with annotations, you can reference the mapper bean via the `exitStatusExceptionMapper` attribute.
 
-Ví dụ exception nghiệp vụ giữ mã tham chiếu:
+Example of a business exception carrying a reference ID:
 
 ```java
 class ReportExportException extends RuntimeException {
@@ -201,7 +201,7 @@ class ReportExportException extends RuntimeException {
 }
 ```
 
-Lỗi nghiệp vụ báo cáo không tồn tại có thể được biểu diễn bằng một exception riêng:
+A business error for a missing report can be represented by a dedicated exception:
 
 ```java
 class ReportNotFoundException extends RuntimeException {
@@ -212,7 +212,7 @@ class ReportNotFoundException extends RuntimeException {
 }
 ```
 
-Mapper chuyển exception thành thông báo có thể hiểu được:
+Mapper turning exceptions into understandable messages:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -233,22 +233,22 @@ class CommandErrorConfiguration {
         return exception -> {
             if (exception instanceof ReportNotFoundException) {
                 return new ExitStatus(4,
-                        "Không tìm thấy báo cáo. Hãy kiểm tra mã báo cáo.");
+                        "Report not found. Please check the report ID.");
             }
             if (exception instanceof ReportExportException exportException) {
                 return new ExitStatus(5,
-                        "Không thể xuất báo cáo. Mã tham chiếu: "
+                        "Unable to export report. Reference ID: "
                                 + exportException.referenceId());
             }
             log.error("Unexpected command failure", exception);
             return new ExitStatus(1,
-                    "Command không thể hoàn tất. Hãy kiểm tra log ứng dụng hoặc liên hệ hỗ trợ.");
+                    "Command could not complete. Please check the application logs or contact support.");
         };
     }
 }
 ```
 
-Gắn mapper vào command:
+Attach the mapper to the command:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -266,7 +266,7 @@ class ReportCommands {
 
     @Command(
         name = "report export",
-        description = "Xuất báo cáo",
+        description = "Export report",
         exitStatusExceptionMapper = "commandErrorMapper"
     )
     public String export(
@@ -274,20 +274,20 @@ class ReportCommands {
             @Option(longName = "output", required = true) String output) {
         String referenceId = java.util.UUID.randomUUID().toString();
         reportService.export(reportId, java.nio.file.Path.of(output), referenceId);
-        return "Đã xuất báo cáo " + reportId + ".";
+        return "Exported report " + reportId + ".";
     }
 }
 ```
 
-Mã `4`, `5` và `1` là quy ước minh họa của ứng dụng. Hãy định nghĩa mã ổn định để script hoặc người vận hành có thể phân loại lỗi. Mapper chỉ kiểm soát `ExitStatus` của command; nó không tự cấu hình JVM process exit code. Đây là hai tầng kết quả riêng biệt.
+Codes `4`, `5`, and `1` are illustrative application conventions. Define stable codes so scripts or operators can classify errors. A mapper only controls the command's `ExitStatus`; it does not automatically configure the JVM process exit code. Those are two separate result layers.
 
-## 8. Spring Shell xử lý exception như thế nào?
+## 8. How does Spring Shell handle exceptions?
 
-Spring Shell có result handler dành cho `Throwable`. `ThrowableResultHandler` hiển thị thông báo exception trên terminal bằng màu đỏ và lưu exception cuối cùng để người dùng có thể xem chi tiết trong interactive mode. Trong non-interactive mode, stack trace được in ra vì không có phiên shell còn mở để người dùng gọi command xem chi tiết.
+Spring Shell includes a result handler for `Throwable`. `ThrowableResultHandler` displays the exception message on the terminal in red and stores the last exception so users can inspect details in interactive mode. In non-interactive mode, the stack trace is printed because there is no open shell session left for the user to run an inspection command.
 
-Trong interactive shell, command built-in `stacktrace` cho phép xem đầy đủ stack trace của lỗi gần nhất. Đây là công cụ chẩn đoán, không phải thông báo thành công/thất bại thông thường mà command nghiệp vụ nên tự in ra sau mỗi lần chạy.
+In the interactive shell, the built-in `stacktrace` command prints the full stack trace of the most recent error. This is a diagnostic tool, not a routine success/failure message that business commands should print after every run.
 
-Spring Shell cũng có debug mode:
+Spring Shell also has a debug mode:
 
 ```yaml
 spring:
@@ -296,123 +296,123 @@ spring:
       enabled: true
 ```
 
-Khi bật `spring.shell.debug.enabled`, Spring Shell in thêm thông tin debug, bao gồm stack trace của lỗi command. Tính năng này hữu ích trong phát triển và troubleshooting. Trên production, chỉ bật khi cần vì stack trace có thể tiết lộ package, class, đường dẫn và chi tiết hạ tầng.
+When `spring.shell.debug.enabled` is turned on, Spring Shell prints extra debug information, including stack traces of command errors. This is helpful during development and troubleshooting. In production, enable it only when necessary because stack traces can expose packages, classes, paths, and infrastructure details.
 
-Nếu đã dùng `ExitStatusExceptionMapper`, hãy kiểm tra tương tác giữa mapper và result handler trong đúng mode chạy của ứng dụng. Không giả định mapper tự ghi log stack trace hoặc thay thế toàn bộ logging của ứng dụng.
+If you already use `ExitStatusExceptionMapper`, test the interaction between the mapper and result handlers in your application's actual execution mode. Do not assume a mapper automatically logs stack traces or replaces application logging.
 
-## 9. Phân loại lỗi trước khi hiển thị
+## 9. Classifying errors before displaying them
 
-Không phải exception nào cũng cần một thông báo giống nhau. Có thể chia thành ba nhóm:
+Not every exception calls for the same kind of message. Errors can be divided into three groups:
 
-| Nhóm | Ví dụ | Thông báo phù hợp |
+| Group | Examples | Appropriate message |
 |---|---|---|
-| Lỗi người dùng có thể sửa | Thiếu option, định dạng ngày sai, file không tồn tại | Nêu trường sai và cách nhập đúng |
-| Lỗi nghiệp vụ đã biết | Báo cáo không tồn tại, tài khoản bị khóa, thao tác không được phép | Nêu kết quả nghiệp vụ và bước tiếp theo được phép |
-| Lỗi kỹ thuật không dự kiến | Database unavailable, lỗi lập trình, hỏng kết nối | Thông báo chung, mã tham chiếu; chi tiết nằm trong log |
+| User-correctable errors | Missing option, invalid date format, file does not exist | State the invalid field and how to enter it properly |
+| Known business errors | Report does not exist, account locked, operation forbidden | State the business outcome and allowed next step |
+| Unexpected technical errors | Database unavailable, programming bug, broken connection | Generic message, reference ID; details stay in logs |
 
-Với lỗi validation, ưu tiên thông báo cụ thể:
-
-```text
-Giá trị --limit phải nằm trong khoảng từ 1 đến 500.
-```
-
-Với lỗi kỹ thuật:
+For validation errors, prefer specific messages:
 
 ```text
-Không thể hoàn tất thao tác do lỗi hệ thống.
-Mã tham chiếu: 7a6f2d...
+Value for --limit must be between 1 and 500.
 ```
 
-Không hiển thị thông tin nội bộ như SQL statement, JDBC URL, access token, mật khẩu, stack trace hoặc đường dẫn bí mật cho người dùng thông thường. Nếu người vận hành cần thêm chi tiết, hãy cung cấp cơ chế chẩn đoán có kiểm soát.
+For technical errors:
 
-## 10. Bảo vệ dữ liệu nhạy cảm trong output và log
+```text
+Unable to complete the operation due to a system error.
+Reference ID: 7a6f2d...
+```
 
-CLI thường chạy trong terminal có history, log, CI output hoặc hệ thống thu thập console. Vì vậy, dữ liệu in ra có thể được lưu lâu hơn dự kiến.
+Never display internal details such as SQL statements, JDBC URLs, access tokens, passwords, stack traces, or secret paths to regular users. If operators need extra detail, provide a controlled diagnostic mechanism.
 
-Không ghi các nội dung sau vào thông báo hoặc log thông thường:
+## 10. Protecting sensitive data in output and logs
 
-- Password, access token, refresh token, API key hoặc private key.
-- Header `Authorization`, cookie hoặc session secret.
-- Toàn bộ nội dung file có dữ liệu cá nhân hoặc dữ liệu khách hàng.
-- Chuỗi kết nối chứa username/password.
-- Query hoặc URL có tham số nhạy cảm.
+CLIs often run inside terminals with command history, log files, CI output, or console collectors. Consequently, anything printed may be retained longer than expected.
 
-Nếu cần đối chiếu một tài khoản hoặc tài nguyên, dùng ID nội bộ hoặc giá trị đã che. Ví dụ, chỉ log `userId=U-1042`, không log token xác thực của người dùng đó.
+Never write the following into user messages or regular logs:
 
-Mã tham chiếu nên là định danh ngẫu nhiên hoặc định danh tác vụ không chứa dữ liệu bí mật. Không dùng password, email đầy đủ hoặc access token làm correlation ID.
+- Passwords, access tokens, refresh tokens, API keys, or private keys.
+- `Authorization` headers, cookies, or session secrets.
+- Full contents of files holding personal or customer data.
+- Connection strings containing usernames/passwords.
+- Queries or URLs with sensitive parameters.
 
-## 11. Giữ stdout ổn định cho automation
+If you need to correlate an account or resource, use an internal ID or masked value. For example, log `userId=U-1042`, never that user's auth token.
 
-Trong non-interactive mode, output có thể được script hoặc CI đọc. Nếu command trả JSON/CSV, stdout nên chỉ chứa dữ liệu theo contract đã công bố. Log chẩn đoán nên đi tới file hoặc kênh riêng; tránh trộn timestamp, stack trace và dòng log vào payload.
+Reference IDs should be random identifiers or task IDs containing no secret data. Never use passwords, full email addresses, or access tokens as correlation IDs.
 
-Ví dụ một lần chạy thành công:
+## 11. Keeping stdout stable for automation
+
+In non-interactive mode, output may be read by scripts or CI. If a command returns JSON/CSV, stdout should contain only data conforming to the published contract. Diagnostic logs should go to a file or dedicated channel; avoid mixing timestamps, stack traces, and log lines into the payload.
+
+Example of a successful run:
 
 ```text
 {"status":"success","reportId":"report-42","rowsExported":18}
 ```
 
-Ví dụ thất bại với thông báo máy có thể xử lý:
+Example of a failure with a machine-readable payload:
 
 ```text
 {"status":"error","code":"REPORT_EXPORT_FAILED","referenceId":"7a6f2d..."}
 ```
 
-Nếu command dùng JSON như output contract, hãy thống nhất cả lỗi cũng theo JSON. Đừng để một số lỗi trả JSON còn exception khác lại in stack trace lẫn vào stdout mà không có quy ước. Kiểm thử output bằng parser JSON/CSV thật thay vì chỉ so sánh một phần chuỗi trên terminal.
+If a command uses JSON as its output contract, ensure errors also follow JSON consistently. Do not let some errors return JSON while another exception dumps a stack trace onto stdout without an agreed structure. Test output with a real JSON/CSV parser instead of only matching a substring on the terminal.
 
-Với contract JSON nghiêm ngặt, hãy xử lý các lỗi dự kiến ở ranh giới command và tạo response JSON có schema lỗi thống nhất. Nếu để exception đi qua result handler mặc định, nội dung terminal có thể là thông báo lỗi hoặc stack trace tùy mode, không phải JSON envelope của ứng dụng. `ExitStatusExceptionMapper` giúp chuẩn hóa command status và thông báo, nhưng tự nó không biến mọi output lỗi thành JSON.
+With a strict JSON contract, handle expected errors at the command boundary and produce a JSON response with a uniform error schema. Letting exceptions pass to the default result handler can produce plain error text or stack traces depending on mode rather than the application's JSON envelope. `ExitStatusExceptionMapper` helps standardize command status and messages, though by itself it does not turn all error output into JSON.
 
-## 12. Kiểm thử thông báo và diagnostics
+## 12. Testing messages and diagnostics
 
-Kiểm thử cần xác nhận người dùng thấy đúng thông tin và log giữ đủ dữ liệu kỹ thuật:
+Tests should confirm that users see the right information and logs preserve sufficient technical data:
 
-1. Khi thành công, output nêu rõ thao tác và kết quả có ý nghĩa.
-2. Khi input sai, output chỉ rõ option hoặc giá trị cần sửa.
-3. Khi gặp lỗi nghiệp vụ đã biết, mapper trả đúng thông báo và command status.
-4. Khi gặp lỗi kỹ thuật, người dùng nhận thông báo chung cùng mã tham chiếu.
-5. Log có exception gốc, cause và ngữ cảnh cần thiết để điều tra.
-6. Log không chứa token, password hoặc dữ liệu nhạy cảm.
-7. Interactive mode cho phép dùng `stacktrace` để xem chi tiết lỗi gần nhất.
-8. Non-interactive mode có hành vi lỗi và mã thoát đã được kiểm thử.
-9. Output JSON/CSV không bị log hoặc stack trace làm hỏng định dạng.
-10. `spring.shell.debug.enabled` chỉ được bật trong profile hoặc môi trường cần debug.
+1. On success, output clearly states the operation and meaningful results.
+2. On invalid input, output pinpoints the option or value to fix.
+3. On known business errors, the mapper returns the expected message and command status.
+4. On technical errors, users receive a generic message plus a reference ID.
+5. Logs contain the original exception, cause, and context required for investigation.
+6. Logs contain no tokens, passwords, or sensitive data.
+7. Interactive mode allows using `stacktrace` to inspect the latest error details.
+8. Non-interactive mode has tested error behavior and exit codes.
+9. JSON/CSV output is not corrupted by logs or stack traces.
+10. `spring.shell.debug.enabled` is enabled only in profiles or environments needing debugging.
 
-Ví dụ kiểm thử command bằng `@ShellTest` và `ShellTestClient` cần xác nhận output hiển thị cho người dùng. Phần log có thể kiểm thử riêng bằng appender test của logging backend hoặc bằng integration test ghi log vào file tạm.
+Command tests using `@ShellTest` and `ShellTestClient` should verify user-visible output. Logging can be tested separately with a logging backend test appender or an integration test writing logs to a temporary file.
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercise
 
-Xây dựng command `report export --id <report-id> --output <path>`. Command cần xử lý các trường hợp báo cáo không tồn tại, thư mục đích không có quyền ghi và lỗi kỹ thuật không dự kiến.
+Build a `report export --id <report-id> --output <path>` command. The command must handle missing reports, unwritable target directories, and unexpected technical errors.
 
-Hãy thực hiện:
+Complete the following steps:
 
-1. Dùng `CommandContext.outputWriter()` để hiển thị kết quả thành công.
-2. Tạo `ReportNotFoundException` cho lỗi nghiệp vụ đã biết.
-3. Tạo `ReportExportException` chứa reference ID và cause.
-4. Ghi log exception cùng report ID và reference ID bằng SLF4J.
-5. Dùng `ExitStatusExceptionMapper` để trả thông báo ngắn, dễ hiểu.
-6. Không đưa stack trace hoặc đường dẫn nội bộ vào thông báo người dùng.
-7. Thử command trong interactive mode và xem chi tiết bằng `stacktrace`.
-8. Thử non-interactive mode, xác nhận hành vi exception, output và process exit code.
-9. Chạy với output JSON và xác nhận stdout vẫn parse được.
-10. Tìm trong log và output để bảo đảm không có token, password hoặc thông tin nhạy cảm.
+1. Use `CommandContext.outputWriter()` to display successful results.
+2. Create `ReportNotFoundException` for the known business error.
+3. Create `ReportExportException` carrying a reference ID and cause.
+4. Log the exception along with report ID and reference ID using SLF4J.
+5. Use `ExitStatusExceptionMapper` to return brief, understandable messages.
+6. Keep stack traces and internal paths out of user-facing messages.
+7. Try the command in interactive mode and inspect details with `stacktrace`.
+8. Try non-interactive mode, verifying exception behavior, output, and process exit code.
+9. Run with JSON output and verify stdout still parses cleanly.
+10. Inspect logs and output to ensure no tokens, passwords, or sensitive data appear.
 
-**Kết quả cần nộp:** command, exception mapper, ví dụ output thành công/thất bại, log chẩn đoán và kết quả kiểm thử bảo mật thông tin.
+**Deliverables:** command, exception mapper, sample success/failure output, diagnostic logs, and information-security test results.
 
-## 14. Checklist thiết kế output và diagnostics
+## 14. Output and diagnostics design checklist
 
-- [ ] Thông báo hướng người dùng mô tả kết quả và bước tiếp theo.
-- [ ] Lỗi có thể sửa được nêu rõ trường hoặc giá trị cần kiểm tra.
-- [ ] Lỗi kỹ thuật dùng thông báo an toàn và mã tham chiếu.
-- [ ] Command dùng `CommandContext.outputWriter()` khi cần ghi trực tiếp vào shell.
-- [ ] Không giả định `CommandContext` có `errorWriter()`.
-- [ ] Exception được ánh xạ bằng `ExitStatusExceptionMapper` khi cần mã và thông báo command ổn định.
-- [ ] Log giữ exception/cause/stack trace ở kênh chẩn đoán phù hợp.
-- [ ] Không log hoặc in bí mật, token, password hay dữ liệu cá nhân không cần thiết.
-- [ ] Output máy đọc được không bị trộn với log hoặc stack trace.
-- [ ] Đã phân biệt command `ExitStatus` và JVM process exit code.
-- [ ] `stacktrace` và debug mode được dùng có kiểm soát.
-- [ ] Đã kiểm thử cả interactive lẫn non-interactive mode.
+- [ ] User-facing messages describe the outcome and next step.
+- [ ] Correctable errors specify the field or value to check.
+- [ ] Technical errors use safe messages and a reference ID.
+- [ ] Commands use `CommandContext.outputWriter()` when writing directly to the shell.
+- [ ] Code does not assume `CommandContext` has an `errorWriter()`.
+- [ ] Exceptions are mapped with `ExitStatusExceptionMapper` when stable command codes and messages are needed.
+- [ ] Logs preserve exceptions/causes/stack traces on an appropriate diagnostic channel.
+- [ ] Secrets, tokens, passwords, and unnecessary personal data are never logged or printed.
+- [ ] Machine-readable output is never mixed with logs or stack traces.
+- [ ] Command `ExitStatus` is distinguished from JVM process exit code.
+- [ ] `stacktrace` and debug mode are used in a controlled manner.
+- [ ] Both interactive and non-interactive modes are tested.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html)
 - [Spring Shell Reference — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html)

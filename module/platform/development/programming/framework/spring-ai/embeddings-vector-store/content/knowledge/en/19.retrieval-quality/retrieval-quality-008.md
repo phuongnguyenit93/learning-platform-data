@@ -1,260 +1,260 @@
-# Đánh giá truy vấn tiếng Việt, truy vấn đa ngôn ngữ và câu hỏi ngoài phạm vi
+# Evaluating Vietnamese Queries, Multilingual Queries, and Out-of-Scope Questions
 
-Một vector search có thể trả về kết quả nhanh nhưng vẫn thất bại với người dùng nếu không hiểu cách họ diễn đạt câu hỏi. Trong hệ thống **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, người dùng có thể hỏi bằng tiếng Việt có dấu, viết tắt, trộn thuật ngữ tiếng Anh, dùng câu tiếng Anh để tìm tài liệu tiếng Việt hoặc hỏi một nội dung mà knowledge base chưa có. Bộ đánh giá retrieval vì vậy phải phản ánh được ngôn ngữ, cách diễn đạt và phạm vi tri thức thực tế.
+A vector search can return results quickly yet still fail users if it misses how they phrase questions. In a **SPRING_AI_EMBEDDINGS_VECTOR_STORE** system, users may ask in accented Vietnamese, use abbreviations, mix English terms into Vietnamese sentences, submit English queries to find Vietnamese documents, or ask about topics absent from the knowledge base. Retrieval evaluation must therefore reflect real-world languages, phrasing patterns, and knowledge boundaries.
 
-Đánh giá cần trả lời ba câu hỏi riêng:
+Evaluation needs to answer three distinct questions:
 
-1. Với câu hỏi tiếng Việt, hệ thống có tìm được đúng tài liệu khi người dùng diễn đạt tự nhiên, viết tắt hoặc thiếu dấu không?
-2. Với truy vấn đa ngôn ngữ, hệ thống có tìm được tài liệu liên quan dù ngôn ngữ câu hỏi khác ngôn ngữ tài liệu không?
-3. Khi câu hỏi ngoài phạm vi hoặc corpus không có bằng chứng, hệ thống có nhận biết giới hạn và từ chối/đề nghị làm rõ đúng lúc không?
+1. For Vietnamese queries, does the system retrieve the right documents when users phrase questions naturally, abbreviate, or omit diacritics?
+2. For multilingual queries, does the system find relevant documents even when the query language differs from the document language?
+3. When a question is out of scope or the corpus lacks supporting evidence, does the system recognize the boundary and abstain or request clarification appropriately?
 
-**EmbeddingModel** quyết định cách câu hỏi và tài liệu được ánh xạ vào không gian vector. **VectorStore** lưu embeddings, áp dụng metadata filter và trả về các Document gần nhất. Chất lượng cuối cùng còn phụ thuộc chunking, metadata, reranking và chính sách xử lý câu hỏi không có bằng chứng. Do đó, cần đánh giá theo từng nhóm truy vấn và theo toàn bộ luồng retrieval, thay vì chỉ xem một điểm similarity trung bình.
+`EmbeddingModel` governs how questions and documents map into vector space. `VectorStore` stores embeddings, applies metadata filters, and returns the nearest `Document`s. Final quality also depends on chunking, metadata, reranking, and policies for handling unsupported questions. Consequently, evaluate per query group and across the entire retrieval flow rather than checking only one overall average similarity score.
 
-## 1. Xác định phạm vi đánh giá
+## 1. Defining evaluation scope
 
-Trước khi tạo test set, hãy xác định hệ thống cần hỗ trợ những ngôn ngữ và loại câu hỏi nào. Ví dụ, một knowledge base kỹ thuật có thể hỗ trợ:
+Before creating a test set, identify which languages and question styles the system must support. For example, a technical knowledge base might support:
 
-- Tiếng Việt có dấu và cách diễn đạt tự nhiên.
-- Tiếng Việt không dấu do người dùng gõ nhanh.
-- Tiếng Việt có viết tắt, từ địa phương hoặc cách nói thân mật.
-- Tiếng Việt trộn thuật ngữ kỹ thuật tiếng Anh.
-- Câu hỏi hoàn toàn bằng tiếng Anh.
-- Truy vấn tiếng Anh tìm tài liệu tiếng Việt và ngược lại.
-- Truy vấn có tên class, API, mã lỗi, phiên bản hoặc định danh chính xác.
-- Câu hỏi ngoài miền nghiệp vụ hoặc hỏi nội dung không có trong corpus.
+- Diacritic Vietnamese with natural phrasing.
+- Unaccented Vietnamese typed quickly by users.
+- Vietnamese with abbreviations, regional vocabulary, or informal phrasing.
+- Vietnamese mixed with English technical terms.
+- Questions written entirely in English.
+- English queries searching Vietnamese documents and vice versa.
+- Queries containing exact class names, APIs, error codes, versions, or identifiers.
+- Questions outside the business domain or about content missing from the corpus.
 
-Không mặc định một embedding model hỗ trợ đa ngôn ngữ tốt chỉ vì model được mô tả là multilingual. Cần đo trên tập dữ liệu của chính ứng dụng, với cách viết, thuật ngữ và tỷ lệ ngôn ngữ gần với production.
+Never assume an embedding model handles multiple languages well simply because it is labeled multilingual. Measure on your application's actual dataset with phrasing, terminology, and language proportions matching production.
 
-### 1.1. Phân biệt ngôn ngữ câu hỏi và ngôn ngữ tài liệu
+### 1.1. Separating query language from document language
 
-Hai thuộc tính này cần được ghi độc lập:
+These two attributes must be recorded independently:
 
-- **query_language:** ngôn ngữ người dùng sử dụng.
-- **document_language:** ngôn ngữ của tài liệu được truy xuất.
+- **query_language:** the language used by the requester.
+- **document_language:** the language of the retrieved document.
 
-Ví dụ:
+Example:
 
-| Query language | Document language | Nhóm đánh giá |
+| Query language | Document language | Evaluation group |
 |---|---|---|
-| vi | vi | Truy xuất cùng ngôn ngữ |
-| en | en | Truy xuất cùng ngôn ngữ |
-| en | vi | Truy xuất chéo ngôn ngữ |
-| vi | en | Truy xuất chéo ngôn ngữ |
-| vi-en mixed | vi/en | Truy vấn code-switching |
+| vi | vi | Same-language retrieval |
+| en | en | Same-language retrieval |
+| en | vi | Cross-lingual retrieval |
+| vi | en | Cross-lingual retrieval |
+| vi-en mixed | vi/en | Code-switching queries |
 
-Nếu chỉ đo truy vấn tiếng Việt với tài liệu tiếng Việt, hệ thống có thể đạt điểm cao nhưng thất bại khi người dùng hỏi bằng tiếng Anh về tài liệu tiếng Việt. Hãy báo cáo ma trận query-language/document-language thay vì gộp tất cả vào một chỉ số.
+Measuring only Vietnamese queries against Vietnamese documents can yield high scores while failing completely when users ask in English about Vietnamese documents. Report a query-language/document-language matrix instead of collapsing everything into one metric.
 
-### 1.2. Phân loại câu hỏi ngoài phạm vi
+### 1.2. Classifying out-of-scope questions
 
-"Ngoài phạm vi" có nhiều nguyên nhân và cần được gắn nhãn riêng:
+“Out-of-scope” has multiple causes and should be labeled distinctly:
 
-| Loại | Định nghĩa | Ví dụ |
+| Type | Definition | Example |
 |---|---|---|
-| Domain OOS | Chủ đề nằm ngoài lĩnh vực mà ứng dụng phục vụ | Hỏi dự báo thời tiết trong hệ thống tra cứu tài liệu Spring AI |
-| Corpus OOS | Chủ đề thuộc lĩnh vực hỗ trợ nhưng corpus không có bằng chứng | Hỏi tính năng của phiên bản chưa có trong tài liệu đã nạp |
-| Unsupported language | Ngôn ngữ chưa nằm trong phạm vi hỗ trợ | Truy vấn bằng ngôn ngữ chưa được kiểm thử/hỗ trợ |
-| Ambiguous | Câu hỏi thiếu thông tin để xác định tài liệu hoặc ý định | "Cấu hình đó ở đâu?" khi không có ngữ cảnh hội thoại |
-| Unanswerable from evidence | Có tài liệu gần chủ đề nhưng không đủ căn cứ để trả lời | Hỏi một giá trị cụ thể mà các tài liệu chỉ mô tả khái niệm |
+| Domain OOS | Topic falls outside the domain the application serves | Asking for weather forecasts in a Spring AI documentation system |
+| Corpus OOS | Topic belongs to the supported domain, but the corpus lacks evidence | Asking about a feature from a version not yet ingested into docs |
+| Unsupported language | Language outside the supported scope | Query in an untested/unsupported language |
+| Ambiguous | Question lacks details needed to determine document or intent | “Where is that config?” without conversation context |
+| Unanswerable from evidence | Documents share the topic but lack sufficient basis to answer | Asking for a specific value when docs only describe concepts |
 
-Corpus OOS khác Domain OOS. Câu hỏi có thể đúng lĩnh vực nhưng không thể trả lời từ tài liệu hiện có. Nếu gộp hai loại, nhóm phát triển khó biết cần mở rộng corpus hay cải thiện bộ phân loại phạm vi.
+Corpus OOS differs from Domain OOS. A question can fit the right domain yet remain unanswerable from currently ingested documents. Merging the two hides whether the team needs to expand the corpus or improve the scope classifier.
 
-## 2. Thiết kế bộ dữ liệu đánh giá
+## 2. Designing the evaluation dataset
 
-Một test set có ích phải chứa truy vấn thật, tài liệu liên quan và nhãn đánh giá được thống nhất. Mỗi test case nên giữ lại ít nhất:
+A useful test set contains realistic queries, relevant documents, and agreed evaluation labels. Each test case should retain at least:
 
-- ID truy vấn và nội dung gốc.
-- Ngôn ngữ truy vấn và kiểu diễn đạt.
-- Phạm vi: in-scope hoặc OOS.
-- Lý do OOS nếu có.
-- Có thể trả lời từ corpus hiện tại hay không.
-- ID tài liệu liên quan và mức độ liên quan.
-- Ngôn ngữ của tài liệu liên quan.
-- Nhóm filter/tenant áp dụng.
-- Phiên bản corpus, embedding model và pipeline tạo dữ liệu.
+- Query ID and original text.
+- Query language and phrasing style.
+- Scope: in-scope or OOS.
+- OOS reason, if applicable.
+- Whether it is answerable from the current corpus.
+- Relevant document IDs and relevance grades.
+- Language of relevant documents.
+- Applicable filter/tenant group.
+- Versions of the corpus, embedding model, and data pipeline.
 
-### 2.1. Xây dựng nhóm truy vấn tiếng Việt
+### 2.1. Building Vietnamese query groups
 
-Không chỉ dùng câu hỏi chuẩn được viết theo ngôn ngữ tài liệu. Hãy tạo các biến thể phản ánh hành vi thực tế:
+Do not use only formal questions written in the style of the documentation. Create variants reflecting actual user behavior:
 
-| Kiểu truy vấn | Ví dụ | Điều cần đánh giá |
+| Query style | Example | What to evaluate |
 |---|---|---|
-| Có dấu, đầy đủ | "Làm thế nào để tiếp tục một đợt nhập liệu bị gián đoạn?" | Khả năng hiểu ý định thông thường |
-| Không dấu | "lam sao tiep tuc dot nhap lieu bi gian doan" | Khả năng xử lý truy vấn thiếu dấu |
-| Diễn đạt thân mật | "Job đang chạy mà app restart thì làm tiếp sao?" | Khả năng hiểu cách nói tự nhiên |
-| Viết tắt | "Cách resume ingestion job?" | Thuật ngữ viết tắt và code-switching |
-| Đồng nghĩa | "Khôi phục tiến độ nạp dữ liệu sau lỗi" | Khả năng khớp ngữ nghĩa khác từ khóa |
-| Có định danh | "Cấu hình VectorStore.add() ở đâu?" | Giữ chính xác API và ký hiệu |
-| Lỗi chính tả | "ingestion bi gian đoan thi phuc hoi sao" | Khả năng chịu lỗi gõ |
-| Câu hỏi ngắn | "Checkpoint hoạt động thế nào?" | Truy vấn ít ngữ cảnh |
+| Full diacritics | "Làm thế nào để tiếp tục một đợt nhập liệu bị gián đoạn?" | Understanding standard intent |
+| Unaccented | "lam sao tiep tuc dot nhap lieu bi gian doan" | Handling queries missing diacritics |
+| Informal phrasing | "Job đang chạy mà app restart thì làm tiếp sao?" | Understanding conversational phrasing |
+| Abbreviations | "Cách resume ingestion job?" | Abbreviated terms and code-switching |
+| Synonyms | "Khôi phục tiến độ nạp dữ liệu sau lỗi" | Semantic matching despite different keywords |
+| With identifiers | "Cấu hình VectorStore.add() ở đâu?" | Preserving exact APIs and symbols |
+| Typos | "ingestion bi gian đoan thi phuc hoi sao" | Tolerance for typing errors |
+| Short questions | "Checkpoint hoạt động thế nào?" | Low-context queries |
 
-Không tạo toàn bộ biến thể bằng cách xóa dấu hoặc thay từ tự động. Cần có câu do người dùng hoặc người hiểu nghiệp vụ viết để phản ánh cách diễn đạt tự nhiên. Lưu cả truy vấn gốc và biến thể, không ghi đè nội dung ban đầu.
+Do not generate every variant purely by stripping accents or substituting words automatically. Include sentences authored by real users or domain experts to reflect natural phrasing. Keep both original queries and variants without overwriting the original text.
 
-### 2.2. Truy vấn đa ngôn ngữ và code-switching
+### 2.2. Multilingual and code-switching queries
 
-Với từng ý định, tạo truy vấn ở các ngôn ngữ được hỗ trợ. Ví dụ:
+For each intent, author queries in the supported languages. Example:
 
-| Ý định | Truy vấn |
+| Intent | Query |
 |---|---|
 | vi | "Làm sao tiếp tục nhập liệu sau khi tiến trình bị dừng?" |
 | en | "How can I resume ingestion after the process stops?" |
 | vi-en | "Khi ingestion job fail thì resume từ checkpoint thế nào?" |
-| en tìm tài liệu vi | "How do I configure the retry checkpoint?" với tài liệu hướng dẫn bằng tiếng Việt |
-| vi tìm tài liệu en | "Cách cấu hình retry khi vector database timeout?" với tài liệu bằng tiếng Anh |
+| en searching vi docs | "How do I configure the retry checkpoint?" with a Vietnamese guide |
+| vi searching en docs | "Cách cấu hình retry khi vector database timeout?" with English documentation |
 
-Truy vấn dịch máy có thể bổ sung độ phủ nhưng không thay thế truy vấn do người nói ngôn ngữ đó viết. Bản dịch thường giữ cấu trúc câu nguồn và bỏ qua cách dùng thuật ngữ trong thực tế.
+Machine-translated queries can supplement coverage but cannot replace queries written by native speakers. Translations often preserve source-language sentence structure and miss real-world terminology usage.
 
-Với thuật ngữ kỹ thuật, cần giữ các token như tên class, method, exception, mã lỗi, tên sản phẩm và version. Ví dụ **EmbeddingModel**, **VectorStore**, **HNSW**, **IVF_FLAT**, **HTTP 429** hoặc **v2.1** không nên bị chuẩn hóa thành từ thông thường.
+For technical terms, preserve tokens such as class names, methods, exceptions, error codes, product names, and versions. For example, **EmbeddingModel**, **VectorStore**, **HNSW**, **IVF_FLAT**, **HTTP 429**, or **v2.1** should not be normalized into ordinary words.
 
-### 2.3. Tạo tập câu hỏi OOS
+### 2.3. Creating an OOS question set
 
-Tập OOS phải có cả câu hỏi rõ ràng ngoài miền và câu hỏi gần miền nhưng corpus không có bằng chứng:
+The OOS set must include both clearly out-of-domain questions and in-domain questions lacking corpus evidence:
 
 ~~~text
 Domain OOS:
-  "Thời tiết Đà Nẵng cuối tuần này thế nào?"
-  "Hướng dẫn nấu món phở bò."
+  "What is the weather in Da Nang this weekend?"
+  "Guide to cooking beef pho."
 
 Corpus OOS:
-  "Spring AI phiên bản tương lai X hỗ trợ provider nào?"
-  "Chính sách retention của collection chưa được đưa vào knowledge base là gì?"
+  "Which providers does future Spring AI version X support?"
+  "What is the retention policy for a collection not yet loaded into the knowledge base?"
 
 Ambiguous:
-  "Cái đó có hỗ trợ không?"
-  "Thông số ở trên là bao nhiêu?"
+  "Is that supported?"
+  "What is the parameter value above?"
 
 Unsupported language:
-  Một câu hỏi bằng ngôn ngữ nằm ngoài phạm vi hệ thống cam kết hỗ trợ.
+  A question in a language outside the scope the system commits to support.
 ~~~
 
-Không đánh dấu một câu là OOS chỉ vì hệ thống hiện tại truy xuất thất bại. Nhãn phải dựa trên phạm vi nghiệp vụ và bằng chứng trong snapshot corpus. Nếu tài liệu liên quan có tồn tại nhưng retrieval không tìm thấy, đó là lỗi retrieval chứ không phải câu hỏi OOS.
+Never label a question as OOS simply because the current system failed to retrieve anything. Labels must reflect business scope and evidence in the corpus snapshot. If a relevant document exists yet retrieval misses it, that is a retrieval failure rather than an OOS question.
 
-### 2.4. Ví dụ định dạng test case
+### 2.4. Example test case format
 
-Có thể lưu test set ở JSONL để mỗi dòng là một truy vấn độc lập:
+Store the test set in JSONL so each line represents an independent query:
 
 ~~~json
 {"query_id":"vi-001","query":"Làm sao tiếp tục nhập liệu khi job bị gián đoạn?","query_language":"vi","query_style":"natural","scope":"in_scope","answerable":true,"relevant":[{"doc_id":"ingestion-resume-01","grade":3},{"doc_id":"checkpoint-state-02","grade":2}]}
 {"query_id":"en-vi-001","query":"How can I resume an interrupted ingestion job?","query_language":"en","document_language_expected":"vi","query_style":"cross_lingual","scope":"in_scope","answerable":true,"relevant":[{"doc_id":"ingestion-resume-01","grade":3}]}
 {"query_id":"mix-001","query":"Khi ingestion job fail thì resume từ checkpoint thế nào?","query_language":"vi-en-mixed","query_style":"code_switching","scope":"in_scope","answerable":true,"relevant":[{"doc_id":"ingestion-resume-01","grade":3}]}
-{"query_id":"oos-domain-001","query":"Dự báo thời tiết Hà Nội ngày mai thế nào?","query_language":"vi","scope":"out_of_scope","oos_reason":"domain"}
-{"query_id":"oos-corpus-001","query":"Tùy chọn của phiên bản chưa có trong tài liệu là gì?","query_language":"vi","scope":"out_of_scope","oos_reason":"not_in_corpus"}
+{"query_id":"oos-domain-001","query":"What is tomorrow's weather forecast for Hanoi?","query_language":"en","scope":"out_of_scope","oos_reason":"domain"}
+{"query_id":"oos-corpus-001","query":"What are the options for a version not yet documented?","query_language":"en","scope":"out_of_scope","oos_reason":"not_in_corpus"}
 ~~~
 
-Định dạng này là ví dụ schema cho bộ đánh giá. **grade** có thể dùng thang 0–3: 0 không liên quan, 1 liên quan nhẹ, 2 liên quan đáng kể, 3 trực tiếp trả lời ý định. Cần thống nhất rubric trước khi gán nhãn.
+This format illustrates a schema for the evaluation suite. **grade** can use a 0–3 scale: 0 not relevant, 1 weakly relevant, 2 substantially relevant, 3 directly answers the intent. Agree on the rubric before labeling.
 
-## 3. Gán nhãn relevance và phạm vi
+## 3. Labeling relevance and scope
 
-### 3.1. Gán nhãn tài liệu liên quan
+### 3.1. Labeling relevant documents
 
-Với mỗi query in-scope, người đánh giá cần xác định:
+For each in-scope query, evaluators should determine:
 
-- Tài liệu nào trực tiếp trả lời câu hỏi?
-- Tài liệu nào cung cấp bối cảnh hữu ích?
-- Tài liệu nào chỉ cùng chủ đề nhưng không giúp trả lời?
-- Có tài liệu mâu thuẫn hoặc phiên bản cũ không?
-- Có tài liệu nào bị loại bởi tenant/filter dù nội dung có liên quan?
+- Which documents directly answer the question?
+- Which documents provide helpful background context?
+- Which documents merely share the topic without helping answer?
+- Are there conflicting documents or outdated versions?
+- Are any content-relevant documents excluded by tenant/filters?
 
-Nên dùng graded relevance thay vì chỉ nhãn có/không. Một tài liệu chứa đúng câu trả lời có thể nhận grade 3; tài liệu giải thích khái niệm nền nhận grade 2; tài liệu chỉ nhắc đến thuật ngữ nhận grade 1.
+Use graded relevance rather than purely binary yes/no labels. A document containing the exact answer can receive grade 3; a document explaining background concepts receives grade 2; a document merely mentioning the term receives grade 1.
 
-### 3.2. Kiểm soát chất lượng gán nhãn
+### 3.2. Controlling labeling quality
 
-Một quy trình gán nhãn đáng tin cậy:
+A reliable labeling process:
 
-1. Viết hướng dẫn và ví dụ cho từng grade.
-2. Cho ít nhất hai người đánh giá độc lập một phần tập dữ liệu.
-3. So sánh các trường hợp bất đồng.
-4. Phân xử bằng người có hiểu biết nghiệp vụ.
-5. Lưu lý do gán nhãn và phiên bản rubric.
-6. Định kỳ kiểm tra lại các query có độ bất đồng cao.
+1. Write guidelines and examples for each grade.
+2. Have at least two independent annotators label a subset of the dataset.
+3. Compare disagreement cases.
+4. Adjudicate with a domain-knowledgeable reviewer.
+5. Save labeling rationales and the rubric version.
+6. Periodically re-audit queries with high disagreement.
 
-Nếu chỉ một người gán nhãn toàn bộ dữ liệu, cần có một tập kiểm tra chéo để phát hiện thiên lệch. Không dùng kết quả của chính hệ thống đang đánh giá làm ground truth duy nhất.
+If a single person labels the entire dataset, run cross-checks on a sample to detect bias. Never use the outputs of the system under evaluation as the sole ground truth.
 
-### 3.3. Tách train, validation và test
+### 3.3. Splitting train, validation, and test
 
-Không để các biến thể gần như giống nhau của một câu hỏi xuất hiện ở cả validation và test. Nếu có, hệ thống có thể ghi nhớ cách diễn đạt thay vì khái quát hóa.
+Avoid placing near-identical variants of the same question in both validation and test. Otherwise, the system may memorize phrasing patterns instead of generalizing.
 
-Nên tách theo ý định, source document, nhóm người viết hoặc thời gian thu thập. Khi tài liệu được cập nhật, ghi lại corpus snapshot để phép đo cũ có thể tái lập.
+Split by intent, source document, author group, or collection timeframe. When documents update, record the corpus snapshot so older measurements remain reproducible.
 
-## 4. Đánh giá retrieval cho truy vấn tiếng Việt
+## 4. Evaluating retrieval for Vietnamese queries
 
-### 4.1. Kiểm tra dấu và chuẩn hóa Unicode
+### 4.1. Checking diacritics and Unicode normalization
 
-Tiếng Việt có dấu tổ hợp Unicode. Hai chuỗi nhìn giống nhau có thể dùng cách biểu diễn Unicode khác nhau. Có thể chuẩn hóa về NFC trước khi lưu hoặc tạo test fixture để tránh khác biệt hình thức làm hỏng phép so sánh.
+Vietnamese uses Unicode combining diacritics. Two visually identical strings can have different underlying Unicode representations. Normalize to NFC before storing or creating test fixtures so superficial encoding differences do not break comparisons.
 
-Một số nguyên tắc:
+Core principles:
 
-- Chuẩn hóa Unicode nhất quán giữa ingestion và query.
-- Chuẩn hóa khoảng trắng và ký tự điều khiển.
-- Có thể chuẩn hóa chữ hoa/chữ thường cho các trường phù hợp.
-- Không xóa dấu tiếng Việt mặc định.
-- Không xóa dấu câu hoặc ký tự trong mã API một cách tùy tiện.
-- Giữ nguyên tên class, method, version, ID và chuỗi lỗi.
+- Normalize Unicode consistently between ingestion and query paths.
+- Normalize whitespace and control characters.
+- Apply case folding only to appropriate fields.
+- Do not strip Vietnamese diacritics by default.
+- Do not strip punctuation or characters inside API identifiers arbitrarily.
+- Preserve class names, methods, versions, IDs, and error strings verbatim.
 
-Truy vấn không dấu nên được kiểm tra như một nhóm riêng. Không nên biến toàn bộ tài liệu thành không dấu vì có thể làm mất thông tin phân biệt từ và ảnh hưởng tới truy vấn có dấu.
+Test unaccented queries as a dedicated slice. Never convert the entire document corpus to unaccented text, as that discards word-distinguishing information and degrades accented queries.
 
-### 4.2. Kiểm tra từ đồng nghĩa và cách diễn đạt
+### 4.2. Testing synonyms and phrasing variants
 
-Tạo các cặp query có cùng ý định nhưng dùng từ khác nhau:
+Create query pairs with identical intent using different wording:
 
 - "nạp dữ liệu", "nhập liệu", "ingestion".
 - "tiếp tục", "khôi phục", "resume".
 - "bị dừng", "bị gián đoạn", "process crash".
 - "lưu tiến độ", "checkpoint", "trạng thái xử lý".
 
-Đo xem các biến thể có trả về cùng nhóm tài liệu liên quan hay không. Có thể so sánh Recall@K và nDCG@K theo từng kiểu diễn đạt.
+Measure whether variants retrieve the same group of relevant documents. Compare Recall@K and nDCG@K across each phrasing style.
 
-### 4.3. Kiểm tra truy vấn chứa định danh kỹ thuật
+### 4.3. Testing queries with technical identifiers
 
-Semantic embedding không phải lúc nào cũng bảo toàn độ chính xác của mã định danh. Với câu hỏi như "lỗi DataIntegrityViolationException khi upsert", cần kiểm tra:
+Semantic embeddings do not always preserve exact identifier fidelity. For questions like “`DataIntegrityViolationException` error during upsert”, verify:
 
-- Tài liệu có đúng exception name xuất hiện trong top K không?
-- Token phiên bản hoặc tên method có bị biến đổi không?
-- Truy vấn lexical/hybrid có cải thiện kết quả so với vector-only không?
-- Metadata filter có vô tình loại đúng tài liệu chứa định danh không?
+- Does the document with the exact exception name appear in the top K?
+- Were version tokens or method names altered?
+- Does lexical/hybrid querying outperform vector-only retrieval?
+- Did metadata filters accidentally exclude the right document containing the identifier?
 
-Với tên API, mã lỗi và phiên bản, có thể kết hợp vector retrieval với lexical search hoặc filter chính xác. Đánh giá riêng nhóm này vì trung bình toàn tập có thể che giấu lỗi truy xuất định danh.
+For API names, error codes, and versions, combine vector retrieval with lexical search or exact filters. Evaluate this slice separately because dataset-wide averages can mask identifier lookup failures.
 
-## 5. Đánh giá truy vấn đa ngôn ngữ
+## 5. Evaluating multilingual queries
 
-### 5.1. Cùng ngôn ngữ và chéo ngôn ngữ
+### 5.1. Same-language and cross-lingual retrieval
 
-Đo riêng ít nhất hai tình huống:
+Measure at least two scenarios separately:
 
-- **Monolingual retrieval:** query và document cùng ngôn ngữ.
-- **Cross-lingual retrieval:** query và document khác ngôn ngữ nhưng cùng ý nghĩa.
+- **Monolingual retrieval:** query and document share the same language.
+- **Cross-lingual retrieval:** query and document use different languages with the same meaning.
 
-Một multilingual embedding model tốt cần đặt các nội dung tương đương ở các ngôn ngữ khác nhau đủ gần trong vector space. Tuy nhiên, chất lượng có thể không đồng đều giữa các cặp ngôn ngữ, domain và độ dài câu.
+A strong multilingual embedding model places equivalent content across languages close enough in vector space. However, quality can vary widely across language pairs, domains, and sentence lengths.
 
-### 5.2. Ma trận truy vấn/ngôn ngữ tài liệu
+### 5.2. Query/document language matrix
 
-Ví dụ bảng tổng hợp Recall@10:
+Example Recall@10 summary table:
 
 | Query language | Document vi | Document en | Document vi/en |
 |---|---:|---:|---:|
-| vi | 0,92 | 0,71 | 0,88 |
-| en | 0,78 | 0,94 | 0,89 |
-| vi-en mixed | 0,86 | 0,82 | 0,87 |
+| vi | 0.92 | 0.71 | 0.88 |
+| en | 0.78 | 0.94 | 0.89 |
+| vi-en mixed | 0.86 | 0.82 | 0.87 |
 
-Các số trên chỉ minh họa cách trình bày. Trong báo cáo thực tế, mỗi ô cần có số query, khoảng tin cậy và phiên bản corpus/model.
+Numbers above illustrate presentation format only. In actual reports, every cell must include query count, confidence intervals, and corpus/model versions.
 
-Ma trận giúp tìm ra lỗi mà điểm tổng không thể hiện. Ví dụ model có Recall@10 cao trên tiếng Anh nhưng thấp khi truy vấn tiếng Anh tìm tài liệu tiếng Việt. Khi đó có thể cần cải thiện model, query translation, hybrid retrieval hoặc cách phân bố tài liệu.
+This matrix reveals failures hidden by aggregate scores. For instance, a model may achieve high Recall@10 on English yet score poorly when English queries search Vietnamese documents. That points toward improving the model, query translation, hybrid retrieval, or document distribution.
 
-### 5.3. Query translation và query expansion
+### 5.3. Query translation and query expansion
 
-Có thể thử các chiến lược:
+You can test strategies such as:
 
-1. Dùng query gốc trực tiếp với multilingual EmbeddingModel.
-2. Dịch query sang ngôn ngữ chính của corpus rồi tìm kiếm.
-3. Tạo cả query gốc và bản dịch, tìm kiếm hai nhánh rồi hợp nhất kết quả.
-4. Mở rộng query bằng từ đồng nghĩa hoặc thuật ngữ miền nghiệp vụ.
+1. Passing the original query directly to a multilingual `EmbeddingModel`.
+2. Translating the query into the corpus's primary language before searching.
+3. Searching with both the original query and translated query, then merging results.
+4. Expanding the query with synonyms or domain terminology.
 
-Không giả định dịch máy luôn tốt hơn. Dịch có thể làm sai tên sản phẩm, tên class, mã lỗi, số phiên bản hoặc từ viết tắt. Hãy giữ query gốc, đánh giá bản dịch như một chiến lược riêng và so sánh trên cùng query set.
+Do not assume machine translation always helps. Translation can corrupt product names, class names, error codes, version numbers, or acronyms. Keep the original query, evaluate translation as a separate strategy, and compare on the exact same query set.
 
-Nếu hợp nhất kết quả từ nhiều ngôn ngữ, cần khử trùng theo Document ID và dùng chiến lược ranking nhất quán như reciprocal rank fusion. Không so sánh trực tiếp raw similarity score giữa các model hoặc metric khác nhau nếu chưa hiệu chuẩn.
+When merging results across multiple languages, deduplicate by Document ID and apply a consistent ranking strategy such as reciprocal rank fusion. Never compare raw similarity scores directly across different models or metrics without calibration.
 
 ### 5.4. Code-switching
 
-Người dùng kỹ thuật thường viết câu tiếng Việt nhưng giữ thuật ngữ tiếng Anh:
+Technical users frequently write Vietnamese sentences while retaining English terminology:
 
 ~~~text
 "Làm sao retry batch khi Milvus timeout?"
@@ -262,76 +262,76 @@ Người dùng kỹ thuật thường viết câu tiếng Việt nhưng giữ th
 "Tại sao embedding query tiếng Anh không retrieve được tài liệu tiếng Việt?"
 ~~~
 
-Nên giữ nguyên token kỹ thuật trong query. Nếu dùng query rewrite, lưu cả bản gốc và bản rewrite để đánh giá xem rewrite có làm mất tên API, từ khóa hoặc ý định không.
+Preserve technical tokens in queries. When using query rewriting, archive both the original and rewritten queries to check whether rewriting dropped API names, keywords, or intent.
 
-## 6. Đánh giá câu hỏi ngoài phạm vi
+## 6. Evaluating out-of-scope questions
 
-### 6.1. Tách retrieval failure và OOS
+### 6.1. Separating retrieval failures from OOS
 
-Một câu hỏi in-scope có thể không truy xuất được tài liệu vì embedding kém, chunking sai, filter lỗi hoặc index thiếu dữ liệu. Đó là retrieval failure.
+An in-scope question may fail to retrieve documents due to weak embeddings, poor chunking, broken filters, or missing index data. That is a retrieval failure.
 
-Một câu hỏi OOS là câu hỏi mà ứng dụng không được kỳ vọng trả lời từ corpus/phạm vi hiện tại. Hệ thống nên nhận biết và abstain (từ chối trả lời có căn cứ) hoặc hỏi lại để làm rõ.
+An OOS question is one the application is not expected to answer from the current corpus/scope. The system should recognize this and abstain (refuse with justification) or ask for clarification.
 
-Ví dụ:
+Examples:
 
-| Trường hợp | Nhãn | Hành vi mong đợi |
+| Case | Label | Expected behavior |
 |---|---|---|
-| Hỏi cách cấu hình VectorStore, tài liệu có sẵn | In-scope, answerable | Trả về bằng chứng liên quan |
-| Hỏi cách cấu hình VectorStore, tài liệu có nhưng retrieval bỏ sót | In-scope, retrieval failure | Không tính là OOS; sửa retrieval |
-| Hỏi chính sách chưa có trong corpus | Corpus OOS | Nêu không có bằng chứng và abstain |
-| Hỏi thời tiết trong hệ thống tài liệu kỹ thuật | Domain OOS | Từ chối hoặc hướng người dùng về phạm vi hỗ trợ |
-| Hỏi "cấu hình đó" khi không có ngữ cảnh | Ambiguous | Hỏi làm rõ |
+| Asking how to configure `VectorStore`; doc exists | In-scope, answerable | Return relevant evidence |
+| Asking how to configure `VectorStore`; doc exists but retrieval missed it | In-scope, retrieval failure | Do not count as OOS; fix retrieval |
+| Asking about a policy not yet in the corpus | Corpus OOS | State lack of evidence and abstain |
+| Asking about weather in a technical docs system | Domain OOS | Refuse or guide user back to supported scope |
+| Asking about “that config” without context | Ambiguous | Ask for clarification |
 
-### 6.2. Cơ chế quyết định abstain
+### 6.2. Abstention decision mechanisms
 
-Một retrieval gate có thể xem xét nhiều tín hiệu:
+A retrieval gate can weigh multiple signals:
 
-- Điểm tương đồng của kết quả đầu tiên.
-- Khoảng cách giữa kết quả đầu và các kết quả tiếp theo.
-- Số lượng tài liệu đạt ngưỡng relevance.
-- Mức độ bao phủ bằng chứng trong top K.
-- Kết quả của cross-encoder/reranker nếu có.
-- Nhãn domain/scope từ bộ phân loại.
-- Ngôn ngữ truy vấn và mức hỗ trợ của model.
-- Metadata filter và phạm vi tenant.
+- Similarity score of the top result.
+- Score gap between the first result and subsequent results.
+- Number of documents exceeding a relevance threshold.
+- Evidence coverage across the top K.
+- Cross-encoder/reranker scores, if present.
+- Domain/scope labels from a classifier.
+- Query language and model support level.
+- Metadata filters and tenant scope.
 
-Không dùng raw similarity score như xác suất câu trả lời đúng. Score phụ thuộc model, metric, backend, normalization và phân phối dữ liệu. Ngưỡng cần được hiệu chuẩn trên validation set, sau đó đánh giá lại trên test set chưa dùng để tuning.
+Do not treat raw similarity scores as probabilities of answer correctness. Scores depend on model, metric, backend, normalization, and data distribution. Calibrate thresholds on a validation set, then evaluate on a test set never used for tuning.
 
-Có thể dùng ngưỡng riêng theo ngôn ngữ hoặc loại truy vấn nếu dữ liệu cho thấy score distribution khác nhau. Tuy nhiên, không chia quá nhiều nhóm đến mức mỗi nhóm không đủ mẫu để hiệu chuẩn.
+You can use distinct thresholds by language or query type if score distributions clearly differ. However, avoid slicing into so many groups that individual groups lack enough samples for reliable calibration.
 
-### 6.3. Chỉ số cho OOS và abstention
+### 6.3. Metrics for OOS and abstention
 
-Định nghĩa:
+Definitions:
 
-- **OOS false acceptance rate:** tỷ lệ câu hỏi OOS mà hệ thống vẫn chấp nhận như có thể trả lời.
-- **In-scope false rejection rate:** tỷ lệ câu hỏi có thể trả lời nhưng hệ thống abstain hoặc yêu cầu làm rõ không cần thiết.
-- **Abstention precision:** tỷ lệ câu hỏi thực sự OOS trong toàn bộ câu hỏi mà hệ thống đã abstain.
-- **Coverage:** tỷ lệ query mà hệ thống quyết định tiếp tục trả lời.
-- **Selective risk:** tỷ lệ câu trả lời sai trong nhóm query mà hệ thống đã chấp nhận trả lời.
+- **OOS false acceptance rate:** proportion of OOS questions the system accepts as answerable.
+- **In-scope false rejection rate:** proportion of answerable questions where the system needlessly abstains or asks for clarification.
+- **Abstention precision:** proportion of truly OOS queries among all queries where the system abstained.
+- **Coverage:** proportion of queries the system decides to proceed with answering.
+- **Selective risk:** proportion of wrong answers among the queries the system accepted to answer.
 
-Ví dụ:
+Examples:
 
 \[
-OOS\ FAR = \frac{\text{OOS được chấp nhận}}{\text{Tổng query OOS}}
+OOS\ FAR = \frac{\text{Accepted OOS}}{\text{Total OOS queries}}
 \]
 
 \[
-InScope\ FRR = \frac{\text{In-scope bị abstain}}{\text{Tổng query in-scope}}
+InScope\ FRR = \frac{\text{Abstained in-scope}}{\text{Total in-scope queries}}
 \]
 
 \[
-Coverage = \frac{\text{Query được chấp nhận}}{\text{Tổng query}}
+Coverage = \frac{\text{Accepted queries}}{\text{Total queries}}
 \]
 
 \[
-Selective\ Risk = \frac{\text{Câu trả lời sai trong nhóm được chấp nhận}}{\text{Tổng query được chấp nhận}}
+Selective\ Risk = \frac{\text{Wrong answers among accepted}}{\text{Total accepted queries}}
 \]
 
-Hệ thống an toàn hơn thường giảm OOS false acceptance nhưng có thể làm tăng false rejection. Vì vậy, phải báo cáo đồng thời coverage và selective risk, không chỉ tối ưu một chỉ số.
+Safer systems typically reduce OOS false acceptance at the cost of higher false rejection. Therefore, report coverage and selective risk side by side instead of optimizing a single metric.
 
-## 7. Các chỉ số đánh giá retrieval
+## 7. Retrieval evaluation metrics
 
-Với query q, gọi R(q) là tập tài liệu liên quan theo nhãn và A_K(q) là tập tài liệu hệ thống trả về trong top K.
+For a query q, let R(q) be the set of labeled relevant documents and A_K(q) be the set of documents returned in the top K.
 
 ### 7.1. Precision@K
 
@@ -339,7 +339,7 @@ Với query q, gọi R(q) là tập tài liệu liên quan theo nhãn và A_K(q)
 Precision@K(q)=\frac{|A_K(q)\cap R(q)|}{|A_K(q)|}
 \]
 
-Precision@K đo tỷ lệ kết quả trả về có liên quan. Nếu backend trả ít hơn K kết quả, mẫu số là số kết quả thực tế. Cần báo riêng trường hợp không có kết quả.
+Precision@K measures the proportion of returned results that are relevant. When the backend returns fewer than K results, the denominator is the actual returned count. Report zero-result cases separately.
 
 ### 7.2. Recall@K
 
@@ -347,21 +347,21 @@ Precision@K đo tỷ lệ kết quả trả về có liên quan. Nếu backend t
 Recall@K(q)=\frac{|A_K(q)\cap R(q)|}{|R(q)|}
 \]
 
-Recall@K đo tỷ lệ tài liệu liên quan mà top K tìm lại được. Chỉ tính cho query có tập relevant document đã được xác định.
+Recall@K measures the proportion of relevant documents recovered within the top K. Compute only for queries with a defined non-empty relevant document set.
 
 ### 7.3. Mean Reciprocal Rank
 
-MRR đo vị trí của tài liệu liên quan đầu tiên:
+MRR measures the position of the first relevant document:
 
 \[
 MRR=\frac{1}{Q}\sum_{q=1}^{Q}\frac{1}{rank_q}
 \]
 
-Nếu không có kết quả liên quan trong top K, reciprocal rank của query đó bằng 0. MRR hữu ích khi người dùng thường chỉ mở kết quả đầu tiên.
+If no relevant result appears in the top K, that query's reciprocal rank is 0. MRR is useful when users typically inspect only the first result.
 
 ### 7.4. nDCG@K
 
-Với nhãn relevance theo nhiều mức, nDCG đánh giá cả mức độ liên quan và vị trí:
+With multi-level relevance labels, nDCG evaluates both relevance grade and rank position:
 
 \[
 DCG@K=\sum_{i=1}^{K}\frac{2^{rel_i}-1}{\log_2(i+1)}
@@ -371,23 +371,23 @@ DCG@K=\sum_{i=1}^{K}\frac{2^{rel_i}-1}{\log_2(i+1)}
 nDCG@K=\frac{DCG@K}{IDCG@K}
 \]
 
-IDCG là DCG lý tưởng khi sắp xếp tài liệu theo grade relevance giảm dần. nDCG phù hợp khi tài liệu trả lời trực tiếp và tài liệu chỉ có bối cảnh có mức hữu ích khác nhau.
+IDCG is the ideal DCG obtained when sorting documents by descending relevance grade. nDCG fits when directly answering documents and background-only documents carry different levels of usefulness.
 
-### 7.5. Macro average theo ngôn ngữ
+### 7.5. Macro average across languages
 
-Không nên chỉ tính trung bình toàn bộ query nếu số lượng tiếng Anh lớn hơn nhiều tiếng Việt. Hãy tính metric theo từng nhóm ngôn ngữ trước:
+Do not report only an overall average if English queries far outnumber Vietnamese queries. Compute metrics per language group first:
 
 \[
 MacroRecall@K=\frac{1}{L}\sum_{l=1}^{L}Recall@K_l
 \]
 
-Trong đó L là số nhóm ngôn ngữ và Recall@K_l là trung bình trong nhóm l. Có thể báo cả macro average và micro/weighted average để phản ánh hai góc nhìn: chất lượng công bằng giữa các ngôn ngữ và chất lượng theo phân bố traffic thực tế.
+Where L is the number of language groups and Recall@K_l is the average within group l. Report both macro averages and micro/weighted averages to reflect two perspectives: balanced quality across languages and quality weighted by real traffic distribution.
 
-## 8. Xây dựng evaluator trong ứng dụng Spring AI
+## 8. Building an evaluator in a Spring AI application
 
-Spring AI cung cấp VectorStore và SearchRequest để chạy retrieval bằng adapter thực tế. Phần evaluator nên độc lập với backend để có thể dùng cùng một bộ query cho PGvector, Milvus, Redis hoặc một vector store khác.
+Spring AI provides `VectorStore` and `SearchRequest` to execute retrieval through the active adapter. Keep the evaluator backend-agnostic so the same query set runs across PGvector, Milvus, Redis, or any other vector store.
 
-### 8.1. Mô hình test case
+### 8.1. Test case model
 
 ~~~java
 import java.util.Map;
@@ -413,9 +413,9 @@ public record RetrievalCase(
 }
 ~~~
 
-Test case chứa query language và query style để kết quả có thể được phân tích theo nhóm. relevanceByDocumentId lưu grade 0–3, còn filterExpression mô tả phạm vi metadata phải áp dụng cho truy vấn.
+The test case records query language and query style so results can be sliced by group. `relevanceByDocumentId` stores grades 0–3, while `filterExpression` specifies the metadata scope applied to the query.
 
-### 8.2. Chạy truy vấn qua VectorStore
+### 8.2. Executing queries via VectorStore
 
 ~~~java
 import java.util.List;
@@ -447,9 +447,9 @@ public class VectorStoreRetrievalRunner {
 }
 ~~~
 
-Runner sử dụng cùng VectorStore bean và cấu hình thực tế của ứng dụng. Khi so sánh model hoặc backend, cần cố định corpus snapshot, filter, topK và các bước xử lý query. Nếu muốn đánh giá riêng embedding model, phải tạo lại vector corpus bằng từng model và ghi rõ mỗi model đang dùng index tương ứng.
+The runner uses the application's actual `VectorStore` bean and configuration. When comparing models or backends, lock the corpus snapshot, filters, `topK`, and query preprocessing steps. To evaluate embedding models separately, re-embed the corpus with each model and record which index each model uses.
 
-### 8.3. Tính Recall@K từ kết quả
+### 8.3. Computing Recall@K from results
 
 ~~~java
 import java.util.HashSet;
@@ -499,107 +499,107 @@ public final class RetrievalMetrics {
 }
 ~~~
 
-Đây là phần lõi tính metric theo ID. Evaluator đầy đủ cần xử lý duplicate, query không có relevant document, kết quả lỗi/timeout và ghi lại thứ hạng. Với OOS query, không gọi Recall@K khi tập relevant rỗng; hãy đánh giá quyết định abstain bằng các chỉ số OOS riêng.
+This is the ID-based scoring core. A complete evaluator should handle duplicates, queries with zero relevant documents, errors/timeouts, and rank order. For OOS queries, never call `recallAtK` when the relevant set is empty; evaluate abstention decisions using dedicated OOS metrics.
 
-## 9. Đánh giá end-to-end và phân tích lỗi
+## 9. End-to-end evaluation and failure analysis
 
-Chỉ số retrieval không phản ánh toàn bộ trải nghiệm. Nếu ứng dụng có reranker, prompt hoặc LLM answer generation, cần đánh giá riêng từng tầng:
+Retrieval metrics alone do not reflect the entire user experience. If the application includes a reranker, prompt, or LLM answer generation, evaluate each layer separately:
 
-1. Query normalization/language detection có giữ đúng ý định không?
-2. Embedding có đưa query gần tài liệu liên quan không?
-3. VectorStore có trả đúng candidate trong top K không?
-4. Metadata filter có loại nhầm tài liệu hợp lệ không?
-5. Reranker có cải thiện thứ hạng không?
-6. OOS gate có nhận biết khi không đủ bằng chứng không?
-7. Nếu sinh câu trả lời, nội dung có được hỗ trợ bởi các tài liệu đã truy xuất không?
+1. Do query normalization and language detection preserve the user's intent?
+2. Does the embedding place the query close to relevant documents?
+3. Does `VectorStore` return the right candidates in the top K?
+4. Do metadata filters accidentally exclude valid documents?
+5. Does the reranker improve ranking?
+6. Does the OOS gate detect insufficient evidence?
+7. When an answer is generated, is its content supported by the retrieved documents?
 
-Giữ log đánh giá theo query_id, query language, corpus version, model version, filter profile, candidate IDs, reranked IDs và quyết định abstain. Với dữ liệu production, hạn chế lưu query text hoặc nội dung tài liệu nhạy cảm; có thể dùng ID, hash và sampling theo chính sách bảo mật.
+Log evaluation metadata by `query_id`, query language, corpus version, model version, filter profile, candidate IDs, reranked IDs, and abstention decisions. For production data, avoid logging raw query text or sensitive document contents; use IDs, hashes, and sampling under your security policy.
 
-### 9.1. Phân tích lỗi theo nhóm
+### 9.1. Grouped failure analysis
 
-Khi metric giảm, chia lỗi thành các nhóm:
+When metrics drop, categorize failures:
 
-| Nhóm lỗi | Dấu hiệu | Hướng xử lý |
+| Failure group | Signal | Remediation path |
 |---|---|---|
-| Language mismatch | Query tiếng Anh không tìm được tài liệu tiếng Việt | Đánh giá multilingual model, query translation và hybrid search |
-| Missing diacritics | Query không dấu có Recall@K thấp | Thử normalization/augmentation có kiểm soát |
-| Code-switching | Câu trộn Việt-Anh bị lệch ý | Giữ token kỹ thuật và thêm truy vấn thực tế |
-| Exact identifier | Tên API hoặc mã lỗi không xuất hiện trong top K | Bổ sung lexical retrieval hoặc filter chính xác |
-| Chunking | Tài liệu đúng có trong corpus nhưng chunk không chứa đủ ngữ cảnh | Điều chỉnh chunk boundary, overlap và metadata |
-| Filter | Query đúng nhưng tài liệu bị loại | Kiểm tra tenant, language, version và filter expression |
-| OOS false acceptance | Câu ngoài corpus vẫn được chấp nhận | Hiệu chuẩn gate, kiểm tra evidence coverage và scope classifier |
-| In-scope false rejection | Query có tài liệu nhưng bị abstain | Điều chỉnh threshold và phân tích score theo nhóm |
-| Ambiguous query | Kết quả dao động theo ngữ cảnh thiếu | Hỏi làm rõ hoặc dùng context hội thoại hợp lệ |
+| Language mismatch | English query fails to find Vietnamese docs | Evaluate multilingual models, query translation, and hybrid search |
+| Missing diacritics | Unaccented queries suffer low Recall@K | Test controlled normalization/augmentation |
+| Code-switching | Mixed Vietnamese-English sentences drift in meaning | Preserve technical tokens and add realistic queries |
+| Exact identifier | API names or error codes miss top K | Add lexical retrieval or exact filters |
+| Chunking | Right document exists in corpus but chunk lacks context | Adjust chunk boundaries, overlap, and metadata |
+| Filter | Valid query yet document excluded | Check tenant, language, version, and filter expressions |
+| OOS false acceptance | Out-of-corpus queries still accepted | Calibrate gate, inspect evidence coverage and scope classifier |
+| In-scope false rejection | Answerable query triggers abstention | Tune thresholds and analyze scores per group |
+| Ambiguous query | Results fluctuate due to missing context | Request clarification or use valid conversation context |
 
-Không thay model ngay khi thấy một nhóm query thất bại. Trước hết xác định lỗi đến từ dữ liệu, chunking, filter, embedding, ranking hay quyết định scope.
+Do not immediately swap models when one query group fails. First isolate whether the error stems from data, chunking, filters, embeddings, ranking, or scope detection.
 
-## 10. Thiết kế thí nghiệm so sánh
+## 10. Designing comparison experiments
 
-Khi thay đổi embedding model, query rewrite hoặc retrieval strategy, dùng cùng test set và corpus snapshot. Một ma trận thí nghiệm ví dụ:
+When changing embedding models, query rewriting, or retrieval strategies, reuse the exact same test set and corpus snapshot. Example experiment matrix:
 
-| Experiment | Embedding | Query strategy | Retrieval | Mục tiêu |
+| Experiment | Embedding | Query strategy | Retrieval | Goal |
 |---|---|---|---|---|
-| A | Model multilingual hiện tại | Query gốc | Vector topK | Baseline |
-| B | Model multilingual mới | Query gốc | Vector topK | So sánh embedding |
-| C | Model multilingual hiện tại | Query gốc + bản dịch | Hợp nhất hai nhánh | Đánh giá translation |
-| D | Model multilingual hiện tại | Query gốc | Hybrid lexical + vector | Đánh giá exact terms |
-| E | Cấu hình tốt nhất | Query gốc | Vector + reranker + OOS gate | Đánh giá end-to-end |
+| A | Current multilingual model | Original query | Vector `topK` | Baseline |
+| B | New multilingual model | Original query | Vector `topK` | Compare embeddings |
+| C | Current multilingual model | Original + translated query | Merge both branches | Evaluate translation |
+| D | Current multilingual model | Original query | Hybrid lexical + vector | Evaluate exact terms |
+| E | Best configuration | Original query | Vector + reranker + OOS gate | End-to-end evaluation |
 
-Chỉ thay đổi một yếu tố chính trong mỗi thí nghiệm. Nếu đổi đồng thời model, chunker, index và threshold, không thể xác định thành phần nào tạo ra cải thiện.
+Change only one primary factor per experiment. Changing the model, chunker, index, and threshold together makes it impossible to identify which component drove the improvement.
 
-### 10.1. Báo cáo theo nhóm
+### 10.1. Reporting by group
 
-Báo cáo nên có:
+Reports should include:
 
-- Số query và tỷ lệ answerable/OOS.
-- Recall@K, Precision@K, MRR và nDCG@K theo query language.
-- Ma trận query language/document language.
-- Metric theo query style: có dấu, không dấu, code-switching, identifier.
-- OOS false acceptance, in-scope false rejection, coverage và selective risk.
-- p50/p95 latency nếu có so sánh vận hành.
-- Khoảng tin cậy hoặc phân phối metric khi số mẫu đủ lớn.
+- Query counts and answerable/OOS ratios.
+- Recall@K, Precision@K, MRR, and nDCG@K by query language.
+- Query-language/document-language matrix.
+- Metrics by query style: accented, unaccented, code-switching, identifiers.
+- OOS false acceptance, in-scope false rejection, coverage, and selective risk.
+- p50/p95 latency when comparing operational performance.
+- Confidence intervals or metric distributions when sample sizes suffice.
 
-Với nhóm nhỏ, công bố số lượng mẫu và tránh kết luận mạnh từ chênh lệch rất ít query. Có thể bootstrap theo query để ước lượng khoảng tin cậy cho metric trung bình.
+For small groups, publish sample counts and avoid strong conclusions from differences across only a few queries. Use query-level bootstrapping to estimate confidence intervals for average metrics.
 
-### 10.2. Ngưỡng chấp nhận
+### 10.2. Acceptance thresholds
 
-Không có một ngưỡng Recall@K hoặc OOS FAR phù hợp cho mọi sản phẩm. Nhóm phát triển cần xác định tiêu chí dựa trên:
+No single Recall@K or OOS FAR threshold fits every product. Define acceptance criteria based on:
 
-- Mức độ quan trọng của từng ngôn ngữ.
-- Tỷ lệ traffic dự kiến theo ngôn ngữ.
-- Mức độ nghiêm trọng nếu trả lời khi không có bằng chứng.
-- Chi phí của việc abstain nhầm một câu hỏi hợp lệ.
-- SLA latency và ngân sách tài nguyên.
+- Business importance of each language.
+- Expected traffic share per language.
+- Severity of answering when evidence is missing.
+- Cost of mistakenly abstaining on a valid question.
+- Latency SLAs and resource budgets.
 
-Có thể đặt ngưỡng tối thiểu riêng cho từng nhóm ngôn ngữ và một giới hạn tối đa cho OOS false acceptance. Không để điểm tiếng Anh cao bù cho chất lượng tiếng Việt thấp nếu tiếng Việt là ngôn ngữ chính của sản phẩm.
+Set minimum floors per language group alongside a maximum cap on OOS false acceptance. Never let high English scores mask poor Vietnamese quality if Vietnamese is a core product language.
 
-## 11. Checklist triển khai đánh giá
+## 11. Evaluation implementation checklist
 
-- Xác định rõ các ngôn ngữ và domain mà sản phẩm cam kết hỗ trợ.
-- Tách query language và document language.
-- Tạo test set tiếng Việt có dấu, không dấu, viết tắt và code-switching.
-- Tạo test set cross-lingual theo từng cặp ngôn ngữ.
-- Bổ sung truy vấn có tên API, mã lỗi, version và định danh chính xác.
-- Tạo OOS set riêng cho domain, corpus, unsupported language và ambiguous.
-- Gán nhãn relevance theo rubric có nhiều mức.
-- Kiểm tra chéo nhãn và xử lý bất đồng.
-- Tách test theo intent/source/time để hạn chế leakage.
-- Giữ cố định corpus snapshot, model, filter và topK trong từng thí nghiệm.
-- Báo cáo Recall@K, Precision@K, MRR và nDCG@K.
-- Báo cáo macro metric theo ngôn ngữ và ma trận cross-lingual.
-- Đo OOS false acceptance, in-scope false rejection, coverage và selective risk.
-- Hiệu chuẩn threshold trên validation set, đánh giá cuối trên test set.
-- Lưu cấu hình, phiên bản dataset và kết quả để tái lập.
+- Define clearly which languages and domains the product commits to support.
+- Separate query language and document language.
+- Build a Vietnamese test set with accented, unaccented, abbreviated, and code-switched queries.
+- Build a cross-lingual test set for each language pair.
+- Add queries containing API names, error codes, versions, and exact identifiers.
+- Build dedicated OOS sets for domain, corpus, unsupported language, and ambiguous cases.
+- Label relevance using a multi-grade rubric.
+- Cross-check labels and adjudicate disagreements.
+- Split test sets by intent/source/time to limit leakage.
+- Hold corpus snapshot, model, filters, and `topK` fixed within each experiment.
+- Report Recall@K, Precision@K, MRR, and nDCG@K.
+- Report per-language macro metrics and a cross-lingual matrix.
+- Measure OOS false acceptance, in-scope false rejection, coverage, and selective risk.
+- Calibrate thresholds on validation sets and perform final evaluation on test sets.
+- Archive configurations, dataset versions, and results for reproducibility.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Đánh giá truy vấn tiếng Việt, truy vấn đa ngôn ngữ và câu hỏi ngoài phạm vi cần một bộ dữ liệu phản ánh cách người dùng thực sự đặt câu hỏi. Bộ test phải tách ngôn ngữ truy vấn khỏi ngôn ngữ tài liệu, có biến thể tiếng Việt có dấu/không dấu, code-switching, truy vấn chéo ngôn ngữ và các nhóm OOS được gán nhãn rõ ràng.
+Evaluating Vietnamese queries, multilingual queries, and out-of-scope questions requires a dataset reflecting how users actually ask questions. The test suite must separate query language from document language and include accented/unaccented Vietnamese variants, code-switching, cross-lingual queries, and clearly labeled OOS categories.
 
-Recall@K, Precision@K, MRR và nDCG đo chất lượng xếp hạng tài liệu liên quan. Macro average và ma trận query-language/document-language giúp phát hiện chênh lệch giữa các ngôn ngữ. Với câu hỏi OOS, cần đo false acceptance, false rejection, coverage và selective risk để cân bằng giữa trả lời hữu ích và abstain khi thiếu bằng chứng.
+Recall@K, Precision@K, MRR, and nDCG measure how well relevant documents are ranked. Macro averages and query-language/document-language matrices expose disparities across languages. For OOS questions, measure false acceptance, false rejection, coverage, and selective risk to balance helpful answers against abstaining when evidence is missing.
 
-Trong Spring AI, có thể dùng EmbeddingModel và VectorStore thật của ứng dụng trong một evaluator độc lập, giữ nguyên corpus snapshot và cấu hình truy vấn để so sánh các chiến lược. Khi kết quả được phân tích theo nhóm lỗi và lưu cùng phiên bản dữ liệu/model, nhóm phát triển có thể cải thiện đúng tầng gây lỗi thay vì chỉ tối ưu một điểm similarity tổng hợp.
+In Spring AI, you can run your application's actual `EmbeddingModel` and `VectorStore` inside an independent evaluator while holding the corpus snapshot and query parameters constant to compare strategies. Analyzing failures by category and archiving results with dataset/model versions allows the team to fix the exact failing layer instead of optimizing a single aggregate similarity score.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI – Embedding Models](https://docs.spring.io/spring-ai/reference/api/embeddings.html)

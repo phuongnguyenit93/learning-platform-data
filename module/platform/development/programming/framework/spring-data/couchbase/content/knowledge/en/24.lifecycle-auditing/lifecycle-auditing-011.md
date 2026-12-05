@@ -1,45 +1,45 @@
-# Sự kiện nghiệp vụ, sự kiện lưu trữ và độ tin cậy sau commit trong Spring Data Couchbase
+# Business Events, Persistence Events, and Post-Commit Reliability in Spring Data Couchbase
 
-Trong ứng dụng đặt hàng, có ba phát biểu nghe gần giống nhưng mang ý nghĩa hoàn toàn khác:
+In an ordering application, three statements sound similar yet carry completely different meanings:
 
-- **“Đơn hàng đã được xác nhận”**: một **sự kiện nghiệp vụ** — hành động hợp lệ đã chuyển aggregate sang trạng thái mới.
-- **“Spring Data vừa lưu một entity”**: một **sự kiện vòng đời lưu trữ** — framework quan sát bước xử lý entity trong pipeline persistence.
-- **“Một thông điệp xác nhận đã được giao cho hệ thống khác”**: kết quả của **giao tiếp liên hệ thống** — cần cơ chế commit, retry, ack và chống xử lý trùng.
+- **“The order has been confirmed”**: a **business event**—a valid action transitioned the aggregate to a new state.
+- **“Spring Data just saved an entity”**: a **persistence lifecycle event**—the framework observed an entity-processing step in the persistence pipeline.
+- **“A confirmation message was delivered to another system”**: the outcome of **cross-system communication**—requiring commit, retry, acknowledgment, and deduplication mechanisms.
 
-Một listener `onAfterSave(...)` chạy thành công **không đủ** để khẳng định transaction nhiều document đã commit, càng không chứng minh Kafka/RabbitMQ/webhook đã nhận message. Ngược lại, nếu Couchbase đã commit rồi process bị kill trước khi gửi thông báo, dữ liệu và message có thể lệch nhau nếu không có thiết kế phục hồi.
+An `onAfterSave(...)` listener running successfully is **insufficient** to claim a multi-document transaction committed, let alone prove Kafka/RabbitMQ/a webhook received the message. Conversely, if Couchbase committed and the process is killed before sending a notification, data and messages can diverge without a recovery design.
 
-Bài thuộc chương **Vòng đời và auditing** của module `SPRING_DATA_COUCHBASE`. Chúng ta sẽ phân biệt **domain events**, **Spring Data Couchbase mapping events/entity callbacks**, **Spring application events**, **transaction-bound events** và **durable outbox**; liên hệ đến `CouchbaseRepository`, `CouchbaseTemplate`, bucket/scope/collection, SQL++, CAS, TTL, auditing, transaction SDK và reactive API. Mục tiêu là thiết kế hành vi **đúng sau commit** và có thể kiểm chứng khi gặp crash, timeout, retry và concurrency.
+This lesson belongs to the **Lifecycle and Auditing** chapter of the `SPRING_DATA_COUCHBASE` module. We will distinguish **domain events**, **Spring Data Couchbase mapping events/entity callbacks**, **Spring application events**, **transaction-bound events**, and **durable outboxes**; connecting them to `CouchbaseRepository`, `CouchbaseTemplate`, bucket/scope/collection, SQL++, CAS, TTL, auditing, SDK transactions, and reactive APIs. The goal is designing **post-commit** behavior that stays verifiable under crashes, timeouts, retries, and concurrency.
 
-## 1. Bốn loại “sự kiện” cần gọi đúng tên
+## 1. Four kinds of “events” to name accurately
 
-| Loại | Ví dụ | Ai phát sinh? | Nó tự bảo đảm gì? |
+| Kind | Example | Who emits it? | What does it guarantee on its own? |
 | --- | --- | --- | --- |
-| **Domain/business event** | `OrderConfirmed`, `PaymentAuthorized` | Domain/service sau business transition | Biểu diễn một sự kiện có ý nghĩa nghiệp vụ; **chưa tự durable hoặc committed**. |
-| **Persistence mapping event** | `BeforeConvertEvent`, `AfterSaveEvent` | Spring Data Couchbase | Quan sát bước trong entity lifecycle; **không phải outbox**. |
-| **Application event** | `ApplicationEventPublisher.publishEvent(...)` | Spring application | Dispatch trong JVM theo cấu hình; **không phải message broker bền vững**. |
-| **Integration event** | `order.confirmed.v1` gửi qua broker | Publisher/dispatcher | Tùy broker, ack, retry, dedup và consumer; **không tự atomic với Couchbase**. |
+| **Domain/business event** | `OrderConfirmed`, `PaymentAuthorized` | Domain/service after a business transition | Represents a meaningful business occurrence; **not yet durable or committed**. |
+| **Persistence mapping event** | `BeforeConvertEvent`, `AfterSaveEvent` | Spring Data Couchbase | Observes a step in the entity lifecycle; **not an outbox**. |
+| **Application event** | `ApplicationEventPublisher.publishEvent(...)` | Spring application | Dispatched inside the JVM per configuration; **not a durable message broker**. |
+| **Integration event** | `order.confirmed.v1` sent via broker | Publisher/dispatcher | Depends on broker, ack, retry, dedup, and consumer; **not automatically atomic with Couchbase**. |
 
-Cùng một business command có thể tạo tất cả bốn loại, nhưng không được đồng nhất chúng.
+A single business command can produce all four kinds, but they must never be conflated.
 
-Ví dụ service xác nhận đơn hàng:
+Order confirmation service example:
 
 ```text
 Command: ConfirmOrder(orderId, actorId, commandId)
     |
-    |-- kiểm tra quyền và domain rule
-    |-- thay trạng thái: NEW -> CONFIRMED
-    |-- lưu order vào Couchbase
+    |-- check permissions and domain rules
+    |-- change state: NEW -> CONFIRMED
+    |-- save order to Couchbase
     |      |-- Spring Data mapping lifecycle
     |      |-- server mutation / transaction commit
     |
-    |-- ghi ý định phát OrderConfirmed vào durable outbox
-    |-- dispatcher gửi message từ outbox
-    |-- consumer dedupe rồi xử lý
+    |-- persist intent to publish OrderConfirmed into durable outbox
+    |-- dispatcher sends message from outbox
+    |-- consumer dedupes and processes
 ```
 
-Đường ghi `orders.save(order)` **không tự sinh** một `OrderConfirmed` đúng ngữ nghĩa: một save vì migration, cập nhật địa chỉ hoặc sửa metadata đều có thể chạm cùng entity mà không phải xác nhận đơn.
+Calling `orders.save(order)` **does not automatically generate** a semantically valid `OrderConfirmed`: a save for migration, address update, or metadata repair can touch the same entity without confirming the order.
 
-## 2. Các mốc thời gian trong một lệnh ghi
+## 2. Milestones within a write command
 
 ```mermaid
 sequenceDiagram
@@ -54,27 +54,27 @@ sequenceDiagram
     SD->>CB: KV mutation / transactional operation
     CB-->>SD: Mutation acknowledged
     SD-->>A: save result / mapping AfterSave
-    Note over A,CB: Có thể còn outer transaction chưa commit
-    A->>CB: Transaction commit (nếu có)
+    Note over A,CB: An outer transaction may still be uncommitted
+    A->>CB: Transaction commit (if any)
     CB-->>A: Commit result
-    A->>MB: Publish integration event (nếu tự gọi)
-    MB-->>A: Ack hoặc timeout
+    A->>MB: Publish integration event (if called directly)
+    MB-->>A: Ack or timeout
 ```
 
-Sơ đồ chỉ là **khái niệm**, không áp đặt một thứ tự callback tuyệt đối cho mọi release. Với Couchbase transaction, thao tác bên trong có thể được **staged**; commit logic và unstaging diễn ra theo protocol của Couchbase. Một callback sau thao tác entity không thể được đồng nhất với mốc **commit toàn cục** của transaction.
+The diagram is **conceptual** and does not enforce a strict callback order across all releases. In Couchbase transactions, operations inside may be **staged**; logical commit and unstaging follow Couchbase's protocol. A callback firing after an entity operation cannot be equated with the **global commit** point of a transaction.
 
-Bốn mốc cần tách:
+Separate four milestones:
 
-1. **Callback ran:** handler đã được gọi trong JVM.
-2. **Mutation acknowledged:** một thao tác persistence được xác nhận theo API đó.
-3. **Transaction committed:** toàn bộ nhóm transaction đạt commit point.
-4. **Integration event delivered/processed:** broker ack và consumer đã xử lý theo contract.
+1. **Callback ran:** the handler executed in the JVM.
+2. **Mutation acknowledged:** a persistence step was acknowledged per that API.
+3. **Transaction committed:** the entire transaction group reached its commit point.
+4. **Integration event delivered/processed:** the broker acknowledged and the consumer processed per contract.
 
-Không nhảy từ mốc 1 thẳng sang mốc 4.
+Never jump straight from milestone 1 to milestone 4.
 
-## 3. Entity, auditing và CAS mẫu
+## 3. Sample entity, auditing, and CAS
 
-Giả sử order nằm ở:
+Suppose orders reside at:
 
 ```text
 bucket: shop
@@ -85,7 +85,7 @@ outbox:
 shop.operations.outbox_events
 ```
 
-Entity Java:
+Java entity:
 
 ```java
 package example.shop.order;
@@ -113,7 +113,7 @@ public class OrderDocument {
     private String tenantId;
     private String status;
 
-    // Theo tài liệu transaction Couchbase: dùng @Version Long.
+    // Per Couchbase transaction docs: use @Version Long.
     @Version
     private Long version;
 
@@ -163,9 +163,9 @@ public interface OrderRepository
 }
 ```
 
-**Vì sao chọn `Long`?** Tài liệu **Spring Data Couchbase Transactions** yêu cầu entity có `@Version Long` để giữ CAS. Cơ chế state detection của Spring Data dùng `null` cho một wrapper version mới; nếu dùng primitive `long` trong ví dụ không-transaction, thường dùng `0L` làm sentinel. **Không diễn giải CAS như revision 1, 2, 3**.
+**Why choose `Long`?** **Spring Data Couchbase Transactions** docs require entities to have `@Version Long` to hold CAS. Spring Data's state detection uses `null` for a new wrapper version; when using primitive `long` in non-transactional examples, `0L` is typically the sentinel. **Never interpret CAS as revisions 1, 2, 3**.
 
-Auditing có thể được bật bằng:
+Auditing can be enabled with:
 
 ```java
 @Configuration
@@ -174,11 +174,11 @@ public class OrderAuditingConfiguration {
 }
 ```
 
-Ví dụ annotation trên giả định các import/bean tương ứng có sẵn. `@Version`, `@CreatedDate`, `@CreatedBy` không tự authorize user hay tạo business event. Auditing là metadata của save; `status=CONFIRMED` cần domain rule riêng.
+The annotation example assumes matching imports and beans exist. `@Version`, `@CreatedDate`, and `@CreatedBy` do not authorize users or generate business events. Auditing is save metadata; `status=CONFIRMED` requires dedicated domain rules.
 
-## 4. Domain event phải được định nghĩa từ business transition
+## 4. Domain events must be defined from business transitions
 
-Một domain event nên có **ý nghĩa nghiệp vụ**, không chỉ nói “đã gọi save”.
+A domain event should carry **business meaning**, not merely say “save was called.”
 
 ```java
 package example.shop.domain;
@@ -196,21 +196,21 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Các trường:
+Fields:
 
-- `eventId`: định danh duy nhất phục vụ dedup.
-- `commandId`: định danh command để xử lý retry/idempotency.
-- `orderId`, `tenantId`: resource và partition của nghiệp vụ.
-- `actorId`: danh tính đã được xác thực hoặc job/service identity đáng tin.
-- `occurredAt`: thời điểm nghiệp vụ theo contract; **không tự mặc định là commit time của Couchbase**.
-- `schemaVersion`: version payload event, **không phải CAS**.
+- `eventId`: unique identifier for deduplication.
+- `commandId`: command identifier for retry/idempotency handling.
+- `orderId`, `tenantId`: business resource and partition.
+- `actorId`: authenticated identity or trusted job/service identity.
+- `occurredAt`: contract-defined business timestamp; **do not assume it is Couchbase's commit time**.
+- `schemaVersion`: event payload version, **not CAS**.
 
-Nếu client gửi `actorId` trong request body mà service tin luôn, event dễ bị giả mạo. Lấy actor từ security/trusted job context, kiểm tra quyền với tenant/document **trước** khi chuyển trạng thái.
+If a client passes `actorId` in the request body and the service trusts it blindly, events can be spoofed. Obtain the actor from security/trusted job context and verify tenant/document permissions **before** transitioning state.
 
-### Quy tắc phát sinh
+### Emission rule
 
 ```java
-// Trong domain service đã xác thực và load entity có CAS:
+// Inside a domain service that authenticated and loaded the entity with CAS:
 if (!"NEW".equals(order.getStatus())) {
     throw new IllegalStateException(
         "Only NEW orders may be confirmed"
@@ -219,31 +219,31 @@ if (!"NEW".equals(order.getStatus())) {
 
 order.setStatus("CONFIRMED");
 
-// Từ đây có thể tạo OrderConfirmed như một ý định
-// nghiệp vụ, nhưng chưa được phép khẳng định đã commit.
+// From here we can construct OrderConfirmed as a business
+// intent, though we must not claim it has committed yet.
 ```
 
-Một `repository.save(order)` vì đổi tên khách hàng hoặc refresh schema **không nên mặc nhiên tạo `OrderConfirmed`**.
+Calling `repository.save(order)` to update a customer name or refresh schema **must not automatically emit `OrderConfirmed`**.
 
-## 5. Persistence events của Spring Data Couchbase
+## 5. Spring Data Couchbase persistence events
 
-Javadoc `org.springframework.data.couchbase.core.mapping.event` có các lớp:
+`org.springframework.data.couchbase.core.mapping.event` Javadoc includes:
 
-| Hook/event | Vai trò |
+| Hook/event | Role |
 | --- | --- |
-| `BeforeConvertEvent<E>` | Trước khi entity được convert sang biểu diễn lưu trữ. |
-| `BeforeSaveEvent<E>` | Trước bước lưu dữ liệu đã convert. |
-| `AfterSaveEvent<E>` | Theo lifecycle sau thao tác lưu entity. |
-| `BeforeDeleteEvent<E>` | Trước thao tác xóa qua mapping lifecycle. |
-| `AfterDeleteEvent<E>` | Theo lifecycle sau thao tác xóa. |
-| `BeforeConvertCallback<T>` | Callback đồng bộ trước convert. |
-| `AfterConvertCallback<T>` | Callback đồng bộ sau materialize khi đọc. |
-| `ReactiveBeforeConvertCallback<T>` | Callback reactive trước convert. |
-| `ReactiveAfterConvertCallback<T>` | Callback reactive sau đọc/materialize. |
+| `BeforeConvertEvent<E>` | Before the entity is converted to storage representation. |
+| `BeforeSaveEvent<E>` | Before saving the converted data. |
+| `AfterSaveEvent<E>` | Follows the entity save step in its lifecycle. |
+| `BeforeDeleteEvent<E>` | Before a delete operation via the mapping lifecycle. |
+| `AfterDeleteEvent<E>` | Follows a delete operation in its lifecycle. |
+| `BeforeConvertCallback<T>` | Synchronous callback before conversion. |
+| `AfterConvertCallback<T>` | Synchronous callback after materialization on read. |
+| `ReactiveBeforeConvertCallback<T>` | Reactive callback before conversion. |
+| `ReactiveAfterConvertCallback<T>` | Reactive callback after read/materialization. |
 
-Đây là **sự kiện kỹ thuật liên quan đến persistence**, không tự có đủ bối cảnh: “ai đã được quyền xác nhận”, “command ID nào”, “trạng thái trước/sau” hoặc “có external side effect nào đã được giao”.
+These are **technical persistence-related events**, lacking sufficient business context on their own: “who was authorized to confirm,” “which command ID,” “before/after state,” or “whether external side effects were delivered.”
 
-### Ví dụ listener Couchbase
+### Couchbase listener example
 
 ```java
 package example.shop.observability;
@@ -261,19 +261,19 @@ public class OrderPersistenceLogger
             OrderDocument order,
             CouchbaseDocument document) {
 
-        // Chỉ metrics/logging kỹ thuật, không gửi email.
-        // Không coi đây là durable post-commit hook.
+        // Technical metrics/logging only; never send emails.
+        // Do not treat this as a durable post-commit hook.
     }
 }
 ```
 
-Đây là ví dụ tích hợp `AbstractCouchbaseEventListener<E>` theo chữ ký Javadoc. Class cần import `OrderDocument` đúng package trong ứng dụng. Không đặt broker publish, payment hoặc gửi webhook ở listener này nếu yêu cầu không mất/không lặp event.
+This integrates `AbstractCouchbaseEventListener<E>` matching the Javadoc signature. Import `OrderDocument` from your application's package. Do not place broker publishing, payments, or webhook calls inside this listener when events must not be lost or duplicated.
 
-**Lưu ý:** async event multicaster hoặc thứ tự callback có thể thay đổi hành vi observability/lỗi. Cần kiểm tra cấu hình Spring đang dùng; không xem tên `AfterSave` là bảo đảm transaction commit.
+**Note:** async event multicasters or callback ordering can alter observability/failure behavior. Check your active Spring configuration; never treat `AfterSave` as a transaction commit guarantee.
 
-## 6. Vì sao AfterSave không phải AFTER_COMMIT?
+## 6. Why is AfterSave not AFTER_COMMIT?
 
-Một transaction có thể ghi nhiều document:
+A transaction can write multiple documents:
 
 ```text
 order::1001        status=CONFIRMED
@@ -281,55 +281,55 @@ stock::sku-42      reserved=-1
 outbox::event-99   PENDING
 ```
 
-Khi ghi `order` bên trong transaction, pipeline entity có thể đạt pha `AfterSave` trong lúc thao tác `stock` sau đó còn có thể lỗi. **Outer transaction có thể rollback**.
+When saving `order` inside a transaction, the entity pipeline may reach `AfterSave` while a subsequent `stock` operation can still fail. **The outer transaction may roll back**.
 
-Một code như:
+Code like:
 
 ```java
 @Override
 public void onAfterSave(
         OrderDocument entity, CouchbaseDocument document) {
 
-    // Nguy hiểm:
+    // Dangerous:
     mailSender.sendConfirmation(entity.getId());
 }
 ```
 
-có nhiều lỗi:
+has multiple flaws:
 
-1. Transaction sau đó có thể rollback; email đã gửi không rollback.
-2. Transaction có thể retry và listener chạy lại.
-3. Network timeout không rõ email/broker có thực nhận không.
-4. Listener có thể chạy vì một save không phải business confirmation.
-5. Direct SDK hoặc SQL++ DML có thể bypass listener.
-6. Nếu listener ném exception sau khi DB đã commit, caller có thể nhận lỗi dù document đã thay đổi.
+1. The transaction may later roll back; an already-sent email cannot roll back.
+2. The transaction may retry and invoke the listener again.
+3. Network timeouts leave it ambiguous whether the email/broker received it.
+4. The listener can fire on a save that was not a business confirmation.
+5. Direct SDK or SQL++ DML calls bypass the listener.
+6. If the listener throws after DB commit, the caller may see an error even though the document changed.
 
-**Thay thế:** tách **ý định sự kiện** ra khỏi mapping lifecycle và lưu nó bền vững, cùng transaction với thay đổi aggregate khi cần.
+**Alternative:** separate **event intent** from the mapping lifecycle and persist it durably inside the same transaction as the aggregate change when needed.
 
-## 7. EntityCallback khác ApplicationEvent ra sao?
+## 7. How does EntityCallback differ from ApplicationEvent?
 
-Spring Data Commons hỗ trợ `EntityCallback` — hook có khả năng tác động vào entity theo các pha xác định. Application events lại được phát qua Spring event infrastructure.
+Spring Data Commons supports `EntityCallback`—hooks capable of transforming entities at defined phases. Application events are published via Spring's event infrastructure.
 
-| Thuộc tính | EntityCallback | ApplicationEvent |
+| Property | EntityCallback | ApplicationEvent |
 | --- | --- | --- |
-| Mục đích | Mapping, validation/normalization, auditing | Thông báo/quan sát event trong JVM |
-| Input | Entity/collection/context theo callback | Event object do publisher phát |
-| Thứ tự | Có thể áp dụng `Ordered`/`@Order` | Theo event multicaster/listeners |
-| Reactive | Có callback reactive trả Publisher | Spring application events không tự bảo toàn Reactor Context của mọi đường |
-| Commit | Không tự bảo đảm transaction commit | `@EventListener` không tự gắn commit |
-| Durability | Không | Không; phát event trong JVM không phải outbox |
+| Purpose | Mapping, validation/normalization, auditing | In-JVM event notification/observation |
+| Input | Entity/collection/context per callback | Event object published by caller |
+| Ordering | Supports `Ordered`/`@Order` | Governed by event multicaster/listeners |
+| Reactive | Reactive callbacks return `Publisher` | Spring application events do not preserve Reactor Context on every path |
+| Commit | Does not guarantee transaction commit | `@EventListener` is not bound to commit |
+| Durability | No | No; emitting an in-JVM event is not an outbox |
 
-Vì thế, logic đặt trong `BeforeConvertCallback` nên là xử lý dữ liệu phục vụ persistence: chuẩn hóa, mapping, audit metadata theo chính sách, kiểm tra invariant nhẹ. Không dùng callback này làm **event bus đáng tin cậy**.
+Therefore, logic inside `BeforeConvertCallback` should handle persistence preparation: normalization, mapping, policy-compliant audit metadata, and lightweight invariant checks. Never use this callback as a **reliable event bus**.
 
 ### Auditing callbacks
 
-`@CreatedDate`/`@LastModifiedDate` và `@CreatedBy`/`@LastModifiedBy` có thể được điền bởi auditing callback của Spring Data Couchbase. Một callback auditing được gọi **trước khi mutation thành công** không chứng minh document đã commit. CAS failure hoặc rollback có thể khiến object JVM có timestamp mới nhưng JSON trên server giữ giá trị cũ.
+`@CreatedDate`/`@LastModifiedDate` and `@CreatedBy`/`@LastModifiedBy` may be populated by Spring Data Couchbase's auditing callback. An auditing callback running **before a mutation succeeds** does not prove the document committed. A CAS failure or rollback can leave the JVM object with new timestamps while server JSON keeps old values.
 
-## 8. @DomainEvents của Spring Data Commons có giải quyết durability không?
+## 8. Does Spring Data Commons @DomainEvents solve durability?
 
-Spring Data Commons có cơ chế **`@DomainEvents` và `@AfterDomainEventPublication`** trên aggregate roots được repository quản lý. Nó giúp publish domain events dưới dạng **Spring application events** khi repository thao tác trên aggregate theo những method hỗ trợ.
+Spring Data Commons provides **`@DomainEvents` and `@AfterDomainEventPublication`** on repository-managed aggregate roots. It publishes domain events as **Spring application events** when repositories operate on aggregates via supported methods.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @DomainEvents
@@ -343,19 +343,19 @@ void clearDomainEvents() {
 }
 ```
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- Tính năng phụ thuộc repository pathway/method và store/release thực tế; cần test với Couchbase đang dùng.
-- Nó không tự chạy cho SDK `collection.upsert` hoặc SQL++ DML trực tiếp.
-- “AfterDomainEventPublication” nói về **đã publish Spring event**, **không** có nghĩa broker ack, cũng không tự chứng minh Couchbase commit.
-- Nếu event còn ở bộ nhớ JVM rồi process crash trước khi broker nhận, không có record bền vững để replay trừ khi bạn thiết kế riêng.
-- Với aggregate bất biến/copy, collection events và lifecycle state cần kiểm tra; không tự cho rằng mọi `deleteById` có object để phát domain event.
+- Behavior depends on repository pathways/methods and the actual store/release; test against your active Couchbase version.
+- It does not run for direct SDK `collection.upsert` or SQL++ DML.
+- “AfterDomainEventPublication” refers to **publishing the Spring event**, **not** broker ack, nor does it prove Couchbase committed.
+- If events remain in JVM memory and the process crashes before the broker receives them, no durable record exists to replay unless you design one.
+- With immutable/copy aggregates, collection events and lifecycle state require care; do not assume every `deleteById` has an entity instance to emit domain events.
 
-Có thể dùng `@DomainEvents` cho tương tác nội bộ mức best-effort, nhưng **không lấy nó thay durable outbox** khi tích hợp liên hệ thống yêu cầu không mất sự kiện.
+`@DomainEvents` can be used for best-effort internal notifications, but **never replace a durable outbox with it** when cross-system integration cannot lose events.
 
-## 9. Spring @EventListener: thuận tiện nhưng không phải thông điệp durable
+## 9. Spring @EventListener: convenient but not durable messaging
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -368,24 +368,24 @@ public class OrderAnalyticsListener {
 }
 ```
 
-Khi một service gọi:
+When a service calls:
 
 ```java
 applicationEventPublisher.publishEvent(event);
 ```
 
-Spring dispatch event trong application. Với cấu hình mặc định, listener có thể chạy đồng bộ; nếu event multicaster hoặc annotation async được cấu hình khác, cách dispatch có thể khác. Trong cả hai trường hợp:
+Spring dispatches the event inside the application. By default, listeners may run synchronously; if the event multicaster or async annotations are configured differently, dispatch differs. In either case:
 
-- JVM có thể crash sau save nhưng trước publish.
-- Event đã publish trong JVM nhưng broker/network có thể lỗi.
-- Nếu publish trước commit, consumer có thể thấy event khi DB còn chưa commit.
-- Nếu publish sau commit, process có thể crash giữa hai thao tác.
+- The JVM can crash after save but before publishing.
+- The event can publish in-JVM yet the broker/network fails.
+- If published before commit, consumers can see events whose DB write later rolls back.
+- If published after commit, the process can crash between the two steps.
 
-**Không có một transaction ACID chung tự nhiên giữa Couchbase và broker chỉ vì cả hai đều do Spring quản lý.**
+**There is no automatic shared ACID transaction between Couchbase and a broker merely because Spring manages both.**
 
-## 10. @TransactionalEventListener(AFTER_COMMIT): dùng đúng phạm vi
+## 10. @TransactionalEventListener(AFTER_COMMIT): use within the right scope
 
-Spring Framework hỗ trợ:
+Spring Framework supports:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -400,38 +400,38 @@ public class PostCommitMetrics {
         phase = TransactionPhase.AFTER_COMMIT
     )
     public void afterCommit(OrderConfirmed event) {
-        // Best-effort metrics hoặc cache invalidation.
-        // KHÔNG mặc định durable external publishing.
+        // Best-effort metrics or cache invalidation.
+        // DO NOT assume durable external publishing.
     }
 }
 ```
 
-`@TransactionalEventListener` mặc định dùng `AFTER_COMMIT`; ngoài ra có `BEFORE_COMMIT`, `AFTER_ROLLBACK`, `AFTER_COMPLETION`.
+`@TransactionalEventListener` defaults to `AFTER_COMMIT`; other phases are `BEFORE_COMMIT`, `AFTER_ROLLBACK`, and `AFTER_COMPLETION`.
 
-**Hai điều kiện tối quan trọng:**
+**Two critical prerequisites:**
 
-1. Listener cần **transaction được Spring quản lý đang hoạt động tại lúc publish event**. Nếu không có transaction, mặc định listener **không được gọi** vì `fallbackExecution=false`.
-2. Với reactive transaction, Spring Framework 6.1+ hỗ trợ transaction-bound event khi **transaction context được đưa vào event source** theo `TransactionalEventPublisher`; không đọc ThreadLocal của reactive transaction như imperative.
+1. The listener requires an **active Spring-managed transaction when the event is published**. Without an active transaction, the listener **does not run** by default because `fallbackExecution=false`.
+2. For reactive transactions, Spring Framework 6.1+ supports transaction-bound events when the **transaction context is propagated into the event source** via `TransactionalEventPublisher`; do not expect ThreadLocal transaction state like in imperative code.
 
-`fallbackExecution=true` có thể khiến listener chạy khi không có transaction, **nhưng khi đó không tồn tại mốc commit nào để bảo đảm “after commit”**.
+`fallbackExecution=true` makes the listener run without a transaction, **but then no commit boundary exists to guarantee “after commit”**.
 
-### Không gán @Transactional lên service rồi mặc định nó dùng Couchbase
+### Do not put @Transactional on a service and assume it uses Couchbase
 
-Một ứng dụng có nhiều transaction manager (SQL/RDBMS và Couchbase) có thể chọn nhầm. Cần xác định `CouchbaseTransactionManager`/transaction operator đúng phiên bản và transaction resources mà repository đang tham gia. Nếu transaction của RDBMS commit nhưng Couchbase không nằm trong đó, `AFTER_COMMIT` của transaction SQL **không chứng minh order Couchbase đã commit**.
+An app with multiple transaction managers (SQL/RDBMS and Couchbase) can pick the wrong one. Identify the `CouchbaseTransactionManager`/transaction operator for your version and which transactional resources the repository joins. If an RDBMS transaction commits without Couchbase participating, an RDBMS `AFTER_COMMIT` **does not prove the Couchbase order committed**.
 
-### Cẩn trọng ghi DB từ AFTER_COMMIT
+### Be careful writing to the DB from AFTER_COMMIT
 
-Tài liệu Spring Framework cảnh báo: sau commit, transaction resources có thể vẫn accessible, nhưng các thao tác data-access mới trong callback có thể tham gia ngữ cảnh transaction đã hoàn thành và **không commit** theo ý muốn. Nếu thật sự cần một ghi mới sau commit, dùng một transaction riêng với cấu hình phù hợp, nhưng đó vẫn không bảo đảm external delivery durable nếu process chết. **Outbox là lựa chọn đáng tin cậy hơn** cho integration events.
+Spring Framework documentation warns: after commit, transaction resources may still be accessible, so new data-access operations inside the callback can bind to the already-completed transaction context and **fail to commit** as expected. If a post-commit DB write is truly needed, start an explicit new transaction with proper propagation, though that still does not guarantee durable external delivery if the process dies. **An outbox is the more reliable choice** for integration events.
 
-## 11. Spring Data Couchbase transaction khác Java SDK transaction trực tiếp
+## 11. Spring Data Couchbase transactions differ from direct Java SDK transactions
 
-Spring Data Couchbase có tài liệu transaction hỗ trợ:
+Spring Data Couchbase documents transaction support via:
 
-- `@Transactional` qua `CouchbaseTransactionManager` được cấu hình phù hợp.
-- `CouchbaseTransactionalOperator` cho một số đường reactive.
-- Các operations/repository hỗ trợ bên trong transaction lambda của Couchbase SDK.
+- `@Transactional` backed by a properly configured `CouchbaseTransactionManager`.
+- `CouchbaseTransactionalOperator` for supported reactive paths.
+- Supported operations/repositories inside Couchbase SDK transaction lambdas.
 
-Những cơ chế này có **ngữ nghĩa và cách tích hợp khác nhau**. Ví dụ:
+These mechanisms have **different semantics and integration details**. Example:
 
 ```java
 @Service
@@ -453,19 +453,19 @@ public class OrderTransactionalService {
 }
 ```
 
-Đây là **khung**; cần `@EnableTransactionManagement`, Spring-managed service proxy, Couchbase transaction manager, entity `@Version Long` và dependency đúng. Với một số phiên bản, một số method/repository không thuộc tập operations được hỗ trợ; đừng đánh đồng mọi method query với transaction.
+This is a **skeleton** requiring `@EnableTransactionManagement`, a Spring-managed service proxy, a Couchbase transaction manager, `@Version Long` on the entity, and matching dependencies. Depending on version, some repository/query methods are not supported inside transactions; never equate every query method with transactional support.
 
 ### Spring AOP self-invocation
 
-Khi một method cùng class gọi `this.updateStatus(...)`, transaction interceptor proxy có thể không được áp dụng. Do đó **annotation xuất hiện trong source không chứng minh một transaction đã thực sự bắt đầu**. Kiểm tra bằng integration test và transaction manager đang dùng.
+When a method in the same class calls `this.updateStatus(...)`, the transaction interceptor proxy can be bypassed. Hence **seeing the annotation in source does not prove a transaction actually started**. Verify with integration tests and your active transaction manager.
 
-### Retry transaction
+### Transaction retries
 
-Tài liệu Couchbase nhấn mạnh body của transaction có thể được **thực thi lại**. Vì vậy cần code idempotent, không gửi HTTP/email/broker bên trong body và không sinh command/event ID khác ở mỗi lần attempt.
+Couchbase docs emphasize a transaction body can be **re-executed**. Therefore keep code idempotent, never send HTTP/emails/broker messages inside the body, and never mint a different command/event ID per attempt.
 
-## 12. SDK transaction không tự kích hoạt @TransactionalEventListener
+## 12. SDK transactions do not automatically trigger @TransactionalEventListener
 
-Một lệnh:
+Code like:
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -473,61 +473,61 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-dùng **transaction API của Couchbase SDK**. Nếu không có một transaction synchronization của Spring tương ứng, listener Spring `@TransactionalEventListener` **không tự được gọi** chỉ vì SDK đã commit.
+uses the **Couchbase SDK transaction API**. Without corresponding Spring transaction synchronization, Spring's `@TransactionalEventListener` **is not automatically invoked** simply because the SDK committed.
 
-Ngay cả khi thao tác Spring Data entity được hỗ trợ bên trong SDK transaction lambda, **không tự giả định** một Spring transaction manager đã được mở. Phải phân biệt transaction của SDK với transaction-bound event lifecycle của Spring.
+Even when Spring Data entity operations are supported inside an SDK transaction lambda, **do not assume** a Spring transaction manager was opened. Distinguish SDK transactions from Spring's transaction-bound event lifecycle.
 
-Nếu cần xử lý chắc chắn sau commit của SDK transaction:
+When reliable post-commit processing is needed from an SDK transaction:
 
-1. Transaction tạo **outbox document** cùng với aggregate mutation.
-2. Sau commit, một worker độc lập quét outbox và phát message.
-3. Worker retry, consumer dedupe và có monitoring/reconciliation.
+1. The transaction creates an **outbox document** alongside the aggregate mutation.
+2. After commit, an independent worker scans the outbox and publishes messages.
+3. The worker retries, the consumer dedupes, and monitoring/reconciliation runs.
 
-Đừng kỳ vọng event phát trong JVM sau `transactions().run(...)` sẽ tự phục hồi nếu process chết ngay sau commit.
+Never expect an in-JVM event published after `transactions().run(...)` to recover if the process crashes right after commit.
 
-## 13. “Sau khi commit” vẫn có các trạng thái khác nhau
+## 13. “After commit” still has distinct states
 
-Couchbase distributed transaction có commit point và bước **unstaging** document. Tài liệu SDK phân biệt kết quả:
+Couchbase distributed transactions have a commit point and a document **unstaging** step. SDK documentation distinguishes outcomes:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| Transaction thành công, `unstagingComplete=true` | Commit point đã đạt và unstaging của các document đã hoàn tất. |
-| Transaction thành công, `unstagingComplete=false` | Đã commit, nhưng cleanup/unstaging có thể tiếp tục; một số non-transactional reader chưa thấy mọi document ngay. |
-| `TransactionFailedException` hoặc `TransactionExpiredException` | Không đạt commit point; protocol xử lý rollback. |
-| `TransactionCommitAmbiguousException` | Client **không biết chắc** transaction đã đạt commit point hay chưa. |
+| Transaction succeeds, `unstagingComplete=true` | Commit point reached and document unstaging has finished. |
+| Transaction succeeds, `unstagingComplete=false` | Committed, though cleanup/unstaging may still be in progress; some non-transactional readers may not see all documents immediately. |
+| `TransactionFailedException` or `TransactionExpiredException` | Did not reach commit point; protocol handles rollback. |
+| `TransactionCommitAmbiguousException` | Client **cannot know for sure** whether the transaction reached its commit point. |
 
-**Quan trọng:** không đánh đồng “SDK trả result thành công” với “mọi non-transactional reader đã thấy hoàn toàn”, và càng không coi `TransactionCommitAmbiguousException` là chắc chắn rollback.
+**Important:** do not equate “SDK returned a successful result” with “every non-transactional reader already sees everything,” and never treat `TransactionCommitAmbiguousException` as a guaranteed rollback.
 
-### Hậu quả cho event publisher
+### Implications for event publishers
 
-Nếu transaction commit nhưng process crash trước khi gửi broker, event chỉ an toàn nếu **outbox record cũng đã commit**. Nếu commit ambiguous, dùng **commandId/outboxId deterministic** và reconciliation thay vì retry tạo sự kiện mới không kiểm soát.
+If a transaction commits and the process crashes before sending to the broker, the event is safe only if **the outbox record also committed**. On ambiguous commits, use a **deterministic `commandId`/`outboxId`** and reconciliation instead of retrying and minting a brand-new event unchecked.
 
-## 14. Mục tiêu tin cậy: phân biệt những bảo đảm thường bị nhầm
+## 14. Reliability goals: distinguishing commonly confused guarantees
 
-| Tuyên bố | Có thể suy ra chỉ từ callback/auditor không? |
+| Claim | Can it be inferred from callbacks/auditors alone? |
 | --- | --- |
-| Handler đã chạy | Có thể, qua log/test trực tiếp. |
-| Document đã được mutate | Không phải lúc nào cũng; cần kết quả ghi. |
-| Nhiều document commit atomically | Không; phải có transaction phù hợp. |
-| Broker đã nhận message | Không; cần broker ack. |
-| Consumer đã thực hiện side effect | Không; cần processing ack/idempotency. |
-| Event sẽ không mất khi process crash | Không; cần durable record, ví dụ outbox. |
-| Event sẽ không bao giờ bị xử lý hai lần | Không; cần dedupe/idempotency end-to-end. |
-| Actor trong event có quyền với tenant | Không; cần xác thực và authorization trước command. |
+| Handler ran | Yes, via logs or direct tests. |
+| Document mutated | Not always; need write outcome. |
+| Multiple documents committed atomically | No; requires an appropriate transaction. |
+| Broker received message | No; requires broker ack. |
+| Consumer applied side effect | No; requires processing ack/idempotency. |
+| Event won't be lost on process crash | No; requires durable storage, e.g., outbox. |
+| Event will never be processed twice | No; requires end-to-end dedup/idempotency. |
+| Actor in event is authorized for tenant | No; requires authentication and authorization before command. |
 
-“Exactly once” end-to-end là một claim rất mạnh. Một giải pháp phổ biến thực tế là **atomic aggregate+outbox** cùng với **at-least-once publishing** và **idempotent consumption**. Người dùng có thể nhận message trùng về mặt transport mà business side effect vẫn được áp dụng một lần theo event ID.
+End-to-end “exactly once” is a very strong claim. A practical standard pattern is **atomic aggregate+outbox** paired with **at-least-once publishing** and **idempotent consumption**. Transport may deliver duplicates while business side effects still apply once per event ID.
 
-## 15. Transactional outbox: nguyên tắc thiết kế
+## 15. Transactional outbox: design principles
 
-Thay vì:
+Instead of:
 
 ```text
 save order -------- OK
 send broker ------- crash
-=> order confirmed nhưng message mất
+=> order confirmed yet message lost
 ```
 
-dùng:
+use:
 
 ```mermaid
 flowchart TD
@@ -545,13 +545,13 @@ flowchart TD
     K --> G
 ```
 
-**Điểm cốt lõi:** order và outbox ở cùng hệ transaction được hỗ trợ, nên không có trường hợp transaction thành công mà chỉ commit một trong hai.
+**Core point:** order and outbox live inside the same supported transaction, so there is no case where the transaction succeeds having committed only one of the two.
 
-Điều này **không** tự bảo đảm external message exactly once: worker có thể gửi rồi crash trước khi đánh dấu SENT. Vì vậy `eventId` ổn định và consumer dedupe là bắt buộc nếu side effect không được lặp.
+This does **not** automatically guarantee exactly-once external delivery: a worker can publish and crash before marking `SENT`. Therefore stable `eventId`s and consumer deduplication are mandatory when side effects must not repeat.
 
-## 16. Thiết kế outbox document
+## 16. Outbox document design
 
-Ví dụ outbox JSON:
+Example outbox JSON:
 
 ```json
 {
@@ -570,21 +570,21 @@ Ví dụ outbox JSON:
 }
 ```
 
-Các trường quan trọng:
+Key fields:
 
-- `eventId` và document key ổn định qua retry của **cùng command**.
-- `commandId` dùng cho idempotency nghiệp vụ và đối chiếu kết quả ambiguous.
-- `aggregateId/tenantId` phục vụ partitioning và authorization của consumer.
-- `eventVersion` version schema payload; không nhầm với CAS.
-- `state`, `attempts`, `nextAttemptAt` cho dispatcher/backoff.
-- `actorId` từ principal/service identity **đã xác thực**, không lấy từ body client.
-- `occurredAt` là domain/event time theo hợp đồng; **không tự khẳng định là exact commit time**.
+- `eventId` and document key remain stable across retries of the **same command**.
+- `commandId` serves business idempotency and reconciling ambiguous outcomes.
+- `aggregateId/tenantId` support consumer partitioning and authorization.
+- `eventVersion` tracks payload schema version; never confuse with CAS.
+- `state`, `attempts`, `nextAttemptAt` drive the dispatcher and backoff.
+- `actorId` comes from an **authenticated** principal/service identity, never from client request bodies.
+- `occurredAt` is the contract-defined domain/event timestamp; **never claim it is exact commit time**.
 
-Một số hệ thống lưu cả payload sự kiện. Khi đó phải kiểm soát kích thước, schema version, retention, dữ liệu cá nhân, truy cập và mã hóa.
+Some systems embed full event payloads. In that case control size, schema versions, retention, personal data, access permissions, and encryption.
 
-## 17. SDK transaction: ghi order và outbox cùng commit
+## 17. SDK transaction: committing order and outbox together
 
-Ví dụ Java SDK, với actor và command ID đã được service kiểm tra:
+Java SDK example, with actor and command ID already verified by the service:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -593,7 +593,7 @@ import com.couchbase.client.java.json.JsonObject;
 
 import java.time.Instant;
 
-// Giả định cluster, actorId và commandId đến từ trusted service.
+// Assumes cluster, actorId, and commandId come from a trusted service.
 Collection orders = cluster.bucket("shop")
     .scope("commerce")
     .collection("orders");
@@ -642,26 +642,26 @@ var result = cluster.transactions().run(ctx -> {
 });
 ```
 
-Đây là **mẫu transaction**, không phải một class độc lập để chạy: cần cluster, credentials, permissions, CAS/concurrency, domain authorization và error handling. SDK trực tiếp **không chạy Spring Data auditing**; metadata modified được ghi tường minh vào JSON. Các `createdAt/createdBy` gốc vẫn được giữ.
+This is a **transaction pattern**, not a standalone runnable class: it needs a cluster, credentials, permissions, CAS/concurrency, domain authorization, and error handling. Direct SDK calls **do not run Spring Data auditing**; modified metadata is written explicitly into JSON, while original `createdAt/createdBy` remain intact.
 
-### Idempotency và duplicate commands
+### Idempotency and duplicate commands
 
-Nếu client gửi cùng `commandId` hai lần, transaction sau có thể thấy trạng thái order đã `CONFIRMED` hoặc key outbox đã có. **Không tạo một `eventId` ngẫu nhiên mới ở mỗi retry**. Service phải định nghĩa: command lặp nhưng cùng kết quả có thể trả kết quả cũ; command khác trên trạng thái không hợp lệ phải bị từ chối. Có thể cần một command-result document riêng nếu cần phân biệt các trường hợp.
+If a client submits the same `commandId` twice, the later transaction may find the order already `CONFIRMED` or the outbox key already present. **Never generate a fresh random `eventId` per retry**. The service must define behavior: repeated commands with identical outcomes can return the prior result; different commands against invalid state must be rejected. A dedicated command-result document may be needed to distinguish cases cleanly.
 
-### Điều tuyệt đối tránh bên trong transaction
+### What must strictly be avoided inside a transaction
 
 ```java
 cluster.transactions().run(ctx -> {
-    // Không gửi email/webhook/broker ở đây!
-    // Transaction lambda có thể chạy lại.
+    // Never send emails/webhooks/broker messages here!
+    // The transaction lambda can re-execute.
 });
 ```
 
-Nếu side effect chạy ở attempt bị rollback, không có cơ chế nào tự thu hồi nó khỏi hệ thống ngoài.
+If a side effect runs on an attempt that rolls back, nothing automatically recalls it from external systems.
 
-## 18. Outbox dispatcher: giao hàng ít nhất một lần
+## 18. Outbox dispatcher: at-least-once delivery
 
-Một worker đọc outbox `PENDING`, gửi message và đánh dấu đã gửi:
+A worker reads `PENDING` outbox records, publishes messages, and marks them sent:
 
 ```text
 scan pending events
@@ -672,23 +672,23 @@ scan pending events
     -> retry on transient error/backoff
 ```
 
-**Không đánh dấu SENT trước khi broker ack.** Nếu làm vậy, crash trước send tạo ra message bị mất vĩnh viễn.
+**Never mark SENT before broker ack.** Doing so loses messages permanently if a crash happens before sending.
 
-Ngược lại, đánh dấu SENT **sau** ack có thể phát lại event sau crash; đây là lý do consumer phải idempotent.
+Conversely, marking SENT **after** ack can redeliver events after a crash; that is why consumers must be idempotent.
 
-### Claim với CAS khi nhiều worker
+### Claiming with CAS across multiple workers
 
-Hai dispatcher có thể cùng đọc outbox. Dùng CAS claim/lease hoặc cơ chế điều phối tương đương để chỉ một worker giữ lease ở một thời điểm. Khi lease hết hạn, worker khác có thể tiếp nhận; điều đó **không loại bỏ hoàn toàn duplicate** nếu worker đầu vẫn có network call đang xử lý.
+Two dispatchers can read the same outbox item. Use CAS claim/lease or equivalent coordination so only one worker holds the lease at a time. When a lease expires, another worker can take over; this **does not completely eliminate duplicates** if the first worker still has an in-flight network call.
 
-Trong Couchbase, nên có index cho `state/nextAttemptAt` phục vụ SQL++ query; nhưng secondary index có thể lag. Tránh suy một query rỗng đồng nghĩa không còn PENDING. Có thể dùng consistency/scan phù hợp khi cần hoặc thiết kế poll/recovery không phụ thuộc một lần query.
+In Couchbase, index `state/nextAttemptAt` for SQL++ queries; remember secondary indexes can lag. Never assume an empty query proves zero `PENDING` items remain. Use appropriate scan consistency when needed or design polling/recovery not to depend on a single query snapshot.
 
-### Retry và dead-letter
+### Retries and dead-letter queues
 
-- Network timeout/5xx: retry có backoff+jitter theo policy.
-- Payload invalid hoặc schema unsupported: đánh dấu FAILED/DLQ, cần vận hành xử lý.
-- Broker ack không rõ: retry cùng `eventId` và dựa vào consumer dedupe.
-- Poison event: không retry vô hạn khiến worker starvation.
-- Có alert theo **tuổi outbox PENDING**, số attempts và tỉ lệ lỗi.
+- Network timeouts/5xx: retry with backoff + jitter per policy.
+- Invalid payload or unsupported schema: mark `FAILED`/DLQ for operational handling.
+- Ambiguous broker ack: retry with the same `eventId` and rely on consumer dedup.
+- Poison events: never retry endlessly and starve workers.
+- Alert on **`PENDING` outbox age**, attempt counts, and error rates.
 
 ```mermaid
 stateDiagram-v2
@@ -701,63 +701,63 @@ stateDiagram-v2
     SENT --> [*]
 ```
 
-## 19. Consumer idempotency: một event có thể đến nhiều lần
+## 19. Consumer idempotency: an event can arrive more than once
 
-Giả sử dispatcher gửi `evt::order-confirmed::cmd-7b32`; broker nhận và trả ack, nhưng dispatcher chết trước khi đánh dấu outbox `SENT`. Sau khi restart, cùng event có thể được gửi thêm lần nữa.
+Suppose the dispatcher sends `evt::order-confirmed::cmd-7b32`; the broker receives and acks it, yet the dispatcher dies before marking the outbox `SENT`. After restart, the same event can be sent again.
 
-Consumer **không** được giả định mỗi `eventId` chỉ xuất hiện đúng một lần. Nó cần một quy tắc xử lý trùng.
+Consumers **must not** assume each `eventId` arrives only once. They need a deduplication rule.
 
-### Transactional inbox/processed-event record
+### Transactional inbox / processed-event record
 
-Nếu consumer cập nhật dữ liệu trên Couchbase, có thể dùng một transaction để **đánh dấu event đã xử lý và thay đổi business state cùng nhau**:
+If the consumer updates data in Couchbase, it can use a transaction to **mark the event processed and update business state together**:
 
 ```text
 receive(eventId, payload)
     |
-    +-- kiểm tra schema/tenant/signature/authorization
-    +-- trong transaction:
+    +-- validate schema/tenant/signature/authorization
+    +-- inside transaction:
     |      insert processed::eventId (insert-only)
     |      update projection / inventory / invoice
     +-- commit
     |
-    +-- broker ack sau commit
+    +-- broker ack after commit
 ```
 
-Nếu `processed::eventId` đã tồn tại, xử lý duplicate theo policy (đã xử lý thành công thì ack, không áp side effect lần nữa). **Không chỉ bắt mọi lỗi insert rồi giả định đó là duplicate**: lỗi RBAC, timeout hay transaction ambiguous cần được phân loại/đối soát.
+If `processed::eventId` already exists, handle the duplicate per policy (already processed successfully → ack without reapplying side effects). **Never catch every insert error blindly assuming it means duplicate**: RBAC errors, timeouts, or ambiguous transactions must be classified and reconciled.
 
-### Với dịch vụ bên ngoài Couchbase
+### With external services outside Couchbase
 
-Nếu consumer gọi payment provider hoặc email service, Couchbase transaction **không thể tự rollback** một HTTP side effect. Cân nhắc:
+If the consumer calls a payment provider or email service, Couchbase transactions **cannot roll back** an HTTP side effect. Consider:
 
-- Idempotency key của provider bằng `eventId`/`commandId` ổn định.
-- Lưu một state machine `NOT_STARTED → REQUESTED → CONFIRMED`.
-- Reconcile provider response khi timeout ambiguous.
-- Thiết kế các compensating actions nếu nghiệp vụ cho phép.
+- Provider idempotency keys using the stable `eventId`/`commandId`.
+- Storing a state machine `NOT_STARTED → REQUESTED → CONFIRMED`.
+- Reconciling provider responses on ambiguous timeouts.
+- Designing compensating actions when business rules permit.
 
-**Cam kết hợp lý:** *at-least-once transport + idempotent business effect*, không tùy tiện tuyên bố exactly once end-to-end.
+**Reasonable guarantee:** *at-least-once transport + idempotent business effects*, rather than casually claiming end-to-end exactly-once.
 
-## 20. Ma trận crash: dữ liệu nào còn lại?
+## 20. Crash matrix: what state remains?
 
-| Thời điểm sự cố | Order | Outbox | Broker/consumer | Cách phục hồi |
+| Failure point | Order | Outbox | Broker/consumer | Recovery path |
 | --- | --- | --- | --- | --- |
-| Trước khi transaction bắt đầu | Chưa đổi | Chưa có event | Chưa nhận | Retry command với cùng ID. |
-| Một thao tác trong transaction lỗi trước commit | Rollback theo protocol | Rollback theo protocol | Chưa nên được gửi | Sửa nguyên nhân, retry có kiểm soát. |
-| Process chết sau khi ghi order **trong transaction**, trước commit | Không được coi là đã commit | Không được coi là đã commit | Không gửi | Transaction recovery; inspect state. |
-| Transaction đạt commit point, process chết trước dispatcher | Đã commit | `PENDING` được commit | Chưa gửi | Dispatcher quét outbox khi restart. |
-| Dispatcher publish thất bại trước broker ack | Đã commit | `PENDING/IN_FLIGHT` | Có thể chưa nhận | Retry/backoff. |
-| Broker nhận rồi ack bị mất | Đã commit | Chưa chắc đã `SENT` | Có thể đã nhận | Retry **cùng eventId**; consumer dedupe. |
-| Broker ack, worker chết trước mark SENT | Đã commit | Còn pending/lease | Message đã tới broker | Retry, có khả năng duplicate. |
-| Mark SENT **trước** broker send | Đã commit | Sai trạng thái SENT | Message có thể mất | **Thiết kế sai**; tránh hoàn toàn. |
-| Consumer xử lý xong, ack gửi lại broker thất bại | Đã commit | SENT hoặc đang retry | Event có thể phát lại | Consumer dedup bằng eventId. |
-| Commit trả ambiguous exception | **Không rõ từ góc nhìn client** | **Không rõ** | Không gửi mù | Reconcile theo commandId/outboxId. |
+| Before transaction starts | Unchanged | No event yet | Not received | Retry command with same ID. |
+| Operation inside transaction fails before commit | Rolled back per protocol | Rolled back per protocol | Must not be sent | Fix root cause, controlled retry. |
+| Process dies after writing order **inside transaction**, before commit | Not considered committed | Not considered committed | Not sent | Transaction recovery; inspect state. |
+| Transaction reaches commit point, process dies before dispatcher | Committed | `PENDING` committed | Not sent yet | Dispatcher scans outbox on restart. |
+| Dispatcher publish fails before broker ack | Committed | `PENDING/IN_FLIGHT` | May not be received | Retry/backoff. |
+| Broker receives, ack is lost | Committed | Not marked `SENT` yet | May be received | Retry **same `eventId`**; consumer dedupes. |
+| Broker acks, worker dies before marking `SENT` | Committed | Still pending/leased | Message reached broker | Retry, possible duplicate. |
+| Marked `SENT` **before** broker send | Committed | Wrong `SENT` state | Message can be lost | **Broken design**; avoid completely. |
+| Consumer finishes processing, ack back to broker fails | Committed | `SENT` or retrying | Event may be redelivered | Consumer dedupes by `eventId`. |
+| Commit throws ambiguous exception | **Unknown from client view** | **Unknown** | Do not send blindly | Reconcile by `commandId`/`outboxId`. |
 
-Ma trận này nói đến **tác động nghiệp vụ và khả năng quan sát**, không suy rằng mọi tài nguyên non-transactional lập tức thấy tất cả document sau commit point. Couchbase còn có bước **unstaging**; xem tài liệu transaction về `unstagingComplete()`.
+This matrix addresses **business impact and observability**, not claiming every non-transactional reader immediately sees all documents at the commit point. Couchbase also has an **unstaging** step; review transaction documentation on `unstagingComplete()`.
 
-## 21. TransactionCommitAmbiguousException: không coi là rollback
+## 21. TransactionCommitAmbiguousException: do not treat as rollback
 
-Trong môi trường phân tán, network có thể đứt đúng lúc commit. Couchbase SDK có `TransactionCommitAmbiguousException` để báo client không đủ thông tin xác định transaction đã đạt commit point hay chưa.
+In distributed systems, networks can drop right at commit time. Couchbase SDK provides `TransactionCommitAmbiguousException` to signal the client lacks enough information to tell whether the transaction reached its commit point.
 
-Cách xử lý cần khác:
+Handle it differently:
 
 ```java
 try {
@@ -765,35 +765,35 @@ try {
         // update order + insert deterministic outbox event
     });
 
-    // Transaction đạt commit point.
-    // Nếu cần non-transactional visibility tuyệt đối ngay,
-    // cần xem outcome.unstagingComplete().
+    // Transaction reached commit point.
+    // If immediate non-transactional visibility is strictly needed,
+    // check outcome.unstagingComplete().
 } catch (com.couchbase.client.java.transactions.error.TransactionCommitAmbiguousException ambiguous) {
-    // Không mặc định rollback!
-    // Reconcile orderId, commandId và outboxId;
-    // retry theo idempotency policy.
+    // Do not assume rollback!
+    // Reconcile orderId, commandId, and outboxId;
+    // retry according to idempotency policy.
     throw ambiguous;
 }
 ```
 
-Tên class exception cần đối chiếu với phiên bản Couchbase Java SDK đang dùng; code minh họa mục tiêu **phân loại lỗi**, không thay transaction recovery policy.
+Verify exact exception class names against your Couchbase Java SDK version; the snippet illustrates **error classification**, not a full recovery policy.
 
-Nếu commandId được tạo ngẫu nhiên **sau** mỗi lần retry, có thể sinh hai outbox events dù cùng một yêu cầu. Vì vậy định danh idempotency phải được tạo/tái sử dụng **ngoài** transaction attempt và giữ ổn định qua retry của cùng command.
+If `commandId` is randomized on **each retry**, two outbox events can be born for one request. Therefore idempotency identifiers must be created/reused **outside** transaction attempts and remain stable across retries of the same command.
 
-### Sau commit, có cần đợi unstagingComplete?
+### After commit, must you wait for unstagingComplete?
 
-Phần lớn ứng dụng không cần block cho mọi non-transactional reader thấy tất cả ngay tại commit point; transaction-aware readers sẽ theo protocol. Nếu pipeline của bạn dùng direct KV/SQL++ read để lấy outbox ngay sau commit, phải hiểu khả năng chưa thấy document trong giai đoạn unstaging và thiết kế poll/retry. Không gọi một lần read rỗng là “message đã mất”.
+Most applications do not need to block for every non-transactional reader at the commit point; transaction-aware readers follow the protocol. If your pipeline uses direct KV/SQL++ reads to fetch outbox records immediately after commit, account for the possibility of not seeing documents during unstaging and implement polling/retries. Never treat one empty read as “the message was lost.”
 
-## 22. Spring @TransactionalEventListener vẫn có ích ở đâu?
+## 22. Where is Spring @TransactionalEventListener still useful?
 
-Nó phù hợp cho **phản ứng nội bộ best-effort khi một Spring-managed transaction commit**:
+It fits **best-effort internal reactions when a Spring-managed transaction commits**:
 
-- Gửi tín hiệu metrics/observability.
-- Yêu cầu refresh cache mà hệ thống có thể tự rebuild.
-- Phát một signal đánh thức dispatcher — **outbox vẫn là source of truth**.
-- Dọn state tạm trong ứng dụng có khả năng phục hồi.
+- Emitting metrics/observability signals.
+- Triggering cache refreshes that the system can rebuild on its own.
+- Sending a signal waking up the dispatcher—**while the outbox remains the source of truth**.
+- Cleaning up recoverable in-app temporary state.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -814,49 +814,49 @@ public class OutboxWakeupListener {
 }
 ```
 
-`OutboxPoller` là interface/service **do ứng dụng tự định nghĩa**; `wakeUpBestEffort()` chỉ đánh thức worker, không là đường duy nhất để dispatch event. Nếu listener không chạy, polling định kỳ vẫn phải tiếp tục.
+`OutboxPoller` is an **application-defined** interface/service; `wakeUpBestEffort()` merely nudges the worker and is not the sole dispatch trigger. If the listener does not run, scheduled polling must still continue.
 
-Khi Spring transaction không tồn tại (ví dụ SDK transaction trực tiếp hoặc method không qua proxy), listener mặc định không chạy. Không bật `fallbackExecution=true` rồi gọi đó là guarantee after-commit.
+When no Spring transaction exists (such as direct SDK transactions or non-proxied calls), the listener does not fire by default. Never enable `fallbackExecution=true` and call it an after-commit guarantee.
 
-## 23. Reactive: context, subscription và transaction-bound events
+## 23. Reactive: context, subscription, and transaction-bound events
 
-Reactive Spring Data Couchbase dùng publisher:
+Reactive Spring Data Couchbase uses publishers:
 
 ```java
 Mono<OrderDocument> saved =
     reactiveOrders.save(order);
 ```
 
-Đoạn trên **chưa có subscription**, nên không có bằng chứng mutation/callback/transaction đã chạy. Sử dụng `StepVerifier` trong test hoặc trả publisher về WebFlux/worker để runtime consume.
+Without a subscription above, there is no proof mutations/callbacks/transactions ran. Use `StepVerifier` in tests or return publishers to WebFlux/workers so the runtime consumes them.
 
-### Reactive auditing khác event publication
+### Reactive auditing differs from event publication
 
-- `@EnableReactiveCouchbaseAuditing` và `ReactiveAuditorAware<T>` cung cấp metadata actor.
-- `ReactiveBeforeConvertCallback<T>`/`ReactiveAfterConvertCallback<T>` hoạt động trong entity lifecycle reactive.
-- `ReactiveSecurityContextHolder` dùng Reactor context để cung cấp identity.
-- **Không** có cơ chế nào trong ba thứ trên tự bảo đảm broker publish sau commit.
+- `@EnableReactiveCouchbaseAuditing` and `ReactiveAuditorAware<T>` supply actor metadata.
+- `ReactiveBeforeConvertCallback<T>`/`ReactiveAfterConvertCallback<T>` run in the reactive entity lifecycle.
+- `ReactiveSecurityContextHolder` uses Reactor context to provide identity.
+- **None** of those three guarantees broker publishing after commit.
 
-### Transaction-bound listener từ Spring Framework 6.1+
+### Transaction-bound listeners from Spring Framework 6.1+
 
-Với `ReactiveTransactionManager`, transaction context nằm trong **Reactor Context**, không nằm trong thread-local của imperative listener. Spring Framework 6.1+ có `TransactionalEventPublisher` hỗ trợ đưa transaction context vào event source để transaction-bound listener sử dụng.
+With `ReactiveTransactionManager`, transaction context lives in **Reactor Context**, not imperative thread-locals. Spring Framework 6.1+ offers `TransactionalEventPublisher` to carry transaction context into event sources for transaction-bound listeners.
 
-Không làm:
+Do not write:
 
 ```java
 return reactiveOrders.save(order)
     .doOnNext(saved -> {
-        // Sai lựa chọn nếu cần durable integration event:
+        // Wrong choice when durable integration events are required:
         broker.send("order.confirmed", saved.getId());
     });
 ```
 
-`doOnNext` có thể xảy ra trước boundary commit của reactive transaction bên ngoài, có thể chạy lại khi resubscribe và không bảo đảm broker ack/durable replay.
+`doOnNext` can execute before an outer reactive transaction's commit boundary, can re-run on resubscription, and provides no broker ack or durable replay.
 
-**Khuyến nghị:** trong reactive workflow cần bảo đảm order+event cùng commit, dùng transaction operator/SDK reactive transaction được hỗ trợ và **ghi outbox trong cùng transaction**. Sau đó một worker độc lập dispatch. Test cả subscription, rollback, commit ambiguous và duplicate.
+**Recommendation:** in reactive workflows where order + event must commit together, use a supported transaction operator/reactive SDK transaction and **write the outbox inside the same transaction**. Then an independent worker dispatches. Test subscription, rollback, ambiguous commits, and duplicates.
 
-## 24. Java SDK reactive transaction: không tự có Spring event synchronization
+## 24. Java SDK reactive transactions: no automatic Spring event synchronization
 
-Một reactive SDK transaction cũng có thể trả `Mono<TransactionResult>`. Không tự giả định một Spring `@TransactionalEventListener` biết được transaction context SDK. Luồng triển khai ở mức thiết kế:
+A reactive SDK transaction also returns `Mono<TransactionResult>`. Do not assume a Spring `@TransactionalEventListener` knows about SDK transaction contexts. Conceptual design flow:
 
 ```text
 Reactive SDK transaction publisher
@@ -867,24 +867,24 @@ Reactive SDK transaction publisher
   -> commit as one transaction when publisher is subscribed
 ```
 
-Khi triển khai, dùng đúng chữ ký Couchbase Reactive Transactions theo SDK version thực và nối `Mono`/`Flux` trong lambda; không gọi `block()` từ event loop. Đây là **luồng thiết kế**, không phải đoạn Java có thể biên dịch độc lập.
+When implementing, use exact Couchbase Reactive Transactions signatures for your SDK version and chain `Mono`/`Flux` inside the lambda; never call `block()` from the event loop. This is a **design flow**, not standalone compilable Java.
 
-### Reactor retry không làm transaction exactly once
+### Reactor retry does not make transactions exactly-once
 
-`retryWhen(...)` có thể resubscribe toàn bộ command; nếu commandId/eventId được tạo trong một `Mono.defer(...)` bằng random ID mỗi lần, retry có thể tạo **business event khác**. Tạo định danh ở trusted command boundary và dùng lại xuyên retry. Không giữ actor trong global mutable singleton.
+`retryWhen(...)` can resubscribe the entire command; if `commandId`/`eventId` are minted randomly inside a `Mono.defer(...)` on each run, retries can create **different business events**. Mint identifiers at the trusted command boundary and reuse them across retries. Never store actors in global mutable singletons.
 
-## 25. Lifecycle khi xóa: AfterDelete cũng không phải event “đã xóa thành công” bền vững
+## 25. Delete lifecycle: AfterDelete is also not a durable “deleted successfully” event
 
-Spring Data Couchbase có `BeforeDeleteEvent`/`AfterDeleteEvent`. Một lệnh delete có thể:
+Spring Data Couchbase provides `BeforeDeleteEvent`/`AfterDeleteEvent`. A delete can:
 
-- Được thực hiện trong transaction rồi rollback.
-- Bị gọi lại do retry.
-- Được thực hiện trực tiếp qua SDK/SQL++ mà không có Spring listener.
-- Diễn ra vì TTL trên server mà không đi qua JVM.
+- Execute inside a transaction that later rolls back.
+- Be re-invoked due to retries.
+- Execute directly via SDK/SQL++ without Spring listeners.
+- Happen via server-side TTL without touching the JVM.
 
-Vì vậy, nếu nghiệp vụ cần thông báo `OrderCancelled` hoặc `OrderDeleted`, service phải phát sinh event theo domain rule và ghi outbox trong transaction phù hợp.
+Therefore, if the business needs an `OrderCancelled` or `OrderDeleted` notification, the service must construct the domain event and persist an outbox record inside an appropriate transaction.
 
-Một lựa chọn là **soft delete**:
+One option is **soft delete**:
 
 ```json
 {
@@ -894,31 +894,31 @@ Một lựa chọn là **soft delete**:
 }
 ```
 
-Hai field `deletedAt/By` là **domain metadata riêng**, không tự được Spring Data Couchbase điền chỉ vì có `AfterDeleteEvent`. Với hard delete, cần tombstone/event record nếu phải giữ lịch sử.
+Both `deletedAt/By` fields are **custom domain metadata**, not populated automatically by Spring Data Couchbase merely because `AfterDeleteEvent` exists. With hard deletes, maintain tombstones/event records if history must survive.
 
-## 26. CAS, transaction và event idempotency giải quyết ba lỗi khác nhau
+## 26. CAS, transactions, and event idempotency solve three different failures
 
-| Cơ chế | Phòng ngừa lỗi gì? | Không giải quyết |
+| Mechanism | Prevents what failure? | Does not solve |
 | --- | --- | --- |
-| **CAS / @Version** | Lost update trên cùng document khi dùng conditional mutation. | Giao message bền vững; transaction nhiều document. |
-| **Couchbase transaction** | Nhóm mutations thuộc transaction commit/rollback nguyên tử theo protocol. | Exactly-once broker delivery; external side effects. |
-| **Outbox** | Không mất ý định publish khi aggregate transaction đã commit. | Consumer nhận trùng; actor authorization. |
-| **Consumer dedup/inbox** | Tránh áp business effect nhiều lần cho cùng event ID. | Event chưa bao giờ được tạo/commit. |
-| **Auditing @CreatedBy/@LastModifiedBy** | Ghi actor và thời gian trong entity pipeline. | Domain event history hoặc transaction commit proof. |
-| **Idempotent command ID** | Kiểm soát request/transaction retry trùng nhau. | Concurrency trên document nếu thiếu CAS/transaction. |
+| **CAS / `@Version`** | Lost updates on a single document when using conditional mutations. | Durable messaging; multi-document transactions. |
+| **Couchbase transaction** | Atomic commit/rollback of a group of transactional mutations per protocol. | Exactly-once broker delivery; external side effects. |
+| **Outbox** | Losing publish intent after aggregate transaction commits. | Duplicate consumer deliveries; actor authorization. |
+| **Consumer dedup/inbox** | Applying business effects multiple times for the same event ID. | Events that were never created/committed. |
+| **Auditing `@CreatedBy/@LastModifiedBy`** | Recording actor and time in the entity pipeline. | Domain event history or transaction commit proof. |
+| **Idempotent command ID** | Controlling duplicate request/transaction retries. | Document concurrency without CAS/transactions. |
 
-Ví dụ A và B cùng đọc CAS=X, cùng cố confirm order:
+Suppose A and B both read CAS=X and try to confirm the order:
 
-- CAS giúp một stale writer bị từ chối.
-- Transaction giúp `order + outbox` không bị commit nửa chừng.
-- Cùng `commandId` ổn định giúp retry không tạo event khác.
-- Consumer dedup giúp hai lần broker delivery không tạo hai email/payment actions.
+- CAS rejects the stale writer.
+- Transactions prevent half-committing `order + outbox`.
+- A stable `commandId` prevents retries from generating different events.
+- Consumer dedup ensures two broker deliveries do not trigger two email/payment actions.
 
-Mỗi tầng cần kiểm thử độc lập.
+Each layer requires independent testing.
 
-## 27. Dùng SQL++ để tìm outbox: consistency và index
+## 27. Using SQL++ to query the outbox: consistency and indexes
 
-Một dispatcher có thể dùng SQL++:
+A dispatcher can use SQL++:
 
 ```sql
 SELECT META(e).id AS documentId,
@@ -933,16 +933,16 @@ WHERE e.state = "PENDING"
 LIMIT 100;
 ```
 
-Đây là query **đọc**, không tạo broker event. Cần index phù hợp với `state/nextAttemptAt` và keyspace đúng. Trong Couchbase, Query Service có secondary-index consistency khác KV; poller phải chịu được index lag.
+This is a **read** query, not something that produces broker events. It requires an index covering `state/nextAttemptAt` on the right keyspace. In Couchbase, Query Service secondary-index consistency differs from KV; pollers must tolerate index lag.
 
-### Claim bằng CAS trước khi gửi
+### Claiming with CAS before sending
 
 ```java
 var get = outboxCollection.get(outboxKey);
 var state = get.contentAsObject();
 
 if (!"PENDING".equals(state.getString("state"))) {
-    return; // worker khác đã claim/xử lý
+    return; // another worker already claimed/processed
 }
 
 state.put("state", "IN_FLIGHT");
@@ -956,25 +956,25 @@ outboxCollection.replace(
 );
 ```
 
-Đây là **phần thân method minh họa**, cần `outboxCollection`/key/workerId/leaseUntilIso và policy kiểm tra lease hợp lệ. Trong thực tế, có thể cần dùng `mutateIn`, kiểm tra state/lease sau CAS conflict, giới hạn retries và mã hóa job ownership. Không phát message khi claim chưa thành công.
+This is an **illustrative method body**, needing `outboxCollection`/key/`workerId`/`leaseUntilIso` and lease validation policy. In practice you may use `mutateIn`, inspect state/lease after CAS conflicts, bound retries, and encode job ownership. Never publish the message unless claiming succeeded.
 
-**Lưu ý race:** lease timeout không ngăn một worker cũ vẫn đang chờ broker ack; duplicate vẫn có thể xuất hiện. Thiết kế idempotent delivery là bước không thể bỏ.
+**Race note:** a lease timeout does not stop an old worker still waiting on a broker ack; duplicates can still happen. Idempotent delivery design is mandatory.
 
-### Khi outbox đã SENT
+### Once the outbox record is SENT
 
-Chỉ đặt TTL/retention cho `SENT` theo policy. **Đừng tự động expire PENDING chưa gửi** chỉ vì chúng lâu ngày; như vậy có thể xóa ý định phát event vĩnh viễn. Với event thất bại vĩnh viễn, chuyển DLQ hoặc lưu riêng theo retention/compliance.
+Apply TTL/retention only to `SENT` records per policy. **Never auto-expire unsent `PENDING` events** just because they aged; that permanently deletes publish intent. For permanently failed events, route to a DLQ or archive separately per retention/compliance rules.
 
-## 28. Security: actor, tenant và event payload
+## 28. Security: actor, tenant, and event payload
 
-Auditing actor `createdBy`/`lastModifiedBy` không thay thế:
+Auditing actors `createdBy`/`lastModifiedBy` do not replace:
 
-- Authentication của command caller.
-- Authorization để đổi order của tenant đó.
-- Kiểm tra document scope/bucket/collection.
-- Quyền publisher gửi event topic/queue.
-- Quyền consumer thực hiện side effect.
+- Authentication of the command caller.
+- Authorization to modify orders of that tenant.
+- Document scope/bucket/collection checks.
+- Publisher authorization to send to topics/queues.
+- Consumer authorization to apply side effects.
 
-Một message chứa:
+A message containing:
 
 ```json
 {
@@ -985,38 +985,38 @@ Một message chứa:
 }
 ```
 
-chỉ là dữ liệu. Consumer phải xác minh nguồn gửi và schema/tenant contract; **không tin actorId từ message không xác thực như một bearer token quyền**.
+is just data. Consumers must authenticate message origin and verify schema/tenant contracts; **never trust `actorId` from an unauthenticated message as an authorization bearer token**.
 
-### Không dùng event payload làm dump toàn bộ entity
+### Do not dump the entire entity into the event payload
 
-Một message có đầy đủ địa chỉ, token, thẻ thanh toán, personal data có thể gây rủi ro bảo mật và retention. Chỉ phát những field consumer cần. Sử dụng schema version và cơ chế truy xuất có quyền nếu cần thêm dữ liệu.
+A message carrying full addresses, tokens, payment cards, and personal data creates security and retention risks. Emit only the fields consumers need. Use schema versions and authorized lookups when extra data is required.
 
-### Nhiều tenant cùng collection name
+### Multiple tenants sharing a collection name
 
-`shop.tenant_acme.orders` và `shop.tenant_globex.orders` có thể cùng key `order::1001`. Event ID/aggregate reference cần phân biệt tenant/keyspace theo contract. Không dùng `orderId` trần làm idempotency key toàn hệ thống nếu ID có thể trùng giữa tenants.
+`shop.tenant_acme.orders` and `shop.tenant_globex.orders` can both hold key `order::1001`. Event IDs/aggregate references must distinguish tenant/keyspace by contract. Never use raw `orderId` alone as a system-wide idempotency key if IDs can collide across tenants.
 
-## 29. Observability: giám sát commit, outbox và broker
+## 29. Observability: monitoring commits, outbox, and broker
 
-Những metric có giá trị:
+Valuable metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `order_command_total{result}` | Số command thành công/conflict/invalid theo domain. |
-| `couchbase_transaction_ambiguous_total` | Commit ambiguous cần reconcile. |
-| `outbox_pending_total` | Số event chưa được dispatch. |
-| `outbox_oldest_pending_age_seconds` | Độ trễ ý định event lâu nhất. |
+| `order_command_total{result}` | Count of succeeded/conflicted/invalid domain commands. |
+| `couchbase_transaction_ambiguous_total` | Ambiguous commits requiring reconciliation. |
+| `outbox_pending_total` | Count of undispatched events. |
+| `outbox_oldest_pending_age_seconds` | Age of the oldest pending event intent. |
 | `outbox_publish_attempts_total{result}` | Attempts, broker acks, timeouts. |
-| `outbox_duplicate_dispatch_total` | Dấu hiệu retry/lease takeover. |
-| `consumer_duplicate_event_total` | Số lần event được nhận lặp. |
-| `consumer_processing_lag_seconds` | Độ trễ xử lý từ event time. |
-| `cas_conflict_total{operation}` | Xung đột business command. |
-| `audit_event_schema_errors_total` | Lỗi format/validation không thể dispatch. |
+| `outbox_duplicate_dispatch_total` | Signal of retries/lease takeovers. |
+| `consumer_duplicate_event_total` | Count of duplicate events received. |
+| `consumer_processing_lag_seconds` | Processing lag from event timestamp. |
+| `cas_conflict_total{operation}` | Business command contention. |
+| `audit_event_schema_errors_total` | Format/validation errors preventing dispatch. |
 
-Tag metric theo nhóm tenant/operation ở mức không tạo cardinality vô hạn. `eventId`/`orderId` nên ở structured log/trace có retention phù hợp, **không** dùng làm label metric mỗi event.
+Tag metrics by tenant/operation only at bounded cardinality. Put `eventId`/`orderId` in structured logs/traces with retention policies, **never** as per-event metric labels.
 
-### Correlation xuyên hệ thống
+### Cross-system correlation
 
-Đường command nên giữ:
+Command paths should propagate:
 
 ```text
 requestId
@@ -1031,59 +1031,59 @@ broker message key
 consumer processing state
 ```
 
-Không log JWT, password, secrets hoặc toàn bộ payload chứa PII.
+Never log JWTs, passwords, secrets, or full payloads containing PII.
 
-## 30. Integration test: callback vs commit
+## 30. Integration test: callback vs. commit
 
-Mục đích của test này là **chứng minh một callback sau lưu không đủ bảo đảm transaction thành công**.
+The purpose of this test is **proving a post-save callback is insufficient to guarantee transaction success**.
 
-Chuẩn bị:
+Setup:
 
-- Spring Data Couchbase và Couchbase test server/collection thật.
-- Spring transaction manager được cấu hình đúng.
-- Một listener `AbstractCouchbaseEventListener<OrderDocument>` ghi nhận sự kiện bằng test recorder in-memory.
-- Một command trong transaction ghi order, sau đó cố ý làm transaction thất bại.
-- SDK KV để đọc trạng thái cuối.
+- Spring Data Couchbase and a real Couchbase test server/collection.
+- Properly configured Spring transaction manager.
+- An `AbstractCouchbaseEventListener<OrderDocument>` recording events to an in-memory test recorder.
+- A transactional command that writes the order and then intentionally fails the transaction.
+- SDK KV client to read final state.
 
-Assertion:
+Assertions:
 
-1. Một số lifecycle callback có thể được gọi trong quá trình xử lý dù transaction rollback (tùy đường/version); **không** dùng số callback làm tiêu chuẩn commit.
-2. Document trên server không phản ánh mutation bị rollback.
-3. Không có **durable outbox event** cho command thất bại.
-4. Không có broker message được gửi từ outbox.
-5. Một notification đặt trong `AfterSave` sẽ lộ lỗi nếu test inject fake broker và ghi nhận call trước rollback.
+1. Some lifecycle callbacks may fire mid-processing even when the transaction rolls back (depending on path/version); **never** use callback counts as commit proof.
+2. Server document does not reflect the rolled-back mutation.
+3. No **durable outbox event** exists for the failed command.
+4. No broker message was emitted from the outbox.
+5. A notification placed in `AfterSave` exposes the bug when tests inject a fake broker and observe a call before rollback.
 
-**Không hardcode kỳ vọng số lần `onAfterSave` chính xác giữa các version**: điều đó không phải hợp đồng domain. Test cần chứng minh business state và outbox cuối cùng theo transaction semantics.
+**Do not hardcode exact `onAfterSave` invocation counts across versions**: that is not a domain contract. Tests should assert final business state and outbox state per transaction semantics.
 
-## 31. Integration test: @TransactionalEventListener có transaction và không có transaction
+## 31. Integration test: @TransactionalEventListener with and without a transaction
 
-Test hai kịch bản:
+Test two scenarios:
 
-| Kịch bản | Mặc định `AFTER_COMMIT, fallbackExecution=false` |
+| Scenario | Default `AFTER_COMMIT, fallbackExecution=false` |
 | --- | --- |
-| Publish trong Spring-managed transaction commit thành công | Listener được gọi sau commit. |
-| Publish trong Spring-managed transaction rollback | `AFTER_COMMIT` không chạy. |
-| Publish khi không có Spring transaction | Listener **không chạy**. |
-| Publish trong SDK transaction thuần không có Spring synchronization | Không tự gắn vào mốc commit SDK. |
-| Bật `fallbackExecution=true` khi không transaction | Có thể chạy theo fallback, **không phải sau một commit**. |
+| Published inside a Spring-managed transaction that commits | Listener fires after commit. |
+| Published inside a Spring-managed transaction that rolls back | `AFTER_COMMIT` does not run. |
+| Published without a Spring transaction | Listener **does not run**. |
+| Published inside a raw SDK transaction without Spring synchronization | Does not attach to SDK commit point automatically. |
+| `fallbackExecution=true` without a transaction | Runs via fallback, **not after a commit**. |
 
-Đảm bảo test thực sự chạy qua Spring AOP proxy, không gọi method `@Transactional` bằng `this.method()` rồi tưởng transaction hoạt động.
+Ensure tests actually invoke through the Spring AOP proxy rather than calling a `@Transactional` method via `this.method()` and mistaking it for an active transaction.
 
-Với nhiều transaction managers, xác nhận manager được chọn là Couchbase chứ không phải RDBMS khác. Một listener AFTER_COMMIT theo RDBMS **không chứng minh** Couchbase mutation commit.
+With multiple transaction managers, confirm the active manager is Couchbase rather than an RDBMS manager. An RDBMS `AFTER_COMMIT` listener **does not prove** a Couchbase mutation committed.
 
 ## 32. Integration test: order + outbox atomicity
 
-Với transaction SDK hoặc Spring Data Couchbase transaction API phù hợp:
+With SDK transactions or supported Spring Data Couchbase transaction APIs:
 
-1. Gieo order `NEW`.
-2. Chạy transaction confirm + insert outbox với deterministic `eventId`.
-3. Assert commit thành công: order `CONFIRMED` và outbox `PENDING` cùng tồn tại.
-4. Chạy một transaction khác cố ý fail sau thao tác order nhưng trước outbox insert.
-5. Assert order không phản ánh mutation thất bại; outbox không có event của command lỗi.
-6. Đọc bằng SDK KV theo **đúng scope/collection**, không chỉ qua cùng repository.
-7. Với result `unstagingComplete=false` hoặc lỗi ambiguous, theo recovery strategy/timeout thay vì assert kết quả tức thời như đơn-document KV write.
+1. Seed a `NEW` order.
+2. Run transaction confirming the order + inserting an outbox record with a deterministic `eventId`.
+3. Assert commit succeeded: `CONFIRMED` order and `PENDING` outbox both exist.
+4. Run another transaction intentionally failing after the order write but before outbox insert.
+5. Assert order does not reflect the failed mutation and outbox contains no event for the failed command.
+6. Read via SDK KV in the **exact scope/collection**, not only through the same repository.
+7. For `unstagingComplete=false` or ambiguous errors, follow recovery/timeout strategies instead of asserting instant visibility like single-document KV writes.
 
-### Khung test SDK oracle
+### SDK oracle test skeleton
 
 ```java
 String outboxKey =
@@ -1111,169 +1111,167 @@ assertEquals(
 );
 ```
 
-Đoạn code là **test fragment**, cần fixture, Couchbase test instance, JUnit static imports, cấu hình transaction và cleanup. Sau commit, chú ý thời điểm unstaging khi oracle dùng non-transactional SDK read.
+This is a **test fragment** needing fixtures, a Couchbase test instance, JUnit static imports, transaction config, and cleanup. After commit, account for unstaging timing when the oracle uses non-transactional SDK reads.
 
-## 33. Failure injection test: crash sau commit trước publish
+## 33. Failure injection test: crash after commit before publish
 
-Một test có giá trị cao:
+A high-value test:
 
-1. Transaction confirm+outbox commit.
-2. Simulate process restart bằng cách **không chạy dispatcher**.
-3. Verify outbox vẫn là `PENDING` trong Couchbase.
-4. Khởi động dispatcher với fake broker.
-5. Verify event được publish bằng `eventId` gốc và outbox chuyển `SENT` sau ack.
-6. Lặp lại test với broker ack thành công rồi worker crash trước mark SENT.
-7. Restart worker; có thể gửi lần nữa, nhưng consumer idempotent chỉ áp dụng business effect một lần.
+1. Confirm+outbox transaction commits.
+2. Simulate process restart by **not running the dispatcher**.
+3. Verify the outbox record remains `PENDING` in Couchbase.
+4. Start the dispatcher with a fake broker.
+5. Verify the event is published with the original `eventId` and outbox transitions to `SENT` after ack.
+6. Repeat with broker ack succeeding and worker crashing before marking `SENT`.
+7. Restart the worker; it may send again, yet the idempotent consumer applies the business effect only once.
 
-Không cần kill process thật trong mỗi CI test; có thể inject fault hooks trước/sau broker ack. Với system/integration test bổ sung, có thể dùng Testcontainers + message broker thật để kiểm tra recovery hoàn chỉnh.
+You do not need to kill real OS processes in every CI test; inject fault hooks before/after broker ack. For extended system/integration tests, use Testcontainers + a real message broker to verify full recovery.
 
-### Negative test: mark SENT trước send
+### Negative test: marking SENT before sending
 
-Fake broker luôn fail. Nếu implementation đánh dấu SENT trước send, test sẽ thấy event bị mất. Test phải fail và ngăn regression.
+Make the fake broker fail every send. If the implementation marks `SENT` before sending, the test exposes the lost event. The test must fail and prevent regressions.
 
-## 34. Test CAS, duplicate commands và ambiguous commit
+## 34. Testing CAS, duplicate commands, and ambiguous commits
 
-| Test | Điều cần chứng minh |
+| Test | What to prove |
 | --- | --- |
-| Hai writer cùng CAS | Một stale writer không ghi đè kết quả đã commit. |
-| Retry cùng commandId | Không sinh eventId mới cho cùng nghiệp vụ. |
-| Lặp request sau commit | Trả kết quả idempotent hoặc lỗi domain rõ, không phát event thứ hai trái policy. |
-| Broker ack bị mất | Retry cùng eventId; consumer dedupe. |
-| Consumer crash sau business commit, trước ack | Event có thể đến lại, không áp side effect thêm lần nữa. |
-| Transaction rollback | Không có order/outbox partial commit. |
-| Transaction ambiguous | Reconcile bằng document/event/command IDs, không đánh đồng failed. |
-| Lease CAS conflict | Chỉ worker claim thành công được send trong lease. |
-| Lease expired khi send đang chạy | Duplicate delivery được chấp nhận, consumer xử lý đúng. |
-| Duplicate processed record | Không bỏ qua lỗi không phải duplicate. |
+| Two writers on same CAS | Stale writer cannot overwrite committed state. |
+| Retry same `commandId` | Never generates a new `eventId` for the same business action. |
+| Repeated request after commit | Returns idempotent outcome or explicit domain error without emitting a second unauthorized event. |
+| Lost broker ack | Retries same `eventId`; consumer dedupes. |
+| Consumer crashes after business commit, before ack | Event redelivered; side effect not reapplied. |
+| Transaction rollback | No partial order/outbox commit. |
+| Ambiguous transaction | Reconciled by document/event/command IDs rather than treated as failed. |
+| Lease CAS conflict | Only the lease-holding worker dispatches during the lease. |
+| Lease expires mid-send | Duplicate delivery tolerated and handled cleanly by consumer. |
+| Duplicate processed record | Non-duplicate errors are not swallowed. |
 
-**Không mock repository luôn thành công rồi gọi đó là integration test.** Những tình huống CAS và transaction recovery phải kiểm tra với Couchbase test environment hoặc có component/system test chuyên biệt.
+**Never mock the repository to always succeed and call it an integration test.** CAS and transaction recovery scenarios must run against a Couchbase test environment or dedicated component/system tests.
 
-## 35. Bảng chẩn đoán lỗi thường gặp
+## 35. Common failure diagnostic table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| Email gửi dù order rollback | Gửi trong `AfterSave` hoặc transaction lambda. | Outbox+dispatch sau commit. |
-| Order CONFIRMED nhưng broker không có event | Crash giữa DB save và publish. | Atomic order+outbox, retry dispatcher. |
-| Broker nhận trùng message | Ack lost, dispatcher crash trước mark SENT. | Stable eventId, idempotent consumer. |
-| `@TransactionalEventListener` không chạy | Không có Spring transaction, self-invocation, sai manager. | Kiểm tra active transaction/proxy/config. |
-| AFTER_COMMIT chạy nhưng message vẫn mất | Listener best-effort trong JVM, không durable. | Outbox, không phụ thuộc duy nhất listener. |
-| SDK transaction commit nhưng Spring listener không chạy | SDK transaction không tự tạo Spring event synchronization. | Outbox được ghi trong SDK transaction. |
-| Commit ambiguous bị xử lý như rollback | Hiểu sai exception protocol. | Reconcile theo commandId/eventId. |
-| Callback chạy hai lần | Transaction retry, resubscription hoặc application config. | Callback side-effect-free/idempotent. |
-| Event từ migration làm consumer hiểu nhầm business action | Mapping event bị coi là domain event. | Domain events do business transition định nghĩa. |
-| Outbox PENDING tích tụ | Dispatcher lỗi, index lag, không có backoff/alert. | Metrics, index, retry/DLQ. |
-| Một event được 2 worker gửi | Race/lease hết hạn, không có CAS claim. | CAS + idempotency consumer. |
-| Consumer xử lý trùng payment | Thiếu idempotency key/trạng thái effect. | Provider idempotency/reconciliation. |
-| Event chứa actor giả | Tin input user/header chưa xác thực. | Principal/trusted service identity + authorize. |
-| Order và outbox thuộc sai tenant | Keyspace resolve sai, tenant predicate thiếu. | Registry allowlist, RBAC, negative tests. |
-| SDK raw read chưa thấy committed doc | Transaction đã commit nhưng chưa unstaging xong. | Kiểm tra protocol/result; retry read khi cần. |
-| SQL++ poll không thấy event mới | Secondary index consistency chưa bắt kịp. | Thiết kế poll recovery, index/consistency phù hợp. |
-| Outbox event biến mất trước khi gửi | TTL gán cho PENDING hoặc cleanup sai. | Retention chỉ sau SENT, DLQ. |
+| Email sent despite order rollback | Sent inside `AfterSave` or transaction lambda. | Use outbox + post-commit dispatch. |
+| Order `CONFIRMED` yet broker lacks event | Crash between DB save and publish. | Atomic order+outbox with retrying dispatcher. |
+| Broker receives duplicate messages | Lost ack or dispatcher crashed before marking `SENT`. | Stable `eventId`, idempotent consumer. |
+| `@TransactionalEventListener` does not run | Missing Spring transaction, self-invocation, or wrong manager. | Inspect active transaction, proxy, and config. |
+| `AFTER_COMMIT` ran yet message still lost | In-JVM best-effort listener is not durable. | Use outbox rather than relying solely on listeners. |
+| SDK transaction commits yet Spring listener skips | SDK transaction does not create Spring event sync. | Write outbox inside the SDK transaction. |
+| Ambiguous commit treated as rollback | Misunderstood exception protocol. | Reconcile by `commandId`/`eventId`. |
+| Callback runs twice | Transaction retry, resubscription, or app config. | Keep callbacks side-effect-free/idempotent. |
+| Migration events trigger business consumer actions | Mapping events mistaken for domain events. | Emit domain events strictly from valid business transitions. |
+| `PENDING` outbox backlog grows | Dispatcher failing, index lag, missing backoff/alerts. | Add metrics, indexes, retry/DLQ. |
+| One event sent by 2 workers | Race/lease expiration without CAS claim. | CAS claiming + consumer idempotency. |
+| Consumer double-charges payment | Missing provider idempotency key/effect state. | Provider idempotency and reconciliation. |
+| Event contains spoofed actor | Trusted unverified user input/headers. | Use authenticated principal/service identity + authorization. |
+| Order and outbox land in wrong tenant | Wrong keyspace resolution or missing tenant predicate. | Allowlisted registry, RBAC, negative tests. |
+| Raw SDK read misses committed doc | Transaction committed but unstaging not yet complete. | Check protocol/result; retry read if needed. |
+| SQL++ poll misses new event | Secondary index consistency lag. | Design recovery polling and suitable indexes/consistency. |
+| Outbox event vanishes before dispatch | TTL applied to `PENDING` or buggy cleanup. | Apply retention only after `SENT`/DLQ. |
 
-## 36. Checklist code review và production readiness
+## 36. Code review and production readiness checklist
 
-- [ ] Phân biệt rõ domain event, persistence event, application event và integration message.
-- [ ] Không phát broker/webhook/email từ `BeforeConvert/AfterSave/AfterDelete` nếu cần durability.
-- [ ] Không coi callback chạy là bằng chứng transaction committed.
-- [ ] Không coi `@TransactionalEventListener(AFTER_COMMIT)` là durable message bus.
-- [ ] Test có và không có Spring-managed transaction; tránh self-invocation.
-- [ ] Xác minh transaction manager đúng Couchbase khi có nhiều databases.
-- [ ] Với Spring Data Couchbase transaction, entity có `@Version Long` phù hợp hướng dẫn.
-- [ ] SDK transactions và Spring transactions được phân biệt rõ.
-- [ ] Transaction body idempotent, không có external side effects.
-- [ ] Order và outbox thuộc cùng transaction được hỗ trợ.
-- [ ] Outbox eventId/commandId ổn định qua retries.
-- [ ] Actor/time xuất phát từ nguồn tin cậy; phân quyền tenant/document trước command.
-- [ ] Không nhầm domain occurredAt với commit timestamp tuyệt đối.
-- [ ] Dispatcher chỉ mark SENT sau broker ack.
-- [ ] Dispatcher có CAS claim/lease, backoff, DLQ, retry và restart recovery.
-- [ ] Consumer idempotent theo eventId với processed-event state hoặc provider idempotency key.
-- [ ] Đã xử lý TransactionCommitAmbiguousException như trạng thái chưa rõ.
-- [ ] Đã hiểu commit point vs unstagingComplete khi dùng non-transactional readers.
-- [ ] SQL++ poll có index, consistency và khả năng tự phục hồi sau index lag.
-- [ ] TTL không xóa PENDING chưa xử lý.
-- [ ] Không nhúng raw token/PII không cần thiết vào event/outbox.
-- [ ] Event schema version khác CAS/schema version của entity.
-- [ ] Có test callback vs rollback, transaction success, outbox atomicity.
-- [ ] Có fault-injection sau commit/trước publish và sau ack/trước mark SENT.
-- [ ] Có negative tests duplicate command, stale CAS, missing actor, wrong tenant.
-- [ ] Có metrics tuổi PENDING, publish lag, failures và consumer duplicates.
-- [ ] SDK KV oracle xác minh đúng `bucket.scope.collection`.
-- [ ] Không gán “exactly once” nếu chỉ có at-least-once + dedup.
-- [ ] Đối chiếu API và transaction protocol với Spring Data Couchbase/SDK version đang resolve.
+- [ ] Clearly separated domain events, persistence events, application events, and integration messages.
+- [ ] No broker/webhook/email sends inside `BeforeConvert/AfterSave/AfterDelete` when durability is required.
+- [ ] Callbacks running are never treated as proof a transaction committed.
+- [ ] `@TransactionalEventListener(AFTER_COMMIT)` is not treated as a durable message bus.
+- [ ] Tested with and without Spring-managed transactions; avoided self-invocation.
+- [ ] Verified the right Couchbase transaction manager when multiple databases exist.
+- [ ] For Spring Data Couchbase transactions, entities have `@Version Long` per documentation.
+- [ ] SDK transactions and Spring transactions clearly distinguished.
+- [ ] Transaction bodies are idempotent with zero external side effects.
+- [ ] Order and outbox belong to the same supported transaction.
+- [ ] Outbox `eventId`/`commandId` stay stable across retries.
+- [ ] Actor/time originate from trusted sources; tenant/document authorization precedes commands.
+- [ ] Domain `occurredAt` is not confused with exact server commit timestamp.
+- [ ] Dispatcher marks `SENT` only after broker ack.
+- [ ] Dispatcher implements CAS claim/lease, backoff, DLQ, retries, and restart recovery.
+- [ ] Consumer is idempotent by `eventId` via processed-event state or provider idempotency keys.
+- [ ] `TransactionCommitAmbiguousException` handled as unknown outcome rather than rollback.
+- [ ] Understood commit point vs. `unstagingComplete` for non-transactional readers.
+- [ ] SQL++ pollers have indexes, consistency settings, and recovery from index lag.
+- [ ] TTL never deletes unprocessed `PENDING` outbox records.
+- [ ] Unnecessary raw tokens/PII omitted from events/outbox.
+- [ ] Event schema version kept separate from entity CAS/schema version.
+- [ ] Tests cover callback vs. rollback, transaction success, and outbox atomicity.
+- [ ] Fault injection tests cover crash post-commit/pre-publish and post-ack/pre-`SENT`.
+- [ ] Negative tests cover duplicate commands, stale CAS, missing actors, and wrong tenants.
+- [ ] Metrics track `PENDING` age, publish lag, failures, and consumer duplicates.
+- [ ] SDK KV oracle verifies the exact `bucket.scope.collection`.
+- [ ] Never labeled as “exactly once” if only at-least-once + dedup is implemented.
+- [ ] APIs and transaction protocols verified against resolved Spring Data Couchbase/SDK versions.
 
-## 37. Câu hỏi vận dụng
+## 37. Applied questions
 
-**Câu 1.** `AfterSaveEvent` đã được phát, có thể khẳng định outer Couchbase transaction đã commit?
+**Question 1.** `AfterSaveEvent` fired—can you conclude the outer Couchbase transaction committed?
 
-**Đáp án:** Không. Nó thuộc lifecycle entity; một transaction rộng hơn có thể còn tiếp tục hoặc rollback. Không dùng callback này như durable after-commit signal.
+**Answer:** No. It belongs to the entity lifecycle; a broader transaction may still continue or roll back. Never use this callback as a durable after-commit signal.
 
-**Câu 2.** Tại sao `OrderConfirmed` không nên được tạo cho mọi `repository.save(order)`?
+**Question 2.** Why shouldn't `OrderConfirmed` be emitted on every `repository.save(order)`?
 
-**Đáp án:** Save có thể xảy ra vì migration, cập nhật địa chỉ, chuẩn hóa hoặc thao tác kỹ thuật khác; business event phải gắn với domain transition hợp lệ.
+**Answer:** Saves can happen for migrations, address updates, normalization, or other technical operations; business events must correspond to valid domain transitions.
 
-**Câu 3.** `@TransactionalEventListener(AFTER_COMMIT)` không chạy khi nào?
+**Question 3.** When does `@TransactionalEventListener(AFTER_COMMIT)` not run?
 
-**Đáp án:** Mặc định khi không có Spring transaction đang hoạt động (nếu `fallbackExecution=false`), hoặc khi transaction rollback không đi vào pha AFTER_COMMIT. SDK transaction thuần không tự tạo synchronization Spring.
+**Answer:** By default when no Spring transaction is active (if `fallbackExecution=false`), or when the transaction rolls back without entering `AFTER_COMMIT`. Raw SDK transactions do not automatically register Spring synchronizations.
 
-**Câu 4.** Dùng `fallbackExecution=true` có bảo đảm after commit khi không có transaction không?
+**Question 4.** Does setting `fallbackExecution=true` guarantee after-commit execution without a transaction?
 
-**Đáp án:** Không. Không có transaction thì không có commit boundary để bảo đảm.
+**Answer:** No. Without a transaction, there is no commit boundary to guarantee.
 
-**Câu 5.** Vì sao gửi Kafka ngay sau `orders.save(order)` vẫn có thể mất event?
+**Question 5.** Why can sending to Kafka right after `orders.save(order)` still lose events?
 
-**Đáp án:** Process có thể chết sau DB commit nhưng trước broker publish; nếu không có outbox bền vững, không có record để replay.
+**Answer:** The process can crash after DB commit and before broker publish; without a durable outbox, there is no persisted record to replay.
 
-**Câu 6.** Outbox giúp exactly-once broker delivery không?
+**Question 6.** Does an outbox guarantee exactly-once broker delivery?
 
-**Đáp án:** Không tự bảo đảm. Worker có thể gửi rồi crash trước mark SENT, làm message được gửi lại. Cần eventId ổn định và consumer dedup.
+**Answer:** Not by itself. A worker can publish and crash before marking `SENT`, causing redelivery. Stable `eventId`s and consumer deduplication are needed.
 
-**Câu 7.** Vì sao event ID phải ổn định qua transaction retry?
+**Question 7.** Why must event IDs remain stable across transaction retries?
 
-**Đáp án:** Nếu mỗi attempt sinh ID mới, cùng một business command có thể tạo nhiều events khác nhau khi kết quả trước đó chưa rõ.
+**Answer:** If every attempt generates a new ID, a single business command can create multiple distinct events when an earlier outcome was ambiguous.
 
-**Câu 8.** Có nên gửi email trong SDK transaction lambda không?
+**Question 8.** Should you send emails inside an SDK transaction lambda?
 
-**Đáp án:** Không. Lambda có thể chạy lại, rollback không thu hồi email. Ghi outbox trong transaction rồi dispatch sau commit.
+**Answer:** No. The lambda can re-execute, and rollbacks cannot unsend emails. Write an outbox record inside the transaction and dispatch after commit.
 
-**Câu 9.** `TransactionCommitAmbiguousException` có nghĩa transaction chắc chắn rollback?
+**Question 9.** Does `TransactionCommitAmbiguousException` mean the transaction definitely rolled back?
 
-**Đáp án:** Không. Client không biết chắc commit point đã đạt chưa; phải reconcile theo commandId, order và outbox.
+**Answer:** No. The client cannot tell for sure whether the commit point was reached; reconcile via `commandId`, order, and outbox.
 
-**Câu 10.** `unstagingComplete=false` nói lên điều gì?
+**Question 10.** What does `unstagingComplete=false` indicate?
 
-**Đáp án:** Transaction đã đạt commit point nhưng bước unstaging các document có thể chưa xong; một số non-transactional reader chưa thấy tất cả ngay.
+**Answer:** The transaction reached its commit point, but document unstaging may not have finished yet; some non-transactional readers might not immediately see all documents.
 
-**Câu 11.** Có thể coi `createdBy` là quyền cho consumer xử lý event không?
+**Question 11.** Can `createdBy` serve as authorization for a consumer to process an event?
 
-**Đáp án:** Không. Actor là metadata; consumer phải xác thực nguồn và kiểm tra authorization/tenant theo contract.
+**Answer:** No. The actor is metadata; consumers must authenticate the origin and check authorization/tenant per contract.
 
-**Câu 12.** Vì sao test không chỉ assert listener được gọi?
+**Question 12.** Why shouldn't tests assert only that a listener was invoked?
 
-**Đáp án:** Listener call không chứng minh DB commit hoặc broker delivery. Cần SDK raw read, outbox state và fault injection.
+**Answer:** A listener invocation proves neither DB commit nor broker delivery. Raw SDK reads, outbox state, and fault injection are required.
 
-## 38. Tóm tắt
+## 38. Summary
 
-Trong Spring Data Couchbase, **sự kiện nghiệp vụ** mô tả một domain transition; **sự kiện lưu trữ/entity callbacks** mô tả những bước trong pipeline mapping; **Spring application events** truyền thông tin trong JVM; **integration events** là thông điệp tới hệ thống khác. Không được lấy `AfterSaveEvent` làm bằng chứng outer transaction đã commit hay broker đã nhận message.
+In Spring Data Couchbase, **business events** describe domain transitions; **persistence events/entity callbacks** describe steps in the mapping pipeline; **Spring application events** carry signals inside the JVM; and **integration events** are messages to external systems. Never treat `AfterSaveEvent` as proof an outer transaction committed or a broker received a message.
 
-`@TransactionalEventListener(AFTER_COMMIT)` chỉ gắn với Spring-managed transaction phù hợp và **không giải quyết** cửa sổ crash giữa commit và publish. Đối với workflow cần event không thất lạc, thiết kế **transactional outbox**: commit order và outbox cùng nhau, dispatcher gửi ít nhất một lần, consumer idempotent theo eventId, và reconciliation cho timeout/commit ambiguous. Dùng CAS để chống lost update, transaction để bảo vệ nhiều document, và test fault-injection để chứng minh cơ chế phục hồi.
+`@TransactionalEventListener(AFTER_COMMIT)` binds only to matching Spring-managed transactions and **does not eliminate** the crash window between commit and publish. For workflows that cannot lose events, build a **transactional outbox**: commit the order and outbox together, dispatch at least once, consume idempotently by `eventId`, and reconcile timeouts/ambiguous commits. Use CAS to prevent lost updates, transactions to protect multi-document mutations, and fault-injection tests to prove recovery.
 
-Với reactive và SDK direct, cần kiểm tra **transaction context thực tế**, không suy từ `Mono` hoặc `@Transactional`; auditing metadata không thay thế authorization hoặc event durability. Một thiết kế được xem là tin cậy khi **khôi phục được sau crash**, **không tạo side effect trùng** và **đối chiếu được trạng thái server tại đúng bucket.scope.collection**.
+For reactive flows and direct SDK paths, verify **actual transaction contexts** rather than inferring them from `Mono` or `@Transactional`; auditing metadata never replaces authorization or event durability. A design is trustworthy when it **recovers cleanly after crashes**, **avoids duplicate business side effects**, and **is verified on the server in the exact `bucket.scope.collection`**.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Couchbase — Mapping Event Javadoc](https://docs.spring.io/spring-data/couchbase/docs/6.1.x/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): các lớp `BeforeConvertEvent`, `BeforeSaveEvent`, `AfterSaveEvent`, `AfterDeleteEvent` và callbacks.
-2. [Spring Data Couchbase — AbstractCouchbaseEventListener](https://docs.spring.io/spring-data/couchbase/docs/6.1.x/api/org/springframework/data/couchbase/core/mapping/event/AbstractCouchbaseEventListener.html): chữ ký `onAfterSave(E,CouchbaseDocument)` và các lifecycle hooks.
-3. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): callbacks, ordering và phân biệt application events.
-4. [Spring Data Commons — Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html): `@DomainEvents` và `@AfterDomainEventPublication`.
-5. [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener`, các phase, fallback và reactive transactions.
-6. [Spring Framework — TransactionalEventListener Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/event/TransactionalEventListener.html): lưu ý tài nguyên sau completion và khác biệt reactive context.
-7. [Spring Data Couchbase — Couchbase Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): `CouchbaseTransactionManager`, `@Version Long`, `@Transactional` và transaction operator.
-8. [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): commit point, retry, unstaging và rollback.
-9. [Couchbase Java SDK — Transactions Error Handling](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions-error-handling.html): `TransactionCommitAmbiguousException`, `unstagingComplete()` và recovery.
-10. [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction lambda và các KV operations.
-11. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, mutation kết quả và direct SDK.
-12. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): actor/time metadata và giới hạn auditing.
-13. [Project Reactor — Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): context per subscriber trong reactive pipeline.
-
-
+1. [Spring Data Couchbase — Mapping Event Javadoc](https://docs.spring.io/spring-data/couchbase/docs/6.1.x/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): `BeforeConvertEvent`, `BeforeSaveEvent`, `AfterSaveEvent`, `AfterDeleteEvent`, and callbacks.
+2. [Spring Data Couchbase — AbstractCouchbaseEventListener](https://docs.spring.io/spring-data/couchbase/docs/6.1.x/api/org/springframework/data/couchbase/core/mapping/event/AbstractCouchbaseEventListener.html): `onAfterSave(E,CouchbaseDocument)` signature and lifecycle hooks.
+3. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): callbacks, ordering, and differences from application events.
+4. [Spring Data Commons — Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html): `@DomainEvents` and `@AfterDomainEventPublication`.
+5. [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener`, phases, fallback, and reactive transactions.
+6. [Spring Framework — TransactionalEventListener Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/event/TransactionalEventListener.html): notes on post-completion resources and reactive context differences.
+7. [Spring Data Couchbase — Couchbase Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): `CouchbaseTransactionManager`, `@Version Long`, `@Transactional`, and transaction operators.
+8. [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): commit point, retries, unstaging, and rollback.
+9. [Couchbase Java SDK — Transactions Error Handling](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions-error-handling.html): `TransactionCommitAmbiguousException`, `unstagingComplete()`, and recovery.
+10. [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction lambdas and KV operations.
+11. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, mutation results, and direct SDK usage.
+12. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): actor/time metadata and auditing boundaries.
+13. [Project Reactor — Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): per-subscriber context in reactive pipelines.

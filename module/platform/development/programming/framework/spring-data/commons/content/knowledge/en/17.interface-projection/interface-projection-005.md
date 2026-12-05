@@ -1,25 +1,25 @@
-# Projection lồng nhau và phạm vi dữ liệu liên quan
+# Nested projections and related data scope
 
-Trong chương **Projection interface** của Spring Data Commons (`SPRING_DATA_COMMONS`), một projection có thể trả về projection khác để mô tả phần dữ liệu cần đọc ở đối tượng liên quan. Ví dụ, màn hình đơn hàng cần số đơn, tên khách hàng và thành phố, nhưng không cần toàn bộ thông tin khách hàng.
+In the **Projection interface** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), a projection can return another projection to describe the subset of data to read from a related object. For example, an order screen needs the order number, customer name, and city, without needing the customer's full information.
 
-Điều cần phân biệt là **cấu trúc dữ liệu mà caller nhìn thấy** và **phạm vi dữ liệu mà store thực sự truy vấn, tải và giữ lại**. Một cây interface nhỏ không tự bảo đảm một câu truy vấn nhỏ, một lần truy cập store hay một ảnh chụp lịch sử của dữ liệu.
+What must be distinguished is **the data structure the caller sees** versus **the data scope the store actually queries, loads, and retains**. A small interface tree does not by itself guarantee a small query, a single store round trip, or a historical snapshot of the data.
 
-Bài học đi từ hợp đồng proxy chung của Commons tới ví dụ repository. Các chi tiết join và giao dịch được minh họa bằng Spring Data JPA; phần đối chiếu document store không giả định mọi module có cùng cơ chế tải dữ liệu.
+This lesson progresses from Commons' shared proxy contract to repository examples. Join and transaction details are illustrated with Spring Data JPA; the document-store comparison does not assume every module shares the same data-loading mechanism.
 
-## 1. Nested projection biểu diễn một đường đi qua các thuộc tính
+## 1. Nested projections represent a path through properties
 
-Giả sử mô hình nghiệp vụ có các thuộc tính sau:
+Suppose the domain model has the following properties:
 
-| Kiểu | Thuộc tính liên quan |
+| Type | Related properties |
 | --- | --- |
 | `PurchaseOrder` | `id`, `tenantId`, `orderNumber`, `customer`, `lines`. |
 | `Customer` | `id`, `tenantId`, `name`, `email`, `address`. |
 | `Address` | `city`, `street`, `postalCode`. |
 | `OrderLine` | `id`, `productName`, `quantity`, `unitPrice`. |
 
-Trong ví dụ JPA, `customer` là quan hệ một khách hàng của đơn, `address` là giá trị được nhúng vào khách hàng, còn `lines` là collection dòng hàng. Mapping và cấu hình repository của ứng dụng được giả định đã có.
+In the JPA example, `customer` is a single-customer association on the order, `address` is a value embedded in the customer, and `lines` is a collection of order lines. Application mapping and repository configuration are assumed to be in place.
 
-Một projection chỉ đọc phần cần cho danh sách đơn:
+A projection reading only what is needed for an order list:
 
 ```java
 public interface OrderSummaryView {
@@ -44,7 +44,7 @@ public interface OrderSummaryView {
 }
 ```
 
-Đường truy cập của caller là:
+The caller's access path is:
 
 ```text
 OrderSummaryView
@@ -56,42 +56,42 @@ OrderSummaryView
             └─ city
 ```
 
-Các tên `customer`, `address` và `city` phải khớp thuộc tính ở đúng cấp của nguồn. Việc đặt `CustomerBrief` và `AddressBrief` bên trong interface chỉ là cách tổ chức kiểu Java; các interface ở tệp riêng cũng có thể biểu diễn cùng hợp đồng.
+The names `customer`, `address`, and `city` must match the properties at the right level of the source. Nesting `CustomerBrief` and `AddressBrief` inside the interface is just a way to organize Java types; top-level interfaces in separate files can express the exact same contract.
 
-## 2. Proxy lồng nhau được tạo trên giá trị thuộc tính
+## 2. Nested proxies are created on property values
 
-Với interface projection, Spring tạo đối tượng proxy triển khai interface đọc dữ liệu. Khi getter liên quan trả về một giá trị cần projection, giá trị đó có thể tiếp tục được bọc bằng proxy của interface con.
+With interface projections, Spring generates proxy objects implementing the read interfaces. When an associated getter returns a value requiring projection, that value can in turn be wrapped in a proxy of the child interface.
 
-Về mặt khái niệm:
+Conceptually:
 
 ```text
 orderView.getCustomer()
-  -> đọc thuộc tính customer của nguồn backing
-  -> nhận giá trị customer
-  -> biểu diễn giá trị đó bằng CustomerBrief
+  -> reads the customer property of the backing source
+  -> receives the customer value
+  -> represents that value as CustomerBrief
 
 customerView.getAddress()
-  -> đọc thuộc tính address của nguồn backing
-  -> biểu diễn bằng AddressBrief
+  -> reads the address property of the backing source
+  -> represents it as AddressBrief
 ```
 
-Đây là cơ chế projection đệ quy được mô tả trong [Spring Data Commons: Interface-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
+This is the recursive projection mechanism described in [Spring Data Commons: Interface-based Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
 
-Caller không cần tự viết lớp triển khai `CustomerBrief`. Tuy nhiên, proxy không tự tạo ra quan hệ còn thiếu trong dữ liệu nguồn và không mặc nhiên có một truy vấn độc lập cho mỗi interface con.
+Callers do not need to write a `CustomerBrief` implementation class. However, the proxy does not fabricate missing associations in the source data and does not automatically issue a separate query for each child interface.
 
-Trong ví dụ, các getter tương ứng với thuộc tính của domain, phù hợp với cách khai báo closed projection. Khả năng tối ưu việc chọn trường vẫn thuộc module thực thi query.
+In the example, the getters correspond to domain properties, matching a closed-projection declaration. The ability to optimize field selection still belongs to the module executing the query.
 
-Cần tách các mốc thời gian:
+Separate the points in time:
 
-- Proxy có thể được tạo khi một getter được gọi.
-- Dữ liệu backing có thể đã được tải trước đó.
-- Nếu backing chứa một quan hệ chưa được khởi tạo, việc truy cập có thể cần thêm dữ liệu theo cơ chế của store.
+- A proxy may be created when a getter is invoked.
+- The backing data may have been loaded earlier.
+- If the backing source contains an uninitialized association, accessing it may require fetching more data via the store's mechanism.
 
-Không suy ra thời điểm truy vấn chỉ từ thời điểm nhìn thấy proxy con.
+Do not infer when queries execute solely from when child proxies are observed.
 
-## 3. Khai báo repository không đồng nghĩa đã chọn mọi cột của cây
+## 3. Repository declaration does not mean only the tree's columns were selected
 
-Với module có hỗ trợ projection tương ứng, một derived query có thể khai báo:
+With a module that supports the corresponding projection, a derived query can declare:
 
 ```java
 import java.util.List;
@@ -107,9 +107,9 @@ public interface OrderReadRepository
 }
 ```
 
-Trong ví dụ JPA, `PurchaseOrder` là entity đã mapping, `Long` là kiểu ID và thứ tự theo ID giúp kết quả có thứ tự xác định. Đây là method query riêng; không thay kiểu trả về của một method CRUD nền để giả định rằng nó tự biến thành query projection.
+In the JPA example, `PurchaseOrder` is a mapped entity, `Long` is the ID type, and ordering by ID gives results a deterministic order. This is a dedicated query method; do not change the return type of a base CRUD method assuming it will automatically turn into a projection query.
 
-Caller có thể đọc:
+Callers can read:
 
 ```java
 List<OrderSummaryView> orders =
@@ -127,15 +127,15 @@ for (OrderSummaryView order : orders) {
 }
 ```
 
-Đoạn code chứng minh hợp đồng kiểu ở tầng Java. Nó chưa chứng minh câu SQL chỉ chọn `id`, `orderNumber`, `name` và `city`.
+The snippet demonstrates the type contract at the Java layer. It does not prove that the SQL selects only `id`, `orderNumber`, `name`, and `city`.
 
-Theo phần derived queries trong [Spring Data JPA: Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa), việc giới hạn selection áp dụng cho thuộc tính cấp đầu của entity đích; thuộc tính lồng nhau cần join có thể khiến toàn bộ thuộc tính liên quan được chọn và materialize.
+According to the derived queries section of [Spring Data JPA: Using Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html#projections.jpa), limiting selection applies to top-level properties of the target entity; nested properties requiring joins can cause the entire joined property to be selected and materialized.
 
-Vì vậy, không viết cam kết hiệu năng chỉ bằng cách đếm số getter trong interface.
+Therefore, do not write performance guarantees simply by counting getters in the interface.
 
-## 4. Ví dụ với Map để nhìn rõ cấu trúc proxy
+## 4. Example with a `Map` to clearly see the proxy structure
 
-Có thể minh họa cơ chế projection bằng một nguồn Map, không cần repository hay cơ sở dữ liệu:
+You can demonstrate the projection mechanism using a `Map` source, without a repository or database:
 
 ```java
 import java.util.Map;
@@ -176,7 +176,7 @@ public class NestedProjectionDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PO-0031
@@ -184,20 +184,20 @@ Lan
 Da Nang
 ```
 
-Ví dụ giả định `OrderSummaryView` đã được khai báo cùng package hoặc import phù hợp. Nó sử dụng `createProjection` của [ProjectionFactory](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/ProjectionFactory.html).
+The example assumes `OrderSummaryView` is declared in the same package or appropriately imported. It uses `createProjection` from [ProjectionFactory](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/ProjectionFactory.html).
 
-Nhận xét từ chính dữ liệu ví dụ:
+Observations from the example data itself:
 
-- Source vẫn chứa `email` và `street`.
-- Interface chỉ cho caller truy cập `name` và `city` qua các getter đã khai báo.
-- Tạo proxy không xóa hai trường còn lại khỏi Map.
-- Không có SQL hay query MongoDB nào được thực hiện trong ví dụ này.
+- The source still contains `email` and `street`.
+- The interface only lets callers access `name` and `city` through the declared getters.
+- Creating the proxy does not strip the remaining two fields from the `Map`.
+- No SQL or MongoDB query is executed in this example.
 
-Đây là cách phân biệt việc giới hạn giao diện đọc với việc giới hạn dữ liệu đã nằm trong bộ nhớ. Nguồn Map chỉ minh họa mapping và proxy, không kiểm chứng fetch plan của repository.
+This illustrates the difference between narrowing the read interface and narrowing data already in memory. A `Map` source only demonstrates mapping and proxies; it does not verify a repository's fetch plan.
 
-## 5. Quan hệ null và giá trị null cần được xử lý theo từng cấp
+## 5. Null associations and null values must be handled at each level
 
-Một đơn có thể chưa có khách hàng; một khách hàng có thể chưa có địa chỉ. Dòng sau không thể hiện hợp đồng null an toàn:
+An order may have no customer yet; a customer may have no address yet. The following line does not represent a null-safe contract:
 
 ```java
 String city = order.getCustomer()
@@ -205,7 +205,7 @@ String city = order.getCustomer()
     .getCity();
 ```
 
-Có thể diễn đạt rõ từng cấp:
+You can express each level explicitly:
 
 ```java
 OrderSummaryView.CustomerBrief customer =
@@ -217,7 +217,7 @@ OrderSummaryView.AddressBrief address =
 String city = address == null ? null : address.getCity();
 ```
 
-Hoặc dùng `Optional` ở tầng tiêu thụ:
+Or use `Optional` at the consuming layer:
 
 ```java
 import java.util.Optional;
@@ -225,57 +225,57 @@ import java.util.Optional;
 String city = Optional.ofNullable(order.getCustomer())
     .map(OrderSummaryView.CustomerBrief::getAddress)
     .map(OrderSummaryView.AddressBrief::getCity)
-    .orElse("(chua co thanh pho)");
+    .orElse("(no city)");
 ```
 
-Spring Data cũng hỗ trợ một số nullable wrapper cho getter, chẳng hạn `Optional<String>`. Nếu chọn kiểu wrapper trong interface, caller phải dùng đúng hợp đồng đó; đừng vừa khai báo `String` vừa giả định framework tự trả `Optional`.
+Spring Data also supports certain nullable wrappers for getters, such as `Optional<String>`. If you choose a wrapper type in the interface, callers must adhere to that contract; do not declare `String` and expect the framework to return `Optional`.
 
-Cần phân biệt ba tình huống:
+Distinguish between three situations:
 
-| Hiện tượng | Điều phải xác định |
+| Symptom | What must be determined |
 | --- | --- |
-| Nguồn backing có `customer = null` | Getter con không thể cung cấp một khách hàng thực. |
-| Có customer nhưng `city = null` | Thiếu giá trị ở cấp địa chỉ, không đồng nghĩa thiếu toàn bộ customer. |
-| Đơn không xuất hiện trong kết quả | Có thể do điều kiện query hoặc join, chưa phải vấn đề null của proxy. |
+| Backing source has `customer = null` | Child getter cannot provide an actual customer. |
+| Customer exists, `city = null` | Value is missing at the address level, not the entire customer. |
+| Order does not appear in results | May be due to query criteria or joins, not a proxy null issue. |
 
-Nếu query dùng inner join, một root không có quan hệ phù hợp có thể bị loại trước khi projection được tạo. Projection không tự đổi inner join thành left join để giữ root.
+If a query uses an inner join, a root without a matching association may be filtered out before the projection is even created. A projection does not automatically turn an inner join into a left join to preserve the root.
 
-Nếu một getter không có giá trị như mong đợi, còn cần kiểm tra tên thuộc tính, alias và mapping của query. Không dùng null làm bằng chứng duy nhất rằng dữ liệu nghiệp vụ thật sự không tồn tại.
+If a getter lacks an expected value, also inspect property names, aliases, and query mapping. Do not treat null as sole proof that the business data truly does not exist.
 
-## 6. Phạm vi dữ liệu liên quan gồm nhiều quyết định độc lập
+## 6. Related data scope involves multiple independent decisions
 
-Với yêu cầu “lấy đơn hàng và khách hàng tóm tắt”, ít nhất có bốn câu hỏi:
+For a requirement like "fetch orders and summary customer info," there are at least four questions:
 
-| Phạm vi | Ví dụ câu hỏi |
+| Scope | Example question |
 | --- | --- |
-| Root được chọn | Những đơn nào thuộc tenant và khớp điều kiện? |
-| Thuộc tính được trình bày | Caller có đọc được email hoặc địa chỉ đầy đủ không? |
-| Quan hệ được tải | Store có tải customer, address hoặc lines không? |
-| Ý nghĩa thời gian của dữ liệu | Đây là địa chỉ khách hàng hiện tại hay địa chỉ tại lúc đặt đơn? |
+| Selected roots | Which orders belong to the tenant and match the criteria? |
+| Exposed properties | Can the caller read the email or full street address? |
+| Loaded associations | Does the store load `customer`, `address`, or `lines`? |
+| Temporal meaning of data | Is this the customer's current address or the address at order placement? |
 
-Projection chủ yếu biểu diễn phần dữ liệu được đọc qua một kiểu kết quả. Các quyết định còn lại phải được thiết kế bằng query, mapping và mô hình nghiệp vụ.
+A projection mainly expresses which data is read through a result type. The remaining decisions must be designed via queries, mapping, and the domain model.
 
-### Bộ lọc root không tự lọc collection con
+### Root filtering does not automatically filter child collections
 
-Giả sử nghiệp vụ chọn “các đơn có ít nhất một dòng hàng đang chờ xử lý”. Điều kiện tồn tại một dòng phù hợp có thể chọn root, nhưng không có nghĩa `getLines()` tự chỉ trả các dòng đang chờ.
+Suppose a business requirement selects "orders that have at least one pending line item." An existence condition on a matching line can select the root, but it does not mean `getLines()` automatically returns only pending lines.
 
-Nếu màn hình chỉ được nhận những dòng khớp điều kiện, cần query hoặc bước lắp ghép dữ liệu có hợp đồng đó. Việc đổi kiểu phần tử từ entity sang `LineView` chỉ đổi phần thuộc tính được đọc của mỗi phần tử.
+If the screen must only receive lines matching the condition, you need a query or assembly step with that exact contract. Changing the element type from an entity to `LineView` only changes which properties are read from each element.
 
-### Dữ liệu hiện tại không tự trở thành snapshot lịch sử
+### Current data does not automatically become a historical snapshot
 
-Nếu đường projection là `order.customer.address.city`, kết quả phản ánh giá trị mà mô hình và query đọc từ customer.
+If the projection path is `order.customer.address.city`, the result reflects whatever value the model and query read from the customer.
 
-Giả sử khách hàng đổi địa chỉ sau khi đặt đơn. Muốn hiển thị nơi giao hàng tại thời điểm đặt đơn, domain có thể cần một giá trị `shippingAddress` được lưu trên đơn. Thêm một nested interface không tự tạo ra dữ liệu lịch sử chưa được lưu.
+Suppose the customer changes their address after placing an order. To display the shipping destination at the time the order was placed, the domain may need a `shippingAddress` value stored on the order. Adding a nested interface does not fabricate unpersisted historical data.
 
-### Phạm vi tenant và quyền đọc thuộc query, nghiệp vụ
+### Tenant scope and read permissions belong to queries and business logic
 
-Getter ít trường không thay thế điều kiện chọn root hay việc kiểm soát quyền đọc dữ liệu liên quan. Nếu hệ thống có tenant, quan hệ giữa đơn và khách hàng phải tuân thủ ràng buộc tenant của ứng dụng.
+Fewer getter fields do not replace root selection criteria or access control on related data. In a multi-tenant system, the relationship between orders and customers must still respect the application's tenant boundaries.
 
-Việc không khai báo `getEmail()` giúp hạn chế hợp đồng đọc của view; nó không chứng minh email chưa từng được tải hoặc mọi caller đã được cấp đúng quyền.
+Omitting `getEmail()` narrows the view's read contract; it does not prove that email was never loaded or that every caller is properly authorized.
 
-## 7. Collection lồng nhau làm tăng cả số phần tử và phạm vi tải
+## 7. Nested collections multiply both element counts and fetch scope
 
-Một projection chi tiết có thể đọc collection:
+A detail projection can read a collection:
 
 ```java
 import java.util.List;
@@ -297,58 +297,58 @@ public interface OrderDetailView {
 }
 ```
 
-Trong cơ chế projection của Commons, kết quả collection có thể được chuyển thành collection chứa projection của từng phần tử. Một minh họa implementation là [ProjectingMethodInterceptor, Spring Data Commons 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/projection/ProjectingMethodInterceptor.java).
+In Commons' projection mechanism, a collection result can be converted into a collection containing projections of each element. One implementation reference is [ProjectingMethodInterceptor, Spring Data Commons 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/projection/ProjectingMethodInterceptor.java).
 
-Tuy nhiên, hỗ trợ chuyển kiểu của từng phần tử không bảo đảm mọi module có thể tối ưu một query nested collection giống nhau.
+However, supporting element-wise conversion does not guarantee every module can optimize a nested-collection query in the same way.
 
-Cần xác định:
+Determine:
 
-- Nguồn đã có toàn bộ collection hay sẽ tải khi getter được gọi?
-- Một root có tối đa bao nhiêu phần tử con?
-- Thứ tự của collection do đâu quyết định?
-- Query có trả đúng những phần tử con mà use case cần không?
+- Does the source already hold the whole collection, or will it load when the getter is invoked?
+- How many child elements can a single root have at most?
+- What determines the collection's order?
+- Does the query return the exact child elements the use case needs?
 
-Tên kiểu `List<LineView>` không tự thêm giới hạn số dòng hàng và cũng không tự yêu cầu `ORDER BY` trong store.
+The type `List<LineView>` does not automatically add a row limit on order lines, nor does it automatically request an `ORDER BY` in the store.
 
-Ví dụ một trang có 20 đơn, mỗi đơn có 1.000 dòng: nếu tất cả collection được tải thì có thể có 20.000 phần tử con, dù trang root chỉ có 20 phần tử.
+For example, consider a page of 20 orders where each order has 1,000 lines: if all collections are loaded, there can be 20,000 child elements even though the root page has only 20 items.
 
-Nếu join hai collection độc lập, số hàng trung gian còn có thể tăng theo tổ hợp. Một đơn có 3 dòng và 4 nhãn có thể tạo 12 tổ hợp trong một truy vấn join cả hai collection, tùy hình dạng query.
+If two independent collections are joined, intermediate row counts can grow combinatorially. An order with 3 lines and 4 tags can produce 12 combinations in a query joining both collections, depending on the query shape.
 
-Đối với màn hình danh sách, thường nên dùng view tóm tắt, số lượng hoặc tổng hợp cần thiết. Chi tiết collection có thể được truy vấn bằng endpoint hoặc query riêng có giới hạn phù hợp.
+For list screens, it is usually better to use a summary view, counts, or required aggregates. Collection details can be queried via a separate endpoint or bounded query.
 
-Không suy ra rằng phân trang root cũng phân trang từng collection con.
+Do not assume paginating the root also paginates each child collection.
 
-## 8. Fetch plan và số truy vấn phải được xem tại module store
+## 8. Fetch plans and query counts must be inspected at the store module
 
-### Trường hợp quan hệ trong JPA
+### Associations in JPA
 
-Một nested projection có thể đọc từ dữ liệu đã nằm trong tuple, entity hoặc đối tượng backing khác, tùy cách query được thực thi.
+A nested projection may read from data already present in a tuple, entity, or another backing object, depending on how the query is executed.
 
-Nếu một quan hệ cần tải thêm khi getter được gọi, việc duyệt nhiều root có thể làm phát sinh nhiều lượt truy cập. Một kiểu hình cần xem xét là:
+If an association requires extra loading when a getter is invoked, iterating over multiple roots can trigger multiple round trips. A pattern to watch out for is:
 
 ```text
-1 query chọn danh sách đơn
-  + truy cập dữ liệu customer cho từng nhóm hoặc từng đơn
-  + truy cập lines khi đọc chi tiết
+1 query selecting the order list
+  + accessing customer data per batch or per order
+  + accessing lines when reading details
 ```
 
-Không khẳng định mọi nested projection đều gây N+1, cũng không khẳng định proxy luôn loại bỏ N+1. Cache, fetch plan, query cụ thể và mapping quan hệ đều ảnh hưởng kết quả.
+Do not claim every nested projection causes N+1, nor claim proxies always eliminate N+1. Caches, fetch plans, specific queries, and association mappings all affect the outcome.
 
-Khi đánh giá JPA, cần quan sát câu truy vấn và dữ liệu được materialize trong đúng đường sử dụng thực tế, gồm cả các getter được service hoặc serializer gọi.
+When evaluating JPA, inspect the generated queries and materialized data along the actual usage path, including getters invoked by services or serializers.
 
-### Trường hợp document store
+### Document stores
 
-Trong MongoDB, đối tượng lồng có thể được nhúng trong cùng document hoặc được biểu diễn bằng tham chiếu. Hai cách lưu có chi phí và cơ chế đọc khác nhau.
+In MongoDB, nested objects may be embedded in the same document or represented by references. Those two storage strategies have different costs and read mechanics.
 
-Spring Data MongoDB có cơ chế projection riêng và cách chọn trường của query. Xem [MongoDB: Projections](https://docs.spring.io/spring-data/mongodb/reference/repositories/projections.html) và [Querying Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-query-operations.html).
+Spring Data MongoDB has its own projection mechanism and query field selection. See [MongoDB: Projections](https://docs.spring.io/spring-data/mongodb/reference/repositories/projections.html) and [Querying Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-query-operations.html).
 
-Một nested interface biểu diễn `customer.address.city` không tự nói rằng dữ liệu đó nằm cùng document, được tra từ collection khác hay đã được ứng dụng lắp ghép. Nó cũng không tự thêm phép lookup hoặc quy tắc lọc array theo ý nghĩa nghiệp vụ.
+A nested interface representing `customer.address.city` does not by itself indicate whether that data sits in the same document, is looked up from another collection, or was assembled by the application. Nor does it automatically add a lookup stage or business-meaningful array filtering.
 
-Không chuyển kết luận “JPA dùng join” thành mô tả chung cho mọi implementation của Commons.
+Do not generalize the conclusion "JPA uses joins" into a universal description of all Commons implementations.
 
-## 9. Giữ cây view có điểm kết thúc rõ ràng
+## 9. Keep the view tree cleanly bounded
 
-Một thiết kế dễ mở rộng ngoài ý muốn là:
+A design that can grow unintentionally is:
 
 ```text
 OrderView
@@ -358,9 +358,9 @@ OrderView
                  -> ...
 ```
 
-Quan hệ hai chiều có thể hợp lý trong domain, nhưng response cho một use case không nhất thiết cần đi cả hai chiều.
+Bidirectional relationships can make sense in the domain model, but a response for a given use case rarely needs to traverse both directions.
 
-Có thể dùng các kiểu khác nhau cho từng vị trí:
+You can use distinct types for each position:
 
 ```text
 OrderDetailView
@@ -372,9 +372,9 @@ OrderDetailView
        -> quantity
 ```
 
-`CustomerBrief` ở đây không khai báo collection đơn của khách hàng. Cây kết quả kết thúc ở các giá trị mà màn hình cần.
+Here `CustomerBrief` does not declare the customer's orders collection. The result tree terminates at the values the screen needs.
 
-Một lỗi khác là chỉ dùng projection ở root nhưng trả entity ở nhánh:
+Another mistake is using a projection only at the root while returning an entity on a branch:
 
 ```java
 public interface WideOrderView {
@@ -385,15 +385,15 @@ public interface WideOrderView {
 }
 ```
 
-Caller nhận kiểu domain `Customer`, nên hợp đồng nhánh đó có thể cho phép truy cập nhiều thuộc tính và quan hệ hơn `CustomerBrief`. Nếu serializer duyệt chúng, phạm vi truy cập có thể tiếp tục mở rộng.
+Callers receive the `Customer` domain type, so that branch's contract allows accessing far more properties and associations than `CustomerBrief`. If a serializer traverses them, the access scope can keep expanding.
 
-Dùng kiểu con dành riêng cho use case giúp biểu đạt rõ các đường truy cập mong muốn. Độ sâu được kiểm soát bằng thiết kế kiểu; không mặc định framework sẽ tự áp một giới hạn độ sâu thích hợp cho ứng dụng.
+Using child types tailored to the use case makes the intended access paths explicit. Depth is controlled by type design; do not assume the framework automatically enforces a suitable depth limit for your application.
 
-## 10. Đọc dữ liệu cần thiết trong service rồi tạo response giá trị
+## 10. Read needed data in the service, then build value responses
 
-Nếu backing còn phụ thuộc tài nguyên JPA, việc getter con cần tải thêm có thể thất bại sau khi persistence context phù hợp đã đóng.
+If the backing object still relies on JPA resources, child getters needing extra loading can fail after the relevant persistence context has closed.
 
-Một lựa chọn là service đọc những giá trị cần thiết trong phạm vi giao dịch rồi tạo response không chứa proxy:
+One option is for the service to read the required values within the transaction scope and then construct a proxy-free response:
 
 ```java
 public record CustomerResponse(
@@ -410,7 +410,7 @@ public record OrderResponse(
 ) {}
 ```
 
-Service minh họa, sử dụng Java 17:
+Illustrative service, using Java 17:
 
 ```java
 import java.util.List;
@@ -461,19 +461,19 @@ public class OrderQueryService {
 }
 ```
 
-Lời gọi `summaries` cần đi qua bean và proxy giao dịch đã được cấu hình; transaction manager phải phù hợp với repository. Cách đặt phạm vi ở service được giải thích trong [Spring Data JPA: Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
+Calling `summaries` must pass through the configured bean and transaction proxy; the transaction manager must match the repository. Placing transaction boundaries at the service layer is explained in [Spring Data JPA: Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
 
-Khi method trả về bình thường, các giá trị trong response đã được lấy. Response không chứa `Customer`, `Address` hoặc interface proxy cần tiếp tục đọc quan hệ.
+Once the method returns normally, the values in the response have already been extracted. The response contains no `Customer`, `Address`, or interface proxies that might continue reading associations.
 
-Điều đó làm rõ vòng đời đọc nhưng chưa giải quyết hiệu năng: nếu các getter đã tạo nhiều truy vấn bên trong service, việc đưa chúng vào giao dịch không tự giảm số truy vấn. Ví dụ cũng chưa phân trang danh sách root; use case lớn cần bổ sung giới hạn phù hợp.
+This clarifies the read lifecycle, though it does not by itself solve performance: if getters issued multiple queries inside the service, wrapping them in a transaction does not automatically reduce query count. The example also does not paginate the root list; large use cases must add appropriate limits.
 
-Các record trên được ứng dụng tự lắp ghép. Đây không phải khẳng định rằng class-based DTO projection của repository tự có cùng cơ chế proxy lồng nhau như interface projection.
+The records above are assembled by the application itself. This is not a claim that class-based repository DTO projections automatically share the same nested proxy mechanism as interface projections.
 
-## 11. Khi cần kiểm soát selection, cân nhắc query phẳng
+## 11. When strict selection control is needed, consider flat queries
 
-Nếu use case chỉ cần vài scalar qua một quan hệ to-one, một query có selection tường minh có thể dễ đánh giá hơn việc dựa vào cây proxy.
+If a use case only needs a few scalars across a to-one association, an explicitly written query with explicit selection can be easier to evaluate than relying on a proxy tree.
 
-Ví dụ dành riêng cho JPA, với `Customer.address` là embeddable:
+JPA-specific example, with `Customer.address` as an embeddable:
 
 ```java
 public interface FlatOrderRow {
@@ -515,50 +515,50 @@ public interface FlatOrderReadRepository
 }
 ```
 
-Query biểu đạt rõ các giá trị cần trả và dùng left join cho customer tùy chọn. Alias tương ứng với thuộc tính của interface phẳng.
+The query explicitly states the returned values and uses a left join for the optional customer. Aliases correspond to the properties of the flat interface.
 
-Không giả định đổi alias thành `customer_name` sẽ tự tạo cấu trúc `CustomerBrief` trong mọi loại query. Mapping kết quả phẳng và nested projection là hai hợp đồng cần thiết kế riêng.
+Do not assume renaming an alias to `customer_name` automatically creates a `CustomerBrief` structure across all query types. Flat result mapping and nested projections are two separate contracts to design intentionally.
 
-Ứng dụng có thể lắp `FlatOrderRow` thành `OrderResponse`. Nếu cần phân biệt chắc chắn “không có customer” với “customer tồn tại nhưng các trường đọc đều null”, nên chọn thêm ID customer làm dữ liệu phân biệt.
+The application can assemble `FlatOrderRow` into `OrderResponse`. If you need to distinguish reliably between "no customer" and "customer exists but all read fields are null," also select the customer ID as a discriminator.
 
-Query scalar không tự cung cấp collection con đã nhóm. Khi cần nhiều dòng con, phải quyết định query riêng, cách nhóm và giới hạn dữ liệu, thay vì kỳ vọng một alias tự dựng toàn bộ object graph.
+Scalar queries do not automatically provide grouped child collections. When multiple child rows are needed, decide on separate queries, grouping, and data limits rather than expecting an alias to magically reconstruct a full object graph.
 
-## 12. Chọn nested view theo nhu cầu dữ liệu
+## 12. Choosing a nested view based on data needs
 
-| Nhu cầu | Cách tổ chức nên cân nhắc |
+| Requirement | Organization approach to consider |
 | --- | --- |
-| Đọc một vài thuộc tính của đối tượng liên quan, cấu trúc rõ | Nested interface projection. |
-| Kiểm soát chặt scalar nào được select qua quan hệ | Query tường minh và kết quả phẳng hoặc DTO phù hợp. |
-| Danh sách root có collection con rất lớn | Tách view tóm tắt khỏi truy vấn chi tiết có giới hạn. |
-| Response dùng sau khi rời phạm vi persistence | Đọc và lắp response giá trị trong service. |
-| Hiển thị dữ liệu tại một thời điểm lịch sử | Lưu hoặc truy vấn snapshot đúng trong domain. |
-| Cần nhiều cấp quan hệ hai chiều | Thiết kế cây đọc hữu hạn cho từng use case. |
+| Read a few properties of a related object with clear structure | Nested interface projection. |
+| Strictly control which scalars are selected across associations | Explicit query and flat result or appropriate DTO. |
+| Root list has very large child collections | Separate summary view from bounded detail queries. |
+| Response used after leaving persistence scope | Read and assemble value responses inside the service. |
+| Display data at a historical point in time | Store or query an explicit snapshot in the domain. |
+| Need multiple levels of bidirectional associations | Design finite read trees per use case. |
 
-Nested projection có ích khi cây interface phản ánh đúng điều caller cần đọc. Việc thêm một getter nhánh cần được coi là thay đổi phạm vi dữ liệu của use case, vì nó có thể kéo theo quan hệ, collection hoặc truy vấn bổ sung.
+Nested projections are helpful when the interface tree accurately reflects what the caller needs to read. Adding a branch getter should be treated as expanding the use case's data scope, because it may pull in extra associations, collections, or queries.
 
-Không dùng một projection rất rộng cho mọi màn hình chỉ để giảm số lượng interface nếu mỗi màn hình có phạm vi dữ liệu khác nhau.
+Do not use a single overly wide projection across every screen just to reduce interface count when each screen has a different data scope.
 
-## 13. Thực hành: tách hình dạng kết quả khỏi hành vi truy vấn
+## 13. Practice: separating result shape from query behavior
 
-Bắt đầu với `OrderSummaryView` và nguồn Map ở phần 4:
+Start with `OrderSummaryView` and the `Map` source from section 4:
 
-1. Đọc số đơn, tên khách hàng và thành phố.
-2. Tạo nguồn bằng `HashMap` với `customer = null`, vì `Map.of` không nhận giá trị null.
-3. Tạo nguồn có customer nhưng address null.
-4. Thêm email vào nguồn mà giữ nguyên interface.
-5. Đổi tên getter `getCity()` thành một tên không khớp thuộc tính nguồn và phân tích vấn đề mapping.
+1. Read the order number, customer name, and city.
+2. Build a source using `HashMap` with `customer = null`, since `Map.of` does not allow null values.
+3. Build a source with a customer whose `address` is null.
+4. Add `email` to the source while keeping the interface unchanged.
+5. Rename `getCity()` to a name that does not match the source property and analyze the mapping issue.
 
-Các tình huống đó kiểm tra cách projection biểu diễn dữ liệu, không kiểm chứng SQL hay việc tải quan hệ.
+Those scenarios test how projections represent data, not SQL generation or association loading.
 
-Sau đó, trong môi trường tích hợp có module store thật, phân tích thêm:
+Next, in an integration environment with a real store module, analyze further:
 
-| Tình huống | Điều cần làm rõ |
+| Scenario | What to clarify |
 | --- | --- |
-| Danh sách đơn có customer | Cột hoặc trường nào được đọc, bao nhiêu lượt truy cập store? |
-| Một đơn không có customer | Query có giữ root không, getter biểu diễn thiếu quan hệ ra sao? |
-| Đọc thêm lines | Có tải toàn collection không, thứ tự và giới hạn ở đâu? |
-| Chỉ lọc đơn có một dòng phù hợp | Collection được trả có bị lọc tương ứng hay vẫn theo mapping gốc? |
-| Serializer gọi getter sau khi service trả về | Dữ liệu đã là giá trị hay vẫn cần persistence context? |
-| Khách hàng đổi địa chỉ | View đang đọc địa chỉ hiện tại hay thông tin lưu trên đơn? |
+| Order list with customers | Which columns or fields are read, and how many store round trips occur? |
+| An order without a customer | Does the query keep the root, and how do getters represent the missing association? |
+| Adding `lines` | Is the full collection loaded, and where are ordering and limits applied? |
+| Filtering only orders with a matching line | Is the returned collection filtered accordingly, or does it still follow the base mapping? |
+| Serializer invokes getters after the service returns | Is the data already extracted values, or does it still need a persistence context? |
+| Customer changes address | Does the view read the current address or info saved on the order? |
 
-Điểm cần đạt là mô tả được cả ba phần: cây getter được công bố, dữ liệu backing thực tế và hành vi truy vấn của module. Khi ba phần đó được xác định rõ, nested projection trở thành một hợp đồng đọc có thể kiểm chứng cho đúng phạm vi dữ liệu liên quan.
+The goal is to describe all three parts: the exposed getter tree, the actual backing data, and the module's query behavior. Once those three parts are clearly established, a nested projection becomes a verifiable read contract for the exact scope of related data.

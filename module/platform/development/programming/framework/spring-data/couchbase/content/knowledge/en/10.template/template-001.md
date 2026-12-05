@@ -1,31 +1,31 @@
-# CouchbaseTemplate và giao diện CouchbaseOperations
+# CouchbaseTemplate and the CouchbaseOperations Interface
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `CouchbaseOperations` và `CouchbaseTemplate` trong tầng truy cập dữ liệu Spring Data Couchbase.
-2. Chọn thao tác key-value (KV) theo document ID hay truy vấn SQL++ theo điều kiện; phân biệt `insert`, `upsert`, `replace` và `save`.
-3. Viết lớp service dùng fluent API để thao tác document và nhận biết cách ánh xạ entity, scope, collection.
-4. Quyết định khi nào cần chỉ mục, scan consistency, CAS/`@Version`, TTL, durability và API reactive.
+1. Explain the role of `CouchbaseOperations` and `CouchbaseTemplate` in the Spring Data Couchbase data access layer.
+2. Choose between key-value (KV) operations by document ID or SQL++ queries by condition; distinguish `insert`, `upsert`, `replace`, and `save`.
+3. Write a service class using the fluent API to manipulate documents and understand how entities, scopes, and collections are mapped.
+4. Decide when indexes, scan consistency, CAS/`@Version`, TTL, durability, and the reactive API are needed.
 
-> **Bối cảnh:** Trong module `SPRING_DATA_COUCHBASE`, tầng truy cập dữ liệu cần phối hợp document mapping, repository, `CouchbaseTemplate` và SQL++; đồng thời hiểu thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và mô hình reactive để bảo đảm hiệu năng, tính nhất quán và vận hành. Chương **Template** tập trung vào quyền kiểm soát thao tác dữ liệu ở mức thấp hơn repository.
+> **Context:** In the `SPRING_DATA_COUCHBASE` module, the data access layer needs to coordinate document mapping, repositories, `CouchbaseTemplate`, and SQL++; while understanding bucket/scope/collection design, indexes, TTL, CAS, transactions, and the reactive model to ensure performance, consistency, and operability. The **Template** chapter focuses on controlling data operations at a lower level than repositories.
 
-## 1. Vì sao cần Template khi đã có Repository?
+## 1. Why Do We Need Template When We Already Have Repository?
 
-`CouchbaseRepository<OrderDocument, String>` phù hợp khi thao tác CRUD đơn giản hoặc truy vấn có thể biểu diễn rõ bằng tên phương thức. Tuy nhiên, đôi lúc bạn cần chủ động chọn durability, TTL, scope/collection, loại lệnh KV, điều kiện truy vấn động hoặc cập nhật một phần document.
+`CouchbaseRepository<OrderDocument, String>` is suitable when performing simple CRUD operations or queries that can be clearly expressed via method names. However, sometimes you need to explicitly control durability, TTL, scope/collection, the type of KV command, dynamic query conditions, or partial document updates.
 
-Spring Data Couchbase cung cấp hai thành phần liên quan:
+Spring Data Couchbase provides two related components:
 
-- **`CouchbaseOperations`**: giao diện trừu tượng hóa những thao tác truy cập Couchbase trong ứng dụng đồng bộ (*imperative*). Service nên phụ thuộc vào giao diện này để dễ thay thế hoặc kiểm thử.
-- **`CouchbaseTemplate`**: lớp triển khai `CouchbaseOperations`; chuyển đổi giữa Java entity và JSON document, điều phối thao tác với Couchbase SDK, đồng thời làm nền tảng cho repository.
-- **`ReactiveCouchbaseOperations` / `ReactiveCouchbaseTemplate`**: biến thể reactive dùng `Mono` và `Flux`, dành cho luồng xử lý bất đồng bộ, không chặn.
+- **`CouchbaseOperations`**: an interface abstracting Couchbase access operations in synchronous (*imperative*) applications. Services should depend on this interface to make replacement or testing easier.
+- **`CouchbaseTemplate`**: the implementation class of `CouchbaseOperations`; it converts between Java entities and JSON documents, coordinates operations with the Couchbase SDK, and serves as the foundation for repositories.
+- **`ReactiveCouchbaseOperations` / `ReactiveCouchbaseTemplate`**: the reactive variant using `Mono` and `Flux`, intended for asynchronous, non-blocking processing flows.
 
-`CouchbaseTemplate` không phải một bucket, một collection hoặc một bảng SQL. Nó là một lớp truy cập dữ liệu ở phía ứng dụng và được Spring quản lý như bean.
+`CouchbaseTemplate` is not a bucket, a collection, or a SQL table. It is an application-side data access class managed by Spring as a bean.
 
 ```mermaid
 flowchart TD
-    A["Controller / Application Service"] --> B["Repository hoặc CouchbaseOperations"]
+    A["Controller / Application Service"] --> B["Repository or CouchbaseOperations"]
     B --> C["CouchbaseTemplate"]
     C --> D["Entity Mapping / Converter"]
     C --> E["Couchbase Java SDK"]
@@ -34,25 +34,25 @@ flowchart TD
     E --> G["KV Service / Query Service"]
 ```
 
-| Nhu cầu | Công cụ nên cân nhắc | Lý do |
+| Need | Tool to Consider | Reason |
 | --- | --- | --- |
-| CRUD phổ biến, query cố định, phân trang theo quy ước | `CouchbaseRepository` | Ít mã lặp, thể hiện rõ ngữ nghĩa dữ liệu |
-| Đọc/ghi theo ID, tùy chỉnh expiry và durability | `CouchbaseOperations` | Fluent API cho từng thao tác |
-| Điều kiện lọc động bằng Spring Query API | `CouchbaseOperations.findByQuery` | Tự tạo `Query`/`QueryCriteria` trong service |
-| Truy vấn SQL++ hoặc tính năng SDK đặc thù vượt ngoài Template | Couchbase Java SDK | Điều khiển chi tiết hơn, cần tự quản lý mapping và option tương ứng |
-| Luồng I/O không chặn theo Reactor | `ReactiveCouchbaseOperations` | Trả về publisher và phối hợp với WebFlux/reactive pipeline |
+| Common CRUD, fixed queries, convention-based pagination | `CouchbaseRepository` | Less boilerplate code, clearly expresses data semantics |
+| Read/write by ID, custom expiry and durability | `CouchbaseOperations` | Fluent API for each operation |
+| Dynamic filter conditions using Spring Query API | `CouchbaseOperations.findByQuery` | Construct `Query`/`QueryCriteria` directly in the service |
+| SQL++ queries or specific SDK features beyond Template | Couchbase Java SDK | Finer-grained control; requires manual management of mapping and corresponding options |
+| Non-blocking I/O flows with Reactor | `ReactiveCouchbaseOperations` | Returns publishers and integrates with WebFlux/reactive pipelines |
 
-## 2. Chuẩn bị kết nối và cấu trúc dữ liệu
+## 2. Preparing the Connection and Data Structure
 
-Ví dụ xuyên suốt là service xử lý đơn hàng của cửa hàng trực tuyến:
+The running example is an order processing service for an online store:
 
 - Bucket: `appdata`.
 - Scope: `commerce`.
 - Collection: `orders`.
 - Document ID: `order::1001`, `order::1002`, ...
-- Trường JSON: `customerId`, `status`, `totalVnd`.
+- JSON fields: `customerId`, `status`, `totalVnd`.
 
-Với Spring Boot, ứng dụng cần dependency `spring-boot-starter-data-couchbase` và cấu hình kết nối tương ứng. Ví dụ cấu hình cho một môi trường thử nghiệm:
+With Spring Boot, the application needs the `spring-boot-starter-data-couchbase` dependency and corresponding connection configuration. Example configuration for a test environment:
 
 ```yaml
 spring:
@@ -65,20 +65,20 @@ spring:
       bucket-name: appdata
 ```
 
-Mật khẩu lấy từ biến môi trường; user `app_user` phải có quyền phù hợp trên bucket/collection. Trước khi chạy ví dụ, tạo sẵn bucket `appdata` và các đối tượng sau qua Couchbase Query Workbench hoặc công cụ quản trị phù hợp:
+The password is read from an environment variable; the user `app_user` must have appropriate permissions on the bucket/collection. Before running the example, pre-create the `appdata` bucket and the following objects via Couchbase Query Workbench or an appropriate admin tool:
 
 ```sql
 CREATE SCOPE `appdata`.`commerce`;
 CREATE COLLECTION `appdata`.`commerce`.`orders`;
 
--- Chỉ mục phục vụ truy vấn theo customerId và status ở phần sau.
+-- Index supporting queries by customerId and status in later sections.
 CREATE INDEX `idx_orders_customer_status`
 ON `appdata`.`commerce`.`orders`(customerId, status);
 ```
 
-Các câu lệnh tạo scope/collection chỉ chạy một lần khi chuẩn bị môi trường; không đặt chúng vào luồng xử lý yêu cầu HTTP. Nếu đối tượng đã tồn tại, bỏ qua bước tạo tương ứng.
+The scope/collection creation statements only run once when preparing the environment; do not put them in the HTTP request handling flow. If the objects already exist, skip the corresponding creation steps.
 
-### Ánh xạ entity sang document
+### Mapping an Entity to a Document
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -138,50 +138,50 @@ public class OrderDocument {
 }
 ```
 
-Ý nghĩa các annotation:
+Meaning of the annotations:
 
-- `@Document` đánh dấu lớp có thể ánh xạ thành document JSON.
-- `@Scope` và `@Collection` chọn vị trí lưu document trong bucket đang cấu hình.
-- `@Id` xác định document key do Couchbase quản lý ở metadata; ID không đơn thuần là cột JSON.
-- `@Field` xác định thuộc tính cần ánh xạ; có thể đổi tên trường JSON bằng `@Field("ten_khac")`.
-- `@Version` giữ **CAS** (compare-and-swap) của document để hỗ trợ optimistic locking. Giá trị này không phải bộ đếm phiên bản tự tăng do ứng dụng quản lý và không được tự sửa.
+- `@Document` marks the class as mappable to a JSON document.
+- `@Scope` and `@Collection` select the storage location for the document within the configured bucket.
+- `@Id` identifies the document key managed by Couchbase in metadata; the ID is not merely a JSON field.
+- `@Field` identifies a property to be mapped; the JSON field name can be changed with `@Field("other_name")`.
+- `@Version` holds the **CAS** (compare-and-swap) of the document to support optimistic locking. This value is not an application-managed auto-incrementing version counter and must not be modified manually.
 
-> **Chú ý về kiểu dữ liệu:** Dùng kiểu số nguyên nhỏ nhất phù hợp hoặc `BigDecimal`/biểu diễn số tiền đã thống nhất trong hệ thống. Ví dụ `totalVnd` dùng `long` vì đơn vị lưu là VND nguyên và chỉ nhằm minh họa Template.
+> **Note on data types:** Use the smallest appropriate integer type or `BigDecimal`/the monetary representation agreed upon in the system. In this example, `totalVnd` uses `long` because the stored unit is whole VND and it is solely meant to illustrate Template.
 
-## 3. Fluent API: chọn kiểu thao tác trước khi thực thi
+## 3. Fluent API: Choosing the Operation Type Before Execution
 
-Khác với cách gọi một phương thức `save` cho mọi tình huống, fluent API thể hiện chuỗi quyết định:
+Unlike calling a single `save` method for every situation, the fluent API expresses a chain of decisions:
 
 ```text
 operations
   .<operation>(EntityClass.class)
-  .inScope("...")         // nếu muốn ghi đè scope đã cấu hình
-  .inCollection("...")    // nếu muốn ghi đè collection đã cấu hình
-  .with...(...)           // tùy chọn được hỗ trợ bởi operation đó
-  .one(...) / .all()      // thực thi
+  .inScope("...")         // if overriding the configured scope
+  .inCollection("...")    // if overriding the configured collection
+  .with...(...)           // options supported by that operation
+  .one(...) / .all()      // execute
 ```
 
-Một số thao tác thường gặp:
+Some common operations:
 
-| Fluent API | Ngữ nghĩa | Dịch vụ Couchbase |
+| Fluent API | Semantics | Couchbase Service |
 | --- | --- | --- |
-| `findById(T.class).one(id)` | Lấy document theo ID | KV |
-| `existsById(T.class).one(id)` | Kiểm tra ID có tồn tại | KV |
-| `insertById(T.class).one(entity)` | Chỉ tạo document mới; lỗi nếu ID đã có | KV |
-| `upsertById(T.class).one(entity)` | Tạo mới hoặc ghi đè document cùng ID | KV |
-| `replaceById(T.class).one(entity)` | Thay document hiện có; lỗi nếu ID không tồn tại | KV |
-| `removeById(T.class).one(id)` | Xóa theo ID | KV |
-| `findByQuery(T.class).matching(query).all()` | Lọc tập document theo điều kiện | Query Service (SQL++) |
-| `mutateInById(T.class)...one(entity)` | Sửa các đường dẫn JSON được chọn | KV / sub-document |
+| `findById(T.class).one(id)` | Retrieve a document by ID | KV |
+| `existsById(T.class).one(id)` | Check whether an ID exists | KV |
+| `insertById(T.class).one(entity)` | Create a new document only; fails if ID already exists | KV |
+| `upsertById(T.class).one(entity)` | Create new or overwrite document with the same ID | KV |
+| `replaceById(T.class).one(entity)` | Replace an existing document; fails if ID does not exist | KV |
+| `removeById(T.class).one(id)` | Delete by ID | KV |
+| `findByQuery(T.class).matching(query).all()` | Filter a set of documents by condition | Query Service (SQL++) |
+| `mutateInById(T.class)...one(entity)` | Modify selected JSON paths | KV / sub-document |
 
-**Hai phân biệt dễ nhầm:**
+**Two easily confused distinctions:**
 
-1. `insert` và `upsert` khác nhau về điều kiện tồn tại: nếu tạo đơn hàng mới mà vô tình trùng ID, `insert` giúp phát hiện lỗi, trong khi `upsert` có thể ghi đè.
-2. `save(entity)` là phương thức thuận tiện có hành vi phụ thuộc trạng thái `@Version` và ngữ cảnh giao dịch: với entity có `@Version` chưa có CAS, nó thường thực hiện `insert`; với CAS đã có, nó thực hiện `replace` để kiểm soát cạnh tranh; với entity không có version ngoài giao dịch, thường là `upsert`. Vì vậy, khi cần bảo đảm không ghi đè ID, hãy chọn `insertById` tường minh.
+1. `insert` and `upsert` differ on existence conditions: if creating a new order and an ID accidentally collides, `insert` detects the error, whereas `upsert` may overwrite it.
+2. `save(entity)` is a convenience method whose behavior depends on the `@Version` state and transaction context: for an entity with `@Version` that has no CAS yet, it typically performs `insert`; with an existing CAS, it performs `replace` for concurrency control; for an entity without version outside a transaction, it is typically `upsert`. Therefore, when you need to guarantee an ID will not be overwritten, explicitly choose `insertById`.
 
-## 4. Xây dựng lớp service với CouchbaseOperations
+## 4. Building a Service Class with CouchbaseOperations
 
-Sử dụng constructor injection để phụ thuộc vào giao diện. Ví dụ sau dùng entity ở phần 2:
+Use constructor injection to depend on the interface. The following example uses the entity from section 2:
 
 ```java
 import java.util.List;
@@ -201,30 +201,30 @@ public class OrderDocumentService {
         this.operations = operations;
     }
 
-    // Insert bảo đảm không âm thầm ghi đè đơn hàng đã tồn tại.
+    // Insert guarantees not silently overwriting an existing order.
     public OrderDocument create(OrderDocument order) {
         return operations.insertById(OrderDocument.class).one(order);
     }
 
-    // Truy cập KV bằng ID, không đòi hỏi chỉ mục SQL++.
+    // KV access by ID, does not require a SQL++ index.
     public OrderDocument findById(String id) {
         return operations.findById(OrderDocument.class).one(id);
     }
 
-    // @Version lấy CAS từ lần đọc; save dùng CAS để ngăn lost update.
+    // @Version captures CAS from the read; save uses CAS to prevent lost updates.
     public OrderDocument changeStatus(String id, String newStatus) {
         OrderDocument current =
                 operations.findById(OrderDocument.class).one(id);
 
         if (current == null) {
-            throw new NoSuchElementException("Không tìm thấy đơn: " + id);
+            throw new NoSuchElementException("Order not found: " + id);
         }
 
         current.setStatus(newStatus);
         return operations.save(current);
     }
 
-    // Cần chỉ mục thích hợp vì được thực hiện qua SQL++.
+    // Requires an appropriate index because it executes via SQL++.
     public List<OrderDocument> findPaidByCustomer(String customerId) {
         Query query = Query.query(
                 QueryCriteria.where("customerId").is(customerId)
@@ -242,7 +242,7 @@ public class OrderDocumentService {
 }
 ```
 
-Ví dụ gọi service:
+Example service invocation:
 
 ```java
 OrderDocument saved = service.create(
@@ -253,11 +253,11 @@ OrderDocument paid = service.changeStatus(saved.getId(), "PAID");
 List<OrderDocument> orders = service.findPaidByCustomer("customer::42");
 ```
 
-Để đọc và xác nhận tình trạng thực tế sau mỗi lệnh, cần có Couchbase Server đang hoạt động, bucket/collection được cấp quyền, và chỉ mục ở phần 2 đã `ONLINE`. Tùy tình huống, `findById` có thể không tìm thấy document: đừng giả định luôn nhận được entity hợp lệ. Với nghiệp vụ yêu cầu tồn tại, chuyển thành `404` hoặc ngoại lệ ứng dụng phù hợp ở ranh giới API.
+To read and verify the actual state after each command, you need a running Couchbase Server, an authorized bucket/collection, and the index from section 2 in the `ONLINE` state. Depending on the situation, `findById` may not find a document: do not assume you will always receive a valid entity. For business logic requiring existence, translate it to a `404` or an appropriate application exception at the API boundary.
 
-### Chọn scope và collection theo thao tác
+### Selecting Scope and Collection Per Operation
 
-Khi cần truy cập một collection khác với annotation hoặc cấu hình, có thể chỉ rõ bằng fluent API:
+When you need to access a different collection from the annotation or configuration, you can specify it explicitly via the fluent API:
 
 ```java
 OrderDocument archived = operations
@@ -267,15 +267,15 @@ OrderDocument archived = operations
         .one("order::1001");
 ```
 
-Ví dụ này **chỉ có thể chạy** khi scope `archive` và collection `orders` thực sự tồn tại, có quyền đọc và chứa document tương ứng. Trong ứng dụng đa tenant, phải kiểm soát tập scope/collection được phép chọn, tránh để dữ liệu đầu vào HTTP chỉ định tùy ý vị trí lưu.
+This example **can only run** when the `archive` scope and `orders` collection actually exist, have read permissions, and contain the corresponding document. In multi-tenant applications, you must control the set of allowed scopes/collections to prevent HTTP input data from arbitrarily specifying storage locations.
 
-Thứ tự ưu tiên khai báo vị trí nhìn chung là: tùy chọn `inScope()/inCollection()` trên từng fluent operation, sau đó đến cấu hình/annotation thích hợp ở cấp repository, entity và cấu hình chung. Kiểm tra quy tắc ưu tiên của phiên bản Spring Data đang dùng khi phối hợp nhiều nguồn cấu hình.
+The location declaration precedence order is generally: `inScope()/inCollection()` options on each fluent operation, followed by appropriate configuration/annotations at the repository, entity, and global configuration levels. Check the precedence rules for the specific Spring Data version in use when combining multiple configuration sources.
 
-## 5. KV và SQL++ khác nhau như thế nào?
+## 5. How Do KV and SQL++ Differ?
 
-Một lệnh `findById` truy cập trực tiếp document bằng key trong đúng collection. Nó thường có độ trễ thấp và **không cần secondary index**. Ngược lại, `findByQuery` truy vấn nhiều document qua Query Service, thường được biên dịch thành SQL++ (trước đây gọi là N1QL), nên phải thiết kế chỉ mục phù hợp với điều kiện lọc và sắp xếp.
+A `findById` command directly accesses the document by key in the exact collection. It typically has low latency and **does not require a secondary index**. Conversely, `findByQuery` queries multiple documents via the Query Service, usually compiled into SQL++ (formerly called N1QL), so an index matching the filter and sort conditions must be designed.
 
-Ví dụ SQL++ tương đương về ý tưởng với truy vấn `findPaidByCustomer` (bỏ qua các điều kiện metadata Spring Data có thể tự thêm):
+Conceptual SQL++ equivalent of the `findPaidByCustomer` query (omitting metadata conditions that Spring Data may automatically add):
 
 ```sql
 SELECT o.*
@@ -285,16 +285,16 @@ WHERE o.customerId = "customer::42"
 LIMIT 50;
 ```
 
-Những khác biệt cần nhớ:
+Differences to remember:
 
-- Truy vấn `QueryCriteria` hoạt động trên tên thuộc tính theo cơ chế mapping của Spring Data; tránh tự nối giá trị người dùng vào câu SQL++.
-- Với truy vấn do Spring Data tạo, điều kiện phân biệt loại entity (ví dụ trường metadata kiểu `_class`) có thể được thêm vào. Phải xem câu query thực tế và dùng `EXPLAIN` để bảo đảm chỉ mục phù hợp.
-- Chỉ mục vừa khai báo trên `(customerId, status)` là ví dụ khởi đầu, không bảo đảm tối ưu cho mọi truy vấn. Nếu lọc, sắp xếp và tập document thay đổi, cần đo latency và xem query plan.
-- Sự thay đổi document qua KV có thể chưa lập tức xuất hiện trong kết quả SQL++ do cập nhật chỉ mục có độ trễ. Điều này khác với việc đọc trực tiếp chính document theo ID.
+- `QueryCriteria` queries operate on property names via Spring Data's mapping mechanism; avoid concatenating user input into SQL++ strings.
+- For Spring Data-generated queries, an entity type discriminator condition (such as a `_class`-style metadata field) may be added. You must inspect the actual query and use `EXPLAIN` to ensure an appropriate index is used.
+- The index declared above on `(customerId, status)` is a starting example and does not guarantee optimal performance for all queries. If filters, sorting, and document sets change, you need to measure latency and inspect the query plan.
+- Document modifications via KV may not immediately appear in SQL++ query results due to index update latency. This differs from reading the document directly by ID.
 
-### Scan consistency
+### Scan Consistency
 
-Nếu nghiệp vụ yêu cầu một truy vấn SQL++ thấy các ghi đã được lập chỉ mục tới thời điểm query bắt đầu, có thể yêu cầu mức nhất quán mạnh hơn cho scan:
+If business logic requires a SQL++ query to see writes indexed up to the moment the query starts, you can request a stronger scan consistency level:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -307,24 +307,24 @@ List<OrderDocument> freshView = operations
         .all();
 ```
 
-`REQUEST_PLUS` yêu cầu Query Service đợi index bắt kịp các mutation liên quan trước khi thực thi; có thể tăng latency và không thay thế transaction hay một ảnh chụp nhất quán cho toàn bộ chuỗi thao tác nghiệp vụ. Nếu chỉ cần ID cụ thể, đọc bằng KV thường đơn giản và phù hợp hơn.
+`REQUEST_PLUS` instructs the Query Service to wait for the index to catch up with relevant mutations before executing; this can increase latency and does not replace transactions or a consistent snapshot across an entire business operation sequence. If you only need a specific ID, reading via KV is usually simpler and more appropriate.
 
-## 6. Điều khiển ghi: CAS, durability, TTL
+## 6. Write Controls: CAS, Durability, TTL
 
-### 6.1. CAS và chống ghi đè mất cập nhật
+### 6.1. CAS and Preventing Lost Updates
 
-Giả sử hai tác vụ cùng đọc đơn hàng phiên bản A:
+Suppose two tasks concurrently read order version A:
 
-1. Tác vụ 1 đọc document có CAS A.
-2. Tác vụ 2 cũng đọc document có CAS A.
-3. Tác vụ 1 thay `status` và `save` thành công; CAS chuyển thành B.
-4. Tác vụ 2 cố `save` entity giữ CAS A; Couchbase phát hiện CAS cũ và Spring Data có thể ném `OptimisticLockingFailureException`.
+1. Task 1 reads the document with CAS A.
+2. Task 2 also reads the document with CAS A.
+3. Task 1 changes `status` and `save` succeeds; CAS becomes B.
+4. Task 2 attempts to `save` the entity holding CAS A; Couchbase detects the stale CAS and Spring Data may throw `OptimisticLockingFailureException`.
 
-`@Version` giúp tránh tình huống cập nhật sau âm thầm xóa thay đổi trước đó trong luồng đọc–sửa–ghi của entity. Cách xử lý xung đột nên là trả thông báo phù hợp hoặc đọc lại dữ liệu mới, tính toán lại nghiệp vụ rồi retry **toàn bộ** chuỗi thao tác với số lần giới hạn. Không nên chỉ retry lệnh ghi với trạng thái cũ.
+`@Version` helps prevent a later update from silently overwriting an earlier change in an entity read–modify–write flow. Conflict handling should return an appropriate message or re-read the fresh data, recompute the business logic, and then retry the **entire** operation sequence a bounded number of times. Do not simply retry the write command with stale state.
 
-Lưu ý: một lệnh `upsertById` không tự mang ý nghĩa “chỉ cập nhật nếu CAS không đổi”. Hãy chọn `save`/`replace` và kiểm soát version/CAS đúng với API sử dụng; với sub-document có thể cần tùy chọn CAS rõ ràng.
+Note: an `upsertById` command does not inherently mean "only update if CAS is unchanged". Choose `save`/`replace` and manage version/CAS properly according to the API used; for sub-document operations, explicit CAS options may be required.
 
-### 6.2. Durability: chờ độ bền ghi cao hơn khi cần
+### 6.2. Durability: Waiting for Higher Write Durability When Needed
 
 ```java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -336,24 +336,24 @@ OrderDocument durableOrder = operations
                 "order::1002", "customer::42", "NEW", 199_000L));
 ```
 
-`MAJORITY` yêu cầu phần lớn node Data Service xác nhận ghi theo mức độ bền của Couchbase. Tăng durability có thể tăng thời gian ghi; lựa chọn này cần bám vào yêu cầu kinh doanh, topology cluster và khả năng chịu lỗi. Có thể đặt giá trị mặc định trên annotation `@Document` hoặc chỉ ghi đè cho thao tác quan trọng.
+`MAJORITY` requires a majority of Data Service nodes to acknowledge the write according to Couchbase durability levels. Increasing durability can increase write latency; this choice should align with business requirements, cluster topology, and fault tolerance needs. You can set a default on the `@Document` annotation or override it only for critical operations.
 
-### 6.3. TTL: thời gian sống của document
+### 6.3. TTL: Document Time-to-Live
 
-TTL phù hợp với session tạm, token, dữ liệu cache có hạn dùng, nhưng thường **không** nên áp dụng tùy tiện cho đơn hàng hoặc chứng từ cần lưu giữ.
+TTL is appropriate for temporary sessions, tokens, or expirable cache data, but typically should **not** be applied arbitrarily to orders or records that must be retained.
 
-Có thể đặt TTL ngay tại entity dành cho dữ liệu tạm:
+You can set TTL directly on an entity meant for temporary data:
 
 ```java
-@Document(expiry = 1800)  // 1.800 giây = 30 phút
+@Document(expiry = 1800)  // 1,800 seconds = 30 minutes
 public class TemporaryDocument {
     @Id
     private String id;
-    // Các trường còn lại...
+    // Remaining fields...
 }
 ```
 
-Hoặc điều khiển hạn dùng khi ghi bằng fluent API cho loại entity thích hợp:
+Or control expiration at write time using the fluent API for the appropriate entity type:
 
 ```java
 operations.insertById(TemporaryDocument.class)
@@ -361,11 +361,11 @@ operations.insertById(TemporaryDocument.class)
         .one(temporaryDocument);
 ```
 
-Trên đây là hai cách thay thế để minh họa: `TemporaryDocument` và biến `temporaryDocument` cần được định nghĩa trong ứng dụng. Khi kết hợp TTL ở annotation, tùy chọn trên fluent operation và cấu hình mặc định bucket, hãy kiểm tra quy tắc ưu tiên thực tế, hành vi refresh expiry và chính sách lưu giữ dữ liệu.
+These are two alternative ways for illustration: `TemporaryDocument` and the `temporaryDocument` variable need to be defined in the application. When combining TTL on annotations, options on fluent operations, and bucket default settings, check the actual precedence rules, expiry refresh behavior, and data retention policies.
 
-## 7. Sub-document và giao dịch: khi nào cần thêm cơ chế?
+## 7. Sub-document and Transactions: When Are Additional Mechanisms Needed?
 
-Nếu chỉ cập nhật một vài trường của document JSON lớn, `mutateInById` có thể giảm dữ liệu truyền qua mạng và xử lý các thay đổi trong cùng một document một cách nguyên tử:
+If you only update a few fields of a large JSON document, `mutateInById` can reduce network payload size and process changes within the same document atomically:
 
 ```java
 OrderDocument partial = new OrderDocument();
@@ -377,13 +377,13 @@ operations.mutateInById(OrderDocument.class)
         .one(partial);
 ```
 
-Lệnh trên dùng đúng đường dẫn JSON `status`. Nó không có nghĩa mọi rule nghiệp vụ đều được bảo vệ; khi các tác vụ cùng sửa document, cần đánh giá sử dụng CAS với sub-document hoặc đưa kiểm tra vào quy trình phù hợp. Không nhầm tính nguyên tử của **một lệnh sub-document** với tính nguyên tử của **nhiều document**.
+The command above uses the exact JSON path `status`. It does not mean all business rules are protected; when concurrent tasks modify the document, evaluate using CAS with sub-document operations or incorporating checks into the appropriate workflow. Do not confuse the atomicity of **a single sub-document command** with **multi-document** atomicity.
 
-Ví dụ chuyển tiền qua hai ví hoặc cập nhật đơn hàng cùng tồn kho có thể cần Couchbase Transactions. Hai lệnh gọi Template liên tiếp mặc định **không** tạo thành một giao dịch nhiều document. Khi dùng transaction, phải theo API và yêu cầu cấu hình giao dịch của phiên bản Spring Data Couchbase/Couchbase Server đã triển khai, đồng thời xử lý retry và kết quả commit không chắc chắn theo khuyến nghị của SDK.
+For example, transferring money between two wallets or updating an order alongside inventory may require Couchbase Transactions. Two consecutive Template calls do **not** form a multi-document transaction by default. When using transactions, follow the transaction API and configuration requirements of the deployed Spring Data Couchbase/Couchbase Server version, while handling retries and ambiguous commit results per SDK recommendations.
 
-## 8. ReactiveCouchbaseTemplate: cùng ý tưởng, khác mô hình thực thi
+## 8. ReactiveCouchbaseTemplate: Same Concepts, Different Execution Model
 
-Ở ứng dụng Reactor/WebFlux, `ReactiveCouchbaseOperations` cho phép ghép các thao tác không chặn:
+In Reactor/WebFlux applications, `ReactiveCouchbaseOperations` enables composing non-blocking operations:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseOperations;
@@ -402,39 +402,39 @@ public class ReactiveOrderReader {
 }
 ```
 
-Với reactive API, việc gọi phương thức trả về `Mono` chỉ xây dựng pipeline; thao tác xảy ra khi có subscriber. Tránh gọi `block()` trong luồng xử lý non-blocking. Đồng thời, không tự giả định hai lần subscribe sẽ dùng lại một kết quả I/O nếu pipeline chưa có cơ chế chia sẻ hoặc cache phù hợp.
+With the reactive API, calling a method returning `Mono` only builds the pipeline; the operation executes when there is a subscriber. Avoid calling `block()` inside non-blocking processing threads. Also, do not assume that two subscriptions will reuse a single I/O result if the pipeline does not yet have an appropriate sharing or caching mechanism.
 
-Không nên chọn reactive chỉ vì kỳ vọng mọi truy vấn nhanh hơn. Lợi ích chủ yếu là khả năng xử lý nhiều tác vụ I/O đồng thời với ít thread bị chặn; cần cân nhắc toàn bộ kiến trúc ứng dụng, tài nguyên và công cụ quan sát vận hành.
+Do not choose reactive solely expecting every query to be faster. Its primary benefit is the ability to handle many concurrent I/O tasks with fewer blocked threads; consider the overall application architecture, resources, and operational observability tools.
 
-## 9. Lỗi phổ biến và cách chẩn đoán
+## 9. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| `findById` không tìm thấy nhưng JSON có trong Couchbase | Sai ID, bucket, scope, collection hoặc quyền | In ra context được chọn, kiểm tra key đúng byte và quyền truy cập |
-| `findByQuery` báo thiếu index hoặc chậm | Thiếu secondary index, index chưa `ONLINE`, query plan quét rộng | Tạo/điều chỉnh index theo WHERE/ORDER BY; chạy `EXPLAIN` |
-| Vừa ghi KV nhưng SQL++ chưa thấy dữ liệu | Index cập nhật bất đồng bộ | Chọn `REQUEST_PLUS` cho truy vấn yêu cầu; cân nhắc KV khi biết ID |
-| Ghi bị `OptimisticLockingFailureException` | CAS đã đổi vì thao tác song song | Đọc lại, áp dụng lại thay đổi hợp lệ, retry có giới hạn |
-| Tạo ID trùng làm mất dữ liệu | Dùng `upsert` khi yêu cầu tạo mới | Dùng `insertById` và xử lý lỗi ID đã tồn tại |
-| Document tự biến mất | TTL ở entity, operation hoặc bucket | Kiểm tra expiry policy và thời điểm mutation |
-| Ghi tăng độ trễ | Durability cao, mạng, cluster hoặc index/workload quá tải | Đo p95/p99, xác định mức durability cần thiết, theo dõi node |
-| Service sử dụng `CouchbaseTemplate` khó thay bằng mock | Phụ thuộc trực tiếp vào lớp triển khai | Inject `CouchbaseOperations`, thử qua test tích hợp khi cần hành vi thực tế |
+| `findById` returns nothing even though JSON exists in Couchbase | Wrong ID, bucket, scope, collection, or permissions | Print the selected context, verify exact byte-for-byte key and access permissions |
+| `findByQuery` reports missing index or is slow | Missing secondary index, index not `ONLINE`, wide scan query plan | Create/adjust index for WHERE/ORDER BY; run `EXPLAIN` |
+| Just wrote via KV but SQL++ does not see the data yet | Asynchronous index updates | Choose `REQUEST_PLUS` for queries that require it; consider KV when ID is known |
+| Write fails with `OptimisticLockingFailureException` | CAS changed due to concurrent operation | Re-read, re-apply valid changes, perform bounded retry |
+| Duplicate ID creation causes data loss | Used `upsert` when creating new records was intended | Use `insertById` and handle the ID-already-exists error |
+| Document disappears on its own | TTL on entity, operation, or bucket | Check expiry policy and mutation timestamp |
+| Write latency increases | High durability, network, cluster, or overloaded index/workload | Measure p95/p99, determine required durability level, monitor nodes |
+| Service using `CouchbaseTemplate` is hard to mock | Direct dependency on the implementation class | Inject `CouchbaseOperations`, test via integration tests when real behavior is needed |
 
-**Checklist vận hành:** Theo dõi độ trễ KV và SQL++ riêng; số lỗi CAS/retry; thời gian chờ index; timeout và durability; các lệnh `EXPLAIN` của query quan trọng. Khi xử lý lỗi, ưu tiên sử dụng hệ phân cấp `DataAccessException` của Spring để phân loại lỗi nghiệp vụ so với lỗi kết nối tạm thời. Tránh log mật khẩu hoặc toàn bộ payload chứa dữ liệu nhạy cảm.
+**Operations checklist:** Monitor KV and SQL++ latencies separately; CAS error/retry counts; index wait times; timeouts and durability; `EXPLAIN` plans for critical queries. When handling errors, prefer using Spring's `DataAccessException` hierarchy to classify business errors versus transient connection failures. Avoid logging passwords or full payloads containing sensitive data.
 
-## 10. Bài thực hành đề xuất
+## 10. Recommended Hands-On Practice
 
-Trong một dự án Spring Boot đã kết nối Couchbase, hãy thực hiện lần lượt:
+In a Spring Boot project connected to Couchbase, perform these steps in order:
 
-1. Tạo `appdata.commerce.orders` và index trên `customerId`, `status`. Xác nhận index `ONLINE`.
-2. Dùng `insertById` tạo `order::1001`, sau đó thử tạo lại cùng ID. Ghi nhận khác biệt với `upsertById`.
-3. Dùng `findById` lấy đơn, cập nhật trạng thái bằng `save`, rồi lọc đơn `PAID` bằng `findByQuery`.
-4. Chạy hai tác vụ đọc cùng document trước khi cùng ghi; ghi nhận việc `@Version` ngăn lost update bằng lỗi xung đột CAS.
-5. So sánh query scan consistency mặc định và `REQUEST_PLUS` trong bài kiểm thử vừa ghi KV xong thì tìm bằng SQL++, đồng thời đo độ trễ và quan sát query plan.
-6. Tạo loại document tạm có TTL ngắn để quan sát expiry. Chỉ dùng dữ liệu thử nghiệm.
+1. Create `appdata.commerce.orders` and an index on `customerId`, `status`. Verify the index is `ONLINE`.
+2. Use `insertById` to create `order::1001`, then try creating the same ID again. Note the difference compared to `upsertById`.
+3. Use `findById` to retrieve the order, update its status with `save`, then filter `PAID` orders using `findByQuery`.
+4. Run two tasks that read the same document before both write to it; observe how `@Version` prevents lost updates via a CAS conflict error.
+5. Compare default query scan consistency and `REQUEST_PLUS` in a test that writes via KV and immediately queries via SQL++, while measuring latency and observing the query plan.
+6. Create a temporary document type with a short TTL to observe expiry. Use test data only.
 
-**Tiêu chí tự kiểm tra:** Giải thích được vì sao đọc theo ID không cần index, khi nào `insert` an toàn hơn `upsert`, tại sao `@Version` không phải version counter tự tăng, và vì sao hai lệnh Template liên tiếp không tự trở thành transaction.
+**Self-check criteria:** Explain why reading by ID does not require an index, when `insert` is safer than `upsert`, why `@Version` is not an auto-incrementing version counter, and why two consecutive Template commands do not automatically become a transaction.
 
-## Tài liệu chính thức để tra cứu thêm
+## Official Documentation for Further Reference
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
 - [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html).
@@ -442,4 +442,4 @@ Trong một dự án Spring Boot đã kết nối Couchbase, hãy thực hiện 
 - [Javadoc — CouchbaseOperations](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/CouchbaseOperations.html).
 - [Javadoc — QueryCriteria](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/QueryCriteria.html).
 
-> Các đoạn mã sử dụng phong cách fluent API của Spring Data Couchbase hiện đại. Khi tích hợp vào dự án, đối chiếu Javadoc đúng phiên bản dependency đang khóa, tên bucket/scope/collection và quyền Couchbase thực tế.
+> The code snippets use the modern fluent API style of Spring Data Couchbase. When integrating into a project, cross-reference the Javadoc for your exact locked dependency version, actual bucket/scope/collection names, and Couchbase permissions.

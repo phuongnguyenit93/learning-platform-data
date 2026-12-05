@@ -1,40 +1,40 @@
-# Tích hợp ConfigMap, Secret hoặc configtree: ranh giới với module Kubernetes
+# Integrating ConfigMap, Secret, or configtree: Boundaries with the Kubernetes Module
 
-Ứng dụng Spring Boot chạy trên Kubernetes có thể nhận cấu hình từ nhiều nơi: Spring Cloud Config Server, Kubernetes ConfigMap, Kubernetes Secret, biến môi trường và file được mount vào container. Những cơ chế này có thể cùng tồn tại, nhưng cần xác định rõ nguồn nào chịu trách nhiệm cho từng nhóm thuộc tính và Spring Boot nạp chúng theo cách nào.
+A Spring Boot application running on Kubernetes can receive configuration from multiple places: Spring Cloud Config Server, Kubernetes ConfigMap, Kubernetes Secret, environment variables, and files mounted into the container. These mechanisms can coexist, provided you clearly define which source owns each group of properties and how Spring Boot loads them.
 
-Điểm cần phân biệt là **Kubernetes cung cấp và mount dữ liệu**, còn **Spring Boot/Spring Cloud chuyển dữ liệu đó thành cấu hình ứng dụng**. `configtree:` là một cơ chế Config Data của Spring Boot để đọc file theo dạng mỗi file tương ứng một property; nó không phải Config Server backend và cũng không tự theo dõi thay đổi của volume. Spring Cloud Kubernetes Config là một integration riêng để đọc ConfigMap/Secret qua Kubernetes API. Spring Cloud Config Client lại đọc remote `Environment` từ Config Server.
+The key distinction is that **Kubernetes supplies and mounts data**, while **Spring Boot/Spring Cloud turns that data into application configuration**. `configtree:` is a Spring Boot Config Data mechanism for reading files where each file corresponds to one property; it is not a Config Server backend and does not automatically watch volume changes. Spring Cloud Kubernetes Config is a separate integration for reading ConfigMaps/Secrets through the Kubernetes API. Spring Cloud Config Client, meanwhile, reads a remote `Environment` from Config Server.
 
-## 1. Ba đường đưa cấu hình từ Kubernetes vào Spring
+## 1. Three Ways to Bring Configuration from Kubernetes into Spring
 
-Có ba cách thường gặp:
+There are three common approaches:
 
-| Cách | Cơ chế | Khi phù hợp |
+| Approach | Mechanism | When Appropriate |
 |---|---|---|
-| Mount ConfigMap/Secret thành file rồi dùng `configtree:` | Kubelet mount dữ liệu vào filesystem; Spring Boot ánh xạ tên file thành property key. | Secret dạng file hoặc từng property riêng, muốn tránh đọc Kubernetes API trực tiếp từ ứng dụng. |
-| Đọc file cấu hình YAML/properties được mount | Kubernetes mount một file cấu hình; Spring Boot nạp file qua Config Data `file:` hoặc location phù hợp. | ConfigMap chứa tài liệu `application.yaml`/`.properties` hoàn chỉnh. |
-| Spring Cloud Kubernetes Config | Spring Cloud Kubernetes đọc ConfigMap/Secret qua Kubernetes API và tạo property source. | Muốn ứng dụng lấy cấu hình theo ConfigMap/Secret và dùng cơ chế integration/watch của Spring Cloud Kubernetes. |
+| Mount ConfigMap/Secret as files and use `configtree:` | Kubelet mounts data into the filesystem; Spring Boot maps filenames to property keys. | File-based secrets or individual properties, when you want to avoid calling the Kubernetes API directly from the application. |
+| Read mounted YAML/properties configuration files | Kubernetes mounts a configuration file; Spring Boot loads the file via Config Data `file:` or an appropriate location. | ConfigMap contains a complete `application.yaml`/`.properties` document. |
+| Spring Cloud Kubernetes Config | Spring Cloud Kubernetes reads ConfigMaps/Secrets via the Kubernetes API and creates property sources. | You want the application to fetch configuration by ConfigMap/Secret and use Spring Cloud Kubernetes' integration/watch mechanisms. |
 
-Ngoài ra, ứng dụng có thể nhận giá trị qua environment variables từ `env`, `envFrom`, `configMapKeyRef` hoặc `secretKeyRef`. Khi đó Spring Boot dùng các biến môi trường như một nguồn cấu hình tiêu chuẩn.
+Additionally, the application can receive values via environment variables from `env`, `envFrom`, `configMapKeyRef`, or `secretKeyRef`. In that case, Spring Boot consumes environment variables as a standard configuration source.
 
-Không nhầm các cách này với Spring Cloud Config Server. Config Server cung cấp cấu hình remote theo application/profile/label; Kubernetes ConfigMap/Secret là đối tượng của cluster; `configtree:` chỉ đọc file trong filesystem của process.
+Do not confuse these approaches with Spring Cloud Config Server. Config Server provides remote configuration by application/profile/label; Kubernetes ConfigMaps/Secrets are cluster objects; `configtree:` merely reads files on the process filesystem.
 
-## 2. Ranh giới trách nhiệm giữa Config Server và Kubernetes
+## 2. Responsibility Boundaries Between Config Server and Kubernetes
 
-Một cách phân chia phổ biến:
+A common division of responsibilities:
 
-- **Spring Cloud Config Server:** cấu hình dùng chung nhiều môi trường, cấu hình nghiệp vụ theo application/profile, revision/label, review qua Git và quy trình phát hành tập trung.
-- **ConfigMap:** tham số triển khai gắn với Kubernetes như tên service, namespace logic, cờ vận hành theo cluster, cấu hình không nhạy cảm hoặc file cấu hình được mount.
-- **Secret:** credential, password, token, certificate hoặc private key cần được cấp vào workload qua cơ chế quản lý secret.
-- **Spring Boot Config Data:** nạp và phân giải property từ Config Server, file, configtree và environment.
-- **Spring Cloud Kubernetes:** integration đọc Kubernetes API khi ứng dụng cần lấy ConfigMap/Secret trực tiếp và có quyền RBAC tương ứng.
+- **Spring Cloud Config Server:** configuration shared across multiple environments, business configuration per application/profile, revisions/labels, PR reviews via Git, and centralized release workflows.
+- **ConfigMap:** Kubernetes-bound deployment parameters such as service names, logical namespaces, cluster-level operational flags, non-sensitive config, or mounted config files.
+- **Secret:** credentials, passwords, tokens, certificates, or private keys delivered to workloads via secret management mechanisms.
+- **Spring Boot Config Data:** loads and resolves properties from Config Server, files, configtree, and environment.
+- **Spring Cloud Kubernetes:** integration reading the Kubernetes API when an application needs to fetch ConfigMaps/Secrets directly and holds matching RBAC permissions.
 
-Ví dụ, ConfigMap có thể chứa URL của Config Server và tên profile; Config Server cung cấp timeout, retry policy và cấu hình nghiệp vụ; Kubernetes Secret mount database password vào `/run/secrets`; Spring Boot dùng `configtree:` để bind password vào `DataSource`.
+For instance, a ConfigMap can hold the Config Server URL and profile name; Config Server supplies timeouts, retry policies, and business configuration; a Kubernetes Secret mounts the database password into `/run/secrets`; Spring Boot uses `configtree:` to bind the password into `DataSource`.
 
-Điều quan trọng là không để cùng một property có hai nguồn chủ sở hữu không rõ ràng. Nếu `app.payment.timeout` vừa được sửa trong Git Config Server vừa được ghi trong ConfigMap, reviewer và người vận hành phải biết nguồn nào thắng và ai có quyền thay đổi.
+Crucially, never let the same property have two ambiguous owners. If `app.payment.timeout` is edited both in the Git Config Server and in a ConfigMap, reviewers and operators must know which source wins and who is authorized to change it.
 
-## 3. ConfigMap: dữ liệu không nhạy cảm
+## 3. ConfigMap: Non-Sensitive Data
 
-ConfigMap lưu dữ liệu cấu hình không nhạy cảm dưới dạng key/value hoặc file. Ví dụ:
+A ConfigMap stores non-sensitive configuration data as key/value pairs or files. Example:
 
 ```yaml
 apiVersion: v1
@@ -47,7 +47,7 @@ data:
   FEATURE_STATUS_ENDPOINT: "true"
 ```
 
-Có thể đưa key thành environment variable trong Pod:
+Keys can be injected as environment variables in a Pod:
 
 ```yaml
 envFrom:
@@ -55,7 +55,7 @@ envFrom:
       name: orders-runtime
 ```
 
-Hoặc chỉ lấy một key:
+Or inject a single key:
 
 ```yaml
 env:
@@ -66,13 +66,13 @@ env:
         key: APP_REGION
 ```
 
-Spring Boot có thể ánh xạ `APP_REGION` thành property `app.region` theo relaxed binding. Tên key và biến môi trường cần tuân theo quy tắc đặt tên hợp lệ của Kubernetes và Spring Boot.
+Spring Boot can map `APP_REGION` to property `app.region` via relaxed binding. Key names and environment variables must comply with valid naming rules for both Kubernetes and Spring Boot.
 
-ConfigMap phù hợp với dữ liệu không bí mật. Không đưa password, token, private key hoặc credential vào ConfigMap chỉ vì nó dễ mount hơn Secret.
+ConfigMaps are suited for non-secret data. Do not place passwords, tokens, private keys, or credentials inside a ConfigMap merely because it is easier to mount than a Secret.
 
-## 4. Secret: dữ liệu nhạy cảm và giới hạn bảo vệ
+## 4. Secret: Sensitive Data and Protection Boundaries
 
-Kubernetes Secret được thiết kế để phân phối dữ liệu nhạy cảm đến Pod. Ví dụ cấu trúc manifest:
+Kubernetes Secrets are designed to distribute sensitive data to Pods. Example manifest structure:
 
 ```yaml
 apiVersion: v1
@@ -86,15 +86,15 @@ stringData:
   spring.datasource.password: <injected-by-secret-pipeline>
 ```
 
-Giá trị trong ví dụ là placeholder. Không commit password thật vào manifest, Git hoặc tài liệu. Hãy tạo Secret qua secret manager, External Secrets Operator, sealed/encrypted secret workflow hoặc pipeline được tổ chức phê duyệt.
+Values in the example are placeholders. Never commit real passwords into manifests, Git, or documentation. Create Secrets through a secret manager, External Secrets Operator, sealed/encrypted secret workflows, or an organization-approved pipeline.
 
-Kubernetes Secret không tự động đồng nghĩa với dữ liệu đã được mã hóa ở mọi nơi. Trường `data` trong API manifest được biểu diễn bằng Base64; Base64 là encoding, không phải encryption. Cần cấu hình encryption at rest cho etcd, RBAC tối thiểu, bảo vệ backup và hạn chế quyền đọc Secret.
+A Kubernetes Secret does not automatically imply data is encrypted everywhere. The `data` field in API manifests is represented in Base64; Base64 is encoding, not encryption. You must configure encryption at rest for etcd, least-privilege RBAC, protected backups, and restricted Secret read access.
 
-Chỉ cấp quyền truy cập Secret cho service account cần dùng. Tránh quyền `list`/`watch` trên tất cả Secret trong mọi namespace nếu workload chỉ cần một Secret cụ thể.
+Grant Secret access only to the service accounts that require it. Avoid granting `list`/`watch` permissions across all Secrets in every namespace if a workload only needs one specific Secret.
 
-## 5. Mount ConfigMap hoặc Secret thành file
+## 5. Mounting ConfigMap or Secret as Files
 
-Pod có thể mount ConfigMap và Secret thành volume chỉ đọc:
+A Pod can mount ConfigMaps and Secrets as read-only volumes:
 
 ```yaml
 spec:
@@ -117,15 +117,15 @@ spec:
         secretName: orders-database
 ```
 
-Mỗi key trong ConfigMap/Secret thường trở thành một file trong mount directory. Ví dụ key `spring.datasource.password` tạo file cùng tên, nội dung file là giá trị tương ứng.
+Each key in the ConfigMap/Secret typically becomes a file inside the mount directory. For example, key `spring.datasource.password` creates a file of the same name whose content is the corresponding value.
 
-Khi dùng `subPath` để mount một file đơn lẻ, cần lưu ý cập nhật ConfigMap/Secret không được phản ánh vào mount đó theo cơ chế cập nhật volume thông thường. Với volume mount cả thư mục, kubelet có thể cập nhật nội dung sau một khoảng trễ; ứng dụng vẫn cần cơ chế đọc lại nếu muốn dùng giá trị mới.
+When using `subPath` to mount a single file, note that updates to the ConfigMap/Secret are not propagated to that mount via normal volume update mechanisms. With full-directory volume mounts, kubelet may update file contents after a delay; the application still needs a reload mechanism if it wants to adopt the new values.
 
-## 6. Dùng configtree: mỗi file là một property
+## 6. Using configtree: Each File Is One Property
 
-Spring Boot Config Data hỗ trợ location `configtree:` để đọc cấu hình từ một cây thư mục. Tên file được dùng làm property key, nội dung file là property value.
+Spring Boot Config Data supports the `configtree:` location to read configuration from a directory tree. Each filename is used as the property key, and the file content is the property value.
 
-Ví dụ thư mục được mount:
+Example mounted directory:
 
 ```text
 /run/secrets/
@@ -133,7 +133,7 @@ Ví dụ thư mục được mount:
 └── spring.datasource.password
 ```
 
-Khai báo trong `application.yml`:
+Declaration in `application.yml`:
 
 ```yaml
 spring:
@@ -141,7 +141,7 @@ spring:
     import: "configtree:/run/secrets/"
 ```
 
-Hoặc dùng optional khi thư mục thực sự được phép vắng mặt:
+Or use optional when the directory is genuinely permitted to be absent:
 
 ```yaml
 spring:
@@ -149,7 +149,7 @@ spring:
     import: "optional:configtree:/run/secrets/"
 ```
 
-Khi đó Spring có thể phân giải:
+Spring can then resolve:
 
 ```java
 @ConfigurationProperties(prefix = "spring.datasource")
@@ -160,13 +160,13 @@ public class DatabaseProperties {
 }
 ```
 
-`configtree:` rất phù hợp với secret mount vì ứng dụng đọc nội dung file mà không cần tự gọi Kubernetes API. Nó không tự mã hóa file, không xác minh nguồn Secret và không tự refresh bean khi volume thay đổi; các trách nhiệm đó thuộc về Kubernetes/platform và cơ chế reload của ứng dụng.
+`configtree:` is well suited for mounted secrets because the application reads file contents without calling the Kubernetes API itself. It does not encrypt files, verify Secret provenance, or automatically refresh beans when the volume changes; those responsibilities belong to Kubernetes/the platform and the application's reload mechanism.
 
-### Cẩn thận với file application.yaml
+### Watch Out for application.yaml Files
 
-`configtree:` không parse nội dung file `application.yaml` thành nhiều property. Nếu thư mục có file tên `application.yaml`, configtree coi `application.yaml` là tên một property key và nội dung file là giá trị của key đó.
+`configtree:` does not parse an `application.yaml` file into multiple properties. If the directory contains a file named `application.yaml`, configtree treats `application.yaml` as a single property key and the entire file content as that key's value.
 
-Nếu ConfigMap mount một tài liệu YAML hoàn chỉnh, hãy nạp nó như file Config Data thông thường, ví dụ:
+If a ConfigMap mounts a complete YAML document, load it as a standard Config Data file, for example:
 
 ```yaml
 spring:
@@ -174,11 +174,11 @@ spring:
     import: "optional:file:/etc/orders-config/application.yaml"
 ```
 
-Hãy phân biệt rõ: **configtree = tên file trở thành property key**; **file import = nội dung YAML/properties được parse như tài liệu cấu hình**.
+Keep the distinction clear: **configtree = filename becomes property key**; **file import = YAML/properties contents are parsed as a configuration document**.
 
-## 7. Dùng environment variables từ ConfigMap hoặc Secret
+## 7. Using Environment Variables from ConfigMap or Secret
 
-Kubernetes có thể inject một key từ Secret thành environment variable:
+Kubernetes can inject a key from a Secret as an environment variable:
 
 ```yaml
 env:
@@ -189,15 +189,15 @@ env:
         key: spring.datasource.password
 ```
 
-Spring Boot relaxed binding ánh xạ `SPRING_DATASOURCE_PASSWORD` đến `spring.datasource.password`. Cách này đơn giản với một số property phẳng, nhưng giá trị nằm trong môi trường process và có thể xuất hiện qua diagnostic/process inspection nếu hệ thống không kiểm soát chặt.
+Spring Boot relaxed binding maps `SPRING_DATASOURCE_PASSWORD` to `spring.datasource.password`. This approach is simple for a handful of flat properties, though values reside in the process environment and may surface through diagnostics/process inspection if the system is not tightly locked down.
 
-Environment variable được inject lúc container khởi động. Khi Secret thay đổi, process đang chạy không tự nhận giá trị environment mới; cần tạo Pod/container mới để nhận giá trị mới. Nếu cần file-based secret rotation, volume mount và configtree có thể phù hợp hơn, nhưng ứng dụng vẫn cần reload hoặc restart để áp dụng.
+Environment variables are injected at container startup. When a Secret changes, a running process does not automatically receive the new environment value; a new Pod/container must be created to pick up the updated value. If file-based secret rotation is needed, volume mounts and configtree may fit better, though the application still needs a reload or restart to apply them.
 
-## 8. Spring Cloud Kubernetes Config đọc ConfigMap/Secret qua API
+## 8. Spring Cloud Kubernetes Config Reading ConfigMap/Secret via API
 
-Spring Cloud Kubernetes cung cấp integration để ứng dụng đọc ConfigMap và Secret từ Kubernetes API. Cơ chế này khác với volume mount/configtree: application dùng Kubernetes client và service account identity để truy vấn object trong namespace được cấp quyền.
+Spring Cloud Kubernetes provides an integration for applications to read ConfigMaps and Secrets from the Kubernetes API. This differs from volume mounts/configtree: the application uses a Kubernetes client and service account identity to query objects inside authorized namespaces.
 
-Ở các phiên bản Spring Cloud Kubernetes hỗ trợ Config Data API, ứng dụng có thể dùng import dạng:
+In Spring Cloud Kubernetes versions supporting the Config Data API, an application can use an import such as:
 
 ```yaml
 spring:
@@ -213,26 +213,26 @@ spring:
         enabled: true
 ```
 
-Đây là ví dụ định hướng. Cách bật đọc Secret qua API, tên thuộc tính như `enabled`/`enableApi`, cấu trúc `sources`, namespace mặc định và watch/reload có thể thay đổi theo phiên bản Spring Cloud Kubernetes. Hãy kiểm tra reference documentation của đúng release train trước khi đưa cấu hình vào production.
+This is a directional example. How Secret API reading is enabled, property names such as `enabled`/`enableApi`, `sources` structure, default namespaces, and watch/reload behavior can vary across Spring Cloud Kubernetes versions. Check the reference documentation for your exact release train before deploying to production.
 
-Với API mode, service account cần RBAC cho đúng resource và namespace. Đọc ConfigMap và đọc Secret là hai quyền khác nhau; chỉ bật Secret API nếu ứng dụng thực sự cần và đã được cấp quyền. Nếu chỉ mount Secret thành file rồi dùng configtree, ứng dụng thường không cần quyền gọi API để đọc Secret đó.
+In API mode, the service account needs RBAC permissions for the exact resources and namespaces. Reading ConfigMaps and reading Secrets are separate permissions; enable the Secret API only if the application genuinely requires it and has been granted access. When simply mounting Secrets as files and using configtree, the application usually does not need API permissions to read that Secret.
 
-## 9. Chọn giữa Config Server, ConfigMap/Secret API và configtree
+## 9. Choosing Between Config Server, ConfigMap/Secret API, and configtree
 
-| Tiêu chí | Spring Cloud Config Server | Spring Cloud Kubernetes API | Mounted file + configtree |
+| Criterion | Spring Cloud Config Server | Spring Cloud Kubernetes API | Mounted Files + configtree |
 |---|---|---|---|
-| Nguồn dữ liệu | Git, Vault hoặc backend được Config Server hỗ trợ. | Kubernetes ConfigMap/Secret. | File trong container filesystem, thường được mount từ ConfigMap/Secret. |
-| Selector | Application/profile/label. | Namespace, ConfigMap/Secret name và source rules. | Đường dẫn file và tên file/property. |
-| Quyền truy cập | Identity client tới Config Server; server có quyền backend. | Kubernetes service account và RBAC. | Kubernetes kiểm soát quyền mount Pod/volume; process đọc file được mount. |
-| Version/review | Git commit/tag/PR và backend metadata. | Kubernetes object revision/resourceVersion; cần quy trình GitOps/audit bên ngoài. | Phiên bản object/rollout của Pod; file tree không tự tạo revision nghiệp vụ. |
-| Reload | Refresh endpoint, Bus hoặc cơ chế client. | Watch/reload theo khả năng phiên bản và cấu hình. | Volume update có thể xảy ra; Spring Environment/bean không tự reload chỉ vì file đổi. |
-| Phù hợp | Cấu hình tập trung cho nhiều ứng dụng/môi trường. | Cấu hình gắn với cluster/namespace/workload. | Secret/property dạng file và cấu hình runtime được mount. |
+| Data source | Git, Vault, or backends supported by Config Server. | Kubernetes ConfigMap/Secret. | Files in the container filesystem, typically mounted from ConfigMap/Secret. |
+| Selector | Application/profile/label. | Namespace, ConfigMap/Secret name, and source rules. | File path and filename/property. |
+| Access control | Client identity to Config Server; server holds backend access. | Kubernetes service account and RBAC. | Kubernetes controls Pod/volume mount permissions; process reads mounted files. |
+| Versioning/review | Git commits/tags/PRs and backend metadata. | Kubernetes object revision/`resourceVersion`; requires external GitOps/auditing workflows. | Pod object/rollout version; file trees do not create business revisions on their own. |
+| Reload | Refresh endpoint, Bus, or client mechanisms. | Watch/reload depending on version capabilities and configuration. | Volume updates may occur; Spring Environment/beans do not auto-reload solely because files changed. |
+| Best fit | Centralized configuration across many applications/environments. | Configuration tied to cluster/namespace/workload. | File-based secrets/properties and mounted runtime configuration. |
 
-Không có một cơ chế phải thay thế tất cả cơ chế còn lại. Có thể dùng Config Server cho cấu hình nghiệp vụ, ConfigMap cho thông tin triển khai và Secret/configtree cho credential; điều cần thiết là phân định owner và precedence.
+No single mechanism must replace all others. You can use Config Server for business configuration, ConfigMaps for deployment metadata, and Secrets/configtree for credentials; what is essential is defining clear ownership and precedence.
 
-## 10. Kết hợp Config Server và configtree trong một ứng dụng
+## 10. Combining Config Server and configtree in One Application
 
-Một ứng dụng có thể nạp remote config và secret từ file mount:
+An application can load remote configuration along with secrets from mounted files:
 
 ```yaml
 spring:
@@ -244,7 +244,7 @@ spring:
       - "configtree:/run/secrets/"
 ```
 
-Config Server có thể cung cấp:
+Config Server can supply:
 
 ```yaml
 app:
@@ -254,40 +254,40 @@ app:
       max-attempts: 4
 ```
 
-Configtree có thể cung cấp file:
+Configtree can supply files:
 
 ```text
 /run/secrets/spring.datasource.username
 /run/secrets/spring.datasource.password
 ```
 
-Trong mô hình này, Config Server không cần lưu password database nếu secret được quản lý ở Kubernetes/secret manager. Cần xác định rõ property nào do remote config sở hữu, property nào do mounted secret sở hữu. Nếu hai nguồn cùng khai báo một key, thứ tự Config Data import và property source precedence sẽ quyết định giá trị cuối.
+In this model, Config Server does not need to store database passwords if secrets are managed in Kubernetes/a secret manager. Explicitly define which properties are owned by remote config and which are owned by mounted secrets. If both sources declare the same key, Config Data import order and property source precedence determine the final value.
 
-Không dựa vào thứ tự viết trong YAML để suy đoán khi chưa xác minh theo phiên bản Spring Boot. Hãy kiểm tra `Environment.getPropertySources()` trong integration test và assert nguồn thắng cho các key quan trọng. Không log giá trị secret khi kiểm tra.
+Do not guess precedence solely from YAML ordering without verifying against your Spring Boot version. Inspect `Environment.getPropertySources()` in integration tests and assert the winning source for critical keys. Never log secret values during verification.
 
-## 11. Secret rotation và reload
+## 11. Secret Rotation and Reload
 
-Khi Secret được cập nhật trong Kubernetes:
+When a Secret is updated in Kubernetes:
 
-- Environment variable của container đang chạy không đổi; cần restart/recreate Pod.
-- Secret volume mount thông thường có thể cập nhật nội dung sau một khoảng trễ do kubelet đồng bộ.
-- Secret mount qua `subPath` không nhận cập nhật tự động theo cơ chế volume projection.
-- Ứng dụng dùng `configtree:` không tự động nạp lại Environment hoặc rebind bean chỉ vì file thay đổi.
-- Nếu dùng Spring Cloud Kubernetes API, watch/reload có thể hỗ trợ phát hiện thay đổi tùy phiên bản và cấu hình; cần kiểm tra cơ chế thực tế.
+- Environment variables of running containers do not change; Pods must be restarted/recreated.
+- Regular Secret volume mounts may update contents after a delay due to kubelet synchronization.
+- Secrets mounted via `subPath` do not receive automatic updates via volume projection.
+- Applications using `configtree:` do not automatically reload the Environment or rebind beans solely because files changed.
+- When using the Spring Cloud Kubernetes API, watch/reload may assist change detection depending on version and settings; verify actual mechanics.
 
-Quy trình rotation an toàn:
+Safe rotation workflow:
 
-1. Cấp secret mới trong secret manager/Kubernetes Secret.
-2. Xác nhận Pod nhận được file/giá trị mới theo cơ chế phân phối.
-3. Restart hoặc kích hoạt reload được hỗ trợ để ứng dụng sử dụng credential mới.
-4. Xác minh kết nối mới hoạt động và không còn consumer dùng credential cũ.
-5. Thu hồi credential cũ sau khi toàn bộ workload đã chuyển đổi.
+1. Issue the new secret in the secret manager/Kubernetes Secret.
+2. Confirm Pods receive the new file/value through the distribution mechanism.
+3. Restart or trigger a supported reload so the application adopts the new credentials.
+4. Verify new connections work and no consumers still use old credentials.
+5. Revoke old credentials once the entire workload has transitioned.
 
-Không thu hồi credential cũ trước khi xác minh tất cả client đã nhận và sử dụng giá trị mới. Với database hoặc broker, có thể cần giai đoạn cho phép cả credential cũ và mới cùng tồn tại để rollout không gián đoạn.
+Do not revoke old credentials before confirming every client has received and started using the new values. For databases or brokers, a transition window allowing both old and new credentials concurrently may be required for zero-downtime rollouts.
 
-## 12. RBAC và ranh giới bảo mật
+## 12. RBAC and Security Boundaries
 
-Nếu dùng Spring Cloud Kubernetes API, service account của ứng dụng cần quyền phù hợp. Ví dụ Role chỉ đọc một số ConfigMap trong namespace:
+When using the Spring Cloud Kubernetes API, the application's service account needs appropriate permissions. Example Role granting read-only access to specific ConfigMaps in a namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -302,65 +302,65 @@ rules:
     verbs: ["get"]
 ```
 
-Nếu cần đọc Secret, phải thêm rule riêng cho resource `secrets` với phạm vi resource name tối thiểu. Một số thao tác watch/list có thể yêu cầu quyền rộng hơn và cần được xác nhận từ đúng integration/version; không cấp `get,list,watch` trên mọi Secret toàn cluster theo mặc định.
+If reading Secrets is needed, add a separate rule for the `secrets` resource with minimal `resourceNames` scope. Some watch/list operations may require broader permissions and must be confirmed for your exact integration/version; never grant `get,list,watch` across all cluster Secrets by default.
 
-Với volume mount, Pod spec tham chiếu Secret name và Kubernetes cấp nội dung vào container. Điều này không loại bỏ yêu cầu bảo vệ Pod creation/update: người có quyền tạo Pod trong namespace có thể có khả năng mount Secret mà Pod đó được phép tham chiếu. RBAC, admission policy và quyền triển khai workload đều là một phần của ranh giới bảo mật.
+With volume mounts, the Pod spec references a Secret name and Kubernetes delivers its contents into the container. This does not eliminate the need to protect Pod creation/updates: anyone authorized to create Pods in a namespace may be able to mount Secrets that those Pods are permitted to reference. RBAC, admission policies, and workload deployment permissions are all part of the security boundary.
 
-Không ghi secret vào ConfigMap, log, Actuator `env`, crash dump hoặc CI output. Bảo vệ file mount bằng quyền filesystem phù hợp và chỉ cho process cần thiết đọc.
+Never write secrets into ConfigMaps, logs, Actuator `env`, crash dumps, or CI output. Protect mounted files with proper filesystem permissions so only the required process can read them.
 
-## 13. Kiểm thử tích hợp
+## 13. Integration Testing
 
-Một bộ kiểm thử nên bao gồm:
+A test suite should cover:
 
-| Kịch bản | Cách kiểm tra |
+| Scenario | How to Test |
 |---|---|
-| ConfigMap qua environment variable | Inject `APP_REGION`, xác nhận `Environment`/bean bind đúng. |
-| ConfigMap mount thành YAML file | Import đúng file bằng `file:` và xác nhận nội dung được parse. |
-| Secret mount qua configtree | Tạo file test có tên property, xác nhận binding thành công mà không in giá trị ra log. |
-| Sai đường dẫn configtree | Kiểm tra optional/mandatory behavior và validation required property. |
-| Config Server + configtree cùng tồn tại | Assert property source order và owner của từng key. |
-| Spring Cloud Kubernetes API | Chạy test trong cluster hoặc môi trường integration có RBAC tương ứng; xác minh đúng namespace/resource. |
-| Secret rotation | Cập nhật Secret, kiểm tra volume/env behavior, sau đó restart/reload và xác minh consumer. |
-| RBAC thiếu quyền | Xác nhận lỗi authorization rõ ràng, không fallback sang identity rộng hơn. |
+| ConfigMap via environment variables | Inject `APP_REGION` and confirm `Environment`/beans bind properly. |
+| ConfigMap mounted as a YAML file | Import the file with `file:` and confirm contents are parsed. |
+| Secret mounted via configtree | Create test files named after properties and confirm binding succeeds without printing values to logs. |
+| Invalid configtree path | Check optional/mandatory behavior and required property validation. |
+| Config Server + configtree coexisting | Assert property source ordering and ownership of each key. |
+| Spring Cloud Kubernetes API | Run tests in a cluster or integration environment with matching RBAC; verify exact namespaces/resources. |
+| Secret rotation | Update the Secret, verify volume/env behavior, then restart/reload and verify the consumer. |
+| Insufficient RBAC permissions | Confirm explicit authorization failure with no fallback to a broader identity. |
 
-Unit test có thể dùng thư mục tạm để kiểm tra `configtree:` và Config Data. Integration test Kubernetes cần xác minh đúng service account, namespace và RBAC; không giả định test chạy local có cùng identity với Pod production.
+Unit tests can use temporary directories to test `configtree:` and Config Data. Kubernetes integration tests must verify actual service accounts, namespaces, and RBAC; never assume local tests run under the same identity as production Pods.
 
-## 14. Ranh giới với nội dung học Kubernetes
+## 14. Boundaries with Kubernetes Learning Content
 
-Khi học module Kubernetes, trọng tâm thường là tạo ConfigMap/Secret, khai báo Pod volume/env, namespace, RBAC, rollout và cách kubelet cập nhật projected volume. Trong module Spring Cloud Configuration, trọng tâm là cách ứng dụng Spring Boot **nạp, phân giải, bind và refresh** dữ liệu sau khi Kubernetes đã cung cấp nó.
+In the Kubernetes module, focus typically falls on creating ConfigMaps/Secrets, declaring Pod volumes/env, namespaces, RBAC, rollouts, and how kubelet updates projected volumes. In the Spring Cloud Configuration module, focus falls on how a Spring Boot application **loads, resolves, binds, and refreshes** data after Kubernetes supplies it.
 
-| Chủ đề | Thuộc trọng tâm Kubernetes | Thuộc trọng tâm Spring Cloud Configuration |
+| Topic | Kubernetes Focus | Spring Cloud Configuration Focus |
 |---|---|---|
-| Tạo ConfigMap/Secret và quản lý object | Có | Chỉ dùng object làm nguồn đầu vào. |
-| Volume, `env`, `envFrom`, `secretKeyRef` | Có | Giải thích tác động đến property binding. |
-| Service account, Role/RoleBinding | Có | Giải thích quyền cần cho Config API và kiểm thử authorization. |
-| `configtree:` và Config Data | Không phải cơ chế Kubernetes | Có: Spring Boot đọc file thành PropertySource. |
-| Config Server application/profile/label | Không | Có: remote configuration contract. |
-| Precedence giữa remote config, file mount và environment | Có thể liên quan deployment | Có: Spring Environment và Config Data order. |
-| RefreshScope, rebind và Spring Cloud Bus | Không | Có: vòng đời cấu hình trong Spring runtime. |
+| Creating ConfigMaps/Secrets and managing objects | Yes | Uses objects strictly as input sources. |
+| Volumes, `env`, `envFrom`, `secretKeyRef` | Yes | Explains impact on property binding. |
+| Service accounts, Role/RoleBinding | Yes | Explains permissions needed by Config APIs and tests authorization. |
+| `configtree:` and Config Data | Not a Kubernetes mechanism | Yes: Spring Boot reads files into PropertySources. |
+| Config Server application/profile/label | No | Yes: remote configuration contract. |
+| Precedence across remote config, mounted files, and environment | May touch deployment setup | Yes: Spring Environment and Config Data ordering. |
+| RefreshScope, rebinding, and Spring Cloud Bus | No | Yes: configuration lifecycle inside Spring runtime. |
 
-Không cần lặp lại toàn bộ cách quản trị Kubernetes object khi bài học chỉ cần giải thích cách Spring tiêu thụ file hoặc API. Ngược lại, không coi `configtree:` là một tính năng Kubernetes: nó là khả năng của Spring Boot và có thể đọc bất kỳ thư mục phù hợp nào, kể cả file được mount từ hệ thống khác.
+There is no need to repeat all Kubernetes object administration details when a lesson only needs to explain how Spring consumes files or APIs. Conversely, never treat `configtree:` as a Kubernetes feature: it is a Spring Boot capability and can read any suitable directory, including files mounted from other systems.
 
-## 15. Các lỗi thường gặp
+## 15. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `configtree:` không tìm thấy property | Sai mount path, file name không khớp property key hoặc file không được mount. | Kiểm tra filesystem trong container và tên file. |
-| File `application.yaml` thành một property đơn | Dùng `configtree:` thay vì import file YAML. | Dùng `file:` để parse tài liệu hoặc tách từng property thành file. |
-| Secret thay đổi nhưng ứng dụng vẫn dùng giá trị cũ | Environment variable không cập nhật hoặc Spring chưa reload file/property source. | Restart hoặc triển khai cơ chế reload phù hợp. |
-| Secret volume không đổi | Mount qua `subPath`, kubelet chưa đồng bộ hoặc Pod tham chiếu Secret khác. | Kiểm tra volume mount, Pod spec và propagation delay. |
-| Spring Cloud Kubernetes API trả `403` | Service account thiếu RBAC hoặc namespace/resource không đúng. | Cấp quyền tối thiểu đúng resource và namespace. |
-| Config Server và ConfigMap cùng khai báo một key | Chưa có source-of-truth/precedence rõ ràng. | Chỉ định owner, kiểm tra property source order và loại bỏ duplicate không cần thiết. |
-| Secret xuất hiện trong log hoặc Actuator | Expose/debug cấu hình quá rộng hoặc log binding. | Redact dữ liệu, giới hạn endpoint và không dump Environment. |
-| Secret cũ bị thu hồi quá sớm | Rotation chưa hoàn tất trên mọi replica. | Dùng giai đoạn overlap, rollout và xác minh trước revoke. |
+| `configtree:` cannot find property | Wrong mount path, filename does not match property key, or file not mounted. | Inspect the container filesystem and filenames. |
+| `application.yaml` becomes a single property | Used `configtree:` instead of a file import for YAML. | Use `file:` to parse the document or split each property into its own file. |
+| Secret changed but application uses old value | Environment variables do not update or Spring has not reloaded files/property sources. | Restart or implement an appropriate reload mechanism. |
+| Secret volume did not update | Mounted via `subPath`, kubelet has not synced yet, or Pod references a different Secret. | Check volume mounts, Pod spec, and propagation delay. |
+| Spring Cloud Kubernetes API returns `403` | Service account lacks RBAC or wrong namespace/resource. | Grant least-privilege permissions for the exact resource and namespace. |
+| Config Server and ConfigMap both declare a key | Unclear source-of-truth/precedence. | Assign explicit ownership, inspect property source order, and remove unneeded duplicates. |
+| Secrets appear in logs or Actuator | Overly broad exposure/debug settings or logging bindings. | Redact sensitive data, restrict endpoints, and never dump Environment. |
+| Old secret revoked too early | Rotation incomplete across all replicas. | Use an overlap window, roll out changes, and verify before revoking. |
 
-## 16. Tổng kết
+## 16. Summary
 
-- Config Server, Kubernetes ConfigMap/Secret, environment variables và `configtree:` là các nguồn khác nhau; cần phân định owner và precedence.
-- ConfigMap dành cho dữ liệu không nhạy cảm; Secret dành cho dữ liệu nhạy cảm nhưng Base64 không phải encryption.
-- Kubernetes có thể mount mỗi key thành file; `configtree:` ánh xạ tên file thành property key và nội dung file thành value.
-- Nếu mount tài liệu `application.yaml`, dùng Config Data file import; `configtree:` không parse file đó như YAML.
-- Spring Cloud Kubernetes Config đọc ConfigMap/Secret qua API và cần service account/RBAC; mounted volume/configtree không cần ứng dụng tự gọi Kubernetes API để đọc file.
-- Có thể kết hợp Config Server với configtree, nhưng phải kiểm tra PropertySource precedence và không để hai nguồn sở hữu cùng key một cách mơ hồ.
-- Secret rotation cần phối hợp cập nhật object, volume/process, reload/restart và thời điểm thu hồi credential cũ.
-- Nội dung Kubernetes quản lý object/volume/RBAC; nội dung Spring Cloud Configuration quản lý cách Spring nạp, bind, phân giải và refresh giá trị.
+- Config Server, Kubernetes ConfigMaps/Secrets, environment variables, and `configtree:` are distinct sources; establish clear ownership and precedence.
+- ConfigMaps are for non-sensitive data; Secrets are for sensitive data, though Base64 is not encryption.
+- Kubernetes can mount each key as a file; `configtree:` maps filenames to property keys and file contents to values.
+- If mounting an `application.yaml` document, use Config Data `file:` import; `configtree:` does not parse that file as YAML.
+- Spring Cloud Kubernetes Config reads ConfigMaps/Secrets via the API and requires a service account/RBAC; mounted volumes/configtree do not require the application to call the Kubernetes API to read files.
+- You can combine Config Server with configtree, but you must verify `PropertySource` precedence and avoid ambiguous shared ownership of the same key.
+- Secret rotation requires coordinating object updates, volume/process state, reload/restart, and when old credentials are revoked.
+- Kubernetes content covers objects/volumes/RBAC; Spring Cloud Configuration content covers how Spring loads, binds, resolves, and refreshes values.

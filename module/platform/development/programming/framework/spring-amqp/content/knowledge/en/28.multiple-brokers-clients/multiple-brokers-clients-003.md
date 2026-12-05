@@ -1,31 +1,31 @@
-# Nhiều ConnectionFactory, RabbitTemplate và container factory
+# Multiple ConnectionFactory, RabbitTemplate, and Container Factory Beans
 
-Khi một ứng dụng phải làm việc với nhiều RabbitMQ broker, việc chỉ định đúng **nơi kết nối, nơi publish, nơi nhận và nơi khai báo topology** quan trọng không kém logic xử lý message. Ví dụ: dịch vụ bán hàng publish sự kiện đơn hàng lên **broker Orders**, đồng thời publish bản ghi kiểm toán lên **broker Audit**. Hai broker có host, virtual host, tài khoản, exchange, queue và chính sách giao nhận khác nhau.
+When an application must work with multiple RabbitMQ brokers, specifying **where to connect, where to publish, where to receive, and where to declare topology** is just as important as the message-processing logic itself. For example, a sales service publishes order events to the **Orders broker**, while also publishing audit records to the **Audit broker**. The two brokers have different hosts, virtual hosts, accounts, exchanges, queues, and delivery policies.
 
-Trong module **SPRING_AMQP**, bài này thuộc chương **Nhiều broker và khách hàng**. Ta kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, publisher confirms, ACK/NACK, retry, dead-letter và quan sát để xây hệ thống xử lý bất đồng bộ đáng tin cậy.
+In the **SPRING_AMQP** module, this lesson belongs to the **Multiple Brokers and Clients** chapter. We combine `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, publisher confirms, ACK/NACKs, retries, dead-lettering, and observability to build a reliable asynchronous system.
 
-Bốn đối tượng cần hiểu rõ:
+Four key components to understand:
 
-- **`ConnectionFactory`:** tạo và quản lý kết nối tới một đích RabbitMQ. `CachingConnectionFactory` là loại thường dùng trong Spring AMQP.
-- **`RabbitTemplate`:** dùng một connection factory để `send`, `convertAndSend`, request/reply và theo dõi publish.
-- **`RabbitListenerContainerFactory`:** tạo listener container chạy `@RabbitListener`; quyết định connection, concurrency, prefetch, ACK/NACK và cơ chế xử lý lỗi.
-- **`RabbitAdmin`:** khai báo exchange, queue, binding đúng broker/vhost. Với nhiều broker, cần giới hạn quyền khai báo của từng admin.
+- **`ConnectionFactory`:** creates and manages connections to one RabbitMQ target. `CachingConnectionFactory` is the commonly used implementation in Spring AMQP.
+- **`RabbitTemplate`:** uses one connection factory to `send`, `convertAndSend`, run request/reply, and track publishes.
+- **`RabbitListenerContainerFactory`:** creates listener containers that run `@RabbitListener`; determines connection, concurrency, prefetch, ACK/NACK, and error handling.
+- **`RabbitAdmin`:** declares exchanges, queues, and bindings on the right broker/vhost. With multiple brokers, each admin's declaration scope must be restricted.
 
-**Nguyên tắc xuyên suốt:** Mỗi đường xử lý phải chỉ rõ **factory nào kết nối**, **template nào publish**, **container factory nào consume** và **admin nào khai báo**. Tên exchange/queue **không tự chọn** broker.
+**Core principle:** Every processing path must specify **which factory connects**, **which template publishes**, **which container factory consumes**, and **which admin declares**. Exchange/queue names **do not automatically select** a broker.
 
-## 1. Phân biệt các kiểu “nhiều broker”
+## 1. Distinguishing Types of "Multiple Brokers"
 
-| Tình huống | Kiến trúc phù hợp | Điểm cần nhớ |
+| Scenario | Suitable architecture | Key point |
 |---|---|---|
-| Một cluster, một virtual host, nhiều loại message | Có thể chỉ cần một `ConnectionFactory` và nhiều template/factory có cấu hình khác nhau | Không bắt buộc tạo connection mới chỉ vì nhiều queue |
-| Một cluster có hai virtual host | Mỗi vhost dùng một `ConnectionFactory` | Các queue/exchange nằm trong namespace tách biệt |
-| Hai RabbitMQ cluster độc lập | Hai `ConnectionFactory` với các template/listener/admin riêng | Một message gửi tới A không tự xuất hiện ở B |
-| Nhiều node trong cùng một cluster | Một `CachingConnectionFactory` có danh sách endpoint cluster | `setAddresses` không phải fan-out sang nhiều broker |
-| Muốn chuyển event từ broker A sang broker B | Bridge/relay riêng, có retry và deduplication | Không có AMQP transaction chung trên hai broker |
+| One cluster, one virtual host, multiple message types | May only need one `ConnectionFactory` and multiple differently configured templates/factories | No need to open new connections solely for multiple queues |
+| One cluster with two virtual hosts | Each vhost uses one `ConnectionFactory` | Queues/exchanges live in separate namespaces |
+| Two independent RabbitMQ clusters | Two `ConnectionFactory` beans with separate templates/listeners/admins | A message sent to A does not automatically appear on B |
+| Multiple nodes in the same cluster | One `CachingConnectionFactory` with a cluster endpoint list | `setAddresses` is not a fan-out to multiple brokers |
+| Moving events from broker A to broker B | Dedicated bridge/relay with retries and deduplication | No shared AMQP transaction across two brokers |
 
-**Ví dụ:** `orders.events` ở broker A và `orders.events` ở broker B là **hai exchange khác nhau** dù trùng tên. Ngược lại, nhiều connection đến cùng cluster/vhost vẫn có thể chia sẻ cùng tên queue/exchange thuộc broker đó.
+**Example:** `orders.events` on broker A and `orders.events` on broker B are **two different exchanges** despite having the same name. Conversely, multiple connections to the same cluster/vhost can still share the same queue/exchange names on that broker.
 
-Sơ đồ của bài:
+Lesson diagram:
 
 ```text
                         Spring Boot application
@@ -47,32 +47,32 @@ Sơ đồ của bài:
            orders.created.dead                audit.log.dead
 ```
 
-Hai broker có thể chết hoặc phục hồi vào thời điểm khác nhau. Một health check chung “RabbitMQ connected” là không đủ để nhận biết đường nào đang lỗi.
+The two brokers can fail or recover at different times. A single generic "RabbitMQ connected" health check is insufficient to tell which path is broken.
 
-## 2. Danh sách bean cần cấu hình
+## 2. List of Beans to Configure
 
-Ta đặt tên rõ nghĩa để hạn chế nhầm lẫn:
+We choose clear names to minimize confusion:
 
-| Vai trò | Broker Orders | Broker Audit |
+| Role | Orders Broker | Audit Broker |
 |---|---|---|
 | Connection | `ordersConnectionFactory` | `auditConnectionFactory` |
 | Publisher | `ordersTemplate` | `auditTemplate` |
 | Consumer factory | `ordersListenerFactory` | `auditListenerFactory` |
 | Topology admin | `ordersAdmin` | `auditAdmin` |
-| Exchange chính | `orders.events` | `audit.events` |
-| Queue làm việc | `orders.created.work` | `audit.log.work` |
+| Main exchange | `orders.events` | `audit.events` |
+| Work queue | `orders.created.work` | `audit.log.work` |
 | DLX | `orders.dlx` | `audit.dlx` |
 | Dead queue | `orders.created.dead` | `audit.log.dead` |
 
-Các tên bean như `ordersTemplate` là **tên trong Spring ApplicationContext**. Các chuỗi `orders.events` và `orders.created.work` là **tên trong RabbitMQ**; cần nhìn chúng cùng broker/vhost mới xác định được đúng đích.
+Bean names like `ordersTemplate` are **names in the Spring ApplicationContext**. Strings such as `orders.events` and `orders.created.work` are **names inside RabbitMQ**; you must pair them with a broker/vhost to identify the exact target.
 
-Mỗi loại có nhiều bean, vì vậy sử dụng `@Qualifier` khi inject và `containerFactory` trên `@RabbitListener`. Dùng `@Primary` đơn thuần chỉ chọn ứng viên mặc định, **không** tạo logic routing dựa trên exchange hay message.
+Because each type has multiple beans, use `@Qualifier` when injecting and `containerFactory` on `@RabbitListener`. Relying on `@Primary` merely picks a default candidate—it does **not** create routing logic based on exchange or message.
 
-## 3. Cấu hình mẫu với Spring Boot 3.x / Spring AMQP 3.x
+## 3. Sample Configuration with Spring Boot 3.x / Spring AMQP 3.x
 
-Ví dụ Java 17+ bên dưới sử dụng **Spring Boot 3.x và Spring AMQP 3.x**. Cấu trúc nhiều factory vẫn áp dụng ở những phiên bản khác, nhưng cần kiểm tra package/API tương ứng khi nâng major version.
+The Java 17+ examples below use **Spring Boot 3.x and Spring AMQP 3.x**. The multi-factory structure still applies in other versions, though you should check corresponding packages/APIs when upgrading major versions.
 
-Để tránh vô tình sử dụng các bean RabbitMQ mặc định, bài thực hành khai báo mọi thành phần thủ công và loại trừ `RabbitAutoConfiguration` của Spring Boot:
+To avoid accidentally using default RabbitMQ beans, this lab declares every component manually and excludes Spring Boot's `RabbitAutoConfiguration`:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -91,9 +91,9 @@ public class MultiBrokerApplication {
 }
 ```
 
-Khi exclude auto-configuration, ứng dụng không dựa vào `RabbitTemplate` hoặc `rabbitListenerContainerFactory` mặc định; các bean cần thiết sẽ được khai báo dưới đây. Với dự án không exclude, phải rà soát bean do Boot tạo, `@Primary` và dependency injection để tránh bean ngoài ý muốn. Spring Boot có thể hỗ trợ cấu hình mặc định bằng `spring.rabbitmq.*` nhưng không tự tạo hai kết nối độc lập chỉ vì bạn thêm hai cấu hình tùy ý.
+When excluding auto-configuration, the application does not rely on the default `RabbitTemplate` or `rabbitListenerContainerFactory`; the required beans are declared below. In projects that do not exclude it, review Boot-created beans, `@Primary`, and dependency injection to avoid unintended beans. Spring Boot supports default configuration via `spring.rabbitmq.*`, but will not automatically create two independent connections just because you add two custom property blocks.
 
-### 3.1. Khai báo thông tin hai broker
+### 3.1. Declaring the Two Broker Endpoints
 
 ```yaml
 app:
@@ -112,11 +112,11 @@ app:
       password: __AUDIT_PASSWORD__
 ```
 
-Các chuỗi `__ORDERS_USER__`, `__ORDERS_PASSWORD__`, `__AUDIT_USER__`, `__AUDIT_PASSWORD__` là **placeholder cần thay bằng giá trị do secret manager hoặc biến môi trường cung cấp**. Khi dùng Spring property placeholders, có thể tham chiếu biến môi trường trong cấu hình triển khai. Không commit tài khoản thực hay mật khẩu vào repository.
+The strings `__ORDERS_USER__`, `__ORDERS_PASSWORD__`, `__AUDIT_USER__`, and `__AUDIT_PASSWORD__` are **placeholders to be replaced by values provided by a secret manager or environment variables**. With Spring property placeholders, you can reference environment variables in deployment configs. Never commit real accounts or passwords to the repository.
 
-`virtual-host` là namespace RabbitMQ, **không phải path HTTP**. Broker phải tạo các vhost và gán đúng quyền cho service account. Cổng 5672 minh họa AMQP TCP; môi trường production thường cần cấu hình TLS, xác minh certificate/hostname và cổng phù hợp.
+`virtual-host` is a RabbitMQ namespace, **not an HTTP path**. The broker must already have these vhosts created with proper permissions for the service accounts. Port 5672 illustrates plain AMQP TCP; production environments typically require TLS configuration, certificate/hostname verification, and the appropriate port.
 
-Ta ánh xạ `app.rabbit` vào record:
+We map `app.rabbit` into a record:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -133,9 +133,9 @@ public record BrokerEndpoints(Broker orders, Broker audit) {
 }
 ```
 
-Với cấu hình thực tế, bổ sung validation đầu vào để phát hiện thiếu endpoint/credential ngay khi startup, thay vì chờ lỗi kết nối đầu tiên.
+In real-world setups, add input validation to catch missing endpoints/credentials at startup rather than waiting for the first connection failure.
 
-### 3.2. Tạo hai CachingConnectionFactory
+### 3.2. Creating Two CachingConnectionFactory Beans
 
 ```java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -162,7 +162,7 @@ public class BrokerConnections {
         factory.setUsername(b.username());
         factory.setPassword(b.password());
 
-        // Publisher confirms và returns được bật cho TỪNG broker.
+        // Publisher confirms and returns are enabled PER broker.
         factory.setPublisherConfirmType(
                 CachingConnectionFactory.ConfirmType.CORRELATED);
         factory.setPublisherReturns(true);
@@ -171,11 +171,11 @@ public class BrokerConnections {
 }
 ```
 
-`CachingConnectionFactory` là đối tượng Spring AMQP bao bọc RabbitMQ Java client. Mỗi bean quản lý tài nguyên connection/channel của riêng đích RabbitMQ. Bật confirms/returns ở `ordersConnectionFactory` không tác động tới broker audit; ở ví dụ, helper bật trên cả hai.
+`CachingConnectionFactory` is the Spring AMQP wrapper around the RabbitMQ Java client. Each bean manages connection/channel resources for its own RabbitMQ target. Enabling confirms/returns on `ordersConnectionFactory` does not affect the audit broker; in this example, the helper enables them on both.
 
-**Không trộn địa chỉ độc lập trong một factory để giả lập hai đích.** Danh sách endpoint của cùng cluster hỗ trợ phục hồi kết nối, còn chọn broker theo nghiệp vụ là trách nhiệm riêng.
+**Do not mix independent addresses into one factory to simulate two targets.** An endpoint list for the same cluster supports connection recovery, whereas choosing a broker by business domain is a separate responsibility.
 
-### 3.3. Khai báo hai RabbitTemplate
+### 3.3. Declaring Two RabbitTemplate Beans
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -205,11 +205,11 @@ public class BrokerTemplates {
 }
 ```
 
-`mandatory=true` yêu cầu broker trả lại message không có route đến queue khi các điều kiện về return được đáp ứng. Điều này giúp phát hiện exchange nhận publish nhưng không có binding, song **chỉ bật property chưa có nghĩa ứng dụng đã xử lý return**.
+`mandatory=true` asks the broker to return unroutable messages when return conditions apply. This helps catch publishes to an exchange without matching bindings, though **enabling the property alone does not mean the application handles returns**.
 
-Các template có thể có `MessageConverter`, request/reply timeout, retry và callbacks khác nhau. Chẳng hạn, nếu Orders giao tiếp bằng DTO JSON còn Audit nhận chuỗi văn bản, phải đảm bảo converter phía publisher và listener nhất quán với hợp đồng riêng.
+Templates can have different `MessageConverter`, request/reply timeout, retry, and callback settings. For instance, if Orders exchanges JSON DTOs while Audit receives plain text strings, ensure publisher and listener converters match each contract.
 
-### 3.4. Hai RabbitListenerContainerFactory
+### 3.4. Two RabbitListenerContainerFactory Beans
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -252,21 +252,21 @@ public class BrokerListenersConfig {
 }
 ```
 
-`SimpleRabbitListenerContainerFactory` là **factory tạo container** cho method được gắn `@RabbitListener`. Nó không trực tiếp quyết định exchange/routing key lúc publish. Mỗi factory ở ví dụ trỏ tới connection tương ứng và có concurrency/prefetch độc lập.
+`SimpleRabbitListenerContainerFactory` is the **container factory** for methods annotated with `@RabbitListener`. It does not directly determine the exchange/routing key at publish time. Each factory in this example points to its corresponding connection and has independent concurrency/prefetch settings.
 
-`defaultRequeueRejected(false)` minh họa chính sách đưa lỗi đến DLQ khi có DLX đúng ở mục 4. Nếu không cấu hình DLX, message reject không requeue có thể bị loại mất; sản phẩm thực cần retry hữu hạn có backoff cho lỗi hạ tầng và phân loại lỗi nghiệp vụ.
+`defaultRequeueRejected(false)` demonstrates a policy that sends failures to the DLQ when paired with the DLX in Section 4. Without a configured DLX, messages rejected without requeue may be dropped; production systems need bounded retries with backoff for infrastructure errors and explicit classification of business errors.
 
-## 4. Khai báo RabbitAdmin và topology đúng broker
+## 4. Declaring RabbitAdmin and Topology on the Right Broker
 
-Một bẫy lớn khi có hai `RabbitAdmin`: theo mặc định, các admin đang auto-startup có thể xem tất cả bean `Queue`, `Exchange`, `Binding` trong context và **đều cố khai báo chúng lên broker của mình**.
+A major pitfall with two `RabbitAdmin` beans: by default, auto-starting admins can inspect every `Queue`, `Exchange`, and `Binding` bean in the context and **all try to declare them on their own broker**.
 
-Spring AMQP hỗ trợ giới hạn này bằng:
+Spring AMQP helps constrain this via:
 
-- `RabbitAdmin#setExplicitDeclarationsOnly(true)`: admin chỉ khai báo tài nguyên được gắn với nó.
-- `setAdminsThatShouldDeclare(admin)` trên `Queue`, `Exchange`, `Binding`: chọn admin có quyền khai báo.
-- `Declarables`: nhóm các đối tượng topology trong Spring context.
+- `RabbitAdmin#setExplicitDeclarationsOnly(true)`: the admin only declares resources explicitly bound to it.
+- `setAdminsThatShouldDeclare(admin)` on `Queue`, `Exchange`, `Binding`: selects which admin is allowed to declare the resource.
+- `Declarables`: groups topology objects in the Spring context.
 
-### 4.1. Admin của từng broker
+### 4.1. Admin for Each Broker
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -296,9 +296,9 @@ public class BrokerAdmins {
 }
 ```
 
-Nếu bật `explicitDeclarationsOnly` mà **quên gán admin** cho declarables, các tài nguyên chưa được đánh dấu có thể không được tự khai báo bởi hai admin này. Vì thế phải thực hiện đủ cả hai bước.
+If you enable `explicitDeclarationsOnly` and **forget to assign the admin** to declarables, unmarked resources may not be auto-declared by either admin. Both steps are required.
 
-### 4.2. Topology ở broker Orders
+### 4.2. Topology on the Orders Broker
 
 ```java
 import org.springframework.amqp.core.*;
@@ -338,9 +338,9 @@ public class OrdersTopology {
 }
 ```
 
-Đây là topology **chỉ được ordersAdmin khai báo lên broker A/vhost `/orders`**. `ordersTemplate` và `ordersListenerFactory` cũng dùng connection factory của A. Khi container nhận một delivery thất bại và reject không requeue, RabbitMQ A sẽ thử dead-letter theo binding `orders.dlx → orders.created.dead`.
+This topology is **declared only by `ordersAdmin` on Broker A / vhost `/orders`**. `ordersTemplate` and `ordersListenerFactory` also use A's connection factory. When the container receives a failed delivery and rejects without requeue, RabbitMQ A will dead-letter it along `orders.dlx → orders.created.dead`.
 
-### 4.3. Topology ở broker Audit
+### 4.3. Topology on the Audit Broker
 
 ```java
 @Configuration
@@ -374,29 +374,29 @@ public class AuditTopology {
 }
 ```
 
-Ví dụ dùng các import `org.springframework.amqp.core.*`, `org.springframework.amqp.rabbit.core.RabbitAdmin`, `org.springframework.beans.factory.annotation.Qualifier`, `org.springframework.context.annotation.Bean`, `org.springframework.context.annotation.Configuration` như mục trước.
+This example uses the same imports—`org.springframework.amqp.core.*`, `org.springframework.amqp.rabbit.core.RabbitAdmin`, `org.springframework.beans.factory.annotation.Qualifier`, `org.springframework.context.annotation.Bean`, and `org.springframework.context.annotation.Configuration`—as the previous section.
 
-**Kết quả cần quan sát**:
+**Expected result to observe**:
 
-| RabbitMQ | Exchange | Queue chính | DLQ |
+| RabbitMQ | Exchange | Main queue | DLQ |
 |---|---|---|---|
 | Broker A, vhost `/orders` | `orders.events` | `orders.created.work` | `orders.created.dead` |
 | Broker B, vhost `/audit` | `audit.events` | `audit.log.work` | `audit.log.dead` |
 
-Nếu thấy topology Orders trên broker Audit hoặc ngược lại, kiểm tra các bean `RabbitAdmin` khác, `explicitDeclarationsOnly`, `setAdminsThatShouldDeclare` và cơ chế khai báo annotation.
+If Orders topology appears on the Audit broker or vice versa, check other `RabbitAdmin` beans, `explicitDeclarationsOnly`, `setAdminsThatShouldDeclare`, and annotation-based declarations.
 
-### 4.4. queues và queuesToDeclare không giống nhau
+### 4.4. queues and queuesToDeclare Are Not the Same
 
-- `@RabbitListener(queues="orders.created.work")`: listener **đọc queue có tên này**; tên queue không tự tạo topology.
-- `@RabbitListener(queuesToDeclare=@Queue("orders.created.work"))`: annotation yêu cầu khai báo queue và có thể phối hợp admin phù hợp.
-- `@RabbitListener(bindings=@QueueBinding(...))`: annotation có thể định nghĩa queue/exchange/binding.
-- Từ Spring AMQP 2.3, với nhiều broker, hạ tầng hỗ trợ quy ước tên bean admin **`<container-factory-name>-admin`** khi chọn admin khai báo tài nguyên tạo bởi `queuesToDeclare`/`bindings`. Cơ chế này **không áp dụng để tự khai báo một queue chỉ có `queues`**.
+- `@RabbitListener(queues="orders.created.work")`: the listener **reads from the queue with this name**; naming a queue does not auto-create topology.
+- `@RabbitListener(queuesToDeclare=@Queue("orders.created.work"))`: the annotation requests queue declaration and can coordinate with the appropriate admin.
+- `@RabbitListener(bindings=@QueueBinding(...))`: the annotation can define queue/exchange/binding.
+- Since Spring AMQP 2.3, for multiple brokers, the infrastructure supports the **`<container-factory-name>-admin`** admin bean naming convention when choosing which admin declares resources created by `queuesToDeclare`/`bindings`. This mechanism **does not apply to auto-declaring a queue specified only via `queues`**.
 
-Ví dụ của bài đã khai báo bằng `Declarables`; listener bên dưới dùng `queues` để đọc tài nguyên có sẵn, tránh dựa vào quy ước admin ngầm.
+The lesson's examples declare topology via `Declarables`; the listeners below use `queues` to consume existing resources, avoiding reliance on implicit admin conventions.
 
-## 5. Sử dụng @Qualifier để gửi và containerFactory để nhận
+## 5. Using @Qualifier to Send and containerFactory to Receive
 
-### 5.1. Publisher chọn đúng template
+### 5.1. Publisher Selecting the Right Template
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -427,9 +427,9 @@ public class MultiBrokerPublisher {
 }
 ```
 
-**Mã trên chưa đợi publisher confirm**. Nó minh họa chọn đúng broker bằng template; các message quan trọng cần sử dụng confirms/returns ở mục 6 hoặc message relay. Một lời gọi `convertAndSend` không phát song song tới cả hai broker.
+**The code above does not yet wait for publisher confirms**. It illustrates picking the right broker via template; critical messages must use confirms/returns from Section 6 or a message relay. A single `convertAndSend` call does not broadcast to both brokers in parallel.
 
-### 5.2. Hai consumer chọn đúng factory
+### 5.2. Two Consumers Selecting the Right Factory
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -454,14 +454,14 @@ public class MultiBrokerConsumers {
 }
 ```
 
-Mỗi `@RabbitListener` dùng tên bean `containerFactory` đã khai báo. Nếu quên thuộc tính, Spring thường tìm bean mặc định tên `rabbitListenerContainerFactory`; với cấu hình ở bài, factory mặc định không có nên endpoint có thể không khởi tạo. Trong ứng dụng có factory mặc định, thiếu `containerFactory` còn có thể làm consumer chạy **nhầm broker**.
+Each `@RabbitListener` specifies its declared `containerFactory` bean name. If you forget the attribute, Spring usually looks for a default bean named `rabbitListenerContainerFactory`; in this lesson's setup, no default factory exists so the endpoint may fail to initialize. In applications that do have a default factory, omitting `containerFactory` can even make the consumer run on **the wrong broker**.
 
-Trong sản phẩm thật, thay `System.out.println` bằng service xử lý nghiệp vụ, observability, transaction và idempotency. Listener thành công và `AUTO` ack mode khiến container xác nhận delivery trên channel của **broker tương ứng**, không thể ACK message ở broker còn lại.
+In real production code, replace `System.out.println` with business services, observability, transactions, and idempotency. A successful listener under `AUTO` ack mode causes the container to acknowledge the delivery on **the corresponding broker's channel**—it cannot ACK a message on the other broker.
 
-### 5.3. Ví dụ sai đích
+### 5.3. Wrong-Target Example
 
 ```java
-// Sai: queue Orders có trên A nhưng factory ở đây kết nối B.
+// Wrong: Orders queue exists on A, but this factory connects to B.
 @RabbitListener(
         queues = "orders.created.work",
         containerFactory = "auditListenerFactory")
@@ -469,13 +469,13 @@ public void wrongConsumer(String payload) {
 }
 ```
 
-Lỗi này có thể dẫn đến consumer không tìm thấy queue hoặc khởi động thất bại. `ordersTemplate` vẫn gửi đúng A, nhưng listener đang nghe B: hai thành phần không gặp nhau. Thử nghiệm đúng phải kiểm tra **host/vhost của cả publisher và consumer**, bên cạnh tên exchange/queue.
+This mistake can cause the consumer not to find the queue or to fail on startup. `ordersTemplate` still sends properly to A, while the listener listens on B: the two never meet. Proper testing must verify **the host/vhost of both publisher and consumer**, not just exchange/queue names.
 
-## 6. Confirm, return, ACK và DLQ ở từng broker
+## 6. Confirms, Returns, ACKs, and DLQs on Each Broker
 
-### 6.1. Publish và chờ xác nhận
+### 6.1. Publishing and Waiting for Confirmation
 
-Với `CachingConnectionFactory.ConfirmType.CORRELATED`, `setPublisherReturns(true)` và `RabbitTemplate.setMandatory(true)` đã được cấu hình, có thể sử dụng `CorrelationData`:
+With `CachingConnectionFactory.ConfirmType.CORRELATED`, `setPublisherReturns(true)`, and `RabbitTemplate.setMandatory(true)` configured, you can use `CorrelationData`:
 
 ```java
 import java.util.UUID;
@@ -493,33 +493,33 @@ CorrelationData.Confirm confirm =
 
 if (!confirm.isAck()) {
     throw new IllegalStateException(
-            "Broker A từ chối publish: " + confirm.getReason());
+            "Broker A rejected publish: " + confirm.getReason());
 }
 
 if (correlation.getReturn() != null) {
     throw new IllegalStateException(
-            "Broker A nhận publish nhưng không định tuyến tới queue");
+            "Broker A accepted publish but could not route to a queue");
 }
 ```
 
-Với Spring AMQP 3.x, correlated publisher returns có thể được gắn vào `CorrelationData` trước khi future confirm hoàn tất. `confirm.isAck()` báo rằng broker đã xác nhận publish theo cơ chế confirms; **không bảo đảm** consumer đã xử lý nghiệp vụ, và một ACK có thể xuất hiện cả khi message không có route.
+In Spring AMQP 3.x, correlated publisher returns can be attached to `CorrelationData` before the confirm future completes. `confirm.isAck()` indicates that the broker acknowledged the publish under confirm semantics; it **does not guarantee** a consumer has processed the business work, and an ACK can occur even when the message has no route.
 
-**Timeout không đồng nghĩa broker chưa nhận message.** Nếu retry, giữ `messageId`/business ID ổn định và thiết kế consumer idempotent. Đối với broker Audit, phải kiểm tra confirm/return trên **`auditTemplate`** riêng.
+**A timeout does not mean the broker did not receive the message.** On retry, keep `messageId`/business ID stable and design idempotent consumers. For the Audit broker, check confirms/returns separately on **`auditTemplate`**.
 
-### 6.2. ACK/NACK của listener và dead-letter
+### 6.2. Listener ACK/NACK and Dead-Lettering
 
-Với `AcknowledgeMode.AUTO`:
+With `AcknowledgeMode.AUTO`:
 
-- Listener hoàn tất bình thường: container ACK delivery của broker gắn với factory đó.
-- Listener ném lỗi: container áp dụng reject/requeue theo chính sách; trong ví dụ `defaultRequeueRejected(false)` nên broker có thể chuyển message tới DLX riêng nếu topology đúng.
-- Lỗi tạm thời: nên có retry hữu hạn/backoff; không đưa mọi exception vào DLQ ngay và không bật requeue vô hạn.
-- Mất connection ngay trước ACK: message có thể được redeliver, phải chống xử lý trùng ở service/DB.
+- Listener completes normally: the container ACKs the delivery on the broker bound to that factory.
+- Listener throws an error: the container applies reject/requeue policy; in this example `defaultRequeueRejected(false)` allows the broker to forward the message to its own DLX if the topology is configured.
+- Transient errors: use bounded retries with backoff; do not send every exception straight to the DLQ and do not enable infinite requeue.
+- Connection drops right before ACK: the message may be redelivered; prevent duplicate processing in the service/DB.
 
-Các cặp DLX được tách biệt: `orders.dlx` trên A và `audit.dlx` trên B. Không có cơ chế mặc định nào chuyển dead-letter từ A sang B.
+DLX pairs are isolated: `orders.dlx` on A and `audit.dlx` on B. There is no default mechanism that moves dead-letters from A to B.
 
-### 6.3. Không có distributed AMQP transaction giữa hai factory
+### 6.3. No Distributed AMQP Transaction Between Two Factories
 
-Giả sử một listener ở A chuyển message sang B:
+Suppose a listener on A forwards a message to B:
 
 ```java
 @RabbitListener(
@@ -531,20 +531,20 @@ public void forwardToAudit(String orderId) {
 }
 ```
 
-Sau lời gọi publish B, listener A trở về và container ACK A. Đây là **hai thao tác trên hai broker độc lập**, không phải một giao dịch nguyên tử:
+After the publish to B, listener A returns and the container ACKs A. These are **two operations on two independent brokers**, not one atomic transaction:
 
-| Điểm lỗi | Điều có thể xảy ra |
+| Failure point | What can happen |
 |---|---|
-| B nhận event nhưng A không ACK thành công | A redeliver; B có thể nhận duplicate |
-| A ACK khi B chưa thực sự nhận/bảo đảm routing | B có thể thiếu audit event |
-| B down nhưng A vẫn hoạt động | Bridge phải retry hoặc lưu ý định gửi; không có tự động đồng bộ |
-| Cùng bật `channelTransacted=true` ở A và B | Vẫn là hai local AMQP transactions, không tự hợp thành XA |
+| B receives the event, but A fails to ACK | A redelivers; B may receive duplicates |
+| A ACKs before B actually receives/guarantees routing | B may miss an audit event |
+| B is down while A remains up | The bridge must retry or persist send intent; there is no automatic sync |
+| Setting `channelTransacted=true` on both A and B | Still two local AMQP transactions; they do not combine into XA |
 
-Để cải thiện, có thể chờ confirm/return ở B trước khi ACK A, đồng thời giữ event ID/idempotency. Với tính nhất quán nghiệp vụ cao, dùng **transactional outbox/relay** để lưu ý định chuyển tiếp bền vững và retry; hoặc đánh giá cơ chế Shovel/Federation theo mục tiêu hạ tầng. Khi bridge A→B, phải phân biệt broker B đã nhận message với service B đã ACK và nghiệp vụ B đã commit.
+To improve reliability, wait for B's confirm/return before ACKing A while maintaining event IDs/idempotency. For strong business consistency, use a **transactional outbox/relay** to durably record forwarding intent and retry; or evaluate Shovel/Federation depending on infrastructure goals. When bridging A→B, distinguish Broker B receiving the message from Service B ACKing and committing its business state.
 
-## 7. Định tuyến động bằng SimpleRoutingConnectionFactory
+## 7. Dynamic Routing with SimpleRoutingConnectionFactory
 
-Nếu ứng dụng có rất nhiều broker có hợp đồng tương đương và cần chọn đích lúc chạy, Spring AMQP hỗ trợ `SimpleRoutingConnectionFactory` và `ConnectionFactoryContextWrapper`:
+If an application has many brokers sharing an equivalent contract and must select the target at runtime, Spring AMQP provides `SimpleRoutingConnectionFactory` and `ConnectionFactoryContextWrapper`:
 
 ```java
 @Bean
@@ -571,9 +571,9 @@ ConnectionFactoryContextWrapper routingContext(
 }
 ```
 
-Các import liên quan: `java.util.Map`, `org.springframework.amqp.rabbit.connection.ConnectionFactory`, `org.springframework.amqp.rabbit.connection.SimpleRoutingConnectionFactory`, `org.springframework.amqp.rabbit.connection.ConnectionFactoryContextWrapper` và `org.springframework.amqp.rabbit.core.RabbitTemplate`.
+Relevant imports: `java.util.Map`, `org.springframework.amqp.rabbit.connection.ConnectionFactory`, `org.springframework.amqp.rabbit.connection.SimpleRoutingConnectionFactory`, `org.springframework.amqp.rabbit.connection.ConnectionFactoryContextWrapper`, and `org.springframework.amqp.rabbit.core.RabbitTemplate`.
 
-Khi cần gửi:
+When sending:
 
 ```java
 routingContext.run("orders", () ->
@@ -585,122 +585,121 @@ routingContext.run("audit", () ->
                 "audit.events", "audit.recorded", "ORDER-200 created"));
 ```
 
-`routingContext.run("audit", ...)` chọn **connection factory/broker B**. Sau đó routing key `audit.recorded` mới được broker B sử dụng để quyết định binding. Đây là **hai cấp định tuyến khác nhau**.
+`routingContext.run("audit", ...)` selects **connection factory/broker B**. Only then does broker B use the routing key `audit.recorded` to evaluate bindings. These are **two distinct layers of routing**.
 
-Context routing có liên quan đến luồng thực thi: không mặc định được mang qua `@Async`, task executor hoặc completion chạy trên thread khác. Nếu dùng template dynamic, phải bảo đảm context được đặt đúng scope mỗi lần publish, default target được chọn có chủ đích, và số liệu được gắn theo đích. Với hai broker cố định trong ví dụ, **hai RabbitTemplate dùng `@Qualifier`** là lựa chọn dễ đọc và kiểm thử hơn.
+Routing context is thread-bound: by default it does not propagate across `@Async`, task executors, or completions running on another thread. When using a dynamic template, ensure the context is scoped around each publish, the default target is chosen intentionally, and metrics are tagged per destination. For two fixed brokers as in our example, **two `RabbitTemplate` beans with `@Qualifier`** are easier to read and test.
 
-## 8. Những lỗi thực tế và cách nhận biết
+## 8. Common Real-World Mistakes and How to Spot Them
 
-| Lỗi cấu hình | Dấu hiệu | Hướng xử lý |
+| Configuration mistake | Symptom | Fix |
 |---|---|---|
-| Tạo hai `ConnectionFactory` nhưng chỉ một listener factory | Listener chạy tại broker không mong muốn | Gắn `containerFactory` rõ ràng cho mỗi `@RabbitListener` |
-| Quên `@Qualifier` khi inject `RabbitTemplate` | `NoUniqueBeanDefinitionException` hoặc bị chọn template mặc định | Đặt tên bean và qualifier nhất quán |
-| Nhầm broker/vhost ở một factory | Queue không tồn tại, sai quyền hoặc publish tới namespace khác | Kiểm tra host/vhost/tài khoản ở từng factory |
-| Quên scope `RabbitAdmin` | Topology A/B xuất hiện ở cả hai broker hoặc lỗi permission | `explicitDeclarationsOnly=true` và `setAdminsThatShouldDeclare` |
-| Admin khai báo ở A, template gửi B | B báo exchange không tồn tại, channel có thể đóng | Kiểm tra tam giác admin–template–listener cùng factory |
-| Dùng `queues` nhưng không tạo queue | Container không tìm được queue | Khai báo bằng `Declarables` hoặc annotation declaration |
-| Bật confirm nhưng không xem publisher return | Message unroutable vẫn bị đánh dấu đã gửi | Bật `mandatory`, kiểm tra returns theo CorrelationData |
-| Trùng tên queue ở A/B | Log khó phân biệt consumer đang đọc nơi nào | Gắn tên logical broker, vhost, queue vào structured log |
-| B down nhưng A up | Chỉ audit lỗi, orders vẫn có thể chạy | Health/alert riêng theo broker và retry/outbox |
-| Retry/ACK không nhất quán khi bridge A→B | Message thiếu hoặc trùng | Chờ confirm B, giữ event ID, idempotent consumer |
-| Nhiều queue/consumer cạnh tranh | Prefetch/unacked cao, backlog tăng | Đo số consumer, channel cache và tải từng broker |
-| Thay đổi cấu hình TLS/password | Reconnect thất bại ở một factory | Theo dõi lỗi xác thực, certificate, rotation secret |
+| Two `ConnectionFactory` beans but only one listener factory | Listeners run on an unintended broker | Set `containerFactory` explicitly on every `@RabbitListener` |
+| Missing `@Qualifier` when injecting `RabbitTemplate` | `NoUniqueBeanDefinitionException` or wrong default template selected | Use consistent bean names and qualifiers |
+| Wrong broker/vhost on one factory | Queue does not exist, permission error, or publishing to wrong namespace | Check host/vhost/credentials on each factory |
+| Unscoped `RabbitAdmin` | A/B topology appears on both brokers or causes permission errors | `explicitDeclarationsOnly=true` and `setAdminsThatShouldDeclare` |
+| Admin declares on A, template sends to B | B reports exchange not found, channel may close | Verify the admin–template–listener triad shares the same factory |
+| Using `queues` without creating the queue | Container cannot find queue | Declare via `Declarables` or annotation declarations |
+| Enabling confirms without checking publisher returns | Unroutable messages are still marked as sent | Enable `mandatory` and inspect returns via `CorrelationData` |
+| Same queue name on A and B | Logs make it hard to tell which consumer is reading where | Include logical broker name, vhost, and queue in structured logs |
+| B down while A is up | Only audit fails while orders keep running | Separate per-broker health/alerts and retry/outbox |
+| Inconsistent retry/ACK in A→B bridge | Lost or duplicate messages | Wait for B's confirm, preserve event ID, make consumer idempotent |
+| Competing queues/consumers | High prefetch/unacked counts, growing backlog | Tune consumer counts, channel caches, and load per broker |
+| TLS/password config change | Reconnect fails on one factory | Watch auth errors, certificates, and secret rotation |
 
-**Không log password, URI có mật khẩu hoặc payload nhạy cảm.** Để debug, ưu tiên log tên broker logic, vhost, exchange, queue, event ID/correlation ID và exception gọn; tránh thêm event ID thành nhãn metrics có cardinality cao.
+**Never log passwords, URIs containing passwords, or sensitive payloads.** For debugging, log logical broker names, vhost, exchange, queue, event ID/correlation ID, and concise exceptions; avoid adding event IDs as high-cardinality metric labels.
 
-## 9. Bảo mật và vận hành hai bộ kết nối
+## 9. Security and Operating Two Connection Sets
 
-### 9.1. Tài khoản và quyền truy cập
+### 9.1. Accounts and Permissions
 
-Mỗi RabbitMQ service account nên có quyền tối thiểu theo vhost. Publisher cần quyền publish tới exchange phù hợp; consumer cần quyền đọc queue; admin cần quyền configure khi ứng dụng thực sự auto-declare topology. Nếu tổ chức tạo topology qua IaC hoặc operator có sẵn, có thể tách quyền khai báo khỏi tài khoản runtime và điều chỉnh `RabbitAdmin`/auto-declaration cho phù hợp.
+Each RabbitMQ service account should have least-privilege permissions per vhost. Publishers need publish access to the right exchanges; consumers need read access to queues; admins need configure permissions only when the app actually auto-declares topology. If your organization provisions topology via IaC or an operator, separate declaration permissions from runtime accounts and adjust `RabbitAdmin`/auto-declaration accordingly.
 
-Ở production nên kết nối TLS với xác minh máy chủ, dùng secret manager để xoay credential, và đặt timeout/reconnect policy hợp lý cho từng broker. Không tạo một connection factory duy nhất để “tiết kiệm kết nối” khi hai broker có ranh giới bảo mật khác nhau.
+In production, connect over TLS with hostname verification, use a secret manager for credential rotation, and tune timeouts/reconnect policies per broker. Do not merge into a single connection factory "to save connections" when two brokers have separate security boundaries.
 
-### 9.2. Health và metrics theo từng broker
+### 9.2. Health and Metrics per Broker
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Connection available/reconnect count A/B | Phát hiện broker/vhost cụ thể đang lỗi |
-| Số active listener containers A/B | Kiểm tra consumer có đang chạy đúng đích |
-| Messages ready/unacknowledged trên từng queue | Tắc nghẽn và số delivery chưa ACK |
-| Publish ACK/NACK và returns A/B | Broker nào xác nhận publish thất bại hoặc không route |
-| DLQ depth và retry attempts A/B | Lỗi nghiệp vụ, poison message hoặc hạ tầng |
-| Publisher confirm latency | Broker/network chậm; điều chỉnh timeout theo đích |
-| Channel count/cache hit/miss | Kích thước tài nguyên mỗi connection factory |
-| Backlog bridge/outbox A→B | Độ trễ và độ tin cậy khi chuyển tiếp giữa hai broker |
+| Connection available / reconnect count A/B | Detects which specific broker/vhost is failing |
+| Active listener containers A/B | Verifies consumers are running against the right target |
+| Messages ready/unacknowledged per queue | Bottlenecks and unACKed delivery counts |
+| Publish ACK/NACK and returns A/B | Which broker rejected or failed to route publishes |
+| DLQ depth and retry attempts A/B | Business errors, poison messages, or infrastructure failures |
+| Publisher confirm latency | Slow broker/network; tune timeouts per target |
+| Channel count / cache hit/miss | Resource sizing per connection factory |
+| Bridge/outbox backlog A→B | Latency and reliability when forwarding between brokers |
 
-RabbitMQ Management UI hoặc Prometheus exporter phản ánh số liệu **ở broker**; Micrometer/Actuator và logs của Spring phản ánh **ở application**. Cần gắn nhãn broker logic trong metrics/logs để phân biệt, nhưng tránh ghi dữ liệu có cardinality cao vào nhãn.
+The RabbitMQ Management UI or Prometheus exporter reflects **broker-side** metrics; Micrometer/Actuator and Spring logs reflect **application-side** metrics. Tag metrics/logs with logical broker aliases to distinguish them, while avoiding high-cardinality label values.
 
-### 9.3. Startup và shutdown
+### 9.3. Startup and Shutdown
 
-Một broker không khả dụng khi startup có thể làm listener liên quan liên tục reconnect hoặc gặp lỗi tùy thiết lập container. Hãy xác định nghiệp vụ nào bắt buộc cả hai broker sẵn sàng, nghiệp vụ nào vẫn có thể chạy khi một miền lỗi. Readiness check không nên đánh đồng “Orders broker down” với “Audit broker down” nếu ý nghĩa vận hành khác nhau.
+An unavailable broker at startup can make associated listeners continuously reconnect or fail depending on container settings. Decide which workflows require both brokers up and which can keep running if one domain is degraded. Readiness checks should not conflate "Orders broker down" with "Audit broker down" if their operational impact differs.
 
-Khi shutdown, cần dừng nhận message mới, xử lý những delivery đang chạy, chờ publish còn outstanding confirm theo thời hạn vận hành, và đóng các factory đúng vòng đời Spring. Với bridge, shutdown giữa publish B và ACK A là một ca quan trọng để kiểm thử duplicate.
+On shutdown, stop accepting new messages, finish in-flight deliveries, wait for outstanding publisher confirms within an operational deadline, and close factories according to Spring's lifecycle. For a bridge, shutting down between publishing to B and ACKing A is a critical duplicate test case.
 
-## 10. Thực hành kiểm chứng có hai broker
+## 10. Hands-on Verification with Two Brokers
 
-Chuẩn bị hai RabbitMQ độc lập (hoặc hai vhost tách biệt để mô phỏng), có tài khoản và quyền phù hợp. Chạy ứng dụng Spring Boot với cấu hình trên, mở RabbitMQ Management UI cho từng nơi.
+Prepare two independent RabbitMQ instances (or two isolated vhosts to simulate them) with appropriate accounts and permissions. Run the Spring Boot application with the configuration above, and open the RabbitMQ Management UI for each side.
 
-### Bài 1 — Kiểm tra topology
+### Exercise 1 — Verify Topology
 
-Trên A tìm `orders.events`, `orders.created.work`, `orders.dlx`, `orders.created.dead`. Trên B tìm `audit.events`, `audit.log.work`, `audit.dlx`, `audit.log.dead`. Xác nhận không có exchange/queue của bên kia trừ khi đã được khai báo bởi một hệ thống khác có chủ đích.
+On A, locate `orders.events`, `orders.created.work`, `orders.dlx`, and `orders.created.dead`. On B, locate `audit.events`, `audit.log.work`, `audit.dlx`, and `audit.log.dead`. Confirm neither broker has the other's exchanges/queues unless intentionally declared by another system.
 
-### Bài 2 — Gửi và nhận độc lập
+### Exercise 2 — Independent Send and Receive
 
-Gọi `publisher.orderCreated("ORDER-101")` và `publisher.auditRecorded("Created ORDER-101")`. Orders listener phải đọc từ A; Audit listener phải đọc từ B. Đối chiếu queue counters tại từng broker và log có broker alias.
+Invoke `publisher.orderCreated("ORDER-101")` and `publisher.auditRecorded("Created ORDER-101")`. The Orders listener must read from A; the Audit listener must read from B. Cross-check queue counters on each broker and logs containing the broker alias.
 
-### Bài 3 — Chọn sai listener factory
+### Exercise 3 — Wrong Listener Factory
 
-Trong môi trường test, tạm gắn `orders.created.work` vào `auditListenerFactory`. Quan sát queue không tồn tại tại B (hoặc không tiêu thụ đúng). Khôi phục factory đúng và xác nhận message từ broker A được nhận.
+In a test environment, temporarily point `orders.created.work` to `auditListenerFactory`. Observe the queue missing on B (or not being consumed properly). Restore the correct factory and confirm messages from Broker A are received.
 
-### Bài 4 — Tắt broker Audit
+### Exercise 4 — Shut Down the Audit Broker
 
-Tạm dừng B, thử publish Audit và kiểm tra timeout/lỗi/confirm không chắc chắn. Trong lúc đó, luồng Orders của A vẫn có thể hoạt động. Sau khi B trở lại, kiểm tra reconnect, backlog và chính sách retry/outbox.
+Stop B, attempt to publish an Audit event, and observe timeouts/errors/uncertain confirms. Meanwhile, the Orders flow on A should keep working. After B returns, verify reconnect, backlog, and retry/outbox behavior.
 
-### Bài 5 — Thử routing không có binding
+### Exercise 5 — Test Unbound Routing
 
-Publish vào `audit.events` với routing key sai. Với `mandatory=true` và returns được cấu hình, ứng dụng phải phát hiện unroutable; không đánh dấu gửi thành công chỉ dựa trên publisher confirm ACK.
+Publish to `audit.events` with a wrong routing key. With `mandatory=true` and returns enabled, the app must detect the unroutable message; never mark a send successful solely based on a publisher confirm ACK.
 
-### Bài 6 — Dead-letter riêng biệt
+### Exercise 6 — Isolated Dead-Lettering
 
-Cho orders listener ném exception; xác nhận message vào `orders.created.dead` trên A. Cho audit listener ném exception; xác nhận message vào `audit.log.dead` trên B. Kiểm tra `x-death` tại từng DLQ và xác nhận không chuyển chéo broker.
+Make the orders listener throw an exception; confirm the message lands in `orders.created.dead` on A. Make the audit listener throw an exception; confirm the message lands in `audit.log.dead` on B. Inspect `x-death` on each DLQ and verify there is no cross-broker transfer.
 
-### Bài 7 — Bridge và duplicate
+### Exercise 7 — Bridge and Duplicates
 
-Tạo listener A chuyển message sang B với publisher confirm. Giả lập B nhận thành công nhưng mất ACK tại A. A có thể redeliver; xác nhận consumer đích dùng business/event ID không tạo tác dụng phụ lần hai.
+Create a listener on A that forwards messages to B with publisher confirms. Simulate B receiving successfully while the ACK to A fails. A may redeliver; verify the target consumer uses business/event IDs to prevent duplicate side effects.
 
-### Bài 8 — Kiểm tra qualifier và quan sát
+### Exercise 8 — Verify Qualifiers and Observability
 
-Thử bỏ `@Qualifier` ở injection có hai `RabbitTemplate`, quan sát Spring không xác định được bean phù hợp khi không có `@Primary`. Sửa bằng qualifier, sau đó kiểm tra metrics/logs phân biệt A và B.
+Try removing `@Qualifier` where two `RabbitTemplate` beans exist, and observe Spring failing to resolve a unique bean when `@Primary` is absent. Fix it with a qualifier, then check metrics/logs separating A and B.
 
-**Tiêu chí đạt:** Mỗi template, listener và admin đều chọn đúng broker/vhost; lỗi một broker không tự làm message xuất hiện ở broker kia; đường publish có confirms/returns; ACK/NACK/DLQ chính xác; bridge có chiến lược retry/idempotency.
+**Pass criteria:** Every template, listener, and admin targets the right broker/vhost; failure of one broker does not leak messages onto the other; publishing uses confirms/returns; ACK/NACK/DLQ behave accurately; bridges enforce retry/idempotency strategies.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vai trò của `ConnectionFactory`, `RabbitTemplate`, `RabbitListenerContainerFactory` và `RabbitAdmin` khác nhau thế nào?
-2. Tại sao `CachingConnectionFactory.setAddresses` chứa hai host không thay cho việc publish vào hai RabbitMQ độc lập?
-3. Nếu `ordersTemplate` gửi A nhưng `ordersListenerFactory` trỏ B, consumer sẽ nhận ở đâu?
-4. Nếu cả hai `RabbitAdmin` mặc định khai báo mọi `Declarable`, hệ thống có thể gặp rủi ro gì?
-5. `@RabbitListener(queues="...")` khác `queuesToDeclare` về cơ chế tạo queue ra sao?
-6. Vì sao `@Primary` không đủ để bảo đảm đúng broker trong hệ thống nhiều template?
-7. Publisher confirm ACK có chứng minh message đã vào một queue phù hợp không?
-8. Khi bridge A→B, điều gì xảy ra nếu B đã nhận message nhưng ACK A thất bại?
-9. `SimpleRoutingConnectionFactory` chọn broker hay chọn binding trong một broker?
-10. Những metric nào nên gắn theo broker logic?
+1. How do the roles of `ConnectionFactory`, `RabbitTemplate`, `RabbitListenerContainerFactory`, and `RabbitAdmin` differ?
+2. Why doesn't `CachingConnectionFactory.setAddresses` with two hosts substitute for publishing to two independent RabbitMQ brokers?
+3. If `ordersTemplate` sends to A while `ordersListenerFactory` points to B, where will the consumer listen?
+4. If both `RabbitAdmin` beans declare every `Declarable` by default, what risks arise?
+5. How does `@RabbitListener(queues="...")` differ from `queuesToDeclare` regarding queue creation?
+6. Why is `@Primary` insufficient to ensure the right broker in a multi-template system?
+7. Does a publisher confirm ACK prove a message entered a matching queue?
+8. In an A→B bridge, what happens if B receives the message but ACKing A fails?
+9. Does `SimpleRoutingConnectionFactory` choose a broker or an exchange binding within one broker?
+10. Which metrics should be tagged with the logical broker?
 
-**Đáp án gợi ý:** (1) quản lý connection, publish, container nhận, khai báo topology; (2) danh sách endpoint chỉ hỗ trợ kết nối, không fan-out; (3) B; (4) khai báo chéo/sai quyền; (5) `queues` tham chiếu queue có sẵn, `queuesToDeclare` tạo declaration; (6) chỉ chọn bean mặc định; (7) không, cần kiểm tra return; (8) A có thể redeliver khiến B nhận trùng; (9) broker/factory, không phải exchange binding; (10) connection, confirms/returns, ready/unacked, retry, DLQ, consumer, latency.
+**Suggested answers:** (1) manages connections, publishes, manages listener containers, declares topology; (2) an endpoint list only supports connection/reconnect, not fan-out; (3) B; (4) cross-declaration/permission errors; (5) `queues` references an existing queue while `queuesToDeclare` creates a declaration; (6) it only selects a default bean; (7) no, you must also check returns; (8) A may redeliver, causing B to receive duplicates; (9) a broker/factory, not an exchange binding; (10) connections, confirms/returns, ready/unacked counts, retries, DLQs, consumers, and latency.
 
-## 12. Tổng kết
+## 12. Summary
 
-Khi ứng dụng Spring AMQP cần giao tiếp với nhiều RabbitMQ broker hoặc vhost, hãy khai báo **mỗi đích một `ConnectionFactory`**, sau đó gắn đúng `RabbitTemplate`, `RabbitListenerContainerFactory` và `RabbitAdmin`. Dùng `@Qualifier` và `@RabbitListener(containerFactory=...)` để đường gửi/nhận được chọn rõ ràng; giới hạn `RabbitAdmin` bằng `explicitDeclarationsOnly` và `adminsThatShouldDeclare` để không khai báo sai broker.
+When a Spring AMQP application must interact with multiple RabbitMQ brokers or vhosts, declare **one `ConnectionFactory` per target**, then wire matching `RabbitTemplate`, `RabbitListenerContainerFactory`, and `RabbitAdmin` beans. Use `@Qualifier` and `@RabbitListener(containerFactory=...)` so send/receive paths are unambiguous; constrain `RabbitAdmin` using `explicitDeclarationsOnly` and `adminsThatShouldDeclare` to avoid declaring topology on the wrong broker.
 
-Một broker có thể lỗi trong khi broker kia vẫn hoạt động. Các cơ chế publisher confirms/returns, ACK/NACK, retry/DLX và giám sát phải được đánh giá **theo từng broker**. Khi cần chuyển event qua hai broker, không thể dựa vào transaction AMQP cục bộ để có exactly-once; cần event ID bền vững, idempotency và, khi phù hợp, transactional outbox/relay.
+One broker can fail while the other keeps running. Publisher confirms/returns, ACK/NACKs, retry/DLX, and monitoring must be evaluated **per broker**. When forwarding events across two brokers, you cannot rely on local AMQP transactions for exactly-once delivery; you need durable event IDs, idempotency, and, where appropriate, a transactional outbox/relay.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AMQP — Multiple Broker (or Cluster) Support](https://docs.spring.io/spring-amqp/reference/3.2/amqp/multi-rabbit.html): nhiều connection factories, listener factories, quy ước RabbitAdmin và routing connection.
+- [Spring AMQP — Multiple Broker (or Cluster) Support](https://docs.spring.io/spring-amqp/reference/3.2/amqp/multi-rabbit.html): multiple connection factories, listener factories, RabbitAdmin conventions, and routing connections.
 - [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): conditional declarations, `explicitDeclarationsOnly`, `adminsThatShouldDeclare`.
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory` và connection/channel cache.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): tự động cấu hình RabbitMQ, `@RabbitListener` và listener container factories.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirm, return, acknowledgment và ranh giới độ tin cậy.
-
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory` and connection/channel caching.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): RabbitMQ auto-configuration, `@RabbitListener`, and listener container factories.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirms, returns, acknowledgments, and reliability boundaries.

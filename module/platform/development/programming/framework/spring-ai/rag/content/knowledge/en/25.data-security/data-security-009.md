@@ -1,23 +1,23 @@
-# Xóa tài liệu, thu hồi quyền và vô hiệu dữ liệu còn trong cache
+# Deleting Documents, Revoking Permissions, and Invalidating Cached Data
 
-Trong RAG, một tài liệu sau khi được nạp có thể tạo ra nhiều bản sao và dữ liệu dẫn xuất: văn bản đã chuẩn hóa, chunk, embedding, bản ghi trong vector store, mục trong search index, summary, cache kết quả retrieval và nội dung được giữ trong bộ nhớ hội thoại. Vì vậy, xóa file gốc hoặc xóa một bản ghi vector chưa chắc đã khiến dữ liệu biến mất khỏi toàn bộ luồng truy xuất.
+In RAG, once a document is ingested, it can produce numerous copies and derived artifacts: normalized text, chunks, embeddings, vector store records, search index entries, summaries, cached retrieval results, and content retained in conversation memory. Therefore, deleting the original file or removing a single vector record does not guarantee that the data disappears from every retrieval path.
 
-Khi chủ sở hữu yêu cầu xóa tài liệu hoặc quản trị viên thu hồi quyền, ứng dụng cần bảo đảm hai kết quả riêng biệt. Thứ nhất, dữ liệu không còn được truy cập ngay sau khi quyết định có hiệu lực. Thứ hai, các bản sao và dữ liệu dẫn xuất được xóa hoặc vô hiệu theo chính sách lưu trữ của hệ thống. Thu hồi quyền phải có hiệu lực nhanh, kể cả khi quá trình xóa vật lý cần thời gian để hoàn tất.
+When an owner requests document deletion or an administrator revokes permissions, the application must ensure two distinct outcomes. First, data is no longer accessible the moment the decision takes effect. Second, copies and derived data are deleted or invalidated according to the system's retention policy. Permission revocation must take effect rapidly, even if physical deletion takes time to complete.
 
-Trong module **SPRING_AI_RAG**, việc xóa tài liệu cần được thiết kế như một quy trình xuyên suốt vòng đời dữ liệu. Bài học này trình bày cách xác định dữ liệu liên quan, thu hồi ACL, xóa nguồn và vector, vô hiệu cache, xử lý tác vụ bất đồng bộ, kiểm chứng kết quả và giữ audit trail mà không làm lộ nội dung đã xóa.
+In the **SPRING_AI_RAG** module, document deletion must be designed as an end-to-end data lifecycle workflow. This lesson explains how to identify affected data, revoke ACLs, delete sources and vectors, invalidate caches, handle async jobs, verify results, and maintain an audit trail without retaining deleted content.
 
-## 1. Vì sao xóa tài liệu trong RAG phức tạp?
+## 1. Why Is Document Deletion Complex in RAG?
 
-Một file PDF được nạp vào hệ thống có thể đi qua nhiều bước:
+An ingested PDF file may pass through many stages:
 
 ~~~text
-File gốc
+Original file
   |
   v
 Object storage / Document repository
   |
   v
-Parser và chuẩn hóa
+Parser and normalization
   |
   v
 Document + metadata
@@ -42,101 +42,101 @@ Vector store
   +------> Summary / conversation memory
   |
   v
-Prompt context và câu trả lời
+Prompt context and answer
 ~~~
 
-Mỗi thành phần có thể dùng một kho lưu trữ, cơ chế replication và thời hạn lưu khác nhau. Ví dụ, xóa file trong object storage không tự động xóa embedding trong vector database. Xóa vector không tự xóa câu trả lời đã được lưu trong semantic cache. Thu hồi quyền ở nguồn gốc cũng không tự làm mới một cache chứa kết quả cũ.
+Each component may use a different storage engine, replication mechanism, and retention period. For instance, deleting a file in object storage does not automatically delete embeddings in the vector database. Deleting vectors does not automatically remove answers stored in a semantic cache. Revoking permissions at the source also does not refresh a cache holding stale results.
 
-Một quy trình xóa đầy đủ cần biết dữ liệu nào được tạo ra từ tài liệu, dữ liệu nào đang được tham chiếu, nơi nào có thể giữ bản sao và hệ thống nào cần nhận sự kiện xóa.
+A complete deletion workflow must know what data was derived from a document, what is currently referencing it, where copies may live, and which systems must receive the deletion event.
 
-Các rủi ro phổ biến gồm:
+Common risks include:
 
-- Retriever vẫn trả về chunk đã bị xóa.
-- Cache trả lại câu trả lời được tạo từ tài liệu đã thu hồi.
-- Một replica hoặc index phụ vẫn chứa bản ghi cũ.
-- Tài liệu được đưa vào conversation summary và tiếp tục xuất hiện ở lượt sau.
-- Tác vụ ingestion đang chạy tạo lại chunk sau khi xóa.
-- Log hoặc trace lưu nguyên văn context.
-- Một tenant có thể đọc bản sao của tài liệu thuộc tenant khác.
-- Hệ thống báo xóa thành công dù một kho dữ liệu phụ chưa nhận được lệnh.
+- The retriever continues returning deleted chunks.
+- Caches return answers generated from revoked documents.
+- A replica or secondary index still holds stale records.
+- Document content entered a conversation summary and keeps resurfacing in later turns.
+- An in-flight ingestion job recreates chunks after deletion.
+- Logs or traces store verbatim context.
+- A tenant can read copies of documents belonging to another tenant.
+- The system reports deletion success even though a secondary data store never received the command.
 
-## 2. Phân biệt xóa tài liệu, thu hồi quyền và vô hiệu cache
+## 2. Distinguishing Document Deletion, Permission Revocation, and Cache Invalidation
 
-Ba thao tác này có mục tiêu liên quan nhưng không giống nhau.
+These three operations have related but distinct goals.
 
-| Thao tác | Mục tiêu | Kết quả cần bảo đảm |
+| Operation | Goal | Outcome to Guarantee |
 |---|---|---|
-| Xóa tài liệu | Loại bỏ tài liệu và các bản sao/dữ liệu dẫn xuất theo chính sách | Tài liệu không còn tồn tại trong các kho được quản lý sau khi quy trình hoàn tất |
-| Thu hồi quyền | Ngăn principal hoặc nhóm tiếp tục truy cập | Mọi request mới bị từ chối ngay theo policy hiện hành |
-| Vô hiệu cache | Ngăn dữ liệu cũ được trả lại từ cache | Cache miss hoặc chỉ trả dữ liệu đã được xác minh còn hợp lệ |
+| Document deletion | Remove the document and copies/derived data per policy | Document no longer exists in managed stores once workflow completes |
+| Permission revocation | Prevent a principal or group from continuing access | Every new request is immediately denied per current policy |
+| Cache invalidation | Prevent stale data from being served out of cache | Cache miss or serve only data verified as still valid |
 
-Thu hồi quyền có thể áp dụng cho một người dùng, một nhóm hoặc toàn bộ tài liệu mà không cần xóa tài liệu. Ngược lại, xóa tài liệu thường làm dữ liệu không còn được cung cấp cho bất kỳ principal nào trong phạm vi quản lý, kể cả người từng có quyền.
+Permission revocation can apply to a user, a group, or an entire document without deleting the document. Conversely, document deletion typically makes the data unavailable to any principal within managed scope, including previously authorized users.
 
-Vô hiệu cache là thao tác cần thiết cho cả hai trường hợp. Một cache hit có thể bỏ qua bước truy vấn nguồn và ACL nếu key hoặc logic kiểm tra quyền được thiết kế sai.
+Cache invalidation is necessary in both cases. A cache hit can bypass source queries and ACL checks if cache keys or permission check logic are poorly designed.
 
-Ví dụ, một tài liệu HR vẫn tồn tại nhưng người dùng chuyển khỏi nhóm HR. Ứng dụng cần thu hồi quyền ngay, vô hiệu các cache có thể chứa nội dung HR cho principal đó và giữ tài liệu cho các nhân viên HR còn quyền. Nếu tài liệu bị xóa theo yêu cầu lưu trữ, hệ thống phải xóa cả bản gốc và các bản sao dẫn xuất.
+For example, an HR document remains active while a user leaves the HR group. The application must revoke permissions immediately, invalidate caches that might hold HR content for that principal, and keep the document available for authorized HR staff. If the document is deleted per retention rules, the system must delete both the original and all derived copies.
 
-## 3. Xác định phạm vi dữ liệu phải xóa
+## 3. Determining the Scope of Data to Delete
 
-Trước khi thực hiện, cần xác định định danh tài liệu và toàn bộ dữ liệu phát sinh từ nó. Chỉ dựa vào tên file là không đủ vì tên có thể trùng, đổi hoặc được tái sử dụng.
+Before executing deletion, determine the document identity and all data derived from it. Relying on filename alone is insufficient because filenames can collide, change, or be reused.
 
-Một document identity có thể gồm:
+A document identity can include:
 
-- document ID ổn định.
-- tenant ID hoặc workspace ID.
-- source URI hoặc object key.
-- source version hoặc revision.
-- ingestion job ID.
-- tập chunk ID được tạo ra.
-- embedding/index record ID.
-- các cache key hoặc tag liên quan.
-- summary hoặc artifact dẫn xuất có tham chiếu nguồn.
+- Stable document ID.
+- Tenant ID or workspace ID.
+- Source URI or object key.
+- Source version or revision.
+- Ingestion job ID.
+- Set of generated chunk IDs.
+- Embedding/index record IDs.
+- Associated cache keys or tags.
+- Summaries or derived artifacts referencing the source.
 
-Nên lưu quan hệ provenance giữa nguồn gốc và dữ liệu dẫn xuất ngay từ lúc ingestion. Ví dụ, mỗi chunk cần giữ document ID, source version, chunk ID và metadata cần thiết để xóa có mục tiêu.
+Persist provenance relationships between the original source and derived data right from ingestion. For example, each chunk should store document ID, source version, chunk ID, and metadata required for targeted deletion.
 
-Một bảng lineage khái niệm:
+Conceptual lineage table:
 
-| Artifact | Khóa định danh | Quan hệ với tài liệu |
+| Artifact | Identifier Key | Relationship to Document |
 |---|---|---|
-| File gốc | object key | Bản nguồn |
-| Parsed text | document ID + version | Được trích xuất từ file |
-| Chunk | chunk ID | Con của document version |
-| Embedding | vector record ID | Được tính từ chunk |
-| Search index entry | index key | Tham chiếu chunk hoặc document |
-| Retrieval cache | cache key/tag | Có thể chứa ID hoặc nội dung chunk |
-| Answer cache | cache key/tag | Câu trả lời có thể dựa trên document |
-| Summary | summary ID + source refs | Có thể chứa thông tin tóm tắt từ document |
+| Original file | object key | Source artifact |
+| Parsed text | document ID + version | Extracted from file |
+| Chunk | chunk ID | Child of document version |
+| Embedding | vector record ID | Computed from chunk |
+| Search index entry | index key | References chunk or document |
+| Retrieval cache | cache key/tag | May hold chunk IDs or content |
+| Answer cache | cache key/tag | Answer may depend on document |
+| Summary | summary ID + source refs | May contain summarized document info |
 
-Nếu không có lineage, hệ thống có thể phải quét và so khớp nội dung để tìm bản sao, vừa tốn kém vừa dễ bỏ sót. Hãy tạo và duy trì mapping ngay từ pipeline ingestion.
+Without lineage, the system may have to scan and content-match to find copies, which is both expensive and error-prone. Create and maintain mappings right in the ingestion pipeline.
 
-## 4. Lập inventory các nơi có thể giữ dữ liệu
+## 4. Inventorying All Locations That May Hold Data
 
-Mỗi ứng dụng RAG có kiến trúc khác nhau. Trước khi triển khai xóa, hãy lập inventory các thành phần đang lưu hoặc cache dữ liệu.
+Every RAG application has a different architecture. Before implementing deletion, inventory every component that stores or caches data.
 
-Các nhóm thường gặp:
+Common categories:
 
-- Object storage hoặc file repository.
-- Document database lưu metadata và trạng thái ingestion.
-- Kho nội dung đã parse hoặc chunk store.
-- Vector store chứa embedding và metadata.
-- Search engine hoặc full-text index.
-- Cache retrieval, reranker và query result.
-- Semantic/answer cache.
-- Chat memory, conversation summary và session state.
-- Queue hoặc dead-letter queue có payload tài liệu.
-- Log, trace, analytics và data warehouse.
-- Replica, snapshot và backup.
-- Kho staging hoặc temporary file của parser.
+- Object storage or file repositories.
+- Document databases holding metadata and ingestion state.
+- Parsed text stores or chunk stores.
+- Vector stores holding embeddings and metadata.
+- Search engines or full-text indexes.
+- Retrieval, reranker, and query result caches.
+- Semantic/answer caches.
+- Chat memory, conversation summaries, and session state.
+- Queues or dead-letter queues holding document payloads.
+- Logs, traces, analytics, and data warehouses.
+- Replicas, snapshots, and backups.
+- Parser staging or temporary file directories.
 
-Không phải mọi hệ thống đều lưu toàn bộ các loại này. Inventory phải dựa trên kiến trúc thực tế và data flow đã triển khai. Cần xác định cả nơi lưu dữ liệu lẫn nơi có thể tái tạo dữ liệu sau khi xóa.
+Not every system retains all of these. Your inventory must reflect your actual deployed architecture and data flows. Identify both places that store data and places capable of recreating data after deletion.
 
-Một bảng inventory nên ghi chủ sở hữu, loại dữ liệu, định danh, cách xóa, độ trễ dự kiến, cơ chế xác minh và thời hạn lưu. Nếu một provider không hỗ trợ xóa theo ID, cần có adapter hoặc quy trình thay thế được kiểm soát.
+An inventory table should record owner, data type, identifier, deletion method, expected latency, verification mechanism, and retention limit. If a provider does not support deletion by ID, establish an adapter or controlled alternative procedure.
 
-## 5. Thu hồi quyền trước khi xóa vật lý
+## 5. Revoking Permissions Before Physical Deletion
 
-Khi có yêu cầu xóa hoặc thu hồi quyền hợp lệ, hệ thống cần chặn khả năng truy cập trước khi thực hiện các bước xóa phân tán. Không nên đợi vector store, object storage và cache cùng hoàn tất rồi mới ngừng phục vụ tài liệu.
+When a valid deletion or revocation request arrives, block access before executing distributed deletion steps. Never wait for the vector store, object storage, and caches to all finish before stopping document serving.
 
-Một quy trình có thể bắt đầu bằng việc cập nhật trạng thái tài liệu:
+A workflow can start by updating the document state:
 
 ~~~text
 ACTIVE
@@ -144,46 +144,46 @@ ACTIVE
   v
 REVOKED / DELETION_PENDING
   |
-  +----> Chặn retrieval và cache hit
+  +----> Block retrieval and cache hits
   |
-  +----> Hủy hoặc chặn ingestion đang chạy
+  +----> Cancel or block in-flight ingestion
   |
-  +----> Xóa các bản sao và dữ liệu dẫn xuất
+  +----> Delete copies and derived data
   |
   v
 DELETION_VERIFIED
 ~~~
 
-Trạng thái **REVOKED** hoặc **DELETION_PENDING** cần được kiểm tra ở mọi đường truy cập, kể cả khi dữ liệu được lấy từ cache. Có thể lưu một tombstone (bản ghi đánh dấu vô hiệu) chứa document ID, version, thời điểm hiệu lực và trạng thái xử lý. Tombstone không chứa nội dung tài liệu; nó giúp các thành phần biết rằng dữ liệu không được phục vụ và cần được xóa.
+The **REVOKED** or **DELETION_PENDING** state must be checked on every access path, including when data comes from cache. You can store a tombstone (an invalidation marker record) containing document ID, version, effective timestamp, and processing status. Tombstones contain no document content; they signal components that the data must not be served and must be deleted.
 
-Tombstone cần tồn tại đủ lâu để ngăn bản sao cũ hoặc tác vụ đến trễ tái tạo dữ liệu. Chỉ xóa tombstone khi đã bảo đảm mọi queue, replica, backup restore và pipeline ingestion liên quan không thể làm dữ liệu cũ xuất hiện trở lại.
+Tombstones must persist long enough to prevent stale copies or late-arriving jobs from recreating the data. Delete tombstones only once you are certain no related queues, replicas, backup restores, or ingestion pipelines can resurrect old data.
 
-## 6. Quy trình xóa theo trạng thái và idempotency
+## 6. State-Based Deletion Workflows and Idempotency
 
-Một lệnh xóa có thể được gửi nhiều lần do retry, timeout hoặc người vận hành thao tác lại. Vì vậy, mỗi bước cần idempotent: chạy lại với cùng định danh không làm hỏng trạng thái hoặc tạo thêm dữ liệu.
+A deletion command may be sent multiple times due to retries, timeouts, or operator re-runs. Therefore, every step must be idempotent: re-running with the same identifier must not corrupt state or recreate data.
 
-Có thể thiết kế trạng thái:
+States can be designed as follows:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| ACTIVE | Tài liệu đang được phép sử dụng theo ACL |
-| REVOCATION_PENDING | Đang ghi nhận yêu cầu thu hồi quyền |
-| REVOKED | Request mới không được truy cập tài liệu |
-| DELETION_PENDING | Đã khóa truy cập, đang xóa các bản sao |
-| DELETION_PARTIAL | Một số kho đã xóa, còn bước chưa hoàn tất |
-| DELETION_VERIFIED | Các đích thuộc phạm vi đã được xác minh |
-| DELETION_FAILED | Có lỗi cần retry hoặc can thiệp |
-| LEGAL_HOLD | Có lệnh giữ dữ liệu hợp lệ cần được xử lý theo policy |
+| ACTIVE | Document is currently permitted per ACL |
+| REVOCATION_PENDING | Revocation request recorded |
+| REVOKED | New requests cannot access the document |
+| DELETION_PENDING | Access locked; deleting copies |
+| DELETION_PARTIAL | Some stores deleted; remaining steps incomplete |
+| DELETION_VERIFIED | In-scope targets verified deleted |
+| DELETION_FAILED | Error requiring retry or intervention |
+| LEGAL_HOLD | Valid retention hold active; must follow policy |
 
-**LEGAL_HOLD** là trạng thái chính sách cần được đánh giá trước khi xóa. Hệ thống không được tự bỏ qua một lệnh lưu giữ hợp lệ. Việc có được phép xóa hay không phụ thuộc quy định và chính sách của tổ chức; ứng dụng cần chuyển trường hợp xung đột cho người có thẩm quyền xử lý.
+**LEGAL_HOLD** is a policy state that must be evaluated prior to deletion. The system must never silently bypass a valid preservation hold. Whether deletion is permitted depends on regulations and organizational policy; the application must route conflicts to an authorized decision-maker.
 
-Một yêu cầu xóa nên có operation ID duy nhất. Mỗi bước lưu trạng thái, số lần thử, lỗi gần nhất và timestamp. Khi retry, worker chỉ thực hiện lại các bước chưa hoàn tất hoặc gọi thao tác xóa idempotent trên cùng tập ID.
+Each deletion request should carry a unique operation ID. Each step records status, attempt count, last error, and timestamp. On retry, workers re-execute only incomplete steps or invoke idempotent deletes on the same ID set.
 
-## 7. Thiết kế workflow xóa nhiều kho dữ liệu
+## 7. Designing Multi-Store Deletion Workflows
 
-Vì nhiều kho dữ liệu không cùng tham gia một transaction phân tán, xóa thường là workflow eventual consistency. Ứng dụng cần chặn truy cập ngay, sau đó gửi tác vụ xóa tới từng đích và theo dõi đến khi hoàn tất.
+Because disparate data stores do not share a single distributed transaction, deletion is usually an eventually consistent workflow. The application must block access immediately, then dispatch deletion tasks to each target and track until completion.
 
-Một workflow tổng quát:
+General workflow:
 
 ~~~text
 Delete request
@@ -223,15 +223,15 @@ Verify all destinations
 DELETION_VERIFIED
 ~~~
 
-Các bước có thể chạy song song nếu không phụ thuộc nhau. Tuy nhiên, bước khóa truy cập phải hoàn tất trước khi dữ liệu bị xóa dần. Một số đích có thể yêu cầu xóa theo thứ tự, ví dụ phải lấy danh sách chunk ID trước khi xóa metadata chứa mapping.
+Independent steps can run in parallel. However, the access lock step must complete before progressive deletion begins. Some targets may require ordered deletion—for example, retrieving the list of chunk IDs before deleting metadata containing the mapping.
 
-Không nên báo “đã xóa hoàn toàn” ngay sau khi ghi nhận request. API có thể trả về operation ID và trạng thái **DELETION_PENDING**; hệ thống cập nhật thành **DELETION_VERIFIED** sau khi tất cả đích cần thiết xác nhận.
+Never report "completely deleted" right after accepting the request. The API can return an operation ID and status **DELETION_PENDING**; the system transitions to **DELETION_VERIFIED** once all required targets confirm.
 
-## 8. Dùng transactional outbox để tránh mất sự kiện xóa
+## 8. Using Transactional Outbox to Prevent Lost Deletion Events
 
-Một lỗi thường gặp là cập nhật database thành REVOKED rồi publish message riêng. Nếu ứng dụng dừng giữa hai thao tác, tài liệu đã bị khóa nhưng không có event để xóa dữ liệu còn lại. Chiều ngược lại, publish event trước khi transaction metadata commit cũng có thể khiến worker xử lý một trạng thái chưa tồn tại.
+A common bug is updating the database to `REVOKED` and then publishing a separate message. If the application crashes between the two actions, the document is locked yet no event exists to delete remaining data. Conversely, publishing an event before the metadata transaction commits can cause workers to process a state that does not yet exist.
 
-Transactional outbox giúp ghi thay đổi trạng thái và event trong cùng transaction database:
+A transactional outbox writes the state change and the event inside the same database transaction:
 
 ~~~text
 Database transaction
@@ -253,15 +253,15 @@ Message broker
 Deletion workers
 ~~~
 
-Worker có thể nhận event nhiều lần. Vì vậy, event cần có operation ID, document ID, version, tenant và danh sách đích cần xử lý. Không đưa nội dung tài liệu hoặc secret vào event nếu worker chỉ cần định danh để xóa.
+Workers may receive events more than once. Therefore, events should include operation ID, document ID, version, tenant, and target list. Never put document content or secrets inside events if workers only need identifiers to delete.
 
-Outbox publisher có thể gửi lặp khi không chắc broker đã nhận. Consumer phải idempotent và lưu trạng thái xử lý. Cần có dead-letter queue hoặc cơ chế cảnh báo cho event lỗi kéo dài.
+Outbox publishers may re-send when broker acknowledgment is uncertain. Consumers must be idempotent and persist processing state. Provide a dead-letter queue or alerting for persistently failing events.
 
-## 9. Xóa Document và vector trong Spring AI
+## 9. Deleting Documents and Vectors in Spring AI
 
-Trong Spring AI, dữ liệu được biểu diễn bằng **Document** và có thể được lưu qua abstraction **VectorStore**. Nhiều implementation của VectorStore hỗ trợ xóa theo danh sách ID, nhưng khả năng và ngữ nghĩa xóa thực tế còn phụ thuộc provider.
+In Spring AI, data is represented by **Document** and stored via the **VectorStore** abstraction. Many `VectorStore` implementations support deleting by a list of IDs, though actual capabilities and deletion semantics depend on the provider.
 
-Một thao tác khái niệm:
+Conceptual operation:
 
 ~~~java
 vectorStore.delete(List.of(
@@ -271,9 +271,9 @@ vectorStore.delete(List.of(
 ));
 ~~~
 
-Các ID phải là ID của bản ghi vector đã lưu, không mặc định rằng document ID nguồn cũng là vector ID. Nếu mỗi tài liệu được chia thành nhiều chunk, cần mapping từ document version sang toàn bộ chunk/vector ID.
+These IDs must be the IDs of the stored vector records—never assume the source document ID equals the vector ID. When a document is split into multiple chunks, maintain a mapping from document version to all chunk/vector IDs.
 
-Một service ứng dụng có thể định nghĩa:
+An application service can define:
 
 ~~~java
 public interface VectorRecordDeletion {
@@ -285,34 +285,34 @@ public interface VectorRecordDeletion {
 }
 ~~~
 
-Adapter triển khai interface này sẽ lấy danh sách ID từ lineage store, gọi API xóa phù hợp của vector store và ghi nhận kết quả. Cần kiểm tra contract của provider về xóa đồng bộ hay bất đồng bộ, consistency, replica và cách xác nhận bản ghi đã biến mất.
+The adapter implementing this interface fetches the ID list from the lineage store, calls the vector store's appropriate delete API, and records the result. Check the provider's contract for synchronous vs. asynchronous deletion, consistency, replicas, and how to confirm records are gone.
 
-Không nên xóa theo nội dung text hoặc embedding similarity. Hai tài liệu có thể có nội dung gần giống nhau nhưng thuộc chủ sở hữu và quyền khác nhau. Xóa phải dựa trên định danh ổn định và phạm vi tenant chính xác.
+Never delete by text content or embedding similarity. Two documents may have nearly identical text yet belong to different owners and permissions. Deletion must rely on stable identifiers and exact tenant scope.
 
-## 10. Xóa chunk, parsed text và metadata
+## 10. Deleting Chunks, Parsed Text, and Metadata
 
-Vector store có thể không phải nơi duy nhất giữ nội dung chunk. Một số ứng dụng lưu chunk riêng để dựng context, tạo citation hoặc phục vụ debug.
+The vector store may not be the only place storing chunk content. Some applications store chunks separately to assemble context, generate citations, or support debugging.
 
-Khi xóa tài liệu, cần xử lý:
+When deleting a document, handle:
 
-- Parsed text và bản chuẩn hóa.
+- Parsed text and normalized versions.
 - Chunk text.
 - Chunk metadata.
-- Mapping document-to-chunk.
-- Nội dung OCR hoặc extracted tables.
-- File tạm và staging artifact.
-- Cache parser hoặc cache extraction.
-- Bản summary trung gian nếu chứa nội dung nguồn.
+- Document-to-chunk mappings.
+- OCR output or extracted tables.
+- Temporary files and staging artifacts.
+- Parser or extraction caches.
+- Intermediate summaries if they contain source content.
 
-Metadata cũng có thể nhạy cảm: tên tài liệu, chủ sở hữu, project code, đường dẫn, nhãn phân loại hoặc tên người dùng. Nếu policy yêu cầu xóa metadata, không nên giữ các trường này chỉ vì chúng không phải nội dung chính.
+Metadata can also be sensitive: document titles, owners, project codes, paths, classification labels, or user names. If policy requires deleting metadata, do not retain these fields merely because they are not body text.
 
-Một số metadata tối thiểu có thể cần giữ để chứng minh quy trình xóa đã chạy, nhưng audit record nên dùng operation ID, loại đích, trạng thái và timestamp; tránh lưu nguyên văn nội dung đã xóa.
+Some minimal metadata may need to be kept to prove the deletion workflow ran, but audit records should use operation ID, target type, status, and timestamp—avoid retaining verbatim deleted content.
 
-## 11. Vô hiệu retrieval cache
+## 11. Invalidating the Retrieval Cache
 
-Retrieval cache có thể lưu danh sách chunk ID, Document object hoặc toàn bộ text đã truy xuất. Nếu tài liệu bị thu hồi mà cache chưa được vô hiệu, ứng dụng có thể tiếp tục trả nội dung cũ dù vector store đã xóa.
+The retrieval cache may store chunk ID lists, `Document` objects, or full retrieved text. If a document is revoked while the cache remains uninvalidated, the application can keep returning stale content even after the vector store deletes it.
 
-Có thể dùng cache tag theo document ID và version:
+You can tag caches by document ID and version:
 
 ~~~text
 retrieval:{tenant}:{queryHash}
@@ -322,144 +322,144 @@ tag:
 document:doc-77:version-4
 ~~~
 
-Khi xóa document version, hệ thống tìm các cache entry có tag tương ứng và invalidate. Nếu cache engine không hỗ trợ tag, có thể dùng index phụ để map document ID sang cache key hoặc dùng namespace/version epoch để làm cache cũ không còn được đọc.
+When deleting a document version, the system locates cache entries with the matching tag and invalidates them. If the cache engine lacks tag support, use a secondary index mapping document IDs to cache keys, or use namespace/version epochs so old entries are no longer read.
 
-Cache chứa kết quả retrieval nên giữ provenance của từng item. Nếu chỉ cache một danh sách text mà không có document ID, việc xóa chính xác rất khó. Khi không thể tìm hết cache key liên quan, lựa chọn an toàn là tăng cache generation/epoch hoặc xóa namespace rộng hơn trong phạm vi tenant.
+Caches storing retrieval results should retain per-item provenance. If you cache only a plain text list without document IDs, precise invalidation becomes very difficult. When all affected cache keys cannot be located, the safe choice is incrementing a cache generation/epoch or clearing a broader namespace within the tenant scope.
 
-## 12. Vô hiệu semantic cache và answer cache
+## 12. Invalidating Semantic and Answer Caches
 
-Semantic cache có thể trả câu trả lời của một câu hỏi gần giống mà không chạy retrieval. Đây là rủi ro lớn khi câu trả lời trước được tạo từ tài liệu vừa bị xóa hoặc thu hồi quyền.
+A semantic cache can return the answer to a closely related question without running retrieval. This poses a major risk when the prior answer was generated from a document that has just been deleted or had permissions revoked.
 
-Một cache entry nên giữ metadata provenance:
+Cache entries should retain provenance metadata:
 
-- Tenant và principal scope.
-- Document ID/version đã góp vào câu trả lời.
-- ACL/policy version tại thời điểm tạo.
-- Model và prompt version.
-- Cache creation time và TTL.
-- Loại dữ liệu được phép cache.
+- Tenant and principal scope.
+- Document IDs/versions that contributed to the answer.
+- ACL/policy version at creation time.
+- Model and prompt version.
+- Cache creation time and TTL.
+- Data tier permitted for caching.
 
-Khi document bị xóa, invalidate mọi answer cache có source reference tới document version. Khi ACL thay đổi, invalidate cache trong phạm vi principal hoặc policy bị ảnh hưởng.
+When a document is deleted, invalidate every answer cache entry with a source reference to that document version. When ACLs change, invalidate caches within the affected principal or policy scope.
 
-Nếu semantic cache không giữ provenance, hệ thống không thể xác định câu trả lời nào bị ảnh hưởng. Khi đó, nên dùng TTL ngắn kết hợp namespace epoch hoặc vô hiệu toàn bộ cache trong phạm vi có thể chứa dữ liệu liên quan. Không nên chỉ dựa vào độ tương đồng của câu hỏi để đoán cache entry nào cần xóa.
+If a semantic cache lacks provenance, the system cannot tell which answers are affected. In that case, use short TTLs combined with namespace epochs or invalidate the entire cache within any scope that could contain related data. Never rely solely on question similarity to guess which cache entries need deletion.
 
-## 13. Thu hồi quyền và cache theo principal
+## 13. Revocation and Per-Principal Caches
 
-Thu hồi quyền có phạm vi khác với xóa tài liệu. Một tài liệu có thể tiếp tục được dùng bởi nhóm A nhưng không còn được phép cho người dùng B.
+Permission revocation differs in scope from document deletion. A document may remain accessible to group A while no longer being permitted for user B.
 
-Cache key không nên chỉ gồm query hash. Cần đưa security scope vào key hoặc kiểm tra ACL lại trước khi trả cache hit.
+Cache keys must not consist solely of a query hash. Include the security scope in the key or re-verify ACLs before serving a cache hit.
 
-Một key khái niệm:
+Conceptual key:
 
 ~~~text
 {tenantId}:{principalScope}:{policyVersion}:{queryHash}
 ~~~
 
-Nếu quyền phụ thuộc nhóm, role hoặc entitlement, principal scope phải phản ánh chính sách đó. Không nên đưa danh sách quyền tùy tiện từ request vào key; ứng dụng cần tính scope từ security context đã xác thực.
+If permissions depend on groups, roles, or entitlements, `principalScope` must reflect that policy. Never accept arbitrary permission lists from requests into keys; the application must compute scope from the authenticated security context.
 
-Khi người dùng bị loại khỏi nhóm:
+When a user is removed from a group:
 
-1. Cập nhật membership/entitlement.
-2. Tăng policy version hoặc revoke epoch liên quan.
-3. Cache key cũ không còn được dùng.
-4. Xóa cache entries có thể chứa nội dung đã bị thu hồi.
-5. Request mới kiểm tra ACL ở phía server trước khi trả dữ liệu.
+1. Update membership/entitlements.
+2. Increment the policy version or relevant revoke epoch.
+3. Old cache keys stop matching.
+4. Evict cache entries that might hold revoked content.
+5. New requests re-check server-side ACLs before returning data.
 
-Versioned cache key có thể làm dữ liệu cũ không thể truy cập ngay cả khi chưa xóa vật lý. Tuy nhiên, nó không thay thế việc dọn dữ liệu cache theo retention policy.
+Versioned cache keys immediately block access to stale entries even before physical eviction finishes. However, they do not replace purging cached data according to retention policies.
 
-## 14. Ngăn ingestion tạo lại dữ liệu đã bị xóa
+## 14. Preventing Ingestion from Recreating Deleted Data
 
-Một race condition phổ biến xảy ra khi xóa và ingestion chạy đồng thời:
+A common race condition occurs when deletion and ingestion run concurrently:
 
 ~~~text
-T0: Ingestion bắt đầu đọc file version 4
-T1: Admin yêu cầu xóa document version 4
-T2: Hệ thống đánh dấu version 4 REVOKED
-T3: Deletion worker xóa các vector ID hiện có
-T4: Ingestion cũ hoàn tất embedding và ghi vector mới
-T5: Document version 4 xuất hiện lại trong index
+T0: Ingestion begins reading file version 4
+T1: Admin requests deletion of document version 4
+T2: System marks version 4 REVOKED
+T3: Deletion worker deletes existing vector IDs
+T4: Old ingestion finishes embedding and writes new vectors
+T5: Document version 4 reappears in the index
 ~~~
 
-Để ngăn điều này:
+To prevent this:
 
-- Mỗi ingestion job phải gắn document version và generation token.
-- Trước khi ghi chunk/vector, worker kiểm tra version còn ACTIVE.
-- Deletion event hủy hoặc vô hiệu ingestion job liên quan.
-- Khi ghi dữ liệu, dùng điều kiện compare-and-set hoặc kiểm tra trạng thái trong transaction phù hợp.
-- Tombstone phải được kiểm tra trước mọi thao tác upsert.
-- Tác vụ đến trễ không được phép hồi sinh version đã revoke.
+- Every ingestion job carries the document version and a generation token.
+- Before writing chunks/vectors, the worker verifies the version is still `ACTIVE`.
+- Deletion events cancel or invalidate related ingestion jobs.
+- On writes, use compare-and-set conditions or state checks inside appropriate transactions.
+- Tombstones must be checked before every upsert operation.
+- Late-arriving jobs must never resurrect a revoked version.
 
-Một version mới được nạp lại sau khi xóa cần là một ingestion operation được ủy quyền mới, có source revision và operation ID mới. Không được coi retry của job cũ là yêu cầu tái nạp hợp lệ.
+A new version re-ingested after deletion must be a newly authorized ingestion operation with a new source revision and operation ID. Never treat retries of an old job as a valid re-ingestion request.
 
-## 15. Xử lý request đang chạy và context đã lấy trước đó
+## 15. Handling In-Flight Requests and Previously Fetched Context
 
-Thu hồi quyền có thể xảy ra trong khi một request RAG đang xử lý. Request đó có thể đã lấy Document vào bộ nhớ nhưng chưa gửi generation, hoặc đã gửi context tới model.
+Permission revocation can happen while a RAG request is mid-flight. The request may have already loaded `Document`s into memory before generation, or already sent context to the model.
 
-Cần xác định semantics của request đang chạy:
+Define clear semantics for in-flight requests:
 
-- Nếu policy yêu cầu quyền phải hợp lệ tại thời điểm sử dụng, kiểm tra lại trước generation và trước khi trả response.
-- Nếu quyền bị thu hồi giữa chừng, hủy request nếu có thể hoặc bỏ kết quả và không hiển thị.
-- Không lưu response vào cache sau khi document đã bị revoke.
-- Kiểm tra lại citation trước khi render.
-- Ghi nhận request bị hủy theo policy mà không ghi nội dung nhạy cảm.
+- If policy requires permissions to be valid at use time, re-check before generation and before returning the response.
+- If permissions are revoked mid-flight, cancel the request if possible or discard the result without displaying it.
+- Never write responses to cache after a document has been revoked.
+- Re-verify citations before rendering.
+- Log the policy-aborted request without logging sensitive content.
 
-Không phải mọi provider đều hỗ trợ hủy một model call đã gửi. Dù không thể dừng xử lý bên ngoài, ứng dụng vẫn có thể ngăn kết quả quay lại client hoặc cache sau khi phát hiện quyền đã bị thu hồi. Với dữ liệu nhạy cảm, nên giữ một policy epoch trong request và so sánh epoch hiện tại trước khi commit response.
+Not every provider supports canceling an already dispatched model call. Even when external processing cannot be halted, the application can still block the output from reaching the client or cache once revocation is detected. For sensitive data, carry a policy epoch inside the request and compare against the live epoch before committing the response.
 
-## 16. Xóa conversation memory và summary có chứa dữ liệu nguồn
+## 16. Deleting Conversation Memory and Summaries Containing Source Data
 
-RAG hội thoại có thể lưu câu trả lời, summary hoặc trích đoạn được tạo từ tài liệu. Khi xóa tài liệu nguồn, cần đánh giá các dữ liệu hội thoại có chứa thông tin bắt nguồn từ tài liệu đó.
+Conversational RAG may store answers, summaries, or excerpts generated from documents. When deleting a source document, evaluate conversational data containing information derived from that document.
 
-Không phải mọi conversation đều cần xóa toàn bộ. Có thể duy trì provenance ở mức claim hoặc memory item:
+Not every conversation must be wiped completely. You can track provenance at the claim or memory-item level:
 
 - Memory item ID.
-- Conversation ID và owner.
+- Conversation ID and owner.
 - Source document ID/version.
-- Loại nội dung: user-provided, assistant-generated hay source-derived.
+- Content kind: user-provided, assistant-generated, or source-derived.
 - Retention policy.
 - ACL scope.
 
-Nếu summary chứa nội dung từ tài liệu đã xóa, ứng dụng có thể phải tạo lại summary từ các nguồn còn hợp lệ hoặc xóa memory item liên quan. Nếu không biết phần nào trong summary bắt nguồn từ tài liệu nào, cần đánh giá xóa rộng hơn theo chính sách thay vì giả định summary không còn nhạy cảm.
+If a summary contains content from a deleted document, the application may need to regenerate the summary from remaining valid sources or delete the affected memory items. If you cannot tell which parts of a summary came from which document, evaluate broader deletion per policy rather than assuming the summary is no longer sensitive.
 
-Chat memory không nên trở thành kho lưu trữ lâu dài cho bản sao nội dung tài liệu. Giữ reference và thông tin hội thoại tối thiểu giúp việc xóa và kiểm soát quyền dễ hơn.
+Chat memory should not become a long-term archive of copied document content. Storing references and minimal conversational state simplifies deletion and access control.
 
-## 17. Log, trace, analytics và bản sao vận hành
+## 17. Logs, Traces, Analytics, and Operational Copies
 
-Nội dung tài liệu có thể xuất hiện ngoài kho RAG chính:
+Document content can appear outside primary RAG stores:
 
-- Log request chứa prompt/context.
-- Trace ghi input và output model.
-- Error report lưu payload.
-- Analytics event lưu câu hỏi và câu trả lời.
-- Data warehouse nhận bản sao để phân tích.
-- Queue hoặc dead-letter message chứa Document.
-- File debug hoặc export do vận hành tạo.
+- Request logs containing prompts/context.
+- Traces recording model inputs and outputs.
+- Error reports capturing payloads.
+- Analytics events storing questions and answers.
+- Data warehouses receiving copies for analysis.
+- Queues or dead-letter messages containing `Document`s.
+- Debug files or exports created by operations.
 
-Không phải hệ thống log nào cũng hỗ trợ xóa từng event. Cần phân loại dữ liệu và đặt retention ngay từ đầu. Tránh log nội dung đầy đủ nếu chỉ cần document ID, chunk ID, request ID và trạng thái.
+Not every logging system supports deleting individual events. Classify data and set retention upfront. Avoid logging full contents when only document ID, chunk ID, request ID, and status are needed.
 
-Nếu một bản sao nằm trong hệ thống có retention bất biến, cần áp dụng biện pháp phù hợp như hạn chế truy cập, mã hóa, đánh dấu không còn được sử dụng và chờ hết retention theo policy đã được phê duyệt. Không được báo rằng mọi bản sao đã bị xóa nếu còn bản sao chưa thể xóa.
+If a copy resides in an immutable-retention system, apply appropriate controls such as access restriction, encryption, marking as unusable, and awaiting retention expiration per approved policy. Never claim all copies are deleted if undeletable copies remain.
 
-## 18. Backup, snapshot và khôi phục dữ liệu
+## 18. Backups, Snapshots, and Data Restore
 
-Backup thường được lưu theo chu kỳ và có thể chứa tài liệu đã bị xóa sau thời điểm snapshot. Vì vậy, xóa trong môi trường chính chưa đồng nghĩa xóa ngay trong mọi backup.
+Backups are taken periodically and may contain documents deleted after the snapshot timestamp. Deleting in the primary environment does not immediately erase every backup.
 
-Một chính sách cần xác định:
+A policy must specify:
 
-- Thời gian giữ backup.
-- Backup có mã hóa và phân quyền riêng không.
-- Có hỗ trợ selective deletion hay không.
-- Khi restore, làm sao áp dụng lại tombstone và deletion ledger.
-- Replica hoặc snapshot được xóa theo lịch nào.
-- Khi nào có thể xác nhận hết retention của bản sao.
+- Backup retention period.
+- Whether backups have separate encryption and access controls.
+- Whether selective deletion is supported.
+- How tombstones and the deletion ledger are re-applied on restore.
+- Schedules for expiring replicas or snapshots.
+- When full retention expiration of copies can be confirmed.
 
-Một nguyên tắc quan trọng là deletion ledger hoặc tombstone phải tồn tại ngoài backup bị khôi phục, hoặc được replay sau restore. Nếu khôi phục một snapshot cũ mà không áp dụng lại các yêu cầu xóa sau snapshot, tài liệu đã xóa có thể xuất hiện trở lại.
+A key principle is that the deletion ledger or tombstones must reside outside the restored backup, or be replayed after restore. Restoring an old snapshot without re-applying post-snapshot deletion requests can resurrect deleted documents.
 
-Quy trình restore nên chạy reconciliation trước khi mở traffic: nạp deletion ledger, vô hiệu version đã revoke, xóa dữ liệu dẫn xuất và chỉ sau đó mới cho phép retrieval phục vụ người dùng.
+Restore procedures should run reconciliation before opening traffic: load the deletion ledger, invalidate revoked versions, purge derived data, and only then allow retrieval to serve users.
 
-## 19. Thiết kế service xóa trong ứng dụng Spring
+## 19. Designing Deletion Services in a Spring Application
 
-Có thể tách API tiếp nhận yêu cầu, service điều phối và adapter cho từng kho dữ liệu. Không để controller gọi trực tiếp tất cả provider theo một chuỗi dài.
+Separate the intake API, orchestration service, and per-store adapters. Do not let a controller invoke every provider directly in one long chain.
 
-Contract ứng dụng minh họa:
+Illustrative application contracts:
 
 ~~~java
 public record DocumentDeletionCommand(
@@ -491,22 +491,22 @@ public interface DeletionTarget {
 }
 ~~~
 
-Các kiểu dữ liệu và interface trên là ví dụ thiết kế ứng dụng, không phải API chuẩn của Spring AI. Có thể triển khai các target riêng cho object storage, chunk repository, vector store, search index và cache.
+These types and interfaces are application design examples, not standard Spring AI APIs. Implement dedicated targets for object storage, chunk repository, vector store, search index, and caches.
 
-Service điều phối nên:
+The orchestration service should:
 
-1. Xác thực người yêu cầu có quyền xóa hoặc thu hồi.
-2. Kiểm tra legal hold và policy.
-3. Ghi trạng thái revoke/tombstone.
-4. Tạo outbox event.
-5. Trả operation ID cùng trạng thái đang xử lý.
-6. Theo dõi từng target.
-7. Retry bước lỗi và chuyển lỗi kéo dài sang review.
-8. Đánh dấu hoàn tất sau khi xác minh.
+1. Verify the requester is authorized to delete or revoke.
+2. Check legal holds and policies.
+3. Persist the revoke/tombstone state.
+4. Emit the outbox event.
+5. Return the operation ID with in-progress status.
+6. Track each target.
+7. Retry failed steps and escalate persistent failures for review.
+8. Mark completed only after verification.
 
-## 20. Adapter xóa vector theo danh sách ID
+## 20. Adapter for Deleting Vectors by ID List
 
-Một adapter có thể dùng abstraction **VectorStore** của Spring AI để xóa các record theo ID đã được lineage store xác định.
+An adapter can use Spring AI's **VectorStore** abstraction to delete records by IDs resolved from the lineage store.
 
 ~~~java
 @Component
@@ -546,153 +546,153 @@ public class SpringAiVectorDeletionTarget implements DeletionTarget {
 }
 ~~~
 
-Ví dụ giả định repository đã trả về đúng ID thuộc tenant và document version; **VectorRecordVerifier** là adapter ứng dụng để kiểm tra các ID không còn truy vấn được sau thao tác xóa. Trong code production cần xử lý exception, retry, kết quả partial và xác nhận từ provider. Nếu API delete của provider chỉ nhận một ID hoặc có semantics bất đồng bộ, adapter phải điều chỉnh theo contract đó.
+This example assumes the repository returns accurate IDs for the tenant and document version; **VectorRecordVerifier** is an application adapter confirming those IDs are no longer queryable after deletion. Production code must handle exceptions, retries, partial results, and provider acknowledgments. If a provider's delete API accepts only one ID at a time or has asynchronous semantics, adapt accordingly.
 
-Không coi việc phương thức delete không ném exception là bằng chứng cuối cùng dữ liệu đã biến mất khỏi mọi replica. Cần một bước xác minh phù hợp với khả năng của backend.
+Never treat "the delete method did not throw an exception" as final proof that data disappeared from all replicas. Include a verification step matched to the backend's capabilities.
 
-## 21. Kiểm chứng xóa sau khi thực hiện
+## 21. Verifying Deletion After Execution
 
-Một operation chỉ nên được đánh dấu **DELETION_VERIFIED** khi tất cả target thuộc phạm vi đã có kết quả đủ tin cậy.
+An operation should be marked **DELETION_VERIFIED** only when every target in scope yields trustworthy confirmation.
 
-Các cách xác minh có thể gồm:
+Verification methods may include:
 
-- Query theo vector ID và xác nhận không còn bản ghi.
-- Đọc metadata repository và xác nhận trạng thái đã xóa.
-- Kiểm tra object key không còn truy cập được.
-- Query search index theo document ID/version.
-- Kiểm tra cache key/tag đã bị invalidate.
-- Thử retrieval bằng principal từng có quyền và xác nhận không còn kết quả.
-- Kiểm tra deletion event đã được consumer xử lý.
-- Kiểm tra ingestion job cũ không thể ghi lại version đã revoke.
+- Query by vector ID and confirm no records remain.
+- Read the metadata repository and confirm deleted status.
+- Verify the object key is no longer accessible.
+- Query the search index by document ID/version.
+- Confirm cache keys/tags were invalidated.
+- Attempt retrieval as a previously authorized principal and confirm zero results.
+- Verify deletion events were processed by consumers.
+- Verify stale ingestion jobs cannot write revoked versions.
 
-Không dùng một truy vấn semantic chung làm bằng chứng duy nhất rằng tài liệu đã bị xóa. Retriever có thể không trả về tài liệu vì ranking hoặc filter, dù record vẫn còn tồn tại.
+Never use a generic semantic query as sole proof a document was deleted. The retriever might omit the document due to ranking or filters even though records still exist.
 
-Verification cần có hai lớp: xác nhận vật lý/kho dữ liệu theo ID và xác nhận hành vi truy cập ở cấp ứng dụng. Hai lớp này trả lời hai câu hỏi khác nhau.
+Verification needs two layers: physical/store confirmation by ID and application-level access behavior verification. These two layers answer different questions.
 
-## 22. Audit trail mà không lưu lại nội dung đã xóa
+## 22. Audit Trail Without Retaining Deleted Content
 
-Tổ chức có thể cần chứng minh ai yêu cầu xóa, khi nào, phạm vi nào và từng đích đã hoàn tất ra sao. Audit trail nên lưu metadata tối thiểu:
+Organizations may need proof of who requested deletion, when, what scope was covered, and how each target completed. Audit trails should store minimal metadata:
 
 - Operation ID.
-- Document ID hoặc định danh đã được bảo vệ.
-- Tenant hoặc scope.
-- Người yêu cầu và người phê duyệt theo policy.
-- Lý do hoặc loại yêu cầu ở mức mã hóa phân loại.
-- Thời điểm tiếp nhận, revoke và hoàn tất.
-- Danh sách target cùng trạng thái.
-- Số lần retry và mã lỗi.
-- Kết quả verification.
-- Phiên bản workflow hoặc policy.
+- Document ID or protected identifier.
+- Tenant or scope.
+- Requester and approver per policy.
+- Reason or request category as a controlled code.
+- Intake, revocation, and completion timestamps.
+- List of targets and their statuses.
+- Retry counts and error codes.
+- Verification outcome.
+- Workflow or policy version.
 
-Không lưu lại nội dung tài liệu, embedding hoặc prompt chỉ để chứng minh đã xóa. Nếu cần giữ định danh để chống tái nạp, hãy bảo vệ deletion ledger bằng ACL nghiêm ngặt và chỉ lưu trường cần thiết. Hash của nội dung cũng có thể là dữ liệu liên kết, nên chỉ giữ khi có mục đích và policy rõ ràng.
+Never retain document content, embeddings, or prompts merely to prove deletion occurred. If identifiers must be kept to prevent re-ingestion, protect the deletion ledger with strict ACLs and store only necessary fields. Content hashes can also be linkable data, so retain them only with clear purpose and policy.
 
-## 23. Kiểm thử quy trình xóa
+## 23. Testing Deletion Workflows
 
-Kiểm thử cần bao phủ cả trạng thái, các target riêng lẻ và hành vi truy cập sau khi revoke.
+Tests must cover states, individual targets, and post-revocation access behavior.
 
-Các nhóm test:
+Test categories:
 
-| Nhóm | Trường hợp cần xác minh |
+| Category | Cases to Verify |
 |---|---|
-| Authorization | Người không có quyền không thể yêu cầu xóa |
-| Legal hold | Yêu cầu xóa bị chặn hoặc chuyển review khi có hold |
-| Revocation | Request mới bị từ chối ngay sau khi revoke |
-| Vector deletion | Tất cả vector ID của đúng document version được xóa |
-| Source deletion | File và parsed artifact được xử lý đúng |
-| Cache invalidation | Retrieval và answer cache không trả nội dung cũ |
-| Idempotency | Gửi lại cùng operation không gây lỗi hoặc tạo dữ liệu |
-| Partial failure | Một target lỗi không làm workflow báo hoàn tất |
-| Retry | Chỉ target chưa hoàn tất được thử lại |
-| Race condition | Ingestion cũ không thể tạo lại version đã xóa |
-| In-flight request | Response không được render hoặc cache sau khi quyền bị thu hồi |
-| Restore | Tombstone được áp dụng sau khi khôi phục backup |
+| Authorization | Unauthorized users cannot request deletion |
+| Legal hold | Deletion requests are blocked or routed to review under hold |
+| Revocation | New requests are denied immediately after revocation |
+| Vector deletion | All vector IDs for the exact document version are deleted |
+| Source deletion | Files and parsed artifacts are handled properly |
+| Cache invalidation | Retrieval and answer caches stop serving stale content |
+| Idempotency | Re-submitting the same operation causes no errors or recreation |
+| Partial failure | Failure in one target prevents workflow from marking complete |
+| Retry | Only incomplete targets are retried |
+| Race condition | Old ingestion cannot recreate deleted versions |
+| In-flight request | Response is not rendered or cached after permission revocation |
+| Restore | Tombstones are re-applied after backup restore |
 
-Một test tích hợp quan trọng: nạp tài liệu, xác nhận truy xuất được, yêu cầu xóa, chờ workflow hoàn tất, sau đó truy vấn lại bằng cùng principal và một principal khác. Không chỉ kiểm tra vector store, mà còn kiểm tra cache, citation và các đường truy cập ứng dụng.
+An important integration test: ingest a document, confirm it is retrievable, request deletion, wait for workflow completion, and then query again as both the same principal and another principal. Check not only the vector store, but also caches, citations, and application access paths.
 
-## 24. Kiểm thử cache và thu hồi quyền
+## 24. Testing Caching and Permission Revocation
 
-Cache invalidation thường khó kiểm tra vì dữ liệu cũ có thể nằm trong nhiều namespace.
+Cache invalidation is often hard to test because stale data can sit across multiple namespaces.
 
-Một kịch bản kiểm thử:
+Test scenario:
 
-1. Principal A có quyền đọc tài liệu D.
-2. A thực hiện query và tạo retrieval cache/answer cache.
-3. Quản trị viên thu hồi quyền của A.
-4. Policy version hoặc revoke epoch được cập nhật.
-5. A gửi lại cùng query.
-6. Ứng dụng không trả cache entry cũ.
-7. Principal B còn quyền vẫn có thể đọc D nếu tài liệu chưa bị xóa.
-8. Khi D bị xóa, cache của B cũng bị vô hiệu.
+1. Principal A has read access to document D.
+2. A runs a query, populating retrieval/answer caches.
+3. Administrator revokes A's permissions.
+4. Policy version or revoke epoch increments.
+5. A sends the same query again.
+6. Application does not return the stale cache entry.
+7. Principal B, who retains permission, can still read D if the document was not deleted.
+8. When D is deleted, B's cache is also invalidated.
 
-Cần test cả cache hit trước và sau invalidation, cache key cũ, cache entry không có provenance và cache namespace được tái tạo sau restart.
+Test cache hits before and after invalidation, stale cache keys, cache entries lacking provenance, and cache namespaces rebuilt after restart.
 
-Nếu không thể bảo đảm cache invalidation ngay lập tức, cache read path phải kiểm tra policy epoch hoặc trạng thái document trước khi trả nội dung. TTL chỉ là lớp dự phòng; không nên dùng TTL dài làm cơ chế thu hồi quyền chính.
+If immediate cache invalidation cannot be guaranteed, the cache read path must verify policy epoch or document status before returning content. TTL is only a fallback layer; never rely on long TTLs as the primary revocation mechanism.
 
-## 25. Những lỗi triển khai thường gặp
+## 25. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ xóa file gốc | Vector và chunk vẫn còn | Dùng lineage để xóa mọi artifact |
-| Chỉ xóa vector | Cache hoặc parsed text còn dữ liệu | Lập inventory tất cả nơi lưu |
-| Xóa vật lý trước khi revoke | Người dùng vẫn đọc trong lúc workflow chạy | Chặn truy cập trước |
-| Cache key chỉ theo query | Dữ liệu có thể dùng chéo principal | Thêm security scope và policy version |
-| Cache không giữ provenance | Không biết entry nào cần vô hiệu | Gắn source ID/version vào cache |
-| Không dùng tombstone | Ingestion cũ tái tạo dữ liệu | Chặn upsert của version đã revoke |
-| Báo hoàn tất khi một target lỗi | Tạo trạng thái xóa sai | Theo dõi partial và verify từng target |
-| Retry không idempotent | Tác vụ chạy lặp gây trạng thái sai | Dùng operation ID và trạng thái từng bước |
-| Xem log là ngoài phạm vi | Nội dung nhạy cảm còn trong trace | Lập retention và redaction policy |
-| Restore không replay deletion | Tài liệu cũ xuất hiện lại | Reconcile deletion ledger trước khi mở traffic |
-| Xóa nhầm theo nội dung tương tự | Ảnh hưởng tài liệu khác | Xóa theo ID, version và tenant |
-| Không xử lý request đang chạy | Response cũ vẫn được trả sau revoke | Kiểm tra policy epoch trước render/cache |
+| Deleting only the original file | Vectors and chunks remain | Use lineage to delete every artifact |
+| Deleting only vectors | Caches or parsed text still hold data | Inventory all storage locations |
+| Physical deletion before revocation | Users still read while workflow runs | Block access first |
+| Cache key uses query only | Data can cross principals | Include security scope and policy version |
+| Caches omit provenance | Cannot tell which entries to invalidate | Attach source ID/version to caches |
+| No tombstones | Old ingestion recreates data | Block upserts for revoked versions |
+| Marking complete when one target fails | False deletion state | Track partial states and verify every target |
+| Non-idempotent retries | Repeated tasks corrupt state | Use operation IDs and per-step state |
+| Treating logs as out of scope | Sensitive content lingers in traces | Set retention and redaction policies |
+| Restore skips deletion replay | Deleted documents reappear | Reconcile deletion ledger before opening traffic |
+| Deleting by content similarity | Affects unrelated documents | Delete by ID, version, and tenant |
+| Ignoring in-flight requests | Stale responses returned post-revocation | Check policy epoch before rendering/caching |
 
-## 26. Quy trình triển khai
+## 26. Implementation Process
 
-Có thể triển khai theo thứ tự sau:
+You can implement in the following order:
 
-1. Lập inventory các kho dữ liệu, index, cache, memory, log và backup.
-2. Chuẩn hóa document ID, version, chunk ID và lineage.
-3. Xác định policy xóa, thu hồi quyền và legal hold.
-4. Thiết kế trạng thái document, tombstone và deletion operation.
-5. Chặn truy cập ngay sau khi yêu cầu được xác thực.
-6. Dùng transactional outbox hoặc cơ chế bền vững tương đương để phát sự kiện.
-7. Xây dựng deletion target adapter cho từng kho.
-8. Vô hiệu retrieval cache, semantic cache và answer cache theo provenance.
-9. Hủy ingestion cũ và chặn upsert cho version đã revoke.
-10. Xử lý conversation summary, log và các artifact dẫn xuất theo policy.
-11. Retry có giới hạn và theo dõi partial failure.
-12. Xác minh theo ID tại từng target và thử lại retrieval ở cấp ứng dụng.
-13. Chỉ đánh dấu **DELETION_VERIFIED** khi đủ bằng chứng hoàn tất.
-14. Kiểm thử backup restore và replay deletion ledger.
-15. Theo dõi thời gian revoke, thời gian xóa hoàn tất và số operation lỗi.
+1. Inventory data stores, indexes, caches, memory, logs, and backups.
+2. Standardize document IDs, versions, chunk IDs, and lineage.
+3. Define deletion, permission revocation, and legal hold policies.
+4. Design document states, tombstones, and deletion operations.
+5. Block access immediately once a request is authenticated.
+6. Use a transactional outbox or equivalent durable mechanism to emit events.
+7. Build deletion target adapters for each store.
+8. Invalidate retrieval, semantic, and answer caches by provenance.
+9. Cancel old ingestion jobs and block upserts for revoked versions.
+10. Handle conversation summaries, logs, and derived artifacts per policy.
+11. Implement bounded retries and track partial failures.
+12. Verify by ID at each target and re-test retrieval at the application level.
+13. Mark **DELETION_VERIFIED** only with sufficient completion evidence.
+14. Test backup restores and deletion ledger replay.
+15. Monitor revocation latency, deletion completion time, and failed operations.
 
-Nên ưu tiên bảo đảm đường đọc bị chặn ngay sau revoke. Sau đó hoàn thiện việc xóa phân tán và verification. Đây là hai mốc trạng thái khác nhau và cần được hiển thị chính xác cho vận hành.
+Prioritize blocking read paths immediately upon revocation. Then complete distributed deletion and verification. These are two distinct state milestones and must be surfaced accurately to operations.
 
-## 27. Checklist trước khi phát hành
+## 27. Pre-Release Checklist
 
-- Mỗi Document có ID và version ổn định.
-- Có lineage từ file gốc tới parsed text, chunk, vector và cache.
-- Đã lập inventory các kho dữ liệu và bản sao.
-- Có policy xác thực yêu cầu xóa, thu hồi và legal hold.
-- Revoke có hiệu lực trước khi xóa vật lý.
-- Tombstone chặn retrieval và ingestion cũ.
-- Mọi deletion operation có ID và idempotent.
-- Event xóa được ghi bền vững qua outbox hoặc cơ chế tương đương.
-- Vector ID được xác định chính xác theo document version và tenant.
-- Parsed text, chunk, metadata và staging artifact được xử lý.
-- Retrieval cache và answer cache có provenance để invalidate.
-- Cache read path kiểm tra principal scope và policy version.
-- Conversation memory, summary và log được đánh giá theo retention policy.
-- In-flight request không render hoặc cache response sau revoke.
-- Retry và partial failure được theo dõi riêng.
-- Backup restore áp dụng lại deletion ledger trước khi mở traffic.
-- Có verification theo ID và kiểm thử retrieval sau xóa.
-- Audit trail không lưu lại nội dung nhạy cảm đã xóa.
-- Chỉ báo **DELETION_VERIFIED** khi các target bắt buộc đã được xác minh.
-- Có metric về thời gian revoke, thời gian xóa và operation thất bại.
+- Every `Document` has a stable ID and version.
+- Lineage exists from original file to parsed text, chunks, vectors, and caches.
+- All data stores and replicas are inventoried.
+- Policies exist to authorize deletion, revocation, and legal holds.
+- Revocation takes effect before physical deletion.
+- Tombstones block retrieval and stale ingestion.
+- Every deletion operation has an ID and is idempotent.
+- Deletion events are persisted durably via outbox or equivalent.
+- Vector IDs are resolved accurately by document version and tenant.
+- Parsed text, chunks, metadata, and staging artifacts are handled.
+- Retrieval and answer caches carry provenance for invalidation.
+- Cache read paths check principal scope and policy version.
+- Conversation memory, summaries, and logs are governed by retention policies.
+- In-flight requests do not render or cache responses after revocation.
+- Retries and partial failures are tracked separately.
+- Backup restores replay the deletion ledger before opening traffic.
+- ID-based verification and post-deletion retrieval tests exist.
+- Audit trails do not retain deleted sensitive content.
+- **DELETION_VERIFIED** is reported only once mandatory targets are verified.
+- Metrics exist for revocation latency, deletion time, and failed operations.
 
-Xóa tài liệu trong RAG là một quy trình quản lý vòng đời dữ liệu, không phải một lệnh xóa đơn lẻ. Ứng dụng Spring AI cần phối hợp document repository, chunk store, VectorStore, index, cache và memory thông qua định danh cùng lineage nhất quán. Khi quyền truy cập bị thu hồi ngay, tombstone ngăn dữ liệu cũ được phục vụ hoặc nạp lại, cache được vô hiệu theo provenance, và từng đích được xác minh trước khi báo hoàn tất, hệ thống có thể xử lý yêu cầu xóa đáng tin cậy qua nhiều thành phần lưu trữ.
+Document deletion in RAG is a data lifecycle management process, not a single delete statement. A Spring AI application must coordinate document repositories, chunk stores, `VectorStore`, indexes, caches, and memory through consistent identifiers and lineage. When access is revoked immediately, tombstones prevent old data from being served or re-ingested, caches are invalidated by provenance, and every target is verified before reporting completion, the system can handle deletion requests reliably across multiple storage components.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Vector Store API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI — Document API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html#_document)

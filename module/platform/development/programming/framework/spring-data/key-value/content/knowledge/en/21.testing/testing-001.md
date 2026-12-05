@@ -1,24 +1,24 @@
-# Kiểm thử đơn vị tầng dịch vụ và giới hạn của repository giả lập
+# Unit Testing the Service Layer and the Limitations of Mock Repositories
 
-Khi kiểm thử ứng dụng Spring Data KeyValue, cần tách hai câu hỏi: service có thực hiện đúng quy tắc nghiệp vụ hay không, và repository/adapter có lưu trữ, truy vấn dữ liệu đúng hay không. Unit test tầng service thường dùng repository mock để cô lập logic nghiệp vụ. Cách này nhanh và tập trung, nhưng mock không chạy implementation thật của Spring Data, không kiểm tra mapping entity và cũng không chứng minh `MapKeyValueAdapter` hoạt động đúng.
+When testing a Spring Data KeyValue application, two questions should be separated: whether the service implements the business rules correctly, and whether the repository/adapter stores and queries data properly. Service-layer unit tests typically use mock repositories to isolate business logic. This approach is fast and focused, but mocks do not execute the real Spring Data implementation, do not verify entity mapping, and do not prove that `MapKeyValueAdapter` behaves correctly.
 
-Để kiểm tra đầy đủ, hãy kết hợp unit test dùng mock với integration test khởi tạo repository thật trên Map adapter. Unit test kiểm tra quyết định của service và các lời gọi repository; integration test kiểm tra repository proxy, keyspace, ID, derived query và hành vi lưu trữ thực tế. Với Map trong bộ nhớ, test còn phải tự quản lý dữ liệu giữa các lần chạy vì `@Transactional` không tự rollback thay đổi của Map.
+For thorough verification, combine unit tests using mocks with integration tests that initialize real repositories backed by a Map adapter. Unit tests verify service decisions and repository calls; integration tests verify the repository proxy, keyspaces, IDs, derived queries, and actual storage behavior. With an in-memory Map, tests must also manage data cleanup between runs because `@Transactional` does not automatically roll back Map changes.
 
-## 1. Phân chia phạm vi kiểm thử
+## 1. Separating Testing Scopes
 
-Mỗi tầng trả lời một nhóm câu hỏi khác nhau:
+Each layer answers a different set of questions:
 
-| Phạm vi | Thành phần thật | Thành phần có thể giả lập | Điều cần xác minh |
+| Scope | Real Components | Mockable Components | What to Verify |
 |---|---|---|---|
-| Unit test service | Service và logic nghiệp vụ | Repository, clock hoặc collaborator bên ngoài | Điều kiện nghiệp vụ, kết quả, exception và lời gọi repository. |
-| Repository integration test | Repository proxy, mapping, KeyValueTemplate và Map adapter | Dịch vụ bên ngoài không liên quan | `@Id`, keyspace, CRUD, derived query và semantics của adapter. |
-| Application integration test | Nhiều bean trong ApplicationContext | Hệ thống bên ngoài nếu cần | Wiring, cấu hình, event, transaction boundary và luồng giữa các tầng. |
+| Service unit test | Service and business logic | Repository, clock, or external collaborators | Business conditions, outcomes, exceptions, and repository calls. |
+| Repository integration test | Repository proxy, mapping, KeyValueTemplate, and Map adapter | Unrelated external services | `@Id`, keyspace, CRUD, derived queries, and adapter semantics. |
+| Application integration test | Multiple beans in the ApplicationContext | External systems if needed | Wiring, configuration, events, transaction boundaries, and cross-layer flows. |
 
-Không cần khởi động toàn bộ Spring context cho mọi unit test service. Ngược lại, không nên dùng mock repository để kết luận rằng derived query hoặc adapter đã hoạt động chính xác.
+There is no need to start the entire Spring context for every service unit test. Conversely, you should not rely on a mock repository to conclude that a derived query or adapter works properly.
 
-## 2. Ví dụ service cần kiểm thử
+## 2. Example Service Under Test
 
-Giả sử ứng dụng quản lý số lượng sản phẩm. Service cho phép giữ hàng nếu ID tồn tại, số lượng yêu cầu hợp lệ và kho còn đủ hàng.
+Suppose an application manages product quantities. The service allows reserving stock if the ID exists, the requested quantity is valid, and sufficient inventory is available.
 
 Entity:
 
@@ -96,11 +96,11 @@ public class ProductService {
 }
 ```
 
-Service này có ba nhánh cần kiểm thử: số lượng yêu cầu không hợp lệ, không tìm thấy sản phẩm và tồn kho không đủ. Với trường hợp hợp lệ, service giảm số lượng và yêu cầu repository lưu entity đã thay đổi.
+This service has three branches to test: invalid requested quantity, product not found, and insufficient stock. For the valid case, the service decreases the quantity and instructs the repository to save the modified entity.
 
-## 3. Tạo unit test bằng Mockito
+## 3. Writing Unit Tests with Mockito
 
-Unit test không cần ApplicationContext. Mockito tạo repository giả để service nhận dependency qua constructor:
+Unit tests do not need an ApplicationContext. Mockito creates a fake repository so the service receives its dependency via the constructor:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -171,27 +171,27 @@ class ProductServiceTest {
 }
 ```
 
-`@ExtendWith(MockitoExtension.class)` khởi tạo Mockito cho JUnit 5. `@Mock` tạo repository giả, còn `@InjectMocks` tạo service và inject mock vào constructor hoặc field phù hợp.
+`@ExtendWith(MockitoExtension.class)` initializes Mockito for JUnit 5. `@Mock` creates a fake repository, while `@InjectMocks` creates the service and injects the mock into the matching constructor or field.
 
-Các test kiểm tra kết quả nghiệp vụ, exception và những tương tác quan trọng với repository. Không cần verify mọi lời gọi nội bộ; chỉ xác nhận những tương tác có ý nghĩa đối với hợp đồng service, ví dụ không lưu khi tồn kho không đủ.
+The tests verify business outcomes, exceptions, and significant interactions with the repository. There is no need to verify every internal call; only verify interactions that matter to the service contract, such as not saving when stock is insufficient.
 
-## 4. Stub và verify đúng cách
+## 4. Stubbing and Verifying Properly
 
-Mock không tự có dữ liệu. Test phải khai báo hành vi mà service cần:
+A mock does not contain data on its own. Tests must declare the behavior the service expects:
 
 ```java
 when(products.findById("p-1"))
         .thenReturn(Optional.of(product));
 ```
 
-Sau khi gọi service, dùng `verify` để xác nhận tương tác:
+After invoking the service, use `verify` to confirm interactions:
 
 ```java
 verify(products).save(product);
 verify(products, never()).deleteById("p-1");
 ```
 
-Nếu cần kiểm tra đối tượng được truyền vào repository, có thể dùng `ArgumentCaptor`:
+If you need to inspect the object passed into the repository, you can use `ArgumentCaptor`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -204,29 +204,29 @@ verify(products).save(captor.capture());
 assertEquals(7, captor.getValue().getQuantity());
 ```
 
-Captor hữu ích khi service tạo entity mới hoặc biến đổi dữ liệu trước khi lưu. Nếu service sửa chính object đã nhận từ mock, hãy nhớ mock đang trả về cùng instance do test tạo; điều đó không mô phỏng đầy đủ việc adapter chuyển đổi hoặc sao chép object.
+A captor is useful when the service creates a new entity or transforms data before saving. If the service mutates the same object received from the mock, remember that the mock is returning the exact instance created by the test; that does not fully simulate an adapter converting or copying objects.
 
-Đừng phụ thuộc vào giá trị mặc định của mock. Phương thức chưa stub có thể trả về `null`, `false`, `0` hoặc giá trị mặc định theo kiểu trả về. Với `Optional`, collection và các lời gọi có ảnh hưởng tới nhánh nghiệp vụ, hãy stub rõ ràng để test thể hiện dữ liệu đầu vào.
+Do not rely on default mock return values. Unstubbed methods may return `null`, `false`, `0`, or the default value for the return type. For `Optional`, collections, and calls that affect business branches, stub explicitly so the test clearly expresses its input data.
 
-## 5. Repository mock không kiểm tra được điều gì?
+## 5. What Can a Mock Repository Not Verify?
 
-Mock một interface repository chỉ tạo một đối tượng giả thực hiện lời gọi theo stub. Nó không chạy repository proxy do Spring Data tạo. Vì vậy, các test service ở trên không chứng minh được:
+Mocking a repository interface only creates a fake object that responds to calls according to stubs. It does not run the repository proxy generated by Spring Data. Therefore, the service tests above do not prove that:
 
-- `@Id` được nhận diện đúng và kiểu ID của repository khớp entity.
-- `@KeySpace` hoặc keyspace resolver chọn đúng namespace.
-- `findByCategory` được phân tích và tạo query thành công.
-- `existsById`, `count`, `save`, `delete` có semantics đúng với adapter.
-- `KeyValueTemplate` truyền đúng ID, entity và keyspace xuống adapter.
-- `SpelQueryEngine` đánh giá biểu thức và truy cập property đúng.
-- Sort, null handling, nested property hoặc event hoạt động đúng.
-- Map adapter giữ reference, xử lý key trùng hoặc truy cập đồng thời theo kỳ vọng.
-- Dữ liệu có độ bền qua lần khởi động lại.
+- `@Id` is recognized properly and the repository ID type matches the entity.
+- `@KeySpace` or the keyspace resolver selects the right namespace.
+- `findByCategory` is parsed and generates a query successfully.
+- `existsById`, `count`, `save`, and `delete` have the right semantics with the adapter.
+- `KeyValueTemplate` passes the right ID, entity, and keyspace down to the adapter.
+- `SpelQueryEngine` evaluates expressions and accesses properties correctly.
+- Sorting, null handling, nested properties, or events work properly.
+- The Map adapter holds references, handles duplicate keys, or manages concurrent access as expected.
+- Data persists across restarts.
 
-Ví dụ, một repository mock vẫn có thể được tạo dù interface khai báo `findByCatgory(...)` sai chính tả. Mockito không yêu cầu Spring Data phân tích tên method. Lỗi `PropertyReferenceException` chỉ có thể được phát hiện khi Spring tạo repository thật và phân tích derived query.
+For example, a mock repository can still be created even if the interface declares a misspelled `findByCatgory(...)`. Mockito does not require Spring Data to parse method names. A `PropertyReferenceException` can only be caught when Spring creates the real repository and parses the derived query.
 
-## 6. Integration test với Map repository thật
+## 6. Integration Testing with a Real Map Repository
 
-Để kiểm tra repository, hãy khởi tạo ApplicationContext với `@EnableMapRepositories` và inject repository thật:
+To test the repository, initialize an ApplicationContext with `@EnableMapRepositories` and inject the real repository:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -238,7 +238,7 @@ class MapRepositoryTestConfiguration {
 }
 ```
 
-Test dùng Spring TestContext:
+Test using Spring TestContext:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -277,82 +277,82 @@ class ProductRepositoryIntegrationTest {
 }
 ```
 
-`@SpringJUnitConfig` tạo Spring context cho test. `@EnableMapRepositories` đăng ký repository proxy dùng hạ tầng Map. Test trên xác minh repository thật được khởi tạo, derived query `findByCategory` chạy được và các thao tác cơ bản trả kết quả theo dữ liệu đã lưu.
+`@SpringJUnitConfig` creates a Spring context for the test. `@EnableMapRepositories` registers repository proxies backed by the Map infrastructure. The test above verifies that the real repository is initialized, the derived query `findByCategory` executes, and basic operations return results matching the stored data.
 
-Đặt `ProductRepository` trong package được cấu hình để repository scanning tìm thấy interface. Nếu cấu trúc dự án khác, điều chỉnh `basePackageClasses` hoặc `basePackages` cho đúng. Trong ứng dụng có cấu hình template tùy chỉnh, test phải import cấu hình adapter/template tương ứng thay vì vô tình kiểm tra một store mặc định khác.
+Place `ProductRepository` in the configured package so repository scanning finds the interface. If the project structure differs, adjust `basePackageClasses` or `basePackages` accordingly. In applications with custom template configurations, tests must import the corresponding adapter/template configuration instead of accidentally testing a different default store.
 
-## 7. Dọn dữ liệu giữa các test
+## 7. Cleaning Up Data Between Tests
 
-Map adapter giữ dữ liệu trong bộ nhớ của ApplicationContext. Spring TestContext có thể cache và tái sử dụng context giữa các test class. Vì vậy, dữ liệu từ test trước có thể vẫn còn khi test tiếp theo chạy.
+The Map adapter holds data in the ApplicationContext's memory. Spring TestContext may cache and reuse contexts across test classes. Consequently, data from a previous test may still remain when the next test runs.
 
-Một cách đơn giản là gọi `repository.deleteAll()` trong `@BeforeEach` hoặc `@AfterEach`. Cách khác là dùng ID duy nhất cho từng test và dọn các entry đã tạo. Chọn chiến lược phù hợp với phạm vi keyspace và cách test chạy song song.
+A simple approach is to call `repository.deleteAll()` in `@BeforeEach` or `@AfterEach`. Another option is to use unique IDs per test and clean up the created entries. Choose a strategy that fits the keyspace scope and how tests run in parallel.
 
-Không dựa vào `@Transactional` trên test để rollback Map repository. `MapKeyValueAdapter` không tham gia transaction manager, nên transaction test không tự khôi phục trạng thái Map sau khi test kết thúc. Nếu test chạy song song trên cùng context, `deleteAll()` cũng có thể xóa dữ liệu test khác; hãy dùng context/store cô lập hoặc điều phối việc chạy test.
+Do not rely on `@Transactional` on tests to roll back a Map repository. `MapKeyValueAdapter` does not participate in a transaction manager, so test transactions do not automatically restore the Map state after a test finishes. If tests run in parallel on the same context, `deleteAll()` can also delete another test's data; use isolated contexts/stores or coordinate test execution.
 
-## 8. Kiểm thử mapping và keyspace
+## 8. Testing Mapping and Keyspaces
 
-Repository integration test nên có trường hợp cùng ID xuất hiện ở hai keyspace khác nhau. Ví dụ, `Product` và `Customer` đều có ID `42`, nhưng được ánh xạ vào `products` và `customers`.
+Repository integration tests should include cases where the same ID appears in two different keyspaces. For example, both `Product` and `Customer` have ID `42`, but are mapped to `products` and `customers`.
 
-Hãy xác minh:
+Verify:
 
-1. Lưu Product và Customer cùng ID.
-2. Đọc Product qua Product repository và Customer qua Customer repository.
-3. Xóa Product.
-4. Xác nhận Customer vẫn tồn tại.
+1. Save Product and Customer with the same ID.
+2. Read Product through the Product repository and Customer through the Customer repository.
+3. Delete Product.
+4. Confirm Customer still exists.
 
-Test này dùng adapter thật để xác nhận phạm vi định danh theo `(keyspace, ID)`. Một repository mock có thể trả về bất kỳ object nào theo stub nên không kiểm tra được tính cô lập keyspace.
+This test uses the real adapter to verify identifier scoping by `(keyspace, ID)`. A mock repository can return any stubbed object, so it cannot verify keyspace isolation.
 
-Ngoài ra, hãy kiểm tra kiểu ID trong generic repository khớp kiểu thuộc tính `@Id`. Với ID `UUID`, repository cần khai báo `CrudRepository<Entity, UUID>`; không dùng `String` chỉ vì ID được hiển thị dưới dạng chuỗi ở API.
+In addition, check that the ID type in the generic repository matches the `@Id` property type. For a `UUID` ID, the repository must declare `CrudRepository<Entity, UUID>`; do not use `String` merely because the ID is exposed as a string in an API.
 
-## 9. Kiểm thử service và repository có mục tiêu khác nhau
+## 9. Service Testing and Repository Testing Have Different Goals
 
-| Tình huống | Unit test service với mock | Integration test repository thật |
+| Scenario | Service Unit Test with Mock | Real Repository Integration Test |
 |---|---|---|
-| Số lượng đặt hàng không hợp lệ | Phù hợp | Không cần thiết để kiểm tra quy tắc này. |
-| Không tìm thấy sản phẩm | Stub `Optional.empty()` và kiểm tra exception | Có thể kiểm tra hành vi `findById` với dữ liệu thiếu. |
-| Không đủ tồn kho | Phù hợp để kiểm tra service không gọi save | Có thể kiểm tra persistence sau thao tác hợp lệ. |
-| Derived query sai property | Không phát hiện | Phát hiện khi repository được tạo. |
-| Sai `@Id` hoặc keyspace | Không phát hiện | Kiểm tra với adapter thật. |
-| Keyspace khác nhau dùng cùng ID | Không chứng minh được | Có thể xác minh trực tiếp. |
-| Event hoặc query engine | Chỉ test nếu mock collaborator riêng | Cần context và template/adapter thật. |
-| Rollback Map | Không kiểm tra được transaction thực tế | Cần test tích hợp đúng transaction setup; Map vẫn không tự rollback. |
+| Invalid order quantity | Suitable | Unnecessary for testing this rule. |
+| Product not found | Stub `Optional.empty()` and check exception | Can test `findById` behavior with missing data. |
+| Insufficient stock | Suitable for verifying service does not call save | Can test persistence after valid operations. |
+| Derived query with wrong property | Not detected | Caught when the repository is created. |
+| Wrong `@Id` or keyspace | Not detected | Verified with the real adapter. |
+| Different keyspaces using the same ID | Cannot be proven | Can be verified directly. |
+| Events or query engine | Only testable if mocking separate collaborators | Requires real context and template/adapter. |
+| Map rollback | Cannot test actual transactions | Requires integration test with proper transaction setup; Map still does not roll back automatically. |
 
-Unit test nên chạy nhiều và nhanh để kiểm tra nhánh nghiệp vụ. Integration test nên tập trung vào các hợp đồng persistence có nguy cơ sai do cấu hình hoặc khác biệt adapter.
+Unit tests should be numerous and fast to cover business branches. Integration tests should focus on persistence contracts at risk of failing due to configuration or adapter differences.
 
-## 10. Các lỗi thường gặp khi kiểm thử
+## 10. Common Testing Mistakes
 
-| Lỗi | Vì sao không tốt | Cách khắc phục |
+| Mistake | Why It Is Bad | How to Fix |
 |---|---|---|
-| Dùng mock repository để kết luận query chạy đúng | Mock không tạo repository proxy và không phân tích method name | Thêm integration test với repository thật. |
-| Không stub `findById` | Mock trả giá trị mặc định, test có thể đi vào nhánh không mong muốn | Stub rõ `Optional.of` hoặc `Optional.empty`. |
-| Verify mọi lời gọi nội bộ | Test phụ thuộc implementation và dễ vỡ khi refactor | Chỉ verify tương tác quan trọng với hợp đồng service. |
-| Không dọn Map store | Dữ liệu test cũ làm kết quả phụ thuộc thứ tự chạy | Dùng cleanup hoặc store/context cô lập. |
-| Mong `@Transactional` rollback Map | Map adapter không enlist vào transaction | Dọn dữ liệu tường minh hoặc dùng backend transactional khi cần. |
-| Chỉ kiểm tra số lượng kết quả | Không xác nhận đúng entity hoặc đúng keyspace | Kiểm tra ID, field và phạm vi keyspace. |
-| Dùng chung store cho test chạy song song | Cleanup của test này có thể ảnh hưởng test khác | Cô lập store hoặc tắt chạy song song cho nhóm test dùng chung. |
-| Chỉ test service happy path | Bỏ sót validation, missing entity và lỗi nghiệp vụ | Bổ sung test cho từng nhánh quan trọng. |
+| Using mock repositories to conclude queries work | Mocks do not create repository proxies or parse method names | Add integration tests with real repositories. |
+| Not stubbing `findById` | Mocks return default values, causing tests to take unintended branches | Explicitly stub `Optional.of` or `Optional.empty`. |
+| Verifying every internal call | Tests couple to implementation and break easily on refactoring | Only verify interactions significant to the service contract. |
+| Not cleaning up the Map store | Stale test data makes results order-dependent | Use explicit cleanup or isolated stores/contexts. |
+| Expecting `@Transactional` to roll back Map | Map adapter does not enlist in transactions | Clean up data explicitly or use a transactional backend when needed. |
+| Only checking result counts | Fails to confirm the right entity or keyspace | Check IDs, fields, and keyspace scope. |
+| Sharing a store across parallel tests | Cleanup from one test can affect another | Isolate stores or disable parallel execution for shared-store tests. |
+| Only testing service happy paths | Misses validation, missing entities, and business errors | Add tests for every important branch. |
 
-## 11. Bài tập thực hành và checklist
+## 11. Practice Exercises and Checklist
 
-**Bài 1 — Unit test service:** viết test cho `reserve` với các trường hợp thành công, amount không hợp lệ, không tìm thấy sản phẩm và không đủ tồn kho. Dùng stub và verify phù hợp.
+**Exercise 1 — Service unit test:** write tests for `reserve` covering success, invalid amount, product not found, and insufficient stock. Use appropriate stubbing and verification.
 
-**Bài 2 — ArgumentCaptor:** capture entity được truyền vào `save` và xác nhận số lượng mới đúng sau khi giữ hàng.
+**Exercise 2 — ArgumentCaptor:** capture the entity passed to `save` and verify the new quantity is correct after reserving stock.
 
-**Bài 3 — Repository integration:** khởi tạo `@EnableMapRepositories`, lưu Product và gọi `findByCategory`. Cố ý viết sai tên property để quan sát lỗi khi Spring tạo repository.
+**Exercise 3 — Repository integration:** initialize `@EnableMapRepositories`, save a Product, and call `findByCategory`. Intentionally misspell the property name to observe the error when Spring creates the repository.
 
-**Bài 4 — Keyspace isolation:** tạo hai entity khác loại có cùng ID trong hai keyspace. Xóa một entity và xác nhận entity còn lại không bị ảnh hưởng.
+**Exercise 4 — Keyspace isolation:** create two different entity types with the same ID in two keyspaces. Delete one entity and verify the other remains unaffected.
 
-**Bài 5 — Test isolation:** chạy integration test nhiều lần và đổi thứ tự thực thi. Thử bỏ cleanup rồi quan sát dữ liệu tồn dư; khôi phục cleanup và kiểm tra lại.
+**Exercise 5 — Test isolation:** run integration tests multiple times and vary execution order. Try removing cleanup to observe leftover data; restore cleanup and verify again.
 
-**Bài 6 — Transaction misconception:** đánh dấu test hoặc service bằng `@Transactional`, ghi dữ liệu vào Map rồi làm test thất bại. Xác minh vì sao Map không được rollback và thiết kế cleanup phù hợp.
+**Exercise 6 — Transaction misconception:** annotate a test or service with `@Transactional`, write data to the Map, and make the test fail. Verify why the Map is not rolled back and design proper cleanup.
 
-- [ ] Tôi phân biệt được unit test service và repository integration test.
-- [ ] Tôi dùng Mockito để stub và verify repository dependency.
-- [ ] Tôi kiểm tra cả happy path và các nhánh lỗi nghiệp vụ.
-- [ ] Tôi hiểu mock repository không chạy derived query hoặc mapping thật.
-- [ ] Tôi khởi tạo repository thật để kiểm tra `@Id`, keyspace và query.
-- [ ] Tôi dọn dữ liệu Map giữa các test.
-- [ ] Tôi không dựa vào `@Transactional` để rollback Map adapter.
-- [ ] Tôi cô lập test khi chạy song song hoặc dùng context cache.
+- [ ] I can distinguish between service unit tests and repository integration tests.
+- [ ] I use Mockito to stub and verify repository dependencies.
+- [ ] I test both happy paths and business error branches.
+- [ ] I understand that mock repositories do not run real derived queries or mappings.
+- [ ] I initialize real repositories to verify `@Id`, keyspaces, and queries.
+- [ ] I clean up Map data between tests.
+- [ ] I do not rely on `@Transactional` to roll back the Map adapter.
+- [ ] I isolate tests when running in parallel or using context caching.
 
-Unit test với repository mock giúp kiểm tra service nhanh và rõ, nhưng chỉ xác minh những hành vi mà test đã stub và verify. Để tin cậy vào Spring Data KeyValue, cần thêm integration test với repository proxy và adapter thật nhằm kiểm tra mapping, keyspace, query engine và semantics lưu trữ. Quản lý cleanup rõ ràng là phần bắt buộc khi test dùng Map trong bộ nhớ, vì transaction test không tự hoàn tác dữ liệu của adapter này.
+Unit tests with mock repositories keep service testing fast and clear, but only verify behaviors that the tests stub and verify. To trust Spring Data KeyValue behavior, add integration tests with real repository proxies and adapters to verify mapping, keyspaces, the query engine, and storage semantics. Explicit cleanup management is mandatory when testing against an in-memory Map, because test transactions do not automatically undo data in this adapter.

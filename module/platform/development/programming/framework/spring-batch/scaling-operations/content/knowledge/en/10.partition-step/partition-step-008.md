@@ -1,36 +1,36 @@
-# Tổng hợp BatchStatus từ worker
+# Aggregating BatchStatus from workers
 
-## 1. Vì sao PartitionStep phải tổng hợp trạng thái worker?
+## 1. Why must PartitionStep aggregate worker status?
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, partitioning cho phép xử lý workload dữ liệu lớn bằng nhiều worker cùng thực hiện những phần dữ liệu độc lập. Một **PartitionStep** ở phía manager điều phối công việc, còn mỗi worker thực hiện một `StepExecution` riêng. Vấn đề là: nếu một worker đã hoàn thành, ba worker khác vẫn đang xử lý và một worker sau đó thất bại, **manager phải kết luận trạng thái toàn step như thế nào?**
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, partitioning lets you process large data workloads with multiple workers executing independent data slices concurrently. A manager-side **PartitionStep** coordinates work while each worker runs its own `StepExecution`. The question is: if one worker finishes, three other workers are still running, and one later fails, **how should the manager determine the overall step status?**
 
-Spring Batch dùng cơ chế **tổng hợp `StepExecution`** từ các worker để cập nhật kết quả của manager. Bộ tổng hợp thông dụng là `DefaultStepExecutionAggregator`, triển khai giao diện `StepExecutionAggregator`. Nó tổng hợp các `BatchStatus`, `ExitStatus` và những bộ đếm thực thi của worker để manager có một kết quả chung phục vụ điều phối job và vận hành.
+Spring Batch uses **aggregating `StepExecution` instances** from workers to update the manager's outcome. The standard aggregator is `DefaultStepExecutionAggregator`, implementing the `StepExecutionAggregator` interface. It combines worker `BatchStatus`, `ExitStatus`, and execution counters so the manager has a unified outcome for job orchestration and operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `BatchStatus`, `ExitStatus` và `FlowExecutionStatus` trong partitioning.
-- Mô tả đường đi từ `Partitioner`, `PartitionHandler` và các `StepExecution` worker tới `StepExecutionAggregator`.
-- Giải thích vì sao **một partition thất bại có thể khiến manager thất bại**, dù nhiều partition khác đã hoàn thành.
-- Theo dõi từng worker và kết quả tổng hợp của manager trong `JobRepository`, tránh cộng số đếm trùng.
-- Cấu hình local partitioning trong Spring Batch 5.x và đọc kết quả ở manager.
-- Thiết kế retry/restart an toàn khi một phần dữ liệu đã được worker khác commit thành công.
-- Đánh giá tác động của timeout, thiếu phản hồi, custom aggregator và giới hạn tài nguyên thực tế.
+- Distinguish `BatchStatus`, `ExitStatus`, and `FlowExecutionStatus` in partitioning.
+- Trace the path from `Partitioner`, `PartitionHandler`, and worker `StepExecution` instances to `StepExecutionAggregator`.
+- Explain why **a single failed partition can fail the manager**, even when many other partitions succeeded.
+- Track individual workers and the manager's aggregated result in `JobRepository`, avoiding double-counting.
+- Configure local partitioning in Spring Batch 5.x and read outcomes on the manager.
+- Design safe retry/restart when some data has already been committed by other workers.
+- Assess the impact of timeouts, missing replies, custom aggregators, and real resource constraints.
 
-> **Nguyên tắc chính:** Trạng thái của **manager PartitionStep** phản ánh kết quả tổng hợp từ các worker execution. `BatchStatus` mô tả vòng đời thực thi, còn `ExitStatus` phục vụ diễn giải kết quả và điều khiển flow. Tổng hợp status **không tạo một transaction chung** và không tự xác nhận dữ liệu nghiệp vụ đã chính xác.
+> **Core principle:** The **manager PartitionStep**'s status reflects the aggregated outcome from worker executions. `BatchStatus` describes the execution lifecycle, while `ExitStatus` supports outcome interpretation and flow routing. Status aggregation **does not create a single shared transaction** and does not by itself verify business data accuracy.
 
-## 2. Những đối tượng nào có trạng thái?
+## 2. Which objects have status?
 
-Giả sử cần xử lý 1.000 bản ghi, chia thành bốn dải:
+Suppose 1,000 records must be processed, split into four ranges:
 
-| Đơn vị | Tên step execution minh họa | Dữ liệu | Trạng thái riêng |
+| Unit | Illustrative step execution name | Data | Independent status |
 | --- | --- | --- | --- |
-| Manager | `paymentManager` | Điều phối và tổng hợp | `StepExecution.status` của manager |
-| Worker 0 | `paymentWorker:partition0` | ID 1–250 | `StepExecution.status` của partition 0 |
-| Worker 1 | `paymentWorker:partition1` | ID 251–500 | `StepExecution.status` của partition 1 |
-| Worker 2 | `paymentWorker:partition2` | ID 501–750 | `StepExecution.status` của partition 2 |
-| Worker 3 | `paymentWorker:partition3` | ID 751–1.000 | `StepExecution.status` của partition 3 |
+| Manager | `paymentManager` | Orchestration and aggregation | Manager's `StepExecution.status` |
+| Worker 0 | `paymentWorker:partition0` | IDs 1–250 | Partition 0's `StepExecution.status` |
+| Worker 1 | `paymentWorker:partition1` | IDs 251–500 | Partition 1's `StepExecution.status` |
+| Worker 2 | `paymentWorker:partition2` | IDs 501–750 | Partition 2's `StepExecution.status` |
+| Worker 3 | `paymentWorker:partition3` | IDs 751–1,000 | Partition 3's `StepExecution.status` |
 
-Mỗi worker có `ExecutionContext` riêng để giữ ranh giới dữ liệu và checkpoint. `JobRepository` ghi nhận metadata của manager cùng metadata từng worker. Bởi vậy, một `JobExecution` có thể chứa nhiều dòng trong `BATCH_STEP_EXECUTION`, kể cả một dòng manager và các dòng partition.
+Each worker has its own `ExecutionContext` to hold data boundaries and checkpoints. `JobRepository` records metadata for the manager alongside each worker. Consequently, a single `JobExecution` can contain multiple rows in `BATCH_STEP_EXECUTION`, including one manager row and the partition rows.
 
 ```mermaid
 flowchart TD
@@ -45,70 +45,70 @@ flowchart TD
     W1 --> A
     W2 --> A
     W3 --> A
-    A --> R["Manager kết quả tổng hợp<br/>thường FAILED"]
-    R --> JR["JobRepository<br/>metadata manager / worker"]
+    A --> R["Aggregated manager result<br/>typically FAILED"]
+    R --> JR["JobRepository<br/>manager / worker metadata"]
 ```
 
-Sơ đồ thể hiện quan hệ **điều phối**: worker `StepExecution` không trở thành bản ghi con trong một transaction của manager. Mỗi partition vẫn có vòng đời riêng; aggregator nhận các kết quả và ghi nhận tình trạng chung khi handler hoàn tất việc thu thập theo hợp đồng của nó.
+The diagram shows an **orchestration** relationship: worker `StepExecution` instances do not become child records inside one manager transaction. Each partition retains its own lifecycle; the aggregator collects results and records the overall state once the handler finishes gathering outcomes per its contract.
 
-### Trách nhiệm của các thành phần
+### Component responsibilities
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `Partitioner` | Sinh map tên partition → `ExecutionContext`; một partition tương ứng một phần việc logic |
-| `StepExecutionSplitter` | Xác định các worker `StepExecution` cần khởi tạo hoặc chạy lại dựa trên metadata |
-| `PartitionHandler` | Giao các worker execution cho executor hoặc tiến trình remote; thu kết quả theo hợp đồng handler |
-| `StepExecutionAggregator` | Tổng hợp trạng thái và bộ đếm từ tập worker execution được cung cấp vào manager execution |
-| `JobRepository` | Lưu trạng thái, `ExitStatus`, counters, checkpoint và lịch sử của manager/worker |
-| `Job` / flow | Dựa trên kết quả cuối của manager step để quyết định chuyển sang step kế tiếp hoặc xử lý nhánh lỗi |
+| `Partitioner` | Produces map of partition name → `ExecutionContext`; one partition corresponds to one logical slice of work |
+| `StepExecutionSplitter` | Determines which worker `StepExecution` instances to initialize or rerun based on metadata |
+| `PartitionHandler` | Dispatches worker executions to an executor or remote processes; collects results per the handler contract |
+| `StepExecutionAggregator` | Aggregates status and counters from the supplied worker executions into the manager execution |
+| `JobRepository` | Persists status, `ExitStatus`, counters, checkpoints, and history for manager/workers |
+| `Job` / flow | Uses the manager step's final outcome to decide whether to advance to the next step or branch on failure |
 
-## 3. BatchStatus và ExitStatus khác nhau thế nào?
+## 3. How do BatchStatus and ExitStatus differ?
 
-### 3.1. `BatchStatus`: trạng thái vòng đời thực thi
+### 3.1. `BatchStatus`: execution lifecycle state
 
-`BatchStatus` là enum của Spring Batch dùng cho `JobExecution` và `StepExecution`. Những giá trị hay gặp:
+`BatchStatus` is a Spring Batch enum used on `JobExecution` and `StepExecution`. Common values:
 
-| BatchStatus | Ý nghĩa vận hành |
+| BatchStatus | Operational meaning |
 | --- | --- |
-| `STARTING` | Đang chuẩn bị bắt đầu |
-| `STARTED` | Đã bắt đầu, còn đang chạy |
-| `STOPPING` | Đang xử lý yêu cầu dừng |
-| `STOPPED` | Đã dừng trước khi hoàn thành |
-| `COMPLETED` | Hoàn thành theo cơ chế thực thi |
-| `FAILED` | Thực thi thất bại |
-| `ABANDONED` | Execution được đánh dấu bỏ qua theo quản trị/vòng đời đặc biệt |
-| `UNKNOWN` | Trạng thái không xác định, cần điều tra |
+| `STARTING` | Preparing to start |
+| `STARTED` | Started, currently running |
+| `STOPPING` | Processing stop request |
+| `STOPPED` | Stopped before completion |
+| `COMPLETED` | Completed according to execution mechanics |
+| `FAILED` | Execution failed |
+| `ABANDONED` | Execution marked abandoned under administrative/special lifecycle handling |
+| `UNKNOWN` | Indeterminate status; requires investigation |
 
-Không coi `STOPPED`, `ABANDONED` hoặc `UNKNOWN` là thành công. Những trạng thái này cần chính sách vận hành và khôi phục phù hợp.
+Never treat `STOPPED`, `ABANDONED`, or `UNKNOWN` as success. These statuses require dedicated operational and recovery policies.
 
-### 3.2. `ExitStatus`: kết quả dùng cho chuyển tiếp
+### 3.2. `ExitStatus`: outcome used for transitions
 
-`ExitStatus` là kết quả cuối của step, có `exitCode` và `exitDescription`. Thông thường một step hoàn tất có mã `COMPLETED`, step thất bại có mã `FAILED`; ứng dụng có thể tạo mã nghiệp vụ tùy biến như `COMPLETED_WITH_WARNINGS`.
+`ExitStatus` is a step's terminal outcome, containing `exitCode` and `exitDescription`. Normally a finished step has code `COMPLETED` and a failed step has code `FAILED`; applications can create custom business codes such as `COMPLETED_WITH_WARNINGS`.
 
-Trong partitioning, **`BatchStatus` và `ExitStatus` đều được tổng hợp**, nhưng chúng không phải cùng một trường và không nên dựa vào chuỗi exit code để đoán tuyệt đối vòng đời. Với custom listener/transition, `ExitStatus` có thể được mở rộng hoặc thay đổi.
+In partitioning, **both `BatchStatus` and `ExitStatus` are aggregated**, yet they are not the same field and you should not rely solely on the exit code string to infer exact lifecycle state. With custom listeners/transitions, `ExitStatus` can be extended or altered.
 
-### 3.3. `FlowExecutionStatus`: kết quả phục vụ flow
+### 3.3. `FlowExecutionStatus`: outcome used for flow routing
 
-Ở cấp job flow, Spring Batch dùng trạng thái điều phối để quyết định đường `.next(...)`, `.on(...).to(...)`, `.fail()` hoặc `.stop()`. Với đường thành công thông thường:
+At the job flow level, Spring Batch uses execution status to evaluate `.next(...)`, `.on(...).to(...)`, `.fail()`, or `.stop()`. In the normal success path:
 
 ```text
 Worker executions -> Aggregator -> Manager StepExecution
                                       |
                                       v
-                            Job flow quyết định
+                            Job flow decision
                                       |
                +----------------------+------------------+
                |                                         |
-            thành công                                thất bại
+            success                                   failure
                |                                         |
-        next(validateStep)                      không đi theo next
+        next(validateStep)                      does not take next
 ```
 
-Không nên thiết kế logic kiểu “chỉ cần ba trên bốn worker completed thì publish”, trừ khi nghiệp vụ **chủ động cho phép dữ liệu thiếu** và bạn có định nghĩa status/flow, đối soát, compensation, restart riêng. Mô hình mặc định phải xử lý các partition còn lỗi.
+Do not design logic like "publish as long as three out of four workers completed," unless the business **explicitly permits missing data** and you define custom status/flow handling, reconciliation, compensation, and restart logic. The default model must handle failed partitions.
 
-## 4. DefaultStepExecutionAggregator tổng hợp những gì?
+## 4. What does DefaultStepExecutionAggregator aggregate?
 
-Giao diện Spring Batch:
+Spring Batch interface:
 
 ```java
 import java.util.Collection;
@@ -122,15 +122,15 @@ public interface StepExecutionAggregator {
 }
 ```
 
-`result` là manager `StepExecution` cần cập nhật; `executions` là các worker `StepExecution` được cung cấp để tổng hợp. Bộ mặc định `DefaultStepExecutionAggregator` kết hợp:
+`result` is the manager `StepExecution` to update; `executions` are the worker `StepExecution` instances supplied for aggregation. The default `DefaultStepExecutionAggregator` combines:
 
-- **`BatchStatus`:** tạo trạng thái tổng hợp theo quy tắc mức độ ưu tiên của Spring Batch; nếu có worker thất bại, manager không thể được xem là hoàn thành bình thường chỉ vì một số worker khác thành công.
-- **`ExitStatus`:** kết hợp các exit status của worker. Spring Batch có phép `ExitStatus.and(...)` để hợp nhất kết quả; mã tùy biến có thể ảnh hưởng cách flow chuyển tiếp.
-- **Counters:** cộng số đếm của worker như `readCount`, `writeCount`, `filterCount`, skip counts, `commitCount` và `rollbackCount` vào kết quả manager.
+- **`BatchStatus`:** computes an aggregated status according to Spring Batch precedence rules; if a worker fails, the manager cannot be considered normally completed simply because other workers succeeded.
+- **`ExitStatus`:** merges worker exit statuses. Spring Batch supports `ExitStatus.and(...)` to combine outcomes; custom codes can affect flow transitions.
+- **Counters:** sums worker counters such as `readCount`, `writeCount`, `filterCount`, skip counts, `commitCount`, and `rollbackCount` onto the manager result.
 
-Đây là tổng hợp **metadata của các execution**. Nó không chạy lại business logic, không duyệt từng record đã ghi để phát hiện thiếu/trùng, và không đồng bộ các giao dịch đã commit của worker.
+This is aggregation of **execution metadata**. It does not re-run business logic, scan written records to catch gaps/duplicates, or coordinate already-committed worker transactions.
 
-### Trường hợp 1: tất cả thành công
+### Case 1: all succeed
 
 | Worker | `BatchStatus` | Read count | Write count |
 | --- | --- | ---: | ---: |
@@ -138,11 +138,11 @@ public interface StepExecutionAggregator {
 | `partition1` | `COMPLETED` | 250 | 250 |
 | `partition2` | `COMPLETED` | 250 | 250 |
 | `partition3` | `COMPLETED` | 250 | 250 |
-| **Manager (kết quả tổng hợp)** | **`COMPLETED`** | **1.000** | **1.000** |
+| **Manager (aggregated outcome)** | **`COMPLETED`** | **1,000** | **1,000** |
 
-Các số là **ví dụ minh họa** cho một worker chunk step đọc/ghi toàn bộ 250 item/partition. Chúng không phải kết quả cố định: processor có thể filter, writer có thể skip/retry, chunk có thể rollback và tổng count có thể phản ánh các lần thực thi cụ thể.
+The figures are **illustrative** for a worker chunk step reading/writing all 250 items/partition. They are not fixed outcomes: a processor may filter, a writer may skip/retry, a chunk may roll back, and total counts reflect specific execution attempts.
 
-### Trường hợp 2: một worker thất bại
+### Case 2: one worker fails
 
 | Worker | `BatchStatus` | Read count | Write count |
 | --- | --- | ---: | ---: |
@@ -150,25 +150,25 @@ Các số là **ví dụ minh họa** cho một worker chunk step đọc/ghi to�
 | `partition1` | `COMPLETED` | 250 | 250 |
 | `partition2` | `FAILED` | 180 | 100 |
 | `partition3` | `COMPLETED` | 250 | 250 |
-| **Manager (kết quả tổng hợp thường thấy)** | **`FAILED`** | **930** | **850** |
+| **Manager (typical aggregated outcome)** | **`FAILED`** | **930** | **850** |
 
-Ở ví dụ này, một partition lỗi khiến **trạng thái chung thất bại**. Tuy nhiên những partition đã `COMPLETED` có thể đã commit dữ liệu thành công; các giao dịch ấy không tự rollback khi manager nhận `FAILED`. Số đếm ví dụ cũng chưa đủ để biết chính xác số record cuối cùng trong database sau nhiều lần retry.
+In this example, one failed partition causes **the overall status to fail**. Still, `COMPLETED` partitions may have successfully committed data; those transactions do not automatically roll back when the manager receives `FAILED`. Illustrative counts alone also cannot tell you the exact final record count in the database after multiple retries.
 
-### Trường hợp 3: chưa nhận đủ kết quả
+### Case 3: incomplete results received
 
-Nếu remote worker mất kết nối, broker giữ request hoặc handler timeout, manager có thể **chưa nhận được tập trạng thái cuối đầy đủ**. Kết quả khi đó phụ thuộc `PartitionHandler`, timeout, exception và cơ chế metadata/recovery. Không suy luận rằng “worker không phản hồi” luôn tương đương một `BatchStatus.FAILED` được trả về theo cách bình thường: handler có thể ném lỗi, quản lý timeout hoặc ghi nhận execution chưa kết thúc.
+If a remote worker disconnects, a broker holds requests, or the handler times out, the manager may **not receive the complete set of terminal statuses**. The outcome then depends on the `PartitionHandler`, timeouts, exceptions, and metadata/recovery mechanisms. Never assume "unresponsive worker" always maps to a clean returned `BatchStatus.FAILED`: the handler may throw an exception, trigger timeout handling, or leave an execution unfinished.
 
-## 5. Trình tự gọi aggregator trong PartitionStep
+## 5. Aggregator invocation sequence in PartitionStep
 
-Một lần xử lý bình thường gồm các giai đoạn:
+A normal execution progresses through these stages:
 
-1. **Manager step bắt đầu** và có `StepExecution` của chính nó.
-2. **Splitter/Partitioner chuẩn bị danh sách phân vùng**. Mỗi phần việc có tên và `ExecutionContext` riêng.
-3. **PartitionHandler giao việc** cho các worker: trong cùng JVM bằng `TaskExecutorPartitionHandler` hoặc qua messaging bằng handler remote.
-4. **Worker thực thi step**, cập nhật status, exit status và counters; `JobRepository` lưu metadata theo vòng đời step và checkpoint.
-5. **Handler trả các worker execution** hoặc báo lỗi theo hợp đồng của implementation.
-6. **Aggregator cập nhật manager execution** dựa trên những kết quả được cung cấp.
-7. **Framework hoàn tất manager step**, lưu kết quả rồi cho job flow quyết định chuyển tiếp.
+1. **The manager step starts** and receives its own `StepExecution`.
+2. **Splitter/Partitioner prepares the partition list.** Each work slice gets its own name and `ExecutionContext`.
+3. **`PartitionHandler` dispatches work** to workers: in the same JVM via `TaskExecutorPartitionHandler` or over messaging via a remote handler.
+4. **Workers execute the step**, updating status, exit status, and counters; `JobRepository` saves metadata per step lifecycle and checkpoints.
+5. **The handler returns worker executions** or reports failure per its implementation contract.
+6. **The aggregator updates the manager execution** based on the returned results.
+7. **The framework finishes the manager step**, persists results, and hands off to the job flow for transitions.
 
 ```mermaid
 sequenceDiagram
@@ -178,29 +178,29 @@ sequenceDiagram
     participant W as Worker Steps
     participant A as StepExecutionAggregator
     participant R as JobRepository
-    M->>P: chia việc theo gridSize
+    M->>P: split work by gridSize
     P-->>M: worker StepExecution + context
     M->>H: handle(worker executions)
-    par Các worker độc lập
-        H->>W: chạy partition0
-        H->>W: chạy partition1
-        H->>W: chạy partition2
+    par Independent workers
+        H->>W: run partition0
+        H->>W: run partition1
+        H->>W: run partition2
     end
-    W->>R: cập nhật từng StepExecution
-    W-->>H: kết quả cuối hoặc lỗi
-    H-->>M: collection kết quả
+    W->>R: update each StepExecution
+    W-->>H: final result or error
+    H-->>M: collection of results
     M->>A: aggregate(manager, workers)
-    A-->>M: status/exit status/counters tổng hợp
-    M->>R: ghi kết quả manager
+    A-->>M: aggregated status/exit status/counters
+    M->>R: persist manager result
 ```
 
-Các worker có thể hoàn tất **khác thứ tự được giao**. Aggregator không dựa vào thứ tự tên partition để xác định lỗi; kết quả trạng thái phải phản ánh tình trạng chung của tập worker execution liên quan. Trong remote partitioning, cách phát yêu cầu, thu response, poll repository và timeout còn phụ thuộc phiên bản/implementation của handler.
+Workers can finish **out of dispatch order**. The aggregator does not rely on partition name order to detect failure; status outcomes must reflect the collective state of the relevant worker executions. In remote partitioning, request publishing, response collection, repository polling, and timeouts also depend on the handler version/implementation.
 
-## 6. Ví dụ Java: local partitioning và trạng thái tổng hợp
+## 6. Java example: local partitioning and aggregated status
 
-Ví dụ dưới đây dùng cấu hình Spring Batch **5.x**. Job có một manager step chia ID từ 1 đến 1.000 thành bốn dải; bốn worker dùng chung định nghĩa step nhưng có `StepExecution` riêng.
+The example below uses Spring Batch **5.x** configuration. The job has a manager step splitting IDs 1 through 1,000 into four ranges; four workers share the same step definition while owning separate `StepExecution` instances.
 
-Để tập trung vào aggregation, worker dưới đây là **Tasklet mô phỏng**. Tasklet chỉ đọc `ExecutionContext`, kiểm tra dải và hoàn thành; nó **không đọc/ghi 1.000 record thật**, nên các `readCount/writeCount` của tasklet mặc định vẫn là 0. Muốn tạo các count giống bảng ở mục 4, phải thay nó bằng chunk step dùng `ItemReader` và `ItemWriter` thực tế.
+To keep focus on aggregation, the worker below is a **simulated Tasklet**. The tasklet only reads `ExecutionContext`, checks the range, and finishes; it **does not actually read/write 1,000 records**, so its default `readCount/writeCount` remain 0. To generate counts like the table in Section 4, replace it with a chunk step using real `ItemReader` and `ItemWriter` beans.
 
 ```java
 import java.util.LinkedHashMap;
@@ -262,9 +262,9 @@ public class PartitionAggregationConfiguration {
                     throw new IllegalArgumentException("Invalid ID range");
                 }
 
-                // Thay bằng logic đọc/xử lý/ghi thực tế.
-                // Để thử lỗi: ném exception khi fromId == 501L
-                // trong môi trường kiểm thử có chủ đích.
+                // Replace with actual read/process/write logic.
+                // To test failure: throw an exception when fromId == 501L
+                // in an intentional test environment.
                 return RepeatStatus.FINISHED;
             }, transactionManager)
             .build();
@@ -307,20 +307,20 @@ public class PartitionAggregationConfiguration {
 }
 ```
 
-### Đọc cấu hình đúng cách
+### Reading the configuration accurately
 
-- `.gridSize(4)` truyền gợi ý chia thành bốn partition; partitioner trong ví dụ chọn tạo bốn dải 250 ID.
-- `.partitioner("paymentWorker", paymentPartitioner)` và `.step(worker)` cấu hình tên worker step và định nghĩa step cần thực thi.
-- `.taskExecutor(executor)` cho phép local partitioning giao các worker execution cho pool; mức đồng thời tối đa thông thường là bốn task do pool cấu hình.
-- `PartitionStepBuilder` sẽ dùng cơ chế tổng hợp mặc định nếu không cung cấp aggregator riêng; không cần viết code tự duyệt từng worker để tính status.
-- Worker tasklet chỉ minh họa trạng thái thành công/thất bại, không tạo counters của chunk reader/writer.
-- Khi thay bằng worker chunk step thực tế, nên cấu hình reader `@StepScope` để nhận `fromId`/`toId`; reader, writer và tài nguyên đích phải bảo đảm thread safety ở phạm vi được chia sẻ.
+- `.gridSize(4)` passes a hint to split into four partitions; the partitioner in the example creates four ranges of 250 IDs.
+- `.partitioner("paymentWorker", paymentPartitioner)` and `.step(worker)` configure the worker step name and the step definition to execute.
+- `.taskExecutor(executor)` enables local partitioning to dispatch worker executions to the pool; typical maximum concurrency is four tasks given the pool settings.
+- `PartitionStepBuilder` uses the default aggregation mechanism if no custom aggregator is supplied; you do not need to write code manually looping over workers to compute status.
+- The worker tasklet only illustrates success/failure status and does not produce chunk reader/writer counters.
+- When replacing it with a real chunk worker step, configure a `@StepScope` reader to receive `fromId`/`toId`; the reader, writer, and target resources must guarantee thread safety across shared scopes.
 
-Lưu ý: ví dụ không gồm `DataSource`, schema metadata, job launcher và bước xuất bản dữ liệu. Những thành phần đó phải có trong ứng dụng chạy thật. Với Spring Batch 6.x, cần đối chiếu Javadoc và cấu hình tương ứng với nhánh đang dùng.
+Note: the example omits `DataSource`, metadata schema, job launcher, and data-publishing steps. Those components must exist in a real runnable application. For Spring Batch 6.x, check the Javadoc and configuration corresponding to that branch.
 
-### Một thay đổi nhỏ để xem kết quả lỗi
+### A small change to observe a failure outcome
 
-Trong lambda worker ở ví dụ, thêm phép kiểm tra mô phỏng:
+Inside the example worker lambda, add a simulated check:
 
 ```java
 if (fromId == 501L) {
@@ -329,15 +329,15 @@ if (fromId == 501L) {
 }
 ```
 
-Khi dùng `gridSize(4)` và dải ID của ví dụ, partition có `fromId=501` sẽ `FAILED`. Các partition khác có thể đã `COMPLETED`. Sau khi handler trả kết quả, manager có trạng thái thất bại theo logic tổng hợp thông thường; job không đi tiếp theo transition thành công.
+With `gridSize(4)` and the example ID range, the partition with `fromId=501` will be `FAILED`. Other partitions may already be `COMPLETED`. Once the handler returns results, the manager receives a failed status under standard aggregation logic; the job does not follow the success transition.
 
-**Để kiểm tra restart cùng `JobInstance`**, cần bỏ nguyên nhân gây lỗi và chạy lại với **cùng identifying JobParameters**; không đổi job parameter định danh chỉ để tắt mô phỏng lỗi, vì như vậy có thể tạo `JobInstance` mới. Trong ứng dụng thực tế, nên dùng cách fault injection có kiểm soát riêng cho môi trường test.
+**To test restarting the same `JobInstance`**, remove the root cause of the error and rerun with **the exact same identifying `JobParameters`**; never alter an identifying job parameter just to disable the simulated fault, because doing so creates a new `JobInstance`. In real applications, use controlled fault-injection mechanisms dedicated to test environments.
 
-## 7. Nếu cần custom StepExecutionAggregator
+## 7. When a custom StepExecutionAggregator is needed
 
-`DefaultStepExecutionAggregator` thường đủ để tổng hợp trạng thái, exit status và bộ đếm. Khi nghiệp vụ cần các metric bổ sung như số khách hàng hợp lệ theo vùng, có thể dùng một `StepExecutionAggregator` tùy biến.
+`DefaultStepExecutionAggregator` is usually sufficient for aggregating status, exit status, and counters. When business rules need additional metrics such as valid customer counts per region, you can use a custom `StepExecutionAggregator`.
 
-Ví dụ về hợp đồng và cách ủy quyền việc tổng hợp chuẩn:
+Example of the contract and delegating standard aggregation:
 
 ```java
 import java.util.Collection;
@@ -356,7 +356,7 @@ public final class CountingStepExecutionAggregator
             StepExecution result,
             Collection<StepExecution> executions) {
 
-        // Để framework chuẩn hóa status/exit status/counters trước.
+        // Let the framework normalize status/exit status/counters first.
         delegate.aggregate(result, executions);
 
         long finishedWorkers = executions.stream()
@@ -370,25 +370,25 @@ public final class CountingStepExecutionAggregator
 }
 ```
 
-Nếu phiên bản `PartitionStepBuilder` đang dùng hỗ trợ phương thức cấu hình aggregator, có thể đăng ký:
+If your version of `PartitionStepBuilder` supports configuring an aggregator, you can register it via:
 
 ```java
 .aggregator(new CountingStepExecutionAggregator())
 ```
 
-**Cảnh báo kỹ thuật:**
+**Technical warnings:**
 
-1. Đừng **đặt lại `BatchStatus.COMPLETED` vô điều kiện** trong aggregator để che worker `FAILED` hoặc `STOPPED`.
-2. Khi thêm custom counter, hãy xác định rõ nó đếm **số worker executions trong collection** hay **số partition duy nhất của toàn `JobInstance` qua nhiều lần restart**. Hai khái niệm này không tự đồng nhất.
-3. `ExecutionContext` phải lưu giá trị có thể serialize theo khả năng repository hiện hành; các field tùy biến cần được quản lý khi restart.
-4. Việc thay đổi `ExitStatus` có thể làm thay đổi các transition `.on("...")`. Hãy test flow với mã exit tùy biến.
-5. Nếu handler bị timeout hoặc ném exception trước khi tổng hợp, aggregator **không bảo đảm** được gọi trong mọi đường lỗi. Vẫn cần logging, alerting và chính sách recovery riêng.
+1. Never **unconditionally reset `BatchStatus.COMPLETED`** inside an aggregator to mask a `FAILED` or `STOPPED` worker.
+2. When adding a custom counter, define clearly whether it counts **worker executions in the current collection** or **unique partitions across the entire `JobInstance` over multiple restarts**. These two concepts do not automatically match.
+3. `ExecutionContext` must store values serializable by the active repository; custom fields must be managed across restarts.
+4. Altering `ExitStatus` can change `.on("...")` transitions. Always test flows with custom exit codes.
+5. If the handler times out or throws an exception before aggregation, the aggregator is **not guaranteed** to run on every error path. You still need dedicated logging, alerting, and recovery policies.
 
-Việc triển khai custom aggregator chỉ nên thực hiện khi bạn cần nghiệp vụ bổ sung; mặc định đã cung cấp các dữ liệu vận hành cốt lõi.
+Implementing a custom aggregator should only be done when additional business semantics are required; the default already provides core operational data.
 
-## 8. BatchStatus tổng hợp ảnh hưởng job flow như thế nào?
+## 8. How does aggregated BatchStatus affect job flow?
 
-Giả sử job có hai bước: `paymentManager` chạy partitioning; `publishResult` chỉ công bố kết quả sau khi tất cả worker thành công.
+Suppose a job has two steps: `paymentManager` runs partitioning; `publishResult` only publishes results once all workers succeed.
 
 ```java
 @Bean
@@ -404,60 +404,60 @@ Job processAndPublish(
 }
 ```
 
-Trong flow mặc định:
+In the default flow:
 
-- Nếu manager kết thúc `COMPLETED`, `publishResult` có thể được thực thi tiếp.
-- Nếu một worker `FAILED` khiến manager `FAILED`, `publishResult` **không chạy theo đường `next` thành công**.
-- Nếu manager `STOPPED` hoặc có `ExitStatus` tùy biến, kết quả chuyển tiếp phụ thuộc chính sách flow và cách status được cấu hình.
+- If the manager finishes `COMPLETED`, `publishResult` can execute next.
+- If a `FAILED` worker causes the manager to become `FAILED`, `publishResult` **does not run along the `.next` success path**.
+- If the manager is `STOPPED` or has a custom `ExitStatus`, transition behavior depends on flow policies and how status is configured.
 
-Không nên dùng một listener tự chuyển manager sang `COMPLETED` chỉ để tiếp tục công bố khi thiếu partition; việc đó có thể che lỗi và làm job phát hành dữ liệu chưa đầy đủ.
+Never use a listener to force the manager to `COMPLETED` just to publish when partitions are missing; doing so hides failures and causes the job to release incomplete data.
 
-### Status thành công vẫn cần đối soát nghiệp vụ
+### A successful status still needs business reconciliation
 
-`COMPLETED` có nghĩa Spring Batch nhận thấy execution hoàn tất theo quy tắc kỹ thuật; **không phải chứng minh toán học** rằng số bản ghi nguồn và đích trùng nhau. Ví dụ một processor lọc bỏ bản ghi ngoài kỳ xử lý có thể làm `writeCount` nhỏ hơn `readCount` mà vẫn đúng nghiệp vụ. Ngược lại, một writer có side effect ngoài transaction có thể tạo duplicate dù step kết thúc hoàn chỉnh.
+`COMPLETED` means Spring Batch observed execution finish per technical rules; it is **not a mathematical proof** that source and target record counts match. For example, a processor filtering out out-of-window records can make `writeCount` smaller than `readCount` while still being business-correct. Conversely, a writer with non-transactional side effects can create duplicates even when the step completes cleanly.
 
-Đối với job quan trọng, nên có bước kiểm tra **business key, watermark, checksum hoặc tổng số tiền**, tách khỏi logic tổng hợp metadata của manager.
+For critical jobs, include a verification step checking **business keys, watermarks, checksums, or monetary totals**, separate from the manager's metadata aggregation logic.
 
-## 9. Retry, restart và trạng thái của partition đã hoàn thành
+## 9. Retry, restart, and the state of completed partitions
 
-Giả sử lần đầu:
+Suppose on the first run:
 
-| Partition | Kết quả lần đầu | Dữ liệu đã commit |
+| Partition | First-run result | Committed data |
 | --- | --- | --- |
-| `partition0` | `COMPLETED` | Toàn bộ khoảng 1–250 |
-| `partition1` | `COMPLETED` | Toàn bộ khoảng 251–500 |
-| `partition2` | `FAILED` | Một phần khoảng 501–750 |
-| `partition3` | `COMPLETED` | Toàn bộ khoảng 751–1.000 |
+| `partition0` | `COMPLETED` | Entire range 1–250 |
+| `partition1` | `COMPLETED` | Entire range 251–500 |
+| `partition2` | `FAILED` | Partial range 501–750 |
+| `partition3` | `COMPLETED` | Entire range 751–1,000 |
 
-Khi restart **cùng `JobInstance`** với metadata còn nhất quán:
+When restarting **the same `JobInstance`** with consistent metadata:
 
-1. Spring Batch xác định lại những partition execution cần chạy dựa trên tên, `ExecutionContext`, trạng thái và chính sách restart.
-2. Các partition đã `COMPLETED` thường không cần chạy lại theo cơ chế mặc định.
-3. Partition `FAILED` được chạy lại hoặc tiếp tục từ checkpoint nếu reader/writer hỗ trợ; có thể tạo `JobExecution` và `StepExecution` mới cho lần thực thi mới.
-4. Manager tổng hợp lại kết quả theo cơ chế partition/restart của phiên bản đang dùng.
-5. Step publish chỉ được chạy khi điều kiện hoàn tất toàn thể và đối soát nghiệp vụ đã được đáp ứng.
+1. Spring Batch re-identifies which partition executions need to run based on name, `ExecutionContext`, status, and restart policy.
+2. `COMPLETED` partitions normally do not re-run under default behavior.
+3. The `FAILED` partition re-runs or resumes from its checkpoint if the reader/writer support it; new `JobExecution` and `StepExecution` rows may be created for the new run.
+4. The manager re-aggregates outcomes per the partition/restart mechanics of the active version.
+5. The publish step runs only after overall completion criteria and business reconciliation are satisfied.
 
-Không được tự cộng tất cả `readCount` từ **mọi bản ghi lịch sử trong nhiều lần restart** rồi kết luận đó là tổng dữ liệu duy nhất. Một item có thể được đọc lại sau rollback/restart; các execution lịch sử có thể chứa số đếm của những lần thử thất bại.
+Never sum all `readCount` values across **every historical record over multiple restarts** and conclude that is the unique data total. An item can be re-read after a rollback/restart; historical executions can include counts from failed attempts.
 
-### Ba rủi ro cần bảo vệ
+### Three risks to guard against
 
-**1. Thay đổi mapping partition.** Nếu lần đầu `partition2` là ID 501–750 nhưng lần restart đổi `gridSize` làm nó thành ID 401–600, checkpoint cũ không còn gắn với cùng dữ liệu. Giữ partition key và ranh giới ổn định trong cùng một `JobInstance`.
+**1. Changing partition mapping.** If `partition2` initially covered IDs 501–750, yet changing `gridSize` on restart makes it cover IDs 401–600, old checkpoints no longer match the same data. Keep partition keys and boundaries stable within the same `JobInstance`.
 
-**2. Ghi trùng khi retry.** Nếu worker commit rồi mất kết nối trước khi manager nhận kết quả, request có thể bị phát lại hoặc trạng thái có thể không rõ ràng. Dùng transaction, ràng buộc unique key, idempotency và đối soát bảng đích.
+**2. Duplicate writes on retry.** If a worker commits and then loses connectivity before the manager receives the outcome, the request may be replayed or state may appear ambiguous. Use transactions, unique key constraints, idempotency, and target-table reconciliation.
 
-**3. Phản hồi đến muộn.** Một worker remote có thể vẫn chạy dù manager đã timeout hoặc bị lỗi. Không khởi chạy một worker khác với cùng phần dữ liệu trước khi kiểm tra trạng thái thực tế và ngăn hai worker ghi xung đột.
+**3. Late responses.** A remote worker may still be running even after the manager has timed out or failed. Never launch another worker on the same slice before checking actual worker status and preventing two workers from conflicting writes.
 
-### Vì sao JobRepository quan trọng?
+### Why is JobRepository critical?
 
-`JobRepository` cho phép nhìn thấy trạng thái từng worker, thời gian chạy, exception, counts và `ExecutionContext`. Trong local partitioning, nó giúp quyết định phần nào cần chạy lại. Trong remote partitioning, tất cả tiến trình phải nhất quán về metadata và cơ chế kết nối/repository theo kiến trúc được Spring Batch hỗ trợ.
+`JobRepository` gives visibility into each worker's status, runtime, exceptions, counters, and `ExecutionContext`. In local partitioning, it determines what needs to re-run. In remote partitioning, all processes must agree on metadata and repository connectivity under an architecture supported by Spring Batch.
 
-**Aggregator không thay thế JobRepository.** Aggregator chỉ tạo **bức tranh tổng hợp**; chi tiết partition lỗi vẫn nằm ở worker `StepExecution` và các hệ thống hạ tầng liên quan.
+**The aggregator does not replace `JobRepository`.** The aggregator only builds **an aggregated summary**; failure details per partition remain in worker `StepExecution` rows and related infrastructure systems.
 
-## 10. Đọc trạng thái manager và worker từ metadata
+## 10. Reading manager and worker status from metadata
 
-Trong cơ sở dữ liệu metadata của Spring Batch, `BATCH_STEP_EXECUTION` chứa `STEP_EXECUTION_ID`, `JOB_EXECUTION_ID`, `STEP_NAME`, `STATUS`, `EXIT_CODE`, `START_TIME`, `END_TIME` và các bộ đếm.
+In the Spring Batch metadata database, `BATCH_STEP_EXECUTION` stores `STEP_EXECUTION_ID`, `JOB_EXECUTION_ID`, `STEP_NAME`, `STATUS`, `EXIT_CODE`, `START_TIME`, `END_TIME`, and counters.
 
-Ví dụ truy vấn toàn bộ step execution trong **một JobExecution**:
+Example query for all step executions in **one `JobExecution`**:
 
 ```sql
 SELECT
@@ -481,19 +481,19 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Trong kết quả, `paymentManager` là manager step; `paymentWorker:partition0` ... là worker steps. Kiểm tra **từng worker** trước khi nhìn trạng thái chung.
+In the output, `paymentManager` is the manager step; `paymentWorker:partition0` ... are worker steps. Inspect **each worker** before looking at the overall status.
 
-### Tránh cộng số đếm hai lần
+### Avoiding double-counting
 
-`DefaultStepExecutionAggregator` có thể đưa tổng count của worker lên manager. Nếu một dashboard tính:
+`DefaultStepExecutionAggregator` can roll up worker counter sums onto the manager. If a dashboard computes:
 
 ```text
 totalRead = manager.READ_COUNT + SUM(worker.READ_COUNT)
 ```
 
-thì kết quả có thể bị **đếm hai lần** cùng một workload. Hãy chọn **một** trong hai cách: đọc tổng số từ manager đã được tổng hợp, hoặc tự tổng hợp các worker execution được chọn đúng phạm vi; đừng cộng cả hai. Đặc biệt cần ghi rõ bạn đang báo cáo số item được xử lý trong một `JobExecution` hay số business key duy nhất của cả `JobInstance` sau nhiều lần restart.
+the result can **double-count** the exact same workload. Pick **one** of the two approaches: read the aggregated total from the manager, or sum the properly scoped worker executions yourself; never add both. Also explicitly state whether you are reporting items processed within a single `JobExecution` or unique business keys across the entire `JobInstance` after multiple restarts.
 
-### Truy vấn partition lỗi qua nhiều lần chạy
+### Querying failed partitions across multiple runs
 
 ```sql
 SELECT
@@ -514,106 +514,106 @@ WHERE je.JOB_INSTANCE_ID = ?
 ORDER BY je.JOB_EXECUTION_ID, se.STEP_NAME;
 ```
 
-Truy vấn này cho phép theo dõi một tên partition qua các lần restart. Không coi `STEP_EXECUTION_ID` là ID ổn định của partition xuyên suốt mọi lần chạy.
+This query lets you track a partition name across restarts. Do not treat `STEP_EXECUTION_ID` as a stable partition ID across runs.
 
-## 11. Local partitioning và remote partitioning có gì khác?
+## 11. How do local partitioning and remote partitioning differ?
 
-| Khía cạnh | Local partitioning | Remote partitioning |
+| Aspect | Local partitioning | Remote partitioning |
 | --- | --- | --- |
-| Nơi chạy worker | Thường trong cùng JVM với manager | JVM/máy khác qua messaging |
-| Cách dispatch | `TaskExecutorPartitionHandler` hoặc handler local tương ứng | `PartitionHandler` qua messaging/remote infrastructure |
-| `StepExecution` | Riêng cho từng partition | Riêng cho từng partition |
-| Tổng hợp status | Theo cơ chế `StepExecutionAggregator` | Vẫn cần manager nhận/xác định kết quả rồi tổng hợp |
-| Nguy cơ chính | Thread pool, dữ liệu/bean dùng chung, connection pool | Messaging, timeout, redelivery, worker mất kết nối, repository |
-| Cách quan sát | `JobRepository`, executor, log trong một ứng dụng | `JobRepository` cộng broker/worker logs và tracing |
-| Restart | Phục hồi theo metadata/chunk checkpoint | Phục hồi theo metadata và thêm các điều kiện transport/worker |
+| Where workers run | Typically in the same JVM as the manager | Separate JVMs/hosts over messaging |
+| Dispatch mechanism | `TaskExecutorPartitionHandler` or equivalent local handler | `PartitionHandler` over messaging/remote infrastructure |
+| `StepExecution` | One per partition | One per partition |
+| Status aggregation | Via `StepExecutionAggregator` mechanics | Manager still must receive/resolve results and aggregate |
+| Primary risks | Thread pool, shared data/beans, connection pool | Messaging, timeouts, redelivery, disconnected workers, repository |
+| Observability | `JobRepository`, executor, logs in one app | `JobRepository` plus broker/worker logs and tracing |
+| Restart | Recovers via metadata/chunk checkpoints | Recovers via metadata plus transport/worker considerations |
 
-Điều đáng nhớ: **`BatchStatus.FAILED` của một worker có ý nghĩa về execution**, nhưng lỗi hạ tầng remote có thể khiến manager **không nhận được status cuối cùng ngay lập tức**. Trạng thái manager có thể bị chi phối bởi handler/timeout trước hoặc trong lúc tổng hợp. Để tìm nguyên nhân, cần đối chiếu repository, log worker và message broker.
+Worth remembering: **a worker's `BatchStatus.FAILED` reflects execution failure**, yet remote infrastructure errors can prevent the manager from **receiving the final status promptly**. Manager status may be governed by handler/timeout behavior before or during aggregation. To find the root cause, correlate the repository, worker logs, and message broker.
 
-## 12. Nút thắt hiệu năng của bước tổng hợp
+## 12. Performance bottleneck of the aggregation step
 
-Với workload lớn, thời gian manager hoàn tất thường chịu ảnh hưởng của **partition chậm nhất** (straggler), không phải thời gian trung bình:
+For large workloads, manager completion time is typically governed by the **slowest partition** (straggler), not the average time:
 
 \[
 T_{\text{manager}} \gtrsim
 \max_{i=1..P}(T_i) + T_{\text{dispatch/aggregate}},
 \]
 
-trong đó `P` là số partition, `T_i` là thời gian thực thi từng partition trong môi trường thực và `T_{\text{dispatch/aggregate}}` là chi phí điều phối/tổng hợp tương ứng. Đây là mô hình trực giác; nhiều partition có thể chạy thành **nhiều đợt** nếu pool/remote workers không đủ, khiến tổng thời gian lớn hơn.
+where `P` is the partition count, `T_i` is the real-environment execution time of each partition, and `T_{\text{dispatch/aggregate}}` is the corresponding orchestration/aggregation cost. This is an intuitive model; partitions may run in **multiple waves** if the pool or remote workers are fewer than `P`, making total runtime longer.
 
-### Ví dụ về dữ liệu lệch
+### Example of data skew
 
-| Partition | Item thực tế | Thời gian |
+| Partition | Actual items | Duration |
 | --- | ---: | ---: |
-| `partition0` | 250.000 | 40 giây |
-| `partition1` | 250.000 | 42 giây |
-| `partition2` | 250.000 nhưng xử lý phức tạp | 180 giây |
-| `partition3` | 250.000 | 39 giây |
+| `partition0` | 250,000 | 40 seconds |
+| `partition1` | 250,000 | 42 seconds |
+| `partition2` | 250,000 but complex processing | 180 seconds |
+| `partition3` | 250,000 | 39 seconds |
 
-Dù 3/4 partition xong sau chưa tới một phút, manager vẫn phải chờ kết quả partition 2. Tăng số worker không nhất thiết giải quyết được vấn đề nếu một partition có dữ liệu bất thường hoặc bị khóa database.
+Even though 3 out of 4 partitions finish in under a minute, the manager must still wait for partition 2's outcome. Adding workers does not necessarily solve the issue if one partition has anomalous data or hits database locks.
 
-### Chỉ số nên thu thập
+### Metrics to collect
 
-| Nhóm | Metric | Mục đích |
+| Category | Metric | Purpose |
 | --- | --- | --- |
-| Trạng thái | Số partition `COMPLETED`/`FAILED`/`STOPPED`/đang chạy | Biết chính xác tình hình và tỷ lệ thành công |
-| Thời gian | Duration từng `StepExecution`, p95/p99, thời gian chờ worker chậm nhất | Phát hiện skew và straggler |
-| Công việc | Read/write/skip/commit/rollback count từng partition | Phân biệt lỗi nghiệp vụ và lỗi xử lý |
-| Executor | Active threads, queue depth, saturation | Có đủ worker cho số partition? |
-| Broker | Request/reply latency, redelivery, DLQ, queue age | Worker có nhận hoặc trả kết quả kịp? |
-| Repository | Connection wait, thời gian cập nhật/đọc metadata | Metadata có thành nút thắt khi tạo nhiều execution? |
-| Database nghiệp vụ | Lock wait, IOPS, connection pool pending | Worker có tranh tài nguyên ghi/đọc? |
-| Tính đúng | Số business key riêng, checksum, dữ liệu thiếu/trùng | Tổng hợp status có đi kèm kết quả đáng tin? |
+| Status | Count of `COMPLETED`/`FAILED`/`STOPPED`/running partitions | Know exact progress and success rate |
+| Timing | Duration per `StepExecution`, p95/p99, wait on slowest worker | Detect skew and stragglers |
+| Work | Read/write/skip/commit/rollback counts per partition | Distinguish business errors from processing errors |
+| Executor | Active threads, queue depth, saturation | Are there enough workers for the partitions? |
+| Broker | Request/reply latency, redelivery, DLQ, queue age | Are workers receiving or returning results promptly? |
+| Repository | Connection waits, metadata read/write duration | Is metadata becoming a bottleneck with many executions? |
+| Business database | Lock waits, IOPS, connection pool pending | Are workers contending on read/write resources? |
+| Correctness | Distinct business keys, checksums, missing/duplicate rows | Does aggregated status match trustworthy data? |
 
-Tăng `gridSize` có thể chia nhỏ partition nặng và giảm lệch tải, **nếu** partitioner chia đúng và chi phí xử lý cân bằng hơn. Nhưng `gridSize` lớn tạo thêm overhead metadata/dispatch/connection; lựa chọn cuối cùng phải dựa trên số đo với dữ liệu đại diện.
+Increasing `gridSize` can break down heavy partitions and reduce skew, **provided** the partitioner splits cleanly and processing costs balance better. However, large `gridSize` adds metadata/dispatch/connection overhead; final choices must rely on measurements with representative data.
 
-## 13. Những sai lầm thường gặp
+## 13. Common misconceptions
 
-| Nhận định | Vì sao sai hoặc thiếu | Cách xử lý |
+| Claim | Why it is wrong or incomplete | Mitigation |
 | --- | --- | --- |
-| “Chỉ cần một worker `COMPLETED` thì manager thành công.” | Manager cần kết quả tổng hợp của toàn bộ phần việc liên quan | Xem tất cả worker `StepExecution` và trạng thái chung |
-| “Manager `COMPLETED` chứng minh DB đích không thiếu record.” | Status chỉ phản ánh thực thi kỹ thuật | Dùng bước đối soát business key/checksum |
-| “Manager `FAILED` sẽ rollback dữ liệu các worker khác.” | Transaction của từng worker độc lập | Thiết kế idempotency và dữ liệu staging |
-| “`BatchStatus` và `ExitStatus` là một.” | Hai loại trạng thái có vai trò khác nhau | Xem `STATUS` và `EXIT_CODE` riêng |
-| “Cứ cộng manager count với worker count.” | Manager có thể đã tổng hợp count của worker | Chọn đúng một nguồn số đếm |
-| “Manager `FAILED` thì tất cả worker chắc chắn đã `FAILED`.” | Chỉ một worker thất bại hoặc handler lỗi cũng có thể làm manager thất bại | Kiểm tra từng worker execution |
-| “Một worker remote timeout nghĩa là nó đã dừng.” | Có thể còn đang chạy và commit | Đối chiếu log, repository, broker, destination |
-| “Restart luôn chạy lại mọi partition.” | Partition đã `COMPLETED` thường được bỏ qua | Dùng metadata, chính sách restart và checkpoint |
-| “Custom aggregator có thể luôn ép manager `COMPLETED` để publish.” | Có nguy cơ che lỗi và dữ liệu thiếu | Bảo toàn semantics, kiểm tra đủ partition |
-| “Tăng worker sẽ hết thời gian chờ tổng hợp.” | Straggler, DB hoặc broker vẫn có thể chậm | Đo từng partition và nút thắt thực |
+| "As long as one worker is `COMPLETED`, the manager succeeds." | Manager requires aggregated outcome across all relevant slices | Inspect all worker `StepExecution` rows and overall status |
+| "Manager `COMPLETED` proves the target DB is missing no records." | Status only reflects technical execution | Add a business-key/checksum reconciliation step |
+| "Manager `FAILED` rolls back data from other workers." | Each worker's transactions are independent | Design idempotency and staging tables |
+| "`BatchStatus` and `ExitStatus` are the same thing." | Two distinct status types with different roles | Inspect `STATUS` and `EXIT_CODE` separately |
+| "Just add manager counts to worker counts." | Manager may already have aggregated worker counts | Pick exactly one counting source |
+| "If manager is `FAILED`, every worker must have `FAILED`." | A single failed worker or handler error can fail the manager | Inspect each worker execution individually |
+| "A timed-out remote worker means it has stopped." | It may still be running and committing | Check logs, repository, broker, and destination |
+| "Restart always reruns every partition." | `COMPLETED` partitions are normally skipped | Rely on metadata, restart policies, and checkpoints |
+| "A custom aggregator can always force manager `COMPLETED` to publish." | Risks masking failures and missing data | Preserve failure semantics; verify all partitions |
+| "Adding workers eliminates aggregation wait time." | Stragglers, DB, or broker can still be slow | Measure per partition and real bottlenecks |
 
-## 14. Bài thực hành: kiểm tra trạng thái từ bốn worker
+## 14. Practice exercise: checking status from four workers
 
-**Tình huống:** Job tổng hợp 4 triệu giao dịch theo bốn phân vùng. Mỗi partition đọc một triệu bản ghi và ghi vào bảng đích theo khóa giao dịch. Job chỉ được phép chạy `publishSummary` sau khi mọi partition hoàn thành và dữ liệu qua bước đối soát.
+**Scenario:** A job aggregates 4 million transactions across four partitions. Each partition reads one million records and writes to the target table keyed by transaction key. The job may only run `publishSummary` after all partitions finish and data passes reconciliation.
 
-Thực hiện:
+Tasks:
 
-1. Tạo `Partitioner` chia dữ liệu thành bốn phần có key ổn định; ghi lại `fromId`/`toId` cho từng `ExecutionContext`.
-2. Tạo worker chunk step thực đọc/ghi, lưu `readCount`, `writeCount` và trạng thái qua `JobRepository`.
-3. Chạy cả bốn worker thành công; quan sát worker `COMPLETED` và manager `COMPLETED`. Kiểm tra tổng count manager **không cộng lại** với count của worker.
-4. Cố tình gây lỗi ở `partition2`; xác minh worker 2 `FAILED`, manager không hoàn thành bình thường và `publishSummary` không chạy theo đường thành công.
-5. Kiểm tra dữ liệu đã commit từ ba partition thành công **vẫn tồn tại**; xác nhận không có rollback toàn job.
-6. Sửa lỗi và restart cùng `JobInstance`; kiểm tra partition nào chạy lại, trạng thái sau restart và số business key duy nhất ở bảng đích.
-7. Trong môi trường giả lập remote, để worker nhận request nhưng chậm trả reply. Quan sát timeout và so sánh trạng thái manager, worker, broker trước khi quyết định replay.
-8. Thử một partition có chi phí xử lý gấp bốn lần các partition khác; so sánh duration, nhận diện straggler và điều chỉnh phạm vi chia mà vẫn giữ khả năng restart an toàn.
+1. Create a `Partitioner` splitting data into four parts with stable keys; record `fromId`/`toId` in each `ExecutionContext`.
+2. Build a real chunk-step worker that reads/writes and persists `readCount`, `writeCount`, and status via `JobRepository`.
+3. Run all four workers to success; observe `COMPLETED` workers and `COMPLETED` manager. Verify manager total counts are **not added together** with worker counts.
+4. Intentionally inject an error in `partition2`; confirm worker 2 is `FAILED`, the manager does not complete normally, and `publishSummary` does not take the success path.
+5. Inspect committed data from the three succeeded partitions **still present**; confirm no job-wide rollback occurred.
+6. Fix the error and restart the same `JobInstance`; check which partition re-runs, status after restart, and distinct business keys in the target table.
+7. In a simulated remote setup, have a worker receive a request yet delay sending its reply. Observe timeouts and compare manager, worker, and broker state before deciding whether to replay.
+8. Make one partition cost 4x as much to process as the others; compare durations, identify the straggler, and tune the split bounds while preserving safe restartability.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Giao diện nào tổng hợp `StepExecution` worker và implementation mặc định thường dùng là gì?
-2. Vì sao một worker `FAILED` có thể làm manager `FAILED` dù ba worker còn lại `COMPLETED`?
-3. `BatchStatus`, `ExitStatus` và `FlowExecutionStatus` khác nhau ở mục đích nào?
-4. Vì sao số đếm tại manager có thể trùng với tổng số đếm ở các worker?
-5. Khi restart cùng `JobInstance`, vì sao không nên cộng số read của tất cả execution lịch sử?
-6. Nếu một worker timeout nhưng có thể còn chạy, cần kiểm tra những nguồn nào?
-7. Tại sao tổng hợp status không bảo đảm thứ tự commit hoặc rollback đồng loạt?
-8. Trường hợp một partition rất chậm, metric nào giúp chọn giữa tăng gridSize, tối ưu truy vấn hay tăng worker?
+1. Which interface aggregates worker `StepExecution` instances, and what is the common default implementation?
+2. Why can a single `FAILED` worker cause the manager to become `FAILED` even if the remaining three workers are `COMPLETED`?
+3. How do `BatchStatus`, `ExitStatus`, and `FlowExecutionStatus` differ in purpose?
+4. Why can manager counts match the sum of worker counts?
+5. When restarting the same `JobInstance`, why shouldn't you sum `readCount` across all historical executions?
+6. If a worker times out yet might still be running, which sources should you inspect?
+7. Why does status aggregation not guarantee commit ordering or all-or-nothing rollback?
+8. When one partition is very slow, which metrics help decide between raising `gridSize`, optimizing queries, or adding workers?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Spring Batch Reference — Scaling and Parallel Processing: Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
-- [Spring Batch Reference — JobRepository và metadata](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html).
+- [Spring Batch Reference — JobRepository and Metadata](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html).
 - [Spring Batch 5.2 API — StepExecutionAggregator](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/partition/support/StepExecutionAggregator.html).
 - [Spring Batch 5.2 API — DefaultStepExecutionAggregator](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/partition/support/DefaultStepExecutionAggregator.html).
 - [Spring Batch 5.2 API — BatchStatus](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/BatchStatus.html).
 
-**Ghi nhớ:** `PartitionStep` cần tổng hợp `StepExecution` từ tất cả worker liên quan để có **`BatchStatus`, `ExitStatus` và các counters chung của manager**. `DefaultStepExecutionAggregator` đảm nhận công việc thường gặp, nhưng kết quả tổng hợp không thay thế trạng thái chi tiết từng partition, transaction và dữ liệu thật. Hãy kiểm tra lỗi, timeout, restart, trường hợp worker chậm và tính đúng đắn theo business key trước khi cho step kế tiếp công bố kết quả.
+**Key takeaway:** `PartitionStep` must aggregate `StepExecution` instances from all relevant workers to obtain the **manager's overall `BatchStatus`, `ExitStatus`, and counters**. `DefaultStepExecutionAggregator` handles the common case, yet aggregated status never substitutes for per-partition detail, transactions, and real target data. Check errors, timeouts, restarts, stragglers, and business-key correctness before letting downstream steps publish results.

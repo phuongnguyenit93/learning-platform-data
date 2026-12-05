@@ -1,53 +1,53 @@
-# Giới hạn kích thước giao dịch và số phần tử mỗi lô
+# Bounding Transaction Size and Elements per Batch
 
-Khi ghi nhiều node và relationship bằng Spring Data Neo4j (SDN), một transaction quá lớn có thể giữ nhiều lock, tiêu thụ nhiều transaction memory và mất nhiều thời gian để commit hoặc rollback. Ngược lại, chia dữ liệu thành quá nhiều batch nhỏ làm tăng số round trip, số lần mở/commit transaction và chi phí điều phối. Cần chọn cả kích thước batch lẫn phạm vi transaction dựa trên lượng công việc graph thực tế.
+When writing many nodes and relationships with Spring Data Neo4j (SDN), an overly large transaction can hold many locks, consume substantial transaction memory, and take a long time to commit or roll back. Conversely, splitting data into too many tiny batches increases round trips, transaction open/commit overhead, and coordination cost. Both batch size and transaction scope must be chosen based on actual graph work.
 
-Hai khái niệm này liên quan nhưng không giống nhau. **Batch size** là số hàng đầu vào được xử lý trong một lô. **Transaction size** là tổng công việc database được commit hoặc rollback cùng nhau, bao gồm số node/relationship bị tác động, lượng property thay đổi, thời gian giữ lock và bộ nhớ transaction. Một batch 500 hàng có thể tạo ra hàng trăm nghìn relationship nếu mỗi hàng có fan-out lớn; vì vậy số hàng không phải thước đo đầy đủ cho kích thước transaction.
+These two concepts are related but not identical. **Batch size** is the number of input rows processed in one batch. **Transaction size** is the total database work committed or rolled back together, including affected nodes/relationships, property updates, lock hold duration, and transaction memory. A 500-row batch can generate hundreds of thousands of relationships if each row has high fan-out; thus row count alone does not capture transaction size.
 
-## 1. Phân biệt batch size và transaction size
+## 1. Distinguishing Batch Size and Transaction Size
 
-Ví dụ nhập dữ liệu khách hàng, mỗi hàng có thể tạo một node `Customer` và liên kết đến nhiều `Tag`. Nếu một batch có 500 hàng và mỗi khách hàng liên kết trung bình 4 tag, transaction có thể thay đổi khoảng 2.500 node/relationship cùng nhiều property. Nếu mỗi khách hàng có 1.000 liên kết, cùng batch size 500 lại tạo ra lượng công việc lớn hơn rất nhiều.
+For instance, when importing customer data, each row might create a `Customer` node and link to multiple `Tag` nodes. If a batch has 500 rows and each customer links to an average of 4 tags, the transaction may modify roughly 2,500 nodes/relationships plus many properties. If each customer has 1,000 links, that same batch size of 500 generates vastly more work.
 
-| Khái niệm | Đo lường | Ảnh hưởng chính |
+| Concept | What It Measures | Primary Impact |
 |---|---|---|
-| Batch size | Số hàng đầu vào trong một lô | Payload gửi đến Neo4j, số vòng lặp, chi phí round trip |
-| Transaction size | Tổng node, relationship, property và công việc trong một transaction | Transaction memory, lock duration, thời gian commit/rollback |
-| Transaction duration | Thời gian từ lúc bắt đầu đến commit/rollback | Thời gian giữ lock, khả năng cạnh tranh và timeout |
-| Concurrency | Số batch/transaction chạy đồng thời | Throughput, tổng memory đang dùng, lock contention và deadlock |
+| Batch size | Number of input rows in one batch | Payload sent to Neo4j, loop iterations, round-trip overhead |
+| Transaction size | Total nodes, relationships, properties, and work inside one transaction | Transaction memory, lock duration, commit/rollback time |
+| Transaction duration | Time from transaction start to commit/rollback | Lock hold time, contention likelihood, and timeouts |
+| Concurrency | Number of batches/transactions running simultaneously | Throughput, aggregate memory usage, lock contention, and deadlocks |
 
-Nếu mỗi batch được gọi qua một method `@Transactional` riêng, một batch có thể tương ứng một transaction. Nếu vòng lặp batch nằm bên trong một method `@Transactional` bên ngoài, các lời gọi repository thường tham gia transaction đang hoạt động; khi đó nhiều batch logic vẫn có thể trở thành một transaction dài. Cần thiết kế transaction boundary rõ ràng thay vì chỉ nhìn tên biến `batch`.
+If each batch invokes a separate `@Transactional` method, one batch can map to one transaction. If the batch loop sits inside an outer `@Transactional` method, repository calls typically join the active transaction; many logical batches can then collapse into one long transaction. Design transaction boundaries explicitly rather than relying on a variable named `batch`.
 
-## 2. Vì sao transaction quá lớn gây vấn đề?
+## 2. Why Do Overly Large Transactions Cause Problems?
 
-Transaction lớn có một số chi phí:
+Large transactions carry several costs:
 
-- **Transaction memory:** Neo4j phải theo dõi trạng thái thay đổi, lock và thông tin cần thiết để commit/rollback.
-- **Lock duration:** lock được giữ đến khi transaction kết thúc. Transaction càng dài thì các transaction khác càng có thể phải chờ.
-- **Rollback cost:** nếu một lỗi xảy ra gần cuối, toàn bộ thay đổi của transaction chưa commit phải rollback.
-- **Recovery và retry:** retry một transaction lớn tốn thời gian và tài nguyên hơn retry một batch nhỏ.
-- **Operational visibility:** một transaction dài khó xác định batch/record nào làm chậm hoặc gây lỗi nếu không có metadata và checkpoint.
+- **Transaction memory:** Neo4j must track change state, locks, and metadata needed to commit or roll back.
+- **Lock duration:** locks are held until the transaction finishes. Longer transactions make other transactions wait longer.
+- **Rollback cost:** if an error happens near the end, all uncommitted changes in the transaction must roll back.
+- **Recovery and retries:** retrying a large transaction costs more time and resources than retrying a small batch.
+- **Operational visibility:** in one huge transaction, it is harder to tell which batch/record caused slowness or failure without metadata and checkpoints.
 
-Transaction nhỏ quá mức cũng có chi phí: nhiều round trip, nhiều lần commit và overhead xử lý mỗi batch. Mục tiêu là tìm kích thước đủ lớn để tận dụng throughput nhưng đủ nhỏ để memory, lock và thời gian xử lý luôn nằm trong giới hạn vận hành.
+Overly small transactions also carry costs: many round trips, frequent commits, and per-batch handling overhead. The goal is finding a size large enough for good throughput yet small enough to keep memory, locks, and duration within operational limits.
 
-## 3. Xác định batch size theo lượng công việc graph
+## 3. Sizing Batches Based on Graph Work
 
-Không có con số cố định phù hợp cho mọi ứng dụng. Có thể bắt đầu thử nghiệm với 100–500 hàng cho một batch ghi node đơn giản, sau đó đo và tăng dần. Với hàng có nhiều relationship, payload lớn hoặc nhiều thao tác phụ, bắt đầu nhỏ hơn. Những con số này chỉ là điểm khởi đầu để benchmark, không phải giới hạn mặc định của Neo4j.
+No single number fits every application. You can start testing with 100–500 rows for simple node writes, then measure and scale up. For rows with many relationships, large payloads, or extra operations, start smaller. These numbers are merely starting points for benchmarking, not Neo4j defaults.
 
-Khi chọn batch size, xem xét:
+When choosing batch size, consider:
 
-1. **Số node tạo/cập nhật mỗi hàng:** một hàng có thể tác động một node hoặc nhiều node.
-2. **Relationship fan-out:** một hàng có thể tạo nhiều cạnh và cập nhật các node ở hai đầu.
-3. **Payload:** số lượng và kích thước string, list, map hoặc property được gửi.
-4. **Index/constraint:** `MERGE` có thể tìm node hiệu quả hơn khi có index/uniqueness constraint phù hợp.
-5. **Mức độ trùng lặp:** nhiều hàng cùng cập nhật một node sẽ làm tăng lock contention.
-6. **Thời gian query:** batch phải hoàn tất trong khoảng thời gian chấp nhận được, kể cả khi cần retry.
-7. **Khả năng phục hồi:** batch lỗi cần có thể chạy lại mà không tạo node hoặc relationship trùng.
+1. **Nodes created/updated per row:** one row may affect one node or many.
+2. **Relationship fan-out:** one row can create many edges and touch nodes at both ends.
+3. **Payload:** number and size of strings, lists, maps, or properties transmitted.
+4. **Indexes/constraints:** `MERGE` locates nodes much faster when backed by matching indexes/uniqueness constraints.
+5. **Overlap rate:** multiple rows updating the same node increase lock contention.
+6. **Query duration:** batches must complete within acceptable bounds, including retries.
+7. **Recoverability:** failed batches must be safely re-runnable without creating duplicate nodes or relationships.
 
-Một cách ước lượng ban đầu là tính số thao tác graph trung bình trên mỗi hàng, rồi giới hạn tổng số thao tác dự kiến trong một batch. Ví dụ, nếu mỗi hàng tạo một node và trung bình 5 relationship, batch 200 hàng có thể tác động khoảng 1.200 phần tử graph, chưa tính property và index. Đây chỉ là ước lượng để bắt đầu đo; số thực tế phụ thuộc query plan và dữ liệu.
+An initial estimation technique is calculating average graph operations per row and capping total expected operations per batch. For example, if each row creates 1 node and averages 5 relationships, a 200-row batch touches about 1,200 graph elements before counting properties and indexes. This is just an estimate to guide initial testing; real cost depends on query plans and data.
 
-## 4. Gửi một batch bằng UNWIND và Neo4jClient
+## 4. Sending One Batch with UNWIND and Neo4jClient
 
-`UNWIND` biến danh sách map thành các hàng Cypher. Cách này giảm round trip khi so với gửi một query riêng cho từng record:
+`UNWIND` turns a list of maps into Cypher rows. This cuts round trips compared to sending a separate query per record:
 
 ```cypher
 UNWIND $rows AS row
@@ -57,7 +57,7 @@ SET c.name = row.name,
     c.updatedAt = datetime();
 ```
 
-Trong Java, bind cả collection vào một tham số:
+In Java, bind the entire collection to one parameter:
 
 ```java
 import java.util.Collection;
@@ -96,15 +96,15 @@ public class CustomerBatchRepository {
 }
 ```
 
-Mỗi lần gọi `write` gửi một list hàng trong một query. Nhưng `UNWIND` tự nó không chia query thành nhiều transaction. Nếu `$rows` có 100.000 phần tử, câu lệnh trên vẫn xử lý toàn bộ list trong transaction của lần gọi đó, trừ khi dùng cơ chế transaction batching riêng như `CALL { ... } IN TRANSACTIONS`.
+Each `write` call sends one list of rows in a single query. However, `UNWIND` itself does not split the query into multiple transactions. If `$rows` holds 100,000 elements, the statement above still processes the entire list inside that call's transaction unless a separate transaction-batching mechanism like `CALL { ... } IN TRANSACTIONS` is used.
 
-Chỉ bind các field được phép ghi. Kiểm tra ID, dữ liệu bắt buộc và null semantics trước khi gửi. `MERGE` nên dựa trên khóa ổn định có uniqueness constraint; các thuộc tính có thể thay đổi nên cập nhật qua `SET`.
+Bind only fields permitted to be written. Validate IDs, required values, and null semantics before sending. `MERGE` should rely on a stable key protected by a uniqueness constraint; mutable attributes should be updated via `SET`.
 
-## 5. Chia dữ liệu thành các batch ở tầng ứng dụng
+## 5. Splitting Data into Batches at the Application Layer
 
-Nếu ứng dụng cần checkpoint, validation hoặc retry theo từng nhóm, hãy chia nguồn dữ liệu trước khi gọi repository:
+If the application needs per-batch checkpointing, validation, or retries, split the input source before calling the repository:
 
-Record đầu vào của ví dụ:
+Example input record:
 
 ```java
 public record CustomerRow(
@@ -138,7 +138,7 @@ public final class BatchSupport {
 }
 ```
 
-Ví dụ chia 10.000 hàng thành các batch 250 hàng:
+Example splitting 10,000 rows into batches of 250:
 
 ```java
 for (List<CustomerRow> batch : BatchSupport.split(rows, 250)) {
@@ -146,15 +146,15 @@ for (List<CustomerRow> batch : BatchSupport.split(rows, 250)) {
 }
 ```
 
-Trong ví dụ, `toMaps` là mapper chuyển `CustomerRow` thành map có các key khớp với `$row` trong Cypher; `log` ở ví dụ bên dưới là logger của service. Mapper nên kiểm tra dữ liệu và chỉ đưa các property được phép ghi vào map.
+In this example, `toMaps` is a mapper converting `CustomerRow` into maps whose keys match `$row` in Cypher; `log` in the example below is the service logger. The mapper should validate inputs and include only allowed writable properties in the map.
 
-Đoạn code trên chỉ minh họa việc chia list. Với nguồn dữ liệu lớn hơn heap, không tải toàn bộ dữ liệu vào `List`; hãy đọc theo stream hoặc page và chỉ giữ batch hiện tại trong bộ nhớ.
+The snippet above illustrates splitting an in-memory list. For data sources larger than heap, do not load everything into a `List`; stream or paginate inputs and keep only the current batch in memory.
 
-`subList()` tạo view trên list nguồn. Nếu batch được xử lý bất đồng bộ hoặc lưu lại để retry sau khi list nguồn thay đổi, hãy tạo snapshot bằng `List.copyOf(source.subList(start, end))` hoặc map sang DTO bất biến trước khi gửi.
+`subList()` returns a view backed by the source list. If a batch is processed asynchronously or retained for retry after the source list changes, create an immutable snapshot via `List.copyOf(source.subList(start, end))` or map to immutable DTOs before dispatching.
 
-## 6. Mỗi batch một transaction trong Spring Data Neo4j
+## 6. One Transaction per Batch in Spring Data Neo4j
 
-Để batch thành công được commit độc lập, đặt `@Transactional` trên method xử lý một batch ở bean riêng:
+To commit each successful batch independently, place `@Transactional` on the single-batch method in a separate bean:
 
 ```java
 import java.util.Collection;
@@ -180,7 +180,7 @@ public class TransactionalCustomerBatchWriter {
 }
 ```
 
-Orchestrator gọi bean này một lần cho mỗi batch:
+The orchestrator calls this bean once per batch:
 
 ```java
 public void importCustomers(List<CustomerRow> rows, int batchSize) {
@@ -193,21 +193,21 @@ public void importCustomers(List<CustomerRow> rows, int batchSize) {
 }
 ```
 
-Method `importCustomers` không mở transaction bao trùm vòng lặp. Mỗi lần gọi `writeOneBatch` đi qua Spring proxy và có transaction riêng. Nếu batch thứ 8 thất bại, các batch đã commit trước đó vẫn còn; chỉ batch lỗi bị rollback. Migration cần stable ID và upsert idempotent để có thể chạy lại từ checkpoint hoặc gửi lại batch lỗi.
+`importCustomers` does not open a transaction spanning the loop. Every call to `writeOneBatch` passes through the Spring proxy and gets its own transaction. If the 8th batch fails, previously committed batches remain intact; only the failing batch rolls back. Migrations need stable IDs and idempotent upserts so execution can resume from a checkpoint or replay the failed batch.
 
-Không đặt `@Transactional` lên `importCustomers` nếu mục tiêu là commit từng batch. Nếu có transaction bên ngoài, propagation mặc định `REQUIRED` sẽ khiến method con tham gia transaction đó thay vì mở transaction mới. Cũng không gọi `this.writeOneBatch(...)` trong cùng class để kỳ vọng proxy tạo transaction; self-invocation không đi qua proxy.
+Do not place `@Transactional` on `importCustomers` when per-batch commits are desired. With an outer transaction active, the default `REQUIRED` propagation causes the child method to join that transaction instead of opening a fresh one. Also avoid calling `this.writeOneBatch(...)` inside the same class expecting proxy transactions; self-invocation bypasses the proxy.
 
-## 7. Repository saveAll không phải batch-size policy
+## 7. Repository saveAll Is Not a Batch-Size Policy
 
-`saveAll(entities)` tiện khi cần lưu nhiều entity qua repository, nhưng lời gọi này không thay thế quyết định về transaction boundary và batch size. Không nên suy luận rằng `saveAll` luôn tạo đúng một câu Cypher `UNWIND`, tự chia collection thành các transaction nhỏ hoặc tự commit từng nhóm.
+`saveAll(entities)` is convenient when saving multiple entities through a repository, but calling it does not substitute for transaction-boundary and batch-size decisions. Do not assume `saveAll` always generates one `UNWIND` Cypher statement, splits collections into small transactions, or commits groups automatically.
 
-Hãy kiểm tra phiên bản SDN và cách repository được gọi trong ứng dụng. Nếu cần kiểm soát chính xác số hàng mỗi transaction, chia collection ở tầng service và gọi một method transactional riêng cho mỗi batch. Nếu cần một câu Cypher xử lý list, dùng `Neo4jClient` với `UNWIND` và đo hiệu năng thực tế.
+Inspect your SDN version and how repositories are invoked in your application. If you need strict control over rows per transaction, split collections at the service layer and invoke a separate transactional method per batch. If you need a single Cypher statement processing a list, use `Neo4jClient` with `UNWIND` and benchmark real performance.
 
-Không lưu một collection rất lớn chỉ vì API nhận `Iterable`. Kích thước collection, số relationship được mapping và transaction đang hoạt động đều ảnh hưởng đến lượng công việc thực tế.
+Do not pass a massive collection just because the API accepts `Iterable`. Collection size, mapped relationships, and active transactions all govern actual workload.
 
-## 8. Dùng CALL { ... } IN TRANSACTIONS cho batch ở phía Cypher
+## 8. Using CALL { ... } IN TRANSACTIONS for Cypher-Side Batching
 
-Cypher hỗ trợ transaction batching ngay trong query:
+Cypher supports transaction batching directly inside a query:
 
 ```cypher
 UNWIND $rows AS row
@@ -220,41 +220,41 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS;
 ```
 
-Các hàng đầu vào được chia thành nhóm 500; mỗi nhóm chạy trong transaction con và commit độc lập. Nếu không ghi `OF n ROWS`, kích thước mặc định của Cypher hiện hành là 1.000 hàng. Có thể chọn giá trị nhỏ hơn hoặc lớn hơn theo benchmark và mức độ công việc của mỗi hàng.
+Input rows are grouped into chunks of 500; each chunk executes in an inner transaction and commits independently. When `OF n ROWS` is omitted, current Cypher defaults to 1,000 rows. Choose a smaller or larger value based on benchmarks and per-row work.
 
-Điểm quan trọng là batching áp dụng cho các hàng đầu vào được đưa vào subquery. Hãy đặt `UNWIND`, `LOAD CSV` hoặc `MATCH` tạo ra các hàng ở bên ngoài `CALL`; nếu đặt toàn bộ nguồn dữ liệu bên trong subquery thì batching có thể không chia công việc như mong muốn.
+Crucially, batching applies to input rows fed into the subquery. Place `UNWIND`, `LOAD CSV`, or `MATCH` generating the rows outside `CALL`; placing the entire data source inside the subquery prevents batching from splitting work as intended.
 
-**`CALL { ... } IN TRANSACTIONS` chỉ chạy trong implicit transaction.** Không bọc query này bên trong một explicit transaction như `@Transactional` đang hoạt động hoặc Driver `executeWrite(...)`. Khi gọi qua Driver, dùng auto-commit `session.run(...)` phù hợp; khi dùng công cụ Neo4j Browser, bật chế độ auto-commit theo hướng dẫn của Browser.
+**`CALL { ... } IN TRANSACTIONS` only runs in implicit transactions.** Do not wrap this query inside an explicit transaction such as an active `@Transactional` method or Driver `executeWrite(...)`. When invoking via the Driver, use auto-commit `session.run(...)` appropriately; in Neo4j Browser, enable auto-commit mode per Browser instructions.
 
-Với SDN, nếu cần transaction boundary được Spring quản lý rõ ràng, thường dễ hiểu hơn khi chia batch ở ứng dụng và gọi một method `@Transactional` cho mỗi batch. Dùng `CALL ... IN TRANSACTIONS` khi muốn Cypher tự quản lý transaction con và có thể đáp ứng yêu cầu implicit transaction.
+With SDN, when you want Spring-managed transaction boundaries, splitting batches in the application and calling a `@Transactional` method per batch is usually clearer. Use `CALL ... IN TRANSACTIONS` when you want Cypher to manage inner transactions itself and can satisfy the implicit-transaction requirement.
 
-## 9. Transaction batching không đồng nghĩa với concurrent batching
+## 9. Transaction Batching Is Not Concurrent Batching
 
-Mặc định, `CALL { ... } IN TRANSACTIONS` chạy các batch tuần tự. Có thể dùng `IN CONCURRENT TRANSACTIONS` để chạy nhiều batch đồng thời, nhưng concurrency làm tăng tổng số transaction đang hoạt động, memory, áp lực I/O và nguy cơ lock contention/deadlock.
+By default, `CALL { ... } IN TRANSACTIONS` executes batches sequentially. You can use `IN CONCURRENT TRANSACTIONS` to run multiple batches in parallel, though concurrency raises total active transactions, memory usage, I/O pressure, and lock contention/deadlock risk.
 
-Chỉ tăng concurrency khi:
+Only increase concurrency when:
 
-- Các hàng độc lập hoặc được phân vùng sao cho ít cập nhật cùng node/relationship.
-- Query đã được đo và bottleneck thực sự là khả năng xử lý tuần tự.
-- Batch size đã ổn định ở chế độ tuần tự.
-- Có retry cho transient error và có thể xác định chính xác batch nào commit.
-- Tổng transaction memory và connection pool còn đủ dư địa.
+- Rows are independent or partitioned so they rarely update the same nodes/relationships.
+- The query has been measured and sequential execution is proven to be the bottleneck.
+- Batch size is already stable in sequential mode.
+- Retries exist for transient errors and you can identify exactly which batches committed.
+- Total transaction memory and connection pools have ample headroom.
 
-Nếu nhiều batch cùng `MERGE` hoặc cập nhật một node nóng, tăng concurrency có thể làm throughput giảm vì các transaction phải chờ lock. Với dữ liệu có quan hệ phụ thuộc, thứ tự commit song song cũng không được bảo đảm như xử lý tuần tự. Hãy bắt đầu tuần tự, sau đó thử tăng concurrency từng bước trong môi trường test.
+If multiple concurrent batches `MERGE` or update a hot node, adding concurrency can lower throughput because transactions stall waiting on locks. For interdependent data, parallel commit order is also not guaranteed like sequential execution. Start sequentially, then step up concurrency gradually in a test environment.
 
-## 10. Quản lý memory và giới hạn transaction
+## 10. Managing Memory and Transaction Limits
 
-Neo4j có các cấu hình giới hạn transaction memory:
+Neo4j provides settings that cap transaction memory:
 
-| Setting | Phạm vi |
+| Setting | Scope |
 |---|---|
-| `db.memory.transaction.max` | Giới hạn memory của một transaction trong một database |
-| `db.memory.transaction.total.max` | Giới hạn tổng transaction memory của tất cả transaction trong một database |
-| `dbms.memory.transaction.total.max` | Giới hạn tổng transaction memory ở cấp DBMS, áp dụng cho các transaction đang chạy trên server |
+| `db.memory.transaction.max` | Memory limit for a single transaction in a database |
+| `db.memory.transaction.total.max` | Aggregate transaction memory limit across all transactions in a database |
+| `dbms.memory.transaction.total.max` | DBMS-wide aggregate transaction memory limit across server transactions |
 
-Khi chạm một trong các giới hạn, transaction có thể bị terminate. Đây là cơ chế bảo vệ tài nguyên, không phải tín hiệu để tăng giới hạn vô điều kiện. Trước tiên hãy giảm transaction size, giới hạn fan-out, tránh giữ collection quá lớn và kiểm soát concurrency. Chỉ điều chỉnh setting sau khi đo memory và đánh giá heap/resource budget của server. Kiểm tra `SHOW SETTINGS` và tài liệu của đúng phiên bản Neo4j để xác nhận setting được hỗ trợ và giá trị hiệu lực.
+Hitting one of these limits can terminate the transaction. This is a resource-protection safeguard, not a prompt to raise limits blindly. First reduce transaction size, bound fan-out, avoid retaining huge collections, and regulate concurrency. Adjust settings only after measuring memory and evaluating server heap/resource budgets. Check `SHOW SETTINGS` and documentation for your exact Neo4j version to confirm supported settings and effective values.
 
-Có thể theo dõi transaction đang chạy bằng `SHOW TRANSACTIONS` và các memory pool bằng `dbms.listPools()`:
+You can monitor active transactions with `SHOW TRANSACTIONS` and memory pools with `dbms.listPools()`:
 
 ```cypher
 SHOW TRANSACTIONS;
@@ -264,20 +264,20 @@ SHOW TRANSACTIONS;
 CALL dbms.listPools();
 ```
 
-Kết hợp các thông tin này với query log, thời gian transaction, số lần retry và `ResultSummary` để tìm batch có lượng công việc bất thường. Không dùng một giá trị memory limit chung cho mọi môi trường mà không đo tải đồng thời và cấu hình heap.
+Combine these views with query logs, transaction durations, retry counts, and `ResultSummary` to spot abnormally heavy batches. Do not apply one memory limit blindly across all environments without measuring concurrent load and heap configuration.
 
-## 11. Retry, checkpoint và tính idempotent
+## 11. Retries, Checkpoints, and Idempotency
 
-Khi mỗi batch là một transaction riêng, migration có thể dừng giữa chừng. Để tiếp tục an toàn:
+When each batch runs in its own transaction, a migration can stop partway through. To resume safely:
 
-1. Mỗi record có stable ID từ nguồn dữ liệu.
-2. `MERGE` dựa trên stable ID và uniqueness constraint bảo vệ khóa đó.
-3. `SET` gán giá trị mong muốn thay vì cộng dồn ngoài ý muốn.
-4. Ghi checkpoint sau khi batch commit; nếu checkpoint cùng database, có thể ghi trong cùng transaction.
-5. Nếu checkpoint nằm ngoài Neo4j, chấp nhận rằng crash sau commit nhưng trước checkpoint có thể khiến batch chạy lại; query phải idempotent.
-6. Retry có giới hạn và backoff cho lỗi transient; không retry vô hạn lỗi dữ liệu hoặc constraint violation.
+1. Every record carries a stable ID from the source system.
+2. `MERGE` relies on that stable ID backed by a uniqueness constraint.
+3. `SET` assigns exact target values rather than unintentionally incrementing counters.
+4. Record a checkpoint after a batch commits; if stored in the same database, it can be written inside the same transaction.
+5. If checkpoints live outside Neo4j, accept that a crash after commit but before checkpointing can re-run a batch; queries must be idempotent.
+6. Apply bounded retries with backoff for transient errors; never retry invalid data or constraint violations indefinitely.
 
-Ví dụ một query upsert có thể chạy lại:
+Example of a re-runnable upsert query:
 
 ```cypher
 UNWIND $rows AS row
@@ -287,97 +287,97 @@ SET p.name = row.name,
     p.sourceVersion = row.sourceVersion;
 ```
 
-Không dùng `SET p.importCount = coalesce(p.importCount, 0) + 1` nếu cùng batch có thể được gửi lại, vì mỗi lần retry sẽ tăng count thêm một lần. Nếu cần ghi nhận event riêng, deduplicate bằng event ID trước khi áp dụng side effect.
+Avoid `SET p.importCount = coalesce(p.importCount, 0) + 1` if the same batch can be replayed, as every retry increments the count again. If distinct events must be recorded, deduplicate by event ID before applying side effects.
 
-Driver managed transaction có thể retry callback khi gặp lỗi transient. Callback có thể được thực thi lại, vì vậy chỉ đặt thao tác database idempotent trong callback; không gửi email, gọi API hoặc publish message trực tiếp trong đó. Với Spring `@Transactional`, retry cần được đặt ở lớp bao ngoài transaction để mỗi lần thử tạo transaction mới.
+Driver-managed transactions can retry callbacks on transient failures. Since a callback can execute multiple times, place only idempotent database operations inside it; do not send emails, call external APIs, or publish messages directly inside the callback. With Spring `@Transactional`, place retry logic outside the transaction boundary so each attempt opens a new transaction.
 
-## 12. Đo và điều chỉnh batch size
+## 12. Measuring and Tuning Batch Size
 
-Đừng chọn batch size chỉ dựa vào số hàng mỗi giây. Cần quan sát nhiều chỉ số cùng lúc:
+Do not select batch size based solely on rows per second. Monitor multiple metrics together:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to Watch |
 |---|---|
-| Throughput | Số hàng, node và relationship được commit mỗi giây |
-| Batch latency | Thời gian từ lúc bắt đầu đến commit của một batch |
-| Transaction duration | Thời gian transaction thực sự mở |
-| Transaction memory | Mức memory theo transaction và tổng database |
-| Lock wait/contention | Thời gian chờ lock, deadlock và số lần retry |
-| Heap phía ứng dụng | Bộ nhớ dùng để giữ nguồn, DTO và parameter maps |
-| Failure rate | Batch rollback, timeout, lỗi constraint và batch phải chạy lại |
+| Throughput | Rows, nodes, and relationships committed per second |
+| Batch latency | Time from batch start to commit |
+| Transaction duration | How long each transaction actually stays open |
+| Transaction memory | Per-transaction and database-wide memory levels |
+| Lock wait/contention | Lock wait times, deadlocks, and retry counts |
+| Application heap | Memory holding input sources, DTOs, and parameter maps |
+| Failure rate | Rolled-back batches, timeouts, constraint failures, and re-runs |
 
-Quy trình benchmark:
+Benchmarking workflow:
 
-1. Dùng cùng một tập dữ liệu và query plan để so sánh.
-2. Chạy tuần tự với batch nhỏ, ví dụ 100 hoặc 250 hàng.
-3. Tăng batch size từng bước, ví dụ 250 → 500 → 1.000.
-4. Ghi lại throughput, p95 batch latency, transaction memory và lỗi.
-5. Thử dữ liệu có fan-out cao, không chỉ dữ liệu trung bình.
-6. Thử tải đồng thời gần production.
-7. Chọn điểm cân bằng có headroom cho peak traffic và retry.
+1. Compare using the exact same dataset and query plan.
+2. Run sequentially with a small batch first, such as 100 or 250 rows.
+3. Step up batch size gradually, e.g., 250 → 500 → 1,000.
+4. Record throughput, p95 batch latency, transaction memory, and errors.
+5. Test high-fan-out data as well, not only average cases.
+6. Test concurrent load resembling production.
+7. Pick a balanced point leaving headroom for peak traffic and retries.
 
-Batch size tối ưu là điểm mà tăng thêm kích thước không còn cải thiện throughput đáng kể nhưng bắt đầu làm tăng latency, memory hoặc failure rate. Hãy cấu hình batch size để có thể thay đổi theo môi trường mà không phải sửa logic nghiệp vụ.
+The optimal batch size is the point where increasing size further stops improving throughput noticeably while latency, memory, or failure rate starts climbing. Make batch size configurable per environment without code changes to business logic.
 
-## 13. Ví dụ so sánh hai cách tổ chức transaction
+## 13. Example Comparing Two Transaction Organization Approaches
 
 ```mermaid
 flowchart TD
-    A[10.000 hàng nguồn] --> B{Cách tổ chức transaction}
-    B --> C[Một transaction cho tất cả]
-    B --> D[40 batch x 250 hàng]
-    C --> E[Giữ lock lâu và phạm vi rollback lớn]
-    D --> F[Commit độc lập và phạm vi retry nhỏ]
-    F --> G[Checkpoint sau mỗi batch commit]
+    A[10,000 source rows] --> B{Transaction strategy}
+    B --> C[One transaction for all]
+    B --> D[40 batches x 250 rows]
+    C --> E[Long lock holds and huge rollback scope]
+    D --> F[Independent commits and small retry scope]
+    F --> G[Checkpoint after each committed batch]
 ```
 
-Giả sử có 10.000 hàng:
+Suppose there are 10,000 rows:
 
-| Cách làm | Transaction | Khi batch/operation lỗi |
+| Approach | Transactions | When a Batch/Operation Fails |
 |---|---|---|
-| Một transaction lớn | 1 transaction cho 10.000 hàng | Rollback toàn bộ 10.000 hàng chưa commit |
-| Chia 250 hàng/lô | 40 transaction, mỗi transaction 250 hàng | Các lô đã commit giữ nguyên; chỉ lô lỗi rollback |
-| `CALL ... IN TRANSACTIONS OF 250 ROWS` | Cypher tạo transaction con theo 250 hàng | Transaction con đã commit không bị rollback cùng transaction con lỗi |
+| One huge transaction | 1 transaction for 10,000 rows | All 10,000 uncommitted rows roll back |
+| Splitting 250 rows/batch | 40 transactions, 250 rows each | Committed batches remain; only the failed batch rolls back |
+| `CALL ... IN TRANSACTIONS OF 250 ROWS` | Cypher creates inner transactions of 250 rows | Committed inner transactions are not rolled back with a failed one |
 
-Chia nhỏ làm giảm phạm vi rollback và dễ tiếp tục, nhưng không tạo tính nguyên tử toàn bộ migration. Nếu nghiệp vụ yêu cầu tất cả dữ liệu phải xuất hiện đồng thời, cần một chiến lược migration khác như nạp vào vùng/staging riêng rồi chuyển trạng thái bằng một bước kiểm soát; không thể đạt atomicity toàn bộ chỉ bằng cách commit từng batch.
+Splitting shrinks rollback scope and eases resumption, though it does not provide whole-migration atomicity. If business rules require all data to appear simultaneously, use another migration strategy such as loading into a separate staging area and flipping state in one controlled step; whole-migration atomicity cannot be achieved by committing per batch.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi batch size là transaction size | Batch có fan-out lớn vẫn tạo transaction nặng | Ước lượng node/relationship/property bị tác động |
-| Gửi một list khổng lồ qua `UNWIND` | Vẫn là một transaction lớn nếu không dùng subtransaction | Chia batch ở ứng dụng hoặc dùng `CALL ... IN TRANSACTIONS` |
-| Đặt `@Transactional` trên toàn bộ import | Các batch logic có thể tham gia một transaction dài | Đặt transaction trên method ghi một batch riêng |
-| Tăng batch size chỉ để tăng throughput | Memory, lock duration và rollback cost tăng | Benchmark theo nhiều chỉ số và dữ liệu fan-out cao |
-| Giảm batch size quá thấp | Tăng round trip và commit overhead | Tăng dần đến điểm throughput ổn định |
-| Dùng `saveAll` và giả định nó tự chunk | Transaction hoặc cách ghi có thể không như mong đợi | Chia batch tường minh khi cần kiểm soát |
-| Chạy concurrent batches trên cùng node nóng | Lock contention và deadlock tăng | Phân vùng dữ liệu hoặc chạy tuần tự |
-| Dùng `CALL ... IN TRANSACTIONS` trong explicit transaction | Query không hợp lệ trong execution mode đó | Gọi bằng implicit/auto-commit transaction |
-| Retry batch không idempotent | Tạo dữ liệu trùng hoặc cộng dồn nhiều lần | Stable ID, `MERGE`, uniqueness constraint và `SET` xác định |
-| Ghi checkpoint trước commit | Có thể bỏ qua batch chưa được lưu | Ghi checkpoint sau commit hoặc cùng transaction |
-| Tăng transaction memory limit để chữa query nặng | Có thể đẩy server đến thiếu memory | Tối ưu query, batch size và concurrency trước |
+| Treating batch size as transaction size | High-fan-out batches still create heavy transactions | Estimate affected nodes/relationships/properties |
+| Sending a massive list via `UNWIND` | Remains one huge transaction without subtransactions | Chunk in the app or use `CALL ... IN TRANSACTIONS` |
+| Placing `@Transactional` around the whole import | Logical batches join one long transaction | Place transactions on a single-batch writer method |
+| Raising batch size just to boost throughput | Memory, lock duration, and rollback cost climb | Benchmark across multiple metrics and high-fan-out data |
+| Shrinking batch size too far | Increases round trips and commit overhead | Increase gradually until throughput stabilizes |
+| Using `saveAll` assuming automatic chunking | Transaction or write behavior may miss expectations | Split batches explicitly when control is needed |
+| Running concurrent batches on the same hot nodes | Lock contention and deadlocks surge | Partition data or run sequentially |
+| Using `CALL ... IN TRANSACTIONS` inside an explicit transaction | Invalid query in that execution mode | Run via implicit/auto-commit transactions |
+| Retrying non-idempotent batches | Creates duplicate data or repeated increments | Use stable IDs, `MERGE`, uniqueness constraints, and exact `SET` |
+| Writing checkpoints before commit | Risk skipping uncommitted batches | Write checkpoints post-commit or in the same transaction |
+| Raising transaction memory limits to cure heavy queries | Can push the server toward out-of-memory errors | Tune queries, batch sizes, and concurrency first |
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-Giả sử cần import 20.000 `Customer`, mỗi khách hàng có từ 0 đến 50 relationship `HAS_TAG`:
+Suppose you need to import 20,000 `Customer` nodes, each having 0 to 50 `HAS_TAG` relationships:
 
-1. Tạo uniqueness constraint cho `Customer.externalId` và `Tag.tagId`.
-2. Viết query `UNWIND $rows` dùng `MERGE` để upsert Customer.
-3. Mở rộng query để tạo relationship `HAS_TAG` từ danh sách tag ID.
-4. Chạy lần lượt batch size 100, 250, 500 và 1.000 trong môi trường test.
-5. Ghi throughput, p95 batch latency, số node/relationship tạo mới và thời gian transaction.
-6. Chạy thêm tập dữ liệu fan-out cao để xem batch size theo row có còn phù hợp.
-7. Đặt `@Transactional` trên method ghi một batch và xác nhận mỗi lần gọi commit độc lập.
-8. Thử đặt transaction bên ngoài vòng lặp để quan sát vì sao nhiều batch logic có thể trở thành một transaction.
-9. So sánh với `CALL { ... } IN TRANSACTIONS OF 500 ROWS` chạy bằng implicit transaction.
-10. Mô phỏng lỗi ở batch thứ 5, chạy lại từ checkpoint và xác nhận không tạo Customer hoặc relationship trùng.
-11. Thử tăng concurrency với dữ liệu độc lập rồi với dữ liệu cùng cập nhật một node; so sánh lock contention.
+1. Create uniqueness constraints for `Customer.externalId` and `Tag.tagId`.
+2. Write an `UNWIND $rows` query using `MERGE` to upsert Customers.
+3. Extend the query to create `HAS_TAG` relationships from a list of tag IDs.
+4. Run batch sizes of 100, 250, 500, and 1,000 sequentially in a test environment.
+5. Record throughput, p95 batch latency, created node/relationship counts, and transaction duration.
+6. Test an additional high-fan-out dataset to see whether row-based batch size remains suitable.
+7. Put `@Transactional` on the single-batch writer method and confirm each call commits independently.
+8. Try placing a transaction outside the loop to observe how multiple logical batches collapse into one transaction.
+9. Compare against `CALL { ... } IN TRANSACTIONS OF 500 ROWS` executed in an implicit transaction.
+10. Simulate a failure on batch 5, resume from the checkpoint, and verify no duplicate Customers or relationships were created.
+11. Experiment with increasing concurrency on disjoint data and then on overlapping nodes; compare lock contention.
 
-Sau bài tập, hãy giải thích được vì sao số hàng không phản ánh đầy đủ transaction size, cách xác định transaction boundary trong SDN và cách chọn batch size dựa trên throughput, memory, lock và khả năng retry.
+After completing these exercises, you should be able to explain why row counts do not fully reflect transaction size, how to define transaction boundaries in SDN, and how to pick batch sizes using throughput, memory, lock behavior, and retry requirements.
 
-## Kết luận
+## Conclusion
 
-Batch size là số hàng được gửi trong một lô; transaction size là toàn bộ công việc graph được commit hoặc rollback cùng nhau. Dùng `UNWIND` để giảm round trip, nhưng nhớ rằng một list lớn vẫn có thể nằm trong một transaction lớn. Khi cần commit từng phần, chia dữ liệu ở ứng dụng và gọi method `@Transactional` cho từng batch, hoặc dùng `CALL { ... } IN TRANSACTIONS` trong implicit transaction. Đo số node/relationship thực tế, transaction duration, memory, lock contention và retry để chọn kích thước phù hợp. Stable ID, uniqueness constraint, upsert idempotent và checkpoint giúp mỗi batch có thể chạy lại an toàn sau sự cố.
+Batch size is the number of rows dispatched in one batch; transaction size is the total graph work committed or rolled back together. Use `UNWIND` to reduce round trips, while remembering that a large list still runs inside one large transaction by default. When partial commits are needed, split data in the application and call a `@Transactional` method per batch, or use `CALL { ... } IN TRANSACTIONS` in an implicit transaction. Measure actual node/relationship counts, transaction duration, memory, lock contention, and retries to pick an appropriate size. Stable IDs, uniqueness constraints, idempotent upserts, and checkpoints keep every batch safely re-runnable after failures.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual – CALL subqueries in transactions](https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/)
 - [Neo4j Operations Manual – Memory configuration](https://neo4j.com/docs/operations-manual/current/performance/memory-configuration/)

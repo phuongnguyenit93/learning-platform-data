@@ -1,12 +1,12 @@
-# Đọc JSON và chọn trường nội dung bằng JsonReader
+# Reading JSON and Selecting Content Fields with JsonReader
 
-Trong một ứng dụng Spring AI, dữ liệu JSON cần được chuyển thành `Document` trước khi có thể chia đoạn, tạo embedding và đưa vào `VectorStore`. `JsonReader` là `DocumentReader` có sẵn của Spring AI, giúp đọc JSON từ một Spring `Resource`, chọn các trường cần dùng làm nội dung văn bản và tạo metadata cho từng tài liệu.
+In a Spring AI application, JSON data must be converted into `Document` objects before it can be split into chunks, embedded, and stored in a `VectorStore`. `JsonReader` is Spring AI's built-in `DocumentReader` that reads JSON from a Spring `Resource`, selects the fields to use as text content, and generates metadata for each document.
 
-Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, cách làm này phù hợp khi nguồn tri thức được lưu dưới dạng mảng JSON hoặc một đối tượng JSON. Ví dụ, một file chứa nhiều bài viết có thể có các trường `id`, `title`, `content`, `category` và `source`. Ta thường muốn `title` cùng `content` trở thành nội dung để embedding, còn `id`, `category` và `source` trở thành metadata để truy vết hoặc lọc kết quả.
+For the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, this approach fits when the knowledge source is stored as a JSON array or a single JSON object. For example, a file containing multiple articles might have the fields `id`, `title`, `content`, `category`, and `source`. Typically, we want `title` and `content` to become the text content for embedding, while `id`, `category`, and `source` become metadata for traceability or filtering results.
 
-## 1. JsonReader chuyển JSON thành Document như thế nào?
+## 1. How Does JsonReader Convert JSON into Documents?
 
-`JsonReader` nằm trong package `org.springframework.ai.reader` và nhận một đối tượng Spring `Resource`. Lớp này cung cấp ba constructor chính:
+`JsonReader` resides in the `org.springframework.ai.reader` package and accepts a Spring `Resource`. The class provides three main constructors:
 
 ```java
 new JsonReader(resource)
@@ -14,51 +14,51 @@ new JsonReader(resource, "title", "content")
 new JsonReader(resource, jsonMetadataGenerator, "title", "content")
 ```
 
-- `Resource` xác định file JSON cần đọc, chẳng hạn file trong classpath hoặc file system.
-- `jsonKeysToUse` là danh sách các key sẽ được trích xuất làm nội dung của `Document`.
-- `JsonMetadataGenerator` là bộ chuyển các trường của từng object JSON thành metadata cho `Document`.
+- `Resource` specifies the JSON file to read, such as a file on the classpath or filesystem.
+- `jsonKeysToUse` is the list of keys extracted as the `Document` content.
+- `JsonMetadataGenerator` converts fields from each JSON object into metadata for the `Document`.
 
-`JsonReader` hỗ trợ JSON array và một JSON object đơn. Mỗi object được chuyển thành một `Document`. Khi chỉ định nhiều key, reader ghép các giá trị của những key đó thành nội dung theo đúng thứ tự key truyền vào constructor. Nếu không truyền `jsonKeysToUse`, reader dùng toàn bộ object làm nội dung.
+`JsonReader` supports both JSON arrays and a single JSON object. Each object is converted into one `Document`. When multiple keys are specified, the reader concatenates the values of those keys into content in the exact order the keys are passed to the constructor. If `jsonKeysToUse` is omitted, the reader uses the entire object as content.
 
-Vì vậy, cần kiểm tra cấu trúc JSON và tên trường trước khi nạp dữ liệu. Nếu tên key không khớp, nội dung có thể thiếu phần văn bản cần embedding; không nên dựa vào reader để tự suy luận tên trường thay thế.
+Therefore, verify the JSON structure and field names before loading data. If key names do not match, content may lack the text needed for embedding; do not rely on the reader to infer substitute field names.
 
-Kết quả `get()` là `List<Document>`. `JsonReader` cũng triển khai `DocumentReader`, do đó có thể gọi `read()` để nhận danh sách tương tự.
+The return value of `get()` is `List<Document>`. `JsonReader` also implements `DocumentReader`, so `read()` can be called to obtain the same list.
 
-## 2. Chuẩn bị dữ liệu JSON
+## 2. Preparing JSON Data
 
-Giả sử file `src/main/resources/data/knowledge.json` chứa các bài viết như sau:
+Suppose `src/main/resources/data/knowledge.json` contains the following articles:
 
 ```json
 [
   {
     "id": "policy-001",
-    "title": "Cấp quyền truy cập cho nhân viên",
-    "content": "Quyền truy cập phải được phê duyệt theo vai trò công việc và nhu cầu sử dụng.",
+    "title": "Granting Access Permissions to Employees",
+    "content": "Access permissions must be approved based on job role and operational need.",
     "category": "access-control",
     "source": "security-policy"
   },
   {
     "id": "policy-002",
-    "title": "Thu hồi quyền khi nhân viên nghỉ việc",
-    "content": "Tài khoản và quyền truy cập cần được vô hiệu hóa theo quy trình offboarding.",
+    "title": "Revoking Permissions When an Employee Leaves",
+    "content": "Accounts and access permissions must be disabled according to the offboarding process.",
     "category": "identity-lifecycle",
     "source": "employee-handbook"
   }
 ]
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `title` và `content` mang thông tin cần được tìm kiếm theo ngữ nghĩa.
-- `id` định danh bản ghi nguồn.
-- `category` cho phép lọc theo nhóm nội dung.
-- `source` cho biết tài liệu đến từ nguồn nào.
+- `title` and `content` carry the information that needs to be searched semantically.
+- `id` identifies the source record.
+- `category` enables filtering by content group.
+- `source` indicates where the document originated.
 
-Việc tách nội dung và metadata giúp vector store embedding phần văn bản có ý nghĩa, trong khi vẫn giữ được thông tin để truy vết và lọc kết quả. Không nên đưa mọi trường kỹ thuật, mã nội bộ hoặc dữ liệu không liên quan vào nội dung embedding nếu chúng không giúp ích cho truy xuất.
+Separating content and metadata allows the vector store to embed meaningful text while retaining information for traceability and result filtering. Avoid including technical fields, internal IDs, or irrelevant data in the embedding content if they do not aid retrieval.
 
-## 3. Đọc Resource và chọn trường nội dung
+## 3. Reading a Resource and Selecting Content Fields
 
-Để đọc file từ classpath, Spring có thể inject `Resource` bằng `@Value`. Ví dụ sau chỉ định `title` và `content` làm nội dung của từng `Document`:
+To read a file from the classpath, Spring can inject a `Resource` using `@Value`. The following example specifies `title` and `content` as the content for each `Document`:
 
 ```java
 import java.util.List;
@@ -86,22 +86,22 @@ public class KnowledgeJsonReader {
 }
 ```
 
-Với dữ liệu mẫu, reader tạo hai `Document`. Nội dung của document đầu tiên có dạng:
+With the sample data, the reader produces two `Document` objects. The content of the first document looks like:
 
 ```text
-Cấp quyền truy cập cho nhân viên
-Quyền truy cập phải được phê duyệt theo vai trò công việc và nhu cầu sử dụng.
+Granting Access Permissions to Employees
+Access permissions must be approved based on job role and operational need.
 ```
 
-Thứ tự `title`, `content` trong constructor quyết định thứ tự các giá trị được ghép vào nội dung. Nếu muốn thêm một trường vào nội dung, chỉ cần truyền thêm key, ví dụ `new JsonReader(resource, "title", "summary", "content")`. Chỉ nên đưa các trường thực sự có ích cho tìm kiếm vào danh sách này.
+The order of `title`, `content` in the constructor determines the order in which values are concatenated into the content. To include an additional field in the content, simply pass another key, such as `new JsonReader(resource, "title", "summary", "content")`. Only include fields in this list that genuinely help search.
 
-Khi JSON có một object đơn thay vì array, `JsonReader` vẫn tạo một danh sách chứa một `Document`. Điều này giúp phần xử lý phía sau luôn làm việc với `List<Document>`.
+When the JSON contains a single object rather than an array, `JsonReader` still returns a list containing one `Document`. This allows downstream processing to consistently operate on `List<Document>`.
 
-## 4. Đưa các trường còn lại vào metadata
+## 4. Putting Remaining Fields into Metadata
 
-Chọn trường nội dung không tự động biến mọi trường còn lại thành metadata. Để giữ `id`, `category` và `source`, truyền một `JsonMetadataGenerator` vào constructor. Đây là functional interface với phương thức `generate(Map<String, Object> jsonMap)`.
+Selecting content fields does not automatically turn all remaining fields into metadata. To preserve `id`, `category`, and `source`, pass a `JsonMetadataGenerator` to the constructor. It is a functional interface with the method `generate(Map<String, Object> jsonMap)`.
 
-Ví dụ dưới đây là phiên bản thay thế của `KnowledgeJsonReader` ở phần trước, có thêm bước tạo metadata:
+The example below is an updated version of `KnowledgeJsonReader` from the previous section with a metadata generation step added:
 
 ```java
 import java.util.HashMap;
@@ -154,7 +154,7 @@ public class KnowledgeJsonReader {
 }
 ```
 
-Với document đầu tiên, metadata sẽ có dạng:
+For the first document, the metadata will look like:
 
 ```json
 {
@@ -164,15 +164,15 @@ Với document đầu tiên, metadata sẽ có dạng:
 }
 ```
 
-`JsonMetadataGenerator` được gọi cho từng object JSON. Nó nhận map đại diện cho object và trả về map chỉ chứa các trường muốn lưu vào metadata. Dùng `HashMap` và kiểm tra null giúp tránh lỗi `Map.of()` khi một trường tùy chọn không xuất hiện hoặc có giá trị null.
+`JsonMetadataGenerator` is invoked for each JSON object. It receives a map representing the object and returns a map containing only the fields to store as metadata. Using `HashMap` and null checks avoids `Map.of()` errors when an optional field is absent or null.
 
-Metadata nên chứa các giá trị có thể lọc và truy vết như mã tài liệu, loại tài liệu, nguồn, tenant hoặc quyền truy cập. Hãy chuẩn hóa kiểu dữ liệu và tên key giữa các bản ghi. Không đưa nội dung dài vào metadata nếu nội dung đó nên được embedding; cũng không dùng metadata do nguồn bên ngoài cung cấp để quyết định quyền truy cập nếu chưa có bước xác thực và kiểm tra tin cậy.
+Metadata should contain filterable and traceable values such as document ID, document type, source, tenant, or access permissions. Normalize data types and key names across records. Do not put lengthy text into metadata if it belongs in the embedding content; also do not use metadata supplied by an external source to enforce access decisions without authentication and trust verification.
 
-Nếu không cần tùy chỉnh metadata, có thể dùng constructor `new JsonReader(resource, "title", "content")`. Spring AI sẽ sử dụng metadata generator rỗng mặc định.
+If custom metadata is unnecessary, you can use the constructor `new JsonReader(resource, "title", "content")`. Spring AI uses an empty default metadata generator.
 
-## 5. Đọc một nhánh JSON lồng nhau bằng JSON Pointer
+## 5. Reading a Nested JSON Branch with JSON Pointer
 
-Không phải JSON nào cũng đặt mảng bản ghi ở cấp cao nhất. Một API có thể trả về cấu trúc như sau:
+Not every JSON document places its record array at the top level. An API might return a structure like:
 
 ```json
 {
@@ -182,8 +182,8 @@ Không phải JSON nào cũng đặt mảng bản ghi ở cấp cao nhất. Mộ
     "articles": [
       {
         "id": "article-001",
-        "title": "Quản lý khóa mã hóa",
-        "content": "Khóa mã hóa cần được tạo, lưu trữ, luân chuyển và thu hồi an toàn.",
+        "title": "Encryption Key Management",
+        "content": "Encryption keys must be generated, stored, rotated, and revoked securely.",
         "category": "encryption"
       }
     ]
@@ -191,28 +191,28 @@ Không phải JSON nào cũng đặt mảng bản ghi ở cấp cao nhất. Mộ
 }
 ```
 
-`JsonReader` có overload `get(String pointer)` để chọn phần tử theo JSON Pointer (RFC 6901). Ví dụ, để đọc mảng `data.articles`:
+`JsonReader` provides an overload `get(String pointer)` to select elements using JSON Pointer (RFC 6901). For example, to read the `data.articles` array:
 
 ```java
 JsonReader reader = new JsonReader(resource, "title", "content");
 List<Document> documents = reader.get("/data/articles");
 ```
 
-Nếu pointer trỏ đến một object, reader trả về danh sách có một document. Nếu pointer trỏ đến một array, reader tạo một document cho mỗi object trong array đó. Pointer không hợp lệ hoặc không trỏ đến phần tử tồn tại sẽ gây exception; cần kiểm tra cấu trúc đầu vào và xử lý lỗi phù hợp.
+If the pointer targets an object, the reader returns a list with one document. If the pointer targets an array, the reader creates one document per object in that array. An invalid pointer or one that does not resolve to an existing element throws an exception; validate the input structure and handle errors appropriately.
 
-Một vài ví dụ JSON Pointer:
+Some JSON Pointer examples:
 
-| Pointer | Phần tử được chọn |
+| Pointer | Selected Element |
 |---|---|
-| `/data/articles` | Mảng bài viết trong ví dụ trên |
-| `/data/articles/0` | Object bài viết đầu tiên |
-| `/store/books/1` | Object thứ hai trong mảng `books` dưới `store` |
+| `/data/articles` | The articles array in the example above |
+| `/data/articles/0` | The first article object |
+| `/store/books/1` | The second object in the `books` array under `store` |
 
-Trong JSON Pointer, dấu `/` phân tách các cấp. Nếu tên key chứa ký tự `~`, thay bằng `~0`; nếu tên key chứa `/`, thay bằng `~1`. Ví dụ, key `a/b` được viết thành `/a~1b` trong pointer. JSON Pointer giúp định vị nhánh dữ liệu; `jsonKeysToUse` vẫn quyết định những trường trực tiếp của từng object được đưa vào nội dung document.
+In JSON Pointer, `/` separates levels. If a key name contains `~`, replace it with `~0`; if a key name contains `/`, replace it with `~1`. For instance, the key `a/b` is written as `/a~1b` in a pointer. JSON Pointer locates the data branch; `jsonKeysToUse` still determines which direct fields of each object become document content.
 
-## 6. Kết hợp JsonReader với VectorStore
+## 6. Combining JsonReader with VectorStore
 
-Sau khi đọc JSON, danh sách `Document` có thể được đưa vào `VectorStore`. Vector store sử dụng `EmbeddingModel` đã cấu hình để tạo vector cho nội dung rồi lưu vector, text và metadata.
+After reading JSON, the `List<Document>` can be passed into `VectorStore`. The vector store uses the configured `EmbeddingModel` to generate vectors for the content and stores the vectors, text, and metadata.
 
 ```java
 import java.util.List;
@@ -246,11 +246,11 @@ public class KnowledgeImportService {
 }
 ```
 
-Ví dụ này thể hiện luồng tối thiểu: đọc JSON, nhận `Document`, sau đó thêm tài liệu vào kho vector. Trong ứng dụng thực tế, nên kiểm tra bản ghi trùng, validate nội dung bắt buộc, ghi nhận phiên bản nguồn và xử lý lỗi theo từng batch trước khi import một tập dữ liệu lớn.
+This example illustrates the minimal flow: read JSON, receive `Document` objects, and add them to the vector store. In production applications, check for duplicate records, validate required fields, record source versions, and handle errors per batch before importing a large dataset.
 
-### Chia đoạn trước khi lưu
+### Splitting Before Saving
 
-Một object JSON có thể chứa trường `content` dài. Nếu đưa nguyên văn bản quá dài vào embedding model, request có thể vượt giới hạn token hoặc kết quả truy xuất kém tập trung. Khi đó, có thể áp dụng text splitter sau khi `JsonReader` tạo document:
+A JSON object may contain a lengthy `content` field. Passing overly long text directly into an embedding model can exceed token limits or yield unfocused retrieval results. In such cases, apply a text splitter after `JsonReader` creates the documents:
 
 ```java
 import java.util.List;
@@ -266,13 +266,13 @@ List<Document> chunks = TokenTextSplitter.builder()
 vectorStore.add(chunks);
 ```
 
-Splitter xử lý phần nội dung thành các chunk phù hợp hơn cho embedding. Metadata của document được giữ để có thể truy vết các chunk về nguồn, nhưng nên kiểm tra hành vi của splitter và vector store trong phiên bản đang dùng. Nếu cần metadata bổ sung như số thứ tự chunk, version hoặc đường dẫn nguồn, hãy bổ sung trước hoặc sau bước chia đoạn theo quy tắc nhất quán.
+The splitter breaks the content into chunks better suited for embeddings. Document metadata is preserved so chunks can be traced back to the source, though you should verify splitter and vector store behavior in your exact version. If additional metadata such as chunk sequence number, version, or source path is needed, attach it before or after chunking according to a consistent rule.
 
-## 7. Xử lý JSON có chất lượng không đồng đều
+## 7. Handling JSON with Inconsistent Quality
 
-Nguồn JSON thực tế có thể chứa trường bị thiếu, giá trị null, nội dung rỗng hoặc kiểu dữ liệu không đồng nhất. Trước khi thêm vào vector store, nên xác định quy tắc kiểm tra dữ liệu.
+Real-world JSON sources can contain missing fields, null values, empty content, or inconsistent data types. Before adding to a vector store, define data validation rules.
 
-Ví dụ, chỉ chấp nhận object có ít nhất `title` hoặc `content`:
+For example, accept only objects that have at least `title` or `content`:
 
 ```java
 List<Document> validDocuments = jsonReader.readDocuments().stream()
@@ -281,54 +281,54 @@ List<Document> validDocuments = jsonReader.readDocuments().stream()
     .toList();
 ```
 
-Đoạn lọc trên chỉ kiểm tra nội dung tổng thể của `Document`. Nếu nghiệp vụ yêu cầu bắt buộc có cả title và content, cần kiểm tra trực tiếp JSON trước khi tạo `Document`, hoặc dùng một bước validate riêng để phát hiện record thiếu trường. Không nên coi chuỗi `"null"`, object rỗng hoặc nội dung chỉ có mã định danh là văn bản tri thức hợp lệ.
+The filter above only checks the overall content of the `Document`. If business requirements mandate both `title` and `content`, validate the JSON directly before constructing `Document` objects, or use a dedicated validation step to catch records missing fields. Do not treat the string `"null"`, empty objects, or content consisting solely of identifiers as valid knowledge text.
 
-Một số lỗi cần xử lý:
+Common errors to handle:
 
-| Lỗi hoặc tình huống | Nguyên nhân có thể gặp | Cách xử lý |
+| Error or Scenario | Possible Cause | Remediation |
 |---|---|---|
-| Không tìm thấy Resource | Sai đường dẫn classpath hoặc file chưa được đóng gói | Kiểm tra `src/main/resources` và tên file |
-| JSON parse thất bại | Thiếu dấu phẩy, dấu ngoặc, encoding hoặc JSON không hợp lệ | Validate JSON trước khi import; ghi log nguồn và vị trí lỗi |
-| Document chứa cả object thay vì nội dung mong muốn | Không truyền key hoặc tên key không khớp dữ liệu | Kiểm tra `jsonKeysToUse` và schema nguồn |
-| Metadata rỗng | Không truyền generator hoặc generator không trả trường nào | Kiểm tra `JsonMetadataGenerator` và tên field |
-| JSON Pointer không tìm thấy phần tử | Pointer sai cấp, sai index hoặc key chưa escape đúng | Kiểm tra cấu trúc JSON và cú pháp RFC 6901 |
-| Không thể embedding | Content rỗng, quá dài hoặc provider từ chối request | Validate, chia chunk và xử lý lỗi theo batch |
-| Không lưu được vào VectorStore | Metadata không hợp lệ, vector sai số chiều hoặc lỗi kết nối | Kiểm tra metadata type, model dimensions và database |
+| Resource not found | Incorrect classpath path or file not packaged | Check `src/main/resources` and filename |
+| JSON parse failed | Missing comma, brace, wrong encoding, or invalid JSON | Validate JSON before importing; log source and error location |
+| Document contains entire object instead of expected content | No keys passed or key names do not match data | Check `jsonKeysToUse` and source schema |
+| Empty metadata | No generator passed or generator returns no fields | Check `JsonMetadataGenerator` and field names |
+| JSON Pointer does not find element | Pointer targets wrong level, wrong index, or unescaped key | Check JSON structure and RFC 6901 syntax |
+| Embedding fails | Content empty, too long, or provider rejects request | Validate, chunk, and handle errors per batch |
+| Failed to save to VectorStore | Invalid metadata, vector dimension mismatch, or connection error | Check metadata types, model dimensions, and database |
 
-Nên ghi lại số lượng object đã đọc, số document hợp lệ, số chunk tạo ra, số bản ghi thành công và thất bại. Các thống kê này giúp xác định dữ liệu bị loại ở bước đọc, kiểm tra, chia đoạn hay lưu trữ.
+Record the number of objects read, valid documents, chunks created, and succeeded/failed records. These metrics help identify whether data was dropped during reading, validation, chunking, or storage.
 
-## 8. Kích thước dữ liệu, hiệu năng và an toàn
+## 8. Data Size, Performance, and Safety
 
-`JsonReader` sử dụng Jackson và hỗ trợ streaming khi xử lý JSON array trong Spring AI 2.1.0. Tuy vậy, ứng dụng vẫn cần kiểm soát kích thước nguồn, độ dài nội dung từng bản ghi, số `Document` tạo ra và bộ nhớ phát sinh ở các bước chia đoạn, embedding và ghi vector. Với nguồn dữ liệu không giới hạn hoặc cấu trúc đặc biệt, hãy cân nhắc một `DocumentReader` chuyên biệt và xử lý theo batch.
+`JsonReader` uses Jackson and supports streaming when processing JSON arrays in Spring AI 2.1.0. Even so, the application still needs to control source size, individual record length, the number of `Document` objects produced, and memory overhead during chunking, embedding, and vector writes. For unbounded data sources or specialized structures, consider a dedicated `DocumentReader` and batch processing.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-- Dùng `Resource` từ classpath hoặc đường dẫn do ứng dụng kiểm soát. Tránh khởi tạo reader trực tiếp từ URL do người dùng nhập; việc phân giải resource không được kiểm soát có thể dẫn đến truy cập ngoài ý muốn.
-- Giới hạn kích thước file, số object, độ dài trường văn bản và độ sâu cấu trúc trước khi xử lý.
-- Chỉ chọn trường nội dung cần thiết. Không embedding access token, thông tin xác thực, dữ liệu cá nhân hoặc trường nội bộ không phục vụ tìm kiếm.
-- Kiểm tra metadata trước khi lưu. Không cho phép nguồn JSON tùy ý ghi đè các metadata bảo mật như tenant, owner hoặc ACL nếu chưa xác thực nguồn.
-- Xử lý theo batch có giới hạn và có khả năng tiếp tục sau lỗi; tránh nạp lại toàn bộ file khi chỉ một phần nhỏ thất bại.
-- Dùng ID nguồn ổn định để hỗ trợ upsert, cập nhật và xóa tài liệu khi nguồn thay đổi. Cơ chế ID và upsert cụ thể phụ thuộc `VectorStore` implementation.
-- Lưu thông tin nguồn và phiên bản dữ liệu trong metadata để truy vết kết quả tìm kiếm và tái lập chỉ mục.
+- Use a `Resource` from the classpath or application-controlled paths. Avoid instantiating readers directly from user-supplied URLs; uncontrolled resource resolution can lead to unintended access.
+- Bound file size, object count, text field length, and nesting depth before processing.
+- Select only necessary content fields. Do not embed access tokens, credentials, personal data, or internal fields that do not serve search.
+- Validate metadata before saving. Do not let external JSON sources arbitrarily overwrite security metadata such as tenant, owner, or ACL without source verification.
+- Process in bounded batches with fault tolerance; avoid reloading an entire file when only a small portion fails.
+- Use stable source IDs to support upserting, updating, and deleting documents when the source changes. Exact ID and upsert behavior depends on the `VectorStore` implementation.
+- Store source info and data version in metadata to trace search results and support re-indexing.
 
-## 9. Quy trình áp dụng JsonReader
+## 9. Workflow for Applying JsonReader
 
-Khi tích hợp JSON vào pipeline Spring AI, có thể thực hiện theo thứ tự sau:
+When integrating JSON into a Spring AI pipeline, follow this sequence:
 
-1. Xác định schema JSON và vị trí object hoặc array chứa bản ghi cần tìm kiếm.
-2. Inject một `Resource` an toàn trỏ đến nguồn JSON.
-3. Chọn các trường văn bản bằng `jsonKeysToUse`, ví dụ `title` và `content`.
-4. Viết `JsonMetadataGenerator` để giữ ID, nguồn, category hoặc các trường dùng cho filter.
-5. Dùng `get()` cho cấu trúc ở gốc hoặc `get(pointer)` khi cần chọn một nhánh lồng nhau.
-6. Kiểm tra document rỗng, dữ liệu sai kiểu và bản ghi trùng; chia chunk nếu văn bản dài.
-7. Gọi `VectorStore.add()` theo batch và ghi nhận kết quả nạp dữ liệu.
-8. Kiểm thử truy xuất bằng câu hỏi khác cách diễn đạt với văn bản nguồn và kiểm tra metadata filter.
+1. Identify the JSON schema and the location of the object or array containing searchable records.
+2. Inject a safe `Resource` pointing to the JSON source.
+3. Select text fields using `jsonKeysToUse`, such as `title` and `content`.
+4. Write a `JsonMetadataGenerator` to preserve ID, source, category, or filter fields.
+5. Use `get()` for root-level structures or `get(pointer)` when selecting a nested branch.
+6. Check for empty documents, type mismatches, and duplicate records; split into chunks if text is long.
+7. Call `VectorStore.add()` in batches and record ingestion outcomes.
+8. Test retrieval with queries phrased differently from the source text and verify metadata filters.
 
-`JsonReader` giải quyết bước đọc và chuyển đổi JSON thành `Document`. Chất lượng tìm kiếm vẫn phụ thuộc vào việc chọn đúng trường nội dung, cách chia chunk, embedding model, metadata và cấu hình vector store. Vì vậy, cần đánh giá cả kết quả sau khi nạp thay vì chỉ xác nhận rằng JSON đã được đọc thành công.
+`JsonReader` solves reading and converting JSON into `Document` objects. Search quality still depends on choosing the right content fields, chunking strategy, embedding model, metadata, and vector store configuration. Therefore, evaluate retrieval results after loading rather than merely confirming that JSON was read successfully.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – ETL Pipeline và JSON Document Reader](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
+- [Spring AI 2.1.0 – ETL Pipeline and JSON Document Reader](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 - [Spring AI 2.1.x API – JsonReader](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/reader/JsonReader.html)
 - [Spring AI 2.1.x API – JsonMetadataGenerator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/reader/JsonMetadataGenerator.html)
 - [RFC 6901 – JavaScript Object Notation (JSON) Pointer](https://www.rfc-editor.org/rfc/rfc6901)

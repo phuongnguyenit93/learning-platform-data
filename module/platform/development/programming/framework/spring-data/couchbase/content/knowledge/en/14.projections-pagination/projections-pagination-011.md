@@ -1,27 +1,27 @@
-# Kết quả tổng hợp và biểu diễn không phải entity
+# Aggregate Results and Non-Entity Representations
 
-Trong **Spring Data Couchbase**, entity thường đại diện cho một document có định danh, dữ liệu body và đôi khi có metadata phiên bản CAS. Nhưng không phải mọi câu truy vấn SQL++ đều trả về document. Những truy vấn như `COUNT(1)`, `SUM(...)`, `AVG(...)`, `GROUP BY`, `DISTINCT` hoặc `SELECT RAW` có thể trả về **một con số, một object tổng hợp, một nhóm thống kê hoặc một cấu trúc JSON tùy chỉnh**. Các kết quả đó không tự trở thành entity chỉ vì được đọc từ Couchbase.
+In **Spring Data Couchbase**, an entity usually represents a single document with an identifier, body data, and sometimes CAS version metadata. However, not every SQL++ query returns a document. Queries using `COUNT(1)`, `SUM(...)`, `AVG(...)`, `GROUP BY`, `DISTINCT`, or `SELECT RAW` can return **a number, an aggregate object, a statistical group, or a custom JSON structure**. Those results do not become entities merely because they were read from Couchbase.
 
-Bài học thuộc chương **Chiếu và phân trang** của module **SPRING_DATA_COUCHBASE**, tập trung vào việc lựa chọn **hình dạng kết quả (result shape)**, ánh xạ kết quả không phải entity sang read model và phân trang đúng đơn vị nghiệp vụ. Chúng ta kết hợp SQL++, Spring Data repository, `CouchbaseTemplate`, Couchbase Java SDK và API reactive, đồng thời xét index, hiệu năng, tính nhất quán, TTL và CAS.
+This lesson belongs to the **Projections and Pagination** chapter of the **SPRING_DATA_COUCHBASE** module, focusing on choosing the **result shape**, mapping non-entity results to read models, and paginating by the right business unit. We combine SQL++, Spring Data repositories, `CouchbaseTemplate`, the Couchbase Java SDK, and reactive APIs, while examining indexes, performance, consistency, TTL, and CAS.
 
-Ví dụ xuyên suốt là trang báo cáo **doanh thu theo kênh bán hàng**: một hàng kết quả tương ứng một kênh, không phải một đơn hàng.
+The running example is a **revenue by sales channel** report page: each result row corresponds to one channel, not one order.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt entity document, projection của entity, DTO tổng hợp, scalar và JSON row tùy chỉnh.
-2. Dự đoán hình dạng JSON của `SELECT`, `SELECT RAW` và `GROUP BY` trong SQL++.
-3. Viết truy vấn `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT(DISTINCT ...)` và `HAVING` với ngữ nghĩa phù hợp.
-4. Ánh xạ kết quả SQL++ không phải entity bằng Couchbase Java SDK sang Java record/DTO.
-5. Tránh yêu cầu `@Id`, CAS, `@Version` hoặc `save(...)` cho một hàng tổng hợp không có document tương ứng.
-6. Phân trang trên **các nhóm đã tổng hợp**, dùng `LIMIT/OFFSET` hoặc `pageSize + 1` và đếm đúng **số nhóm** khi cần total.
-7. Nhận diện sai lệch do `MISSING`/`NULL`, field sai kiểu, `JOIN` làm nhân bản hàng và dữ liệu thay đổi giữa data query/count query.
-8. Đánh giá kế hoạch `EXPLAIN`, index, reactive flow và giới hạn bộ nhớ của các phép tổng hợp.
+1. Distinguish document entities, entity projections, aggregate DTOs, scalars, and custom JSON rows.
+2. Predict the JSON shape produced by `SELECT`, `SELECT RAW`, and `GROUP BY` in SQL++.
+3. Write `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT(DISTINCT ...)`, and `HAVING` queries with accurate semantics.
+4. Map non-entity SQL++ results with the Couchbase Java SDK into Java records/DTOs.
+5. Avoid requiring `@Id`, CAS, `@Version`, or `save(...)` for an aggregate row that has no backing document.
+6. Paginate over **aggregated groups**, using `LIMIT`/`OFFSET` or `pageSize + 1` and counting **groups** accurately when totals are needed.
+7. Spot discrepancies caused by `MISSING`/`NULL`, wrongly typed fields, row-multiplying `JOIN`s, and data changing between data and count queries.
+8. Evaluate `EXPLAIN` plans, indexes, reactive flows, and memory limits of aggregations.
 
-## 2. Ba hình dạng dữ liệu trong cùng một module
+## 2. Three data shapes in the same module
 
-Giả sử ứng dụng dùng bucket `shop`, scope `sales`, collection `orders`. Một document đơn hàng:
+Suppose the application uses bucket `shop`, scope `sales`, collection `orders`. An order document:
 
 ~~~json
 {
@@ -34,23 +34,23 @@ Giả sử ứng dụng dùng bucket `shop`, scope `sales`, collection `orders`.
 }
 ~~~
 
-Document key có thể là `order::1001`, được lưu trong metadata Couchbase.
+The document key may be `order::1001`, stored in Couchbase metadata.
 
-Ba loại kết quả có ý nghĩa khác nhau:
+Different result types carry different meanings:
 
-| Hình dạng | Ví dụ | Có tương ứng một document duy nhất không? |
+| Shape | Example | Corresponds to a single document? |
 | --- | --- | --- |
-| **Entity** | Một `Order` có `@Id` là `order::1001` | Có |
-| **Projection của document** | `OrderCard(id, status, totalCents)` từ một đơn hàng | Thường có một document nguồn |
-| **Kết quả tổng hợp** | `ChannelTotals("WEB", 350, 42800000)` | Không; là kết quả tính trên nhiều document |
-| **Scalar** | Tổng số đơn hàng `350L` | Không |
-| **JSON tùy biến** | `{"channel":"WEB","stats":{"count":350}}` | Không nhất thiết |
+| **Entity** | An `Order` with `@Id` equal to `order::1001` | Yes |
+| **Document projection** | `OrderCard(id, status, totalCents)` from one order | Typically has one source document |
+| **Aggregate result** | `ChannelTotals("WEB", 350, 42800000)` | No; computed across many documents |
+| **Scalar** | Total order count `350L` | No |
+| **Custom JSON** | `{"channel":"WEB","stats":{"count":350}}` | Not necessarily |
 
-Một hàng tổng hợp là **read model** được tính ra. Để lưu lại thay đổi, ta không thể gọi `save(channelTotals)` và hy vọng Spring Data tự cập nhật 350 đơn hàng. Nếu cần lưu thống kê bền vững, phải **thiết kế document thống kê riêng**, cơ chế cập nhật, định danh và tính nhất quán của chính nó.
+An aggregate row is a computed **read model**. To persist changes, you cannot call `save(channelTotals)` and expect Spring Data to update 350 orders automatically. If durable statistics must be stored, **design a dedicated statistics document**, its own update mechanism, identifier, and consistency policy.
 
-### Entity thường có metadata
+### Entities typically carry metadata
 
-Một entity đơn hàng có thể được định nghĩa:
+An order entity might be defined as:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -76,17 +76,17 @@ public class Order {
     private Long totalCents;
     private String createdAt;
 
-    // Constructor, getter/setter theo dự án.
+    // Constructor and getters/setters per project.
 }
 ~~~
 
-`@Id` ánh xạ document key; `@Version` liên quan đến CAS/optimistic locking theo cơ chế Spring Data Couchbase. Nhưng một nhóm doanh thu `WEB` không có một document key/CAS duy nhất đại diện cho mọi đơn hàng đóng góp vào nhóm đó.
+`@Id` maps the document key; `@Version` ties into CAS/optimistic locking per Spring Data Couchbase's mechanism. Yet a `WEB` revenue group has no single document key or CAS representing every order contributing to that group.
 
-## 3. `SELECT` trả về object, `SELECT RAW` có thể trả scalar
+## 3. `SELECT` returns objects; `SELECT RAW` can return scalars
 
-Trước khi viết Java mapper, phải biết chính xác row SQL++ mang hình dạng gì.
+Before writing a Java mapper, know the exact shape of each SQL++ row.
 
-### Một object với alias
+### An object with an alias
 
 ~~~sql
 SELECT COUNT(1) AS totalOrders
@@ -96,7 +96,7 @@ WHERE o.tenantId = $tenantId
   AND o.status = "PAID";
 ~~~
 
-Row điển hình trong kết quả:
+Typical row in the result:
 
 ~~~json
 {
@@ -104,9 +104,9 @@ Row điển hình trong kết quả:
 }
 ~~~
 
-Lúc này `rowsAsObject()` phù hợp vì mỗi row là JSON object có khóa `totalOrders`.
+Here `rowsAsObject()` fits because each row is a JSON object with key `totalOrders`.
 
-### Một scalar với `SELECT RAW`
+### A scalar with `SELECT RAW`
 
 ~~~sql
 SELECT RAW COUNT(1)
@@ -116,15 +116,15 @@ WHERE o.tenantId = $tenantId
   AND o.status = "PAID";
 ~~~
 
-Row là **giá trị số**:
+The row is a **numeric value**:
 
 ~~~json
 350
 ~~~
 
-Không cố dùng `rowsAsObject()` cho một scalar rồi truy cập `getLong("totalOrders")`: scalar không có object field này. Với Java SDK, chọn đường giải mã tương thích scalar, ví dụ `rowsAs(Long.class)` sau khi kiểm chứng kiểu số được trả trên phiên bản sử dụng.
+Do not call `rowsAsObject()` on a scalar and then try `getLong("totalOrders")`: a scalar has no object fields. In the Java SDK, pick a scalar-compatible decoder such as `rowsAs(Long.class)` after verifying the numeric type returned on your version.
 
-### Một object gồm nhiều biểu thức
+### An object with multiple expressions
 
 ~~~sql
 SELECT COUNT(1) AS totalOrders,
@@ -146,11 +146,11 @@ Row:
 }
 ~~~
 
-Ba giá trị này mô tả **toàn bộ tập đơn hàng khớp bộ lọc**. Không phải ba thuộc tính của một document đơn hàng ngẫu nhiên.
+These three values describe the **entire set of filtered orders**. They are not three properties of some random order document.
 
-## 4. `GROUP BY`: một row đại diện một nhóm
+## 4. `GROUP BY`: one row represents one group
 
-Trang báo cáo cần thống kê theo kênh `WEB`, `APP` và `STORE`:
+The report page needs metrics across channels `WEB`, `APP`, and `STORE`:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -164,7 +164,7 @@ GROUP BY o.channel
 ORDER BY orderCount DESC, channel ASC;
 ~~~
 
-Kết quả minh họa:
+Sample result:
 
 ~~~json
 [
@@ -186,9 +186,9 @@ Kết quả minh họa:
 ]
 ~~~
 
-Có 663 document được đếm nhưng chỉ có **3 row kết quả**. Khi phân trang báo cáo theo kênh, `LIMIT 2` nghĩa là **hai nhóm**, không phải hai đơn hàng.
+663 documents were counted, yet only **3 result rows** exist. When paginating a channel report, `LIMIT 2` means **two groups**, not two orders.
 
-Một query có thể trả cả các trường tổng hợp và trường khóa nhóm:
+A query can return both aggregate fields and group-key fields:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -204,11 +204,11 @@ GROUP BY o.channel
 ORDER BY orderCount DESC, channel ASC;
 ~~~
 
-`MIN`/`MAX` trên chuỗi timestamp chỉ tương ứng thời gian sớm/muộn nếu định dạng được **chuẩn hóa cùng timezone và precision**. Không suy ra thứ tự thời gian đúng nếu document trộn nhiều định dạng chuỗi hoặc kiểu JSON.
+`MIN`/`MAX` over timestamp strings reflects earliest/latest time only if the format is **normalized to the same timezone and precision**. Do not assume chronological ordering if documents mix string formats or JSON types.
 
-## 5. `WHERE`, `GROUP BY`, `HAVING` và `ORDER BY` xử lý những gì?
+## 5. What do `WHERE`, `GROUP BY`, `HAVING`, and `ORDER BY` process?
 
-Một câu SQL++ tổng hợp có nhiều lớp logic:
+An aggregate SQL++ query has multiple logical layers:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -224,24 +224,24 @@ ORDER BY orderCount DESC, channel ASC
 LIMIT $limit OFFSET $offset;
 ~~~
 
-Ý nghĩa:
+Semantics:
 
-1. `FROM` chọn keyspace.
-2. `WHERE` lọc **document nguồn** trước khi tạo nhóm.
-3. `GROUP BY` chia các document còn lại thành từng nhóm theo `channel`.
-4. `HAVING` lọc **nhóm tổng hợp**, ví dụ chỉ giữ nhóm có ít nhất 10 đơn hàng.
-5. `SELECT` tạo row tổng hợp cho mỗi nhóm đủ điều kiện.
-6. `ORDER BY` xác định thứ tự các **row nhóm**.
-7. `LIMIT/OFFSET` cắt trang trên tập **nhóm sau tổng hợp**, không phải document ban đầu.
+1. `FROM` selects the keyspace.
+2. `WHERE` filters **source documents** before forming groups.
+3. `GROUP BY` partitions remaining documents into groups by `channel`.
+4. `HAVING` filters **aggregated groups**, e.g. keeping only groups with at least 10 orders.
+5. `SELECT` builds one summary row per qualifying group.
+6. `ORDER BY` sorts the **group rows**.
+7. `LIMIT`/`OFFSET` slices pages over **post-aggregation groups**, not the raw documents.
 
-Đừng chuyển `HAVING COUNT(1) >= 10` thành một `WHERE` chỉ vì cả hai đều “lọc”: `WHERE` làm việc trước tổng hợp nên không thể kiểm tra tổng của nhóm theo cách tương đương.
+Never move `HAVING COUNT(1) >= 10` into `WHERE` just because both "filter": `WHERE` operates before aggregation and cannot test group counts equivalently.
 
-### Sai thứ tự logic: giới hạn document trước khi tổng hợp
+### Wrong logical order: limiting documents before aggregating
 
-Ví dụ ý tưởng sai:
+Broken pattern:
 
 ~~~sql
--- Sai ý nghĩa nghiệp vụ nếu muốn doanh thu toàn bộ kỳ báo cáo.
+-- Business-logic error if you want revenue for the entire reporting period.
 SELECT COUNT(1) AS orderCount,
        SUM(x.totalCents) AS revenueCents
 FROM (
@@ -252,13 +252,13 @@ FROM (
 ) AS x;
 ~~~
 
-Query này chỉ tổng hợp **tối đa 20 đơn hàng nằm trong subquery**, không phải toàn bộ đơn hàng đã thanh toán. `LIMIT` trong subquery có thể tạo một thống kê mẫu sai lệch lớn.
+This query aggregates **at most 20 orders from the subquery**, not all paid orders. `LIMIT` inside the subquery produces heavily skewed sample statistics.
 
-Nếu mục tiêu là *top 20 nhóm*, cần `GROUP BY`/`HAVING` trước rồi `ORDER BY/LIMIT` trên **kết quả nhóm**. Không áp dụng paging của entity vào nguồn trước khi thống kê trừ khi nghiệp vụ chủ đích muốn tổng hợp chính tập con đó.
+If the goal is *top 20 groups*, run `GROUP BY`/`HAVING` first and then `ORDER BY`/`LIMIT` on the **grouped results**. Never apply entity paging to the source before aggregating unless business rules specifically ask to summarize that subset.
 
-## 6. `COUNT`: các đại lượng dễ nhầm
+## 6. `COUNT`: easily confused metrics
 
-Với cùng predicate, các dạng count có ngữ nghĩa khác nhau:
+With the same predicate, different count expressions carry different meanings:
 
 ~~~sql
 SELECT COUNT(1) AS allOrders,
@@ -270,16 +270,16 @@ WHERE o.tenantId = $tenantId
   AND o.status = "PAID";
 ~~~
 
-| Biểu thức | Đếm cái gì? | Lưu ý |
+| Expression | What does it count? | Notes |
 | --- | --- | --- |
-| `COUNT(1)` | Số row đầu vào sau filter | Không phụ thuộc việc field cụ thể có mặt |
-| `COUNT(o.totalCents)` | Số row có giá trị field không phải `NULL`/`MISSING` | Có thể nhỏ hơn `COUNT(1)` |
-| `COUNT(DISTINCT o.channel)` | Số giá trị `channel` khác nhau được tính theo ngữ nghĩa distinct | Không đếm số document; cần chú ý null/missing |
-| `COUNT(1)` sau một `GROUP BY` trong subquery | Số **row nhóm** do subquery trả | Phù hợp để đếm totalGroups |
+| `COUNT(1)` | Input rows passing the filter | Independent of whether any specific field exists |
+| `COUNT(o.totalCents)` | Rows whose field is not `NULL`/`MISSING` | Can be smaller than `COUNT(1)` |
+| `COUNT(DISTINCT o.channel)` | Distinct `channel` values under distinct semantics | Does not count documents; watch null/missing |
+| `COUNT(1)` over a `GROUP BY` subquery | Number of **group rows** returned by the subquery | Right way to count `totalGroups` |
 
-`COUNT(DISTINCT o.channel)` không phải lúc nào cũng thay được truy vấn đếm nhóm: nếu grouping dùng `IFMISSINGORNULL`, nhiều field, `HAVING`, `JOIN` hoặc business rule khác, số nhóm thực sự có thể khác ý nghĩa của một `COUNT(DISTINCT field)` đơn giản.
+`COUNT(DISTINCT o.channel)` cannot always substitute for a group-counting query: if grouping uses `IFMISSINGORNULL`, multiple dimensions, `HAVING`, `JOIN`, or other business rules, the actual group count can differ from a simple `COUNT(DISTINCT field)`.
 
-### `SUM` và `AVG` xử lý dữ liệu thiếu
+### How `SUM` and `AVG` handle missing data
 
 ~~~sql
 SELECT COUNT(1) AS orders,
@@ -290,21 +290,21 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.status = "PAID";
 ~~~
 
-Nếu document thiếu `totalCents` hoặc lưu `NULL`, không nên ngầm hiểu `AVG` đang chia cho mọi đơn hàng. Các hàm tổng hợp thường bỏ qua giá trị không phù hợp theo ngữ nghĩa SQL++; số lượng phần tử thực sự tham gia có thể khác số đơn hàng.
+If documents lack `totalCents` or store `NULL`, do not implicitly assume `AVG` divides by all orders. Aggregate functions generally ignore non-applicable values per SQL++ semantics; the actual count of contributing items may differ from total order count.
 
-Có thể chủ đích thay missing/null bằng 0:
+You can intentionally default missing/null to 0:
 
 ~~~sql
 SUM(IFMISSINGORNULL(o.totalCents, 0)) AS revenueCents
 ~~~
 
-Nhưng “một đơn hàng chưa có giá trị tiền thì coi là 0” là **quyết định nghiệp vụ**, không phải mẹo kỹ thuật luôn đúng. Document có `totalCents` kiểu string, âm bất hợp lệ hoặc overflow cần được kiểm tra/chuẩn hóa, không dùng fallback để che dữ liệu lỗi.
+Yet "treat an order missing an amount as 0" is a **business decision**, not an always-valid technical trick. Documents with string `totalCents`, invalid negatives, or overflows must be validated/normalized rather than masked with fallbacks.
 
-## 7. Tiền tệ và kiểu số: tổng hợp phải có ngữ nghĩa chính xác
+## 7. Currency and numeric types: aggregates need exact semantics
 
-Dữ liệu tiền thường nên lưu theo **đơn vị nhỏ nhất**, ví dụ `totalCents` kiểu số nguyên, để giảm rủi ro sai số so với floating point.
+Monetary amounts should generally be stored in the **smallest currency unit**, e.g. integer `totalCents`, to avoid floating-point rounding risks.
 
-Định nghĩa DTO:
+DTO definition:
 
 ~~~java
 public record ChannelTotals(
@@ -314,19 +314,19 @@ public record ChannelTotals(
         String latestOrderAt) {}
 ~~~
 
-Nguyên tắc:
+Rules:
 
-- `COUNT` thường trả giá trị nguyên; ở Java nên chọn kiểu `long` cho số lượng lớn.
-- `SUM` trên tiền kiểu nguyên cần kiểm tra kiểu số thực tế trong JSON kết quả, phạm vi tràn và quy tắc làm tròn nếu nguồn không đồng nhất.
-- Không dùng `double` để cộng tiền rồi hiển thị như thể là số chính xác.
-- Nếu dùng đơn vị tiền khác nhau, `SUM(totalCents)` chỉ có ý nghĩa khi đã **nhóm/lọc theo currency** hoặc quy đổi theo tỷ giá/chính sách rõ ràng.
-- Với báo cáo kế toán, yêu cầu về nguồn dữ liệu, thời điểm, idempotency và bất biến số liệu quan trọng hơn việc DTO trông đẹp.
+- `COUNT` normally returns an integer; in Java, prefer `long` for large counts.
+- `SUM` over integer money must verify actual numeric types in result JSON, overflow bounds, and rounding rules if sources are heterogeneous.
+- Never use `double` to sum money and present it as exact.
+- With multiple currencies, `SUM(totalCents)` makes sense only after **grouping/filtering by currency** or converting via explicit exchange rates and policies.
+- For accounting reports, data provenance, timing, idempotency, and numeric invariants matter far more than a neat DTO.
 
-Ví dụ JSON row có thể không chứa `latestOrderAt` nếu biểu thức tạo giá trị `MISSING`, hoặc chứa `null` trong trường hợp không có giá trị phù hợp. DTO và mapper phải quyết định liệu trường đó có bắt buộc hay được phép thiếu.
+For example, a JSON row might omit `latestOrderAt` if the expression evaluates to `MISSING`, or contain `null` when no qualifying value exists. The DTO and mapper must decide whether the field is required or nullable.
 
-## 8. Chuẩn hóa khóa nhóm trước khi tổng hợp
+## 8. Normalizing group keys before aggregating
 
-Một số đơn hàng không có `channel` hoặc chứa `channel: null`. Nếu UI muốn gộp chúng thành `UNKNOWN`, sử dụng cùng biểu thức trong `SELECT` và `GROUP BY`:
+Some orders omit `channel` or have `channel: null`. If the UI wants them grouped under `UNKNOWN`, use the same expression in both `SELECT` and `GROUP BY`:
 
 ~~~sql
 SELECT IFMISSINGORNULL(o.channel, "UNKNOWN") AS channel,
@@ -340,13 +340,13 @@ GROUP BY IFMISSINGORNULL(o.channel, "UNKNOWN")
 ORDER BY orderCount DESC, channel ASC;
 ~~~
 
-Đây là một **chính sách phân nhóm**: hàng không có channel được đưa vào nhóm `UNKNOWN`. Nếu hệ thống có channel thực tên `UNKNOWN`, chúng sẽ bị **gộp chung**. Nếu cần phân biệt “không nhập” và tên channel thật, hãy chọn khóa sentinel khác hoặc dùng cờ `hasChannel` trong group key.
+This is a **grouping policy**: rows lacking a channel land in `UNKNOWN`. If the system also has a real channel literally named `UNKNOWN`, they will **merge together**. To distinguish "unset" from a real channel name, pick a distinct sentinel or include a `hasChannel` flag in the group key.
 
-Với chuỗi channel, chuẩn hóa chữ hoa/thường cũng cần được cân nhắc. `WEB` và `web` có thể bị xem thành hai nhóm nếu dữ liệu không chuẩn hóa.
+For channel strings, casing normalization should also be considered. `WEB` and `web` will split into two groups if unnormalized.
 
-### `GROUP BY` nhiều chiều
+### Multi-dimensional `GROUP BY`
 
-Thống kê theo kênh và ngày UTC:
+Statistics by channel and UTC day:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -362,13 +362,13 @@ GROUP BY o.channel, SUBSTR(o.createdAt, 0, 10)
 ORDER BY dayUtc DESC, channel ASC;
 ~~~
 
-Đoạn query dựa vào giả định `createdAt` là chuỗi ISO-8601 UTC thống nhất: mười ký tự đầu tương ứng ngày UTC. Nếu sản phẩm báo cáo ngày theo giờ Việt Nam, phải chuyển timezone trước khi nhóm; cắt chuỗi UTC rồi gắn nhãn “ngày Việt Nam” là sai nghiệp vụ.
+This query assumes `createdAt` is a uniform ISO-8601 UTC string: the first ten characters give the UTC date. If the product reports dates in Vietnam time, convert timezones before grouping; slicing the UTC string and labeling it "Vietnam day" is a business-logic bug.
 
-Mỗi **cặp** (`dayUtc`, `channel`) là một row nhóm. Nếu phân trang nhóm này, sort phải có khóa phân xử đủ để xác định thứ tự giữa mọi cặp.
+Each **pair** (`dayUtc`, `channel`) is one group row. When paginating these groups, the sort must have enough tiebreakers to order every pair deterministically.
 
-## 9. Không dùng entity mapping cho row tổng hợp
+## 9. Do not use entity mapping for aggregate rows
 
-Một query entity thường trả document body cộng metadata cần cho `@Id`, `@Version` và converter. Một query tổng hợp không có một document tương ứng:
+An entity query typically returns the document body plus metadata needed for `@Id`, `@Version`, and converters. An aggregate query has no single backing document:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -377,31 +377,31 @@ FROM `shop`.`sales`.`orders` AS o
 GROUP BY o.channel;
 ~~~
 
-Row `{"channel":"WEB","orderCount":350}` **không có**:
+The row `{"channel":"WEB","orderCount":350}` **has no**:
 
-- Document key của “document thống kê WEB” — vì row được tính từ nhiều document.
-- CAS duy nhất của toàn nhóm — mỗi đơn hàng nguồn có thể có CAS riêng.
-- Các field bắt buộc của entity `Order` như `status`, `tenantId`.
-- Ý nghĩa mutation “save row này” để cập nhật mọi đơn hàng liên quan.
+- Document key of a "WEB stats document"—because the row is computed from many documents.
+- Single CAS for the whole group—each source order has its own CAS.
+- Required `Order` entity fields such as `status` or `tenantId`.
+- Meaningful mutation for "saving this row" to update all underlying orders.
 
-Vì vậy không nên cố ánh xạ nó sang `Order` rồi gọi `repository.save(...)`. Kết quả tổng hợp nên là **record/DTO/read model** không gắn `@Document` hay `@Id`, trừ khi bạn đang chủ đích quản lý **document thống kê vật hóa riêng**.
+Do not force it into `Order` and call `repository.save(...)`. Aggregate results should be **records/DTOs/read models** without `@Document` or `@Id`, unless you are intentionally managing a **separate materialized statistics document**.
 
-### Phân biệt entity projection với aggregate read model
+### Distinguishing entity projections from aggregate read models
 
-| Nội dung | Entity projection | Aggregate read model |
+| Aspect | Entity projection | Aggregate read model |
 | --- | --- | --- |
-| Nguồn | Thường từ một document | Có thể từ hàng nghìn document |
-| Query | `SELECT` ít field của entity | `COUNT/SUM/GROUP BY` và biểu thức |
-| ID/CAS | Có thể cần ID/CAS của document nguồn | Thường không có ID/CAS duy nhất |
-| Kiểu Java | Interface projection, DTO hoặc entity đầy đủ | DTO/record/scalar/JSON |
-| Ghi ngược | Tùy thao tác và metadata; tránh lưu partial entity | Không có mutation tự nhiên cho một row aggregate |
-| Phân trang | Trang của document | Trang của **nhóm/result rows** |
+| Source | Typically one document | Potentially thousands of documents |
+| Query | `SELECT` subset of entity fields | `COUNT`/`SUM`/`GROUP BY` and expressions |
+| ID/CAS | May need source document's ID/CAS | Usually no unique ID/CAS |
+| Java type | Interface projection, DTO, or full entity | DTO/record/scalar/JSON |
+| Writing back | Operation- and metadata-dependent; avoid saving partials | No natural mutation on an aggregate row |
+| Pagination | Pages of documents | Pages of **groups/result rows** |
 
-Projection trên repository đôi khi vẫn materialize entity rồi mới tạo DTO, tùy query path và khả năng hỗ trợ. Đừng suy rằng khai báo kiểu Java nhỏ đồng nghĩa query SQL++ tự chỉ chọn các field đó.
+Repository projections sometimes still materialize the entity before constructing the DTO, depending on the query path and module support. Do not assume declaring a small Java type automatically restricts the SQL++ `SELECT` fields.
 
-## 10. Cách đọc row tổng hợp bằng Couchbase Java SDK
+## 10. Reading aggregate rows with the Couchbase Java SDK
 
-Khi cần chắc chắn hình dạng kết quả, có thể viết SQL++ tường minh trong custom repository/service và ánh xạ row.
+When you need guaranteed result shapes, write explicit SQL++ in a custom repository/service and map rows directly.
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -417,7 +417,7 @@ public record ChannelTotals(
         long orderCount,
         long revenueCents) {}
 
-// Method minh họa trong class có Cluster được cấu hình.
+// Illustrative method inside a class with a configured Cluster.
 public List<ChannelTotals> summarizeChannels(
         Cluster cluster, String tenantId) {
 
@@ -453,23 +453,23 @@ public List<ChannelTotals> summarizeChannels(
 }
 ~~~
 
-Đây là một ví dụ **có hợp đồng dữ liệu chặt**: nguồn `totalCents` là số nguyên đúng kiểu, không bị tràn và chính sách thiếu/null cho phép coi là 0. Với dữ liệu không bảo đảm, cần mapper kiểm tra kiểu giá trị, lỗi null, phạm vi số và dữ liệu xấu; không dùng `getLong` một cách mù quáng.
+This example relies on a **strict data contract**: `totalCents` values are well-typed integers without overflow, and business policy permits defaulting missing/null to 0. On unvalidated data, add mapper checks for value types, nulls, numeric bounds, and malformed rows instead of calling `getLong` blindly.
 
-Điểm đáng chú ý:
+Key points:
 
-1. `QueryResult.rowsAsObject()` phù hợp do `SELECT ... AS ...` trả object.
-2. Tên khóa `channel`, `orderCount`, `revenueCents` chính là alias SQL++.
-3. DTO là kết quả tính toán; không có `@Id` hoặc `@Version`.
-4. Tham số tenant được bind, không ghép trực tiếp từ HTTP input.
-5. Query trả tối đa một row cho mỗi channel sau khi chuẩn hóa.
-6. Việc `GROUP BY` có thể xử lý nhiều document dù kết quả chỉ vài row.
-7. `ORDER BY` dùng tiêu chí thống kê rồi khóa channel để có thứ tự xác định khi count bằng nhau.
+1. `QueryResult.rowsAsObject()` fits because `SELECT ... AS ...` returns objects.
+2. Keys `channel`, `orderCount`, and `revenueCents` are the exact SQL++ aliases.
+3. The DTO is a computed result with no `@Id` or `@Version`.
+4. `tenantId` is bound as a parameter, never concatenated from HTTP input.
+5. The query returns at most one row per channel after normalization.
+6. `GROUP BY` can still process many documents even though only a few rows come back.
+7. `ORDER BY` sorts by the aggregate metric and then `channel` for deterministic ordering on tied counts.
 
-Nếu cần một **con số duy nhất**, SQL++ `SELECT RAW COUNT(1)` và bộ giải mã scalar phù hợp có thể đơn giản hơn; đừng nhầm đường result scalar với `rowsAsObject()` ở ví dụ này.
+If you need only a **single number**, SQL++ `SELECT RAW COUNT(1)` with a matching scalar decoder is simpler; do not confuse scalar results with `rowsAsObject()` in this example.
 
-## 11. Shape của kết quả còn có thể là object lồng nhau
+## 11. Result shapes can also be nested objects
 
-SQL++ hỗ trợ tạo cấu trúc JSON dựa trên biểu thức:
+SQL++ supports constructing JSON objects directly from expressions:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -484,7 +484,7 @@ GROUP BY o.channel
 ORDER BY channel ASC;
 ~~~
 
-Row minh họa:
+Sample row:
 
 ~~~json
 {
@@ -496,7 +496,7 @@ Row minh họa:
 }
 ~~~
 
-Java read model có thể là:
+Java read models can be:
 
 ~~~java
 public record Statistics(long orders, long revenueCents) {}
@@ -505,7 +505,7 @@ public record ChannelStatistics(
         String channel, Statistics statistics) {}
 ~~~
 
-Khi dùng SDK JSON:
+Reading SDK JSON:
 
 ~~~java
 JsonObject stats = row.getObject("statistics");
@@ -517,12 +517,12 @@ ChannelStatistics dto = new ChannelStatistics(
                 stats.getLong("revenueCents")));
 ~~~
 
-Cần phân biệt `{"statistics":null}`, thiếu `statistics`, và cấu trúc sai kiểu; đoạn mapper trên chỉ đúng khi schema result đã được kiểm chứng. Đây là lý do **alias SQL++ là một phần của hợp đồng API nội bộ**.
+Distinguish `{"statistics":null}`, missing `statistics`, and mistyped nested fields; the mapper snippet above assumes the result schema is verified. This is why **SQL++ aliases are part of the internal API contract**.
 
-### `SELECT RAW` object và `SELECT` object khác nhau
+### `SELECT RAW` object vs. `SELECT` object differ
 
 ~~~sql
--- Mỗi row là object {"channel":"WEB","orders":350}.
+-- Each row is the object {"channel":"WEB","orders":350}.
 SELECT RAW {
     "channel": o.channel,
     "orders": COUNT(1)
@@ -531,10 +531,10 @@ FROM `shop`.`sales`.`orders` AS o
 GROUP BY o.channel;
 ~~~
 
-Trong khi:
+Versus:
 
 ~~~sql
--- Mỗi row có lớp bọc {"summary":{"channel":"WEB","orders":350}}.
+-- Each row has the wrapper {"summary":{"channel":"WEB","orders":350}}.
 SELECT {
     "channel": o.channel,
     "orders": COUNT(1)
@@ -543,11 +543,11 @@ FROM `shop`.`sales`.`orders` AS o
 GROUP BY o.channel;
 ~~~
 
-Đầu tiên trả object ở cấp row, thứ hai trả object có field `summary`. Cả hai có thể giải mã với `rowsAsObject()` nhưng đường truy cập khác nhau. Đây là **hợp đồng dữ liệu**, không phải biến thể hình thức vô hại.
+The first emits the object at row root; the second emits an object containing field `summary`. Both decode via `rowsAsObject()`, yet traversal differs. This is a **data contract difference**, not a harmless formatting variation.
 
-## 12. `ARRAY_AGG`: tổng hợp danh sách cũng có giới hạn
+## 12. `ARRAY_AGG`: aggregating lists also has limits
 
-SQL++ có thể gom danh sách giá trị:
+SQL++ can collect values into an array:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -558,21 +558,21 @@ WHERE o.tenantId = $tenantId
 GROUP BY o.channel;
 ~~~
 
-Nếu một channel có 200.000 đơn hàng, một row có thể chứa mảng 200.000 ID — rất khác một row nhỏ chỉ có `COUNT` và `SUM`. Nguy cơ:
+If one channel has 200,000 orders, a single row can hold a 200,000-ID array—nothing like a tiny row with `COUNT` and `SUM`. Risks:
 
-- Query Service giữ cấu trúc tổng hợp lớn.
-- JSON response lớn dù kết quả chỉ một row nhóm.
-- SDK/ứng dụng tiêu thụ nhiều bộ nhớ để decode.
-- Giới hạn thời gian/tài nguyên và độ trễ tăng cao.
-- Không có phân trang **bên trong mảng** chỉ nhờ `LIMIT 1` trên số nhóm.
+- The Query Service buffers a huge aggregate structure.
+- Large JSON response despite returning only one group row.
+- High memory consumption in the SDK/application while decoding.
+- Increased timeouts, resource pressure, and latency.
+- No pagination **inside the array** from putting `LIMIT 1` on the group count.
 
-Nếu giao diện cần danh sách đơn hàng của một channel, hãy **drill down** bằng query entity/projection riêng có `WHERE channel = ... ORDER BY ... LIMIT ...`. Dùng thống kê tổng hợp để hiển thị số liệu và điều hướng đến danh sách nguồn, không nhét toàn bộ IDs vào một row aggregate.
+If the UI needs the order list for a channel, **drill down** with a separate paginated entity/projection query using `WHERE channel = ... ORDER BY ... LIMIT ...`. Use summary statistics for metrics and navigation, rather than stuffing all IDs into one aggregate row.
 
-`DISTINCT` trong `ARRAY_AGG(DISTINCT ...)` có thể giảm trùng theo ý nghĩa dữ liệu nhưng không miễn phí bộ nhớ và không thay thế thiết kế phân trang.
+`DISTINCT` inside `ARRAY_AGG(DISTINCT ...)` removes data-level duplicates, yet is neither memory-free nor a substitute for pagination.
 
-## 13. Phân trang kết quả tổng hợp: đơn vị là nhóm
+## 13. Paginating aggregate results: the unit is the group
 
-Giả sử có 80 channel và UI muốn 10 channel mỗi trang, sắp theo số đơn hàng giảm dần:
+Suppose there are 80 channels and the UI wants 10 channels per page, sorted by order count descending:
 
 ~~~sql
 SELECT IFMISSINGORNULL(o.channel, "UNKNOWN") AS channel,
@@ -587,25 +587,25 @@ ORDER BY orderCount DESC, channel ASC
 LIMIT 10 OFFSET 20;
 ~~~
 
-Với dữ liệu không đổi, query trả **nhóm** thứ 21–30, không phải đơn hàng thứ 21–30.
+With stationary data, this returns **groups** 21–30, not orders 21–30.
 
-Thứ tự `ORDER BY orderCount DESC, channel ASC` có hai phần:
+The sort `ORDER BY orderCount DESC, channel ASC` has two parts:
 
-- `orderCount` đưa nhóm có nhiều đơn hàng lên trước.
-- `channel` phân xử khi nhiều nhóm có số đơn bằng nhau.
+- `orderCount` puts channels with more orders first.
+- `channel` breaks ties when multiple groups have identical order counts.
 
-Nếu grouping theo nhiều chiều, khóa phân xử phải bao gồm đầy đủ tổ hợp khóa nhóm hoặc một khóa khác thực sự duy nhất ở **mức row kết quả**.
+When grouping across multiple dimensions, the tiebreaker must cover the full group-key combination or another key truly unique at the **result-row level**.
 
-**Lưu ý quan trọng:** số đơn hàng của channel có thể đổi liên tục. Vì `orderCount` là trường sort biến động, ngay cả khi thứ tự có khóa phụ và SQL++ đúng, các nhóm vẫn có thể đổi vị trí giữa các request phân trang. Đối với báo cáo có yêu cầu kết quả cố định, cần snapshot/vật hóa theo kỳ, không chỉ ORDER BY.
+**Important note:** a channel's order count can change continuously. Because `orderCount` is a mutable sort value, even with a tiebreaker key and valid SQL++, groups can shift positions between paginated requests. Reports requiring fixed results need periodic snapshots/materialization, not just `ORDER BY`.
 
-## 14. `Page` của nhóm cần count nhóm, không count document
+## 14. A `Page` of groups must count groups, not documents
 
-Giả sử query data trả 10 nhóm nhưng tổng số document khớp bộ lọc là 100.000. Nếu UI hiển thị “Trang 1/8” cho 80 channel, total của trang phải là **80 nhóm**, không phải 100.000 đơn hàng.
+Suppose the data query returns 10 groups while 100,000 source documents match the filter. If the UI displays "Page 1/8" for 80 channels, the page total must be **80 groups**, not 100,000 orders.
 
-Hai truy vấn khác mục tiêu:
+Two queries with different purposes:
 
 ~~~sql
--- Đếm document nguồn: KHÔNG PHẢI số nhóm.
+-- Counts source documents: NOT the number of groups.
 SELECT COUNT(1) AS totalOrders
 FROM `shop`.`sales`.`orders` AS o
 WHERE o.tenantId = $tenantId
@@ -614,7 +614,7 @@ WHERE o.tenantId = $tenantId
 ~~~
 
 ~~~sql
--- Đếm số nhóm thực sự xuất hiện trong kết quả sau GROUP BY.
+-- Counts the groups actually appearing in the result after GROUP BY.
 SELECT COUNT(1) AS totalGroups
 FROM (
     SELECT IFMISSINGORNULL(o.channel, "UNKNOWN") AS channel
@@ -626,7 +626,7 @@ FROM (
 ) AS grouped;
 ~~~
 
-Nếu data query có `HAVING COUNT(1) >= 10`, subquery đếm nhóm **cũng phải có HAVING đó**:
+If the data query has `HAVING COUNT(1) >= 10`, the group-counting subquery **must also include that `HAVING`**:
 
 ~~~sql
 SELECT COUNT(1) AS totalGroups
@@ -641,15 +641,15 @@ FROM (
 ) AS grouped;
 ~~~
 
-Không đưa `LIMIT/OFFSET` của trang vào subquery đếm tổng, vì như vậy chỉ đếm các nhóm của trang hiện tại thay vì mọi nhóm phù hợp.
+Never put the page's `LIMIT`/`OFFSET` inside the total-counting subquery, as that would count only the current page's groups instead of all qualifying groups.
 
-### Khi nào `COUNT(DISTINCT)` thay được query nhóm?
+### When can `COUNT(DISTINCT)` replace a group query?
 
-Nếu business requirement đúng là “số giá trị channel không null/missing khác nhau”, một câu `COUNT(DISTINCT o.channel)` có thể phù hợp. Nhưng nếu normalize missing thành `UNKNOWN`, group nhiều chiều, dùng `HAVING`, `JOIN` hay phân tách quyền, totalGroups **không nhất thiết** bằng distinct của một field thô. Hãy đếm đúng **row của query nhóm** thay vì tối ưu trước rồi làm sai nghiệp vụ.
+If the business requirement is literally "distinct non-null/non-missing channel values," `COUNT(DISTINCT o.channel)` can fit. However, when normalizing missing values to `UNKNOWN`, grouping on multiple dimensions, using `HAVING`, `JOIN`, or complex filters, `totalGroups` **does not necessarily** match the distinct count of one raw field. Count the exact **rows of the grouped query** instead of prematurely optimizing into wrong business numbers.
 
-## 15. Trả `Slice`/cửa sổ nhóm mà không đếm tổng
+## 15. Returning a group `Slice`/window without counting totals
 
-Nếu UI chỉ có nút “Tải thêm nhóm tiếp theo”, có thể tránh count tổng bằng cách lấy thêm một nhóm:
+If the UI only has a "Load more groups" button, avoid counting totals by fetching one extra group:
 
 ~~~sql
 SELECT IFMISSINGORNULL(o.channel, "UNKNOWN") AS channel,
@@ -664,22 +664,22 @@ ORDER BY orderCount DESC, channel ASC
 LIMIT 11 OFFSET 20;
 ~~~
 
-Với `pageSize = 10`:
+With `pageSize = 10`:
 
-1. Nếu query trả 11 nhóm, hiển thị 10 nhóm đầu và `hasNext = true`.
-2. Nếu query trả tối đa 10 nhóm, hiển thị toàn bộ và `hasNext = false`.
-3. Không cần chạy `COUNT` chỉ để biết `hasNext`.
-4. Nhưng server vẫn có thể cần **tổng hợp tất cả document khớp** trước khi chọn top nhóm; `LIMIT 11` không làm aggregation miễn phí.
+1. If the query returns 11 groups, display the first 10 groups and set `hasNext = true`.
+2. If it returns up to 10 groups, display all of them and set `hasNext = false`.
+3. No `COUNT` query is needed just to determine `hasNext`.
+4. Still, the server may have to **aggregate all matching documents** before picking the top groups; `LIMIT 11` does not make aggregation free.
 
-Có thể dùng `SliceImpl<ChannelTotals>` của Spring Data như một **vỏ metadata tự tạo**, hoặc định nghĩa DTO riêng. `Slice` không hứa tổng số nhóm; `Page` thì cần total tương ứng. Nếu truy vấn custom đã tự quản SQL++ `LIMIT/OFFSET`, tránh đưa thêm `Pageable` vào phương thức `@Query` khiến framework có thể ghép clause trùng.
+You can use Spring Data's `SliceImpl<ChannelTotals>` as a **manually constructed metadata wrapper**, or define a custom DTO. `Slice` makes no promise of total group counts; `Page` requires the corresponding total. If a custom query already manages SQL++ `LIMIT`/`OFFSET` directly, avoid also adding `Pageable` to a `@Query` method where the framework might append duplicate clauses.
 
-### Cảnh báo với `PageRequest.of(page, size + 1)`
+### Warning about `PageRequest.of(page, size + 1)`
 
-Nếu yêu cầu trang số 3 với size 10, offset phải là 30. `PageRequest.of(3, 11)` lại sinh offset 33. Vì thế look-ahead cần tăng **LIMIT lên 11 nhưng giữ OFFSET ở 30** trong SQL++ custom, không đổi cả pageSize của `PageRequest` rồi dùng lại page number.
+If requesting page 3 with size 10, the offset must be 30. `PageRequest.of(3, 11)` produces offset 33 instead. Therefore, look-ahead must raise **`LIMIT` to 11 while keeping `OFFSET` at 30** in custom SQL++, rather than bumping `pageSize` on `PageRequest` and reusing the page number.
 
-## 16. Một DTO trang tổng hợp minh bạch
+## 16. A clear aggregate-page DTO
 
-Định nghĩa hợp đồng endpoint theo thông tin người dùng thực sự cần:
+Define the endpoint contract around the exact information the user needs:
 
 ~~~java
 import java.util.List;
@@ -696,7 +696,7 @@ public record ChannelWindow(
         boolean hasNext) {}
 ~~~
 
-Đường truy vấn Java SDK:
+Java SDK query path:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -706,7 +706,7 @@ import java.util.List;
 
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// Method bên trong custom repository/service có Cluster được cấu hình.
+// Method inside a custom repository/service with a configured Cluster.
 public ChannelWindow loadChannelWindow(
         Cluster cluster,
         String tenantId,
@@ -764,18 +764,18 @@ public ChannelWindow loadChannelWindow(
 }
 ~~~
 
-Cần nhớ:
+Points to keep in mind:
 
-- DTO `ChannelTotals` **không phải entity** và không có CAS.
-- Query trả tối đa `size + 1` **nhóm**, không phải `size+1` document nguồn.
-- `tenantId` là giá trị bind, phải lấy từ ngữ cảnh xác thực khi ứng dụng multi-tenant.
-- Giá trị `size <= 100` và offset tối đa chỉ là **chính sách API minh họa**, không phải giới hạn cố định của Couchbase.
-- Việc tính tiền/kiểu số cần data-quality validation như phần trước.
-- Hãy đọc `EXPLAIN` và query profile: `GROUP BY` có thể cần xử lý nhiều document ngay cả khi output nhỏ.
+- The `ChannelTotals` DTO **is not an entity** and carries no CAS.
+- The query returns at most `size + 1` **groups**, not `size+1` source documents.
+- `tenantId` is bound as a parameter and must come from authenticated context in multi-tenant apps.
+- `size <= 100` and the max offset are **illustrative API policies**, not fixed Couchbase limits.
+- Monetary/numeric computations require data-quality validation as discussed earlier.
+- Inspect `EXPLAIN` and query profiles: `GROUP BY` can still process many documents even when output is tiny.
 
-## 17. Nếu API cần tổng nhóm chính xác
+## 17. When the API needs an exact group total
 
-Cung cấp response khác:
+Provide a different response contract:
 
 ~~~java
 public record ChannelPage(
@@ -786,26 +786,26 @@ public record ChannelPage(
         long totalPages) {}
 ~~~
 
-Đường thực thi:
+Execution flow:
 
-1. Data query với `GROUP BY`, `HAVING` (nếu có), `ORDER BY` và `LIMIT/OFFSET` lấy nội dung.
-2. Count query dùng subquery `GROUP BY`/`HAVING` tương đương nhưng **không phân trang** để có `totalGroups`.
-3. Tính `totalPages` bằng chia nguyên làm tròn lên:
+1. Data query with `GROUP BY`, `HAVING` (if any), `ORDER BY`, and `LIMIT`/`OFFSET` retrieves the content.
+2. Count query using an equivalent `GROUP BY`/`HAVING` subquery **without pagination** obtains `totalGroups`.
+3. Compute `totalPages` via ceiling integer division:
 
 ~~~java
 long totalPages = totalGroups / size
         + (totalGroups % size == 0 ? 0 : 1);
 ~~~
 
-4. Dựng `ChannelPage` hoặc `PageImpl<ChannelTotals>` nếu cần giao tiếp với API Spring Data. Việc tự dựng `PageImpl` **không chạy count miễn phí**; total vẫn phải được tính ở bước trước.
+4. Build `ChannelPage` or `PageImpl<ChannelTotals>` if interfacing with Spring Data APIs. Constructing `PageImpl` manually **does not make counting free**; the total must still be computed beforehand.
 
-**Chú ý nhất quán:** data query và count query là hai lần đọc SQL++ riêng. Nếu đơn hàng được thêm, xóa, đổi `status` hoặc `channel` giữa hai lần, `totalGroups` có thể khác tập nhóm đã tạo trang. `PageImpl`, `Mono.zip` hoặc `REQUEST_PLUS` không mặc nhiên biến chúng thành cùng một snapshot.
+**Consistency note:** the data query and count query are two separate SQL++ reads. If orders are added, deleted, or change `status`/`channel` between them, `totalGroups` can differ from the groups that formed the page. Neither `PageImpl`, `Mono.zip`, nor `REQUEST_PLUS` automatically merges them into one snapshot.
 
-## 18. Vì sao `@Query`/repository không phải lúc nào cũng phù hợp?
+## 18. Why `@Query`/repositories are not always the best fit
 
-Spring Data Couchbase mạnh trong entity mapping và repository methods. Ví dụ query entity có thể dùng Spring Expression như `#{#n1ql.selectEntity}` và `#{#n1ql.filter}` để chọn document cùng metadata cần thiết.
+Spring Data Couchbase excels at entity mapping and repository methods. For instance, entity queries can use SpEL expressions like `#{#n1ql.selectEntity}` and `#{#n1ql.filter}` to select documents along with needed metadata.
 
-Một query tổng hợp:
+An aggregate query:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -814,29 +814,29 @@ FROM `shop`.`sales`.`orders` AS o
 GROUP BY o.channel;
 ~~~
 
-lại không phải “query entity bị thiếu vài trường”, mà có **hình dạng result hoàn toàn khác**.
+is not "an entity query missing a few fields"—it has a **fundamentally different result shape**.
 
-Có những lựa chọn:
+Options available:
 
-| Đường thực thi | Khi nào dùng | Điều phải kiểm chứng |
+| Execution path | When to use | What to verify |
 | --- | --- | --- |
-| Repository derived query | Tìm entity/projection từ document | Query derivation, mapping, sort và metadata |
-| Repository `@Query` tùy chỉnh | Query phù hợp khả năng repository/converter | Kiểu return DTO, alias, count/pagination có được hỗ trợ đúng không |
-| `CouchbaseTemplate` | Truy vấn/mapping theo API Spring Data | API tương ứng phiên bản, khả năng map result aggregate |
-| Couchbase Java SDK `Cluster.query` | Kiểm soát SQL++ và result shape rõ ràng | Mapping JSON/DTO, index, consistency, error handling |
-| SDK reactive / template reactive | Non-blocking trong WebFlux | Giới hạn tại server, backpressure, bộ đệm |
+| Derived repository query | Finding entities/projections from documents | Query derivation, mapping, sorting, metadata |
+| Custom repository `@Query` | Queries fitting repository/converter capabilities | DTO return support, aliases, count/pagination support |
+| `CouchbaseTemplate` | Queries/mapping via Spring Data APIs | Version-specific API, aggregate result mapping |
+| Couchbase Java SDK `Cluster.query` | Full control of SQL++ and result shapes | JSON/DTO mapping, indexes, consistency, error handling |
+| Reactive SDK / reactive template | Non-blocking execution in WebFlux | Server limits, backpressure, buffering |
 
-Đừng tự giả định repository `@Query` trả `Page<ChannelTotals>` sẽ tự suy ra một count query nhóm đúng ngữ nghĩa; count của document nguồn có thể khác count của nhóm. Với `GROUP BY`/`HAVING`/`JOIN` phức tạp, **tách custom repository** thường dễ kiểm soát hơn.
+Do not assume a `@Query` repository method returning `Page<ChannelTotals>` automatically derives a semantically right group count query; source document counts differ from group counts. For complex `GROUP BY`/`HAVING`/`JOIN`, **extracting a custom repository** is usually easier to control.
 
-Nếu dùng `@Query` có `Pageable`, Spring Data Couchbase có thể tự nối `ORDER BY/LIMIT/OFFSET`; không viết chúng lặp trong inline query rồi lại thêm `Pageable` nếu đường module/phiên bản đó ghép clause tự động. Query custom SDK tự quản toàn bộ SQL++ sẽ minh bạch hơn cho ví dụ aggregation.
+If using `@Query` with `Pageable`, Spring Data Couchbase may append `ORDER BY/LIMIT/OFFSET` automatically; avoid duplicating them inside the inline query while also passing `Pageable` if that module/version appends clauses automatically. A custom SDK query managing all SQL++ directly is cleaner for this aggregation example.
 
-### Đừng gắn `@Document` vào DTO thống kê chỉ để converter chấp nhận
+### Do not annotate a summary DTO with `@Document` just to appease converters
 
-Một read model `ChannelTotals` không cần bucket/scope/collection riêng, `@Id` hay `@Version`. Khi thật sự muốn lưu số liệu vật hóa, hãy tạo **một entity thống kê khác** có ID (ví dụ theo tenant, kỳ, channel) và cơ chế cập nhật riêng; đó là một bài toán write model khác với query aggregate hiện tại.
+A `ChannelTotals` read model needs no bucket/scope/collection, `@Id`, or `@Version`. When you genuinely want to persist materialized metrics, create **a separate statistics entity** with its own ID (e.g. keyed by tenant, period, channel) and update mechanism; that is a write-model design problem distinct from live aggregate queries.
 
-## 19. Reactive: tổng hợp không biến thành entity
+## 19. Reactive: aggregations do not turn into entities
 
-Reactive không làm thay đổi shape SQL++. Đường Java SDK có thể đọc các row object như sau:
+Reactive execution does not change SQL++ result shapes. The Java SDK path can decode object rows like this:
 
 ~~~java
 import com.couchbase.client.java.ReactiveCluster;
@@ -846,7 +846,7 @@ import reactor.core.publisher.Mono;
 
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// Ví dụ method trong custom repository với ReactiveCluster.
+// Example method in a custom repository with ReactiveCluster.
 public Flux<ChannelTotals> streamChannelTotals(
         ReactiveCluster cluster,
         String tenantId) {
@@ -874,11 +874,11 @@ public Flux<ChannelTotals> streamChannelTotals(
 }
 ~~~
 
-Ví dụ này **chưa có `LIMIT`**, nên không dùng `collectList()` vô điều kiện nếu số nhóm có thể lớn. Trong API phân trang, đặt `LIMIT/OFFSET` hoặc predicate cursor **trong SQL++**, rồi mới gom tối đa `pageSize + 1` row vào `Mono<ChannelWindow>`.
+This example **has no `LIMIT` yet**, so do not call `collectList()` unconditionally if group cardinality can be large. In paginated APIs, put `LIMIT`/`OFFSET` or cursor predicates **inside the SQL++**, and only then collect up to `pageSize + 1` rows into `Mono<ChannelWindow>`.
 
-`Flux.take(10)` và `Flux.limitRate(10)` không tự bảo đảm Couchbase Server chỉ tính 10 nhóm. Server có thể phải quét, join, sort hoặc aggregate nhiều document trước khi phát row. Backpressure quản lý luồng phần tử, **không phải phép tối ưu `GROUP BY` tự động**.
+`Flux.take(10)` and `Flux.limitRate(10)` do not guarantee Couchbase Server computes only 10 groups. The server may still have to scan, join, sort, or aggregate many documents before emitting rows. Backpressure manages item flow, **not automatic `GROUP BY` optimization**.
 
-Nếu đồng thời chạy data query và count query:
+When running the data query and count query concurrently:
 
 ~~~java
 Mono<ChannelWindow> window = loadWindowReactive(...);
@@ -888,11 +888,11 @@ Mono<ChannelPage> page = Mono.zip(window, totalGroups)
         .map(tuple -> buildPage(tuple.getT1(), tuple.getT2()));
 ~~~
 
-Các hàm `loadWindowReactive`, `countGroupsReactive` và `buildPage` là **hàm ứng dụng minh họa**. Hai query chạy bất đồng bộ vẫn có thể nhìn các trạng thái dữ liệu khác nhau; cần thống nhất mức nhất quán với yêu cầu báo cáo.
+`loadWindowReactive`, `countGroupsReactive`, and `buildPage` are **illustrative application helpers**. Two concurrent queries can still observe different data states; align consistency expectations with report requirements.
 
-## 20. Đọc `EXPLAIN` của query tổng hợp
+## 20. Reading `EXPLAIN` for aggregate queries
 
-Truy vấn aggregate có thể là công việc rất khác query tìm 20 entity.
+An aggregate query behaves very differently from fetching 20 entities.
 
 ~~~sql
 EXPLAIN
@@ -908,7 +908,7 @@ ORDER BY orderCount DESC, channel ASC
 LIMIT 10;
 ~~~
 
-Một index ứng viên phục vụ predicate/nhóm:
+Candidate index supporting predicates/grouping:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_status_channel
@@ -920,28 +920,28 @@ ON `shop`.`sales`.`orders` (
 );
 ~~~
 
-Index trên **không mặc nhiên** cover `totalCents` hay biểu thức chuẩn hóa `IFMISSINGORNULL`. Optimizer có thể phải `Fetch` document body hoặc xử lý tổng hợp ngoài Index Service. Chỉ số index entries và số nhóm kết quả là hai lượng hoàn toàn khác nhau.
+This index **does not automatically** cover `totalCents` or the normalized `IFMISSINGORNULL` expression. The optimizer may have to `Fetch` document bodies or aggregate outside the Index Service. Index entries scanned and output group counts are two completely different quantities.
 
-Khi dùng `EXPLAIN`/profiling, kiểm tra:
+When checking `EXPLAIN`/profiling, examine:
 
-1. **IndexScan:** scan đúng tenant/type/status không? Độ chọn lọc cao hay thấp?
-2. **Fetch:** index có chứa đủ trường và biểu thức để tính aggregate không?
-3. **Group/Aggregate:** nhóm được xử lý ở Query Service hay có khả năng pushdown xuống indexer?
-4. **Order:** sort theo `orderCount` có cần tính xong tất cả nhóm rồi sắp xếp không?
-5. **LIMIT:** được áp dụng vào giai đoạn nào? `LIMIT 10` trên nhóm không tương đương chỉ xem 10 document.
-6. **COUNT nhóm:** query đếm totalGroups có lặp lại công việc grouping đắt không?
-7. **Bộ nhớ/CPU/latency:** cardinality số nhóm, mảng tổng hợp, `DISTINCT` và join ảnh hưởng ra sao?
-8. **Phiên bản:** các tối ưu group aggregation/index pushdown phụ thuộc query plan và khả năng Couchbase Server cụ thể.
+1. **IndexScan:** does it match tenant/type/status accurately? Is selectivity high or low?
+2. **Fetch:** does the index contain every field and expression needed to compute aggregates?
+3. **Group/Aggregate:** is grouping performed in the Query Service or pushed down to the indexer?
+4. **Order:** does sorting by `orderCount` require computing all groups before sorting?
+5. **LIMIT:** at which stage does it apply? `LIMIT 10` on groups is not equivalent to reading only 10 documents.
+6. **Group COUNT:** does the `totalGroups` count query repeat expensive grouping work?
+7. **Memory/CPU/latency:** how do group cardinality, array aggregations, `DISTINCT`, and joins affect resources?
+8. **Version:** index group/aggregate pushdown optimizations depend on the query plan and specific Couchbase Server capabilities.
 
-Couchbase có các tối ưu index group/aggregate pushdown trong những điều kiện nhất định; nhưng **không giả định chúng luôn được áp dụng**. Hãy so plan thực tế và đo p50/p95 latency, rows scanned, số `Fetch`, kết quả đúng khi dữ liệu lớn.
+Couchbase provides index group/aggregate pushdown optimizations under certain conditions, yet **never assume they always apply**. Compare real plans and measure p50/p95 latency, scanned rows, `Fetch` counts, and accuracy at scale.
 
-### Đừng thêm index cho mọi chiều báo cáo
+### Do not add an index for every reporting dimension
 
-Index trên nhiều field giúp một số query nhưng tăng chi phí lưu trữ và cập nhật index. Với nhiều báo cáo theo ngày, vùng, loại sản phẩm và channel, hãy chọn index theo workload phổ biến; báo cáo nặng có thể cần **materialized statistics** hoặc pipeline xử lý riêng thay vì truy vấn lại toàn bộ document trên mọi HTTP request.
+Wide multi-field indexes help some queries while inflating storage and index update cost. Across reports by day, region, product type, and channel, design indexes for common workloads; heavy reports may need **materialized statistics** or dedicated pipelines rather than re-scanning every document on every HTTP request.
 
-## 21. `JOIN`, `UNNEST` và lỗi nhân bản số liệu
+## 21. `JOIN`, `UNNEST`, and data-multiplication bugs
 
-Giả sử mỗi đơn hàng có mảng `items`. Một query:
+Suppose every order has an `items` array. Consider:
 
 ~~~sql
 SELECT COUNT(1) AS linesCount
@@ -950,189 +950,189 @@ UNNEST o.items AS item
 WHERE o.status = "PAID";
 ~~~
 
-`COUNT(1)` ở đây đếm **dòng item sau UNNEST**, không phải số đơn hàng. Một đơn có 5 item tạo 5 row trung gian.
+`COUNT(1)` here counts **post-UNNEST item rows**, not orders. One order with 5 items produces 5 intermediate rows.
 
-Nếu muốn đếm đơn hàng duy nhất, có thể cần `COUNT(DISTINCT META(o).id)` với predicate và join shape phù hợp, hoặc thay đổi cách viết để **không nhân bản document trước khi đếm**. Nếu muốn đếm số lượng item, `COUNT(1)` sau UNNEST là hợp lý.
+To count distinct orders, you may need `COUNT(DISTINCT META(o).id)` with appropriate predicates and join shapes, or rewrite to **avoid multiplying documents before counting**. To count line items, `COUNT(1)` after `UNNEST` is right.
 
-Một lỗi khác: sum doanh thu đơn hàng trên kết quả UNNEST:
+Another bug: summing order-level revenue after `UNNEST`:
 
 ~~~sql
--- Cẩn trọng: cùng totalCents của đơn có thể bị cộng lặp theo số item.
+-- Caution: the same order totalCents can be summed repeatedly per item.
 SELECT SUM(o.totalCents) AS wrongRevenue
 FROM `shop`.`sales`.`orders` AS o
 UNNEST o.items AS item
 WHERE o.status = "PAID";
 ~~~
 
-Ví dụ một đơn 100.000 đồng có 4 dòng hàng: nếu sum giá trị cấp đơn sau UNNEST, có thể cộng 4 lần. Cách sửa phụ thuộc nghiệp vụ: sum một lần ở cấp đơn, hoặc sum `item.lineTotalCents` ở cấp dòng (và kiểm soát dữ liệu), không lấy `SUM(DISTINCT o.totalCents)` làm mẹo chung vì hai đơn khác nhau có thể có tổng tiền bằng nhau.
+For example, a 100,000-cent order with 4 line items would be summed 4 times. The fix depends on business semantics: sum once at the order level, or sum `item.lineTotalCents` at the line-item level (with data validation)—never rely on `SUM(DISTINCT o.totalCents)` as a general trick because two distinct orders can have identical totals.
 
-**Luôn xác định đơn vị đo trước khi viết aggregation:** document order, order line, khách hàng duy nhất hay nhóm channel/ngày. Khi unit-of-analysis sai, query vẫn chạy và trả số “đẹp” nhưng sai nghiệp vụ.
+**Always define the unit of analysis before writing an aggregation:** order document, order line, unique customer, or channel/day group. When the unit of analysis is wrong, the query still runs and returns "pretty" yet business-wrong numbers.
 
-## 22. Thời điểm tính và tính nhất quán của báo cáo
+## 22. Computation timing and report consistency
 
-Tổng hợp thường được dùng cho dashboard, nơi người dùng có thể giả định số liệu “chính xác đến thời điểm hiện tại”. Nhưng trong Couchbase:
+Aggregations often power dashboards where users assume figures are "exact as of right now." In Couchbase, however:
 
-- Dữ liệu có thể được thêm/xóa/sửa trong lúc hai query chạy.
-- Secondary index có độ trễ cập nhật tùy scan consistency.
-- `REQUEST_PLUS` giúp query chờ index bắt kịp tới mốc request theo semantics của Query Service, nhưng **không tự tạo snapshot chung cho nhiều HTTP request**.
-- TTL làm document biến mất khỏi query khi hết hạn.
-- Một document đổi `status` hoặc `channel` có thể chuyển giữa các nhóm.
-- `totalGroups`, `orderCount` và `revenueCents` có thể đổi qua thời gian.
+- Documents can be inserted, deleted, or modified while two queries run.
+- Secondary indexes reflect updates with lag depending on scan consistency.
+- `REQUEST_PLUS` waits for indexes to catch up to request time per Query Service semantics, yet **does not create a shared snapshot across multiple HTTP requests**.
+- TTL removes expired documents from query results.
+- Changing `status` or `channel` moves a document between groups.
+- `totalGroups`, `orderCount`, and `revenueCents` evolve over time.
 
-### CAS có giải quyết được không?
+### Can CAS solve this?
 
-Không. CAS là token phiên bản **một document**, hữu ích cho optimistic locking khi sửa document đó. Một row `ChannelTotals("WEB", ...)` cộng từ nhiều đơn hàng không có CAS thống nhất. Không dùng CAS làm ID của nhóm hay chứng minh mọi phép tổng hợp được tính trên cùng một snapshot xuyên nhiều request.
+No. CAS is a **single-document** version token useful for optimistic locking when editing that document. A `ChannelTotals("WEB", ...)` row summed across many orders has no unified CAS. Never use CAS as a group ID or claim aggregates were computed over one multi-request snapshot.
 
-### Khi nào cần kết quả vật hóa?
+### When are materialized results needed?
 
-Nếu một báo cáo doanh thu theo kỳ cần được chốt ở mốc T0:
+If a periodic revenue report must be finalized as of T0:
 
-1. Xác định tập order và quy tắc nghiệp vụ thuộc kỳ.
-2. Tạo snapshot/aggregation job theo cơ chế nhất quán đã thiết kế.
-3. Ghi kết quả vào **document báo cáo riêng** với ID xác định theo tenant/kỳ/kênh/phiên bản báo cáo.
-4. Có thể dùng CAS/`@Version` cho cạnh tranh cập nhật **document báo cáo vật hóa** đó, không phải cho aggregate SQL++ tạm thời.
-5. Lưu thời điểm tính, nguồn dữ liệu và trạng thái hoàn tất để người dùng biết độ mới của báo cáo.
-6. Có chiến lược retry/idempotency, đối soát và dọn tài nguyên.
+1. Define the order set and business rules belonging to the period.
+2. Run a snapshot/aggregation job under a designed consistency strategy.
+3. Write results into a **dedicated report document** with a deterministic ID by tenant/period/channel/report-version.
+4. You can use CAS/`@Version` for concurrent updates on that **materialized report document**, not on ephemeral SQL++ aggregates.
+5. Record computation timestamp, data source, and completion status so users know report freshness.
+6. Implement retry/idempotency, reconciliation, and resource cleanup.
 
-Một transaction ngắn có thể bảo vệ một tập mutation phù hợp, nhưng không mặc nhiên bảo đảm một báo cáo scan hàng triệu document được “chốt” bằng cách để transaction sống trong nhiều HTTP request. Phải thiết kế theo giới hạn và semantics transaction của Couchbase thực tế.
+A short transaction can protect a fitting set of mutations, yet will not magically "freeze" a report scanning millions of documents by keeping a transaction open across multiple HTTP requests. Design within Couchbase's actual transaction limits and semantics.
 
-## 23. Lỗi thường gặp
+## 23. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Trả `Order` entity từ `SELECT COUNT/SUM` | Thiếu ID/CAS/field, mapping sai | Dùng DTO/record/scalar phù hợp result shape |
-| Gọi `save` trên row thống kê | Không biết cập nhật document nào | Tách read model; muốn lưu thì thiết kế entity thống kê riêng |
-| Dùng `rowsAsObject()` cho `SELECT RAW COUNT(1)` | Scalar không có object field | Dùng bộ giải mã scalar phù hợp |
-| Query trả `AS orderCount`, mapper đọc `count` | Null/missing hoặc mapping lỗi | Khóa alias bằng contract/test |
-| `COUNT(o.field)` thay `COUNT(1)` | Bỏ qua row có null/missing | Chọn biểu thức đếm đúng ý nghĩa |
-| `SUM(totalCents)` trên dữ liệu sai kiểu | Kết quả sai, null hoặc lỗi tùy trường hợp | Validate/migrate schema, xử lý số và tiền rõ |
-| `GROUP BY channel` nhưng count total từ document | `totalPages` lớn sai | Count **nhóm**, dùng subquery có GROUP/HAVING tương đương |
-| Đếm group mà quên `HAVING` | Total không khớp danh sách nhóm | Count cùng điều kiện lọc nhóm |
-| LIMIT đặt trong nguồn trước GROUP | Tổng hợp chỉ một subset | Tổng hợp trước, phân trang trên row nhóm |
-| `ORDER BY orderCount` không có khóa phụ | Nhóm hòa điểm không có thứ tự toàn phần | Thêm khóa nhóm duy nhất để phân xử |
-| Tổng hợp sau `UNNEST` nhưng quên row bị nhân | Đếm/sum quá lớn | Xác định unit-of-analysis, count distinct đúng chỗ |
-| `ARRAY_AGG` tất cả ID một nhóm | Bộ nhớ/payload rất lớn | Query drilldown phân trang riêng |
-| Dùng `Slice` rồi nghĩ COUNT được bỏ và aggregation rẻ | GROUP vẫn có thể scan nhiều document | `EXPLAIN`, index, đo latency |
-| Dùng entity projection để tự động map mọi JSON aggregate | Converter có thể không hỗ trợ như mong đợi | Kiểm thử phiên bản hoặc SDK/custom repository |
-| Count và data query độc lập nhưng nói cùng snapshot | Sai total khi dữ liệu động | Chấp nhận live semantics hoặc snapshot vật hóa |
-| Không lọc tenant ở query aggregate | Rò rỉ số liệu tổng hợp đa tenant | Áp dụng auth/filter cho mọi truy vấn |
-| `Mono.zip` được coi là giao dịch | Hai query có thể thấy trạng thái khác | Thiết kế tính nhất quán độc lập |
+| Returning `Order` entity from `SELECT COUNT/SUM` | Missing ID/CAS/fields, broken mapping | Use DTO/record/scalar matching result shape |
+| Calling `save` on a summary row | Unclear which document to update | Separate read models; design dedicated stats entity if persisting |
+| Using `rowsAsObject()` for `SELECT RAW COUNT(1)` | Scalar has no object fields | Use a fitting scalar decoder |
+| Query returns `AS orderCount`, mapper reads `count` | Null/missing or mapping failure | Lock aliases with contracts and tests |
+| `COUNT(o.field)` instead of `COUNT(1)` | Skips rows with null/missing | Pick the semantically right count expression |
+| `SUM(totalCents)` on mistyped data | Wrong sum, null, or runtime error | Validate/migrate schema, handle money/numbers explicitly |
+| `GROUP BY channel` but total counts documents | Inflated `totalPages` | Count **groups** using matching `GROUP BY`/`HAVING` subquery |
+| Counting groups while forgetting `HAVING` | Total disagrees with group list | Match group filter conditions in count query |
+| Putting `LIMIT` on source before `GROUP BY` | Aggregates only an arbitrary subset | Aggregate first, paginate over group rows |
+| `ORDER BY orderCount` with no tiebreaker | Tied groups lack total order | Append unique group key as tiebreaker |
+| Aggregating after `UNNEST` ignoring row multiplication | Inflated counts/sums | Establish unit of analysis, count distinct appropriately |
+| `ARRAY_AGG` of all IDs in a group | Huge memory and payload | Use a separate paginated drilldown query |
+| Using `Slice` thinking `COUNT` is gone so aggregation is cheap | `GROUP BY` can still scan many documents | Check `EXPLAIN`, indexes, and measure latency |
+| Using entity projections to auto-map arbitrary aggregate JSON | Converter may not support as assumed | Test on exact version or use SDK/custom repository |
+| Independent count and data queries claiming one snapshot | Mismatched totals under live writes | Accept live semantics or materialize snapshots |
+| Omitting tenant filter in aggregate queries | Multi-tenant data leakage | Enforce auth/tenant filters on every query |
+| Treating `Mono.zip` as a transaction | Two queries can see different states | Design consistency independently |
 
-## 24. Checklist kiểm thử tích hợp
+## 24. Integration testing checklist
 
-### Hình dạng dữ liệu
+### Result shapes
 
-1. Query `SELECT COUNT(1) AS totalOrders` trả object có alias đúng.
-2. Query `SELECT RAW COUNT(1)` trả scalar, không dùng nhầm `rowsAsObject()`.
-3. `GROUP BY` trả một row cho mỗi nhóm theo khóa chuẩn hóa.
-4. Nested object `AS statistics` được map đúng tầng JSON.
-5. Mọi numeric field có type/range và nullability phù hợp.
-6. Không có `@Id`/CAS giả tạo trong DTO aggregate.
+1. `SELECT COUNT(1) AS totalOrders` returns an object with the exact alias.
+2. `SELECT RAW COUNT(1)` returns a scalar; never decoded via `rowsAsObject()`.
+3. `GROUP BY` returns one row per group under normalized keys.
+4. Nested `AS statistics` object maps cleanly at the expected JSON level.
+5. Every numeric field has appropriate type, range, and nullability.
+6. No fabricated `@Id` or CAS exists on aggregate DTOs.
 
-### Ngữ nghĩa tổng hợp
+### Aggregation semantics
 
-7. Test 0, 1 và nhiều document khớp predicate.
-8. Document thiếu field, field `null` hoặc sai kiểu không làm query im lặng sai kết quả.
-9. `COUNT(1)` khác `COUNT(field)` khi field thiếu.
-10. `AVG` có mẫu số đúng; `SUM`/tiền không bị làm tròn sai.
-11. `GROUP BY IFMISSINGORNULL` xử lý sentinel đúng, kể cả sentinel thật.
-12. `HAVING` loại đúng nhóm không đủ điều kiện.
-13. `JOIN/UNNEST` không nhân bản đơn vị nghiệp vụ sai.
-14. Truy vấn theo ngày có timezone và timestamp format nhất quán.
+7. Test 0, 1, and multiple documents matching predicates.
+8. Documents with missing fields, `null` fields, or wrong types do not silently corrupt results.
+9. `COUNT(1)` differs from `COUNT(field)` when fields are absent.
+10. `AVG` uses the right denominator; `SUM`/money never suffers floating-point rounding errors.
+11. `GROUP BY IFMISSINGORNULL` handles sentinels properly, including literal sentinel collisions.
+12. `HAVING` excludes non-qualifying groups accurately.
+13. `JOIN`/`UNNEST` never accidentally multiplies business units.
+14. Daily queries use consistent timezones and timestamp formats.
 
-### Phân trang và bảo mật
+### Pagination and security
 
-15. Page size 2 và có 5 nhóm: trang đầu 2, trang hai 2, trang cuối 1.
-16. `LIMIT size+1` trả thêm một **nhóm** để tính `hasNext`.
-17. `totalGroups` đếm row sau `GROUP BY/HAVING`, không dùng totalOrders.
-18. `ORDER BY` có khóa phụ duy nhất theo row nhóm.
-19. Dữ liệu thêm/xóa khiến thứ tự group có thể đổi: API không hứa snapshot không có.
-20. Tenant, status, type discriminator và quyền truy cập giống nhau ở mọi query, kể cả count.
-21. `Pageable` kết hợp `@Query` không vô tình tạo `ORDER BY/LIMIT/OFFSET` trùng.
-22. Page size/offset có giới hạn hợp lý; không gom không giới hạn kết quả.
+15. Page size 2 with 5 groups: page 0 gets 2, page 1 gets 2, page 2 gets 1.
+16. `LIMIT size+1` returns one extra **group** to compute `hasNext`.
+17. `totalGroups` counts rows after `GROUP BY`/`HAVING`, never `totalOrders`.
+18. `ORDER BY` has a unique tiebreaker per group row.
+19. Inserts/deletes can shift group order: API never promises a nonexistent snapshot.
+20. Tenant, status, type discriminator, and permissions match across all queries including counts.
+21. `Pageable` paired with `@Query` never emits duplicate `ORDER BY`/`LIMIT`/`OFFSET`.
+22. Page size and offset are sensibly bounded; no unbounded result collection.
 
-### Hiệu năng và reactive
+### Performance and reactive flows
 
-23. `EXPLAIN` của grouped query và grouped count được kiểm tra riêng.
-24. Đo số index entries, `Fetch`, sort, latency p95 và số nhóm theo dữ liệu lớn.
-25. Reactive pipeline không `block()` trên event loop.
-26. `collectList()` chỉ áp dụng sau khi query có giới hạn row kết quả.
-27. Hủy request/timeout và lỗi query không biến thành “báo cáo rỗng” giả.
-28. Nếu dùng result materialization, kiểm thử retry/idempotency và timestamp báo cáo.
+23. `EXPLAIN` inspected separately for grouped data query and grouped count query.
+24. Measure scanned index entries, `Fetch`, sorting, p95 latency, and group counts at scale.
+25. Reactive pipelines never call `block()` on an event loop.
+26. `collectList()` runs only after bounding result rows in the query.
+27. Request cancellations, timeouts, and query errors never turn into fake "empty reports."
+28. If using result materialization, test retries/idempotency and report timestamps.
 
-### Bảng test mẫu
+### Sample test table
 
-Giả sử dữ liệu đứng yên:
+Suppose stationary data:
 
-| Channel | Số đơn PAID | Doanh thu cents |
+| Channel | PAID orders | Revenue cents |
 | --- | ---: | ---: |
 | WEB | 5 | 5000 |
 | APP | 3 | 3600 |
 | STORE | 1 | 700 |
 
-Với `size = 2` và `ORDER BY orderCount DESC, channel ASC`:
+With `size = 2` and `ORDER BY orderCount DESC, channel ASC`:
 
-- Trang 0 trả `WEB` và `APP`, `hasNext=true`.
-- Trang 1 trả `STORE`, `hasNext=false`.
-- `totalGroups = 3` và `totalOrders = 9` — **hai số khác nhau**.
-- Nếu thêm một document PAID vào nhóm STORE, `totalOrders` tăng lên 10 nhưng `totalGroups` vẫn bằng 3.
-- Nếu xuất hiện kênh mới `PARTNER`, `totalGroups` có thể tăng thành 4 và thứ tự nhóm thay đổi.
+- Page 0 returns `WEB` and `APP`, `hasNext=true`.
+- Page 1 returns `STORE`, `hasNext=false`.
+- `totalGroups = 3` and `totalOrders = 9` — **two different numbers**.
+- Adding another PAID document in `STORE` raises `totalOrders` to 10 while `totalGroups` stays 3.
+- Adding a new channel `PARTNER` can raise `totalGroups` to 4 and alter group order.
 
-## 25. Bài tập thực hành
+## 25. Hands-on exercise
 
-Xây dựng API báo cáo:
+Build the report API:
 
 ~~~http
 GET /reports/orders/by-channel?page=0&size=20
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Dữ liệu nằm trong collection `orders`, có tenant, status, channel, totalCents và createdAt.
-2. Viết SQL++ tính `orderCount`, `revenueCents` cho đơn `PAID` theo channel.
-3. Chuẩn hóa channel thiếu/null thành nhóm rõ ràng theo chính sách nghiệp vụ.
-4. Dùng `ChannelTotals` là **record DTO**, không gắn `@Document`.
-5. Thực thi query bằng custom repository/SDK, map alias tường minh.
-6. Sắp xếp `orderCount DESC, channel ASC` và `LIMIT size+1` để có `hasNext`.
-7. Khi UI yêu cầu total, viết query count **số nhóm** tương đương `GROUP BY/HAVING`.
-8. Tạo ít nhất ba nhóm, có nhóm cùng `orderCount` và một document thiếu `totalCents`.
-9. Thử `SELECT RAW COUNT(1)` và so sự khác biệt result shape với `SELECT COUNT(1) AS total`.
-10. Thêm một join hoặc unnest để thấy nguy cơ nhân doanh thu; sửa theo unit-of-analysis.
-11. Dùng `EXPLAIN` kiểm tra index/filter, aggregation và `Fetch`.
-12. Thử dữ liệu thay đổi giữa query trang và query total; mô tả giới hạn nhất quán.
-13. Viết một bản reactive dùng `ReactiveCluster.query` nhưng không dựa trên `Mono<Page<...>>` tự động.
-14. Mở rộng báo cáo theo ngày UTC và sau đó theo timezone kinh doanh; giải thích khác biệt.
+1. Data resides in collection `orders` with `tenant`, `status`, `channel`, `totalCents`, and `createdAt`.
+2. Write SQL++ computing `orderCount` and `revenueCents` for `PAID` orders per channel.
+3. Normalize missing/`null` channels into an explicit group per business policy.
+4. Define `ChannelTotals` as a **record DTO**, without `@Document`.
+5. Execute the query via a custom repository/SDK, mapping aliases explicitly.
+6. Order by `orderCount DESC, channel ASC` with `LIMIT size+1` for `hasNext`.
+7. When the UI requests a total, write the **group count** query matching `GROUP BY`/`HAVING`.
+8. Seed at least three groups, including tied `orderCount` values and a document missing `totalCents`.
+9. Test `SELECT RAW COUNT(1)` and compare result shape differences against `SELECT COUNT(1) AS total`.
+10. Add a join or unnest to observe revenue-multiplication risk; fix it per unit of analysis.
+11. Use `EXPLAIN` to inspect index/filter fit, aggregation, and `Fetch`.
+12. Mutate data between page and total queries; document consistency limits.
+13. Write a reactive variant using `ReactiveCluster.query` without relying on automatic `Mono<Page<...>>`.
+14. Extend the report by UTC day and then by business timezone; explain the difference.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao một row `{"channel":"WEB","orderCount":350}` không phải entity `Order`?
-2. `META(o).id` có thể dùng làm ID duy nhất cho một row `GROUP BY channel` không? Vì sao?
-3. Hình dạng result của `SELECT RAW COUNT(1)` khác `SELECT COUNT(1) AS total` thế nào?
-4. `COUNT(o.totalCents)` và `COUNT(1)` khác nhau trong trường hợp nào?
-5. Vì sao `AVG(totalCents)` có thể không chia cho tổng số đơn hàng?
-6. Phân biệt `WHERE` và `HAVING` khi lọc những channel có ít nhất 10 đơn.
-7. Tại sao `LIMIT 10` sau GROUP BY có thể vẫn quét rất nhiều document?
-8. Với 100.000 đơn thuộc 15 nhóm, total của `Page<ChannelTotals>` phải là số nào?
-9. Vì sao `COUNT(DISTINCT channel)` có thể không tương đương số nhóm sau normalize và HAVING?
-10. Key phân xử của sort nhóm nên là gì khi nhiều nhóm có số đơn bằng nhau?
-11. Tại sao `ARRAY_AGG` có thể tốn bộ nhớ dù chỉ trả một row cho mỗi nhóm?
-12. Một `SUM(order.totalCents)` sau `UNNEST items` có thể sai thế nào?
-13. Tại sao `@Version`/CAS của một entity không áp dụng trực tiếp cho tổng hợp nhiều entity?
-14. Khi nào cần vật hóa báo cáo thay vì truy vấn aggregate trực tiếp mỗi request?
-15. Vì sao `Mono.zip(dataQuery, countQuery)` không mặc nhiên tạo snapshot?
+1. Why is a row `{"channel":"WEB","orderCount":350}` not an `Order` entity?
+2. Can `META(o).id` serve as the unique ID for a `GROUP BY channel` row? Why or why not?
+3. How does the result shape of `SELECT RAW COUNT(1)` differ from `SELECT COUNT(1) AS total`?
+4. Under what circumstances do `COUNT(o.totalCents)` and `COUNT(1)` differ?
+5. Why might `AVG(totalCents)` not divide by the total number of orders?
+6. Distinguish `WHERE` and `HAVING` when filtering channels with at least 10 orders.
+7. Why can `LIMIT 10` after `GROUP BY` still scan a huge number of documents?
+8. With 100,000 orders across 15 groups, what must the total of `Page<ChannelTotals>` be?
+9. Why might `COUNT(DISTINCT channel)` differ from the group count after normalization and `HAVING`?
+10. What should the tiebreaker key be in group sorting when multiple groups share the same order count?
+11. Why can `ARRAY_AGG` be memory-intensive even when returning only one row per group?
+12. How can `SUM(order.totalCents)` after `UNNEST items` produce wrong numbers?
+13. Why do an entity's `@Version`/CAS not apply directly to multi-entity aggregations?
+14. When should reports be materialized instead of running live aggregate queries per request?
+15. Why does `Mono.zip(dataQuery, countQuery)` not automatically create a snapshot?
 
-## 26. Tài liệu chính thức và lưu ý theo phiên bản
+## 26. Official documentation and version notes
 
-- [Couchbase SQL++ — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectclause.html): `SELECT`, alias và hình dạng row kết quả.
-- [Couchbase SQL++ — GROUP BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/groupby.html): nhóm dữ liệu, aggregation và `HAVING`.
-- [Couchbase SQL++ — Aggregate Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/aggregatefun.html): `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` và các hàm tổng hợp.
-- [Couchbase SQL++ — ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html), [LIMIT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html) và [OFFSET](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): thứ tự và giới hạn result rows.
-- [Couchbase SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): kiểm tra query plan.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): result shape, `QueryResult`, query parameters và SDK access.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository query, `@Query`, mapping và lưu ý về `Pageable`.
-- [Spring Data — Projections](https://docs.spring.io/spring-data/couchbase/reference/repositories/projections.html): projection và các giới hạn theo module.
-- [Spring Data — Query Return Types](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-return-types-reference.html): `Page`, `Slice`, `List` và publisher.
+- [Couchbase SQL++ — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectclause.html): `SELECT`, aliases, and result row shapes.
+- [Couchbase SQL++ — GROUP BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/groupby.html): grouping, aggregation, and `HAVING`.
+- [Couchbase SQL++ — Aggregate Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/aggregatefun.html): `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, and aggregate functions.
+- [Couchbase SQL++ — ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html), [LIMIT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/limit.html), and [OFFSET](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/offset.html): ordering and limiting result rows.
+- [Couchbase SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): inspecting query plans.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): result shapes, `QueryResult`, query parameters, and SDK access.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository queries, `@Query`, mapping, and `Pageable` notes.
+- [Spring Data — Projections](https://docs.spring.io/spring-data/couchbase/reference/repositories/projections.html): projections and module-specific limits.
+- [Spring Data — Query Return Types](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-return-types-reference.html): `Page`, `Slice`, `List`, and publishers.
 
-Tùy phiên bản **Couchbase Server, Java SDK và Spring Data Couchbase**, chi tiết mapping scalar/DTO, các tối ưu hóa index aggregate pushdown, hành vi repository `@Query` và reactive return types có thể khác. Vì vậy phải kiểm chứng **SQL++ thực sự chạy, shape JSON trả về và integration tests** trước khi dùng ví dụ để cam kết vận hành.
+Depending on your **Couchbase Server, Java SDK, and Spring Data Couchbase** versions, scalar/DTO mapping details, index aggregate pushdown optimizations, repository `@Query` behavior, and reactive return types may differ. Therefore verify the **actual executed SQL++, returned JSON shapes, and integration tests** before treating examples as operational guarantees.
 
-> **Ghi nhớ:** Đừng cố biến mọi kết quả SQL++ thành entity. `COUNT` có thể là một số; `GROUP BY` trả row của **nhóm**, không phải document; `SELECT RAW` có thể trả scalar hoặc object tùy biểu thức. Hãy chọn đúng DTO/read model, đếm **số nhóm** khi phân trang thống kê, và chỉ dùng CAS/`@Version` khi có một document thực sự cần kiểm soát cập nhật.
+> **Remember:** Do not try to force every SQL++ result into an entity. `COUNT` can be a single number; `GROUP BY` returns **group** rows, not documents; `SELECT RAW` can return scalars or objects depending on the expression. Choose the right DTO/read model, count **groups** when paginating statistics, and use CAS/`@Version` only when there is a real document whose updates need concurrency control.

@@ -1,35 +1,35 @@
-# Xây dựng chỉ mục mới song song rồi chuyển truy vấn và có phương án quay lại
+# Building a New Index in Parallel, Switching Queries, and Maintaining a Rollback Plan
 
-Khi thay đổi mô hình embedding, số chiều vector, cách chia chunk, metadata hoặc cấu hình tìm kiếm, ứng dụng thường phải xây dựng lại chỉ mục vector. Nếu xóa chỉ mục đang hoạt động rồi mới nạp dữ liệu mới, hệ thống có thể mất khả năng truy xuất trong thời gian dài. Quá trình nạp cũng có thể thất bại giữa chừng, để lại một chỉ mục không đầy đủ và khó khôi phục.
+When changing the embedding model, vector dimensions, chunking strategy, metadata, or search configuration, an application often has to rebuild its vector index. Deleting the active index before loading new data can leave the system unable to retrieve anything for an extended period. Loading can also fail mid-way, leaving behind an incomplete index that is hard to recover.
 
-Một cách triển khai an toàn hơn là tạo một thế hệ chỉ mục mới bên cạnh thế hệ đang phục vụ. Ứng dụng tiếp tục đọc từ chỉ mục cũ trong khi nạp dữ liệu và đồng bộ thay đổi sang chỉ mục mới. Sau khi kiểm tra độ đầy đủ, chất lượng truy xuất và khả năng đáp ứng, hệ thống chuyển luồng truy vấn sang thế hệ mới bằng một thay đổi định tuyến có thể đảo ngược. Chỉ mục cũ được giữ lại trong thời gian rollback đã định.
+A safer implementation is creating a new index generation alongside the currently serving generation. The application keeps reading from the old index while ingesting data and syncing changes into the new index. After verifying completeness, retrieval quality, and responsiveness, the system shifts query traffic to the new generation through a reversible routing change. The old index is retained for a defined rollback window.
 
-Trong Spring AI, `VectorStore` cung cấp API chung để thêm tài liệu, tìm kiếm tương đồng và xóa vector. Cách tạo namespace, collection, bảng hoặc index riêng phụ thuộc vào backend như PGvector hay một vector database khác. Vì vậy, kiến trúc ứng dụng cần quản lý thế hệ chỉ mục và định tuyến rõ ràng, còn mỗi cấu hình `VectorStore` phải được gắn với đúng vùng lưu trữ và cấu hình embedding của thế hệ tương ứng.
+In Spring AI, `VectorStore` provides a common API for adding documents, running similarity search, and deleting vectors. How separate namespaces, collections, tables, or indexes are created depends on the backend, such as PGvector or another vector database. Therefore, the application architecture must explicitly manage index generations and routing, and each `VectorStore` configuration must be bound to the corresponding storage location and embedding configuration for that generation.
 
-## 1. Vì sao cần xây dựng song song
+## 1. Why Build in Parallel?
 
-Một chỉ mục vector không chỉ là tập hợp các vector. Kết quả truy xuất còn phụ thuộc vào nhiều quyết định được đưa ra trong lúc tạo dữ liệu:
+A vector index is more than a collection of vectors. Retrieval results also depend on many decisions made during data preparation:
 
-- Embedding model, phiên bản model, nhà cung cấp và số chiều vector.
-- Cách chuẩn hóa văn bản, parser và bộ tiền xử lý.
-- Kích thước chunk, overlap, quy tắc tạo ID và cách gắn metadata.
-- Metric khoảng cách, cấu hình index và bộ lọc metadata.
-- Phiên bản schema của tài liệu và quy tắc phân quyền theo tenant, owner hoặc project.
+- Embedding model, model version, provider, and vector dimensions.
+- Text normalization, parser, and preprocessor.
+- Chunk size, overlap, ID generation rules, and metadata attachment.
+- Distance metric, index configuration, and metadata filters.
+- Document schema version and access control rules by tenant, owner, or project.
 
-Nếu thay đổi một trong các yếu tố trên, dữ liệu cũ và mới có thể không còn tương thích. Ví dụ, vector tạo từ hai embedding model khác nhau không nên được trộn trong cùng một không gian tìm kiếm chỉ vì chúng có cùng số chiều. Tương tự, khi đổi số chiều, backend có thể yêu cầu schema hoặc bảng mới.
+If any of these factors change, old and new data may no longer be compatible. For example, vectors produced by two different embedding models should not be mixed in the same search space merely because they share the same dimension count. Similarly, when changing dimensions, the backend may require a new schema or table.
 
-Xây dựng song song tạo ra hai phạm vi rõ ràng:
+Building in parallel creates two clear scopes:
 
-| Thế hệ | Vai trò | Trạng thái điển hình |
+| Generation | Role | Typical Status |
 |---|---|---|
-| `generation-17` | Chỉ mục đang phục vụ truy vấn | `ACTIVE` |
-| `generation-18` | Chỉ mục đang được xây dựng và kiểm tra | `BUILDING`, sau đó `READY` |
+| `generation-17` | Index currently serving queries | `ACTIVE` |
+| `generation-18` | Index being built and validated | `BUILDING`, then `READY` |
 
-Trong giai đoạn chuyển đổi, chỉ mục cũ tiếp tục đáp ứng người dùng. Chỉ mục mới nhận bản chụp dữ liệu ban đầu và các thay đổi phát sinh sau thời điểm chụp. Khi đạt tiêu chí sẵn sàng, ứng dụng chuyển con trỏ thế hệ đang hoạt động sang chỉ mục mới. Nếu phát hiện vấn đề sau chuyển đổi, con trỏ có thể được đưa về chỉ mục cũ trong khi nhóm vận hành điều tra.
+During the transition, the old index continues serving users. The new index receives an initial data snapshot plus changes occurring after the snapshot point. Once readiness criteria are met, the application switches the active generation pointer to the new index. If issues appear after switching, the pointer can be reverted to the old index while operations investigates.
 
-## 2. Kiến trúc thế hệ chỉ mục
+## 2. Index Generation Architecture
 
-Mỗi thế hệ nên có một định danh ổn định và một bản ghi mô tả cách tạo ra nó. Có thể lưu manifest trong cơ sở dữ liệu nghiệp vụ:
+Each generation should have a stable identifier and a record describing how it was built. You can store the manifest in the business database:
 
 ```text
 IndexGeneration
@@ -48,64 +48,64 @@ IndexGeneration
   created_at             = 2026-11-29T00:02:00Z
 ```
 
-Đây là cấu trúc minh họa; kiểu dữ liệu và tên trường thực tế do ứng dụng quyết định. Manifest giúp nhóm vận hành biết chỉ mục được tạo từ nguồn dữ liệu nào, dùng cấu hình embedding nào và đã xử lý đến vị trí thay đổi nào.
+This structure is illustrative; actual data types and field names are decided by the application. The manifest tells operations which data source built the index, which embedding configuration it uses, and up to which change position it has processed.
 
-Các trạng thái thường dùng:
+Commonly used states:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `BUILDING` | Đang nạp snapshot hoặc xử lý thay đổi mới |
-| `CATCHING_UP` | Đã nạp phần lớn dữ liệu và đang theo kịp luồng thay đổi |
-| `VALIDATING` | Đang kiểm tra tính đầy đủ, chất lượng và hiệu năng |
-| `READY` | Đạt tiêu chí để chuyển truy vấn |
-| `ACTIVE` | Đang được chọn làm thế hệ phục vụ chính |
-| `RETIRED` | Đã ngừng phục vụ nhưng còn được giữ để rollback hoặc đối soát |
-| `FAILED` | Không thể tiếp tục; cần điều tra hoặc tạo lại |
+| `BUILDING` | Loading snapshot or processing new changes |
+| `CATCHING_UP` | Loaded bulk data and catching up to the change stream |
+| `VALIDATING` | Verifying completeness, quality, and performance |
+| `READY` | Meets criteria to receive query cutover |
+| `ACTIVE` | Selected as the primary serving generation |
+| `RETIRED` | Stopped serving, but retained for rollback or reconciliation |
+| `FAILED` | Cannot proceed; requires investigation or recreation |
 
-Một sơ đồ triển khai tổng quát:
+An overall deployment diagram:
 
 ```mermaid
 flowchart TD
-    SRC[Kho dữ liệu nguồn] --> SNAP[Snapshot tại mốc W0]
-    SRC --> OUTBOX[Outbox hoặc CDC]
-    SNAP --> BUILD[Nạp và embedding theo lô]
-    BUILD --> NEW[(Chỉ mục thế hệ mới)]
-    OUTBOX --> REPLAY[Phát lại thay đổi sau W0]
+    SRC[Source data store] --> SNAP[Snapshot at mark W0]
+    SRC --> OUTBOX[Outbox or CDC]
+    SNAP --> BUILD[Batch loading and embedding]
+    BUILD --> NEW[(New generation index)]
+    OUTBOX --> REPLAY[Replay changes after W0]
     REPLAY --> NEW
-    OLD[(Chỉ mục thế hệ hiện tại)] --> READ[Định tuyến truy vấn]
-    NEW --> CHECK[Kiểm tra và canary]
-    CHECK --> SWITCH[Chuyển con trỏ active generation]
+    OLD[(Current generation index)] --> READ[Query routing]
+    NEW --> CHECK[Validation and canary]
+    CHECK --> SWITCH[Switch active generation pointer]
     SWITCH --> READ
-    READ --> CLIENT[Ứng dụng]
-    OLD --> ROLLBACK[Rollback nếu cần]
+    READ --> CLIENT[Application]
+    OLD --> ROLLBACK[Rollback if needed]
     ROLLBACK --> READ
 ```
 
-Chỉ mục cũ và mới phải có phạm vi lưu trữ độc lập, ví dụ hai collection, hai bảng hoặc hai namespace. Nếu hai thế hệ dùng chung một bảng, cần có cơ chế phân vùng thế hệ đáng tin cậy và mọi truy vấn đều phải lọc đúng thế hệ. Với thay đổi số chiều hoặc schema không tương thích, tách bảng hoặc collection thường dễ kiểm soát hơn.
+The old and new indexes must have independent storage scopes, such as two collections, two tables, or two namespaces. If two generations share one table, there must be a reliable generation partitioning mechanism and every query must filter for the right generation. For incompatible dimension or schema changes, separating tables or collections is usually easier to control.
 
-## 3. Xác định snapshot và ghi nhận thay đổi mới
+## 3. Capturing a Snapshot and Recording New Changes
 
-Đây là bước quan trọng nhất để tránh chỉ mục mới bị thiếu dữ liệu khi nguồn vẫn tiếp tục thay đổi.
+This is the most critical step to prevent the new index from missing data while the source continues changing.
 
-### 3.1. Chốt mốc snapshot W0
+### 3.1. Locking the Snapshot Watermark W0
 
-Giả sử dữ liệu nguồn có một luồng thay đổi tăng dần. Hệ thống cần xác định một vị trí nhất quán `W0` để biết snapshot phản ánh trạng thái nguồn tại thời điểm nào. Tùy nền tảng dữ liệu, vị trí này có thể là transaction snapshot, log sequence number, CDC offset hoặc watermark được tạo bởi cơ chế outbox.
+Suppose the source data has a monotonically advancing change stream. The system must establish a consistent position `W0` so it knows what point in time the snapshot reflects. Depending on the data platform, this position can be a transaction snapshot, log sequence number, CDC offset, or watermark generated by an outbox mechanism.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Tạo thế hệ chỉ mục mới ở trạng thái `BUILDING`.
-2. Chốt snapshot và vị trí thay đổi `W0` theo cơ chế nhất quán của kho nguồn.
-3. Bắt đầu lưu giữ hoặc tiêu thụ mọi thay đổi có vị trí sau `W0`.
-4. Đọc toàn bộ tài liệu thuộc snapshot và nạp chúng vào thế hệ mới.
-5. Phát lại các sự kiện sau `W0` theo đúng thứ tự hoặc theo phiên bản của từng tài liệu.
+1. Create the new index generation in `BUILDING` status.
+2. Pin the snapshot and change position `W0` using the source store's consistency mechanism.
+3. Start retaining or consuming every change positioned after `W0`.
+4. Read all documents belonging to the snapshot and load them into the new generation.
+5. Replay events after `W0` in order or by each document's version.
 
-Nếu hệ thống đọc snapshot bằng phân trang thông thường trong lúc dữ liệu liên tục được cập nhật, các trang có thể bị trùng hoặc bỏ sót bản ghi. Dùng transaction snapshot phù hợp, cơ chế CDC, hoặc một truy vấn theo phiên bản có bảo đảm nhất quán. Không nên coi `updated_at` đơn lẻ là watermark tuyệt đối nếu đồng hồ, độ phân giải timestamp hoặc giao dịch ghi có thể làm các cập nhật cùng thời điểm bị sắp xếp sai.
+If the system reads the snapshot using ordinary pagination while data is continuously updated, pages can duplicate or skip records. Use an appropriate transaction snapshot, CDC mechanism, or versioned query with consistency guarantees. Never treat `updated_at` alone as an absolute watermark if clock drift, timestamp resolution, or concurrent write transactions can misorder same-timestamp updates.
 
-### 3.2. Dùng transactional outbox hoặc CDC
+### 3.2. Using Transactional Outbox or CDC
 
-Với transactional outbox, ứng dụng ghi thay đổi nghiệp vụ và sự kiện vào cùng một giao dịch cơ sở dữ liệu. Worker đọc outbox và cập nhật các thế hệ chỉ mục cần đồng bộ. Nếu tiến trình bị dừng sau khi giao dịch nguồn commit, sự kiện vẫn còn để xử lý lại.
+With a transactional outbox, the application writes business changes and events within the same database transaction. Workers read the outbox and update the index generations requiring synchronization. If a process stops after the source transaction commits, the event remains available for reprocessing.
 
-Ví dụ payload sự kiện:
+Example event payload:
 
 ```json
 {
@@ -118,24 +118,24 @@ Ví dụ payload sự kiện:
 }
 ```
 
-Sự kiện xóa nên được biểu diễn bằng tombstone hoặc một operation `DELETE`, để thế hệ mới có thể xóa tài liệu tương ứng ngay cả khi snapshot ban đầu vẫn chứa phiên bản cũ. Không xóa sự kiện khỏi outbox chỉ vì một thế hệ đã xử lý xong nếu thế hệ khác vẫn cần sự kiện đó.
+Deletion events should be represented with a tombstone or a `DELETE` operation so the new generation can delete the corresponding document even if the initial snapshot still contained the old version. Do not remove an event from the outbox simply because one generation finished processing it if another generation still needs that event.
 
-Khi bắt đầu migration, hệ thống phải bảo đảm không có khoảng trống giữa snapshot và luồng sự kiện. Ví dụ, nếu snapshot được chốt tại `W0`, consumer cần bắt đầu từ vị trí ngay sau `W0`; sự kiện đến trước khi snapshot hoàn tất phải được giữ lại hoặc phát lại được. Cơ chế lưu giữ log phải đủ lâu để hoàn tất việc nạp và bắt kịp.
+When starting a migration, the system must guarantee no gap between the snapshot and the event stream. For example, if the snapshot is pinned at `W0`, the consumer must start from the position immediately after `W0`; events arriving before the snapshot finishes must be retained or replayable. Log retention must be long enough to finish loading and catching up.
 
-## 4. Nạp dữ liệu vào thế hệ mới
+## 4. Loading Data into the New Generation
 
-### 4.1. Cố định cấu hình xử lý
+### 4.1. Pinning Processing Configuration
 
-Trước khi nạp, hãy cố định parser, chunker, embedding model, quy tắc tạo ID và schema metadata trong manifest. Nếu cấu hình thay đổi giữa chừng, cùng một thế hệ có thể chứa dữ liệu được tạo theo nhiều quy tắc khác nhau. Khi cần thay đổi cấu hình, tạo một thế hệ mới khác hoặc đánh dấu thế hệ hiện tại `FAILED` và bắt đầu lại theo quy trình đã kiểm soát.
+Before loading, lock down the parser, chunker, embedding model, ID generation rules, and metadata schema in the manifest. If configuration changes mid-way, the same generation can end up containing data created under different rules. When configuration must change, create another new generation or mark the current generation `FAILED` and restart through a controlled workflow.
 
-Ví dụ một tài liệu được chuyển thành các `Document` có metadata:
+Example of a document converted into `Document` objects with metadata:
 
 ```java
 import java.util.Map;
 import org.springframework.ai.document.Document;
 
 Document chunk = new Document(
-        "Nội dung một đoạn đã được chuẩn hóa...",
+        "Normalized passage content...",
         Map.of(
                 "document_id", "doc-2048",
                 "tenant_id", "tenant-42",
@@ -146,23 +146,23 @@ Document chunk = new Document(
 );
 ```
 
-Các trường phân quyền như `tenant_id` phải được tạo từ dữ liệu nguồn đã xác thực, không nhận trực tiếp từ nội dung do người dùng gửi. Nếu cần lọc theo quyền truy cập trong truy vấn, metadata của thế hệ mới phải bảo toàn các trường cần thiết theo schema đã định.
+Authorization fields like `tenant_id` must be populated from verified source data, never taken directly from user-submitted content. If access filtering is needed at query time, the new generation's metadata must preserve the required fields per the defined schema.
 
-### 4.2. Dùng ID ổn định và ghi nhận checkpoint
+### 4.2. Using Stable IDs and Recording Checkpoints
 
-Một lần nạp có thể bị gián đoạn sau khi vector store đã ghi dữ liệu nhưng trước khi worker ghi checkpoint. Khi chạy lại, cùng tài liệu có thể được xử lý lần nữa. Vì vậy, cần thiết kế thao tác ghi có thể lặp an toàn.
+A load run can be interrupted after the vector store wrote data but before the worker recorded its checkpoint. Upon restart, the same document may be processed again. Therefore, write operations must be repeatable safely.
 
-ID vector nên được tạo xác định từ các thành phần như `documentId`, phiên bản tài liệu và định danh chunk. Ví dụ:
+Vector IDs should be deterministically derived from components such as `documentId`, document version, and chunk identifier. For example:
 
 ```text
 vectorId = hash(documentId + sourceVersion + chunkIdentity)
 ```
 
-Nếu hai thế hệ nằm ở hai collection riêng, cùng một vector ID có thể tồn tại độc lập ở mỗi collection. Nếu dùng chung bảng với metadata `generation_id`, ID cần duy nhất trong phạm vi bảng, ví dụ kết hợp generation vào khóa.
+If two generations reside in separate collections, the same vector ID can exist independently in each collection. If sharing a table with `generation_id` metadata, the ID must be unique across the table, such as by incorporating the generation into the key.
 
-Không nên giả định mọi triển khai `VectorStore.add(...)` đều có semantics upsert giống nhau. Cần kiểm tra hành vi của backend và cung cấp adapter ghi idempotent phù hợp. Có backend ghi đè theo ID, có backend báo lỗi khi ID đã tồn tại, và có backend có cơ chế upsert riêng.
+Do not assume every `VectorStore.add(...)` implementation shares identical upsert semantics. Check your backend's behavior and provide a matching idempotent write adapter. Some backends overwrite by ID, some throw errors on existing IDs, and some have a separate upsert mechanism.
 
-Ví dụ phần ghi theo lô ở mức Spring AI:
+Example batch writer at the Spring AI level:
 
 ```java
 import java.util.List;
@@ -190,77 +190,77 @@ public class GenerationBatchWriter {
             return;
         }
 
-        // Adapter dùng semantics ghi phù hợp với backend đã chọn.
+        // Adapter uses write semantics matching the selected backend.
         idempotentWriter.write(targetStore, documents);
 
-        // Chỉ checkpoint sau khi backend xác nhận batch đã được ghi.
+        // Checkpoint only after the backend confirms the batch was written.
         checkpoints.markCompleted(generationId, batchId);
     }
 }
 ```
 
-`BatchCheckpointRepository` và `IdempotentVectorWriter` là thành phần do ứng dụng triển khai. Ví dụ này cho thấy thứ tự cần giữ: kiểm tra checkpoint, ghi vector, rồi mới đánh dấu hoàn tất. Nếu ghi vector thành công nhưng checkpoint thất bại, lần chạy lại sẽ ghi lại cùng batch; adapter phải bảo đảm lần ghi lặp không tạo dữ liệu trùng hoặc làm sai nội dung.
+`BatchCheckpointRepository` and `IdempotentVectorWriter` are application-implemented components. This example demonstrates the order to preserve: check the checkpoint, write vectors, and only then mark complete. If vector writing succeeds while checkpointing fails, a rerun will rewrite the same batch; the adapter must ensure repeated writes do not create duplicates or corrupt content.
 
-Checkpoint nên lưu generation, batch hoặc document, source version, số chunk, checksum, trạng thái, số lần thử và thời điểm xử lý. Khi một batch lỗi, worker có thể retry batch đó thay vì chạy lại toàn bộ snapshot.
+Checkpoints should store generation, batch or document, source version, chunk count, checksum, status, attempt count, and processing timestamp. When a batch fails, the worker can retry that batch instead of rerunning the entire snapshot.
 
-### 4.3. Xử lý cập nhật và xóa trong lúc build
+### 4.3. Handling Updates and Deletes During Build
 
-Trong khi snapshot đang được nạp, một tài liệu có thể được sửa hoặc xóa. Có hai cách xử lý phổ biến:
+While the snapshot is loading, a document may be edited or deleted. Two common approaches:
 
-- Nạp snapshot rồi phát lại các sự kiện sau `W0`, theo thứ tự và phiên bản nguồn.
-- Dùng worker đồng bộ liên tục để áp dụng sự kiện vào thế hệ mới ngay khi dữ liệu snapshot được nạp, với cơ chế chống ghi phiên bản cũ đè phiên bản mới.
+- Load the snapshot first, then replay events after `W0` in order and by source version.
+- Run a continuous sync worker applying events to the new generation as snapshot data loads, with fencing to prevent older versions from overwriting newer ones.
 
-Ở cả hai cách, cần lưu `aggregateVersion` hoặc phiên bản nguồn. Nếu sự kiện phiên bản 11 đến muộn sau phiên bản 12, worker không được để nội dung phiên bản 11 ghi đè vector mới. Với sự kiện xóa, tombstone phải có phiên bản để một sự kiện upsert cũ đến trễ không khôi phục tài liệu đã xóa.
+In both approaches, store `aggregateVersion` or the source version. If a version 11 event arrives late after version 12, the worker must not let version 11 content overwrite newer vectors. For deletions, tombstones must carry a version so a late-arriving upsert event cannot resurrect a deleted document.
 
-Nếu chunking thay đổi, một lần cập nhật có thể làm thay đổi số lượng và định danh chunk. Quy trình phải xóa các chunk cũ thuộc tài liệu đó trong thế hệ mới trước hoặc cùng lúc với việc ghi bộ chunk mới theo một thao tác có thể phục hồi. Không để chunk cũ sót lại rồi xuất hiện cùng chunk mới trong kết quả tìm kiếm.
+If chunking changes, an update can change both chunk count and chunk identifiers. The workflow must delete old chunks belonging to that document in the new generation before or alongside writing the new chunk set via a recoverable operation. Never leave old chunks behind to appear alongside new chunks in search results.
 
-## 5. Bắt kịp thay đổi và xác nhận thế hệ mới sẵn sàng
+## 5. Catching Up Changes and Confirming Readiness
 
-Khi snapshot hoàn tất, chuyển trạng thái sang `CATCHING_UP`. Consumer xử lý outbox hoặc CDC đến vị trí mới nhất. Chỉ số quan trọng là độ trễ giữa vị trí thay đổi hiện tại của nguồn và `last_applied_position` của thế hệ mới.
+Once the snapshot completes, transition status to `CATCHING_UP`. The consumer processes outbox or CDC events up to the latest position. A key metric is the lag between the source's current change position and the new generation's `last_applied_position`.
 
-Một thế hệ có thể chuyển sang `VALIDATING` khi:
+A generation can move to `VALIDATING` when:
 
-- Tất cả batch của snapshot đã hoàn tất.
-- Không còn document hoặc batch ở trạng thái lỗi chưa được xử lý.
-- Các sự kiện sau `W0` đã được phát lại đến watermark mục tiêu.
-- Số lượng tài liệu, số lượng chunk và checksum phù hợp với quy tắc tính của pipeline.
-- Không có lỗi về dimension, schema, metadata bắt buộc hoặc phân quyền.
+- All snapshot batches have completed.
+- No documents or batches remain in an unhandled error state.
+- Events after `W0` have replayed up to the target watermark.
+- Document counts, chunk counts, and checksums match the pipeline's calculation rules.
+- No errors exist around dimensions, schema, required metadata, or permissions.
 
-### 5.1. Kiểm tra tính đầy đủ
+### 5.1. Completeness Checks
 
-Đếm vector trong backend chỉ là một tín hiệu. Số vector có thể khác số tài liệu vì mỗi tài liệu tạo nhiều chunk, một số tài liệu bị loại theo chính sách hoặc có tài liệu không tạo được nội dung có thể embedding. Nên so sánh ở nhiều cấp:
+Counting vectors in the backend is only one signal. Vector count can differ from document count because each document yields multiple chunks, some documents are filtered out by policy, or some documents produce no embeddable content. Compare across multiple levels:
 
-| Cấp kiểm tra | Ví dụ đối chiếu |
+| Verification Level | Comparison Example |
 |---|---|
-| Tài liệu nguồn | Tổng tài liệu thuộc snapshot và trạng thái xử lý |
-| Pipeline | Tài liệu thành công, bị bỏ qua có lý do, đang retry hoặc thất bại |
-| Chunk | Số chunk dự kiến và số chunk đã ghi theo từng tài liệu |
-| Vector store | Số vector theo generation, tenant và schema |
-| Thay đổi tăng dần | Số sự kiện đã nhận, áp dụng, retry và dead-letter |
+| Source documents | Total documents in snapshot and processing status |
+| Pipeline | Succeeded, deliberately skipped, retrying, or failed documents |
+| Chunks | Expected vs. written chunk counts per document |
+| Vector store | Vector counts by generation, tenant, and schema |
+| Incremental changes | Events received, applied, retried, and dead-lettered |
 
-Checksum có thể được tính từ ID tài liệu, phiên bản nguồn, nội dung chuẩn hóa hoặc danh sách ID chunk. Cách tính phải ổn định và được lưu cùng manifest. Nếu checksum chỉ dựa trên số lượng, hai tập dữ liệu khác nhau nhưng có cùng số phần tử vẫn có thể vượt qua kiểm tra.
+Checksums can be computed from document IDs, source versions, normalized content, or chunk ID lists. The calculation must be deterministic and stored alongside the manifest. If a checksum relies on counts alone, two different datasets with the same item count can still pass verification.
 
-### 5.2. Kiểm tra chất lượng truy xuất
+### 5.2. Retrieval Quality Checks
 
-Chỉ mục mới cần được đánh giá bằng tập truy vấn đại diện. Chạy cùng truy vấn trên chỉ mục cũ và mới, sau đó so sánh:
+The new index must be evaluated with a representative query set. Run identical queries against the old and new indexes, then compare:
 
-- Recall@K hoặc các chỉ số phù hợp với bộ dữ liệu đánh giá.
-- Mức độ liên quan của kết quả đầu, thứ tự tài liệu và tỷ lệ truy vấn không có kết quả.
-- Độ trễ p50, p95, p99, throughput và tỷ lệ lỗi.
-- Hành vi của filter metadata, tenant isolation và quyền truy cập.
-- Chất lượng khi kết hợp truy xuất, reranking hoặc các bước xử lý phía sau.
+- Recall@K or metrics suited to the evaluation dataset.
+- Top-result relevance, document ordering, and empty-result query rate.
+- p50, p95, p99 latencies, throughput, and error rates.
+- Behavior of metadata filters, tenant isolation, and access controls.
+- Quality when combined with retrieval, reranking, or downstream processing steps.
 
-Nếu embedding model thay đổi, truy vấn dùng để kiểm tra thế hệ mới phải được embedding bằng model tương ứng với thế hệ đó. Không lấy vector query của model cũ rồi dùng trực tiếp với chỉ mục mới chỉ vì hai vector có cùng số chiều.
+If the embedding model changed, queries used to test the new generation must be embedded using the model corresponding to that generation. Never take query vectors from the old model and feed them directly to the new index just because both vectors have the same dimensions.
 
-Tập đánh giá nên bao gồm truy vấn phổ biến, truy vấn khó, truy vấn đa ngôn ngữ nếu ứng dụng hỗ trợ, truy vấn theo filter và trường hợp không có kết quả phù hợp. Đánh giá cả tenant có nhiều dữ liệu lẫn tenant ít dữ liệu để phát hiện lỗi phân vùng hoặc mất cân bằng.
+The evaluation set should cover common queries, hard queries, multilingual queries if supported, filtered queries, and zero-match cases. Evaluate both high-volume tenants and low-volume tenants to detect partitioning bugs or imbalance.
 
-## 6. Chuyển truy vấn sang thế hệ mới
+## 6. Switching Queries to the New Generation
 
-### 6.1. Định tuyến qua một con trỏ thế hệ đang hoạt động
+### 6.1. Routing Through an Active Generation Pointer
 
-Ứng dụng nên có một nguồn sự thật cho biết generation nào đang phục vụ. Con trỏ này có thể nằm trong một bảng điều khiển, cấu hình được quản lý hoặc một dịch vụ điều phối. Việc thay đổi con trỏ phải có tính nguyên tử để các instance không nhìn thấy trạng thái chuyển đổi dở dang.
+The application should have a single source of truth indicating which generation is serving. This pointer can live in a control table, managed configuration, or coordination service. Updating the pointer must be atomic so instances never observe a half-switched state.
 
-Ví dụ định tuyến ở tầng ứng dụng:
+Application-layer routing example:
 
 ```java
 import java.util.List;
@@ -289,7 +289,7 @@ public class RoutedVectorSearchService {
         VectorStore store = storesByGeneration.get(generationId);
         if (store == null) {
             throw new IllegalStateException(
-                    "Không tìm thấy VectorStore cho generation đang hoạt động");
+                    "VectorStore not found for the active generation");
         }
 
         SearchRequest request = SearchRequest.builder()
@@ -301,13 +301,13 @@ public class RoutedVectorSearchService {
 }
 ```
 
-`ActiveGenerationRepository` là abstraction của ứng dụng. `storesByGeneration` chứa các `VectorStore` đã được cấu hình cho từng thế hệ. Mỗi store phải trỏ đến đúng namespace lưu trữ và dùng đúng embedding model tương ứng. Cấu hình bean cụ thể phụ thuộc backend và phiên bản Spring AI đang dùng.
+`ActiveGenerationRepository` is an application abstraction. `storesByGeneration` holds preconfigured `VectorStore` instances per generation. Each store must point to the right storage namespace and use the matching embedding model. Specific bean wiring depends on your backend and Spring AI version.
 
-Trong hệ thống có nhiều bước truy xuất, hãy đọc generation một lần ở đầu request và giữ nguyên lựa chọn đó cho toàn bộ request. Nếu một luồng tìm kiếm gọi nhiều store hoặc nhiều lần similarity search, việc đọc con trỏ lại ở giữa request có thể khiến một phần kết quả đến từ thế hệ cũ và phần khác đến từ thế hệ mới.
+In multi-step retrieval systems, read the generation once at the start of the request and keep that choice for the entire request. If a search flow calls multiple stores or multiple similarity searches, re-reading the pointer mid-request can mix results from the old generation with results from the new generation.
 
-### 6.2. Chuyển con trỏ nguyên tử
+### 6.2. Atomic Pointer Switch
 
-Nếu dùng cơ sở dữ liệu quan hệ, một bản ghi điều khiển có thể lưu `active_generation` và `version`. Cutover thực hiện bằng một câu lệnh cập nhật nguyên tử hoặc một giao dịch ngắn có kiểm tra phiên bản. Ví dụ ý tưởng:
+When using a relational database, a control record can store `active_generation` and `version`. Cutover executes via an atomic update statement or a short version-checked transaction. Conceptual example:
 
 ```sql
 UPDATE vector_index_control
@@ -319,117 +319,117 @@ WHERE control_id = 'default'
   AND version = 42;
 ```
 
-Ứng dụng chỉ coi cutover thành công khi đúng một bản ghi được cập nhật. Điều kiện phiên bản ngăn một tiến trình cũ vô tình ghi đè quyết định chuyển đổi mới hơn. Với nhiều instance, cần có cơ chế làm mới cache hoặc phát sự kiện cấu hình để các instance nhận con trỏ mới trong thời gian đã định.
+The application considers cutover successful only when exactly one row is updated. The version condition prevents a stale process from accidentally overwriting a newer routing decision. Across multiple instances, provide cache refresh or configuration event propagation so all instances pick up the new pointer within a bounded window.
 
-Cache truy vấn và cache kết quả retrieval nên bao gồm `generationId` trong cache key. Nếu cache chỉ dùng câu truy vấn làm khóa, kết quả của thế hệ cũ có thể tiếp tục được trả sau cutover. Cần xác định rõ thời gian sống và cách vô hiệu hóa cache khi đổi generation.
+Query caches and retrieval result caches should include `generationId` in the cache key. If caches key solely on query text, results from the old generation may keep returning after cutover. Explicitly define TTLs and cache invalidation when switching generations.
 
-### 6.3. Canary và chuyển đổi theo giai đoạn
+### 6.3. Canary and Phased Rollout
 
-Trước khi chuyển toàn bộ truy vấn, có thể dùng một tỷ lệ nhỏ request để thử thế hệ mới. Chọn nhóm canary ổn định theo user, tenant hoặc request key để cùng một người dùng không liên tục đổi giữa hai chỉ mục. Có thể chạy shadow query: gửi truy vấn đến thế hệ mới để đo chất lượng nhưng vẫn trả kết quả từ thế hệ đang hoạt động.
+Before shifting all queries, route a small share of requests to test the new generation. Select a sticky canary group by user, tenant, or request key so the same user does not flip back and forth between two indexes. You can also run shadow queries: send queries to the new generation to measure quality while still returning responses from the active generation.
 
-Trong giai đoạn canary, theo dõi riêng từng generation:
+During the canary phase, monitor each generation separately:
 
-- Tỷ lệ lỗi và timeout.
-- Latency p95/p99 và throughput.
-- Tỷ lệ truy vấn rỗng hoặc kết quả bất thường.
-- Recall hoặc đánh giá liên quan trên tập truy vấn kiểm soát.
-- Tỷ lệ lỗi filter và các kiểm tra tenant isolation.
-- Chi phí embedding query, lưu trữ và tài nguyên index.
+- Error rates and timeouts.
+- p95/p99 latency and throughput.
+- Empty-query rate or anomalous results.
+- Recall or relevance evaluations on a controlled query set.
+- Filter error rates and tenant isolation checks.
+- Query embedding, storage, and index resource costs.
 
-Chỉ tăng tỷ lệ khi các ngưỡng đã định trước đều đạt. Nếu có lỗi phân quyền hoặc truy vấn trả dữ liệu sai tenant, dừng canary ngay và điều tra trước khi tiếp tục.
+Increase traffic share only when all predefined thresholds are met. If any authorization bug or cross-tenant leak occurs, halt the canary immediately and investigate before continuing.
 
-## 7. Đồng bộ ghi trong giai đoạn chuyển đổi
+## 7. Synchronizing Writes During Transition
 
-Chuyển luồng đọc chỉ là một nửa của cutover. Hệ thống phải bảo đảm các thay đổi nguồn tiếp tục được đưa vào thế hệ mới và có thể quay lại thế hệ cũ trong thời gian rollback.
+Switching the read path is only half of cutover. The system must ensure source changes keep flowing into the new generation and that falling back to the old generation remains viable during the rollback window.
 
-Một cách triển khai thường dùng là duy trì outbox/CDC làm nguồn sự kiện chuẩn. Consumer phân phối mỗi sự kiện đến các generation còn cần đồng bộ. Trong lúc build, thế hệ mới nhận snapshot và sự kiện. Sau cutover, thế hệ mới trở thành đích ghi chính; thế hệ cũ có thể tiếp tục nhận sự kiện trong cửa sổ rollback.
+A common pattern is keeping outbox/CDC as the canonical event source. Consumers fan out each event to every generation still needing synchronization. During build, the new generation receives the snapshot and events. After cutover, the new generation becomes the primary write target; the old generation can keep receiving events during the rollback window.
 
-Không nên triển khai dual-write trực tiếp trong request nghiệp vụ theo kiểu ghi vào store thứ nhất rồi store thứ hai mà không có cơ chế phục hồi. Nếu store thứ nhất thành công nhưng store thứ hai lỗi, hai thế hệ lệch nhau và request có thể trả lỗi dù một phần dữ liệu đã được ghi. Outbox hoặc một hàng đợi bền vững giúp retry và đối soát có kiểm soát.
+Do not implement direct dual-write inside business requests by writing to store one and then store two without recovery mechanisms. If store one succeeds while store two fails, the two generations drift apart and the request may return an error even though part of the data was written. An outbox or durable queue supports controlled retries and reconciliation.
 
-Với mỗi generation, lưu vị trí sự kiện cuối đã áp dụng. Khi rollback, so sánh vị trí này với nguồn sự kiện hiện tại. Nếu thế hệ cũ không được đồng bộ liên tục, phải phát lại các sự kiện còn thiếu trước khi đưa nó trở lại phục vụ. Nếu không thể bắt kịp trong thời gian cho phép, rollback có thể khôi phục khả năng phục vụ nhưng trả dữ liệu cũ; quyết định này phải dựa trên yêu cầu freshness của hệ thống.
+For each generation, record the last applied event position. Upon rollback, compare this position against the current event source. If the old generation was not synced continuously, replay missing events before bringing it back into service. If catching up within the allowed time is impossible, rollback can restore availability while serving older data; that trade-off must align with the system's freshness requirements.
 
-## 8. Thiết kế phương án rollback
+## 8. Designing a Rollback Plan
 
-Rollback có thể đơn giản về mặt định tuyến nhưng chỉ an toàn khi chỉ mục cũ vẫn còn dùng được và có đủ dữ liệu mới nhất cần thiết.
+Rollback can be simple from a routing perspective, yet it is safe only when the old index remains operational and holds sufficiently fresh data.
 
-### 8.1. Điều kiện trước khi rollback
+### 8.1. Pre-Rollback Conditions
 
-Trước khi chuyển con trỏ về generation cũ, xác minh:
+Before reverting the pointer to the old generation, verify:
 
-1. Collection hoặc bảng cũ vẫn tồn tại và chưa bị thay đổi schema theo cách không tương thích.
-2. `VectorStore` cũ và embedding model tương ứng vẫn có thể khởi tạo và truy vấn.
-3. Các thay đổi nguồn sau cutover đã được áp dụng vào thế hệ cũ, hoặc đã có kế hoạch replay cụ thể.
-4. Cache được phân tách theo generation và có thể làm mới.
-5. Các instance ứng dụng có thể nhận con trỏ rollback và không giữ route cũ quá thời hạn cho phép.
+1. The old collection or table still exists and its schema has not been incompatibly altered.
+2. The old `VectorStore` and corresponding embedding model can still be initialized and queried.
+3. Source changes occurring after cutover have already been applied to the old generation, or a concrete replay plan is ready.
+4. Caches are isolated by generation and can be invalidated.
+5. Application instances can receive the rollback pointer and do not retain stale routes beyond the allowed window.
 
-### 8.2. Thực hiện rollback
+### 8.2. Executing Rollback
 
-Khi có lỗi vượt ngưỡng, dừng tăng tỷ lệ canary hoặc dừng truy vấn đến thế hệ mới. Nếu dữ liệu cũ đã bắt kịp, cập nhật con trỏ active về generation cũ bằng cùng cơ chế nguyên tử dùng cho cutover. Sau đó xác nhận các instance đã nhận route mới, kiểm tra latency, tỷ lệ lỗi và chất lượng truy xuất.
+When errors exceed thresholds, stop increasing canary traffic or stop querying the new generation. Once the old index has caught up, update the active pointer back to the old generation using the same atomic mechanism used for cutover. Then confirm all instances adopted the reverted route, and check latency, error rates, and retrieval quality.
 
-Giữ nguyên thế hệ mới ở trạng thái có thể điều tra. Ghi lại thời điểm rollback, generation nguồn và đích, vị trí sự kiện đã đồng bộ, mã lỗi, phạm vi người dùng bị ảnh hưởng và quyết định xử lý tiếp theo. Không xóa chỉ mục mới ngay sau rollback vì nó có thể chứa bằng chứng cần thiết để phân tích.
+Preserve the new generation in an investigable state. Record the rollback timestamp, source and target generations, synced event position, error codes, impacted user scope, and follow-up actions. Do not delete the new index immediately after rollback because it may contain evidence needed for root-cause analysis.
 
-### 8.3. Cửa sổ rollback và thời điểm nghỉ hưu
+### 8.3. Rollback Window and Retirement Timing
 
-Đặt thời gian giữ thế hệ cũ dựa trên mức độ quan trọng của hệ thống, thời gian phát hiện lỗi và thời gian cần để khôi phục. Trong cửa sổ này, tiếp tục đồng bộ thế hệ cũ hoặc giữ đủ sự kiện để replay. Khi hết cửa sổ và thế hệ mới vận hành ổn định, có thể chuyển thế hệ cũ sang `RETIRED`, dừng consumer dành riêng cho nó và lên lịch xóa theo chính sách lưu trữ.
+Set the retention period for the old generation based on system criticality, defect detection speed, and recovery time. During this window, keep syncing the old generation or retain enough events for replay. Once the window expires and the new generation runs stably, transition the old generation to `RETIRED`, stop its dedicated consumers, and schedule deletion per data retention policy.
 
-Việc xóa generation cũ là thao tác vòng đời dữ liệu riêng, cần kiểm tra tham chiếu, retention, backup và yêu cầu kiểm toán. Không xóa chỉ mục cũ chỉ vì con trỏ active đã chuyển sang thế hệ mới.
+Deleting an old generation is a separate data lifecycle operation requiring checks on references, retention, backups, and audit requirements. Never delete an old index solely because the active pointer moved to a new generation.
 
-## 9. Những lỗi thường gặp và cách phòng tránh
+## 9. Common Mistakes and How to Prevent Them
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Không chốt snapshot watermark | Bỏ sót thay đổi xảy ra trong lúc build | Dùng snapshot nhất quán kết hợp CDC/outbox từ `W0` |
-| Ghi checkpoint trước khi ghi vector hoàn tất | Worker bỏ qua batch chưa được lưu | Chỉ checkpoint sau xác nhận ghi thành công |
-| Retry tạo vector trùng | Kết quả tìm kiếm có bản sao | ID ổn định và adapter ghi idempotent theo backend |
-| Sự kiện cũ đến sau sự kiện mới | Nội dung cũ ghi đè dữ liệu mới | Kiểm tra aggregate version và fencing |
-| Không xử lý tombstone | Tài liệu đã xóa xuất hiện lại | Phát lại sự kiện DELETE có phiên bản |
-| Dùng nhầm embedding model khi truy vấn | Khoảng cách vector không còn ý nghĩa | Gắn model và store theo generation |
-| Chuyển route trước khi catch-up | Truy vấn thiếu tài liệu mới cập nhật | Đặt ngưỡng freshness và watermark bắt buộc |
-| Cache không chứa generation | Trả kết quả từ chỉ mục cũ sau cutover | Đưa generation vào cache key và làm mới cache |
-| Xóa chỉ mục cũ quá sớm | Không thể rollback nhanh | Giữ cửa sổ rollback và kiểm tra retention |
-| Kiểm tra số lượng đơn thuần | Bỏ qua dữ liệu sai hoặc thiếu nhưng đủ count | Đối chiếu checksum, chunk, metadata và truy vấn mẫu |
+| Not pinning a snapshot watermark | Misses changes occurring during build | Use a consistent snapshot combined with CDC/outbox from `W0` |
+| Writing checkpoints before vector writes finish | Worker skips batches that were never persisted | Checkpoint only after confirmed write success |
+| Retries create duplicate vectors | Search results contain duplicates | Stable IDs and backend-appropriate idempotent write adapter |
+| Old events arrive after new events | Stale content overwrites newer data | Check aggregate version and enforce fencing |
+| Ignoring tombstones | Deleted documents reappear | Replay versioned DELETE events |
+| Using the wrong embedding model at query time | Vector distances lose meaning | Bind model and store per generation |
+| Switching routes before catch-up finishes | Queries miss recently updated documents | Enforce freshness thresholds and watermark gates |
+| Cache keys omit generation | Returns old-index results after cutover | Include generation in cache keys and invalidate caches |
+| Deleting the old index too early | Fast rollback becomes impossible | Enforce rollback window and retention checks |
+| Checking record counts alone | Misses corrupted or missing data matching count | Reconcile checksums, chunks, metadata, and sample queries |
 
-## 10. Kiểm thử và vận hành migration
+## 10. Testing and Operating Migrations
 
-Migration nên được kiểm thử như một quy trình có thể bị gián đoạn ở mọi điểm. Các tình huống cần diễn tập gồm:
+Migrations should be tested as workflows interruptible at any point. Scenarios to rehearse include:
 
-- Worker dừng trước khi ghi batch, sau khi ghi batch nhưng trước checkpoint, và sau checkpoint.
-- Outbox hoặc CDC bị chậm, phát lại sự kiện trùng hoặc phát sự kiện không theo thứ tự.
-- Tài liệu được cập nhật nhiều lần hoặc bị xóa trong khi snapshot vẫn đang chạy.
-- Vector store mới hết dung lượng, mất kết nối hoặc từ chối batch vì dimension/schema không khớp.
-- Một số tenant có metadata thiếu hoặc sai định dạng.
-- Canary có latency tăng, tỷ lệ lỗi cao hoặc chất lượng truy xuất giảm.
-- Rollback khi thế hệ cũ đã đồng bộ đầy đủ và khi thế hệ cũ đang bị trễ.
-- Ứng dụng có nhiều instance giữ cache con trỏ active khác nhau.
+- Worker stops before writing a batch, after writing a batch but before checkpointing, and after checkpointing.
+- Outbox or CDC lags, replays duplicate events, or emits events out of order.
+- Documents are updated multiple times or deleted while the snapshot is still running.
+- New vector store runs out of storage, loses connectivity, or rejects batches due to dimension/schema mismatches.
+- Some tenants have missing or malformed metadata.
+- Canary shows increased latency, elevated error rates, or degraded retrieval quality.
+- Rollback when the old generation is fully caught up vs. lagging behind.
+- Multiple application instances caching different active pointers.
 
-Dashboard migration nên hiển thị generation, trạng thái, số tài liệu và chunk đã xử lý, batch lỗi, vị trí snapshot, vị trí sự kiện đã áp dụng, event lag, thời gian build, tỷ lệ truy vấn canary, latency và lỗi theo backend. Log cần có `generationId`, `documentId` hoặc mã tương quan để truy vết; tránh ghi nội dung tài liệu, embedding hoặc metadata nhạy cảm.
+A migration dashboard should display generation, status, documents and chunks processed, failed batches, snapshot position, last applied event position, event lag, build duration, canary query ratio, latency, and per-backend errors. Logs must include `generationId`, `documentId`, or correlation IDs for tracing; avoid logging document contents, embeddings, or sensitive metadata.
 
-Một checklist trước cutover:
+A pre-cutover checklist:
 
-- [ ] Manifest thế hệ mới đầy đủ và cấu hình đã được cố định.
-- [ ] Snapshot và watermark được ghi nhận, không có khoảng trống sự kiện.
-- [ ] Snapshot hoàn tất; batch lỗi đã được xử lý hoặc có quyết định loại trừ rõ ràng.
-- [ ] Event lag nằm trong ngưỡng cho phép và tombstone được áp dụng.
-- [ ] Kiểm tra dimension, schema, metadata và tenant isolation đạt yêu cầu.
-- [ ] Chỉ số đầy đủ và checksum đạt ngưỡng.
-- [ ] Bộ truy vấn đánh giá đạt ngưỡng chất lượng và hiệu năng.
-- [ ] Canary đạt tiêu chí, cảnh báo và dashboard đang hoạt động.
-- [ ] Thế hệ cũ còn khả năng truy vấn và có kế hoạch đồng bộ để rollback.
-- [ ] Người vận hành biết cách đổi con trỏ active và xác minh mọi instance.
+- [ ] New generation manifest is complete and configuration is locked.
+- [ ] Snapshot and watermark are recorded with no event gaps.
+- [ ] Snapshot completed; failed batches handled or explicitly excluded by decision.
+- [ ] Event lag is within acceptable bounds and tombstones are applied.
+- [ ] Dimension, schema, metadata, and tenant isolation checks pass.
+- [ ] Completeness metrics and checksums meet thresholds.
+- [ ] Evaluation query set meets quality and performance targets.
+- [ ] Canary meets criteria; alerts and dashboards are active.
+- [ ] Old generation remains queryable with a sync plan for rollback.
+- [ ] Operators know how to switch the active pointer and verify every instance.
 
-## 11. Quy trình tham khảo từ đầu đến cuối
+## 11. End-to-End Reference Workflow
 
-Một migration có kiểm soát có thể triển khai theo trình tự sau:
+A controlled migration can execute in the following sequence:
 
-1. Xác định lý do thay đổi, cấu hình embedding/chunking/schema mới và tiêu chí thành công.
-2. Tạo generation mới với namespace lưu trữ độc lập và manifest trạng thái `BUILDING`.
-3. Chốt snapshot `W0`, bắt đầu lưu giữ hoặc tiêu thụ sự kiện sau `W0`.
-4. Nạp snapshot theo batch, tạo embedding, ghi vector idempotent và lưu checkpoint.
-5. Phát lại cập nhật/xóa theo phiên bản cho đến khi thế hệ mới bắt kịp nguồn.
-6. Kiểm tra độ đầy đủ, metadata, phân quyền, chất lượng truy xuất và hiệu năng.
-7. Chuyển generation sang `READY`, chạy shadow query hoặc canary theo tỷ lệ nhỏ.
-8. Chuyển con trỏ active nguyên tử sau khi đạt ngưỡng; theo dõi riêng thế hệ mới.
-9. Giữ thế hệ cũ đồng bộ trong cửa sổ rollback; nếu có sự cố, đổi con trỏ về thế hệ cũ và xác nhận dữ liệu đã bắt kịp.
-10. Khi hết thời gian rollback và hệ thống ổn định, nghỉ hưu thế hệ cũ rồi xóa theo chính sách vòng đời dữ liệu.
+1. Define the reason for change, new embedding/chunking/schema configuration, and success criteria.
+2. Create a new generation with an independent storage namespace and a manifest in `BUILDING` status.
+3. Pin snapshot `W0` and begin retaining or consuming events after `W0`.
+4. Load the snapshot in batches, generate embeddings, write vectors idempotently, and save checkpoints.
+5. Replay versioned updates/deletes until the new generation catches up to the source.
+6. Verify completeness, metadata, permissions, retrieval quality, and performance.
+7. Move the generation to `READY`, running shadow queries or a small-percentage canary.
+8. Switch the active pointer atomically once thresholds pass; monitor the new generation separately.
+9. Keep the old generation synchronized during the rollback window; if issues arise, revert the pointer to the old generation and verify catch-up.
+10. Once the rollback window expires and stability is proven, retire the old generation and delete it per data lifecycle policy.
 
-Với Spring AI, `VectorStore` giúp ứng dụng dùng một giao diện chung cho các thao tác vector, còn việc triển khai nhiều thế hệ cần thêm manifest, snapshot/change capture, checkpoint, adapter ghi idempotent và bộ định tuyến theo generation. Khi các thành phần này được quản lý cùng nhau, việc thay đổi embedding model hoặc cấu trúc chỉ mục có thể diễn ra trong khi hệ thống vẫn phục vụ truy vấn, đồng thời giữ được đường quay lại có thể kiểm chứng.
+With Spring AI, `VectorStore` gives the application a unified interface for vector operations, while running multiple generations requires adding manifests, snapshot/change capture, checkpoints, idempotent write adapters, and generation-aware routing. When these components are coordinated together, changing embedding models or index structures can happen while the system continues serving queries, all while maintaining a verifiable path back.

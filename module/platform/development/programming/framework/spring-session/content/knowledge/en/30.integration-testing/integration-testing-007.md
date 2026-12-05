@@ -1,80 +1,80 @@
-# Xác nhận sự kiện tạo, xóa, hết hạn theo khả năng repository
+# Verifying Creation, Deletion, and Expiration Events According to Repository Capabilities
 
-Spring Session có các sự kiện vòng đời để ứng dụng phản ứng khi session được tạo, bị xóa hoặc hết hạn. Những event này có thể dùng để ghi audit, đóng WebSocket, thu hồi subscription, cập nhật thống kê hoặc dọn dữ liệu phụ trợ. Tuy nhiên, không phải mọi `SessionRepository` đều cung cấp cùng một tập event, cùng thời điểm phát hoặc cùng phạm vi phân phối. Một bài kiểm thử tích hợp đúng phải xác nhận những gì repository đang cấu hình thực sự cam kết, thay vì mặc định rằng mọi thao tác session đều phát event giống nhau.
+Spring Session provides lifecycle events so applications can react when a session is created, deleted, or expired. These events can be used for audit logging, closing WebSockets, revoking subscriptions, updating metrics, or cleaning up auxiliary data. However, not every `SessionRepository` provides the same set of events, the same emission timing, or the same distribution scope. A proper integration test must verify what the configured repository actually guarantees, rather than assuming every session operation emits identical events.
 
-Bài học này tập trung vào ba loại sự kiện:
+This lesson focuses on three event types:
 
-- `SessionCreatedEvent`: thông báo session được tạo theo semantics của repository.
-- `SessionDeletedEvent`: thông báo session bị xóa chủ động.
-- `SessionExpiredEvent`: thông báo repository phát hiện và xử lý session hết hạn.
+- `SessionCreatedEvent`: notifies that a session was created per repository semantics.
+- `SessionDeletedEvent`: notifies that a session was explicitly deleted.
+- `SessionExpiredEvent`: notifies that the repository detected and processed an expired session.
 
-`SessionDeletedEvent` và `SessionExpiredEvent` là các dạng session destroyed; listener chung có thể dùng `SessionDestroyedEvent` khi cần xử lý mọi kiểu kết thúc. Phần kiểm thử cần xác định event được phát ở node hiện tại hay được phân phối tới các node khác, event có thể trễ/lặp/mất trong tình huống nào, và liệu repository có hỗ trợ expiration event hay chỉ bảo đảm session hết hạn không còn được đọc.
+`SessionDeletedEvent` and `SessionExpiredEvent` are forms of session destruction; a shared listener can handle `SessionDestroyedEvent` when all termination types should be handled uniformly. Testing needs to establish whether events are emitted on the current node or distributed to other nodes, under what conditions events can be delayed/duplicated/lost, and whether the repository supports expiration events or only guarantees expired sessions can no longer be read.
 
-## 1. Event không phải là một phần giống nhau của mọi repository
+## 1. Events Are Not Identical Across All Repositories
 
-Spring Session cung cấp các abstraction session và event, nhưng mức hỗ trợ phụ thuộc implementation, cấu hình và phiên bản. Một custom repository có thể lưu, tìm và xóa session mà không publish bất kỳ lifecycle event nào. Một repository khác có thể publish event trong Spring ApplicationContext. Một implementation dựa trên Redis có thể dùng keyspace notification để phát hiện expiration. JDBC có thể dọn các row hết hạn bằng batch SQL mà không dựng lại từng session để phát một event cho từng row.
+Spring Session provides session and event abstractions, but support level depends on the implementation, configuration, and version. A custom repository can save, find, and delete sessions without publishing any lifecycle events. Another repository can publish events within the Spring `ApplicationContext`. A Redis-based implementation can use keyspace notifications to detect expiration. JDBC can clean up expired rows via batch SQL without hydrating individual sessions to emit one event per row.
 
-Vì vậy, trước khi viết assertion, xác định capability thực tế:
+Therefore, before writing assertions, determine the actual capabilities:
 
-| Capability | Câu hỏi phải trả lời |
+| Capability | Questions to answer |
 | --- | --- |
-| Created event | Event phát khi gọi `createSession()`, khi `save()` lần đầu hay tại thời điểm khác? |
-| Deleted event | `deleteById` hoặc invalidate có phát event sau khi xóa thành công không? |
-| Expired event | Repository phát hiện expiration bằng native TTL, keyspace notification, cleanup task hay cách khác? |
-| Local delivery | Listener trong ApplicationContext thực hiện thao tác có nhận event không? |
-| Distributed delivery | Các node khác có nhận được event không? |
-| Delivery guarantee | Event best effort, có thể lặp, có retry hay được lưu bền vững? |
-| Timing | Event phát đồng bộ, bất đồng bộ hay trễ theo chu kỳ cleanup? |
+| Created event | Does the event fire when `createSession()` is called, on the first `save()`, or at another time? |
+| Deleted event | Does `deleteById` or invalidation emit an event after successful deletion? |
+| Expired event | Does the repository detect expiration via native TTL, keyspace notifications, a cleanup task, or something else? |
+| Local delivery | Does a listener in the `ApplicationContext` performing the operation receive the event? |
+| Distributed delivery | Do other nodes receive the event? |
+| Delivery guarantee | Is delivery best effort, potentially duplicated, retried, or durably persisted? |
+| Timing | Does the event fire synchronously, asynchronously, or delayed until a cleanup cycle? |
 
-Không suy ra capability từ tên repository hoặc việc repository dùng chung Redis/JDBC. Ghi rõ implementation và cấu hình thực tế trong test profile. Nếu repository không cam kết một event, test không được ép nó phải phát event đó; hãy kiểm thử semantics session mà repository có hỗ trợ và ghi nhận event capability là không được cung cấp.
+Do not infer capabilities from the repository's name or the fact that it uses shared Redis/JDBC. Document the exact implementation and configuration in the test profile. If a repository does not guarantee a given event, tests must not force it to emit that event; test the session semantics the repository supports and record the event capability as unsupported.
 
-## 2. Phân biệt event với trạng thái session
+## 2. Distinguishing Events from Session State
 
-Event là thông báo về một thay đổi hoặc một thay đổi đã được phát hiện. Nó không thay thế việc kiểm tra trạng thái session trong repository.
+An event is a notification about a change or a detected change. It does not replace checking session state in the repository.
 
-| Điều cần xác minh | Bằng chứng chính |
+| What to verify | Primary evidence |
 | --- | --- |
-| Session đã được tạo và lưu | `findById(id)` đọc lại được session |
-| Session đã bị xóa | `findById(id)` không còn trả session sau delete |
-| Session đã hết hạn | Repository không còn trả session sau deadline |
-| Event created được phát | Listener nhận `SessionCreatedEvent` gắn với đúng ID |
-| Event deleted được phát | Listener nhận `SessionDeletedEvent` gắn với đúng ID |
-| Event expired được phát | Listener nhận `SessionExpiredEvent` gắn với đúng ID |
+| Session was created and saved | `findById(id)` reads back the session |
+| Session was deleted | `findById(id)` no longer returns the session after deletion |
+| Session expired | Repository no longer returns the session after the deadline |
+| Created event emitted | Listener receives `SessionCreatedEvent` bound to the right ID |
+| Deleted event emitted | Listener receives `SessionDeletedEvent` bound to the right ID |
+| Expired event emitted | Listener receives `SessionExpiredEvent` bound to the right ID |
 
-Một test chỉ xác nhận event đã tới listener nhưng không đọc lại repository có thể bỏ sót trường hợp event được phát sai thời điểm, trước khi storage commit hoặc cho nhầm session. Ngược lại, test xác nhận session đã bị xóa không chứng minh event đã được publish.
+A test that only checks an event reached a listener without reading back from the repository can miss cases where the event fires at the wrong time, before storage commits, or for the wrong session. Conversely, a test confirming a session was deleted does not prove an event was published.
 
-Hãy kiểm tra cả hai mặt: trạng thái repository và event stream. Event phải tương quan với đúng session ID, đúng loại thao tác và đúng thời điểm theo contract.
+Verify both sides: repository state and the event stream. Events must correlate with the right session ID, operation type, and timing per contract.
 
-## 3. Các event vòng đời của Spring Session
+## 3. Spring Session Lifecycle Events
 
-Spring Session định nghĩa các event phổ biến trong package `org.springframework.session.events`:
+Spring Session defines common events in the `org.springframework.session.events` package:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| `SessionCreatedEvent` | Session được tạo theo semantics của repository |
-| `SessionDeletedEvent` | Session bị xóa chủ động |
-| `SessionExpiredEvent` | Session hết hạn và được repository phát hiện/xử lý |
-| `SessionDestroyedEvent` | Event cha dùng để xử lý chung các kiểu session kết thúc |
+| `SessionCreatedEvent` | Session created per repository semantics |
+| `SessionDeletedEvent` | Session explicitly deleted |
+| `SessionExpiredEvent` | Session expired and detected/processed by the repository |
+| `SessionDestroyedEvent` | Parent event used for handling all session termination types generically |
 
-`SessionDestroyedEvent` thường là kiểu phù hợp khi một listener cần đóng tài nguyên phụ trợ sau mọi kiểu kết thúc. Nếu cần phân biệt logout/revoke với idle expiration, hãy xử lý các kiểu con hoặc ghi audit nghiệp vụ riêng.
+`SessionDestroyedEvent` is usually the right type when a listener needs to close auxiliary resources after any kind of termination. If you need to distinguish logout/revocation from idle expiration, handle the subtypes or record dedicated business audits.
 
-Không suy luận rằng `SessionDeletedEvent` luôn có nghĩa người dùng bấm nút logout. Session có thể bị xóa bởi quản trị viên, code nghiệp vụ, cleanup hoặc thao tác invalidate. Nếu cần actor, nguyên nhân và request ID, ghi audit tại nơi phát lệnh xóa thay vì suy ra từ lifecycle event.
+Do not assume `SessionDeletedEvent` always means the user clicked logout. A session can be deleted by an administrator, business code, cleanup, or an invalidation call. If you need the actor, reason, and request ID, log an audit entry where the deletion command is issued rather than inferring it from a lifecycle event.
 
-## 4. Xác định thời điểm phát event
+## 4. Identifying Event Emission Timing
 
-Thời điểm phát event là một phần của contract cần kiểm thử:
+Event emission timing is part of the contract to test:
 
-- Với created event, repository có thể phát khi session được persist lần đầu, không nhất thiết ngay lúc tạo object trong memory.
-- Với deleted event, event nên phản ánh thao tác xóa đã được chấp nhận theo semantics của repository. Không coi một request delete thất bại là xóa thành công.
-- Với expired event, repository phải phát hiện session đã hết hạn. Việc đặt TTL hôm nay không có nghĩa event expiration được phát ngay tại thời điểm cấu hình TTL.
-- Với cleanup theo lịch, event có thể trễ tới lần chạy cleanup tiếp theo.
-- Với Redis keyspace notification, event phụ thuộc Redis phát notification và listener nhận được notification.
+- For created events, a repository may emit when the session is first persisted, not necessarily when the object is constructed in memory.
+- For deleted events, the event should reflect a deletion accepted under repository semantics. Never treat a failed delete request as a successful deletion.
+- For expired events, the repository must detect that the session has expired. Setting a TTL today does not mean the expiration event fires at the moment the TTL is configured.
+- With scheduled cleanup, events may be delayed until the next cleanup run.
+- With Redis keyspace notifications, events depend on Redis emitting the notification and the listener receiving it.
 
-Không viết test đòi event xuất hiện tức thì nếu implementation cam kết xử lý bất đồng bộ hoặc theo chu kỳ. Dùng timeout có giới hạn và đặt ngưỡng theo SLA/cấu hình thực tế.
+Do not write tests requiring events to appear instantaneously if the implementation commits to asynchronous or periodic processing. Use bounded timeouts and set thresholds aligned with realistic SLAs/configurations.
 
-## 5. Chuẩn bị integration test với repository thật
+## 5. Preparing Integration Tests with a Real Repository
 
-Test event phải khởi động application context chứa repository và publisher thực tế. Ví dụ với Spring Boot:
+Event tests must boot an application context containing the real repository and publisher. Example with Spring Boot:
 
 ```java
 @SpringBootTest
@@ -88,20 +88,20 @@ class SessionLifecycleEventIntegrationTests {
 }
 ```
 
-Đây là khung minh họa; ứng dụng Servlet có thể dùng `SessionRepository` đồng bộ, còn WebFlux dùng `ReactiveSessionRepository`. Chọn đúng abstraction mà module đang kiểm thử. Nếu mục tiêu là xác nhận Redis/JDBC thật, cấu hình test phải trỏ tới storage test riêng và không thay repository bằng mock.
+This is an illustrative skeleton; Servlet applications can use the synchronous `SessionRepository`, while WebFlux uses `ReactiveSessionRepository`. Pick the abstraction your module is testing. If the goal is verifying real Redis/JDBC, the test configuration must point to dedicated test storage rather than replacing the repository with a mock.
 
-Trước khi chạy test, xác minh:
+Before running tests, verify:
 
-- Repository bean được nạp là implementation mong muốn.
-- Connection trỏ tới Redis/database dành riêng cho test.
-- Namespace hoặc schema được cô lập.
-- Event listener được đăng ký trong ApplicationContext.
-- Các cấu hình keyspace notification, cleanup scheduler hoặc message listener đã bật nếu event phụ thuộc chúng.
-- Không có profile test âm thầm thay repository thật bằng in-memory implementation.
+- The loaded repository bean is the intended implementation.
+- Connections point to a Redis/database instance dedicated to tests.
+- Namespaces or schemas are isolated.
+- Event listeners are registered in the `ApplicationContext`.
+- Keyspace notifications, cleanup schedulers, or message listeners are enabled if events depend on them.
+- No test profile silently swaps the real repository for an in-memory implementation.
 
-## 6. Thu thập event bằng listener trong test
+## 6. Collecting Events with a Listener in Tests
 
-Một probe có thể thu thập event theo loại và session ID. Cách này dùng được cho event đồng bộ và bất đồng bộ nếu test chờ có giới hạn:
+A probe can collect events by type and session ID. This works for both synchronous and asynchronous events if the test waits with a bounded timeout:
 
 ```java
 record ObservedSessionEvent(String type, String sessionId) {
@@ -155,19 +155,19 @@ class SessionEventProbe {
 }
 ```
 
-Đoạn code minh họa dùng Java record và event API của Spring Session. Nếu dự án dùng Java cũ hơn, thay record bằng class bất biến. Hãy đối chiếu method lấy Session của event với phiên bản thư viện đang dùng.
+This snippet uses Java `record` and Spring Session's event API. If the project targets an older Java version, replace the record with an immutable class. Match the event's `Session` accessor method to your library version.
 
-Listener trên chỉ đăng ký một handler cho `SessionDestroyedEvent`, sau đó phân loại event con bằng `instanceof`. Không đăng ký đồng thời handler cho cả event cha và event con rồi vô tình đếm cùng một event hai lần.
+The listener above registers only one handler for `SessionDestroyedEvent`, then classifies subtypes using `instanceof`. Do not register separate handlers for both the parent event and child events and accidentally double-count the same event.
 
-Có thể dùng `@RecordApplicationEvents` của Spring Test nếu phiên bản hỗ trợ. Probe riêng hữu ích khi cần chờ event async, tương quan session ID hoặc quan sát event được phát sau khi test bắt đầu.
+You can use Spring Test's `@RecordApplicationEvents` if your version supports it. A custom probe is useful when awaiting async events, correlating session IDs, or observing events emitted after the test begins.
 
-Không log session ID trong CI output. Probe giữ ID trong memory để assertion; log chỉ nên dùng event type, correlation ID giả lập và số lượng event.
+Do not log session IDs in CI output. The probe holds IDs in memory for assertions; logs should include only event types, synthetic correlation IDs, and event counts.
 
-## 7. Chờ event bất đồng bộ có timeout
+## 7. Awaiting Asynchronous Events with a Timeout
 
-Một số event được phát trong cùng thread, số khác đến qua listener container, Redis Pub/Sub hoặc broker. Không dùng `Thread.sleep` cố định rồi giả định event đã tới.
+Some events fire on the same thread, while others arrive via a listener container, Redis Pub/Sub, or a broker. Never use a fixed `Thread.sleep` and assume the event has arrived.
 
-Với Awaitility:
+With Awaitility:
 
 ```java
 await()
@@ -177,21 +177,21 @@ await()
                         .isTrue());
 ```
 
-Timeout 5 giây chỉ là giá trị minh họa. Chọn thời gian phù hợp với môi trường CI và SLA của repository. Nếu event không đến, assertion phải thất bại với thông tin loại event, session fixture và implementation đang kiểm thử, nhưng không in session ID bí mật.
+The 5-second timeout is illustrative. Choose a duration suited to your CI environment and repository SLA. If the event does not arrive, the assertion should fail with the event type, test fixture identifier, and implementation under test, without printing secret session IDs.
 
-Đối với event có thể đến trễ theo cleanup schedule, dùng deadline dài hơn hoặc kích hoạt cleanup task theo cơ chế test được hỗ trợ. Không tăng timeout vô hạn để che việc event listener chưa được cấu hình.
+For events delayed by a cleanup schedule, use a longer deadline or trigger the cleanup task via a supported test hook. Do not raise timeouts indefinitely to mask an unconfigured event listener.
 
-## 8. Kiểm thử SessionCreatedEvent
+## 8. Testing `SessionCreatedEvent`
 
-Test created event cần chứng minh:
+Created event tests must demonstrate:
 
-1. Repository tạo và lưu một session mới theo contract.
-2. Session có thể được đọc lại bằng ID.
-3. Event created được listener nhận nếu repository cam kết hỗ trợ.
-4. Event gắn với đúng session ID.
-5. Event không bị phát lặp ngoài guarantee đã công bố.
+1. The repository creates and saves a new session per contract.
+2. The session can be read back by ID.
+3. The created event is received by the listener if the repository commits to supporting it.
+4. The event carries the right session ID.
+5. Events are not emitted redundantly beyond published guarantees.
 
-Ví dụ với repository reactive:
+Example with a reactive repository:
 
 ```java
 Mono<String> createAndPersistSession() {
@@ -222,20 +222,20 @@ void publishesCreatedEventForPersistedSession() {
 }
 ```
 
-Ví dụ dùng `block()` tại ranh giới test để lấy ID cho các assertion tiếp theo. Trong test reactive thuần, có thể giữ toàn bộ flow trong `Mono` và dùng `StepVerifier`; không đưa `block()` vào production reactive chain.
+This example calls `block()` at the test boundary to obtain the ID for subsequent assertions. In pure reactive tests, you can keep the entire flow in `Mono` using `StepVerifier`; never put `block()` into a production reactive chain.
 
-Điểm cần xác nhận theo repository:
+Points to verify per repository:
 
-- Created event phát khi `createSession()` hay khi session được lưu lần đầu?
-- `save()` nhiều lần có phát thêm created event không?
-- Nếu save thất bại, repository có tránh phát event created như thể persist thành công không?
-- Nếu session được tạo nhưng chưa từng được persist, implementation có coi đó là created event hay không?
+- Does the created event fire on `createSession()` or when the session is first saved?
+- Do repeated `save()` calls emit additional created events?
+- If `save()` fails, does the repository avoid emitting a created event as if persistence succeeded?
+- If a session is created but never persisted, does the implementation treat that as a created event?
 
-Không assert một thời điểm cụ thể nếu repository không cam kết. Ghi rõ trigger được hỗ trợ trong test name và tài liệu.
+Do not assert a specific timing unless the repository guarantees it. Document the supported trigger in the test name and documentation.
 
-## 9. Kiểm thử SessionDeletedEvent
+## 9. Testing `SessionDeletedEvent`
 
-Deleted event thường liên quan thao tác xóa chủ động như `deleteById`, invalidate hoặc logout. Test nên kiểm tra trạng thái sau delete và event tương ứng:
+Deleted events typically relate to explicit removal operations such as `deleteById`, invalidation, or logout. Tests should verify both post-delete state and the corresponding event:
 
 ```java
 @Test
@@ -255,27 +255,27 @@ void publishesDeletedEventAfterSuccessfulDelete() {
 }
 ```
 
-Đây là khung cho reactive repository. Với repository đồng bộ, gọi `deleteById` trực tiếp và xác minh `findById` trả `null`.
+This is a reactive repository template. For synchronous repositories, call `deleteById` directly and verify `findById` returns `null`.
 
-Các trường hợp bổ sung:
+Additional cases:
 
-- Delete thành công phải làm session không còn được đọc.
-- Delete lỗi không được bị ghi nhận như delete thành công.
-- Delete một ID không tồn tại có thể không phát event; hãy theo contract cụ thể.
-- Delete lặp phải an toàn. Có phát event cho mỗi lần gọi hay chỉ cho lần chuyển trạng thái đầu tiên là quyết định implementation cần công bố.
-- Logout HTTP phải được kiểm tra qua filter/security integration nếu cần chứng minh đường logout thực tế gọi đúng repository.
+- A successful delete must prevent the session from being read again.
+- A failed delete must not be reported as a successful deletion.
+- Deleting a nonexistent ID may not emit an event; follow the specific contract.
+- Repeated deletes must be safe. Whether each call emits an event or only the first state transition does is an implementation decision that should be documented.
+- HTTP logout must be tested through filter/security integration when proving the actual logout path invokes the right repository.
 
-Không chỉ xóa cookie ở client rồi kết luận session đã bị xóa khỏi storage. Cookie hết hạn là hành vi phía browser; `SessionDeletedEvent` và repository state là bằng chứng phía server.
+Do not merely clear the client cookie and conclude the session was deleted from storage. Cookie expiration is browser-side behavior; `SessionDeletedEvent` and repository state are server-side evidence.
 
-## 10. Kiểm thử SessionExpiredEvent
+## 10. Testing `SessionExpiredEvent`
 
-Expired event thường khó kiểm thử hơn vì repository cần phát hiện expiration. Test cần phân biệt:
+Expired events are usually harder to test because the repository must detect expiration. Tests need to distinguish:
 
-- Session đã hết hạn về mặt logic.
-- Key/row đã bị xóa vật lý.
-- Event expiration đã được phát.
+- The session has logically expired.
+- The key/row was physically deleted.
+- The expiration event was emitted.
 
-Ví dụ với repository cho phép đặt idle interval ngắn:
+Example with a repository allowing a short idle interval:
 
 ```java
 @Test
@@ -295,156 +295,156 @@ void publishesExpiredEventWhenRepositorySupportsExpirationEvents() {
 }
 ```
 
-Đây là pseudocode cho helper tạo session và polling. Trong implementation thực tế, có thể dùng một polling helper reactive để chờ `Mono.hasElement()` hoàn tất mà không tạo subscription rời. Điều quan trọng là không coi event là bằng chứng duy nhất của expiration.
+This is pseudocode for the session creation and polling helpers. In actual implementations, you can use a reactive polling helper to wait for `Mono.hasElement()` to complete without creating stray subscriptions. The key point is never treating the event as the sole evidence of expiration.
 
-Không phải mọi repository đều phát `SessionExpiredEvent`. Nếu implementation chỉ bảo đảm `findById` không trả session sau deadline và cleanup job xóa dữ liệu, test cần xác minh hai khả năng đó, không ép event không được hỗ trợ.
+Not every repository emits `SessionExpiredEvent`. If an implementation only guarantees `findById` does not return the session after the deadline and a cleanup job removes data, tests should verify those two capabilities instead of demanding an unsupported event.
 
-## 11. Redis: keyspace notification và event expiration
+## 11. Redis: Keyspace Notifications and Expiration Events
 
-Một số repository Spring Session Redis, đặc biệt implementation có index và event support, dựa vào Redis keyspace notifications để phát hiện key hết hạn hoặc bị xóa. Vì vậy, expiration event phụ thuộc cấu hình Redis và listener container.
+Some Spring Session Redis repositories, especially implementations with index and event support, rely on Redis keyspace notifications to detect expired or deleted keys. Therefore, expiration events depend on Redis configuration and the listener container.
 
-Các điểm phải xác minh:
+Items to verify:
 
-- Redis cho phép và bật nhóm keyspace/keyevent notification mà phiên bản Spring Session yêu cầu.
-- `RedisMessageListenerContainer` hoặc thành phần listener tương ứng đã khởi động.
-- Ứng dụng subscribe đúng channel và database/namespace.
-- Managed Redis không chặn cấu hình notification cần thiết.
-- Notification đến được instance đang có listener.
-- Nếu repository dùng shadow/phantom key để giữ metadata cho event, TTL của key phụ trợ và cleanup được cấu hình đúng.
+- Redis permits and enables the keyspace/keyevent notification group required by your Spring Session version.
+- `RedisMessageListenerContainer` or the corresponding listener component has started.
+- The application subscribes to the correct channel and database/namespace.
+- Managed Redis does not block the required notification configuration.
+- Notifications reach an instance running the listener.
+- If the repository uses shadow/phantom keys to retain metadata for events, auxiliary key TTLs and cleanup are configured properly.
 
-Trong một số cấu hình, giá trị notification tương tự `Egx` được dùng để bật keyevent cùng event generic/expired. Đừng chép cứng giá trị này mà không kiểm tra tài liệu phiên bản Spring Session và Redis đang triển khai; yêu cầu chính xác phụ thuộc implementation.
+In some setups, a notification setting like `Egx` is used to enable keyevent notifications for generic/expired events. Do not copy this value blindly without checking the documentation for your deployed Spring Session and Redis versions; exact requirements depend on the implementation.
 
-Redis expiration không nhất thiết phát notification đúng thời điểm TTL chạm 0. Redis có thể xử lý expiration sau đó, và event listener có thể nhận trễ hơn nữa. Test cần dùng polling có timeout thay vì đòi event xuất hiện tức thì.
+Redis expiration does not necessarily emit notifications at the exact instant TTL hits `0`. Redis may process expiration afterward, and the event listener may receive it even later. Tests must use polling with a timeout rather than expecting immediate delivery.
 
-Nếu notification bị tắt, session vẫn có thể hết hạn và không còn đọc được, nhưng event listener không nhận `SessionExpiredEvent`. Đây là khác biệt giữa session semantics và event capability.
+If notifications are disabled, sessions can still expire and become unreadable, while event listeners will not receive `SessionExpiredEvent`. That is the distinction between session semantics and event capabilities.
 
-## 12. JDBC: cleanup row và khả năng phát event
+## 12. JDBC: Row Cleanup and Event Emission Capabilities
 
-Với JDBC, repository có thể lưu expiration time trong bảng session và dùng tác vụ cleanup để xóa row đã hết hạn. Một batch SQL xóa nhiều row có thể không tải từng session lên memory; do đó implementation không nhất thiết có đủ dữ liệu để phát một `SessionExpiredEvent` cho từng row.
+With JDBC, the repository can store expiration timestamps in the session table and use a cleanup task to delete expired rows. A batch SQL statement deleting many rows may not load every session into memory; therefore, the implementation does not necessarily have enough data to emit a `SessionExpiredEvent` per row.
 
-Khi kiểm thử JDBC:
+When testing JDBC:
 
-1. Tạo session với expiration time có thể kiểm soát.
-2. Xác nhận session được đọc trước deadline.
-3. Đưa thời gian hết hạn qua deadline hoặc dùng fixture/clock hỗ trợ.
-4. Xác nhận repository từ chối session đã hết hạn.
-5. Chạy cleanup task theo cơ chế thật.
-6. Xác nhận row hết hạn được dọn.
-7. Chỉ assert `SessionExpiredEvent` nếu repository cụ thể cam kết publish event đó.
+1. Create a session with a controllable expiration time.
+2. Confirm the session is readable before the deadline.
+3. Advance past the deadline or use a supporting test fixture/clock.
+4. Confirm the repository rejects the expired session.
+5. Run the cleanup task using the real mechanism.
+6. Confirm expired rows are cleaned up.
+7. Assert `SessionExpiredEvent` only if that specific repository guarantees publishing it.
 
-Nếu yêu cầu nghiệp vụ cần event cho mỗi session hết hạn nhưng repository JDBC hiện tại chỉ xóa batch mà không publish event, cần bổ sung cơ chế có chủ đích: query candidate trước khi delete, phát event sau commit, hoặc ghi outbox trong cùng transaction. Không thể suy ra event đã được phát chỉ từ việc row biến mất.
+If business requirements demand an event for every expired session while the current JDBC repository only runs batch deletes without publishing events, add a deliberate mechanism: query candidates before deletion, publish events post-commit, or write to an outbox in the same transaction. You cannot infer that an event was emitted solely because a row disappeared.
 
-Với custom JDBC repository, kiểm tra transaction boundary. Nếu event được publish trước khi transaction commit rồi transaction rollback, consumer có thể xử lý một expiration chưa xảy ra. Nếu publish sau commit nhưng process crash trước publish, event có thể mất. Transactional outbox là lựa chọn khi cần delivery bền vững.
+With custom JDBC repositories, inspect transaction boundaries. If an event is published before transaction commit and the transaction rolls back, consumers could process an expiration that never happened. If published after commit and the process crashes before publishing, the event can be lost. A transactional outbox is an option when durable delivery is required.
 
-## 13. Local event và distributed event
+## 13. Local Events vs. Distributed Events
 
-Spring `ApplicationEventPublisher` phát event trong ApplicationContext hiện tại. Điều này không tự động broadcast event tới các JVM khác.
+Spring's `ApplicationEventPublisher` dispatches events within the current `ApplicationContext`. This does not automatically broadcast events to other JVMs.
 
-Ví dụ:
+Example:
 
-- Node A xử lý logout và xóa session.
-- A phát `SessionDeletedEvent` trong context của A.
-- Listener local trên A nhận event.
-- Listener trên B không tự nhận event chỉ vì B dùng cùng Redis hoặc database.
+- Node A handles logout and deletes the session.
+- A emits `SessionDeletedEvent` within A's context.
+- A local listener on A receives the event.
+- A listener on B does not automatically receive the event merely because B uses the same Redis or database.
 
-Một số repository có cơ chế gửi message qua Redis hoặc broker để node khác cũng nhận được event. Không được mặc định capability đó tồn tại cho mọi implementation.
+Some repositories have mechanisms to send messages via Redis or a broker so other nodes receive events as well. Never assume that capability exists across every implementation.
 
-Nếu ứng dụng cần đóng WebSocket hoặc thu hồi tài nguyên nằm trên node khác, kiểm thử riêng:
+If the application needs to close WebSockets or revoke resources residing on another node, test that specifically:
 
-1. Khởi động hai application context A và B.
-2. Đảm bảo hai context dùng cùng repository và cấu hình event.
-3. Tạo session qua A.
-4. Xóa session qua B.
-5. Xác nhận event đến đúng listener/node theo guarantee đã công bố.
-6. Kiểm tra duplicate, retry và node disconnect.
+1. Start two application contexts, A and B.
+2. Ensure both contexts use the same repository and event configuration.
+3. Create the session through A.
+4. Delete the session through B.
+5. Verify the event reaches the right listener/node per published guarantees.
+6. Test duplicates, retries, and node disconnects.
 
-Nếu chỉ có local event, bài test phải ghi nhận phạm vi local. Nếu cần distributed event, bổ sung broker, outbox hoặc command routing; shared storage không thay thế event bus.
+If only local events exist, the test must document that local scope. If distributed events are required, add a broker, outbox, or command routing; shared storage does not replace an event bus.
 
-## 14. Event có thể trễ, lặp hoặc mất
+## 14. Events Can Be Delayed, Duplicated, or Lost
 
-Event pipeline có thể chịu các failure mode:
+Event pipelines are subject to several failure modes:
 
-- Redis keyspace notification bị tắt hoặc listener mất kết nối.
-- Cleanup task chạy theo lịch nên phát event trễ.
-- Process dừng sau khi storage commit nhưng trước khi publish.
-- Broker retry khiến consumer nhận duplicate.
-- Node mất mạng trong lúc subscribe.
-- Hai worker xử lý cùng một expiration candidate.
+- Redis keyspace notifications are disabled or the listener disconnects.
+- A scheduled cleanup task runs periodically and emits events late.
+- A process crashes after storage commit but before publishing.
+- Broker retries cause consumers to receive duplicates.
+- A node loses network connectivity while subscribed.
+- Two workers process the same expiration candidate.
 
-Test cần xác định guarantee thực tế:
+Tests should establish the actual guarantees:
 
-| Guarantee | Cách kiểm thử |
+| Guarantee | How to test |
 | --- | --- |
-| Best effort local | Xác nhận listener local nhận event trong điều kiện bình thường; không hứa durable delivery |
-| At-least-once | Mô phỏng retry/duplicate và xác nhận consumer idempotent |
-| Durable outbox | Crash/restart publisher và xác nhận outbox được gửi lại |
-| Distributed broadcast | Hai node cùng nhận event theo topology được hỗ trợ |
-| No event support | Xác nhận state/cleanup semantics; không đòi lifecycle event |
+| Best-effort local | Confirm local listeners receive events under normal conditions; no durable delivery promised |
+| At-least-once | Simulate retries/duplicates and verify consumers are idempotent |
+| Durable outbox | Crash/restart the publisher and confirm outbox records are resent |
+| Distributed broadcast | Both nodes receive the event under the supported topology |
+| No event support | Verify state/cleanup semantics; do not require lifecycle events |
 
-Không viết assertion exactly-once chỉ vì test chạy một lần không thấy duplicate. Exactly-once end-to-end cần bảo đảm xuyên storage, broker và consumer; thông thường consumer vẫn phải idempotent.
+Do not assert exactly-once semantics just because a single test run showed no duplicates. End-to-end exactly-once requires coordination across storage, broker, and consumer; typically consumers still need to be idempotent.
 
-## 15. Kiểm tra event gắn đúng session
+## 15. Verifying Events Target the Right Session
 
-Trong môi trường test song song, có nhiều session được tạo và xóa cùng lúc. Chỉ kiểm tra số event tổng thể có thể khiến event của session A vô tình làm test session B pass.
+In parallel test runs, many sessions are created and deleted simultaneously. Checking only the total event count can allow an event from session A to make session B's test pass by accident.
 
-Mỗi test nên:
+Each test should:
 
-- Tạo session ID riêng.
-- Ghi một marker không nhạy cảm để tìm fixture khi cần.
-- Lọc event theo session ID.
-- Không dùng principal thật hoặc session ID cố định.
-- Dọn fixture trong teardown.
-- Dùng namespace test riêng nếu repository hỗ trợ.
+- Generate its own unique session ID.
+- Write a non-sensitive marker to identify the fixture when needed.
+- Filter events by session ID.
+- Avoid real principals or fixed session IDs.
+- Clean up fixtures during teardown.
+- Use a dedicated test namespace if the repository supports it.
 
-Nếu event mang session snapshot, chỉ đọc trường cần thiết như ID hoặc marker. Không assert toàn bộ attribute map nếu repository không cam kết event giữ snapshot đầy đủ.
+If an event carries a session snapshot, read only the fields you need, such as the ID or marker. Do not assert the entire attribute map unless the repository commits to preserving full snapshots in events.
 
-Event của một session không được làm listener xóa resource thuộc session khác. Với event broker, dùng event key hoặc partition key phù hợp để consumer định tuyến chính xác.
+An event for one session must never cause a listener to delete resources belonging to another session. With an event broker, use appropriate event keys or partition keys so consumers route accurately.
 
-## 16. Kiểm thử event không được phát khi thao tác thất bại
+## 16. Testing That Events Are Not Emitted When Operations Fail
 
-Ngoài happy path, test failure path:
+In addition to the happy path, test failure paths:
 
-- Save session thất bại: không phát created event như thể session đã persist thành công, nếu contract quy định event sau persistence.
-- Delete thất bại: không phát deleted event như thể trạng thái đã xóa.
-- Cleanup transaction rollback: không phát expired event xác nhận một row đã xóa.
-- Listener/broker lỗi: phân biệt lỗi publish với lỗi storage; không rollback session nếu storage đã commit trừ khi có transaction chung.
+- Saving a session fails: do not emit a created event as if persistence succeeded, if the contract specifies post-persistence events.
+- Deleting fails: do not emit a deleted event indicating removal.
+- Cleanup transaction rolls back: do not emit an expired event confirming a row was deleted.
+- Listener/broker fails: separate publish failures from storage failures; do not roll back the session if storage already committed unless they share a transaction.
 
-Để tạo lỗi, dùng test double ở tầng storage, fault proxy hoặc test database/Redis riêng. Không tắt Redis dùng chung hoặc gây lỗi trên môi trường ngoài test.
+To inject failures, use storage-layer test doubles, a fault proxy, or a dedicated test database/Redis. Never shut down a shared Redis instance or inject faults into non-test environments.
 
-Nếu event được publish trước commit theo thiết kế, phải ghi rõ semantics và kiểm thử consumer có thể thấy trạng thái chưa commit hay không. Với event biểu thị trạng thái đã hoàn tất, publish sau commit hoặc dùng outbox thường dễ suy luận hơn.
+If an event is published before commit by design, document the semantics clearly and test whether consumers can observe uncommitted state. For events representing completed state, publishing post-commit or using an outbox is usually easier to reason about.
 
-## 17. Event listener phải idempotent
+## 17. Event Listeners Must Be Idempotent
 
-Listener có thể nhận event trùng hoặc event đến sau khi resource đã được dọn. Ví dụ, hai notification cùng báo một session hết hạn, hoặc logout xóa session trước khi WebSocket disconnect event đến.
+Listeners can receive duplicate events or events arriving after the resource has already been cleaned up. For example, two notifications might report the same session expiring, or logout might remove a session before a WebSocket disconnect event arrives.
 
-Listener nên:
+Listeners should:
 
-- Chấp nhận session/resource đã không còn tồn tại.
-- Có thể xử lý cùng event nhiều lần mà không gây lỗi nghiệp vụ.
-- Không xóa resource thuộc session khác.
-- Dùng idempotency key nếu event đi qua broker.
-- Ghi nhận lỗi cleanup để retry theo chính sách.
-- Không giữ lock dài trong khi gọi dịch vụ ngoài.
+- Tolerate the session/resource no longer existing.
+- Handle the same event multiple times without causing business errors.
+- Never delete resources belonging to another session.
+- Use an idempotency key if events travel through a broker.
+- Record cleanup errors for retry according to policy.
+- Avoid holding long locks while calling external services.
 
-Không dùng event listener làm nơi duy nhất thực hiện một side effect quan trọng mà không có retry hoặc reconciliation. Nếu event bị mất có thể gây rò rỉ resource, cần cleanup định kỳ hoặc outbox.
+Do not rely on an event listener as the sole place executing a critical side effect without retries or reconciliation. If a lost event can leak resources, add periodic cleanup or an outbox.
 
-## 18. Không nhầm lifecycle event với audit nghiệp vụ
+## 18. Do Not Confuse Lifecycle Events with Business Audits
 
-Lifecycle event trả lời “session đã được tạo/xóa/hết hạn theo repository”. Nó không nhất thiết trả lời:
+Lifecycle events answer "the session was created/deleted/expired according to the repository." They do not necessarily answer:
 
-- Ai yêu cầu xóa session?
-- Vì sao session bị thu hồi?
-- Người dùng tự logout hay admin revoke?
-- Request nào gây thay đổi?
-- Việc xóa có liên quan đổi mật khẩu, khóa tài khoản hay phát hiện gian lận?
+- Who requested deleting the session?
+- Why was the session revoked?
+- Did the user log out themselves or did an admin revoke it?
+- Which request triggered the change?
+- Was the deletion tied to a password change, account lock, or fraud detection?
 
-Nếu cần audit, ghi một bản ghi nghiệp vụ riêng tại use case tương ứng, với actor, reason, timestamp và correlation ID. Event lifecycle có thể kích hoạt audit consumer, nhưng không nên suy ra actor/reason từ một event chỉ mang session.
+When auditing is required, write a dedicated business audit record at the corresponding use case, including actor, reason, timestamp, and correlation ID. Lifecycle events can trigger an audit consumer, but you should not try to infer actor/reason from an event carrying only the session.
 
-Không đưa toàn bộ `SecurityContext`, access token, refresh token hoặc session attributes nhạy cảm vào event. Chỉ phát metadata tối thiểu mà consumer cần.
+Never put the entire `SecurityContext`, access tokens, refresh tokens, or sensitive session attributes into events. Emit only the minimal metadata consumers need.
 
-## 19. Test với Spring Test ApplicationEvents
+## 19. Testing with Spring Test `ApplicationEvents`
 
-Spring Test có hỗ trợ ghi nhận application events trong một số phiên bản:
+Spring Test supports recording application events in supported versions:
 
 ```java
 @SpringBootTest
@@ -456,7 +456,7 @@ class SessionEventTests {
 
     @Test
     void recordsCreatedEvent() {
-        // Tạo và persist session bằng repository thật.
+        // Create and persist a session using the real repository.
 
         long count = applicationEvents
                 .stream(SessionCreatedEvent.class)
@@ -467,70 +467,70 @@ class SessionEventTests {
 }
 ```
 
-Đây là mẫu khi phiên bản Spring Test hỗ trợ `@RecordApplicationEvents`. Cần lọc event theo session ID hoặc fixture marker để tránh test khác trong cùng context làm tăng count. Nếu event đến bất đồng bộ sau khi method test kết thúc, recorder có thể không phản ánh event theo cách mong muốn; khi đó dùng listener probe có timeout và đồng bộ lifecycle rõ ràng.
+This pattern applies when your Spring Test version supports `@RecordApplicationEvents`. Filter events by session ID or fixture marker so other tests sharing the context do not inflate the count. If events arrive asynchronously after the test method finishes, the recorder may not capture them as expected; in that case, use a listener probe with a timeout and explicit lifecycle synchronization.
 
-Với event distributed qua broker, `ApplicationEvents` chỉ ghi event được publish trong context đang được recorder theo dõi. Nó không chứng minh message đã đến node khác. Dùng integration test broker/consumer cho phạm vi đó.
+For events distributed via a broker, `ApplicationEvents` only records events published inside the context watched by the recorder. It does not prove messages reached another node. Use broker/consumer integration tests for that scope.
 
-## 20. Ma trận test theo repository
+## 20. Test Matrix by Repository
 
-Không nên dùng một bộ assertion giống nhau cho mọi repository. Chọn test theo capability:
+Do not apply the exact same set of assertions to every repository. Tailor tests to capabilities:
 
-| Repository/configuration | Created | Deleted | Expired | Phần cần kiểm tra thêm |
+| Repository/configuration | Created | Deleted | Expired | Additional areas to test |
 | --- | --- | --- | --- | --- |
-| Custom in-memory repository | Theo implementation | Theo implementation | Chỉ nếu có expiration detector | Clock và cleanup semantics |
-| Redis repository có event support | Theo implementation | Theo implementation | Có thể phụ thuộc keyspace notification | Redis config, listener container, event delay |
-| JDBC repository dùng batch cleanup | Theo implementation | Theo implementation | Có thể không phát per-session event | Cleanup SQL, transaction, outbox nếu cần |
-| Custom repository có outbox | Theo outbox contract | Theo outbox contract | Theo expiration worker | Retry, duplicate, crash recovery |
+| Custom in-memory repository | Per implementation | Per implementation | Only if an expiration detector exists | Clock and cleanup semantics |
+| Redis repository with event support | Per implementation | Per implementation | May depend on keyspace notifications | Redis config, listener container, event delay |
+| JDBC repository using batch cleanup | Per implementation | Per implementation | May not emit per-session events | Cleanup SQL, transactions, outbox if needed |
+| Custom repository with outbox | Per outbox contract | Per outbox contract | Per expiration worker | Retries, duplicates, crash recovery |
 
-Bảng này là khung phân tích, không phải tuyên bố mọi implementation cùng loại đều có đúng capability giống nhau. Xác minh API/version/config thực tế và ghi kết quả vào test suite.
+This table is an analytical framework, not a claim that every implementation of a given type shares identical capabilities. Verify the actual API/version/configuration and document the results in the test suite.
 
-## 21. Những lỗi kiểm thử thường gặp
+## 21. Common Testing Pitfalls
 
-- **Giả định mọi repository đều phát ba event:** abstraction repository không đồng nghĩa mọi implementation có cùng event publisher.
-- **Chỉ kiểm tra event count:** event có thể thuộc session khác.
-- **Không kiểm tra repository state:** event có thể được phát trước commit hoặc sai thao tác.
-- **Dùng sleep cố định:** event async hoặc cleanup theo lịch có thể đến trễ hơn.
-- **Nhầm local event với distributed event:** listener ở node khác không tự nhận application event.
-- **Giả định Redis TTL phát event ngay lập tức:** expiration notification có thể trễ và phụ thuộc cấu hình.
-- **Giả định JDBC batch delete phát event cho từng row:** câu lệnh xóa hàng loạt không tự tạo event nghiệp vụ.
-- **Assert event khi repository không hỗ trợ:** test phản ánh giả định sai thay vì contract.
-- **Không test failure path:** event có thể được phát dù save/delete rollback.
-- **Không xử lý duplicate:** listener có thể chạy side effect nhiều lần.
-- **Đưa session ID vào log:** làm lộ định danh nhạy cảm trong CI.
-- **Dùng cùng session fixture giữa test song song:** event của test khác làm assertion pass sai.
+- **Assuming every repository emits all three events:** a repository abstraction does not mean every implementation ships the same event publisher.
+- **Checking only event counts:** an event may belong to a different session.
+- **Ignoring repository state:** an event may have fired before commit or for the wrong operation.
+- **Using fixed sleeps:** async events or scheduled cleanup can arrive later.
+- **Confusing local events with distributed events:** listeners on another node do not automatically receive local application events.
+- **Assuming Redis TTL fires events immediately:** expiration notifications can lag and depend on configuration.
+- **Assuming JDBC batch deletes emit per-row events:** bulk delete statements do not automatically generate business events.
+- **Asserting events when the repository does not support them:** tests end up reflecting false assumptions rather than the contract.
+- **Skipping failure-path tests:** events may still fire despite a save/delete rollback.
+- **Ignoring duplicates:** listeners may execute side effects multiple times.
+- **Logging session IDs:** leaks sensitive identifiers in CI output.
+- **Sharing session fixtures across parallel tests:** another test's events make assertions pass erroneously.
 
-## 22. Checklist trước khi merge
+## 22. Pre-Merge Checklist
 
-- [ ] Đã xác định implementation và phiên bản repository thực tế.
-- [ ] Đã ghi rõ repository hỗ trợ event created, deleted và expired nào.
-- [ ] Đã xác định trigger và thời điểm phát từng event.
-- [ ] Test dùng storage thật dành riêng cho test khi cần xác minh Redis/JDBC.
-- [ ] Event probe lọc theo đúng session ID.
-- [ ] Created test xác nhận session đã persist và đọc lại được.
-- [ ] Deleted test xác nhận session không còn đọc được sau delete.
-- [ ] Expired test xác nhận session không còn hợp lệ sau deadline.
-- [ ] Chỉ assert expired event khi repository thực sự cam kết hỗ trợ.
-- [ ] Redis keyspace notifications/listener được cấu hình nếu implementation cần.
-- [ ] JDBC cleanup và event publication được kiểm tra riêng.
-- [ ] Event bất đồng bộ được chờ bằng timeout có giới hạn.
-- [ ] Có test thao tác thất bại và rollback không phát event thành công giả.
-- [ ] Có test duplicate/idempotency nếu delivery có thể lặp.
-- [ ] Phân biệt local và distributed event; test đúng phạm vi cam kết.
-- [ ] Không log session ID, cookie, token hoặc toàn bộ session attributes.
+- [ ] Identified the actual repository implementation and version.
+- [ ] Documented which created, deleted, and expired events the repository supports.
+- [ ] Identified the trigger and emission timing for each event.
+- [ ] Tests use dedicated real test storage when verifying Redis/JDBC.
+- [ ] Event probes filter by the exact session ID.
+- [ ] Created tests confirm the session persisted and can be read back.
+- [ ] Deleted tests confirm the session is unreadable after deletion.
+- [ ] Expired tests confirm the session is invalid after the deadline.
+- [ ] Expired events are asserted only when the repository actually guarantees support.
+- [ ] Redis keyspace notifications/listeners are configured if required by the implementation.
+- [ ] JDBC cleanup and event publication are tested separately.
+- [ ] Asynchronous events are awaited with a bounded timeout.
+- [ ] Failure and rollback paths are tested to ensure false success events are not emitted.
+- [ ] Duplicate/idempotency tests exist if delivery can repeat.
+- [ ] Local vs. distributed events are distinguished and tested within guaranteed scope.
+- [ ] Session IDs, cookies, tokens, and full session attributes are never logged.
 
-## 23. Tự kiểm tra kiến thức
+## 23. Knowledge Self-Check
 
-Bạn đã nắm được bài học nếu có thể trả lời:
+You have mastered this lesson if you can answer:
 
-- Vì sao không thể mặc định mọi `SessionRepository` phát `SessionCreatedEvent`, `SessionDeletedEvent` và `SessionExpiredEvent`?
-- `SessionDestroyedEvent` giúp gom xử lý những trường hợp nào?
-- Vì sao test event cần kiểm tra cả repository state và session ID trong event?
-- Event created có thể phát ở thời điểm nào trong lifecycle tạo/lưu session?
-- Vì sao Redis expiration notification có thể đến trễ hoặc không đến?
-- Vì sao JDBC batch cleanup không đồng nghĩa có event expiration cho từng session?
-- `ApplicationEventPublisher` khác distributed event bus như thế nào?
-- Khi nào cần outbox để bảo đảm event không mất sau commit?
-- Vì sao event listener phải idempotent?
-- Làm thế nào test một repository không hỗ trợ expiration event mà vẫn xác nhận session hết hạn đúng?
+- Why can you not assume every `SessionRepository` emits `SessionCreatedEvent`, `SessionDeletedEvent`, and `SessionExpiredEvent`?
+- Which cases does `SessionDestroyedEvent` consolidate?
+- Why must event tests verify both repository state and the session ID inside the event?
+- At what points in the create/save lifecycle might a created event fire?
+- Why might Redis expiration notifications arrive late or not arrive at all?
+- Why does JDBC batch cleanup not imply per-session expiration events?
+- How does `ApplicationEventPublisher` differ from a distributed event bus?
+- When is an outbox needed to guarantee events are not lost after commit?
+- Why must event listeners be idempotent?
+- How do you test a repository that does not support expiration events while still verifying sessions expire properly?
 
-Kiểm thử lifecycle event phải bắt đầu từ capability thật của repository. Hãy xác minh session state độc lập với event, tương quan event theo session ID, chờ event bất đồng bộ có timeout và kiểm tra riêng created, deleted, expired. Redis có thể cần keyspace notification; JDBC cleanup có thể chỉ xóa row mà không phát event cho từng session; local application event không tự phân phối tới node khác. Chỉ công bố và kiểm thử những guarantee mà implementation, cấu hình và hạ tầng thực sự cung cấp.
+Testing lifecycle events must start from the repository's actual capabilities. Verify session state independently of events, correlate events by session ID, await asynchronous events with timeouts, and test created, deleted, and expired flows separately. Redis may require keyspace notifications; JDBC cleanup may delete rows without emitting per-session events; local application events do not automatically distribute to other nodes. Only advertise and test guarantees that the implementation, configuration, and infrastructure actually provide.

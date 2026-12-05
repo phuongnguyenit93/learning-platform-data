@@ -1,27 +1,27 @@
 # Scenario API
 
-*Kiểm thử luồng application event theo kịch bản với Spring Modulith*
+*Scenario-based application event flow testing with Spring Modulith*
 
-Trong một ứng dụng Spring Modulith, một thao tác nghiệp vụ có thể phát application event, kích hoạt nhiều listener và làm thay đổi dữ liệu của các module khác. Kiểm thử từng phương thức riêng lẻ chưa đủ để chứng minh toàn bộ luồng phối hợp hoạt động đúng. **Scenario API** cung cấp cách mô tả một kịch bản bằng hành động kích hoạt và kết quả cần chờ, giúp kiểm thử event flow trong Spring context mà không phải tự quản lý thread, latch hoặc `Thread.sleep`.
+In a Spring Modulith application, a single business operation can publish application events, trigger multiple listeners, and mutate data in other modules. Testing individual methods in isolation is not enough to prove that the entire collaborative flow works properly. The **Scenario API** provides a way to describe a scenario in terms of a triggering action and an expected outcome to wait for, making it possible to test event flows within the Spring context without manually managing threads, latches, or `Thread.sleep`.
 
-Một scenario thường bắt đầu bằng việc phát event hoặc gọi một hành động nghiệp vụ, sau đó chờ một event khác xuất hiện hoặc read model chuyển sang trạng thái mong đợi. Cách viết này làm rõ quan hệ nhân quả: khi `OrderCompleted` xảy ra, module hóa đơn phải phát `InvoiceCreated` hoặc cập nhật trạng thái hóa đơn.
+A scenario typically starts by publishing an event or invoking a business action, then waiting for another event to arrive or a read model to transition to an expected state. This style makes cause-and-effect clear: when `OrderCompleted` occurs, the billing module must publish `InvoiceCreated` or update the invoice status.
 
-## 1. Scenario API giải quyết vấn đề gì?
+## 1. What problem does the Scenario API solve?
 
-Listener bất đồng bộ thường chạy sau khi transaction của publisher commit. Test gọi `publishEvent()` rồi lập tức đọc database có thể chạy trước listener. Nếu dùng `Thread.sleep`, test chỉ đoán rằng listener đã có đủ thời gian chạy; trên máy chậm hoặc CI tải cao, kết quả dễ chập chờn.
+Asynchronous listeners typically run after the publisher's transaction commits. A test that calls `publishEvent()` and immediately reads the database may execute before the listener runs. If `Thread.sleep` is used, the test only guesses that the listener had enough time to run; on slow machines or under heavy CI load, results easily become flaky.
 
-Scenario API giúp test diễn đạt rõ:
+The Scenario API helps tests clearly express:
 
-- **Stimulus:** hành động bắt đầu kịch bản, chẳng hạn phát `OrderPlaced` hoặc gọi use case hoàn tất đơn hàng.
-- **Expected event:** loại event cần xuất hiện sau stimulus.
-- **Expected state:** trạng thái read model hoặc aggregate cần đạt được.
-- **Verification:** điều kiện xác nhận trên event hoặc state sau khi điều kiện chờ được thỏa mãn.
+- **Stimulus:** the action that starts the scenario, such as publishing `OrderPlaced` or invoking the complete-order use case.
+- **Expected event:** the event type expected to appear after the stimulus.
+- **Expected state:** the read model or aggregate state that must be reached.
+- **Verification:** the assertion conditions on the event or state once the wait condition is satisfied.
 
-Thay vì chờ một khoảng thời gian cố định, test chờ một điều kiện có ý nghĩa. Nếu điều kiện không xảy ra trong thời gian cho phép, test thất bại với ngữ cảnh rõ hơn.
+Instead of waiting for a fixed duration, the test waits for a meaningful condition. If the condition does not occur within the allowed time, the test fails with clearer context.
 
-## 2. Chuẩn bị Spring Modulith test context
+## 2. Preparing the Spring Modulith test context
 
-Scenario API được cung cấp trong test support của Spring Modulith. Test module thường dùng `@ApplicationModuleTest` để khởi tạo Spring context theo phạm vi module và inject `Scenario`.
+The Scenario API is provided in Spring Modulith's test support. Module tests typically use `@ApplicationModuleTest` to bootstrap the Spring context scoped to the module and inject `Scenario`.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -37,13 +37,13 @@ class BillingScenarioTests {
 }
 ```
 
-`@ApplicationModuleTest` giúp giới hạn context theo module đang kiểm thử và các dependency được cấu hình cho test. Tùy bootstrap mode, context có thể bao gồm riêng module hiện tại, các dependency trực tiếp hoặc toàn bộ ứng dụng. Scenario API không thay thế việc chọn đúng phạm vi context; test vẫn cần các bean, repository và adapter cần thiết.
+`@ApplicationModuleTest` scopes the context to the module under test and its configured test dependencies. Depending on the bootstrap mode, the context can include only the current module, its direct dependencies, or the entire application. The Scenario API does not replace choosing the right context scope; the test still needs the required beans, repositories, and adapters.
 
-Đảm bảo dự án có dependency test support tương thích với phiên bản Spring Modulith đang sử dụng. Không trộn phiên bản test API với phiên bản runtime khác nhau.
+Ensure the project has a test support dependency compatible with the version of Spring Modulith in use. Do not mix different versions of the test API and the runtime.
 
-## 3. Kích hoạt kịch bản bằng cách publish event
+## 3. Triggering a scenario by publishing an event
 
-Nếu mục tiêu là kiểm tra listener phản ứng với một application event cụ thể, có thể dùng `scenario.publish(...)` để phát event làm stimulus.
+If the goal is to verify how a listener reacts to a specific application event, you can use `scenario.publish(...)` to publish the event as the stimulus.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,13 +80,13 @@ class InventoryScenarioTests {
 }
 ```
 
-Ví dụ minh họa một module nhận `OrderPlaced`, xử lý tồn kho rồi phát `InventoryReserved`. Các record event và listener là thành phần của ứng dụng. Scenario chờ event đầu ra và chỉ chạy phần assertion khi event đó đến.
+The example illustrates a module receiving `OrderPlaced`, processing inventory, and publishing `InventoryReserved`. The event records and listeners are part of the application. Scenario waits for the outgoing event and runs the assertion block only when that event arrives.
 
-Kiểu event được chờ nên cụ thể và có ý nghĩa. Nếu một loại event được phát bởi nhiều luồng, assertion cần kiểm tra event ID, aggregate ID hoặc correlation ID để xác nhận đúng kịch bản, tránh test vô tình nhận event do dữ liệu khác tạo ra.
+The expected event type should be specific and meaningful. If an event type is published by multiple flows, assertions should check the event ID, aggregate ID, or correlation ID to confirm the right scenario and prevent the test from accidentally picking up events created by other data.
 
-## 4. Kích hoạt use case thật bằng stimulus
+## 4. Triggering a real use case with stimulus
 
-Khi muốn kiểm thử từ hành vi nghiệp vụ thay vì tự phát event, dùng `scenario.stimulate(...)` để thực thi hành động của ứng dụng, rồi chờ event kết quả.
+When you want to test starting from business behavior rather than publishing an event directly, use `scenario.stimulate(...)` to execute the application action, then wait for the resulting event.
 
 ```java
 @ApplicationModuleTest
@@ -112,13 +112,13 @@ class OrderCompletionScenarioTests {
 }
 ```
 
-`stimulate` giúp giữ nguyên đường đi của use case: validation, transaction, thay đổi aggregate và phát event đều được thực thi qua Spring bean. Cách này phù hợp khi cần xác nhận hành động nghiệp vụ thực sự tạo ra event đúng hợp đồng.
+`stimulate` preserves the full path of the use case: validation, transaction, aggregate changes, and event publication are all executed through Spring beans. This approach is appropriate when verifying that a business action actually produces an event conforming to the contract.
 
-Nếu test chỉ cần kiểm tra listener xử lý một event đã có, `publish` ngắn gọn hơn. Nếu cần kiểm tra producer, transaction và listener trong cùng kịch bản, kích hoạt use case sẽ sát hành vi ứng dụng hơn.
+If a test only needs to verify how a listener handles an existing event, `publish` is more concise. If you need to test the producer, transaction, and listener in the same scenario, triggering the use case is closer to real application behavior.
 
-## 5. Chờ read model thay đổi
+## 5. Waiting for read model changes
 
-Không phải listener nào cũng phát event đầu ra. Nhiều listener chỉ cập nhật projection hoặc read model. Scenario có thể chờ một supplier trả về trạng thái mới rồi xác nhận giá trị đó:
+Not every listener publishes an outgoing event. Many listeners simply update a projection or read model. Scenario can wait for a supplier to return a new state and then verify that value:
 
 ```java
 @ApplicationModuleTest
@@ -147,61 +147,61 @@ class BillingProjectionScenarioTests {
 }
 ```
 
-`andWaitForStateChange` phù hợp khi test có một trạng thái quan sát được thay đổi sau listener. Supplier nên đọc trạng thái từ nguồn dữ liệu phù hợp và không tạo side effect. Phần verify kiểm tra kết quả cuối cùng sau khi Scenario quan sát được thay đổi.
+`andWaitForStateChange` is suitable when the test has an observable state that changes after the listener runs. The supplier should read state from the appropriate data source and produce no side effects. The verification block checks the final result once Scenario observes the change.
 
-Nếu trạng thái ban đầu đã thỏa điều kiện hoặc test dùng dữ liệu tồn tại từ lần chạy trước, scenario có thể không phản ánh đúng nguyên nhân. Hãy tạo ID riêng cho từng test, thiết lập trạng thái ban đầu rõ ràng và xác nhận dữ liệu chưa tồn tại trước stimulus khi điều đó quan trọng.
+If the initial state already satisfies the condition or the test uses leftover data from a previous run, the scenario may fail to reflect the true cause. Generate dedicated IDs per test, establish a clear initial state, and verify that the data does not yet exist before the stimulus when that matters.
 
-## 6. Chờ event đầu ra và xác minh hợp đồng
+## 6. Waiting for outgoing events and verifying contracts
 
-Một event đầu ra không chỉ cần xuất hiện; payload phải phản ánh đúng sự kiện nguồn. Assertion nên kiểm tra những trường thuộc hợp đồng:
+An outgoing event does not just need to appear; its payload must accurately reflect the source event. Assertions should check the contract fields:
 
-- ID của aggregate hoặc đối tượng nghiệp vụ.
-- Event ID và correlation ID nếu hợp đồng có quy định.
-- Giá trị, số lượng hoặc trạng thái đã được chuyển đổi.
-- Timestamp và schema version theo quy ước.
-- Không phát dữ liệu nội bộ hoặc thông tin nhạy cảm ngoài hợp đồng.
+- ID of the aggregate or business entity.
+- Event ID and correlation ID if specified by the contract.
+- Transformed values, quantities, or statuses.
+- Timestamp and schema version according to convention.
+- No internal data or sensitive information leaked outside the contract.
 
-Tránh assertion chỉ kiểm tra event khác `null`. Một event sai order ID vẫn có thể đến đúng thời điểm nhưng gây lỗi nghiệp vụ. Cũng không nên so sánh toàn bộ object nếu có field thời gian hoặc metadata không ổn định; hãy kiểm tra các thuộc tính có ý nghĩa.
+Avoid assertions that only check whether the event is non-`null`. An event with the wrong order ID can still arrive on time while causing a business bug. Likewise, avoid comparing the entire object if it contains unstable timestamps or metadata; verify the meaningful properties instead.
 
-## 7. Kiểm thử listener bất đồng bộ và xử lý sau commit
+## 7. Testing asynchronous listeners and after-commit processing
 
-`@ApplicationModuleListener` thường được dùng cho listener bất đồng bộ trong transaction riêng sau khi transaction publisher commit. Vì vậy, test cần chờ kết quả cuối thay vì giả định listener chạy ngay trong thread phát event.
+`@ApplicationModuleListener` is commonly used for asynchronous listeners running in a separate transaction after the publisher's transaction commits. Therefore, tests need to wait for the final outcome rather than assuming the listener runs immediately on the publishing thread.
 
-Scenario API giúp đợi event đầu ra hoặc trạng thái read model thay đổi. Điều này đặc biệt hữu ích khi listener gọi repository, cập nhật projection hoặc phát event tiếp theo. Test vẫn cần cấu hình executor, transaction manager và persistence gần với ứng dụng thật nếu những thành phần đó ảnh hưởng kết quả.
+The Scenario API helps wait for outgoing events or read model state changes. This is especially useful when a listener calls a repository, updates a projection, or publishes a follow-up event. Tests still need to configure executors, transaction managers, and persistence close to the real application if those components affect the outcome.
 
-Khi kiểm tra after-commit behavior, tránh bọc test bằng transaction tự rollback nếu điều đó ngăn transaction publisher commit thật. Gọi use case qua Spring bean để transaction proxy hoạt động. Nếu test cần kiểm tra rollback, tạo một kịch bản riêng xác nhận event không được phát từ transaction chưa commit.
+When testing after-commit behavior, avoid wrapping the test in an auto-rolling-back transaction if that prevents the publisher's transaction from actually committing. Call the use case through a Spring bean so the transaction proxy takes effect. If a test needs to verify rollback behavior, create a separate scenario confirming that the event is not published from an uncommitted transaction.
 
-## 8. Chọn thời gian chờ và xử lý timeout
+## 8. Choosing wait durations and handling timeouts
 
-Scenario API chờ điều kiện bất đồng bộ trong một khoảng thời gian hữu hạn. Thời gian chờ cần đủ cho môi trường test nhưng không quá dài đến mức che giấu listener bị treo.
+The Scenario API waits for asynchronous conditions within a finite duration. The wait time must be sufficient for the test environment without being so long that it masks a hung listener.
 
-Khi scenario timeout, điều tra theo thứ tự:
+When a scenario times out, investigate in order:
 
-1. Stimulus có thực sự được gọi không?
-2. Transaction publisher có commit không?
-3. Event có được phát và listener có được đăng ký trong context không?
-4. Listener có bị lỗi, bị từ chối bởi executor hoặc chờ dependency không?
-5. Supplier quan sát state có đọc đúng database hoặc projection không?
-6. Test có dùng đúng module bootstrap mode và dependency không?
+1. Was the stimulus actually invoked?
+2. Did the publisher transaction commit?
+3. Was the event published and was the listener registered in the context?
+4. Did the listener fail, get rejected by the executor, or block waiting on a dependency?
+5. Is the state-observing supplier reading from the right database or projection?
+6. Is the test using the right module bootstrap mode and dependencies?
 
-Không tăng timeout vô hạn chỉ để làm test xanh. Timeout dài có thể che giấu deadlock, cấu hình sai hoặc dependency không sẵn sàng. Nếu môi trường CI chậm hơn máy phát triển, chọn giới hạn hợp lý và ghi nhận nguyên nhân thực tế.
+Do not increase timeouts indefinitely just to make a test green. Long timeouts can hide deadlocks, misconfigurations, or unavailable dependencies. If the CI environment is slower than a developer machine, pick a reasonable limit and document the real cause.
 
-## 9. Cô lập dữ liệu giữa các scenario
+## 9. Isolating data between scenarios
 
-Scenario test thường chạy bất đồng bộ, vì vậy dữ liệu dùng chung có thể làm test nhận nhầm event hoặc state từ kịch bản khác. Nên:
+Scenario tests often execute asynchronously, so shared data can cause a test to pick up an event or state from another scenario. You should:
 
-- Tạo UUID riêng cho aggregate, event và correlation của từng test.
-- Chuẩn bị dữ liệu ban đầu trong fixture rõ ràng.
-- Không phụ thuộc thứ tự thực thi test.
-- Dọn dữ liệu theo transaction hoặc cơ chế cleanup phù hợp với test context.
-- Tránh dùng chung queue/topic giữa test chạy song song nếu message có thể còn tồn tại.
-- Nếu test dùng database thật, xác định rõ cách reset dữ liệu mà không ảnh hưởng test khác.
+- Generate unique UUIDs for aggregates, events, and correlations per test.
+- Prepare initial data in a clear fixture.
+- Avoid depending on test execution order.
+- Clean up data using transactions or cleanup mechanisms suited to the test context.
+- Avoid sharing queues/topics across parallel tests if leftover messages may remain.
+- If tests use a real database, clearly define how data is reset without affecting other tests.
 
-Nếu nhiều test dùng cùng Spring context, bean singleton và executor có thể tồn tại xuyên các method. Không lưu trạng thái scenario trong biến static hoặc mutable singleton dùng chung nếu không có cơ chế cô lập.
+When multiple tests share a Spring context, singleton beans and executors persist across test methods. Do not store scenario state in static variables or shared mutable singletons without an isolation mechanism.
 
-## 10. Kiểm thử nhiều bước trong event flow
+## 10. Testing multi-step event flows
 
-Một nghiệp vụ có thể kích hoạt chuỗi event qua nhiều module. Ví dụ:
+A business operation can trigger a chain of events across multiple modules. For example:
 
 ```mermaid
 flowchart TD
@@ -214,86 +214,86 @@ flowchart TD
     F --> G
 ```
 
-Scenario có thể xác nhận một event tiếp theo hoặc trạng thái cuối của một projection. Không nên buộc mọi test phải chờ toàn bộ hệ thống nếu mục tiêu chỉ là kiểm tra một ranh giới module. Chia scenario theo hành vi có ý nghĩa giúp test nhanh và xác định lỗi ở đúng module.
+A scenario can verify a downstream event or the final state of a projection. You should not force every test to wait on the entire system if the goal is only to test a single module boundary. Splitting scenarios by meaningful behavior keeps tests fast and localizes failures to the right module.
 
-Với nhiều listener độc lập, nên có test riêng cho từng kết quả quan trọng và một số test tích hợp cấp cao cho luồng phối hợp. Tránh một test khổng lồ phụ thuộc vào tất cả module, vì lỗi ở một consumer có thể làm mọi assertion khác thất bại cùng lúc.
+With multiple independent listeners, keep separate tests for each important outcome and a few high-level integration tests for collaborative flows. Avoid a single giant test that depends on every module, since a failure in one consumer can cause all other assertions to fail at once.
 
-## 11. Kết hợp Scenario với event recording và publication registry
+## 11. Combining Scenario with event recording and publication registry
 
-Scenario tập trung vào stimulus và kết quả cần chờ. Khi cần kiểm tra danh sách event đã được phát trong một đoạn test, có thể kết hợp cơ chế ghi nhận application event phù hợp của Spring Test, chẳng hạn `@RecordApplicationEvents` và `ApplicationEvents`, tùy loại assertion cần thực hiện.
+Scenario focuses on the stimulus and the outcome to wait for. When you need to inspect the list of events published during a test segment, you can combine it with Spring Test's application event recording mechanism, such as `@RecordApplicationEvents` and `ApplicationEvents`, depending on the type of assertion required.
 
-Event publication registry lại trả lời câu hỏi publication cho listener đã hoàn tất hay còn chưa hoàn tất. Khi kiểm thử lỗi và phục hồi, nên xác nhận trạng thái registry bằng API được hỗ trợ của phiên bản Spring Modulith đang dùng, thay vì suy luận chỉ từ việc một event đầu ra xuất hiện.
+The event publication registry answers whether a publication to a listener has completed or remains incomplete. When testing failures and recovery, verify registry state using the API supported by your Spring Modulith version rather than inferring it solely from the appearance of an outgoing event.
 
-Ba công cụ có mục đích khác nhau:
+The three tools serve different purposes:
 
-| Công cụ | Trọng tâm |
+| Tool | Focus |
 |---|---|
-| Scenario API | Kích hoạt hành động và chờ event/state kết quả |
-| Event recording | Quan sát các application event đã được phát trong test |
-| Event Publication Registry | Theo dõi trạng thái giao publication đến transactional listener hoặc externalization target |
+| Scenario API | Triggering an action and waiting for resulting events/state |
+| Event recording | Observing application events published during a test |
+| Event Publication Registry | Tracking delivery status of publications to transactional listeners or externalization targets |
 
-Không dùng event recording thay cho kiểm tra side effect trong database. Cũng không coi publication registry hoàn tất là bằng chứng consumer bên ngoài đã xử lý xong nghiệp vụ; registry thường theo dõi giao đến adapter/target ở phía producer.
+Do not use event recording as a substitute for verifying side effects in the database. Likewise, do not treat a completed publication registry entry as proof that an external consumer has finished processing the business logic; the registry typically tracks delivery to the adapter/target on the producer side.
 
-## 12. Phân biệt Scenario API với broker end-to-end test
+## 12. Distinguishing Scenario API from broker end-to-end tests
 
-Scenario API kiểm thử application event flow trong Spring application context. Nó phù hợp để kiểm tra use case, listener, event đầu ra và read model trong phạm vi ứng dụng. Nó không tự khởi chạy RabbitMQ/Kafka, không xác nhận exchange/queue/topic/binding, publisher confirm, consumer group hoặc network failure.
+The Scenario API tests application event flows inside the Spring application context. It is suited for verifying use cases, listeners, outgoing events, and read models within application boundaries. It does not start RabbitMQ/Kafka on its own, nor does it verify exchanges/queues/topics/bindings, publisher confirms, consumer groups, or network failures.
 
-Nếu event được đánh dấu `@Externalized`, có thể dùng Scenario để xác nhận stimulus tạo ra event/publication theo hợp đồng trong context. Để chứng minh message thật sự đến broker và consumer độc lập nhận được, cần broker integration test riêng, thường dùng Testcontainers hoặc môi trường broker tương thích.
+If an event is annotated with `@Externalized`, Scenario can be used to confirm that the stimulus produces the event/publication matching the contract within the context. To prove that the message actually reaches the broker and is received by an independent consumer, a separate broker integration test is required, usually using Testcontainers or a compatible broker environment.
 
-Hai lớp test bổ sung cho nhau:
+The two test layers complement each other:
 
-- Scenario test kiểm tra hành vi module và chuỗi event nội bộ.
-- Broker integration test kiểm tra serialization, target mapping, routing, durability, acknowledgement, retry và consumer thực tế.
+- Scenario tests verify module behavior and internal event chains.
+- Broker integration tests verify serialization, target mapping, routing, durability, acknowledgement, retries, and real consumers.
 
-Giữ ranh giới này giúp test không đưa ra kết luận vượt quá điều nó thực sự xác minh.
+Maintaining this boundary prevents tests from drawing conclusions beyond what they actually verify.
 
-## 13. Kiểm thử lỗi và nhánh không phát event
+## 13. Testing errors and non-publishing branches
 
-Ngoài kịch bản thành công, cần kiểm tra các điều kiện không được phát event hoặc listener không thể hoàn tất:
+Beyond happy paths, you should test conditions where no event must be published or where a listener cannot complete:
 
-- Command không hợp lệ phải thất bại trước khi event nghiệp vụ được phát.
-- Transaction rollback không để lại event đại diện cho thay đổi chưa commit.
-- Listener lỗi không tạo read model ở trạng thái nửa chừng nếu dữ liệu và transaction phải nguyên tử.
-- Event trùng không nhân đôi side effect nhờ idempotency.
-- Event đến sai thứ tự được xử lý theo sequence/version hoặc chính sách của projection.
-- Dependency không sẵn sàng tạo trạng thái lỗi có thể quan sát và phục hồi.
+- Invalid commands must fail before any business event is published.
+- Transaction rollbacks must not leave behind events representing uncommitted changes.
+- Failing listeners must not leave a read model in a half-baked state if data and transactions are meant to be atomic.
+- Duplicate events must not duplicate side effects thanks to idempotency.
+- Out-of-order events must be handled according to sequence/version or projection policy.
+- Unavailable dependencies must produce an observable and recoverable error state.
 
-Scenario API phù hợp để chờ kết quả tích cực như event đầu ra hoặc state change. Với kỳ vọng “không có event”, cần dùng cơ chế quan sát và giới hạn thời gian phù hợp, đồng thời tránh một khoảng chờ quá ngắn khiến test kết luận âm tính trước khi listener thực sự chạy. Có thể bổ sung event recording hoặc assertion ở publication registry tùy hành vi cần xác nhận.
+The Scenario API is suited for waiting on positive outcomes such as outgoing events or state changes. When expecting "no event", use an appropriate observation mechanism and time window, while avoiding a wait so short that the test draws a negative conclusion before the listener could actually run. Event recording or publication registry assertions can be added depending on the behavior under verification.
 
-## 14. Tổ chức test và đặt tên scenario
+## 14. Organizing tests and naming scenarios
 
-Tên test nên mô tả hành vi và kết quả nghiệp vụ, ví dụ `publishesInvoiceCreatedWhenOrderCompletes` hoặc `updatesInventoryProjectionAfterOrderPlaced`. Tránh tên chung như `scenarioWorks` hoặc `testEvent`.
+Test names should describe the business behavior and outcome, such as `publishesInvoiceCreatedWhenOrderCompletes` or `updatesInventoryProjectionAfterOrderPlaced`. Avoid generic names like `scenarioWorks` or `testEvent`.
 
-Một cấu trúc test dễ đọc:
+A readable test structure:
 
-1. Chuẩn bị aggregate, fixture và trạng thái ban đầu.
-2. Xác định stimulus: `publish(event)` hoặc `stimulate(() -> useCase.execute(...))`.
-3. Chờ event hoặc state cần xác minh.
-4. Assert các trường thuộc hợp đồng và trạng thái nghiệp vụ.
-5. Dọn dữ liệu nếu persistence không được reset tự động.
+1. Prepare the aggregate, fixture, and initial state.
+2. Define the stimulus: `publish(event)` or `stimulate(() -> useCase.execute(...))`.
+3. Wait for the event or state to verify.
+4. Assert contract fields and business state.
+5. Clean up data if persistence is not automatically reset.
 
-Giữ một scenario tập trung vào một hành vi chính. Nếu cần kiểm tra nhiều listener độc lập, tách test theo listener để lỗi dễ định vị; dùng test cấp cao hơn cho một số luồng xuyên module quan trọng.
+Keep a single scenario focused on one primary behavior. When testing multiple independent listeners, split tests per listener so failures are easy to pinpoint; use higher-level tests for a few key cross-module flows.
 
-## 15. Lỗi thường gặp khi dùng Scenario API
+## 15. Common pitfalls when using the Scenario API
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Scenario timeout dù event được publish | Listener không có trong context, executor không chạy hoặc event type chờ sai | Kiểm tra module bootstrap, listener registration và event contract |
-| Test đọc state quá sớm | Dùng assertion ngay sau stimulus thay vì chờ state change | Dùng `andWaitForStateChange` với supplier phù hợp |
-| Test nhận event của scenario khác | Dùng ID cố định hoặc dữ liệu/queue dùng chung | Dùng UUID riêng và cô lập fixture |
-| Test xanh trên mock nhưng lỗi với broker | Chưa kiểm tra routing, serialization hoặc acknowledgement thực tế | Thêm broker integration test |
-| Test after-commit không kích hoạt | Test transaction rollback tự động hoặc không gọi qua proxy | Dùng transaction boundary thật và Spring bean được quản lý |
-| Tăng timeout vẫn thất bại | Listener lỗi hoặc dependency không sẵn sàng | Đọc log, publication state và trace thay vì chỉ tăng thời gian |
+| Scenario times out even though event is published | Listener missing from context, executor not running, or wrong expected event type | Check module bootstrap, listener registration, and event contract |
+| Test reads state too early | Asserting immediately after stimulus instead of waiting for state change | Use `andWaitForStateChange` with an appropriate supplier |
+| Test receives event from another scenario | Fixed IDs or shared data/queues | Use unique UUIDs and isolate fixtures |
+| Test passes with mocks but fails with broker | Actual routing, serialization, or acknowledgement not tested | Add broker integration tests |
+| After-commit test does not trigger | Test transaction auto-rolls back or call bypasses proxy | Use real transaction boundaries and Spring-managed beans |
+| Increasing timeout still fails | Listener fails or dependency unavailable | Inspect logs, publication state, and traces instead of just increasing timeout |
 
-## 16. Những điểm cần nhớ
+## 16. Key takeaways
 
-- Scenario API mô tả stimulus và kết quả event/state cần chờ trong Spring Modulith test context.
-- `scenario.publish(event)` phù hợp khi kiểm tra listener phản ứng với event; `scenario.stimulate(...)` phù hợp khi muốn gọi use case thật.
-- `andWaitForEventOfType(...).toArriveAndVerify(...)` chờ event đầu ra và xác minh payload.
-- `andWaitForStateChange(...).andVerify(...)` chờ read model hoặc trạng thái quan sát được thay đổi.
-- Dùng `@ApplicationModuleTest` để kiểm soát phạm vi context và giữ transaction boundary phù hợp.
-- Scenario không thay thế broker end-to-end test; RabbitMQ/Kafka routing và transport cần integration test riêng.
-- Kết hợp Scenario với event recording và publication registry khi cần kiểm tra các khía cạnh khác nhau.
-- Dùng dữ liệu cô lập, timeout hữu hạn và điều kiện chờ có ý nghĩa để tránh test flaky.
+- The Scenario API describes a stimulus and the expected event/state outcome to wait for in a Spring Modulith test context.
+- `scenario.publish(event)` fits testing how listeners react to an event; `scenario.stimulate(...)` fits invoking a real use case.
+- `andWaitForEventOfType(...).toArriveAndVerify(...)` waits for an outgoing event and verifies its payload.
+- `andWaitForStateChange(...).andVerify(...)` waits for a read model or observable state to change.
+- Use `@ApplicationModuleTest` to control context scope and maintain proper transaction boundaries.
+- Scenario does not replace broker end-to-end tests; RabbitMQ/Kafka routing and transport require separate integration tests.
+- Combine Scenario with event recording and the publication registry when different aspects need verification.
+- Use isolated data, finite timeouts, and meaningful wait conditions to avoid flaky tests.
 
-Khi scenario được viết quanh hành vi nghiệp vụ, chờ đúng event hoặc trạng thái cuối và giữ phạm vi test phù hợp, nhóm phát triển có thể kiểm tra luồng application event một cách rõ ràng mà không phụ thuộc vào thời gian ngủ cố định. Kết hợp Scenario API với broker integration test và Event Publication Registry giúp xác nhận cả phối hợp module lẫn khả năng giao sự kiện đáng tin cậy.
+When scenarios are written around business behavior, wait for the right event or final state, and keep an appropriate test scope, development teams can test application event flows clearly without relying on fixed sleep durations. Combining the Scenario API with broker integration tests and the Event Publication Registry validates both module collaboration and reliable event delivery.

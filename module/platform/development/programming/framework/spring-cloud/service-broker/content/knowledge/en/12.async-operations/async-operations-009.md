@@ -1,38 +1,38 @@
-# Thực thi tác vụ bền vững bằng hàng đợi hoặc bộ xử lý nền do broker quản lý
+# Durable Task Execution with Broker-Managed Queues or Background Processors
 
-## Mục tiêu và bối cảnh
+## Goals and context
 
-Một service broker thường phải thực hiện các công việc kéo dài như tạo database, cấu hình backup, tạo volume, thiết lập network policy hoặc thu hồi tài nguyên trên cloud. Những thao tác này có thể mất vài giây đến vài phút và phụ thuộc vào API của nhà cung cấp. Nếu xử lý toàn bộ công việc ngay trong luồng HTTP, request dễ vượt timeout của platform, load balancer hoặc broker; tiến trình cũng có thể mất công việc khi ứng dụng restart.
+A service broker often has to run long-lived tasks such as creating databases, configuring backups, creating volumes, setting up network policies, or deprovisioning cloud resources. These operations can take anywhere from several seconds to several minutes and depend on provider APIs. If all work is handled synchronously inside the HTTP thread, requests can easily exceed platform, load balancer, or broker timeouts; processes can also lose work when the application restarts.
 
-Trong module Spring Cloud Service Broker, broker cần tiếp nhận yêu cầu OSB API, ghi nhận trạng thái bền vững và chuyển công việc sang hàng đợi hoặc bộ xử lý nền do broker quản lý. Worker thực hiện tác vụ, cập nhật operation và cho phép platform truy vấn tiến độ. Cách tổ chức này tách thời gian sống của request HTTP khỏi thời gian sống của công việc cấp phát hoặc thu hồi tài nguyên.
+In the Spring Cloud Service Broker module, the broker needs to accept OSB API requests, persist durable state, and hand off work to a broker-managed queue or background processor. Workers execute tasks, update operations, and let the platform query progress. This organization decouples the lifetime of the HTTP request from the lifetime of resource provisioning or deprovisioning work.
 
-Bài học tập trung vào cách thực thi tác vụ bền vững bằng queue hoặc background processor. Sau bài học, bạn có thể:
+This lesson focuses on durable task execution using queues or background processors. After this lesson, you will be able to:
 
-- Phân biệt xử lý đồng bộ với xử lý bất đồng bộ.
-- Thiết kế operation record và event bền vững.
-- Sử dụng transactional outbox để không mất công việc giữa database và queue.
-- Xây dựng worker có retry, idempotency, timeout và xử lý lỗi.
-- Ánh xạ tiến độ nội bộ sang trạng thái operation của OSB API.
-- Vận hành nhiều worker mà không xử lý trùng hoặc cập nhật trạng thái sai.
-- Kiểm thử các tình huống restart, queue gián đoạn và backend timeout.
+- Distinguish synchronous processing from asynchronous processing.
+- Design persistent operation records and events.
+- Use a transactional outbox so no work is lost between the database and the queue.
+- Build workers with retries, idempotency, timeouts, and error handling.
+- Map internal progress to OSB API operation states.
+- Operate multiple workers without duplicate execution or corrupted state updates.
+- Test restart, queue outage, and backend timeout scenarios.
 
-## 1. Vì sao cần hàng đợi hoặc bộ xử lý nền?
+## 1. Why are queues or background processors needed?
 
-Một request provision có thể gồm nhiều bước:
+A provision request can consist of multiple steps:
 
-1. Kiểm tra service, plan, parameters và quota.
-2. Tạo bản ghi service instance.
-3. Tạo database hoặc tài nguyên cloud.
-4. Cấu hình network, backup và monitoring.
-5. Lưu backend reference.
-6. Đánh dấu instance READY.
+1. Validate service, plan, parameters, and quota.
+2. Create a service instance record.
+3. Create a database or cloud resource.
+4. Configure networking, backups, and monitoring.
+5. Save backend references.
+6. Mark the instance READY.
 
-Nếu bước tạo database mất 90 giây, giữ HTTP connection trong toàn bộ thời gian đó sẽ làm tăng nguy cơ timeout và chiếm thread xử lý request. Nếu broker trả lỗi vì client đã timeout nhưng backend vẫn tiếp tục tạo tài nguyên, platform và broker có thể hiểu sai kết quả.
+If creating the database takes 90 seconds, holding the HTTP connection open for that entire period increases timeout risk and ties up request-handling threads. If the broker returns an error because the client timed out while the backend continues creating the resource, the platform and broker can end up with conflicting views of the outcome.
 
-Mô hình bất đồng bộ chia công việc thành hai giai đoạn:
+The asynchronous model splits work into two phases:
 
-- **Tiếp nhận:** xác thực request, kiểm tra dữ liệu, lưu instance/operation và ghi yêu cầu công việc bền vững.
-- **Thực thi:** worker lấy công việc, gọi backend, cập nhật tiến độ và kết quả.
+- **Acceptance:** authenticate the request, validate data, persist the instance/operation, and write a durable work request.
+- **Execution:** a worker picks up the work, calls the backend, and updates progress and results.
 
 ~~~mermaid
 sequenceDiagram
@@ -44,51 +44,51 @@ sequenceDiagram
     participant B as Resource Backend
 
     P->>API: PUT service_instances
-    API->>DB: Lưu instance + operation
-    API->>DB: Ghi outbox event
+    API->>DB: Save instance + operation
+    API->>DB: Write outbox event
     API-->>P: 202 Accepted + operation token
-    Q->>W: Phân phối công việc
+    Q->>W: Dispatch work
     W->>DB: Claim operation
-    W->>B: Tạo tài nguyên
-    B-->>W: Kết quả
-    W->>DB: Cập nhật instance + operation
+    W->>B: Create resource
+    B-->>W: Result
+    W->>DB: Update instance + operation
     P->>API: GET last_operation
-    API->>DB: Đọc trạng thái
+    API->>DB: Read state
     API-->>P: in progress / succeeded / failed
 ~~~
 
-Điểm quan trọng: broker chỉ trả HTTP 202 Accepted sau khi đã lưu bền vững thông tin đủ để tiếp tục công việc. Không trả 202 chỉ vì đã đưa một message vào bộ nhớ hoặc tạo một task trong thread pool.
+Important point: the broker returns HTTP 202 Accepted only after durably persisting enough information to continue the work. Never return 202 merely because you pushed a message into memory or submitted a task to a thread pool.
 
-## 2. Chọn queue hay background processor
+## 2. Choosing a queue vs. a background processor
 
-Có hai cách tổ chức phổ biến. Chúng có thể được kết hợp trong cùng hệ thống.
+There are two common ways to organize this. They can also be combined within the same system.
 
-| Cách tổ chức | Cách hoạt động | Phù hợp khi |
+| Approach | How it works | Suitable when |
 |---|---|---|
-| Message queue | Broker ghi event, publisher gửi message tới RabbitMQ, Kafka hoặc hệ thống queue khác; worker tiêu thụ message | Có nhiều worker, cần phân phối tải, retry và mở rộng độc lập |
-| Database-backed processor | Worker định kỳ truy vấn operation/outbox đến hạn và claim công việc trong database | Hệ thống nhỏ, muốn ít thành phần vận hành, công việc có thể được quản lý bằng bảng dữ liệu |
-| Scheduler + queue | Scheduler tìm operation đến hạn rồi phát message cho worker | Cần lập lịch, quét timeout hoặc reconciliation kết hợp queue |
+| Message queue | Broker writes an event, publisher sends a message to RabbitMQ, Kafka, or another queue system; workers consume messages | You have multiple workers and need load distribution, retries, and independent scaling |
+| Database-backed processor | Workers periodically query due operations/outbox rows and claim work in the database | Smaller systems wanting fewer operational components where jobs fit in database tables |
+| Scheduler + queue | A scheduler finds due operations and publishes messages for workers | You need scheduling, timeout scans, or reconciliation combined with a queue |
 
-Không có một lựa chọn phù hợp cho mọi broker. Hãy cân nhắc độ phức tạp vận hành, khối lượng công việc, thời gian xử lý, yêu cầu throughput, khả năng retry và mức độ sẵn sàng của hạ tầng.
+No single choice fits every broker. Weigh operational complexity, workload volume, execution duration, throughput needs, retry capabilities, and infrastructure availability.
 
 ### 2.1. Message queue
 
-Queue tách producer khỏi consumer. Broker API tạo event; worker nhận event và thực hiện tác vụ. Có thể tăng số lượng worker mà không tăng số instance HTTP API.
+A queue decouples producers from consumers. The broker API produces events; workers consume events and perform tasks. You can scale worker count independently without scaling HTTP API instances.
 
-Ưu điểm:
+Advantages:
 
-- Phân phối công việc giữa nhiều worker.
-- Có thể cấu hình retry, dead-letter queue và giới hạn consumer.
-- Tách vòng đời API khỏi backend worker.
-- Hỗ trợ điều chỉnh concurrency theo năng lực backend.
+- Distributes work across multiple workers.
+- Supports configurable retries, dead-letter queues, and consumer concurrency limits.
+- Decouples API lifecycle from backend workers.
+- Allows tuning concurrency to match backend capacity.
 
-Cần quản lý thêm broker message infrastructure, quyền truy cập, monitoring, schema message và khả năng phục hồi queue. Message broker thường giao message theo mô hình at-least-once; worker phải chịu được message lặp.
+You must additionally manage message broker infrastructure, access permissions, monitoring, message schemas, and queue recovery. Message brokers typically deliver messages with at-least-once semantics; workers must tolerate duplicate messages.
 
 ### 2.2. Database-backed processor
 
-Worker có thể định kỳ tìm operation ở trạng thái PENDING hoặc RETRY_WAIT, sau đó claim một operation bằng transaction và cập nhật trạng thái RUNNING. Một cách triển khai trên PostgreSQL là dùng FOR UPDATE SKIP LOCKED để nhiều worker lấy các hàng khác nhau.
+Workers can periodically poll for operations in PENDING or RETRY_WAIT state, then claim an operation inside a transaction and update it to RUNNING. One PostgreSQL implementation uses FOR UPDATE SKIP LOCKED so multiple workers grab distinct rows.
 
-Ví dụ truy vấn khái niệm:
+Conceptual query example:
 
 ~~~sql
 SELECT operation_id
@@ -100,38 +100,38 @@ FOR UPDATE SKIP LOCKED
 LIMIT 20;
 ~~~
 
-Sau khi chọn được operation, worker cần cập nhật trạng thái và lease trong cùng transaction trước khi commit. Không giữ row lock trong lúc gọi API backend. Worker khác có thể lấy các operation còn lại.
+After selecting operations, the worker must update state and lease within the same transaction before committing. Never hold row locks while calling backend APIs. Other workers can pick up the remaining operations.
 
-Database-backed processor ít phụ thuộc hạ tầng hơn nhưng cần thiết kế cẩn thận về polling interval, lease, index, tải truy vấn và xử lý operation bị treo.
+A database-backed processor has fewer infrastructure dependencies, though it requires careful design around polling intervals, leases, indexes, query load, and stuck-operation handling.
 
-## 3. Mô hình operation bền vững
+## 3. Durable operation model
 
-Một operation đại diện cho một lần thực hiện nghiệp vụ như provision, update hoặc deprovision. Không nên chỉ lưu một biến trong bộ nhớ hoặc dựa vào trạng thái của message queue để xác định kết quả cuối cùng.
+An operation represents a single business execution such as provision, update, or deprovision. Do not rely solely on an in-memory variable or message queue state to determine the final outcome.
 
-Một bảng broker_operation tham khảo:
+A reference broker_operation table:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| operation_id | ID duy nhất và opaque được dùng làm operation token |
-| instance_id | Service instance chịu tác động |
-| operation_type | PROVISION, UPDATE hoặc DEPROVISION |
-| state | PENDING, RUNNING, RETRY_WAIT, SUCCEEDED hoặc FAILED |
-| current_step | Bước workflow hiện tại |
-| attempt | Số lần worker đã thử |
-| next_attempt_at | Thời điểm được phép retry |
-| lease_owner | Worker đang giữ quyền xử lý |
-| lease_expires_at | Thời điểm lease hết hạn |
-| request_ref | Tham chiếu đến request đã chuẩn hóa |
-| error_code | Mã lỗi đã chuẩn hóa |
-| description | Mô tả trạng thái an toàn để hiển thị |
-| created_at / updated_at | Thời điểm tạo và cập nhật |
-| completed_at | Thời điểm kết thúc |
+| operation_id | Unique, opaque ID used as the operation token |
+| instance_id | Affected service instance |
+| operation_type | PROVISION, UPDATE, or DEPROVISION |
+| state | PENDING, RUNNING, RETRY_WAIT, SUCCEEDED, or FAILED |
+| current_step | Current workflow step |
+| attempt | Number of worker attempts |
+| next_attempt_at | Timestamp when retry is allowed |
+| lease_owner | Worker currently holding processing ownership |
+| lease_expires_at | Lease expiration timestamp |
+| request_ref | Reference to normalized request |
+| error_code | Normalized error code |
+| description | Safe status description for display |
+| created_at / updated_at | Creation and update timestamps |
+| completed_at | Completion timestamp |
 
-Có thể lưu thêm bảng operation_step nếu một operation gồm nhiều bước. Bảng này giúp biết bước nào đã hoàn thành, bước nào đang chạy và bước nào cần compensation.
+You can also store an operation_step table if an operation has multiple steps. This table tracks which steps completed, which are running, and which need compensation.
 
 ### 3.1. State machine
 
-State machine nội bộ có thể như sau:
+An internal state machine might look like:
 
 ~~~mermaid
 stateDiagram-v2
@@ -147,41 +147,41 @@ stateDiagram-v2
     COMPENSATING --> RETRY_WAIT
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- PENDING: công việc đã được ghi nhận và chờ worker.
-- RUNNING: worker đang thực thi.
-- RETRY_WAIT: lỗi tạm thời; chờ đến thời điểm thử lại.
-- SUCCEEDED: thao tác đã hoàn tất và hậu điều kiện được xác nhận.
-- FAILED: thao tác kết thúc thất bại, không còn retry tự động.
-- CANCEL_REQUESTED: có yêu cầu hủy workflow.
-- COMPENSATING: đang thu hồi các thay đổi đã thực hiện.
+- PENDING: job is recorded and waiting for a worker.
+- RUNNING: worker is executing.
+- RETRY_WAIT: transient error; waiting until retry time.
+- SUCCEEDED: operation completed and postconditions are confirmed.
+- FAILED: operation ended in failure with no further automatic retries.
+- CANCEL_REQUESTED: workflow cancellation was requested.
+- COMPENSATING: rolling back changes already applied.
 
-Đây là trạng thái nội bộ, không phải danh sách trạng thái bắt buộc của OSB API. Broker ánh xạ trạng thái nội bộ sang in progress, succeeded hoặc failed khi trả lời endpoint last operation.
+These are internal states, not the mandatory OSB API state list. The broker maps internal states to in progress, succeeded, or failed when answering the last operation endpoint.
 
-### 3.2. Instance state và operation state là hai thứ khác nhau
+### 3.2. Instance state and operation state are two different things
 
-Service instance có vòng đời riêng như PROVISIONING, READY, UPDATING, DEPROVISIONING, DELETED hoặc FAILED. Operation mô tả một lần thực hiện cụ thể. Một instance READY có thể có nhiều operation đã hoàn tất trong lịch sử.
+A service instance has its own lifecycle such as PROVISIONING, READY, UPDATING, DEPROVISIONING, DELETED, or FAILED. An operation describes one specific execution. A READY instance may have many completed operations in its history.
 
-Không nên ghi đè trạng thái instance thành SUCCEEDED chỉ vì một operation thành công. Ví dụ, operation UPDATE thành công thì instance trở lại READY với cấu hình mới; operation có state SUCCEEDED, còn instance có state READY.
+Do not overwrite instance state to SUCCEEDED just because an operation succeeded. For example, when an UPDATE operation succeeds, the instance returns to READY with the new configuration; the operation has state SUCCEEDED, while the instance has state READY.
 
-## 4. Tiếp nhận request và ghi công việc bền vững
+## 4. Accepting requests and persisting work durably
 
-Khi nhận request OSB, broker nên thực hiện một transaction ngắn để lưu:
+When receiving an OSB request, the broker should run a short transaction to save:
 
-- Service instance hoặc thay đổi trạng thái mong muốn.
-- Operation record với ID ổn định.
-- Request parameters đã validate và chuẩn hóa.
-- Event yêu cầu worker thực thi.
+- The service instance or desired state change.
+- The operation record with a stable ID.
+- Validated and normalized request parameters.
+- An event requesting worker execution.
 
-Nếu broker ghi database rồi mới publish message bằng hai thao tác độc lập, có thể xảy ra hai lỗi:
+If the broker writes to the database and then publishes a message as two independent actions, two failures can happen:
 
-1. Database commit thành công nhưng publish thất bại: operation bị treo vì không có worker nhận.
-2. Publish thành công nhưng transaction database rollback: worker nhận message nhưng không tìm thấy operation hợp lệ.
+1. Database commit succeeds, but publish fails: the operation hangs with no worker receiving it.
+2. Publish succeeds, but the database transaction rolls back: a worker receives a message with no valid operation found.
 
 ### 4.1. Transactional outbox
 
-Transactional outbox giải quyết vấn đề này bằng cách ghi operation và event vào cùng một transaction database. Một publisher riêng đọc các outbox event chưa được gửi và publish chúng tới queue.
+A transactional outbox solves this by writing both the operation and the event within the same database transaction. A separate publisher reads unpublished outbox events and publishes them to the queue.
 
 ~~~mermaid
 flowchart LR
@@ -196,22 +196,22 @@ flowchart LR
     W --> DB[(Operation Result)]
 ~~~
 
-Ví dụ cấu trúc outbox:
+Example outbox structure:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| event_id | ID duy nhất của event |
-| aggregate_id | Instance hoặc operation liên quan |
+| event_id | Unique ID of the event |
+| aggregate_id | Associated instance or operation |
 | event_type | PROVISION_REQUESTED, UPDATE_REQUESTED, DEPROVISION_REQUESTED |
-| payload | Tham chiếu đến operation và dữ liệu cần thiết |
-| created_at | Thời điểm tạo |
-| published_at | Thời điểm publish thành công |
-| publish_attempt | Số lần thử gửi |
-| next_attempt_at | Thời điểm thử gửi tiếp |
+| payload | Reference to operation and required data |
+| created_at | Creation timestamp |
+| published_at | Successful publish timestamp |
+| publish_attempt | Number of publish attempts |
+| next_attempt_at | Next publish attempt timestamp |
 
-Payload nên gọn, có version và ưu tiên mang operation_id thay vì sao chép toàn bộ dữ liệu nhạy cảm. Worker đọc operation từ database theo ID để lấy dữ liệu có thẩm quyền.
+The payload should be compact, versioned, and prefer carrying operation_id instead of copying sensitive data. Workers read the operation from the database by ID to obtain authoritative data.
 
-Ví dụ ghi nhận trong transaction:
+Example recording inside a transaction:
 
 ~~~java
 @Transactional
@@ -239,53 +239,53 @@ public AcceptedOperation acceptProvision(ProvisionCommand command) {
 }
 ~~~
 
-Đây là pseudocode thể hiện ranh giới transaction. Các entity và repository thực tế phụ thuộc persistence layer của ứng dụng. Cả ba bản ghi phải commit hoặc rollback cùng nhau.
+This is pseudocode illustrating the transaction boundary. Actual entities and repositories depend on your application's persistence layer. All three records must commit or roll back together.
 
-### 4.2. Khi nào trả 202 Accepted?
+### 4.2. When to return 202 Accepted?
 
-Chỉ trả 202 khi các điều kiện sau đã đạt:
+Return 202 only when all of these conditions are met:
 
-- Request đã được xác thực và validate.
-- Service instance và operation đã được ghi bền vững.
-- Event outbox hoặc bản ghi công việc đã được commit.
-- Broker có thể tiếp tục công việc sau khi process restart.
-- Platform đã cho phép thao tác bất đồng bộ qua accepts_incomplete=true.
+- The request has been authenticated and validated.
+- The service instance and operation have been durably persisted.
+- The outbox event or job record has been committed.
+- The broker can resume work after a process restart.
+- The platform permitted asynchronous execution via accepts_incomplete=true.
 
-Nếu platform không chấp nhận incomplete operation mà broker không thể hoàn tất trong chế độ đồng bộ, broker phải trả lỗi theo hợp đồng OSB API, thường là lỗi AsyncRequired với HTTP 422. Không được trả 202 cho một task chỉ tồn tại trong RAM.
+If the platform does not accept incomplete operations and the broker cannot finish synchronously, the broker must return an error per the OSB API contract, typically AsyncRequired with HTTP 422. Never return 202 for a task that exists only in RAM.
 
-## 5. Outbox publisher và message delivery
+## 5. Outbox publisher and message delivery
 
-Publisher đọc các outbox event chưa publish, claim theo lease hoặc lock, gửi message và cập nhật published_at khi gửi thành công.
+The publisher reads unpublished outbox events, claims them via lease or lock, sends messages, and updates published_at upon success.
 
-Quy trình:
+Process:
 
-1. Tìm event đến hạn chưa publish.
-2. Claim event trong transaction ngắn.
-3. Commit trạng thái claim.
-4. Gửi message tới queue.
-5. Xác nhận publish theo cơ chế của queue.
-6. Cập nhật published_at.
-7. Nếu lỗi, tăng publish_attempt và đặt next_attempt_at.
+1. Find due unpublished events.
+2. Claim events in a short transaction.
+3. Commit the claimed state.
+4. Send the message to the queue.
+5. Wait for publish confirmation per queue mechanism.
+6. Update published_at.
+7. On failure, increment publish_attempt and set next_attempt_at.
 
-Nếu publisher gửi message thành công nhưng process chết trước khi cập nhật published_at, message có thể được gửi lại. Đây là hành vi bình thường trong mô hình at-least-once. Consumer phải idempotent dựa trên operation_id hoặc event_id.
+If the publisher sends the message successfully but crashes before updating published_at, the message may be sent again. This is normal behavior under at-least-once delivery. Consumers must be idempotent based on operation_id or event_id.
 
-Không đánh dấu event đã publish trước khi queue xác nhận nhận message. Nếu làm vậy, một lỗi mạng có thể khiến event bị mất mà database vẫn ghi là đã gửi.
+Never mark an event as published before the queue confirms receipt of the message. Doing so can lose events on network failures while the database marks them sent.
 
-## 6. Worker claim và thực thi công việc
+## 6. Worker claiming and executing jobs
 
-Worker không nên tin hoàn toàn nội dung message. Khi nhận operation_id, worker tải operation từ database, kiểm tra state, claim quyền xử lý và xác minh instance vẫn ở trạng thái phù hợp.
+Workers should not blindly trust message contents. Upon receiving an operation_id, the worker loads the operation from the database, checks its state, claims processing ownership, and verifies the instance is still in a valid state.
 
-Quy trình worker:
+Worker workflow:
 
-1. Nhận message.
-2. Đọc operation theo operation_id.
-3. Bỏ qua nếu operation đã SUCCEEDED hoặc FAILED.
-4. Claim operation bằng lease hoặc cập nhật có điều kiện.
-5. Tải instance và cấu hình đã chuẩn hóa.
-6. Thực hiện từng bước qua backend adapter.
-7. Lưu tiến độ và external resource reference sau mỗi bước.
-8. Cập nhật instance và operation khi hoàn tất.
-9. ACK message sau khi kết quả đã được lưu bền vững.
+1. Receive message.
+2. Load operation by operation_id.
+3. Skip if operation is already SUCCEEDED or FAILED.
+4. Claim operation using a lease or conditional update.
+5. Load the instance and normalized configuration.
+6. Execute each step via the backend adapter.
+7. Persist progress and external resource references after each step.
+8. Update instance and operation on completion.
+9. ACK the message after the result is durably saved.
 
 Pseudocode:
 
@@ -330,72 +330,72 @@ public void handle(OperationMessage message) {
 }
 ~~~
 
-Đây là pseudocode. Trong implementation thật, cần bảo đảm message chỉ được ACK sau khi đã lưu trạng thái tương ứng. Nếu retry được lên lịch bằng database, hãy lưu RETRY_WAIT và next_attempt_at trước khi ACK message hiện tại.
+This is pseudocode. In a real implementation, ensure the message is only ACKed after the corresponding state has been persisted. If retries are scheduled via the database, save RETRY_WAIT and next_attempt_at before ACKing the current message.
 
-### 6.1. Lease và worker bị treo
+### 6.1. Leases and hung workers
 
-Worker có thể chết sau khi claim operation. Nếu chỉ đặt state RUNNING mà không có lease, operation có thể bị kẹt vĩnh viễn.
+A worker can die after claiming an operation. If only RUNNING state is set without a lease, the operation can get stuck permanently.
 
-Lease gồm:
+A lease includes:
 
-- lease_owner: worker đang giữ operation.
-- lease_expires_at: thời điểm quyền xử lý hết hạn.
-- heartbeat_at: thời điểm worker cập nhật lần cuối.
+- lease_owner: worker holding the operation.
+- lease_expires_at: timestamp when ownership expires.
+- heartbeat_at: timestamp of the worker's last heartbeat.
 
-Worker gia hạn lease trong khi xử lý tác vụ dài. Một worker khác chỉ được claim lại operation khi lease đã hết hạn và đã xác minh không có tiến trình hợp lệ tiếp tục sở hữu nó.
+Workers renew leases while executing long tasks. Another worker may reclaim the operation only once the lease has expired and it is verified no valid process still owns it.
 
-Lease không thay thế idempotency. Worker cũ có thể tiếp tục chạy sau khi lease hết hạn do pause hoặc mất kết nối tạm thời. Vì vậy, các cập nhật cần fencing token hoặc version tăng dần để worker cũ không ghi đè kết quả của worker mới.
+Leases do not replace idempotency. An old worker might resume running after its lease expired due to a pause or temporary disconnect. Therefore, updates require a fencing token or monotonically increasing version so stale workers cannot overwrite newer workers' results.
 
-## 7. Retry, backoff và phân loại lỗi
+## 7. Retries, backoff, and error classification
 
-Không phải lỗi nào cũng nên retry. Retry vô hạn có thể làm nghẽn queue và tăng tải lên backend đang gặp sự cố.
+Not every error should be retried. Infinite retries can clog queues and amplify load on a struggling backend.
 
-| Loại lỗi | Ví dụ | Xử lý |
+| Error type | Example | Handling |
 |---|---|---|
-| Lỗi tạm thời | Timeout, HTTP 429, HTTP 503 | Retry với backoff |
-| Lỗi xác thực/cấu hình | Credentials backend sai, endpoint sai | Dừng retry tự động và cảnh báo |
-| Lỗi nghiệp vụ | Plan không hợp lệ, vượt quota | FAILED, yêu cầu client sửa |
-| Xung đột | Instance đang có operation khác | Điều phối hoặc trả conflict |
-| Kết quả không xác định | Timeout sau khi backend có thể đã tạo tài nguyên | Tra cứu backend trước khi retry |
-| Lỗi dữ liệu | Schema hoặc payload không hợp lệ | Đưa vào dead-letter hoặc FAILED |
+| Transient error | Timeout, HTTP 429, HTTP 503 | Retry with backoff |
+| Auth/configuration error | Wrong backend credentials, wrong endpoint | Stop automatic retries and alert |
+| Business error | Invalid plan, quota exceeded | FAILED, require client correction |
+| Conflict | Instance already has another operation | Coordinate or return conflict |
+| Indeterminate outcome | Timeout after backend may have created resource | Query backend before retrying |
+| Data error | Invalid schema or payload | Route to dead-letter or FAILED |
 
-Một lịch retry có thể dùng exponential backoff:
+A retry schedule can use exponential backoff:
 
 ~~~text
 delay = min(maxDelay, baseDelay * 2^attempt) + jitter
 ~~~
 
-Jitter giúp nhiều worker không retry đồng thời sau một sự cố diện rộng. Nếu backend trả Retry-After, cần tôn trọng giá trị đó khi phù hợp với giới hạn chính sách.
+Jitter prevents many workers from retrying in lockstep after a widespread outage. If the backend returns Retry-After, respect that value when compatible with policy limits.
 
-Ví dụ:
+Example:
 
-- Lần đầu: thử lại sau 2 giây.
-- Lần hai: sau 4 giây.
-- Lần ba: sau 8 giây.
-- Sau giới hạn: chuyển sang FAILED hoặc chờ can thiệp theo chính sách.
+- First retry: after 2 seconds.
+- Second retry: after 4 seconds.
+- Third retry: after 8 seconds.
+- Past limit: transition to FAILED or await intervention per policy.
 
-Giá trị thực tế phụ thuộc loại backend và SLA. Không dùng một lịch retry duy nhất cho mọi loại tài nguyên.
+Actual values depend on backend type and SLAs. Do not use a single retry schedule for every resource type.
 
 ### 7.1. Dead-letter queue
 
-Message không thể xử lý sau số lần thử tối đa hoặc có payload lỗi có thể được đưa vào dead-letter queue. Dead-letter giúp giữ lại bằng chứng để điều tra, nhưng không tự giải quyết operation.
+Messages that cannot be processed after maximum retries or have malformed payloads can be routed to a dead-letter queue. Dead-lettering preserves evidence for investigation, though it does not resolve the operation on its own.
 
-Cần có quy trình vận hành:
+Operational procedures needed:
 
-- Ghi operation_id và event_id.
-- Ghi nguyên nhân đã được chuẩn hóa.
-- Che dữ liệu nhạy cảm trong payload.
-- Cảnh báo khi dead-letter tăng bất thường.
-- Cho phép operator retry sau khi sửa lỗi cấu hình.
-- Tránh phát lại message cũ nếu operation đã kết thúc.
+- Record operation_id and event_id.
+- Record normalized failure reasons.
+- Mask sensitive data in payloads.
+- Alert when dead-letter volume spikes unexpectedly.
+- Allow operators to retry after fixing configuration issues.
+- Avoid replaying old messages if the operation has already reached a terminal state.
 
-Không xóa operation record chỉ vì message đã vào dead-letter. Operation là nguồn sự thật cho platform và audit.
+Never delete the operation record just because its message moved to dead-letter. The operation is the source of truth for the platform and auditing.
 
-## 8. Ánh xạ trạng thái worker sang OSB API
+## 8. Mapping worker state to the OSB API
 
-OSB API định nghĩa cách platform theo dõi thao tác bất đồng bộ. Với provision, update và deprovision được chấp nhận bất đồng bộ, broker trả operation token trong response và cung cấp endpoint last operation.
+The OSB API defines how the platform tracks asynchronous operations. For asynchronously accepted provision, update, and deprovision, the broker returns an operation token in the response and provides the last operation endpoint.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v2/service_instances/instance-123/last_operation?service_id=service-postgresql&plan_id=plan-standard&operation=op-789
@@ -403,99 +403,99 @@ Authorization: Basic <broker-credentials>
 X-Broker-API-Version: <supported-version>
 ~~~
 
-Khi worker còn chạy:
+While the worker is still running:
 
 ~~~json
 {
   "state": "in progress",
-  "description": "Dang tao database va cau hinh backup"
+  "description": "Creating database and configuring backup"
 }
 ~~~
 
-Khi hoàn tất:
+When completed:
 
 ~~~json
 {
   "state": "succeeded",
-  "description": "Service instance da san sang"
+  "description": "Service instance is ready"
 }
 ~~~
 
-Khi thất bại:
+When failed:
 
 ~~~json
 {
   "state": "failed",
-  "description": "Khong the tao database do backend tu choi cau hinh"
+  "description": "Could not create database because backend rejected configuration"
 }
 ~~~
 
-Operation token nên là ID opaque, ổn định và khó đoán. Platform chỉ dùng token để tham chiếu operation; không cần biết queue name, worker ID hoặc cấu trúc nội bộ.
+The operation token should be an opaque, stable, unpredictable ID. The platform only uses the token to reference the operation; it does not need to know queue names, worker IDs, or internal structures.
 
-Endpoint last operation nên đọc từ database operation, không truy vấn queue để suy luận trạng thái. Queue chỉ phân phối công việc; database operation là nguồn trạng thái có thẩm quyền.
+The last operation endpoint should read from the operation database rather than querying the queue to infer state. The queue only distributes work; the operation database is the authoritative source of state.
 
-### 8.1. Polling và tần suất truy vấn
+### 8.1. Polling and query frequency
 
-Platform thường polling last operation cho đến khi nhận succeeded hoặc failed. Broker cần:
+Platforms usually poll last operation until receiving succeeded or failed. The broker needs to:
 
-- Trả trạng thái nhanh từ database có index phù hợp.
-- Không gọi backend trong mỗi lần polling.
-- Không thay đổi attempt hoặc tạo side effect khi GET last operation.
-- Trả description ngắn gọn và an toàn.
-- Giữ operation record đủ lâu theo chính sách audit và yêu cầu platform.
-- Cân nhắc giới hạn request và caching ngắn hạn nếu cần, nhưng không để cache che trạng thái mới.
+- Return status quickly from a properly indexed database.
+- Avoid calling the backend on every poll.
+- Never alter attempt counts or cause side effects on GET last operation.
+- Return concise, safe descriptions.
+- Retain operation records long enough per audit policies and platform requirements.
+- Consider request limits and short-term caching if needed, without letting caches hide newer state.
 
-Broker không kiểm soát hoàn toàn chu kỳ polling của platform. Vì vậy endpoint này phải nhẹ và có thể phục vụ nhiều request đồng thời.
+The broker does not fully control the platform's polling cadence. Therefore, this endpoint must stay lightweight and handle many concurrent requests.
 
-## 9. Idempotency ở publisher, worker và backend adapter
+## 9. Idempotency across publisher, worker, and backend adapter
 
-Một event có thể được publish nhiều lần, worker có thể nhận message lặp, và backend có thể thực hiện lệnh nhưng response bị mất. Idempotency cần được áp dụng ở nhiều lớp.
+An event may be published multiple times, a worker may receive duplicate messages, and the backend may execute a command before a response is lost. Idempotency must be enforced across multiple layers.
 
-| Lớp | Khóa hoặc định danh | Bảo vệ |
+| Layer | Key or identifier | Protection |
 |---|---|---|
-| API | instance_id + operation type + request fingerprint | Không tạo operation trùng cho cùng request |
-| Outbox | event_id | Nhận diện event đã publish |
-| Worker | operation_id + step_key | Không chạy lặp bước đã hoàn tất |
-| Backend adapter | idempotency key hoặc external resource name | Không tạo tài nguyên trùng |
-| Persistence | unique constraint và version | Ngăn ghi trùng hoặc ghi đè cạnh tranh |
+| API | instance_id + operation type + request fingerprint | Prevents duplicate operations for the same request |
+| Outbox | event_id | Identifies already-published events |
+| Worker | operation_id + step_key | Prevents re-running completed steps |
+| Backend adapter | idempotency key or external resource name | Prevents creating duplicate resources |
+| Persistence | unique constraint and version | Prevents duplicate inserts or racing overwrites |
 
-Ví dụ idempotency key cho từng bước có thể được tạo từ instance ID và step key. Không tạo key mới mỗi lần retry.
+For example, an idempotency key for each step can be derived from instance ID and step key. Never generate a new key on each retry.
 
-Worker nên kiểm tra trạng thái step trước khi gọi backend. Nếu step đã SUCCEEDED, bỏ qua. Nếu state là UNKNOWN, truy vấn backend bằng external ID hoặc tag trước khi gửi lệnh mới.
+Workers should check step state before calling the backend. If a step is already SUCCEEDED, skip it. If state is UNKNOWN, query the backend by external ID or tag before issuing a new command.
 
-Không thể bảo đảm exactly-once chỉ bằng queue hoặc transaction database khi backend là hệ thống độc lập. Thiết kế thực tế thường dùng at-least-once delivery kết hợp handler idempotent và reconciliation.
+Exactly-once semantics cannot be guaranteed by queues or database transactions alone when the backend is an independent system. Practical designs pair at-least-once delivery with idempotent handlers and reconciliation.
 
-## 10. Kiểm soát đồng thời và backpressure
+## 10. Concurrency control and backpressure
 
-Một broker có thể chạy nhiều worker để tăng throughput. Tuy nhiên, hai worker không được cùng thay đổi một instance theo cách xung đột.
+A broker may run multiple workers to increase throughput. However, two workers must never modify the same instance in conflicting ways simultaneously.
 
-Các biện pháp:
+Measures:
 
-- Chỉ cho phép một operation lifecycle tương thích chạy trên một instance tại một thời điểm.
-- Dùng unique constraint hoặc conditional update để claim operation.
-- Dùng lease và fencing token để ngăn worker cũ cập nhật sau worker mới.
-- Giới hạn concurrency theo backend provider.
-- Phân vùng queue theo instance ID nếu cần giữ thứ tự.
-- Dùng rate limit để tôn trọng quota API nhà cung cấp.
+- Allow only one compatible lifecycle operation to run on an instance at a time.
+- Use unique constraints or conditional updates to claim operations.
+- Use leases and fencing tokens to prevent stale workers from writing after newer workers.
+- Bound concurrency per backend provider.
+- Partition queues by instance ID when ordering must be preserved.
+- Apply rate limiting to respect provider API quotas.
 
-Backpressure là cơ chế điều tiết tốc độ nhận công việc theo khả năng xử lý. Nếu backend chỉ cho phép 50 request đồng thời, broker không nên tăng worker lên hàng trăm mà không có giới hạn. Có thể dùng worker pool giới hạn, semaphore theo provider hoặc queue consumer concurrency.
+Backpressure regulates work intake to match processing capacity. If a backend only allows 50 concurrent requests, the broker should not scale workers into the hundreds unboundedly. Use bounded worker pools, per-provider semaphores, or queue consumer concurrency limits.
 
-Cần theo dõi queue depth, tuổi message lâu nhất, số operation RUNNING và thời gian chờ trung bình. Queue tăng liên tục là dấu hiệu worker không theo kịp hoặc backend đang bị nghẽn.
+Monitor queue depth, oldest message age, count of RUNNING operations, and average wait time. Continuously growing queue depth signals that workers cannot keep up or the backend is bottlenecked.
 
-## 11. Tích hợp worker với Spring
+## 11. Integrating workers with Spring
 
-Spring Boot cung cấp nhiều cách triển khai background processing:
+Spring Boot offers several ways to implement background processing:
 
-- @Scheduled để polling operation/outbox theo chu kỳ.
-- @Async cho công việc nền đơn giản trong cùng ứng dụng.
-- Spring AMQP khi sử dụng RabbitMQ.
-- Spring for Apache Kafka khi dùng Kafka.
-- Executor hoặc task scheduler có cấu hình thread pool.
-- Một worker service triển khai riêng nhưng dùng chung database và message contract.
+- @Scheduled for periodic operation/outbox polling.
+- @Async for simple in-application background tasks.
+- Spring AMQP when using RabbitMQ.
+- Spring for Apache Kafka when using Kafka.
+- Executors or task schedulers with configured thread pools.
+- A separately deployed worker service sharing the database and message contract.
 
-Không phải cách nào cũng bền vững như nhau. @Async và task executor trong bộ nhớ không tự bảo đảm công việc tồn tại sau khi process restart. Nếu dùng chúng, phải có operation record hoặc outbox bền vững để khôi phục và lập lịch lại công việc.
+Not all approaches are equally durable. In-memory @Async and task executors do not guarantee jobs survive process restarts. If used, they must be backed by persistent operation records or an outbox to recover and reschedule work.
 
-### 11.1. Ví dụ worker dùng @Scheduled với database polling
+### 11.1. Example worker using @Scheduled with database polling
 
 ~~~java
 @Component
@@ -516,11 +516,11 @@ public class OperationPollingWorker {
 }
 ~~~
 
-Ví dụ này chỉ minh họa cách kích hoạt polling. claimBatch phải claim bằng transaction, lease hoặc SKIP LOCKED; không chỉ SELECT các hàng PENDING rồi mới cập nhật ở bước sau. Nếu nhiều application instance cùng chạy scheduler, cơ chế claim phải ngăn chúng nhận cùng operation.
+This example only illustrates triggering polls. claimBatch must claim rows via a transaction, lease, or SKIP LOCKED; never merely SELECT PENDING rows and update them in a later step. When multiple application instances run the scheduler, the claim mechanism must prevent them from picking up the same operation.
 
-Với công việc dài, không nên thực hiện tất cả trong thread scheduler duy nhất. Scheduler nên claim batch rồi chuyển sang worker executor giới hạn concurrency.
+For long tasks, avoid executing everything on the single scheduler thread. The scheduler should claim a batch and hand items off to a concurrency-bounded worker executor.
 
-### 11.2. Ví dụ consumer với message queue
+### 11.2. Example consumer with a message queue
 
 ~~~java
 @RabbitListener(queues = "broker.provision")
@@ -529,130 +529,130 @@ public void onProvisionMessage(OperationMessage message) {
 }
 ~~~
 
-Đây là ví dụ với Spring AMQP. Consumer chỉ nên ACK sau khi worker đã lưu trạng thái hoàn tất, đã lên lịch retry bền vững hoặc đã ghi nhận lỗi cuối cùng. Cấu hình ACK, retry và dead-letter phải phù hợp với cách queue được vận hành.
+This is a Spring AMQP example. The consumer should only ACK after the worker has persisted completion state, scheduled a durable retry, or recorded a terminal error. ACK, retry, and dead-letter settings must align with how the queue is operated.
 
-### 11.3. Reactive và blocking work
+### 11.3. Reactive and blocking work
 
-Spring Cloud Open Service Broker có API reactive ở nhiều abstraction. Không nên thực hiện lời gọi blocking kéo dài trực tiếp trên event loop. Có thể:
+Spring Cloud Open Service Broker uses reactive APIs across many abstractions. Avoid running long blocking calls directly on the event loop. You can:
 
-- Ghi operation/outbox nhanh trong request path.
-- Để worker riêng thực hiện lời gọi backend blocking.
-- Nếu phải gọi từ reactive pipeline, chuyển sang scheduler phù hợp và giới hạn concurrency.
-- Không dùng block() trong luồng reactive phục vụ HTTP nếu không có lý do rõ ràng.
+- Persist operation/outbox quickly on the request path.
+- Let separate workers perform blocking backend calls.
+- If calling from a reactive pipeline, shift to an appropriate scheduler and cap concurrency.
+- Never call block() inside an HTTP-serving reactive flow without clear justification.
 
-Tách worker khỏi API giúp giữ latency của endpoint thấp và kiểm soát tải backend độc lập.
+Separating workers from the API keeps endpoint latency low and allows independent control over backend load.
 
-## 12. Graceful shutdown và phục hồi sau restart
+## 12. Graceful shutdown and crash recovery
 
-Khi triển khai phiên bản mới hoặc container bị dừng, worker cần có quy trình shutdown an toàn:
+When deploying a new version or stopping a container, workers need a safe shutdown procedure:
 
-1. Ngừng nhận message mới hoặc ngừng claim operation mới.
-2. Cho phép công việc đang chạy hoàn tất trong thời gian grace period.
-3. Gia hạn lease nếu worker vẫn đang thực thi hợp lệ.
-4. Nếu không thể hoàn tất, không đánh dấu operation thành công.
-5. Để lease hết hạn hoặc chủ động nhả lease an toàn.
-6. Khi process mới khởi động, worker claim lại operation đến hạn.
-7. Kiểm tra backend trước khi lặp lại bước có kết quả không xác định.
+1. Stop accepting new messages or claiming new operations.
+2. Allow in-flight work to finish within a grace period.
+3. Renew leases if the worker is still validly executing.
+4. If unable to finish, do not mark the operation succeeded.
+5. Let the lease expire or explicitly release it safely.
+6. When the new process starts, workers reclaim due operations.
+7. Check the backend before repeating steps with unknown outcomes.
 
-Không dùng shutdown hook để xóa trạng thái operation hoặc coi mọi công việc đang chạy là FAILED. Một process có thể dừng giữa lệnh backend và ghi database; trạng thái phải đủ thông tin để worker mới xác minh và tiếp tục.
+Do not use shutdown hooks to delete operation state or mark all running jobs FAILED. A process can stop between a backend call and a database write; state must carry enough detail for the new worker to verify and resume.
 
-## 13. Quan sát và vận hành worker
+## 13. Worker observability and operations
 
-Các chỉ số cần theo dõi:
+Metrics to track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| broker_operations_pending | Số operation đang chờ |
-| broker_operations_running | Số operation đang chạy |
-| broker_operation_duration_seconds | Thời gian thực hiện operation |
-| broker_operation_retry_total | Tổng số lần retry |
-| broker_outbox_pending | Số outbox event chưa publish |
-| broker_queue_depth | Số message đang chờ trong queue |
-| broker_oldest_message_age_seconds | Tuổi message lâu nhất |
-| broker_worker_lease_expired_total | Số lease hết hạn |
-| broker_dead_letter_total | Số message vào dead-letter |
-| broker_backend_request_duration_seconds | Độ trễ gọi backend |
+| broker_operations_pending | Number of pending operations |
+| broker_operations_running | Number of running operations |
+| broker_operation_duration_seconds | Operation execution duration |
+| broker_operation_retry_total | Total number of retries |
+| broker_outbox_pending | Number of unpublished outbox events |
+| broker_queue_depth | Number of messages waiting in queue |
+| broker_oldest_message_age_seconds | Age of the oldest message |
+| broker_worker_lease_expired_total | Number of expired leases |
+| broker_dead_letter_total | Number of messages moved to dead-letter |
+| broker_backend_request_duration_seconds | Backend call latency |
 
-Log và trace nên mang operation_id, instance_id, step_key, worker_id và correlation ID. Không đưa password, token hoặc parameters nhạy cảm vào log hay metric label.
+Logs and traces should carry operation_id, instance_id, step_key, worker_id, and correlation ID. Never put passwords, tokens, or sensitive parameters into logs or metric labels.
 
-Cần có cảnh báo cho các tình huống:
+Set up alerts for these situations:
 
-- Operation PENDING quá lâu.
-- Operation RUNNING nhưng heartbeat hoặc lease đã hết hạn.
-- Outbox không publish được.
-- Queue depth tăng liên tục.
-- Dead-letter tăng đột biến.
-- Retry vượt ngưỡng.
-- Backend timeout hoặc 429 tăng cao.
+- Operation stays PENDING too long.
+- Operation is RUNNING but its heartbeat or lease expired.
+- Outbox fails to publish.
+- Queue depth rises continuously.
+- Dead-letter count spikes sharply.
+- Retries exceed thresholds.
+- Backend timeouts or 429s surge.
 
-## 14. Kiểm thử tính bền vững
+## 14. Testing durability
 
-Kiểm thử happy path là chưa đủ. Cần mô phỏng lỗi ở các điểm giao nhau giữa database, queue, worker và backend.
+Testing only the happy path is insufficient. Simulate failures at the boundaries between database, queue, worker, and backend.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| API commit operation và outbox thành công | Publisher có thể phát event |
-| Queue tạm thời không sẵn sàng | Outbox vẫn lưu; publisher thử lại |
-| Publisher chết sau khi publish nhưng trước khi đánh dấu | Event có thể được publish lại; worker idempotent |
-| Worker chết sau khi claim | Lease hết hạn; worker khác tiếp tục |
-| Worker nhận message trùng | Không lặp side effect đã hoàn tất |
-| Backend timeout sau khi tạo resource | Step UNKNOWN; tra cứu backend trước khi retry |
-| Backend trả 429 | Retry theo backoff và giới hạn |
-| Operation đã SUCCEEDED nhưng message tới lại | Worker bỏ qua |
-| Broker restart khi operation đang chạy | Operation được phục hồi từ database |
-| Platform polling liên tục | last_operation trả trạng thái nhanh, không gọi backend |
-| Nhiều worker claim đồng thời | Một worker sở hữu operation tại một thời điểm |
-| Shutdown trong lúc xử lý | Công việc không bị đánh dấu thành công giả |
+| API commits operation and outbox successfully | Publisher can dispatch event |
+| Queue temporarily unavailable | Outbox remains saved; publisher retries |
+| Publisher crashes after publishing but before marking | Event may be republished; worker is idempotent |
+| Worker dies after claiming | Lease expires; another worker resumes |
+| Worker receives duplicate message | Completed side effects are not repeated |
+| Backend times out after creating resource | Step is UNKNOWN; query backend before retrying |
+| Backend returns 429 | Retries with backoff and limits |
+| Operation already SUCCEEDED yet message arrives again | Worker skips it |
+| Broker restarts while operation is running | Operation is recovered from database |
+| Platform polls continuously | last_operation returns status quickly without calling backend |
+| Multiple workers claim concurrently | Exactly one worker owns the operation at a time |
+| Shutdown mid-processing | Work is never falsely marked succeeded |
 
-### 14.1. Kiểm thử transactional outbox
+### 14.1. Testing the transactional outbox
 
-Một integration test nên xác nhận operation và outbox event được commit cùng nhau. Nếu ghi outbox thất bại, transaction phải rollback cả operation và state change. Nếu queue ngừng hoạt động sau commit, outbox vẫn còn để publisher gửi lại khi queue phục hồi.
+An integration test should verify that the operation and outbox event commit together. If writing the outbox fails, the transaction must roll back both the operation and state changes. If the queue goes down after commit, the outbox remains so the publisher can resend once the queue recovers.
 
-### 14.2. Kiểm thử worker idempotency
+### 14.2. Testing worker idempotency
 
-Gửi cùng một operation message hai lần và xác nhận:
+Deliver the same operation message twice and verify:
 
-- Backend không tạo hai tài nguyên.
-- Step đã hoàn tất không chạy lại side effect.
-- Operation không bị chuyển ngược từ SUCCEEDED sang RUNNING.
-- Lease và version không bị worker cũ ghi đè.
-- Message lặp được ACK sau khi xác định operation đã kết thúc.
+- The backend does not create two resources.
+- Completed steps do not re-run side effects.
+- The operation is not reverted from SUCCEEDED back to RUNNING.
+- Leases and versions are not overwritten by stale workers.
+- Duplicate messages are ACKed once the operation is confirmed finished.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-- **Chỉ dùng @Async trong bộ nhớ:** công việc có thể mất khi process restart.
-- **Trả 202 trước khi lưu operation:** platform nhận operation token nhưng broker không thể khôi phục công việc.
-- **Ghi database và publish queue không nguyên tử:** có thể mất hoặc phát message mồ côi.
-- **ACK message trước khi lưu kết quả:** worker chết có thể làm công việc biến mất khỏi queue.
-- **Không có lease:** operation bị kẹt khi worker dừng đột ngột.
-- **Không có idempotency:** message lặp tạo tài nguyên hoặc side effect trùng.
-- **Retry mọi lỗi:** lỗi cấu hình và quyền bị lặp vô hạn.
-- **Giữ transaction trong lúc gọi backend:** khóa database kéo dài và giảm throughput.
-- **Dùng queue làm nguồn trạng thái:** queue không phải nguồn sự thật cho endpoint last_operation.
-- **Không giới hạn concurrency:** broker có thể vượt quota backend.
-- **Không có dead-letter và cảnh báo:** lỗi độc hại hoặc không thể phục hồi bị che khuất.
-- **Không kiểm thử restart:** workflow có thể chỉ hoạt động khi process không bị gián đoạn.
+- **Using only in-memory @Async:** work can be lost when the process restarts.
+- **Returning 202 before saving the operation:** the platform gets an operation token, yet the broker cannot recover the job.
+- **Non-atomic database write and queue publish:** risks lost jobs or orphaned messages.
+- **ACKing messages before saving results:** worker crash can make work vanish from the queue.
+- **No leases:** operations get stuck when a worker dies abruptly.
+- **No idempotency:** duplicate messages create duplicate resources or side effects.
+- **Retrying every error:** configuration and permission errors loop forever.
+- **Holding transactions open during backend calls:** prolongs database locks and reduces throughput.
+- **Using the queue as the source of state:** queues are not the source of truth for the last_operation endpoint.
+- **Unbounded concurrency:** the broker can overwhelm backend quotas.
+- **No dead-letter queue or alerts:** poison or unrecoverable failures go unnoticed.
+- **Not testing restarts:** workflows may only work when processes stay uninterrupted.
 
-## 16. Quy trình triển khai một worker bền vững
+## 16. Workflow for implementing a durable worker
 
-Khi xây dựng một tác vụ provision, update hoặc deprovision, hãy triển khai theo thứ tự:
+When building a provision, update, or deprovision task, implement in this order:
 
-1. Xác định các bước nghiệp vụ và hậu điều kiện thành công.
-2. Thiết kế operation state machine và step state machine.
-3. Tạo operation record cùng instance state trong transaction.
-4. Ghi outbox event trong cùng transaction.
-5. Xây publisher có claim, retry và xác nhận publish.
-6. Xây worker có lease, concurrency limit và idempotency.
-7. Gọi backend qua adapter có timeout và phân loại lỗi.
-8. Lưu external resource reference và tiến độ từng bước.
-9. Lưu retry schedule hoặc kết quả cuối trước khi ACK message.
-10. Cung cấp last_operation đọc trạng thái từ database.
-11. Thêm reconciliation cho operation treo và kết quả không xác định.
-12. Kiểm thử restart, duplicate message, queue outage và backend timeout.
-13. Theo dõi queue depth, operation age, retry và dead-letter trong production.
+1. Define business steps and success postconditions.
+2. Design the operation state machine and step state machine.
+3. Create the operation record alongside instance state in a transaction.
+4. Write the outbox event in the same transaction.
+5. Build a publisher with claiming, retries, and publish confirmation.
+6. Build a worker with leases, concurrency limits, and idempotency.
+7. Call the backend through an adapter with timeouts and error classification.
+8. Persist external resource references and step-by-step progress.
+9. Persist retry schedules or final outcomes before ACKing messages.
+10. Expose last_operation reading state from the database.
+11. Add reconciliation for stuck operations and indeterminate outcomes.
+12. Test restarts, duplicate messages, queue outages, and backend timeouts.
+13. Monitor queue depth, operation age, retries, and dead-letters in production.
 
-## Kết luận
+## Conclusion
 
-Hàng đợi hoặc bộ xử lý nền do broker quản lý giúp thực hiện các tác vụ dài mà không phụ thuộc vào thời gian sống của request HTTP. Để bền vững, broker phải lưu operation và yêu cầu công việc trước khi trả 202, dùng transactional outbox để phát event, và xây worker có claim/lease, retry, idempotency cùng khả năng phục hồi sau restart.
+Broker-managed queues or background processors enable executing long-running tasks independently of the HTTP request lifetime. To be durable, the broker must persist the operation and work request before returning 202, use a transactional outbox to emit events, and build workers with claims/leases, retries, idempotency, and restart recovery.
 
-Trong Spring Cloud Service Broker, queue chỉ là cơ chế phân phối công việc; trạng thái operation trong database mới là nguồn sự thật để trả lời platform qua last_operation. Khi kết hợp worker có giới hạn concurrency, backend adapter an toàn khi retry, reconciliation và observability, broker có thể xử lý provision, update và deprovision kéo dài mà vẫn duy trì trạng thái nhất quán và khả năng phục hồi.
+In Spring Cloud Service Broker, the queue is solely a work-distribution mechanism; operation state in the database is the source of truth for answering the platform via last_operation. Combining concurrency-bounded workers, retry-safe backend adapters, reconciliation, and observability allows the broker to handle long-running provision, update, and deprovision flows while preserving consistent state and recoverability.

@@ -1,49 +1,49 @@
-# Page với count, Slice và Window theo nhu cầu client
+# Page with Count, Slice, and Window Based on Client Needs
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Chọn kiểu kết quả repository là một quyết định về hợp đồng dữ liệu và hiệu năng. Client cần “trang 3 trên tổng số 240 trang” khác với client chỉ cần “tải thêm”, và cả hai lại khác một tiến trình cần duyệt lần lượt nhiều triệu bản ghi.
+Choosing a repository return type is a decision about both the data contract and performance. A client that needs "page 3 of 240 pages" differs from a client that only needs "load more," and both differ from a background process that needs to iterate sequentially through millions of records.
 
-Spring Data Commons cung cấp `Page`, `Slice`, `Window`, `Pageable` và `ScrollPosition` để diễn đạt những nhu cầu đó. Cách thực thi cụ thể thuộc module store và backend đang sử dụng.
+Spring Data Commons provides `Page`, `Slice`, `Window`, `Pageable`, and `ScrollPosition` to express these needs. The concrete execution belongs to the store module and backend in use.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Chọn `Page` khi client thực sự cần tổng số kết quả.
-- Chọn `Slice` khi chỉ cần nội dung cùng thông tin còn dữ liệu.
-- Phân biệt scrolling dùng offset với scrolling dùng keyset qua `Window`.
-- Giải thích tác động của count, offset, sort, index và projection.
-- Thiết kế hợp đồng HTTP phù hợp với cách truy xuất đã chọn.
-- Xác định những điều cần đo thay vì suy luận hiệu năng chỉ từ tên abstraction.
+- Choose `Page` when the client truly needs the total result count.
+- Choose `Slice` when only the content and whether more data remains are needed.
+- Distinguish offset scrolling from keyset scrolling using `Window`.
+- Explain the impact of counts, offsets, sorting, indexes, and projections.
+- Design HTTP contracts aligned with the chosen retrieval strategy.
+- Identify what must be measured instead of inferring performance solely from abstraction names.
 
-Ví dụ repository dùng Spring Data JPA ở phần mà module hỗ trợ query method và scrolling tương ứng. Không suy rằng mọi store có cùng khả năng chỉ vì các kiểu kết quả thuộc Commons.
+Repository examples use Spring Data JPA where the module supports the corresponding query methods and scrolling. Do not assume every store has the same capabilities simply because the result types live in Commons.
 
-## 1. Bắt đầu từ câu hỏi của client
+## 1. Start from the Client's Question
 
-Trước khi viết repository method, hãy xác định client cần biết gì.
+Before writing a repository method, identify what the client actually needs to know.
 
-| Nhu cầu | Thông tin thực sự cần | Hướng xem xét |
+| Need | Information Actually Required | Direction to Consider |
 |---|---|---|
-| Bảng quản trị có tổng số và số trang | Content, total elements, total pages | Page |
-| Danh sách chỉ có nút tiếp theo | Content và hasNext | Slice |
-| Feed hoặc tải thêm theo vị trí đã đọc | Content và vị trí tiếp tục | Window |
-| Export hoặc job duyệt tuần tự | Từng nhóm dữ liệu có giới hạn, vị trí tiếp tục | Window hoặc cơ chế batch/scroll phù hợp store |
-| Chỉ lấy một số kết quả đầu | List giới hạn, không cần metadata trang | Limit hoặc phương thức giới hạn phù hợp |
-| Dashboard cần một con số tổng | Kết quả tổng hợp riêng | Query đếm/tổng hợp theo hợp đồng riêng |
+| Admin table with total count and page count | Content, total elements, total pages | Page |
+| List with only a next button | Content and hasNext | Slice |
+| Feed or load-more from last read position | Content and continuation position | Window |
+| Export or sequential traversal job | Bounded batches of data, continuation position | Window or a store-appropriate batch/scroll mechanism |
+| Fetch only the first few results | Bounded list, no page metadata needed | Limit or an appropriate limiting method |
+| Dashboard needing a total number | Standalone aggregate result | Dedicated count/aggregation query under its own contract |
 
-Không trả `Page` mặc định cho mọi endpoint chỉ vì đó là kiểu quen thuộc. Nếu giao diện không hiển thị tổng số và không sử dụng tổng số trang, việc tính chúng có thể là công việc thừa.
+Do not return `Page` by default for every endpoint just because it is familiar. If the UI does not display the total count and does not use the total page count, computing them may be unnecessary work.
 
-Ngược lại, đổi `Page` thành `Slice` để tránh count nhưng vẫn hứa “trang 3 trên 240” làm hợp đồng trở nên thiếu cơ sở.
+Conversely, switching `Page` to `Slice` to avoid counting while still promising "page 3 of 240" leaves the contract unsupported.
 
-## 2. Page: trả nội dung cùng thông tin tổng thể
+## 2. Page: Returning Content Together with Total Metadata
 
-`Page<T>` mở rộng khả năng của một lát dữ liệu với metadata như:
+`Page<T>` extends a data slice with metadata such as:
 
-- Tổng số phần tử khớp điều kiện.
-- Tổng số trang theo kích thước trang.
-- Số trang hiện tại, kích thước và nội dung.
-- Khả năng đi tới trang trước hoặc tiếp theo.
+- Total number of elements matching the criteria.
+- Total number of pages for the page size.
+- Current page number, size, and content.
+- Ability to navigate to the previous or next page.
 
-Ví dụ:
+Example:
 
 ```java
 Page<OrderCard> page = orders.findByStatus(
@@ -56,70 +56,70 @@ Page<OrderCard> page = orders.findByStatus(
                         Sort.Order.desc("id"))));
 ```
 
-Khi cần biết tổng số, implementation thường phải thực hiện một phép đếm ngoài truy vấn lấy dữ liệu.
+When the total count is required, the implementation typically must perform a count operation in addition to the data query.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
-Query dữ liệu:
-    điều kiện lọc
-    sắp xếp
-    offset và giới hạn
+Data query:
+    filter predicates
+    sorting
+    offset and limit
 
-Query tổng số:
-    đếm toàn bộ tập khớp điều kiện
+Total count query:
+    count the entire set matching the filter predicates
 ```
 
-### Không phải mọi Page luôn chạy đúng hai query
+### Not Every Page Always Runs Exactly Two Queries
 
-Implementation có thể suy ra total trong một số trường hợp, chẳng hạn từ một trang không đầy mà dữ liệu đã đủ để xác định tổng. Vì vậy, không coi “Page luôn bằng hai query” là hợp đồng bất biến.
+The implementation can infer the total in certain cases, such as from an incomplete page where the returned data already suffices to determine the total. Therefore, do not treat "Page always equals two queries" as an invariant contract.
 
-Điều cần nắm là Page yêu cầu cung cấp tổng số. Chi phí đáp ứng yêu cầu đó phụ thuộc tình huống và chiến lược của store.
+What matters is that `Page` requires providing the total count. The cost of satisfying that requirement depends on the situation and the store's strategy.
 
-### Tổng số chính xác theo điều kiện nào?
+### Exact Total Under Which Conditions?
 
-Một count đúng phải phản ánh cùng tập kết quả mà client đang phân trang.
+A correct count must reflect the same result set the client is paginating over.
 
-Nếu truy vấn có join, `distinct`, nhóm hoặc điều kiện phức tạp, cần bảo đảm count không vô tình đếm số dòng trung gian thay vì số thực thể kết quả.
+If the query involves joins, `distinct`, grouping, or complex predicates, ensure the count does not inadvertently count intermediate rows instead of resulting entities.
 
-Ngoài ra, query dữ liệu và query đếm có thể quan sát các trạng thái khác nhau nếu dữ liệu thay đổi và ranh giới đọc không cung cấp bảo đảm nhất quán cần thiết. Kiểu Page không tự tạo snapshot chung.
+In addition, the data query and the count query may observe different states if data changes and the read boundary does not provide the necessary consistency guarantee. The `Page` type does not automatically create a shared snapshot.
 
-## 3. Vì sao count có thể chi phối thời gian phản hồi?
+## 3. Why Can Count Dominate Response Time?
 
-Giả sử endpoint trả 50 đơn hàng đầu tiên trong một tập khớp rất lớn.
+Suppose an endpoint returns the first 50 orders out of a very large matching dataset.
 
-Một index tốt có thể giúp database nhanh chóng tìm 50 bản ghi theo thứ tự yêu cầu. Tuy nhiên, count vẫn cần xác định kích thước của toàn bộ tập khớp theo cách backend hỗ trợ.
+A good index can help the database quickly find 50 records in the requested order. However, the count still needs to determine the size of the entire matching set in whatever way the backend supports.
 
-Chi phí có thể bao gồm:
+Costs may include:
 
-- Duyệt nhiều entry của index.
-- Kiểm tra điều kiện không được đáp ứng hoàn toàn bởi index.
-- Đọc thêm dữ liệu theo mô hình lưu trữ và isolation.
-- Thực hiện join hoặc xử lý trùng.
-- Chờ tài nguyên khi nhiều request cùng chạy query tương tự.
+- Traversing many index entries.
+- Checking predicates not fully satisfied by the index.
+- Reading additional data depending on the storage model and isolation level.
+- Performing joins or deduplication.
+- Waiting for resources when many requests run similar queries concurrently.
 
-Không phải count nào cũng chậm. Count trên tập nhỏ, điều kiện chọn lọc hoặc index phù hợp có thể đủ rẻ. Quyết định cần dựa vào workload thực.
+Not every count is slow. Counting over a small set, selective predicates, or a suitable index can be cheap enough. Decisions should be based on the actual workload.
 
-Có thể tách thời gian theo mô hình:
+Time can be decomposed analytically as:
 
 ```text
 T_request =
-    thời gian chờ tài nguyên
-  + thời gian query dữ liệu
-  + thời gian đáp ứng yêu cầu total
+    resource wait time
+  + data query time
+  + time to satisfy total count requirement
   + mapping
-  + serialization và truyền dữ liệu
+  + serialization and data transfer
 ```
 
-Đây là mô hình phân tích, không phải khẳng định các thành phần luôn chạy tuần tự hoặc có cùng tỷ trọng.
+This is an analytical model, not an assertion that components always execute sequentially or carry equal weight.
 
-Nếu count chiếm phần lớn thời gian mà client không dùng total, thay đổi hợp đồng kết quả có thể có ích hơn việc chỉ giảm vài cột trong JSON.
+If counting takes most of the time and the client does not use the total, changing the result contract may help more than merely trimming a few columns from JSON.
 
-## 4. Slice: biết còn dữ liệu mà không cần total
+## 4. Slice: Knowing More Data Exists Without Needing Total
 
-`Slice<T>` cung cấp nội dung cùng thông tin điều hướng, đặc biệt là `hasNext()`, nhưng không cung cấp tổng số phần tử hoặc tổng số trang.
+`Slice<T>` provides content together with navigation information, notably `hasNext()`, without providing total elements or total pages.
 
-Ví dụ:
+Example:
 
 ```java
 Slice<OrderCard> slice = orders.findAllByStatus(
@@ -132,56 +132,56 @@ Slice<OrderCard> slice = orders.findAllByStatus(
                         Sort.Order.desc("id"))));
 ```
 
-Một cách thực thi thường gặp là đọc nhiều hơn kích thước yêu cầu một phần tử để xác định có dữ liệu tiếp theo hay không.
+A common execution strategy is reading one more element than the requested size to determine whether subsequent data exists.
 
 ```text
-Client cần 50 phần tử.
-Backend có thể lấy tối đa 51.
-Trả 50 phần tử.
-Nếu có phần tử thứ 51, hasNext là true.
+Client wants 50 elements.
+Backend may fetch up to 51.
+Return 50 elements.
+If a 51st element exists, hasNext is true.
 ```
 
-Đây là cách giải thích thuật toán thường gặp, không phải yêu cầu mọi module phải dùng chính xác một kiểu query giống nhau.
+This is an explanation of a common algorithm, not a requirement that every module use the exact same query style.
 
-### Slice tránh yêu cầu count, không tự tránh offset
+### Slice Avoids the Count Requirement, Not Automatically the Offset
 
-Trong ví dụ dùng `PageRequest`, trang thứ p có offset tương ứng với p nhân page size.
+In the example using `PageRequest`, page `p` has an offset equal to `p` multiplied by page size.
 
-Đổi từ Page sang Slice có thể loại yêu cầu tính tổng, nhưng một trang rất sâu vẫn có thể chịu chi phí offset lớn.
+Switching from `Page` to `Slice` can eliminate the total-count requirement, yet a very deep page can still incur a high offset cost.
 
 ```text
-Page ở trang sâu:
-    chi phí dữ liệu với offset
-    cộng chi phí xác định total khi cần
+Page at a deep page:
+    data cost with offset
+    plus cost to determine total when needed
 
-Slice ở trang sâu:
-    vẫn có chi phí dữ liệu với offset
-    không yêu cầu total
+Slice at a deep page:
+    still pays data cost with offset
+    no total required
 ```
 
-Nếu vấn đề chính là duyệt sâu theo offset, chỉ đổi kiểu trả về chưa chắc giải quyết được nguyên nhân.
+If the primary issue is deep offset traversal, switching the return type alone may not solve the root cause.
 
-### Một lát đầy không có nghĩa còn lát tiếp
+### A Full Slice Does Not Guarantee Another Slice Exists
 
-Nếu toàn bộ tập có đúng 50 phần tử, lát đầu có đủ 50 nhưng `hasNext()` vẫn phải là false.
+If the entire dataset has exactly 50 elements, the first slice has all 50, yet `hasNext()` must still be `false`.
 
-Không tự tính `hasNext = content.size() == pageSize` ở service rồi bỏ qua metadata mà repository cung cấp.
+Do not compute `hasNext = content.size() == pageSize` yourself in the service and ignore the metadata provided by the repository.
 
-## 5. Offset pagination: tiện cho số trang, cần xem độ sâu
+## 5. Offset Pagination: Convenient for Page Numbers, Watch the Depth
 
-Với page index bắt đầu từ 0:
+With 0-based page indexing:
 
 ```text
 offset = pageIndex × pageSize
 ```
 
-Ví dụ page index bằng 10000 và page size bằng 50 có offset bằng 500000.
+For example, page index 10000 and page size 50 yield an offset of 500000.
 
-Một execution plan có thể phải duyệt hoặc bỏ qua nhiều entry trước khi tìm được nhóm cần trả. Chi tiết phụ thuộc index, điều kiện lọc, cách sắp xếp và optimizer.
+An execution plan may have to traverse or skip many entries before finding the group to return. Details depend on indexes, filter predicates, sorting, and the optimizer.
 
-Không nên diễn giải rằng backend luôn chỉ xử lý đúng 50 phần tử vì client chỉ nhận 50 phần tử.
+You should not interpret this as the backend always processing only 50 elements just because the client receives 50 elements.
 
-SQL minh họa theo cú pháp có LIMIT/OFFSET:
+Illustrative SQL using LIMIT/OFFSET syntax:
 
 ```sql
 SELECT id, created_at, total
@@ -191,68 +191,68 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Cú pháp thực tế cần phù hợp database. Spring Data module chịu trách nhiệm dịch query và tham số theo store khi phương thức hỗ trợ cách truy xuất đó.
+Actual syntax must match the database. The Spring Data module is responsible for translating queries and parameters for the store when the method supports that retrieval style.
 
-Offset phù hợp khi:
+Offset is suitable when:
 
-- Client cần địa chỉ trang theo số.
-- Độ sâu có giới hạn hợp lý.
-- Dữ liệu và query đủ nhỏ hoặc đủ nhanh cho workload.
-- Nhu cầu truy cập ngẫu nhiên vào trang là có thật.
+- The client needs numeric page addressing.
+- Depth has a reasonable bound.
+- Data and queries are small or fast enough for the workload.
+- Random access to pages is a genuine requirement.
 
-Không cần thay mọi offset query bằng keyset nếu phép đo cho thấy chi phí hiện tại đáp ứng được yêu cầu.
+There is no need to replace every offset query with keyset if measurements show current costs meet requirements.
 
-## 6. Window: một nhóm kết quả gắn với vị trí tiếp tục
+## 6. Window: A Result Group Paired with a Continuation Position
 
-`Window<T>` mô tả một nhóm dữ liệu thu được từ hoạt động scrolling. Người gọi có thể lấy nội dung, kiểm tra còn kết quả và lấy vị trí để tiếp tục.
+`Window<T>` describes a group of results obtained from a scrolling operation. The caller can retrieve content, check whether more results remain, and obtain a position to continue.
 
-Khác biệt quan trọng với suy nghĩ theo số trang:
+Important difference from page-number thinking:
 
 ```text
-Phân trang theo số:
-    cho tôi trang 100
+Numeric pagination:
+    give me page 100
 
 Scrolling:
-    tiếp tục sau vị trí đã đọc trước đó
+    continue after the previously read position
 ```
 
-`Window` không tự có tổng số phần tử và không tự hứa truy cập ngẫu nhiên tới mọi trang theo số.
+`Window` does not inherently carry a total element count and does not promise random access to arbitrary page numbers.
 
-Vị trí tiếp tục được biểu diễn bởi `ScrollPosition`. Tùy khả năng module, có thể dùng:
+The continuation position is represented by `ScrollPosition`. Depending on module capabilities, it can use:
 
 - Offset position.
 - Keyset position.
 
-Do đó, không nói “dùng Window là đã dùng keyset”. Window là kiểu kết quả; chiến lược vị trí mới quyết định cách tiếp tục.
+Therefore, do not say "using Window means using keyset." `Window` is the result type; the position strategy decides how continuation works.
 
-Window cũng không đồng nghĩa một database cursor phải được giữ mở xuyên nhiều request HTTP. Cách giữ tài nguyên thực tế thuộc implementation và hạ tầng truy vấn.
+`Window` also does not imply a database cursor must remain open across multiple HTTP requests. Actual resource retention belongs to the implementation and query infrastructure.
 
-## 7. Offset Window và keyset Window giải quyết các vấn đề khác nhau
+## 7. Offset Window and Keyset Window Solve Different Problems
 
-### Offset position
+### Offset Position
 
-Offset scrolling vẫn xác định vị trí bằng số lượng phần tử đã đi qua.
+Offset scrolling still identifies position by the number of elements passed.
 
-Nó hữu ích để diễn đạt việc duyệt theo window, nhưng không tự loại bỏ chi phí offset lớn ở backend.
+It is useful for expressing window-based traversal, but it does not automatically eliminate large-offset costs in the backend.
 
-### Keyset position
+### Keyset Position
 
-Keyset scrolling tiếp tục theo giá trị các khóa sắp xếp của kết quả cuối đã đọc, thay vì chỉ nói “bỏ qua bao nhiêu phần tử”.
+Keyset scrolling continues based on the sort key values of the last read result, rather than simply saying "skip this many elements."
 
-Với thứ tự:
+Given the order:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-Giả sử bản ghi cuối của window hiện tại có:
+Suppose the last record of the current window has:
 
 ```text
 createdAt = T
 id = I
 ```
 
-Điều kiện tiếp tục có dạng khái niệm:
+The continuation condition has the conceptual form:
 
 ```sql
 SELECT id, created_at, total
@@ -269,26 +269,26 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit;
 ```
 
-Các phép so sánh phải tương ứng với từng hướng sort. Khi có nhiều khóa hoặc hướng tăng giảm hỗn hợp, điều kiện tiếp tục cũng cần phản ánh đúng thứ tự đó.
+Comparison operators must match each sort direction. When there are multiple keys or mixed ascending/descending directions, the continuation condition must reflect that exact order.
 
-Trong module hỗ trợ keyset scrolling, framework xây dựng phần tiếp tục theo hợp đồng của nó. Không cần tự viết lại điều kiện trên chỉ để dùng API scrolling.
+In modules supporting keyset scrolling, the framework builds the continuation predicate according to its contract. You do not need to rewrite the condition above manually just to use the scrolling API.
 
-### Tác động lên chi phí
+### Impact on Cost
 
-Khi có index phù hợp, backend có thể tìm vùng khóa cần tiếp tục thay vì duyệt một offset ngày càng lớn.
+When an appropriate index exists, the backend can seek directly to the key range needed to continue instead of scanning an ever-growing offset.
 
-Đó là cơ hội tối ưu, không phải bảo đảm mọi query keyset đều nhanh. Nếu điều kiện lọc hoặc sort không phù hợp index, database vẫn có thể làm nhiều công việc.
+That is an optimization opportunity, not a guarantee that every keyset query is fast. If filter predicates or sorts do not match the index, the database can still do substantial work.
 
-## 8. Ví dụ repository với ba hợp đồng khác nhau
+## 8. Repository Example with Three Different Contracts
 
-Giả định entity `SalesOrder` có các property:
+Assume entity `SalesOrder` has the properties:
 
-- `id`: Long, định danh duy nhất.
+- `id`: Long, unique identifier.
 - `status`: OrderStatus.
-- `createdAt`: Instant, không null.
+- `createdAt`: Instant, non-null.
 - `total`: BigDecimal.
 
-Projection cho danh sách:
+Projection for the list:
 
 ```java
 import java.math.BigDecimal;
@@ -332,21 +332,21 @@ public interface OrderRepository
 }
 ```
 
-Các đoạn mã giả định dự án đã có entity, enum, mapping và hạ tầng JPA phù hợp. Chúng minh họa hợp đồng repository, không phải toàn bộ ứng dụng chạy độc lập.
+These snippets assume the project already has the corresponding entity, enum, mapping, and JPA infrastructure. They illustrate repository contracts, not a standalone runnable application.
 
-Điểm cần quan sát:
+Points to observe:
 
-- Page và Slice nhận Pageable.
-- Window nhận ScrollPosition.
-- Phương thức Window giới hạn mỗi lần đọc bằng `First50`.
-- Sort của Window được cố định để ý nghĩa vị trí tiếp tục rõ ràng.
-- Projection chứa các property dùng làm khóa sắp xếp.
+- `Page` and `Slice` accept `Pageable`.
+- `Window` accepts `ScrollPosition`.
+- The `Window` method bounds each read with `First50`.
+- The `Window` sort is fixed so the continuation position has a clear meaning.
+- The projection includes the properties used as sort keys.
 
-Không áp dụng chữ ký scrolling này vào mọi kiểu query hoặc mọi store mà không kiểm tra khả năng hỗ trợ. Việc một module hỗ trợ derived query thông thường không tự chứng minh mọi query string, join hoặc projection tùy biến đều hỗ trợ scrolling.
+Do not apply this scrolling signature to every query style or every store without checking support. That a module supports standard derived queries does not prove every custom query string, join, or projection supports scrolling.
 
-## 9. Duyệt bằng keyset Window mà không gom toàn bộ kết quả
+## 9. Iterating with Keyset Window Without Collecting All Results
 
-Ví dụ xử lý tuần tự trong ứng dụng:
+Sequential processing example in an application:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -378,120 +378,120 @@ public void processConfirmedOrders() {
 }
 ```
 
-Đoạn mã giả định `orders` được inject và `processOne` đã được định nghĩa.
+The snippet assumes `orders` is injected and `processOne` is already defined.
 
-Các điểm quan trọng:
+Key points:
 
-1. Bắt đầu từ initial keyset position.
-2. Xử lý một nhóm kết quả có giới hạn.
-3. Chỉ lấy vị trí từ phần tử tồn tại.
-4. Lấy vị trí của phần tử cuối đã xử lý.
-5. Tiếp tục khi window báo còn dữ liệu.
+1. Start from the initial keyset position.
+2. Process a bounded group of results.
+3. Obtain positions only from existing elements.
+4. Obtain the position of the last processed element.
+5. Continue while the window reports more data remains.
 
-Vị trí tiếp tục có tính exclusive: nó diễn đạt việc đi tiếp sau phần tử đã đọc. Không tự tăng offset hoặc sửa các key trong position do repository cung cấp.
+The continuation position is exclusive: it expresses moving past the element already read. Do not manually increment offsets or modify keys inside the position provided by the repository.
 
-Với offset scrolling, cũng cần phân biệt initial offset position với một position đã trỏ tới offset cụ thể. Không mặc định `ScrollPosition.offset()` và `ScrollPosition.offset(0)` có cùng ý nghĩa bắt đầu.
+With offset scrolling, also distinguish an initial offset position from a position already pointing to a specific offset. Do not assume `ScrollPosition.offset()` and `ScrollPosition.offset(0)` carry the exact same starting semantics.
 
-### Giới hạn bộ nhớ và thời gian sống giao dịch
+### Memory Limits and Transaction Lifetime
 
-Đọc 50 phần tử mỗi lần không tự bảo đảm toàn bộ job chỉ giữ 50 object trong bộ nhớ.
+Reading 50 items at a time does not automatically guarantee the whole job keeps only 50 objects in memory.
 
-Ứng dụng vẫn có thể làm bộ nhớ tăng nếu:
+The application can still grow memory if it:
 
-- Thêm mọi kết quả vào một list chung.
-- Giữ persistence context quá lâu với nhiều entity được quản lý.
-- Tích lũy payload hoặc tác vụ bất đồng bộ chưa hoàn tất.
-- Mở một transaction rất dài cho toàn bộ job.
+- Appends every result into a shared list.
+- Holds a persistence context open too long with many managed entities.
+- Accumulates payloads or incomplete asynchronous tasks.
+- Opens one very long transaction for the entire job.
 
-Nếu cần xử lý theo chunk, hãy thiết kế transaction, giải phóng tài nguyên và checkpoint theo khả năng của store. Projection nhỏ có thể giảm dữ liệu phải tạo, nhưng không thay thế việc quản lý vòng đời xử lý.
+If chunked processing is needed, design transactions, resource release, and checkpoints according to the store's capabilities. Small projections can reduce objects created, but do not replace processing lifecycle management.
 
-## 10. Điều kiện để keyset hoạt động đúng
+## 10. Conditions for Keyset to Work Correctly
 
-### 10.1. Sort phải xác định
+### 10.1. Sort Must Be Deterministic
 
-Chỉ dùng `createdAt DESC` có thể để nhiều bản ghi bằng nhau ở cùng một thời điểm.
+Using only `createdAt DESC` can leave multiple records tied at the same timestamp.
 
-Thêm khóa duy nhất như `id DESC` giúp phân biệt vị trí:
+Adding a unique key such as `id DESC` distinguishes positions:
 
 ```text
 createdAt DESC, id DESC
 ```
 
-Một số implementation có thể bổ sung khóa định danh để ổn định thứ tự. Viết rõ khóa trong hợp đồng giúp người đọc hiểu và giúp thiết kế index tương ứng.
+Some implementations may append an identifier key to stabilize ordering. Stating the key explicitly in the contract helps readers understand it and helps design the matching index.
 
-### 10.2. Khóa sắp xếp phải được truy xuất
+### 10.2. Sort Keys Must Be Retrievable
 
-Framework cần các giá trị khóa để tạo vị trí tiếp tục.
+The framework needs the key values to construct the continuation position.
 
-Nếu dùng projection, phải đáp ứng yêu cầu của module về các trường sắp xếp và định danh. Trong ví dụ, OrderCard có cả id và createdAt.
+If using a projection, it must satisfy the module's requirements for sort and identifier fields. In the example, `OrderCard` has both `id` and `createdAt`.
 
-Đừng bỏ createdAt khỏi projection của query keyset chỉ để giảm vài byte rồi mong framework vẫn có đủ dữ liệu tạo vị trí.
+Do not omit `createdAt` from a keyset query's projection just to save a few bytes and expect the framework to still have enough data to build the position.
 
-Sau khi repository đã trích xuất position, lớp HTTP có thể chuyển nội dung thành DTO riêng theo hợp đồng công khai.
+After the repository has extracted the position, the HTTP layer can map content into a separate DTO per the public contract.
 
-### 10.3. Giá trị null cần được xét trước
+### 10.3. Null Values Must Be Considered Up Front
 
-Keyset phụ thuộc phép so sánh các khóa. Giá trị null có thể làm điều kiện tiếp tục không tương đương thứ tự mà backend áp dụng.
+Keyset depends on comparing keys. Null values can make the continuation condition diverge from the ordering applied by the backend.
 
-Một lựa chọn rõ ràng cho ví dụ là bảo đảm createdAt và id không null, đồng thời dùng các property mà module hỗ trợ keyset đúng.
+A clear choice in the example is ensuring `createdAt` and `id` are non-null, and using properties for which the module properly supports keyset.
 
-Không giả định null ordering hint sẽ làm mọi query keyset trên mọi backend trở nên hợp lệ.
+Do not assume a null ordering hint will make every keyset query valid across every backend.
 
-### 10.4. Khóa thay đổi có thể làm phần tử dịch vị trí
+### 10.4. Mutable Keys Can Shift an Element's Position
 
-Nếu sort theo `lastModifiedAt` và thao tác xử lý lại sửa chính trường đó, bản ghi có thể chuyển sang một vùng khác trong thứ tự.
+If sorting by `lastModifiedAt` and the processing step modifies that very field, the record can move to a different spot in the ordering.
 
-Keyset không tự ngăn việc đọc lặp hoặc bỏ sót trong một tập dữ liệu đang thay đổi theo cách đó.
+Keyset does not automatically prevent duplicate reads or skipped items in a dataset mutating that way.
 
-Với job cần duyệt một tập xác định, có thể cần mốc chặn, snapshot hoặc một cơ chế ghi nhận công việc riêng. Ví dụ mốc createdAt chỉ có ý nghĩa nếu quy tắc gán thời điểm và phạm vi dữ liệu đáp ứng giả định của job.
+For jobs needing to scan a well-defined set, a cutoff boundary, snapshot, or dedicated work-tracking mechanism may be needed. For instance, a `createdAt` cutoff only makes sense if timestamp assignment rules and data scope satisfy the job's assumptions.
 
-## 11. Index phải đi cùng điều kiện lọc và sort
+## 11. Indexes Must Match Filter Predicates and Sorting
 
-Với query lọc status và sort theo createdAt, id, một index để đánh giá có thể là:
+For a query filtering on `status` and sorting by `createdAt, id`, an index to evaluate could be:
 
 ```sql
 CREATE INDEX idx_order_status_created_id
 ON sales_order (status, created_at DESC, id DESC);
 ```
 
-Đây là ví dụ thiết kế index cho backend hỗ trợ cú pháp đó, không phải hướng dẫn áp dụng nguyên trạng cho mọi database.
+This is an index design example for backends supporting that syntax, not a copy-paste prescription for every database.
 
-Cần kiểm tra execution plan và workload để biết:
+You must inspect the execution plan and workload to know:
 
-- Điều kiện status có được dùng hiệu quả không?
-- Backend có tránh được bước sort lớn không?
-- Keyset predicate có giúp tìm đúng vùng index không?
-- Có phải đọc thêm nhiều bản ghi để kiểm tra điều kiện khác không?
-- Index có làm tăng đáng kể chi phí ghi hoặc dung lượng không?
+- Is the `status` predicate used effectively?
+- Does the backend avoid a large sort step?
+- Does the keyset predicate seek to the right index range?
+- Must many additional records be read to check other predicates?
+- Does the index significantly increase write cost or storage size?
 
-Nếu query có tenant, tenant phải nằm trong điều kiện lọc được thực thi. Thiết kế index cần tính đến điều kiện đó, chẳng hạn xem xét tenant trước các khóa phù hợp khác.
+If the query is multi-tenant, the tenant must be in the enforced filter predicate. Index design must account for it, such as considering tenant before other suitable keys.
 
-Không thêm mọi tổ hợp sort thành index một cách máy móc. Cho client sắp xếp tự do theo quá nhiều trường có thể khiến không có một chiến lược index hiệu quả cho tất cả request.
+Do not mechanically add every sort combination as an index. Allowing clients free-form sorting over too many fields can leave no effective indexing strategy for all requests.
 
-## 12. Projection giảm dữ liệu, không tự xóa chi phí khác
+## 12. Projections Reduce Data, Not Automatically Other Costs
 
-Một danh sách chỉ cần id, createdAt và total không nhất thiết phải tải toàn bộ aggregate cùng các quan hệ.
+A list that only needs `id`, `createdAt`, and `total` does not necessarily have to load the entire aggregate and its relationships.
 
-Projection hoặc DTO query có thể giúp giảm:
+Projections or DTO queries can help reduce:
 
-- Số cột hoặc trường cần đọc, tùy module.
-- Dữ liệu truyền từ backend.
-- Chi phí tạo object và mapping.
-- Kích thước response.
+- Columns or fields to read, depending on the module.
+- Data transferred from the backend.
+- Object creation and mapping cost.
+- Response size.
 
-Tuy nhiên:
+However:
 
-- Không phải mọi projection đều dẫn tới cùng mức tối ưu.
-- Projection có biểu thức hoặc quan hệ lồng có thể phát sinh xử lý thêm.
-- Count vẫn có thể đắt dù content rất nhỏ.
-- Offset sâu vẫn có thể đắt dù mỗi hàng chỉ có vài cột.
-- Mapping hoặc serialization có thể truy cập dữ liệu ngoài dự kiến.
+- Not every projection achieves the same level of optimization.
+- Projections with expressions or nested relationships can introduce extra processing.
+- Count can still be expensive even when content is very small.
+- Deep offset can still be expensive even when each row has only a few columns.
+- Mapping or serialization may still access unexpected data.
 
-Hãy chọn hình dạng dữ liệu phù hợp, rồi kiểm tra query thực tế. Không dùng “trả projection” như bằng chứng đủ rằng một endpoint đã tối ưu.
+Choose an appropriate data shape, then inspect the actual query. Do not use "returns a projection" as sufficient proof that an endpoint is optimized.
 
-## 13. Thiết kế response theo khả năng dữ liệu thực sự có
+## 13. Designing Responses Around Data Actually Available
 
-### Page cho giao diện có tổng số
+### Page for UIs with Total Count
 
 ```json
 {
@@ -503,9 +503,9 @@ Hãy chọn hình dạng dữ liệu phù hợp, rồi kiểm tra query thực t
 }
 ```
 
-Các con số trên chỉ minh họa cấu trúc response. Trong một response thật, nội dung và metadata phải nhất quán với kết quả query.
+The numbers above only illustrate response structure. In a real response, content and metadata must be consistent with query results.
 
-### Slice cho điều hướng tiếp theo
+### Slice for Next-Page Navigation
 
 ```json
 {
@@ -516,9 +516,9 @@ Các con số trên chỉ minh họa cấu trúc response. Trong một response 
 }
 ```
 
-Không tự thêm `totalElements` bằng cách lấy số phần tử đã đọc đến hiện tại. Đó không phải tổng số khớp điều kiện.
+Do not fabricate `totalElements` by taking the number of items read so far. That is not the total matching the criteria.
 
-### Window cho tiếp tục bằng cursor
+### Window for Cursor-Based Continuation
 
 ```json
 {
@@ -528,146 +528,146 @@ Không tự thêm `totalElements` bằng cách lấy số phần tử đã đọ
 }
 ```
 
-Các array rỗng trong ba ví dụ là chỗ biểu diễn hình dạng dữ liệu, không phải ví dụ kết quả truy vấn hoàn chỉnh. Một Window thực sự rỗng không nên được công bố như đang có một cursor tiếp tục hợp lệ nếu implementation không cung cấp cơ sở cho điều đó.
+The empty arrays in the three examples are placeholders showing data shape, not complete query result examples. An actually empty `Window` should not be advertised as having a valid continuation cursor if the implementation provides no basis for it.
 
-Ứng dụng nên dùng DTO hoặc mô hình phân trang được cấu hình rõ ràng. Không để client phụ thuộc vào serialization ngẫu nhiên của một implementation nội bộ.
+Applications should use DTOs or explicitly configured pagination models. Do not let clients depend on accidental serialization of an internal implementation.
 
-## 14. Cursor phải giữ đúng ngữ cảnh của lần duyệt
+## 14. Cursors Must Preserve Traversal Context
 
-`ScrollPosition` là abstraction nội bộ; không nhất thiết là định dạng token công khai ổn định.
+`ScrollPosition` is an internal abstraction; it is not necessarily a stable public token format.
 
-Một thiết kế cursor cần xác định:
+A cursor design must specify:
 
-- Query hoặc bộ lọc nào mà cursor thuộc về.
-- Sort và hướng duyệt.
-- Vị trí tiếp tục.
-- Tenant hoặc phạm vi truy cập liên quan.
-- Phiên bản định dạng token.
-- Thời hạn hiệu lực nếu ứng dụng có chính sách hết hạn.
+- Which query or filter set the cursor belongs to.
+- Sort and traversal direction.
+- Continuation position.
+- Relevant tenant or access scope.
+- Token format version.
+- Expiration lifetime if the application enforces an expiry policy.
 
-Nếu đổi filter hoặc sort nhưng vẫn dùng cursor cũ, kết quả có thể không còn ý nghĩa. Hãy từ chối hoặc khởi động lại lượt duyệt theo hợp đồng đã định nghĩa.
+If filters or sorts change while reusing an old cursor, results may no longer make sense. Reject the cursor or restart traversal according to the defined contract.
 
-Có thể dùng token tham chiếu tới trạng thái phía server hoặc token chứa dữ liệu có cơ chế kiểm tra tính toàn vẹn. Base64 đơn thuần chỉ mã hóa biểu diễn, không chứng minh token chưa bị sửa.
+You can use a token referencing server-side state or a self-contained token with an integrity check. Plain Base64 merely encodes the representation; it does not prove the token has not been tampered with.
 
-Cursor không thay thế authorization. Mỗi request vẫn cần áp dụng điều kiện truy cập và tenant từ ngữ cảnh đáng tin cậy.
+A cursor does not replace authorization. Each request must still enforce access and tenant predicates from a trusted context.
 
-Không mặc định keyset cursor cho phép client nhảy thẳng tới “trang 1000”. Muốn điều đó cần một thiết kế bổ sung hoặc chấp nhận cách truy xuất khác.
+Do not assume a keyset cursor lets clients jump straight to "page 1000." Supporting that requires an additional design or accepting a different retrieval method.
 
-## 15. Nhất quán khi dữ liệu thay đổi
+## 15. Consistency When Data Changes
 
-Ba abstraction không tự biến nhiều request thành một snapshot:
+The three abstractions do not automatically turn multiple requests into a single snapshot:
 
-| Tình huống | Điều cần hiểu |
+| Scenario | What to Understand |
 |---|---|
-| Page lấy content và total | Có thể lệch thời điểm quan sát nếu giao dịch/isolation không bảo đảm điều cần thiết |
-| Slice theo offset | Insert hoặc delete trước offset có thể làm dịch phần tử giữa các request |
-| Window theo keyset | Tránh phụ thuộc số lượng đã bỏ qua, nhưng bản ghi thay đổi khóa sort vẫn có thể dịch vị trí |
-| Job xử lý rồi lưu checkpoint | Tiến trình dừng giữa xử lý và checkpoint có thể làm xử lý lại |
-| Cursor tồn tại lâu | Filter, dữ liệu hoặc quyền truy cập có thể đã thay đổi |
+| `Page` fetching content and total | Can observe different points in time if transaction/isolation does not guarantee otherwise |
+| Offset-based `Slice` | Inserts or deletes before the offset can shift items between requests |
+| Keyset-based `Window` | Avoids dependency on skipped count, but records changing sort keys can still shift position |
+| Job processing then saving checkpoint | Stopping between processing and checkpoint can cause reprocessing |
+| Long-lived cursor | Filters, data, or access permissions may have changed |
 
-Với job cần khả năng tiếp tục sau lỗi:
+For jobs that must resume after failure:
 
-- Xác định checkpoint biểu diễn vị trí đã đọc hay đã xử lý thành công.
-- Thiết kế thao tác xử lý chịu được lặp khi cần.
-- Không lưu checkpoint trước khi các tác dụng cần thiết đã được ghi nhận bền vững.
-- Xác định cách xử lý dữ liệu mới hoặc bị sửa trong lúc job chạy.
+- Define whether the checkpoint represents the last read position or last successfully processed position.
+- Design processing operations to tolerate retries when needed.
+- Do not persist a checkpoint before required side effects have been durably recorded.
+- Define how new or modified data during the job run should be handled.
 
-Window cung cấp vị trí truy xuất. Nó không tự cung cấp chính sách giao nhận đúng một lần cho tác dụng phụ của job.
+`Window` provides a retrieval position. It does not automatically provide an exactly-once delivery policy for a job's side effects.
 
-## 16. Có thể tách total ra khỏi từng lần tải dữ liệu không?
+## 16. Can Total Count Be Decoupled from Each Data Load?
 
-Nếu client cần tổng số nhưng không cần tính lại ở mỗi lần tải thêm, có thể thiết kế tổng số như một thông tin riêng.
+If the client needs a total count but does not need it recomputed on every load-more action, total count can be designed as separate information.
 
-Ví dụ:
+For example:
 
-- Một endpoint trả danh sách bằng Slice hoặc Window.
-- Một endpoint khác cung cấp count theo cùng bộ lọc.
-- Count có thể được tính theo yêu cầu, cache hoặc cập nhật theo mô hình tổng hợp phù hợp.
+- One endpoint returns the list using `Slice` or `Window`.
+- Another endpoint provides the count for the same filters.
+- Count can be computed on demand, cached, or updated via an appropriate summary model.
 
-Điều kiện là hợp đồng phải nói rõ count mang ý nghĩa gì:
+The condition is that the contract must state clearly what the count means:
 
-| Loại total | Điều cần công bố |
+| Total Type | What Must Be Declared |
 |---|---|
-| Count tại thời điểm query | Không bảo đảm luôn đồng bộ với một request danh sách khác |
-| Count được cache | Có thể cũ theo chính sách cache |
-| Count ước lượng | Phải phân biệt với tổng số chính xác |
-| Count của snapshot xác định | Cần có cơ chế xác định snapshot và vòng đời tương ứng |
+| Count at query time | Not guaranteed to stay synchronized with another list request |
+| Cached count | May be stale according to cache policy |
+| Estimated count | Must be distinguished from an exact total |
+| Count of a specific snapshot | Requires a snapshot identification mechanism and matching lifecycle |
 
-Không đặt một con số ước lượng hoặc cũ vào `Page.getTotalElements()` rồi để client hiểu là total chính xác của query hiện tại mà không có hợp đồng phù hợp.
+Do not put an estimated or stale number into `Page.getTotalElements()` and let clients interpret it as the exact total of the current query without an appropriate contract.
 
-Cache key phải phản ánh điều kiện lọc và phạm vi truy cập. Dùng chung count giữa các tenant là một lỗi về tính đúng, không chỉ là sai số hiệu năng.
+Cache keys must reflect filter conditions and access scope. Sharing counts across tenants is a correctness bug, not merely a performance inaccuracy.
 
-## 17. Đo hiệu năng theo hành vi client
+## 17. Measuring Performance According to Client Behavior
 
-Một so sánh hữu ích nên dùng cùng dữ liệu và workload đại diện.
+A useful comparison should use the same representative data and workload.
 
-Các tình huống cần quan sát:
+Scenarios to observe:
 
-- Trang đầu.
-- Trang ở độ sâu thường gặp.
-- Trang sâu nhất được cho phép.
-- Bộ lọc rất chọn lọc.
-- Bộ lọc khớp phần lớn dữ liệu.
-- Tải đồng thời.
-- Dữ liệu đang có hoạt động ghi.
+- First page.
+- Page at typical depth.
+- Deepest allowed page.
+- Very selective filter.
+- Filter matching most of the dataset.
+- Concurrent load.
+- Data undergoing concurrent writes.
 
-Các chỉ số cần xem có thể gồm:
+Metrics to examine may include:
 
-| Chỉ số | Giúp nhận diện |
+| Metric | Helps Identify |
 |---|---|
-| Độ trễ trung vị và các phân vị cao | Trải nghiệm thường gặp và trường hợp chậm |
-| Thời gian query dữ liệu | Chi phí filter, sort, offset hoặc keyset |
-| Thời gian count | Phần chi phí để cung cấp total |
-| Số dòng/entry backend phải xem xét | Chênh lệch giữa dữ liệu trả về và công việc thực |
-| Lưu lượng dữ liệu | Tác động của projection và page size |
-| Bộ nhớ ứng dụng | Object, persistence context, buffer và tích lũy kết quả |
-| Thời gian giữ connection | Áp lực lên pool khi nhiều request cùng chạy |
+| Median and high-percentile latency | Typical experience and slow tail cases |
+| Data query time | Filter, sort, offset, or keyset cost |
+| Count time | Cost share of providing the total |
+| Rows/entries backend must examine | Gap between returned data and actual work |
+| Data throughput/volume | Impact of projection and page size |
+| Application memory | Objects, persistence context, buffers, and result accumulation |
+| Connection hold time | Pool pressure when many requests run concurrently |
 
-Không tạo kết luận từ một lần chạy trên fixture rất nhỏ. Cũng không dùng số query như thước đo duy nhất: một count tốn nhiều thời gian có thể quan trọng hơn vài query nhỏ.
+Do not draw conclusions from a single run on a tiny fixture. Nor should you use query count as the sole metric: one expensive count can matter more than several small queries.
 
-Các ví dụ trong bài giải thích mô hình chi phí, không đại diện cho benchmark đã được đo trên một hệ thống cụ thể.
+The examples in this lesson explain cost models; they do not represent measured benchmarks on a specific system.
 
-## 18. Cây quyết định và bài thực hành
+## 18. Decision Tree and Practice Exercise
 
-Có thể bắt đầu với chuỗi câu hỏi:
+You can start with this sequence of questions:
 
 ```text
-Client có cần total chính xác không?
+Does the client need an exact total?
     |
-    +-- Có: xem Page và chi phí count
+    +-- Yes: evaluate Page and count cost
     |
-    +-- Không:
+    +-- No:
           |
-          +-- Cần số trang và next theo offset?
-          |      -> xem Slice với giới hạn độ sâu
+          +-- Needs page numbers and next via offset?
+          |      -> evaluate Slice with depth limits
           |
-          +-- Cần duyệt tiếp sau vị trí đã đọc?
-                 -> xem Window
+          +-- Needs to continue past the last read position?
+                 -> evaluate Window
                         |
-                        +-- offset: vẫn xét chi phí bỏ qua
+                        +-- offset: still evaluate skip cost
                         |
-                        +-- keyset: xét sort, key, index
+                        +-- keyset: evaluate sort, keys, index
 ```
 
-Bài thực hành với một store hỗ trợ các hình thức cần dùng:
+Practice exercise with a store supporting the required forms:
 
-1. Viết một query Page cho danh sách cần tổng số.
-2. Viết query Slice cùng điều kiện và sort cho client chỉ cần tải tiếp.
-3. Viết query Window với sort cố định và initial keyset position.
-4. Chuẩn bị nhiều bản ghi có cùng createdAt để kiểm tra khóa id phụ.
-5. Duyệt hết tập dữ liệu tĩnh và kiểm tra không lặp, không thiếu.
-6. Quan sát query dữ liệu và count khi trả Page.
-7. So sánh trang đầu với offset sâu và keyset continuation trên dữ liệu đại diện.
-8. Thiết kế DTO cho mỗi kiểu response mà không tạo metadata giả.
-9. Mô tả điều gì xảy ra khi dữ liệu bị thêm, xóa hoặc sửa khóa sort giữa hai lần đọc.
-10. Thiết kế cursor không được dùng lại với filter hoặc tenant khác.
+1. Write a `Page` query for a list requiring a total count.
+2. Write a `Slice` query with the same predicates and sort for a client that only needs load-more.
+3. Write a `Window` query with fixed sort and initial keyset position.
+4. Prepare multiple records sharing the same `createdAt` to verify the secondary `id` key.
+5. Traverse the entire static dataset and verify no duplicates and no missing items.
+6. Observe the data query and count query when returning `Page`.
+7. Compare first page, deep offset, and keyset continuation on representative data.
+8. Design DTOs for each response type without fabricating metadata.
+9. Describe what happens when data is inserted, deleted, or has its sort key modified between two reads.
+10. Design a cursor that cannot be reused with a different filter or tenant.
 
-Mục tiêu là giải thích lựa chọn bằng nhu cầu của client và kết quả quan sát, không chỉ bằng số lượng phương thức repository.
+The goal is to justify choices through client requirements and observed measurements, not merely the count of repository methods.
 
-## 19. Những điều cần nắm vững
+## 19. Key Things to Master
 
-Page phù hợp khi total là một phần cần thiết của hợp đồng. Slice bỏ yêu cầu total nhưng cách dùng với Pageable vẫn có thể chịu chi phí offset. Window chuyển trọng tâm sang vị trí tiếp tục, còn hiệu quả duyệt sâu phụ thuộc việc dùng offset hay keyset cùng khả năng của store.
+`Page` fits when the total is a required part of the contract. `Slice` drops the total requirement, though using it with `Pageable` can still incur offset cost. `Window` shifts the focus to continuation position, while deep traversal efficiency depends on whether offset or keyset is used together with the store's capabilities.
 
-Keyset cần thứ tự xác định, khóa phù hợp, dữ liệu khóa có thể truy xuất và index tương ứng. Nó không thay thế snapshot, authorization hoặc chính sách xử lý lại của một job.
+Keyset requires deterministic ordering, suitable keys, retrievable key data, and a corresponding index. It does not replace snapshots, authorization, or a job's retry/reprocessing policy.
 
-Hãy chọn abstraction từ thông tin client thực sự cần, rồi đo phần công việc mà backend và ứng dụng phải làm để đáp ứng hợp đồng đó.
+Choose the abstraction from what the client actually needs, then measure the work the backend and application must perform to fulfill that contract.

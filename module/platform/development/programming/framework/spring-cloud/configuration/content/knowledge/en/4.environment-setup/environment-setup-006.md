@@ -1,26 +1,26 @@
-# Chạy nhiều client và hạ tầng hỗ trợ bằng Docker Compose
+# Running Multiple Clients and Supporting Infrastructure with Docker Compose
 
-Spring Cloud Config thường được triển khai cùng nhiều ứng dụng Spring Boot. Khi phát triển hoặc kiểm thử trên máy cá nhân, Docker Compose có thể dựng một môi trường gồm Config Server, một Git repository chứa cấu hình, message broker cho Spring Cloud Bus và nhiều Config Client. Các container dùng chung một mạng Compose nên có thể gọi nhau bằng tên service; người phát triển vẫn truy cập các cổng cần thiết từ máy host.
+Spring Cloud Config is typically deployed alongside multiple Spring Boot applications. When developing or testing on a personal machine, Docker Compose can spin up an environment consisting of Config Server, a Git repository storing configuration, a message broker for Spring Cloud Bus, and multiple Config Clients. Containers share a single Compose network so they can reach one another by service name, while developers can still access needed ports from the host machine.
 
-Bài này xây dựng môi trường minh họa có một Config Server, hai client là `orders-service` và `payment-service`, Git repository được mount vào server và RabbitMQ làm broker cho Bus. Ví dụ tập trung vào cách chuẩn bị image, cấu hình biến môi trường, thứ tự khởi động, kiểm tra kết nối và thử refresh. Các đường dẫn build cần điều chỉnh theo cấu trúc dự án thực tế.
+This lesson builds a sample environment with one Config Server, two clients (`orders-service` and `payment-service`), a Git repository mounted into the server, and RabbitMQ acting as the Bus broker. The example focuses on preparing images, configuring environment variables, startup ordering, verifying connectivity, and testing refresh. Build paths should be adjusted to match your actual project structure.
 
-## 1. Kiến trúc môi trường Compose
+## 1. Compose Environment Architecture
 
-Các thành phần và vai trò:
+Components and roles:
 
-| Service | Vai trò | Cổng trong container |
+| Service | Role | Container Port |
 | --- | --- | --- |
-| `config-server` | Đọc Git repository và trả cấu hình qua HTTP | 8888 |
-| `orders-service` | Config Client thứ nhất, lấy cấu hình của ứng dụng đơn hàng | 8080 |
-| `payment-service` | Config Client thứ hai, lấy cấu hình của ứng dụng thanh toán | 8080 |
-| `rabbitmq` | Message broker để Spring Cloud Bus gửi sự kiện refresh | 5672, giao diện quản trị 15672 |
+| `config-server` | Reads the Git repository and serves configuration over HTTP | 8888 |
+| `orders-service` | First Config Client, fetches configuration for the orders application | 8080 |
+| `payment-service` | Second Config Client, fetches configuration for the payment application | 8080 |
+| `rabbitmq` | Message broker for Spring Cloud Bus to broadcast refresh events | 5672, management UI 15672 |
 
-Sơ đồ kết nối:
+Connection diagram:
 
 ```mermaid
 flowchart TB
     subgraph compose["Docker Compose network"]
-        G[Git repository<br/>bind mount read-only]
+        G[Git repository<br/>read-only bind mount]
         S[Config Server<br/>:8888]
         R[RabbitMQ<br/>:5672]
         O[orders-service<br/>:8080]
@@ -32,20 +32,20 @@ flowchart TB
         O <-->|AMQP / Bus| R
         P <-->|AMQP / Bus| R
     end
-    H[Máy host] -->|localhost:8888| S
+    H[Host machine] -->|localhost:8888| S
     H -->|localhost:8081| O
     H -->|localhost:8082| P
 ```
 
-Compose tự tạo một bridge network cho project. Trong mạng này, client gọi Config Server bằng hostname `config-server`, còn các ứng dụng kết nối RabbitMQ bằng hostname `rabbitmq`. Tên service được Docker DNS phân giải. Bên trong container, `localhost` luôn trỏ về chính container đó; vì vậy client không được dùng `localhost:8888` để gọi Config Server.
+Compose automatically creates a bridge network for the project. Inside this network, clients call Config Server using the hostname `config-server`, while applications connect to RabbitMQ using the hostname `rabbitmq`. Service names are resolved by Docker DNS. Inside a container, `localhost` always points to that container itself; therefore, clients must not use `localhost:8888` to call Config Server.
 
-Các cổng host trong ví dụ được bind vào `127.0.0.1` để chỉ truy cập từ máy phát triển. Khi triển khai thật, cần thiết kế network, ingress, xác thực và chính sách truy cập riêng.
+Host ports in the example are bound to `127.0.0.1` so they are accessible only from the development machine. In real deployments, design separate networking, ingress, authentication, and access policies.
 
-## 2. Chuẩn bị Git repository cấu hình
+## 2. Preparing the Configuration Git Repository
 
-Tạo thư mục `config-repo` ở cạnh file `compose.yaml`. Đây là một Git repository thật; Config Server sẽ clone nội dung từ đường dẫn được mount trong container.
+Create a `config-repo` directory next to `compose.yaml`. This is a real Git repository; Config Server will clone contents from the path mounted inside the container.
 
-Cấu trúc ví dụ:
+Example structure:
 
 ```text
 config-repo/
@@ -54,14 +54,14 @@ config-repo/
 └── payment-service-docker.yml
 ```
 
-`application.yml` chứa cấu hình dùng chung:
+`application.yml` contains shared configuration:
 
 ```yaml
 platform:
   environment-name: compose-lab
 ```
 
-`orders-service-docker.yml` chứa cấu hình riêng cho client đơn hàng:
+`orders-service-docker.yml` contains configuration specific to the orders client:
 
 ```yaml
 demo:
@@ -69,7 +69,7 @@ demo:
   timeout: 5s
 ```
 
-`payment-service-docker.yml` chứa cấu hình riêng cho client thanh toán:
+`payment-service-docker.yml` contains configuration specific to the payment client:
 
 ```yaml
 demo:
@@ -77,9 +77,9 @@ demo:
   timeout: 3s
 ```
 
-Tên file được ghép từ application name và profile. Khi client có `spring.application.name=orders-service` và profile `docker`, Config Server tìm cấu hình dùng chung cùng cấu hình `orders-service` cho profile `docker`.
+Filenames combine the application name and profile. When a client has `spring.application.name=orders-service` and profile `docker`, Config Server resolves shared configuration along with `orders-service` configuration for the `docker` profile.
 
-Khởi tạo repository và commit dữ liệu ban đầu:
+Initialize the repository and commit the initial data:
 
 ```bash
 cd config-repo
@@ -88,18 +88,18 @@ git add .
 git commit -m "Add configuration for Compose lab"
 ```
 
-Nếu Git chưa thiết lập danh tính commit trên máy, cấu hình `user.name` và `user.email` trước khi commit. Config Server đọc trạng thái đã commit; sửa file nhưng chưa commit không tạo revision mới để client nhận.
+If Git does not yet have a commit identity configured on the machine, configure `user.name` and `user.email` before committing. Config Server reads the committed state; editing a file without committing does not create a new revision for clients to receive.
 
-## 3. Chuẩn bị ứng dụng Config Server và Config Client
+## 3. Preparing the Config Server and Config Client Applications
 
-Config Server cần các dependency tương ứng với phiên bản Spring Boot/Spring Cloud mà dự án sử dụng:
+Config Server needs dependencies matching the Spring Boot/Spring Cloud versions used by the project:
 
-- `spring-cloud-config-server` để phục vụ cấu hình.
-- `spring-boot-starter-actuator` để kiểm tra health.
-- `spring-cloud-starter-bus-amqp` để tham gia Spring Cloud Bus qua RabbitMQ.
-- `spring-boot-starter-web` để cung cấp HTTP endpoint.
+- `spring-cloud-config-server` to serve configuration.
+- `spring-boot-starter-actuator` for health checks.
+- `spring-cloud-starter-bus-amqp` to participate in Spring Cloud Bus over RabbitMQ.
+- `spring-boot-starter-web` to expose HTTP endpoints.
 
-Lớp khởi động bật Config Server:
+Startup class enabling Config Server:
 
 ```java
 @SpringBootApplication
@@ -111,16 +111,16 @@ public class ConfigServerApplication {
 }
 ```
 
-Mỗi Config Client cần tối thiểu:
+Each Config Client needs at minimum:
 
-- `spring-cloud-starter-config` để nhập cấu hình từ Config Server.
-- `spring-cloud-starter-bus-amqp` để nhận sự kiện Bus.
-- `spring-boot-starter-actuator` để cung cấp health và endpoint vận hành.
-- `spring-boot-starter-web` nếu ứng dụng cung cấp HTTP API.
+- `spring-cloud-starter-config` to import configuration from Config Server.
+- `spring-cloud-starter-bus-amqp` to receive Bus events.
+- `spring-boot-starter-actuator` to provide health and operational endpoints.
+- `spring-boot-starter-web` if the application exposes an HTTP API.
 
-Đảm bảo dự án nhập Spring Cloud BOM tương thích với phiên bản Spring Boot đang dùng. Không trộn các release train không tương thích giữa Config Server, Config Client và Bus.
+Ensure the project imports a Spring Cloud BOM compatible with the Spring Boot version in use. Do not mix incompatible release trains across Config Server, Config Client, and Bus.
 
-Ở phía client, tên ứng dụng và Config Data import có thể khai báo trong `application.yml`:
+On the client side, the application name and Config Data import can be declared in `application.yml`:
 
 ```yaml
 spring:
@@ -135,11 +135,11 @@ spring:
       label: main
 ```
 
-Với `payment-service`, đổi `spring.application.name` thành `payment-service`. Trong Compose, các giá trị này sẽ được truyền bằng environment variable để hai image có thể dùng cùng một cách đóng gói.
+For `payment-service`, change `spring.application.name` to `payment-service`. In Compose, these values will be passed via environment variables so both images can follow the same packaging pattern.
 
-## 4. Đóng gói các ứng dụng thành Docker image
+## 4. Packaging the Applications as Docker Images
 
-Ví dụ giả định cấu trúc dự án có ba thư mục cạnh `compose.yaml`:
+The example assumes a project layout with three directories next to `compose.yaml`:
 
 ```text
 workspace/
@@ -157,15 +157,15 @@ workspace/
     └── target/payment-service.jar
 ```
 
-Hãy build JAR trước khi Compose build image. Nếu dự án dùng Maven multi-module, có thể chạy lệnh tương ứng từ thư mục root, ví dụ:
+Build the JARs before Compose builds the images. If the project uses a multi-module Maven build, you can run the corresponding command from the root directory, for example:
 
 ```bash
 mvn -pl config-server,orders-service,payment-service -am package -DskipTests
 ```
 
-Điều chỉnh danh sách module theo tên module thực tế. Nếu dùng Gradle, thay bằng task build của dự án.
+Adjust the module list to match your actual module names. If using Gradle, substitute your project's build task.
 
-Dockerfile cho Config Server cần có Git CLI vì backend Git sử dụng Git để clone repository. Dockerfile cũng cài curl để healthcheck gọi Actuator:
+The Dockerfile for Config Server needs the Git CLI because the Git backend uses Git to clone repositories. The Dockerfile also installs curl so the healthcheck can query Actuator:
 
 ```dockerfile
 FROM eclipse-temurin:17-jre-jammy
@@ -180,7 +180,7 @@ COPY target/*.jar app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Dockerfile cho mỗi client chỉ cần curl phục vụ healthcheck:
+The Dockerfile for each client only needs curl for the healthcheck:
 
 ```dockerfile
 FROM eclipse-temurin:17-jre-jammy
@@ -195,11 +195,11 @@ COPY target/*.jar app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Ví dụ dùng Java 17; chọn base image phù hợp với Java version của dự án. Mỗi thư mục `target` phải có đúng JAR có thể chạy. Nếu tên artifact hoặc cấu trúc build khác, điều chỉnh lệnh COPY và build context tương ứng.
+The example uses Java 17; choose a base image matching your project's Java version. Each `target` directory must contain a single runnable JAR. If artifact names or build layouts differ, adjust the COPY instruction and build context accordingly.
 
-## 5. Khai báo thông tin môi trường
+## 5. Declaring Environment Information
 
-Compose dùng file `.env` để nội suy biến khi đọc `compose.yaml`. Tạo `.env` ở cạnh Compose file:
+Compose uses an `.env` file to interpolate variables when reading `compose.yaml`. Create `.env` next to the Compose file:
 
 ```dotenv
 CONFIG_GIT_LABEL=main
@@ -207,11 +207,11 @@ RABBITMQ_USER=configlab
 RABBITMQ_PASSWORD=change-this-local-password
 ```
 
-Thêm `.env` vào `.gitignore`; không commit mật khẩu thực vào Git. Có thể commit file `.env.example` chỉ chứa tên biến và giá trị minh họa để thành viên khác biết cần chuẩn bị gì. Trong môi trường dùng chung hoặc production, lấy credential từ secret manager của nền tảng triển khai.
+Add `.env` to `.gitignore`; never commit real passwords to Git. You can commit an `.env.example` file containing only variable names and illustrative values so other team members know what to prepare. In shared or production environments, obtain credentials from the deployment platform's secret manager.
 
-## 6. File compose.yaml cho Config Server, RabbitMQ và hai client
+## 6. compose.yaml for Config Server, RabbitMQ, and Two Clients
 
-File sau minh họa cách nối các service, mount Git repository, truyền cấu hình và chờ dependency sẵn sàng:
+The following file illustrates how to wire the services, mount the Git repository, pass configuration, and wait for dependencies to become ready:
 
 ```yaml
 services:
@@ -335,44 +335,44 @@ volumes:
   rabbitmq-data:
 ```
 
-Các chi tiết cần hiểu trong cấu hình:
+Key details to understand in this configuration:
 
-- `file:///config-repo` là đường dẫn Git repository bên trong container Config Server. Bind mount đưa thư mục `./config-repo` trên host vào đúng đường dẫn này.
-- `SPRING_CLOUD_CONFIG_SERVER_GIT_DEFAULT_LABEL` và `SPRING_CLOUD_CONFIG_LABEL` giúp server và client dùng cùng label.
-- `SPRING_CONFIG_IMPORT` yêu cầu client nạp cấu hình từ Config Server. Địa chỉ dùng hostname nội bộ `config-server`.
-- `SPRING_RABBITMQ_HOST=rabbitmq` giúp Config Server và các client kết nối cùng broker để trao đổi Bus event.
-- `depends_on.condition: service_healthy` chờ RabbitMQ và Config Server qua healthcheck. Điều này kiểm soát thứ tự khởi động ban đầu; ứng dụng vẫn nên có timeout và retry hợp lý cho sự cố xảy ra sau đó.
-- `rabbitmq-data` giữ dữ liệu broker khi container được tạo lại. Không xóa volume nếu muốn giữ trạng thái RabbitMQ của môi trường lab.
+- `file:///config-repo` is the Git repository path inside the Config Server container. The bind mount maps `./config-repo` on the host to that exact path.
+- `SPRING_CLOUD_CONFIG_SERVER_GIT_DEFAULT_LABEL` and `SPRING_CLOUD_CONFIG_LABEL` ensure the server and clients use the same label.
+- `SPRING_CONFIG_IMPORT` tells the client to load configuration from Config Server. The address uses the internal hostname `config-server`.
+- `SPRING_RABBITMQ_HOST=rabbitmq` connects Config Server and clients to the same broker to exchange Bus events.
+- `depends_on.condition: service_healthy` waits for RabbitMQ and Config Server to pass their healthchecks. This controls initial startup ordering; applications should still have sensible timeouts and retries for failures that occur later.
+- `rabbitmq-data` preserves broker data when containers are recreated. Do not delete the volume if you want to keep the lab's RabbitMQ state.
 
-Healthcheck của Config Server và client dùng curl, vì vậy Dockerfile đã cài curl. Healthcheck readiness chỉ báo ứng dụng đã sẵn sàng theo health group; nó không thay thế việc kiểm tra Config Server thực sự trả đúng application/profile/label.
+The healthchecks for Config Server and the clients use curl, which is why the Dockerfiles install curl. A readiness healthcheck only reports that the application is ready according to its health group; it does not replace verifying that Config Server actually returns the right application/profile/label.
 
-## 7. Khởi động và kiểm tra từng thành phần
+## 7. Starting and Verifying Each Component
 
-Từ thư mục chứa `compose.yaml`, kiểm tra file và biến nội suy trước:
+From the directory containing `compose.yaml`, validate the file and variable interpolation first:
 
 ```bash
 docker compose config
 ```
 
-Build image và khởi động các service:
+Build the images and start the services:
 
 ```bash
 docker compose up --build -d
 ```
 
-Xem trạng thái:
+Check status:
 
 ```bash
 docker compose ps
 ```
 
-Xem log khi một service chưa healthy hoặc khởi động thất bại:
+Inspect logs when a service is not yet healthy or fails to start:
 
 ```bash
 docker compose logs -f config-server rabbitmq orders-service payment-service
 ```
 
-Kiểm tra Config Server từ máy host:
+Check Config Server from the host machine:
 
 ```bash
 curl http://localhost:8888/actuator/health
@@ -380,86 +380,85 @@ curl http://localhost:8888/orders-service/docker/main
 curl http://localhost:8888/payment-service/docker/main
 ```
 
-Request thứ nhất kiểm tra health; hai request sau kiểm tra Config Server có thể trả cấu hình cho từng client. Trong response Environment, xác nhận `name`, `profiles`, `label`, revision và các property source đúng với repository.
+The first request checks health; the next two verify that Config Server can serve configuration for each client. In the Environment response, confirm `name`, `profiles`, `label`, revision, and property sources match the repository.
 
-Kiểm tra health của hai client:
+Check the health of both clients:
 
 ```bash
 curl http://localhost:8081/actuator/health
 curl http://localhost:8082/actuator/health
 ```
 
-Nếu client không khởi động, xem log để phân biệt lỗi DNS/network, Config Server chưa sẵn sàng, sai label, sai tên application, Git repository không có commit hoặc lỗi binding. Có thể vào RabbitMQ Management UI tại `http://localhost:15672` để kiểm tra broker và kết nối trong môi trường lab; đăng nhập bằng credential trong file `.env`.
+If a client fails to start, inspect logs to distinguish between DNS/network errors, Config Server not ready, wrong label, wrong application name, an uncommitted Git repository, or binding errors. You can open the RabbitMQ Management UI at `http://localhost:15672` to inspect the broker and connections in the lab environment; sign in with the credentials in `.env`.
 
-## 8. Kiểm thử Spring Cloud Bus với nhiều client
+## 8. Testing Spring Cloud Bus with Multiple Clients
 
-Cả Config Server và hai Config Client cần dependency `spring-cloud-starter-bus-amqp`, cấu hình kết nối đến cùng RabbitMQ và bật endpoint `busrefresh`. Khi các container đã chạy, có thể kiểm tra luồng sự kiện bằng cách thay đổi một giá trị không nhạy cảm trong repository:
+Both Config Server and the two Config Clients need the `spring-cloud-starter-bus-amqp` dependency, configuration connecting them to the same RabbitMQ broker, and the `busrefresh` endpoint enabled. Once the containers are running, you can test the event flow by changing a non-sensitive value in the repository:
 
-1. Sửa `demo.greeting` trong `orders-service-docker.yml`.
-2. Commit thay đổi vào branch `main`.
-3. Gọi endpoint Config Server để xác nhận revision và giá trị mới đã được server trả về.
-4. Gửi sự kiện refresh qua Bus.
-5. Kiểm tra từng client bằng endpoint chẩn đoán ứng dụng hoặc log để xác nhận bean đã nhận giá trị mới.
+1. Edit `demo.greeting` in `orders-service-docker.yml`.
+2. Commit the change to the `main` branch.
+3. Call the Config Server endpoint to confirm the server returns the new revision and value.
+4. Trigger a refresh event via the Bus.
+5. Check each client using an application diagnostic endpoint or logs to confirm the bean received the new value.
 
-Ví dụ gọi refresh trong môi trường lab:
+Example of triggering refresh in the lab environment:
 
 ```bash
 curl -X POST http://localhost:8888/actuator/busrefresh
 ```
 
-Endpoint này phát sự kiện refresh đến các ứng dụng tham gia Bus. Với cấu hình thực tế, phải bảo vệ endpoint bằng xác thực và phân quyền; không expose endpoint quản trị công khai. Nếu chỉ refresh một client, có thể dùng endpoint refresh riêng của client đó. Khi dùng Bus, theo dõi log của cả hai client để xác nhận sự kiện đã được nhận và xử lý.
+This endpoint broadcasts a refresh event to applications participating in the Bus. In real deployments, protect this endpoint with authentication and authorization; never expose management endpoints publicly. If you only want to refresh one client, you can use that client's own refresh endpoint. When using Bus, watch the logs of both clients to confirm the event was received and processed.
 
-Sự kiện Bus không làm một bean bất kỳ tự thay đổi nếu bean không hỗ trợ cơ chế refresh. Dùng `@RefreshScope` hoặc thiết kế bean cấu hình có thể được cập nhật theo cơ chế của Spring Cloud Context; sau đó kiểm tra hành vi trên đúng phiên bản Spring Cloud đang dùng. Không đưa secret vào endpoint chẩn đoán khi kiểm thử.
+A Bus event does not cause an arbitrary bean to update automatically if that bean does not support refresh. Use `@RefreshScope` or design configuration beans to be updatable via Spring Cloud Context mechanisms; then verify the behavior on the exact Spring Cloud version you are using. Never expose secrets in diagnostic endpoints during testing.
 
-Nếu Config Server không nhận revision Git mới ngay, kiểm tra label, commit và cấu hình refresh của Git backend. Với Git backend, `spring.cloud.config.server.git.refresh-rate` điều khiển khoảng thời gian giữa các lần fetch; giá trị mặc định thường khiến server kiểm tra repository ở mỗi request. Nếu đặt khoảng thời gian lớn hơn, có thể cần đợi cache hết hạn trước khi xác nhận response mới.
+If Config Server does not pick up the new Git revision immediately, check the label, commit, and Git backend refresh settings. For the Git backend, `spring.cloud.config.server.git.refresh-rate` controls the interval between fetches; the default usually causes the server to check the repository on each request. If a larger interval is configured, you may need to wait for the cache to expire before observing the updated response.
 
-## 9. Những lỗi phổ biến trong môi trường nhiều container
+## 9. Common Issues in Multi-Container Environments
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Client gọi Config Server nhưng bị connection refused | Dùng `localhost` bên trong container hoặc server chưa sẵn sàng | Dùng `http://config-server:8888`, kiểm tra health và log |
-| Config Server không đọc được Git | Mount sai đường dẫn, thư mục không phải Git repo hoặc chưa commit | Kiểm tra `./config-repo/.git`, label và volume mount |
-| Server trả về cấu hình không đúng | Sai application, profile hoặc label | Gọi endpoint `/{application}/{profile}/{label}` để đối chiếu |
-| Client khởi động trước khi Config Server sẵn sàng | Chỉ dùng thứ tự `depends_on` mặc định | Dùng healthcheck và `condition: service_healthy`; thêm retry cho kết nối |
-| Bus không refresh được các client | Thiếu Bus dependency, broker khác nhau hoặc credential sai | Kiểm tra log AMQP và cấu hình RabbitMQ trên từng service |
-| Container liên tục unhealthy | Healthcheck gọi sai port/path hoặc image thiếu curl | Kiểm tra Actuator exposure, readiness group và Dockerfile |
-| Máy host không truy cập được service | Port đã bị chiếm hoặc port mapping sai | Kiểm tra `docker compose ps` và tiến trình dùng port |
-| Thay đổi Git chưa xuất hiện | Chưa commit, client chưa refresh hoặc server còn cache revision | Kiểm tra revision response, fetch interval và Bus event |
+| Client gets connection refused calling Config Server | Using `localhost` inside container or server is not ready | Use `http://config-server:8888`, check health and logs |
+| Config Server cannot read Git | Wrong mount path, directory is not a Git repo, or nothing committed | Check `./config-repo/.git`, label, and volume mount |
+| Server returns wrong configuration | Wrong application, profile, or label | Call `/{application}/{profile}/{label}` to compare |
+| Client starts before Config Server is ready | Relying only on default `depends_on` ordering | Use healthchecks and `condition: service_healthy`; add connection retries |
+| Bus fails to refresh clients | Missing Bus dependency, different brokers, or wrong credentials | Check AMQP logs and RabbitMQ settings on each service |
+| Container stays unhealthy | Healthcheck hits wrong port/path or image lacks curl | Check Actuator exposure, readiness group, and Dockerfile |
+| Host machine cannot reach service | Port already in use or wrong port mapping | Check `docker compose ps` and processes bound to the port |
+| Git changes do not appear | Uncommitted changes, client not refreshed, or server caching revision | Verify revision response, fetch interval, and Bus event |
 
-## 10. Vận hành, dừng và làm sạch môi trường
+## 10. Operating, Stopping, and Cleaning Up the Environment
 
-Một số lệnh hữu ích khi làm việc hàng ngày:
+Useful commands for day-to-day work:
 
 ```bash
-# Khởi động lại riêng Config Server
+# Restart Config Server only
 docker compose restart config-server
 
-# Theo dõi log của một client
+# Follow logs of one client
 docker compose logs -f orders-service
 
-# Khởi động lại một client sau khi thay image
+# Restart a client after rebuilding the image
 docker compose up -d --build orders-service
 
-# Dừng các container nhưng giữ volume
+# Stop containers while keeping volumes
 docker compose down
 ```
 
-`docker compose down` dừng và xóa container cùng network của project, nhưng giữ named volume. Nếu dùng `docker compose down -v`, volume RabbitMQ cũng bị xóa; chỉ dùng khi muốn xóa dữ liệu broker của lab.
+`docker compose down` stops and removes containers and the project network, while keeping named volumes. Running `docker compose down -v` also deletes the RabbitMQ volume; use it only when you want to wipe the lab broker's data.
 
-Khi thay mã nguồn ứng dụng, build lại image tương ứng rồi chạy `docker compose up -d --build <service>`. Khi chỉ thay cấu hình trong Git, commit thay đổi, xác nhận Config Server trả revision mới, sau đó kích hoạt refresh theo chính sách đã chọn.
+When changing application source code, rebuild the corresponding image and run `docker compose up -d --build <service>`. When changing only configuration in Git, commit the change, verify Config Server returns the new revision, and then trigger refresh according to your chosen policy.
 
-## 11. Chuyển từ lab sang môi trường triển khai
+## 11. Moving from the Lab to a Deployment Environment
 
-Docker Compose phù hợp để dựng môi trường phát triển hoặc kiểm thử tích hợp trên một host. Khi chuyển sang môi trường dùng chung hoặc production, cần bổ sung các kiểm soát vận hành:
+Docker Compose is well suited for setting up development or integration testing environments on a single host. When moving to a shared or production environment, add operational controls:
 
-- Pin phiên bản image của Config Server, client và RabbitMQ thay vì phụ thuộc tag thay đổi.
-- Dùng secret manager hoặc secret mechanism của nền tảng để cấp credential Git và RabbitMQ; không commit `.env` có mật khẩu.
-- Bật TLS và xác thực giữa client với Config Server, giới hạn quyền đọc Git repository.
-- Bảo vệ Actuator, đặc biệt các endpoint `refresh` và `busrefresh`; chỉ expose qua mạng quản trị.
-- Dùng healthcheck, resource limit, log tập trung và metric để quan sát từng service.
-- Có chính sách backup cho repository cấu hình và dữ liệu broker nếu Bus cần độ bền thông điệp.
-- Ghim label hoặc commit đã được phê duyệt để có thể truy vết cấu hình từng instance đang sử dụng.
-- Kiểm thử việc Config Server, RabbitMQ hoặc Git tạm thời không khả dụng; xác định rõ client có được phép khởi động thiếu cấu hình từ xa hay phải dừng.
+- Pin image versions for Config Server, clients, and RabbitMQ instead of relying on mutable tags.
+- Use a secret manager or the platform's secret mechanism to supply Git and RabbitMQ credentials; never commit `.env` files containing passwords.
+- Enable TLS and authentication between clients and Config Server, and restrict read access to the Git repository.
+- Secure Actuator, especially the `refresh` and `busrefresh` endpoints; expose them only on a management network.
+- Use healthchecks, resource limits, centralized logging, and metrics to observe each service.
+- Establish backup policies for the configuration repository and broker data if Bus requires message durability.
+- Pin approved labels or commits so the exact configuration used by each running instance is traceable.
+- Test temporary unavailability of Config Server, RabbitMQ, or Git; clearly define whether clients may start without remote configuration or must fail fast.
 
-Môi trường Compose giúp tái hiện luồng cấu hình của nhiều ứng dụng trong một mạng có thể kiểm soát. Khi Config Server, Git, RabbitMQ và các Config Client được khai báo nhất quán, nhóm phát triển có thể kiểm tra việc phân phối cấu hình, precedence và refresh trước khi đưa cùng cách vận hành vào môi trường triển khai lớn hơn.
-
+The Compose environment reproduces the configuration flow across multiple applications within a controllable network. When Config Server, Git, RabbitMQ, and Config Clients are declared consistently, the team can validate configuration distribution, precedence, and refresh before adopting the same operational patterns in a larger deployment environment.

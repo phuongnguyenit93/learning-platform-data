@@ -1,163 +1,163 @@
-# Tránh tối ưu dựa trên một benchmark trong Spring Batch
+# Avoiding Single-Benchmark Optimization in Spring Batch
 
-Một nhóm vận hành Spring Batch tăng số worker threads từ 8 lên 32, chạy thử một lần với 1 triệu bản ghi giả lập và thấy thời gian giảm từ 13 xuống 7 phút. Nhóm quyết định đưa cấu hình 32 threads vào production. Hôm sau, workload thật có nhiều bản ghi trùng khóa, SQL update tranh lock và API downstream trả HTTP 429. Job hoàn thành chậm hơn, rollback tăng mạnh, Hikari pool luôn hết connection. Benchmark ban đầu **không sai phép đo**, nhưng **không đại diện cho quyết định cần đưa ra**.
+A Spring Batch operations team increases worker threads from 8 to 32, runs a single test on 1 million synthetic records, and watches runtime drop from 13 to 7 minutes. The team ships the 32-thread config to production. The next day, live data has many duplicate keys, SQL updates contend on locks, and the downstream API returns HTTP 429s. The job finishes slower, rollbacks spike, and the Hikari pool runs out of connections. The initial benchmark did **not measure wrongly**, yet it **was not representative of the decision being made**.
 
-**“Tránh tối ưu dựa trên một benchmark”** không có nghĩa là ngừng benchmark, cũng không phải kết luận rằng kết quả nào cũng chủ quan. Nó có nghĩa **không dùng một phép đo đơn lẻ, một tập dữ liệu thuận lợi, một mức tải hoặc một môi trường không kiểm soát để kết luận một cấu hình nhanh và an toàn hơn**. Tối ưu Spring Batch phải dựa trên **một chuỗi thí nghiệm có thể lặp lại**, gồm performance, correctness, restartability và giới hạn tài nguyên ở các điều kiện mà production thực sự gặp.
+**"Avoiding single-benchmark optimization"** does not mean stop benchmarking, nor conclude all measurements are subjective. It means **never using a single run, a favorable dataset, one load level, or an uncontrolled environment to declare a configuration faster and safer**. Tuning Spring Batch must rest on a **repeatable series of experiments** covering performance, correctness, restartability, and resource limits under real production conditions.
 
-Bài học thuộc chương **Tối ưu cấu hình** của module **SPRING_BATCH_SCALING_OPERATIONS**, chuyên mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các kiến trúc phân tán. Trong toàn bài, mục tiêu luôn là **committed throughput, SLA, thread safety, retry/restart và tài nguyên thực tế**, không chỉ một con số elapsed time đẹp.
+This lesson belongs to the **Configuration Tuning** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, which scales Spring Batch for large workloads using multi-threaded steps, parallel steps, partitioning, and distributed architectures. Throughout this lesson, the goal stays **committed throughput, SLAs, thread safety, retry/restart correctness, and real resource constraints**, never just a pretty elapsed-time number.
 
-Ví dụ sử dụng **Spring Batch 5.2.x**, **Java 17+**, **Spring Framework 6.x**, **Micrometer** và **PostgreSQL** trong những tình huống phù hợp. Giá trị chunk size, threads, pool, thời gian hoặc số liệu trong bảng đều là **dữ liệu minh họa**, không phải kết quả đo thật hay mặc định Spring Batch. Khi làm trên hệ thống riêng, phải thu thập benchmark thực và áp dụng cùng quy trình kiểm chứng.
+Examples use **Spring Batch 5.2.x**, **Java 17+**, **Spring Framework 6.x**, **Micrometer**, and **PostgreSQL** where applicable. Chunk sizes, thread counts, pools, durations, and table numbers are **illustrative data**, not real measurements or Spring Batch defaults. On your own system, collect real benchmarks using the same verification workflow.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu vì sao **một lần chạy nhanh** chưa đủ để chọn `chunkSize`, `gridSize`, `TaskExecutor`, pool JDBC hoặc số worker pods.
-2. Thiết kế **baseline → giả thuyết → thí nghiệm → phân tích → quyết định → rollback** có bằng chứng.
-3. Lập ma trận workload theo kích thước, skew, kích cỡ item, tỉ lệ lỗi, CPU/I/O, data hot spots và downstream quotas.
-4. Phân biệt **warmup**, cache cold/warm, JIT/GC, DB buffer cache, index stats và contention giữa các lần chạy.
-5. Thu thập **committed unique items/s**, wall-clock end-to-end, p95/p99 chunk duration, retry, rollback, queue, CPU, memory, JDBC và metadata latency.
-6. Hiểu variance, median, confidence interval, paired experiments, effect size và vì sao những run không độc lập không thể coi là nhiều mẫu độc lập.
-7. Sử dụng speedup, parallel efficiency, Amdahl và Little's law như **mô hình kiểm tra giả thuyết**, không như phép chứng minh tăng threads sẽ tăng throughput.
-8. Giữ tập dữ liệu, snapshot, partition plan, job parameters và output comparison **tái lập được** giữa baseline và candidate.
-9. Thiết kế thí nghiệm thay đổi **một biến có chủ đích**, đồng thời kiểm soát các biến tương tác mạnh.
-10. So sánh local multi-threaded step, local/remote partitioning và remote chunking mà không bỏ qua transaction/restart semantics.
-11. Loại bỏ những benchmark “nhanh” nhờ skip lỗi, không checkpoint, không ghi output hoặc mất dữ liệu.
-12. Xây dựng quy trình tuning, canary, rollback và CI performance regression với tiêu chí rõ ràng.
+1. Explain why **a single fast run** is insufficient to pick `chunkSize`, `gridSize`, `TaskExecutor`, JDBC pools, or worker pod counts.
+2. Design an evidence-backed **baseline → hypothesis → experiment → analysis → decision → rollback** loop.
+3. Build a workload matrix varying size, skew, item size, error rates, CPU/I/O, data hot spots, and downstream quotas.
+4. Distinguish **warmup**, cold/warm caches, JIT/GC, DB buffer caches, index stats, and contention across runs.
+5. Collect **committed unique items/s**, end-to-end wall-clock, p95/p99 chunk duration, retries, rollbacks, queues, CPU, memory, JDBC, and metadata latency.
+6. Understand variance, medians, confidence intervals, paired experiments, effect sizes, and why non-independent runs cannot be treated as independent samples.
+7. Use speedup, parallel efficiency, Amdahl's law, and Little's law as **hypothesis-checking models**, not proof that adding threads raises throughput.
+8. Keep datasets, snapshots, partition plans, job parameters, and output comparisons **reproducible** across baseline and candidate.
+9. Design experiments changing **one deliberate variable** while controlling strongly interacting parameters.
+10. Compare local multi-threaded steps, local/remote partitioning, and remote chunking without ignoring transaction/restart semantics.
+11. Disqualify benchmarks that look "fast" by skipping errors, disabling checkpoints, omitting writes, or losing data.
+12. Build tuning workflows, canaries, rollbacks, and CI performance regression checks with clear criteria.
 
-## 2. Benchmark là quan sát; lựa chọn cấu hình là một quyết định
+## 2. Benchmarks are observations; choosing a config is a decision
 
-Một benchmark chỉ cho biết: **với dữ liệu, môi trường, thời điểm, cấu hình và cách đo cụ thể đó, hệ thống có kết quả đo được như vậy**. Nó **không tự chứng minh** kết quả sẽ lặp lại trong giờ cao điểm hoặc sau khi một worker crash.
+A single benchmark only tells you: **under that exact data, environment, time, configuration, and measurement method, the system produced that measurement**. It **does not prove** the result will repeat during peak hours or after a worker crashes.
 
-Ví dụ:
+Example:
 
-| Run | Dữ liệu | Workers | Kết quả | Có thể kết luận gì? |
+| Run | Data | Workers | Result | What can you conclude? |
 | --- | --- | ---: | --- | --- |
-| A | 1M events không trùng key, DB cache warm | 8 | 13 phút | Baseline đúng điều kiện A |
-| B | Cùng dữ liệu, cùng môi trường, chạy một lần | 32 | 7 phút | Candidate có lần chạy nhanh hơn |
-| C | Production: updates vào hot account rows | 32 | 24 phút | Workload khác có bottleneck khác |
-| D | Production: API quota 60 req/s | 32 | 429 + retry tăng | Worker count có thể vượt quota |
-| E | Worker crash giữa chunk | 32 | 1.000 items bị replay | Phải kiểm chứng idempotency/restart |
+| A | 1M events, unique keys, warm DB cache | 8 | 13 minutes | Baseline under condition A |
+| B | Same data, same environment, single run | 32 | 7 minutes | Candidate had one faster run |
+| C | Production: updates hitting hot account rows | 32 | 24 minutes | Different workload hits a different bottleneck |
+| D | Production: API quota 60 req/s | 32 | 429s + retries surge | Worker count can exceed quota |
+| E | Worker crash mid-chunk | 32 | 1,000 items replayed | Must verify idempotency/restart |
 
-Các kết quả trên là **minh họa**, không phải measured study. Một lần B tốt không phủ định được C/D/E; nó chỉ chứng minh B phù hợp với một điều kiện.
+Results above are **illustrative**, not a measured study. One good run B does not refute C/D/E; it only shows B fit one specific condition.
 
-### 2.1. Bảy câu phải trả lời trước khi nói “nhanh hơn”
+### 2.1. Seven questions to answer before saying "faster"
 
-1. **Workload nào?** Số records, payload sizes, skew, hot keys, joins, data distribution, error rate?
-2. **Đo cái gì?** Thời gian chạy, items đã read, đã write, đã commit, hay end-to-end publish?
-3. **Môi trường nào?** CPU, RAM, JVM, DB version, network, disk, quotas, shared neighbors?
-4. **Thí nghiệm lặp lại bao nhiêu lần?** Có warmup, randomize order, kiểm soát drift không?
-5. **Candidate thay đổi những gì?** Một parameter hay cả chunk, threads, pool, index và hardware?
-6. **Tính đúng đắn thế nào?** Checkpoint, output keyset/hash, retry, external effects có được đối soát?
-7. **Quyết định dùng vào production được không?** SLA p95/p99, headroom, operational risk, rollback plan?
+1. **Which workload?** Record count, payload sizes, skew, hot keys, joins, data distribution, error rates?
+2. **What was measured?** Elapsed runtime, items read, written, committed, or end-to-end published?
+3. **Which environment?** CPU, RAM, JVM, DB version, network, disk, quotas, noisy neighbors?
+4. **How many repetitions?** Warmup, randomized order, drift controls?
+5. **What did the candidate change?** One parameter, or chunk, threads, pools, indexes, and hardware together?
+6. **How was correctness verified?** Were checkpoints, output keysets/hashes, retries, and external effects reconciled?
+7. **Is it production-ready?** p95/p99 SLAs, headroom, operational risk, rollback plan?
 
-Nếu không trả lời được các câu này, “tối ưu 46%” có thể chỉ là **con số của một thí nghiệm chưa được kiểm soát**.
+Without answers to these, a "46% optimization" may just be **the artifact of an uncontrolled experiment**.
 
-## 3. Khác nhau giữa performance testing và đo để tuning
+## 3. Difference between performance testing and tuning measurements
 
-Các mục đích đo có thể bổ sung nhau nhưng không đồng nhất.
+Measurement goals complement each other but are not identical.
 
-| Loại đo | Câu hỏi | Ví dụ |
+| Measurement type | Question | Example |
 | --- | --- | --- |
-| **Microbenchmark** | Một đoạn code/algorithm tốn bao nhiêu? | Parse 1 JSON record, hash keys |
-| **Component benchmark** | Reader, processor hoặc writer riêng nhanh đến đâu? | JDBC batch insert 10k rows |
-| **Integrated job benchmark** | Spring Batch end-to-end xử lý/chốt output mất bao lâu? | JobInstance với 32 partitions |
-| **Load test** | Hệ thống xử lý tải mục tiêu ổn định không? | 600 committed items/s 1 giờ |
-| **Stress test** | Bottleneck và failure mode khi tăng tải là gì? | 64 workers, DB lock contention |
-| **Soak test** | Sau nhiều giờ có leak, GC degradation, connection leak? | Batch 12 giờ, queue backlog |
-| **Fault/restart test** | Crash giữa commit/ACK có mất/trùng work không? | Kill worker sau commit |
-| **Capacity test** | Giới hạn worker/DB/API/CPU đạt SLA là bao nhiêu? | 6 pods × 8 workers |
+| **Microbenchmark** | How much does one function/algorithm cost? | Parse 1 JSON record, hash keys |
+| **Component benchmark** | How fast is the isolated reader, processor, or writer? | JDBC batch insert 10k rows |
+| **Integrated job benchmark** | How long does Spring Batch take end-to-end to process/commit output? | `JobInstance` with 32 partitions |
+| **Load test** | Does the system sustain target load steadily? | 600 committed items/s for 1 hour |
+| **Stress test** | What bottlenecks and failure modes emerge as load rises? | 64 workers, DB lock contention |
+| **Soak test** | After hours, are there leaks, GC degradation, or connection leaks? | 12-hour batch, queue backlogs |
+| **Fault/restart test** | Does crashing mid-commit/ACK drop or duplicate work? | Kill worker right after commit |
+| **Capacity test** | What worker/DB/API/CPU limits still satisfy SLAs? | 6 pods × 8 workers |
 
-**Không lấy microbenchmark JSON parser thay cho benchmark cả Spring Batch job.** Lợi ích 30% ở processor có thể chỉ mang lại 1–2% end-to-end nếu phần lớn thời gian ở database hoặc HTTP.
+**Never substitute a JSON parser microbenchmark for a full Spring Batch job benchmark.** A 30% speedup in the processor may yield only 1–2% end-to-end if most time sits in the database or HTTP calls.
 
-### 3.1. Phân biệt “latency” và “throughput”
+### 3.1. Distinguish "latency" from "throughput"
 
-- **Job elapsed time**: thời gian từ start tới terminal state của JobExecution.
-- **End-to-end latency**: có thể tính thêm queue wait, snapshot preparation, validation và publication.
-- **Throughput**: output công việc mỗi đơn vị thời gian.
-- **Concurrency**: số chunks/partitions/requests đang chạy đồng thời, không phải throughput.
-- **Tail latency**: p95/p99 của chunk/request; có thể quyết định partition chậm nhất và SLA.
-- **Resource utilization**: CPU usage, Hikari active/pending, memory, IOPS... không phải “số item đã hoàn thành”.
+- **Job elapsed time**: time from start to terminal state of `JobExecution`.
+- **End-to-end latency**: may also include queue wait, snapshot prep, validation, and publication.
+- **Throughput**: output work completed per unit time.
+- **Concurrency**: concurrent chunks/partitions/requests running at once—not throughput.
+- **Tail latency**: p95/p99 per chunk/request; often determines the slowest partition and SLA compliance.
+- **Resource utilization**: CPU usage, Hikari active/pending, memory, IOPS—not "items completed."
 
-Một job có thể tăng **read throughput** nhưng giảm **committed business throughput** vì retries và rollbacks. Tuning chỉ dựa trên số `readCount` hoặc requests sent sẽ chọn nhầm cấu hình.
+A job can raise **read throughput** while lowering **committed business throughput** due to retries and rollbacks. Tuning solely from `readCount` or requests sent picks the wrong configuration.
 
-## 4. Xác định SLO và bất biến trước khi chạy benchmark
+## 4. Define SLOs and invariants before benchmarking
 
-Một thí nghiệm có thể chọn cấu hình nhanh nhất chỉ khi **chất lượng đầu ra đạt** và **không vi phạm resource budgets**.
+An experiment may pick the fastest config only if **output quality passes** and **resource budgets stay intact**.
 
-Ví dụ business contract:
+Example business contract:
 
 ~~~text
-Workload:           12 triệu payment events/ngày
-Allowed job window: 90 phút từ khi snapshot READY
-Expected output:    đúng unique event IDs, source version, amount
-SLA:                >=99% daily executions xong trong 90 phút
-External API:       tối đa 60 requests/s và 20 in-flight cho batch
-DB pool budget:     tối đa 80 configured connections cho batch cluster
+Workload:           12 million payment events/day
+Allowed job window: 90 minutes from snapshot READY
+Expected output:    accurate unique event IDs, source version, amount
+SLA:                >=99% daily executions finish within 90 minutes
+External API:       max 60 requests/s and 20 in-flight for batch
+DB pool budget:     max 80 configured connections for batch cluster
 Business correctness:
   missing keys      = 0
   extra keys        = 0
   mismatched hash   = 0
   duplicate effects = 0
-  restart/crash     = replay-safe và recoverable
+  restart/crash     = replay-safe and recoverable
 ~~~
 
-Số liệu chỉ minh họa. **90 phút** phải được định nghĩa: chỉ xử lý chunks, hay bao gồm chờ scheduler, retries, validation/publish? Nếu không định nghĩa, hai benchmark có thể báo “đạt SLA” theo hai đồng hồ khác nhau.
+Figures are purely illustrative. **90 minutes** must be defined precisely: chunk processing alone, or including scheduler queue, retries, validation/publication? Without definition, two benchmarks can claim "SLA met" against two different clocks.
 
-### 4.1. Acceptance gate có điều kiện cứng
+### 4.1. Acceptance gates with hard conditions
 
-Một candidate **không đạt** khi:
+A candidate **fails** when:
 
-- Job COMPLETED nhưng thiếu output rows.
-- `skipCount` tăng do nuốt lỗi dữ liệu bắt buộc.
-- Worker restart phát lại external payment charge.
-- Snapshot/partition manifest bị thay đổi giữa hai runs.
-- DB connections vượt ngân sách cluster, HTTP rate vượt quota.
-- p99 latency/rollback làm job dễ trễ SLA khi gặp tail.
-- Sau 4 giờ job treo ở `STARTED` mà không có bounded recovery.
+- Job `COMPLETED` yet output rows are missing.
+- `skipCount` climbs by swallowing mandatory data errors.
+- Worker restarts replay external payment charges.
+- Snapshots or partition manifests mutate between runs.
+- DB connections exceed the cluster budget, or HTTP calls breach quotas.
+- p99 latency/rollbacks make jobs miss SLAs on tail runs.
+- After 4 hours a job hangs in `STARTED` without bounded recovery.
 
-**Tính đúng đắn không phải một “điểm” đem trao đổi lấy tốc độ** trong hệ thống tài chính/critical batch; yêu cầu nghiệp vụ quyết định hard gates.
+**Correctness is never a "point" traded away for speed** in financial or critical batch systems; business requirements set hard gates.
 
-## 5. Thiết kế ma trận workload đại diện
+## 5. Designing a representative workload matrix
 
-Workload production hiếm khi chỉ có một loại item. Ngay cả khi total records giữ nguyên, sự phân bố quyết định lock, memory, reader skew và downstream latency.
+Production workloads rarely consist of one uniform item type. Even at fixed total record counts, distributions govern locks, memory, reader skew, and downstream latency.
 
-### 5.1. Các chiều cần thay đổi
+### 5.1. Dimensions to vary
 
-| Chiều | Trường hợp nhẹ | Trường hợp khó | Tác động |
+| Dimension | Easy case | Hard case | Impact |
 | --- | --- | --- | --- |
-| Số item | 100k | 20M+ | Metadata overhead vs volume |
-| Kích thước item | 200 B | 2 MB | Heap/GC, serialization |
-| Key distribution | Gần uniform | Một số hot keys 50% writes | DB row lock contention |
-| Partition distribution | Đều | Một partition chiếm 70% records | Straggler critical path |
+| Item count | 100k | 20M+ | Metadata overhead vs. volume |
+| Item size | 200 B | 2 MB | Heap/GC, serialization |
+| Key distribution | Near-uniform | Hot keys taking 50% of writes | DB row-lock contention |
+| Partition distribution | Balanced | One partition holds 70% of records | Straggler critical path |
 | Processor cost | 0.1 ms/item | 20 ms/item | CPU saturation |
-| Reader/writer | In-memory fixture | PostgreSQL/network storage | I/O, connection pool |
-| HTTP ratio | 0% | 30% items gọi API | In-flight/rate quotas |
+| Reader/writer | In-memory fixture | PostgreSQL/network storage | I/O, connection pools |
+| HTTP ratio | 0% | 30% of items call API | In-flight/rate quotas |
 | Error rate | 0% | 3% transient failures | Retry amplification |
-| Retry/outage | Không | API 429/503 trong 10 phút | Backpressure và SLA |
+| Retries/outages | None | API 429/503 for 10 minutes | Backpressure and SLA |
 | Source state | Frozen | Mutable input | Restart correctness |
-| Concurrency môi trường | Job chạy một mình | Daily + backfill + online traffic | Shared resource contention |
-| Cache | Warm | Cold sau deploy/failover | Startup/scan costs |
-| Output pattern | Append distinct rows | UPSERT cùng hot rows | SQL locks/IOPS |
-| Worker lifetime | Clean run | Kill giữa commit/reply | Restart và replay |
-| Deadline | Rộng | Hẹp, recovery buffer nhỏ | Tính bền vững của tuning |
+| Environment concurrency | Job runs solo | Daily + backfill + online traffic | Shared resource contention |
+| Cache | Warm | Cold after deploy/failover | Startup/scan costs |
+| Output pattern | Append distinct rows | `UPSERT` hitting shared hot rows | SQL locks/IOPS |
+| Worker lifetime | Clean run | Killed mid-commit/reply | Restart and replay |
+| Deadline | Loose | Tight with thin recovery buffer | Tuning resilience |
 
-**Không nhất thiết phải lấy full Cartesian product** của 14 chiều (quá tốn). Hãy chọn profile đại diện, profile xấu nhất có khả năng xảy ra và các tương tác rủi ro cao.
+**You do not need the full Cartesian product** of all 14 dimensions (too costly). Select representative profiles, realistic worst cases, and high-risk interactions.
 
-### 5.2. Năm profile tối thiểu
+### 5.2. Five minimum profiles
 
-1. **P1 – I/O streaming:** Nhiều records vừa, đọc JDBC/file ổn định, ít processor CPU.
-2. **P2 – CPU-heavy:** Mỗi record nặng tính toán, dữ liệu phân bố tương đối đều.
-3. **P3 – Write contention:** UPSERT nhiều vào vài hot business keys, nhiều row locks.
-4. **P4 – Downstream latency:** 10–30% items gọi HTTP, có 429/p99 lớn và retry.
-5. **P5 – Skew + restart:** Partition kích thước chênh lệch, kill worker rồi restart.
+1. **P1 – I/O streaming:** Many medium records, steady JDBC/file reads, light processor CPU.
+2. **P2 – CPU-heavy:** Heavy per-record computation, fairly even data distribution.
+3. **P3 – Write contention:** Heavy `UPSERT`s hitting a few hot business keys with frequent row locks.
+4. **P4 – Downstream latency:** 10–30% items call HTTP with 429s, high p99, and retries.
+5. **P5 – Skew + restart:** Uneven partition sizes, worker kill followed by restart.
 
-Đối với module scaling, **P3/P4/P5** thường quyết định cấu hình có thể vận hành an toàn hơn P1. Profile nào có tần suất cao thực tế phải được ưu tiên theo business traffic chứ không chỉ theo mức độ dễ benchmark.
+For scaling, **P3/P4/P5** usually dictate what runs safely in operations far more than P1. Weight profiles by real business traffic frequency rather than ease of benchmarking.
 
-### 5.3. Ghi rõ “workload fingerprint”
+### 5.3. Record an explicit "workload fingerprint"
 
 ~~~yaml
-# Ví dụ manifest của một benchmark scenario, KHÔNG phải file cần tạo.
+# Example manifest of a benchmark scenario, NOT a file to create.
 scenarioId: batch-hotkeys-v1
 snapshotId: immutable-snapshot-2026-11-20-v3
 sourceCount: 12000000
@@ -172,86 +172,86 @@ pipelineVersion: normalize-v3
 repeatableRandomSeed: 429701
 ~~~
 
-Đây là ví dụ record thông tin thí nghiệm, **không** thêm một file vào module. Trong thực tế phải tính các thống kê từ fixture; seed cố định không thay thế snapshot bất biến nếu nguồn ngoài thay đổi.
+This is an example experiment record, **not** a file to add to the module. In practice, compute stats from the actual fixture; a fixed random seed cannot substitute for an immutable snapshot if an external source mutates.
 
-## 6. Reproducibility: thứ phải giữ cố định giữa baseline/candidate
+## 6. Reproducibility: what must stay fixed between baseline and candidate
 
-Để so sánh cấu hình A và B, giữ nguyên:
+To compare configs A and B fairly, hold constant:
 
-- Source snapshot/version/checksum, số records và phân bố keys.
-- Code logic nghiệp vụ, SQL schema/index/statistics, test workload generator.
-- JobInstance *logical workload*: có thể dùng identifying test run ID khác để cô lập metadata, nhưng snapshot/output semantics phải tương đương.
-- Partition names/ranges/manifest để không vô tình đổi bài toán.
-- Vị trí deployment: pods, node type, CPU/memory limits, database và network topology.
-- Concurrent online traffic hoặc load generator, thời điểm nếu có thể.
-- Sampling period, measurement boundaries và cách tính throughput.
-- Retry/skip policy và quality-gate criteria.
-- GC/JVM flags, JDBC driver, broker config, Spring Batch version.
-- Cache warmup policy; nếu kiểm thử cold start, phải áp dụng cold start tương đương.
+- Source snapshot/version/checksum, record counts, and key distributions.
+- Business logic code, SQL schemas/indexes/stats, and workload generators.
+- `JobInstance` *logical workload*: use distinct identifying test run IDs to isolate metadata while keeping snapshot/output semantics identical.
+- Partition names/ranges/manifests so you do not accidentally change the problem.
+- Deployment footprint: pods, node types, CPU/memory limits, DB, and network topology.
+- Concurrent online traffic or load generators, and time windows where possible.
+- Sampling windows, measurement boundaries, and throughput calculations.
+- Retry/skip policies and quality-gate criteria.
+- GC/JVM flags, JDBC drivers, broker settings, and Spring Batch version.
+- Cache warmup policy; if testing cold starts, enforce matching cold starts.
 
-### 6.1. Không chỉnh bốn tham số cùng lúc rồi gán toàn bộ công lao cho một tham số
+### 6.1. Never tweak four knobs at once and credit one
 
-Nếu A dùng `chunk=100`, `threads=4`, `pool=10` còn B dùng `chunk=1000`, `threads=32`, `pool=50`, chỉ biết **gói B khác gói A**. Không biết cái gì đã giúp hay gây regressions. Cách an toàn là thí nghiệm có **một biến ưu tiên**, sau đó khảo sát tương tác có chọn lọc.
+If A uses `chunk=100`, `threads=4`, `pool=10` and B uses `chunk=1000`, `threads=32`, `pool=50`, you only know **bundle B differs from bundle A**. You cannot tell what helped or caused regressions. Use **one-variable-first** experiments, followed by targeted interaction runs.
 
-Tuy nhiên, đôi khi tăng threads **bắt buộc** tăng resource allocation để tránh bottleneck giả; khi đó phải gọi rõ đó là **package change** và lập ma trận phân biệt: threads-only, pool-only, threads+pool. Không tuyên bố đã tách nguyên nhân nếu chưa đo.
+Sometimes scaling threads **requires** scaling resource allocations to avoid artificial bottlenecks; when that happens, label it explicitly as a **package change** and run an isolation matrix: threads-only, pool-only, threads+pool. Never claim isolated causality without measuring it.
 
-### 6.2. Mỗi run có output namespace riêng
+### 6.2. Give every run an isolated output namespace
 
-Nếu cùng snapshot được chạy 10 lần, không thể ghi tất cả vào một bảng output unique rồi lấy lần sau làm benchmark: writer có thể toàn `ON CONFLICT DO NOTHING`, khiến thời gian giảm vì **không còn ghi thật**.
+If the same snapshot runs 10 times, writing every run to one unique output table makes subsequent runs look artificially fast via `ON CONFLICT DO NOTHING` because **they stop doing real writes**.
 
-Chọn một trong các cách:
+Choose one approach:
 
-- Reset database/test schema đúng quy trình trước mỗi run, bao gồm indices/caches theo policy.
-- Dùng `outputRevision/runNamespace` riêng được tính là một phần key và bảo đảm cùng SQL path/IO profile.
-- Clone snapshot/database ở cùng trạng thái đầu vào.
-- Với database có dữ liệu tích lũy, định nghĩa profile “steady-state upsert” riêng, không trộn với “first insert”.
+- Reset the database/test schema cleanly before each run, including indexes/caches per policy.
+- Use a distinct `outputRevision`/`runNamespace` as part of the key, ensuring identical SQL paths and I/O profiles.
+- Clone the snapshot/database at the exact starting state.
+- For accumulated databases, define a separate "steady-state upsert" profile rather than mixing it with "first insert."
 
-**Tuyệt đối đo business output trước/sau mỗi run.** Một benchmark nhanh vì writer bỏ qua tất cả records là benchmark sai mục đích.
+**Always verify business outputs before/after every run.** A benchmark that runs fast because the writer skips all records is invalid.
 
-## 7. Những nguồn nhiễu khiến lần benchmark thứ hai “tự nhiên nhanh”
+## 7. Sources of noise that make the second benchmark "magically faster"
 
-### 7.1. Cold cache và warm cache
+### 7.1. Cold cache vs. warm cache
 
-- OS page cache nóng dần sau lần scan đầu.
-- PostgreSQL buffer cache có thể giữ data/index pages.
-- Prepared statements/query plans/JDBC connections có thể đã warm.
-- Connection pool startup/TLS handshake chỉ tốn lần đầu.
-- JIT compilation/class loading và caches trong JVM được warm.
-- Object storage metadata, DNS/TLS và remote API caches thay đổi theo thời gian.
+- OS page cache warms after the first scan.
+- PostgreSQL shared buffers retain data/index pages.
+- Prepared statements, query plans, and JDBC connections warm up.
+- Connection pool startup and TLS handshakes only happen once.
+- JVM JIT compilation, class loading, and internal caches stabilize.
+- Object storage metadata, DNS/TLS, and remote API caches drift over time.
 
-Nếu **A chạy trước B** thì B có thể hưởng cache warm của A. Chạy B trước A hoặc randomize order/ABBA design sẽ giúp phát hiện order effect.
+If **A always runs before B**, B rides on A's warm caches. Running B before A or using randomized/ABBA ordering exposes order effects.
 
-### 7.2. JVM JIT, GC và heap
+### 7.2. JVM JIT, GC, and heap
 
-Một Java batch job dài có thể thay đổi hiệu suất sau warmup, JIT optimize hoặc heap filling. Không cắt 30 giây warmup một cách máy móc nếu SLA thật **bao gồm cold startup**; thay vào đó báo cả:
+Long Java batch jobs shift performance after warmup, JIT compilation, or heap growth. Do not blindly discard 30 seconds of warmup if production SLAs **include cold startup**; report all of:
 
-- **Cold-start elapsed** từ khi process/job thật bắt đầu.
-- **Steady-state throughput** sau warmup xác định.
-- **Startup cost** riêng.
-- **GC pauses, allocation rate, heap/RSS** suốt run.
+- **Cold-start elapsed** from real process/job start.
+- **Steady-state throughput** after defined warmup.
+- **Startup cost** separately.
+- **GC pauses, allocation rates, heap/RSS** throughout the run.
 
-Một candidate nhanh 10% steady state nhưng khởi động chậm thêm 12 phút có thể tệ cho job chạy 15 phút/ngày.
+A candidate 10% faster in steady state that takes 12 extra minutes to start up can perform worse on a 15-minute daily batch job.
 
-### 7.3. Database state và planner
+### 7.3. Database state and planner
 
-Autovacuum, statistics, index bloat, checkpoints, WAL writes, lock waits và độ đầy bảng có thể thay đổi query performance. Nếu A chạy trên bảng nhỏ sạch còn B chạy trên bảng đã chèn 30 triệu rows, so sánh thiếu fairness.
+Autovacuum, table statistics, index bloat, checkpoints, WAL writes, lock waits, and table fill levels alter query plans. Comparing A on a small clean table against B after inserting 30 million rows is unfair.
 
-Kiểm tra `EXPLAIN (ANALYZE, BUFFERS)`, table/index sizes, autovacuum và lock metrics khi cần. **Không** chạy `ANALYZE`/`VACUUM FULL` lên production chỉ để “làm sạch benchmark”; dùng môi trường test phù hợp và quy trình DB chuẩn.
+Check `EXPLAIN (ANALYZE, BUFFERS)`, table/index sizes, autovacuum, and lock metrics when needed. **Never** run `ANALYZE`/`VACUUM FULL` in production just to "clean a benchmark"; use proper test environments and standard DB procedures.
 
 ### 7.4. Shared host/container contention
 
-Một Kubernetes worker pod có CPU usage 40% nhưng bị throttling theo quota, hoặc database dùng chung với backup/online traffic, có thể chậm đột biến. Ghi lại CPU requests/limits, container restarts, node neighbors, DB connections, IO wait và network saturation. Đừng loại mọi run chậm như “outlier” nếu production thường gặp load đó.
+A Kubernetes worker pod showing 40% CPU usage may still be quota-throttled, or a shared database may compete with backups or online traffic. Record CPU requests/limits, container restarts, co-located neighbors, DB connections, I/O wait, and network saturation. Never discard every slow run as an "outlier" if production regularly faces that load.
 
-## 8. Thực nghiệm lặp lại: không chọn lần nhanh nhất
+## 8. Repeated experiments: never pick the single fastest run
 
-Một đo đơn lẻ bị ảnh hưởng bởi noise và bias. Ngay cả 5 lần chạy cũng chỉ có ích nếu môi trường tương tự và không bị run order/confounding che lấp.
+Single measurements suffer from noise and bias. Even 5 runs only help if the environment is comparable and free of run-order or confounding drift.
 
-### 8.1. Baseline–candidate theo cặp
+### 8.1. Paired baseline–candidate designs
 
-Thay vì `AAAAA BBBBB` luôn có nguy cơ B hưởng warm cache hoặc workload drift, cân nhắc:
+Instead of `AAAAA BBBBB`, which risks B benefiting from warm caches or drift, consider:
 
 ~~~text
-Warmup/pilot: A, B (không đưa vào kết luận chính nếu policy tách warmup)
+Warmup/pilot: A, B (excluded from primary conclusions if policy separates warmup)
 
 Comparison rounds:
   round 1: A -> B
@@ -266,113 +266,113 @@ For each run:
   correctness validation and metrics
 ~~~
 
-Nếu chạy 2 phiên bản đồng thời để “công bằng về thời điểm”, chúng có thể **tranh nhau DB/API** và tạo thí nghiệm khác. Khi muốn concurrent load, hãy mô phỏng rõ shared traffic. Khi muốn đo từng candidate độc lập, không để chúng cạnh tranh cùng resource mà không ghi trong design.
+Running two versions simultaneously for "time fairness" causes them to **contend on the same DB/API**, creating a different experiment. When testing shared load, model shared traffic explicitly. When measuring candidates independently, avoid unrecorded resource contention.
 
-### 8.2. Bao nhiêu repetitions là đủ?
+### 8.2. How many repetitions are enough?
 
-Không có số `n=5` hay `n=30` phù hợp mọi workload. Chọn từ **pilot variance**, mức cải thiện nhỏ nhất đáng quan tâm và chi phí benchmark:
+No single `n=5` or `n=30` fits every workload. Choose based on **pilot variance**, minimum practical improvement, and benchmark cost:
 
-- Nếu một run mất 3 phút, 10–20 runs có thể khả thi.
-- Nếu một run mất 8 giờ, có thể cần nhiều ngày/đại diện sharded runs và chấp nhận độ bất định lớn hơn.
-- Nếu noise cao, làm sạch experimental design trước khi tăng n.
-- Nếu không đủ samples, **ghi rõ uncertainty**, không tuyên bố cải thiện đã được chứng minh.
+- If one run takes 3 minutes, 10–20 runs may be feasible.
+- If one run takes 8 hours, you may need multi-day runs or representative sharded runs and accept wider uncertainty.
+- If noise is high, tighten experimental controls before simply raising `n`.
+- If samples are scarce, **state the uncertainty explicitly** instead of claiming proven improvement.
 
-Không được tính 100.000 item latencies của **một job run** thành 100.000 phép lặp **độc lập** cho kết luận “cấu hình B nhanh hơn A qua các executions”; chúng có thể cùng chịu một DB outage, JVM GC hoặc node CPU contention.
+Never treat 100,000 item latencies inside **one job run** as 100,000 **independent** repetitions to conclude "config B beats A across executions"—they share the same DB outage, JVM GC, or node CPU contention.
 
-## 9. Biến đổi số liệu từ “time” sang “đã commit thật”
+## 9. Shift metrics from raw "time" to "truly committed work"
 
-Với snapshot có `N` unique items và tổng thời gian job `T` giây, mô hình đơn giản:
+For a snapshot of `N` unique items and total job runtime `T` seconds, a simple rate is:
 
 \[
 R_{\mathrm{committed}}=\frac{N_{\mathrm{correct\ unique\ outputs}}}{T}.
 \]
 
-Nếu 12 triệu items cần có output, chỉ có 11,4 triệu đúng và 600.000 bị skip nhưng job chạy 1.000 giây, **không gọi** tốc độ là `12.000 items/s thành công`.
+If 12 million items need output, only 11.4 million are accurate while 600,000 were skipped in a 1,000-second run, **never report** throughput as `12,000 successful items/s`.
 
-Cần ghi cả:
+Record all of:
 
-- `R_readAttempt`: attempts đọc/s, có thể gồm retry/restart.
-- `R_processedAttempt`: attempts processor/s.
-- `R_committed`: unique business outcomes đã commit/s.
-- `R_published`: kết quả đã validate/publish/s nếu contract yêu cầu.
-- `R_effective`: các output đúng/s theo quality oracle.
+- `R_readAttempt`: read attempts/s, including retries/restarts.
+- `R_processedAttempt`: processor attempts/s.
+- `R_committed`: unique business outcomes committed/s.
+- `R_published`: validated/published outputs/s if required by contract.
+- `R_effective`: accurate outputs/s per quality oracle.
 
-### 9.1. Ví dụ “nhanh do bỏ qua lỗi”
+### 9.1. Example: "fast because errors were skipped"
 
-| Run | Elapsed | Read attempts | Valid unique output | Missing | Có đáng chọn? |
+| Run | Elapsed | Read attempts | Valid unique output | Missing | Worth choosing? |
 | --- | ---: | ---: | ---: | ---: | --- |
-| A | 900 s | 12,1M | 12,0M | 0 | Có thể |
-| B | 720 s | 12,0M | 11,4M | 600k | **Không** |
-| C | 840 s | 12,3M | 12,0M | 0 | Cần xét variance/SLO/resource |
+| A | 900 s | 12.1M | 12.0M | 0 | Possibly |
+| B | 720 s | 12.0M | 11.4M | 600k | **No** |
+| C | 840 s | 12.3M | 12.0M | 0 | Evaluate variance/SLOs/resources |
 
-B “nhanh 20%” trên elapsed nhưng vi phạm invariants. C nhanh hơn A một lần nhưng chưa chứng minh repeatability hoặc tail risk; cần nhiều runs.
+B looks "20% faster" on elapsed time yet breaks invariants. C beat A once without proving repeatability or tail safety; run multiple trials.
 
-### 9.2. Tính throughput qua checkpoint/restart
+### 9.2. Measuring throughput across checkpoints/restarts
 
-Một benchmark có fault injection ở 60% tiến độ phải tính **end-to-end recovery time**, gồm fail detection, worker replacement, rerun và reconciliation. Không chỉ đo “thời gian JobExecution #2” rồi bỏ qua 60% việc trước crash.
+A benchmark injecting a crash at 60% progress must measure **end-to-end recovery time**, covering failure detection, worker replacement, rerun, and reconciliation. Never time only "`JobExecution` #2" while ignoring the 60% processed pre-crash.
 
-Có thể báo hai figures:
+Report two figures:
 
-- `T_clean`: toàn bộ job trên clean run.
-- `T_restart_total`: từ first launch đến final validated output sau fault, bao gồm downtime/recovery theo policy.
+- `T_clean`: full job on a clean run.
+- `T_restart_total`: first launch through final validated output post-fault, including downtime/recovery per policy.
 
-**Recovery correctness là hard gate** ngay cả khi `T_restart_total` dài hơn clean run.
+**Recovery correctness is a hard gate** even when `T_restart_total` exceeds a clean run.
 
 
-## 10. Đọc thống kê đúng: trung bình, median, p95/p99 và uncertainty
+## 10. Reading statistics properly: mean, median, p95/p99, and uncertainty
 
-Bảng giả định dưới đây là elapsed time của hai cấu hình trên cùng workload, tính bằng giây; con số được đặt để minh họa cách suy luận chứ không phải benchmark Spring Batch thực:
+The hypothetical table below shows elapsed times (in seconds) for two configurations on the same workload; numbers illustrate reasoning rather than real Spring Batch benchmarks:
 
-| Vòng | A: 8 workers | B: 16 workers | B nhanh hơn A? |
+| Round | A: 8 workers | B: 16 workers | B faster than A? |
 | --- | ---: | ---: | --- |
-| 1 | 901 | 840 | Có |
-| 2 | 865 | 859 | Ít |
-| 3 | 915 | 882 | Có |
-| 4 | 878 | 930 | Không |
-| 5 | 889 | 852 | Có |
-| 6 | 904 | 861 | Có |
+| 1 | 901 | 840 | Yes |
+| 2 | 865 | 859 | Slightly |
+| 3 | 915 | 882 | Yes |
+| 4 | 878 | 930 | No |
+| 5 | 889 | 852 | Yes |
+| 6 | 904 | 861 | Yes |
 
-Nếu chỉ lấy vòng 1, có thể báo `(901-840)/901 ≈ 6,8%`. Nhưng vòng 4 B chậm hơn A. Quyết định cần nhìn **phân phối của hiệu ứng và độ bất định**, không phải cherry-pick vòng nhanh nhất.
+Picking only round 1 might boast `(901-840)/901 ≈ 6.8%`. Yet in round 4, B lost to A. Decisions must examine the **distribution of effects and uncertainty**, never cherry-pick the fastest round.
 
-### 10.1. Trung bình hay median?
+### 10.1. Mean or median?
 
-- **Mean elapsed** hữu ích khi tổng chi phí các lần chạy quan trọng, nhưng rất nhạy với tail/outlier.
-- **Median elapsed** bền vững hơn trước một vài spikes, nhưng **không đại diện cho p99** khi SLA đòi đảm bảo phần lớn runs.
-- **p95/p99 của từng chunk** cho biết tail của chunks, **khác** p95/p99 của **toàn JobExecution** qua nhiều runs.
-- **Max partition time** có thể chi phối makespan của partitioned job dù median partition rất thấp.
-- **Confidence interval** của hiệu ứng A/B mô tả độ bất định từ mẫu/thiết kế, không phải phạm vi của mọi lần chạy production.
+- **Mean elapsed** helps when total aggregate run cost matters, though it is sensitive to outliers.
+- **Median elapsed** resists isolated spikes, yet **does not represent p99** when SLAs cover nearly every run.
+- **Per-chunk p95/p99** describes chunk tails, **distinct from** **whole-`JobExecution` p95/p99** across multiple runs.
+- **Max partition time** can dictate partitioned job makespan even when median partition time is tiny.
+- **Confidence intervals** for A/B differences describe sampling/design uncertainty, not guaranteed bounds for every future production run.
 
-Không gộp 10.000 chunk durations của một Job thành “10.000 independent JobExecution observations”. Chunk latencies trong một run có thể cùng chịu GC/DB locks/network outage, nên đơn vị suy luận phải phù hợp câu hỏi.
+Never pool 10,000 chunk durations from one Job into "10,000 independent `JobExecution` observations." Chunk latencies within one run share GC pauses, DB locks, and network blips—match the unit of inference to the question.
 
-### 10.2. Phân tích theo cặp giảm nhiễu
+### 10.2. Paired analysis reduces noise
 
-Nếu mỗi round A/B được chạy trong môi trường/khung tải tương đồng, tính khác biệt cho từng cặp:
+When each A/B round runs under matched load/environment conditions, compute paired differences:
 
 \[
 d_i=T_{A,i}-T_{B,i}.
 \]
 
-`d_i > 0` nghĩa B nhanh hơn A trong cặp đó. Có thể tính median của `d_i`, mean và khoảng tin cậy của paired differences để xem hiệu ứng có đáng kể và bền không.
+`d_i > 0` means B beat A in that pair. Compute median `d_i`, mean, and confidence intervals of paired differences to judge whether the effect is meaningful and consistent.
 
-Nếu A và B **không thực sự paired** (ví dụ chạy mỗi cấu hình ở ngày khác, hardware khác), không được giả định d_i là paired experiment. Hãy dùng design đúng với dữ liệu hoặc chạy lại thí nghiệm.
+If A and B were **not genuinely paired** (e.g., run on different days or hardware), never analyze `d_i` as a paired experiment. Use an appropriate design or re-run cleanly.
 
-### 10.3. Bootstrap confidence interval để truyền đạt uncertainty
+### 10.3. Bootstrap confidence intervals to communicate uncertainty
 
-Với mẫu hiệu ứng theo **run/round** đã được thiết kế phù hợp, có thể bootstrap các paired differences:
+For well-designed **run/round-level** paired effects, you can bootstrap paired differences:
 
-1. Thu thập n cặp A/B độc lập hợp lý ở cấp round.
-2. Resample **các cặp** có hoàn lại, không resample từng chunk như run độc lập.
-3. Tính thống kê quan tâm cho mỗi bootstrap sample (median `d` hoặc mean `d`).
-4. Lấy quantiles 2,5% và 97,5% để có bootstrap percentile interval gần đúng.
-5. Diễn giải phụ thuộc assumptions và số lượng runs; n nhỏ/serial correlation lớn cho kết quả kém tin cậy.
+1. Collect `n` reasonably independent A/B pairs at the round level.
+2. Resample **pairs** with replacement—never resample chunks as independent runs.
+3. Compute the statistic of interest per bootstrap sample (median `d` or mean `d`).
+4. Take the 2.5% and 97.5% quantiles for an approximate bootstrap percentile interval.
+5. Interpret cautiously based on assumptions and sample count; small `n` or strong serial correlation reduces reliability.
 
-Nếu samples có **thứ tự thời gian và autocorrelation** (ví dụ DB warms dần), bootstrap i.i.d. có thể quá tự tin. Nên điều chỉnh thiết kế, dùng block/bootstrap theo sessions hoặc phân tích chuyên sâu; đừng lấy khoảng tin cậy hẹp giả làm chứng minh.
+If samples exhibit **time-ordering and autocorrelation** (e.g., gradually warming DBs), naive i.i.d. bootstrapping becomes overconfident. Improve experimental ordering, use block/session-level bootstrapping, or run proper time-series analysis rather than treating artificially narrow intervals as proof.
 
-### 10.4. Thống kê không thay business judgment
+### 10.4. Statistics never replace business judgment
 
-Ngay cả khi B nhanh hơn A **có ý nghĩa thống kê 2%**, cải thiện ấy có thể không đáng tăng CPU cost 50% hoặc rủi ro mất restart safety. Ngược lại, cải thiện 15% nhưng uncertainty rộng cũng chưa đủ để rollout toàn cluster.
+Even if B beats A by a **statistically significant 2%**, that gain may not justify a 50% CPU cost jump or added restart risk. Conversely, a 15% average gain with huge uncertainty is not ready for cluster-wide rollout.
 
-Cần xác định **minimum practical improvement** trước khi đo, ví dụ:
+Define **minimum practical improvement** upfront, e.g.:
 
 ~~~text
 Accept candidate only if:
@@ -384,195 +384,195 @@ Accept candidate only if:
   tail latency and failure rates not regressed materially
 ~~~
 
-Đây chỉ là **decision policy ví dụ**, không phải chuẩn thống kê bắt buộc. Với dữ liệu ít, có thể phải ghi “inconclusive” và pilot thêm thay vì gán PASS từ một test may mắn.
+This is merely an **example decision policy**, not a mandatory statistical standard. With scarce data, mark results "inconclusive" and run another pilot rather than forcing PASS off one lucky test.
 
-## 11. Tính speedup, efficiency và giới hạn Amdahl
+## 11. Speedup, efficiency, and Amdahl's limits
 
-Cho baseline throughput `R_1` ở một worker và candidate throughput `R_C` ở C workers:
+Given baseline throughput `R_1` on one worker and candidate throughput `R_C` on C workers:
 
 \[
 S(C)=\frac{R_C}{R_1}
 \]
 
-là **speedup theo throughput**, với điều kiện cùng work/quality contract. Parallel efficiency:
+is **throughput speedup** under the same work/quality contract. Parallel efficiency:
 
 \[
 E(C)=\frac{S(C)}{C}.
 \]
 
-Ví dụ:
+Example:
 
-| Active workers C | Committed items/s | Speedup so với C=1 | Efficiency |
-| --- | ---: | ---: | ---: |
-| 1 | 120 | 1,00× | 100% |
-| 2 | 229 | 1,91× | ~95% |
-| 4 | 413 | 3,44× | ~86% |
-| 8 | 670 | 5,58× | ~70% |
-| 16 | 720 | 6,00× | 37,5% |
-| 32 | 665 | 5,54× | ~17% |
+| Active workers C | Committed items/s | Speedup vs. C=1 | Efficiency |
+| --- | ---: | ---: | --- |
+| 1 | 120 | 1.00× | 100% |
+| 2 | 229 | 1.91× | ~95% |
+| 4 | 413 | 3.44× | ~86% |
+| 8 | 670 | 5.58× | ~70% |
+| 16 | 720 | 6.00× | 37.5% |
+| 32 | 665 | 5.54× | ~17% |
 
-Bảng **giả định** cho thấy từ 16 lên 32 workers, committed throughput **giảm** vì contention/coordination mặc dù nhiều threads hơn.
+This **hypothetical** table shows committed throughput **dropping** from 16 to 32 workers due to contention/coordination despite double the threads.
 
-### 11.1. Amdahl's law là giới hạn lý tưởng
+### 11.1. Amdahl's law is an idealized ceiling
 
-Nếu `s` là phần công việc không thể song song hóa, số processors/workers `C`, trong mô hình cố định công việc và không có overhead:
+If `s` is the non-parallelizable fraction of work across `C` processors/workers with fixed total work and zero overhead:
 
 \[
 S_{\mathrm{ideal}}(C)\le
 \frac{1}{s+(1-s)/C}.
 \]
 
-Nếu `s=0.10` và `C=16`:
+If `s=0.10` and `C=16`:
 
 \[
 S_{\mathrm{ideal}}\le
 \frac{1}{0.10+0.90/16}\approx6.40.
 \]
 
-Đây là **upper bound từ mô hình**, không có nghĩa job chắc đạt 6,40×. Spring Batch còn metadata DB, thread scheduling, writer locks, network, skew, retry, CPU/heap và broker, khiến hiệu quả thấp hơn.
+This is a **modeled upper bound**, not a guarantee the job reaches 6.40×. Spring Batch also pays metadata DB, thread scheduling, writer locks, network, skew, retries, CPU/heap, and broker overhead, pushing actual speedup lower.
 
-### 11.2. Các điểm serial hóa thực tế
+### 11.2. Real serialization bottlenecks
 
-- Một `ItemReader` có cursor/state và không thread-safe, phải khóa chung.
-- JobRepository metadata updates trên cùng tables/row versions.
-- Writer update cùng hot account/aggregate rows.
-- Một external API chỉ chấp nhận 20 requests in-flight.
-- Job validation/publish là bước tuần tự sau tất cả partitions.
-- Một partition có skew quá lớn và là critical path.
-- Single manager dispatch/replies là bottleneck trong remote patterns.
+- A stateful cursor `ItemReader` that is not thread-safe, requiring coarse locking.
+- `JobRepository` metadata updates contending on shared tables/row versions.
+- Writers updating identical hot account/aggregate rows.
+- An external API permitting only 20 in-flight requests.
+- Sequential job validation/publication running after all partitions finish.
+- One severely skewed partition dominating the critical path.
+- Single-manager dispatch/replies bottlenecking remote topologies.
 
-Nếu bottleneck là một tài nguyên serial, **tăng threads làm tăng queue wait, không tạo thông lượng**.
+When a serial resource bottlenecks, **adding threads only grows queue waits, not throughput**.
 
-### 11.3. Phân biệt weak scaling và strong scaling
+### 11.3. Distinguish weak scaling from strong scaling
 
-- **Strong scaling:** tổng work N giữ nguyên, tăng workers, đo thời gian hoàn thành.
-- **Weak scaling:** work mỗi worker giữ gần tương đương, tăng N theo số workers, đo thời gian/throughput ở tải lớn hơn.
+- **Strong scaling:** total work N stays fixed while adding workers; measure completion time.
+- **Weak scaling:** work per worker stays roughly constant while N grows with workers; measure time/throughput at higher scale.
 
-Một benchmark từ 1M records trên 2 workers lên 8M trên 16 workers là **weak scaling**, không thể dùng trực tiếp để nói fixed 1M data sẽ nhanh gấp tám. Báo rõ mô hình và measurement units.
+Benchmarking 1M records on 2 workers against 8M on 16 workers is **weak scaling**—you cannot claim a fixed 1M dataset will run 8x faster. State the scaling model and units explicitly.
 
-## 12. Little's law, queuing và dấu hiệu tối ưu nhầm chỗ
+## 12. Little's law, queuing, and signs of misplaced optimization
 
-Trong một hệ thống ổn định, quan hệ trung bình:
+In a stable system, the average relationship is:
 
 \[
 L=\lambda W
 \]
 
-với `L` là số requests/items đang ở trong hệ thống, `\lambda` là throughput (per second) và `W` là thời gian từ vào tới ra (seconds). Phải xác định ranh giới: `HTTP in-flight`, `JDBC connections held` hay toàn pipeline có cả queue.
+where `L` is requests/items inside the system, `\lambda` is throughput (per second), and `W` is residence time (seconds). Define boundaries explicitly: `HTTP in-flight`, `JDBC connections held`, or the full pipeline including queues.
 
-### 12.1. Ví dụ API limiter
+### 12.1. API rate-limiter example
 
-Nếu downstream trung bình mất `W=0.4s` mỗi call, chỉ cho `C_{\mathrm{http}}=12` calls in-flight thì lý tưởng:
+If a downstream API averages `W=0.4s` per call and permits only `C_{\mathrm{http}}=12` in-flight calls, the ideal ceiling is:
 
 \[
 R_{\mathrm{http}}\lesssim\frac{12}{0.4}=30\ \mathrm{requests/s}.
 \]
 
-Nếu mỗi item cần một API call và job phải làm 500 items/s, **đẩy workers từ 8 lên 64 không giải quyết quota này**. Cần thay số API calls/item, batch API, cache hợp lệ, tăng quota có phê duyệt hoặc điều chỉnh SLA.
+If every item makes one API call and the job targets 500 items/s, **scaling workers from 8 to 64 cannot bypass that quota**. Cut API calls per item, use bulk APIs, cache validly, request approved quota increases, or adjust the SLA.
 
-**Lưu ý:** `30 requests/s` chỉ là upper approximation khi latency ổn định, một request chiếm một slot trong toàn thời gian và không tính timeouts/retries. Rate limiter riêng có thể giới hạn thấp hơn.
+**Note:** `30 requests/s` is an upper approximation assuming steady latency, one slot held full-duration, and zero timeouts/retries. Explicit rate limiters may cap lower.
 
-### 12.2. Queue growth khi input vượt downstream
+### 12.2. Queue growth when intake exceeds downstream capacity
 
-Nếu upstream tiếp nhận `R_{\mathrm{in}}=300` items/s mà downstream chỉ hoàn tất `R_{\mathrm{out}}=120` items/s, sau 10 phút:
+If upstream admits `R_{\mathrm{in}}=300` items/s while downstream completes only `R_{\mathrm{out}}=120` items/s, after 10 minutes:
 
 \[
 \Delta Q\approx(300-120)\times600
-=108{,}000\ \text{items}.
+=108,000\ \text{items}.
 \]
 
-Nếu `Q` là executor queue trong heap, benchmark có thể thấy read throughput cao ban đầu, rồi OOM/timeout nhiều phút sau. Nếu queue là durable broker/manifest, có thể chịu được backlog nhưng vẫn phải tính retention, age và deadline. **Không gọi ingest rate tăng là scaling success khi backlog không drain**.
+If `Q` sits in an in-heap executor queue, benchmarks initially boast high read throughput before hitting OOM/timeouts minutes later. Even with a durable broker/manifest queue, retention, queue age, and deadlines still apply. **Never call higher ingest rate a scaling success if backlogs fail to drain.**
 
 ### 12.3. Coordinated omission
 
-Nếu load generator chỉ gửi request mới sau khi request trước hoàn thành, lúc hệ thống chậm nó **tự giảm tốc phát**. Latency đo được có thể thấp hơn điều người dùng gặp dưới arrival pattern cố định — một dạng **coordinated omission**. Trong batch, biểu hiện tương tự là chỉ đo successful chunks và bỏ qua thời gian worker chờ queue/permit hoặc giờ hệ thống ngừng nhận việc.
+If a load generator only sends the next request after the prior one completes, it **automatically throttles itself** when the system slows down. Measured latency looks far lower than users see under a fixed arrival rate—**coordinated omission**. In batch jobs, the equivalent error is timing only successful chunks while ignoring time workers spent waiting on queues/permits or periods when admission paused.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Open-loop arrival/load:** work đến theo schedule không bị hãm bởi response (đến khi admission/capacity policy từ chối).
-- **Closed-loop load:** worker gửi work kế tiếp sau khi xong work trước.
-- **End-to-end backlog age:** thời gian từ work ready/queued tới validated output.
-- **Service time:** thời gian thực sự xử lý khi tài nguyên đã được cấp.
+- **Open-loop arrival/load:** work arrives on schedule unthrottled by responses (until admission/capacity policies reject).
+- **Closed-loop load:** workers pull the next unit only after finishing the prior unit.
+- **End-to-end backlog age:** time from work ready/queued until validated output.
+- **Service time:** time spent actively processing once resources are granted.
 
-Tùy workload production mà chọn mô hình phù hợp; không chỉnh metrics để che thời gian chờ.
+Pick the model matching production arrivals; never massage metrics to hide wait time.
 
-## 13. Vì sao Spring Batch cần benchmark ở đúng ranh giới transaction?
+## 13. Why must Spring Batch benchmark at the right transaction boundary?
 
-`chunkSize` có ảnh hưởng trực tiếp tới:
+`chunkSize` directly affects:
 
-- Số chunk commits, JobRepository checkpoint updates.
-- JDBC round trips và batch writer efficiency.
-- Memory giữ items/objects/buffer trong một chunk.
-- Lock hold time và rollback scope khi chunk thất bại.
-- Retry behavior, commit interval, reader state persistence.
-- Độ trễ graceful stop và khả năng khôi phục sau crash.
+- Chunk commit counts and `JobRepository` checkpoint updates.
+- JDBC round-trips and batch writer efficiency.
+- Heap memory retaining chunk items/objects/buffers.
+- Lock hold duration and rollback scope when chunks fail.
+- Retry behavior, commit intervals, and reader state persistence.
+- Graceful stop latency and crash recovery time.
 
-Một `chunk=2000` có thể thắng `chunk=200` trong clean run vì giảm metadata/commit overhead, nhưng thua hẳn khi lỗi 1% chunks: mỗi rollback/retry làm lại nhiều work hơn.
+`chunk=2000` can beat `chunk=200` on a spotless run by cutting metadata/commit overhead, yet lose badly at a 1% chunk failure rate because every rollback/retry replays far more work.
 
-### 13.1. Mô hình chi phí giản lược
+### 13.1. Simplified cost model
 
-Giả sử:
+Assume:
 
 - `N` items.
 - `K` items/chunk.
-- `t_item` trung bình xử lý một item.
-- `h_commit` overhead mỗi chunk commit.
+- `t_item` average processing cost per item.
+- `h_commit` overhead per chunk commit.
 
-Trong trường hợp chạy tuần tự, không lỗi:
+In sequential, error-free execution:
 
 \[
 T(K)\approx N\,t_{\mathrm{item}}
 +\left\lceil N/K\right\rceil h_{\mathrm{commit}}.
 \]
 
-Mô hình giải thích vì sao tăng K giảm commit overhead. Nó **bỏ qua** memory, DB lock waits, batch latency, failure/retry, writer size effects và parallelism; không dùng nó để tối ưu K tới vô hạn.
+This explains why larger `K` amortizes commit overhead. It **ignores** memory, DB lock waits, batch latency, failures/retries, writer sizing effects, and parallelism; never use it to optimize `K` toward infinity.
 
-### 13.2. Benchmark chunk size kèm failure profile
+### 13.2. Chunk-size benchmarking with a failure profile
 
-| Chunk K | Committed throughput clean (giả định) | p99 TX latency | 1% injected failure | Kết luận |
+| Chunk K | Committed throughput clean (hypothetical) | p99 TX latency | 1% injected failure | Conclusion |
 | --- | ---: | ---: | --- | --- |
-| 50 | 480 items/s | 90 ms | Retry cost thấp | Có thể metadata-bound |
-| 200 | 690 items/s | 280 ms | Chịu được | Candidate |
-| 500 | 740 items/s | 900 ms | Rollback tốn hơn | Cần SLO check |
-| 2000 | 770 items/s | 4,2 s | Retry tail rất xấu | Không chọn từ clean speed |
-| 5000 | 720 items/s | 12 s | Lock/memory đắt | Regression |
+| 50 | 480 items/s | 90 ms | Low retry cost | Possibly metadata-bound |
+| 200 | 690 items/s | 280 ms | Tolerable | Candidate |
+| 500 | 740 items/s | 900 ms | Costlier rollbacks | Needs SLO check |
+| 2000 | 770 items/s | 4.2 s | Terrible retry tail | Reject despite clean speed |
+| 5000 | 720 items/s | 12 s | Expensive locks/memory | Regression |
 
-Không lấy 770 items/s làm “winner” nếu job phải đáp ứng graceful stop ≤5s, metadata/correctness hoặc p99 DB transaction latency. Chọn trên **Pareto frontier** của throughput, tail, resource, recovery và vận hành.
+Never crown 770 items/s the "winner" if the job must honor graceful stop ≤5s, metadata/correctness rules, or p99 DB transaction latency limits. Pick on the **Pareto frontier** across throughput, tails, resources, recovery, and operations.
 
-### 13.3. Không tối ưu bằng cách giảm độ an toàn checkpoint
+### 13.3. Never optimize by weakening checkpoint safety
 
-Tắt `saveState` hoặc đổi reader không checkpoint có thể làm clean run nhanh hơn chút, nhưng restart sau fail có thể đọc từ đầu/bỏ qua data. Nếu job phải restart, benchmark không có checkpoint **không so sánh tương đương** với baseline có checkpoint.
+Disabling `saveState` or swapping to a non-checkpointing reader speeds up clean runs slightly, yet crash restarts either re-read from scratch or skip data. If a job requires restartability, a checkpoint-free benchmark **is not comparable** to a checkpointed baseline.
 
-Nếu business case cho phép “at most once” không restart hoặc full reprocess có versioned output, phải ghi hợp đồng rõ. Đừng âm thầm bỏ checkpoint chỉ vì số elapsed đẹp hơn.
+If business rules explicitly allow "at most once" without restarts or full versioned reprocessing, document that contract clearly. Never silently strip checkpoints just to improve elapsed times.
 
-## 14. Phân biệt threads, partitions, gridSize và datasource pool
+## 14. Distinguishing threads, partitions, gridSize, and datasource pools
 
-| Tham số | Điều khiển | Không đồng nghĩa với |
+| Parameter | Controls | NOT synonymous with |
 | --- | --- | --- |
-| `taskExecutor.corePoolSize` | Số threads cốt lõi theo executor semantics | Số partition logic |
-| `taskExecutor.maxPoolSize` | Trần threads có thể tạo | Throughput đảm bảo |
-| `taskExecutor.queueCapacity` | Pending tasks trong memory | Durable work queue |
-| `Partitioner.partition(gridSize)` | Input/hint cho partitioning | Cố định số threads/pods |
-| `gridSize` của partition manager | Hint/splitting dispatch | Trần database connections |
-| `chunk(K)` | Số items mục tiêu mỗi transaction | Số concurrent chunks |
-| Hikari `maximumPoolSize` | Trần JDBC connections của **một pool** | Trần DB cluster hay DB transaction throughput |
-| Broker consumer concurrency | Consumers active | Unacked message prefetch |
-| Kubernetes replicas | Số JVM instances | Cluster-wide quota tự điều chỉnh |
+| `taskExecutor.corePoolSize` | Core threads per executor semantics | Logical partition count |
+| `taskExecutor.maxPoolSize` | Upper thread creation limit | Guaranteed throughput |
+| `taskExecutor.queueCapacity` | In-memory pending tasks | Durable work queue |
+| `Partitioner.partition(gridSize)` | Partitioning input/hint | Fixed thread or pod count |
+| Partition manager `gridSize` | Dispatch split hint | Database connection cap |
+| `chunk(K)` | Target items per transaction | Concurrent chunk count |
+| Hikari `maximumPoolSize` | JDBC connection ceiling for **one pool** | DB cluster limit or DB TX throughput |
+| Broker consumer concurrency | Active consumers | Unacked message prefetch |
+| Kubernetes replicas | JVM instance count | Auto-scaling cluster quota |
 
-Một benchmark chỉ thay `maxPoolSize` trên executor nhưng để `queueCapacity=10000` có thể không tăng active threads vì backing `ThreadPoolExecutor` ưu tiên queue sau core threads. **Đo active workers thực**, không suy từ cấu hình.
+A benchmark changing only `maxPoolSize` while leaving `queueCapacity=10000` may fail to grow active threads because `ThreadPoolExecutor` queues tasks after core threads fill. **Measure actual active workers**, never infer from config.
 
-### 14.1. Tổng pool size toàn cluster
+### 14.1. Cluster-wide pool size sum
 
-Nếu 6 worker pods, mỗi pod Hikari max 20, manager pool 6, online services 25:
+With 6 worker pods at Hikari max 20 each, manager pool 6, and online services 25:
 
 \[
 C_{\mathrm{configured,total}}
 =6\times20+6+25=151.
 \]
 
-Nếu DB chỉ dành `120 connections` cho các thành phần này, cấu hình đã oversubscribe trước khi tính rollback/rolling surge. Một run trong lúc chỉ hai pods active có thể pass, nhưng **max rollout pods** có thể làm DB connection exhaustion. Benchmark phải ghi actual/configured pool budgets và concurrency toàn cluster.
+If the DB only allocates `120 connections` across these components, config already oversubscribes before rollbacks or rolling-deploy surges. A test with two active pods passes, while **full rollout pod counts** exhaust DB connections. Benchmarks must log actual/configured pool budgets and cluster-wide concurrency.
 
-### 14.2. Bounded executor mẫu trong Spring
+### 14.2. Example bounded executor in Spring
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -590,9 +590,9 @@ public ThreadPoolTaskExecutor partitionExecutor() {
 }
 ~~~
 
-Đây là bean method trong `@Configuration`; container Spring quản lý lifecycle/initialization. Ví dụ **4 active threads tối đa** và queue 16 tasks. Khi quá tải, task có thể bị reject, nên Spring Batch/job phải có recovery policy phù hợp. Đừng biến executor queue thành database công việc không bền.
+This is a `@Configuration` bean method; Spring manages lifecycle/initialization. Example caps at **4 max active threads** with a 16-task queue. Under overload, tasks may be rejected, so Spring Batch/job logic must handle recovery properly. Never turn an in-memory executor queue into an undurable job database.
 
-### 14.3. Spring Batch 5.2 partition manager minh họa
+### 14.3. Illustrative Spring Batch 5.2 partition manager
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -619,22 +619,22 @@ public Step partitionManagerStep(
 }
 ~~~
 
-`immutablePartitioner` và `workerStep` là bean ứng dụng cung cấp. `gridSize(16)` là hint; executor được cấu hình cap 4 active trong ví dụ. Nếu partitioner tạo 16 shards, có thể chỉ 4 shards chạy đồng thời. Khi restart, partition names/ranges và source snapshot phải **không đổi**.
+`immutablePartitioner` and `workerStep` are application-supplied beans. `gridSize(16)` is a hint while the executor caps active threads at 4. If the partitioner produces 16 shards, only 4 shards run concurrently. Across restarts, partition names/ranges and source snapshots must remain **unchanged**.
 
-### 14.4. Multi-threaded step: benchmark phải kèm thread safety
+### 14.4. Multi-threaded step: benchmarks must verify thread safety
 
-Thêm `.taskExecutor(executor)` vào chunk-oriented worker step để chạy nhiều chunks song song không tự làm `ItemReader` stateful an toàn. Một `@StepScope` reader có thể bị **nhiều chunk threads trong cùng StepExecution** sử dụng; nó không phải `@ThreadScope`. Benchmark tăng threads có thể cho throughput cao nhưng bỏ sót/trùng item nếu reader không thread-safe. Test dữ liệu bằng unique business keyset/versions/hash, không chỉ timing.
+Adding `.taskExecutor(executor)` to a chunk-oriented worker step runs chunks in parallel without making stateful `ItemReader`s thread-safe. A `@StepScope` reader can be shared across **multiple chunk threads inside the same `StepExecution`**; it is not `@ThreadScope`. A multi-threaded benchmark may look faster simply because a non-thread-safe reader drops or duplicates items. Validate outputs via unique business keysets/versions/hashes, not timing alone.
 
-### 14.5. Không lấy throttleLimit deprecated làm tuning mới
+### 14.5. Do not use deprecated throttleLimit as a new tuning knob
 
-Trong Spring Batch 5.2, `throttleLimit` cho multi-threaded step đã **deprecated từ 5.0**. Nếu cần bounded chunk concurrency, cân nhắc executor và cơ chế `RepeatOperations`/`StepBuilder.stepOperations(...)` theo tài liệu Spring Batch tương ứng. Phải benchmark queue/rejection/stop/restart semantics, không chỉ chỉnh một con số deprecated rồi kết luận cải thiện.
+In Spring Batch 5.2, `throttleLimit` for multi-threaded steps has been **deprecated since 5.0**. When bounded chunk concurrency is needed, inspect executor configuration and `RepeatOperations`/`StepBuilder.stepOperations(...)` per Spring Batch docs. Benchmark queue/rejection/stop/restart semantics rather than tweaking a deprecated knob and claiming gains.
 
 
-## 15. Benchmark harness: đo run và kiểm chứng output
+## 15. Benchmark harness: measuring runs and verifying outputs
 
-Một phép đo đáng tin phải ghi lại **scenario, identifying JobParameters, mã nguồn/cấu hình, elapsed, output version, resource metrics và quality gate**. Lưu một record riêng cho từng run; không chỉ in một dòng “duration=420s”.
+Reliable benchmarks record **scenario, identifying `JobParameters`, code/config revision, elapsed time, output version, resource metrics, and quality gates**. Persist a structured record per run rather than printing `duration=420s`.
 
-### 15.1. Java 17: đo một JobExecution đồng bộ
+### 15.1. Java 17: timing a synchronous JobExecution
 
 ~~~java
 import java.util.UUID;
@@ -667,8 +667,8 @@ final class BatchBenchmarkRunner {
     BenchmarkResult measure(
             String candidate, String snapshotId) throws Exception {
 
-        // Mỗi CLEAN benchmark run có output riêng,
-        // tránh lần sau chỉ thực hiện ON CONFLICT DO NOTHING.
+        // Each CLEAN benchmark run gets isolated output,
+        // avoiding ON CONFLICT DO NOTHING no-ops on later runs.
         String revision = "bench-" + UUID.randomUUID();
 
         JobParameters params = new JobParametersBuilder()
@@ -681,7 +681,7 @@ final class BatchBenchmarkRunner {
         JobExecution execution = launcher.run(job, params);
         long elapsedNanos = System.nanoTime() - startNanos;
 
-        // Chỉ áp dụng khi JobLauncher được cấu hình đồng bộ.
+        // Valid only when JobLauncher is configured synchronously.
         if (execution.getStatus() != BatchStatus.COMPLETED) {
             throw new IllegalStateException(
                     "Job not COMPLETED (or launcher is async): "
@@ -703,15 +703,15 @@ final class BatchBenchmarkRunner {
 }
 ~~~
 
-Đây là **snippet hạ tầng benchmark**, không phải test production hoàn chỉnh. Nó giả định `normalized_event` có cột `output_revision` và writer thực sự ghi mỗi run vào revision đó. Nếu `JobLauncher` bất đồng bộ, `launcher.run(...)` có thể trả `STARTING`/`STARTED`; khi ấy cần `JobExplorer` poll theo **deadline hữu hạn** tới trạng thái terminal trước khi dừng đồng hồ và query output. Không đánh đồng elapsed của `run(...)` với toàn job khi launcher async.
+This is a **benchmark harness snippet**, not a complete production test. It assumes `normalized_event` carries `output_revision` and the writer writes each run to that revision. If `JobLauncher` is asynchronous, `launcher.run(...)` returns `STARTING`/`STARTED`; poll via `JobExplorer` up to a **finite deadline** until terminal status before stopping the clock and querying outputs. Never treat async `run(...)` return time as job elapsed time.
 
-`outputCount` chỉ là check sơ bộ: phải thêm **missing/extra/mismatched key/hash/version** oracle. Candidate không hợp lệ nếu output thiếu hoặc có lỗi nghiệp vụ dù JobStatus COMPLETED.
+`outputCount` is only a baseline sanity check: add **missing/extra/mismatched key/hash/version** oracles. Any candidate with missing outputs or business errors is invalid even if `JobStatus` is `COMPLETED`.
 
-### 15.2. Phân biệt identity benchmark với restart
+### 15.2. Separate benchmark identity from restart identity
 
-`UUID` trong ví dụ tạo JobInstance/output riêng **cho clean-run benchmark lặp lại**. Khi test restart, **không tạo revision/identifying params mới**: cùng JobInstance, tạo JobExecution mới theo `JobOperator.restart(executionId)` sau khi job FAILED/STOPPED và recovery checks. Trong production, identity phải gắn business date, snapshot và logic version, không tạo random `run.id` để lách completed status.
+The `UUID` above creates isolated `JobInstance`s/outputs **for repeated clean-run benchmarks**. When testing restarts, **never generate new revisions/identifying params**: keep the exact `JobInstance` and create a new `JobExecution` via `JobOperator.restart(executionId)` after `FAILED`/`STOPPED` and recovery checks. In production, bind identities to business dates, snapshots, and logic versions rather than generating random `run.id` values to bypass `COMPLETED` status.
 
-### 15.3. Phạm vi đo
+### 15.3. Measurement boundaries
 
 ~~~text
 T_queue_wait = READY -> Job launch
@@ -721,9 +721,9 @@ T_publish    = validation -> published revision
 T_end_to_end = sum all phases
 ~~~
 
-`System.nanoTime()` là đồng hồ elapsed trong một JVM; nếu worker/manager crash, test controller cần giữ outer clock. Không trừ timestamps của hai pods khi chưa có clock synchronization. Báo riêng **cold startup** và **steady-state** nếu cả hai có giá trị theo SLA.
+`System.nanoTime()` measures elapsed time within one JVM; if workers or managers crash, an external controller must hold the outer clock. Never subtract timestamps across two unsynchronized pods. Report **cold startup** and **steady-state** separately when both matter to SLAs.
 
-### 15.4. Structured report mẫu
+### 15.4. Sample structured report
 
 ~~~json
 {
@@ -746,27 +746,27 @@ T_end_to_end = sum all phases
 }
 ~~~
 
-Đây là **số liệu giả định**, không phải measurements. `committedItemsPerSecond` được làm tròn từ `12.000.000/720`; report thật nên có checksum đã tính, JVM flags, DB schema/index stats, git commit và environment fingerprint.
+These are **hypothetical figures**, not real measurements. `committedItemsPerSecond` is rounded from `12,000,000/720`; real reports should include verified checksums, JVM flags, DB schema/index stats, git commits, and environment fingerprints.
 
-## 16. Đo từng tầng: Job, Step, executor, JDBC, network
+## 16. Measuring every layer: Job, Step, executor, JDBC, network
 
-| Tầng | Metric cần có | Nếu xấu thì xem gì? |
+| Layer | Required metrics | Where to look when degraded |
 | --- | --- | --- |
-| Job | End-to-end elapsed, committed unique items/s, status | SLA/restart |
-| Step | Read/write/commit/rollback/filter/skip counts | Retry/skip/correctness |
-| Partition | Duration per shard, max/p95, skew ratio | Critical path/straggler |
-| Executor | Active/queued/rejected tasks | Threads, queue/backpressure |
+| Job | End-to-end elapsed, committed unique items/s, status | SLAs/restarts |
+| Step | Read/write/commit/rollback/filter/skip counts | Retries/skips/correctness |
+| Partition | Duration per shard, max/p95, skew ratio | Critical path/stragglers |
+| Executor | Active/queued/rejected tasks | Threads, queues/backpressure |
 | Hikari | Active/idle/pending, acquire/hold p99 | Pool starvation |
 | Business DB | Query p99, row lock waits, WAL/IOPS, deadlocks | SQL/hot keys |
-| JobRepository | Metadata update latency, optimistic conflicts | Chunk/partition overhead |
-| HTTP | Requests/s, inflight, p95/p99, 429/503 | Quota/latency/retry |
-| Broker | Ready/unacked, redelivery, reply lag | Remote dispatch/recovery |
+| `JobRepository` | Metadata update latency, optimistic conflicts | Chunk/partition overhead |
+| HTTP | Requests/s, inflight, p95/p99, 429/503 | Quotas/latency/retries |
+| Broker | Ready/unacked, redeliveries, reply lag | Remote dispatch/recovery |
 | JVM/K8s | CPU throttling, heap/RSS, GC pauses, OOMKills | Resource saturation |
-| Correctness | Missing/extra/mismatch keys, duplicate external effects | Invalid benchmark |
+| Correctness | Missing/extra/mismatched keys, duplicate external effects | Invalid benchmark |
 
-Tên metrics cụ thể phụ thuộc Spring Batch 5.2, Micrometer, Hikari, broker và code instrumentation. Bảng là **danh sách phải đo**, không khẳng định mọi metric có sẵn mặc định.
+Exact metric names depend on Spring Batch 5.2, Micrometer, Hikari, brokers, and custom instrumentation. This table lists **what must be measured**, not an assurance every metric exists out of the box.
 
-### 16.1. Ví dụ Micrometer Timer cho phase riêng
+### 16.1. Example Micrometer Timer for an isolated phase
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -802,50 +802,50 @@ final class PhaseMetrics {
 }
 ~~~
 
-Đoạn này đo duration của method được bọc, **không tự tương đương chunk transaction duration**. Tránh dùng `JobExecutionId`, business key hoặc vô số partition IDs làm metric tags vì high cardinality; đưa IDs vào logs/traces.
+This measures duration of the wrapped call, which **is not automatically chunk transaction duration**. Avoid high-cardinality tags like `JobExecutionId`, business keys, or unbounded partition IDs; keep IDs in logs and traces.
 
-### 16.2. Phân biệt JDBC acquire, hold, SQL và TX duration
+### 16.2. Distinguish JDBC acquire, hold, SQL, and TX durations
 
-- **Acquire latency**: chờ Hikari cấp JDBC connection.
-- **Hold duration**: từ lúc mượn tới trả connection.
-- **SQL execution/lock waits**: truy vấn chậm vì CPU/IO/locks.
+- **Acquire latency**: time waiting on Hikari to borrow a JDBC connection.
+- **Hold duration**: borrow to return of connection.
+- **SQL execution/lock waits**: slow queries due to CPU/IO/locks.
 - **Chunk transaction duration**: begin → commit/rollback.
 
-Nếu acquire p99 cao nhưng SQL nhanh, threads có thể đợi pool. Nếu SQL lock waits cao nhưng acquire nhanh, tăng pool chỉ khiến thêm transactions tranh hot rows. Nếu worker giữ connection khi chờ HTTP, transaction boundaries cần sửa trước khi tăng pool.
+If acquire p99 is high while SQL is fast, threads are waiting on the pool. If SQL lock waits are high while acquire is fast, growing the pool just puts more transactions in contention on hot rows. If workers hold connections while waiting on HTTP, fix transaction boundaries before growing the pool.
 
-## 17. Một ma trận tuning có kiểm soát
+## 17. A controlled tuning matrix
 
-Trình tự thực hành:
+Practical sequence:
 
-1. Đo **baseline production config** trên P1–P5 qua nhiều repeated runs.
-2. Xác định bottleneck/giả thuyết thay đổi: chunk overhead, SQL locks, CPU, skew, API quota?
-3. Thử `K=100,250,500,1000` với cùng C/pool để hiểu ảnh hưởng chunk.
-4. Thử `C=2,4,8,16` với K hợp lý trong resource budgets.
-5. Đo Hikari occupancy/hold time, không tự tăng pool tới max_connections.
-6. Thử selected `C×K` interactions để phát hiện memory/lock amplification.
-7. Inject 429/503, DB timeout, skew và worker crash vào top candidates.
-8. So repeated paired runs và uncertainty; nếu inconclusive thì đo thêm.
+1. Measure **baseline production config** across P1–P5 over repeated runs.
+2. Identify bottleneck/hypothesis: chunk overhead, SQL locks, CPU, skew, or API quota?
+3. Sweep `K=100,250,500,1000` with fixed C/pool to understand chunk impact.
+4. Sweep `C=2,4,8,16` at a sensible K within resource budgets.
+5. Measure Hikari occupancy/hold times; never blindly push pools toward `max_connections`.
+6. Test selected `C×K` interactions to expose memory/lock amplification.
+7. Inject 429/503s, DB timeouts, skew, and worker crashes on top candidates.
+8. Compare repeated paired runs and uncertainty; if inconclusive, measure further.
 
-### 17.1. Ma trận minh họa
+### 17.1. Illustrative matrix
 
-| Run | Workers C | Chunk K | Hikari max/pod | Partitions P | Câu hỏi |
+| Run | Workers C | Chunk K | Hikari max/pod | Partitions P | Question |
 | --- | ---: | ---: | ---: | ---: | --- |
 | A | 4 | 100 | 8 | 16 | Baseline |
 | B | 4 | 250 | 8 | 16 | Chunk commit overhead |
-| C | 4 | 500 | 8 | 16 | Memory/rollback |
-| D | 8 | 250 | 8 | 16 | C vượt pool không? |
+| C | 4 | 500 | 8 | 16 | Memory/rollbacks |
+| D | 8 | 250 | 8 | 16 | Does C exceed pool? |
 | E | 8 | 250 | 12 | 16 | Pool interaction |
 | F | 16 | 250 | 12 | 16 | DB contention |
 | G | 16 | 500 | 12 | 16 | Long TX × C |
 | H | 16 | 500 | 12 | 64 | Skew/partition overhead |
 | I | 16 | 500 | 12 | 64 | Worker kill/restart |
-| J | 8 | 250 | 12 | 64 | HTTP quota/retry |
+| J | 8 | 250 | 12 | 64 | HTTP quota/retries |
 
-Khi C=16 và pool=12, workload một-connection-per-worker có thể nghẽn; workload tách HTTP ngoài transaction có thể vẫn đủ vì connection occupancy thấp. **Đo occupancy, không chỉ nhìn con số pool.**
+At C=16 and pool=12, a one-connection-per-worker workload bottlenecks; a workload keeping HTTP outside transactions may still fit thanks to low connection occupancy. **Measure occupancy rather than eyeballing pool numbers.**
 
-### 17.2. Interaction experiment
+### 17.2. Interaction experiments
 
-One-factor-at-a-time giúp giải thích một biến nhưng bỏ lỡ tương tác. Sau pilot, thử factorial subset:
+One-factor-at-a-time clarifies isolated knobs but misses interactions. After piloting, test a factorial subset:
 
 ~~~text
 C in {4, 8, 16}
@@ -853,108 +853,108 @@ K in {100, 500}
 6 combinations, each with repeated runs
 ~~~
 
-Không gọi candidate thắng trong 6 combinations là “global optimum”. Chỉ kết luận **tốt nhất trong phạm vi đã đo**.
+Never call the winner across 6 combinations a "global optimum." State only that it is **best within the measured space**.
 
-### 17.3. Giữ input invariant khi đổi P
+### 17.3. Keep input invariant when changing P
 
-Với P=16 hay P=64, tổng source snapshot/keyset/logic phải giống nhau để so hiệu năng chia shard. Sự thay đổi P có thể kéo theo **partition plan khác**, vì vậy dùng JobInstance benchmark **mới** có output namespace riêng; **không đổi ranges/names giữa restart của cùng JobInstance**.
+Whether P=16 or P=64, total source snapshot/keyset/logic must remain identical to compare sharding efficiency. Changing P often changes the **partition plan**, so launch a **fresh** benchmark `JobInstance` with an isolated output namespace; **never change ranges/names mid-restart of the same `JobInstance`**.
 
-### 17.4. Không tối ưu theo một seed
+### 17.4. Never tune to a single seed
 
-Nếu seed P1 tạo keys uniform, candidate có thể rất tốt; nhưng P3 hot keys gây lock contention. Cả A và B nên chạy trên **cùng sets of seeds/profiles** và tổng hợp theo từng profile. Không để cải thiện trung bình che một regression nghiêm trọng ở workload bắt buộc.
+If seed P1 generates uniform keys, a candidate shines while failing on P3's hot-key lock contention. Run both A and B on **identical seed/profile sets** and aggregate per profile. Never let a higher overall average mask a severe regression on a mandatory workload.
 
 
-## 18. Truy bottleneck bằng dữ liệu trước khi tăng concurrency
+## 18. Trace bottlenecks with data before raising concurrency
 
-### 18.1. Cây chẩn đoán rút gọn
+### 18.1. Condensed diagnostic tree
 
 ~~~mermaid
 flowchart TD
-    A["Committed throughput thấp"] --> B{"Output correctness PASS?"}
-    B -->|No| FIX["Dừng tuning: sửa missing/duplicate/skip"]
-    B -->|Yes| C{"CPU worker gần quota?"}
+    A["Low committed throughput"] --> B{"Output correctness PASS?"}
+    B -->|No| FIX["Stop tuning: fix missing/duplicates/skips"]
+    B -->|Yes| C{"Worker CPU near quota?"}
     C -->|Yes| CPU["CPU profile / JIT / GC / algorithm"]
-    C -->|No| D{"Hikari pending hoặc DB lock waits?"}
+    C -->|No| D{"Hikari pending or DB lock waits?"}
     D -->|Yes| SQL["SQL plans / TX duration / hot keys / pool"]
-    D -->|No| E{"API 429/p99 hoặc broker lag?"}
-    E -->|Yes| NET["Rate/inflight limit / retries / backpressure"]
-    E -->|No| F{"Metadata latency hoặc skew?"}
+    D -->|No| E{"API 429/p99 or broker lag?"}
+    E -->|Yes| NET["Rate/inflight limits / retries / backpressure"]
+    E -->|No| F{"Metadata latency or skew?"}
     F -->|Yes| PART["JobRepository / P / K / critical path"]
-    F -->|No| TRACE["Trace reader/processor/writer và cache"]
+    F -->|No| TRACE["Trace reader/processor/writer and caches"]
 ~~~
 
-Nhiều bottlenecks có thể cùng tồn tại; sơ đồ chỉ hướng kiểm tra, không phải chứng minh nguyên nhân. Sau khi xử lý một bottleneck, bottleneck mới có thể lộ ra.
+Multiple bottlenecks can coexist; this tree guides investigation rather than proving a single cause. Fixing one bottleneck often uncovers the next.
 
-### 18.2. DB-bound không nhất thiết thiếu connections
+### 18.2. DB-bound does not automatically mean connection-starved
 
 ~~~text
-Active workers       16/16
+Active workers        16/16
 Hikari active/pending 12/4
 DB CPU                22%
 Row-lock wait p99     2.4 s
 Committed throughput  320 items/s
 ~~~
 
-Tăng pool 12→24 có thể cho thêm writers tranh hot rows và làm throughput **giảm**. Trước hết đo SQL query plan, index, lock ordering, transaction hold-time, hot keys và khả năng chia shard theo khóa ít tranh chấp.
+Raising the pool 12→24 lets even more writers contend on hot rows and can **reduce** throughput. First inspect SQL query plans, indexes, lock ordering, transaction hold times, hot keys, and sharding by low-contention keys.
 
-### 18.3. CPU-bound không nhất thiết cần thêm threads
+### 18.3. CPU-bound does not automatically need more threads
 
-Pod chỉ có 4 vCPU với `ItemProcessor` CPU-heavy đã CPU-throttled. Tăng thread count từ 8 lên 32 có thể làm context switching/GC tăng. Thử optimize algorithm, tăng CPU allocation hợp lý hoặc phân phối workload qua pods có tổng DB/API budget đủ. So **items/s trên mỗi vCPU được cấp**, không chỉ tốc độ tuyệt đối.
+A 4-vCPU pod running a CPU-heavy `ItemProcessor` is already CPU-throttled. Raising threads from 8 to 32 only inflates context switching and GC. Optimize algorithms, allocate appropriate CPU, or spread work across pods within aggregate DB/API budgets. Compare **items/s per allocated vCPU**, not raw speed alone.
 
-### 18.4. Skew và metadata-bound
+### 18.4. Skew and metadata-bound behavior
 
-Nếu 63 partitions xong trong 4 phút nhưng một partition còn chạy 35 phút, critical path là shard nặng chứ không phải thiếu threads. Cải thiện split dựa trên **bytes/cost**, nhưng **không đổi partition names/ranges giữa restart cùng JobInstance**.
+If 63 partitions finish in 4 minutes while one runs for 35 minutes, the critical path is that heavy shard—not a thread shortage. Improve splitting by **bytes/cost**, while **never changing partition names/ranges across restarts of the same `JobInstance`**.
 
-Ngược lại, 4096 partitions cực nhỏ có thể tạo overhead JobRepository/ExecutionContext, dispatch/serialization và reader setup lớn hơn useful work. Đo per-partition setup time và metadata latency trước khi tăng `gridSize`.
+Conversely, 4,096 tiny partitions can incur `JobRepository`/`ExecutionContext`, dispatch/serialization, and reader setup costs exceeding useful work. Measure per-partition setup time and metadata latency before raising `gridSize`.
 
-## 19. So sánh kiến trúc phải chuẩn hóa theo resource và restart
+## 19. Architecture comparisons must normalize for resources and restarts
 
-| Kiến trúc | Lợi ích tiềm năng | Điều cần benchmark ngoài clean throughput |
+| Architecture | Potential benefit | What to benchmark beyond clean throughput |
 | --- | --- | --- |
-| Single-threaded chunk | Đơn giản, ít overhead | Khả năng scale, elapsed |
-| Multi-threaded Step | Chunks đồng thời | Reader/writer thread safety, restart |
-| Parallel Steps | Flows độc lập chạy song song | Shared pool, dependencies |
-| Local partitioning | Worker StepExecutions theo shards | Skew, manager/metadata overhead |
-| Remote partitioning | Multi-JVM scaling | Broker, startup, lost reply, fencing |
-| Remote chunking | Manager đọc, workers xử lý/ghi | Manager bottleneck, ACK/reply, replay |
+| Single-threaded chunk | Simple, low overhead | Scaling ceiling, elapsed time |
+| Multi-threaded Step | Concurrent chunks | Reader/writer thread safety, restarts |
+| Parallel Steps | Independent flows in parallel | Shared pools, dependencies |
+| Local partitioning | Worker `StepExecution`s per shard | Skew, manager/metadata overhead |
+| Remote partitioning | Multi-JVM scaling | Broker, startup, lost replies, fencing |
+| Remote chunking | Manager reads, workers process/write | Manager bottleneck, ACKs/replies, replays |
 
-Nếu baseline một JVM 4 vCPU còn candidate remote có 8 pods × 4 vCPU, speedup gấp 8 không tự chứng minh remote architecture hiệu quả hơn: CPU allocation đã tăng gấp 8. Báo throughput **per allocated vCPU**, memory/JDBC connections, broker/network bytes, chi phí mỗi triệu records và recovery time.
+Comparing a 4-vCPU single-JVM baseline against an 8-pod × 4-vCPU remote setup does not prove remote is more efficient just from an 8x speedup: CPU allocation grew 8x. Report throughput **per allocated vCPU**, memory/JDBC connections, broker/network bytes, cost per million records, and recovery time.
 
-### 19.1. Tính startup, không chỉ worker processing
+### 19.1. Include startup time, not just worker processing
 
-Remote worker xử lý 10 giây nhưng mất 45 giây start pods/JVM, init broker và aggregate replies có thể chậm hơn local job chỉ mất 30 giây. Với daily batch ngắn, **cold-start overhead** là phần lớn SLA. Đo từ Job ready cho tới output validated/published.
+Remote workers taking 10 seconds to process plus 45 seconds to spin up pods/JVMs, initialize brokers, and aggregate replies lose to a 30-second local job. For short daily batches, **cold-start overhead** dominates SLAs. Measure from Job ready until validated/published output.
 
-### 19.2. Restart semantics khác nhau
+### 19.2. Restart semantics differ
 
-- Multi-threaded Step: share reader state/checkpoint, out-of-order chunks.
-- Local partitioning: partition keys/ranges cố định, restart failed worker.
-- Remote partitioning: process hard kill, lost ACK/reply và stale worker.
-- Remote chunking: manager reader checkpoint, worker writer commits, message correlation.
-- Parallel steps: dependencies và step-level partial completions.
+- Multi-threaded Step: shared reader state/checkpoints, out-of-order chunks.
+- Local partitioning: fixed partition keys/ranges, restarting failed workers.
+- Remote partitioning: process hard kills, lost ACKs/replies, and stale workers.
+- Remote chunking: manager reader checkpoints, worker writer commits, message correlation.
+- Parallel steps: dependencies and step-level partial completions.
 
-Chỉ so sánh các candidates **đều đạt output và recovery contract**. Nếu một candidate nhanh nhờ bỏ checkpoint, nó không còn cùng workload contract.
+Compare only candidates **meeting identical output and recovery contracts**. A candidate that wins by dropping checkpoints is solving a different problem.
 
-## 20. Benchmark fault tolerance, không chỉ clean run
+## 20. Benchmark fault tolerance, not just clean runs
 
-| Failure scenario | Mốc inject | Đo gì | Invariant |
+| Failure scenario | Injection point | What to measure | Invariant |
 | --- | --- | --- | --- |
-| Processor/writer error | Trong chunk trước commit | Rollback/retry duration | Không partial writes |
-| Worker hard kill | Sau business commit trước reply | Recovery time/redelivery | Không duplicate effects |
-| Metadata DB outage | JobRepository updates | Checkpoint/restart lag | Không success giả |
-| DB deadlock | Hot row writes | Lock wait/retry amplification | Writer atomic |
-| HTTP 429/503 | Downstream fake server | Rate/backoff/queue age | Không skip required data |
-| Broker ACK/reply lost | Transport | Requeue/retry | Idempotent output |
-| Memory OOMKill | Large chunks/prefetch | Restart, heap/RSS | Không mất durable work |
-| Partition skew | One heavy shard | Max partition duration | Full keyset |
-| Daily + backfill | Shared pools | Daily SLA regression | Hai jobs đều đúng |
-| Rolling update | Old/new pods active | Global quotas | Không double worker owner |
-| Mutable input | Source changes after fail | Manifest detection | Fail closed |
+| Processor/writer error | Mid-chunk before commit | Rollback/retry duration | Zero partial writes |
+| Worker hard kill | After business commit before reply | Recovery time/redelivery | Zero duplicate effects |
+| Metadata DB outage | `JobRepository` updates | Checkpoint/restart lag | No false success |
+| DB deadlock | Hot-row writes | Lock waits/retry amplification | Atomic writer |
+| HTTP 429/503 | Fake downstream server | Rate/backoff/queue age | No skipping required data |
+| Lost broker ACK/reply | Transport | Requeue/retry | Idempotent output |
+| Memory OOMKill | Large chunks/prefetch | Restart, heap/RSS | Zero lost durable work |
+| Partition skew | One heavy shard | Max partition duration | Complete keyset |
+| Daily + backfill | Shared pools | Daily SLA regression | Both jobs accurate |
+| Rolling update | Old/new pods active | Global quotas | Zero dual worker owners |
+| Mutable input | Source mutates post-fail | Manifest detection | Fail closed |
 
-### 20.1. Tổng recovery time phải được định nghĩa
+### 20.1. Total recovery time must be defined
 
 ~~~text
 T_detect   = worker crash -> incident observed
-T_drain    = time to resolve in-flight / ACK / lease
+T_drain    = time to resolve in-flight / ACK / leases
 T_repair   = reconcile ambiguous business state
 T_restart  = replacement process/worker ready
 T_resume   = remaining processing -> COMPLETED
@@ -963,12 +963,12 @@ T_validate = final output reconciliation
 T_recovery = sum of phases
 ~~~
 
-Chỉ đo `T_resume` của worker mới sẽ che thời gian phát hiện lỗi, đợi lease và repair. Với SLA chặt, cần dự trữ headroom cho tail của cả chuỗi.
+Timing only `T_resume` on a fresh worker hides failure detection, lease timeouts, and state repair. Under tight SLAs, reserve headroom for the tail of the entire chain.
 
-### 20.2. SQL oracle cơ bản sau crash/restart
+### 20.2. Baseline SQL oracle after crash/restart
 
 ~~~sql
--- Records từ immutable input chưa xuất hiện trong output.
+-- Records from immutable input missing in output.
 SELECT event_id
 FROM frozen_source_event
 WHERE snapshot_id = :snapshotId
@@ -980,97 +980,97 @@ FROM normalized_output
 WHERE output_revision = :revision;
 ~~~
 
-Query phải rỗng. Thêm phép `EXCEPT` ngược để tìm extra keys và join so versions, hashes, amounts. Không chỉ so `COUNT(*)`: missing/extra có thể triệt tiêu nhau.
+This query must return zero rows. Add the reverse `EXCEPT` for extra keys, plus joins verifying versions, hashes, and amounts. Never compare `COUNT(*)` alone: missing and extra rows can cancel out.
 
-Nếu business writer và JobRepository dùng **hai local datasources không atomic**, cần test:
+If the business writer and `JobRepository` use **two non-atomic local datasources**, test both failure windows:
 
-- Business commit nhưng checkpoint cũ ⇒ replay, duplicate risk.
-- Checkpoint tiến còn business chưa commit ⇒ missing risk.
+- Business commits while checkpoint stays stale ⇒ replay and duplicate risk.
+- Checkpoint advances while business did not commit ⇒ missing-data risk.
 
-Writer idempotent chống replay nhưng **không tự sinh item bị reader bỏ qua**; cần reconciliation và repair plan.
+An idempotent writer blocks duplicate replays yet **cannot recreate items skipped by a reader**; reconciliation and repair plans remain mandatory.
 
-### 20.3. Những “tối ưu” không công bằng
+### 20.3. Unfair "optimizations"
 
-Một candidate có thể nhanh hơn vì tắt `ItemStream.saveState`, loại kiểm tra idempotency, dùng skip để nuốt business errors, bỏ ACK/reply verification, hoặc publish async không đợi completion. Nếu tính đúng đắn/restart contract bị phá, **loại candidate**; không gọi đó là optimization cùng bài toán.
+A candidate can look faster by disabling `ItemStream.saveState`, removing idempotency checks, swallowing business errors via skips, skipping ACK/reply verification, or publishing asynchronously without awaiting completion. Whenever correctness or restart contracts break, **disqualify the candidate**—never call it an optimization of the same task.
 
-## 21. Chọn cấu hình trên Pareto frontier, không chọn thời gian thấp nhất
+## 21. Choose configs on the Pareto frontier, not raw lowest runtime
 
-Bảng **minh họa giả định** các candidate đã chạy lặp và có quality gate:
+Hypothetical **illustrative** table across repeated candidate runs passing quality gates:
 
 | Candidate | Median committed items/s | Job p95 | DB lock p99 | Worker recovery | Data correctness |
 | --- | ---: | ---: | ---: | ---: | --- |
-| A: C4 K100 | 460 | 82 phút | 80 ms | 4 phút | PASS |
-| B: C8 K250 | 690 | 66 phút | 140 ms | 5 phút | PASS |
-| C: C16 K500 | 760 | 61 phút | 900 ms | 18 phút | PASS |
-| D: C32 K1000 | 790 | 88 phút | 4 s | 34 phút | PASS |
-| E: C32 K2000 | 810 | 55 phút | 5.1 s | — | **FAIL: missing keys** |
+| A: C4 K100 | 460 | 82 min | 80 ms | 4 min | PASS |
+| B: C8 K250 | 690 | 66 min | 140 ms | 5 min | PASS |
+| C: C16 K500 | 760 | 61 min | 900 ms | 18 min | PASS |
+| D: C32 K1000 | 790 | 88 min | 4 s | 34 min | PASS |
+| E: C32 K2000 | 810 | 55 min | 5.1 s | — | **FAIL: missing keys** |
 
-Nếu hợp đồng yêu cầu **p95 job ≤75 phút**, A và D không đạt. E bị loại ngay vì mất dữ liệu dù median throughput cao nhất. C có throughput hơn B nhưng recovery/lock waits xấu hơn. Chọn B hay C còn phụ thuộc SLA recovery, resource headroom và uncertainty của repeated runs.
+If contracts demand **p95 job ≤75 min**, A and D fail. E is disqualified immediately for data loss despite having the highest median throughput. C beats B on throughput yet suffers far worse recovery and lock waits. Choosing B vs. C depends on recovery SLAs, resource headroom, and variance across repeated runs.
 
-### 21.1. Thứ tự ra quyết định
+### 21.1. Decision order
 
-1. **Hard correctness gates:** missing=extra=mismatch=0, external effects idempotent, restart PASS.
-2. **SLA/contract gates:** job p95/p99, recovery time, API/DB quotas, deadline.
+1. **Hard correctness gates:** missing=extra=mismatch=0, idempotent external effects, restart PASS.
+2. **SLA/contract gates:** job p95/p99, recovery duration, API/DB quotas, deadlines.
 3. **Operational risk:** contention, pool saturation, metadata lag, retries, rollout safety.
-4. **Efficiency:** committed throughput, cost per good item, CPU/DB/broker consumption.
-5. **Uncertainty:** hiệu ứng có lặp lại trên profiles/runs không?
-6. **Rollback:** chuyển lại cấu hình trước có giữ nguyên JobInstance/partition state không?
+4. **Efficiency:** committed throughput, cost per valid item, CPU/DB/broker footprint.
+5. **Uncertainty:** does the effect hold across profiles and repeated runs?
+6. **Rollback:** does reverting config preserve `JobInstance`/partition state cleanly?
 
-Không dùng weighted score để “bù” mất dữ liệu bằng tốc độ. Score chỉ hữu ích **sau** khi hard gates PASS.
+Never use a weighted score to "trade" lost data for speed. Scoring applies **only after** hard gates pass.
 
-### 21.2. Kết luận “inconclusive” khi chưa đủ bằng chứng
+### 21.2. Conclude "inconclusive" when evidence falls short
 
-Nếu chênh lệch giữa A/B nhỏ hơn noise, candidate chỉ chạy P1 chưa chạy P3/P4, hoặc chưa kiểm worker restart, kết luận đúng là **chưa đủ dữ liệu**. Đo thêm representative scenario/profiler hoặc làm canary với guardrails, không chọn từ một run đẹp.
+If A vs. B sits within noise, the candidate only ran P1 without P3/P4, or worker restarts went untested, the honest verdict is **insufficient data**. Collect more representative scenarios/profiles or run a guarded canary rather than picking from one pretty run.
 
 
-## 22. Tránh overfitting benchmark bằng validation workload và rollout an toàn
+## 22. Prevent benchmark overfitting with validation workloads and safe rollouts
 
-Một candidate có thể “tối ưu” rất tốt cho bộ benchmark do chính người phát triển chọn nhưng hoạt động kém với workload chưa từng dùng để tune. Tương tự machine learning, cần **đánh giá ngoài bộ dùng để quyết định cấu hình**.
+A candidate can tune wonderfully onto the exact benchmarks picked by developers while performing poorly on unseen workloads. Just like machine learning, **evaluate on data outside the tuning set**.
 
-### 22.1. Tách tune set và validation set
+### 22.1. Separate tuning set and validation set
 
-Ví dụ:
+Example:
 
-- **Tune set:** ba snapshots đại diện, có uniform, CPU-heavy và một phân bố hot keys.
-- **Validation set:** các snapshot/seed khác, trong đó có skew nghiêm trọng, dữ liệu đến muộn và API timeout.
-- **Production canary:** workload thật có guardrails, được quan sát độc lập với tuning.
+- **Tuning set:** three representative snapshots covering uniform, CPU-heavy, and hot-key distributions.
+- **Validation set:** separate snapshots/seeds featuring severe skew, late-arriving data, and API timeouts.
+- **Production canary:** live traffic under guardrails, observed independently of tuning.
 
-Candidate không được sửa tham số sau khi biết kết quả validation set rồi vẫn dùng chính bộ đó làm “bằng chứng khách quan”. Khi đổi candidate, ghi nhận validation set đã trở thành một phần vòng tune và cần thêm holdout hoặc production canary.
+Never tweak parameters after peeking at the validation set and still claim that set as "unbiased validation." Once you retune against it, the validation set becomes part of tuning, requiring a fresh holdout or production canary.
 
-### 22.2. Khi không thể shadow-write trực tiếp
+### 22.2. When direct shadow-writing is unsafe
 
-Một cách kiểm chứng candidate là **shadow run** trên cùng source snapshot, ghi vào output revision riêng rồi so keyset/hash/amount; **không publish** revision thử nghiệm.
+One way to verify candidates is a **shadow run** reading the same source snapshot into an isolated output revision and comparing keysets/hashes/amounts—**never publishing** test revisions.
 
-Nhưng nếu worker gọi API thanh toán, gửi email hoặc tạo side effects không idempotent, **không được shadow-run hai phiên bản tạo effect thật**. Cần fake/sandbox downstream, dry-run side-effect policy có chứng minh, hoặc canary với partition input disjoint và operation keys ổn định.
+However, if workers call payment APIs, send emails, or cause non-idempotent side effects, **never shadow-run two versions executing real side effects**. Use sandbox/fake downstreams, proven dry-run policies, or canaries on disjoint input partitions with stable operation keys.
 
-### 22.3. Canary rollout theo cấp độ
+### 22.3. Phased canary rollout
 
-Một quy trình gợi ý:
+Suggested flow:
 
-1. **Preflight:** baseline report, candidate config diff, rollback values, owner và SLO.
-2. **Staging:** tune/validation/fault/restart tests PASS.
-3. **Canary 1:** chạy trên một tập input hợp lệ nhỏ, output version riêng, giới hạn concurrency/rate.
-4. **Canary 2:** tăng tỉ lệ workload trong budget nhưng giữ daily/online headroom.
-5. **Peak observation:** quan sát trong cửa sổ có load đại diện, không chỉ lúc đêm vắng.
-6. **Scale-up:** tăng workers/pods từng bước, ghi metrics/giới hạn qua rolling surge.
-7. **Final decision:** chuyển toàn bộ hoặc rollback nếu vi phạm hard gates.
+1. **Preflight:** baseline report, candidate config diff, rollback values, owner, and SLOs.
+2. **Staging:** tuning/validation/fault/restart tests PASS.
+3. **Canary 1:** small valid input subset, isolated output version, capped concurrency/rate.
+4. **Canary 2:** raise workload share within budget while keeping daily/online headroom.
+5. **Peak observation:** observe during representative load windows, not just quiet overnight hours.
+6. **Scale-up:** step up workers/pods gradually, tracking metrics/limits across rolling surges.
+7. **Final decision:** promote fully or roll back on any hard-gate breach.
 
-Mốc tỉ lệ canary cần theo business impact và load; không có chuẩn “10% luôn an toàn”. Với batch xử lý **phân hoạch**, đảm bảo canary và baseline không cùng ghi một business key không versioned.
+Scale canary percentages based on business risk and load—there is no universal "10% is always safe." For **partitioned** batches, ensure canary and baseline never write unversioned shared business keys simultaneously.
 
-### 22.4. Canary rollback không đồng nghĩa đảo ngược dữ liệu
+### 22.4. Canary rollback does not mean reversing committed data
 
-Giảm `workers`/`chunkSize` cho **JobInstance mới** có thể dễ. Nhưng khi một Step đang chạy dở, thay partition manifest hoặc reader checkpoint giữa restart có thể làm sai dữ liệu. Rollback config phải chia thành:
+Lowering `workers`/`chunkSize` for **new `JobInstance`s** is straightforward. Yet mid-run on an active Step, changing partition manifests or reader checkpoints across restarts can corrupt data. Classify config rollbacks into:
 
-- **Runtime tuning reversible:** executor concurrency, queue caps, admission rate trong giới hạn và sau kiểm thử.
-- **Restart-sensitive settings:** chunk checkpoint assumptions, partition names/ranges, reader/writer state layout.
+- **Runtime-reversible tuning:** executor concurrency, queue caps, admission rates within tested bounds.
+- **Restart-sensitive settings:** chunk checkpoint assumptions, partition names/ranges, reader/writer state layouts.
 - **Business schema/logic:** output versions, SQL semantics, API operation keys.
-- **Infrastructure:** DB pool, broker consumers, pod replicas, rollout overlap.
+- **Infrastructure:** DB pools, broker consumers, pod replicas, rollout overlap.
 
-Nếu change ảnh hưởng checkpoint format hoặc partition plan, cần **migration/reprocess revision** có thử nghiệm; không áp “rollback binary” rồi resume cùng JobInstance tùy ý.
+If a change touches checkpoint formats or partition plans, prepare a tested **migration/reprocess revision**—never casually "roll back the binary" and resume the same `JobInstance`.
 
-## 23. Lập kết quả cuối dưới dạng quyết định có thể kiểm toán
+## 23. Record final results as an auditable decision
 
-Đừng chỉ ghi “B nhanh hơn 15%, đã chọn B”. Một bản **performance decision record** ngắn nên có:
+Never write just "B was 15% faster, picked B." A concise **performance decision record** should capture:
 
 ~~~text
 Decision ID:         batch-tuning-2026-11-26-07
@@ -1092,192 +1092,192 @@ Rollback:            restore former worker cap; do not mutate plan
 Owner/approval:      ...
 ~~~
 
-**`X`, `L`, `U` là chỗ cần thay bằng số thực**; không tự tạo confidence interval vì báo cáo “nên có”. Nếu chưa đủ dữ liệu, ghi `INCONCLUSIVE` và lý do.
+**`X`, `L`, and `U` are placeholders for real measured numbers**; never invent confidence intervals just because the template includes them. When data is insufficient, record `INCONCLUSIVE` with reasons.
 
-### 23.1. Tiêu chí chọn trước khi xem kết quả
+### 23.1. Lock decision criteria before viewing results
 
-Chốt trước:
+Finalize upfront:
 
-- Workload profiles bắt buộc.
-- Primary metric và đơn vị measurement.
+- Mandatory workload profiles.
+- Primary metric and unit of measurement.
 - Minimum practical improvement.
 - Hard correctness/restart gates.
-- p95/p99 hoặc worst-case SLO.
+- p95/p99 or worst-case SLOs.
 - Pool/API/CPU/memory/resource budgets.
-- Cách làm warmup và cache policy.
-- Số rounds, run order và phương pháp xử lý invalid runs.
-- Ngưỡng rollback/canary stop.
+- Warmup and cache policies.
+- Round count, run ordering, and invalid-run handling rules.
+- Rollback and canary stop triggers.
 
-Nếu nhìn kết quả xong mới đổi primary metric từ throughput sang median chỉ vì candidate thắng, đã mắc **selection bias**. Cho phép exploratory findings, nhưng ghi nhãn “exploratory” và xác nhận trên runs mới.
+Switching the primary metric from throughput to median after seeing results because the candidate happened to win introduces **selection bias**. Exploratory findings are fine if labeled "exploratory" and confirmed on fresh runs.
 
-### 23.2. Không loại outlier chỉ vì chậm
+### 23.2. Never discard outliers solely for being slow
 
-Một run chậm do PostgreSQL autovacuum hoặc GC long pause có thể là **đặc tính production thật**. Chỉ loại run khỏi phân tích chính nếu đã có **quy tắc loại hợp lệ chốt trước**, ví dụ fixture migration failed hoặc một node bị mất điện ngoài test contract. Báo riêng tỉ lệ invalid/outlier; đừng âm thầm xóa lần chạy xấu.
+A slow run triggered by PostgreSQL autovacuum or a long GC pause may reflect **real production behavior**. Exclude a run from primary analysis only under a **pre-declared exclusion rule**, e.g., failed fixture migration or an out-of-scope node power loss. Report invalid/outlier rates openly rather than silently deleting bad runs.
 
-## 24. Runbook tuning hiệu năng có kiểm soát
+## 24. Controlled performance tuning runbook
 
-### 24.1. Trước benchmark
+### 24.1. Before benchmarking
 
-1. Xác định job name, dataset snapshot, volume, business SLA và quality gate.
-2. Chốt **cấu hình baseline** cùng code commit, DB schema, JVM, worker/pod specs.
-3. Lập workload profiles: I/O, CPU, hot-key, skew, downstream latency, restart.
-4. Chọn primary metric: **committed unique items/s** và end-to-end elapsed.
-5. Định nghĩa secondary/tail metrics và resource budgets.
-6. Tạo immutable source/partition manifests; fingerprint data.
-7. Chuẩn bị output namespace/reset strategy để mỗi run ghi thật.
-8. Chọn warm/cold cache policy, startup measurement và run order.
-9. Thống nhất repetitions/decision threshold trước khi thấy số liệu.
-10. Thiết lập dashboards và fault injection có kiểm soát.
+1. Identify job name, dataset snapshot, volume, business SLAs, and quality gates.
+2. Lock **baseline config** alongside code commit, DB schema, JVM, and worker/pod specs.
+3. Build workload profiles: I/O, CPU, hot-key, skew, downstream latency, restart.
+4. Pick primary metrics: **committed unique items/s** and end-to-end elapsed time.
+5. Define secondary/tail metrics and resource budgets.
+6. Create immutable source/partition manifests and data fingerprints.
+7. Prepare output namespaces or reset steps so every run executes real writes.
+8. Decide warm/cold cache policy, startup timing, and run ordering.
+9. Lock repetition counts and decision thresholds before inspecting metrics.
+10. Set up dashboards and controlled fault injection.
 
-### 24.2. Trong benchmark
+### 24.2. During benchmarking
 
-11. Chạy pilot/warmup và đo variance ban đầu.
-12. Chạy A/B theo randomized/interleaved order khi phù hợp.
-13. Kiểm tra job status **và business correctness sau mỗi run**.
-14. Ghi read/write/commit/rollback, memory/CPU, Hikari, DB locks, HTTP/broker.
-15. Ghi actual workers/pods active, không chỉ config declared.
-16. Theo dõi drift: cache, DB size, background jobs, index stats, network.
-17. Nếu một run fail business oracle, ghi **invalid/fail**, không dùng throughput của nó làm evidence tốt.
-18. Không tự thay nhiều tham số giữa rounds mà không versioned candidate ID.
-19. Giữ nguyên input distribution/logic contract; không dùng previous output để tạo no-op run.
-20. Khi có fault injection, ghi marker, observed recovery và final reconciliation.
+11. Run pilot/warmup passes and measure initial variance.
+12. Execute A/B in randomized/interleaved order where applicable.
+13. Verify job status **and business correctness after every run**.
+14. Record read/write/commit/rollback counts, memory/CPU, Hikari, DB locks, HTTP/broker stats.
+15. Record actual active workers/pods, not merely declared configs.
+16. Watch for drift: caches, DB size, background jobs, index stats, network.
+17. If any run fails the business oracle, mark **invalid/fail** and never use its throughput as positive evidence.
+18. Never alter multiple parameters between rounds without a versioned candidate ID.
+19. Keep input distributions/logic fixed; never let prior outputs turn runs into no-ops.
+20. During fault injection, record markers, observed recovery, and final reconciliation.
 
-### 24.3. Phân tích và quyết định
+### 24.3. Analysis and decision
 
-21. Tính median/mean, per-run variation, paired effect và uncertainty phù hợp.
-22. Tách p95/p99 **chunk** khỏi p95/p99 **JobExecution** và recovery tail.
-23. So từng workload profile; tìm những regression bị mean che.
-24. Phân tích critical path partition, resource saturation và retry amplification.
-25. Loại candidate vi phạm correctness, restart hoặc resource budgets.
-26. Đánh giá Pareto tradeoff throughput/tail/recovery/cost.
-27. Chọn PASS/FAIL/INCONCLUSIVE theo policy đã đặt.
-28. Chạy validation set chưa dùng để tune.
-29. Tạo canary plan, rollback plan và incident owner.
-30. Lưu decision record cùng snapshot checksums và exact config.
+21. Compute median/mean, per-run variance, paired effects, and uncertainty properly.
+22. Separate **chunk** p95/p99 from **`JobExecution`** p95/p99 and recovery tails.
+23. Compare per workload profile; surface regressions hidden by overall means.
+24. Analyze critical-path partitions, resource saturation, and retry amplification.
+25. Disqualify candidates breaching correctness, restart, or resource budgets.
+26. Evaluate Pareto trade-offs across throughput, tails, recovery, and cost.
+27. Assign `PASS`/`FAIL`/`INCONCLUSIVE` per preset policy.
+28. Run the untouched validation set.
+29. Draft canary plans, rollback plans, and assign incident owners.
+30. Archive the decision record with snapshot checksums and exact configs.
 
-### 24.4. Sau triển khai
+### 24.4. Post-deployment
 
-31. Theo dõi trên production nhiều business cycles, gồm peak và cold-start.
-32. Canh rollback triggers: p99/lock waits, 429/503, output mismatch, daily SLA.
-33. Khi bất thường, giảm admission/concurrency có kiểm soát; không tăng tất cả pools.
-34. Trước restart từ FAILED/STOPPED, giữ JobInstance identifying params và partition manifest.
-35. Đối soát output trước publish; không chỉ nhìn `BatchStatus.COMPLETED`.
-36. Cập nhật benchmark suite theo profile production mới, nhưng giữ benchmark lịch sử để biết regressions.
+31. Monitor production across multiple business cycles, including peaks and cold starts.
+32. Watch rollback triggers: p99/lock waits, 429/503s, output mismatches, daily SLAs.
+33. On anomalies, throttle admission/concurrency controllably rather than enlarging every pool.
+34. Before restarting `FAILED`/`STOPPED` jobs, preserve `JobInstance` identifying params and partition manifests.
+35. Reconcile outputs before publishing instead of trusting `BatchStatus.COMPLETED` alone.
+36. Update benchmark suites for new production profiles while retaining historical baselines to catch regressions.
 
-## 25. Những hiểu nhầm phổ biến
+## 25. Common misconceptions
 
-| Nhận định | Điều cần sửa |
+| Claim | Correction |
 | --- | --- |
-| “Một lần chạy nhanh hơn 20% đủ để chọn.” | Cần lặp lại/uncertainty/workload representative. |
-| “Lần chạy thứ hai nhanh hơn nghĩa code B tốt.” | Cache/JIT/DB warmed có thể là nguyên nhân. |
-| “Chỉ nên đo median, p99 không quan trọng.” | SLA/recovery có thể bị tail quyết định. |
-| “p99 của 10.000 chunks là p99 của 10.000 jobs.” | Sai đơn vị mẫu, không độc lập. |
-| “Có nhiều items/s đọc là throughput tốt.” | Phải đo business effects đã commit và validated. |
-| “Job COMPLETED nghĩa output đúng.” | Missing/extra/hash/external effects cần oracle. |
-| “Chunk càng lớn càng nhanh.” | Memory/locks/rollback/stop latency tăng. |
-| “Nhiều threads luôn tăng throughput.” | Amdahl, DB contention, API quotas, metadata. |
-| “GridSize là số worker threads.” | Partition hint khác executor/pods. |
-| “Hikari max 32/pod nghĩa DB chỉ dùng 32 connections.” | Cộng mọi pods/pools/services. |
-| “Tăng pool luôn chữa SQL lock waits.” | Có thể tăng thêm contention. |
-| “CPU usage thấp thì còn khả năng scale threads.” | Worker có thể chờ JDBC/API/broker. |
-| “Remote nhanh 8× thì kiến trúc 8× hiệu quả.” | Có thể dùng 8× CPU/pods; đo cost/throughput. |
-| “Chỉ cần benchmark cache warm.” | Batch ngắn có thể cold start thường xuyên. |
-| “Không cần đo startup nếu worker xử lý nhanh.” | E2E SLA gồm startup/dispatch/publish. |
-| “Benchmark 1M rows dự đoán chuẩn 100M rows.” | DB size/skew/memory/index/metadata thay đổi. |
-| “Tăng P là cách sửa partition skew khi restart.” | Không thay partition plan cùng JobInstance. |
-| “Lỗi transient được skip để đo throughput.” | Không còn cùng business contract. |
-| “ON CONFLICT DO NOTHING khiến test có output và rất nhanh.” | Output có thể từ run trước; phải cô lập namespace. |
-| “A/B cùng lúc luôn công bằng hơn.” | Hai candidate có thể tranh cùng DB/API, tạo confounder. |
-| “10 lần chạy trong cùng phút đều độc lập.” | Cache/time autocorrelation có thể làm confidence giả. |
-| “Outlier chậm là noise, xóa hết.” | Có thể là production tail thật; cần rule chốt trước. |
-| “Confidence interval hẹp là bằng chứng mọi SLA pass.” | Interval của hiệu ứng khác distribution/tail của jobs. |
-| “Test JUnit exception đủ chứng minh worker crash safety.” | Hard-kill/lost reply/commit unknown khác exception. |
-| “Idempotent upsert sửa cả item bị checkpoint skip.” | Chỉ bảo vệ replay; missing cần reconciliation. |
-| “Một benchmark config thắng mọi workload.” | Tối ưu có phụ thuộc data/traffic/resource profile. |
-| “Chọn cấu hình nhanh nhất rồi tìm SLA sau.” | Định nghĩa SLA/hard gates trước thí nghiệm. |
-| “Rollback config là xong rollback dữ liệu.” | Checkpoint/output schema/partition plan có thể không tương thích. |
+| "One 20% faster run is enough to adopt." | Requires repetition, uncertainty bounds, and representative workloads. |
+| "Second run was faster, so code B is better." | Warmed caches/JIT/DB buffers may explain it. |
+| "Only measure median; p99 doesn't matter." | Tails often govern SLAs and recovery windows. |
+| "p99 of 10,000 chunks equals p99 of 10,000 jobs." | Wrong sample unit; chunks inside one job are correlated. |
+| "High items/s read means strong throughput." | Must measure committed and validated business effects. |
+| "Job `COMPLETED` guarantees accurate output." | Missing/extra/hash/external effects require an oracle. |
+| "Larger chunks are always faster." | Memory, locks, rollbacks, and stop latency climb. |
+| "More threads always raise throughput." | Amdahl's law, DB contention, API quotas, metadata bottlenecks. |
+| "`gridSize` equals worker thread count." | Partition hint differs from executor/pod concurrency. |
+| "Hikari max 32/pod means DB uses only 32 connections." | Sum across all pods, pools, and co-located services. |
+| "Growing the pool always cures SQL lock waits." | Often intensifies contention instead. |
+| "Low CPU usage means room to add threads." | Workers may be blocked on JDBC/API/brokers. |
+| "Remote ran 8× faster, so it's 8× more efficient." | May consume 8× CPU/pods; measure cost/throughput. |
+| "Only warm-cache benchmarks matter." | Short batch jobs hit cold starts frequently. |
+| "No need to time startup if workers run fast." | E2E SLAs cover startup, dispatch, and publication. |
+| "Benchmarking 1M rows accurately predicts 100M rows." | DB sizes, skew, memory, indexes, and metadata shift. |
+| "Raising P fixes partition skew on restart." | Never alter partition plans for an existing `JobInstance`. |
+| "Skip transient errors to measure raw throughput." | Violates the business contract. |
+| "`ON CONFLICT DO NOTHING` makes tests produce fast output." | Output may be stale from prior runs; isolate namespaces. |
+| "Simultaneous A/B runs are always fairer." | Candidates can contend on shared DB/API, creating confounders. |
+| "10 runs in the same minute are independent." | Cache/time autocorrelation creates fake precision. |
+| "Slow outliers are noise—delete them." | May be real production tails; require pre-agreed rules. |
+| "A tight confidence interval proves every SLA passes." | Effect intervals differ from job-level tail distributions. |
+| "JUnit exception tests prove crash safety." | Hard kills, lost replies, and unknown commits differ from Java exceptions. |
+| "Idempotent upserts fix checkpoint-skipped items." | Only guards replays; missing items require reconciliation. |
+| "One benchmark config wins every workload." | Optimal settings depend on data, traffic, and resource profiles. |
+| "Pick the fastest config and figure out SLAs later." | Lock SLAs and hard gates before experimenting. |
+| "Rolling back config automatically rolls back data." | Checkpoints, schemas, and partition plans may be incompatible. |
 
-## 26. Checklist trước khi chấp nhận một thay đổi cấu hình
+## 26. Checklist before accepting a configuration change
 
-- [ ] Có hypothesis và bottleneck evidence, không tuning theo cảm giác.
-- [ ] Primary metric là committed useful work/time theo contract.
-- [ ] End-to-end elapsed bao gồm startup, queue, validation/publish khi SLA yêu cầu.
-- [ ] Workload matrix đại diện cho production và failure conditions.
-- [ ] Source snapshot, source version và partition manifest bất biến.
-- [ ] Data distribution, skew, payload sizes và hot-key ratios được ghi.
-- [ ] A/B có same code/business logic và output semantics.
-- [ ] Mỗi run dùng independent output namespace hoặc reset database đúng cách.
-- [ ] Cache warm/cold, JVM JIT/GC và DB state policy rõ.
-- [ ] Benchmark có repeated runs, paired/random order khi phù hợp.
-- [ ] Variance/uncertainty được báo theo **run/round**, không pseudo-replication theo item.
-- [ ] Không chọn fastest run hoặc bỏ outliers xấu sau khi nhìn dữ liệu.
-- [ ] Concurrent online traffic/shared resource conditions được kiểm soát/ghi lại.
-- [ ] Có p95/p99 chunk, job và critical-path partition theo đúng đơn vị.
-- [ ] Hikari active/pending/acquire/hold time, DB lock waits, JobRepository latency được đo.
-- [ ] CPU/GC/memory, broker/API inflight/rate/429/503 có metrics.
-- [ ] Config thực applied = reported C/K/P/grid/pool/pods, không chỉ config file.
-- [ ] Tổng pool sizes dưới cluster DB budget kể cả rolling surge.
-- [ ] Retry/skip/rollback counts không bị che bởi throughput trung bình.
-- [ ] Java reader/writer, partitioner và StepExecution restart semantics đã được test.
-- [ ] Có fault injection hard-kill worker, lost reply và metadata outage khi phù hợp.
-- [ ] Business oracle missing/extra/mismatch và external idempotency đều PASS.
-- [ ] Không tắt checkpoint hoặc bỏ consistency guard để thắng benchmark.
-- [ ] Các profile chưa dùng tune cũng đã validation.
-- [ ] Production canary có guardrails, owner và rollback criteria.
-- [ ] Rollback không làm drift partition context/identifying JobParameters.
-- [ ] Có performance decision record và evidence đủ tái lập.
-- [ ] Nếu evidence thiếu, decision là **INCONCLUSIVE**, không rollout mù.
+- [ ] Backed by a hypothesis and bottleneck evidence, not intuition.
+- [ ] Primary metric is committed useful work per unit time per contract.
+- [ ] End-to-end elapsed includes startup, queuing, and validation/publication when required by SLAs.
+- [ ] Workload matrix covers production patterns and failure conditions.
+- [ ] Source snapshots, source versions, and partition manifests are immutable.
+- [ ] Data distributions, skew, payload sizes, and hot-key ratios are documented.
+- [ ] A/B runs share identical code/business logic and output semantics.
+- [ ] Each run uses an independent output namespace or properly reset database.
+- [ ] Warm/cold cache, JVM JIT/GC, and DB state policies are explicit.
+- [ ] Benchmarks use repeated runs and paired/randomized order where suitable.
+- [ ] Variance/uncertainty reported at the **run/round** level, avoiding item-level pseudo-replication.
+- [ ] Never cherry-picked the fastest run or dropped slow outliers post-hoc.
+- [ ] Concurrent online traffic/shared resource conditions controlled or recorded.
+- [ ] Chunk, job, and critical-path partition p95/p99 measured in proper units.
+- [ ] Hikari active/pending/acquire/hold times, DB lock waits, and `JobRepository` latency measured.
+- [ ] CPU/GC/memory and broker/API inflight/rate/429/503 metrics collected.
+- [ ] Verified actual applied C/K/P/grid/pool/pods matched intended config, not just config files.
+- [ ] Aggregate pool sizes stay within cluster DB budgets including rolling surges.
+- [ ] Retry/skip/rollback counts not hidden behind average throughput.
+- [ ] Java readers/writers, partitioners, and `StepExecution` restart semantics tested.
+- [ ] Fault-injected worker hard kills, lost replies, and metadata outages where appropriate.
+- [ ] Business oracle (missing/extra/mismatch) and external idempotency PASSED.
+- [ ] Checkpoints and consistency guards never disabled to win benchmarks.
+- [ ] Unseen profiles outside the tuning set validated.
+- [ ] Production canary has guardrails, an owner, and rollback criteria.
+- [ ] Rollback does not drift partition contexts or identifying `JobParameters`.
+- [ ] Performance decision record and reproducible evidence archived.
+- [ ] When evidence is lacking, verdict is **`INCONCLUSIVE`**, never blind rollout.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-1. Vì sao một benchmark duy nhất không đủ để tăng thread count trong Spring Batch?
-2. Những yếu tố nào làm lần chạy thứ hai tự nhiên nhanh hơn dù code không đổi?
-3. Committed unique items/s khác `readCount` và read attempts/s thế nào?
-4. Khi `skipCount` tăng, vì sao JobExecution `COMPLETED` chưa chắc đạt business contract?
-5. Median chunk latency và p95 JobExecution duration có phải cùng đơn vị quan sát không?
-6. Tại sao không bootstrap item latencies của một job như các independent jobs?
-7. Một paired experiment phải bảo đảm điều gì?
-8. Khi nào nên chạy cache cold benchmark thay vì chỉ warm steady-state?
-9. Vì sao một candidate chỉ tốt trên data keys uniform có thể thất bại ở hot-key workload?
-10. Speedup và parallel efficiency được tính từ throughput ra sao?
-11. Nếu phần serial của job là 10%, Amdahl giới hạn speedup ở 16 workers bao nhiêu?
-12. Nếu API cho 12 inflight và mean latency 0,4s, trần lý tưởng requests/s là bao nhiêu?
-13. Nếu upstream=300 items/s còn downstream=120 items/s, backlog tăng bao nhiêu trong 10 phút?
-14. `gridSize`, `chunkSize`, `ThreadPoolTaskExecutor.maxPoolSize` và Hikari max pool khác nhau thế nào?
-15. Tại sao Hikari pending cao và DB lock waits cao không tự chứng minh cần tăng pool?
-16. Vì sao tăng `chunkSize` có thể giảm clean elapsed nhưng tăng recovery tail?
-17. Nếu một benchmark bỏ checkpoint, tại sao so với baseline có restart là không công bằng?
-18. Vì sao `ON CONFLICT DO NOTHING` có thể khiến lần benchmark sau nhanh giả?
-19. Khi đổi số partitions P, phải giữ yếu tố nào invariant để so sánh?
-20. Tại sao không thay partition plan của JobInstance đã FAILED để benchmark tuning mới?
-21. Tại sao remote architecture dùng 32 vCPU không thể chỉ so elapsed với local 4 vCPU?
-22. Những điểm nào khác nhau khi test restart multi-threaded step và remote chunking?
-23. Business commit nhưng metadata checkpoint cũ dẫn đến lỗi nào khi restart?
-24. Checkpoint tiến mà business chưa commit thì idempotent writer có tự sửa missing không?
-25. Khi worker bị hard kill sau commit trước ACK, test cần assert gì?
-26. Vì sao p99 JobExecution cần nhiều independent job runs hơn p99 của chunks?
-27. Điều kiện nào khiến một khác biệt 2% có ý nghĩa thống kê nhưng không đáng triển khai?
-28. Cần có những hard gates nào trước khi xếp candidate vào Pareto comparison?
-29. Khi nào kết luận `INCONCLUSIVE` hợp lý hơn chọn candidate mới?
-30. Trước canary rollback, tại sao phải xem checkpoint format/partition manifest thay vì chỉ restore env vars?
+1. Why is a single benchmark run insufficient to justify raising thread counts in Spring Batch?
+2. What causes a second run to be naturally faster even with identical code?
+3. How does committed unique items/s differ from `readCount` and read attempts/s?
+4. When `skipCount` rises, why does `JobExecution` `COMPLETED` not guarantee business contract compliance?
+5. Are median chunk latency and p95 `JobExecution` duration in the same observation unit?
+6. Why must you not bootstrap item latencies from one job as independent jobs?
+7. What must a paired experiment guarantee?
+8. When should you run cold-cache benchmarks instead of warm steady-state only?
+9. Why can a candidate that excels on uniform keys fail on hot-key workloads?
+10. How are speedup and parallel efficiency computed from throughput?
+11. If the serial portion of a job is 10%, what is Amdahl's speedup limit at 16 workers?
+12. If an API permits 12 in-flight calls with 0.4s mean latency, what is the ideal requests/s ceiling?
+13. If upstream arrives at 300 items/s while downstream completes 120 items/s, how much backlog grows in 10 minutes?
+14. How do `gridSize`, `chunkSize`, `ThreadPoolTaskExecutor.maxPoolSize`, and Hikari max pool differ?
+15. Why do high Hikari pending waits and high DB lock waits not automatically prove the pool should grow?
+16. Why can raising `chunkSize` cut clean elapsed time while worsening recovery tails?
+17. If a benchmark disables checkpoints, why is comparing it against a restartable baseline unfair?
+18. Why can `ON CONFLICT DO NOTHING` make subsequent benchmark runs artificially fast?
+19. When varying partition count P, what must stay invariant for valid comparison?
+20. Why must you never alter a `FAILED` `JobInstance`'s partition plan to benchmark new tuning?
+21. Why can a 32-vCPU remote architecture not be compared solely by elapsed time against a 4-vCPU local run?
+22. What differs when testing restarts in a multi-threaded step vs. remote chunking?
+23. When business commits while metadata checkpoints lag, what error occurs on restart?
+24. If a checkpoint advances while business writes failed to commit, does an idempotent writer restore missing records automatically?
+25. When a worker suffers a hard kill after committing and before ACKing, what must tests assert?
+26. Why does `JobExecution` p99 require far more independent job runs than chunk p99?
+27. Under what conditions is a statistically significant 2% improvement not worth deploying?
+28. Which hard gates must pass before placing candidates into a Pareto comparison?
+29. When is concluding `INCONCLUSIVE` wiser than picking a new candidate?
+30. Before rolling back a canary, why inspect checkpoint formats and partition manifests instead of just restoring env vars?
 
-**Gợi ý trả lời:** (1) Noise, workload skew, cache, resources, repeatability. (2) JIT, DB/OS buffer cache, pools, network warmup. (3) Đã commit đúng business key thay vì attempts. (4) Có thể skip required records. (5) Không; một cái đo chunks, một cái đo jobs. (6) Pseudo-replication và correlated failures. (7) Điều kiện môi trường/workload tương đồng theo cặp. (8) Khi SLA thật gồm startup/cold paths. (9) Hot row lock contention. (10) `S=R_C/R_1, E=S/C`. (11) Khoảng 6,40×. (12) 30 requests/s lý tưởng. (13) 108.000 items. (14) Partition hint, commit size, thread cap, JDBC connection cap. (15) SQL locks có thể là nguyên nhân chính. (16) Memory/lock duration/retry replay cost. (17) Khác consistency contract. (18) Lần sau không ghi rows mới; DB bỏ qua conflicts. (19) Snapshot, total keyset, payloads, resource context. (20) Checkpoint/ranges cũ không tương thích. (21) Resource cost khác. (22) Reader/checkpoint và broker reply ownership. (23) Replay/duplicate risk. (24) Không, cần reconciliation/repair. (25) Output đúng, idempotency/reply/metadata consistency. (26) Phân phối jobs khác chunks, đơn vị độc lập khác. (27) Chi phí/complexity/tail risk vượt lợi ích. (28) Data correctness, SLA, quotas, restart. (29) Sample/uncertainty/profile chưa đủ. (30) Để không resume trên state không tương thích.
+**Answer hints:** (1) Noise, workload skew, caches, resources, repeatability. (2) JIT, DB/OS buffer caches, pools, network warmup. (3) Committed accurate business keys rather than attempts. (4) Required records may be skipped. (5) No; one measures chunks, the other measures jobs. (6) Pseudo-replication and correlated failures. (7) Matched environment and workload conditions per pair. (8) When real SLAs include startup/cold paths. (9) Hot-row lock contention. (10) `S=R_C/R_1, E=S/C`. (11) Roughly 6.40×. (12) 30 requests/s ideally. (13) 108,000 items. (14) Partition hint, commit size, thread cap, JDBC connection cap. (15) SQL locks may be the root cause. (16) Memory, lock duration, and retry replay cost. (17) Different consistency contract. (18) Subsequent runs skip new row inserts via conflicts. (19) Snapshot, total keyset, payloads, resource context. (20) Old checkpoints/ranges become incompatible. (21) Different resource cost. (22) Reader/checkpoint vs. broker reply ownership. (23) Replay/duplicate risk. (24) No; reconciliation and repair are needed. (25) Accurate output, idempotency/reply/metadata consistency. (26) Job distributions differ from chunks; independent sample units differ. (27) Cost/complexity/tail risk outweigh gains. (28) Data correctness, SLAs, quotas, restarts. (29) Insufficient samples, high uncertainty, or untested profiles. (30) To avoid resuming on incompatible persisted state.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, partitioning, remote processing, `gridSize` và `throttleLimit` deprecated.
-- [Spring Batch 5.2 — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): commit interval và transaction.
-- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ItemStream`, `ExecutionContext`, restart.
-- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest` và Job/Step testing.
-- [Spring Batch 5.2 — JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): metadata persistence, transaction isolation.
-- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): built-in observability, Micrometer and observation context.
-- [Spring Framework 6.2 — ThreadPoolTaskExecutor Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): core/max threads, queue capacity, rejection.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): `Timer`, sample và histogram/percentile reporting.
-- [HikariCP — Configuration Knobs](https://github.com/brettwooldridge/HikariCP): `maximumPoolSize`, acquire timeout và pool sizing.
-- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): pool size không càng lớn càng tốt.
-- [PostgreSQL — EXPLAIN](https://www.postgresql.org/docs/current/sql-explain.html): query plan và `BUFFERS`.
-- [PostgreSQL — Runtime Configuration / Resource Consumption](https://www.postgresql.org/docs/current/runtime-config-resource.html): DB memory và resource budget.
-- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory requests/limits, throttling.
-- [Gil Tene — Coordinated Omission](https://www.youtube.com/watch?v=lJ8ydIuPFeU): đo latency không che overload do load generator tự giảm tốc; áp dụng có điều kiện với batch workloads.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, partitioning, remote processing, `gridSize`, and deprecated `throttleLimit`.
+- [Spring Batch 5.2 — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): commit intervals and transactions.
+- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ItemStream`, `ExecutionContext`, restarts.
+- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest` and Job/Step testing.
+- [Spring Batch 5.2 — JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): metadata persistence and transaction isolation.
+- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): built-in observability, Micrometer, and observation context.
+- [Spring Framework 6.2 — ThreadPoolTaskExecutor Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): core/max threads, queue capacity, rejections.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): `Timer`, samples, and histogram/percentile reporting.
+- [HikariCP — Configuration Knobs](https://github.com/brettwooldridge/HikariCP): `maximumPoolSize`, acquire timeouts, and pool sizing.
+- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): why larger pool sizes are not always better.
+- [PostgreSQL — EXPLAIN](https://www.postgresql.org/docs/current/sql-explain.html): query plans and `BUFFERS`.
+- [PostgreSQL — Runtime Configuration / Resource Consumption](https://www.postgresql.org/docs/current/runtime-config-resource.html): DB memory and resource budgets.
+- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory requests/limits and throttling.
+- [Gil Tene — Coordinated Omission](https://www.youtube.com/watch?v=lJ8ydIuPFeU): measuring latency without masking overload via self-throttling load generators; selectively applicable to batch workloads.
 
-**Điểm cốt lõi:** **Một benchmark chỉ là một quan sát trong một điều kiện; nó không phải bằng chứng cấu hình tốt nhất cho production.** Hãy dùng **immutable snapshots, workload matrix, repeated paired runs, cùng business output contract và metrics đa tầng** để hiểu speedup, variance, p95/p99 và bottlenecks. Trong Spring Batch, mọi lựa chọn `chunkSize`, `TaskExecutor`, `gridSize`, Hikari pool, local/remote scaling phải vượt **hard gates về output correctness, transaction/restart, quotas và SLA**, kể cả khi worker crash hoặc downstream bị quá tải. Chọn cấu hình theo tradeoff có thể kiểm toán và canary/rollback, không theo một con số elapsed đẹp nhất.
+**Core takeaway:** **A single benchmark is one observation under one condition; it is not proof of the best production configuration.** Use **immutable snapshots, workload matrices, repeated paired runs, explicit business output contracts, and multi-layer metrics** to understand speedup, variance, p95/p99, and bottlenecks. In Spring Batch, every choice of `chunkSize`, `TaskExecutor`, `gridSize`, Hikari pool, and local/remote scaling must clear **hard gates for output correctness, transactions/restarts, quotas, and SLAs**, even under worker crashes or downstream overload. Select configurations via auditable trade-offs with canary and rollback paths—never from a single flattering elapsed time.

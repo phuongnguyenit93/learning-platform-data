@@ -1,65 +1,65 @@
-# Theo dõi các lần thay đổi leader
+# Tracking Leader Transitions
 
-## Mục tiêu và phạm vi
+## Objective and Scope
 
-Trong chương **Khả năng quan sát** của module **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn theo dõi việc một instance được trao hoặc bị thu hồi vai trò leader. Mục tiêu là biết **ai đang tự nhận là leader, khi nào vai trò thay đổi và việc chuyển giao có ảnh hưởng đến tác vụ hay không**.
+In the **Observability** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson teaches how to track when an instance is granted or revoked the leader role. The goal is to know **who currently claims leadership, when the role changes, and whether handoffs affect work**.
 
-Tình huống xuyên suốt là `orders-worker` có ba khả năng riêng: phục vụ HTTP, dùng cấu hình Kubernetes và chạy một tác vụ chỉ dành cho leader. DiscoveryClient hoặc Spring Cloud LoadBalancer không tự làm cho tác vụ nền chỉ chạy ở một replica; việc bầu leader là cơ chế phối hợp riêng.
+The running scenario is `orders-worker`, which has three separate capabilities: serving HTTP, using Kubernetes configuration, and running a leader-only task. `DiscoveryClient` or Spring Cloud LoadBalancer does not automatically restrict a background task to a single replica; leader election is a separate coordination mechanism.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Ghi log sự kiện nhận và mất leadership với đủ định danh instance, role và khóa bầu cử.
-- Dùng counter, gauge và thời lượng quan sát để phát hiện thay đổi bất thường.
-- Đối chiếu sự kiện ứng dụng với ConfigMap, trạng thái Pod và RBAC.
-- Thực hành chuyển giao khi xóa có kiểm soát một Pod trong môi trường lab.
-- Hiểu giới hạn của quan sát cục bộ, metric lấy mẫu và việc thiếu sự kiện khi tiến trình chết.
+- Log leadership grant and revocation events with full instance identity, role, and election lock details.
+- Use counters, gauges, and observed durations to detect abnormal transitions.
+- Cross-check application events against the ConfigMap, Pod status, and RBAC.
+- Practice a controlled handoff by deleting one Pod in a lab environment.
+- Understand the limits of local observation, sampled metrics, and missing events when a process dies.
 
-**Mốc triển khai của ví dụ:** Java 17 trở lên, Spring Boot 3.5.x và Spring Cloud Kubernetes **3.3.x với Fabric8 leader dùng ConfigMap**. Dependency được quản lý bằng bộ Spring Boot/Spring Cloud tương thích của dự án. Bài không mặc định dùng cơ chế Lease hoặc API sự kiện của nhánh khác.
+**Example baseline:** Java 17 or later, Spring Boot 3.5.x, and Spring Cloud Kubernetes **3.3.x with Fabric8 leader using ConfigMap**. Dependencies are managed via the project's compatible Spring Boot/Spring Cloud version set. This lesson does not assume the Lease mechanism or event APIs from another branch.
 
-## 1. Chốt cơ chế trước khi chọn sự kiện
+## 1. Lock Down the Mechanism Before Choosing Events
 
-Với triển khai ConfigMap trong Spring Cloud Kubernetes 3.3, các instance cạnh tranh leadership cho một role. Instance được trao vai trò nhận `OnGrantedEvent`; khi leadership bị thu hồi trong luồng xử lý có thể quan sát được, instance cũ nhận `OnRevokedEvent`. Các sự kiện mang `Context` và role của leadership. [Nguồn: Spring Cloud Kubernetes 3.3 — Leader election](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
+With the ConfigMap implementation in Spring Cloud Kubernetes 3.3, instances compete for leadership of a role. The winning instance receives `OnGrantedEvent`; when leadership is revoked within an observable lifecycle flow, the old instance receives `OnRevokedEvent`. These events carry the leadership `Context` and role. [Source: Spring Cloud Kubernetes 3.3 — Leader election](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/leader-election.html).
 
-Không trộn cấu hình của hai cơ chế sau:
+Do not mix configuration properties across these two mechanisms:
 
-| Nội dung | Ví dụ chính trong bài | Một cơ chế khác được tài liệu nhánh mới mô tả |
+| Aspect | Primary Example in This Lesson | Another Mechanism Described in Newer Docs |
 | --- | --- | --- |
-| Họ thuộc tính | `spring.cloud.kubernetes.leader.*` | `spring.cloud.kubernetes.leader.election.*` |
-| Khóa | ConfigMap | Có thể dùng Lease hoặc ConfigMap |
-| Sự kiện | `OnGrantedEvent`, `OnRevokedEvent` | `StartLeadingEvent`, `StopLeadingEvent`, `NewLeaderEvent` |
+| Property family | `spring.cloud.kubernetes.leader.*` | `spring.cloud.kubernetes.leader.election.*` |
+| Lock | ConfigMap | Can use Lease or ConfigMap |
+| Events | `OnGrantedEvent`, `OnRevokedEvent` | `StartLeadingEvent`, `StopLeadingEvent`, `NewLeaderEvent` |
 
-Nếu dự án bật cơ chế mới, phải viết adapter quan sát theo đúng API của cơ chế ấy. Không mong listener `OnGrantedEvent` tự nhận mọi kiểu sự kiện mới chỉ vì cùng có tên chức năng leader election. [Nguồn đối chiếu: Leader election ở nhánh tài liệu mới](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
+If a project enables the newer mechanism, write the observation adapter against that mechanism's exact API. Do not expect an `OnGrantedEvent` listener to automatically receive all new event types merely because both share the leader election feature name. [Cross-reference: Leader election in newer docs](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
 
-Kubernetes Lease là một loại tài nguyên điều phối riêng. Vì ví dụ này dùng ConfigMap, không tìm `spec.leaseTransitions` trên ConfigMap và không áp dụng các thông số TTL của Lease vào `update-period` của ví dụ. [Nguồn: Kubernetes — Leases](https://kubernetes.io/docs/concepts/architecture/leases/).
+Kubernetes `Lease` is a separate coordination resource kind. Since this example uses a ConfigMap, do not look for `spec.leaseTransitions` on the ConfigMap and do not apply Lease TTL settings to this example's `update-period`. [Source: Kubernetes — Leases](https://kubernetes.io/docs/concepts/architecture/leases/).
 
-## 2. Định nghĩa “một lần thay đổi” trước khi đếm
+## 2. Define "One Transition" Before Counting
 
-Một lần chuyển giao logic từ A sang B có thể tạo ra:
+One logical handoff from A to B can produce:
 
-1. A quan sát việc mất vai trò.
-2. B quan sát việc nhận vai trò.
-3. Khóa lưu định danh leader mới.
-4. Hệ thống giám sát thu thập các bằng chứng vào những thời điểm khác nhau.
+1. A observing loss of the role.
+2. B observing acquisition of the role.
+3. The lock storing the new leader's identifier.
+4. The monitoring system collecting these pieces of evidence at different timestamps.
 
-Hai callback ở A và B không phải hai lần chuyển giao độc lập. Hơn nữa, nếu A chết trước khi ghi log, có thể chỉ còn sự kiện nhận vai trò của B.
+Two callbacks on A and B are not two independent handoffs. Moreover, if A dies before logging, only B's acquisition event may survive.
 
-| Bằng chứng | Có thể kết luận | Chưa thể kết luận |
+| Evidence | What Can Be Concluded | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| `OnGrantedEvent` tại A | A được thông báo nhận leadership | Tác vụ của A đã sẵn sàng hoặc hoàn thành |
-| `OnRevokedEvent` tại A | A được thông báo mất leadership | Mọi công việc đang chạy ở A đã dừng xong |
-| Gauge cục bộ bằng 1 | Listener tại instance đang giữ trạng thái đã nhận vai trò | Đây là ảnh chụp tức thời, tuyệt đối của toàn cluster |
-| Khóa hiện ghi B | API đang trả bản ghi leader B | Có lịch sử đầy đủ mọi lần thay đổi trước đó |
-| Không thấy log revoke | Chưa có bằng chứng revoke trong nguồn log đang xem | A chưa từng mất leadership |
+| `OnGrantedEvent` at A | A was notified of leadership grant | That A's task is ready or finished |
+| `OnRevokedEvent` at A | A was notified of leadership revocation | That all in-flight work on A has finished stopping |
+| Local gauge equals 1 | Listener on that instance holds granted state | That this is an instantaneous, absolute snapshot of the whole cluster |
+| Lock currently records B | API returns leader record B | Full history of all prior transitions |
+| No revoke log seen | No revoke evidence in the log source being viewed | That A never lost leadership |
 
-Trong triển khai 3.3, controller chỉ phát sự kiện granted/revoked khi thay đổi liên quan đến **candidate cục bộ**. Một follower thấy leader khác đổi từ A sang B không đồng nghĩa follower ấy nhận `OnGrantedEvent`. Vì vậy phải thu thập từ tất cả instance tham gia. Đây là kết luận từ mã triển khai của phiên bản ví dụ. [Nguồn: LeadershipController v3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeadershipController.java).
+In the 3.3 implementation, the controller emits granted/revoked events only when the change concerns the **local candidate**. A follower seeing another leader change from A to B does not receive `OnGrantedEvent`. Therefore, collect from all participating instances. This conclusion comes from the example version's implementation code. [Source: LeadershipController v3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeadershipController.java).
 
-Để nhận diện đúng một phạm vi bầu cử, luôn xét cùng **cluster, namespace, tên khóa và role**. Hai role hoặc hai khóa độc lập có thể đều có leader mà không phải lỗi.
+To identify an election scope unambiguously, always evaluate **cluster, namespace, lock name, and role** together. Two independent roles or two locks can each have a leader without being an error.
 
-## 3. Chuẩn bị ứng dụng và cấu hình quan sát
+## 3. Preparing the Application and Observability Configuration
 
-### 3.1. Dependency
+### 3.1. Dependencies
 
-Với dependency management tương thích đã có trong dự án, khai báo:
+With compatible dependency management already configured in the project, declare:
 
 ```xml
 <dependency>
@@ -80,9 +80,9 @@ Với dependency management tương thích đã có trong dự án, khai báo:
 </dependency>
 ```
 
-Không gán phiên bản riêng tùy ý cho từng thư viện. Artifact leader 3.3.3 phụ thuộc Fabric8 autoconfiguration và Spring Integration core; Actuator là phụ thuộc optional của artifact đó, nên ví dụ khai báo tường minh để dùng metric và endpoint quản trị. [Nguồn: POM của Fabric8 leader v3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/pom.xml).
+Do not pin arbitrary individual library versions. The 3.3.3 leader artifact depends on Fabric8 autoconfiguration and Spring Integration core; Actuator is an optional dependency of that artifact, so the example declares it explicitly to use metrics and management endpoints. [Source: Fabric8 leader POM v3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/pom.xml).
 
-### 3.2. Cấu hình dành cho lab
+### 3.2. Configuration for the Lab
 
 ```yaml
 spring:
@@ -133,33 +133,33 @@ logging:
         pod_uid: "${POD_UID:local}"
 ```
 
-Trong bài, ConfigMap khóa được tạo trước, nên ứng dụng không cần tự tạo nó. Role được đặt rõ ràng để mọi candidate tham gia cùng một phạm vi. `update-period: 5s` là lựa chọn cho lab, có thể làm tăng số lần gọi API; mặc định nhánh 3.3 là 60 giây. Nó không cam kết failover hoàn tất trong đúng 5 giây. [Nguồn: Thuộc tính Spring Cloud Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
+In this lesson, the lock ConfigMap is pre-created, so the application does not need to create it. The role is set explicitly so all candidates join the same scope. `update-period: 5s` is a choice for the lab and can increase API call volume; the 3.3 branch default is 60 seconds. It does not guarantee failover completes in exactly 5 seconds. [Source: Spring Cloud Kubernetes 3.3 Properties](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
 
-Spring Boot cung cấp JSON console và khả năng thêm field cố định; SLF4J fluent key/value được đưa vào log có cấu trúc. Tên field trong bài là schema tự định nghĩa, không phải toàn bộ field do thư viện leader tự sinh. [Nguồn: Spring Boot 3.5 — Structured logging](https://docs.spring.io/spring-boot/3.5/reference/features/logging.html#features.logging.structured).
+Spring Boot provides JSON console formatting and static field injection; SLF4J fluent key/value pairs are emitted into structured logs. The field names in this lesson are a custom schema, not all fields generated automatically by the leader library. [Source: Spring Boot 3.5 — Structured logging](https://docs.spring.io/spring-boot/3.5/reference/features/logging.html#features.logging.structured).
 
-Các endpoint `info`, `metrics` và `prometheus` được expose cho việc thực hành có kiểm soát. Triển khai thật phải áp dụng chính sách xác thực và mạng của hệ thống. Không thêm endpoint ghi dữ liệu hoặc endpoint refresh chỉ để theo dõi leadership.
+The `info`, `metrics`, and `prometheus` endpoints are exposed for controlled practice. Real deployments must apply the system's authentication and network policies. Do not add data-writing endpoints or refresh endpoints solely to monitor leadership.
 
-## 4. Listener ghi log và metric có ý nghĩa rõ ràng
+## 4. Listener Emitting Clear Logs and Metrics
 
-### 4.1. Các tín hiệu sẽ tạo
+### 4.1. Signals to Emit
 
-Những meter sau là **metric do bài học tự xây dựng**:
+The following meters are **custom metrics constructed for this lesson**:
 
-| Tên Micrometer | Kiểu | Ý nghĩa |
+| Micrometer Name | Type | Meaning |
 | --- | --- | --- |
-| `app.leadership.events` | Counter, tag `event=granted/revoked` | Số callback cục bộ đã xử lý theo từng loại |
-| `app.leadership.is.leader` | Gauge 0/1 | Trạng thái cục bộ được listener ghi nhận |
-| `app.leadership.tenure` | Timer | Thời gian từ grant đến revoke đã quan sát đủ tại cùng tiến trình |
+| `app.leadership.events` | Counter, tag `event=granted/revoked` | Number of local callbacks processed per type |
+| `app.leadership.is.leader` | Gauge 0/1 | Local state recorded by the listener |
+| `app.leadership.tenure` | Timer | Duration from grant to revoke fully observed within the same process |
 
-Counter đếm sự kiện đã nhận, không phải số lần đổi leader duy nhất toàn cluster. Khi JVM khởi động lại, counter trong bộ nhớ bắt đầu lại; nên xem mức tăng hoặc tốc độ theo cửa sổ thời gian thay vì chỉ so sánh giá trị tuyệt đối. [Nguồn: Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html).
+Counters count received events, not unique cluster-wide leader changes. When a JVM restarts, in-memory counters reset; inspect increases or rates over a time window rather than comparing raw absolute totals. [Source: Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html).
 
-Gauge chỉ cho thấy giá trị tại lần lấy mẫu. Nếu leadership đổi nhiều lần giữa hai lần scrape, gauge không giữ lại các trạng thái trung gian. Đối tượng giữ giá trị gauge trong ví dụ được giữ tham chiếu mạnh bằng field của bean. [Nguồn: Micrometer — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html).
+Gauges show only the value at scrape time. If leadership flips multiple times between two scrapes, the gauge does not preserve intermediate states. The object backing the gauge in this example holds a strong reference via a bean field. [Source: Micrometer — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html).
 
-Timer ghi nhận một khoảng thời gian khi `Timer.Sample` được dừng. Nếu tiến trình chết trước revoke, nhiệm kỳ đó không có mẫu hoàn chỉnh trong timer; không mặc định coi đây là số liệu bao phủ mọi nhiệm kỳ. [Nguồn: Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html).
+Timers record a duration when `Timer.Sample` is stopped. If a process dies before revocation, that term has no completed sample in the timer; do not assume this metric covers every term. [Source: Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html).
 
-### 4.2. Mã listener
+### 4.2. Listener Code
 
-Đặt lớp sau trong package được component scan của ứng dụng lab:
+Place the following class in a component-scanned package of the lab application:
 
 ```java
 package com.example.orders;
@@ -272,27 +272,27 @@ public class LeadershipTelemetry {
 }
 ```
 
-Spring Integration cho phép nhận leadership event bằng listener và truy cập role/context. Ví dụ chỉ quan sát sự kiện, không đưa một tác vụ dài vào callback. Không gắn `@Async` vào listener này rồi mặc định thứ tự xử lý vẫn như trước. [Nguồn: Spring Integration 6.5 — Leadership event handling](https://docs.spring.io/spring-integration/reference/6.5/leadership-event-handling.html).
+Spring Integration allows receiving leadership events with listeners and accessing the role/context. This example only observes events and does not put long-running work inside the callback. Do not add `@Async` to this listener and assume processing order remains unchanged. [Source: Spring Integration 6.5 — Leadership event handling](https://docs.spring.io/spring-integration/reference/6.5/leadership-event-handling.html).
 
-Candidate được inject từ cơ chế bầu cử để ghi đúng ID mà triển khai sử dụng. Với autoconfiguration Fabric8 3.3.3 mặc định, ID được tạo từ hostname và role lấy từ cấu hình. Trong lab không tùy biến Pod hostname; khi triển khai khác, không mặc định candidate ID luôn bằng Pod UID. [Nguồn: Fabric8LeaderAutoConfiguration v3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeaderAutoConfiguration.java).
+`Candidate` is injected from the election mechanism to log the exact ID used by the deployment. With default Fabric8 3.3.3 autoconfiguration, the ID is derived from hostname and the role comes from configuration. The lab does not customize Pod hostname; in other deployments, never assume candidate ID always equals Pod UID. [Source: Fabric8LeaderAutoConfiguration v3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeaderAutoConfiguration.java).
 
-### 4.3. Đọc đúng các field và giới hạn
+### 4.3. Reading Fields and Limitations Accurately
 
-- `observer_instance` thay đổi khi bean/tiến trình mới được tạo, giúp phân biệt hai chuỗi đếm sau restart.
-- `sequence` chỉ sắp thứ tự callback trong listener này.
-- `local_term` tăng khi trạng thái cục bộ chuyển từ 0 sang 1. Nó không phải election term toàn cục và không phải fencing token.
-- `state_changed=false` giúp nhận ra callback cùng loại không làm thay đổi trạng thái đã giữ; counter vẫn ghi nhận callback ấy.
-- `event_timestamp_ms` là thời điểm tạo event trong ứng dụng, không phải thời điểm commit khóa đã được xác minh toàn cục.
+- `observer_instance` changes whenever a new bean/process is created, distinguishing two counter sequences across restarts.
+- `sequence` orders callbacks only within this listener.
+- `local_term` increments when local state transitions from 0 to 1. It is not a global election term and not a fencing token.
+- `state_changed=false` helps recognize repeated callbacks of the same kind that do not change held state; the counter still counts that callback.
+- `event_timestamp_ms` is when the event object was created in the application, not a globally verified lock commit timestamp.
 
-Giá trị gauge ban đầu là 0, nghĩa là listener chưa ghi nhận một grant đang có hiệu lực. Nó không chứng minh ứng dụng đã đồng bộ thành công trạng thái cluster. Nếu không thấy event, phải kiểm tra bầu cử có thật sự chạy, listener có được tạo và kết nối API có hoạt động không.
+The initial gauge value is 0, meaning the listener has not yet recorded an active grant. It does not prove the application has successfully synchronized cluster state. If no events appear, verify whether election actually started, whether the listener was created, and whether the API connection works.
 
-Ví dụ này phục vụ một candidate, một role và một bộ điều phối leadership trong application context. Nếu ứng dụng có nhiều initiator cùng role, phải mở rộng khóa nhận diện và lọc event theo nguồn tương ứng; chỉ lọc role là chưa đủ.
+This example serves one candidate, one role, and one leadership coordinator in the application context. If an application has multiple initiators sharing a role, expand identifying keys and filter events by their corresponding source; filtering by role alone is insufficient.
 
-## 5. Chuẩn bị RBAC và Pod cho lab
+## 5. Preparing RBAC and Pods for the Lab
 
-Các manifest dưới đây dành cho namespace lab riêng `leader-lab`. Người học áp dụng chúng bằng tài khoản có quyền chuẩn bị môi trường. Chúng không phải yêu cầu cấp quyền quản trị cluster cho ứng dụng.
+The manifests below target a dedicated `leader-lab` namespace. Learners apply them using an account authorized to set up the environment. They do not require granting cluster-admin permissions to the application.
 
-### 5.1. Tạo trước khóa và cấp quyền trong namespace
+### 5.1. Pre-Create the Lock and Grant Namespace Permissions
 
 ```yaml
 apiVersion: v1
@@ -342,15 +342,15 @@ roleRef:
   name: orders-leader
 ```
 
-Role giới hạn thay đổi vào ConfigMap khóa đã đặt tên, không cấp quyền đọc Secret. Vì `create-config-map=false` và khóa đã có sẵn, ứng dụng không cần quyền create ConfigMap.
+The Role restricts edits to the named lock ConfigMap and grants no Secret read permissions. Because `create-config-map=false` and the lock already exists, the application does not need `create` permission on ConfigMaps.
 
-Khi dùng `resourceNames` cho list/watch, client phải gửi bộ lọc tên phù hợp với yêu cầu RBAC. Nếu một phiên bản client cần thao tác khác, xem API request và lỗi `403` trước khi sửa quyền; không thay ngay bằng wildcard hoặc ClusterRole rộng. [Nguồn: Kubernetes — RBAC authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+When using `resourceNames` for list/watch, the client must send a name filter matching the RBAC rule. If a client version requires another operation, inspect the API request and `403` error before adjusting permissions; never immediately replace it with wildcards or a broad ClusterRole. [Source: Kubernetes — RBAC authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Trong triển khai Fabric8 3.3.3, watcher khóa theo dõi ConfigMap đã đặt tên; watcher readiness theo dõi Pod. Đây là lý do lab cần quyền watch tương ứng. [Fabric8LeaderRecordWatcher](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeaderRecordWatcher.java), [Fabric8PodReadinessWatcher](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8PodReadinessWatcher.java).
+In the Fabric8 3.3.3 implementation, the lock watcher watches the named ConfigMap; the readiness watcher watches Pods. That is why the lab needs the corresponding watch permissions. [Fabric8LeaderRecordWatcher](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeaderRecordWatcher.java), [Fabric8PodReadinessWatcher](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8PodReadinessWatcher.java).
 
-### 5.2. Chạy ba candidate
+### 5.2. Running Three Candidates
 
-Đóng gói ứng dụng có cấu hình và listener ở trên, rồi thay image placeholder bằng image mà cluster pull được:
+Package the application with the configuration and listener above, then replace the placeholder image with an image the cluster can pull:
 
 ```yaml
 apiVersion: apps/v1
@@ -400,17 +400,17 @@ spec:
             failureThreshold: 3
 ```
 
-Đây là lab quan sát, chưa có tác vụ nghiệp vụ gây tác động bên ngoài. Không thêm một scheduler gửi tiền, phát email hoặc ghi dữ liệu thật để thử bầu leader.
+This is an observation lab without business tasks causing external side effects. Do not attach a scheduler that transfers money, sends emails, or writes real data just to test leader election.
 
-**Không biến “không phải leader” thành readiness lỗi.** Với cơ chế của ví dụ, controller chỉ nhận candidate ready và kiểm tra readiness của leader hiện tại. Nếu Pod chỉ ready sau khi được bầu, trong khi nó phải ready mới được bầu, bạn tạo vòng chờ. Follower vẫn có thể ready và phục vụ HTTP; tác vụ chỉ dành cho leader phải được điều khiển riêng. [Nguồn: Fabric8LeadershipController v3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
+**Never turn "not being leader" into a readiness failure.** Under this example's mechanism, the controller accepts only ready candidates and monitors the readiness of the current leader. If a Pod becomes ready only after being elected, while it must be ready to be elected, you create a deadlock. Followers can remain ready and serve HTTP; leader-only work must be gated separately. [Source: Fabric8LeadershipController v3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
 
-Không dùng ConfigMap khóa như nguồn cấu hình nghiệp vụ. Trong các luồng ConfigMap/Secret hoặc Configuration Watcher khác của hệ thống, giữ phạm vi và bộ lọc tách khỏi tài nguyên khóa, để việc bầu cử không bị hiểu nhầm là một thay đổi cấu hình cần refresh ứng dụng.
+Do not use the lock ConfigMap as a business configuration source. In other ConfigMap/Secret or Configuration Watcher flows in your system, keep scopes and filters separate from lock resources so elections are not mistaken for configuration changes requiring an application refresh.
 
-## 6. Thực hành quan sát chuyển giao leader
+## 6. Hands-On: Observing Leader Handoff
 
-### 6.1. Thu mốc ban đầu
+### 6.1. Capture Initial Baseline
 
-Sau khi áp dụng các manifest lab, dùng PowerShell:
+After applying the lab manifests, run in PowerShell:
 
 ```powershell
 kubectl -n leader-lab rollout status deployment/orders-worker
@@ -420,22 +420,22 @@ kubectl -n leader-lab get configmap orders-leaders -o yaml
 $beforeLog = kubectl -n leader-lab logs -l app=orders-worker -c orders-worker --since=10m --tail=-1
 ```
 
-Đọc leader từ dữ liệu khóa của triển khai ví dụ:
+Read the leader from the example implementation's lock data:
 
 ```powershell
 $lockSnapshot = kubectl -n leader-lab get configmap orders-leaders -o json | ConvertFrom-Json
 $oldLeader = $lockSnapshot.data.'leader.id.orders-scheduler'
 
 if ([string]::IsNullOrWhiteSpace($oldLeader)) {
-    throw 'Chưa có leader được ghi nhận; cần chẩn đoán trước khi thử chuyển giao.'
+    throw 'No leader recorded yet; diagnose before testing handoff.'
 }
 
 kubectl -n leader-lab get pod $oldLeader -o custom-columns='NAME:.metadata.name,UID:.metadata.uid,READY:.status.conditions[?(@.type=="Ready")].status'
 ```
 
-Khóa `leader.id.orders-scheduler` được tạo bằng prefix `leader.id.` cộng role trong cơ chế này. Nếu dùng schema khóa khác, phải đọc theo schema thực tế; không hard-code đường dẫn của ví dụ vào mọi triển khai.
+The key `leader.id.orders-scheduler` is built from the `leader.id.` prefix plus role in this mechanism. If using a different lock schema, read according to the actual schema; do not hardcode the example path into every deployment.
 
-Trong terminal riêng, quan sát khóa và Pod:
+In separate terminals, watch the lock and Pods:
 
 ```powershell
 kubectl -n leader-lab get configmap orders-leaders -w
@@ -445,17 +445,17 @@ kubectl -n leader-lab get configmap orders-leaders -w
 kubectl -n leader-lab get pods -l app=orders-worker -w
 ```
 
-Lệnh watch hữu ích để thấy thay đổi từ thời điểm bắt đầu quan sát, không thay thế kho lịch sử lâu dài. Dùng Ctrl+C để dừng khi đã đủ bằng chứng.
+Watch commands are useful for seeing changes from when observation begins, not a substitute for long-term history storage. Press Ctrl+C to stop once you have sufficient evidence.
 
-### 6.2. Kiểm tra metric tại đúng Pod
+### 6.2. Check Metrics on the Exact Pod
 
-Trong một terminal khác, thay tên Pod vào lệnh hoặc gán lại biến `$oldLeader`; biến PowerShell không tự được chia sẻ giữa các terminal:
+In another terminal, substitute the Pod name into the command or reassign `$oldLeader`; PowerShell variables are not automatically shared across terminals:
 
 ```powershell
 kubectl -n leader-lab port-forward pod/$oldLeader 18080:8080
 ```
 
-Giữ port-forward chạy và gọi từ terminal còn lại:
+Keep port-forward running and query from the remaining terminal:
 
 ```powershell
 curl.exe -sS http://127.0.0.1:18080/actuator/info
@@ -463,37 +463,37 @@ curl.exe -sS http://127.0.0.1:18080/actuator/metrics/app.leadership.is.leader
 curl.exe -sS http://127.0.0.1:18080/actuator/prometheus
 ```
 
-Trong phiên bản ví dụ có InfoContributor leader, `info` cung cấp một snapshot về leader ID, role và việc instance hiện tại có phải leader hay không. Nó là dữ liệu chẩn đoán bổ sung, không phải chuỗi lịch sử chuyển giao.
+In the example version with the leader `InfoContributor`, `info` provides a snapshot of the leader ID, role, and whether the current instance is the leader. It is supplementary diagnostic data, not a handoff history stream.
 
-Ở Pod đã nhận grant, gauge mẫu phải bằng 1. Khi kiểm tra follower, mở port-forward trực tiếp tới follower ở cổng local khác; không gọi một Service cân bằng tải rồi mặc định mọi phản hồi đều đến từ cùng instance.
+On the Pod that received the grant, the sample gauge must equal 1. When checking a follower, open a port-forward directly to that follower on another local port; do not call a load-balanced Service and assume all responses come from the same instance.
 
-Spring Boot tự cấu hình registry từ implementation có trên classpath; endpoint Prometheus cần registry tương ứng và phải được expose. Tên meter Micrometer được chuyển theo quy ước của backend. [Nguồn: Spring Boot — Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html).
+Spring Boot auto-configures a registry from the implementation on the classpath; the Prometheus endpoint requires the corresponding registry and must be exposed. Micrometer meter names are converted according to backend conventions. [Source: Spring Boot — Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html).
 
-### 6.3. Gây một lần chuyển giao có kiểm soát
+### 6.3. Trigger a Controlled Handoff
 
-Chỉ thực hiện với Pod thuộc Deployment lab ở trên, sau khi đã lưu mốc leader và log vào biến:
+Perform this only on a Pod belonging to the lab Deployment above, after saving the baseline leader and logs into variables:
 
 ```powershell
 kubectl -n leader-lab delete pod $oldLeader
 kubectl -n leader-lab get pods -l app=orders-worker -w
 ```
 
-Đây là yêu cầu xóa Pod bình thường, không dùng force delete. Deployment sẽ cố duy trì số replica. Candidate thắng tiếp theo có thể là follower còn sống hoặc Pod thay thế đã sẵn sàng; không yêu cầu một Pod cụ thể phải thắng.
+This is a normal Pod deletion request without force delete. The Deployment will maintain the replica count. The next winning candidate can be a surviving follower or a ready replacement Pod; no specific Pod is required to win.
 
-Kỳ vọng quan sát:
+Expected observations:
 
-- Khóa cập nhật sang leader khác khi quá trình bầu cử và readiness hội tụ.
-- Candidate mới ghi `leadership_event=granted`.
-- Candidate cũ có thể ghi `revoked` nếu tiến trình còn đủ điều kiện xử lý và chuyển log ra ngoài.
-- Gauge ở candidate mới chuyển sang 1; dữ liệu của Pod đã mất có thể còn xuất hiện tạm thời trong hệ thống lấy mẫu.
+- The lock updates to another leader once election and readiness converge.
+- The new candidate logs `leadership_event=granted`.
+- The old candidate may log `revoked` if the process still has time to run the handler and flush logs externally.
+- The gauge on the new candidate switches to 1; data from the lost Pod may temporarily remain visible in the scraping system.
 
-Không coi thiếu log revoke ở Pod đang bị xóa là bằng chứng cơ chế bầu cử thất bại. Quá trình kết thúc có thời hạn; khi tiến trình chết đột ngột hoặc không đẩy kịp log, callback cuối có thể không còn quan sát được. [Nguồn: Kubernetes — Pod termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination).
+Do not treat a missing revoke log on the deleted Pod as proof that the election mechanism failed. Termination has a finite grace period; when a process dies abruptly or fails to flush logs in time, the final callback may no longer be observable. [Source: Kubernetes — Pod termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination).
 
-Port-forward tới Pod cũ sẽ ngắt. Sau khi có leader mới, tạo lại port-forward tới đúng Pod đó để xác minh.
+The port-forward to the old Pod will break. Once a new leader is elected, create a new port-forward to that Pod to verify.
 
-### 6.4. Đọc các callback đã thu được
+### 6.4. Reading the Collected Callbacks
 
-Dừng watch khi ổn định, rồi lấy log của các Pod còn tồn tại:
+Stop watches once stable, then collect logs from surviving Pods:
 
 ```powershell
 $afterLog = kubectl -n leader-lab logs -l app=orders-worker -c orders-worker --since=10m --tail=-1
@@ -508,11 +508,11 @@ $events |
     Select-Object '@timestamp',pod_name,pod_uid,candidate_id,leadership_event,role,lock_name,observer_instance,sequence,local_term,state_changed
 ```
 
-Hai cửa sổ log có thể chồng lấn. Cặp `observer_instance + sequence` giúp loại bản ghi trùng do thu lại cùng log trong lab, không phải thuật toán hợp nhất mọi sự kiện phân tán.
+The two log windows may overlap. The pair `observer_instance + sequence` deduplicates records collected twice in the lab, not a general algorithm for ordering arbitrary distributed events.
 
-Không thêm `--prefix=true` hoặc timestamp tiền tố vào lệnh dùng để parse JSON. Dòng không phải JSON được lọc trong ví dụ cho tiện quan sát; pipeline thật cần ghi nhận lỗi parse thay vì bỏ log âm thầm.
+Do not add `--prefix=true` or timestamp prefixes to commands used for JSON parsing. Non-JSON lines are filtered out in this example for convenience; production pipelines must record parse errors rather than silently dropping logs.
 
-Ví dụ một log grant rút gọn:
+Abbreviated example of a grant log:
 
 ```json
 {
@@ -534,33 +534,33 @@ Ví dụ một log grant rút gọn:
 }
 ```
 
-Nếu cần thấy revoke trong khoảng đang xóa Pod, phải stream log trước khi xóa hoặc dùng hệ thống thu log tập trung. Snapshot `beforeLog` không chứa tương lai, còn `afterLog` không truy xuất được log của Pod đã bị xóa chỉ nhờ selector.
+To see a revoke during Pod deletion, stream logs prior to deletion or use a centralized log collector. The `beforeLog` snapshot does not hold the future, and `afterLog` cannot retrieve logs of a deleted Pod via label selector alone.
 
-Khi ghép timeline qua nhiều Pod, timestamp có thể lệch do đồng hồ và độ trễ thu thập. Giữ nguồn event, thứ tự cục bộ và thời điểm quan sát khóa; không ép các đồng hồ thành một thứ tự nhân quả tuyệt đối.
+When stitching a timeline across multiple Pods, timestamps can skew due to clocks and collection latency. Preserve event source, local sequence, and lock observation time; do not force clocks into an absolute causal ordering.
 
-## 7. Dashboard và cảnh báo từ nhiều nguồn
+## 7. Dashboards and Alerts from Multiple Sources
 
-### 7.1. Thu metric từ mọi candidate
+### 7.1. Scrape Metrics from Every Candidate
 
-Giả định nền tảng đã có Prometheus hoặc hệ thống tương đương. Cấu hình discovery/scrape để **mỗi Pod là một target riêng**, với nhãn instance/Pod phân biệt được. Các annotation trên Pod không tự bảo đảm Prometheus sẽ scrape nếu cấu hình discovery không sử dụng chúng.
+Assume the platform already has Prometheus or an equivalent system. Configure discovery/scraping so that **each Pod is an individual target** with distinguishable instance/Pod labels. Pod annotations alone do not guarantee Prometheus will scrape them if the discovery config does not use them.
 
-Không chỉ scrape một URL Service cân bằng tải. Nếu mỗi lần scrape đi vào Pod khác nhau dưới cùng một target, bạn có thể trộn các bộ đếm, bỏ sót follower và hiểu sai gauge. Prometheus hỗ trợ Kubernetes service discovery, nhưng việc lọc target và relabel phải được cấu hình phù hợp với hệ thống. [Nguồn: Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/).
+Never scrape only a load-balanced Service URL. If successive scrapes hit different Pods under one target, you mix counters, miss followers, and misread gauges. Prometheus supports Kubernetes service discovery, though target filtering and relabeling must be configured appropriately for your system. [Source: Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/).
 
-Dashboard nên đặt cạnh nhau:
+Dashboards should place side by side:
 
-| Khung quan sát | Nội dung |
+| Panel | Contents |
 | --- | --- |
-| Leadership | Gauge từng Pod, tổng gauge theo phạm vi bầu cử |
-| Thay đổi | Grant/revoke trong cửa sổ thời gian, timeline log |
-| Hạ tầng | Pod restart, Ready, rollout, CPU và độ trễ GC |
-| API | Lỗi RBAC, timeout, watch reconnect nếu có telemetry tương ứng |
-| Tác vụ | Heartbeat tiến độ, tuổi của lần thành công gần nhất, lỗi và hàng đợi |
+| Leadership | Per-Pod gauge, sum of gauges per election scope |
+| Transitions | Grants/revokes over time window, log timeline |
+| Infrastructure | Pod restarts, Ready state, rollouts, CPU, and GC pauses |
+| API | RBAC errors, timeouts, watch reconnects if instrumented |
+| Task | Progress heartbeat, age of last success, errors, and queue depth |
 
-### 7.2. Truy vấn tham khảo
+### 7.2. Reference Queries
 
-Giả định đã xác minh tên xuất Prometheus từ endpoint và đã có các tag `cluster`, `namespace`, `application`, `role`, `lock` theo cấu hình/meter của bài.
+Assume Prometheus export names have been verified from the endpoint and tags `cluster`, `namespace`, `application`, `role`, and `lock` exist per the lesson's config/meters.
 
-Số instance đang công bố trạng thái leader:
+Number of instances currently reporting leader state:
 
 ```promql
 sum by (cluster, namespace, application, role, lock) (
@@ -572,14 +572,14 @@ sum by (cluster, namespace, application, role, lock) (
 )
 ```
 
-Trong giai đoạn ổn định và đủ dữ liệu, kỳ vọng tổng bằng 1. Tuy nhiên:
+During steady state with complete data, the expected sum is 1. However:
 
-- Tổng bằng 0 cần đối chiếu coverage của scrape và trạng thái khởi động.
-- Tổng lớn hơn 1 là dấu hiệu cần điều tra, không tự nó chứng minh hai tiến trình cùng thực thi tác vụ tại đúng một thời điểm.
-- Không có series là tình huống khác với một series có giá trị 0.
-- Trong chuyển giao, mẫu của leader cũ và mới có thể đến từ thời điểm khác nhau.
+- A sum of 0 requires checking scrape coverage and startup state.
+- A sum greater than 1 warrants investigation, without itself proving two processes executed work at the exact same instant.
+- Missing series differs from an existing series with value 0.
+- During handoffs, samples from the old and new leaders may originate from different scrape timestamps.
 
-Số callback grant ước lượng trong 15 phút:
+Estimated grant callbacks in 15 minutes:
 
 ```promql
 sum by (cluster, namespace, application, role, lock) (
@@ -590,11 +590,11 @@ sum by (cluster, namespace, application, role, lock) (
 )
 ```
 
-`increase` xử lý reset counter và nội suy theo cửa sổ lấy mẫu; kết quả có thể không là số nguyên. Nó không phục hồi được các event xảy ra hoàn toàn ngoài khoảng có mẫu, chẳng hạn một tiến trình khởi động, nhận grant rồi chết trước lần scrape đầu tiên. [Nguồn: Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/).
+`increase` handles counter resets and extrapolates over the sampling window; results may be non-integers. It cannot recover events occurring completely outside sampled intervals, such as a process starting, receiving a grant, and crashing before its first scrape. [Source: Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/).
 
-Đừng cộng granted và revoked rồi gọi kết quả là “số lần đổi leader”. Một chuyển giao bình thường có thể tạo cả hai; một sự cố chết đột ngột lại có thể thiếu revoke.
+Do not add granted and revoked together and call the total "number of leader changes." A normal handoff can emit both; an abrupt crash can lack a revoke.
 
-Để phát hiện mất toàn bộ tín hiệu cho một phạm vi đã biết:
+Detecting total loss of signal for a known scope:
 
 ```promql
 absent_over_time(
@@ -608,31 +608,31 @@ absent_over_time(
 )
 ```
 
-Năm phút là cửa sổ minh họa. Cần kết hợp `up`, số target mong đợi và inventory workload để phát hiện thiếu một phần candidate, vì vẫn còn một series không đồng nghĩa đã thu đủ ba Pod.
+Five minutes is an illustrative window. Combine `up`, expected target count, and workload inventory to detect missing subsets of candidates, because one remaining series does not mean all three Pods are being scraped.
 
-### 7.3. Chọn cảnh báo theo tác động
+### 7.3. Choosing Alerts by Impact
 
-| Tình huống | Điều kiện điều tra | Bằng chứng bổ sung |
+| Scenario | Investigation Condition | Additional Evidence |
 | --- | --- | --- |
-| Không có leader kéo dài | Tổng gauge bằng 0 qua nhiều lần scrape, coverage đủ | Khóa, RBAC, Ready và việc leader election có bật không |
-| Nhiều instance cùng tự nhận leader | Tổng gauge lớn hơn 1 kéo dài | ID candidate, khóa/role thực tế, độ mới của mẫu, log tác vụ |
-| Đổi leader liên tục | Grant tăng nhanh hơn mức bình thường của workload | Rollout, readiness flapping, restart, lỗi API |
-| Có leader nhưng không có tiến độ | Gauge ổn định nhưng heartbeat/success age xấu | Deadlock, downstream, backlog và kết quả tác vụ |
-| Mất tín hiệu | Target hoặc metric thiếu | Discovery/scrape, kết nối mạng và Pod đã bị thay thế |
+| Prolonged absence of leader | Sum of gauges is 0 across multiple scrapes with adequate coverage | Lock, RBAC, Ready state, and whether leader election is enabled |
+| Multiple instances claiming leader | Sum of gauges stays above 1 | Candidate IDs, actual lock/role, sample freshness, task logs |
+| Frequent leader churn | Grants rise faster than normal for workload | Rollouts, readiness flapping, restarts, API errors |
+| Leader exists without progress | Stable gauge yet heartbeat/success age degrades | Deadlocks, downstream errors, backlog, and task outcomes |
+| Signal loss | Target or metric missing | Discovery/scrape, network connectivity, and replaced Pods |
 
-Không chọn ngưỡng “quá nhiều lần” giống nhau cho mọi dịch vụ. Một rollout có kế hoạch và một tác vụ thanh toán ít được phép gián đoạn cần mức nhạy khác nhau.
+Do not pick the same "too many transitions" threshold for every service. A planned rollout and a payment job with strict continuity requirements need different sensitivity.
 
-## 8. Điều tra nguyên nhân thay đổi leader
+## 8. Investigating Causes of Leader Changes
 
-Bắt đầu từ cùng cluster/namespace/lock/role, sau đó đối chiếu các mốc quanh lần chuyển giao:
+Start from the same cluster/namespace/lock/role, then cross-check milestones around the handoff:
 
-1. Event cấp/mất vai trò ở ứng dụng.
-2. Thay đổi khóa và Pod Ready.
-3. Rollout, eviction, restart hoặc thay thế Pod.
-4. Lỗi API, RBAC hoặc kết nối watch.
-5. Tác vụ leader có ngừng/khởi động và đạt tiến độ hay không.
+1. Role grant/revocation events in the application.
+2. Lock changes and Pod Ready status.
+3. Rollouts, evictions, restarts, or Pod replacements.
+4. API, RBAC, or watch connection errors.
+5. Whether the leader task stopped/started and made progress.
 
-Ví dụ kiểm tra quyền bằng tài khoản người học có quyền impersonate:
+Example permission checks using a learner account authorized to impersonate:
 
 ```powershell
 kubectl auth can-i get configmap/orders-leaders -n leader-lab --as=system:serviceaccount:leader-lab:orders-leader
@@ -643,40 +643,39 @@ kubectl -n leader-lab describe deployment orders-worker
 kubectl -n leader-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu tài khoản người học không được impersonate, lệnh kiểm tra có thể bị từ chối dù service account ứng dụng có quyền đúng. Khi đó xem lỗi request thực tế hoặc nhờ người quản lý namespace xác minh.
+If the learner account lacks impersonation rights, check commands may be denied even when the application's service account has proper permissions. In that case inspect actual request errors or ask the namespace administrator to verify.
 
-`OnFailedToAcquireMutexEvent` có thể hữu ích khi bật xuất sự kiện lỗi theo cơ chế tương ứng, nhưng “mất tranh chấp” không đồng nghĩa “leader đã đổi”. Thống kê lỗi giành khóa nên tách khỏi granted/revoked để tránh đếm sai. Spring Integration mô tả nhóm sự kiện này cùng API leadership. [Nguồn: AbstractLeaderEvent](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/AbstractLeaderEvent.html).
+`OnFailedToAcquireMutexEvent` can be useful when error event publishing is enabled for the corresponding mechanism, yet "losing contention" does not mean "the leader changed." Keep lock acquisition failure metrics separate from granted/revoked counts to avoid miscounting. Spring Integration documents this event family alongside the leadership API. [Source: AbstractLeaderEvent](https://docs.spring.io/spring-integration/api/org/springframework/integration/leader/event/AbstractLeaderEvent.html).
 
-Nếu follower không được bầu, đừng tự hạ readiness hoặc tăng restart liên tục để “ép” thắng. Trước hết kiểm tra role/khóa có thống nhất, leader hiện tại còn ready, callback có bị chặn và client có gọi đúng namespace không.
+If a follower is not elected, never artificially drop readiness or trigger restarts to "force" it to win. First verify whether role/lock match, whether the current leader is still ready, whether callbacks are blocked, and whether the client targets the right namespace.
 
-## 9. Quan sát leadership không thay thế an toàn tác vụ
+## 9. Observing Leadership Does Not Replace Task Safety
 
-Log grant chỉ cho biết listener đã nhận tín hiệu. Cần phân biệt thêm các mốc nghiệp vụ:
+A grant log only shows the listener received the signal. Also distinguish business milestones:
 
-- `leader-work-starting`: bắt đầu chuẩn bị công việc.
-- `leader-work-ready`: công việc đã đủ điều kiện thực thi.
-- `leader-work-stop-requested`: đã yêu cầu dừng sau revoke.
-- `leader-work-stopped`: đã xác nhận dừng hoặc ghi nhận công việc còn dang dở.
-- Heartbeat tiến độ và kết quả thành công cuối cùng.
+- `leader-work-starting`: beginning work preparation.
+- `leader-work-ready`: work prerequisites satisfied.
+- `leader-work-stop-requested`: stop requested after revocation.
+- `leader-work-stopped`: stop confirmed or residual in-flight work recorded.
+- Progress heartbeats and final success outcomes.
 
-Khi revoke, một request gửi xuống hệ thống ngoài có thể vẫn đang chạy. Việc kiểm tra một cờ `isLeader` trước khi gọi không loại bỏ khoảng đua giữa kiểm tra và hành động. Nếu tác vụ không được phép thực hiện trùng, cần thiết kế idempotency, ràng buộc dữ liệu hoặc fencing được hệ thống nhận ghi kiểm tra.
+Upon revocation, an outbound request to an external system may still be in flight. Checking an `isLeader` flag prior to calling does not eliminate the check-then-act race window. If the task must never run twice concurrently, design idempotency, data constraints, or fencing verified by the destination write system.
 
-`local_term`, resourceVersion của ConfigMap và số thứ tự log trong bài không tự trở thành fencing token hợp lệ. Không đưa chúng vào quyết định từ chối/cho phép ghi ở hệ thống ngoài nếu chưa có giao thức tương ứng.
+`local_term`, the ConfigMap's `resourceVersion`, and log sequence numbers in this lesson do not automatically serve as valid fencing tokens. Do not feed them into external write allow/deny decisions without a proper fencing protocol.
 
-Tương tự, DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher giải quyết các nhu cầu khác. Không thêm leader election chỉ vì ứng dụng đang dùng các tính năng ấy; chỉ sử dụng khi công việc thực sự cần một vai trò phối hợp và đã xác định cách dừng, phục hồi, quan sát tác vụ.
+Similarly, `DiscoveryClient`, Spring Cloud LoadBalancer, and Configuration Watcher solve different problems. Do not add leader election just because an application uses those features; use it only when work genuinely requires a single coordinated role and you have defined how to stop, recover, and observe the task.
 
-## 10. Tiêu chí hoàn thành
+## 10. Completion Criteria
 
-Bạn hoàn thành bài thực hành khi có thể chỉ ra:
+You have completed the lab when you can point to:
 
-1. Phiên bản/cơ chế leader election, loại khóa, role và API sự kiện đang sử dụng.
-2. Một grant ban đầu khớp candidate ID và Pod identity.
-3. Một lần chuyển giao có bằng chứng từ khóa, log ứng dụng và trạng thái Pod.
-4. Lý do có thể thiếu revoke khi Pod bị chấm dứt.
-5. Ý nghĩa chính xác của counter callback, gauge cục bộ và timer nhiệm kỳ hoàn chỉnh.
-6. Cách phân biệt không có leader với không thu được metric.
-7. Readiness độc lập với vai trò follower/leader trong lab.
-8. Giới hạn của thứ tự log cục bộ và lý do quan sát leadership chưa bảo đảm tác vụ chỉ thực hiện một lần.
+1. The leader election version/mechanism, lock kind, role, and event API in use.
+2. An initial grant matching candidate ID and Pod identity.
+3. A handoff backed by evidence from the lock, application logs, and Pod status.
+4. Why a revoke log may be missing when a Pod is terminated.
+5. The exact meaning of the callback counter, local gauge, and completed-tenure timer.
+6. How to distinguish having no leader from failing to collect metrics.
+7. Why readiness remains independent of follower/leader role in the lab.
+8. The limits of local log ordering and why observing leadership does not guarantee single execution of work.
 
-Một hệ thống theo dõi hữu ích không chỉ thông báo “leader đã đổi”. Nó giúp xác định phạm vi bầu cử, instance liên quan, độ tin cậy của bằng chứng và tác động thực tế lên công việc.
-
+A useful tracking system does more than announce "leader changed." It identifies election scope, involved instances, evidence reliability, and the actual impact on work.

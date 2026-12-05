@@ -1,17 +1,17 @@
-# Cấp phát tài nguyên dùng chung và tài nguyên dành riêng
+# Provisioning Shared vs. Dedicated Resources
 
-## 1. Hai cách tổ chức tài nguyên khi provisioning
+## 1. Two Ways to Organize Resources During Provisioning
 
-Provisioning là quá trình service broker tiếp nhận yêu cầu từ nền tảng, cấp một service instance và chuẩn bị tài nguyên để consumer sử dụng. Với cùng một loại dịch vụ, broker có thể triển khai tài nguyên trên hạ tầng dùng chung hoặc cấp một tài nguyên dành riêng cho từng instance.
+Provisioning is the process where a service broker receives a request from the platform, allocates a service instance, and prepares resources for the consumer to use. For the same kind of service, the broker can deploy resources on shared infrastructure or allocate a dedicated resource per instance.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, Spring Cloud Open Service Broker cung cấp hợp đồng và các thành phần tích hợp với Open Service Broker API (OSB API). API xác định cách nền tảng yêu cầu tạo instance; broker quyết định instance đó được ánh xạ tới tài nguyên vật lý hoặc logic nào, cách cô lập tenant và cách thu hồi tài nguyên khi deprovision.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, Spring Cloud Open Service Broker provides the contracts and integration components for the Open Service Broker API (OSB API). The API defines how the platform requests instance creation; the broker decides which physical or logical resource that instance maps to, how tenants are isolated, and how resources are reclaimed on deprovision.
 
-Hai mô hình phổ biến:
+Two common models:
 
-- **Shared resource:** nhiều service instance cùng sử dụng một hạ tầng hoặc pool tài nguyên nền. Broker tạo một phân vùng logic riêng cho mỗi instance, ví dụ database/schema, bucket prefix, queue hoặc namespace con.
-- **Dedicated resource:** mỗi service instance được cấp một tài nguyên riêng, ví dụ một database server, một cluster, một storage volume hoặc một deployment độc lập.
+- **Shared resource:** multiple service instances share an underlying infrastructure or resource pool. The broker creates a separate logical partition for each instance, such as a database/schema, bucket prefix, queue, or sub-namespace.
+- **Dedicated resource:** each service instance receives its own dedicated resource, such as a dedicated database server, cluster, storage volume, or standalone deployment.
 
-Điểm cần phân biệt là shared không có nghĩa mọi tenant dùng chung một danh tính hoặc truy cập trực tiếp cùng dữ liệu. Một nền tảng có thể được chia sẻ nhưng mỗi instance vẫn có database, schema, credential và giới hạn riêng. Tương tự, dedicated mô tả mức tài nguyên được dành riêng; nó không tự động bảo đảm an toàn nếu broker cấu hình quyền truy cập sai.
+The distinction to keep in mind is that shared does not mean all tenants share a single identity or directly access the same data. A platform may be shared while each instance still has its own database, schema, credentials, and limits. Similarly, dedicated describes the level of resource exclusivity; it does not automatically guarantee security if the broker misconfigures access permissions.
 
 ```mermaid
 flowchart TB
@@ -33,37 +33,37 @@ flowchart TB
     InstanceC --> Dedicated
 ```
 
-Sơ đồ minh họa hai chiến lược có thể chọn: Instance A và B nhận allocation logic trên pool dùng chung, còn Instance C nhận một tài nguyên riêng. Mỗi instance được ánh xạ theo một chiến lược provisioning đã xác định cho plan của nó.
+The diagram illustrates two selectable strategies: Instances A and B receive logical allocations on a shared pool, while Instance C receives a dedicated resource. Each instance is mapped according to the provisioning strategy defined for its plan.
 
-## 2. So sánh shared resource và dedicated resource
+## 2. Comparing Shared Resources and Dedicated Resources
 
-| Tiêu chí | Shared resource | Dedicated resource |
+| Criterion | Shared resource | Dedicated resource |
 |---|---|---|
-| Cách cấp phát | Tạo phân vùng hoặc allocation trên pool có sẵn. | Tạo hoặc dành riêng một tài nguyên cho instance. |
-| Thời gian provisioning | Thường nhanh nếu pool đã sẵn sàng. | Thường lâu hơn do phải tạo, cấu hình và chờ tài nguyên hoạt động. |
-| Chi phí | Tận dụng tài nguyên tốt, chi phí trên mỗi instance thấp hơn. | Chi phí cao hơn do dành riêng dung lượng hoặc compute. |
-| Mật độ tenant | Nhiều instance dùng chung nền tảng. | Mỗi instance có phạm vi tài nguyên riêng. |
-| Cô lập | Phụ thuộc phân vùng logic, quyền và giới hạn tài nguyên. | Có thể cô lập mạnh hơn ở cấp hạ tầng, nhưng vẫn cần cấu hình mạng và IAM đúng. |
-| Khả năng mở rộng | Phải quản lý sức chứa và tranh chấp tài nguyên trong pool. | Mở rộng bằng cách tạo hoặc tăng tài nguyên riêng; có thể tốn thời gian và quota. |
-| Sự cố | Sự cố pool có thể ảnh hưởng nhiều instance. | Sự cố thường giới hạn hơn, tùy dependency dùng chung bên dưới. |
-| Deprovision | Xóa allocation của instance; giữ pool nếu còn tenant sử dụng. | Thu hồi tài nguyên riêng và xử lý dữ liệu, snapshot, backup liên quan. |
+| Allocation method | Create a partition or allocation from an existing pool. | Create or dedicate a standalone resource for the instance. |
+| Provisioning time | Usually fast if the pool is already ready. | Usually longer because the resource must be created, configured, and awaited. |
+| Cost | Efficient resource utilization, lower cost per instance. | Higher cost due to dedicated capacity or compute. |
+| Tenant density | Many instances share the underlying platform. | Each instance has its own resource scope. |
+| Isolation | Depends on logical partitioning, permissions, and resource limits. | Stronger infrastructure-level isolation possible, though proper network and IAM config are still required. |
+| Scalability | Must manage capacity and resource contention within the pool. | Scales by creating or resizing dedicated resources; can consume time and quota. |
+| Failure blast radius | Pool outages can affect multiple instances. | Outages are generally more contained, depending on shared dependencies underneath. |
+| Deprovision | Delete the instance's allocation; keep the pool while other tenants still use it. | Reclaim the dedicated resource and handle associated data, snapshots, and backups. |
 
-Không có mô hình nào luôn tốt hơn. Broker nên chọn theo đặc tính workload, yêu cầu cách ly, SLA, chi phí, thời gian cấp phát, khả năng phục hồi và giới hạn của nhà cung cấp hạ tầng.
+Neither model is universally better. The broker should choose based on workload characteristics, isolation requirements, SLA, cost, provisioning time, recoverability, and infrastructure provider limits.
 
-## 3. Chọn chiến lược theo service plan
+## 3. Selecting a Strategy by Service Plan
 
-Service plan mô tả cấp dịch vụ mà consumer chọn. Broker có thể ánh xạ từng plan sang chiến lược provisioning khác nhau. Ví dụ:
+A service plan describes the service tier chosen by the consumer. The broker can map each plan to a different provisioning strategy. For example:
 
-| Service plan | Chiến lược | Cách cấp phát minh họa |
+| Service plan | Strategy | Illustrative allocation method |
 |---|---|---|
-| `starter` | Shared | Tạo database hoặc schema riêng trong shared database cluster. |
-| `standard` | Shared có quota cao hơn | Dùng pool có dung lượng lớn hơn, giới hạn connection và storage riêng. |
-| `isolated` | Dedicated | Tạo database server hoặc instance riêng cho consumer. |
-| `high-availability` | Dedicated hoặc nhóm tài nguyên riêng | Cấp tài nguyên có replica, backup và chính sách failover. |
+| `starter` | Shared | Create a separate database or schema inside a shared database cluster. |
+| `standard` | Shared with higher quota | Use a higher-capacity pool with dedicated connection and storage limits. |
+| `isolated` | Dedicated | Create a dedicated database server or instance for the consumer. |
+| `high-availability` | Dedicated or dedicated resource group | Provision resources with replicas, backups, and failover policies. |
 
-OSB API không bắt buộc phải có trường chuẩn tên `resource_mode` để phân biệt shared và dedicated. Đây là quyết định nội bộ của broker, thường được lưu trong cấu hình plan, registry hoặc metadata riêng. Broker có thể công bố mô tả và đặc tính plan qua catalog, nhưng không nên giả định nền tảng sẽ hiểu một trường tùy chỉnh không thuộc hợp đồng.
+The OSB API does not mandate a standard field named `resource_mode` to distinguish shared from dedicated. This is an internal broker decision, usually stored in plan configuration, a registry, or private metadata. The broker can publish plan descriptions and characteristics through the catalog, but should not assume the platform will understand a custom field outside the contract.
 
-Ví dụ cấu hình nội bộ:
+Example internal configuration:
 
 ```yaml
 plans:
@@ -78,36 +78,36 @@ plans:
     backupPolicy: daily
 ```
 
-Đây là cấu hình minh họa cho ứng dụng broker, không phải định dạng catalog OSB bắt buộc. Request provisioning gửi `service_id` và `plan_id`; broker tra cấu hình tin cậy theo hai ID này để chọn chiến lược. Không nên cho client tự gửi `resourceMode=DEDICATED` trong `parameters` rồi tự nâng cấp tài nguyên vượt khỏi plan mà họ đã chọn.
+This is an illustrative configuration for the broker application, not a mandatory OSB catalog format. The provision request sends `service_id` and `plan_id`; the broker looks up trusted configuration by those two IDs to select the strategy. Never allow a client to send `resourceMode=DEDICATED` in `parameters` and self-upgrade resources beyond the plan they selected.
 
-### 3.1. Các yếu tố quyết định
+### 3.1. Decision Factors
 
-Trước khi chọn shared hay dedicated, hãy trả lời các câu hỏi sau:
+Before choosing shared or dedicated, answer the following questions:
 
-1. Dữ liệu có yêu cầu cách ly vật lý hoặc tuân thủ chính sách đặc thù không?
-2. Workload có ổn định và dự đoán được về CPU, RAM, IOPS, connection hoặc throughput không?
-3. Hạ tầng có hỗ trợ tạo phân vùng logic an toàn và áp dụng quota theo tenant không?
-4. Pool dùng chung có đủ capacity trong giờ cao điểm và khi một node gặp sự cố không?
-5. Thời gian provisioning tối đa mà nền tảng chấp nhận là bao lâu?
-6. Chi phí dành riêng tài nguyên có phù hợp với giá và quota của plan không?
-7. Khi deprovision, dữ liệu cần xóa, lưu trữ, export hay giữ lại theo retention policy nào?
+1. Does the data require physical isolation or specific compliance policies?
+2. Is the workload stable and predictable in CPU, RAM, IOPS, connections, or throughput?
+3. Does the infrastructure support safe logical partitioning and per-tenant quota enforcement?
+4. Does the shared pool have enough capacity during peak hours and during a node failure?
+5. What is the maximum provisioning duration acceptable to the platform?
+6. Does the cost of dedicating resources align with the plan's pricing and quota?
+7. On deprovision, under what retention policy should data be deleted, archived, exported, or retained?
 
-Broker có thể dùng shared cho plan cơ bản và dedicated cho plan cao cấp. Cũng có thể dùng shared cho phần control plane nhưng dedicated cho data plane. Cần mô tả rõ ranh giới: thành phần nào dùng chung, thành phần nào dành riêng và cơ chế cách ly áp dụng ở đâu.
+The broker can use shared for entry plans and dedicated for premium plans. It can also use shared for the control plane while dedicating the data plane. Boundaries must be clearly defined: which components are shared, which are dedicated, and where isolation mechanisms apply.
 
-## 4. Mô hình dữ liệu quản lý allocation
+## 4. Data Model for Managing Allocations
 
-Broker cần phân biệt service instance trong OSB với tài nguyên hạ tầng thật. Một instance có định danh do nền tảng cung cấp; tài nguyên vật lý hoặc logic có ID do provider tạo. Giữa chúng cần có bản ghi liên kết để broker có thể update, deprovision và đối soát.
+The broker must distinguish the OSB service instance from the actual infrastructure resource. An instance has a platform-provided identifier; the physical or logical resource has a provider-generated ID. Between them, a linking record is needed so the broker can update, deprovision, and reconcile.
 
-Một mô hình lưu trữ minh họa:
+An illustrative storage model:
 
 ```text
 service_instance
-  instance_id            -- ID từ path OSB
+  instance_id            -- ID from the OSB path
   service_id
   plan_id
-  consumer_context       -- organization, space, app hoặc tenant
+  consumer_context       -- organization, space, app, or tenant
   state                  -- PROVISIONING, ACTIVE, DEPROVISIONING...
-  resource_mode          -- SHARED hoặc DEDICATED (nội bộ)
+  resource_mode          -- SHARED or DEDICATED (internal)
   allocation_id
   created_at
   updated_at
@@ -116,9 +116,9 @@ resource_allocation
   allocation_id
   instance_id
   provider_type
-  provider_resource_id   -- ID database/schema/volume/cluster ở provider
-  pool_id                -- có giá trị với shared allocation
-  quota                  -- giới hạn được cấp cho instance
+  provider_resource_id   -- database/schema/volume/cluster ID at the provider
+  pool_id                -- populated for shared allocations
+  quota                  -- limits assigned to the instance
   state
   created_at
   released_at
@@ -140,13 +140,13 @@ broker_operation
   completed_at
 ```
 
-Đây là schema khái niệm, không phải schema được OSB API quy định. Trong database thực tế, cần có foreign key, unique constraint, chỉ mục và chiến lược lưu trữ phù hợp. `instance_id` cần duy nhất trong phạm vi broker; một instance không được có hai allocation đang hoạt động ngoài ý muốn. Với shared pool, thao tác reserve capacity phải được bảo vệ bởi transaction hoặc cơ chế đồng bộ tương đương để hai request đồng thời không cấp vượt quota.
+This is a conceptual schema, not an OSB API-mandated schema. In an actual database, include foreign keys, unique constraints, indexes, and an appropriate retention strategy. `instance_id` must be unique within the broker's scope; one instance must not unintentionally have two active allocations. For shared pools, capacity reservation must be protected by a transaction or equivalent synchronization mechanism so two concurrent requests do not over-allocate quota.
 
-Không nên lưu password hoặc token trong các trường `consumer_context`, `quota` hay log operation. Credential cần được lưu trong secret manager hoặc kho được mã hóa; database broker chỉ lưu tham chiếu nếu có thể.
+Do not store passwords or tokens in `consumer_context`, `quota`, or operation logs. Credentials must be stored in a secret manager or encrypted store; the broker database should store only references when possible.
 
-## 5. Luồng provisioning tổng quát
+## 5. General Provisioning Flow
 
-Khi nền tảng gửi `PUT /v2/service_instances/{instance_id}`, broker cần xử lý cả hợp đồng OSB lẫn chiến lược tài nguyên nội bộ.
+When the platform sends `PUT /v2/service_instances/{instance_id}`, the broker must handle both the OSB contract and the internal resource strategy.
 
 ```mermaid
 sequenceDiagram
@@ -180,27 +180,27 @@ sequenceDiagram
     end
 ```
 
-Một quy trình đồng bộ hoặc bất đồng bộ nên có các bước logic sau:
+A synchronous or asynchronous workflow should follow these logical steps:
 
-1. **Xác thực request:** kiểm tra broker client, phiên bản OSB API, path ID và body.
-2. **Kiểm tra service/plan:** xác nhận `service_id` và `plan_id` tồn tại, plan còn được cung cấp và request có đủ tham số bắt buộc.
-3. **Xác định consumer:** đọc organization, space, app hoặc context do nền tảng gửi; xác thực dữ liệu theo chính sách tenant.
-4. **Kiểm tra idempotency:** tìm instance hoặc operation đã được tạo cho `instance_id` này.
-5. **Ghi nhận ý định:** lưu instance ở trạng thái `PROVISIONING` và operation trước khi thực hiện tác động bên ngoài.
-6. **Chọn strategy:** dựa trên cấu hình plan tin cậy, chọn shared hoặc dedicated.
-7. **Cấp phát:** reserve capacity và tạo logical allocation, hoặc tạo tài nguyên dedicated.
-8. **Lưu liên kết:** lưu provider resource ID, allocation ID, quota và trạng thái.
-9. **Hoàn tất:** chuyển instance sang `ACTIVE`, đánh dấu operation thành công và trả response theo OSB API.
+1. **Validate the request:** check the broker client, OSB API version, path ID, and body.
+2. **Check service/plan:** confirm `service_id` and `plan_id` exist, the plan is still offered, and the request contains all required parameters.
+3. **Identify the consumer:** read organization, space, app, or context sent by the platform; validate data against tenant policy.
+4. **Check idempotency:** look up any instance or operation already created for this `instance_id`.
+5. **Record intent:** persist the instance in `PROVISIONING` state and the operation before performing external side effects.
+6. **Select strategy:** based on trusted plan configuration, choose shared or dedicated.
+7. **Allocate:** reserve capacity and create a logical allocation, or create a dedicated resource.
+8. **Save binding link:** save the provider resource ID, allocation ID, quota, and state.
+9. **Complete:** transition the instance to `ACTIVE`, mark the operation succeeded, and return a response per the OSB API.
 
-Nếu tài nguyên chưa sẵn sàng ngay, broker có thể dùng xử lý bất đồng bộ khi request cho phép. Không trả `201 Created` khi tài nguyên chưa đáp ứng điều kiện sẵn sàng mà service đã cam kết.
+If the resource is not ready immediately, the broker can use asynchronous processing when the request permits it. Do not return `201 Created` before the resource meets the readiness criteria promised by the service.
 
-## 6. Cấp phát shared resource
+## 6. Provisioning Shared Resources
 
-Với shared resource, broker quản lý một pool hạ tầng và tạo allocation logic riêng cho từng service instance. Pool có thể là một database cluster, Redis cluster, object storage account, Kubernetes cluster hoặc một cụm message broker.
+With shared resources, the broker manages an infrastructure pool and creates a separate logical allocation for each service instance. A pool can be a database cluster, Redis cluster, object storage account, Kubernetes cluster, or message broker cluster.
 
-### 6.1. Tạo phân vùng logic
+### 6.1. Creating Logical Partitions
 
-Ví dụ với shared PostgreSQL cluster, mỗi instance có thể nhận một database riêng hoặc schema riêng. Broker tạo role và credential riêng cho allocation đó, sau đó gán quyền chỉ trên database/schema tương ứng. Một instance không được dùng credential có quyền quản trị toàn cluster.
+For example, with a shared PostgreSQL cluster, each instance can receive its own database or schema. The broker creates a dedicated role and credentials for that allocation, then grants permissions solely on the corresponding database/schema. An instance must never use credentials with cluster-wide admin privileges.
 
 ```mermaid
 flowchart TB
@@ -219,54 +219,54 @@ flowchart TB
     C --> DBC
 ```
 
-Các kiểu phân vùng khác cũng có thể áp dụng:
+Other partitioning patterns also apply:
 
-- Object storage: bucket riêng cho mỗi instance hoặc prefix có policy giới hạn truy cập.
-- Message broker: virtual host, namespace, queue hoặc topic riêng với ACL riêng.
-- Redis: database index hoặc key prefix chỉ là phân tách logic; cần đánh giá kỹ giới hạn bảo mật của provider trước khi dùng cho tenant không tin cậy.
-- Kubernetes: namespace riêng cho mỗi instance trong một cluster dùng chung, kèm ResourceQuota, NetworkPolicy, ServiceAccount và RBAC.
+- Object storage: a separate bucket per instance or a prefix with access-restricting policies.
+- Message broker: a dedicated virtual host, namespace, queue, or topic with dedicated ACLs.
+- Redis: database indexes or key prefixes provide only logical separation; carefully evaluate provider security boundaries before using them for untrusted tenants.
+- Kubernetes: a separate namespace per instance in a shared cluster, paired with `ResourceQuota`, `NetworkPolicy`, `ServiceAccount`, and RBAC.
 
-Chỉ dùng prefix hoặc tên quy ước không tự tạo ra ranh giới bảo mật. Broker phải cấu hình ACL, credential, network policy và quota ở hệ thống đích để tenant không thể truy cập allocation của tenant khác.
+Merely using prefixes or naming conventions does not create a security boundary by itself. The broker must configure ACLs, credentials, network policies, and quotas on the target system so a tenant cannot access another tenant's allocation.
 
-### 6.2. Quản lý capacity và quota
+### 6.2. Managing Capacity and Quotas
 
-Shared pool có giới hạn tổng dung lượng. Broker cần theo dõi capacity đã dùng, capacity đã reserve và capacity còn trống. Khi nhận request mới, việc kiểm tra và reserve phải diễn ra nguyên tử hoặc được điều phối bằng lock phù hợp.
+A shared pool has a total capacity limit. The broker must track used capacity, reserved capacity, and available capacity. When a new request arrives, checking and reserving must happen atomically or be coordinated with an appropriate lock.
 
-Ví dụ, pool có giới hạn 1.000 connection. Nếu hai request đồng thời đều đọc thấy còn 100 connection rồi cùng reserve 80, tổng reservation sẽ vượt capacity. Cách xử lý đúng là thực hiện cập nhật có điều kiện trong transaction, dùng optimistic locking/version hoặc một cơ chế reservation có tính nguyên tử.
+For example, a pool has a limit of 1,000 connections. If two concurrent requests both read 100 connections remaining and both reserve 80, total reservations will exceed capacity. The right approach is a conditional update inside a transaction, optimistic locking/versioning, or an atomic reservation mechanism.
 
-Quota có thể được đặt ở nhiều cấp:
+Quotas can be enforced at multiple levels:
 
-- **Per instance:** số connection, storage, queue, request hoặc CPU mà instance được sử dụng.
-- **Per tenant:** tổng tài nguyên mà organization, space hoặc tenant được phép tiêu thụ.
-- **Per pool:** tổng tài nguyên mà provider có thể cung cấp an toàn.
-- **Global:** giới hạn vận hành để bảo vệ toàn bộ broker và hạ tầng.
+- **Per instance:** connections, storage, queues, requests, or CPU the instance is allowed to consume.
+- **Per tenant:** total resources an organization, space, or tenant may consume.
+- **Per pool:** total resources the provider can safely supply.
+- **Global:** operational limits protecting the entire broker and infrastructure.
 
-Broker cần kiểm tra cả quota riêng và capacity tổng. Một plan có thể cho phép 20 connection mỗi instance, nhưng nếu pool đã gần hết capacity thì broker phải từ chối hoặc đưa request vào hàng đợi theo chính sách, thay vì cấp vượt giới hạn.
+The broker must check both per-instance quotas and total pool capacity. A plan may permit 20 connections per instance, but if the pool is nearly out of capacity, the broker must reject or queue the request per policy rather than over-allocating.
 
-### 6.3. Deprovision shared allocation
+### 6.3. Deprovisioning a Shared Allocation
 
-Khi deprovision một instance dùng shared resource, broker thu hồi đúng allocation của instance: xóa database/schema, role, bucket, queue, namespace hoặc ACL liên quan; giải phóng reservation; cập nhật allocation thành `RELEASED`.
+When deprovisioning an instance using a shared resource, the broker reclaims only that instance's allocation: deleting the associated database/schema, role, bucket, queue, namespace, or ACL; releasing the reservation; and updating the allocation to `RELEASED`.
 
-Broker không được xóa pool hoặc cluster dùng chung khi chỉ một instance bị deprovision. Pool chỉ được thu hồi bởi quy trình quản trị riêng khi không còn allocation và không còn dependency cần thiết. Đây là khác biệt quan trọng nhất giữa xóa một tenant allocation và xóa nền tảng shared.
+The broker must not delete the shared pool or cluster when only one instance is deprovisioned. A pool is reclaimed only by a separate administrative workflow when no allocations or required dependencies remain. This is the most important difference between deleting a tenant allocation and deleting the shared platform.
 
-## 7. Cấp phát dedicated resource
+## 7. Provisioning Dedicated Resources
 
-Với dedicated resource, mỗi instance nhận một tài nguyên được dành riêng. Ví dụ, broker tạo một database server riêng, một managed database instance, một volume riêng hoặc một Kubernetes deployment có node pool riêng theo yêu cầu.
+With dedicated resources, each instance receives a resource reserved exclusively for it. For example, the broker creates a separate database server, a managed database instance, a separate volume, or a Kubernetes deployment with its own node pool as requested.
 
-Luồng dedicated thường gồm:
+A dedicated flow typically includes:
 
-1. Kiểm tra quota và khả năng cấp phát của provider.
-2. Tạo tài nguyên với tên/tag có thể liên kết về `instance_id`.
-3. Cấu hình network, encryption, backup, monitoring và IAM.
-4. Chờ provider báo tài nguyên đạt trạng thái sẵn sàng.
-5. Lưu provider resource ID và các thuộc tính cần thiết.
-6. Chỉ chuyển instance sang `ACTIVE` khi có thể đáp ứng contract của service.
+1. Check quota and provider provisioning capability.
+2. Create the resource with a name/tag traceable back to `instance_id`.
+3. Configure networking, encryption, backups, monitoring, and IAM.
+4. Wait for the provider to report the resource is ready.
+5. Save the provider resource ID and required attributes.
+6. Transition the instance to `ACTIVE` only when it can satisfy the service contract.
 
-Ví dụ, một plan database dedicated có thể tạo managed database instance bằng provider API. Provider có thể trả về trạng thái `CREATING`; broker cần theo dõi cho đến khi `AVAILABLE`, hoặc đánh dấu operation thất bại nếu provider trả lỗi cuối cùng. Không nên cấp credential cho consumer khi database chưa sẵn sàng nhận kết nối.
+For example, a dedicated database plan might create a managed database instance via a provider API. The provider may return state `CREATING`; the broker must track until `AVAILABLE`, or mark the operation failed if the provider returns a terminal error. Do not issue credentials to the consumer before the database is ready to accept connections.
 
-### 7.1. Gắn thẻ và tìm lại tài nguyên
+### 7.1. Tagging and Resource Lookup
 
-Dedicated resource cần metadata hoặc tag có thể truy ngược về broker instance, chẳng hạn:
+Dedicated resources need metadata or tags traceable back to the broker instance, such as:
 
 ```text
 managed-by = service-broker
@@ -276,17 +276,17 @@ plan-id = isolated
 environment = production
 ```
 
-Tag giúp reconciliation phát hiện tài nguyên mồ côi nếu broker bị dừng giữa lúc provider tạo xong tài nguyên và lúc database broker kịp lưu kết quả. Không đưa credential hoặc thông tin cá nhân vào tag vì tag có thể được nhiều hệ thống quản trị đọc.
+Tags help reconciliation detect orphan resources if the broker crashes between the provider finishing resource creation and the broker database persisting the result. Do not put credentials or personal information into tags because tags may be readable by multiple management systems.
 
-### 7.2. Deprovision dedicated resource
+### 7.2. Deprovisioning a Dedicated Resource
 
-Khi deprovision, broker tra provider resource ID từ allocation đã lưu, kiểm tra nó thuộc đúng instance rồi yêu cầu provider xóa. Tùy chính sách, broker cũng có thể cần xử lý snapshot, backup, encryption key, DNS record, security group hoặc network attachment.
+When deprovisioning, the broker looks up the provider resource ID from the stored allocation, verifies it belongs to the right instance, and asks the provider to delete it. Depending on policy, the broker may also need to handle snapshots, backups, encryption keys, DNS records, security groups, or network attachments.
 
-Chỉ đánh dấu instance đã xóa sau khi tài nguyên được thu hồi hoặc đã chuyển sang trạng thái xử lý cuối cùng được quy định. Nếu provider timeout và kết quả không rõ, broker cần tra cứu trạng thái tài nguyên trước khi gửi lệnh xóa lại. Không suy luận rằng timeout đồng nghĩa provider chưa thực hiện thao tác.
+Mark the instance deleted only after the resource is reclaimed or enters the defined terminal cleanup state. If the provider times out and the outcome is unknown, the broker must query resource status before sending the delete command again. Never assume a timeout means the provider did not execute the operation.
 
-## 8. Tổ chức strategy trong ứng dụng Spring
+## 8. Organizing Strategies in a Spring Application
 
-Để hỗ trợ cả hai mô hình, nên tách phần điều phối provisioning khỏi cách cấp phát cụ thể. Một abstraction nhỏ có thể đại diện cho strategy:
+To support both models, separate provisioning orchestration from concrete allocation mechanics. A small abstraction can represent the strategy:
 
 ```java
 public interface ResourceProvisioningStrategy {
@@ -300,7 +300,7 @@ public interface ResourceProvisioningStrategy {
 }
 ```
 
-`SharedResourceStrategy` chịu trách nhiệm reserve capacity, tạo logical allocation và thu hồi allocation. `DedicatedResourceStrategy` gọi provider để tạo/xóa tài nguyên riêng. `ResourceProvisioningService` đọc plan configuration, chọn strategy và quản lý trạng thái instance.
+`SharedResourceStrategy` is responsible for reserving capacity, creating logical allocations, and releasing allocations. `DedicatedResourceStrategy` calls the provider to create/delete dedicated resources. `ResourceProvisioningService` reads plan configuration, selects the strategy, and manages instance state.
 
 ```java
 public Mono<ResourceAllocation> provision(ProvisioningContext context) {
@@ -316,17 +316,17 @@ public Mono<ResourceAllocation> provision(ProvisioningContext context) {
 }
 ```
 
-Đây là mã minh họa cho tầng domain/application; các class `ResourceMode`, `ProvisioningContext`, `ResourceAllocation` và cách đăng ký bean cần được định nghĩa trong ứng dụng. Nó không phải chữ ký interface do OSB API quy định.
+This is illustrative domain/application-layer code; the `ResourceMode`, `ProvisioningContext`, `ResourceAllocation` classes and bean registration must be defined in the application. It is not an interface signature mandated by the OSB API.
 
-Ở lớp tích hợp OSB, implementation của `ServiceInstanceService` nhận request provisioning, chuyển dữ liệu đã kiểm tra thành `ProvisioningContext`, rồi gọi `ResourceProvisioningService`. Framework ánh xạ request HTTP tới service bean. Không nên đặt logic reserve pool, tạo database hoặc gọi Kubernetes API trực tiếp trong controller.
+At the OSB integration layer, the `ServiceInstanceService` implementation receives the provision request, converts validated data into `ProvisioningContext`, and calls `ResourceProvisioningService`. The framework routes HTTP requests to the service bean. Do not place pool reservation, database creation, or Kubernetes API calls directly inside a controller.
 
-## 9. Trạng thái, xử lý bất đồng bộ và response OSB
+## 9. State, Asynchronous Processing, and OSB Responses
 
-Shared allocation có thể hoàn tất nhanh nếu pool đã có sẵn. Dedicated provisioning thường mất nhiều thời gian hơn do provider cần tạo compute, storage, network hoặc database. Tuy nhiên, cả hai mô hình đều có thể cần bất đồng bộ nếu thao tác vượt quá thời gian xử lý HTTP.
+Shared allocations can finish quickly when the pool is already available. Dedicated provisioning usually takes longer because the provider must create compute, storage, networking, or databases. However, either model may need asynchronous execution if the operation exceeds HTTP request timeouts.
 
-OSB API dùng `accepts_incomplete=true` để client cho biết có chấp nhận thao tác bất đồng bộ hay không. Nếu hoàn tất đồng bộ, broker có thể trả `201 Created`. Nếu chấp nhận xử lý nền, broker trả `202 Accepted` cùng thông tin `operation` để client truy vấn `last_operation`. Nếu thao tác bắt buộc phải bất đồng bộ nhưng client không chấp nhận, broker phải trả lỗi phù hợp, thường là `422 Unprocessable Entity` với error `AsyncRequired`.
+The OSB API uses `accepts_incomplete=true` for the client to indicate whether it accepts asynchronous operations. If completed synchronously, the broker can return `201 Created`. If accepted for background processing, the broker returns `202 Accepted` along with `operation` info so the client can poll `last_operation`. If the operation must be asynchronous but the client does not accept it, the broker must return an appropriate error, typically `422 Unprocessable Entity` with error `AsyncRequired`.
 
-Một state machine nội bộ có thể như sau:
+An internal state machine might look like:
 
 ```mermaid
 stateDiagram-v2
@@ -341,9 +341,9 @@ stateDiagram-v2
     DEPROVISION_FAILED --> DEPROVISIONING: Retry/reconciliation
 ```
 
-Trạng thái nội bộ có thể chi tiết hơn các giá trị giao thức. Endpoint last operation phải ánh xạ về `in progress`, `succeeded` hoặc `failed` theo OSB API. Broker nên lưu operation bền vững trong database hoặc hàng đợi dùng chung; không giữ trạng thái duy nhất trong memory của một replica.
+Internal states can be more detailed than protocol values. The last operation endpoint must map back to `in progress`, `succeeded`, or `failed` per the OSB API. The broker should persist operations durably in a database or shared queue; never keep state solely in one replica's memory.
 
-Ví dụ response bất đồng bộ:
+Example asynchronous response:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -354,105 +354,105 @@ Content-Type: application/json
 }
 ```
 
-Nền tảng tiếp tục polling:
+The platform continues polling:
 
 ```http
 GET /v2/service_instances/inst-1001/last_operation?service_id=managed-database&plan_id=isolated&operation=provision-inst-1001 HTTP/1.1
 ```
 
-Trong thời gian chờ provider, broker trả `state: "in progress"`. Khi tài nguyên sẵn sàng, broker trả `state: "succeeded"`. Nếu thao tác thất bại cuối cùng, trả `state: "failed"` cùng mô tả đã được làm sạch.
+While waiting on the provider, the broker returns `state: "in progress"`. When the resource is ready, the broker returns `state: "succeeded"`. If the operation fails terminally, return `state: "failed"` with a sanitized description.
 
-## 10. Idempotency, retry và phục hồi khi lỗi
+## 10. Idempotency, Retries, and Error Recovery
 
-Nền tảng có thể retry provisioning sau timeout hoặc mất kết nối, kể cả khi provider đã tạo tài nguyên nhưng broker chưa nhận được response. Vì vậy, broker phải bảo đảm một `instance_id` không tạo ra nhiều allocation ngoài ý muốn.
+The platform may retry provisioning after a timeout or dropped connection, even when the provider already created the resource but the broker never received the response. Therefore, the broker must ensure a single `instance_id` does not produce multiple unintended allocations.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Đặt unique constraint cho `instance_id` và kiểm tra request đã được tiếp nhận trước khi bắt đầu tạo tài nguyên.
-- Nếu request lặp có cùng service, plan và tham số có ý nghĩa, trả kết quả của thao tác đã ghi nhận.
-- Nếu cùng `instance_id` nhưng request có service/plan hoặc tham số mâu thuẫn, trả lỗi xung đột.
-- Tạo `operation_id` ổn định và lưu trước khi gọi provider.
-- Dùng idempotency token của provider nếu có; nếu không, gắn tag theo `instance_id` và tra cứu tài nguyên trước khi tạo lại.
-- Dùng transaction hoặc reservation nguyên tử khi cấp capacity của shared pool.
-- Với dedicated resource, lưu ý định tạo và tag tài nguyên trước khi gọi provider để reconciliation có thể tìm tài nguyên tạo dở.
-- Chỉ retry lỗi tạm thời với backoff, giới hạn số lần và timeout rõ ràng.
+- Put a unique constraint on `instance_id` and check whether the request was already accepted before creating resources.
+- If a duplicate request has the same service, plan, and meaningful parameters, return the result of the recorded operation.
+- If the same `instance_id` arrives with a conflicting service/plan or parameters, return a conflict error.
+- Generate a stable `operation_id` and persist it before calling the provider.
+- Use the provider's idempotency token if available; otherwise, tag with `instance_id` and look up the resource before recreating.
+- Use an atomic transaction or reservation when allocating shared pool capacity.
+- For dedicated resources, persist creation intent and tag resources before calling the provider so reconciliation can find partially created resources.
+- Retry only transient errors with backoff, attempt limits, and explicit timeouts.
 
-### 10.1. Xử lý cấp phát dở dang
+### 10.1. Handling Partial Provisioning
 
-Một provisioning có thể thất bại sau khi đã tạo một phần tài nguyên. Ví dụ, broker tạo database thành công nhưng thất bại khi tạo user; hoặc tạo dedicated instance nhưng timeout trước khi nhận provider ID.
+A provision attempt may fail after creating part of the resource. For example, the broker creates the database successfully but fails when creating the user; or creates a dedicated instance but times out before receiving the provider ID.
 
-Broker cần có chính sách compensation:
+The broker needs a compensation policy:
 
-1. Xác định chính xác tài nguyên đã được tạo dựa trên provider ID, idempotency key hoặc tag.
-2. Thu hồi những thành phần đã tạo nếu không thể hoàn tất provisioning.
-3. Nếu không thể xóa ngay, lưu trạng thái `CLEANUP_REQUIRED` và đưa vào hàng đợi retry/reconciliation.
-4. Không trả instance sang trạng thái `ACTIVE` khi credential hoặc phân vùng chưa được cấu hình đầy đủ.
-5. Ghi lại lỗi đã làm sạch và operation ID để người vận hành truy vết.
+1. Identify the exact created resource using the provider ID, idempotency key, or tags.
+2. Reclaim the created components if provisioning cannot be completed.
+3. If immediate deletion fails, save `CLEANUP_REQUIRED` state and place it into a retry/reconciliation queue.
+4. Never transition the instance to `ACTIVE` when credentials or partitions are not fully configured.
+5. Record the sanitized error and operation ID for operator traceability.
 
-Với shared resource, compensation phải xóa đúng allocation và hoàn trả reservation, không tác động đến allocation của tenant khác. Với dedicated resource, phải xác minh provider resource ID thuộc đúng instance trước khi xóa.
+For shared resources, compensation must delete only the specific allocation and refund the reservation without affecting other tenants' allocations. For dedicated resources, verify the provider resource ID belongs to the exact instance before deleting.
 
-## 11. Bảo mật và cô lập tenant
+## 11. Security and Tenant Isolation
 
-Shared resource làm tăng mật độ tenant trên một nền tảng nên việc cô lập logic là yêu cầu bắt buộc. Broker cần bảo đảm mỗi allocation có định danh, credential, quyền và quota riêng. Các biện pháp thường gồm:
+Shared resources increase tenant density on a single platform, making logical isolation mandatory. The broker must ensure each allocation has its own identifier, credentials, permissions, and quota. Common measures include:
 
-- Tạo database/schema/user hoặc bucket/queue/namespace riêng theo instance.
-- Áp dụng ACL hoặc RBAC ở hệ thống đích; không chỉ dựa vào tên resource.
-- Dùng network policy, firewall hoặc security group để giới hạn đường truy cập.
-- Giới hạn CPU, RAM, connection, storage, IOPS và throughput theo plan.
-- Mã hóa dữ liệu khi truyền và khi lưu; quản lý encryption key theo chính sách tenant.
-- Lưu credential trong secret manager, chỉ trả credential cần thiết qua binding và thu hồi khi unbind.
-- Không cho phép `parameters` tự chọn pool hoặc nâng cấp resource mode ngoài quyền của plan.
-- Ghi audit event cho thao tác tạo, thay đổi và thu hồi allocation; không ghi secret vào log.
+- Creating separate databases/schemas/users or buckets/queues/namespaces per instance.
+- Enforcing ACLs or RBAC on the target system; do not rely solely on resource names.
+- Using network policies, firewalls, or security groups to restrict access paths.
+- Limiting CPU, RAM, connections, storage, IOPS, and throughput per plan.
+- Encrypting data in transit and at rest; managing encryption keys according to tenant policy.
+- Storing credentials in a secret manager, returning only necessary credentials via bindings and revoking them on unbind.
+- Disallowing `parameters` from selecting pools or upgrading resource mode beyond the plan's entitlements.
+- Recording audit events for allocation creation, modification, and revocation; never writing secrets into logs.
 
-Dedicated resource có thể giảm phạm vi ảnh hưởng giữa các tenant nhưng vẫn cần kiểm tra quyền provider, network, encryption, backup và quyền truy cập control plane. Một database riêng nhưng dùng chung master credential hoặc security group quá rộng vẫn có nguy cơ bị truy cập chéo.
+Dedicated resources reduce blast radius across tenants, yet still require verifying provider permissions, networking, encryption, backups, and control-plane access. A dedicated database that shares master credentials or an overly permissive security group still carries cross-access risk.
 
-## 12. Áp dụng với Cloud Foundry và Kubernetes
+## 12. Applying to Cloud Foundry and Kubernetes
 
 ### 12.1. Cloud Foundry
 
-Cloud Foundry gửi provisioning request với service ID, plan ID, instance ID và context của organization/space. Broker có thể dùng context để áp dụng quota theo organization hoặc space, chọn pool theo vùng triển khai và gắn allocation với tenant phù hợp.
+Cloud Foundry sends provisioning requests with service ID, plan ID, instance ID, and organization/space context. The broker can use context to enforce organization or space quotas, select a pool by deployment region, and associate allocations with the right tenant.
 
-Ví dụ, plan `starter` tạo database riêng trong shared PostgreSQL cluster của một vùng; plan `isolated` tạo managed database instance dành riêng. Cả hai đều là một service instance theo OSB API. Sự khác biệt nằm trong resource strategy và provider mapping của broker.
+For example, the `starter` plan creates a separate database inside a region's shared PostgreSQL cluster; the `isolated` plan creates a dedicated managed database instance. Both are a single service instance under the OSB API. The difference lies in the broker's resource strategy and provider mapping.
 
-Broker không nên chỉ dựa vào tên organization hoặc space. Hãy dùng GUID ổn định do nền tảng gửi và kiểm tra context theo ranh giới tin cậy của hệ thống.
+The broker should not rely solely on organization or space names. Use stable GUIDs sent by the platform and validate context against the system's trust boundaries.
 
 ### 12.2. Kubernetes
 
-Trong Kubernetes, shared có thể là nhiều service instance cùng dùng một cluster nhưng mỗi instance có namespace hoặc resource allocation riêng. Dedicated có thể là cluster riêng, node pool riêng hoặc một tập workload/storage được dành riêng tùy yêu cầu plan.
+In Kubernetes, shared may mean multiple service instances sharing one cluster while each instance gets its own namespace or resource allocation. Dedicated may mean a dedicated cluster, dedicated node pool, or dedicated set of workloads/storage depending on plan requirements.
 
-Với shared cluster, broker nên tạo namespace riêng, ServiceAccount riêng, Role/RoleBinding theo quyền tối thiểu, ResourceQuota, LimitRange và NetworkPolicy khi phù hợp. Không dùng một service account có quyền cluster-admin cho mọi tenant.
+For a shared cluster, the broker should create a separate namespace, dedicated `ServiceAccount`, least-privilege `Role`/`RoleBinding`, `ResourceQuota`, `LimitRange`, and `NetworkPolicy` as appropriate. Do not use a single `cluster-admin` service account for all tenants.
 
-Với dedicated cluster, broker gọi provider hoặc cluster management API để tạo cluster, cấu hình node pool, network, storage class, encryption và access policy. Vì thao tác có thể kéo dài, cần operation bất đồng bộ và last operation để nền tảng theo dõi.
+For a dedicated cluster, the broker calls the provider or cluster management API to create the cluster and configure node pools, networking, storage classes, encryption, and access policies. Because this operation can take a long time, asynchronous operations and `last_operation` are needed for the platform to track progress.
 
-## 13. Kiểm thử và vận hành
+## 13. Testing and Operations
 
-Kiểm thử cần bao phủ chiến lược cấp phát, cô lập, concurrency và phục hồi:
+Testing must cover provisioning strategy, isolation, concurrency, and recovery:
 
-| Nhóm kiểm thử | Nội dung cần xác minh |
+| Test group | What to verify |
 |---|---|
-| Strategy selection | Plan shared chọn shared strategy; plan dedicated chọn dedicated strategy. |
-| Shared isolation | Hai instance không đọc hoặc ghi allocation của nhau. |
-| Shared capacity | Request đồng thời không reserve vượt capacity hoặc quota. |
-| Dedicated lifecycle | Resource được tạo, chờ ready, liên kết đúng instance và được xóa đúng ID. |
-| Idempotency | Retry cùng `instance_id` không tạo allocation hoặc provider resource trùng. |
-| Partial failure | Tạo dở dang được compensation hoặc đưa vào cleanup queue. |
-| Async operation | `202` có operation ID; last operation chuyển đúng từ in progress sang terminal state. |
-| Deprovision | Shared chỉ giải phóng allocation; dedicated thu hồi resource riêng. |
-| Security | Credential và quyền được giới hạn theo tenant; secret không xuất hiện trong log. |
-| Reconciliation | Phát hiện tài nguyên mồ côi, reservation bị kẹt và operation quá hạn. |
+| Strategy selection | Shared plans select shared strategy; dedicated plans select dedicated strategy. |
+| Shared isolation | Two instances cannot read or write each other's allocations. |
+| Shared capacity | Concurrent requests do not over-reserve capacity or quota. |
+| Dedicated lifecycle | Resource is created, awaited until ready, linked to the right instance, and deleted by exact ID. |
+| Idempotency | Retrying the same `instance_id` does not create duplicate allocations or provider resources. |
+| Partial failure | Partial creations are compensated or moved to the cleanup queue. |
+| Async operation | `202` includes an operation ID; last operation transitions properly from in progress to terminal state. |
+| Deprovision | Shared releases only the allocation; dedicated reclaims the dedicated resource. |
+| Security | Credentials and permissions are scoped per tenant; secrets never appear in logs. |
+| Reconciliation | Orphan resources, stuck reservations, and expired operations are detected. |
 
-Trong production, theo dõi số allocation theo pool, capacity còn lại, tỷ lệ provisioning thành công, thời gian cấp phát theo plan, số operation `IN_PROGRESS` quá lâu, lỗi provider, số cleanup pending và tài nguyên không còn instance liên kết. Với shared pool, cảnh báo sớm khi capacity hoặc quota tiến gần ngưỡng. Với dedicated, theo dõi tài nguyên provider bị tạo nhưng không hoàn tất đăng ký trong broker.
+In production, monitor allocations per pool, remaining capacity, provisioning success rate, provisioning duration by plan, operations stuck `IN_PROGRESS` too long, provider errors, pending cleanups, and resources without linked instances. For shared pools, alert early as capacity or quota approaches thresholds. For dedicated resources, watch for provider resources created without completing broker registration.
 
-## 14. Nguyên tắc thiết kế cần nhớ
+## 14. Design Principles to Remember
 
-1. Shared resource là dùng chung hạ tầng nền nhưng mỗi instance vẫn cần allocation và ranh giới truy cập riêng.
-2. Dedicated resource dành riêng tài nguyên cho instance; broker phải lưu provider resource ID để quản lý vòng đời.
-3. Chiến lược shared/dedicated thường được quyết định bởi service plan và cấu hình tin cậy của broker.
-4. OSB API chuẩn hóa request provisioning; topology tài nguyên là trách nhiệm triển khai của broker.
-5. Shared pool cần reservation nguyên tử, quota và cơ chế bảo vệ tenant khỏi tranh chấp tài nguyên.
-6. Deprovision shared chỉ giải phóng allocation; deprovision dedicated thu hồi tài nguyên riêng theo chính sách dữ liệu.
-7. Tác vụ dài cần operation bền vững, `202 Accepted` và endpoint last operation.
-8. Idempotency, compensation và reconciliation giúp broker phục hồi khi timeout hoặc provider trả kết quả không xác định.
-9. Cả shared và dedicated đều cần IAM, network policy, secret management và audit.
+1. Shared resources share underlying infrastructure, but each instance still needs its own allocation and access boundary.
+2. Dedicated resources reserve dedicated infrastructure for the instance; the broker must persist the provider resource ID to manage its lifecycle.
+3. The shared/dedicated strategy is usually determined by the service plan and trusted broker configuration.
+4. The OSB API standardizes the provision request; resource topology is the broker's implementation responsibility.
+5. Shared pools require atomic reservations, quotas, and safeguards against tenant resource contention.
+6. Shared deprovision releases only the allocation; dedicated deprovision reclaims the dedicated resource per data policy.
+7. Long-running tasks need durable operations, `202 Accepted`, and the `last_operation` endpoint.
+8. Idempotency, compensation, and reconciliation allow the broker to recover from timeouts or indeterminate provider results.
+9. Both shared and dedicated models require IAM, network policies, secret management, and auditing.
 
-Khi tách rõ service instance, resource allocation và provider resource, broker có thể hỗ trợ nhiều mức dịch vụ trên cùng một hợp đồng OSB API. Việc chọn shared hay dedicated trở thành một chính sách provisioning có thể kiểm soát, đo lường và vận hành theo từng plan.
+By cleanly separating service instances, resource allocations, and provider resources, a broker can support multiple service tiers under a single OSB API contract. Choosing shared or dedicated becomes a controllable, measurable, and operable provisioning policy per plan.

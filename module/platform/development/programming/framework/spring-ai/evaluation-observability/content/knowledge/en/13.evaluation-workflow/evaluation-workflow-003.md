@@ -1,56 +1,56 @@
-# Lưu cấu hình prompt, mô hình, dữ liệu và tham số của mỗi lần chạy
+# Storing Prompt, Model, Data, and Parameter Configurations for Each Run
 
-Một báo cáo đánh giá Spring AI cho biết “bản B đạt 94%, bản A đạt 89%”. Kết quả này chưa đủ để khẳng định bản B tốt hơn nếu nhóm không biết **hai lần chạy đã dùng prompt, model, corpus, dữ liệu test và bộ chấm nào**.
+A Spring AI evaluation report states: "Version B scored 94%, Version A scored 89%." This result is insufficient to conclude that Version B is better if the team does not know **which prompt, model, corpus, test data, and scorer each of the two runs used**.
 
-Ví dụ, bản B có thể dùng prompt mới nhưng đồng thời dùng tài liệu chính sách đã cập nhật, model của nhà cung cấp đã đổi phiên bản và evaluator chấm theo rubric dễ hơn. Khi đó điểm số tăng không chỉ phản ánh hiệu quả của prompt. Một trường hợp khác: báo cáo ghi cùng tên model, nhưng tên đó chỉ là **alias** trỏ tới một phiên bản được nhà cung cấp cập nhật sau đợt chạy trước; nhóm cũng không thể khẳng định mọi điều kiện được giữ nguyên.
+For example, Version B might use a new prompt while also using updated policy documents, a provider model whose underlying revision changed, and an evaluator scoring against a more lenient rubric. In that case, the higher score does not solely reflect prompt effectiveness. Another scenario: a report records the same model name, yet that name is merely an **alias** pointing to a version updated by the provider since the prior run; again, the team cannot claim all conditions remained equal.
 
-Giải pháp là thiết kế **run manifest**: bản mô tả cấu hình và nguồn dữ liệu của mỗi đợt đánh giá, có danh tính, thời điểm, phiên bản, tham số và dấu kiểm toàn vẹn. Run manifest phải liên kết với **execution attempts**, **kết quả evaluator** và **bằng chứng vận hành** như traces, metrics, token và chi phí.
+The solution is to design a **run manifest**: a structured record describing the configuration and data sources of each evaluation run, including identity, timestamp, versions, parameters, and integrity checksums. The run manifest must link to **execution attempts**, **evaluator results**, and **operational evidence** such as traces, metrics, tokens, and costs.
 
-Trong chương **Quy trình đánh giá** của module **SPRING_AI_EVALUATION_OBSERVABILITY**, việc lưu cấu hình giúp người học đánh giá chất lượng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling, đồng thời xác định vì sao prompt, model hoặc pipeline thay đổi làm chất lượng, độ trễ và chi phí tăng giảm.
+In the **Evaluation Workflow** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module, storing configurations helps learners evaluate Spring AI quality using datasets, relevance, fact checking, and RAG/tool-calling testing, while determining why changes in prompts, models, or pipelines cause quality, latency, and cost to rise or fall.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích tại sao mỗi evaluation run cần một manifest và tại sao chỉ lưu `runId` là chưa đủ.
-2. Phân biệt **cấu hình mong muốn**, **cấu hình đã được resolve** và **bằng chứng thực tế của mỗi attempt**.
-3. Thiết kế cấu trúc lưu phiên bản prompt, model, dữ liệu, embedding/index, retrieval, tool, memory, evaluator và tham số vận hành.
-4. Phân biệt version tag với content digest; biết lúc nào cần lưu snapshot bất biến thay vì chỉ một tên thân thiện.
-5. Lưu metadata theo các lớp `run → case → attempt → call → verdict` để hỗ trợ retry, tool calling và nhiều lượt gọi model.
-6. Cảnh giác với model alias, dữ liệu động, provider-side changes và tính xác suất của LLM khi nói về khả năng tái lập.
-7. Xây một ví dụ Java ghi manifest mà không ghi đè bản cũ và không đưa bí mật vào báo cáo.
-8. So sánh hai run trên cùng hệ quy chiếu và phân loại thay đổi do ứng dụng, dữ liệu, hạ tầng hay bộ chấm.
-9. Kết nối manifest với traces, token, chi phí, độ trễ và release gate cho CI/CD.
-10. Bảo vệ dữ liệu nhạy cảm khi lưu prompt, context, tool arguments và metadata.
+1. Explain why every evaluation run needs a manifest and why storing only `runId` is insufficient.
+2. Distinguish **desired configuration**, **resolved configuration**, and **actual observed evidence per attempt**.
+3. Design a storage structure for prompt versions, models, datasets, embeddings/indices, retrieval, tools, memory, evaluators, and operational parameters.
+4. Distinguish a version tag from a content digest; know when to store an immutable snapshot rather than only a friendly name.
+5. Store metadata across the layers `run → case → attempt → call → verdict` to support retries, tool calling, and multi-turn model calls.
+6. Watch out for model aliases, dynamic data, provider-side changes, and LLM nondeterminism when making claims about reproducibility.
+7. Build a Java example that writes manifests without overwriting older ones and without leaking secrets into reports.
+8. Compare two runs on a common frame of reference and classify changes caused by the application, data, infrastructure, or scorer.
+9. Connect manifests with traces, tokens, cost, latency, and CI/CD release gates.
+10. Protect sensitive data when storing prompts, context, tool arguments, and metadata.
 
-## 2. Run manifest là gì?
+## 2. What Is a Run Manifest?
 
-**Run manifest** là bản ghi có cấu trúc mô tả một lần tổ chức đánh giá, gồm:
+A **run manifest** is a structured record describing a single evaluation run, including:
 
-- **Danh tính run:** `runId`, thời điểm bắt đầu, môi trường, người hoặc hệ thống kích hoạt.
-- **Nhiệm vụ và dataset:** dataset ID/version, danh sách case hoặc snapshot, nhãn và nguồn tham chiếu.
-- **Cấu hình ứng dụng:** prompt, model/provider, tham số sinh, RAG, tool calling, memory/advisors.
-- **Cấu hình đánh giá:** bộ rubric, evaluator/judge, cách tính pass rate, các ca bắt buộc.
-- **Cấu hình thực thi:** concurrency, retry, timeout, rate limit, random seed nếu có, mã ứng dụng và dependencies.
-- **Liên kết bằng chứng:** nơi lưu answer/context/tool events, trace, metrics và bảng điểm.
-- **Trạng thái:** `CREATED`, `RUNNING`, `COMPLETED`, `PARTIAL`, `FAILED` hoặc `CANCELLED`.
+- **Run identity:** `runId`, start timestamp, environment, triggering user or system.
+- **Task and dataset:** dataset ID/version, case list or snapshot, labels, and reference sources.
+- **Application configuration:** prompt, model/provider, generation parameters, RAG, tool calling, memory/advisors.
+- **Evaluation configuration:** rubric set, evaluator/judge, pass-rate calculation rules, mandatory cases.
+- **Execution configuration:** concurrency, retries, timeouts, rate limits, random seed if applicable, application build and dependencies.
+- **Evidence links:** locations storing answers/context/tool events, traces, metrics, and scorecards.
+- **Status:** `CREATED`, `RUNNING`, `COMPLETED`, `PARTIAL`, `FAILED`, or `CANCELLED`.
 
-Manifest là **hợp đồng dữ liệu do nhóm phát triển thiết kế**. Spring AI có nhiều API hỗ trợ gọi model, RAG, tool và evaluator, nhưng không nên giả định Spring AI tự tạo đầy đủ manifest theo cấu trúc này.
+A manifest is a **data contract designed by the development team**. Spring AI provides many APIs supporting model calls, RAG, tools, and evaluators, but you should not assume Spring AI automatically generates a complete manifest matching this structure.
 
-### 2.1. Manifest không phải log request
+### 2.1. A Manifest Is Not a Request Log
 
-| Loại dữ liệu | Phạm vi | Mục đích |
+| Data Type | Scope | Purpose |
 | --- | --- | --- |
-| **Run manifest** | Một đợt đánh giá với cấu hình xác định | Biết “đang thử phiên bản nào” |
-| **Case/dataset record** | Tình huống nghiệp vụ | Biết “đang mong đợi điều gì” |
-| **Attempt evidence** | Một lần thực thi một case | Biết “đã xảy ra điều gì” |
-| **Model/tool call event** | Một lần gọi trong attempt | Biết “component nào được gọi, với tham số và kết quả gì” |
-| **Evaluation verdict** | Một metric chấm một attempt | Biết “đạt hay không, theo rubric/judge nào” |
-| **Trace/metrics** | Đường đi request và tập yêu cầu vận hành | Biết “bước nào chậm/lỗi, hệ thống sử dụng tài nguyên ra sao” |
+| **Run manifest** | One evaluation batch under a defined configuration | Know "which version is being tested" |
+| **Case/dataset record** | Business scenario | Know "what is expected" |
+| **Attempt evidence** | One execution of a single case | Know "what happened" |
+| **Model/tool call event** | One call within an attempt | Know "which component was called, with what args and result" |
+| **Evaluation verdict** | One metric scoring one attempt | Know "pass or fail, under which rubric/judge" |
+| **Trace/metrics** | Request path and operational request set | Know "which step was slow/errored, how resources were used" |
 
-**Không nên dồn tất cả nội dung request vào manifest.** Manifest mô tả cấu hình và liên kết tới evidence; answer, context và tool result được lưu theo attempt trong kho thích hợp có kiểm soát truy cập.
+**Do not dump all request contents into the manifest.** The manifest describes configuration and links to evidence; answers, context, and tool results belong per attempt in an appropriate access-controlled store.
 
-### 2.2. Quan hệ giữa run và attempt
+### 2.2. Relationship Between Runs and Attempts
 
 ~~~mermaid
 erDiagram
@@ -64,15 +64,15 @@ erDiagram
     EXECUTION_ATTEMPT }o--o| TRACE : "links when available"
 ~~~
 
-Một case có thể được chạy nhiều lần vì retry, so baseline/candidate hoặc lặp để đo tính biến thiên. Một attempt có thể gọi model hai lần khi xử lý tool, và cũng có thể được chấm lại bằng một evaluator mới. Vì vậy cần phân biệt các ID thay vì chỉ có `caseId`.
+A single case may run multiple times due to retries, baseline/candidate comparisons, or repetitions to measure variance. One attempt may call the model twice during tool handling, and may also be re-scored by a new evaluator. Therefore, separate IDs are needed beyond just `caseId`.
 
-## 3. Ba trạng thái cấu hình: khai báo, resolve và quan sát
+## 3. Three Configuration States: Declared, Resolved, and Observed
 
-Điểm dễ gây sai lầm là ghi một giá trị cấu hình trong file nhưng lại coi đó là bằng chứng provider thực sự sử dụng đúng giá trị ấy.
+A common pitfall is writing a value in a configuration file and treating it as proof that the provider actually used that exact value.
 
-### 3.1. Desired configuration — điều nhóm yêu cầu
+### 3.1. Desired Configuration — What the Team Requested
 
-Ví dụ một run được khai báo:
+Example of a declared run:
 
 ~~~yaml
 model:
@@ -82,11 +82,11 @@ model:
   maxOutputTokens: 512
 ~~~
 
-Đây là điều test harness **muốn gửi**. Nó chưa chứng minh provider đã chấp nhận `temperature=0.2`, đã dùng đúng phiên bản model hoặc đã áp dụng token limit như dự kiến.
+This is what the test harness **intends to send**. It does not prove the provider accepted `temperature=0.2`, used the expected model revision, or applied the intended token limit.
 
-### 3.2. Resolved configuration — giá trị thực sự được ứng dụng dùng
+### 3.2. Resolved Configuration — Values Actually Used by the Application
 
-Ứng dụng có thể lấy cấu hình từ properties, environment, flags, default của SDK hoặc cài đặt theo từng request. Cần ghi các giá trị **sau khi resolve**:
+The application may resolve settings from properties, environment variables, feature flags, SDK defaults, or per-request options. Record values **after resolution**:
 
 ~~~json
 {
@@ -100,11 +100,11 @@ model:
 }
 ~~~
 
-Nếu application properties ghi `topK=5` nhưng lời gọi cụ thể override thành `topK=3`, manifest và attempt evidence phải ghi nhận điểm khác nhau này.
+If application properties specify `topK=5` yet a specific call overrides it to `topK=3`, the manifest and attempt evidence must record that difference.
 
-### 3.3. Observed execution — điều thực sự xảy ra
+### 3.3. Observed Execution — What Actually Happened
 
-Trong attempt, cần thêm sự kiện từ lời gọi:
+Within an attempt, capture events from the actual call:
 
 ~~~json
 {
@@ -119,13 +119,13 @@ Trong attempt, cần thêm sự kiện từ lời gọi:
 }
 ~~~
 
-`responseModelId` chỉ có giá trị xác minh khi **provider thực sự trả về** và có ý nghĩa được tài liệu provider giải thích. Nếu provider không trả build/model revision bất biến, hãy ghi “không khả dụng” thay vì tự suy ra từ tên alias.
+`responseModelId` only serves as verification when **actually returned by the provider** and documented by the provider. If the provider does not return an immutable build/model revision, record "unavailable" rather than inferring it from an alias name.
 
-**Quy tắc:** desired config là ý định; resolved config là giá trị ứng dụng áp dụng; observed execution là bằng chứng request đã thực thi. Chỉ khi phân biệt đủ ba lớp mới tránh việc một bản báo cáo “giống cấu hình” nhưng thực tế khác nhau.
+**Rule:** desired config is intent; resolved config is what the application applied; observed execution is evidence that the request executed. Only by distinguishing all three layers can you avoid reports that "look identically configured" yet behaved differently.
 
-## 4. Một schema manifest đủ dùng
+## 4. A Practical Manifest Schema
 
-Ví dụ dưới đây mô tả một run của chatbot chính sách giả định *Sao Mai*. Tất cả tên version, model và dữ liệu chính sách chỉ để minh họa; không phải một model hay dataset có thật.
+The example below describes a run for the hypothetical *Sao Mai* policy chatbot. All version names, models, and policy data are illustrative only; they do not represent a real model or dataset.
 
 ~~~json
 {
@@ -202,121 +202,121 @@ Ví dụ dưới đây mô tả một run của chatbot chính sách giả đị
 }
 ~~~
 
-Một bản manifest thật có thể nhỏ hơn. Nên khởi đầu với những trường **quyết định kết quả hoặc giúp giải thích kết quả**, mở rộng khi hệ thống phát triển.
+A real manifest can be smaller. Start with fields that **determine outcomes or help explain results**, and expand as the system grows.
 
-### 4.1. Chọn trường bắt buộc và trường tùy chọn
+### 4.1. Choosing Required and Optional Fields
 
-| Loại trường | Nên bắt buộc? | Lý do |
+| Field Category | Should It Be Required? | Reason |
 | --- | --- | --- |
-| `schemaVersion`, `runId` | Có | Có thể phân tích và định danh |
-| `datasetVersion`/snapshot | Có | Biết bài kiểm thử và kỳ vọng |
-| `promptVersion` và cách resolve prompt | Có khi ứng dụng có prompt template | Giải thích nội dung gửi model |
-| Model/provider thực được yêu cầu | Có | So sánh, chi phí và latency |
-| Model revision thực tế | Khi provider cung cấp | Không nên bịa nếu thiếu |
-| `corpus/indexVersion` | Có với RAG | Phân biệt thay đổi nguồn và truy xuất |
-| Tool schema/backend fixture | Có với ca tool calling | Phục hồi hành vi và quyền |
-| Memory policy/isolation | Có với ca multi-turn | Tránh lẫn hội thoại |
-| Rubric/judge | Có nếu chấm ngữ nghĩa | Điểm số phụ thuộc cách chấm |
-| Random seed | Nếu model/provider hỗ trợ | Hỗ trợ kiểm soát một phần biến động |
-| Quota/load/concurrency | Có khi so latency/cost | Khác tải có thể làm sai so sánh |
-| Raw prompt/tool result | Không mặc định | Có thể chứa dữ liệu nhạy cảm |
+| `schemaVersion`, `runId` | Yes | Enables parsing and identification |
+| `datasetVersion`/snapshot | Yes | Identifies test cases and expectations |
+| `promptVersion` and prompt resolution | Yes when app uses prompt templates | Explains content sent to the model |
+| Requested model/provider | Yes | Comparisons, cost, and latency |
+| Actual model revision | When provided by provider | Never fabricate if missing |
+| `corpus/indexVersion` | Yes for RAG | Separates source changes from retrieval |
+| Tool schema/backend fixture | Yes for tool-calling cases | Reconstructs behavior and permissions |
+| Memory policy/isolation | Yes for multi-turn cases | Prevents conversation cross-talk |
+| Rubric/judge | Yes for semantic scoring | Scores depend on the scoring method |
+| Random seed | If supported by model/provider | Helps partially constrain variance |
+| Quota/load/concurrency | Yes when comparing latency/cost | Load differences skew comparisons |
+| Raw prompt/tool results | Not by default | May contain sensitive data |
 
-Khi một loại cấu hình không áp dụng, đánh dấu `NOT_APPLICABLE` hoặc bỏ trường theo schema rõ ràng, **không** điền giá trị giả để trông có vẻ đầy đủ.
+When a configuration category does not apply, mark `NOT_APPLICABLE` or omit the field per a clear schema; **do not** fill in fake values just to look complete.
 
-## 5. Lưu prompt đúng: template, biến, advisor và prompt thực
+## 5. Storing Prompts Properly: Templates, Variables, Advisors, and Effective Prompts
 
-Chỉ lưu `promptVersion=4` thường không đủ. Trong Spring AI, prompt thực tế có thể được hình thành từ:
+Saving only `promptVersion=4` is usually not enough. In Spring AI, the effective prompt can be assembled from:
 
-1. System instruction hoặc message template.
-2. User message và lịch sử hội thoại.
-3. Biến nội dung được chèn vào template.
-4. Ngữ cảnh RAG do advisor/retriever cung cấp.
-5. Các hướng dẫn hoặc messages từ tool calling.
-6. Thao tác cắt ngắn, nén, sắp xếp hoặc chuyển đổi context.
-7. Các default hoặc overrides ở `ChatClient`/`ChatModel`.
+1. System instructions or message templates.
+2. User messages and conversation history.
+3. Content variables interpolated into the template.
+4. RAG context supplied by advisors/retrievers.
+5. Instructions or messages from tool calling.
+6. Truncation, compression, reordering, or context transformation steps.
+7. Defaults or overrides on `ChatClient`/`ChatModel`.
 
-### 5.1. Phân biệt prompt template và effective prompt
+### 5.1. Distinguishing Prompt Template from Effective Prompt
 
-**Prompt template** là cấu trúc có chỗ trống, ví dụ:
+A **prompt template** is a structure with placeholders, for example:
 
 ~~~text
 SYSTEM:
-  Bạn là trợ lý hỏi đáp chính sách.
-  Chỉ khẳng định điều được nguồn chính thức hỗ trợ.
+  You are a policy Q&A assistant.
+  Only assert claims supported by authoritative sources.
 USER:
-  Câu hỏi: [question]
-  Bằng chứng: [retrieved_context]
+  Question: [question]
+  Evidence: [retrieved_context]
 ~~~
 
-**Effective prompt/messages** là nội dung sau khi ứng dụng thay `question` và `retrieved_context` bằng dữ liệu thực cho một attempt, cùng các message khác đã được thêm. Effective prompt có thể chứa thông tin nội bộ hoặc dữ liệu cá nhân nên **không mặc định ghi raw vào manifest**.
+**Effective prompt/messages** are the contents after the application substitutes `question` and `retrieved_context` with real data for an attempt, along with any added messages. The effective prompt may contain internal info or personal data, so **do not store it raw in the manifest by default**.
 
-Một cách tổ chức:
+A clean way to organize this:
 
-- Trong manifest: `templateId`, `templateVersion`, `templateDigest`, biến nào được phép dùng và schema của biến.
-- Trong attempt evidence: phiên bản đã resolve, context document IDs, message roles/order, số token, tham chiếu an toàn tới effective prompt khi chính sách lưu trữ cho phép.
-- Trong trace/metrics: duration, status, model ID và tags có cardinality hữu hạn; tránh raw prompt.
+- In the manifest: `templateId`, `templateVersion`, `templateDigest`, allowed variables, and variable schema.
+- In attempt evidence: resolved version, context document IDs, message roles/order, token counts, and a secure reference to the effective prompt when retention policy permits.
+- In traces/metrics: duration, status, model ID, and bounded-cardinality tags; avoid raw prompts.
 
-### 5.2. Prompt thay đổi do advisor cũng là thay đổi cấu hình
+### 5.2. Prompt Changes via Advisors Are Also Configuration Changes
 
-Giữ nguyên template nhưng đổi thứ tự advisors hoặc sửa bộ lọc RAG vẫn có thể làm effective prompt khác hẳn. Nên ghi các thông tin như:
+Keeping the same template while reordering advisors or modifying RAG filters can produce a completely different effective prompt. Record attributes such as:
 
-| Thuộc tính | Ví dụ | Khi thiếu sẽ khó giải thích |
+| Attribute | Example | Hard to Explain If Missing |
 | --- | --- | --- |
-| `advisorChainVersion` | `advisors-v3` | Vì sao context khác nhau |
-| `ragPromptAugmentationVersion` | `rag-format-v2` | Thứ tự và định dạng chứng cứ |
-| `memoryWindowPolicy` | `last-6-turns` | Vì sao câu tiếp nối đổi hành vi |
-| `contextTruncationPolicy` | `token-budget-v2` | Vì sao nguồn quan trọng bị cắt |
-| `citationFormatVersion` | `citation-v1` | Vì sao trích dẫn thay đổi |
+| `advisorChainVersion` | `advisors-v3` | Why context differs |
+| `ragPromptAugmentationVersion` | `rag-format-v2` | Evidence ordering and formatting |
+| `memoryWindowPolicy` | `last-6-turns` | Why follow-up turns changed behavior |
+| `contextTruncationPolicy` | `token-budget-v2` | Why key sources were truncated |
+| `citationFormatVersion` | `citation-v1` | Why citations changed |
 
-Nếu ứng dụng không có các thành phần này, không cần tự bịa version; trường nên phản ánh cấu hình thực.
+If the application lacks these components, do not invent versions; fields should reflect actual configuration.
 
-### 5.3. Hash prompt có tác dụng gì?
+### 5.3. What Does Hashing Prompts Accomplish?
 
-Digest như SHA-256 giúp kiểm tra **hai tệp bytes có giống nhau không**. Tuy nhiên:
+A digest like SHA-256 checks **whether two byte sequences are identical**. However:
 
-- Hai template có cùng tên version nhưng digest khác → nội dung đã thay đổi âm thầm hoặc quy trình versioning có lỗi.
-- Hai template có digest giống nhau nhưng biến, context hoặc advisor khác → effective prompt vẫn có thể khác.
-- Digest không tự cho biết prompt có đúng/đủ/riêng tư hay không.
-- Một raw hash của dữ liệu nhạy cảm có cấu trúc dễ đoán có thể làm lộ tín hiệu về nội dung trong một số tình huống; cần mô hình bảo vệ phù hợp, có thể dùng tham chiếu nội bộ và quyền truy cập thay vì phơi hash rộng rãi.
+- Two templates with the same version name but different digests → content changed silently or versioning failed.
+- Two templates with identical digests yet different variables, context, or advisors → effective prompts can still differ.
+- A digest alone does not prove a prompt is correct, complete, or privacy-safe.
+- A raw hash of low-entropy sensitive data can leak content signals in some settings; apply an appropriate protection model, such as internal references and access control rather than exposing hashes broadly.
 
-Nên tính digest từ **artifact bất biến được xác định rõ**, không từ file đã được sửa sau khi run kết thúc.
+Compute digests from **well-defined immutable artifacts**, never from files modified after the run finishes.
 
-## 6. Lưu model và tham số sinh đúng cách
+## 6. Storing Models and Generation Parameters Properly
 
-Khi đánh giá LLM, các tham số ảnh hưởng cả câu trả lời và số token:
+When evaluating LLMs, parameters affect both answers and token counts:
 
-| Nhóm | Trường minh họa | Vai trò |
+| Group | Illustrative Fields | Role |
 | --- | --- | --- |
-| Định danh | Provider, requested model ID, provider-reported revision | Biết model được chọn |
-| Sampling | Temperature, top-p, seed (nếu có) | Ảnh hưởng tính đa dạng/ngẫu nhiên |
-| Output | Max output tokens, stop sequences, response format | Giới hạn độ dài/hình thức |
-| Tool | Danh mục tools, tool choice policy | Ảnh hưởng chọn hành động và số vòng gọi |
-| Reasoning options | Tham số reasoning/effort nếu provider hỗ trợ | Có thể tác động latency/token/chi phí |
-| Transport | Timeout, retry, region, SDK version | Ảnh hưởng vận hành |
-| Pricing | Price table version/currency/effective date | Tính chi phí theo thời điểm |
+| Identity | Provider, requested model ID, provider-reported revision | Identifies the selected model |
+| Sampling | Temperature, top-p, seed (if available) | Controls diversity/randomness |
+| Output | Max output tokens, stop sequences, response format | Constrains length/structure |
+| Tool | Tool catalog, tool choice policy | Affects action selection and turn count |
+| Reasoning options | Reasoning/effort parameters if supported by provider | Can impact latency/tokens/cost |
+| Transport | Timeout, retries, region, SDK version | Affects operational behavior |
+| Pricing | Price table version/currency/effective date | Calculates point-in-time cost |
 
-**Tên trường trong bảng mang tính khái niệm**, không phải mọi provider hay Spring AI model option đều hỗ trợ đầy đủ hoặc có cùng ý nghĩa. Khi một tham số không được provider hỗ trợ, phải ghi rõ thay vì giả định nó có hiệu lực.
+**Field names in the table are conceptual**, not universally supported or identically defined across every provider or Spring AI model option. When a parameter is unsupported by a provider, note that explicitly rather than assuming it took effect.
 
-### 6.1. “Cùng tên model” chưa chắc cùng model build
+### 6.1. "Same Model Name" Does Not Guarantee Same Model Build
 
-Một tên như `model-stable` có thể là alias. Nếu provider cập nhật model đằng sau alias, hai run vẫn ghi cùng requested model nhưng hành vi khác. Nên lưu thêm:
+A name like `model-stable` may be an alias. If the provider updates the underlying model behind the alias, two runs still record the same requested model while behaving differently. Also capture:
 
-- Model ID được phản hồi sau lời gọi, nếu provider cung cấp.
-- Thời điểm chạy và region/endpoint phù hợp.
-- SDK/client version và các tùy chọn đã resolve.
-- Ghi chú về khả năng pin hoặc không pin được model revision.
+- The model ID returned in the response, if provided by the provider.
+- Run timestamp and relevant region/endpoint.
+- SDK/client version and resolved options.
+- Notes on whether model revisions can be pinned or not.
 
-**Không tuyên bố tái lập tuyệt đối** khi provider không cung cấp version bất biến. Có thể tái chạy *trong điều kiện gần giống*, chứ chưa chắc tạo cùng output.
+**Never claim absolute reproducibility** when the provider does not offer immutable versions. You can re-run *under closely matching conditions*, not guarantee identical outputs.
 
-### 6.2. Seed không biến LLM thành hàm hoàn toàn xác định
+### 6.2. A Seed Does Not Turn an LLM into a Deterministic Function
 
-Một số provider hỗ trợ seed, nhưng kết quả vẫn có thể thay đổi theo model build, tính toán backend, thứ tự request hoặc thành phần pipeline ngoài model. Ngay cả khi temperature thấp, đầu ra ngôn ngữ vẫn có khả năng khác cách diễn đạt.
+Some providers support a seed, yet outputs can still vary due to model builds, backend compute, request scheduling, or pipeline components outside the model. Even at low temperature, linguistic phrasing can vary.
 
-Với ca quan trọng, cân nhắc chạy lặp cùng cấu hình, lưu từng `attemptId` và báo tỷ lệ pass/phạm vi biến động thay vì công bố một lần sinh duy nhất như chân lý.
+For critical cases, consider running multiple repetitions under the same configuration, storing each `attemptId`, and reporting pass rates/variance ranges instead of treating a single generation as absolute truth.
 
-### 6.3. Runtime overrides phải được ghi theo từng call
+### 6.3. Runtime Overrides Must Be Recorded Per Call
 
-Trong một attempt có tool calling:
+In an attempt with tool calling:
 
 ~~~text
 ChatModel call #1: model A, temperature 0.2
@@ -324,24 +324,24 @@ Tool getOrderStatus: order DH-123, result IN_TRANSIT
 ChatModel call #2: model A, temperature 0.0
 ~~~
 
-Nếu các lần gọi có option khác nhau, manifest ở cấp run chỉ mô tả **default**; evidence cấp `modelCallId` phải ghi override thực tế. Đồng thời lưu số token của **từng lời gọi**, tránh giả định một attempt = một model request.
+If individual calls use different options, the run-level manifest only describes **defaults**; `modelCallId`-level evidence must record actual overrides. Likewise, save token counts for **each individual call**, avoiding the assumption that one attempt equals one model request.
 
-## 7. Dữ liệu kiểm thử: version, snapshot, nguồn chuẩn và tính toàn vẹn
+## 7. Test Data: Versions, Snapshots, Ground Truth, and Integrity
 
-Khi so `baseline-v1` và `candidate-v2`, giữ cùng `datasetVersion` là điều kiện quan trọng nhưng chưa đủ nếu file cùng version vẫn bị chỉnh sửa.
+When comparing `baseline-v1` and `candidate-v2`, keeping the same `datasetVersion` is necessary but insufficient if files under that version are edited in place.
 
-### 7.1. Bản ghi dataset nên có
+### 7.1. What a Dataset Record Should Include
 
-- `datasetId` và `datasetVersion`.
-- Snapshot immutable hoặc đường dẫn artifact có content digest.
-- `caseCount` và ID các case thuộc run.
-- Ngôn ngữ, tags, nhóm rủi ro và quy tắc lấy mẫu.
-- Reference facts/documents đã được chuyên gia xác minh.
-- Version của nguồn chuẩn và ngày có hiệu lực.
-- Quy tắc tạo synthetic cases hoặc seed sampling nếu có.
-- Chính sách dùng dữ liệu thật/ẩn danh và retention.
+- `datasetId` and `datasetVersion`.
+- Immutable snapshot or artifact path with content digest.
+- `caseCount` and IDs of cases included in the run.
+- Language, tags, risk groups, and sampling rules.
+- Expert-verified reference facts/documents.
+- Authoritative source version and effective date.
+- Synthetic case generation rules or sampling seed if applicable.
+- Real/anonymized data usage and retention policies.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 dataset:
@@ -356,38 +356,38 @@ dataset:
   split: held-out
 ~~~
 
-`computed-at-snapshot-time` là chỗ trống mô tả metadata cần tạo từ artifact thực; không phải digest thật.
+`computed-at-snapshot-time` is a placeholder showing metadata that must be computed from the real artifact, not a real digest.
 
-### 7.2. Không trộn nguồn chuẩn với nguồn truy xuất
+### 7.2. Never Mix Reference Sources with Retrieved Sources
 
-Có ba nhóm dữ liệu phải tách:
+Three data groups must remain separate:
 
-| Trường | Ý nghĩa | Dùng ở đâu |
+| Field | Meaning | Where Used |
 | --- | --- | --- |
-| `referenceDocuments` | Tài liệu chính thức đã xác minh, làm chuẩn chấm | Factual correctness |
-| `retrievedDocuments` | Tài liệu retriever tìm được trong attempt | Retrieval hit@k/Recall@k |
-| `effectiveContext` | Nội dung thật model nhận sau lọc, chuyển đổi, cắt ngắn | Groundedness |
+| `referenceDocuments` | Verified official documents serving as ground truth | Factual correctness |
+| `retrievedDocuments` | Documents returned by the retriever during the attempt | Retrieval hit@k/Recall@k |
+| `effectiveContext` | Actual content received by the model after filtering, transformation, truncation | Groundedness |
 
-Nếu ca `REFUND-001` mong chính sách 14 ngày nhưng retriever lấy tài liệu cũ 30 ngày, câu trả lời 30 ngày có thể grounded theo retrieved context nhưng **factual correctness FAIL**.
+If case `REFUND-001` expects the 14-day policy yet the retriever fetches an outdated 30-day document, a 30-day answer can be grounded in retrieved context while **failing factual correctness**.
 
-Đưa tài liệu chuẩn vào vị trí retrieved context khi chấm sẽ che mất retrieval failure. Run manifest phải ghi nguồn chuẩn của dataset; attempt evidence phải ghi nguồn thực tế được pipeline đưa vào model.
+Putting reference documents into the retrieved-context slot during scoring hides retrieval failures. The run manifest must record the dataset's reference sources; attempt evidence must record the actual sources fed by the pipeline into the model.
 
-### 7.3. Khi nguồn chính sách thay đổi
+### 7.3. When Policy Sources Change
 
-Giả sử `policy-v3` đang áp dụng nhưng kỳ sau chuyển sang `policy-v4`. Nếu đáp án mong đợi thay đổi, phải tạo một **bộ nhãn/dataset version mới** hoặc lưu lịch sử thay đổi có thể tái hiện.
+Suppose `policy-v3` applies today, and next cycle switches to `policy-v4`. If expected answers change, create a **new label/dataset version** or maintain reproducible change history.
 
-Không được âm thầm thay `expectedFacts` của `REFUND-001` trong cùng snapshot rồi so điểm của baseline cũ với candidate mới, bởi hai run đã dùng **hai chuẩn sự thật khác nhau**.
+Never silently edit `expectedFacts` on `REFUND-001` inside the same snapshot and compare an old baseline against a new candidate, because the two runs used **two different ground truths**.
 
-### 7.4. Dataset dùng cho regression khác production sample
+### 7.4. Regression Datasets Differ from Production Samples
 
-- **Regression/held-out dataset:** snapshot được chọn trước và gắn nhãn rõ, dùng để so phiên bản.
-- **Production sample:** yêu cầu thực được lấy mẫu theo policy, thường có nhãn đến muộn hoặc thiếu. Cần lưu `samplingPolicyVersion`, xác suất chọn mẫu hoặc cách phân tầng, số chưa review.
+- **Regression/held-out dataset:** pre-selected, clearly labeled snapshot used for version comparisons.
+- **Production sample:** live requests sampled by policy, often with delayed or missing labels. Store `samplingPolicyVersion`, sampling probability or stratification, and unreviewed counts.
 
-Không đưa điểm PASS của mẫu được chọn vì “có dấu hiệu lỗi” để suy ra tỷ lệ PASS toàn production mà không xử lý sai lệch mẫu.
+Never extrapolate PASS rates from a sample selected because it "showed error signals" to an overall production PASS rate without accounting for sampling bias.
 
-## 8. RAG: cần lưu cả corpus, index và chuỗi biến đổi
+## 8. RAG: Store Corpus, Index, and Transformation Chain
 
-Chỉ ghi `retrievalTopK=5` không đủ để tái hiện RAG. Kết quả phụ thuộc nhiều thành phần:
+Recording only `retrievalTopK=5` is not enough to reproduce RAG. Outcomes depend on many components:
 
 ~~~mermaid
 flowchart LR
@@ -402,25 +402,25 @@ flowchart LR
     U --> V["Answer"]
 ~~~
 
-### 8.1. Ma trận metadata RAG
+### 8.1. RAG Metadata Matrix
 
-| Thành phần | Trường nên lưu | Lỗi khó điều tra nếu thiếu |
+| Component | Fields to Store | Hard to Diagnose If Missing |
 | --- | --- | --- |
-| Corpus | `corpusVersion`, source IDs, thời điểm hiệu lực | Tài liệu cũ/mới khác nhau |
-| Chunking | Chunk size/overlap, splitter version, preprocessing | Thiếu đoạn chứng cứ |
-| Embeddings | Provider/model ID, dimension, options | Vector không tương thích |
-| Index | Snapshot/rebuild ID, index schema, vector store config | Kết quả tìm thay đổi |
-| Query transform | Rewrite prompt/version, query filters | Truy vấn thực tế khác input |
-| Retrieval | `topK`, similarity threshold, filter policy, search type | Thiếu/lẫn nguồn |
-| Reranking | Reranker model/version, limit | Thứ tự context thay đổi |
-| Context assembly | Chọn tài liệu, thứ tự, giới hạn token, định dạng | Bằng chứng bị cắt trước generation |
-| Citation | Policy tạo citation, source ID mapping | Dẫn nguồn không hỗ trợ nội dung |
+| Corpus | `corpusVersion`, source IDs, effective dates | Outdated vs. current documents |
+| Chunking | Chunk size/overlap, splitter version, preprocessing | Missing evidence snippets |
+| Embeddings | Provider/model ID, dimensions, options | Incompatible vectors |
+| Index | Snapshot/rebuild ID, index schema, vector store config | Search results shift |
+| Query transform | Rewrite prompt/version, query filters | Actual query differs from input |
+| Retrieval | `topK`, similarity threshold, filter policy, search type | Missing or mixed sources |
+| Reranking | Reranker model/version, limit | Context ordering changes |
+| Context assembly | Document selection, order, token budget, formatting | Evidence truncated before generation |
+| Citation | Citation generation policy, source ID mapping | Cited source does not support claims |
 
-Các trường không phải API bắt buộc của Spring AI. Chúng mô tả những yếu tố ảnh hưởng chất lượng và cần được lấy từ **cấu hình thực tế** của pipeline dự án.
+These fields are not mandatory Spring AI APIs. They describe quality-affecting factors and should be captured from the **actual configuration** of the project's pipeline.
 
-### 8.2. Run config và evidence của từng retrieval không giống nhau
+### 8.2. Run Config and Per-Retrieval Evidence Are Not Identical
 
-Manifest có thể nói `topK=5`. Nhưng attempt thực tế phải lưu:
+The manifest may specify `topK=5`. Yet an individual attempt must store:
 
 ~~~json
 {
@@ -442,30 +442,30 @@ Manifest có thể nói `topK=5`. Nhưng attempt thực tế phải lưu:
 }
 ~~~
 
-Trong ví dụ, retriever trả 3 documents và bước context assembly dùng 2. Muốn chấm `retrievalHit@k`, xem kết quả retriever; muốn chấm groundedness, cần context thật model nhận, không chỉ document IDs.
+In this example, the retriever returned 3 documents and context assembly used 2. To score `retrievalHit@k`, inspect retriever output; to score groundedness, you need the actual context received by the model, not just document IDs.
 
-### 8.3. Data freshness là một tham số chất lượng
+### 8.3. Data Freshness Is a Quality Parameter
 
-Một corpus có thể được rebuild hàng ngày; cùng tên `index-latest` hôm qua và hôm nay không nhất thiết có nội dung như nhau. Với đánh giá khoa học hơn, nên lưu snapshot hoặc content digest/version bất biến thay vì chỉ `latest`.
+A corpus may be rebuilt daily; the same `index-latest` name yesterday and today may not hold identical contents. For rigorous evaluation, store an immutable snapshot or content digest/version rather than just `latest`.
 
-Nếu nguồn được query trực tiếp và không thể snapshot hoàn toàn, báo cáo phải nêu giới hạn tái hiện theo thời điểm truy vấn.
+If live sources are queried directly and cannot be fully snapshotted, the report must state query-time reproducibility limits.
 
-## 9. Tool Calling và Memory: cấu hình cũng phải lưu
+## 9. Tool Calling and Memory: Configurations Must Also Be Stored
 
-Một lỗi thường gặp khi so hai run là tập trung vào model và prompt nhưng quên phiên bản tool schema hoặc memory policy.
+A common mistake when comparing two runs is focusing on the model and prompt while overlooking tool schema versions or memory policies.
 
 ### 9.1. Tool Calling
 
-Nên ghi:
+Record:
 
-- Tên các tools được công bố cho model.
-- Version của tool description/schema và `tool choice` policy.
-- Backend/API version, môi trường, fixture hoặc snapshot trạng thái đầu.
-- Chính sách xác thực, phân quyền, yêu cầu xác nhận và idempotency.
-- Timeout, retry, max tool rounds và giới hạn lỗi.
-- Cách trả kết quả tool về model và cách ghi nhận output/error.
+- Names of tools exposed to the model.
+- Tool description/schema version and `tool choice` policy.
+- Backend/API version, environment, fixtures, or initial state snapshot.
+- Authentication, authorization, confirmation requirements, and idempotency policies.
+- Timeouts, retries, max tool rounds, and error caps.
+- How tool results are returned to the model and how outputs/errors are logged.
 
-Ví dụ manifest:
+Manifest example:
 
 ~~~yaml
 toolCalling:
@@ -479,107 +479,107 @@ toolCalling:
   maxToolRounds: 3
 ~~~
 
-Với `refundOrder` có tác dụng phụ, không dùng production thật trong dataset nếu chưa có phương án an toàn. Dùng test doubles hoặc sandbox và kiểm tra hậu điều kiện trong backend. **Prompt/evaluator không thể thay thế cơ chế bảo vệ giao dịch.**
+For state-mutating tools like `refundOrder`, never run against real production without safety controls. Use test doubles or sandboxes and assert backend postconditions. **Prompts/evaluators cannot replace transaction safeguards.**
 
 ### 9.2. Memory Advisors
 
-Khi chấm hội thoại nhiều lượt, lưu:
+When evaluating multi-turn conversations, record:
 
 - Memory advisor/policy version.
-- Cách xác định conversation/session ID.
-- Số lượt lịch sử hoặc chiến lược tóm tắt.
-- Quy tắc lưu/đọc/expiration và quy tắc reset giữa các case.
-- Thứ tự đưa memory cùng RAG context vào prompt.
-- Chính sách cô lập người dùng và môi trường.
+- How conversation/session IDs are scoped.
+- History turn window or summarization strategy.
+- Read/write/expiration rules and cross-case reset rules.
+- Ordering of memory alongside RAG context in the prompt.
+- User and environment isolation policies.
 
-Hai case chạy song song không được vô tình dùng chung conversation ID và làm nhiễu câu trả lời. Với test nhiều lượt của cùng một case, cần giữ thứ tự lượt trong khi vẫn có thể chạy các case độc lập song song.
+Two concurrent cases must never accidentally share a conversation ID and cross-contaminate answers. For multi-turn tests within a single case, maintain turn ordering while still running independent cases in parallel.
 
-### 9.3. Tool và Memory là hai nguồn thay đổi độc lập
+### 9.3. Tools and Memory Are Independent Sources of Change
 
-Nếu model trả lời trạng thái đơn sai:
+If the model reports an incorrect order status:
 
-- Có thể tool backend trả dữ liệu cũ.
-- Có thể model không gọi tool.
-- Có thể memory đưa vào trạng thái đơn của lượt trước.
-- Có thể tool result đúng nhưng prompt diễn giải sai.
-- Có thể quyền truy cập bị áp dụng sai.
+- The tool backend might have returned stale data.
+- The model might have skipped calling the tool.
+- Memory might have injected an order status from a prior turn.
+- The tool result might be right, yet the prompt misinterpreted it.
+- Access permissions might have been misapplied.
 
-Nếu chỉ lưu requested model và prompt version, rất khó phân biệt nguyên nhân. Run manifest cùng attempt/tool/memory evidence tạo thành bằng chứng để khoanh vùng.
+If only requested model and prompt version are saved, isolating the cause is very hard. The run manifest paired with attempt/tool/memory evidence provides the basis for localization.
 
-## 10. Evaluator và rubric cũng có phiên bản
+## 10. Evaluators and Rubrics Are Also Versioned
 
-Kết quả chấm không phải một sự thật bất biến. Trong Spring AI, các evaluator như `RelevancyEvaluator` và `FactCheckingEvaluator` có thể hỗ trợ đánh giá ngữ nghĩa. Khi dùng LLM-as-a-judge, verdict phụ thuộc vào model chấm, prompt chấm, rubric và dữ liệu đưa vào judge.
+Scoring results are not immutable truths. In Spring AI, evaluators such as `RelevancyEvaluator` and `FactCheckingEvaluator` assist semantic evaluation. When using an LLM-as-a-judge, verdicts depend on the judge model, judge prompt, rubric, and inputs fed to the judge.
 
-### 10.1. Nên ghi các trường nào?
+### 10.1. Which Fields Should Be Recorded?
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `evaluatorId`/`evaluatorVersion` | Loại/phiên bản bộ chấm |
-| `rubricVersion` | Tiêu chí PASS/FAIL và mô tả lỗi |
-| `judgeModelProvider`/`judgeModelId` | Model dùng để chấm nếu có |
-| `judgePromptVersion` | Template hướng dẫn judge |
-| `judgeParameters` | Sampling/format/timeout/retry của judge |
-| `referenceSourceVersion` | Nguồn chuẩn cho factual correctness |
-| `inputEvidenceRefs` | Answer/context nào được judge nhìn |
-| `humanReviewPolicyVersion` | Khi nào chuyên gia xác minh |
-| `resultSchemaVersion` | Cấu trúc verdict và mức điểm |
+| `evaluatorId`/`evaluatorVersion` | Scorer type/version |
+| `rubricVersion` | PASS/FAIL criteria and failure definitions |
+| `judgeModelProvider`/`judgeModelId` | Model used for scoring, if any |
+| `judgePromptVersion` | Judge instruction template |
+| `judgeParameters` | Judge sampling/format/timeout/retry settings |
+| `referenceSourceVersion` | Authoritative source for factual correctness |
+| `inputEvidenceRefs` | Which answer/context the judge inspected |
+| `humanReviewPolicyVersion` | When domain experts verify |
+| `resultSchemaVersion` | Verdict structure and score scale |
 
-Một `passRate` từ `judge-v1` không thể so trực tiếp tuyệt đối với `judge-v2` nếu hai bộ chấm khác rubric hoặc độ nhạy. Có thể chạy lại cả hai judge trên cùng bộ answer/evidence cố định để ước lượng tác động phương pháp.
+A `passRate` from `judge-v1` cannot be directly compared in absolute terms with `judge-v2` if their rubrics or strictness differ. You can re-run both judges over the same fixed set of answers/evidence to measure scoring shift.
 
-### 10.2. Chấm relevance và groundedness bằng dữ liệu đúng
+### 10.2. Scoring Relevance and Groundedness with the Right Data
 
-- **Relevance:** đối chiếu question và actual answer.
-- **Groundedness:** actual answer và **effective context** model đã nhận.
-- **Factual correctness:** actual answer và reference facts/documents đã được xác minh.
-- **Retrieval metric:** IDs/nhãn tài liệu liên quan và actual retrieved results.
-- **Tool correctness:** expected tool, actual tool events và trạng thái backend khi cần.
+- **Relevance:** compare question and actual answer.
+- **Groundedness:** actual answer and **effective context** received by the model.
+- **Factual correctness:** actual answer and verified reference facts/documents.
+- **Retrieval metric:** relevant document IDs/labels and actual retrieved results.
+- **Tool correctness:** expected tool, actual tool events, and backend state when needed.
 
-`FactCheckingEvaluator` dựa trên context được cung cấp để kiểm tra sự hỗ trợ của answer; nó **không mặc nhiên biết chính sách mới nhất nếu context không có nguồn chuẩn**. Luôn diễn giải kết quả theo input và rubric cụ thể.
+`FactCheckingEvaluator` relies on the supplied context to verify answer support; it **does not inherently know the latest policy if the context lacks the authoritative source**. Always interpret results relative to specific inputs and rubrics.
 
-### 10.3. Trạng thái verdict
+### 10.3. Verdict Statuses
 
-Một hệ đánh giá nên phân biệt:
+An evaluation system should distinguish:
 
-- `PASS`: đủ bằng chứng và đáp ứng tiêu chí.
-- `FAIL`: đủ bằng chứng và không đáp ứng tiêu chí.
-- `NOT_EVALUATED`: thiếu evidence, evaluator timeout/lỗi, hoặc chưa có nhãn.
-- `NOT_APPLICABLE`: metric không áp dụng cho case.
-- `EXECUTION_ERROR`: pipeline không tạo response hợp lệ để chấm.
+- `PASS`: sufficient evidence and criterion satisfied.
+- `FAIL`: sufficient evidence and criterion not satisfied.
+- `NOT_EVALUATED`: missing evidence, evaluator timeout/error, or unlabeled.
+- `NOT_APPLICABLE`: metric does not apply to the case.
+- `EXECUTION_ERROR`: pipeline failed to produce a valid response to score.
 
-Không tự coi `NOT_EVALUATED` thành PASS. Khi so run, báo cả số ca đã chấm và chưa chấm; nếu evaluator hoạt động khác giữa hai run thì điểm tổng có thể sai lệch dù ứng dụng không đổi.
+Never treat `NOT_EVALUATED` as PASS. When comparing runs, report both evaluated and unevaluated counts; if evaluator behavior differed between runs, overall scores can skew even when the application did not change.
 
-## 11. Cấu hình vận hành: concurrency, timeout, retry, quota và ngân sách
+## 11. Operational Config: Concurrency, Timeouts, Retries, Quotas, and Budgets
 
-Nếu đánh giá chất lượng **và** độ trễ/chi phí, các điều kiện chạy là một phần của thí nghiệm.
+When evaluating both quality **and** latency/cost, execution conditions are part of the experiment.
 
-| Tham số | Tại sao cần lưu |
+| Parameter | Why Store It |
 | --- | --- |
-| `maxInFlightCases` | Ảnh hưởng tải, rate limit và độ trễ |
-| `maxProviderConcurrentCalls` | Bảo vệ số lời gọi model cùng lúc |
-| RPM/TPM budget | 429 hoặc throttle có thể làm chậm batch |
-| Timeout model/tool/evaluator | Quyết định tỉ lệ hoàn tất kỹ thuật |
-| Retry strategy/backoff | Ảnh hưởng số requests, latency và chi phí |
-| Batch deadline | Phân biệt run hoàn tất với run bị ngắt |
-| Region/endpoint | Có thể ảnh hưởng latency, availability |
-| Cache policy/version | Có thể ảnh hưởng token billing và response time |
-| Sampling config | Ảnh hưởng chọn case, tỷ lệ chấm/telemetry |
-| Runtime/build | Code Java/Spring AI/SDK, container, dependencies |
+| `maxInFlightCases` | Affects load, rate limits, and latency |
+| `maxProviderConcurrentCalls` | Caps simultaneous model calls |
+| RPM/TPM budget | 429s or throttling can slow down a batch |
+| Model/tool/evaluator timeouts | Determines technical completion rate |
+| Retry strategy/backoff | Impacts request count, latency, and cost |
+| Batch deadline | Separates completed runs from aborted runs |
+| Region/endpoint | Can affect latency and availability |
+| Cache policy/version | Can affect token billing and response time |
+| Sampling config | Affects case selection and scoring/telemetry rates |
+| Runtime/build | Java/Spring AI/SDK code, container, dependencies |
 
-### 11.1. Batch có số công việc đồng thời giới hạn
+### 11.1. Batch Runs with Bounded Concurrency
 
-Một batch 200 case chạy `maxInFlight=4` khác với cùng dataset chạy `maxInFlight=32` khi nhà cung cấp có quota hạn chế. Ở mức 32, nhiều case có thể bị 429/timeout hoặc retry; so p95 với mức 4 rồi kết luận prompt làm ứng dụng chậm là không thỏa đáng.
+A 200-case batch running at `maxInFlight=4` behaves differently from the same dataset at `maxInFlight=32` under tight provider quotas. At 32, many cases may hit 429s/timeouts or retries; comparing p95 against 4 and blaming the prompt for making the app slow is invalid.
 
-Khi so baseline và candidate, nên giữ điều kiện tải tương đương hoặc công bố rõ chênh lệch. Nếu giới hạn toàn tài khoản bị chia sẻ với những job khác, cần ghi nhận tải bên ngoài trong khả năng cho phép.
+When comparing baseline and candidate, maintain equivalent load conditions or explicitly disclose differences. If account-wide limits are shared with other jobs, note external load where observable.
 
-### 11.2. Manifest không thay thế sự kiện retry
+### 11.2. Manifest Does Not Replace Retry Events
 
-Manifest có thể nói `maxAttempts=3`, nhưng attempt evidence phải ghi thực tế có retry hay không, lý do và số lần. Một request được tạo câu trả lời đúng sau 3 lần retry có điểm chất lượng PASS nhưng chi phí và độ trễ cao hơn request PASS ngay lần đầu.
+The manifest may state `maxAttempts=3`, yet attempt evidence must record whether retries actually occurred, why, and how many times. A request producing a correct answer after 3 retries achieves quality PASS, yet incurs higher cost and latency than one passing on the first attempt.
 
-Không nên gộp technical failure và quality failure thành một trạng thái chung.
+Never merge technical failures and quality failures into a single status.
 
-### 11.3. Bảng giá là một phiên bản dữ liệu
+### 11.3. Pricing Tables Are Versioned Data
 
-Để tính chi phí model theo token:
+To calculate token-based model cost:
 
 \[
 \text{Cost} =
@@ -588,19 +588,19 @@ Không nên gộp technical failure và quality failure thành một trạng th�
 \frac{\text{outputTokens}\times\text{priceOutputPerMillion}}{10^6}.
 \]
 
-Ví dụ **giá giả định** 2 USD/triệu input tokens và 8 USD/triệu output tokens: 2.000 input cùng 500 output tokens có chi phí ước tính:
+Example with **hypothetical pricing** of 2 USD per million input tokens and 8 USD per million output tokens: 2,000 input and 500 output tokens give an estimated cost of:
 
 \[
-\frac{2000\times2+500\times8}{10^6}=0{,}008\;\mathrm{USD}.
+\frac{2000\times2+500\times8}{10^6}=0.008\;\mathrm{USD}.
 \]
 
-Để tái tính kết quả, lưu **bảng giá và ngày hiệu lực**, tách chi phí tạo câu trả lời với chi phí evaluator. Phí thực còn có thể phụ thuộc embedding, reranking, cache, tool, hạ tầng và quy tắc billing của provider.
+To keep calculations reproducible, store the **rate table and effective date**, separating answer generation cost from evaluator cost. Actual charges may also depend on embeddings, reranking, caching, tools, infrastructure, and provider billing rules.
 
-## 12. Java: cấu trúc manifest bất biến và ghi ra JSON
+## 12. Java: Immutable Manifest Structure and JSON Serialization
 
-Ví dụ Java 17+ dùng Jackson và `JavaTimeModule`, thường có thể dùng trong ứng dụng Spring Boot sau khi khai báo dependency tương ứng. Mục tiêu của ví dụ là **thiết kế record và lưu manifest chỉ một lần**, không phải tự động đọc mọi default từ Spring AI.
+This Java 17+ example uses Jackson and `JavaTimeModule`, commonly usable in Spring Boot applications once the corresponding dependencies are declared. Its goal is to **model records and write a manifest once**, rather than automatically extracting every default from Spring AI.
 
-### 12.1. Khai báo typed records
+### 12.1. Declaring Typed Records
 
 ~~~java
 import java.time.Instant;
@@ -659,7 +659,7 @@ public final class EvaluationRunSchema {
             Objects.requireNonNull(evaluation, "evaluation");
             Objects.requireNonNull(execution, "execution");
 
-            // Không dùng input tùy ý làm tên tệp/thư mục.
+            // Never use arbitrary untrusted input as a file/directory name.
             if (!runId.matches("[A-Za-z0-9_-]+")) {
                 throw new IllegalArgumentException("Invalid runId");
             }
@@ -677,9 +677,9 @@ public final class EvaluationRunSchema {
 }
 ~~~
 
-`safeExtra` chỉ nên chứa metadata đã được kiểm duyệt và có số lượng hữu hạn; **không** đưa API key, raw prompt, tên người dùng hoặc mật khẩu vào đó. Việc dùng kiểu dữ liệu rõ ràng hạn chế lỗi chính tả tên field và giúp review thay đổi schema.
+`safeExtra` should contain only vetted, bounded metadata; **never** put API keys, raw prompts, usernames, or passwords in it. Strongly typed records reduce field typos and make schema reviews straightforward.
 
-### 12.2. Ghi JSON không ghi đè file manifest đã có
+### 12.2. Writing JSON Without Overwriting Existing Manifests
 
 ~~~java
 import java.io.IOException;
@@ -705,7 +705,7 @@ public final class RunManifestWriter {
 
         Path output = runDirectory.resolve("run-manifest.json");
 
-        // CREATE_NEW từ chối ghi đè nếu đã tồn tại.
+        // CREATE_NEW refuses to overwrite if the file already exists.
         try (OutputStream stream = Files.newOutputStream(
                 output,
                 StandardOpenOption.CREATE_NEW,
@@ -720,11 +720,11 @@ public final class RunManifestWriter {
 }
 ~~~
 
-Đoạn mã minh họa **chống overwrite**, nhưng chưa phải lưu trữ production chống lỗi giữa chừng: nếu quá trình chết trong lúc ghi, file có thể bị dở dang. Thiết kế hoàn chỉnh nên ghi tệp tạm trong cùng thư mục, đồng bộ dữ liệu phù hợp rồi đổi tên nguyên tử khi filesystem hỗ trợ, xử lý `FileAlreadyExistsException` và kiểm tra manifest sau khi ghi.
+This snippet illustrates **overwrite protection**, though it is not yet crash-safe production persistence: if the process dies mid-write, the file could be truncated. A complete design writes to a temp file in the same directory, flushes/syncs appropriately, atomically renames where supported by the filesystem, handles `FileAlreadyExistsException`, and validates the manifest after writing.
 
-Không nên tự động sửa manifest đã được gắn với verdict cũ. Khi phát hiện cấu hình sai, lưu một **run mới** hoặc sự kiện điều chỉnh có audit trail, giữ lại bản lịch sử để giải thích sự khác biệt.
+Never automatically modify a manifest already linked to historical verdicts. When a misconfiguration is discovered, save a **new run** or an audited amendment event, preserving the historical record to explain differences.
 
-### 12.3. Tạo một manifest có nội dung minh họa
+### 12.3. Creating an Illustrative Manifest Instance
 
 ~~~java
 import java.time.Instant;
@@ -752,13 +752,13 @@ EvaluationRunSchema.RunManifest manifest =
                 Map.of("task", "policy-rag"));
 ~~~
 
-Trong dự án thật, **tính digest từ bytes artifact đã lưu**, không dùng chuỗi minh họa `sha256-from-artifact-store` như digest hợp lệ. Đồng thời ghi các field resolved từ cấu hình ứng dụng thực; không điền tay bằng giá trị dự đoán rồi coi là kết quả quan sát.
+In a real project, **compute digests from the stored artifact bytes**, rather than using illustrative strings like `sha256-from-artifact-store` as valid digests. Likewise, record resolved fields from actual application configuration; never hand-fill expected values and treat them as observed results.
 
-## 13. Snapshot và content digest: làm thế nào để nhận biết thay đổi ẩn?
+## 13. Snapshots and Content Digests: How to Detect Hidden Changes?
 
-Một tag `v1` chỉ là tên do nhóm đặt. Để phát hiện một file bị sửa mà không đổi tag, có thể dùng **content digest**.
+A tag like `v1` is just a team-assigned label. To detect when a file is modified without bumping its tag, use a **content digest**.
 
-### 13.1. Ví dụ Java tính SHA-256 cho tệp artifact
+### 13.1. Java Example Computing SHA-256 for an Artifact File
 
 ~~~java
 import java.io.IOException;
@@ -782,7 +782,7 @@ public final class ArtifactDigest {
 
                 byte[] buffer = new byte[8192];
                 while (input.read(buffer) != -1) {
-                    // DigestInputStream cập nhật digest khi đọc.
+                    // DigestInputStream updates the digest as bytes are read.
                 }
             }
             return HexFormat.of().formatHex(digest.digest());
@@ -795,33 +795,33 @@ public final class ArtifactDigest {
 }
 ~~~
 
-Khi lưu manifest, có thể ghi `algorithm=SHA-256` cùng giá trị digest thực và tham chiếu đến artifact. Lúc cần tái chạy, đọc lại artifact, tính lại digest và kiểm tra có khớp không.
+When saving the manifest, record `algorithm=SHA-256` alongside the actual digest value and a reference to the artifact. On re-runs, read the artifact, recompute its digest, and verify it matches.
 
-### 13.2. Digest có giới hạn gì?
+### 13.2. What Are the Limitations of Digests?
 
-- Hash của file không bảo đảm **chất lượng nhãn** hay sự đúng đắn của nguồn.
-- Hash giống nhau không bảo đảm mọi nguồn động bên ngoài (provider, database, tool) giống nhau.
-- Nếu serialize JSON không theo quy tắc ổn định, hai cấu trúc mang cùng ý nghĩa có thể cho byte khác nhau; cần chọn cách canonicalization hoặc dùng digest trên **artifact bytes chính xác**.
-- Một object storage path có nội dung mutable vẫn có rủi ro; nên pin bằng version ID/snapshot và có chính sách bất biến.
-- Không đưa digest làm bằng chứng thay cho việc có thể đọc nội dung. Với ca fact checking, người kiểm duyệt vẫn cần truy cập nội dung nguồn có phân quyền.
+- A file hash does not guarantee **label quality** or source accuracy.
+- Matching hashes do not guarantee external dynamic dependencies (providers, databases, tools) remained unchanged.
+- Without canonical JSON serialization, semantically identical structures can yield different bytes; choose canonicalization or hash the **exact artifact bytes**.
+- Mutable object storage paths remain risky; pin by version ID/snapshot and enforce immutability policies.
+- Never treat a digest as a substitute for inspecting content. For fact-checking cases, reviewers still need authorized access to source contents.
 
-### 13.3. Những artifact cần kiểm toàn vẹn trước tiên
+### 13.3. Which Artifacts Need Integrity Checks First?
 
-Ưu tiên:
+Prioritize:
 
-1. Dataset và nguồn nhãn.
-2. Prompt template và rubric/judge prompt.
-3. Tool schema, document source snapshot và index metadata.
-4. Cấu hình pipeline và test fixture ảnh hưởng trực tiếp kết quả.
-5. Báo cáo verdict/metrics sau khi run hoàn thành nếu cần audit.
+1. Datasets and label sources.
+2. Prompt templates and rubric/judge prompts.
+3. Tool schemas, document source snapshots, and index metadata.
+4. Pipeline configs and test fixtures that directly affect outputs.
+5. Verdict/metrics reports after run completion when auditing is needed.
 
-Không nhất thiết băm mọi span hoặc every individual token. Hãy xác định cấp độ bằng chứng phù hợp với mục tiêu so sánh và chi phí lưu trữ.
+You do not need to hash every span or every individual token. Choose the evidence granularity appropriate to comparison goals and storage costs.
 
-## 14. Liên kết manifest với attempt, verdict và trace
+## 14. Linking the Manifest with Attempts, Verdicts, and Traces
 
-Một run có thể gồm 100 case, và một case có thể chạy lặp 3 lần. Trong mỗi attempt, model có thể được gọi nhiều lượt.
+A run may contain 100 cases, and a case may be repeated 3 times. Within each attempt, the model may be called across multiple turns.
 
-### 14.1. Attempt record
+### 14.1. Attempt Record
 
 ~~~json
 {
@@ -846,9 +846,9 @@ Một run có thể gồm 100 case, và một case có thể chạy lặp 3 lầ
 }
 ~~~
 
-Các ID trace/evidence mang tính minh họa. Trong hệ thống thật, chỉ ghi `traceId` khi hệ tracing cung cấp, và không tự chế ID rồi coi nó đã được export.
+Trace/evidence IDs are illustrative. In a real system, record `traceId` only when emitted by tracing, and never invent an ID and treat it as exported.
 
-### 14.2. Verdict record
+### 14.2. Verdict Record
 
 ~~~json
 {
@@ -862,30 +862,30 @@ Các ID trace/evidence mang tính minh họa. Trong hệ thống thật, chỉ g
     "secure-context-ref-01",
     "secure-answer-ref-01"
   ],
-  "feedback": "Các khẳng định chính được ngữ cảnh cung cấp hỗ trợ."
+  "feedback": "Key claims are supported by the provided context."
 }
 ~~~
 
-**Một manifest không tự là verdict.** Manifest ghi cách ứng dụng được cấu hình; verdict ghi kết luận theo rubric trên execution evidence. Muốn xác định lỗi, phải đối chiếu cả ba.
+**A manifest is not itself a verdict.** The manifest records how the application was configured; the verdict records rubric conclusions on execution evidence. Diagnosis requires inspecting all three.
 
-### 14.3. Bảng khóa liên kết
+### 14.3. Linking Keys Table
 
-| Khóa | Sở hữu dữ liệu | Công dụng |
+| Key | Data Owner | Purpose |
 | --- | --- | --- |
-| `runId` | Run manifest | Liên kết cùng đợt thí nghiệm |
-| `caseId` | Dataset | Tìm kỳ vọng của tình huống |
-| `attemptId` | Execution evidence | Nối answer/context/tool và điểm chấm |
-| `modelCallId` | Model usage events | Đếm lượt gọi, token và latency |
-| `toolCallId` | Tool events | Kiểm tool name, args/status, side effects |
-| `evaluationId` | Verdicts | Tránh ghi đè các lần chấm |
-| `traceId`/`spanId` | Tracing | Chẩn đoán thời gian và lỗi của request |
-| `artifactDigest` | Artifact store | Xác nhận snapshot đã dùng |
+| `runId` | Run manifest | Groups the same experiment batch |
+| `caseId` | Dataset | Looks up scenario expectations |
+| `attemptId` | Execution evidence | Joins answer/context/tools with scores |
+| `modelCallId` | Model usage events | Counts calls, tokens, and latency |
+| `toolCallId` | Tool events | Checks tool name, args/status, side effects |
+| `evaluationId` | Verdicts | Prevents overwriting multiple scoring passes |
+| `traceId`/`spanId` | Tracing | Diagnoses request timing and errors |
+| `artifactDigest` | Artifact store | Verifies exact snapshot used |
 
-Không dùng `caseId` thay cho `attemptId`: cùng case có nhiều lần chạy với output khác. Cũng không dùng `traceId` làm tên ID duy nhất của ca, vì tracing có thể bị sampling hoặc một workflow có nhiều trace liên quan.
+Do not use `caseId` in place of `attemptId`: the same case can have multiple runs with different outputs. Nor use `traceId` as the sole case ID, since traces can be sampled or a workflow can span multiple traces.
 
-## 15. Mô hình lưu trữ và quy trình đóng băng manifest
+## 15. Storage Model and Manifest Freeze Workflow
 
-Một cấu trúc ví dụ theo run:
+An example per-run directory layout:
 
 ~~~text
 evaluation-artifacts/
@@ -900,56 +900,56 @@ evaluation-artifacts/
     └── completion-summary.json
 ~~~
 
-Đây là **gợi ý tổ chức**, không phải thư mục do Spring AI tự sinh. Những record có dữ liệu nhạy cảm có thể ở kho khác, còn JSONL chỉ giữ reference.
+This is an **organizational suggestion**, not a directory generated automatically by Spring AI. Records containing sensitive data can reside in a separate store, with JSONL files holding only references.
 
-### 15.1. Quy trình ghi theo vòng đời run
+### 15.1. Writing Workflow Across the Run Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Tạo run ID + resolve config"] --> B["Snapshot / pin artifacts"]
-    B --> C["Tính digest + validate manifest"]
-    C --> D["Ghi manifest mới không overwrite"]
-    D --> E["Chạy cases với attempt IDs"]
-    E --> F["Ghi evidence + usage + trace refs"]
-    F --> G["Chấm metric + lưu verdicts"]
-    G --> H["Tổng hợp và ghi trạng thái run"]
-    H --> I["Đóng run / lưu completion summary"]
-    I --> J["So baseline + candidate"]
+    A["Create run ID + resolve config"] --> B["Snapshot / pin artifacts"]
+    B --> C["Compute digests + validate manifest"]
+    C --> D["Write new manifest without overwrite"]
+    D --> E["Execute cases with attempt IDs"]
+    E --> F["Record evidence + usage + trace refs"]
+    F --> G["Score metrics + save verdicts"]
+    G --> H["Aggregate and record run status"]
+    H --> I["Close run / save completion summary"]
+    I --> J["Compare baseline + candidate"]
 ~~~
 
-**Manifest mô tả cấu hình nên được đóng băng trước khi chạy.** Nếu có sự kiện ngoài ý muốn, như failover provider hoặc thay đổi model alias được phát hiện khi chạy, ghi vào **observed events hoặc run completion summary**, không âm thầm sửa lại desired config ban đầu.
+**Configuration manifests should be frozen before execution begins.** If unexpected runtime events occur, such as provider failover or a model alias shift detected mid-run, record them in **observed events or the run completion summary** rather than silently mutating the original desired config.
 
-### 15.2. Trạng thái run không phải tỷ lệ pass
+### 15.2. Run Status Is Not Pass Rate
 
-Một run có thể có:
+A run may end in:
 
-- `COMPLETED`: mọi case có terminal execution outcome theo hợp đồng.
-- `PARTIAL`: còn case chưa xử lý/xử lý chưa được ghi nhận.
-- `FAILED`: batch không thể hoàn thành vì lỗi runner/hạ tầng nghiêm trọng.
-- `CANCELLED`: chủ động dừng.
+- `COMPLETED`: every case reached a terminal execution outcome per the contract.
+- `PARTIAL`: some cases were unprocessed or their results were not persisted.
+- `FAILED`: the batch could not finish due to critical runner/infrastructure errors.
+- `CANCELLED`: stopped deliberately.
 
-Cùng lúc, chất lượng có thể có nhiều `PASS`, `FAIL` và `NOT_EVALUATED`. Run `COMPLETED` **không** nghĩa là 100% câu trả lời đạt chất lượng.
+Simultaneously, quality results can contain many `PASS`, `FAIL`, and `NOT_EVALUATED` verdicts. A `COMPLETED` run does **not** mean 100% of answers passed quality checks.
 
-### 15.3. Hạn chế sửa manifest sau khi khóa
+### 15.3. Restrictions on Editing a Locked Manifest
 
-Nếu phải bổ sung thông tin phát hiện sau khi chạy, hãy tạo một record bổ sung có:
+If post-run discoveries require supplemental information, create an addendum record containing:
 
-- `runId` và khóa tham chiếu manifest ban đầu.
-- Thời điểm phát hiện.
-- Trường được điều chỉnh hoặc bổ sung.
-- Lý do và nguồn xác minh.
-- Người hoặc job tạo.
-- Phiên bản mới của report/metadata.
+- `runId` and a reference key to the original manifest.
+- Timestamp of discovery.
+- Amended or appended fields.
+- Reason and verification source.
+- Creating user or job.
+- New report/metadata version.
 
-Nhờ vậy, người đọc biết đâu là cấu hình đã khai báo tại thời điểm chạy và đâu là thông tin hiệu chỉnh về sau. Không sửa lịch sử ngầm.
+This lets readers distinguish declared configuration at run time from later corrections. Never rewrite history silently.
 
-## 16. Dùng manifest để so baseline và candidate công bằng
+## 16. Using Manifests for Fair Baseline vs. Candidate Comparisons
 
-Mục tiêu của versioning không phải lưu metadata cho đẹp; nó giúp trả lời **thay đổi nào thật sự tạo ra chênh lệch**.
+The goal of versioning is not storing metadata for decoration; it answers **which change actually caused the difference**.
 
-### 16.1. Ví dụ so hai run
+### 16.1. Example Comparing Two Runs
 
-| Cấu hình | Baseline | Candidate |
+| Configuration | Baseline | Candidate |
 | --- | --- | --- |
 | Dataset | `policy-eval-v3` | `policy-eval-v3` |
 | Reference facts | `policy-v3` | `policy-v3` |
@@ -960,13 +960,13 @@ Mục tiêu của versioning không phải lưu metadata cho đẹp; nó giúp t
 | Tool schema | `tools-v2` | `tools-v2` |
 | Judge/rubric | `judge-v2 / rubric-v3` | `judge-v2 / rubric-v3` |
 | maxInFlight | 4 | 4 |
-| Provider quota regime | Cùng hợp đồng giả định | Cùng hợp đồng giả định |
+| Provider quota regime | Same hypothetical contract | Same hypothetical contract |
 
-Nếu chỉ `prompt-v4 → prompt-v5` thay đổi, sự khác biệt về điểm số có cơ sở hơn để quy cho prompt, **nhưng chưa phải chứng minh tuyệt đối** do output ngẫu nhiên, provider model alias hoặc biến động runtime.
+If only `prompt-v4 → prompt-v5` changed, attributing score differences to the prompt has stronger grounding, **though still not absolute proof** due to output stochasticity, provider model aliases, or runtime variance.
 
-### 16.2. Kết quả giả định
+### 16.2. Hypothetical Results
 
-Trên cùng 100 case được chấm theo một rubric:
+On the same 100 cases scored under one rubric:
 
 | Metric | Baseline | Candidate |
 | --- | ---: | ---: |
@@ -974,110 +974,110 @@ Trên cùng 100 case được chấm theo một rubric:
 | Groundedness PASS | 96/100 | 93/100 |
 | Factual correctness PASS | 94/100 | 93/100 |
 | Tool contract tests | 100/100 | 100/100 |
-| p95 latency | 2,1 giây | 2,7 giây |
-| Input tokens trung bình | 1.200 | 1.850 |
-| Estimated model cost/request | 0,004 USD | 0,005 USD |
+| p95 latency | 2.1 s | 2.7 s |
+| Average input tokens | 1,200 | 1,850 |
+| Estimated model cost/request | 0.004 USD | 0.005 USD |
 
-Số liệu chỉ để luyện phân tích. Candidate cải thiện relevance nhưng groundedness/factual correctness giảm, đồng thời latency và token tăng. Không nên phát hành chỉ vì “điểm chung cao hơn” nếu các gate quan trọng không đạt.
+Numbers are for analysis practice only. The candidate improved relevance, yet groundedness/factual correctness dropped while latency and tokens increased. Do not ship merely because an "overall score is higher" if critical gates fail.
 
-### 16.3. Kiểm tra chênh lệch cấu hình trước khi đọc điểm
+### 16.3. Check Configuration Diffs Before Reading Scores
 
-Một quy trình so sánh nên làm theo thứ tự:
+A comparison workflow should proceed in order:
 
-1. Kiểm `schemaVersion` của hai manifest có tương thích không.
-2. So `datasetVersion` và digest của snapshot; không chỉ so tên.
-3. So nguồn chuẩn và ngày hiệu lực.
-4. So provider/model ID, resolved options và thông tin revision có sẵn.
-5. So prompt template digest và advisor chain.
-6. So corpus/index/embedding/chunking/retrieval.
-7. So tools, memory policy và fixture.
-8. So rubric, judge, reference sources và cách tính metric.
-9. So concurrency, retry, timeout, region/load và biến môi trường quan trọng.
-10. Sau đó mới so **per-case verdicts**, sample size, trace, token, latency và cost.
+1. Check whether `schemaVersion` across both manifests is compatible.
+2. Compare `datasetVersion` and snapshot digests; not just names.
+3. Compare authoritative sources and effective dates.
+4. Compare provider/model IDs, resolved options, and available revision info.
+5. Compare prompt template digests and advisor chains.
+6. Compare corpus/index/embedding/chunking/retrieval settings.
+7. Compare tools, memory policies, and fixtures.
+8. Compare rubrics, judges, reference sources, and metric formulas.
+9. Compare concurrency, retries, timeouts, region/load, and key environment variables.
+10. Only then compare **per-case verdicts**, sample sizes, traces, tokens, latency, and cost.
 
-Nếu hai manifest khác nhiều trường, báo cáo nên nói “có nhiều yếu tố cùng thay đổi” và tránh kết luận chỉ một yếu tố gây ra kết quả.
+If two manifests differ across many fields, the report should state "multiple factors changed simultaneously" and avoid attributing results to a single factor.
 
-### 16.4. Dataset và evaluator thay đổi cần cách so riêng
+### 16.4. Dataset and Evaluator Changes Require Dedicated Comparisons
 
-Nếu ca tham chiếu đã được sửa từ “30 ngày” sang “14 ngày” vì chính sách mới, baseline cũ và candidate mới đang được chấm theo **hai chuẩn khác nhau**. Muốn so công bằng, có thể chạy lại cả hai phiên bản ứng dụng trên dataset/source snapshot mới, nếu còn khả thi và an toàn.
+If a reference case changed from "30 days" to "14 days" due to a policy update, the old baseline and new candidate were scored against **two different ground truths**. For a fair comparison, re-run both application versions against the new dataset/source snapshot where feasible and safe.
 
-Nếu judge đổi từ `judge-v1` sang `judge-v2`, có thể lấy **cùng tập output/evidence đã lưu**, chấm bằng cả hai judge để đo mức dịch điểm do phương pháp chấm; không cần chạy lại model sinh answer chỉ để tách ảnh hưởng judge, miễn evidence đủ.
+If the judge changed from `judge-v1` to `judge-v2`, take the **same saved outputs/evidence** and score them with both judges to isolate scoring drift; you do not need to re-run the generation model purely to separate judge impact, provided evidence is sufficient.
 
-## 17. Manifest kết hợp observability: tìm nguyên nhân suy giảm
+## 17. Manifests Combined with Observability: Finding Root Causes of Regressions
 
-Giả sử factual correctness giảm sau một release. Manifest cho biết các thành phần đã đổi; observability cho biết request cụ thể đi qua thành phần nào, tốn bao lâu và lỗi tại đâu.
+Suppose factual correctness drops after a release. The manifest reveals which components changed; observability shows which components a specific request traversed, how long each took, and where failures occurred.
 
-### 17.1. Bộ tín hiệu nên liên kết
+### 17.1. Signals to Link Together
 
-| Tín hiệu | Nguồn | Ý nghĩa |
+| Signal | Source | Meaning |
 | --- | --- | --- |
-| `runId`, `releaseVersion` | Manifest và deployment metadata | Khoanh vùng phiên bản |
-| `caseId`, `attemptId` | Test harness | Xác định ca thất bại |
-| Retrieved docs/context refs | RAG evidence | Phân biệt lỗi truy xuất với sinh |
-| Tool events/status | Dispatcher/backend | Kiểm đúng hành động và quyền |
-| `traceId`, span durations | Tracing | Xem bước chậm, retry, timeout |
-| Token usage/model call count | Provider usage | Giải thích context dài, chi phí |
-| Verdict/rubric/judge | Evaluation results | Nêu tiêu chí sai và cách chấm |
-| Cost table version | Pricing metadata | Tái tính chi phí đúng thời kỳ |
+| `runId`, `releaseVersion` | Manifest and deployment metadata | Scopes the version |
+| `caseId`, `attemptId` | Test harness | Identifies the failing case |
+| Retrieved docs/context refs | RAG evidence | Distinguishes retrieval vs. generation faults |
+| Tool events/status | Dispatcher/backend | Verifies exact action and permissions |
+| `traceId`, span durations | Tracing | Exposes slow steps, retries, timeouts |
+| Token usage/model call count | Provider usage | Explains long contexts, costs |
+| Verdict/rubric/judge | Evaluation results | Names failed criterion and scoring method |
+| Cost table version | Pricing metadata | Recomputes costs accurately for the period |
 
-### 17.2. Ví dụ điều tra
+### 17.2. Investigation Example
 
-Sau khi đổi prompt, một case hỏi chính sách trả lời “30 ngày”. Run manifest cho thấy `corpusVersion=policy-v3`, nhưng attempt evidence ghi retriever đã trả `policy-v2#refund`. Đây là dấu hiệu cần kiểm tra **index snapshot/filter**, không nên kết luận model sai chỉ từ text.
+After a prompt change, a policy case answers "30 days". The run manifest shows `corpusVersion=policy-v3`, yet attempt evidence shows the retriever returned `policy-v2#refund`. This points to inspecting the **index snapshot/filter**, rather than concluding the model erred purely from text.
 
-Nếu attempt evidence lại cho thấy `policy-v3` đã nằm trong effective context nhưng model vẫn nói 30 ngày, hướng điều tra ưu tiên chuyển sang **prompt, model hoặc cách sử dụng bằng chứng**.
+Conversely, if attempt evidence shows `policy-v3` was inside effective context yet the model still said 30 days, investigation shifts toward the **prompt, model, or evidence utilization**.
 
-Trace có thể cho biết VectorStore chậm hoặc model retry; nó giúp chẩn đoán hiệu năng nhưng **không tự chấm nội dung**. Một lời gọi HTTP 200 cũng có thể hoàn thành rất nhanh mà answer vẫn sai factual correctness.
+Traces can reveal slow VectorStore queries or model retries; they aid performance diagnosis yet **do not score content quality**. An HTTP 200 call can finish very fast and still fail factual correctness.
 
-### 17.3. Dấu hiệu không đủ bằng chứng
+### 17.3. Signs of Insufficient Evidence
 
-Nếu không lưu effective context, không thể kiểm groundedness của attempt chỉ từ `corpusVersion`. Nếu provider không trả usage, không thể tuyên bố số token chính xác bằng cách đoán. Nếu trace sampling bỏ request, phải ghi `traceUnavailable` hoặc tương đương.
+If effective context was not stored, groundedness for an attempt cannot be verified solely from `corpusVersion`. If the provider did not return usage, exact token counts cannot be claimed by guessing. If trace sampling dropped a request, record `traceUnavailable` or equivalent.
 
-Trong mọi trường hợp, **thiếu metadata không nên được thay bằng giá trị tự phỏng đoán** để ép báo cáo ra kết luận.
+In every case, **missing metadata must never be replaced with guessed values** to force a conclusion in the report.
 
-## 18. Bảo mật và quản trị dữ liệu cấu hình
+## 18. Security and Governance of Configuration Data
 
-Manifest có thể bị xem như metadata vô hại, nhưng nó có khả năng chứa thông tin nhạy cảm nếu thiết kế thiếu thận trọng.
+Manifests may appear to be harmless metadata, yet they can expose sensitive information if designed carelessly.
 
-### 18.1. Không lưu secrets
+### 18.1. Never Store Secrets
 
-Tuyệt đối không ghi vào manifest:
+Strictly never write into a manifest:
 
 - API keys, bearer tokens, passwords, database credentials.
-- Chuỗi kết nối chứa user/password.
-- Headers xác thực hoặc kết quả tool chứa session tokens.
-- Khóa mã hóa hoặc nội dung bí mật dùng để ký request.
+- Connection strings containing usernames/passwords.
+- Auth headers or tool outputs containing session tokens.
+- Encryption keys or secrets used for request signing.
 
-Có thể ghi **tên định danh secret được quản lý** hoặc `secretConfigVersion` theo chính sách, nhưng không ghi giá trị thực. Hash trực tiếp một bí mật có entropy thấp cũng không phải phương án an toàn mặc định.
+You may record a **managed secret identifier** or `secretConfigVersion` per policy, never the actual secret value. Directly hashing a low-entropy secret is also not a safe default.
 
-### 18.2. Raw prompt và dữ liệu kiểm thử
+### 18.2. Raw Prompts and Test Data
 
-Prompt thực có thể chứa:
+Effective prompts may contain:
 
-- Thông tin cá nhân của người dùng.
-- Tài liệu nội bộ từ RAG.
-- Trạng thái giao dịch/trả lời tool.
-- Lịch sử hội thoại và nội dung có bản quyền.
+- User personal information.
+- Internal RAG documents.
+- Transaction states/tool responses.
+- Conversation history and copyrighted content.
 
-Nên lưu phiên bản template, content digest và references có quyền. Nếu cần giữ raw evidence để chấm lại, dùng kho riêng có mã hóa, phân quyền, thời hạn lưu và quy trình xóa. Không đưa raw prompt hoặc `userId` làm label của metric Prometheus vì rủi ro dữ liệu và cardinality cao.
+Store template versions, content digests, and permissioned references. If raw evidence must be retained for re-scoring, use a separate encrypted, access-controlled store with retention limits and deletion workflows. Never put raw prompts or `userId` into Prometheus metric labels due to data exposure and high cardinality.
 
-### 18.3. Vòng đời bảo quản và audit
+### 18.3. Retention Lifecycle and Auditing
 
-Quy định:
+Define:
 
-1. Ai được đọc manifest và evidence?
-2. Dataset/reference source nào được phép dùng?
-3. Thời hạn retention của run manifests, raw answers, traces là bao lâu?
-4. Khi nhãn nguồn bị sửa, có audit và version mới không?
-5. Việc chia sẻ dữ liệu với LLM judge bên ngoài có được phép không?
-6. Có cần kiểm duyệt lại dữ liệu trước khi đưa lỗi production vào regression dataset?
+1. Who can read manifests and evidence?
+2. Which datasets/reference sources are permitted?
+3. What are retention periods for run manifests, raw answers, and traces?
+4. When source labels are corrected, is there an audit trail and new version?
+5. Is sharing data with an external LLM judge permitted?
+6. Must data be sanitized before promoting production failures into a regression dataset?
 
-Tách quyền quản lý cấu hình và quyền xem raw nội dung nếu cần. **Manifest đầy đủ về kỹ thuật không đồng nghĩa được phép công khai mọi dữ liệu trong đó**.
+Separate configuration-management permissions from raw-content viewing permissions where needed. **A technically complete manifest does not imply all its contents may be publicly exposed.**
 
-## 19. Tích hợp vào CI/CD và quy trình phát hành
+## 19. Integrating into CI/CD and Release Workflows
 
-Một run manifest là thành phần đầu vào của release gate, không chỉ là phụ lục của báo cáo.
+A run manifest is an input to the release gate, not merely an appendix to a report.
 
-### 19.1. Luồng gợi ý
+### 19.1. Suggested Flow
 
 ~~~text
 Commit / configuration change
@@ -1092,9 +1092,9 @@ Commit / configuration change
   → approve / reject candidate
 ~~~
 
-Nếu run bị hủy nửa chừng, manifest vẫn tồn tại nhưng `status=PARTIAL` hoặc `FAILED`. Không được báo release gate đã PASS khi một tập ca bắt buộc chưa chạy/chưa chấm.
+If a run is canceled mid-way, the manifest still exists with `status=PARTIAL` or `FAILED`. Never report a release gate as PASS when mandatory cases were not executed or scored.
 
-### 19.2. Release gate minh họa
+### 19.2. Illustrative Release Gate
 
 ~~~yaml
 releaseGate:
@@ -1115,105 +1115,105 @@ releaseGate:
     notEvaluatedCriticalCases: 0
 ~~~
 
-Đây là **ngưỡng giả định**, không phải mặc định của Spring AI. Tiêu chí thực tế cần dựa vào mức rủi ro, độ tin cậy dataset/nhãn và tải của sản phẩm. Đặc biệt, lỗi phân quyền tool không thể được bù bởi điểm relevance cao.
+These are **hypothetical thresholds**, not Spring AI defaults. Real criteria must reflect risk tolerance, dataset/label reliability, and production load. In particular, tool authorization failures can never be compensated by high relevance scores.
 
-### 19.3. Artifact tối thiểu để bàn giao
+### 19.3. Minimum Handoff Artifacts
 
-Một bộ bàn giao tốt thường gồm:
+A solid handoff package typically includes:
 
-- Run manifest với config đã resolve và liên kết snapshot.
-- Dataset ID/version và digest.
-- Prompt/rubric/judge artifact refs và digest nếu cần.
-- Attempt/results với trạng thái đầy đủ.
-- Báo cáo quality theo nhóm, số mẫu và lỗi.
-- Metrics/traces/usage/cost summary với phương pháp đo.
-- Danh sách ca hồi quy mới và quyết định phát hành.
+- Run manifest with resolved config and snapshot links.
+- Dataset ID/version and digest.
+- Prompt/rubric/judge artifact refs and digests as needed.
+- Attempts/results with complete statuses.
+- Quality report by group, sample size, and failures.
+- Metrics/traces/usage/cost summary with measurement methodology.
+- List of new regression cases and release decision.
 
-## 20. Bài thực hành: ghi cấu hình và tìm nguyên nhân khi điểm giảm
+## 20. Hands-On Exercise: Recording Configuration and Diagnosing Score Drops
 
-**Bối cảnh:** chatbot Spring AI tra cứu chính sách hoàn phí giả định bằng RAG, có tool `getOrderStatus` để đọc tình trạng đơn. Nhóm chuẩn bị thử prompt mới và đổi `top-k`.
+**Scenario:** a Spring AI chatbot querying hypothetical refund policies via RAG, with a `getOrderStatus` tool to read order status. The team is preparing to test a new prompt and adjust `top-k`.
 
-### Phần A — Tạo baseline manifest
+### Part A — Creating the Baseline Manifest
 
-1. Chọn một dataset 20 case có reference facts, nguồn hiện hành, ca thiếu nguồn và ca tool.
-2. Ghi `datasetVersion`, prompt template version, model/provider, model options, corpus/index, top-k, tool schema, rubric và judge.
-3. Ghi code/build version, môi trường, concurrency/timeout/retry.
-4. Tạo snapshot dataset và prompt, tính digest thực từ artifact.
-5. Tạo `runId` mới và lưu `run-manifest.json` theo cơ chế không overwrite.
+1. Select a 20-case dataset covering reference facts, current sources, missing-source cases, and tool cases.
+2. Record `datasetVersion`, prompt template version, model/provider, model options, corpus/index, top-k, tool schema, rubric, and judge.
+3. Record code/build version, environment, and concurrency/timeout/retry settings.
+4. Snapshot the dataset and prompt, computing real digests from the artifacts.
+5. Generate a new `runId` and save `run-manifest.json` using non-overwriting writes.
 
-**Đầu ra:** manifest có ít nhất 15 trường cần thiết, không chứa secrets.
+**Output:** a manifest with at least 15 essential fields, containing zero secrets.
 
-### Phần B — Chạy và lưu attempt evidence
+### Part B — Running and Saving Attempt Evidence
 
-Chạy 20 case; mỗi case cần `attemptId` và actual answer. Với case RAG, lưu retrieved document IDs và effective context refs. Với case tool, lưu tool name/args/status/hậu điều kiện khi có. Ghi token, duration và trace ID khi tracing thật tồn tại.
+Run all 20 cases; each case requires an `attemptId` and actual answer. For RAG cases, save retrieved document IDs and effective context refs. For tool cases, save tool name/args/status/postconditions where applicable. Record tokens, duration, and trace ID when real tracing exists.
 
-**Đầu ra:** có thể truy ngược `REFUND-001` từ case về answer, context và model call của đúng attempt.
+**Output:** `REFUND-001` can be traced from case to answer, context, and model call of the exact attempt.
 
-### Phần C — Candidate có một thay đổi
+### Part C — Single-Change Candidate
 
-Chỉ đổi prompt template từ `prompt-v4` sang `prompt-v5`, giữ nguyên dataset, model, index, judge, rubric và tải càng tương đồng càng tốt. Tạo run mới, manifest mới và kết quả mới. Dùng một bảng diff để xem những trường thay đổi.
+Change only the prompt template from `prompt-v4` to `prompt-v5`, keeping dataset, model, index, judge, rubric, and load as identical as possible. Create a new run, new manifest, and new results. Use a diff table to verify which fields changed.
 
-**Đầu ra:** báo cáo có các ca PASS→FAIL và FAIL→PASS, cùng giới hạn phân tích do tính ngẫu nhiên của model.
+**Output:** report listing PASS→FAIL and FAIL→PASS cases, along with analysis caveats due to model stochasticity.
 
-### Phần D — Candidate thay nhiều biến
+### Part D — Multi-Variable Candidate
 
-Đổi đồng thời `top-k=3 → 5` và corpus snapshot. Chạy đánh giá mới, quan sát groundedness, factual correctness, token và p95. Giải thích vì sao không thể quy mọi thay đổi chất lượng chỉ cho `top-k`.
+Simultaneously change `top-k=3 → 5` and the corpus snapshot. Run a new evaluation and observe groundedness, factual correctness, tokens, and p95. Explain why quality changes cannot be attributed solely to `top-k`.
 
-**Đầu ra:** báo cáo so cấu hình có ghi các yếu tố gây nhiễu và kế hoạch thử lại có kiểm soát.
+**Output:** configuration comparison report noting confounding factors and a controlled re-test plan.
 
-### Phần E — Thay judge mà không chạy lại model
+### Part E — Changing the Judge Without Re-Running the Model
 
-Nếu đã lưu đủ answer và effective context, tạo phiên bản rubric/judge mới, chấm lại trên cùng attempt evidence rồi so verdict. Phân biệt “điểm đổi vì judge” với “điểm đổi vì model” và lưu `evaluationId` mới.
+If answers and effective context were saved sufficiently, create a new rubric/judge version, re-score the same attempt evidence, and compare verdicts. Separate "score changed due to judge" from "score changed due to model" and save a new `evaluationId`.
 
-**Đầu ra:** hai bộ verdict tham chiếu cùng attempt, khác `judgeVersion`/`rubricVersion`.
+**Output:** two verdict sets referencing the same attempt, differing in `judgeVersion`/`rubricVersion`.
 
-### Phần F — Kiểm tra chi phí và độ trễ
+### Part F — Checking Cost and Latency
 
-Tổng hợp token usage, chi phí theo bảng giá giả định và p95 latency từ dữ liệu phân bố phù hợp. Tách chi phí sinh câu trả lời với chi phí chấm. Trường hợp thiếu usage hoặc trace, nêu rõ giới hạn thay vì tạo dữ liệu giả.
+Aggregate token usage, cost under the hypothetical rate card, and p95 latency from an appropriate distribution. Separate answer generation cost from scoring cost. Where usage or traces are missing, state the limitation rather than inventing fake data.
 
-**Đầu ra:** bảng gồm chất lượng, technical completion, latency và cost theo run.
+**Output:** table showing quality, technical completion, latency, and cost per run.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Mỗi run có `runId` duy nhất, schemaVersion và timestamp.
-- [ ] Dataset snapshot và reference labels có phiên bản bất biến/digest.
-- [ ] Prompt template version và ảnh hưởng advisor/context được ghi.
-- [ ] Model/provider, resolved options và giới hạn revision được mô tả.
-- [ ] RAG corpus/index/chunker/embedding/retrieval params được lưu khi có.
-- [ ] Tool schema, fixture, authorization và memory policy được ghi nếu dùng.
-- [ ] Evaluator/rubric/judge versions được lưu.
-- [ ] Concurrency, timeout, retry và thông tin tải có trong manifest.
-- [ ] Manifest không bị overwrite sau run, có completion summary khi kết thúc.
-- [ ] Attempt evidence và verdict nối đúng `runId`/`caseId`/`attemptId`.
-- [ ] Không lưu secrets và raw dữ liệu nhạy cảm ngoài phạm vi được phép.
-- [ ] Báo cáo so baseline/candidate kiểm sự tương thích của config trước khi so điểm.
-- [ ] Điểm chất lượng không bị nhầm với HTTP success, latency hoặc cost.
-- [ ] Các ca không có bằng chứng/judge lỗi được ghi rõ `NOT_EVALUATED`.
+- [ ] Each run has a unique `runId`, schemaVersion, and timestamp.
+- [ ] Dataset snapshot and reference labels have immutable versions/digests.
+- [ ] Prompt template version and advisor/context impacts are recorded.
+- [ ] Model/provider, resolved options, and revision limitations are documented.
+- [ ] RAG corpus/index/chunker/embedding/retrieval parameters are stored when applicable.
+- [ ] Tool schema, fixtures, authorization, and memory policies are recorded if used.
+- [ ] Evaluator/rubric/judge versions are stored.
+- [ ] Concurrency, timeouts, retries, and load parameters are in the manifest.
+- [ ] Manifest is never overwritten post-run; completion summary is saved at the end.
+- [ ] Attempt evidence and verdicts correctly join `runId`/`caseId`/`attemptId`.
+- [ ] No secrets or out-of-scope raw sensitive data are stored.
+- [ ] Baseline/candidate comparison checks config compatibility before comparing scores.
+- [ ] Quality scores are never conflated with HTTP success, latency, or cost.
+- [ ] Cases lacking evidence or encountering judge errors are clearly marked `NOT_EVALUATED`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao chỉ ghi tên prompt và model không đủ để tái lập một evaluation run?
-2. Khác biệt giữa desired, resolved và observed configuration là gì?
-3. Khi cùng một `promptVersion` nhưng SHA-256 của template thay đổi, nhóm cần điều tra điều gì?
-4. Tại sao cùng `corpusVersion` nhưng index snapshot khác có thể làm RAG cho kết quả khác?
-5. Nếu câu trả lời bám đúng tài liệu đã truy xuất nhưng sai chính sách hiện hành, manifest và attempt evidence cần những trường nào để chứng minh?
-6. Một case chạy 3 lần có nên dùng chung `attemptId` không? Vì sao?
-7. Khi model alias được nhà cung cấp cập nhật mà không đổi tên, cần ghi thông tin nào và còn giới hạn tái lập gì?
-8. Nếu judge mới cho điểm cao hơn trên đúng cùng answer/context, liệu có đủ bằng chứng nói prompt tốt hơn?
-9. Vì sao phải lưu cấu hình concurrency và quota khi so p95 latency?
-10. Có nên lưu `API_KEY`, raw tool arguments hoặc toàn bộ prompt trong `run-manifest.json` không?
-11. Khi provider không trả token usage, có được ghi số token “ước lượng” như số liệu usage chính thức không?
-12. Nếu một run chỉ hoàn tất 90/100 case, tại sao không được gắn `status=COMPLETED` và thông báo quality pass rate trên cả 100 case?
-13. Khi đổi đồng thời prompt, top-k và embedding model, cách kết luận nguyên nhân cải thiện nào là phù hợp?
-14. Chấm lại cùng attempt bằng judge mới có thay đổi trace, latency và kết quả truy xuất của execution cũ không?
+1. Why is recording only prompt and model names insufficient to reproduce an evaluation run?
+2. What is the difference between desired, resolved, and observed configuration?
+3. When `promptVersion` stays the same yet the template's SHA-256 changes, what must the team investigate?
+4. Why can the same `corpusVersion` with a different index snapshot produce different RAG results?
+5. If an answer faithfully follows retrieved documents yet violates current policy, which manifest and attempt evidence fields prove what happened?
+6. Should 3 runs of the same case share one `attemptId`? Why or why not?
+7. When a provider updates a model alias without changing its name, what should be recorded and what reproducibility limits remain?
+8. If a new judge gives higher scores on the exact same answer/context, is that enough evidence to claim the prompt improved?
+9. Why must concurrency and quota settings be recorded when comparing p95 latency?
+10. Should `API_KEY`, raw tool arguments, or full prompts be stored inside `run-manifest.json`?
+11. When a provider does not return token usage, is it acceptable to record "estimated" tokens as official usage figures?
+12. If a run finishes only 90/100 cases, why must it not be marked `status=COMPLETED` and reported with a quality pass rate over all 100 cases?
+13. When prompt, top-k, and embedding model all change at once, what is an appropriate way to conclude what drove improvements?
+14. Does re-scoring the same attempt with a new judge change the trace, latency, or retrieval results of the original execution?
 
-## 21. Tổng kết
+## 21. Summary
 
-**Lưu cấu hình của mỗi lần chạy** là nền tảng để biến đánh giá Spring AI thành quy trình có thể kiểm chứng và so sánh, thay vì tập hợp các điểm số thiếu bối cảnh. Một **run manifest bất biến** cần nhận diện dataset và nguồn chuẩn, prompt template và cách ghép context, model/provider và tham số, RAG corpus/index/retrieval, tool/memory configuration, evaluator/rubric, cùng điều kiện chạy.
+**Storing configuration for every run** is the foundation for turning Spring AI evaluation into a verifiable, comparable process rather than a collection of context-free scores. An **immutable run manifest** must identify the dataset and authoritative sources, prompt templates and context assembly, model/provider and parameters, RAG corpus/index/retrieval, tool/memory configuration, evaluator/rubric, and execution conditions.
 
-Tuy nhiên, manifest chỉ nói **hệ thống được cấu hình như thế nào**. Muốn biết thực tế xảy ra gì, phải liên kết với `attemptId`, retrieved/effective context, model/tool calls, answer, usage và trace. Muốn biết đáp ứng yêu cầu đến đâu, cần verdict có rubric/judge version và bằng chứng nguồn. Ba lớp **manifest → execution evidence → evaluation result** giúp điều tra chính xác hơn khi chất lượng, token, chi phí hoặc độ trễ thay đổi giữa các phiên bản prompt, model và pipeline.
+However, a manifest only states **how the system was configured**. To know what actually happened, it must link to `attemptId`, retrieved/effective context, model/tool calls, answers, usage, and traces. To know how well requirements were met, verdicts need rubric/judge versions and source evidence. Together, the three layers **manifest → execution evidence → evaluation result** enable accurate investigation whenever quality, tokens, cost, or latency shift across prompt, model, and pipeline versions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html)

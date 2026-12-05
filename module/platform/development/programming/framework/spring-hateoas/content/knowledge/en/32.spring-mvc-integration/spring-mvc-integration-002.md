@@ -1,14 +1,14 @@
-# Controller trả representation
+# Controllers Returning Representations
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể xây dựng Spring MVC controller trả về representation model của Spring HATEOAS, chọn đúng kiểu trả về cho tài nguyên đơn, collection và dữ liệu phân trang, kết hợp `ResponseEntity` khi cần điều khiển status/header, đồng thời kiểm thử response HAL qua MockMvc.
+After this lesson, you will be able to build Spring MVC controllers that return Spring HATEOAS representation models, choose the right return type for single resources, collections, and paginated data, combine `ResponseEntity` when status/header control is needed, and test HAL responses via MockMvc.
 
-## 1. Controller là điểm đưa representation ra HTTP
+## 1. Controllers as the point that exposes representations over HTTP
 
-Trong Spring HATEOAS, controller nhận HTTP request, gọi service để xử lý nghiệp vụ và trả về một representation có dữ liệu cùng hypermedia links. Spring MVC chịu trách nhiệm ghi đối tượng trả về vào HTTP response thông qua các message converter đã cấu hình.
+In Spring HATEOAS, a controller receives an HTTP request, calls a service to execute business logic, and returns a representation containing data along with hypermedia links. Spring MVC is responsible for writing the returned object to the HTTP response via the configured message converters.
 
-Một luồng xử lý thường gặp:
+A typical processing flow:
 
 ```mermaid
 flowchart LR
@@ -21,9 +21,9 @@ flowchart LR
     G --> H[HAL response]
 ```
 
-Controller không cần tự tạo chuỗi JSON. Nó trả về một kiểu Java mô tả representation; Spring HATEOAS và message converter chuyển đổi kiểu đó thành định dạng hypermedia đã thương lượng.
+The controller does not need to construct JSON strings manually. It returns a Java type describing the representation; Spring HATEOAS and the message converter convert that type into the negotiated hypermedia format.
 
-Ví dụ response HAL của một đơn hàng:
+Example HAL response for an order:
 
 ```json
 {
@@ -41,11 +41,11 @@ Ví dụ response HAL của một đơn hàng:
 }
 ```
 
-Các trường dữ liệu mô tả đơn hàng; `_links` cung cấp các URI mà client có thể theo. Đây là representation mà controller công bố cho client, không phải cấu trúc entity persistence bắt buộc của ứng dụng.
+The data fields describe the order; `_links` provides the URIs that the client can follow. This is the representation the controller exposes to the client, not the required persistence entity structure of the application.
 
-## 2. Dùng @RestController để trả response body
+## 2. Using @RestController to return response bodies
 
-Trong Spring MVC, `@RestController` là annotation kết hợp `@Controller` và `@ResponseBody`. Vì vậy, giá trị trả về từ phương thức controller được ghi vào response body qua cơ chế chuyển đổi của Spring MVC.
+In Spring MVC, `@RestController` is an annotation combining `@Controller` and `@ResponseBody`. Thus, the return value from a controller method is written to the response body through Spring MVC's conversion mechanism.
 
 ```java
 @RestController
@@ -69,25 +69,25 @@ public class OrderController {
 }
 ```
 
-Đây là phần rút gọn của controller; constructor injection và các dependency được trình bày đầy đủ ở ví dụ endpoint chi tiết bên dưới.
+This is an abridged snippet of the controller; constructor injection and dependencies are presented in full in the detailed endpoint examples below.
 
-Nếu dùng `@Controller` thông thường, có thể đặt `@ResponseBody` ở từng phương thức hoặc ở cấp class để Spring xử lý giá trị trả về như response body. Nếu không có `@ResponseBody`, một giá trị kiểu String có thể được hiểu là tên view thay vì nội dung response.
+If using a standard `@Controller`, you can place `@ResponseBody` on individual methods or at the class level so Spring treats the return value as a response body. Without `@ResponseBody`, a String return value might be interpreted as a view name rather than response content.
 
-Với API REST dùng Spring HATEOAS, `@RestController` thường là lựa chọn đơn giản và rõ ràng. Controller trả về các kiểu như `RepresentationModel`, `EntityModel`, `CollectionModel` hoặc `PagedModel`; message converter sẽ serialize chúng theo media type được chọn.
+For REST APIs using Spring HATEOAS, `@RestController` is usually the simplest and clearest choice. Controllers return types such as `RepresentationModel`, `EntityModel`, `CollectionModel`, or `PagedModel`; the message converter serializes them according to the selected media type.
 
-## 3. Chọn kiểu representation cho từng endpoint
+## 3. Choosing representation types for each endpoint
 
-Spring HATEOAS cung cấp một số kiểu model phổ biến:
+Spring HATEOAS provides several common model types:
 
-| Kiểu trả về | Dùng khi | Ví dụ |
+| Return type | When to use | Example |
 |---|---|---|
-| `RepresentationModel<T>` | Model cơ sở có links | DTO kế thừa RepresentationModel |
-| `EntityModel<T>` | Bao một đối tượng cùng links | Một đơn hàng |
-| `CollectionModel<T>` | Bao một tập hợp cùng links cấp collection | Danh sách đơn hàng |
-| `PagedModel<T>` | Bao một trang dữ liệu, metadata và links phân trang | Trang kết quả tìm kiếm |
-| `ResponseEntity<T>` | Cần kiểm soát status và headers ngoài body | Tạo tài nguyên trả 201 và Location |
+| `RepresentationModel<T>` | Base model with links | DTO extending RepresentationModel |
+| `EntityModel<T>` | Wrap a single object with links | A single order |
+| `CollectionModel<T>` | Wrap a collection with collection-level links | List of orders |
+| `PagedModel<T>` | Wrap a page of data, metadata, and pagination links | Search results page |
+| `ResponseEntity<T>` | Need control over status and headers beyond the body | Creating a resource returning 201 and Location |
 
-Có thể trả trực tiếp một lớp kế thừa `RepresentationModel`, hoặc bao dữ liệu bằng `EntityModel`. Ví dụ:
+You can directly return a class extending `RepresentationModel`, or wrap data using `EntityModel`. For example:
 
 ```java
 import java.math.BigDecimal;
@@ -123,9 +123,9 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Với lớp này, controller có thể trả `OrderModel` trực tiếp. Dữ liệu và links cùng nằm trong một representation model.
+With this class, the controller can return `OrderModel` directly. Both data and links reside in the same representation model.
 
-Nếu dùng DTO không kế thừa `RepresentationModel`, có thể bao nó bằng `EntityModel<OrderView>`:
+If using a DTO that does not extend `RepresentationModel`, you can wrap it with `EntityModel<OrderView>`:
 
 ```java
 EntityModel<OrderView> model = EntityModel.of(
@@ -134,13 +134,13 @@ EntityModel<OrderView> model = EntityModel.of(
 );
 ```
 
-Chọn một kiểu nhất quán theo cách tổ chức assembler của dự án. Điều quan trọng là controller trả representation model mà Spring HATEOAS có thể xử lý, thay vì tự ghép JSON hoặc để entity persistence quyết định hợp đồng công khai.
+Choose a consistent approach aligned with how your project organizes assemblers. What matters is that the controller returns a representation model that Spring HATEOAS can process, rather than concatenating JSON manually or letting persistence entities dictate the public contract.
 
-## 4. Tách chuyển đổi representation vào assembler
+## 4. Separating representation conversion into an assembler
 
-Assembler giúp nhiều endpoint sử dụng cùng một quy tắc ánh xạ domain object thành representation. Controller chỉ điều phối service và assembler.
+An assembler enables multiple endpoints to reuse the same rules for mapping domain objects to representations. The controller only coordinates the service and the assembler.
 
-Ví dụ assembler cho đơn hàng:
+Example assembler for an order:
 
 ```java
 @Component
@@ -180,7 +180,7 @@ public class OrderModelAssembler
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -191,13 +191,13 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ```
 
-Phương thức `toModel(...)` chuyển một đơn hàng thành `OrderModel` và thêm link. `toCollectionModel(...)` sử dụng implementation mặc định để chuyển từng item, sau đó thêm self link ở cấp collection.
+The `toModel(...)` method converts an order into an `OrderModel` and adds links. `toCollectionModel(...)` uses the default implementation to convert each item, then adds a self link at the collection level.
 
-Assembler không nên trở thành nơi thực thi nghiệp vụ. Việc kiểm tra quyền, thay đổi trạng thái hoặc truy vấn dữ liệu thuộc service/domain. Assembler tập trung vào trường dữ liệu công khai và các quan hệ hypermedia cần công bố.
+An assembler should not become a place for executing business logic. Authorization checks, state mutations, or data queries belong in the service/domain layer. The assembler focuses on the public data fields and hypermedia relations to expose.
 
-## 5. Controller trả representation cho một tài nguyên
+## 5. Controller returning a representation for a single resource
 
-Sau khi có assembler, endpoint chi tiết có thể trả về `OrderModel`:
+Once the assembler is ready, the detail endpoint can return `OrderModel`:
 
 ```java
 @RestController
@@ -225,19 +225,19 @@ public class OrderController {
 }
 ```
 
-Controller thực hiện ba bước:
+The controller performs three steps:
 
-1. Nhận ID từ path variable.
-2. Gọi service lấy domain object theo quy tắc nghiệp vụ.
-3. Dùng assembler tạo representation rồi trả về.
+1. Receives the ID from the path variable.
+2. Calls the service to fetch the domain object according to business rules.
+3. Uses the assembler to build the representation and returns it.
 
-`produces = MediaTypes.HAL_JSON_VALUE` giới hạn định dạng response của mapping. Client cần gửi `Accept: application/hal+json` để yêu cầu HAL. Nếu ứng dụng hỗ trợ nhiều định dạng, có thể khai báo nhiều media type hoặc để content negotiation theo cấu hình chung.
+`produces = MediaTypes.HAL_JSON_VALUE` restricts the response format of the mapping. The client must send `Accept: application/hal+json` to request HAL. If the application supports multiple formats, you can declare multiple media types or leave content negotiation to global configuration.
 
-Không cần gọi Jackson trực tiếp trong controller. Spring MVC chọn message converter phù hợp và serialize `OrderModel` thành HAL, bao gồm dữ liệu và links.
+There is no need to invoke Jackson directly in the controller. Spring MVC selects the appropriate message converter and serializes `OrderModel` into HAL, including both data and links.
 
-## 6. Controller trả collection
+## 6. Controller returning a collection
 
-Endpoint collection nên trả `CollectionModel<T>` thay vì một `List<T>` thuần khi API cần hypermedia ở cấp tập hợp.
+A collection endpoint should return `CollectionModel<T>` instead of a plain `List<T>` when the API needs collection-level hypermedia.
 
 ```java
 @GetMapping
@@ -248,7 +248,7 @@ public CollectionModel<OrderModel> getOrders() {
 }
 ```
 
-Với assembler ở phần trước, response HAL có thể có dạng:
+With the assembler from the previous section, the HAL response may look like:
 
 ```json
 {
@@ -277,9 +277,9 @@ Với assembler ở phần trước, response HAL có thể có dạng:
 }
 ```
 
-Tên relation trong `_embedded` phụ thuộc metadata relation của kiểu model, ví dụ `@Relation(value = "order", collectionRelation = "orders")`. Hãy khai báo relation tường minh nếu client phụ thuộc vào tên đó.
+The relation name inside `_embedded` depends on the relation metadata of the model type, such as `@Relation(value = "order", collectionRelation = "orders")`. Declare the relation explicitly if clients depend on that name.
 
-Nếu endpoint trả collection rỗng, cung cấp fallback type khi cần để serializer xác định relation collection:
+If the endpoint returns an empty collection, provide a fallback type when needed so the serializer can determine the collection relation:
 
 ```java
 return CollectionModel.empty(OrderModel.class)
@@ -287,11 +287,11 @@ return CollectionModel.empty(OrderModel.class)
                 .getOrders()).withSelfRel());
 ```
 
-Không nên trả `List<Order>` trực tiếp nếu hợp đồng yêu cầu link cấp collection hoặc relation embedded ổn định. Collection model cho phép API biểu diễn cả các item và khả năng điều hướng ở cấp tập hợp.
+Do not return `List<Order>` directly if the contract requires collection-level links or stable embedded relations. Collection models allow the API to express both items and collection-level navigation capabilities.
 
-## 7. Controller trả dữ liệu phân trang
+## 7. Controller returning paginated data
 
-Với collection lớn, controller nên nhận `Pageable`, service trả `Page<T>`, sau đó `PagedResourcesAssembler` chuyển thành `PagedModel<T>`.
+For large collections, the controller should accept `Pageable`, the service returns `Page<T>`, and then `PagedResourcesAssembler` converts it to `PagedModel<T>`.
 
 ```java
 @GetMapping("/search")
@@ -305,21 +305,21 @@ public PagedModel<OrderModel> searchOrders(
 }
 ```
 
-Response HAL có thể bao gồm:
+The HAL response may include:
 
-- `_embedded` chứa các item của trang hiện tại.
-- `_links.first`, `_links.prev`, `_links.self`, `_links.next`, `_links.last` khi phù hợp.
-- `page.size`, `page.totalElements`, `page.totalPages` và `page.number`.
+- `_embedded` containing the items of the current page.
+- `_links.first`, `_links.prev`, `_links.self`, `_links.next`, `_links.last` when applicable.
+- `page.size`, `page.totalElements`, `page.totalPages`, and `page.number`.
 
-`PagedResourcesAssembler` đảm nhiệm việc áp dụng assembler cho từng phần tử và tạo link phân trang theo request hiện tại. Client nên theo href server trả về thay vì tự cộng số trang, vì link có thể chứa filter, sort hoặc các tham số khác.
+`PagedResourcesAssembler` handles applying the assembler to each element and generating pagination links based on the current request. Clients should follow the href returned by the server rather than incrementing page numbers manually, because links may contain filters, sorting, or other parameters.
 
-Nếu controller cần công bố bộ lọc, hãy đưa chúng vào truy vấn service và kiểm tra các link điều hướng có giữ nguyên filter. Không tự ghép link phân trang trong controller khi đã có cơ chế assembler phù hợp.
+If the controller needs to expose filters, pass them into the service query and verify that navigation links preserve those filters. Do not manually construct pagination links in the controller when an appropriate assembler mechanism already exists.
 
-## 8. Dùng ResponseEntity khi cần điều khiển HTTP response
+## 8. Using ResponseEntity when HTTP response control is needed
 
-Trả trực tiếp representation model là đủ khi status mặc định là 200 và không cần tùy chỉnh headers. Khi cần trả status hoặc header cụ thể, bọc representation trong `ResponseEntity<T>`.
+Returning a representation model directly is sufficient when the default status is 200 and no custom headers are required. When you need to return a specific status or header, wrap the representation in `ResponseEntity<T>`.
 
-Ví dụ tạo đơn hàng mới:
+Example creating a new order:
 
 ```java
 @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -337,9 +337,9 @@ public ResponseEntity<OrderModel> createOrder(
 }
 ```
 
-Response có status `201 Created`, header `Location` trỏ đến tài nguyên mới và body chứa representation của đơn hàng vừa tạo.
+The response has status `201 Created`, a `Location` header pointing to the new resource, and a body containing the representation of the newly created order.
 
-Ví dụ cập nhật trả 200:
+Example updating and returning 200:
 
 ```java
 @PutMapping("/{id}")
@@ -352,9 +352,9 @@ public ResponseEntity<OrderModel> updateOrder(
 }
 ```
 
-Nếu endpoint xóa không cần trả representation, có thể trả `ResponseEntity.noContent().build()` để biểu diễn `204 No Content`. Nếu API muốn client tiếp tục khám phá sau thao tác, có thể cân nhắc trả representation phù hợp theo hợp đồng.
+If a delete endpoint does not need to return a representation, it can return `ResponseEntity.noContent().build()` to represent `204 No Content`. If the API wants clients to continue exploring after the operation, consider returning an appropriate representation according to the contract.
 
-Các import thường dùng:
+Commonly used imports:
 
 ```java
 import java.net.URI;
@@ -365,42 +365,42 @@ import org.springframework.hateoas.IanaLinkRelations;
 import org.springframework.hateoas.MediaTypes;
 ```
 
-`ResponseEntity` chỉ điều khiển status, headers và body. Nội dung body vẫn nên là representation model được xây dựng bằng assembler.
+`ResponseEntity` only controls status, headers, and body. The body content should still be a representation model built with an assembler.
 
-## 9. Content negotiation quyết định định dạng response
+## 9. Content negotiation determines response format
 
-Controller có thể trả cùng một kiểu Java nhưng response media type khác nhau tùy request và cấu hình.
+A controller can return the same Java type while producing different response media types depending on the request and configuration.
 
-Ví dụ client yêu cầu HAL:
+Example client requesting HAL:
 
 ```http
 GET /orders/42 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Server trả:
+Server responds:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/hal+json
 ```
 
-Nếu endpoint chỉ hỗ trợ HAL nhưng client yêu cầu XML, Spring MVC thường trả `406 Not Acceptable`. Nếu request body gửi sai media type so với `consumes`, server có thể trả `415 Unsupported Media Type`.
+If the endpoint only supports HAL but the client requests XML, Spring MVC typically returns `406 Not Acceptable`. If the request body is sent with the wrong media type compared to `consumes`, the server may return `415 Unsupported Media Type`.
 
-Khi endpoint hỗ trợ HAL-FORMS, có thể khai báo thêm `MediaTypes.HAL_FORMS_JSON_VALUE` trong `produces`. Khi client gửi `Accept: application/prs.hal-forms+json`, converter tương ứng có thể serialize affordance thành `_templates`.
+When an endpoint supports HAL-FORMS, you can additionally declare `MediaTypes.HAL_FORMS_JSON_VALUE` in `produces`. When a client sends `Accept: application/prs.hal-forms+json`, the corresponding converter can serialize affordances into `_templates`.
 
-Hãy phân biệt:
+Distinguish between:
 
-- `Accept`: định dạng response client muốn nhận.
-- `Content-Type`: định dạng request body client gửi.
-- `produces`: media type endpoint có thể trả.
-- `consumes`: media type endpoint có thể nhận.
+- `Accept`: the response format the client wants to receive.
+- `Content-Type`: the format of the request body sent by the client.
+- `produces`: media types the endpoint can return.
+- `consumes`: media types the endpoint can accept.
 
-## 10. Xử lý tài nguyên không tồn tại và lỗi request
+## 10. Handling non-existent resources and request errors
 
-Controller nên để service hoặc tầng nghiệp vụ xác định tài nguyên có tồn tại hay không. Nếu không tìm thấy, service có thể ném exception miền hoặc exception phù hợp; `@ControllerAdvice` ánh xạ lỗi đó thành HTTP status và body theo hợp đồng API.
+The controller should let the service or business layer determine whether a resource exists. If not found, the service can throw a domain exception or appropriate exception; `@ControllerAdvice` maps that error to an HTTP status and body per the API contract.
 
-Ví dụ:
+For example:
 
 ```java
 @RestControllerAdvice
@@ -421,15 +421,15 @@ public class ApiExceptionHandler {
 }
 ```
 
-Ví dụ dùng `ProblemDetail` của Spring Framework để biểu diễn lỗi. Nếu API có định dạng lỗi hypermedia riêng, hãy cấu hình và kiểm thử nó theo cùng nguyên tắc content negotiation. Không nên trả một representation thành công với dữ liệu rỗng chỉ để tránh status lỗi.
+The example uses Spring Framework's `ProblemDetail` to represent errors. If the API has its own hypermedia error format, configure and test it following the same content negotiation principles. Do not return a successful representation with empty data just to avoid an error status.
 
-Lỗi validation của `@Valid` cũng nên được ánh xạ nhất quán, thường là 400. Client cần nhận được thông tin đủ rõ để sửa request mà không làm lộ stack trace hoặc chi tiết nội bộ.
+Validation errors from `@Valid` should also be mapped consistently, usually as 400. Clients need clear enough information to fix the request without exposing stack traces or internal details.
 
-## 11. Kiểm thử controller trả representation bằng MockMvc
+## 11. Testing representation-returning controllers with MockMvc
 
-MockMvc kiểm tra request đi qua Spring MVC, controller, assembler và message converter mà không cần khởi động HTTP server thật.
+MockMvc tests requests passing through Spring MVC, the controller, the assembler, and the message converter without starting a real HTTP server.
 
-Kiểm tra endpoint item:
+Testing an item endpoint:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -442,7 +442,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value(endsWith("/orders/" + orderId)));
 ```
 
-Kiểm tra collection:
+Testing a collection:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -454,7 +454,7 @@ mockMvc.perform(get("/orders")
             .exists());
 ```
 
-Kiểm tra tạo tài nguyên:
+Testing resource creation:
 
 ```java
 mockMvc.perform(post("/orders")
@@ -463,7 +463,7 @@ mockMvc.perform(post("/orders")
         .content("""
             {
               "customerId": "customer-7",
-              "note": "Giao sau 17 giờ"
+              "note": "Deliver after 5 PM"
             }
             """))
     .andExpect(status().isCreated())
@@ -471,57 +471,56 @@ mockMvc.perform(post("/orders")
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Các test giả định controller, service và fixture đã được cấu hình trong test context. Với test slice `@WebMvcTest`, cần import assembler và mock các dependency của controller nếu chúng không nằm trong slice.
+These tests assume the controller, service, and fixtures are configured in the test context. For `@WebMvcTest` slice tests, you need to import the assembler and mock controller dependencies if they are not part of the slice.
 
-Nên kiểm tra thêm:
+You should also verify:
 
-1. Endpoint trả 200 và đúng media type khi client yêu cầu HAL.
-2. Collection rỗng vẫn serialize đúng relation theo hợp đồng.
-3. Endpoint phân trang trả metadata và link điều hướng đúng.
-4. Endpoint tạo mới trả 201, Location và self link trỏ cùng tài nguyên.
-5. Client yêu cầu media type không hỗ trợ nhận 406.
-6. Request body có media type không được hỗ trợ nhận 415.
-7. Tài nguyên không tồn tại trả 404.
-8. Request validation sai trả status và body lỗi đúng hợp đồng.
+1. The endpoint returns 200 and the correct media type when the client requests HAL.
+2. An empty collection still serializes the expected relation per the contract.
+3. Paginated endpoints return accurate metadata and navigation links.
+4. Creation endpoints return 201, with Location and the self link pointing to the same resource.
+5. Clients requesting an unsupported media type receive 406.
+6. Request bodies with an unsupported media type receive 415.
+7. Non-existent resources return 404.
+8. Invalid request validation returns the error status and body matching the contract.
 
-## 12. Những lỗi thường gặp
+## 12. Common pitfalls
 
-**Trả entity JPA trực tiếp từ controller.** Entity có thể chứa quan hệ persistence, lazy proxy hoặc trường nội bộ. Dùng DTO và representation model để kiểm soát dữ liệu công khai.
+**Returning JPA entities directly from controllers.** Entities may contain persistence relationships, lazy proxies, or internal fields. Use DTOs and representation models to control exposed data.
 
-**Trả List thuần trong endpoint cần hypermedia.** Client không nhận được link cấp collection hoặc relation embedded. Dùng `CollectionModel` và assembler.
+**Returning a plain List in an endpoint that requires hypermedia.** Clients will not receive collection-level links or embedded relations. Use `CollectionModel` and an assembler.
 
-**Tự serialize JSON trong controller.** Việc này bỏ qua content negotiation và message converter. Trả kiểu representation Java để Spring MVC xử lý.
+**Serializing JSON manually in the controller.** This bypasses content negotiation and message converters. Return Java representation types for Spring MVC to handle.
 
-**Gắn link trong mọi controller một cách lặp lại.** Các response dễ có relation không nhất quán. Dùng assembler hoặc processor phù hợp để tập trung logic.
+**Adding links repetitively in every controller.** Responses easily end up with inconsistent relations. Use an assembler or appropriate processor to centralize the logic.
 
-**Dùng ResponseEntity nhưng body không phải representation.** Status và headers có thể đúng nhưng client không có hypermedia links. Đưa representation model vào body.
+**Using ResponseEntity whose body is not a representation.** The status and headers may be correct, but the client lacks hypermedia links. Put a representation model in the body.
 
-**Quên Location khi tạo tài nguyên.** Client phải tự đoán URI của tài nguyên mới. Trả 201 cùng Location và self link.
+**Forgetting Location when creating a resource.** Clients must guess the URI of the new resource. Return 201 along with Location and a self link.
 
-**Khai báo produces nhưng không có converter tương ứng.** Content negotiation có thể thất bại hoặc response không có cấu trúc mong đợi. Kiểm tra cấu hình Spring HATEOAS và test qua HTTP.
+**Declaring produces without a matching converter.** Content negotiation may fail or the response may lack the expected structure. Check Spring HATEOAS configuration and test over HTTP.
 
-**Cho rằng link thay thế validation hoặc authorization.** Client có thể gửi request trực tiếp. Server phải kiểm tra quyền và quy tắc nghiệp vụ ở mọi endpoint.
+**Assuming links replace validation or authorization.** Clients can send requests directly. The server must enforce permissions and business rules on every endpoint.
 
-## 13. Nguyên tắc thiết kế
+## 13. Design principles
 
-- Dùng `@RestController` để controller trả response body theo cơ chế Spring MVC.
-- Trả `RepresentationModel`, `EntityModel`, `CollectionModel` hoặc `PagedModel` tùy loại tài nguyên.
-- Dùng assembler để ánh xạ domain object thành representation và link.
-- Dùng `ResponseEntity<T>` khi cần kiểm soát status hoặc headers.
-- Trả 201 và Location khi tạo tài nguyên mới.
-- Dùng `PagedResourcesAssembler` cho `Page<T>` và link điều hướng.
-- Để message converter xử lý serialization và content negotiation.
-- Dùng DTO để giới hạn dữ liệu công khai.
-- Kiểm thử status, media type, body, links và headers bằng MockMvc.
+- Use `@RestController` so controllers return response bodies via Spring MVC's mechanism.
+- Return `RepresentationModel`, `EntityModel`, `CollectionModel`, or `PagedModel` depending on the resource type.
+- Use assemblers to map domain objects into representations and links.
+- Use `ResponseEntity<T>` when control over status or headers is needed.
+- Return 201 and Location when creating a new resource.
+- Use `PagedResourcesAssembler` for `Page<T>` and navigation links.
+- Let message converters handle serialization and content negotiation.
+- Use DTOs to restrict exposed data.
+- Test status, media type, body, links, and headers using MockMvc.
 
-## Kết luận
+## Conclusion
 
-Spring MVC controller có thể trả trực tiếp representation model của Spring HATEOAS; message converter sẽ serialize model thành HAL hoặc định dạng hypermedia đã thương lượng. Dùng model đơn cho tài nguyên, `CollectionModel` cho collection và `PagedModel` cho dữ liệu phân trang. Khi cần status hoặc headers cụ thể, bọc representation trong `ResponseEntity`. Tách ánh xạ vào assembler, giữ logic nghiệp vụ ở service và kiểm thử response HTTP qua MockMvc để bảo vệ hợp đồng hypermedia.
+Spring MVC controllers can directly return Spring HATEOAS representation models; message converters serialize the models into HAL or the negotiated hypermedia format. Use a single-item model for individual resources, `CollectionModel` for collections, and `PagedModel` for paginated data. When specific status codes or headers are required, wrap the representation in `ResponseEntity`. Separate mapping into assemblers, keep business logic in services, and test HTTP responses via MockMvc to protect the hypermedia contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)
 - [Spring HATEOAS Reference – Spring MVC integration](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.mvc)
 - [Spring Framework Reference – @RestController](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann.html)
 - [Spring Framework Reference – ResponseEntity](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html)
-

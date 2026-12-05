@@ -1,152 +1,152 @@
-# So sánh kết quả ANN với tìm kiếm chính xác trên cùng dữ liệu
+# Comparing ANN Results with Exact Search on the Same Dataset
 
-Tìm kiếm vector chính xác (exact nearest-neighbor search) xét toàn bộ vector thuộc phạm vi truy vấn để tìm ra các láng giềng gần nhất theo metric đã chọn. Tìm kiếm gần đúng (approximate nearest-neighbor search, ANN) dùng cấu trúc index như HNSW hoặc IVFFlat để giảm lượng ứng viên cần xét, đổi lại có thể bỏ sót một số kết quả nằm trong top K chính xác.
+Exact vector search (exact nearest-neighbor search) examines every vector within the query scope to find the nearest neighbors according to the chosen metric. Approximate search (approximate nearest-neighbor search, ANN) uses index structures such as HNSW or IVFFlat to reduce the number of candidates examined, at the trade-off of potentially missing some results from the exact top K.
 
-Muốn biết ANN có đang cải thiện tốc độ với mức suy giảm chất lượng chấp nhận được hay không, cần so sánh nó với một đường chuẩn exact trên **cùng dữ liệu**. Phép so sánh phải giữ nguyên vector, model, metric, bộ lọc, query và K; chỉ thay đổi cách tìm kiếm. Nếu đồng thời đổi model, chunking, filter hoặc dữ liệu, không thể kết luận chênh lệch đến từ thuật toán ANN.
+To know whether ANN improves speed with an acceptable quality drop, you must compare it against an exact baseline on **the same dataset**. The comparison must hold vectors, model, metric, filters, queries, and K constant, changing only the search algorithm. If you simultaneously change the model, chunking, filters, or data, you cannot conclude that any difference came from the ANN algorithm.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, **EmbeddingModel** tạo vector cho tài liệu và câu hỏi, còn **VectorStore** cung cấp API truy xuất chung. Exact search và ANN thường được cấu hình ở backend hoặc adapter cụ thể. Vì vậy, bài đánh giá cần lưu lại cấu hình thực tế của index, cách tạo đường chuẩn và kế hoạch kiểm tra query plan để bảo đảm hai nhánh thực sự được chạy theo đúng thuật toán dự kiến.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, **EmbeddingModel** generates vectors for documents and queries, while **VectorStore** provides a unified retrieval API. Exact search and ANN are typically configured at the specific backend or adapter level. Therefore, an evaluation must record the actual index configuration, how the baseline was produced, and a query-plan verification plan to ensure both branches actually execute the intended algorithm.
 
-## 1. Exact search và ANN khác nhau ở đâu?
+## 1. Where do exact search and ANN differ?
 
 ### 1.1. Exact nearest-neighbor search
 
-Với mỗi truy vấn, exact search tính khoảng cách giữa vector truy vấn và mọi vector nằm trong tập dữ liệu đã lọc, sau đó sắp xếp theo metric và lấy K kết quả đầu tiên.
+For each query, exact search computes the distance between the query vector and every vector in the filtered dataset, then sorts by the metric and returns the first K results.
 
-Nếu tập ứng viên có N vector và mỗi vector có D chiều, chi phí tính khoảng cách thường tăng theo N × D, chưa tính chi phí đọc dữ liệu, lọc, sắp xếp và truyền kết quả. Khi N lớn, quét toàn bộ có thể tốn CPU và I/O. Đổi lại, exact search cung cấp top K chính xác theo metric, snapshot dữ liệu và điều kiện truy vấn.
+If the candidate set has N vectors of D dimensions each, distance computation cost typically scales with N × D, excluding the cost of reading data, filtering, sorting, and returning results. When N is large, scanning everything can be expensive in CPU and I/O. In exchange, exact search provides the true top K for the metric, data snapshot, and query conditions.
 
-Exact search là đường chuẩn để trả lời câu hỏi: *nếu không bỏ sót ứng viên vì thuật toán ANN, top K theo metric này sẽ gồm những Document ID nào?*
+Exact search serves as the baseline answering the question: *if no candidates were dropped by an ANN algorithm, which Document IDs would appear in the top K under this metric?*
 
 ### 1.2. Approximate nearest-neighbor search
 
-ANN dùng index chuyên biệt để tập trung tìm kiếm trong những vùng có khả năng chứa vector gần truy vấn. Một số thuật toán phổ biến:
+ANN uses specialized indexes to focus search in regions likely to contain vectors close to the query. Common algorithms include:
 
-- **HNSW:** duyệt đồ thị nhiều tầng để tìm các láng giềng gần.
-- **IVFFlat:** phân cụm vector thành các inverted lists và chỉ dò một phần danh sách theo số probes.
-- **Các biến thể nén vector:** giảm bộ nhớ bằng biểu diễn có độ chính xác thấp hơn, có thể cần rerank bằng vector gốc.
+- **HNSW:** traverses a multi-layer graph to find nearest neighbors.
+- **IVFFlat:** clusters vectors into inverted lists and probes only a subset of lists according to the probe count.
+- **Vector compression variants:** reduce memory using lower-precision representations, potentially requiring reranking with original vectors.
 
-ANN thường giảm thời gian truy vấn khi dữ liệu lớn. Tuy nhiên, nó có thể không trả lại đầy đủ top K exact. Các tham số như ef_search, ef_runtime, probes hoặc số lượng danh sách được dò điều khiển trade-off giữa recall, latency và tài nguyên.
+ANN usually lowers query time at large data scales. However, it may fail to return the full exact top K. Parameters such as `ef_search`, `ef_runtime`, `probes`, or the number of probed lists control the trade-off among recall, latency, and resource usage.
 
-### 1.3. Không đồng nhất recall với độ liên quan ngữ nghĩa
+### 1.3. Do not equate recall with semantic relevance
 
-Có hai câu hỏi khác nhau:
+There are two separate questions:
 
-1. ANN có tìm lại được những vector mà exact search xác định là gần nhất không?
-2. Những Document gần nhất đó có thực sự liên quan và trả lời được câu hỏi của người dùng không?
+1. Does ANN recover the vectors that exact search identifies as closest?
+2. Are those closest `Document`s actually relevant and able to answer the user's question?
 
-**Recall@K so với exact** trả lời câu hỏi thứ nhất. Nó đo độ trung thực của ANN so với đường chuẩn thuật toán. Nó không chứng minh exact top K là tập tài liệu có liên quan nhất về mặt nghiệp vụ. Nếu embedding model hoặc chunking kém, cả exact và ANN đều có thể trả về tài liệu không hữu ích.
+**Recall@K against exact** answers the first question. It measures ANN fidelity against the algorithmic baseline. It does not prove that the exact top K is the most business-relevant document set. If the embedding model or chunking is poor, both exact and ANN may return unhelpful documents.
 
-Để đánh giá chất lượng retrieval đầu-cuối, cần thêm nhãn liên quan do con người hoặc quy trình đánh giá tạo ra, rồi tính Precision@K, Recall@K, MRR hoặc nDCG theo các nhãn đó.
+To evaluate end-to-end retrieval quality, add relevance labels produced by humans or an evaluation process, then compute Precision@K, Recall@K, MRR, or nDCG against those labels.
 
-## 2. Xây dựng đường chuẩn exact
+## 2. Building an exact baseline
 
-Đường chuẩn phải tìm được top K theo đúng metric trên toàn bộ tập vector thuộc phạm vi truy vấn. Có thể triển khai bằng:
+The baseline must find the top K under the exact metric across all vectors within the query scope. It can be implemented using:
 
-- Exact scan của backend, chẳng hạn FLAT trong Redis.
-- Truy vấn SQL quét tuần tự trong PostgreSQL với pgvector.
-- Một evaluator riêng đọc cùng snapshot vector và tính khoảng cách trực tiếp.
-- Một index exact được quản lý riêng để đối chiếu với index ANN.
+- Backend exact scan, such as FLAT in Redis.
+- Sequential-scan SQL queries in PostgreSQL with pgvector.
+- A standalone evaluator that reads the same vector snapshot and computes distances directly.
+- A separately maintained exact index cross-checked against the ANN index.
 
-Nếu vector store được quản lý như dịch vụ và không cung cấp chế độ exact, có thể xuất cùng snapshot vector sang evaluator offline. Điều quan trọng là evaluator dùng đúng vector, metric, filter và tập ID như nhánh ANN.
+If a managed vector store does not offer an exact mode, export the same vector snapshot to an offline evaluator. What matters is that the evaluator uses the exact same vectors, metric, filters, and ID set as the ANN branch.
 
-### 2.1. Đóng băng snapshot dữ liệu
+### 2.1. Freezing the data snapshot
 
-Trước khi chạy benchmark, xác định một snapshot có thể tái tạo:
+Before running a benchmark, lock a reproducible snapshot:
 
-- Danh sách Document ID và source/version tương ứng.
-- Vector đã tạo cho từng Document.
-- Metadata và trạng thái bản ghi.
-- Embedding model, phiên bản và tùy chọn tạo vector.
-- Chunker version và cấu hình tiền xử lý.
-- Metric và kiểu dữ liệu vector.
+- List of Document IDs and corresponding sources/versions.
+- Vectors generated for each Document.
+- Metadata and record statuses.
+- Embedding model, version, and vector generation options.
+- Chunker version and preprocessing configuration.
+- Metric and vector data type.
 
-Trong thời gian đo, tránh để ingestion, update hoặc deletion làm hai nhánh nhìn thấy hai tập dữ liệu khác nhau. Có thể dùng bản sao dữ liệu chỉ đọc hoặc một generation cố định. Nếu dữ liệu thay đổi giữa các lần chạy, phải tạo lại cả đường chuẩn và nhánh ANN từ cùng snapshot.
+During measurement, prevent ingestion, updates, or deletions from causing the two branches to see different datasets. Use a read-only data replica or a fixed generation. If data changes between runs, regenerate both the baseline and ANN branch from the same snapshot.
 
-### 2.2. Cố định query vector
+### 2.2. Freezing query vectors
 
-Tạo vector cho mỗi câu hỏi một lần bằng cùng EmbeddingModel, rồi dùng chính vector đó cho cả exact và ANN. Không gọi hai model hoặc hai phiên bản model khác nhau cho hai nhánh.
+Embed each question once with the same `EmbeddingModel`, and reuse that exact vector for both exact and ANN. Never invoke two different models or model versions across the two branches.
 
-Với cùng một truy vấn, giữ nguyên:
+For a given query, keep constant:
 
-- Nội dung câu hỏi đã chuẩn hóa.
-- Query embedding và số chiều.
-- Metric và quy tắc chuẩn hóa vector.
-- topK.
-- Metadata filter và tenant scope.
-- Điều kiện loại bỏ bản ghi, trạng thái hoặc phiên bản.
+- Normalized question text.
+- Query embedding and dimensionality.
+- Metric and vector normalization rules.
+- `topK`.
+- Metadata filters and tenant scope.
+- Exclusion rules for records, status, or version.
 
-Nếu thay model hoặc preprocessing, đó là một thí nghiệm khác. Không trộn kết quả của hai thí nghiệm trong cùng một phép tính Recall@K.
+If you change the model or preprocessing, that is a separate experiment. Never mix results from two experiments in the same Recall@K computation.
 
-### 2.3. Cố định metric và thứ tự
+### 2.3. Fixing metric and ordering
 
-Exact và ANN phải dùng cùng metric, ví dụ cosine distance hoặc L2 distance. Trong các metric dạng distance, giá trị nhỏ hơn thường biểu thị vector gần hơn. Với inner product, cần dùng đúng quy ước dấu của backend.
+Exact and ANN must use the same metric, such as cosine distance or L2 distance. For distance-based metrics, smaller values typically indicate closer vectors. For inner product, apply the backend's exact sign convention.
 
-Nếu nhiều vector có khoảng cách bằng nhau tại ranh giới K, thứ tự giữa chúng có thể không ổn định. Nên ghi nhận quy tắc tie-break (chẳng hạn Document ID) trong evaluator và lưu ý rằng ANN có thể trả về một vector đồng hạng khác. Với benchmark nghiêm ngặt, có thể tính cả tập kết quả đồng hạng tại ngưỡng K hoặc quy định cách xử lý tie nhất quán.
+If multiple vectors tie at distance boundary K, their relative ordering may be unstable. Record a tie-break rule (such as Document ID) in the evaluator and note that ANN may return a different tied vector. For strict benchmarks, consider tied sets at cutoff K or define a consistent tie-handling rule.
 
-## 3. Recall@K của ANN so với exact
+## 3. ANN Recall@K against exact search
 
-Gọi:
+Let:
 
-- E_K(q): tập Document ID trong top K exact của truy vấn q.
-- A_K(q): tập Document ID trong top K ANN của cùng truy vấn.
+- E_K(q): the set of Document IDs in the exact top K for query q.
+- A_K(q): the set of Document IDs in the ANN top K for the same query.
 
-Recall@K so với exact:
+Recall@K against exact:
 
 \[
 \operatorname{Recall@K}(q)=
 \frac{|A_K(q)\cap E_K(q)|}{|E_K(q)|}
 \]
 
-Nếu exact trả về đủ K kết quả thì mẫu số bằng K. Nếu exact trả về ít hơn K do phạm vi filter nhỏ hoặc dữ liệu thiếu, dùng kích thước thực tế của E_K(q). Nếu tập exact rỗng, không tính Recall@K cho truy vấn đó; ghi riêng đây là trường hợp không có ứng viên.
+If exact returns a full K results, the denominator equals K. If exact returns fewer than K due to a narrow filter scope or sparse data, use the actual size of E_K(q). If the exact set is empty, do not compute Recall@K for that query; log it separately as a no-candidate case.
 
-Ví dụ, exact trả về:
+For example, exact returns:
 
 ~~~text
 E_K = [doc-01, doc-02, doc-03, doc-04, doc-05]
 ~~~
 
-ANN trả về:
+ANN returns:
 
 ~~~text
 A_K = [doc-01, doc-03, doc-04, doc-08, doc-09]
 ~~~
 
-Có ba ID trùng nhau, vì vậy:
+Three IDs overlap, so:
 
 \[
 \operatorname{Recall@5}=\frac{3}{5}=0.6
 \]
 
-ANN tìm lại được 60% kết quả trong exact top 5. Hai kết quả còn lại có thể là láng giềng gần nhưng không thuộc top 5 exact.
+ANN recovered 60% of the exact top 5 results. The remaining two results may be nearby neighbors that fall outside the exact top 5.
 
-### 3.1. Recall@K trung bình trên tập truy vấn
+### 3.1. Average Recall@K across a query set
 
-Với Q truy vấn có exact result:
+Across Q queries with exact results:
 
 \[
 \operatorname{MeanRecall@K}=
 \frac{1}{Q}\sum_{q=1}^{Q}\operatorname{Recall@K}(q)
 \]
 
-Nên báo cáo thêm phân phối theo truy vấn, không chỉ một giá trị trung bình. Một số truy vấn có thể có recall rất thấp dù trung bình toàn tập vẫn cao.
+Report per-query distributions rather than just a single mean. Individual queries can suffer very low recall even when the dataset-wide mean remains high.
 
-### 3.2. Overlap và precision so với exact
+### 3.2. Overlap and precision against exact
 
-Có thể tính thêm:
+You can also compute:
 
 \[
 \operatorname{Overlap@K}=
 \frac{|A_K\cap E_K|}{K}
 \]
 
-Khi cả hai nhánh đều trả đúng K phần tử duy nhất, Overlap@K và Recall@K có cùng mẫu số. Nếu ANN trả ít hơn K, nên báo cả số lượng kết quả thực tế và dùng công thức recall với mẫu số là số exact result.
+When both branches return exactly K unique items, Overlap@K and Recall@K share the same denominator. If ANN returns fewer than K, report the actual returned count and use the recall formula with the exact result count as the denominator.
 
-Không dùng tên Precision@K nếu chưa nói rõ precision đang so với exact ID hay nhãn liên quan. Có thể gọi là *overlap với exact* để tránh nhầm với Precision@K theo relevance judgments.
+Do not label this Precision@K without specifying whether precision is measured against exact IDs or relevance labels. Call it *overlap with exact* to avoid confusion with Precision@K from relevance judgments.
 
-## 4. Chạy exact và ANN trên cùng dữ liệu với pgvector
+## 4. Running exact and ANN on the same dataset with pgvector
 
-pgvector thực hiện exact nearest-neighbor search theo mặc định khi không dùng ANN index. Tạo HNSW hoặc IVFFlat index sẽ chuyển truy vấn phù hợp sang tìm kiếm gần đúng và có thể làm thay đổi tập kết quả.
+pgvector performs exact nearest-neighbor search by default when no ANN index is used. Creating an HNSW or IVFFlat index switches eligible queries to approximate search and can change the result set.
 
-Ví dụ bảng benchmark dùng cosine distance:
+Example benchmark table using cosine distance:
 
 ~~~sql
 CREATE TABLE retrieval_benchmark (
@@ -161,11 +161,11 @@ ON retrieval_benchmark
 USING hnsw (embedding vector_cosine_ops);
 ~~~
 
-vector(1536) chỉ là ví dụ. Dimension phải khớp với EmbeddingModel thực tế. Cả exact và ANN đọc cùng bảng và cùng vector snapshot.
+`vector(1536)` is only an example. The dimension must match the actual `EmbeddingModel`. Both exact and ANN read from the same table and the same vector snapshot.
 
-### 4.1. Exact baseline bằng sequential scan
+### 4.1. Exact baseline via sequential scan
 
-Khi bảng có HNSW index, có thể tắt index scan trong transaction benchmark để buộc PostgreSQL không dùng ANN index cho truy vấn đó:
+When the table has an HNSW index, you can disable index scans inside the benchmark transaction to force PostgreSQL not to use the ANN index for that query:
 
 ~~~sql
 BEGIN;
@@ -183,13 +183,13 @@ LIMIT :top_k;
 COMMIT;
 ~~~
 
-Đọc query plan để xác nhận đường exact thực sự được chạy. Plan có thể dùng sequential scan hoặc index metadata để thu hẹp các hàng thỏa filter rồi sort; điều cần xác nhận là nó không dùng HNSW/IVFFlat để lấy gần đúng và đã xét toàn bộ hàng hợp lệ trong phạm vi truy vấn. Nếu plan vẫn dùng ANN index hoặc không xét đủ tập ứng viên, kết quả không phải exact baseline đáng tin cậy.
+Inspect the query plan to confirm the exact path actually executed. The plan may use a sequential scan or a metadata index to narrow rows matching the filter before sorting; what you must verify is that it does not use HNSW/IVFFlat for approximation and evaluates every eligible row in the query scope. If the plan still uses the ANN index or scans an incomplete candidate set, the output is not a reliable exact baseline.
 
-Một lựa chọn khác là dùng bảng/snapshot benchmark không tạo ANN index. Cách này giúp tránh phụ thuộc vào thiết lập planner, nhưng phải bảo đảm bảng vẫn có đúng vector và metadata như nhánh ANN.
+Another option is to maintain a benchmark table/snapshot with no ANN index created. This avoids relying on planner settings, though you must ensure the table holds the exact same vectors and metadata as the ANN branch.
 
-### 4.2. ANN query với HNSW
+### 4.2. ANN query with HNSW
 
-Trên cùng bảng và cùng query vector:
+On the same table and the same query vector:
 
 ~~~sql
 BEGIN;
@@ -207,11 +207,11 @@ LIMIT :top_k;
 COMMIT;
 ~~~
 
-Để nhánh ANN sử dụng HNSW, kiểm tra plan có Index Scan sử dụng index retrieval_benchmark_hnsw_cosine. Giá trị hnsw.ef_search = 100 chỉ là cấu hình thử nghiệm; cần đo nhiều mức phù hợp với tải và yêu cầu recall.
+To ensure the ANN branch uses HNSW, verify that the plan shows an Index Scan using `retrieval_benchmark_hnsw_cosine`. `hnsw.ef_search = 100` is only a test setting; measure multiple values tailored to your workload and recall requirements.
 
-### 4.3. So sánh khi có metadata filter
+### 4.3. Comparing with metadata filters
 
-Điều kiện tenant_id phải giống hệt trong cả hai nhánh. Với ANN index, pgvector có thể áp dụng filter sau khi quét một phần index, nên số kết quả trả về có thể ít hơn topK. Từ pgvector 0.8.0, iterative index scans có thể tiếp tục quét khi filter loại bỏ nhiều ứng viên:
+The `tenant_id` predicate must be identical in both branches. With an ANN index, pgvector may apply filters after scanning part of the index, so fewer than `topK` results can be returned. Starting with pgvector 0.8.0, iterative index scans can continue scanning when filters discard many candidates:
 
 ~~~sql
 BEGIN;
@@ -229,16 +229,16 @@ LIMIT :top_k;
 COMMIT;
 ~~~
 
-Hãy đo riêng các nhóm filter có độ chọn lọc khác nhau. Nếu bỏ filter ở một nhánh hoặc lọc ở application sau khi truy vấn ở nhánh còn lại, phép so sánh không còn công bằng và có thể vi phạm ranh giới dữ liệu tenant.
+Measure filter groups with different selectivities separately. Dropping the filter in one branch or post-filtering in application code on the other makes the comparison unfair and risks violating tenant data boundaries.
 
-## 5. So sánh exact và ANN với Redis
+## 5. Comparing exact and ANN with Redis
 
-Redis hỗ trợ hai thuật toán quan trọng cho phép đối chiếu trực tiếp:
+Redis supports two key algorithms enabling direct comparison:
 
-- **FLAT:** tìm kiếm brute-force exact.
-- **HNSW:** tìm kiếm ANN dựa trên đồ thị nhiều tầng.
+- **FLAT:** brute-force exact search.
+- **HNSW:** multi-layer graph-based ANN search.
 
-Có thể tạo hai index riêng trên hai bản sao có cùng vector, ID và metadata:
+You can build two separate indexes over two copies containing identical vectors, IDs, and metadata:
 
 ~~~text
 Dataset snapshot S
@@ -246,96 +246,96 @@ Dataset snapshot S
     └── Redis index HNSW  -> approximate top K
 ~~~
 
-Hai index cần có cùng:
+Both indexes must share the same:
 
-- Số lượng bản ghi và tập Document ID.
-- Vector và dimension.
+- Record count and set of Document IDs.
+- Vectors and dimensions.
 - Distance metric.
-- Metadata filter và phạm vi truy vấn.
-- Query vector, topK và quy tắc tie.
+- Metadata filters and query scope.
+- Query vectors, `topK`, and tie-breaking rules.
 
-Chỉ thay thuật toán FLAT/HNSW và tham số HNSW giữa hai nhánh. Không nạp dữ liệu mới vào một index trong khi index còn lại đang dùng snapshot cũ.
+Change only the FLAT/HNSW algorithm and HNSW parameters between the two branches. Never ingest new data into one index while the other still runs on an old snapshot.
 
-FLAT có thể chậm hơn khi dữ liệu lớn vì phải so sánh query với toàn bộ vector. HNSW thường nhanh hơn nhưng có thể bỏ sót một phần top K exact. So sánh ID trả về để tính Recall@K, đồng thời đo latency và bộ nhớ.
+FLAT can become slower as data grows because it compares the query against every vector. HNSW is typically faster but may omit part of the exact top K. Compare returned IDs to compute Recall@K while also measuring latency and memory.
 
-## 6. Khi vector store không cung cấp exact mode
+## 6. When the vector store does not provide an exact mode
 
-Một số dịch vụ managed chỉ cung cấp ANN hoặc che giấu thuật toán tìm kiếm bên trong. Trong trường hợp đó, không nên giả định có thể bật exact bằng một tham số của Spring AI.
+Some managed services only offer ANN or hide the underlying search algorithm. In that case, do not assume a Spring AI parameter can enable exact search.
 
-Có thể xây dựng exact evaluator độc lập:
+You can build an independent exact evaluator:
 
-1. Xuất snapshot gồm Document ID, vector và metadata từ cùng generation.
-2. Lưu query vector đã tạo bởi cùng EmbeddingModel.
-3. Áp dụng cùng filter và tenant scope.
-4. Tính distance cho toàn bộ vector hợp lệ.
-5. Sắp xếp theo cùng metric và lấy top K.
-6. Đối chiếu ID với kết quả từ managed vector store.
+1. Export a snapshot containing Document IDs, vectors, and metadata from the same generation.
+2. Persist query vectors generated by the same `EmbeddingModel`.
+3. Apply the same filters and tenant scope.
+4. Compute distances across all eligible vectors.
+5. Sort by the same metric and select the top K.
+6. Compare IDs against results from the managed vector store.
 
-Evaluator có thể chạy offline bằng một chương trình benchmark hoặc một hệ thống lưu vector hỗ trợ exact scan. Nếu sử dụng backend khác, cần xác nhận metric, vector precision, normalization và cách xử lý tie tương đương. Chênh lệch do số học hoặc kiểu vector cần được tách khỏi chênh lệch do ANN.
+The evaluator can run offline via a benchmark program or a vector store supporting exact scan. If using a different backend, verify equivalent metric semantics, vector precision, normalization, and tie handling. Numerical or vector-type discrepancies must be isolated from ANN differences.
 
-Không dùng một tập vector được tái tạo bằng model khác làm ground truth cho index đang đánh giá. Nếu không thể xuất vector gốc vì giới hạn dịch vụ, hãy ghi rõ giới hạn và chỉ so sánh trên tập dữ liệu có thể xác nhận cùng vector.
+Never use vectors regenerated by a different model as ground truth for the index under evaluation. If original vectors cannot be exported due to service constraints, document that limitation and compare only on subsets where identical vectors can be verified.
 
-## 7. Thiết kế benchmark công bằng
+## 7. Designing a fair benchmark
 
-Một benchmark có thể lặp lại cần kiểm soát dữ liệu, truy vấn, môi trường và tải.
+A reproducible benchmark requires controlling data, queries, environment, and load.
 
-### 7.1. Chuẩn bị corpus
+### 7.1. Preparing the corpus
 
-Ghi lại:
+Record:
 
-- Tổng số Document/chunk.
-- Tổng số vector hợp lệ và số vector bị loại.
-- Embedding model, phiên bản, dimensions và normalization.
-- Chunker version, source version và thời điểm snapshot.
-- Metadata filter, tenant scope và tỷ lệ bản ghi thỏa filter.
-- Backend, index type, metric và cấu hình ANN.
+- Total Document/chunk count.
+- Valid vector count and excluded vector count.
+- Embedding model, version, dimensions, and normalization.
+- Chunker version, source version, and snapshot timestamp.
+- Metadata filters, tenant scope, and fraction of records matching filters.
+- Backend, index type, metric, and ANN configuration.
 
-Nếu index có vector NULL, vector zero bị metric loại bỏ hoặc bản ghi lỗi indexing, cần xác định rõ chúng có thuộc tập benchmark hay không. Cùng một quy tắc phải áp dụng cho cả hai nhánh.
+If the index contains NULL vectors, zero vectors rejected by the metric, or records with indexing errors, define clearly whether they belong in the benchmark set. Apply the same rule to both branches.
 
-### 7.2. Chuẩn bị query set
+### 7.2. Preparing the query set
 
-Tập truy vấn nên đại diện cho cách người dùng thật sử dụng hệ thống:
+The query set should represent how real users use the system:
 
-- Câu hỏi khái niệm.
-- Truy vấn dùng thuật ngữ khác với tài liệu.
-- Truy vấn có tên API, mã lỗi hoặc định danh chính xác.
-- Câu hỏi tiếng Việt và các ngôn ngữ được hỗ trợ.
-- Truy vấn ngắn, truy vấn dài và truy vấn có ngữ cảnh.
-- Truy vấn theo tenant, knowledge base hoặc metadata filter.
-- Truy vấn không có tài liệu phù hợp.
+- Conceptual questions.
+- Queries using different phrasing than the documents.
+- Queries with API names, error codes, or exact identifiers.
+- Vietnamese questions and other supported languages.
+- Short queries, long queries, and contextual queries.
+- Queries scoped by tenant, knowledge base, or metadata filter.
+- Queries with no matching documents.
 
-Lưu query text đã chuẩn hóa, query vector, filter và topK. Nếu query vector được tạo lại giữa hai nhánh, có thể vô tình đưa sai số embedding vào phép so sánh ANN.
+Store normalized query text, query vectors, filters, and `topK`. Regenerating query vectors independently between branches can accidentally introduce embedding variance into the ANN comparison.
 
-### 7.3. Làm nóng và lặp lại
+### 7.3. Warm-up and repetition
 
-Trước khi đo, chạy một giai đoạn warm-up để giảm ảnh hưởng của khởi động kết nối, cache lạnh hoặc quá trình nạp dữ liệu. Sau đó:
+Before measuring, run a warm-up phase to reduce effects from connection initialization, cold caches, or data loading. Then:
 
-1. Chạy cùng tập truy vấn trên exact và ANN.
-2. Hoán đổi thứ tự chạy giữa các vòng để giảm thiên lệch do tải hoặc cache.
-3. Lặp lại đủ nhiều lần để có phân phối latency ổn định.
-4. Chạy cả chế độ tuần tự và mức đồng thời gần production.
-5. Ghi nhận lỗi, timeout và số kết quả thực tế.
-6. Giữ nguyên cấu hình tài nguyên trong mỗi phép so sánh.
+1. Run the same query set against exact and ANN.
+2. Alternate execution order across rounds to reduce load or cache bias.
+3. Repeat enough times to obtain a stable latency distribution.
+4. Run both sequential mode and production-like concurrency levels.
+5. Log errors, timeouts, and actual result counts.
+6. Keep resource allocation identical throughout each comparison.
 
-Không so sánh exact ở máy mạnh với ANN ở máy yếu, hoặc đo một nhánh khi hệ thống rảnh và nhánh kia khi đang chịu tải ingestion.
+Do not compare exact on a powerful machine against ANN on a weaker machine, or measure one branch while idle and the other during heavy ingestion load.
 
-### 7.4. Các chỉ số nên ghi nhận
+### 7.4. Metrics to record
 
-| Nhóm | Chỉ số | Mục đích |
+| Category | Metrics | Purpose |
 |---|---|---|
-| Độ trung thực ANN | Recall@K, Overlap@K | Đo mức ANN tìm lại top K exact |
-| Độ liên quan nghiệp vụ | Precision@K, Recall@K theo nhãn, nDCG@K | Đánh giá tài liệu có hữu ích với câu hỏi không |
-| Thứ hạng | MRR, rank của kết quả liên quan đầu tiên | Kiểm tra vị trí tài liệu tốt |
-| Hiệu năng | p50, p95, p99 latency | Đo thời gian phản hồi và tail latency |
-| Thông lượng | QPS, concurrency | Đo năng lực xử lý tải |
-| Tài nguyên | CPU, RAM, I/O, index size | Đánh giá chi phí vận hành |
-| Độ ổn định | Timeout, error rate, empty result rate | Phát hiện lỗi hoặc thiếu kết quả |
+| ANN fidelity | Recall@K, Overlap@K | Measure how well ANN recovers exact top K |
+| Business relevance | Precision@K, labeled Recall@K, nDCG@K | Evaluate whether documents help answer questions |
+| Ranking | MRR, rank of first relevant result | Check placement of good documents |
+| Performance | p50, p95, p99 latency | Measure response time and tail latency |
+| Throughput | QPS, concurrency | Measure load capacity |
+| Resources | CPU, RAM, I/O, index size | Evaluate operational cost |
+| Stability | Timeout, error rate, empty result rate | Detect failures or missing results |
 
-Với ANN, cần báo cáo Recall@K cùng latency trên cùng một cấu hình. Một cấu hình có recall cao nhưng latency vượt SLA chưa chắc phù hợp; cấu hình rất nhanh nhưng recall quá thấp cũng không đáp ứng chất lượng.
+For ANN, report Recall@K alongside latency on the same configuration. A configuration with high recall whose latency breaches SLA may be unsuitable; an ultra-fast configuration with unacceptably low recall fails quality requirements.
 
-## 8. Ví dụ Java tính Recall@K
+## 8. Java example computing Recall@K
 
-Giả sử hai adapter đã trả về danh sách ID được xếp hạng cho cùng một query vector. Có thể tính recall và overlap bằng một hàm độc lập:
+Suppose both adapters have returned ranked ID lists for the same query vector. You can compute recall and overlap with an independent utility:
 
 ~~~java
 import java.util.HashSet;
@@ -380,7 +380,7 @@ public final class AnnEvaluation {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> exact = List.of(
@@ -395,13 +395,13 @@ double recall = AnnEvaluation.recallAtK(exact, ann); // 0.6
 double overlap = AnnEvaluation.overlapAtK(exact, ann, 5); // 0.6
 ~~~
 
-Hàm trên đo tập ID, không xét thứ tự xếp hạng. Nếu cần đánh giá thứ hạng, hãy dùng MRR hoặc nDCG với relevance judgments. Nếu có duplicate ID trong kết quả, cần xử lý theo hợp đồng của backend; vector store thường kỳ vọng ID duy nhất trong phạm vi index/namespace.
+The methods above evaluate ID sets without considering rank order. To evaluate ordering, use MRR or nDCG with relevance judgments. If duplicate IDs appear in results, handle them according to the backend's contract; vector stores normally expect unique IDs within an index/namespace.
 
-Trong benchmark nhiều truy vấn, tính recall cho từng query rồi báo cáo mean, median, p10/p90 hoặc các nhóm phân vị phù hợp. Không chỉ cộng tất cả ID trùng nhau trên toàn bộ tập, vì cách đó có thể để truy vấn nhiều kết quả lấn át truy vấn ít kết quả.
+In multi-query benchmarks, compute recall per query and report mean, median, p10/p90, or relevant percentiles. Do not simply sum matching IDs across the whole dataset, as queries with more results would outweigh queries with fewer.
 
-## 9. Dùng Spring AI trong quy trình đánh giá
+## 9. Using Spring AI in the evaluation workflow
 
-Spring AI cung cấp abstraction **VectorStore** và **SearchRequest** để chạy truy vấn trên adapter đang dùng:
+Spring AI provides the **VectorStore** and **SearchRequest** abstractions to run queries on the configured adapter:
 
 ~~~java
 import java.util.List;
@@ -429,9 +429,9 @@ public class RetrievalRunner {
 }
 ~~~
 
-Ví dụ này minh họa nhánh ANN thông qua adapter đã cấu hình. Exact baseline có thể cần một JDBC repository, Redis FLAT index hoặc evaluator riêng vì API chung của VectorStore không đảm bảo có cờ portable để tắt ANN ở mọi backend.
+This example illustrates the ANN branch through a configured adapter. The exact baseline may require a JDBC repository, a Redis FLAT index, or a custom evaluator because the generic `VectorStore` API does not guarantee a portable flag to disable ANN across all backends.
 
-Nên định nghĩa một interface benchmark riêng để hai nhánh có thể được gọi theo cùng một hợp đồng:
+Define a dedicated benchmark interface so both branches can be invoked under the same contract:
 
 ~~~java
 import java.util.List;
@@ -445,94 +445,94 @@ public interface RankedRetriever {
 }
 ~~~
 
-Một implementation gọi exact evaluator, implementation còn lại gọi ANN adapter. Cả hai nhận cùng query vector, filter profile và topK. Khi chạy benchmark, log lại tên backend, index version, metric, tham số ANN và snapshot ID cùng kết quả.
+One implementation calls the exact evaluator, and the other calls the ANN adapter. Both receive the same query vector, filter profile, and `topK`. During benchmark runs, log backend name, index version, metric, ANN parameters, and snapshot ID alongside results.
 
-Nếu VectorStore API nhận query text và tự tạo embedding, cần bảo đảm hai instance dùng cùng EmbeddingModel/configuration. Để kiểm soát chặt hơn, có thể dùng native API hoặc repository chuyên biệt nhận query vector đã tạo sẵn.
+If the `VectorStore` API accepts query text and embeds it internally, ensure both instances share the exact same `EmbeddingModel`/configuration. For tighter control, use native APIs or a dedicated repository accepting precomputed query vectors.
 
-## 10. Phân tích kết quả và điều chỉnh ANN
+## 10. Analyzing results and tuning ANN
 
-Sau khi có đường chuẩn exact, điều chỉnh từng tham số ANN để tìm điểm cân bằng:
+Once you have an exact baseline, tune ANN parameters one by one to find the balance point:
 
 ### HNSW
 
-- Tăng ef_search hoặc EF_RUNTIME thường xem xét nhiều ứng viên hơn, có thể tăng recall và latency.
-- Tăng ef_construction cải thiện chất lượng đồ thị khi build, đổi lại thời gian và tài nguyên xây dựng index.
-- Tăng M làm đồ thị dày hơn, có thể tăng recall nhưng cũng tăng bộ nhớ.
+- Increasing `ef_search` or `EF_RUNTIME` generally inspects more candidates, which can improve recall while increasing latency.
+- Increasing `ef_construction` improves graph quality at build time, at the cost of index build time and resources.
+- Increasing `M` creates a denser graph, which can boost recall while increasing memory usage.
 
 ### IVFFlat
 
-- Tăng probes làm truy vấn dò nhiều inverted lists hơn, thường tăng recall và latency.
-- Chất lượng phụ thuộc dữ liệu huấn luyện/cụm và thời điểm xây dựng index.
-- Khi dữ liệu thay đổi mạnh, cần đánh giá lại cấu hình và chất lượng phân cụm.
+- Increasing `probes` searches more inverted lists per query, typically increasing both recall and latency.
+- Quality depends on training/clustering data and when the index was built.
+- When data shifts significantly, re-evaluate configuration and clustering quality.
 
 ### Filtering
 
-Với filter chọn lọc cao, ANN có thể trả ít kết quả hơn vì filter loại các ứng viên sau khi index đã tìm. Hãy đo recall theo từng filter profile và kiểm tra cơ chế iterative scan hoặc chiến lược partition/partial index phù hợp với backend.
+With highly selective filters, ANN may return fewer results because filters drop candidates after index traversal. Measure recall per filter profile and check iterative scan support or partitioning/partial index strategies appropriate for your backend.
 
-Không thay nhiều tham số cùng lúc. Thực hiện một ma trận thử nghiệm có kiểm soát, giữ nguyên snapshot và query set. Chọn cấu hình đạt ngưỡng recall tối thiểu, đồng thời đáp ứng p95 latency, throughput và ngân sách bộ nhớ.
+Never change multiple parameters simultaneously. Execute a controlled experiment matrix while holding snapshot and query set fixed. Pick a configuration that meets the minimum recall threshold while satisfying p95 latency, throughput, and memory budgets.
 
-## 11. Đọc kết quả benchmark đúng cách
+## 11. Interpreting benchmark results properly
 
-Một báo cáo hữu ích nên trình bày cả chất lượng lẫn hiệu năng:
+A useful report presents both quality and performance:
 
-| Cấu hình | Recall@10 so với exact | p95 latency | RAM/index size | Ghi chú |
+| Configuration | Recall@10 vs. exact | p95 latency | RAM/index size | Notes |
 |---|---:|---:|---:|---|
-| Exact | 1.00 | Đường chuẩn | Theo backend | Quét toàn bộ |
-| HNSW cấu hình A | 0.91 | Thấp hơn exact | Trung bình | Cần cân nhắc recall |
-| HNSW cấu hình B | 0.97 | Cao hơn A | Cao hơn A | Recall tốt hơn |
-| IVFFlat cấu hình C | 0.88 | Thấp | Thấp hơn HNSW | Cần thử thêm probes |
+| Exact | 1.00 | Baseline | Per backend | Full scan |
+| HNSW config A | 0.91 | Lower than exact | Medium | Consider recall trade-off |
+| HNSW config B | 0.97 | Higher than A | Higher than A | Better recall |
+| IVFFlat config C | 0.88 | Low | Lower than HNSW | Test higher probes |
 
-Các con số trong bảng chỉ minh họa cách trình bày, không phải kết quả đo của một hệ thống thực tế.
+Numbers in this table only illustrate presentation format and are not measurements from a real system.
 
-Diễn giải:
+Interpretation:
 
-- Recall@K thấp: ANN đang bỏ sót nhiều ID trong exact top K.
-- Recall cao nhưng relevance thấp: embedding model, dữ liệu, chunking hoặc exact top K có thể chưa đáp ứng nhu cầu nghiệp vụ.
-- Latency thấp nhưng error rate cao: cần kiểm tra timeout, giới hạn tải và lỗi backend.
-- Recall giảm mạnh khi bật filter: kiểm tra selectivity, iterative scans và cách phân vùng dữ liệu.
-- Kết quả dao động lớn giữa các vòng: xem xét dữ liệu thay đổi, tải nền, cache, replica hoặc cấu hình không ổn định.
+- Low Recall@K: ANN is missing many IDs present in the exact top K.
+- High recall but low relevance: embedding model, data, chunking, or exact top K itself may not meet business needs.
+- Low latency but high error rate: inspect timeouts, load limits, and backend failures.
+- Recall drops sharply when filters are enabled: inspect selectivity, iterative scans, and data partitioning.
+- High variance across runs: inspect shifting data, background load, caches, replicas, or unstable configuration.
 
-Không nên chỉ công bố một con số recall trung bình. Cần lưu query set, snapshot, cấu hình index và phiên bản phần mềm để người khác có thể lặp lại phép đo.
+Do not publish only a single average recall number. Save the query set, snapshot, index configuration, and software versions so others can reproduce the measurement.
 
-## 12. Những sai lệch thường gặp khi so sánh
+## 12. Common comparison pitfalls
 
-| Sai lệch | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Hai nhánh dùng snapshot khác nhau | ID trùng/khác không phản ánh thuật toán | Đóng băng cùng snapshot |
-| Dùng model hoặc query embedding khác nhau | Sai số embedding bị tính nhầm thành lỗi ANN | Tái sử dụng cùng query vector |
-| Metric khác nhau | Hai top K tối ưu hai thứ tự khác nhau | Cố định metric và normalization |
-| Filter khác nhau | Tập ứng viên không giống nhau | Dùng cùng tenant/filter ở hai nhánh |
-| topK khác nhau | Recall không thể so sánh trực tiếp | Cố định K theo workload |
-| Exact query vô tình dùng ANN index | Ground truth không còn exact | Kiểm tra EXPLAIN/query plan hoặc dùng FLAT |
-| ANN chỉ chạy một lần, exact chạy nhiều lần | Latency bị thiên lệch bởi cache và tải | Warm-up, hoán đổi thứ tự và lặp lại |
-| Chỉ đo thời gian trung bình | Che khuất tail latency | Báo p50/p95/p99 |
-| Gọi overlap là relevance precision | Hiểu nhầm ANN fidelity thành chất lượng ngữ nghĩa | Tách metric overlap và relevance labels |
-| Bỏ qua truy vấn không có kết quả | Làm sai thống kê recall hoặc no-result | Ghi riêng truy vấn exact-empty |
+| Branches use different snapshots | Matching/differing IDs do not reflect the algorithm | Freeze the same snapshot |
+| Different model or query embedding | Embedding drift gets misattributed as ANN error | Reuse the exact same query vector |
+| Different metrics | Two top Ks optimize different orderings | Fix metric and normalization |
+| Different filters | Candidate sets do not match | Use identical tenant/filter in both branches |
+| Different `topK` | Recall cannot be compared directly | Fix K per workload |
+| Exact query accidentally uses ANN index | Ground truth is no longer exact | Inspect `EXPLAIN`/query plan or use FLAT |
+| ANN runs once while exact runs many times | Latency is skewed by caches and load | Warm up, alternate order, and repeat |
+| Measuring only average latency | Hides tail latency | Report p50/p95/p99 |
+| Calling overlap "relevance precision" | Confuses ANN fidelity with semantic quality | Separate overlap metrics from relevance labels |
+| Ignoring empty-result queries | Skews recall or no-result statistics | Log exact-empty queries separately |
 
-## 13. Checklist thực hiện
+## 13. Execution checklist
 
-- Xác định snapshot và lưu danh sách Document ID.
-- Dùng cùng vector tài liệu, query vector, model và preprocessing.
-- Cố định metric, normalization, filter, tenant scope và topK.
-- Tạo exact baseline bằng FLAT, sequential scan hoặc evaluator brute-force.
-- Xác nhận query plan thực sự là exact hoặc ANN như dự kiến.
-- Chạy cùng query set trên cả hai nhánh.
-- Tính Recall@K/Overlap@K theo từng query.
-- Đánh giá relevance riêng bằng Precision@K, Recall@K, MRR hoặc nDCG.
-- Đo p50/p95/p99 latency, QPS, CPU, RAM và index size.
-- Phân tích riêng các filter profile và nhóm truy vấn.
-- Tinh chỉnh một nhóm tham số ANN mỗi lần.
-- Lưu snapshot ID, model, metric, index version và tham số để tái lập.
+- Freeze the snapshot and save the Document ID list.
+- Use identical document vectors, query vectors, model, and preprocessing.
+- Fix metric, normalization, filters, tenant scope, and `topK`.
+- Build an exact baseline via FLAT, sequential scan, or a brute-force evaluator.
+- Verify the query plan actually executes exact or ANN as intended.
+- Run the exact same query set on both branches.
+- Compute Recall@K/Overlap@K per query.
+- Evaluate relevance separately using Precision@K, Recall@K, MRR, or nDCG.
+- Measure p50/p95/p99 latency, QPS, CPU, RAM, and index size.
+- Analyze filter profiles and query groups separately.
+- Tune one ANN parameter group at a time.
+- Archive snapshot ID, model, metric, index version, and parameters for reproducibility.
 
-## 14. Kết luận
+## 14. Conclusion
 
-So sánh ANN với exact search là cách đo trực tiếp mức độ đánh đổi giữa tốc độ và khả năng tìm lại top K chính xác. Exact search tạo đường chuẩn bằng cách xét toàn bộ vector trong phạm vi truy vấn; ANN dùng index để giảm lượng ứng viên cần xét và có thể bỏ sót một phần kết quả.
+Comparing ANN with exact search directly measures the trade-off between speed and recovering the exact top K. Exact search establishes the baseline by inspecting every vector in the query scope; ANN uses an index to narrow candidates and may miss some results.
 
-Phép so sánh chỉ có ý nghĩa khi hai nhánh dùng cùng snapshot, vector, query, metric, filter và topK. **Recall@K so với exact** đo độ trung thực của thuật toán ANN; các chỉ số dựa trên relevance labels mới phản ánh tài liệu có hữu ích với người dùng hay không. Cần đo thêm latency, throughput và tài nguyên để đánh giá chi phí của từng cấu hình.
+The comparison is meaningful only when both branches share the exact same snapshot, vectors, queries, metric, filters, and `topK`. **Recall@K against exact** measures ANN algorithmic fidelity, whereas metrics built on relevance labels show whether documents actually help users. Measure latency, throughput, and resource usage as well to assess each configuration's cost.
 
-Trong Spring AI, **VectorStore** giúp chạy nhánh retrieval qua adapter, còn cách tạo exact baseline phụ thuộc backend. Với pgvector có thể dùng exact scan và kiểm tra query plan; với Redis có thể đối chiếu FLAT và HNSW; với dịch vụ managed chỉ cung cấp ANN, có thể dùng evaluator độc lập trên cùng snapshot vector. Khi quy trình benchmark có thể lặp lại, nhóm phát triển sẽ chọn được cấu hình ANN đáp ứng đồng thời yêu cầu recall, độ trễ và chi phí.
+In Spring AI, **VectorStore** runs the retrieval branch through an adapter, while how you construct the exact baseline depends on the backend. With pgvector, you can use exact scan and inspect query plans; with Redis, you can compare FLAT and HNSW; with managed ANN-only services, use an independent evaluator on the same vector snapshot. With a reproducible benchmark process, development teams can select an ANN configuration that simultaneously satisfies recall, latency, and cost requirements.
 
-## Tài liệu tham khảo
+## References
 
 - [pgvector – Exact and approximate nearest-neighbor search](https://github.com/pgvector/pgvector#indexing)
 - [pgvector – Monitoring recall](https://github.com/pgvector/pgvector#monitoring)

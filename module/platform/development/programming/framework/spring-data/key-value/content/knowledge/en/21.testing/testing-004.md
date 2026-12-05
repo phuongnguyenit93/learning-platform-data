@@ -1,26 +1,26 @@
-# Kiểm tra CRUD, khóa trùng và ID được sinh hoặc gán trước
+# Testing CRUD, Duplicate Keys, and Generated or Pre-Assigned IDs
 
-Kiểm thử Spring Data KeyValue cần xác minh cả hợp đồng repository lẫn hành vi của adapter đang dùng. Một bài test CRUD cơ bản nên chứng minh entity được lưu, đọc lại, cập nhật và xóa đúng keyspace. Với ID, cần kiểm tra ít nhất hai trường hợp: ID chưa có để Spring Data hoặc ứng dụng tạo giá trị, và ID đã được gán trước khi gọi `save`. Trường hợp hai entity dùng cùng ID cũng cần được kiểm tra theo semantics của adapter.
+Spring Data KeyValue testing must verify both the repository contract and the behavior of the adapter in use. A basic CRUD test should prove that an entity is stored, read back, updated, and deleted in the right keyspace. For IDs, at least two cases must be tested: a missing ID so Spring Data or the application generates a value, and an ID pre-assigned before calling `save`. Saving two entities with the same ID should also be tested according to the adapter's semantics.
 
-Trong `SPRING_DATA_KEY_VALUE`, repository chạy trên `KeyValueTemplate`, còn `MapKeyValueAdapter` dùng Map làm store. Bài học này xây dựng kiểm thử tích hợp với Map repositories, cô lập dữ liệu giữa các test, kiểm tra CRUD, ID tự sinh, UUID/mã được gán trước và hành vi khi khóa bị trùng. Phần cuối tách rõ hành vi lưu trữ mặc định khỏi quy tắc nghiệp vụ create-only.
+In `SPRING_DATA_KEY_VALUE`, repositories run on top of `KeyValueTemplate`, and `MapKeyValueAdapter` uses a Map as its store. This lesson builds integration tests with Map repositories, isolates data between tests, tests CRUD, generated IDs, pre-assigned UUIDs/codes, and duplicate key behavior. The final part clearly separates default storage behavior from create-only business rules.
 
-## 1. Chọn đúng loại kiểm thử
+## 1. Choosing the Right Type of Test
 
-Có ba lớp kiểm thử thường dùng:
+There are three commonly used test layers:
 
-| Loại test | Phạm vi | Nên kiểm tra |
+| Test Type | Scope | What to Verify |
 |---|---|---|
-| Unit test | Service hoặc lớp nghiệp vụ, repository được thay bằng mock/fake | Quy tắc tạo mới, kiểm tra dữ liệu đầu vào, phản ứng khi repository báo trùng |
-| Repository integration test | Repository thật cùng `MapKeyValueAdapter` | CRUD, keyspace, ID, derived query và hành vi Map khi ghi trùng |
-| Adapter contract test | Adapter tùy biến hoặc store bên ngoài | Cách insert/update/delete, duplicate key, lỗi tài nguyên, mapping và concurrency theo hợp đồng adapter |
+| Unit test | Service or business class, with repository replaced by a mock/fake | Creation rules, input validation, and reaction when the repository reports a duplicate |
+| Repository integration test | Real repository with `MapKeyValueAdapter` | CRUD, keyspaces, IDs, derived queries, and Map behavior on duplicate writes |
+| Adapter contract test | Custom adapter or external store | How insert/update/delete, duplicate keys, resource errors, mapping, and concurrency behave per the adapter contract |
 
-Không nên chỉ mock `CrudRepository` rồi kết luận Map adapter xử lý khóa trùng như thế nào. Mock có thể xác minh service gọi đúng phương thức, nhưng không chạy `SimpleKeyValueRepository`, `KeyValueTemplate` hoặc `MapKeyValueAdapter`.
+Do not merely mock `CrudRepository` and draw conclusions about how the Map adapter handles duplicate keys. Mocks can verify that a service calls the right methods, but they do not run `SimpleKeyValueRepository`, `KeyValueTemplate`, or `MapKeyValueAdapter`.
 
-Với Map repositories, có thể dùng JUnit Jupiter cùng Spring Test để khởi tạo một ApplicationContext nhỏ. Không cần khởi động toàn bộ web server nếu bài test chỉ kiểm tra repository.
+With Map repositories, you can use JUnit Jupiter with Spring Test to start a small ApplicationContext. There is no need to start a full web server if the test only checks repositories.
 
-## 2. Entity và repository dùng trong bài test
+## 2. Entity and Repository Used in Tests
 
-Khai báo entity có keyspace tường minh và property ID:
+Declare an entity with an explicit keyspace and ID property:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -60,7 +60,7 @@ public class Product {
 }
 ```
 
-`@KeySpace("products")` giúp test làm việc với keyspace có tên xác định. `@Id` đánh dấu property dùng làm khóa. Setter cho ID cần có khi `KeyValueTemplate` được yêu cầu sinh ID và gán ngược vào entity.
+`@KeySpace("products")` ensures tests work against a known keyspace name. `@Id` marks the property used as the key. A setter for the ID is needed when `KeyValueTemplate` is expected to generate an ID and assign it back onto the entity.
 
 Repository:
 
@@ -72,11 +72,11 @@ public interface ProductRepository
 }
 ```
 
-`CrudRepository` cung cấp `save`, `findById`, `existsById`, `count`, `deleteById` và `deleteAll`. Khi cần kiểm tra query method, có thể bổ sung phương thức như `findByName(String name)`; phần test vẫn dùng cùng cấu hình Map repositories.
+`CrudRepository` provides `save`, `findById`, `existsById`, `count`, `deleteById`, and `deleteAll`. When you need to test query methods, you can add methods such as `findByName(String name)`; the tests continue to use the same Map repositories configuration.
 
-## 3. Tạo ApplicationContext cho repository integration test
+## 3. Creating an ApplicationContext for Repository Integration Tests
 
-`@EnableMapRepositories` kích hoạt Map repository scanning. `basePackageClasses` chỉ định package chứa repository interface bằng một class marker, tránh phải viết tên package dạng chuỗi:
+`@EnableMapRepositories` activates Map repository scanning. `basePackageClasses` points to the package containing repository interfaces via a marker class, avoiding string-based package names:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -88,7 +88,7 @@ class MapRepositoryTestConfiguration {
 }
 ```
 
-Test class sử dụng `@SpringJUnitConfig` để tạo Spring context và inject repository:
+The test class uses `@SpringJUnitConfig` to create the Spring context and inject repositories:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -115,13 +115,13 @@ class ProductRepositoryTest {
 }
 ```
 
-Spring Test có thể tái sử dụng ApplicationContext giữa các test method. Vì Map adapter giữ dữ liệu trong bộ nhớ của context, test trước có thể để lại entity cho test sau. `deleteAll()` trong `@BeforeEach` tạo trạng thái ban đầu rỗng cho keyspace của `Product`.
+Spring Test can reuse the ApplicationContext across test methods. Because the Map adapter keeps data in the context's memory, an earlier test can leave entities behind for a subsequent test. Calling `deleteAll()` in `@BeforeEach` ensures an empty initial state for the `Product` keyspace.
 
-Nếu bật chạy test song song, không để nhiều test cùng dùng một Map store rồi đồng thời gọi `deleteAll()`. Khi cần parallel execution, tạo store/context riêng cho từng test hoặc dùng keyspace/ID cô lập theo test. Dọn dữ liệu không an toàn nếu test khác đang sử dụng cùng store.
+If parallel test execution is enabled, do not let multiple tests share a Map store and call `deleteAll()` concurrently. When parallel execution is needed, create a separate store/context per test or use per-test isolated keyspaces/IDs. Cleaning up data is unsafe if another test is actively using the same store.
 
-## 4. Kiểm tra toàn bộ vòng đời CRUD
+## 4. Testing the Full CRUD Lifecycle
 
-Một test CRUD nên xác minh cả kết quả trả về lẫn trạng thái đọc lại từ repository:
+A CRUD test should verify both the returned results and the state read back from the repository:
 
 ```java
 @Test
@@ -152,19 +152,19 @@ void shouldCompleteCrudLifecycle() {
 }
 ```
 
-Test này kiểm tra:
+This test checks:
 
-1. Entity có ID được ghi vào keyspace.
-2. `existsById` và `findById` nhìn thấy entity vừa lưu.
-3. `save` với ID hiện có cập nhật dữ liệu.
-4. Cập nhật không tạo thêm một entry thứ hai.
-5. `deleteById` loại entity khỏi keyspace.
+1. An entity with an ID is written to the keyspace.
+2. `existsById` and `findById` see the saved entity.
+3. `save` with an existing ID updates the data.
+4. Updating does not create a second entry.
+5. `deleteById` removes the entity from the keyspace.
 
-Với Map adapter, test nên đọc lại qua repository sau mỗi thao tác. Chỉ kiểm tra object đầu vào có giá trị đúng chưa chứng minh adapter đã lưu đúng dữ liệu.
+With the Map adapter, tests should read back through the repository after each operation. Merely checking that the input object holds expected values does not prove the adapter stored the data properly.
 
-## 5. Kiểm tra ID được sinh khi chưa có giá trị
+## 5. Testing Generated IDs When No Value Is Present
 
-Khi entity có property `@Id` nhưng ID đang `null`, quy tắc phát hiện trạng thái mặc định của Spring Data xem entity là mới. `SimpleKeyValueRepository.save` đi theo nhánh insert; `KeyValueTemplate.insert(entity)` có thể sinh ID qua `IdentifierGenerator` rồi gán vào property ID.
+When an entity has an `@Id` property whose value is `null`, Spring Data's default state-detection rule considers the entity new. `SimpleKeyValueRepository.save` takes the insert branch; `KeyValueTemplate.insert(entity)` can generate an ID via `IdentifierGenerator` and assign it to the ID property.
 
 Test:
 
@@ -184,9 +184,9 @@ void shouldGenerateIdWhenIdIsMissing() {
 }
 ```
 
-Test không nên phụ thuộc vào giá trị ID cụ thể nếu ID do generator sinh. Hãy kiểm tra ID có giá trị, có thể dùng để tìm lại entity và không bị thay đổi ngoài ý muốn. Kiểu ID phải được `IdentifierGenerator` đang cấu hình hỗ trợ; nếu dùng kiểu tùy chỉnh, cần cung cấp generator phù hợp.
+Tests should not depend on a specific ID value if the ID is produced by a generator. Verify that the ID has a value, can be used to look up the entity again, and is not unexpectedly modified. The ID type must be supported by the configured `IdentifierGenerator`; if using a custom type, provide an appropriate generator.
 
-Nếu ID được sinh ở tầng ứng dụng thay vì `KeyValueTemplate`, test nên xác minh factory/service tạo ID trước khi gọi repository:
+If the ID is generated at the application layer instead of `KeyValueTemplate`, the test should verify that the factory/service creates the ID before calling the repository:
 
 ```java
 import java.util.UUID;
@@ -197,11 +197,11 @@ public Product createProduct(String name) {
 }
 ```
 
-Khi ID đã được gán, mặc định Spring Data nhận diện entity là không mới dựa trên ID khác `null`. `save` đi theo nhánh update. Với Map adapter, update ghi entity dưới khóa đó; nếu key chưa có, thao tác Map vẫn có thể tạo entry. Nếu adapter khác có semantics update khác, cần kiểm tra contract riêng.
+When an ID is already assigned, Spring Data by default identifies the entity as not new based on a non-`null` ID. `save` takes the update branch. With the Map adapter, update writes the entity under that key; if the key does not exist yet, the Map operation still creates the entry. If another adapter has different update semantics, test its specific contract separately.
 
-## 6. Kiểm tra ID được gán trước khi save
+## 6. Testing Pre-Assigned IDs Before Save
 
-ID có thể đến từ request, mã nghiệp vụ hoặc một service cấp ID. Test cần chứng minh giá trị ID không bị thay đổi và entity có thể được đọc lại bằng đúng ID:
+An ID may come from a request, a business code, or an ID-issuing service. Tests should prove the ID value is preserved and the entity can be read back under that exact ID:
 
 ```java
 @Test
@@ -220,7 +220,7 @@ void shouldKeepIdAssignedBeforeSave() {
 }
 ```
 
-Với UUID được tạo trước khi lưu, kiểm tra tương tự nhưng không cố định UUID:
+For a UUID generated before saving, test similarly without hardcoding the UUID:
 
 ```java
 import java.util.UUID;
@@ -237,13 +237,13 @@ void shouldPersistApplicationGeneratedUuid() {
 }
 ```
 
-Điểm quan trọng là phân biệt “ID được tạo trước khi save” với “repository xem entity là mới”. Theo chiến lược mặc định dựa trên ID, ID khác `null` khiến entity được xem là đã tồn tại. Nếu cần repository đi theo nhánh insert cho ID tự gán, hãy kiểm tra chiến lược `Persistable.isNew()` hoặc `@Version` mà entity sử dụng. Không viết test giả định mọi ID khác `null` đều kích hoạt insert.
+The key point is distinguishing "an ID created before save" from "the repository treating the entity as new." Under the default ID-based strategy, a non-`null` ID causes the entity to be treated as existing. If you need the repository to take the insert branch for a self-assigned ID, test the `Persistable.isNew()` or `@Version` strategy used by the entity. Do not write tests assuming every non-`null` ID triggers an insert.
 
-## 7. Kiểm tra khóa trùng trên Map adapter
+## 7. Testing Duplicate Keys on the Map Adapter
 
-`save` không phải thao tác create-only. `SimpleKeyValueRepository.save` kiểm tra entity state: entity mới thì gọi `operations.insert`, entity không mới thì gọi `operations.update`. Với Map adapter, thao tác ghi cuối cùng sử dụng `Map.put` cho cặp ID/entity; nếu khóa đã có, giá trị cũ được thay thế và adapter trả lại giá trị trước đó.
+`save` is not a create-only operation. `SimpleKeyValueRepository.save` inspects entity state: new entities call `operations.insert`, while non-new entities call `operations.update`. With the Map adapter, the underlying write uses `Map.put` for the ID/entity pair; if the key already exists, the old value is replaced and the adapter returns the previous value.
 
-Vì vậy, test dưới đây mô tả semantics của Map adapter: lưu entity thứ hai có cùng ID sẽ thay thế entity đầu tiên.
+Thus, the test below describes the Map adapter's semantics: saving a second entity with the same ID replaces the first entity.
 
 ```java
 @Test
@@ -258,13 +258,13 @@ void shouldReplaceExistingValueWhenSavingSameIdOnMapAdapter() {
 }
 ```
 
-Đây là kiểm thử đặc thù cho Map-backed repository. Nó xác nhận rằng keyspace chỉ còn một entry dưới khóa `p-duplicate` và giá trị sau cùng là entity thứ hai. Không dùng test này làm hợp đồng chung cho mọi `KeyValueAdapter`: adapter khác có thể từ chối khóa trùng, ghi đè, hoặc áp dụng semantics riêng.
+This is a test specific to a Map-backed repository. It verifies that the keyspace holds only one entry under key `p-duplicate` and the final value is the second entity. Do not use this test as a universal contract for all `KeyValueAdapter` implementations: other adapters may reject duplicate keys, overwrite, or apply custom semantics.
 
-Nếu nghiệp vụ yêu cầu “không bao giờ ghi đè ID đã tồn tại”, hãy tạo một thao tác create-only và kiểm thử quy tắc đó riêng. Không suy ra ràng buộc duy nhất từ việc entity có `@Id`.
+If business rules require "never overwrite an existing ID," create a dedicated create-only operation and test that rule separately. Do not infer a uniqueness constraint simply from an entity having `@Id`.
 
-## 8. Kiểm tra quy tắc create-only ở service
+## 8. Testing a Create-Only Rule in the Service
 
-Một service có thể từ chối ID đã tồn tại trước khi gọi repository:
+A service can reject an existing ID before calling the repository:
 
 ```java
 public class DuplicateProductIdException extends RuntimeException {
@@ -298,7 +298,7 @@ public class ProductCreationService {
 }
 ```
 
-Kiểm thử quy tắc tuần tự:
+Testing the rule sequentially:
 
 ```java
 @Test
@@ -318,11 +318,11 @@ void createOnlyShouldRejectAnExistingId() {
 }
 ```
 
-Test này chứng minh quy tắc create-only ở service trong một luồng thực thi tuần tự. Nó không chứng minh an toàn khi hai request đồng thời cùng vượt qua `existsById`. Với yêu cầu chống trùng dưới tải đồng thời, cần unique constraint hoặc thao tác insert-if-absent nguyên tử tại store/adapter; Map repository mặc định không tự cung cấp ràng buộc unique chỉ từ `@Id`.
+This test proves the create-only rule in the service under sequential execution. It does not prove safety when two concurrent requests pass `existsById` simultaneously. For duplicate prevention under concurrent load, a uniqueness constraint or atomic insert-if-absent operation at the store/adapter level is required; the default Map repository does not enforce uniqueness merely from `@Id`.
 
-## 9. Kiểm tra Persistable khi ID được gán thủ công
+## 9. Testing Persistable with Manually Assigned IDs
 
-Nếu entity tự quản lý trạng thái mới bằng `Persistable`, test cần xác minh cả ID và cờ `isNew`:
+If an entity manages its own new state via `Persistable`, tests should verify both the ID and the `isNew` flag:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -371,7 +371,7 @@ public class ManualProduct implements Persistable<String> {
 }
 ```
 
-Repository dành cho entity này (đặt cùng package được `basePackageClasses` trong cấu hình test quét):
+Repository for this entity (placed in the package scanned by `basePackageClasses` in the test configuration):
 
 ```java
 public interface ManualProductRepository
@@ -379,7 +379,7 @@ public interface ManualProductRepository
 }
 ```
 
-Test tạo entity với ID đã có nhưng vẫn báo trạng thái mới:
+Test creating an entity with an existing ID while still reporting new state:
 
 ```java
 @Test
@@ -397,13 +397,13 @@ void shouldRespectPersistableNewStateForAssignedId() {
 }
 ```
 
-`Persistable` khiến Spring Data dùng `isNew()` thay vì chỉ nhìn ID. `@Transient` đánh dấu cờ trạng thái không phải property dữ liệu cần ánh xạ. Ứng dụng phải chuyển cờ sang `false` sau khi lưu thành công và bảo đảm entity được đọc lại có trạng thái đã tồn tại. Với Map adapter lưu object trực tiếp, cờ vẫn nằm trên cùng object instance; do đó cần chủ động cập nhật cờ sau khi save.
+`Persistable` makes Spring Data rely on `isNew()` instead of checking only the ID. `@Transient` marks the state flag as not a mapped data property. The application must flip the flag to `false` after saving succeeds and ensure reloaded entities carry existing state. With the Map adapter storing the object directly, the flag remains on the same object instance; therefore, the flag must be updated explicitly after saving.
 
-Nếu đưa `ManualProduct` vào test suite, khai báo `ManualProductRepository` riêng và bảo đảm `deleteAll()` của repository đó được gọi trước mỗi test. Không dùng cùng một repository interface với entity type khác.
+If you include `ManualProduct` in the test suite, declare a dedicated `ManualProductRepository` and ensure its `deleteAll()` is called before each test. Do not reuse the same repository interface across different entity types.
 
-## 10. Kiểm tra delete, count và dữ liệu không tồn tại
+## 10. Testing Delete, Count, and Missing Data
 
-Ngoài CRUD chính, nên có test cho các trường hợp biên:
+Beyond core CRUD, add tests for edge cases:
 
 ```java
 @Test
@@ -423,11 +423,11 @@ void shouldHandleMissingIdAndDeleteIdempotently() {
 }
 ```
 
-Với `CrudRepository`, `findById` trả về `Optional.empty()` khi không tìm thấy. `deleteById` có kiểu trả về `void`; test nên xác minh trạng thái sau thao tác thay vì mong đợi một boolean cho biết có xóa được hay không. Nếu adapter tùy biến có semantics khác khi xóa ID không tồn tại, hãy ghi rõ và kiểm thử theo contract của adapter đó.
+With `CrudRepository`, `findById` returns `Optional.empty()` when not found. `deleteById` returns `void`; tests should verify state after the operation rather than expecting a boolean indicating whether deletion happened. If a custom adapter has different semantics when deleting a missing ID, document it clearly and test against that adapter's contract.
 
-## 11. Kiểm tra KeyValueTemplate trực tiếp
+## 11. Testing KeyValueTemplate Directly
 
-Repository integration test xác minh đường proxy và CRUD abstraction. Khi cần tách lỗi repository khỏi lỗi template/adapter, có thể inject `KeyValueOperations` hoặc `KeyValueTemplate` và kiểm tra cùng entity:
+Repository integration tests verify the proxy path and CRUD abstraction. When you need to separate repository issues from template/adapter issues, inject `KeyValueOperations` or `KeyValueTemplate` and test the same entity:
 
 ```java
 @Autowired
@@ -450,15 +450,15 @@ void shouldInsertAndFindThroughKeyValueOperations() {
 }
 ```
 
-`KeyValueOperations.insert(id, entity)` cho phép truyền ID tường minh. Nếu kiểm tra cơ chế sinh ID của template, dùng overload `insert(entity)` với entity có property ID chưa được gán; API này yêu cầu một property ID để gán giá trị do `IdentifierGenerator` cung cấp. Kiểu ID phải phù hợp với generator đã cấu hình.
+`KeyValueOperations.insert(id, entity)` lets you pass an explicit ID. When testing the template's ID generation mechanism, use the `insert(entity)` overload with an entity whose ID property is unassigned; this API requires an ID property to assign the value provided by `IdentifierGenerator`. The ID type must match the configured generator.
 
-Không dùng đồng thời `operations` và repository để kiểm tra hai store khác nhau. Cả hai cần trỏ tới cùng `KeyValueTemplate`/adapter nếu muốn kết quả ghi từ một đường đọc được từ đường còn lại.
+Do not use `operations` and a repository simultaneously to inspect two different stores. Both must point to the same `KeyValueTemplate`/adapter if writes from one path are expected to be readable from the other.
 
-## 12. Unit test service với repository mock
+## 12. Unit Testing Services with a Mock Repository
 
-Integration test phía trên xác minh adapter. Unit test service nên tập trung vào quyết định nghiệp vụ và không lặp lại toàn bộ hành vi Map adapter.
+The integration tests above verify the adapter. Service unit tests should focus on business decisions and avoid duplicating all Map adapter behavior.
 
-Ví dụ với Mockito:
+Example using Mockito:
 
 ```java
 import static org.mockito.ArgumentMatchers.any;
@@ -496,43 +496,43 @@ class ProductCreationServiceUnitTest {
 }
 ```
 
-Unit test này nhanh và tập trung vào nhánh xử lý duplicate. Integration test vẫn cần để xác minh hành vi ghi trùng thực tế của Map adapter. Không dùng kết quả mock để khẳng định adapter ném `DuplicateKeyException` hoặc từ chối overwrite.
+This unit test is fast and focused on the duplicate handling branch. Integration tests are still required to verify actual duplicate-write behavior of the Map adapter. Do not use mock results to assert that the adapter throws `DuplicateKeyException` or rejects overwrites.
 
-## 13. Các lỗi thường gặp trong test
+## 13. Common Testing Mistakes
 
-**Không dọn dữ liệu giữa các test.** Map store sống cùng ApplicationContext; dữ liệu từ test trước có thể làm `count` hoặc kiểm tra ID trùng thất bại. Dọn đúng keyspace trong `@BeforeEach` hoặc tạo store riêng.
+**Not cleaning up data between tests.** The Map store lives with the ApplicationContext; data from previous tests can cause `count` or duplicate-ID checks to fail. Clean the appropriate keyspace in `@BeforeEach` or create a dedicated store.
 
-**Dùng ID cố định nhưng quên cleanup.** Test chạy riêng có thể pass, cả suite lại fail do ID đã tồn tại. Giữ ID cố định cùng cleanup hoặc tạo ID riêng cho từng test.
+**Using fixed IDs and forgetting cleanup.** Individual tests may pass, while the full suite fails because the ID already exists. Pair fixed IDs with cleanup or generate unique IDs per test.
 
-**Giả định ID có sẵn đồng nghĩa entity mới.** Mặc định Spring Data kiểm tra ID; ID khác `null` thường làm entity được xem là đã tồn tại. Nếu dùng `Persistable` hoặc `@Version`, test cần phản ánh chiến lược state detection tương ứng.
+**Assuming a pre-populated ID means a new entity.** By default, Spring Data checks the ID; a non-`null` ID usually treats the entity as already existing. When using `Persistable` or `@Version`, tests must reflect the corresponding state-detection strategy.
 
-**Mong đợi save luôn báo lỗi khi trùng ID.** `save` không phải create-only. Map adapter có thể thay giá trị hiện tại dưới cùng khóa. Test duplicate phải phản ánh semantics Map hoặc quy tắc create-only của service.
+**Expecting save to always error on duplicate IDs.** `save` is not create-only. The Map adapter may replace the current value under the same key. Duplicate tests must reflect Map semantics or the service's create-only rule.
 
-**Chỉ assert object trả về.** Hãy đọc lại entity bằng `findById` để xác minh dữ liệu thật sự nằm trong adapter.
+**Only asserting on the returned object.** Read the entity back with `findById` to verify the data truly resides in the adapter.
 
-**Dùng transaction rollback để dọn Map store.** Không giả định Map adapter có transaction semantics như JPA. Dọn dữ liệu tường minh hoặc tạo store mới.
+**Relying on transaction rollback to clean the Map store.** Do not assume the Map adapter has JPA-like transaction semantics. Clean data explicitly or create a fresh store.
 
-**Chạy song song test dùng chung ApplicationContext.** `deleteAll()` có thể xóa dữ liệu test khác. Dùng context/store riêng hoặc tránh chia sẻ mutable keyspace khi parallel execution.
+**Running parallel tests sharing the same ApplicationContext.** `deleteAll()` can wipe another test's data. Use separate contexts/stores or avoid sharing mutable keyspaces during parallel execution.
 
-**Dùng test Map để khẳng định adapter khác cũng giống vậy.** Hành vi duplicate, ID generation, update và delete phụ thuộc adapter. Viết adapter contract test trên đúng implementation sẽ triển khai.
+**Using Map tests to claim another adapter behaves identically.** Duplicate handling, ID generation, updates, and deletes are adapter-dependent. Write adapter contract tests against the actual implementation you plan to deploy.
 
-## 14. Quy trình xây dựng test suite
+## 14. Test Suite Construction Workflow
 
-Khi bắt đầu kiểm thử repository, hãy làm theo trình tự:
+When starting to test repositories, follow this sequence:
 
-1. Khai báo entity có `@Id` và keyspace ổn định.
-2. Tạo repository interface tối thiểu kế thừa `CrudRepository` hoặc `KeyValueRepository`.
-3. Khởi tạo Spring Test context với `@EnableMapRepositories`.
-4. Dọn keyspace trước mỗi test và không chia sẻ Map mutable giữa test chạy song song.
-5. Kiểm tra CRUD bằng cách đọc lại sau save, update và delete.
-6. Kiểm tra ID null để xác minh ID generator hoặc cơ chế sinh ID đã cấu hình.
-7. Kiểm tra ID được tạo ở ứng dụng hoặc được gán bởi caller trước khi save.
-8. Kiểm tra hai lần save cùng ID và xác nhận semantics cụ thể của Map adapter.
-9. Nếu nghiệp vụ yêu cầu create-only, kiểm tra service từ chối ID trùng; đánh giá riêng yêu cầu đồng thời.
-10. Nếu entity triển khai `Persistable` hoặc `@Version`, kiểm tra state detection và vòng đời version.
-11. Chạy adapter contract test khi thay Map bằng adapter khác.
+1. Declare entities with `@Id` and a stable keyspace.
+2. Create a minimal repository interface extending `CrudRepository` or `KeyValueRepository`.
+3. Initialize a Spring Test context with `@EnableMapRepositories`.
+4. Clean the keyspace before each test and do not share a mutable Map between parallel tests.
+5. Verify CRUD by reading back after save, update, and delete.
+6. Test a null ID to verify the configured ID generator or generation mechanism.
+7. Test application-generated or caller-assigned IDs before save.
+8. Test two saves with the same ID and verify the specific semantics of the Map adapter.
+9. If business rules require create-only, test that the service rejects duplicate IDs; evaluate concurrency requirements separately.
+10. If entities implement `Persistable` or `@Version`, test state detection and the version lifecycle.
+11. Run adapter contract tests when replacing Map with another adapter.
 
-## 15. Tài liệu tham chiếu
+## 15. References
 
 - [Spring Data KeyValue: Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/repository/map-repositories.html)
 - [Javadoc: SimpleKeyValueRepository](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/repository/support/SimpleKeyValueRepository.html)
@@ -540,4 +540,4 @@ Khi bắt đầu kiểm thử repository, hãy làm theo trình tự:
 - [Javadoc: MapKeyValueAdapter](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/MapKeyValueAdapter.html)
 - [Spring Data Commons: Entity State Detection](https://docs.spring.io/spring-data/keyvalue/reference/repositories/core-concepts.html#repositories.entity-state-detection-strategies)
 
-Một test suite hữu ích phải xác minh dữ liệu sau mỗi thao tác và mô tả đúng semantics của adapter. Với Map repositories, test CRUD, ID tự sinh, ID gán trước và khóa trùng giúp phát hiện sớm lỗi state detection hoặc ghi đè ngoài ý muốn; unit test service bổ sung bảo vệ quy tắc create-only mà ứng dụng đặt ra.
+A useful test suite must verify data after each operation and accurately describe the adapter's semantics. With Map repositories, testing CRUD, generated IDs, pre-assigned IDs, and duplicate keys catches state-detection bugs or unintended overwrites early; complementary service unit tests protect the create-only rules enforced by the application.

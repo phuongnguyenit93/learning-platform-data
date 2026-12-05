@@ -1,21 +1,21 @@
-# Tiền tố thuộc tính để tránh xung đột giữa các nguồn
+# Property Prefixes to Avoid Conflicts Between Sources
 
-Một ứng dụng Spring có thể đọc nhiều ConfigMap để lấy cấu hình từ các nhóm khác nhau. Nếu mỗi nhóm đều đặt các khóa ngắn như `base-url`, `timeout` hoặc `enabled`, việc nạp thành công tất cả nguồn chưa bảo đảm ứng dụng còn đọc được riêng từng bộ giá trị.
+A Spring application can read multiple ConfigMaps to pull configuration from different teams. If each team uses short keys like `base-url`, `timeout`, or `enabled`, successfully loading all sources does not guarantee the application can still read each value set independently.
 
-Trong chương **ConfigMap** của module **Spring Cloud Kubernetes (SPRING_CLOUD_KUBERNETES)**, bài học này giải thích cách đặt tiền tố cho khóa thuộc tính khi đọc ConfigMap qua API. Mục tiêu là để nhiều nhóm cấu hình cùng tồn tại, được bind đúng vào Java và được kiểm tra rõ ràng khi triển khai.
+In the **ConfigMap** chapter of the **Spring Cloud Kubernetes (SPRING_CLOUD_KUBERNETES)** module, this lesson explains how to prefix property keys when reading ConfigMaps via the API. The goal is for multiple configuration groups to coexist, bind cleanly into Java, and be clearly verified upon deployment.
 
-Các ví dụ lấy **Spring Cloud Kubernetes 3.3.3 với client Fabric8** làm mốc, sử dụng Config Data qua `spring.config.import`. Khi áp dụng vào dự án, chọn Spring Boot và Spring Cloud BOM tương thích. Cơ chế nạp qua Config Data và yêu cầu không trộn với bootstrap cũ được trình bày trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+The examples take **Spring Cloud Kubernetes 3.3.3 with the Fabric8 client** as the baseline, using Config Data via `spring.config.import`. When applying this to a project, choose compatible Spring Boot and Spring Cloud BOMs. The Config Data loading mechanism and the requirement not to mix it with legacy bootstrap are presented in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-## 1. Xung đột phát sinh ở khóa hiệu lực, không chỉ ở tên ConfigMap
+## 1. Conflicts happen at effective keys, not just ConfigMap names
 
-Giả sử dịch vụ đơn hàng cần gọi hai hệ thống:
+Suppose the order service needs to call two systems:
 
-| Hệ thống | ConfigMap | URL cần dùng | Timeout |
+| System | ConfigMap | Target URL | Timeout |
 | --- | --- | --- | --- |
-| Kho hàng | `inventory-settings` | `http://inventory.prefix-lab.svc.cluster.local` | 2 giây |
-| Vận chuyển | `shipping-settings` | `http://shipping.prefix-lab.svc.cluster.local` | 5 giây |
+| Inventory | `inventory-settings` | `http://inventory.prefix-lab.svc.cluster.local` | 2 seconds |
+| Shipping | `shipping-settings` | `http://shipping.prefix-lab.svc.cluster.local` | 5 seconds |
 
-Hai ConfigMap được khai báo như sau:
+The two ConfigMaps are declared as follows:
 
 ~~~yaml
 apiVersion: v1
@@ -39,42 +39,42 @@ data:
   max-attempts: "2"
 ~~~
 
-Các URL minh họa tên Service trong namespace lab; ví dụ nạp cấu hình không tự tạo các Service hoặc chứng minh chúng đã truy cập được.
+The URLs illustrate Service names in the lab namespace; the configuration-loading example does not create the Services or prove they are reachable.
 
-Kubernetes cho phép hai đối tượng khác tên có cùng các khóa `data`. Xung đột xuất hiện khi ứng dụng đưa cả hai bộ giá trị vào cùng không gian tên thuộc tính của Spring:
+Kubernetes allows two differently named objects to have identical `data` keys. The conflict arises when the application places both value sets into the same Spring property namespace:
 
 ~~~text
 inventory-settings: base-url, timeout, max-attempts
 shipping-settings:  base-url, timeout, max-attempts
 
 Environment:
-  base-url     -> một giá trị hiệu lực
-  timeout      -> một giá trị hiệu lực
-  max-attempts -> một giá trị hiệu lực
+  base-url     -> one effective value
+  timeout      -> one effective value
+  max-attempts -> one effective value
 ~~~
 
-Một lời gọi `environment.getProperty("base-url")` không chứa thông tin “tôi muốn giá trị từ kho hàng”. Nó chỉ hỏi khóa `base-url` theo thứ tự ưu tiên các nguồn.
+A call to `environment.getProperty("base-url")` carries no information saying "I want the inventory value." It simply queries the `base-url` key according to source precedence.
 
-Tên ConfigMap khác nhau không mặc nhiên trở thành tiền tố thuộc tính. Namespace Kubernetes khác nhau cũng không tự tách các khóa trong `Environment`.
+Different ConfigMap names do not automatically become property prefixes. Different Kubernetes namespaces also do not automatically separate keys in `Environment`.
 
-## 2. Phân biệt giải quyết ghi đè và tách hai nhóm cấu hình
+## 2. Distinguish resolving overrides from separating two configuration groups
 
-Nếu hai nguồn cùng cung cấp một khóa vì chủ đích muốn nguồn sau ghi đè mặc định, thứ tự ưu tiên là một công cụ phù hợp.
+If two sources both supply a key because you intentionally want the later source to override defaults, precedence is the right tool.
 
-Ví dụ: ConfigMap mặc định có `app.page-size=20`, cấu hình triển khai của môi trường cung cấp `app.page-size=50`. Ứng dụng chỉ cần một giá trị cuối cùng cho cùng một ý nghĩa.
+For example, the default ConfigMap has `app.page-size=20`, and the environment deployment configuration provides `app.page-size=50`. The application only needs a single final value for the same concept.
 
-Ngược lại, dịch vụ đơn hàng cần cả URL kho hàng và URL vận chuyển cùng lúc. Chỉ đổi thứ tự nguồn sẽ thay đổi giá trị thắng, không tạo ra hai thuộc tính riêng.
+Conversely, the order service needs both the inventory URL and the shipping URL at the same time. Simply reordering sources changes which value wins; it does not produce two separate properties.
 
-| Ý định | Cách thiết kế |
+| Intent | Design approach |
 | --- | --- |
-| Một giá trị mặc định được thay thế theo môi trường | Giữ cùng khóa, quy định thứ tự ưu tiên |
-| Hai thành phần cần hai giá trị độc lập | Tạo hai đường dẫn thuộc tính khác nhau |
-| Hai nguồn có cùng khóa nhưng khác chủ sở hữu | Đặt tiền tố theo vai trò hoặc nguồn |
-| Hai nguồn đã dùng các đường dẫn nghiệp vụ khác nhau | Có thể không cần thêm tiền tố của loader |
+| A default value replaced per environment | Keep the same key, define precedence order |
+| Two components need two independent values | Create two distinct property paths |
+| Two sources share key names but have different owners | Apply prefixes by role or source |
+| Two sources already use distinct business paths | Loader-added prefixes may not be needed |
 
-Với hai nguồn có tên khai báo tường minh trong `config.sources` của phiên bản minh họa, nguồn đứng sau có thể thắng khi khóa trùng. Cách locator thêm PropertySource vào đầu composite thể hiện trong [ConfigMapPropertySourceLocator tại v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapPropertySourceLocator.java).
+With two named sources explicitly declared in `config.sources` in the illustrative version, the later source can win on duplicate keys. How the locator prepends each PropertySource to the composite is shown in [ConfigMapPropertySourceLocator in v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapPropertySourceLocator.java).
 
-Ví dụ chưa dùng tiền tố:
+Example without prefixes yet:
 
 ~~~yaml
 spring:
@@ -89,49 +89,49 @@ spring:
           - name: shipping-settings
 ~~~
 
-Trong phạm vi hai nguồn trên và không có nguồn ưu tiên cao hơn ghi đè, các khóa chung sẽ lấy giá trị của `shipping-settings`. Đây không phải kết quả mong muốn nếu mã gọi kho hàng và mã gọi vận chuyển đều đọc cùng khóa `base-url`.
+Within these two sources and with no higher-priority source overriding them, shared keys will take the values from `shipping-settings`. That is not the desired result when both inventory client code and shipping client code read the same `base-url` key.
 
-## 3. Tiền tố biến đổi tên khóa như thế nào?
+## 3. How does prefixing transform key names?
 
-Về mặt khái niệm, loader biến đổi:
-
-~~~text
-khóa hiệu lực = tiền tố + "." + khóa đã đọc
-~~~
-
-Ví dụ:
+Conceptually, the loader transforms:
 
 ~~~text
-tiền tố: clients.inventory
-khóa gốc: base-url
-
-khóa hiệu lực: clients.inventory.base-url
+effective key = prefix + "." + read key
 ~~~
 
-Giá trị URL không bị thay đổi. Tên và namespace của ConfigMap cũng không bị đổi. Đây là phép đổi tên thuộc tính được đưa vào Spring, không phải một lần sửa đối tượng Kubernetes.
+Example:
+
+~~~text
+prefix: clients.inventory
+original key: base-url
+
+effective key: clients.inventory.base-url
+~~~
+
+The URL value is unchanged. The ConfigMap's name and namespace are also unchanged. This is a property renaming performed as data enters Spring, not an edit to the Kubernetes object.
 
 ~~~mermaid
 flowchart LR
-    A["inventory-settings: base-url, timeout"] --> B["Tiền tố clients.inventory"]
-    C["shipping-settings: base-url, timeout"] --> D["Tiền tố clients.shipping"]
-    B --> E["clients.inventory.base-url và clients.inventory.timeout"]
-    D --> F["clients.shipping.base-url và clients.shipping.timeout"]
-    E --> G["Spring Environment và Binder"]
+    A["inventory-settings: base-url, timeout"] --> B["Prefix clients.inventory"]
+    C["shipping-settings: base-url, timeout"] --> D["Prefix clients.shipping"]
+    B --> E["clients.inventory.base-url and clients.inventory.timeout"]
+    D --> F["clients.shipping.base-url and clients.shipping.timeout"]
+    E --> G["Spring Environment and Binder"]
     F --> G
 ~~~
 
-Phép ghép tiền tố với đường dẫn khóa được thực hiện trong [SourceDataFlattener tại v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SourceDataFlattener.java). Vì vậy:
+Joining the prefix with the key path is performed in [SourceDataFlattener in v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/SourceDataFlattener.java). Therefore:
 
-- Không tự thêm dấu `.` ở cuối `explicit-prefix`.
-- Không giả định loader loại bỏ một phần tên khóa cũ.
-- Không giả định khóa cũ và khóa có tiền tố cùng được tạo ra.
-- Cần cập nhật nơi đọc thuộc tính theo tên hiệu lực mới.
+- Do not append a trailing `.` to `explicit-prefix`.
+- Do not assume the loader strips part of the old key name.
+- Do not assume both the old key and the prefixed key are created simultaneously.
+- Update property consumption sites to use the new effective names.
 
-Nếu cần đồng thời hai tên để chuyển đổi hệ thống, phải thiết kế việc cung cấp hoặc ánh xạ hai tên một cách tường minh; thêm tiền tố không tự tạo bí danh tương thích.
+If both names are needed simultaneously during a system transition, design explicit provisioning or aliasing for both names; adding a prefix does not automatically create backward-compatible aliases.
 
-## 4. Dùng tên ConfigMap làm tiền tố với `use-name-as-prefix`
+## 4. Using the ConfigMap name as a prefix with `use-name-as-prefix`
 
-Một cách nhanh để tách hai nguồn là dùng tên mỗi ConfigMap:
+A quick way to separate two sources is to use each ConfigMap's name:
 
 ~~~yaml
 spring:
@@ -146,9 +146,9 @@ spring:
           - name: shipping-settings
 ~~~
 
-Với các nguồn có tên được ghi rõ như trên, kết quả mong đợi là:
+With explicitly named sources as above, the expected result is:
 
-| ConfigMap | Khóa gốc | Khóa hiệu lực |
+| ConfigMap | Original key | Effective key |
 | --- | --- | --- |
 | `inventory-settings` | `base-url` | `inventory-settings.base-url` |
 | `inventory-settings` | `timeout` | `inventory-settings.timeout` |
@@ -157,7 +157,7 @@ Với các nguồn có tên được ghi rõ như trên, kết quả mong đợi
 | `shipping-settings` | `timeout` | `shipping-settings.timeout` |
 | `shipping-settings` | `max-attempts` | `shipping-settings.max-attempts` |
 
-Ứng dụng có thể đọc riêng:
+The application can read them separately:
 
 ~~~java
 String inventoryUrl = environment.getRequiredProperty(
@@ -166,13 +166,13 @@ String shippingUrl = environment.getRequiredProperty(
         "shipping-settings.base-url");
 ~~~
 
-Điểm thuận tiện là tên nguồn dễ nhìn thấy ngay trong khóa. Đổi lại, mã hoặc hợp đồng cấu hình của ứng dụng bị gắn với tên tài nguyên Kubernetes. Nếu đổi `inventory-settings` thành `inventory-settings-v2` và vẫn dùng tên làm tiền tố, các khóa hiệu lực cũng đổi.
+The convenience is that the source name is immediately visible in the key. In return, the application's code or configuration contract becomes coupled to Kubernetes resource names. If `inventory-settings` is renamed to `inventory-settings-v2` while still using the name as a prefix, the effective keys also change.
 
-Tài liệu mô tả `useNameAsPrefix` ở mức chung và từng mục nguồn trong [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html). Bài dùng cách viết kebab-case như `use-name-as-prefix` khi cấu hình YAML.
+The documentation describes `useNameAsPrefix` at both the global and per-source levels in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html). This lesson uses kebab-case such as `use-name-as-prefix` in YAML configuration.
 
-### 4.1. Cho phép một nguồn không thêm tiền tố
+### 4.1. Allowing a specific source to skip prefixing
 
-Có thể đặt chính sách chung là thêm tên nguồn rồi tắt cho một nguồn cụ thể:
+You can set a global policy to use source names and disable it for a specific source:
 
 ~~~yaml
 spring:
@@ -188,15 +188,15 @@ spring:
           - name: shipping-settings
 ~~~
 
-Thiết lập của từng mục `sources` có ưu tiên hơn lựa chọn chung. Nguồn `runtime-settings` được giữ khóa gốc; hai nguồn còn lại dùng tên ConfigMap.
+The setting on an individual `sources` entry takes precedence over the global choice. The `runtime-settings` source keeps its original keys; the remaining two sources use their ConfigMap names.
 
-Đây là một ngoại lệ có chủ đích. Những khóa không có tiền tố vẫn có thể xung đột với các nguồn khác, nên cần quy định rõ chúng thuộc phạm vi nào.
+This is an intentional exception. Unprefixed keys can still collide with other sources, so clearly define which scope they belong to.
 
-## 5. Dùng `explicit-prefix` để có tên thuộc tính ổn định
+## 5. Using `explicit-prefix` for stable property names
 
-Tên tài nguyên thường phản ánh môi trường, quy trình tạo manifest hoặc phiên bản phát hành. Tên mà mã Java cần đọc nên phản ánh vai trò ổn định của cấu hình.
+Resource names often reflect environments, manifest generation pipelines, or release versions. The names Java code reads should reflect the stable role of the configuration.
 
-Với ví dụ đang xét:
+For the scenario under consideration:
 
 ~~~yaml
 spring:
@@ -223,11 +223,11 @@ spring:
         enabled: false
 ~~~
 
-Đây là cấu hình ứng dụng đầy đủ cho chính sách tiền tố của ví dụ. Nó được dùng cùng hai ConfigMap ở phần 1.
+This is the complete application configuration for the example's prefix policy. It is used together with the two ConfigMaps in section 1.
 
-Các lựa chọn tìm nguồn và tiền tố phải có sẵn trước lần đọc ConfigMap, chẳng hạn trong `application.yaml` đóng gói cùng ứng dụng. Không đặt duy nhất chính sách này trong nguồn mà ứng dụng chưa biết phải tìm và đọc ra sao.
+Source lookup and prefix options must be available before ConfigMaps are read, such as in `application.yaml` packaged with the application. Do not place this policy solely inside a source the application does not yet know how to locate and read.
 
-Các khóa hiệu lực:
+Effective keys:
 
 ~~~properties
 clients.inventory.base-url=http://inventory.prefix-lab.svc.cluster.local
@@ -239,28 +239,28 @@ clients.shipping.timeout=5s
 clients.shipping.max-attempts=2
 ~~~
 
-`explicit-prefix` chỉ được khai báo ở từng mục `spring.cloud.kubernetes.config.sources`. Không chuyển nó thành `spring.cloud.kubernetes.config.explicit-prefix` rồi kỳ vọng có tác dụng như một tiền tố chung.
+`explicit-prefix` is declared only on individual entries of `spring.cloud.kubernetes.config.sources`. Do not move it to `spring.cloud.kubernetes.config.explicit-prefix` and expect it to act as a global prefix.
 
-Trong mô hình thuộc tính của phiên bản minh họa, `explicitPrefix` thuộc bản ghi `Source`, còn `useNameAsPrefix` tồn tại ở cả cấu hình chung và nguồn. Xem [ConfigMapConfigProperties tại v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapConfigProperties.java).
+In the property model of the illustrative version, `explicitPrefix` belongs to the `Source` record, while `useNameAsPrefix` exists at both the global config and source levels. See [ConfigMapConfigProperties in v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigMapConfigProperties.java).
 
-### 5.1. Thứ tự lựa chọn tiền tố
+### 5.1. Prefix selection precedence
 
-| `explicit-prefix` của nguồn | `use-name-as-prefix` của nguồn | Lựa chọn chung | Kết quả |
+| Source `explicit-prefix` | Source `use-name-as-prefix` | Global setting | Result |
 | --- | --- | --- | --- |
-| Không đặt | Không đặt | `false` | Giữ khóa gốc |
-| Không đặt | Không đặt | `true` | Dùng tên nguồn |
-| Không đặt | `false` | `true` | Giữ khóa gốc |
-| Không đặt | `true` | `false` | Dùng tên nguồn |
-| Có giá trị khác trắng | `false` | Bất kỳ | Dùng tiền tố tường minh |
-| Có giá trị khác trắng | `true` | Bất kỳ | Dùng tiền tố tường minh |
+| Not set | Not set | `false` | Keep original keys |
+| Not set | Not set | `true` | Use source name |
+| Not set | `false` | `true` | Keep original keys |
+| Not set | `true` | `false` | Use source name |
+| Non-blank value | `false` | Any | Use explicit prefix |
+| Non-blank value | `true` | Any | Use explicit prefix |
 
-Thứ tự là: tiền tố tường minh có nội dung, tiếp đến cờ ở mức nguồn, cuối cùng cờ chung. Chuỗi rỗng không phải cách đáng tin cậy để vô hiệu hóa một chính sách khác; cần bỏ tiền tố tường minh và chọn cờ phù hợp.
+The precedence order is: non-blank explicit prefix, then source-level flag, and finally global flag. An empty string is not a reliable way to disable another policy; omit the explicit prefix and choose the appropriate flag instead.
 
-Quy tắc này được thể hiện trực tiếp trong `findPrefix` của [ConfigUtils tại v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
+This rule is expressed directly in `findPrefix` of [ConfigUtils in v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/ConfigUtils.java).
 
-### 5.2. Đổi tên nguồn mà giữ hợp đồng với ứng dụng
+### 5.2. Renaming a source while keeping the application contract
 
-Nếu quy trình triển khai đổi tên ConfigMap:
+If the deployment workflow renames the ConfigMap:
 
 ~~~yaml
 sources:
@@ -268,17 +268,17 @@ sources:
     explicit-prefix: clients.inventory
 ~~~
 
-thì, với cùng dữ liệu gốc, ứng dụng vẫn đọc `clients.inventory.base-url`. Chỉ mục nguồn phải được cập nhật để trỏ đúng tài nguyên mới.
+then, with the same underlying data, the application still reads `clients.inventory.base-url`. Only the source entry needs updating to point to the new resource.
 
-Tiền tố ổn định giúp tách việc chọn tài nguyên khỏi tên thuộc tính nghiệp vụ. Nó không tự làm ConfigMap mới tồn tại, không cấp quyền truy cập và không xác nhận nội dung trong tài nguyên mới là đúng.
+A stable prefix decouples resource selection from business property names. It does not make the new ConfigMap exist on its own, grant access permissions, or guarantee the content in the new resource is right.
 
-## 6. Bind hai nguồn vào một mô hình cấu hình Java
+## 6. Binding two sources into one Java configuration model
 
-Khi khóa hiệu lực đã có cấu trúc `clients.inventory.*` và `clients.shipping.*`, ứng dụng có thể dùng một lớp cấu hình chứa hai nhánh.
+Once effective keys are structured as `clients.inventory.*` and `clients.shipping.*`, the application can use a single configuration class containing both branches.
 
-### 6.1. Điều kiện mẫu
+### 6.1. Sample prerequisites
 
-Ví dụ dùng Java 17 trở lên, Spring Boot 3.x cùng bộ phiên bản Spring Cloud tương thích với mốc đã nêu. Các dependency cần cho mẫu là:
+The example uses Java 17 or higher, Spring Boot 3.x, and a Spring Cloud version set compatible with the noted baseline. Required dependencies for the sample are:
 
 ~~~xml
 <dependency>
@@ -291,9 +291,9 @@ Ví dụ dùng Java 17 trở lên, Spring Boot 3.x cùng bộ phiên bản Sprin
 </dependency>
 ~~~
 
-Đoạn này giả định dự án đã quản lý phiên bản bằng BOM. Bài không cần DiscoveryClient, Spring Cloud LoadBalancer hay Configuration Watcher để chứng minh hai nhóm thuộc tính không xung đột.
+This snippet assumes the project already manages versions via a BOM. The lesson does not need DiscoveryClient, Spring Cloud LoadBalancer, or Configuration Watcher to demonstrate that two property groups do not conflict.
 
-### 6.2. Mô hình thuộc tính
+### 6.2. Property model
 
 ~~~java
 package example.orders;
@@ -322,20 +322,20 @@ public record ClientProperties(
 }
 ~~~
 
-`@Valid` yêu cầu validation đi vào nhánh con. Kiểu wrapper `Integer` cùng `@NotNull` giúp phát hiện thiếu `max-attempts`, thay vì để một giá trị mặc định primitive làm mờ nguyên nhân.
+`@Valid` instructs validation to cascade into child branches. Using the wrapper type `Integer` with `@NotNull` helps detect a missing `max-attempts`, rather than letting a primitive default obscure the root cause.
 
-Hai thuộc tính `inventory` và `shipping` dùng chung cấu trúc `Target` nhưng được bind từ các đường dẫn khác nhau. Cách đặt tên kebab-case của khóa như `base-url` được Spring Boot ánh xạ sang `baseUrl`; Binder cũng chuyển giá trị có đơn vị như `2s` sang `Duration`. Xem [Externalized Configuration của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+Both properties `inventory` and `shipping` share the `Target` structure but bind from different paths. Kebab-case key names like `base-url` are mapped by Spring Boot to `baseUrl`; the Binder also converts values with units like `2s` to `Duration`. See [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Ở đây có hai loại “prefix” khác vai trò:
+There are two kinds of "prefix" with different roles here:
 
-| Thiết lập | Vai trò |
+| Setting | Role |
 | --- | --- |
-| `explicit-prefix: clients.inventory` | Đổi tên khóa khi đưa nguồn vào Spring |
-| `@ConfigurationProperties(prefix = "clients")` | Chọn nhánh thuộc tính để bind vào Java |
+| `explicit-prefix: clients.inventory` | Renames keys when bringing the source into Spring |
+| `@ConfigurationProperties(prefix = "clients")` | Selects the property subtree to bind into Java |
 
-Annotation ở Java không tự thêm `clients` vào các khóa đang thiếu tiền tố. Loader cũng không tự biết lớp Java nào cần sử dụng các khóa đã đổi tên.
+The Java annotation does not prepend `clients` to unprefixed keys. Nor does the loader automatically know which Java class consumes the renamed keys.
 
-### 6.3. Đăng ký và quan sát hai bộ giá trị
+### 6.3. Registering and observing both value sets
 
 ~~~java
 package example.orders;
@@ -376,20 +376,20 @@ public class OrderApplication {
 }
 ~~~
 
-Với đúng hai nguồn ban đầu, đúng tiền tố và không có nguồn khác ghi đè, đầu ra dự kiến:
+With both initial sources, correct prefixes, and no other overriding sources, the expected output is:
 
 ~~~text
 inventory: url=http://inventory.prefix-lab.svc.cluster.local, timeout=PT2S, attempts=3
 shipping: url=http://shipping.prefix-lab.svc.cluster.local, timeout=PT5S, attempts=2
 ~~~
 
-Đây là đầu ra để đối chiếu khi thực hành. URL chuyển được sang `URI` không đồng nghĩa Service đã truy cập được. Tương tự, một URL bị gán nhầm sang nhánh khác vẫn có thể hợp lệ về cú pháp và vượt qua các ràng buộc trên.
+This is output to verify against during practice. A URL converting cleanly to `URI` does not mean the Service is reachable. Likewise, a URL mistakenly assigned to the wrong branch can still be syntactically valid and pass all constraints above.
 
-Nếu cả hai nhánh là thiết yếu, không đặt sẵn hai URL mặc định giống nhau để che lỗi bind. Hãy để thiếu nhánh hoặc thiếu thuộc tính làm xuất hiện lỗi cấu hình rõ ràng.
+If both branches are essential, do not pre-populate identical default URLs that mask binding errors. Let a missing branch or missing property produce a clear configuration failure.
 
-## 7. Tiền tố với YAML nhúng và khóa đã có cấu trúc
+## 7. Prefixes with embedded YAML and already-structured keys
 
-Có thể thay ConfigMap kho hàng bằng một tài nguyên có một file YAML nhúng:
+You can replace the inventory ConfigMap with a resource containing an embedded YAML file:
 
 ~~~yaml
 apiVersion: v1
@@ -404,7 +404,7 @@ data:
     max-attempts: 3
 ~~~
 
-Với nguồn được nhận diện và tiền tố `clients.inventory`, các thuộc tính sau khi đọc vẫn là:
+With the file recognized and the prefix `clients.inventory`, the properties after reading remain:
 
 ~~~text
 clients.inventory.base-url
@@ -412,47 +412,47 @@ clients.inventory.timeout
 clients.inventory.max-attempts
 ~~~
 
-Không phải:
+Not:
 
 ~~~text
 clients.inventory.order-service.yaml.base-url
 ~~~
 
-Tiền tố áp dụng cho các khóa thuộc tính đã được xử lý từ nội dung, không thêm tên file nhúng vào mọi đường dẫn.
+The prefix applies to property keys processed from the content; it does not insert the embedded filename into every path.
 
-Đường xử lý dữ liệu theo tên nguồn và bước chọn cách làm phẳng có thể xem trong [NamedSourceData tại v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java).
+Name-based source data processing and flattening selection can be inspected in [NamedSourceData in v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/NamedSourceData.java).
 
-### 7.1. Khóa gốc có tiền tố sẵn sẽ được ghép tiếp
+### 7.1. Keys that already include a prefix get prefixed again
 
-Nếu dữ liệu gốc đã là:
+If the raw data is already:
 
 ~~~yaml
 data:
   clients.inventory.base-url: "http://inventory.prefix-lab.svc.cluster.local"
 ~~~
 
-rồi nguồn vẫn có:
+and the source still has:
 
 ~~~yaml
 explicit-prefix: clients.inventory
 ~~~
 
-thì khóa hiệu lực sẽ thành:
+then the effective key becomes:
 
 ~~~text
 clients.inventory.clients.inventory.base-url
 ~~~
 
-Loader không tự phát hiện và loại bỏ phần trùng. Lớp Java ở phần 6 đang chờ `clients.inventory.base-url` nên sẽ không nhận được giá trị tại đường dẫn mong muốn.
+The loader does not automatically detect and strip duplicate segments. The Java class in section 6 expects `clients.inventory.base-url`, so it will not receive the value at the expected path.
 
-Cần chọn một trong hai hợp đồng:
+Choose one of the two contracts:
 
-- Dữ liệu gốc dùng các khóa cục bộ như `base-url`; loader thêm tiền tố.
-- Dữ liệu gốc đã có đường dẫn đầy đủ; loader giữ nguyên khóa.
+- Raw data uses local keys such as `base-url`; the loader adds the prefix.
+- Raw data already contains full paths; the loader preserves the keys unchanged.
 
-### 7.2. Áp dụng cho cấu trúc con cũng là phép ghép đường dẫn
+### 7.2. Applying to nested structures is also path concatenation
 
-Nếu file nhúng chứa:
+If an embedded file contains:
 
 ~~~yaml
 retry:
@@ -460,15 +460,15 @@ retry:
   backoff: 500ms
 ~~~
 
-và nguồn dùng tiền tố `clients.inventory`, đường dẫn mới là `clients.inventory.retry.enabled` và `clients.inventory.retry.backoff`.
+and the source uses the prefix `clients.inventory`, the new paths are `clients.inventory.retry.enabled` and `clients.inventory.retry.backoff`.
 
-Khi thay đổi cấu trúc gốc, phải cập nhật mô hình Java tương ứng. Tiền tố chỉ quyết định phần đầu của đường dẫn; nó không thay thế việc thiết kế các thuộc tính con.
+When changing the underlying structure, update the Java model accordingly. Prefixes only determine the leading segment of the path; they do not replace designing the child properties.
 
-## 8. Những trường hợp tiền tố chưa đủ để tránh xung đột
+## 8. Cases where prefixes alone are not enough to prevent conflicts
 
-### 8.1. Hai nguồn dùng cùng tiền tố tường minh
+### 8.1. Two sources using the same explicit prefix
 
-Ví dụ:
+Example:
 
 ~~~yaml
 sources:
@@ -478,56 +478,56 @@ sources:
     explicit-prefix: clients.remote
 ~~~
 
-Cả hai lại tạo ra `clients.remote.base-url` và `clients.remote.timeout`. Khóa hiệu lực vẫn trùng nên thứ tự ưu tiên vẫn phải chọn một giá trị.
+Both again generate `clients.remote.base-url` and `clients.remote.timeout`. Effective keys still collide, so precedence order must still pick one value.
 
-Muốn giữ riêng hai bộ dữ liệu, chọn hai nhánh riêng. Nếu cố ý cùng nhánh để ghi đè mặc định, phải ghi rõ đó là thiết kế ghi đè.
+To keep two datasets separate, choose two distinct branches. If you intentionally share a branch to override defaults, explicitly document that it is an override design.
 
-### 8.2. Cùng tên ConfigMap ở hai namespace
+### 8.2. Same ConfigMap name across two namespaces
 
-Giả sử có hai đối tượng đều tên `shared-settings`, một ở namespace kho hàng và một ở namespace vận chuyển. Dùng tên làm tiền tố có thể khiến cả hai cùng tạo khóa `shared-settings.timeout`.
+Suppose two objects are both named `shared-settings`, one in the inventory namespace and one in the shipping namespace. Using the name as a prefix can cause both to generate the `shared-settings.timeout` key.
 
-Namespace dùng để chọn tài nguyên không tự xuất hiện trong tiền tố tên nguồn. Khi ứng dụng thực sự cần đọc cả hai, dùng tiền tố tường minh khác nhau và cấp quyền truy cập đúng từng namespace.
+The namespace used to select a resource does not automatically appear in a name-based prefix. When the application genuinely needs to read both, use distinct explicit prefixes and grant access permissions to each namespace.
 
-### 8.3. Một nguồn không dùng tiền tố khai báo đúng đường dẫn đang được bảo vệ
+### 8.3. An unprefixed source declares the exact protected path
 
-Một nguồn khác có thể chứa trực tiếp:
+Another source may directly contain:
 
 ~~~yaml
 data:
   clients.inventory.timeout: "9s"
 ~~~
 
-Nếu nguồn đó được nạp không có tiền tố, nó vẫn có thể tham gia cạnh tranh cho khóa `clients.inventory.timeout`.
+If that source is loaded without a prefix, it can still compete for the `clients.inventory.timeout` key.
 
-Thêm tiền tố làm giảm xung đột ngoài ý muốn; nó không khóa quyền ghi đè đường dẫn. Muốn kiểm soát thay đổi còn cần quy ước chủ sở hữu thuộc tính, quản lý nguồn triển khai và RBAC thích hợp.
+Adding a prefix reduces accidental collisions; it does not lock down write authority over a path. Controlling overrides also requires property ownership conventions, deployment source governance, and appropriate RBAC.
 
-### 8.4. Biến môi trường hoặc tham số khởi động ghi đè cùng đường dẫn
+### 8.4. Environment variables or startup arguments overriding the same path
 
-Spring còn đọc các nguồn ngoài Kubernetes PropertySource. Một tham số khởi động như:
+Spring also reads sources outside Kubernetes PropertySources. A startup argument such as:
 
 ~~~shell
 java -jar order-service.jar --clients.inventory.timeout=9s
 ~~~
 
-có thể làm giá trị hiệu lực khác ConfigMap dù tiền tố của ConfigMap đúng. Vì vậy, khi chẩn đoán cần kiểm tra cả đường dẫn hiệu lực và nguồn nào đang có ưu tiên cao hơn.
+can make the effective value differ from the ConfigMap even though the ConfigMap prefix is right. Therefore, when diagnosing, check both the effective path and which source holds higher precedence.
 
-Không diễn giải việc “có tiền tố” thành “cấu hình từ nguồn này luôn thắng”.
+Do not interpret "has a prefix" as "configuration from this source always wins."
 
-### 8.5. Nguồn chọn theo label có thể trả về nhiều đối tượng
+### 8.5. Label-selected sources can return multiple objects
 
-Một selector label có thể chọn nhiều ConfigMap. Phải tính tới số đối tượng thực tế được chọn và khóa hiệu lực của từng đối tượng; không coi một mục trong danh sách `sources` luôn tương ứng với đúng một ConfigMap.
+A label selector can match multiple ConfigMaps. Account for the actual number of objects matched and the effective keys of each object; do not assume one entry in the `sources` list always corresponds to strictly one ConfigMap.
 
-Trong bài thực hành, danh sách nguồn được khai báo theo tên cụ thể để quan sát rõ phép đổi tên. Khi chuyển sang label, cần kiểm tra quy tắc tiền tố và hành vi của đúng phiên bản/client, đặc biệt nếu nhiều đối tượng có cùng khóa và cùng tiền tố tường minh.
+In this practice lesson, the sources list is declared by explicit name to observe renaming clearly. When switching to labels, verify prefix rules and exact version/client behavior, especially if multiple objects share the same keys and the same explicit prefix.
 
-### 8.6. Profile phục vụ ghi đè theo môi trường, không thay cho nhánh nghiệp vụ
+### 8.6. Profiles serve environment overrides, not business branches
 
-Cấu hình nền và cấu hình của profile có thể cùng cung cấp một khóa cho cùng thành phần. Khi đó việc profile ghi đè giá trị nền thường là chủ đích.
+Base configuration and profile-specific configuration can both provide a key for the same component. In that case, having the profile override the base value is usually intentional.
 
-Không dùng profile `inventory` và `shipping` như giải pháp chung để giữ hai URL độc lập nếu ứng dụng cần sử dụng cả hai cùng lúc. Ví dụ chính tắt tìm thêm nguồn theo profile để người học chỉ quan sát xung đột và tiền tố của hai ConfigMap đã nêu.
+Do not use `inventory` and `shipping` profiles as a general workaround to keep two URLs independent if the application needs both simultaneously. The main example disables profile-specific source lookup so learners only observe the conflict and prefixing of the two named ConfigMaps.
 
-## 9. Đừng làm mất các khóa chuẩn mà Spring Boot cần đọc
+## 9. Do not break standard keys that Spring Boot needs to read
 
-Nếu ConfigMap chứa:
+If a ConfigMap contains:
 
 ~~~yaml
 apiVersion: v1
@@ -539,9 +539,9 @@ data:
   server.port: "8080"
 ~~~
 
-và áp dụng `use-name-as-prefix: true`, ứng dụng sẽ có khóa `runtime-settings.server.port`. Nó không còn là khóa chuẩn `server.port` mà auto-configuration mong đợi.
+and `use-name-as-prefix: true` is applied, the application receives the key `runtime-settings.server.port`. It is no longer the standard `server.port` key expected by auto-configuration.
 
-Một cách thiết kế là chia rõ nguồn cấu hình runtime và nguồn tùy biến của các client:
+One design pattern is to separate runtime configuration sources from per-client custom sources:
 
 ~~~yaml
 spring:
@@ -560,23 +560,23 @@ spring:
             explicit-prefix: clients.shipping
 ~~~
 
-Đây là một biến thể của danh sách nguồn ở phần 5; giữ các cấu hình bật Config Data, fail-fast, retry và Secrets theo ví dụ đầy đủ khi tích hợp.
+This is a variant of the sources list in section 5; keep the Config Data, fail-fast, retry, and Secrets settings from the full example when integrating.
 
-Trong biến thể này:
+In this variant:
 
-| Nguồn | Khóa gốc | Khóa hiệu lực |
+| Source | Original key | Effective key |
 | --- | --- | --- |
 | Runtime | `server.port` | `server.port` |
-| Kho hàng | `timeout` | `clients.inventory.timeout` |
-| Vận chuyển | `timeout` | `clients.shipping.timeout` |
+| Inventory | `timeout` | `clients.inventory.timeout` |
+| Shipping | `timeout` | `clients.shipping.timeout` |
 
-Cách tương tự áp dụng khi cân nhắc các khóa chuẩn như `spring.datasource.url`. Chỉ thêm tiền tố khi mã tiêu thụ thực sự được thiết kế để đọc đường dẫn mới.
+The same consideration applies to standard keys like `spring.datasource.url`. Only add a prefix when the consuming code is actually designed to read the new path.
 
-## 10. Tiền tố không đổi cơ chế truy cập Kubernetes
+## 10. Prefixes do not change Kubernetes access mechanisms
 
-Để chạy ví dụ API, ứng dụng cần đọc các ConfigMap trong namespace `prefix-lab` bằng đúng ServiceAccount của Pod.
+To run the API example, the application needs to read the ConfigMaps in the `prefix-lab` namespace using the Pod's ServiceAccount.
 
-Một mẫu phân quyền cho lab chỉ nạp cấu hình ban đầu:
+A sample RBAC setup for a lab that only loads initial configuration:
 
 ~~~yaml
 apiVersion: v1
@@ -615,7 +615,7 @@ roleRef:
   name: order-configmap-reader
 ~~~
 
-Pod template của Deployment cần dùng:
+The Deployment's Pod template needs to use:
 
 ~~~yaml
 spec:
@@ -624,34 +624,34 @@ spec:
       serviceAccountName: order-config-reader
 ~~~
 
-Đoạn Pod template trên là phần trích để tích hợp vào Deployment ứng dụng. Image, nhãn, container và các cấu hình triển khai khác vẫn phải được cung cấp trong manifest hoàn chỉnh.
+The Pod template snippet above is an excerpt to integrate into an application Deployment. Image, labels, containers, and other deployment settings must still be supplied in the complete manifest.
 
-Quyền đọc ConfigMap và nhu cầu của từng tính năng Spring Cloud Kubernetes được mô tả trong [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html). Lab không cấp quyền Secret hay Discovery vì không sử dụng các tính năng ấy.
+ConfigMap read permissions and the requirements of each Spring Cloud Kubernetes feature are described in [Security Configurations Inside Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html). The lab does not grant Secret or Discovery permissions because those features are not used.
 
-Đổi `explicit-prefix` không khắc phục lỗi `Forbidden`, timeout API hoặc nhầm namespace. Cần phân biệt lỗi đọc nguồn với lỗi đọc sai tên thuộc tính sau khi nguồn đã được nạp.
+Changing `explicit-prefix` will not fix `Forbidden` errors, API timeouts, or the wrong namespace. Distinguish source-reading errors from reading the wrong property name after the source has loaded.
 
-Nếu chọn mount ConfigMap thành file rồi để Spring Boot đọc `file:`, các lựa chọn tiền tố thuộc `spring.cloud.kubernetes.config.sources` không tự áp dụng cho đường đọc file đó. Khi ấy, có thể đặt đường dẫn đầy đủ trong nội dung file hoặc thiết kế cách nạp khác. Kubernetes phân biệt các cách tiêu thụ ConfigMap qua API, biến môi trường và volume trong [tài liệu ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+If you choose to mount ConfigMaps as files and let Spring Boot read `file:`, prefix options under `spring.cloud.kubernetes.config.sources` do not automatically apply to that file-reading path. In that case, put full paths in the file content or design another loading approach. Kubernetes distinguishes consuming ConfigMaps via API, environment variables, and volumes in the [ConfigMaps documentation](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Tiền tố cũng không thay thế việc bảo vệ dữ liệu nhạy cảm. Nếu dùng Secret, chính sách nguồn và quyền truy cập Secret được thiết kế riêng; tên thuộc tính có tiền tố không làm giá trị bí mật an toàn hơn.
+Prefixes also do not substitute for protecting sensitive data. If using Secrets, design Secret source policies and access permissions separately; a prefixed property name does not make a secret value any safer.
 
-## 11. Thực hành đối chiếu tên khóa và giá trị hiệu lực
+## 11. Practicing verification of key names and effective values
 
-Các bước dưới đây dành cho môi trường lab của người học, với ứng dụng, namespace và quyền đã được chuẩn bị. Kết quả nêu trong bảng là kỳ vọng theo cấu hình của bài.
+The steps below are for a learner's lab environment where the application, namespace, and permissions are already prepared. Results listed in the table are expected outcomes under the lesson's configuration.
 
-### 11.1. Xác nhận hai nguồn gốc
+### 11.1. Verify both underlying sources
 
 ~~~shell
 kubectl get configmap inventory-settings --namespace=prefix-lab -o yaml
 kubectl get configmap shipping-settings --namespace=prefix-lab -o yaml
 ~~~
 
-Các đầu ra vẫn chứa khóa `base-url`, `timeout` và `max-attempts`. Không mong đợi `kubectl` hiển thị tiền tố `clients.inventory` chỉ vì ứng dụng đã bật tiền tố trong loader.
+Both outputs still show keys `base-url`, `timeout`, and `max-attempts`. Do not expect `kubectl` to display the `clients.inventory` prefix merely because the application enabled prefixing in the loader.
 
-Nếu không đọc được tài nguyên bằng danh tính ứng dụng, kiểm tra ServiceAccount và RoleBinding trước khi sửa tên thuộc tính.
+If resources cannot be read with the application's identity, check the ServiceAccount and RoleBinding before editing property names.
 
-### 11.2. Kiểm tra các đường dẫn mà ứng dụng đang hỏi
+### 11.2. Check the paths the application is querying
 
-Với chính sách `explicit-prefix` ở phần 5, có thể dùng trong mã quan sát:
+With the `explicit-prefix` policy in section 5, you can use in observation code:
 
 ~~~java
 String inventoryUrl = environment.getRequiredProperty(
@@ -660,30 +660,30 @@ String shippingUrl = environment.getRequiredProperty(
         "clients.shipping.base-url");
 ~~~
 
-Mã đọc cũ như `environment.getRequiredProperty("base-url")` không tự được chuyển sang một trong hai nhánh.
+Old reading code such as `environment.getRequiredProperty("base-url")` is not automatically redirected to either branch.
 
-Trong môi trường lab cô lập không có nguồn khác cấp khóa cũ, khóa `base-url` sẽ không có giá trị từ hai nguồn đã được thêm tiền tố. Nếu nó vẫn có giá trị, cần tìm nguồn đang cung cấp khóa ấy thay vì kết luận loader đã tự giữ bí danh.
+In an isolated lab environment with no other source supplying the old key, `base-url` will have no value from the two prefixed sources. If it still has a value, locate the source providing that key instead of concluding the loader kept an alias.
 
-### 11.3. Ma trận kiểm tra hành vi
+### 11.3. Behavior verification matrix
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Result to observe |
 | --- | --- |
-| Hai nguồn không có tiền tố | Một bộ giá trị hiệu lực ở các khóa chung; không giữ riêng hai client |
-| Bật tiền tố theo tên | Có `inventory-settings.*` và `shipping-settings.*` |
-| Dùng hai tiền tố tường minh | Có `clients.inventory.*` và `clients.shipping.*` |
-| Đảo thứ tự hai nguồn nhưng khóa hiệu lực tách biệt | Hai nhánh vẫn giữ đúng giá trị của nguồn tương ứng |
-| Đặt cùng một tiền tố cho cả hai nguồn | Xung đột quay lại ở đường dẫn chung |
-| Bật tiền tố nhưng mã vẫn đọc khóa cũ | Mã không nhận được giá trị từ nguồn tại tên mới |
-| Gán nhầm hai tiền tố cho hai nguồn | Kiểu Java vẫn có thể hợp lệ nhưng vai trò URL bị đảo |
-| Dữ liệu đã có tiền tố rồi loader thêm tiếp | Xuất hiện đường dẫn lặp; binding mong đợi bị thiếu |
-| Đổi tên ConfigMap nhưng giữ tiền tố tường minh | Hợp đồng thuộc tính giữ nguyên nếu nguồn mới được đọc đúng |
-| Thêm tiền tố vào `server.port` | Không còn cung cấp khóa chuẩn như dự định |
-| Một nguồn ưu tiên cao hơn cấp cùng khóa mới | Giá trị hiệu lực có thể khác ConfigMap |
-| Thiếu một nhánh thiết yếu và không có nguồn khác cung cấp | Validation của mô hình đầy đủ phải phát hiện thiếu cấu hình |
+| Two unprefixed sources | One set of effective values on shared keys; fails to separate both clients |
+| Name-based prefix enabled | `inventory-settings.*` and `shipping-settings.*` appear |
+| Two explicit prefixes used | `clients.inventory.*` and `clients.shipping.*` appear |
+| Source order reversed while effective keys are separate | Both branches retain their respective source values |
+| Same prefix set for both sources | Conflict returns on shared path |
+| Prefix enabled while code still reads old key | Code receives no value from sources under new name |
+| Two prefixes swapped between two sources | Java types still validate, yet URL roles are inverted |
+| Raw data already prefixed and loader adds prefix again | Repeated segments appear; expected binding fails as missing |
+| ConfigMap renamed while keeping explicit prefix | Property contract stays intact if new source is read properly |
+| Prefix added to `server.port` | Standard key is no longer supplied as intended |
+| Higher-priority source supplies same new key | Effective value can differ from ConfigMap |
+| Essential branch missing with no fallback source | Validation on complete model must detect missing configuration |
 
-Không chỉ kiểm tra rằng hai URL “đều có giá trị”. Cần đối chiếu URL kho hàng với nhánh kho hàng và URL vận chuyển với nhánh vận chuyển. Sự hoán đổi hai URL là lỗi nghiệp vụ ngay cả khi cả hai đều là URI hợp lệ.
+Do not just check that both URLs "have values." Verify that the inventory URL goes to the inventory branch and the shipping URL goes to the shipping branch. Swapping the two URLs is a business bug even when both are valid URIs.
 
-### 11.4. Đọc log và trạng thái Pod theo đúng lớp lỗi
+### 11.4. Reading Pod logs and status by error layer
 
 ~~~shell
 kubectl describe pod POD_NAME --namespace=prefix-lab
@@ -691,51 +691,51 @@ kubectl logs POD_NAME --namespace=prefix-lab --container=order-service
 kubectl logs POD_NAME --namespace=prefix-lab --container=order-service --previous
 ~~~
 
-Thay `POD_NAME` bằng tên Pod thực tế. `--previous` chỉ hữu ích khi có container instance trước đó và log còn khả dụng.
+Replace `POD_NAME` with the actual Pod name. `--previous` is only useful if a prior container instance existed and its logs are still available.
 
-| Bằng chứng | Điều nên kiểm tra |
+| Evidence | What to check |
 | --- | --- |
-| API trả `Forbidden` | Quyền của ServiceAccount đối với ConfigMap |
-| Log cho thấy nhầm tên nguồn hoặc namespace | Danh sách `sources` và phạm vi tìm tài nguyên |
-| Lỗi không tìm thấy thuộc tính | Đường dẫn mới sau phép thêm tiền tố |
-| Validation báo thiếu nhánh `inventory` hoặc `shipping` | Tiền tố, dữ liệu và nguồn thực sự được nạp |
-| Cấu hình hợp lệ nhưng gọi sai dịch vụ | Ánh xạ vai trò giữa tên nguồn và tiền tố |
-| Pod chạy nhưng giá trị khác dự kiến | Nguồn ghi đè, profile hoặc phiên bản cấu hình |
+| API returns `Forbidden` | ServiceAccount permissions for ConfigMaps |
+| Logs show wrong source name or namespace | `sources` list and resource lookup scope |
+| Property-not-found error | New path after prefix concatenation |
+| Validation reports missing `inventory` or `shipping` branch | Prefix, data, and actually loaded sources |
+| Valid configuration, yet wrong service called | Role mapping between source names and prefixes |
+| Pod runs, yet values differ from expectations | Overriding sources, profiles, or configuration version |
 
-Liveness hoặc trạng thái `Running` không chứng minh việc ánh xạ tiền tố đúng. Readiness và các bước xác nhận hành vi phải phản ánh khả năng phục vụ của ứng dụng, không chỉ sự tồn tại của tiến trình Java.
+Liveness or `Running` status does not prove prefix mapping is right. Readiness and behavioral verification steps must reflect the application's ability to serve, not merely the existence of a Java process.
 
-## 12. Chuyển sang tiền tố là một thay đổi hợp đồng cấu hình
+## 12. Switching to prefixes is a configuration contract change
 
-Khi ứng dụng cũ đọc `timeout` nhưng ứng dụng mới đọc `clients.inventory.timeout`, việc đổi cấu hình loader cần đi cùng thay đổi nơi đọc cấu hình.
+When an older application reads `timeout` and a newer application reads `clients.inventory.timeout`, changing loader configuration must be paired with changing property consumption sites.
 
-Một trình tự triển khai có thể gồm:
+A rollout sequence can include:
 
-1. Lập bảng nguồn, khóa cũ, khóa hiệu lực mới và thành phần sử dụng.
-2. Chọn tên tiền tố ổn định theo vai trò, tránh gắn không cần thiết với tên tài nguyên có thể đổi.
-3. Cập nhật mô hình Java, nơi đọc thuộc tính và các nguồn ghi đè được phép.
-4. Chuẩn bị manifest và cấu hình ứng dụng phù hợp với cùng phiên bản hợp đồng.
-5. Xác nhận riêng từng nhánh bằng giá trị mẫu dễ phân biệt.
-6. Rollout phiên bản ứng dụng tương ứng và xác định cách rollback cùng bộ cấu hình.
+1. Build a table of sources, old keys, new effective keys, and consumer components.
+2. Pick stable prefix names by role, avoiding unnecessary coupling to mutable resource names.
+3. Update the Java model, property lookup sites, and allowed overriding sources.
+4. Prepare manifests and application config matching the same contract version.
+5. Verify each branch independently using easily distinguishable sample values.
+6. Roll out the corresponding application version and define how to roll back with the same configuration set.
 
-Ví dụ bảng chuyển đổi:
+Example migration table:
 
-| Nguồn | Khóa cũ | Khóa mới | Nơi sử dụng |
+| Source | Old key | New key | Consumer |
 | --- | --- | --- | --- |
-| `inventory-settings` | `base-url` | `clients.inventory.base-url` | Client kho hàng |
-| `inventory-settings` | `timeout` | `clients.inventory.timeout` | Client kho hàng |
-| `shipping-settings` | `base-url` | `clients.shipping.base-url` | Client vận chuyển |
-| `shipping-settings` | `timeout` | `clients.shipping.timeout` | Client vận chuyển |
+| `inventory-settings` | `base-url` | `clients.inventory.base-url` | Inventory client |
+| `inventory-settings` | `timeout` | `clients.inventory.timeout` | Inventory client |
+| `shipping-settings` | `base-url` | `clients.shipping.base-url` | Shipping client |
+| `shipping-settings` | `timeout` | `clients.shipping.timeout` | Shipping client |
 
-Nếu cần giai đoạn tương thích, phải xác định rõ ứng dụng đọc tên cũ, tên mới hay một ánh xạ chuyển tiếp có thời hạn. Không dựa vào giá trị mặc định ngầm để làm thay đổi tên khóa “có vẻ vẫn chạy”.
+If a compatibility window is needed, clearly specify whether the application reads the old name, new name, or a time-bounded transitional mapping. Do not rely on implicit defaults to make a key rename "seem to keep working."
 
-Configuration Watcher có thể là một phần của thiết kế nhận cập nhật, nhưng không tự sửa nơi đọc thuộc tính khi tiền tố đã đổi. Bài thực hành chỉ yêu cầu nạp cấu hình lúc khởi động; nếu bổ sung refresh, cần kiểm tra riêng kiểu bean, cơ chế cập nhật và tính nhất quán của hai nhánh.
+Configuration Watcher can be part of an update-delivery design, but it does not fix property lookup sites when prefixes change. This practice lesson only requires loading configuration at startup; if adding refresh, verify bean types, update mechanisms, and consistency across both branches separately.
 
-Trước khi chấp nhận chính sách tiền tố, cần xác nhận:
+Before approving a prefix policy, confirm:
 
-- Mỗi nguồn có chủ sở hữu và vai trò rõ ràng.
-- Có bảng khóa hiệu lực sau khi nạp, bao gồm các ngoại lệ không dùng tiền tố.
-- Các tiền tố tường minh độc lập là khác nhau.
-- Không vô tình thêm tiền tố hai lần.
-- Các khóa chuẩn của Spring Boot vẫn được cung cấp đúng tên khi cần.
-- Mô hình Java bind theo đúng cấu trúc mới và phát hiện thiếu cấu hình thiết yếu.
-- Quyền đọc nguồn, cơ chế cập nhật và cách kiểm tra giá trị hiệu lực đã được xác định.
+- Each source has a clear owner and role.
+- A table of post-load effective keys exists, including unprefixed exceptions.
+- Independent explicit prefixes are distinct.
+- Prefixes are not accidentally applied twice.
+- Standard Spring Boot keys are still supplied under expected names where needed.
+- The Java model binds cleanly to the new structure and catches missing essential configuration.
+- Source read permissions, update mechanisms, and effective-value verification are defined.

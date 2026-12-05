@@ -1,14 +1,14 @@
-# Đóng gói cấu hình cùng ứng dụng hoặc gắn thư mục bên ngoài container
+# Packaging Configuration with the Application or Mounting an External Directory into the Container
 
-Spring Cloud Config Server không bắt buộc phải đọc cấu hình từ Git. Với native backend, server có thể lấy file từ classpath của chính ứng dụng Config Server hoặc từ hệ thống file mà container nhìn thấy. Hai cách triển khai này phù hợp với những nhu cầu khác nhau: đóng gói cấu hình cùng image để tạo một đơn vị phát hành bất biến, hoặc mount thư mục cấu hình bên ngoài để cập nhật nội dung độc lập với image.
+Spring Cloud Config Server does not have to read configuration from Git. With the native backend, the server can load files from the Config Server application's own classpath or from a filesystem visible to the container. These two deployment approaches fit different needs: packaging configuration inside the image to create an immutable release unit, or mounting an external configuration directory to update content independently of the image.
 
-Bài viết tập trung vào cách cấu hình native backend, tổ chức file, đóng gói tài nguyên vào JAR, mount thư mục read-only trong Docker Compose và kết nối Config Client. Cần phân biệt cấu hình backend mà Config Server dùng để tìm file với cấu hình ứng dụng mà Config Client nhận được qua HTTP.
+This article focuses on configuring the native backend, organizing files, packaging resources into a JAR, mounting a read-only directory in Docker Compose, and connecting Config Clients. It is important to distinguish the backend configuration that Config Server uses to locate files from the application configuration that Config Clients receive over HTTP.
 
-## 1. Native backend trong Spring Cloud Config
+## 1. The Native Backend in Spring Cloud Config
 
-Config Server hỗ trợ nhiều backend lưu trữ. Git backend đọc repository và có lịch sử revision; native backend đọc tài nguyên từ classpath hoặc filesystem của tiến trình server.
+Config Server supports multiple storage backends. The Git backend reads a repository and maintains revision history; the native backend reads resources from the classpath or the server process's filesystem.
 
-Để sử dụng native backend, bật profile `native` cho Config Server:
+To use the native backend, enable the `native` profile on Config Server:
 
 ```yaml
 spring:
@@ -27,7 +27,7 @@ server:
   port: 8888
 ```
 
-Dependency của ứng dụng Config Server cần có `spring-cloud-config-server`. Lớp khởi động vẫn bật `@EnableConfigServer`:
+The Config Server application's dependencies must include `spring-cloud-config-server`. The main class still enables `@EnableConfigServer`:
 
 ```java
 @SpringBootApplication
@@ -39,17 +39,17 @@ public class ConfigServerApplication {
 }
 ```
 
-Profile `native` chọn native EnvironmentRepository. Thuộc tính `spring.cloud.config.server.native.search-locations` khai báo những vị trí mà server sẽ tìm file cấu hình. Có thể dùng một hoặc nhiều location, gồm:
+The `native` profile selects the native `EnvironmentRepository`. The `spring.cloud.config.server.native.search-locations` property declares the locations where the server searches for configuration files. You can specify one or more locations, including:
 
-- `classpath:/config`: thư mục `config` nằm trong classpath của ứng dụng Config Server.
-- `file:/etc/config-repo`: thư mục trên filesystem mà tiến trình Config Server có thể đọc.
-- Các location khác theo định dạng Spring Resource, miễn là tài nguyên đó tồn tại và có quyền truy cập.
+- `classpath:/config`: the `config` directory in the Config Server application's classpath.
+- `file:/etc/config-repo`: a directory on the filesystem readable by the Config Server process.
+- Other locations in Spring Resource format, provided the resource exists and is accessible.
 
-Khi đã khai báo search locations tường minh, hãy kiểm tra chúng có bao phủ đúng các vị trí cần dùng hay không. Đừng dựa vào thư mục làm việc ngẫu nhiên của container; ưu tiên đường dẫn tuyệt đối cho filesystem để kết quả không phụ thuộc `WORKDIR`.
+Once search locations are explicitly declared, verify that they cover the exact locations needed. Do not rely on an incidental container working directory; prefer absolute paths for the filesystem so results do not depend on `WORKDIR`.
 
-## 2. Tổ chức file cấu hình cho native backend
+## 2. Organizing Configuration Files for the Native Backend
 
-Native backend vẫn dùng quy tắc đặt tên file theo application và profile. Ví dụ:
+The native backend still uses the filename conventions by application and profile. For example:
 
 ```text
 config-repo/
@@ -61,13 +61,13 @@ config-repo/
 └── payment-service-prod.yml
 ```
 
-- `application.yml`: thuộc tính mặc định dùng chung.
-- `application-prod.yml`: thuộc tính chung cho profile `prod`.
-- `orders-service.yml`: cấu hình mặc định của ứng dụng `orders-service`.
-- `orders-service-prod.yml`: cấu hình riêng của `orders-service` khi chạy `prod`.
-- Các file `payment-service...` có vai trò tương tự cho ứng dụng thanh toán.
+- `application.yml`: shared default properties.
+- `application-prod.yml`: shared properties for the `prod` profile.
+- `orders-service.yml`: default configuration for the `orders-service` application.
+- `orders-service-prod.yml`: configuration specific to `orders-service` when running `prod`.
+- The `payment-service...` files play the corresponding role for the payment application.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 platform:
@@ -75,7 +75,7 @@ platform:
   connect-timeout: 2s
 ```
 
-Ví dụ `orders-service.yml`:
+Example `orders-service.yml`:
 
 ```yaml
 orders:
@@ -85,7 +85,7 @@ orders:
     read-timeout: 5s
 ```
 
-Ví dụ `orders-service-prod.yml`:
+Example `orders-service-prod.yml`:
 
 ```yaml
 orders:
@@ -95,11 +95,11 @@ orders:
     read-timeout: 10s
 ```
 
-Client có `spring.application.name=orders-service` và profile `prod` sẽ yêu cầu cấu hình tương ứng từ Config Server. Các file chung và file cụ thể được kết hợp thành Environment theo quy tắc property source của Config Server. Khi cùng một key xuất hiện ở nhiều nguồn, hãy kiểm tra thứ tự `propertySources` trong response JSON để xác định giá trị có hiệu lực.
+A client with `spring.application.name=orders-service` and the `prod` profile requests the corresponding configuration from Config Server. Shared and specific files are combined into an `Environment` according to Config Server's property source rules. When the same key appears in multiple sources, inspect the `propertySources` order in the JSON response to determine the effective value.
 
-## 3. Cách 1: đóng gói cấu hình trong JAR của Config Server
+## 3. Approach 1: Packaging Configuration in the Config Server JAR
 
-Nếu cấu hình ít thay đổi và cần phát hành cùng phiên bản Config Server, có thể đặt file trong resources của dự án:
+If configuration changes infrequently and should be released alongside the Config Server version, you can place files in the project's resources:
 
 ```text
 config-server/
@@ -112,9 +112,9 @@ config-server/
                 └── orders-service-prod.yml
 ```
 
-Khi build Spring Boot executable JAR, tài nguyên trong `src/main/resources` được đưa vào classpath bên trong JAR. Config Server có thể đọc chúng qua `classpath:/config`.
+When building a Spring Boot executable JAR, resources in `src/main/resources` are placed on the classpath inside the JAR. Config Server can read them via `classpath:/config`.
 
-Cấu hình server:
+Server configuration:
 
 ```yaml
 spring:
@@ -130,36 +130,36 @@ spring:
             - classpath:/config
 ```
 
-Sau khi build:
+After building:
 
 ```bash
 mvn clean package
 java -jar target/config-server.jar
 ```
 
-Nếu dùng Gradle, chạy task build tương ứng rồi khởi chạy JAR được tạo. Tên file JAR phụ thuộc cấu hình artifact của dự án.
+If using Gradle, run the corresponding build task and launch the generated JAR. The JAR filename depends on the project's artifact configuration.
 
-**Ưu điểm của cách đóng gói:**
+**Advantages of packaging:**
 
-- Cấu hình và phiên bản Config Server được phát hành cùng nhau.
-- Image có thể tự chứa, không cần mount thư mục cấu hình riêng.
-- Dễ tái tạo một bản triển khai vì JAR chứa cả ứng dụng lẫn tài nguyên.
-- Phù hợp với cấu hình mặc định hoặc cấu hình ít thay đổi theo vòng đời image.
+- Configuration and the Config Server version are released together.
+- The image can be self-contained without needing to mount a separate configuration directory.
+- Deployments are easy to reproduce because the JAR contains both the application and its resources.
+- Suitable for default configurations or configurations that rarely change relative to the image lifecycle.
 
-**Điểm cần cân nhắc:**
+**Considerations:**
 
-- Thay đổi cấu hình yêu cầu build lại JAR/image và triển khai lại Config Server.
-- Một thay đổi nhỏ trong cấu hình cũng tạo phiên bản image mới.
-- Nếu nhiều ứng dụng dùng chung server, phải phối hợp lịch phát hành cấu hình với lịch phát hành server.
-- Không nên nhúng secret vào JAR vì image và artifact có thể được lưu, sao chép hoặc phân phối rộng.
+- Configuration changes require rebuilding the JAR/image and redeploying Config Server.
+- Even a small configuration change creates a new image version.
+- If multiple applications share the server, configuration release schedules must be coordinated with the server's release schedule.
+- Do not embed secrets in the JAR because images and artifacts may be stored, copied, or widely distributed.
 
-Đóng gói cấu hình cùng server có lợi khi muốn một artifact bất biến và có thể truy vết. Mỗi bản phát hành nên gắn với version hoặc digest của image để biết chính xác bộ cấu hình nào đã được đóng gói.
+Packaging configuration with the server is advantageous when you want an immutable, traceable artifact. Each release should be tied to an image version or digest so you know exactly which configuration set was packaged.
 
-## 4. Cách 2: mount thư mục cấu hình bên ngoài container
+## 4. Approach 2: Mounting a Configuration Directory Outside the Container
 
-Nếu muốn cập nhật file cấu hình độc lập với image Config Server, có thể giữ thư mục trên máy host hoặc volume quản lý riêng rồi mount vào container. Config Server đọc vị trí mount bằng file URI.
+If you want to update configuration files independently of the Config Server image, you can keep a directory on the host or a separately managed volume and mount it into the container. Config Server reads the mounted location using a `file:` URI.
 
-Ví dụ cấu trúc trên máy phát triển:
+Example directory layout on a development machine:
 
 ```text
 workspace/
@@ -173,7 +173,7 @@ workspace/
     └── orders-service-prod.yml
 ```
 
-Config Server khai báo đường dẫn trong container:
+Config Server declares the path inside the container:
 
 ```yaml
 spring:
@@ -189,7 +189,7 @@ spring:
             - file:/etc/config-repo
 ```
 
-Docker Compose mount thư mục từ host vào đường dẫn đó:
+Docker Compose mounts the directory from the host to that path:
 
 ```yaml
 services:
@@ -207,19 +207,19 @@ services:
     restart: unless-stopped
 ```
 
-Dấu `:ro` làm mount read-only bên trong container. Config Server có thể đọc file nhưng không ghi thay đổi trở lại thư mục cấu hình. Đây là lựa chọn phù hợp cho một dịch vụ chỉ có nhiệm vụ phân phối cấu hình.
+The `:ro` flag makes the mount read-only inside the container. Config Server can read files but cannot write changes back to the configuration directory. This is the right choice for a service whose sole responsibility is distributing configuration.
 
-Đường dẫn hai phía có ý nghĩa khác nhau:
+The paths on the two sides have different meanings:
 
-- `./config-repo` là đường dẫn tương đối trên host, tính từ thư mục chứa Compose file.
-- `/etc/config-repo` là đường dẫn bên trong container.
-- `file:/etc/config-repo` là URI mà Spring Resource dùng để truy cập filesystem của container.
+- `./config-repo` is a relative path on the host, resolved from the directory containing the Compose file.
+- `/etc/config-repo` is the path inside the container.
+- `file:/etc/config-repo` is the URI Spring Resource uses to access the container's filesystem.
 
-Không khai báo `file:./config-repo` nếu không chắc thư mục làm việc của tiến trình. Với container, đường dẫn tuyệt đối dễ kiểm soát hơn và không phụ thuộc `WORKDIR`.
+Do not declare `file:./config-repo` unless you are certain of the process's working directory. For containers, absolute paths are easier to control and do not depend on `WORKDIR`.
 
-## 5. Dockerfile cho Config Server
+## 5. Dockerfile for Config Server
 
-Nếu dùng thư mục mount bên ngoài, image chỉ cần chứa ứng dụng Config Server. Ví dụ Dockerfile:
+When using an external mounted directory, the image only needs to contain the Config Server application. Example Dockerfile:
 
 ```dockerfile
 FROM eclipse-temurin:17-jre-jammy
@@ -232,7 +232,7 @@ EXPOSE 8888
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-JAR phải được build trước khi Compose tạo image. Ví dụ Maven:
+The JAR must be built before Compose builds the image. Maven example:
 
 ```bash
 mvn -pl config-server -am package -DskipTests
@@ -240,13 +240,13 @@ docker compose build config-server
 docker compose up -d config-server
 ```
 
-Điều chỉnh module và tên JAR theo dự án thực tế. Nếu Dockerfile dùng `COPY target/config-server.jar`, file đó phải tồn tại trong build context trước khi chạy lệnh build.
+Adjust the module and JAR name according to your actual project. If the Dockerfile uses `COPY target/config-server.jar`, that file must exist in the build context before running the build command.
 
-Nếu dùng cấu hình đóng gói trong JAR, không cần volume mount. Các file cấu hình được đưa vào `src/main/resources/config` và được đọc qua `classpath:/config`.
+When using configuration packaged in the JAR, no volume mount is needed. Configuration files are placed in `src/main/resources/config` and read via `classpath:/config`.
 
-## 6. Kết hợp classpath và filesystem
+## 6. Combining Classpath and Filesystem
 
-Có thể khai báo nhiều search locations:
+Multiple search locations can be declared:
 
 ```yaml
 spring:
@@ -259,11 +259,11 @@ spring:
             - file:/etc/config-repo
 ```
 
-Cách này cho phép đóng gói một số giá trị mặc định cùng server và đặt phần cấu hình có thể thay đổi ở thư mục mount. Ví dụ, classpath giữ cấu hình chung ít thay đổi, filesystem giữ phần điều chỉnh theo môi trường.
+This approach lets you package some default values with the server and place mutable configuration in the mounted directory. For example, the classpath holds shared configuration that rarely changes, while the filesystem holds environment-specific adjustments.
 
-Tuy nhiên, khi cùng một key xuất hiện ở cả hai nơi, thứ tự property source sẽ quyết định giá trị hiệu lực. Đừng dựa vào thứ tự dòng YAML để suy đoán mà hãy gọi endpoint Environment JSON và kiểm tra `propertySources`. Nếu cần quy tắc override rõ ràng, thiết kế mỗi nguồn sở hữu một nhóm key hoặc kiểm thử precedence bằng chính phiên bản Spring Cloud đang sử dụng.
+However, when the same key appears in both places, the property source order determines the effective value. Do not guess based on YAML line order; instead, call the Environment JSON endpoint and inspect `propertySources`. If you need clear override rules, design each source to own a distinct group of keys or test precedence using the exact version of Spring Cloud in use.
 
-Một cấu hình khác có thể dùng placeholder theo application, profile hoặc label trong search location:
+Another configuration can use placeholders by application, profile, or label in search locations:
 
 ```yaml
 spring:
@@ -277,11 +277,11 @@ spring:
             - file:/etc/config-repo/{profile}
 ```
 
-Native backend hỗ trợ placeholder trong search location. Chúng giúp tìm thư mục theo ngữ cảnh request. Cần tổ chức cây thư mục phù hợp và xác nhận kết quả bằng endpoint JSON. Không nhầm placeholder này với `${...}` dùng để phân giải giá trị property trong Spring.
+The native backend supports placeholders in search locations. They help look up directories based on request context. Organize the directory tree accordingly and confirm results via the JSON endpoint. Do not confuse these placeholders with `${...}` used to resolve property values in Spring.
 
-## 7. Cấu hình Config Client kết nối đến native Config Server
+## 7. Configuring Config Client to Connect to a Native Config Server
 
-Từ góc nhìn client, backend phía server không làm thay đổi cách gọi Config Server. Client vẫn dùng Config Data import:
+From the client's perspective, the server-side backend does not change how Config Server is called. Clients still use Config Data import:
 
 ```yaml
 spring:
@@ -293,9 +293,9 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Trong Docker Compose, hostname `config-server` là tên service trên mạng Compose. Không dùng `localhost:8888` từ container client vì localhost sẽ trỏ về chính client.
+In Docker Compose, the hostname `config-server` is the service name on the Compose network. Do not use `localhost:8888` from a client container because localhost points to the client container itself.
 
-Nếu muốn ứng dụng tiếp tục khởi động khi Config Server tạm thời không truy cập được, có thể dùng:
+If you want the application to continue starting up when Config Server is temporarily unreachable, you can use:
 
 ```yaml
 spring:
@@ -303,19 +303,19 @@ spring:
     import: "optional:configserver:http://config-server:8888"
 ```
 
-Chỉ chọn optional khi client có giá trị mặc định an toàn và chấp nhận vận hành khi thiếu cấu hình từ xa. Nếu các thuộc tính từ Config Server là bắt buộc, hãy để ứng dụng báo lỗi khởi động khi không nạp được cấu hình để tránh chạy với thiết lập thiếu hoặc sai.
+Choose `optional:` only when the client has safe default values and can accept operating without remote configuration. If properties from Config Server are required, let the application fail startup when configuration cannot be loaded to avoid running with missing or incorrect settings.
 
-Client có thể đóng gói `application.yml` riêng để khai báo tên ứng dụng, profile, địa chỉ Config Server và các thiết lập kết nối cần thiết. Đây là cấu hình khởi động của client; nó không phải thư mục mà native backend đọc. Các thuộc tính nghiệp vụ do Config Server cung cấp sẽ đi vào Spring Environment cùng các property source khác, theo quy tắc ưu tiên được áp dụng.
+The client can package its own `application.yml` to declare the application name, profile, Config Server address, and required connection settings. This is the client's startup configuration; it is not the directory read by the native backend. Business properties provided by Config Server enter the Spring `Environment` alongside other property sources according to the applicable precedence rules.
 
-## 8. Kiểm tra Config Server đang đọc đúng vị trí
+## 8. Verifying That Config Server Is Reading the Right Location
 
-Sau khi khởi động server, gọi endpoint Environment:
+After starting the server, call the Environment endpoint:
 
 ```bash
 curl http://localhost:8888/orders-service/prod
 ```
 
-Response JSON cho biết application, profile, label và danh sách property source. Ví dụ rút gọn:
+The JSON response shows the application, profile, label, and list of property sources. Abbreviated example:
 
 ```json
 {
@@ -338,96 +338,95 @@ Response JSON cho biết application, profile, label và danh sách property sou
 }
 ```
 
-Tên source thực tế phụ thuộc vị trí và phiên bản backend. Hãy kiểm tra các dấu hiệu:
+Actual source names depend on the location and backend version. Check these indicators:
 
-1. Response có đúng application và profile không.
-2. Các property source có đến từ `classpath:` hoặc `file:` như dự kiến không.
-3. Giá trị có đúng với file cấu hình đã đóng gói hoặc mount không.
-4. Key bị trùng có thứ tự ưu tiên đúng như chính sách mong muốn không.
+1. Does the response have the right application and profile?
+2. Do the property sources come from `classpath:` or `file:` as expected?
+3. Do the values match the packaged or mounted configuration files?
+4. Do duplicate keys follow the intended precedence order?
 
-Có thể kiểm tra client lấy được cấu hình bằng cách gọi health endpoint hoặc một endpoint ứng dụng có trả về giá trị không nhạy cảm. Không tạo endpoint chẩn đoán trả toàn bộ Environment trong production.
+You can verify that the client receives configuration by calling a health endpoint or an application endpoint that returns non-sensitive values. Do not create diagnostic endpoints that expose the entire `Environment` in production.
 
-## 9. Cập nhật file và refresh client
+## 9. Updating Files and Refreshing Clients
 
-Với classpath backend, file nằm trong JAR đã build. Muốn thay đổi nội dung, cần build image/JAR mới và triển khai lại Config Server.
+With the classpath backend, files live inside the built JAR. To change content, build a new JAR/image and redeploy Config Server.
 
-Với filesystem backend, file có thể được cập nhật trên host hoặc volume mount mà không cần build lại image. Sau khi thay đổi, cần kiểm tra Config Server đã trả nội dung mới cho một request Environment hay chưa. Hành vi đọc lại và cache phụ thuộc phiên bản cùng cấu hình backend, vì vậy nên kiểm tra trực tiếp response thay vì giả định mọi thay đổi đều được thấy ngay.
+With the filesystem backend, files can be updated on the host or volume mount without rebuilding the image. After making changes, verify whether Config Server already returns the new content for an Environment request. Re-reading and caching behavior depend on the version and backend settings, so inspect the response directly rather than assuming all changes appear immediately.
 
-Dù Config Server đã trả giá trị mới, các Config Client đang chạy không tự động cập nhật Environment chỉ vì file nguồn thay đổi. Cần kích hoạt refresh theo thiết kế của ứng dụng, ví dụ:
+Even after Config Server returns new values, running Config Clients do not automatically update their `Environment` just because the source files changed. Trigger a refresh according to the application's design, for example:
 
-- Gọi endpoint refresh được bảo vệ trên client.
-- Dùng Spring Cloud Bus để phát sự kiện refresh đến nhiều client.
-- Triển khai lại client nếu thay đổi yêu cầu restart hoặc bean không hỗ trợ refresh.
+- Call a protected refresh endpoint on the client.
+- Use Spring Cloud Bus to broadcast refresh events to multiple clients.
+- Redeploy clients if the change requires a restart or beans do not support refresh.
 
-Bean cần cập nhật trong runtime phải được thiết kế phù hợp, chẳng hạn dùng `@RefreshScope` hoặc cơ chế cập nhật trạng thái có chủ đích. Sau refresh, kiểm tra log, metric và giá trị hiệu lực của từng instance.
+Beans that need runtime updates must be designed appropriately, such as using `@RefreshScope` or an intentional state update mechanism. After refreshing, check logs, metrics, and effective values on each instance.
 
-## 10. Native backend và Git backend khác nhau thế nào?
+## 10. How Do the Native Backend and Git Backend Differ?
 
-| Tiêu chí | Native backend | Git backend |
+| Criterion | Native Backend | Git Backend |
 | --- | --- | --- |
-| Nguồn dữ liệu | Classpath hoặc filesystem | Git repository |
-| Cấu hình vị trí | `search-locations` | `uri`, `search-paths`, credential |
-| Revision | Theo artifact hoặc file hiện tại | Branch, tag, commit |
-| Lịch sử thay đổi | Do quy trình quản lý artifact/filesystem cung cấp | Git history |
-| Cập nhật | Build lại artifact hoặc cập nhật file mount | Commit/push và fetch repository |
-| Phù hợp | Lab, cấu hình đóng gói, file share hoặc hệ thống đơn giản | Quản trị cấu hình có review, trace và rollback theo revision |
+| Data source | Classpath or filesystem | Git repository |
+| Location configuration | `search-locations` | `uri`, `search-paths`, credentials |
+| Revision | Based on current artifact or files | Branch, tag, commit |
+| Change history | Provided by artifact/filesystem management process | Git history |
+| Updates | Rebuild artifact or update mounted files | Commit/push and fetch repository |
+| Best suited for | Labs, packaged configuration, file shares, or simple systems | Configuration governance with review, traceability, and revision-based rollback |
 
-Native backend không cung cấp lịch sử commit Git. Nếu dùng placeholder `{label}` trong search location, label được dùng như một phần của đường dẫn tìm kiếm trong filesystem/classpath; nó không tự checkout branch hoặc tag như Git backend. Muốn có lịch sử và rollback có thể kiểm chứng, cần quản lý version của image, artifact hoặc thư mục cấu hình bằng một cơ chế riêng.
+The native backend does not provide Git commit history. If using the `{label}` placeholder in search locations, the label is used as part of the search path in the filesystem/classpath; it does not automatically check out a branch or tag like the Git backend. To have verifiable history and rollback, manage versions of the image, artifact, or configuration directory through a separate mechanism.
 
-Với hệ thống nhiều ứng dụng và nhiều môi trường, Git backend thường thuận tiện cho review, audit và quản trị release. Native backend phù hợp khi muốn phân phối tài nguyên đóng gói hoặc lấy từ filesystem có quy trình triển khai riêng.
+For systems with many applications and environments, the Git backend is usually more convenient for review, auditing, and release governance. The native backend fits when you want to distribute packaged resources or load from a filesystem with its own deployment workflow.
 
-## 11. Lỗi thường gặp khi dùng classpath hoặc file location
+## 11. Common Errors When Using Classpath or File Locations
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Server không tìm thấy file classpath | File không nằm trong resources hoặc đường dẫn classpath sai | Kiểm tra nội dung JAR và `classpath:/config` |
-| Server không tìm thấy file mount | Volume mount sai hoặc đường dẫn trong container không tồn tại | Kiểm tra `docker compose config`, mount và quyền đọc |
-| Config Server vẫn dùng file cũ | Image chưa build lại hoặc server chưa đọc nội dung mount mới | Kiểm tra JAR/image và endpoint Environment |
-| Client không kết nối được server | Dùng localhost bên trong container hoặc service chưa sẵn sàng | Dùng hostname service và kiểm tra network/health |
-| Sai profile hoặc application | Tên ứng dụng/profile truyền từ client không đúng | Kiểm tra URL Environment và tên file |
-| Key có giá trị ngoài dự kiến | Nhiều location cùng khai báo key | Kiểm tra `propertySources` và thứ tự nguồn |
-| Không thấy cập nhật ở client | Client chưa refresh hoặc bean không hỗ trợ refresh | Kiểm tra refresh event và vòng đời bean |
-| Permission denied | User trong container không có quyền đọc thư mục hoặc file | Kiểm tra owner, mode và user chạy tiến trình |
+| Server cannot find classpath files | Files not in resources or wrong classpath path | Inspect JAR contents and `classpath:/config` |
+| Server cannot find mounted files | Incorrect volume mount or path does not exist in container | Check `docker compose config`, mounts, and read permissions |
+| Config Server still uses old files | Image not rebuilt or server has not read updated mount content | Check JAR/image and the Environment endpoint |
+| Client cannot connect to server | Using localhost inside a container or service not ready | Use service hostname and check network/health |
+| Wrong profile or application | Incorrect application/profile name sent by client | Check the Environment URL and filenames |
+| Key has unexpected value | Multiple locations declare the same key | Inspect `propertySources` and source ordering |
+| Updates not visible on client | Client has not refreshed or bean does not support refresh | Check refresh events and bean lifecycle |
+| Permission denied | Container user lacks read permission on directory or files | Check owner, mode, and process user |
 
-Một số lệnh kiểm tra hữu ích:
+Several useful inspection commands:
 
 ```bash
-# Xem cấu hình Compose sau nội suy
+# View Compose configuration after interpolation
 docker compose config
 
-# Xem container và port
+# View containers and ports
 docker compose ps
 
-# Xem log Config Server
+# View Config Server logs
 docker compose logs -f config-server
 
-# Gọi endpoint Environment từ máy host
+# Call the Environment endpoint from the host machine
 curl http://localhost:8888/orders-service/prod
 ```
 
-Nếu cần kiểm tra đường dẫn bên trong container, có thể chạy shell trong container hoặc dùng lệnh liệt kê file phù hợp với base image. Kiểm tra đúng đường dẫn mà Spring đang dùng, không chỉ kiểm tra thư mục trên host.
+If you need to inspect paths inside the container, open a shell in the container or run a file-listing command supported by the base image. Verify the exact path Spring is using, not just the directory on the host.
 
-## 12. Bảo mật và vận hành
+## 12. Security and Operations
 
-Cấu hình tập trung có thể chứa địa chỉ nội bộ, tên tài nguyên và tham số vận hành nhạy cảm. Dù dữ liệu nằm trong JAR hay thư mục mount, cần giới hạn ai có thể đọc và thay đổi nó.
+Centralized configuration can contain internal addresses, resource names, and sensitive operational parameters. Whether data resides in a JAR or a mounted directory, restrict who can read and modify it.
 
-- Không đóng gói mật khẩu, token hoặc private key dạng rõ vào JAR hay image.
-- Mount thư mục read-only nếu Config Server chỉ cần đọc.
-- Cấp quyền filesystem tối thiểu cho user chạy container.
-- Dùng secret manager hoặc cơ chế mã hóa có quản lý khóa cho dữ liệu nhạy cảm.
-- Bảo vệ HTTP API Config Server bằng TLS, xác thực và phân quyền.
-- Không expose Actuator hoặc endpoint cấu hình ra mạng công cộng.
-- Theo dõi version của image, JAR và thư mục cấu hình để có thể truy vết.
-- Nếu có nhiều replica Config Server, bảo đảm tất cả replica nhìn thấy cùng nội dung và cùng quyền đọc.
+- Do not package plaintext passwords, tokens, or private keys into a JAR or image.
+- Mount the directory as read-only if Config Server only needs to read.
+- Grant least-privilege filesystem permissions to the container user.
+- Use a secret manager or key-managed encryption for sensitive data.
+- Protect the Config Server HTTP API with TLS, authentication, and authorization.
+- Do not expose Actuator or configuration endpoints to public networks.
+- Track versions of images, JARs, and configuration directories for traceability.
+- If running multiple Config Server replicas, ensure all replicas see identical content and read permissions.
 
-Nếu mount thư mục được cập nhật trực tiếp, nên dùng quy trình thay đổi nguyên tử hoặc thư mục phiên bản rồi chuyển mount/symlink theo kế hoạch của nền tảng. Tránh ghi dở file đang được server đọc. Sau mỗi thay đổi, gọi endpoint Environment để xác nhận dữ liệu mới rồi mới kích hoạt refresh client.
+If a mounted directory is updated directly, use an atomic swap process or versioned directories and switch mounts/symlinks according to platform plans. Avoid partially writing files while the server is reading them. After each change, call the Environment endpoint to confirm the new data before triggering client refreshes.
 
-## 13. Chọn cách triển khai
+## 13. Choosing a Deployment Approach
 
-- Chọn **classpath/JAR** khi cấu hình thay đổi cùng nhịp với Config Server và muốn phát hành một artifact tự chứa.
-- Chọn **filesystem mount** khi muốn tách vòng đời cấu hình khỏi image, cần dùng volume hoặc thư mục được quản lý bên ngoài container.
-- Chọn **kết hợp cả hai** khi có giá trị mặc định đóng gói và phần override được quản trị riêng; phải kiểm thử thứ tự ưu tiên.
-- Chọn **Git backend** khi cần lịch sử commit, review, tag, audit và rollback cấu hình theo revision.
+- Choose **classpath/JAR** when configuration changes at the same pace as Config Server and you want to release a self-contained artifact.
+- Choose **filesystem mount** when you want to decouple the configuration lifecycle from the image and use a volume or directory managed outside the container.
+- Choose **combining both** when you have packaged defaults and separately governed overrides; you must test precedence order.
+- Choose the **Git backend** when you need commit history, reviews, tags, auditing, and revision-based configuration rollback.
 
-Native backend cho phép Config Server đọc cấu hình từ nơi triển khai sẵn có mà không yêu cầu Git. Dù file được đóng gói trong classpath hay mount bên ngoài, client vẫn truy cập qua cùng API application/profile và nhận cấu hình trong Spring Environment. Quy trình vận hành cần xác nhận nguồn dữ liệu, giá trị hiệu lực và trạng thái refresh trước khi coi thay đổi đã được áp dụng trên toàn hệ thống.
-
+The native backend lets Config Server read configuration from existing deployment locations without requiring Git. Whether files are packaged on the classpath or mounted externally, clients access them through the same application/profile API and receive configuration in the Spring `Environment`. Operational procedures should verify the data source, effective values, and refresh status before considering a change applied system-wide.

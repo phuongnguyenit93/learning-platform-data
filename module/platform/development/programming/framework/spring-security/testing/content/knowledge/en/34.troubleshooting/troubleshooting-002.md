@@ -1,14 +1,14 @@
-# Principal sai kiểu khi dùng người dùng thông thường cho controller OAuth2
+# Wrong Principal Type When Using a Regular User for an OAuth2 Controller
 
-Một bài test Spring Security có thể xác thực thành công nhưng vẫn thất bại khi controller nhận principal. Ví dụ, test gắn `@WithMockUser(username = "alice")` rồi gọi endpoint khai báo `@AuthenticationPrincipal OAuth2User user`. Test có một `Authentication` hợp lệ, nhưng principal thực tế là `org.springframework.security.core.userdetails.User` (một `UserDetails`), **không phải `OAuth2User`**. Vì thế Spring MVC không thể đưa đối tượng đó vào tham số đúng kiểu. Kết quả có thể là tham số `null`, lỗi `NullPointerException` khi controller truy cập attributes, hoặc `ClassCastException` nếu bật kiểm tra kiểu nghiêm ngặt.
+A Spring Security test can authenticate successfully and still fail when the controller receives the principal. For example, the test declares `@WithMockUser(username = "alice")` and calls an endpoint taking `@AuthenticationPrincipal OAuth2User user`. The test has a valid `Authentication`, but the actual principal is `org.springframework.security.core.userdetails.User` (a `UserDetails`), **not an `OAuth2User`**. As a result, Spring MVC cannot pass that object into the typed parameter. The outcome can be a `null` argument, a `NullPointerException` when the controller accesses attributes, or a `ClassCastException` if strict type checking is enabled.
 
-Bài thuộc chương **Chẩn đoán sự cố** của module `SPRING_SECURITY_TESTING`, chuyên kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive. Ta sẽ tìm nguyên nhân lỗi principal bằng `MockMvc`, `@WithMockUser`, `SecurityContext` và các post-processor `oauth2Login()`/`oidcLogin()`; tiếp đó đối chiếu với `jwt()`, `WebTestClient`, `mockOAuth2Login()` và `mockOidcLogin()`. Mục tiêu là xác định **đúng loại Authentication, đúng principal và đúng phạm vi kiểm thử**, thay vì thay đổi assertion để che lỗi.
+This lesson belongs to the **Troubleshooting** chapter of the `SPRING_SECURITY_TESTING` module, which focuses on verifying real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks. We will diagnose principal mismatches using `MockMvc`, `@WithMockUser`, `SecurityContext`, and the `oauth2Login()`/`oidcLogin()` post-processors; then compare with `jwt()`, `WebTestClient`, `mockOAuth2Login()`, and `mockOidcLogin()`. The goal is to establish the **right Authentication type, the right principal, and the right test scope**, rather than altering assertions to mask errors.
 
-> **Quy tắc xử lý:** Controller nhận `OAuth2User` thì giả lập **OAuth2 login principal**; controller nhận `OidcUser` thì giả lập **OIDC login principal**. `@WithMockUser` và `user()` chỉ cung cấp người dùng thông thường, dù bạn đặt bao nhiêu role hoặc authority đi nữa.
+> **Rule of thumb:** If a controller expects `OAuth2User`, mock an **OAuth2 login principal**; if a controller expects `OidcUser`, mock an **OIDC login principal**. `@WithMockUser` and `user()` only supply a regular user, no matter how many roles or authorities you assign.
 
-## 1. Triệu chứng: đã đăng nhập nhưng principal vẫn sai
+## 1. Symptom: Logged In, Yet the Principal Is Still Wrong
 
-Giả sử controller:
+Consider the controller:
 
 ```java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -25,7 +25,7 @@ class AccountController {
 }
 ```
 
-Bài test có vẻ hợp lý:
+The test looks reasonable:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -39,36 +39,36 @@ void accountProfile_canReadEmail() throws Exception {
 }
 ```
 
-Nhưng nếu request đã đi đến controller, tham số `user` có thể là `null` bởi `@AuthenticationPrincipal` mặc định bỏ qua principal không cùng kiểu. Lời gọi `user.getAttribute("email")` sau đó gây `NullPointerException`. Đây **không nhất thiết là lỗi người dùng chưa đăng nhập**: Spring Security có thể đã xác thực user test, nhưng *kiểu principal* không đúng hợp đồng controller.
+However, if the request reaches the controller, the `user` parameter may be `null` because `@AuthenticationPrincipal` ignores principals of an incompatible type by default. Calling `user.getAttribute("email")` then throws `NullPointerException`. This is **not necessarily an unauthenticated-user error**: Spring Security may have authenticated the test user, but the *principal type* does not match the controller contract.
 
-Một số biến thể hay gặp:
+Common variants:
 
-| Triệu chứng | Nguyên nhân có khả năng |
+| Symptom | Likely cause |
 |---|---|
-| `user == null` dù `Authentication.isAuthenticated() == true` | Principal từ `@WithMockUser` là `UserDetails`, không phải `OAuth2User`. |
-| `NullPointerException` tại `user.getAttributes()` | Resolver trả `null` do không khớp kiểu, controller dereference ngay. |
-| `ClassCastException` trong quá trình resolve argument | Controller đặt `@AuthenticationPrincipal(errorOnInvalidType = true)` và principal thực tế sai kiểu. |
-| HTTP 403 trước khi vào controller | Security filter/method security từ chối authority; chưa đủ bằng chứng về principal mismatch. |
-| HTTP 401 hoặc 302 tới login | Request chưa xác thực theo entry point; cần sửa authentication trước khi xét principal type. |
-| `principal.getAttribute("email") == null` | Đã đúng kiểu `OAuth2User` nhưng attribute `email` chưa được mock hoặc provider không cấp claim đó. |
-| `OidcUser` null khi dùng `oauth2Login()` | Chỉ mock OAuth2User thường, trong khi controller yêu cầu OIDC principal. |
-| `Jwt` null khi dùng `oidcLogin()` | Controller đang mong Access Token JWT của Resource Server, không phải principal OIDC login. |
+| `user == null` even though `Authentication.isAuthenticated() == true` | Principal from `@WithMockUser` is `UserDetails`, not `OAuth2User`. |
+| `NullPointerException` at `user.getAttributes()` | Resolver returned `null` due to type mismatch; controller dereferences immediately. |
+| `ClassCastException` during argument resolution | Controller sets `@AuthenticationPrincipal(errorOnInvalidType = true)` and the actual principal has the wrong type. |
+| HTTP 403 before reaching the controller | Security filter/method security denied the authority; not yet proof of a principal mismatch. |
+| HTTP 401 or 302 to login | Request is unauthenticated per entry point; fix authentication before checking principal type. |
+| `principal.getAttribute("email") == null` | Correct `OAuth2User` type, but the `email` attribute wasn't mocked or the provider didn't supply that claim. |
+| `OidcUser` is null when using `oauth2Login()` | Only mocked a regular `OAuth2User`, while the controller requires an OIDC principal. |
+| `Jwt` is null when using `oidcLogin()` | Controller expects a Resource Server Access Token JWT, not an OIDC login principal. |
 
-**Đừng sửa thành `Object principal` hoặc ép kiểu thủ công để test xanh.** Việc đó có thể bỏ qua hợp đồng type của controller và khiến sai lệch giữa login mechanism production với test tồn tại lâu hơn.
+**Do not change the parameter to `Object principal` or cast manually just to make the test green.** That can bypass the controller's type contract and prolong a mismatch between the production login mechanism and tests.
 
-## 2. Ba lớp cần phân biệt: Authentication, principal và authorities
+## 2. Three Layers to Distinguish: Authentication, Principal, and Authorities
 
-Trong Spring Security:
+In Spring Security:
 
-- `SecurityContext` chứa `Authentication` của request.
-- `Authentication.getPrincipal()` trả đối tượng đại diện cho người dùng/token. Kiểu đối tượng phụ thuộc **cơ chế xác thực**.
-- `Authentication.getAuthorities()` chứa authorities dùng cho `hasRole`/`hasAuthority`; nó **không tự thay đổi kiểu principal**.
-- `@AuthenticationPrincipal` cố lấy `Authentication.getPrincipal()` và đưa vào tham số controller. Nó **không tạo OAuth2User từ username**.
+- `SecurityContext` holds the request's `Authentication`.
+- `Authentication.getPrincipal()` returns the object representing the user/token. Its type depends on the **authentication mechanism**.
+- `Authentication.getAuthorities()` holds authorities used for `hasRole`/`hasAuthority`; it **does not change the principal's type**.
+- `@AuthenticationPrincipal` attempts to extract `Authentication.getPrincipal()` and inject it into the controller parameter. It **does not construct an `OAuth2User` from a username**.
 
 ```mermaid
 flowchart TD
-    A["Bài test cung cấp identity"] --> B{"Dùng cơ chế giả lập nào?"}
-    B -- "@WithMockUser hoặc user()" --> C["UsernamePasswordAuthenticationToken"]
+    A["Test supplies identity"] --> B{"Which mock mechanism is used?"}
+    B -- "@WithMockUser or user()" --> C["UsernamePasswordAuthenticationToken"]
     C --> D["principal: UserDetails"]
     B -- "oauth2Login()" --> E["OAuth2AuthenticationToken"]
     E --> F["principal: OAuth2User"]
@@ -80,26 +80,26 @@ flowchart TD
     F --> K
     H --> K
     J --> K
-    K -- "Đúng kiểu" --> L["Controller nhận OAuth2User"]
-    K -- "Sai kiểu" --> M["null hoặc ClassCastException tùy annotation"]
+    K -- "Matching type" --> L["Controller receives OAuth2User"]
+    K -- "Wrong type" --> M["null or ClassCastException depending on annotation"]
 ```
 
-Ma trận quy chiếu trong **Spring Security Test cho Servlet/MockMvc**:
+Reference matrix in **Spring Security Test for Servlet/MockMvc**:
 
-| Test helper | Authentication điển hình | Principal thực tế | Endpoint phù hợp |
+| Test helper | Typical Authentication | Actual principal | Suitable endpoint |
 |---|---|---|---|
-| `@WithMockUser` | `UsernamePasswordAuthenticationToken` | `UserDetails`, thường là `User` | `@AuthenticationPrincipal UserDetails` hoặc kiểm tra role/authority chung. |
-| `.with(user("alice"))` | `UsernamePasswordAuthenticationToken` | `UserDetails` | Test Servlet authenticated user thông thường. |
+| `@WithMockUser` | `UsernamePasswordAuthenticationToken` | `UserDetails`, usually `User` | `@AuthenticationPrincipal UserDetails` or general role/authority checks. |
+| `.with(user("alice"))` | `UsernamePasswordAuthenticationToken` | `UserDetails` | Regular authenticated Servlet user tests. |
 | `.with(oauth2Login())` | `OAuth2AuthenticationToken` | `OAuth2User` | `@AuthenticationPrincipal OAuth2User`. |
-| `.with(oidcLogin())` | `OAuth2AuthenticationToken` | `OidcUser`, cũng là `OAuth2User` | `@AuthenticationPrincipal OidcUser` hoặc `OAuth2User`. |
+| `.with(oidcLogin())` | `OAuth2AuthenticationToken` | `OidcUser`, which is also `OAuth2User` | `@AuthenticationPrincipal OidcUser` or `OAuth2User`. |
 | `.with(jwt())` | `JwtAuthenticationToken` | `Jwt` | `@AuthenticationPrincipal Jwt`, resource server. |
-| `.with(authentication(custom))` | Theo Authentication do test tạo | Theo `custom.getPrincipal()` | Chỉ phù hợp nếu tự xây đúng Authentication/principal contract. |
+| `.with(authentication(custom))` | Whatever Authentication the test builds | Whatever `custom.getPrincipal()` returns | Suitable only when building the exact Authentication/principal contract yourself. |
 
-**Tính kế thừa quan trọng:** `OidcUser extends OAuth2User`. Vì vậy endpoint nhận `OAuth2User` thường nhận được principal từ `oidcLogin()`. Chiều ngược lại **không đúng**: một `DefaultOAuth2User` thường không phải `OidcUser` và không có ID Token.
+**Important inheritance relationship:** `OidcUser extends OAuth2User`. Therefore, an endpoint expecting `OAuth2User` can normally accept a principal from `oidcLogin()`. The reverse is **not true**: a regular `DefaultOAuth2User` is not an `OidcUser` and has no ID Token.
 
-### Role đúng không đồng nghĩa principal đúng
+### Right Role Does Not Mean Right Principal
 
-Một lời gọi như:
+A call like:
 
 ```java
 mockMvc.perform(get("/account/me")
@@ -108,11 +108,11 @@ mockMvc.perform(get("/account/me")
                         new SimpleGrantedAuthority("PROFILE_READ"))));
 ```
 
-có thể vượt qua `hasAuthority("PROFILE_READ")` của HTTP filter, nhưng `@AuthenticationPrincipal OAuth2User` vẫn sai kiểu. **Authorization** và **principal resolution** là hai bước riêng. HTTP 403 thường báo chưa vượt qua authorization; lỗi cast/null sau đó báo đã đi tới MVC controller nhưng principal không tương thích.
+may pass the HTTP filter's `hasAuthority("PROFILE_READ")` check, yet `@AuthenticationPrincipal OAuth2User` still has the wrong type. **Authorization** and **principal resolution** are two separate steps. HTTP 403 typically means authorization was not satisfied; a subsequent cast/null error means the request reached the MVC controller, but the principal was incompatible.
 
-## 3. @AuthenticationPrincipal xử lý kiểu sai như thế nào?
+## 3. How Does @AuthenticationPrincipal Handle the Wrong Type?
 
-Trong Spring MVC, `AuthenticationPrincipalArgumentResolver` đọc principal từ `Authentication` do `SecurityContextHolder` cung cấp. Với annotation:
+In Spring MVC, `AuthenticationPrincipalArgumentResolver` reads the principal from the `Authentication` provided by `SecurityContextHolder`. With the annotation:
 
 ```java
 @GetMapping("/account/me")
@@ -121,9 +121,9 @@ String me(@AuthenticationPrincipal OAuth2User user) {
 }
 ```
 
-Khi kiểu thực tế không gán được cho `OAuth2User`, mặc định `errorOnInvalidType=false` khiến resolver **trả `null`**. Điều này giải thích vì sao NPE trong controller có thể che đi lỗi nguyên nhân.
+When the actual type is not assignable to `OAuth2User`, the default `errorOnInvalidType=false` causes the resolver to **return `null`**. This explains why an NPE inside the controller can mask the underlying cause.
 
-Để chẩn đoán rõ hơn, có thể bật:
+For clearer diagnostics, you can enable:
 
 ```java
 @GetMapping("/account/me")
@@ -134,9 +134,9 @@ String me(
 }
 ```
 
-Với người dùng thông thường, resolver sẽ ném `ClassCastException` do principal không thuộc kiểu yêu cầu. Điều này giúp phát hiện **test setup sai** sớm hơn, nhưng cần xử lý lỗi có chủ đích nếu endpoint production chấp nhận nhiều cơ chế xác thực. Đừng biến lỗi lập trình này thành lời giải thích “client gửi token sai” nếu request đã được authentication filter chấp nhận.
+With a regular user, the resolver throws `ClassCastException` because the principal is not of the required type. This surfaces a **misconfigured test setup** earlier, though failures must be handled intentionally if the production endpoint accepts multiple authentication mechanisms. Do not misreport this programming error as "the client sent a bad token" if an authentication filter already accepted the request.
 
-Một cách khác là nhận `Authentication`:
+Another approach is to accept `Authentication`:
 
 ```java
 @GetMapping("/account/authentication-kind")
@@ -147,15 +147,15 @@ String authenticationKind(Authentication authentication) {
 }
 ```
 
-Đoạn này hữu ích ở **controller chẩn đoán chỉ có trong test**, không nên vô tình công bố endpoint cho phép người ngoài dò cấu hình xác thực production. Khi không muốn thêm endpoint, đặt breakpoint hoặc quan sát `SecurityContextHolder.getContext().getAuthentication()` ngay trong test/handler phù hợp.
+This is useful on a **test-only diagnostic controller**; avoid accidentally exposing an endpoint that lets outsiders probe production authentication configuration. When you prefer not to add an endpoint, set a breakpoint or inspect `SecurityContextHolder.getContext().getAuthentication()` directly in the appropriate test/handler.
 
-### Authentication không giống @AuthenticationPrincipal
+### Authentication Is Not the Same as @AuthenticationPrincipal
 
-Tham số `Authentication authentication` trong Spring MVC cho bạn **đối tượng Authentication**, còn `@AuthenticationPrincipal OAuth2User` lấy **authentication.getPrincipal()**. Vì thế một endpoint kiểm tra `authentication.getName()` có thể hoạt động với `@WithMockUser`, trong khi endpoint khác truy cập `user.getAttributes()` lại lỗi. Không dùng việc `authentication.getName()` có giá trị để suy ra principal chắc chắn là OAuth2/OIDC.
+An `Authentication authentication` parameter in Spring MVC gives you the **`Authentication` object**, whereas `@AuthenticationPrincipal OAuth2User` extracts **`authentication.getPrincipal()`**. Thus, an endpoint reading `authentication.getName()` can work with `@WithMockUser`, while another endpoint accessing `user.getAttributes()` fails. Do not conclude the principal is OAuth2/OIDC just because `authentication.getName()` has a value.
 
-## 4. Tự chứng minh @WithMockUser tạo kiểu principal nào
+## 4. Proving Which Principal Type @WithMockUser Creates
 
-Trước khi sửa controller hay test post-processor, có thể xác minh bằng một test nhỏ:
+Before changing controllers or test post-processors, you can verify with a small test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -180,22 +180,22 @@ void withMockUserProvidesUserDetails_notOAuth2User() {
 }
 ```
 
-Đây là method **bên trong Spring TestContext/JUnit test class** có tích hợp `spring-security-test`. `@WithMockUser` cần `WithSecurityContextTestExecutionListener` phù hợp; với Spring Boot Test thông thường listener được tích hợp sẵn. Không chạy đoạn method như một class Java standalone chưa có test configuration.
+This is a method **inside a Spring TestContext/JUnit test class** configured with `spring-security-test`. `@WithMockUser` requires `WithSecurityContextTestExecutionListener`; with standard Spring Boot Test, the listener is registered automatically. Do not run this method as a standalone Java class without test configuration.
 
-Tương tự, `SecurityMockMvcRequestPostProcessors.user()` gắn user thường vào request Servlet, không tạo `OAuth2AuthenticationToken`. Tăng quyền:
+Similarly, `SecurityMockMvcRequestPostProcessors.user()` attaches a regular user to the Servlet request; it does not create an `OAuth2AuthenticationToken`. Escalating roles:
 
 ```java
 .with(user("alice").roles("USER", "ADMIN"))
 ```
 
-vẫn không biến principal thành `OAuth2User`. Nếu controller yêu cầu claim `email`, `sub` hoặc `attributes` từ OAuth2 provider, chuyển sang test helper cho **đúng cơ chế** thay vì thêm roles.
+still does not turn the principal into an `OAuth2User`. If the controller expects `email`, `sub`, or `attributes` claims from an OAuth2 provider, switch to the test helper for the **right mechanism** instead of adding roles.
 
-## 5. Ví dụ controller rõ ràng về OAuth2 và OIDC
+## 5. Clear OAuth2 and OIDC Controller Example
 
-Ta xây dựng hai endpoint với hợp đồng riêng:
+Let's define two endpoints with distinct contracts:
 
-- `GET /account/me`: nhận `OAuth2User`, trả ID và email đã được giả lập hoặc cung cấp từ provider.
-- `GET /account/oidc`: yêu cầu `OidcUser`, truy cập claim và ID Token đặc thù OIDC.
+- `GET /account/me`: takes `OAuth2User`, returns the mocked or provider-supplied ID and email.
+- `GET /account/oidc`: requires `OidcUser`, accesses OIDC-specific claims and ID Token.
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -232,11 +232,11 @@ class ProfileController {
 }
 ```
 
-Hai phương thức cố ý dùng `errorOnInvalidType=true` để sai kiểu hiển thị rõ. Với hệ thống thực tế, hãy bảo đảm authentication policy tương ứng: một endpoint yêu cầu OIDC principal không nên được phép chỉ bằng UsernamePasswordAuthenticationToken nếu controller không có nhánh xử lý riêng.
+Both methods intentionally use `errorOnInvalidType=true` so type mismatches fail loudly. In real systems, ensure the authentication policy aligns: an endpoint requiring an OIDC principal should not be allowed with just a `UsernamePasswordAuthenticationToken` unless the controller explicitly handles it.
 
-### HTTP authorization độc lập với kiểu principal
+### HTTP Authorization Is Independent of Principal Type
 
-Ví dụ bảo vệ cả hai endpoint bằng authority `PROFILE_READ`:
+Example protecting both endpoints with the `PROFILE_READ` authority:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -261,13 +261,13 @@ class ProfileHttpSecurity {
 }
 ```
 
-Config này chọn HTTP Basic làm **entry point** để request anonymous nhận 401 trong ví dụ. Nó **không** bật OAuth2 login redirect thật: các bài test ở mục tiếp theo dùng `oauth2Login()`/`oidcLogin()` để mô phỏng trạng thái **sau khi login đã thành công**. Production muốn có login OAuth2/OIDC tương tác cần cấu hình `oauth2Login()`, `ClientRegistrationRepository` và các thành phần liên quan; không lấy một bài test sau-login để kết luận đã kiểm tra redirect/callback/token exchange.
+This config chooses HTTP Basic as the **entry point** so anonymous requests receive 401 in the example. It **does not** enable real OAuth2 login redirects: the tests in the next section use `oauth2Login()`/`oidcLogin()` to simulate the **post-login state**. Production interactive OAuth2/OIDC login requires configuring `oauth2Login()`, `ClientRegistrationRepository`, and related components; do not use a post-login test to conclude that redirect/callback/token exchange were verified.
 
-## 6. MockMvc đúng cách: oauth2Login() tạo OAuth2User
+## 6. Proper MockMvc: oauth2Login() Creates an OAuth2User
 
-`SecurityMockMvcRequestPostProcessors.oauth2Login()` của `spring-security-test` tạo một `OAuth2AuthenticationToken` có principal `OAuth2User` cho request. Nếu controller phụ thuộc `getAttributes()`, hãy cấp dữ liệu giống hợp đồng provider đang dùng và quyền cần thiết.
+`SecurityMockMvcRequestPostProcessors.oauth2Login()` from `spring-security-test` creates an `OAuth2AuthenticationToken` with an `OAuth2User` principal for the request. If the controller relies on `getAttributes()`, supply data matching the provider contract in use along with the required authorities.
 
-### 6.1. Dựng principal với DefaultOAuth2User
+### 6.1. Building a Principal with DefaultOAuth2User
 
 ```java
 import java.util.List;
@@ -287,11 +287,11 @@ static OAuth2User profileUser(
 }
 ```
 
-Tham số `"id"` cuối cùng là **name attribute key**: `getName()` lấy giá trị từ `attributes["id"]`. Với provider khác, tên có thể là `sub`, `login` hoặc key đã được chuẩn hóa trong custom `OAuth2UserService`. Nếu principal mock không có name key đó, việc xây dựng `DefaultOAuth2User` hoặc gọi `getName()` có thể thất bại. Không dùng chung một key theo suy đoán cho tất cả provider.
+The final `"id"` argument is the **name attribute key**: `getName()` reads its value from `attributes["id"]`. On other providers, the key may be `sub`, `login`, or a key normalized by a custom `OAuth2UserService`. If the mock principal lacks that name key, constructing `DefaultOAuth2User` or calling `getName()` can fail. Do not guess one universal key for all providers.
 
-### 6.2. Test đầy đủ các nhánh 200/403/401
+### 6.2. Testing All 200/403/401 Branches
 
-Ví dụ dưới đây giả định Spring Boot application đang quét `ProfileController` và `ProfileHttpSecurity` ở mục 5, cùng dependency `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-security-oauth2-client`, `spring-boot-starter-test` và `spring-security-test`.
+The example below assumes a Spring Boot application scanning `ProfileController` and `ProfileHttpSecurity` from section 5, with `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-security-oauth2-client`, `spring-boot-starter-test`, and `spring-security-test` dependencies.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -350,19 +350,19 @@ class OAuth2ProfileMvcTest {
 }
 ```
 
-Hàm `profileUser(...)` ở mục 6.1 cần được đặt **trong test class** hoặc utility test được import phù hợp. Test sử dụng `@SpringBootTest` và `@AutoConfigureMockMvc` để chạy với `SecurityFilterChain` thật, không dùng `MockMvcBuilders.standaloneSetup(...)` thiếu filter chain rồi kết luận authorization đúng.
+The `profileUser(...)` helper from section 6.1 must reside **inside the test class** or an imported test utility. The test uses `@SpringBootTest` and `@AutoConfigureMockMvc` to run against the real `SecurityFilterChain`, rather than `MockMvcBuilders.standaloneSetup(...)` without filters and concluding authorization works.
 
-**Ba kết quả nói lên ba điều khác nhau:**
+**Three outcomes signify three distinct things:**
 
-1. **200:** `PROFILE_READ` đủ, `OAuth2User` đúng kiểu, name attribute và email được controller đọc thành công.
-2. **403:** test vẫn dùng **đúng kiểu OAuth2 principal**, nhưng thiếu authority. Điều này cô lập vấn đề authorization khỏi lỗi principal type.
-3. **401:** không có Authentication khi HTTP Basic entry point yêu cầu đăng nhập, nên controller không được gọi.
+1. **200:** `PROFILE_READ` is satisfied, `OAuth2User` has the right type, and the name attribute and email are read successfully by the controller.
+2. **403:** the test still uses the **right OAuth2 principal type**, but lacks the authority. This isolates authorization from principal-type errors.
+3. **401:** no Authentication is present when the HTTP Basic entry point requires login, so the controller is never invoked.
 
-Các mã 401/403 phụ thuộc chính sách filter chain hiện hành. Với form login, anonymous thường nhận 302 tới trang login; với custom entry point, mã có thể khác. Quan trọng là không đánh đồng kết quả 403 với `@AuthenticationPrincipal` trả null.
+The 401/403 codes depend on the active filter chain policy. With form login, anonymous requests typically receive 302 to the login page; with a custom entry point, the code may differ. Crucially, do not equate a 403 result with `@AuthenticationPrincipal` returning null.
 
-### 6.3. Dùng oauth2Login().attributes() khi chỉ cần thay claims
+### 6.3. Using oauth2Login().attributes() When Only Claims Need Customization
 
-Trong trường hợp không cần tùy chỉnh toàn bộ `OAuth2User`, Spring Security Test hỗ trợ cấu hình thuộc tính mặc định:
+When you do not need to customize the entire `OAuth2User`, Spring Security Test supports configuring the default attributes:
 
 ```java
 mvc.perform(get("/account/me")
@@ -373,15 +373,15 @@ mvc.perform(get("/account/me")
                 })));
 ```
 
-Đoạn này minh họa cách chỉnh **attributes**. Để test `/account/me` trong cấu hình mục 5, còn phải cung cấp authority `PROFILE_READ` tương ứng, chẳng hạn qua `.authorities(...)` của OAuth2 login post-processor hoặc custom OAuth2User như ví dụ đầy đủ ở trên. Nếu default name attribute key của post-processor khác `id`, `getName()` có thể không trả `provider-user-42`; khi cần assert identity chính xác, custom `DefaultOAuth2User` với key tường minh là rõ ràng hơn.
+This snippet illustrates customizing **attributes**. To test `/account/me` under section 5's config, you must also grant the `PROFILE_READ` authority, e.g., via `.authorities(...)` on the OAuth2 login post-processor or a custom `OAuth2User` as in the complete example above. If the post-processor's default name attribute key is not `id`, `getName()` may not return `provider-user-42`; when precise identity assertions are needed, a custom `DefaultOAuth2User` with an explicit key is clearer.
 
-Đừng chỉ thêm claim `email` rồi gọi test thành công nếu endpoint đang cần kiểm tra **ID thực của provider**. `getName()`, `getAttribute("sub")` và `getAttribute("email")` có ngữ nghĩa khác nhau; lựa chọn phải theo mapping thật của ứng dụng.
+Do not just add an `email` claim and call the test successful if the endpoint needs to verify the **actual provider ID**. `getName()`, `getAttribute("sub")`, and `getAttribute("email")` have different semantics; choose according to your application's actual mapping.
 
-## 7. OIDC: dùng oidcLogin() khi controller đòi OidcUser
+## 7. OIDC: Use oidcLogin() When the Controller Demands OidcUser
 
-OIDC là tầng nhận diện người dùng trên OAuth2. `OidcUser` bổ sung ID Token cùng các claim OIDC tiêu chuẩn như `sub`, `email`. Một principal `DefaultOAuth2User` thông thường không chứa ID Token và không thể ép thành `OidcUser`.
+OIDC is the user-identity layer built atop OAuth2. `OidcUser` adds an ID Token along with standard OIDC claims such as `sub` and `email`. A regular `DefaultOAuth2User` principal lacks an ID Token and cannot be cast to `OidcUser`.
 
-Với endpoint:
+For the endpoint:
 
 ```java
 @GetMapping("/account/oidc")
@@ -394,7 +394,7 @@ OidcProfileResponse oidc(
 }
 ```
 
-Hãy dùng `SecurityMockMvcRequestPostProcessors.oidcLogin()`:
+Use `SecurityMockMvcRequestPostProcessors.oidcLogin()`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -423,17 +423,17 @@ void oidcLoginExposesOidcPrincipalAndIdTokenClaims()
 }
 ```
 
-Đoạn này là một test method thuộc **lớp có `MockMvc mvc` và Spring context** như mục 6. Với cùng endpoint, `oauth2Login()` chỉ cung cấp `OAuth2User` thông thường; `@AuthenticationPrincipal OidcUser` sẽ không nhận đúng kiểu. Việc tên helper “OAuth2 login” gần giống “OIDC login” không làm hai principal giống hệt nhau.
+This snippet is a test method inside **a class with `MockMvc mvc` and a Spring context** like section 6. On the same endpoint, `oauth2Login()` only supplies a regular `OAuth2User`; `@AuthenticationPrincipal OidcUser` will not receive the right type. Just because the helper name "OAuth2 login" sounds close to "OIDC login" does not make the two principals identical.
 
-**Không đánh đồng OIDC ID Token và JWT access token của Resource Server.** Một ID Token phục vụ xác thực danh tính với client, trong khi Bearer access token phục vụ API có issuer/audience/scope tương ứng. `oidcLogin()` tạo OIDC principal giả lập để kiểm thử controller **sau login**, không chứng minh validation chữ ký ID Token, `nonce`, authorization code exchange hay user-info endpoint thực sự hoạt động.
+**Do not equate an OIDC ID Token with a Resource Server JWT access token.** An ID Token proves user identity to the client, whereas a Bearer access token authorizes API calls with its own issuer/audience/scopes. `oidcLogin()` creates a mocked OIDC principal for **post-login** controller tests; it does not verify ID Token signature validation, `nonce`, authorization code exchange, or the UserInfo endpoint.
 
-### OAuth2User có nhận OidcUser không?
+### Does OAuth2User Accept OidcUser?
 
-Có, vì `OidcUser` kế thừa `OAuth2User`. Một controller khai báo `@AuthenticationPrincipal OAuth2User` có thể dùng cả `oauth2Login()` và `oidcLogin()` nếu chỉ cần những method từ `OAuth2User`. Tuy nhiên, một controller yêu cầu `OidcUser.getIdToken()` phải kiểm thử bằng principal OIDC thực sự. Đổi chữ ký controller thành kiểu cha chỉ để nhận mock sai loại có thể khiến những thuộc tính OIDC bị bỏ qua.
+Yes, because `OidcUser` extends `OAuth2User`. A controller declaring `@AuthenticationPrincipal OAuth2User` can work with both `oauth2Login()` and `oidcLogin()` if it only uses `OAuth2User` methods. However, a controller calling `OidcUser.getIdToken()` must be tested with a real OIDC principal. Changing the controller signature to the supertype just to accept a mismatched mock can hide OIDC-specific properties.
 
-### Claim email có thể không tồn tại
+### The email Claim May Be Absent
 
-Không phải mọi provider luôn trả claim `email`, và email có thể không được xác minh. Một test cấp `email` đầy đủ chỉ chứng minh trường hợp happy path; thêm ca thiếu email hoặc không được xác thực nếu ứng dụng có fallback:
+Not every provider always returns an `email` claim, and the email may be unverified. A test providing a full `email` only covers the happy path; add cases for missing or unverified email if your application has fallback logic:
 
 ```java
 import java.time.Instant;
@@ -447,16 +447,16 @@ OidcIdToken idToken = new OidcIdToken(
         now.plusSeconds(300),
         Map.of("sub", "oidc-subject-77"));
 
-// Bài test sử dụng oidcLogin().idToken(idToken).
-// ID Token cố ý có sub nhưng không có email.
+// Test uses oidcLogin().idToken(idToken).
+// ID Token intentionally has sub but no email.
 assertThat(idToken.getClaims()).doesNotContainKey("email");
 ```
 
-Đây là đoạn fixture **trong lớp test**, không phải ID Token hợp lệ đã được xác minh bởi IdP. Với `oidcLogin().idToken(idToken)`, controller phải xử lý `getEmail() == null` theo contract của sản phẩm thay vì mặc định email luôn xuất hiện. Nếu cần xác minh cấu trúc ID Token/claim validation thực, hãy test bộ xử lý giao thức với token ký thật và validator, không dựa vào fixture này.
+This is a fixture **inside a test class**, not a valid ID Token verified by an IdP. With `oidcLogin().idToken(idToken)`, the controller must handle `getEmail() == null` per product contract rather than assuming email is always present. If you need to verify real ID Token structure/claim validation, test the protocol handler with a genuinely signed token and validator rather than relying on this fixture.
 
-## 8. JWT Resource Server: jwt() không tương đương oauth2Login()
+## 8. JWT Resource Server: jwt() Is Not Equivalent to oauth2Login()
 
-Một ứng dụng cũng có thể có controller:
+An application may also have a controller like:
 
 ```java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -468,9 +468,9 @@ String tokenSubject(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-Endpoint này chờ `Jwt` từ `JwtAuthenticationToken` do OAuth2 Resource Server tạo ra. `@WithMockUser` không phù hợp, nhưng `oauth2Login()` và `oidcLogin()` **cũng không đúng kiểu**, dù OIDC ID Token bản chất thường là JWT.
+This endpoint expects a `Jwt` from a `JwtAuthenticationToken` produced by an OAuth2 Resource Server. `@WithMockUser` is unsuitable, and `oauth2Login()` and `oidcLogin()` are **also the wrong type**, even though an OIDC ID Token is typically a JWT underneath.
 
-Với MockMvc cần dùng:
+For MockMvc, use:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -483,11 +483,11 @@ mvc.perform(get("/api/token-subject")
         .andExpect(content().string("resource-user-42"));
 ```
 
-Đoạn này giả định endpoint đã được Spring Security bảo vệ và cho phép JWT Authentication của test; nếu chain yêu cầu `SCOPE_*`, phải cấp authority tương ứng. `jwt()` **không giải mã hoặc kiểm tra chữ ký bearer token thật**, cũng không xác minh issuer/audience/expiry bằng `JwtDecoder` production. Test chữ ký cần gửi JWT ký thật qua header `Authorization: Bearer ...`, kết nối decoder/JWKS test server thật theo mục tiêu kiểm thử.
+This snippet assumes the endpoint is protected by Spring Security and permits the test JWT Authentication; if the chain requires `SCOPE_*`, grant the matching authority. `jwt()` **does not decode or verify the signature of a real bearer token**, nor does it validate issuer/audience/expiry with the production `JwtDecoder`. Signature tests require sending a genuinely signed JWT via the `Authorization: Bearer ...` header against a real decoder/test JWKS server according to the test's goal.
 
-## 9. @AuthenticationPrincipal(expression = ...) cũng cần đúng kiểu
+## 9. @AuthenticationPrincipal(expression = ...) Also Needs the Right Type
 
-Một controller có thể truy cập claim bằng Spring Expression Language:
+A controller may access a claim using Spring Expression Language:
 
 ```java
 @GetMapping("/account/email")
@@ -499,35 +499,35 @@ String email(
 }
 ```
 
-Biểu thức `attributes['email']` được đánh giá **trên principal**, không phải trên `Authentication`. Nếu principal là `DefaultOAuth2User`, thuộc tính `attributes` có ý nghĩa. Nếu test dùng `@WithMockUser`, principal là `UserDetails` và không có map `attributes` như OAuth2User: expression có thể thất bại khi đánh giá, chứ không nhất thiết đơn giản trả `null`.
+The expression `attributes['email']` is evaluated **on the principal**, not on `Authentication`. If the principal is `DefaultOAuth2User`, the `attributes` property is valid. If the test uses `@WithMockUser`, the principal is a `UserDetails` without an OAuth2User `attributes` map: evaluating the expression can fail rather than simply returning `null`.
 
-Với OIDC, có thể lấy `email` bằng `OidcUser.getEmail()` hoặc attributes tùy contract. Với JWT Resource Server, có thể dùng biểu thức trên `Jwt` theo API claim của nó, không bê nguyên `attributes['email']` từ OAuth2User sang. Mỗi principal type có bộ thuộc tính và phương thức riêng; test phải khớp kiểu dữ liệu controller thực sự cần.
+With OIDC, you might read `email` via `OidcUser.getEmail()` or attributes depending on the contract. With a JWT Resource Server, you can use an expression on `Jwt` matching its claim API, rather than copying `attributes['email']` verbatim from `OAuth2User`. Each principal type has its own properties and methods; the test must match the type the controller actually expects.
 
-**Lưu ý cú pháp:** `errorOnInvalidType` kiểm tra **kiểu kết quả cuối cùng** sau khi áp dụng expression. Nó không phải cơ chế tự động chuyển một `UserDetails` thành `OAuth2User`, cũng không giải quyết một property SpEL không tồn tại.
+**Syntax note:** `errorOnInvalidType` checks the **final result type** after applying the expression. It is not a mechanism that automatically converts a `UserDetails` into an `OAuth2User`, nor does it resolve a nonexistent SpEL property.
 
-## 10. Quy trình chẩn đoán có hệ thống: lỗi ở filter, principal hay claims?
+## 10. Systematic Diagnostic Workflow: Is the Bug in the Filter, Principal, or Claims?
 
-Khi một controller OAuth2 “không thấy user”, không nên thay đổi hàng loạt security config rồi chạy lại may rủi. Hãy xác định **request dừng tại lớp nào**.
+When an OAuth2 controller "does not see the user," do not randomly tweak multiple security configs and re-run on luck. Determine **which layer the request stopped at**.
 
 ```mermaid
 flowchart TD
-    A["Test /account/me bị lỗi"] --> B{"HTTP response/exception đầu tiên?"}
-    B -- "401 hoặc redirect login" --> C["Kiểm tra Authentication đã được đưa vào request chưa"]
-    B -- "403" --> D["Kiểm tra SecurityFilterChain và authorities trước controller"]
-    B -- "NPE hoặc ClassCastException" --> E["Kiểm tra Authentication.getPrincipal().getClass()"]
-    B -- "200 nhưng email/id sai" --> F["Kiểm tra attributes, ID Token, name attribute key"]
-    E --> G{"Principal đúng kiểu OAuth2User/OidcUser?"}
-    G -- Không --> H["Thay @WithMockUser bằng oauth2Login/oidcLogin"]
-    G -- Có --> F
-    H --> I["Chạy lại positive + negative test"]
+    A["Test /account/me fails"] --> B{"First HTTP response/exception?"}
+    B -- "401 or login redirect" --> C["Check whether Authentication reached the request"]
+    B -- "403" --> D["Check SecurityFilterChain and authorities before controller"]
+    B -- "NPE or ClassCastException" --> E["Inspect Authentication.getPrincipal().getClass()"]
+    B -- "200 but wrong email/id" --> F["Check attributes, ID Token, name attribute key"]
+    E --> G{"Is principal OAuth2User/OidcUser?"}
+    G -- No --> H["Replace @WithMockUser with oauth2Login/oidcLogin"]
+    G -- Yes --> F
+    H --> I["Re-run positive + negative tests"]
     C --> I
     D --> I
     F --> I
 ```
 
-### Bước 1 — Xác nhận test có đi qua filter chain thật
+### Step 1 — Confirm the Test Passes Through the Real Filter Chain
 
-Với `@SpringBootTest` và `@AutoConfigureMockMvc`, Spring Boot có thể tự nạp security filters vào `MockMvc`. Nếu dựng client thủ công, dùng context có Spring Security:
+With `@SpringBootTest` and `@AutoConfigureMockMvc`, Spring Boot automatically wires security filters into `MockMvc`. If building the client manually, use a context with Spring Security:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -552,19 +552,19 @@ void setUp() {
 }
 ```
 
-Đây là đoạn **thành viên trong lớp test**, không phải class độc lập. Với `@WebMvcTest`, cần chắc chắn Spring MVC slice đã import security config cần đo. Nếu cấu hình test dùng `@AutoConfigureMockMvc(addFilters = false)`, bạn có thể vô tình bỏ qua filter bảo mật và nhận HTTP 200 ngay cả khi production yêu cầu 401/403.
+This snippet is a **member inside a test class**, not a standalone class. With `@WebMvcTest`, make sure the Spring MVC slice imports the security config under test. If the test configuration uses `@AutoConfigureMockMvc(addFilters = false)`, you may accidentally bypass security filters and receive HTTP 200 even when production requires 401/403.
 
-`MockMvcBuilders.standaloneSetup(controller)` thích hợp cho unit test MVC logic đơn giản, nhưng **không mặc nhiên dựng SecurityFilterChain và Spring Security argument resolution như môi trường thật**. Để kiểm tra Spring Security Test integration, ưu tiên `webAppContextSetup(...).apply(springSecurity())` hoặc cấu hình Spring Boot tương đương.
+`MockMvcBuilders.standaloneSetup(controller)` is fine for simple MVC unit tests, but **does not automatically set up `SecurityFilterChain` and Spring Security argument resolution like the real environment**. To test Spring Security Test integration, prefer `webAppContextSetup(...).apply(springSecurity())` or the equivalent Spring Boot setup.
 
-### Bước 2 — Tách authentication khỏi authorization
+### Step 2 — Separate Authentication from Authorization
 
-Giả lập đúng kiểu principal **và** cấp authority hợp lệ trước. Nếu request trả 200, thử giữ nguyên principal nhưng xóa/thay authority để kỳ vọng 403. Điều này chứng minh filter chain kiểm tra quyền.
+First mock the right principal type **and** grant a valid authority. If the request returns 200, keep the same principal and remove/change the authority to expect 403. That proves the filter chain enforces permissions.
 
-Nếu chỉ đổi `@WithMockUser(roles="ADMIN")` thành `@WithMockUser(roles="USER")` mà controller tiếp tục bị NPE, bạn vẫn chưa sửa được **principal type**. Ngược lại, sửa `OAuth2User` đúng kiểu nhưng nhận 403 có thể là security rule từ chối trước controller.
+If you only change `@WithMockUser(roles="ADMIN")` to `@WithMockUser(roles="USER")` and the controller continues throwing an NPE, you still haven't fixed the **principal type**. Conversely, fixing `OAuth2User` to the right type and getting 403 indicates a security rule is denying access before the controller.
 
-### Bước 3 — Xem Authentication của request tại đúng thời điểm
+### Step 3 — Inspect the Request's Authentication at the Right Time
 
-Khi debug, theo dõi:
+When debugging, observe:
 
 ```java
 Authentication authentication =
@@ -575,13 +575,13 @@ System.out.println(authentication.getPrincipal().getClass().getName());
 System.out.println(authentication.getAuthorities());
 ```
 
-Đoạn này chỉ dùng **trong một vị trí an toàn đang xử lý request Servlet hoặc trong test có context hợp lệ**. Đừng giả định rằng đọc `SecurityContextHolder` từ thread test **sau** `mockMvc.perform(...)` luôn thấy Authentication của request: filter chain có thể đã dọn SecurityContext ở cuối request. Khi cần, sử dụng debugger, test-only interceptor/handler hoặc assertion ngay trong phạm vi request.
+Use this snippet **only in a safe location handling the Servlet request or inside a test with a valid context**. Do not assume reading `SecurityContextHolder` from the test thread **after** `mockMvc.perform(...)` will always show the request's Authentication: the filter chain may have cleared `SecurityContext` at the end of the request. When needed, use a debugger, a test-only interceptor/handler, or assertions within request scope.
 
-Không log nguyên access token, ID Token, bearer cookie, email riêng tư hay toàn bộ claim nhạy cảm vào pipeline CI. Với lỗi kiểu, **tên class và authority names** thường đã đủ để xác định nhánh sai; chỉ bật debug logging tạm thời và giới hạn dữ liệu.
+Do not log raw access tokens, ID Tokens, bearer cookies, private emails, or full sensitive claims to CI pipelines. For type errors, **class names and authority names** are usually enough to identify the wrong branch; enable debug logging only temporarily and keep data limited.
 
-### Bước 4 — Kiểm tra nơi claim được tạo và được đọc
+### Step 4 — Check Where Claims Are Created and Read
 
-Với `OAuth2User`, thử đặt tên thuộc tính theo cách ứng dụng dùng:
+For `OAuth2User`, set the attribute name matching how the application reads it:
 
 ```java
 OAuth2User principal = new DefaultOAuth2User(
@@ -597,25 +597,25 @@ assertThat(principal.<String>getAttribute("email"))
         .isEqualTo("alice@example.test");
 ```
 
-Trong production, user attributes có thể đi qua `OAuth2UserService` tùy chỉnh để chuẩn hóa email và ID. `oauth2Login()` test post-processor không tự gọi HTTP UserInfo endpoint hay thực thi toàn bộ custom mapping của dịch vụ production. Nếu cần kiểm thử chính logic converter/mapper đó, dùng unit test trực tiếp cho `OAuth2UserService` và integration test qua luồng login thật với IdP stub.
+In production, user attributes may pass through a custom `OAuth2UserService` to normalize email and ID. The `oauth2Login()` test post-processor does not call an HTTP UserInfo endpoint or execute your production service's custom mapping. If you need to test that converter/mapper logic itself, write direct unit tests for `OAuth2UserService` and integration tests through a real login flow with an IdP stub.
 
-### Bước 5 — Đối chiếu HTTP result với exception gốc
+### Step 5 — Match the HTTP Result to the Root Exception
 
-| Quan sát từ test | Điều nên kiểm tra tiếp |
+| Observation from test | What to check next |
 |---|---|
-| `status().isUnauthorized()` | Có `SecurityContext` không? Authorization header/cookie/entry point có đúng không? |
-| `status().isForbidden()` | Quyền trong `OAuth2AuthenticationToken` và luật `hasAuthority`/`hasRole` có khớp không? |
-| Servlet exception do `ClassCastException` | `@AuthenticationPrincipal(errorOnInvalidType=true)` với principal `UserDetails`/`Jwt` sai kiểu? |
-| `NullPointerException` tại `getAttribute` | Tham số `OAuth2User` bị resolver gán null? Kiểm tra default behavior và loại Authentication. |
-| Email null nhưng `user.getName()` đúng | Claim email thiếu hoặc không được mapping; đó **không nhất thiết là sai kiểu principal**. |
-| OIDC `getIdToken()` không có | Test dùng `oauth2Login` thường thay vì `oidcLogin`, hoặc custom OidcUser test thiếu token. |
-| Test 200 khi security dự kiến phải chặn | Có đang dùng `standaloneSetup`/`addFilters=false` hay security config bị loại khỏi slice? |
+| `status().isUnauthorized()` | Is `SecurityContext` present? Are the Authorization header/cookie/entry point correct? |
+| `status().isForbidden()` | Do the authorities in `OAuth2AuthenticationToken` match `hasAuthority`/`hasRole` rules? |
+| Servlet exception from `ClassCastException` | `@AuthenticationPrincipal(errorOnInvalidType=true)` with a wrong `UserDetails`/`Jwt` principal? |
+| `NullPointerException` at `getAttribute` | `OAuth2User` parameter resolved to null? Check default behavior and Authentication type. |
+| Null email while `user.getName()` is right | Email claim missing or unmapped; this is **not necessarily a principal type mismatch**. |
+| OIDC `getIdToken()` missing | Test used regular `oauth2Login` instead of `oidcLogin`, or custom OidcUser test lacks token. |
+| Test returns 200 when security should block | Using `standaloneSetup`/`addFilters=false` or security config excluded from slice? |
 
-Một test HTTP tốt cần có **cả ca được phép và ca bị từ chối**. Nếu mọi request đều trả 403, bạn chưa biết principal có đúng hay không; nếu mọi request đều 200, có thể security filter không hoạt động.
+A good HTTP test suite needs **both allowed and denied cases**. If every request returns 403, you don't know if the principal is right yet; if every request returns 200, security filters might not be active.
 
-## 11. WebFlux: dùng mockOAuth2Login()/mockOidcLogin() của Reactive
+## 11. WebFlux: Use Reactive mockOAuth2Login()/mockOidcLogin()
 
-Trên WebFlux, controller vẫn có thể nhận `@AuthenticationPrincipal OAuth2User` hoặc `OidcUser`, nhưng cách tích hợp authentication vào `WebTestClient` khác Servlet. **Không dùng** `SecurityMockMvcRequestPostProcessors.oauth2Login()` của `MockMvc` cho request Reactive.
+On WebFlux, controllers can still accept `@AuthenticationPrincipal OAuth2User` or `OidcUser`, but attaching authentication to `WebTestClient` differs from Servlet. **Do not use** `MockMvc`'s `SecurityMockMvcRequestPostProcessors.oauth2Login()` for Reactive requests.
 
 | Servlet/MockMvc | WebFlux/WebTestClient |
 |---|---|
@@ -624,9 +624,9 @@ Trên WebFlux, controller vẫn có thể nhận `@AuthenticationPrincipal OAuth
 | `.with(jwt())` | `.mutateWith(mockJwt())` |
 | `.with(user("alice"))` | `.mutateWith(mockUser("alice"))` |
 | `MockMvcBuilders...apply(springSecurity())` | `WebTestClient.bindToApplicationContext(context).apply(springSecurity())` |
-| Servlet `SecurityContextHolder` theo request | Reactive `SecurityContext` trong Reactor context |
+| Per-request Servlet `SecurityContextHolder` | Reactive `SecurityContext` in Reactor context |
 
-### SecurityWebFilterChain và controller Reactive minh họa
+### Illustrative SecurityWebFilterChain and Reactive Controller
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -673,9 +673,9 @@ class ReactiveProfileController {
 }
 ```
 
-Ở đây `ProfileResponse` là record của mục 5, dùng lại trong ví dụ Reactive. Tương tự Servlet, method yêu cầu `OAuth2User` nên `mockUser()` thông thường không tạo đúng principal, dù có đủ authority.
+Here `ProfileResponse` is the record from section 5, reused in the Reactive example. Just like Servlet, the method requires `OAuth2User`, so regular `mockUser()` does not produce the right principal even with sufficient authorities.
 
-### WebTestClient với đúng OAuth2 principal
+### WebTestClient with the Right OAuth2 Principal
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -724,15 +724,15 @@ class ReactiveOAuth2ProfileTest {
 }
 ```
 
-Mẫu test giả định Spring Boot app **chạy WebFlux** với controller và security chain Reactive ở trên; không được mang controller Servlet/`SecurityFilterChain` vào rồi suy kết quả giống hệt. Hàm `profileUser` ở mục 6.1 phải được đặt trong lớp test hoặc utility import được.
+This test pattern assumes the Spring Boot app **runs WebFlux** with the Reactive controller and security chain above; do not mix in a Servlet controller/`SecurityFilterChain` and expect identical behavior. The `profileUser` helper from section 6.1 must be placed in the test class or an importable utility.
 
-Nếu controller yêu cầu `OidcUser`, thay bằng `mockOidcLogin()` và cấp ID Token/UserInfo claims cần dùng. Với `WebTestClient.bindToServer()` gọi server HTTP thật, một `mockOAuth2Login()` được gắn lên test client **không tự tiêm SecurityContext vào server**; phải thực hiện login thật hoặc gửi session/cookie/token hợp lệ từ server.
+If the controller requires `OidcUser`, switch to `mockOidcLogin()` and provide the necessary ID Token/UserInfo claims. With `WebTestClient.bindToServer()` hitting a real HTTP server, `mockOAuth2Login()` attached to the test client **does not inject a SecurityContext into the server**; you must perform a real login or send a valid server session/cookie/token.
 
-Trong Reactive, việc tự gọi `SecurityContextHolder.getContext().setAuthentication(...)` trên thread JUnit không bảo đảm principal xuất hiện trong Reactor pipeline. Dùng đúng `SecurityMockServerConfigurers` hoặc `ReactiveSecurityContextHolder.withAuthentication(...)` cho các unit test Publisher riêng.
+In Reactive code, manually calling `SecurityContextHolder.getContext().setAuthentication(...)` on the JUnit thread does not guarantee the principal appears inside the Reactor pipeline. Use `SecurityMockServerConfigurers` or `ReactiveSecurityContextHolder.withAuthentication(...)` for isolated Publisher unit tests.
 
-## 12. Khi cần nhiều test OAuth2: fixture tái sử dụng nhưng vẫn giữ đúng kiểu
+## 12. When Many OAuth2 Tests Are Needed: Reusable Fixtures That Preserve Type
 
-Nếu hàng chục lớp test cùng dùng `DefaultOAuth2User`, đừng sao chép những map attributes khó đọc ở khắp nơi. Có thể xây dựng một **test fixture factory** dùng chung:
+If dozens of test classes use `DefaultOAuth2User`, do not copy hard-to-read attribute maps everywhere. You can build a shared **test fixture factory**:
 
 ```java
 import java.util.List;
@@ -764,7 +764,7 @@ final class OAuth2UserFixtures {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 mvc.perform(get("/account/me")
@@ -773,11 +773,11 @@ mvc.perform(get("/account/me")
         .andExpect(status().isOk());
 ```
 
-Fixture phải thể hiện **cơ chế xác thực và quyền có ý nghĩa**. Đừng tạo một factory cấp `ROLE_ADMIN` hoặc mọi `SCOPE_*` cho mọi user vì như vậy test âm tính dễ bị biến thành test dương tính giả.
+Fixtures should express **meaningful authentication mechanisms and permissions**. Do not create a factory that grants `ROLE_ADMIN` or every `SCOPE_*` to every user, as negative tests can easily turn into false positives.
 
-### Dùng @WithSecurityContext nếu phải có annotation tùy chỉnh
+### Using @WithSecurityContext If Custom Annotations Are Required
 
-Khi dự án muốn cú pháp annotation trên nhiều method, có thể tạo một meta-annotation với `@WithSecurityContext` và một `WithSecurityContextFactory` trả đúng `OAuth2AuthenticationToken`:
+When a project wants annotation syntax across many methods, you can create a meta-annotation with `@WithSecurityContext` and a `WithSecurityContextFactory` returning the right `OAuth2AuthenticationToken`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -827,7 +827,7 @@ final class WithTestOAuth2UserFactory
 }
 ```
 
-Trong Spring TestContext có `WithSecurityContextTestExecutionListener`, một test method có thể dùng:
+In a Spring TestContext with `WithSecurityContextTestExecutionListener`, a test method can use:
 
 ```java
 @Test
@@ -841,69 +841,69 @@ void profileCanReadAuthenticatedOAuth2Principal()
 }
 ```
 
-Factory ở trên phục vụ **Authentication và principal**, không tự tạo `OAuth2AuthorizedClient` hay các thông tin token lưu trong authorized-client repository. Nếu controller còn sử dụng `@RegisteredOAuth2AuthorizedClient`, cần tạo fixture tương ứng hoặc dùng post-processor cung cấp authorized-client state phù hợp. Không biến một annotation đơn giản thành giả lập toàn bộ OAuth2 protocol mà không kiểm chứng rõ phạm vi.
+The factory above handles **Authentication and principal**, and does not automatically create an `OAuth2AuthorizedClient` or token data stored in an authorized-client repository. If the controller also uses `@RegisteredOAuth2AuthorizedClient`, create the corresponding fixture or use a post-processor that provides the appropriate authorized-client state. Do not turn a simple annotation into an unverified simulation of the entire OAuth2 protocol.
 
-**Chọn mức độ đơn giản phù hợp:** Với 1–2 test, `.with(oauth2Login())` hoặc `.with(oidcLogin())` rõ ràng hơn nhiều so với tự làm một annotation. Chỉ dùng factory khi có một hợp đồng fixture nhất quán, cần tái sử dụng và đã kiểm thử chính factory đó.
+**Choose an appropriate level of simplicity:** For 1–2 tests, `.with(oauth2Login())` or `.with(oidcLogin())` is much clearer than building a custom annotation. Only use a factory when there is a consistent, reusable fixture contract and the factory itself has been tested.
 
-## 13. Đổi loại principal đúng chưa có nghĩa đã kiểm tra login protocol
+## 13. Switching to the Right Principal Type Does Not Mean the Login Protocol Was Tested
 
-Một bài test controller sau-login cần một Authentication đúng kiểu; nó **không** tự kiểm tra được những bước OAuth2/OIDC mà browser và authorization server phải thực hiện.
+A post-login controller test needs an Authentication of the right type; it **cannot** verify the OAuth2/OIDC steps that a browser and authorization server perform.
 
-| Mục tiêu | Test phù hợp | Điều chưa được chứng minh nếu chỉ mock principal |
+| Goal | Suitable test | What remains unproven if only mocking the principal |
 |---|---|---|
-| Controller đọc `OAuth2User` và email | `MockMvc.with(oauth2Login())` | HTTP redirect tới IdP, callback, token exchange. |
-| Controller đọc `OidcUser` và ID Token claims | `MockMvc.with(oidcLogin())` | `nonce`, ID Token signature, issuer/audience, claim validation. |
-| Endpoint API đọc JWT access token | `MockMvc.with(jwt())` | Chữ ký JWT, JWKS rotation, real bearer authentication. |
-| Method security sau OAuth2 login | Giữ bean thật; `oauth2Login()` và assertion 200/403 | OAuth2 client/IdP thực sự có tạo user như mock không. |
-| Luồng đăng nhập OAuth2 thật | HTTP login redirect + callback với test IdP | Chỉ được chứng minh khi đi qua filters và HTTP endpoints thật trong test. |
-| Custom OAuth2UserService mapping | Unit test user service + tích hợp mock IdP | Chỉ gắn map attributes qua `oauth2Login()` bỏ qua service mapping. |
+| Controller reads `OAuth2User` and email | `MockMvc.with(oauth2Login())` | HTTP redirect to IdP, callback, token exchange. |
+| Controller reads `OidcUser` and ID Token claims | `MockMvc.with(oidcLogin())` | `nonce`, ID Token signature, issuer/audience, claim validation. |
+| API endpoint reads JWT access token | `MockMvc.with(jwt())` | JWT signature, JWKS rotation, real bearer authentication. |
+| Method security after OAuth2 login | Keep real bean; `oauth2Login()` and 200/403 assertions | Whether the OAuth2 client/IdP actually creates a user like the mock. |
+| Real OAuth2 login flow | HTTP login redirect + callback with test IdP | Only proven when going through real filters and HTTP endpoints in tests. |
+| Custom `OAuth2UserService` mapping | Unit test user service + mock IdP integration | Passing attribute maps via `oauth2Login()` skips service mapping. |
 
-Với luồng OAuth2 thật, cần kiểm tra `state` gắn với session, callback đúng/sai, token endpoint, các lỗi provider, cookie/`SecurityContext` sau callback, rồi mới gọi endpoint của controller. Với OIDC còn phải kiểm tra ID Token/nonce/claim validation. Phải phân biệt rõ **test sau khi đã login** và **test giao thức login**; hai nhóm có mục tiêu khác nhau và nên tồn tại song song trong một bộ regression suite.
+For a real OAuth2 flow, you must verify session-bound `state`, valid/invalid callbacks, token endpoint responses, provider errors, cookies/`SecurityContext` after callback, and only then call the controller endpoint. For OIDC, you must also check ID Token/`nonce`/claim validation. Clearly separate **post-login tests** from **login protocol tests**; both have distinct goals and should coexist in a regression suite.
 
-### Controller chấp nhận nhiều cơ chế xác thực thì sao?
+### What If a Controller Accepts Multiple Authentication Mechanisms?
 
-Nếu cùng một endpoint chấp nhận cả form login, OAuth2 login và bearer JWT, tham số `@AuthenticationPrincipal OAuth2User` là một hợp đồng hẹp. Đừng ép cả `UserDetails` và `Jwt` thành `OAuth2User` chỉ để giữ một controller:
+If the same endpoint accepts form login, OAuth2 login, and bearer JWT, `@AuthenticationPrincipal OAuth2User` is too narrow a contract. Do not coerce both `UserDetails` and `Jwt` into `OAuth2User` just to keep one controller:
 
-- Có thể chuẩn hóa identity qua một **domain principal adapter** ở security layer, được sinh nhất quán từ các authentication mechanisms.
-- Hoặc controller nhận `Authentication` và gọi một service chuyên chuyển từng subtype sang `CurrentUser` nội bộ, có test cho nhánh không hỗ trợ.
-- Hoặc tách route/controller theo cơ chế xác thực nếu chính sách bảo mật và claim contract khác nhau.
+- Normalize identity via a **domain principal adapter** at the security layer, produced consistently from each authentication mechanism.
+- Or have the controller take `Authentication` and delegate to a dedicated service converting each subtype into an internal `CurrentUser`, with tests for unsupported branches.
+- Or split routes/controllers by authentication mechanism if security policies and claim contracts differ.
 
-Không nên viết một loạt `instanceof` trong nhiều controller mà không xác định rõ principal nào được chấp nhận và dữ liệu tin cậy đến từ đâu. Với JWT/OIDC, claim `sub` cần được gắn với issuer/tenant phù hợp khi ánh xạ sang user nội bộ; hai provider khác nhau có thể dùng cùng một chuỗi `sub`.
+Avoid scattering `instanceof` checks across many controllers without clearly defining which principals are accepted and where trusted data originates. With JWT/OIDC, the `sub` claim should be scoped with the right issuer/tenant when mapping to an internal user; two different providers can issue the same `sub` string.
 
-## 14. Ma trận bài test tối thiểu để tránh hồi quy
+## 14. Minimum Test Matrix to Prevent Regressions
 
-| Ca kiểm thử | Cơ chế giả lập | Principal mong đợi | Kết quả |
+| Test case | Mock mechanism | Expected principal | Outcome |
 |---|---|---|---|
-| A. OAuth2 profile hợp lệ | `oauth2Login()` + `PROFILE_READ` | `OAuth2User` | **200**, ID/email đúng. |
-| B. OAuth2 thiếu quyền | `oauth2Login()` + `PROFILE_WRITE` | `OAuth2User` | **403**, không gọi nghiệp vụ bảo vệ. |
-| C. Không xác thực | Không post-processor | Không có principal hợp lệ | **401** với Basic entry point ví dụ. |
-| D. Người dùng thường trong controller OAuth2 | `@WithMockUser` + đủ authority | `UserDetails`, sai kiểu | Bằng chứng mismatch: `null` hoặc exception, **không** coi đây là test 200 hợp lệ. |
-| E. OIDC profile hợp lệ | `oidcLogin()` + `PROFILE_READ` | `OidcUser` | **200**, subject/email theo fixture. |
-| F. OAuth2 thường gọi OIDC-only controller | `oauth2Login()` | `OAuth2User`, không phải OidcUser | Bị phát hiện sai kiểu, không đọc được ID Token. |
-| G. JWT Resource Server | `jwt()` với claim/authority phù hợp | `Jwt` | Controller nhận JWT, không nhận OAuth2User. |
-| H. Attribute `email` không tồn tại | OAuth2/OIDC fixture thiếu email | Đúng kiểu, thiếu dữ liệu | Controller xử lý thiếu claim theo contract, không NPE ngẫu nhiên. |
-| I. Sai `nameAttributeKey` | `DefaultOAuth2User` mapping sai | OAuth2User không có tên mong đợi | Test ID/provider mapping phát hiện. |
-| J. Reactive OAuth2 profile | `mockOAuth2Login()` | `OAuth2User` trong Reactor context | **200** khi đủ quyền, 403 khi thiếu quyền. |
-| K. Login protocol thật | HTTP redirect/callback với test IdP | Authentication được tạo bởi login filter | Kiểm tra `state`/`nonce`/token/claims theo yêu cầu riêng. |
+| A. Valid OAuth2 profile | `oauth2Login()` + `PROFILE_READ` | `OAuth2User` | **200**, correct ID/email. |
+| B. OAuth2 insufficient authority | `oauth2Login()` + `PROFILE_WRITE` | `OAuth2User` | **403**, protected business logic not invoked. |
+| C. Unauthenticated | No post-processor | No valid principal | **401** with the example Basic entry point. |
+| D. Regular user in OAuth2 controller | `@WithMockUser` + sufficient authority | `UserDetails`, wrong type | Mismatch evidence: `null` or exception, **do not** treat as a valid 200 test. |
+| E. Valid OIDC profile | `oidcLogin()` + `PROFILE_READ` | `OidcUser` | **200**, subject/email per fixture. |
+| F. Regular OAuth2 calling OIDC-only controller | `oauth2Login()` | `OAuth2User`, not OidcUser | Type mismatch detected, cannot read ID Token. |
+| G. JWT Resource Server | `jwt()` with right claim/authority | `Jwt` | Controller receives JWT, not OAuth2User. |
+| H. Missing `email` attribute | OAuth2/OIDC fixture without email | Right type, missing data | Controller handles missing claim per contract, no accidental NPE. |
+| I. Wrong `nameAttributeKey` | `DefaultOAuth2User` mapped wrongly | `OAuth2User` without expected name | Caught by ID/provider mapping tests. |
+| J. Reactive OAuth2 profile | `mockOAuth2Login()` | `OAuth2User` in Reactor context | **200** when authorized, 403 when lacking authority. |
+| K. Real login protocol | HTTP redirect/callback with test IdP | Authentication created by login filter | Verifies `state`/`nonce`/token/claims as required. |
 
-Ma trận cần được điều chỉnh theo security policy thật, không mặc định mọi project dùng `PROFILE_READ` hoặc HTTP Basic. Nhưng phải có ít nhất một ca **đúng kiểu + đủ quyền**, một ca **đúng kiểu + thiếu quyền** và một ca xác minh **kiểu principal thông thường không phù hợp với controller OAuth2**. Nếu chỉ có các ca âm tính, một filter chặn mọi request có thể làm suite xanh giả.
+Adapt this matrix to your real security policy rather than assuming every project uses `PROFILE_READ` or HTTP Basic. However, keep at least one **right type + right authority** case, one **right type + missing authority** case, and one check proving **a regular principal type does not fit the OAuth2 controller**. With only negative cases, a filter blocking all requests could create a false-green suite.
 
-## 15. Checklist xử lý sự cố
+## 15. Troubleshooting Checklist
 
-- [ ] Đã đọc chữ ký controller: `@AuthenticationPrincipal OAuth2User`, `OidcUser`, `Jwt` hay `UserDetails`?
-- [ ] Đã xác định chính xác `Authentication.getClass()` và `Authentication.getPrincipal().getClass()` trong request?
-- [ ] Không nhầm `@WithMockUser`/`user()` với một `OAuth2User`, dù authorities trùng nhau.
-- [ ] Servlet controller OAuth2 dùng `SecurityMockMvcRequestPostProcessors.oauth2Login()` hoặc custom `OAuth2AuthenticationToken` đúng kiểu.
-- [ ] Controller OIDC-only dùng `oidcLogin()` với ID Token claims cần thiết; không dùng OAuth2User thường.
-- [ ] Resource Server controller nhận JWT dùng `jwt()`, không dùng `oidcLogin()` thay cho Bearer Access Token.
-- [ ] Nếu dùng `DefaultOAuth2User`, có name attribute key chính xác và attributes theo hợp đồng provider.
-- [ ] Đã phân biệt 401/302 do chưa xác thực, 403 do thiếu quyền, và NPE/ClassCastException do principal sai kiểu.
-- [ ] `MockMvc` được nối với Spring Security filter chain thật; không vô tình tắt filters hoặc test sai MVC slice.
-- [ ] Nếu dùng `@AuthenticationPrincipal(expression = ...)`, biểu thức tương thích với kiểu principal thật.
-- [ ] Có ca đúng quyền dẫn đến 200 và ca sai quyền bị từ chối; không chỉ sửa mock để một request thành công.
-- [ ] Không đọc `SecurityContextHolder` sai thời điểm rồi tưởng request không có Authentication.
-- [ ] Reactive test dùng `WebTestClient` với `mockOAuth2Login()/mockOidcLogin()` và Reactor context, không dùng post-processor Servlet.
-- [ ] Đã tách kiểm thử controller sau-login khỏi kiểm thử OAuth2/OIDC login protocol và chữ ký JWT/ID Token thật.
-- [ ] Không log raw tokens/claims nhạy cảm khi debug; fixture không chứa credentials production.
+- [ ] Read the controller signature: `@AuthenticationPrincipal OAuth2User`, `OidcUser`, `Jwt`, or `UserDetails`?
+- [ ] Identified the exact `Authentication.getClass()` and `Authentication.getPrincipal().getClass()` inside the request?
+- [ ] Not confusing `@WithMockUser`/`user()` with an `OAuth2User`, even when authorities match.
+- [ ] Servlet OAuth2 controllers use `SecurityMockMvcRequestPostProcessors.oauth2Login()` or a properly typed custom `OAuth2AuthenticationToken`.
+- [ ] OIDC-only controllers use `oidcLogin()` with required ID Token claims; not regular `OAuth2User`.
+- [ ] Resource Server controllers expecting JWT use `jwt()`, not `oidcLogin()` in place of a Bearer Access Token.
+- [ ] If using `DefaultOAuth2User`, the name attribute key is accurate and attributes follow the provider contract.
+- [ ] Distinguished 401/302 (unauthenticated), 403 (insufficient authority), and NPE/ClassCastException (wrong principal type).
+- [ ] `MockMvc` is wired to the real Spring Security filter chain; filters are not disabled and the MVC slice isn't missing config.
+- [ ] If using `@AuthenticationPrincipal(expression = ...)`, the expression matches the real principal type.
+- [ ] Have both an authorized case returning 200 and an unauthorized case being rejected; did not just tweak the mock to pass one request.
+- [ ] Not reading `SecurityContextHolder` at the wrong time and mistaking it for missing request Authentication.
+- [ ] Reactive tests use `WebTestClient` with `mockOAuth2Login()/mockOidcLogin()` and Reactor context, not Servlet post-processors.
+- [ ] Separated post-login controller tests from real OAuth2/OIDC login protocol and JWT/ID Token signature tests.
+- [ ] No raw tokens/sensitive claims logged during debugging; fixtures contain no production credentials.
 
-**Kết luận:** Lỗi principal sai kiểu không nhất thiết xuất phát từ thiếu đăng nhập. `@WithMockUser` xác thực người dùng thông thường bằng `UserDetails`, trong khi controller OAuth2/OIDC yêu cầu `OAuth2User` hoặc `OidcUser` với claims tương ứng. Hãy sửa **test authentication mechanism** bằng `oauth2Login()` hoặc `oidcLogin()`, giữ nguyên phân quyền có chủ đích, kiểm tra cả nhánh 200/403 và chỉ dùng `jwt()` khi endpoint thực sự là Resource Server. Đúng kiểu principal là điều kiện để test controller đáng tin; xác thực giao thức thật cần một bộ kiểm thử riêng.
+**Conclusion:** A wrong principal type error does not necessarily come from not being logged in. `@WithMockUser` authenticates a regular user with `UserDetails`, whereas OAuth2/OIDC controllers require `OAuth2User` or `OidcUser` with matching claims. Fix the **test authentication mechanism** with `oauth2Login()` or `oidcLogin()`, preserve intentional authorization rules, test both 200 and 403 branches, and use `jwt()` only when the endpoint is genuinely a Resource Server. Having the right principal type makes controller tests trustworthy; verifying the real protocol requires a separate test suite.

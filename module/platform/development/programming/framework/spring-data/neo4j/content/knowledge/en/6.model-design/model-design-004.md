@@ -1,21 +1,21 @@
-# Ranh giới aggregate và phạm vi đọc–ghi trong một đồ thị liên kết
+# Aggregate Boundaries and Read–Write Scope in a Connected Graph
 
-Một đồ thị Neo4j có thể nối hàng nghìn node qua nhiều loại relationship, nhưng điều đó không có nghĩa một thao tác ghi phải tải và cập nhật toàn bộ vùng đồ thị liên quan. Khi thiết kế ứng dụng Spring Data Neo4j (SDN), cần phân biệt phạm vi truy vấn với ranh giới aggregate: truy vấn đọc có thể đi qua nhiều aggregate, còn một lệnh ghi nên tập trung vào aggregate root chịu trách nhiệm bảo vệ các quy tắc nhất quán của nó.
+A Neo4j graph can connect thousands of nodes across many relationship types, yet that does not mean a write operation should load and update the entire connected subgraph. When designing a Spring Data Neo4j (SDN) application, you need to distinguish query scope from aggregate boundaries: read queries can span multiple aggregates, while a write command should focus on the aggregate root responsible for protecting its consistency rules.
 
-Ranh giới này giúp xác định dữ liệu nào cần được đọc để xử lý một lệnh, dữ liệu nào được phép thay đổi cùng nhau và transaction cần bao phủ đến đâu. Nó cũng giúp tránh việc biến một đồ thị kết nối phong phú thành một object graph quá lớn trong bộ nhớ ứng dụng.
+This boundary helps define what data must be read to process a command, what data is allowed to change together, and how far a transaction needs to reach. It also prevents turning a richly connected graph into an oversized object graph in application memory.
 
-## 1. Aggregate là ranh giới nhất quán
+## 1. An aggregate is a consistency boundary
 
-Trong Domain-Driven Design (DDD), aggregate là một nhóm đối tượng miền nghiệp vụ được quản lý như một đơn vị nhất quán. Mỗi aggregate có một **aggregate root** làm điểm truy cập chính từ bên ngoài. Các quy tắc nghiệp vụ cần được bảo đảm tức thời trong aggregate được kiểm tra thông qua root trước khi thay đổi được lưu.
+In Domain-Driven Design (DDD), an aggregate is a cluster of domain objects managed as a single consistency unit. Each aggregate has an **aggregate root** serving as its primary external entry point. Business rules that must hold immediately within the aggregate are checked through the root before changes are persisted.
 
-Ví dụ trong hệ thống bán hàng:
+For example, in a sales system:
 
-- `PurchaseOrder` là aggregate root của đơn hàng.
-- Các dòng hàng và thông tin số lượng, đơn giá tại thời điểm đặt hàng thuộc phạm vi nhất quán của đơn hàng.
-- `Product` là một aggregate riêng, có vòng đời và quy tắc cập nhật riêng.
-- `Customer` cũng có thể là một aggregate riêng.
+- `PurchaseOrder` is the aggregate root for an order.
+- Order line items along with their quantity and unit price at order time belong to the order's consistency scope.
+- `Product` is a separate aggregate with its own lifecycle and update rules.
+- `Customer` can also be a separate aggregate.
 
-Trong Neo4j, những thực thể này có thể được nối thành một đồ thị:
+In Neo4j, these entities can be connected into a graph:
 
 ```mermaid
 graph LR
@@ -24,35 +24,35 @@ graph LR
     O -->|SHIPPED_TO| A[Address]
 ```
 
-Sơ đồ mô tả các liên kết trong đồ thị. Ranh giới aggregate là quyết định của mô hình nghiệp vụ, không tự động được xác định bởi việc node có relationship hay không. `PurchaseOrder` có thể là root quản lý các dòng hàng của nó, trong khi `Product`, `Customer` và `Address` vẫn là các thực thể độc lập.
+The diagram depicts the connections in the graph. Aggregate boundaries are a business modeling decision, not something automatically determined by whether nodes share a relationship. `PurchaseOrder` can be the root managing its line items, while `Product`, `Customer`, and `Address` remain independent entities.
 
-Một số nguyên tắc quan trọng:
+Some key principles:
 
-- Aggregate root là điểm vào để thực hiện thay đổi nghiệp vụ đối với aggregate.
-- Các bất biến cần đúng ngay sau mỗi lệnh phải được kiểm tra trong phạm vi aggregate liên quan.
-- Aggregate khác thường được tham chiếu bằng định danh; không mặc nhiên trở thành một phần của object graph cần sửa cùng lúc.
-- Relationship có thể mang dữ liệu nghiệp vụ riêng, nhưng việc có property trên relationship không tự quyết định aggregate ownership.
-- Một transaction Neo4j có thể cập nhật nhiều node, nhưng việc gom nhiều aggregate vào một lệnh ghi làm tăng phạm vi nhất quán cần điều phối.
+- The aggregate root is the entry point for performing business state changes on the aggregate.
+- Invariants that must hold immediately after each command must be validated within the relevant aggregate scope.
+- Other aggregates are typically referenced by identifier; they do not automatically become part of the object graph modified at the same time.
+- A relationship can carry its own business data, but having properties on a relationship does not by itself determine aggregate ownership.
+- A Neo4j transaction can update multiple nodes, but bundling multiple aggregates into a single write command widens the consistency scope that needs coordination.
 
-## 2. Không đồng nhất vùng đồ thị với aggregate
+## 2. Do not equate a graph region with an aggregate
 
-Đồ thị được thiết kế để thể hiện quan hệ. Một node `Customer` có thể nối với nhiều `PurchaseOrder`, mỗi đơn hàng nối với nhiều `Product`, và sản phẩm có thể được dùng trong hàng nghìn đơn hàng. Nếu coi toàn bộ vùng node có thể đi tới từ `Customer` là một aggregate, một thay đổi nhỏ như thêm dòng hàng có thể kéo theo việc tải một lượng lớn dữ liệu không liên quan.
+Graphs are designed to express relationships. A `Customer` node can connect to many `PurchaseOrder` nodes, each order connects to many `Product` nodes, and a product may be used across thousands of orders. If you treat the entire set of nodes reachable from `Customer` as one aggregate, a small change like adding a line item could pull in large amounts of unrelated data.
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| Đồ thị liên kết | Những thực thể nào có quan hệ với nhau? | Khách hàng đặt đơn hàng, đơn hàng chứa sản phẩm |
-| Aggregate | Những dữ liệu nào phải được kiểm tra và thay đổi như một đơn vị nhất quán? | Đơn hàng và các dòng hàng của đơn hàng |
-| Phạm vi truy vấn | Một use case cần đọc qua những node và relationship nào? | Báo cáo doanh thu theo khách hàng, sản phẩm và đơn hàng |
+| Connected graph | Which entities have relationships with one another? | Customer places orders; orders contain products |
+| Aggregate | Which data must be validated and changed as one consistency unit? | An order and its order line items |
+| Query scope | Which nodes and relationships does a use case need to traverse when reading? | Revenue report across customers, products, and orders |
 
-Một truy vấn báo cáo có thể đi qua nhiều aggregate để tổng hợp dữ liệu. Điều đó không khiến các aggregate được gộp thành một đơn vị ghi. Ngược lại, một lệnh thêm dòng hàng chỉ cần đọc đơn hàng, kiểm tra trạng thái và quy tắc của dòng hàng, rồi cập nhật phần dữ liệu thuộc aggregate đơn hàng.
+A reporting query can traverse across multiple aggregates to aggregate data. That does not merge those aggregates into a single write unit. Conversely, a command to add a line item only needs to read the order, check the order's status and line-item rules, and update the data belonging to the order aggregate.
 
-## 3. Thiết kế aggregate root và relationship properties
+## 3. Designing the aggregate root and relationship properties
 
-Giả sử một đơn hàng có nhiều dòng hàng. Mỗi dòng hàng cần lưu số lượng và đơn giá tại thời điểm đặt hàng. Đơn giá này là dữ liệu lịch sử của giao dịch, không nên phụ thuộc vào giá hiện tại của sản phẩm.
+Suppose an order has multiple line items. Each line item needs to store quantity and unit price at the time the order was placed. This unit price is historical transaction data and should not depend on the product's current price.
 
-Trong Neo4j, có thể mô hình hóa dòng hàng bằng relationship có property:
+In Neo4j, you can model line items using a relationship with properties:
 
 ```cypher
 CREATE (o:PurchaseOrder {orderId: 'ORD-1001', status: 'DRAFT'})
@@ -60,9 +60,9 @@ CREATE (p:Product {productId: 'PRD-01', name: 'Keyboard'})
 CREATE (o)-[:HAS_LINE {quantity: 2, unitPriceMinor: 850000}]->(p);
 ```
 
-Ở đây, `PurchaseOrder` là node root. Relationship `HAS_LINE` lưu số lượng và đơn giá chốt tại thời điểm tạo đơn. `Product` được tham chiếu từ đơn hàng và có thể thuộc một aggregate khác.
+Here, `PurchaseOrder` is the root node. The `HAS_LINE` relationship stores the quantity and unit price locked in when the order was created. `Product` is referenced from the order and can belong to another aggregate.
 
-SDN hỗ trợ ánh xạ relationship có property bằng `@RelationshipProperties` và `@TargetNode`:
+SDN supports mapping relationships with properties using `@RelationshipProperties` and `@TargetNode`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -92,7 +92,7 @@ public class OrderLine {
 }
 ```
 
-Aggregate root có thể ánh xạ collection các dòng hàng:
+The aggregate root can map the collection of line items:
 
 ```java
 import java.util.ArrayList;
@@ -132,17 +132,17 @@ public class PurchaseOrder {
 }
 ```
 
-Đây là ví dụ rút gọn về cấu trúc mapping; dự án cần bổ sung constructor, getter, setter hoặc phương thức miền nghiệp vụ phù hợp với cách SDN tạo và nạp entity. `orderId` là định danh do ứng dụng cấp. `@Version` dùng optimistic locking để phát hiện cập nhật dựa trên phiên bản cũ. Import `@Id` và `@Version` từ `org.springframework.data.annotation`; các annotation relationship thuộc package schema của SDN.
+This is a condensed example of the mapping structure; a real project should add constructors, getters, setters, or domain methods suited to how SDN instantiates and hydrates entities. `orderId` is an application-assigned identifier. `@Version` enables optimistic locking to detect updates based on a stale version. `@Id` and `@Version` are imported from `org.springframework.data.annotation`; the relationship annotations belong to SDN's schema package.
 
-Trong mô hình này, `PurchaseOrder` kiểm soát việc thêm dòng hàng và trạng thái đơn. `OrderLine` là dữ liệu liên kết thuộc phạm vi đơn hàng, còn `Product` được tham chiếu như node riêng. Khi giá sản phẩm thay đổi, giá đã lưu trên `HAS_LINE` vẫn giữ nguyên lịch sử của đơn hàng.
+In this model, `PurchaseOrder` controls adding line items and order status. `OrderLine` is link data within the order's scope, while `Product` is referenced as a separate node. When a product's price changes, the price stored on `HAS_LINE` preserves the order's history.
 
-Không phải relationship nào cũng cần class `@RelationshipProperties`. Nếu relationship không có property và không có hành vi miền nghiệp vụ riêng, một mapping relationship đơn giản có thể đủ. Nếu relationship có dữ liệu như số lượng, thứ tự, vai trò, thời điểm hiệu lực hoặc trạng thái, relationship properties thường thể hiện mô hình rõ hơn.
+Not every relationship needs a `@RelationshipProperties` class. If a relationship has no properties and no distinct domain behavior, a simple relationship mapping may be sufficient. If the relationship carries data such as quantity, sequence, role, effective period, or status, relationship properties usually express the model more clearly.
 
-## 4. Xác định phạm vi đọc cho từng use case
+## 4. Defining read scope per use case
 
-Phạm vi đọc được quyết định bởi dữ liệu mà một màn hình, API hoặc quy trình cần trả lời. Nó có thể đi qua nhiều aggregate và không cần giống phạm vi ghi.
+Read scope is determined by the data a screen, API, or workflow needs to return. It can span multiple aggregates and does not need to match the write scope.
 
-Ví dụ, màn hình chi tiết đơn hàng cần mã đơn, trạng thái, tên sản phẩm, số lượng và đơn giá đã chốt. Có thể truy vấn trực tiếp qua graph và trả về projection chỉ chứa các trường cần thiết:
+For example, an order detail screen needs the order ID, status, product name, quantity, and locked unit price. You can query the graph directly and return a projection containing only the needed fields:
 
 ```java
 public interface OrderLineView {
@@ -178,23 +178,23 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Truy vấn đọc đi từ đơn hàng đến sản phẩm để lấy tên hiện tại của sản phẩm và số lượng, đơn giá lịch sử từ relationship. Kết quả là projection, không yêu cầu nạp toàn bộ entity graph vào bộ nhớ. Tùy phiên bản SDN và cách khai báo projection, cần bảo đảm alias trong `RETURN` khớp với tên property hoặc accessor mà projection yêu cầu.
+The read query traverses from the order to the product to fetch the product's current name along with the historical quantity and unit price from the relationship. The result is a projection, requiring no loading of the full entity graph into memory. Depending on the SDN version and how the projection is declared, ensure that aliases in `RETURN` match the property or accessor names expected by the projection.
 
-Một số lựa chọn khi thiết kế phạm vi đọc:
+Some choices when designing read scope:
 
-1. Chỉ truy vấn các node và relationship thực sự cần cho use case.
-2. Dùng projection hoặc DTO khi chỉ cần một tập trường nhỏ.
-3. Dùng `DISTINCT` khi nhiều đường đi có thể tạo dòng kết quả trùng và nghiệp vụ muốn loại trùng.
-4. Dùng `OPTIONAL MATCH` khi một liên kết có thể chưa tồn tại và kết quả vẫn cần được trả về.
-5. Đặt điều kiện lọc gần pattern phù hợp và xem kế hoạch bằng `EXPLAIN` hoặc `PROFILE` khi truy vấn có nhiều bước.
+1. Query only the nodes and relationships actually needed for the use case.
+2. Use projections or DTOs when only a small set of fields is needed.
+3. Use `DISTINCT` when multiple paths can produce duplicate rows and the business logic requires deduplication.
+4. Use `OPTIONAL MATCH` when a link may not exist yet and results should still be returned.
+5. Place filter predicates near the appropriate pattern and inspect plans with `EXPLAIN` or `PROFILE` when a query has multiple hops.
 
-Không nên nạp một aggregate lớn chỉ để hiển thị một con số hoặc một vài trường. Cũng không nên ép mọi truy vấn đọc phải đi qua aggregate root nếu một projection Cypher có thể trả lời use case trực tiếp và rõ ràng.
+Do not load a large aggregate just to display a single count or a few fields. Likewise, do not force every read query through the aggregate root if a Cypher projection can answer the use case directly and clearly.
 
-## 5. Xác định phạm vi ghi và bảo vệ bất biến
+## 5. Defining write scope and protecting invariants
 
-Một command nên bắt đầu từ aggregate root mà nó cần thay đổi. Root kiểm tra điều kiện nghiệp vụ trước khi thay đổi state. Ví dụ, thêm dòng hàng cần kiểm tra đơn vẫn ở trạng thái `DRAFT`, số lượng dương và các quy tắc liên quan đến sản phẩm.
+A command should start from the aggregate root it needs to modify. The root checks business conditions before mutating state. For example, adding a line item needs to check that the order is still in `DRAFT` status, that the quantity is positive, and any product-related rules.
 
-Service có thể điều phối thao tác trong một transaction Spring:
+A service can coordinate the operation within a Spring transaction:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -231,78 +231,78 @@ public class OrderCommandService {
 }
 ```
 
-Service nạp root cần thay đổi, lấy tham chiếu sản phẩm và gọi hành vi miền nghiệp vụ trên root. `@Transactional` tạo phạm vi transaction cho các thao tác repository trong service. Hãy cấu hình transaction manager Neo4j của ứng dụng và gọi phương thức qua Spring proxy để transaction được áp dụng đúng.
+The service loads the root to be modified, obtains a reference to the product, and invokes the domain method on the root. `@Transactional` defines the transaction boundary for repository operations in the service. Configure the application's Neo4j transaction manager and invoke the method through a Spring proxy so the transaction is applied properly.
 
-Ví dụ này giả định `findById` nạp đủ các dòng hàng mà quy tắc `addLine` cần kiểm tra. Trong ứng dụng thực tế, cần xác định rõ dữ liệu quan hệ nào phải được nạp để thực thi invariant; nếu collection bị giới hạn hoặc chưa đầy đủ, hãy dùng truy vấn nạp phù hợp hoặc truy vấn kiểm tra chuyên biệt trước khi lưu.
+This example assumes `findById` loads all line items required for `addLine` to check its rules. In a real application, clearly define which relationship data must be loaded to enforce invariants; if a collection is bounded or incomplete, use an appropriate loading query or a dedicated verification query before saving.
 
-Không nên lấy một projection chỉ có vài trường, chuyển nó thành entity có collection rỗng rồi gọi `save` như thể đó là toàn bộ aggregate. Khi SDN lưu entity có mapping relationship, tập quan hệ trong object graph có thể ảnh hưởng đến trạng thái quan hệ được đồng bộ. Hãy bảo đảm entity dùng cho lệnh ghi có dữ liệu quan hệ cần thiết và hiểu rõ save semantics của phiên bản SDN đang dùng.
+Do not take a partial projection with only a few fields, convert it into an entity with empty collections, and call `save` as if it were the complete aggregate. When SDN saves an entity with mapped relationships, the relationship set in the object graph can affect the synchronized relationship state. Ensure that entities used for write commands carry the required relationship data, and understand the save semantics of the SDN version in use.
 
-## 6. Transaction và cập nhật nhiều aggregate
+## 6. Transactions and updating multiple aggregates
 
-Transaction Neo4j cho phép nhóm nhiều thao tác đọc/ghi để commit hoặc rollback cùng nhau. Trong SDN, `@Transactional` ở tầng service thường là nơi thể hiện ranh giới transaction của use case.
+Neo4j transactions let you group multiple read/write operations to commit or roll back together. In SDN, `@Transactional` at the service layer is typically where the transaction boundary of a use case is expressed.
 
-Tuy vậy, transaction database và aggregate boundary giải quyết hai câu hỏi khác nhau:
+However, database transactions and aggregate boundaries solve two different problems:
 
-- Transaction xác định các thao tác database nào cùng commit hoặc rollback.
-- Aggregate xác định nhóm dữ liệu nào cần bảo vệ các invariant như một đơn vị nghiệp vụ.
+- A transaction defines which database operations commit or roll back together.
+- An aggregate defines which group of data must protect invariants as a single business unit.
 
-Một lệnh cập nhật `PurchaseOrder` không nên tự ý sửa dữ liệu mô tả `Product` chỉ vì hai node đang nối với nhau. Nếu nghiệp vụ yêu cầu thay đổi nhiều aggregate và cần tính nguyên tử ngay lập tức, có thể cân nhắc một transaction Neo4j bao trùm các thay đổi đó, nhưng cần kiểm soát phạm vi, khóa cạnh tranh và nguy cơ phụ thuộc chặt giữa các phần miền nghiệp vụ.
+A command updating `PurchaseOrder` should not arbitrarily modify descriptive data on `Product` just because the two nodes are connected. If the business requires modifying multiple aggregates with immediate atomicity, you can consider a Neo4j transaction spanning those changes, but you must control its scope, lock contention, and the risk of tight coupling across domain areas.
 
-Nếu các bước có thể hoàn tất độc lập hoặc kéo dài qua nhiều hệ thống, hãy cân nhắc quy trình nghiệp vụ theo sự kiện hoặc saga. Ví dụ, xác nhận đơn hàng có thể phát sinh yêu cầu giữ tồn kho, thanh toán và giao hàng; mỗi phần quản lý state riêng và quy trình điều phối xử lý thành công hoặc bù trừ khi một bước thất bại.
+If steps can complete independently or span multiple systems, consider an event-driven workflow or saga. For example, confirming an order may trigger inventory reservation, payment, and shipping requests; each part manages its own state and the orchestration workflow handles completion or compensation when a step fails.
 
-### Phát hiện cập nhật đồng thời
+### Detecting concurrent updates
 
-Khi hai request cùng đọc một aggregate rồi cập nhật gần như đồng thời, optimistic locking giúp phát hiện request dựa trên phiên bản cũ. Trong SDN có thể khai báo trường `@Version` trên entity:
+When two requests read the same aggregate and then update it nearly simultaneously, optimistic locking helps detect requests based on a stale version. In SDN, you can declare a `@Version` field on the entity:
 
 ```java
 @Version
 private Long version;
 ```
 
-SDN dùng giá trị phiên bản để kiểm tra cập nhật. Nếu một request đã ghi phiên bản mới trước request còn lại, request cũ có thể gặp lỗi optimistic locking thay vì âm thầm ghi đè thay đổi. Ứng dụng cần xử lý trường hợp xung đột bằng cách tải lại dữ liệu, kiểm tra lại điều kiện nghiệp vụ và yêu cầu thử lại khi phù hợp.
+SDN uses the version value to validate updates. If one request writes a new version ahead of the other, the stale request can fail with an optimistic locking error rather than silently overwriting changes. The application should handle conflict cases by reloading data, re-checking business conditions, and asking for a retry when appropriate.
 
-Optimistic locking không thay thế transaction và cũng không tự bảo vệ mọi invariant xuyên nhiều aggregate. Nó hỗ trợ phát hiện xung đột cập nhật trên entity được version hóa.
+Optimistic locking does not replace transactions, nor does it automatically protect invariants spanning multiple aggregates. It helps detect update conflicts on versioned entities.
 
-## 7. Chọn chiến lược đọc và ghi theo nhu cầu
+## 7. Choosing read and write strategies by need
 
-Một mô hình tốt có thể dùng nhiều kiểu truy cập khác nhau trên cùng đồ thị:
+A well-designed model can use different access patterns over the same graph:
 
-| Nhu cầu | Phạm vi phù hợp | Cách triển khai gợi ý |
+| Need | Suitable scope | Recommended implementation |
 |---|---|---|
-| Thêm dòng hàng vào đơn | Aggregate `PurchaseOrder` | Nạp root và dữ liệu cần cho invariant, gọi hành vi trên root, lưu trong transaction |
-| Đổi tên sản phẩm | Aggregate `Product` | Nạp và cập nhật Product qua repository của nó |
-| Hiển thị chi tiết đơn hàng | Đơn hàng, relationship dòng hàng và sản phẩm | Cypher projection/DTO chỉ lấy các trường cần thiết |
-| Báo cáo doanh thu theo khách hàng | Nhiều khách hàng, đơn hàng và dòng hàng | Truy vấn tổng hợp qua graph, có thể dùng projection hoặc read model |
-| Xác nhận đơn và yêu cầu giữ tồn kho | Nhiều aggregate và quy trình nghiệp vụ | Transaction ngắn nếu cần nguyên tử trong một database; sự kiện/saga nếu có nhiều bước độc lập |
+| Add a line item to an order | `PurchaseOrder` aggregate | Load the root and data needed for invariants, call domain behavior on the root, save in a transaction |
+| Rename a product | `Product` aggregate | Load and update `Product` via its own repository |
+| Display order details | Order, line-item relationships, and product | Cypher projection/DTO selecting only required fields |
+| Revenue report by customer | Multiple customers, orders, and line items | Aggregation query across the graph, optionally using a projection or read model |
+| Confirm order and reserve inventory | Multiple aggregates and business workflow | Short transaction if atomic within one database; events/saga if multiple independent steps |
 
-Khi truy vấn đọc trở nên phức tạp hoặc chạy thường xuyên, có thể xây dựng read model phù hợp với màn hình hoặc báo cáo. Read model có thể được tính từ graph gốc hoặc cập nhật qua sự kiện. Nó giúp tối ưu đọc mà không buộc mô hình ghi phải có cấu trúc giống hệt màn hình.
+When read queries become complex or run frequently, you can build a read model tailored to the screen or report. A read model can be computed from the source graph or updated via events. It optimizes reads without forcing the write model to mirror the UI structure.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi mọi node có thể đi tới là cùng một aggregate | Aggregate quá lớn, tải và cập nhật nhiều dữ liệu không cần thiết | Xác định boundary theo invariant và vòng đời nghiệp vụ |
-| Coi mọi relationship là quan hệ sở hữu | Dễ làm thay đổi node dùng chung khi lưu một aggregate | Phân biệt relationship thuộc aggregate với liên kết tham chiếu sang aggregate khác |
-| Dùng entity graph ghi cho mọi truy vấn đọc | Nạp nhiều dữ liệu và tăng chi phí mapping | Dùng projection hoặc DTO cho use case đọc |
-| Lưu entity có collection quan hệ chưa đầy đủ | Có thể làm mất hoặc thay đổi liên kết ngoài ý muốn tùy mapping và save semantics | Nạp đúng dữ liệu cần ghi; không biến projection thành aggregate để save |
-| Đặt invariant ở controller hoặc repository query rời rạc | Quy tắc nghiệp vụ bị phân tán và dễ bị bỏ qua | Đưa hành vi và kiểm tra vào aggregate root hoặc domain service phù hợp |
-| Gộp nhiều aggregate vào một transaction theo thói quen | Tăng cạnh tranh và liên kết chặt giữa các use case | Chỉ dùng transaction rộng khi cần tính nguyên tử tức thời |
-| Cho rằng `@Version` thay thế transaction | Các thao tác nhiều bước có thể không còn nguyên tử | Kết hợp optimistic locking với transaction phù hợp |
+| Treating every reachable node as one aggregate | Oversized aggregate, loading and updating unnecessary data | Define boundaries by invariants and business lifecycle |
+| Treating every relationship as an ownership link | Easy to accidentally alter shared nodes when saving an aggregate | Distinguish aggregate-owned relationships from references to other aggregates |
+| Using the write entity graph for every read query | Loads excessive data and increases mapping overhead | Use projections or DTOs for read use cases |
+| Saving an entity with incomplete relationship collections | May unintentionally drop or alter links depending on mapping and save semantics | Load the exact data required for writes; never convert projections into aggregates for saving |
+| Placing invariants in controllers or scattered repository queries | Business rules are fragmented and easily bypassed | Move behavior and validation into the aggregate root or an appropriate domain service |
+| Bundling multiple aggregates into one transaction out of habit | Increases contention and tight coupling between use cases | Use broad transactions only when immediate atomicity is truly required |
+| Assuming `@Version` replaces transactions | Multi-step operations may lose atomicity | Combine optimistic locking with proper transactions |
 
-## 9. Quy trình thiết kế cho một use case
+## 9. Design workflow for a use case
 
-Trước khi viết repository hoặc Cypher, hãy mô tả use case bằng các câu hỏi sau:
+Before writing repositories or Cypher, describe the use case using these questions:
 
-1. **Lệnh hay truy vấn?** Use case thay đổi state hay chỉ đọc dữ liệu?
-2. **Root nào chịu trách nhiệm?** Aggregate root nào bảo vệ invariant cần kiểm tra?
-3. **Cần nạp gì?** Chỉ tải các node, relationship và property cần để thực thi quy tắc nghiệp vụ.
-4. **Có thay đổi aggregate khác không?** Nếu có, xác định rõ lý do cần nhất quán tức thời và phạm vi transaction.
-5. **Kết quả cần trả về là gì?** Entity, projection hay DTO? Với truy vấn đọc, ưu tiên đúng tập trường cần dùng.
-6. **Có cạnh tranh cập nhật không?** Cân nhắc `@Version` và cách xử lý optimistic locking.
-7. **Truy vấn có mở rộng quá rộng không?** Đặt điều kiện lọc, giới hạn traversal khi thích hợp và kiểm tra bằng `PROFILE`.
+1. **Command or query?** Does the use case mutate state or only read data?
+2. **Which root is responsible?** Which aggregate root protects the invariants to be checked?
+3. **What needs to be loaded?** Load only the nodes, relationships, and properties required to enforce business rules.
+4. **Are other aggregates modified?** If yes, clearly state why immediate consistency is required and define the transaction scope.
+5. **What result needs to be returned?** Entity, projection, or DTO? For read queries, prefer only the fields actually used.
+6. **Is there update contention?** Consider `@Version` and optimistic locking handling.
+7. **Does the query expand too broadly?** Add filter predicates, limit traversal where appropriate, and inspect with `PROFILE`.
 
-Áp dụng vào use case thêm sản phẩm vào đơn hàng: đây là command; `PurchaseOrder` là root; cần nạp đơn và dữ liệu sản phẩm cần thiết; thay đổi nằm trong aggregate đơn hàng; lưu trong transaction; kiểm tra version khi có cập nhật đồng thời. Với màn hình hiển thị đơn, truy vấn có thể đi từ đơn qua relationship đến sản phẩm và trả về projection. Hai use case dùng cùng đồ thị nhưng có phạm vi đọc–ghi khác nhau.
+Applying this to adding a product to an order: this is a command; `PurchaseOrder` is the root; load the order and required product data; changes stay within the order aggregate; persist within a transaction; check versioning under concurrent updates. For an order display screen, the query can traverse from the order across the relationship to the product and return a projection. Both use cases share the same graph while maintaining distinct read–write scopes.
 
-## Kết luận
+## Conclusion
 
-Aggregate boundary là ranh giới nhất quán của mô hình nghiệp vụ, còn graph traversal là cách truy cập các node và relationship cần cho một use case. Trong Spring Data Neo4j, hãy để aggregate root bảo vệ các thay đổi thuộc phạm vi của nó, dùng transaction cho đơn vị công việc cần commit hoặc rollback cùng nhau, và dùng Cypher projection hoặc DTO cho các truy vấn đọc qua nhiều aggregate. Phân biệt rõ hai phạm vi này giúp mô hình đồ thị giữ được tính liên kết mà các thao tác ghi vẫn có giới hạn và dễ kiểm soát.
+Aggregate boundaries are the consistency boundaries of the business model, whereas graph traversal is how you access the nodes and relationships needed for a use case. In Spring Data Neo4j, let the aggregate root guard changes within its scope, use transactions for units of work that must commit or roll back together, and use Cypher projections or DTOs for read queries spanning multiple aggregates. Clearly separating these two scopes lets the graph model preserve rich connectivity while keeping write operations bounded and controllable.

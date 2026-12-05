@@ -1,32 +1,32 @@
-# Metric độ trễ handler
+# Handler latency metrics
 
-Metric độ trễ handler cho biết một event mất bao lâu để được xử lý tại listener hoặc handler. Đây là chỉ số quan trọng trong hệ thống hướng sự kiện vì publisher có thể đã phát event thành công trong khi listener vẫn đang chờ, xử lý chậm hoặc retry nhiều lần.
+Handler latency metrics show how long an event takes to be processed at a listener or handler. This is a critical indicator in event-driven systems because a publisher may have emitted an event successfully while a listener is still queued, running slowly, or retrying repeatedly.
 
-Một con số latency duy nhất thường không đủ để giải thích vấn đề. Cần phân biệt thời gian handler thực thi, thời gian event chờ trước khi được xử lý, tuổi của event khi hoàn tất và thời gian của toàn bộ quy trình nghiệp vụ. Đo đúng từng khoảng giúp xác định độ trễ nằm ở listener, executor, broker, database hay một dịch vụ bên ngoài.
+A single latency number is rarely enough to explain an issue. You must distinguish handler execution duration, time the event waited before processing, event age at completion, and the duration of the entire business workflow. Measuring each interval accurately reveals whether latency comes from the listener, executor, broker, database, or an external service.
 
-Trong Spring Modulith, application events giúp các module giao tiếp qua ranh giới nghiệp vụ. Event Publication Registry theo dõi publication tới listener và hỗ trợ phục hồi publication chưa hoàn tất. Registry không tự thay thế bộ metric của handler. Ứng dụng cần chủ động instrument listener hoặc service xử lý để ghi nhận thời gian, kết quả, retry và các chiều quan sát phù hợp.
+In Spring Modulith, application events enable modules to communicate across business boundaries. The Event Publication Registry tracks publications to listeners and supports recovering incomplete publications. The registry does not replace handler metrics on its own. Applications must proactively instrument listeners or handling services to record timing, outcomes, retries, and appropriate observational dimensions.
 
-## 1. Độ trễ handler có những loại nào?
+## 1. What types of handler latency exist?
 
-Trước khi tạo metric, hãy thống nhất điểm bắt đầu và kết thúc. Những khoảng thời gian dưới đây trả lời các câu hỏi khác nhau:
+Before creating metrics, agree on the start and end points. The following intervals answer different questions:
 
-| Loại độ trễ | Điểm bắt đầu | Điểm kết thúc | Ý nghĩa |
+| Latency type | Start point | End point | Meaning |
 |---|---|---|---|
-| Handler execution duration | Handler bắt đầu chạy | Handler hoàn tất hoặc ném lỗi | Thời gian code xử lý một lần giao |
-| Queue wait | Broker nhận hoặc enqueue message | Consumer bắt đầu xử lý | Thời gian message chờ trước khi được xử lý |
-| Event age | Event xảy ra hoặc được tạo | Handler hoàn tất | Event đã cũ bao lâu khi công việc kết thúc |
-| Dispatch delay | Publication sẵn sàng được giao | Listener bắt đầu chạy | Thời gian chờ executor hoặc cơ chế dispatch |
-| End-to-end workflow duration | Quy trình nghiệp vụ bắt đầu | Quy trình đạt trạng thái cuối | Thời gian hoàn thành toàn bộ nghiệp vụ |
+| Handler execution duration | Handler begins executing | Handler finishes or throws an error | Time spent in code processing a single delivery |
+| Queue wait | Broker receives or enqueues message | Consumer begins processing | Time a message waits before being processed |
+| Event age | Event occurs or is created | Handler finishes | How old the event is when the work ends |
+| Dispatch delay | Publication is ready to be dispatched | Listener begins running | Time waiting on executor or dispatch mechanism |
+| End-to-end workflow duration | Business workflow begins | Workflow reaches terminal state | Time to complete the entire business process |
 
-Handler execution duration là metric cơ bản nhất. Nó đo khoảng thời gian từ lúc listener bắt đầu thực thi đến lúc listener kết thúc. Nếu listener gọi database và dịch vụ ngoài theo kiểu đồng bộ, thời gian chờ các lời gọi đó cũng nằm trong duration.
+Handler execution duration is the most fundamental metric. It measures the interval from when a listener starts executing until it finishes. If the listener calls a database or external service synchronously, waiting on those calls is included in the duration.
 
-Queue wait và event age cần timestamp ở các mốc trước khi handler chạy. Nếu không có timestamp broker enqueue hoặc event occurredAt, không thể suy ra chính xác các khoảng này chỉ từ thời gian chạy listener.
+Queue wait and event age require timestamps from milestones before the handler runs. Without a broker enqueue timestamp or event occurredAt, these intervals cannot be derived accurately from listener execution time alone.
 
-End-to-end workflow duration thường dài hơn handler duration vì một quy trình có thể gồm nhiều event, nhiều listener, retry và bước chờ bên ngoài. Với saga, nên đo riêng thời gian từ lúc saga bắt đầu đến khi hoàn tất hoặc bị hủy.
+End-to-end workflow duration is usually longer than handler duration because a workflow may involve multiple events, multiple listeners, retries, and external waiting steps. For sagas, measure separately from when the saga starts until it completes or is canceled.
 
-## 2. Xác định ranh giới đo
+## 2. Defining measurement boundaries
 
-Một metric có ý nghĩa khi mọi thành phần dùng cùng định nghĩa. Ví dụ với handler ghi nhận thanh toán:
+A metric is meaningful when every component uses the same definition. For example, consider a handler recording payment:
 
 ~~~text
 event occurredAt
@@ -35,32 +35,32 @@ event occurredAt
 publisher commit
        |
        v
-publication được dispatch
+publication dispatched
        |
        v
-handler bắt đầu  --------------------+
+handler starts  ---------------------+
        |                             |
        | validate                    |
        | database write              | handler execution duration
-       | gọi service ngoài           |
+       | call external service       |
        |                             |
-handler kết thúc hoặc ném exception-+
+handler finishes or throws exception-+
        |
        v
-publication được cập nhật trạng thái
+publication status updated
 ~~~
 
-Khi đo handler execution duration, bắt đầu ngay trước phần công việc cần theo dõi và dừng khi phần đó hoàn tất hoặc thất bại. Không đặt timer ở một lớp chỉ enqueue tác vụ vào executor rồi coi đó là thời gian xử lý thực tế. Nếu listener chuyển việc sang một background worker khác và trả về ngay, timer của listener chỉ đo thời gian enqueue; worker cần metric riêng.
+When measuring handler execution duration, start right before the work being tracked and stop when that work finishes or fails. Do not place a timer on a layer that merely enqueues a task onto an executor and treat that as actual processing time. If a listener hands work off to another background worker and returns immediately, the listener's timer only measures enqueue time; the worker needs its own metric.
 
-Nên xác định rõ handler được đo là listener method, application service hay toàn bộ chuỗi xử lý đồng bộ. Đo cùng một công việc ở nhiều lớp có thể hữu ích để phân rã thời gian, nhưng cần đặt tên metric khác nhau và tránh cộng các khoảng thời gian chồng lấn.
+Clearly specify whether the measured handler is the listener method, the application service, or the entire synchronous processing chain. Measuring the same work at multiple layers can be useful for breaking down time, provided you give the metrics distinct names and avoid adding overlapping intervals together.
 
-Với listener được chạy sau commit, thời gian chờ đến khi transaction phát event commit không nằm trong handler execution duration nếu timer chỉ bắt đầu khi listener được gọi. Muốn đo khoảng chờ đó, cần một timestamp ở thời điểm event/publication được tạo và một timestamp ở thời điểm listener bắt đầu.
+For post-commit listeners, waiting for the publishing transaction to commit is not included in handler execution duration if the timer only starts when the listener is invoked. To measure that wait, you need a timestamp when the event/publication is created and a timestamp when the listener starts.
 
-## 3. Dùng Micrometer Timer để đo thời gian xử lý
+## 3. Using Micrometer Timer to measure processing time
 
-Spring Boot thường tích hợp Micrometer để ghi metric vào MeterRegistry và xuất sang hệ thống quan sát. Timer là loại meter phù hợp để đo thời lượng của một thao tác. Timer ghi nhận số lần thực hiện và tổng thời gian; khi bật histogram, hệ thống còn có thể tính phân vị và tỷ lệ đáp ứng các ngưỡng.
+Spring Boot typically integrates Micrometer to record metrics into a MeterRegistry and export them to an observability system. Timer is the appropriate meter type for measuring operation duration. A Timer records execution count and total time; when histograms are enabled, the system can also compute percentiles and threshold compliance rates.
 
-Ví dụ instrument một listener bằng Timer.Sample:
+Example instrumenting a listener with Timer.Sample:
 
 ~~~java
 @Component
@@ -115,21 +115,21 @@ class AccountingEventListener {
 }
 ~~~
 
-Hai Timer được đăng ký một lần trong constructor, với cùng tên và các tag có tập giá trị cố định. Listener chỉ chọn meter tương ứng rồi dừng sample trong finally. Cách này ghi duration cho cả thành công và thất bại mà vẫn giữ nguyên exception để cơ chế publication/retry xử lý. Nếu muốn dùng một Timer chung không phân biệt outcome, có thể dùng một meter cho toàn bộ lần chạy và ghi lỗi bằng Counter riêng.
+Two Timers are registered once in the constructor with the same name and fixed-value tags. The listener simply picks the corresponding meter and stops the sample in finally. This records duration for both successes and failures while preserving exceptions for the publication/retry mechanism to handle. If you prefer a single shared Timer regardless of outcome, you can use one meter for all executions and count errors with a separate Counter.
 
-Timer.Sample sử dụng clock của Micrometer để đo elapsed time. Với khoảng thời gian trong cùng tiến trình, nên dựa trên đồng hồ monotonic do thư viện quản lý thay vì lấy hai timestamp wall-clock rồi trừ trực tiếp. Cách này tránh sai số khi đồng hồ hệ thống được đồng bộ hoặc điều chỉnh trong lúc handler đang chạy.
+Timer.Sample uses Micrometer's clock to measure elapsed time. For intervals within the same process, rely on a library-managed monotonic clock rather than taking two wall-clock timestamps and subtracting them directly. This avoids inaccuracies if the system clock is adjusted or synced while the handler is running.
 
-## 4. Đo duration, event age và queue wait riêng biệt
+## 4. Measuring duration, event age, and queue wait separately
 
-Không nên gộp mọi độ trễ vào một Timer duy nhất. Mỗi loại metric cần một nguồn thời gian phù hợp.
+Do not combine every kind of latency into a single Timer. Each metric type needs an appropriate time source.
 
 ### Handler execution duration
 
-Đo thời gian handler thực thi trong một lần giao. Timer bắt đầu ngay khi handler nhận quyền xử lý và dừng trong finally để cả lần thành công lẫn thất bại đều được ghi nhận.
+Measures how long the handler executes during a single delivery. The timer starts as soon as the handler takes control and stops in finally so both successful and failed runs are recorded.
 
 ### Event age
 
-Event age là khoảng từ lúc event được tạo hoặc xảy ra đến lúc handler hoàn tất. Event cần mang occurredAt hoặc timestamp tương đương. Có thể ghi nhận khi handler hoàn tất:
+Event age is the interval from when the event was created or occurred until the handler finishes. The event must carry occurredAt or an equivalent timestamp. It can be recorded when the handler finishes:
 
 ~~~java
 Duration age = Duration.between(
@@ -142,33 +142,33 @@ if (!age.isNegative()) {
 }
 ~~~
 
-Đây là phép đo dùng wall-clock ở hai thời điểm. Nếu event đi qua nhiều máy, đồng hồ của producer và consumer có thể lệch nhau. Cần đồng bộ NTP, chuẩn hóa timestamp UTC và theo dõi giá trị âm hoặc bất thường. Không âm thầm chuyển một event age âm thành 0 rồi coi dữ liệu hợp lệ.
+This measurement uses wall-clock timestamps at two points. If events cross multiple machines, producer and consumer clocks can drift apart. Synchronize clocks with NTP, standardize timestamps in UTC, and monitor negative or anomalous values. Do not silently clamp a negative event age to 0 and treat the data as valid.
 
 ### Queue wait
 
-Queue wait là khoảng từ khi broker nhận message đến lúc consumer bắt đầu xử lý. Nếu broker hoặc message header cung cấp timestamp enqueue, consumer có thể tính khoảng này. Với broker không cung cấp timestamp phù hợp, producer có thể gắn publishedAt theo contract, nhưng cần hiểu đó là thời điểm producer gửi chứ không nhất thiết là thời điểm broker lưu message.
+Queue wait is the interval from when the broker receives a message until the consumer starts processing it. If the broker or message header provides an enqueue timestamp, the consumer can compute this interval. With brokers that do not supply a suitable timestamp, the producer can attach publishedAt per contract, keeping in mind that it reflects when the producer sent the message rather than necessarily when the broker persisted it.
 
-### Dispatch delay trong ứng dụng
+### Dispatch delay inside the application
 
-Với listener bất đồng bộ, event có thể phải chờ executor trước khi listener bắt đầu. Để đo dispatch delay, cần timestamp được lưu ở thời điểm publication sẵn sàng dispatch và timestamp ở đầu listener. Không lấy thời gian event xảy ra thay cho thời gian dispatch nếu event đã được tạo từ trước.
+With asynchronous listeners, an event may wait on an executor before the listener starts. To measure dispatch delay, you need a timestamp recorded when the publication becomes ready for dispatch and a timestamp at the start of the listener. Do not substitute the event occurrence time for dispatch time if the event was created earlier.
 
-Một bảng metric gợi ý:
+Suggested metric table:
 
-| Metric | Loại | Đơn vị | Dùng để trả lời |
+| Metric | Type | Unit | Used to answer |
 |---|---|---|---|
-| application.events.handler.duration | Timer | giây | Handler mất bao lâu mỗi lần chạy? |
-| application.events.handler.event.age | Timer | giây | Event cũ bao lâu khi được xử lý xong? |
-| application.events.handler.queue.wait | Timer | giây | Message chờ bao lâu trước khi handler bắt đầu? |
-| application.events.handler.failures | Counter | lần | Có bao nhiêu lần handler thất bại? |
-| application.events.handler.retries | Counter | lần | Có bao nhiêu lần xử lý lại được thực hiện? |
+| application.events.handler.duration | Timer | seconds | How long does the handler take per execution? |
+| application.events.handler.event.age | Timer | seconds | How old is the event when processing finishes? |
+| application.events.handler.queue.wait | Timer | seconds | How long does a message wait before the handler starts? |
+| application.events.handler.failures | Counter | count | How many times did the handler fail? |
+| application.events.handler.retries | Counter | count | How many retries were performed? |
 
-Các tên trên là quy ước metric của ứng dụng, không phải tên metric mặc định được bảo đảm có sẵn trong Spring Modulith.
+The names above are application metric conventions, not default metric names guaranteed to exist out of the box in Spring Modulith.
 
-## 5. Đo cả thành công và thất bại
+## 5. Measuring both successes and failures
 
-Chỉ đo duration của các lần thành công sẽ che mất tình trạng handler thất bại nhanh hoặc timeout kéo dài. Hãy ghi duration cho mọi lần thực thi và phân loại outcome bằng một tập giá trị nhỏ, ví dụ success, error, rejected hoặc timeout.
+Measuring duration only for successful executions hides cases where handlers fail fast or hang until timeout. Record duration for every execution and classify outcomes with a small set of values such as success, error, rejected, or timeout.
 
-Một lần xử lý thất bại vẫn cần dừng Timer trong finally trước khi exception được truyền ra. Việc ghi metric không được làm thay đổi luồng exception:
+A failed execution must still stop the Timer in finally before the exception propagates. Recording metrics must not alter the exception flow:
 
 ~~~java
 try {
@@ -181,62 +181,62 @@ try {
 }
 ~~~
 
-Nếu lỗi nghiệp vụ là kết quả hợp lệ, chẳng hạn PaymentDeclined, có thể ghi outcome là rejected và lưu event kết quả tương ứng. Đừng phân loại một lần thanh toán bị từ chối như lỗi kỹ thuật nếu đó là kết quả được contract định nghĩa.
+If a business error is a valid outcome, such as PaymentDeclined, you can record the outcome as rejected and persist the corresponding result event. Do not classify a declined payment as a technical failure if it is a contract-defined outcome.
 
-Nên tách các chỉ số:
+Separate these indicators:
 
-- Duration: thời gian của từng lần thử.
-- Failure counter: số lần handler thất bại.
-- Retry counter: số lần retry thực sự được lên lịch hoặc thực hiện.
-- Completion counter: số event đạt trạng thái kết thúc nghiệp vụ.
-- In-flight: số handler đang chạy tại thời điểm quan sát, nếu cần.
+- Duration: time taken by each individual attempt.
+- Failure counter: number of failed handler executions.
+- Retry counter: number of retries actually scheduled or executed.
+- Completion counter: number of events reaching a terminal business state.
+- In-flight: number of handlers currently executing at observation time, if needed.
 
-Một event được retry ba lần sẽ tạo ba lần đo handler duration. Nếu cần biết tổng thời gian từ lúc event được tạo đến lúc cuối cùng thành công, hãy ghi một metric event age hoặc logical processing duration riêng khi event đạt trạng thái terminal. Không lấy tổng duration của ba lần thử làm thời gian event age vì nó bỏ qua thời gian chờ giữa các lần retry.
+An event retried three times produces three handler duration measurements. If you need total elapsed time from event creation until final success, record a separate event age or logical processing duration metric when the event reaches its terminal state. Do not treat the sum of the three attempt durations as event age because it omits the wait intervals between retries.
 
-## 6. Histogram, percentile và SLO
+## 6. Histograms, percentiles, and SLOs
 
-Latency thường có phân phối lệch: phần lớn event xử lý nhanh nhưng một số ít bị chậm rất lâu. Trung bình (average) có thể che giấu tail latency. Vì vậy, nên theo dõi p50, p95 và p99 cùng histogram.
+Latency usually has a skewed distribution: most events finish quickly while a few take much longer. Averages can hide tail latency. Therefore, track p50, p95, and p99 alongside histograms.
 
-- **p50** cho biết một handler điển hình mất bao lâu.
-- **p95** cho biết 95% lần xử lý hoàn tất trong hoặc dưới ngưỡng đó.
-- **p99** giúp nhìn thấy phần đuôi chậm và những lần xử lý hiếm nhưng ảnh hưởng lớn.
-- **Histogram** cho phép hệ thống quan sát tổng hợp bucket trên nhiều instance.
+- **p50** shows how long a typical handler execution takes.
+- **p95** shows that 95% of executions complete at or below that threshold.
+- **p99** exposes the slow tail and rare but high-impact executions.
+- **Histograms** allow the monitoring system to aggregate buckets across multiple instances.
 
-Không nên chỉ bật percentile tính riêng trong từng instance rồi cộng hoặc lấy trung bình giữa các instance để ra percentile toàn hệ thống. Với Prometheus, histogram bucket có thể được tổng hợp rồi tính percentile trên toàn bộ series.
+Do not enable only client-side percentiles computed individually per instance and then sum or average them across instances to get a system-wide percentile. With Prometheus, histogram buckets can be aggregated and percentiles calculated across the entire series.
 
-SLO latency cần gắn với yêu cầu nghiệp vụ. Ví dụ, handler cập nhật trạng thái đơn hàng có thể đặt mục tiêu 95% lần xử lý dưới 250 ms; handler tạo báo cáo nền có thể có ngưỡng vài giây. Các con số phải dựa trên ngân sách độ trễ, tải thực tế và phụ thuộc downstream.
+Latency SLOs should tie directly to business requirements. For example, a handler updating order status might target 95% of executions under 250 ms; a handler generating background reports might have a threshold of several seconds. Numbers must reflect latency budgets, real load, and downstream dependencies.
 
-Micrometer Timer có thể bật percentile histogram và khai báo service level objectives. Ví dụ ngưỡng 50 ms, 100 ms, 250 ms và 1 giây giúp histogram có bucket phục vụ truy vấn và đánh giá SLO. Không chọn bucket quá dày nếu số lượng meter và series làm tăng chi phí lưu trữ đáng kể.
+Micrometer Timers can enable percentile histograms and declare service level objectives. For example, thresholds at 50 ms, 100 ms, 250 ms, and 1 second give the histogram buckets suited for querying and SLO evaluation. Avoid choosing overly dense buckets if the number of meters and series significantly increases storage costs.
 
-## 7. Metric name và tag có cardinality thấp
+## 7. Metric names and low-cardinality tags
 
-Metric có tag giúp so sánh handler, event type và kết quả. Nhưng mỗi tổ hợp tag tạo ra một time series. Nếu tag có giá trị gần như duy nhất cho từng event, số series có thể tăng rất nhanh.
+Tagged metrics let you compare handlers, event types, and outcomes. However, every tag combination creates a time series. If a tag takes nearly unique values per event, series counts can explode quickly.
 
-Các tag thường phù hợp:
+Typically appropriate tags:
 
-- handler: tên logic ổn định của listener, ví dụ accounting hoặc shipping.
-- event_type: một trong các loại event được công bố.
-- module: module nhận event.
-- outcome: success, error, rejected hoặc timeout.
-- transport: local, rabbitmq hoặc kafka nếu cùng dashboard cần so sánh.
+- handler: stable logical name of the listener, e.g., accounting or shipping.
+- event_type: one of the published event types.
+- module: module receiving the event.
+- outcome: success, error, rejected, or timeout.
+- transport: local, rabbitmq, or kafka if the same dashboard compares them.
 
-Không đưa các giá trị sau vào metric tag:
+Do not put the following values into metric tags:
 
-- eventId, orderId, customerId hoặc correlationId.
-- Email, username hoặc dữ liệu định danh.
-- Exception message hoặc stack trace.
-- URL có path động hoặc tên tenant không giới hạn.
-- Timestamp, request ID hoặc delivery tag.
+- eventId, orderId, customerId, or correlationId.
+- Email, username, or identifying personal data.
+- Exception messages or stack traces.
+- URLs with dynamic paths or unbounded tenant names.
+- Timestamps, request IDs, or delivery tags.
 
-Các giá trị có độ phân biệt cao nên nằm trong log hoặc trace. Có thể ghi eventId và correlationId trong structured log để tìm một lần xử lý cụ thể mà không tạo hàng triệu series metric.
+High-distinctness values belong in logs or traces. You can log eventId and correlationId in structured logs to locate a specific execution without generating millions of metric series.
 
-Tên handler và event type nên được kiểm soát từ code hoặc registry cấu hình, không lấy nguyên văn từ payload bên ngoài. Nếu event type có thể do nguồn không tin cậy tự đặt, hãy chuẩn hóa hoặc ánh xạ sang tập tên được phép trước khi dùng làm tag.
+Handler names and event types should be controlled from code or configuration registries, not taken verbatim from external payloads. If an event type could be set by an untrusted source, normalize or map it to an allowlisted set before using it as a tag.
 
-## 8. Tích hợp với Spring Modulith và Micrometer
+## 8. Integrating with Spring Modulith and Micrometer
 
-Spring Modulith quản lý application event và publication; Micrometer đo thời lượng xử lý. Có thể instrument trực tiếp trong listener hoặc trong application service được listener gọi.
+Spring Modulith manages application events and publications; Micrometer measures processing duration. You can instrument directly in listeners or in the application services invoked by listeners.
 
-Ví dụ listener:
+Example listener:
 
 ~~~java
 @Component
@@ -275,9 +275,9 @@ class ShippingEventListener {
 }
 ~~~
 
-Ví dụ này ghi một Timer theo từng lần listener chạy. Nếu code production có nhiều handler, hãy trích xuất một component dùng chung để tránh lặp lại logic instrumentation và bảo đảm tên/tag thống nhất. Component đó không được bắt exception rồi trả về bình thường; phải giữ nguyên hành vi lỗi của listener.
+This example records one Timer per listener invocation. If production code has many handlers, extract a shared component to avoid duplicating instrumentation logic and guarantee consistent names/tags. That component must not catch exceptions and return normally; it must preserve the listener's error behavior.
 
-Có thể dùng Micrometer Observation để kết hợp metric và tracing:
+Micrometer Observation can be used to combine metrics and tracing:
 
 ~~~java
 Observation.createNotStarted(
@@ -288,15 +288,15 @@ Observation.createNotStarted(
     .observe(() -> shippingService.prepareShipment(event));
 ~~~
 
-Observation có thể được kết nối với meter và tracing handler đã cấu hình trong ứng dụng. Việc có metric hoặc span cụ thể phụ thuộc các ObservationHandler, registry và tracing exporter đang hoạt động. Chỉ tạo Observation trong code không tự bảo đảm mọi backend đã nhận dữ liệu.
+Observation can be wired to meters and tracing handlers configured in the application. Whether specific metrics or spans are emitted depends on active ObservationHandlers, registries, and tracing exporters. Creating an Observation in code alone does not guarantee every backend receives data.
 
-Không giả định Spring Modulith tự cung cấp sẵn metric duration cho từng listener theo một tên cố định. Hãy instrument ở ranh giới handler và kiểm tra endpoint Actuator hoặc registry thực tế để xác nhận meter đã được đăng ký và xuất ra.
+Do not assume Spring Modulith automatically provides built-in duration metrics per listener under a fixed name. Instrument at the handler boundary and inspect the Actuator endpoint or actual registry to confirm meters are registered and exported.
 
-## 9. Dùng histogram với Prometheus và Grafana
+## 9. Using histograms with Prometheus and Grafana
 
-Khi Micrometer xuất Timer sang Prometheus với histogram, metric thường có các series bucket, count và sum. Tên metric được chuyển đổi theo quy ước của Prometheus; dấu chấm trong tên Micrometer thường trở thành dấu gạch dưới và Timer dùng đơn vị giây.
+When Micrometer exports a Timer to Prometheus with histograms, the metric typically exposes bucket, count, and sum series. Metric names are converted according to Prometheus conventions; dots in Micrometer names typically become underscores and Timers use seconds as the unit.
 
-Ví dụ truy vấn p95 theo handler:
+Example query for p95 by handler:
 
 ~~~promql
 histogram_quantile(
@@ -307,7 +307,7 @@ histogram_quantile(
 )
 ~~~
 
-Truy vấn p99 theo event type:
+Query for p99 by event type:
 
 ~~~promql
 histogram_quantile(
@@ -318,7 +318,7 @@ histogram_quantile(
 )
 ~~~
 
-Tỷ lệ lần xử lý thất bại có thể theo dõi bằng Counter riêng:
+Failure rate can be tracked with a separate Counter:
 
 ~~~promql
 sum by (handler) (
@@ -326,91 +326,91 @@ sum by (handler) (
 )
 ~~~
 
-Các tên series ở trên là ví dụ theo quy ước Micrometer Prometheus. Hãy xem metric thực tế tại endpoint scrape vì tên có thể thay đổi theo naming convention, cấu hình registry hoặc phiên bản.
+The series names above are examples following Micrometer Prometheus conventions. Inspect actual metrics at the scrape endpoint because names may vary by naming convention, registry configuration, or version.
 
-Dashboard nên hiển thị ít nhất p50/p95/p99, throughput, số lỗi, số retry và số publication incomplete. Khi p95 tăng, so sánh cùng thời điểm với queue wait, event age, database latency và downstream latency để tìm đúng nút thắt.
+Dashboards should display at least p50/p95/p99, throughput, error counts, retry counts, and incomplete publications. When p95 rises, compare it at the same timestamp against queue wait, event age, database latency, and downstream latency to locate the true bottleneck.
 
-## 10. Đặt cảnh báo theo ngân sách độ trễ
+## 10. Alerting based on latency budgets
 
-Một cảnh báo latency hữu ích cần có ngưỡng, cửa sổ thời gian và điều kiện tải tối thiểu. Nếu chỉ có một event chậm trong một khoảng dài, p99 có thể dao động mạnh. Hãy kết hợp percentile với số lượng request và tỷ lệ lỗi.
+A useful latency alert needs a threshold, a time window, and a minimum traffic condition. If only one slow event occurs over a long quiet period, p99 can fluctuate sharply. Combine percentiles with request volume and error rate.
 
-Ví dụ, một cảnh báo có thể kích hoạt khi p95 handler duration vượt 250 ms liên tục 10 phút và có đủ số lần xử lý trong cửa sổ. Ngưỡng thực tế phụ thuộc SLO của từng handler.
+For instance, an alert can fire when p95 handler duration exceeds 250 ms continuously for 10 minutes with sufficient executions in that window. Actual thresholds depend on each handler's SLO.
 
-Nên có cảnh báo riêng cho:
+Separate alerts should exist for:
 
-- p95 hoặc p99 vượt ngân sách trong một khoảng liên tục.
-- Queue wait tăng dù handler execution duration vẫn bình thường.
-- Event age tăng, cho thấy event bị chậm từ trước khi handler chạy.
-- Tỷ lệ lỗi hoặc retry tăng đột biến.
-- Publication incomplete tồn tại quá lâu.
-- Handler in-flight tăng liên tục hoặc không giảm sau khi tải hạ.
+- p95 or p99 exceeding budget over a sustained window.
+- Queue wait rising even though handler execution duration stays normal.
+- Event age rising, indicating events are delayed before the handler runs.
+- Spikes in error rate or retry rate.
+- Incomplete publications persisting too long.
+- In-flight handlers rising steadily or failing to drop after load subsides.
 
-Không cảnh báo chỉ dựa trên một giá trị max đơn lẻ. Max rất nhạy với một outlier. Dùng percentile, tỷ lệ vượt SLO, error rate và backlog để đánh giá xu hướng.
+Do not alert based on a single max value alone. Max is highly sensitive to a single outlier. Use percentiles, SLO breach rates, error rates, and backlogs to evaluate trends.
 
-## 11. Phân tích nguyên nhân khi latency tăng
+## 11. Analyzing root causes when latency increases
 
-Kết hợp nhiều metric giúp xác định thành phần gây chậm:
+Combining multiple metrics helps identify the slow component:
 
-| Quan sát | Khả năng nguyên nhân | Hướng điều tra |
+| Observation | Likely cause | Investigation direction |
 |---|---|---|
-| Handler duration tăng, queue wait ổn định | Code handler hoặc downstream chậm | Trace, database query, HTTP client |
-| Queue wait tăng, handler duration ổn định | Consumer thiếu năng lực hoặc executor bị nghẽn | Concurrency, thread pool, prefetch |
-| Event age tăng nhưng handler duration thấp | Event được tạo hoặc dispatch từ lâu mới đến handler | Publication backlog, broker queue, retry delay |
-| p99 tăng, p50 ổn định | Một số request gặp tail latency | Lock contention, GC pause, slow query, network |
-| Duration và error rate cùng tăng | Downstream lỗi hoặc timeout | Dependency health, timeout, circuit breaker |
-| Retry tăng, publication incomplete tăng | Listener thất bại liên tục | Exception type, cấu hình retry, dữ liệu lỗi |
+| Handler duration increases, queue wait stable | Handler code or downstream is slow | Traces, database queries, HTTP clients |
+| Queue wait increases, handler duration stable | Insufficient consumer capacity or congested executor | Concurrency, thread pools, prefetch |
+| Event age increases while handler duration stays low | Event was created or dispatched long before reaching handler | Publication backlog, broker queues, retry delays |
+| p99 increases, p50 stable | Some requests hit tail latency | Lock contention, GC pauses, slow queries, network |
+| Duration and error rate increase together | Downstream errors or timeouts | Dependency health, timeouts, circuit breakers |
+| Retries increase, incomplete publications increase | Listener failing continuously | Exception types, retry config, bad input data |
 
-Một handler có duration thấp không nhất thiết có trải nghiệm tốt. Nếu event chờ 30 giây trong queue rồi được xử lý trong 10 ms, handler metric đẹp nhưng nghiệp vụ vẫn trễ. Đây là lý do cần đo cả event age hoặc queue wait.
+A handler with low execution duration does not necessarily deliver a good experience. If an event waits 30 seconds in a queue and then processes in 10 ms, handler metrics look great while the business flow is still delayed. That is why you must also measure event age or queue wait.
 
-Trace có thể cho thấy thời gian chia cho các span như deserialize, validate, database và HTTP call. Metric cho thấy xu hướng tổng thể; trace giúp tìm một lần xử lý cụ thể; log cung cấp ngữ cảnh lỗi và định danh để đối chiếu.
+Traces can show time broken down across spans such as deserialization, validation, database calls, and HTTP calls. Metrics reveal overall trends; traces help locate a specific execution; logs provide error context and identifiers for cross-referencing.
 
-## 12. Retry ảnh hưởng đến cách đọc latency
+## 12. How retries affect reading latency
 
-Khi handler retry, cần phân biệt thời gian của một attempt với thời gian hoàn thành logic event.
+When a handler retries, distinguish the duration of a single attempt from the logical event completion time.
 
-Ví dụ một event có ba lần thử:
+Example of an event with three attempts:
 
 ~~~text
-Attempt 1: 120 ms, thất bại
+Attempt 1: 120 ms, failed
 Retry wait: 5 s
-Attempt 2: 180 ms, thất bại
+Attempt 2: 180 ms, failed
 Retry wait: 30 s
-Attempt 3: 90 ms, thành công
+Attempt 3: 90 ms, succeeded
 ~~~
 
-Handler execution duration của các attempt lần lượt là 120 ms, 180 ms và 90 ms. Tổng thời gian event age từ lúc được tạo đến khi hoàn tất gần 35 giây cộng thời gian dispatch và các khoảng xử lý khác.
+Handler execution durations for the attempts are 120 ms, 180 ms, and 90 ms respectively. Total event age from creation to completion is nearly 35 seconds plus dispatch time and other processing gaps.
 
-Nếu chỉ báo cáo trung bình handler duration, hệ thống có thể không nhận ra event đã chờ gần nửa phút mới hoàn tất. Nên theo dõi riêng:
+If you only report average handler duration, the system may fail to notice that events took nearly half a minute to complete. Track separately:
 
-- Duration mỗi attempt.
-- Số lần retry trên mỗi handler.
-- Thời gian chờ retry nếu có thể đo.
-- Event age tại thời điểm terminal.
-- Số event đang ở trạng thái incomplete hoặc retry pending.
+- Duration per attempt.
+- Retry count per handler.
+- Retry wait time if measurable.
+- Event age at terminal completion.
+- Number of events currently incomplete or pending retry.
 
-Khi resubmit publication qua Event Publication Registry, lần thực thi lại cũng là một attempt mới. Hãy giữ event ID ổn định để có thể liên kết các lần thử trong log và trace. Không đưa event ID thành metric tag; dùng trace hoặc log để truy vết.
+When resubmitting a publication via the Event Publication Registry, the re-execution is also a new attempt. Keep the event ID stable so attempts can be linked across logs and traces. Do not put event IDs into metric tags; use traces or logs for traceability.
 
-## 13. Đồng hồ, độ chính xác và dữ liệu bất thường
+## 13. Clocks, precision, and anomalous data
 
-Duration trong cùng một process nên đo bằng timer monotonic. Không dùng LocalDateTime hoặc hai lần Instant.now() để đo handler execution vì đồng hồ wall-clock có thể được điều chỉnh.
+Duration within the same process should be measured with a monotonic timer. Do not use LocalDateTime or two Instant.now() calls to measure handler execution because wall-clock time can be adjusted.
 
-Timestamp event và broker có thể đến từ máy khác. Để tính event age hoặc queue wait:
+Event and broker timestamps may originate on different machines. To compute event age or queue wait:
 
-- Dùng UTC và định dạng timestamp có timezone rõ ràng.
-- Đồng bộ đồng hồ các máy bằng NTP hoặc cơ chế tương đương.
-- Theo dõi timestamp âm hoặc vượt xa giới hạn nghiệp vụ.
-- Không trộn epoch seconds với epoch milliseconds.
-- Xác định timestamp biểu diễn event occurredAt, publish time hay broker enqueue time.
+- Use UTC and timestamp formats with explicit timezones.
+- Synchronize machine clocks via NTP or an equivalent mechanism.
+- Monitor negative timestamps or values far beyond business bounds.
+- Do not mix epoch seconds with epoch milliseconds.
+- Clarify whether a timestamp represents event occurredAt, publish time, or broker enqueue time.
 
-Độ chính xác của timer cũng cần phù hợp. Không cần đo microsecond cho một handler có SLO tính bằng giây nếu chi phí instrumentation không đem lại giá trị. Nên dùng cùng đơn vị chuẩn và để Micrometer xuất đơn vị phù hợp với backend.
+Timer precision should also be appropriate. There is no need for microsecond precision on a handler with a multi-second SLO if instrumentation overhead adds no value. Use consistent standard units and let Micrometer export units suitable for the backend.
 
-Nếu event không có occurredAt, vẫn có thể đo handler duration và queue wait khi có timestamp broker. Không tự gán thời điểm consumer nhận làm thời điểm event xảy ra rồi đặt tên metric là event age; cách đó sẽ làm metric đánh giá thấp độ trễ thực tế.
+If an event lacks occurredAt, you can still measure handler duration and queue wait when a broker timestamp exists. Do not assign the consumer receive timestamp as the event occurrence time and label the metric as event age; doing so underestimates real latency.
 
-## 14. Kiểm thử metric độ trễ handler
+## 14. Testing handler latency metrics
 
-Kiểm thử instrumentation cần xác nhận Timer được ghi cho cả thành công và thất bại, exception vẫn được truyền ra và tag có cardinality giới hạn.
+Instrumentation tests must verify that Timers are recorded for both successes and failures, exceptions still propagate, and tags have bounded cardinality.
 
-Có thể dùng SimpleMeterRegistry trong unit test:
+SimpleMeterRegistry can be used in unit tests:
 
 ~~~java
 @Test
@@ -434,46 +434,45 @@ void recordsHandlerDurationWhenProcessingSucceeds() {
 }
 ~~~
 
-Các tình huống nên kiểm tra:
+Scenarios to verify:
 
-- Handler thành công tạo một lần ghi Timer với outcome success.
-- Handler ném exception vẫn ghi duration với outcome error.
-- Exception tiếp tục truyền ra để publication/retry xử lý.
-- Handler được gọi nhiều lần tạo count tương ứng số attempt.
-- Timer dùng đúng handler, event type và outcome.
-- Metric không chứa eventId, orderId hoặc correlationId làm tag.
-- Event age không bị ghi nhận âm khi timestamp không hợp lệ.
-- Queue wait chỉ được ghi khi có timestamp nguồn phù hợp.
-- Histogram có bucket/SLO đã cấu hình trong registry xuất dữ liệu.
-- Listener enqueue tác vụ bất đồng bộ không bị nhầm với thời gian worker thực thi.
+- A successful handler records one Timer sample with outcome success.
+- A handler throwing an exception still records duration with outcome error.
+- The exception continues propagating so publication/retry handling works.
+- Multiple handler invocations produce a count matching the number of attempts.
+- The Timer uses the expected handler, event type, and outcome tags.
+- Metrics do not contain eventId, orderId, or correlationId as tags.
+- Event age is not recorded as negative when timestamps are invalid.
+- Queue wait is only recorded when an appropriate source timestamp exists.
+- Histograms include the configured buckets/SLOs in the exported registry.
+- A listener enqueuing async tasks is not confused with worker execution time.
 
-Unit test với SimpleMeterRegistry kiểm tra logic ghi meter. Integration test với registry/exporter thực tế mới xác nhận naming convention, histogram và endpoint scrape. Không cần dùng sleep dài để tạo latency; có thể kiểm tra count và sự hiện diện của meter, hoặc dùng clock/abstraction có thể kiểm soát trong test.
+Unit tests with SimpleMeterRegistry validate meter recording logic. Integration tests with a real registry/exporter are needed to confirm naming conventions, histograms, and scrape endpoints. Avoid long sleeps to manufacture latency; assert counts and meter presence, or use a controllable clock/abstraction in tests.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-**Chỉ đo thời gian publisher phát event.** Điều đó không phản ánh thời gian listener xử lý. Hãy đo tại ranh giới handler.
+**Measuring only the publisher emitting the event.** That does not reflect listener processing time. Measure at the handler boundary.
 
-**Gộp queue wait với handler duration.** Hai khoảng có nguyên nhân khác nhau. Hãy đặt metric riêng để tìm đúng nút thắt.
+**Combining queue wait with handler duration.** Both intervals have different causes. Define separate metrics to pinpoint the real bottleneck.
 
-**Chỉ theo dõi average.** Average có thể che tail latency. Hãy dùng histogram và p95/p99.
+**Tracking only averages.** Averages can mask tail latency. Use histograms and p95/p99.
 
-**Chỉ đo lần thành công.** Lần thất bại có thể chậm và tạo backlog. Hãy ghi duration cho cả error và success.
+**Measuring only successful executions.** Failing runs can be slow and build backlogs. Record duration for both error and success.
 
-**Nuốt exception để ghi metric.** Instrumentation không được làm thay đổi hành vi lỗi. Hãy ghi metric trong finally rồi ném lại exception.
+**Swallowing exceptions to record metrics.** Instrumentation must not change error behavior. Record metrics in finally and rethrow the exception.
 
-**Dùng event ID hoặc order ID làm tag.** Cardinality tăng nhanh và làm hệ thống metric quá tải. Hãy giữ tag ở các chiều có tập giá trị nhỏ.
+**Using event ID or order ID as tags.** Cardinality explodes quickly and overloads the metrics backend. Keep tags to low-cardinality dimensions.
 
-**Tính duration bằng wall-clock.** Đồng hồ bị điều chỉnh có thể tạo duration âm hoặc sai. Hãy dùng Timer hoặc monotonic clock.
+**Computing duration with wall-clock time.** Clock adjustments can yield negative or inaccurate durations. Use a Timer or monotonic clock.
 
-**Coi một attempt là toàn bộ event.** Retry wait có thể chiếm phần lớn event age. Hãy đo attempt duration và event age riêng.
+**Treating a single attempt as the whole event.** Retry waits can dominate event age. Measure attempt duration and event age separately.
 
-**Giả định Spring Modulith có sẵn metric handler theo tên cố định.** Cần instrument listener hoặc service và xác minh registry thực tế.
+**Assuming Spring Modulith provides built-in handler metrics under fixed names.** Instrument listeners or services and verify the actual registry.
 
-**Coi metric là công cụ truy vết từng event.** Metric dùng cho xu hướng tổng hợp. Hãy dùng log và trace có event ID/correlation ID để điều tra một lần xử lý.
+**Treating metrics as a per-event tracing tool.** Metrics are for aggregated trends. Use logs and traces with event ID/correlation ID to investigate a single execution.
 
-## Kết luận
+## Conclusion
 
-Metric độ trễ handler cần xác định ranh giới đo rõ ràng và tách handler execution duration khỏi queue wait, event age, dispatch delay và end-to-end workflow duration. Micrometer Timer phù hợp để đo từng lần thực thi; histogram và percentile giúp nhận biết tail latency, còn Counter và metric backlog bổ sung bức tranh về lỗi và retry.
+Handler latency metrics require clear measurement boundaries and must separate handler execution duration from queue wait, event age, dispatch delay, and end-to-end workflow duration. Micrometer Timers are well suited to measuring each execution; histograms and percentiles expose tail latency, while Counters and backlog metrics complete the picture for errors and retries.
 
-Trong Spring Modulith, hãy instrument tại listener hoặc service thực sự thực hiện công việc. Ghi nhận cả lần thành công lẫn thất bại, giữ exception propagation, dùng tag có cardinality thấp và kết hợp metric với log, trace cùng Event Publication Registry. Khi các khoảng thời gian được đo riêng, đội phát triển có thể xác định event chậm vì handler, executor, broker hay bước chờ retry và cải thiện đúng thành phần.
-
+In Spring Modulith, instrument at the listener or service performing the actual work. Record both successes and failures, preserve exception propagation, use low-cardinality tags, and combine metrics with logs, traces, and the Event Publication Registry. When each time interval is measured independently, teams can tell whether events are delayed by the handler, executor, broker, or retry wait and improve the right component.

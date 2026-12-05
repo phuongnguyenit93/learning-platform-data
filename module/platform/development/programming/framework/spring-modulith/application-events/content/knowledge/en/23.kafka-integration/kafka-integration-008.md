@@ -1,25 +1,25 @@
-# Kafka schema
+# Kafka Schemas
 
-## Mục tiêu
+## Objectives
 
-Khi application event của Spring Modulith được chuyển ra Kafka, producer và consumer có thể được triển khai ở những thời điểm khác nhau, dùng các phiên bản ứng dụng khác nhau và thậm chí được viết bằng ngôn ngữ khác nhau. Nếu payload chỉ là một cấu trúc Java được serialize theo class hiện tại, thay đổi field hoặc kiểu dữ liệu có thể làm consumer cũ không đọc được message đã phát.
+When Spring Modulith application events are forwarded to Kafka, producers and consumers may be deployed at different times, run different application versions, and even be written in different languages. If the payload is simply a Java structure serialized according to the current class, changing a field or data type can prevent older consumers from reading published messages.
 
-**Kafka schema** là hợp đồng mô tả cấu trúc và kiểu dữ liệu của message được gửi qua topic. Schema giúp producer và consumer hiểu cùng một payload, kiểm soát thay đổi theo phiên bản và phát hiện sớm những thay đổi không tương thích. Trong hệ thống Spring Modulith, schema của integration event cần được quản lý như hợp đồng giữa các hệ thống; nó độc lập với class nội bộ dùng để xử lý application event.
+A **Kafka schema** is a contract describing the structure and data types of messages sent across a topic. Schemas help producers and consumers interpret the same payload, control changes by version, and catch incompatible changes early. In a Spring Modulith system, integration event schemas should be governed as inter-system contracts; they are independent of internal classes used to process application events.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế hợp đồng Kafka event ổn định với event type, schema version và metadata.
-- Chọn JSON, Avro hoặc Protobuf theo yêu cầu của hệ thống.
-- Hiểu vai trò của Schema Registry và các chế độ compatibility.
-- Thay đổi schema an toàn khi producer và consumer triển khai lệch phiên bản.
-- Tích hợp application event của Spring Modulith với Kafka mà vẫn giữ ranh giới module.
-- Kiểm thử schema, serialization, deserialization và quá trình nâng cấp producer/consumer.
+- Design stable Kafka event contracts with event types, schema versions, and metadata.
+- Choose JSON, Avro, or Protobuf based on system requirements.
+- Understand the role of a Schema Registry and compatibility modes.
+- Evolve schemas safely when producers and consumers deploy out of sync.
+- Integrate Spring Modulith application events with Kafka while preserving module boundaries.
+- Test schemas, serialization, deserialization, and producer/consumer upgrade paths.
 
-## 1. Vì sao cần schema cho Kafka?
+## 1. Why Does Kafka Need Schemas?
 
-Kafka lưu message dưới dạng key và value là byte array, có thể kèm headers. Broker không tự hiểu `OrderPlaced` có field nào hoặc `amount` là decimal hay string. Producer chịu trách nhiệm serialize dữ liệu thành bytes; consumer phải deserialize những bytes đó theo một hợp đồng tương thích.
+Kafka stores messages as byte arrays for keys and values, optionally accompanied by headers. The broker does not inherently know what fields `OrderPlaced` has or whether `amount` is a decimal or string. Producers are responsible for serializing data into bytes; consumers must deserialize those bytes according to a compatible contract.
 
-Giả sử producer gửi:
+Suppose the producer sends:
 
 ```json
 {
@@ -30,23 +30,23 @@ Giả sử producer gửi:
 }
 ```
 
-Một phiên bản consumer mới có thể cần thêm `salesChannel`. Nếu producer bắt đầu gửi field mới, consumer cũ có thể bỏ qua hoặc gặp lỗi tùy serializer/deserializer và cấu hình. Nếu producer đổi `totalAmount` từ số nguyên sang object hoặc đổi `orderId` thành một cấu trúc lồng nhau, consumer cũ có thể không đọc được message.
+A new consumer version might need an additional `salesChannel` field. If the producer starts sending the new field, older consumers may ignore it or fail depending on the serializer/deserializer and configuration. If the producer changes `totalAmount` from an integer to an object or turns `orderId` into a nested structure, older consumers may be unable to read the message.
 
-Schema làm rõ:
+A schema specifies:
 
-- Tên field và kiểu dữ liệu.
-- Field bắt buộc, field tùy chọn và giá trị mặc định.
-- Enum, cấu trúc lồng nhau, logical type và quy tắc biểu diễn thời gian/tiền tệ.
-- Phiên bản hợp đồng và cách consumer đọc phiên bản cũ.
-- Quy tắc tương thích khi producer hoặc consumer được nâng cấp.
+- Field names and data types.
+- Required fields, optional fields, and default values.
+- Enums, nested structures, logical types, and conventions for representing time/currency.
+- Contract versions and how consumers read older versions.
+- Compatibility rules when producers or consumers are upgraded.
 
-Schema không thay thế validation nghiệp vụ. Một message có thể hợp lệ theo schema nhưng vẫn chứa `orderId` không tồn tại, số tiền âm hoặc trạng thái không được phép. Schema xác nhận cấu trúc; module nghiệp vụ xác nhận ý nghĩa và tính hợp lệ của dữ liệu.
+Schemas do not replace business validation. A message can be schema-valid yet still contain a non-existent `orderId`, a negative amount, or a disallowed state. Schemas validate structure; business modules validate semantic meaning and data validity.
 
-## 2. Thiết kế integration event contract
+## 2. Designing Integration Event Contracts
 
-Không nên đưa trực tiếp entity JPA hoặc object nội bộ của domain vào Kafka. Hãy định nghĩa một integration event riêng, chỉ chứa dữ liệu consumer cần và có thể tiến hóa độc lập với implementation.
+Do not expose JPA entities or internal domain objects directly to Kafka. Define a dedicated integration event containing only the data consumers need, able to evolve independently of internal implementations.
 
-Ví dụ hợp đồng ở mức khái niệm:
+Conceptual contract example:
 
 ```java
 public record OrderPlacedV1(
@@ -59,19 +59,19 @@ public record OrderPlacedV1(
         String correlationId) {}
 ```
 
-Một số nguyên tắc:
+Guiding principles:
 
-- Dùng `eventId` ổn định để deduplicate khi message được giao lại.
-- Dùng `eventType` có tên rõ ràng, không phụ thuộc package/class Java.
-- Có `schemaVersion` hoặc version được xác định qua schema subject/version.
-- Biểu diễn tiền bằng đơn vị nhỏ nhất (minor unit) hoặc decimal có scale được quy định; tránh floating point cho số tiền.
-- Dùng UTC cho thời điểm và thống nhất độ chính xác timestamp.
-- Giữ `aggregateId`, `correlationId` và `causationId` khi cần theo dõi quy trình.
-- Chỉ đưa dữ liệu cần thiết; tránh phát thông tin cá nhân hoặc bí mật không có lý do nghiệp vụ.
+- Use a stable `eventId` to deduplicate when messages are redelivered.
+- Use an explicit `eventType` name independent of Java packages/classes.
+- Include a `schemaVersion` or identify version via schema subject/version.
+- Represent money in minor units or decimals with a defined scale; avoid floating-point numbers for currency.
+- Use UTC for timestamps and standardize timestamp precision.
+- Include `aggregateId`, `correlationId`, and `causationId` when process tracing is needed.
+- Include only necessary data; avoid emitting personal data or secrets without a business justification.
 
-Có thể đặt metadata trong payload envelope hoặc Kafka headers. Hãy chọn một quy ước rõ ràng để consumer biết `eventType`, schema version, content type, correlation ID và message ID nằm ở đâu. Không duy trì cùng một metadata ở nhiều nơi nếu không định nghĩa nguồn nào là chuẩn.
+Metadata can live in a payload envelope or Kafka headers. Pick one clear convention so consumers know where `eventType`, schema version, content type, correlation ID, and message ID reside. Avoid duplicating the same metadata across multiple places without defining which source is authoritative.
 
-Ví dụ envelope JSON:
+Example JSON envelope:
 
 ```json
 {
@@ -89,25 +89,25 @@ Ví dụ envelope JSON:
 }
 ```
 
-Trong thực tế, envelope có thể được biểu diễn bằng Avro/Protobuf hoặc một định dạng khác thay vì JSON. Điều quan trọng là metadata và payload phải có quy tắc ổn định, được mô tả và kiểm thử.
+In practice, envelopes can be represented with Avro/Protobuf or another format rather than JSON. What matters is that metadata and payloads follow stable, documented, and tested rules.
 
-## 3. Chọn định dạng serialization
+## 3. Choosing a Serialization Format
 
-Kafka không bắt buộc một định dạng schema duy nhất. Lựa chọn phụ thuộc vào hệ sinh thái, hiệu năng, khả năng tương thích và công cụ của tổ chức.
+Kafka does not enforce a single schema format. The choice depends on your ecosystem, performance needs, compatibility guarantees, and organizational tooling.
 
-| Định dạng | Đặc điểm | Phù hợp khi |
+| Format | Characteristics | Best Suited When |
 | --- | --- | --- |
-| JSON | Dễ đọc, dễ debug, phổ biến; cần quy ước schema/validation riêng hoặc JSON Schema Registry. | Tích hợp đơn giản, lưu lượng vừa phải, nhiều hệ thống cần đọc trực tiếp. |
-| Avro | Schema rõ ràng, hỗ trợ writer/reader schema và thường dùng cùng Schema Registry; payload nhị phân gọn. | Hệ sinh thái Kafka cần quản lý schema và tương thích giữa nhiều phiên bản. |
-| Protobuf | Định nghĩa message và field number, hiệu quả, hỗ trợ nhiều ngôn ngữ. | Hệ thống đa ngôn ngữ cần hợp đồng có kiểu và code generation. |
+| JSON | Human-readable, easy to debug, ubiquitous; requires custom schema/validation conventions or JSON Schema Registry. | Simple integrations, moderate throughput, many systems needing direct readability. |
+| Avro | Explicit schema, supports writer/reader schemas and is commonly paired with Schema Registry; compact binary payload. | Kafka ecosystems needing schema management and multi-version compatibility. |
+| Protobuf | Message and field-number definitions, efficient, multi-language support. | Polyglot systems needing typed contracts and code generation. |
 
-Đừng chọn định dạng chỉ dựa trên kích thước message. Cần cân nhắc khả năng debug, tooling, quy trình review schema, khả năng đọc message lịch sử và mức độ quen thuộc của các đội consumer.
+Do not choose a format solely based on message size. Consider debuggability, tooling, schema review workflows, readability of historical messages, and consumer teams' familiarity.
 
-### JSON và JSON Schema
+### JSON and JSON Schema
 
-JSON tự thân chỉ mô tả dữ liệu, không bắt buộc consumer kiểm tra cấu trúc. JSON Schema có thể định nghĩa field, kiểu, required, enum và constraint. Khi dùng Schema Registry hỗ trợ JSON Schema, producer/consumer có thể đăng ký và tra cứu schema theo subject/version. Cú pháp và mức hỗ trợ keyword phụ thuộc phiên bản registry.
+JSON by itself only describes data and does not force consumers to validate structure. JSON Schema can define fields, types, required properties, enums, and constraints. When using a Schema Registry supporting JSON Schema, producers/consumers can register and look up schemas by subject/version. Syntax and keyword support depend on the registry version.
 
-Ví dụ JSON Schema rút gọn:
+Compact JSON Schema example:
 
 ```json
 {
@@ -124,11 +124,11 @@ Ví dụ JSON Schema rút gọn:
 }
 ```
 
-`additionalProperties: false` có thể khiến việc thêm field làm consumer validator cũ từ chối payload mới. Vì vậy, constraint này cần được cân nhắc theo chiến lược compatibility. Một consumer cần bỏ qua field chưa biết thường phải cho phép additional properties hoặc dùng schema/validator được nâng cấp đồng bộ.
+`additionalProperties: false` can cause adding a new field to break older consumer validators on new payloads. Therefore, evaluate this constraint alongside your compatibility strategy. A consumer that must ignore unknown fields typically needs to allow additional properties or upgrade schemas/validators in coordination.
 
 ### Avro
 
-Avro mô tả record, field và default trong schema. Ví dụ:
+Avro describes records, fields, and defaults in a schema. Example:
 
 ```json
 {
@@ -146,11 +146,11 @@ Avro mô tả record, field và default trong schema. Ví dụ:
 }
 ```
 
-Trong Avro, union `null` và `string` cùng default `null` cho phép field mới được đọc khi message cũ không có field này trong các tình huống tương thích phù hợp. Default là một phần của quy tắc đọc schema, không phải thao tác tự động ghi giá trị vào message cũ.
+In Avro, a union of `null` and `string` with default `null` allows reading the new field when older messages omit it under appropriate compatibility modes. The default is part of schema resolution rules during reads, not an automatic mutation of historical messages.
 
 ### Protobuf
 
-Protobuf dùng field number để định danh field trên wire. Field number đã phát hành phải được xem như bất biến; khi xóa field, nên `reserved` cả number và tên để tránh tái sử dụng nhầm.
+Protobuf uses field numbers to identify fields on the wire. Once published, field numbers must be treated as immutable; when removing a field, mark both its number and name as `reserved` to prevent accidental reuse.
 
 ```proto
 syntax = "proto3";
@@ -167,87 +167,87 @@ message OrderPlaced {
 }
 ```
 
-Không đổi field number để đổi ý nghĩa hoặc kiểu dữ liệu. Một số thay đổi có thể tương thích ở mức wire nhưng vẫn làm thay đổi ý nghĩa nghiệp vụ; vì vậy cần kiểm tra cả tương thích kỹ thuật lẫn semantic compatibility.
+Never repurpose a field number to change its meaning or data type. Some changes may remain wire-compatible while changing business semantics; therefore, verify both technical compatibility and semantic compatibility.
 
-## 4. Schema Registry và Kafka
+## 4. Schema Registry and Kafka
 
-Schema Registry là dịch vụ quản lý schema và phiên bản schema được producer/consumer sử dụng. Nó thường lưu schema theo *subject*, kiểm tra compatibility khi đăng ký schema mới và cung cấp schema cho serializer/deserializer.
+A Schema Registry is a service that manages schemas and schema versions used by producers and consumers. It typically stores schemas under *subjects*, checks compatibility when registering new schemas, and supplies schemas to serializers/deserializers.
 
-Schema Registry không phải thành phần tự có trong mọi Kafka cluster và không đồng nghĩa với Kafka broker. Nó là một dịch vụ/hạ tầng bổ sung; cách triển khai và API phụ thuộc nhà cung cấp. Một số hệ sinh thái hỗ trợ Avro, JSON Schema và Protobuf; cần xác nhận loại serializer, deserializer và tính năng compatibility của registry đang dùng.
+A Schema Registry is not a built-in component of every Kafka cluster and is not synonymous with a Kafka broker. It is an additional infrastructure service; deployment and APIs depend on the vendor. Some ecosystems support Avro, JSON Schema, and Protobuf; verify the serializer, deserializer, and compatibility features of the registry you use.
 
-### Subject và version
+### Subjects and Versions
 
-Subject xác định nhóm schema được quản lý cùng nhau. Với một số serializer phổ biến, subject mặc định cho value thường theo dạng `<topic>-value`, key theo `<topic>-key`. Các chiến lược đặt subject khác có thể dựa vào record name hoặc topic kết hợp record name. Quy tắc cụ thể phụ thuộc serializer và cấu hình.
+A subject defines a group of schemas managed together. With several common serializers, the default subject for a value follows `<topic>-value` and keys follow `<topic>-key`. Other subject-naming strategies may use the record name or combine topic and record name. Exact rules depend on the serializer and configuration.
 
-Ví dụ:
+Example:
 
-- Topic `orders.events` có subject value `orders.events-value`.
-- Key của topic có thể có subject riêng `orders.events-key`.
-- Nếu nhiều event type cùng nằm trên một topic, chiến lược subject theo record name có thể phù hợp hơn topic-only, nhưng cần thống nhất giữa producer và consumer.
+- Topic `orders.events` has value subject `orders.events-value`.
+- The topic's key can have its own subject `orders.events-key`.
+- If multiple event types share a single topic, a record-name subject strategy may fit better than topic-only, provided producers and consumers align.
 
-Đừng thay đổi subject naming strategy tùy tiện giữa các service. Thay đổi có thể khiến registry xem schema là một subject khác, làm mất kiểm tra compatibility xuyên các phiên bản trước đó hoặc khiến consumer không tìm được schema theo cách mong đợi.
+Do not change subject-naming strategies arbitrarily across services. Changing strategies can cause the registry to treat the schema as a different subject, bypassing compatibility checks against prior versions or preventing consumers from finding schemas as expected.
 
-### Serializer và deserializer
+### Serializers and Deserializers
 
-Producer dùng serializer để chuyển object thành bytes và có thể đính kèm schema identifier theo wire format của serializer. Consumer dùng deserializer tương ứng để lấy schema và chuyển bytes thành object. Với Avro, reader schema có thể được dùng để đọc dữ liệu được ghi theo writer schema; registry và deserializer phối hợp tìm schema cần thiết.
+Producers use serializers to convert objects into bytes and may attach a schema identifier according to the serializer's wire format. Consumers use corresponding deserializers to fetch the schema and convert bytes back into objects. With Avro, a reader schema can read data written with a writer schema; the registry and deserializer coordinate to resolve the required schemas.
 
-Schema Registry giúp kiểm soát hợp đồng nhưng không thay thế việc kiểm tra payload ở tầng nghiệp vụ, kiểm tra quyền publish hoặc bảo đảm message được giao đúng một lần. Registry cũng cần được bảo vệ bằng TLS, authentication và quyền truy cập phù hợp.
+A Schema Registry helps enforce contracts, though it does not replace business-layer payload validation, publish authorization checks, or delivery guarantees. The registry itself must also be protected with TLS, authentication, and appropriate access controls.
 
-## 5. Compatibility khi thay đổi schema
+## 5. Compatibility During Schema Evolution
 
-Producer và consumer thường không deploy cùng lúc. Trong thời gian rollout, có thể tồn tại producer mới cùng consumer cũ, hoặc producer cũ cùng consumer mới. Compatibility mode mô tả những hướng nâng cấp được phép.
+Producers and consumers rarely deploy at the exact same moment. During a rollout, a new producer may coexist with an old consumer, or an old producer with a new consumer. Compatibility modes define which upgrade paths are permitted.
 
-| Chế độ | Ý nghĩa khái quát |
+| Mode | General Meaning |
 | --- | --- |
-| BACKWARD | Consumer dùng schema mới có thể đọc dữ liệu được ghi theo schema cũ. |
-| FORWARD | Consumer dùng schema cũ có thể đọc dữ liệu được ghi theo schema mới. |
-| FULL | Hỗ trợ cả hai chiều BACKWARD và FORWARD. |
-| *_TRANSITIVE | Kiểm tra compatibility với tất cả phiên bản trước trong subject thay vì chỉ phiên bản gần nhất. |
-| NONE | Không áp dụng kiểm tra compatibility tự động; đội phát triển tự chịu trách nhiệm kiểm soát thay đổi. |
+| BACKWARD | Consumers using the new schema can read data written with the old schema. |
+| FORWARD | Consumers using the old schema can read data written with the new schema. |
+| FULL | Supports both BACKWARD and FORWARD compatibility. |
+| *_TRANSITIVE | Checks compatibility against all prior versions in the subject rather than only the most recent one. |
+| NONE | No automatic compatibility checks applied; development teams bear full responsibility for managing changes. |
 
-Định nghĩa chi tiết phụ thuộc định dạng schema và nhà cung cấp registry. Hãy đọc semantics của registry thực tế; một thay đổi được registry chấp nhận không đồng nghĩa mọi consumer đều hiểu đúng ý nghĩa nghiệp vụ mới.
+Exact definitions depend on the schema format and registry implementation. Read the semantics of your actual registry; a change accepted by the registry does not automatically mean every consumer interprets the new business meaning properly.
 
-### Ví dụ thay đổi tương thích
+### Compatible Change Example
 
-Giả sử V1 có `orderId` và `totalAmountMinor`. V2 thêm `salesChannel` là field optional có default phù hợp với định dạng schema. Consumer mới có thể đọc message V1 và nhận default cho field mới nếu schema format/reader xử lý đúng. Đây thường là kiểu thay đổi thuận lợi cho triển khai cuốn chiếu.
+Suppose V1 has `orderId` and `totalAmountMinor`. V2 adds `salesChannel` as an optional field with a default appropriate for the schema format. A new consumer can read V1 messages and receive the default for the new field if the schema format/reader handles it properly. This is typically a friendly change for rolling deployments.
 
-Các thay đổi cần đặc biệt thận trọng:
+Changes requiring extra caution:
 
-- Xóa field bắt buộc hoặc đổi tên field.
-- Đổi kiểu dữ liệu, đơn vị đo hoặc ý nghĩa của field.
-- Thêm field bắt buộc không có default cho dữ liệu lịch sử.
-- Thay đổi enum theo cách consumer cũ không nhận diện được giá trị mới.
-- Đổi Protobuf field number hoặc tái sử dụng number đã xóa.
-- Đổi subject naming strategy hoặc serialization format mà không có migration.
+- Removing required fields or renaming fields.
+- Changing data types, units of measure, or field meanings.
+- Adding required fields without defaults for historical data.
+- Changing enums in ways older consumers cannot recognize new values.
+- Changing Protobuf field numbers or reusing deleted numbers.
+- Changing subject-naming strategies or serialization formats without a migration.
 
-Một thay đổi có thể tương thích về cú pháp nhưng không tương thích về nghiệp vụ. Ví dụ `totalAmountMinor` vẫn là `long` nhưng producer bắt đầu gửi đơn vị đồng thay vì đơn vị nhỏ nhất đã quy định; consumer sẽ đọc thành công nhưng tính sai tiền. Contract phải mô tả đơn vị, timezone, precision và ý nghĩa field, không chỉ kiểu dữ liệu.
+A change can be syntactically compatible yet semantically incompatible. For instance, `totalAmountMinor` remains `long`, yet the producer starts sending major currency units instead of the specified minor units; consumers deserialize cleanly yet miscalculate money. Contracts must specify units, timezones, precision, and field semantics—not merely data types.
 
-### Quy trình rollout schema
+### Schema Rollout Process
 
-1. Thiết kế schema mới theo compatibility mode đã thống nhất.
-2. Chạy kiểm tra compatibility trong CI trước khi đăng ký/phát hành schema.
-3. Nâng cấp consumer để đọc được cả schema cũ và mới.
-4. Chờ consumer mới được triển khai đủ và theo dõi lỗi deserialization.
-5. Nâng cấp producer để bắt đầu phát schema mới.
-6. Theo dõi consumer lag, lỗi, DLQ và tỷ lệ message theo version.
-7. Chỉ loại bỏ hỗ trợ schema cũ sau thời gian retention/replay và thời gian hỗ trợ đã công bố.
+1. Design the new schema under the agreed compatibility mode.
+2. Run compatibility checks in CI before registering/publishing the schema.
+3. Upgrade consumers so they can read both old and new schemas.
+4. Wait for new consumers to roll out sufficiently and monitor deserialization errors.
+5. Upgrade producers to begin emitting the new schema.
+6. Monitor consumer lag, errors, DLQ, and message ratios by version.
+7. Remove old schema support only after retention/replay windows and announced support periods expire.
 
-Nếu cần thay đổi không tương thích, cân nhắc topic/version mới hoặc một giai đoạn dual-read/dual-publish có thời hạn. Không phát song song vô thời hạn vì điều đó làm tăng số hợp đồng cần duy trì và có thể tạo side effect trùng.
+When an incompatible change is needed, consider a new topic/version or a time-bounded dual-read/dual-publish phase. Never dual-publish indefinitely, as that increases the number of contracts to maintain and can create duplicate side effects.
 
-## 6. Key, partition và headers
+## 6. Keys, Partitions, and Headers
 
-Schema value mô tả nội dung event; key và headers cũng là một phần quan trọng của hợp đồng Kafka.
+The value schema describes the event's body; keys and headers are also important parts of the Kafka contract.
 
-- **Key** thường xác định partition và ảnh hưởng thứ tự message trong một partition. Dùng `aggregateId` làm key nếu cần giữ thứ tự event của cùng aggregate.
-- **Headers** phù hợp với metadata như correlation ID, trace context, content type hoặc loại event, nếu tổ chức đã có quy ước thống nhất.
-- **Partition** quyết định khả năng song song và phạm vi thứ tự. Kafka không bảo đảm thứ tự toàn cục giữa các partition.
-- **Null value/tombstone** có ý nghĩa đặc biệt trong compacted topic; không nên nhầm tombstone với payload event thông thường.
+- **Keys** typically determine partition assignment and affect message ordering within a partition. Use `aggregateId` as the key when events for the same aggregate must remain ordered.
+- **Headers** suit metadata such as correlation IDs, trace context, content types, or event types, provided the organization follows consistent conventions.
+- **Partitions** govern parallelism and ordering scope. Kafka does not guarantee global order across partitions.
+- **Null values/tombstones** carry special meaning in compacted topics; do not confuse tombstones with ordinary event payloads.
 
-Nếu thay đổi key schema hoặc cách tính partition, message của cùng aggregate có thể đi tới partition khác nhau và làm thay đổi thứ tự quan sát được. Hãy xem thay đổi key như thay đổi hợp đồng, nhất là khi consumer dựa vào thứ tự để cập nhật trạng thái.
+Changing key schemas or partition calculation can send messages of the same aggregate to different partitions and alter observed order. Treat key changes as contract changes, especially when consumers rely on ordering to update state.
 
-## 7. Tích hợp Kafka với Spring Modulith
+## 7. Integrating Kafka with Spring Modulith
 
-Spring Modulith giúp module giao tiếp bằng application event và giữ ranh giới module. Khi cần đưa event ra Kafka, có thể đánh dấu event cần externalize và cấu hình integration tương ứng. Ví dụ khái niệm:
+Spring Modulith helps modules communicate via application events while preserving module boundaries. When events need to go to Kafka, they can be marked for externalization with corresponding integration configuration. Conceptual example:
 
 ```java
 @Externalized("orders")
@@ -259,30 +259,30 @@ public record OrderPlaced(
         Instant occurredAt) {}
 ```
 
-Đích `orders` được ánh xạ qua cấu hình externalization và integration module Kafka tương ứng với phiên bản Spring Modulith đang dùng. Event được chuyển đổi/serialize theo cấu hình serializer và schema contract đã chọn. Tên annotation, khả năng tích hợp và cấu hình cụ thể cần khớp phiên bản dependency của dự án; không nên sao chép cấu hình từ một phiên bản khác mà chưa kiểm tra.
+The `orders` target is mapped via externalization configuration and the Kafka integration module matching your Spring Modulith version. Events are converted/serialized according to the configured serializer and chosen schema contract. Exact annotation names, integration capabilities, and settings must match your project's dependency version; do not copy configuration from a different version without checking.
 
-Luồng trách nhiệm nên được tách rõ:
+Responsibilities should stay clearly separated:
 
-1. Module nghiệp vụ phát application event mô tả điều đã xảy ra.
-2. Spring Modulith quản lý publication và theo dõi trạng thái publication theo Event Publication Registry khi được cấu hình.
-3. Integration adapter chuyển event thành Kafka record, chọn topic/key/headers và serializer.
-4. Serializer sử dụng schema/Schema Registry theo hợp đồng tích hợp.
-5. Consumer bên ngoài deserialize theo schema tương thích và xử lý event theo idempotency policy.
+1. The business module emits an application event describing what happened.
+2. Spring Modulith manages the publication and tracks publication state via the Event Publication Registry when configured.
+3. The integration adapter converts the event into a Kafka record, selecting topic/key/headers and serializer.
+4. The serializer uses the schema/Schema Registry per integration contract.
+5. External consumers deserialize under a compatible schema and process the event according to an idempotency policy.
 
-**Event Publication Registry và Schema Registry giải quyết hai bài toán khác nhau:**
+**The Event Publication Registry and Schema Registry solve two different problems:**
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Spring Modulith Event Publication Registry | Theo dõi publication tới listener/externalization được Spring Modulith quản lý và trạng thái hoàn tất của publication. |
-| Kafka Schema Registry | Quản lý schema, subject, version và compatibility của message key/value. |
+| Spring Modulith Event Publication Registry | Tracks publications to Spring Modulith-managed listeners/externalization and publication completion state. |
+| Kafka Schema Registry | Manages schemas, subjects, versions, and compatibility of message keys/values. |
 
-Event Publication Registry không kiểm tra schema Avro/JSON/Protobuf. Schema Registry không biết listener nội bộ nào đã xử lý application event hoặc publication nào chưa hoàn tất. Hai cơ chế có thể bổ trợ nhau nhưng không thay thế nhau.
+The Event Publication Registry does not validate Avro/JSON/Protobuf schemas. The Schema Registry has no knowledge of which internal listeners processed an application event or which publications remain incomplete. The two mechanisms complement each other but do not replace each other.
 
-Nếu event được publish ra Kafka, cần xác định rõ thời điểm publication được coi là hoàn tất theo integration đang dùng, ý nghĩa broker acknowledgement và cách xử lý khi publish thành công nhưng cập nhật trạng thái registry thất bại. Đây là một crash window có thể tạo duplicate; consumer nên idempotent theo event ID.
+When an event is published to Kafka, clearly define when the publication is considered complete under the active integration, what broker acknowledgments mean, and how to handle cases where publishing succeeds yet updating registry state fails. This is a crash window that can produce duplicates; consumers should be idempotent by event ID.
 
-### Không để schema bên ngoài rò vào domain model
+### Keep External Schemas from Leaking into the Domain Model
 
-Một module có thể phát `OrderPlaced` nội bộ với kiểu dữ liệu phong phú, sau đó mapper chuyển sang `OrderPlacedIntegrationV1` có schema ổn định. Cách này cho phép domain model thay đổi mà không buộc mọi consumer bên ngoài cập nhật cùng lúc.
+A module can emit an internal `OrderPlaced` with rich domain types, and then a mapper translates it to a stable-schema `OrderPlacedIntegrationV1`. This allows the domain model to evolve without forcing all external consumers to update simultaneously.
 
 ```java
 public record OrderPlacedIntegrationV1(
@@ -306,46 +306,46 @@ class OrderIntegrationEventMapper {
 }
 ```
 
-Mapper là ranh giới chuyển đổi giữa hợp đồng nội bộ và hợp đồng tích hợp. Hãy kiểm thử mapper để tránh lỗi đơn vị tiền, timezone, null/default hoặc làm mất correlation metadata.
+The mapper is the translation boundary between the internal contract and the integration contract. Test the mapper thoroughly to avoid mistakes with currency units, timezones, null/defaults, or dropped correlation metadata.
 
-## 8. Schema governance trong CI/CD
+## 8. Schema Governance in CI/CD
 
-Schema cần được review như code. Một quy trình CI có thể gồm:
+Schemas should be reviewed like code. A CI pipeline may include:
 
-1. Lưu schema trong version control cùng tài liệu event contract.
-2. Kiểm tra syntax và lint schema.
-3. So sánh schema mới với version đã phát hành theo compatibility mode.
-4. Sinh code hoặc kiểm tra serializer/deserializer nếu định dạng hỗ trợ code generation.
-5. Chạy contract test với payload mẫu của các version đang hỗ trợ.
-6. Kiểm tra consumer có thể đọc message cũ và producer tạo message mới đúng schema.
-7. Chỉ đăng ký schema mới vào registry sau khi kiểm tra và review đạt.
+1. Storing schemas in version control alongside event contract documentation.
+2. Validating schema syntax and linting.
+3. Comparing new schemas against published versions under the compatibility mode.
+4. Generating code or verifying serializers/deserializers if the format supports code generation.
+5. Running contract tests against sample payloads of supported versions.
+6. Verifying consumers can read old messages and producers emit valid new-schema messages.
+7. Registering new schemas in the registry only after checks and reviews pass.
 
-Không nên để mọi developer tự ý đổi compatibility mode hoặc xóa subject/version. Quyền đăng ký schema production, thay đổi compatibility và xóa schema cần được kiểm soát. Lưu schema ID/version cùng build metadata để truy vết phiên bản producer đã phát message.
+Do not let arbitrary developers change compatibility modes or delete subjects/versions. Permissions to register production schemas, alter compatibility, and delete schemas should be controlled. Record schema IDs/versions alongside build metadata to trace which producer version emitted a message.
 
-## 9. Bảo mật và quản trị dữ liệu
+## 9. Security and Data Governance
 
-Schema Registry và Kafka đều nằm trong ranh giới tích hợp cần được bảo vệ. Cấu hình TLS, authentication, ACL cho topic và quyền truy cập registry theo nguyên tắc tối thiểu. Producer chỉ nên đăng ký/ghi schema theo quyền được cấp; consumer chỉ cần đọc schema và topic tương ứng.
+Both the Schema Registry and Kafka sit inside the integration boundary that must be secured. Configure TLS, authentication, topic ACLs, and registry permissions following least privilege. Producers should only register/write schemas within granted permissions; consumers only need read access to relevant schemas and topics.
 
-Không đưa token, password hoặc dữ liệu cá nhân không cần thiết vào event. Message trong Kafka có thể tồn tại theo retention, được replay hoặc sao chép sang hệ thống khác. Trước khi thêm field nhạy cảm, cần xác định mục đích, quyền truy cập, thời hạn lưu trữ và cách xử lý yêu cầu xóa dữ liệu. Nếu cần ẩn danh hóa hoặc mã hóa field, hãy định nghĩa rõ trách nhiệm mã hóa/giải mã và cách quản lý key.
+Do not put tokens, passwords, or unnecessary personal data into events. Messages in Kafka may persist for the retention period, be replayed, or be copied to other systems. Before adding sensitive fields, define their purpose, access controls, retention duration, and how data-deletion requests are handled. If anonymizing or encrypting fields is required, explicitly define encryption/decryption responsibilities and key management.
 
-Schema Registry không tự bảo đảm payload đúng nguồn gửi hoặc hợp lệ về nghiệp vụ. Consumer vẫn cần xác thực nguồn theo kiến trúc bảo mật, kiểm tra dữ liệu và giới hạn kích thước/độ phức tạp message.
+The Schema Registry does not guarantee a payload came from an authorized sender or is business-valid. Consumers still need to authenticate senders per security architecture, validate inputs, and bound message size and complexity.
 
-## 10. Kiểm thử schema và Kafka integration
+## 10. Testing Schemas and Kafka Integration
 
-Nên kiểm thử theo nhiều lớp:
+Test across multiple layers:
 
-| Loại kiểm thử | Điều cần xác minh |
+| Test Type | What to Verify |
 | --- | --- |
-| Schema validation | Schema hợp lệ, field/type/default/enum đúng hợp đồng. |
-| Compatibility test | Schema mới đạt compatibility mode với các version trước. |
-| Serialization test | Producer serialize object thành message theo schema đã chọn. |
-| Deserialization test | Consumer đọc được payload của các schema version còn hỗ trợ. |
-| Contract test | Payload mẫu giữa producer và consumer có cùng ý nghĩa field, đơn vị và timestamp. |
-| Integration test | Topic, key, headers, serializer, deserializer và registry hoạt động cùng nhau. |
-| Failure test | Schema Registry unavailable, schema ID không tồn tại, payload malformed, message version không hỗ trợ. |
-| Rollout test | Consumer mới đọc message cũ; consumer cũ xử lý được message mới theo compatibility contract. |
+| Schema validation | Schema is valid; fields/types/defaults/enums match the contract. |
+| Compatibility test | New schema satisfies the compatibility mode against prior versions. |
+| Serialization test | Producer serializes objects into messages according to the chosen schema. |
+| Deserialization test | Consumer reads payloads from all still-supported schema versions. |
+| Contract test | Sample payloads between producer and consumer agree on field meanings, units, and timestamps. |
+| Integration test | Topic, key, headers, serializer, deserializer, and registry work together. |
+| Failure test | Schema Registry unavailable, missing schema ID, malformed payload, unsupported message version. |
+| Rollout test | New consumer reads old messages; old consumer handles new messages per compatibility contract. |
 
-Ví dụ kiểm thử mapper:
+Mapper test example:
 
 ```java
 @Test
@@ -367,34 +367,34 @@ void mapsInternalEventToStableIntegrationContract() {
 }
 ```
 
-Ngoài unit test, nên lưu payload mẫu của các version đã phát hành và chạy consumer compatibility test trên chúng. Khi dùng Schema Registry thật hoặc container, kiểm tra cả cấu hình authentication, subject naming strategy, compatibility mode và behavior khi registry tạm thời không truy cập được. Không chỉ kiểm tra producer đăng ký schema thành công; cần chứng minh consumer thực tế đọc được dữ liệu.
+Beyond unit tests, archive sample payloads of published versions and run consumer compatibility tests against them. When using a real Schema Registry or container, also test authentication configuration, subject-naming strategy, compatibility mode, and behavior when the registry is temporarily unreachable. Do not only verify that the producer registers the schema successfully; prove that real consumers can read the data.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Serialize trực tiếp entity/domain object | Thay đổi nội bộ làm hỏng hợp đồng consumer. | Tạo integration event schema riêng và mapper. |
-| Không có schema version/compatibility policy | Producer và consumer deploy lệch phiên bản gây lỗi. | Dùng version và kiểm tra compatibility trong CI. |
-| Đổi field type hoặc ý nghĩa nhưng giữ tên | Consumer deserialize được nhưng hiểu sai dữ liệu. | Xem semantic compatibility là một phần của contract review. |
-| Tái sử dụng Protobuf field number | Dữ liệu cũ có thể bị diễn giải sai. | Reserve field number/name đã xóa. |
-| Đổi subject naming strategy tùy tiện | Compatibility history bị chia tách hoặc consumer tra schema sai. | Chuẩn hóa subject strategy theo topic/event contract. |
-| Nhầm Event Publication Registry với Schema Registry | Bỏ sót một trong hai loại trạng thái cần theo dõi. | Tách trách nhiệm publication và schema governance. |
-| Chỉ test producer | Consumer thực tế có thể không đọc được payload. | Test cả deserialize và payload lịch sử. |
-| Đưa dữ liệu nhạy cảm vào event không kiểm soát | Tăng phạm vi rò rỉ qua retention/replay. | Tối thiểu hóa payload và kiểm soát quyền truy cập. |
+| Serializing entities/domain objects directly | Internal changes break consumer contracts. | Create dedicated integration event schemas and mappers. |
+| No schema version/compatibility policy | Skewed producer/consumer deployments cause failures. | Version schemas and check compatibility in CI. |
+| Changing field type or meaning while keeping the name | Consumers deserialize successfully yet misinterpret data. | Treat semantic compatibility as part of contract review. |
+| Reusing Protobuf field numbers | Old data can be misinterpreted. | Reserve deleted field numbers and names. |
+| Changing subject-naming strategy arbitrarily | Compatibility history fragments or consumers resolve wrong schemas. | Standardize subject strategy per topic/event contract. |
+| Confusing Event Publication Registry with Schema Registry | One of the two required tracking states gets overlooked. | Separate publication tracking from schema governance. |
+| Testing only the producer | Real consumers may fail to read payloads. | Test deserialization and historical payloads as well. |
+| Putting sensitive data into events unchecked | Expands exposure across retention and replays. | Minimize payloads and enforce access controls. |
 
-## 12. Quy trình áp dụng
+## 12. Adoption Workflow
 
-Khi thiết kế Kafka schema cho application events trong Spring Modulith:
+When designing Kafka schemas for application events in Spring Modulith:
 
-1. Xác định event nghiệp vụ cần externalize và consumer bên ngoài.
-2. Tạo integration contract riêng, có event ID, event type, schema version và metadata tương quan.
-3. Chọn JSON/JSON Schema, Avro hoặc Protobuf theo tooling và nhu cầu compatibility.
-4. Chọn subject naming strategy và compatibility mode; ghi rõ quy tắc trong tài liệu contract.
-5. Tạo mapper từ application event sang integration event để bảo vệ domain model.
-6. Cấu hình serializer/deserializer và Schema Registry theo phiên bản integration thực tế.
-7. Kiểm thử compatibility, payload lịch sử, key/headers, transaction publication và consumer idempotency.
-8. Triển khai consumer trước khi producer phát schema mới nếu cần rollout tương thích.
-9. Theo dõi schema version, lỗi serialization/deserialization, consumer lag, DLQ và publication status.
-10. Quản lý retention, bảo mật, quyền đăng ký schema và quy trình loại bỏ version cũ.
+1. Identify business events to externalize and their external consumers.
+2. Create a dedicated integration contract with event ID, event type, schema version, and correlation metadata.
+3. Choose JSON/JSON Schema, Avro, or Protobuf based on tooling and compatibility needs.
+4. Pick a subject-naming strategy and compatibility mode; document rules in the contract docs.
+5. Build a mapper from application events to integration events to protect the domain model.
+6. Configure serializers/deserializers and Schema Registry matching your actual integration version.
+7. Test compatibility, historical payloads, keys/headers, publication transactions, and consumer idempotency.
+8. Deploy consumers before producers emit a new schema when rolling out compatible updates.
+9. Monitor schema versions, serialization/deserialization errors, consumer lag, DLQ, and publication status.
+10. Manage retention, security, schema registration permissions, and deprecation of old versions.
 
-Kafka schema là hợp đồng dài hạn giữa producer và consumer. Khi quản lý schema có version, kiểm tra compatibility và tách integration event khỏi domain model, các module Spring Modulith có thể externalize application events mà vẫn cho phép từng hệ thống tiến hóa độc lập và xử lý message cũ một cách an toàn.
+A Kafka schema is a long-term contract between producers and consumers. When schemas are versioned, compatibility-checked, and decoupled from domain models via dedicated integration events, Spring Modulith modules can externalize application events while letting each system evolve independently and process historical messages safely.

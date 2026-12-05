@@ -1,12 +1,12 @@
-# EnvironmentRepository và mô hình Environment phía máy chủ
+# EnvironmentRepository and the Server-Side Environment Model
 
-Spring Cloud Config Server cung cấp cấu hình tập trung cho nhiều ứng dụng Spring Boot. Để phục vụ một yêu cầu, server phải xác định ứng dụng nào đang hỏi, profile nào đang hoạt động, label nào được chọn và kho cấu hình nào cần đọc. Hai thành phần cốt lõi đảm nhiệm phần việc này là **`EnvironmentRepository`** và mô hình **`Environment`**.
+Spring Cloud Config Server provides centralized configuration for multiple Spring Boot applications. To serve a request, the server must determine which application is asking, which profiles are active, which label is selected, and which configuration repository to read. The two core components responsible for this work are **`EnvironmentRepository`** and the **`Environment`** model.
 
-`EnvironmentRepository` là lớp trừu tượng truy xuất cấu hình từ backend như Git, hệ thống file hoặc nhiều nguồn kết hợp. `Environment` là kết quả chuẩn hóa mà Config Server trả về cho client, gồm thông tin nhận diện yêu cầu và danh sách các `PropertySource`. Hiểu rõ hai thành phần giúp ta tổ chức repository, dự đoán thứ tự ưu tiên và chẩn đoán cấu hình sai một cách có hệ thống.
+`EnvironmentRepository` is the abstraction that retrieves configuration from backends such as Git, the filesystem, or multiple combined sources. `Environment` is the standardized result returned by Config Server to the client, containing request metadata and a list of `PropertySource` entries. Understanding both components helps you organize repositories, predict precedence order, and systematically diagnose misconfigurations.
 
-## 1. Vị trí của EnvironmentRepository trong kiến trúc
+## 1. Position of EnvironmentRepository in the Architecture
 
-Config Server đứng giữa ứng dụng client và kho cấu hình. Client gửi yêu cầu theo tên ứng dụng, profile và label. Server chuyển yêu cầu đến repository phù hợp, xây dựng đối tượng `Environment`, sau đó trả kết quả qua HTTP.
+Config Server sits between client applications and configuration repositories. A client sends a request by application name, profile, and label. The server passes the request to the appropriate repository, builds an `Environment` object, and returns the result over HTTP.
 
 ```mermaid
 flowchart LR
@@ -22,20 +22,20 @@ flowchart LR
     API -->|HTTP response| C
 ```
 
-Quy trình có thể chia thành các bước:
+The flow can be broken down into steps:
 
-1. Client xác định `spring.application.name`, các profile đang hoạt động và label muốn sử dụng.
-2. Client gọi Config Server, thường qua endpoint `/{application}/{profile}/{label}`.
-3. Controller phía server chuyển ba thông tin đó cho `EnvironmentRepository`.
-4. Repository đọc các tài liệu cấu hình phù hợp từ backend và chuyển chúng thành các property source.
-5. Config Server tập hợp các property source thành `Environment`, gắn metadata như label và phiên bản nguồn nếu có, rồi trả kết quả.
-6. Client tiếp nhận property source từ xa và đưa chúng vào `Environment` của ứng dụng để Spring Boot binding các thuộc tính.
+1. The client determines `spring.application.name`, active profiles, and the label to use.
+2. The client calls Config Server, typically via the `/{application}/{profile}/{label}` endpoint.
+3. The server-side controller passes those three parameters to `EnvironmentRepository`.
+4. The repository reads matching configuration documents from the backend and converts them into property sources.
+5. Config Server assembles the property sources into an `Environment`, attaches metadata such as label and source version if available, and returns the response.
+6. The client receives the remote property sources and loads them into the application's `Environment` so Spring Boot can bind properties.
 
-`EnvironmentRepository` tách biệt cách truy xuất cấu hình khỏi giao thức HTTP. Config Server có thể thay Git bằng filesystem hoặc một repository tổng hợp mà vẫn giữ mô hình phản hồi cho client.
+`EnvironmentRepository` decouples configuration retrieval from the HTTP protocol. Config Server can swap Git for the filesystem or a composite repository while keeping the same response model for clients.
 
-## 2. EnvironmentRepository là gì?
+## 2. What Is EnvironmentRepository?
 
-`EnvironmentRepository` là abstraction ở phía server dùng để tìm cấu hình theo ba tham số:
+`EnvironmentRepository` is the server-side abstraction used to locate configuration by three parameters:
 
 ```java
 public interface EnvironmentRepository {
@@ -43,33 +43,33 @@ public interface EnvironmentRepository {
 }
 ```
 
-Đây là chữ ký rút gọn để thể hiện trách nhiệm chính của abstraction. `application` là tên ứng dụng cần cấu hình, `profile` là tập profile được yêu cầu và `label` xác định phiên bản hoặc nhánh cấu hình trong backend có hỗ trợ label.
+This is a simplified signature showing the primary responsibility of the abstraction. `application` is the name of the application to configure, `profile` is the requested set of profiles, and `label` identifies the configuration version or branch in backends that support labels.
 
-Các implementation của repository quyết định cách ánh xạ yêu cầu thành dữ liệu:
+Repository implementations determine how requests map to data:
 
-| Loại repository | Backend | Trường hợp sử dụng |
+| Repository Type | Backend | Use Case |
 |---|---|---|
-| Git repository | Repository Git từ xa hoặc bản clone cục bộ | Quản lý cấu hình theo commit, branch, tag và hỗ trợ review thay đổi. |
-| Native repository | Thư mục trên filesystem hoặc classpath | Phát triển cục bộ, kiểm thử hoặc môi trường mà cấu hình được cung cấp dưới dạng file. |
-| Composite repository | Nhiều repository khác nhau | Kết hợp nhiều nguồn, ví dụ cấu hình chung từ Git và cấu hình riêng từ một kho khác. |
-| Repository chuyên biệt | Cơ sở dữ liệu hoặc secret/configuration store được hỗ trợ hay tự tích hợp | Tổ chức đã có hệ thống lưu trữ cấu hình riêng. |
+| Git repository | Remote Git repository or local clone | Manage configuration with commits, branches, tags, and change reviews. |
+| Native repository | Directory on the filesystem or classpath | Local development, testing, or environments where configuration is supplied as files. |
+| Composite repository | Multiple different repositories | Combine multiple sources, e.g., shared configuration from Git and specific configuration from another store. |
+| Specialized repository | Supported or custom-integrated database or secret/configuration store | Organizations that already operate their own configuration storage system. |
 
-Client không cần biết repository đang đọc Git hay filesystem. Client chỉ cần biết địa chỉ Config Server và các thông tin application, profile, label cần yêu cầu.
+The client does not need to know whether the repository reads from Git or the filesystem. The client only needs the Config Server address and the application, profile, and label to request.
 
-## 3. Mô hình Environment phía máy chủ
+## 3. Server-Side Environment Model
 
-`Environment` là đối tượng biểu diễn tập cấu hình mà Config Server tìm được cho một yêu cầu. Mô hình này chứa metadata và một danh sách các `PropertySource`.
+`Environment` is the object representing the configuration set Config Server found for a request. This model contains metadata and a list of `PropertySource` items.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `name` | Tên ứng dụng được yêu cầu, thường tương ứng với `spring.application.name` của client. |
-| `profiles` | Các profile mà server đã dùng để tìm cấu hình. |
-| `label` | Label được yêu cầu hoặc được repository sử dụng, chẳng hạn tên branch, tag hay phiên bản. |
-| `version` | Thông tin phiên bản của nguồn cấu hình; với Git thường có thể là commit ID. |
-| `state` | Metadata trạng thái do repository hoặc backend cung cấp khi có hỗ trợ. |
-| `propertySources` | Danh sách các nguồn thuộc tính, mỗi nguồn có tên và một map chứa khóa cùng giá trị. |
+| `name` | Requested application name, typically matching the client's `spring.application.name`. |
+| `profiles` | Profiles the server used to look up configuration. |
+| `label` | Requested or repository-used label, such as a branch name, tag, or version. |
+| `version` | Version information of the configuration source; with Git this is often a commit ID. |
+| `state` | State metadata provided by the repository or backend when supported. |
+| `propertySources` | List of property sources, each with a name and a map containing keys and values. |
 
-Ví dụ, client `orders-service` yêu cầu profile `prod` ở label `main`. Config Server có thể trả một phản hồi JSON tương tự sau:
+For example, client `orders-service` requests profile `prod` at label `main`. Config Server might return a JSON response similar to:
 
 ```json
 {
@@ -104,22 +104,22 @@ Ví dụ, client `orders-service` yêu cầu profile `prod` ở label `main`. Co
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc phản hồi; tên nguồn, commit ID và giá trị thực tế phụ thuộc backend. Một `PropertySource` có hai phần quan trọng:
+This is an illustrative response structure; actual source names, commit IDs, and values depend on the backend. A `PropertySource` has two important parts:
 
-- `name` cho biết dữ liệu đến từ tài liệu hoặc nguồn nào, hữu ích khi điều tra một giá trị bị ghi đè.
-- `source` chứa các cặp khóa và giá trị cấu hình mà client có thể sử dụng.
+- `name` indicates which document or source the data came from, which is useful when investigating an overridden value.
+- `source` contains the configuration key-value pairs the client can use.
 
-Danh sách `propertySources` có thứ tự. Các nguồn được trả về theo thứ tự ưu tiên mà Config Server cung cấp; nguồn xuất hiện trước có mức ưu tiên cao hơn khi các khóa trùng nhau trong tập nguồn đó. Vì vậy, không nên chỉ xem giá trị của một khóa mà bỏ qua tên và vị trí của property source chứa nó.
+The `propertySources` list is ordered. Sources are returned in the precedence order provided by Config Server; a source appearing earlier has higher precedence when keys overlap within that source set. Therefore, never look only at a key's value while ignoring the name and position of the property source containing it.
 
-`Environment` phía server là bản mô tả cấu hình cho một yêu cầu cụ thể. Nó không phải một đối tượng `Environment` dùng chung được chia sẻ trực tiếp giữa tất cả client. Mỗi client nhận phản hồi của riêng mình theo application, profile và label được yêu cầu, rồi tích hợp dữ liệu đó vào `Environment` cục bộ.
+The server-side `Environment` is a configuration description for one specific request. It is not a single shared `Environment` object shared directly across all clients. Each client receives its own response according to the requested application, profile, and label, then integrates that data into its local `Environment`.
 
-## 4. Application, profile và label quyết định tài liệu được chọn
+## 4. Application, Profile, and Label Determine Selected Documents
 
-Ba tham số đầu vào của `findOne` xác định phạm vi tìm kiếm.
+The three input parameters of `findOne` define the search scope.
 
-**Application** thường lấy từ `spring.application.name`. Config Server dùng tên này để tìm các file dành riêng cho ứng dụng. Nếu client không đặt tên phù hợp, server có thể tìm nhầm tài liệu dùng chung hoặc không tìm thấy tài liệu riêng.
+**Application** is usually taken from `spring.application.name`. Config Server uses this name to locate application-specific files. If a client does not set an appropriate name, the server may match only shared documents or fail to find application-specific documents.
 
-**Profile** cho biết môi trường chạy, ví dụ `dev`, `test` hoặc `prod`. Một profile có thể làm phát sinh các tài liệu chuyên biệt. Ví dụ với `orders-service` và profile `prod`, backend Git có thể chứa:
+**Profile** indicates the runtime environment, such as `dev`, `test`, or `prod`. A profile can trigger specialized documents. For example, for `orders-service` and profile `prod`, the Git backend might contain:
 
 ```text
 config-repo/
@@ -129,27 +129,27 @@ config-repo/
 └── orders-service-prod.yml
 ```
 
-`application.yml` cung cấp cấu hình dùng chung; `orders-service.yml` bổ sung cấu hình mặc định cho ứng dụng; các file có hậu tố `prod` cung cấp phần cấu hình theo profile. Repository và Config Server kết hợp các tài liệu phù hợp thành các property source theo quy tắc của backend và thứ tự ưu tiên đã cấu hình.
+`application.yml` provides shared configuration; `orders-service.yml` adds default configuration for the application; files with the `prod` suffix provide profile-specific configuration. The repository and Config Server combine the matching documents into property sources according to backend rules and configured precedence order.
 
-**Label** xác định phiên bản cấu hình. Với Git, label thường là branch, tag hoặc commit. Ví dụ `main` có thể trỏ đến cấu hình đang phát triển, còn một tag phát hành có thể giữ nguyên cấu hình đã được phê duyệt cho một đợt triển khai. Đặt label tường minh giúp các client và môi trường triển khai có thể yêu cầu đúng bộ cấu hình.
+**Label** identifies the configuration version. With Git, a label is usually a branch, tag, or commit. For example, `main` can point to configuration under development, while a release tag can preserve approved configuration for a deployment. Specifying labels explicitly helps clients and deployment environments request the exact configuration set.
 
-Endpoint chính có dạng:
+The primary endpoint has the form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+For example:
 
 ```text
 http://localhost:8888/orders-service/prod/main
 ```
 
-Config Server cũng hỗ trợ các endpoint trả cấu hình theo định dạng như YAML hoặc properties. Khi cần chẩn đoán toàn bộ metadata và thứ tự nguồn, endpoint Environment JSON là điểm kiểm tra thuận tiện.
+Config Server also supports endpoints returning configuration in formats like YAML or properties. When full metadata and source ordering need to be diagnosed, the JSON Environment endpoint is a convenient inspection point.
 
-## 5. Cấu hình Git EnvironmentRepository
+## 5. Configuring Git EnvironmentRepository
 
-Git là backend phổ biến vì mỗi thay đổi cấu hình có lịch sử commit, có thể review và có thể chọn lại phiên bản. Một Config Server tối thiểu có thể được khai báo như sau:
+Git is a popular backend because every configuration change has commit history, can be reviewed, and allows selecting versions again. A minimal Config Server can be declared as follows:
 
 ```java
 @SpringBootApplication
@@ -161,7 +161,7 @@ public class ConfigServerApplication {
 }
 ```
 
-Khai báo repository trong `application.yml` của Config Server:
+Declare the repository in Config Server's `application.yml`:
 
 ```yaml
 server:
@@ -179,22 +179,22 @@ spring:
           clone-on-start: true
 ```
 
-Các thuộc tính có vai trò như sau:
+The properties serve the following roles:
 
-- `uri` chỉ đến repository Git chứa file cấu hình.
-- `default-label` xác định label dùng khi yêu cầu không cung cấp label riêng. Khai báo tường minh giúp tránh phụ thuộc vào tên nhánh mặc định hoặc khác biệt giữa các phiên bản.
-- `search-paths` chỉ định các thư mục cần tìm bên trong repository. Placeholder `{application}` cho phép tổ chức cấu hình theo từng ứng dụng.
-- `clone-on-start` yêu cầu Config Server clone repository khi khởi động để lỗi truy cập Git được phát hiện sớm hơn.
+- `uri` points to the Git repository containing configuration files.
+- `default-label` specifies the label used when a request does not provide its own label. Explicit declaration avoids relying on default branch names or differences across versions.
+- `search-paths` specifies directories to search inside the repository. The `{application}` placeholder enables organizing configuration per application.
+- `clone-on-start` instructs Config Server to clone the repository on startup so Git access errors are detected earlier.
 
-Config Server có thể clone repository về thư mục làm việc cục bộ rồi cập nhật dữ liệu theo cấu hình vận hành. Tài khoản truy cập Git cần quyền đọc tối thiểu. Với repository riêng tư, thông tin xác thực phải được cung cấp qua cơ chế bảo mật của môi trường triển khai; không ghi token hoặc mật khẩu trực tiếp vào file cấu hình được commit.
+Config Server can clone the repository to a local working directory and update data according to operational configuration. The Git access account needs least-privilege read permissions. For private repositories, credentials must be supplied via the deployment environment's security mechanism; never write tokens or passwords directly into committed configuration files.
 
-`version` trong phản hồi Environment giúp liên hệ kết quả cấu hình với commit Git cụ thể. Khi cần triển khai có thể tái lập, hãy lưu lại label và commit ID được dùng trong lần triển khai đó. Branch có thể di chuyển khi có commit mới, trong khi tag hoặc commit ID cố định giúp nhận diện phiên bản chính xác hơn.
+`version` in the Environment response helps link configuration output to a specific Git commit. When reproducible deployments are required, record the label and commit ID used in that deployment. Branches can move as new commits arrive, whereas fixed tags or commit IDs identify versions more accurately.
 
-## 6. Native và Composite EnvironmentRepository
+## 6. Native and Composite EnvironmentRepository
 
 ### Native repository
 
-Native repository đọc file từ filesystem hoặc classpath. Cách này hữu ích khi phát triển, chạy thử Config Server hoặc khi nền tảng triển khai đã cung cấp file cấu hình ở một đường dẫn được kiểm soát.
+The Native repository reads files from the filesystem or classpath. This is useful during development, testing Config Server, or when the deployment platform already provides configuration files at a controlled path.
 
 ```yaml
 spring:
@@ -208,13 +208,13 @@ spring:
             - file:./config-repo
 ```
 
-Profile `native` kích hoạt backend filesystem. `search-locations` chỉ định nơi tìm file cấu hình. Đường dẫn `file:` làm rõ rằng cấu hình đến từ filesystem; cần bảo đảm tiến trình Config Server có quyền đọc đúng thư mục khi chạy trong container hoặc trên máy chủ.
+The `native` profile activates the filesystem backend. `search-locations` specifies where to look for configuration files. The `file:` path clarifies that configuration comes from the filesystem; ensure the Config Server process has read access to the correct directory when running in containers or on servers.
 
-Native repository phù hợp với một số cách triển khai nhưng không tự cung cấp lịch sử thay đổi, review và khả năng chọn commit như Git. Nếu dùng filesystem làm nguồn chính, tổ chức cần có quy trình riêng để quản lý phiên bản và phân phối file nhất quán.
+The Native repository fits certain deployments but does not inherently provide change history, reviews, or commit selection like Git. If using the filesystem as the primary source, the organization needs its own process to manage versions and distribute files consistently.
 
 ### Composite repository
 
-Composite repository kết hợp nhiều `EnvironmentRepository` thành một kết quả Environment. Ví dụ, tổ chức có thể lấy cấu hình chung từ Git và bổ sung cấu hình của một nhóm ứng dụng từ repository khác.
+A Composite repository combines multiple `EnvironmentRepository` backends into a single Environment result. For example, an organization can pull shared configuration from Git and supplement an application group's configuration from another repository.
 
 ```yaml
 spring:
@@ -230,67 +230,67 @@ spring:
             default-label: main
 ```
 
-Thứ tự khai báo repository trong composite ảnh hưởng đến độ ưu tiên khi nhiều nguồn cung cấp cùng một khóa. Theo quy tắc composite, repository đứng trước có mức ưu tiên cao hơn repository đứng sau. Cần thiết kế thứ tự này có chủ đích và kiểm tra phản hồi Environment để chắc chắn giá trị mong muốn thắng khi có khóa trùng nhau.
+The declaration order of repositories in a composite affects precedence when multiple sources provide the same key. Under composite rules, an earlier repository has higher precedence than a later repository. Design this order deliberately and inspect the Environment response to confirm the intended value wins when keys overlap.
 
-Các repository thành phần cũng cần có cách xử lý lỗi rõ ràng. Nếu một nguồn bắt buộc không truy cập được, Config Server cần biểu hiện lỗi để người vận hành nhận ra cấu hình trả về có thể chưa đầy đủ. Không nên xem một phản hồi thiếu property source là thành công nếu hệ thống yêu cầu mọi nguồn đều sẵn sàng.
+Component repositories also need clear error handling. If a required source is unreachable, Config Server must surface an error so operators notice that the returned configuration may be incomplete. Do not treat a response missing property sources as successful if the system requires all sources to be available.
 
-## 7. Đọc và kiểm tra Environment trả về
+## 7. Reading and Inspecting the Returned Environment
 
-Khi Config Server đã chạy ở cổng `8888`, có thể gửi yêu cầu bằng `curl`:
+Once Config Server is running on port `8888`, you can send a request with `curl`:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/main
 ```
 
-Khi đọc phản hồi, hãy kiểm tra lần lượt:
+When reading the response, check sequentially:
 
-1. `name` có đúng tên ứng dụng mà client đang sử dụng không.
-2. `profiles` có chứa profile cần thiết không.
-3. `label` có đúng branch, tag hoặc commit được triển khai không.
-4. `version` có khớp với phiên bản nguồn cấu hình mong đợi không.
-5. `propertySources` có chứa những file dự kiến không, và thứ tự của chúng có đúng chính sách ưu tiên không.
-6. Các khóa quan trọng có giá trị đúng trong nguồn có độ ưu tiên cao nhất không.
+1. Does `name` match the application name the client is using?
+2. Does `profiles` contain the required profiles?
+3. Does `label` match the deployed branch, tag, or commit?
+4. Does `version` match the expected configuration source version?
+5. Does `propertySources` contain the expected files, and is their order aligned with the precedence policy?
+6. Do critical keys have the right values in the highest-precedence source?
 
-Ví dụ, nếu `app.timeout` có giá trị khác dự kiến, hãy tìm khóa này trong từng `propertySources`, ghi lại tên nguồn và xác định nguồn nào đứng trước. Việc này thường cho biết vấn đề nằm ở file profile, file dùng chung, thứ tự composite hay label được yêu cầu.
+For example, if `app.timeout` has an unexpected value, search for this key across each item in `propertySources`, note the source name, and determine which source appears first. This usually reveals whether the issue lies in a profile file, a shared file, composite ordering, or the requested label.
 
-Một số tình huống thường gặp:
+Some common situations:
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 |---|---|
-| Không có property source mong đợi | Sai `application`, profile, label hoặc `search-paths`; file chưa có trong phiên bản Git đang được chọn. |
-| Giá trị bị ghi đè | Nhiều nguồn có cùng khóa; kiểm tra thứ tự property source và thứ tự repository trong composite. |
-| Cấu hình khác giữa hai lần yêu cầu | Label là branch đang thay đổi, repository vừa được cập nhật hoặc các instance Config Server đang dùng trạng thái backend khác nhau. |
-| Không truy cập được repository | URI, quyền đọc, thông tin xác thực, chứng chỉ TLS hoặc kết nối mạng có vấn đề. |
-| Environment không chứa metadata phiên bản như mong đợi | Backend có thể không cung cấp `version` hoặc `state`; kiểm tra khả năng hỗ trợ của repository đang dùng. |
+| Expected property source missing | Incorrect `application`, profile, label, or `search-paths`; file not present in the selected Git version. |
+| Value overridden | Multiple sources contain the same key; check property source order and repository order in composite. |
+| Configuration differs between two requests | Label is a changing branch, repository was recently updated, or Config Server instances have different backend states. |
+| Cannot access repository | Issue with URI, read permissions, credentials, TLS certificates, or network connectivity. |
+| Environment lacks expected version metadata | Backend may not provide `version` or `state`; check what the active repository supports. |
 
-## 8. Tổ chức và vận hành repository an toàn
+## 8. Securing and Operating Repositories Safely
 
-Config Server có thể trả về nhiều loại cấu hình nhạy cảm, vì vậy endpoint Environment phải được bảo vệ như một API nội bộ quan trọng. Hãy bật xác thực và phân quyền phù hợp, dùng TLS khi truyền dữ liệu, giới hạn mạng có thể truy cập server và cấp quyền đọc tối thiểu cho tài khoản Git hoặc backend.
+Config Server can return many kinds of sensitive configuration, so the Environment endpoint must be protected like a critical internal API. Enable appropriate authentication and authorization, use TLS in transit, restrict network access to the server, and grant least-privilege read access to Git or backend accounts.
 
-Không commit mật khẩu, access token, private key hoặc bí mật dùng chung ở dạng rõ vào repository cấu hình. Dùng secret manager hoặc cơ chế cung cấp bí mật của nền tảng triển khai. Nếu tổ chức sử dụng cơ chế mã hóa thuộc Spring Cloud Config, cần bảo vệ khóa mã hóa, giới hạn quyền gọi các endpoint mã hóa/giải mã và tránh để bí mật xuất hiện trong log.
+Never commit plaintext passwords, access tokens, private keys, or shared secrets to the configuration repository. Use a secret manager or the deployment platform's secret provisioning mechanism. If the organization uses Spring Cloud Config encryption, protect encryption keys, restrict access to encrypt/decrypt endpoints, and avoid letting secrets appear in logs.
 
-Repository cấu hình nên có quy trình thay đổi tương tự mã nguồn ứng dụng: review, kiểm tra, phê duyệt và lưu lịch sử. Đối với thay đổi quan trọng, hãy dùng tag hoặc commit cố định để có thể truy vết bộ cấu hình đã được triển khai. Việc cập nhật Git làm thay đổi dữ liệu mà Config Server có thể đọc; nó không tự động bảo đảm mọi client đang chạy đã nhận cấu hình mới. Client vẫn cần quy trình lấy lại cấu hình và refresh phù hợp.
+The configuration repository should follow a change workflow similar to application source code: review, validation, approval, and history retention. For critical changes, use fixed tags or commits to trace the deployed configuration set. Updating Git changes the data Config Server can read; it does not automatically ensure every running client has received the new configuration. Clients still require an appropriate configuration reload and refresh workflow.
 
-## 9. Phân biệt Environment phía server và Environment phía client
+## 9. Distinguishing Server-Side Environment from Client-Side Environment
 
-Hai khái niệm có tên giống nhau nhưng phục vụ hai giai đoạn khác nhau:
+Two concepts share the same name but serve two different stages:
 
-| Khía cạnh | Environment phía Config Server | Environment phía Spring Boot Client |
+| Aspect | Config Server-Side Environment | Spring Boot Client-Side Environment |
 |---|---|---|
-| Vai trò | Mô tả kết quả truy xuất từ repository cho một yêu cầu. | Tập hợp các property source mà ứng dụng sử dụng khi chạy. |
-| Nguồn dữ liệu | Git, filesystem hoặc composite repository. | Cấu hình từ xa cùng file cục bộ, biến môi trường, JVM properties và các nguồn khác. |
-| Nội dung | Metadata yêu cầu và danh sách property source server tìm được. | Các property source đã được tích hợp vào ngữ cảnh cấu hình của ứng dụng. |
-| Phạm vi | Một yêu cầu application/profile/label. | Một tiến trình Spring Boot cụ thể. |
-| Mục tiêu kiểm tra | Server tìm đúng file và trả đúng thứ tự nguồn. | Client chọn đúng giá trị cuối cùng sau khi áp dụng thứ tự ưu tiên của nó. |
+| Role | Describes the repository retrieval result for one request. | The collection of property sources the application uses at runtime. |
+| Data source | Git, filesystem, or composite repository. | Remote configuration along with local files, environment variables, JVM properties, and other sources. |
+| Contents | Request metadata and the list of property sources found by the server. | Property sources integrated into the application's configuration context. |
+| Scope | A single application/profile/label request. | A specific Spring Boot process. |
+| Verification goal | Server finds the right files and returns sources in the right order. | Client selects the right final value after applying its precedence order. |
 
-Do đó, một phản hồi Environment đúng từ server là điều kiện quan trọng nhưng chưa đủ để kết luận ứng dụng đang dùng đúng giá trị. Client còn có thể nhận giá trị từ nguồn có ưu tiên cao hơn hoặc áp dụng chính sách override của Spring Cloud Config. Khi điều tra sự cố, hãy kiểm tra cả phản hồi server lẫn các property source trong ứng dụng client.
+Therefore, a valid Environment response from the server is a necessary condition, not sufficient by itself to conclude the application is using the right value. The client can still pick up values from higher-precedence sources or apply Spring Cloud Config override policies. When troubleshooting incidents, inspect both the server response and the property sources inside the client application.
 
-## 10. Tổng kết
+## 10. Summary
 
-- `EnvironmentRepository` nhận application, profile và label để truy xuất cấu hình từ backend.
-- `Environment` là kết quả chuẩn hóa gồm metadata như `name`, `profiles`, `label`, `version`, `state` và danh sách `propertySources`.
-- Mỗi `PropertySource` có tên nguồn và map khóa/giá trị; thứ tự nguồn quyết định ưu tiên khi khóa trùng nhau.
-- Git phù hợp với quản lý cấu hình có lịch sử và phiên bản; Native đọc file từ filesystem/classpath; Composite kết hợp nhiều repository theo thứ tự ưu tiên.
-- Application, profile và label cần được xác định nhất quán giữa client, Config Server và repository.
-- Phản hồi Environment giúp truy vết cấu hình phía server; cần kiểm tra thêm Environment phía client để xác định giá trị ứng dụng thực sự sử dụng.
-- Bảo vệ endpoint, backend credentials và bí mật cấu hình; quản trị thay đổi bằng review, phiên bản và quy trình refresh rõ ràng.
+- `EnvironmentRepository` takes application, profile, and label to retrieve configuration from a backend.
+- `Environment` is the standardized result containing metadata such as `name`, `profiles`, `label`, `version`, `state`, and a list of `propertySources`.
+- Each `PropertySource` has a source name and a key/value map; source ordering determines precedence when keys overlap.
+- Git suits versioned configuration with history; Native reads files from filesystem/classpath; Composite combines multiple repositories in precedence order.
+- Application, profile, and label must be defined consistently across client, Config Server, and repository.
+- The Environment response traces server-side configuration; client-side Environment must also be inspected to verify the value the application actually uses.
+- Protect endpoints, backend credentials, and configuration secrets; govern changes with reviews, versioning, and clear refresh procedures.

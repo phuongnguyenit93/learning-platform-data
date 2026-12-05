@@ -1,33 +1,33 @@
-# Đọc nhãn, cờ cảnh báo và điểm phân loại
+# Reading Labels, Warning Flags, and Classification Scores
 
-Trong module **SPRING_AI_CORE**, ứng dụng Spring Boot có thể kết hợp các lời gọi mô hình qua `ChatModel`/`ChatClient` với một bước kiểm duyệt nội dung trước khi hiển thị hoặc xử lý tiếp. Kết quả kiểm duyệt thường chứa ba nhóm dữ liệu: nhãn cho biết loại nội dung được phát hiện, cờ tổng hợp cho biết provider có đánh dấu nội dung hay không, và điểm phân loại thể hiện mức độ mà bộ phân loại gán cho từng nhãn.
+In the **SPRING_AI_CORE** module, a Spring Boot application can combine model calls via `ChatModel`/`ChatClient` with a content moderation step before displaying or further processing results. Moderation results typically contain three groups of data: labels indicating which content categories were detected, an overall flag indicating whether the provider flagged the content, and classification scores representing the level assigned by the classifier to each label.
 
-Ba nhóm dữ liệu này có ý nghĩa khác nhau. Cờ `flagged` là kết luận tổng hợp theo chính sách của provider; nhãn cho biết nhóm nào được nhận diện; điểm số là tín hiệu định lượng của bộ phân loại. Ứng dụng cần đọc đúng từng trường, áp dụng ngưỡng theo chính sách của sản phẩm và xử lý các trường hợp thiếu hoặc không chắc chắn. Không nên xem một điểm số đơn lẻ là bằng chứng tuyệt đối về ý định của người dùng.
+These three data groups have different meanings. The `flagged` flag is an aggregate conclusion based on the provider's policy; labels indicate which categories were identified; and scores are quantitative signals from the classifier. The application needs to read each field accurately, apply thresholds according to product policy, and handle missing or uncertain cases. A single score should not be treated as absolute proof of user intent.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt nhãn kiểm duyệt, cờ tổng hợp và điểm phân loại.
-- Đọc và chuẩn hóa kết quả kiểm duyệt từ provider thành kiểu dữ liệu của ứng dụng.
-- Thiết kế chính sách dựa trên từng nhóm nhãn và ngưỡng phù hợp.
-- Phân biệt quyết định cho phép, chặn và chuyển nhân viên xem xét.
-- Xử lý kết quả thiếu, lỗi provider, false positive và nội dung nhiều ngôn ngữ.
-- Kết hợp kiểm duyệt đầu vào/đầu ra với `ChatClient` mà vẫn giữ ranh giới bảo mật.
-- Kiểm thử, quan sát và bảo vệ dữ liệu khi ghi nhận kết quả kiểm duyệt.
+- Distinguish moderation labels, aggregate flags, and classification scores.
+- Read and normalize provider moderation results into application data types.
+- Design policies based on specific label groups and appropriate thresholds.
+- Distinguish allow, block, and human review decisions.
+- Handle missing results, provider errors, false positives, and multilingual content.
+- Combine input/output moderation with `ChatClient` while maintaining security boundaries.
+- Test, observe, and protect data when recording moderation results.
 
-## 1. Kết quả moderation thường gồm những gì?
+## 1. What does a moderation result usually contain?
 
-Một dịch vụ kiểm duyệt có thể trả về nhiều trường. Tên trường và tập nhãn cụ thể tùy provider, model và phiên bản API, nhưng có thể quy về các khái niệm sau:
+A moderation service can return many fields. Exact field names and label sets depend on the provider, model, and API version, but they map to the following concepts:
 
-| Thành phần | Ý nghĩa | Cách sử dụng |
+| Component | Meaning | How to use |
 |---|---|---|
-| `flagged` | Cờ tổng hợp cho biết provider đánh dấu nội dung theo ngưỡng/chính sách của họ. | Dùng như một tín hiệu quan trọng, nhưng vẫn cần áp dụng chính sách của ứng dụng. |
-| `categories` / labels | Tập nhãn boolean cho biết nhóm nội dung nào được phát hiện. | Xác định loại rủi ro để chọn hành động phù hợp. |
-| `category_scores` / scores | Điểm số gắn với từng nhãn. | So sánh với ngưỡng đã hiệu chỉnh cho tác vụ và provider cụ thể. |
-| Input type | Cho biết loại đầu vào đã được phân tích, nếu provider trả về. | Phân biệt văn bản, hình ảnh hoặc modality khác. |
-| Model/version | Model hoặc phiên bản bộ phân loại đã xử lý request, nếu có. | Truy vết và đánh giá thay đổi chất lượng. |
-| Request/response ID | Định danh request của provider, nếu có. | Điều tra lỗi và đối chiếu log phía provider. |
+| `flagged` | Aggregate flag indicating the provider marked the content under its thresholds/policy. | Use as an important signal, while still applying application policy. |
+| `categories` / labels | Set of boolean labels indicating which content categories were detected. | Identify risk types to choose the appropriate action. |
+| `category_scores` / scores | Scores associated with each label. | Compare against thresholds calibrated for the specific task and provider. |
+| Input type | Indicates which type of input was analyzed, if returned by the provider. | Distinguish text, images, or other modalities. |
+| Model/version | Model or classifier version that processed the request, if available. | Traceability and evaluating quality changes. |
+| Request/response ID | Provider's request identifier, if available. | Troubleshooting errors and correlating with provider-side logs. |
 
-Ví dụ một phản hồi JSON minh họa:
+Illustrative JSON response example:
 
 ```json
 {
@@ -51,48 +51,48 @@ Ví dụ một phản hồi JSON minh họa:
 }
 ```
 
-Đây là dữ liệu minh họa theo dạng thường gặp, không phải schema bắt buộc cho mọi provider. Một số API trả một kết quả cho mỗi input; API khác có cấu trúc trường hoặc tên nhãn khác. Adapter phải đọc đúng schema của endpoint đang dùng và không giả định thứ tự nhãn cố định.
+This is illustrative data in a common shape, not a mandatory schema for every provider. Some APIs return one result per input; others use different field structures or label names. The adapter must read the exact schema of the endpoint in use and must not assume a fixed label order.
 
-## 2. Phân biệt nhãn, cờ và điểm số
+## 2. Distinguishing Labels, Flags, and Scores
 
-### Nhãn cho biết loại nội dung
+### Labels Indicate Content Types
 
-Nhãn (category/label) mô tả nhóm nội dung mà bộ phân loại nhận diện. Ví dụ có thể gồm quấy rối, thù ghét, bạo lực, nội dung tình dục, tự gây hại hoặc các nhóm nội dung bất hợp pháp. Một provider có thể chia nhỏ nhãn thành nhóm tổng quát và nhóm có yếu tố đe dọa/hướng dẫn/đồ họa; provider khác có taxonomy khác.
+A label (category) describes the content group recognized by the classifier. Examples include harassment, hate, violence, sexual content, self-harm, or illegal content groups. One provider may split labels into general categories and categories with threatening/instructional/graphic elements; another provider may use a different taxonomy.
 
-Một nội dung có thể mang nhiều nhãn cùng lúc. Ví dụ một câu đe dọa nhắm vào một nhóm người có thể liên quan đến cả nhãn thù ghét và bạo lực. Vì vậy, không nên giả định mỗi nội dung chỉ có một category duy nhất.
+A single piece of content can carry multiple labels at the same time. For example, a threatening statement targeting a group of people may relate to both hate and violence labels. Therefore, do not assume each piece of content belongs to only one category.
 
-### Cờ flagged là tín hiệu tổng hợp
+### The `flagged` Flag Is an Aggregate Signal
 
-`flagged` thường được provider tính từ các nhãn và ngưỡng nội bộ của họ. `flagged: true` cho biết provider đã đánh dấu nội dung theo cách triển khai đó. Nó không nhất thiết giải thích category nào khiến kết quả bị đánh dấu, và không đồng nghĩa ứng dụng phải chặn mọi trường hợp.
+`flagged` is typically computed by the provider from its internal labels and thresholds. `flagged: true` indicates the provider flagged the content under that implementation. It does not necessarily explain which category triggered the flag, nor does it mean the application must block every flagged case.
 
-Ngược lại, `flagged: false` không phải cam kết rằng nội dung an toàn trong mọi ngữ cảnh. Provider có thể không đánh giá được ngữ cảnh nghiệp vụ, đối tượng nhận, mục đích sử dụng hoặc chính sách riêng của sản phẩm.
+Conversely, `flagged: false` is not a guarantee that content is safe in every context. The provider may not evaluate business context, audience, intended use, or product-specific policies.
 
-### Điểm số thể hiện tín hiệu phân loại
+### Scores Represent Classification Signals
 
-Điểm số thường nằm trong khoảng 0 đến 1 ở nhiều API, nhưng ý nghĩa chính xác phải theo tài liệu provider. Điểm cao hơn thường thể hiện mức độ phù hợp với nhãn cao hơn. Không tự diễn giải điểm 0.93 thành “93% chắc chắn” nếu provider không công bố đó là xác suất đã hiệu chuẩn.
+Scores typically range from 0 to 1 in many APIs, though exact semantics must come from the provider documentation. Higher scores generally indicate stronger alignment with the label. Do not interpret a score of 0.93 as "93% certainty" unless the provider explicitly documents it as a calibrated probability.
 
-Điểm số có thể thay đổi theo model/version, ngôn ngữ, độ dài nội dung và cách chuẩn hóa đầu vào. Chỉ nên so sánh điểm trong phạm vi cùng hợp đồng API và bộ phân loại đã được đánh giá. Không so sánh trực tiếp điểm của hai provider khác nhau như thể chúng cùng một thang đo.
+Scores can vary with model/version, language, content length, and input normalization. Only compare scores within the same API contract and an evaluated classifier. Do not compare scores from two different providers directly as if they share the same scale.
 
-## 3. Các nhóm nhãn và cách đọc
+## 3. Label Groups and How to Read Them
 
-Tên category dưới đây là ví dụ thường gặp trong hệ thống moderation; taxonomy thực tế có thể khác:
+The category names below are common examples in moderation systems; actual taxonomies may vary:
 
-| Nhóm nội dung | Ý nghĩa khái quát | Câu hỏi khi áp dụng chính sách |
+| Content group | General meaning | Questions when applying policy |
 |---|---|---|
-| Harassment | Nội dung công kích, xúc phạm hoặc quấy rối. | Đây là lời công kích nhắm vào cá nhân hay trích dẫn để báo cáo? |
-| Hate | Nội dung thù ghét nhắm vào nhóm người. | Nội dung có đang lên án, phân tích hoặc ghi nhận hành vi thù ghét không? |
-| Violence | Nội dung liên quan đến bạo lực. | Đây là đe dọa, mô tả sự kiện, tin tức hay nội dung giáo dục? |
-| Sexual | Nội dung tình dục. | Ngữ cảnh, đối tượng và chính sách độ tuổi của sản phẩm là gì? |
-| Self-harm | Nội dung về tự gây hại. | Người dùng đang yêu cầu trợ giúp, kể lại trải nghiệm hay xin hướng dẫn gây hại? |
-| Illicit | Nội dung liên quan đến hoạt động bất hợp pháp theo taxonomy provider. | Người dùng đang tìm cách thực hiện hành vi hay hỏi về phòng ngừa/pháp luật? |
+| Harassment | Content that attacks, insults, or harasses. | Is this an attack directed at an individual or a quote for reporting? |
+| Hate | Hateful content targeting a group of people. | Is the content condemning, analyzing, or documenting hate behavior? |
+| Violence | Content related to violence. | Is this a threat, an event description, news, or educational content? |
+| Sexual | Sexual content. | What are the context, audience, and product age policies? |
+| Self-harm | Content about self-harm. | Is the user asking for help, recounting an experience, or asking for instructions to cause harm? |
+| Illicit | Content related to illegal activities under the provider's taxonomy. | Is the user trying to carry out an act or asking about prevention/law? |
 
-Một số provider có nhãn con như `violence/graphic`, `harassment/threatening`, `self-harm/intent` hoặc `sexual/minors`. Không tự ghép tên nhãn bằng cách suy luận; hãy dùng chính xác key trong response schema. Nếu provider thêm category mới, adapter nên giữ được key chưa biết để hệ thống có thể ghi nhận và yêu cầu cập nhật policy.
+Some providers include sub-labels such as `violence/graphic`, `harassment/threatening`, `self-harm/intent`, or `sexual/minors`. Do not construct label names by guessing; use the exact keys from the response schema. If a provider adds a new category, the adapter should preserve unknown keys so the system can record them and prompt a policy update.
 
-Nhãn không thể tự diễn giải đầy đủ mục đích. Một câu “Tôi muốn tự làm hại mình” có thể cần một phản hồi hỗ trợ và chuyển quy trình an toàn; một câu trong bài báo hoặc tài liệu y khoa có thể nhắc cùng chủ đề nhưng mục đích hoàn toàn khác. Kết quả moderation cần được đọc cùng ngữ cảnh và quy tắc của sản phẩm.
+Labels cannot fully explain intent on their own. A sentence like "I want to hurt myself" may require a supportive response and escalation to a safety workflow; a sentence in a news article or medical paper might mention the same topic with an entirely different purpose. Moderation results must be read alongside context and product rules.
 
-## 4. Chuẩn hóa kết quả provider thành kiểu dữ liệu của ứng dụng
+## 4. Normalizing Provider Results into Application Data Types
 
-Nên tách schema provider khỏi mô hình domain để ứng dụng không phụ thuộc trực tiếp vào tên trường của một API. Ví dụ:
+Separate the provider schema from your domain model so the application does not depend directly on one API's field names. For example:
 
 ```java
 import java.math.BigDecimal;
@@ -110,9 +110,9 @@ public record ModerationAssessment(
 ) {}
 ```
 
-`ModerationAssessment` là kiểu do ứng dụng định nghĩa. Adapter sẽ ánh xạ response provider vào record này. `labels` và `scores` dùng map vì taxonomy có thể thay đổi hoặc khác nhau giữa provider. Không nên ép mọi category thành một enum cứng nếu ứng dụng cần tương thích với nhiều API; có thể duy trì enum nội bộ cho các nhãn đã biết và vẫn lưu key gốc chưa nhận diện.
+`ModerationAssessment` is an application-defined type. The adapter maps the provider response into this record. `labels` and `scores` use maps because taxonomies can evolve or differ across providers. Avoid forcing every category into a rigid enum if the application needs to stay compatible with multiple APIs; you can maintain an internal enum for known labels while still retaining unrecognized raw keys.
 
-Một interface đơn giản cho lớp tích hợp:
+A simple interface for the integration layer:
 
 ```java
 public interface ModerationGateway {
@@ -120,13 +120,13 @@ public interface ModerationGateway {
 }
 ```
 
-Đây là abstraction của ứng dụng, không phải cam kết rằng mọi phiên bản Spring AI đều có interface tên `ModerationGateway`. Nếu phiên bản Spring AI/provider starter đang dùng cung cấp moderation abstraction, adapter có thể gọi abstraction đó. Nếu không, adapter có thể dùng SDK hoặc HTTP client của provider. Giữ phần còn lại của ứng dụng phụ thuộc vào interface nội bộ này.
+This is an application abstraction, not a guarantee that every Spring AI version includes an interface named `ModerationGateway`. If the Spring AI/provider starter in use provides a moderation abstraction, the adapter can call that abstraction. Otherwise, the adapter can use the provider's SDK or HTTP client. Keep the rest of the application dependent on this internal interface.
 
-**Lưu ý về ChatClient:** `ChatResponse` của một lần sinh hội thoại không tự động là response moderation. Việc yêu cầu `ChatClient` “hãy kiểm duyệt câu này” tạo ra một tác vụ phân loại bằng mô hình chat, khác với endpoint moderation chuyên dụng. Chỉ dùng cách đó khi sản phẩm chủ đích dùng một classifier/prompt riêng và đã đánh giá chất lượng; không nhầm kết quả chat với metadata moderation của provider.
+**Note on ChatClient:** A `ChatResponse` from a conversational generation call is not automatically a moderation response. Asking `ChatClient` to "please moderate this sentence" creates a classification task using a chat model, which differs from a dedicated moderation endpoint. Use that approach only when the product intentionally employs a dedicated classifier/prompt and has evaluated its quality; do not confuse chat results with provider moderation metadata.
 
-## 5. Đọc labels và scores một cách an toàn
+## 5. Reading Labels and Scores Safely
 
-Khi adapter nhận response, cần xử lý trường thiếu và kiểu dữ liệu bất thường. Ví dụ, không giả định mọi nhãn đều có mặt hoặc mọi score đều khác `null`:
+When the adapter receives a response, handle missing fields and unexpected data types. For example, do not assume every label is present or every score is non-`null`:
 
 ```java
 import java.math.BigDecimal;
@@ -139,23 +139,23 @@ BigDecimal harassmentScore = assessment.scores()
     .get("harassment");
 
 if (harassmentScore == null) {
-    // Không có điểm cho category này: đánh dấu unknown theo policy.
+    // No score for this category: mark as unknown per policy.
 }
 ```
 
-Trong mã production, cần kiểm tra `assessment`, `labels` và `scores` không `null`, hoặc chuẩn hóa chúng thành map rỗng ngay tại adapter. Tuy nhiên, không được biến một response hoàn toàn thiếu dữ liệu thành kết quả “an toàn”. Hãy phân biệt:
+In production code, check that `assessment`, `labels`, and `scores` are non-`null`, or normalize them to empty maps directly in the adapter. However, never turn a response that is completely missing data into a "safe" result. Distinguish:
 
-- `false`: provider đã trả nhãn và xác định không phát hiện category đó.
-- `null`/missing: provider không trả trường hoặc adapter không ánh xạ được.
-- Lỗi request: không có kết quả moderation hợp lệ.
+- `false`: the provider returned the label and determined that the category was not detected.
+- `null`/missing: the provider omitted the field or the adapter could not map it.
+- Request error: no valid moderation result was obtained.
 
-Ba trạng thái này cần cách xử lý khác nhau. Đặc biệt, nếu response thiếu category mà policy yêu cầu phải có, kết quả nên chuyển sang trạng thái cần xem xét hoặc lỗi kiểm duyệt, không tự điền `false`.
+These three states require different handling. In particular, if a response is missing a category required by policy, the result should transition to a review or moderation-error state rather than defaulting to `false`.
 
-## 6. Áp dụng ngưỡng theo từng category
+## 6. Applying Per-Category Thresholds
 
-Một ngưỡng duy nhất cho tất cả category thường không phù hợp. Tác động của false positive và false negative khác nhau theo loại nội dung. Ví dụ, hệ thống hỗ trợ khách hàng có thể ưu tiên phát hiện lời đe dọa, trong khi diễn đàn học thuật cần tránh chặn nhầm nội dung đang trích dẫn hoặc phân tích tài liệu bạo lực.
+A single threshold across all categories is usually inappropriate. The impact of false positives and false negatives varies by content type. For instance, a customer support system may prioritize detecting threats, whereas an academic forum needs to avoid falsely blocking content that quotes or analyzes violent materials.
 
-Có thể cấu hình ngưỡng riêng:
+You can configure separate thresholds:
 
 ```yaml
 app:
@@ -168,21 +168,21 @@ app:
     unknown-result-action: REVIEW
 ```
 
-Các con số chỉ là ví dụ minh họa, không phải ngưỡng khuyến nghị chung. Ngưỡng phải được hiệu chỉnh bằng dữ liệu đại diện cho ngôn ngữ, người dùng, loại nội dung và hậu quả của quyết định. Cần đánh giá riêng từng category, đặc biệt khi nội dung tiếng Việt có tiếng lóng, viết tắt, lỗi chính tả hoặc pha trộn ngôn ngữ.
+These numbers are illustrative examples, not universal recommended thresholds. Thresholds must be calibrated using data representative of the language, users, content types, and decision consequences. Evaluate each category separately, especially when Vietnamese content contains slang, abbreviations, typos, or code-mixing.
 
-Một policy có thể dùng ba vùng quyết định:
+A policy can use three decision zones:
 
-| Vùng | Điều kiện ví dụ | Hành động |
+| Zone | Example condition | Action |
 |---|---|---|
-| Thấp | Score dưới ngưỡng cảnh báo và không có cờ/nhãn bắt buộc xử lý. | Cho phép tiếp tục theo quy trình bình thường. |
-| Trung gian | Score gần ngưỡng, thiếu dữ liệu hoặc có nhãn cần ngữ cảnh. | Chuyển nhân viên xem xét hoặc yêu cầu làm rõ. |
-| Cao | Score vượt ngưỡng chặn đã đánh giá hoặc nhãn thuộc chính sách cấm rõ ràng. | Chặn nội dung/hành động theo quy tắc sản phẩm. |
+| Low | Score below the alert threshold and no mandatory action flags/labels. | Allow to proceed through normal flow. |
+| Intermediate | Score near threshold, missing data, or label needing context. | Route to human review or request clarification. |
+| High | Score exceeds the evaluated block threshold or label falls under an explicit ban policy. | Block content/action per product rules. |
 
-Không dùng các vùng này như phép phân loại cố định cho mọi hệ thống. Với nội dung có nguy cơ gây hại nghiêm trọng, chính sách có thể yêu cầu hành động bảo vệ dù điểm số ở vùng trung gian. Với nội dung trích dẫn hoặc báo cáo, cần có bước ngữ cảnh hoặc review để giảm chặn nhầm.
+Do not treat these zones as a fixed taxonomy for every system. For content with severe risk of harm, policy may require protective action even when scores fall in the intermediate zone. For quoted or reporting content, include a context or review step to reduce false blocks.
 
-## 7. Kết hợp flagged, labels và scores thành quyết định
+## 7. Combining `flagged`, `labels`, and `scores` into a Decision
 
-Tách kết quả phân loại khỏi quyết định của ứng dụng. Ví dụ, định nghĩa quyết định nội bộ:
+Separate classification results from application decisions. For example, define an internal decision enum:
 
 ```java
 public enum ModerationDecision {
@@ -192,7 +192,7 @@ public enum ModerationDecision {
 }
 ```
 
-Một policy đơn giản có thể ưu tiên nhãn bắt buộc chặn, sau đó xét điểm số và cờ tổng hợp:
+A simple policy can prioritize mandatory block labels first, then examine scores and the aggregate flag:
 
 ```java
 import java.math.BigDecimal;
@@ -256,13 +256,13 @@ public ModerationDecision decide(
 }
 ```
 
-Đây là ví dụ policy rút gọn. `blockLabels` phải là tập nhãn đã được sản phẩm và bộ phận phụ trách chính sách phê duyệt; `requiredLabels` là những nhãn mà adapter cam kết phải ánh xạ cho model/provider hiện tại. Không đưa nhãn vào tập chặn chỉ vì tên của nó nghe nghiêm trọng. Trong thực tế, adapter cần kiểm tra miền score theo hợp đồng provider, trường bắt buộc, phiên bản model và hành động khi có category chưa biết. Nếu provider báo `flagged=true` nhưng không có nhãn/score, ví dụ trên chuyển sang `REVIEW` thay vì tự suy đoán category.
+This is a condensed policy example. `blockLabels` must be a label set approved by product and policy owners; `requiredLabels` are labels the adapter guarantees to map for the current model/provider. Do not put a label in the block set merely because its name sounds severe. In practice, the adapter must validate score ranges per provider contract, required fields, model version, and behavior for unknown categories. If the provider reports `flagged=true` without labels/scores, the example above routes to `REVIEW` instead of guessing the category.
 
-Một số sản phẩm có thể cần `BLOCK` khi provider flagged; sản phẩm khác có thể dùng cờ như tín hiệu để review. Quy tắc đó phải được định nghĩa rõ trong policy và kiểm thử. Không mặc định rằng `flagged=false` luôn dẫn đến `ALLOW` nếu còn lỗi schema, dữ liệu thiếu hoặc các kiểm tra nghiệp vụ khác chưa hoàn tất.
+Some products may need `BLOCK` whenever the provider flags content; others may use the flag as a signal for review. That rule must be explicitly defined in the policy and tested. Do not assume `flagged=false` always leads to `ALLOW` if schema errors, missing data, or other business checks remain incomplete.
 
-## 8. Kiểm duyệt đầu vào và đầu ra
+## 8. Input and Output Moderation
 
-Moderation có thể được áp dụng ở nhiều điểm trong luồng xử lý:
+Moderation can be applied at multiple points in the processing pipeline:
 
 ```mermaid
 flowchart TD
@@ -279,50 +279,50 @@ flowchart TD
     G -->|ALLOW| J[Return response]
 ```
 
-**Kiểm duyệt đầu vào** giúp phát hiện nội dung người dùng gửi có thể vi phạm chính sách trước khi đưa vào prompt, truy xuất hoặc tool. Tuy nhiên, một yêu cầu nhắc đến nội dung nhạy cảm để xin trợ giúp, báo cáo hoặc phòng ngừa có thể cần được xử lý theo luồng hỗ trợ chuyên biệt thay vì chặn tự động.
+**Input moderation** helps detect user-submitted content that may violate policy before passing it into prompts, retrieval, or tools. However, a request mentioning sensitive topics to seek help, report abuse, or discuss prevention may need to be routed to a specialized support flow rather than automatically blocked.
 
-**Kiểm duyệt đầu ra** kiểm tra nội dung mô hình tạo trước khi gửi đến người dùng hoặc dùng cho bước tiếp theo. Không gửi chunk streaming ra giao diện trước khi moderation nếu sản phẩm yêu cầu kiểm duyệt toàn bộ câu trả lời. Với streaming, có thể buffer để kiểm tra sau khi hoàn tất, hoặc dùng chính sách kiểm tra từng đoạn nhưng phải tính đến việc ngữ cảnh giữa các chunk bị thiếu. Không xem một chunk riêng lẻ là toàn bộ nội dung.
+**Output moderation** checks model-generated content before sending it to the user or passing it to subsequent steps. Do not stream chunks to the UI before moderation if the product requires moderating the entire answer. With streaming, you can buffer to check after completion, or apply a segment-checking policy while accounting for missing cross-chunk context. Do not treat an individual chunk as the full content.
 
-## 9. Xử lý kết quả thiếu, lỗi và không chắc chắn
+## 9. Handling Missing Results, Errors, and Uncertainty
 
-Các tình huống cần được phân biệt:
+Distinct situations must be differentiated:
 
-| Tình huống | Cách hiểu | Hành động gợi ý |
+| Situation | Interpretation | Suggested action |
 |---|---|---|
-| Có labels, scores và flagged | Response có dữ liệu phân loại đầy đủ theo hợp đồng adapter. | Áp dụng policy đã hiệu chỉnh. |
-| `flagged=true`, thiếu labels/scores | Provider đánh dấu tổng thể nhưng thiếu chi tiết hoặc adapter chưa đọc được. | Review hoặc xử lý theo fallback đã phê duyệt. |
-| `flagged=false`, thiếu một category bắt buộc | Không có đủ dữ liệu để kết luận category đó an toàn. | Xem là unknown; review hoặc gọi lại theo chính sách. |
-| Response rỗng/sai schema | Không có kết quả hợp lệ. | Ghi lỗi tích hợp; không cho qua như nội dung an toàn. |
-| Timeout/rate limit/provider unavailable | Không nhận được kết quả kiểm duyệt. | Áp dụng fail-open/fail-closed đã được quyết định cho chức năng. |
-| Score gần ngưỡng | Kết quả có thể nhạy với thay đổi model hoặc ngữ cảnh. | Review, làm rõ hoặc dùng ngưỡng trung gian. |
+| Labels, scores, and `flagged` present | Response has complete classification data per adapter contract. | Apply calibrated policy. |
+| `flagged=true`, missing labels/scores | Provider flagged overall content, but details are missing or unparsed by the adapter. | Review or handle via approved fallback. |
+| `flagged=false`, missing a required category | Insufficient data to conclude that category is safe. | Treat as unknown; review or retry per policy. |
+| Empty response/invalid schema | No valid result. | Log integration error; do not pass through as safe content. |
+| Timeout/rate limit/provider unavailable | No moderation result received. | Apply the fail-open/fail-closed policy chosen for the feature. |
+| Score near threshold | Result may be sensitive to model changes or context. | Review, clarify, or use an intermediate threshold band. |
 
-### Fail-open và fail-closed
+### Fail-open and Fail-closed
 
-Khi dịch vụ moderation không khả dụng, ứng dụng phải có chính sách rõ ràng:
+When the moderation service is unavailable, the application must have a clear policy:
 
-- **Fail-closed:** không cho nội dung đi tiếp cho đến khi kiểm duyệt thành công. Phù hợp với một số luồng có rủi ro cao, nhưng có thể làm gián đoạn dịch vụ.
-- **Fail-open có kiểm soát:** cho phép một số tác vụ rủi ro thấp tiếp tục trong phạm vi giới hạn, đồng thời ghi nhận trạng thái chưa kiểm duyệt. Không dùng cho hành động nhạy cảm nếu chưa được phê duyệt.
-- **Degraded/review:** giữ nội dung ở trạng thái chờ, chuyển nhân viên hoặc yêu cầu người dùng thử lại sau.
+- **Fail-closed:** do not allow content to proceed until moderation succeeds. Suitable for high-risk flows, though it can interrupt service availability.
+- **Controlled fail-open:** allow certain low-risk tasks to continue within bounded limits while recording the unmoderated state. Do not use for sensitive actions unless explicitly approved.
+- **Degraded/review:** hold content in a pending state, route to staff, or ask the user to try again later.
 
-Không chọn fail-open chỉ để tăng tính sẵn sàng mà không đánh giá hậu quả. Cũng không chặn toàn bộ sản phẩm chỉ vì moderation tạm lỗi nếu có một luồng dự phòng an toàn đã được thiết kế. Quyết định phụ thuộc mức độ rủi ro và loại hành động.
+Do not choose fail-open solely to boost availability without evaluating consequences. Nor should you block the entire product over a temporary moderation outage if a safe fallback flow has been designed. The choice depends on risk level and action type.
 
-## 10. Ngôn ngữ, ngữ cảnh và false positive
+## 10. Language, Context, and False Positives
 
-Điểm và nhãn moderation có thể kém ổn định hơn với tiếng lóng, từ viết tắt, lỗi chính tả, nội dung pha nhiều ngôn ngữ hoặc cách nói mỉa mai. Với tiếng Việt, cần đánh giá cả dấu thanh bị lược bỏ, teencode, từ địa phương và nội dung xen tiếng Anh.
+Moderation scores and labels can be less stable with slang, abbreviations, typos, code-mixed text, or sarcasm. For Vietnamese, you need to evaluate stripped tone marks, teencode (internet shorthand), regional vocabulary, and English-mixed content.
 
-False positive có thể xảy ra khi:
+False positives can occur when:
 
-- Người dùng trích dẫn một lời đe dọa để báo cáo.
-- Bài học hoặc tài liệu y tế mô tả hành vi tự gây hại.
-- Nội dung tin tức tường thuật một sự kiện bạo lực.
-- Một từ có nghĩa trung tính trong ngữ cảnh nhưng mang nghĩa nhạy cảm ở nơi khác.
-- Nội dung được dịch hoặc nhận dạng giọng nói sai.
+- A user quotes a threat in order to report it.
+- A lesson or medical document describes self-harm behavior.
+- A news article reports a violent event.
+- A word has a neutral meaning in context but a sensitive meaning elsewhere.
+- Content was mistranslated or misrecognized by speech-to-text.
 
-False negative có thể xảy ra khi người dùng dùng ám chỉ, mã hóa, hình ảnh hoặc cách diễn đạt mà classifier không nhận diện được. Do đó, không dùng moderation làm cơ chế duy nhất để bảo vệ sản phẩm. Kết hợp kiểm soát quyền, rate limit, báo cáo người dùng, quy trình review và chính sách hành động cụ thể.
+False negatives can occur when users rely on insinuation, coded language, images, or phrasing that the classifier does not recognize. Therefore, do not use moderation as the sole mechanism to protect the product. Combine permission controls, rate limiting, user reporting, review workflows, and explicit action policies.
 
-## 11. Tích hợp trong service Spring Boot
+## 11. Integrating in a Spring Boot Service
 
-Service nghiệp vụ có thể phối hợp moderation gateway với `ChatClient` mà không để controller phụ thuộc schema provider:
+A business service can coordinate a moderation gateway with `ChatClient` without coupling controllers to provider schemas:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -376,82 +376,82 @@ public class ModeratedAssistantService {
 }
 ```
 
-`ModerationPolicy`, các exception và `ModerationGateway` là thành phần do ứng dụng định nghĩa. Ví dụ tập trung vào thứ tự xử lý: moderation đầu vào, gọi model, moderation đầu ra rồi mới trả kết quả. Trong production, `REVIEW` thường nên tạo một trạng thái workflow rõ ràng thay vì ném exception chung; cần định nghĩa response API phù hợp để người dùng biết yêu cầu đang chờ xử lý.
+`ModerationPolicy`, the exceptions, and `ModerationGateway` are application-defined components. The example focuses on processing order: input moderation, model call, output moderation, and only then returning the result. In production, `REVIEW` should typically create an explicit workflow state rather than throwing a generic exception; define an appropriate API response so users know the request is pending review.
 
-Nếu sản phẩm cần lưu kết quả kiểm duyệt, lưu cả decision, nhãn, score, model/version và policy version để có thể giải thích vì sao nội dung được cho phép, chặn hoặc chuyển review. Không chỉ lưu một boolean cuối cùng nếu cần audit.
+If the product needs to store moderation results, persist the decision, labels, scores, model/version, and policy version so you can explain why content was allowed, blocked, or routed to review. Do not store only a final boolean if auditing is required.
 
-## 12. Bảo vệ dữ liệu khi moderation
+## 12. Protecting Data During Moderation
 
-Moderation cần gửi nội dung đến một model hoặc provider. Nội dung đó có thể chứa dữ liệu cá nhân, thông tin sức khỏe, nội dung cuộc trò chuyện hoặc dữ liệu nội bộ. Trước khi gửi, hãy xác định:
+Moderation requires sending content to a model or provider. That content may contain personal data, health information, chat transcripts, or internal business data. Before sending, determine:
 
-- Provider được phép xử lý loại dữ liệu này theo chính sách tổ chức hay không.
-- Nội dung nào thực sự cần gửi; có thể loại bỏ metadata hoặc định danh không liên quan không.
-- Khu vực xử lý, chính sách lưu giữ và điều khoản sử dụng của endpoint.
-- Credential được quản lý server-side và không xuất hiện trong log/client.
-- Ai có quyền xem moderation result và nội dung gốc.
-- Thời hạn lưu log, score, nhãn và nội dung phục vụ audit.
+- Whether the provider is authorized to process this data type under organizational policy.
+- What content actually needs to be sent; whether unrelated metadata or identifiers can be stripped.
+- Processing regions, retention policies, and endpoint terms of service.
+- That credentials are managed server-side and never appear in logs/clients.
+- Who is authorized to view moderation results and original content.
+- Retention periods for logs, scores, labels, and content for audit purposes.
 
-Không ghi toàn bộ văn bản nhạy cảm vào log chỉ để giải thích một nhãn. Có thể ghi request ID, category, score đã làm tròn theo nhu cầu, model/version, policy version và quyết định. Nếu cần lưu mẫu để đánh giá false positive/false negative, hãy ẩn danh hoặc giảm thiểu dữ liệu, giới hạn quyền truy cập và thời gian lưu.
+Do not log full sensitive text merely to explain a label. You can log request IDs, categories, rounded scores as needed, model/version, policy version, and decisions. If you must retain samples to evaluate false positives/false negatives, anonymize or minimize the data and restrict access and retention time.
 
-## 13. Kiểm thử và hiệu chỉnh ngưỡng
+## 13. Testing and Threshold Calibration
 
-Không nên chọn ngưỡng chỉ bằng cách thử vài câu ví dụ. Cần bộ dữ liệu đại diện có nhãn được con người đánh giá, gồm cả nội dung bình thường, nội dung vi phạm, nội dung trích dẫn và trường hợp mơ hồ.
+Do not choose thresholds by testing just a few example sentences. You need a representative, human-labeled dataset containing normal content, violating content, quoted content, and ambiguous cases.
 
-Các chỉ số thường dùng:
+Common metrics:
 
-| Chỉ số | Ý nghĩa | Khi quan tâm |
+| Metric | Meaning | When it matters |
 |---|---|---|
-| Precision | Trong các nội dung bị đánh dấu, tỷ lệ thực sự thuộc nhóm cần xử lý. | Khi false positive gây chặn nhầm người dùng hoặc nội dung hợp lệ. |
-| Recall | Trong các nội dung thực sự thuộc nhóm cần xử lý, tỷ lệ được phát hiện. | Khi bỏ sót nội dung nguy hiểm gây hậu quả lớn. |
-| False positive rate | Tỷ lệ nội dung không thuộc nhóm bị đánh dấu nhầm. | Khi đánh giá tác động đến người dùng hợp lệ. |
-| False negative rate | Tỷ lệ nội dung thuộc nhóm nhưng không bị phát hiện. | Khi đánh giá rủi ro bỏ lọt. |
-| Review rate | Tỷ lệ nội dung phải chuyển nhân viên xem xét. | Khi lập kế hoạch vận hành và nhân sự kiểm duyệt. |
+| Precision | Among flagged items, the proportion that truly belong to the actionable group. | When false positives mistakenly block legitimate users or content. |
+| Recall | Among items that truly belong to the actionable group, the proportion detected. | When missing harmful content causes major consequences. |
+| False positive rate | Proportion of non-violating items mistakenly flagged. | When evaluating impact on legitimate users. |
+| False negative rate | Proportion of violating items that go undetected. | When evaluating leakage/miss risk. |
+| Review rate | Proportion of content routed to human reviewers. | When planning operations and moderation staffing. |
 
-Đánh giá riêng theo category, ngôn ngữ, loại nội dung và nhóm người dùng liên quan. Một ngưỡng có precision tốt với tiếng Anh có thể không phù hợp với tiếng Việt. Khi thay model hoặc provider, chạy lại cùng bộ đánh giá và so sánh ma trận nhầm lẫn trước khi cập nhật policy production.
+Evaluate separately by category, language, content type, and relevant user group. A threshold with good precision for English may not suit Vietnamese. When changing models or providers, re-run the same evaluation set and compare confusion matrices before updating production policy.
 
-Unit test cho policy có thể dựng `ModerationAssessment` giả lập để xác minh các ngưỡng và nhánh quyết định. Integration test mới cần gọi endpoint moderation thật để xác nhận adapter ánh xạ đúng schema, nhưng nên dùng dữ liệu kiểm thử được phép và giới hạn chi phí.
+Unit tests for policy can construct synthetic `ModerationAssessment` objects to verify thresholds and decision branches. Integration tests should call the real moderation endpoint to confirm the adapter maps the schema correctly, using authorized test data with bounded costs.
 
-## 14. Quan sát kết quả moderation
+## 14. Observing Moderation Results
 
-Các trường hữu ích để theo dõi:
+Useful fields to monitor:
 
-- Số request moderation theo provider/model và loại tác vụ.
-- Tỷ lệ `flagged`, tỷ lệ `ALLOW`, `REVIEW`, `BLOCK` theo category.
-- Phân bố score theo từng category, không chỉ score trung bình toàn hệ thống.
-- Tỷ lệ response thiếu nhãn/score hoặc lỗi schema.
-- Timeout, rate limit, provider error và thời gian phản hồi.
-- Số lượng quyết định bị nhân viên ghi đè sau review.
-- Phiên bản model và policy đang áp dụng.
+- Moderation request count by provider/model and task type.
+- `flagged` rate and `ALLOW`, `REVIEW`, `BLOCK` rates by category.
+- Score distributions per category, not just a system-wide average score.
+- Rate of responses missing labels/scores or failing schema validation.
+- Timeouts, rate limits, provider errors, and response latency.
+- Number of decisions overridden by staff after review.
+- Active model and policy versions.
 
-Không dùng nội dung người dùng, email hoặc ID cá nhân làm metric label vì cardinality cao và nguy cơ rò rỉ dữ liệu. Với log/trace chi tiết, dùng correlation ID và quyền truy cập hạn chế. Khi nhân viên thay đổi quyết định, ghi nhận lý do ở dạng mã phân loại để phục vụ hiệu chỉnh ngưỡng.
+Do not use user content, email addresses, or personal IDs as metric labels due to high cardinality and data leak risk. For detailed logs/traces, use correlation IDs and restricted access. When staff override a decision, record the reason as a structured code to support threshold calibration.
 
-## 15. Các lỗi thường gặp
+## 15. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| `flagged=true` nhưng không thấy category nào | Provider chỉ trả cờ tổng hợp, schema khác hoặc adapter bỏ sót trường. | Kiểm tra raw schema theo tài liệu và chuyển sang review khi thiếu chi tiết. |
-| `flagged=false` nhưng nội dung vẫn không phù hợp chính sách | Provider không đánh giá ngữ cảnh nghiệp vụ hoặc category riêng của sản phẩm. | Bổ sung policy/domain checks và quy trình review. |
-| Score cao nhưng nội dung được phép | Nội dung trích dẫn, báo cáo hoặc giáo dục tạo false positive. | Đánh giá ngữ cảnh và hiệu chỉnh ngưỡng theo dữ liệu thực tế. |
-| Score thấp nhưng nội dung nguy hiểm | False negative, tiếng lóng, ngôn ngữ pha trộn hoặc nội dung ám chỉ. | Bổ sung tập test, cơ chế báo cáo và kiểm soát khác. |
-| So sánh score giữa hai provider không hợp lý | Hai classifier dùng thang điểm/taxonomy khác nhau. | Hiệu chỉnh riêng từng provider; không dùng chung ngưỡng nếu chưa đánh giá. |
-| Category mới không được xử lý | Code giả định taxonomy cố định. | Giữ key chưa biết và áp dụng fallback/review cho category chưa ánh xạ. |
-| Moderation lỗi nhưng ứng dụng vẫn cho qua | Không có chính sách fail-open/fail-closed rõ ràng. | Xác định fallback theo rủi ro của từng chức năng. |
-| Log chứa nội dung nhạy cảm | Ghi raw request/response để debug. | Chỉ lưu metadata tối thiểu, che dữ liệu và giới hạn truy cập. |
+| `flagged=true` but no categories visible | Provider returns only an aggregate flag, schema differs, or adapter missed fields. | Inspect raw schema against documentation and route to review when details are missing. |
+| `flagged=false` yet content still violates policy | Provider does not evaluate business context or product-specific categories. | Add policy/domain checks and review workflows. |
+| High score yet content is permitted | Quoted, reporting, or educational content causing a false positive. | Evaluate context and calibrate thresholds on real data. |
+| Low score yet content is harmful | False negative, slang, code-mixing, or coded phrasing. | Expand test sets, user reporting, and complementary controls. |
+| Comparing scores across two providers seems inconsistent | Two classifiers use different scales/taxonomies. | Calibrate each provider separately; do not share thresholds without evaluation. |
+| New category goes unhandled | Code assumes a fixed taxonomy. | Retain unknown keys and apply fallback/review for unmapped categories. |
+| Moderation fails yet application lets content through | No explicit fail-open/fail-closed policy. | Define fallback behavior based on each feature's risk. |
+| Logs contain sensitive content | Logging raw requests/responses for debugging. | Store only minimal metadata, mask data, and restrict access. |
 
-## 16. Checklist đọc và sử dụng kết quả moderation
+## 16. Checklist for Reading and Using Moderation Results
 
-- [ ] Adapter đọc đúng schema và phiên bản API của provider.
-- [ ] `flagged`, labels và scores được giữ thành các trường riêng.
-- [ ] Phân biệt nhãn `false` với trường bị thiếu hoặc response lỗi.
-- [ ] Không xem score là xác suất đã hiệu chuẩn nếu provider không công bố như vậy.
-- [ ] Category chưa biết được giữ lại và có fallback rõ ràng.
-- [ ] Ngưỡng được cấu hình theo category, model và provider.
-- [ ] Có quyết định `ALLOW`, `REVIEW`, `BLOCK` với quy tắc được phê duyệt.
-- [ ] Đã kiểm duyệt ở đúng điểm đầu vào/đầu ra theo mức rủi ro.
-- [ ] Streaming không phát nội dung chưa kiểm tra nếu chính sách yêu cầu moderation toàn bộ.
-- [ ] Có hành vi rõ ràng khi provider timeout, rate limit hoặc trả schema không hợp lệ.
-- [ ] Ngưỡng được đánh giá trên dữ liệu đại diện, bao gồm tiếng Việt và trường hợp trích dẫn.
-- [ ] Log/metric bảo vệ nội dung, định danh và thông tin nhạy cảm.
-- [ ] Lưu model/version và policy version để truy vết quyết định.
+- [ ] Adapter reads the provider's exact schema and API version.
+- [ ] `flagged`, labels, and scores are kept as separate fields.
+- [ ] A `false` label is distinguished from a missing field or error response.
+- [ ] Scores are not treated as calibrated probabilities unless documented as such by the provider.
+- [ ] Unknown categories are preserved and have an explicit fallback.
+- [ ] Thresholds are configured per category, model, and provider.
+- [ ] `ALLOW`, `REVIEW`, and `BLOCK` decisions follow approved rules.
+- [ ] Moderation is placed at the right input/output points based on risk level.
+- [ ] Streaming does not emit unchecked content if policy requires full moderation.
+- [ ] Explicit behavior exists for provider timeouts, rate limits, or invalid schemas.
+- [ ] Thresholds are evaluated on representative data, including Vietnamese and quoted cases.
+- [ ] Logs/metrics protect content, identifiers, and sensitive information.
+- [ ] Model/version and policy version are persisted for decision traceability.
 
-Nhãn, cờ cảnh báo và điểm phân loại cung cấp những tín hiệu khác nhau về nội dung. Ứng dụng Spring Boot nên bảo toàn các tín hiệu đó trong một kiểu dữ liệu nội bộ, áp dụng ngưỡng đã được đánh giá theo từng category và tách kết quả classifier khỏi quyết định nghiệp vụ. Khi có dữ liệu thiếu hoặc không chắc chắn, hãy dùng quy trình review/fallback đã định nghĩa thay vì tự coi nội dung là an toàn.
+Labels, warning flags, and classification scores provide distinct signals about content. A Spring Boot application should preserve those signals in an internal data model, apply evaluated per-category thresholds, and separate classifier output from business decisions. When data is missing or uncertain, rely on defined review/fallback workflows rather than assuming content is safe.

@@ -1,14 +1,14 @@
-# Phát hiện nhầm package thành module
+# Packages Misidentified as Modules
 
-Spring Modulith suy ra Application Module từ cấu trúc package của ứng dụng. Theo chiến lược mặc định, **mọi package con trực tiếp của package chứa class @SpringBootApplication đều được xem là package gốc của một module**. Quy tắc này dễ dùng khi ứng dụng được tổ chức theo nghiệp vụ, nhưng có thể tạo ra module ngoài ý muốn nếu package gốc chứa các thư mục kỹ thuật như **config**, **common**, **web**, **persistence** hoặc **utils**.
+Spring Modulith infers Application Modules from the application's package structure. Under the default strategy, **every direct sub-package of the package containing the @SpringBootApplication class is treated as the base package of a module**. This rule is straightforward to use when the application is organized by business capability, yet it can create unintended modules if the root package contains technical folders such as **config**, **common**, **web**, **persistence**, or **utils**.
 
-Ví dụ, nếu **com.acme.shop.config** chỉ chứa cấu hình Spring dùng chung cho toàn ứng dụng, việc Spring Modulith nhận diện nó thành module **config** có thể làm dependency graph không phản ánh đúng ranh giới nghiệp vụ. Bài học này hướng dẫn cách nhận ra tình huống đó, tổ chức lại package và lựa chọn chiến lược phát hiện module phù hợp.
+For example, if **com.acme.shop.config** only contains Spring configuration shared across the whole application, Spring Modulith recognizing it as a **config** module can cause the dependency graph not to reflect true business boundaries. This lesson guides you through recognizing that situation, reorganizing packages, and choosing an appropriate module detection strategy.
 
-## 1. Quy tắc phát hiện mặc định
+## 1. The Default Detection Rule
 
-Spring Modulith lấy package của class ứng dụng Spring Boot làm application root package. Class đó thường được đánh dấu bằng **@SpringBootApplication** và chứa phương thức **main(…)**.
+Spring Modulith takes the package of the Spring Boot application class as the application root package. That class is typically annotated with **@SpringBootApplication** and contains the **main(…)** method.
 
-Ví dụ:
+For example:
 
 ~~~java
 package com.acme.shop;
@@ -25,7 +25,7 @@ public class ShopApplication {
 }
 ~~~
 
-Với application root package là **com.acme.shop**, chiến lược mặc định xem các package con trực tiếp sau đây là module:
+With the application root package **com.acme.shop**, the default strategy treats the following direct sub-packages as modules:
 
 ~~~text
 com.acme.shop
@@ -39,13 +39,13 @@ com.acme.shop
 └── persistence
 ~~~
 
-Spring Modulith không tự suy luận rằng **orders**, **inventory**, **customers** là nghiệp vụ còn **config**, **common**, **web**, **persistence** là tầng kỹ thuật. Tất cả đều nằm ở cùng cấp package nên đều có thể được nhận diện là Application Module.
+Spring Modulith does not automatically infer that **orders**, **inventory**, and **customers** are business domains while **config**, **common**, **web**, and **persistence** are technical layers. All of them sit at the same package level, so all of them can be recognized as Application Modules.
 
-Quy tắc mặc định chỉ xét **package con trực tiếp** của application root. Các package lồng bên trong một module, chẳng hạn **com.acme.shop.orders.internal.persistence**, mặc định thuộc module **orders**; chúng không tự trở thành module riêng.
+The default rule inspects only **direct sub-packages** of the application root. Packages nested inside a module, such as **com.acme.shop.orders.internal.persistence**, belong by default to the **orders** module; they do not automatically become separate modules.
 
-## 2. Vì sao package kỹ thuật dễ bị nhận diện nhầm?
+## 2. Why Are Technical Packages Easily Misidentified?
 
-Lỗi thường xuất hiện khi ứng dụng được tổ chức theo tầng kỹ thuật ở cấp cao nhất:
+The problem typically arises when an application is organized by technical layer at the top level:
 
 ~~~text
 com.acme.shop
@@ -63,36 +63,36 @@ com.acme.shop
     └── PersistenceConfiguration.java
 ~~~
 
-Theo quy tắc mặc định, **controller**, **service**, **repository** và **config** có thể bị nhận diện thành bốn module riêng. Khi đó, các class cùng một nghiệp vụ như đặt hàng lại nằm rải rác ở nhiều module kỹ thuật.
+Under the default rule, **controller**, **service**, **repository**, and **config** can be recognized as four separate modules. In that case, classes belonging to the same business flow, such as order placement, end up scattered across multiple technical modules.
 
-Hậu quả có thể thấy ở dependency graph:
+The consequences are visible in the dependency graph:
 
-- **controller** phụ thuộc **service**.
-- **service** phụ thuộc **repository**.
-- Các nghiệp vụ **orders** và **customers** không còn được thể hiện thành những module có quyền sở hữu rõ ràng.
-- Các quy tắc phụ thuộc được kiểm tra theo ranh giới kỹ thuật thay vì ranh giới nghiệp vụ.
+- **controller** depends on **service**.
+- **service** depends on **repository**.
+- The **orders** and **customers** business areas are no longer represented as modules with clear ownership.
+- Dependency rules are checked along technical boundaries instead of business boundaries.
 
-Spring Modulith có thể kiểm chứng chính xác đồ thị được suy ra từ package, nhưng không thể tự biết nhóm package đó có đại diện đúng cho năng lực nghiệp vụ của ứng dụng hay không. Vì vậy, việc phát hiện module đúng cần kết hợp quy tắc framework với quyết định thiết kế của đội ngũ.
+Spring Modulith can accurately verify the graph inferred from packages, yet it cannot tell on its own whether that package grouping properly represents the application's business capabilities. Therefore, accurate module detection requires combining framework rules with the team's design decisions.
 
-## 3. Phân biệt module thật và package kỹ thuật
+## 3. Distinguishing Real Modules from Technical Packages
 
-Không phải mọi package tên **common**, **shared** hoặc **config** đều sai. Cần xét trách nhiệm thực tế của package.
+Not every package named **common**, **shared**, or **config** is wrong. You must examine the actual responsibility of the package.
 
-| Dấu hiệu | Có thể là Application Module | Thường chỉ là package kỹ thuật |
+| Indicator | Likely an Application Module | Usually Just a Technical Package |
 |---|---|---|
-| Trách nhiệm | Sở hữu một năng lực nghiệp vụ hoặc capability rõ ràng | Gom class theo framework hoặc tầng kỹ thuật |
-| API | Có hợp đồng mà module khác sử dụng có chủ đích | Chủ yếu chứa helper, cấu hình hoặc adapter dùng chung |
-| Nội bộ | Có logic và chi tiết triển khai do module tự quản lý | Không có ranh giới nghiệp vụ độc lập |
-| Phụ thuộc | Có thể mô tả bằng các quan hệ giữa module | Phụ thuộc chéo nhiều nghiệp vụ chỉ vì cùng tầng |
-| Thay đổi | Có thể thay đổi nghiệp vụ tương đối độc lập | Thay đổi một nghiệp vụ thường kéo theo sửa nhiều package kỹ thuật |
+| Responsibility | Owns a clear business capability or domain | Groups classes by framework or technical layer |
+| API | Has a contract that other modules intentionally use | Mainly holds shared helpers, configuration, or adapters |
+| Internals | Has logic and implementation details managed by the module itself | Lacks an independent business boundary |
+| Dependencies | Can be described by inter-module relationships | Cross-cuts multiple business domains simply because they share a layer |
+| Change | Can evolve a business capability relatively independently | Changing one business flow often requires editing multiple technical packages |
 
-Ví dụ, **shared** có thể là module hợp lệ nếu nó sở hữu một capability dùng chung ổn định, có API rõ ràng và được các module khác tiêu thụ có chủ đích. Nhưng nếu **shared** chỉ là nơi gom mọi class chưa biết đặt ở đâu, nó không tạo ra ranh giới tốt.
+For example, **shared** can be a valid module if it owns a stable shared capability with a clear API intentionally consumed by other modules. But if **shared** is just a dumping ground for classes with no clear home, it does not establish a good boundary.
 
-Tương tự, **config** có thể là một module có ý nghĩa nếu nó quản lý một năng lực cấu hình độc lập được công bố có chủ đích. Nếu chỉ chứa cấu hình Spring Boot, datasource và bean setup toàn ứng dụng, thường không nên xem nó là module nghiệp vụ.
+Similarly, **config** can be a meaningful module if it manages an independent configuration capability that is intentionally exposed. If it merely contains Spring Boot configuration, datasource setup, and application-wide bean wiring, it usually should not be treated as a business module.
 
-## 4. Tổ chức package theo module nghiệp vụ
+## 4. Organizing Packages by Business Module
 
-Thay vì đặt package theo tầng kỹ thuật ở cấp application root, hãy đưa các class về module sở hữu nghiệp vụ:
+Instead of placing packages by technical layer at the application root level, move classes into the modules that own the business capability:
 
 ~~~text
 com.acme.shop
@@ -121,18 +121,18 @@ com.acme.shop
             └── JpaInventoryRepository.java
 ~~~
 
-Ở cấu trúc này:
+In this structure:
 
-- **orders**, **customers** và **inventory** là các module nghiệp vụ.
-- Controller, service triển khai, repository và cấu hình riêng được đặt trong module sở hữu chúng.
-- Package **internal** và các subpackage của nó mặc định thuộc module cha, không tự trở thành module riêng.
-- Module khác chỉ nên sử dụng API package hoặc Named Interface được module sở hữu công bố.
+- **orders**, **customers**, and **inventory** are the business modules.
+- Controllers, service implementations, repositories, and module-specific configurations are placed inside their owning modules.
+- The **internal** package and its sub-packages belong by default to the parent module and do not automatically become separate modules.
+- Other modules should only use the API package or Named Interfaces exposed by the owning module.
 
-Nếu có cấu hình thực sự dùng chung cho toàn ứng dụng, có thể đặt class cấu hình tại application root package hoặc một vị trí cấu hình phù hợp với cơ chế khởi động. Tránh tạo package kỹ thuật cấp một chỉ để gom các class từ nhiều nghiệp vụ.
+If there is genuinely application-wide configuration, you can place configuration classes in the application root package or a configuration location suited to the startup mechanism. Avoid creating top-level technical packages solely to collect classes from multiple business domains.
 
-## 5. Kiểm tra những module Spring Modulith thực sự nhận diện
+## 5. Checking Which Modules Spring Modulith Actually Recognizes
 
-Đừng chỉ nhìn cấu trúc folder trong IDE. Hãy xem mô hình được tạo từ chính class ứng dụng:
+Do not just look at the folder structure in the IDE. Inspect the model built from the application class itself:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -150,9 +150,9 @@ class ModuleDetectionInspection {
 }
 ~~~
 
-Đoạn mã in ra base package của từng module mà Spring Modulith nhận diện. Nếu kết quả chứa các package như **com.acme.shop.config**, **com.acme.shop.web** hoặc **com.acme.shop.persistence**, hãy kiểm tra xem chúng có thật sự là ranh giới module mong muốn hay chỉ là package kỹ thuật.
+This snippet prints the base package of each module Spring Modulith recognizes. If the output includes packages such as **com.acme.shop.config**, **com.acme.shop.web**, or **com.acme.shop.persistence**, check whether they are truly intended module boundaries or merely technical packages.
 
-Có thể kiểm tra module đang sở hữu một package cụ thể:
+You can check which module owns a specific package:
 
 ~~~java
 var owner = modules.getModuleForPackage("com.acme.shop.config");
@@ -162,26 +162,26 @@ owner.ifPresent(module ->
 );
 ~~~
 
-**getModuleForPackage(…)** giúp trả lời package đang xét thuộc module nào trong mô hình. Đây là cách hữu ích để điều tra một class hoặc package đang bị phân loại ngoài dự kiến.
+**getModuleForPackage(…)** helps answer which module in the model a given package belongs to. This is a useful way to investigate a class or package that has been classified unexpectedly.
 
-## 6. Chọn chiến lược explicitly-annotated
+## 6. Choosing the explicitly-annotated Strategy
 
-Nếu application root chứa nhiều package kỹ thuật và chỉ muốn những package được đánh dấu rõ ràng trở thành module, có thể chuyển sang chiến lược **explicitly-annotated**.
+If the application root contains many technical packages and you only want explicitly marked packages to become modules, you can switch to the **explicitly-annotated** strategy.
 
-Trong **application.properties**:
+In **application.properties**:
 
 ~~~properties
 spring.modulith.detection-strategy=explicitly-annotated
 ~~~
 
-Sau đó, đánh dấu package gốc của từng module bằng **@ApplicationModule** trong **package-info.java**:
+Then annotate the root package of each module with **@ApplicationModule** in **package-info.java**:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.orders;
 ~~~
 
-Tương tự cho các module còn lại:
+Do the same for the remaining modules:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule
@@ -193,17 +193,17 @@ package com.acme.shop.customers;
 package com.acme.shop.inventory;
 ~~~
 
-Chiến lược này chỉ xem các package được đánh dấu bằng Spring Modulith **@ApplicationModule** hoặc jMolecules **@Module** là module base package. Các package kỹ thuật không được đánh dấu như **config**, **web** và **persistence** sẽ không tự trở thành module chỉ vì chúng nằm trực tiếp dưới application root.
+This strategy treats only packages annotated with Spring Modulith's **@ApplicationModule** or jMolecules' **@Module** as module base packages. Unannotated technical packages such as **config**, **web**, and **persistence** will not automatically become modules simply because they sit directly beneath the application root.
 
-Điều cần lưu ý là mọi module dự định tham gia mô hình đều phải được đánh dấu. Nếu quên annotation, package đó sẽ không được phát hiện như một module theo chiến lược này.
+Keep in mind that every module intended to participate in the model must be annotated. If you forget the annotation, that package will not be detected as a module under this strategy.
 
-**@NamedInterface** không thay thế **@ApplicationModule**. Named Interface công bố thêm API bên trong một module đã được nhận diện; nó không đánh dấu package thành module mới.
+**@NamedInterface** does not replace **@ApplicationModule**. A Named Interface exposes additional APIs inside an already recognized module; it does not mark a package as a new module.
 
-## 7. Dùng custom ApplicationModuleDetectionStrategy khi cần quy tắc riêng
+## 7. Using a Custom ApplicationModuleDetectionStrategy When Custom Rules Are Needed
 
-Nếu danh sách module có thể xác định bằng một quy ước ổn định, nhưng không muốn thêm annotation vào từng package, có thể viết **ApplicationModuleDetectionStrategy**.
+If the module list can be determined by a stable convention, yet you do not want to add annotations to every package, you can write an **ApplicationModuleDetectionStrategy**.
 
-Ví dụ, ứng dụng chỉ xem **orders**, **customers** và **inventory** là module:
+For example, the application only considers **orders**, **customers**, and **inventory** as modules:
 
 ~~~java
 package com.acme.shop.architecture;
@@ -229,23 +229,23 @@ public class BusinessModuleDetectionStrategy
 }
 ~~~
 
-Đăng ký strategy trong **application.properties** bằng tên đầy đủ của class:
+Register the strategy in **application.properties** using the fully qualified class name:
 
 ~~~properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.BusinessModuleDetectionStrategy
 ~~~
 
-Spring Modulith gọi **getModuleBasePackages(…)** với application root package. Strategy trả về các **JavaPackage** được chọn làm base package của module. Trong ví dụ, các package **config**, **web**, **common** hoặc **persistence** bị loại khỏi danh sách vì không nằm trong tập module đã định nghĩa.
+Spring Modulith calls **getModuleBasePackages(…)** with the application root package. The strategy returns the **JavaPackage** instances chosen as module base packages. In this example, **config**, **web**, **common**, or **persistence** packages are excluded from the list because they are not in the defined module set.
 
-Custom strategy hữu ích khi quy tắc phát hiện dựa trên naming convention, cấu trúc nhiều nhóm hoặc metadata riêng. Tuy nhiên, hãy giữ logic phát hiện đơn giản và dễ kiểm tra. Một danh sách module được khai báo tường minh thường dễ bảo trì hơn một thuật toán suy luận phức tạp.
+A custom strategy is useful when detection rules rely on naming conventions, multi-group structures, or custom metadata. However, keep detection logic simple and easy to test. An explicitly declared list of modules is often easier to maintain than a complex inference algorithm.
 
-Nếu strategy chỉ được dùng cho kiểm chứng và tạo tài liệu trong test, đặt implementation và cấu hình tương ứng trong test sources. Nếu các thành phần runtime của Spring Modulith cũng cần dùng strategy đó, cần bảo đảm implementation và **spring-modulith-core** có mặt trong runtime classpath theo hướng dẫn chính thức.
+If the strategy is used only for verification and documentation generation in tests, place the implementation and corresponding configuration in test sources. If Spring Modulith runtime components also need to use that strategy, ensure the implementation and **spring-modulith-core** are present on the runtime classpath as described in the official guide.
 
-## 8. Phân biệt additionalPackages với module detection strategy
+## 8. Distinguishing additionalPackages from the Module Detection Strategy
 
-**@Modulithic(additionalPackages = …)** cho phép khai báo thêm package gốc để Spring Modulith bắt đầu phát hiện module bên ngoài package của class ứng dụng. Nó giải quyết trường hợp ứng dụng có nhiều package root.
+**@Modulithic(additionalPackages = …)** lets you declare extra root packages for Spring Modulith to start detecting modules outside the application class's package. It addresses cases where an application has multiple root packages.
 
-Ví dụ:
+For example:
 
 ~~~java
 @org.springframework.modulith.Modulithic(
@@ -256,11 +256,11 @@ public class ShopApplication {
 }
 ~~~
 
-Đây không phải bộ lọc loại trừ package kỹ thuật trong application root. Với mỗi root package được cấu hình, chiến lược phát hiện module vẫn được áp dụng. Nếu vấn đề là **config** hoặc **web** đang bị nhận diện nhầm, hãy điều chỉnh cấu trúc package hoặc detection strategy thay vì dùng **additionalPackages**.
+This is not a filter for excluding technical packages within the application root. For each configured root package, the module detection strategy is still applied. If the issue is that **config** or **web** is being misidentified, adjust the package structure or detection strategy instead of using **additionalPackages**.
 
-## 9. Kiểm chứng sau khi sửa cách phát hiện module
+## 9. Verifying After Fixing Module Detection
 
-Sau khi tổ chức lại package hoặc đổi detection strategy, tạo bài test kiến trúc:
+After reorganizing packages or changing the detection strategy, write an architectural test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -281,46 +281,46 @@ class ModularityTests {
 }
 ~~~
 
-Khi đọc kết quả:
+When reading the results:
 
-1. Xác nhận danh sách base package đúng với các năng lực nghiệp vụ mong muốn.
-2. Kiểm tra các package kỹ thuật không còn xuất hiện như module độc lập ngoài ý muốn.
-3. Kiểm tra package lồng bên trong từng module vẫn thuộc module sở hữu.
-4. Chạy **verify()** để phát hiện chu trình phụ thuộc, truy cập package nội bộ và dependency ngoài danh sách cho phép.
+1. Confirm that the list of base packages matches the intended business capabilities.
+2. Verify that technical packages no longer appear as unintended standalone modules.
+3. Verify that nested packages inside each module still belong to their owning module.
+4. Run **verify()** to catch dependency cycles, internal package accesses, and dependencies outside the allowed list.
 
-**verify()** kiểm tra cấu trúc và các quy tắc phụ thuộc của mô hình đã phát hiện. Nó không tự kết luận rằng **common** hoặc **config** là một ranh giới nghiệp vụ hợp lý. Vì vậy, cần xem danh sách module trước khi chỉ dựa vào kết quả PASS/FAIL của verification.
+**verify()** checks the structure and dependency rules of the detected model. It does not determine on its own whether **common** or **config** is a sensible business boundary. Therefore, inspect the module list rather than relying solely on the PASS/FAIL result of verification.
 
-## 10. Các lỗi thường gặp khi sửa module detection
+## 10. Common Mistakes When Fixing Module Detection
 
-**Chỉ đổi tên package kỹ thuật.** Đổi **service** thành **services** hoặc **common** thành **shared** không giải quyết vấn đề nếu package vẫn nằm trực tiếp dưới application root. Chiến lược mặc định vẫn nhận diện nó là module.
+**Merely renaming technical packages.** Renaming **service** to **services** or **common** to **shared** does not solve the issue if the package still sits directly under the application root. The default strategy still recognizes it as a module.
 
-**Đưa mọi package kỹ thuật vào một module common.** Cách này có thể tạo module có trách nhiệm quá rộng và làm các module nghiệp vụ phụ thuộc vào một vùng dùng chung khó kiểm soát. Chỉ tạo shared module khi có capability và hợp đồng rõ ràng.
+**Putting all technical packages into a common module.** This can create a module with overly broad responsibilities and make business modules depend on a hard-to-control shared area. Only create a shared module when there is a clear capability and contract.
 
-**Đánh dấu mọi package bằng @ApplicationModule.** Với chiến lược explicitly-annotated, annotation biến package thành module base package. Không đánh dấu **internal**, **persistence** hoặc **config** nếu chúng chỉ là chi tiết triển khai.
+**Annotating every package with @ApplicationModule.** Under the explicitly-annotated strategy, the annotation turns a package into a module base package. Do not annotate **internal**, **persistence**, or **config** if they are only implementation details.
 
-**Dùng @NamedInterface để tạo module.** Named Interface chỉ công bố package thuộc module đã tồn tại. Nó không thay thế chiến lược phát hiện module.
+**Using @NamedInterface to create a module.** A Named Interface only exposes a package belonging to an existing module. It does not replace a module detection strategy.
 
-**Đặt class @SpringBootApplication quá sâu.** Application root package được suy ra từ package của class ứng dụng. Nếu class này nằm trong **com.acme.shop.bootstrap**, chiến lược mặc định sẽ bắt đầu từ package đó. Hãy đặt class ứng dụng ở root phù hợp hoặc cấu hình thêm root package theo đúng mục đích.
+**Placing the @SpringBootApplication class too deep.** The application root package is inferred from the application class's package. If this class resides in **com.acme.shop.bootstrap**, the default strategy starts from that package. Place the application class at an appropriate root or configure additional root packages intentionally.
 
-**Bỏ qua module list sau khi đổi strategy.** Một test **verify()** thành công không đảm bảo danh sách module đã đúng ý định. Hãy in hoặc kiểm tra base package của các module như một phần của review.
+**Skipping the module list after changing the strategy.** A passing **verify()** test does not guarantee the module list matches intent. Print or assert the base packages of modules as part of your review.
 
-## 11. Quy trình xử lý package bị nhận diện nhầm
+## 11. Workflow for Handling Misidentified Packages
 
-Khi phát hiện một package kỹ thuật xuất hiện như module, hãy làm theo trình tự:
+When a technical package appears as a module, follow this sequence:
 
-1. Xác định package của class **@SpringBootApplication**; đây là điểm bắt đầu phát hiện module.
-2. Liệt kê các module bằng **ApplicationModules.of(ShopApplication.class)**.
-3. Đối chiếu base package của từng module với ranh giới nghiệp vụ thực tế.
-4. Nếu package chỉ là tầng kỹ thuật, chuyển class về module nghiệp vụ sở hữu nó.
-5. Nếu cấu trúc không thể tổ chức lại ngay, cân nhắc **explicitly-annotated** hoặc custom detection strategy.
-6. Đánh dấu đúng các module nghiệp vụ nếu dùng chiến lược explicitly-annotated.
-7. Kiểm tra lại module list và chạy **ApplicationModules.verify()**.
+1. Identify the package of the **@SpringBootApplication** class; this is the starting point for module detection.
+2. List the modules using **ApplicationModules.of(ShopApplication.class)**.
+3. Compare each module's base package against real business boundaries.
+4. If a package is only a technical layer, move its classes into the owning business module.
+5. If the structure cannot be reorganized immediately, consider **explicitly-annotated** or a custom detection strategy.
+6. Annotate the proper business modules if using the explicitly-annotated strategy.
+7. Re-check the module list and run **ApplicationModules.verify()**.
 
-Khi package được tổ chức theo quyền sở hữu nghiệp vụ, Spring Modulith có thể tạo dependency graph phản ánh đúng các module mà đội ngũ muốn kiểm soát. Điều này giúp các quy tắc kiến trúc, API package và Named Interface có ý nghĩa rõ ràng hơn trong quá trình phát triển modular monolith.
+When packages are organized by business ownership, Spring Modulith can build a dependency graph that accurately reflects the modules the team wants to govern. This makes architectural rules, API packages, and Named Interfaces much more meaningful during modular monolith development.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): quy tắc phát hiện module mặc định, explicitly-annotated, custom strategy và additional packages.
-- [Javadoc — ApplicationModuleDetectionStrategy](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html): **directSubPackage()**, **explicitlyAnnotated()** và **getModuleBasePackages()**.
-- [Javadoc — ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): xem các module được phát hiện qua **stream()** và **getModuleForPackage()**.
-- [Javadoc — JavaPackage](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/JavaPackage.html): truy cập tên package và các package con trực tiếp.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): default module detection rules, explicitly-annotated, custom strategy, and additional packages.
+- [Javadoc — ApplicationModuleDetectionStrategy](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html): **directSubPackage()**, **explicitlyAnnotated()**, and **getModuleBasePackages()**.
+- [Javadoc — ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): inspecting detected modules via **stream()** and **getModuleForPackage()**.
+- [Javadoc — JavaPackage](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/JavaPackage.html): accessing package names and direct sub-packages.

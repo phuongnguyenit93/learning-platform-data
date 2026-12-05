@@ -1,32 +1,32 @@
-# Kết nối kho Git bằng `spring.cloud.config.server.git.uri`
+# Connecting a Git Repository with `spring.cloud.config.server.git.uri`
 
-Spring Cloud Config Server có thể lấy cấu hình từ nhiều backend. Git là lựa chọn phổ biến vì mỗi thay đổi cấu hình được lưu thành commit, có thể review, so sánh, gắn tag và quay lại phiên bản trước. Để dùng Git backend, Config Server cần biết địa chỉ repository, nhánh hoặc label mặc định, cách xác thực và vị trí lưu bản clone cục bộ.
+Spring Cloud Config Server can retrieve configuration from several backends. Git is a popular choice because each configuration change is stored as a commit that can be reviewed, diffed, tagged, and rolled back. To use the Git backend, Config Server needs to know the repository address, default branch or label, authentication method, and local clone location.
 
-Thuộc tính trung tâm là `spring.cloud.config.server.git.uri`. Giá trị của nó trỏ đến repository mà Config Server sẽ clone và đọc. Sau khi kết nối, server cung cấp property source theo tên ứng dụng, profile và label thông qua API HTTP.
+The central property is `spring.cloud.config.server.git.uri`. Its value points to the repository that Config Server clones and reads. Once connected, the server serves property sources by application name, profile, and label via an HTTP API.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Khai báo `spring.cloud.config.server.git.uri` trong cấu hình Config Server.
-- Chuẩn bị repository Git và tổ chức file cấu hình theo ứng dụng/profile.
-- Chọn branch mặc định bằng `default-label` và hiểu quan hệ giữa label với API.
-- Cấu hình `search-paths` và thư mục clone cục bộ.
-- Kết nối repository công khai hoặc riêng tư qua HTTPS/SSH bằng thông tin xác thực an toàn.
-- Kiểm tra Config Server đã clone và đọc đúng cấu hình từ Git.
-- Nhận biết các lỗi thường gặp khi kết nối repository.
+- Declare `spring.cloud.config.server.git.uri` in the Config Server configuration.
+- Prepare a Git repository and organize configuration files by application/profile.
+- Choose a default branch using `default-label` and understand the relationship between labels and the API.
+- Configure `search-paths` and the local clone directory.
+- Connect to public or private repositories over HTTPS/SSH using secure credentials.
+- Verify that Config Server has cloned and read the right configuration from Git.
+- Recognize common errors when connecting to a repository.
 
-## Điều kiện cần có
+## Prerequisites
 
-Trước khi cấu hình Git backend, cần chuẩn bị:
+Before configuring the Git backend, prepare:
 
-- Một ứng dụng Spring Boot có dependency `spring-cloud-config-server`.
-- Lớp khởi động có annotation `@EnableConfigServer`.
-- Một repository Git chứa các file YAML hoặc properties.
-- Địa chỉ repository mà máy hoặc container chạy Config Server có thể truy cập.
-- Credential phù hợp nếu repository là private.
+- A Spring Boot application with the `spring-cloud-config-server` dependency.
+- A startup class annotated with `@EnableConfigServer`.
+- A Git repository containing YAML or properties files.
+- A repository address accessible from the machine or container running Config Server.
+- Appropriate credentials if the repository is private.
 
-Ví dụ lớp khởi động:
+Example startup class:
 
 ```java
 @SpringBootApplication
@@ -38,11 +38,11 @@ public class ConfigServerApplication {
 }
 ```
 
-Dependency và annotation có vai trò riêng: dependency cung cấp implementation của Config Server, còn `@EnableConfigServer` bật chức năng server trong ứng dụng.
+The dependency and annotation have distinct roles: the dependency provides the Config Server implementation, while `@EnableConfigServer` enables server functionality in the application.
 
-## Khai báo `spring.cloud.config.server.git.uri`
+## Declaring `spring.cloud.config.server.git.uri`
 
-Trong `application.yml` của Config Server, đặt URI của repository dưới nhánh `spring.cloud.config.server.git`:
+In the Config Server's `application.yml`, set the repository URI under `spring.cloud.config.server.git`:
 
 ```yaml
 server:
@@ -60,19 +60,19 @@ spring:
           clone-on-start: true
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `uri` là địa chỉ Git repository. Có thể dùng HTTPS hoặc SSH tùy chính sách truy cập.
-- `default-label` chỉ định branch, tag hoặc label mặc định khi client không truyền label. Ví dụ dùng branch `main`; hãy đặt đúng tên nhánh thực tế của repository.
-- `clone-on-start: true` yêu cầu server clone repository khi khởi động. Nhờ đó lỗi sai URI hoặc quyền truy cập có thể được phát hiện sớm trong quá trình triển khai.
+- `uri` is the Git repository address. You can use HTTPS or SSH depending on your access policy.
+- `default-label` specifies the default branch, tag, or label when a client does not pass a label. The example uses the `main` branch; set this to the actual branch name in your repository.
+- `clone-on-start: true` instructs the server to clone the repository at startup. This allows an invalid URI or permission error to be detected early during deployment.
 
-Nếu bỏ `clone-on-start` hoặc đặt `false`, việc clone có thể diễn ra khi có yêu cầu cấu hình đầu tiên. Cách này có thể giúp server khởi động khi backend Git chưa sẵn sàng, nhưng lỗi kết nối sẽ xuất hiện muộn hơn khi client truy vấn. Trong môi trường cần phát hiện lỗi cấu hình triển khai sớm, bật clone-on-start thường dễ vận hành hơn.
+If you omit `clone-on-start` or set it to `false`, cloning may occur on the first configuration request. This can help the server start when the Git backend is not yet ready, but connection errors will appear later when clients query it. In environments where deployment configuration errors should surface early, enabling `clone-on-start` is generally easier to operate.
 
-`uri` phải là địa chỉ repository mà tiến trình Config Server có thể truy cập. Địa chỉ trên máy phát triển không tự động có nghĩa container hoặc máy chủ production cũng truy cập được. Hãy kiểm tra DNS, route mạng, proxy, firewall và chứng thư TLS từ đúng môi trường chạy server.
+`uri` must be a repository address reachable by the Config Server process. An address working on a developer machine does not automatically mean a container or production server can reach it. Verify DNS, network routes, proxies, firewalls, and TLS certificates from the exact environment running the server.
 
-## Chuẩn bị repository cấu hình
+## Preparing the Configuration Repository
 
-Config Server đọc các file cấu hình có tên theo application và profile. Một repository đơn giản có thể có cấu trúc:
+Config Server reads configuration files named by application and profile. A simple repository might have the structure:
 
 ```text
 platform-config/
@@ -85,16 +85,16 @@ platform-config/
 └── inventory-service-prod.yml
 ```
 
-Ý nghĩa các file:
+Meaning of the files:
 
-- `application.yml`: thuộc tính chung có thể áp dụng cho nhiều ứng dụng.
-- `application-prod.yml`: thuộc tính chung dành cho profile `prod`.
-- `order-service.yml`: thuộc tính mặc định riêng của ứng dụng `order-service`.
-- `order-service-dev.yml`: thuộc tính của `order-service` khi dùng profile `dev`.
-- `order-service-prod.yml`: thuộc tính của `order-service` khi dùng profile `prod`.
-- `inventory-service*.yml`: cấu hình tương ứng cho ứng dụng kho.
+- `application.yml`: shared properties that can apply to multiple applications.
+- `application-prod.yml`: shared properties for the `prod` profile.
+- `order-service.yml`: default properties specific to the `order-service` application.
+- `order-service-dev.yml`: properties for `order-service` when using the `dev` profile.
+- `order-service-prod.yml`: properties for `order-service` when using the `prod` profile.
+- `inventory-service*.yml`: corresponding configuration for the inventory application.
 
-Ví dụ `order-service-prod.yml`:
+Example `order-service-prod.yml`:
 
 ```yaml
 server:
@@ -109,13 +109,13 @@ orders:
   max-items-per-order: 50
 ```
 
-Chỉ đưa các giá trị cấu hình phù hợp vào Git. Mật khẩu, token và private key cần lấy từ secret manager hoặc nguồn cấp runtime được bảo vệ. File cấu hình có thể chứa placeholder hoặc tên tham chiếu đến secret, tùy cách tích hợp của hệ thống.
+Put only appropriate configuration values into Git. Passwords, tokens, and private keys should come from a secret manager or a protected runtime source. Configuration files may contain placeholders or reference names to secrets, depending on how the system integrates them.
 
-## Branch, tag và label
+## Branches, Tags, and Labels
 
-Config Server dùng label để chọn phiên bản trong repository Git. Label thường là tên branch, tag hoặc commit. Nếu client không gửi label, server dùng giá trị `default-label` đã cấu hình; vì vậy, hãy khai báo rõ nhánh mặc định thay vì phụ thuộc vào giả định về tên branch.
+Config Server uses labels to select a revision in the Git repository. A label is typically a branch name, tag, or commit. If the client does not send a label, the server uses the configured `default-label`; therefore, declare the default branch explicitly rather than relying on assumptions about branch names.
 
-Ví dụ repository có các nhánh:
+For example, suppose a repository has the branches:
 
 ```text
 main
@@ -123,23 +123,23 @@ release/2026.11
 feature/new-pricing
 ```
 
-Client có thể yêu cầu cấu hình theo label `main` hoặc `release/2026.11`, tùy phiên bản và cách mã hóa label trong URL. Với API thông thường, đường dẫn có dạng:
+Clients can request configuration for the `main` or `release/2026.11` label, depending on the version and how labels are encoded in URLs. With the standard API, the path has the form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+Example:
 
 ```text
 GET http://localhost:8888/order-service/prod/main
 ```
 
-Yêu cầu trên có nghĩa là lấy cấu hình cho ứng dụng `order-service`, profile `prod`, từ label `main`. Nếu cần một cấu hình có thể tái lập, có thể dùng tag phát hành hoặc commit cụ thể thay vì branch tiếp tục thay đổi. Khi dùng label có dấu `/`, cần tuân theo quy tắc mã hóa label của Spring Cloud Config và proxy đứng trước server; một số cấu hình URL dùng cách biểu diễn đặc biệt cho dấu gạch chéo.
+This request means fetching configuration for the `order-service` application, `prod` profile, from the `main` label. If reproducible configuration is required, you can use a release tag or specific commit rather than a branch that continues to change. When using a label containing `/`, follow Spring Cloud Config's and any upstream proxy's label encoding rules; some URL configurations use a special representation for forward slashes.
 
-## Tổ chức thư mục bằng `search-paths`
+## Organizing Directories with `search-paths`
 
-Mặc định Config Server tìm file ở thư mục gốc repository. Khi repository lớn, có thể tổ chức cấu hình theo thư mục và khai báo `search-paths`:
+By default, Config Server looks for files at the repository root. When a repository grows large, you can organize configuration into directories and declare `search-paths`:
 
 ```yaml
 spring:
@@ -154,7 +154,7 @@ spring:
             - '{application}'
 ```
 
-Repository khi đó có thể được tổ chức như sau:
+The repository can then be structured as follows:
 
 ```text
 platform-config/
@@ -169,13 +169,13 @@ platform-config/
     └── inventory-service-prod.yml
 ```
 
-`shared` chứa cấu hình dùng chung; `{application}` được thay bằng tên ứng dụng trong yêu cầu. Các đường dẫn trong `search-paths` là đường dẫn tương đối trong repository đã clone. Có thể dùng placeholder như `{profile}` hoặc `{label}` trong các mẫu thư mục khi cấu trúc repository cần phân tách sâu hơn. Hãy kiểm tra kết quả API sau khi thay đổi search path để bảo đảm server thực sự đọc được file mong muốn.
+`shared` contains shared configuration; `{application}` is replaced by the application name in the request. Paths in `search-paths` are relative paths inside the cloned repository. Placeholders like `{profile}` or `{label}` can be used in directory patterns when a repository structure requires deeper separation. Check the API output after changing search paths to ensure the server actually reads the expected files.
 
-Nếu không cần chia thư mục, giữ file ở root giúp cấu hình đơn giản hơn. Không thêm `search-paths` tùy tiện vì cấu trúc thư mục và tên file cùng quyết định những property source được trả về.
+If subdirectories are not needed, keeping files at the root makes configuration simpler. Do not add `search-paths` arbitrarily, because directory structure and file names together determine which property sources are returned.
 
-## Lưu bản clone cục bộ
+## Storing the Local Clone
 
-Config Server clone repository từ xa vào một thư mục trên máy hoặc container. Có thể chỉ định thư mục clone bằng `basedir`:
+Config Server clones the remote repository into a directory on the machine or container. You can specify the clone directory using `basedir`:
 
 ```yaml
 spring:
@@ -188,13 +188,13 @@ spring:
           clone-on-start: true
 ```
 
-Thư mục này cần có quyền ghi cho user chạy Config Server và đủ dung lượng. Trong container, hãy chọn volume hoặc đường dẫn có vòng đời phù hợp với cách triển khai. Không dùng một thư mục bị nhiều tiến trình Config Server không phối hợp cùng sửa trực tiếp. Khi cần nhiều instance, mỗi instance nên có vùng clone riêng hoặc dùng cơ chế triển khai được hỗ trợ.
+This directory must be writable by the user running Config Server and have sufficient disk space. In containers, choose a volume or path with a lifecycle matching your deployment model. Do not share a single directory directly modified concurrently by multiple uncoordinated Config Server processes. When multiple instances are needed, each instance should have its own clone area or use a supported deployment mechanism.
 
-Bản clone là cache làm việc của server, không phải nguồn dữ liệu chính. Repository Git từ xa vẫn là nơi quản lý lịch sử và phát hành cấu hình. Không sửa file trực tiếp trong thư mục clone để thay đổi cấu hình; thay đổi cần được commit và review trong repository nguồn.
+The local clone is a working cache for the server, not the primary source of truth. The remote Git repository remains the place where history and configuration releases are managed. Do not edit files directly in the clone directory to change configuration; changes must be committed and reviewed in the source repository.
 
-## Kết nối repository công khai qua HTTPS
+## Connecting to a Public Repository over HTTPS
 
-Với repository công khai, URI HTTPS thường không cần credential:
+For public repositories, an HTTPS URI typically requires no credentials:
 
 ```yaml
 spring:
@@ -207,11 +207,11 @@ spring:
           clone-on-start: true
 ```
 
-Nếu clone bằng HTTPS thất bại, kiểm tra URL có đúng là URL clone của repository hay không. URL trang web của repository và URL Git clone thường giống phần gốc nhưng có thể khác hậu tố hoặc yêu cầu quyền truy cập. Hãy kiểm tra bằng `git ls-remote` từ đúng máy/container chạy server nếu môi trường cho phép.
+If cloning over HTTPS fails, check whether the URL is the repository's clone URL. A repository's web page URL and Git clone URL often share a base but may differ in suffix or access requirements. Test using `git ls-remote` from the exact machine/container running the server if the environment allows it.
 
-## Kết nối repository riêng tư qua HTTPS
+## Connecting to a Private Repository over HTTPS
 
-Với repository private, Config Server cần username và password/token được nhà cung cấp Git chấp nhận. Ví dụ dùng placeholder môi trường:
+For private repositories, Config Server needs a username and password/token accepted by the Git provider. Example using environment placeholders:
 
 ```yaml
 spring:
@@ -226,13 +226,13 @@ spring:
           clone-on-start: true
 ```
 
-Trong nhiều nền tảng Git, trường password có thể nhận personal access token hoặc credential tương đương thay cho mật khẩu tài khoản. Token nên có quyền đọc repository cần thiết và thời hạn phù hợp. Hãy tạo token riêng cho Config Server, giới hạn phạm vi repository và cấp token từ secret manager hoặc cơ chế quản lý secret của nền tảng.
+On many Git platforms, the password field can accept a personal access token or equivalent credential instead of an account password. The token should have read-only access to the required repository and an appropriate expiration. Create a dedicated token for Config Server, scope it to the repository, and supply it from a secret manager or the platform's secret management mechanism.
 
-Không ghi trực tiếp token vào `application.yml`, Dockerfile, image, command line hoặc log. Placeholder chỉ an toàn khi môi trường chạy thực sự cấp giá trị từ nguồn được bảo vệ. Cũng cần giới hạn quyền truy cập vào cấu hình môi trường và endpoint Actuator để tránh lộ thông tin xác thực qua diagnostic endpoint.
+Do not hardcode tokens directly in `application.yml`, Dockerfiles, images, command lines, or logs. Placeholders are only safe when the runtime environment actually supplies values from a protected source. Also restrict access to environment configuration and Actuator endpoints to prevent exposing authentication credentials through diagnostic endpoints.
 
-## Kết nối repository riêng tư qua SSH
+## Connecting to a Private Repository over SSH
 
-Nếu tổ chức sử dụng SSH deploy key, URI có thể dùng dạng SSH:
+If the organization uses SSH deploy keys, the URI can use SSH format:
 
 ```yaml
 spring:
@@ -249,17 +249,17 @@ spring:
           known-hosts-file: /etc/config-server/ssh/known_hosts
 ```
 
-`private-key` là khóa riêng dùng để xác thực với Git server. Khóa phải được cấp cho tiến trình Config Server từ secret manager hoặc nguồn bảo vệ tương đương. `known-hosts-file` cung cấp host key đã xác minh của Git server; `strict-host-key-checking: true` yêu cầu xác minh máy chủ SSH thay vì chấp nhận host không xác định. `ignore-local-ssh-settings` giúp dùng các thiết lập SSH được khai báo cho ứng dụng thay cho cấu hình SSH cục bộ của tài khoản chạy server.
+`private-key` is the private key used to authenticate with the Git server. The key must be provided to the Config Server process from a secret manager or equivalent protected source. `known-hosts-file` provides verified host keys for the Git server; `strict-host-key-checking: true` enforces SSH host verification instead of accepting unknown hosts. `ignore-local-ssh-settings` ensures the SSH settings declared for the application are used instead of the local SSH configuration of the OS account running the server.
 
-Deploy key nên chỉ có quyền đọc repository cấu hình. Không tái sử dụng private key cá nhân của lập trình viên trên production. Không tắt host key checking chỉ để vượt qua lỗi kết nối; hãy cập nhật `known_hosts` từ nguồn đáng tin cậy và xác minh fingerprint của máy chủ.
+A deploy key should only have read access to the configuration repository. Do not reuse a developer's personal private key in production. Do not disable host key checking just to bypass connection errors; update `known_hosts` from a trusted source and verify the server's fingerprint.
 
-Chi tiết thuộc tính SSH có thể khác theo phiên bản Spring Cloud Config và JGit đi kèm. Nếu đang dùng phiên bản cũ, kiểm tra tài liệu đúng release train trước khi áp dụng các thuộc tính nâng cao.
+Exact SSH property details may vary by Spring Cloud Config version and its bundled JGit version. If using an older version, check the documentation for your exact release train before applying advanced properties.
 
-## Nhiều repository Git
+## Multiple Git Repositories
 
-Một Config Server có thể phục vụ nhiều nhóm ứng dụng từ các repository khác nhau. Khi đó, thay vì chỉ dùng một `git.uri`, có thể khai báo các repository con dưới `spring.cloud.config.server.git.repos` và dùng `pattern` để chọn repository theo tên ứng dụng/profile.
+A single Config Server can serve multiple application groups from different repositories. In that case, instead of using only one `git.uri`, you can declare sub-repositories under `spring.cloud.config.server.git.repos` and use `pattern` to select a repository by application name/profile.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
 spring:
@@ -282,65 +282,65 @@ spring:
               default-label: main
 ```
 
-Khi yêu cầu đến cho `order-service`, server chọn repository `commerce`; `inventory-service` được phục vụ từ repository `warehouse`. Cấu hình nhiều repository hữu ích khi nhóm cần phân quyền hoặc vòng đời phát hành tách biệt. Nếu tất cả ứng dụng có cùng quyền truy cập và quy trình phát hành, một repository duy nhất có thể dễ quản lý hơn.
+When a request arrives for `order-service`, the server selects the `commerce` repository; `inventory-service` is served from the `warehouse` repository. Multi-repository configuration is useful when teams need separate permissions or release lifecycles. If all applications share the same access permissions and release process, a single repository may be easier to manage.
 
-Khi dùng nhiều repository, cần kiểm tra pattern không bị chồng lấn ngoài ý muốn, credential của từng repository được cấp đúng, và mỗi repository có branch/label mặc định phù hợp. Cũng cần xác minh bằng API cho từng application để phát hiện server chọn nhầm nguồn.
+When using multiple repositories, verify that patterns do not overlap unintentionally, each repository's credentials are properly supplied, and each repository has an appropriate default branch/label. Also verify via the API for each application to catch cases where the server picks the wrong source.
 
-## Kiểm tra kết nối Git backend
+## Verifying the Git Backend Connection
 
-Sau khi cấu hình, khởi động Config Server và kiểm tra log. Với `clone-on-start: true`, log khởi động thường thể hiện quá trình clone/fetch repository. Không đưa token hoặc private key vào câu lệnh kiểm tra hay chia sẻ log chứa credential.
+After configuring, start Config Server and inspect the logs. With `clone-on-start: true`, startup logs typically show the repository clone/fetch process. Do not pass tokens or private keys in verification commands or share logs containing credentials.
 
-Có thể kiểm tra trực tiếp repository từ máy chạy server:
+You can test the repository directly from the machine running the server:
 
 ```bash
 git ls-remote https://github.com/acme/platform-config.git
 ```
 
-Lệnh này xác nhận URL và quyền truy cập Git ở mức transport; nó không xác nhận Config Server đã bind đúng thuộc tính hoặc đang dùng đúng label. Tiếp theo, gọi API Config Server:
+This command verifies the URL and Git access at the transport level; it does not confirm that Config Server has bound the right properties or is using the expected label. Next, call the Config Server API:
 
 ```bash
 curl -i http://localhost:8888/order-service/prod/main
 ```
 
-Phản hồi thành công thường chứa tên ứng dụng, profile, label, phiên bản commit và danh sách `propertySources`. Kiểm tra `propertySources` có file và giá trị mong đợi. Nếu server trả về cấu hình rỗng hoặc không tìm thấy, kiểm tra tên ứng dụng, profile, label, file name và `search-paths`.
+A successful response typically contains the application name, profile, label, commit version, and `propertySources` list. Check `propertySources` for the expected files and values. If the server returns empty configuration or not found, verify the application name, profile, label, file names, and `search-paths`.
 
-Trên PowerShell có thể dùng:
+On PowerShell, you can use:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://localhost:8888/order-service/prod/main'
 ```
 
-Hãy kiểm tra endpoint từ cùng mạng mà Config Client sử dụng. Nếu Config Server đặt sau reverse proxy hoặc có context path, URL thực tế cần tính đến các thiết lập đó.
+Test the endpoint from the same network that Config Clients use. If Config Server is behind a reverse proxy or has a context path, the actual URL needs to account for those settings.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| `clone-on-start` làm Config Server không khởi động | URI sai, DNS hoặc mạng không truy cập được, credential không hợp lệ | Kiểm tra URL, DNS, firewall và quyền đọc repository từ môi trường chạy server |
-| HTTP 401/403 khi clone HTTPS | Token hết hạn, thiếu quyền hoặc sai username/token | Tạo credential đọc repository, cập nhật secret và kiểm tra quyền |
-| SSH báo host key verification failed | Host key chưa có hoặc fingerprint thay đổi | Xác minh fingerprint từ nguồn đáng tin cậy rồi cập nhật `known_hosts` |
-| SSH báo public key denied | Deploy key chưa được gắn vào repository hoặc sai private key | Kiểm tra cặp khóa và quyền read-only của deploy key |
-| API trả về cấu hình không đúng | Sai application/profile/label hoặc file nằm ngoài search path | Kiểm tra endpoint, tên file, nhánh và `search-paths` |
-| Cấu hình cũ vẫn xuất hiện | Server đang dùng label/commit khác, bản clone chưa cập nhật hoặc cache theo cấu hình | Kiểm tra label, commit trả về, log fetch và chính sách refresh của backend |
-| Chạy được trên máy cá nhân nhưng lỗi trong container | Container thiếu route, CA certificate, credential hoặc quyền ghi thư mục clone | Kiểm tra từ container và cấu hình volume/secret/network tương ứng |
+| `clone-on-start` prevents Config Server from starting | Invalid URI, unreachable DNS or network, invalid credentials | Check URL, DNS, firewall, and repository read permissions from the server runtime environment |
+| HTTP 401/403 during HTTPS clone | Expired token, insufficient permissions, or wrong username/token | Generate a read-only repository credential, update the secret, and verify permissions |
+| SSH reports host key verification failed | Missing host key or changed fingerprint | Verify the fingerprint from a trusted source and update `known_hosts` |
+| SSH reports public key denied | Deploy key not attached to repository or wrong private key | Check the key pair and read-only permission of the deploy key |
+| API returns incorrect configuration | Wrong application/profile/label or file outside search path | Check the endpoint, file names, branch, and `search-paths` |
+| Stale configuration continues to appear | Server is using a different label/commit, local clone has not updated, or backend caching | Check the label, returned commit, fetch logs, and backend refresh policy |
+| Works on local machine but fails in container | Container lacks route, CA certificate, credentials, or write permission to clone directory | Test from inside the container and configure volume/secret/network accordingly |
 
-Không xử lý lỗi TLS bằng cách tắt xác minh chứng thư trong production. Hãy cài CA certificate đúng vào trust store của runtime và xác nhận chuỗi chứng thư của Git host.
+Do not work around TLS errors by disabling certificate verification in production. Install the proper CA certificate into the runtime's trust store and verify the Git host's certificate chain.
 
-## Quy trình thay đổi cấu hình qua Git
+## Workflow for Configuration Changes via Git
 
-Khi đã kết nối, nên quản lý thay đổi theo quy trình có thể truy nguyên:
+Once connected, manage changes with a traceable workflow:
 
-1. Tạo branch cho thay đổi cấu hình và chỉnh file đúng ứng dụng/profile.
-2. Chạy kiểm tra cú pháp, schema và secret scanning.
-3. Review diff, xác nhận không có credential hoặc dữ liệu nhị phân/dữ liệu lớn bị thêm nhầm.
-4. Merge vào branch hoặc tạo tag phát hành theo chính sách môi trường.
-5. Xác minh Config Server trả về đúng label/commit và các property source mong đợi.
-6. Cho client refresh hoặc khởi động lại theo quy trình triển khai, sau đó quan sát trạng thái instance.
+1. Create a branch for the configuration change and edit the file for the right application/profile.
+2. Run syntax checks, schema validation, and secret scanning.
+3. Review the diff and verify no credentials or binary/large data were added by mistake.
+4. Merge into the branch or create a release tag according to environment policy.
+5. Verify Config Server returns the right label/commit and expected property sources.
+6. Have clients refresh or restart according to the deployment process, then observe instance status.
 
-Git cung cấp lịch sử thay đổi và điểm quay lại. Config Server cung cấp cấu hình theo yêu cầu. Việc một commit đã được merge không tự đảm bảo tất cả client đang chạy đã nhận và áp dụng phiên bản mới; cần có bước phân phối/refresh và xác nhận sau thay đổi.
+Git provides change history and rollback points. Config Server serves configuration on demand. A merged commit alone does not guarantee all running clients have received and applied the new version; a distribution/refresh step and post-change verification are required.
 
-## Kết luận
+## Conclusion
 
-`spring.cloud.config.server.git.uri` là thuộc tính xác định repository Git mà Config Server dùng làm nguồn cấu hình. Để kết nối ổn định, cần khai báo đúng URI, label mặc định, search path và thư mục clone; repository riêng tư cần credential HTTPS hoặc SSH được cấp từ nguồn an toàn và có quyền tối thiểu.
+`spring.cloud.config.server.git.uri` is the property that identifies the Git repository Config Server uses as its configuration source. For a stable connection, configure the URI, default label, search paths, and clone directory properly; private repositories require HTTPS or SSH credentials supplied from a secure source with least-privilege permissions.
 
-Khi repository được tổ chức rõ theo application/profile, mỗi thay đổi có thể review và gắn với commit/label cụ thể. Kiểm tra từ đúng môi trường chạy server, gọi API theo application/profile/label và xác nhận commit cùng property source giúp bảo đảm Config Server đang phân phối đúng cấu hình mà nhóm đã phát hành.
+When the repository is clearly organized by application/profile, each change can be reviewed and tied to a specific commit/label. Testing from the exact environment running the server, querying the API by application/profile/label, and verifying both commit and property sources ensure Config Server distributes the exact configuration released by the team.

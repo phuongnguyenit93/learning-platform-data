@@ -1,50 +1,50 @@
-# Thời điểm lưu câu hỏi và câu trả lời trong vòng đời Advisor
+# When Questions and Answers Are Saved in the Advisor Lifecycle
 
-## 1. Bài toán: tại sao thời điểm ghi memory lại quan trọng?
+## 1. The Problem: Why Does Memory Write Timing Matter?
 
-Một trợ lý học lập trình dùng Spring AI nhận yêu cầu: “Mình đang học Java 21. Hãy giải thích records”. Ứng dụng gắn `MessageChatMemoryAdvisor` vào `ChatClient` để lần gọi tiếp theo có thể sử dụng thông tin đã trao đổi. Một câu hỏi quan trọng xuất hiện: **câu hỏi vừa gửi được ghi vào bộ nhớ lúc nào và phản hồi của assistant được ghi lúc nào?**
+A programming study assistant built with Spring AI receives a request: “I am learning Java 21. Please explain records.” The application attaches `MessageChatMemoryAdvisor` to `ChatClient` so subsequent calls can use what was exchanged. An important question arises: **when is the newly sent question written to memory, and when is the assistant's response written?**
 
-Nếu chỉ quan sát kết quả sau một lời gọi thành công, bạn dễ nghĩ rằng hai thông điệp được lưu **cùng lúc** sau khi model trả lời. Nhưng trong triển khai `MessageChatMemoryAdvisor` của Spring AI 2.1, chúng được ghi **ở hai giai đoạn khác nhau**:
+If you only observe the state after a successful call, it is easy to assume both messages are stored **at the same time** after the model responds. However, in Spring AI 2.1's `MessageChatMemoryAdvisor` implementation, they are written **in two separate phases**:
 
-- **Trước khi gọi model**, bước `before(...)` nạp ngữ cảnh cũ, xây dựng prompt rồi **ghi thông điệp người dùng mới** vào `ChatMemory`.
-- **Sau khi chuỗi xử lý trả về response**, bước `after(...)` **ghi thông điệp trả lời của assistant** vào `ChatMemory`.
+- **Before calling the model**, the `before(...)` step loads prior context, builds the prompt, and **writes the new user message** to `ChatMemory`.
+- **After the processing chain returns a response**, the `after(...)` step **writes the assistant's response messages** to `ChatMemory`.
 
-Điều này ảnh hưởng trực tiếp đến trạng thái memory khi model báo lỗi, request bị hủy, hệ thống retry hoặc hai request cùng dùng một mã hội thoại. Bài học trong chương **MessageChatMemoryAdvisor** của module **SPRING_AI_MEMORY_ADVISORS** sẽ quan sát toàn bộ vòng đời này, từ `ChatClient` đến `ChatMemoryRepository`, kèm giới hạn cửa sổ ngữ cảnh, khác biệt với Vector Store và các biện pháp bảo vệ dữ liệu, chi phí, tính nhất quán.
+This directly affects memory state when the model errors, a request is cancelled, the system retries, or two requests share a conversation ID. This lesson in the **MessageChatMemoryAdvisor** chapter of the **SPRING_AI_MEMORY_ADVISORS** module examines this entire lifecycle—from `ChatClient` to `ChatMemoryRepository`—along with context window limits, differences from a Vector Store, and safeguards for privacy, cost, and consistency.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Mô tả chính xác thứ tự **đọc memory → dựng prompt → lưu câu hỏi → gọi model → lưu câu trả lời**.
-2. Giải thích hành vi của `before` và `after` khi lời gọi `call()` thành công, thất bại hoặc được streaming.
-3. Kiểm chứng trình tự bằng một `ChatMemory` có ghi nhận sự kiện đọc/ghi, thay vì suy đoán chỉ từ nội dung model trả lời.
-4. Phân biệt message **đã được ghi**, message **đã được gửi đến model** và message **còn nằm trong cửa sổ memory**.
-5. Phân tích ảnh hưởng của `conversationId`, `MessageWindowChatMemory`, `ChatMemoryRepository`, tool calling, retry và request đồng thời.
-6. Biết khi nào phải dùng kho lịch sử nghiệp vụ hoặc chuyển sang `SessionAdvisors` ở Spring AI mới.
+1. Accurately describe the sequence **read memory → build prompt → save question → call model → save answer**.
+2. Explain the behavior of `before` and `after` when `call()` succeeds, fails, or streams.
+3. Verify the sequence using a `ChatMemory` wrapper that logs read/write events rather than guessing solely from model answers.
+4. Distinguish messages **already written**, messages **sent to the model**, and messages **still within the memory window**.
+5. Analyze the effects of `conversationId`, `MessageWindowChatMemory`, `ChatMemoryRepository`, tool calling, retries, and concurrent requests.
+6. Know when to use a dedicated business history store or migrate to `SessionAdvisors` in newer Spring AI versions.
 
-> **Lưu ý phiên bản:** Ví dụ thực hành dùng API `ChatMemory` và `MessageChatMemoryAdvisor` của các phiên bản Spring AI 2.0–2.1. Từ **2.1.0**, API Chat Memory cũ được đánh dấu *deprecated*, dự kiến loại bỏ trong **3.0.0** để chuyển sang Session Memory. Khi kiểm tra hành vi cụ thể, phải đối chiếu phiên bản dependency của ứng dụng với mã nguồn của đúng phiên bản ấy.
+> **Version note:** Hands-on examples use the `ChatMemory` and `MessageChatMemoryAdvisor` APIs of Spring AI 2.0–2.1. Starting in **2.1.0**, the legacy Chat Memory API is marked *deprecated* and planned for removal in **3.0.0** in favor of Session Memory. When verifying exact behavior, check your application's dependency version against the source code of that exact version.
 
-## 2. Các thành phần trong một lần gọi
+## 2. Components in a Single Call
 
-`MessageChatMemoryAdvisor` là một Advisor dùng các `Message` có vai trò riêng để đưa hội thoại cũ vào prompt. Nó khác `VectorStoreChatMemoryAdvisor`: Advisor thứ hai truy hồi nội dung liên quan từ Vector Store và thêm nội dung như văn bản ngữ cảnh. Với `MessageChatMemoryAdvisor`, message trong memory vẫn mang loại như `UserMessage` và `AssistantMessage`.
+`MessageChatMemoryAdvisor` is an Advisor that uses role-bearing `Message` objects to inject prior conversation into the prompt. It differs from `VectorStoreChatMemoryAdvisor`: the latter retrieves relevant content from a Vector Store and adds it as contextual text. With `MessageChatMemoryAdvisor`, messages in memory retain types such as `UserMessage` and `AssistantMessage`.
 
-| Thành phần | Trách nhiệm trong bài |
+| Component | Responsibility in This Lesson |
 | --- | --- |
-| `ChatClient` | Xây dựng request và điều phối chuỗi Advisor trước/sau model. |
-| `MessageChatMemoryAdvisor` | Nạp message cũ, chuẩn bị prompt, ghi message mới ở `before` và ghi response ở `after`. |
-| `ChatMemory` | Cung cấp `get`, `add`, `clear` theo `conversationId`; quyết định message nào được giữ. |
-| `MessageWindowChatMemory` | Implementation cửa sổ giữ số lượng message gần đây, có chính sách riêng cho `SystemMessage`. |
-| `ChatMemoryRepository` | Lưu và đọc trạng thái message mà memory yêu cầu; có thể trong RAM, JDBC hoặc NoSQL. |
-| `ChatModel` | Thực hiện yêu cầu suy luận để tạo phản hồi. |
+| `ChatClient` | Builds the request and orchestrates the Advisor chain before/after the model. |
+| `MessageChatMemoryAdvisor` | Loads past messages, prepares the prompt, writes the new message in `before`, and writes the response in `after`. |
+| `ChatMemory` | Provides `get`, `add`, and `clear` by `conversationId`; decides which messages are retained. |
+| `MessageWindowChatMemory` | Windowed implementation retaining a recent number of messages, with a dedicated policy for `SystemMessage`. |
+| `ChatMemoryRepository` | Stores and reads message state requested by memory; may use RAM, JDBC, or NoSQL. |
+| `ChatModel` | Executes the inference request to generate a response. |
 
-Một bean `ChatClient` có thể tái sử dụng cho nhiều người dùng. **Chính `conversationId` của từng request** quyết định Advisor nạp/ghi vào vùng nhớ nào. ID không tự động chứng minh quyền sở hữu; ứng dụng phải kiểm tra người dùng trước khi sử dụng.
+A single `ChatClient` bean can be reused across many users. **Each request's `conversationId`** determines which memory partition the Advisor reads from and writes to. An ID does not prove ownership on its own; the application must authorize the user before using it.
 
-## 3. Sơ đồ thời gian của một lượt thành công
+## 3. Timeline Diagram of a Successful Turn
 
-Trường hợp đơn giản: một request gồm một `UserMessage`, model trả một `AssistantMessage`, không gọi tool và không bị lỗi.
+Simple case: a request contains one `UserMessage`, the model returns one `AssistantMessage`, with no tool calls and no errors.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant App as Ứng dụng
+    participant App as Application
     participant Client as ChatClient
     participant Advisor as MessageChatMemoryAdvisor
     participant Memory as ChatMemory
@@ -52,47 +52,47 @@ sequenceDiagram
     App->>Client: prompt().user(U1).advisors(id).call()
     Client->>Advisor: before(request)
     Advisor->>Memory: get(id)
-    Memory-->>Advisor: Memory trước lượt này (M0)
-    Note over Advisor: Tạo prompt từ M0 và U1
+    Memory-->>Advisor: Memory before this turn (M0)
+    Note over Advisor: Build prompt from M0 and U1
     Advisor->>Memory: add(id, U1)
-    Note over Memory: U1 đã được lưu trước khi model chạy
+    Note over Memory: U1 is already saved before the model runs
     Advisor->>Model: Prompt = M0 + U1
-    Model-->>Advisor: ChatResponse chứa A1
+    Model-->>Advisor: ChatResponse containing A1
     Advisor->>Memory: add(id, A1)
     Advisor-->>Client: after(response)
-    Client-->>App: Nội dung phản hồi A1
+    Client-->>App: Response content A1
 ```
 
-Thứ tự trên dựa trên cách triển khai `before(...)` và `after(...)` trong mã nguồn Spring AI; không phải lời bảo đảm tuyệt đối rằng mọi Advisor tùy chỉnh đều có cùng quy tắc lưu. Nếu có Advisor cache, retry hoặc tool calling, “response được trả về” có thể đi qua nhiều bước trung gian trước khi tới `after`.
+The sequence above is based on the `before(...)` and `after(...)` implementation in the Spring AI source code; it is not an absolute guarantee that every custom Advisor follows identical save rules. When caching Advisors, retries, or tool calling are present, “returning a response” can pass through multiple intermediate steps before reaching `after`.
 
-### 3.1. Bảng trạng thái ngay trong một lượt
+### 3.1. State Table Within a Single Turn
 
-Giả sử `M0 = [U0, A0]` và bộ nhớ còn đủ chỗ:
+Assume `M0 = [U0, A0]` and memory still has room:
 
-| Mốc thời gian | Thao tác | Nội dung memory | Model đã được gọi? |
+| Timestamp | Operation | Memory Contents | Has Model Been Called? |
 | --- | --- | --- | --- |
-| T0 | Trước khi `ChatClient` nhận request mới | `[U0, A0]` | Chưa |
-| T1 | `before` gọi `get(id)` | `[U0, A0]` | Chưa |
-| T2 | `before` dựng prompt rồi `add(id, U1)` | `[U0, A0, U1]` | Chưa |
-| T3 | Chuỗi Advisor gọi model | `[U0, A0, U1]` | Đang chạy |
-| T4 | Model trả `A1`, `after` gọi `add(id, A1)` | `[U0, A0, U1, A1]` | Đã có response |
-| T5 | `call().content()` kết thúc thành công | `[U0, A0, U1, A1]` | Đã hoàn tất |
+| T0 | Before `ChatClient` receives the new request | `[U0, A0]` | No |
+| T1 | `before` calls `get(id)` | `[U0, A0]` | No |
+| T2 | `before` builds prompt then calls `add(id, U1)` | `[U0, A0, U1]` | No |
+| T3 | Advisor chain calls model | `[U0, A0, U1]` | In progress |
+| T4 | Model returns `A1`, `after` calls `add(id, A1)` | `[U0, A0, U1, A1]` | Response received |
+| T5 | `call().content()` completes successfully | `[U0, A0, U1, A1]` | Completed |
 
-Nếu `MessageWindowChatMemory.maxMessages` quá nhỏ, một số message cũ có thể bị loại **ngay tại T2** hoặc **tại T4**. Vì vậy `get(id)` giữa một lượt có thể khác `get(id)` sau lượt, ngay cả khi cả hai truy vấn dùng cùng conversation ID.
+If `MessageWindowChatMemory.maxMessages` is too small, older messages may be evicted **at T2** or **at T4**. Thus `get(id)` mid-turn can differ from `get(id)` after the turn, even though both queries use the same conversation ID.
 
-## 4. `before(...)`: nạp ngữ cảnh, dựng prompt, rồi lưu câu hỏi
+## 4. `before(...)`: Load Context, Build Prompt, Then Save Question
 
-Trong mã nguồn `MessageChatMemoryAdvisor` của Spring AI 2.1, phần xử lý `before` về mặt logic thực hiện những bước sau:
+In Spring AI 2.1's `MessageChatMemoryAdvisor` source code, the `before` handler logically performs these steps:
 
-1. Lấy `conversationId` từ **Advisor context** của request.
-2. Gọi `chatMemory.get(conversationId)` để nạp message đã được giữ từ các lượt trước.
-3. Đọc các message nằm trong prompt hiện tại.
-4. Ghép message cũ vào prompt nếu chúng chưa có sẵn, tránh nạp trùng toàn bộ danh sách memory; đặt `SystemMessage` ở đầu khi có.
-5. Tạo request mới với prompt đã được bổ sung.
-6. Lấy **message cuối kiểu user hoặc tool response** từ request đã xử lý và gọi `chatMemory.add(conversationId, message)`.
-7. Trả request cho Advisor kế tiếp và cuối cùng là model.
+1. Extract `conversationId` from the request's **Advisor context**.
+2. Call `chatMemory.get(conversationId)` to load messages retained from earlier turns.
+3. Read the messages already present in the current prompt.
+4. Merge past messages into the prompt if not already present, avoiding re-injecting the full memory list redundantly; place `SystemMessage` first when present.
+5. Create a new request with the augmented prompt.
+6. Extract the **last user or tool response message** from the processed request and call `chatMemory.add(conversationId, message)`.
+7. Pass the request to the next Advisor and eventually the model.
 
-Đoạn **mã giả rút gọn** giúp tập trung vào thời điểm đọc/ghi:
+A **condensed pseudocode** snippet focusing on read/write timing:
 
 ```java
 ChatClientRequest before(ChatClientRequest request) {
@@ -104,52 +104,52 @@ ChatClientRequest before(ChatClientRequest request) {
 
     Message currentMessage = enriched.prompt()
             .getLastUserOrToolResponseMessage();
-    chatMemory.add(id, currentMessage); // TRƯỚC lời gọi model
+    chatMemory.add(id, currentMessage); // BEFORE the model call
 
     return enriched;
 }
 ```
 
-Đây là **pseudocode minh họa thuật toán**, không phải đầy đủ chữ ký/constructor của Spring AI; xem mã nguồn chính thức trong phần tài liệu tham khảo.
+This is **illustrative pseudocode**, not exact Spring AI signatures or constructors; consult the official source code in the references.
 
-### 4.1. Tại sao phải đọc memory **trước** khi ghi câu hỏi mới?
+### 4.1. Why Read Memory **Before** Writing the New Question?
 
-Prompt đang được dựng **đã có câu hỏi mới** từ `ChatClient.prompt().user(...)`. Nếu Advisor thêm câu hỏi mới vào memory rồi đọc toàn bộ memory để ghép vào prompt, nó có nguy cơ đưa cùng câu hỏi vào prompt **hai lần**. Trình tự `get → dựng prompt → add` tránh lỗi logic này trong luồng thông thường.
+The prompt being built **already contains the new question** from `ChatClient.prompt().user(...)`. If the Advisor added the new question to memory first and then read all of memory to assemble the prompt, it would risk putting the same question into the prompt **twice**. The sequence `get → build prompt → add` prevents this logic bug in normal flows.
 
-Ví dụ:
-
-```text
-Memory trước lượt 2: [USER: "Mình học Java 21.", ASSISTANT: "Đã rõ."]
-Request mới:          USER: "Mình học Java phiên bản nào?"
-Prompt đến model:    USER đầu + ASSISTANT đầu + USER mới
-Memory sau before:   USER đầu + ASSISTANT đầu + USER mới
-```
-
-Câu hỏi mới vẫn xuất hiện trong prompt đến model, nhưng **không phải vì vừa được đọc từ repository**. Nó đã thuộc request ban đầu; thao tác `add` nhằm lưu nó cho những lượt tiếp theo.
-
-### 4.2. Câu hỏi được lưu trước khi có phản hồi: ý nghĩa thực tế
-
-Đây là điểm dễ bỏ sót nhất. Khi `before` hoàn thành, ứng dụng đã có thể đọc lại câu hỏi từ `chatMemory.get(id)` **ngay cả khi model chưa trả lời**.
-
-Nếu model timeout hoặc throw exception sau T2, bước `after` thông thường sẽ không được thực thi thành công và **không có phản hồi tương ứng được ghi**. Memory có thể kết thúc ở trạng thái:
+Example:
 
 ```text
-[USER lượt trước, ASSISTANT lượt trước, USER lượt hiện tại]
+Memory before turn 2: [USER: "I am learning Java 21.", ASSISTANT: "Noted."]
+New request:          USER: "Which Java version am I learning?"
+Prompt to model:      first USER + first ASSISTANT + new USER
+Memory after before:  first USER + first ASSISTANT + new USER
 ```
 
-Đó là trạng thái hợp lý theo thứ tự thực thi, nhưng không phải một “lượt trao đổi hoàn chỉnh”. Ứng dụng cần xác định cách xử lý những câu hỏi chưa có câu trả lời, tùy chức năng: giữ để tiếp tục xử lý, hiển thị lỗi, ghi trạng thái thất bại vào history hoặc bắt đầu lượt mới có kiểm soát.
+The new question still appears in the prompt sent to the model, **not because it was just read from the repository**. It was part of the incoming request; the `add` operation saves it for subsequent turns.
 
-### 4.3. Không phải mọi message trong prompt đều được tự động lưu
+### 4.2. Question Saved Before Response: Practical Implications
 
-`before` chọn `getLastUserOrToolResponseMessage()`, không gọi `add` với **toàn bộ prompt**. Một `SystemMessage` do `ChatClient.defaultSystem(...)` tạo ra hoặc những tài liệu RAG bổ sung **không mặc nhiên trở thành bản ghi trong `ChatMemory` chỉ vì nằm trong prompt**.
+This is the easiest point to overlook. Once `before` finishes, the application can already read back the question via `chatMemory.get(id)` **even before the model replies**.
 
-Tương tự, nếu ứng dụng đưa nhiều message vào một request bằng API `messages(...)`, đừng tự suy ra Advisor sẽ lưu toàn bộ danh sách đó. Muốn ghi chính xác mọi sự kiện đầu vào, dùng một cơ chế lưu lịch sử rõ ràng hoặc Session Memory theo yêu cầu.
+If the model times out or throws an exception after T2, the normal `after` step will not execute successfully and **no corresponding reply is recorded**. Memory can end up in the state:
 
-## 5. `after(...)`: khi nào câu trả lời được lưu?
+```text
+[previous turn USER, previous turn ASSISTANT, current turn USER]
+```
 
-Trong luồng đồng bộ thành công, bước `after` nhận `ChatClientResponse` sau khi chuỗi Advisor phía trong đã tạo response. Mã nguồn đọc `chatResponse().getResults()`, lấy `getOutput()` từ từng generation, rồi thêm các output message vào `ChatMemory` của conversation tương ứng.
+That state is valid given execution order, yet it is not a “complete turn exchange.” The application must decide how to handle unanswered questions depending on the feature: keep to continue processing, display an error, record a failed status in business history, or start a controlled new turn.
 
-Thuật toán rút gọn:
+### 4.3. Not Every Message in the Prompt Is Automatically Saved
+
+`before` selects `getLastUserOrToolResponseMessage()`, rather than calling `add` on the **entire prompt**. A `SystemMessage` created by `ChatClient.defaultSystem(...)` or injected RAG documents **do not automatically become records in `ChatMemory` just because they appeared in the prompt**.
+
+Similarly, if the application passes multiple messages in a single request via `messages(...)`, do not assume the Advisor will save that entire list. To reliably record all input events, use an explicit history storage mechanism or Session Memory as required.
+
+## 5. `after(...)`: When Is the Answer Saved?
+
+In a successful synchronous flow, `after` receives `ChatClientResponse` after the inner Advisor chain produces a response. The source code reads `chatResponse().getResults()`, extracts `getOutput()` from each generation, and adds those output messages to `ChatMemory` for the corresponding conversation.
+
+Condensed algorithm:
 
 ```java
 ChatClientResponse after(ChatClientResponse response) {
@@ -161,31 +161,31 @@ ChatClientResponse after(ChatClientResponse response) {
 
     chatMemory.add(
             conversationIdFromAdvisorContext(response),
-            assistantMessages); // SAU khi response được tạo
+            assistantMessages); // AFTER the response is generated
 
     return response;
 }
 ```
 
-Đây là **mã giản lược để diễn giải vòng đời**. Điều quan trọng là phần ghi assistant diễn ra sau khi đã có `ChatClientResponse`, không nằm trong `before`. Khi model trả nhiều generation, `after` có thể ghi nhiều output message theo cách model/Advisor đã cấu hình; không nên khẳng định mọi lần gọi luôn sinh chính xác một `AssistantMessage`.
+This is **simplified code to illustrate the lifecycle**. The key point is that assistant persistence happens after `ChatClientResponse` is produced, not in `before`. When the model returns multiple generations, `after` can write multiple output messages depending on how the model/Advisor is configured; do not assert that every call always produces exactly one `AssistantMessage`.
 
-### 5.1. “Sau khi model trả về” khác “sau khi ứng dụng đã nhận nội dung”
+### 5.1. “After the Model Returns” Differs from “After the Application Receives Content”
 
-Khi `after` đang chạy, nội dung phản hồi đã được tạo trong pipeline nhưng lời gọi `chatClient.prompt()...call().content()` ở phía ứng dụng **chưa nhất thiết hoàn tất**. Nếu thao tác `chatMemory.add(id, assistantMessages)` thất bại do database gián đoạn, người gọi có thể nhận lỗi dù model đã sinh câu trả lời.
+While `after` runs, response content has been generated in the pipeline, yet the application-side `chatClient.prompt()...call().content()` call **has not necessarily completed**. If `chatMemory.add(id, assistantMessages)` fails due to a database outage, the caller may receive an error even though the model already generated an answer.
 
-Từ đó xuất hiện một trường hợp cần thiết kế khi production: model đã phát sinh chi phí, nhưng người dùng chưa nhận được phản hồi thành công và hệ thống chưa lưu đầy đủ. Việc retry **toàn bộ** request có thể tạo thêm một câu hỏi trùng hoặc câu trả lời khác.
+This creates a production edge case to design for: the model incurred cost, yet the user did not receive a successful response and the system did not finish saving state. Retrying the **entire** request can create a duplicate question or a different answer.
 
-### 5.2. Trường hợp `ChatClientResponse.chatResponse() == null`
+### 5.2. Case Where `ChatClientResponse.chatResponse() == null`
 
-`after` có nhánh cho response không có `ChatResponse`: nó chuyển danh sách output thành **rỗng**, thay vì tự bịa một câu trả lời. Hành vi thực tế của `chatMemory.add(id, List.of())` tùy implementation memory; dù thế nào cũng **không có một `AssistantMessage` hợp lệ để ghi** từ response rỗng.
+`after` has a branch for responses without a `ChatResponse`: it makes the output list **empty**, instead of fabricating an answer. The exact behavior of `chatMemory.add(id, List.of())` depends on the memory implementation; either way, **there is no valid `AssistantMessage` to write** from an empty response.
 
-Ứng dụng không được coi “`after` đã chạy” là bằng chứng đã có câu trả lời có nội dung. Cần kiểm tra response, thông điệp được giữ và trạng thái nghiệp vụ thực tế.
+The application must not treat “`after` ran” as proof that a substantive answer exists. Inspect the response, retained messages, and actual business state.
 
-## 6. Thực hành: quan sát thời điểm ghi bằng TrackingChatMemory
+## 6. Hands-On: Observing Write Timing with TrackingChatMemory
 
-Ví dụ sau **ghi log loại message và số lượng**, không ghi nguyên văn nội dung vào log. Ta bọc một `ChatMemory` thật bằng lớp `TrackingChatMemory` để xem thứ tự `get` và `add` trong quá trình Advisor chạy. Không cần can thiệp mã nguồn của Spring AI.
+The following example **logs message types and counts**, without logging raw message text. We wrap a real `ChatMemory` with `TrackingChatMemory` to observe the order of `get` and `add` while the Advisor executes. No modification to Spring AI source code is needed.
 
-### 6.1. Lớp theo dõi sự kiện
+### 6.1. Event Tracking Wrapper Class
 
 ```java
 import java.util.List;
@@ -232,11 +232,11 @@ public final class TrackingChatMemory implements ChatMemory {
 }
 ```
 
-`ChatMemory` có overload mặc định `add(String, Message)`; nó chuyển thành `add(String, List<Message>)`. Nhờ vậy cả lần ghi câu hỏi trong `before` lẫn lần ghi assistant trong `after` đều đi qua lớp wrapper này.
+`ChatMemory` has a default overload `add(String, Message)`; it delegates to `add(String, List<Message>)`. Thus both the question write in `before` and the assistant write in `after` pass through this wrapper class.
 
-### 6.2. Gắn vào ChatClient bằng defaultAdvisors
+### 6.2. Attaching to ChatClient via defaultAdvisors
 
-Trong Spring Boot đã có `ChatModel` phù hợp:
+In a Spring Boot app with a configured `ChatModel`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -269,9 +269,9 @@ public class AdvisorLifecycleConfig {
 }
 ```
 
-Ví dụ dùng repository RAM mặc định để dễ thử nghiệm. Có thể truyền một `ChatMemoryRepository` JDBC/NoSQL cho `MessageWindowChatMemory` nếu muốn xem trạng thái lưu bền vững sau restart; pipeline trước/sau của Advisor về nguyên tắc vẫn tương tự.
+This example uses the default in-memory repository for easy experimentation. You can pass a JDBC/NoSQL `ChatMemoryRepository` to `MessageWindowChatMemory` to observe persistent state across restarts; the Advisor before/after pipeline remains conceptually the same.
 
-### 6.3. Gọi hai lượt và đọc kết quả
+### 6.3. Calling Two Turns and Inspecting Output
 
 ```java
 import java.util.UUID;
@@ -292,143 +292,143 @@ class LifecycleRun {
             System.out.println("conversationId=" + id);
 
             String first = chatClient.prompt()
-                    .user("Mình đang học Java 21.")
+                    .user("I am learning Java 21.")
                     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
                     .call().content();
-            System.out.println("Lượt 1 hoàn tất: " + first);
+            System.out.println("Turn 1 complete: " + first);
 
             String second = chatClient.prompt()
-                    .user("Mình đang học Java phiên bản nào?")
+                    .user("Which Java version am I learning?")
                     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
                     .call().content();
-            System.out.println("Lượt 2 hoàn tất: " + second);
+            System.out.println("Turn 2 complete: " + second);
 
             System.out.println(
-                    "Tổng message hiện còn: " + memory.get(id).size());
+                    "Total messages currently retained: " + memory.get(id).size());
         };
     }
 }
 ```
 
-Với model trả về một assistant message mỗi lần và không có tool, một chuỗi log **minh họa** có thể là:
+With a model returning one assistant message per call and no tools, an **illustrative** log sequence looks like:
 
 ```text
 conversationId=<uuid>
 [MEMORY] get id=<uuid>, count=0
 [MEMORY] add id=<uuid>, count=1, types=[USER]
 [MEMORY] add id=<uuid>, count=1, types=[ASSISTANT]
-Lượt 1 hoàn tất: ...
+Turn 1 complete: ...
 [MEMORY] get id=<uuid>, count=2
 [MEMORY] add id=<uuid>, count=1, types=[USER]
 [MEMORY] add id=<uuid>, count=1, types=[ASSISTANT]
-Lượt 2 hoàn tất: ...
+Turn 2 complete: ...
 [MEMORY] get id=<uuid>, count=4
-Tổng message hiện còn: 4
+Total messages currently retained: 4
 ```
 
-Quan sát:
+Observations:
 
-- Trong **mỗi lượt**, `get` xảy ra **trước** lần `add` cho `USER`.
-- `add(USER)` xảy ra **trước** khi lời gọi hoàn thành; `add(ASSISTANT)` xuất hiện **sau khi có response**.
-- Lượt hai đọc được dữ liệu của lượt một vì cả hai dùng cùng ID.
-- `get` cuối cùng do **mã kiểm tra sau hai lượt** chủ động gọi, không phải lần `get` của Advisor.
+- In **each turn**, `get` occurs **before** `add` for `USER`.
+- `add(USER)` occurs **before** the call finishes; `add(ASSISTANT)` appears **after a response arrives**.
+- Turn two reads data from turn one because both use the same ID.
+- The final `get` is explicitly called by **the inspection code after the two turns**, not by the Advisor.
 
-Kết quả chính xác phụ thuộc vào phiên bản Spring AI, model, Advisor chain và các giới hạn memory. Log trong chương trình chỉ dành cho học tập; production phải giới hạn metadata được ghi và kiểm soát quyền xem log.
+Exact output depends on the Spring AI version, model, Advisor chain, and memory limits. Console logging here is strictly for learning; production must restrict logged metadata and govern log access.
 
-## 7. Trạng thái memory khi có lỗi hoặc retry
+## 7. Memory State on Errors or Retries
 
-### 7.1. Model lỗi sau khi câu hỏi đã được lưu
+### 7.1. Model Fails After the Question Was Saved
 
-Giả sử request thứ nhất nhận được:
+Suppose the first request experiences:
 
 ```text
 before: get(id) -> []
 before: add(id, U1)
 model : timeout / exception
-after : không chạy thành công
+after : did not complete successfully
 memory: [U1]
 ```
 
-Điều này quan trọng vì **message tồn tại trong memory không đồng nghĩa lượt gọi đã thành công**. Nếu người dùng bấm “thử lại” và ứng dụng gọi lại cùng câu hỏi, `before` có thể đọc lại `U1` rồi thêm `U1` lần nữa. Nếu không có cơ chế kiểm soát ở tầng nghiệp vụ, memory có nguy cơ chứa bản trùng, cửa sổ bị đẩy sớm hoặc model thấy hai câu giống nhau.
+This matters because **a message existing in memory does not mean the turn succeeded**. If the user clicks “retry” and the application resends the same question, `before` may read `U1` back and add `U1` again. Without business-layer safeguards, memory risks containing duplicates, advancing window eviction prematurely, or showing the model two identical questions.
 
-Một chiến lược xử lý thực tế:
+A practical handling strategy:
 
-1. Cấp `requestId` hoặc idempotency key cho lần gửi tin nhắn ở tầng HTTP/service.
-2. Lưu trạng thái như `RECEIVED`, `PROCESSING`, `COMPLETED`, `FAILED` trong kho **history nghiệp vụ**, không cố gắng gắn toàn bộ quy tắc nghiệp vụ vào `ChatMemory`.
-3. Nếu người dùng retry cùng `requestId`, xử lý lại theo một chính sách rõ ràng, ví dụ trả kết quả đã hoàn tất hoặc tiếp tục công việc dang dở.
-4. Khi cần làm sạch memory của lượt thất bại, thao tác trên một nguồn dữ liệu có thể xác minh và bảo toàn các lượt khác; **không tùy tiện `clear(id)`** vì lệnh đó xóa toàn bộ memory của conversation.
+1. Assign a `requestId` or idempotency key per message submission at the HTTP/service layer.
+2. Track statuses such as `RECEIVED`, `PROCESSING`, `COMPLETED`, `FAILED` in a **business history** store instead of overloading `ChatMemory` with all business rules.
+3. If the user retries with the same `requestId`, handle it under an explicit policy—for example returning the completed result or resuming in-progress work.
+4. When cleaning up memory from a failed turn, act on a verifiable data source while preserving other turns; **do not blindly call `clear(id)`**, as that wipes the entire conversation's memory.
 
-Không có bảo đảm **exactly once** cho toàn bộ chuỗi `before → model → after` chỉ vì `ChatMemoryRepository` lưu trong database. Việc ghi memory và gọi provider thường là những thao tác khác hệ thống, không chia sẻ một transaction bao trùm.
+There is no **exactly-once** guarantee across `before → model → after` merely because `ChatMemoryRepository` is backed by a database. Writing to memory and calling a remote provider are separate systems that do not share an overarching transaction.
 
-### 7.2. Lỗi tại thời điểm ghi câu hỏi
+### 7.2. Failure When Writing the Question
 
-Nếu `chatMemory.get(id)` hoặc `chatMemory.add(id, U1)` trong `before` lỗi, lời gọi downstream có thể **không tới model**. Trường hợp này khác hẳn lỗi provider sau khi đã ghi U1. Khi điều tra, hãy ghi rõ lỗi xảy ra ở **READ**, **WRITE USER**, **MODEL** hay **WRITE ASSISTANT**.
+If `chatMemory.get(id)` or `chatMemory.add(id, U1)` fails inside `before`, the downstream call may **never reach the model**. This is completely different from a provider error after `U1` was written. When investigating, clearly record whether the failure occurred at **READ**, **WRITE USER**, **MODEL**, or **WRITE ASSISTANT**.
 
-### 7.3. Lỗi khi ghi phản hồi trong `after`
+### 7.3. Failure When Writing the Response in `after`
 
-Nếu model sinh thành công `A1` nhưng repository ngừng hoạt động trước khi `add(id, A1)` hoàn tất, ứng dụng có thể không nhận được câu trả lời thành công dù provider đã xử lý và có chi phí. Khi retry request, không mặc định có thể tái lập cùng `A1`. Hệ thống cần cân nhắc lưu riêng response theo `requestId` và chính sách bù trừ/sửa trạng thái.
+If the model successfully generates `A1` but the repository goes down before `add(id, A1)` completes, the application may not receive a successful response even though the provider processed it and incurred cost. On retry, you cannot assume the exact same `A1` will be reproduced. Systems should consider persisting responses keyed by `requestId` along with a compensation/reconciliation policy.
 
-### 7.4. Bảng phân loại nhanh
+### 7.4. Quick Triage Table
 
-| Điểm lỗi | `UserMessage` có thể đã lưu? | `AssistantMessage` có thể đã lưu? | Hướng xử lý |
+| Failure Point | Could `UserMessage` Be Saved? | Could `AssistantMessage` Be Saved? | Remediation |
 | --- | --- | --- | --- |
-| Thiếu `conversationId` | Chưa, vì Advisor không lấy được ID hợp lệ. | Chưa | Kiểm tra tham số request. |
-| `get(id)` lỗi | Thường chưa | Chưa | Kiểm tra repository và kết nối. |
-| `add(id, user)` lỗi | Không chắc ghi thành công hay không | Chưa | Kiểm tra trạng thái thực tế, tránh retry mù. |
-| Model timeout sau `before` | **Có thể đã lưu** | Thường chưa | Ghi trạng thái thất bại và đối chiếu memory. |
-| `add(id, assistant)` lỗi | Đã có khả năng lưu | Không chắc | Kiểm tra response/history và repository. |
-| Toàn bộ pipeline thành công | Có | Có, nếu response chứa output hợp lệ | Kiểm tra cửa sổ và số message thực tế. |
+| Missing `conversationId` | No, because Advisor cannot obtain a valid ID. | No | Check request parameters. |
+| `get(id)` fails | Typically no | No | Check repository and connectivity. |
+| `add(id, user)` fails | Uncertain whether write succeeded | No | Inspect actual state; avoid blind retries. |
+| Model timeout after `before` | **May already be saved** | Typically no | Record failed status and reconcile memory. |
+| `add(id, assistant)` fails | Likely already saved | Uncertain | Inspect response/history and repository. |
+| Entire pipeline succeeds | Yes | Yes, if response contains valid output | Check window and actual message count. |
 
-**Lưu ý:** bảng thể hiện trạng thái **có thể xảy ra**. Memory implementation có thể loại message cũ, repository có thể lỗi sau khi ghi một phần, và các Advisor khác có thể điều chỉnh luồng.
+**Note:** this table shows **possible states**. Memory implementations may evict old messages, repositories may fail after partial writes, and other Advisors may alter the flow.
 
-## 8. Streaming: `before` và `after` khác gì?
+## 8. Streaming: How Do `before` and `after` Differ?
 
-Với `.stream()`, `MessageChatMemoryAdvisor` dùng `adviseStream(...)`. Theo mã nguồn Spring AI 2.1, luồng này:
+With `.stream()`, `MessageChatMemoryAdvisor` uses `adviseStream(...)`. According to the Spring AI 2.1 source code, this flow:
 
-1. Đưa request qua bước `before` trên scheduler của Advisor.
-2. Chuyển request đã xử lý cho `streamAdvisorChain.nextStream(...)`.
-3. **Gom các phần response streaming** bằng `ChatClientMessageAggregator`.
-4. Khi đã có kết quả tổng hợp phù hợp, callback gọi `after` để ghi assistant messages.
+1. Runs the request through `before` on the Advisor's scheduler.
+2. Passes the processed request to `streamAdvisorChain.nextStream(...)`.
+3. **Aggregates streaming response chunks** via `ChatClientMessageAggregator`.
+4. Once an aggregated result is ready, a callback invokes `after` to write assistant messages.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    START["Subscriber bắt đầu tiêu thụ stream"] --> BEFORE["before: get + add(USER)"]
-    BEFORE --> STREAM["Model trả nhiều chunk"]
-    STREAM --> AGG["Aggregator tổng hợp ChatClientResponse"]
+    START["Subscriber starts consuming stream"] --> BEFORE["before: get + add(USER)"]
+    BEFORE --> STREAM["Model emits multiple chunks"]
+    STREAM --> AGG["Aggregator combines ChatClientResponse"]
     AGG --> AFTER["after: add(ASSISTANT output)"]
-    AFTER --> DONE["Luồng hoàn tất"]
-    STREAM -. "error/cancel" .-> PARTIAL["Có thể còn USER mà thiếu ASSISTANT hoàn chỉnh"]
+    AFTER --> DONE["Stream completes"]
+    STREAM -. "error/cancel" .-> PARTIAL["USER may remain without a complete ASSISTANT"]
 ```
 
-Điều cần nhớ: **không đồng nhất từng token/chunk streaming với một assistant message đã lưu**. Repository không nhất thiết được cập nhật sau mỗi chunk. Trong triển khai này, Advisor cố gắng ghi phản hồi khi aggregator có output phù hợp.
+Key takeaway: **do not equate each streaming token/chunk with a saved assistant message**. The repository is not necessarily updated on every chunk. In this implementation, the Advisor attempts to write the response once the aggregator produces a suitable output.
 
-Ví dụ sử dụng stream:
+Streaming usage example:
 
 ```java
 chatClient.prompt()
-        .user("Tóm tắt sự khác nhau giữa ChatMemory và ChatMemoryRepository.")
+        .user("Summarize the difference between ChatMemory and ChatMemoryRepository.")
         .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
         .stream()
         .content()
         .doOnNext(System.out::print)
-        .blockLast(); // Chỉ dùng để demo; UI reactive thường subscribe thích hợp.
+        .blockLast(); // For demo only; reactive UIs typically subscribe appropriately.
 ```
 
-Trong Reactor, chỉ tạo một `Flux` chưa có nghĩa request đã thực hiện; luồng phải được **subscribe/tiêu thụ**. Nếu consumer hủy giữa chừng, mạng lỗi hoặc model stream không hoàn tất, không nên giả định `after` đã lưu một message hoàn chỉnh. Hãy thử với mô hình thật, kiểm tra memory sau khi kết thúc/hủy stream và thiết kế trạng thái lỗi phù hợp.
+In Reactor, merely creating a `Flux` does not mean the request has executed; the stream must be **subscribed to / consumed**. If the consumer cancels mid-stream, the network drops, or the model stream fails to complete, do not assume `after` saved a complete message. Test with a real model, inspect memory after stream completion/cancellation, and design appropriate error states.
 
-**Thận trọng với log:** không phát tán toàn bộ nội dung người dùng hoặc chunk model trong log production. Ví dụ `System.out::print` chỉ phù hợp với chương trình demo trên dữ liệu giả lập.
+**Logging caution:** never broadcast full user content or model chunks in production logs. `System.out::print` is only suitable for demo programs on synthetic data.
 
-## 9. Tool calling: Advisor nhìn thấy bao nhiêu lần ghi?
+## 9. Tool Calling: How Many Writes Does the Advisor See?
 
-Trong Spring AI 2.0/2.1, vị trí tương đối giữa `MessageChatMemoryAdvisor` và `ToolCallingAdvisor` quyết định phạm vi sự kiện mà memory có thể quan sát.
+In Spring AI 2.0/2.1, the relative order between `MessageChatMemoryAdvisor` and `ToolCallingAdvisor` determines which events memory can observe.
 
-Theo cấu hình mặc định:
+Under default configuration:
 
-- `MessageChatMemoryAdvisor` có thứ tự `Ordered.HIGHEST_PRECEDENCE + 200`.
-- `ToolCallingAdvisor` có thứ tự `Ordered.HIGHEST_PRECEDENCE + 300`.
-- Giá trị order **nhỏ hơn chạy trước** trên đường request; memory Advisor nằm **ngoài vòng lặp tool**.
+- `MessageChatMemoryAdvisor` has order `Ordered.HIGHEST_PRECEDENCE + 200`.
+- `ToolCallingAdvisor` has order `Ordered.HIGHEST_PRECEDENCE + 300`.
+- **Lower order values run first** on the request path; the memory Advisor sits **outside the tool loop**.
 
 ```mermaid
 sequenceDiagram
@@ -437,68 +437,68 @@ sequenceDiagram
     participant M as Memory Advisor (+200)
     participant T as ToolCallingAdvisor (+300)
     participant L as Model/Tool
-    C->>M: Một request người dùng
-    Note over M: before: đọc memory + ghi USER
-    M->>T: Prompt đã bổ sung
-    T->>L: Vòng 1: model yêu cầu tool
+    C->>M: Single user request
+    Note over M: before: read memory + write USER
+    M->>T: Augmented prompt
+    T->>L: Round 1: model requests tool
     L-->>T: Tool call / tool result
-    T->>L: Vòng 2: tiếp tục với kết quả tool
-    L-->>T: Câu trả lời cuối
-    T-->>M: Response cuối của một lần ChatClient call
-    Note over M: after: ghi ASSISTANT cuối
-    M-->>C: Response cuối
+    T->>L: Round 2: continue with tool result
+    L-->>T: Final answer
+    T-->>M: Final response of the single ChatClient call
+    Note over M: after: write final ASSISTANT
+    M-->>C: Final response
 ```
 
-**Hệ quả:** trong thiết lập mặc định, `MessageChatMemoryAdvisor` **ghi câu hỏi đầu và câu trả lời cuối**, không ghi các message tool request/tool result trung gian của vòng lặp. Đây là lựa chọn an toàn với phần lớn `ChatMemoryRepository` cũ, vì không phải repository nào cũng lưu đủ loại tool message.
+**Consequence:** in the default setup, `MessageChatMemoryAdvisor` **writes the initial user question and the final answer**, without writing intermediate tool request/tool result messages from the loop. This is a safe default for most legacy `ChatMemoryRepository` implementations, since not every repository fully stores all tool message types.
 
-Nếu đặt memory Advisor **bên trong** vòng lặp bằng order lớn hơn `ToolCallingAdvisor`, Advisor sẽ chạy qua nhiều vòng và có thể quan sát/lưu thêm các message liên quan tool. Tuy nhiên đây **không phải** việc chỉ thay một con số rồi hoàn tất:
+If you place the memory Advisor **inside** the loop with an order higher than `ToolCallingAdvisor`, the Advisor runs across multiple rounds and can observe/save tool-related messages. However, this is **not** simply changing one number and calling it done:
 
-- Repository phải hỗ trợ lưu loại message tool cần thiết.
-- Cần tắt lịch sử tool loop nội bộ khi dùng memory Advisor bên trong vòng lặp để tránh đưa message trùng.
-- Cần kiểm thử thứ tự message, lỗi partial tool call và việc khôi phục conversation.
+- The repository must support storing the required tool message types.
+- You must disable the internal tool-loop history when running memory Advisor inside the loop to avoid duplicate messages.
+- You must test message ordering, partial tool-call errors, and conversation recovery.
 
-Ở Spring AI 2.1, **Session Memory** được thiết kế để tích hợp với tool loop, giữ các sự kiện theo lượt đầy đủ hơn; phần lớn ứng dụng mới nên đánh giá `SessionAdvisors` trước khi tự điều chỉnh memory Advisor cũ.
+In Spring AI 2.1, **Session Memory** is designed to integrate with the tool loop, capturing turn events more completely; most new applications should evaluate `SessionAdvisors` before customizing the legacy memory Advisor.
 
-## 10. Khi message window hoặc repository ảnh hưởng kết quả
+## 10. When the Message Window or Repository Affects Results
 
-`MessageWindowChatMemory` mặc định giữ cửa sổ message gần đây (thường 20 message khi không cấu hình). Với `maxMessages(4)`, sau hai lượt user/assistant, memory có thể chứa 4 message. Ở lượt thứ ba:
+`MessageWindowChatMemory` defaults to keeping a window of recent messages (typically 20 messages when unconfigured). With `maxMessages(4)`, after two user/assistant turns, memory can hold 4 messages. On the third turn:
 
-1. `before` đọc message cũ.
-2. `before` tạo prompt từ ngữ cảnh **đang có ở đầu lượt** và câu hỏi mới.
-3. `before` ghi câu hỏi lượt ba; tại lần ghi này, cửa sổ có thể **evict** một hoặc nhiều message cũ.
-4. Model xử lý prompt đã được dựng.
-5. `after` ghi phản hồi lượt ba; cửa sổ lại có thể cắt bớt message.
+1. `before` reads older messages.
+2. `before` builds the prompt from the context **present at the start of the turn** plus the new question.
+3. `before` writes the third-turn question; during this write, the window may **evict** one or more old messages.
+4. The model processes the constructed prompt.
+5. `after` writes the third-turn response; the window may trim messages again.
 
-Vì vậy trạng thái memory **sau** lượt ba có thể không còn những message đã hiện diện trong **prompt** lượt ba. Đây không phải mâu thuẫn: prompt là ảnh chụp ở thời điểm dựng, còn memory là trạng thái lưu hiện tại.
+Therefore, memory state **after** turn three may no longer contain messages that were present in turn three's **prompt**. This is not a contradiction: the prompt is a snapshot at assembly time, while memory is the current stored state.
 
-Hai khái niệm khác nhau:
+Two distinct concepts:
 
-- `maxMessages` giới hạn **số message**, không tự giới hạn số token.
-- Repository JDBC/NoSQL có persistence có thể giữ **trạng thái message còn lại** qua restart; nó không bảo đảm mọi message đã bị evict đều được lưu trong một lịch sử đầy đủ.
+- `maxMessages` caps **message count**, not token count.
+- A persistent JDBC/NoSQL repository keeps the **remaining message state** across restarts; it does not guarantee every evicted message is kept as a complete transcript.
 
-### 10.1. Hậu quả với SystemMessage
+### 10.1. Implications for SystemMessage
 
-`MessageWindowChatMemory` giữ `SystemMessage` khi cắt cửa sổ và thay các system cũ khi thêm một system mới theo quy tắc implementation. Nhưng trong `before`, `MessageChatMemoryAdvisor` thường chỉ ghi **message user/tool response cuối của request**. System prompt của `ChatClient.defaultSystem(...)` không nên mặc định được xem là một `SystemMessage` đã ghi trong repository.
+`MessageWindowChatMemory` preserves `SystemMessage` during window trimming and replaces older system messages when a new system message is added per implementation rules. However, in `before`, `MessageChatMemoryAdvisor` normally writes only **the last user/tool response message of the request**. A system prompt from `ChatClient.defaultSystem(...)` should not automatically be assumed to be a `SystemMessage` saved in the repository.
 
-Nếu tổ chức cập nhật system prompt mới, hãy xác định **nguồn cấu hình hệ thống** của ứng dụng và tránh đặt các chỉ dẫn mâu thuẫn trong memory lâu dài.
+If your organization updates the system prompt, determine the application's **authoritative system configuration source** and avoid leaving conflicting instructions in long-lived memory.
 
-## 11. Khi nào cần kho lịch sử đầy đủ?
+## 11. When Do You Need a Full History Store?
 
-`ChatMemory` phục vụ **ngữ cảnh đang cần để trả lời**, còn một hệ thống quản lý lịch sử có thể cần thêm:
+`ChatMemory` serves **the context currently needed to answer**, whereas a full history management system may also need:
 
-- Thông điệp có `messageId`, `conversationId`, `userId`, `tenantId`, thời điểm, role và nội dung.
-- Trạng thái `RECEIVED`, `PROCESSING`, `COMPLETED` hoặc `FAILED` của request.
-- Liên kết `requestId` với phản hồi, kết quả tool, lỗi và retry.
-- Khả năng đối chiếu mọi sự kiện theo thứ tự, phân quyền, giới hạn retention và xóa dữ liệu.
+- Messages with `messageId`, `conversationId`, `userId`, `tenantId`, timestamp, role, and content.
+- Request statuses such as `RECEIVED`, `PROCESSING`, `COMPLETED`, or `FAILED`.
+- Linking `requestId` to responses, tool results, errors, and retries.
+- Ability to reconcile all events in order, enforce authorization, apply retention limits, and delete data.
 
-`ChatMemory.get(id)` không cam kết có toàn bộ các thông điệp từ ngày đầu. Việc `before` ghi user và `after` ghi assistant thành **hai thao tác** càng cho thấy không nên dùng memory window như một transaction audit của một lượt hoàn chỉnh.
+`ChatMemory.get(id)` does not promise every message from day one. The fact that `before` writes the user message and `after` writes the assistant message in **two separate operations** further underscores why a memory window should not serve as a transactional audit log of a complete turn.
 
-Một kiến trúc có thể dùng:
+A possible architecture:
 
 ```mermaid
 flowchart LR
-    API["API nhận requestId và conversationId"] --> AUTH["Xác thực chủ sở hữu"]
-    AUTH --> HIST[("Kho history có trạng thái từng request")]
+    API["API receives requestId and conversationId"] --> AUTH["Verify owner"]
+    AUTH --> HIST[("History store with per-request status")]
     AUTH --> CC["ChatClient + Advisor"]
     CC <--> MEM[("ChatMemory / Repository")]
     CC --> MODEL["LLM"]
@@ -507,54 +507,54 @@ flowchart LR
     CC --> API
 ```
 
-Khi cần phục hồi request thất bại, kho history giúp phân biệt **câu hỏi đã nhận** với **câu trả lời đã hoàn tất**. Khi muốn đưa những dữ kiện lâu trước vào prompt, ứng dụng có thể truy hồi từ history, hoặc dùng bộ nhớ ngữ nghĩa có kiểm soát để tìm đoạn liên quan.
+When recovering from failed requests, the history store distinguishes **received questions** from **completed answers**. When older facts must enter the prompt, the application can retrieve them from history or use governed semantic memory to look up relevant passages.
 
-## 12. Vector Store bổ sung gì và không bổ sung gì?
+## 12. What Does a Vector Store Add and What Does It Not Add?
 
-`VectorStoreChatMemoryAdvisor` truy hồi những nội dung hội thoại có liên quan về ý nghĩa và thêm chúng vào ngữ cảnh model. Cơ chế đó phù hợp khi hội thoại rất dài và dữ kiện cần nhớ đã ra khỏi cửa sổ ngắn. Nhưng nó có **quy trình ghi và truy hồi khác `MessageChatMemoryAdvisor`** và không nhất thiết giữ vai trò message dưới dạng typed `Message`.
+`VectorStoreChatMemoryAdvisor` retrieves semantically relevant conversation content and adds it to the model context. That mechanism helps when conversations grow very long and key facts have fallen out of the short window. However, it has a **different write and retrieval pipeline than `MessageChatMemoryAdvisor`** and does not necessarily preserve message roles as typed `Message` objects.
 
-Không đồng nhất:
+Do not conflate them:
 
-- **Chat Memory Repository:** lưu/đọc message theo conversation và chính sách cửa sổ.
-- **Vector Store:** lưu embedding/document để tìm theo tương đồng; có thể truy hồi sai, thiếu hoặc trúng dữ kiện cũ không còn chính xác.
-- **History nghiệp vụ:** ghi sự kiện đã xảy ra theo ID, thời gian và trạng thái, phục vụ kiểm tra chính xác.
+- **Chat Memory Repository:** stores/reads messages by conversation and window policy.
+- **Vector Store:** stores embeddings/documents for similarity search; retrieval can miss facts, return irrelevant matches, or surface outdated information.
+- **Business History:** records events that occurred with IDs, timestamps, and statuses for accurate auditing.
 
-Đặc biệt, **truy hồi thông tin từ Vector Store không chứng minh một request đã hoàn tất**, và không thay thế theo dõi lỗi giữa hai bước lưu user/assistant của `MessageChatMemoryAdvisor`. Nếu dùng cả hai Advisor trong `ChatClient`, cần kiểm tra thứ tự `getOrder()`, lượng nội dung vào prompt và chi phí token.
+In particular, **retrieving info from a Vector Store does not prove a request succeeded**, nor does it replace tracking failures between `MessageChatMemoryAdvisor`'s user and assistant write steps. If using both Advisors on `ChatClient`, inspect `getOrder()`, total content injected into the prompt, and token cost.
 
-## 13. Quyền riêng tư, chi phí và tính nhất quán
+## 13. Privacy, Cost, and Consistency
 
-### 13.1. Bảo vệ conversation ID
+### 13.1. Protecting the Conversation ID
 
-Mã hội thoại là **khóa phân vùng logic**, không phải một cơ chế xác thực. Mọi lần gọi cần truyền cùng ID nếu muốn tiếp tục hội thoại, nhưng ID phải được **server xác minh quyền sở hữu** trước khi đọc hoặc ghi. Hai người dùng dùng chung `"default"` có thể vô tình chia sẻ memory.
+The conversation ID is a **logical partition key**, not an authentication mechanism. Every call must pass the same ID to continue a conversation, yet the ID must have **ownership verified by the server** before reading or writing. Two users sharing `"default"` would accidentally share memory.
 
-Đặt `requestId` riêng cho lần gửi tin để xử lý retry; đừng dùng `conversationId` làm idempotency key vì một cuộc hội thoại có nhiều request hợp lệ.
+Assign a separate `requestId` per message submission to handle retries; never use `conversationId` as an idempotency key because a single conversation has many valid requests.
 
-### 13.2. Giảm log có nội dung nhạy cảm
+### 13.2. Minimizing Sensitive Data in Logs
 
-Trong ví dụ `TrackingChatMemory`, ta chỉ log loại và số lượng message. Trong production, cần che cả `conversationId` nếu nó có thể liên kết đến người dùng, giới hạn thời gian lưu trace và không ghi thẳng prompt, response, tool result, API key hoặc dữ liệu cá nhân.
+In the `TrackingChatMemory` example, we logged only message types and counts. In production, also mask `conversationId` if it can be linked to a user, limit trace retention, and never log verbatim prompts, responses, tool results, API keys, or personal data.
 
-### 13.3. Tránh mất cập nhật khi nhiều request cùng ID
+### 13.3. Avoiding Lost Updates When Multiple Requests Share an ID
 
-Giả sử request A và B cùng conversation, cả hai đều đi qua `before` gần như đồng thời. Mỗi lần `get` có thể đọc cùng một trạng thái cũ và mỗi lần `add` có thể dẫn đến ghi đè nội dung theo implementation/repository. Câu trả lời A/B cũng có thể hoàn thành ngược thứ tự câu hỏi. Một conversation có thứ tự tuần tự rõ ràng sẽ dễ đảm bảo tính đúng đắn hơn.
+Suppose requests A and B share a conversation and both enter `before` nearly concurrently. Each `get` can read the same stale state and each `add` can overwrite updates depending on the implementation/repository. Responses A and B may also finish out of submission order. Serializing turns per conversation makes correctness much easier to guarantee.
 
-Với ứng dụng yêu cầu consistency mạnh, có thể tuần tự hóa request theo conversation, áp dụng version/lock theo thiết kế repository và có cách xử lý timeout/retry mà không tạo tin nhắn trùng. Không mặc định `ChatMemory.add/get` là transaction xuyên qua các lời gọi provider.
+For applications needing strong consistency, serialize requests per conversation, apply versioning/locking per repository design, and handle timeouts/retries without creating duplicate messages. Never assume `ChatMemory.add/get` forms a transaction across remote provider calls.
 
-### 13.4. Tối ưu chi phí
+### 13.4. Optimizing Cost
 
-Mỗi lượt có thể phải gửi lại system prompt + message hiện đang lưu + câu hỏi mới + RAG/tool context. `MessageWindowChatMemory.maxMessages(10)` chỉ giới hạn **số lượng message**, không phải token. Đo token thực tế và số message trong prompt để chọn cửa sổ phù hợp; nếu cần tóm tắt hoặc truy hồi ngữ nghĩa, đánh giá cả độ chính xác và nguy cơ lộ dữ liệu.
+Each turn may resend the system prompt + currently retained messages + new question + RAG/tool context. `MessageWindowChatMemory.maxMessages(10)` only caps **message count**, not tokens. Measure actual tokens and prompt message counts to choose an appropriate window; if adding summarization or semantic retrieval, evaluate both accuracy and data-exposure risks.
 
-## 14. Cách tiếp cận mới: Session Memory trong Spring AI 2.1+
+## 14. The Newer Approach: Session Memory in Spring AI 2.1+
 
-Từ Spring AI 2.1.0, `SessionAdvisors` là hướng thay thế cho `MessageChatMemoryAdvisor` và `ChatMemory`. Session lưu các sự kiện hội thoại theo log và tạo một **active view** cho prompt, giúp phân biệt dữ liệu đã ghi với dữ liệu được chọn vào context window.
+Starting in Spring AI 2.1.0, `SessionAdvisors` is the replacement direction for `MessageChatMemoryAdvisor` and `ChatMemory`. A Session stores conversation events as an append-only log and builds an **active view** for prompts, separating stored data from what is selected into the context window.
 
-Trong tích hợp `ChatClient`, `SessionAdvisors.builder(sessionService).build()` tạo **hai Advisor**:
+In `ChatClient` integration, `SessionAdvisors.builder(sessionService).build()` creates **two Advisors**:
 
-| Advisor của Session | Vị trí và trách nhiệm |
+| Session Advisor | Position and Responsibility |
 | --- | --- |
-| `SessionTurnAdvisor` | Nằm ngoài tool-calling loop; theo dõi vòng đời một lượt `ChatClient`, tạo session khi cần, xử lý kết quả đặc biệt và chạy compaction sau lượt. |
-| `SessionMemoryAdvisor` | Nằm trong tool-calling loop; mỗi model round nạp active view, ghi message cuối của request/tool result và phản hồi model theo chính sách. |
+| `SessionTurnAdvisor` | Sits outside the tool-calling loop; tracks a `ChatClient` turn lifecycle, creates a session when needed, handles special outcomes, and runs post-turn compaction. |
+| `SessionMemoryAdvisor` | Sits inside the tool-calling loop; on each model round, loads the active view and records the last request/tool-result message and model response according to policy. |
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -566,79 +566,79 @@ ChatClient chatClient = ChatClient.builder(chatModel)
 String sessionId = java.util.UUID.randomUUID().toString();
 
 String answer = chatClient.prompt()
-        .user("Tóm tắt vai trò của MessageChatMemoryAdvisor.")
+        .user("Summarize the role of MessageChatMemoryAdvisor.")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ```
 
-Đoạn mã giả định đã có `chatModel`, `sessionService` và import `ChatClient`, `SessionAdvisors` tương ứng Spring AI 2.1. Không đặt cả Advisor memory cũ và hai Advisor session mới lên cùng một client mà chưa xác định rõ nguồn lưu và khả năng ghi trùng.
+This snippet assumes `chatModel`, `sessionService`, and the corresponding Spring AI 2.1 `ChatClient` and `SessionAdvisors` imports. Do not attach both the legacy memory Advisor and the two new session Advisors to the same client without defining storage ownership and duplicate-write prevention.
 
-**Khác biệt quan trọng:** Session Memory có event log và cơ chế view/compaction, còn `MessageWindowChatMemory` có thể loại message cũ khỏi trạng thái lưu. Thay đổi Advisor **không tự chuyển dữ liệu cũ** từ `ChatMemoryRepository` sang `SessionRepository`; nếu cần nối tiếp hội thoại đang có, phải lập kế hoạch migration.
+**Important difference:** Session Memory uses an event log plus view/compaction mechanisms, whereas `MessageWindowChatMemory` can evict older messages from stored state. Switching Advisors **does not automatically migrate existing data** from `ChatMemoryRepository` to `SessionRepository`; continuing existing conversations requires a migration plan.
 
-## 15. Bài tập và câu hỏi tự kiểm tra
+## 15. Exercises and Self-Check Questions
 
-### Bài tập A — Xác nhận hai mốc ghi
+### Exercise A — Confirm the Two Write Milestones
 
-Chạy `TrackingChatMemory` với hai câu hỏi cùng ID. Từ log, chỉ ra vị trí `get`, `add(USER)`, `add(ASSISTANT)` và thời điểm `call().content()` trả về.
+Run `TrackingChatMemory` with two questions under the same ID. From the logs, identify where `get`, `add(USER)`, `add(ASSISTANT)`, and `call().content()` return occur.
 
-**Tiêu chí đạt:** nêu được `USER` được ghi ở `before`, `ASSISTANT` được ghi ở `after`; không nói rằng cả hai luôn chỉ được lưu sau khi model trả lời.
+**Pass criteria:** state clearly that `USER` is written in `before` and `ASSISTANT` is written in `after`; do not claim both are always saved only after the model replies.
 
-### Bài tập B — Mô phỏng request lỗi
+### Exercise B — Simulate a Failing Request
 
-Ở môi trường học tập, dùng một `ChatModel` giả lập ném lỗi, hoặc chủ động ngắt kết nối provider sau khi `before` đã chạy. Dùng `get(id)` để quan sát có còn `USER` không; giải thích vì sao chưa có `ASSISTANT` tương ứng.
+In a learning environment, use a mock `ChatModel` that throws an error, or intentionally disconnect the provider after `before` has run. Use `get(id)` to check whether `USER` remains; explain why there is no matching `ASSISTANT`.
 
-**Tiêu chí đạt:** nhận diện trạng thái lượt dang dở và đề xuất cách ghi `FAILED` trong lịch sử nghiệp vụ.
+**Pass criteria:** identify the incomplete-turn state and propose recording `FAILED` in business history.
 
-### Bài tập C — Retry
+### Exercise C — Retries
 
-Với cùng `conversationId`, thử gửi lại cùng câu hỏi sau lỗi. Quan sát memory có bị trùng user message không. Đề xuất cách dùng **idempotency key ở tầng ứng dụng** để phân biệt gửi lại request với một câu hỏi mới có nội dung giống hệt.
+With the same `conversationId`, resend the exact same question after an error. Observe whether memory receives a duplicate user message. Propose using an **application-layer idempotency key** to distinguish a request retry from a brand-new question with identical wording.
 
-**Tiêu chí đạt:** giải thích `ChatMemory` không tự bảo đảm exactly-once cho cả workflow.
+**Pass criteria:** explain why `ChatMemory` does not automatically guarantee exactly-once semantics for the full workflow.
 
-### Bài tập D — Cửa sổ nhỏ
+### Exercise D — Small Window
 
-Đổi `maxMessages(10)` thành `maxMessages(4)`; chạy ba lượt. Đọc memory ở đầu, giữa và cuối lượt ba bằng kỹ thuật quan sát thích hợp. So sánh dữ liệu ở prompt của lượt ba và các message còn trong repository sau lượt đó.
+Change `maxMessages(10)` to `maxMessages(4)` and run three turns. Read memory at the start, middle, and end of turn three using an appropriate observation technique. Compare what was in turn three's prompt with the messages remaining in the repository after that turn.
 
-**Tiêu chí đạt:** hiểu việc eviction có thể xảy ra khi ghi user và khi ghi assistant.
+**Pass criteria:** understand that eviction can occur both when writing the user message and when writing the assistant message.
 
-### Bài tập E — Streaming và tool calling
+### Exercise E — Streaming and Tool Calling
 
-Thử `.stream().content()` rồi tiêu thụ hết luồng; so sánh với một luồng bị hủy. Sau đó dùng tool calling mặc định và kiểm tra repository có lưu tool response trung gian hay không.
+Try `.stream().content()` and consume the whole stream; compare with a cancelled stream. Then run default tool calling and verify whether the repository stores intermediate tool responses.
 
-**Tiêu chí đạt:** giải thích aggregate trước khi ghi assistant của streaming và phạm vi lưu message khi Advisor nằm ngoài tool loop.
+**Pass criteria:** explain pre-write aggregation in streaming and the scope of message persistence when the Advisor sits outside the tool loop.
 
-### Bài tập F — Session Memory
+### Exercise F — Session Memory
 
-Trong ứng dụng Spring AI 2.1+, thay `MessageChatMemoryAdvisor` bằng `SessionAdvisors`, thực hiện hai lượt và quan sát active view/event của session. Nêu điểm khác giữa **event log** và **memory window**.
+In a Spring AI 2.1+ application, replace `MessageChatMemoryAdvisor` with `SessionAdvisors`, run two turns, and observe the session's active view/events. State the difference between an **event log** and a **memory window**.
 
-**Tiêu chí đạt:** không suy diễn session repository là cùng bảng/collection với Chat Memory cũ.
+**Pass criteria:** do not assume the session repository shares the same table/collection as legacy Chat Memory.
 
-### Câu hỏi củng cố
+### Reinforcement Questions
 
-1. `before` đọc history trước hay sau khi thêm user message mới? Vì sao?
-2. Nếu model timeout, vì sao `chatMemory.get(id)` có thể chứa một `UserMessage` chưa có câu trả lời?
-3. Trong trường hợp nào `after` chạy nhưng không có assistant output hợp lệ để thêm?
-4. Khi streaming, mỗi chunk có được ghi riêng vào `ChatMemoryRepository` không?
-5. Khi memory Advisor nằm ngoài tool loop, nó thấy những message nào?
-6. Vì sao một lần `ChatClient.call()` không phải transaction nguyên tử xuyên model và database?
-7. `maxMessages` có bảo đảm mọi message đã đưa vào prompt vẫn còn trong repository sau lượt không?
+1. Does `before` read history before or after adding the new user message? Why?
+2. If the model times out, why might `chatMemory.get(id)` contain a `UserMessage` with no reply?
+3. Under what condition does `after` run without a valid assistant output to append?
+4. When streaming, is each chunk written individually to `ChatMemoryRepository`?
+5. When the memory Advisor sits outside the tool loop, which messages does it see?
+6. Why isn't a single `ChatClient.call()` an atomic transaction across the model and the database?
+7. Does `maxMessages` guarantee every message sent in the prompt remains in the repository after the turn?
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- **`before`:** lấy `conversationId`, gọi `get`, đưa ngữ cảnh cũ vào prompt, sau đó **ghi câu hỏi user trước khi model chạy**.
-- **`after`:** khi có response, lấy assistant output và **ghi câu trả lời sau giai đoạn xử lý model**.
-- **Lời gọi thất bại:** memory có thể còn **user message đơn lẻ**; retry có nguy cơ trùng nếu không có cơ chế idempotency ở tầng nghiệp vụ.
-- **Streaming:** phản hồi được gom rồi `after` xử lý; cancellation/error có thể khiến không có assistant output hoàn chỉnh để lưu.
-- **Tool calling mặc định:** memory Advisor nằm ngoài tool loop, nên chủ yếu lưu câu hỏi người dùng và phản hồi cuối, không phải transcript mọi tool call.
-- **Memory và history khác nhau:** `MessageWindowChatMemory` được phép loại message cũ, còn audit/history cần kho lưu được thiết kế theo yêu cầu nghiệp vụ.
-- **An toàn:** kiểm tra quyền sở hữu `conversationId`, tránh ghi thông tin nhạy cảm và điều phối các request đồng thời cùng conversation.
+- **`before`:** extracts `conversationId`, calls `get`, injects prior context into the prompt, and then **writes the user question before the model runs**.
+- **`after`:** once a response arrives, extracts assistant outputs and **writes the answer after the model phase**.
+- **Failed calls:** memory may retain an **unpaired user message**; retries risk duplicates without business-layer idempotency.
+- **Streaming:** chunks are aggregated before `after` runs; cancellation/errors can leave no complete assistant output to save.
+- **Default tool calling:** the memory Advisor sits outside the tool loop, so it mainly stores the user question and final answer, not a transcript of every tool call.
+- **Memory and history differ:** `MessageWindowChatMemory` is allowed to evict old messages, whereas auditing/history requires a store designed for business needs.
+- **Safety:** verify `conversationId` ownership, avoid logging sensitive content, and coordinate concurrent requests on the same conversation.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI source — MessageChatMemoryAdvisor.java](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.java): `before`, `after` và `adviseStream`, thứ tự đọc/ghi memory.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): cấu hình `MessageChatMemoryAdvisor`, `ChatMemory`, `MessageWindowChatMemory` và yêu cầu conversation ID.
-- [Spring AI — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): vòng đời chain, thứ tự Advisor và tích hợp `ChatClient`.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vị trí memory Advisor bên ngoài/bên trong vòng lặp và giới hạn lưu tool message.
-- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionMemoryAdvisor` và `SessionTurnAdvisor`, ghi event theo model round.
-- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): thay thế `ChatMemory` và chuyển đổi kiến trúc.
+- [Spring AI source — MessageChatMemoryAdvisor.java](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.java): `before`, `after`, and `adviseStream`, memory read/write order.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): configuring `MessageChatMemoryAdvisor`, `ChatMemory`, `MessageWindowChatMemory`, and conversation ID requirements.
+- [Spring AI — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): chain lifecycle, Advisor ordering, and `ChatClient` integration.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): memory Advisor placement outside/inside the loop and tool message persistence limits.
+- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionMemoryAdvisor` and `SessionTurnAdvisor`, recording events per model round.
+- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): replacing `ChatMemory` and architectural migration.

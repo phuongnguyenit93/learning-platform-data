@@ -1,113 +1,113 @@
-# Xử lý mật khẩu không được ghi log khi xác thực bằng Spring LDAP
+# Handling Passwords Without Logging Them in Spring LDAP Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mật khẩu **người dùng** dùng cho LDAP bind và mật khẩu **tài khoản dịch vụ** mà `ContextSource` dùng để tìm kiếm; bảo vệ cả hai.
-2. Nhận ra những đường rò rỉ credentials qua request log, DTO `toString()`, `Authentication`, LDAP/JNDI, exception, tracing, proxy và audit server.
-3. Viết một luồng xác thực bằng Spring Security LDAP hoặc `LdapTemplate.authenticate` mà không in, trả về hoặc lưu password vào log.
-4. Cấu hình request logging và audit event theo nguyên tắc **không thu thập bí mật ngay từ đầu**.
-5. Kiểm thử bằng mật khẩu giả có đánh dấu (canary) và xử lý đúng khi phát hiện bí mật đã bị ghi vào log.
+1. Distinguish **user** passwords used for LDAP bind from **service account** passwords used by `ContextSource` for searching; protect both.
+2. Recognize credential leakage paths through request logs, DTO `toString()`, `Authentication`, LDAP/JNDI, exceptions, tracing, proxies, and audit servers.
+3. Write an authentication flow using Spring Security LDAP or `LdapTemplate.authenticate` without printing, returning, or writing passwords to logs.
+4. Configure request logging and audit events following the principle of **not collecting secrets in the first place**.
+5. Test using marked dummy passwords (canaries) and respond properly when a secret is found in logs.
 
-> **Quy tắc:** Mật khẩu chỉ dùng để chứng minh danh tính với LDAP server. **Không ghi password, token, session cookie, bind secret hay HTTP body chứa những giá trị đó vào log**, kể cả ở mức `DEBUG` hoặc `TRACE`. Hệ thống vẫn phải ghi sự kiện đăng nhập thành công/thất bại dưới dạng thông tin đã chọn lọc để phục vụ bảo mật và vận hành.
+> **Rule:** Passwords are used solely to prove identity to the LDAP server. **Never write passwords, tokens, session cookies, bind secrets, or HTTP bodies containing them to logs**, even at `DEBUG` or `TRACE` levels. The system must still record login success/failure events using carefully selected fields for security and operations.
 
-## 1. Mật khẩu đi qua những thành phần nào?
+## 1. Which Components Do Passwords Pass Through?
 
-Ứng dụng làm việc với hai loại credentials:
+The application handles two kinds of credentials:
 
-- **User password:** Người dùng gửi tới màn hình đăng nhập. Với LDAP simple bind, ứng dụng dùng mật khẩu này khi bind bằng DN thực của user. Không đưa mật khẩu vào search filter và không đọc attribute `userPassword` về để tự so sánh.
-- **Service account password:** Secret cấu hình trong `ContextSource`, chẳng hạn của `cn=directory-reader,ou=service-accounts,dc=example,dc=org`. Ứng dụng dùng connection này để tìm DN người dùng. Secret này cần quản lý và xoay vòng độc lập với mật khẩu của từng người.
+- **User password:** Submitted by the user on the login screen. With LDAP simple bind, the application uses this password when binding with the user's real DN. Never put the password inside a search filter and never read the `userPassword` attribute to compare it yourself.
+- **Service account password:** Secret configured in `ContextSource`, such as for `cn=directory-reader,ou=service-accounts,dc=example,dc=org`. The application uses this connection to look up user DNs. This secret must be managed and rotated independently of individual user passwords.
 
-Giả sử `ContextSource` base là `dc=example,dc=org`, còn user nằm trong `ou=people`:
+Suppose the `ContextSource` base is `dc=example,dc=org`, and users reside in `ou=people`:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant W as HTTPS application
     participant S as Spring Security
     participant L as Spring LDAP
     participant D as LDAP server
     participant O as Audit log
-    U->>W: POST username và password qua HTTPS
-    W->>S: Yêu cầu xác thực
-    S->>L: Search DN theo uid bằng reader account
-    L->>D: LDAP search dùng filter chứa uid
-    D-->>L: DN ứng viên
-    S->>L: Bind bằng user DN và password
-    L->>D: LDAP bind qua TLS
-    D-->>L: Thành công hoặc thất bại
-    S-->>W: Kết quả xác thực
-    W->>O: Event và outcome, không có password
-    W-->>U: Phản hồi đăng nhập
+    U->>W: POST username and password over HTTPS
+    W->>S: Authentication request
+    S->>L: Search DN by uid using reader account
+    L->>D: LDAP search using filter with uid
+    D-->>L: Candidate DN
+    S->>L: Bind with user DN and password
+    L->>D: LDAP bind over TLS
+    D-->>L: Success or failure
+    S-->>W: Authentication result
+    W->>O: Event and outcome, without password
+    W-->>U: Login response
 ```
 
-Có **hai ranh giới bảo vệ** khác nhau. Trên đường truyền, HTTP cần HTTPS và LDAP simple bind cần LDAPS/StartTLS với chứng thư máy chủ được xác thực. Tại mỗi điểm cuối, dù kênh TLS được mã hóa, mật khẩu vẫn xuất hiện ở dạng dùng được trong đối tượng request, thư viện và bộ nhớ. Logger, APM hoặc crash dump có thể rò dữ liệu **sau khi TLS đã giải mã**.
+There are **two distinct protection boundaries**. In transit, HTTP requires HTTPS and LDAP simple bind requires LDAPS/StartTLS with server certificate verification. At each endpoint, even though the TLS channel is encrypted, the password still exists in usable form inside request objects, libraries, and memory. Loggers, APMs, or crash dumps can leak data **after TLS decryption**.
 
-TLS không thể khôi phục quyền riêng tư của password đã bị ghi xuống file log hay chuyển tới dịch vụ quan sát bên ngoài.
+TLS cannot restore the confidentiality of a password that has already been written to a log file or shipped to an external observability service.
 
-## 2. Bản đồ các điểm có thể rò rỉ
+## 2. Map of Potential Leak Points
 
-| Tầng | Tình huống nguy hiểm | Cách phòng tránh |
+| Layer | Dangerous Situation | Prevention |
 | --- | --- | --- |
-| Client/browser | Password trong URL, console, analytics, crash report | Dùng HTTPS POST body; không đưa password vào URL, telemetry |
-| Proxy, gateway, WAF | Access log có query/body/header hoặc lưu nguyên request | Loại trừ payload trên đường dẫn auth; bảo vệ `Authorization`/`Cookie` |
-| Spring MVC | `CommonsRequestLoggingFilter` bật `includePayload` | Không capture request body; loại trừ endpoint xác thực |
-| DTO / controller | `log.info("{}", loginRequest)`, Lombok `@Data`, record `toString()` | Không log DTO mang secret; có `toString()` an toàn như biện pháp phụ |
-| Spring Security | Log raw `Authentication`, `getCredentials()`, token | Chỉ log sự kiện đã chuẩn hóa, không in đối tượng nhạy cảm |
-| Spring LDAP / JNDI | Trace bind hoặc in environment chứa `java.naming.security.credentials` | Không log bind credentials và protocol dump; kiểm soát debug |
-| Exception | `log.error("LDAP failed", ex)`, `ex.getMessage()` chứa DN/filter/credentials | Dùng loại lỗi đã cho phép; kiểm tra nội dung trước khi log |
-| MDC / tracing / APM | Password trong span attribute, baggage, context | Không gửi secret vào metadata của log/trace |
-| LDAP server | Audit bind ở mức trace quá chi tiết | Không lưu giá trị password; chỉ giữ kết quả xác thực theo chính sách |
-| Heap dump / support bundle | Snapshot còn chứa DTO, secret, buffer | Hạn chế tạo, lưu, truy cập và chia sẻ dump |
+| Client/browser | Password in URL, console, analytics, crash report | Use HTTPS POST body; never put passwords in URLs or telemetry |
+| Proxy, gateway, WAF | Access logs capturing query/body/headers or raw requests | Exclude payload on auth paths; protect `Authorization`/`Cookie` |
+| Spring MVC | `CommonsRequestLoggingFilter` with `includePayload` enabled | Do not capture request body; exclude authentication endpoints |
+| DTO / controller | `log.info("{}", loginRequest)`, Lombok `@Data`, record `toString()` | Never log DTOs carrying secrets; implement safe `toString()` as defense in depth |
+| Spring Security | Logging raw `Authentication`, `getCredentials()`, tokens | Log only normalized events; never print sensitive objects |
+| Spring LDAP / JNDI | Tracing binds or printing environment containing `java.naming.security.credentials` | Never log bind credentials or protocol dumps; control debug settings |
+| Exception | `log.error("LDAP failed", ex)`, `ex.getMessage()` containing DN/filter/credentials | Use approved error categories; sanitize content before logging |
+| MDC / tracing / APM | Password in span attributes, baggage, context | Never place secrets into log/trace metadata |
+| LDAP server | Overly verbose trace-level bind auditing | Never store password values; keep only authentication outcomes per policy |
+| Heap dump / support bundle | Snapshots containing DTOs, secrets, buffers | Restrict creation, storage, access, and sharing of dumps |
 
-Một dự án chỉ xóa một câu `log.info("password={}", password)` nhưng vẫn bật **request-body logging** tại gateway thì chưa giải quyết được vấn đề. Phải kiểm tra toàn bộ luồng từ client, Java process, collector tới directory server.
+A project that merely deletes `log.info("password={}", password)` while leaving **request-body logging** enabled at the gateway has not solved the problem. You must audit the entire pipeline from client, Java process, and log collectors through the directory server.
 
-### Cái gì được phép ghi?
+### What Is Allowed to Be Logged?
 
-| Trường audit | Ghi log? | Điều kiện |
+| Audit Field | Log It? | Conditions |
 | --- | --- | --- |
-| `event=ldap_login` và `outcome=success/failure` | Có | Dùng danh mục event cố định |
-| Request/correlation ID do server sinh | Có | Không tạo từ password hoặc token |
-| Duration, mã trạng thái, loại lỗi đã chuẩn hóa | Có | Không dùng nguyên exception message |
-| Search scope hoặc tên nhánh logical cố định | Có điều kiện | Tránh in DN có dữ liệu cá nhân |
-| Username, full DN, IP | Tùy chính sách | Cân nhắc dữ liệu cá nhân, quyền truy cập, thời gian lưu |
-| User password / bind secret | **Không** | Cả bản rõ, Base64, giá trị che một phần hoặc hash chỉ để debug |
-| Access/refresh token, session cookie | **Không** | Đều là thông tin xác thực |
-| Request/response body của login | **Không** | Có thể chứa mật khẩu, OTP, token hoặc thông tin nhạy cảm |
+| `event=ldap_login` and `outcome=success/failure` | Yes | Use a fixed event catalog |
+| Server-generated request/correlation ID | Yes | Never derive from password or token |
+| Duration, status code, normalized error category | Yes | Do not use raw exception messages |
+| Search scope or fixed logical branch name | Conditionally | Avoid printing DNs containing personal data |
+| Username, full DN, IP | Policy-dependent | Consider personal data rules, access controls, retention |
+| User password / bind secret | **No** | Neither plaintext, Base64, partially masked values, nor hashes for debugging |
+| Access/refresh token, session cookie | **No** | All are authentication credentials |
+| Login request/response body | **No** | May contain passwords, OTPs, tokens, or sensitive data |
 
-Không nên “hash password rồi log”: kể cả giá trị hash ổn định cũng có thể là dữ liệu nhạy cảm và hỗ trợ đoán mật khẩu. Khi cần liên kết các lần đăng nhập, dùng request ID hoặc định danh tài khoản được kiểm soát, không lấy password làm khóa.
+Do not "hash the password and log it": even a deterministic hash is sensitive data and aids password guessing. To correlate login attempts, use a request ID or controlled account identifier—never derive a key from the password.
 
-## 3. Anti-pattern trong code Java
+## 3. Anti-Patterns in Java Code
 
-Các đoạn sau **chỉ để nhận diện lỗi khi review**, không dùng trong production:
+The snippets below are **strictly for spotting bugs during code review**—never use them in production:
 
 ```java
-// SAI: in trực tiếp mật khẩu.
+// WRONG: prints password directly.
 log.info("username={} password={}", username, password);
 
-// SAI: DTO có thể in password qua toString().
+// WRONG: DTO may print password via toString().
 log.debug("login={}", request);
 
-// SAI: Authentication có thể mang credentials trong bộ nhớ.
+// WRONG: Authentication may still hold credentials in memory.
 log.trace("auth={}", authentication);
 log.debug("credentials={}", authentication.getCredentials());
 
-// SAI: context của tracing/MDC có thể phát tán secret.
+// WRONG: tracing/MDC context can propagate secrets.
 MDC.put("ldap.password", password);
 
-// SAI: LDAP context environment có thể chứa bind password.
+// WRONG: LDAP context environment may contain bind password.
 log.debug("JNDI env={}", contextEnvironment);
 
-// RỦI RO: message/cause có thể chứa dữ liệu request, DN hoặc filter.
+// RISK: message/cause may contain request data, DN, or filter.
 log.error("LDAP failed", exception);
 log.warn("LDAP failed: {}", exception.getMessage());
 ```
 
-Một bản ghi tối thiểu an toàn hơn:
+A safer minimal log entry:
 
 ```java
-// requestId được server sinh ra và không chứa thông tin nhạy cảm.
+// requestId is server-generated and contains no sensitive data.
 log.info("event=ldap_login outcome=success request_id={}", requestId);
 log.warn(
     "event=ldap_login outcome=failure type={} request_id={}",
@@ -115,13 +115,13 @@ log.warn(
 );
 ```
 
-Ngay cả khi `Authentication.toString()` của một phiên bản Spring Security hiển thị `[PROTECTED]`, không nên dùng nó làm hợp đồng bảo mật. DTO tùy biến, serializer JSON hoặc phiên bản khác có thể hiển thị credentials.
+Even when `Authentication.toString()` in one Spring Security version prints `[PROTECTED]`, do not rely on it as a security contract. Custom DTOs, JSON serializers, or other versions can still expose credentials.
 
-## 4. DTO đăng nhập và vòng đời password
+## 4. Login DTOs and Password Lifecycle
 
-Trong Java, `record` tự sinh `toString()` chứa các component; Lombok `@Data` hoặc `@ToString` có thể đưa mọi field vào chuỗi. Một `record LoginRequest(String username, String password) {}` vì vậy là nguồn rò nếu bị log.
+In Java, a `record` auto-generates a `toString()` containing all components; Lombok's `@Data` or `@ToString` can include every field in the string output. A `record LoginRequest(String username, String password) {}` is therefore a leak source if logged.
 
-Một DTO phòng ngừa:
+A defensive DTO:
 
 ```java
 package example.directory.auth;
@@ -134,9 +134,9 @@ public record LoginRequest(String username, String password) {
 }
 ```
 
-Đây chỉ là **lớp bảo vệ bổ sung** cho `toString()`: serializer, tracer hoặc code trực tiếp gọi `password()` vẫn đọc được secret. Quy tắc chính vẫn là **không log DTO** và không capture login payload.
+This is only a **supplementary safeguard** for `toString()`: serializers, tracers, or code directly calling `password()` can still read the secret. The primary rule remains **never log DTOs** and never capture login payloads.
 
-Với login đơn giản, từ chối username trống và password null/rỗng trước khi bind. Đừng `trim()` hoặc `strip()` password vì khoảng trắng có thể là một phần hợp lệ của mật khẩu; chuyển giá trị gốc tới API xác thực.
+For simple logins, reject blank usernames and null/empty passwords before binding. Do not `trim()` or `strip()` passwords, since whitespace may be a valid part of a password; pass the original value to the authentication API.
 
 ```java
 if (input == null
@@ -146,22 +146,22 @@ if (input == null
 }
 ```
 
-Không đưa password vào thông điệp exception. Phản hồi đăng nhập thất bại nên có thông điệp chung, không tiết lộ việc username có tồn tại trong LDAP hay không.
+Never put the password inside exception messages. Failed login responses should use a generic message that does not reveal whether the username exists in LDAP.
 
-### `String`, `char[]` và xóa credentials sau khi dùng
+### `String`, `char[]`, and Erasing Credentials After Use
 
-Trong các luồng HTTP/Spring Security, password thường được biểu diễn bằng `String` bất biến, khó có thể chủ động xóa mọi bản sao trong heap. `char[]` có thể được ghi đè **nếu bạn thực sự sở hữu buffer**, nhưng không xóa các `String` hay buffer do framework đã tạo. Vì vậy cần hạn chế bản sao, phạm vi biến và vòng đời secret, không hứa rằng `Arrays.fill(...)` sẽ xóa sạch password khỏi JVM.
+In HTTP/Spring Security flows, passwords are usually represented by immutable `String`s, making it hard to actively wipe every copy on the heap. A `char[]` can be overwritten **if you truly own the buffer**, yet it does not erase `String`s or buffers already created by the framework. Therefore, minimize copies, variable scope, and secret lifetimes rather than promising that `Arrays.fill(...)` wipes passwords completely from the JVM.
 
-Spring Security hỗ trợ `CredentialsContainer`. `ProviderManager` mặc định bật `eraseCredentialsAfterAuthentication = true` để xóa credentials khỏi đối tượng `Authentication` **được trả về** nếu nó triển khai interface phù hợp. Điều này giúp giảm thông tin nhạy cảm còn nằm trong đối tượng sau đăng nhập thành công nhưng:
+Spring Security supports `CredentialsContainer`. `ProviderManager` enables `eraseCredentialsAfterAuthentication = true` by default to erase credentials from the **returned** `Authentication` object if it implements the matching interface. This reduces sensitive data lingering in objects after a successful login, but:
 
-- Không thu hồi một giá trị đã được ghi xuống log trước đó.
-- Không bảo đảm mọi bản sao trong request DTO, HTTP buffer, heap dump hoặc APM đã được xóa.
-- Khi dùng `Authentication` custom, cần đảm bảo nó không cất password trong `principal`/`details` và thực hiện xóa credentials đúng cách.
-- Không tắt mặc định xóa credentials chỉ để debug; nếu ứng dụng cache `UserDetails`, cần kiểm tra tương tác với cơ chế xóa theo hướng dẫn Spring Security.
+- It does not retract a value already written to logs earlier.
+- It does not guarantee every copy in request DTOs, HTTP buffers, heap dumps, or APM is erased.
+- When using a custom `Authentication`, ensure it does not stash the password inside `principal`/`details` and implements credential erasure properly.
+- Do not disable default credential erasure just for debugging; if your application caches `UserDetails`, check how it interacts with erasure per Spring Security guidance.
 
-## 5. Xác thực qua Spring Security LDAP và ghi audit an toàn
+## 5. Authenticating via Spring Security LDAP and Writing Safe Audit Logs
 
-Spring Security có `LdapBindAuthenticationManagerFactory` cho quy trình tìm DN bằng search filter rồi bind bằng user DN và password. Khi `ContextSource` base là `dc=example,dc=org`, search base `ou=people` là đường dẫn tương đối.
+Spring Security provides `LdapBindAuthenticationManagerFactory` for resolving a DN via a search filter and then binding with the user DN and password. When `ContextSource` has base `dc=example,dc=org`, search base `ou=people` is a relative path.
 
 ```java
 package example.directory.auth;
@@ -188,9 +188,9 @@ public class LdapAuthenticationConfig {
 }
 ```
 
-`{0}` là username được đưa vào LDAP filter qua cơ chế substitution của framework; **password không nằm trong search filter**. Cấu hình reader account phải có quyền tìm đúng nhánh `ou=people`, còn user password chỉ dùng cho LDAP bind qua TLS.
+`{0}` is the username injected into the LDAP filter through the framework's substitution mechanism; **the password is not part of the search filter**. The reader account configuration must permit searching `ou=people`, while the user password is used solely for LDAP bind over TLS.
 
-Service minh họa việc xác thực và tạo event không mang password:
+A service illustrating authentication and emitting password-free events:
 
 ```java
 package example.directory.auth;
@@ -230,7 +230,7 @@ public class LdapCredentialVerifier {
             );
 
             LOG.info("event=ldap_login outcome=success");
-            return result; // Không log result hoặc getCredentials().
+            return result; // Do not log result or getCredentials().
         } catch (AuthenticationException failure) {
             LOG.warn(
                 "event=ldap_login outcome=failure error_type={}",
@@ -242,13 +242,13 @@ public class LdapCredentialVerifier {
 }
 ```
 
-Đây là **phần kiểm tra credentials trong ứng dụng đã cấu hình Spring Security**. Một endpoint login hoàn chỉnh còn cần Spring Security quản lý `SecurityContext`, session/cookie hoặc token; chỉ gọi `verify` không có nghĩa đã xây xong cơ chế đăng nhập.
+This is **the credential-verification part in an application already configured with Spring Security**. A complete login endpoint also needs Spring Security to manage `SecurityContext`, sessions/cookies, or tokens; simply calling `verify` does not constitute a complete login mechanism.
 
-Trong ứng dụng thật, nên tách phân loại **bad credentials** khỏi **directory unavailable/timeout** để monitoring không đánh đồng lỗi hạ tầng và lỗi người dùng. Không dùng `failure.getMessage()`, nguyên `failure` hoặc raw `Authentication` làm nội dung event. Thông báo phía client không cần nêu nguyên nhân cụ thể có thể tiết lộ danh tính tài khoản; thêm rate limit và chính sách chống brute force.
+In real applications, distinguish **bad credentials** from **directory unavailable/timeout** so monitoring does not conflate infrastructure outages with user errors. Never use `failure.getMessage()`, the raw `failure`, or raw `Authentication` as event content. Client-facing messages should avoid specifics that could leak account existence; add rate limiting and brute-force controls.
 
-## 6. Xác thực trực tiếp với `LdapTemplate.authenticate`
+## 6. Direct Authentication with `LdapTemplate.authenticate`
 
-Nếu ứng dụng chưa sử dụng Spring Security cho luồng LDAP, `LdapTemplate.authenticate(LdapQuery, String password)` là một lựa chọn khác. Theo API Spring LDAP hiện hành, overload này **trả về `void` và báo lỗi bằng exception**. Các overload cũ dùng base/filter có thể trả `boolean`, vì thế không nên đoán kiểu trả về khi chuyển giữa hai API.
+If the application does not use Spring Security for the LDAP flow, `LdapTemplate.authenticate(LdapQuery, String password)` is another option. In the current Spring LDAP API, this overload **returns `void` and signals failures via exceptions**. Older overloads accepting base/filter strings may return `boolean`, so do not guess return types when switching between the two APIs.
 
 ```java
 package example.directory.auth;
@@ -279,25 +279,25 @@ public class DirectLdapAuthenticator {
             .where("objectClass").is("inetOrgPerson")
             .and("uid").is(username);
 
-        // Chỉ dùng password cho LDAP bind; không log query + password.
+        // Use password solely for LDAP bind; do not log query + password.
         ldap.authenticate(query, password);
     }
 }
 ```
 
-Điểm cần hiểu:
+Key points:
 
-- `where("uid").is(username)` xây LDAP **search filter** bằng giá trị được escape; password **không** nằm trong filter.
-- `base("ou=people")` là DN tương đối so với gốc `ContextSource` đã cấu hình; `SUBTREE` tìm cả OU con. Cần giới hạn search base/scope theo nghiệp vụ.
-- `countLimit(2)`/`timeLimit(2000)` giúp kiểm soát tài nguyên và phát hiện bất thường khi có nhiều entry cùng username. Chúng không phải chức năng phân trang; nếu server báo lỗi giới hạn, không xem một phần kết quả là đủ để xác thực.
-- `ContextSource` dùng cho search DN có thể bind bằng service reader; kiểm tra `anonymousReadOnly` và ACL nếu search trả kết quả khác kỳ vọng.
-- Ở boundary xử lý lỗi, chuyển exception thành nhóm lỗi đã định nghĩa. Không tự động in `Throwable` hoặc `getMessage()` vào log, nhất là khi không kiểm soát nội dung sinh bởi LDAP/JNDI.
+- `where("uid").is(username)` builds an LDAP **search filter** with an escaped value; the password is **not** inside the filter.
+- `base("ou=people")` is a relative DN under the configured `ContextSource` root; `SUBTREE` searches nested OUs too. Restrict search base/scope per business requirements.
+- `countLimit(2)`/`timeLimit(2000)` bound resource usage and help detect anomalies when multiple entries share a username. They are not pagination; if the server reports a limit error, do not treat partial results as sufficient to authenticate.
+- `ContextSource` used for DN lookup may bind with a service reader; check `anonymousReadOnly` and ACLs if searches return unexpected results.
+- At the error-handling boundary, map exceptions to defined error categories. Never automatically print `Throwable` or `getMessage()` into logs, especially when content originates from LDAP/JNDI.
 
-Ví dụ này chỉ thể hiện **thao tác LDAP**; một giải pháp đăng nhập hoàn chỉnh còn cần quản lý phiên, HTTPS, CSRF phù hợp, rate limit và kiểm soát quyền. Để debug, ghi loại operation, timeout, duration, tên nhánh logical và mã lỗi đã chuẩn hóa; không ghi password để biết “bind đang gửi giá trị gì”.
+This example only demonstrates the **LDAP operation**; a complete login solution also needs session management, HTTPS, appropriate CSRF protection, rate limiting, and authorization checks. For debugging, log operation type, timeout, duration, logical branch name, and normalized error code—never log passwords just to see "what value bind is sending."
 
-## 7. Bảo vệ mật khẩu tài khoản dịch vụ trong `ContextSource`
+## 7. Protecting the Service Account Password in `ContextSource`
 
-Spring Boot có thể cấu hình kết nối LDAP qua thuộc tính như sau. Các giá trị tham chiếu dưới đây lấy từ môi trường chạy/secret manager, **không phải secret được commit trong Git**:
+Spring Boot can configure LDAP connections through properties as follows. The placeholders below come from the runtime environment/secret manager, **not secrets committed to Git**:
 
 ```yaml
 spring:
@@ -308,31 +308,31 @@ spring:
     password: ${LDAP_READER_PASSWORD}
 ```
 
-`LDAP_READER_DN` chứa DN của một service account chỉ có quyền tìm kiếm tối thiểu; `LDAP_READER_PASSWORD` là secret của account đó. Tùy môi trường triển khai, có thể dùng secret manager, deployment secret hoặc cơ chế credential provider dành riêng cho tổ chức. Biến môi trường thuận tiện nhưng vẫn là **thông tin nhạy cảm**, có thể lộ qua process dump, cấu hình container hoặc quyền truy cập host.
+`LDAP_READER_DN` holds the DN of a service account with minimal search privileges; `LDAP_READER_PASSWORD` is that account's secret. Depending on the deployment environment, use a secret manager, deployment secrets, or an organization-specific credential provider. Environment variables are convenient yet remain **sensitive information**, exposed via process dumps, container configs, or host access.
 
-Khi triển khai:
+When deploying:
 
-1. **Fail startup** khi thiếu credential bắt buộc, thay vì tự fallback sang anonymous bind.
-2. Không log toàn bộ `Environment`, `PropertySource`, bean `ContextSource` hoặc JNDI environment (đặc biệt là thuộc tính `java.naming.security.credentials`).
-3. Giới hạn quyền truy cập các endpoint quản trị như `/actuator/env`, `/actuator/configprops`; kiểm tra cơ chế che giá trị thực tế của phiên bản đang chạy và không mở endpoint chỉ để debug password.
-4. Reader account phải có quyền LDAP **search/read tối thiểu**, không dùng tài khoản quản trị directory cho các lần tìm DN thông thường.
-5. Có cơ chế xoay vòng password reader, quản lý secret trong CI/CD và phân quyền hệ thống log. Việc làm mới secret không nên yêu cầu dán nó vào issue/chat.
+1. **Fail startup** when mandatory credentials are missing, instead of falling back to anonymous bind.
+2. Never log the full `Environment`, `PropertySource`, `ContextSource` bean, or JNDI environment (especially `java.naming.security.credentials`).
+3. Restrict access to management endpoints such as `/actuator/env` and `/actuator/configprops`; verify actual value sanitization in the running version and never expose endpoints just to debug passwords.
+4. The reader account must have **minimal LDAP search/read permissions**; never use a directory administrator account for routine DN lookups.
+5. Maintain rotation procedures for the reader password, manage secrets securely in CI/CD, and restrict access to log systems. Rotating a secret should never require pasting it into issues or chat.
 
-Nếu mật khẩu reader đã từng bị commit vào Git, **chỉ sửa file hiện tại là chưa đủ**; cần xoay secret, đánh giá lịch sử repository, artifact CI, clone của nhà phát triển và log đã sao chép.
+If a reader password was ever committed to Git, **simply editing the current file is not enough**; rotate the secret and audit repository history, CI artifacts, developer clones, and copied logs.
 
-### LDAPS hoặc StartTLS với kiểm tra chứng thư
+### LDAPS or StartTLS with Certificate Verification
 
-LDAP simple bind truyền mật khẩu trong một thông điệp xác thực; không được gửi qua kênh không mã hóa. Dùng LDAPS hoặc StartTLS với truststore đáng tin cậy và xác minh certificate/hostname. Nếu handshake thất bại, không tắt certificate validation hoặc hạ cấp sang `ldap://...:389` không mã hóa để “kiểm tra nhanh”.
+LDAP simple bind transmits passwords inside an authentication message; never send it over an unencrypted channel. Use LDAPS or StartTLS with a trusted truststore and verify certificates and hostnames. If the handshake fails, never disable certificate validation or downgrade to unencrypted `ldap://...:389` for a "quick check."
 
-TLS bảo vệ secret khi truyền đi, còn **phạm vi truy cập log** và **không ghi password** bảo vệ secret tại ứng dụng, LDAP client và server. Hai phần đều bắt buộc.
+TLS protects secrets in transit, while **restricted log access** and **not logging passwords** protect secrets inside the application, LDAP client, and server. Both are mandatory.
 
-Khi xử lý sự cố connection pooling hay TLS, dùng metrics như số kết nối, thời gian chờ, lỗi handshake và timeout; không in thông số JNDI kèm mật khẩu của bind account.
+When troubleshooting connection pooling or TLS, use metrics such as connection counts, wait times, handshake failures, and timeouts; never print JNDI properties alongside the bind account's password.
 
-## 8. Không để request logging, proxy và tracing thu thập password
+## 8. Preventing Request Logging, Proxies, and Tracing from Capturing Passwords
 
-Trong Spring MVC, `CommonsRequestLoggingFilter` có thể được cấu hình ghi query string, headers và request payload. Các giá trị này có thể chứa `password`, `Authorization`, `Cookie` hoặc token. Với endpoint xác thực, cách tốt nhất là **không thu thập payload** từ đầu.
+In Spring MVC, `CommonsRequestLoggingFilter` can be configured to record query strings, headers, and request payloads. Those values can contain `password`, `Authorization`, `Cookie`, or tokens. For authentication endpoints, the best practice is **never capturing payloads at all**.
 
-Ví dụ khi ứng dụng thật sự cần request logging cho endpoint thường, nhưng phải loại trừ đường dẫn `/api/auth/...`. Đoạn code dành cho Spring Framework 6 / Servlet `jakarta.*`:
+Example when the application genuinely needs request logging for normal endpoints, while excluding `/api/auth/...` paths. This snippet targets Spring Framework 6 / Servlet `jakarta.*`:
 
 ```java
 package example.directory.auth;
@@ -364,18 +364,18 @@ public class SafeRequestLoggingConfig {
 }
 ```
 
-Nếu dùng Spring Framework 5 / Servlet API cũ, import tương ứng là `javax.servlet.http.HttpServletRequest`. Nếu không có nhu cầu ghi request, không cần đăng ký filter này.
+If using Spring Framework 5 / older Servlet API, the corresponding import is `javax.servlet.http.HttpServletRequest`. If request logging is unnecessary, do not register this filter at all.
 
-**Giới hạn của cấu hình trên:** nó chỉ kiểm soát một `CommonsRequestLoggingFilter`. Gateway, Nginx/Apache, WAF, API management, service mesh, APM, HTTP client/server wire logger và interceptor tự viết có thể capture độc lập. Phải rà soát từng thành phần thực tế:
+**Limitations of the configuration above:** it only governs one `CommonsRequestLoggingFilter`. Gateways, Nginx/Apache, WAFs, API management, service meshes, APMs, HTTP wire loggers, and custom interceptors can capture independently. Audit every real component:
 
-- **Không truyền password trong URL/path/query string**. Access log của proxy thường ghi URL dù application không log body.
-- Tắt request body capture đối với login, reset password, đổi mật khẩu, OTP và refresh token ở **tất cả** tầng.
-- Loại `Authorization`, `Cookie`, Set-Cookie, token và credential khỏi log/trace. Nếu cần header cho chẩn đoán, dùng allowlist các header không nhạy cảm.
-- Không đưa raw request/response, parameter map, DTO, password hoặc token vào `MDC`, baggage hay span attributes.
-- Không mở HTTP wire log/JNDI protocol dump cho request chứa credential thật. Mức `TRACE` của một thư viện có thể ghi nhiều hơn dự kiến; kiểm tra tài liệu và cấu hình phiên bản cụ thể.
-- Chỉ dùng password giả trong môi trường test để tái hiện lỗi; không sao chép payload của người dùng thật lên ticket hoặc kênh chat.
+- **Never transmit passwords in URLs/paths/query strings.** Proxy access logs normally record URLs even when the application skips body logging.
+- Disable request body capture for login, password reset, password change, OTP, and refresh token endpoints across **all** tiers.
+- Exclude `Authorization`, `Cookie`, `Set-Cookie`, tokens, and credentials from logs/traces. If headers are needed for diagnostics, use an allowlist of non-sensitive headers.
+- Never place raw requests/responses, parameter maps, DTOs, passwords, or tokens into `MDC`, baggage, or span attributes.
+- Never enable HTTP wire logging or JNDI protocol dumps for requests containing real credentials. `TRACE` logging in a library can log far more than expected; check the documentation and configuration for your exact version.
+- Use only dummy passwords in test environments to reproduce bugs; never copy real user payloads into tickets or chat channels.
 
-Ví dụ mức log hạn chế hơn cho production:
+Example of stricter log levels for production:
 
 ```yaml
 logging:
@@ -385,34 +385,34 @@ logging:
     org.springframework.web: INFO
 ```
 
-Đây là **biện pháp bổ sung**, không phải bảo đảm không có password trong log: một câu `log.info("password={}", password)` do ứng dụng tự viết vẫn có thể chạy, hoặc APM có thể thu request mà không phụ thuộc các mức log trên.
+This is a **supplementary measure**, not a guarantee against passwords appearing in logs: a custom `log.info("password={}", password)` statement in application code can still execute, or an APM may capture requests independently of these log levels.
 
-## 9. Ghi audit event đủ dùng mà không lưu credentials
+## 9. Writing Sufficient Audit Events Without Storing Credentials
 
-Để điều tra thành công/thất bại của LDAP bind, nên xây **schema sự kiện allowlist**:
+To investigate LDAP bind successes/failures, build an **allowlist event schema**:
 
 ```text
 event_type: ldap_authentication
 outcome: failure
-request_id: <UUID do server sinh>
+request_id: <server-generated UUID>
 authentication_method: ldap_bind
 directory_area: people
 error_category: invalid_credentials | directory_unavailable | directory_timeout
-duration_ms: <số đo>
+duration_ms: <measured value>
 ```
 
-Các trường như `password`, `bind_secret`, `raw_request`, `session_cookie` **không tồn tại trong schema**, kể cả với giá trị `***`. Không biến việc ghi log một chuỗi đã che thành thói quen lưu toàn bộ field nhạy cảm.
+Fields like `password`, `bind_secret`, `raw_request`, and `session_cookie` **do not exist in the schema**, not even with a masked value like `***`. Do not turn masked logging into a habit of emitting every sensitive field.
 
-Các mã lỗi từ LDAP có thể phân loại thành **không có entry**, **sai credentials**, **nhiều DN khớp**, **timeout**, **server unavailable**, **không đủ quyền search**. Đây là dữ liệu vận hành hữu ích, nhưng không cần in DN đầy đủ hoặc password. Khi trả lỗi cho client, dùng thông báo chung cho các tình huống có thể gây username enumeration; lỗi hạ tầng có thể sử dụng mã phản hồi phù hợp mà không làm lộ cấu trúc LDAP.
+LDAP error codes can be classified into **no entry**, **invalid credentials**, **multiple matching DNs**, **timeout**, **server unavailable**, and **insufficient search rights**. That is useful operational telemetry without printing full DNs or passwords. When returning errors to clients, use generic messages for conditions that could enable username enumeration; infrastructure failures can use an appropriate status code without exposing LDAP structure.
 
-Ví dụ ý tưởng audit tại một service có `LdapTemplate ldap`, `LdapQuery query`, `String password` và `Logger auditLogger`:
+Illustrative audit logging idea in a service with `LdapTemplate ldap`, `LdapQuery query`, `String password`, and `Logger auditLogger`:
 
 ```java
 try {
     ldap.authenticate(query, password);
     auditLogger.info("event=ldap_auth outcome=success");
 } catch (org.springframework.ldap.AuthenticationException ex) {
-    // Không log ex, ex.getMessage(), query hoặc password.
+    // Do not log ex, ex.getMessage(), query, or password.
     auditLogger.warn(
         "event=ldap_auth outcome=failure category=bad_credentials"
     );
@@ -420,17 +420,17 @@ try {
 }
 ```
 
-Đây là đoạn **minh họa về ghi log**, không phải bộ xử lý exception đầy đủ. Directory unavailable, timeout hoặc lỗi cấu hình có thể thuộc loại exception khác và cần được phân loại riêng. Nếu phải dùng stack trace trong một tình huống đặc biệt, cần đánh giá khả năng nó chứa dữ liệu nhạy cảm, môi trường được phép ghi và người được đọc trước khi bật.
+This snippet **illustrates logging only**, not complete exception handling. Directory unavailability, timeouts, or configuration errors may raise other exception types and must be classified separately. If a stack trace is ever needed in an exceptional case, evaluate whether it might contain sensitive data, which environments allow it, and who can read it before enabling.
 
-Nếu ứng dụng dùng event listener của Spring Security, đừng chuyển nguyên đối tượng `Authentication`/`Principal` hoặc raw exception sang hệ thống audit để mặc cho serializer quyết định field nào được ghi. Xây event DTO nhỏ, chỉ chứa các trường được cho phép.
+If the application uses Spring Security event listeners, never pass raw `Authentication`/`Principal` objects or raw exceptions straight to an audit system letting a serializer decide which fields to emit. Build a small event DTO containing strictly allowlisted fields.
 
-## 10. Kiểm thử không rò password trong log
+## 10. Testing That Passwords Never Leak to Logs
 
-Việc grep một file source không đủ chứng minh an toàn; cần test **giá trị canary** trong log thật và các đích observability. Canary là mật khẩu giả chỉ dùng trong môi trường thử nghiệm, khác biệt rõ với các chuỗi thường xuất hiện ở log.
+Grepping a source file is not enough to prove safety; test with **canary values** against real logs and observability sinks. A canary is a dummy password used strictly in test environments, clearly distinct from strings normally appearing in logs.
 
-### 10.1. Unit test logger của service
+### 10.1. Unit Testing the Service Logger
 
-Ví dụ với JUnit 5 và Logback Classic, dùng `ListAppender` để kiểm tra logger `LdapCredentialVerifier` không in password trong một lần đăng nhập thất bại:
+Example with JUnit 5 and Logback Classic, using `ListAppender` to verify that `LdapCredentialVerifier`'s logger does not print the password during a failed login:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -479,29 +479,29 @@ class LdapCredentialVerifierTest {
 }
 ```
 
-Test này **chỉ** bao phủ log của một class, không kiểm tra đầy đủ HTTP/proxy/APM/JNDI. Nó cũng chưa thử các exception có message chứa canary, đường đăng nhập thành công, hoặc logger do thư viện bên ngoài sử dụng. Cần có kiểm thử tích hợp toàn tuyến ở môi trường test.
+This test **only** covers logs from a single class; it does not cover HTTP/proxy/APM/JNDI layers. Nor does it test exceptions whose message contains the canary, the successful login path, or loggers used by third-party libraries. End-to-end integration tests in a test environment are also required.
 
-### 10.2. Ma trận kiểm thử tích hợp
+### 10.2. Integration Test Matrix
 
-| Ca kiểm thử | Thao tác | Kỳ vọng |
+| Test Case | Action | Expected Result |
 | --- | --- | --- |
-| Đăng nhập thành công | Gửi username/password canary đúng qua HTTPS | Có event success, không có password ở bất kỳ log nào |
-| Sai mật khẩu | Dùng canary khác, bind thất bại | Có event failure, không log request body/secret |
-| Password rỗng | Gửi `password=""` hoặc null | Bị từ chối trước khi bind; không tạo log password |
-| Username không tồn tại | Tìm DN không thành công | Client không nhận thông tin đủ để liệt kê username |
-| LDAP không truy cập được | Mô phỏng timeout/unavailable | Có mã lỗi đã phân loại, không đính kèm raw request |
-| Request logging | Bật cấu hình production, gửi POST chứa canary | Application/proxy/gateway logs không chứa canary |
-| Tracing / APM | Theo dõi trace của request canary | Không có password trong span tags, baggage, payload |
-| Service reader secret | Khởi động với secret reader giả | Không in secret trong startup, config dump, metrics |
-| LDAP server audit | Bind bằng tài khoản test | Có event phù hợp, không có giá trị password |
-| Ký tự đặc biệt | Password canary có dấu `*`, `(`, `)`, `\` và Unicode | Không bị log, không bị sửa nội dung trước bind |
-| Sự cố TLS | Kết nối tới test server có certificate không đáng tin | Không gửi credential bằng kênh bị hạ cấp |
+| Successful login | Send valid canary username/password over HTTPS | Success event emitted, password absent from every log |
+| Wrong password | Use another canary, bind fails | Failure event emitted, request body/secret not logged |
+| Empty password | Send `password=""` or null | Rejected before bind; no password logged |
+| Non-existent username | DN lookup finds nothing | Client receives no info enabling username enumeration |
+| LDAP unreachable | Simulate timeout/unavailable | Classified error code logged, raw request not attached |
+| Request logging | Enable production config, send POST containing canary | App/proxy/gateway logs do not contain canary |
+| Tracing / APM | Inspect trace for canary request | No password in span tags, baggage, or payload |
+| Service reader secret | Boot with dummy reader secret | Secret not printed in startup logs, config dumps, or metrics |
+| LDAP server audit | Bind with test account | Appropriate event recorded, no password value |
+| Special characters | Canary password contains `*`, `(`, `)`, `\`, and Unicode | Not logged, not altered before bind |
+| TLS failure | Connect to test server with untrusted certificate | Credentials never sent over downgraded channel |
 
-Kiểm tra cả log dạng text và các pipeline mà ứng dụng thực tế gửi tới (stdout container, file, syslog, collector, SIEM, trace backend). Có thể kiểm tra canary ở dạng raw và dạng mà pipeline có thể mã hóa như URL-encoded hoặc JSON-escaped. **Không đưa password thật** vào lệnh tìm kiếm hoặc báo cáo kiểm thử.
+Inspect both text logs and every pipeline the real application ships to (container stdout, files, syslog, collectors, SIEM, trace backends). Check for the canary both in raw form and in encodings pipelines may apply such as URL-encoded or JSON-escaped. **Never enter real passwords** into search queries or test reports.
 
-### 10.3. Tìm điểm đáng nghi trong code
+### 10.3. Finding Suspicious Spots in Code
 
-Một số từ khóa gợi ý cho code review:
+Some search keywords to guide code review:
 
 ```text
 log.*password
@@ -513,27 +513,27 @@ setIncludePayload(true)
 includeRequestBody
 captureBody
 MDC.put(
-@Data trên DTO đăng nhập
-toString() của DTO chứa password
+@Data on login DTO
+toString() of DTO containing password
 ```
 
-Đây chỉ là **gợi ý để định vị mã cần đánh giá**, không phải regex hoàn chỉnh hay bằng chứng mọi kết quả đều là lỗi. `@Data` trên lớp không chứa secret là bình thường; nguy cơ nằm ở luồng truyền và in dữ liệu nhạy cảm.
+These are merely **hints for locating code to review**, not complete regexes or proof that every match is a bug. `@Data` on a class without secrets is normal; the risk lies in passing and printing sensitive data.
 
-## 11. Phản ứng khi phát hiện mật khẩu đã bị ghi xuống log
+## 11. Responding When a Password Is Found in Logs
 
-Ngay cả log nội bộ có ít người truy cập cũng phải được xem là một nơi có thể làm lộ credentials:
+Even internal logs with limited access must be treated as a potential credential exposure vector:
 
-1. **Ngăn phát sinh thêm:** tắt request-body capture hoặc điểm ghi log gây rò; cập nhật mã và cấu hình thu thập, giữ lại audit event không chứa secret.
-2. **Đánh giá phạm vi:** xác định loại secret, khoảng thời gian, nguồn, máy chủ, hệ thống log tập trung, quyền truy cập và nơi dữ liệu đã được sao chép (backup, SIEM, ticket, artifact CI).
-3. **Thu hồi/đổi credentials:** xoay secret của service account bị ảnh hưởng; với mật khẩu người dùng, thực hiện reset/thu hồi phiên theo chính sách ứng phó sự cố và phạm vi thực tế.
-4. **Kiểm soát bản sao:** hạn chế truy cập và xử lý log tại nguồn, collector, archive và bản sao theo quy trình của tổ chức; lưu ý yêu cầu bảo toàn chứng cứ.
-5. **Ngăn tái diễn:** bổ sung test canary, rà soát gateway/tracing/JNDI, cảnh báo rò secret và review cấu hình mỗi khi thay đổi logger hoặc auth flow.
+1. **Stop further leakage:** disable request-body capture or the leaking log statement; update code and collection configs while keeping secret-free audit events.
+2. **Assess scope:** identify the secret type, time window, source, hosts, centralized log stores, access permissions, and copies (backups, SIEM, tickets, CI artifacts).
+3. **Revoke/rotate credentials:** rotate affected service account secrets; for user passwords, force resets and revoke sessions per incident response policy and actual exposure scope.
+4. **Control copies:** restrict access and sanitize/purge logs at source, collector, archive, and replicas per organizational procedure; keep evidence-preservation requirements in mind.
+5. **Prevent recurrence:** add canary tests, audit gateway/tracing/JNDI configs, enable secret-leak alerts, and review changes whenever loggers or auth flows are modified.
 
-Không copy raw log chứa password sang issue, chat, email hoặc tài liệu hậu kiểm. Hãy mô tả bằng request ID, tên hệ thống, loại credential, mốc thời gian và dữ liệu đã loại bí mật.
+Never copy raw logs containing passwords into issues, chat, email, or postmortems. Reference them using request IDs, system names, credential types, timestamps, and redacted excerpts.
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Một ứng dụng Spring Boot dùng Spring Security LDAP và tài khoản `directory-reader` để tìm người dùng trong `ou=people`. Team phát hiện controller cũ:
+A Spring Boot application uses Spring Security LDAP and the `directory-reader` account to look up users under `ou=people`. The team discovers an old controller:
 
 ```java
 @PostMapping("/login")
@@ -549,28 +549,27 @@ public void login(@RequestBody LoginRequest input) {
 }
 ```
 
-Ngoài ra, `CommonsRequestLoggingFilter` bật `includePayload=true` và proxy thu toàn bộ HTTP body của `/login`.
+In addition, `CommonsRequestLoggingFilter` has `includePayload=true` enabled and a proxy captures the entire HTTP body of `/login`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra ít nhất **năm** đường rò rỉ có thể xảy ra, kể cả ở các thành phần ngoài code controller.
-2. Đề xuất sửa controller/service sao cho chỉ ghi `event=ldap_login`, `outcome` và request ID do server sinh, không log raw request hay exception message.
-3. Cấu hình request logging cho endpoint auth, giải thích tại sao đổi `logging.level...=WARN` không tự bảo vệ được proxy/APM.
-4. Dùng `LdapBindAuthenticationManagerFactory` với base `ou=people` và filter `(uid={0})`. Giải thích rõ password có nằm trong search filter hay không.
-5. Viết ít nhất một test dùng password canary, và lập kế hoạch kiểm tra các bản ghi thật từ application, proxy, tracing và LDAP server.
-6. Giải thích vì sao `eraseCredentials()` sau xác thực không giải quyết một secret đã nằm trong log aggregator.
+1. Identify at least **five** possible leak paths, including components outside the controller code.
+2. Propose fixes for the controller/service so it only logs `event=ldap_login`, `outcome`, and a server-generated request ID, without logging raw requests or exception messages.
+3. Configure request logging for auth endpoints and explain why changing `logging.level...=WARN` does not protect the proxy/APM.
+4. Configure `LdapBindAuthenticationManagerFactory` with base `ou=people` and filter `(uid={0})`. Clarify whether the password is ever placed in the search filter.
+5. Write at least one test using a canary password, and create a verification plan for real records across the application, proxy, tracing, and LDAP server.
+6. Explain why `eraseCredentials()` after authentication does not fix a secret already sitting in the log aggregator.
 
-**Gợi ý lời giải:** Query tìm DN chỉ dùng username, password được gửi cho bước LDAP bind qua TLS. DTO `toString` và mọi request-body capture phải được kiểm soát. Audit cần kết quả, thời gian và mã sự kiện, không cần password. Khi secret đã bị ghi, phải xử lý sự cố và xoay/reset credential theo chính sách, thay vì chỉ sửa câu log.
+**Solution hint:** The DN lookup query uses only the username; the password is sent to the LDAP bind step over TLS. DTO `toString` and all request-body capture must be locked down. Audits need outcome, timestamp, and event codes—never passwords. Once a secret has been logged, run incident response and rotate/reset credentials per policy rather than merely deleting the log line.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): loại trừ mật khẩu, token và dữ liệu nhạy cảm khỏi log.
-- [OWASP ASVS — Log Content](https://cornucopia.owasp.org/taxonomy/asvs-4.0.3/07-error-handling-and-logging/01-log-content): yêu cầu không log credentials nhưng vẫn ghi nhận sự kiện bảo mật.
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): `LdapBindAuthenticationManagerFactory` và search-then-bind.
-- [Spring Security — CredentialsContainer](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/credentials-container.html): `eraseCredentials()` và `ProviderManager`.
-- [Spring Security — ProviderManager API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/authentication/ProviderManager.html): `eraseCredentialsAfterAuthentication` mặc định.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): excluding passwords, tokens, and sensitive data from logs.
+- [OWASP ASVS — Log Content](https://cornucopia.owasp.org/taxonomy/asvs-4.0.3/07-error-handling-and-logging/01-log-content): requirement not to log credentials while still recording security events.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): `LdapBindAuthenticationManagerFactory` and search-then-bind.
+- [Spring Security — CredentialsContainer](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/credentials-container.html): `eraseCredentials()` and `ProviderManager`.
+- [Spring Security — ProviderManager API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/authentication/ProviderManager.html): default `eraseCredentialsAfterAuthentication`.
 - [Spring LDAP — `LdapTemplate` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `authenticate(LdapQuery, String)`.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, reader bind, TLS và `anonymousReadOnly`.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, reader bind, TLS, and `anonymousReadOnly`.
 - [Spring Framework — AbstractRequestLoggingFilter API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/AbstractRequestLoggingFilter.html): `includePayload`, `includeHeaders`, `includeQueryString`, `shouldLog`.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): simple bind và yêu cầu bảo vệ kênh LDAP.
-
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): simple bind and LDAP channel protection requirements.

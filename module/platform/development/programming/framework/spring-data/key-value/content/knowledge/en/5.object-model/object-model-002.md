@@ -1,40 +1,40 @@
-# Nhận diện thuộc tính định danh bằng `org.springframework.data.annotation.Id`
+# Identifying the Identifier Property with `org.springframework.data.annotation.Id`
 
-Trong Spring Data KeyValue, mỗi entity được lưu trong một keyspace và cần có một giá trị định danh để phân biệt với các entity khác trong cùng vùng dữ liệu. Annotation `@Id` của Spring Data Commons đánh dấu thuộc tính mà mapping infrastructure xem là định danh của entity. Với repository, giá trị này được dùng làm ID của entity và là cơ sở cho những thao tác như `findById`, `existsById` và `deleteById`.
+In Spring Data KeyValue, every entity is stored in a keyspace and needs an identifier value to distinguish it from other entities in the same data region. The `@Id` annotation from Spring Data Commons marks the property that the mapping infrastructure treats as the entity's identifier. For a repository, this value serves as the entity's ID and forms the basis for operations such as `findById`, `existsById`, and `deleteById`.
 
-Annotation cần dùng là `org.springframework.data.annotation.Id`. Nó thuộc Spring Data Commons và được các module Spring Data dùng chung. Khi khai báo rõ `@Id`, người đọc và mapping infrastructure đều biết thuộc tính nào đại diện cho identity, thay vì phải dựa vào quy ước đặt tên của dự án.
+The annotation to use is `org.springframework.data.annotation.Id`. It belongs to Spring Data Commons and is shared across Spring Data modules. Explicitly declaring `@Id` tells both readers and the mapping infrastructure which property represents identity, rather than relying on project naming conventions.
 
-## 1. ID có vai trò gì trong mô hình KeyValue?
+## 1. What Role Does an ID Play in the KeyValue Model?
 
-Mô hình KeyValue tổ chức dữ liệu theo ba thành phần:
+The KeyValue model organizes data around three components:
 
-- **Keyspace:** vùng logic nhóm các entry, ví dụ `customers` hoặc `sessions`.
-- **ID / key:** giá trị định danh một entity trong keyspace đó.
-- **Value:** nội dung entity được lưu dưới ID tương ứng.
+- **Keyspace:** the logical region that groups entries, such as `customers` or `sessions`.
+- **ID / key:** the value that identifies an entity within that keyspace.
+- **Value:** the entity content stored under the corresponding ID.
 
-Ví dụ, một keyspace `customers` có thể chứa:
+For example, a `customers` keyspace might contain:
 
 | Keyspace | ID (key) | Entity |
 | --- | --- | --- |
-| `customers` | `customer-1001` | Khách hàng có email `an@example.test` |
-| `customers` | `customer-1002` | Khách hàng có email `binh@example.test` |
-| `sessions` | `customer-1001` | Phiên đăng nhập của khách hàng |
+| `customers` | `customer-1001` | Customer with email `an@example.test` |
+| `customers` | `customer-1002` | Customer with email `binh@example.test` |
+| `sessions` | `customer-1001` | Customer login session |
 
-ID chỉ cần duy nhất trong phạm vi keyspace. Cùng một giá trị key có thể xuất hiện ở hai keyspace khác nhau vì chúng thuộc hai vùng logic riêng. Tuy nhiên, hai entity trong cùng một keyspace không nên dùng chung ID: một key chỉ đại diện cho một entry tại một thời điểm.
+An ID only needs to be unique within the scope of its keyspace. The same key value can appear in two different keyspaces because they belong to two separate logical regions. However, two entities within the same keyspace should not share an ID: one key represents only one entry at a time.
 
-ID có thể là chuỗi, số hoặc kiểu định danh khác mà mapping và adapter/backend có thể xử lý. Điều quan trọng là kiểu ID của entity phải thống nhất với kiểu ID khai báo trong repository.
+An ID can be a string, a number, or another identifier type that the mapping and adapter/backend can handle. What matters is that the entity's ID type is consistent with the ID type declared in the repository.
 
-## 2. Import đúng annotation `@Id`
+## 2. Importing the Right `@Id` Annotation
 
-Sử dụng annotation của Spring Data Commons:
+Use the Spring Data Commons annotation:
 
 ```java
 import org.springframework.data.annotation.Id;
 ```
 
-Không nhầm annotation này với `jakarta.persistence.Id` hoặc `javax.persistence.Id` của JPA. Chúng thuộc các API khác nhau và mang ý nghĩa trong các mapping infrastructure tương ứng. Với entity dùng Spring Data KeyValue, hãy dùng `org.springframework.data.annotation.Id` để khai báo định danh theo metadata Spring Data.
+Do not confuse this annotation with JPA's `jakarta.persistence.Id` or `javax.persistence.Id`. They belong to different APIs and carry meaning in their respective mapping infrastructures. For entities using Spring Data KeyValue, use `org.springframework.data.annotation.Id` to declare the identifier in Spring Data metadata.
 
-Ví dụ một entity khách hàng:
+Example of a customer entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -84,13 +84,13 @@ public class Customer {
 }
 ```
 
-Trong ví dụ này, `@KeySpace("customers")` xác định keyspace, còn `@Id` xác định thuộc tính `id` được dùng làm định danh. `email` và `displayName` là các thuộc tính dữ liệu thông thường; chúng không trở thành key chỉ vì có giá trị duy nhất trong nghiệp vụ.
+In this example, `@KeySpace("customers")` specifies the keyspace, while `@Id` identifies the `id` property used as the identifier. `email` and `displayName` are ordinary data properties; they do not become keys simply because their values are unique in the business domain.
 
-## 3. Mapping infrastructure nhận diện thuộc tính ID như thế nào?
+## 3. How Does the Mapping Infrastructure Recognize the ID Property?
 
-Spring Data xây dựng metadata cho entity thông qua mapping context. Metadata này mô tả kiểu entity, các persistent property và thuộc tính định danh. Annotation `@Id` đánh dấu property cần được xem là ID.
+Spring Data builds entity metadata through the mapping context. This metadata describes the entity type, its persistent properties, and the identifier property. The `@Id` annotation marks the property to be treated as the ID.
 
-Với entity `Customer` ở trên, mapping có thể được hiểu như sau:
+For the `Customer` entity above, the mapping can be understood as follows:
 
 ```text
 Customer
@@ -99,19 +99,19 @@ Customer
 └── displayName   -> persistent property
 
 Keyspace: customers
-Key:      giá trị của Customer.id
-Value:    entity Customer
+Key:      value of Customer.id
+Value:    Customer entity
 ```
 
-Khi repository nhận một ID, Spring Data dùng metadata entity để xác định kiểu entity và keyspace liên quan, sau đó chuyển thao tác xuống KeyValue infrastructure và adapter. Ví dụ, `findById("customer-1001")` tìm entity trong keyspace của `Customer` với ID tương ứng.
+When a repository receives an ID, Spring Data uses the entity metadata to determine the entity type and associated keyspace, then delegates the operation to the KeyValue infrastructure and adapter. For example, `findById("customer-1001")` looks up the entity in `Customer`'s keyspace with the matching ID.
 
-Annotation có thể được đặt trên property mà mapping infrastructure nhận diện, thường là field hoặc accessor theo cách entity được khai báo. Trong ví dụ, annotation đặt trực tiếp trên field `id`, nên vị trí này thể hiện rõ property định danh.
+The annotation can be placed on a property recognized by the mapping infrastructure, typically a field or an accessor depending on how the entity is declared. In the example, the annotation is placed directly on the `id` field, making the identifier property clear.
 
-`@Id` là metadata mapping. Nó không tự tạo ID, không tạo sequence, không bảo đảm tính duy nhất giữa các tiến trình và không bật persistence cho Map adapter. Ứng dụng chịu trách nhiệm cấp giá trị ID phù hợp trước khi lưu, trừ khi có một cơ chế tạo ID riêng được cấu hình rõ ràng.
+`@Id` is mapping metadata. It does not automatically generate IDs, create sequences, guarantee uniqueness across processes, or enable persistence for the Map adapter. The application is responsible for assigning an appropriate ID value before saving, unless a separate ID generation mechanism is explicitly configured.
 
-## 4. Kết nối kiểu ID với repository
+## 4. Connecting the ID Type to the Repository
 
-Tham số kiểu thứ hai của `CrudRepository<T, ID>` phải khớp với kiểu thuộc tính được đánh dấu `@Id`. Với `Customer.id` là `String`, repository khai báo như sau:
+The second type parameter of `CrudRepository<T, ID>` must match the type of the property annotated with `@Id`. Since `Customer.id` is a `String`, the repository is declared as follows:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -120,7 +120,7 @@ public interface CustomerRepository extends CrudRepository<Customer, String> {
 }
 ```
 
-Các thao tác cơ bản sử dụng kiểu ID đó:
+Basic operations using that ID type:
 
 ```java
 import java.util.Optional;
@@ -155,9 +155,9 @@ public class CustomerService {
 }
 ```
 
-Khi gọi `findById`, `existsById` hoặc `deleteById`, kiểu tham số là `String`, cùng kiểu với `Customer.id` và kiểu ID trong repository. Nếu entity dùng `UUID`, repository nên khai báo `CrudRepository<Customer, UUID>`; nếu entity dùng `Long`, repository nên khai báo `CrudRepository<Customer, Long>`.
+When calling `findById`, `existsById`, or `deleteById`, the parameter type is `String`, matching `Customer.id` and the repository's ID type. If the entity uses `UUID`, the repository should declare `CrudRepository<Customer, UUID>`; if the entity uses `Long`, the repository should declare `CrudRepository<Customer, Long>`.
 
-Ví dụ với `UUID`:
+Example with `UUID`:
 
 ```java
 import java.util.UUID;
@@ -200,11 +200,11 @@ public interface OrderRepository extends CrudRepository<Order, UUID> {
 }
 ```
 
-## 5. Cấp giá trị ID cho entity
+## 5. Assigning an ID Value to the Entity
 
-`@Id` chỉ đánh dấu thuộc tính định danh. Nó không phải annotation sinh giá trị. Với Map adapter, ví dụ đơn giản nhất là ứng dụng chủ động tạo ID trước khi lưu.
+`@Id` only marks the identifier property. It is not a value-generation annotation. With the Map adapter, the simplest pattern is for the application to explicitly assign an ID before saving.
 
-Có thể dùng UUID:
+You can use a UUID:
 
 ```java
 import java.util.UUID;
@@ -214,7 +214,7 @@ Order order = new Order(id, "CREATED");
 orders.save(order);
 ```
 
-Hoặc dùng mã do nghiệp vụ cấp:
+Or use a business-issued code:
 
 ```java
 Customer customer = new Customer(
@@ -226,42 +226,42 @@ Customer customer = new Customer(
 customers.save(customer);
 ```
 
-ID do nghiệp vụ cấp có thể dễ đọc và thuận tiện khi tích hợp, nhưng cần có quy tắc tạo mã để tránh trùng lặp. UUID giúp tạo ID phân tán mà không cần một bộ đếm dùng chung, nhưng có kích thước lớn hơn một số dạng ID số. Lựa chọn phụ thuộc vào yêu cầu về tính duy nhất, khả năng đọc, kích thước key và backend.
+Business-issued IDs can be human-readable and convenient for integration, but they require generation rules to avoid collisions. UUIDs support distributed ID generation without a shared counter, though they are larger than some numeric ID forms. The choice depends on requirements for uniqueness, readability, key size, and the backend.
 
-Không nên giả định rằng `@Id` tự động sinh ID giống như một cơ chế sequence hoặc generator của database. Nếu ứng dụng cần tự động cấp ID, hãy thiết kế và cấu hình cơ chế sinh ID tương ứng, sau đó bảo đảm giá trị đã được gán trước khi adapter lưu entity.
+Do not assume that `@Id` automatically generates IDs like a database sequence or generator. If the application needs automatic ID assignment, design and configure an appropriate ID generation mechanism and ensure the value is set before the adapter saves the entity.
 
-## 6. ID khác với thuộc tính nghiệp vụ như thế nào?
+## 6. How Is an ID Different from Business Properties?
 
-Một thuộc tính có thể duy nhất về mặt nghiệp vụ nhưng không nhất thiết phù hợp làm ID kỹ thuật. Ví dụ email khách hàng có thể duy nhất hôm nay, nhưng khách hàng có thể đổi email. Nếu dùng email làm ID, việc đổi email cũng đồng nghĩa thay đổi định danh lưu trữ.
+A property may be unique in the business domain without necessarily being suitable as a technical ID. For example, a customer's email may be unique today, yet the customer can change their email later. Using email as the ID means changing the email also changes the storage identifier.
 
-| Thuộc tính | Vai trò | Có nên dùng làm ID? |
+| Property | Role | Should It Be Used as an ID? |
 | --- | --- | --- |
-| `id` / UUID | Định danh ổn định của entity | Thường phù hợp. |
-| `email` | Thông tin liên hệ có thể thay đổi | Chỉ khi nghiệp vụ thật sự coi email là định danh bất biến và có quy tắc duy nhất rõ ràng. |
-| `displayName` | Tên hiển thị, thường không duy nhất | Không phù hợp. |
-| `orderNumber` | Mã đơn hàng do nghiệp vụ cấp | Có thể phù hợp nếu bất biến và duy nhất trong keyspace đơn hàng. |
+| `id` / UUID | Stable entity identifier | Usually suitable. |
+| `email` | Contact information that can change | Only if the business truly treats email as an immutable identifier with clear uniqueness rules. |
+| `displayName` | Display name, usually not unique | Not suitable. |
+| `orderNumber` | Business-issued order code | Potentially suitable if immutable and unique within the orders keyspace. |
 
-ID nên ổn định trong suốt vòng đời entity. Thay đổi `email` hoặc `displayName` chỉ cập nhật dữ liệu của entity; không nên làm thay đổi ID của nó.
+An ID should remain stable throughout the entity's lifecycle. Updating `email` or `displayName` only updates the entity's data; it should not change its ID.
 
-## 7. Tính duy nhất và xung đột ID
+## 7. Uniqueness and ID Collisions
 
-Trong một keyspace, một ID xác định một vị trí lưu trữ. Nếu hai entity khác nhau được gán cùng ID trong cùng keyspace, chúng cùng nhắm tới một key. Tùy thao tác và semantics của adapter, thao tác ghi sau có thể cập nhật hoặc thay thế entry đang ở key đó. Vì vậy, không dùng ID trùng cho hai entity độc lập.
+Within a keyspace, an ID identifies a storage slot. If two different entities are assigned the same ID in the same keyspace, they target the same key. Depending on the operation and the adapter's semantics, a subsequent write may update or replace the entry at that key. Therefore, do not reuse the same ID for two independent entities.
 
-Ví dụ, hai khách hàng có cùng ID `customer-1001` trong keyspace `customers` sẽ xung đột. Nhưng key `customer-1001` có thể đồng thời tồn tại trong keyspace `sessions`, vì đó là một vùng định danh khác.
+For example, two customers sharing ID `customer-1001` in the `customers` keyspace will collide. However, the key `customer-1001` can simultaneously exist in the `sessions` keyspace because that is a different identifier namespace.
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-- Chọn ID duy nhất trong keyspace tương ứng.
-- Dùng kiểu ID nhất quán giữa entity, repository và lời gọi API.
-- Kiểm tra quy tắc cấp ID nếu nhiều request hoặc nhiều instance có thể tạo entity đồng thời.
-- Không dùng một giá trị mặc định hoặc chuỗi rỗng làm ID cho nhiều entity.
-- Khi cần định danh duy nhất toàn hệ thống, có thể đưa namespace vào chính giá trị ID hoặc dùng keyspace riêng theo thiết kế.
+- Choose IDs that are unique within their corresponding keyspace.
+- Use a consistent ID type across the entity, repository, and API calls.
+- Review ID assignment rules if multiple requests or instances can create entities concurrently.
+- Do not use a default placeholder value or empty string as the ID for multiple entities.
+- When a system-wide unique identifier is needed, you can embed a namespace in the ID value itself or use separate keyspaces by design.
 
-## 8. Vì sao không nên thay đổi ID sau khi lưu?
+## 8. Why Should You Not Change the ID After Saving?
 
-ID là phần định danh vị trí entry. Khi entity đã được lưu, đổi giá trị ID có thể khiến lần ghi tiếp theo nhắm tới một key khác. Key cũ có thể vẫn còn trong store nếu không được xóa bằng ID cũ, tạo ra hai entry trỏ tới cùng dữ liệu logic hoặc khiến việc tra cứu cho kết quả khó hiểu.
+The ID identifies the entry's location. Once an entity has been saved, changing its ID value can cause the next write to target a different key. The old key may remain in the store unless explicitly deleted by the old ID, producing two entries pointing to the same logical data or causing confusing lookup results.
 
-Ví dụ không nên làm:
+Example of what to avoid:
 
 ```java
 Customer customer = customers.findById("customer-1001").orElseThrow();
@@ -269,30 +269,30 @@ customer.setId("customer-9000");
 customers.save(customer);
 ```
 
-Nếu nghiệp vụ cần đổi mã định danh, hãy xử lý như một thao tác chuyển định danh có chủ đích: kiểm tra ID đích chưa được dùng, xử lý tham chiếu liên quan, lưu entity dưới ID mới và xóa entry theo ID cũ theo đúng thứ tự. Với nhiều backend, quy trình này có thể cần transaction hoặc cơ chế bù trừ. Thiết kế tốt hơn thường là giữ ID kỹ thuật bất biến và cập nhật riêng thuộc tính mã nghiệp vụ.
+If business rules require changing an identifier, treat it as an intentional identifier migration: verify the target ID is unused, update related references, save the entity under the new ID, and delete the entry under the old ID in the proper order. With many backends, this workflow may require transactions or compensation mechanisms. A better design is usually to keep the technical ID immutable and update a separate business-code property.
 
-## 9. Các lỗi thường gặp
+## 9. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Repository không tìm thấy entity vừa lưu | Giá trị ID truyền vào khác giá trị của entity hoặc khác keyspace | Kiểm tra ID thực tế và `@KeySpace` của entity. |
-| Lỗi kiểu khi gọi repository | Kiểu ID generic không khớp kiểu thuộc tính `@Id` | Đồng bộ kiểu trong entity và `CrudRepository<T, ID>`. |
-| Nhiều entity ghi đè cùng vị trí | ID bị trùng trong một keyspace | Cải thiện cơ chế cấp ID và kiểm tra tính duy nhất. |
-| ID vẫn rỗng sau khi lưu | Ứng dụng chưa cấp giá trị và không có generator được cấu hình | Gán ID trước khi gọi `save()` hoặc cấu hình cơ chế sinh ID rõ ràng. |
-| Entity xuất hiện dưới key mới sau khi đổi ID | ID bị thay đổi sau lần lưu trước | Giữ ID bất biến hoặc thực hiện quy trình chuyển ID có kiểm soát. |
-| Annotation không được nhận diện như mong đợi | Import nhầm `jakarta.persistence.Id` hoặc `javax.persistence.Id` | Dùng `org.springframework.data.annotation.Id` cho Spring Data KeyValue. |
+| Repository cannot find a newly saved entity | Passed ID differs from the entity's value or targets a different keyspace | Check the actual ID and `@KeySpace` of the entity. |
+| Type error when calling the repository | Generic ID type does not match the `@Id` property type | Align the types in the entity and `CrudRepository<T, ID>`. |
+| Multiple entities overwrite the same slot | Duplicate IDs within one keyspace | Improve the ID assignment mechanism and enforce uniqueness checks. |
+| ID remains null/empty after saving | Application did not assign a value and no generator is configured | Assign the ID before calling `save()` or configure an explicit ID generation mechanism. |
+| Entity appears under a new key after changing ID | The ID was mutated after a previous save | Keep the ID immutable or perform a controlled ID migration workflow. |
+| Annotation is not recognized as expected | Wrongly imported `jakarta.persistence.Id` or `javax.persistence.Id` | Use `org.springframework.data.annotation.Id` for Spring Data KeyValue. |
 
-Khi debug, hãy kiểm tra ba điểm theo thứ tự: annotation import có đúng không, thuộc tính được đánh dấu có giá trị gì, và kiểu ID của repository có khớp không. Sau đó mới kiểm tra keyspace và cấu hình adapter.
+When debugging, check three points in order: whether the annotation import is correct, what value the annotated property holds, and whether the repository ID type matches. Only then check the keyspace and adapter configuration.
 
-## 10. Checklist thiết kế ID
+## 10. ID Design Checklist
 
-- Đánh dấu thuộc tính định danh bằng `org.springframework.data.annotation.Id`.
-- Khai báo `@KeySpace` phù hợp để phân vùng entity.
-- Chọn kiểu ID và dùng cùng kiểu trong `CrudRepository<Entity, ID>`.
-- Cấp một giá trị ID hợp lệ trước khi lưu nếu không có generator riêng.
-- Bảo đảm ID duy nhất trong keyspace và ổn định trong vòng đời entity.
-- Tránh dùng thuộc tính nghiệp vụ có thể thay đổi làm ID kỹ thuật.
-- Không nhầm `@Id` của Spring Data với annotation ID của JPA.
-- Kiểm tra hành vi của adapter/backend khi có ID trùng hoặc khi cập nhật entity.
+- Annotate the identifier property with `org.springframework.data.annotation.Id`.
+- Declare an appropriate `@KeySpace` to partition entities.
+- Choose an ID type and use the same type in `CrudRepository<Entity, ID>`.
+- Assign a valid ID value before saving if no dedicated generator exists.
+- Ensure the ID is unique within the keyspace and stable over the entity's lifecycle.
+- Avoid using mutable business properties as technical IDs.
+- Do not confuse Spring Data's `@Id` with JPA's ID annotations.
+- Verify adapter/backend behavior on duplicate IDs or entity updates.
 
-Khi Spring Data nhận diện đúng ID property, repository có thể định vị entity nhất quán theo keyspace và ID. Đây là nền tảng cho các thao tác đọc, kiểm tra tồn tại, cập nhật và xóa trong Spring Data KeyValue; còn cách cấp ID, xử lý xung đột và độ bền dữ liệu vẫn là quyết định của ứng dụng cùng backend.
+When Spring Data recognizes the ID property properly, the repository can locate entities consistently by keyspace and ID. This is the foundation for reading, existence checking, updating, and deleting in Spring Data KeyValue; meanwhile, ID assignment, conflict handling, and data durability remain decisions for the application and backend.

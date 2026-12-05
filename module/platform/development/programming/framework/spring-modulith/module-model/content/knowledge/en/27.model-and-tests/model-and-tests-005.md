@@ -1,24 +1,24 @@
-# Test module dùng API module khác
+# Testing Modules That Use Another Module's API
 
-## Vì sao cần kiểm thử qua API công khai?
+## Why test across public APIs?
 
-Trong modular monolith, một module có thể sử dụng chức năng của module khác thông qua API được công bố. Ví dụ, module orders cần tra cứu thông tin sản phẩm từ module catalog trước khi tính giá đơn hàng.
+In a modular monolith, one module can use another module's functionality through its exposed API. For example, the `orders` module needs to look up product information from the `catalog` module before calculating an order price.
 
-Một bài kiểm thử cho quan hệ này cần trả lời hai câu hỏi:
+A test for this relationship needs to answer two questions:
 
-- Module tiêu thụ có sử dụng API công khai đúng cách và xử lý kết quả đúng không?
-- Khi hai module được khởi tạo cùng nhau, Spring có thể tạo các bean cần thiết và luồng tích hợp có hoạt động không?
+- Does the consuming module call the public API properly and handle the returned result correctly?
+- When the two modules are bootstrapped together, can Spring create the required beans and does the integration flow work?
 
-Spring Modulith cung cấp @ApplicationModuleTest để khởi tạo một module trong phạm vi giới hạn. Bạn có thể chạy module độc lập, chạy cùng các module mà nó phụ thuộc trực tiếp hoặc chạy cùng toàn bộ cây phụ thuộc. Cách này giúp kiểm thử ranh giới module mà không phải khởi động mọi thành phần của ứng dụng cho mỗi bài test.
+Spring Modulith provides `@ApplicationModuleTest` to bootstrap a module within a restricted scope. You can run the module standalone, run it with its directly dependent modules, or run it with the entire dependency tree. This enables testing module boundaries without starting every component of the application for each test.
 
-## Ví dụ quan hệ giữa catalog và orders
+## Example relationship between `catalog` and `orders`
 
-Giả sử ứng dụng có hai module:
+Suppose the application has two modules:
 
-- **catalog** sở hữu dữ liệu sản phẩm và công bố API tra cứu sản phẩm.
-- **orders** sử dụng API đó để tính giá đơn hàng.
+- **catalog** owns product data and exposes a product lookup API.
+- **orders** uses that API to calculate order prices.
 
-Cấu trúc package:
+Package structure:
 
 ~~~text
 com.acme.shop
@@ -35,16 +35,16 @@ com.acme.shop
     └── package-info.java
 ~~~
 
-Package api là named interface của catalog. Module orders được phép sử dụng hợp đồng ở package đó, trong khi cách catalog lưu và truy xuất sản phẩm vẫn nằm trong package internal.
+The `api` package is a named interface of `catalog`. The `orders` module is permitted to use contracts in that package, while how `catalog` stores and retrieves products remains in the `internal` package.
 
-Khai báo named interface:
+Named interface declaration:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.catalog.api;
 ~~~
 
-API công khai:
+Public API:
 
 ~~~java
 package com.acme.shop.catalog.api;
@@ -56,7 +56,7 @@ public interface ProductCatalog {
 }
 ~~~
 
-Kiểu dữ liệu trả về cũng thuộc API công khai:
+The return type is also part of the public API:
 
 ~~~java
 package com.acme.shop.catalog.api;
@@ -69,7 +69,7 @@ public record ProductDetails(
 ) {}
 ~~~
 
-Module orders khai báo phụ thuộc vào named interface:
+The `orders` module declares a dependency on the named interface:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -78,11 +78,11 @@ Module orders khai báo phụ thuộc vào named interface:
 package com.acme.shop.orders;
 ~~~
 
-Khai báo này thể hiện rằng orders chỉ cần API của catalog. Nó không cần import repository, entity hoặc implementation trong catalog.internal.
+This declaration states that `orders` only needs `catalog`'s API. It does not need to import repositories, entities, or implementations inside `catalog.internal`.
 
-## Module tiêu thụ sử dụng API
+## Consuming module using the API
 
-Lớp nghiệp vụ trong orders inject ProductCatalog:
+A business class in `orders` injects `ProductCatalog`:
 
 ~~~java
 package com.acme.shop.orders;
@@ -115,7 +115,7 @@ public class OrderPricing {
 }
 ~~~
 
-Kiểu kết quả thuộc module orders:
+Result type belonging to the `orders` module:
 
 ~~~java
 package com.acme.shop.orders;
@@ -129,11 +129,11 @@ public record PriceQuote(
 ) {}
 ~~~
 
-Implementation thật của ProductCatalog có thể dùng repository và entity nội bộ. Module orders chỉ phụ thuộc vào interface và ProductDetails đã được công bố.
+The real implementation of `ProductCatalog` may use internal repositories and entities. The `orders` module depends only on the exposed interface and `ProductDetails`.
 
-## Khởi tạo test cùng module phụ thuộc trực tiếp
+## Bootstrapping tests with directly dependent modules
 
-Để kiểm thử luồng orders gọi implementation thật của catalog, đặt test trong package orders và dùng DIRECT_DEPENDENCIES:
+To test the flow where `orders` calls the real `catalog` implementation, place the test in the `orders` package and use `DIRECT_DEPENDENCIES`:
 
 ~~~java
 package com.acme.shop.orders;
@@ -153,8 +153,8 @@ class OrderPricingIntegrationTests {
 
     @Test
     void calculatesPriceUsingCatalogApi() {
-        // Chuẩn bị dữ liệu sản phẩm SKU-001 có đơn giá 20.00
-        // bằng fixture hoặc cơ chế tạo dữ liệu test của catalog.
+        // Prepare product SKU-001 with unit price 20.00
+        // using a fixture or catalog's test data setup mechanism.
 
         PriceQuote quote = pricing.quote("SKU-001", 2);
 
@@ -163,31 +163,31 @@ class OrderPricingIntegrationTests {
 }
 ~~~
 
-Test nằm trong package orders nên Spring Modulith xác định orders là module đang được kiểm thử. DIRECT_DEPENDENCIES yêu cầu khởi tạo orders cùng các module mà orders phụ thuộc trực tiếp, trong ví dụ này có catalog.
+The test resides in the `orders` package, so Spring Modulith identifies `orders` as the module under test. `DIRECT_DEPENDENCIES` requests bootstrapping `orders` together with the modules it directly depends on, which in this example includes `catalog`.
 
-Spring Modulith giới hạn component scan, auto-configuration và entity scan theo phạm vi module được chọn. Do đó, test có thể khởi động các bean thực của catalog để kiểm tra hợp đồng tích hợp, trong khi những module không liên quan không bị đưa vào context.
+Spring Modulith restricts component scanning, auto-configuration, and entity scanning to the selected module scope. Consequently, the test can start real `catalog` beans to verify the integration contract while unrelated modules are left out of the context.
 
-Ví dụ trên giả định test đã chuẩn bị dữ liệu SKU-001 trong kho dữ liệu test của catalog. Có thể dùng SQL fixture, builder dữ liệu test hoặc API hỗ trợ test của module sở hữu dữ liệu. Việc chuẩn bị dữ liệu cần tuân theo quyền sở hữu của catalog.
+The example above assumes the test has prepared `SKU-001` data in `catalog`'s test data store. You can use a SQL fixture, test data builder, or a test-support API provided by the owning module. Data setup should respect `catalog`'s ownership.
 
-## Chọn bootstrap mode phù hợp
+## Choosing the right bootstrap mode
 
-@ApplicationModuleTest hỗ trợ ba mode chính:
+`@ApplicationModuleTest` supports three main modes:
 
-| Mode | Phạm vi context | Khi nên dùng |
+| Mode | Context scope | When to use |
 |---|---|---|
-| STANDALONE | Chỉ module đang test | Kiểm thử logic module độc lập hoặc thay thế dependency bên ngoài bằng mock |
-| DIRECT_DEPENDENCIES | Module hiện tại và các module phụ thuộc trực tiếp | Kiểm thử tích hợp với API của module mà nó gọi trực tiếp |
-| ALL_DEPENDENCIES | Module hiện tại và toàn bộ cây phụ thuộc, gồm cả phụ thuộc gián tiếp | Kiểm thử khi luồng cần các module ở nhiều tầng phụ thuộc |
+| STANDALONE | Only the module under test | Test module logic in isolation or replace external dependencies with mocks |
+| DIRECT_DEPENDENCIES | Current module and directly dependent modules | Test integration with APIs of modules it calls directly |
+| ALL_DEPENDENCIES | Current module and entire dependency tree, including transitive dependencies | Test when a flow requires modules across multiple dependency layers |
 
-STANDALONE là giá trị mặc định. Nếu module đang test inject một bean thuộc module khác nhưng context chỉ khởi tạo module hiện tại, quá trình tạo Spring ApplicationContext có thể thất bại vì thiếu bean.
+`STANDALONE` is the default. If the module under test injects a bean from another module while the context only bootstraps the current module, `ApplicationContext` creation can fail due to a missing bean.
 
-Khi mục tiêu là xác nhận tích hợp thật với API module khác, DIRECT_DEPENDENCIES thường là lựa chọn phù hợp. Chỉ dùng ALL_DEPENDENCIES khi luồng thực sự cần các phụ thuộc gián tiếp; mở rộng context quá nhiều có thể khiến test chậm và khó xác định nguyên nhân lỗi.
+When the goal is to verify real integration with another module's API, `DIRECT_DEPENDENCIES` is usually the right choice. Use `ALL_DEPENDENCIES` only when the flow genuinely requires transitive dependencies; expanding the context too broadly can slow down tests and obscure failure causes.
 
-## Cô lập module bằng mock API bên ngoài
+## Isolating a module by mocking external APIs
 
-Không phải mọi bài test của orders đều cần chạy implementation thật của catalog. Khi muốn kiểm tra riêng quy tắc tính giá, có thể giữ STANDALONE và thay ProductCatalog bằng mock.
+Not every `orders` test needs to run the real `catalog` implementation. When you want to test pricing rules in isolation, you can keep `STANDALONE` and replace `ProductCatalog` with a mock.
 
-Với Spring Framework hỗ trợ @MockitoBean:
+With Spring Framework supporting `@MockitoBean`:
 
 ~~~java
 package com.acme.shop.orders;
@@ -227,37 +227,37 @@ class OrderPricingTests {
 }
 ~~~
 
-Trong bài test này, Spring tạo mock cho ProductCatalog và đưa mock vào ApplicationContext. Test xác nhận orders sử dụng kết quả từ API đúng cách. Implementation thật của catalog không được khởi tạo trong test này.
+In this test, Spring creates a mock for `ProductCatalog` and registers it in the `ApplicationContext`. The test verifies that `orders` consumes the API result correctly. The real `catalog` implementation is not started in this test.
 
-Mock không chứng minh catalog trả về dữ liệu đúng hoặc truy vấn persistence hoạt động. Những hành vi đó cần được kiểm thử trong module catalog. Khi cần xác nhận hai module phối hợp thật, bổ sung một bài test dùng DIRECT_DEPENDENCIES.
+A mock does not prove that `catalog` returns accurate data or that persistence queries work. Those behaviors must be tested inside the `catalog` module. When you need to confirm two modules collaborate for real, add a test using `DIRECT_DEPENDENCIES`.
 
-Với dự án dùng phiên bản Spring Boot cũ chưa có @MockitoBean, có thể cần dùng cơ chế mock bean tương ứng của phiên bản đó, chẳng hạn @MockBean.
+For projects on older Spring Boot versions without `@MockitoBean`, you may need that version's corresponding bean mocking mechanism, such as `@MockBean`.
 
-## API công khai cần được kiểm thử ở cả hai phía
+## Public APIs need testing on both sides
 
-Một API liên module có ít nhất hai trách nhiệm cần kiểm thử:
+A cross-module API has at least two responsibilities to test:
 
-**Module cung cấp API.** Test trong catalog xác nhận API trả về dữ liệu đúng, xử lý trường hợp không tìm thấy sản phẩm và giữ các quy tắc nghiệp vụ của catalog.
+**Provider module.** Tests in `catalog` verify that the API returns accurate data, handles missing products, and upholds `catalog`'s business rules.
 
-**Module sử dụng API.** Test trong orders xác nhận module gọi đúng API, xử lý kết quả và phản ứng đúng với lỗi hoặc dữ liệu biên mà API có thể trả về.
+**Consumer module.** Tests in `orders` verify that the module calls the right API, processes results, and reacts properly to errors or boundary values the API may return.
 
-Ví dụ, catalog nên có bài test riêng cho ProductCatalog. Orders không cần lặp lại toàn bộ test repository của catalog. Bài test tích hợp giữa hai module chỉ cần xác nhận luồng nghiệp vụ quan trọng qua hợp đồng công khai.
+For instance, `catalog` should have dedicated tests for `ProductCatalog`. `orders` does not need to repeat all repository tests for `catalog`. Integration tests between the two modules only need to confirm critical business flows through the public contract.
 
-Cách phân chia này giúp lỗi được định vị dễ hơn. Nếu test catalog thất bại, vấn đề nằm ở module cung cấp. Nếu test orders với mock thất bại, vấn đề có thể nằm ở cách consumer xử lý hợp đồng. Nếu test DIRECT_DEPENDENCIES thất bại trong khi hai test riêng đều qua, hãy kiểm tra cấu hình bean, wiring hoặc tương tác thực giữa các module.
+This separation makes failures easier to localize. If `catalog` tests fail, the bug is in the provider module. If `orders` tests with mocks fail, the issue likely lies in how the consumer handles the contract. If a `DIRECT_DEPENDENCIES` test fails while both isolated suites pass, inspect bean configuration, wiring, or real interaction between the modules.
 
-## Kiểm tra test không vượt qua ranh giới module
+## Ensuring tests do not cross module boundaries
 
-Test cũng cần tuân theo API công khai. Không import implementation hoặc repository nội bộ của catalog chỉ để chuẩn bị dữ liệu cho orders.
+Tests should also respect public APIs. Do not import `catalog`'s internal implementations or repositories merely to prepare data for `orders`.
 
-Một import như sau là dấu hiệu vi phạm ranh giới:
+An import like this indicates a boundary violation:
 
 ~~~java
 import com.acme.shop.catalog.internal.ProductRepository;
 ~~~
 
-Nếu orders cần dữ liệu test từ catalog, hãy dùng fixture hoặc test support được catalog công bố, hoặc chuẩn bị dữ liệu trong phần test thuộc catalog. Tránh mở package internal chỉ để test thuận tiện.
+If `orders` needs test data from `catalog`, use fixtures or test support exposed by `catalog`, or set up data within tests belonging to `catalog`. Avoid opening internal packages just for test convenience.
 
-@ApplicationModuleTest mặc định bật kiểm chứng cấu trúc module tự động qua thuộc tính verifyAutomatically. Ngoài ra, có thể duy trì một bài test kiến trúc riêng:
+`@ApplicationModuleTest` enables automatic module structure verification by default via `verifyAutomatically`. Additionally, you can maintain a separate architecture test:
 
 ~~~java
 package com.acme.shop;
@@ -274,39 +274,39 @@ class ModularityTests {
 }
 ~~~
 
-Bài test này kiểm tra các quy tắc cấu trúc và phụ thuộc module. Nó bổ sung cho test tích hợp, không thay thế việc kiểm tra hành vi nghiệp vụ.
+This test verifies structural rules and module dependencies. It complements integration tests rather than replacing business behavior verification.
 
-## Khi nào nên dùng module thật và khi nào nên dùng mock?
+## When to use real modules vs. mocks?
 
-| Mục tiêu | Cách khởi tạo | Điều được xác nhận |
+| Goal | Bootstrap approach | What is verified |
 |---|---|---|
-| Kiểm tra logic orders khi API trả về dữ liệu cụ thể | STANDALONE + @MockitoBean | Consumer xử lý hợp đồng đúng |
-| Kiểm tra orders phối hợp với catalog thật | DIRECT_DEPENDENCIES | Wiring và luồng tích hợp qua API |
-| Kiểm tra luồng phụ thuộc qua nhiều module | ALL_DEPENDENCIES | Hành vi tích hợp trong cây phụ thuộc |
-| Kiểm tra implementation catalog | Test đặt trong catalog | API và quy tắc nghiệp vụ của provider |
+| Verify `orders` logic when the API returns specific data | STANDALONE + @MockitoBean | Consumer handles the contract properly |
+| Verify `orders` collaborates with real `catalog` | DIRECT_DEPENDENCIES | Wiring and integration flow through the API |
+| Verify a dependency flow across multiple modules | ALL_DEPENDENCIES | Integration behavior across the dependency tree |
+| Verify `catalog` implementation | Tests placed in `catalog` | Provider's API and business rules |
 
-Nếu một module cần quá nhiều bean từ các module khác để khởi động, đó có thể là dấu hiệu liên kết chặt. Hãy xem xét thu hẹp API, gom trách nhiệm về đúng module sở hữu hoặc chuyển tương tác sang domain event nếu consumer chỉ cần phản ứng khi một sự kiện xảy ra.
+If a module needs too many beans from other modules just to start, that may signal tight coupling. Consider narrowing the API, moving responsibilities to the proper owning module, or switching interactions to domain events if the consumer only needs to react when something happens.
 
-Không nên chọn ALL_DEPENDENCIES như giải pháp mặc định cho mọi lỗi khởi tạo context. Trước tiên hãy xác định dependency nào là hợp đồng cần kiểm tra, dependency nào có thể mock và dependency nào cho thấy thiết kế module cần xem xét lại.
+Do not choose `ALL_DEPENDENCIES` as the default fix for every context startup failure. First identify which dependencies are contracts under test, which can be mocked, and which suggest the module design should be revisited.
 
-## Bài tập vận dụng
+## Practice exercise
 
-Module billing sử dụng API công khai của module customers để lấy thông tin khách hàng và tạo hóa đơn. Module customers có named interface customers::api.
+The `billing` module uses the public API of the `customers` module to fetch customer details and generate invoices. The `customers` module has a named interface `customers::api`.
 
-Hãy thiết kế các bài test cho billing:
+Design the tests for `billing`:
 
-1. Một bài test STANDALONE mock API khách hàng để kiểm tra cách billing tạo hóa đơn.
-2. Một bài test DIRECT_DEPENDENCIES dùng implementation thật của customers để xác nhận luồng tích hợp.
-3. Một bài test trong customers để kiểm tra API trả về thông tin đúng và xử lý khách hàng không tồn tại.
-4. Một bài kiểm chứng kiến trúc để bảo đảm billing chỉ phụ thuộc vào customers::api.
+1. A `STANDALONE` test mocking the customer API to verify how `billing` creates an invoice.
+2. A `DIRECT_DEPENDENCIES` test using the real `customers` implementation to verify the integration flow.
+3. A test in `customers` to verify the API returns accurate information and handles non-existent customers.
+4. An architecture verification test ensuring `billing` only depends on `customers::api`.
 
-Kết quả mong đợi: test của billing đặt trong package billing, chỉ import các kiểu công khai từ customers. Bài test dùng mock xác nhận hành vi riêng của billing; bài test dùng DIRECT_DEPENDENCIES xác nhận wiring và tích hợp thật. Test của customers kiểm tra implementation của API tại nơi sở hữu nó.
+Expected outcome: `billing` tests reside in the `billing` package and import only public types from `customers`. The mocked test confirms `billing`'s isolated behavior; the `DIRECT_DEPENDENCIES` test confirms wiring and real integration. `customers` tests verify the API implementation where it is owned.
 
-## Tiêu chí hoàn tất
+## Completion criteria
 
-Bạn đã nắm được chủ đề khi có thể đặt test trong đúng package module, chọn STANDALONE hoặc DIRECT_DEPENDENCIES theo mục tiêu, dùng @MockitoBean để cô lập API bên ngoài, kiểm thử luồng tích hợp qua API công khai và giữ test trong ranh giới module.
+You have mastered this topic when you can place tests in the proper module package, pick `STANDALONE` or `DIRECT_DEPENDENCIES` based on the goal, use `@MockitoBean` to isolate external APIs, test integration flows through public APIs, and keep tests within module boundaries.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [ApplicationModuleTest API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)

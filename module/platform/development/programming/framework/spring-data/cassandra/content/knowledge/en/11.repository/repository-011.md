@@ -1,55 +1,55 @@
-# Giới hạn của Repository và tiêu chí sử dụng Template
+# Limits of Repositories and Criteria for Using Template
 
-Spring Data Cassandra cung cấp hai cách phổ biến để truy cập Apache Cassandra: **Repository** và **`CassandraTemplate`**. Repository giúp viết các thao tác CRUD và truy vấn đã biết với ít mã, trong khi Template trao quyền kiểm soát trực tiếp hơn đối với cách xây dựng và thực thi truy vấn, lựa chọn điều kiện, giới hạn kết quả và tùy chọn ghi. Không có API nào tự khắc phục được bảng thiết kế sai partition key hoặc biến Cassandra thành cơ sở dữ liệu quan hệ có JOIN, giao dịch đa bảng và phân trang bằng offset tùy ý.
+Spring Data Cassandra provides two primary ways to access Apache Cassandra: **Repository** and **`CassandraTemplate`**. Repositories let you write CRUD operations and known queries with minimal code, whereas Template gives direct control over query construction and execution, criteria selection, result limits, and write options. Neither API can automatically fix a table with the wrong partition key or turn Cassandra into a relational database with JOINs, multi-table transactions, and arbitrary offset pagination.
 
-Bài học thuộc chương **Repository** của module **`SPRING_DATA_CASSANDRA`**. Mục tiêu của module là truy cập Cassandra bằng entity mapping, repository, `CassandraTemplate` và truy vấn CQL, đồng thời làm việc đúng với **mô hình dữ liệu phân tán**: thiết kế bảng theo truy vấn, partition key, consistency level, paging và kiểm soát hiệu năng.
+This lesson belongs to the **Repository** chapter of the **`SPRING_DATA_CASSANDRA`** module. The module aims to access Cassandra through entity mapping, repositories, `CassandraTemplate`, and CQL queries while working properly within the **distributed data model**: query-driven table design, partition keys, consistency levels, paging, and performance control.
 
-**Sau bài này, bạn sẽ biết:**
+**After this lesson, you will know:**
 
-1. Repository làm tốt những việc gì và giới hạn của derived query, `@Query`, CRUD.
-2. Khi nào chuyển sang `CassandraTemplate` và khi nào cần xuống Java Driver/`CqlSession`.
-3. Vì sao “chuyển API” không sửa được truy vấn thiếu partition key, hot partition hoặc quét quá nhiều dữ liệu.
-4. Cách xây dựng một repository và một template service trên cùng bảng CQL.
-5. Cách lựa chọn theo **độ rõ ràng của code, tính linh hoạt, yêu cầu CQL, paging, nhất quán và chi phí vận hành**.
+1. What repositories excel at and the limits of derived queries, `@Query`, and CRUD.
+2. When to switch to `CassandraTemplate` and when to drop down to the Java Driver / `CqlSession`.
+3. Why "switching APIs" cannot fix queries missing a partition key, hot partitions, or excessive data scans.
+4. How to build both a repository and a template service over the same CQL table.
+5. How to choose based on **code clarity, flexibility, CQL requirements, paging, consistency, and operational cost**.
 
-## 1. Bốn lớp trách nhiệm: schema, mapping, repository và template
+## 1. Four Layers of Responsibility: Schema, Mapping, Repository, and Template
 
 ```mermaid
 flowchart TD
-    A["Service nghiệp vụ"] --> B["CassandraRepository"]
+    A["Business service"] --> B["CassandraRepository"]
     A --> C["CassandraTemplate"]
-    A --> D["CqlSession / Java Driver khi cần CQL chuyên biệt"]
+    A --> D["CqlSession / Java Driver when specialized CQL is needed"]
     B --> E["Spring Data mapping + Cassandra infrastructure"]
     C --> E
     E --> F["CqlSession / Java Driver"]
     D --> F
-    F --> G["Apache Cassandra: partition, replica, consistency"]
-    H["Schema CQL + partition key"] --> G
+    F --> G["Apache Cassandra: partitions, replicas, consistency"]
+    H["CQL schema + partition key"] --> G
 ```
 
-Trong hình:
+In the diagram:
 
-- **Schema CQL** quyết định bảng, primary key, partition key, clustering order, kiểu cột và replication của keyspace. Nó xác định các truy vấn hiệu quả có thể thực hiện.
-- **Entity mapping** dùng `@Table`, `@PrimaryKey`/`@PrimaryKeyClass` và `@Column` để liên kết Java object với bảng, cột và khóa trong CQL.
-- **Repository** cung cấp giao diện kiểu dữ liệu, các phương thức CRUD, query method và `@Query` cho những đường truy vấn đã biết.
-- **`CassandraTemplate`** là API thao tác dữ liệu ở mức thấp hơn repository, có thể xây query bằng `Query`/`Criteria`, dùng thông tin entity mapping và chỉ định tùy chọn cho thao tác.
-- **`CqlSession`** là Java Driver API trực tiếp. Khi chức năng đặc biệt chưa được abstraction phía trên biểu diễn đầy đủ, đây là điểm đi xuống để viết CQL và kiểm soát statement/driver.
+- **CQL schema** defines tables, primary keys, partition keys, clustering order, column types, and keyspace replication. It determines which queries can run efficiently.
+- **Entity mapping** uses `@Table`, `@PrimaryKey`/`@PrimaryKeyClass`, and `@Column` to link Java objects to CQL tables, columns, and keys.
+- **Repository** provides a typed interface with CRUD operations, query methods, and `@Query` for well-known access paths.
+- **`CassandraTemplate`** is a data-access API below repositories that builds queries via `Query`/`Criteria`, leverages entity mapping metadata, and specifies per-operation options.
+- **`CqlSession`** is the direct Java Driver API. When specialized features are not fully expressed by higher-level abstractions, this is where you drop down to write CQL and control statements/driver behavior.
 
-**Repository và Template không phải hai hệ kết nối độc lập.** Trong ứng dụng Spring cấu hình đúng, cả hai đều dùng hạ tầng Spring Data Cassandra và `CqlSession` do application context quản lý. Không mở thêm một session cho mỗi repository hoặc mỗi request.
+**Repositories and Templates are not two independent connection systems.** In a properly configured Spring application, both share the Spring Data Cassandra infrastructure and the `CqlSession` managed by the application context. Never open a separate session per repository or per request.
 
-## 2. Repository mạnh ở đâu?
+## 2. Where Are Repositories Strong?
 
-Repository phù hợp khi nghiệp vụ dùng **những truy vấn ổn định, gắn chặt với một entity** và số lựa chọn truy vấn không quá biến động.
+Repositories fit well when business logic uses **stable queries tightly coupled to one entity** and query options do not vary wildly.
 
-| Nhu cầu | Lợi ích khi dùng Repository |
+| Need | Benefit of Using Repository |
 | --- | --- |
-| Tìm entity theo khóa đầy đủ | Có `findById`, `existsById` và phương thức CRUD quen thuộc |
-| Ghi hoặc xóa theo entity/key | `save`, `delete`, `deleteById` giúp code ngắn, type-safe |
-| Truy vấn cố định | Query method hoặc `@Query` thể hiện ý định ngay trên interface |
-| Service nghiệp vụ đơn giản | Dễ mock repository, dễ đọc luồng code, ít lặp boilerplate |
-| Cần nhất quán kiến trúc với hệ Spring Data | Dùng cùng entity mapping và quy tắc chuyển đổi |
+| Lookup entity by full key | Ready-made `findById`, `existsById`, and familiar CRUD methods |
+| Save or delete by entity/key | `save`, `delete`, `deleteById` keep code concise and type-safe |
+| Fixed queries | Query methods or `@Query` state intent directly on the interface |
+| Simple business services | Easy to mock repositories, readable flow, minimal boilerplate |
+| Architectural consistency with Spring Data | Reuses the same entity mapping and conversion rules |
 
-Ví dụ repository cơ bản:
+Basic repository example:
 
 ```java
 public interface CustomerProfileRepository
@@ -57,22 +57,22 @@ public interface CustomerProfileRepository
 }
 ```
 
-Trong ví dụ này, `CustomerProfile` phải có `@Table`, khóa `UUID` và mapping khớp với bảng CQL. Việc repository có sẵn `findById` là tiện ích lớn, nhưng thao tác ấy **chỉ thực sự có ý nghĩa** khi kiểu ID tương ứng khóa đầy đủ và đã được ánh xạ đúng.
+In this example, `CustomerProfile` must have `@Table`, a `UUID` key, and mapping matching the CQL table. Built-in `findById` is a great convenience, yet it is **only truly meaningful** when the ID type matches the full key and is mapped accurately.
 
-### Repository không có nghĩa “mọi tên phương thức đều là một truy vấn tốt”
+### A Repository Does Not Mean "Every Method Name Is a Good Query"
 
-Một method như `findByStatus(String status)` có thể trông hợp lý theo cách nghĩ SQL, nhưng với Cassandra, **nó chỉ hợp lệ/hiệu quả** nếu schema và cơ chế truy vấn hỗ trợ lọc theo `status`. Nếu `status` chỉ là cột thường còn partition key là `customer_id`, Repository không thể tự quét toàn cluster hiệu quả để tìm mọi khách theo trạng thái.
+A method like `findByStatus(String status)` might look reasonable from a SQL mindset, yet in Cassandra **it is only valid/efficient** if the schema and query design support filtering by `status`. If `status` is merely a regular column while the partition key is `customer_id`, a Repository cannot efficiently scan the entire cluster to find every customer with a given status.
 
-**Quy tắc:** bắt đầu từ câu hỏi “bảng CQL nào phục vụ query này?”, sau đó mới quyết định viết method repository hay template.
+**Rule:** start by asking "which CQL table serves this query?", then decide whether to write a repository method or use Template.
 
-## 3. Ví dụ xuyên suốt: danh sách booking theo khách và ngày
+## 3. Running Example: Bookings by Customer and Day
 
-Giả sử ứng dụng đặt chỗ cần hai loại thao tác:
+Suppose a booking application needs two kinds of operations:
 
-1. Xem **50 booking mới nhất** của một khách trong một ngày.
-2. Với màn hình vận hành, chọn **giới hạn linh hoạt** và có thể lọc khoảng thời gian **bên trong cùng partition**.
+1. View the **50 newest bookings** for a customer on a given day.
+2. On an operations screen, pick a **flexible limit** and optionally filter a time range **within the same partition**.
 
-Ta thiết kế bảng theo truy vấn:
+We design the table around the query:
 
 ```sql
 CREATE TABLE IF NOT EXISTS bookings_by_customer_day (
@@ -86,14 +86,14 @@ CREATE TABLE IF NOT EXISTS bookings_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, booking_id ASC);
 ```
 
-| Thành phần khóa | Vai trò |
+| Key Component | Role |
 | --- | --- |
-| `customer_id` | Phần 1 của partition key |
-| `booking_day` | Phần 2 của partition key |
-| `created_at` | Clustering column, sắp xếp giảm dần trong partition |
-| `booking_id` | Clustering column để phân biệt các booking cùng timestamp |
+| `customer_id` | Part 1 of the partition key |
+| `booking_day` | Part 2 of the partition key |
+| `created_at` | Clustering column, descending order within partition |
+| `booking_id` | Clustering column distinguishing bookings with the same timestamp |
 
-Truy vấn phù hợp:
+Appropriate query:
 
 ```sql
 SELECT customer_id, booking_day, created_at,
@@ -104,11 +104,11 @@ WHERE customer_id = 8c24c965-4762-4c1f-bdcf-05e0c5e5d2ae
 LIMIT 50;
 ```
 
-Cassandra tìm đúng partition và duyệt các hàng theo clustering order. Không phải chạy quét toàn bảng. Dùng cùng dữ liệu, một truy vấn chỉ có `WHERE status = 'CONFIRMED'` **không được đảm bảo hoạt động** chỉ vì ta có repository hoặc template.
+Cassandra locates the exact partition and reads rows in clustering order without a full-table scan. Over the exact same data, a query with only `WHERE status = 'CONFIRMED'` is **not guaranteed to work** just because we use a repository or template.
 
-## 4. Entity mapping chuẩn bị cho cả Repository lẫn Template
+## 4. Preparing Entity Mapping for Both Repository and Template
 
-Khóa tổng hợp nên được mô tả tường minh trong Spring Data Cassandra:
+Composite keys should be explicitly modeled in Spring Data Cassandra:
 
 ```java
 import java.io.Serializable;
@@ -142,7 +142,7 @@ public class BookingKey implements Serializable {
             ordering = Ordering.ASCENDING)
     private UUID bookingId;
 
-    // Bổ sung constructor, getter/setter, equals và hashCode.
+    // Add constructors, getters/setters, equals, and hashCode.
 }
 ```
 
@@ -165,17 +165,17 @@ public class BookingByCustomerDay {
     @Column("total_amount_cents")
     private Long totalAmountCents;
 
-    // Bổ sung constructor và getter/setter.
+    // Add constructors and getters/setters.
 }
 ```
 
-Đây là **đoạn mã mapping minh họa**, không phải hai lớp Java hoàn chỉnh: cần bổ sung các hàm, `equals`/`hashCode` phù hợp cho `BookingKey` và cấu hình entity scanning. Schema CQL và annotation phải thống nhất về **tên cột, thứ tự khóa, partition/clustering type và clustering order**.
+This is an **illustrative mapping snippet**, not two complete Java classes: add appropriate methods, `equals`/`hashCode` on `BookingKey`, and entity scanning setup. The CQL schema and annotations must agree on **column names, key ordering, partition/clustering types, and clustering order**.
 
-**Điểm cốt lõi:** cùng một entity được cả repository và template sử dụng. Chuyển API từ repository sang template **không đổi partition key**, không đổi cách replica giữ dữ liệu và cũng không thay schema.
+**Core takeaway:** the exact same entity is shared by both Repository and Template. Switching the API from Repository to Template **does not change the partition key**, does not alter how replicas store data, and does not change the schema.
 
-## 5. Repository cho truy vấn cố định: rõ ràng và ít mã
+## 5. Repositories for Fixed Queries: Clear and Concise
 
-Một đường truy vấn cố định có thể khai báo bằng `@Query`:
+A fixed query path can be declared with `@Query`:
 
 ```java
 import java.time.LocalDate;
@@ -199,53 +199,53 @@ public interface BookingRepository
 }
 ```
 
-Đây là **query cố định**:
+This is a **fixed query**:
 
-- Method `latestFifty` diễn đạt ý định và contract của ứng dụng.
-- CQL chỉ đọc một partition vì có đủ `customer_id` và `booking_day`.
-- `LIMIT 50` giới hạn số hàng có thể trả về trong truy vấn này.
-- Phần ánh xạ kết quả sang `BookingByCustomerDay` do Spring Data đảm nhiệm.
+- `latestFifty` clearly expresses application intent and contract.
+- CQL reads only a single partition since both `customer_id` and `booking_day` are provided.
+- `LIMIT 50` caps the rows returned by this query.
+- Spring Data handles mapping results into `BookingByCustomerDay`.
 
-Khi nghiệp vụ luôn cần “50 booking mới nhất trong ngày”, repository là lựa chọn rõ ràng. Không có lý do chuyển sang template chỉ để viết lại đúng câu CQL ấy bằng nhiều dòng Java.
+When business logic always needs "the 50 newest bookings for the day", a repository is the cleanest choice. There is no reason to switch to Template merely to rewrite the exact same CQL across more lines of Java.
 
-### Có thể dùng derived query thay @Query không?
+### Can You Use Derived Queries Instead of @Query?
 
-Spring Data hỗ trợ query methods được suy ra từ tên phương thức đối với những hình dạng truy vấn phù hợp. Tuy nhiên với **khóa tổng hợp**, các property lồng nhau (`key.customerId`, `key.bookingDay`) và quy tắc Cassandra về điều kiện khóa, method name dài có thể làm việc đọc/kiểm tra CQL khó hơn.
+Spring Data supports query methods derived from method names for supported query shapes. However, with **composite keys**, nested properties (`key.customerId`, `key.bookingDay`), and Cassandra's key-condition rules, long method names can make reading and auditing the CQL harder.
 
-Với đường truy vấn quan trọng, `@Query` tường minh thường giúp reviewer thấy rõ **đủ partition key hay chưa**, có `LIMIT` và giới hạn nào. Nếu dùng derived query, phải kiểm thử câu CQL thực tế và chỉ dựa vào những query shapes Cassandra hỗ trợ; **không coi việc Spring phân tích được tên method là bằng chứng truy vấn hiệu quả**.
+For critical read paths, explicit `@Query` usually helps reviewers verify immediately **whether the full partition key is present**, whether `LIMIT` exists, and what bounds apply. If using derived queries, test the actual generated CQL and rely strictly on Cassandra-supported query shapes; **never treat Spring's ability to parse a method name as proof of an efficient query**.
 
-## 6. Giới hạn thứ nhất: Repository không thay thế mô hình dữ liệu Cassandra
+## 6. First Limit: Repositories Do Not Replace Cassandra Data Modeling
 
-**Repository là abstraction của code, không phải một query planner có thể bỏ qua luật partition key.**
+**A repository is a code abstraction, not a query planner that can bypass partition key rules.**
 
-Giả sử sản phẩm yêu cầu “lấy mọi booking có `status = 'CONFIRMED'` của tất cả khách trong tháng này”. Bảng `bookings_by_customer_day` không có partition key theo `status` hoặc tháng; câu truy vấn dưới đây không phải đường đọc được thiết kế cho bảng:
+Suppose Product asks to "fetch every booking with `status = 'CONFIRMED'` across all customers this month". `bookings_by_customer_day` is not partitioned by `status` or month; the query below is not an access path designed for this table:
 
 ```sql
--- Không phải truy vấn được tối ưu cho schema ví dụ:
+-- Not an optimized query for the example schema:
 SELECT * FROM bookings_by_customer_day
 WHERE status = 'CONFIRMED';
 ```
 
-Viết repository method tên `findByStatus`, viết `@Query` hay dùng `CassandraTemplate` đều **không khiến câu truy vấn này tự hiệu quả**. Cassandra có thể từ chối yêu cầu thiếu khóa hoặc đòi hỏi cơ chế index/filtering phù hợp; việc ép `ALLOW FILTERING` có thể dẫn đến quét nhiều dữ liệu khó dự báo.
+Writing a repository method named `findByStatus`, using `@Query`, or using `CassandraTemplate` **does not make this query efficient**. Cassandra may reject the key-less request or require suitable indexing/filtering; forcing `ALLOW FILTERING` can trigger unpredictable broad scans.
 
-Nếu đây là query quan trọng, cần cân nhắc:
+If this query is important, evaluate:
 
-1. Bảng riêng theo query, ví dụ `bookings_by_status_day` với partition key/bucket phù hợp và quy trình đồng bộ.
-2. Secondary index/SAI khi phiên bản Cassandra và workload cho phép, sau khi đánh giá khả năng lọc, cardinality và chi phí vận hành.
-3. Hệ thống tìm kiếm/analytics riêng nếu yêu cầu tìm kiếm/phân tích linh hoạt xuyên nhiều partition.
+1. A dedicated query-driven table, such as `bookings_by_status_day` with an appropriate partition key/bucket and sync process.
+2. Secondary indexes / SAI when your Cassandra version and workload permit, after assessing selectivity, cardinality, and operational cost.
+3. A separate search/analytics engine when flexible cross-partition search or analytics are needed.
 
-**Lựa chọn repository hay template đến sau khi thiết kế đường truy vấn**, không trước.
+**Choosing Repository vs. Template comes after designing the access path**, never before.
 
-## 7. Giới hạn thứ hai: dynamic query làm Repository dài và khó bảo trì
+## 7. Second Limit: Dynamic Queries Make Repositories Bloated and Hard to Maintain
 
-Một màn hình vận hành có các tham số tùy chọn:
+An operations screen has optional parameters:
 
-- `customerId` và `bookingDay`: bắt buộc.
-- `before`: tùy chọn, chỉ lấy booking trước một mốc timestamp.
-- `limit`: giới hạn số hàng trả về, được kiểm soát trong khoảng an toàn.
-- `status`: chỉ dùng để hiển thị hoặc lọc sau khi đã chọn chiến lược dữ liệu phù hợp, không tự thêm vào `WHERE` nếu không có đường truy vấn hỗ trợ.
+- `customerId` and `bookingDay`: required.
+- `before`: optional, fetch only bookings before a given timestamp.
+- `limit`: caps returned rows, clamped within a safe range.
+- `status`: used for display or post-filtering once a suitable data strategy is chosen—never appended to `WHERE` without a supporting access path.
 
-Nếu tạo nhiều repository method cho mọi tổ hợp:
+If you create separate repository methods for every combination:
 
 ```text
 findByCustomerAndDay(...)
@@ -256,9 +256,9 @@ findByCustomerAndDayAndStatus(...)
 ...
 ```
 
-thì interface trở nên phức tạp và có thể che giấu những tổ hợp **CQL không hợp lệ**. Đây là lúc `CassandraTemplate` với `Query`/`Criteria` được cân nhắc: phần logic xây câu lệnh theo input nằm trong một service/DAO có thể kiểm thử.
+the interface grows unwieldy and can hide combinations that yield **invalid CQL**. This is where `CassandraTemplate` with `Query`/`Criteria` shines: query-building logic based on inputs stays encapsulated in a testable service/DAO.
 
-### Ví dụ Template: giới hạn và điều kiện clustering linh hoạt
+### Template Example: Flexible Clustering Criteria and Limits
 
 ```java
 import java.time.Instant;
@@ -300,37 +300,37 @@ public class BookingLookup {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Hai điều kiện `customer_id` và `booking_day` **luôn hiện diện**, định vị một partition.
-- `before` áp dụng lên clustering column `created_at` **bên trong partition đó**, phù hợp cách sắp xếp đã thiết kế.
-- `limit` được giới hạn ở mức tối đa 100 theo **chính sách ví dụ**; mức thực tế phải dựa trên payload và SLA.
-- Template dùng mapping của `BookingByCustomerDay` để xác định bảng và chuyển `Row` sang entity.
-- Dữ liệu vẫn được trả theo clustering order của bảng khi query không yêu cầu cách sắp xếp khác.
+- Both `customer_id` and `booking_day` predicates are **always present**, pinpointing a single partition.
+- `before` filters on the clustering column `created_at` **within that partition**, matching the designed sort order.
+- `limit` is capped at 100 under an **illustrative policy**; production caps should align with payload size and SLAs.
+- Template uses `BookingByCustomerDay`'s mapping to resolve the table and convert `Row`s into entities.
+- Data is still returned in the table's clustering order when the query does not request another valid ordering.
 
-Đoạn mã minh họa xây `Query` động với API Spring Data Cassandra phổ biến. Khi áp dụng cần đối chiếu phiên bản Spring Data đang sử dụng và viết integration test trên schema thật. **Dynamic query không có nghĩa được tự do thêm mọi `Criteria`**: các điều kiện vẫn phải tuân thủ CQL, partition key, clustering restrictions và cách index của Cassandra.
+This snippet demonstrates building a dynamic `Query` using common Spring Data Cassandra APIs. Verify against your Spring Data version and write integration tests on a real schema. **Dynamic querying does not mean adding arbitrary `Criteria` freely**: predicates must still obey CQL rules, partition keys, clustering restrictions, and Cassandra indexing limits.
 
-### Khi Template không cải thiện điều gì?
+### When Does Template Improve Nothing?
 
-Nếu API chỉ thực thi một truy vấn cố định đã khai báo rõ trong repository, dùng template có thể khiến code dài hơn, phân tán logic CQL ra service và tăng gánh nặng kiểm thử mà không tạo lợi ích đo được.
+If an API executes a single fixed query already clearly declared on a repository, switching to Template only lengthens code, scatters CQL logic into services, and adds testing overhead with no measurable gain.
 
-**Dùng Template khi sự linh hoạt có giá trị thực**, không phải vì “template luôn nhanh hơn repository”.
+**Use Template when flexibility provides real value**, not out of a belief that "Template is always faster than Repository".
 
-## 8. Giới hạn thứ ba: CRUD tiện lợi không đồng nghĩa transaction quan hệ
+## 8. Third Limit: Convenient CRUD Does Not Mean Relational Transactions
 
-Repository cung cấp `save`, `deleteById`, `findById`, nhưng Cassandra có những ngữ nghĩa khác cơ sở dữ liệu quan hệ:
+Repositories provide `save`, `deleteById`, and `findById`, yet Cassandra has different semantics from relational databases:
 
-| Thao tác qua Repository | Cần hiểu đúng ở Cassandra |
+| Repository Operation | Accurate Understanding in Cassandra |
 | --- | --- |
-| `save(entity)` | Thường biểu diễn upsert theo khóa; không mặc định đảm bảo “chỉ insert nếu chưa có” |
-| `deleteById(id)` | Tạo mutation xóa/tombstone; không xóa vật lý ngay khỏi SSTable |
-| `findById(id)` | Đọc theo khóa và consistency level của thao tác; không bảo đảm mọi replica đã đồng bộ tức thì |
-| `saveAll(entities)` | Không phải giao dịch ACID đa partition tự động |
-| `count()` hoặc `findAll()` trên bảng lớn | Có thể phải xử lý lượng dữ liệu rất lớn; không xem là thao tác nhẹ |
+| `save(entity)` | Typically expresses a key-based upsert; does not guarantee "insert only if absent" by default |
+| `deleteById(id)` | Creates a delete/tombstone mutation; does not physically purge from SSTables immediately |
+| `findById(id)` | Reads by key and operation consistency level; does not guarantee all replicas synced instantaneously |
+| `saveAll(entities)` | Not an automatic multi-partition ACID transaction |
+| `count()` or `findAll()` on large tables | May have to process vast amounts of data; never treat as lightweight operations |
 
-**Đừng suy diễn từ tên API của Spring Data rằng Cassandra cung cấp cùng hành vi locking, JOIN, foreign key hoặc transaction như một RDBMS.**
+**Do not infer from Spring Data API names that Cassandra provides RDBMS-style locking, JOINs, foreign keys, or transactions.**
 
-Ví dụ yêu cầu “đặt chỗ chỉ khi chưa có booking cùng ID” cần đánh giá conditional write/LWT với `IF NOT EXISTS`:
+For example, "create a booking only if no booking with that ID exists" requires evaluating conditional writes/LWT with `IF NOT EXISTS`:
 
 ```sql
 INSERT INTO bookings_by_customer_day (
@@ -346,54 +346,54 @@ INSERT INTO bookings_by_customer_day (
 ) IF NOT EXISTS;
 ```
 
-Câu lệnh LWT có chi phí nhất quán/đồng thuận và cần kiểm tra kết quả `[applied]`. Không mặc định `repository.save(...)` sẽ thực hiện `IF NOT EXISTS` hay trả về một kết quả conditional write tương đương.
+LWT statements carry consistency/consensus cost and require inspecting `[applied]`. Never assume `repository.save(...)` executes `IF NOT EXISTS` or returns an equivalent conditional write result.
 
-Đối với những thao tác CQL đặc thù, `CassandraTemplate`, custom repository implementation hoặc `CqlSession` có thể diễn đạt rõ hơn; chọn cấp API dựa trên **semantics cần kiểm soát** và mức hỗ trợ thực tế của phiên bản Spring Data.
+For specialized CQL operations, `CassandraTemplate`, custom repository implementations, or `CqlSession` can express intent more clearly; choose the API level based on the **semantics you must control** and actual support in your Spring Data version.
 
-## 9. Giới hạn thứ tư: giới hạn kết quả và paging không giống OFFSET
+## 9. Fourth Limit: Result Bounds and Paging Are Not OFFSET
 
-Cassandra không hỗ trợ phân trang offset lớn theo cách SQL quan hệ thông thường. Với nhiều hàng, Driver sử dụng **paging state** để tiếp tục đọc trang tiếp theo.
+Cassandra does not support large offset pagination like relational SQL. Across many rows, the Driver uses **paging state** to fetch subsequent pages.
 
-### LIMIT và page size có ý nghĩa khác nhau
+### LIMIT and Page Size Have Different Meanings
 
-| Cơ chế | Ý nghĩa |
+| Mechanism | Meaning |
 | --- | --- |
-| `LIMIT 50` trong CQL | Truy vấn chỉ trả về tối đa 50 hàng phù hợp |
-| `page size = 50` của driver | Một lần fetch trả về khoảng một trang dữ liệu; truy vấn có thể còn trang tiếp |
-| `paging state` | Trạng thái opaque do driver/Cassandra dùng để tiếp tục cùng đường truy vấn |
-| `OFFSET 50` theo tư duy SQL | Không phải mô hình paging tự nhiên cho Cassandra |
+| `LIMIT 50` in CQL | The query returns at most 50 matching rows total |
+| Driver `page size = 50` | One network fetch returns roughly one page of rows; more pages may remain |
+| `paging state` | Opaque token used by the driver/Cassandra to resume the same query path |
+| SQL-style `OFFSET 50` | Not a natural paging model for Cassandra |
 
-Với repository, Spring Data Cassandra hỗ trợ những hình thức paging như `Slice`/`Pageable` theo API và phiên bản, nhưng việc lấy trang tiếp vẫn cần xử lý **paging state** và đường truy vấn. Không nên xây API “đến trang thứ 10.000 ngay lập tức” bằng cách bỏ qua toàn bộ các trang trước.
+With repositories, Spring Data Cassandra supports paging constructs like `Slice`/`Pageable` depending on API and version, yet continuing to the next page still relies on **paging state** and the query path. Never build an API to "jump straight to page 10,000" by skipping all prior pages.
 
-Với `CassandraTemplate` hoặc Java Driver, bạn có thể kiểm soát cụ thể truy vấn, page size và cách lưu/tiếp tục paging state. Tuy nhiên Template **không xóa bỏ hạn chế paging của Cassandra**.
+With `CassandraTemplate` or the Java Driver, you gain fine-grained control over queries, page size, and storing/resuming paging state. Nevertheless, Template **does not remove Cassandra's paging constraints**.
 
-### Kịch bản đọc nhiều partition
+### Multi-Partition Read Scenarios
 
-Giả sử muốn “lấy 50 booking mới nhất trong 7 ngày”. Nếu bảng bucket theo `(customer_id, booking_day)`, ứng dụng phải đọc nhiều partition ngày rồi hợp nhất theo thời gian. Một paging state của **một truy vấn partition ngày** không tự biến thành cursor toàn cục của bảy ngày.
+Suppose you want "the 50 newest bookings over 7 days". If the table buckets by `(customer_id, booking_day)`, the application must read multiple daily partitions and merge them chronologically. A paging state from **one daily partition query** does not automatically turn into a global 7-day cursor.
 
-Việc này có thể được thực hiện trong một service dùng repository/template cho từng bucket, nhưng cần:
+You can implement this in a service using repositories or templates per bucket, provided you:
 
-1. Định nghĩa số bucket tối đa có thể đọc một lần.
-2. Kiểm soát concurrency và số CQL request tạo ra.
-3. Giữ trạng thái phân trang của từng bucket khi cần.
-4. Merge kết quả theo một thứ tự ổn định (`created_at` và khóa phân biệt).
-5. Giới hạn memory và tổng byte trả về.
+1. Cap the maximum number of buckets read in one request.
+2. Bound concurrency and the number of CQL requests issued.
+3. Track per-bucket pagination state when needed.
+4. Merge results in a deterministic order (`created_at` plus tie-breaker key).
+5. Bound memory and total bytes returned.
 
-**Tiêu chí lựa chọn API:** nếu mỗi màn hình chỉ đọc một partition với truy vấn cố định, repository đơn giản. Nếu phải điều phối nhiều query shapes/bucket và quản lý cursor, hãy cân nhắc một **query service/DAO** dùng template hoặc driver, không nhồi toàn bộ cơ chế phân trang vào tên repository method.
+**API selection criterion:** if each screen reads a single partition with a fixed query, a repository is simple. If you must coordinate multiple query shapes/buckets and manage cursors, consider a **query service/DAO** backed by Template or the driver rather than stuffing pagination mechanics into repository method names.
 
-## 10. Giới hạn thứ năm: tùy chọn CQL theo thao tác
+## 10. Fifth Limit: Per-Operation CQL Options
 
-Với Cassandra, nhiều thao tác cần tùy chọn khác nhau:
+In Cassandra, different operations often need different options:
 
-- **TTL** cho dữ liệu chỉ giữ trong một khoảng thời gian.
-- **Consistency level** phù hợp topology, replication factor và mục tiêu đọc/ghi.
-- **Write timestamp** khi hệ thống có lý do cụ thể để kiểm soát timestamp.
-- **Conditional statements**/LWT khi cần bảo đảm điều kiện cập nhật.
-- **Page size, execution profile, timeout** cho những luồng truy vấn có đặc điểm riêng.
+- **TTL** for data retained only for a bounded duration.
+- **Consistency level** aligned with topology, replication factor, and read/write targets.
+- **Write timestamp** when the system has a deliberate reason to control timestamps.
+- **Conditional statements**/LWT when conditional updates must be enforced.
+- **Page size, execution profiles, and timeouts** for query flows with distinct characteristics.
 
-Một phương thức CRUD tổng quát không phải lúc nào cũng phơi bày rõ tất cả các tùy chọn đó. Với template hoặc driver, bạn có thể chọn API có các **options theo thao tác**, nhưng phải kiểm tra khả năng hỗ trợ của phiên bản cụ thể.
+A generic CRUD method does not always expose all of those options cleanly. With Template or the driver, you can use APIs accepting **per-operation options**, while verifying support in your exact version.
 
-Ví dụ ghi một entity với TTL thông qua Template:
+Example writing an entity with TTL via Template:
 
 ```java
 import java.time.Duration;
@@ -406,17 +406,17 @@ InsertOptions options = InsertOptions.builder()
 cassandraTemplate.insert(booking, options);
 ```
 
-Đoạn mã minh họa API `CassandraTemplate.insert` với `InsertOptions` và giả định biến `booking` đã được tạo đúng mapping. TTL ảnh hưởng thời gian tồn tại logic của các giá trị được ghi; Cassandra vẫn cần tombstone/compaction để thu hồi vật lý khi hết hạn. Không dùng TTL như cách đảm bảo ổ đĩa sẽ giảm ngay khi hết thời gian.
+This snippet illustrates `CassandraTemplate.insert` with `InsertOptions` and assumes `booking` is already constructed with valid mapping. TTL governs the logical lifetime of written values; Cassandra still relies on tombstones/compaction to reclaim disk space once expired. Never treat TTL as a guarantee that disk usage drops the exact second expiration hits.
 
-### Không tự động nâng cấp consistency bằng cách đổi API
+### Switching APIs Does Not Upgrade Consistency Automatically
 
-Nếu ứng dụng đang dùng `LOCAL_QUORUM`, chuyển `repository.findById` sang `template.selectOne` không tự thay replication factor hoặc ràng buộc consistency. Phải xem cấu hình `CqlSession`/driver, execution profile và override trên statement. Chọn nhất quán dựa vào yêu cầu dữ liệu, không theo sở thích API.
+If an application uses `LOCAL_QUORUM`, switching `repository.findById` to `template.selectOne` does not alter replication factors or consistency guarantees. Check `CqlSession`/driver config, execution profiles, and statement overrides. Choose consistency based on data requirements, not API preference.
 
-## 11. Repository + @Query vẫn có giá trị khi cần CQL tường minh
+## 11. Repository + @Query Remains Valuable When Explicit CQL Is Needed
 
-Một quan niệm sai là “cứ cần viết CQL thì phải dùng Template”. Thực ra Repository có thể dùng `@Query` để thực thi **truy vấn tĩnh** với tham số.
+A common myth is "whenever you need CQL, you must use Template". In reality, Repositories can use `@Query` to run **static parameterized queries**.
 
-Hãy so:
+Compare:
 
 **Repository + `@Query`:**
 
@@ -444,37 +444,37 @@ List<BookingByCustomerDay> bookings =
         cassandraTemplate.select(query, BookingByCustomerDay.class);
 ```
 
-Hai cách có thể tạo đường truy vấn tương đương. Trong trường hợp thứ nhất, Repository **ngắn và tự mô tả hơn**. Trong trường hợp thứ hai, service có thể thêm điều kiện clustering hợp lệ, thay giới hạn hoặc tái sử dụng query builder theo input. Chọn theo nhu cầu thực và khả năng kiểm thử.
+Both produce equivalent query paths. In the first case, Repository is **shorter and more self-documenting**. In the second case, the service can append valid clustering conditions, vary limits, or reuse query builders based on inputs. Choose based on real requirements and testability.
 
-### Phân biệt ba cấp mở rộng
+### Distinguishing Four Levels of Extension
 
-| Cấp | Công cụ | Khi thích hợp |
+| Level | Tool | When Appropriate |
 | --- | --- | --- |
-| 1 | Repository CRUD / derived method | Truy vấn đơn giản, cố định, map với entity |
-| 2 | Repository + `@Query` | CQL cố định cần thể hiện tường minh, tham số hóa |
-| 3 | Custom Repository / service dùng `CassandraTemplate` | Xây điều kiện linh hoạt, thao tác options, gom logic truy vấn có kiểm soát |
-| 4 | `CqlSession` / driver API | Statement/CQL đặc biệt, driver-specific features hoặc quyền kiểm soát không được abstraction trên hỗ trợ đầy đủ |
+| 1 | Repository CRUD / derived methods | Simple, fixed, entity-mapped queries |
+| 2 | Repository + `@Query` | Fixed CQL that should be explicit and parameterized |
+| 3 | Custom Repository / service using `CassandraTemplate` | Dynamic conditions, per-operation options, controlled reusable query logic |
+| 4 | `CqlSession` / driver API | Special CQL/statements, driver-specific features, or fine control beyond higher abstractions |
 
-Không cần chọn **duy nhất một cấp** cho toàn bộ ứng dụng. Một dự án có thể dùng repository cho CRUD, template cho truy vấn động và driver trực tiếp cho vài thao tác cần khả năng chuyên biệt.
+You do not need to pick **one single level** for the entire application. A project can use Repositories for CRUD, Template for dynamic queries, and the direct driver for a few specialized operations.
 
-## 12. Tách custom repository implementation khỏi service nghiệp vụ
+## 12. Separating Custom Repository Implementations from Business Services
 
-Nếu tính năng động được nhiều service sử dụng, không nên copy cùng logic `Query`/`Criteria` vào mỗi service. Một cách tổ chức là tạo **custom repository fragment** hoặc query gateway:
+If dynamic querying is shared across multiple services, do not copy-paste identical `Query`/`Criteria` logic into every service. One clean organization is a **custom repository fragment** or query gateway:
 
 ```text
 BookingController
     |
-BookingService (quy tắc nghiệp vụ)
+BookingService (business rules)
     |
-    +-- BookingRepository (CRUD, truy vấn cố định)
+    +-- BookingRepository (CRUD, fixed queries)
     |
-    +-- BookingSearchGateway (truy vấn linh hoạt)
+    +-- BookingSearchGateway (flexible queries)
             |
             +-- CassandraTemplate
-            +-- Quy tắc partition key / limit / paging
+            +-- Partition key / limit / paging rules
 ```
 
-Một interface mô tả contract:
+Contract interface:
 
 ```java
 public interface BookingSearchGateway {
@@ -486,28 +486,28 @@ public interface BookingSearchGateway {
 }
 ```
 
-Implementation có thể dùng `CassandraTemplate` như trong mục 7. Nếu muốn tích hợp vào repository interface bằng **repository fragment**, cần tuân theo quy tắc đặt tên/đăng ký implementation của Spring Data tương ứng; không có chuyện viết một lớp cùng tên tùy ý là Spring tự tìm được trong mọi cấu hình.
+Its implementation can use `CassandraTemplate` as in Section 7. If you prefer integrating it into the repository interface via a **repository fragment**, follow Spring Data's naming and registration conventions; Spring will not magically locate an arbitrarily named class under every configuration.
 
-**Lợi ích của việc tách:**
+**Benefits of separation:**
 
-- Business service không chứa logic cấu trúc CQL.
-- Có một điểm kiểm tra đầy đủ partition key và giới hạn kết quả.
-- Test được query builder với những input đặc biệt và có/không có điều kiện tùy chọn.
-- Khi cần đổi từ template xuống driver, chỉ thay implementation của gateway.
+- Business services stay free of CQL construction logic.
+- You get a single enforcement point for full partition keys and result limits.
+- You can test query builders with edge inputs and optional conditions.
+- When dropping down from Template to the driver, only the gateway implementation changes.
 
-Tránh biến gateway thành một hàm `execute(String cql)` nhận CQL bất kỳ từ người dùng. Cần cố định các query shapes có chủ đích; **giá trị dữ liệu** được bind tham số, tên bảng/cột chỉ lấy từ danh sách được kiểm soát.
+Avoid turning a gateway into an `execute(String cql)` method accepting arbitrary user CQL. Keep intentional query shapes fixed; bind **data values** as parameters, and draw table/column names strictly from controlled allowlists.
 
-## 13. Khi Template vẫn chưa đủ: dùng CqlSession đúng mục đích
+## 13. When Template Still Falls Short: Using CqlSession Purposefully
 
-`CassandraTemplate` và entity mapping giúp giảm boilerplate, nhưng không phải mọi tính năng driver/CQL đều có abstraction tương đương ở mức cao. Ví dụ:
+`CassandraTemplate` and entity mapping cut boilerplate, yet not every driver/CQL feature has a high-level equivalent. Examples:
 
-- Cần kiểm soát `PreparedStatement` và `BoundStatement` ở mức chi tiết.
-- Cần làm việc trực tiếp với `AsyncResultSet`, paging state hoặc tùy chọn driver cụ thể.
-- Cần đọc `Row`, `UdtValue` hoặc `TupleValue` theo metadata đặc thù.
-- Cần đánh giá response của một CQL conditional statement/LWT bằng thông tin chi tiết mà phương thức abstraction hiện tại không trả về.
-- Có thao tác quản trị, schema hoặc CQL đặc thù không phù hợp với entity CRUD.
+- Fine-grained control over `PreparedStatement` and `BoundStatement`.
+- Working directly with `AsyncResultSet`, paging state, or specific driver options.
+- Reading `Row`, `UdtValue`, or `TupleValue` via specialized metadata.
+- Inspecting detailed responses of a conditional CQL/LWT statement that higher-level abstraction methods do not return.
+- Administrative, schema, or specialized CQL operations that do not fit entity CRUD.
 
-Ví dụ driver trực tiếp:
+Direct driver example:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -526,93 +526,93 @@ ResultSet result = session.execute(
         statement.bind(customerId, bookingDay));
 ```
 
-Khi dùng driver:
+When using the driver:
 
-1. **Dùng lại `CqlSession`** do Spring quản lý; không tạo/đóng session trong mỗi request.
-2. Chuẩn bị và dùng lại `PreparedStatement` cho những câu CQL lặp lại.
-3. Bind giá trị thay vì nối chuỗi dữ liệu đầu vào.
-4. Tự kiểm soát chuyển đổi `Row` sang DTO, lỗi request, paging và observability phù hợp.
-5. Không cho rằng driver là con đường nhanh hơn một cách mặc định; phải **benchmark cùng query shape, consistency, page size và dữ liệu**.
+1. **Reuse the `CqlSession`** managed by Spring; never create/close sessions per request.
+2. Prepare and reuse `PreparedStatement`s for repeated CQL.
+3. Bind values rather than concatenating input strings.
+4. Own `Row`-to-DTO conversion, request errors, paging, and proper observability.
+5. Never assume the driver is automatically faster; **benchmark with identical query shapes, consistency, page sizes, and data**.
 
-Nên đánh giá theo nguyên tắc **mức trừu tượng thấp nhất cần thiết**, không hạ xuống CQL thủ công chỉ vì muốn điều khiển một truy vấn vốn đã được repository diễn đạt rõ ràng.
+Follow the principle of the **lowest necessary abstraction**, rather than dropping to manual CQL just to run a query that a repository already expresses cleanly.
 
-## 14. Bảng quyết định: chọn Repository, Template hay Driver?
+## 14. Decision Matrix: Choosing Repository, Template, or Driver
 
-| Câu hỏi | Repository | CassandraTemplate | CqlSession / Driver |
+| Question | Repository | CassandraTemplate | CqlSession / Driver |
 | --- | --- | --- | --- |
-| CRUD theo ID đầy đủ | **Ưu tiên** | Dùng được, thường không cần thiết | Thường quá nhiều boilerplate |
-| Truy vấn cố định, dễ tham số hóa | **Ưu tiên**, nhất là với `@Query` | Hợp lý nếu cần tập trung query builder | Không cần nếu abstraction trên đủ |
-| Điều kiện clustering tùy chọn nhưng vẫn đúng partition key | Có thể phải nhiều method | **Phù hợp** | Cân nhắc nếu yêu cầu statement đặc thù |
-| TTL/options theo từng thao tác | Một số cơ chế, tùy API | **Phù hợp** với API options | Phù hợp cho quyền kiểm soát đầy đủ |
-| Kết quả projection/DTO | Có hỗ trợ theo query method/projection | Phù hợp với mapping/query mong muốn | Linh hoạt nhưng tự map |
-| Paging theo cơ chế Cassandra | Có API `Slice`/paging theo phiên bản | Có thể xây query và xử lý qua API hỗ trợ | **Kiểm soát trực tiếp** paging state |
-| Batch/LWT/CQL chuyên biệt | Có thể dùng `@Query` nếu contract phù hợp | Tùy tính năng/version | **Phù hợp** khi cần semantics/response đặc thù |
-| Truy vấn thiếu partition key | **Không sửa được** | **Không sửa được** | **Không sửa được** |
-| Quản lý topology/replica/consistency | Dựa trên driver/session | Dựa trên driver/session | Tùy chỉnh trực tiếp hơn nhưng vẫn theo Cassandra |
-| Khả năng test và bảo trì CRUD | Rất thuận tiện | Tốt nếu đặt sau gateway/DAO | Cần nhiều test về mapping và statement |
+| CRUD by full ID | **Preferred** | Usable, often unnecessary | Usually excessive boilerplate |
+| Fixed, easily parameterized queries | **Preferred**, especially with `@Query` | Reasonable if centralizing query builders | Unneeded if higher abstractions suffice |
+| Optional clustering predicates within valid partition key | May cause method explosion | **Well suited** | Consider if specialized statement options are needed |
+| Per-operation TTL/options | Some mechanisms, API-dependent | **Well suited** via options APIs | Best for full control |
+| Projection/DTO outputs | Supported via query methods/projections | Fits custom mapping/queries | Flexible, manual mapping |
+| Cassandra-native paging | `Slice`/paging APIs per version | Can build queries and handle via supported APIs | **Direct control** over paging state |
+| Specialized Batch/LWT/CQL | Possible via `@Query` if contract fits | Feature/version-dependent | **Well suited** for specialized semantics/responses |
+| Queries missing partition key | **Cannot fix** | **Cannot fix** | **Cannot fix** |
+| Topology/replica/consistency control | Relies on driver/session | Relies on driver/session | More direct tuning, still governed by Cassandra |
+| CRUD testability and maintainability | Very convenient | Good behind a gateway/DAO | Requires extensive mapping and statement tests |
 
-**Công thức ra quyết định:**
+**Decision formula:**
 
-- Chọn **Repository** nếu query shape ổn định, mapping đúng và thao tác có thể biểu đạt rõ bằng interface.
-- Chọn **Repository + `@Query`** nếu muốn CQL cố định, đọc được ngay trong repository.
-- Chọn **`CassandraTemplate`** nếu có động lực rõ như điều kiện linh hoạt, options per-operation hoặc một query gateway cần tái sử dụng.
-- Chọn **`CqlSession`** khi cần quyền điều khiển driver/CQL mà repository/template chưa diễn đạt đầy đủ và chấp nhận trách nhiệm mapping/paging/observability lớn hơn.
-- Nếu query cần quét rộng hoặc truy vấn theo khóa khác, **quay lại thiết kế bảng**, không chỉ chuyển API.
+- Choose **Repository** when the query shape is stable, mapping fits, and operations read cleanly on an interface.
+- Choose **Repository + `@Query`** when you want fixed, readable CQL directly on the repository.
+- Choose **`CassandraTemplate`** when you have clear drivers such as dynamic predicates, per-operation options, or a reusable query gateway.
+- Choose **`CqlSession`** when driver/CQL control exceeds what Repository/Template express and you accept greater mapping/paging/observability responsibility.
+- If a query requires wide scans or a different lookup key, **revisit the table design**, not just the Java API.
 
-## 15. Hiệu năng: chọn API nào không quan trọng bằng query shape
+## 15. Performance: API Choice Matters Less Than Query Shape
 
-Hãy hình dung API đọc 50 booking của một khách/ngày. Ba implementation có thể đều thực thi cùng CQL. Độ trễ thực tế thường chịu tác động lớn hơn từ:
+Consider an API reading 50 bookings for a customer/day. All three implementations can execute the exact same CQL. Actual latency is far more heavily shaped by:
 
-| Yếu tố | Vì sao quan trọng |
+| Factor | Why It Matters |
 | --- | --- |
-| Partition key | Có định vị được dữ liệu hay phải đọc nhiều partition? |
-| Kích thước/hotness của partition | Một partition lớn hoặc bị đọc/ghi liên tục gây tải trên tập replica |
-| Clustering order và `LIMIT` | Có đọc ít hàng cần thiết theo thứ tự phù hợp không? |
-| Tombstone/TTL | Có phải quét nhiều phiên bản/dấu xóa trước khi trả hàng sống không? |
-| Consistency level/RF | Cần bao nhiêu replica đáp ứng; network/replica health ra sao? |
-| Prepared statements và routing | Driver có xác định được routing key và tái sử dụng statement không? |
-| Page size/payload | Mỗi request tải bao nhiêu dữ liệu/bao nhiêu vòng network? |
-| Retry và concurrency | Tải có bị nhân lên khi cluster chậm hoặc node lỗi không? |
-| Mapping/conversion | Giải mã nhiều cột/UDT/tuple lớn có tiêu tốn CPU ứng dụng không? |
+| Partition key | Can it pinpoint one partition or must it read many? |
+| Partition size / hotness | A huge or heavily contended partition loads its replica set |
+| Clustering order and `LIMIT` | Does it read only the needed rows in the right order? |
+| Tombstones / TTL | Must it scan past many deleted versions/markers before returning live rows? |
+| Consistency level / RF | How many replicas must reply; how healthy are network and replicas? |
+| Prepared statements and routing | Can the driver resolve routing keys and reuse statements? |
+| Page size / payload | How much data and how many network round trips per request? |
+| Retries and concurrency | Does load amplify when the cluster slows or a node fails? |
+| Mapping / conversion | Does decoding large columns/UDTs/tuples burn application CPU? |
 
-Một benchmark công bằng phải **giữ nguyên CQL, kết quả, dữ liệu, RF, consistency, page size và tải đồng thời** khi so sánh repository và template. Đừng kết luận template nhanh hơn nếu vô tình bỏ một điều kiện, chọn ít cột hơn hoặc chạy trên dataset khác.
+A fair benchmark must **hold CQL, outputs, dataset, RF, consistency, page size, and concurrent load constant** when comparing Repository and Template. Never declare Template faster if you accidentally dropped a filter, projected fewer columns, or tested on a different dataset.
 
-Các chỉ số nên theo dõi: p50/p95/p99 phía client, throughput, timeout/retry, số hàng và bytes mỗi response, CPU/heap phía ứng dụng, CPU/I/O/compaction của node và các thống kê partition/tombstone liên quan. Đo riêng **thời gian truy vấn Cassandra** với **thời gian serialize response** ở tầng web để biết bottleneck thực.
+Metrics to watch: client p50/p95/p99 latency, throughput, timeouts/retries, rows and bytes per response, app CPU/heap, node CPU/I/O/compaction, and relevant partition/tombstone stats. Measure **Cassandra query time** separately from **web response serialization time** to pinpoint the real bottleneck.
 
-### Tránh “tối ưu” bằng findAll và count trên dữ liệu lớn
+### Avoid "Optimizing" with findAll and count on Large Data
 
-Trong mô hình Cassandra phân tán, `findAll()` hoặc `count()` trên bảng rất lớn có thể tiêu tốn nhiều tài nguyên và không phù hợp với request trực tuyến. Nếu cần thống kê tổng theo ngày/tenant, hãy cân nhắc bảng tổng hợp, luồng xử lý riêng hoặc kết quả precomputed phù hợp. Dù dùng repository hay template, phép quét toàn bảng vẫn là phép quét rộng.
+In Cassandra's distributed model, `findAll()` or `count()` on huge tables can burn immense resources and is unsuitable for online requests. If you need daily/tenant totals, consider summary tables, dedicated pipelines, or precomputed results. Whether using Repository or Template, a full-table scan remains a wide scan.
 
-## 16. Những ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-| Nhận định | Thực tế |
+| Claim | Reality |
 | --- | --- |
-| “Template nhanh hơn Repository trong mọi tình huống.” | Không. Nếu CQL và điều kiện giống nhau, không có lý do mặc định Template nhanh hơn đáng kể. |
-| “Repository không viết được CQL.” | Sai. Có thể dùng `@Query` cho câu CQL cố định. |
-| “Derived method theo cột bất kỳ sẽ tự tạo đường đọc tốt.” | Sai. Cassandra vẫn cần partition key/index/query shape phù hợp. |
-| “Thấy method `save` nghĩa là luôn insert-only.” | Sai. Semantics thường là upsert theo khóa; cần thao tác có điều kiện nếu muốn insert-if-absent. |
-| “Xóa xong là dữ liệu biến mất khỏi đĩa.” | Sai. Cassandra dùng tombstone và compaction. |
-| “`Pageable` cho phép nhảy offset ngẫu nhiên ở mọi trang.” | Không. Cassandra paging dựa vào paging state, có giới hạn khác SQL OFFSET. |
-| “Đổi từ Repository sang Template giúp join được bảng.” | Sai. API không thay đổi khả năng JOIN/data model của Cassandra. |
-| “Dùng nhiều CqlSession để phân tán một hot partition.” | Sai. Partition key quyết định token/replica; session mới không chia nhỏ partition. |
-| “`ALLOW FILTERING` là cách nhanh sửa method query thất bại.” | Sai. Nó có thể tạo quét rộng, tốn chi phí và không ổn định theo dữ liệu. |
-| “Tăng consistency level khiến read-modify-write thành giao dịch.” | Sai. Consistency và conditional update/LWT là hai cơ chế khác nhau. |
+| "Template is faster than Repository in all situations." | No. With identical CQL and options, there is no default reason Template would be substantially faster. |
+| "Repositories cannot write CQL." | False. `@Query` handles fixed CQL statements cleanly. |
+| "Derived methods on any column automatically create fast read paths." | False. Cassandra still requires matching partition keys, indexes, or query shapes. |
+| "Calling `save` always means insert-only." | False. Semantics are usually key-based upsert; conditional operations are needed for insert-if-absent. |
+| "Once deleted, data vanishes from disk immediately." | False. Cassandra uses tombstones and compaction. |
+| "`Pageable` lets you jump to random offsets on any page." | No. Cassandra paging relies on paging state, with constraints different from SQL OFFSET. |
+| "Switching from Repository to Template enables table joins." | False. The API does not alter Cassandra's JOIN capabilities or data model. |
+| "Use multiple CqlSessions to spread out a hot partition." | False. The partition key determines tokens/replicas; extra sessions do not split a partition. |
+| "`ALLOW FILTERING` is a quick fix for a failing query method." | False. It can trigger expensive, data-dependent wide scans. |
+| "Raising consistency level turns read-modify-write into a transaction." | False. Consistency levels and conditional updates/LWT are separate mechanisms. |
 
-## 17. Tình huống thực tế: chọn công cụ cho ba API
+## 17. Practical Scenario: Picking Tools for Three APIs
 
-### API A: xem một booking theo ID đầy đủ
+### API A: View One Booking by Full ID
 
-Ứng dụng có một bảng được thiết kế để tra cứu theo `booking_id` và entity với đúng khóa. Đây là thao tác CRUD kinh điển: **dùng Repository** với `findById`, trừ khi có yêu cầu driver-specific rõ ràng.
+The application has a table designed for lookup by `booking_id` and an entity with the matching key. This is classic CRUD: **use Repository** with `findById`, unless explicit driver-specific requirements exist.
 
-### API B: xem booking của một khách/ngày, tùy chọn mốc thời gian
+### API B: View a Customer/Day's Bookings with Optional Time Cutoff
 
-Bảng `bookings_by_customer_day` cho phép đọc theo `customer_id`, `booking_day` và range trên `created_at`. Nếu chỉ có một truy vấn cố định “50 bản ghi mới nhất”, **Repository + `@Query`** đủ rõ.
+`bookings_by_customer_day` supports reading by `customer_id`, `booking_day`, and ranges on `created_at`. If there is only one fixed query ("50 newest records"), **Repository + `@Query`** is plenty clear.
 
-Nếu API cho thay đổi `before`, `limit` và một số tùy chọn hợp lệ khác, có thể dùng **`CassandraTemplate` trong query gateway** để điều kiện hóa `Query`. Luôn giữ partition key bắt buộc và giới hạn số hàng.
+If the API allows varying `before`, `limit`, and other valid options, use **`CassandraTemplate` inside a query gateway** to build conditional `Query` objects. Always keep the mandatory partition key and row limits.
 
-### API C: cập nhật nếu trạng thái chưa thay đổi
+### API C: Update Only If Status Has Not Changed
 
-Đây là nghiệp vụ cần **semantics cạnh tranh ghi**, không chỉ CRUD. Có thể cân nhắc một conditional write/LWT:
+This business flow requires **write-concurrency semantics**, not plain CRUD. Evaluate a conditional write/LWT:
 
 ```sql
 UPDATE bookings_by_customer_day
@@ -624,119 +624,119 @@ WHERE customer_id = 8c24c965-4762-4c1f-bdcf-05e0c5e5d2ae
 IF status = 'CONFIRMED';
 ```
 
-Nếu repository/template đang dùng không biểu diễn đủ kết quả conditional update, dùng **custom implementation hoặc driver** để kiểm tra phản hồi `[applied]`. Tính đúng của nghiệp vụ quan trọng hơn việc giữ mọi thao tác trong một repository interface.
+If your Repository/Template does not adequately expose conditional update outcomes, use a **custom implementation or driver** to inspect `[applied]`. Business correctness matters more than forcing every operation into a single repository interface.
 
-### Kết luận từ ba API
+### Lesson from the Three APIs
 
-Không nên chọn API theo sở thích cá nhân rồi ép mọi thao tác phải phù hợp với nó. **Phân loại query shapes và semantics trước**, sau đó dùng mức abstraction đơn giản nhất còn diễn đạt đúng hành vi:
+Never pick an API out of personal preference and force every operation to fit it. **Classify query shapes and semantics first**, then choose the simplest abstraction that still expresses the behavior accurately:
 
-- CRUD theo ID đầy đủ → Repository.
-- Query cố định hợp lệ → Repository/`@Query`.
-- Truy vấn linh hoạt có giới hạn → Template qua gateway.
-- Conditional write hoặc driver-specific control → custom DAO/`CqlSession` khi cần.
+- CRUD by full ID → Repository.
+- Valid fixed query → Repository/`@Query`.
+- Flexible bounded query → Template via gateway.
+- Conditional writes or driver-specific control → custom DAO/`CqlSession` when needed.
 
-## 18. Checklist khi review một truy vấn Cassandra trong Spring
+## 18. Checklist When Reviewing a Cassandra Query in Spring
 
-Trước khi chọn Repository hay Template, hãy xác minh:
+Before choosing Repository or Template, verify:
 
-1. **Bảng CQL có được thiết kế theo câu truy vấn này không?** Đủ partition key chưa?
-2. Điều kiện trên clustering columns có tuân thứ tự và giới hạn của CQL không?
-3. Có dùng `ALLOW FILTERING`, `findAll` hoặc query chéo nhiều partition mà chưa định mức chi phí không?
-4. Kích thước partition, tốc độ đọc/ghi và tỷ lệ tombstone có thể tăng tới đâu?
-5. Kết quả cần **một trang** hay nhiều trang? Có yêu cầu paging state không?
-6. Câu lệnh phải có TTL, consistency level, write timestamp hoặc conditional semantics gì?
-7. Một method repository có thể mô tả rõ contract không, hay phải tạo nhiều tổ hợp method?
-8. Template có giúp tập trung logic/giới hạn truy vấn hay chỉ làm code dài thêm?
-9. Có thực sự cần xuống `CqlSession` để dùng driver API đặc thù không?
-10. Có integration test trên schema thực và dữ liệu đại diện không?
-11. Có thống kê latency/timeout/retry và đo ở peak load không?
-12. Nếu thêm một query shape mới, đã đánh giá nhu cầu **bảng theo truy vấn khác** chưa?
+1. **Was the CQL table designed for this query?** Is the full partition key present?
+2. Do predicates on clustering columns obey CQL ordering and restrictions?
+3. Does it use `ALLOW FILTERING`, `findAll`, or cross-partition queries without cost assessment?
+4. How large can partition size, read/write rate, and tombstone ratio grow?
+5. Does the result need **one page** or multiple pages? Is paging state required?
+6. Does the statement require specific TTL, consistency level, write timestamp, or conditional semantics?
+7. Can a single repository method describe the contract cleanly, or would it explode into method combinations?
+8. Does Template genuinely centralize query logic/bounds, or merely make code longer?
+9. Is dropping down to `CqlSession` truly necessary for specialized driver APIs?
+10. Are there integration tests against a real schema and representative data?
+11. Are latency/timeouts/retries tracked and benchmarked at peak load?
+12. If introducing a new query shape, have you evaluated creating **another query-driven table**?
 
-## 19. Bài thực hành so sánh Repository và Template
+## 19. Hands-On Exercise Comparing Repository and Template
 
-**Bước 1 — Chuẩn bị schema:** tạo bảng `bookings_by_customer_day` ở mục 3 trong keyspace thực hành và xác nhận schema đúng. Đừng chạy thử trên dữ liệu production.
+**Step 1 — Prepare the schema:** create `bookings_by_customer_day` from Section 3 in a practice keyspace and verify the schema. Never experiment on production data.
 
-**Bước 2 — Mapping:** tạo `BookingKey`, `BookingByCustomerDay` như mục 4, bổ sung constructor/getter/setter/`equals`/`hashCode`.
+**Step 2 — Mapping:** create `BookingKey` and `BookingByCustomerDay` from Section 4, adding constructors, getters/setters, `equals`, and `hashCode`.
 
-**Bước 3 — Repository:** chạy `latestFifty(customerId, day)` trong mục 5. Kiểm tra số hàng tối đa 50 và thứ tự `created_at` giảm dần theo bảng.
+**Step 3 — Repository:** run `latestFifty(customerId, day)` from Section 5. Verify a maximum of 50 rows and descending `created_at` order per the table.
 
-**Bước 4 — Template:** chạy `BookingLookup.list(customerId, day, null, 50)` và đối chiếu kết quả. Sau đó truyền `before` để lấy các hàng trước một thời điểm và `requestedLimit = 1000` để xác minh code đã giới hạn về 100.
+**Step 4 — Template:** run `BookingLookup.list(customerId, day, null, 50)` and compare results. Next, pass `before` to fetch rows prior to a timestamp and `requestedLimit = 1000` to verify the code caps it at 100.
 
-**Bước 5 — Quan sát:** bật các metric cần thiết ở tầng driver/app; đo p95/p99 và số bytes trả về khi cùng query shape. Không so sánh hiệu năng nếu một bên trả 50 hàng còn bên kia trả 500 hàng.
+**Step 5 — Observe:** enable relevant driver/app metrics; measure p95/p99 and response bytes for the exact same query shape. Never compare performance if one path returns 50 rows and the other returns 500.
 
-**Bước 6 — Thử lỗi query shape có kiểm soát:** trên môi trường thực hành, cố viết truy vấn chỉ theo `status` mà không có partition key. Quan sát kết quả lỗi/ràng buộc CQL; **không** chuyển sang `ALLOW FILTERING` hoặc quét bảng lớn chỉ để ép chạy.
+**Step 6 — Test a bad query shape safely:** in the practice environment, try writing a query filtering only by `status` without a partition key. Observe the CQL error/constraint; do **not** turn on `ALLOW FILTERING` or scan a huge table just to force it to run.
 
-**Bước 7 — Đưa ra quyết định:** xác định API nào giúp đọc/kiểm thử code tốt hơn khi truy vấn cố định và khi tùy chọn `before` thay đổi; ghi rõ việc **khác API không thay đổi phân phối dữ liệu**.
+**Step 7 — Decide:** evaluate which API produces cleaner, more testable code for the fixed query vs. the optional `before` filter; note explicitly that **changing APIs does not change data distribution**.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Một API chỉ cần `findById` với primary key hợp lệ. Có cần dùng Template để tối ưu hiệu năng không?
-
-<details>
-<summary>Gợi ý trả lời</summary>
-
-Thông thường không. Repository là abstraction phù hợp, ngắn và rõ. Chỉ chuyển nếu có yêu cầu cụ thể mà repository không đáp ứng, sau khi đo và kiểm tra query thực tế.
-</details>
-
-**Câu 2.** Repository có method `findByStatus`, nhưng bảng partition theo `customer_id`. Vì sao method có thể thất bại hoặc không hiệu quả?
+**Question 1.** An API only needs `findById` with a valid primary key. Do you need Template to optimize performance?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer Hint</summary>
 
-Vì Cassandra không tự hỗ trợ truy vấn theo một cột thường trên toàn cluster chỉ nhờ tên method. Cần thiết kế bảng/index theo đường truy vấn hoặc một hệ tìm kiếm phù hợp.
+Normally no. Repository is the right, concise, clear abstraction. Switch only if a specific requirement cannot be met by the repository after measuring and inspecting the actual query.
 </details>
 
-**Câu 3.** Khi nào `CassandraTemplate` đem lại lợi ích rõ hơn repository?
+**Question 2.** A repository has `findByStatus`, while the table is partitioned by `customer_id`. Why might the method fail or perform poorly?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer Hint</summary>
 
-Khi cần xây điều kiện động **nhưng vẫn hợp lệ theo partition/clustering**, giới hạn kết quả và tùy chọn per-operation, hoặc tập trung logic truy vấn trong query gateway có thể kiểm thử.
+Because Cassandra does not support cluster-wide queries on an arbitrary regular column just from a method name. You need a query-driven table/index or an appropriate search engine.
 </details>
 
-**Câu 4.** `repository.save(entity)` có đảm bảo bản ghi chỉ được tạo nếu chưa tồn tại không?
+**Question 3.** When does `CassandraTemplate` offer clearer benefits than Repository?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer Hint</summary>
 
-Không mặc định. Cassandra thường thực hiện upsert. Khi cần insert-if-absent phải thiết kế conditional write như `IF NOT EXISTS` và xử lý kết quả ứng dụng.
+When building dynamic predicates **that still obey partition/clustering rules**, enforcing bounds and per-operation options, or centralizing query logic inside a testable query gateway.
 </details>
 
-**Câu 5.** Chuyển từ Repository sang Template có cho phép nhảy đến page số 10.000 bằng offset không?
+**Question 4.** Does `repository.save(entity)` guarantee a record is created only if it does not yet exist?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer Hint</summary>
 
-Không. Cassandra paging dựa trên paging state, không phải offset ngẫu nhiên. Cần thiết kế API theo cursor/next page và giữ query state phù hợp.
+Not by default. Cassandra normally performs upserts. When insert-if-absent is required, design a conditional write such as `IF NOT EXISTS` and handle the application-level result.
 </details>
 
-**Câu 6.** API truy vấn cố định dùng `@Query`. Đó có phải dấu hiệu nên chuyển sang template?
+**Question 5.** Does switching from Repository to Template let you jump to page 10,000 via offset?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer Hint</summary>
 
-Không. `@Query` là cách hợp lệ để repository biểu đạt CQL cố định. Chuyển khi yêu cầu truy vấn động hoặc semantics/driver control vượt contract phù hợp của repository.
+No. Cassandra paging relies on paging state, not random offsets. Design cursor/next-page APIs and preserve matching query state.
 </details>
 
-**Câu 7.** Một truy vấn theo city chậm vì phải đọc nhiều partition. Viết converter mới cho entity hay dùng `CqlSession` trực tiếp có giải quyết được không?
+**Question 6.** A fixed-query API uses `@Query`. Is that a sign to switch to Template?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Answer Hint</summary>
 
-Không giải quyết được nguyên nhân. Cần đánh giá data model, partition key/index và bảng theo truy vấn city; converter và session chỉ thay mức truy cập/ánh xạ.
+No. `@Query` is a valid way for repositories to express fixed CQL. Switch when dynamic queries or semantics/driver control exceed what fits cleanly on a repository contract.
 </details>
 
-## 21. Ghi nhớ
+**Question 7.** A query by city is slow because it reads many partitions. Will writing a new entity converter or calling `CqlSession` directly fix it?
 
-- **Repository là lựa chọn mặc định tốt cho CRUD và truy vấn cố định**, đặc biệt khi `@Query` làm CQL rõ ràng.
-- **`CassandraTemplate` hữu ích khi cần điều kiện động hoặc tùy chọn thao tác chi tiết**, nhưng không làm Cassandra quên các quy tắc partition key, clustering và paging.
-- **`CqlSession` là lựa chọn mức driver** cho những trường hợp cần kiểm soát CQL/statement/response ngoài abstraction của Spring Data; đi kèm trách nhiệm mapping và observability lớn hơn.
-- **`save` thường mang nghĩa upsert, `delete` tạo tombstone**, không mặc nhiên có giao dịch đa partition như SQL quan hệ.
-- **LIMIT, page size và paging state khác nhau**. Không dùng tư duy OFFSET lớn khi thiết kế API Cassandra.
-- **Độ đúng của data model và query shape quan trọng hơn tên API**. Hãy đo latency, retry, partition size, tombstone và tải replica dưới dữ liệu đại diện.
-- **Kiến trúc kết hợp là bình thường:** repository cho thao tác chuẩn, template cho query gateway linh hoạt và driver cho những CQL chuyên biệt.
+<details>
+<summary>Answer Hint</summary>
 
-### Tài liệu tham khảo
+It will not fix the root cause. Re-evaluate the data model, partition key/indexes, and a city-keyed query table; converters and sessions only change the access/mapping layer.
+</details>
+
+## 21. Key Takeaways
+
+- **Repository is a strong default for CRUD and fixed queries**, especially when `@Query` keeps CQL explicit.
+- **`CassandraTemplate` helps when dynamic conditions or fine-grained operation options are needed**, yet does not make Cassandra forget partition keys, clustering, and paging rules.
+- **`CqlSession` is the driver-level choice** when controlling CQL/statements/responses beyond Spring Data abstractions; it carries greater mapping and observability responsibility.
+- **`save` generally means upsert and `delete` creates tombstones**, without multi-partition relational SQL transactions by default.
+- **LIMIT, page size, and paging state differ**. Never apply large-OFFSET thinking when designing Cassandra APIs.
+- **Data model and query shape accuracy matter far more than API choice.** Measure latency, retries, partition sizes, tombstones, and replica load on representative datasets.
+- **Hybrid architectures are normal:** repositories for standard operations, templates for flexible query gateways, and the driver for specialized CQL.
+
+### References
 
 - [Spring Data for Apache Cassandra – Repository support](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html)
 - [Spring Data for Apache Cassandra – Query methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html)

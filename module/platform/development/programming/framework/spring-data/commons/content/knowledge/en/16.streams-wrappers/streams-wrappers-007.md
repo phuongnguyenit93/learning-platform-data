@@ -1,64 +1,64 @@
-# Phân biệt Java Stream, bất đồng bộ với @Async và Reactive Streams
+# Distinguishing Java Stream, @Async Asynchronous Execution, and Reactive Streams
 
-Một repository có thể trả về `Stream<Order>`, `CompletableFuture<List<Order>>` hoặc `Flux<Order>`. Cả ba đều có thể xuất hiện trong mã đọc dữ liệu, nhưng chúng không biểu diễn cùng một cơ chế thực thi.
+A repository can return `Stream<Order>`, `CompletableFuture<List<Order>>`, or `Flux<Order>`. All three may appear in data-reading code, yet they do not represent the same execution model.
 
-`Stream` mô tả một chuỗi thao tác duyệt dữ liệu. `@Async` yêu cầu Spring chuyển lời gọi được hỗ trợ sang executor. Reactive Streams định nghĩa giao thức trao đổi nhiều phần tử với tín hiệu nhu cầu, lỗi và hoàn tất. Chỉ nhìn thấy các từ “stream”, “async” hoặc “reactive” chưa đủ để kết luận truy vấn không chặn, chạy song song hay tiết kiệm bộ nhớ.
+`Stream` describes a pipeline for iterating over data. `@Async` instructs Spring to dispatch a supported call to an executor. Reactive Streams defines a multi-element exchange protocol with demand, error, and completion signals. Merely seeing the words "stream", "async", or "reactive" is not enough to conclude that a query is non-blocking, parallel, or memory-bounded.
 
-Trong phạm vi Spring Data Commons, bài học tập trung vào hợp đồng kiểu trả về và cách sử dụng repository. Khả năng truy xuất cụ thể còn phụ thuộc module như Spring Data JPA, R2DBC hoặc MongoDB, driver và phiên bản dự án. Không thể thay kiểu trả về tùy ý rồi mong mọi kho dữ liệu thực thi giống nhau.
+Within the scope of Spring Data Commons, this lesson focuses on return-type contracts and repository usage. Concrete retrieval behavior also depends on modules such as Spring Data JPA, R2DBC, or MongoDB, as well as the driver and project version. You cannot arbitrarily swap return types and expect every data store to execute the same way.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt duyệt lười, chạy bất đồng bộ, chạy song song và I/O không chặn.
-- Chọn kiểu trả về theo số lượng kết quả và cách bên gọi tiếp nhận chúng.
-- Đóng đúng tài nguyên khi repository trả Java `Stream`.
-- Nhận biết truy vấn blocking vẫn tồn tại phía sau `@Async`.
-- Giải thích backpressure và giới hạn của việc đổi wrapper sang `Flux` hoặc `Mono`.
-- Đặt transaction, xử lý lỗi và giới hạn tải đúng theo mô hình thực thi.
+- Distinguish lazy evaluation, asynchronous execution, parallel execution, and non-blocking I/O.
+- Choose a return type according to result cardinality and how the caller receives results.
+- Close resources properly when a repository returns a Java `Stream`.
+- Recognize that blocking queries still exist behind `@Async`.
+- Explain backpressure and the limits of changing a wrapper to `Flux` or `Mono`.
+- Place transactions, error handling, and load limits properly according to the execution model.
 
-## 1. Bốn câu hỏi cần tách riêng
+## 1. Four Questions to Separate
 
-Khi đọc một chữ ký repository, nên đặt bốn câu hỏi:
+When reading a repository signature, ask four questions:
 
-1. **Kết quả có hình dạng nào?** Một phần tử, một danh sách, một luồng nhiều phần tử hay một kết quả sẽ có trong tương lai?
-2. **Khi nào công việc bắt đầu?** Khi gọi phương thức, khi thực hiện terminal operation hay khi có subscription?
-3. **Ai thực hiện công việc?** Thread gọi, một worker của executor hay thread do nguồn và scheduler phối hợp?
-4. **Khi phải đợi I/O, thread có bị giữ lại không?** Câu trả lời phụ thuộc driver và chuỗi xử lý thực tế.
+1. **What shape is the result?** One element, a list, a multi-element stream, or a future result?
+2. **When does work begin?** At method invocation, at terminal operation, or upon subscription?
+3. **Who executes the work?** The calling thread, an executor worker, or threads coordinated by the source and scheduler?
+4. **When waiting on I/O, is a thread blocked?** The answer depends on the actual driver and processing chain.
 
-Các khái niệm tương ứng không đồng nghĩa với nhau:
+The corresponding concepts are not synonyms:
 
-| Khái niệm | Ý nghĩa | Điều chưa thể suy ra |
+| Concept | Meaning | What cannot be inferred |
 |---|---|---|
-| Lazy | Trì hoãn một phần công việc đến lúc cần | Không bảo đảm chạy ở thread khác |
-| Asynchronous | Bên gọi có thể nhận quyền điều khiển trước khi công việc hoàn tất | Không bảo đảm I/O không chặn |
-| Parallel | Có nhiều phần việc thực hiện đồng thời | Không bảo đảm phù hợp với tài nguyên database |
-| Non-blocking I/O | Không giữ một thread chỉ để đợi mỗi thao tác I/O hoàn tất | Không bảo đảm toàn bộ ứng dụng không có đoạn blocking |
-| Backpressure | Bên nhận có thể báo nhu cầu để điều phối việc phát phần tử | Không thay thế giới hạn truy vấn hay mọi giới hạn bộ nhớ |
+| Lazy | Defers part of the work until needed | Does not guarantee running on another thread |
+| Asynchronous | Caller may regain control before the work finishes | Does not guarantee non-blocking I/O |
+| Parallel | Multiple pieces of work execute concurrently | Does not guarantee compatibility with database resources |
+| Non-blocking I/O | Does not tie up a thread solely waiting for each I/O operation to complete | Does not guarantee the whole application has no blocking steps |
+| Backpressure | Consumer can signal demand to regulate element emission | Does not replace query limits or all memory bounds |
 
-Một Java Stream có thể lazy mà vẫn chạy đồng bộ. Một truy vấn `@Async` có thể trả future ngay nhưng giữ một worker chờ JDBC. Một `Flux` cũng có thể phát đồng bộ trên thread đăng ký nếu nguồn không có ranh giới bất đồng bộ.
+A Java `Stream` can be lazy while still running synchronously. An `@Async` query can return a future immediately while still blocking a worker on JDBC. A `Flux` can also emit synchronously on the subscribing thread if the source has no asynchronous boundary.
 
-## 2. So sánh tổng thể ba mô hình
+## 2. High-Level Comparison of the Three Models
 
-| Tiêu chí | Java `Stream<T>` | `@Async` và `CompletableFuture<T>` | Reactive Streams, thường qua `Flux<T>` hoặc `Mono<T>` |
+| Criterion | Java `Stream<T>` | `@Async` and `CompletableFuture<T>` | Reactive Streams, typically via `Flux<T>` or `Mono<T>` |
 |---|---|---|---|
-| Vai trò chính | Pipeline duyệt và biến đổi nhiều phần tử | Đại diện kết quả hoàn tất sau khi công việc được giao đi | Giao thức phát phần tử theo nhu cầu và tín hiệu vòng đời |
-| Hình dạng kết quả | Nhiều phần tử qua terminal operation | Một lần hoàn tất với một giá trị hoặc một lỗi | `Mono`: 0 hoặc 1; `Flux`: 0 đến nhiều phần tử |
-| Cơ chế bắt đầu | Pipeline lazy; repository có thể mở tài nguyên trước khi duyệt | Sau khi lời gọi qua proxy được executor tiếp nhận | Nguồn truy vấn reactive thường bắt đầu khi có subscription |
-| Thread | Thường là thread gọi khi dùng stream tuần tự | Worker của executor đã cấu hình | Do nguồn, driver và scheduler quyết định |
-| I/O database | Có thể blocking, ví dụ JPA/JDBC | Vẫn có thể blocking ở worker | Có thể không chặn khi module và driver hỗ trợ thực sự |
-| Backpressure chuẩn Reactive Streams | Không | Không | Có giao thức `request(n)` giữa các thành phần |
-| Tài nguyên | Cần đóng stream nếu gắn với tài nguyên | Quản lý trong công việc thực thi; future không thay việc đóng tài nguyên | Hạ tầng nguồn quản lý theo subscription, hoàn tất, lỗi và hủy |
-| Transaction | Thường là transaction imperative bao quanh việc tiêu thụ | Cần xác định transaction ở thread thực hiện công việc | Dùng transaction manager reactive và ngữ cảnh của pipeline |
-| Cách báo lỗi | Thường ném exception tại lời gọi hoặc lúc duyệt | Future hoàn tất exceptionally; cũng có thể lỗi khi giao việc | Tín hiệu `onError` trong subscription, cộng lỗi có thể xảy ra khi dựng pipeline |
+| Primary role | Pipeline for traversing and transforming multiple elements | Represents a completed result after work is dispatched | Protocol emitting elements by demand and lifecycle signals |
+| Result shape | Multiple elements via a terminal operation | Single completion with a value or an error | `Mono`: 0 or 1; `Flux`: 0 to many elements |
+| Activation mechanism | Lazy pipeline; repository may open resources before traversal | Once the proxy-intercepted call is accepted by the executor | Reactive query sources typically start upon subscription |
+| Thread | Usually the calling thread for sequential streams | Configured executor worker | Determined by the source, driver, and scheduler |
+| Database I/O | Can be blocking, e.g., JPA/JDBC | Still blocking on the worker | Can be non-blocking when module and driver truly support it |
+| Reactive Streams backpressure | No | No | `request(n)` protocol between components |
+| Resources | Must close the stream if resource-backed | Managed inside the executing task; future does not replace closing | Source infrastructure manages per subscription, completion, error, and cancellation |
+| Transaction | Usually an imperative transaction wrapping consumption | Transaction must be defined on the executing worker thread | Uses a reactive transaction manager and pipeline context |
+| Error reporting | Typically throws exception at call or during traversal | Future completes exceptionally; submission can also fail | `onError` signal in subscription, plus possible pipeline-assembly errors |
 
-`CompletableFuture<List<Order>>` là một kết quả tương lai chứa cả danh sách. Nó không phải một chuỗi phát từng `Order` với nhu cầu riêng cho từng phần tử.
+`CompletableFuture<List<Order>>` is a future outcome containing the entire list. It is not a sequence emitting individual `Order` items with per-element demand.
 
-Reactive Streams là đặc tả giao thức, còn Reactor là một thư viện triển khai với các kiểu `Mono` và `Flux`. Java `Stream` thuộc Java API khác, dù cùng dùng từ “stream”.
+Reactive Streams is a protocol specification, while Reactor is an implementation library providing `Mono` and `Flux`. Java `Stream` belongs to a different Java API, despite sharing the word "stream".
 
-## 3. Java Stream: pipeline duyệt dữ liệu, không tự chuyển thread
+## 3. Java Stream: A Data Traversal Pipeline, Not Automatic Thread Offloading
 
-### 3.1. Lazy ở các thao tác trung gian
+### 3.1. Laziness in Intermediate Operations
 
-Một pipeline Java thông thường:
+A typical Java pipeline:
 
 ```java
 var names = users.stream()
@@ -66,26 +66,26 @@ var names = users.stream()
     .map(User::getName);
 ```
 
-Các thao tác `filter` và `map` chưa duyệt dữ liệu chỉ vì pipeline đã được khai báo. Một terminal operation như `forEach`, `collect` hoặc `toList` sẽ kích hoạt việc tiêu thụ tương ứng.
+`filter` and `map` do not traverse data merely because the pipeline was declared. A terminal operation such as `forEach`, `collect`, or `toList` triggers the corresponding consumption.
 
-Tuy nhiên, với repository, không nên suy rằng kết nối và truy vấn chỉ bắt đầu tại terminal operation. Lời gọi repository có thể đã tạo truy vấn, lấy cursor hoặc chuẩn bị tài nguyên trước khi trả stream. Thời điểm chính xác phụ thuộc module và driver.
+However, with a repository, do not infer that connections and queries begin only at the terminal operation. The repository call may have already created the query, opened a cursor, or prepared resources before returning the stream. Exact timing depends on the module and driver.
 
-### 3.2. Repository trả Stream không cam kết fetch từng dòng từ server
+### 3.2. Returning Stream from a Repository Does Not Promise Row-by-Row Server Fetching
 
-Một module có thể dùng cursor hoặc cơ chế stream của driver. Driver cũng có thể buffer dữ liệu, hoặc một cấu hình fetch không phù hợp có thể làm tải nhiều dữ liệu hơn dự kiến.
+A module may use a cursor or driver streaming mechanism. The driver may also buffer data, or an unsuitable fetch configuration may load more data than expected.
 
-Vì vậy:
+Therefore:
 
-- Kiểu `Stream<T>` không tự bảo đảm bộ nhớ hằng số.
-- `stream.limit(100)` không phải cam kết truy vấn được sinh với giới hạn 100 dòng ở database.
-- `stream.filter(...)` là phép lọc của Java, không tự biến thành điều kiện truy vấn.
-- `stream.sorted(...)` có thể cần giữ nhiều phần tử trong bộ nhớ.
+- The `Stream<T>` type does not guarantee constant memory.
+- `stream.limit(100)` is not a guarantee that the database query runs with a 100-row limit.
+- `stream.filter(...)` is a Java-side filter, not automatically a query predicate.
+- `stream.sorted(...)` may need to retain many elements in memory.
 
-Nếu biết điều kiện lọc, thứ tự và giới hạn từ đầu, nên biểu diễn chúng ở truy vấn repository khi phù hợp. Sau đó dùng Stream cho phần xử lý cần diễn ra trong ứng dụng.
+If filtering, ordering, and limits are known upfront, express them in the repository query when appropriate. Then use `Stream` for processing that needs to happen in the application.
 
-### 3.3. Ví dụ Spring Data JPA với transaction và đóng tài nguyên
+### 3.3. Spring Data JPA Example with Transaction and Resource Closing
 
-Ví dụ giả định `PurchaseOrder` là entity JPA đã được ánh xạ, có các thuộc tính `id`, `tenantId`, `status`. Các đoạn ví dụ trong bài minh họa từng module độc lập; một entity JPA không tự trở thành mapping R2DBC chỉ bằng cách đổi interface repository.
+The example assumes `PurchaseOrder` is a mapped JPA entity with properties `id`, `tenantId`, and `status`. Snippets in this lesson illustrate each module independently; a JPA entity does not automatically become an R2DBC mapping just by changing the repository interface.
 
 ```java
 import java.util.stream.Stream;
@@ -102,7 +102,7 @@ public interface OrderStreamRepository
 }
 ```
 
-Tiêu thụ trong một service được gọi qua Spring proxy:
+Consuming inside a service invoked through a Spring proxy:
 
 ```java
 import java.util.function.Consumer;
@@ -134,20 +134,20 @@ public class OrderExportService {
 }
 ```
 
-Điểm quan trọng trong ví dụ:
+Key points in the example:
 
-- Stream được tiêu thụ khi transaction của service còn hiệu lực.
-- `try-with-resources` gọi `close()` cả khi xử lý thành công lẫn khi có lỗi.
-- `writeRow` xử lý đồng bộ trong phạm vi lời gọi này.
-- Service trả về sau khi việc duyệt kết thúc; đây chưa phải bất đồng bộ.
+- The stream is consumed while the service's transaction is active.
+- `try-with-resources` invokes `close()` both on success and on failure.
+- `writeRow` runs synchronously within this call scope.
+- The service returns after traversal completes; this is not asynchronous.
 
-`readOnly = true` không có nghĩa truy vấn không chặn hoặc database tự tạo snapshot theo mọi cấu hình. Nó cũng không tự giới hạn thời gian giữ kết nối.
+`readOnly = true` does not mean the query is non-blocking or that the database automatically creates a snapshot under every configuration. Nor does it cap connection hold duration.
 
-Nếu `writeRow` thực hiện công việc chậm, kết nối và transaction có thể tồn tại lâu. Nếu persistence context giữ nhiều entity đã đọc, bộ nhớ vẫn có thể tăng. Với job dài, cần đánh giá fetch, vòng đời entity hoặc chuyển sang đọc theo batch/window phù hợp.
+If `writeRow` performs slow work, the connection and transaction may stay open for a long time. If the persistence context retains many read entities, memory can still grow. For long jobs, evaluate fetch behavior, entity lifecycle, or switch to appropriate batch/windowed reading.
 
-### 3.4. Không trả Stream ra khỏi phạm vi đã đóng
+### 3.4. Do Not Return a Stream Out of a Closed Scope
 
-Mẫu sau sai về vòng đời tài nguyên:
+The following pattern has a broken resource lifecycle:
 
 ```java
 public Stream<PurchaseOrder> broken(String tenantId, String status) {
@@ -158,39 +158,39 @@ public Stream<PurchaseOrder> broken(String tenantId, String status) {
 }
 ```
 
-Stream đã bị đóng trước khi bên gọi tiêu thụ. Một mẫu khác cũng dễ lỗi là trả stream ra khỏi service transaction rồi mới duyệt ở controller.
+The stream is already closed before the caller consumes it. Another error-prone pattern is returning a stream out of a transactional service and iterating over it later in a controller.
 
-Cần xác định rõ bên nào sở hữu và đóng stream. Tiêu thụ trong cùng phạm vi mở tài nguyên thường dễ kiểm soát hơn so với chuyển stream qua nhiều tầng.
+Define clearly who owns and closes the stream. Consuming within the same scope that opens the resource is usually much easier to control than passing a stream across multiple layers.
 
-### 3.5. `parallel()` không biến JDBC thành I/O không chặn
+### 3.5. `parallel()` Does Not Turn JDBC into Non-Blocking I/O
 
-`parallel()` yêu cầu Java Stream thực hiện pipeline theo cơ chế song song khi có thể. Nó không thay JDBC driver, không tạo reactive repository và không làm `EntityManager` an toàn để dùng đồng thời từ nhiều thread.
+`parallel()` asks Java Stream to execute the pipeline in parallel when possible. It does not replace the JDBC driver, create a reactive repository, or make `EntityManager` safe for concurrent use across threads.
 
-Không dùng parallel stream như cách mặc định để tăng tốc stream từ JPA. Việc chia việc phải tính đến khả năng chia nguồn, transaction, tài nguyên và tính an toàn của từng thao tác.
+Do not use parallel streams as a default way to speed up JPA streams. Splitting work must account for source splittability, transactions, resources, and thread safety of each operation.
 
-Một tập DTO đã được materialize, có kích thước kiểm soát và chỉ xử lý CPU độc lập là bài toán khác. Khi đó vẫn cần đo xem lợi ích có vượt overhead hay không.
+A bounded, already-materialized set of DTOs doing independent CPU work is a different problem. Even then, measure whether gains outweigh overhead.
 
-## 4. @Async: chuyển công việc sang executor, trả một kết quả tương lai
+## 4. @Async: Offloading Work to an Executor and Returning a Future Result
 
-### 4.1. Mô hình thực thi
+### 4.1. Execution Model
 
-Với phương thức async được hỗ trợ và lời gọi đi qua proxy:
+With a supported async method invoked through a proxy:
 
 ```text
-Thread gọi
+Calling thread
   → Spring proxy
-  → giao task cho executor
-  → nhận CompletableFuture
+  → submits task to executor
+  → receives CompletableFuture
 
-Worker của executor
-  → thực hiện truy vấn
-  → chờ I/O nếu driver blocking
-  → hoàn tất future bằng kết quả hoặc lỗi
+Executor worker
+  → executes query
+  → waits on I/O if driver is blocking
+  → completes future with result or error
 ```
 
-Sự thay đổi nằm ở vị trí thread phải chờ. Bên gọi không cần đứng chờ toàn bộ truy vấn, nhưng một worker vẫn có thể bị giữ lại trong thời gian chờ database.
+What changes is which thread waits. The caller does not have to stand still for the entire query, yet a worker thread may still be tied up waiting on the database.
 
-### 4.2. Cấu hình executor minh họa
+### 4.2. Illustrative Executor Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -214,13 +214,13 @@ public class AsyncConfiguration {
 }
 ```
 
-Bean này được Spring quản lý vòng đời. Các giá trị pool và queue chỉ là ví dụ; phải chọn theo tải, thời gian truy vấn, connection pool và giới hạn của hệ thống.
+This bean's lifecycle is managed by Spring. Pool and queue sizes are only examples; tune them according to load, query duration, connection pool size, and system limits.
 
-Queue hữu hạn giúp biểu diễn giới hạn nhận việc, nhưng vẫn cần chính sách khi hết khả năng tiếp nhận. Không thể tăng vô hạn số request đang chờ rồi coi đó là khả năng xử lý đồng thời.
+A bounded queue expresses admission limits, but you still need a policy when capacity is exhausted. You cannot grow the pending request queue indefinitely and call that concurrency.
 
-### 4.3. Async repository vẫn có thể dùng JPA blocking
+### 4.3. Async Repositories Can Still Use Blocking JPA
 
-Giả sử module JPA đang dùng hỗ trợ async query và interface projection sau:
+Suppose the JPA module in use supports async queries and the following interface projection:
 
 ```java
 import java.math.BigDecimal;
@@ -231,7 +231,7 @@ public interface OrderSummaryView {
 }
 ```
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.List;
@@ -251,11 +251,11 @@ public interface OrderAsyncRepository
 }
 ```
 
-Chữ ký mô tả một future chứa danh sách tối đa 100 phần tử theo derived query. Giới hạn đến từ `First100`, không đến từ `CompletableFuture`.
+The signature describes a future containing a list of at most 100 items via derived query. The limit comes from `First100`, not from `CompletableFuture`.
 
-Trong mô hình này, JPA/JDBC vẫn có thể chặn worker trong thời gian thực thi. Async query không đồng nghĩa với reactive query. Transaction và cách tải dữ liệu của phương thức vẫn cần được cấu hình theo nhu cầu; annotation `@Async` không tự bổ sung một transaction nghiệp vụ.
+In this model, JPA/JDBC can still block the worker during execution. An async query is not synonymous with a reactive query. Transactions and data-fetching strategies for the method must still be configured as needed; `@Async` does not automatically add a business transaction.
 
-### 4.4. Lấy kết quả và xử lý lỗi
+### 4.4. Retrieving Results and Handling Errors
 
 ```java
 CompletableFuture<List<OrderSummaryView>> future = repository
@@ -270,80 +270,80 @@ future.whenComplete((orders, failure) -> {
 });
 ```
 
-`reportFailure` và `display` là thao tác ứng dụng tự định nghĩa. Callback ở ví dụ nên ngắn; không mặc định nó chạy trên thread giao diện hoặc một executor riêng.
+`reportFailure` and `display` are application-defined actions. The callback in the example should be short; do not assume it runs on a UI thread or a dedicated executor.
 
-Các điểm cần hiểu:
+Points to understand:
 
-- `join()` hoặc `get()` có thể chặn thread gọi nếu future chưa hoàn tất.
-- Gọi `join()` ngay sau mỗi lời gọi có thể làm mất lợi ích đối với bên gọi đó.
-- Callback không có hậu tố `Async` có thể chạy trên thread hoàn tất future, hoặc ngay tại thread đăng ký nếu future đã hoàn tất.
-- Lỗi truy vấn có thể làm future hoàn tất exceptionally.
-- Lỗi khi giao task hoặc đối số không hợp lệ cũng có thể xuất hiện trước khi có một future để xử lý.
+- `join()` or `get()` may block the calling thread if the future has not completed.
+- Calling `join()` immediately after every invocation can defeat the benefit for that caller.
+- Callbacks without the `Async` suffix may run on the thread completing the future, or on the registering thread if already complete.
+- Query errors can complete the future exceptionally.
+- Task submission failures or invalid arguments can also arise before there is a future to handle.
 
-Một handler quan sát lỗi như `whenComplete` không mặc nhiên biến kết quả thất bại thành thành công. Nếu dùng cơ chế trả giá trị thay thế, phải cân nhắc ý nghĩa nghiệp vụ; danh sách rỗng có thể có ý nghĩa khác với truy vấn thất bại.
+An error-observing handler like `whenComplete` does not convert a failed outcome into a success. If returning a fallback value, weigh its business meaning; an empty list may mean something very different from a failed query.
 
-### 4.5. Proxy và transaction là hai ranh giới cần hiểu
+### 4.5. Proxy and Transaction Are Two Boundaries to Understand
 
-Trong chế độ proxy thông thường, một phương thức gọi nội bộ phương thức `@Async` trên cùng đối tượng có thể bỏ qua proxy, nên không được chuyển sang executor như mong đợi. Tương tự, không đánh giá hành vi async bằng cách tự `new` một service vốn cần Spring quản lý.
+In standard proxy mode, an internal call to an `@Async` method on the same object may bypass the proxy and fail to dispatch to the executor as expected. Similarly, do not evaluate async behavior by manually calling `new` on a service meant to be Spring-managed.
 
-Transaction imperative đang gắn với thread gọi không tự được truyền sang worker async. Nếu công việc async cần transaction, hãy thiết kế transaction trong phần công việc chạy ở worker.
+An imperative transaction bound to the calling thread does not automatically propagate to an async worker. If async work requires a transaction, establish the transaction inside the work executing on the worker.
 
-Một cách tổ chức rõ ràng là:
+A clear organization is:
 
 ```text
-Bean A: phương thức @Async nhận request
-    ↓ chạy trong worker
-Bean B: phương thức @Transactional tải và xử lý dữ liệu
-    ↓ hoàn tất bên trong worker
-Bean A: hoàn tất future bằng DTO/kết quả đã chuẩn bị
+Bean A: @Async method receives request
+    ↓ runs on worker
+Bean B: @Transactional method loads and processes data
+    ↓ completes inside worker
+Bean A: completes future with prepared DTO/result
 ```
 
-Cách tách này cũng làm ranh giới proxy dễ nhận biết. Không nên giả định một entity được trả qua future vẫn giữ sẵn môi trường để tải lazy ở bất kỳ thread nào sau đó.
+This separation also makes proxy boundaries obvious. Do not assume an entity returned via a future retains an active environment for lazy loading on arbitrary threads afterward.
 
-### 4.6. Future chứa Stream thường làm vòng đời phức tạp hơn
+### 4.6. Futures Wrapping a Stream Usually Complicate Lifecycles
 
-`CompletableFuture<Stream<T>>` không tự giải quyết được việc tài nguyên thuộc thread và transaction nào, ai đóng stream và lúc nào bên gọi bắt đầu duyệt.
+`CompletableFuture<Stream<T>>` does not by itself resolve which thread and transaction own the resources, who closes the stream, or when the caller starts iterating.
 
-Một worker có thể hoàn tất future và kết thúc transaction trước khi bên gọi tiêu thụ stream. Khi đó, việc truy cập dữ liệu có thể diễn ra sau khi tài nguyên cần thiết đã hết hiệu lực.
+A worker may complete the future and end its transaction before the caller consumes the stream. Data access would then occur after required resources are no longer valid.
 
-Nếu cần một kết quả hữu hạn, có thể materialize DTO trong phạm vi transaction của worker với kích thước kiểm soát. Nếu cần xử lý nhiều dữ liệu, cân nhắc batch, window hoặc cơ chế streaming được hỗ trợ với vòng đời rõ ràng.
+If a finite result is needed, materialize DTOs inside the worker's transaction scope with bounded size. If processing large datasets, consider batches, windows, or a supported streaming mechanism with an explicit lifecycle.
 
-## 5. Reactive Streams: giao thức phát phần tử theo nhu cầu
+## 5. Reactive Streams: Demand-Driven Element Emission Protocol
 
-### 5.1. Các thành phần và tín hiệu chính
+### 5.1. Core Components and Signals
 
-Giao thức Reactive Streams có các vai trò như `Publisher`, `Subscriber` và `Subscription`:
+The Reactive Streams protocol involves roles such as `Publisher`, `Subscriber`, and `Subscription`:
 
 ```text
-Subscriber đăng ký với Publisher
+Subscriber subscribes to Publisher
     ↓
 onSubscribe(subscription)
     ↓
-Subscriber gọi request(n), với n > 0
+Subscriber calls request(n), with n > 0
     ↓
-Publisher phát onNext(...) trong giới hạn nhu cầu đã được cấp
+Publisher emits onNext(...) within granted demand
     ↓
-onComplete() hoặc onError(...)
+onComplete() or onError(...)
 ```
 
-Subscriber có thể gọi `request` nhiều lần để bổ sung nhu cầu. Nó cũng có thể gọi `cancel()` để báo không còn cần dữ liệu.
+The subscriber can call `request` multiple times to add demand. It can also call `cancel()` to signal that no more data is needed.
 
-`onComplete` và `onError` là tín hiệu kết thúc thay thế nhau cho một subscription; sau khi kết thúc, không tiếp tục phát dữ liệu bình thường trong subscription đó.
+`onComplete` and `onError` are mutually exclusive terminal signals for a subscription; once terminated, no further normal data emissions occur on that subscription.
 
-Cơ chế này khác với một future: future biểu diễn một lần hoàn tất, còn publisher có thể biểu diễn một chuỗi nhiều giá trị được điều phối bằng nhu cầu.
+This mechanism differs from a future: a future represents a single completion, whereas a publisher can represent a sequence of multiple values regulated by demand.
 
-### 5.2. Reactor cung cấp Mono và Flux
+### 5.2. Reactor Provides Mono and Flux
 
-- `Mono<T>` biểu diễn khả năng phát 0 hoặc 1 giá trị rồi hoàn tất, hoặc kết thúc bằng lỗi.
-- `Flux<T>` biểu diễn khả năng phát 0 đến nhiều giá trị rồi hoàn tất, hoặc kết thúc bằng lỗi; một số nguồn có thể không kết thúc.
-- `Mono<List<T>>` vẫn là một lần phát chứa cả danh sách, khác với `Flux<T>` phát các phần tử riêng.
-- Reactive Streams không dùng `null` làm một phần tử bình thường; không tìm thấy một kết quả thường được biểu diễn bằng hoàn tất rỗng khi hợp đồng phương thức cho phép.
+- `Mono<T>` represents the ability to emit 0 or 1 value and complete, or terminate with an error.
+- `Flux<T>` represents the ability to emit 0 to many values and complete, or terminate with an error; some sources may be infinite.
+- `Mono<List<T>>` is still a single emission containing the whole list, unlike `Flux<T>` which emits individual elements.
+- Reactive Streams forbids `null` as a normal element; failing to find a single result is normally represented by empty completion when the method contract permits.
 
-Các kiểu này không tự khẳng định thread thực thi. Một nguồn `Flux.just(...)` có thể phát đồng bộ khi đăng ký. Scheduler và nguồn I/O quyết định nơi công việc chạy; việc có một publisher không đồng nghĩa luôn tạo thêm thread.
+These types do not dictate the execution thread on their own. A `Flux.just(...)` source can emit synchronously upon subscription. Schedulers and I/O sources determine where work runs; having a publisher does not imply spawning another thread.
 
-### 5.3. Ví dụ repository reactive với R2DBC
+### 5.3. Reactive Repository Example with R2DBC
 
-Ví dụ độc lập sau giả định `PurchaseOrder` được ánh xạ phù hợp cho R2DBC, có driver R2DBC và cấu hình kết nối tương ứng:
+The standalone example below assumes `PurchaseOrder` is suitably mapped for R2DBC, with an R2DBC driver and connection configuration:
 
 ```java
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
@@ -365,18 +365,18 @@ public interface OrderReactiveRepository
 }
 ```
 
-Ý nghĩa hợp đồng:
+Contract meaning:
 
-- Phương thức thứ nhất có thể phát nhiều đơn hàng.
-- Phương thức thứ hai có thể phát một đơn hàng hoặc hoàn tất rỗng khi không tìm thấy, theo hợp đồng truy vấn một kết quả.
-- Việc thực thi và quản lý kết nối do module reactive và driver phối hợp.
-- `ReactiveCrudRepository` không biến một JPA repository thành reactive repository.
+- The first method can emit multiple orders.
+- The second method can emit one order or complete empty when not found, per the single-result query contract.
+- Execution and connection management are coordinated by the reactive module and driver.
+- `ReactiveCrudRepository` does not turn a JPA repository into a reactive repository.
 
-Với truy vấn reactive thông thường, việc dựng pipeline chưa phải là việc đã tiêu thụ kết quả. Khi có subscription, nguồn truy vấn mới được thực thi theo cơ chế của module. Không suy rộng điều này cho mọi publisher: nguồn hot hoặc một công việc đã được khởi động trước có vòng đời khác.
+With typical reactive queries, constructing the pipeline is not the same as consuming results. Only upon subscription does the query source execute via the module's mechanism. Do not generalize this to every publisher: hot sources or pre-started work have different lifecycles.
 
-### 5.4. Trả pipeline cho tầng sở hữu subscription
+### 5.4. Returning the Pipeline to the Layer Owning the Subscription
 
-Một DTO đơn giản:
+A simple DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -384,7 +384,7 @@ import java.math.BigDecimal;
 public record OrderView(Long id, BigDecimal totalAmount) {}
 ```
 
-Tạo pipeline:
+Building the pipeline:
 
 ```java
 public Flux<OrderView> paidOrders(String tenantId) {
@@ -397,27 +397,27 @@ public Flux<OrderView> paidOrders(String tenantId) {
 }
 ```
 
-Đoạn này giả định `repository` là `OrderReactiveRepository` và domain có các getter tương ứng. `map` phù hợp với phép chuyển đổi đồng bộ, ngắn và không chặn như tạo DTO.
+This snippet assumes `repository` is `OrderReactiveRepository` and the domain object has the corresponding getters. `map` suits synchronous, short, non-blocking transformations like DTO creation.
 
-Trong một request WebFlux, controller có thể trả publisher để framework đăng ký và điều phối tín hiệu. Thường không nên tự `subscribe()` trong service rồi trả về một kết quả tách rời, vì làm vậy dễ tách việc xử lý khỏi lỗi, hủy request và transaction của pipeline chính.
+In a WebFlux request, the controller can return the publisher for the framework to subscribe to and coordinate signals. Usually you should not manually call `subscribe()` inside a service and return a detached result, as doing so easily disconnects processing from errors, request cancellation, and the main pipeline's transaction.
 
-Không cần thêm `@Async` chỉ để một phương thức trả `Flux` trở nên reactive. Việc kết hợp hai cơ chế phải có lý do cụ thể và hỗ trợ tương ứng, không phải thao tác mặc định.
+Do not add `@Async` simply to make a `Flux`-returning method reactive. Combining the two mechanisms requires a specific reason and matching support, not default habit.
 
-### 5.5. Backpressure không phải SQL LIMIT
+### 5.5. Backpressure Is Not SQL LIMIT
 
-Nhu cầu `request(100)` mô tả số phần tử được phép phát ở một ranh giới của giao thức. Nó không tự có nghĩa database đã được gửi `LIMIT 100`.
+A demand of `request(100)` specifies how many elements may be emitted across a protocol boundary. It does not automatically mean `LIMIT 100` was sent to the database.
 
-Tương tự, một operator như `limitRate(100)` có thể điều chỉnh cách yêu cầu dữ liệu từ upstream. Nó không thay thế derived limit, pagination hoặc bộ lọc ở kho dữ liệu.
+Similarly, an operator like `limitRate(100)` tunes how data is requested from upstream. It does not replace derived limits, pagination, or filters at the data store.
 
-Giữa ứng dụng và server có thể tồn tại buffer, prefetch và fetch theo batch. Mức độ nhu cầu được truyền xuống driver và tác động đến tài nguyên database tùy từng triển khai.
+Between application and server there may be buffers, prefetching, and batch fetching. How much demand propagates down to the driver and affects database resources depends on the implementation.
 
-Reactive backpressure giúp phối hợp tốc độ phát và nhận, nhưng vẫn phải chọn giới hạn dữ liệu, độ đồng thời và bộ nhớ phù hợp.
+Reactive backpressure helps coordinate emission and consumption rates, but you still must choose appropriate data bounds, concurrency, and memory limits.
 
-## 6. Đổi wrapper không thay đổi bản chất I/O
+## 6. Changing Wrappers Does Not Change I/O Nature
 
-### 6.1. Bọc danh sách JPA trong Flux
+### 6.1. Wrapping a JPA List in Flux
 
-Mẫu sau vẫn thực hiện truy vấn blocking trước khi tạo publisher:
+The following pattern still executes a blocking query before creating the publisher:
 
 ```java
 Flux<PurchaseOrder> orders = Flux.fromIterable(
@@ -425,13 +425,13 @@ Flux<PurchaseOrder> orders = Flux.fromIterable(
 );
 ```
 
-Theo thứ tự đánh giá biểu thức Java, `findAll()` phải trả danh sách để truyền vào `fromIterable`. Khi publisher được tạo, công việc truy vấn blocking đã diễn ra và danh sách đã được materialize.
+By Java's expression evaluation order, `findAll()` must return a list to pass into `fromIterable`. By the time the publisher is created, the blocking query has already happened and the list is materialized.
 
-Trì hoãn lời gọi bằng `defer` có thể đổi thời điểm bắt đầu, nhưng không tự đổi driver blocking thành non-blocking. Nếu chạy trên một event-loop, lời gọi blocking vẫn có thể giữ thread đó và ảnh hưởng nhiều request khác.
+Deferring the call with `defer` can shift start timing, but it does not turn a blocking driver into non-blocking. If executed on an event loop, a blocking call can still stall that thread and impact many other requests.
 
-### 6.2. Cô lập một công việc blocking khi cần tích hợp
+### 6.2. Isolating Blocking Work When Integration Is Needed
 
-Một cầu nối có thể có dạng:
+A bridge can look like this:
 
 ```java
 import java.util.List;
@@ -445,181 +445,181 @@ Mono<List<OrderView>> result = Mono
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Giả sử `blockingOrderReader` là service tải một danh sách DTO hữu hạn, quản lý transaction và tài nguyên bên trong phương thức blocking.
+Assume `blockingOrderReader` is a service loading a bounded list of DTOs and managing transactions and resources inside its blocking method.
 
-Đoạn mã trì hoãn việc gọi service đến subscription và sắp xếp phần công việc đó trên scheduler dành cho các công việc có thể chặn. Tuy vậy:
+This code defers calling the service until subscription and schedules that work onto a scheduler intended for blocking tasks. Even so:
 
-- Driver vẫn blocking.
-- Danh sách vẫn được tạo đầy đủ trước khi Mono phát nó.
-- Connection pool vẫn là giới hạn thực tế.
-- Cần quản lý tải, hàng đợi, timeout và kích thước kết quả.
+- The driver is still blocking.
+- The full list is still built before `Mono` emits it.
+- The connection pool remains a hard limit.
+- Load, queues, timeouts, and result sizes still need management.
 
-Đây là cách tích hợp một đoạn blocking vào pipeline khi cần, không phải chứng minh hệ thống đã có truy vấn reactive theo từng dòng.
+This is a way to integrate a blocking step into a pipeline when necessary, not proof that the system performs row-by-row reactive queries.
 
-Nếu tiếp tục chuyển danh sách này thành Flux, downstream có thể nhận từng phần tử theo nhu cầu, nhưng việc tải toàn bộ danh sách ở upstream đã xảy ra.
+If you subsequently convert that list into a `Flux`, downstream can receive elements one by one on demand, yet loading the entire list upstream has already happened.
 
-### 6.3. Bọc kết quả đã tính trong future cũng không làm nó async
+### 6.3. Wrapping an Already-Computed Result in a Future Does Not Make It Async
 
-Trong service imperative:
+In an imperative service:
 
 ```java
 return CompletableFuture.completedFuture(loadOrders());
 ```
 
-`loadOrders()` được đánh giá trước khi tạo completed future. Nếu không có ranh giới executor khác bao quanh, bên gọi vẫn phải chờ việc tải hoàn tất.
+`loadOrders()` is evaluated before creating the completed future. Without another executor boundary around it, the caller still waits for loading to finish.
 
-Ngược lại, trong một phương thức `@Async` thực sự được proxy chuyển sang worker, việc dùng `completedFuture` để trả kết quả đã được worker tính xong có ý nghĩa khác. Phải xác định công việc chạy ở đâu, thay vì chỉ nhìn factory tạo future.
+Conversely, inside an `@Async` method genuinely dispatched to a worker by a proxy, using `completedFuture` to return a result already computed by the worker has a different meaning. Determine where the work executes rather than looking only at the future factory method.
 
-## 7. Transaction và tài nguyên theo từng mô hình
+## 7. Transactions and Resources Across Models
 
-### 7.1. Với Stream: bao quanh toàn bộ việc tiêu thụ
+### 7.1. With Stream: Enclose All Consumption
 
-Một transaction chỉ bao quanh lời gọi tạo stream nhưng kết thúc trước terminal operation có thể không bao quanh việc đọc dữ liệu thực tế.
+A transaction wrapping only the stream-creating call and ending before the terminal operation may fail to cover actual data reading.
 
-Cần thống nhất:
+Align on:
 
-- Nơi mở và đóng stream.
-- Phạm vi transaction còn hiệu lực khi duyệt.
-- Thời điểm truy cập các thuộc tính lazy.
-- Giới hạn thời gian giữ kết nối và entity trong persistence context.
+- Where the stream is opened and closed.
+- The transaction scope remaining active during traversal.
+- When lazy properties are accessed.
+- Limits on connection hold time and entities in the persistence context.
 
-Java Stream thường chỉ được tiêu thụ một lần. Không lưu nó như một danh sách có thể duyệt lại tùy ý.
+A Java `Stream` is normally consumed only once. Do not store it like an arbitrarily re-iterable list.
 
-### 7.2. Với Async: đặt phạm vi ở worker
+### 7.2. With Async: Place Scope Inside the Worker
 
-Không truyền ngầm một stream đang mở, `EntityManager` hoặc trạng thái transaction gắn với thread sang task khác.
+Do not implicitly pass an open stream, `EntityManager`, or thread-bound transaction state to another task.
 
-Thay vào đó, giao các giá trị đầu vào cần thiết cho worker, mở phạm vi đọc/xử lý tại đó và trả kết quả có vòng đời rõ ràng. Với dữ liệu nhỏ, DTO hoặc giá trị scalar thường dễ chuyển qua ranh giới thread hơn entity còn cần lazy loading.
+Instead, pass the necessary input values to the worker, open the read/processing scope there, and return results with a clear lifecycle. For small datasets, DTOs or scalar values cross thread boundaries much more cleanly than entities requiring lazy loading.
 
-Một future bị hủy hoặc hết thời gian đợi không bảo đảm truy vấn database đã dừng ngay. Cần phân biệt thời gian chờ của bên gọi, thời hạn task và cơ chế hủy/timeout của nguồn.
+Canceling or timing out a future does not guarantee the database query stops immediately. Distinguish caller wait timeouts, task deadlines, and source cancellation/timeout mechanisms.
 
-### 7.3. Với Reactive: transaction đi cùng pipeline và subscription
+### 7.3. With Reactive: Transactions Follow the Pipeline and Subscription
 
-Transaction reactive không dựa vào giả định mọi bước chạy trên một thread cố định. Với Reactor, ngữ cảnh transaction có thể được truyền theo reactive context của pipeline.
+Reactive transactions do not assume every step runs on one fixed thread. With Reactor, transaction context can propagate via the pipeline's reactive context.
 
-Nếu cần transaction, phải có reactive transaction manager tương ứng với nguồn dữ liệu và đặt phạm vi bằng cơ chế được hỗ trợ, chẳng hạn `TransactionalOperator` hoặc annotation với cấu hình phù hợp.
+If a transaction is required, use a reactive transaction manager matching the data source and define the scope with a supported mechanism, such as `TransactionalOperator` or appropriately configured annotations.
 
-Không giả định một transaction manager JPA imperative sẽ quản lý một chuỗi R2DBC chỉ vì hai phần cùng nằm trong một service. Cũng không coi việc gọi `subscribe()` thủ công để tạo một nhánh riêng là tự động tham gia transaction của chuỗi bên ngoài.
+Do not assume an imperative JPA transaction manager manages an R2DBC chain simply because both appear in one service. Nor should you expect a manual `subscribe()` launching a separate branch to automatically join the outer chain's transaction.
 
-Khi nguồn kết thúc, lỗi hoặc bị hủy, hạ tầng reactive cần giải phóng tài nguyên theo giao thức của nó. Việc hủy và giải phóng ở server có thể không hoàn tất tức thời; mức hỗ trợ tùy driver và thao tác.
+When a source completes, errors, or is canceled, reactive infrastructure must release resources per its protocol. Server-side cancellation and cleanup may not finish instantaneously; support depends on the driver and operation.
 
-## 8. Lỗi, hủy và thử lại
+## 8. Errors, Cancellation, and Retries
 
-| Tình huống | Java Stream | Async với future | Reactive pipeline |
+| Scenario | Java Stream | Async with future | Reactive pipeline |
 |---|---|---|---|
-| Truy vấn thất bại | Có thể ném khi gọi repository hoặc khi duyệt | Thường hoàn tất exceptionally nếu lỗi trong task | Thường phát `onError` trong subscription |
-| Xử lý một phần tử bị lỗi | Terminal operation có thể dừng bằng exception | Task hoặc callback có thể thất bại | Operator có thể chuyển lỗi thành tín hiệu kết thúc |
-| Dọn tài nguyên | `try-with-resources` cho stream có tài nguyên | Thực hiện bên trong task | Theo cơ chế nguồn và vòng đời subscription |
-| Bên nhận không còn cần kết quả | Dừng duyệt và đóng stream | Cancellation không mặc định hủy được I/O đang chạy | Gửi cancel; tác động đến nguồn tùy khả năng triển khai |
-| Thử lại | Cần tạo lại nguồn và xác định công việc đã làm | Có thể phải giao lại task, không chỉ đọc lại cùng future | Retry có thể đăng ký lại và thực hiện lại nguồn |
+| Query failure | May throw on repository call or during traversal | Usually completes exceptionally if error occurs in task | Usually emits `onError` in subscription |
+| Element processing failure | Terminal operation may abort with exception | Task or callback may fail | Operators can convert error into terminal signal |
+| Resource cleanup | `try-with-resources` for resource-backed streams | Performed inside the task | Handled by source mechanism and subscription lifecycle |
+| Consumer no longer needs results | Stop iterating and close stream | Cancellation does not by default abort in-flight I/O | Send cancel; impact on source depends on implementation |
+| Retry | Must recreate source and account for prior work | May need to resubmit task, not re-read the same future | Retry may resubscribe and re-execute the source |
 
-Thử lại có thể lặp truy vấn và tác động nghiệp vụ. Với thao tác ghi, phải xác định idempotency và điều kiện thử lại; operator hay wrapper không cung cấp bảo đảm exactly-once.
+Retries can repeat queries and business side effects. For writes, define idempotency and retry conditions; operators or wrappers do not provide exactly-once guarantees.
 
-Một `catch` chỉ bao quanh việc dựng Flux chưa chắc bắt được lỗi xảy ra sau đó trong subscription. Cần xử lý ở pipeline hoặc tầng sở hữu subscription. Ngược lại, không phải mọi lỗi đều bị trì hoãn: việc kiểm tra đầu vào hoặc dựng biểu thức Java vẫn có thể ném ngay.
+A `catch` wrapping only `Flux` assembly may not catch errors occurring later during subscription. Handle them in the pipeline or the layer owning the subscription. Conversely, not every error is deferred: input validation or Java expression evaluation can still throw immediately.
 
-Tương tự, thêm một handler trả danh sách rỗng cho mọi lỗi có thể làm mất phân biệt giữa “không có dữ liệu” và “không đọc được dữ liệu”.
+Likewise, adding a handler that returns an empty list for every error blurs the distinction between "no data" and "unable to read data".
 
-## 9. Độ đồng thời, bộ nhớ và giới hạn tải
+## 9. Concurrency, Memory, and Load Bounds
 
-### 9.1. Stream không tự giới hạn mọi tài nguyên
+### 9.1. Stream Does Not Automatically Bound All Resources
 
-Dù duyệt từng phần tử, ứng dụng vẫn có thể giữ chúng trong một collection khác, tải nhiều quan hệ hoặc dùng operator cần buffer. Đo bộ nhớ thực tế thay vì suy từ tên kiểu trả về.
+Even when iterating element by element, an application may still hold them in another collection, load many associations, or use stateful buffering operators. Measure actual memory instead of inferring from the return type name.
 
-### 9.2. Executor không tạo thêm khả năng xử lý của database
+### 9.2. An Executor Does Not Increase Database Capacity
 
-Nếu executor có nhiều worker hơn số kết nối hoặc khả năng phục vụ của database, nhiều task có thể chỉ chờ tài nguyên. Queue tăng làm tăng thời gian chờ và bộ nhớ giữ đầu vào/request.
+If an executor has more workers than available database connections or database capacity, many tasks may simply block waiting on resources. Growing queues increase latency and memory holding inputs/requests.
 
-Theo dõi ít nhất số task đang chạy, số task chờ, thời gian chờ lấy kết nối, thời gian truy vấn và số task bị từ chối. Async có thể giúp thread gọi tiếp tục công việc, nhưng không làm database xử lý vô hạn truy vấn cùng lúc.
+Monitor at least active tasks, queued tasks, connection acquisition wait time, query time, and rejected tasks. Async can free the calling thread to continue other work, but it does not enable the database to execute infinite concurrent queries.
 
-### 9.3. Reactive vẫn có thể buffer lớn hoặc thực hiện công việc blocking
+### 9.3. Reactive Can Still Buffer Heavily or Perform Blocking Work
 
-Những thao tác như `collectList()` giữ toàn bộ phần tử cho đến khi nguồn hoàn tất. Một phép `flatMap` tạo nhiều công việc con cần được đánh giá về độ đồng thời, thứ tự và tài nguyên; tăng độ đồng thời không tự làm tăng thông lượng hữu ích.
+Operations like `collectList()` hold all elements until the source completes. A `flatMap` spawning many inner tasks must be evaluated for concurrency, ordering, and resources; raising concurrency does not automatically increase useful throughput.
 
-Không đặt lời gọi JPA, truy cập file blocking hoặc chờ khóa dài trong một `map` rồi coi pipeline đã không chặn chỉ vì kiểu ngoài cùng là Flux.
+Do not place JPA calls, blocking file access, or long lock waits inside a `map` and consider the pipeline non-blocking simply because the outer type is `Flux`.
 
-Backpressure có tác dụng trong phạm vi giao thức và cách các thành phần thực hiện nó. Nó không thay thế việc chọn truy vấn hữu hạn, tránh gom dữ liệu vô hạn và quản lý tác vụ phụ.
+Backpressure works within the protocol and how components implement it. It does not replace bounded queries, avoiding unbounded collection, and managing auxiliary tasks.
 
-## 10. Chọn mô hình theo nhu cầu
+## 10. Choosing a Model by Requirement
 
-| Nhu cầu | Lựa chọn đáng cân nhắc | Điều kiện cần giữ |
+| Need | Option to consider | Conditions to maintain |
 |---|---|---|
-| Xử lý dữ liệu đồng bộ từ nguồn hỗ trợ Stream | Java Stream từ repository | Đóng tài nguyên, transaction đúng phạm vi, kiểm tra fetch và bộ nhớ |
-| Giao một tác vụ blocking hữu hạn cho worker | `@Async` với future | Executor có giới hạn, xử lý lỗi, transaction nằm trong công việc |
-| Phối hợp nhiều kết quả hữu hạn trong mô hình imperative | Future và các phép kết hợp tương ứng | Không chặn vô ý, kiểm soát tải và timeout |
-| Phục vụ nhiều I/O đồng thời trên stack reactive | Reactive repository với driver phù hợp | Chuỗi xử lý không chặn, quản lý nhu cầu, transaction và tài nguyên |
-| Tích hợp thư viện blocking vào ứng dụng reactive | Cầu nối được cô lập trên scheduler phù hợp | Vẫn tính chi phí thread, kết nối và materialize dữ liệu |
-| Quét dữ liệu lớn với checkpoint | Batch/window hoặc cơ chế quét của store | Thiết kế ranh giới tiếp tục, tính nhất quán và xử lý lại |
+| Synchronous processing from a Stream-capable source | Java `Stream` from repository | Resource closing, proper transaction scope, inspect fetch and memory |
+| Offload a bounded blocking task to a worker | `@Async` with future | Bounded executor, error handling, transaction inside task |
+| Coordinate multiple finite results imperatively | Futures and corresponding combinators | Avoid accidental blocking, bound load and timeouts |
+| Serve high-concurrency I/O on a reactive stack | Reactive repository with matching driver | Non-blocking chain, demand management, transactions, and resources |
+| Integrate a blocking library into a reactive app | Isolated bridge on an appropriate scheduler | Still account for threads, connections, and data materialization |
+| Scan large datasets with checkpoints | Batch/window or store scanning mechanism | Design resume boundaries, consistency, and replay handling |
 
-Không cần chọn một mô hình duy nhất cho mọi module trong ứng dụng. Tuy nhiên, tại mỗi ranh giới cần nêu rõ kiểu dữ liệu, ai sở hữu tài nguyên, nơi công việc chạy và cách lỗi được chuyển tiếp.
+You do not have to pick one single model for every module in an application. However, at each boundary specify the data shape, who owns resources, where work executes, and how errors propagate.
 
-Ví dụ, một hệ thống JPA phục vụ tốt bằng mô hình imperative không tự có lợi chỉ vì đổi mọi kết quả sang Flux. Ngược lại, một ứng dụng R2DBC theo mô hình reactive sẽ mất lợi ích nếu thường xuyên gọi `block()` hoặc chèn truy vấn JDBC ngay trên event-loop.
+For example, a JPA system working well under an imperative model does not automatically benefit from changing every return type to `Flux`. Conversely, a reactive R2DBC application loses its benefits if it frequently calls `block()` or embeds JDBC queries directly on the event loop.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 |---|---|
-| “Stream nghĩa là async” | Stream Java mô tả duyệt dữ liệu; stream tuần tự thường chạy đồng bộ |
-| “Lazy nghĩa là chưa mở database” | Repository có thể đã lấy tài nguyên trước khi terminal operation bắt đầu |
-| “@Async nghĩa là non-blocking” | Worker vẫn có thể bị chặn bởi JDBC hoặc các thao tác khác |
-| “CompletableFuture tự tạo thread” | Future là abstraction kết quả; cần xem nơi task được giao và thực hiện |
-| “Flux luôn chạy ở thread khác” | Nguồn có thể phát đồng bộ; thread phụ thuộc nguồn và scheduler |
-| “Flux từ List là đọc database theo backpressure” | Danh sách có thể đã được tải đầy đủ từ trước |
-| “request(100) là LIMIT 100” | Nhu cầu phát phần tử khác giới hạn query ở store |
-| “parallel làm JPA nhanh hơn một cách an toàn” | Tính an toàn thread, transaction và nguồn cần được đánh giá riêng |
-| “Cancel bảo đảm query đã dừng” | Hủy yêu cầu và dừng công việc phía nguồn không nhất thiết tức thời |
-| “Reactive không cần quản lý tài nguyên” | Nguồn, subscription và transaction vẫn có vòng đời cần quản lý |
+| "Stream means async" | Java Stream describes data traversal; sequential streams typically run synchronously |
+| "Lazy means the database hasn't been touched" | The repository may have acquired resources before the terminal operation begins |
+| "@Async means non-blocking" | Workers can still be blocked by JDBC or other operations |
+| "CompletableFuture creates a thread" | A future is a result abstraction; check where the task is dispatched and executed |
+| "Flux always runs on another thread" | Sources can emit synchronously; threading depends on source and scheduler |
+| "Flux from List reads the database with backpressure" | The list may already have been fully loaded beforehand |
+| "request(100) is LIMIT 100" | Element emission demand differs from store query limits |
+| "parallel safely speeds up JPA" | Thread safety, transactions, and resource support must be evaluated separately |
+| "Cancel guarantees the query has stopped" | Requesting cancellation and stopping source work are not necessarily instantaneous |
+| "Reactive needs no resource management" | Sources, subscriptions, and transactions still have lifecycles to manage |
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài tập 1: Future nhưng request vẫn phải chờ
+### Exercise 1: Future Yet the Request Still Waits
 
-Một controller gọi repository async rồi lập tức `join()` để lấy danh sách. Có phải truy vấn đã trở thành non-blocking không?
+A controller calls an async repository and immediately calls `join()` to get the list. Has the query become non-blocking?
 
-**Gợi ý lời giải:** Không. Truy vấn có thể chạy ở worker nhưng thread controller lại chờ future. Driver blocking vẫn có thể giữ worker. Cần phân biệt chuyển việc sang thread khác và cách bên gọi tiếp nhận kết quả.
+**Solution hint:** No. The query may run on a worker, yet the controller thread waits on the future. A blocking driver can still hold the worker. Distinguish offloading work to another thread from how the caller receives the result.
 
-### Bài tập 2: Trả stream từ service transaction
+### Exercise 2: Returning a Stream from a Transactional Service
 
-Service được gắn `@Transactional` trả một `Stream<PurchaseOrder>`. Controller duyệt stream sau khi phương thức service kết thúc. Điều gì cần kiểm tra?
+A `@Transactional` service returns a `Stream<PurchaseOrder>`. The controller iterates the stream after the service method returns. What needs to be checked?
 
-**Gợi ý lời giải:** Transaction và tài nguyên cần thiết có thể đã hết phạm vi. Cần xác định bên sở hữu stream, giữ transaction phù hợp trong lúc tiêu thụ và bảo đảm đóng stream. Không chỉ nhìn annotation của phương thức tạo stream.
+**Solution hint:** The transaction and required resources may have already gone out of scope. Identify who owns the stream, keep an active transaction during consumption, and ensure stream closing. Do not look only at the annotation on the stream-creating method.
 
-### Bài tập 3: Flux từ JPA
+### Exercise 3: Flux from JPA
 
-Một service dùng `Flux.fromIterable(jpaRepository.findAll())`. Vì sao backpressure của downstream không chứng minh query JPA đọc từng dòng theo nhu cầu?
+A service uses `Flux.fromIterable(jpaRepository.findAll())`. Why does downstream backpressure not prove the JPA query reads row by row on demand?
 
-**Gợi ý lời giải:** Lời gọi JPA được đánh giá trước khi tạo Flux và đã materialize danh sách. Downstream có thể điều phối việc phát từ danh sách, nhưng việc truy vấn upstream đã xảy ra theo mô hình blocking đó.
+**Solution hint:** The JPA call is evaluated before creating the `Flux` and has already materialized the list. Downstream can pace emissions from the list, yet upstream querying already occurred under that blocking model.
 
-### Bài tập 4: Stream với limit
+### Exercise 4: Stream with limit
 
-Ứng dụng nhận Stream từ repository rồi gọi `.limit(10)`. Có thể kết luận database chỉ xử lý đúng 10 dòng không?
+An application receives a `Stream` from a repository and calls `.limit(10)`. Can we conclude the database processed exactly 10 rows?
 
-**Gợi ý lời giải:** Không. Limit này thuộc pipeline Java. Số dòng được truy vấn, fetch hoặc buffer tùy module và driver. Nếu cần giới hạn ở truy vấn, dùng cơ chế giới hạn được repository/module hỗ trợ và kiểm tra hành vi tương ứng.
+**Solution hint:** No. That limit belongs to the Java pipeline. How many rows are queried, fetched, or buffered depends on the module and driver. If query-level limiting is needed, use the limiting mechanism supported by the repository/module and verify its behavior.
 
-### Bài tập 5: Không thấy query chạy
+### Exercise 5: No Query Appears to Run
 
-Một phương thức tạo pipeline từ reactive repository rồi bỏ kết quả, không trả nó cho framework và không có subscriber. Tại sao truy vấn có thể chưa chạy?
+A method builds a pipeline from a reactive repository and discards the result, neither returning it to the framework nor subscribing to it. Why might the query not run?
 
-**Gợi ý lời giải:** Nguồn truy vấn reactive thông thường thực thi khi có subscription. Cần để tầng phù hợp sở hữu và tiêu thụ publisher, thay vì bỏ pipeline hoặc tự tạo subscription tách rời mà không quản lý vòng đời.
+**Solution hint:** Typical reactive query sources execute upon subscription. Let the appropriate layer own and consume the publisher rather than discarding the pipeline or creating detached subscriptions without lifecycle management.
 
-### Bài tập 6: Async và lazy loading
+### Exercise 6: Async and Lazy Loading
 
-Một worker trả entity qua future. Sau khi worker kết thúc, callback ở một thread khác truy cập quan hệ lazy. Có nên giả định transaction của bên gọi ban đầu bảo vệ thao tác này không?
+A worker returns an entity through a future. After the worker finishes, a callback on another thread accesses a lazy association. Should we assume the original caller's transaction protects this operation?
 
-**Gợi ý lời giải:** Không. Transaction imperative không tự lan qua ranh giới thread, và vòng đời entity có thể đã tách khỏi tài nguyên cần thiết. Nên xác định fetch plan hoặc chuẩn bị DTO trong phạm vi đọc phù hợp.
+**Solution hint:** No. Imperative transactions do not automatically cross thread boundaries, and the entity's lifecycle may already be detached from required resources. Define a fetch plan or prepare DTOs within an appropriate read scope.
 
-### Bài tập 7: Reactive nhưng bộ nhớ vẫn tăng
+### Exercise 7: Reactive Yet Memory Still Grows
 
-Một pipeline đọc nhiều bản ghi rồi `collectList()` trước khi ghi file. Backpressure có bảo đảm không giữ toàn bộ dữ liệu không?
+A pipeline reads many records and calls `collectList()` before writing a file. Does backpressure guarantee not holding all the data?
 
-**Gợi ý lời giải:** Không. `collectList()` cần tích lũy toàn bộ kết quả trước khi phát danh sách. Cần thiết kế bước tiêu thụ, buffer và kích thước dữ liệu theo nhu cầu thực tế.
+**Solution hint:** No. `collectList()` must accumulate the entire result before emitting the list. Design the consumption step, buffers, and data size according to real requirements.
 
-## 13. Những điều cần ghi nhớ
+## 13. Key Takeaways
 
-- Java Stream, async task và Reactive Streams giải quyết những khía cạnh khác nhau của việc nhận và xử lý dữ liệu.
-- Lazy, asynchronous, parallel và non-blocking không phải các từ thay thế cho nhau.
-- Stream từ repository cần được tiêu thụ và đóng trong phạm vi tài nguyên phù hợp; nó không tự chuyển việc sang thread khác.
-- `@Async` chuyển công việc qua executor khi lời gọi được cơ chế Spring tương ứng xử lý; nó không thay đổi bản chất driver blocking.
-- Future chứa danh sách là một kết quả hoàn tất, khác với publisher phát nhiều phần tử theo nhu cầu.
-- Reactive repository cần module và driver tương ứng; đổi wrapper không biến JPA/JDBC thành nguồn non-blocking.
-- Backpressure điều phối phát phần tử, không tự thay SQL LIMIT, query filter hay mọi giới hạn bộ nhớ.
-- Transaction, xử lý lỗi, hủy và tài nguyên phải đi theo mô hình thực thi thực tế, thay vì suy từ tên kiểu trả về.
+- Java `Stream`, async tasks, and Reactive Streams address different aspects of receiving and processing data.
+- Lazy, asynchronous, parallel, and non-blocking are not interchangeable terms.
+- A repository `Stream` must be consumed and closed within an appropriate resource scope; it does not automatically offload work to another thread.
+- `@Async` dispatches work via an executor when handled by the corresponding Spring mechanism; it does not alter a blocking driver's nature.
+- A future wrapping a list is a single completed result, distinct from a publisher emitting elements by demand.
+- Reactive repositories require the corresponding module and driver; swapping wrappers does not turn JPA/JDBC into non-blocking sources.
+- Backpressure regulates element emission; it does not replace SQL `LIMIT`, query filters, or all memory bounds.
+- Transactions, error handling, cancellation, and resources must follow the actual execution model rather than assumptions drawn from return type names.

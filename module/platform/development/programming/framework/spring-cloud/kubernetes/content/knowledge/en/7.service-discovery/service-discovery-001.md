@@ -1,19 +1,19 @@
-# DiscoveryClient trong mô hình Spring Cloud Commons
+# DiscoveryClient in the Spring Cloud Commons Model
 
-## 1. DiscoveryClient giải quyết bài toán gì?
+## 1. What problem does DiscoveryClient solve?
 
-Một ứng dụng Spring Cloud có thể cần tìm địa chỉ của dịch vụ khác mà không hard-code danh sách Pod. Spring Cloud Commons đưa ra abstraction DiscoveryClient để lớp gọi dịch vụ hỏi:
+A Spring Cloud application may need to find the address of another service without hard-coding a list of Pods. Spring Cloud Commons provides the DiscoveryClient abstraction so the calling layer can ask:
 
 ~~~text
-“Service có tên inventory-service hiện có những instance nào?”
+"Which instances currently exist for the service named inventory-service?"
 ~~~
 
-Lớp sử dụng không nhất thiết biết backend discovery là Kubernetes, Eureka, Consul hay một hệ thống khác. Backend cụ thể cung cấp implementation phù hợp, còn ứng dụng làm việc với khái niệm ServiceInstance.
+The consuming layer does not necessarily know whether the discovery backend is Kubernetes, Eureka, Consul, or another system. The specific backend provides a suitable implementation, while the application works with the ServiceInstance concept.
 
-Trong môi trường Kubernetes, implementation có thể lấy dữ liệu từ Service, EndpointSlice hoặc resource liên quan rồi chuyển thành danh sách instance. Tuy nhiên, DiscoveryClient không phải Kubernetes API server và cũng không thay thế Service. Nó là lớp abstraction ở phía ứng dụng:
+In a Kubernetes environment, the implementation can fetch data from Services, EndpointSlices, or related resources and convert it into a list of instances. However, DiscoveryClient is not the Kubernetes API server and does not replace a Service. It is an application-side abstraction layer:
 
 ~~~text
-Ứng dụng Spring
+Spring Application
     |
     v
 Spring Cloud Commons DiscoveryClient
@@ -25,13 +25,13 @@ Kubernetes discovery integration
 Kubernetes client -> Service/EndpointSlice/API server
 ~~~
 
-Nếu ứng dụng chỉ gọi một Service cố định qua DNS, DiscoveryClient có thể không cần thiết. Nếu ứng dụng cần danh sách instance, metadata, lựa chọn động hoặc tích hợp Spring Cloud LoadBalancer, abstraction này có giá trị rõ hơn.
+If an application only calls a fixed Service via DNS, DiscoveryClient may not be necessary. If the application needs the instance list, metadata, dynamic selection, or Spring Cloud LoadBalancer integration, this abstraction provides clearer value.
 
-Bài học thuộc phần **Khám phá dịch vụ** của module **Spring Cloud Kubernetes**. Mục tiêu là hiểu vai trò của DiscoveryClient, cách implementation Kubernetes cung cấp ServiceInstance và các điều kiện cần kiểm tra trước khi dùng discovery trong ứng dụng Spring.
+This lesson belongs to the **Service Discovery** section of the **Spring Cloud Kubernetes** module. The goal is to understand the role of DiscoveryClient, how the Kubernetes implementation provides ServiceInstance objects, and the prerequisites to check before using discovery in a Spring application.
 
-## 2. Spring Cloud Commons tạo ranh giới giữa caller và backend
+## 2. Spring Cloud Commons creates a boundary between caller and backend
 
-Lớp gọi không nên phụ thuộc trực tiếp vào model của Kubernetes nếu nhu cầu chỉ là tìm instance. Nó có thể dùng abstraction chung:
+The calling layer should not depend directly on the Kubernetes model if the requirement is only to look up instances. It can use the common abstraction:
 
 ~~~java
 import org.springframework.cloud.client.ServiceInstance;
@@ -53,91 +53,91 @@ class InventoryLocator {
 }
 ~~~
 
-Mã trên chỉ minh họa ý tưởng. Tên service ID, bean và cách inject phụ thuộc ứng dụng. Caller không tự biết EndpointSlice hay namespace nếu backend đã chuyển đổi dữ liệu thành ServiceInstance.
+The code above only illustrates the idea. The service ID name, bean, and injection style depend on the application. The caller does not directly know about EndpointSlices or namespaces if the backend has already converted the data into ServiceInstance objects.
 
-Thông tin thường có trong ServiceInstance:
+Information typically present in a ServiceInstance:
 
 - Service ID.
-- Host hoặc địa chỉ instance.
+- Host or instance address.
 - Port.
-- Scheme hoặc cờ secure.
-- Metadata tùy backend.
-- URI được xây dựng từ các thành phần trên.
+- Scheme or secure flag.
+- Backend-specific metadata.
+- URI constructed from the components above.
 
-Backend có thể trả danh sách rỗng nếu service ID không tồn tại, namespace không đúng, endpoint chưa ready, filter loại bỏ instance, cache chưa đồng bộ hoặc client không có quyền đọc API. Danh sách rỗng không tự cho biết nguyên nhân.
+The backend may return an empty list if the service ID does not exist, the namespace is wrong, endpoints are not ready, a filter excludes the instances, the cache is not yet synchronized, or the client lacks API read permissions. An empty list does not by itself indicate the cause.
 
-Abstraction giúp thay backend dễ hơn, nhưng không làm mất các khác biệt vận hành. Kubernetes vẫn có readiness, namespace, RBAC, watch, cache và độ trễ hội tụ. Caller cần xử lý không có instance và lỗi gọi dịch vụ.
+The abstraction makes it easier to swap backends, but it does not eliminate operational differences. Kubernetes still has readiness, namespaces, RBAC, watches, caching, and convergence latency. The caller needs to handle missing instances and service call failures.
 
-## 3. Blocking và reactive discovery
+## 3. Blocking and reactive discovery
 
-Spring Cloud Commons có đường tích hợp blocking và trong một số stack có reactive DiscoveryClient. Cần chọn path phù hợp với ứng dụng:
+Spring Cloud Commons has a blocking integration path and, in some stacks, a reactive DiscoveryClient. You need to choose the path that matches the application:
 
-| Mô hình ứng dụng | Điều cần kiểm tra |
+| Application model | What to check |
 |---|---|
-| Spring MVC/blocking | DiscoveryClient blocking và HTTP client blocking |
-| Spring WebFlux/reactive | Reactive discovery path và HTTP client reactive |
-| Ứng dụng có cả hai | Bean candidate, adapter và cách LoadBalancer chọn supplier |
-| Chỉ gọi DNS | Có thể không cần discovery abstraction |
+| Spring MVC/blocking | Blocking DiscoveryClient and blocking HTTP client |
+| Spring WebFlux/reactive | Reactive discovery path and reactive HTTP client |
+| Application with both | Bean candidates, adapters, and how LoadBalancer selects a supplier |
+| DNS-only calls | Discovery abstraction may not be needed |
 
-Không gọi blocking discovery trên event loop của ứng dụng reactive nếu implementation thực hiện I/O hoặc chờ API. Ngược lại, không thêm reactive abstraction chỉ vì một dependency khác có mặt.
+Do not call blocking discovery on the event loop of a reactive application if the implementation performs I/O or waits on the API. Conversely, do not add the reactive abstraction just because another dependency is present.
 
-Tên bean và property có thể thay đổi theo phiên bản. Kiểm tra type, auto-configuration và log startup thay vì đoán một tên bean cố định. Nếu có nhiều implementation, cần xác định implementation nào được chọn và vì sao.
+Bean names and properties can vary by version. Check the types, auto-configuration, and startup logs instead of guessing a fixed bean name. If multiple implementations exist, determine which implementation is selected and why.
 
-Một discovery call có thể đọc cache thay vì gọi API ở mỗi lần:
+A discovery call may read from a cache instead of calling the API on every invocation:
 
 ~~~text
 Caller -> DiscoveryClient -> cache
                          |
-                         '-- watch/list Kubernetes khi cần refresh
+                         '-- watch/list Kubernetes when refresh is needed
 ~~~
 
-Điều này tốt cho tải API nhưng khiến dữ liệu có độ trễ. Caller không nên coi danh sách instance là trạng thái nhất quán tức thời.
+This is good for API load, but it introduces data latency. The caller should not treat the instance list as instantaneously consistent state.
 
-## 4. DiscoveryClient và Kubernetes Service
+## 4. DiscoveryClient and Kubernetes Service
 
-Kubernetes Service cung cấp tên và điểm truy cập ổn định. DiscoveryClient có thể cung cấp thông tin chi tiết hơn tùy integration:
+A Kubernetes Service provides a stable name and access point. DiscoveryClient can provide more detailed information depending on the integration:
 
 ~~~text
 Service/DNS
-  -> gọi một tên ổn định
-  -> Kubernetes chọn backend
+  -> call a stable name
+  -> Kubernetes selects the backend
 
 DiscoveryClient
-  -> lấy danh sách ServiceInstance
-  -> ứng dụng hoặc LoadBalancer chọn instance
+  -> retrieve the ServiceInstance list
+  -> application or LoadBalancer selects an instance
 ~~~
 
-So sánh:
+Comparison:
 
-| Nhu cầu | Service/DNS | DiscoveryClient |
+| Need | Service/DNS | DiscoveryClient |
 |---|---|---|
-| Gọi Service đã biết tên | Phù hợp, đơn giản | Có thể dư thừa |
-| Không cần đọc API từ Pod | Thường đạt được | Thường cần integration API |
-| Cần danh sách instance | Không trực tiếp cung cấp cho caller | Phù hợp hơn |
-| Cần metadata instance | Hạn chế | Có thể hỗ trợ tùy backend |
-| Client-side load balancing | Không phải vai trò chính | Cung cấp nguồn instance |
-| Phạm vi namespace | DNS đầy đủ hoặc cấu hình | Discovery scope và RBAC |
+| Calling a Service with a known name | Suitable, simple | May be redundant |
+| No need to read API from Pod | Usually achieved | Usually requires API integration |
+| Needing an instance list | Not directly exposed to caller | More suitable |
+| Needing instance metadata | Limited | Can be supported depending on backend |
+| Client-side load balancing | Not its primary role | Provides the instance source |
+| Namespace scope | Full DNS name or configuration | Discovery scope and RBAC |
 
-Nếu Order chỉ gọi inventory-service trong namespace shop, URL DNS đầy đủ có thể đủ:
+If Order only calls inventory-service in the shop namespace, a full DNS URL may be sufficient:
 
 ~~~text
 http://inventory-service.shop.svc.cluster.local:8080
 ~~~
 
-Nếu Order cần chọn instance theo metadata hoặc dùng Spring Cloud LoadBalancer, DiscoveryClient có thể hợp lý. Đừng bật discovery chỉ để lấy lại địa chỉ ClusterIP mà DNS đã cung cấp.
+If Order needs to select an instance based on metadata or use Spring Cloud LoadBalancer, DiscoveryClient may make sense. Do not enable discovery just to retrieve the ClusterIP address that DNS already provides.
 
-## 5. Kubernetes implementation biến resource thành ServiceInstance
+## 5. How the Kubernetes implementation turns resources into ServiceInstance
 
-Một integration Kubernetes có thể đi qua các bước:
+A Kubernetes integration may go through the following steps:
 
-1. Nhận service ID và namespace scope.
-2. Đọc Service, EndpointSlice hoặc resource được cấu hình.
-3. Lọc resource theo selector, label, readiness và port.
-4. Chuyển backend thành ServiceInstance.
-5. Lưu cache và theo dõi thay đổi.
-6. Trả danh sách cho caller hoặc LoadBalancer.
+1. Receive the service ID and namespace scope.
+2. Read the Service, EndpointSlice, or configured resources.
+3. Filter resources by selector, labels, readiness, and port.
+4. Convert the backend into ServiceInstance objects.
+5. Cache the results and watch for changes.
+6. Return the list to the caller or LoadBalancer.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Service ID
@@ -154,49 +154,49 @@ Kubernetes discovery integration
 List<ServiceInstance>
 ~~~
 
-Các chi tiết resource và filter phụ thuộc release train, client implementation và property. Không giả định implementation luôn đọc Pod trực tiếp. Có dòng dựa vào Service/EndpointSlice, có mode hoặc tính năng cần metadata Pod.
+Resource and filtering details depend on the release train, client implementation, and properties. Do not assume the implementation always reads Pods directly. Some lines rely on Service/EndpointSlice, while some modes or features require Pod metadata.
 
-Khi điều tra, xác định:
+When investigating, determine:
 
-- Resource nào được đọc.
-- API group nào được gọi.
-- Namespace nào được quét.
-- Verb nào cần: get, list, watch.
-- Endpoint chưa ready có bị loại không.
-- Port nào được chọn.
-- Host trong ServiceInstance là ClusterIP, Pod IP hay hostname.
-- Metadata nào được chuyển cho caller.
+- Which resources are read.
+- Which API groups are called.
+- Which namespaces are scanned.
+- Which verbs are needed: get, list, watch.
+- Whether unready endpoints are excluded.
+- Which port is selected.
+- Whether the host in ServiceInstance is a ClusterIP, Pod IP, or hostname.
+- What metadata is forwarded to the caller.
 
-Nếu host là ClusterIP, LoadBalancer phía ứng dụng không nhất thiết đang chọn Pod. Nếu host là Pod IP, ứng dụng tham gia client-side load balancing và phải chịu cache, readiness, connection pool và retry.
+If the host is a ClusterIP, the application-side LoadBalancer is not necessarily selecting Pods. If the host is a Pod IP, the application participates in client-side load balancing and must deal with caching, readiness, connection pools, and retries.
 
-## 6. Service ID và namespace
+## 6. Service ID and namespace
 
-DiscoveryClient thường nhận service ID dạng chuỗi. Khi nhiều namespace có cùng Service name, chuỗi đơn giản có thể không đủ để phân biệt.
+DiscoveryClient typically takes a string service ID. When multiple namespaces have the same Service name, a simple string may not be enough to distinguish them.
 
-Ví dụ:
+Example:
 
 ~~~text
 shop/inventory-service
 billing/inventory-service
 ~~~
 
-Một integration có thể dùng namespace property riêng, metadata hoặc quy ước service ID; không có quy tắc chung rằng mọi implementation tự hiểu dấu gạch chéo. Hãy kiểm tra cách backend tạo và lọc ServiceInstance.
+An integration may use a separate namespace property, metadata, or a service ID convention; there is no universal rule that every implementation automatically understands slashes. Check how the backend creates and filters ServiceInstance objects.
 
-Các chiến lược:
+Strategies:
 
-1. Mỗi môi trường chỉ dùng một namespace scope.
-2. Dùng tên Service khác nhau giữa namespace.
-3. Đưa namespace vào cấu hình đích.
-4. Dùng metadata hoặc service ID qualified nếu integration hỗ trợ.
-5. Dùng DNS đầy đủ cho lời gọi namespace đã biết.
+1. Each environment uses only a single namespace scope.
+2. Use different Service names across namespaces.
+3. Place the namespace in the target configuration.
+4. Use metadata or a qualified service ID if supported by the integration.
+5. Use full DNS for calls to a known namespace.
 
-Không trộn nhiều instance cùng service ID nếu caller không có cách chọn đúng tenant. Một danh sách hợp lệ về mặt kỹ thuật vẫn có thể gây định tuyến sai về mặt nghiệp vụ.
+Do not mix multiple instances under the same service ID if the caller has no way to select the right tenant. A list that is technically valid can still cause incorrect business routing.
 
-Namespace hiện tại cũng không tự quyết định discovery scope. Client có thể chỉ đọc namespace hiện tại, đọc namespace cấu hình hoặc đọc nhiều namespace nếu RBAC cho phép.
+The current namespace also does not automatically determine the discovery scope. The client may read only the current namespace, read configured namespaces, or read multiple namespaces if RBAC allows.
 
-## 7. DiscoveryClient và Spring Cloud LoadBalancer
+## 7. DiscoveryClient and Spring Cloud LoadBalancer
 
-Spring Cloud LoadBalancer thường dùng nguồn ServiceInstance để chọn một instance:
+Spring Cloud LoadBalancer typically uses a ServiceInstance source to choose an instance:
 
 ~~~text
 Service ID
@@ -206,34 +206,34 @@ Service ID
     -> HTTP client
 ~~~
 
-LoadBalancer không tự tạo danh sách instance. Nếu không có discovery hoặc supplier phù hợp, nó không thể chọn đích.
+LoadBalancer does not build the instance list on its own. Without discovery or an appropriate supplier, it cannot select a target.
 
-Cần xác định lớp nào chịu trách nhiệm:
+It is necessary to clarify which layer is responsible for what:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Kubernetes Service | Điểm truy cập, selector và routing nền tảng |
-| DiscoveryClient | Lấy danh sách instance theo service ID |
-| ServiceInstance supplier | Cung cấp danh sách cho LoadBalancer |
-| LoadBalancer | Chọn một instance |
-| HTTP client | Kết nối, timeout, retry và xử lý response |
+| Kubernetes Service | Access point, selector, and platform routing |
+| DiscoveryClient | Retrieve instance list by service ID |
+| ServiceInstance supplier | Provide the list to LoadBalancer |
+| LoadBalancer | Select an instance |
+| HTTP client | Connection, timeout, retry, and response handling |
 
-Nếu DiscoveryClient trả host là ClusterIP, Kubernetes có thể tiếp tục cân bằng ở phía Service. Nếu trả Pod address, LoadBalancer chọn instance trực tiếp. Hai kiểu này có hành vi khác nhau khi Pod readiness đổi.
+If DiscoveryClient returns a ClusterIP as the host, Kubernetes may continue load balancing on the Service side. If it returns a Pod address, LoadBalancer selects the instance directly. These two styles behave differently when Pod readiness changes.
 
-Những vấn đề cần kiểm tra:
+Things to verify:
 
-- Service ID trong request có khớp service ID discovery không?
-- Danh sách có rỗng hoặc stale không?
-- Connection pool có giữ backend cũ không?
-- Retry có lặp thao tác nghiệp vụ không?
-- Port và scheme của ServiceInstance có đúng không?
-- Metadata namespace có bị mất khi chuyển qua supplier không?
+- Does the service ID in the request match the discovery service ID?
+- Is the list empty or stale?
+- Does the connection pool hold onto old backends?
+- Do retries repeat business operations?
+- Are the port and scheme of the ServiceInstance correct?
+- Is namespace metadata lost when passed through the supplier?
 
-Không bật nhiều lớp load balancing mà không biết mỗi lớp chọn đích nào.
+Do not enable multiple load balancing layers without knowing how each layer selects its target.
 
-## 8. Cấu hình và bật discovery
+## 8. Configuring and enabling discovery
 
-Tên property phụ thuộc phiên bản Spring Cloud Kubernetes. Về mặt khái niệm, ứng dụng cần phân biệt:
+Property names depend on the Spring Cloud Kubernetes version. Conceptually, the application needs to distinguish:
 
 ~~~yaml
 spring:
@@ -243,22 +243,22 @@ spring:
         enabled: true
 ~~~
 
-Đây là ví dụ minh họa, cần đối chiếu property metadata của release train. Một số ứng dụng còn cần cấu hình namespace, label selector, service filters hoặc cách đọc endpoint.
+This is an illustrative example; refer to the release train's property metadata. Some applications also need to configure namespaces, label selectors, service filters, or how endpoints are read.
 
-Khi bật discovery, kiểm tra:
+When enabling discovery, check:
 
-- Starter discovery đã có đúng họ Kubernetes client chưa?
-- Auto-configuration có match không?
-- Bean DiscoveryClient đã được tạo chưa?
-- Property discovery có bị profile hoặc environment override không?
-- Client đang chạy trong cluster hay ngoài cluster?
-- ServiceAccount có quyền đọc resource không?
+- Does the discovery starter match the right Kubernetes client family?
+- Does the auto-configuration match?
+- Has the DiscoveryClient bean been created?
+- Is the discovery property overridden by a profile or environment variable?
+- Is the client running inside or outside the cluster?
+- Does the ServiceAccount have permission to read the resources?
 
-Không dùng một starter tổng hợp nếu ứng dụng chỉ cần DNS. Mỗi capability bổ sung có thể kéo dependency, client connection, RBAC và log vận hành.
+Do not use an all-in-one starter if the application only needs DNS. Each additional capability can pull in dependencies, client connections, RBAC requirements, and operational logs.
 
-## 9. RBAC cho DiscoveryClient
+## 9. RBAC for DiscoveryClient
 
-Nếu integration đọc Service và EndpointSlice, Role cần đúng API group và verb:
+If the integration reads Services and EndpointSlices, the Role needs the right API groups and verbs:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -275,7 +275,7 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Binding với ServiceAccount của Pod:
+Bind it to the Pod's ServiceAccount:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -293,150 +293,150 @@ roleRef:
   name: order-discovery-reader
 ~~~
 
-Đây là ví dụ phạm vi tối thiểu có thể cần, không phải danh sách đảm bảo cho mọi integration. Client cụ thể có thể đọc Endpoints thay vì EndpointSlice, hoặc cần resource khác cho metadata.
+This is an example of the minimum scope that may be needed, not a guaranteed list for every integration. A specific client may read Endpoints instead of EndpointSlice, or require another resource for metadata.
 
-Nếu discovery nhiều namespace, lặp binding theo namespace hoặc dùng ClusterRole với RoleBinding namespaced. Tránh ClusterRoleBinding toàn cluster trừ khi yêu cầu thật sự là cluster-wide.
+For multi-namespace discovery, repeat bindings per namespace or use a ClusterRole with namespaced RoleBindings. Avoid a cluster-wide ClusterRoleBinding unless the requirement is truly cluster-wide.
 
-Lỗi thường gặp:
+Common mistakes:
 
-| Lỗi | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| ServiceAccount không được gắn vào Pod | Pod dùng default hoặc danh tính khác |
-| Binding ở sai namespace | Pod có token nhưng resource namespace không được cấp |
-| Sai API group | EndpointSlice bị từ chối |
-| Thiếu list/watch | Cache hoặc watch không khởi động |
-| Đọc namespace khác Role scope | Discovery rỗng hoặc 403 |
-| Cấp cluster-admin | Hoạt động nhưng vượt nhu cầu |
+| ServiceAccount not attached to the Pod | Pod uses default or another identity |
+| Binding in the wrong namespace | Pod has a token, but the resource namespace is not granted |
+| Wrong API group | EndpointSlice is rejected |
+| Missing list/watch | Cache or watch fails to start |
+| Reading a namespace outside Role scope | Discovery is empty or returns 403 |
+| Granting cluster-admin | Works, but exceeds what is needed |
 
-Một ServiceAccount token hợp lệ không chứng minh DiscoveryClient có quyền đọc.
+A valid ServiceAccount token does not prove that DiscoveryClient has read permissions.
 
-## 10. Cache, watch và độ trễ
+## 10. Cache, watch, and latency
 
-DiscoveryClient thường cần cache để tránh gọi API theo từng request nghiệp vụ. Cache được cập nhật bằng list/watch hoặc cơ chế refresh của integration.
+DiscoveryClient typically requires a cache to avoid calling the API on every business request. The cache is updated via list/watch or the integration's refresh mechanism.
 
-Một chuỗi thay đổi có thể là:
+A change chain might look like this:
 
 ~~~text
-Pod readiness thay đổi
-    -> EndpointSlice/controller cập nhật
-    -> discovery watch nhận event
-    -> cache cập nhật
-    -> ServiceInstance list mới
-    -> LoadBalancer dùng dữ liệu mới
+Pod readiness changes
+    -> EndpointSlice/controller updates
+    -> discovery watch receives event
+    -> cache updates
+    -> new ServiceInstance list
+    -> LoadBalancer uses new data
 ~~~
 
-Mỗi bước có độ trễ. Trong lúc hội tụ:
+Each step has latency. During convergence:
 
-- Pod mới ready chưa xuất hiện ở mọi cache.
-- Pod terminating có thể còn connection cũ.
-- Watch có thể bị đóng và phải resync.
-- API server trả resource version cũ.
-- Nhiều replica có cache khác thời điểm.
+- A newly ready Pod may not yet appear in every cache.
+- A terminating Pod may still have active old connections.
+- A watch may close and require a resync.
+- The API server may return an older resource version.
+- Multiple replicas may have caches at different points in time.
 
-Không dùng cache discovery làm nguồn sự thật cho giao dịch không thể sai. HTTP client vẫn cần timeout và xử lý lỗi. Retry phải cân nhắc idempotency.
+Do not use the discovery cache as the source of truth for operations that cannot fail. The HTTP client still needs timeouts and error handling. Retries must consider idempotency.
 
-Các tín hiệu nên quan sát:
+Signals to observe:
 
-- Thời điểm sync gần nhất.
-- Số instance trong cache theo service ID.
-- Số lỗi watch/reconnect.
-- Độ tuổi cache.
-- Namespace đang bị lỗi.
-- Tỉ lệ request không có instance.
+- Time of the most recent sync.
+- Number of instances in the cache per service ID.
+- Number of watch/reconnect errors.
+- Cache age.
+- Namespaces experiencing errors.
+- Rate of requests with no instances.
 
-Không log token, Secret hoặc toàn bộ payload resource chỉ để debug cache.
+Do not log tokens, Secrets, or entire resource payloads just to debug the cache.
 
-## 11. Discovery không thay thế health probe
+## 11. Discovery does not replace health probes
 
-Kubernetes readiness và DiscoveryClient có liên quan nhưng không đồng nhất:
+Kubernetes readiness and DiscoveryClient are related but not identical:
 
-- Readiness ảnh hưởng việc endpoint được công bố là sẵn sàng.
-- DiscoveryClient đọc dữ liệu đã công bố và có cache/filter riêng.
-- LoadBalancer chọn từ danh sách mà nó nhận được.
-- Connection pool có thể giữ connection qua thời điểm readiness đổi.
+- Readiness affects whether an endpoint is published as ready.
+- DiscoveryClient reads published data and has its own cache and filters.
+- LoadBalancer selects from the list it receives.
+- A connection pool may keep connections open across readiness transitions.
 
-Nếu request tới Pod không sẵn sàng, kiểm tra cả:
+If requests reach an unready Pod, check all of the following:
 
-1. Readiness probe có phản ánh đúng điều kiện phục vụ không?
-2. EndpointSlice có ready false hoặc terminating không?
-3. Discovery cache đã refresh chưa?
-4. Connection pool có dùng connection cũ không?
-5. ServiceInstance host là ClusterIP hay Pod address?
+1. Does the readiness probe accurately reflect serving conditions?
+2. Is the EndpointSlice marked ready false or terminating?
+3. Has the discovery cache refreshed yet?
+4. Is the connection pool reusing old connections?
+5. Is the ServiceInstance host a ClusterIP or a Pod address?
 
-Không gắn lỗi API discovery vào liveness một cách máy móc. API server tạm thời không sẵn sàng không nhất thiết có nghĩa ứng dụng phải bị restart.
+Do not mechanically tie discovery API errors to liveness. Temporary API server unavailability does not necessarily mean the application should be restarted.
 
-## 12. Xử lý không có instance
+## 12. Handling missing instances
 
-Caller phải có chính sách khi DiscoveryClient trả danh sách rỗng:
+The caller must have a policy when DiscoveryClient returns an empty list:
 
 ~~~java
 List<ServiceInstance> instances =
         discoveryClient.getInstances("inventory-service");
 
 if (instances.isEmpty()) {
-    // timeout/fallback/error theo chính sách nghiệp vụ
+    // timeout/fallback/error according to business policy
 }
 ~~~
 
-Không spin loop vô hạn để chờ instance. Không retry nhanh khi API server đang lỗi. Cần tách:
+Do not spin-loop indefinitely waiting for an instance. Do not retry rapidly when the API server is failing. Distinguish between:
 
-- Service không tồn tại.
-- Service tồn tại nhưng không có endpoint ready.
-- Discovery filter loại hết endpoint.
-- Client không có quyền.
-- Cache chưa đồng bộ.
-- API server hoặc mạng tạm thời lỗi.
+- The service does not exist.
+- The service exists, but has no ready endpoints.
+- Discovery filters excluded all endpoints.
+- The client lacks permissions.
+- The cache is not yet synchronized.
+- Temporary API server or network errors.
 
-Phản ứng có thể là trả lỗi rõ ràng, dùng fallback an toàn, chờ có giới hạn hoặc chuyển sang queue. Không dùng fallback DNS nếu hostname chưa được xác định đúng và thao tác không an toàn.
+Responses may include returning a clear error, using a safe fallback, waiting with a bound, or offloading to a queue. Do not fall back to DNS if the hostname has not been properly verified and the operation is unsafe.
 
-Với load balancing, empty supplier thường dẫn tới lỗi không tìm được instance. Health và metric nên phân biệt lỗi “no instance” với lỗi response từ một instance đã được chọn.
+With load balancing, an empty supplier typically leads to a failure to find an instance. Health checks and metrics should distinguish "no instance" errors from error responses returned by a selected instance.
 
-## 13. Các nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-### “DiscoveryClient là Kubernetes Service”
+### "DiscoveryClient is a Kubernetes Service"
 
-Service là tài nguyên nền tảng; DiscoveryClient là abstraction phía Spring để lấy ServiceInstance.
+A Service is a platform resource; DiscoveryClient is a Spring-side abstraction for retrieving ServiceInstance objects.
 
-### “Có DiscoveryClient thì không cần DNS”
+### "With DiscoveryClient, DNS is not needed"
 
-DiscoveryClient có thể đọc Service/endpoint, nhưng Service vẫn là nguồn định danh Kubernetes trong nhiều thiết kế. Gọi DNS cố định có thể đơn giản hơn.
+DiscoveryClient can read Services/endpoints, but a Service remains the Kubernetes identity source in many designs. Fixed DNS calls can be simpler.
 
-### “LoadBalancer tự khám phá Pod”
+### "LoadBalancer discovers Pods on its own"
 
-LoadBalancer cần ServiceInstance supplier. DiscoveryClient hoặc nguồn khác cung cấp danh sách.
+LoadBalancer requires a ServiceInstance supplier. DiscoveryClient or another source provides the list.
 
-### “Danh sách instance luôn mới nhất”
+### "The instance list is always up to date"
 
-Cache, watch và network có độ trễ. Phải xử lý stale data và connection cũ.
+Caches, watches, and networks have latency. Stale data and old connections must be handled.
 
-### “Một service ID đủ cho mọi namespace”
+### "One service ID is enough for every namespace"
 
-Nếu nhiều namespace có cùng tên, cần scope hoặc quy ước định danh để tránh chọn nhầm.
+If multiple namespaces share the same name, a scope or naming convention is needed to avoid choosing the wrong target.
 
-### “403 chứng minh Service không tồn tại”
+### "403 proves the Service does not exist"
 
-403 thường là lỗi authorization. Service có thể tồn tại nhưng ServiceAccount không được đọc.
+403 is usually an authorization error. The Service may exist, but the ServiceAccount is not permitted to read it.
 
-### “Cấp quyền đọc toàn cluster là cách nhanh nhất”
+### "Granting cluster-wide read access is the fastest way"
 
-Quyền rộng làm tăng dữ liệu lộ, tải API và blast radius. Hãy giới hạn namespace và resource.
+Broad permissions increase data exposure, API load, and blast radius. Restrict namespaces and resources.
 
-## 14. Checklist triển khai DiscoveryClient
+## 14. DiscoveryClient implementation checklist
 
-- Ứng dụng có cần danh sách instance hay DNS đã đủ?
-- Starter discovery có đúng release train và họ client không?
-- Auto-configuration và bean DiscoveryClient đã được xác nhận chưa?
-- Service ID và namespace scope có rõ ràng không?
-- Hai namespace có thể có cùng service name không?
-- ServiceInstance host là ClusterIP, Pod IP hay hostname?
-- Role có đúng Service/EndpointSlice hoặc resource integration thực sự đọc không?
-- RoleBinding gắn đúng ServiceAccount của Pod chưa?
-- Multi-namespace có binding riêng hoặc scope phù hợp chưa?
-- Cache/watch/reconnect và độ trễ có được quan sát không?
-- LoadBalancer đang chọn instance nào và retry ra sao?
-- Empty instance list được xử lý với timeout/fallback nào?
-- Readiness, endpoint terminating và connection pool có được tính đến không?
-- Lỗi DNS, API, 401, 403, cache và backend có được phân loại riêng không?
-- Có tránh log Secret, token và toàn bộ Kubernetes resource không?
+- Does the application need an instance list, or is DNS enough?
+- Does the discovery starter match the release train and client family?
+- Have auto-configuration and the DiscoveryClient bean been verified?
+- Are the service ID and namespace scope clear?
+- Could two namespaces share the same service name?
+- Is the ServiceInstance host a ClusterIP, Pod IP, or hostname?
+- Does the Role cover Services/EndpointSlices or the resources the integration actually reads?
+- Is the RoleBinding attached to the Pod's ServiceAccount?
+- Does multi-namespace discovery have separate bindings or an appropriate scope?
+- Are cache/watch/reconnect events and latency observed?
+- Which instance is LoadBalancer selecting, and how do retries behave?
+- What timeout or fallback handles an empty instance list?
+- Are readiness, terminating endpoints, and connection pools accounted for?
+- Are DNS, API, 401, 403, cache, and backend errors categorized separately?
+- Are Secrets, tokens, and full Kubernetes resources kept out of logs?
 
-DiscoveryClient trong Spring Cloud Commons giúp ứng dụng làm việc với abstraction ServiceInstance thay vì gắn chặt vào một backend discovery. Với Spring Cloud Kubernetes, abstraction này có thể nối tới Service và EndpointSlice, nhưng vẫn chịu các quy tắc namespace, RBAC, readiness, cache và network của Kubernetes. Chọn DiscoveryClient khi cần discovery động; dùng Service/DNS khi một điểm truy cập ổn định đã đáp ứng nhu cầu.
+DiscoveryClient in Spring Cloud Commons allows applications to work with the ServiceInstance abstraction instead of tying themselves tightly to a single discovery backend. With Spring Cloud Kubernetes, this abstraction can connect to Services and EndpointSlices, while still being subject to Kubernetes namespace, RBAC, readiness, caching, and network rules. Choose DiscoveryClient when dynamic discovery is needed; use Service/DNS when a stable access point already meets the requirements.

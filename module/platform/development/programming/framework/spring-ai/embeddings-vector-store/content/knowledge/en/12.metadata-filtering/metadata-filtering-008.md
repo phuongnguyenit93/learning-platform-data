@@ -1,69 +1,69 @@
-# Áp dụng cùng phạm vi metadata cho tìm kiếm và xóa dữ liệu
+# Applying Consistent Metadata Scope Across Search and Deletion
 
-Trong một vector store dùng chung, metadata thường xác định tài liệu thuộc tenant, knowledge base, nguồn và phiên bản nào. Những thuộc tính này không chỉ quan trọng khi tìm kiếm mà còn phải được áp dụng khi xóa dữ liệu. Nếu truy vấn chỉ giới hạn trong tenant hiện tại nhưng thao tác xóa lại thiếu điều kiện tenant, ứng dụng có thể xóa nhầm tài liệu của khách hàng khác. Ngược lại, nếu ingestion không gắn metadata nhất quán cho từng chunk, cả tìm kiếm lẫn xóa đều có thể bỏ sót dữ liệu.
+In a shared vector store, metadata typically identifies which tenant, knowledge base, source, and version a document belongs to. These attributes matter not only during search, but must also be enforced during data deletion. If queries are restricted to the current tenant while deletions omit the tenant condition, an application can accidentally delete another customer's documents. Conversely, if ingestion does not attach metadata consistently to every chunk, both search and deletion can miss data.
 
-Với Spring AI, ứng dụng có thể truyền **Filter.Expression** vào **SearchRequest** để giới hạn phạm vi similarity search và dùng biểu thức filter với **VectorStore.delete(...)** khi adapter hỗ trợ xóa theo metadata. Một thiết kế an toàn cần dùng chung quy tắc xác định phạm vi truy cập, sau đó bổ sung điều kiện riêng cho từng thao tác: tìm kiếm có thể lọc trạng thái hoặc ngôn ngữ; xóa cần xác định chính xác tài liệu nguồn và phiên bản mục tiêu.
+With Spring AI, applications can pass **Filter.Expression** into **SearchRequest** to scope similarity search and pass a filter expression to **VectorStore.delete(...)** when the adapter supports metadata-based deletion. A safe design shares a common rule for access scope and then adds operation-specific conditions: search can filter by status or language; deletion needs to pinpoint the target source document and version.
 
-Đối với **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, điều này tạo ra một hợp đồng nhất quán giữa ingestion, retrieval và deletion. Mỗi chunk phải mang metadata về tenant và nguồn; mọi truy vấn và thao tác xóa phải lấy phạm vi từ ngữ cảnh đã xác thực ở phía máy chủ.
+For **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, this creates a consistent contract across ingestion, retrieval, and deletion. Every chunk must carry tenant and source metadata; every query and delete operation must obtain its scope from the server-authenticated context.
 
-## 1. Vì sao tìm kiếm và xóa phải dùng cùng phạm vi?
+## 1. Why Must Search and Deletion Use the Same Scope?
 
-Giả sử một vector store chứa tài liệu của nhiều khách hàng. Mỗi tài liệu được chia thành nhiều chunk và lưu thành các Document riêng. Một chunk có thể mang metadata như:
+Suppose a vector store holds documents for multiple customers. Each document is split into multiple chunks and stored as separate `Document`s. A chunk might carry metadata such as:
 
-| Metadata | Ví dụ | Vai trò |
+| Metadata | Example | Role |
 |---|---|---|
-| tenant_id | tenant-a | Phạm vi khách hàng sở hữu dữ liệu |
-| knowledge_base_id | support-vn | Kho tri thức chứa tài liệu |
-| source_id | refund-policy-42 | Định danh tài liệu gốc |
-| document_version | 3 | Phiên bản nội dung đã nạp |
-| status | published | Trạng thái nghiệp vụ |
-| language | vi | Ngôn ngữ chính của chunk |
+| tenant_id | tenant-a | Customer ownership scope |
+| knowledge_base_id | support-vn | Knowledge base containing the document |
+| source_id | refund-policy-42 | Source document identifier |
+| document_version | 3 | Ingested content version |
+| status | published | Business status |
+| language | vi | Primary language of the chunk |
 
-Khi người dùng tenant A tìm kiếm, ứng dụng phải giới hạn truy vấn trong tenant A và knowledge base mà người dùng được phép truy cập. Khi người quản trị xóa một phiên bản tài liệu, ứng dụng cũng phải giới hạn thao tác xóa trong chính tenant và knowledge base đó, đồng thời chỉ nhắm đến source ID và version được yêu cầu.
+When a tenant A user searches, the application must restrict the query to tenant A and the knowledge bases the user is permitted to access. When an administrator deletes a document version, the application must likewise restrict the delete operation to that exact tenant and knowledge base while targeting only the requested source ID and version.
 
-Nếu hai thao tác không dùng cùng quy tắc phạm vi, có thể xảy ra các lỗi:
+If the two operations do not share the same scoping rules, several bugs can occur:
 
-- Search chỉ trả dữ liệu của tenant A nhưng delete lại xóa mọi bản ghi có cùng source_id ở tất cả tenant.
-- Search lọc theo knowledge base nhưng delete bỏ điều kiện knowledge_base_id và xóa dữ liệu ở kho khác.
-- Search loại bản nháp nhưng delete xóa nhầm cả phiên bản đã phát hành vì thiếu điều kiện version.
-- Một số chunk không có tenant metadata nên không được search theo phạm vi, nhưng lại bị xóa bởi một filter rộng.
+- Search returns only tenant A data, while delete removes all records sharing the same `source_id` across all tenants.
+- Search filters by knowledge base, while delete omits `knowledge_base_id` and wipes data in another knowledge base.
+- Search excludes drafts, while delete accidentally removes published versions due to a missing version condition.
+- Some chunks lack tenant metadata, so scoped search never finds them, yet a broad delete wipes them out.
 
-Nguyên tắc thiết kế là giữ nguyên các điều kiện phân vùng và quyền truy cập bắt buộc trong cả retrieval lẫn deletion. Mỗi thao tác chỉ bổ sung điều kiện mục tiêu phù hợp với chức năng của nó.
+The design principle is to preserve mandatory partitioning and access-control conditions in both retrieval and deletion. Each operation adds only the target conditions specific to its purpose.
 
-## 2. Phân biệt phạm vi truy cập và điều kiện nghiệp vụ
+## 2. Distinguishing Access Scope from Business Conditions
 
-Không phải toàn bộ filter của search phải giống hệt filter của delete. Hai thao tác có mục đích khác nhau:
+Search filters do not have to be identical to delete filters. The two operations serve different purposes:
 
-- **Phạm vi truy cập bắt buộc:** tenant, knowledge base hoặc vùng dữ liệu mà người gọi được phép thao tác.
-- **Điều kiện tìm kiếm:** trạng thái published, ngôn ngữ, loại tài liệu hoặc các thuộc tính cần thiết cho truy vấn.
-- **Điều kiện xóa:** source ID, document version hoặc nhóm bản ghi cần loại bỏ.
+- **Mandatory access scope:** tenant, knowledge base, or data region the caller is authorized to operate on.
+- **Search conditions:** published status, language, document type, or attributes needed for querying.
+- **Deletion conditions:** source ID, document version, or the specific record group to remove.
 
-Ví dụ:
+Example:
 
 ~~~text
-Phạm vi truy cập:
+Access scope:
 tenant_id == 'tenant-a'
 AND knowledge_base_id == 'support-vn'
 
-Filter tìm kiếm:
-phạm vi truy cập
+Search filter:
+access scope
 AND status == 'published'
 
-Filter xóa:
-phạm vi truy cập
+Delete filter:
+access scope
 AND source_id == 'refund-policy-42'
 AND document_version == '3'
 ~~~
 
-Search và delete cùng tuân theo phạm vi tenant/knowledge base. Search có thể thêm điều kiện trạng thái và ngôn ngữ; delete thêm điều kiện định danh tài liệu và phiên bản. Cách phân lớp này tránh việc sao chép các biểu thức độc lập rồi vô tình bỏ sót điều kiện bảo mật.
+Search and deletion both obey the tenant/knowledge-base scope. Search can add status and language conditions; deletion adds document identifier and version conditions. This layering avoids duplicating independent expressions and accidentally omitting security predicates.
 
-Không nên dùng một filter quá rộng chỉ vì nó được dùng trong search. Chẳng hạn, filter search cho toàn bộ tài liệu đã phát hành của tenant không đủ an toàn để xóa dữ liệu. Thao tác xóa cần thêm selector cụ thể cho nguồn và phiên bản, đồng thời kiểm tra quyền xóa ở tầng nghiệp vụ.
+Never reuse an overly broad filter simply because it is used in search. For instance, a search filter covering all published documents of a tenant is far too unsafe for deleting data. Deletion requires specific selectors for source and version, along with business-layer permission checks.
 
-## 3. Metadata cần được gắn nhất quán khi ingestion
+## 3. Metadata Must Be Attached Consistently at Ingestion
 
-Filter chỉ có thể áp dụng trên metadata thực sự được lưu cùng Document. Vì một tài liệu được chia thành nhiều chunk, mọi chunk cần kế thừa những trường dùng để phân vùng dữ liệu và xác định nguồn.
+Filters can only operate on metadata actually stored alongside each `Document`. Because a document is split into many chunks, every chunk must inherit the fields used for data partitioning and source identification.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Map;
@@ -71,7 +71,7 @@ import java.util.Map;
 import org.springframework.ai.document.Document;
 
 Document chunk = new Document(
-        "Khách hàng có thể yêu cầu hoàn tiền trong vòng 30 ngày...",
+        "Customers can request a refund within 30 days...",
         Map.of(
                 "tenant_id", "tenant-a",
                 "knowledge_base_id", "support-vn",
@@ -83,15 +83,15 @@ Document chunk = new Document(
 );
 ~~~
 
-Các metadata key phải có tên và kiểu dữ liệu nhất quán trên toàn bộ pipeline. Ví dụ, tenant ID nên luôn là chuỗi; version nên dùng một kiểu thống nhất; trạng thái nên có tập giá trị được quy định. Không lưu lúc version là số, lúc là chuỗi nếu filter dựa vào phép so sánh chính xác.
+Metadata keys must have consistent names and data types across the entire pipeline. For example, tenant ID should always be a string; version should use one uniform type; status should use a defined set of values. Never store version sometimes as a number and sometimes as a string if filters rely on exact equality comparisons.
 
-Không được chỉ gắn tenant_id vào Document cha rồi giả định chunk tự kế thừa. Sau khi chunking, hãy kiểm tra metadata của từng Document trước khi gọi VectorStore.add(...). Nếu một chunk thiếu tenant hoặc source ID, nên chặn ingestion hoặc đưa chunk vào hàng đợi lỗi để xử lý.
+Do not attach `tenant_id` only to the parent `Document` and assume chunks inherit it automatically. After chunking, validate the metadata on every `Document` before calling `VectorStore.add(...)`. If a chunk lacks a tenant or source ID, block ingestion or route the chunk to a dead-letter queue for handling.
 
-## 4. Xây dựng một nguồn quy tắc phạm vi dùng chung
+## 4. Building a Single Shared Source of Scope Rules
 
-Ứng dụng nên lấy tenant và knowledge base từ security context hoặc một đối tượng scope do server tạo sau khi xác thực. Không lấy trực tiếp tenant ID từ query parameter hoặc body rồi dùng làm ranh giới truy cập.
+The application should obtain tenant and knowledge base from the security context or a server-created scope object after authentication. Never take a tenant ID directly from a query parameter or request body and use it as an access boundary.
 
-Có thể biểu diễn phạm vi đã xác thực bằng một kiểu dữ liệu riêng:
+You can represent the authenticated scope with a dedicated type:
 
 ~~~java
 public record AccessScope(
@@ -101,7 +101,7 @@ public record AccessScope(
 }
 ~~~
 
-Một factory tập trung tạo biểu thức phạm vi:
+A centralized factory builds scope expressions:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.Filter;
@@ -145,13 +145,13 @@ public final class MetadataFilters {
 }
 ~~~
 
-Trong ví dụ, **accessScope(...)** là quy tắc phân vùng bắt buộc. **searchFilter(...)** bổ sung trạng thái published; **deletionFilter(...)** bổ sung source ID và version. Cả hai đều bắt đầu từ cùng một phạm vi truy cập do server xác định.
+In the example, **accessScope(...)** is the mandatory partitioning rule. **searchFilter(...)** adds published status; **deletionFilter(...)** adds source ID and version. Both start from the exact same server-determined access scope.
 
-Các biểu thức được tạo bằng **FilterExpressionBuilder**, giúp cấu trúc điều kiện rõ ràng và tránh ghép chuỗi filter từ dữ liệu không đáng tin cậy. Tên key trong ví dụ cần khớp chính xác với metadata đã lưu.
+Expressions are built with **FilterExpressionBuilder**, keeping condition structure clear and avoiding filter string concatenation from untrusted data. Key names in the example must match stored metadata exactly.
 
-## 5. Áp dụng phạm vi cho similarity search
+## 5. Applying Scope to Similarity Search
 
-Khi tìm kiếm, ứng dụng tạo filter từ AccessScope sau khi xác thực người dùng. Filter được đưa vào SearchRequest cùng query, topK và similarity threshold.
+When searching, the application builds the filter from `AccessScope` after authenticating the user. The filter is passed into `SearchRequest` alongside query, `topK`, and similarity threshold.
 
 ~~~java
 import java.util.List;
@@ -190,15 +190,15 @@ public class ScopedKnowledgeSearchService {
 }
 ~~~
 
-**AccessScopeResolver** là interface minh họa của ứng dụng. Nó phải lấy tenant và knowledge base từ danh tính cùng quyền đã xác thực, đồng thời kiểm tra người dùng có quyền truy vấn phạm vi đó.
+**AccessScopeResolver** is an illustrative application interface. It must derive tenant and knowledge base from the authenticated identity and permissions, and verify the user is authorized to query that scope.
 
-Metadata filter giới hạn tập tài liệu được tìm. topK giới hạn số kết quả tối đa; similarityThreshold đặt ngưỡng tương đồng tối thiểu theo cách adapter diễn giải. Các điều kiện này không thay thế nhau.
+The metadata filter restricts the searchable document set. `topK` caps the maximum number of results; `similarityThreshold` sets the minimum similarity threshold as interpreted by the adapter. These constraints do not substitute for one another.
 
-Không nên lấy topK toàn cục rồi mới lọc tenant ở tầng ứng dụng. Cách hậu lọc đó có thể tải dữ liệu ngoài phạm vi vào process, làm kết quả sau lọc thiếu tài liệu hợp lệ và gây rủi ro lộ dữ liệu trong log hoặc xử lý tiếp theo.
+Do not fetch global `topK` and only afterward filter by tenant in the application layer. That post-filtering approach can pull out-of-scope data into the process, leave post-filtered results missing valid documents, and risk data exposure in logs or downstream processing.
 
-## 6. Áp dụng cùng phạm vi cho xóa theo metadata
+## 6. Applying the Same Scope to Metadata-Based Deletion
 
-Khi xóa một phiên bản tài liệu, ứng dụng cần xác thực quyền xóa, xác định AccessScope và tạo filter có cả điều kiện source ID cùng version. Sau đó gọi thao tác delete theo Filter.Expression nếu adapter hỗ trợ.
+When deleting a document version, the application must verify delete permission, resolve `AccessScope`, and construct a filter containing both source ID and version conditions. Then invoke the delete operation by `Filter.Expression` if supported by the adapter.
 
 ~~~java
 import org.springframework.ai.vectorstore.VectorStore;
@@ -236,177 +236,177 @@ public class ScopedDocumentDeletionService {
 }
 ~~~
 
-**DocumentAuthorizationService** đại diện cho kiểm tra quyền nghiệp vụ của ứng dụng. Kiểm tra này cần xác nhận người gọi được phép xóa source ID và version đã yêu cầu trong tenant/knowledge base hiện tại.
+**DocumentAuthorizationService** represents the application's business authorization check. This check must confirm the caller is permitted to delete the requested source ID and version within the current tenant/knowledge base.
 
-Filter xóa có phạm vi:
+The delete filter scopes to:
 
-1. tenant hiện tại;
-2. knowledge base hiện tại;
-3. đúng source ID;
-4. đúng document version.
+1. current tenant;
+2. current knowledge base;
+3. exact source ID;
+4. exact document version.
 
-Nếu cùng một source ID xuất hiện trong tenant khác hoặc knowledge base khác, các bản ghi đó không thuộc phạm vi xóa. Không dùng filter chỉ có source_id nếu source ID không duy nhất trên toàn vector store.
+If the same source ID appears in another tenant or another knowledge base, those records fall outside the delete scope. Never use a filter containing only `source_id` unless source IDs are globally unique across the entire vector store.
 
-### 6.1. Xóa theo filter và xóa theo danh sách ID
+### 6.1. Filter-Based Deletion vs. ID-List Deletion
 
-Spring AI có các cách xóa khác nhau:
+Spring AI supports different deletion mechanisms:
 
-- Xóa theo danh sách ID của Document đã biết.
-- Xóa theo Filter.Expression để backend chọn các bản ghi có metadata thỏa điều kiện, nếu adapter hỗ trợ.
+- Deleting by a list of known `Document` IDs.
+- Deleting by `Filter.Expression` so the backend selects records matching the metadata condition, if supported by the adapter.
 
-Xóa theo ID phù hợp khi manifest ingestion đã lưu đầy đủ chunk ID của tài liệu. Xóa theo filter phù hợp khi metadata source/tenant/version được lưu đầy đủ và adapter hỗ trợ thao tác này. Cả hai cách đều cần giữ phạm vi tenant và nguồn chính xác.
+Deleting by ID suits workflows where an ingestion manifest already stores all chunk IDs of a document. Deleting by filter suits workflows where source/tenant/version metadata is stored completely and the adapter supports filter deletion. Both approaches must preserve exact tenant and source scope.
 
-Không giả định mọi VectorStore adapter đều hỗ trợ xóa theo filter giống nhau. Cần kiểm tra API và tài liệu của implementation cụ thể. Nếu adapter không hỗ trợ, có thể tìm ID theo filter bằng khả năng backend, sau đó xóa theo danh sách ID; thao tác truy vấn ID cũng phải giữ cùng phạm vi truy cập.
+Do not assume every `VectorStore` adapter supports filter-based deletion identically. Check the API and documentation of your specific implementation. If the adapter lacks support, you can resolve IDs matching the filter using backend capabilities and then delete by ID list; the ID lookup must also enforce the same access scope.
 
-### 6.2. Xóa theo filter có thể ảnh hưởng nhiều chunk
+### 6.2. Filter-Based Deletion Can Affect Many Chunks
 
-Một tài liệu có thể tạo ra hàng trăm chunk. Filter theo source ID và version sẽ nhắm đến toàn bộ các Document có metadata tương ứng. Đây là hành vi mong muốn khi xóa một phiên bản tài liệu, nhưng cũng có nghĩa một filter thiếu điều kiện có thể xóa một tập lớn ngoài dự kiến.
+One document can produce hundreds of chunks. Filtering by source ID and version targets every `Document` carrying matching metadata. This is the intended behavior when deleting a document version, yet it also means a filter missing a condition can wipe out an unexpectedly large set of records.
 
-Với thao tác xóa hàng loạt, nên có bước preview hoặc đếm số bản ghi mục tiêu bằng API backend phù hợp trước khi thực hiện. VectorStore abstraction không bảo đảm mọi adapter đều có phương thức count hoặc preview chung. Nếu cần kiểm tra số lượng, dùng repository/adapter quản trị riêng và ghi rõ backend được sử dụng.
+For bulk deletions, perform a preview or count of target records via an appropriate backend API before executing. The `VectorStore` abstraction does not guarantee every adapter exposes a common count or preview method. If counting is needed, use a dedicated administrative repository/adapter and document which backend is used.
 
-## 7. Tạo điều kiện filter mà không làm mất phạm vi bảo mật
+## 7. Building Filter Conditions Without Losing Security Scope
 
-Một lỗi phổ biến là tạo filter bằng cách ghép chuỗi từ request:
+A common mistake is constructing filters by concatenating strings from the request:
 
 ~~~java
 String filter = "tenant_id == '" + request.tenantId()
         + "' && source_id == '" + request.sourceId() + "'";
 ~~~
 
-Cách này không bảo đảm tenant ID do client gửi là hợp lệ, đồng thời có nguy cơ lỗi cú pháp hoặc filter injection nếu dữ liệu chứa ký tự đặc biệt.
+This fails to validate that the client-sent tenant ID is legitimate, and creates syntax errors or filter injection risks if inputs contain special characters.
 
-Thay vào đó:
+Instead:
 
-- Tenant và knowledge base lấy từ security context.
-- Source ID và version được kiểm tra quyền sở hữu trong phạm vi đó.
-- Filter được tạo bằng FilterExpressionBuilder hoặc builder có kiểu.
-- Các trường metadata có kiểu dữ liệu và tên khóa được chuẩn hóa.
-- Không cho client gửi một biểu thức filter tùy ý hoặc biểu thức delete tùy ý.
+- Obtain tenant and knowledge base from the security context.
+- Verify ownership of source ID and version within that scope.
+- Build filters using `FilterExpressionBuilder` or a typed builder.
+- Standardize data types and key names of metadata fields.
+- Never allow clients to submit arbitrary filter expressions or arbitrary delete expressions.
 
-Nếu sản phẩm cho phép người dùng chọn một knowledge base khác, server phải kiểm tra quyền trên knowledge base đó trước khi tạo AccessScope. Việc một ID hợp lệ về định dạng không chứng minh người gọi được quyền sử dụng nó.
+If the product lets users select among different knowledge bases, the server must verify permissions on that knowledge base before constructing `AccessScope`. A syntactically valid ID does not prove the caller is authorized to use it.
 
-## 8. Đồng bộ trạng thái ingestion và deletion
+## 8. Synchronizing Ingestion and Deletion State
 
-Giữ cùng phạm vi metadata trong search và delete vẫn chưa đủ nếu một worker ingestion có thể ghi lại dữ liệu trong lúc xóa. Ví dụ, yêu cầu xóa phiên bản 3 đã xóa các chunk hiện có nhưng một job retry cũ tiếp tục thêm lại chunk của phiên bản đó.
+Maintaining the same metadata scope across search and deletion is still insufficient if an ingestion worker can re-write data during deletion. For instance, a request to delete version 3 deletes existing chunks, yet an old retry job re-inserts chunks of that same version.
 
-Nên quản lý vòng đời tài liệu bằng manifest hoặc bảng trạng thái:
+Manage document lifecycle using a manifest or status table:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| ACTIVE | Tài liệu được phép truy xuất theo chính sách |
-| DELETING | Đang xóa các chunk thuộc nguồn/phiên bản |
-| DELETED | Đã hoàn tất xóa theo quy trình |
-| DELETE_FAILED | Xóa gặp lỗi và cần retry hoặc điều tra |
+| ACTIVE | Document is eligible for retrieval per policy |
+| DELETING | Chunks belonging to the source/version are being deleted |
+| DELETED | Deletion completed per workflow |
+| DELETE_FAILED | Deletion failed and requires retry or investigation |
 
-Một quy trình xóa có thể:
+A deletion workflow can:
 
-1. Xác thực quyền và kiểm tra trạng thái tài liệu.
-2. Đánh dấu đúng source/version là DELETING trong manifest.
-3. Ngăn worker ingestion tiếp tục ghi phiên bản đang xóa.
-4. Xóa theo filter có tenant, knowledge base, source ID và version; hoặc xóa theo danh sách chunk ID đã lưu.
-5. Xác minh kết quả theo khả năng backend.
-6. Chỉ đánh dấu DELETED khi điều kiện hoàn tất đã đạt.
+1. Authenticate permissions and verify document status.
+2. Mark the exact source/version as `DELETING` in the manifest.
+3. Prevent ingestion workers from continuing to write the version being deleted.
+4. Delete using a filter with tenant, knowledge base, source ID, and version; or delete by stored chunk ID list.
+5. Verify results using backend capabilities.
+6. Mark `DELETED` only once completion criteria are met.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu xóa source/version"] --> B["Xác thực và kiểm tra quyền"]
-    B --> C["Tạo AccessScope từ server"]
-    C --> D["Đánh dấu DELETING"]
-    D --> E["Tạo filter: scope + source + version"]
+    A["Request to delete source/version"] --> B["Authenticate and check permissions"]
+    B --> C["Create AccessScope on server"]
+    C --> D["Mark DELETING"]
+    D --> E["Build filter: scope + source + version"]
     E --> F["VectorStore.delete(filter)"]
-    F --> G{"Xác minh đã xóa?"}
-    G -->|Có| H["Đánh dấu DELETED"]
-    G -->|Chưa| I["Giữ trạng thái và ghi lỗi"]
-    I --> J["Retry hoặc reconciliation"]
+    F --> G{"Deletion verified?"}
+    G -->|Yes| H["Mark DELETED"]
+    G -->|No| I["Keep status and log error"]
+    I --> J["Retry or reconciliation"]
 ~~~
 
-Vector store và manifest thường là hai hệ thống lưu trữ khác nhau, nên không thể giả định một transaction database bao trùm cả hai. Cần thiết kế trạng thái có thể phục hồi, lưu deletion job ID, retry có giới hạn và reconciliation định kỳ.
+Vector stores and manifests are usually two separate storage systems, so a single database transaction cannot be assumed to span both. Design recoverable states, persist a deletion job ID, enforce bounded retries, and run periodic reconciliation.
 
-## 9. Soft delete, hard delete và trạng thái truy xuất
+## 9. Soft Delete, Hard Delete, and Retrieval Status
 
-**Soft delete** đánh dấu tài liệu không còn được sử dụng trong manifest hoặc metadata. **Hard delete** loại bỏ các Document/vector khỏi kho theo khả năng backend.
+**Soft delete** marks a document as no longer active in the manifest or metadata. **Hard delete** removes `Document`s/vectors from the store per backend capabilities.
 
-Nếu chỉ chuyển metadata status thành deleted mà không xóa vector, mọi truy vấn phải luôn lọc status hợp lệ. Một filter bị bỏ sót ở bất kỳ endpoint nào có thể làm tài liệu đã xóa xuất hiện trở lại. Với yêu cầu xóa khỏi vector store, cần thực hiện hard delete và xác minh kết quả.
+If you only change a metadata status to deleted without removing vectors, every query must always filter for valid statuses. A single omitted filter on any endpoint can cause deleted documents to reappear. When vector store removal is required, execute a hard delete and verify the outcome.
 
-Trong thời gian xóa đang diễn ra, có thể loại phiên bản DELETING khỏi search bằng trạng thái manifest hoặc metadata filter. Tuy nhiên, trạng thái trong manifest và metadata vector store có thể cập nhật không đồng thời. Với dữ liệu nhạy cảm, cần có bước kiểm tra quyền trên nguồn chuẩn trước khi trả nội dung hoặc đưa chunk vào prompt.
+While deletion is in progress, you can exclude `DELETING` versions from search via manifest status or metadata filters. However, manifest status and vector store metadata may update asynchronously. For sensitive data, verify permissions against the source of truth before returning content or feeding chunks into prompts.
 
-Nếu tài liệu tồn tại trong nhiều collection hoặc index generation, thao tác xóa phải bao phủ tất cả generation thuộc phạm vi chính sách. Xóa một bản ghi trong index hiện tại không có nghĩa mọi bản sao đã biến mất.
+If a document exists across multiple collections or index generations, deletion must cover all generations within the policy scope. Deleting a record in the current index does not mean every copy is gone.
 
-## 10. Kiểm chứng phạm vi trước và sau khi xóa
+## 10. Verifying Scope Before and After Deletion
 
-Thao tác xóa theo metadata có tính phá hủy. Nên kiểm tra filter trước khi gửi và xác minh sau khi thực hiện.
+Metadata-based deletion is destructive. Validate the filter before sending it and verify afterward.
 
-### Trước khi xóa
+### Before Deletion
 
-- Xác nhận tenant và knowledge base từ security context.
-- Xác nhận source ID và version thuộc đúng phạm vi.
-- Kiểm tra filter có đủ tenant_id, knowledge_base_id, source_id và document_version.
-- Nếu có API preview/count phía backend, kiểm tra số lượng mục tiêu.
-- Ghi audit event gồm người yêu cầu, phạm vi và deletion job ID.
+- Confirm tenant and knowledge base from the security context.
+- Confirm source ID and version belong within that scope.
+- Check that the filter includes `tenant_id`, `knowledge_base_id`, `source_id`, and `document_version`.
+- If a backend preview/count API exists, inspect the target count.
+- Record an audit event containing the requester, scope, and deletion job ID.
 
-### Sau khi xóa
+### After Deletion
 
-- Kiểm tra trạng thái trả về hoặc exception theo hợp đồng adapter.
-- Truy vấn theo cùng phạm vi và selector để xác nhận không còn bản ghi.
-- Kiểm tra manifest đã cập nhật đúng source/version.
-- Kiểm tra ingestion worker không ghi lại phiên bản đã xóa.
-- Nếu dùng nhiều collection/generation, xác minh từng nơi lưu.
+- Check the returned status or exceptions per the adapter contract.
+- Query with the same scope and selectors to confirm no matching records remain.
+- Verify the manifest updated the exact source/version.
+- Verify ingestion workers do not re-write the deleted version.
+- If using multiple collections/generations, verify each storage location.
 
-Không nên dùng một similarity search thông thường làm bằng chứng tuyệt đối rằng một ID cụ thể đã bị xóa. Nếu backend hỗ trợ truy vấn trực tiếp theo metadata hoặc ID, hãy dùng cách xác minh đó. Nếu adapter không cung cấp khả năng cần thiết, dùng API quản trị của backend trong lớp tích hợp được kiểm soát.
+Do not rely on an ordinary similarity search as absolute proof that a specific ID was deleted. If the backend supports direct lookup by metadata or ID, use that for verification. If the adapter lacks the needed capability, use the backend's administrative API within a controlled integration layer.
 
-## 11. Kiểm thử tính nhất quán giữa search và delete
+## 11. Testing Consistency Between Search and Deletion
 
-Tập kiểm thử nên có nhiều tenant, knowledge base, source ID và version để phát hiện filter thiếu điều kiện.
+The test suite should cover multiple tenants, knowledge bases, source IDs, and versions to catch filters missing conditions.
 
-| Ca kiểm thử | Dữ liệu mẫu | Kết quả mong đợi |
+| Test case | Sample data | Expected result |
 |---|---|---|
-| Search trong tenant A | Tenant A và B cùng có nội dung gần nhau | Search A không trả chunk của B |
-| Delete source ở tenant A | Cùng source ID tồn tại ở A và B | Chỉ chunk của A bị xóa |
-| Delete đúng version | Source có version 2 và 3 | Xóa version 2 không ảnh hưởng version 3 |
-| Khác knowledge base | Cùng tenant có KB support và KB sales | Xóa trong support không ảnh hưởng sales |
-| Metadata thiếu | Một chunk không có tenant_id | Chunk không được coi là dữ liệu dùng chung; ingestion cần báo lỗi |
-| Retry deletion | Gửi lại cùng yêu cầu xóa | Trạng thái cuối vẫn nhất quán, không phát sinh dữ liệu mới |
-| Ingestion chạy đồng thời | Worker retry trong lúc tài liệu DELETING | Worker không được thêm lại phiên bản đang xóa |
-| Adapter không hỗ trợ delete filter | Gọi thao tác không được hỗ trợ | Ứng dụng chuyển sang quy trình ID/backend phù hợp hoặc báo lỗi rõ |
-| Nhiều index generation | Cùng source/version có bản sao ở index cũ và mới | Xóa mọi generation thuộc phạm vi chính sách |
+| Search in tenant A | Tenants A and B hold semantically close content | Search in A returns no chunks from B |
+| Delete source in tenant A | Same source ID exists in A and B | Only A's chunks are deleted |
+| Delete exact version | Source has versions 2 and 3 | Deleting version 2 leaves version 3 untouched |
+| Different knowledge bases | Same tenant has support KB and sales KB | Deleting in support does not affect sales |
+| Missing metadata | A chunk lacks `tenant_id` | Chunk is not treated as shared data; ingestion must fail |
+| Retry deletion | Re-submit the same delete request | Final state stays consistent with no new data created |
+| Concurrent ingestion | Retry worker runs while document is `DELETING` | Worker must not re-add the deleting version |
+| Adapter lacks delete filter | Invoke unsupported operation | Application switches to ID/backend workflow or fails explicitly |
+| Multiple index generations | Same source/version has copies in old and new indexes | All generations within policy scope are deleted |
 
-Nên có unit test cho factory tạo filter và integration test với vector store thực tế. Unit test xác nhận biểu thức luôn chứa phạm vi bắt buộc; integration test xác nhận adapter chuyển filter và thực hiện delete đúng trên backend.
+Include unit tests for the filter factory and integration tests against a real vector store. Unit tests verify expressions always include mandatory scope; integration tests verify the adapter translates filters and executes deletions properly on the backend.
 
-Một kiểm thử quan trọng là thay tenant ID hoặc knowledge base ID trong dữ liệu đầu vào của client nhưng giữ nguyên principal đã xác thực. Kết quả phải tiếp tục dùng scope của principal hoặc từ chối yêu cầu, không được chuyển sang phạm vi client tự khai báo.
+An important test is changing the tenant ID or knowledge base ID in client input while keeping the authenticated principal unchanged. The outcome must continue using the principal's scope or reject the request, never switching to the client-supplied scope.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Search đúng tenant nhưng delete xóa nhầm dữ liệu khác | Filter xóa thiếu tenant hoặc knowledge base | Dùng chung factory tạo access scope cho cả hai thao tác |
-| Xóa source nhưng chunk vẫn còn | Dùng source ID như thể đó là Document ID hoặc filter thiếu source metadata | Lưu source_id trên mọi chunk và xác minh selector |
-| Chỉ một số chunk bị xóa | Metadata không được kế thừa đầy đủ khi chunking | Validate metadata trên từng Document trước ingestion |
-| Xóa nhầm phiên bản đang dùng | Filter thiếu document_version | Bổ sung version vào điều kiện xóa và kiểm tra quyền |
-| Filter không khớp | Sai tên key hoặc kiểu dữ liệu | Chuẩn hóa metadata schema và kiểm thử adapter |
-| Adapter không thực hiện delete theo filter | Backend/adapter không hỗ trợ overload đó | Dùng manifest để xóa theo ID hoặc API backend có kiểm soát |
-| Tài liệu xuất hiện lại sau khi xóa | Ingestion worker ghi lại chunk cũ | Dùng trạng thái DELETING, khóa đồng bộ và kiểm tra source version |
-| Không biết đã xóa hết hay chưa | Backend không trả xác nhận hoặc xóa bất đồng bộ | Lưu job state và xác minh bằng API backend |
-| Người dùng có thể chọn tenant khác | Scope được lấy từ request thay vì principal | Tạo scope ở server và kiểm tra quyền trên từng tài nguyên |
+| Search respects tenant but delete wipes other data | Delete filter omits tenant or knowledge base | Share one factory creating access scope for both operations |
+| Source deleted yet chunks remain | Treating source ID as Document ID or filter missing source metadata | Store `source_id` on every chunk and verify selectors |
+| Only some chunks get deleted | Metadata not fully inherited during chunking | Validate metadata on every `Document` before ingestion |
+| Active version deleted by mistake | Filter omits `document_version` | Add version to delete conditions and verify permissions |
+| Filter fails to match | Wrong key name or data type | Standardize metadata schema and test the adapter |
+| Adapter fails filter-based deletion | Backend/adapter does not support that overload | Use manifest to delete by ID or controlled backend API |
+| Documents reappear after deletion | Ingestion worker re-writes old chunks | Use `DELETING` status, synchronization locks, and check source version |
+| Uncertain whether deletion finished | Backend gives no confirmation or deletes asynchronously | Persist job state and verify via backend API |
+| Users can pick another tenant | Scope taken from request rather than principal | Build scope server-side and check per-resource permissions |
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- Định nghĩa AccessScope chứa tenant và knowledge base đã được xác thực.
-- Gắn tenant, knowledge base, source ID và version vào mọi chunk.
-- Dùng chung factory tạo phạm vi metadata bắt buộc.
-- Search thêm điều kiện nghiệp vụ như status hoặc language vào access scope.
-- Delete thêm selector source ID và version vào cùng access scope.
-- Không nhận filter DSL hoặc delete filter tùy ý từ client.
-- Kiểm tra adapter hỗ trợ delete theo Filter.Expression hay cần xóa theo ID.
-- Preview/count phạm vi xóa bằng khả năng backend nếu có.
-- Ngăn ingestion ghi lại tài liệu trong trạng thái DELETING.
-- Ghi audit, lưu tiến độ và hỗ trợ retry/reconciliation.
-- Xác minh kết quả trên mọi collection/index generation thuộc phạm vi.
-- Kiểm thử tenant isolation, version isolation và trường hợp metadata thiếu.
+- Define `AccessScope` holding authenticated tenant and knowledge base.
+- Attach tenant, knowledge base, source ID, and version to every chunk.
+- Share one factory building mandatory metadata scope.
+- Search adds business conditions such as status or language onto access scope.
+- Deletion adds source ID and version selectors onto the same access scope.
+- Never accept arbitrary filter DSL or delete filters from clients.
+- Check whether the adapter supports `Filter.Expression` deletion or requires deletion by ID.
+- Preview/count deletion scope using backend capabilities where available.
+- Block ingestion from re-writing documents in `DELETING` state.
+- Log audits, track progress, and support retry/reconciliation.
+- Verify results across all collections/index generations in scope.
+- Test tenant isolation, version isolation, and missing metadata cases.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Search và delete cần tuân theo cùng một phạm vi metadata bắt buộc để dữ liệu được truy xuất và quản lý trong đúng tenant, knowledge base và nguồn đã được cấp quyền. Search có thể thêm điều kiện về trạng thái, ngôn ngữ hoặc loại tài liệu; delete cần thêm source ID và version để xác định chính xác các chunk cần loại bỏ.
+Search and deletion must obey the same mandatory metadata scope so data is retrieved and managed strictly within the authorized tenant, knowledge base, and source. Search can add conditions for status, language, or document type; deletion needs to add source ID and version to pinpoint the exact chunks to remove.
 
-Trong Spring AI, ứng dụng có thể dùng **FilterExpressionBuilder** để tạo **Filter.Expression**, truyền filter vào **SearchRequest** và dùng overload **VectorStore.delete(...)** khi adapter hỗ trợ. Một factory tập trung cho AccessScope giúp tránh việc mỗi thao tác tự xây dựng biểu thức và vô tình bỏ điều kiện bảo mật.
+In Spring AI, applications can use **FilterExpressionBuilder** to build **Filter.Expression**, pass filters into **SearchRequest**, and use **VectorStore.delete(...)** overloads when supported by the adapter. A centralized factory for `AccessScope` prevents each operation from building expressions independently and accidentally omitting security predicates.
 
-Khi kết hợp metadata nhất quán trên từng chunk, kiểm tra quyền phía server, manifest vòng đời, trạng thái deletion và xác minh backend, ứng dụng có thể giữ search/delete nhất quán, hạn chế xóa nhầm và kiểm soát tốt dữ liệu trong vector store.
+By combining consistent chunk-level metadata, server-side authorization checks, lifecycle manifests, deletion states, and backend verification, applications can keep search and deletion consistent, prevent accidental deletions, and maintain tight control over vector store data.

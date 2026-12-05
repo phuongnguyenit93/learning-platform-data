@@ -1,19 +1,19 @@
-# Action bằng link
+# Actions via Links
 
-Trong REST API dùng hypermedia, client nên khám phá những hành động có thể thực hiện từ representation mà server trả về. Một đơn hàng đang chờ thanh toán có thể cung cấp link để thanh toán hoặc hủy; sau khi đã thanh toán, link thanh toán biến mất và có thể xuất hiện link tạo lệnh giao hàng. Client dựa vào các link và metadata đi kèm để biết bước tiếp theo, thay vì tự suy luận từ trạng thái hoặc ghép URL theo quy ước nội bộ.
+In a hypermedia-driven REST API, clients should discover which actions can be performed from the representations returned by the server. An order awaiting payment might provide links to pay or cancel; once paid, the payment link disappears and a link to create a shipment may appear. Clients rely on those links and accompanying metadata to know the next step, instead of inferring it from raw status values or building URLs from internal conventions.
 
-Spring HATEOAS hỗ trợ cách thiết kế này bằng `Link`, link relation và `Affordance`. Link chỉ ra đích điều hướng và ý nghĩa quan hệ; affordance mô tả thao tác có thể thực hiện trên đích, chẳng hạn HTTP method, kiểu dữ liệu đầu vào và đầu ra. Khi serialize bằng media type phù hợp như HAL-FORMS, API có thể công bố các thao tác đó cho client.
+Spring HATEOAS supports this design using `Link`, link relations, and `Affordance`. A link specifies the navigation target and relationship meaning; an affordance describes the operation available on that target, such as HTTP method, input payload type, and output type. When serialized using an appropriate media type such as HAL-FORMS, the API can advertise those operations to clients.
 
-## 1. Hypermedia control là gì?
+## 1. What Is a Hypermedia Control?
 
-Hypermedia control là thông tin trong representation cho phép client khám phá và thực hiện một bước tiếp theo. Nó thường bao gồm:
+A hypermedia control is information within a representation that lets a client discover and execute a next step. It typically includes:
 
-- URI đích (`href`) để client điều hướng hoặc gửi request.
-- Relation (`rel`) mô tả ý nghĩa của link đối với resource hiện tại.
-- Affordance mô tả thao tác được hỗ trợ, ví dụ `GET`, `POST`, `PUT`, `PATCH` hoặc `DELETE`.
-- Metadata về input/output khi thao tác cần dữ liệu hoặc trả về một representation cụ thể.
+- A target URI (`href`) for the client to navigate or send a request to.
+- A relation (`rel`) describing what the link means relative to the current resource.
+- An affordance describing the supported operation, such as `GET`, `POST`, `PUT`, `PATCH`, or `DELETE`.
+- Input/output metadata when the operation requires a payload or returns a specific representation.
 
-Ví dụ, một đơn hàng đang chờ xử lý có thể công bố:
+For example, a pending order might advertise:
 
 ```json
 {
@@ -33,42 +33,42 @@ Ví dụ, một đơn hàng đang chờ xử lý có thể công bố:
 }
 ```
 
-Các link gợi ý rằng client có thể xem đơn hàng, bắt đầu quy trình hủy hoặc thanh toán. Tuy nhiên, chỉ có `href` và `rel` chưa đủ để mô tả một request `POST` có body. Nếu client cần biết method và input, server phải công bố affordance bằng media type có hỗ trợ metadata đó.
+These links indicate that the client can view the order, initiate a cancellation, or submit a payment. However, `href` and `rel` alone are not enough to describe a `POST` request with a body. If clients need to know the HTTP method and input schema, the server must advertise affordances via a media type that supports that metadata.
 
-## 2. Phân biệt link relation và affordance
+## 2. Distinguishing Link Relations from Affordances
 
-Hai khái niệm này bổ sung cho nhau:
+These two concepts complement each other:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| `href` | Gửi request hoặc điều hướng đến đâu? | `/orders/ORD-1042/cancellations` |
-| `rel` | Link này có ý nghĩa gì trong ngữ cảnh hiện tại? | `cancel` |
-| Affordance | Có thể thực hiện thao tác nào trên link? | `POST` |
-| Input metadata | Cần gửi dữ liệu gì? | `CancelOrderRequest` |
-| Output metadata | Kết quả có dạng gì? | `OrderRepresentation` |
+| `href` | Where to send the request or navigate? | `/orders/ORD-1042/cancellations` |
+| `rel` | What does this link mean in the current context? | `cancel` |
+| Affordance | Which operation can be performed on this link? | `POST` |
+| Input metadata | What data must be sent? | `CancelOrderRequest` |
+| Output metadata | What shape is the result? | `OrderRepresentation` |
 
-Relation không phải HTTP method. Relation `cancel` không tự nói rằng client phải gửi `POST`, `DELETE` hay `PATCH`. Tương tự, một link `self` không có nghĩa rằng resource chỉ hỗ trợ đọc; cùng URI có thể hỗ trợ nhiều method khác nhau. Affordance mô tả những thao tác được công bố trên link.
+A relation is not an HTTP method. The `cancel` relation does not by itself imply `POST`, `DELETE`, or `PATCH`. Likewise, a `self` link does not mean a resource is read-only; the same URI can support multiple HTTP methods. Affordances describe the operations advertised on a link.
 
-Nếu client chỉ cần điều hướng đến một trang hoặc resource có thể đọc, link thông thường có thể đủ. Nếu client cần thực hiện một thao tác thay đổi trạng thái, hãy mô tả method và dữ liệu đầu vào bằng affordance.
+If the client only needs to navigate to a page or readable resource, a plain link may be enough. If the client needs to perform a state-changing operation, describe the method and input data using an affordance.
 
-## 3. Thiết kế endpoint cho hành động nghiệp vụ
+## 3. Designing Endpoints for Business Actions
 
-Giả sử hệ thống quản lý đơn hàng có các thao tác:
+Suppose an order management system supports the following operations:
 
-| Hành động | Điều kiện ví dụ | HTTP method | Endpoint ví dụ |
+| Action | Example condition | HTTP method | Example endpoint |
 | --- | --- | --- | --- |
-| Xem đơn hàng | Đơn hàng tồn tại và caller có quyền đọc | GET | `/orders/{id}` |
-| Hủy đơn hàng | Đơn hàng còn ở trạng thái PENDING | POST | `/orders/{id}/cancellations` |
-| Thanh toán | Đơn hàng chưa thanh toán | POST | `/orders/{id}/payments` |
-| Xác nhận giao hàng | Đơn hàng đã thanh toán và chưa giao | POST | `/orders/{id}/shipments` |
+| View order | Order exists and caller has read permission | GET | `/orders/{id}` |
+| Cancel order | Order is still in PENDING status | POST | `/orders/{id}/cancellations` |
+| Pay | Order has not been paid | POST | `/orders/{id}/payments` |
+| Confirm shipment | Order is paid and not yet shipped | POST | `/orders/{id}/shipments` |
 
-Các endpoint hành động có thể được thiết kế như resource con đại diện cho quy trình hoặc kết quả nghiệp vụ. Ví dụ `POST /orders/{id}/cancellations` yêu cầu server bắt đầu quy trình hủy đơn. Cách đặt URI cụ thể phụ thuộc domain; điều quan trọng là method và semantics phải rõ ràng, nhất quán.
+Action endpoints can be modeled as child resources representing a business process or outcome. For instance, `POST /orders/{id}/cancellations` asks the server to initiate an order cancellation workflow. Exact URI structure depends on the domain; what matters is that the method and semantics are clear and consistent.
 
-Không biến mọi hành động thành endpoint kiểu RPC như `/doCancelOrder` hoặc `/executePayment` nếu một resource/action URI có ngữ nghĩa HTTP rõ hơn. Tên route không thay thế semantics của HTTP method và hợp đồng hypermedia.
+Do not turn every action into an RPC-style endpoint such as `/doCancelOrder` or `/executePayment` when a resource/action URI carries clearer HTTP semantics. Route names do not substitute for HTTP method semantics and the hypermedia contract.
 
-## 4. Khai báo request và controller
+## 4. Declaring Requests and Controllers
 
-Request hủy đơn có thể chứa lý do:
+A cancellation request might include a reason:
 
 ```java
 import java.util.UUID;
@@ -97,9 +97,9 @@ interface OrderService {
 }
 ```
 
-Các kiểu trên là domain và DTO rút gọn để minh họa. Trong ứng dụng thực tế, dùng model và request validation của domain đang có.
+The types above are simplified domain types and DTOs for illustration. In a real application, use your existing domain models and request validation.
 
-Controller công bố endpoint hủy đơn bằng `POST`:
+A controller exposes the cancellation endpoint via `POST`:
 
 ```java
 import java.util.UUID;
@@ -139,11 +139,11 @@ class OrderCommandController {
 }
 ```
 
-`OrderService` chịu trách nhiệm kiểm tra trạng thái và thực hiện quy tắc nghiệp vụ. Controller chỉ chuyển request đến service rồi tạo representation kết quả. Việc công bố link hủy trong response không thay thế bước kiểm tra điều kiện ở service.
+`OrderService` is responsible for checking state and enforcing business rules. The controller simply delegates the request to the service and builds the resulting representation. Advertising the cancel link in a response does not replace precondition checks in the service.
 
-## 5. Tạo action link bằng WebMvcLinkBuilder
+## 5. Creating Action Links with WebMvcLinkBuilder
 
-Spring HATEOAS có thể tạo URI từ mapping controller bằng `linkTo(...)` và `methodOn(...)`. Khi link trỏ đến một handler có method khác GET, thêm affordance để mô tả thao tác đó:
+Spring HATEOAS can derive URIs from controller mappings using `linkTo(...)` and `methodOn(...)`. When a link points to a handler whose method is not GET, attach an affordance to describe that operation:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -161,15 +161,15 @@ Link cancelLink(UUID orderId) {
 }
 ```
 
-`methodOn(...)` tham chiếu đúng handler để Spring HATEOAS suy ra URI từ mapping. `withRel("cancel")` gắn relation nghiệp vụ; `afford(...)` mô tả thao tác được ánh xạ bởi method `cancel(...)`. Tham số body `null` chỉ là placeholder để link builder đọc chữ ký handler; client sẽ gửi request body thực tế khi thực hiện affordance.
+`methodOn(...)` references the exact handler so Spring HATEOAS can derive the URI from its mapping. `withRel("cancel")` attaches the domain relation; `afford(...)` describes the operation mapped by `cancel(...)`. The `null` body argument is only a placeholder so the link builder can inspect the handler signature; clients send an actual request body when executing the affordance.
 
-Trong API lớn, hãy tập trung tên relation thành vocabulary được tài liệu hóa. Nếu `cancel` là custom relation công khai, cần giữ ngữ nghĩa ổn định và có thể dùng CURIE namespace trong HAL để tránh xung đột.
+In a large API, centralize relation names into a documented vocabulary. If `cancel` is a public custom relation, keep its semantics stable and consider using a CURIE namespace in HAL to avoid collisions.
 
-Trong ví dụ, `cancel` là tên relation rút gọn cho dễ đọc. Với extension relation công khai, nên định danh bằng URI ổn định theo quy ước Web Linking và dùng CURIE để biểu diễn gọn trong HAL khi cần.
+In this example, `cancel` is a short relation name for readability. For public extension relations, prefer identifying them with a stable URI per Web Linking conventions and using CURIEs for compact representation in HAL when needed.
 
-## 6. Chỉ công bố hành động hợp lệ theo trạng thái
+## 6. Advertising Only Valid Actions Based on State
 
-Một điểm mạnh của hypermedia là representation có thể thay đổi tập hành động theo trạng thái domain. Assembler có thể thêm hoặc bỏ link tùy điều kiện:
+A key strength of hypermedia is that a representation can vary its available actions based on domain state. The assembler can include or omit links conditionally:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -217,17 +217,17 @@ class OrderModelAssembler {
 }
 ```
 
-Ví dụ minh họa ba trạng thái và các controller command tương ứng. `OrderController.one(UUID)`, `OrderCommandController`, `PaymentController.pay(...)` và `ShipmentController.create(...)` là các handler giả định; `Order`, `OrderStatus` và `OrderRepresentation.from(...)` là kiểu domain/DTO rút gọn đã khai báo ở phần trước. Trong dự án thực tế, thay bằng enum, DTO và handler thật.
+This example illustrates three states and their corresponding command controllers. `OrderController.one(UUID)`, `OrderCommandController`, `PaymentController.pay(...)`, and `ShipmentController.create(...)` are placeholder handlers; `Order`, `OrderStatus`, and `OrderRepresentation.from(...)` are the simplified domain/DTO types declared earlier. In a real project, replace them with actual enums, DTOs, and handlers.
 
-Client nhận representation của đơn hàng `PENDING` sẽ thấy link `cancel` và `payment`. Khi đơn hàng chuyển sang `PAID`, response mới không còn hai link đó và công bố `create-shipment`. Client không cần tự mã hóa toàn bộ state machine trong ứng dụng để biết thao tác nào server đang công bố.
+A client receiving a `PENDING` order representation sees the `cancel` and `payment` links. Once the order transitions to `PAID`, the new response omits those two links and advertises `create-shipment`. The client does not need to hardcode the entire state machine in its own code to know which operations the server allows.
 
-Việc ẩn link không phải cơ chế phân quyền. Server vẫn phải xác thực caller, kiểm tra quyền và trạng thái ở mỗi request, vì client có thể giữ URL cũ hoặc tự gửi request trực tiếp.
+Hiding links is not an authorization mechanism. The server must still authenticate the caller, check permissions, and verify state on every request, because clients could keep an old URL or send direct requests.
 
-## 7. Công bố method và input bằng affordance
+## 7. Advertising Methods and Inputs with Affordances
 
-Affordance có thể được tạo trực tiếp từ method controller như ví dụ trên. Cách này giúp Spring HATEOAS đọc metadata từ mapping và chữ ký handler, bao gồm method HTTP, request body và kiểu response.
+Affordances can be derived directly from controller methods as shown above. This lets Spring HATEOAS read metadata from mappings and handler signatures, including HTTP method, request body, and response type.
 
-Khi cần xây dựng affordance thủ công, có thể bắt đầu từ một link rồi mô tả method, input và output:
+When you need to build an affordance manually, start from a link and describe the method, input, and output:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -244,13 +244,13 @@ Link cancelLinkWithAffordance(Link cancelLink) {
 }
 ```
 
-Tên và cách serialize affordance phụ thuộc media type. Dùng cách tạo affordance từ controller method khi có thể để metadata nhất quán với mapping thực tế; cách thủ công hữu ích khi endpoint hoặc contract được mô tả ở một abstraction khác.
+How affordances are named and serialized depends on the media type. Prefer deriving affordances from controller methods whenever possible so metadata stays aligned with actual mappings; the manual approach is useful when endpoints or contracts are defined behind another abstraction.
 
-## 8. HAL và HAL-FORMS khi mô tả hành động
+## 8. HAL and HAL-FORMS When Describing Actions
 
-HAL cơ bản biểu diễn link bằng `href` và `rel`. Nó không cung cấp đầy đủ metadata để diễn tả một thao tác `POST` cần body, vì vậy client không thể suy ra method và input chỉ từ một HAL link thông thường.
+Basic HAL represents links with `href` and `rel`. It does not provide full metadata to describe a `POST` operation requiring a body, so clients cannot infer the HTTP method and input schema from a plain HAL link alone.
 
-HAL-FORMS bổ sung `_templates` để công bố thao tác, method, content type và các property đầu vào. Một representation có thể chứa link điều hướng cùng template cho hành động:
+HAL-FORMS adds `_templates` to advertise operations, methods, content types, and input properties. A representation can carry navigation links alongside templates for actions:
 
 ```json
 {
@@ -279,9 +279,9 @@ HAL-FORMS bổ sung `_templates` để công bố thao tác, method, content typ
 }
 ```
 
-Đây là representation minh họa để giải thích cấu trúc template; các property thực tế được tạo từ affordance và cấu hình của ứng dụng. Client hiểu HAL-FORMS có thể dùng metadata để tạo form hoặc request phù hợp. Client chỉ hiểu HAL cơ bản vẫn có thể theo các link điều hướng, nhưng không nên đoán method/body cho hành động thay đổi trạng thái.
+This is an illustrative representation showing template structure; actual properties are generated from affordances and application configuration. Clients that understand HAL-FORMS can use this metadata to render forms or construct matching requests. Clients that only understand basic HAL can still follow navigation links, but should not guess methods/bodies for state-changing actions.
 
-Trong Spring HATEOAS, hãy yêu cầu media type phù hợp khi test hoặc phục vụ client cần affordance:
+In Spring HATEOAS, request the appropriate media type when testing or serving clients that need affordances:
 
 ```java
 import java.util.UUID;
@@ -291,7 +291,7 @@ import org.springframework.hateoas.EntityModel;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 
-// Method fragment trong OrderController.
+// Method fragment in OrderController.
 @GetMapping(value = "/{id}", produces = {
         MediaTypes.HAL_JSON_VALUE,
         MediaTypes.HAL_FORMS_JSON_VALUE
@@ -301,55 +301,55 @@ EntityModel<OrderRepresentation> one(@PathVariable UUID id) {
 }
 ```
 
-Client gửi `Accept: application/prs.hal-forms+json` để nhận representation có template affordance. Nếu chỉ gửi `Accept: application/hal+json`, server trả định dạng HAL cơ bản theo content negotiation.
+Clients send `Accept: application/prs.hal-forms+json` to receive a representation containing affordance templates. If they only send `Accept: application/hal+json`, the server returns standard HAL according to content negotiation.
 
-## 9. Chọn HTTP method đúng semantics
+## 9. Choosing Semantically Correct HTTP Methods
 
-Action link không làm thay đổi quy tắc của HTTP. Chọn method dựa trên bản chất thao tác:
+Action links do not alter HTTP rules. Choose the HTTP method based on the nature of the operation:
 
-| Method | Dùng khi | Tính chất quan trọng |
+| Method | Use when | Key property |
 | --- | --- | --- |
-| GET | Đọc trạng thái hoặc lấy dữ liệu | Safe, không yêu cầu thay đổi trạng thái server |
-| POST | Tạo resource con hoặc khởi chạy command không idempotent | Retry có thể tạo hiệu ứng lặp nếu không có cơ chế bảo vệ |
-| PUT | Thay thế trạng thái của resource theo URI xác định | Idempotent theo semantics HTTP |
-| PATCH | Áp dụng thay đổi một phần | Semantics phụ thuộc patch format và contract |
-| DELETE | Xóa resource | Idempotent theo semantics HTTP, dù response có thể khác nhau |
+| GET | Reading state or fetching data | Safe; does not request server state changes |
+| POST | Creating a child resource or starting a non-idempotent command | Retries can produce duplicate effects without protection |
+| PUT | Replacing the state of a resource at a target URI | Idempotent per HTTP semantics |
+| PATCH | Applying a partial modification | Semantics depend on patch format and contract |
+| DELETE | Deleting a resource | Idempotent per HTTP semantics, though responses may differ |
 
-Không dùng GET để hủy đơn, thanh toán hoặc thực hiện hành động có side effect. Crawler, prefetcher hoặc cache có thể gọi GET ngoài ý muốn; GET phải giữ semantics đọc an toàn.
+Never use `GET` to cancel an order, process a payment, or perform actions with side effects. Crawlers, prefetchers, or caches may invoke `GET` unexpectedly; `GET` must preserve safe read semantics.
 
-Với POST có khả năng được retry như thanh toán hoặc tạo shipment, cân nhắc idempotency key hoặc một resource command có định danh để tránh thực hiện lặp. Với thao tác cập nhật dựa trên phiên bản resource, có thể dùng ETag và `If-Match` để phát hiện dữ liệu đã thay đổi.
+For retryable `POST` operations such as payments or creating shipments, consider an idempotency key or an identified command resource to prevent duplicate execution. For updates sensitive to resource version, use `ETag` and `If-Match` to detect stale writes.
 
-## 10. Client thực hiện action bằng hypermedia
+## 10. How Clients Execute Actions via Hypermedia
 
-Một client hypermedia nên làm theo trình tự:
+A hypermedia client should follow this sequence:
 
-1. Gọi API root hoặc resource collection.
-2. Đọc link dẫn đến resource cần thao tác.
-3. Đọc relation và affordance để xác định thao tác có sẵn.
-4. Lấy method, input metadata và content type từ affordance.
-5. Thu thập dữ liệu cần thiết và gửi request đến `href`.
-6. Đọc representation mới để khám phá các hành động tiếp theo.
+1. Call the API root or resource collection.
+2. Read the link leading to the resource to act upon.
+3. Read relations and affordances to see which operations are available.
+4. Extract method, input metadata, and content type from the affordance.
+5. Gather the required data and send the request to `href`.
+6. Read the new representation to discover subsequent actions.
 
-Ví dụ, client thấy link `cancel` và template yêu cầu `reason`. Client điền lý do rồi gửi `POST` đến URI trong link với body JSON. Sau khi nhận response, client đọc lại trạng thái đơn hàng và các link mới.
+For example, the client sees the `cancel` link and a template requiring `reason`. It collects the reason and sends a `POST` request with a JSON body to the link's URI. After receiving the response, the client reads the updated order status and new links.
 
-Client không nên tự tạo `/orders/{id}/cancellations` từ một quy tắc URL được hard-code. Nó phải dùng `href` do server cung cấp. Nhờ vậy server có thể đổi route, chuyển action sang service khác hoặc thay cấu trúc URI mà client vẫn theo được hợp đồng hypermedia.
+Clients should not construct `/orders/{id}/cancellations` from a hardcoded URL pattern. They must use the `href` provided by the server. That way, the server can change routes, move actions to another service, or adjust URI structure while clients continue honoring the hypermedia contract.
 
-## 11. Hành động phụ thuộc quyền truy cập
+## 11. Permission-Dependent Actions
 
-Tập affordance có thể phụ thuộc vào cả trạng thái domain và quyền của caller. Ví dụ, nhân viên hỗ trợ có quyền hủy đơn nhưng khách hàng chỉ được xem đơn của mình. Server có thể công bố link `cancel` cho caller có quyền và bỏ link đó trong representation của caller không có quyền.
+The set of affordances can depend on both domain state and caller permissions. For example, support staff may be allowed to cancel orders while customers can only view their own orders. The server can advertise the `cancel` link to authorized callers and omit it from representations returned to unauthorized callers.
 
-Tuy nhiên, không được xem việc ẩn link là biện pháp bảo mật. Quyền có thể thay đổi sau khi representation được tải; URL có thể bị chia sẻ hoặc gọi trực tiếp. Mỗi command endpoint phải kiểm tra:
+However, hiding links must not be treated as a security control. Permissions may change after a representation was loaded, or a URL may be shared or called directly. Every command endpoint must verify:
 
-- Danh tính caller và quyền trên resource cụ thể.
-- Trạng thái hiện tại có cho phép hành động không.
-- Dữ liệu đầu vào có hợp lệ và thuộc phạm vi caller được thao tác không.
-- Các điều kiện đồng thời như phiên bản resource hoặc ETag.
+- Caller identity and permissions on the specific resource.
+- Whether the current state still permits the action.
+- Whether input data is valid and within the caller's allowed scope.
+- Concurrency preconditions such as resource version or `ETag`.
 
-Khi request không được phép, server trả status code phù hợp, thường là `403 Forbidden` hoặc `404 Not Found` tùy chính sách không tiết lộ sự tồn tại của resource. Khi trạng thái đã thay đổi và hành động không còn hợp lệ, trả lỗi nghiệp vụ rõ ràng, ví dụ `409 Conflict`.
+When a request is unauthorized, the server returns an appropriate status code—typically `403 Forbidden`, or `404 Not Found` under policies that avoid disclosing resource existence. When state has changed and the action is no longer valid, return a clear domain error such as `409 Conflict`.
 
-## 12. Kiểm thử action link bằng MockMvc
+## 12. Testing Action Links with MockMvc
 
-Test cần xác nhận link xuất hiện khi điều kiện nghiệp vụ đúng và không xuất hiện khi hành động không còn hợp lệ. Ví dụ với đơn hàng `PENDING`:
+Tests should confirm that links appear when business conditions hold and disappear when actions are no longer valid. Example with a `PENDING` order:
 
 ```java
 import java.util.UUID;
@@ -404,20 +404,20 @@ class OrderActionLinkTest {
 }
 ```
 
-`OrderFixtures` là fixture test giả định. Hai test dùng cùng endpoint nhưng trạng thái domain khác nhau để kiểm tra quyết định của assembler. Nếu link có relation custom được serialize qua CURIE, điều chỉnh JSONPath theo tên relation đã công bố.
+`OrderFixtures` is an assumed test fixture. Both tests hit the same endpoint with different domain states to verify the assembler's decision. If a link uses a custom relation serialized via CURIE, adjust the JSONPath to match the published relation name.
 
-Ví dụ dùng `@MockitoBean` của Spring Framework 6.2 trở lên. Với phiên bản cũ hơn, thay bằng `@MockBean` theo Spring Boot đang dùng.
+This example uses `@MockitoBean` from Spring Framework 6.2 and later. On older versions, replace it with `@MockBean` matching your Spring Boot version.
 
-## 13. Kiểm tra affordance bằng HAL-FORMS
+## 13. Verifying Affordances with HAL-FORMS
 
-Khi endpoint công bố affordance, yêu cầu HAL-FORMS và kiểm tra template xuất hiện:
+When an endpoint advertises affordances, request HAL-FORMS and verify that templates appear:
 
 ```java
 import org.springframework.hateoas.MediaTypes;
 
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 
-// Method fragment trong OrderActionLinkTest; mockMvc và ORDER_ID đã được khai báo.
+// Method fragment in OrderActionLinkTest; mockMvc and ORDER_ID are already declared.
 mockMvc.perform(get("/orders/{id}", ORDER_ID)
         .accept(MediaTypes.HAL_FORMS_JSON))
         .andExpect(status().isOk())
@@ -426,13 +426,13 @@ mockMvc.perform(get("/orders/{id}", ORDER_ID)
         .andExpect(jsonPath("$._templates").exists());
 ```
 
-Nếu ứng dụng đặt tên template là `cancel`, có thể kiểm tra cụ thể `$._templates.cancel.method` bằng giá trị `POST` và property `reason`. Tên template phụ thuộc cấu hình affordance; trước khi cố định assertion, hãy xác nhận tên thực tế trong contract của ứng dụng.
+If the application names the template `cancel`, you can specifically assert `$._templates.cancel.method` equals `POST` and check the `reason` property. Template names depend on affordance configuration; verify the actual name in your application's contract before pinning assertions.
 
-Test HAL cơ bản có thể xác nhận `href` và relation, nhưng không nên kỳ vọng nó chứa metadata method và input body của thao tác POST. Để kiểm tra affordance, dùng media type hỗ trợ chúng.
+Plain HAL tests can verify `href` and relations, but should not expect method and input body metadata for a POST operation. To verify affordances, use a media type that supports them.
 
-## 14. Kiểm thử thực thi hành động và lỗi nghiệp vụ
+## 14. Testing Action Execution and Business Errors
 
-Ngoài việc kiểm tra link, cần kiểm thử command endpoint thực hiện đúng thao tác:
+Beyond verifying links, test that command endpoints execute the action properly:
 
 ```java
 import org.springframework.http.MediaType;
@@ -443,57 +443,57 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 mockMvc.perform(post("/orders/{id}/cancellations", ORDER_ID)
         .contentType(MediaType.APPLICATION_JSON)
         .content("""
-                {"reason":"Khách hàng yêu cầu hủy"}
+                {"reason":"Customer requested cancellation"}
                 """))
         .andExpect(status().isOk());
 ```
 
-Kiểm thử thêm các trường hợp:
+Also test these cases:
 
-- Đơn hàng đã giao không thể hủy và trả lỗi nghiệp vụ phù hợp.
-- Caller không có quyền nhận `403` hoặc kết quả theo chính sách bảo mật.
-- Request thiếu `reason` bị validation từ chối nếu field này bắt buộc.
-- Request lặp lại không gây side effect ngoài mong muốn theo semantics/idempotency policy.
-- Sau khi hủy thành công, representation mới không còn affordance `cancel`.
+- Shipped orders cannot be cancelled and return an appropriate business error.
+- Unauthorized callers receive `403` or the response mandated by security policy.
+- Requests missing `reason` fail validation when that field is required.
+- Repeated requests do not cause unintended side effects according to semantics/idempotency policy.
+- After successful cancellation, the updated representation no longer includes the `cancel` affordance.
 
-Các test này xác nhận cả phần công bố hành động và việc server thực thi đúng quy tắc domain.
+These tests validate both action advertisement and the server's enforcement of domain rules.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-**Chỉ trả URL mà không mô tả thao tác:** client không biết cần gửi method hoặc body nào. Thêm affordance và dùng media type hỗ trợ khi cần metadata chi tiết.
+**Returning only a URL without describing the operation:** clients do not know which method or body to send. Add affordances and use a supporting media type when detailed metadata is needed.
 
-**Nhầm relation với HTTP method:** `cancel` mô tả ý nghĩa link, còn affordance mô tả method. Không suy ra POST chỉ từ tên relation.
+**Confusing relations with HTTP methods:** `cancel` describes link meaning, while an affordance describes the method. Never infer POST from a relation name alone.
 
-**Dùng GET để thay đổi trạng thái:** prefetch hoặc crawler có thể kích hoạt side effect. Dùng POST, PUT, PATCH hoặc DELETE theo semantics.
+**Using GET to mutate state:** prefetchers or crawlers can trigger side effects. Use POST, PUT, PATCH, or DELETE per semantics.
 
-**Luôn công bố mọi action:** client nhìn thấy thao tác không hợp lệ với trạng thái hiện tại. Tạo link theo điều kiện domain và quyền caller.
+**Always advertising every action:** clients see operations invalid for the current state. Generate links conditionally from domain state and caller permissions.
 
-**Tin rằng ẩn link là đủ bảo mật:** caller có thể gọi URL cũ trực tiếp. Luôn xác thực và kiểm tra quyền/trạng thái trong command handler.
+**Believing hidden links are enough security:** callers can hit old URLs directly. Always authenticate and check permissions/state inside command handlers.
 
-**Không kiểm tra retry cho POST:** request bị gửi lại có thể tạo thanh toán hoặc lệnh giao hàng trùng. Thiết kế idempotency khi nghiệp vụ cần.
+**Not accounting for POST retries:** retried requests can create duplicate payments or shipments. Design idempotency when business rules require it.
 
-**Dùng HAL cơ bản nhưng kỳ vọng form metadata:** HAL link không mô tả đầy đủ method và body. Dùng HAL-FORMS hoặc media type phù hợp.
+**Using plain HAL while expecting form metadata:** HAL links do not fully describe methods and request bodies. Use HAL-FORMS or an appropriate media type.
 
-**Không cập nhật representation sau action:** client tiếp tục hiển thị link đã hết hiệu lực. Trả representation mới và để client khám phá lại affordance.
+**Not updating the representation after an action:** clients continue showing stale links. Return the fresh representation so clients can re-discover affordances.
 
-## 16. Checklist thiết kế action bằng link
+## 16. Checklist for Designing Actions via Links
 
-- Mỗi link có `href` và relation mang ý nghĩa rõ ràng.
-- Relation được tài liệu hóa và không bị dùng như tên HTTP method.
-- Affordance mô tả method, input và output cần thiết.
-- Endpoint hành động dùng HTTP method đúng semantics.
-- Link chỉ xuất hiện khi hành động phù hợp với trạng thái domain.
-- Quyền truy cập được kiểm tra lại trong handler/service.
-- Dùng HAL-FORMS hoặc media type hỗ trợ affordance nếu client cần form metadata.
-- Có chính sách idempotency cho command có thể được retry.
-- Xử lý xung đột phiên bản hoặc trạng thái bằng ETag/If-Match khi phù hợp.
-- Test link xuất hiện/biến mất theo trạng thái và quyền.
-- Test cả affordance lẫn việc thực thi command.
-- Sau action, trả representation mới để client khám phá bước tiếp theo.
+- Every link has an `href` and a clearly meaningful relation.
+- Relations are documented and never used as HTTP method names.
+- Affordances describe the required method, input, and output.
+- Action endpoints use semantically appropriate HTTP methods.
+- Links appear only when actions are valid for the domain state.
+- Access permissions are re-checked inside handlers/services.
+- Use HAL-FORMS or an affordance-capable media type when clients need form metadata.
+- Define an idempotency policy for retryable commands.
+- Handle version or state conflicts with ETag/If-Match when appropriate.
+- Test link presence/absence across states and permissions.
+- Test both affordances and command execution.
+- After an action, return an updated representation so clients discover next steps.
 
-Action bằng link biến trạng thái domain thành các khả năng mà client có thể khám phá qua hypermedia. Khi Spring HATEOAS kết hợp link relation với affordance và representation phản ánh đúng trạng thái hiện tại, client có thể điều hướng quy trình nghiệp vụ mà không phải hard-code toàn bộ state machine hoặc cấu trúc URL của server.
+Actions via links turn domain state into hypermedia capabilities clients can discover. When Spring HATEOAS pairs link relations with affordances and representations accurately reflect current state, clients can navigate business workflows without hardcoding the entire state machine or server URL structure.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances)
 - [Spring HATEOAS Reference – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms)

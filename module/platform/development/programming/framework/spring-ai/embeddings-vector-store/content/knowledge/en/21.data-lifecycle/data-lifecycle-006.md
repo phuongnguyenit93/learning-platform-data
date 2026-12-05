@@ -1,105 +1,105 @@
-# Tái tạo toàn bộ embeddings khi đổi mô hình hoặc số chiều
+# Rebuilding All Embeddings When Changing Models or Dimensions
 
-Embedding vector được tạo bởi một mô hình cụ thể, với phiên bản, cách tiền xử lý và số chiều xác định. Khi thay mô hình hoặc thay số chiều embedding, vector cũ và vector mới có thể thuộc các không gian biểu diễn khác nhau. Dù hai vector có cùng số chiều, điều đó không có nghĩa chúng có thể so sánh trực tiếp. Nếu tiếp tục dùng query embedding mới để tìm trong kho chứa document embedding cũ, thứ hạng similarity có thể sai mà không phát sinh lỗi kỹ thuật rõ ràng.
+An embedding vector is produced by a specific model with a defined version, preprocessing method, and dimension count. When you change the model or embedding dimensions, old and new vectors can belong to different representation spaces. Even if two vectors have the same number of dimensions, that does not mean they can be compared directly. If you keep using new query embeddings to search a store holding old document embeddings, similarity rankings can be wrong without raising any obvious technical error.
 
-Vì vậy, thay đổi embedding model hoặc dimension cần được xem là một lần chuyển thế hệ dữ liệu (embedding generation migration). Hệ thống phải tạo lại embedding cho toàn bộ tập document/chunk còn hiệu lực, kiểm tra độ đầy đủ và chất lượng, chuyển truy vấn sang thế hệ mới, đồng thời giữ khả năng quay lại thế hệ cũ trong thời gian quan sát.
+Therefore, changing an embedding model or dimension count must be treated as an embedding generation migration. The system must regenerate embeddings for the entire set of active documents/chunks, verify completeness and quality, switch queries to the new generation, and preserve the ability to roll back to the old generation during an observation period.
 
-Bài này trình bày cách quản lý phiên bản embedding, thiết kế schema, backfill có checkpoint, đồng bộ dữ liệu phát sinh trong lúc migration, xác minh kết quả và cutover an toàn với Spring AI và PGvector.
+This article covers managing embedding versions, schema design, checkpointed backfills, synchronizing changes occurring during migration, verifying results, and safely cutting over with Spring AI and PGvector.
 
-## 1. Vì sao phải tái tạo embeddings?
+## 1. Why Must Embeddings Be Regenerated?
 
-Embedding model biến văn bản thành một vector số. Vector là kết quả của một hàm biểu diễn phụ thuộc vào model và cấu hình:
+An embedding model turns text into a numerical vector. The vector is the output of a representation function depending on the model and configuration:
 
 \[
 v = E_{m,r,p}(x)
 \]
 
-Trong đó:
+Where:
 
-- \(x\) là văn bản đầu vào.
-- \(m\) là model hoặc model family.
-- \(r\) là revision/version của model.
-- \(p\) là cấu hình tiền xử lý, normalization và các tùy chọn embedding.
-- \(v\) là vector đầu ra.
+- \(x\) is the input text.
+- \(m\) is the model or model family.
+- \(r\) is the model revision/version.
+- \(p\) is the preprocessing, normalization, and embedding options configuration.
+- \(v\) is the output vector.
 
-Nếu thay model, revision hoặc cấu hình làm thay đổi phép biểu diễn, vector mới có thể không còn tương thích với vector cũ. Việc giữ nguyên số chiều không bảo đảm hai không gian có cùng trục, phân bố hoặc ý nghĩa hình học.
+If changing the model, revision, or configuration alters the representation function, new vectors may no longer be compatible with old vectors. Keeping the same dimension count does not guarantee the two spaces share the same axes, distributions, or geometric meaning.
 
-### 1.1. Thay model nhưng giữ nguyên dimension
+### 1.1. Changing Model While Keeping Dimensions
 
-Giả sử model A và model B đều trả vector 1.536 chiều. Một document được embed bằng A tạo ra vector \(v_A\); query được embed bằng B tạo ra vector \(q_B\). Phép tính cosine giữa \(q_B\) và \(v_A\) vẫn chạy được về mặt số học, nhưng khoảng cách không còn có ý nghĩa như khi cả hai vector được tạo trong cùng không gian biểu diễn.
+Suppose model A and model B both return 1,536-dimensional vectors. A document embedded with A produces vector \(v_A\); a query embedded with B produces vector \(q_B\). The cosine calculation between \(q_B\) and \(v_A\) still runs arithmetically, but the distance no longer carries the same meaning as when both vectors were generated in the same representation space.
 
-Đây là lỗi nguy hiểm vì hệ thống có thể trả kết quả, chỉ là thứ hạng kém hoặc khó giải thích. Không nên coi dimension bằng nhau là bằng chứng tương thích.
+This is a dangerous failure mode because the system still returns results—just with poor or hard-to-explain rankings. Never treat matching dimensions as proof of compatibility.
 
-### 1.2. Thay dimension
+### 1.2. Changing Dimensions
 
-Nếu model cũ tạo vector 1.536 chiều và model mới tạo vector 768 chiều, hai vector không thể được đưa vào cùng một cột khai báo vector(1536) hoặc so sánh trực tiếp. Schema, index và cấu hình PgVectorStore phải khớp với dimension mới.
+If the old model produces 1,536-dimensional vectors and the new model produces 768-dimensional vectors, the two vectors cannot be inserted into the same column declared as vector(1536) or compared directly. The schema, index, and PgVectorStore configuration must match the new dimensions.
 
-### 1.3. Các thay đổi khác cũng có thể yêu cầu tái tạo
+### 1.3. Other Changes That May Also Require Regeneration
 
-Ngoài model và dimension, cần đánh giá việc tái tạo embedding khi thay đổi:
+Beyond model and dimensions, evaluate embedding regeneration when changing:
 
-- Phiên bản model hoặc provider có thay đổi trọng số/không gian vector.
-- Tiền xử lý văn bản, chuẩn hóa Unicode hoặc cách loại bỏ boilerplate.
-- Chunking, overlap, cấu trúc heading hoặc cách ghép nội dung.
-- Tùy chọn dimensions của model có hỗ trợ xuất vector rút gọn.
-- Quy tắc normalization nếu vector được lưu sau khi biến đổi.
+- Model or provider versions that alter weights/vector space.
+- Text preprocessing, Unicode normalization, or boilerplate stripping rules.
+- Chunking, overlap, heading structure, or how content is concatenated.
+- Model dimensions options when truncated output vectors are supported.
+- Normalization rules if vectors are stored after transformation.
 
-Nếu chỉ đổi metadata như classification hoặc owner mà nội dung embedding không đổi, thường có thể cập nhật metadata mà không cần gọi lại model. Nếu chỉ đổi distance metric nhưng vector vẫn tương thích, có thể chỉ cần tạo lại index và benchmark; không tự động kết luận phải re-embed. Phải phân biệt thay đổi dữ liệu vector với thay đổi cách truy vấn vector.
+If only metadata such as classification or owner changes while embedded content stays unchanged, you can usually update metadata without calling the model again. If only the distance metric changes while vectors remain compatible, you may only need to rebuild the index and benchmark; do not automatically assume re-embedding is required. Distinguish changing vector data from changing how vectors are queried.
 
-## 2. Quản lý embedding generation như một phiên bản dữ liệu
+## 2. Managing Embedding Generations as Data Versions
 
-Mỗi thế hệ embedding cần có một manifest ghi lại toàn bộ thông tin cần để tạo và truy vấn vector tương thích.
+Each embedding generation needs a manifest recording all information required to produce and query compatible vectors.
 
-Ví dụ manifest:
+Example manifest:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| generation_id | embed-v2-2026-11 | Định danh một lần tạo embedding |
-| provider | provider-a | Nhà cung cấp hoặc runtime model |
-| model_id | embedding-model-b | Model cụ thể |
-| model_revision | revision-2026-10 | Phiên bản model được pin |
-| dimensions | 768 | Số chiều vector |
-| distance_metric | cosine | Metric được dùng khi truy vấn |
-| normalization | provider-default | Quy tắc chuẩn hóa vector |
-| preprocessing_version | text-clean-v3 | Phiên bản tiền xử lý |
-| chunking_version | chunk-v5 | Phiên bản tạo chunk |
-| created_at | 2026-11-29T10:00:00Z | Thời điểm tạo thế hệ |
-| status | BUILDING | Trạng thái migration |
+| generation_id | embed-v2-2026-11 | Identifies an embedding generation |
+| provider | provider-a | Model provider or runtime |
+| model_id | embedding-model-b | Specific model |
+| model_revision | revision-2026-10 | Pinned model version |
+| dimensions | 768 | Vector dimensions |
+| distance_metric | cosine | Metric used at query time |
+| normalization | provider-default | Vector normalization rules |
+| preprocessing_version | text-clean-v3 | Preprocessing version |
+| chunking_version | chunk-v5 | Chunking version |
+| created_at | 2026-11-29T10:00:00Z | Generation creation timestamp |
+| status | BUILDING | Migration status |
 
-Không nên chỉ lưu tên model trong application.yml rồi giả định rằng tên đó luôn trỏ tới cùng trọng số. Nếu provider cho phép model alias tự cập nhật, cần ghi revision hoặc deployment identifier mà provider cung cấp. Nếu không có revision bất biến, cần ghi thời điểm, endpoint/deployment và thông tin vận hành đủ để tái lập hoặc giải thích khác biệt.
+Do not just store a model name in application.yml and assume that name always points to the same weights. If the provider allows model aliases to update automatically, record the revision or deployment identifier exposed by the provider. If no immutable revision exists, record the timestamp, endpoint/deployment, and sufficient operational info to reproduce or explain differences.
 
-### 2.1. Trạng thái của một generation
+### 2.1. States of a Generation
 
-Một vòng đời đơn giản:
+A simple lifecycle:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| PLANNED | Đã khai báo generation và phạm vi migration |
-| BUILDING | Đang tạo schema/index và backfill |
-| VALIDATING | Đã backfill, đang kiểm tra coverage và chất lượng |
-| READY | Đạt tiêu chí, sẵn sàng nhận traffic |
-| ACTIVE | Đang phục vụ truy vấn production |
-| RETIRED | Không nhận truy vấn mới, còn giữ trong thời gian rollback |
-| DELETING | Đang xóa dữ liệu và index cũ |
-| DELETED | Đã hoàn tất xóa theo retention policy |
-| FAILED | Migration dừng do lỗi cần xử lý |
+| PLANNED | Generation and migration scope declared |
+| BUILDING | Creating schema/index and backfilling |
+| VALIDATING | Backfill complete, verifying coverage and quality |
+| READY | Criteria met, ready to receive traffic |
+| ACTIVE | Serving production queries |
+| RETIRED | Receiving no new queries, retained during rollback window |
+| DELETING | Deleting old data and indexes |
+| DELETED | Deletion completed per retention policy |
+| FAILED | Migration stopped due to an error needing attention |
 
-Chỉ một generation nên được chọn làm active cho một nhóm corpus/tenant tại một thời điểm, trừ khi kiến trúc có chủ đích chạy nhiều thế hệ song song.
+Only one generation should be selected as active for a corpus/tenant group at a time, unless the architecture intentionally runs multiple generations in parallel.
 
-### 2.2. Không trộn vector khác generation
+### 2.2. Never Mix Vectors Across Generations
 
-Mỗi document embedding cần gắn với generation đã tạo ra nó. Một query phải được embed bằng model tương ứng với generation đang truy vấn.
+Every document embedding must be tagged with the generation that created it. A query must be embedded with the model matching the generation being queried.
 
-Quy tắc:
+Rules:
 
-- Document vector của generation A chỉ được tìm bằng query vector tương thích với A.
-- Document vector của generation B chỉ được tìm bằng query vector tương thích với B.
-- Không trộn kết quả từ A và B bằng cách so sánh trực tiếp distance nếu chưa có chiến lược hiệu chỉnh/reranking được đánh giá riêng.
-- Khi cần chạy shadow evaluation, tạo hai query embedding riêng và truy vấn từng generation độc lập.
+- Document vectors in generation A may only be searched with query vectors compatible with A.
+- Document vectors in generation B may only be searched with query vectors compatible with B.
+- Never mix results from A and B by comparing raw distances directly without a separately evaluated calibration/reranking strategy.
+- When running shadow evaluation, generate two separate query embeddings and query each generation independently.
 
-## 3. Kiến trúc dữ liệu cho migration
+## 3. Data Architecture for Migration
 
-Nên tách định danh tài liệu/chunk ổn định khỏi artifact embedding theo generation.
+Separate stable document/chunk identifiers from generation-specific embedding artifacts.
 
 ~~~mermaid
 flowchart TD
@@ -117,11 +117,11 @@ flowchart TD
     I2 --> F2
 ~~~
 
-Document ID và chunk ID ổn định giúp đối chiếu dữ liệu cũ/mới, retry idempotent và xóa đúng bản ghi. Embedding generation xác định model và schema nhận vector.
+Stable document IDs and chunk IDs enable reconciling old and new data, idempotent retries, and deleting exact records. The embedding generation determines the model and schema receiving vectors.
 
-### 3.1. Bảng manifest generation
+### 3.1. Generation Manifest Table
 
-Ví dụ bảng quản lý generation:
+Example generation management table:
 
 ~~~sql
 CREATE TABLE embedding_generation (
@@ -138,11 +138,11 @@ CREATE TABLE embedding_generation (
 );
 ~~~
 
-Bảng này là metadata vận hành của migration. Không lưu API key hoặc secret provider vào manifest.
+This table holds operational migration metadata. Never store API keys or provider secrets in the manifest.
 
-### 3.2. Bảng vector riêng cho từng dimension/generation
+### 3.2. Separate Vector Tables Per Dimension/Generation
 
-Với PGvector, một thiết kế dễ kiểm soát là tạo bảng mới cho generation mới, đặc biệt khi dimension thay đổi:
+With PGvector, a controllable design is creating a new table for the new generation, especially when dimensions change:
 
 ~~~sql
 CREATE TABLE vector_store_v1 (
@@ -168,9 +168,9 @@ CREATE TABLE vector_store_v2 (
 );
 ~~~
 
-Các dimension trong ví dụ chỉ để minh họa. Phải thay bằng số chiều thật do model trả về và kiểm tra giới hạn kiểu dữ liệu/index của phiên bản pgvector đang triển khai.
+Dimensions in these examples are illustrative only. Replace them with the actual dimensions returned by your model and verify data type/index limits of your deployed pgvector version.
 
-Tạo index phù hợp cho từng bảng:
+Create appropriate indexes for each table:
 
 ~~~sql
 CREATE INDEX vector_store_v1_hnsw
@@ -182,138 +182,138 @@ ON vector_store_v2
 USING hnsw (embedding vector_cosine_ops);
 ~~~
 
-Chỉ tạo ANN index sau khi đã nạp đủ dữ liệu hoặc theo chiến lược migration đã benchmark. Tạo index trước có thể làm tăng chi phí ghi trong backfill; tạo sau có thể cần thời gian build và dung lượng tạm thời. Chọn cách phù hợp với kích thước corpus và cửa sổ triển khai.
+Build the ANN index only after loading sufficient data or according to a benchmarked migration strategy. Creating the index upfront can increase write cost during backfill; creating it afterward can require build time and temporary storage. Choose based on corpus size and deployment windows.
 
-### 3.3. Vì sao tách bảng thường an toàn hơn?
+### 3.3. Why Separate Tables Are Usually Safer
 
-- Dimension được ràng buộc ở schema và dễ kiểm tra.
-- Index chỉ chứa vector của một generation.
-- Query router chọn đúng bảng và model.
-- Có thể backfill, validate và rollback độc lập.
-- Có thể giữ v1 phục vụ production trong khi xây v2.
-- Không cần sửa cột embedding đang được traffic sử dụng.
+- Dimensions are enforced at the schema level and easy to verify.
+- Indexes contain vectors from only one generation.
+- The query router selects the matching table and model.
+- You can backfill, validate, and roll back independently.
+- You can keep v1 serving production while building v2.
+- There is no need to alter an embedding column currently serving live traffic.
 
-Nếu hai generation có cùng dimension, có thể dùng chung một bảng với generation_id và partial index riêng. Tuy nhiên, phải bảo đảm mọi truy vấn luôn lọc đúng generation và planner chọn index phù hợp. Nếu dimension khác nhau, không thể dùng một cột vector(n) cố định cho cả hai generation; cần tách cột/bảng hoặc dùng một thiết kế lưu trữ khác đã được kiểm chứng.
+If two generations share the same dimensions, you can share one table with generation_id and separate partial indexes. However, ensure every query always filters on the exact generation and the planner chooses the right index. If dimensions differ, one fixed vector(n) column cannot serve both generations; split columns/tables or use another verified storage design.
 
-## 4. Chọn chiến lược migration
+## 4. Choosing a Migration Strategy
 
-### 4.1. Blue-green: tạo kho mới rồi chuyển traffic
+### 4.1. Blue-Green: Build a New Store Then Shift Traffic
 
-Đây thường là chiến lược dễ kiểm soát nhất:
+This is typically the most controllable strategy:
 
-1. Giữ vector store v1 phục vụ production.
-2. Tạo generation manifest v2 và bảng/index mới.
-3. Backfill toàn bộ document/chunk đang có hiệu lực sang v2.
-4. Đồng bộ các thay đổi phát sinh trong lúc backfill.
-5. Kiểm tra coverage, dimension, retrieval quality và latency.
-6. Chạy shadow query hoặc canary traffic trên v2.
-7. Chuyển active generation pointer sang v2.
-8. Giữ v1 trong thời gian rollback.
-9. Sau khi hết thời hạn rollback, retire và xóa v1 theo retention policy.
+1. Keep vector store v1 serving production.
+2. Create generation manifest v2 and the new table/index.
+3. Backfill all valid documents/chunks into v2.
+4. Synchronize changes occurring during the backfill.
+5. Verify coverage, dimensions, retrieval quality, and latency.
+6. Run shadow queries or canary traffic on v2.
+7. Switch the active generation pointer to v2.
+8. Retain v1 during the rollback window.
+9. Once the rollback window expires, retire and delete v1 per retention policy.
 
-Ưu điểm là không làm gián đoạn đường truy vấn hiện tại và có thể quay lại nhanh. Nhược điểm là cần dung lượng cho hai bộ vector/index, chi phí embedding tăng trong thời gian dual-write và phải quản lý đồng bộ dữ liệu.
+The advantage is zero disruption to the current query path and fast rollback. The disadvantage is needing storage for two vector/index sets, higher embedding costs during dual-write, and managing data synchronization.
 
-### 4.2. In-place rebuild
+### 4.2. In-Place Rebuild
 
-In-place rebuild xóa hoặc thay thế vector cũ trong cùng vùng lưu trữ. Cách này có thể tiết kiệm dung lượng nhưng rủi ro cao:
+An in-place rebuild deletes or replaces old vectors in the same storage area. This can save storage, but carries high risk:
 
-- Không có bản cũ để rollback nhanh.
-- Query có thể gặp khoảng trống khi dữ liệu đang bị xóa và tạo lại.
-- Thay dimension có thể yêu cầu thay đổi schema và index.
-- Một lỗi giữa chừng có thể để corpus ở trạng thái nửa cũ nửa mới.
+- No old copy for fast rollback.
+- Queries may hit gaps while data is being deleted and recreated.
+- Changing dimensions may require altering the schema and index.
+- A mid-run failure can leave the corpus in a half-old, half-new state.
 
-Chỉ cân nhắc khi corpus nhỏ, có maintenance window, có backup/restore đã thử nghiệm và có thể dừng truy vấn hoặc chuyển sang fallback an toàn. Không nên dùng in-place rebuild làm mặc định cho hệ thống đang phục vụ production.
+Consider this only when the corpus is small, there is a maintenance window, tested backup/restore is available, and queries can be paused or routed to a safe fallback. Do not use in-place rebuild as the default for systems serving production traffic.
 
-### 4.3. Chuyển đổi theo tenant hoặc partition
+### 4.3. Per-Tenant or Partition Migration
 
-Với corpus lớn, có thể chuyển từng tenant hoặc partition:
+For large corpora, you can migrate one tenant or partition at a time:
 
-- Mỗi nhóm có generation active riêng trong giai đoạn migration.
-- Backfill và validation được thực hiện theo nhóm.
-- Query router đọc generation từ tenant context.
-- Chỉ chuyển nhóm đã đạt tiêu chí.
+- Each group has its own active generation during migration.
+- Backfill and validation are executed per group.
+- The query router reads the generation from tenant context.
+- Only groups passing criteria are switched over.
 
-Chiến lược này giảm peak resource nhưng tăng độ phức tạp vì hệ thống có thể phục vụ nhiều generation đồng thời. Cần bảo đảm query model, vector store và metadata filter được chọn cùng một generation cho từng request.
+This strategy reduces peak resource usage but increases complexity because the system may serve multiple generations simultaneously. Ensure the query model, vector store, and metadata filters select the exact same generation for every request.
 
-## 5. Lập kế hoạch trước khi backfill
+## 5. Planning Before Backfilling
 
-Trước khi gọi embedding model cho hàng triệu chunk, cần biết chính xác phạm vi và chi phí.
+Before calling the embedding model for millions of chunks, determine exact scope and cost.
 
-### 5.1. Inventory corpus
+### 5.1. Corpus Inventory
 
-Thu thập số liệu:
+Collect metrics:
 
-- Số document còn hiệu lực.
-- Số chunk sau khi áp dụng chunking version mục tiêu.
-- Tổng token hoặc ký tự cần embed.
-- Kích thước vector mới và index dự kiến.
-- Tỷ lệ document lỗi hoặc không thể parse.
-- Số document bị xóa/thu hồi trong thời gian migration.
-- Tần suất cập nhật nội dung.
+- Number of active documents.
+- Number of chunks after applying the target chunking version.
+- Total tokens or characters to embed.
+- Estimated size of new vectors and indexes.
+- Rate of corrupted or unparseable documents.
+- Number of documents deleted/revoked during migration.
+- Frequency of content updates.
 
-Phân biệt document count và chunk count. Embedding thường được tạo trên từng chunk, nên số request và chi phí có thể tỷ lệ với số chunk chứ không phải số file nguồn.
+Distinguish document count from chunk count. Embeddings are typically generated per chunk, so request volume and cost scale with chunk count rather than source file count.
 
-### 5.2. Ước lượng chi phí
+### 5.2. Cost Estimation
 
-Nếu có \(N\) chunk, chi phí trung bình cho mỗi chunk là \(c\), thì chi phí embedding cơ bản:
+If there are \(N\) chunks and the average cost per chunk is \(c\), baseline embedding cost is:
 
 \[
 C_{embedding} \approx N \times c
 \]
 
-Nếu provider tính theo token, dùng tổng token đầu vào và bảng giá của model. Cộng thêm:
+If the provider bills per token, use total input tokens and the model's pricing table. Also add:
 
-- Chi phí lưu vector mới và metadata.
-- Dung lượng index HNSW/IVFFlat.
-- Network egress và thời gian xử lý.
-- Retry, chunk lỗi và reprocessing.
-- Tài nguyên CPU/RAM/IO để ghi dữ liệu và build index.
-- Chi phí dual-write trong thời gian chuyển đổi.
+- Cost of storing new vectors and metadata.
+- Storage for HNSW/IVFFlat indexes.
+- Network egress and processing duration.
+- Retries, failed chunks, and reprocessing.
+- CPU/RAM/IO resources for writing data and building indexes.
+- Dual-write cost during transition.
 
-Không dùng số lượng document làm đại diện cho token cost nếu độ dài tài liệu chênh lệch lớn.
+Do not use document count as a proxy for token cost if document lengths vary widely.
 
-### 5.3. Ước lượng thời gian
+### 5.3. Time Estimation
 
-Nếu pipeline xử lý trung bình \(r\) chunk mỗi giây:
+If the pipeline processes an average of \(r\) chunks per second:
 
 \[
 T_{backfill} \approx \frac{N}{r}
 \]
 
-Đây là ước lượng ban đầu. Throughput thực tế bị giới hạn bởi rate limit của provider, batch size, concurrency, thời gian embedding, tốc độ ghi database và retry.
+This is an initial estimate. Actual throughput is constrained by provider rate limits, batch size, concurrency, embedding latency, database write speed, and retries.
 
-Chạy thử một mẫu đại diện để đo throughput, token usage, latency và lỗi trước khi đặt thời gian hoàn thành.
+Run a representative sample first to measure throughput, token usage, latency, and error rates before setting completion deadlines.
 
-## 6. Quy trình backfill có checkpoint
+## 6. Checkpointed Backfill Workflow
 
-Backfill phải có thể tiếp tục sau khi process bị restart mà không tạo dữ liệu trùng hoặc bỏ sót.
+A backfill must be resumable after process restarts without creating duplicate data or skipping records.
 
-### 6.1. Tạo snapshot và phạm vi công việc
+### 6.1. Snapshot and Scope of Work
 
-Chọn một thời điểm hoặc một snapshot dữ liệu để làm mốc. Mỗi chunk cần có:
+Pick a point in time or a data snapshot as the baseline. Every chunk needs:
 
-- document_id ổn định.
-- chunk_id ổn định trong cùng chunking version.
-- content_hash của nội dung được embed.
-- source_updated_at hoặc version nguồn.
-- generation_id mục tiêu.
-- trạng thái xử lý.
+- A stable document_id.
+- A chunk_id stable within the same chunking version.
+- content_hash of the embedded content.
+- source_updated_at or source version.
+- Target generation_id.
+- Processing status.
 
-Nếu thay chunking version, chunk_id có thể thay đổi. Khi đó cần ánh xạ document/version nguồn sang tập chunk mới, không giả định chunk cũ và mới có cùng ID.
+If changing the chunking version, chunk_id may change. In that case map the source document/version to the new chunk set instead of assuming old and new chunks share the same IDs.
 
-### 6.2. Idempotency key
+### 6.2. Idempotency Key
 
-Một key có thể được tạo từ:
+A key can be constructed from:
 
 \[
 K_{job}=hash(documentId, chunkId, contentHash, generationId)
 \]
 
-Nếu cùng một chunk của cùng generation được xử lý lại, pipeline nhận ra artifact đã tồn tại và không cần tạo bản ghi mới. Nếu content_hash thay đổi, artifact cũ được đánh dấu stale hoặc thay thế theo policy.
+If the same chunk in the same generation is processed again, the pipeline sees the artifact already exists and skips creating a new record. If content_hash changes, the old artifact is marked stale or replaced per policy.
 
-### 6.3. Bảng checkpoint
+### 6.3. Checkpoint Table
 
-Ví dụ bảng theo dõi job:
+Example job tracking table:
 
 ~~~sql
 CREATE TABLE embedding_backfill_job (
@@ -330,51 +330,51 @@ CREATE TABLE embedding_backfill_job (
 );
 ~~~
 
-Không lưu raw text hoặc secret trong last_error_code. Có thể lưu mã lỗi, provider request ID đã được làm sạch và thông tin retry.
+Never store raw text or secrets in last_error_code. You can store error codes, sanitized provider request IDs, and retry metadata.
 
-### 6.4. Xử lý theo batch
+### 6.4. Batch Processing
 
-Luồng backfill:
+Backfill flow:
 
-1. Đọc một batch document/chunk theo cursor ổn định.
-2. Kiểm tra document còn hiệu lực và quyền xử lý.
-3. Tính content_hash và kiểm tra artifact đã có chưa.
-4. Gọi EmbeddingModel của generation đích.
-5. Kiểm tra vector không rỗng, số chiều đúng và giá trị hữu hạn.
-6. Upsert vector cùng metadata vào vector store đích.
-7. Đánh dấu job thành công và lưu checkpoint.
-8. Tiếp tục batch tiếp theo.
+1. Read a batch of documents/chunks using a stable cursor.
+2. Verify the document is still valid and authorized for processing.
+3. Compute content_hash and check whether the artifact already exists.
+4. Call EmbeddingModel for the target generation.
+5. Verify the vector is non-empty, has the right dimension count, and contains finite values.
+6. Upsert the vector with metadata into the target vector store.
+7. Mark the job successful and persist the checkpoint.
+8. Continue to the next batch.
 
-Không nên dùng offset pagination trên một corpus đang thay đổi vì bản ghi mới/xóa có thể làm dịch chuyển vị trí và gây bỏ sót. Ưu tiên keyset pagination theo ID ổn định, snapshot hoặc danh sách work item đã materialize.
+Do not use offset pagination over a mutating corpus because inserts/deletes shift positions and cause skipped items. Prefer keyset pagination by stable ID, a snapshot, or a materialized work-item list.
 
-### 6.5. Retry và dead-letter
+### 6.5. Retries and Dead-Letter Handling
 
-Lỗi tạm thời:
+Transient errors:
 
-- HTTP 429/rate limit.
-- Timeout.
-- Provider 5xx.
-- Database connection reset.
+- HTTP 429/rate limits.
+- Timeouts.
+- Provider 5xx errors.
+- Database connection resets.
 
-Có thể retry với exponential backoff và jitter, giới hạn số lần thử. Lỗi dữ liệu:
+Retry these with exponential backoff, jitter, and a max attempt cap. Data errors:
 
-- File hỏng.
-- Text rỗng sau preprocessing.
-- Vector dimension không đúng.
-- Document bị thu hồi quyền hoặc bị xóa.
+- Corrupted files.
+- Empty text after preprocessing.
+- Incorrect vector dimensions.
+- Document access revoked or deleted.
 
-Cần phân loại để bỏ qua có kiểm soát, quarantine hoặc yêu cầu xử lý thủ công. Không retry vô hạn và không để một document lỗi chặn toàn bộ backfill.
+Classify these for controlled skipping, quarantine, or manual remediation. Never retry infinitely, and never let a single bad document block the entire backfill.
 
-## 7. Ví dụ upsert idempotent vào PGvector
+## 7. Example Idempotent Upsert into PGvector
 
-Giả sử bảng đích dùng chunk_id làm định danh ổn định trong generation:
+Suppose the target table uses chunk_id as a stable identifier within the generation:
 
 ~~~sql
 CREATE UNIQUE INDEX vector_store_v2_chunk_uq
 ON vector_store_v2 (document_id, chunk_id);
 ~~~
 
-Khi ghi lại một chunk đã có, upsert thay vector và nội dung theo content hash:
+When re-writing an existing chunk, upsert replaces the vector and content based on content hash:
 
 ~~~sql
 INSERT INTO vector_store_v2 (
@@ -412,68 +412,68 @@ WHERE vector_store_v2.content_hash
       IS DISTINCT FROM EXCLUDED.metadata;
 ~~~
 
-Đoạn SQL là mẫu cho bảng tùy chỉnh; cần điều chỉnh kiểu ID, tên cột và cách bind vector theo JDBC driver/pgvector adapter đang dùng. Nếu mỗi generation có bảng riêng, generation_id vẫn hữu ích để audit nhưng không nhất thiết cần trong từng row.
+This SQL is a template for a custom table; adjust ID types, column names, and vector binding to match your JDBC driver/pgvector adapter. When each generation has its own table, generation_id remains useful for auditing though not strictly required on every row.
 
-Không dùng document_id đơn lẻ làm khóa nếu một document có nhiều chunk. Nếu chunk_id không ổn định qua các lần chunking, cần lưu chunking_version hoặc một mapping rõ ràng.
+Do not use document_id alone as the key if a document has multiple chunks. If chunk_id is unstable across chunking runs, store chunking_version or an explicit mapping.
 
-## 8. Đồng bộ thay đổi phát sinh trong lúc backfill
+## 8. Synchronizing Changes During Backfill
 
-Trong khi backfill chạy, người dùng vẫn có thể tạo, sửa hoặc xóa document. Nếu chỉ quét snapshot một lần, vector store v2 có thể thiếu các thay đổi mới hoặc giữ nội dung đã bị xóa.
+While backfill runs, users may still create, edit, or delete documents. Scanning a snapshot once can leave vector store v2 missing new changes or retaining deleted content.
 
-Có ba chiến lược phổ biến:
+There are three common strategies:
 
-### 8.1. Tạm dừng ghi
+### 8.1. Write Freeze
 
-Tạm dừng ingestion trong maintenance window, hoàn tất backfill, xác minh và chuyển generation. Cách này đơn giản nhưng có thể không phù hợp với hệ thống cần cập nhật liên tục.
+Pause ingestion during a maintenance window, complete the backfill, verify, and switch generations. This is simple, though unsuitable for systems requiring continuous updates.
 
-### 8.2. Dual-write
+### 8.2. Dual-Write
 
-Trong thời gian migration, mỗi thay đổi mới được ghi vào cả generation cũ và mới:
+During migration, every new change is written to both the old and new generations:
 
 ~~~mermaid
 flowchart TD
-    A[Document create/update] --> B[Preprocess và chunk]
+    A[Document create/update] --> B[Preprocess and chunk]
     B --> C1[Embedding model v1]
     B --> C2[Embedding model v2]
     C1 --> D1[VectorStore v1]
     C2 --> D2[VectorStore v2]
 ~~~
 
-Dual-write giúp hai generation theo kịp dữ liệu mới. Tuy nhiên, lời gọi model và hai lần ghi không nằm trong cùng một transaction phân tán. Có thể xảy ra trường hợp v1 thành công nhưng v2 thất bại. Cần outbox/retry hoặc trạng thái đồng bộ để sửa lệch.
+Dual-write keeps both generations current with new data. However, model calls and the two writes are not inside a single distributed transaction. v1 can succeed while v2 fails. You need outbox/retry or sync state tracking to repair drift.
 
-### 8.3. Outbox hoặc CDC
+### 8.3. Outbox or CDC
 
-Một phương án bền vững là ghi sự kiện thay đổi document vào outbox trong cùng transaction với dữ liệu nguồn. Worker đọc sự kiện và cập nhật từng generation:
+A durable option is writing document change events to an outbox within the same transaction as the source data. Workers read events and update each generation:
 
-- Document created/updated: tạo hoặc cập nhật chunk và embedding.
-- Document deleted: xóa artifact ở mọi generation còn tồn tại.
-- Permission changed: cập nhật metadata/filter hoặc loại bỏ bản ghi theo policy.
+- Document created/updated: create or update chunks and embeddings.
+- Document deleted: delete artifacts across all existing generations.
+- Permission changed: update metadata/filters or remove records per policy.
 
-CDC có thể phát hiện thay đổi từ database nguồn, nhưng cần xử lý thứ tự sự kiện, duplicate, replay và tombstone. Không giả định event chỉ đến một lần hoặc luôn đúng thứ tự.
+CDC can capture changes from the source database, but requires handling event ordering, duplicates, replays, and tombstones. Never assume events arrive once or always in order.
 
-### 8.4. Bắt kịp phần chênh lệch
+### 8.4. Catching Up the Delta
 
-Sau khi backfill snapshot hoàn tất:
+After the snapshot backfill completes:
 
-1. Đọc event/outbox từ watermark đã ghi lúc bắt đầu.
-2. Áp dụng lần lượt các thay đổi vào v2.
-3. Chạy thêm một lượt reconciliation để tìm document thiếu hoặc stale.
-4. Xác nhận backlog đã về 0 hoặc nằm trong ngưỡng chấp nhận.
-5. Chốt một watermark cutover và kiểm tra không còn thay đổi trước mốc bị bỏ sót.
+1. Read events/outbox starting from the watermark recorded at backfill start.
+2. Apply changes sequentially to v2.
+3. Run an additional reconciliation pass to catch missing or stale documents.
+4. Confirm backlog has drained to 0 or within an acceptable threshold.
+5. Fix a cutover watermark and verify no prior changes were missed.
 
-## 9. Kiểm tra dimension và tính hợp lệ của vector
+## 9. Validating Vector Dimensions and Integrity
 
-Không chỉ dựa vào cấu hình. Hãy kiểm tra vector thực tế trả về từ model.
+Do not rely solely on configuration. Validate the actual vectors returned by the model.
 
-Các điều kiện cơ bản:
+Basic checks:
 
-- Vector không null và không rỗng.
-- Số phần tử bằng dimensions trong manifest và schema.
-- Mọi phần tử là số hữu hạn, không NaN hoặc Infinity.
-- Vector không bị cắt bớt hoặc nối thêm do lỗi serialization.
-- Normalization đúng với contract của model và metric.
+- Vector is non-null and non-empty.
+- Element count equals dimensions in the manifest and schema.
+- Every element is a finite number, not NaN or Infinity.
+- Vector was not truncated or padded by serialization bugs.
+- Normalization matches the model and metric contract.
 
-Ví dụ kiểm tra dimension trong Java:
+Example dimension check in Java:
 
 ~~~java
 public void validateEmbedding(float[] vector, int expectedDimensions) {
@@ -489,18 +489,18 @@ public void validateEmbedding(float[] vector, int expectedDimensions) {
 }
 ~~~
 
-Nếu model có tùy chọn output dimension, cần cấu hình đồng nhất giữa ingestion và query. Không chỉ đặt vector(768) ở database mà quên cấu hình model trả 768 chiều.
+If the model supports configurable output dimensions, configure it identically for ingestion and queries. Do not merely declare vector(768) in the database while forgetting to configure the model to return 768 dimensions.
 
-## 10. Tích hợp với Spring AI
+## 10. Integrating with Spring AI
 
-Spring AI tách model tạo embedding khỏi VectorStore. Khi đổi generation, cần chọn đồng bộ hai thành phần:
+Spring AI separates the embedding model from VectorStore. When switching generations, select both components in sync:
 
-- EmbeddingModel tương ứng generation.
-- VectorStore/table tương ứng generation.
+- The EmbeddingModel matching the generation.
+- The VectorStore/table matching the generation.
 
-### 10.1. Khai báo hai generation trong giai đoạn migration
+### 10.1. Declaring Two Generations During Migration
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ~~~yaml
 app:
@@ -517,24 +517,24 @@ app:
     active-generation: v1
 ~~~
 
-Đây là cấu hình do ứng dụng quản lý để minh họa mapping generation. Tên property cụ thể của EmbeddingModel provider và PgVectorStore phụ thuộc Spring AI starter/version đang dùng. Không coi các key app.embeddings trên là property built-in của Spring AI.
+This is application-managed configuration illustrating generation mapping. Specific property names for EmbeddingModel providers and PgVectorStore depend on the Spring AI starter/version in use. Do not treat the app.embeddings keys above as built-in Spring AI properties.
 
-### 10.2. Cấu hình PgVectorStore cho bảng đích
+### 10.2. Configuring PgVectorStore for the Target Table
 
-Khi khởi tạo PgVectorStore v2, cần cấu hình:
+When initializing PgVectorStore v2, configure:
 
-- JDBC datasource trỏ đúng database.
-- Tên schema và vector table mới.
-- Dimensions đúng model v2.
-- Distance type khớp metric.
-- Index type theo thiết kế đã benchmark.
-- Schema initialization được bật có chủ đích hoặc quản lý bằng migration.
+- JDBC datasource pointing to the right database.
+- New schema and vector table names.
+- Dimensions matching model v2.
+- Distance type matching the metric.
+- Index type per benchmarked design.
+- Schema initialization intentionally enabled or managed via migrations.
 
-Trong production, nên tạo extension, table, constraint và index bằng migration/DBA role; runtime application chỉ có quyền DML cần thiết. Nếu dùng Spring Boot properties hoặc builder API, hãy kiểm tra đúng tài liệu của release đang pin vì tên option có thể thay đổi giữa các phiên bản.
+In production, create extensions, tables, constraints, and indexes via migrations/DBA roles; the runtime application should only hold required DML privileges. When using Spring Boot properties or the builder API, check documentation for your pinned release because option names can change across versions.
 
-### 10.3. Query router chọn model và store cùng generation
+### 10.3. Query Router Selecting Model and Store of the Same Generation
 
-Ví dụ Java mô tả cách chọn generation:
+Java example illustrating generation selection:
 
 ~~~java
 public record EmbeddingGeneration(
@@ -554,7 +554,7 @@ public class GenerationAwareSearchService {
     public List<Document> search(String query) {
         EmbeddingGeneration generation = registry.activeGeneration();
 
-        // VectorStore bean này đã được tạo với EmbeddingModel cùng generation.
+        // This VectorStore bean was created with the EmbeddingModel of the same generation.
         return generation.vectorStore().similaritySearch(
                 SearchRequest.builder()
                         .query(query)
@@ -565,106 +565,106 @@ public class GenerationAwareSearchService {
 }
 ~~~
 
-Ví dụ dùng VectorStore abstraction để minh họa việc chọn store. Trong thực tế, VectorStore có thể tự gọi EmbeddingModel đã được inject khi xử lý query. Vì vậy, registry phải tạo PgVectorStore với đúng EmbeddingModel của generation đó; không chỉ chọn bảng mà bỏ qua model.
+This example uses the VectorStore abstraction to illustrate store selection. In practice, VectorStore calls its injected EmbeddingModel when processing queries. Therefore, the registry must construct PgVectorStore with the matching EmbeddingModel of that generation—do not swap only the table while overlooking the model.
 
-Đọc active-generation một lần cho mỗi request để tránh tình trạng query model được chọn theo v1 nhưng store bị đổi sang v2 giữa chừng.
+Read active-generation once per request to avoid selecting the query model from v1 while the store switches to v2 mid-request.
 
-## 11. Xác minh coverage sau backfill
+## 11. Verifying Coverage After Backfill
 
-Không cutover chỉ vì job báo hoàn thành. Cần kiểm tra tính đầy đủ và tính nhất quán.
+Do not cut over simply because the job reported completion. Verify completeness and consistency.
 
 ### 11.1. Coverage
 
-Đối chiếu:
+Reconcile:
 
-- Tổng số chunk hợp lệ trong snapshot.
-- Số chunk có embedding v2.
-- Số chunk bị quarantine hoặc lỗi có lý do.
-- Số chunk bị xóa/thu hồi trong lúc migration.
-- Số chunk mới phát sinh sau snapshot đã được catch-up.
+- Total valid chunks in the snapshot.
+- Chunks with v2 embeddings.
+- Chunks quarantined or failed with documented reasons.
+- Chunks deleted/revoked during migration.
+- New chunks created after the snapshot that were caught up.
 
-Một tỷ lệ coverage:
+A coverage ratio:
 
 \[
-Coverage = \frac{\text{Chunk hợp lệ có embedding v2}}{\text{Tổng chunk hợp lệ cần embed}}
+Coverage = \frac{\text{Valid chunks with v2 embedding}}{\text{Total valid chunks to embed}}
 \]
 
-Coverage cần đạt tiêu chí đã đặt trước. Với tài liệu bắt buộc, không nên che giấu lỗi bằng cách chỉ báo tỷ lệ tổng thể; phải liệt kê các document còn thiếu theo trạng thái an toàn.
+Coverage must meet predefined thresholds. For mandatory documents, do not mask gaps by reporting only an overall percentage; list missing documents safely by status.
 
-### 11.2. Kiểm tra dữ liệu stale
+### 11.2. Checking for Stale Data
 
-So sánh content_hash của nguồn/chunk với content_hash đã embed. Nếu khác nhau, artifact v2 có thể đã cũ do document được sửa trong lúc backfill.
+Compare source/chunk content_hash against the embedded content_hash. If they differ, the v2 artifact may already be stale because the document was edited during backfill.
 
-Kiểm tra:
+Verify:
 
-- Không có chunk đã xóa nhưng còn trong v2.
-- Không có chunk mới mà v2 chưa có.
-- Không có hai artifact active cho cùng chunk/generation nếu thiết kế yêu cầu duy nhất.
-- Metadata tenant, classification và ACL được đồng bộ.
-- Mọi artifact đều gắn đúng generation.
+- No deleted chunks exist in v2.
+- No new chunks are missing from v2.
+- No two active artifacts exist for the same chunk/generation when uniqueness is required.
+- Tenant, classification, and ACL metadata are synchronized.
+- Every artifact is tagged with the right generation.
 
-### 11.3. Kiểm tra dimension trong database
+### 11.3. Checking Dimensions in the Database
 
-Với bảng vector(768), có thể kiểm tra số vector và dimension khai báo qua schema/catalog phù hợp với phiên bản PostgreSQL/pgvector. Ngoài catalog, nên có kiểm tra runtime trên mẫu vector đọc ra và xác minh insert không bị lỗi dimension.
+For a vector(768) table, check vector counts and declared dimensions via schema/catalog queries compatible with your PostgreSQL/pgvector version. Beyond catalog checks, run runtime checks on sampled vectors read back and verify inserts do not fail on dimensions.
 
-Không chuyển mọi lỗi insert thành retry vô hạn. Dimension mismatch là lỗi cấu hình hoặc dữ liệu cần dừng batch và cảnh báo.
+Do not turn all insert failures into infinite retries. A dimension mismatch is a configuration or data error that must halt the batch and alert.
 
-## 12. Đánh giá chất lượng retrieval của generation mới
+## 12. Evaluating Retrieval Quality of the New Generation
 
-Coverage đầy đủ không có nghĩa chất lượng tìm kiếm tốt. Model mới có thể thay đổi cách xếp hạng, độ phân bố vector và hiệu quả trên từng loại query.
+Full coverage does not guarantee good search quality. A new model can change ranking behavior, vector distributions, and effectiveness across query types.
 
-### 12.1. Dùng tập query đánh giá cố định
+### 12.1. Using a Fixed Evaluation Query Set
 
-Tạo tập truy vấn đại diện, có nhãn tài liệu liên quan:
+Build a representative query set with labeled relevant documents:
 
-- Query phổ biến và query dài.
-- Query tiếng Việt có dấu/không dấu, từ đồng nghĩa và cách diễn đạt khác nhau.
-- Query chứa thuật ngữ kỹ thuật, mã lỗi và tên sản phẩm.
-- Query có metadata filter/tenant.
-- Query không có kết quả phù hợp.
-- Query cho từng nhóm dữ liệu hoặc domain.
+- Common queries and long queries.
+- Vietnamese queries with/without diacritics, synonyms, and different phrasings.
+- Queries containing technical terms, error codes, and product names.
+- Queries with metadata/tenant filters.
+- Queries with no matching results.
+- Queries covering each data group or domain.
 
-### 12.2. Metric đánh giá
+### 12.2. Evaluation Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Recall@K | Tỷ lệ tài liệu liên quan được tìm thấy trong top K |
-| Precision@K | Tỷ lệ kết quả top K thực sự liên quan |
-| MRR | Đánh giá vị trí kết quả liên quan đầu tiên |
-| nDCG@K | Đánh giá thứ hạng khi relevance có nhiều mức |
-| Empty-result rate | Tỷ lệ truy vấn không trả kết quả |
-| Latency p50/p95/p99 | Độ trễ retrieval |
-| Cost per query | Chi phí embedding query và tìm kiếm |
+| Recall@K | Fraction of relevant documents found in top K |
+| Precision@K | Fraction of top K results that are truly relevant |
+| MRR | Evaluates position of the first relevant result |
+| nDCG@K | Evaluates ranking when relevance is graded |
+| Empty-result rate | Share of queries returning no results |
+| Latency p50/p95/p99 | Retrieval latency |
+| Cost per query | Query embedding and search cost |
 
-So sánh v1 và v2 trên cùng query set, filter, corpus snapshot và tiêu chí relevance. Không so sánh chỉ bằng vài query thủ công.
+Compare v1 and v2 on the exact same query set, filters, corpus snapshot, and relevance criteria. Never compare based only on a handful of manual queries.
 
-### 12.3. Shadow query
+### 12.3. Shadow Queries
 
-Trong shadow mode:
+In shadow mode:
 
-- Query production được xử lý theo luồng active v1 như bình thường.
-- Một bản query đã được phép sử dụng được embed bằng model v2.
-- Search v2 chạy độc lập, không ảnh hưởng response người dùng.
-- Chỉ lưu ID, rank, latency và metric đã được làm sạch.
-- Không log raw query hoặc dữ liệu nhạy cảm nếu policy không cho phép.
+- Production queries run along the active v1 path as usual.
+- Permitted queries are also embedded with the v2 model.
+- Search v2 executes independently without affecting user responses.
+- Store only sanitized IDs, ranks, latencies, and metrics.
+- Never log raw queries or sensitive data unless policy allows.
 
-Shadow traffic giúp quan sát khác biệt trong workload thật. Cần giới hạn tỷ lệ để không làm tăng chi phí provider hoặc tải database quá mức.
+Shadow traffic reveals differences under real workloads. Cap the traffic percentage so you do not excessively increase provider costs or database load.
 
-## 13. Cutover an toàn
+## 13. Safe Cutover
 
-Chỉ cutover khi:
+Cut over only when:
 
-- Backfill đạt coverage mục tiêu.
-- Delta/outbox backlog đã được xử lý.
-- Không còn lỗi dimension hoặc generation mismatch.
-- Filter, tenant isolation và ACL được kiểm tra.
-- Retrieval quality đạt ngưỡng.
-- Latency và throughput nằm trong ngân sách.
-- Có rollback plan và người chịu trách nhiệm.
+- Backfill meets target coverage.
+- Delta/outbox backlog is drained.
+- Zero dimension or generation mismatch errors remain.
+- Filters, tenant isolation, and ACLs are verified.
+- Retrieval quality meets thresholds.
+- Latency and throughput are within budget.
+- A rollback plan and designated owner are in place.
 
-### 13.1. Active generation pointer
+### 13.1. Active Generation Pointer
 
-Có thể lưu generation đang hoạt động trong bảng cấu hình:
+You can store the active generation in a configuration table:
 
 ~~~sql
 CREATE TABLE active_embedding_generation (
@@ -674,7 +674,7 @@ CREATE TABLE active_embedding_generation (
 );
 ~~~
 
-Khi chuyển đổi, cập nhật pointer trong một transaction:
+When switching, update the pointer inside a transaction:
 
 ~~~sql
 BEGIN;
@@ -687,183 +687,183 @@ WHERE corpus_name = 'knowledge';
 COMMIT;
 ~~~
 
-Ứng dụng nên cache pointer với cơ chế invalidation/version rõ ràng. Mỗi request phải dùng một generation nhất quán từ lúc tạo query embedding đến lúc đọc kết quả.
+The application should cache the pointer with explicit invalidation/versioning. Every request must use one consistent generation from query embedding creation through result reading.
 
-### 13.2. Canary trước khi chuyển toàn bộ
+### 13.2. Canary Before Full Switch
 
-Có thể chuyển một tỷ lệ nhỏ traffic hoặc một nhóm tenant được chọn:
+You can shift a small percentage of traffic or a selected group of tenants first:
 
-1. Chuyển canary group sang v2.
-2. Theo dõi lỗi, latency, empty-result rate và phản hồi chất lượng.
-3. Mở rộng theo các đợt có kiểm soát.
-4. Dừng rollout nếu metric vượt ngưỡng rollback.
-5. Chỉ chuyển toàn bộ sau khi canary ổn định.
+1. Switch the canary group to v2.
+2. Monitor errors, latency, empty-result rates, and quality feedback.
+3. Expand in controlled waves.
+4. Halt rollout if metrics cross rollback thresholds.
+5. Cut over 100% only after canary stability.
 
-Không trả kết quả trộn v1/v2 trong cùng một danh sách chỉ bằng cách so sánh raw distance. Nếu cần hybrid ranking giữa hai generation, phải có lớp reranker/score calibration và đánh giá riêng.
+Never return a mixed list of v1 and v2 results simply by comparing raw distances. If hybrid ranking across two generations is needed, add a separately evaluated reranker/score calibration layer.
 
-## 14. Rollback và thời gian giữ generation cũ
+## 14. Rollback and Retention of the Old Generation
 
-Không xóa v1 ngay sau khi pointer chuyển sang v2.
+Do not delete v1 immediately after switching the pointer to v2.
 
-Trong rollback window:
+During the rollback window:
 
-- Giữ bảng và index v1.
-- Giữ model/deployment v1 còn khả dụng.
-- Tiếp tục đồng bộ cập nhật hoặc có thể replay event để v1 bắt kịp.
-- Giữ cấu hình và manifest v1.
-- Theo dõi sự cố và ngưỡng quay lại.
+- Keep v1 tables and indexes.
+- Keep the v1 model/deployment available.
+- Continue syncing updates or maintain event replay capability so v1 stays caught up.
+- Keep v1 configuration and manifests.
+- Monitor incidents and rollback triggers.
 
-Nếu v2 có lỗi nghiêm trọng, rollback cần chuyển đồng thời:
+If v2 exhibits critical issues, rollback must switch simultaneously:
 
-1. Active generation pointer về v1.
-2. Query EmbeddingModel về model v1.
-3. VectorStore về bảng v1.
-4. Các filter/schema mapping về phiên bản tương thích.
+1. Active generation pointer back to v1.
+2. Query EmbeddingModel back to model v1.
+3. VectorStore back to table v1.
+4. Filter/schema mappings back to compatible versions.
 
-Chỉ đổi bảng mà không đổi query model có thể tái tạo lỗi không tương thích ban đầu.
+Switching only the table without switching the query model can reproduce the original incompatibility error.
 
-Rollback chỉ đáng tin cậy nếu v1 vẫn nhận được các thay đổi document mới hoặc có khả năng replay đầy đủ. Nếu ngừng dual-write trước cutover, phải có bước catch-up trước khi quay lại.
+Rollback is only reliable if v1 continued receiving new document changes or supports full replay. If dual-write stopped before cutover, run a catch-up step before switching back.
 
-## 15. Retire và xóa generation cũ
+## 15. Retiring and Deleting the Old Generation
 
-Sau thời gian rollback và khi owner nghiệp vụ chấp thuận:
+After the rollback window and business owner approval:
 
-1. Đánh dấu v1 RETIRED, không nhận query mới.
-2. Xác nhận không còn consumer hoặc job đọc v1.
-3. Kiểm tra retention, legal hold và yêu cầu xóa dữ liệu.
-4. Xóa vector, index và metadata của v1 theo policy.
-5. Xử lý backup, replica, snapshot và bản sao theo quy trình lưu trữ.
-6. Xóa hoặc vô hiệu hóa model/deployment v1 nếu không còn cần.
-7. Giữ manifest/audit record tối thiểu để giải thích migration, không giữ secret.
-8. Đánh dấu generation DELETED khi đã hoàn tất.
+1. Mark v1 RETIRED so it accepts no new queries.
+2. Confirm no consumers or jobs are still reading v1.
+3. Check retention, legal holds, and data deletion requirements.
+4. Delete v1 vectors, indexes, and metadata per policy.
+5. Handle backups, replicas, snapshots, and copies per storage procedures.
+6. Remove or deactivate the v1 model/deployment if no longer needed.
+7. Retain a minimal manifest/audit record to explain the migration, without secrets.
+8. Mark the generation DELETED when complete.
 
-Nếu document bị xóa theo yêu cầu privacy trong lúc có nhiều generation, phải áp dụng tombstone/xóa tới tất cả generation còn tồn tại, kể cả generation đang backfill. Không để backfill tạo lại vector cho document đã bị xóa.
+If a document is deleted for privacy compliance while multiple generations exist, apply tombstones/deletions to all existing generations, including any generation currently backfilling. Never let backfill recreate vectors for a deleted document.
 
-## 16. Bảo vệ dữ liệu và quyền truy cập trong migration
+## 16. Protecting Data and Access Permissions During Migration
 
-Migration thường tạo thêm bản sao nội dung và vector. Vì vậy:
+Migrations often create extra copies of content and vectors. Therefore:
 
-- Chỉ worker migration có quyền đọc nguồn và ghi vector store đích.
-- Dùng credential riêng, scope tối thiểu và rotation.
-- Không ghi raw document hoặc query vào log của backfill.
-- Áp dụng redaction/classification trước khi gửi embedding provider.
-- Đồng bộ tenant, classification và ACL sang v2.
-- Kiểm thử quyền truy cập trên cả v1 và v2 trước cutover.
-- Bảo vệ file export, checkpoint và dead-letter queue.
-- Xóa artifact tạm sau khi migration kết thúc.
+- Only migration workers should have permission to read sources and write to the target vector store.
+- Use dedicated, least-privilege credentials with rotation.
+- Never log raw documents or queries in backfill logs.
+- Apply redaction/classification before sending data to the embedding provider.
+- Synchronize tenant, classification, and ACL metadata to v2.
+- Test access permissions on both v1 and v2 prior to cutover.
+- Secure export files, checkpoints, and dead-letter queues.
+- Delete temporary artifacts once migration concludes.
 
-Nếu model mới chạy ở provider hoặc region khác, cần đánh giá lại data residency, retention và điều khoản xử lý dữ liệu trước khi backfill.
+If the new model runs in a different provider or region, re-evaluate data residency, retention, and data processing terms before starting the backfill.
 
-## 17. Vận hành job tái tạo embeddings
+## 17. Operating the Embedding Regeneration Job
 
-### 17.1. Giới hạn concurrency và rate
+### 17.1. Concurrency and Rate Limits
 
-Không tăng concurrency đến mức tối đa ngay từ đầu. Cần dựa trên:
+Do not max out concurrency from the start. Tune based on:
 
-- Rate limit provider.
-- Token throughput và request limit.
-- Connection pool và write capacity của PostgreSQL.
-- CPU/RAM cho xử lý chunk và index maintenance.
-- Latency của provider và database.
+- Provider rate limits.
+- Token throughput and request limits.
+- PostgreSQL connection pool and write capacity.
+- CPU/RAM for chunk processing and index maintenance.
+- Provider and database latencies.
 
-Sử dụng bounded queue, backpressure và batch size có cấu hình. Nếu provider trả 429, giảm tốc độ và retry theo backoff thay vì tiếp tục tăng tải.
+Use bounded queues, backpressure, and configurable batch sizes. If the provider returns 429, slow down and retry with backoff rather than increasing load.
 
-### 17.2. Theo dõi tiến độ
+### 17.2. Tracking Progress
 
-Các metric vận hành hữu ích:
+Useful operational metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| backfill_total_chunks | Tổng chunk dự kiến |
-| backfill_completed_chunks | Chunk đã ghi thành công |
-| backfill_failed_chunks | Chunk lỗi cuối cùng |
-| backfill_retried_chunks | Chunk phải retry |
-| backfill_rate | Chunk/giây |
-| backfill_lag | Độ trễ so với event mới nhất |
-| embedding_provider_429 | Số lần rate limit |
-| embedding_latency | Độ trễ gọi model |
-| vector_write_latency | Độ trễ ghi database |
-| dimension_mismatch_count | Số vector sai dimension |
-| stale_embedding_count | Artifact không khớp content hash |
+| backfill_total_chunks | Total expected chunks |
+| backfill_completed_chunks | Chunks written successfully |
+| backfill_failed_chunks | Final failed chunks |
+| backfill_retried_chunks | Chunks requiring retry |
+| backfill_rate | Chunks/second |
+| backfill_lag | Lag behind latest events |
+| embedding_provider_429 | Rate limit count |
+| embedding_latency | Model call latency |
+| vector_write_latency | Database write latency |
+| dimension_mismatch_count | Count of vectors with wrong dimensions |
+| stale_embedding_count | Artifacts mismatched with content hash |
 
-Metric và log chỉ nên chứa ID nội bộ đã được làm sạch, mã lỗi và số liệu tổng hợp. Không gắn raw text, email hoặc secret làm label vì dễ rò rỉ và tạo cardinality lớn.
+Metrics and logs should contain only sanitized internal IDs, error codes, and aggregate counts. Never attach raw text, emails, or secrets as labels, as that risks leakage and high cardinality.
 
-### 17.3. Dừng và tiếp tục job
+### 17.3. Pausing and Resuming Jobs
 
-Job cần hỗ trợ:
+Jobs should support:
 
 - Pause/resume.
-- Checkpoint bền vững.
-- Retry theo nhóm lỗi.
-- Quarantine document không thể xử lý.
-- Tăng/giảm concurrency mà không làm mất tiến độ.
-- Reconcile kết quả sau khi restart.
+- Durable checkpoints.
+- Per-error-class retries.
+- Quarantining unprocessable documents.
+- Scaling concurrency up/down without losing progress.
+- Reconciling results after restarts.
 
-Khi resume, đọc checkpoint và kiểm tra idempotency key. Không giả định rằng một batch chưa nhận được response là chưa được ghi; provider hoặc database có thể đã hoàn thành trước khi client timeout.
+When resuming, read checkpoints and check idempotency keys. Do not assume a batch that did not receive a response was never written; the provider or database may have completed before the client timed out.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra dimension bằng nhau | Trộn không gian vector của hai model khác nhau | Quản lý generation/model revision và tạo lại vector |
-| Đổi query model trước khi backfill xong | Query mới tìm trong document vector cũ | Dùng query router gắn model với store cùng generation |
-| Thay dimension trên bảng đang phục vụ | DDL/index có thể gián đoạn hoặc không tương thích | Tạo bảng/schema mới rồi cutover |
-| Backfill không có checkpoint | Restart gây bỏ sót hoặc xử lý lặp không kiểm soát | Dùng job table và idempotency key |
-| Chỉ quét snapshot một lần | Bỏ sót document mới hoặc giữ dữ liệu đã xóa | Dual-write, outbox/CDC và reconciliation |
-| Retry vô hạn lỗi dữ liệu | Job không hoàn tất và tốn chi phí | Phân loại lỗi, giới hạn retry, dead-letter |
-| Không kiểm tra content hash | Vector v2 có thể đại diện nội dung cũ | So sánh hash và source version |
-| Cutover khi chưa đo retrieval | Chất lượng tìm kiếm giảm sau đổi model | Dùng query set, shadow và canary |
-| Xóa v1 ngay sau cutover | Không thể rollback nhanh | Giữ rollback window và đồng bộ dữ liệu |
-| Rollback chỉ đổi bảng | Query model vẫn không tương thích | Chuyển cả model, store và filter mapping |
-| Xóa generation cũ nhưng quên backup/cache | Dữ liệu còn tồn tại ở bản sao khác | Thực hiện deletion theo toàn bộ retention lifecycle |
-| Backfill dùng credential production chung | Khó giới hạn quyền và điều tra | Tách credential migration với scope tối thiểu |
+| Checking only that dimensions match | Mixes vector spaces of two different models | Track generation/model revisions and regenerate vectors |
+| Switching query model before backfill finishes | New queries search old document vectors | Use a query router binding model and store by generation |
+| Changing dimensions on a live serving table | DDL/indexes may break or become incompatible | Create new table/schema and cut over |
+| Backfilling without checkpoints | Restarts cause skipped items or uncontrolled duplicates | Use a job table and idempotency keys |
+| Scanning snapshot only once | Misses new documents or retains deleted data | Use dual-write, outbox/CDC, and reconciliation |
+| Retrying data errors infinitely | Job never finishes and wastes money | Classify errors, cap retries, use dead-letter queue |
+| Not checking content hashes | v2 vectors may represent stale content | Compare hashes and source versions |
+| Cutting over without measuring retrieval | Search quality drops after model switch | Use fixed query set, shadow, and canary |
+| Deleting v1 immediately after cutover | Cannot roll back quickly | Retain rollback window and keep syncing |
+| Rolling back only the table | Query model remains incompatible | Switch model, store, and filter mappings together |
+| Deleting old generation but forgetting backups/caches | Data persists in other copies | Execute deletion across full retention lifecycle |
+| Running backfill with shared production credentials | Difficult to scope permissions and audit | Separate migration credentials with least privilege |
 
-## 19. Quy trình migration mẫu từ v1 sang v2
+## 19. Sample Migration Workflow from v1 to v2
 
-1. **Chốt contract v2:** model, revision, dimensions, metric, normalization, preprocessing và chunking version.
-2. **Lập manifest:** tạo generation v2 ở trạng thái PLANNED.
-3. **Inventory:** thống kê document, chunk, token, dữ liệu lỗi và chi phí.
-4. **Tạo storage:** tạo vector_store_v2, constraint, metadata index và vector index theo dimension mới.
-5. **Kiểm tra mẫu:** embed một tập nhỏ, xác nhận dimension và query kết quả.
-6. **Bật đồng bộ thay đổi:** dual-write hoặc outbox/CDC trước khi bắt đầu snapshot backfill.
-7. **Backfill:** chạy batch có checkpoint, idempotency, retry và dead-letter.
-8. **Catch-up:** replay event sau watermark và reconcile document mới/sửa/xóa.
-9. **Validate:** coverage, hash, dimension, metadata, ACL và lỗi còn lại.
-10. **Đánh giá:** Recall@K, Precision@K, MRR/nDCG, latency, cost và shadow query.
-11. **Canary:** chuyển nhóm nhỏ sang model/store v2.
-12. **Cutover:** cập nhật active generation pointer và chuyển query model/store cùng lúc.
-13. **Rollback window:** giữ v1, tiếp tục đồng bộ và theo dõi metric.
-14. **Retire:** xóa v1 sau khi hết thời hạn và hoàn tất retention/deletion.
+1. **Lock v2 contract:** model, revision, dimensions, metric, normalization, preprocessing, and chunking version.
+2. **Create manifest:** register generation v2 in PLANNED state.
+3. **Inventory:** count documents, chunks, tokens, error items, and cost.
+4. **Provision storage:** create vector_store_v2, constraints, metadata indexes, and vector index for new dimensions.
+5. **Smoke test:** embed a small sample, verify dimensions, and test queries.
+6. **Enable change sync:** start dual-write or outbox/CDC before snapshot backfill.
+7. **Backfill:** run batches with checkpoints, idempotency, retries, and dead-letter handling.
+8. **Catch-up:** replay events after the watermark and reconcile created/updated/deleted documents.
+9. **Validate:** coverage, hashes, dimensions, metadata, ACLs, and remaining errors.
+10. **Evaluate:** Recall@K, Precision@K, MRR/nDCG, latency, cost, and shadow queries.
+11. **Canary:** route a small group to model/store v2.
+12. **Cutover:** update active generation pointer and switch query model/store atomically together.
+13. **Rollback window:** retain v1, continue syncing, and monitor metrics.
+14. **Retire:** delete v1 after window expiry and completion of retention/deletion checks.
 
-## 20. Checklist trước khi cutover
+## 20. Pre-Cutover Checklist
 
-- [ ] Manifest generation mới ghi rõ provider, model, revision, dimension và preprocessing.
-- [ ] Query model và document model tương thích cùng generation.
-- [ ] Vector table/schema mới có dimension đúng.
-- [ ] Index được tạo theo metric và dimension được hỗ trợ.
-- [ ] Stable document/chunk ID và content hash có thể đối chiếu.
-- [ ] Backfill có checkpoint, idempotency và retry giới hạn.
-- [ ] Thay đổi mới được dual-write hoặc replay qua outbox/CDC.
-- [ ] Document xóa/thu hồi quyền không bị tái tạo trong backfill.
-- [ ] Coverage và stale artifact đạt ngưỡng đã đặt.
-- [ ] Không có dimension mismatch hoặc vector không hữu hạn.
-- [ ] Metadata, tenant và ACL được đồng bộ.
-- [ ] Retrieval quality được đánh giá trên query set cố định.
-- [ ] Shadow/canary không làm rò rỉ query hoặc dữ liệu nhạy cảm.
-- [ ] Latency, throughput, provider cost và database load nằm trong ngân sách.
-- [ ] Rollback đã được thử và model/store cũ còn khả dụng.
-- [ ] Có thời hạn retire và kế hoạch xóa generation cũ.
+- [ ] New generation manifest explicitly records provider, model, revision, dimensions, and preprocessing.
+- [ ] Query model and document model match the same generation.
+- [ ] New vector table/schema has the right dimensions.
+- [ ] Index is created with supported metric and dimensions.
+- [ ] Stable document/chunk IDs and content hashes can be reconciled.
+- [ ] Backfill supports checkpoints, idempotency, and bounded retries.
+- [ ] New changes are dual-written or replayed via outbox/CDC.
+- [ ] Deleted/revoked documents are not recreated during backfill.
+- [ ] Coverage and stale artifact rates meet target thresholds.
+- [ ] Zero dimension mismatches or non-finite vectors exist.
+- [ ] Metadata, tenant, and ACLs are synchronized.
+- [ ] Retrieval quality is evaluated on a fixed query set.
+- [ ] Shadow/canary traffic does not leak queries or sensitive data.
+- [ ] Latency, throughput, provider cost, and database load are within budget.
+- [ ] Rollback has been tested and old model/store remain available.
+- [ ] Retirement deadline and deletion plan exist for the old generation.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- Embedding thuộc về một model, revision, dimension và preprocessing contract cụ thể.
-- Cùng dimension không có nghĩa hai model tạo ra vector tương thích.
-- Khi đổi model hoặc dimension, tạo generation mới và tái tạo embedding cho toàn bộ chunk còn hiệu lực.
-- Tách bảng theo generation giúp quản lý dimension, index, cutover và rollback rõ ràng.
-- Backfill phải có snapshot, checkpoint, idempotency, retry giới hạn và reconciliation.
-- Dual-write hoặc outbox/CDC giúp không bỏ sót thay đổi phát sinh trong lúc migration.
-- Query embedding và VectorStore phải được chọn cùng generation trong một request.
-- Coverage đầy đủ cần đi cùng kiểm tra content hash, dimension, ACL và retrieval quality.
-- Giữ generation cũ trong rollback window; chỉ xóa sau khi hoàn tất retention và deletion policy.
+- Embeddings belong to a specific model, revision, dimension count, and preprocessing contract.
+- Matching dimensions do not mean two models produce compatible vectors.
+- When changing models or dimensions, create a new generation and regenerate embeddings for all active chunks.
+- Separate tables per generation keep dimensions, indexes, cutover, and rollback clean.
+- Backfills require snapshots, checkpoints, idempotency, bounded retries, and reconciliation.
+- Dual-write or outbox/CDC prevents losing changes occurring during migration.
+- Query embeddings and VectorStore must be selected from the same generation within a single request.
+- Full coverage must be paired with content hash, dimension, ACL, and retrieval quality checks.
+- Retain the old generation during the rollback window; delete only after fulfilling retention and deletion policies.
 
-Tái tạo embeddings là một migration dữ liệu có kiểm soát, không chỉ là thay tên model trong cấu hình. Khi quản lý generation rõ ràng, tạo kho mới, backfill có thể tiếp tục, xác minh chất lượng và chuyển query model cùng vector store theo một điểm cutover, hệ thống Spring AI có thể đổi không gian embedding mà vẫn giữ tính nhất quán và khả năng rollback.
+Regenerating embeddings is a controlled data migration, not merely swapping a model name in configuration. By explicitly managing generations, provisioning new storage, running resumable backfills, verifying quality, and switching both the query model and vector store at a unified cutover point, a Spring AI system can switch embedding spaces while preserving consistency and rollback safety.

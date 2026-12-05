@@ -1,95 +1,95 @@
-# Theo dõi khoảng trống kiểm thử theo rủi ro
+# Risk-Based Test Gap Tracking
 
-Trong chương **Coverage theo module**, mục tiêu của việc theo dõi khoảng trống kiểm thử là trả lời một câu hỏi thực dụng: **rủi ro nghiệp vụ hoặc kiến trúc nào chưa có bằng chứng kiểm thử đủ mạnh để chặn hồi quy?** Một module có 90% line coverage vẫn có thể bị tính phí hai lần, phát sự kiện trước khi giao dịch commit hoặc truy cập trực tiếp implementation của module khác.
+In the **Module Coverage** chapter, the goal of tracking test gaps is to answer a practical question: **which business or architectural risks lack strong enough verification evidence to prevent regressions?** A module with 90% line coverage can still double-charge, publish events before transactions commit, or directly access another module's internal implementation.
 
-Với **SPRING_MODULITH_VERIFICATION_TESTING**, ta phối hợp `ApplicationModules.verify()` để kiểm tra ranh giới và quy tắc phụ thuộc; `@ApplicationModuleTest` với Java/JUnit để bảo vệ hành vi trong module; kiểm thử cơ sở dữ liệu, sự kiện và tích hợp để xác nhận các hiệu ứng sau commit; cuối cùng dùng **quality gate CI** để ngăn một khoảng trống rủi ro cao bị bỏ quên. Bài tập trung vào **quy trình lập, cập nhật và đóng khoảng trống theo rủi ro** chứ không lặp lại phần nhập môn Spring Modulith.
+In **SPRING_MODULITH_VERIFICATION_TESTING**, we combine `ApplicationModules.verify()` to enforce boundaries and dependency rules; `@ApplicationModuleTest` with Java/JUnit to protect behavior inside modules; database, event, and integration testing to confirm post-commit effects; and **CI quality gates** to stop high-risk gaps from slipping through. This lesson focuses on **the process of creating, updating, and closing gaps by risk**, without repeating Spring Modulith introductions.
 
-Ví dụ xuyên suốt là module `orders` của một ứng dụng bán hàng. Các API và quy tắc dưới đây là **hợp đồng minh họa cần triển khai trong ứng dụng mẫu**; không mặc định đây là hành vi của mọi hệ thống đặt hàng.
+The running example is the `orders` module of an e-commerce application. The APIs and rules below are **illustrative contracts to implement in the sample app**; never assume they represent every ordering system's behavior.
 
-## 1. Xác định đơn vị coverage bằng kịch bản rủi ro
+## 1. Define the Coverage Unit by Risk Scenario
 
-Khi lập kế hoạch test cho một application module, một file test hoặc một class Java không phải đơn vị phản ánh rủi ro tốt nhất. Hãy dùng **kịch bản có thể quan sát ở ranh giới**:
+When planning tests for an application module, a test file or Java class is not the best unit reflecting risk. Use **boundary-observable scenarios**:
 
-> Với điều kiện X, khi caller thực hiện hành động Y qua public API, hệ thống phải bảo đảm kết quả Z; nếu Z sai, hậu quả kinh doanh là H.
+> Under condition X, when a caller performs action Y via a public API, the system must guarantee outcome Z; if Z fails, the business consequence is H.
 
-Với `orders`, một số kịch bản là:
+For `orders`, sample scenarios include:
 
-- Cùng `requestId` được gửi lại sau timeout phải trả về **cùng order ID**, tránh tạo hai đơn.
-- Số lượng bằng 0 phải bị từ chối; không được tạo đơn hợp lệ từ đầu vào này.
-- Đơn xác nhận phải đọc được trong một giao dịch khác sau commit.
-- Xác nhận lặp không được publish hai `OrderConfirmed` cho cùng đơn nếu hợp đồng quy định phát đúng một lần.
-- Consumer `shipping` phải nhận được thông tin xác nhận sau commit và không tạo hai yêu cầu giao hàng khi nhận event trùng.
-- Module khác không được import `orders.internal`, dù các bài test nghiệp vụ vẫn có thể xanh.
+- Resending the same `requestId` after a timeout must return the **same order ID**, preventing duplicate orders.
+- Zero quantity must be rejected; no valid order may be created from this input.
+- A confirmed order must be readable in a separate transaction after commit.
+- Duplicate confirmation must not publish two `OrderConfirmed` events for the same order when the contract specifies once-only publication.
+- Consumer `shipping` must receive confirmation after commit and avoid creating two shipment requests on duplicate events.
+- Other modules must not import `orders.internal`, even when business tests stay green.
 
-Sáu kịch bản trên cần **các lớp bằng chứng khác nhau**. Test public API không tự chứng minh listener bất đồng bộ đã chạy; `ApplicationModules.verify()` không tự chứng minh idempotency hoặc transaction thực tế.
+These six scenarios demand **different evidence layers**. Public API tests do not prove async listeners ran; `ApplicationModules.verify()` does not prove idempotency or real transactions.
 
-Mỗi kịch bản trong sổ theo dõi nên có ít nhất: mã rủi ro, module sở hữu, hậu quả nếu sai, cách tái hiện, loại kiểm thử mong đợi, mức ưu tiên, trạng thái bằng chứng, người phụ trách và hạn xử lý nếu có.
+Each scenario in the tracker should record at minimum: risk ID, owning module, consequence if broken, reproduction steps, expected test type, priority, evidence status, owner, and target due date if applicable.
 
-## 2. Chấm điểm ưu tiên có thể giải thích, tránh chạy theo tỷ lệ dòng
+## 2. Explainable Priority Scoring Instead of Chasing Line Percentages
 
-Một rubric đơn giản cho nhóm gồm:
+A simple rubric for a team includes:
 
-- **Impact (I), 1–5:** 1 là bất tiện nhỏ, 5 là mất tiền, dữ liệu sai nghiêm trọng hoặc gián đoạn dịch vụ quan trọng.
-- **Likelihood (L), 1–5:** 1 là rất hiếm trong ngữ cảnh hiện tại, 5 là thường xuyên hoặc dễ tái hiện.
-- **Điểm ưu tiên R = I × L:** từ 1 đến 25. Điểm càng cao thì khoảng trống càng cần được xử lý sớm.
+- **Impact (I), 1–5:** 1 is minor inconvenience, 5 is monetary loss, severe data corruption, or outage of a critical service.
+- **Likelihood (L), 1–5:** 1 is very rare in the current context, 5 is frequent or easily triggered.
+- **Priority Score R = I × L:** from 1 to 25. Higher scores demand earlier remediation.
 
-Đây là **rubric minh họa do nhóm tự đặt**, không phải thuật toán hoặc tiêu chuẩn Spring Modulith. Nên lưu lý do định tính: tần suất endpoint, lịch sử incident, khả năng retry, thay đổi gần đây, mức độ phụ thuộc vào broker/database hoặc số lượng consumer. Khi thiếu dữ liệu, ghi `UNKNOWN` thay vì tự gán điểm thấp.
+This is a **team-defined illustrative rubric**, not a Spring Modulith algorithm or standard. Document qualitative rationale: endpoint frequency, incident history, retry likelihood, recent churn, broker/database reliance, or consumer count. When data is missing, record `UNKNOWN` instead of defaulting to a low score.
 
-Một cách phân nhóm có thể dùng:
+A sample grouping scheme:
 
-| Điểm R | Mức ưu tiên gợi ý | Quy tắc xử lý minh họa |
+| Score R | Suggested Priority | Illustrative Handling Rule |
 | --- | --- | --- |
-| 15–25 | Cao | Phải có test xác nhận tại lớp phù hợp và kết quả chạy trong CI trước khi chấp nhận thay đổi liên quan |
-| 8–14 | Trung bình | Bổ sung test trong đợt thay đổi gần nhất hoặc có owner và thời hạn cụ thể |
-| 1–7 | Thấp | Theo dõi, cân nhắc sampling/test tổng hợp; tăng ưu tiên nếu lịch sử lỗi thay đổi |
+| 15–25 | High | Must have a confirming test at the right layer and passing CI execution before accepting related changes |
+| 8–14 | Medium | Add tests in the upcoming change cycle or track with explicit owner and due date |
+| 1–7 | Low | Monitor, consider sampling/consolidated tests; raise priority if defect history shifts |
 
-**Phân biệt “cần test” với “cần thêm một bài test”.** Nếu một integration test đã chứng minh trực tiếp kết quả sau commit và chạy ổn định, không nhất thiết tạo thêm test giống hệt ở một class khác. Ngược lại, một test chỉ assert controller trả HTTP 200 không đủ chứng minh “đơn không bị tạo hai lần”.
+**Distinguish “needs verification” from “needs another test.”** If an existing integration test already proves post-commit outcomes reliably, there is no need to duplicate an identical test in another class. Conversely, a test asserting only HTTP 200 from a controller does not prove “duplicate orders cannot be created.”
 
-## 3. Lập risk register và tìm khoảng trống có bằng chứng
+## 3. Build a Risk Register and Find Evidence Gaps
 
-Bảng ví dụ sau giả định nhóm đã kiểm tra code và có bằng chứng chạy test tương ứng. Trạng thái ở cột cuối **chỉ để minh họa cách ghi**, không phải kết quả đã chạy trong bài học này.
+The sample table below assumes the team inspected code and collected matching test results. Statuses in the last column **only illustrate how to record them**, not results executed inside this lesson.
 
-| ID | Rủi ro của `orders` | I | L | R | Bằng chứng cần có | Trạng thái ví dụ |
+| ID | Risk in `orders` | I | L | R | Required Evidence | Example Status |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| R-01 | Retry cùng `requestId` tạo hai đơn | 5 | 4 | **20** | API idempotency + kiểm tra dữ liệu | Verified |
-| R-02 | Event `OrderConfirmed` không đến `shipping` sau commit | 5 | 3 | **15** | Integration test publisher → consumer | **Gap** |
-| R-03 | Số lượng không hợp lệ được chấp nhận | 4 | 4 | **16** | `@ApplicationModuleTest` nhánh lỗi | Verified |
-| R-04 | Xác nhận xong nhưng dữ liệu không bền sau commit | 4 | 3 | **12** | DB test hai transaction | Verified |
-| R-05 | Xác nhận lặp publish event hai lần | 4 | 3 | **12** | `PublishedEvents` xác nhận số lần phát | Verified |
+| R-01 | Retrying same `requestId` creates two orders | 5 | 4 | **20** | API idempotency + data check | Verified |
+| R-02 | `OrderConfirmed` fails to reach `shipping` after commit | 5 | 3 | **15** | Integration test publisher → consumer | **Gap** |
+| R-03 | Invalid quantity accepted | 4 | 4 | **16** | `@ApplicationModuleTest` error path | Verified |
+| R-04 | Confirmed state not durable after commit | 4 | 3 | **12** | Two-transaction DB test | Verified |
+| R-05 | Repeated confirm publishes event twice | 4 | 3 | **12** | `PublishedEvents` verifies emit count | Verified |
 
-Quy ước trạng thái nên tách rõ:
+Define status conventions clearly:
 
-| Trạng thái | Ý nghĩa | Có tính là đã được bảo vệ? |
+| Status | Meaning | Counts as Protected? |
 | --- | --- | --- |
-| **Gap** | Không có test phù hợp hoặc không có bằng chứng chạy | Không |
-| **Partial** | Test chỉ bao phủ một phần, môi trường thiếu thành phần quan trọng hoặc còn bỏ sót nhánh lỗi | Không, cho đến khi điều kiện chấp nhận được xác nhận |
-| **Verified** | Có assertion đúng rủi ro, test pass trong môi trường phù hợp, có bằng chứng từ lần chạy được chấp nhận | Có |
-| **Regressed** | Test từng pass nhưng nay thất bại hoặc không còn được chạy | Không |
+| **Gap** | No suitable test exists or no execution evidence exists | No |
+| **Partial** | Test covers only part, environment misses key components, or error branches remain uncovered | No, until acceptance criteria are confirmed |
+| **Verified** | Assertions match the risk, test passes in an appropriate environment, backed by an accepted run | Yes |
+| **Regressed** | Test used to pass but now fails or is no longer executed | No |
 
-Một test mới được viết vào repository **chưa tự động thành Verified**. Chỉ chuyển trạng thái sau khi test chạy thành công, assertion thực sự đánh trúng rủi ro và CI/job có thể tái hiện được.
+A newly committed test in the repository **does not automatically become Verified**. Transition the status only after the test passes, assertions target the exact risk, and CI/jobs reproduce it reliably.
 
-Ở ví dụ, **R-02** là khoảng trống phải ưu tiên dù bốn test khác đã xanh: event đã được publish không đồng nghĩa consumer đã xử lý sau commit. Đây cũng là lý do phải có một người sở hữu cụ thể và hành động tiếp theo, chẳng hạn “bổ sung integration test với giao dịch commit và dữ liệu `shipping` quan sát được”.
+In the example, **R-02** is the top-priority gap even though four other tests are green: publishing an event does not mean the consumer handled it after commit. That is also why it needs an explicit owner and next action, such as “add an integration test with committed transactions and observable `shipping` state.”
 
-## 4. Nối từng rủi ro với lớp kiểm thử phù hợp
+## 4. Connect Each Risk to the Right Test Layer
 
-Một kịch bản rủi ro nên được kiểm chứng ở lớp **thấp nhất nhưng vẫn nhìn thấy hậu quả cần ngăn**. Chọn test chỉ vì nó chạy nhanh có thể dẫn đến kết luận sai.
+A risk scenario should be verified at the **lowest layer that still observes the consequence to prevent**. Picking a test purely because it runs fast can yield false conclusions.
 
-| Rủi ro | Lớp kiểm thử ưu tiên | Điều phải quan sát | Điều test này chưa thể khẳng định |
+| Risk | Preferred Test Layer | What Must Be Observed | What This Test Cannot Confirm Alone |
 | --- | --- | --- | --- |
-| R-03 — đầu vào sai | `@ApplicationModuleTest` hoặc unit test public service | Exception/kết quả lỗi, không chấp nhận đầu vào | Tính bền dữ liệu và commit |
-| R-01 — retry tạo trùng | Module test + persistence assertion | Cùng ID, không thêm bản ghi | Retry từ hạ tầng/broker bên ngoài |
-| R-04 — dữ liệu sau commit | Module test với DB, giao dịch tách biệt | Có thể đọc đúng trạng thái từ transaction mới | Quy tắc isolation/concurrency chưa được test |
-| R-05 — event phát lặp | `PublishedEvents` của Spring Modulith | Kiểu, payload và số event được publish | Consumer đã commit hoặc xử lý thành công |
-| R-02 — consumer sau commit | Integration test thực, consumer được bootstrap | Quan sát kết quả từ `shipping` sau commit | Các kiểu hỏng khác chưa đưa vào tình huống |
-| Sai chiều phụ thuộc | JUnit gọi `ApplicationModules.verify()` | Vi phạm API/cycle/allowed dependencies trong đồ thị tĩnh | Logic nghiệp vụ, SQL truy cập bảng ngoài, broker runtime |
+| R-03 — invalid input | `@ApplicationModuleTest` or public service unit test | Exception/error outcome, input rejected | Data durability and commit |
+| R-01 — retry creates duplicate | Module test + persistence assertion | Same ID, no extra record | Retries from external infra/brokers |
+| R-04 — data after commit | Module test with DB, separate transactions | Accurate state readable from a fresh transaction | Untested isolation/concurrency rules |
+| R-05 — duplicate event emit | Spring Modulith `PublishedEvents` | Type, payload, and count of published events | Consumer committed or succeeded |
+| R-02 — post-commit consumer | Real integration test, consumer bootstrapped | Observable outcome in `shipping` after commit | Other failure modes not injected |
+| Wrong dependency direction | JUnit calling `ApplicationModules.verify()` | API/cycle/allowed-dependency violations in static graph | Business logic, direct cross-schema SQL, broker runtime |
 
-Dùng thêm kiểm thử hợp đồng của API ngoài (HTTP/message) nếu caller nằm ngoài ứng dụng. **Line/branch coverage và mutation testing là tín hiệu bổ trợ**: chúng có thể gợi ý vùng chưa được thực thi hoặc assertion yếu, nhưng không thay thế risk register vì không mô tả hậu quả nghiệp vụ.
+Add external API contract tests (HTTP/messaging) when callers live outside the application. **Line/branch coverage and mutation testing are supporting signals**: they hint at unexecuted code or weak assertions, yet never replace a risk register because they do not describe business consequences.
 
-Đối với rủi ro cao liên quan đến rollback, double charge, mất event hoặc mất dữ liệu, một integration test chậm hơn thường vẫn đáng chạy trong pipeline phù hợp.
+For high risks involving rollbacks, double charges, lost events, or data loss, a slower integration test is still worth running in the right pipeline stage.
 
-## 5. Định nghĩa public API để đặt các assertion rủi ro
+## 5. Define the Public API to Anchor Risk Assertions
 
-Dùng một hợp đồng đơn giản của module `orders`. Các file minh họa dưới đây thuộc package API `com.acme.shop.orders`:
+Use a simple contract for the `orders` module. The illustrative files below belong to the API package `com.acme.shop.orders`:
 
 **`Orders.java`**
 
@@ -109,7 +109,7 @@ public interface Orders {
 }
 ```
 
-**`OrderStatus.java` và `OrderView.java`**
+**`OrderStatus.java` and `OrderView.java`**
 
 ```java
 package com.acme.shop.orders;
@@ -144,19 +144,19 @@ public record OrderConfirmed(UUID orderId) {
 }
 ```
 
-Hợp đồng ví dụ quy định:
+The sample contract specifies:
 
-1. `open(requestId, sku, quantity)` từ chối `quantity <= 0` bằng `IllegalArgumentException`.
-2. Gọi `open` lặp với **cùng request ID và cùng payload** phải trả lại cùng order ID. Request ID trùng nhưng payload khác cần một quy tắc xử lý riêng.
-3. `confirm(orderId)` đổi đơn từ `DRAFT` sang `CONFIRMED`; xác nhận lặp không phát lại event.
-4. `get(orderId)` trả về trạng thái đã lưu; một module khác chỉ cần biết các kiểu công khai này.
-5. Khi chuyển trạng thái thành công, module publish một `OrderConfirmed`; trách nhiệm xử lý sau commit của `shipping` được kiểm chứng ở lớp integration.
+1. `open(requestId, sku, quantity)` rejects `quantity <= 0` with `IllegalArgumentException`.
+2. Calling `open` repeatedly with the **same request ID and same payload** must return the same order ID. Matching request IDs with differing payloads need a separate conflict rule.
+3. `confirm(orderId)` transitions an order from `DRAFT` to `CONFIRMED`; repeated confirmation emits no extra event.
+4. `get(orderId)` returns persisted state; other modules only need these public types.
+5. Upon a successful transition, the module publishes one `OrderConfirmed`; post-commit handling by `shipping` is verified at the integration layer.
 
-Các interface/record là **contract ví dụ**. Để chạy các test bên dưới, dự án mẫu phải có Spring bean triển khai `Orders`, repository/transaction và cấu hình database phù hợp. Bài này chỉ trình bày mã kiểm chứng và cách theo dõi gap, không tuyên bố các test tự chạy khi chưa có implementation.
+These interfaces/records are **illustrative contracts**. To run the tests below, the sample project needs a Spring bean implementing `Orders`, repositories/transactions, and an appropriate database setup. This lesson presents verification code and gap tracking without claiming tests run automatically without an implementation.
 
-## 6. Ưu tiên viết `@ApplicationModuleTest` cho R-01, R-03 và R-05
+## 6. Prioritize `@ApplicationModuleTest` for R-01, R-03, and R-05
 
-Đặt JUnit 5 test trong `src/test/java/com/acme/shop/orders/OrdersRiskTests.java` để Spring Modulith nhận biết phạm vi module từ package test.
+Place the JUnit 5 test in `src/test/java/com/acme/shop/orders/OrdersRiskTests.java` so Spring Modulith infers module scope from the test package.
 
 ```java
 package com.acme.shop.orders;
@@ -211,19 +211,19 @@ class OrdersRiskTests {
 }
 ```
 
-**Bằng chứng thực sự mà các assertion tạo ra:**
+**Actual evidence produced by these assertions:**
 
-- R-01 kiểm tra idempotency qua ID và API `get`. Nếu tiêu chí chấp nhận còn yêu cầu **chính xác một hàng dữ liệu**, bổ sung persistence assertion qua repository test nội bộ hoặc SQL phù hợp; hiện tại không được kết luận đã chứng minh số bản ghi chỉ bằng hai assertion.
-- R-03 kiểm tra loại lỗi theo contract. Khi đánh giá rủi ro “không ghi dữ liệu sau lỗi”, cần thêm assertion trạng thái database hoặc số lượng bản ghi.
-- R-05 kiểm tra một event đã được publish, kể cả khi gọi confirm lại. `PublishedEvents` **không kiểm tra** rằng consumer đã xử lý thành công và không đồng nghĩa event được gửi qua message broker.
+- R-01 checks idempotency via ID and the `get` API. If acceptance criteria also require **strictly one database row**, add a persistence assertion via an internal repository test or suitable SQL; do not claim row counts were proven from these two assertions alone.
+- R-03 checks the contracted exception type. When assessing the risk “no data persisted after error,” add a database state or row-count assertion.
+- R-05 verifies a single event was published even when `confirm` runs twice. `PublishedEvents` **does not test** that consumers succeeded and does not equal sending via a message broker.
 
-Trong `@ApplicationModuleTest`, mode bootstrap mặc định hướng đến module đang xét. Nếu nó phụ thuộc vào hệ thống ngoài, hãy dùng fake/test double cho adapter rõ ràng hoặc mở rộng phạm vi có lý do; không tăng toàn bộ context chỉ để một bài test xanh.
+In `@ApplicationModuleTest`, the default bootstrap mode targets the module under test. If it depends on external systems, use explicit fakes/test doubles for adapters or widen scope deliberately; never boot the entire context just to turn one test green.
 
-**Hành động trong risk register:** chỉ ghi R-01/R-03/R-05 là Verified sau khi chạy được test trên implementation thật và bổ sung bằng chứng còn thiếu nếu mô tả rủi ro đòi hỏi nhiều hơn các assertion hiện tại.
+**Action in the risk register:** mark R-01/R-03/R-05 as Verified only after executing the tests against a real implementation and adding missing evidence if the risk description demands more than current assertions check.
 
-## 7. Với R-04, kiểm chứng tính bền sau commit
+## 7. For R-04, Verify Durability After Commit
 
-Kịch bản “đã xác nhận nhưng mất trạng thái” cần nhìn thấy kết quả từ **một giao dịch mới**; một assertion đọc lại trong persistence context hiện tại có thể quá yếu.
+The scenario “confirmed yet state lost” must observe results from a **fresh transaction**; re-reading inside the same persistence context is too weak.
 
 ```java
 package com.acme.shop.orders;
@@ -264,25 +264,25 @@ class OrdersPersistenceRiskTests {
 }
 ```
 
-Bài test **không đặt `@Transactional` ở class/method test**. Với transaction manager thông thường, mỗi lời gọi `TransactionTemplate.execute(...)` mở và hoàn tất transaction riêng nếu chưa có transaction bao ngoài. Điều này giúp xác nhận dữ liệu đã commit trước khi đọc lại.
+The test **does not put `@Transactional` on the test class/method**. With a standard transaction manager, each `TransactionTemplate.execute(...)` opens and completes its own transaction when no outer transaction exists. That verifies data committed before being read back.
 
-Cần cấu hình DB test tách khỏi production, chạy migration/schema và dùng repository thật; `@ApplicationModuleTest` có thể tự bootstrap module, nhưng **không tự cấp sẵn database phù hợp**. Nếu module có nhiều transaction manager, phải chọn đúng manager của dữ liệu đang kiểm tra.
+Configure a test DB isolated from production, run migrations/schemas, and use a real repository; `@ApplicationModuleTest` bootstraps the module, yet **does not supply a configured database automatically**. If a module has multiple transaction managers, select the exact manager governing the data under test.
 
-R-04 chỉ được xem là đã khép khi test thực sự pass và phản ánh quy tắc lưu trữ của hệ thống. Test này chưa bao phủ deadlock, race condition, rollback khi mất kết nối hoặc read replica chậm; các rủi ro đó cần ID riêng nếu tác động đáng kể.
+R-04 is only closed once the test actually passes and reflects the system's storage rules. This test does not yet cover deadlocks, race conditions, connection-drop rollbacks, or read-replica lag; those risks need separate IDs if their impact is material.
 
-## 8. R-02: đo đường event sau commit đến consumer
+## 8. R-02: Measure the Post-Commit Event Path to the Consumer
 
-Đây là trường hợp dễ bị báo coverage quá mức: `PublishedEvents` chứng minh publisher phát `OrderConfirmed`, nhưng không chứng minh consumer `shipping` đã nhận, xử lý và lưu kết quả **sau commit**.
+This is where coverage is easily overstated: `PublishedEvents` proves the publisher emitted `OrderConfirmed`, not that `shipping` received, handled, and persisted results **after commit**.
 
-Với một consumer được thiết kế dùng `@ApplicationModuleListener`, integration test cần:
+For a consumer designed with `@ApplicationModuleListener`, the integration test must:
 
-1. Bootstrap publisher và consumer thật trong cùng một Spring Boot test context hoặc cấu hình tích hợp phù hợp.
-2. Tạo đơn và xác nhận qua public API trong những giao dịch **commit thật**.
-3. Đọc kết quả từ API/query đáng tin cậy do `shipping` cung cấp.
-4. Nếu xử lý bất đồng bộ, đợi điều kiện với timeout và fail khi không đạt; không dùng `Thread.sleep` như một assertion.
-5. Nếu rủi ro có retry, kiểm tra thêm consumer idempotent khi cùng event được giao lại.
+1. Bootstrap both real publisher and consumer in one Spring Boot test context or appropriate integration setup.
+2. Create and confirm an order via public APIs inside **genuinely committed** transactions.
+3. Read results from a trustworthy API/query exposed by `shipping`.
+4. If processing is asynchronous, await the condition with a timeout and fail if unmet; never use `Thread.sleep` as an assertion.
+5. If retries are a risk, test consumer idempotency when the same event is redelivered.
 
-Ví dụ JUnit định hướng tích hợp, giả sử dự án đã có API `ShipmentQuery` của module `shipping` và dependency Awaitility:
+Integration-oriented JUnit example, assuming the project exposes `ShipmentQuery` from `shipping` and includes Awaitility:
 
 ```java
 package com.acme.shop;
@@ -325,17 +325,17 @@ class OrdersShippingIntegrationTests {
 }
 ```
 
-`ShipmentQuery.requestCount(UUID)` trong ví dụ là **contract minh họa cần tồn tại trong ứng dụng mẫu**. Nếu consumer gửi message ra broker bên ngoài, test phải khởi động/test được broker hoặc adapter tương ứng; `@SpringBootTest` một mình chưa bảo đảm hạ tầng đó hoạt động.
+`ShipmentQuery.requestCount(UUID)` in this example is an **illustrative contract that must exist in the sample application**. If the consumer sends messages to an external broker, the test must start/test the matching broker or adapter; `@SpringBootTest` alone does not guarantee that infrastructure works.
 
-Cần tránh `@Transactional` bao ngoài toàn test vì transaction rollback có thể ngăn listener phụ thuộc vào after-commit được kích hoạt. Đối với rủi ro giao event lặp, chạy thêm một test mô phỏng *at-least-once delivery* và assert `requestCount(id) == 1` sau nhiều lần xử lý.
+Avoid wrapping the whole test in `@Transactional` because rolling back can prevent after-commit listeners from firing. For duplicate delivery risks, run an additional test simulating *at-least-once delivery* and assert `requestCount(id) == 1` after repeated deliveries.
 
-**Trạng thái R-02 vẫn là Gap** cho đến khi môi trường, consumer thật và assertion sau commit đã được kiểm chứng. Việc viết khung test trên trang tài liệu chưa đủ để chuyển trạng thái.
+**R-02 remains a Gap** until the environment, real consumer, and post-commit assertions have been verified. Writing a test skeleton in documentation is not enough to transition its status.
 
-## 9. Đừng bỏ quên rủi ro ranh giới kiến trúc
+## 9. Do Not Forget Architectural Boundary Risks
 
-Các rủi ro runtime ở trên không bảo đảm chiều phụ thuộc được giữ đúng. Một thay đổi có thể không làm hỏng kết quả đơn hàng nhưng khiến `shipping` import `orders.internal.OrderRepository`, tạo coupling khó kiểm thử về sau.
+The runtime risks above do not guarantee dependency directions stay clean. A change might leave order outcomes intact while letting `shipping` import `orders.internal.OrderRepository`, creating coupling that becomes hard to test later.
 
-Dùng một test JUnit riêng:
+Use a dedicated JUnit test:
 
 ```java
 package com.acme.shop;
@@ -352,45 +352,45 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ShopApplication` là lớp Spring Boot gốc của ví dụ. `ApplicationModules.verify()` kiểm chứng các quy tắc kiến trúc Spring Modulith hỗ trợ, trong đó có **dependency cycle**, truy cập qua API module và giới hạn phụ thuộc được khai báo. Nó kiểm chứng đồ thị tĩnh của các application module được phát hiện; không tự thấy được mọi quan hệ runtime qua SQL trực tiếp, reflection hoặc message broker.
+`ShopApplication` is the root Spring Boot class in the example. `ApplicationModules.verify()` verifies architectural rules supported by Spring Modulith, including **dependency cycles**, module API access, and declared dependency restrictions. It inspects the static graph of discovered application modules; it does not automatically observe runtime coupling via raw SQL, reflection, or message brokers.
 
-Với legacy app, bài test toàn cục có thể đỏ vì các vi phạm **cũ, chưa liên quan** đến thay đổi đang xét. Khi đó lập baseline có bằng chứng, giao owner và kế hoạch xử lý từng vi phạm. Không diễn giải `verify()` đỏ thành lỗi của mọi module, cũng không tuyên bố đạt quality gate kiến trúc nếu vẫn tồn tại các cycle chưa xử lý.
+In legacy apps, this global test may fail due to **pre-existing violations unrelated** to the current change. In that case, establish an evidenced baseline, assign owners, and schedule remediation for each violation. Never interpret a failing `verify()` as every module being broken, and never claim the architecture quality gate passes while unresolved cycles remain.
 
-Có thể thêm dòng riêng trong sổ rủi ro:
+Add a dedicated row in the risk register:
 
-| ID | Rủi ro kiến trúc | Bằng chứng | Điều kiện đóng |
+| ID | Architectural Risk | Evidence | Closing Condition |
 | --- | --- | --- | --- |
-| R-ARCH-01 | Caller truy cập `orders.internal` | `ApplicationModules.verify()` + vị trí import gây lỗi | Caller chỉ còn dùng API hợp lệ và test kiến trúc pass khi baseline toàn cục được xử lý |
+| R-ARCH-01 | Caller accesses `orders.internal` | `ApplicationModules.verify()` + offending import location | Caller uses only valid APIs and the architecture test passes once global baseline is resolved |
 
-`@ApplicationModule(allowedDependencies = ...)` có thể siết module được phép phụ thuộc, nhưng **không xóa vòng phụ thuộc hiện hữu**. Một test business xanh không thay thế kiểm chứng ranh giới.
+`@ApplicationModule(allowedDependencies = ...)` can tighten allowed module dependencies, yet **does not delete existing cycles**. Passing business tests never replace boundary verification.
 
-## 10. Theo dõi coverage theo trọng số rủi ro và đặt quality gate
+## 10. Track Risk-Weighted Coverage and Set Quality Gates
 
-Báo cáo nên có **hai lớp kết quả**: tình trạng của từng gap và tổng quan giúp ưu tiên. Tỷ lệ line coverage đứng riêng vì nó đo một thứ khác.
+Reports should present **two layers of results**: per-gap status and a priority-guiding summary. Line coverage percentages stand separately because they measure something else.
 
-Với rubric ở mục 2, có thể tính:
+Using section 2's rubric, you can compute:
 
 \[
 \text{Risk-weighted verified coverage}
-= \frac{\sum R_i \text{ của kịch bản Verified}}
-{\sum R_i \text{ của mọi kịch bản trong phạm vi}} \times 100\%.
+= \frac{\sum R_i \text{ of Verified scenarios}}
+{\sum R_i \text{ of all in-scope scenarios}} \times 100\%.
 \]
 
-Từ bảng ví dụ mục 3: tổng trọng số là `20 + 15 + 16 + 12 + 12 = 75`; bốn rủi ro được minh họa là Verified có tổng `20 + 16 + 12 + 12 = 60`. Khi đó coverage theo trọng số là **60/75 = 80%**.
+From section 3's sample table: total weight is `20 + 15 + 16 + 12 + 12 = 75`; the four risks illustrated as Verified sum to `20 + 16 + 12 + 12 = 60`. Thus risk-weighted coverage is **60/75 = 80%**.
 
-**80% không có nghĩa là đạt.** R-02 có điểm 15 và chưa có integration test; một quality gate có thể quy định “không còn Gap hoặc Regressed với R ≥ 15 ở các luồng vừa thay đổi”. Ngưỡng đó cũng là chính sách minh họa của nhóm, không phải quy tắc sẵn có của Spring Modulith.
+**80% does not mean passing.** R-02 scores 15 and lacks an integration test; a quality gate can stipulate “zero Gap or Regressed items with R ≥ 15 in recently modified flows.” That threshold is also a team-illustrative policy, not a built-in Spring Modulith rule.
 
-Để sổ gap phục vụ quyết định, mỗi dòng cần cập nhật tối thiểu:
+For the gap tracker to drive decisions, each row should maintain at minimum:
 
 - `riskId`, `module`, `scenario`, `impact`, `likelihood`, `score`;
-- `testId` hoặc đường dẫn test/JUnit method, **assertion chứng minh điều gì**;
+- `testId` or test path/JUnit method, **what the assertion proves**;
 - `state`: Gap / Partial / Verified / Regressed;
-- `evidence`: link CI job, commit, kết quả chạy, môi trường test và ngày xác nhận;
-- `owner`, `nextAction`, `dueDate` cho trạng thái chưa Verified.
+- `evidence`: link to CI job, commit, run result, test environment, and verification date;
+- `owner`, `nextAction`, `dueDate` for any non-Verified status.
 
-Khi test bị vô hiệu hóa, flaky liên tục, chỉ chạy thủ công hoặc thay đổi khiến assertion không còn đo đúng rủi ro, chuyển trạng thái về Partial/Regressed; **không giữ số phần trăm đẹp trên báo cáo**. Khi thêm tính năng, dữ liệu hay consumer mới, cập nhật risk register trước khi mặc định rằng coverage hiện tại vẫn đủ.
+When a test is disabled, persistently flaky, run only manually, or altered so assertions no longer verify the risk, revert its status to Partial/Regressed; **never preserve a pretty percentage on reports**. When adding new features, data, or consumers, update the risk register before assuming existing coverage suffices.
 
-Ví dụ quality gate cho Maven, với tên lớp minh họa trong bài:
+Sample quality gate commands for Maven, using class names from this lesson:
 
 ```bash
 ./mvnw -B -Dtest=OrdersRiskTests,OrdersPersistenceRiskTests test
@@ -398,26 +398,25 @@ Ví dụ quality gate cho Maven, với tên lớp minh họa trong bài:
 ./mvnw -B -Dtest=ModuleArchitectureTests test
 ```
 
-Các lệnh trên là mẫu; cần chạy bằng đúng build tool, dependency, database và broker test của dự án. Trong CI thực tế, kết quả JUnit sẽ kiểm tra **test pass/fail**; điều kiện “mọi R ≥ 15 đã Verified” chỉ có hiệu lực nếu nhóm có thêm bước đọc/đối chiếu risk register. Không thể mặc định Maven tự hiểu mức độ rủi ro từ tên method.
+These commands are templates; run with your project's actual build tool, dependencies, database, and test broker. In real CI, JUnit results check **test pass/fail**; enforcing “all R ≥ 15 are Verified” only takes effect if the team adds a step reading/reconciling the risk register. Never assume Maven infers risk levels from method names.
 
-Ưu tiên phản hồi nhanh: module test ở mỗi pull request, integration test theo rủi ro và hạ tầng, architecture verification khi baseline toàn cục đã xanh. Nếu baseline đang đỏ, ghi nhận rõ để sửa và chuyển gate về trạng thái bắt buộc; không che kết quả thực tế bằng việc bỏ bài test.
+Prioritize fast feedback: module tests on every pull request, integration tests sized to risk and infrastructure, and architecture verification once the global baseline is green. If the baseline is currently red, document it explicitly for remediation and promote the gate back to mandatory; never mask reality by deleting tests.
 
-## 11. Checklist rà soát gap và bài thực hành
+## 11. Gap Review Checklist and Hands-On Exercise
 
-Dùng checklist này khi review thay đổi có ảnh hưởng tới application module:
+Use this checklist when reviewing changes affecting application modules:
 
-- [ ] Mỗi luồng nghiệp vụ quan trọng được mô tả bằng điều kiện, hành động, kết quả và hậu quả nếu sai.
-- [ ] Đã gắn owner và bằng chứng cho điểm Impact/Likelihood; không mặc định “chưa biết” là rủi ro thấp.
-- [ ] Đã chọn lớp test đúng hậu quả: API, DB sau commit, event publisher, consumer tích hợp hoặc ranh giới kiến trúc.
-- [ ] Các rủi ro điểm cao có test với assertion đủ mạnh và đã **thực sự pass** trong môi trường đại diện.
-- [ ] `PublishedEvents` được dùng để xác nhận publisher; listener/consumer sau commit có bằng chứng riêng nếu rủi ro yêu cầu.
-- [ ] Test persistence tách ranh giới transaction; không vô tình kiểm tra dữ liệu chưa commit.
-- [ ] Đã xét retry, duplicate request, event trùng, rollback và bất thường concurrency nếu chúng có hậu quả đáng kể.
-- [ ] `ApplicationModules.verify()` có kết quả/baseline rõ; không có import vượt API hoặc dependency cycle mới bị bỏ qua.
-- [ ] Risk register ghi `Gap/Partial/Verified/Regressed`, test ID, CI evidence, owner và việc tiếp theo.
-- [ ] Coverage tổng hợp không che rủi ro cao còn mở; các điều kiện quality gate đều thực thi được và phản ánh kết quả thật.
+- [ ] Every critical business flow is expressed by condition, action, outcome, and failure consequence.
+- [ ] Owners and evidence back Impact/Likelihood scores; “unknown” never defaults to low risk.
+- [ ] Test layer matches the consequence: API, post-commit DB, event publisher, consumer integration, or architecture boundary.
+- [ ] High-scoring risks have tests with strong assertions that **actually pass** in a representative environment.
+- [ ] `PublishedEvents` confirms the publisher; post-commit listeners/consumers have separate evidence where risk requires it.
+- [ ] Persistence tests separate transaction boundaries; never accidentally inspect uncommitted data.
+- [ ] Retries, duplicate requests, duplicate events, rollbacks, and concurrency anomalies are covered when consequences are significant.
+- [ ] `ApplicationModules.verify()` has clear results/baselines; no out-of-API imports or new dependency cycles are ignored.
+- [ ] The risk register tracks `Gap/Partial/Verified/Regressed`, test ID, CI evidence, owner, and next action.
+- [ ] Aggregate coverage never hides open high risks; quality gate conditions are enforceable and reflect real runs.
 
-**Bài thực hành 45–60 phút:** trên một ứng dụng Spring Modulith có module `orders`, lập ít nhất năm rủi ro với Impact/Likelihood và bằng chứng; chọn hai rủi ro cao nhất còn Gap. Viết một `@ApplicationModuleTest` để khóa idempotency hoặc validation và một kiểm thử liên quan DB/event đúng mức độ rủi ro. Chạy các test trên code thật, lưu link CI và cập nhật trạng thái từng dòng. Cuối cùng chạy `ApplicationModules.verify()`, ghi lại vi phạm toàn cục còn tồn tại và tính lại coverage theo trọng số.
+**45–60 minute hands-on exercise:** on a Spring Modulith application with an `orders` module, define at least five risks with Impact/Likelihood and evidence; pick the two highest-scoring Gaps. Write one `@ApplicationModuleTest` locking down idempotency or validation and one DB/event test matching the risk tier. Execute tests against real code, attach CI links, and update each row's status. Finally, run `ApplicationModules.verify()`, log any remaining global violations, and recalculate risk-weighted coverage.
 
-**Tiêu chí nghiệm thu:** sổ rủi ro chỉ ra **khoảng trống nào cần xử lý trước, ai chịu trách nhiệm, test nào cung cấp bằng chứng và điều kiện nào mới cho phép đóng gap**. Việc báo cáo coverage giúp ngăn lỗi nghiệp vụ và phụ thuộc sai tái xuất hiện, thay vì chỉ tăng một tỷ lệ phần trăm trên dashboard.
-
+**Acceptance criteria:** the risk register clearly shows **which gaps come first, who owns them, which tests provide evidence, and what conditions close each gap**. Coverage reporting prevents business bugs and illegal dependencies from returning, rather than merely inflating a dashboard percentage.

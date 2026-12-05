@@ -1,25 +1,25 @@
-# Event mang quá nhiều dữ liệu
+# Events Carrying Too Much Data
 
-Event mang quá nhiều dữ liệu là anti-pattern trong đó publisher đưa gần như toàn bộ entity, request hoặc object graph vào payload, dù phần lớn listener chỉ cần một vài thông tin để phản ứng với sự kiện. Payload lớn làm tăng phụ thuộc giữa module, chi phí serialize/deserialize, dung lượng lưu trữ và truyền tải; nó còn có thể làm lộ dữ liệu nhạy cảm và khiến consumer xử lý dựa trên một snapshot cũ mà không nhận ra.
+Events carrying too much data is an anti-pattern where a publisher puts nearly an entire entity, request, or object graph into the payload, even though most listeners only need a few pieces of information to react to the event. Large payloads increase inter-module coupling, serialization/deserialization overhead, storage size, and transmission cost; they can also expose sensitive data and cause consumers to act on a stale snapshot without realizing it.
 
-Trong Spring Modulith, application events giúp các module giao tiếp qua hợp đồng nghiệp vụ. `@ApplicationModuleListener` cho phép module nhận xử lý event bất đồng bộ sau commit; Event Publication Registry theo dõi publication đến transactional listener. Các cơ chế này không tự làm payload trở nên gọn hoặc an toàn. Thiết kế event cần chọn đúng dữ liệu mà consumer cần, giữ ý nghĩa tại thời điểm phát và giới hạn những gì đi qua ranh giới module.
+In Spring Modulith, application events enable modules to communicate through business contracts. `@ApplicationModuleListener` allows receiving modules to process events asynchronously after commit; the Event Publication Registry tracks publications to transactional listeners. These mechanisms do not automatically make payloads lean or safe. Event design requires choosing only the data consumers need, preserving the meaning at publish time, and limiting what crosses module boundaries.
 
-## 1. Nhận diện anti-pattern
+## 1. Recognizing the anti-pattern
 
-Một event thường bị phình to khi publisher:
+An event typically becomes bloated when the publisher:
 
-- Đưa toàn bộ JPA entity hoặc aggregate vào constructor của event.
-- Serialize nguyên request DTO từ REST API, bao gồm trường chỉ phục vụ giao diện.
-- Gắn cả object graph như customer, address, payment, shipment, audit history và danh sách file đính kèm.
-- Thêm trường “phòng khi consumer khác cần” dù chưa có use case cụ thể.
-- Dùng một event chung cho mọi consumer với payload là superset của mọi nhu cầu.
-- Nhúng nội dung file, ảnh, PDF hoặc dữ liệu nhị phân trực tiếp vào event.
-- Đưa token, credential, dữ liệu cá nhân hoặc thông tin thanh toán vào payload.
+- Passes an entire JPA entity or aggregate into the event constructor.
+- Serializes a full request DTO from a REST API, including UI-only fields.
+- Attaches an entire object graph such as customer, address, payment, shipment, audit history, and attachment lists.
+- Adds fields "just in case another consumer needs them" without a concrete use case.
+- Uses a single shared event for all consumers with a payload that is a superset of every need.
+- Embeds file contents, images, PDFs, or binary data directly in the event.
+- Includes tokens, credentials, personal data, or payment details in the payload.
 
-Ví dụ, module Order phát `OrderPlaced` với toàn bộ đối tượng đơn hàng, hồ sơ khách hàng, địa chỉ, lịch sử trạng thái, dữ liệu thanh toán và ảnh sản phẩm. Trong khi đó, listener Inventory chỉ cần mã đơn và các dòng sản phẩm; listener Notification chỉ cần mã đơn và một số thông tin hiển thị đã được phép chia sẻ.
+For example, the Order module publishes `OrderPlaced` with the full order object, customer profile, address, status history, payment data, and product images. Meanwhile, the Inventory listener only needs the order ID and line items; the Notification listener only needs the order ID and a few permitted display details.
 
 ```java
-// Anti-pattern: event mang entity graph và dữ liệu không liên quan.
+// Anti-pattern: event carries an entity graph and unrelated data.
 public record OrderPlaced(
         Order order,
         Customer customer,
@@ -30,28 +30,28 @@ public record OrderPlaced(
 ) {}
 ```
 
-Event trên không thể hiện rõ hợp đồng mà consumer được phép sử dụng. Nó buộc listener hiểu cấu trúc nội bộ của nhiều aggregate/entity và có thể kéo theo lazy relationship, proxy persistence hoặc dữ liệu nhạy cảm.
+This event does not clearly express the contract that consumers are allowed to use. It forces listeners to understand the internal structure of multiple aggregates/entities and can drag along lazy relationships, persistence proxies, or sensitive data.
 
-## 2. Vì sao payload lớn gây hại?
+## 2. Why large payloads are harmful
 
-| Hệ quả | Nguyên nhân | Tác động |
+| Consequence | Cause | Impact |
 | --- | --- | --- |
-| Coupling tăng | Consumer phụ thuộc vào nhiều field và cấu trúc entity nội bộ. | Thay đổi module nguồn có thể làm hỏng nhiều listener. |
-| Chi phí xử lý cao | Serialize, deserialize, copy và cấp phát object lớn. | CPU, heap, GC và latency tăng. |
-| Lưu trữ phình to | Payload được giữ trong publication store, broker, retry, DLQ hoặc archive tùy cấu hình. | Tăng dung lượng, backup và chi phí vận hành. |
-| Rò rỉ dữ liệu | Event chứa nhiều trường hơn quyền cần thiết của consumer. | Tăng phạm vi ảnh hưởng khi log, broker hoặc consumer bị truy cập trái phép. |
-| Dữ liệu lỗi thời | Snapshot lớn có thể cũ trước khi listener xử lý. | Consumer ghi đè dữ liệu mới hoặc quyết định dựa trên trạng thái không còn đúng. |
-| Khó version hóa | Nhiều field và object lồng nhau tạo nhiều điểm phá vỡ contract. | Migration và replay phức tạp. |
-| Giới hạn hạ tầng | Broker, HTTP bridge hoặc serializer có giới hạn kích thước message. | Publish thất bại, phân mảnh hoặc phải tăng cấu hình thiếu kiểm soát. |
-| Kiểm thử khó | Fixture phải dựng nhiều object và quan hệ không liên quan. | Test dễ phụ thuộc implementation và khó đọc. |
+| Increased coupling | Consumers depend on many fields and internal entity structures. | Changes in the source module can break many listeners. |
+| High processing cost | Serializing, deserializing, copying, and allocating large objects. | CPU, heap, GC, and latency increase. |
+| Bloated storage | Payloads are retained in the publication store, broker, retry store, DLQ, or archive depending on configuration. | Increases disk usage, backup size, and operational cost. |
+| Data leakage | Events contain more fields than a consumer is authorized to access. | Expands blast radius if logs, brokers, or consumers are compromised. |
+| Stale data | Large snapshots can become outdated before a listener processes them. | Consumers overwrite newer data or make decisions based on outdated state. |
+| Hard to version | Many fields and nested objects create more contract breakage points. | Migrations and replays become complex. |
+| Infrastructure limits | Brokers, HTTP bridges, or serializers enforce message size limits. | Publishing fails, requires chunking, or forces uncontrolled config bumps. |
+| Hard to test | Fixtures must build many unrelated objects and relationships. | Tests become tied to implementation details and hard to read. |
 
-Payload lớn không phải lúc nào cũng sai. Một event snapshot có thể cần nhiều dữ liệu để tái tạo đúng trạng thái tại thời điểm xảy ra. Vấn đề xuất hiện khi dữ liệu được đưa vào chỉ vì tiện, không có consumer cụ thể, hoặc không có giới hạn rõ về mục đích, quyền truy cập và retention.
+Large payloads are not always wrong. A snapshot event may legitimately need substantial data to accurately reconstruct state at the time of occurrence. The problem arises when data is included merely for convenience, without a specific consumer, or without clear bounds on purpose, access control, and retention.
 
-## 3. Event là hợp đồng nghiệp vụ, không phải bản sao database
+## 3. Events are business contracts, not database dumps
 
-Event nên mô tả một sự kiện đã xảy ra và mang đủ thông tin để consumer thực hiện trách nhiệm đã xác định. Event không nên là bản dump của aggregate hoặc DTO của một endpoint.
+An event should describe something that has happened and carry enough information for consumers to fulfill their defined responsibilities. An event should not be an aggregate dump or an endpoint DTO.
 
-Ví dụ một event gọn:
+Example of a lean event:
 
 ```java
 public record OrderPlaced(
@@ -68,44 +68,44 @@ public record OrderLinePlaced(
 ) {}
 ```
 
-Event này mang mã định danh, version và dữ liệu dòng hàng cần thiết để listener Inventory giữ tồn kho. Nó không mang địa chỉ, token, lịch sử audit, ảnh sản phẩm hoặc entity Customer.
+This event carries the identifier, version, and line-item data needed for the Inventory listener to reserve stock. It does not carry addresses, tokens, audit history, product images, or the Customer entity.
 
-Trước khi thêm field, hãy trả lời:
+Before adding a field, answer:
 
-1. Consumer nào cần field này?
-2. Consumer dùng field để làm quyết định hoặc cập nhật nào?
-3. Field có phải một phần của sự kiện tại thời điểm phát hay chỉ là dữ liệu có thể truy vấn sau?
-4. Có thể dùng ID/reference thay cho object đầy đủ không?
-5. Field có làm tăng quyền truy cập dữ liệu hoặc tạo rủi ro retention không?
-6. Nếu bỏ field, consumer có thể hoàn thành trách nhiệm bằng hợp đồng công khai khác không?
+1. Which consumer needs this field?
+2. What decision or update does the consumer use this field for?
+3. Is the field part of the event at publish time, or is it data that can be queried later?
+4. Can an ID/reference be used instead of the full object?
+5. Does the field expand data access permissions or create retention risks?
+6. If the field is omitted, can the consumer fulfill its responsibility using another public contract?
 
-Nếu không xác định được consumer và mục đích cụ thể, không nên thêm field vào event chỉ để dự phòng.
+If you cannot identify a specific consumer and purpose, do not add a field to an event just as a precaution.
 
-## 4. Chọn dữ liệu theo semantics của event
+## 4. Choosing data based on event semantics
 
-Có hai nhu cầu thường bị nhầm lẫn:
+Two needs are frequently confused:
 
-- Consumer cần biết *điều gì đã xảy ra* tại thời điểm event được tạo.
-- Consumer cần biết *trạng thái hiện tại* của một đối tượng khi nó bắt đầu xử lý.
+- A consumer needs to know *what happened* at the time the event was created.
+- A consumer needs to know the *current state* of an object when it begins processing.
 
-Hai nhu cầu này không giống nhau. Nếu event biểu diễn một fact lịch sử, payload nên giữ các giá trị cần thiết để diễn giải fact tại thời điểm xảy ra. Nếu consumer cần trạng thái hiện tại, nó có thể truy vấn API công khai của module sở hữu dữ liệu bằng reference.
+These two needs are not the same. If an event represents a historical fact, the payload should hold the values needed to interpret that fact at the time it occurred. If a consumer needs current state, it can query the public API of the data-owning module using a reference.
 
-Ví dụ, `OrderPlaced` có thể mang giá bán và số lượng tại thời điểm đặt hàng nếu Billing cần tính toán dựa trên snapshot đã chốt. Không nên chỉ truyền `orderId` rồi truy vấn giá hiện tại nếu giá sản phẩm có thể thay đổi sau đó. Ngược lại, listener gửi email có thể chỉ cần `orderId` và `customerReference`, sau đó gọi một API được bảo vệ để lấy thông tin liên hệ hiện tại.
+For example, `OrderPlaced` may carry the unit price and quantity at order placement time if Billing needs to calculate based on the finalized snapshot. You should not pass only `orderId` and query the current price if product prices can change afterward. Conversely, an email notification listener may only need `orderId` and `customerReference`, then call a protected API to fetch current contact details.
 
-| Nhu cầu | Dữ liệu phù hợp |
+| Need | Suitable data |
 | --- | --- |
-| Tái tạo fact tại thời điểm phát | Snapshot tối thiểu gồm các giá trị bất biến cần cho nghiệp vụ. |
-| Đọc trạng thái mới nhất | Aggregate ID/reference và API/query công khai. |
-| Giữ thứ tự thay đổi | Aggregate ID cùng aggregate version/sequence. |
-| Chống xử lý trùng | Event ID ổn định. |
-| Truy vết luồng | Correlation ID/causation ID ở mức metadata cần thiết. |
-| Xử lý file lớn | Object reference có quyền truy cập riêng, checksum và metadata. |
+| Reconstruct fact at publish time | Minimal snapshot of immutable values required by business logic. |
+| Read latest state | Aggregate ID/reference and public API/query. |
+| Preserve change order | Aggregate ID along with aggregate version/sequence. |
+| Prevent duplicate processing | Stable event ID. |
+| Trace flows | Correlation ID/causation ID at the necessary metadata level. |
+| Handle large files | Object reference with dedicated access control, checksum, and metadata. |
 
-## 5. Thay entity bằng event DTO rõ ràng
+## 5. Replacing entities with explicit event DTOs
 
-Không phát JPA entity trực tiếp. Entity thường chứa quan hệ hai chiều, lazy proxy, field persistence, trạng thái mutable và dữ liệu nội bộ. Serialize entity có thể vô tình tải thêm quan hệ hoặc làm payload thay đổi khi schema database thay đổi.
+Do not publish JPA entities directly. Entities often contain bidirectional relationships, lazy proxies, persistence fields, mutable state, and internal data. Serializing an entity can accidentally load additional relationships or alter the payload whenever the database schema changes.
 
-Thay vào đó, tạo record/DTO event riêng:
+Instead, create a dedicated event record/DTO:
 
 ```java
 public record OrderConfirmed(
@@ -118,7 +118,7 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Publisher ánh xạ từ aggregate sang event contract:
+The publisher maps from the aggregate to the event contract:
 
 ```java
 @Service
@@ -157,15 +157,15 @@ public class ConfirmOrderService {
 }
 ```
 
-Event DTO tạo ranh giới rõ: consumer chỉ thấy những field được công bố. Khi entity thêm quan hệ hoặc field nội bộ, contract không tự phình ra. Khi contract thay đổi, thay đổi đó được review và version hóa có chủ đích.
+An event DTO establishes a clear boundary: consumers see only the published fields. When an entity gains new relationships or internal fields, the contract does not silently bloat. When the contract changes, that change is deliberately reviewed and versioned.
 
-## 6. Tránh truyền dữ liệu nhạy cảm và dữ liệu không cần thiết
+## 6. Avoiding sensitive and unnecessary data
 
-Payload càng lớn thì bề mặt dữ liệu càng rộng. Event có thể đi qua nhiều listener, publication persistence, broker, retry store, DLQ, log, trace và backup. Không nên đưa vào event các dữ liệu như password, access token, refresh token, private key, session cookie hoặc CVV.
+The larger the payload, the wider the data exposure surface. Events can pass through multiple listeners, publication persistence, brokers, retry stores, DLQs, logs, traces, and backups. Data such as passwords, access tokens, refresh tokens, private keys, session cookies, or CVVs should not be placed in events.
 
-Với thông tin cá nhân hoặc tài chính, chỉ truyền trường thực sự cần cho consumer được phép. Có thể dùng reference/token thay cho giá trị gốc, nhưng reference vẫn có thể là dữ liệu định danh nếu hệ thống liên kết ngược được.
+For personal or financial information, pass only the fields truly required by authorized consumers. References/tokens can be used instead of raw values, though a reference can still be identifying data if the system can link it back.
 
-Ví dụ, thay vì gửi email và địa chỉ giao hàng trong mọi event:
+For example, instead of sending email and shipping address in every event:
 
 ```java
 public record ShipmentRequested(
@@ -176,42 +176,42 @@ public record ShipmentRequested(
 ) {}
 ```
 
-Module Shipping dùng service identity riêng để gọi API lấy phần thông tin giao hàng được phép. API phải xác thực consumer, kiểm tra quyền theo mục đích và ghi audit. Biết `deliveryProfileReference` không đồng nghĩa với có quyền đọc dữ liệu.
+The Shipping module uses its own service identity to call an API and fetch the permitted shipping details. The API must authenticate the consumer, check purpose-based authorization, and record an audit trail. Knowing `deliveryProfileReference` does not imply permission to read the underlying data.
 
-Nếu nghiệp vụ cần chính xác địa chỉ đã chốt tại thời điểm đặt hàng, event có thể chứa một snapshot tối thiểu đã được phê duyệt thay vì truy vấn trạng thái hiện tại. Quyết định này cần được ghi rõ trong contract.
+If business rules require the exact address finalized at order placement time, the event may contain an approved minimal snapshot instead of querying current state. That decision should be explicitly documented in the contract.
 
-## 7. Dùng reference thay cho object graph
+## 7. Using references instead of object graphs
 
-Reference giúp event nhỏ và giảm phụ thuộc vào cấu trúc module sở hữu dữ liệu. Một reference tốt thường là ID ổn định hoặc opaque reference, không phải URL chứa credential hoặc signed URL có thời hạn dài.
+References keep events small and reduce coupling to the data-owning module's internal structure. A good reference is usually a stable ID or opaque reference, not a URL containing credentials or a long-lived signed URL.
 
-| Truyền object đầy đủ | Truyền reference |
+| Passing full objects | Passing references |
 | --- | --- |
-| Consumer nhận cả field không cần thiết. | Consumer chỉ biết định danh cần thiết. |
-| Payload có thể stale và khó version hóa. | Consumer truy vấn dữ liệu theo contract hiện tại hoặc snapshot/version được yêu cầu. |
-| Tăng dung lượng và phạm vi rò rỉ. | Payload nhỏ hơn, quyền truy cập được kiểm soát tại API. |
-| Consumer phụ thuộc cấu trúc object nguồn. | Consumer phụ thuộc API công khai và chính sách authorization. |
+| Consumers receive unnecessary fields as well. | Consumers only see the required identifier. |
+| Payloads can go stale and are hard to version. | Consumers query data via current contract or requested snapshot/version. |
+| Increases storage size and exposure scope. | Smaller payload; access control is enforced at the API. |
+| Consumers depend on source object structure. | Consumers depend on public APIs and authorization policies. |
 
-Reference có trade-off: consumer cần gọi API khác và dữ liệu có thể đã thay đổi kể từ khi event phát. Nếu cần snapshot chính xác, truyền một tập field tối thiểu hoặc version tham chiếu để consumer lấy đúng phiên bản. Không dùng reference để né tránh quyết định về consistency.
+References have a trade-off: consumers must call another API, and the data may have changed since the event was published. If an exact snapshot is required, pass a minimal set of fields or a version reference so the consumer retrieves the exact version. Do not use references to avoid making a decision about consistency.
 
-## 8. Chia event theo mục đích consumer khi cần
+## 8. Splitting events by consumer purpose when needed
 
-Một event không nên trở thành superset của mọi nhu cầu chỉ vì có nhiều listener. Tuy nhiên, cũng không nên tạo một event riêng cho từng listener nếu chúng đều phản ứng với cùng một fact và dùng cùng contract.
+An event should not become a superset of every requirement just because it has multiple listeners. However, you should also not create a separate event for each listener if they all react to the same fact and use the same contract.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Domain event:** mô tả fact trong domain, được module nguồn công bố cho các module nội bộ có liên quan.
-- **Integration event:** hợp đồng được thiết kế để truyền qua ranh giới process hoặc tổ chức khác.
-- **Projection event/snapshot:** mang dữ liệu đã chọn để dựng một read model cụ thể.
+- **Domain event:** describes a fact within the domain, published by the source module for relevant internal modules.
+- **Integration event:** a contract designed to cross process or organizational boundaries.
+- **Projection event/snapshot:** carries selected data to build a specific read model.
 
-Ví dụ `OrderConfirmed` là domain event với order ID, version, tổng tiền và currency. Khi gửi ra đối tác vận chuyển, tạo integration event `ShipmentRequested` chỉ chứa dữ liệu vận chuyển được phép. Không thêm email, dữ liệu thanh toán và audit history vào `OrderConfirmed` chỉ vì một integration consumer có thể muốn dùng.
+For example, `OrderConfirmed` is a domain event with order ID, version, total amount, and currency. When sending to a shipping partner, create an integration event `ShipmentRequested` containing only permitted shipping data. Do not add email, payment details, and audit history to `OrderConfirmed` just because an integration consumer might want them.
 
-Nếu hai consumer cần mức dữ liệu hoặc quyền truy cập rất khác nhau, hãy cân nhắc event chuyên biệt hoặc API reference. Cần bảo đảm event chuyên biệt vẫn phản ánh một fact/contract rõ ràng, có owner và chính sách versioning.
+If two consumers require very different data levels or access permissions, consider specialized events or API references. Ensure specialized events still reflect a clear fact/contract with an owner and a versioning policy.
 
-## 9. Xử lý payload lớn như file và dữ liệu nhị phân
+## 9. Handling large payloads such as files and binary data
 
-Không nhúng ảnh, PDF, video hoặc blob lớn trực tiếp vào application event. Payload nhị phân làm tăng heap, chi phí serialize, thời gian truyền, kích thước publication store và khả năng vượt giới hạn broker.
+Do not embed images, PDFs, videos, or large blobs directly into application events. Binary payloads increase heap usage, serialization cost, transmission time, publication store size, and the risk of exceeding broker limits.
 
-Thay vào đó, lưu file trong object storage hoặc kho tài liệu phù hợp, sau đó phát reference và metadata tối thiểu:
+Instead, store the file in object storage or an appropriate document store, then publish a reference and minimal metadata:
 
 ```java
 public record DocumentReady(
@@ -225,17 +225,17 @@ public record DocumentReady(
 ) {}
 ```
 
-`objectKey` không nên là public URL hoặc chứa credential. Consumer dùng service identity để lấy file qua API/storage gateway có authorization. `sha256` giúp kiểm tra integrity; `sizeBytes` và `mediaType` cho phép consumer quyết định cách xử lý trước khi tải.
+`objectKey` should not be a public URL or contain credentials. Consumers use a service identity to fetch the file through an authorized API/storage gateway. `sha256` enables integrity verification; `sizeBytes` and `mediaType` allow consumers to decide how to handle it before downloading.
 
-Quy trình lưu file và phát event cần xử lý consistency. Nếu file được lưu nhưng transaction nguồn rollback, có thể tạo object mồ côi. Nếu event commit nhưng upload chưa hoàn tất, consumer nhận reference không truy cập được. Có thể dùng trạng thái upload, outbox, cleanup job và một bước xác nhận file sẵn sàng trước khi phát `DocumentReady`.
+The file storage and event publishing flow must handle consistency. If the file is saved but the source transaction rolls back, an orphan object can remain. If the event commits before the upload finishes, consumers receive an inaccessible reference. You can use upload states, an outbox, cleanup jobs, and a readiness confirmation step before publishing `DocumentReady`.
 
-Với file rất lớn, cân nhắc streaming/chunking ở giao thức chuyên dụng. Không chia một file thành hàng nghìn application event nhỏ nếu event bus không được thiết kế làm data transfer channel.
+For very large files, consider streaming/chunking over a dedicated protocol. Do not split a file into thousands of small application events if the event bus is not designed as a data transfer channel.
 
-## 10. Giữ event bất biến và tránh dữ liệu mutable
+## 10. Keeping events immutable and avoiding mutable data
 
-Event nên là immutable fact. Nếu publisher phát một collection mutable rồi tiếp tục sửa collection đó, listener có thể quan sát nội dung khác nhau tùy thời điểm xử lý. Với listener bất đồng bộ, rủi ro này đặc biệt dễ xảy ra nếu payload giữ reference đến object mutable.
+Events should be immutable facts. If a publisher emits a mutable collection and continues modifying that collection, listeners may observe different contents depending on when they execute. With asynchronous listeners, this risk is especially likely if the payload holds references to mutable objects.
 
-Nên dùng record và defensive copy:
+Use records and defensive copies:
 
 ```java
 public record OrderPlaced(
@@ -249,87 +249,87 @@ public record OrderPlaced(
 }
 ```
 
-Các phần tử trong collection cũng nên bất biến. `List.copyOf` chỉ tạo collection không thể sửa; nếu phần tử là object mutable, consumer vẫn có thể nhìn thấy thay đổi từ object đó. Dùng value object/record bất biến cho nested data.
+Elements inside collections should also be immutable. `List.copyOf` only creates an unmodifiable collection; if the elements are mutable objects, consumers can still see mutations to those objects. Use immutable value objects/records for nested data.
 
-## 11. Giới hạn kích thước và độ sâu payload
+## 11. Limiting payload size and depth
 
-Đặt giới hạn có chủ đích cho:
+Set deliberate limits on:
 
-- Số phần tử tối đa trong collection.
-- Độ sâu object graph.
-- Kích thước chuỗi và trường metadata.
-- Tổng số byte sau serialize.
-- Kích thước file reference metadata.
-- Số event phát sinh cho một thao tác nghiệp vụ.
+- Maximum number of elements in collections.
+- Object graph depth.
+- String and metadata field sizes.
+- Total serialized bytes.
+- File reference metadata size.
+- Number of events emitted for a single business operation.
 
-Không chọn một ngưỡng tùy tiện rồi áp dụng cho mọi event. Xác định giới hạn dựa trên transport, serializer, database, broker, SLO và mức tiêu thụ memory. Với event nội bộ không serialize, payload vẫn có thể gây chi phí heap và GC; với publication persistence/externalization, cần tính cả kích thước serialized.
+Do not pick an arbitrary threshold and apply it blindly to every event. Determine limits based on transport, serializer, database, broker, SLOs, and memory consumption. Even for internal events that are not serialized, payloads still incur heap and GC costs; for persisted/externalized publications, account for serialized size as well.
 
-Có thể đo kích thước serialized trong test hoặc metric ở adapter, nhưng tránh ghi payload đầy đủ vào log để debug. Nếu vượt ngưỡng, cân nhắc thu nhỏ contract, chia nghiệp vụ thành các event có ý nghĩa hoặc chuyển dữ liệu lớn sang object storage.
+You can measure serialized size in tests or adapter metrics, while avoiding logging full payloads for debugging. If limits are exceeded, consider shrinking the contract, splitting the business flow into meaningful events, or moving large data to object storage.
 
-## 12. Ảnh hưởng đến Event Publication Registry
+## 12. Impact on the Event Publication Registry
 
-Event Publication Registry theo dõi publication đến transactional listener. Tùy persistence adapter/cấu hình, dữ liệu event có thể được serialize và lưu cùng trạng thái publication. Vì vậy, payload quá lớn có thể làm tăng dung lượng database, backup, thời gian ghi/đọc và chi phí cleanup.
+The Event Publication Registry tracks publications to transactional listeners. Depending on the persistence adapter and configuration, event data may be serialized and stored alongside publication state. Consequently, oversized payloads can increase database size, backup volume, read/write times, and cleanup cost.
 
-Không giả định registry chỉ lưu event ID và metadata nhỏ. Hãy xác minh persistence adapter và cách serialize trong phiên bản ứng dụng. Cũng không giả định mọi application event đều được lưu bền vững nếu ứng dụng không cấu hình persistence registry tương ứng.
+Do not assume the registry only stores an event ID and tiny metadata. Verify the persistence adapter and serialization behavior in your application version. Also do not assume every application event is persisted durably if the application has not configured a corresponding persistent registry.
 
-Các nguyên tắc:
+Key principles:
 
-- Giữ event nhỏ trước khi publish.
-- Không dùng registry làm kho file hoặc event store lịch sử.
-- Theo dõi dung lượng và tuổi publication incomplete.
-- Đặt retention/cleanup phù hợp với khả năng phục hồi.
-- Không sửa trực tiếp bảng nội bộ để xóa payload lớn hoặc đánh dấu publication hoàn tất.
+- Keep events small before publishing.
+- Do not use the registry as a file store or historical event store.
+- Monitor volume and age of incomplete publications.
+- Set retention/cleanup aligned with recovery capabilities.
+- Do not modify internal tables directly to strip large payloads or mark publications as completed.
 
-## 13. Ảnh hưởng đến broker và retry
+## 13. Impact on brokers and retries
 
-Khi event được externalize, payload lớn làm tăng network throughput, disk usage, replication traffic và thời gian consumer deserialize. Broker có thể có giới hạn message size; tăng giới hạn chỉ để chấp nhận event phình to có thể gây áp lực lên toàn cluster.
+When events are externalized, large payloads increase network throughput, disk usage, replication traffic, and consumer deserialization time. Brokers may enforce message size limits; raising those limits solely to accommodate bloated events can put pressure on the entire cluster.
 
-Khi retry hoặc redelivery, cùng payload lớn có thể được đọc và truyền nhiều lần. DLQ cũng giữ lại payload, làm tăng dung lượng và mở rộng phạm vi truy cập dữ liệu. Với event có file reference, retry chỉ truyền metadata nhỏ; consumer tải file khi thực sự cần và theo quyền của nó.
+During retries or redeliveries, the same large payload may be read and transmitted repeatedly. DLQs also retain payloads, increasing storage usage and expanding data access scope. With file-reference events, retries only transmit small metadata; consumers download the file only when actually needed and according to their permissions.
 
-Nếu broker message size gần giới hạn, kiểm tra serializer framing, header và compression. Compression giảm byte truyền trong một số trường hợp nhưng không loại bỏ coupling, chi phí giải nén, heap hoặc rủi ro dữ liệu nhạy cảm. Không coi compression là giải pháp thiết kế payload.
+If broker message sizes approach limits, inspect serializer framing, headers, and compression. Compression reduces bytes on the wire in some cases, but does not eliminate coupling, decompression overhead, heap usage, or sensitive data exposure. Do not treat compression as a payload design solution.
 
-## 14. Consistency và dữ liệu thay đổi giữa publish và consume
+## 14. Consistency and data changing between publish and consume
 
-Payload snapshot và reference tạo ra hai semantics khác nhau:
+Snapshot payloads and references create two different semantics:
 
-- Snapshot giữ giá trị tại thời điểm event xảy ra.
-- Reference cho phép consumer lấy dữ liệu tại thời điểm xử lý.
+- Snapshots preserve values as of the time the event occurred.
+- References allow consumers to fetch data as of the time of processing.
 
-Giả sử `OrderPlaced` được phát lúc giá sản phẩm là 100. Listener chạy sau vài phút khi giá hiện tại là 120. Nếu listener tính hóa đơn từ API giá hiện tại, nó có thể dùng sai giá so với giao dịch đã chốt. Trong trường hợp này, event cần mang giá và currency tại thời điểm đặt hàng hoặc reference đến snapshot/version bất biến.
+Suppose `OrderPlaced` is published when a product's price is 100. A listener runs a few minutes later when the current price is 120. If the listener calculates an invoice from the current pricing API, it may use the wrong price compared to the finalized transaction. In this case, the event must carry the price and currency at order placement time or reference an immutable snapshot/version.
 
-Ngược lại, listener gửi thông báo có thể cần tên hiển thị hiện tại của khách hàng, nên truy vấn API theo reference là phù hợp. Contract cần mô tả rõ consumer đọc snapshot hay current state.
+Conversely, a notification listener may need the customer's current display name, making an API lookup by reference appropriate. Contracts must clearly document whether consumers read snapshot state or current state.
 
-Không truyền toàn bộ object để tránh stale data; hãy chọn một trong hai semantics và truyền đúng lượng dữ liệu để thực hiện nó.
+Do not pass the entire object to avoid stale data; choose one of the two semantics and pass the exact amount of data needed to implement it.
 
-## 15. Versioning khi thu nhỏ hoặc tách payload
+## 15. Versioning when shrinking or splitting payloads
 
-Loại bỏ field khỏi event có thể là breaking change nếu consumer đang sử dụng field đó. Thu nhỏ payload nên được thực hiện như một thay đổi contract có kế hoạch:
+Removing a field from an event can be a breaking change if consumers are using that field. Shrinking a payload should be executed as a planned contract change:
 
-1. Liệt kê consumer và field đang được sử dụng.
-2. Công bố API/reference hoặc event chuyên biệt thay thế.
-3. Cập nhật consumer để không còn phụ thuộc field cũ.
-4. Có thể giữ field cũ trong giai đoạn chuyển tiếp nếu contract cho phép.
-5. Theo dõi consumer/version và lỗi deserialize.
-6. Loại bỏ field sau khi mọi consumer và retry/replay window đã được xử lý.
+1. Inventory consumers and the fields currently in use.
+2. Publish a replacement API/reference or specialized event.
+3. Update consumers so they no longer depend on the legacy field.
+4. Optionally keep the old field during a transition period if the contract permits.
+5. Monitor consumer versions and deserialization errors.
+6. Remove the field after all consumers and retry/replay windows have been cleared.
 
-Nếu thay đổi semantics hoặc xóa trường bắt buộc, tăng schema version hoặc tạo event type mới theo chính sách versioning. Không âm thầm xóa field rồi chờ consumer lỗi ở production.
+If you change semantics or remove a required field, bump the schema version or create a new event type according to your versioning policy. Do not silently drop fields and wait for consumers to fail in production.
 
-## 16. Kiểm thử event payload
+## 16. Testing event payloads
 
-Kiểm thử nên xác nhận event chứa đúng dữ liệu cần thiết và không mang object graph ngoài ý muốn:
+Tests should verify that events contain the exact data needed and do not carry unintended object graphs:
 
-1. Event chỉ có các field thuộc contract đã công bố.
-2. Không có JPA entity, Hibernate proxy hoặc collection lazy trong payload.
-3. Không có password, token, credential, CVV hoặc dữ liệu cá nhân không cần thiết.
-4. Collection có giới hạn hợp lý và nested value object bất biến.
-5. Snapshot giữ đúng giá trị tại thời điểm nghiệp vụ xảy ra.
-6. Reference trỏ đến API/resource được bảo vệ và consumer có quyền phù hợp.
-7. Payload lớn/file dùng object storage reference và checksum.
-8. Serialization/deserialization giữ đúng semantics và schema version.
-9. Kích thước serialized nằm trong giới hạn được định nghĩa.
-10. Retry/replay không yêu cầu event ID mới hoặc tạo side effect trùng.
+1. Events contain only fields belonging to the published contract.
+2. No JPA entities, Hibernate proxies, or lazy collections appear in the payload.
+3. No passwords, tokens, credentials, CVVs, or unnecessary personal data are present.
+4. Collections are reasonably bounded and nested value objects are immutable.
+5. Snapshots preserve the exact values at the time the business event occurred.
+6. References point to protected APIs/resources and consumers hold appropriate permissions.
+7. Large payloads/files use object storage references and checksums.
+8. Serialization/deserialization preserves semantics and schema version.
+9. Serialized size stays within defined limits.
+10. Retries/replays do not require a new event ID or cause duplicate side effects.
 
-Ví dụ unit test có thể capture event:
+Example unit test capturing an event:
 
 ```java
 @Test
@@ -355,38 +355,38 @@ void publishesMinimalOrderPlacedEvent() {
 }
 ```
 
-Test này minh họa kiểm tra hợp đồng ở cấp publisher. Có thể bổ sung contract test cho serializer và integration test cho broker khi event externalized. Không cần assert rằng event không có mọi field khác bằng reflection nếu contract test/record type đã thể hiện rõ schema; ưu tiên kiểm tra payload và hành vi mà consumer cần.
+This test illustrates contract verification at the publisher level. You can add contract tests for serializers and integration tests for brokers when events are externalized. There is no need to assert the absence of every other field via reflection when contract tests/record types already make the schema explicit; focus on verifying the payload and behavior consumers rely on.
 
-## 17. Quan sát kích thước và chất lượng payload
+## 17. Observing payload size and quality
 
-Các metric có thể theo dõi:
+Metrics to monitor:
 
-- Serialized payload size theo event type.
-- Số event vượt ngưỡng cảnh báo.
-- Thời gian serialize/deserialize.
-- Publication persistence size hoặc dung lượng bảng registry theo adapter.
-- Broker message size, throughput và consumer processing latency.
-- Tỷ lệ lỗi deserialize và retry liên quan payload.
+- Serialized payload size by event type.
+- Count of events exceeding warning thresholds.
+- Serialization/deserialization duration.
+- Publication persistence size or registry table size depending on adapter.
+- Broker message size, throughput, and consumer processing latency.
+- Deserialization error rates and payload-related retries.
 
-Metric tag chỉ nên dùng event type, schema version và outcome có cardinality thấp. Không dùng event ID, order ID hoặc customer ID làm nhãn. Không log toàn payload để đo kích thước; đo byte count tại serializer/adapter và ghi metadata cần thiết.
+Metric tags should only use low-cardinality dimensions such as event type, schema version, and outcome. Do not use event ID, order ID, or customer ID as metric tags. Do not log full payloads to measure size; measure byte counts at the serializer/adapter and record only necessary metadata.
 
-Khi payload size tăng đột biến sau deploy, kiểm tra thay đổi schema, nested relationship, collection growth và serializer configuration. So sánh phân vị p50/p95/p99 thay vì chỉ nhìn trung bình vì một số event có thể chứa collection lớn bất thường.
+When payload size spikes after a deployment, check schema changes, nested relationships, collection growth, and serializer configuration. Compare p50/p95/p99 percentiles rather than looking only at averages, because a subset of events may contain unusually large collections.
 
-## 18. Checklist thiết kế event gọn
+## 18. Checklist for designing lean events
 
-- [ ] Event mô tả một fact nghiệp vụ rõ ràng.
-- [ ] Mỗi field có consumer và mục đích sử dụng cụ thể.
-- [ ] Không truyền nguyên entity, request DTO hoặc object graph.
-- [ ] Chọn rõ snapshot tại thời điểm phát hay reference đến current state.
-- [ ] Giữ event ID, aggregate ID/version và timestamp cần thiết.
-- [ ] Chỉ mang các value object tối thiểu, bất biến.
-- [ ] Không đưa credential hoặc dữ liệu nhạy cảm không cần thiết vào payload.
-- [ ] Dùng API/reference có authorization cho dữ liệu cần truy vấn thêm.
-- [ ] File/blob lớn nằm trong object storage, event chỉ mang metadata/reference.
-- [ ] Có giới hạn collection, độ sâu và serialized size.
-- [ ] Event chuyên biệt được tạo khi consumer có mục đích/quyền khác nhau.
-- [ ] Version hóa thay đổi contract và giữ khả năng đọc message cũ khi cần.
-- [ ] Kiểm thử payload, serialization, kích thước và side effect khi retry.
-- [ ] Quan sát payload size mà không log dữ liệu nhạy cảm.
+- [ ] Events describe a clear business fact.
+- [ ] Every field has a concrete consumer and specific purpose.
+- [ ] Full entities, request DTOs, or object graphs are not passed.
+- [ ] Explicit choice between a publish-time snapshot and a reference to current state.
+- [ ] Essential event ID, aggregate ID/version, and timestamp are preserved.
+- [ ] Only minimal, immutable value objects are carried.
+- [ ] Credentials and unnecessary sensitive data are excluded from payloads.
+- [ ] Authorized APIs/references are used for additional queried data.
+- [ ] Large files/blobs live in object storage; events carry only metadata/references.
+- [ ] Limits are defined for collections, depth, and serialized size.
+- [ ] Specialized events are created when consumers have distinct purposes or permissions.
+- [ ] Contract changes are versioned and backward compatibility for older messages is maintained when needed.
+- [ ] Payloads, serialization, size, and retry side effects are tested.
+- [ ] Payload size is observed without logging sensitive data.
 
-Event mang quá nhiều dữ liệu làm ranh giới module mờ đi, tăng chi phí vận hành và mở rộng rủi ro bảo mật. Trong Spring Modulith, event DTO gọn giúp publisher công bố đúng fact nghiệp vụ, listener chỉ phụ thuộc vào hợp đồng cần thiết và Event Publication Registry/broker lưu trữ payload ở mức hợp lý. Hãy chọn snapshot khi consumer cần sự thật tại thời điểm phát, dùng reference khi cần trạng thái hiện tại, tách file lớn khỏi message và kiểm thử contract để mỗi event chỉ mang dữ liệu có mục đích rõ ràng.
+Events carrying too much data blur module boundaries, increase operational costs, and widen security exposure. In Spring Modulith, lean event DTOs allow publishers to announce accurate business facts, listeners to depend only on the contracts they need, and the Event Publication Registry/broker to store payloads at a reasonable size. Choose snapshots when consumers need the truth at publish time, use references when current state is needed, keep large files out of messages, and test contracts so every event carries only purposeful data.

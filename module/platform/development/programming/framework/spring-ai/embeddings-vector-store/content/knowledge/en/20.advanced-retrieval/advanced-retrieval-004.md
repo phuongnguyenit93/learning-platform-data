@@ -1,51 +1,51 @@
-# Xếp hạng lại kết quả (reranking) và phân biệt với tạo embeddings
+# Reranking Results and Distinguishing It from Generating Embeddings
 
-Trong RAG, vector search thường tìm được những đoạn văn nói về cùng chủ đề với câu hỏi, nhưng thứ tự theo khoảng cách embedding chưa chắc phản ánh đoạn nào trả lời câu hỏi tốt nhất. Một đoạn có thể chứa nhiều từ và khái niệm tương tự nhưng thiếu bằng chứng cần thiết; một đoạn khác dùng cách diễn đạt khác nhưng lại nêu đúng điều kiện hoặc câu trả lời.
+In RAG, vector search often finds passages covering the same topic as the question, yet ordering by embedding distance does not necessarily reflect which passage answers the question best. One passage might contain many similar words and concepts while lacking the required evidence; another might use different wording while stating the exact condition or answer.
 
-Reranking giải quyết bước xếp hạng sau retrieval: nhận câu hỏi cùng danh sách document candidates, đánh giá mức liên quan của từng candidate với câu hỏi rồi sắp xếp lại trước khi đưa context vào LLM. Embeddings và reranking có nhiệm vụ khác nhau. Embedding model tạo vector để tìm ứng viên trên tập dữ liệu lớn; reranker đánh giá sâu hơn các ứng viên đã tìm được và quyết định thứ tự cuối cùng.
+Reranking handles the ranking step after retrieval: it takes the question and a list of candidate documents, evaluates each candidate's relevance to the question, and reorders them before passing context into the LLM. Embeddings and reranking serve different roles. An embedding model generates vectors to locate candidates across a large dataset; a reranker inspects the retrieved candidates more deeply and decides the final order.
 
-Với `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, hai bước này tạo thành một pipeline retrieval hai tầng: vector store ưu tiên độ phủ và tốc độ, reranker ưu tiên độ phù hợp với câu hỏi. Reranking không tạo embedding mới, không thay đổi vector đã lưu và không thể tìm lại một tài liệu mà bước retrieval đầu tiên đã bỏ sót.
+With `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, these two steps form a two-stage retrieval pipeline: the vector store prioritizes coverage and speed, while the reranker prioritizes suitability for the question. Reranking does not generate new embeddings, modify stored vectors, or recover a document missed by the initial retrieval step.
 
-## 1. Vì sao cần reranking sau vector search?
+## 1. Why rerank after vector search?
 
-Giả sử người dùng hỏi: “Điều kiện nào để khách hàng được hoàn tiền sau khi thanh toán bằng ví điện tử?”. Vector search có thể trả về:
+Suppose a user asks: "What are the eligibility conditions for a customer to receive a refund after paying with an e-wallet?" Vector search might return:
 
-| Candidate | Nội dung tóm tắt | Mức gần về chủ đề |
+| Candidate | Summary of Content | Topical Proximity |
 |---|---|---|
-| A | Hướng dẫn thanh toán bằng ví điện tử | Cao |
-| B | Chính sách hoàn tiền trong vòng 30 ngày và các điều kiện áp dụng | Khá cao |
-| C | Cách liên kết ví điện tử với tài khoản ngân hàng | Cao |
-| D | Quy trình tra soát giao dịch bị trừ tiền hai lần | Trung bình |
+| A | Guide to paying with an e-wallet | High |
+| B | 30-day refund policy and applicable conditions | Fairly high |
+| C | How to link an e-wallet to a bank account | High |
+| D | Dispute workflow for double-charged transactions | Medium |
 
-Nếu chỉ xếp hạng theo embedding similarity, A hoặc C có thể đứng trước B vì chúng chứa nhiều từ gần với “thanh toán”, “ví điện tử”. Nhưng B mới có thể chứa bằng chứng trực tiếp để trả lời câu hỏi. Reranker xem xét quan hệ giữa toàn bộ câu hỏi và từng đoạn, sau đó đưa B lên đầu.
+If ranked purely by embedding similarity, A or C may rank ahead of B because they contain many words close to "payment" and "e-wallet." Yet B is the one likely containing direct evidence to answer the question. A reranker evaluates the relationship between the entire question and each passage, then promotes B to the top.
 
-Reranking đặc biệt hữu ích khi:
+Reranking is especially useful when:
 
-- Query dài hoặc chứa nhiều điều kiện; document chỉ đề cập một phần chủ đề.
-- Nhiều tài liệu có từ vựng tương tự nhưng khác mục đích hoặc khác điều kiện áp dụng.
-- Cần ưu tiên đoạn có bằng chứng trực tiếp thay vì đoạn chỉ nói về cùng lĩnh vực.
-- Retrieval kết hợp vector, full-text hoặc nhiều nguồn và cần một thứ tự cuối cùng thống nhất.
-- Context window của LLM có giới hạn, nên chỉ một số ít đoạn tốt nhất được đưa vào prompt.
+- The query is long or contains multiple conditions; documents only touch on part of the topic.
+- Multiple documents share similar vocabulary but differ in intent or applicability conditions.
+- Passages containing direct evidence must be prioritized over passages merely discussing the same domain.
+- Retrieval combines vector, full-text, or multiple sources and needs a single unified final ordering.
+- The LLM context window is limited, so only a handful of top passages fit into the prompt.
 
-Reranking không phải bước bắt buộc cho mọi truy vấn. Nếu vector search đã đạt chất lượng và latency yêu cầu, thêm reranker có thể chỉ làm tăng chi phí và thời gian phản hồi.
+Reranking is not mandatory for every query. If vector search already meets quality and latency targets, adding a reranker may only increase cost and response time.
 
-## 2. Phân biệt EmbeddingModel và reranker
+## 2. Distinguishing EmbeddingModel from a reranker
 
-Hai thành phần cùng xử lý văn bản nhưng có đầu vào, đầu ra và mục tiêu khác nhau.
+Both components process text, but they differ in inputs, outputs, and goals.
 
-| Tiêu chí | Embedding model | Reranker |
+| Criterion | Embedding model | Reranker |
 |---|---|---|
-| Mục tiêu | Biểu diễn văn bản thành vector trong một không gian embedding | Đánh giá độ phù hợp của một document với một query cụ thể |
-| Đầu vào khi lập chỉ mục | Nội dung document | Không bắt buộc chạy khi ingest |
-| Đầu vào khi truy vấn | Query text để tạo query vector | Query và từng candidate document |
-| Đầu ra | Vector số có số chiều xác định | Điểm liên quan, nhãn quyết định hoặc thứ hạng |
-| Thời điểm dùng | Ingestion và bước tìm ứng viên | Sau retrieval, trước khi tạo context |
-| Dữ liệu phải lưu lâu dài | Document embedding trong vector store | Thường không cần lưu vector reranking; có thể lưu score để quan sát |
-| Chi phí chính | Tạo vector cho tài liệu và query | Chấm điểm từng candidate, thường tốn nhiều tính toán hơn một phép so sánh vector |
+| Goal | Represent text as a vector in an embedding space | Evaluate how well a document fits a specific query |
+| Indexing input | Document content | Not required during ingestion |
+| Query-time input | Query text to generate query vector | Query and each candidate document |
+| Output | Numeric vector of fixed dimension | Relevance score, decision label, or rank |
+| When used | Ingestion and candidate search step | Post-retrieval, before context assembly |
+| Long-term stored data | Document embeddings in the vector store | Usually no reranking vectors stored; scores may be logged for observability |
+| Primary cost | Vectorizing documents and queries | Scoring each candidate, typically heavier compute than a vector comparison |
 
-### 2.1. Embedding là biểu diễn, similarity là phép tìm ứng viên
+### 2.1. Embeddings are representations; similarity is candidate search
 
-Embedding model mã hóa văn bản thành vector. Document embedding thường được tạo một lần khi ingest; query embedding được tạo khi người dùng tìm kiếm. Vector store so sánh query vector với document vectors bằng cosine, dot product hoặc metric được cấu hình để tìm top K ứng viên.
+An embedding model encodes text into vectors. Document embeddings are typically generated once at ingestion; query embeddings are generated when a user searches. The vector store compares the query vector against document vectors using cosine, dot product, or the configured metric to find the top K candidates.
 
 ```text
 Document text ──EmbeddingModel──> document vector ──> vector index
@@ -53,13 +53,13 @@ Query text    ──EmbeddingModel──> query vector
 query vector + vector index ──similarity search──> candidate documents
 ```
 
-Embedding model không trực tiếp trả lời câu hỏi “đoạn này có cung cấp đủ bằng chứng để trả lời query không?”. Nó tạo biểu diễn để so sánh ngữ nghĩa ở quy mô lớn. Khoảng cách vector là tín hiệu retrieval hữu ích, nhưng không phải phán quyết cuối cùng về mức độ trả lời.
+An embedding model does not directly answer "does this passage provide enough evidence to answer the query?" It builds representations for large-scale semantic comparison. Vector distance is a useful retrieval signal, not the final verdict on answerability.
 
-### 2.2. Reranker đánh giá cặp query-document
+### 2.2. Rerankers evaluate query-document pairs
 
-Reranker nhận query cùng nội dung candidate và tạo điểm hoặc quyết định liên quan. Một kiến trúc phổ biến là cross-encoder: query và passage được đưa vào model cùng lúc để model nhìn thấy tương tác giữa hai phần văn bản. Cách này thường đánh giá quan hệ query-document sâu hơn bi-encoder, nhưng phải chạy inference cho từng candidate nên tốn chi phí hơn.
+A reranker takes the query alongside candidate content and produces a relevance score or decision. A common architecture is the cross-encoder: query and passage are fed into the model together so it can attend to interactions between both texts. This typically evaluates the query-document relationship more deeply than a bi-encoder, but requires running inference per candidate, making it costlier.
 
-Spring AI 2.1.0 có `DecisionDocumentReranker`, sử dụng `DecisionModel` để hỏi một câu yes/no cho từng document: passage có thể trả lời query hay không. Đây là reranker dựa trên decision model; không nên nhầm nó với một `EmbeddingModel` hoặc cho rằng mọi reranker đều là cross-encoder cùng một kiến trúc.
+Spring AI 2.1.0 includes `DecisionDocumentReranker`, which uses `DecisionModel` to ask a yes/no question for each document: whether the passage can answer the query. This is a decision-model-based reranker; do not confuse it with an `EmbeddingModel` or assume all rerankers share the same cross-encoder architecture.
 
 ```text
 Query + Candidate A ──Reranker──> relevance score A
@@ -73,59 +73,59 @@ Query + Candidate C ──Reranker──> relevance score C
                                 final top K
 ```
 
-### 2.3. Reranking không thay thế embedding
+### 2.3. Reranking does not replace embeddings
 
-Nếu bỏ embedding retrieval và chạy reranker trên toàn bộ kho tài liệu, ứng dụng phải đánh giá từng document cho mỗi query. Chi phí tăng theo số document và thường không phù hợp với kho dữ liệu lớn.
+If you skip embedding retrieval and run a reranker across the entire document repository, the application must score every document per query. Cost grows linearly with dataset size and is usually impractical for large corpora.
 
-Nếu bỏ reranking, ứng dụng vẫn có thể tìm kiếm bằng embedding, nhưng thứ tự top K chỉ phản ánh metric similarity của vector store. Mô hình hai tầng kết hợp ưu điểm của cả hai:
+If you skip reranking, the application can still search via embeddings, but the top K ordering reflects only the vector store's similarity metric. A two-stage architecture combines the strengths of both:
 
-- Embedding retrieval quét tập lớn để tạo candidate set có recall đủ tốt.
-- Reranking xếp lại candidate set theo mức độ trả lời câu hỏi.
-- Ứng dụng chỉ đưa một số đoạn cuối cùng vào context của LLM.
+- Embedding retrieval scans a large corpus to produce a candidate set with strong recall.
+- Reranking reorders the candidate set by how well passages answer the question.
+- The application places only the final selected passages into the LLM context.
 
-## 3. Pipeline hai tầng: retrieve nhiều, rerank ít, generate gọn
+## 3. Two-stage pipeline: retrieve broad, rerank narrow, generate concise
 
-Một cấu hình phổ biến là lấy nhiều ứng viên ở tầng đầu, sau đó dùng reranker giữ lại ít document hơn:
+A common setup fetches many candidates in stage one, then uses a reranker to keep fewer documents:
 
 ```mermaid
 flowchart TD
-    A[User query] --> B[EmbeddingModel tạo query vector]
+    A[User query] --> B[EmbeddingModel generates query vector]
     B --> C[VectorStore similarity search]
     C --> D[Candidate set: top 30]
     D --> E[DecisionModel / reranker]
-    E --> F[Chấm điểm query-document]
-    F --> G[Sắp xếp và giữ top 5]
+    E --> F[Score query-document]
+    F --> G[Sort and keep top 5]
     G --> H[ContextualQueryAugmenter]
-    H --> I[ChatModel tạo câu trả lời]
+    H --> I[ChatModel generates answer]
 ```
 
-Các con số 30 và 5 chỉ là ví dụ. Cần chọn candidate count và final top K theo kích thước chunk, latency, chi phí reranker, context window và chất lượng retrieval của dữ liệu thực tế.
+Numbers like 30 and 5 are purely examples. Choose candidate count and final top K based on chunk size, latency, reranker cost, context window, and retrieval quality on real data.
 
-| Tham số | Vai trò | Ví dụ khởi đầu để benchmark |
+| Parameter | Role | Starting baseline to benchmark |
 |---|---|---:|
-| Candidate `topK` | Số document đưa vào reranker | 20–50 |
-| Similarity threshold | Loại ứng viên quá xa ở tầng retrieval | Theo phân bố score của model và metric |
-| Reranker `topK` | Số document giữ lại sau xếp hạng | 3–8 |
-| Reranker concurrency | Số đánh giá đồng thời | Bắt đầu từ 4 nếu dùng `DecisionDocumentReranker` |
-| Reranker timeout | Thời gian tối đa chờ đánh giá | Theo SLA của truy vấn |
+| Candidate `topK` | Number of documents passed to the reranker | 20–50 |
+| Similarity threshold | Drops overly distant candidates at retrieval stage | Based on model and metric score distribution |
+| Reranker `topK` | Number of documents retained after ranking | 3–8 |
+| Reranker concurrency | Number of concurrent evaluations | Start at 4 when using `DecisionDocumentReranker` |
+| Reranker timeout | Maximum wait time for evaluation | Per query SLA |
 
-Không đặt candidate `topK` quá thấp chỉ để giảm chi phí reranking. Nếu tài liệu chứa câu trả lời không xuất hiện trong candidate set, reranker không thể phục hồi nó. Trước tiên phải bảo đảm tầng retrieval có Recall@K đủ tốt.
+Do not set candidate `topK` too low solely to cut reranking costs. If the document containing the answer never enters the candidate set, the reranker cannot recover it. First ensure the retrieval stage achieves adequate Recall@K.
 
-## 4. Reranking trong Spring AI 2.1.0
+## 4. Reranking in Spring AI 2.1.0
 
-Spring AI đặt reranking ở giai đoạn post-retrieval thông qua interface `DocumentPostProcessor`. Interface này nhận `Query` và danh sách `Document`, sau đó trả lại danh sách đã được xử lý. Nó là điểm mở rộng để xếp hạng, lọc hoặc nén document trước khi đưa vào LLM.
+Spring AI places reranking in the post-retrieval phase through the `DocumentPostProcessor` interface. This interface accepts a `Query` and a list of `Document` objects, returning the processed list. It serves as the extension point for ranking, filtering, or compressing documents before passing them to the LLM.
 
-Spring AI 2.1.0 GA có `DecisionDocumentReranker`, dùng `DecisionModel` để đánh giá từng candidate. Ba provider DecisionModel được Spring AI 2.1.0 hỗ trợ gồm:
+Spring AI 2.1.0 GA includes `DecisionDocumentReranker`, which uses `DecisionModel` to evaluate each candidate. Three `DecisionModel` providers supported by Spring AI 2.1.0 are:
 
-- `OpenAiDecisionModel`, dùng OpenAI Decisions API.
-- `OllamaDecisionModel`, dùng endpoint System One của Ollama; model mặc định là `d1-omni:600m`.
-- `SystemOneDecisionModel`, dùng dịch vụ tương thích giao thức System One.
+- `OpenAiDecisionModel`, using the OpenAI Decisions API.
+- `OllamaDecisionModel`, using Ollama's System One endpoint; the default model is `d1-omni:600m`.
+- `SystemOneDecisionModel`, using a System One protocol-compatible service.
 
-Spring AI 2.1.0 cũng có tích hợp Qxotic jinfer cung cấp `JinferDocumentPostProcessor` cho reranking bằng model chạy local. Đây là tích hợp riêng của jinfer; hãy kiểm tra phiên bản và điều kiện hỗ trợ của module đó khi chọn giải pháp.
+Spring AI 2.1.0 also includes a Qxotic jinfer integration providing `JinferDocumentPostProcessor` for reranking with locally run models. That is a separate jinfer integration; check that module's version and support conditions when choosing a solution.
 
-### 4.1. Thêm dependency
+### 4.1. Adding dependencies
 
-Ví dụ dùng Ollama DecisionModel và Modular RAG:
+Example using Ollama `DecisionModel` and Modular RAG:
 
 ```xml
 <dependency>
@@ -139,15 +139,15 @@ Ví dụ dùng Ollama DecisionModel và Modular RAG:
 </dependency>
 ```
 
-Quản lý version bằng Spring AI BOM 2.1.0 và Spring Boot 4.2 tương ứng. Ollama phải chạy phiên bản hỗ trợ Decision API/System One; có thể tải model mặc định:
+Manage versions with the corresponding Spring AI 2.1.0 BOM and Spring Boot 4.2. Ollama must run a version supporting the Decision API/System One; you can pull the default model:
 
 ```bash
 ollama pull d1-omni:600m
 ```
 
-### 4.2. Cấu hình DecisionModel
+### 4.2. Configuring DecisionModel
 
-Ví dụ `application.yml` cho Ollama chạy local:
+Example `application.yml` for local Ollama:
 
 ```yaml
 spring:
@@ -160,11 +160,11 @@ spring:
         model: d1-omni:600m
 ```
 
-Nếu dùng OpenAI DecisionModel, cấu hình provider tương ứng qua `spring.ai.model.decision=openai` và `spring.ai.openai.decision.api-key`. Decision API là API riêng với chat completion; đừng nhầm `DecisionModel` với `ChatModel` hoặc `EmbeddingModel`.
+If using `OpenAiDecisionModel`, configure the corresponding provider via `spring.ai.model.decision=openai` and `spring.ai.openai.decision.api-key`. The Decision API is distinct from chat completions; do not confuse `DecisionModel` with `ChatModel` or `EmbeddingModel`.
 
-### 4.3. Cấu hình DecisionDocumentReranker trong RAG Advisor
+### 4.3. Configuring DecisionDocumentReranker in the RAG Advisor
 
-Ví dụ lấy 30 ứng viên từ vector store rồi rerank và giữ lại 5 document:
+Example fetching 30 candidates from the vector store, then reranking and keeping 5 documents:
 
 ```java
 import java.time.Duration;
@@ -215,23 +215,23 @@ public class RerankingConfiguration {
 }
 ```
 
-`similarityThreshold(0.45)` chỉ là giá trị minh họa. Cần hiệu chỉnh theo model embedding, metric và tập dữ liệu. `minimumScore(0.0)` giữ vai trò xếp hạng; khi đặt ngưỡng lớn hơn, reranker có thể loại các document có điểm thấp. Không dùng một ngưỡng mặc định cho mọi lĩnh vực mà chưa đánh giá.
+`similarityThreshold(0.45)` is illustrative only. Calibrate it for your embedding model, metric, and dataset. `minimumScore(0.0)` preserves ranking behavior; raising the threshold lets the reranker drop low-scoring documents. Never apply a single default threshold across every domain without evaluation.
 
-Khi gọi `ChatClient`, gắn advisor như các flow RAG thông thường:
+When calling `ChatClient`, attach the advisor just like standard RAG flows:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Điều kiện nào để khách hàng được hoàn tiền?")
+    .user("What are the eligibility conditions for a customer refund?")
     .advisors(retrievalAdvisor)
     .call()
     .content();
 ```
 
-Trong pipeline này, `VectorStoreDocumentRetriever` tìm candidate; `DecisionDocumentReranker` sắp xếp candidate; `ContextualQueryAugmenter` nhận danh sách sau post-processing để tạo context cho chat model.
+In this pipeline, `VectorStoreDocumentRetriever` finds candidates; `DecisionDocumentReranker` orders candidates; `ContextualQueryAugmenter` receives the post-processed list to build context for the chat model.
 
-### 4.4. Dùng reranker trực tiếp ngoài Advisor
+### 4.4. Using the reranker directly outside an Advisor
 
-Nếu ứng dụng đã có danh sách candidate từ một nguồn khác, có thể gọi `DocumentPostProcessor.process(...)` trực tiếp:
+If your application already holds candidates from another source, you can invoke `DocumentPostProcessor.process(...)` directly:
 
 ```java
 import java.util.List;
@@ -254,13 +254,13 @@ public class ManualRerankingService {
 }
 ```
 
-Đoạn code này không thực hiện retrieval. `candidates` phải được lấy từ vector store, full-text search, database hoặc một nguồn truy xuất khác trước khi gọi reranker.
+This snippet performs no retrieval. `candidates` must be fetched from a vector store, full-text search, database, or another retrieval source before calling the reranker.
 
-## 5. DecisionDocumentReranker chấm điểm như thế nào?
+## 5. How does DecisionDocumentReranker score candidates?
 
-`DecisionDocumentReranker` đặt câu hỏi yes/no cho từng document với hai trường đầu vào `query` và `passage`. DecisionModel trả lời mức độ nghiêng về “có” hoặc “không”; reranker dùng kết quả để sắp xếp danh sách.
+`DecisionDocumentReranker` poses a yes/no question for each document with two input fields: `query` and `passage`. `DecisionModel` returns how strongly it leans toward "yes" or "no"; the reranker uses that result to sort the list.
 
-Ví dụ câu hỏi mặc định tương đương: “Passage này có thể trả lời query không?”. Với nghiệp vụ cụ thể, nên viết câu hỏi hẹp và có tiêu chí rõ:
+For instance, the default question is equivalent to: "Can this passage answer the query?" For specific business domains, write a narrow question with explicit criteria:
 
 ```java
 YesNoQuestion question = YesNoQuestion.builder()
@@ -270,26 +270,26 @@ YesNoQuestion question = YesNoQuestion.builder()
     .build();
 ```
 
-Ví dụ trên phù hợp với truy vấn cần điều kiện đủ để được hưởng quyền lợi. Với truy vấn kỹ thuật, có thể hỏi passage có chứa nguyên nhân và cách khắc phục lỗi đang được hỏi hay không. Tránh câu hỏi mơ hồ như “Passage này có liên quan không?” nếu mục tiêu thực sự là tìm bằng chứng trả lời.
+The example above suits queries needing eligibility conditions for a benefit. For technical troubleshooting queries, you can ask whether the passage contains the root cause and fix for the reported error. Avoid vague questions like "Is this passage relevant?" if your true goal is finding answering evidence.
 
-### Các builder option đáng chú ý
+### Notable builder options
 
-| Option | Mặc định | Tác dụng |
-|---|---:|---|
-| `question(...)` | Câu hỏi đánh giá relevance mặc định | Thay tiêu chí đánh giá cho domain |
-| `options(...)` | Model options mặc định | Cấu hình riêng cho từng decision call |
-| `topK(...)` | Giữ tất cả | Số document tối đa sau reranking |
-| `minimumScore(...)` | `0.0` | Loại document có điểm thấp hơn ngưỡng |
-| `timeout(...)` | 60 giây | Giới hạn thời gian chờ xử lý danh sách |
-| `concurrency(...)` | 4 | Số document được đánh giá đồng thời qua instance này |
-| `virtualThreads(...)` | `false` | Dùng virtual threads khi chạy JDK 21+ |
-| `executor(...)` | Pool theo concurrency | Dùng executor riêng; khi đặt riêng, giới hạn concurrency của builder không còn áp dụng |
+| Option | Default | Effect |
+|---|---|---|
+| `question(...)` | Default relevance assessment question | Customize evaluation criteria for the domain |
+| `options(...)` | Default model options | Per-decision-call configuration |
+| `topK(...)` | Keep all | Maximum documents retained after reranking |
+| `minimumScore(...)` | `0.0` | Drop documents scoring below threshold |
+| `timeout(...)` | 60 seconds | Maximum wait time for processing the list |
+| `concurrency(...)` | 4 | Number of documents evaluated concurrently by this instance |
+| `virtualThreads(...)` | `false` | Use virtual threads on JDK 21+ |
+| `executor(...)` | Pool sized by concurrency | Custom executor; when set, the builder's concurrency limit no longer applies |
 
-Mỗi candidate tạo một decision call riêng. Nếu rerank 20 document với concurrency mặc định 4, tối đa 4 lần đánh giá chạy đồng thời và tổng cộng có thể có 20 call. Đây là lý do cần giới hạn candidate count và đo chi phí trước khi mở rộng sang nhiều query.
+Each candidate triggers a separate decision call. Reranking 20 documents with the default concurrency of 4 runs up to 4 evaluations in parallel and can total 20 calls. That is why you should bound candidate counts and measure costs before scaling to high query volumes.
 
-### Điểm rerank nằm ở metadata
+### Rerank scores live in metadata
 
-Document đã được chấm điểm mang score trong metadata key `decision.rerank.score`, tương ứng hằng `DecisionDocumentReranker.SCORE_METADATA_KEY`:
+Scored documents carry their score under metadata key `decision.rerank.score`, matching the constant `DecisionDocumentReranker.SCORE_METADATA_KEY`:
 
 ```java
 for (Document document : rerankedDocuments) {
@@ -301,27 +301,27 @@ for (Document document : rerankedDocuments) {
 }
 ```
 
-Document không được đánh giá thành công do timeout, provider error hoặc refusal sẽ được giữ lại nhưng không có score. Các document chưa chấm điểm được đặt sau những document đã chấm điểm; như vậy một candidate chưa được đánh giá không đẩy candidate có điểm tốt ra khỏi top K. Ứng dụng có thể phân biệt “được chấm và điểm thấp” với “chưa có kết quả đánh giá”.
+Documents that fail evaluation due to timeout, provider error, or refusal are retained without a score. Unscored documents are placed after scored documents so an unevaluated candidate cannot push a well-scored candidate out of top K. Applications can distinguish "scored low" from "not yet evaluated."
 
-## 6. Reranking khác gì với filtering, query expansion và hybrid search?
+## 6. How does reranking differ from filtering, query expansion, and hybrid search?
 
-Các kỹ thuật này giải quyết các vấn đề khác nhau và có thể kết hợp:
+These techniques solve different problems and can be combined:
 
-| Kỹ thuật | Thời điểm | Câu hỏi cần trả lời | Kết quả |
+| Technique | Timing | Question Answered | Result |
 |---|---|---|---|
-| Query transformation/expansion | Trước retrieval | Cần viết lại hoặc mở rộng query thế nào để tìm đủ ứng viên? | Một hoặc nhiều query mới |
-| Embedding similarity search | Retrieval | Document nào gần query trong embedding space? | Candidate list có score similarity |
-| Hybrid search | Retrieval | Kết hợp lexical và vector signals thế nào để tìm ứng viên? | Candidate list từ nhiều tín hiệu |
-| Metadata filter | Trong retrieval | Document nào được phép nằm trong phạm vi tìm kiếm? | Tập ứng viên bị giới hạn theo thuộc tính |
-| Reranking | Sau retrieval | Trong các ứng viên đã có, đoạn nào trả lời query tốt nhất? | Danh sách được sắp xếp lại và có thể rút gọn |
-| Filtering/post-retrieval screening | Sau retrieval | Document nào phải loại vì không liên quan, mâu thuẫn hoặc chứa prompt injection? | Danh sách được giữ hoặc loại theo policy |
-| Context compression | Sau retrieval | Có thể rút gọn nội dung nào mà vẫn giữ bằng chứng cần thiết? | Context ngắn hơn |
+| Query transformation/expansion | Pre-retrieval | How should the query be rewritten or expanded to find enough candidates? | One or more new queries |
+| Embedding similarity search | Retrieval | Which documents are near the query in embedding space? | Candidate list with similarity scores |
+| Hybrid search | Retrieval | How to combine lexical and vector signals to find candidates? | Candidate list from multiple signals |
+| Metadata filter | During retrieval | Which documents are permitted in the search scope? | Attribute-constrained candidate set |
+| Reranking | Post-retrieval | Among existing candidates, which passage answers the query best? | Reordered and optionally truncated list |
+| Filtering/post-retrieval screening | Post-retrieval | Which documents must be dropped for irrelevance, contradiction, or prompt injection? | List retained or dropped per policy |
+| Context compression | Post-retrieval | What content can be trimmed while keeping essential evidence? | Shorter context |
 
-Reranking không tự sửa query và không tự tìm thêm document. Hybrid search không phải reranking: nó hợp nhất tín hiệu trong giai đoạn tìm ứng viên. Metadata filter không phải relevance scoring: nó xác định phạm vi dữ liệu đủ điều kiện. Filtering có thể loại document; reranking chủ yếu thay đổi thứ tự, dù `minimumScore` và `topK` cũng có thể làm danh sách ngắn đi.
+Reranking neither rewrites queries nor discovers additional documents. Hybrid search is not reranking: it merges signals during candidate discovery. Metadata filtering is not relevance scoring: it defines the eligible data scope. Filtering removes documents; reranking primarily changes order, though `minimumScore` and `topK` can also shorten the list.
 
-## 7. Nên lọc trước rồi mới rerank
+## 7. Filter first, then rerank
 
-Spring AI 2.1.0 có `DecisionDocumentFilter` để sàng lọc candidate trước khi gửi sang reranker. Filter có thể kiểm tra prompt injection, mâu thuẫn với tiền đề query, mức liên quan và bằng chứng trả lời. Sau khi bỏ các candidate không nên đưa vào prompt, reranker mới xếp hạng phần còn lại.
+Spring AI 2.1.0 includes `DecisionDocumentFilter` to screen candidates before sending them to the reranker. The filter can check for prompt injection, contradictions with query premises, relevance, and answering evidence. After removing candidates unfit for the prompt, the reranker orders the rest.
 
 ```java
 var documentFilter = DecisionDocumentFilter.builder(decisionModel)
@@ -339,130 +339,130 @@ Advisor advisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ```
 
-Thứ tự trong `documentPostProcessors(...)` có ý nghĩa: filter chạy trước, reranker chạy sau. Không nên gửi một passage có prompt injection vào prompt đánh giá reranking nếu đã có bước screening để loại nó.
+Order in `documentPostProcessors(...)` matters: the filter runs first, then the reranker. Do not pass a passage containing prompt injection into a reranking prompt if a screening step already exists to drop it.
 
-Mặc định cả hai processor fail-open: nếu provider lỗi hoặc timeout, document chưa được đánh giá có thể vẫn đi tiếp với cảnh báo log. Với `DecisionDocumentFilter`, có thể chọn `failClosed(true)` nếu yêu cầu bảo mật bắt buộc phải loại document chưa được kiểm tra; đổi lại outage có thể làm context rỗng. Reranking không thay thế security filtering và không tự bảo đảm nội dung được phép truy cập.
+By default both processors fail-open: if the provider errors or times out, unevaluated documents may continue through with a warning log. With `DecisionDocumentFilter`, you can set `failClosed(true)` if security policy requires dropping unverified documents; the trade-off is that an outage may leave context empty. Reranking does not replace security filtering and does not guarantee access authorization.
 
-## 8. Chọn candidate count và final top K
+## 8. Choosing candidate count and final top K
 
-Candidate count quá thấp làm mất cơ hội tìm thấy câu trả lời; candidate count quá cao làm tăng số lần reranker gọi model, latency và chi phí. Cần đo cả recall trước rerank và chất lượng xếp hạng sau rerank.
+Too low a candidate count misses the chance of finding the answer; too high a candidate count multiplies reranker model calls, latency, and cost. Measure both pre-rerank recall and post-rerank ranking quality.
 
-Một quy trình tuning:
+A tuning workflow:
 
-1. Chạy vector search với các candidate K khác nhau, ví dụ 10, 20, 30, 50.
-2. Đo Recall@K so với bộ nhãn liên quan để biết câu trả lời có nằm trong candidate set hay không.
-3. Chạy reranker trên cùng candidate set.
-4. Đo MRR, nDCG@K và Precision@K sau reranking.
-5. Đo P50/P95 latency, số decision calls và chi phí trên mỗi query.
-6. Chọn cặp candidate K/final K đáp ứng cả chất lượng lẫn SLA.
+1. Run vector search with different candidate K values, e.g., 10, 20, 30, 50.
+2. Measure Recall@K against relevance labels to verify whether the answer enters the candidate set.
+3. Run the reranker on the same candidate sets.
+4. Measure MRR, nDCG@K, and Precision@K after reranking.
+5. Measure P50/P95 latency, decision call counts, and cost per query.
+6. Select the candidate K / final K pair meeting both quality and SLA targets.
 
-Ví dụ:
+Examples:
 
-| Candidate K | Final K | Vai trò |
+| Candidate K | Final K | Role |
 |---:|---:|---|
-| 10 | 5 | Ít chi phí, phù hợp khi retrieval đã chính xác |
-| 30 | 5 | Cân bằng độ phủ và số document đưa vào reranker |
-| 50 | 8 | Có thể tăng độ phủ cho query khó nhưng chi phí cao hơn |
+| 10 | 5 | Low cost, suited when retrieval is already accurate |
+| 30 | 5 | Balances coverage and documents sent to the reranker |
+| 50 | 8 | May raise coverage for hard queries at higher cost |
 
-Đây là các cấu hình thử nghiệm, không phải khuyến nghị cố định. Nếu Recall@K của candidate set thấp, hãy cải thiện chunking, embedding model, metadata filter hoặc hybrid retrieval trước khi tăng sức mạnh reranker.
+These are experimental starting points, not fixed recommendations. If candidate-set Recall@K is low, improve chunking, embedding model, metadata filters, or hybrid retrieval before relying on a stronger reranker.
 
-## 9. Hiệu chỉnh ngưỡng score và tránh hiểu sai điểm số
+## 9. Calibrating score thresholds and avoiding score misinterpretation
 
-Điểm reranker giúp xếp hạng candidate trong một query. Không nên mặc định một score có cùng ý nghĩa tuyệt đối trên mọi model, provider, loại câu hỏi hoặc lĩnh vực. Điểm cao hơn thường biểu thị candidate phù hợp hơn theo tiêu chí đã hỏi; nó không phải xác suất câu trả lời cuối cùng đúng.
+Reranker scores help rank candidates within a single query. Never assume a score carries the same absolute meaning across models, providers, question types, or domains. Higher scores generally mean a candidate fits the evaluation criteria better; they are not the probability that the final answer is correct.
 
-Để chọn `minimumScore`:
+To choose `minimumScore`:
 
-- Lấy một tập query đại diện từ log hoặc bộ test nghiệp vụ.
-- Gán nhãn document: relevant, partially relevant, irrelevant hoặc conflicting.
-- Chạy reranker trên các cặp query-document đã gán nhãn.
-- Xem phân bố score của nhóm relevant và irrelevant.
-- Chọn ngưỡng theo trade-off precision/recall mà sản phẩm chấp nhận.
-- Kiểm tra lại ngưỡng theo từng nhóm query quan trọng và sau khi đổi model.
+- Sample a representative set of queries from logs or business test suites.
+- Label documents: relevant, partially relevant, irrelevant, or conflicting.
+- Run the reranker on labeled query-document pairs.
+- Inspect the score distributions for relevant vs. irrelevant groups.
+- Pick a threshold matching your product's precision/recall trade-off.
+- Re-validate thresholds across critical query groups and after any model change.
 
-Nếu model có score dạng xác suất yes/no, vẫn phải hiệu chỉnh trên dữ liệu thật. Không diễn giải score 0.9 là “chắc chắn đúng 90%” nếu provider không bảo đảm calibration cho bài toán đó. Với DecisionDocumentReranker, điểm phục vụ việc sắp xếp và minimum score; nó không phải một chứng nhận factual correctness.
+Even if a model outputs yes/no probability-like scores, calibrate on real data. Do not interpret a 0.9 score as "90% guaranteed accurate" unless the provider guarantees calibration for that task. With `DecisionDocumentReranker`, scores serve ordering and minimum-score filtering; they are not a certification of factual correctness.
 
-## 10. Chi phí, latency và giới hạn vận hành
+## 10. Cost, latency, and operational limits
 
-Reranker thường làm tăng chi phí query-time vì mỗi candidate cần được đánh giá. Với `DecisionDocumentReranker`, mỗi document được gửi trong một decision call riêng. Một request có 30 candidate có thể tạo 30 call; concurrency chỉ điều khiển số call chạy đồng thời, không giảm tổng số call.
+Rerankers typically increase query-time cost because every candidate must be evaluated. With `DecisionDocumentReranker`, each document triggers an individual decision call. A request with 30 candidates can generate 30 calls; `concurrency` controls simultaneous calls, not total call count.
 
-Các biện pháp kiểm soát:
+Control measures:
 
-- Giới hạn candidate count ở tầng retrieval.
-- Loại trùng và áp dụng metadata filter trước khi rerank.
-- Dùng `DecisionDocumentFilter` trước reranker khi cần sàng lọc prompt injection hoặc passage không liên quan.
-- Đặt `topK` cuối cùng nhỏ theo context budget.
-- Đặt concurrency phù hợp với rate limit và capacity của provider.
-- Đặt timeout và theo dõi số document chưa được đánh giá.
-- Chỉ bật reranking cho nhóm query mà benchmark chứng minh có cải thiện.
-- Cache kết quả theo query/document version khi workload cho phép và dữ liệu không thay đổi.
-- Không gửi toàn bộ tài liệu dài nếu chỉ cần một chunk; xử lý chunking và giới hạn token trước.
+- Cap candidate count at the retrieval layer.
+- Deduplicate and apply metadata filters before reranking.
+- Place `DecisionDocumentFilter` before the reranker when screening prompt injection or off-topic passages.
+- Keep final `topK` small within your context budget.
+- Match concurrency to provider rate limits and capacity.
+- Set timeouts and track counts of unevaluated documents.
+- Enable reranking only for query groups proven by benchmarks to benefit.
+- Cache results by query/document version when workloads permit and data is static.
+- Avoid sending entire long documents when only one chunk is needed; enforce chunking and token limits upfront.
 
-Reranker có thể trở thành bottleneck nếu vector retrieval nhanh nhưng mỗi candidate cần một network round-trip. Hãy đo riêng retrieval latency, reranking latency và generation latency để biết bước nào chi phối thời gian phản hồi.
+A reranker can become a bottleneck when vector retrieval is fast yet every candidate requires a network round-trip. Measure retrieval latency, reranking latency, and generation latency separately to see which stage dominates response time.
 
-## 11. Đánh giá chất lượng reranking
+## 11. Evaluating reranking quality
 
-Không đánh giá reranker chỉ bằng cách xem một vài kết quả có vẻ hợp lý. Cần bộ query có nhãn liên quan và đo trước/sau rerank trên cùng candidate set.
+Never judge a reranker solely by eyeballing a few reasonable-looking results. Use a query set with relevance labels and measure before/after reranking on the same candidate set.
 
-| Metric | Đo điều gì? | Dùng ở đâu? |
+| Metric | What It Measures | Where Used |
 |---|---|---|
-| Recall@K | Tỷ lệ tài liệu liên quan có mặt trong top K | Kiểm tra candidate generation; reranker không thể phục hồi document bị bỏ sót |
-| Precision@K | Tỷ lệ document liên quan trong top K | Đánh giá độ chính xác danh sách cuối |
-| MRR | Vị trí của kết quả liên quan đầu tiên | Hữu ích khi chỉ cần ít đoạn đầu có câu trả lời |
-| nDCG@K | Chất lượng thứ hạng có xét mức độ liên quan và vị trí | Phù hợp khi có nhãn relevance nhiều mức |
-| Answer correctness | Câu trả lời cuối có đúng và có bằng chứng không? | Đánh giá tác động cuối của RAG |
-| Citation correctness | Trích dẫn có thực sự hỗ trợ phát biểu không? | Kiểm tra khả năng truy vết bằng chứng |
-| P50/P95 latency | Độ trễ của retrieval, rerank và toàn pipeline | Kiểm tra SLA |
-| Cost per query | Số call, token và chi phí model | Kiểm soát chi phí vận hành |
+| Recall@K | Share of relevant documents present in top K | Check candidate generation; reranker cannot recover missed docs |
+| Precision@K | Share of relevant documents in top K | Evaluate final list accuracy |
+| MRR | Position of the first relevant result | Useful when only a few top passages must hold the answer |
+| nDCG@K | Ranking quality accounting for relevance grades and positions | Ideal with multi-level relevance labels |
+| Answer correctness | Is the final answer accurate and backed by evidence? | Measure end-to-end RAG impact |
+| Citation correctness | Do citations truly support the claims? | Verify evidence traceability |
+| P50/P95 latency | Latency of retrieval, rerank, and full pipeline | Check SLA compliance |
+| Cost per query | Call count, tokens, and model cost | Control operational spend |
 
-Thực hiện ablation test với cùng dataset và query:
+Run ablation tests with the same dataset and queries:
 
 1. Vector search only.
 2. Vector search + reranking.
-3. Hybrid retrieval + reranking (nếu hệ thống có hybrid search).
-4. Filtering + reranking nếu có yêu cầu screening.
+3. Hybrid retrieval + reranking (if hybrid search is available).
+4. Filtering + reranking when screening is required.
 
-So sánh cả chất lượng và chi phí. Nếu nDCG tăng nhưng answer correctness không đổi, có thể context đã đủ tốt hoặc bottleneck nằm ở generation/prompt. Nếu latency tăng nhiều nhưng Precision@K chỉ cải thiện nhẹ, giảm candidate count hoặc chỉ rerank query khó.
+Compare both quality and cost. If nDCG rises while answer correctness stays flat, context may already be good enough or the bottleneck lies in generation/prompting. If latency jumps sharply while Precision@K barely moves, lower candidate count or rerank only hard queries.
 
-## 12. Các lỗi thường gặp
+## 12. Common errors
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Error | Consequence | Fix |
 |---|---|---|
-| Dùng reranker thay cho embedding retrieval trên toàn corpus | Số lần đánh giá tăng theo quy mô toàn bộ dữ liệu | Dùng embedding hoặc lexical search để lấy candidate trước |
-| Candidate `topK` quá thấp | Document chứa câu trả lời không lọt vào danh sách | Đo Recall@K và tăng candidate pool khi cần |
-| Candidate `topK` quá cao | Tăng số decision calls, latency và chi phí | Giới hạn candidate count, deduplicate và screen trước |
-| Nhầm reranking với tạo embeddings | Cố re-index document dù chỉ cần đổi thứ tự retrieval | Giữ embedding pipeline riêng, chạy reranker ở query time |
-| Dùng score threshold cố định cho mọi model | Loại nhầm document liên quan hoặc giữ quá nhiều nhiễu | Calibrate trên tập query/document có nhãn |
-| Cho rằng reranking bảo đảm câu trả lời đúng | LLM vẫn có thể suy diễn sai từ context | Đánh giá answer correctness và citation, giữ prompt grounded |
-| Gửi passage có prompt injection cho reranker | Tăng nguy cơ nội dung không tin cậy tác động vào bước đánh giá | Screen document trước rerank và coi retrieved text là dữ liệu không tin cậy |
-| Không kiểm soát timeout/concurrency | Provider quá tải, tail latency cao | Giới hạn concurrency, timeout và candidate count |
-| Bỏ qua document chưa được chấm | Không biết kết quả nào được đánh giá và kết quả nào chỉ được giữ lại | Theo dõi metadata score và cảnh báo log failure/timeout |
-| So sánh raw score giữa hai model | Diễn giải sai vì thang điểm khác nhau | So sánh rank/metric trên cùng bộ đánh giá |
+| Using reranker instead of embedding retrieval across whole corpus | Evaluations scale with total corpus size | Use embedding or lexical search to fetch candidates first |
+| Candidate `topK` too low | Answer-bearing document never enters the list | Measure Recall@K and expand candidate pool when needed |
+| Candidate `topK` too high | Inflates decision calls, latency, and cost | Cap candidate count, deduplicate, and pre-screen |
+| Confusing reranking with generating embeddings | Attempting to re-index documents when only retrieval ordering needs work | Keep embedding pipeline separate; run reranker at query time |
+| Hardcoding one score threshold across all models | Drops relevant docs or keeps too much noise | Calibrate on labeled query/document sets |
+| Assuming reranking guarantees accurate answers | LLM can still misinterpret context | Evaluate answer correctness and citations; keep prompts grounded |
+| Sending prompt-injection passages to reranker | Untrusted text can influence evaluation step | Screen documents pre-rerank and treat retrieved text as untrusted data |
+| Unbounded timeout/concurrency | Provider overload and high tail latency | Cap concurrency, timeout, and candidate count |
+| Ignoring unscored documents | Cannot tell which results were scored vs. merely retained | Track score metadata and alert on failure/timeout logs |
+| Comparing raw scores across two models | Misinterpretation due to differing scales | Compare ranks/metrics on the same evaluation set |
 
-## 13. Checklist triển khai reranking trong Spring AI
+## 13. Checklist for implementing reranking in Spring AI
 
-- [ ] Embedding model và vector store vẫn chịu trách nhiệm tạo vector và tìm candidate.
-- [ ] Candidate `topK` đủ để đạt Recall@K mục tiêu.
-- [ ] Reranker nhận đúng query gốc và nội dung passage cần đánh giá.
-- [ ] Đã chọn `DecisionDocumentReranker`, local reranker hoặc custom `DocumentPostProcessor` phù hợp.
-- [ ] Nếu dùng `DecisionDocumentReranker`, đã cấu hình DecisionModel provider và kiểm tra quota/latency.
-- [ ] Câu hỏi yes/no mô tả tiêu chí relevance cụ thể của nghiệp vụ.
-- [ ] Đã đặt final `topK`, timeout và concurrency.
-- [ ] `minimumScore` được hiệu chỉnh bằng query/document có nhãn.
-- [ ] Đã hiểu hành vi fail-open và cách nhận diện document không có score.
-- [ ] Đã screen prompt injection hoặc nội dung không an toàn trước khi gửi vào prompt đánh giá/generation.
-- [ ] Metadata filter và authorization vẫn được áp dụng ở tầng retrieval.
-- [ ] Đã đo Recall@K, Precision@K, MRR/nDCG, answer correctness, latency và cost/query.
-- [ ] Đã chạy ablation test so sánh vector-only với vector + rerank.
-- [ ] Đã xác định fallback khi provider timeout hoặc từ chối đánh giá.
+- [ ] Embedding model and vector store remain responsible for vectorization and candidate search.
+- [ ] Candidate `topK` is large enough to hit target Recall@K.
+- [ ] Reranker receives the proper original query and passage content to evaluate.
+- [ ] Selected an appropriate `DecisionDocumentReranker`, local reranker, or custom `DocumentPostProcessor`.
+- [ ] If using `DecisionDocumentReranker`, configured the `DecisionModel` provider and verified quota/latency.
+- [ ] Yes/no question specifies concrete domain relevance criteria.
+- [ ] Set final `topK`, timeout, and concurrency.
+- [ ] Calibrated `minimumScore` using labeled query/document pairs.
+- [ ] Understood fail-open behavior and how to detect unscored documents.
+- [ ] Screened prompt injection or unsafe content before passing to evaluation/generation prompts.
+- [ ] Metadata filters and authorization remain enforced at the retrieval layer.
+- [ ] Measured Recall@K, Precision@K, MRR/nDCG, answer correctness, latency, and cost/query.
+- [ ] Ran ablation tests comparing vector-only vs. vector + rerank.
+- [ ] Defined fallbacks when provider times out or refuses evaluation.
 
-Reranking là bước xếp hạng lại các candidate đã được retrieval tìm thấy. Embeddings tạo biểu diễn vector để tìm ứng viên trên tập dữ liệu lớn; reranker đánh giá quan hệ giữa query và từng passage để đưa bằng chứng hữu ích lên trước. Trong Spring AI 2.1.0, có thể tích hợp `DecisionDocumentReranker` như một `DocumentPostProcessor` trong `RetrievalAugmentationAdvisor`, giới hạn số candidate, đo chi phí mỗi lần đánh giá và kiểm chứng chất lượng bằng bộ query có nhãn. Giữ hai nhiệm vụ tách biệt sẽ giúp pipeline RAG vừa tìm đủ tài liệu vừa sử dụng đúng tài liệu ở bước sinh câu trả lời.
+Reranking reorders candidates already found by retrieval. Embeddings build vector representations to locate candidates across large datasets; a reranker inspects the relationship between the query and each passage to bring useful evidence to the front. In Spring AI 2.1.0, you can integrate `DecisionDocumentReranker` as a `DocumentPostProcessor` inside `RetrievalAugmentationAdvisor`, bound candidate counts, measure per-evaluation costs, and validate quality with labeled query sets. Keeping these two responsibilities distinct helps your RAG pipeline both recall enough documents and feed the right ones to answer generation.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring AI 2.1.0 GA — Decision Models và RAG](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): DecisionModel và `DecisionDocumentReranker` được đưa vào Spring AI 2.1.0.
-- [Spring AI 2.1.0 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `RetrievalAugmentationAdvisor`, `DocumentPostProcessor`, `DecisionDocumentReranker`, builder options và thứ tự post-processors.
-- [Spring AI 2.1.0 — Decision Models](https://docs.spring.io/spring-ai/reference/api/decision.html): `DecisionModel`, câu hỏi yes/no, score, provider và observability.
-- [Spring AI 2.1.0 — OpenAI Decision Models](https://docs.spring.io/spring-ai/reference/api/decision/openai-decision.html): cấu hình `OpenAiDecisionModel` và Decisions API.
-- [Spring AI 2.1.x — DocumentPostProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/postretrieval/document/DocumentPostProcessor.html): hợp đồng xử lý document sau retrieval.
-- [Cohere — Rerank API v2](https://docs.cohere.com/v2/reference/rerank): đầu vào query + danh sách document, kết quả thứ hạng và relevance score.
-- [Cohere — Reranking Best Practices](https://docs.cohere.com/v2/docs/reranking-best-practices): giới hạn token, chunking, số document và cách hiệu chỉnh score threshold.
+- [Spring AI 2.1.0 GA — Decision Models and RAG](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): `DecisionModel` and `DecisionDocumentReranker` introduced in Spring AI 2.1.0.
+- [Spring AI 2.1.0 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): `RetrievalAugmentationAdvisor`, `DocumentPostProcessor`, `DecisionDocumentReranker`, builder options, and post-processor ordering.
+- [Spring AI 2.1.0 — Decision Models](https://docs.spring.io/spring-ai/reference/api/decision.html): `DecisionModel`, yes/no questions, scores, providers, and observability.
+- [Spring AI 2.1.0 — OpenAI Decision Models](https://docs.spring.io/spring-ai/reference/api/decision/openai-decision.html): configuring `OpenAiDecisionModel` and the Decisions API.
+- [Spring AI 2.1.x — DocumentPostProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/postretrieval/document/DocumentPostProcessor.html): post-retrieval document processing contract.
+- [Cohere — Rerank API v2](https://docs.cohere.com/v2/reference/rerank): query + document list input, ranked output, and relevance scores.
+- [Cohere — Reranking Best Practices](https://docs.cohere.com/v2/docs/reranking-best-practices): token limits, chunking, document counts, and score threshold calibration.

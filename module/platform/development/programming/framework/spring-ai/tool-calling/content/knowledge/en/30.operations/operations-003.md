@@ -1,88 +1,88 @@
-# Đặt timeout, quota và giới hạn phụ thuộc bên ngoài
+# Setting Timeouts, Quotas, and External Dependency Limits
 
-Trong **SPRING_AI_TOOL_CALLING**, mô hình ngôn ngữ có thể yêu cầu gọi `@Tool`, `ToolCallback` hoặc công cụ trên MCP server. Ứng dụng Java mới là nơi thực thi và chịu trách nhiệm khi dịch vụ phía sau chậm, hết quota, trả lỗi hoặc ngừng hoạt động. Một yêu cầu người dùng tưởng như đơn giản có thể phát sinh nhiều **lượt gọi mô hình**, mỗi lượt lại có nhiều **tool call**, rồi mỗi tool call tiếp tục gọi HTTP API, cơ sở dữ liệu hoặc nhà cung cấp khác.
+In **SPRING_AI_TOOL_CALLING**, a language model can request calls to `@Tool`, `ToolCallback`, or tools on an MCP server. However, the Java application is what executes them and bears responsibility when a downstream service is slow, runs out of quota, returns errors, or goes down. A seemingly simple user request can trigger multiple **model turns**, each with multiple **tool calls**, and each tool call in turn calls an HTTP API, database, or third-party provider.
 
-Chủ đề thuộc phần **Vận hành**: đặt giới hạn để sự cố ở một phụ thuộc không làm cạn thread, kết nối, tài nguyên dùng chung, chi phí token hoặc trải nghiệm của toàn bộ ứng dụng. Các ví dụ dựa trên **Spring AI 2.1.0**, và các giá trị thời gian/hạn mức bên dưới chỉ là **ví dụ để thiết kế và kiểm thử**, không phải cấu hình mặc định hay SLA được bảo đảm.
+This topic belongs to the **Operations** section: setting limits so that an issue in one dependency does not exhaust threads, connections, shared resources, token costs, or the experience of the entire application. The examples are based on **Spring AI 2.1.0**, and the timeout/limit values below are **illustrative values for design and testing**, not default configurations or guaranteed SLAs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt timeout của kết nối, một HTTP request, một tool call và deadline của **toàn bộ yêu cầu người dùng**.
-- Áp dụng giới hạn số lần gọi tool của Spring AI 2.1, cùng quota theo tenant/người dùng và giới hạn đồng thời ở ứng dụng.
-- Thiết kế retry, phản hồi lỗi, dừng vòng lặp, giám sát và kiểm thử khi API ngoài trả `429`, `5xx`, treo hoặc chậm bất thường.
+- Distinguish between connection timeout, single HTTP request timeout, single tool call timeout, and the **entire user request** deadline.
+- Apply Spring AI 2.1's tool call limits alongside per-tenant/user quotas and application-level concurrency limits.
+- Design retries, error responses, loop termination, monitoring, and tests when external APIs return `429`, `5xx`, hang, or slow down abnormally.
 
-## 1. Nhìn đúng đường đi của một yêu cầu
+## 1. Seeing the True Path of a Request
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[App: xác thực và cấp ngân sách]
+    U[User] --> A[App: authenticate and allocate budget]
     A --> C[ChatClient / ToolCallingAdvisor]
     C --> M[LLM provider]
-    M -->|Yêu cầu tool| T[ToolCallingManager]
+    M -->|Tool request| T[ToolCallingManager]
     T --> G[Tool callback + policy]
-    G --> E[API / DB / MCP ngoài]
+    G --> E[External API / DB / MCP]
     E --> G
     G --> C
-    C -->|Vòng tiếp theo hoặc kết thúc| U
+    C -->|Next round or finish| U
 ```
 
-Mỗi mũi tên có thể bị chậm hoặc lỗi. Hơn nữa, khi mô hình yêu cầu tool, `ToolCallingAdvisor` của `ChatClient` có thể lặp lại quá trình gọi mô hình → thực thi tool → đưa kết quả về mô hình cho tới khi mô hình không còn yêu cầu công cụ. Gọi trực tiếp `ChatModel.call(...)` ở Spring AI 2.1 chỉ thu được yêu cầu tool; ứng dụng phải tự điều phối nếu dùng đường đi cấp thấp.
+Every arrow can be slow or fail. Furthermore, when the model requests a tool, `ChatClient`'s `ToolCallingAdvisor` may repeat the cycle of calling the model → executing tools → returning results to the model until the model stops requesting tools. Calling `ChatModel.call(...)` directly in Spring AI 2.1 only returns the tool call requests; the application must handle orchestration itself when using the low-level path.
 
-Ba loại giới hạn **giải quyết ba vấn đề khác nhau**:
+Three categories of limits **solve three different problems**:
 
-| Lớp | Thứ cần giới hạn | Lỗi được ngăn chặn |
+| Layer | What to Limit | Failure Prevented |
 | --- | --- | --- |
-| **Thời gian (timeout/deadline)** | Thời gian chờ kết nối, một lần I/O, toàn chuỗi | Tắc nghẽn vì phụ thuộc không trả lời |
-| **Tần suất và sức chứa (quota/bulkhead)** | Request/phút, token/ngày, lượt đồng thời, kết nối | Vượt hạn mức nhà cung cấp, làm quá tải phụ thuộc |
-| **Số bước (tool/model loop limit)** | Số tool call, số vòng gọi mô hình, số lần thử lại | Mô hình gọi lặp, thao tác bị nhân lên, chi phí không kiểm soát |
+| **Time (timeout/deadline)** | Connection wait time, single I/O operation, entire chain | Thread/request starvation from unresponsive dependencies |
+| **Rate and capacity (quota/bulkhead)** | Requests/min, tokens/day, concurrent calls, connections | Exceeding provider limits, overloading dependencies |
+| **Step count (tool/model loop limit)** | Tool calls, model round-trips, retry attempts | Runaway model loops, multiplied operations, uncontrolled cost |
 
-Một giới hạn tốt ở lớp này không tự bảo vệ các lớp còn lại. Ví dụ `max-total-tool-calls: 6` không ngăn **một** lần gọi HTTP bị treo mãi nếu timeout I/O không được cấu hình.
+A strong limit at one layer does not automatically protect the other layers. For example, `max-total-tool-calls: 6` does not stop **a single** HTTP call from hanging forever if I/O timeouts are not configured.
 
-## 2. Thiết kế deadline từ ngoài vào trong
+## 2. Designing Deadlines from the Outside In
 
-### 2.1. Bốn mốc thời gian cần phân biệt
+### 2.1. Four Timing Boundaries to Distinguish
 
-| Mốc | Bắt đầu – kết thúc | Cách thực thi |
+| Boundary | Start – End | Enforcement Mechanism |
 | --- | --- | --- |
-| **Connect timeout** | Mở kết nối TCP/TLS đến dịch vụ ngoài | HTTP client/SDK hoặc transport |
-| **Request/response timeout** | Gửi một request và nhận phản hồi, theo ngữ nghĩa của client | `HttpRequest.timeout`, SDK provider hoặc MCP `request-timeout` |
-| **Tool-call timeout** | Từ lúc bắt đầu gọi callback cho đến khi có kết quả hoặc lỗi | Client của phụ thuộc, deadline truyền xuống, timeout thao tác |
-| **End-to-end deadline** | Từ lúc app nhận yêu cầu người dùng đến lúc trả lời/dừng | Chính sách ứng dụng; phải bao trùm cả các lượt model, tool, retry và xếp hàng |
+| **Connect timeout** | Opening a TCP/TLS connection to an external service | HTTP client/SDK or transport |
+| **Request/response timeout** | Sending a request and receiving a response, per client semantics | `HttpRequest.timeout`, provider SDK, or MCP `request-timeout` |
+| **Tool-call timeout** | From invoking the callback until a result or error is returned | Dependency client, propagated deadline, operation timeout |
+| **End-to-end deadline** | From when the app receives the user request until replying/stopping | Application policy; must cover all model turns, tools, retries, and queuing |
 
-Trong hệ thống phục vụ HTTP, deadline tổng phải tính cả thời gian xếp hàng và gửi phản hồi. Nếu request ngoài được timeout sau 2 giây, nhưng gọi lại ba lần và mỗi lần backoff, thì **toàn bộ** tool vẫn có thể chiếm hơn 6 giây. Nếu sau đó mô hình suy luận thêm hai vòng, tổng thời gian còn tăng nữa.
+In an HTTP-serving system, the overall deadline must include queuing and response-sending time. If an external request times out after 2 seconds, but is retried three times with backoff between attempts, **that single** tool can still consume over 6 seconds. If the model subsequently performs two more reasoning rounds, total latency climbs even further.
 
-Ví dụ ngân sách **minh họa** cho endpoint cần phản hồi trong khoảng 15 giây:
+An **illustrative** budget for an endpoint needing to respond within roughly 15 seconds:
 
-| Thành phần | Ngân sách thiết kế |
+| Component | Design Budget |
 | --- | ---: |
-| Nhận request, xác thực, điều phối và trả response | 1 giây |
-| Gọi mô hình ban đầu | 5 giây |
-| Chờ API đơn hàng (gồm cả retry nếu có) | 2 giây |
-| Gọi mô hình tổng hợp cuối | 5 giây |
-| Dự phòng biến động | 2 giây |
-| **Tổng** | **15 giây** |
+| Receive request, authenticate, orchestrate, and return response | 1 second |
+| Initial model call | 5 seconds |
+| Wait for order API (including retries if any) | 2 seconds |
+| Final synthesis model call | 5 seconds |
+| Variance buffer | 2 seconds |
+| **Total** | **15 seconds** |
 
-Đây là **ngân sách theo giai đoạn**, không phải một lời hứa rằng mọi mô hình sẽ trả trong 5 giây. Cần đo số liệu thực tế và chấp nhận trả lời suy giảm khi không đủ thời gian.
+This is a **per-stage budget**, not a guarantee that every model will respond within 5 seconds. Measure real numbers and accept degraded responses when remaining time is insufficient.
 
-Thiết kế an toàn dùng **deadline tuyệt đối** (ví dụ thời điểm kết thúc theo đồng hồ đơn điệu của tiến trình), mỗi khi xuống phụ thuộc tính thời gian còn lại rồi lấy **giá trị nhỏ hơn** giữa cấu hình của phụ thuộc và ngân sách còn lại. Khi thời gian còn lại không đủ cho thao tác tiếp theo, dừng sớm. Không cho retry bắt đầu nếu nó vượt quá deadline.
+A safe design uses an **absolute deadline** (for example, an end timestamp based on the process's monotonic clock); whenever calling downstream dependencies, compute the remaining time and take the **minimum** of the dependency's configured timeout and the remaining budget. When remaining time is insufficient for the next operation, stop early. Never allow a retry to start if it would exceed the deadline.
 
 ```text
-timeout cho HTTP ngoài = min(timeout cấu hình cho HTTP, deadline còn lại - phần dự phòng)
-deadline của một bước không được vượt deadline của toàn yêu cầu
+outbound HTTP timeout = min(configured HTTP timeout, remaining deadline - reserve)
+a single step's deadline must not exceed the overall request deadline
 ```
 
-Trong Java, `System.nanoTime()` phù hợp để đo khoảng thời gian; không dùng `System.currentTimeMillis()` để suy ra thời gian đã trôi qua vì đồng hồ hệ thống có thể bị điều chỉnh. Khi chạy đa tiến trình, truyền deadline ở ranh giới hệ thống bằng timestamp hoặc TTL thích hợp, sau đó quy đổi về thời gian còn lại trên từng tiến trình.
+In Java, `System.nanoTime()` is suitable for measuring elapsed durations; do not use `System.currentTimeMillis()` to compute elapsed time because the system clock can be adjusted. Across multiple processes, propagate the deadline at system boundaries using an appropriate timestamp or TTL, then convert back to remaining time in each process.
 
-### 2.2. Timeout không đồng nghĩa hủy công việc
+### 2.2. Timeout Does Not Mean Work Was Cancelled
 
-Trả `TIMEOUT` cho người dùng không bảo đảm request HTTP hay thao tác phía server đã dừng. Một lệnh ghi dữ liệu có thể **đã thành công ở dịch vụ ngoài** nhưng phản hồi bị mất. `CompletableFuture.orTimeout(...)` và timeout ở lớp controller cũng không tự động hủy một I/O blocking trong thread khác. Cần hỗ trợ hủy từ SDK/transport, sử dụng timeout I/O thật, giới hạn tác vụ tồn đọng và kiểm tra trạng thái giao dịch khi kết quả không rõ.
+Returning `TIMEOUT` to the user does not guarantee the HTTP request or server-side operation has stopped. A write command might **have already succeeded on the external service** while the response was lost. `CompletableFuture.orTimeout(...)` and controller-layer timeouts also do not automatically cancel blocking I/O on another thread. Cancellation support from the SDK/transport, real I/O timeouts, pending task limits, and transaction status checks when the outcome is uncertain are all required.
 
-Riêng tool gọi hành động thay đổi trạng thái (hủy đơn, chuyển tiền, tạo booking), phải có **idempotency key** hoặc cơ chế xác định thao tác đã xảy ra trước khi retry.
+Specifically, tools executing state-changing actions (canceling orders, transferring money, creating bookings) must use an **idempotency key** or a mechanism to verify whether the operation already occurred before retrying.
 
-## 3. Cấu hình cụ thể trong Spring AI 2.1
+## 3. Concrete Configuration in Spring AI 2.1
 
-### 3.1. Các thuộc tính cho OpenAI, tool call và MCP
+### 3.1. Properties for OpenAI, Tool Calls, and MCP
 
-Ví dụ `application.yml` cho một triển khai dùng OpenAI Chat và tùy chọn kết nối MCP:
+Example `application.yml` for a deployment using OpenAI Chat and an optional MCP connection:
 
 ```yaml
 spring:
@@ -105,24 +105,24 @@ spring:
           call-timeout: 6s
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `spring.ai.openai.timeout` là timeout cho request tới **OpenAI Java SDK**; `spring.ai.openai.max-retries` là giới hạn retry của **SDK OpenAI**, không phải số lần callback `@Tool` được chạy. Cấu hình này không tạo ra deadline 15 giây cho toàn bộ chuỗi hội thoại.
-- `spring.ai.tools.limits.*` giới hạn **số lần gọi công cụ trong một turn**, kể cả khi có nhiều lần gọi mô hình. Có thể đặt trần chung và trần riêng cho công cụ tốn kém.
-- `spring.ai.mcp.client.request-timeout` là thời gian cho **một trao đổi** với MCP server. `spring.ai.mcp.client.modern.call-timeout` áp dụng cho **toàn một MCP call** của kết nối dùng giao thức `MODERN` (bao gồm các trao đổi và thời gian chờ input). Cấu hình `modern` không biến transport `LEGACY` thành `MODERN`.
+- `spring.ai.openai.timeout` is the request timeout for the **OpenAI Java SDK**; `spring.ai.openai.max-retries` is the **OpenAI SDK** retry limit, not the number of times a `@Tool` callback is invoked. This setting does not establish a 15-second deadline for the entire conversation chain.
+- `spring.ai.tools.limits.*` caps **the number of tool calls within a single turn**, even across multiple model calls. Both a global cap and tighter caps for expensive tools can be set.
+- `spring.ai.mcp.client.request-timeout` is the timeout for **a single exchange** with the MCP server. `spring.ai.mcp.client.modern.call-timeout` applies to **an entire MCP call** on connections using the `MODERN` protocol (including exchanges and input waits). Configuring `modern` does not turn a `LEGACY` transport into `MODERN`.
 
-Các property phụ thuộc starter/provider thực sự được nạp; chỉ thêm key vào YAML không bảo đảm tạo giới hạn cho một REST client tùy chỉnh bên trong `@Tool`. Trên OpenAI Responses API vẫn cần xem đúng các options của endpoint, còn Anthropic dùng `spring.ai.anthropic.timeout` và `spring.ai.anthropic.max-retries`. Với model khác, phải kiểm tra tài liệu provider; không gán một property “toàn cục” cho mọi SDK.
+Properties depend on which starter/provider is actually loaded; merely adding keys to YAML does not automatically impose limits on a custom REST client inside a `@Tool`. On the OpenAI Responses API, verify the endpoint's specific options, while Anthropic uses `spring.ai.anthropic.timeout` and `spring.ai.anthropic.max-retries`. For other models, check provider documentation; do not assume one "global" property applies to every SDK.
 
-**Phân biệt chính sách retry:** Trong Spring AI 2.1, một số tích hợp dùng cơ chế retry của Spring AI với nhóm `spring.ai.retry.*`, còn OpenAI/Anthropic dùng retry của SDK tương ứng. Vì vậy cần đối chiếu tích hợp/phiên bản đang sử dụng và tránh vô ý chồng hai bộ retry. Khi có `429` hoặc `503`, dù client tự retry vẫn phải nằm trong deadline tổng và quota còn lại.
+**Distinguishing retry policies:** In Spring AI 2.1, some integrations use Spring AI's retry mechanism under `spring.ai.retry.*`, whereas OpenAI/Anthropic use their respective SDK retries. Verify the integration and version in use and avoid accidentally stacking two retry layers. When receiving `429` or `503`, even automatic client retries must remain within the overall deadline and remaining quota.
 
-### 3.2. Giới hạn tool call là tính năng của Spring AI 2.1
+### 3.2. Tool Call Limits as a Spring AI 2.1 Feature
 
-`DefaultToolCallingManager` trong Spring AI 2.1 có mức mặc định **40 lần mỗi công cụ trong một turn** và **150 lần tổng cộng trong một turn**. Đây là giới hạn an toàn rộng, thường **quá lớn** đối với một nghiệp vụ như tra trạng thái đơn. Mỗi turn tính từ `UserMessage` cuối; bộ đếm không phải quota theo giờ/ngày của tenant, và **không** giới hạn số token hoặc thời gian thực thi.
+`DefaultToolCallingManager` in Spring AI 2.1 defaults to **40 calls per tool per turn** and **150 total calls per turn**. These are broad safety nets, usually **too high** for a business workflow like checking order status. Each turn counts from the latest `UserMessage`; the counter is not an hourly/daily tenant quota, and **does not** limit token counts or execution duration.
 
-Ngoài YAML, có thể cấu hình chương trình:
+Besides YAML, limits can be configured programmatically:
 
 ```java
-// Giả sử chatModel là ChatModel đã cấu hình.
+// Assume chatModel is an already-configured ChatModel.
 var manager = ToolCallingManager.builder()
     .maxCallsPerTool(3)
     .maxCallsPerTool("getOrderStatus", 2)
@@ -139,25 +139,25 @@ var client = ChatClient.builder(chatModel)
     .build();
 ```
 
-Trong ví dụ, cần import các lớp tương ứng từ Spring AI 2.1; `ToolCallingAdvisor` được cấu hình riêng để thay cho advisor mặc định. Đừng đăng ký hai `ToolAdvisor` trên cùng một `ChatClient`. Trong ứng dụng tự cấu hình `ToolCallingManager`, chọn **một** nơi làm nguồn cấu hình hạn mức để tránh kỳ vọng YAML đang áp dụng nhưng bean tùy chỉnh đã thay thế nó.
+In this example, import the corresponding classes from Spring AI 2.1; `ToolCallingAdvisor` is configured explicitly to replace the default advisor. Do not register two `ToolAdvisor`s on the same `ChatClient`. When an application configures its own `ToolCallingManager`, choose **one** source of truth for limit configuration so you do not assume YAML is taking effect while a custom bean overrides it.
 
-Hai cách xử lý khi chạm trần:
+Two behaviors when the ceiling is hit:
 
-| `onLimitExceeded` | Hành vi Spring AI 2.1 | Nên dùng khi |
+| `onLimitExceeded` | Spring AI 2.1 Behavior | When to Use |
 | --- | --- | --- |
-| `THROW` (mặc định) | Manager phát `ToolCallLimitExceededException`; `ToolCallingAdvisor` bắt và trả **final response** thể hiện dừng vì vượt hạn mức, kèm metadata của tool call đã hoàn tất trước đó nếu có | Không được tiếp tục vòng lặp |
-| `RETURN_ERROR_RESPONSE` | Bỏ qua lệnh vượt trần, tạo `ToolResponse` lỗi và đưa lại vào hội thoại; mô hình có thể tiếp tục | Muốn model giải thích hết hạn mức, có **giới hạn dừng bổ sung** |
+| `THROW` (default) | Manager throws `ToolCallLimitExceededException`; `ToolCallingAdvisor` catches it and returns a **final response** indicating termination due to limit exceeded, along with metadata of previously completed tool calls if any | When the loop must not continue |
+| `RETURN_ERROR_RESPONSE` | Skips the limit-exceeding call, creates an error `ToolResponse`, and feeds it back into the conversation; the model may continue | When you want the model to explain the limit was reached, with an **additional stop guard** |
 
-Không mặc định hiểu `THROW` là exception văng ra HTTP controller: khi qua `ToolCallingAdvisor`, nó được biến thành phản hồi kết thúc. Lớp ứng dụng phải kiểm tra finish reason/metadata và trình bày lỗi có kiểm soát, tránh cho rằng đó là một câu trả lời nghiệp vụ thành công.
+Do not assume `THROW` bubbles out as an exception to the HTTP controller: when routed through `ToolCallingAdvisor`, it is converted into a terminating response. The application layer must inspect the finish reason/metadata and present a controlled error instead of treating it as a successful business answer.
 
-## 4. Bảo vệ một `@Tool` gọi dịch vụ HTTP ngoài
+## 4. Protecting a `@Tool` That Calls an External HTTP Service
 
-Giả sử trợ lý tra cứu đơn hàng. Dữ liệu “đơn đang giao” phải lấy từ hệ thống đơn hàng, không suy đoán từ prompt. Chuỗi thực thi có hai vòng kiểm soát:
+Consider an order lookup assistant. "In-transit order" data must come from the order system, never guessed from the prompt. The execution chain has two rings of control:
 
-1. **Trước callback:** request đã qua xác thực, chọn tập tool được phép, cấp quota và deadline.
-2. **Trong callback:** kiểm tra tenant và tham số, giới hạn số call đồng thời, gọi API với timeout và xử lý phản hồi theo loại lỗi.
+1. **Before the callback:** the request is authenticated, the permitted tool set is selected, and quota and deadline are allocated.
+2. **Inside the callback:** tenant and parameters are validated, concurrent calls are bounded, the API is invoked with timeouts, and responses are handled by error category.
 
-Ví dụ dưới đây minh họa chặn quá tải bằng một `Semaphore` cục bộ và lấy tenant tin cậy qua `ToolContext`:
+The example below illustrates overload protection using a local `Semaphore` and obtaining a trusted tenant via `ToolContext`:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -166,7 +166,7 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
 interface OrderGateway {
-    // Tự kiểm tra quyền theo tenant + orderId, gọi API với timeout riêng.
+    // Validates tenant + orderId permissions and calls the API with its own timeout.
     String statusFor(String tenantId, String orderId);
 }
 
@@ -180,9 +180,9 @@ public final class OrderTools {
     }
 
     @Tool(name = "getOrderStatus",
-          description = "Đọc trạng thái một đơn hàng của tenant hiện tại")
+          description = "Read the status of an order belonging to the current tenant")
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn, ví dụ DH-102") String orderId,
+            @ToolParam(description = "Order ID, for example DH-102") String orderId,
             ToolContext toolContext) {
 
         Object tenant = toolContext.getContext().get("tenantId");
@@ -193,7 +193,7 @@ public final class OrderTools {
             return "INVALID_ORDER_ID";
         }
         if (!inFlight.tryAcquire()) {
-            return "UPSTREAM_BUSY"; // Fail fast; không tạo hàng đợi vô hạn.
+            return "UPSTREAM_BUSY"; // Fail fast; do not build an unbounded queue.
         }
         try {
             return orders.statusFor(tenantId, orderId);
@@ -205,24 +205,24 @@ public final class OrderTools {
 }
 ```
 
-`Semaphore(8)` ở trên chỉ khống chế **tám lời gọi đang chạy trong một instance ứng dụng**; nó không phải quota theo tenant, QPS toàn cụm hay giới hạn thread của web server. Ở production, dùng rate limiter/bulkhead tại API gateway hoặc hệ thống chia sẻ (ví dụ Redis) nếu có nhiều instance, đồng thời thêm timeout cho cuộc gọi HTTP thật sự. `OrderGateway` bắt buộc xác minh tenant có quyền xem **đơn cụ thể**, không chỉ kiểm tra chuỗi `orderId`.
+The `Semaphore(8)` above only caps **eight concurrent calls within a single application instance**; it is not a per-tenant quota, cluster-wide QPS limit, or web server thread limit. In production, use a rate limiter/bulkhead at the API gateway or a shared store (e.g., Redis) across multiple instances, and apply timeouts on the actual HTTP calls. `OrderGateway` must verify that the tenant is authorized to view **that specific order**, rather than only validating the `orderId` format.
 
-Ứng dụng lấy `tenantId` từ authentication context rồi cấp vào tool context; không để model khai báo tự do:
+The application extracts `tenantId` from the authentication context and passes it into `toolContext`; never let the model supply it freely:
 
 ```java
 String reply = ChatClient.create(chatModel)
-    .prompt("Kiểm tra trạng thái đơn DH-102")
+    .prompt("Check the status of order DH-102")
     .tools(new OrderTools(orderGateway))
     .toolContext(java.util.Map.of("tenantId", authenticatedTenantId))
     .call()
     .content();
 ```
 
-Đây là chỗ để truyền danh tính đáng tin mà không đưa tenantId vào JSON schema do mô hình sinh ra. Cũng không đưa API key, access token hay toàn bộ security principal vào kết quả tool gửi về LLM.
+This is the place to pass trusted identity without placing `tenantId` in the model-generated JSON schema. Likewise, never put API keys, access tokens, or the entire security principal into tool results sent back to the LLM.
 
-### 4.1. Timeout bên trong `OrderGateway`
+### 4.1. Timeouts Inside `OrderGateway`
 
-Một HTTP client tiêu chuẩn của Java 17+ có thể giới hạn **kết nối** và **request** như sau; đây là đoạn minh họa cách dựng transport, chưa bao gồm auth/giải mã JSON ở nghiệp vụ:
+A standard Java 17+ HTTP client can bound **connection** and **request** times as follows; this snippet demonstrates transport setup and does not include business auth or JSON parsing:
 
 ```java
 import java.net.URI;
@@ -233,7 +233,7 @@ import java.time.Duration;
 
 HttpClient http = HttpClient.newBuilder()
     .connectTimeout(Duration.ofMillis(500))
-    .build(); // Nên tái sử dụng, không khởi tạo cho mỗi tool call.
+    .build(); // Reuse across calls; do not instantiate per tool call.
 
 HttpRequest request = HttpRequest.newBuilder(
         URI.create("https://orders.internal.example/api/orders/DH-102"))
@@ -245,161 +245,161 @@ HttpRequest request = HttpRequest.newBuilder(
 HttpResponse<String> response =
     http.send(request, HttpResponse.BodyHandlers.ofString());
 
-// Sau đó: kiểm tra status code, quyền truy cập và schema kết quả.
+// Afterward: check status code, access rights, and response schema.
 ```
 
-Trong code production, xử lý `HttpTimeoutException`, `IOException` và `InterruptedException`; nếu bắt `InterruptedException` thì khôi phục interrupt flag bằng `Thread.currentThread().interrupt()` trước khi kết thúc. Tránh trả raw exception message hoặc nguyên JSON lớn về mô hình. Đặt giới hạn kích thước payload, số bản ghi và trường được phép trả; giấu PII, header xác thực và lỗi nội bộ.
+In production code, handle `HttpTimeoutException`, `IOException`, and `InterruptedException`; if catching `InterruptedException`, restore the interrupt flag with `Thread.currentThread().interrupt()` before returning. Avoid returning raw exception messages or large raw JSON payloads to the model. Enforce limits on payload size, record counts, and allowed fields; strip PII, auth headers, and internal errors.
 
-**Chú ý:** `HttpRequest.timeout` giới hạn một request theo ngữ nghĩa của Java client; không tạo deadline cho toàn bộ hội thoại và không bảo đảm hoàn tác tác vụ đã được server tiếp nhận. Với Spring `RestClient`/`WebClient` cũng cần cấu hình timeout ở HTTP transport thực tế; một annotation `@Tool` không tự sinh timeout.
+**Note:** `HttpRequest.timeout` bounds a single request according to Java client semantics; it does not establish a conversation-wide deadline and does not guarantee rollback of work already accepted by the server. With Spring `RestClient`/`WebClient`, timeouts must also be configured on the underlying HTTP transport; a `@Tool` annotation does not create timeouts on its own.
 
-### 4.2. MCP server là phụ thuộc ngoài có hai lớp thời gian
+### 4.2. MCP Servers as External Dependencies Have Two Timing Layers
 
-Với MCP tool, nên phân biệt:
+For MCP tools, distinguish between:
 
-- `spring.ai.mcp.client.request-timeout`: thời gian chờ một trao đổi với MCP server (mặc định tài liệu Spring AI 2.1 là `20s`).
-- `spring.ai.mcp.client.modern.call-timeout`: giới hạn **toàn MCP call** với modern transport, kể cả các lần trao đổi và chờ tương tác, nếu được cấu hình.
-- **Connect timeout** của MCP transport: độc lập với `request-timeout`; với JDK transport, Spring AI 2.1 mô tả mặc định SDK khoảng `10s` và cách cấu hình qua `McpClientCustomizer<HttpClientMcpTransport.Builder>`.
+- `spring.ai.mcp.client.request-timeout`: wait time for a single exchange with the MCP server (Spring AI 2.1 docs list `20s` as default).
+- `spring.ai.mcp.client.modern.call-timeout`: caps **the entire MCP call** on modern transports, including multiple exchanges and interactive waits, when configured.
+- **Connect timeout** of the MCP transport: independent of `request-timeout`; for the JDK transport, Spring AI 2.1 documents an SDK default of around `10s` and configuration via `McpClientCustomizer<HttpClientMcpTransport.Builder>`.
 
-Với HTTP endpoint MCP bị mất kết nối, phải quyết định rõ “mất kết nối” có nghĩa là chưa chạy hay đã chạy nhưng mất phản hồi, đặc biệt với tool có tác dụng phụ. Đặt deadline ngoài ở ứng dụng, tránh dùng cấu hình MCP làm trần thời gian toàn hội thoại.
+When an HTTP MCP endpoint disconnects, explicitly decide whether "disconnected" means not executed or already executed with a lost response, especially for side-effecting tools. Enforce the outer deadline in the application instead of relying on MCP settings as the whole-conversation time ceiling.
 
-## 5. Quota: từ số lần gọi đến chi phí và độ công bằng
+## 5. Quotas: From Call Counts to Cost and Fairness
 
-“Quota” có nhiều đơn vị; không nên dùng một counter thay cho mọi loại:
+"Quota" has multiple units; do not use a single counter for every type:
 
-| Loại | Phạm vi ví dụ | Cách áp dụng |
+| Type | Example Scope | Enforcement Approach |
 | --- | --- | --- |
-| **Request rate** | 30 request/phút/tenant đến tool tra cứu | Rate limiter kiểu token bucket/sliding window tại ingress |
-| **Concurrent calls** | Tối đa 8 request đang chạy đến service đơn hàng/instance | Bulkhead/semaphore, từ chối sớm hoặc hàng đợi nhỏ |
-| **Call budget/turn** | Tối đa 5 tool call trên một lượt người dùng | `spring.ai.tools.limits.max-total-tool-calls` |
-| **Token budget** | N token/ngày/tenant hoặc khoản tiền/ngày | Ước lượng trước, đối soát usage sau gọi model |
-| **Provider quota** | RPM/TPM/token hoặc credit của API model bên ngoài | Giới hạn đầu vào theo thấp hơn giữa hạn mức provider và ngân sách tổ chức |
-| **Dependency quota** | 500 request/phút tới API đối tác | Bucket riêng theo partner/key, chia công suất giữa các tenant |
+| **Request rate** | 30 requests/min/tenant to lookup tool | Token bucket/sliding window rate limiter at ingress |
+| **Concurrent calls** | Max 8 in-flight requests to order service/instance | Bulkhead/semaphore, fail fast or small queue |
+| **Call budget/turn** | Max 5 tool calls per user turn | `spring.ai.tools.limits.max-total-tool-calls` |
+| **Token budget** | N tokens/day/tenant or daily spend cap | Pre-estimate, reconcile actual usage after model call |
+| **Provider quota** | RPM/TPM/tokens or credits of external model API | Cap admission by the lower of provider limits and organizational budget |
+| **Dependency quota** | 500 requests/min to partner API | Separate bucket per partner/key, allocate capacity across tenants |
 
-**Phạm vi** là yếu tố quyết định. Bộ đếm 5 tool call/turn trong `ToolCallingManager` không chia sẻ trạng thái qua các request, qua nhiều JVM, hay giữa ngày hôm nay và ngày mai. Muốn hạn mức ngày, cần **bộ đếm riêng** theo tenant/user/tool với thao tác cập nhật nguyên tử và TTL phù hợp. Nên hạn chế số nhãn/counter có độ đa dạng cao để tránh tiêu thụ bộ nhớ và bùng nổ metrics.
+**Scope** is the decisive factor. The 5-tool-calls/turn counter in `ToolCallingManager` does not share state across requests, across multiple JVMs, or between today and tomorrow. For daily limits, you need **dedicated counters** per tenant/user/tool with atomic updates and appropriate TTLs. Restrict high-cardinality labels/counters to avoid memory exhaustion and metrics explosion.
 
-Luồng admission control gợi ý:
+Suggested admission control flow:
 
 ```mermaid
 flowchart TD
-    A[Request đã xác thực] --> B{Còn budget tenant?}
-    B -->|Không| X[429 / thông báo hết quota]
-    B -->|Có| C{Còn slot đồng thời?}
-    C -->|Không| Y[429 hoặc 503 + retry sau]
-    C -->|Có| D[Cấp budget và deadline]
-    D --> E[LLM / Tool / API ngoài]
-    E --> F[Ghi usage thực tế và giải phóng slot]
+    A[Authenticated request] --> B{Tenant budget remaining?}
+    B -->|No| X[429 / quota exhausted message]
+    B -->|Yes| C{Concurrency slot available?}
+    C -->|No| Y[429 or 503 + retry later]
+    C -->|Yes| D[Allocate budget and deadline]
+    D --> E[LLM / Tool / External API]
+    E --> F[Record actual usage and release slot]
 ```
 
-Khi nhiều request của cùng tenant chạy song song, không dùng cách “đọc counter → thấy còn → tăng sau” không nguyên tử; cả hai request có thể vượt quota. Sử dụng cơ chế **reserve trước**, điều chỉnh theo usage thực tế sau, định nghĩa rõ có hoàn quota hay không khi request lỗi, và không đếm trùng retry nội bộ thành request mới từ người dùng.
+When multiple requests for the same tenant run concurrently, never use a non-atomic "read counter → check available → increment later" sequence; both requests can exceed the quota. Use **pre-reservation**, adjust based on actual usage afterward, explicitly define whether quotas are refunded on failed requests, and do not double-count internal retries as new user requests.
 
-Đừng trộn **quota của người dùng** với **quota của nhà cung cấp**. Ngay cả khi user còn 20 lượt, account OpenAI hoặc đối tác có thể đã hết token/phút. Trường hợp đó cần từ chối/throttle ở phía app, phân phối công suất công bằng và bảo vệ dịch vụ ngoài.
+Do not conflate **user quota** with **provider quota**. Even when a user has 20 turns remaining, the OpenAI or partner account may have exhausted its tokens/minute. In that case, reject/throttle at the app layer, allocate capacity fairly, and protect external services.
 
-## 6. Retry, backoff và circuit breaker
+## 6. Retries, Backoff, and Circuit Breakers
 
-### 6.1. Chỉ retry điều có khả năng phục hồi
+### 6.1. Only Retry Recoverable Failures
 
-| Tín hiệu | Cách xử lý gợi ý | Vì sao |
+| Signal | Recommended Handling | Why |
 | --- | --- | --- |
-| `408` / timeout trước khi chắc chắn có kết quả | Có thể retry **đọc thuần**, trong deadline và số lượt còn lại | Không rõ trạng thái server khi timeout |
-| `429` rate limit | Tôn trọng `Retry-After` nếu có, giảm tốc chung; không tất cả client retry cùng lúc | Tránh tạo thác lưu lượng |
-| `502/503/504` tạm thời | Retry có giới hạn, exponential backoff + jitter, hoặc circuit breaker | Thường là lỗi nhất thời |
-| `400` schema/đối số sai | Không retry nguyên request; sửa đầu vào | Lặp lại không tự làm dữ liệu đúng |
-| `401/403` thiếu quyền | Không retry bằng cùng danh tính; dừng và báo quyền | Tránh làm nhiễu hệ thống xác thực |
-| Thao tác ghi đã gửi nhưng mất phản hồi | Kiểm tra trạng thái/idempotency trước khi retry | Tránh thực hiện hai lần |
+| `408` / timeout before outcome is certain | May retry **pure reads**, within remaining deadline and attempts | Server state is unknown on timeout |
+| `429` rate limit | Respect `Retry-After` if present, slow down globally; do not let all clients retry simultaneously | Prevents traffic thundering herds |
+| Transient `502/503/504` | Bounded retries, exponential backoff + jitter, or circuit breaker | Usually temporary faults |
+| `400` invalid schema/arguments | Do not retry the same request; fix the input | Repeating will not make bad input valid |
+| `401/403` missing permissions | Do not retry with the same identity; stop and report authorization error | Avoids noisy auth failures |
+| Write sent but response lost | Check state/idempotency before retrying | Prevents double execution |
 
-Tính trần của retry theo **số lần thử** và **thời gian còn lại**. Ví dụ request HTTP tối đa 2 giây, thử 2 lần với backoff 200 ms có thể mất khoảng 4,2 giây, chưa tính xếp hàng và overhead. Nếu ngân sách cho tool chỉ còn 2 giây, không nên cho phép lần thử thứ hai.
+Cap retries by both **attempt count** and **remaining time**. For example, an HTTP request capped at 2 seconds, retried twice with 200 ms backoff, can take around 4.2 seconds even before queuing and overhead. If only 2 seconds remain in the tool budget, a second attempt must not be permitted.
 
-Tránh retry theo **ba lớp lồng nhau**: SDK tự retry model → advisor tự lặp tool → HTTP client của tool cũng retry. Nếu mỗi lớp thử 3 lần, số thao tác phía sau có thể phình ra nhiều lần so với dự kiến. Lập bảng ai chịu trách nhiệm retry cho từng tuyến I/O và đo số `attempt` thực sự.
+Avoid **three-layer nested retries**: SDK auto-retries model → advisor loops tools → tool's HTTP client also retries. If each layer tries 3 times, downstream operations can multiply far beyond expectations. Document who owns retries for each I/O hop and measure actual `attempt` counts.
 
-### 6.2. Circuit breaker và bulkhead có mục đích khác nhau
+### 6.2. Circuit Breakers and Bulkheads Serve Different Purposes
 
-- **Circuit breaker** mở khi phụ thuộc lỗi liên tục, giúp bỏ qua kết nối có khả năng thất bại và cho thử lại có kiểm soát khi hồi phục.
-- **Bulkhead** khống chế số tác vụ đồng thời hoặc tài nguyên được cấp cho một phụ thuộc, để dịch vụ đơn hàng bị chậm không chiếm hết thread phục vụ các chức năng khác.
-- **Rate limiter** giảm tốc độ theo cửa sổ thời gian; nó không tự khống chế số request đang chạy lâu.
+- **Circuit breakers** open when a dependency fails continuously, short-circuiting likely-failing calls and allowing controlled probing upon recovery.
+- **Bulkheads** cap concurrent tasks or resources allocated to a dependency so a slow order service does not consume every thread needed by other features.
+- **Rate limiters** smooth request rates over a time window; they do not by themselves cap long-running in-flight requests.
 
-Spring AI không tự tạo circuit breaker cho **mọi** phương thức Java được gắn `@Tool`. Triển khai ở `OrderGateway`/service bằng thư viện resilience được chọn, HTTP gateway, hoặc hạ tầng chung; nhớ rằng timeout, retry và circuit breaker phải cùng một **deadline thực tế**.
+Spring AI does not automatically attach a circuit breaker to **every** Java method annotated with `@Tool`. Implement them in `OrderGateway`/services using your chosen resilience library, HTTP gateway, or shared infrastructure; remember that timeouts, retries, and circuit breakers must share a single **effective deadline**.
 
-## 7. Ứng xử khi không thể hoàn tất
+## 7. Behavior When Completion Is Not Possible
 
-Khi tool bị timeout hoặc hết hạn mức, không nên đưa stack trace, host nội bộ, SQL, secret hay dữ liệu đơn hàng khác vào thông điệp mà mô hình nhận. Chuẩn hóa kết quả ở ranh giới service, ví dụ:
+When a tool times out or exhausts its limit, do not expose stack traces, internal hostnames, SQL, secrets, or other orders' data in the message received by the model. Standardize results at the service boundary, for example:
 
 ```json
 {
   "ok": false,
   "errorCode": "UPSTREAM_TIMEOUT",
   "retryable": false,
-  "message": "Không thể lấy trạng thái đơn lúc này."
+  "message": "Unable to retrieve order status at this time."
 }
 ```
 
-`retryable: false` trong ví dụ có nghĩa **không retry trong turn hiện tại** vì ngân sách đã hết; đây là quyết định ứng dụng, dù lỗi hạ tầng có thể tạm thời. Một trường hợp trả về `UPSTREAM_BUSY` nên hướng UI đề nghị thử lại sau, không ép mô hình tiếp tục gọi công cụ ngay lập tức.
+In this example, `retryable: false` means **do not retry within the current turn** because the budget is exhausted; this is an application policy decision, even though the underlying infrastructure fault might be transient. Returning `UPSTREAM_BUSY` should guide the UI to suggest trying again later rather than pushing the model to immediately call the tool again.
 
-Spring AI 2.1 đưa ngoại lệ tool qua `ToolExecutionExceptionProcessor`. Mặc định, thông điệp của `RuntimeException` có thể được gửi lại cho model, còn checked exception và `Error` bị ném ra; có thể đổi chiến lược bằng `spring.ai.tools.throw-exception-on-error=true` hoặc cung cấp processor riêng. Khi xử lý dữ liệu nhạy cảm, cần **sanitization** trước khi exception tới lớp này. Sự cố quota là trạng thái nghiệp vụ vận hành, không nên chỉ phát tán `Exception.getMessage()` một cách máy móc.
+Spring AI 2.1 routes tool exceptions through `ToolExecutionExceptionProcessor`. By default, `RuntimeException` messages may be sent back to the model, whereas checked exceptions and `Error`s are thrown; this strategy can be changed with `spring.ai.tools.throw-exception-on-error=true` or a custom processor. When handling sensitive data, perform **sanitization** before exceptions reach this layer. Quota exhaustion is an operational business state, not something where raw `Exception.getMessage()` should be forwarded blindly.
 
-Phân loại phản hồi cuối cho người dùng:
+Classify final user responses:
 
-- **Thành công:** Dữ liệu tool hợp lệ, đủ mới, người dùng được quyền truy cập.
-- **Thành công một phần:** Một dịch vụ phụ bị chậm; trình bày phần đã xác minh và ghi rõ phần còn thiếu.
-- **Không thể phục vụ:** Deadline/quota/giới hạn vòng lặp đã hết hoặc dịch vụ cốt lõi không sẵn sàng; trả thông điệp ngắn gọn cùng hướng xử lý tiếp.
-- **Không rõ kết quả giao dịch:** Đối với thao tác ghi, tra cứu tình trạng giao dịch qua idempotency key; tuyệt đối không khẳng định đã thất bại hay thành công khi chưa xác minh.
+- **Success:** Tool data is valid, fresh enough, and the user is authorized to access it.
+- **Partial success:** A secondary service was slow; present verified parts and clearly note what is missing.
+- **Service unavailable:** Deadline/quota/loop limit was reached or a core service is down; return a concise message with next steps.
+- **Transaction outcome unknown:** For write operations, check transaction status via the idempotency key; never claim failure or success before verifying.
 
-`returnDirect = true` trên tool có thể tránh một lượt gọi mô hình bổ sung trong những trường hợp kết quả tool chính là phản hồi cuối; đó là lựa chọn giảm độ trễ **theo từng tool**, không thay thế cơ chế phân quyền, quota hay giới hạn phụ thuộc.
+`returnDirect = true` on a tool can skip an extra model call when the tool result itself serves as the final answer; it is a **per-tool** latency optimization, not a substitute for authorization, quotas, or dependency limits.
 
-## 8. Giám sát timeout và quota để biết giới hạn có hiệu lực
+## 8. Monitoring Timeouts and Quotas to Verify Limits Work
 
-Theo dõi theo các cấp: request người dùng → lượt model → tool call → outbound API. Spring AI 2.1 phát Micrometer observation cho tool dưới tên `spring.ai.tool`; kết hợp span HTTP client và trace ID của yêu cầu để thấy đoạn nào chậm.
+Observe across every tier: user request → model turn → tool call → outbound API. Spring AI 2.1 emits a Micrometer observation for tools named `spring.ai.tool`; combine HTTP client spans and the request's trace ID to pinpoint which segment is slow.
 
-| Tín hiệu | Cần quan sát | Cách diễn giải |
+| Signal | What to Observe | How to Interpret |
 | --- | --- | --- |
-| Latency | p50/p95/p99 của request, model, tool và upstream | p99 tăng trước khi người dùng bắt đầu timeout |
-| Từ chối | Số lần chạm quota, không nhận slot, mở circuit | Hệ thống đang tự bảo vệ hay đang thiếu công suất |
-| Vòng lặp | Số tool call/turn, số model request/turn, lý do kết thúc | Nhận biết model gọi lặp bất thường |
-| Retry | Attempt/operation, backoff, `429`/`503` | Xem retry có làm nặng sự cố không |
-| Chi phí | Token input/output, mức dùng theo tenant | Phát hiện tăng chi phí dù không tăng request |
-| Phụ thuộc | Connect timeout, request timeout, response bytes, active calls | Phân biệt lỗi mạng, lỗi API, tải lớn |
+| Latency | p50/p95/p99 of request, model, tool, and upstream | p99 rises before users begin hitting timeouts |
+| Rejections | Quota hits, slot denials, circuit opens | Whether the system is self-protecting or under-provisioned |
+| Loops | Tool calls/turn, model requests/turn, finish reasons | Detects abnormal repetitive tool calling by the model |
+| Retries | Attempts/operation, backoff, `429`/`503` | Shows whether retries are amplifying an outage |
+| Cost | Input/output tokens, consumption per tenant | Detects cost spikes even without higher request volume |
+| Dependencies | Connect timeouts, request timeouts, response bytes, active calls | Distinguishes network faults, API errors, and heavy load |
 
-Không gắn `userId`, `orderId` hay nguyên đối số/kết quả nhạy cảm làm metric label; dùng key có cardinality hữu hạn như `tool.name`, `dependency.name`, `error.code` và định danh tenant đã được kiểm soát trong hệ thống kế toán quota nếu cần. Khi cần debug một sự cố cụ thể, tra theo trace ID với log đã che dữ liệu.
+Do not attach `userId`, `orderId`, or raw sensitive arguments/results as metric labels; use bounded-cardinality keys such as `tool.name`, `dependency.name`, `error.code`, and controlled tenant identifiers in a quota accounting system if needed. When debugging a specific incident, search by trace ID using redacted logs.
 
-Một cảnh báo hữu ích: nếu p95 tool latency tăng cùng số slot `inFlight` chạm trần, chính phụ thuộc có thể đang chậm. Nếu p95 model latency tăng và tỷ lệ `429` từ provider cũng tăng, xem lại quota và retry của model trước khi nâng giới hạn tool.
+A useful heuristic: if p95 tool latency rises while `inFlight` slots hit their ceiling, the dependency itself is likely slowing down. If p95 model latency rises alongside `429` rates from the provider, review model quotas and retries before raising tool limits.
 
-## 9. Kiểm thử điều kiện biên
+## 9. Testing Boundary Conditions
 
-Trong kiểm thử, thay API ngoài bằng HTTP mock/server có thể chủ động trì hoãn, trả `429` và cắt kết nối. Không cần gọi API thật hay phụ thuộc vào đáp án không xác định của mô hình để xác nhận các chính sách vận hành.
+In tests, replace external APIs with HTTP mocks/servers capable of injecting delays, returning `429`, and dropping connections. You do not need to hit real APIs or rely on non-deterministic model outputs to verify operational policies.
 
-| Tình huống | Thiết lập | Điều kiện PASS |
+| Scenario | Setup | Pass Criteria |
 | --- | --- | --- |
-| API treo | Giữ kết nối quá request timeout | Tool dừng, slot được giải phóng, không tích tụ thread |
-| Connect timeout | Host không phản hồi bắt tay kết nối | Lỗi xảy ra trong giới hạn connect timeout |
-| Quota theo tenant | N request đồng thời vượt ngưỡng | Quyết định cấp/từ chối là nguyên tử, không cấp quá quota |
-| Bulkhead đầy | Chiếm hết 8 slot trong ví dụ | Request mới bị từ chối nhanh, không treo đợi vô hạn |
-| `429` và `Retry-After` | API ngoài giới hạn tốc độ | Dừng hoặc chờ trong deadline, không “retry storm” |
-| Tool call vượt giới hạn | Mô hình yêu cầu quá `max-total-tool-calls` | Loop kết thúc hoặc nhận lỗi theo cấu hình; không chạy thêm tool |
-| Hai tool call cùng phản hồi | Một thành công, một vượt trần | Đánh dấu rõ kết quả đã thực hiện và lý do dừng |
-| Thao tác ghi timeout sau khi server commit | Cắt kết nối sau commit | Retry có idempotency, không tạo bản ghi thứ hai |
-| Client ngắt kết nối giữa chừng | Hủy request ở UI | Không có tác vụ vô hạn; hủy/thu hồi tài nguyên theo transport |
-| Model không còn thời gian | Deadline còn ít hơn thời gian tối thiểu cho bước sau | Dừng có kiểm soát, không bắt đầu một vòng mới |
+| Hanging API | Hold connection past request timeout | Tool stops, slot is released, no thread buildup |
+| Connect timeout | Host does not respond to handshake | Fails within the connect timeout bound |
+| Per-tenant quota | N concurrent requests exceed threshold | Grant/deny decision is atomic, never exceeds quota |
+| Full bulkhead | Occupy all 8 slots in the example | New requests fail fast, never hang indefinitely |
+| `429` and `Retry-After` | External API rate-limits calls | Stops or waits within deadline, no "retry storm" |
+| Tool calls exceed limit | Model requests more than `max-total-tool-calls` | Loop stops or errors per config; no extra tools run |
+| Two tool calls in one response | One succeeds, one exceeds cap | Clearly marks executed result and stop reason |
+| Write times out after server commit | Drop connection after commit | Idempotent retry creates no duplicate record |
+| Client disconnects mid-flight | Cancel request in UI | No runaway tasks; work cancelled/resources freed per transport |
+| Model out of time | Remaining deadline less than minimum for next step | Controlled stop without starting a new round |
 
-Đo **thời gian thực tế**, số lần outbound HTTP, số lần callback chạy, số slot đang chiếm và phản hồi ứng dụng. Với `ToolCallingAdvisor`, kiểm tra cả finish reason cho `ToolCallLimitExceededException`; đừng chỉ assert có hoặc không có text.
+Measure **actual elapsed time**, outbound HTTP call counts, callback invocation counts, occupied slots, and application responses. With `ToolCallingAdvisor`, also assert the finish reason for `ToolCallLimitExceededException`; do not merely assert the presence or absence of text.
 
-## 10. Áp dụng vào triển khai vận hành
+## 10. Operational Rollout Practice
 
-Đối với một trợ lý tra đơn hàng, cấu hình ban đầu có thể là:
+For an order-lookup assistant, an initial baseline configuration could be:
 
-1. Nhận yêu cầu, xác thực người dùng, cấp quota theo tenant và deadline tổng.
-2. Chỉ đưa vào request các tool có quyền truy cập; với tool đọc, đặt timeout ở outbound client và chặn đồng thời bằng bulkhead.
-3. Giới hạn số tool call/turn thấp hơn mặc định Spring AI 2.1; đặt riêng giới hạn với tool có chi phí lớn.
-4. Để retry cho **một lớp sở hữu cụ thể**, chỉ với lỗi có thể phục hồi, không vượt deadline; các lệnh ghi có idempotency key.
-5. Khi quota, timeout hoặc circuit breaker kích hoạt, trả lỗi đã chuẩn hóa; ngừng vòng suy luận và bảo toàn thông tin giao dịch đã xảy ra.
-6. Theo dõi p95/p99, số lỗi, số lượt thực thi, token và số lần bị giới hạn; điều chỉnh theo số liệu thực tế.
+1. Receive request, authenticate user, allocate per-tenant quota and overall deadline.
+2. Include only authorized tools in the request; for read tools, enforce outbound client timeouts and bound concurrency with a bulkhead.
+3. Cap tool calls/turn below Spring AI 2.1's defaults; set tighter per-tool caps for expensive tools.
+4. Assign retry ownership to **one specific layer**, only for recoverable errors, never exceeding the deadline; give write commands idempotency keys.
+5. When quotas, timeouts, or circuit breakers trip, return standardized errors; halt the reasoning loop and preserve status of any transactions already initiated.
+6. Monitor p95/p99, error counts, execution counts, tokens, and throttling counts; tune using real measurements.
 
-Điều cần ghi nhớ: **timeout** giới hạn thời gian chờ, **quota** giới hạn công suất/chi phí, còn **tool-call limit** giới hạn số bước suy luận có thể thực thi. Một ứng dụng Spring AI tool calling an toàn cần kết hợp cả ba với **deadline xuyên suốt, quyền nghiệp vụ và hành vi khi thất bại**, thay vì trông chờ mô hình tự dừng hoặc một property đơn lẻ kiểm soát mọi phụ thuộc.
+Key takeaway: **timeouts** bound waiting time, **quotas** bound capacity/cost, and **tool-call limits** bound reasoning steps that can execute. A safe Spring AI tool calling application combines all three with **end-to-end deadlines, domain authorization, and failure-mode behavior**, rather than expecting the model to stop on its own or a single property to govern every dependency.
 
-### Tài liệu đối chiếu
+### References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, `ToolCallingManager`, giới hạn tool call, exception processor và `ToolContext`.
-- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): vòng thực thi, manager tùy chỉnh và hành vi dừng.
-- [Spring AI 2.1.0 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): timeout và max retries của OpenAI SDK.
-- [Spring AI 2.1.0 — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html): timeout và max retries của Anthropic SDK.
-- [Spring AI 2.1.0 — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): `request-timeout`, modern `call-timeout` và connect timeout của transport.
-- [Spring AI — Retry (tham khảo đối chiếu theo tích hợp)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/resilience/retry.html): phân biệt các model dùng Spring AI retry với các SDK tự retry; chú ý trang SNAPSHOT có thể thay đổi so với bản 2.1.0 được triển khai.
-- [Java 17 — HttpRequest.timeout](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html#timeout(java.time.Duration)): timeout của một HTTP request.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor`, `ToolCallingManager`, tool call limits, exception processor, and `ToolContext`.
+- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): execution loop, custom manager, and termination behavior.
+- [Spring AI 2.1.0 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): OpenAI SDK timeouts and max retries.
+- [Spring AI 2.1.0 — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html): Anthropic SDK timeouts and max retries.
+- [Spring AI 2.1.0 — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): `request-timeout`, modern `call-timeout`, and transport connect timeout.
+- [Spring AI — Retry (reference by integration)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/resilience/retry.html): distinguishes models using Spring AI retry vs. self-retrying SDKs; note that the SNAPSHOT page may differ from the deployed 2.1.0 release.
+- [Java 17 — HttpRequest.timeout](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html#timeout(java.time.Duration)): timeout for a single HTTP request.

@@ -1,44 +1,44 @@
-# Truy vấn theo vị trí và kiểm chứng từ khóa không gian được hỗ trợ
+# Location Queries and Verifying Supported Spatial Keywords
 
-Ứng dụng dùng Neo4j thường cần tìm địa điểm gần một tọa độ, chẳng hạn cửa hàng quanh khách hàng, trạm xe gần điểm đón hoặc chi nhánh nằm trong một khu vực. Spring Data Neo4j (SDN) hỗ trợ một số **derived finder keywords** dành riêng cho dữ liệu không gian. Thay vì tự viết Cypher cho mọi truy vấn khoảng cách và vùng giới hạn, bạn có thể đặt tên phương thức repository theo các từ khóa mà SDN thực sự nhận diện.
+Applications using Neo4j often need to find places near a coordinate, such as stores around a customer, transit stops near a pickup point, or branches within a region. Spring Data Neo4j (SDN) supports several **derived finder keywords** specifically for spatial data. Instead of writing Cypher for every distance or bounding-region query, you can name repository methods using the keywords that SDN actually recognizes.
 
-Điều quan trọng là phân biệt cú pháp của SDN với hàm không gian trong Cypher. Trong derived query, hai từ khóa được tài liệu SDN hiện hành liệt kê là **Near** và **Within**. Chúng yêu cầu kiểu tham số và kiểu thuộc tính không gian phù hợp. Khi cần logic ngoài phạm vi này, hãy dùng **@Query** và các hàm Cypher như **point.distance()** hoặc **point.withinBBox()**.
+It is important to distinguish SDN's syntax from spatial functions in Cypher. In derived queries, the two keywords listed by current SDN documentation are **Near** and **Within**. They require matching parameter types and spatial property types. When you need logic beyond this scope, use **@Query** with Cypher functions such as **point.distance()** or **point.withinBBox()**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lưu tọa độ vào property kiểu POINT và chọn hệ tọa độ phù hợp.
-- Khai báo derived finder với **Near** để tìm địa điểm quanh một điểm.
-- Dùng **Distance** hoặc **Range<Distance>** để giới hạn khoảng cách.
-- Dùng **Within** với **Circle**, **Box** hoặc **BoundingBox** để tìm điểm trong một vùng.
-- Phân biệt kiểu **Point** dùng cho derived finder với các kiểu không gian khác SDN hỗ trợ chuyển đổi.
-- Kiểm chứng truy vấn và chọn **@Query** khi yêu cầu vượt quá các từ khóa không gian được hỗ trợ.
+- Store coordinates in a POINT property and choose an appropriate coordinate reference system.
+- Declare derived finders with **Near** to find places around a point.
+- Use **Distance** or **Range<Distance>** to restrict distances.
+- Use **Within** with **Circle**, **Box**, or **BoundingBox** to find points inside a region.
+- Distinguish the **Point** type required by derived finders from other spatial types that SDN can convert.
+- Verify queries and choose **@Query** when requirements exceed supported spatial keywords.
 
-## 1. Biểu diễn vị trí bằng POINT
+## 1. Representing locations with POINT
 
-Neo4j lưu tọa độ dưới dạng giá trị không gian **POINT**. Một điểm có hai hoặc ba tọa độ và luôn gắn với hệ quy chiếu tọa độ (CRS). Hệ quy chiếu xác định ý nghĩa của các con số và cách Neo4j tính khoảng cách.
+Neo4j stores coordinates as spatial **POINT** values. A point has two or three coordinates and is always bound to a Coordinate Reference System (CRS). The reference system defines what the numbers mean and how Neo4j computes distances.
 
-Với vị trí địa lý trên bề mặt Trái Đất, ứng dụng thường dùng **WGS 84 2D**, có SRID **4326**. Hai tọa độ là kinh độ và vĩ độ theo độ thập phân:
+For geographic locations on Earth's surface, applications typically use **WGS 84 2D**, which has SRID **4326**. Its two coordinates are longitude and latitude in decimal degrees:
 
-- **longitude** (kinh độ) tương ứng trục **x**.
-- **latitude** (vĩ độ) tương ứng trục **y**.
-- Khoảng cách giữa hai điểm WGS 84 được tính theo đường địa cầu và trả về **mét**.
+- **longitude** corresponds to the **x** axis.
+- **latitude** corresponds to the **y** axis.
+- Distance between two WGS 84 points is calculated along the ellipsoid/geodesic and returned in **meters**.
 
-Một số CRS được Neo4j hỗ trợ:
+Some CRS options supported by Neo4j:
 
-| CRS | SRID | Số chiều | Trường hợp sử dụng |
+| CRS | SRID | Dimensions | Use case |
 |---|---:|---:|---|
-| WGS 84 | 4326 | 2D | Vị trí địa lý bằng kinh độ, vĩ độ |
-| WGS 84 3D | 4979 | 3D | Vị trí địa lý có thêm độ cao |
-| Cartesian | 7203 | 2D | Tọa độ trên mặt phẳng với đơn vị do ứng dụng quy ước |
-| Cartesian 3D | 9157 | 3D | Không gian Descartes ba chiều |
+| WGS 84 | 4326 | 2D | Geographic location via longitude and latitude |
+| WGS 84 3D | 4979 | 3D | Geographic location with elevation/height |
+| Cartesian | 7203 | 2D | Planar coordinates in application-defined units |
+| Cartesian 3D | 9157 | 3D | Three-dimensional Cartesian space |
 
-Không thể so sánh hoặc tính khoảng cách giữa hai điểm khác CRS hoặc khác số chiều. Ví dụ, một điểm WGS 84 2D không tương thích với điểm Cartesian 2D, dù cả hai đều có hai con số. Khi dùng dữ liệu địa lý, hãy thống nhất WGS 84 2D và thứ tự kinh độ trước, vĩ độ sau.
+You cannot compare or calculate distance between two points with different CRSs or dimensions. For example, a WGS 84 2D point is incompatible with a Cartesian 2D point, even though both have two numbers. When working with geographic data, standardize on WGS 84 2D and the order longitude first, latitude second.
 
-SDN hỗ trợ chuyển đổi một số kiểu không gian như Spring Data **Point**, **GeographicPoint2d**, **GeographicPoint3d**, **CartesianPoint2d** và **CartesianPoint3d**. Spring Data **Point** được hỗ trợ với điều kiện điểm trong database là WGS 84 2D/SRID 4326. Tuy nhiên, tài liệu derived finder quy định cụ thể: nếu muốn sử dụng **Near** và **Within** trong tên phương thức repository, property vị trí cần dùng kiểu native của Neo4j Java Driver là **org.neo4j.driver.types.Point**.
+SDN supports converting several spatial types such as Spring Data **Point**, **GeographicPoint2d**, **GeographicPoint3d**, **CartesianPoint2d**, and **CartesianPoint3d**. Spring Data **Point** is supported provided points in the database are WGS 84 2D / SRID 4326. However, the derived finder documentation specifically notes: to use **Near** and **Within** in repository method names, the location property must use the native Neo4j Java Driver type **org.neo4j.driver.types.Point**.
 
-## 2. Khai báo entity có tọa độ
+## 2. Declaring an entity with coordinates
 
-Giả sử ứng dụng quản lý cửa hàng. Mỗi cửa hàng có tên, mã nghiệp vụ và vị trí:
+Suppose an application manages stores. Each store has a name, business code, and location:
 
 ~~~java
 package com.acme.graph.domain;
@@ -61,11 +61,11 @@ public class Venue {
 
     private Point location;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Property **location** được ánh xạ thành **POINT** trong Neo4j. Với kiểu native của Driver, ứng dụng có thể tạo giá trị WGS 84 2D bằng **Values.point(srid, x, y)**:
+The **location** property is mapped to **POINT** in Neo4j. With the native Driver type, the application can construct a WGS 84 2D value using **Values.point(srid, x, y)**:
 
 ~~~java
 import org.neo4j.driver.Values;
@@ -77,36 +77,36 @@ double latitude = 10.7769;
 Point location = Values.point(4326, longitude, latitude);
 ~~~
 
-Trong ví dụ, **x** là kinh độ và **y** là vĩ độ. Không đảo hai giá trị khi tạo điểm. Khi lưu entity qua repository, SDN và Neo4j Java Driver sẽ chuyển giá trị **Point** thành property không gian.
+In the example, **x** is longitude and **y** is latitude. Do not swap the two values when creating the point. When saving the entity through the repository, SDN and the Neo4j Java Driver convert the **Point** value into a spatial property.
 
-## 3. Kiểm chứng các derived finder keywords được hỗ trợ
+## 3. Verifying supported derived finder keywords
 
-Tài liệu tham khảo chính thức của SDN hiện hành liệt kê hai nhóm từ khóa không gian cho derived finder:
+The current official SDN reference documentation lists two spatial keyword groups for derived finders:
 
-| Keyword | Ý nghĩa | Kiểu tham số được hỗ trợ |
+| Keyword | Meaning | Supported parameter types |
 |---|---|---|
-| **Near** | Tìm các entity có điểm ở gần một điểm tham chiếu | Native Neo4j Driver **Point**; có thể thêm **Distance** hoặc **Range<Distance>** |
-| **Within** | Tìm các entity có điểm nằm trong một hình hoặc vùng giới hạn | **Circle**, **Box** hoặc **BoundingBox** |
+| **Near** | Finds entities whose point is near a reference point | Native Neo4j Driver **Point**; optionally **Distance** or **Range<Distance>** |
+| **Within** | Finds entities whose point lies inside a shape or bounding region | **Circle**, **Box**, or **BoundingBox** |
 
-Phần tên property trong phương thức phải khớp với property không gian của entity. Với property **location**, các phương thức cụ thể sẽ bắt đầu bằng **findByLocation**.
+The property portion of the method name must match the spatial property on the entity. For the **location** property, methods start with **findByLocation**.
 
-### 3.1. Near: tìm địa điểm gần một điểm
+### 3.1. Near: finding places near a point
 
-Phương thức đơn giản nhất:
+The simplest method:
 
 ~~~java
 List<Venue> findByLocationNear(Point point);
 ~~~
 
-Phương thức này tìm các **Venue** quanh điểm truyền vào và trả kết quả theo khoảng cách tăng dần đến điểm đó. Các địa điểm gần hơn được xếp trước.
+This method finds **Venue** entities around the passed point and returns them ordered by ascending distance to that point. Closer venues appear first.
 
-Có thể giới hạn kết quả bằng một khoảng cách tối đa:
+You can cap results with a maximum distance:
 
 ~~~java
 List<Venue> findByLocationNear(Point point, Distance maxDistance);
 ~~~
 
-Hoặc chỉ định một khoảng cách dạng khoảng:
+Or specify a distance range:
 
 ~~~java
 List<Venue> findByLocationNear(
@@ -120,11 +120,11 @@ List<Venue> findByLocationNear(
 );
 ~~~
 
-**Distance** biểu diễn khoảng cách có đơn vị đo. **Range<Distance>** cho phép mô tả một khoảng cách tối thiểu và tối đa theo API của Spring Data Commons. Với tọa độ WGS 84, hãy chú ý quy đổi đơn vị của **Distance** sang đúng ý nghĩa khoảng cách địa lý mà ứng dụng mong muốn.
+**Distance** represents a distance with a unit of measurement. **Range<Distance>** lets you express a minimum and maximum distance per the Spring Data Commons API. With WGS 84 coordinates, make sure the **Distance** unit converts accurately to the geographic distance your application intends.
 
-### 3.2. Within: tìm địa điểm trong một vùng
+### 3.2. Within: finding places inside a region
 
-**Within** dùng hình học làm tham số:
+**Within** takes a geometric shape as its parameter:
 
 ~~~java
 List<Venue> findByLocationWithin(Circle circle);
@@ -134,15 +134,15 @@ List<Venue> findByLocationWithin(Box box);
 List<Venue> findByLocationWithin(BoundingBox boundingBox);
 ~~~
 
-- **Circle** mô tả vùng tròn bằng tâm và bán kính.
-- **Box** mô tả vùng hình chữ nhật.
-- **BoundingBox** là lớp tiện ích của SDN biểu diễn hình chữ nhật bằng điểm góc dưới trái và góc trên phải.
+- **Circle** describes a circular area via center and radius.
+- **Box** describes a rectangular area.
+- **BoundingBox** is an SDN utility class representing a rectangle via lower-left and upper-right corner points.
 
-Tài liệu SDN cũng cho phép sử dụng **Polygon** bằng cách chuyển nó thành **BoundingBox** qua **BoundingBox.of(polygon)**. Cần hiểu giới hạn của cách này: **BoundingBox** là hình chữ nhật bao quanh polygon, không phải phép kiểm tra điểm nằm chính xác bên trong đường biên đa giác. Nếu yêu cầu nghiệp vụ cần kiểm tra chính xác trong polygon, hãy dùng một giải pháp không gian phù hợp riêng, chẳng hạn Cypher tùy chỉnh kết hợp thư viện không gian được ứng dụng hỗ trợ.
+SDN documentation also allows using a **Polygon** by converting it into a **BoundingBox** via **BoundingBox.of(polygon)**. Understand the limitation of this approach: **BoundingBox** is the enclosing rectangle around the polygon, not an exact point-in-polygon boundary check. If business logic requires exact polygon containment, use an appropriate dedicated spatial solution, such as custom Cypher combined with a spatial library supported by your application.
 
-## 4. Khai báo repository hoàn chỉnh
+## 4. Complete repository declaration
 
-Ví dụ repository dùng cả hai nhóm keyword:
+Example repository using both keyword groups:
 
 ~~~java
 package com.acme.graph.repository;
@@ -162,39 +162,39 @@ import com.acme.graph.domain.Venue;
 public interface VenueRepository
         extends Neo4jRepository<Venue, Long> {
 
-    // Sắp xếp theo khoảng cách tăng dần tới điểm tham chiếu.
+    // Sort by ascending distance to the reference point.
     List<Venue> findByLocationNear(Point point);
 
-    // Chỉ lấy các địa điểm nằm trong khoảng cách tối đa.
+    // Retrieve only venues within the maximum distance.
     List<Venue> findByLocationNear(
         Point point,
         Distance maxDistance
     );
 
-    // Lọc theo một khoảng cách.
+    // Filter by a distance range.
     List<Venue> findByLocationNear(
         Point point,
         Range<Distance> between
     );
 
-    // Lấy địa điểm nằm trong vùng tròn.
+    // Retrieve venues inside a circular region.
     List<Venue> findByLocationWithin(Circle circle);
 
-    // Lấy địa điểm nằm trong vùng chữ nhật.
+    // Retrieve venues inside a rectangular region.
     List<Venue> findByLocationWithin(Box box);
 
-    // Dùng BoundingBox được tạo sẵn.
+    // Use a prebuilt BoundingBox.
     List<Venue> findByLocationWithin(BoundingBox boundingBox);
 }
 ~~~
 
-Tên property trong method phải khớp với property của entity. Nếu trường tọa độ được đặt tên **position**, method phải dùng **findByPositionNear(...)** hoặc **findByPositionWithin(...)**, không dùng **findByLocationNear(...)**.
+The property name in the method must match the entity's property. If the coordinate field is named **position**, methods must use **findByPositionNear(...)** or **findByPositionWithin(...)**, not **findByLocationNear(...)**.
 
-Không cần viết **@Query** cho các mẫu trên. SDN phân tích tên phương thức, kiểu tham số và metadata entity để tạo truy vấn không gian tương ứng. Nếu parser không nhận diện được tên property hoặc kiểu tham số không đúng, repository có thể lỗi ngay khi Spring khởi tạo hoặc khi thực thi truy vấn.
+You do not need to write **@Query** for the patterns above. SDN analyzes the method name, parameter types, and entity metadata to generate the corresponding spatial query. If the parser cannot resolve the property name or a parameter type is wrong, the repository may fail during Spring startup or at query execution time.
 
-## 5. Sử dụng repository trong service
+## 5. Using the repository in a service
 
-Ví dụ tìm các cửa hàng gần vị trí hiện tại của khách hàng:
+Example finding stores near a customer's current location:
 
 ~~~java
 package com.acme.graph.service;
@@ -227,15 +227,15 @@ public class VenueSearchService {
 }
 ~~~
 
-Nếu chỉ muốn tìm cửa hàng trong bán kính 3 km, truyền **Distance** tối đa phù hợp vào overload **findByLocationNear**. Với dữ liệu WGS 84, Cypher tính khoảng cách địa lý bằng mét; vì vậy cần bảo đảm đơn vị của tham số khoảng cách được cấu hình đúng, tránh nhầm 3 km thành 3 m.
+If you only want stores within a 3 km radius, pass an appropriate maximum **Distance** to the **findByLocationNear** overload. For WGS 84 data, Cypher computes geographic distance in meters; make sure the distance parameter's unit is configured properly to avoid mistaking 3 km for 3 m.
 
-Khi tìm trong một vùng, service có thể nhận một **Circle**, **Box** hoặc **BoundingBox** đã được tạo từ tọa độ đầu vào rồi truyền cho phương thức **Within**. Việc tạo hình học nên được đặt ở tầng ứng dụng để kiểm tra tọa độ, bán kính và thứ tự các góc trước khi truy vấn.
+When searching inside a region, the service can construct a **Circle**, **Box**, or **BoundingBox** from input coordinates and pass it to the **Within** method. Shape construction belongs in the application layer so coordinates, radii, and corner ordering are validated before querying.
 
-## 6. Khi nào cần dùng @Query và Cypher?
+## 6. When should you use @Query and Cypher?
 
-Derived finder đáp ứng các truy vấn lân cận và vùng giới hạn cơ bản. Khi cần kết hợp nhiều điều kiện phức tạp, trả về projection riêng, tính toán khoảng cách trong kết quả hoặc điều khiển Cypher chi tiết, có thể dùng **@Query**.
+Derived finders handle basic proximity and bounding-region queries. When you need to combine complex conditions, return custom projections, compute distances in the result, or control Cypher in detail, use **@Query**.
 
-### Tìm trong bán kính bằng point.distance()
+### Searching within a radius using point.distance()
 
 ~~~java
 import java.util.List;
@@ -256,9 +256,9 @@ List<Venue> findNearbyWithCypher(
 );
 ~~~
 
-**point.distance(a, b)** tính khoảng cách giữa hai điểm cùng CRS. Với WGS 84, kết quả là mét; với Cartesian, kết quả dùng cùng đơn vị với tọa độ. Hai điểm khác CRS hoặc khác số chiều không cho ra khoảng cách hợp lệ. Trong truy vấn trên, **origin** phải cùng CRS với **v.location**.
+**point.distance(a, b)** calculates the distance between two points sharing the same CRS. For WGS 84, the result is in meters; for Cartesian, the result uses the same units as the coordinates. Two points with different CRSs or dimensions do not produce a valid distance. In the query above, **origin** must share the same CRS as **v.location**.
 
-### Tìm trong hình chữ nhật bằng point.withinBBox()
+### Searching inside a rectangle using point.withinBBox()
 
 ~~~java
 @Query("""
@@ -276,13 +276,13 @@ List<Venue> findInsideBoundingBox(
 );
 ~~~
 
-**point.withinBBox(point, lowerLeft, upperRight)** trả về **true** khi điểm nằm trong bounding box. Với tọa độ địa lý, **lowerLeft** thường là góc tây nam và **upperRight** là góc đông bắc. Ba điểm phải cùng CRS. Nếu có giá trị **null** hoặc CRS không tương thích, hàm có thể trả về **null**, khiến điều kiện **WHERE** không chọn bản ghi đó.
+**point.withinBBox(point, lowerLeft, upperRight)** returns **true** when the point falls within the bounding box. For geographic coordinates, **lowerLeft** is typically the southwest corner and **upperRight** is the northeast corner. All three points must share the same CRS. If any value is **null** or CRSs are incompatible, the function can return **null**, causing the **WHERE** clause to filter out the record.
 
-Hai ví dụ này dùng **RETURN v** để SDN ánh xạ node **Venue** về entity. Nếu trả về các giá trị tính toán như khoảng cách, hãy dùng projection hoặc kiểu kết quả phù hợp với các alias trong **RETURN**.
+Both examples use **RETURN v** so SDN maps **Venue** nodes back to entities. If returning computed values such as distance, use a projection or result type matching the aliases in **RETURN**.
 
-## 7. Tạo point index và kiểm tra hiệu năng
+## 7. Creating a point index and checking performance
 
-Neo4j hỗ trợ point index để tối ưu các truy vấn trên property không gian. Với entity **Venue** và property **location**, có thể tạo index:
+Neo4j supports point indexes to optimize queries on spatial properties. For the **Venue** entity and **location** property, you can create an index:
 
 ~~~cypher
 CREATE POINT INDEX venue_location_point IF NOT EXISTS
@@ -290,7 +290,7 @@ FOR (v:Venue)
 ON (v.location)
 ~~~
 
-Point index được tối ưu cho điều kiện khoảng cách và truy vấn bounding box. Tuy nhiên, việc có index không tự bảo đảm mọi câu truy vấn đều sử dụng nó. Hãy kiểm tra kế hoạch bằng **EXPLAIN** và số liệu thực thi bằng **PROFILE** trên dữ liệu gần với quy mô thực tế:
+Point indexes are optimized for distance conditions and bounding box queries. However, having an index does not automatically guarantee every query will use it. Inspect the execution plan with **EXPLAIN** and runtime metrics with **PROFILE** on data close to production scale:
 
 ~~~cypher
 PROFILE
@@ -302,37 +302,37 @@ WHERE point.distance(
 RETURN v
 ~~~
 
-Khi đọc kế hoạch, kiểm tra operator truy cập index, số hàng được đọc và số hàng còn lại sau bộ lọc. Nếu truy vấn bắt đầu bằng một điều kiện khác có độ chọn lọc cao, kế hoạch tối ưu có thể chọn cách truy cập khác. Hãy đo trên dữ liệu thực thay vì mặc định rằng point index luôn là lựa chọn nhanh nhất.
+When reading the plan, inspect the index access operator, rows read, and rows remaining after filtering. If the query starts with another highly selective condition, the query planner may pick a different access path. Measure on realistic data instead of assuming a point index is always the fastest choice.
 
-## 8. Những giới hạn và lỗi thường gặp
+## 8. Limitations and common mistakes
 
-**Dùng nhầm Point class.** SDN có hỗ trợ chuyển đổi Spring Data **Point**, nhưng tài liệu derived spatial finder yêu cầu property dùng native **org.neo4j.driver.types.Point**. Hãy kiểm tra import, nhất là khi IDE gợi ý hai lớp cùng tên.
+**Using the wrong Point class.** SDN supports converting Spring Data **Point**, but derived spatial finder documentation requires the property to use the native **org.neo4j.driver.types.Point**. Check imports, especially when the IDE suggests two classes with the same name.
 
-**Đặt sai thứ tự tọa độ.** Với WGS 84 2D, **Values.point(4326, x, y)** nhận **x** là longitude và **y** là latitude. Nếu truyền latitude trước longitude, kết quả có thể nằm sai vị trí dù cú pháp vẫn hợp lệ.
+**Swapping coordinate order.** For WGS 84 2D, **Values.point(4326, x, y)** takes **x** as longitude and **y** as latitude. Passing latitude before longitude places points in the wrong location even though the syntax remains valid.
 
-**Trộn CRS hoặc số chiều.** Điểm lưu trong database và điểm truy vấn phải cùng CRS và số chiều. Không so sánh trực tiếp WGS 84 2D với Cartesian 2D hoặc WGS 84 3D.
+**Mixing CRSs or dimensions.** Stored points in the database and query points must share the same CRS and dimensions. Do not compare WGS 84 2D directly against Cartesian 2D or WGS 84 3D.
 
-**Nhầm đơn vị khoảng cách.** **point.distance()** với WGS 84 trả về mét. Nếu giao diện nhận km, hãy đổi km sang mét trước khi truyền vào Cypher hoặc dùng **Distance** với đơn vị đo phù hợp.
+**Confusing distance units.** **point.distance()** with WGS 84 returns meters. If the UI accepts kilometers, convert kilometers to meters before passing into Cypher or use **Distance** with the proper unit.
 
-**Hiểu sai Polygon thành phép kiểm tra đa giác chính xác.** **BoundingBox.of(polygon)** chỉ chuyển polygon thành hình chữ nhật bao quanh. Các điểm nằm trong hình chữ nhật nhưng ngoài đường biên polygon vẫn có thể được trả về.
+**Misinterpreting Polygon as an exact polygon check.** **BoundingBox.of(polygon)** only converts the polygon into an enclosing rectangle. Points inside the rectangle but outside the polygon's boundary can still be returned.
 
-**Dùng tên keyword không có trong tài liệu SDN.** Với derived finder không gian, kiểm chứng **Near** và **Within** cùng kiểu tham số tương ứng. Các tên như **findWithinDistance(...)** trong API spatial cũ không phải là derived finder keyword hiện hành của **Neo4jRepository**.
+**Using keyword names not documented by SDN.** For derived spatial finders, verify **Near** and **Within** along with their parameter types. Names like **findWithinDistance(...)** from legacy spatial APIs are not current **Neo4jRepository** derived finder keywords.
 
-**Bỏ qua dữ liệu tọa độ rỗng hoặc sai.** Điểm **null**, thiếu CRS phù hợp hoặc tọa độ không hợp lệ có thể khiến truy vấn không trả về kết quả mong đợi. Hãy xác thực đầu vào trước khi gọi repository.
+**Ignoring empty or invalid coordinate data.** **null** points, missing CRSs, or invalid coordinates can prevent queries from returning expected results. Validate inputs before calling the repository.
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-1. Hai derived finder keywords không gian được SDN hiện hành hỗ trợ là gì?
-2. Vì sao derived finder cần dùng **org.neo4j.driver.types.Point** cho property vị trí?
-3. **findByLocationNear(Point point)** khác **findByLocationNear(Point point, Distance maxDistance)** ở điểm nào?
-4. **Within** chấp nhận những kiểu tham số nào?
-5. Vì sao **BoundingBox.of(polygon)** không tương đương kiểm tra một điểm nằm chính xác bên trong polygon?
-6. **point.distance()** trả về đơn vị gì khi hai điểm dùng WGS 84?
-7. Point index giúp ích cho loại truy vấn nào và cần kiểm tra việc sử dụng index ra sao?
+1. What are the two spatial derived finder keywords supported by current SDN?
+2. Why do derived finders require **org.neo4j.driver.types.Point** for the location property?
+3. How does **findByLocationNear(Point point)** differ from **findByLocationNear(Point point, Distance maxDistance)**?
+4. What parameter types does **Within** accept?
+5. Why is **BoundingBox.of(polygon)** not equivalent to checking whether a point lies strictly inside a polygon?
+6. What unit does **point.distance()** return when both points use WGS 84?
+7. Which types of queries benefit from a point index, and how should you verify index usage?
 
-**Bài tập thực hành:** Xây dựng **Venue** có property **location** kiểu native Neo4j Driver **Point** và **VenueRepository** kế thừa **Neo4jRepository<Venue, Long>**. Viết hai phương thức derived finder: một phương thức tìm địa điểm gần điểm tham chiếu và một phương thức tìm địa điểm trong **Circle**. Tạo một điểm WGS 84 bằng **Values.point(4326, longitude, latitude)**, gọi repository và so sánh kết quả khi có hoặc không có **Distance** tối đa. Sau đó viết một truy vấn **@Query** dùng **point.distance()** để lọc theo bán kính và kiểm tra kế hoạch bằng **PROFILE**.
+**Hands-on exercise:** Create **Venue** with a **location** property of native Neo4j Driver **Point** type and **VenueRepository** extending **Neo4jRepository<Venue, Long>**. Write two derived finder methods: one finding venues near a reference point and one finding venues inside a **Circle**. Construct a WGS 84 point using **Values.point(4326, longitude, latitude)**, invoke the repository, and compare results with and without a maximum **Distance**. Then write a **@Query** method using **point.distance()** to filter by radius and inspect the plan with **PROFILE**.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Spatial types and derived finder keywords](https://docs.spring.io/spring-data/neo4j/reference/appendix/spatial-types.html)
 - [Spring Data Neo4j API — BoundingBox](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/query/BoundingBox.html)

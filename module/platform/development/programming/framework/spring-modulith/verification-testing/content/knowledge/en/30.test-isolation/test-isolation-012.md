@@ -1,43 +1,43 @@
-# Thiết kế test có thể chạy lại nhiều lần trong Spring Modulith
+# Designing Repeatable Tests in Spring Modulith
 
-## 1. Tiêu chuẩn kiểm chứng: cùng test, nhiều lượt, cùng kết luận
+## 1. Verification Standard: Same Test, Multiple Runs, Same Conclusion
 
-Một bài test `PaymentCapturedScenarioTests` chạy một lần PASS nhưng lần hai FAIL vì trùng `transactionId`, hoặc lần hai PASS ngay vì order đã là `PAID` trước khi publish event. Trong cả hai trường hợp, kết quả đều **không đáng tin**.
+A `PaymentCapturedScenarioTests` test passes on the first run yet FAILS on the second run due to a duplicate `transactionId`, or PASSES immediately on the second run because the order was already `PAID` before publishing the event. In both cases, the result is **untrustworthy**.
 
-Tiêu chuẩn của bài:
+The standard for this lesson:
 
-> Mỗi lượt chạy tự tạo tiền đề, gửi stimulus của chính nó, quan sát đúng hậu điều kiện đã commit, và không để lại trạng thái khiến lượt sau thay đổi kết luận.
+> Every run creates its own preconditions, sends its own stimulus, observes the right committed post-conditions, and leaves behind no state that alters the next run's conclusion.
 
-Không yêu cầu UUID, timestamp hạ tầng hoặc thứ tự scheduling bất đồng bộ giống hệt nhau giữa các lần. Điều cần ổn định là **hợp đồng nghiệp vụ, invariant và cách test xác minh chúng**.
+UUIDs, infrastructure timestamps, or async scheduling order do not need to be identical across runs. What must remain stable are **business contracts, invariants, and how the test verifies them**.
 
-Bài thuộc chương *Test isolation* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của học phần là kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc, kiểm thử `@ApplicationModuleTest` với event, database, tích hợp; sau đó đưa các phép kiểm vào CI quality gate để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the *Test isolation* chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The unit's goal is verifying Spring Modulith architectural boundaries with `ApplicationModules` and dependency rules, testing `@ApplicationModuleTest` with events, databases, and integrations, and placing those checks in a CI quality gate to prevent invalid dependencies and regressions.
 
-Điểm cần phân biệt ngay:
+Distinguish these immediately:
 
-| Hành động | Ý nghĩa | Không được suy ra |
+| Action | Meaning | Do Not Infer |
 | --- | --- | --- |
-| **Lặp JUnit test** | Chạy lại một kịch bản độc lập với fixture riêng | Không có nghĩa phải gửi lại cùng logical event ID |
-| **Rerun test task/build** | Khởi chạy lại cùng test trong JVM/CI run mới | Không có nghĩa external DB/broker đã sạch |
-| **Retry test khi FAIL** | Chạy lại một test lỗi để chẩn đoán hoặc che flaky | Lần sau PASS không chứng minh lần trước đúng |
-| **Replay/redelivery event** | Giao lại **cùng logical event** tới consumer | Không giống tạo event mới cho mỗi lượt test |
+| **Repeating a JUnit test** | Re-running an independent scenario with its own fixture | Does not mean resending the same logical event ID |
+| **Rerunning a test task/build** | Re-launching the same test in a fresh JVM/CI run | Does not mean external DBs/brokers are clean |
+| **Retrying a test on FAIL** | Re-running a failing test to diagnose or mask flakiness | A passing retry does not prove the earlier run was right |
+| **Event replay / redelivery** | Redelivering **the same logical event** to a consumer | Not the same as creating a fresh event per test repetition |
 
-Với repeated tests, hãy luôn đặt câu hỏi: **nếu event của lượt hiện tại không được xử lý, test có thể vẫn xanh nhờ dữ liệu lượt trước không?** Nếu có, oracle của test chưa đủ mạnh.
+With repeated tests, always ask: **if the current run's event were not processed, could the test still pass on data from the previous run?** If yes, the test oracle is not strong enough.
 
-## 2. Năm điều kiện cho mỗi lượt chạy
+## 2. Five Conditions for Every Run
 
-| Mốc | Điều kiện cần có | Cách chứng minh |
+| Milestone | Required Condition | How to Prove |
 | --- | --- | --- |
-| **Baseline mới** | Aggregate thuộc lượt hiện tại, state xuất phát đúng | `orderId` mới, `AWAITING_PAYMENT`, `processedEventId == null` |
-| **Stimulus riêng** | Event và transaction key không va chạm với lượt khác | Ghi `eventId`, `transactionId` của lượt này |
-| **Outcome đúng** | Consumer xử lý đúng logical event | Query theo `orderId`, match `eventId`, transaction và amount |
-| **Completion đủ mạnh** | Những side effect phải dọn không còn đang ghi | Commit visible, completion/ack/registry target tương ứng |
-| **Release an toàn** | Lượt tiếp không bị data/resource của lượt này ảnh hưởng | Cleanup theo owner hoặc môi trường/schema riêng |
+| **Fresh baseline** | Aggregate belongs to the current run, starting state is valid | Fresh `orderId`, `AWAITING_PAYMENT`, `processedEventId == null` |
+| **Distinct stimulus** | Event and transaction key do not collide with other runs | Record `eventId`, `transactionId` of this run |
+| **Right outcome** | Consumer processed the exact logical event | Query by `orderId`, matching `eventId`, transaction, and amount |
+| **Strong completion** | Side effects slated for cleanup are no longer writing | Visible commit, corresponding completion/ack/registry target |
+| **Safe release** | Next run is unaffected by this run's data/resources | Owner-scoped cleanup or dedicated environment/schema |
 
-Một test chỉ có bước outcome thường pass giả. Một test có baseline và outcome nhưng không xử lý completion/release có thể pass trước khi listener, retry worker hoặc broker observer của lượt cũ hoàn tất.
+A test checking only outcomes often passes falsely. A test checking baseline and outcome without handling completion/release can pass before the old run's listener, retry worker, or broker observer finishes.
 
-### 2.1. Không đồng nhất deterministic input với ID cố định
+### 2.1. Do Not Equate Deterministic Inputs with Hardcoded Fixed IDs
 
-Có thể giữ amount, Clock và business rule giống nhau ở mọi lượt. Nhưng **identity** của order, event và transaction độc lập cần khác nhau nếu cùng database/broker.
+You can keep amounts, `Clock`, and business rules identical across every run. However, **identities** of independent orders, events, and transactions must differ when sharing a database/broker.
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -45,11 +45,11 @@ UUID eventId = UUID.randomUUID();
 String transactionId = "CAPTURE-" + eventId;
 ```
 
-UUID có thể khác giữa các lần mà kết luận vẫn xác định: test luôn dùng **chính ID vừa tạo** cho fixture, event và assertion. Không dựa vào việc `orderId == 1` hoặc `eventId` giống giá trị hôm trước.
+UUIDs can differ across runs while conclusions remain deterministic: tests always use **the exact IDs just created** for fixtures, events, and assertions. Never rely on `orderId == 1` or `eventId` matching yesterday's value.
 
-## 3. Anti-pattern: dùng một ID suốt các repetitions
+## 3. Anti-Pattern: Sharing One ID Across Repetitions
 
-Ví dụ cố ý sai:
+Deliberately broken example:
 
 ```java
 import java.util.UUID;
@@ -63,15 +63,15 @@ class BrokenRepeatabilityTests {
     @RepeatedTest(3)
     void createsOrderWithSharedId() {
         repository.save(new Order(ORDER_ID, "AWAITING_PAYMENT"));
-        // Lần sau có thể gặp unique constraint,
-        // ghi đè row hoặc đọc lại trạng thái PAID cũ.
+        // Subsequent runs may hit unique constraints,
+        // overwrite rows, or read stale PAID status.
     }
 }
 ```
 
-`Order` và `repository` là thành phần ví dụ do ứng dụng triển khai. Nếu lần đầu commit row và chưa cleanup, lần thứ hai có thể fail vì unique key. Nếu repository dùng upsert, lỗi còn có thể bị che.
+`Order` and `repository` are illustrative application-implemented components. If the first run commits the row without cleanup, the second run fails on a unique key. If the repository upserts, the bug can even be masked.
 
-Hướng sửa:
+Fix:
 
 ```java
 @RepeatedTest(3)
@@ -81,25 +81,25 @@ void createsFreshOrder() {
 
     assertThat(queries.findById(orderId)).isPresent();
 
-    // Resource scope chịu trách nhiệm teardown đúng ID.
+    // Resource scope owns teardown for that exact ID.
 }
 ```
 
-**Đổi ID mới chỉ giải quyết trùng key.** Còn phải đảm bảo baseline được kiểm tra, query trả state của đúng ID và dữ liệu/worker của lượt cũ không gây nhiễm.
+**Switching to fresh IDs only resolves key collisions.** You must still ensure baselines are verified, queries return state for that exact ID, and data/workers from prior runs do not pollute.
 
-### 3.1. Không tạo unique ID từ clock đã đóng băng
+### 3.1. Never Derive Unique IDs from a Frozen Clock
 
 ```java
 String id = "ORDER-" + clock.instant().toEpochMilli();
 ```
 
-Nếu business clock được `Clock.fixed(...)`, mọi lượt sẽ tạo ID giống nhau. Ngay cả clock thật cũng có thể có hai lời gọi trong một mili-giây. Giữ timestamp như metadata và dùng ID generator có hợp đồng uniqueness phù hợp.
+If the business clock uses `Clock.fixed(...)`, every run generates the exact same ID. Even with a live clock, two calls can fall in the same millisecond. Keep timestamps as metadata and use an ID generator with an appropriate uniqueness contract.
 
-## 4. JUnit `@RepeatedTest`: một ví dụ Java chạy được
+## 4. JUnit `@RepeatedTest`: A Runnable Java Example
 
-JUnit Jupiter cung cấp `@RepeatedTest(n)` cùng `RepetitionInfo`. Mặc định Jupiter tạo test object mới theo `PER_METHOD`, nhưng điều này **không làm mới** Spring context, database, static fields hay external broker.
+JUnit Jupiter provides `@RepeatedTest(n)` along with `RepetitionInfo`. By default Jupiter creates a new test instance per `PER_METHOD`, yet this **does not reset** Spring contexts, databases, static fields, or external brokers.
 
-Ví dụ unit test tự chứa dưới đây lặp 32 lần với input có seed độc lập theo từng lượt:
+The self-contained unit test below repeats 32 times with independently seeded inputs per repetition:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -130,7 +130,7 @@ class PaymentDeadlineRepeatabilityTests {
     void checksGeneratedOffset(RepetitionInfo repetition) {
         long seed = 20261126L + repetition.getCurrentRepetition();
 
-        // Mỗi invocation có PRNG mới; không tiêu thụ static Random.
+        // Each invocation gets a fresh PRNG; never consumes a static Random.
         var random = new SplittableRandom(seed);
         long deltaMillis = random.nextLong(-1000, 1001);
         Clock clock = Clock.fixed(
@@ -157,23 +157,23 @@ class PaymentDeadlineRepeatabilityTests {
 }
 ```
 
-Các bằng chứng repeatability:
+Repeatability guarantees:
 
-- Một repetition không tiêu thụ random state của repetition trước.
-- Seed và input gây lỗi có thể ghi lại.
-- Business clock không phụ thuộc lúc máy CI chạy.
-- Điều kiện tại chính deadline được kiểm tra riêng, không hy vọng random chọn được số 0.
-- Không cần Spring context/DB để xác minh domain policy.
+- No repetition consumes random state from an earlier repetition.
+- Failing seeds and inputs can be logged and replayed.
+- The business clock is independent of when CI executes.
+- The exact deadline boundary is tested explicitly, rather than hoping randomness hits 0.
+- No Spring context or DB is needed to verify domain policy.
 
-Một phép thử 32 lần **không phải** property-based testing đầy đủ, không tự shrink lỗi và không bao phủ mọi interleaving của worker. Nó kiểm tra cách thiết kế một lần gọi có thể tái hiện, không chứng minh toàn bộ hệ thống không có race.
+A 32-repetition test **is not** full property-based testing, does not shrink failures automatically, and does not cover every worker interleaving. It verifies repeatable single-invocation design, not absence of races across the whole system.
 
-### 4.1. Repetition có thể chạy đồng thời không?
+### 4.1. Can Repetitions Run Concurrently?
 
-Khi JUnit parallel execution được bật với chính sách tương ứng, nhiều invocation có thể chạy concurrent. Giai đoạn đầu hãy lặp **tuần tự** để bắt state leak, sau đó thử concurrent như một test isolation khác. Không dùng `static int currentRepetition` để tính số lượt, bởi nó vừa chứa mutable state vừa có thể race.
+When JUnit parallel execution is enabled with matching policy, multiple invocations can run concurrently. Initially run repetitions **sequentially** to catch state leaks, then test concurrently as a separate isolation check. Never use a `static int currentRepetition` to count runs, as it both holds mutable state and races.
 
-## 5. Đặt fixture trong scope của từng invocation
+## 5. Scoping Fixtures to Each Invocation
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
 static UUID sharedOrderId;
@@ -184,12 +184,12 @@ static void seedOnceForTheWholeClass() {
 }
 ```
 
-Order đã `PAID` ở lượt đầu không còn baseline `AWAITING_PAYMENT` cho lượt sau. Nếu muốn kiểm thử cùng một workflow nhiều bước, hãy viết **một scenario nhiều pha có chủ đích**, không gọi nó là repeated independent test.
+An order already `PAID` in run 1 no longer has the `AWAITING_PAYMENT` baseline for run 2. If you want to test a multi-step workflow on one order, write **one deliberate multi-phase scenario**, rather than calling it a repeated independent test.
 
-Thay vào đó, dùng một handle quản lý **từng case**:
+Instead, use a handle managing **each case**:
 
 ```java
-// Test-support API do dự án tự định nghĩa.
+// Project-defined test-support API.
 import java.math.BigDecimal;
 import java.util.UUID;
 
@@ -201,7 +201,7 @@ interface RepeatableOrderCase extends AutoCloseable {
 
     void trackEvent(UUID eventId);
 
-    // Quiescence + dọn dữ liệu thuộc riêng case hoặc báo lỗi.
+    // Quiescence + cleanup of case-owned data or failure reporting.
     @Override
     void close();
 }
@@ -211,21 +211,21 @@ interface RepeatableOrderCaseFactory {
 }
 ```
 
-Một implementation đúng cần:
+A proper implementation must:
 
-1. Cấp `orderId` mới khi mở case, ghi ownership ngay trước side effect.
-2. Nếu setup fail sau khi đã tạo một phần resource, factory phải rollback hoặc dọn phần đã sở hữu.
-3. Commit fixture trước khi listener ở thread/transaction khác đọc.
-4. Nhận `eventId` trước publish để biết các callback cần chờ.
-5. Dọn theo ID hoặc hủy namespace riêng, không `deleteAll()` DB dùng chung.
-6. Không stop listener/executor production do Spring context quản lý.
-7. Nếu không thể xác nhận worker quiescent, báo teardown failure và cách ly tài nguyên còn sót thay vì xóa bừa.
+1. Assign a fresh `orderId` when opening the case and record ownership before any side effects.
+2. If setup fails after creating partial resources, roll back or clean up owned parts.
+3. Commit the fixture before listeners in other threads/transactions read it.
+4. Record `eventId` before publishing so it knows which callbacks to await.
+5. Clean up by ID or destroy an isolated namespace; never run `deleteAll()` on a shared DB.
+6. Never stop Spring-context-managed production listeners/executors.
+7. If worker quiescence cannot be confirmed, fail teardown and quarantine lingering resources rather than deleting recklessly.
 
-`RepeatableOrderCase` **không có sẵn trong Spring Modulith**. Nó là một API test-support minh họa cách gói ownership. Lợi ích của `AutoCloseable` là Java vẫn gọi `close()` khi assertion trong `try-with-resources` ném exception thông thường. Điều đó chưa chứng minh deletion đã commit hoặc worker đã dừng; implementation vẫn phải xử lý.
+`RepeatableOrderCase` **is not built into Spring Modulith**. It is an illustrative test-support API showing how to encapsulate ownership. The benefit of `AutoCloseable` is that Java still calls `close()` when assertions inside `try-with-resources` throw normal exceptions. That alone does not prove deletion committed or workers stopped; the implementation must enforce it.
 
-## 6. Ví dụ `@ApplicationModuleTest` lặp 25 lần, không pass giả
+## 6. `@ApplicationModuleTest` Example Repeated 25 Times Without False Passes
 
-Giả sử module `payments` công bố `PaymentCaptured`, module `orders` xử lý rồi cập nhật trạng thái. Các kiểu public dưới đây là **API của ứng dụng ví dụ**, không phải Spring Modulith tự sinh; mỗi kiểu public phải nằm trong file Java riêng.
+Suppose `payments` publishes `PaymentCaptured`, while `orders` handles it and updates status. The public types below are **APIs of the example application**, not generated by Spring Modulith; each public type must live in its own Java file.
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -290,7 +290,7 @@ public interface OrderQueries {
 }
 ```
 
-Test lặp:
+Repeated test:
 
 ```java
 package com.example.shop.orders;
@@ -364,47 +364,47 @@ class PaymentCaptureRepeatabilityTests {
 }
 ```
 
-### 6.1. Các giả định triển khai phải xác minh
+### 6.1. Implementation Assumptions That Must Be Verified
 
-- `RepeatableOrderCaseFactory` là test bean được đăng ký trong context và tạo scope riêng cho mỗi invocation.
-- Fixture thật sự commit row `AWAITING_PAYMENT` trước khi trả về. `saveAndFlush(...)` trong transaction chưa commit không đủ.
-- Listener của `orders` được bootstrap trong phạm vi module test, đọc đúng event contract và ghi state trong transaction hợp lệ.
-- `OrderQueries` đọc dữ liệu **đã commit mới**; không trả về một JPA entity cached trước stimulus.
-- Với `@TransactionalEventListener(AFTER_COMMIT)`, transaction phát event phải commit theo hợp đồng. Không mặc định mọi path publish đều thỏa yêu cầu này.
-- `RepeatableOrderCase.close()` chờ hoàn tất phần work sẽ bị cleanup; nếu không chứng minh được quiescence, phải báo lỗi và cô lập môi trường.
-- Timeout 8 giây là ví dụ, cần điều chỉnh dựa trên độ trễ thực và trách nhiệm test.
+- `RepeatableOrderCaseFactory` is a test bean registered in the context creating a fresh scope per invocation.
+- The fixture genuinely commits the `AWAITING_PAYMENT` row before returning. `saveAndFlush(...)` in an uncommitted transaction is insufficient.
+- The `orders` listener is bootstrapped inside the module test scope, consumes the right event contract, and writes state in a valid transaction.
+- `OrderQueries` reads **freshly committed** data; it does not return a JPA entity cached before the stimulus.
+- With `@TransactionalEventListener(AFTER_COMMIT)`, the event-publishing transaction must commit per contract. Never assume every publish path satisfies this automatically.
+- `RepeatableOrderCase.close()` waits for completion of work slated for cleanup; if quiescence cannot be proven, it must fail and quarantine the environment.
+- The 8-second timeout is illustrative and should be tuned to real latency and test responsibility.
 
-### 6.2. Vì sao assertion này phát hiện reuse dữ liệu?
+### 6.2. Why Does This Assertion Catch Data Reuse?
 
-Từng repetition tự tạo `orderId` và `eventId`, kiểm tra baseline, rồi chỉ hoàn thành khi state khớp **đúng event ID, transaction ID và amount**. Nếu listener không chạy ở lượt 12, một order `PAID` từ lượt 11 không thể làm predicate của lượt 12 đúng.
+Each repetition generates its own `orderId` and `eventId`, verifies the baseline, and finishes only when state matches **the exact event ID, transaction ID, and amount**. If the listener fails to run on repetition 12, a `PAID` order from repetition 11 cannot satisfy repetition 12's predicate.
 
-Ngược lại, assertion:
+Conversely, an assertion:
 
 ```java
 assertThat(orderRepository.findAll())
         .anyMatch(order -> order.getStatus() == PAID);
 ```
 
-có thể pass nhờ lượt trước. Nếu test đang kiểm tra public behavior của module, nên đọc qua `OrderQueries` và đúng ID, không import repository `internal` của module khác.
+can pass because of an earlier repetition. When testing public module behavior, read through `OrderQueries` with the exact ID rather than importing another module's `internal` repository.
 
-### 6.3. Lượt thứ 26 trở đi
+### 6.3. Repetition 26 and Beyond
 
-`@RepeatedTest(25)` chỉ kiểm tra 25 invocations trong một lần chạy JUnit. Khi khởi động Gradle lần hai, static state JVM có thể mất nhưng database/broker còn. Test cần vẫn độc lập với auto-increment, registry publication pending, Kafka offsets và state của external service.
+`@RepeatedTest(25)` only runs 25 invocations inside one JUnit execution. When launching Gradle a second time, JVM static state disappears while databases/brokers remain. Tests must stay independent of auto-increments, pending registry publications, Kafka offsets, and external service state.
 
-## 7. Lặp test khác replay một logical event
+## 7. Repeating a Test Differs from Replaying a Logical Event
 
-Phân biệt rõ identity:
+Distinguish identity clearly:
 
-| Scenario | Aggregate | Logical event | Kết quả mong đợi |
+| Scenario | Aggregate | Logical Event | Expected Outcome |
 | --- | --- | --- | --- |
-| Repetition 1 | O1 | E1 | O1 được xử lý theo E1 |
-| Repetition 2 | O2 | E2 | O2 độc lập O1 |
-| Replay lần hai của E1 **trong repetition 1** | O1 | **Vẫn E1** | Không tạo side effect kép |
-| Event nghiệp vụ mới trên cùng aggregate | O1 | E3 mới | Theo trạng thái/domain contract |
+| Repetition 1 | O1 | E1 | O1 processed for E1 |
+| Repetition 2 | O2 | E2 | O2 independent of O1 |
+| Second replay of E1 **inside repetition 1** | O1 | **Still E1** | No duplicate side effects created |
+| New business event on the same aggregate | O1 | Fresh E3 | Follows state/domain contract |
 
-Một test idempotency có thể phát **cùng E1** hai lần, nhưng phải chờ **lần redelivery thứ hai hoàn tất** trước khi assert không có receipt mới. Chỉ nhìn `O1.status == PAID` đã có từ lần đầu có thể pass trước khi listener lần hai chạy.
+An idempotency test can publish **the same E1** twice, yet must wait for **the second redelivery pass to finish** before asserting no extra receipt exists. Seeing `O1.status == PAID` already present from the first pass can pass before the second listener run finishes.
 
-Khung kiểm tra có chủ đích:
+Intentional test skeleton:
 
 ```java
 PaymentCaptured event = new PaymentCaptured(
@@ -419,24 +419,24 @@ awaitDeliveryAttemptCompleted(eventId, 2);
 assertThat(receipts.countByTransaction(transactionId)).isEqualTo(1);
 ```
 
-`publisher`, `awaitBusinessCompletion`, `awaitDeliveryAttemptCompleted` và `receipts` là test harness của ứng dụng. Không suy rằng `Scenario` chờ trạng thái `PAID` lần đầu chứng minh lần hai đã được xử lý.
+`publisher`, `awaitBusinessCompletion`, `awaitDeliveryAttemptCompleted`, and `receipts` are application test-harness helpers. Do not infer that `Scenario` observing `PAID` the first time proves the second pass finished processing.
 
-**Test retry plugin không kiểm chứng idempotency**: một lần rerun test có thể tạo event ID mới, không phải redelivery cùng logical event.
+**Test-runner retry plugins do not test idempotency**: a test rerun typically creates a brand-new event ID, not redelivery of the same logical event.
 
-## 8. Kiểm soát Clock, random và cấu hình theo đúng scope
+## 8. Controlling Clocks, Randomness, and Configuration at the Right Scope
 
-Đầu vào của repeated test nên xác định, nhưng không dùng một singleton mutable chung.
+Inputs of a repeated test should be deterministic, without sharing a mutable singleton.
 
-| Nguồn | Rủi ro qua nhiều lượt | Cách thiết kế |
+| Source | Risk Across Multiple Runs | How to Design |
 | --- | --- | --- |
-| `Instant.now()` trực tiếp | Deadline thay đổi theo CI/timezone | Inject `Clock` và tạo thời điểm cố định cho test rule |
-| `static Random(42)` | Lượt sau nhận phần tiếp theo của chuỗi random | Generator instance mới mỗi repetition, ghi seed |
-| Adjustable clock singleton | Lượt 2 đọc thời gian được lượt 1 sửa | Clock immutable hoặc scope/context riêng |
-| System property global | Lượt 1 đổi property, bean lượt 2 bind sai | `@TestPropertySource`/`@ActiveProfiles` theo class |
-| Timestamp-based ID | Frozen clock tạo ID trùng | ID generator đúng uniqueness contract |
-| Static counter/mock recorder | Assertion đếm cả lượt trước | Event-specific IDs, recorder scoped |
+| Direct `Instant.now()` | Deadlines shift with CI/timezone | Inject `Clock` and fix time for test rules |
+| `static Random(42)` | Later runs consume next numbers in the stream | Fresh generator instance per repetition, log seed |
+| Adjustable clock singleton | Run 2 reads time mutated by run 1 | Immutable clock or separate scope/context |
+| Global system property | Run 1 alters property, run 2 beans bind wrong | `@TestPropertySource`/`@ActiveProfiles` per class |
+| Timestamp-based ID | Frozen clock generates duplicate IDs | ID generator with proper uniqueness contract |
+| Static counter/mock recorder | Assertions count earlier runs too | Event-specific IDs, scoped recorders |
 
-Ví dụ clock test:
+Example test clock:
 
 ```java
 import java.time.Clock;
@@ -460,32 +460,32 @@ class FixedBusinessClockConfiguration {
 }
 ```
 
-Import bean cấu hình này vào test khi cần:
+Import this configuration bean into tests when needed:
 
 ```java
 @ApplicationModuleTest
 @Import(FixedBusinessClockConfiguration.class)
 class DeadlineModuleTests {
-    // Kiểm tra rule thời gian dưới clock đã xác định.
+    // Tests time rules under a deterministic clock.
 }
 ```
 
-Cần xác minh service thật sự inject bean Clock đã tạo. JPA auditing, SQL `CURRENT_TIMESTAMP`, Kafka timestamp và scheduler có thể có nguồn thời gian riêng. Đồng hồ nghiệp vụ cố định cũng **không** dùng để đo timeout polling nếu nó không tiến triển.
+Verify that the service actually injects the created `Clock` bean. JPA auditing, SQL `CURRENT_TIMESTAMP`, Kafka timestamps, and schedulers can have their own time sources. Nor should a fixed business clock be used to measure polling timeouts if it never advances.
 
-## 9. Giao dịch: rollback không dọn hết side effect
+## 9. Transactions: Rollback Does Not Clean Up All Side Effects
 
-Một repeated test trên DB dễ bị nhiễm vì listener/fixture có transaction ngoài test-managed transaction.
+A repeated DB test easily gets polluted when listeners/fixtures run transactions outside the test-managed transaction.
 
-| State | Rollback của test method có dọn được? | Hành động khi rerun |
+| State | Cleaned by Test Method Rollback? | Action on Rerun |
 | --- | --- | --- |
-| Entity chỉ ghi trong test-managed transaction và rollback | Thường có | Vẫn kiểm tra cache/async |
-| Fixture `REQUIRES_NEW` commit | Không | Xóa theo ID bằng transaction được commit |
-| Listener `@Async` transaction riêng | Không | Chờ completion, cleanup sau khi worker dừng |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Có thể không chạy nếu publisher rollback | Publish trong transaction commit theo contract |
-| Event Publication Registry đã ghi bền | Không thể mặc định | Provider-aware cleanup hoặc schema riêng |
-| Broker message đã gửi | Không | Queue/topic/group namespace và lifecycle riêng |
+| Entities written solely in test-managed tx and rolled back | Usually yes | Still check caches/async |
+| Fixture committed via `REQUIRES_NEW` | No | Delete by ID in a committed transaction |
+| `@Async` listener in its own transaction | No | Wait for completion, clean up after worker stops |
+| `@TransactionalEventListener(AFTER_COMMIT)` | May not run if publisher rolls back | Publish in a committed transaction per contract |
+| Persisted Event Publication Registry | Cannot assume yes | Provider-aware cleanup or separate schema |
+| Sent broker messages | No | Dedicated queue/topic/group namespaces and lifecycles |
 
-Ví dụ test fixture dùng `TransactionTemplate`:
+Example test fixture using `TransactionTemplate`:
 
 ```java
 import java.util.UUID;
@@ -512,81 +512,81 @@ final class OrderFixtureWriter {
 }
 ```
 
-`OrderRepository`/`Order` là code ứng dụng minh họa. Với `TransactionTemplate` mặc định `PROPAGATION_REQUIRED`, callback **chỉ tự commit khi không có surrounding transaction**. Nếu test method đã có một test-managed transaction đang mở, template có thể tham gia transaction đó và không commit trước khi trả về. Khi listener cần đọc baseline từ thread khác, phải định nghĩa propagation rõ, không dùng `saveAndFlush(...)` thay cho commit.
+`OrderRepository`/`Order` are illustrative application code. With `TransactionTemplate`'s default `PROPAGATION_REQUIRED`, the callback **commits on its own only when no surrounding transaction exists**. If the test method already has an open test-managed transaction, the template joins that transaction and does not commit before returning. When listeners need to read baselines from other threads, define propagation explicitly rather than substituting `saveAndFlush(...)` for a commit.
 
-### 9.1. Query cũng có thể là nguyên nhân fail ở lượt N
+### 9.1. Queries Can Also Cause Failure on Repetition N
 
-Một JPA entity đã load trước stimulus có thể giữ state cũ trong persistence context. Supplier cho `Scenario` nên đọc state mới bằng public query API có transaction/snapshot phù hợp:
+A JPA entity loaded before the stimulus can hold stale state in the persistence context. `Scenario` suppliers should read fresh state via a public query API with an appropriate transaction/snapshot:
 
 ```java
-// Không nên poll trên entity đã cache trước stimulus:
+// Do not poll on an entity cached before the stimulus:
 Order cached = repository.findById(orderId).orElseThrow();
 () -> cached.getStatus();
 
-// Dùng query API đọc state committed mới:
+// Use a query API reading freshly committed state:
 () -> queries.paymentOf(orderId);
 ```
 
-Nếu query adapter vẫn dùng persistence context lâu sống, gọi lại method có thể chưa đủ. Khi `Scenario` timeout nhưng database thực sự đã cập nhật, hãy chẩn đoán snapshot và transaction của reader trước khi tăng timeout.
+If the query adapter uses a long-lived persistence context, merely calling the method again may not suffice. When `Scenario` times out even though the database actually updated, diagnose the reader's snapshot and transaction before increasing timeouts.
 
-## 10. Event Publication Registry có thể “sống qua” repetition
+## 10. The Event Publication Registry Can "Outlive" Repetitions
 
-Spring Modulith Event Publication Registry có thể theo dõi publication tới từng listener target qua provider được cấu hình. Lượt trước bị lỗi có thể để lại incomplete publication rồi bị resubmit trong lượt sau.
+Spring Modulith's Event Publication Registry can track publications to each listener target through a configured provider. An earlier failing repetition can leave an incomplete publication that gets resubmitted during a later repetition.
 
 ```text
 Repetition 7:
-  E7 -> listener lỗi
-  Registry giữ publication E7 / orders target.
+  E7 -> listener fails
+  Registry keeps publication E7 / orders target.
 
 Repetition 8:
-  E8 -> listener đang xử lý
-  Retry/resubmission worker đồng thời nhận E7.
-  Global event count / shared read model có thể sai.
+  E8 -> listener is processing
+  Retry/resubmission worker concurrently picks up E7.
+  Global event count / shared read model can become wrong.
 ```
 
-Biện pháp:
+Countermeasures:
 
-1. Ghi `eventId` và listener target thuộc mỗi repetition.
-2. Không assert tổng incomplete publications toàn DB nếu storage còn dùng chung.
-3. Khi kiểm thử failure/recovery, giữ publication qua nhiều pha **trong cùng scenario**.
-4. Cô lập registry DB/schema cho test recovery có resubmission quét toàn bộ.
-5. Chờ đúng completion của event/target trước khi cleanup.
-6. Không `TRUNCATE` registry dùng chung trong `@AfterEach`.
-7. Không giả định một event chỉ có đúng một publication hoặc completed row luôn được lưu/xóa giống nhau ở mọi provider.
+1. Record the `eventId` and listener target belonging to each repetition.
+2. Never assert total DB-wide incomplete publications when storage is shared.
+3. When testing failure/recovery, keep the publication across phases **within the same scenario**.
+4. Isolate the registry DB/schema for recovery tests whose resubmission scans everything.
+5. Wait for exact event/target completion before cleanup.
+6. Never `TRUNCATE` a shared registry in `@AfterEach`.
+7. Never assume an event always produces one publication or that completed rows are stored/deleted identically across all providers.
 
-`PublishedEvents` kiểm tra producer publication; Event Publication Registry kiểm tra tracking/durability; public query API kiểm tra business state. Một nguồn không thay thế bằng chứng của nguồn khác.
+`PublishedEvents` verifies producer publication; the Event Publication Registry verifies tracking/durability; public query APIs verify business state. One source does not replace evidence from another.
 
-## 11. Kafka và RabbitMQ không khởi động lại chỉ vì test chạy lại
+## 11. Kafka and RabbitMQ Do Not Restart Just Because Tests Rerun
 
-Một integration test có thể chạy trong JVM mới nhưng broker giữ messages/offsets từ lượt trước.
+An integration test may start in a fresh JVM while the broker still retains messages/offsets from the previous run.
 
 ### 11.1. Kafka
 
-| Resource | Failure mode khi rerun | Biện pháp |
+| Resource | Failure Mode on Rerun | Countermeasure |
 | --- | --- | --- |
-| Topic | Records của run trước còn | Topic/namespace riêng theo suite khi cần |
-| Consumer group | Offset đã commit, observer không đọc như mong đợi | Group test riêng, assignment/offset đúng |
-| Retry/DLT | Message lỗi cũ tiếp tục được xử lý | Cô lập retry topics, cleanup đúng owner |
-| Producer async | Send chưa hoàn tất lúc teardown | Chờ send result/ack theo contract |
-| Message payload | Test đọc message của case khác | Correlation/event ID filter |
+| Topic | Records from prior run remain | Dedicated topic/namespace per suite when needed |
+| Consumer group | Offsets already committed; observer reads unexpectedly | Dedicated test group, right assignment/offsets |
+| Retry/DLT | Old failed messages keep getting processed | Isolate retry topics, owner-scoped cleanup |
+| Async producer | Send unfinished at teardown | Wait for send result/ack per contract |
+| Message payload | Test reads another case's message | Filter by correlation/event ID |
 
-`auto.offset.reset=earliest` không reset một group đã có committed offset hợp lệ. Observer dùng **cùng consumer group** với business consumer có thể tranh partition; nếu mục tiêu quan sát outbound message, dùng group riêng và chờ assignment phù hợp trước stimulus.
+`auto.offset.reset=earliest` does not reset a group that already holds valid committed offsets. An observer sharing **the same consumer group** as a business consumer can steal partitions; when observing outbound messages, use a dedicated group and wait for proper assignment before the stimulus.
 
 ### 11.2. RabbitMQ
 
-Queue bền có thể chứa message chưa ack, consumer mới có thể nhận redelivery từ test trước. Hai observer trên cùng queue chia message theo semantics consumer, không mặc nhiên nhận hai bản sao.
+Durable queues can retain unacked messages, and new consumers can receive redeliveries from an earlier test. Two observers on the same queue split messages per consumer semantics rather than each receiving a copy.
 
-Nên cấp queue riêng cho test observer/namespace, theo dõi correlation ID, quản lý ack/nack/requeue và DLQ. Không purge một queue chung để “bắt đầu sạch” khi test khác hoặc worker cũ vẫn hoạt động.
+Provision dedicated queues for test observers/namespaces, track correlation IDs, and manage ack/nack/requeues and DLQs. Never purge a shared queue to "start clean" while other tests or old workers remain active.
 
-### 11.3. Testcontainers có giảm rò state không?
+### 11.3. Does Testcontainers Reduce State Leaks?
 
-Có thể, nếu ownership và lifecycle rõ. Một PostgreSQL/Kafka/RabbitMQ container static theo class **vẫn giữ dữ liệu trong các repetitions của class**. Nếu cần thử recovery hoặc phá topology, dùng schema/container riêng. Tránh cached Spring context giữ datasource/client trỏ đến container đã dừng sau class khác.
+Yes, if ownership and lifecycles are clear. A PostgreSQL/Kafka/RabbitMQ container static per class **still retains data across repetitions in that class**. To test recovery or destructive topology changes, use a dedicated schema/container. Avoid having cached Spring contexts retain datasources/clients pointing to a container stopped after another class.
 
-Đừng dùng container mới mỗi method chỉ để che static/singleton state leak trong JVM. Nên có cả **shared-context repetitions** và **fresh-environment reruns** để kiểm tra hai loại rủi ro.
+Do not spin up a new container per method just to mask JVM static/singleton state leaks. Run both **shared-context repetitions** and **fresh-environment reruns** to catch both classes of risks.
 
-## 12. Spring context cache, fake singleton và global recorder
+## 12. Spring Context Cache, Singleton Fakes, and Global Recorders
 
-`@ApplicationModuleTest` có thể tái sử dụng Spring `ApplicationContext` theo TestContext cache. Khi đó một fake bean mutable không có `static` vẫn có thể ghi nhớ event từ repetition trước.
+`@ApplicationModuleTest` can reuse a Spring `ApplicationContext` via the TestContext cache. Even without `static`, a mutable fake bean can still remember events from an earlier repetition.
 
 ```java
 @Component
@@ -605,62 +605,62 @@ class RecordingNotificationPort implements NotificationPort {
 }
 ```
 
-`NotificationPort` là port của ứng dụng ví dụ. `seen.size() == 1` chỉ đúng nếu fake reset an toàn theo scope; khi context được reuse, test có thể nhận 2, 3, 25. Filter theo `eventId` hữu ích hơn, nhưng vẫn cần release entries sau khi callback liên quan xong.
+`NotificationPort` is an example application port. `seen.size() == 1` only holds if the fake resets safely per scope; when contexts are reused, tests may observe 2, 3, or 25. Filtering by `eventId` helps, while still requiring entry cleanup after related callbacks finish.
 
-Tránh những anti-pattern:
+Avoid these anti-patterns:
 
-- Static dedup set làm nguồn sự thật nghiệp vụ; crash/restart hay nhiều JVM sẽ có kết quả khác.
-- Static PRNG/clock/counter mutate xuyên test.
-- Static listener/subscription giữ reference tới context cũ.
-- Re-stub/reset cùng mock bean trong lúc một repetition khác còn dùng nó.
-- `System.setProperty(...)` giữa methods rồi mong `@ConfigurationProperties` đã bind được cập nhật.
-- `@DirtiesContext` tràn lan chỉ để che state thuộc test fixture.
+- Static dedup sets as business sources of truth; crashes/restarts or multiple JVMs yield different outcomes.
+- Static PRNGs/clocks/counters mutated across tests.
+- Static listeners/subscriptions retaining references to closed contexts.
+- Re-stubbing/resetting a mock bean while another repetition is still using it.
+- Calling `System.setProperty(...)` between methods expecting already-bound `@ConfigurationProperties` to update.
+- Blanket `@DirtiesContext` just to cover up test fixture state.
 
-`@DirtiesContext` chỉ loại Spring context khỏi cache; nó **không tự reset** static fields, database rows, Event Publication Registry hay broker offsets. Chọn mức isolation theo resource thật.
+`@DirtiesContext` only evicts the Spring context from the cache; it **does not automatically reset** static fields, database rows, the Event Publication Registry, or broker offsets. Match isolation to the actual resource.
 
-## 13. Khi một lượt FAIL, lượt sau phải không bị nhiễm
+## 13. When One Repetition FAILS, the Next Must Not Be Polluted
 
-Một repeated test tốt không chỉ lặp happy path:
+A good repeated test does not repeat only the happy path:
 
 ```text
 Repetition 12:
   Commit order O12
   Publish event E12
-  Scenario timeout -> test FAIL
-  Listener E12 vẫn còn đang làm việc
+  Scenario times out -> test FAILS
+  Listener E12 is still working
 
 Repetition 13:
   Commit O13, publish E13
-  Retry E12 chạy đồng thời và gây side effect không liên quan.
+  Retry of E12 runs concurrently and causes unrelated side effects.
 ```
 
-Nếu test dùng `try-with-resources` để close case scope:
+When using `try-with-resources` to close case scope:
 
-- `close()` phải được gọi trên đường assertion failure thông thường.
-- Implementation phải đợi/điều phối **đúng event IDs** và side effects cần dọn.
-- Đạt state `PAID` chưa chắc broker send, audit hoặc registry completion đã xong.
-- Nếu không thể xác nhận quiescence, dừng cleanup nguy hiểm, báo failure và cô lập môi trường.
-- Không stop executor/listener production thuộc Spring context chỉ để cứu một case.
-- Không dùng `Thread.sleep(...)` làm bằng chứng worker đã hoàn tất.
-- Không nuốt exception cleanup chỉ vì assertion gốc đã FAIL.
+- `close()` must execute along normal assertion failure paths.
+- Implementation must await/coordinate **the exact event IDs** and side effects being cleaned.
+- Reaching `PAID` does not guarantee broker sends, audits, or registry completions finished.
+- If quiescence cannot be confirmed, halt unsafe deletion, report failure, and isolate the environment.
+- Never stop Spring-context production executors/listeners just to rescue one case.
+- Never use `Thread.sleep(...)` as proof workers finished.
+- Never swallow cleanup exceptions just because the primary assertion already FAILED.
 
-**Giới hạn:** JVM process chết đột ngột có thể không chạy `close()`/`@AfterEach`. Với resource bền, nên có job namespace, TTL/janitor hoặc container lifecycle do CI quản lý để thu hồi tài nguyên còn sót.
+**Limitation:** an abrupt JVM crash may skip `close()`/`@AfterEach`. For durable resources, maintain CI-managed job namespaces, TTL/janitors, or container lifecycles to reclaim leaked resources.
 
-### 13.1. Cleanup theo ID chứ không global delete
+### 13.1. ID-Based Cleanup Instead of Global Deletes
 
 ```java
-// Sai khi nhiều tests cùng database:
+// Wrong when multiple tests share a database:
 @AfterEach
 void cleanup() {
     orderRepository.deleteAll();
 }
 ```
 
-Nếu test A cleanup sau assertion FAIL trong khi B đang chạy, A có thể xóa order của B. Hướng đúng là xóa **IDs test A sở hữu** trong transaction được commit và chỉ khi work của A đã quiescent, hoặc hủy schema/container riêng của A.
+If test A runs cleanup after an assertion FAILURE while B is running, A can delete B's order. The right approach is deleting **IDs owned by test A** inside a committed transaction only once A's work is quiescent, or tearing down A's dedicated schema/container.
 
-## 14. Chạy lại bằng Gradle để tránh kết quả giả do up-to-date
+## 14. Rerunning with Gradle to Avoid False Confidence from Up-To-Date Checks
 
-`@RepeatedTest` lặp trong một execution của Jupiter. Để tìm rò state xuyên JVM/Gradle runs, cần thực thi test task nhiều lần:
+`@RepeatedTest` repeats inside a single Jupiter execution. To detect state leaks across JVM/Gradle runs, execute the test task multiple times:
 
 ```bash
 ./gradlew test --tests "com.example.shop.orders.PaymentCaptureRepeatabilityTests" --rerun-tasks
@@ -668,54 +668,54 @@ Nếu test A cleanup sau assertion FAIL trong khi B đang chạy, A có thể x�
 ./gradlew test --tests "com.example.shop.orders.PaymentCaptureRepeatabilityTests" --rerun-tasks
 ```
 
-Đây chỉ là lệnh minh họa; bài học **không** chạy Gradle. `--rerun-tasks` tránh trường hợp task được coi up-to-date rồi không thực hiện. Nếu dự án có task `integrationTest` riêng, phải chọn đúng task chứa test.
+These are illustrative commands only; this lesson **does not** run Gradle. `--rerun-tasks` prevents the task from being skipped as up-to-date. If the project defines a separate `integrationTest` task, target the exact task containing the test.
 
-Cần thử hai điều kiện khác nhau:
+Test two distinct conditions:
 
-- **Fresh infrastructure:** mỗi Gradle run có DB/broker test mới, giúp chứng minh fixture và app config khởi tạo sạch.
-- **Intentionally shared test infrastructure:** nhiều runs dùng cùng test DB/broker theo ownership rõ, giúp tìm residue/registry/offset; không được trỏ tới production.
+- **Fresh infrastructure:** each Gradle run gets a fresh test DB/broker, proving clean initialization of fixtures and app config.
+- **Intentionally shared test infrastructure:** multiple runs share a test DB/broker under strict ownership, exposing residue/registries/offsets; never point to production.
 
-Không báo “test chạy 3 lần PASS” nếu Gradle thực tế đã skip 2 lần do cache/up-to-date.
+Never report "test ran 3 times and PASSED" if Gradle actually skipped 2 runs via build cache / up-to-date checks.
 
-## 15. Ma trận repeatability nên chạy trong CI
+## 15. Repeatability Matrix to Run in CI
 
-| Phép kiểm | JVM/context | DB/broker | Loại lỗi phát hiện |
+| Check | JVM/Context | DB/Broker | Bug Class Detected |
 | --- | --- | --- | --- |
-| `@RepeatedTest(25)` tuần tự | Context có thể reuse | Giữ trong class | Mutable bean/static, fixture reuse |
-| Lặp cùng class trong full suite | Context cache xuyên class | Chung | Cross-class pollution |
-| Chạy Gradle lại với container mới | JVM mới | Mới | Khởi tạo/test contract deterministic |
-| Chạy Gradle lại với DB test chung | JVM mới | Có chủ đích chung | Durable residue, registry, offsets |
-| JUnit random order, parallel OFF | Có thể reuse | Chung | Polluter/victim order dependency |
-| JUnit parallel | Context/bean có thể dùng chung | Chung | Race, cleanup interference |
-| Nhiều Gradle forks/CI jobs | JVM độc lập | Có thể chung | Cross-process resource collisions |
-| Failure injection rồi rerun | Tùy harness | Isolated | Teardown/recovery sau lỗi |
+| Sequential `@RepeatedTest(25)` | Context may reuse | Kept in class | Mutable beans/statics, fixture reuse |
+| Repeat same class in full suite | Context cached across classes | Shared | Cross-class pollution |
+| Rerun Gradle with fresh container | Fresh JVM | Fresh | Deterministic startup/test contracts |
+| Rerun Gradle with shared test DB | Fresh JVM | Intentionally shared | Durable residue, registries, offsets |
+| JUnit random order, parallel OFF | May reuse | Shared | Polluter/victim order dependencies |
+| JUnit parallel | Context/beans may be shared | Shared | Races, cleanup interference |
+| Multiple Gradle forks / CI jobs | Independent JVMs | Possibly shared | Cross-process resource collisions |
+| Fault injection then rerun | Per harness | Isolated | Post-error teardown/recovery |
 
-Một seed random order không cố định interleaving của worker async hoặc broker. Một test PASS khi lặp 25 lần trong cùng class cũng có thể FAIL khi class A chạy trước nó: đó là **order dependency khác** cần test randomize thứ tự class và tìm polluter.
+A random-order seed does not freeze interleaving of async workers or brokers. A test passing 25 repetitions inside its own class can still FAIL when class A runs before it: that is **another order dependency** requiring randomized class ordering and polluter hunting.
 
-### 15.1. Giới hạn số repetitions như thế nào?
+### 15.1. How Should You Bound Repetition Counts?
 
-Không có con số chuẩn. Với unit logic, lặp nhiều lần rẻ nhưng **boundary test và property-based invariant** vẫn có giá trị lớn hơn việc tăng con số vô hạn. Với module/broker tests, vài lượt có fixture/namespace đúng có thể hữu ích hơn hàng trăm lượt dùng resource sai. Với concurrency bug, dùng gate/latch và invariant cụ thể thay vì trông chờ “chạy 1.000 lần may ra trúng race”.
+There is no magic number. For pure unit logic, many repetitions are cheap, yet **boundary tests and property-based invariants** still provide higher value than endlessly raising counts. For module/broker tests, a few runs with proper fixtures/namespaces beat hundreds of runs hitting shared resources. For concurrency bugs, use explicit gates/latches and invariants rather than hoping "1,000 runs might hit the race."
 
-## 16. Kiểm tra đúng oracle mỗi lần
+## 16. Checking the Right Oracle Every Time
 
-| Assertion | Khả năng lặp lại đáng tin? | Lý do |
+| Assertion | Trustworthy Repeatability? | Reason |
 | --- | --- | --- |
-| Query theo `orderId` và `lastEventId == eventId` | Tốt | Chứng minh outcome của đúng lượt |
-| `transactionId` và `amount` khớp | Tốt | Ràng buộc business event hiện tại |
-| `receipt.countByTransaction(id) == 1` sau completion | Tốt cho idempotency | Xác minh không double effect |
-| `PublishedEvents.ofType(...).matching(...orderId)` | Tốt cho producer | Không thay thế consumer state |
-| `findAll().anyMatch(PAID)` | Yếu | Có thể đọc bản ghi của lượt trước |
-| `events.size() > 0` | Yếu | Recorder singleton có event cũ |
-| `orderId == 1` | Yếu | Phụ thuộc DB sequence |
-| `Kafka offset == 0` | Yếu | Phụ thuộc topic/group |
-| `Instant.now() == savedTimestamp` | Yếu | Clock, precision và scheduling |
-| `Thread.sleep(500); assertReady()` | Yếu | Không bảo đảm commit/handler completion |
+| Query by `orderId` and `lastEventId == eventId` | Strong | Proves outcome of that exact run |
+| Matching `transactionId` and `amount` | Strong | Binds to current business event |
+| `receipt.countByTransaction(id) == 1` after completion | Strong for idempotency | Verifies no duplicate side effects |
+| `PublishedEvents.ofType(...).matching(...orderId)` | Strong for producers | Does not replace consumer state |
+| `findAll().anyMatch(PAID)` | Weak | Can read a previous run's row |
+| `events.size() > 0` | Weak | Singleton recorder holds stale events |
+| `orderId == 1` | Weak | Depends on DB sequences |
+| `Kafka offset == 0` | Weak | Depends on topic/group history |
+| `Instant.now() == savedTimestamp` | Weak | Clock, precision, and scheduling drift |
+| `Thread.sleep(500); assertReady()` | Weak | Does not guarantee commit/handler completion |
 
-Dùng `Scenario.andWaitAtMost(...).forStateChange(...).andVerify(...)` để chờ outcome đúng event. Nhưng nếu listener còn gửi event downstream sau lúc state đạt `PAID`, teardown resource downstream cần **một completion signal khác**, không được suy từ state một cách máy móc.
+Use `Scenario.andWaitAtMost(...).forStateChange(...).andVerify(...)` to await outcomes for the exact event. Still, if a listener publishes downstream events after reaching `PAID`, tearing down downstream resources needs **a separate completion signal** rather than inferring it mechanically from business state.
 
-## 17. Không phá ranh giới kiến trúc để setup/cleanup nhanh
+## 17. Never Break Architectural Boundaries for Fast Setup/Cleanup
 
-Giả sử `orders` nhận event contract từ `payments.events` qua named interface:
+Suppose `orders` receives an event contract from `payments.events` via a named interface:
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -730,9 +730,9 @@ package com.example.shop.payments.events;
 package com.example.shop.orders;
 ```
 
-Một test của `orders` không nên import `payments.internal.PaymentRepository` để reset payment data trước mỗi repetition. Dùng public API đúng ownership, fixture trong module sở hữu hoặc integration-test infrastructure được cấp quyền quản trị DB/schema trong scope test.
+An `orders` test must not import `payments.internal.PaymentRepository` just to reset payment rows before each repetition. Use public APIs respecting ownership, fixtures inside the owning module, or integration-test infrastructure authorized to manage DBs/schemas in test scope.
 
-Kiểm chứng cấu trúc:
+Structural verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -747,121 +747,121 @@ class ModuleStructureTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class ví dụ. `ApplicationModules.verify()` phát hiện dependency sai, **không** tự phát hiện state leakage. Repeated test PASS cũng **không** hợp thức hóa phụ thuộc trái boundary. Cả architecture và behavior tests đều thuộc CI quality gate của `SPRING_MODULITH_VERIFICATION_TESTING`.
+`ShopApplication` is an example Spring Boot application class. `ApplicationModules.verify()` catches invalid dependencies; it **does not** automatically catch state leaks. Nor does a PASSING repeated test legitimize boundary-violating dependencies. Both architecture and behavioral tests belong in the `SPRING_MODULITH_VERIFICATION_TESTING` CI quality gate.
 
-## 18. Nếu repetition N FAIL: thu bằng chứng gì?
+## 18. If Repetition N FAILS: What Evidence to Collect?
 
-| Triệu chứng | Nguồn cần nghi | Kiểm chứng ngay |
+| Symptom | Suspect Source | Verify Immediately |
 | --- | --- | --- |
-| Lượt 1 PASS, lượt 2 lỗi unique key | ID/transaction key cố định | Query row hiện có và ID fixture |
-| Baseline lượt 2 đã là `PAID` | Reuse aggregate hoặc fixture bẩn | Assert before status/lastEventId |
-| Timeout khi lượt tăng | Async backlog, DB pool, leak listener | Queue depth, active tasks, pool waits |
-| Event lượt trước xuất hiện lượt sau | Registry retry/subscription/singleton recorder | Correlation/target IDs, lifecycle |
-| Chỉ FAIL khi JVM restart | DB/broker state bền, registry pending | So fresh và shared environment |
-| Chỉ FAIL khi parallel | Shared fake, locks, global cleanup | So sequential/concurrent timeline |
-| JPA query mãi thấy state cũ | Persistence context/snapshot | Reader transaction và fresh query |
-| Kafka không nhận event mới | Consumer group/offset | Assignment/offset trước publish |
-| RabbitMQ nhận event cũ | Unacked/requeue | Queue/correlation/ack |
-| Test PASS sau khi thêm retry | Flaky bị che, chưa sửa root cause | Giữ seed, failure trace và trạng thái trước retry |
+| Run 1 PASSES, run 2 hits unique key error | Fixed ID / transaction key | Query existing rows and fixture IDs |
+| Run 2 baseline is already `PAID` | Reused aggregate or dirty fixture | Assert pre-stimulus status/`lastEventId` |
+| Timeouts grow as repetitions climb | Async backlog, DB pool, leaked listeners | Queue depth, active tasks, pool waits |
+| Previous run's event appears in next run | Registry retry / subscription / singleton recorder | Correlation/target IDs, lifecycles |
+| FAILS only across JVM restarts | Durable DB/broker state, pending registry | Compare fresh vs. shared environments |
+| FAILS only in parallel | Shared fakes, locks, global cleanup | Compare sequential vs. concurrent timelines |
+| JPA query keeps seeing old state | Persistence context/snapshot | Reader transactions and fresh queries |
+| Kafka misses new events | Consumer group/offsets | Assignment/offsets before publishing |
+| RabbitMQ delivers old events | Unacked/requeued messages | Queues/correlation/acks |
+| Test PASSES after adding retries | Flakiness masked, root cause unfixed | Keep seed, failure trace, and pre-retry state |
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Ghi **repetition index, seed, orderId, eventId, transactionId** và last observed state.
-2. Chạy test riêng, tuần tự trong cùng JVM/context.
-3. Xác minh baseline mỗi lượt trước stimulus.
-4. Kiểm tra static/singleton state, DB committed rows, registry incomplete, broker offsets và async task completion.
-5. Thay đúng một yếu tố isolation mỗi lần rồi replay.
-6. Thêm regression case với oracle theo ID và bounded wait; không đổi seed hoặc tăng timeout chỉ để chuyển đỏ thành xanh.
+1. Record **repetition index, seed, `orderId`, `eventId`, `transactionId`**, and last observed state.
+2. Run the test alone, sequentially inside the same JVM/context.
+3. Verify each run's baseline before the stimulus.
+4. Check static/singleton state, committed DB rows, incomplete registry entries, broker offsets, and async task completion.
+5. Change exactly one isolation factor at a time and replay.
+6. Add a regression case with an ID-scoped oracle and bounded wait; never change seeds or bump timeouts just to turn red into green.
 
-Report nên dùng ID/metadata giả, không dump secret hoặc toàn bộ environment variables.
+Reports should use dummy IDs/metadata and never dump secrets or entire environment variables.
 
-## 19. CI quality gate cho repeatability
+## 19. CI Quality Gate for Repeatability
 
-Một quality gate thực dụng:
+A pragmatic quality gate:
 
 1. **Architecture:** `ApplicationModules.of(...).verify()`.
-2. **Domain unit tests:** deterministic Clock/PRNG per invocation, boundary và business invariant.
-3. **Repeated module tests:** `@RepeatedTest` với `@ApplicationModuleTest`, fixture mới, baseline và event-specific state.
-4. **Persistence:** fixture commit, fresh reader, scoped cleanup sau handler completion.
-5. **Registry/recovery:** incomplete publication và resubmission test trong storage cô lập.
-6. **Broker:** Kafka/RabbitMQ topic/group/queue/ack và Testcontainers lifecycle.
-7. **Order sweep:** randomize thứ tự tuần tự, ghi seed; không trộn cùng lúc với parallel.
-8. **Parallel suite:** chạy riêng trên nhóm đủ isolation và giới hạn pool/forks.
-9. **Cross-run:** lặp Gradle task thật sự, có cả môi trường sạch và shared-test resources có chủ đích.
-10. **Failure-path:** một invocation FAIL không để dữ liệu/tác vụ phá invocation tiếp theo.
-11. **Diagnostics:** iteration/seed/IDs, transaction/commit/ack timeline, cleanup outcome.
-12. **Không che flaky:** test retries chỉ để thu bằng chứng, không làm root cause biến mất.
+2. **Domain unit tests:** deterministic `Clock`/PRNG per invocation, boundaries, and business invariants.
+3. **Repeated module tests:** `@RepeatedTest` with `@ApplicationModuleTest`, fresh fixtures, baselines, and event-specific state.
+4. **Persistence:** committed fixtures, fresh readers, scoped cleanup after handler completion.
+5. **Registry/recovery:** incomplete publication and resubmission tests in isolated storage.
+6. **Brokers:** Kafka/RabbitMQ topics/groups/queues/acks and Testcontainers lifecycles.
+7. **Order sweep:** sequential randomized ordering with logged seeds; never mixed simultaneously with parallelism.
+8. **Parallel suite:** run separately on sufficiently isolated groups with bounded pools/forks.
+9. **Cross-run:** actually repeat Gradle tasks across both fresh environments and intentionally shared test resources.
+10. **Failure paths:** one failing invocation must never let leftover data/tasks break the next invocation.
+11. **Diagnostics:** iteration/seed/IDs, transaction/commit/ack timelines, and cleanup outcomes.
+12. **No masking flakiness:** test retries gather evidence only, never erase root causes.
 
-Một test báo PASS phải chứng minh **event của chính lượt đó** tạo outcome đúng. Một pipeline chỉ nhìn “lần thử cuối PASS” trong khi những lần trước fail là bằng chứng không đủ.
+A PASSING test must prove **the current run's own event** produced the expected outcome. A pipeline looking only at "last retry PASSED" while earlier runs failed is insufficient evidence.
 
-## 20. Checklist trước khi merge
+## 20. Pre-Merge Checklist
 
-- [ ] Mỗi invocation có precondition và fixture riêng, không dùng dữ liệu từ lần trước.
-- [ ] Aggregate/event/transaction IDs đúng scope; không lấy ID chỉ từ frozen timestamp.
-- [ ] Baseline `AWAITING_PAYMENT` và null event ID được assert trước publish.
-- [ ] Predicate `Scenario` kiểm tra đúng event/transaction/amount đã commit.
-- [ ] Test không thể PASS nếu event của lượt hiện tại không được xử lý.
-- [ ] Fixture đã commit trước listener/reader khác transaction cần đọc.
-- [ ] Reader không dựa vào JPA entity được cache từ trước stimulus.
-- [ ] Timeout hữu hạn; không dùng sleep thay completion signal.
-- [ ] Random/clock/test configuration ổn định và không dùng chung mutable singleton.
-- [ ] Không dùng static counter/recorder/dedup làm oracle toàn cục.
-- [ ] Cleanup handle được gọi cả khi assertion FAIL.
-- [ ] Không xóa DB hoặc registry khi worker còn có thể ghi vào nó.
-- [ ] Cleanup theo owner/ID/namespace, không global `TRUNCATE` trên shared resource.
-- [ ] Registry incomplete publications không replay nhầm sang repetition tiếp.
-- [ ] Kafka group/offset và RabbitMQ queue/ack có namespace/correlation phù hợp.
-- [ ] Testcontainers và Spring context cache có lifecycle tương thích.
-- [ ] Có test lặp trong cùng JVM và rerun ở JVM mới theo scope đã công bố.
-- [ ] Sequential order dependency và concurrent race được thử **riêng**.
-- [ ] Khi fail có repetition index, seed, IDs và cleanup outcome để reproduce.
-- [ ] `ApplicationModules.verify()` vẫn kiểm tra module boundaries.
+- [ ] Does every invocation have its own preconditions and fixtures without relying on prior runs' data?
+- [ ] Are aggregate/event/transaction IDs scoped properly and never derived solely from a frozen timestamp?
+- [ ] Are `AWAITING_PAYMENT` baseline and null event ID asserted before publishing?
+- [ ] Does the `Scenario` predicate check the exact committed event/transaction/amount?
+- [ ] Is it impossible for the test to PASS if the current run's event is not processed?
+- [ ] Does the fixture commit before listeners/readers in other transactions read it?
+- [ ] Does the reader avoid relying on a JPA entity cached before the stimulus?
+- [ ] Are timeouts finite without substituting sleep for completion signals?
+- [ ] Are random/clock/test configurations deterministic without sharing mutable singletons?
+- [ ] Are static counters/recorders/dedup sets never used as global oracles?
+- [ ] Is the cleanup handle invoked even when assertions FAIL?
+- [ ] Are DBs or registries never wiped while workers can still write to them?
+- [ ] Is cleanup scoped by owner/ID/namespace rather than global `TRUNCATE` on shared resources?
+- [ ] Do incomplete registry publications never replay erroneously into the next repetition?
+- [ ] Do Kafka groups/offsets and RabbitMQ queues/acks use proper namespaces/correlations?
+- [ ] Are Testcontainers and Spring context cache lifecycles aligned?
+- [ ] Are both in-JVM repetitions and fresh-JVM reruns tested at their declared scopes?
+- [ ] Are sequential order dependencies and concurrent races tested **separately**?
+- [ ] On failure, are repetition index, seed, IDs, and cleanup outcomes captured for reproduction?
+- [ ] Does `ApplicationModules.verify()` still enforce module boundaries?
 
-## 21. Bài tập thực hành
+## 21. Hands-on Exercises
 
-**Bài A — fixed ID:** tạo bài `@RepeatedTest(3)` với `orderId` cố định và fixture commit; quan sát unique-key/stale-state. Sửa bằng ID mới và cleanup scope.
+**Exercise A — Fixed IDs:** Create a `@RepeatedTest(3)` with a hardcoded `orderId` and committed fixture; observe unique-key/stale-state errors. Fix with fresh IDs and scoped cleanup.
 
-**Bài B — domain seed:** chạy `PaymentDeadlineRepeatabilityTests`, ghi seed/delta của một repetition. Thử thay `SplittableRandom` local bằng static mutable RNG và giải thích phụ thuộc thứ tự.
+**Exercise B — Domain seeds:** Run `PaymentDeadlineRepeatabilityTests` and log the seed/delta of one repetition. Try replacing local `SplittableRandom` with a static mutable RNG and explain the order dependency.
 
-**Bài C — singleton recorder:** tạo fake bean chứa `List<Event>`. Lặp 10 lần và assert global count; chỉ ra kết luận sai. Sửa bằng event ID-scoped observations và lifecycle rõ.
+**Exercise C — Singleton recorders:** Create a fake bean holding `List<Event>`. Repeat 10 times asserting total count and point out the false conclusion. Fix with event-ID-scoped observations and clear lifecycles.
 
-**Bài D — module behavior:** triển khai `PaymentCaptureRepeatabilityTests` ở mục 6, thực hiện 25 repetitions với cùng Spring context. Kiểm tra baseline và exact event-specific outcome từng lượt.
+**Exercise D — Module behavior:** Implement `PaymentCaptureRepeatabilityTests` from Section 6 and run 25 repetitions sharing the Spring context. Verify baselines and exact event-specific outcomes on every run.
 
-**Bài E — false positive:** đổi oracle thành `findAnyPaidOrder().isPresent()`, seed một order `PAID` từ lượt trước. Chứng minh test PASS sai; sửa qua public query theo ID.
+**Exercise E — False positives:** Change the oracle to `findAnyPaidOrder().isPresent()` and seed a `PAID` order from a prior run. Prove the test PASSES falsely; fix via ID-scoped public queries.
 
-**Bài F — transaction/JPA:** dùng fixture đã flush nhưng chưa commit, listener async cần đọc order. Quan sát timeout rồi sửa transaction boundary; kiểm tra reader fresh state.
+**Exercise F — Transactions/JPA:** Use a fixture that flushes without committing while an async listener needs to read the order. Observe the timeout, fix the transaction boundary, and verify fresh reader state.
 
-**Bài G — failure tail:** ở một repetition có chủ đích, khiến listener fail hoặc chậm. Kiểm tra teardown không xóa DB trước khi worker quiescent; lần sau phải không bị event cũ ảnh hưởng.
+**Exercise G — Failure tails:** On one deliberate repetition, make the listener fail or run slowly. Confirm teardown does not delete DB rows before the worker becomes quiescent; ensure the next run is unaffected by the old event.
 
-**Bài H — Event Publication Registry:** để incomplete publication trong registry test riêng, thử resubmission qua restart. Chờ đúng event/target completion rồi hủy environment.
+**Exercise H — Event Publication Registry:** Leave an incomplete publication in a dedicated test registry and test resubmission across a restart. Wait for exact event/target completion before destroying the environment.
 
-**Bài I — Kafka/RabbitMQ:** chạy integration test hai lần trên broker test dùng chung. Quan sát offset/requeue; sửa bằng group/queue namespace và correlation ID.
+**Exercise I — Kafka/RabbitMQ:** Run an integration test twice against a shared test broker. Observe offsets/requeues; fix with group/queue namespaces and correlation IDs.
 
-**Bài J — Gradle rerun:** chạy cùng test task ba lần với `--rerun-tasks`; so sánh fresh container và shared DB/broker test. Không kết luận PASS nếu task không thực thi.
+**Exercise J — Gradle reruns:** Run the same test task three times with `--rerun-tasks`; compare fresh containers vs. shared test DBs/brokers. Never conclude PASS if the task did not execute.
 
-**Bài K — order/parallel:** chạy repeated tests trong suite random order, sau đó chạy parallel có kiểm soát. Phân biệt polluter/victim với race giữa hai worker.
+**Exercise K — Order vs. parallel:** Run repeated tests in a random-order suite, then in a controlled parallel run. Distinguish polluter/victim dependencies from two-worker races.
 
-**Bài L — architecture:** thử tạo import `payments.internal.*` từ `orders` trong nhánh học tập, kiểm tra `ApplicationModules.verify()` phát hiện rồi hoàn nguyên.
+**Exercise L — Architecture:** Try importing `payments.internal.*` from `orders` on a learning branch, verify `ApplicationModules.verify()` catches it, then revert.
 
-**Tiêu chí đạt:** kết luận của cùng test ổn định qua nhiều lượt, một lượt thất bại không làm nhiễm lượt khác, các side effects có owner, và CI có bằng chứng tách biệt cho repeatability, order dependency, race và ranh giới kiến trúc.
+**Completion criteria:** The exact same test produces consistent conclusions across runs, a failing run never pollutes subsequent runs, side effects have clear owners, and CI provides separate evidence for repeatability, order dependencies, races, and architectural boundaries.
 
-## 22. Ghi nhớ và tài liệu tham khảo
+## 22. Key Takeaways and References
 
-**Test có thể chạy lại nhiều lần phải lặp chính phép kiểm, không lặp lại dữ liệu của lượt trước.** Mỗi lượt cần fixture mới, identity riêng, stimulus chính xác, state sau commit và teardown an toàn. `@RepeatedTest` giúp phát hiện state leakage trong cùng JVM; chạy lại Gradle và Testcontainers/DB/broker theo nhiều scope làm lộ state bền; idempotency của cùng logical event là một test riêng.
+**Repeatable tests must repeat the verification itself, not replay leftover data from the previous run.** Every run needs fresh fixtures, distinct identities, exact stimuli, post-commit state, and failure-safe teardown. `@RepeatedTest` catches in-JVM state leaks; Gradle reruns and multi-scope Testcontainers/DB/broker runs expose durable state; and logical-event idempotency belongs in its own dedicated test.
 
-Trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`, kết hợp `@ApplicationModuleTest`, `Scenario` và `ApplicationModules.verify()` để CI bảo vệ đồng thời hành vi, isolation và dependency boundaries.
+In the `SPRING_MODULITH_VERIFICATION_TESTING` unit, pair `@ApplicationModuleTest`, `Scenario`, and `ApplicationModules.verify()` so CI protects behavior, isolation, and dependency boundaries together.
 
-Tài liệu tham khảo:
+References:
 
-- [JUnit 5 — Repeated Tests](https://junit.org/junit5/docs/current/user-guide/#writing-tests-repeated-tests): `@RepeatedTest`, `RepetitionInfo` và lifecycle.
+- [JUnit 5 — Repeated Tests](https://junit.org/junit5/docs/current/user-guide/#writing-tests-repeated-tests): `@RepeatedTest`, `RepetitionInfo`, and lifecycles.
 - [JUnit 5 — Test Instance Lifecycle](https://junit.org/junit5/docs/current/user-guide/#writing-tests-test-instance-lifecycle): `PER_METHOD`, `PER_CLASS`.
-- [JUnit 5 — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): concurrent tests và isolation.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và `PublishedEvents`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listener, Event Publication Registry và retry.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và module boundaries.
+- [JUnit 5 — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): concurrent tests and isolation.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and `PublishedEvents`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listeners, Event Publication Registry, and retries.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module boundaries.
 - [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): context reuse.
-- [Spring Framework — Test-managed Transactions](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): transaction boundaries trong test.
-- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): rerun tasks và test filtering.
-- [Testcontainers for Java](https://java.testcontainers.org/): lifecycle database/broker test.
-- [Java SE — Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): business time trong tests.
-- [Java SE — SplittableRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SplittableRandom.html): PRNG với seed.
+- [Spring Framework — Test-managed Transactions](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): transaction boundaries in tests.
+- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): rerunning tasks and test filtering.
+- [Testcontainers for Java](https://java.testcontainers.org/): test database/broker lifecycles.
+- [Java SE — Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): business time in tests.
+- [Java SE — SplittableRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SplittableRandom.html): seedable PRNG.

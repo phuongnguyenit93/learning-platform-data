@@ -1,28 +1,28 @@
-# Lọc violation bằng detectViolations()
+# Filtering Violations with detectViolations()
 
-Khi kiểm tra kiến trúc bằng Spring Modulith, có lúc nhóm cần xem toàn bộ violation, phân loại chúng và tạm thời chấp nhận một ngoại lệ đã được ghi nhận trong kế hoạch migration. Gọi ApplicationModules.verify() sẽ ném exception ngay khi phát hiện vi phạm. Nếu cần xử lý kết quả trước khi quyết định build có thất bại hay không, hãy dùng ApplicationModules.detectViolations().
+When verifying architecture with Spring Modulith, a team sometimes needs to inspect all violations, classify them, and temporarily accept an exception documented in a migration plan. Calling ApplicationModules.verify() throws an exception immediately when violations are found. If you need to process the results before deciding whether the build should fail, use ApplicationModules.detectViolations().
 
-Phương thức này trả về một đối tượng Violations. Ta có thể xem thông điệp, lọc tập violation bằng predicate rồi gọi throwIfPresent() để ném exception nếu vẫn còn vi phạm cần xử lý. Điểm quan trọng của bài thực hành là hiểu đúng chiều lọc: filter() giữ lại các violation mà predicate trả về true. Vì vậy, muốn loại một ngoại lệ đã được duyệt, predicate phải trả về false cho ngoại lệ đó.
+This method returns a Violations object. You can inspect its messages, filter the violation set with a predicate, and then call throwIfPresent() to throw an exception if unaccepted violations remain. The key point of this exercise is understanding the filter direction: filter() retains violations for which the predicate returns true. Therefore, to exclude an approved exception, the predicate must return false for that exception.
 
-Trong SPRING_MODULITH_MODULE_MODEL, bài lab dùng một hệ thống cửa hàng giả lập có module order, inventory và catalog. Ta sẽ cố ý tạo một dependency tới package internal, đọc kết quả, loại đúng một vi phạm chuyển tiếp có phạm vi hẹp, xác nhận một vi phạm khác vẫn làm test thất bại, rồi gỡ ngoại lệ khi migration hoàn tất.
+In SPRING_MODULITH_MODULE_MODEL, this lab uses a simulated shop system with order, inventory, and catalog modules. We will intentionally create a dependency on an internal package, inspect the results, exclude exactly one narrowly scoped transitional violation, verify that another violation still fails the test, and remove the exception once migration completes.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài lab, bạn có thể:
+After this lab, you will be able to:
 
-- Tạo ApplicationModules từ lớp ứng dụng.
-- Dùng detectViolations() để thu thập các lỗi kiến trúc mà không ném exception ngay.
-- Đọc các message bằng getMessages() và kiểm tra tập kết quả bằng hasViolations().
-- Hiểu Violation và Violations khác nhau như thế nào.
-- Dùng filter(Predicate<Violation>) để giữ lại những lỗi cần tiếp tục xử lý.
-- Dùng Violation.hasMessageContaining() để nhận diện một ngoại lệ cụ thể.
-- Gọi throwIfPresent() để giữ build thất bại nếu còn vi phạm chưa được chấp nhận.
-- Viết test bảo đảm ngoại lệ tạm thời không che một lỗi mới.
-- Loại bỏ bộ lọc ngoại lệ sau khi migration kết thúc.
+- Create ApplicationModules from the application class.
+- Use detectViolations() to collect architectural violations without throwing immediately.
+- Read messages with getMessages() and check the result set with hasViolations().
+- Understand how Violation differs from Violations.
+- Use filter(Predicate<Violation>) to retain errors that still need attention.
+- Use Violation.hasMessageContaining() to identify a specific exception.
+- Call throwIfPresent() to keep the build failing if unapproved violations remain.
+- Write tests ensuring a temporary exception does not mask a new error.
+- Remove the exception filter after migration finishes.
 
-## 2. Bối cảnh bài lab
+## 2. Lab Context
 
-Ứng dụng ShopApplication có ba application module:
+The ShopApplication has three application modules:
 
 ~~~text
 com.example.shop
@@ -40,11 +40,11 @@ com.example.shop
         └── ProductRepository.java
 ~~~
 
-Module inventory công bố InventoryAvailability tại package gốc. InventoryRepository nằm trong package internal và không phải API mà module khác được phép sử dụng.
+The inventory module exposes InventoryAvailability in its root package. InventoryRepository resides in the internal package and is not an API other modules are permitted to use.
 
-Module catalog cũng có API ProductCatalog tại package gốc; ProductRepository nằm trong package internal để phục vụ implementation của catalog.
+The catalog module also exposes its ProductCatalog API in its root package; ProductRepository resides in its internal package to serve catalog's implementation.
 
-Trong lúc chuyển đổi hệ thống legacy, lớp LegacyStockLookup vẫn đang truy cập trực tiếp InventoryRepository. Nhóm đã ghi nhận đây là ngoại lệ tạm thời với mã công việc ARCH-142, dự kiến loại bỏ sau khi chuyển xong caller cũ.
+During legacy system migration, LegacyStockLookup still directly accesses InventoryRepository. The team recorded this as a temporary exception under tracking ticket ARCH-142, scheduled for removal once the legacy caller is migrated.
 
 ~~~java
 package com.example.shop.inventory;
@@ -103,11 +103,11 @@ class LegacyStockLookup {
 }
 ~~~
 
-Vì inventory là module đóng và InventoryRepository thuộc package internal, dependency trên vi phạm encapsulation. Đây là violation có thật. Việc tạm lọc nó trong bài lab chỉ minh họa cách quản lý một ngoại lệ đã được duyệt; mục tiêu cuối cùng vẫn là chuyển caller sang InventoryAvailability.
+Because inventory is a closed module and InventoryRepository belongs to an internal package, that dependency violates encapsulation. This is a genuine violation. Filtering it temporarily in this lab only demonstrates how to manage an approved exception; the ultimate goal remains migrating the caller to InventoryAvailability.
 
-## 3. Chuẩn bị architecture test
+## 3. Preparing the Architecture Test
 
-Tạo test trong source set test của ứng dụng:
+Create a test in the application's test source set:
 
 ~~~java
 package com.example.shop;
@@ -124,13 +124,13 @@ class ModularityTests {
 }
 ~~~
 
-Chạy test và quan sát kết quả. Nếu có dependency tới package internal, verify() sẽ ném exception mô tả các violation được phát hiện.
+Run the test and observe the output. If there is a dependency on an internal package, verify() throws an exception describing the detected violations.
 
-Hãy đọc toàn bộ message. Đừng chỉ sửa class đầu tiên được nhắc tới vì một lần verification có thể tìm thấy nhiều dependency sai cùng lúc.
+Read the full message. Do not stop after fixing the first class mentioned, because a single verification run can uncover multiple invalid dependencies at once.
 
-## 4. Thu thập violation bằng detectViolations()
+## 4. Collecting Violations with detectViolations()
 
-Thay verify() bằng detectViolations():
+Replace verify() with detectViolations():
 
 ~~~java
 package com.example.shop;
@@ -153,87 +153,87 @@ class ModularityTests {
 }
 ~~~
 
-detectViolations() thực thi các verification và trả về Violations thay vì ném exception ngay khi có lỗi. Ta có thể đọc kết quả rồi mới quyết định cách xử lý.
+detectViolations() executes the verifications and returns Violations instead of throwing immediately on failure. We can inspect the results before deciding how to handle them.
 
-Một số API quan trọng:
+Key APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| ApplicationModules.detectViolations() | Chạy verification và trả về tập Violations |
-| ApplicationModules.detectViolations(options) | Chạy verification theo VerificationOptions được truyền vào |
-| Violations.hasViolations() | Cho biết tập có còn violation hay không |
-| Violations.getMessages() | Trả về danh sách message của các violation |
-| Violations.filter(predicate) | Trả về tập chỉ gồm các violation khớp predicate |
-| Violations.throwIfPresent() | Ném chính đối tượng Violations nếu tập còn vi phạm |
-| Violation.getMessage() | Lấy message của một violation |
-| Violation.hasMessageContaining(text) | Kiểm tra message có chứa đoạn text hay không |
+| ApplicationModules.detectViolations() | Runs verification and returns a Violations set |
+| ApplicationModules.detectViolations(options) | Runs verification using the supplied VerificationOptions |
+| Violations.hasViolations() | Indicates whether any violations remain in the set |
+| Violations.getMessages() | Returns the list of violation messages |
+| Violations.filter(predicate) | Returns a set containing only violations matching the predicate |
+| Violations.throwIfPresent() | Throws the Violations object itself if violations remain |
+| Violation.getMessage() | Retrieves the message of a single violation |
+| Violation.hasMessageContaining(text) | Checks whether the message contains the given text |
 
-ApplicationModules.detectViolations() luôn thực thi verification khi được gọi. Điều này khác với verify(), vốn tránh chạy lại nếu verification trên cùng instance đã được thực hiện. Vì vậy, nếu muốn xem kết quả cụ thể sau khi thay đổi VerificationOptions, hãy gọi detectViolations(options) với options cần kiểm tra.
+ApplicationModules.detectViolations() always executes verification when called. This differs from verify(), which skips re-running if verification has already run on the same instance. Therefore, if you want to inspect specific results after changing VerificationOptions, call detectViolations(options) with the options you want to test.
 
-## 5. Kiểm tra trạng thái tập violation
+## 5. Checking the State of the Violation Set
 
-Không phải lần chạy nào cũng có lỗi. Dùng hasViolations() để phân biệt:
+Not every run produces errors. Use hasViolations() to distinguish the two cases:
 
 ~~~java
 Violations violations =
         ApplicationModules.of(ShopApplication.class).detectViolations();
 
 if (violations.hasViolations()) {
-    System.out.println("Phát hiện lỗi kiến trúc:");
+    System.out.println("Architectural violations detected:");
     violations.getMessages().forEach(System.out::println);
 } else {
-    System.out.println("Không phát hiện violation.");
+    System.out.println("No violations detected.");
 }
 ~~~
 
-getMessages() trả về danh sách thông điệp để hiển thị trong log hoặc báo cáo test. Có thể dùng số lượng message để hỗ trợ chẩn đoán:
+getMessages() returns a list of messages for logging or test reporting. You can use the message count to assist diagnostics:
 
 ~~~java
 int messageCount = violations.getMessages().size();
-System.out.println("Số message: " + messageCount);
+System.out.println("Message count: " + messageCount);
 ~~~
 
-Không nên dựa vào số message để suy ra số dependency sai trong mọi trường hợp. Một violation tổng hợp có thể chứa nhiều chi tiết. Hãy đọc nội dung message và source reference trước khi phân loại.
+Do not rely on message count to deduce the exact number of invalid dependencies in all cases. A composite violation may contain multiple details. Read the message contents and source references before classifying.
 
-## 6. Hiểu đúng chiều hoạt động của filter()
+## 6. Understanding the Direction of filter()
 
-Đây là điểm quan trọng nhất của bài lab.
+This is the most critical point of the lab.
 
 ~~~java
 Violations filtered = violations.filter(predicate);
 ~~~
 
-filter() giữ lại các violation mà predicate trả về true. Nó không có nghĩa là “lọc bỏ những gì predicate chọn”.
+filter() keeps violations for which the predicate returns true. It does not mean "filter out whatever the predicate matches."
 
-Ví dụ, nếu muốn chỉ giữ lỗi có nhắc tới LegacyStockLookup:
+For example, if you want to keep only errors mentioning LegacyStockLookup:
 
 ~~~java
 Violations onlyLegacy = violations.filter(
         violation -> violation.hasMessageContaining("LegacyStockLookup"));
 ~~~
 
-Kết quả onlyLegacy chỉ còn các violation khớp điều kiện. Nếu gọi onlyLegacy.throwIfPresent(), các violation này vẫn làm test thất bại.
+The resulting onlyLegacy contains only matching violations. If you call onlyLegacy.throwIfPresent(), those violations will still fail the test.
 
-Để bỏ qua một ngoại lệ đã được chấp nhận và giữ lại mọi lỗi khác, cần đảo predicate:
+To skip an approved exception and retain all other errors, negate the predicate:
 
 ~~~java
 Violations remaining = violations.filter(
         violation -> !isApprovedTemporaryException(violation));
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Predicate trả về false cho violation đã được chấp nhận, vì vậy violation đó bị loại khỏi kết quả.
-- Predicate trả về true cho các violation còn lại, vì vậy chúng tiếp tục được giữ lại.
-- throwIfPresent() chỉ ném exception nếu tập remaining vẫn còn lỗi.
+- The predicate returns false for the approved violation, so that violation is excluded from the result.
+- The predicate returns true for all other violations, so they are retained.
+- throwIfPresent() throws an exception only if remaining still contains errors.
 
-Nếu quên dấu phủ định, bộ lọc sẽ giữ đúng ngoại lệ cần bỏ qua và loại những lỗi khác. Đây là lỗi logic nguy hiểm vì test có thể cho kết quả ngược với mục đích của nhóm.
+If you forget the negation operator, the filter keeps the very exception meant to be ignored and drops all other errors. That is a dangerous logic bug because the test behaves in the exact opposite way of what the team intended.
 
-## 7. Nhận diện ngoại lệ hẹp bằng Violation.hasMessageContaining()
+## 7. Narrowly Identifying Exceptions with Violation.hasMessageContaining()
 
-Trong API của Spring Modulith, Violation biểu diễn một lỗi kiến trúc riêng lẻ. Có thể dùng hasMessageContaining() để nhận diện một đoạn thông điệp cụ thể.
+In the Spring Modulith API, Violation represents a single architectural violation. You can use hasMessageContaining() to match a specific message fragment.
 
-Định nghĩa predicate cho ngoại lệ của bài lab:
+Define the predicate for the lab's exception:
 
 ~~~java
 import org.springframework.modulith.core.Violation;
@@ -244,11 +244,11 @@ private static boolean isApprovedTemporaryException(Violation violation) {
 }
 ~~~
 
-Predicate yêu cầu cả tên consumer LegacyStockLookup và kiểu nội bộ InventoryRepository cùng xuất hiện trong message. Điều kiện này hẹp hơn nhiều so với việc bỏ qua mọi violation có nhắc tới module order hoặc inventory.
+The predicate requires both the consumer name LegacyStockLookup and the internal type InventoryRepository to appear in the message. This condition is far narrower than ignoring every violation mentioning the order or inventory module.
 
-Đoạn text cần được xác nhận từ message thực tế trên phiên bản Spring Modulith mà dự án đang sử dụng. Nếu message không chứa tên đơn giản như ví dụ, hãy điều chỉnh theo đoạn ổn định có trong diagnostic thực tế.
+Verify the substring against actual diagnostic messages produced by the Spring Modulith version your project uses. If the message does not contain simple names as shown, adjust the predicate to a stable substring from the real diagnostic output.
 
-Không dùng một điều kiện quá rộng như:
+Do not use an overly broad condition such as:
 
 ~~~java
 private static boolean isApprovedTemporaryException(Violation violation) {
@@ -256,11 +256,11 @@ private static boolean isApprovedTemporaryException(Violation violation) {
 }
 ~~~
 
-Điều kiện trên có thể vô tình bỏ qua nhiều lỗi khác của module order, kể cả lỗi mới xuất hiện sau này.
+Such a condition could accidentally silence many unrelated violations in the order module, including brand-new ones introduced later.
 
-## 8. Kết hợp detectViolations(), filter() và throwIfPresent()
+## 8. Combining detectViolations(), filter(), and throwIfPresent()
 
-Đây là mẫu xử lý chính của bài:
+Here is the core pattern of this exercise:
 
 ~~~java
 package com.example.shop;
@@ -294,33 +294,33 @@ class ModularityTests {
 }
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
 ~~~mermaid
 flowchart TD
     A["ApplicationModules.detectViolations()"] --> B["Violations"]
-    B --> C["In và xem getMessages()"]
+    B --> C["Print and inspect getMessages()"]
     C --> D["filter(predicate)"]
-    D --> E{"Violation có khớp ngoại lệ đã duyệt?"}
-    E -->|Có| F["Predicate false: loại khỏi tập còn lại"]
-    E -->|Không| G["Predicate true: giữ lại"]
-    F --> H["Tập remaining"]
+    D --> E{"Does violation match approved exception?"}
+    E -->|Yes| F["Predicate false: drop from remaining set"]
+    E -->|No| G["Predicate true: keep"]
+    F --> H["Remaining set"]
     G --> H
-    H --> I{"Còn violation?"}
-    I -->|Không| J["throwIfPresent() kết thúc bình thường"]
-    I -->|Có| K["throwIfPresent() ném Violations"]
+    H --> I{"Any violations left?"}
+    I -->|No| J["throwIfPresent() finishes normally"]
+    I -->|Yes| K["throwIfPresent() throws Violations"]
 ~~~
 
-Mẫu này không sửa dependency sai. Nó chỉ cho phép pipeline tiếp tục trong thời gian ngoại lệ đã được chấp thuận còn tồn tại. Nhóm vẫn cần có issue, người phụ trách và thời hạn để xóa ngoại lệ.
+This pattern does not fix the invalid dependency. It merely allows the pipeline to pass while the approved exception exists. The team still needs an issue, an owner, and a deadline to eliminate the exception.
 
-## 9. Bảo đảm bộ lọc không che lỗi mới
+## 9. Ensuring the Filter Does Not Mask New Errors
 
-Một bộ lọc tốt phải chứng minh được hai điều:
+A solid filter must prove two things:
 
-1. Ngoại lệ đã duyệt được loại khỏi tập còn lại.
-2. Một violation khác vẫn được giữ và khiến test thất bại.
+1. The approved exception is removed from the remaining set.
+2. Any other violation is retained and causes the test to fail.
 
-Để kiểm tra điều thứ hai, tạo thêm một dependency sai có chủ đích, chẳng hạn một lớp trong order truy cập ProductRepository thuộc catalog.internal. Khi đó, message mới không khớp đồng thời LegacyStockLookup và InventoryRepository.
+To verify the second point, intentionally add another invalid dependency—for instance, a class in order accessing ProductRepository in catalog.internal. Its message will not match both LegacyStockLookup and InventoryRepository simultaneously.
 
 ~~~java
 package com.example.shop.order.internal;
@@ -339,20 +339,20 @@ class LegacyProductLookup {
 }
 ~~~
 
-Chạy lại test:
+Re-run the test:
 
-- Violation LegacyStockLookup → InventoryRepository được loại khỏi tập remaining.
-- Violation LegacyProductLookup → ProductRepository không khớp ngoại lệ.
-- remaining.hasViolations() trả về true.
-- remaining.throwIfPresent() ném exception và test thất bại.
+- The LegacyStockLookup → InventoryRepository violation is dropped from remaining.
+- The LegacyProductLookup → ProductRepository violation does not match the exception.
+- remaining.hasViolations() returns true.
+- remaining.throwIfPresent() throws an exception and the test fails.
 
-Đây là kết quả mong muốn. Bộ lọc cho phép đúng một ngoại lệ và vẫn giữ hàng rào cho mọi lỗi khác.
+This is the expected outcome. The filter permits exactly one exception while keeping the guardrail active for every other error.
 
-## 10. Viết assertion cho kết quả sau lọc
+## 10. Writing Assertions for Filtered Results
 
-Có thể viết test rõ hơn bằng JUnit:
+You can write clearer JUnit tests:
 
-Các method test dưới đây được đặt trong class ModularityTests ở cùng package com.example.shop. Dùng các import sau cho cả ba ví dụ:
+The test methods below live in the ModularityTests class in package com.example.shop. Use these imports for all three examples:
 
 ~~~java
 package com.example.shop;
@@ -373,21 +373,21 @@ void filtersOnlyTheApprovedLegacyDependency() {
             ApplicationModules.of(ShopApplication.class).detectViolations();
 
     assertTrue(detected.hasViolations(),
-            "Fixture cần có violation legacy đã biết");
+            "Fixture must contain the known legacy violation");
 
     Violations remaining = detected.filter(
             violation -> !isApprovedTemporaryException(violation));
 
     assertTrue(remaining.hasViolations(),
-            "Fixture thứ hai cần chứng minh lỗi ngoài ngoại lệ vẫn còn");
+            "Second fixture must prove non-exempt errors remain");
 
     remaining.getMessages().forEach(System.out::println);
 }
 ~~~
 
-Test trên giả định fixture đã có cả ngoại lệ được duyệt và một lỗi khác. Nếu chỉ có một ngoại lệ, assertion remaining.hasViolations() phải là false. Hãy thiết kế fixture rõ ràng thay vì dùng cùng một assertion cho hai trạng thái khác nhau.
+This test assumes the fixture contains both the approved exception and another error. If only the single exception exists, remaining.hasViolations() would be false. Design clear fixtures rather than reusing the same assertion across two different states.
 
-Một test riêng cho trường hợp chỉ có ngoại lệ:
+A separate test for the exception-only state:
 
 ~~~java
 @Test
@@ -403,7 +403,7 @@ void leavesNoViolationsWhenOnlyApprovedExceptionExists() {
 }
 ~~~
 
-Một test khác cho trường hợp có violation ngoài ngoại lệ:
+Another test for the case with an unexpected violation:
 
 ~~~java
 @Test
@@ -419,65 +419,65 @@ void stillFailsWhenAnUnexpectedViolationExists() {
 }
 ~~~
 
-Hai ví dụ này là hai trạng thái fixture khác nhau. Không đặt cả hai test trên cùng một cấu trúc source nếu cấu trúc đó luôn tạo đồng thời hai violation.
+These two examples represent two distinct fixture states. Do not run both tests against a single source structure that always produces both violations simultaneously.
 
-## 11. Lọc theo message có giới hạn gì?
+## 11. What Are the Limitations of Message-Based Filtering?
 
-Violation cung cấp message và phương thức hasMessageContaining(), vì vậy lọc theo message là cách thực tế để nhận diện một ngoại lệ cụ thể. Tuy nhiên, message vẫn là nội dung chẩn đoán và có thể thay đổi khi phiên bản thư viện hoặc cách diễn đạt diagnostic thay đổi.
+Violation provides its message and the hasMessageContaining() method, making message filtering a practical way to identify a specific exception. However, messages are diagnostic text and may change when library versions or diagnostic phrasing evolve.
 
-Khi dùng message để lọc:
+When filtering by message:
 
-- Chọn chuỗi đủ đặc trưng cho đúng dependency.
-- Kết hợp nhiều điều kiện khi cần phân biệt consumer và provider.
-- Không dùng từ chung như order, inventory, internal hoặc dependency một mình.
-- Khi nâng phiên bản Spring Modulith, kiểm tra lại message và test filter.
-- Nếu message thay đổi, cập nhật predicate sau khi xác nhận violation vẫn là cùng một ngoại lệ.
+- Choose strings specific enough to pinpoint the exact dependency.
+- Combine multiple conditions when needed to distinguish consumer and provider.
+- Avoid generic terms like order, inventory, internal, or dependency on their own.
+- When upgrading Spring Modulith, re-verify messages and filter tests.
+- If a message changes, update the predicate only after confirming the violation still represents the same exception.
 
-Không nên phân tích message thành một parser tổng quát cho mọi violation. Bộ lọc chỉ nên xử lý một ngoại lệ đã biết, không trở thành hệ thống suy đoán nguyên nhân lỗi.
+Do not turn message inspection into a general-purpose parser for all violations. A filter should handle only a known exception, not act as an error-inference engine.
 
-## 12. Không biến ngoại lệ tạm thời thành chính sách lâu dài
+## 12. Do Not Let a Temporary Exception Become Permanent Policy
 
-Một filter được đưa vào test có thể khiến violation đã biết không còn chặn build. Vì vậy, ngoại lệ phải được quản lý giống một khoản nợ kỹ thuật:
+Introducing a filter into tests means a known violation no longer blocks builds. Therefore, the exception must be tracked like technical debt:
 
-| Thông tin | Ví dụ |
+| Field | Example |
 |---|---|
 | Consumer | LegacyStockLookup |
 | Provider | inventory |
-| Reference nội bộ | InventoryRepository |
-| Lý do | Caller cũ chưa được chuyển sang API module |
-| Mã theo dõi | ARCH-142 |
-| Owner | Nhóm phụ trách order migration |
-| Hạn xử lý | Release đã thống nhất trong kế hoạch migration |
-| Điều kiện xóa filter | Không còn reference tới InventoryRepository |
+| Internal reference | InventoryRepository |
+| Reason | Legacy caller not yet migrated to module API |
+| Tracking ID | ARCH-142 |
+| Owner | Order migration team |
+| Target deadline | Release agreed upon in the migration plan |
+| Filter removal condition | No remaining references to InventoryRepository |
 
-Khi điều kiện hoàn tất đạt được:
+Once the completion condition is met:
 
-1. Chuyển LegacyStockLookup sang InventoryAvailability.
-2. Xóa import tới inventory.internal.InventoryRepository.
-3. Xóa predicate isApprovedTemporaryException().
-4. Gọi ApplicationModules.verify() hoặc detectViolations().throwIfPresent() không có ngoại lệ.
-5. Xóa issue migration khi code và kiểm tra đã hoàn tất.
+1. Migrate LegacyStockLookup to InventoryAvailability.
+2. Remove the import of inventory.internal.InventoryRepository.
+3. Delete the isApprovedTemporaryException() predicate.
+4. Call ApplicationModules.verify() or detectViolations().throwIfPresent() with no exceptions.
+5. Close the migration issue once code and checks are complete.
 
-Đừng chỉ xóa filter rồi xem test thất bại là xong. Hãy sửa dependency trong source trước để ranh giới module thực sự được tuân thủ.
+Do not simply delete the filter and treat the failing test as the end of it. Fix the dependency in source code first so module boundaries are genuinely respected.
 
-## 13. Khi nào dùng detectViolations() và khi nào dùng verify()?
+## 13. When to Use detectViolations() vs. verify()?
 
-| Nhu cầu | API phù hợp |
+| Need | Suitable API |
 |---|---|
-| Chỉ cần test pass/fail theo tất cả quy tắc | verify() |
-| Cần xem từng violation trước khi quyết định | detectViolations() |
-| Cần tạm bỏ qua một ngoại lệ đã duyệt | detectViolations().filter(...).throwIfPresent() |
-| Cần hiển thị toàn bộ message trong báo cáo | detectViolations().getMessages() |
-| Cần chạy verification với tập ArchRule bổ sung | detectViolations(options) |
-| Cần xác nhận tập sau lọc rỗng | hasViolations() rồi throwIfPresent() |
+| Just need pass/fail across all rules | verify() |
+| Need to inspect each violation before deciding | detectViolations() |
+| Need to temporarily ignore an approved exception | detectViolations().filter(...).throwIfPresent() |
+| Need to display all messages in a report | detectViolations().getMessages() |
+| Need to run verification with additional ArchRules | detectViolations(options) |
+| Need to assert the filtered set is empty | hasViolations() then throwIfPresent() |
 
-detectViolations() không thay thế verify() trong mọi trường hợp. Nó cung cấp quyền kiểm soát kết quả trước khi ném exception. Nếu không có ngoại lệ cần xử lý, verify() vẫn là cách ngắn gọn để bảo vệ module boundary.
+detectViolations() does not replace verify() in every scenario. It gives you control over results before throwing an exception. When there are no exceptions to handle, verify() remains the concise way to enforce module boundaries.
 
-## 14. Kiểm tra ảnh hưởng của VerificationOptions
+## 14. Checking the Impact of VerificationOptions
 
-Mặc định, verification có thể bao gồm các rule bổ sung tùy theo classpath, chẳng hạn jMolecules verification khi thư viện tương ứng hiện diện.
+By default, verification may include additional rules depending on the classpath, such as jMolecules verifications when that library is present.
 
-Nếu bài lab cần dùng options, có thể truyền options vào detectViolations():
+If your lab needs custom options, pass them into detectViolations():
 
 ~~~java
 import org.springframework.modulith.core.VerificationOptions;
@@ -489,85 +489,85 @@ Violations violations =
                 .detectViolations(options);
 ~~~
 
-Nếu thêm ArchRule tùy chỉnh, hãy xác định rõ muốn giữ rule bổ sung mặc định hay thay thế chúng. andAdditionalVerifications() đăng ký rule mới bên cạnh các rule mặc định; withAdditionalVerifications() định nghĩa lại tập additional verification. Không thay đổi options chỉ để làm biến mất violation mà chưa xác định nguồn của nó.
+When adding custom ArchRules, decide clearly whether to retain default additional rules or replace them. andAdditionalVerifications() registers new rules alongside defaults; withAdditionalVerifications() redefines the set of additional verifications. Never tweak options simply to make a violation disappear without identifying its source.
 
-Khi so sánh hai lần chạy, ghi lại classpath và options. Nếu classpath khác nhau, tập verification có thể khác nhau dù source không thay đổi.
+When comparing two runs, record both classpath and options. If the classpath differs, the verification set may differ even when source code has not changed.
 
-## 15. Bài tập tự thực hành
+## 15. Self-Guided Exercises
 
-### Bài tập A — Quan sát toàn bộ violation
+### Exercise A — Observe All Violations
 
-1. Tạo ApplicationModules từ ShopApplication.
-2. Gọi detectViolations().
-3. In tất cả message.
-4. Xác nhận hasViolations() phản ánh đúng trạng thái.
-5. Ghi lại consumer, provider và package trong từng message.
+1. Create ApplicationModules from ShopApplication.
+2. Call detectViolations().
+3. Print all messages.
+4. Confirm hasViolations() reflects the true state.
+5. Record the consumer, provider, and package from each message.
 
-Kết quả mong đợi: bạn có thể xác định chính xác dependency nào đang vi phạm mà không phải đọc toàn bộ stack trace.
+Expected outcome: you can pinpoint exactly which dependency is violating rules without reading an entire stack trace.
 
-### Bài tập B — Lọc đúng một ngoại lệ
+### Exercise B — Filter Exactly One Exception
 
-1. Tạo predicate nhận diện LegacyStockLookup và InventoryRepository.
-2. Gọi filter() với predicate phủ định.
-3. In getMessages() của tập còn lại.
-4. Gọi throwIfPresent().
+1. Write a predicate matching LegacyStockLookup and InventoryRepository.
+2. Call filter() with the negated predicate.
+3. Print getMessages() of the remaining set.
+4. Call throwIfPresent().
 
-Kết quả mong đợi: ngoại lệ ARCH-142 không còn trong tập remaining; mọi violation khác vẫn được giữ.
+Expected outcome: exception ARCH-142 is gone from remaining; all other violations remain.
 
-### Bài tập C — Chứng minh lỗi mới không bị che
+### Exercise C — Prove New Errors Are Not Masked
 
-1. Thêm LegacyProductLookup tham chiếu catalog.internal.ProductRepository.
-2. Chạy detectViolations().
-3. Dùng lại predicate của bài tập B.
-4. Xác nhận remaining.hasViolations() là true.
-5. Xác nhận throwIfPresent() ném Violations.
+1. Add LegacyProductLookup referencing catalog.internal.ProductRepository.
+2. Run detectViolations().
+3. Reuse the predicate from Exercise B.
+4. Confirm remaining.hasViolations() is true.
+5. Confirm throwIfPresent() throws Violations.
 
-Kết quả mong đợi: bộ lọc không loại bỏ lỗi mới của catalog.
+Expected outcome: the filter does not drop the new catalog violation.
 
-### Bài tập D — Gỡ ngoại lệ
+### Exercise D — Remove the Exception
 
-1. Chuyển LegacyStockLookup sang InventoryAvailability.
-2. Xóa dependency tới InventoryRepository.
-3. Xóa predicate ngoại lệ và mã ARCH-142 khỏi test.
-4. Chạy module verification không có filter.
+1. Migrate LegacyStockLookup to InventoryAvailability.
+2. Remove the dependency on InventoryRepository.
+3. Remove the exception predicate and ARCH-142 reference from the test.
+4. Run module verification without any filter.
 
-Kết quả mong đợi: test pass mà không cần ngoại lệ.
+Expected outcome: the test passes without needing any exception.
 
-## 16. Tiêu chí nghiệm thu bài lab
+## 16. Lab Acceptance Criteria
 
-Bài lab hoàn tất khi:
+The lab is complete when:
 
-- [ ] Có thể tạo module model từ ShopApplication.
-- [ ] Có ít nhất một violation được tạo có chủ đích.
-- [ ] Đã in và đọc getMessages().
-- [ ] Hiểu hasViolations() và throwIfPresent().
-- [ ] Hiểu filter() giữ các phần tử predicate chấp nhận.
-- [ ] Predicate ngoại lệ nhận diện đúng cả consumer và provider.
-- [ ] Violation đã duyệt được loại khỏi tập remaining.
-- [ ] Violation không liên quan vẫn khiến test thất bại.
-- [ ] Ngoại lệ có mã theo dõi, owner và điều kiện kết thúc.
-- [ ] Sau migration, filter được xóa và verification chạy không ngoại lệ.
+- [ ] You can construct the module model from ShopApplication.
+- [ ] At least one intentional violation has been created.
+- [ ] You have printed and read getMessages().
+- [ ] You understand hasViolations() and throwIfPresent().
+- [ ] You understand that filter() retains elements accepted by the predicate.
+- [ ] The exception predicate accurately identifies both consumer and provider.
+- [ ] The approved violation is removed from the remaining set.
+- [ ] Unrelated violations still cause the test to fail.
+- [ ] The exception has a tracking ID, owner, and termination condition.
+- [ ] After migration, the filter is removed and verification runs without exceptions.
 
-## 17. Lỗi thường gặp khi lọc violation
+## 17. Common Mistakes When Filtering Violations
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng filter(v -> isApproved(v)) rồi throwIfPresent() | Giữ lại đúng violation muốn bỏ qua | Dùng phủ định để giữ các lỗi còn lại |
-| Lọc theo tên module quá chung | Che cả lỗi mới trong module đó | Kết hợp consumer và provider cụ thể |
-| Không đọc getMessages() trước khi viết predicate | Predicate không khớp hoặc khớp nhầm | In diagnostic thực tế trước |
-| Bỏ qua toàn bộ additional verification | Mất các rule kiến trúc có giá trị | Chỉ lọc violation cụ thể |
-| Không kiểm tra hasViolations() sau lọc | Không biết tập còn lỗi hay đã rỗng | Kiểm tra trạng thái trước throwIfPresent() |
-| Giữ ngoại lệ mãi mãi | Dependency sai trở thành bình thường | Có owner, issue và điều kiện xóa |
-| Chỉ kiểm tra test pass với ngoại lệ | Không chứng minh lỗi khác vẫn bị bắt | Thêm fixture tạo violation thứ hai |
-| Lọc message bằng chuỗi mong manh | Có thể sai sau khi nâng version | Dùng đoạn đặc trưng và kiểm tra lại khi nâng cấp |
+| Using filter(v -> isApproved(v)) then throwIfPresent() | Retains the exact violation meant to be ignored | Negate the predicate to retain remaining errors |
+| Filtering by an overly broad module name | Masks new errors inside that module | Combine specific consumer and provider |
+| Not reading getMessages() before writing the predicate | Predicate fails to match or over-matches | Print actual diagnostics first |
+| Skipping all additional verifications | Loses valuable architectural rules | Filter only the specific violation |
+| Not checking hasViolations() after filtering | Unclear whether errors remain or set is empty | Check state before throwIfPresent() |
+| Keeping exceptions indefinitely | Invalid dependencies become normalized | Assign owner, issue, and removal condition |
+| Only testing that the exception passes | Does not prove other errors are still caught | Add a fixture creating a second violation |
+| Filtering messages with brittle substrings | May break after version upgrades | Use distinctive substrings and re-verify on upgrades |
 
-## 18. Kết luận
+## 18. Conclusion
 
-ApplicationModules.detectViolations() cho phép thu thập và xử lý các lỗi kiến trúc trước khi quyết định ném exception. Đối tượng Violations cung cấp getMessages(), hasViolations(), filter() và throwIfPresent(); mỗi Violation có thể được kiểm tra qua message hoặc hasMessageContaining().
+ApplicationModules.detectViolations() allows you to collect and process architectural violations before deciding to throw an exception. The Violations object exposes getMessages(), hasViolations(), filter(), and throwIfPresent(); each Violation can be inspected via its message or hasMessageContaining().
 
-Hãy nhớ rằng filter() giữ lại các phần tử khớp predicate. Muốn bỏ qua một ngoại lệ đã được duyệt, predicate phải trả về false cho ngoại lệ đó và true cho các violation còn lại. Bộ lọc cần nhận diện hẹp, có owner và thời hạn; test phải chứng minh một violation khác vẫn làm thất bại. Khi migration kết thúc, sửa dependency trong source, xóa filter và khôi phục verification đầy đủ. Như vậy, detectViolations() trở thành công cụ quản lý chuyển tiếp có kiểm soát thay vì cơ chế che giấu lỗi kiến trúc.
+Remember that filter() keeps elements matching the predicate. To skip an approved exception, the predicate must return false for that exception and true for all remaining violations. Filters must be narrow in scope, have an owner and deadline, and tests must prove other violations still fail. Once migration completes, fix the dependency in source code, delete the filter, and restore full verification. That keeps detectViolations() as a controlled transition tool rather than a mechanism to hide architectural flaws.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [ApplicationModules API — Spring Modulith 1.4.13](https://docs.spring.io/spring-modulith/docs/1.4.13/api/org/springframework/modulith/core/ApplicationModules.html)

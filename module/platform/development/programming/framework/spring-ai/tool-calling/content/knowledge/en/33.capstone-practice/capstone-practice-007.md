@@ -1,65 +1,65 @@
-# Hiển thị tiến trình qua streaming và xử lý việc hủy yêu cầu
+# Displaying Progress via Streaming and Handling Request Cancellation
 
-Một trợ lý nghiệp vụ dùng Spring AI Tool Calling có thể mất vài giây đến hàng chục giây để chọn công cụ, truy vấn hệ thống ngoài rồi tổng hợp câu trả lời. Nếu giao diện chỉ hiển thị vòng quay chờ, người dùng không biết ứng dụng còn làm việc hay đã treo. Ngược lại, khi người dùng nhấn **Dừng**, việc đóng cửa sổ hoặc ngắt luồng hiển thị **không đồng nghĩa** các callback, HTTP requests hay thao tác nghiệp vụ đã dừng.
+A business assistant using Spring AI Tool Calling can take anywhere from a few seconds to tens of seconds to choose a tool, query external systems, and synthesize an answer. If the UI only displays a spinner, the user cannot tell whether the app is still working or has hung. Conversely, when the user clicks **Stop**, closing the window or cutting off the display stream **does not mean** callbacks, HTTP requests, or business operations have stopped.
 
-Bài thực hành tổng hợp này xây một luồng hỗ trợ tra cứu đơn hàng với **streaming tiến trình**, **nội dung câu trả lời hiển thị dần**, **nút hủy** và **quản lý vòng đời của một lần chạy**. Mô hình chỉ quyết định gọi `@Tool` hoặc `ToolCallback`; ứng dụng chịu trách nhiệm thực thi công cụ, bảo vệ `ToolContext`, kiểm tra quyền, đặt deadline, ghi sự kiện tiến trình và quyết định thế nào là “đã hủy”.
+This capstone practice builds an order-lookup support flow with **progress streaming**, **gradually displayed answer content**, **a cancel button**, and **run lifecycle management**. The model only decides to request `@Tool` or `ToolCallback`; the application is responsible for executing tools, protecting `ToolContext`, checking permissions, setting deadlines, emitting progress events, and defining what "cancelled" means.
 
-Các ví dụ hướng đến Spring AI **2.1.0**, Spring WebFlux/Reactor và Java 21. Đây là một capstone theo các khối có thể ghép thành ứng dụng thật; những interface `ActorResolver`, `OrderQueryService` và `RunRegistry` là thành phần nghiệp vụ cần tự triển khai. Trọng tâm của bài là **hợp đồng thực thi và hủy đúng**, không phải tạo một demo chỉ có chữ chạy trên màn hình.
+The examples target Spring AI **2.1.0**, Spring WebFlux/Reactor, and Java 21. This is a capstone composed of building blocks you can assemble into a real application; interfaces like `ActorResolver`, `OrderQueryService`, and `RunRegistry` are business components you implement yourself. The focus of this lesson is **proper execution and cancellation contracts**, not merely building a demo with streaming text on screen.
 
-## 1. Kết quả thực hành cần đạt
+## 1. Target Practice Outcomes
 
-Người dùng hỏi: “Cho tôi biết đơn ORD-42 đang ở trạng thái nào”. UI phải thấy tiến trình ở các mốc có ý nghĩa:
+The user asks: "Tell me what status order ORD-42 is in." The UI must observe progress at meaningful milestones:
 
 ```text
-[10:00:01] STARTED          Đã tiếp nhận yêu cầu
-[10:00:02] TOOL_STARTED     Đang tra cứu đơn hàng
-[10:00:03] TOOL_COMPLETED   Đã nhận dữ liệu đơn hàng
-[10:00:04] ANSWER_DELTA     Đơn ORD-42 đang...
-[10:00:04] ANSWER_DELTA     ... được vận chuyển.
-[10:00:04] COMPLETED       Đã hoàn tất
+[10:00:01] STARTED          Request accepted
+[10:00:02] TOOL_STARTED     Looking up order
+[10:00:03] TOOL_COMPLETED   Order data received
+[10:00:04] ANSWER_DELTA     Order ORD-42 is currently...
+[10:00:04] ANSWER_DELTA     ... in transit.
+[10:00:04] COMPLETED        Completed
 ```
 
-Nếu người dùng nhấn **Dừng** trong lúc chờ, UI phải ngừng cập nhật nội dung và server nhận tín hiệu yêu cầu hủy. Một request hủy đã được chấp nhận **chưa đủ để kết luận mọi công việc phía server đã dừng hoặc được hoàn tác**.
+If the user clicks **Stop** while waiting, the UI must stop updating content and the server receives the cancellation signal. An accepted cancel request **is not enough to conclude that all server-side work has stopped or been rolled back**.
 
-Tiêu chí nghiệm thu:
+Acceptance criteria:
 
-| Hạng mục | Điều kiện PASS |
+| Item | PASS condition |
 | --- | --- |
-| Hiển thị streaming | Có sự kiện bắt đầu, các bước nghiệp vụ, text deltas và một kết thúc được phân loại |
-| Danh tính mỗi lần chạy | Có `runId` do server cấp, không dùng ID mô hình tự tạo |
-| Hủy từ giao diện | Có cơ chế hủy subscription và endpoint báo cancel theo `runId` |
-| Quyền | Người dùng không thể hủy run của người/tenant khác |
-| Tool | Kiểm tra cờ hủy trước và sau khi gọi service |
-| Kết quả | Sau khi hủy không hiển thị nhầm là hoàn thành thành công |
-| Lỗi | Timeout/denied/provider error được chuẩn hóa; không lộ raw arguments, token hay stack trace |
-| Tài nguyên | Không giữ vô hạn connection, registry entry, thread hoặc SSE buffer |
-| Kiểm thử | Có kiểm thử race cancel–complete, mất kết nối, tool chậm và authorization |
+| Streaming display | Emits start event, business milestones, text deltas, and a categorized terminal outcome |
+| Per-run identity | Has a server-issued `runId`, never a model-generated ID |
+| UI cancellation | Has a subscription cancellation mechanism and a cancel endpoint keyed by `runId` |
+| Authorization | Users cannot cancel runs belonging to other users/tenants |
+| Tool | Checks the cancellation flag before and after calling services |
+| Outcome | After cancellation, never misreports a successful completion |
+| Errors | Timeouts/denials/provider errors are normalized; no raw arguments, tokens, or stack traces leaked |
+| Resources | Does not leak unbounded connections, registry entries, threads, or SSE buffers |
+| Testing | Tests cover cancel–complete races, disconnects, slow tools, and authorization |
 
-Để giảm rủi ro, bài dùng **công cụ chỉ đọc**. Không minh họa việc hủy một thanh toán, gửi email hoặc xóa dữ liệu bằng cách giả định reactive cancellation sẽ rollback giao dịch.
+To minimize risk, this lesson uses **read-only tools**. Do not model canceling a payment, sending an email, or deleting data by assuming reactive cancellation rolls back transactions.
 
-## 2. Phân biệt streaming văn bản, streaming tool call và tiến trình nghiệp vụ
+## 2. Distinguishing Text Streaming, Tool-Call Streaming, and Business Progress
 
-Spring AI có các luồng quan sát khác nhau:
+Spring AI exposes different observable streams:
 
-| Luồng | Nguồn | Có thể dùng để hiển thị |
+| Stream | Source | Suitable for UI display? |
 | --- | --- | --- |
-| Văn bản câu trả lời | `chatClient.prompt().stream().content()` | Những đoạn text hiển thị cho người dùng |
-| Đầy đủ model chunks | `.stream().chatResponse()` | Metadata và message parts khi cần |
-| Partial tool-call deltas | `ToolCallPart` được đánh dấu partial ở model response | Tín hiệu model đang *soạn* lời gọi công cụ; không phải execution |
-| Công cụ bắt đầu/kết thúc | Ứng dụng phát từ callback/service | Tiến trình nghiệp vụ đã được xác nhận |
-| HTTP/DB progress | Adapter nghiệp vụ có instrumentation | Chỉ phát những mốc có ý nghĩa và không nhạy cảm |
+| Answer text | `chatClient.prompt().stream().content()` | Text chunks shown to the user |
+| Full model chunks | `.stream().chatResponse()` | Metadata and message parts when needed |
+| Partial tool-call deltas | Partial `ToolCallPart` in model response | Signals the model is *composing* a tool call; not execution |
+| Tool start / end | Emitted by app from callback/service | Confirmed business progress |
+| HTTP/DB progress | Instrumented business adapter | Emit only meaningful, non-sensitive milestones |
 
-Trong Spring AI 2.1.0, một `ToolCallPart` partial chỉ chứa một phần arguments mà mô hình đang sinh; `AssistantMessage.hasToolCalls()` và `getToolCalls()` **không** xem partial là tool call hoàn chỉnh. `ToolCallingManager` không được thực thi một lời gọi chỉ vì có partial delta. Một số provider không gửi partials hoặc gửi khác nhau, nên UI **không được phụ thuộc** vào chúng để biết callback đã chạy.
+In Spring AI 2.1.0, a partial `ToolCallPart` only holds partial arguments as the model generates them; `AssistantMessage.hasToolCalls()` and `getToolCalls()` do **not** treat partials as complete tool calls. `ToolCallingManager` must not execute a call merely because a partial delta arrived. Some providers do not emit partials or emit them differently, so the UI **must not depend** on them to know whether a callback actually ran.
 
-Quan trọng: `.stream().content()` chỉ cung cấp text deltas, không kèm mọi sự kiện `TOOL_STARTED` hoặc `TOOL_COMPLETED`. Nếu muốn tiến trình nghiệp vụ, ứng dụng phải phát nó riêng từ callback, advisor hoặc service; không tự suy ra “đang tra cứu” chỉ vì model trả một mảnh tên tool.
+Important: `.stream().content()` provides text deltas only, without `TOOL_STARTED` or `TOOL_COMPLETED` events. If you want business progress, the application must emit it separately from callbacks, advisors, or services; do not infer "looking up" simply because the model emitted a fragment of a tool name.
 
-## 3. Kiến trúc triển khai
+## 3. Implementation Architecture
 
 ```mermaid
 flowchart TD
-    U[UI: gửi câu hỏi] --> P[POST /assistant/stream]
+    U[UI: submit question] --> P[POST /assistant/stream]
     P --> R[RunRegistry: runId + actor + tenant]
-    R --> X[Flux SSE: STARTED + tiến trình + answer chunks]
+    R --> X[SSE Flux: STARTED + progress + answer chunks]
     P --> C[ChatClient.stream]
     C --> M[ToolCallingAdvisor: model rounds]
     M --> T[@Tool: lookup_order]
@@ -69,70 +69,70 @@ flowchart TD
     T --> E[ProgressReporter: TOOL_COMPLETED]
     E --> X
     M --> X
-    X --> UI[UI: hiển thị tiến trình/text]
+    X --> UI[UI: render progress/text]
 
-    UI -->|Nút Dừng| STOP[POST /assistant/runs/id/cancel]
+    UI -->|Stop button| STOP[POST /assistant/runs/id/cancel]
     STOP --> R
     R --> Z[CancellationToken + Disposable]
     Z --> C
     Z --> T
 ```
 
-Các thành phần giữ trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-- **Controller:** xác thực người dùng, nhận câu hỏi, trả SSE và endpoint cancel.
-- **RunRegistry:** ánh xạ `runId` đến actor/tenant, trạng thái, token và subscription; kiểm soát tuổi thọ.
-- **CancellationToken:** tín hiệu hủy hợp tác cho callback và service.
-- **ProgressReporter:** xuất mốc tiến trình an toàn; không xuất raw arguments hoặc kết quả nhạy cảm.
-- **ChatClient:** stream text và quản lý tool loop thông qua `ToolCallingAdvisor`.
-- **Domain service:** kiểm tra quyền với tài nguyên và tuân thủ deadline/timeout.
+- **Controller:** authenticates the user, receives the question, serves SSE, and exposes the cancel endpoint.
+- **RunRegistry:** maps `runId` to actor/tenant, state, token, and subscription; manages lifetime.
+- **CancellationToken:** cooperative cancellation signal for callbacks and services.
+- **ProgressReporter:** emits safe progress milestones; never emits raw arguments or sensitive results.
+- **ChatClient:** streams text and manages the tool loop via `ToolCallingAdvisor`.
+- **Domain service:** checks resource permissions and enforces deadlines/timeouts.
 
-Mỗi run có state riêng. Không đặt `currentRun` hoặc `currentCancellationToken` trong singleton `@Tool` bean vì nhiều user có thể gọi cùng lúc.
+Each run owns its own state. Never store `currentRun` or `currentCancellationToken` in a singleton `@Tool` bean because multiple users can call it concurrently.
 
-## 4. Chọn giao thức: SSE và một endpoint cancel
+## 4. Choosing the Protocol: SSE Plus a Cancel Endpoint
 
-Spring WebFlux có thể trả `Flux<ServerSentEvent<T>>` qua response `text/event-stream`. SSE phù hợp với luồng **server → client** gồm text và trạng thái ngắn. Nút hủy là hành động **client → server**, do đó dùng thêm HTTP POST.
+Spring WebFlux can return `Flux<ServerSentEvent<T>>` over a `text/event-stream` response. SSE fits **server → client** streams of text and short status events. The Stop button is a **client → server** action, so it uses an additional HTTP POST.
 
-Thiết kế endpoint:
+Endpoint design:
 
-| Endpoint | Method | Mục đích |
+| Endpoint | Method | Purpose |
 | --- | --- | --- |
-| `/api/assistant/stream` | POST | Gửi question trong body, nhận SSE |
-| `/api/assistant/runs/{runId}/cancel` | POST | Yêu cầu hủy run thuộc người dùng hiện tại |
-| `/api/assistant/runs/{runId}` | GET, tùy chọn | Xem state cuối nếu kết nối SSE đã đóng |
+| `/api/assistant/stream` | POST | Send question in body, receive SSE |
+| `/api/assistant/runs/{runId}/cancel` | POST | Request cancellation of a run owned by the current user |
+| `/api/assistant/runs/{runId}` | GET, optional | Inspect final state if SSE connection already closed |
 
-Không đặt nội dung câu hỏi, access token hoặc dữ liệu nhạy cảm vào URL query string để tránh xuất hiện trong proxy logs, browser history và metrics. `EventSource` native chỉ thuận tiện cho HTTP GET; nếu muốn POST kèm JSON body, dùng `fetch` với SSE parser hoặc thư viện phù hợp.
+Do not put question text, access tokens, or sensitive data into URL query strings to keep them out of proxy logs, browser history, and metrics. Native `EventSource` only supports HTTP GET cleanly; to POST a JSON body, use `fetch` with an SSE parser or an appropriate library.
 
-### Một sự kiện SSE có cấu trúc
+### A structured SSE event
 
 ```json
 {
   "runId": "53fd6c0b-2baf-4c03-a983-5bd22a253bc3",
   "type": "TOOL_STARTED",
-  "message": "Đang tra cứu đơn hàng"
+  "message": "Looking up order"
 }
 ```
 
-Nên giới hạn tập `type`:
+Restrict the `type` set:
 
-| Event type | Khi phát | Dữ liệu hiển thị |
+| Event type | When emitted | Displayed data |
 | --- | --- | --- |
-| `STARTED` | Server đăng ký run, chuẩn bị model call | Run ID và mô tả chung |
-| `TOOL_STARTED` | Callback thật bắt đầu và chuẩn bị truy vấn | Tên tác vụ đã kiểm soát |
-| `TOOL_COMPLETED` | Callback nhận/validate kết quả | “Đã nhận dữ liệu” |
-| `ANSWER_DELTA` | Có text chunk từ model | Text hợp lệ cho người dùng |
-| `COMPLETED` | Toàn bộ run thực sự hoàn tất và được chấp nhận | Không kèm raw tool result |
-| `CANCEL_REQUESTED` | Server tiếp nhận yêu cầu dừng | Đây chưa phải bằng chứng downstream dừng |
-| `STREAM_STOPPED` | Reactive output đã dừng | Không hàm ý side effect được rollback |
-| `ERROR` | Lỗi an toàn, đã được phân loại | Mã lỗi, thông báo ngắn |
+| `STARTED` | Server registers run, prepares model call | Run ID and generic description |
+| `TOOL_STARTED` | Real callback starts and prepares to query | Controlled task label |
+| `TOOL_COMPLETED` | Callback receives/validates result | "Data received" |
+| `ANSWER_DELTA` | Text chunk arrives from model | Valid text for the user |
+| `COMPLETED` | Whole run truly finished and was accepted | Excludes raw tool results |
+| `CANCEL_REQUESTED` | Server accepted stop request | Not yet proof downstream stopped |
+| `STREAM_STOPPED` | Reactive output stopped | Does not imply side effects rolled back |
+| `ERROR` | Safe, categorized error | Error code, short notice |
 
-Không đặt một biến `percentComplete` tùy ý (ví dụ 80%) nếu không biết thực sự đã hoàn tất bao nhiêu việc. Với model/provider không cung cấp tiến độ đo được, **hiển thị từng giai đoạn** trung thực hơn một thanh tiến độ phần trăm giả.
+Do not invent an arbitrary `percentComplete` value (like 80%) when you do not actually know how much work remains. When models/providers give no measurable progress, **stage-based indicators** are more honest than a fake percentage bar.
 
-## 5. Khởi tạo model và tool loop
+## 5. Initializing the Model and Tool Loop
 
-Spring AI 2.1.0 tự đăng ký `ToolCallingAdvisor` với `ChatClient` theo cấu hình thông thường. Advisor này hỗ trợ cả `call()` và `stream()`, thực thi tool qua `ToolCallingManager` rồi gửi tool result về model cho vòng tiếp theo.
+Spring AI 2.1.0 automatically registers `ToolCallingAdvisor` with `ChatClient` under normal configuration. This advisor supports both `call()` and `stream()`, executing tools via `ToolCallingManager` and sending tool results back to the model for the next round.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -145,11 +145,11 @@ class AssistantConfiguration {
 }
 ```
 
-Không thêm một `ToolCallingAdvisor` thứ hai chỉ để “có streaming”; cấu hình bình thường đã có tool loop. Nếu cần quan sát model/tool-call chunks **bên trong** loop, có thể thêm một `StreamAdvisor` thông thường có order lớn hơn `ToolCallingAdvisor.DEFAULT_ORDER` (mặc định `Ordered.HIGHEST_PRECEDENCE + 300`). Ví dụ `+400` nhìn thấy từng vòng nhưng **không** được biến thành `ToolAdvisor` thứ hai.
+Do not add a second `ToolCallingAdvisor` just to "enable streaming"; the default configuration already includes the tool loop. If you need to observe model/tool-call chunks **inside** the loop, add a regular `StreamAdvisor` with an order higher than `ToolCallingAdvisor.DEFAULT_ORDER` (default `Ordered.HIGHEST_PRECEDENCE + 300`). For instance, `+400` sees each turn, but it must **not** become a second `ToolAdvisor`.
 
-Khi streaming, đừng gọi `block()` trên Netty event-loop để chờ model hoặc service. Tool execution qua Spring AI vẫn có thể dùng callback imperative/blocking; bố trí những thao tác có thể block trên scheduler phù hợp và sử dụng timeout/deadline.
+When streaming, never call `block()` on the Netty event loop to wait for models or services. Tool execution via Spring AI can still use imperative/blocking callbacks; schedule potentially blocking work on an appropriate scheduler and apply timeouts/deadlines.
 
-## 6. DTO cho request và các event
+## 6. DTOs for Requests and Events
 
 ```java
 public record AskRequest(String question) {
@@ -172,45 +172,45 @@ public record Actor(
 }
 ```
 
-Đây là hợp đồng ứng dụng tự định nghĩa. Giới hạn kích thước `question` tại controller/service (ví dụ số ký tự và token) trước khi cấp phát run. Server phải xác định `Actor` từ principal đã xác thực; không cho request body chứa `actorId`, `tenantId` hoặc `userConfirmed=true`.
+This is an application-defined contract. Cap `question` size in the controller/service (e.g., character and token limits) before allocating a run. The server must resolve `Actor` from the authenticated principal; never allow the request body to supply `actorId`, `tenantId`, or `userConfirmed=true`.
 
-Event `ANSWER_DELTA` có thể chứa text thực sự trả cho người dùng; khác với logs/metrics, SSE gửi nội dung cho caller đã xác thực. Cần áp dụng cùng chính sách dữ liệu/authorization như response thông thường.
+`ANSWER_DELTA` events may carry real text returned to the user; unlike logs/metrics, SSE delivers content to the authenticated caller. Apply the same data/authorization policies as standard responses.
 
-## 7. Trạng thái run và ý nghĩa của “hủy”
+## 7. Run States and What "Cancel" Means
 
-Chọn state machine không đánh đồng ngắt luồng với rollback:
+Pick a state machine that does not equate stream interruption with rollback:
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> RUNNING: bắt đầu
-    QUEUED --> CANCEL_REQUESTED: hủy trước khi bắt đầu
-    RUNNING --> SUCCEEDED: model + tools hoàn tất
-    RUNNING --> FAILED: lỗi
-    RUNNING --> CANCEL_REQUESTED: người dùng hủy
-    CANCEL_REQUESTED --> STREAM_STOPPED: luồng đã ngừng
-    CANCEL_REQUESTED --> FAILED: kết thúc có lỗi được xác minh
+    QUEUED --> RUNNING: start
+    QUEUED --> CANCEL_REQUESTED: cancelled before start
+    RUNNING --> SUCCEEDED: model + tools completed
+    RUNNING --> FAILED: error
+    RUNNING --> CANCEL_REQUESTED: user cancelled
+    CANCEL_REQUESTED --> STREAM_STOPPED: stream stopped
+    CANCEL_REQUESTED --> FAILED: ended with verified error
     SUCCEEDED --> [*]
     FAILED --> [*]
     STREAM_STOPPED --> [*]
 ```
 
-Các trạng thái:
+States:
 
-- `QUEUED`: run được tạo nhưng chưa bắt đầu.
-- `RUNNING`: model/tool loop đang hoạt động.
-- `CANCEL_REQUESTED`: server nhận tín hiệu hủy, đang yêu cầu dừng.
-- `STREAM_STOPPED`: subscription đã dừng; **có thể còn callback blocking hoặc API bên ngoài chưa phản hồi**.
-- `SUCCEEDED`: có kết quả hoàn chỉnh và không bị hủy trước điểm kết thúc.
-- `FAILED`: lỗi kỹ thuật/nghiệp vụ đã phân loại.
+- `QUEUED`: run created but not yet started.
+- `RUNNING`: model/tool loop active.
+- `CANCEL_REQUESTED`: server received cancel signal and is requesting shutdown.
+- `STREAM_STOPPED`: subscription stopped; **blocking callbacks or external API calls may still be in flight**.
+- `SUCCEEDED`: complete result obtained without being cancelled before completion.
+- `FAILED`: classified technical or business failure.
 
-Nếu ứng dụng thực hiện side effect, cần trạng thái riêng như `OUTCOME_UNKNOWN` khi bị hủy/timeout sau lúc request ghi đã gửi đi. Không tự báo `CANCELLED_AND_ROLLED_BACK` nếu không có bằng chứng giao dịch đã hoàn tác.
+If an application performs side effects, introduce a dedicated state like `OUTCOME_UNKNOWN` when cancelled or timed out after dispatching a write request. Never report `CANCELLED_AND_ROLLED_BACK` without verified proof that the transaction rolled back.
 
-Quy tắc tranh chấp: nếu `SUCCEEDED` được chốt trước request cancel, cancel trả `ALREADY_FINISHED`; nếu cancel thắng race, callback không được ghi đè thành `SUCCEEDED` chỉ vì vừa trả result.
+Race rule: if `SUCCEEDED` settles before the cancel request arrives, cancel returns `ALREADY_FINISHED`; if cancel wins the race, callbacks must never overwrite state to `SUCCEEDED` just because a result finished arriving.
 
-## 8. CancellationToken hợp tác
+## 8. Cooperative CancellationToken
 
-Một token đơn giản:
+A simple token:
 
 ```java
 public final class CancellationToken {
@@ -233,21 +233,21 @@ public final class CancellationToken {
 }
 ```
 
-Token chỉ cho code của ứng dụng biết phải dừng ở **điểm an toàn**. Nó không tự gửi interrupt đến mọi thread, không tự đóng JDBC connection hoặc HTTP call đang chạy và không hoàn tác side effect.
+The token only tells application code to stop at **safe checkpoints**. It does not interrupt arbitrary threads, close active JDBC connections or HTTP calls on its own, or undo side effects.
 
-Đặt `checkNotCancelled()`:
+Place `checkNotCancelled()` at these points:
 
-1. Trước khi gọi model/downstream.
-2. Trước khi truy vấn hoặc thay đổi tài nguyên.
-3. Sau khi một HTTP/DB call trở về và trước khi dùng kết quả.
-4. Trước khi ghi output vào session/memory hoặc phát thành công.
-5. Trong vòng lặp xử lý nhiều item, theo chu kỳ hợp lý.
+1. Before calling the model or downstream services.
+2. Before querying or mutating resources.
+3. After an HTTP/DB call returns and before using its result.
+4. Before writing output to session/memory or emitting completion.
+5. Periodically inside loops processing multiple items.
 
-Không dùng busy-spin hoặc polling liên tục; điểm kiểm tra nên gần những ranh giới công việc có ý nghĩa.
+Avoid busy-spinning or tight polling; place checks near meaningful work boundaries.
 
-## 9. RunHandle giữ state, token và subscription theo từng run
+## 9. RunHandle Holding State, Token, and Subscription per Run
 
-Đây là khung state machine có xử lý race cancel–complete bằng CAS. Registry không dùng run ID như bằng chứng người dùng có quyền; quyền được kiểm tra tại phương thức cancel.
+Below is a state machine skeleton handling cancel–complete races via CAS. The registry does not treat a run ID as proof of ownership; permissions are checked in the cancel method.
 
 ```java
 public enum RunState {
@@ -337,7 +337,7 @@ public final class RunHandle {
             throw new IllegalStateException("Subscription already attached");
         }
 
-        // Cancel có thể đến trước khi subscribe() trả về Disposable.
+        // Cancel may arrive before subscribe() returns Disposable.
         if (token.isCancelled()) {
             upstream.dispose();
         }
@@ -345,13 +345,13 @@ public final class RunHandle {
 }
 ```
 
-Các trạng thái cuối là trạng thái của **run/stream**, không phải bảo đảm về kết quả các side effects bên ngoài. `AtomicReference` giúp không có kết quả giả `SUCCEEDED` sau khi `CANCEL_REQUESTED` đã được ghi, nhưng vẫn cần xác minh kết quả thực tế từ hệ thống ngoài nếu từng gửi tác vụ ghi.
+Terminal states reflect the **run/stream** state, not a guarantee about external side effects. `AtomicReference` prevents reporting a false `SUCCEEDED` after `CANCEL_REQUESTED` was recorded, though you must still verify actual state in external systems whenever write operations were dispatched.
 
-Registry nên dùng `ConcurrentHashMap<UUID, RunHandle>` hoặc lưu trữ tương đương; mỗi request chỉ có một handle. Trong production, registry phải có **TTL, giới hạn active runs per user, dọn subscription và chính sách chống chạy song song cùng session**. Nếu triển khai đa instance, in-memory map chỉ thấy run trong một instance: cần routing sticky session hoặc điều phối cancel qua distributed store/message bus.
+The registry can use `ConcurrentHashMap<UUID, RunHandle>` or an equivalent store, with one handle per request. In production, the registry needs **TTLs, active-run limits per user, subscription cleanup, and policies against parallel runs on the same session**. In multi-instance deployments, an in-memory map only sees runs on one instance: use sticky session routing or coordinate cancellation via a distributed store/message bus.
 
-## 10. ToolContext chuyển run handle từ server đến callback
+## 10. ToolContext Passes the Run Handle from Server to Callback
 
-Không truyền cancellation token, actor hoặc tenant từ model arguments. `ToolContext` là ngữ cảnh do ứng dụng gắn vào request và không xuất vào JSON Schema cho mô hình.
+Never pass cancellation tokens, actors, or tenants via model arguments. `ToolContext` is attached by the application per request and excluded from the JSON Schema shown to the model.
 
 ```java
 public interface ProgressReporter {
@@ -366,7 +366,7 @@ public final class RunContextKeys {
 }
 ```
 
-Khi bắt đầu model stream:
+When starting the model stream:
 
 ```java
 chatClient.prompt()
@@ -379,11 +379,11 @@ chatClient.prompt()
         .content();
 ```
 
-Không log toàn bộ `ToolContext`. Handle có thể chứa state, actor ID hoặc references nội bộ; reporter có thể giữ đối tượng SSE output. Các object này là implementation detail, không dành cho model hoặc logs.
+Never log the entire `ToolContext`. The handle may contain internal state, actor IDs, or references; the reporter may hold SSE output handles. These objects are implementation details, not meant for the model or logs.
 
-## 11. Công cụ @Tool phát sự kiện ở ranh giới nghiệp vụ
+## 11. @Tool Emitting Events at Business Boundaries
 
-Tool chỉ đọc đơn hàng:
+Read-only order lookup tool:
 
 ```java
 @Component
@@ -401,11 +401,11 @@ public class OrderTools {
 
     @Tool(
         name = "lookup_order",
-        description = "Tra cứu trạng thái một đơn hàng theo mã. "
-                + "Chỉ đọc và không sửa dữ liệu."
+        description = "Looks up the status of an order by code. "
+                + "Read-only and does not modify data."
     )
     public OrderSummary lookupOrder(
-            @ToolParam(description = "Mã đơn hàng đã được người dùng cung cấp")
+            @ToolParam(description = "User-provided order code")
             String orderId,
             ToolContext toolContext) {
 
@@ -421,41 +421,41 @@ public class OrderTools {
 
         run.token().checkNotCancelled();
 
-        // Kiểm tra quyền trước khi đọc order hoặc gọi API ngoài.
+        // Check permissions before reading the order or calling external APIs.
         accessPolicy.requireCanReadOrder(run.owner(), orderId);
         run.token().checkNotCancelled();
 
-        reporter.publish("TOOL_STARTED", "Đang tra cứu đơn hàng");
+        reporter.publish("TOOL_STARTED", "Looking up order");
 
         try {
             OrderSummary summary = queryService.findSummary(
                     run.owner().tenantId(), orderId);
 
             run.token().checkNotCancelled();
-            reporter.publish("TOOL_COMPLETED", "Đã nhận dữ liệu đơn hàng");
+            reporter.publish("TOOL_COMPLETED", "Order data received");
             return summary;
         }
         catch (CancellationException cancelled) {
-            // Không biến cancellation thành kết quả thành công.
+            // Never turn cancellation into a successful result.
             throw cancelled;
         }
         catch (RuntimeException failure) {
-            reporter.publish("TOOL_FAILED", "Không tra cứu được đơn hàng");
+            reporter.publish("TOOL_FAILED", "Failed to look up order");
             throw failure;
         }
     }
 }
 ```
 
-`OrderSummary` là DTO tối thiểu do service tạo. Tool không gửi `orderId`, email, raw SQL, raw HTTP body hoặc access token trong event tiến trình. Error message cho SSE và model phải được chuẩn hóa ở lớp service; `TOOL_FAILED` không tự động thay thế cơ chế xử lý exception của Spring AI.
+`OrderSummary` is a minimal DTO produced by the service. The tool does not send `orderId`, emails, raw SQL, raw HTTP bodies, or access tokens in progress events. Error messages for SSE and the model must be normalized in the service layer; `TOOL_FAILED` does not automatically replace Spring AI's exception-handling mechanism.
 
-Nếu `queryService.findSummary(...)` là lời gọi **blocking**, cờ hủy chỉ được kiểm tra trước và sau lời gọi. Để giảm thời gian chờ dừng, adapter cần timeout và tốt nhất hỗ trợ cancellation ở API client tương ứng. Tuy nhiên, dù đã dispose reactive subscription, lời gọi blocking đang ở giữa công việc vẫn có thể tiếp tục.
+If `queryService.findSummary(...)` is a **blocking** call, the cancellation flag is only checked before and after the call. To shorten stop latency, the adapter needs timeouts and ideally client-level cancellation support. Even after disposing the reactive subscription, an in-flight blocking call may continue running until it hits its timeout or completes.
 
-## 12. Tạo SSE và đưa event từ callback vào cùng một luồng
+## 12. Building SSE and Merging Callback Events into One Stream
 
-Một cách dựng bài thực hành là dùng `Flux.create(...)` làm cầu nối cho **sự kiện callback + text deltas**. Nó cho phép bên phát sự kiện bất đồng bộ gọi `FluxSink.next(...)`, và WebFlux trả từng event đến client.
+One way to structure the practice is using `Flux.create(...)` to bridge **callback events + text deltas**. It lets asynchronous event emitters call `FluxSink.next(...)`, and WebFlux streams each event to the client.
 
-Ví dụ khung service (phụ thuộc vào `RunRegistry` và `SafeErrorClassifier` do ứng dụng định nghĩa):
+Illustrative service skeleton (depending on application-defined `RunRegistry` and `SafeErrorClassifier`):
 
 ```java
 @Service
@@ -482,7 +482,7 @@ public class AssistantRunService {
         return Flux.create(sink -> {
             RunHandle run = registry.create(actor);
 
-            // Khi caller disconnect/error: yêu cầu dừng nếu chưa terminal.
+            // When caller disconnects/errors: request cancel if not yet terminal.
             sink.onDispose(run::requestCancel);
 
             if (!run.start()) {
@@ -490,7 +490,7 @@ public class AssistantRunService {
                 return;
             }
 
-            sink.next(event(run, "STARTED", "Đã tiếp nhận yêu cầu"));
+            sink.next(event(run, "STARTED", "Request accepted"));
 
             ProgressReporter reporter = (type, message) -> {
                 if (!run.token().isCancelled() && !sink.isCancelled()) {
@@ -535,7 +535,7 @@ public class AssistantRunService {
                             () -> {
                                 if (run.complete()) {
                                     sink.next(event(
-                                            run, "COMPLETED", "Đã hoàn tất"));
+                                            run, "COMPLETED", "Completed"));
                                 }
                                 else {
                                     run.markStreamStopped();
@@ -561,19 +561,19 @@ public class AssistantRunService {
 }
 ```
 
-Lưu ý của khung minh họa:
+Notes on this illustrative skeleton:
 
-- `Flux.create` là bridge giữa callback imperative và reactive stream; `FluxSink.OverflowStrategy.ERROR` được dùng để **fail** khi downstream không theo kịp, thay vì buffer vô hạn. Production cần thêm giới hạn tổng số event, kích thước text, active runs và monitoring overflow.
-- `subscribeOn(Schedulers.boundedElastic())` giúp tránh thực hiện công việc có thể block trên Netty event-loop khi subscribe. Nó không làm mọi hoạt động trong callback tự nhiên trở thành non-blocking.
-- `onDispose` cũng chạy khi stream hoàn tất/lỗi, không chỉ khi client ngắt. `RunHandle.requestCancel()` đã bảo vệ terminal states nên gọi lại trên `SUCCEEDED`/`FAILED` không làm chúng biến thành canceled.
-- Event `COMPLETED` chỉ được phát sau khi `run.complete()` thắng race với cancel. Nếu cancel thắng, code không phát thành công giả.
-- Model streaming, callback và HTTP client có semantics cancellation riêng. `upstream.dispose()` gửi tín hiệu cancel cho reactive chain; **không bảo đảm** mọi downstream blocking work đã dừng.
-- Khi `FluxSink` đóng do overflow/error, cleanup phải chạy; ứng dụng cần lưu kết quả terminal và dọn registry theo TTL. Không xóa run ngay trước khi client có thể hỏi trạng thái cuối.
-- Trong code production cần thiết kế **single terminal signal**, error classifier, limits và retry-safe publisher để không tạo run trùng khi HTTP client tự reconnect.
+- `Flux.create` bridges imperative callbacks and the reactive stream; `FluxSink.OverflowStrategy.ERROR` is chosen to **fail** when downstream falls behind rather than buffering unboundedly. Production needs caps on total events, text size, active runs, and overflow monitoring.
+- `subscribeOn(Schedulers.boundedElastic())` keeps potentially blocking subscribe-time work off the Netty event loop. It does not magically turn blocking operations inside callbacks into non-blocking I/O.
+- `onDispose` also runs when the stream completes or errors, not only on client disconnect. `RunHandle.requestCancel()` protects terminal states so calling it on `SUCCEEDED`/`FAILED` does not flip them to cancelled.
+- `COMPLETED` is emitted only if `run.complete()` wins the race against cancellation. If cancellation wins, no false success is emitted.
+- Model streaming, callbacks, and HTTP clients each have their own cancellation semantics. `upstream.dispose()` sends a cancel signal down the reactive chain; it **does not guarantee** all downstream blocking work has halted.
+- When `FluxSink` closes due to overflow or error, cleanup must run; the application should store terminal outcomes and expire registry entries by TTL. Do not delete the run immediately before the client can query final status.
+- Production code needs a **single terminal signal**, error classifier, limits, and retry-safe publisher so HTTP client reconnects do not spawn duplicate runs.
 
-`RunRegistry.create` nên chặn tạo run nếu actor vượt hạn mức đồng thời. `requireOwned` phải kiểm tra actor và tenant được xác thực. `SafeErrorClassifier.safeCode` chỉ trả những mã hữu hạn như `UPSTREAM_TIMEOUT`, `TOOL_UNAVAILABLE` hoặc `INTERNAL_ERROR`; không gửi raw exception.
+`RunRegistry.create` should reject run creation if the actor exceeds concurrency quotas. `requireOwned` must verify both the authenticated actor and tenant. `SafeErrorClassifier.safeCode` should return only finite codes like `UPSTREAM_TIMEOUT`, `TOOL_UNAVAILABLE`, or `INTERNAL_ERROR`, never raw exceptions.
 
-## 13. Controller WebFlux trả Server-Sent Events
+## 13. WebFlux Controller Returning Server-Sent Events
 
 ```java
 @RestController
@@ -627,13 +627,13 @@ public class AssistantController {
 }
 ```
 
-Với ứng dụng WebFlux thuần, `RunRegistry` và `cancel` phải thực hiện kiểm tra rất nhanh, không gọi JDBC/HTTP blocking trực tiếp trên event-loop. Nếu repository dùng JDBC hoặc secret service blocking, chuyển phần đó sang scheduler thích hợp. Spring WebFlux hỗ trợ reactive controller trả `Flux<ServerSentEvent<?>>` và gửi event dần.
+In a pure WebFlux app, `RunRegistry` and `cancel` checks must be very fast and never run blocking JDBC/HTTP calls directly on the event loop. If a repository uses blocking JDBC or secret services, offload that work onto a suitable scheduler. Spring WebFlux supports reactive controllers returning `Flux<ServerSentEvent<?>>` and flushing events incrementally.
 
-Bảo đảm HTTPS, session/cookie authentication hoặc bearer authentication, CSRF protection phù hợp với loại client và origin policy của ứng dụng. Endpoint cancel phải idempotent: nhấn Dừng nhiều lần không tạo thêm tác dụng; với run không thuộc actor hiện tại trả 404/403 theo chính sách tránh tiết lộ ID tồn tại.
+Ensure HTTPS, session/cookie or bearer authentication, and CSRF protection tailored to your client type and origin policy. The cancel endpoint must be idempotent: clicking Stop multiple times causes no extra effects; for runs not owned by the current actor, return 404/403 per your policy to avoid leaking ID existence.
 
-## 14. Phía client: đọc SSE từ POST và nút Dừng
+## 14. Client Side: Reading SSE from POST and the Stop Button
 
-Native `EventSource` dùng GET; ở đây dùng `fetch` POST và một SSE parser hỗ trợ stream. Ví dụ dùng thư viện `@microsoft/fetch-event-source` (cần cài qua npm trong dự án frontend; đây không phải dependency Spring AI):
+Native `EventSource` uses GET; here we use a `fetch` POST with a streaming SSE parser. Example using `@microsoft/fetch-event-source` (installed via npm in the frontend project; this is not a Spring AI dependency):
 
 ```javascript
 import { fetchEventSource } from "@microsoft/fetch-event-source";
@@ -662,7 +662,7 @@ async function ask(question) {
 
       if (event.type === "STARTED") {
         activeRunId = event.runId;
-        showStatus("Đã bắt đầu");
+        showStatus("Started");
       }
       else if (event.type === "TOOL_STARTED") {
         showStatus(event.message);
@@ -674,15 +674,15 @@ async function ask(question) {
         appendAnswerText(event.message);
       }
       else if (event.type === "COMPLETED") {
-        showStatus("Hoàn tất");
+        showStatus("Completed");
       }
       else if (event.type === "ERROR") {
-        showStatus("Không thể hoàn tất yêu cầu");
+        showStatus("Could not complete request");
       }
     },
 
     onerror(error) {
-      // Không tự reconnect/replay POST tạo run mới.
+      // Do not automatically reconnect/replay POST to create a new run.
       throw error;
     }
   });
@@ -691,7 +691,7 @@ async function ask(question) {
 async function stop() {
   const runId = activeRunId;
 
-  // Gửi yêu cầu hủy tới server nếu đã nhận runId.
+  // Send cancellation request to the server if runId has been received.
   if (runId) {
     try {
       await fetch(
@@ -700,41 +700,41 @@ async function stop() {
       );
     }
     catch (error) {
-      // Server có thể chưa nhận cancel; transport abort vẫn có ích.
-      showStatus("Đã ngắt hiển thị; trạng thái server chưa xác nhận");
+      // Server may not have received cancel yet; transport abort is still useful.
+      showStatus("Display stopped; server state unconfirmed");
     }
   }
 
-  // Ngắt luồng ở browser và tránh nhận thêm text.
+  // Abort the browser stream to avoid receiving further text.
   if (controller) {
     controller.abort();
   }
 }
 ```
 
-Khi frontend dùng cookie-based auth, cấu hình CSRF token theo chính sách; với bearer token, không nhúng token vào event data hoặc logs. Thư viện SSE có thể tự reconnect khi gặp lỗi, nên cần vô hiệu replay không chủ ý đối với POST bắt đầu run; code trên `onerror` ném lỗi để dừng tự retry.
+When the frontend uses cookie-based auth, configure CSRF tokens per policy; with bearer tokens, never embed tokens in event payloads or logs. SSE libraries often auto-reconnect on errors, so disable unintended replays on run-starting POST requests; throwing inside `onerror` stops automatic retries.
 
-Trong UX thực tế, nút Stop nên ưu tiên ngắt ngay việc render và gửi cancel request bất đồng bộ. Nếu `cancel` endpoint phản hồi chậm, không bắt người dùng chờ nó để dừng UI; hiển thị trạng thái **“Đã yêu cầu dừng”** rồi truy vấn lại run status nếu cần. Đoạn mẫu trình bày hai hành động nối tiếp để dễ thấy trình tự, không buộc UX sản phẩm phải chờ cancel HTTP hoàn tất mới abort.
+In real UX, the Stop button should prioritize halting UI rendering immediately and sending the cancel request asynchronously. If the `cancel` endpoint responds slowly, do not force the user to wait before stopping the UI; display **"Stop requested"** and optionally poll run status afterward. The snippet puts the two actions sequentially for clarity, not to mandate waiting for the cancel HTTP call before aborting.
 
-## 15. Hủy ở browser, ở Flux và trong callback khác nhau thế nào?
+## 15. How Browser, Flux, and Callback Cancellation Differ
 
-Ba lớp này có hợp đồng riêng:
+These layers have distinct contracts:
 
-| Tầng | Thao tác | Bảo đảm thực tế |
+| Layer | Action | Actual guarantee |
 | --- | --- | --- |
-| Browser | `AbortController.abort()` | Dừng client fetch/reader và không nhận thêm SSE từ request đó |
-| Reactor subscription | `Disposable.dispose()` hoặc hủy downstream | Gửi tín hiệu cancellation trên publisher chain |
-| Application callback | `CancellationToken.checkNotCancelled()` | Dừng hợp tác ở các điểm kiểm tra token |
-| HTTP/DB adapter | Timeout hoặc cancel API client phù hợp | Cố gắng chấm dứt I/O nếu thư viện hỗ trợ |
-| External service | API status/idempotency/compensation | Cần xác minh kết quả thật của tác vụ ngoài |
+| Browser | `AbortController.abort()` | Aborts client fetch/reader and stops receiving SSE from that request |
+| Reactor subscription | `Disposable.dispose()` or downstream cancel | Sends cancellation signal up the publisher chain |
+| Application callback | `CancellationToken.checkNotCancelled()` | Stops cooperatively at token check points |
+| HTTP/DB adapter | Timeouts or client cancellation APIs | Attempts to terminate I/O if supported by the library |
+| External service | Status APIs / idempotency / compensation | Required to verify the true outcome of external work |
 
-Không thể khẳng định `Flux.cancel()` lập tức interrupt mọi Java method đang chạy. Spring AI `ToolCallingManager` thực thi callback Java qua đường imperative; có thể có đoạn blocking không lắng nghe token. Nếu tool gửi lệnh ghi đã được đối tác chấp nhận, việc caller dừng stream không hoàn tác lệnh đó.
+You cannot assume `Flux.cancel()` immediately interrupts every running Java method. Spring AI's `ToolCallingManager` executes Java callbacks imperatively; blocking sections may not inspect the token. If a tool already sent a write command accepted by a partner system, stopping the caller's stream does not undo that command.
 
-Trong capstone read-only, có thể hủy việc chờ rồi bỏ kết quả khi token đã canceled. Với tool ghi, cần **confirmation, idempotency key, kiểm tra transaction status và chính sách bồi hoàn**; nếu chưa biết kết quả, hiển thị “Không xác định trạng thái xử lý” thay vì “Đã hoàn tác”.
+In this read-only capstone, you can cancel waiting and discard results once the token is cancelled. With write tools, you need **confirmation, idempotency keys, transaction status checks, and compensation policies**; when the outcome is unknown, display "Processing status unknown" rather than "Rolled back".
 
-## 16. Reactor doFinally, doOnCancel và cleanup
+## 16. Reactor doFinally, doOnCancel, and Cleanup
 
-Reactor cung cấp `doFinally(SignalType)` để ghi nhận stream kết thúc vì `ON_COMPLETE`, `ON_ERROR` hay `CANCEL`. Ví dụ:
+Reactor provides `doFinally(SignalType)` to observe whether a stream ended via `ON_COMPLETE`, `ON_ERROR`, or `CANCEL`. Example:
 
 ```java
 Flux<String> observed = chatClient.prompt()
@@ -752,15 +752,15 @@ Flux<String> observed = chatClient.prompt()
         });
 ```
 
-Chỉ dùng metric labels dạng enum có cardinality thấp. Không đặt `runId`, actor ID, tenant ID, prompt hoặc raw tool arguments làm metric tags.
+Use only low-cardinality enum-style metric labels. Never use `runId`, actor ID, tenant ID, prompts, or raw tool arguments as metric tags.
 
-`doFinally` không nên chứa mã blocking hoặc I/O dài; dùng nó để kích hoạt cleanup an toàn và ghi telemetry ngắn. Với tài nguyên quản lý theo subscription, Reactor có `Flux.using(...)`/`usingWhen(...)` để đảm bảo cleanup cả khi cancel.
+`doFinally` must not contain blocking code or long I/O; use it to trigger safe cleanup and emit brief telemetry. For subscription-scoped resources, Reactor offers `Flux.using(...)`/`usingWhen(...)` to ensure cleanup even on cancel.
 
-Chú ý: một cancel từ endpoint có thể làm publisher upstream nhận `CANCEL`, trong khi SSE output phía client nhận sự kiện hoàn tất hoặc bị đóng ở tầng khác. Hãy ghi **cả lý do yêu cầu hủy ở registry** và **signal của pipeline**, không đoán trạng thái thực thi chỉ từ một signal.
+Note: cancellation from an endpoint can deliver `CANCEL` to the upstream publisher while the client-facing SSE output completes or closes at a different layer. Record **both the cancellation reason in the registry** and **pipeline signals**, rather than guessing execution state from a single signal alone.
 
-## 17. Tiến trình “model chọn tool” và advisor quan sát vòng lặp
+## 17. "Model Selecting Tool" Progress and Loop-Observing Advisors
 
-Nếu muốn hiển thị sớm hơn `TOOL_STARTED`, có thể thêm `StreamAdvisor` thông thường ở phía **trong** `ToolCallingAdvisor` với order `Ordered.HIGHEST_PRECEDENCE + 400`:
+To show progress earlier than `TOOL_STARTED`, you can add a regular `StreamAdvisor` **inside** `ToolCallingAdvisor` with order `Ordered.HIGHEST_PRECEDENCE + 400`:
 
 ```java
 public final class ToolPlanningObserver implements StreamAdvisor {
@@ -793,112 +793,112 @@ public final class ToolPlanningObserver implements StreamAdvisor {
 }
 ```
 
-`ToolPlanAuditSink.observeSafeParts` là helper ứng dụng: chỉ đọc những message parts hoàn chỉnh/partial được framework cung cấp và chỉ phát tên tool đã qua allowlist, **không** chuyển raw `ToolCallPart.arguments` đến UI. Advisor này chỉ quan sát, không được implement marker `ToolAdvisor` thứ hai. Đăng ký nó cùng `ChatClient` để giữ loop chuẩn.
+`ToolPlanAuditSink.observeSafeParts` is an application helper: it reads only complete/partial message parts exposed by the framework and emits only allowlisted tool names, **never** forwarding raw `ToolCallPart.arguments` to the UI. This advisor only observes and must not implement a second `ToolAdvisor` marker. Register it on `ChatClient` to preserve the standard loop.
 
-Đừng chuyển toàn bộ model chunks thành UI messages một cách mù quáng: có thể lộ reasoning parts, raw arguments hoặc nội dung chưa được xác minh. Progress “model đang soạn lời gọi tool” cũng **không đồng nghĩa callback đã thực thi**; phát `TOOL_STARTED` từ callback mới có ý nghĩa đó.
+Do not blindly forward raw model chunks as UI messages: that can expose reasoning parts, raw arguments, or unverified text. Progress stating "model is preparing a tool call" also **does not mean the callback ran**; only `TOOL_STARTED` emitted from the callback proves execution.
 
-## 18. Backpressure và chống tràn bộ nhớ
+## 18. Backpressure and Preventing Out-of-Memory Issues
 
-SSE client có thể đọc chậm hoặc mất mạng, trong khi model và tool liên tục phát events. Nếu không giới hạn, buffer có thể tăng vô hạn.
+An SSE client may read slowly or drop off the network while the model and tools keep emitting events. Without bounds, buffers can grow without limit.
 
-Chính sách tối thiểu:
+Minimum policy:
 
-- Giới hạn kích thước text deltas/events, tổng số events và tổng số bytes một run.
-- Chỉ cho số lượng run đồng thời phù hợp theo actor và hệ thống.
-- Dùng buffer có giới hạn; khi vượt, lỗi có kiểm soát và yêu cầu dừng upstream.
-- Không rơi mất các event terminal cần thiết mà vẫn giả định client nhận đủ.
-- Không ghi raw tool result vào event queue để “đảm bảo debug”.
-- Gộp các trạng thái lặp hoặc heartbeat không cần thiết.
-- Đặt deadline cho model/tool/HTTP và tối đa số vòng tool calling.
+- Cap sizes of text deltas/events, total event counts, and total bytes per run.
+- Cap concurrent active runs per actor and system-wide.
+- Use bounded buffers; when exceeded, fail cleanly and trigger upstream cancellation.
+- Never silently drop critical terminal events while assuming the client received everything.
+- Never stuff raw tool results into the event queue "just for debugging."
+- Coalesce repetitive status updates or unnecessary heartbeats.
+- Enforce model/tool/HTTP deadlines and maximum tool-calling rounds.
 
-`FluxSink.OverflowStrategy.ERROR` trong ví dụ ưu tiên kết thúc lỗi thay vì giữ bộ nhớ tăng không giới hạn. Với production có yêu cầu delivery bền vững, dùng hàng đợi bounded và store/replay có ACK/deduplication; **không** xem một SSE stream transient là message queue bền vững.
+`FluxSink.OverflowStrategy.ERROR` in the example prefers failing cleanly over unbounded memory growth. For production systems needing durable delivery, use bounded queues and an ACK/deduplicated store/replay design; **never** treat a transient SSE stream as a durable message queue.
 
-## 19. Hủy khi mất kết nối và khi người dùng bấm Stop
+## 19. Cancellation on Disconnect vs. User Stop Button
 
-Chính sách cần được quyết định rõ:
+You must make an explicit policy choice:
 
-**Phương án A — cancel-on-disconnect (bài này):** khi browser đóng stream, `FluxSink.onDispose` yêu cầu hủy. Phù hợp với tác vụ đọc nhanh, có thể bỏ dở.
+**Option A — cancel-on-disconnect (this lesson):** when the browser closes the stream, `FluxSink.onDispose` requests cancellation. Fits fast, read-only tasks that can be safely abandoned.
 
-**Phương án B — detached background job:** UI đóng stream nhưng job tiếp tục chạy trên server; người dùng có thể mở lại trang và theo dõi bằng run ID. Khi đó **không** được dùng `onDispose` để hủy job, phải có lifecycle/queue độc lập và endpoint `GET status/events` hỗ trợ replay/last event ID.
+**Option B — detached background job:** the UI closes the stream while the job keeps running on the server; the user can reopen the page and track it by run ID. In that case, **do not** use `onDispose` to cancel the job; build an independent lifecycle/queue and a `GET status/events` endpoint supporting replay/Last-Event-ID.
 
-Hai phương án không nên trộn tùy tiện. Nếu người dùng nhấn Stop cho một background job, cancel endpoint cần kiểm tra owner/tenant và ra lệnh hủy; việc đóng SSE một mình chỉ ngắt người đăng ký.
+Do not mix the two options carelessly. If the user clicks Stop for a background job, the cancel endpoint must verify owner/tenant and trigger cancellation; closing SSE alone only disconnects one subscriber.
 
-Đối với bài này, mất kết nối được xem là yêu cầu hủy hiển thị và xử lý đọc còn lại, nhưng không bảo đảm hoàn tác bất kỳ thao tác nào đã được gửi ra ngoài.
+For this lesson, a disconnect is treated as a request to stop display and remaining read work, without guaranteeing rollback of any externally dispatched requests.
 
-## 20. Hủy trùng lặp và race condition
+## 20. Duplicate Cancellations and Race Conditions
 
-Các tình huống phải được kiểm thử:
+Scenarios to test:
 
-| Tình huống | Quy tắc |
+| Scenario | Rule |
 | --- | --- |
-| Stop hai lần | Lần sau nhận trạng thái hiện tại, không tạo một hủy mới |
-| Stop trước khi subscription được attach | Token đã canceled; `attachSubscription` dispose subscription mới |
-| Stop cùng lúc model hoàn thành | CAS chỉ cho một bên thắng, không có cả COMPLETED lẫn canceled success |
-| Stop sau `SUCCEEDED` | Trả `SUCCEEDED`/`ALREADY_FINISHED`; không đổi thành canceled |
-| Tool gọi xong khi token canceled | Callback không trả result như thành công; không phát COMPLETED |
-| Server error trùng lúc cancel | Chính sách state machine ưu tiên outcome đã chốt, không ghi chồng |
-| Tool chậm nhưng không hợp tác | Ghi `CANCEL_REQUESTED/STREAM_STOPPED`, cảnh báo in-flight còn tồn tại |
-| Client reconnect vô tình | Không tạo thêm run/side effects nếu không được yêu cầu |
-| Nhiều UI tabs | Mỗi run có owner và lifecycle riêng; cancellation được kiểm tra |
+| Stop clicked twice | Second call receives current state, creates no second cancellation |
+| Stop before subscription attaches | Token already cancelled; `attachSubscription` disposes new subscription |
+| Stop races with model completion | CAS lets only one side win; never emit both COMPLETED and cancelled success |
+| Stop after `SUCCEEDED` | Returns `SUCCEEDED`/`ALREADY_FINISHED`; never flips to cancelled |
+| Tool finishes after token cancelled | Callback does not return result as success; does not emit COMPLETED |
+| Server error coincides with cancel | State machine honors first settled outcome, never overwrites |
+| Slow non-cooperative tool | Records `CANCEL_REQUESTED/STREAM_STOPPED`, warns that in-flight work may remain |
+| Accidental client reconnect | Spawns no extra runs/side effects unless explicitly requested |
+| Multiple UI tabs | Each run has its own owner and lifecycle; cancellation is authorized |
 
-Ngay cả với CAS, **thứ tự events nhận ở UI** có thể khác thứ tự tác vụ thực thi nếu nhiều producer phát đồng thời. Muốn ordering/replay chặt, dùng sequence ID do server cấp **tại điểm ghi sự kiện tuần tự** và bounded store. Không cho frontend suy luận status cuối từ timestamp hoặc một message text tự do.
+Even with CAS, **the order events arrive at the UI** may differ from execution order if multiple producers emit concurrently. For strict ordering/replay, assign a server-generated sequence ID **at the serialized event-write point** backed by a bounded store. Never let the frontend infer final status from timestamps or free-form text messages.
 
-## 21. Session Memory và yêu cầu hủy giữa tool call
+## 21. Session Memory and Mid-Tool Cancellation
 
-Trong Spring AI 2.1.0, `ToolCallingAdvisor` tự giữ history cho các model rounds. Nếu dùng session memory, cần xem dữ liệu nào đã ghi trước khi stream bị hủy.
+In Spring AI 2.1.0, `ToolCallingAdvisor` maintains history across model rounds. When using session memory, inspect what gets persisted before a stream cancels.
 
-Một run có thể bị hủy sau khi model đã tạo tool call nhưng trước khi callback trả result. Nếu không quản lý, persisted history có thể chứa tool call **chưa được trả lời**, dẫn đến lỗi hoặc diễn giải nhầm ở turn sau.
+A run can cancel after the model emits a tool call but before the callback returns a result. Left unmanaged, persisted history may hold an **unanswered tool call**, causing errors or misinterpretation on the next turn.
 
-Các nguyên tắc:
+Rules:
 
-1. Không ghi `COMPLETED` vào session chỉ vì model đã bắt đầu stream.
-2. Đánh dấu run bị hủy và lưu trạng thái audit riêng.
-3. Không bịa `ToolResponseMessage` có kết quả thành công cho callback chưa chạy xong.
-4. Nếu có unanswered tool call, xử lý theo cơ chế session/tool-loop đã được kiểm tra ở đúng phiên bản.
-5. Không cho hai turn chạy song song trong cùng session nếu session store không hỗ trợ coordination.
-6. Với side-effect tools, xác minh status thực ở service trước khi resume/retry sau cancel.
+1. Never mark `COMPLETED` in the session just because the model started streaming.
+2. Mark the run cancelled and persist separate audit status.
+3. Never fabricate a successful `ToolResponseMessage` for a callback that did not finish.
+4. Handle unanswered tool calls using the session/tool-loop mechanism verified for your exact version.
+5. Disallow concurrent turns in the same session if the session store lacks coordination.
+6. For side-effecting tools, verify real service state before resuming or retrying after cancellation.
 
-Spring AI 2.1 Session Memory có cơ chế xử lý open/unanswered tool calls khi mở turn mới, nhưng ứng dụng vẫn phải serialize calls theo session và không dùng nó làm bảo đảm rollback đối với công việc đã được gửi ra ngoài.
+Spring AI 2.1 Session Memory handles open/unanswered tool calls when starting a new turn, yet the application must still serialize calls per session and never treat it as a rollback guarantee for work already dispatched externally.
 
-## 22. Quyền, privacy và prompt injection trong tiến trình
+## 22. Permissions, Privacy, and Prompt Injection in Progress Events
 
-UI progress cũng là một kênh dữ liệu và cần bảo vệ:
+UI progress is also a data channel and must be protected:
 
-- Không đưa raw `ToolContext`, credential, email, mã khách hàng hoặc full tool result vào `TOOL_STARTED`.
-- Không tin tên event, nội dung message hoặc “phần trăm” do model hoặc API bên ngoài đề xuất.
-- Chỉ dùng message tiến trình cố định do ứng dụng sở hữu; nếu hiển thị text ngoài, xử lý như dữ liệu không đáng tin.
-- Không cho client truyền `tenantId` hoặc `actorId` trong cancel request để tự xác nhận quyền.
-- Không cho frontend gửi tên tool tự do rồi yêu cầu server thực thi.
-- Chống XSS: khi hiển thị `ANSWER_DELTA`, dùng text rendering hoặc sanitizer phù hợp, không nối raw HTML vào `innerHTML`.
-- Bảo vệ SSE bằng HTTPS và authorization tương tự các API khác.
-- Ghi metrics theo tool category/outcome, không dùng run ID hoặc order ID làm label.
+- Never put raw `ToolContext`, credentials, emails, customer IDs, or full tool results into `TOOL_STARTED`.
+- Never trust event names, message text, or "percentages" proposed by the model or external APIs.
+- Emit only fixed, application-owned progress messages; if displaying external text, treat it as untrusted data.
+- Never let the client pass `tenantId` or `actorId` in the cancel request to self-authorize.
+- Never let the frontend send arbitrary tool names for the server to run.
+- Prevent XSS: when rendering `ANSWER_DELTA`, use safe text rendering or sanitization, never raw `innerHTML`.
+- Protect SSE with HTTPS and the same authorization controls as other APIs.
+- Record metrics by tool category/outcome, never using run ID or order ID as labels.
 
-Tool result có thể chứa prompt injection, nhưng nó không được trở thành lệnh điều khiển cancellation, tạo tool mới hoặc tăng quyền. Cả nút Stop lẫn tool authorization đều thuộc application policy, không do mô hình quyết định.
+Tool results may contain prompt injection, yet they must never turn into commands that trigger cancellation, spawn new tools, or escalate permissions. Both the Stop button and tool authorization belong to application policy, not model decisions.
 
-## 23. Quan sát latency và kết quả hủy
+## 23. Observing Latency and Cancellation Outcomes
 
-Theo dõi:
+Track:
 
-| Metric ứng dụng gợi ý | Ý nghĩa |
+| Suggested application metric | Meaning |
 | --- | --- |
-| `app.ai.run.started` | Số run bắt đầu theo category |
-| `app.ai.run.completed` | Số run hoàn tất |
-| `app.ai.run.cancel.requested` | Số yêu cầu hủy được chấp nhận |
-| `app.ai.run.stream.stopped` | Số reactive streams đã dừng sau hủy |
-| `app.ai.run.failed` | Số run lỗi |
-| `app.ai.run.duration` | End-to-end time theo outcome |
-| `app.ai.tool.duration` | Callback duration và loại công cụ |
-| `app.ai.cancel.latency` | Từ cancel request đến khi stream dừng |
-| `app.ai.run.active` | Số run còn hoạt động |
-| `app.ai.sse.overflow` | Số lần client đọc chậm gây overflow |
+| `app.ai.run.started` | Runs started by category |
+| `app.ai.run.completed` | Runs completed |
+| `app.ai.run.cancel.requested` | Accepted cancellation requests |
+| `app.ai.run.stream.stopped` | Reactive streams stopped after cancellation |
+| `app.ai.run.failed` | Failed runs |
+| `app.ai.run.duration` | End-to-end duration by outcome |
+| `app.ai.tool.duration` | Callback duration and tool category |
+| `app.ai.cancel.latency` | Time from cancel request to stream stop |
+| `app.ai.run.active` | Currently active runs |
+| `app.ai.sse.overflow` | Slow-client buffer overflows |
 
-Đây là metric names **do ứng dụng tự định nghĩa**, không phải Spring AI built-in. Spring AI có `spring.ai.chat.client`, `gen_ai.client.operation` và `spring.ai.tool` observations hữu ích để truy vết model rounds và tool execution.
+These are **application-defined** metric names, not Spring AI built-ins. Spring AI provides `spring.ai.chat.client`, `gen_ai.client.operation`, and `spring.ai.tool` observations for tracing model rounds and tool executions.
 
-Không dùng `runId`, `actorId`, prompt hoặc raw results làm metric labels. Trong audit có ACL, có thể giữ run ID và policy outcome để điều tra race. Một cancel được request nhưng pipeline còn đang thực thi nên xuất hiện trong **cả hai metric** `cancel.requested` và `active` cho đến khi có trạng thái terminal phù hợp.
+Never use `runId`, `actorId`, prompts, or raw results as metric labels. In ACL-protected audit logs, retain run IDs and policy outcomes for investigating races. A run whose cancellation was requested while its pipeline is still executing should appear in **both** `cancel.requested` and `active` until it reaches a terminal state.
 
-## 24. Kiểm thử bằng Reactor StepVerifier
+## 24. Testing with Reactor StepVerifier
 
-Không cần gọi model thật để kiểm thử hợp đồng cancellation của Reactor.
+You do not need a live model to test Reactor cancellation contracts.
 
 ```java
 @Test
@@ -908,7 +908,7 @@ void downstreamCancellationTriggersCleanup() {
     Flux<String> stream = Flux.create(sink -> {
         sink.onCancel(() -> cancelled.set(true));
         sink.next("STARTED");
-        // Chưa complete, đợi client cancel.
+        // Not completed yet; wait for client cancel.
     });
 
     StepVerifier.create(stream)
@@ -920,9 +920,9 @@ void downstreamCancellationTriggersCleanup() {
 }
 ```
 
-Test này xác minh **Reactor cancel signal**, chưa chứng minh HTTP request hay callback nghiệp vụ đã dừng. Vì thế cần integration test bổ sung.
+This test verifies the **Reactor cancel signal**, not that an HTTP request or business callback stopped. Therefore, add integration tests as well.
 
-Một test cho state machine:
+State-machine test:
 
 ```java
 @Test
@@ -943,7 +943,7 @@ void completionCannotWinAfterCancellationWasAccepted() {
 }
 ```
 
-Và test sau khi run hoàn tất:
+And a test after run completion:
 
 ```java
 @Test
@@ -958,96 +958,96 @@ void cancellingFinishedRunDoesNotChangeSuccess() {
 }
 ```
 
-`testActor()` là fixture test. Đối với `AssistantRunService`, dùng fake `ChatModel` và fake `OrderTools` (không có side effect) để tạo một pipeline có thể điều khiển bằng latch/scheduler, sau đó test hủy giữa các bước.
+`testActor()` is a test fixture. For `AssistantRunService`, wire a fake `ChatModel` and fake `OrderTools` (with no side effects) to build a pipeline controllable with latches/schedulers, then test mid-step cancellation.
 
-## 25. Ma trận integration test cho capstone
+## 25. Integration Test Matrix for the Capstone
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Model trả text, không gọi tool | `STARTED → ANSWER_DELTA → COMPLETED` |
-| Model gọi một tool chỉ đọc | Có `TOOL_STARTED`, `TOOL_COMPLETED` rồi answer |
-| Model gọi nhiều tools | Không nhầm run IDs và thứ tự sự kiện quan trọng |
-| Model phát partial `ToolCallPart` | Không chạy callback khi arguments chưa hoàn chỉnh |
-| User cancel ngay sau STARTED | Không phát success giả; token/Disposable nhận tín hiệu |
-| User cancel khi HTTP đang chờ | Stream dừng; downstream hợp tác/timeout; không báo rollback |
-| User cancel sau completed | Nhận kết quả “đã xong”; không thay state |
-| User nhấn Stop hai lần | Idempotent, không có lỗi phụ |
-| User tenant B cancel run tenant A | Bị từ chối, run A không thay đổi |
-| Browser disconnect đột ngột | `onDispose` kích hoạt cancel-on-disconnect |
-| SSE client đọc chậm | Có giới hạn buffer; không OOM |
-| Provider timeout hoặc 429 | `ERROR` với mã an toàn, không lộ raw body |
-| Tool trả thông tin nhạy cảm | Progress không chứa PII/token |
-| Prompt injection trong tool result | Không đổi quyền, không tự sinh event/control giả |
-| Duplicate POST do reconnect | Không tự lặp thao tác |
-| Hai run đồng thời | Không trộn token/progress giữa người dùng |
-| Session có unanswered tool calls | Turn sau không dùng dữ liệu giả hoặc state không nhất quán |
+| Model emits text without calling tools | `STARTED → ANSWER_DELTA → COMPLETED` |
+| Model calls one read-only tool | Emits `TOOL_STARTED`, `TOOL_COMPLETED`, then answer |
+| Model calls multiple tools | Keeps run IDs straight and preserves key event order |
+| Model emits partial `ToolCallPart` | Does not run callback while arguments are incomplete |
+| User cancels right after STARTED | No false success emitted; token/Disposable signaled |
+| User cancels while HTTP is waiting | Stream stops; downstream cooperates/times out; no false rollback claim |
+| User cancels after completed | Receives "already finished"; state unchanged |
+| User clicks Stop twice | Idempotent, no secondary errors |
+| Tenant B user cancels tenant A run | Rejected, run A unchanged |
+| Browser disconnects abruptly | `onDispose` triggers cancel-on-disconnect |
+| Slow SSE client | Buffer bounded; no OOM |
+| Provider timeout or 429 | `ERROR` with safe code, no raw body leaked |
+| Tool returns sensitive data | Progress events contain no PII/tokens |
+| Prompt injection in tool result | Permissions unchanged, no forged control events |
+| Duplicate POST due to reconnect | Does not auto-repeat actions |
+| Two concurrent runs | No mixing of tokens/progress across users |
+| Session has unanswered tool calls | Next turn uses no fake data or corrupted state |
 
-Các test mất kết nối nên sử dụng `WebTestClient`/test HTTP server để thật sự mở SSE, nhận STARTED, ngắt client và xác minh registry. Test callback blocking dùng latch và timeout có kiểm soát; không dùng sleep dài làm phép kiểm tra duy nhất.
+Disconnect tests should use `WebTestClient` or a test HTTP server to actually open SSE, read `STARTED`, disconnect the client, and assert registry state. Blocking-callback tests should use latches and bounded timeouts rather than relying solely on long sleeps.
 
-## 26. Bài tập triển khai từng bước
+## 26. Step-by-Step Implementation Exercise
 
-1. Tạo `ChatClient` với tool calling chuẩn và một `@Tool` chỉ đọc đơn hàng.
-2. Viết `AskRequest`, `RunEvent`, `CancelReceipt`; chỉ phát `STARTED`, `ANSWER_DELTA` và `COMPLETED` trước.
-3. Dựng endpoint POST SSE và dùng fetch-based SSE parser trên UI.
-4. Bổ sung `CancellationToken` và state machine có CAS.
-5. Tạo registry với ownership/tenant check và endpoint cancel.
-6. Truyền `RunHandle` và `ProgressReporter` vào `ToolContext`.
-7. Phát `TOOL_STARTED`/`TOOL_COMPLETED` từ callback đã xác thực và validate dữ liệu.
-8. Hủy reactive subscription bằng `Disposable` và check token trước/sau service.
-9. Chuẩn hóa `ERROR`, timeout và loại trừ việc phát `COMPLETED` khi cancel thắng.
-10. Giới hạn buffering, run lifetime, active requests và event size.
-11. Thêm metrics/tracing và audit an toàn.
-12. Chạy ma trận test, sửa race và chỉ triển khai production sau khi đạt chất lượng/bảo mật.
+1. Create `ChatClient` with standard tool calling and one read-only order-lookup `@Tool`.
+2. Write `AskRequest`, `RunEvent`, and `CancelReceipt`; initially emit only `STARTED`, `ANSWER_DELTA`, and `COMPLETED`.
+3. Build the POST SSE endpoint and a fetch-based SSE parser in the UI.
+4. Add `CancellationToken` and the CAS-backed state machine.
+5. Build the registry with ownership/tenant checks and the cancel endpoint.
+6. Pass `RunHandle` and `ProgressReporter` via `ToolContext`.
+7. Emit `TOOL_STARTED`/`TOOL_COMPLETED` from validated callbacks after checking data.
+8. Cancel the reactive subscription via `Disposable` and check the token before/after service calls.
+9. Normalize `ERROR`, timeouts, and prevent emitting `COMPLETED` when cancel wins.
+10. Bound buffering, run lifetime, active requests, and event sizes.
+11. Add metrics/tracing and safe auditing.
+12. Run the test matrix, fix races, and deploy to production only after meeting quality and security bars.
 
-### Tình huống mở rộng
+### Extension scenarios
 
-- Thêm một tool `get_shipping_status` để thử hai callback độc lập.
-- Thêm `ToolPlanningObserver` bên trong loop để hiển thị “model đang chuẩn bị tra cứu” nhưng không lộ arguments.
-- Thêm status endpoint để UI xác minh server state sau khi đã abort.
-- Thử detached background job và giải thích vì sao `onDispose` không được hủy job trong chế độ này.
-- Với tool có side effect, thiết kế confirmation/idempotency và trạng thái `OUTCOME_UNKNOWN` thay vì coi cancel là rollback.
+- Add a `get_shipping_status` tool to test two independent callbacks.
+- Add `ToolPlanningObserver` inside the loop to display "model is preparing lookup" without exposing arguments.
+- Add a status endpoint so the UI can verify server state after aborting.
+- Try a detached background job and explain why `onDispose` must not cancel the job in that mode.
+- With side-effecting tools, implement confirmation/idempotency and `OUTCOME_UNKNOWN` rather than treating cancel as rollback.
 
-## 27. Checklist nghiệm thu cuối
+## 27. Final Acceptance Checklist
 
-- [ ] Giao thức SSE có event type ổn định và phân biệt STARTED/TOOL/ANSWER/ERROR/COMPLETED.
-- [ ] Mỗi run có ID do server cấp; cancel endpoint kiểm tra actor và tenant.
-- [ ] UI không hiển thị raw tool-call arguments hoặc result nhạy cảm như progress.
-- [ ] `.stream().content()` dùng cho text; progress nghiệp vụ được phát riêng.
-- [ ] Partial tool-call delta không bị thực thi hay coi là callback đã chạy.
-- [ ] Token hủy là per-run, không nằm trong singleton shared mutable state.
-- [ ] `Disposable.dispose()` và `onDispose` được nối tới cancel-on-disconnect đúng cách.
-- [ ] Callback kiểm tra token trước và sau service; HTTP/DB có timeout độc lập.
-- [ ] Race cancel–complete không tạo hai terminal outcomes.
-- [ ] Stop sau completed và Stop lặp lại đều idempotent.
-- [ ] Hủy stream không bị mô tả thành hoàn tác side effect.
-- [ ] SSE có giới hạn backpressure, thời gian và tài nguyên.
-- [ ] Session/memory không lưu tool result thành công giả khi run bị hủy.
-- [ ] Đã test lỗi provider, tenant isolation, prompt injection và không rò dữ liệu.
-- [ ] Có metrics latency, cancel requested, stream stopped và active runs.
-- [ ] Có kế hoạch cleanup TTL, multi-instance routing và restart behavior.
+- [ ] SSE protocol defines stable event types distinguishing STARTED/TOOL/ANSWER/ERROR/COMPLETED.
+- [ ] Every run has a server-issued ID; the cancel endpoint checks actor and tenant.
+- [ ] UI never renders raw tool-call arguments or sensitive results as progress.
+- [ ] `.stream().content()` handles text; business progress is emitted separately.
+- [ ] Partial tool-call deltas are never executed or treated as completed callbacks.
+- [ ] Cancellation tokens are per-run, never stored in shared mutable singleton state.
+- [ ] `Disposable.dispose()` and `onDispose` are properly wired to cancel-on-disconnect.
+- [ ] Callbacks check the token before and after service calls; HTTP/DB calls have independent timeouts.
+- [ ] Cancel–complete races never produce two terminal outcomes.
+- [ ] Stop after completion and repeated Stop clicks are idempotent.
+- [ ] Stream cancellation is never described as rolling back side effects.
+- [ ] SSE enforces backpressure, time, and resource limits.
+- [ ] Session/memory never records fake successful tool results when a run is cancelled.
+- [ ] Provider errors, tenant isolation, prompt injection, and zero data leakage are tested.
+- [ ] Metrics cover latency, cancel requested, stream stopped, and active runs.
+- [ ] Plans exist for TTL cleanup, multi-instance routing, and restart behavior.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- **Streaming câu trả lời** và **streaming tiến trình công cụ** là hai nguồn event khác nhau.
-- `ChatClient.stream().content()` trả text deltas; `ToolCallingAdvisor` xử lý tool loop, còn callback/service phải phát mốc tiến trình nghiệp vụ.
-- Partial `ToolCallPart` trong Spring AI 2.1.0 không phải tool call hoàn chỉnh và không được thực thi.
-- Nút Dừng phải quản lý cả **client subscription** lẫn **server-owned run/cancellation token**.
-- `Flux cancel`/`Disposable.dispose()` không đồng nghĩa Java callback blocking đã dừng hoặc thao tác ngoài đã rollback.
-- Dùng CAS/state machine để tránh `COMPLETED` sau khi cancel được chấp nhận.
-- Quyền hủy phải dựa trên principal/tenant, không dựa vào việc client biết run ID.
-- Tiến trình không được lộ arguments, `ToolContext` hoặc raw kết quả API; log/metrics cũng cần che dữ liệu.
-- Một SSE stream transient không phải một background-job queue có khả năng resume; muốn chạy nền cần thiết kế tách biệt.
-- Test race, disconnect, timeout và authorization quan trọng ngang với việc nhìn thấy text streaming trên UI.
+- **Answer streaming** and **tool progress streaming** are two separate event sources.
+- `ChatClient.stream().content()` returns text deltas; `ToolCallingAdvisor` handles the tool loop, while callbacks/services must emit business progress milestones.
+- A partial `ToolCallPart` in Spring AI 2.1.0 is not a complete tool call and must not be executed.
+- A Stop button must manage both **client subscription** and **server-owned run/cancellation tokens**.
+- `Flux cancel`/`Disposable.dispose()` does not mean blocking Java callbacks have stopped or external operations rolled back.
+- Use CAS/state machines to prevent emitting `COMPLETED` after cancellation was accepted.
+- Cancellation permission must rest on principal/tenant checks, not simply knowing a run ID.
+- Progress events must not leak arguments, `ToolContext`, or raw API outputs; logs and metrics also require redaction.
+- A transient SSE stream is not a resumable background-job queue; background work requires a separate design.
+- Testing races, disconnects, timeouts, and authorization matters just as much as seeing streaming text in the UI.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling và streaming tool-call arguments](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 — ToolCallingAdvisor và observing tool loop](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1.0 — Tool Calling and streaming tool-call arguments](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 — ToolCallingAdvisor and observing the tool loop](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1.0 — ChatClient streaming API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI 2.1.0 — Session Memory/ChatClient integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)
 - [Spring WebFlux — Controller return types/SSE](https://docs.spring.io/spring-framework/reference/web/webflux/controller/ann-methods/return-types.html)
-- [Project Reactor — doFinally, cancellation và resource cleanup](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)
-- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/)
+- [Project Reactor — doFinally, cancellation, and resource cleanup](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)
+- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/)
 - [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 
-Bài thực hành sử dụng các API Spring AI 2.1.0 và Reactor/WebFlux phổ biến; các class `RunHandle`, `RunRegistry`, `ActorResolver`, `ProgressReporter` và `SafeErrorClassifier` là thiết kế ứng dụng minh họa. Khi triển khai thực tế, cần kiểm tra dependency versions, cơ chế threads/providers, bảo mật authentication/session và khả năng cancel của downstream client. **Không được khẳng định thao tác bên ngoài đã dừng hoặc được hoàn tác chỉ vì người dùng đã ngắt stream.**
+This practice uses standard Spring AI 2.1.0 and Reactor/WebFlux APIs; classes like `RunHandle`, `RunRegistry`, `ActorResolver`, `ProgressReporter`, and `SafeErrorClassifier` are illustrative application designs. In production implementations, verify dependency versions, thread/provider mechanics, authentication/session security, and downstream client cancellation support. **Never claim an external operation stopped or rolled back merely because the user closed the stream.**

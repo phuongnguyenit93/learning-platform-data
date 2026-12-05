@@ -1,195 +1,195 @@
-# Sao lưu definitions, dữ liệu và ranh giới trách nhiệm vận hành
+# Backing Up Definitions, Data, and Operational Responsibility Boundaries
 
-Một hệ thống **RabbitMQ và Spring AMQP** có thể hoạt động bình thường nhiều tháng, nhưng một sự cố xóa nhầm queue, mất volume, thay đổi sai policy hoặc hỏng cả cluster có thể đặt ra câu hỏi khó: **“Chúng ta thực sự đã sao lưu những gì, và ai chịu trách nhiệm khôi phục đến đâu?”**
+A **RabbitMQ and Spring AMQP** system can run smoothly for months, yet an accidental queue deletion, lost volume, faulty policy change, or cluster failure raises a hard question: **"What did we actually back up, and who is responsible for restoring which part?"**
 
-Nhiều đội vận hành định kỳ xuất file `definitions.json` và tin rằng đã sao lưu toàn bộ RabbitMQ. Trên thực tế, **definitions chứa cấu hình logic** như virtual host, exchange, queue, binding và policy; **không chứa các message đang đợi trong queue**. Ngược lại, sao chép dữ liệu trên đĩa của một node mà không có chiến lược nhất quán cho cluster, định danh node và transaction nghiệp vụ cũng không phải một bản khôi phục chắc chắn có thể sử dụng.
+Many operations teams export `definitions.json` periodically and believe they have backed up all of RabbitMQ. In reality, **definitions contain logical configuration**—virtual hosts, exchanges, queues, bindings, and policies; they **do not contain messages waiting in queues**. Conversely, copying one node's disk files without cluster-wide consistency, node identity handling, and business transaction alignment is not a reliable restore either.
 
-Bài này thuộc chương **Triển khai và vận hành** của module **SPRING_AMQP**. Ta sẽ liên hệ topology `RabbitTemplate`/`@RabbitListener`/`RabbitAdmin`, exchange–queue–binding, publisher confirms, consumer ACK, retry, dead-letter, transactional outbox và idempotency để xây **chiến lược sao lưu, phục hồi và phân định trách nhiệm** có thể diễn tập, đo được RPO/RTO và kiểm chứng kết quả nghiệp vụ.
+This lesson belongs to the **Deployment and Operations** chapter of the **SPRING_AMQP** module. We link `RabbitTemplate`/`@RabbitListener`/`RabbitAdmin` topology, exchange–queue–bindings, publisher confirms, consumer ACKs, retries, dead-lettering, transactional outboxes, and idempotency to build a **backup, recovery, and responsibility strategy** that can be rehearsed, measured for RPO/RTO, and verified against business outcomes.
 
-> **Nguyên tắc xuyên suốt:** **backup definitions ≠ backup message data ≠ backup trạng thái nghiệp vụ**. High availability, queue durability, dead-letter và backup cũng là những cơ chế khác nhau; cần kết hợp có chủ đích thay vì dùng một cơ chế thay thế tất cả.
+> **Core principle:** **definitions backup ≠ message data backup ≠ business state backup**. High availability, queue durability, dead-lettering, and backups are also distinct mechanisms; combine them deliberately rather than letting one pretend to replace all others.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **definitions**, **message/data store của RabbitMQ** và **system of record** của ứng dụng.
-2. Giải thích những thành phần thường có/không có trong bản export definitions và rủi ro bảo mật của file đó.
-3. Xác định RPO, RTO, phạm vi lỗi và cấp độ phục hồi cho từng queue/luồng nghiệp vụ.
-4. Lựa chọn giữa **khôi phục topology**, **physical/data backup được hỗ trợ** và **replay từ nguồn sự kiện bền vững**.
-5. Hiểu vì sao durable queue, persistent message, quorum replication và publisher confirms **không tương đương backup**.
-6. Lập runbook khôi phục có kiểm tra vhost, permission, exchange, binding, consumer, message và business effect.
-7. Phân định trách nhiệm giữa **application team**, **RabbitMQ/platform team**, **hạ tầng** và **nghiệp vụ/on-call**.
-8. Kiểm thử thảm họa, mất message chưa ACK, rollback dữ liệu và xử lý trùng sau restore bằng outbox/inbox.
+1. Distinguish **definitions**, **RabbitMQ message/data stores**, and application **systems of record**.
+2. Explain what is and is not included in a definitions export along with its security risks.
+3. Define RPO, RTO, failure scopes, and recovery levels for each queue/business flow.
+4. Choose among **topology rebuild**, **supported physical/data backup**, and **replay from a durable event source**.
+5. Understand why durable queues, persistent messages, quorum replication, and publisher confirms **do not equal backups**.
+6. Author recovery runbooks verifying vhosts, permissions, exchanges, bindings, consumers, messages, and business effects.
+7. Separate responsibilities across the **application team**, **RabbitMQ/platform team**, **infrastructure**, and **business/on-call**.
+8. Test disaster scenarios, unacked message loss, data rollbacks, and post-restore deduplication via outbox/inbox.
 
-## 2. Ba lớp dữ liệu không được đánh đồng
+## 2. Three Data Layers You Must Never Conflate
 
-Khi nói “backup RabbitMQ”, trước tiên cần hỏi **đang bảo vệ loại thông tin nào**.
+When saying "back up RabbitMQ," first ask **which class of data is being protected**.
 
-| Lớp | Ví dụ | Nơi thuộc trách nhiệm lưu trữ | Nếu chỉ có lớp này |
-| --- | --- | --- | --- |
-| **Definitions/topology** | Vhost, user, permissions, exchange, queue, binding, policy, parameter | Broker cấu hình/management hoặc GitOps/IaC | Tạo lại cấu trúc, **không phục hồi message cũ** |
-| **Message data ở broker** | Persistent message nằm trong queue, quorum log, stream segment, một phần metadata delivery | RabbitMQ storage/volume theo loại queue | Có thể lấy lại dữ liệu môi giới trong phạm vi bản backup **nếu cách sao lưu/restore được hỗ trợ** |
-| **Business/system-of-record data** | Đơn hàng trong PostgreSQL, event outbox, payment ledger, processed-event inbox | Database và hệ thống nghiệp vụ | Có thể xây lại một số message/projection bằng replay nếu **nguồn sự kiện và chính sách giữ dữ liệu** còn đầy đủ |
+| Layer | Examples | Storage Responsibility | If You Only Have This Layer |
+|---|---|---|---|
+| **Definitions/topology** | Vhosts, users, permissions, exchanges, queues, bindings, policies, parameters | Broker config/management or GitOps/IaC | Recreates structure; **recovers zero old messages** |
+| **Broker message data** | Persistent messages in queues, quorum logs, stream segments, partial delivery metadata | RabbitMQ storage/volumes per queue type | Can recover broker data up to the backup point **if the backup/restore method is supported** |
+| **Business / system-of-record data** | Orders in PostgreSQL, event outboxes, payment ledgers, processed-event inboxes | Business databases and systems | Can reconstruct certain messages/projections via replay if **event sources and retention remain intact** |
 
-Ngoài ba lớp chính còn có **configuration/infra**: file cấu hình broker, enabled plugins, TLS certificates, secrets, DNS, network policies, Kubernetes manifests, Terraform, monitoring và alert rules. Chúng cần quy trình lưu giữ/triển khai riêng; xuất definitions **không** tự chứa mọi cấu hình của container, hệ điều hành và hạ tầng.
+Beyond these three layers sits **configuration/infra**: broker config files, enabled plugins, TLS certificates, secrets, DNS, network policies, Kubernetes manifests, Terraform, monitoring, and alert rules. These require separate retention/deployment pipelines; exporting definitions **does not** capture container, OS, and infrastructure configuration.
 
 ~~~mermaid
 flowchart TB
-  APP["Ứng dụng Spring AMQP"] -->|"RabbitTemplate"| EX["Exchange / binding"]
-  EX --> Q["Queue và message data"]
+  APP["Spring AMQP App"] -->|"RabbitTemplate"| EX["Exchanges / bindings"]
+  EX --> Q["Queues & message data"]
   Q -->|"@RabbitListener"| CON["Consumer + business commit"]
-  DB["Database nguồn + outbox"] --> APP
-  CON --> DEST["Database đích + inbox"]
+  DB["Source DB + outbox"] --> APP
+  CON --> DEST["Target DB + inbox"]
 
-  DEF["Definitions backup"] -. "Tạo lại topology" .-> EX
-  DEF -. "Tạo lại queue trống" .-> Q
-  DISK["Physical/data backup hợp lệ"] -. "Khôi phục dữ liệu theo runbook" .-> Q
-  DBBK["DB backup / event log"] -. "Khôi phục và replay có đối soát" .-> DB
+  DEF["Definitions backup"] -. "Recreate topology" .-> EX
+  DEF -. "Recreate empty queues" .-> Q
+  DISK["Valid physical/data backup"] -. "Restore data per runbook" .-> Q
+  DBBK["DB backup / event log"] -. "Restore and reconcile replay" .-> DB
 ~~~
 
-### 2.1. Ví dụ thất bại điển hình
+### 2.1. A Classic Failure Example
 
-Giả sử có một queue `billing.invoice.queue` chứa 25.000 lệnh chưa xử lý. Đội vận hành xuất `definitions.json` vào 10:00; 10:05 một thao tác xóa nhầm queue khiến toàn bộ message biến mất; 10:10 nhập definitions để tạo lại queue.
+Suppose `billing.invoice.queue` holds 25,000 pending commands. Ops exports `definitions.json` at 10:00; at 10:05 someone accidentally deletes the queue, wiping all messages; at 10:10 they import definitions to recreate the queue.
 
-Kết quả: exchange, queue, binding có thể lại tồn tại với tên và chính sách tương ứng, nhưng **25.000 lệnh không xuất hiện chỉ nhờ import definitions**. Muốn phục hồi chúng, cần message backup hợp lệ, outbox/event source có thể replay, hệ thống đối soát hoặc một nguồn dữ liệu nghiệp vụ khác.
+Result: the exchange, queue, and binding reappear with matching names and policies, yet **the 25,000 commands do not return via definitions import**. Recovering them requires a valid message backup, a replayable outbox/event source, a reconciliation system, or another business data source.
 
-### 2.2. Phạm vi thảm họa phải xác định từ đầu
+### 2.2. Define Disaster Scopes Up Front
 
-Các sự cố có mức độ khác nhau:
+Incidents vary widely in severity:
 
-- Một consumer crash; queue và message vẫn tồn tại.
-- Một RabbitMQ node mất kết nối tạm thời.
-- Một disk/volume của một node bị mất.
-- Một quorum queue mất quá nhiều replica để đạt đa số.
-- Operator xóa queue/vhost hoặc policy sai.
-- Cả cluster bị xóa hoặc toàn bộ storage bị hỏng.
-- Ứng dụng hoặc DB bị rollback không đồng thời với RabbitMQ.
-- Mất secrets hoặc khóa TLS làm cluster không khởi động/reconnect được.
+- One consumer crashes; the queue and messages survive.
+- One RabbitMQ node temporarily disconnects.
+- One node's disk/volume is lost.
+- A quorum queue loses too many replicas for a majority.
+- An operator deletes a queue/vhost or applies a bad policy.
+- An entire cluster is deleted or all storage corrupts.
+- Application or DB rolls back out of sync with RabbitMQ.
+- Lost secrets or TLS keys prevent cluster startup or client reconnects.
 
-Không dùng cùng một câu “RabbitMQ có 3 node nên không cần backup” để trả lời mọi trường hợp trên.
+Never answer all of these with "RabbitMQ has 3 nodes, so we don't need backups."
 
-## 3. RPO, RTO và nguồn dữ liệu có thể tái tạo
+## 3. RPO, RTO, and Reconstructible Data Sources
 
-Hai mục tiêu chuẩn của kế hoạch disaster recovery:
+Two standard disaster recovery metrics:
 
-- **RPO — Recovery Point Objective:** khoảng mất dữ liệu tối đa chấp nhận được tính theo thời điểm nguồn; ví dụ có thể mất tối đa vài phút message, hoặc **RPO gần 0** cho lệnh thanh toán đã được DB commit.
-- **RTO — Recovery Time Objective:** khoảng thời gian tối đa để khôi phục khả năng phục vụ nghiệp vụ ở mức được định nghĩa; ví dụ 15 phút cho queue đơn hàng, 4 giờ cho analytics batch.
+- **RPO — Recovery Point Objective:** maximum acceptable data loss measured from the source timeline; e.g., at most a few minutes of messages, or **near-zero RPO** for DB-committed payment commands.
+- **RTO — Recovery Time Objective:** maximum acceptable downtime to restore business service at a defined level; e.g., 15 minutes for order queues, 4 hours for analytics batches.
 
-Hai chỉ tiêu phải được gắn với **luồng nghiệp vụ**, không chỉ broker:
+Attach both metrics to **business flows**, not just the broker:
 
-| Luồng | Mẫu RPO | Mẫu RTO | Cơ chế gợi ý |
-| --- | --- | --- | --- |
-| Lệnh thanh toán | Không mất lệnh đã ghi nhận bền vững | Vài chục phút | Transactional outbox, publisher confirms, idempotent consumer, reconciliation |
-| Thông báo marketing | Có thể chấp nhận tái dựng trong một khoảng | Vài giờ | Recreate topology và replay từ campaign database |
-| Event audit bắt buộc lưu | Theo quy định và hợp đồng | Theo mức ưu tiên nghiệp vụ | Event source bền vững, backup DB/ledger và đối soát |
-| Analytics có thể xây lại | Có thể replay toàn bộ kỳ xử lý | Qua đêm | Reprocessing từ nguồn dữ liệu gốc, metrics để theo dõi tiến độ |
-| Queue thử nghiệm tạm | Có thể mất | Không cam kết | Provision lại từ IaC |
+| Flow | Sample RPO | Sample RTO | Recommended Mechanisms |
+|---|---|---|---|
+| Payment commands | Zero loss of durably recorded commands | Tens of minutes | Transactional outbox, publisher confirms, idempotent consumers, reconciliation |
+| Marketing notifications | Acceptable reconstruction window | Several hours | Recreate topology and replay from campaign database |
+| Mandatory audit events | Per compliance and contracts | Per business priority | Durable event source, DB/ledger backups, reconciliation |
+| Reconstructible analytics | Can replay full processing period | Overnight | Reprocess from raw source data with progress metrics |
+| Ephemeral test queues | Loss acceptable | Best effort | Re-provision from IaC |
 
-**Các số trên chỉ là ví dụ để thiết kế**. RPO/RTO thực tế phải được business owner phê duyệt cùng ngân sách storage, tần suất snapshot, retention, thời gian replay và khả năng chịu duplicate.
+**These numbers are design examples only.** Real RPO/RTO targets must be signed off by business owners alongside storage budgets, snapshot cadence, retention, replay duration, and duplicate tolerance.
 
-### 3.1. Ma trận “cái gì có thể phục hồi?”
+### 3.1. "What Can Be Recovered?" Matrix
 
-| Nguồn còn tồn tại | Topology | Message chưa xử lý | Business state |
-| --- | --- | --- | --- |
-| Chỉ có `definitions.json` | Có thể tái tạo nếu definitions đầy đủ/tương thích | **Không** | Không |
-| Chỉ có application code + `RabbitAdmin` | Chỉ những topology ứng dụng khai báo và có quyền tạo | **Không** | Không |
-| Physical backup broker hợp lệ | Theo phạm vi storage và metadata được sao lưu | Có thể đến recovery point; phụ thuộc loại queue/cluster/quy trình | Không tự bao gồm DB ngoài broker |
-| Outbox/event log bền vững | Không tự tạo topology | Có thể **phát lại** một phần/toàn bộ event còn lưu | Có thể tái tạo projection tùy tính đầy đủ của event |
-| Database backup + quy trình reconciliation | Không tự tạo topology | Có thể tái tạo command/event có nguồn nghiệp vụ | Khôi phục được trong phạm vi DB snapshot/log |
+| Surviving Source | Topology | Pending Messages | Business State |
+|---|---|---|---|
+| Only `definitions.json` | Reconstructible if definitions are complete/compatible | **No** | No |
+| Only app code + `RabbitAdmin` | Only topology the app declares and has rights to create | **No** | No |
+| Valid physical broker backup | Within backed-up storage and metadata scope | Up to recovery point; depends on queue/cluster/procedure | Does not automatically include external DBs |
+| Durable outbox / event log | Does not create topology automatically | Can **replay** partial/full retained events | Rebuilds projections depending on event completeness |
+| Database backup + reconciliation | Does not create topology automatically | Can regenerate source-backed commands/events | Restores within DB snapshot/log scope |
 
-**Khả năng replay là một bảo đảm do ứng dụng thiết kế**, không phải tính năng mặc định của mọi queue RabbitMQ.
+**Replayability is an application-engineered guarantee**, not an automatic property of RabbitMQ queues.
 
-## 4. Definitions backup thực sự chứa gì?
+## 4. What Does a Definitions Backup Actually Contain?
 
-Một bản export definitions RabbitMQ thông thường có thể bao gồm những đối tượng logic:
+A typical RabbitMQ definitions export captures logical objects:
 
 - Virtual hosts.
-- Users và phần metadata cần cho authentication (có thể gồm password hashes/tags, tùy phiên bản/cách export).
-- Permissions và topic permissions.
+- Users and authentication metadata (potentially including password hashes/tags, depending on version/export method).
+- Permissions and topic permissions.
 - Exchanges.
-- Queues và **thuộc tính khai báo** như durable, auto-delete, arguments, queue type.
+- Queues and **declaration attributes** such as durable, auto-delete, arguments, and queue type.
 - Bindings.
-- Policies và operator policies.
-- Parameters và global parameters.
+- Policies and operator policies.
+- Parameters and global parameters.
 
-Tập trường cụ thể có thể phụ thuộc phiên bản RabbitMQ, plugins và cách export. Vì vậy cần **kiểm tra nội dung JSON thực tế** và thử import trong staging, không mặc định mọi object ứng dụng cần đều được xuất giống nhau ở mọi phiên bản.
+Exact fields depend on RabbitMQ version, plugins, and export mechanism. Always **inspect the actual JSON** and test importing into staging rather than assuming every version exports identical objects.
 
-### 4.1. Những thứ definitions không bảo vệ
+### 4.1. What Definitions Do Not Protect
 
-Một bản export definitions **không phải bản chụp runtime state**. Nó không khôi phục:
+A definitions export **is not a runtime state snapshot**. It never restores:
 
-- **Bodies/properties của message đang nằm trong queue**, kể cả persistent messages.
-- Delivery đang unacked, delivery tags, trạng thái ACK của từng consumer.
-- Kết quả database transactions, outbox/inbox và external API.
-- TCP connections, channels, active consumers, publisher confirm futures.
-- Byte-level storage, quorum Raft logs, stream segments.
-- Binary plugins, phiên bản Erlang/RabbitMQ, OS packages.
-- Toàn bộ TLS private keys, secrets ngoài RabbitMQ, volume và node-specific config.
-- Metrics history, dashboards/alerts và incident log ngoài broker.
+- **Bodies/properties of queued messages**, including persistent messages.
+- Unacked deliveries, delivery tags, or consumer ACK states.
+- Database transaction results, outbox/inbox tables, or external API outcomes.
+- TCP connections, channels, active consumers, or publisher confirm futures.
+- Byte-level storage, quorum Raft logs, or stream segments.
+- Binary plugins, Erlang/RabbitMQ versions, or OS packages.
+- External TLS private keys, external secrets, volumes, or node-specific configs.
+- Metrics history, dashboards/alerts, or external incident logs.
 
-Một queue `durable=true` được import lại **chỉ định rằng queue mới phải bền vững theo semantics broker**; không có nghĩa nó được khôi phục với số message ready/unacked trước lúc hỏng.
+Importing a `durable=true` queue **only tells the new queue to persist future messages per broker semantics**; it does not bring back ready/unacked messages from before the outage.
 
-### 4.2. Bản export còn có rủi ro bảo mật
+### 4.2. Definitions Exports Also Carry Security Risks
 
-Definitions có thể chứa **thông tin nhạy cảm**, ví dụ password hashes, danh tính user, permission regex và tham số plugin/connection của hệ thống tích hợp. Không đăng nguyên file definitions lên wiki công khai hay commit vào repository không được phép chỉ vì đây là “JSON cấu hình”.
+Definitions can contain **sensitive data**, including password hashes, user identities, permission regexes, and plugin/integration connection parameters. Never paste raw definitions onto public wikis or commit them to unrestricted repos just because they look like "config JSON."
 
-Cần áp dụng:
+Enforce:
 
-1. Mã hóa file backup ở nơi lưu trữ.
-2. Phân quyền đọc/ghi tối thiểu; có retention và audit.
-3. Không đưa nguyên export vào log hoặc CI artifacts công khai.
-4. Kiểm tra các secret/connection parameters nhạy cảm theo plugin.
-5. Quy định quy trình thu hồi credential khi bản backup bị lộ.
-6. Bảo vệ khóa giải mã và đường truy cập backup **tách khỏi** cluster bị sao lưu.
+1. Encrypt backup files at rest.
+2. Enforce least-privilege read/write access with retention and auditing.
+3. Never dump raw exports into logs or public CI artifacts.
+4. Audit sensitive plugin secrets/connection parameters.
+5. Define credential revocation procedures if a backup leaks.
+6. Keep decryption keys and backup access paths **isolated from** the backed-up cluster.
 
-## 5. Export/import definitions: thao tác minh họa
+## 5. Exporting/Importing Definitions: Illustrative Commands
 
-Với những phiên bản RabbitMQ có lệnh tương ứng, có thể thao tác từ môi trường vận hành được cấp quyền:
+On RabbitMQ versions providing these commands, run from an authorized operations host:
 
 ~~~sh
-# Export cấu hình logic ra file JSON bảo vệ bằng quyền truy cập phù hợp.
+# Export logical configuration to a JSON file protected with strict permissions.
 rabbitmqctl export_definitions /secure-backups/rabbitmq-definitions.json
 
-# Sau khi đã kiểm tra mục tiêu và runbook restore:
+# After verifying the target and restore runbook:
 rabbitmqctl import_definitions /secure-backups/rabbitmq-definitions.json
 ~~~
 
-Đây là lệnh **minh họa quy trình**. Cú pháp, công cụ quản trị (CLI, Management API, `rabbitmqadmin`), quyền cần thiết và thứ tự import phải kiểm tra theo phiên bản RabbitMQ thực tế. Đường dẫn `/secure-backups/...` chỉ là ví dụ: thực tế file phải được chuyển tới **kho backup tách biệt, mã hóa, có checksum và lịch kiểm tra restore**.
+These commands **illustrate the workflow**. Exact syntax, admin tooling (CLI, Management API, `rabbitmqadmin`), required privileges, and import order must be verified against your RabbitMQ version. `/secure-backups/...` is an example path: real exports belong in a **separate, encrypted, checksummed backup store with scheduled restore tests**.
 
-Có thể quản lý definitions qua giao diện Management UI/API trong môi trường cho phép. Dù dùng công cụ nào, đừng import trực tiếp một definitions export từ production vào một cluster production đang chạy mà không có kế hoạch về **xung đột tài nguyên và quyền**.
+Definitions can also be managed via the Management UI/API where permitted. Regardless of tool, never import a production definitions export into a live production cluster without a plan for **resource and permission conflicts**.
 
-### 5.1. Các bước kiểm tra một bản definitions backup
+### 5.1. Verifying a Definitions Backup
 
-1. Xác nhận nguồn là đúng broker/cluster và môi trường.
-2. Ghi thời điểm export, RabbitMQ version, plugins liên quan, định danh backup và checksum.
-3. Xác minh JSON hợp lệ, dung lượng không bằng 0 và các nhóm resource mong đợi có mặt.
-4. Đếm vhosts, exchanges, queues, bindings, policies trước/sau; không dựa chỉ vào số byte.
-5. Lưu bản backup vào kho độc lập với node/volume đang chạy.
-6. Chạy thử **import vào môi trường tách biệt** với đúng quyền và công cụ.
-7. Kiểm tra tên/loại queue, exchange type, routing key và permissions.
-8. Lưu kết quả test cùng thời gian restore và những incompatibility phát hiện.
+1. Confirm the source matches the intended broker/cluster and environment.
+2. Record export timestamp, RabbitMQ version, enabled plugins, backup ID, and checksum.
+3. Verify valid JSON, non-zero size, and presence of expected resource groups.
+4. Count vhosts, exchanges, queues, bindings, and policies before/after; never check byte size alone.
+5. Store backups isolated from live nodes/volumes.
+6. Test **importing into an isolated environment** using realistic credentials and tools.
+7. Verify queue names/types, exchange types, routing keys, and permissions.
+8. Record test outcomes, restore duration, and any incompatibilities found.
 
-### 5.2. Import definitions không phải công cụ migration thần kỳ
+### 5.2. Definitions Import Is Not a Magic Migration Tool
 
-Một object đã tồn tại nhưng không tương thích về arguments/type có thể gây lỗi khai báo hoặc cần thay thế theo migration plan. Ví dụ:
+An existing object with incompatible arguments/types can fail declarations or require a migration plan. Examples:
 
-- Queue cùng tên nhưng classic vs quorum.
-- Thay `x-dead-letter-exchange`, max length hoặc TTL bằng argument không tương đương.
-- Exchange cùng tên nhưng type khác.
-- User/vhost hoặc policy được quản trị bởi hệ thống khác.
-- Plugin cần cho exchange type/parameter không có trên môi trường đích.
+- Same queue name, classic vs. quorum.
+- Changing `x-dead-letter-exchange`, max-length, or TTL with inequivalent arguments.
+- Same exchange name with a different type.
+- Users/vhosts or policies managed by another system.
+- Plugins required for an exchange type/parameter missing on the target.
 
-Vì vậy import definitions phải có **change plan, kiểm tra compatibility, quyền và rollback strategy**. Trên cluster trống, cũng cần xác minh broker/plugins/vhosts/credentials được khởi tạo đủ để nhận cấu hình.
+Thus definitions imports need a **change plan, compatibility checks, permissions, and a rollback strategy**. On an empty cluster, also verify broker/plugins/vhosts/credentials are initialized sufficiently to accept the import.
 
-## 6. Definitions as Code và RabbitAdmin: hai mức khai báo
+## 6. Definitions as Code and `RabbitAdmin`: Two Declaration Layers
 
-Có thể chia trách nhiệm topology thành:
+Topology ownership can be split into:
 
-1. **Infrastructure/IaC quản lý nền tảng**: broker cluster, nodes, storage, vhost, user/permissions, TLS, plugins, policy/operator policy, backup jobs.
-2. **Application declarables**: exchange, queue, binding mà ứng dụng sở hữu, khai báo bằng `RabbitAdmin` hoặc manifest/pipeline được phê duyệt.
-3. **Definitions export**: bản ghi hiện trạng để phục hồi/kiểm tra drift; không nhất thiết là nguồn sự thật duy nhất.
+1. **Platform Infrastructure/IaC**: broker clusters, nodes, storage, vhosts, users/permissions, TLS, plugins, policies/operator policies, backup jobs.
+2. **Application declarables**: app-owned exchanges, queues, and bindings declared via `RabbitAdmin` or approved manifests/pipelines.
+3. **Definitions exports**: point-in-time state snapshots for recovery/drift checks; not necessarily the single source of truth.
 
-Một mẫu Spring AMQP:
+Spring AMQP example:
 
 ~~~java
 package com.example.rabbitmq.operations;
@@ -228,54 +228,54 @@ public class InvoiceTopology {
 }
 ~~~
 
-`RabbitAdmin` có thể dùng connection factory của ứng dụng để khai báo những bean trên khi điều kiện phù hợp. Nhưng nó **không** thể tự khôi phục **message trước khi queue bị xóa**, và không thể mở connection nếu vhost/user/permission cần thiết chưa được nền tảng provision.
+`RabbitAdmin` can use the app's connection factory to declare these beans under proper conditions. However, it **cannot** restore **messages lost before a queue was deleted**, and cannot connect if required vhosts/users/permissions were not provisioned by the platform.
 
-### 6.1. Ai nên có quyền tạo queue?
+### 6.1. Who Should Hold Queue Creation Rights?
 
-Có hai chính sách đều có thể hợp lý:
+Two reasonable policies exist:
 
-- **Ứng dụng tự khai báo**: phù hợp môi trường động, đội ứng dụng chủ động topology; phải hạn chế quyền và kiểm soát migration.
-- **Nền tảng provision trước**: phù hợp production kiểm soát chặt, ứng dụng chỉ publish/consume; team platform giữ quyền configure, app chủ yếu cần write/read tương ứng.
+- **App-declared topology:** fits dynamic setups where app teams own topology; requires scoped rights and migration governance.
+- **Platform pre-provisioned topology:** fits tightly controlled production where apps only publish/consume; platform holds `configure`, apps hold `write`/`read` as needed.
 
-Không để cả IaC và `RabbitAdmin` liên tục khai báo cùng một queue với **arguments khác nhau**. Nên chọn **chủ sở hữu duy nhất của topology** hoặc hợp đồng thay đổi rõ ràng.
+Never let both IaC and `RabbitAdmin` continually declare the same queue with **conflicting arguments**. Establish a **single topology owner** or a clear change contract.
 
-### 6.2. Drift detection
+### 6.2. Drift Detection
 
-Một khác biệt nhỏ giữa config mong muốn và thực tế có thể làm khôi phục sai:
+Tiny discrepancies between desired and live config can break recovery:
 
-| Drift | Hậu quả |
-| --- | --- |
-| Thiếu binding `invoice.generate` | Publisher có thể được confirm nhưng command không vào queue |
-| Queue bị đổi TTL | Message hết hạn trước khi xử lý |
-| DLX không tồn tại hoặc routing key sai | Poison message không tới DLQ mong muốn |
-| Policy quorum/delivery-limit khác | Hành vi redelivery và độ bền đổi |
-| Permission mới thiếu `write`/`read` | Publish/consume lỗi dù login thành công |
-| Durable queue bị thay bằng auto-delete queue | Lifecycle và tính bền vững thay đổi |
+| Drift | Consequence |
+|---|---|
+| Missing `invoice.generate` binding | Publishers may confirm yet commands never enter the queue |
+| Altered queue TTL | Messages expire before processing |
+| Missing DLX or wrong routing key | Poison messages miss the intended DLQ |
+| Altered quorum/delivery-limit policy | Redelivery and durability semantics shift |
+| New permission missing `write`/`read` | Login succeeds yet publish/consume fails |
+| Durable queue swapped for auto-delete | Lifecycle and durability semantics break |
 
-Nên có kiểm tra **definitions hiện tại so với GitOps/IaC expected state**, đồng thời kiểm tra end-to-end publish/consume; chỉ so tên resource chưa đủ.
+Compare **live definitions against expected GitOps/IaC state**, and run end-to-end publish/consume checks; comparing resource names alone is insufficient.
 
-## 7. Durable queue, persistent messages và publisher confirms
+## 7. Durable Queues, Persistent Messages, and Publisher Confirms
 
-Để lưu message bền vững trong RabbitMQ AMQP 0-9-1, cần hiểu nhiều yếu tố phối hợp:
+Persisting messages in RabbitMQ AMQP 0-9-1 requires multiple coordinated pieces:
 
-- **Durable queue**: queue có thể tồn tại qua broker restart theo semantics loại queue và cấu hình.
-- **Persistent message**: publisher đánh dấu delivery mode persistent khi publish.
-- **Publisher confirms**: broker thông báo kết quả chấp nhận publish, cần xử lý ACK/NACK và unknown outcome.
-- **Queue type, disk và replica health**: ảnh hưởng khả năng chống lỗi phần cứng/node.
-- **Consumer ACK**: broker biết consumer đã xử lý delivery ở mức messaging.
-- **Business commit**: database hoặc side effect đích đã hoàn tất.
+- **Durable queue:** queue survives broker restarts per its queue type and config.
+- **Persistent message:** producer marks delivery mode persistent on publish.
+- **Publisher confirms:** broker reports publish acceptance; apps must handle ACK/NACK and unknown outcomes.
+- **Queue type, disk, and replica health:** governs hardware/node fault tolerance.
+- **Consumer ACK:** informs broker the consumer settled delivery at the messaging layer.
+- **Business commit:** target database or side effect completed.
 
-Không có thành phần nào trên đây đơn độc tạo ra bản backup để phục hồi sau thao tác **xóa queue** hoặc sau khi **cả cluster mất storage**.
+None of these alone creates a backup capable of recovering from **queue deletion** or **cluster-wide storage loss**.
 
-### 7.1. Sơ đồ các cửa sổ độ tin cậy
+### 7.1. Reliability Windows Diagram
 
 ~~~mermaid
 sequenceDiagram
-    participant DB as Database nguồn
+    participant DB as Source DB
     participant P as Outbox relay / RabbitTemplate
     participant B as RabbitMQ
     participant C as @RabbitListener
-    participant D as Database đích
+    participant D as Target DB
 
     DB->>DB: COMMIT business + outbox(E42)
     P->>B: Publish E42 persistent
@@ -285,155 +285,155 @@ sequenceDiagram
     C-->>B: Consumer ACK
 ~~~
 
-Nếu publisher không nhận confirm, event có thể đã vào broker hoặc chưa; khi retry phải giữ **`eventId` ổn định**. Nếu consumer commit rồi connection chết trước ACK, broker có thể giao lại cùng event; cần **idempotency**. Nếu **toàn bộ broker bị restore về snapshot cũ**, các event được chấp nhận **sau thời điểm snapshot** có thể không còn ở broker, dù relay đã đánh dấu published; phải có **replay hoặc reconciliation từ nguồn**.
+If a publisher misses its confirm, the broker may or may not have stored the event; retries must keep **`eventId` stable**. If a consumer commits and disconnects before ACK, the broker can redeliver; **idempotency** is mandatory. If the **entire broker restores to an older snapshot**, events confirmed **after that snapshot** vanish from the broker even though relays marked them published; you need **replay or reconciliation from the source**.
 
-### 7.2. Vì sao “durable + persistent” chưa phải exactly once?
+### 7.2. Why "Durable + Persistent" Is Still Not Exactly-Once
 
-Durable/persistent bảo vệ trong các điều kiện lưu trữ và restart mà broker hỗ trợ. Chúng không đảm bảo:
+Durable/persistent protects against supported broker storage/restart events. It does not prevent:
 
-- Message sẽ không bị xóa do operator, TTL, max-length, policy hoặc auto-delete phù hợp.
-- Consumer không nhận duplicate sau lỗi kết nối.
-- Source DB và RabbitMQ commit nguyên tử.
-- Bản tin còn tồn tại sau khi restore một snapshot cũ.
-- External HTTP/payment side effect xảy ra đúng một lần.
+- Message removal by operators, TTLs, max-length, policies, or auto-delete.
+- Duplicate deliveries after connection failures.
+- Non-atomic commits between source DB and RabbitMQ.
+- Messages vanishing when restoring an older snapshot.
+- Duplicate external HTTP/payment side effects.
 
-**Exactly-once business effect** cần logic nghiệp vụ, idempotency key và đối soát; không phải là một thuộc tính của queue durable.
+**Exactly-once business effects** require business logic, idempotency keys, and reconciliation—not a durable queue flag.
 
-## 8. Quorum queues và streams: replication không thay thế backup
+## 8. Quorum Queues and Streams: Replication Does Not Replace Backups
 
-Trong RabbitMQ, **quorum queue** sử dụng replication/consensus để tăng khả năng chịu lỗi node theo cấu hình; streams có mô hình log/retention và cơ chế lưu trữ riêng. Nhưng:
+In RabbitMQ, **quorum queues** use replication/consensus for configurable node-fault tolerance; streams use append-only logs/retention with dedicated storage. Still:
 
-- Nhiều replica có thể **cùng chấp nhận một thao tác xóa queue**; replication không cứu khỏi xóa logic hợp lệ.
-- TTL, retention, max length hoặc consumer ACK có thể làm dữ liệu không còn trong queue dù cluster khỏe.
-- Replica có thể mất đồng thời vì sự cố storage cùng miền lỗi, cấu hình sai hoặc cả cluster bị hỏng.
-- Một bản snapshot lấy riêng từ **một node bất kỳ** không mặc định khôi phục được trạng thái nhất quán của cả quorum/stream.
-- Khôi phục vật lý yêu cầu hiểu cluster identity, metadata, các node và phiên bản; không nên lấy một thư mục dữ liệu ra rồi gắn tùy tiện vào cluster mới.
+- Replicas **faithfully replicate a queue deletion**; replication never saves against valid logical deletes.
+- TTLs, retention, max-length, or consumer ACKs remove data cleanly even on a healthy cluster.
+- Replicas can fail together due to shared storage faults, misconfiguration, or cluster corruption.
+- A snapshot taken from **an arbitrary single node** does not guarantee a consistent restore of the entire quorum/stream.
+- Physical restores require matching cluster identity, metadata, node names, and versions; never drop a random data directory into a new cluster.
 
-Quorum replication là **high availability** trong những tình huống lỗi nhất định; backup là **khả năng quay lại trạng thái được bảo vệ theo recovery point**. Cả hai cần được thiết kế riêng.
+Quorum replication is **high availability** for specific failure modes; backups are **point-in-time recovery capabilities**. Design both independently.
 
-### 8.1. DLQ và retry queue cũng là dữ liệu
+### 8.1. DLQs and Retry Queues Are Data Too
 
-Message trong **dead-letter queue** hoặc **delay/retry queue** vẫn là dữ liệu nghiệp vụ cần bảo vệ nếu đó là con đường duy nhất để điều tra/phục hồi. Khi export definitions, ta chỉ lấy được tên DLX, DLQ và bindings; **không lấy được nội dung DLQ**.
+Messages sitting in a **dead-letter queue** or **delay/retry queue** are business data if they are the only record for investigation/recovery. Definitions exports save DLX, DLQ, and binding names; they **do not save DLQ contents**.
 
-Nếu DLQ được đặt TTL ngắn hoặc bị purge khi restore, message lỗi chưa triage có thể biến mất. Phải có:
+If a DLQ has a short TTL or gets purged during restore, untriaged failed messages vanish. Define:
 
-- Owner và retention policy cho DLQ.
-- Quy trình export/quarantine/replay **khi yêu cầu RPO đòi hỏi**.
-- Xác minh routing trên broker sau phục hồi.
-- Giới hạn retry và tránh vòng DLX quay lại work queue.
-- Khóa dedup giữ nguyên `eventId` khi replay.
+- An owner and retention policy for every DLQ.
+- Export/quarantine/replay procedures **where RPO demands it**.
+- Post-recovery broker routing checks.
+- Retry bounds preventing DLX loops back into work queues.
+- Deduplication keys preserving original `eventId` during replays.
 
-## 9. Sao lưu message data: snapshot phải nhất quán và được hỗ trợ
+## 9. Backing Up Message Data: Snapshots Must Be Consistent and Supported
 
-Sao lưu các file dữ liệu RabbitMQ khác với export definitions. Broker lưu metadata và message state vào những cấu trúc riêng theo **loại queue, phiên bản và topology cluster**: message stores, quorum logs, stream segments và metadata nội bộ.
+Backing up RabbitMQ data files differs from exporting definitions. Brokers store metadata and message state in structures tied to **queue type, broker version, and cluster topology**: message stores, quorum logs, stream segments, and internal metadata.
 
-**Không có quy tắc an toàn chung là “copy thư mục dữ liệu của một node đang chạy rồi restore vào broker bất kỳ”.** Cần có runbook phù hợp với phiên bản RabbitMQ, queue type, storage backend và cấu trúc cluster; runbook đó phải được **diễn tập thành công** trước khi coi là khả năng DR thực tế.
+**There is no universal safe rule like "copy a running node's data directory and restore it onto any broker."** Follow a runbook matched to your RabbitMQ version, queue types, storage backend, and cluster topology—and **rehearse that runbook successfully** before counting it as DR capability.
 
-### 9.1. Điều kiện của backup vật lý
+### 9.1. Prerequisites for Physical Backups
 
-| Điều kiện | Ý nghĩa vận hành |
-| --- | --- |
-| **Consistency** | Các file và metadata thuộc cùng recovery point nhất quán |
-| **Cluster scope** | Với quorum/stream, hiểu dữ liệu trên các replica; một volume không đại diện toàn bộ cluster |
-| **Node identity** | Tên node, cookie, cluster membership và đường dẫn có thể ảnh hưởng restore |
-| **Version compatibility** | RabbitMQ/Erlang, plugins, feature flags và schema phải được hỗ trợ |
-| **Storage integrity** | Checksum, quyền file, mã hóa, khả năng đọc lại |
-| **Downtime/coordination** | Offline backup có thể cần dừng; online snapshot phải có cơ chế nhất quán được chứng minh |
-| **Restore drill** | Có thể dựng môi trường cô lập, mở queue và thực sự consume message |
-| **Security** | Backup có thể chứa payload nhạy cảm; cần bảo vệ như dữ liệu production |
+| Requirement | Operational Meaning |
+|---|---|
+| **Consistency** | Files and metadata capture one coherent recovery point |
+| **Cluster scope** | For quorum/streams, understand cross-replica data; one volume is not the whole cluster |
+| **Node identity** | Node names, Erlang cookies, cluster membership, and paths affect restore |
+| **Version compatibility** | RabbitMQ/Erlang, plugins, feature flags, and schemas must match supported paths |
+| **Storage integrity** | Checksums, file permissions, encryption, readability |
+| **Downtime/coordination** | Offline backups may require stopping; online snapshots require proven quiesce/consistency |
+| **Restore drill** | Able to stand up an isolated environment, open queues, and actually consume messages |
+| **Security** | Backups hold sensitive payloads; protect like production data |
 
-### 9.2. Offline copy, volume snapshot và snapshot đang chạy
+### 9.2. Offline Copies, Volume Snapshots, and Live Snapshots
 
-**Offline backup nhất quán** dừng hoặc cô lập các thành phần liên quan theo runbook được hỗ trợ, lấy bản sao tại trạng thái ổn định rồi cho cluster hoạt động lại. Nó có thể cần cửa sổ bảo trì.
+**Consistent offline backups** stop or isolate components per a supported runbook, copy a quiescent state, and restart the cluster. This may require a maintenance window.
 
-**Storage snapshot** dùng snapshot của VM, filesystem, cloud volume hoặc CSI. Snapshot của **một volume** không tự chứng minh tính nhất quán của **nhiều node RabbitMQ**, nhất là quorum queues và streams. Nếu snapshot trực tuyến, cần quy trình phối hợp/quiesce hay giải pháp đã được kiểm chứng.
+**Storage snapshots** use VM, filesystem, cloud volume, or CSI snapshots. Snapshotting **one volume** does not ensure cross-node consistency across **multiple RabbitMQ nodes**, especially for quorum queues and streams. Online snapshots require proven coordination/quiesce workflows.
 
-Sao chép file bằng `rsync` trong khi broker đang ghi liên tục **không mặc định** tạo bản backup khôi phục được: các file được đọc ở thời điểm khác nhau và trạng thái cluster có thể đổi giữa chừng.
+Copying live files with `rsync` while the broker actively writes **does not reliably yield a restorable backup**: files are read at staggered instants while cluster state shifts underneath.
 
-### 9.3. Tuyệt đối tránh suy luận “clone một node là backup cluster”
+### 9.3. Strictly Avoid "Cloning One Node Backs Up the Cluster"
 
-- Không gắn thư mục data của node A thành node B mà thiếu quy trình được hỗ trợ.
-- Không ghép snapshot từ nhiều ngày khác nhau thành một quorum queue.
-- Không tự chỉnh dữ liệu nội bộ để đổi node name hoặc cluster identity.
-- Không reset/xóa volume để cluster “xanh” khi dữ liệu chưa được bảo vệ.
-- Không import chồng definitions tùy tiện lên physical restore đã có metadata.
+- Never attach node A's data directory as node B without a supported procedure.
+- Never stitch snapshots from different timestamps into one quorum queue.
+- Never manually hack internal files to rename nodes or cluster identities.
+- Never reset/wipe volumes just to make the cluster "green" before protecting data.
+- Never blindly import definitions on top of a physical restore that already holds metadata.
 
-Nếu chưa từng phục hồi thử bản backup vật lý với cấu hình tương đương, **chưa có bằng chứng RPO/RTO**.
+If you have never restored a physical backup onto an equivalent environment, **you have zero RPO/RTO proof**.
 
-## 10. Replay từ nguồn nghiệp vụ: phương án phục hồi cấp ứng dụng
+## 10. Replaying from Business Sources: Application-Level Recovery
 
-Nhiều hệ thống event-driven có **system of record** ngoài RabbitMQ: bảng Order trong PostgreSQL, transactional outbox, event store hoặc business ledger. Khi nguồn dữ liệu còn đầy đủ, có thể tái tạo message thay vì phụ thuộc vào việc lấy lại từng byte message store.
+Many event-driven systems keep a **system of record** outside RabbitMQ: Orders tables in PostgreSQL, transactional outboxes, event stores, or business ledgers. When source records remain intact, regenerating messages avoids relying solely on byte-level message store restores.
 
-Một chiến lược:
+Typical strategy:
 
-1. Dựng cluster/vhost/topology sạch bằng IaC + definitions.
-2. Khôi phục credentials, quyền và các service kết nối.
-3. Xác định **recovery point của broker** và khoảng event bị thiếu.
-4. Lấy event từ outbox/event archive/ledger với `eventId` gốc.
-5. Publish có kiểm soát tới exchange đúng, theo dõi confirms và returns.
-6. Consumer dùng inbox/idempotency, version guard và rate limit.
-7. Đối soát kết quả DB đích, DLQ và các lệnh có side effect ngoài hệ thống.
+1. Rebuild a clean cluster/vhost/topology using IaC + definitions.
+2. Restore credentials, permissions, and service connectivity.
+3. Identify the **broker recovery point** and missing event window.
+4. Read events from the outbox/event archive/ledger using original `eventId`s.
+5. Publish controllably to target exchanges, tracking confirms and returns.
+6. Consumers enforce inbox/idempotency, version guards, and rate limits.
+7. Reconcile target DB outcomes, DLQs, and external side effects.
 
-### 10.1. Tùy nguồn, replay có giới hạn khác nhau
+### 10.1. Replay Limits Depend on the Source
 
-| Nguồn | Có thể làm gì? | Điều kiện/rủi ro |
-| --- | --- | --- |
-| Outbox còn payload | Phát lại event đã commit | Retention đủ dài, ID không thay đổi |
-| Event store append-only | Replay stream theo checkpoint | Schema evolution, ordering và capacity |
-| Bảng nghiệp vụ hiện tại | Tạo lại projection/command có thể suy ra | Không phải lúc nào tái tạo được event lịch sử |
-| Business ledger | Reconcile payment/invoice | Phải tránh lặp side effect tiền bạc |
-| Chỉ có broker definitions | Tạo queue/exchange rỗng | **Không có message để replay** |
+| Source | What Is Possible | Conditions / Risks |
+|---|---|---|
+| Outbox retaining payloads | Replay committed events | Retention long enough; IDs unchanged |
+| Append-only event store | Replay stream from checkpoint | Schema evolution, ordering, capacity |
+| Current business tables | Recompute derivable projections/commands | Cannot always reconstruct historical events |
+| Business ledger | Reconcile payments/invoices | Must prevent duplicate financial side effects |
+| Broker definitions only | Recreate empty queues/exchanges | **Zero messages to replay** |
 
-### 10.2. Cửa sổ nguy hiểm: đã SENT nhưng broker restore về trước đó
+### 10.2. Dangerous Window: Already `SENT`, Yet Broker Restored Earlier
 
 ~~~text
 09:00  Broker snapshot S0
-09:05  DB commit OrderPaid E42 + outbox E42
-09:06  Relay publish E42, nhận publisher confirm ACK
-09:07  Relay cập nhật outbox E42 = SENT
-09:10  Broker mất dữ liệu; restore về snapshot S0
-09:11  Queue ở broker không còn E42
+09:05  DB commits OrderPaid E42 + outbox E42
+09:06  Relay publishes E42, receives publisher confirm ACK
+09:07  Relay updates outbox E42 = SENT
+09:10  Broker loses data; restored to snapshot S0
+09:11  Broker queue no longer contains E42
 ~~~
 
-Nếu relay chỉ đọc `state='NEW'` thì **E42 không được gửi lại**, dù source DB vẫn còn trạng thái OrderPaid. **Outbox giữ event trước publish không mặc định cứu được message đã SENT nhưng broker bị rollback về snapshot cũ.**
+If relays only poll `state='NEW'`, **E42 is never re-sent**, even though the source DB reflects OrderPaid. **An outbox preserving pre-publish events does not automatically rescue `SENT` messages if the broker rolls back to an older snapshot.**
 
-Biện pháp:
+Mitigations:
 
-- Retain event history đủ lâu và **replay một khoảng gồm cả SENT** theo recovery point.
-- Có downstream checkpoint/consumer ledger để đối chiếu sự kiện đã commit.
-- Chạy business reconciliation để tìm command/event thực sự thiếu.
-- Dùng physical restore nếu phù hợp rồi reconcile delta với source.
-- Với payment và side effect không idempotent, **không replay mù quáng**.
+- Retain event history long enough and **replay a window including `SENT` rows** aligned to the recovery point.
+- Maintain downstream checkpoints/consumer ledgers to audit committed events.
+- Run business reconciliation to identify genuinely missing commands/events.
+- Use physical restore where appropriate, then reconcile deltas against the source.
+- For payments and non-idempotent side effects, **never replay blindly**.
 
-### 10.3. Retention liên quan trực tiếp đến recovery
+### 10.3. Retention Directly Governs Recovery
 
-Thời gian giữ outbox SENT, event archive và inbox phải xét:
+Retention for `SENT` outbox rows, event archives, and inboxes must cover:
 
-- Tần suất snapshot và điểm rollback xa nhất.
-- Thời gian phát hiện sự cố bị thiếu message.
-- Thời gian khôi phục cluster và xả backlog.
-- Thời gian đối soát với downstream/đối tác.
-- TTL của idempotency keys và yêu cầu audit/retention.
+- Snapshot cadence and oldest rollback horizon.
+- Time to detect missing-message incidents.
+- Time to rebuild clusters and drain backlogs.
+- Reconciliation windows with downstream systems and partners.
+- Idempotency key TTLs and audit/compliance retention rules.
 
-Nếu outbox bị xóa vài phút sau khi publish nhưng DR có thể cần phục hồi về snapshot một ngày trước, **không có đủ dữ liệu để replay** trừ khi đã có nguồn khác.
+If outbox rows are purged minutes after publish while DR may roll back to a day-old snapshot, **you lack data to replay** unless another archive exists.
 
-## 11. Broker và database có thể được phục hồi ở thời điểm khác nhau
+## 11. Brokers and Databases Can Recover to Different Points in Time
 
-RabbitMQ và business database có backup/replication riêng. Vì vậy cùng một sự cố có thể tạo hai trạng thái không đồng nhất:
+RabbitMQ and business databases maintain separate backups and replication. One incident can easily leave them out of sync:
 
-| Trường hợp | Điều có thể xảy ra | Cách xử lý |
-| --- | --- | --- |
-| Broker về 09:00, DB nguồn ở 09:15 | Những event đã publish sau snapshot biến mất khỏi broker | Replay/reconcile nguồn → đích |
-| Broker về 09:00, DB đích ở 09:15 | Message đã ACK trước sự cố có thể xuất hiện lại | Inbox/idempotency, không lặp side effect |
-| DB đích lùi nhưng broker hiện tại | Broker đã xóa message sau ACK, DB đích mất kết quả | Business reconciliation và backfill |
-| DB nguồn lùi nhưng broker hiện tại | Broker có event không còn trạng thái nguồn tương ứng | Đối chiếu system-of-record, không xử lý mù |
-| Nhiều hệ thống phục hồi ở các điểm khác nhau | Missing event và duplicate cùng tồn tại | Đối soát bằng ID/version/ledger |
+| Case | What Happens | Handling |
+|---|---|---|
+| Broker at 09:00, source DB at 09:15 | Events published post-snapshot vanish from broker | Replay/reconcile source → target |
+| Broker at 09:00, target DB at 09:15 | Messages ACKed pre-crash reappear in broker | Inbox/idempotency blocks duplicate side effects |
+| Target DB rolled back, broker current | Broker deleted messages on ACK; target DB lost outcomes | Business reconciliation and backfill |
+| Source DB rolled back, broker current | Broker holds events lacking matching source state | Reconcile against system-of-record; do not process blindly |
+| Multiple systems at differing timestamps | Missing events and duplicates coexist | Reconcile via IDs/versions/ledgers |
 
-**Queue depth=0 không chứng minh DR hoàn tất**. Có thể broker chưa nhận message đã mất trong DB, hoặc message đã xử lý và ACK nhưng DB đích bị rollback.
+**Queue depth=0 does not prove DR finished.** The broker may lack lost source events, or messages may have been ACKed before a target DB rollback.
 
-### 11.1. Inbox để chịu được redelivery/replay
+### 11.1. Inbox to Absorb Redeliveries and Replays
 
-Ví dụ trong PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -444,123 +444,123 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Consumer lưu marker với unique constraint và cập nhật nghiệp vụ trong **cùng DB transaction**. Khi replay cùng `eventId`, duplicate được phát hiện và bỏ qua side effect; listener vẫn có thể xác nhận delivery thành công.
+Consumers insert the unique marker and update business state in **the same DB transaction**. Replaying the same `eventId` trips the unique key, skips duplicate side effects, and lets the listener acknowledge cleanly.
 
-Nếu xử lý gọi HTTP/payment bên ngoài DB, cần **idempotency key tại hệ thống đích**, lưu trạng thái công việc và đối soát khi kết quả không rõ. Retention của marker phải phù hợp với khoảng thời gian có thể replay event cũ.
+When processing invokes external HTTP/payment APIs outside the DB, pass an **idempotency key to the target system**, persist job state, and reconcile uncertain outcomes. Marker retention must exceed the oldest possible replay horizon.
 
-## 12. Hai runbook phục hồi không nên trộn lẫn
+## 12. Two Recovery Runbooks You Must Not Mix
 
-### 12.1. Runbook A — dựng cluster trống và replay
+### 12.1. Runbook A — Empty Cluster Rebuild + Replay
 
-Dùng khi nguồn nghiệp vụ có thể dựng lại message và không cần/không thể restore vật lý.
+Use when business sources can regenerate messages and physical restore is unneeded or impossible.
 
-1. Provision broker cluster, storage, TLS, plugins, network từ IaC.
-2. Tạo vhost, user/permissions và import definitions bằng công cụ tương thích.
-3. Kiểm tra exchanges, queue type, durable, bindings, policy, DLX/DLQ.
-4. Tạm giảm hoặc đóng băng live traffic nếu cần để tránh lẫn replay.
-5. Xác minh publisher confirms/returns và consumer readiness.
-6. Chọn replay window từ event archive/outbox/ledger theo checkpoint.
-7. Phát lại với **eventId gốc**, theo thứ tự/partition thích hợp và rate limit.
-8. Bật consumer có kiểm soát, quan sát ACK, DLQ, duplicates, processing lag.
-9. Reconcile kết quả nghiệp vụ, thiếu/trùng event và external side effects.
-10. Mở traffic bình thường khi tiêu chí RTO/SLO được phê duyệt.
+1. Provision broker cluster, storage, TLS, plugins, and network from IaC.
+2. Create vhosts, users/permissions, and import definitions via compatible tooling.
+3. Verify exchanges, queue types, durability, bindings, policies, and DLX/DLQ.
+4. Pause or throttle live traffic if needed to avoid mixing with replays.
+5. Verify publisher confirms/returns and consumer readiness.
+6. Select the replay window from event archive/outbox/ledger by checkpoint.
+7. Replay with **original `eventId`s**, preserving ordering/partitioning and rate limits.
+8. Enable consumers controllably; watch ACKs, DLQs, duplicates, and lag.
+9. Reconcile business outcomes, missing/duplicate events, and external side effects.
+10. Reopen normal traffic once RTO/SLO criteria pass approval.
 
-**Đặc điểm:** definitions tạo topology mới, **message chỉ có khi replay**.
+**Key trait:** definitions rebuild topology, **messages return strictly via replay**.
 
-### 12.2. Runbook B — physical/data restore đã được hỗ trợ
+### 12.2. Runbook B — Supported Physical/Data Restore
 
-Dùng khi có backup và quy trình restore đã **được kiểm chứng trên đúng version, queue type và cluster**.
+Use when a valid backup and restore workflow have been **verified for the exact version, queue type, and cluster**.
 
-1. Xác định backup ID, recovery point, checksum, version và phạm vi node.
-2. Cô lập môi trường đích; ngăn live producers/consumers ghi thêm trong khi phục hồi.
-3. Khôi phục đúng tập storage, metadata và node identities theo runbook được hỗ trợ.
-4. Khởi động cluster, kiểm tra membership/quorum, feature flags và dữ liệu đọc được.
-5. Không import definitions chồng lên metadata đã restore nếu chưa rà soát conflict.
-6. Kiểm tra queue count, ready/unacked, queue types, policies, DLX và replica health.
-7. Smoke test publish/consume cô lập với confirms và ACK.
-8. Tính delta giữa broker recovery point và DB/event source hiện tại.
-9. Replay/reconcile delta với ID gốc; chấp nhận duplicates qua inbox.
-10. Phê duyệt kết quả nghiệp vụ, khôi phục traffic rồi giám sát hậu kiểm.
+1. Verify backup ID, recovery point, checksum, version, and node scope.
+2. Isolate the target environment; block live producers/consumers during restore.
+3. Restore the matching storage, metadata, and node identities per supported runbook.
+4. Boot the cluster; verify membership/quorum, feature flags, and readable data.
+5. Never import definitions over restored metadata without checking conflicts first.
+6. Inspect queue counts, ready/unacked, queue types, policies, DLX, and replica health.
+7. Smoke-test isolated publish/consume with confirms and ACKs.
+8. Compute deltas between the broker recovery point and current DB/event sources.
+9. Replay/reconcile deltas using original IDs; absorb duplicates via inbox.
+10. Approve business state, restore traffic, and monitor closely afterward.
 
-**Không triển khai B nếu mới chỉ “backup thành công” nhưng chưa có bài diễn tập restore thành công.**
+**Never execute B if you only have "backup job succeeded" without a verified restore drill.**
 
-### 12.3. Tại sao không ghép A+B tùy ý?
+### 12.3. Why You Cannot Randomly Mix A + B
 
-Physical restore có thể đã chứa metadata và message data; import definitions từ một thời điểm khác có nguy cơ thay đổi queue arguments, permissions và policies. Ngược lại, chỉ import definitions vào cluster mới sẽ tạo topology nhưng **không có bản tin cũ**.
+A physical restore already carries metadata and message data; importing definitions from a different point in time risks mutating queue arguments, permissions, and policies. Conversely, importing definitions onto a fresh cluster builds empty topology **without old messages**.
 
-Cần có **decision gate**: RPO/RTO yêu cầu gì, backup nào hợp lệ, dữ liệu nguồn có thể replay tới đâu, và ai có thẩm quyền chọn phương án.
+Establish a **decision gate**: check RPO/RTO requirements, which backups are valid, how far source data can replay, and who authorizes the chosen path.
 
-## 13. RabbitMQ trên Kubernetes và phạm vi hạ tầng
+## 13. RabbitMQ on Kubernetes and Infrastructure Scope
 
-Trong Kubernetes/StatefulSet/operator, một phần thông tin là **manifest**, phần khác là **dữ liệu thật trên PVC**:
+Under Kubernetes/StatefulSets/operators, some state lives in **manifests** while actual data lives on **PVCs**:
 
-| Thành phần | Nguồn quản lý thường gặp | Có chứa message không? |
-| --- | --- | --- |
-| Operator CRD, StatefulSet, service, DNS | GitOps/IaC | Không |
-| RabbitMQ definitions | Export/GitOps | Không |
-| Secrets, certificates, Erlang cookie | Secret Manager hoặc Kubernetes Secret bảo vệ | Không chứa message nhưng thiết yếu cho kết nối/identity |
-| PVC/PV, snapshot | Storage/CSI/cloud backup | Có thể chứa data store, **chỉ khả dụng khi consistency/restore được hỗ trợ** |
-| Broker config/plugins/feature flags | Config-as-code và image | Không tự chứa message |
-| Business DB/PITR | Database backup/WAL | Chứa system-of-record, outbox/inbox nếu được lưu |
-| Metrics/alert rules | Monitoring/IaC | Không, nhưng cần để kiểm chứng DR |
+| Component | Typical Management Source | Contains Messages? |
+|---|---|---|
+| Operator CRD, StatefulSet, Service, DNS | GitOps/IaC | No |
+| RabbitMQ definitions | Exports/GitOps | No |
+| Secrets, certificates, Erlang cookie | Secret Manager or protected Kubernetes Secrets | No messages, yet vital for connectivity/identity |
+| PVC/PV, snapshots | Storage/CSI/cloud backups | May hold data stores, **usable only if consistency/restore is supported** |
+| Broker config/plugins/feature flags | Config-as-code and images | Contains no messages itself |
+| Business DB / PITR | Database backups/WAL | Holds system-of-record and outbox/inbox if stored there |
+| Metrics / alert rules | Monitoring/IaC | No, yet required to validate DR |
 
-**Một CSI snapshot của một PVC không đồng nghĩa snapshot hợp lệ của RabbitMQ cluster có nhiều node.** Cần ghi lại node names, membership, plugin/feature flag version, restore network và phương án dữ liệu phù hợp. Không vô tình để cluster restore staging gia nhập production.
+**A CSI snapshot of one PVC does not equal a valid snapshot of a multi-node RabbitMQ cluster.** Track node names, membership, plugin/feature-flag versions, restore networks, and data consistency procedures. Never accidentally let a staging restore cluster join production.
 
-### 13.1. Backup phải ở ngoài miền lỗi
+### 13.1. Backups Must Reside Outside the Failure Domain
 
-Một volume snapshot đặt cùng vùng/storage với broker có thể cũng mất trong thảm họa. Cần:
+A volume snapshot stored in the same zone/storage array as the broker can perish in the same disaster. Enforce:
 
-- Kho tách miền lỗi theo RPO/RTO.
-- Mã hóa in transit/at rest và khóa giải mã được bảo vệ.
-- Retention/versioning, audit và giới hạn quyền xóa; có thể dùng immutable backups.
-- Checksum/integrity tests.
-- Cách truy cập backup và giải mã khi vùng chính không còn hoạt động.
-- Thời gian tải/restore thực tế nằm trong RTO.
+- Cross-fault-domain storage aligned with RPO/RTO.
+- Encryption in transit/at rest with protected decryption keys.
+- Retention/versioning, auditing, and restricted delete rights; consider immutable backups.
+- Checksum and integrity validation.
+- Tested ability to access and decrypt backups when the primary region/site is down.
+- Actual download/restore times within RTO.
 
-## 14. Ma trận trách nhiệm ứng dụng – nền tảng – nghiệp vụ
+## 14. App – Platform – Business Responsibility Matrix
 
-Đừng giả định “RabbitMQ do platform quản lý” đồng nghĩa platform chịu trách nhiệm **mọi message bị mất** hoặc **mọi payment được tạo hai lần**.
+Never assume "RabbitMQ is platform-managed" means the platform team owns **every lost message** or **every double-charged payment**.
 
-| Hạng mục | Application team | RabbitMQ/Platform team | Infra/Security/DB team | Business/SRE |
-| --- | --- | --- | --- | --- |
-| Event schema, `eventId`, semantics | **Chủ trì** | Phối hợp | — | Phê duyệt invariant |
-| Exchange/queue/binding app-owned | Định nghĩa và kiểm thử | Provision/review theo policy | IAM/quyền | Phê duyệt thay đổi quan trọng |
-| Node/cluster/queue-type/version | Hiểu contract | **Chủ trì** | Compute/storage | Change coordination |
-| Definitions export và kiểm thử import | Xác nhận topology mình dùng | **Chủ trì runbook** | Offsite storage | Kiểm thử DR |
-| Physical backup/restore nếu được hỗ trợ | Xác định RPO cần đạt | **Consistency và procedure** | Snapshots, backup security | Phê duyệt RPO/RTO |
-| Outbox, inbox, replay, idempotency | **Chủ trì** | Capacity hỗ trợ replay | DB backup/PITR | Reconciliation |
-| Consumer ACK, retry, DLQ | **Chủ trì** | Queue policies, DLX semantics | — | Replay authorization |
-| TLS, secret, vhost permissions | Client config đúng | Broker auth và quyền | Identity/secrets lifecycle | Audit |
-| Broker monitoring | Queue-level app signals | Node/resource alarms | Host/storage alarms | Điều phối incident |
-| Business validation sau restore | So sánh source/đích | Xác nhận broker healthy | DB integrity | **Phê duyệt hoàn thành** |
+| Area | Application Team | RabbitMQ / Platform Team | Infra / Security / DB Team | Business / SRE |
+|---|---|---|---|---|
+| Event schemas, `eventId`, semantics | **Owner** | Collaborates | — | Approves invariants |
+| App-owned exchanges/queues/bindings | Defines and tests | Provisions/reviews per policy | IAM/permissions | Approves critical changes |
+| Nodes/cluster/queue-type/versions | Understands contract | **Owner** | Compute/storage | Change coordination |
+| Definitions export & import tests | Validates own topology | **Owns runbook** | Offsite storage | DR drills |
+| Supported physical backup/restore | Defines RPO target | **Consistency & procedure** | Snapshots, backup security | Approves RPO/RTO |
+| Outbox, inbox, replay, idempotency | **Owner** | Capacity for replay | DB backup/PITR | Reconciliation |
+| Consumer ACKs, retries, DLQs | **Owner** | Queue policies, DLX semantics | — | Replay authorization |
+| TLS, secrets, vhost permissions | Valid client config | Broker auth & permissions | Identity/secrets lifecycle | Audit |
+| Broker monitoring | Queue-level app signals | Node/resource alarms | Host/storage alarms | Incident coordination |
+| Post-restore business validation | Compares source/target | Confirms broker healthy | DB integrity | **Signs off completion** |
 
-Đây là **mẫu phân vai**, không phải quy định cứng. Từng tổ chức cần chỉ định tên người accountable, người thực thi và người được phép approve các thao tác delete, purge, restore hoặc replay.
+This is a **reference RACI template**, not rigid law. Each organization must name accountable owners, executors, and approvers for delete, purge, restore, and replay actions.
 
-### 14.1. Bảy câu hỏi bàn giao bắt buộc
+### 14.1. Seven Mandatory Handover Questions
 
-1. Ai là **owner** của từng queue, binding, DLQ và retention policy?
-2. Ai có quyền **delete/purge**? Có guardrail, audit và approval không?
-3. Ai đảm bảo definitions được export, lưu và **test restore**?
-4. Ai bảo vệ message data nếu không thể replay từ business DB?
-5. Ai bảo vệ event đã `SENT` sau broker snapshot và chọn replay window?
-6. Ai cho phép replay lệnh có thể gửi email, xuất hóa đơn hoặc thu tiền lần nữa?
-7. Khi broker “green” nhưng dữ liệu nghiệp vụ thiếu/trùng, ai xác nhận DR hoàn tất?
+1. Who **owns** each queue, binding, DLQ, and retention policy?
+2. Who holds **delete/purge** permissions? Are guardrails, audits, and approvals enforced?
+3. Who ensures definitions are exported, stored, and **restore-tested**?
+4. Who protects message data that cannot be replayed from a business DB?
+5. Who protects events marked `SENT` after the broker snapshot and picks replay windows?
+6. Who authorizes replaying commands that could re-send emails, re-issue invoices, or re-charge cards?
+7. When the broker is "green" yet business data shows gaps/duplicates, who signs off DR completion?
 
-### 14.2. Hợp đồng vận hành cho từng queue
+### 14.2. Per-Queue Operational Contract
 
-Một runbook tối thiểu nên liệt kê:
+A minimal runbook should document:
 
-- Broker, virtual host, exchange, routing key, queue, queue type và owner.
-- Durable, auto-delete, TTL, max length, DLX/DLQ, chính sách retry.
-- PII/data classification, encryption và retention.
-- Business SLO, RPO/RTO và điều kiện mất dữ liệu chấp nhận.
-- Source-of-truth, eventId/aggregate key và replay/compensation procedure.
-- Backup location, integrity check, test restore date, runbook version.
-- Dashboard, alert owner, escalation path và dấu hiệu hoàn thành.
+- Broker, virtual host, exchange, routing key, queue, queue type, and owner.
+- Durable, auto-delete, TTL, max-length, DLX/DLQ, and retry policies.
+- PII/data classification, encryption, and retention.
+- Business SLO, RPO/RTO, and acceptable data-loss criteria.
+- Source of truth, `eventId`/aggregate key, and replay/compensation procedure.
+- Backup location, integrity checks, last restore drill date, and runbook version.
+- Dashboards, alert owner, escalation path, and completion criteria.
 
-## 15. Backup database và dữ liệu nguồn replay
+## 15. Database Backups and Replay Source Data
 
-Ví dụ hai bảng trong PostgreSQL:
+Example PostgreSQL tables:
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -581,32 +581,32 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-**Outbox** là nguồn sự kiện có thể publish; **inbox** giúp consumer tránh side effect trùng. Cả hai thuộc **database ứng dụng**, không nằm trong definitions export. Chúng phải nằm trong chính sách backup/PITR của database và retention đủ dài so với replay window.
+**Outbox** is the publishable event source; **inbox** prevents duplicate side effects at consumers. Both live in the **application database**, absent from broker definitions exports. Both must be covered by DB backup/PITR policies with retention exceeding the replay window.
 
-### 15.1. Đừng xóa SENT quá sớm
+### 15.1. Do Not Purge `SENT` Rows Too Soon
 
-Nếu event được xóa ngay sau confirm, nhưng broker có thể được restore về một ngày trước, application có thể không còn payload để replay. Có thể tách bảng outbox vận hành khỏi **event archive** có retention phù hợp hoặc giữ business ledger khác.
+If rows are deleted right after confirm while the broker might restore to yesterday's snapshot, the app loses payloads needed for replay. Separate the hot operational outbox from an **event archive** with proper retention, or retain an authoritative business ledger.
 
-### 15.2. Reconciliation phải dựa trên ID, không chỉ số lượng
+### 15.2. Reconcile by ID, Not Just Counts
 
-Một số nguồn đối soát:
+Reconciliation sources:
 
-| Nguồn | Dữ liệu kiểm tra |
-| --- | --- |
-| Order DB | Danh sách OrderPaid có eventId |
-| Outbox/event store | Event đã tạo, payload, thời điểm, version |
-| RabbitMQ/consumer logs | Publish confirms, delivery, retry, DLQ |
-| Billing DB | Hóa đơn đã được tạo với eventId/commandId |
-| Inbox | Event mà consumer đã xử lý |
-| External payment provider | Idempotency keys và kết quả payment thực tế |
+| Source | Data Inspected |
+|---|---|
+| Order DB | `OrderPaid` list with `eventId`s |
+| Outbox / event store | Created events, payloads, timestamps, versions |
+| RabbitMQ / consumer logs | Publish confirms, deliveries, retries, DLQ |
+| Billing DB | Generated invoices keyed by `eventId`/`commandId` |
+| Inbox | Events processed by consumers |
+| External payment provider | Idempotency keys and actual settlement outcomes |
 
-Tổng số event nguồn bằng tổng số hóa đơn đích **không chứng minh từng event khớp**: có thể một event thiếu và một event khác bị tạo hai lần. Cần đối chiếu **eventId, aggregate version, status và side effect đích**.
+Matching total source events to total target invoices **does not prove individual parity**: one event could be missing while another executed twice. Reconcile **`eventId`, aggregate version, status, and target side effects**.
 
-## 16. Ví dụ Spring AMQP: kiểm chứng đường publish và consume sau restore
+## 16. Spring AMQP Example: Verifying Publish and Consume Post-Restore
 
-Khôi phục exchange/queue/binding là điều kiện cần nhưng chưa đủ. Một bài smoke test cần xác minh **producer được broker xác nhận**, **message route tới queue đúng**, **consumer xử lý** và **business database commit**.
+Restoring exchanges/queues/bindings is necessary but insufficient. A smoke test must prove **producers receive broker confirms**, **messages route to the intended queue**, **consumers process them**, and **the business database commits**.
 
-### 16.1. Command có ID ổn định
+### 16.1. Command with Stable ID
 
 ~~~java
 package com.example.rabbitmq.operations;
@@ -622,9 +622,9 @@ public record GenerateInvoice(
 ) {}
 ~~~
 
-Khi replay sau disaster recovery, `commandId` của cùng một command phải **giữ nguyên**. Nếu phát lại với UUID mới, downstream khó nhận ra lệnh cũ, đặc biệt với các nghiệp vụ như xuất hóa đơn hoặc thanh toán.
+During disaster recovery replay, a command's `commandId` must **stay identical**. Generating a fresh UUID prevents downstream deduplication, especially for invoicing or payments.
 
-### 16.2. Publisher confirms và returns
+### 16.2. Publisher Confirms and Returns
 
 ~~~yaml
 spring:
@@ -645,7 +645,7 @@ spring:
         prefetch: 20
 ~~~
 
-Ví dụ dùng Spring Boot/Spring AMQP AMQP 0-9-1 truyền thống. Credentials/TLS phải nằm trong secret store. Khi dùng DTO JSON, cần message converter thích hợp.
+Example uses standard Spring Boot/Spring AMQP over AMQP 0-9-1. Store credentials/TLS in a secret manager. When sending JSON DTOs, configure an appropriate message converter.
 
 ~~~java
 package com.example.rabbitmq.operations;
@@ -690,15 +690,15 @@ public class ConfirmedInvoicePublisher {
         }
         if (correlation.getReturned() != null) {
             throw new IllegalStateException(
-                    "Invoice command không route được");
+                    "Invoice command was unroutable");
         }
     }
 }
 ~~~
 
-Mẫu này chỉ minh họa một publish có confirm, **không thay thế transactional outbox relay**. Nếu chờ confirm timeout, outcome có thể chưa rõ: broker đã nhận hoặc chưa. Không phát lại bằng command ID khác; giữ event nguồn để retry an toàn.
+This snippet illustrates confirmed publishing, **not a replacement for a transactional outbox relay**. If waiting for confirms times out, the outcome is uncertain: the broker may or may not have stored it. Never resend under a new command ID; preserve the source event for safe retries.
 
-### 16.3. Listener có idempotency
+### 16.3. Idempotent Listener
 
 ~~~java
 package com.example.rabbitmq.operations;
@@ -718,37 +718,37 @@ public class InvoiceConsumer {
     @RabbitListener(queues = InvoiceTopology.WORK_QUEUE)
     public void receive(GenerateInvoice command) {
         service.applyOnce(command);
-        // Chỉ return khi DB transaction nghiệp vụ đã commit.
+        // Return only after the business DB transaction commits.
     }
 }
 ~~~
 
-`InvoiceApplicationService` cần triển khai transaction và unique key theo `commandId`. Spring `AcknowledgeMode.AUTO` ACK khi listener hoàn tất thành công theo lifecycle container; nếu DB commit trước ACK rồi connection chết, command có thể redeliver. Idempotency phải ngăn side effect lặp lại.
+`InvoiceApplicationService` must execute a transaction with a unique key on `commandId`. Spring's `AcknowledgeMode.AUTO` ACKs after the listener completes cleanly; if the DB commits before ACK and the connection drops, the command can redeliver. Idempotency must block duplicate side effects.
 
-Một smoke test sau restore đạt yêu cầu khi:
+A post-restore smoke test passes only when:
 
-1. Producer dùng đúng connection/vhost và exchange đã tồn tại.
-2. Publisher confirm được xác minh, không có returned message ngoài dự kiến.
-3. Binding route đúng command vào queue đích.
-4. Listener hoạt động, xử lý và commit DB trước ACK.
-5. Replaying cùng `commandId` không tạo hóa đơn thứ hai.
-6. Monitoring ghi lại kết quả và end-to-end latency.
+1. Producers use the right connection/vhost and the exchange exists.
+2. Publisher confirms succeed with zero unexpected returned messages.
+3. Bindings route commands to the target queue.
+4. Listeners are active, process messages, and commit DB before ACK.
+5. Replaying the same `commandId` does not generate a second invoice.
+6. Monitoring captures outcomes and end-to-end latency.
 
-## 17. Backup cadence và bằng chứng phục hồi
+## 17. Backup Cadence and Recovery Evidence
 
-Backup job trả exit code 0 **không đồng nghĩa** có khả năng restore. Cần lưu lịch và kết quả thử thực tế.
+A backup job exiting 0 **does not prove** restorability. Track schedules and live drill results.
 
-| Hạng mục | Khi nào nên thực hiện | Bằng chứng |
-| --- | --- | --- |
-| Definitions export | Sau thay đổi topology và theo lịch | Checksum, vhost/queue/binding count, test import |
-| GitOps/IaC snapshot | Mỗi thay đổi được phê duyệt | Có thể dựng cluster sạch |
-| DB backup/PITR | Theo RPO hệ thống nghiệp vụ | Restore và WAL/PITR thành công |
-| RabbitMQ data backup hợp lệ | Theo RPO nếu dùng phương án vật lý | Consistent snapshot + restore drill |
-| Outbox/event archive | Theo replay window và retention policy | Payload/ID cũ còn truy cập được |
-| DLQ/quarantine retention | Theo thời gian cần triage/replay | Message lỗi không biến mất trước khi xử lý |
-| DR exercise | Định kỳ và sau thay đổi nền tảng lớn | Đo RPO/RTO, xác minh business commit |
+| Item | When to Run | Evidence |
+|---|---|---|
+| Definitions export | After topology changes and on schedule | Checksum, vhost/queue/binding counts, test import |
+| GitOps/IaC snapshot | Every approved change | Able to spin up a clean cluster |
+| DB backup/PITR | Aligned to business RPO | Successful restore and WAL/PITR test |
+| Valid RabbitMQ data backup | Aligned to RPO if using physical backups | Consistent snapshot + restore drill |
+| Outbox/event archive | Aligned to replay window and retention policy | Old payloads/IDs remain readable |
+| DLQ/quarantine retention | Aligned to triage/replay window | Failed messages do not expire before triage |
+| DR exercise | Periodically and after major platform changes | Measured RPO/RTO and verified business commits |
 
-### 17.1. Metadata đi kèm mỗi backup
+### 17.1. Metadata Accompanying Each Backup
 
 ~~~yaml
 backup:
@@ -763,238 +763,238 @@ backup:
   restore_test_status: pending
 ~~~
 
-Đây là **schema minh họa** do đội vận hành tự định nghĩa, không phải cấu hình RabbitMQ. Với physical backup, bổ sung node/volume identity, queue types, consistency method, plugin versions, recovery point và phiên bản runbook đã được thử nghiệm.
+This is an **illustrative operational metadata schema**, not RabbitMQ configuration. For physical backups, also capture node/volume identities, queue types, consistency method, plugin versions, recovery point, and tested runbook version.
 
-### 17.2. Kho backup phải dùng được trong thảm họa
+### 17.2. Backup Storage Must Survive the Disaster
 
-Kiểm tra không chỉ khả năng **ghi** backup mà còn:
+Verify not only backup **writes**, but also:
 
-- Backup được mã hóa, có quyền đọc/giải mã khi site chính không hoạt động.
-- Checksum/integrity hợp lệ.
-- Kho tách miền lỗi, không bị xóa theo cùng production volume.
-- Versioning/retention giữ đủ lịch sử để quay về bản trước nếu bản mới hỏng.
-- Chống xóa nhầm/ransomware theo chính sách bảo mật.
-- Thời gian lấy và đọc backup thực tế nằm trong RTO.
+- Backups are encrypted and readable/decryptable while the primary site is down.
+- Checksums/integrity pass validation.
+- Storage sits outside the primary failure domain, immune to losing production volumes.
+- Versioning/retention keeps enough history to fall back if the newest backup is corrupt.
+- Deletion/ransomware protections follow security policy.
+- Retrieval and restore times stay within RTO.
 
-## 18. Monitoring sau restore: broker khỏe chưa chắc nghiệp vụ đúng
+## 18. Post-Restore Monitoring: A Healthy Broker Does Not Guarantee Valid Business State
 
-Sau restore, cần hai lớp dashboard.
+After restoring, inspect two dashboard layers.
 
 **Broker health:**
 
 - Node readiness, cluster membership, quorum/stream availability.
-- Exchange/queue/binding/policy/DLX trong đúng vhost.
+- Exchanges/queues/bindings/policies/DLXs in the right vhost.
 - `messages_ready`, `messages_unacknowledged`, consumer count.
-- Publish rate, publisher confirms/NACK/returns, consumer ACK/redelivery.
-- Memory/disk resource alarms, storage errors và connection failures.
+- Publish rate, publisher confirms/NACKs/returns, consumer ACKs/redeliveries.
+- Memory/disk resource alarms, storage errors, connection failures.
 
 **Business recovery:**
 
-- Outbox pending/oldest age, tổng event trong recovery window.
-- Event IDs đã phát, IDs đã commit ở đích, IDs thiếu theo reconciliation.
-- Duplicate suppression, version conflicts, business error rate.
-- DLQ chưa triage, retry attempts, kết quả external payment/invoice.
-- Độ trễ từ event được tạo đến business commit.
+- Outbox pending/oldest age, total events in the recovery window.
+- Emitted event IDs, target-committed IDs, missing IDs per reconciliation.
+- Duplicate suppression counts, version conflicts, business error rates.
+- Untriaged DLQ depth, retry attempts, external payment/invoice results.
+- End-to-end latency from event creation to business commit.
 
-### 18.1. Các kết luận sai thường gặp
+### 18.1. Common False Conclusions
 
-| Thấy trên dashboard | Chưa thể kết luận | Cần xem |
-| --- | --- | --- |
-| Queue ready=0 | Mọi event đều đã đến queue | Outbox, publisher returns, source IDs |
-| Consumer count>0 | Consumer đang commit thành công | Handler duration, DB commits |
-| ACK rate cao | Nhiều event mới thực sự thành công | Dedup count, business goodput |
-| DLQ=0 | Không có message lỗi mất mát | DLX route, error logs, drop policy |
-| Broker node healthy | DR hoàn tất | Cross-system reconciliation |
-| Outbox NEW=0 | Không có event thiếu | SENT sau broker snapshot, event archive |
+| Seen on Dashboard | Do Not Assume | Check Instead |
+|---|---|---|
+| Queue `ready=0` | Every event reached the queue | Outbox, publisher returns, source IDs |
+| `Consumer count > 0` | Consumers are committing work | Handler duration, DB commits |
+| High ACK rate | Many unique new events succeeded | Dedup count, business goodput |
+| `DLQ=0` | Zero lost failed messages | DLX routing, error logs, drop policies |
+| Broker nodes healthy | DR is complete | Cross-system reconciliation |
+| Outbox `NEW=0` | Zero missing events | `SENT` rows post-snapshot, event archive |
 
-**Đừng tắt hết alerts trong lúc DR.** Có thể silence có thời hạn những cảnh báo backlog được dự báo, nhưng cần giữ resource alarms, publisher timeout, consumer lost, DLQ và reconciliation mismatch.
+**Never silence all alerts during DR.** You may temporarily mute expected backlog alerts, yet keep resource alarms, publisher timeouts, lost consumers, DLQs, and reconciliation mismatches active.
 
-## 19. Runbook điều phối một sự cố DR
+## 19. Coordinating a DR Incident Runbook
 
-1. **Ngăn thao tác phá hủy:** không purge, reset node, xóa volume trước khi có bằng chứng và approval.
-2. **Phân loại:** lỗi node, quorum thiếu, xóa queue, hỏng storage, mất cluster hay sai definitions?
-3. **Xác định recovery point và RPO/RTO:** backup nào hợp lệ, event archive còn từ đâu?
-4. **Chọn runbook A hoặc B:** dựng topology + replay, hoặc physical restore đã được kiểm chứng.
-5. **Cô lập đích phục hồi:** tránh live traffic làm trộn dữ liệu trước khi hoàn tất restore.
-6. **Khôi phục nền tảng:** broker nodes, storage, TLS, plugins, vhosts, permissions, topology.
-7. **Kiểm tra kỹ thuật:** publish confirm/return, listener, queue routing, DLX và consumer ACK.
-8. **Tính delta nghiệp vụ:** nguồn/đích có recovery points khác nhau; tìm event thiếu/trùng.
-9. **Replay có rate limit:** cùng eventId, thứ tự/partition phù hợp, theo dõi downstream capacity.
-10. **Xác minh dữ liệu:** business ledger, invoice/payment outcomes, inbox/outbox/DLQ.
-11. **Phê duyệt khôi phục traffic:** application/platform/business/SRE đồng ý theo ownership.
-12. **Hậu kiểm:** đo RPO/RTO thật, backup integrity, script/runbook gaps, alert rules và controls.
+1. **Halt destructive actions:** forbid purges, node resets, or volume deletions without evidence and approval.
+2. **Classify the failure:** node loss, lost quorum, deleted queue, storage corruption, cluster loss, or bad definitions?
+3. **Determine recovery point and RPO/RTO:** which backups are valid, and where do event archives begin?
+4. **Pick Runbook A or B:** clean topology + replay, or verified physical restore.
+5. **Isolate the restore target:** keep live traffic out until restoration completes.
+6. **Restore platform:** broker nodes, storage, TLS, plugins, vhosts, permissions, topology.
+7. **Technical verification:** publish confirms/returns, listeners, queue routing, DLX, consumer ACKs.
+8. **Compute business delta:** source and target may have distinct recovery points; locate gaps and duplicates.
+9. **Rate-limited replay:** keep original `eventId`s, proper ordering/partitioning, and watch downstream capacity.
+10. **Verify data:** business ledgers, invoice/payment outcomes, inbox/outbox/DLQ.
+11. **Approve traffic resumption:** application/platform/business/SRE sign off per ownership.
+12. **Postmortem:** record actual RPO/RTO, backup integrity, runbook/script gaps, alert rules, and controls.
 
-Nếu mất dữ liệu vượt RPO vì backup hoặc replay source thiếu, cần **báo minh bạch phạm vi mất và kế hoạch đối soát**, không đánh dấu thành công chỉ vì RabbitMQ process đã lên.
+If data loss exceeds RPO because backups or replay sources fell short, **transparently report loss scope and reconciliation plans** instead of declaring success just because RabbitMQ started.
 
-## 20. Diễn tập backup/restore và failure injection
+## 20. Rehearsing Backup/Restore and Fault Injection
 
-Mọi thử nghiệm phá hủy chỉ chạy trên **staging cô lập**, dữ liệu giả lập, broker/vhost và database thử nghiệm. Không chạy `reset`, `purge`, delete queue hoặc ghi đè backup production ngoài change window và approval.
+Run all destructive exercises strictly in **isolated staging** with synthetic data and test brokers/vhosts/databases. Never execute `reset`, `purge`, queue deletion, or production backup overwrites outside approved change windows.
 
-### Kịch bản A — Export/import definitions trên cluster trống
+### Scenario A — Export/Import Definitions on a Clean Cluster
 
-1. Tạo vhost, exchange, queue, binding và policy trong môi trường test.
-2. Export definitions, lưu checksum và metadata.
-3. Dựng cluster mới tách biệt, nhập definitions.
-4. So lại queue type, durable flag, arguments, binding và quyền.
-5. Publish/consume một event thử có ID rõ ràng.
+1. Create vhost, exchange, queue, binding, and policy in test.
+2. Export definitions; record checksum and metadata.
+3. Spin up a separate clean cluster and import definitions.
+4. Verify queue type, durable flag, arguments, bindings, and permissions.
+5. Publish/consume a test event with a clear ID.
 
-**Kỳ vọng:** topology được tạo lại nhưng **message cũ không tự xuất hiện**.
+**Expected:** topology is recreated, while **old messages do not magically reappear**.
 
-### Kịch bản B — Queue có 1.000 message, chỉ có definitions backup
+### Scenario B — Queue with 1,000 Messages, Definitions Backup Only
 
-1. Publish 1.000 message vào durable queue thử.
-2. Export definitions, không sao lưu message store.
-3. Tạo cluster trống và import definitions.
-4. Quan sát queue tồn tại nhưng không còn 1.000 message trước đó.
-5. Xem event archive/outbox có đủ payload để replay không.
+1. Publish 1,000 messages to a durable test queue.
+2. Export definitions without backing up the message store.
+3. Create an empty cluster and import definitions.
+4. Observe the queue exists without the 1,000 prior messages.
+5. Check whether the event archive/outbox holds payloads to replay.
 
-**Kỳ vọng:** người học chứng minh được giới hạn của definitions backup.
+**Expected:** demonstrates the exact boundary of definitions backups.
 
-### Kịch bản C — Binding bị xóa nhầm
+### Scenario C — Accidentally Deleted Binding
 
-1. Trong staging, bỏ binding giữa exchange và work queue.
-2. Publish có mandatory/returns đã bật.
-3. Kiểm tra returned message hoặc kết quả routing theo broker.
-4. Khôi phục binding từ nguồn cấu hình được phê duyệt.
-5. Kiểm tra event đã publish trong khoảng lỗi có cần replay không.
+1. In staging, delete the binding between exchange and work queue.
+2. Publish with `mandatory`/returns enabled.
+3. Inspect returned messages or broker routing outcomes.
+4. Restore the binding from approved configuration sources.
+5. Check whether events published during the outage require replay.
 
-**Kỳ vọng:** sửa topology không tự khôi phục event từng bị unroutable.
+**Expected:** fixing topology does not retroactively recover previously unroutable events.
 
-### Kịch bản D — Physical backup khôi phục thật
+### Scenario D — Real Physical Backup Restore
 
-1. Dùng cơ chế snapshot đã được kiểm chứng cho loại queue/version đang thử.
-2. Ghi recovery point, cluster identities và checksum.
-3. Khôi phục ở cluster hoàn toàn cô lập.
-4. Kiểm tra node membership/quorum, message count và dữ liệu đọc được.
-5. Publish/consume, kiểm tra publisher confirm và consumer ACK.
-6. Đo RTO thực tế và chênh lệch dữ liệu so với recovery point.
+1. Use a snapshot mechanism verified for the target queue type/version.
+2. Record recovery point, cluster identities, and checksum.
+3. Restore into a fully isolated cluster.
+4. Verify node membership/quorum, message counts, and readable payloads.
+5. Publish/consume and verify publisher confirms and consumer ACKs.
+6. Measure real RTO and data delta relative to the recovery point.
 
-**Kỳ vọng:** bản backup **thực sự** có thể restore, không chỉ được copy ra file.
+**Expected:** proves backups **actually restore**, rather than merely copying files.
 
-### Kịch bản E — Broker lùi thời gian, outbox đã SENT
+### Scenario E — Broker Rolled Back While Outbox Marked `SENT`
 
-1. Chụp snapshot test ở `t0`.
-2. Sau `t0`, ghi `E42` vào outbox, publish và mark SENT.
-3. Restore broker về `t0`, giữ database nguồn hiện tại.
-4. Kiểm tra E42 vắng ở broker nhưng đã SENT trong DB.
-5. Reconciliation xác định E42 thiếu, replay với **cùng eventId**.
-6. Xác minh downstream commit hoặc bỏ qua duplicate an toàn.
+1. Capture test snapshot at `t0`.
+2. After `t0`, write `E42` to outbox, publish, and mark `SENT`.
+3. Restore broker to `t0` while keeping the current source DB.
+4. Observe `E42` is missing from the broker yet marked `SENT` in DB.
+5. Reconciliation spots missing `E42` and replays with the **same `eventId`**.
+6. Verify downstream commits once or skips duplicates safely.
 
-**Kỳ vọng:** replay window không chỉ gồm outbox NEW.
+**Expected:** replay windows cannot look solely at outbox `NEW` rows.
 
-### Kịch bản F — Broker restore làm xuất hiện message đã ACK
+### Scenario F — Broker Restore Reintroduces Already-ACKed Messages
 
-1. Snapshot broker khi `E43` vẫn đang ở queue.
-2. Consumer xử lý E43, commit DB và ACK.
-3. Restore broker test về snapshot chứa E43.
-4. Cho E43 redeliver.
-5. Inbox unique constraint phát hiện event đã xử lý.
+1. Snapshot broker while `E43` sits in the queue.
+2. Consumer processes `E43`, commits DB, and ACKs.
+3. Restore test broker to the snapshot containing `E43`.
+4. Let `E43` redeliver.
+5. Inbox unique constraint detects prior processing.
 
-**Kỳ vọng:** không tạo duplicate business effect sau rollback broker.
+**Expected:** zero duplicate business effects after broker rollback.
 
-### Kịch bản G — Database đích restore lùi, broker không lùi
+### Scenario G — Target DB Restored Back While Broker Stays Current
 
-1. Consumer xử lý và ACK `E44`.
-2. Restore riêng DB đích về trước thời điểm commit của E44.
-3. Xác minh broker không còn E44.
-4. Reconciliation tìm nghiệp vụ thiếu, quyết định replay/compensation.
-5. Kiểm tra nguồn và đích nhất quán trở lại.
+1. Consumer processes and ACKs `E44`.
+2. Restore only the target DB to before `E44` committed.
+3. Confirm broker no longer holds `E44`.
+4. Reconciliation catches missing business work and triggers replay/compensation.
+5. Confirm source and target regain consistency.
 
-**Kỳ vọng:** broker healthy không đồng nghĩa business state đầy đủ.
+**Expected:** a healthy broker does not imply complete business state.
 
-### Kịch bản H — Definitions xung đột khi import
+### Scenario H — Conflicting Definitions on Import
 
-1. Tạo queue test với queue type/TTL/DLX hiện tại.
-2. Thử import definitions có arguments khác hoặc plugin chưa sẵn sàng.
-3. Ghi lại lỗi và hành vi của công cụ quản trị.
-4. Áp dụng migration plan hợp lệ, không tự xóa queue có message.
-5. So lại topology và smoke test.
+1. Create a test queue with current queue type/TTL/DLX.
+2. Attempt importing definitions with differing arguments or missing plugins.
+3. Record errors and admin tool behavior.
+4. Apply a valid migration plan without deleting populated queues.
+5. Re-verify topology and smoke-test.
 
-**Kỳ vọng:** import definitions không tự migrate mọi queue/policy.
+**Expected:** definitions import does not auto-migrate incompatible queues/policies.
 
-### Kịch bản I — DLQ bị mất trong một lần tái dựng topology
+### Scenario I — DLQ Lost During Topology Rebuild
 
-1. Đưa message lỗi vào terminal DLQ test.
-2. Export definitions và dựng cluster mới.
-3. Kiểm tra DLQ tồn tại nhưng message cũ không xuất hiện.
-4. Thử khôi phục từ nguồn đã bảo vệ riêng hoặc event archive.
-5. Replay có chọn lọc khi nguyên nhân lỗi đã được sửa.
+1. Route a failed message to a terminal test DLQ.
+2. Export definitions and stand up a new cluster.
+3. Observe the DLQ exists without old failed messages.
+4. Recover from protected storage or the event archive.
+5. Selectively replay once the root bug is fixed.
 
-**Kỳ vọng:** DLQ cũng cần chính sách retention/backup dữ liệu.
+**Expected:** DLQs also need data retention and backup policies.
 
-### Kịch bản J — Cluster khởi động nhưng app không vào được
+### Scenario J — Cluster Boots Yet App Cannot Connect
 
-1. Dựng broker mới từ IaC/definitions.
-2. Cố tình thiếu quyền vhost hoặc truststore trên application test.
-3. Kiểm tra auth/TLS/authorization failures.
-4. Khôi phục credential/permission theo quy trình.
-5. Xác minh publisher, listener và RabbitAdmin chỉ có quyền cần thiết.
+1. Rebuild broker from IaC/definitions.
+2. Deliberately omit vhost permissions or truststore on the test app.
+3. Observe auth/TLS/authorization errors.
+4. Restore credentials/permissions per procedure.
+5. Verify publisher, listener, and `RabbitAdmin` hold only needed rights.
 
-**Kỳ vọng:** cluster boot không phải mốc hoàn thành DR.
+**Expected:** cluster startup is not the DR finish line.
 
-### Kịch bản K — Replay quá nhanh gây resource alarm
+### Scenario K — Overly Fast Replay Triggers Resource Alarms
 
-1. Tạo một tập event archive test lớn.
-2. Relay replay nhanh hơn khả năng consumer xử lý.
-3. Đo queue bytes, disk/memory watermark, publisher confirmations.
-4. Thêm rate limit/bulkhead và giảm concurrency nếu downstream quá tải.
-5. Kiểm tra backlog được xả, không có mất/trùng business effect.
+1. Build a large test event archive.
+2. Replay faster than consumers can drain.
+3. Watch queue bytes, disk/memory watermarks, and publisher confirms.
+4. Apply rate limits/bulkheads and lower concurrency if downstream saturates.
+5. Verify backlog drains without lost or duplicate business effects.
 
-**Kỳ vọng:** DR cần backpressure, không chỉ phát lại nhanh nhất có thể.
+**Expected:** DR needs backpressure, not blind max-speed replay.
 
-### Kịch bản L — Backup bị hỏng hoặc không giải mã được
+### Scenario L — Corrupted or Undecryptable Backup
 
-1. Trong bài diễn tập, giả lập thiếu một backup hoặc không lấy được khóa giải mã.
-2. Kiểm tra preflight phát hiện lỗi integrity/access.
-3. Chuyển phương án dự phòng đã xác định, không thử thao tác phá hủy mù quáng.
-4. Ghi lại RPO/RTO thực tế sau khi đổi phương án.
-5. Cập nhật backup alerts, quyền truy cập và kiểm thử restore.
+1. During a drill, simulate a missing backup or inaccessible decryption key.
+2. Confirm preflight checks catch integrity/access failures early.
+3. Switch to the predefined fallback plan without destructive guesswork.
+4. Record real RPO/RTO after switching paths.
+5. Update backup alerts, access controls, and restore drills.
 
-**Kỳ vọng:** quy trình DR có đường dự phòng và phát hiện lỗi sớm.
+**Expected:** DR workflows include fallback paths and early failure detection.
 
-## 21. Sai lầm vận hành thường gặp
+## 21. Common Operational Mistakes
 
-| Sai lầm | Hậu quả | Hành động đúng |
-| --- | --- | --- |
-| Gọi export definitions là full backup | Không khôi phục message | Tách cấu hình, broker data và business source |
-| Coi quorum replication là backup | Xóa logic hoặc mất cluster vẫn làm mất data | HA + backup/replay có kiểm chứng |
-| Copy data dir node đang chạy rồi coi là snapshot nhất quán | Rủi ro file/metadata không đồng bộ | Quy trình snapshot được hỗ trợ và DR drill |
-| Lấy snapshot một replica để restore toàn quorum | Cluster state không hợp lệ | Cluster-aware procedure |
-| Import definitions chồng physical restore vô điều kiện | Xung đột queue arguments/policies | Chọn đúng restore path |
-| Chỉ replay bản ghi outbox NEW | Event SENT sau broker snapshot bị mất | Giữ archive và replay/reconcile theo recovery point |
-| Chỉ so tổng số message/event | Thiếu và trùng có thể cùng tồn tại | Đối soát theo eventId/version |
-| Phục hồi broker nhưng bỏ qua DB recovery point | Missing/duplicate side effect | Cross-system reconciliation |
-| Replay message với ID mới | Không chặn được duplicate | Stable ID, inbox và idempotency |
-| Không bảo vệ DLQ | Message lỗi chưa triage biến mất | DLQ retention/quarantine |
-| Lưu backup cùng volume broker | Mất nguồn là mất cả backup | Offsite/cross-fault-domain storage |
-| Không chạy restore drill | Backup có thể sai version hoặc thiếu key | Diễn tập định kỳ |
-| Tắt hết monitoring khi DR | Không thấy resource alarm hoặc replay errors | Giữ critical alerts |
-| Tuyên bố xong vì “broker green” | Business có thể còn thiếu hóa đơn | Chữ ký nghiệm thu dựa trên reconciliation |
+| Mistake | Consequence | Correct Action |
+|---|---|---|
+| Calling definitions export a full backup | Loses all queued messages | Separate config, broker data, and business sources |
+| Treating quorum replication as a backup | Logical deletes or cluster loss still destroys data | Combine HA with tested backups/replay |
+| Copying a live node's data dir as a snapshot | Risk of inconsistent files/metadata | Use supported snapshot procedures and DR drills |
+| Restoring a whole quorum from one replica snapshot | Invalid cluster state | Follow cluster-aware procedures |
+| Blindly importing definitions over physical restore | Conflicting queue arguments/policies | Choose one explicit restore path |
+| Replaying only `NEW` outbox rows | `SENT` events post-snapshot are lost | Keep archives and replay/reconcile by recovery point |
+| Comparing only total message/event counts | Missing and duplicate events cancel out in totals | Reconcile by `eventId`/version |
+| Restoring broker while ignoring DB recovery point | Missing or duplicate side effects | Cross-system reconciliation |
+| Replaying messages with fresh IDs | Deduplication fails | Keep stable IDs, inbox, and idempotency |
+| Leaving DLQs unprotected | Untriaged failed messages vanish | Enforce DLQ retention/quarantine |
+| Storing backups on the same broker volume | Losing primary storage loses backups | Use offsite / cross-fault-domain storage |
+| Skipping restore drills | Backups fail on wrong version or missing keys | Run regular restore drills |
+| Disabling all monitoring during DR | Misses resource alarms and replay errors | Keep critical alerts active |
+| Declaring done on "broker green" | Business may still miss invoices | Require reconciliation sign-off |
 
-## 22. Checklist trước production
+## 22. Pre-Production Checklist
 
-- [ ] Có inventory của cluster/vhost/exchange/queue/binding/DLQ/policy và owner.
-- [ ] Có RPO/RTO theo từng business flow và phương án backup/replay tương ứng.
-- [ ] Definitions được export, mã hóa, lưu ngoài miền lỗi, có checksum và test import.
-- [ ] IaC/GitOps chứa cấu hình broker, plugin, TLS, policy, permissions phù hợp.
-- [ ] Nếu có physical data backup, đã xác minh consistency và restore trên đúng version/queue type.
-- [ ] Hiểu quorum/stream replication là high availability, không phải backup.
-- [ ] Không coi durable queue/persistent message là bảo đảm chống xóa logic.
-- [ ] Business DB có backup/PITR, ghi được recovery point rõ ràng.
-- [ ] Outbox/event archive giữ payload và event SENT đủ lâu cho replay window.
-- [ ] Consumer có stable event ID, inbox, transaction và ACK sau commit.
-- [ ] Side effect ngoài DB có idempotency key và reconciliation.
-- [ ] Có retention/quarantine cho DLQ và retry queues quan trọng.
-- [ ] Hai runbook logical rebuild và physical restore tách biệt, có decision gate.
-- [ ] Backup có mã hóa, integrity test và khóa giải mã tiếp cận được trong DR.
-- [ ] Có dashboard broker lẫn business reconciliation, theo dõi confirms/returns/ACK/DLQ.
-- [ ] Đã thử queue deletion, binding missing, broker rollback, DB rollback và replay duplicate.
-- [ ] Đã đo RTO đến **business commit**, không chỉ lúc broker boot.
-- [ ] Có owner/approval cho purge/delete/replay và quy trình hậu kiểm.
+- [ ] Inventory exists for clusters/vhosts/exchanges/queues/bindings/DLQs/policies and owners.
+- [ ] RPO/RTO defined per business flow with matching backup/replay plans.
+- [ ] Definitions exported, encrypted, stored cross-fault-domain, checksummed, and import-tested.
+- [ ] IaC/GitOps tracks broker configs, plugins, TLS, policies, and permissions.
+- [ ] Any physical data backup has verified consistency and restore on matching versions/queue types.
+- [ ] Team recognizes quorum/stream replication as HA, not backup.
+- [ ] Team does not treat durable queues/persistent messages as protection against logical deletes.
+- [ ] Business DBs have backups/PITR with clear recovery points.
+- [ ] Outbox/event archives retain payloads and `SENT` events across the replay window.
+- [ ] Consumers enforce stable event IDs, inbox tables, transactions, and post-commit ACKs.
+- [ ] Non-DB side effects enforce idempotency keys and reconciliation.
+- [ ] Critical DLQs and retry queues have retention/quarantine policies.
+- [ ] Logical rebuild and physical restore runbooks are separate with an explicit decision gate.
+- [ ] Backups are encrypted, integrity-tested, and decryptable during DR.
+- [ ] Dashboards cover both broker health and business reconciliation (confirms/returns/ACKs/DLQ).
+- [ ] Tested queue deletion, missing bindings, broker rollback, DB rollback, and replay duplicates.
+- [ ] RTO measured up to **business commit**, not just broker boot.
+- [ ] Owners/approvers defined for purge/delete/replay plus postmortem procedures.
 
-## 23. Tài liệu đối chiếu và tổng kết
+## 23. References and Summary
 
-Khi xây runbook, cần kiểm tra tài liệu chính thức theo **RabbitMQ version, queue type và công cụ vận hành** đang triển khai:
+When writing runbooks, verify official documentation for your exact **RabbitMQ version, queue types, and tooling**:
 
 - [RabbitMQ — Definitions](https://www.rabbitmq.com/docs/definitions)
 - [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup)
@@ -1003,12 +1003,8 @@ Khi xây runbook, cần kiểm tra tài liệu chính thức theo **RabbitMQ ver
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
 - [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/)
 
-**Definitions backup** tái dựng cấu hình nhưng **không chứa message cũ**. **Broker data backup** cần consistency và cluster-aware restore được kiểm chứng. **Replay từ outbox/event store** có thể tái tạo những event bị thiếu khi còn nguồn dữ liệu, nhưng phải xét cả event đã đánh dấu SENT và database restore khác thời điểm. **Quorum replication, durable queue, publisher confirms, consumer ACK và DLQ** hỗ trợ độ tin cậy trong các phạm vi khác nhau, không thay thế hoàn toàn backup.
+**Definitions backups** rebuild configuration yet **contain zero historical messages**. **Broker data backups** require verified consistency and cluster-aware restores. **Replaying from an outbox/event store** can reconstruct missing events when sources survive, provided you account for `SENT` events and differing DB recovery points. **Quorum replication, durable queues, publisher confirms, consumer ACKs, and DLQs** each protect narrow scopes and never replace backups.
 
-Trong **SPRING_AMQP**, đội ứng dụng chịu trách nhiệm message identity, transaction, inbox/outbox, replay và business reconciliation; đội platform chịu trách nhiệm hạ tầng RabbitMQ, topology/definitions và runbook broker restore; đội infra/security bảo vệ storage/secrets; business owner phê duyệt RPO/RTO và kết quả nghiệp vụ.
+In **SPRING_AMQP**, the application team owns message identity, transactions, inbox/outbox, replay, and business reconciliation; the platform team owns RabbitMQ infrastructure, topology/definitions, and broker restore runbooks; infra/security protects storage and secrets; business owners approve RPO/RTO and final business outcomes.
 
-Câu hỏi sau một thảm họa không chỉ là **“RabbitMQ đã chạy lại chưa?”**, mà là: **“Topology đã đúng chưa, message nào còn/thiếu so với nguồn, tác dụng nghiệp vụ nào đã commit, event nào cần replay, và ai xác nhận dữ liệu đã nhất quán trở lại?”**
-
-
-
-
+After a disaster, the question is not just **"Is RabbitMQ back up?"**—it is **"Is topology valid, which messages exist or are missing relative to sources, which business effects committed, which events need replay, and who signed off that data is consistent again?"**

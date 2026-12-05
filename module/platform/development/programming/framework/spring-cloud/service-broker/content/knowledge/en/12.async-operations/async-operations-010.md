@@ -1,48 +1,48 @@
-# Tiếp tục theo dõi tác vụ sau khi ứng dụng khởi động lại
+# Resuming Task Tracking After an Application Restart
 
-## Bối cảnh
+## Context
 
-Trong Open Service Broker API (OSB API), một số thao tác vòng đời service instance có thể kéo dài hơn thời gian một request HTTP được phép giữ kết nối. Provision database cluster, thay đổi plan, di chuyển dữ liệu hoặc deprovision tài nguyên có thể cần nhiều bước và phải chờ provider hoàn tất. Khi Platform gửi accepts_incomplete=true, broker có thể chấp nhận công việc, trả HTTP 202 Accepted và tiếp tục xử lý bất đồng bộ.
+In the Open Service Broker API (OSB API), some service instance lifecycle operations can take longer than an HTTP request is allowed to hold a connection open. Provisioning a database cluster, changing a plan, migrating data, or deprovisioning resources can involve multiple steps and require waiting on a provider to finish. When the Platform sends accepts_incomplete=true, the broker can accept the job, return HTTP 202 Accepted, and continue processing asynchronously.
 
-Sau khi trả 202, broker vẫn phải cung cấp trạng thái qua endpoint last_operation. Platform có thể polling nhiều lần trong suốt quá trình thực hiện. Trong môi trường thực tế, process broker có thể bị restart do triển khai phiên bản mới, container bị thay thế, máy chủ khởi động lại, crash hoặc autoscaling. Nếu trạng thái operation chỉ nằm trong RAM, broker sẽ mất khả năng trả lời chính xác sau restart: operation có thể biến mất, worker có thể không chạy lại hoặc provider resource đã tạo nhưng database broker chưa ghi nhận.
+After returning 202, the broker still has to provide status through the last_operation endpoint. The Platform may poll many times during execution. In real-world environments, a broker process can restart due to a new release deployment, container replacement, host reboot, crash, or autoscaling. If operation state resides only in RAM, the broker loses the ability to answer accurately after a restart: the operation may disappear, the worker may never resume, or the provider resource may have been created without the broker database recording it.
 
-Vì vậy, theo dõi operation sau restart phải được thiết kế như một quy trình bền vững. Broker lưu operation, trạng thái instance, checkpoint, thông tin provider operation và lịch sử lỗi trong kho lưu trữ dùng chung. Worker có thể tiếp tục công việc từ checkpoint an toàn hoặc đối chiếu trạng thái provider trước khi retry. API node sau khi khởi động lại chỉ cần đọc trạng thái đã lưu để trả lời Platform nhất quán.
+Therefore, tracking operations across restarts must be designed as a durable workflow. The broker stores operations, instance state, checkpoints, provider operation metadata, and error history in a shared durable store. Workers can resume from a safe checkpoint or reconcile provider state before retrying. After restarting, API nodes simply read persisted state to answer the Platform consistently.
 
-Trong module SPRING_CLOUD_SERVICE_BROKER, nội dung này kết nối OSB asynchronous operation với Spring Boot lifecycle, database transaction, transactional outbox, queue, worker recovery, idempotency và tích hợp Cloud Foundry/Kubernetes.
+In the SPRING_CLOUD_SERVICE_BROKER module, this connects OSB asynchronous operations with the Spring Boot lifecycle, database transactions, transactional outbox, queues, worker recovery, idempotency, and Cloud Foundry/Kubernetes integration.
 
-## 1. Điều gì phải còn tồn tại sau restart?
+## 1. What must survive a restart?
 
-Một asynchronous operation có hai vòng đời liên quan nhưng khác nhau:
+An asynchronous operation has two related yet distinct lifecycles:
 
-- **Vòng đời giao thức:** Platform nhận 202, lưu operation reference và polling last_operation cho đến khi nhận trạng thái cuối.
-- **Vòng đời thực thi:** broker điều phối worker, gọi provider, lưu checkpoint, xử lý retry và hoàn tất hoặc thất bại.
+- **Protocol lifecycle:** the Platform receives 202, stores the operation reference, and polls last_operation until it receives a terminal state.
+- **Execution lifecycle:** the broker coordinates workers, calls providers, saves checkpoints, handles retries, and succeeds or fails.
 
-Restart process không làm hai vòng đời này kết thúc. Operation đã được chấp nhận vẫn phải có thể tra cứu và tiếp tục theo chính sách đã công bố.
+A process restart does not end either lifecycle. An accepted operation must remain queryable and resumable according to published policy.
 
-Các dữ liệu cần lưu bền vững:
+Data that must be persisted durably:
 
-| Dữ liệu | Vì sao cần lưu |
+| Data | Why it must be persisted |
 |---|---|
-| Operation ID | Để Platform tiếp tục polling đúng công việc |
-| Platform ID và instance ID | Xác định đúng phạm vi và tài nguyên |
-| Operation type | Phân biệt provision, update và deprovision |
-| Trạng thái operation | Trả in progress, succeeded hoặc failed nhất quán |
-| Trạng thái service instance | Không để instance bị coi là READY khi thao tác chưa hoàn tất |
-| Request fingerprint | Nhận diện retry của cùng một ý định |
-| Target configuration | Biết đích mà worker cần đạt tới |
-| Current phase/checkpoint | Tiếp tục từ bước an toàn sau restart |
-| Provider resource ID | Tìm lại tài nguyên đã tạo hoặc đang được thay đổi |
-| Provider operation reference | Poll công việc dài hạn do provider thực hiện |
-| Lease/worker ownership | Biết worker nào đang giữ quyền xử lý |
-| Retry count và next attempt time | Điều khiển retry và backoff |
-| Error code/description | Giải thích kết quả thất bại cho Platform và operator |
-| Created/updated/completed time | Audit, timeout và retention |
+| Operation ID | So the Platform can continue polling the right job |
+| Platform ID and instance ID | Identifies exact scope and resource |
+| Operation type | Distinguishes provision, update, and deprovision |
+| Operation state | Consistently returns in progress, succeeded, or failed |
+| Service instance state | Prevents treating an instance as READY before work completes |
+| Request fingerprint | Detects retries of the same intent |
+| Target configuration | Tells the worker what target state to achieve |
+| Current phase/checkpoint | Resumes from a safe step after restart |
+| Provider resource ID | Locates resources already created or being modified |
+| Provider operation reference | Polls long-running tasks executed by the provider |
+| Lease/worker ownership | Knows which worker currently holds processing ownership |
+| Retry count and next attempt time | Controls retries and backoff |
+| Error code/description | Explains failure outcomes to Platform and operators |
+| Created/updated/completed timestamps | Auditing, timeouts, and retention |
 
-Không cần lưu mọi object request thô nếu có thể lưu dữ liệu đã chuẩn hóa. Tránh lưu credential, password hoặc token vào operation record. Nếu worker cần secret để gọi provider, chỉ lưu secret reference tới secret manager và lấy secret khi thực thi.
+You do not need to store every raw request object if you can store normalized data. Avoid storing credentials, passwords, or tokens in the operation record. If a worker needs secrets to call the provider, store only a secret reference pointing to a secret manager and fetch secrets at execution time.
 
-## 2. Kiến trúc khuyến nghị
+## 2. Recommended architecture
 
-Một kiến trúc cơ bản có thể gồm API node, database, outbox publisher, queue, worker và provider adapter:
+A baseline architecture can include API nodes, a database, an outbox publisher, a queue, workers, and a provider adapter:
 
 ~~~mermaid
 flowchart LR
@@ -62,36 +62,36 @@ flowchart LR
     API --> P
 ~~~
 
-Database là nguồn trạng thái chuẩn của broker. Queue dùng để phân phối công việc, không phải nơi duy nhất giữ trạng thái operation. Nếu queue bị redeliver, worker phải đọc operation từ database và kiểm tra nó còn hợp lệ. Nếu queue message bị mất sau khi database commit, outbox publisher có thể phát lại.
+The database is the broker's authoritative state source. The queue distributes work; it is not the sole store holding operation state. If the queue redelivers a message, the worker must read the operation from the database and verify it is still valid. If a queue message is lost after database commit, the outbox publisher can replay it.
 
-API node và worker có thể chạy trong cùng một ứng dụng Spring Boot hoặc thành deployment riêng. Dù triển khai theo cách nào, cả hai phải dùng chung repository và quy tắc chuyển trạng thái. Không dựa vào local cache hoặc bộ nhớ của một replica làm nguồn sự thật.
+API nodes and workers may run inside the same Spring Boot application or as separate deployments. Either way, both must share the same repository and state transition rules. Never rely on a local cache or one replica's memory as the source of truth.
 
-### Nguyên tắc thiết kế
+### Design principles
 
-1. Ghi operation và ý định enqueue trong cùng một transaction.
-2. Chỉ trả 202 sau khi operation được lưu bền vững.
-3. Worker nhận message có thể xử lý lặp mà không nhân đôi side effect.
-4. Trạng thái operation chỉ chuyển tiếp theo state machine hợp lệ.
-5. Worker cũ không được ghi đè kết quả của worker mới sau khi mất lease.
-6. Khi kết quả provider không chắc chắn, reconcile trước khi gọi lại lệnh có side effect.
-7. API polling đọc từ kho trạng thái bền vững, không phụ thuộc worker còn sống hay không.
+1. Persist the operation and enqueue intent in the same transaction.
+2. Return 202 only after the operation is durably persisted.
+3. Workers receiving messages can process duplicates without duplicating side effects.
+4. Operation state only advances along valid state machine transitions.
+5. Stale workers must not overwrite results from a new worker after losing their lease.
+6. When provider outcomes are uncertain, reconcile before reissuing commands with side effects.
+7. API polling reads from the durable state store, independent of whether workers are alive.
 
-## 3. Ghi nhận operation trước khi trả 202
+## 3. Recording the operation before returning 202
 
-Khi nhận request provision/update/deprovision có accepts_incomplete=true và policy quyết định cần xử lý nền, broker phải ghi operation trước khi trả response. Nếu trả 202 trước khi lưu operation, Platform có thể polling một operation mà broker không biết.
+When receiving a provision/update/deprovision request with accepts_incomplete=true and policy decides background processing is needed, the broker must record the operation before returning a response. Returning 202 before saving the operation lets the Platform poll an operation the broker does not recognize.
 
-Một transaction chấp nhận operation có thể thực hiện:
+An operation acceptance transaction can execute:
 
-1. Xác thực caller và kiểm tra request.
-2. Tải service instance và kiểm tra trạng thái hiện tại.
-3. Tính request fingerprint và kiểm tra retry.
-4. Tạo operation ở trạng thái ACCEPTED.
-5. Chuyển instance sang PROVISIONING, UPDATING hoặc DEPROVISIONING.
-6. Ghi outbox event chứa operation ID.
-7. Commit transaction.
-8. Trả 202 Accepted cùng operation ID.
+1. Authenticate caller and validate request.
+2. Load service instance and check current state.
+3. Compute request fingerprint and check for retries.
+4. Create the operation in ACCEPTED state.
+5. Transition the instance to PROVISIONING, UPDATING, or DEPROVISIONING.
+6. Write an outbox event containing the operation ID.
+7. Commit the transaction.
+8. Return 202 Accepted with the operation ID.
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -102,22 +102,22 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu database transaction thất bại, broker không được trả 202. Nếu commit thành công nhưng API node crash trước khi gửi response, Platform có thể retry request. Broker phải nhận diện fingerprint và trả lại operation đã được chấp nhận thay vì tạo operation thứ hai.
+If the database transaction fails, the broker must not return 202. If the commit succeeds but the API node crashes before sending the response, the Platform may retry the request. The broker must recognize the fingerprint and return the already-accepted operation instead of creating a second one.
 
-### Vì sao cần transactional outbox?
+### Why is a transactional outbox needed?
 
-Giả sử broker thực hiện hai hành động độc lập:
+Suppose the broker performs two independent actions:
 
-- Commit operation vào database.
-- Publish message lên queue.
+- Commit the operation to the database.
+- Publish a message to the queue.
 
-Nếu database commit thành công nhưng process crash trước khi publish, operation tồn tại nhưng worker không bao giờ nhận được job. Nếu publish trước rồi transaction database rollback, worker có thể nhận message trỏ tới operation không tồn tại.
+If the database commit succeeds but the process crashes before publishing, the operation exists yet no worker ever receives the job. If publishing happens first and the database transaction rolls back, a worker may receive a message pointing to a nonexistent operation.
 
-Transactional outbox ghi operation và outbox event trong cùng transaction. Publisher đọc các event chưa gửi, publish lên queue rồi đánh dấu đã gửi. Nếu publisher crash sau publish nhưng trước khi đánh dấu, event có thể được publish lần nữa; worker phải xử lý idempotent.
+A transactional outbox writes both the operation and the outbox event in the same transaction. The publisher reads unsent events, publishes them to the queue, and then marks them sent. If the publisher crashes after publishing but before marking, the event may be published again; workers must handle this idempotently.
 
-## 4. Mô hình dữ liệu cho recovery
+## 4. Data model for recovery
 
-Một mô hình tối thiểu có thể gồm operation, service instance và outbox:
+A minimal model can include operations, service instances, and an outbox:
 
 ~~~sql
 CREATE TABLE service_operation (
@@ -154,37 +154,37 @@ CREATE TABLE operation_outbox (
 );
 ~~~
 
-Đây là schema minh họa, cần điều chỉnh kiểu dữ liệu, index, foreign key và chiến lược mã hóa theo database thực tế. Nếu payload có dữ liệu nhạy cảm, chỉ lưu tham chiếu hoặc mã hóa bằng cơ chế quản lý khóa phù hợp.
+This is an illustrative schema; adjust column types, indexes, foreign keys, and encryption strategies for your actual database. If payloads contain sensitive data, store only references or encrypt with proper key management.
 
-Các index quan trọng:
+Important indexes:
 
-- operation_id để tra cứu từ last_operation.
-- platform_id + instance_id để kiểm tra phạm vi và thao tác đang chạy.
-- state + next_attempt_at để tìm operation cần recovery.
-- lease_until để tìm worker lease đã hết hạn.
-- published_at + created_at để publisher tìm outbox event chưa gửi.
+- operation_id for lookups from last_operation.
+- platform_id + instance_id to check scope and active operations.
+- state + next_attempt_at to find operations needing recovery.
+- lease_until to find expired worker leases.
+- published_at + created_at for the publisher to find unsent outbox events.
 
-Service instance nên có current_operation_id và version/generation để ngăn hai thao tác xung đột cùng thay đổi một instance.
+The service instance should have current_operation_id and a version/generation column to prevent two conflicting operations from modifying the same instance simultaneously.
 
-## 5. State machine và ý nghĩa của trạng thái
+## 5. State machine and state meanings
 
-Trạng thái nội bộ nên chi tiết hơn trạng thái OSB API trả về. Ví dụ:
+Internal states should be more granular than the states returned by the OSB API. For example:
 
-| Trạng thái nội bộ | Ý nghĩa | OSB last_operation |
+| Internal state | Meaning | OSB last_operation |
 |---|---|---|
-| ACCEPTED | Đã commit operation, chờ worker | in progress |
-| QUEUED | Đã phát event hoặc chờ queue | in progress |
-| RUNNING | Worker đang thực thi | in progress |
-| WAITING_PROVIDER | Đang chờ provider operation | in progress |
-| RETRY_WAIT | Chờ thời điểm retry | in progress |
-| RECONCILING | Đối chiếu kết quả provider sau lỗi/timeout | in progress |
-| SUCCEEDED | Đã xác minh kết quả mong muốn | succeeded |
-| FAILED | Lỗi terminal, không thể tự tiếp tục | failed |
-| CANCELLED | Được hủy theo policy trước khi hoàn tất | Ánh xạ theo hợp đồng và loại operation |
+| ACCEPTED | Operation committed, waiting for worker | in progress |
+| QUEUED | Event emitted or waiting in queue | in progress |
+| RUNNING | Worker is executing | in progress |
+| WAITING_PROVIDER | Waiting on provider operation | in progress |
+| RETRY_WAIT | Waiting until retry time | in progress |
+| RECONCILING | Reconciling provider result after error/timeout | in progress |
+| SUCCEEDED | Desired outcome verified | succeeded |
+| FAILED | Terminal error, cannot automatically continue | failed |
+| CANCELLED | Cancelled per policy before completion | Mapped per contract and operation type |
 
-Không được chuyển operation thành SUCCEEDED chỉ vì worker đã gửi lệnh tới provider. Phải xác minh tài nguyên đạt target state và ghi nhận trạng thái instance tương ứng.
+Never mark an operation SUCCEEDED just because a worker sent a command to the provider. You must verify the resource reached its target state and record the corresponding instance state.
 
-Ví dụ state machine:
+Example state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -205,20 +205,20 @@ stateDiagram-v2
     FAILED --> [*]
 ~~~
 
-Chuyển trạng thái phải được kiểm soát bằng transaction và điều kiện trên state/version hiện tại. Ví dụ, chỉ operation RUNNING có đúng fencing token mới được ghi SUCCEEDED. Một worker cũ không được chuyển operation đã được worker mới tiếp quản thành FAILED hoặc SUCCEEDED.
+State transitions must be guarded by transactions and conditions on current state/version. For instance, only a RUNNING operation with the matching fencing token may write SUCCEEDED. A stale worker must never transition an operation already taken over by a new worker to FAILED or SUCCEEDED.
 
-## 6. Khôi phục khi ứng dụng khởi động lại
+## 6. Recovery when the application restarts
 
-Sau khi Spring Boot process khởi động, broker không nên giả định mọi operation chưa terminal đều cần chạy lại từ đầu. Recovery cần phân loại:
+After the Spring Boot process starts, the broker should not assume every non-terminal operation must restart from scratch. Recovery must classify them:
 
-- Operation đã ACCEPTED/QUEUED nhưng chưa có worker.
-- Operation RUNNING nhưng lease đã hết hạn.
-- Operation WAITING_PROVIDER và provider có operation ID riêng.
-- Operation RETRY_WAIT đã tới next_attempt_at.
-- Operation RECONCILING cần đọc lại provider state.
-- Operation terminal đã hoàn tất và chỉ cần giữ để Platform polling.
+- Operations that are ACCEPTED/QUEUED with no worker yet.
+- Operations that are RUNNING with an expired lease.
+- Operations that are WAITING_PROVIDER with a provider-specific operation ID.
+- Operations in RETRY_WAIT whose next_attempt_at has arrived.
+- Operations in RECONCILING that need to re-read provider state.
+- Terminal operations that are finished and only retained for Platform polling.
 
-Một startup recovery flow:
+A startup recovery flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -244,36 +244,36 @@ sequenceDiagram
     APP-->>P: OSB last_operation response
 ~~~
 
-### Thứ tự khởi động
+### Startup sequence
 
-1. Khởi tạo cấu hình và kết nối database.
-2. Áp dụng database migration trước khi worker đọc schema mới.
-3. Khởi tạo repository và provider adapter.
-4. Bật API readiness theo chính sách của deployment.
-5. Bật outbox publisher và worker recovery.
-6. Quét operation cần tiếp tục theo batch có giới hạn.
-7. Tiếp tục polling provider và cập nhật trạng thái.
+1. Initialize configuration and database connections.
+2. Apply database migrations before workers read the new schema.
+3. Initialize repositories and provider adapters.
+4. Enable API readiness according to deployment policy.
+5. Start the outbox publisher and worker recovery.
+6. Scan operations needing continuation in bounded batches.
+7. Resume polling providers and updating status.
 
-API có thể sẵn sàng trước khi mọi operation được recovery nếu last_operation vẫn đọc được trạng thái bền vững. Tuy nhiên, readiness policy phải bảo đảm database và các thành phần cần cho response hoạt động. Nếu database chưa sẵn sàng, không trả trạng thái giả cho Platform.
+The API can become ready before every operation is recovered as long as last_operation can still read durable state. However, readiness policy must ensure the database and components needed to respond are operational. If the database is not ready yet, never return fabricated states to the Platform.
 
-Không chạy toàn bộ operation recovery đồng bộ trong constructor hoặc chặn ApplicationReady event cho đến khi mọi provider job hoàn tất. Một số thao tác có thể kéo dài nhiều giờ; recovery nên được phân trang, giới hạn concurrency và chạy qua worker.
+Never run all operation recovery synchronously in a constructor or block the ApplicationReady event until all provider jobs finish. Some operations can take hours; recovery must be paginated, concurrency-bounded, and executed via workers.
 
-## 7. Lease, heartbeat và fencing token
+## 7. Leases, heartbeats, and fencing tokens
 
-Khi nhiều worker replica cùng chạy, broker cần cơ chế xác định worker đang giữ quyền thực thi operation. Một lease có thời hạn giúp worker khác tiếp quản nếu process cũ bị crash.
+When multiple worker replicas run concurrently, the broker needs a mechanism to identify which worker holds execution rights for an operation. A time-bounded lease allows another worker to take over if the old process crashes.
 
-Ví dụ:
+Example:
 
-1. Worker A lấy operation và ghi lease_owner=A, lease_until=now+30s.
-2. Worker A gia hạn lease định kỳ khi vẫn xử lý.
-3. Process A bị crash, không còn heartbeat.
-4. Lease hết hạn.
-5. Worker B lấy operation và tăng fencing_token.
-6. Worker B reconcile provider state rồi tiếp tục.
+1. Worker A picks up the operation and writes lease_owner=A, lease_until=now+30s.
+2. Worker A renews the lease periodically while still processing.
+3. Process A crashes and stops sending heartbeats.
+4. The lease expires.
+5. Worker B picks up the operation and increments fencing_token.
+6. Worker B reconciles provider state and continues.
 
-Lease đơn thuần không đủ ngăn worker A cũ tiếp tục chạy nếu nó bị pause lâu rồi sống lại. Vì vậy, mỗi lần tiếp quản cần tăng fencing token. Mọi update database phải kèm token hiện tại; provider adapter cũng nên dùng generation/idempotency key nếu provider hỗ trợ.
+A lease alone is insufficient to stop stale Worker A from resuming if it paused for a long time and woke back up. Therefore, each takeover must increment a fencing token. Every database update must check the current token; the provider adapter should also use generation/idempotency keys when supported by the provider.
 
-Ví dụ SQL reserve operation:
+Example SQL to reserve an operation:
 
 ~~~sql
 UPDATE service_operation
@@ -287,17 +287,17 @@ WHERE operation_id = :operation_id
   AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP);
 ~~~
 
-Worker phải kiểm tra số hàng được cập nhật. Nếu bằng 0, worker không sở hữu operation và không được thực hiện side effect. Khi ghi checkpoint hoặc kết quả, dùng operation ID cùng fencing token trong điều kiện update.
+The worker must check the updated row count. If it is 0, the worker does not own the operation and must not perform side effects. When writing checkpoints or results, include both operation ID and fencing token in the update predicate.
 
-### Heartbeat và lease duration
+### Heartbeats and lease duration
 
-Lease phải dài hơn khoảng thời gian giữa hai lần heartbeat và đủ dư địa cho độ trễ mạng/database. Không chọn lease quá ngắn khiến worker khỏe mạnh liên tục mất quyền; cũng không chọn quá dài khiến recovery chậm sau crash.
+The lease must be longer than the heartbeat interval with sufficient margin for network/database latency. Do not pick a lease so short that healthy workers keep losing ownership, nor so long that crash recovery becomes sluggish.
 
-Nếu worker thực hiện một provider call kéo dài, cần gia hạn lease trong lúc chờ hoặc lưu provider operation ID rồi nhường worker để polling sau. Không giữ transaction database mở trong suốt một provider call dài.
+If a worker performs a long provider call, renew the lease while waiting or save the provider operation ID and yield the worker for later polling. Never hold a database transaction open across a long provider call.
 
-## 8. Checkpoint và tiếp tục đúng phase
+## 8. Checkpoints and resuming at the right phase
 
-Một operation thường gồm nhiều bước. Checkpoint ghi nhận bước cuối cùng đã hoàn tất và dữ liệu cần để tiếp tục. Ví dụ provision database:
+An operation typically consists of multiple steps. A checkpoint records the last completed step and the data needed to continue. Database provisioning example:
 
 ~~~text
 operation: provision-7f31a9
@@ -309,86 +309,86 @@ checkpoint:
   last_provider_state: CREATING
 ~~~
 
-Sau restart, worker không cần tạo lại network hoặc database nếu provider đã tạo chúng. Nó tải checkpoint, kiểm tra resource ID và đọc trạng thái hiện tại của provider. Nếu database đã READY, worker chuyển sang bước tiếp theo; nếu vẫn CREATING, tiếp tục polling; nếu provider báo FAILED, thực hiện retry hoặc compensation theo policy.
+After a restart, the worker does not need to recreate the network or database if the provider already created them. It loads the checkpoint, checks the resource ID, and reads the current provider state. If the database is already READY, the worker moves to the next step; if still CREATING, it keeps polling; if the provider reports FAILED, it runs retries or compensation per policy.
 
-### Checkpoint phải được ghi sau bước có thể xác minh
+### Checkpoints must be saved after verifiable steps
 
-Không ghi checkpoint trước khi side effect hoàn tất. Ví dụ, không đánh dấu DATABASE_CREATED ngay sau khi gửi create request nếu provider mới chỉ trả 202. Hãy lưu provider operation ID và phase WAIT_DATABASE_READY. Khi provider xác nhận resource sẵn sàng, cập nhật phase DATABASE_READY.
+Do not record a checkpoint before the side effect completes. For example, do not mark DATABASE_CREATED right after sending a create request if the provider only returned 202. Save the provider operation ID and phase WAIT_DATABASE_READY. Once the provider confirms the resource is ready, update the phase to DATABASE_READY.
 
-Checkpoint nên có version/schema version để code mới có thể đọc dữ liệu operation được tạo bởi phiên bản ứng dụng cũ. Khi deploy rolling update, worker mới có thể tiếp quản operation mà worker phiên bản trước đã tạo. Nếu thay đổi cấu trúc checkpoint, cần migration hoặc reader tương thích ngược.
+Checkpoints should include a version/schema version so new code can read operation data created by an older application version. During rolling updates, a new worker may take over operations started by a previous version's worker. If checkpoint structure changes, provide a migration or backward-compatible reader.
 
-## 9. Đối chiếu trạng thái với provider
+## 9. Reconciling state with the provider
 
-Crash có thể xảy ra ở khoảng giữa provider side effect và database commit:
+A crash can occur right between a provider side effect and the database commit:
 
-1. Worker gửi yêu cầu tạo resource.
-2. Provider tạo resource thành công.
-3. Response bị mất hoặc worker crash.
-4. Database broker chưa lưu provider resource ID.
+1. Worker sends a resource creation request.
+2. Provider creates the resource successfully.
+3. The response is lost or the worker crashes.
+4. The broker database has not yet saved the provider resource ID.
 
-Nếu worker mới gọi create lần nữa mà không reconcile, broker có thể tạo hai database hoặc hai cluster cho cùng instance.
+If a new worker calls create again without reconciling, the broker might create two databases or two clusters for the same instance.
 
-### Quy trình reconcile
+### Reconciliation procedure
 
-Worker nên dùng một hoặc nhiều cách:
+Workers should use one or more of:
 
-- Provider idempotency token gắn với operation ID.
-- Resource tag chứa broker instance ID và operation ID.
-- Provider operation ID đã lưu trước khi bắt đầu polling.
-- Tìm kiếm resource theo deterministic name và owner metadata.
-- Đọc trạng thái tài nguyên hiện tại từ provider API.
+- A provider idempotency token tied to the operation ID.
+- Resource tags containing the broker instance ID and operation ID.
+- A provider operation ID saved before polling began.
+- Looking up resources by deterministic name and owner metadata.
+- Reading current resource state from the provider API.
 
-Kết quả reconcile:
+Reconciliation outcomes:
 
-| Trạng thái provider | Hành động broker |
+| Provider state | Broker action |
 |---|---|
-| Resource chưa được tạo | Gửi create request với cùng idempotency identity |
-| Resource đang tạo | Lưu provider operation reference và tiếp tục polling |
-| Resource đã đạt target | Ghi provider resource ID/checkpoint và chuyển phase |
-| Resource tạo dở hoặc cấu hình sai | Tiếp tục sửa, cleanup hoặc compensation theo policy |
-| Resource không tồn tại sau một lần delete | Xem bước cleanup đã đạt mục tiêu sau khi xác minh scope |
-| Không thể xác định | Giữ RECONCILING, retry đọc trạng thái hoặc cảnh báo operator |
+| Resource not yet created | Send create request with the same idempotency identity |
+| Resource is creating | Save provider operation reference and continue polling |
+| Resource reached target state | Record provider resource ID/checkpoint and advance phase |
+| Partially created or misconfigured resource | Continue fixing, clean up, or compensate per policy |
+| Resource missing after a delete attempt | Treat cleanup step as achieved after verifying scope |
+| Cannot be determined | Stay in RECONCILING, retry reading state, or alert operators |
 
-Không suy luận provider operation thất bại chỉ vì broker không nhận được response. Timeout là kết quả không xác định; reconcile phải xảy ra trước khi retry một lệnh có thể tạo side effect.
+Never infer that a provider operation failed merely because the broker received no response. A timeout is an indeterminate outcome; reconciliation must run before retrying a command that could produce side effects.
 
-### Provider operation riêng
+### Separate provider operations
 
-Một số provider có asynchronous operation ID riêng. Broker nên lưu cả operation ID của OSB và provider operation ID:
+Some providers have their own asynchronous operation ID. The broker should store both the OSB operation ID and the provider operation ID:
 
-- OSB operation ID được Platform sử dụng khi polling broker.
-- Provider operation ID được broker sử dụng khi polling cloud API hoặc Kubernetes controller.
+- The OSB operation ID is used by the Platform when polling the broker.
+- The provider operation ID is used by the broker when polling a cloud API or Kubernetes controller.
 
-Hai ID này có vòng đời và phạm vi khác nhau. Không trả provider operation ID trực tiếp cho Platform nếu hợp đồng OSB không yêu cầu. Broker đóng vai trò adapter, chuyển trạng thái provider thành trạng thái OSB.
+These two IDs have different lifecycles and scopes. Never expose the provider operation ID directly to the Platform unless the OSB contract requires it. The broker acts as an adapter translating provider state into OSB state.
 
-## 10. Retry, backoff và giới hạn lỗi
+## 10. Retries, backoff, and failure limits
 
-Worker recovery cần phân loại lỗi:
+Worker recovery must classify errors:
 
-| Loại lỗi | Cách xử lý |
+| Error category | Handling |
 |---|---|
-| Lỗi mạng tạm thời | Retry với exponential backoff và jitter |
-| Provider rate limit | Tôn trọng Retry-After hoặc quota policy |
-| Provider 5xx | Retry có giới hạn, sau đó reconcile |
-| Request provider sai cấu hình | Đánh dấu FAILED nếu không thể tự sửa |
-| Thiếu quyền hoặc credential hết hạn | Dừng retry nhanh, báo operator |
-| Operation provider đã hoàn tất | Ghi nhận kết quả, không gọi lại side effect |
-| Kết quả không xác định | Chuyển RECONCILING trước khi quyết định retry |
+| Transient network error | Retry with exponential backoff and jitter |
+| Provider rate limit | Respect Retry-After or quota policy |
+| Provider 5xx | Bounded retry, then reconcile |
+| Misconfigured provider request | Mark FAILED if not self-correctable |
+| Missing permissions or expired credentials | Fail fast on retries, alert operators |
+| Provider operation already completed | Record outcome, do not re-invoke side effects |
+| Indeterminate outcome | Transition to RECONCILING before deciding to retry |
 
-Retry count, next_attempt_at và error category phải được lưu bền vững. Nếu broker restart, thời điểm retry không được reset về hiện tại khiến tất cả job cùng chạy dồn dập.
+Retry count, next_attempt_at, and error category must be persisted durably. If the broker restarts, retry timestamps must not reset to now and cause a thundering herd of jobs running all at once.
 
-Exponential backoff có thể tính theo công thức:
+Exponential backoff can be calculated by the formula:
 
 \[
 delay_n = \min(delay_{max}, delay_{base} \times 2^n) + jitter
 \]
 
-Jitter giúp nhiều worker không retry cùng thời điểm sau một sự cố provider diện rộng. Cần giới hạn tổng thời gian retry và có dead-letter/manual intervention cho operation không thể tự phục hồi.
+Jitter prevents multiple workers from retrying simultaneously after a widespread provider outage. Cap total retry duration and provide dead-letter/manual intervention for operations that cannot self-recover.
 
-## 11. Spring Boot và Spring Cloud Open Service Broker
+## 11. Spring Boot and Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction để triển khai service instance lifecycle và ánh xạ request/response OSB API. Ứng dụng nên tách API handler khỏi operation coordinator và worker.
+Spring Cloud Open Service Broker provides abstractions for implementing the service instance lifecycle and mapping OSB API requests/responses. The application should separate API handlers from operation coordinators and workers.
 
-Một cấu trúc package tham khảo:
+A reference package structure:
 
 ~~~text
 broker/
@@ -418,9 +418,9 @@ broker/
     KubernetesProviderAdapter
 ~~~
 
-Tên class là ví dụ tổ chức ứng dụng, không phải class bắt buộc do framework cung cấp. Interface và method signature cụ thể cần đối chiếu với phiên bản Spring Cloud Open Service Broker đang cài đặt.
+Class names are illustrative application organization examples, not mandatory framework-provided classes. Exact interfaces and method signatures must be checked against your installed version of Spring Cloud Open Service Broker.
 
-### Application service tạo operation
+### Application service creating an operation
 
 ~~~java
 public AcceptedOperation accept(
@@ -454,9 +454,9 @@ public AcceptedOperation accept(
 }
 ~~~
 
-Đoạn mã minh họa nguyên tắc transaction, không phải API có sẵn của Spring Cloud Open Service Broker. Không gọi provider bên trong transaction này. Transaction chỉ ghi trạng thái broker và ý định công việc.
+This snippet illustrates the transaction principle, not a built-in Spring Cloud Open Service Broker API. Do not call the provider inside this transaction. The transaction only persists broker state and work intent.
 
-### Worker xử lý operation
+### Worker processing the operation
 
 ~~~java
 public void handle(OperationRequested event) {
@@ -499,11 +499,11 @@ public void handle(OperationRequested event) {
 }
 ~~~
 
-Worker phải kiểm tra fencing token trong mọi lần ghi trạng thái. Provider adapter reconcile trước khi thực hiện bước tiếp theo. Nếu process crash, lease hết hạn và event được gửi lại, worker mới tải checkpoint để tiếp tục.
+The worker must check the fencing token on every state write. The provider adapter reconciles before executing the next step. If the process crashes, the lease expires and the event is redelivered, allowing a new worker to load the checkpoint and continue.
 
 ### Last operation service
 
-Last operation handler chỉ đọc dữ liệu đã lưu:
+The last operation handler only reads persisted data:
 
 ~~~java
 LastOperationResponse getLastOperation(
@@ -523,37 +523,37 @@ LastOperationResponse getLastOperation(
 }
 ~~~
 
-Đây là pseudocode để diễn giải mapping. Thực tế cần dùng response model của framework và đúng semantics endpoint theo operation type. Last operation không nên gọi provider trực tiếp hoặc tự khởi động công việc; việc polling phải nhẹ, ổn định và chỉ đọc trạng thái đã được worker cập nhật.
+This is pseudocode explaining the mapping. In practice, use the framework's response model and exact endpoint semantics per operation type. Last operation must not call the provider directly or initiate work; polling must stay lightweight, consistent, and read only state updated by workers.
 
-## 12. Spring lifecycle, shutdown và rolling deployment
+## 12. Spring lifecycle, shutdown, and rolling deployments
 
-Restart có thể là chủ động hoặc đột ngột. Với shutdown chủ động, ứng dụng nên ngừng nhận job mới, cho worker hiện tại một khoảng thời gian hoàn tất phase an toàn và giải phóng lease. Nếu không thể hoàn tất trong grace period, worker dừng tại checkpoint đã lưu và để operation được recovery.
+Restarts can be graceful or abrupt. For a graceful shutdown, the application should stop accepting new jobs, give active workers a window to complete a safe phase, and release leases. If unable to finish within the grace period, workers stop at a saved checkpoint and let the operation be recovered.
 
-Không đánh dấu FAILED chỉ vì JVM nhận SIGTERM hoặc container bị thay thế. Việc process dừng không chứng minh nghiệp vụ provider thất bại.
+Never mark FAILED simply because the JVM received SIGTERM or a container was replaced. Process termination does not prove the provider business operation failed.
 
-Một quy trình shutdown:
+A shutdown procedure:
 
-1. Chuyển worker sang trạng thái không nhận message mới.
-2. Ngừng claim operation mới.
-3. Hoàn tất hoặc checkpoint phase đang chạy.
-4. Lưu provider operation reference nếu đã nhận được.
-5. Giải phóng lease có kiểm soát hoặc để lease hết hạn.
-6. Đóng consumer, connection và application context.
+1. Transition workers to stop accepting new messages.
+2. Stop claiming new operations.
+3. Finish or checkpoint the currently running phase.
+4. Save the provider operation reference if already received.
+5. Release leases cleanly or let them expire.
+6. Close consumers, connections, and the application context.
 
-Với rolling deployment, phiên bản mới và cũ có thể cùng chạy trong một khoảng thời gian. Do đó:
+During rolling deployments, old and new versions may run concurrently for a period. Therefore:
 
-- Schema database cần tương thích trong giai đoạn chuyển đổi.
-- Checkpoint cũ phải đọc được bởi worker mới.
-- Event schema cần versioning.
-- Không thay đổi ý nghĩa state đang được worker khác sử dụng.
-- Chỉ một worker được sở hữu operation tại một thời điểm qua lease/fencing.
-- Không xóa operation đang được Platform polling trong quá trình deploy.
+- Database schemas must stay compatible during the transition window.
+- Old checkpoints must be readable by new workers.
+- Event schemas need versioning.
+- Never change the semantics of states actively used by other workers.
+- Only one worker may own an operation at a time via lease/fencing.
+- Never delete operations actively being polled by the Platform during deployment.
 
 ### Spring Boot startup hooks
 
-Có thể dùng ApplicationReadyEvent, ApplicationRunner hoặc scheduler để bật recovery sau khi dependency cần thiết đã sẵn sàng. Chọn hook phù hợp với kiến trúc ứng dụng; tránh đặt toàn bộ logic phục hồi trong constructor hoặc static initializer.
+You can use ApplicationReadyEvent, ApplicationRunner, or a scheduler to trigger recovery after required dependencies are ready. Pick the hook matching your application architecture; avoid putting all recovery logic inside constructors or static initializers.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 @Component
@@ -572,148 +572,148 @@ class OperationRecoveryListener {
 }
 ~~~
 
-scheduleRecoveryScan nên lên lịch công việc có giới hạn, không thực hiện một vòng quét không giới hạn ngay trên thread phát event. Với nhiều replica, mọi replica có thể cùng khởi chạy scan nếu repository claim operation bằng lease và fencing token an toàn.
+scheduleRecoveryScan should schedule bounded work rather than running an unbounded scan directly on the event-publishing thread. With multiple replicas, all replicas can safely trigger scans if the repository claims operations with leases and fencing tokens.
 
-## 13. Cloud Foundry và Kubernetes
+## 13. Cloud Foundry and Kubernetes
 
 ### Cloud Foundry
 
-Khi broker chạy trên Cloud Foundry, ứng dụng có thể được restage hoặc restart trong quá trình vận hành. Process mới phải đọc operation từ database dùng chung và tiếp tục xử lý. Không lưu operation trong local filesystem của container vì filesystem có thể bị thay thế.
+When running the broker on Cloud Foundry, the application may be restaged or restarted during operations. The new process must read operations from a shared database and resume processing. Never store operations on the container's local filesystem because the filesystem can be replaced.
 
-Nếu broker dùng managed database hoặc queue service, cần bảo đảm binding credentials của chính broker vẫn còn hiệu lực trong lúc restart. Khi provider API có asynchronous task, lưu provider task ID để process mới có thể polling tiếp.
+If the broker uses a managed database or queue service, ensure the broker's own binding credentials remain valid across restarts. When a provider API has asynchronous tasks, persist the provider task ID so the new process can continue polling.
 
 ### Kubernetes
 
-Khi broker chạy trong Kubernetes, Deployment có thể tạo pod mới trong rolling update hoặc pod bị restart do node failure. Worker nên xử lý termination signal, dừng claim job mới và checkpoint trước khi kết thúc. Lease/fencing giúp pod mới tiếp quản operation khi pod cũ biến mất.
+When running the broker in Kubernetes, a Deployment may spin up new pods during rolling updates or restart pods after node failures. Workers should handle termination signals, stop claiming new jobs, and checkpoint before exiting. Leases/fencing let new pods take over operations when old pods disappear.
 
-Không dựa vào Kubernetes Pod name như định danh operation bền vững. Pod name chỉ nhận diện process tạm thời; operation ID phải do broker sinh và lưu trong database.
+Never rely on a Kubernetes Pod name as a durable operation identifier. A Pod name only identifies an ephemeral process; operation IDs must be generated by the broker and stored in the database.
 
-Kubernetes Job hoặc controller có thể được dùng để thực thi từng loại công việc, nhưng trạng thái OSB operation vẫn phải được lưu ở broker. Không coi việc Kubernetes Job object chuyển Complete là thay thế hoàn toàn cho việc broker xác minh tài nguyên và cập nhật instance state.
+Kubernetes Jobs or controllers can be used to execute specific workloads, yet OSB operation status must still live in the broker. Do not treat a Kubernetes Job object reaching Complete as a complete substitute for the broker verifying the resource and updating instance state.
 
-## 14. Bảo mật dữ liệu operation
+## 14. Securing operation data
 
-Operation record và checkpoint có thể chứa provider resource ID, tenant ID, region, cấu hình hoặc tham chiếu secret. Đây là dữ liệu vận hành cần kiểm soát truy cập.
+Operation records and checkpoints may hold provider resource IDs, tenant IDs, regions, configurations, or secret references. This is operational data requiring access control.
 
-- Chỉ API node được phép đọc operation trong đúng Platform/instance scope.
-- Worker chỉ có quyền truy cập operation và secret cần cho loại công việc của nó.
-- Không đưa password/token vào checkpoint, outbox payload hoặc error description.
-- Dùng secret reference và lấy secret từ vault khi cần.
-- Mã hóa dữ liệu nhạy cảm trong database và queue.
-- Operation ID nên đủ khó đoán và luôn đi kèm authorization; không xem ID là credential.
-- Audit việc đọc secret, thay đổi operation state và thao tác recovery thủ công.
-- Giới hạn thông tin provider trong description mà Platform nhìn thấy.
+- Only API nodes may read operations within the matching Platform/instance scope.
+- Workers should only have access to operations and secrets needed for their job types.
+- Never put passwords/tokens into checkpoints, outbox payloads, or error descriptions.
+- Use secret references and retrieve secrets from a vault when needed.
+- Encrypt sensitive data in the database and queue.
+- Operation IDs should be hard to guess and always paired with authorization; never treat an ID as a credential.
+- Audit secret reads, operation state changes, and manual recovery actions.
+- Restrict provider details exposed in descriptions visible to the Platform.
 
-Khi cần operator retry hoặc resume operation thủ công, thao tác đó phải được xác thực, phân quyền và audit. Không cung cấp endpoint quản trị nội bộ có thể thay đổi operation state mà không kiểm tra tenant, instance và fencing token.
+When operators need to manually retry or resume an operation, that action must be authenticated, authorized, and audited. Do not expose internal admin endpoints that alter operation state without verifying tenant, instance, and fencing token.
 
-## 15. Quan sát operation sau restart
+## 15. Observing operations after restart
 
-Các metric cần phản ánh cả sức khỏe worker và tuổi của operation:
+Metrics should reflect both worker health and operation age:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| active_operations | Số operation chưa terminal |
-| oldest_pending_operation_age | Tuổi của operation chờ lâu nhất |
-| expired_leases | Số lease hết hạn cần recovery |
-| recovery_scan_count | Số operation được scan/claim sau startup |
-| operation_recovered_total | Số operation đã được tiếp quản thành công |
-| provider_reconcile_total | Số lần đối chiếu trạng thái provider |
-| operation_retry_total | Số lần retry |
-| operation_failed_total | Số operation terminal failed |
-| outbox_backlog | Số event chưa publish |
-| last_operation_latency | Thời gian phản hồi endpoint polling |
+| active_operations | Number of non-terminal operations |
+| oldest_pending_operation_age | Age of the oldest waiting operation |
+| expired_leases | Number of expired leases needing recovery |
+| recovery_scan_count | Number of operations scanned/claimed after startup |
+| operation_recovered_total | Number of operations successfully taken over |
+| provider_reconcile_total | Number of provider state reconciliations |
+| operation_retry_total | Number of retries |
+| operation_failed_total | Number of terminally failed operations |
+| outbox_backlog | Number of unpublished events |
+| last_operation_latency | Response latency of the polling endpoint |
 
-Log nên có operation ID, instance ID, operation type, phase, worker ID, fencing token, provider operation reference và trace/request ID. Không dùng operation ID hoặc tenant ID có cardinality rất cao làm metric label nếu hệ thống monitoring không phù hợp.
+Logs should include operation ID, instance ID, operation type, phase, worker ID, fencing token, provider operation reference, and trace/request ID. Do not use very high-cardinality operation IDs or tenant IDs as metric labels if your monitoring system is not suited for it.
 
-Các cảnh báo hữu ích:
+Useful alerts:
 
-- Operation ở RUNNING nhưng lease đã hết hạn quá lâu.
-- Operation ở RECONCILING vượt thời gian cho phép.
-- Outbox backlog tăng liên tục.
-- Worker không có heartbeat hoặc queue consumer lag tăng.
-- Operation ở in progress quá thời gian SLA.
-- Provider resource tồn tại nhưng không có operation/instance record tương ứng.
+- Operation is RUNNING yet its lease has been expired for too long.
+- Operation stays in RECONCILING beyond allowed duration.
+- Outbox backlog grows continuously.
+- Workers have no heartbeat or queue consumer lag grows.
+- Operations stay in progress past SLA thresholds.
+- Provider resource exists without a matching operation/instance record.
 
-## 16. Kiểm thử crash và recovery
+## 16. Testing crashes and recovery
 
-Kiểm thử restart cần mô phỏng crash tại các ranh giới side effect, không chỉ restart ứng dụng khi không có operation.
+Restart testing must simulate crashes across side-effect boundaries, not merely restarting the application while idle.
 
-| Điểm crash | Kết quả mong đợi sau restart |
+| Crash point | Expected outcome after restart |
 |---|---|
-| Sau khi ghi operation, trước publish outbox | Publisher phát lại event |
-| Sau khi publish, trước đánh dấu outbox | Event có thể lặp; worker không tạo side effect trùng |
-| Sau khi claim lease | Lease hết hạn, worker khác tiếp quản |
-| Trước provider call | Worker thực hiện phase chưa chạy |
-| Sau provider call, trước lưu provider ID | Worker reconcile resource theo operation tag/idempotency key |
-| Khi provider operation đang chạy | Worker mới polling provider operation ID đã lưu |
-| Sau khi ghi checkpoint | Worker tiếp tục từ phase kế tiếp |
-| Sau khi provider hoàn tất, trước mark succeeded | Worker reconcile và xác minh target state |
-| Sau mark succeeded, trước Platform polling | last_operation trả succeeded từ database |
-| Trong rolling deployment | Worker mới đọc được checkpoint và event của phiên bản cũ |
+| After saving operation, before publishing outbox | Publisher replays event |
+| After publishing, before marking outbox | Event may repeat; worker creates no duplicate side effects |
+| After claiming lease | Lease expires, another worker takes over |
+| Before provider call | Worker executes the unrun phase |
+| After provider call, before saving provider ID | Worker reconciles resource by operation tag/idempotency key |
+| While provider operation is running | New worker polls saved provider operation ID |
+| After saving checkpoint | Worker resumes from the next phase |
+| After provider completes, before marking succeeded | Worker reconciles and verifies target state |
+| After marking succeeded, before Platform polls | last_operation returns succeeded from database |
+| During rolling deployment | New worker reads checkpoints and events from old version |
 
-### Bộ kiểm thử tích hợp
+### Integration test suite
 
-1. Gửi provision request có accepts_incomplete=true và nhận 202.
-2. Xác nhận operation và outbox event đã commit.
-3. Cho worker chạy tới một checkpoint có thể quan sát.
-4. Dừng process hoặc mô phỏng worker mất lease.
-5. Khởi động worker mới.
-6. Xác nhận worker mới tiếp quản cùng operation ID.
-7. Xác nhận provider chỉ có một tài nguyên tương ứng với operation.
-8. Gọi last_operation từ API node khác.
-9. Xác nhận trạng thái in progress trong lúc xử lý và succeeded sau khi hoàn tất.
-10. Gửi lại request gốc và xác nhận broker trả kết quả idempotent, không tạo operation mới.
+1. Send a provision request with accepts_incomplete=true and receive 202.
+2. Verify the operation and outbox event committed.
+3. Let the worker run to an observable checkpoint.
+4. Stop the process or simulate the worker losing its lease.
+5. Start a new worker.
+6. Verify the new worker takes over the same operation ID.
+7. Verify the provider has only one resource corresponding to the operation.
+8. Call last_operation from a different API node.
+9. Verify status is in progress while running and succeeded after completion.
+10. Resend the original request and verify the broker returns an idempotent result without creating a new operation.
 
-Nên có fault injection cho timeout, duplicate queue delivery, database failover, provider 429/5xx, mất response sau side effect và shutdown trong lúc chờ provider. Kiểm tra invariant quan trọng: một OSB instance không có hai operation không tương thích cùng sở hữu quyền thay đổi trạng thái.
+Include fault injection for timeouts, duplicate queue deliveries, database failovers, provider 429/5xx, lost responses after side effects, and shutdowns while waiting on providers. Verify the key invariant: an OSB instance never has two incompatible operations simultaneously holding state-modification rights.
 
-## 17. Lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-### Lưu operation trong RAM
+### Storing operations in RAM
 
-Sau restart, broker không thể tìm thấy operation dù Platform vẫn polling. Hãy lưu operation và trạng thái instance trong database bền vững.
+After a restart, the broker cannot find the operation even though the Platform keeps polling. Persist operations and instance state in a durable database.
 
-### Chỉ dựa vào queue để biết công việc còn tồn tại
+### Relying solely on the queue to know work still exists
 
-Message có thể bị ack, redeliver hoặc hết retention. Database operation mới là nguồn trạng thái chuẩn; outbox giúp phát lại công việc chưa được publish.
+Messages can be ACKed, redelivered, or hit retention limits. The operation database is the authoritative source of state; the outbox ensures unpublished work is replayed.
 
-### Khởi động lại là chạy lại từ đầu
+### Restarting means running from scratch
 
-Lặp lại provider create/update có thể tạo tài nguyên trùng hoặc làm hỏng migration. Worker phải đọc checkpoint và reconcile provider trước khi lặp side effect.
+Repeating provider create/update can create duplicate resources or corrupt migrations. Workers must read checkpoints and reconcile the provider before repeating side effects.
 
-### Giữ transaction mở khi gọi provider
+### Holding transactions open while calling the provider
 
-Provider call có thể kéo dài, gây lock lâu và cạn connection pool. Dùng transaction ngắn để claim/ghi trạng thái; thực hiện I/O bên ngoài transaction; sau đó lưu kết quả với fencing token.
+Provider calls can take a long time, causing long locks and exhausting connection pools. Use short transactions to claim/save state; perform I/O outside transactions; then save results with fencing tokens.
 
-### Dùng lease nhưng không có fencing
+### Using leases without fencing
 
-Worker cũ có thể sống lại sau khi lease hết hạn và ghi đè trạng thái của worker mới. Dùng fencing token hoặc generation trong điều kiện cập nhật.
+An old worker can wake up after lease expiration and overwrite a new worker's state. Use fencing tokens or generations in update predicates.
 
-### Đánh dấu FAILED khi process dừng
+### Marking FAILED on process termination
 
-Restart không đồng nghĩa thao tác nghiệp vụ thất bại. Giữ operation ở trạng thái recoverable, để lease hết hạn và worker khác reconcile.
+A restart does not mean the business operation failed. Keep the operation in a recoverable state, let the lease expire, and let another worker reconcile.
 
-### Xóa operation ngay khi hoàn tất
+### Deleting operations immediately upon completion
 
-Platform có thể vẫn đang polling hoặc retry request cũ. Giữ kết quả terminal trong thời hạn retention đủ dài, sau đó cleanup theo policy.
+The Platform may still be polling or retrying an old request. Retain terminal results for a sufficient retention window, then clean up per policy.
 
-## 18. Checklist triển khai
+## 18. Implementation checklist
 
-- [ ] Operation được ghi bền vững trước khi broker trả 202.
-- [ ] Operation ID được lưu và tra cứu trong đúng Platform/instance scope.
-- [ ] Operation state, instance state và outbox event được commit nhất quán.
-- [ ] Queue chỉ phân phối công việc; database là nguồn trạng thái chuẩn.
-- [ ] Worker xử lý duplicate message idempotent.
-- [ ] Có lease, heartbeat và fencing token để tiếp quản an toàn.
-- [ ] Checkpoint được ghi sau khi phase có thể xác minh đã hoàn tất.
-- [ ] Provider operation ID/resource ID được lưu để polling và reconcile.
-- [ ] Recovery scan tìm ACCEPTED, lease hết hạn và retry đã đến hạn.
-- [ ] Recovery chạy theo batch/concurrency limit, không chặn startup vô hạn.
-- [ ] Last_operation chỉ đọc trạng thái bền vững và ánh xạ đúng OSB state.
-- [ ] Shutdown ngừng nhận job mới và checkpoint operation đang chạy.
-- [ ] Rolling deployment giữ tương thích schema, event và checkpoint.
-- [ ] Operation terminal được giữ đủ lâu cho Platform polling.
-- [ ] Có crash-injection test tại các ranh giới database/provider/queue.
-- [ ] Secret không xuất hiện trong operation payload, checkpoint, log hoặc metric.
+- [ ] Operation is durably persisted before the broker returns 202.
+- [ ] Operation ID is saved and looked up within the right Platform/instance scope.
+- [ ] Operation state, instance state, and outbox event commit consistently.
+- [ ] Queue only distributes work; database is the authoritative state source.
+- [ ] Workers handle duplicate messages idempotently.
+- [ ] Leases, heartbeats, and fencing tokens enable safe takeover.
+- [ ] Checkpoints are written after verifiable phases complete.
+- [ ] Provider operation ID/resource ID are saved for polling and reconciliation.
+- [ ] Recovery scan finds ACCEPTED, expired leases, and due retries.
+- [ ] Recovery runs in bounded batches/concurrency without blocking startup indefinitely.
+- [ ] Last_operation only reads durable state and maps OSB states properly.
+- [ ] Shutdown stops claiming new jobs and checkpoints running operations.
+- [ ] Rolling deployments maintain compatibility across schemas, events, and checkpoints.
+- [ ] Terminal operations are retained long enough for Platform polling.
+- [ ] Crash-injection tests cover database/provider/queue boundaries.
+- [ ] Secrets never appear in operation payloads, checkpoints, logs, or metrics.
 
-## Kết luận
+## Conclusion
 
-Để Platform tiếp tục theo dõi một tác vụ sau khi broker restart, operation phải được lưu bền vững và có thể được worker khác tiếp quản. Transactional outbox bảo đảm công việc không bị mất giữa database và queue; lease cùng fencing token ngăn worker cũ ghi đè; checkpoint và provider reconciliation giúp tiếp tục từ trạng thái thực tế thay vì chạy lại mù quáng. API last_operation đọc cùng kho trạng thái nên vẫn trả lời nhất quán trong lúc worker được phục hồi. Khi kết hợp các cơ chế này với idempotency, retry có giới hạn và kiểm thử crash, service broker Spring Cloud có thể duy trì vòng đời provision, update và deprovision qua restart, rolling deployment và sự cố hạ tầng.
+For the Platform to continue tracking a task after a broker restart, operations must be durably persisted and transferable to another worker. A transactional outbox guarantees work is not lost between the database and queue; leases and fencing tokens prevent stale workers from overwriting newer state; checkpoints and provider reconciliation let execution resume from real state rather than blindly restarting. The last_operation API reads from the same state store and therefore continues responding consistently while workers recover. Combining these mechanisms with idempotency, bounded retries, and crash testing lets a Spring Cloud service broker preserve provision, update, and deprovision lifecycles across restarts, rolling deployments, and infrastructure failures.

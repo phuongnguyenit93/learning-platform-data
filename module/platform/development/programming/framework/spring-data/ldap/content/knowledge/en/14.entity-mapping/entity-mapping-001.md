@@ -1,14 +1,14 @@
-# ODM là gì và khác ORM ở những điểm nào?
+# What Is ODM and How Does It Differ from ORM?
 
-Trong **Spring Data LDAP**, lập trình viên thường làm việc với một đối tượng Java như `DirectoryPerson`, nhưng dữ liệu thực tế được lưu thành **entry trong cây thư mục LDAP**. Cơ chế nối hai thế giới đó gọi là **ODM (Object–Directory Mapping)**. ODM có nét giống ORM (Object–Relational Mapping) ở chỗ giảm công việc chuyển đổi dữ liệu thủ công; tuy nhiên, mô hình lưu trữ, định danh, truy vấn và cập nhật của LDAP khác đáng kể với cơ sở dữ liệu quan hệ.
+In **Spring Data LDAP**, developers typically work with a Java object like `DirectoryPerson`, while the actual data is stored as an **entry in an LDAP directory tree**. The mechanism connecting these two worlds is called **ODM (Object–Directory Mapping)**. ODM resembles ORM (Object–Relational Mapping) in that it reduces manual data conversion work; however, LDAP's storage model, identity, querying, and updating differ significantly from those of a relational database.
 
-Bài thuộc chương **Ánh xạ thực thể** này giúp bạn nhận biết ODM, phân biệt đúng với ORM/JPA và hiểu vì sao Spring Data LDAP cung cấp repository cùng cơ chế ánh xạ entry phân cấp sang đối tượng Java. Các khái niệm DN, `objectClass`, schema, CRUD và truy vấn an toàn là nền tảng để sử dụng repository hoặc `LdapTemplate` đúng cách.
+This lesson in the **Entity Mapping** chapter helps you recognize ODM, properly distinguish it from ORM/JPA, and understand why Spring Data LDAP provides repositories along with a mechanism for mapping hierarchical entries to Java objects. Concepts such as DN, `objectClass`, schema, CRUD, and safe querying are the foundation for using repositories or `LdapTemplate` properly.
 
-## 1. ODM giải quyết bài toán gì?
+## 1. What Problem Does ODM Solve?
 
-**LDAP (Lightweight Directory Access Protocol)** là giao thức truy cập dịch vụ thư mục. Dữ liệu được tổ chức thành một **Directory Information Tree (DIT)**, gồm những entry có vị trí phân cấp. Mỗi entry mang một **Distinguished Name (DN)** và tập thuộc tính do schema LDAP quy định. Một thuộc tính có thể có nhiều giá trị.
+**LDAP (Lightweight Directory Access Protocol)** is a protocol for accessing directory services. Data is organized into a **Directory Information Tree (DIT)**, consisting of entries with hierarchical positions. Each entry carries a **Distinguished Name (DN)** and a set of attributes defined by the LDAP schema. An attribute can have multiple values.
 
-Ví dụ, một entry người dùng trong thư mục có thể được biểu diễn bằng LDIF:
+For example, a user entry in the directory can be represented in LDIF:
 
 ```ldif
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -23,58 +23,58 @@ givenName: An
 mail: an.nguyen@example.org
 ```
 
-Đọc entry này cần phân biệt:
+When reading this entry, you need to distinguish:
 
-- **DN** `uid=u1001,ou=people,dc=example,dc=org` xác định vị trí và tên duy nhất của entry trong cây tại thời điểm truy cập. Các thành phần `uid=u1001`, `ou=people`, `dc=example`, `dc=org` là các **Relative Distinguished Name (RDN)** trên đường đi tới gốc. DN có thể thay đổi khi entry được đổi tên hoặc di chuyển.
-- **`objectClass`** chỉ ra những loại đối tượng entry tuân theo, từ đó quyết định thuộc tính bắt buộc (**MUST**) và được phép (**MAY**) theo schema. Ở ví dụ này, `person` yêu cầu các thuộc tính như `cn` và `sn`.
-- **Thuộc tính** như `cn`, `sn`, `mail` lưu giá trị của entry; không thể mặc nhiên coi mỗi thuộc tính là một cột SQL chỉ có một giá trị.
+- **DN** `uid=u1001,ou=people,dc=example,dc=org` identifies the unique position and name of the entry in the tree at the time of access. The components `uid=u1001`, `ou=people`, `dc=example`, `dc=org` are **Relative Distinguished Names (RDNs)** along the path to the root. A DN can change when an entry is renamed or moved.
+- **`objectClass`** indicates which object classes the entry conforms to, thereby determining required (**MUST**) and allowed (**MAY**) attributes according to the schema. In this example, `person` requires attributes such as `cn` and `sn`.
+- **Attributes** such as `cn`, `sn`, `mail` store the entry's values; you cannot simply assume every attribute is a single-valued SQL column.
 
-Trong Java, nếu không có ODM, bạn phải lấy `Attributes` từ kết quả tìm kiếm LDAP, đọc từng thuộc tính, xử lý giá trị thiếu/nhiều giá trị và chuyển thành đối tượng. ODM dùng metadata ánh xạ để tự thực hiện phần lớn công việc đó:
+In Java, without ODM, you have to retrieve `Attributes` from an LDAP search result, read each attribute, handle missing/multi-valued attributes, and convert them into objects. ODM uses mapping metadata to perform most of that work automatically:
 
 ```text
-Ứng dụng Java
+Java Application
   └── DirectoryPerson { dn, uid, commonName, surname, email }
                   ⇅ ODM: @Entry, @Id, @Attribute
-Dịch vụ thư mục LDAP
+LDAP Directory Service
   └── dc=example,dc=org
         └── ou=people
-              └── uid=u1001  (entry có objectClass, cn, sn, mail, ...)
+              └── uid=u1001  (entry has objectClass, cn, sn, mail, ...)
 ```
 
-**ODM không biến LDAP thành SQL.** Nó ánh xạ dữ liệu từ entry sang đối tượng Java và ngược lại, trong khi thao tác phía dưới vẫn tuân theo cấu trúc DN, schema, bộ lọc tìm kiếm và quyền truy cập của LDAP.
+**ODM does not turn LDAP into SQL.** It maps data from an entry to a Java object and vice versa, while underlying operations still obey LDAP's DN structure, schema, search filters, and access permissions.
 
-## 2. ORM là gì và vì sao dễ nhầm với ODM?
+## 2. What Is ORM and Why Is It Easily Confused with ODM?
 
-**ORM (Object–Relational Mapping)** ánh xạ đối tượng Java với bảng, hàng và cột trong cơ sở dữ liệu quan hệ. Trong hệ sinh thái Spring, ví dụ quen thuộc là **JPA/Hibernate**: một đối tượng `Employee` thường đại diện cho một hàng của bảng `employee`, `@Id` ánh xạ khóa chính và các quan hệ có thể được biểu diễn qua `@ManyToOne`, `@OneToMany`, ...
+**ORM (Object–Relational Mapping)** maps Java objects to tables, rows, and columns in a relational database. In the Spring ecosystem, a familiar example is **JPA/Hibernate**: an `Employee` object typically represents a row in the `employee` table, `@Id` maps the primary key, and relationships can be expressed via `@ManyToOne`, `@OneToMany`, ...
 
-ODM và ORM cùng đưa ra cảm giác “làm việc với object thay vì cú pháp truy cập dữ liệu ở tầng thấp”. Nhưng entry LDAP là một phần của **cây tên phân cấp**, còn hàng SQL thuộc **bảng quan hệ**; sự khác biệt này quyết định thiết kế domain và cách viết nghiệp vụ.
+ODM and ORM both give the impression of "working with objects instead of low-level data access syntax". However, an LDAP entry is part of a **hierarchical naming tree**, whereas an SQL row belongs to a **relational table**; this difference determines domain design and how business logic is written.
 
-| Khía cạnh | ODM với Spring Data LDAP | ORM với JPA/Hibernate |
+| Aspect | ODM with Spring Data LDAP | ORM with JPA/Hibernate |
 |---|---|---|
-| Nguồn dữ liệu | LDAP directory, cây các entry | RDBMS, bảng/hàng/cột |
-| Đơn vị ánh xạ | Entry và thuộc tính LDAP | Entity và cột/bảng |
-| Định danh | DN (`javax.naming.Name` trong Spring LDAP ODM); gắn với tên và vị trí entry | Primary key; thường độc lập với vị trí lưu trữ vật lý |
-| Mô tả cấu trúc | `objectClass`, schema LDAP, thuộc tính MUST/MAY | DDL, kiểu cột, ràng buộc khóa, quan hệ |
-| Giá trị thuộc tính | Có thể đa trị; dữ liệu tuân theo syntax/matching rule của LDAP | Thường một giá trị/cột; quan hệ nhiều giá trị được mô hình bằng bảng phụ hoặc bảng liên kết |
-| Tìm kiếm | Search base, search scope, LDAP filter như `(sn=Nguyen)` | SQL/JPQL, điều kiện, join, group by, aggregate |
-| Liên kết dữ liệu | Thường qua DN hoặc thuộc tính tham chiếu, ví dụ `member`; không tự có JPA association | Foreign key, join, mapping quan hệ và cơ chế tải quan hệ |
-| Cập nhật | LDAP add/modify/delete; đổi RDN hoặc chuyển nhánh là thao tác rename/move | SQL INSERT/UPDATE/DELETE; thay khóa chính có ngữ nghĩa khác |
-| Giao dịch | Không mặc định có giao dịch ACID trải nhiều entry như RDBMS; tùy năng lực máy chủ/extension | Thường có transaction ACID do database cung cấp, tích hợp `@Transactional` |
-| Công cụ Spring | `@Entry`, `@Attribute`, `@Id`, `LdapRepository`, `LdapTemplate` | `@Entity`, `@Column`, `@Id`, `JpaRepository`, `EntityManager` |
+| Data source | LDAP directory, tree of entries | RDBMS, tables/rows/columns |
+| Mapping unit | LDAP entry and attributes | Entity and columns/table |
+| Identifier | DN (`javax.naming.Name` in Spring LDAP ODM); tied to entry name and position | Primary key; usually independent of physical storage location |
+| Structure description | `objectClass`, LDAP schema, MUST/MAY attributes | DDL, column types, key constraints, relationships |
+| Attribute values | Can be multi-valued; data follows LDAP syntax/matching rules | Usually single-valued per column; multi-valued relationships are modeled via auxiliary or join tables |
+| Querying | Search base, search scope, LDAP filter such as `(sn=Nguyen)` | SQL/JPQL, conditions, join, group by, aggregate |
+| Data associations | Usually via DN or reference attributes, e.g., `member`; no built-in JPA associations | Foreign keys, joins, relationship mappings, and relationship fetching mechanisms |
+| Updating | LDAP add/modify/delete; changing RDN or moving branches is a rename/move operation | SQL INSERT/UPDATE/DELETE; changing primary key has different semantics |
+| Transactions | No default ACID transactions spanning multiple entries like RDBMS; depends on server capabilities/extensions | Usually ACID transactions provided by the database, integrated with `@Transactional` |
+| Spring tools | `@Entry`, `@Attribute`, `@Id`, `LdapRepository`, `LdapTemplate` | `@Entity`, `@Column`, `@Id`, `JpaRepository`, `EntityManager` |
 
-**Ví dụ về định danh:** hai entry `uid=u1001,ou=people,dc=example,dc=org` và `uid=u1001,ou=contractors,dc=example,dc=org` có thể cùng `uid` nhưng **DN khác nhau**. Vì vậy, không được xem `uid` là khóa chính toàn cục nếu schema và chính sách thư mục không bảo đảm tính duy nhất đó. Mặt khác, nếu chuyển người dùng từ `ou=people` sang `ou=contractors`, DN thay đổi ngay cả khi người dùng đó vẫn là cùng một thực thể nghiệp vụ.
+**Example of identity:** two entries `uid=u1001,ou=people,dc=example,dc=org` and `uid=u1001,ou=contractors,dc=example,dc=org` can share the same `uid` but have **different DNs**. Therefore, `uid` must not be treated as a global primary key unless the schema and directory policy guarantee that uniqueness. On the other hand, if a user is moved from `ou=people` to `ou=contractors`, the DN changes even though the user remains the same business entity.
 
-## 3. ODM được thể hiện thế nào trong Spring Data LDAP?
+## 3. How Is ODM Represented in Spring Data LDAP?
 
-Spring Data LDAP dùng cơ chế **Object–Directory Mapping của Spring LDAP** và bổ sung abstraction repository. Những annotation thường gặp nằm trong `org.springframework.ldap.odm.annotations`:
+Spring Data LDAP uses **Spring LDAP's Object–Directory Mapping** mechanism and adds the repository abstraction. Common annotations reside in `org.springframework.ldap.odm.annotations`:
 
-- `@Entry`: khai báo lớp Java đại diện cho entry LDAP, kèm các `objectClasses` và `base` tương đối khi cần.
-- `@Id`: chỉ trường giữ DN, thường có kiểu `javax.naming.Name`. Đây **không phải** `@Id` của JPA (`jakarta.persistence.Id`).
-- `@Attribute(name = "...")`: gắn field Java với tên thuộc tính LDAP, chẳng hạn field `surname` với `sn`.
-- `@DnAttribute`: dùng khi một phần DN được ánh xạ từ thuộc tính, hữu ích lúc tạo DN từ các thành phần RDN. Cần hiểu rõ base và thứ tự RDN trước khi áp dụng.
-- `@Transient`: đánh dấu dữ liệu thuộc đối tượng Java nhưng không được ánh xạ thành thuộc tính LDAP.
+- `@Entry`: declares a Java class representing an LDAP entry, along with `objectClasses` and a relative `base` when needed.
+- `@Id`: designates the field holding the DN, typically of type `javax.naming.Name`. This is **not** JPA's `@Id` (`jakarta.persistence.Id`).
+- `@Attribute(name = "...")`: binds a Java field to an LDAP attribute name, such as field `surname` to `sn`.
+- `@DnAttribute`: used when part of the DN is mapped from an attribute, useful when constructing the DN from RDN components. You need to clearly understand the base and RDN order before applying it.
+- `@Transient`: marks data belonging to the Java object that is not mapped to an LDAP attribute.
 
-### Ví dụ: ánh xạ một LDAP entry sang Java
+### Example: mapping an LDAP entry to Java
 
 ```java
 import javax.naming.Name;
@@ -119,11 +119,11 @@ public class DirectoryPerson {
 }
 ```
 
-Ở đây, `@Entry` nói rằng đối tượng `DirectoryPerson` biểu diễn một LDAP entry với nhóm object class đã khai báo. Field `commonName` được lưu vào `cn`, còn `surname` vào `sn`. Trường `dn` là địa chỉ của entry trong cây. **Schema của máy chủ LDAP** vẫn quyết định entry có hợp lệ hay không: annotation không cho phép ghi một thuộc tính bị schema cấm, cũng không tự khắc phục thiếu thuộc tính MUST.
+Here, `@Entry` states that a `DirectoryPerson` object represents an LDAP entry with the declared group of object classes. The `commonName` field is stored in `cn`, and `surname` in `sn`. The `dn` field is the entry's address in the tree. **The LDAP server's schema** still determines whether the entry is valid: annotations do not allow writing an attribute forbidden by the schema, nor do they automatically resolve missing MUST attributes.
 
-Việc ánh xạ một field `String` giả định ứng dụng chỉ cần một giá trị của thuộc tính đó. Nếu directory cho phép nhiều giá trị (ví dụ một người có nhiều địa chỉ email), hãy thiết kế kiểu collection được ODM hỗ trợ, xác nhận schema/matching rule và kiểm tra cách mapper đọc/ghi các giá trị; không được âm thầm làm mất các giá trị còn lại.
+Mapping a `String` field assumes the application only needs a single value for that attribute. If the directory allows multiple values (for example, a person has multiple email addresses), design a collection type supported by ODM, verify the schema/matching rule, and check how the mapper reads/writes values; do not silently drop the remaining values.
 
-### Repository tương ứng
+### Corresponding Repository
 
 ```java
 import java.util.List;
@@ -136,22 +136,22 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Với cơ chế truy vấn suy ra từ tên phương thức của Spring Data LDAP, `findBySurname("Nguyen")` tìm theo thuộc tính Java `surname`, được mapper liên hệ với thuộc tính LDAP `sn`. Kết quả là danh sách các `DirectoryPerson`, không phải các hàng JPA. Repository phải được cấu hình để kết nối đúng LDAP server và quét thấy interface này.
+With Spring Data LDAP's derived query method mechanism, `findBySurname("Nguyen")` searches by the Java property `surname`, which the mapper associates with the LDAP attribute `sn`. The result is a list of `DirectoryPerson` instances, not JPA rows. The repository must be configured to connect to the right LDAP server and scan this interface.
 
-**Lưu ý:** Các snippet minh họa cách ánh xạ và API. Để chạy thật, ứng dụng còn cần dependency Spring Data LDAP/Spring LDAP, cấu hình kết nối, tài khoản bind có quyền phù hợp, dữ liệu directory và schema tương ứng.
+**Note:** These snippets illustrate the mapping approach and API. To actually run, the application also needs the Spring Data LDAP/Spring LDAP dependencies, connection configuration, a bind account with appropriate permissions, directory data, and the corresponding schema.
 
-## 4. DN và RDN: điểm khác biệt cốt lõi với khóa chính SQL
+## 4. DN and RDN: Key Differences from SQL Primary Keys
 
-Trong cơ sở dữ liệu quan hệ, ID như `employee_id = 1001` thường chỉ là một giá trị khóa; thay đổi phòng ban không nhất thiết làm đổi ID. Trong LDAP, DN thể hiện đường dẫn đến entry:
+In a relational database, an ID like `employee_id = 1001` is usually just a key value; changing departments does not necessarily change the ID. In LDAP, the DN represents the path to the entry:
 
 ```text
 uid=u1001,ou=people,dc=example,dc=org
-└── RDN       └── nhánh cha └── các thành phần domain
+└── RDN       └── parent branch └── domain components
 ```
 
-Trong cấu hình thường gặp, `spring.ldap.base` là `dc=example,dc=org`; khi đó thao tác dựa trên `LdapContextSource` thường dùng DN **tương đối với base này**, chẳng hạn `uid=u1001,ou=people`. Đừng tự thêm `dc=example,dc=org` vào mọi DN mà không kiểm tra base của context; điều đó dễ làm lặp hậu tố hoặc định vị sai entry.
+In a common configuration, `spring.ldap.base` is `dc=example,dc=org`; in that case, operations based on `LdapContextSource` typically use DNs **relative to this base**, such as `uid=u1001,ou=people`. Do not manually append `dc=example,dc=org` to every DN without checking the context's base; doing so easily causes duplicated suffixes or mislocated entries.
 
-Ví dụ tạo DN tương đối để tìm đúng entry:
+Example of building a relative DN to find the right entry:
 
 ```java
 import javax.naming.Name;
@@ -164,15 +164,15 @@ Name relativeDn = LdapNameBuilder.newInstance("ou=people")
 var found = directoryPersonRepository.findById(relativeDn);
 ```
 
-Đoạn trên giả định `directoryPersonRepository` đã được inject, directory có `ou=people` và tài khoản bind có quyền đọc entry. `LdapNameBuilder` giúp tạo DN theo từng RDN, an toàn và dễ đọc hơn việc tự ghép DN từ dữ liệu người dùng. Khi **tạo mới** entry, cần xác định cách ODM tạo DN (ví dụ từ `@DnAttribute` cùng `@Entry`) và cách repository nhận diện entity mới; đừng giả định cứ gán sẵn `@Id` rồi gọi `save()` là chắc chắn thực hiện LDAP add. Cần kiểm thử riêng thao tác create trên directory thật hoặc directory dùng cho test.
+The snippet above assumes `directoryPersonRepository` is injected, the directory contains `ou=people`, and the bind account has permission to read the entry. `LdapNameBuilder` helps construct DNs component by component (RDN by RDN), which is safer and more readable than concatenating DNs from user input. When **creating** a new entry, you need to determine how ODM builds the DN (for example, from `@DnAttribute` alongside `@Entry`) and how the repository recognizes a new entity; do not assume that simply setting `@Id` and calling `save()` will definitely perform an LDAP add. Create operations should be tested separately against a real or test directory.
 
-**Đổi DN không đơn thuần là sửa ID:** đổi `uid` trong RDN, đổi tên entry hoặc chuyển entry sang OU khác có thể cần thao tác rename/move (`LdapTemplate.rename(...)` hoặc chức năng tương ứng) và xem xét các tham chiếu DN ở entry khác. Không nên giả định `save()` sẽ tự di chuyển entry như cập nhật một field trong bảng.
+**Changing a DN is not simply editing an ID:** changing `uid` in the RDN, renaming an entry, or moving an entry to another OU may require a rename/move operation (`LdapTemplate.rename(...)` or an equivalent facility) and reviewing DN references in other entries. You should not assume `save()` will automatically move an entry like updating a field in a table.
 
-## 5. Truy vấn và CRUD: cùng làm việc với object nhưng API có giới hạn khác
+## 5. Querying and CRUD: Working with Objects, but with Different API Constraints
 
-`LdapRepository` cung cấp thao tác repository quen thuộc và hỗ trợ query method cho các trường hợp đơn giản. Với truy vấn directory đặc thù hơn, `LdapTemplate` cho phép kiểm soát **base**, **scope**, **filter** và thuộc tính cần đọc. Đằng sau cả hai là các thao tác LDAP (search/add/modify/delete), không phải câu SQL.
+`LdapRepository` provides familiar repository operations and supports query methods for simple cases. For more specific directory queries, `LdapTemplate` gives control over **base**, **scope**, **filter**, and attributes to retrieve. Behind both are LDAP operations (search/add/modify/delete), not SQL statements.
 
-Ví dụ tìm người theo `uid` bằng `LdapTemplate` và bộ xây dựng truy vấn:
+Example of finding a person by `uid` using `LdapTemplate` and the query builder:
 
 ```java
 import java.util.List;
@@ -197,57 +197,57 @@ public class DirectoryLookup {
 }
 ```
 
-`userInput` đi vào API xây dựng filter để được escape đúng quy tắc LDAP. **Không** nối chuỗi kiểu `"(uid=" + userInput + ")"`, vì các ký tự đặc biệt như `*`, `(`, `)`, `\\` có thể thay đổi ý nghĩa của filter và gây LDAP injection. Việc escape filter cũng khác với escape RDN/DN; hãy dùng API dành riêng cho từng trường hợp.
+`userInput` is passed into the filter-building API so it is properly escaped according to LDAP rules. **Do not** concatenate strings like `"(uid=" + userInput + ")"`, because special characters such as `*`, `(`, `)`, `\\` can alter the meaning of the filter and cause LDAP injection. Filter escaping also differs from RDN/DN escaping; use the dedicated API for each case.
 
-Đối chiếu vòng đời dữ liệu:
+Data lifecycle comparison:
 
-| Ý định | Spring Data LDAP | ORM/JPA |
+| Intent | Spring Data LDAP | ORM/JPA |
 |---|---|---|
-| Đọc | `findById(...)`, query method hoặc LDAP search | `findById(...)`, JPQL, SQL |
-| Thêm | Tạo entry với DN, object class, các thuộc tính hợp lệ | INSERT hàng thỏa ràng buộc bảng |
-| Sửa thuộc tính | LDAP modify; chịu giới hạn schema và ACL | UPDATE cột, theo transaction và mapping JPA |
-| Xóa | LDAP delete; có thể bị từ chối nếu entry có con | DELETE hàng; xét foreign key/cascade |
-| Đổi tên/vị trí | Rename/move DN, cần chú ý cây và tham chiếu | Thường update thuộc tính/foreign key |
+| Read | `findById(...)`, query method, or LDAP search | `findById(...)`, JPQL, SQL |
+| Create | Create entry with valid DN, object classes, and attributes | INSERT row satisfying table constraints |
+| Modify attributes | LDAP modify; subject to schema and ACL limits | UPDATE columns, following transactions and JPA mapping |
+| Delete | LDAP delete; may be rejected if entry has children | DELETE row; consider foreign keys/cascade |
+| Rename/relocate | Rename/move DN, must account for tree and references | Usually update attribute/foreign key |
 
-**Chú ý về giao dịch:** đừng đặt giả định rằng một loạt `repository.save()` hoặc thao tác `LdapTemplate` trên các entry khác nhau sẽ rollback cùng nhau như một transaction JPA. LDAP server có thể cung cấp extension hoặc chức năng giao dịch riêng, nhưng đó không phải bảo đảm mặc định của Spring Data LDAP. Với cập nhật đồng bộ nhiều entry, cần có quy trình xử lý lỗi, retry hoặc bù trừ phù hợp.
+**Note on transactions:** do not assume that a series of `repository.save()` or `LdapTemplate` operations across different entries will roll back together like a JPA transaction. An LDAP server may offer proprietary extensions or transaction features, but that is not a default guarantee of Spring Data LDAP. For synchronized updates across multiple entries, you need appropriate error handling, retries, or compensating actions.
 
-## 6. Những tình huống ODM không thể áp dụng theo tư duy ORM
+## 6. Scenarios Where ODM Cannot Be Applied with an ORM Mindset
 
-### Tình huống A: Người dùng thuộc nhiều nhóm
+### Scenario A: Users belonging to multiple groups
 
-Trong database quan hệ, bạn có thể có `users`, `groups`, `user_group`, dùng khóa ngoại và `@ManyToMany`. Trong LDAP, nhóm có thể là entry `groupOfNames` chứa nhiều giá trị `member` là DN của thành viên. ODM có thể ánh xạ `member` thành một tập DN, nhưng **không tự cung cấp join, lazy loading hay cascade JPA** để biến chúng thành các object người dùng hoàn chỉnh. Muốn lấy thông tin từng thành viên, ứng dụng phải thực hiện lookup phù hợp, kiểm soát số lần truy vấn và xử lý DN không còn tồn tại.
+In a relational database, you might have `users`, `groups`, `user_group`, using foreign keys and `@ManyToMany`. In LDAP, a group can be a `groupOfNames` entry containing multiple `member` values holding member DNs. ODM can map `member` into a collection of DNs, **but does not automatically provide joins, lazy loading, or JPA cascades** to turn them into complete user objects. To retrieve information for each member, the application must perform appropriate lookups, control the number of queries, and handle DNs that no longer exist.
 
-### Tình huống B: Chuyển người dùng sang OU khác
+### Scenario B: Moving a user to another OU
 
-Một bộ phận đổi từ `ou=people` sang `ou=alumni`. Trong ORM, việc cập nhật `department_id` có thể đủ. Trong LDAP, DN của entry thay đổi, nên thao tác rename/move và cập nhật các entry tham chiếu theo DN có thể cần thiết. Một số directory quản lý tham chiếu tự động bằng cơ chế riêng; không được coi đó là hành vi chung của mọi máy chủ LDAP.
+A department changes from `ou=people` to `ou=alumni`. In ORM, updating `department_id` may suffice. In LDAP, the entry's DN changes, so a rename/move operation and updating entries that reference it by DN may be necessary. Some directories manage references automatically via their own mechanisms; do not treat that as universal behavior across all LDAP servers.
 
-### Tình huống C: Thêm thuộc tính mới vào entity Java
+### Scenario C: Adding a new attribute to a Java entity
 
-Thêm field `@Attribute(name = "employeeNumber")` không giống với chạy migration thêm cột. Schema LDAP của object class phải cho phép thuộc tính đó; tài khoản bind phải có quyền ghi. Nếu không, server có thể trả lỗi schema violation hoặc insufficient access rights, dù lớp Java biên dịch bình thường.
+Adding an `@Attribute(name = "employeeNumber")` field is not like running a migration to add a column. The LDAP schema of the object class must allow that attribute; the bind account must have write permission. Otherwise, the server may return a schema violation or insufficient access rights error, even though the Java class compiles cleanly.
 
-### Tình huống D: Tạo báo cáo nhiều bảng và thống kê
+### Scenario D: Generating multi-table reports and statistics
 
-SQL/JPA thường thích hợp khi nghiệp vụ cần join phức tạp, aggregate, ràng buộc dữ liệu quan hệ và giao dịch nhiều bản ghi. LDAP mạnh ở tra cứu danh tính, người dùng, nhóm và cấu hình phân cấp, nhưng không được thiết kế để thay thế mọi khả năng truy vấn của RDBMS.
+SQL/JPA is usually suitable when business logic requires complex joins, aggregates, relational data constraints, and multi-record transactions. LDAP excels at looking up identities, users, groups, and hierarchical configurations, but is not designed to replace all query capabilities of an RDBMS.
 
-## 7. Kiểm tra thực tế khi xây dựng entity LDAP
+## 7. Practical Checklist When Building an LDAP Entity
 
-Trước khi viết repository hay gọi `save()`, hãy xác định đầy đủ:
+Before writing a repository or calling `save()`, thoroughly verify:
 
-1. **Base DN và đường đi:** DN là tuyệt đối hay tương đối với `ContextSource`? Entry nằm ở OU nào? Đổi OU có tác động ra sao?
-2. **Schema:** Những `objectClass` nào được dùng? Thuộc tính nào bắt buộc, được phép, đơn trị hay đa trị? Thuộc tính nào là RDN?
-3. **Mapping:** `@Id` là `Name`; `@Attribute` trỏ đúng tên LDAP; object có constructor và các field/kiểu dữ liệu mapper hỗ trợ.
-4. **Truy vấn:** Giới hạn search base và scope hợp lý; dùng filter builder/escaping thay vì ghép chuỗi; lưu ý phân trang và giới hạn kết quả của server.
-5. **Bảo mật:** Dùng LDAPS hoặc StartTLS theo khả năng hạ tầng, xác thực chứng chỉ máy chủ, giữ mật khẩu bind ngoài mã nguồn, cấp quyền tối thiểu và không ghi thông tin nhạy cảm vào log.
-6. **Kiểm thử tích hợp:** Chạy thử với LDAP directory có schema giống môi trường đích (có thể dùng embedded/test directory), kiểm tra đọc/ghi/xóa, đổi DN, thuộc tính đa trị, lỗi schema, lỗi quyền và filter có ký tự đặc biệt.
+1. **Base DN and path:** Is the DN absolute or relative to `ContextSource`? Which OU does the entry reside in? What is the impact of changing OUs?
+2. **Schema:** Which `objectClass` values are used? Which attributes are required, allowed, single-valued, or multi-valued? Which attribute is the RDN?
+3. **Mapping:** `@Id` is `Name`; `@Attribute` points to the exact LDAP name; the object has a constructor and fields/data types supported by the mapper.
+4. **Querying:** Limit search base and scope appropriately; use the filter builder/escaping instead of string concatenation; note pagination and server result size limits.
+5. **Security:** Use LDAPS or StartTLS based on infrastructure capabilities, verify server certificates, keep bind passwords out of source code, grant least privilege, and avoid logging sensitive information.
+6. **Integration testing:** Test against an LDAP directory with a schema matching the target environment (an embedded/test directory can be used), checking read/write/delete, DN changes, multi-valued attributes, schema errors, permission errors, and filters with special characters.
 
-Một lưu ý quan trọng: **Spring Data LDAP là công cụ ánh xạ và truy cập LDAP, không phải bản thay tên của Spring Data JPA**. Repository làm API dễ học hơn, nhưng sự đúng đắn của ứng dụng vẫn phụ thuộc hiểu DN, schema, `objectClass`, cách truy vấn directory và đặc tính cập nhật của máy chủ LDAP.
+An important note: **Spring Data LDAP is a tool for mapping and accessing LDAP, not a renamed version of Spring Data JPA**. Repositories make the API easier to learn, but application correctness still depends on understanding DNs, schemas, `objectClass`, directory querying, and LDAP server update semantics.
 
-## 8. Tự đối chiếu kiến thức qua một ví dụ
+## 8. Self-Check Through an Example
 
-Giả sử ứng dụng cần lưu tài khoản nhân viên để các hệ thống khác tra cứu và xác thực; đồng thời cần lưu đơn hàng, chi tiết thanh toán và thống kê doanh thu.
+Suppose an application needs to store employee accounts for other systems to look up and authenticate; at the same time, it needs to store orders, payment details, and revenue statistics.
 
-- **Phần danh tính/người dùng/nhóm:** directory LDAP và ODM thường hợp lý khi tổ chức đã có hệ thống LDAP làm nguồn dữ liệu cho các mục này. Một `DirectoryPerson` ánh xạ tới entry dựa trên DN và schema.
-- **Phần đơn hàng/thanh toán/báo cáo:** RDBMS và ORM phù hợp hơn với quan hệ dữ liệu, giao dịch và truy vấn tổng hợp. Một `OrderEntity` ánh xạ tới bảng và có primary key.
-- **Kết nối hai phần:** có thể lưu một mã định danh ứng dụng ổn định và thực hiện lookup LDAP khi cần. Không nên mặc nhiên dùng DN như khóa ngoại bất biến, bởi rename/move có thể làm DN thay đổi.
+- **Identity/user/group part:** an LDAP directory and ODM are usually reasonable when the organization already has an LDAP system as the source of truth for these items. A `DirectoryPerson` maps to an entry based on DN and schema.
+- **Order/payment/reporting part:** RDBMS and ORM are better suited for data relationships, transactions, and aggregate queries. An `OrderEntity` maps to a table and has a primary key.
+- **Connecting the two parts:** you can store a stable application identifier and perform LDAP lookups when needed. You should not blindly use the DN as an immutable foreign key, because rename/move can change the DN.
 
-**Ghi nhớ:** ODM ánh xạ **Java object ↔ LDAP entry**, với DN và schema; ORM ánh xạ **Java object ↔ relational row**, với primary key và mô hình quan hệ. Phân biệt này giúp chọn đúng cách thiết kế entity, repository, bộ lọc tìm kiếm và xử lý cập nhật trong Spring Data LDAP.
+**Key takeaway:** ODM maps **Java object ↔ LDAP entry**, with DN and schema; ORM maps **Java object ↔ relational row**, with primary key and relational model. This distinction helps you choose the right entity design, repository, search filters, and update handling in Spring Data LDAP.

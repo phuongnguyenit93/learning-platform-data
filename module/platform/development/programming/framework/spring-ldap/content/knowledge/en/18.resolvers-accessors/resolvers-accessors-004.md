@@ -1,83 +1,83 @@
-# NameAwareAttributeMapper và DN-aware mapping trong Spring LDAP
+# NameAwareAttributeMapper and DN-Aware Mapping in Spring LDAP
 
-Khi đọc LDAP, ứng dụng thường chuyển một entry thành DTO hoặc đối tượng nghiệp vụ: lấy **uid**, **cn**, **mail** từ attributes rồi trả về Java object. Cách này đủ cho màn hình chỉ hiển thị thông tin. Tuy nhiên, khi cần cập nhật, xóa, đổi DN, phân biệt những người dùng trùng tên ở các OU khác nhau hoặc lưu liên kết đến một entry, đối tượng được map còn cần **Distinguished Name (DN)** của entry đó.
+When reading LDAP, applications typically convert an entry into a DTO or domain object: extracting **uid**, **cn**, and **mail** from attributes and returning a Java object. This suffices for read-only display screens. However, when you need to update, delete, change a DN, distinguish users with the same name in different OUs, or store a link to an entry, the mapped object also needs that entry's **Distinguished Name (DN)**.
 
-Chủ đề **NameAwareAttributeMapper và DN-aware mapping** trong chương **Resolver và accessor** đề cập đến việc **map cả DN và attributes** thay vì chỉ lấy thuộc tính. Với **SPRING_LDAP**, cách triển khai chuẩn là sử dụng **ContextMapper** và **DirContextOperations/DirContextAdapter**, hoặc tự tạo một adapter có hai tham số **(Attributes, Name)** nếu muốn tái sử dụng kiểu mapper thuần attributes.
+The topic **NameAwareAttributeMapper and DN-aware mapping** in the **Resolvers and Accessors** chapter covers **mapping both the DN and attributes** rather than retrieving attributes alone. With **SPRING_LDAP**, the standard approach is using **ContextMapper** and **DirContextOperations/DirContextAdapter**, or creating a custom adapter taking two parameters **(Attributes, Name)** if you want to reuse attribute-only mapper styles.
 
-> **Phân biệt tên API:** Trong Javadoc công khai của các phiên bản Spring LDAP phổ biến/hiện hành, không có interface tiêu chuẩn mang đúng tên **NameAwareAttributeMapper**. Đừng import một class giả định như **org.springframework.ldap.core.NameAwareAttributeMapper**. Đây có thể là tên gọi ý tưởng hoặc interface do dự án tự định nghĩa. Spring LDAP có **NameAwareAttribute** và **NameAwareAttributes**, nhưng đó là các lớp hỗ trợ *giá trị thuộc tính kiểu DN* trong **DirContextAdapter**, **không phải** mapper nhận DN của entry.
+> **API Name Distinction:** In the public Javadoc of common/current Spring LDAP versions, there is no standard interface named **NameAwareAttributeMapper**. Do not import a hypothetical class such as **org.springframework.ldap.core.NameAwareAttributeMapper**. It is either a conceptual name or a project-defined interface. Spring LDAP does have **NameAwareAttribute** and **NameAwareAttributes**, but those are helper classes supporting *DN-typed attribute values* inside **DirContextAdapter**, **not** a mapper receiving the entry's DN.
 
-## 1. Vì sao AttributesMapper chưa đủ khi cần DN?
+## 1. Why Is AttributesMapper Not Enough When You Need the DN?
 
-Giả sử directory có hai entry:
+Suppose the directory contains two entries:
 
 ~~~text
 uid=an,ou=engineering,ou=people,dc=example,dc=org
 uid=an,ou=sales,ou=people,dc=example,dc=org
 ~~~
 
-Nếu API chỉ map **uid=an**, cả hai có thể trở thành những đối tượng khó phân biệt. Nếu cần xóa một entry nhưng ứng dụng đoán DN từ **uid**, nó có thể chọn sai nhánh.
+If an API only maps **uid=an**, both may become indistinguishable objects. If you need to delete an entry and the application guesses the DN from **uid**, it might pick the wrong branch.
 
-**AttributesMapper<T>** trong Spring LDAP có chữ ký:
+**AttributesMapper<T>** in Spring LDAP has the signature:
 
 ~~~java
 T mapFromAttributes(Attributes attributes) throws NamingException;
 ~~~
 
-Nó nhận **Attributes** của từng kết quả tìm kiếm, không có tham số DN. Một mapper có thể trả về:
+It receives the **Attributes** of each search result, with no DN parameter. A mapper might return:
 
 ~~~java
 (AttributesMapper<String>) attrs ->
         String.valueOf(attrs.get("cn").get());
 ~~~
 
-Nhưng với chỉ các tham số này, mapper **không được bảo đảm** biết entry đang nằm ở OU nào. DN là **tên định danh của entry trong cây LDAP**, không phải thuộc tính thường tên **dn** được bảo đảm có mặt trong **Attributes**. Một số directory có thuộc tính vận hành như **entryDN**, nhưng sự hỗ trợ, ACL và cách yêu cầu trả về khác nhau; không nên dùng nó làm cách chung để khôi phục DN.
+With only these parameters, however, the mapper is **not guaranteed** to know which OU the entry belongs to. A DN is **the entry's identifier in the LDAP tree**, not a regular attribute named **dn** guaranteed to appear in **Attributes**. Some directories provide operational attributes like **entryDN**, though support, ACLs, and retrieval rules vary; it should not be relied on as a general way to reconstruct the DN.
 
-| Cách map | Mapper nhận được | Dùng khi nào |
+| Mapping Approach | What the Mapper Receives | When to Use |
 | --- | --- | --- |
-| **AttributesMapper<T>** | **Attributes** của entry | DTO chỉ có thông tin thuộc tính, không cần biết DN. |
-| **ContextMapper<T>** | Object context, mặc định thường là **DirContextAdapter** | Cần **DN + attributes**, hoặc muốn dùng accessor của **DirContextOperations**. |
-| **NameAwareAttributeMapper<T> tự định nghĩa** | **Attributes + Name** sau khi được adapter lấy từ context | Muốn giữ nghiệp vụ map theo thuộc tính nhưng cũng nhận DN tường minh. |
+| **AttributesMapper<T>** | Entry's **Attributes** | DTO only contains attribute data; DN is not needed. |
+| **ContextMapper<T>** | Context object, typically **DirContextAdapter** by default | Need **DN + attributes**, or want to use **DirContextOperations** accessors. |
+| **Custom NameAwareAttributeMapper<T>** | **Attributes + Name** extracted from the context by an adapter | Want to keep attribute-based mapping logic while explicitly receiving the DN. |
 
-Chỉ khi đã xác định đúng nhu cầu mới nên chọn mapper; việc đổi từ AttributesMapper sang ContextMapper chủ yếu là để **giữ metadata định danh**, không tự động biến search thành thao tác bảo đảm duy nhất hay an toàn đồng thời.
+Choose a mapper only after clarifying your requirements; switching from AttributesMapper to ContextMapper primarily **preserves identity metadata**, and does not automatically make a search unique or concurrency-safe.
 
-## 2. DN tương đối và DN đầy đủ có ý nghĩa khác nhau
+## 2. Relative DN vs. Absolute DN Have Different Meanings
 
-Giả sử **ContextSource** cấu hình base DN:
+Suppose **ContextSource** is configured with base DN:
 
 ~~~text
 dc=example,dc=org
 ~~~
 
-Ứng dụng gọi **LdapTemplate.search(...)** với search base **ou=people**. Một kết quả có thể được biểu diễn bằng:
+The application calls **LdapTemplate.search(...)** with search base **ou=people**. A result can be represented as:
 
 ~~~text
-DN đầy đủ (absolute DN):
+Full DN (absolute DN):
   uid=an,ou=engineering,ou=people,dc=example,dc=org
 
-DN tương đối với base của ContextSource:
+DN relative to ContextSource base:
   uid=an,ou=engineering,ou=people
 
-Search base tương đối:
+Relative search base:
   ou=people
 ~~~
 
-Với **DirContextOperations**, hai accessor đáng nhớ là:
+With **DirContextOperations**, two accessors are worth remembering:
 
-- **getDn():** trả **javax.naming.Name** tương đối với **base LDAP path của ContextSource**; không mặc nhiên chỉ là phần **uid=an** hay tương đối với search base **ou=people**.
-- **getNameInNamespace():** trả chuỗi DN đầy đủ trong namespace theo ngữ cảnh directory/provider, thường dùng khi cần danh tính LDAP đầy đủ, ví dụ đối chiếu member DN hoặc thao tác bind xác thực.
+- **getDn():** returns a **javax.naming.Name** relative to the **ContextSource base LDAP path**; it is not by default just the **uid=an** part or relative to the search base **ou=people**.
+- **getNameInNamespace():** returns the full DN string in the namespace according to the directory/provider context, commonly used when full LDAP identity is required, such as comparing member DNs or performing bind authentication.
 
-Ví dụ cách hiển thị (giả sử ContextSource và directory như trên):
+Display example (assuming the ContextSource and directory above):
 
 ~~~text
 ctx.getDn()               -> uid=an,ou=engineering,ou=people
 ctx.getNameInNamespace()  -> uid=an,ou=engineering,ou=people,dc=example,dc=org
 ~~~
 
-Không gắn base DN hai lần. Nếu cần xây DN mới, dùng **LdapName** hoặc **LdapNameBuilder** thay vì nối chuỗi từ dữ liệu người dùng. Nếu thay **ContextSource** base hoặc chuyển môi trường, một DN tương đối có thể thay đổi ngữ nghĩa; hãy ghi rõ loại DN được lưu trong DTO, cache và API.
+Do not append the base DN twice. If you need to construct a new DN, use **LdapName** or **LdapNameBuilder** instead of concatenating user-provided strings. If the **ContextSource** base changes or the environment changes, a relative DN can change meaning; clearly document which kind of DN is stored in DTOs, caches, and APIs.
 
-## 3. Ví dụ chuẩn: ContextMapper lấy cả DN và attributes
+## 3. Standard Example: ContextMapper Retrieving Both DN and Attributes
 
-Đoạn mã dưới đây dùng **LdapTemplate** với **DefaultDirObjectFactory** (cấu hình mặc định phổ biến của Spring LDAP). Một kết quả search được chuyển thành **DirContextAdapter**, qua interface **DirContextOperations**. Ví dụ dùng Java 17+ để biểu diễn DTO dưới dạng **record**.
+The snippet below uses **LdapTemplate** with **DefaultDirObjectFactory** (Spring LDAP's common default configuration). A search result is turned into a **DirContextAdapter**, exposed via the **DirContextOperations** interface. The example uses Java 17+ to represent the DTO as a **record**.
 
 ~~~java
 import java.util.List;
@@ -98,7 +98,7 @@ public class PersonDirectory {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // Giữ cả hai loại DN để bên gọi không phải tự đoán đường dẫn.
+    // Keep both DN forms so callers do not have to guess the path.
     public record PersonEntry(
             Name relativeDn,
             String absoluteDn,
@@ -109,7 +109,7 @@ public class PersonDirectory {
     private static final ContextMapper<PersonEntry> MAPPER = object -> {
         DirContextOperations entry = (DirContextOperations) object;
 
-        // Clone Name để DTO sở hữu bản sao, tránh sửa nhầm Name trong adapter.
+        // Clone Name so the DTO owns a copy and avoids mutating the adapter's Name.
         Name dn = (Name) entry.getDn().clone();
 
         return new PersonEntry(
@@ -126,10 +126,10 @@ public class PersonDirectory {
         controls.setReturningObjFlag(true);
         controls.setReturningAttributes(
                 new String[] {"uid", "cn", "mail"});
-        controls.setTimeLimit(3000); // Mỗi search, tính bằng ms.
+        controls.setTimeLimit(3000); // Per search, in ms.
 
         return ldapTemplate.search(
-                "ou=people", // DN tương đối với base ContextSource
+                "ou=people", // DN relative to ContextSource base
                 "(&(objectClass=inetOrgPerson)(uid=*))",
                 controls,
                 MAPPER);
@@ -137,28 +137,28 @@ public class PersonDirectory {
 }
 ~~~
 
-Ví dụ này trả đúng DN của **mỗi entry**, kể cả khi tìm dưới nhiều OU con. Nếu kết quả chứa hai người có cùng **uid** nhưng ở những nhánh khác nhau, trường **relativeDn** vẫn phân biệt họ.
+This example returns the exact DN of **each entry**, even when searching across multiple child OUs. If results contain two people with the same **uid** in different branches, the **relativeDn** field still distinguishes them.
 
-**Cách hoạt động:**
+**How it works:**
 
-1. **SearchControls.SUBTREE_SCOPE** cho phép tìm trong các OU con của **ou=people**. Chọn scope phù hợp với bài toán, tránh search toàn domain khi chỉ cần một OU.
-2. **setReturningObjFlag(true)** giúp lấy context object cho **ContextMapper** ở overload search nhận **SearchControls**; **DefaultDirObjectFactory** thường tạo **DirContextAdapter**. Nếu dự án thay object factory, cần kiểm tra loại object trước khi cast.
-3. **entry.getDn()** lấy tên để dùng tiếp với các thao tác của **LdapTemplate** cùng **ContextSource base**; **getNameInNamespace()** cung cấp DN đầy đủ.
-4. **getStringAttribute(...)** truy cập thuộc tính một giá trị. Thuộc tính **mail** có thể vắng mặt nên mapper phải chấp nhận **null** nếu nghiệp vụ cho phép. Với thuộc tính đa trị dùng **getStringAttributes(...)** hoặc accessor tương ứng.
-5. **setReturningAttributes(...)** chỉ yêu cầu những thuộc tính cần thiết để giảm truyền tải, và **không xóa DN** khỏi context. Không thêm **userPassword**, token hoặc thuộc tính nhạy cảm nếu DTO không cần.
+1. **SearchControls.SUBTREE_SCOPE** allows searching inside child OUs under **ou=people**. Choose a scope appropriate for the problem; avoid searching the entire domain when only one OU is needed.
+2. **setReturningObjFlag(true)** enables receiving the context object for **ContextMapper** in the search overload that accepts **SearchControls**; **DefaultDirObjectFactory** typically produces **DirContextAdapter**. If the project overrides the object factory, check the object type before casting.
+3. **entry.getDn()** retrieves a name usable in subsequent **LdapTemplate** operations sharing the **ContextSource base**; **getNameInNamespace()** provides the full DN.
+4. **getStringAttribute(...)** accesses single-valued attributes. The **mail** attribute may be absent, so the mapper must tolerate **null** if business rules allow it. For multi-valued attributes, use **getStringAttributes(...)** or an appropriate accessor.
+5. **setReturningAttributes(...)** requests only the necessary attributes to reduce transfer overhead, and **does not remove the DN** from the context. Do not include **userPassword**, tokens, or sensitive attributes if the DTO does not need them.
 
-**Giới hạn:** Mapper trả DN hiện tại **tại thời điểm đọc**. Nếu entry bị rename/move trước khi API gọi update/delete, DN lưu trong DTO có thể đã cũ. Với thao tác ghi quan trọng cần kiểm tra lại định danh bất biến, trạng thái và quy tắc cạnh tranh phù hợp.
+**Limitation:** The mapper returns the current DN **at read time**. If the entry is renamed/moved before the API calls update/delete, the DN stored in the DTO may be stale. For critical write operations, re-verify an immutable identifier, state, and appropriate concurrency rules.
 
-### Lookup một entry đã biết DN
+### Looking Up an Entry with a Known DN
 
-Nếu đã có một **Name** tương đối với ContextSource base, dùng **lookup** cùng mapper:
+If you already have a **Name** relative to the ContextSource base, use **lookup** with the same mapper:
 
-Đặt phương thức sau **bên trong class PersonDirectory** ở ví dụ trên:
+Place the following method **inside the PersonDirectory class** in the example above:
 
 ~~~java
 public PersonEntry findAtUid(String uid) {
     if (uid == null || !uid.matches("[a-z0-9._-]{1,64}")) {
-        throw new IllegalArgumentException("uid không hợp lệ");
+        throw new IllegalArgumentException("Invalid uid");
     }
 
     Name personDn = LdapNameBuilder.newInstance()
@@ -170,13 +170,13 @@ public PersonEntry findAtUid(String uid) {
 }
 ~~~
 
-Phương thức này dùng **LdapNameBuilder** đã được import trong class **PersonDirectory**.
+This method uses **LdapNameBuilder**, which is already imported in the **PersonDirectory** class.
 
-Ở đây DN đã được cung cấp trước khi lookup, nhưng **ContextMapper** vẫn hữu ích để áp dụng một quy tắc mapping thống nhất cho cả **search** và **lookup**. Nếu **uid=an** thực tế nằm dưới **ou=engineering,ou=people**, phải lookup đúng DN đầy đủ *tương đối với ContextSource*, không tự đoán vị trí.
+Here the DN is supplied prior to lookup, yet **ContextMapper** remains useful for applying a consistent mapping rule across both **search** and **lookup**. If **uid=an** actually resides under **ou=engineering,ou=people**, you must look up the exact full DN *relative to ContextSource*, rather than guessing the location.
 
-## 4. Tự định nghĩa NameAwareAttributeMapper khi muốn nhận hai tham số
+## 4. Defining a Custom NameAwareAttributeMapper When Two Parameters Are Desired
 
-Đôi khi dự án có thư viện map DTO riêng nhận **Attributes** và **Name**. Có thể tạo một interface của ứng dụng tên **NameAwareAttributeMapper<T>** và cầu nối sang **ContextMapper<T>**. **Đây là mã ứng dụng tự định nghĩa, không phải import từ Spring LDAP.**
+Sometimes a project has its own DTO mapping library accepting **Attributes** and **Name**. You can create an application-level interface named **NameAwareAttributeMapper<T>** and bridge it to **ContextMapper<T>**. **This is custom application code, not an import from Spring LDAP.**
 
 ~~~java
 import javax.naming.Name;
@@ -189,14 +189,14 @@ import org.springframework.ldap.core.DirContextOperations;
 public final class DnAwareMapping {
     private DnAwareMapping() { }
 
-    // Interface do ứng dụng định nghĩa.
+    // Application-defined interface.
     @FunctionalInterface
     public interface NameAwareAttributeMapper<T> {
         T map(Attributes attributes, Name relativeDn)
                 throws NamingException;
     }
 
-    // Chuyển mapper tùy biến thành mapper mà LdapTemplate hỗ trợ.
+    // Adapts the custom mapper into one supported by LdapTemplate.
     public static <T> ContextMapper<T> adapt(
             NameAwareAttributeMapper<T> mapper) {
         return object -> {
@@ -208,13 +208,13 @@ public final class DnAwareMapping {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 import javax.naming.directory.Attribute;
 import org.springframework.ldap.core.ContextMapper;
 
-// Kiểu record được định nghĩa trong ứng dụng.
+// Application-defined record type.
 record BriefPerson(String relativeDn, String cn) { }
 
 ContextMapper<BriefPerson> mapper = DnAwareMapping.adapt(
@@ -231,35 +231,35 @@ List<BriefPerson> rows = ldapTemplate.search(
         mapper);
 ~~~
 
-Adapter giúp tách phần **lấy DN từ context** khỏi phần **map thuộc tính**. Vì **Attributes** không tự kèm DN theo hợp đồng của **AttributesMapper**, adapter phải lấy **Name** từ **DirContextOperations**, không được tự đoán DN từ **cn**, **uid** hoặc search filter.
+The adapter separates **extracting the DN from the context** from **mapping attributes**. Since **Attributes** does not inherently carry a DN under the **AttributesMapper** contract, the adapter must retrieve **Name** from **DirContextOperations** and must never guess the DN from **cn**, **uid**, or the search filter.
 
-Nếu mục tiêu chỉ là map **Attributes** thành DTO và không cần DN, **AttributesMapper** gốc đơn giản hơn. Nếu cần nhiều thông tin từ context ngoài DN, ví dụ **getStringAttributes(...)**, **getNameInNamespace()** hoặc thông tin referral, sử dụng thẳng **ContextMapper** thường rõ ràng hơn việc xây interface tùy biến.
+If the goal is solely to map **Attributes** into a DTO without needing the DN, native **AttributesMapper** is simpler. If you need more context information beyond the DN — such as **getStringAttributes(...)**, **getNameInNamespace()**, or referral details — using **ContextMapper** directly is usually clearer than building a custom interface.
 
-## 5. Một số nhầm lẫn liên quan đến tên “NameAware”
+## 5. Common Confusions Around the “NameAware” Name
 
-Tên **NameAwareAttributeMapper** dễ bị nhầm với các API có thật:
+The name **NameAwareAttributeMapper** is easily confused with real APIs:
 
-| Tên | Vai trò thực tế | Có trả DN của entry cho mapper? |
+| Name | Actual Role | Provides the Entry's DN to the Mapper? |
 | --- | --- | --- |
-| **AttributesMapper** | Map các **Attributes** do search/lookup trả về. | **Không có tham số DN**. |
-| **ContextMapper** | Map một **context object**, thường là **DirContextAdapter**. | **Có thể** lấy DN qua **DirContextOperations**. |
-| **DirContextAdapter** | Gói attributes, DN và hỗ trợ theo dõi thay đổi thuộc tính. | **Có**, qua **getDn()** và **getNameInNamespace()**. |
-| **NameAwareAttribute** | Hỗ trợ xử lý **Name làm giá trị attribute**, chẳng hạn member DN. | **Không phải mapper**. |
-| **NameAwareAttributes** | Container attributes hỗ trợ **NameAwareAttribute**, được dùng trong adapter. | **Không phải mapper**. |
-| **LdapAttributes** | Lớp attributes bổ sung trường DN và API **getName()** khi được dùng. | Chỉ khi đối tượng nhận được thực sự là loại đó và name đã được gán; **không giả định Attributes bất kỳ đều như vậy**. |
-| **LdapName / Rdn** | Phân tích, so sánh, xây dựng DN/RDN có cấu trúc. | Là kiểu biểu diễn tên, không phải callback mapping. |
+| **AttributesMapper** | Maps **Attributes** returned by search/lookup. | **No DN parameter**. |
+| **ContextMapper** | Maps a **context object**, typically **DirContextAdapter**. | **Can** retrieve the DN via **DirContextOperations**. |
+| **DirContextAdapter** | Wraps attributes, DN, and supports attribute change tracking. | **Yes**, via **getDn()** and **getNameInNamespace()**. |
+| **NameAwareAttribute** | Supports handling **Name as an attribute value**, such as a member DN. | **Not a mapper**. |
+| **NameAwareAttributes** | Attribute container supporting **NameAwareAttribute**, used inside the adapter. | **Not a mapper**. |
+| **LdapAttributes** | Attributes subclass adding a DN field and **getName()** API when used. | Only when the received object is actually of that type and name was assigned; **do not assume arbitrary Attributes behave this way**. |
+| **LdapName / Rdn** | Parses, compares, and builds structured DNs/RDNs. | Name representation types, not mapping callbacks. |
 
-**NameAwareAttribute** đặc biệt hữu ích với thuộc tính **member** trong nhóm LDAP: giá trị **cn=An,ou=people,dc=example,dc=org** và **CN=An, OU=people, DC=example, DC=org** có thể biểu diễn cùng một DN. Khi sửa nhóm qua **DirContextAdapter**, truyền **Name** (ví dụ **LdapName**) thay vì chuỗi thô vào **addAttributeValue(...)** giúp so sánh các giá trị DN theo quy tắc tương ứng của adapter. Điều này **khác** việc cần biết DN của **entry được map**.
+**NameAwareAttribute** is especially helpful for the **member** attribute in LDAP groups: values **cn=An,ou=people,dc=example,dc=org** and **CN=An, OU=people, DC=example, DC=org** may represent the same DN. When modifying a group via **DirContextAdapter**, passing a **Name** (e.g., **LdapName**) rather than a raw string into **addAttributeValue(...)** allows DN values to be compared according to the adapter's rules. This is **different** from needing to know the DN of the **mapped entry**.
 
-## 6. Đọc DN như một cấu trúc, không tách bằng split()
+## 6. Parsing DNs as Structures, Not with split()
 
-DN dùng dấu phẩy để phân tách **RDN**, nhưng dấu phẩy cũng có thể xuất hiện *bên trong giá trị* đã escape. Một **multi-valued RDN** còn dùng dấu cộng để ghép nhiều AVA trong cùng RDN:
+DNs use commas to separate **RDNs**, but commas can also appear *inside escaped values*. A **multi-valued RDN** also uses plus signs to join multiple AVAs in the same RDN:
 
 ~~~text
 cn=An\, Binh+uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Nếu cần lấy RDN lá, dùng **LdapName/Rdn** của JNDI:
+To extract the leaf RDN, use JNDI's **LdapName/Rdn**:
 
 ~~~java
 import javax.naming.directory.Attributes;
@@ -272,66 +272,66 @@ LdapName dn = new LdapName(
 Rdn leaf = dn.getRdn(dn.size() - 1);
 Attributes namingParts = leaf.toAttributes();
 
-System.out.println(leaf.size());              // 2 AVA trong RDN lá
+System.out.println(leaf.size());              // 2 AVAs in the leaf RDN
 System.out.println(namingParts.get("cn").get());  // An, Binh
 System.out.println(namingParts.get("uid").get()); // an
 ~~~
 
-**Lưu ý với Java string:** **\\,** trong string literal tạo ký tự **\,** ở DN, nghĩa là dấu phẩy thuộc về giá trị **cn**, không phải dấu phân cách RDN. Tránh tự viết **dn.split(",")** hay **dn.split("+")** để trích xuất uid/OU.
+**Note on Java strings:** **\\,** in a string literal produces **\,** in the DN, meaning the comma belongs to the **cn** value rather than acting as an RDN separator. Avoid writing **dn.split(",")** or **dn.split("+")** yourself to extract uid/OU.
 
-Nếu **Rdn** chứa nhiều AVA, dùng **toAttributes()** để đọc đủ từng thành phần. Tùy trường hợp, **Rdn.getType()/getValue()** chỉ phản ánh một AVA, không phù hợp để lấy tất cả thuộc tính của RDN nhiều giá trị. Không mặc định mọi DN có RDN lá là **uid**; thiết kế schema có thể dùng **cn**, **mail** hoặc RDN ghép.
+If an **Rdn** contains multiple AVAs, use **toAttributes()** to read every component. Depending on the case, **Rdn.getType()/getValue()** reflects only one AVA and is unsuitable for reading all attributes of a multi-valued RDN. Do not assume every DN has **uid** as its leaf RDN; schemas may use **cn**, **mail**, or composite RDNs.
 
-## 7. Lưu và sử dụng DN đúng cách sau mapping
+## 7. Storing and Using the DN Properly After Mapping
 
-DN rất hữu ích trong DTO, nhưng các tầng ứng dụng cần thống nhất **ý nghĩa và vòng đời** của nó:
+DNs are very useful in DTOs, but application layers must agree on their **meaning and lifecycle**:
 
-**Khi đọc và hiển thị:** Có thể lưu **relativeDn** để gọi lại qua **LdapTemplate** dùng cùng ContextSource, hoặc **absoluteDn** để hiển thị/log có kiểm soát và làm tham chiếu LDAP đầy đủ. Nên trả một **ID nghiệp vụ ổn định** riêng (ví dụ mã nhân viên) để UI không dùng DN như một mã vĩnh viễn.
+**When reading and displaying:** You may store **relativeDn** to call back through **LdapTemplate** using the same ContextSource, or **absoluteDn** for controlled display/logging and full LDAP references. Consider returning a separate **stable business ID** (e.g., employee ID) so the UI does not treat the DN as a permanent key.
 
-**Khi cập nhật/xóa:** Dùng DN vừa map làm điểm bắt đầu, nhưng **rename/move** có thể làm DN thay đổi. Kiểm tra đúng identity (ví dụ **entryUUID** nếu server hỗ trợ hoặc ID bất biến trong schema), quyền và trạng thái trước khi ghi. **Lookup rồi modify** là hai LDAP operations có cửa sổ cạnh tranh; khi cần tiền điều kiện nguyên tử phải dùng cơ chế server hỗ trợ như **Assertion Control** hoặc quy tắc đồng thời phù hợp.
+**When updating/deleting:** Use the mapped DN as a starting point, keeping in mind **rename/move** can change the DN. Verify the true identity (e.g., **entryUUID** if supported by the server, or an immutable schema ID), permissions, and state before writing. **Lookup followed by modify** involves two LDAP operations with a race window; when atomic preconditions are needed, use server-supported mechanisms such as **Assertion Control** or appropriate concurrency rules.
 
-**Khi lưu tham chiếu nhóm:** Thuộc tính **member** thường cần DN đầy đủ trong namespace, không phải DN tương đối với ContextSource. Nếu một entry được đổi DN, tham chiếu nhóm có thể cần được cập nhật tùy tính năng server. Đừng mặc định mọi directory tự duy trì referential integrity.
+**When storing group references:** The **member** attribute typically requires the full DN in the namespace, not a DN relative to ContextSource. If an entry's DN changes, group references may need updating depending on server capabilities. Do not assume every directory automatically maintains referential integrity.
 
-**Khi cache:** Key là DN có thể trở nên lỗi thời sau rename/move hoặc thay base. Nếu tổ chức hỗ trợ ID bất biến, hãy cân nhắc cache theo ID đó và lưu DN hiện hành làm dữ liệu có thể làm mới. Không dùng **cn** hoặc **uid** đơn lẻ làm định danh duy nhất khi chúng không được đảm bảo unique theo phạm vi hệ thống.
+**When caching:** Cache keys based on DN can become stale after a rename/move or base change. If the organization supports an immutable ID, consider caching by that ID and storing the current DN as refreshable data. Do not use **cn** or **uid** alone as a unique identifier when system-wide uniqueness is not guaranteed.
 
-**Khi logging và bảo mật:** DN có thể chứa tên người, email hoặc cấu trúc tổ chức. Chỉ log thông tin cần thiết; áp dụng ACL, xác thực, **LDAPS/StartTLS** theo cấu hình. Không nhận DN tùy ý từ client rồi truyền trực tiếp sang **unbind(...)** hoặc **modifyAttributes(...)**; phải xác minh nhánh được quản lý và quyền ứng dụng.
+**When logging and securing:** DNs can contain personal names, emails, or organizational structures. Log only what is necessary; enforce ACLs, authentication, and **LDAPS/StartTLS** per configuration. Never accept an arbitrary DN from a client and pass it directly to **unbind(...)** or **modifyAttributes(...)**; validate the managed branch and application authorization.
 
-## 8. Xử lý ngoại lệ và giới hạn của dữ liệu được map
+## 8. Exception Handling and Limitations of Mapped Data
 
-| Trường hợp | Cách xử lý |
+| Scenario | How to Handle |
 | --- | --- |
-| **Không thấy thuộc tính được yêu cầu** | Accessor có thể trả **null**; xác định thuộc tính bắt buộc/không bắt buộc, kiểm tra schema và ACL. |
-| **Thuộc tính đa trị** | Dùng **getStringAttributes(...)** hoặc API object values; không chỉ lấy phần tử đầu rồi xem là toàn bộ dữ liệu. |
-| **DirObjectFactory tùy biến** | **ContextMapper** nhận Object khác **DirContextAdapter**; sửa mapper/cấu hình phù hợp trước khi cast. |
-| **DN không hợp lệ trong dữ liệu đưa từ ngoài vào** | Sử dụng **LdapName/Rdn**, từ chối input lỗi; phân biệt escaping DN với escaping filter. |
-| **Entry bị rename/move sau lúc đọc** | DN trong DTO đã cũ; lookup lại theo ID bền vững hoặc xử lý xung đột. |
-| **Referral hoặc nhiều naming context** | **getNameInNamespace()** và hành vi điều hướng tùy provider/server; kiểm tra đích và phạm vi quyền. |
-| **Có hai entry cùng uid ở hai OU** | Dùng DN đầy đủ và/hoặc ID nghiệp vụ unique; không gộp hai kết quả theo uid không đủ duy nhất. |
-| **Không có quyền đọc thuộc tính** | LDAP có thể không trả dữ liệu hoặc trả lỗi theo ACL; mapper không được suy diễn giá trị bị ẩn. |
+| **Requested attribute not found** | Accessors may return **null**; define required vs. optional attributes, check schema and ACLs. |
+| **Multi-valued attribute** | Use **getStringAttributes(...)** or object-value APIs; do not take only the first element and treat it as complete. |
+| **Custom DirObjectFactory** | **ContextMapper** receives an Object other than **DirContextAdapter**; adjust the mapper/configuration before casting. |
+| **Invalid DN in external input** | Use **LdapName/Rdn** and reject malformed input; distinguish DN escaping from filter escaping. |
+| **Entry renamed/moved after reading** | The DN in the DTO is stale; re-lookup by durable ID or handle the conflict. |
+| **Referrals or multiple naming contexts** | **getNameInNamespace()** and referral behavior depend on provider/server; verify target and permission scope. |
+| **Two entries with the same uid in two OUs** | Use full DNs and/or unique business IDs; do not merge two results under a non-unique uid. |
+| **Insufficient permission to read attributes** | LDAP may omit data or return ACL errors; the mapper must not infer hidden values. |
 
-Nếu ứng dụng sử dụng **LdapClient** thay cho **LdapTemplate**, ý tưởng vẫn giống nhau: chọn phiên bản **map(ContextMapper<T>)** để lấy context chứa DN thay vì chỉ **map(AttributesMapper<T>)**. API cụ thể của builder có thể khác theo phiên bản; đừng gán cho **AttributesMapper** một tham số DN mà interface không có.
+If the application uses **LdapClient** instead of **LdapTemplate**, the idea remains the same: select the **map(ContextMapper<T>)** variant to obtain the context containing the DN rather than only **map(AttributesMapper<T>)**. Exact builder APIs may vary by version; do not assume **AttributesMapper** has a DN parameter that the interface lacks.
 
-## 9. Kịch bản kiểm thử
+## 9. Test Scenarios
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Search **SUBTREE_SCOPE** có cùng uid ở hai OU khác nhau | Hai DTO giữ hai **relativeDn/absoluteDn** khác nhau. |
-| ContextSource có base **dc=example,dc=org** | **getDn()** tương đối với base đó; **getNameInNamespace()** phản ánh DN đầy đủ theo provider. |
-| Search base **ou=people** và entry nằm trong OU con | Mapper **không** làm mất **ou=engineering** trong DN. |
-| Thuộc tính **mail** vắng mặt | Mapper xử lý **null** theo hợp đồng DTO. |
-| Mapper dùng **ContextMapper** cùng **setReturningObjFlag(true)** | Có thể nhận context từ DefaultDirObjectFactory và đọc DN/attributes. |
-| Thay bằng **DirObjectFactory** tùy biến | Có kiểm thử loại object được đưa vào ContextMapper; không cast mù quáng. |
-| DN có dấu phẩy escape và RDN hai AVA | **LdapName/Rdn** phân tích đúng từng thành phần. |
-| Update nhóm dùng **Name** là member value | Không tạo modification trùng chỉ do khác biểu diễn chuỗi DN, theo tính năng adapter/server. |
-| Entry đổi DN sau khi ứng dụng lưu DTO | Tầng ghi phát hiện DN cũ và xử lý theo identity/quy tắc cạnh tranh. |
-| LDAP trả về thuộc tính nhạy cảm hoặc thiếu quyền | DTO chỉ chứa thuộc tính cho phép; không log dữ liệu bị bảo vệ. |
+| **SUBTREE_SCOPE** search with identical uid across two different OUs | Two DTOs preserve two distinct **relativeDn/absoluteDn** values. |
+| ContextSource with base **dc=example,dc=org** | **getDn()** is relative to that base; **getNameInNamespace()** reflects the full DN per provider. |
+| Search base **ou=people** and entry resides in a child OU | Mapper does **not** strip **ou=engineering** from the DN. |
+| **mail** attribute is absent | Mapper handles **null** per DTO contract. |
+| Mapper uses **ContextMapper** with **setReturningObjFlag(true)** | Receives context from DefaultDirObjectFactory and reads DN/attributes. |
+| Replaced with custom **DirObjectFactory** | Tests verify the object type passed into ContextMapper; no blind casting. |
+| DN contains escaped comma and a two-AVA RDN | **LdapName/Rdn** parses every component accurately. |
+| Group update uses **Name** as member value | Does not generate redundant modifications merely from DN string formatting differences, per adapter/server behavior. |
+| Entry changes DN after application saves DTO | Write layer detects stale DN and handles via identity/concurrency rules. |
+| LDAP returns sensitive attributes or lacks permissions | DTO contains only permitted attributes; protected data is not logged. |
 
-Unit test có thể tạo **DirContextAdapter** mẫu để kiểm tra **ContextMapper** và adapter **NameAwareAttributeMapper** tự định nghĩa. Integration test cần LDAP server tương thích để xác minh **getNameInNamespace()**, hành vi khi base DN khác nhau, search scope, ACL và rename/move thực tế.
+Unit tests can instantiate sample **DirContextAdapter** objects to test **ContextMapper** and a custom **NameAwareAttributeMapper** adapter. Integration tests require a compatible LDAP server to verify **getNameInNamespace()**, behavior across differing base DNs, search scopes, ACLs, and actual rename/move operations.
 
-## Ghi nhớ
+## Key Takeaways
 
-**DN-aware mapping** nghĩa là kết quả map giữ **định danh LDAP** cùng với các thuộc tính của entry. **AttributesMapper** chỉ nhận **Attributes**; để biết DN của từng search result trong Spring LDAP, dùng **ContextMapper** kết hợp **DirContextOperations.getDn()** hoặc **getNameInNamespace()**. Nếu muốn API **NameAwareAttributeMapper**, hãy **tự định nghĩa interface và adapter** với đầu vào **(Attributes, Name)**, vì đó không phải interface mapper chuẩn đang được Javadoc Spring LDAP công bố. Luôn phân biệt DN tương đối và DN đầy đủ, xử lý cấu trúc DN bằng **LdapName/Rdn**, và kiểm tra identity/ACL trước thao tác ghi.
+**DN-aware mapping** means the mapped result retains the **LDAP identifier** alongside the entry's attributes. **AttributesMapper** only receives **Attributes**; to obtain the DN of each search result in Spring LDAP, use **ContextMapper** together with **DirContextOperations.getDn()** or **getNameInNamespace()**. If you want a **NameAwareAttributeMapper** API, **define the interface and adapter yourself** with **(Attributes, Name)** inputs, as it is not a standard mapper interface published in Spring LDAP's Javadoc. Always distinguish relative DNs from full DNs, parse DN structures with **LdapName/Rdn**, and verify identity and ACLs prior to write operations.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP – AttributesMapper API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/AttributesMapper.html).
 - [Spring LDAP – ContextMapper API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/ContextMapper.html).

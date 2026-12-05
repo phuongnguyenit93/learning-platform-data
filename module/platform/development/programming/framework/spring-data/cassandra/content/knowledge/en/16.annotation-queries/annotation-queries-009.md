@@ -1,21 +1,21 @@
-# Tham số collection, IN và giới hạn kích thước đầu vào
+# Collection Parameters, IN, and Input Size Limits
 
-Khi viết truy vấn bằng **`@Query` trong Spring Data Cassandra**, bạn có thể cần nhận **một tập ID** từ ứng dụng để lấy nhiều bản ghi: “Xem thông tin của 10 booking trong ngày”, “Đối chiếu 20 mã sự kiện đã chọn”, hoặc “Lấy một nhóm đơn hàng theo khóa”. CQL hỗ trợ toán tử **`IN`** và cơ chế **bind tham số collection** cho một số dạng điều kiện khóa. Tuy nhiên, một danh sách ID càng lớn **không tự động trở thành một truy vấn hiệu quả**: nó có thể tăng tải lên coordinator, số partition cần liên hệ, độ trễ, dung lượng request và bộ nhớ của ứng dụng.
+When writing queries with **`@Query` in Spring Data Cassandra**, you may need to accept **a set of IDs** from the application to fetch multiple records: "View details of 10 bookings on a day," "Reconcile 20 selected event IDs," or "Fetch a group of orders by key." CQL supports the **`IN`** operator and **collection parameter binding** for certain key conditions. However, a larger ID list **does not automatically stay an efficient query**: it can increase coordinator load, the number of contacted partitions, latency, request payload size, and application memory pressure.
 
-Bài học thuộc chương **Truy vấn `@Query`** của module **`SPRING_DATA_CASSANDRA`**. Module tập trung vào entity mapping, repository, `CassandraTemplate` và CQL, cùng những quy tắc thiết kế bảng theo truy vấn, partition key, consistency level, paging và hiệu năng của hệ thống dữ liệu phân tán. Trọng tâm ở đây là **dùng `IN` đúng phạm vi, bind list an toàn, giới hạn đầu vào và biết khi nào phải đổi cách truy vấn**.
+This lesson belongs to the **`@Query` Queries** chapter of the **`SPRING_DATA_CASSANDRA`** module. The module covers entity mapping, repositories, `CassandraTemplate`, and CQL alongside query-driven table design, partition keys, consistency levels, paging, and distributed performance. The focus here is **using `IN` within proper bounds, binding lists safely, capping input sizes, and knowing when to switch query patterns**.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt collection **được dùng làm danh sách giá trị trong `IN`** với cột CQL kiểu `list`, `set` hoặc `map`.
-2. Viết `@Query` có `IN ?N` và tham số Java `List<UUID>`, tránh ghép chuỗi CQL từ dữ liệu người dùng.
-3. Hiểu khác biệt giữa `IN` trên clustering column trong **một partition** và `IN` trên partition key có thể chạm **nhiều partition**.
-4. Kiểm soát **số ID, độ dài request, giá trị null/rỗng, duplicate, quyền tenant và thời gian xử lý**.
-5. Phân biệt số phần tử đầu vào của `IN`, `LIMIT` và **page size** của Java Driver.
-6. Chọn giữa repository `@Query`, `CassandraTemplate`/`CqlOperations` và `CqlSession` khi có yêu cầu kiểm soát cao hơn.
+1. Distinguish a collection **used as a value list in `IN`** from a CQL column of type `list`, `set`, or `map`.
+2. Write `@Query` with `IN ?N` and a Java `List<UUID>` parameter, avoiding raw string concatenation of user input into CQL.
+3. Understand the difference between `IN` on a clustering column within **one partition** and `IN` on a partition key touching **multiple partitions**.
+4. Enforce limits on **ID count, request size, null/empty values, duplicates, tenant authorization, and processing time**.
+5. Distinguish `IN` input cardinality, `LIMIT`, and Java Driver **page size**.
+6. Choose between repository `@Query`, `CassandraTemplate`/`CqlOperations`, and `CqlSession` when finer control is needed.
 
-## 1. IN làm gì và không làm gì?
+## 1. What Does `IN` Do and What Does It Not Do?
 
-`IN` trong CQL biểu diễn phép kiểm tra một giá trị cột thuộc tập lựa chọn, ví dụ:
+In CQL, `IN` checks whether a column value belongs to a candidate set, for example:
 
 ```sql
 SELECT booking_id, status
@@ -26,44 +26,44 @@ WHERE booking_id IN (
 );
 ```
 
-Ở đây cột `booking_id` là khóa phân vùng của bảng `bookings_by_id` (sẽ được định nghĩa ở mục 3). Hai UUID là **hai giá trị ứng viên** cần tra cứu. Cassandra có thể phải đọc nhiều partition tương ứng. `IN` không tương đương JOIN, không có nghĩa dữ liệu được lưu trong một list, và **không bảo đảm thứ tự kết quả giống thứ tự các giá trị trong danh sách đầu vào**.
+Here, `booking_id` is the partition key of `bookings_by_id` (defined in section 3). The two UUIDs are **two candidate keys** to look up. Cassandra may need to read multiple partitions accordingly. `IN` is not a JOIN, does not mean the data is stored in a list, and **does not guarantee result ordering matches the input list order**.
 
-### Phân biệt ba loại “collection”
+### Distinguishing Three Kinds of "Collection"
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Danh sách giá trị của `IN` | `WHERE booking_id IN ?` | Tập ứng viên để so khớp giá trị khóa/cột được truy vấn hợp lệ |
-| Cột CQL kiểu collection | `tags set<text>`, `scores list<int>` | Dữ liệu **được lưu trong một cột**, không tự là điều kiện `IN` |
-| Java collection | `List<UUID> ids` | Kiểu dữ liệu Java dùng truyền nhiều ID vào một tham số đã bind |
+| Value list for `IN` | `WHERE booking_id IN ?` | Candidate set compared against a validly queryable key/column |
+| Collection CQL column | `tags set<text>`, `scores list<int>` | Data **stored inside one column**, not automatically an `IN` target |
+| Java collection | `List<UUID> ids` | Java type used to pass multiple IDs into a bound parameter |
 
-Với một cột CQL `tags set<text>`, nhu cầu “hàng có chứa tag `VIP`” có thể được mô tả bằng toán tử `CONTAINS` và cần một đường truy vấn/index tương ứng; nó **không phải** `WHERE tags IN ?` để kiểm tra một phần tử trong set.
+For a CQL column `tags set<text>`, checking "rows containing tag `VIP`" uses the `CONTAINS` operator and requires a matching query path/index; it is **not** `WHERE tags IN ?` to test membership in a set.
 
-**Quy tắc:** trước khi viết `IN`, hãy hỏi **cột bên trái `IN` có thuộc khóa hoặc có đường truy vấn được Cassandra hỗ trợ không?** Việc đặt một danh sách vào method repository không làm một cột thường trở thành searchable.
+**Rule:** before writing `IN`, ask **whether the column on the left of `IN` is part of the key or has a Cassandra-supported access path.** Passing a list into a repository method does not make a regular column searchable.
 
-## 2. Hai phạm vi IN quan trọng trong Cassandra
+## 2. Two Important `IN` Scopes in Cassandra
 
-Có hai tình huống khác nhau:
+There are two distinct scenarios:
 
-**A. Nhiều clustering values trong cùng một partition.** Ví dụ `tenant_id` và `booking_day` cố định, chỉ `booking_id` nhận nhiều giá trị. Cassandra có thể định vị một partition rồi chọn một số hàng bên trong.
+**A. Multiple clustering values within one partition.** For example, `tenant_id` and `booking_day` are fixed while `booking_id` takes multiple values. Cassandra locates one partition and selects matching rows inside it.
 
-**B. Nhiều partition keys.** Ví dụ `booking_id` là partition key duy nhất và `WHERE booking_id IN (...)` chứa 20 ID. Truy vấn có thể liên hệ **nhiều partition/replica**; chi phí không giống một point lookup duy nhất.
+**B. Multiple partition keys.** For example, `booking_id` is the sole partition key and `WHERE booking_id IN (...)` supplies 20 IDs. The query can contact **many partitions/replicas**; its cost is not equivalent to a single point lookup.
 
 ```mermaid
 flowchart TD
-    A["Một API nhận danh sách bookingIds"] --> B{"Schema/table dùng để đọc?"}
-    B -->|"Theo tenant và ngày"| C["WHERE tenant_id = ? AND booking_day = ? AND booking_id IN ?"]
-    B -->|"Theo booking_id độc lập"| D["WHERE booking_id IN ?"]
-    C --> E["Một partition, nhiều clustering keys"]
-    D --> F["Có thể nhiều partition/replica"]
-    E --> G["Giới hạn ID và đo latency"]
+    A["API receives a list of bookingIds"] --> B{"Schema/table used to read?"}
+    B -->|"By tenant and day"| C["WHERE tenant_id = ? AND booking_day = ? AND booking_id IN ?"]
+    B -->|"By booking_id alone"| D["WHERE booking_id IN ?"]
+    C --> E["Single partition, multiple clustering keys"]
+    D --> F["Potentially multiple partitions/replicas"]
+    E --> G["Cap ID count and measure latency"]
     F --> G
 ```
 
-**Cả A và B đều phải có giới hạn input.** A thường có phạm vi dữ liệu dễ kiểm soát hơn do đủ partition key, nhưng partition lớn/hot vẫn có thể tạo chi phí. B không nên trở thành API “multi-get” với hàng nghìn hoặc hàng triệu ID chỉ vì cú pháp CQL chấp nhận một danh sách.
+**Both A and B must enforce input caps.** Case A typically stays easier to bound because the full partition key is present, though large or hot partitions still carry cost. Case B must never become a "multi-get" API accepting thousands or millions of IDs merely because CQL syntax accepts a list.
 
-## 3. Chuẩn bị schema cho ví dụ chính: IN trong một partition
+## 3. Schema Setup for the Primary Example: Single-Partition `IN`
 
-Giả sử yêu cầu nghiệp vụ là: “Lấy tối đa 20 booking được chọn của **một tenant trong một ngày**”. Thiết kế bảng:
+Suppose the requirement is: "Fetch up to 20 selected bookings for **one tenant on one day**." Table design:
 
 ```sql
 CREATE TABLE IF NOT EXISTS bookings_by_tenant_day (
@@ -77,16 +77,16 @@ CREATE TABLE IF NOT EXISTS bookings_by_tenant_day (
 );
 ```
 
-| Thành phần | Loại khóa | Tác dụng |
+| Component | Key Role | Purpose |
 | --- | --- | --- |
-| `tenant_id` | Partition key, phần 1 | Tách tenant |
-| `booking_day` | Partition key, phần 2 | Bucket theo ngày, hạn chế partition quá lớn |
-| `booking_id` | Clustering column | Xác định hàng trong partition |
-| `created_at` | Cột thường | Thời điểm nghiệp vụ; **không tự được dùng để ORDER BY** |
-| `status` | Cột thường | Trạng thái booking |
-| `total_amount_cents` | Cột thường | Số tiền tính theo đơn vị nhỏ để tránh lỗi biểu diễn số thực |
+| `tenant_id` | Partition key, part 1 | Tenant isolation |
+| `booking_day` | Partition key, part 2 | Daily bucket to keep partitions bounded |
+| `booking_id` | Clustering column | Identifies rows within the partition |
+| `created_at` | Regular column | Business timestamp; **cannot be used in `ORDER BY` directly** |
+| `status` | Regular column | Booking status |
+| `total_amount_cents` | Regular column | Monetary amount in smallest unit to avoid floating-point errors |
 
-Truy vấn phù hợp:
+Matching query:
 
 ```sql
 SELECT tenant_id, booking_day, booking_id,
@@ -100,17 +100,17 @@ WHERE tenant_id = 7847cc7a-8a8d-4970-924b-95cd53f8b3a5
   );
 ```
 
-Ở đây **đủ hai cột partition key** và `IN` áp dụng trên **clustering column duy nhất** là `booking_id`. Đây là một trường hợp có thể kiểm soát tốt cho `@Query`. Các ràng buộc về vị trí `IN` và điều kiện trên clustering columns còn phụ thuộc hình dạng primary key; **không suy ra rằng có thể đặt `IN` vào mọi cột hoặc xen tùy ý với range conditions**.
+Here, **both partition key columns are supplied** and `IN` applies to the **single clustering column** `booking_id`. This is a well-bounded case for `@Query`. Rules governing `IN` placement and clustering predicates still depend on the primary key shape; **never assume you can put `IN` on any column or mix it freely with range conditions**.
 
-### Lưu ý về thứ tự kết quả
+### Note on Result Ordering
 
-Truy vấn có thể trả hàng theo **thứ tự clustering của partition** (trong bảng này là `booking_id` theo thứ tự mặc định), **không phải theo thứ tự danh sách ID đã truyền vào**. Vì `created_at` không phải clustering column, không được yêu cầu `ORDER BY created_at DESC` trực tiếp trên bảng này rồi kỳ vọng Cassandra tự sắp xếp.
+The query returns rows in the **partition's clustering order** (here by `booking_id` in default order), **not in the order of the passed-in ID list**. Because `created_at` is not a clustering column, you cannot add `ORDER BY created_at DESC` directly on this table and expect Cassandra to sort it.
 
-Nếu nghiệp vụ cần “booking mới nhất”, một bảng được thiết kế theo `created_at` trong clustering key sẽ phù hợp hơn. Nếu chỉ muốn trả kết quả theo **thứ tự ID do client yêu cầu**, có thể sắp xếp lại trong Java sau khi lấy **tập kết quả nhỏ, có giới hạn**.
+If the requirement is "newest bookings," a table clustered by `created_at` fits better. If you only need results ordered to match **the client's input ID order**, reorder them in Java after fetching a **small, bounded result set**.
 
-## 4. Entity mapping cho khóa tổng hợp
+## 4. Entity Mapping for the Composite Key
 
-Tầng Spring Data cần hiểu chính xác primary key. Ví dụ lớp khóa:
+Spring Data needs exact primary-key metadata. Example key class:
 
 ```java
 package example.booking.data;
@@ -139,7 +139,7 @@ public class BookingKey implements Serializable {
 
     public BookingKey() {}
 
-    // Thêm constructor, getter/setter, equals và hashCode.
+    // Add constructor, getters/setters, equals, and hashCode.
 }
 ```
 
@@ -170,16 +170,16 @@ public class BookingByTenantDay {
 
     public BookingByTenantDay() {}
 
-    // Thêm constructor/getter/setter; dùng key.getBookingId() sau khi
-    // hoàn thiện các accessor của BookingKey.
+    // Add constructor/getters/setters; use key.getBookingId() after
+    // completing the accessors on BookingKey.
 }
 ```
 
-Đây là **đoạn mapping minh họa**, chưa là hai lớp Java hoàn chỉnh. Hãy bổ sung các thành viên được ghi chú trước khi chạy và kiểm tra kiểu Java phù hợp với driver/conversion trong Spring Data. `@Table` chọn bảng, `@PrimaryKey` gắn khóa với entity, còn `@PrimaryKeyColumn` mô tả từng phần của partition/clustering key.
+This is an **illustrative mapping snippet**, not two complete Java classes. Fill in the noted members before compiling and check Java types against Spring Data's driver/conversions. `@Table` names the table, `@PrimaryKey` attaches the composite key to the entity, and `@PrimaryKeyColumn` describes each partition/clustering column.
 
-## 5. Dùng @Query với collection tham số
+## 5. Using `@Query` with a Collection Parameter
 
-Trong Repository, `@Query` cho phép viết câu CQL tường minh, còn `?0`, `?1`, `?2` là **tham số theo chỉ số phương thức** của Spring Data:
+In a repository, `@Query` accepts explicit CQL where `?0`, `?1`, `?2` are Spring Data's **positional method parameters**:
 
 ```java
 package example.booking.data;
@@ -208,22 +208,22 @@ public interface BookingRepository
 }
 ```
 
-Trong phương thức trên:
+In this method:
 
-1. `?0` nhận một `UUID` ứng với `tenant_id`.
-2. `?1` nhận `LocalDate` ứng với `booking_day`.
-3. `?2` nhận **`List<UUID>`** đại diện danh sách khóa `booking_id` trong toán tử `IN`.
-4. Kết quả được Spring Data Cassandra ánh xạ thành `List<BookingByTenantDay>`.
-5. Tên phương thức diễn đạt rõ “lấy **các booking đã chọn trong ngày**”, không che mất phạm vi partition.
+1. `?0` receives a `UUID` for `tenant_id`.
+2. `?1` receives a `LocalDate` for `booking_day`.
+3. `?2` receives a **`List<UUID>`** representing the `booking_id` list in the `IN` operator.
+4. Spring Data Cassandra maps rows into `List<BookingByTenantDay>`.
+5. The method name states clearly "fetch **selected bookings in a day**" without hiding the partition scope.
 
-**Lưu ý cú pháp và phiên bản:** ví dụ dùng dạng CQL `IN ?2` (một marker đại diện danh sách giá trị). Spring Data sẽ xử lý các tham số `?0`, `?1`, `?2` theo repository query binder. Cú pháp tạo marker CQL và cách driver bind collection cần được kiểm chứng bằng integration test trên **phiên bản Spring Data Cassandra/Cassandra Java Driver và Cassandra server thực tế**. Dạng `IN (?, ?, ?)` là nhiều markers riêng, **khác** với `IN ?` là một marker có giá trị collection.
+**Syntax and version note:** this example uses `IN ?2` (a single marker representing a list of values). Spring Data resolves `?0`, `?1`, `?2` through its repository query binder. Marker generation and collection binding must be verified with integration tests on your **actual Spring Data Cassandra, Cassandra Java Driver, and Cassandra server versions**. `IN (?, ?, ?)` uses multiple distinct markers, **unlike** `IN ?` which uses one collection-valued marker.
 
-### Vì sao không nối chuỗi danh sách UUID?
+### Why Not Concatenate the UUID List into a String?
 
-**Không nên:**
+**Avoid this:**
 
 ```java
-// Sai nguyên tắc: biến danh sách dữ liệu thành một mảnh CQL thô.
+// Wrong practice: turning a data list into a raw CQL fragment.
 String idsText = bookingIds.stream()
         .map(UUID::toString)
         .collect(java.util.stream.Collectors.joining(", "));
@@ -233,51 +233,51 @@ String cql = "SELECT * FROM bookings_by_tenant_day " +
         " AND booking_id IN (" + idsText + ")";
 ```
 
-Ngoài nguy cơ lỗi cú pháp/injection khi một phần cấu trúc không được kiểm soát, cách này tạo query text thay đổi theo từng bộ ID, làm việc quan sát và tái sử dụng prepared statements phức tạp. Dùng **bind arguments có kiểu** để tách cấu trúc CQL khỏi dữ liệu.
+Besides syntax/injection risks whenever parts of input are unchecked, this creates distinct query text for every ID combination, complicating observability and prepared-statement reuse. Use **typed bind arguments** to separate CQL structure from data.
 
-## 6. CQL IN ? và IN (?, ?, ?) khác nhau thế nào?
+## 6. How Do CQL `IN ?` and `IN (?, ?, ?)` Differ?
 
-Hai dạng thường gây nhầm lẫn:
+Two forms commonly cause confusion:
 
 ```sql
--- Một bind marker nhận danh sách các giá trị hợp lệ cho IN:
+-- One bind marker accepting a list of valid values for IN:
 SELECT * FROM bookings_by_tenant_day
 WHERE tenant_id = ?
   AND booking_day = ?
   AND booking_id IN ?;
 
--- Ba bind marker riêng biệt, tương ứng ba giá trị:
+-- Three separate bind markers corresponding to three values:
 SELECT * FROM bookings_by_tenant_day
 WHERE tenant_id = ?
   AND booking_day = ?
   AND booking_id IN (?, ?, ?);
 ```
 
-| Dạng | Truyền tham số | Đánh đổi |
+| Form | Argument Passing | Trade-off |
 | --- | --- | --- |
-| `IN ?` | Một `List<UUID>` cho marker cuối | Query text ổn định theo số phần tử; cần API bind collection tương thích |
-| `IN (?, ?, ?)` | Ba `UUID` riêng, số marker cố định bằng ba | Thay số ID thường phải đổi hình dạng CQL/prepare lại |
-| Ghép `IN (literal1, ...)` | Chuỗi CQL chứa từng giá trị | Không nên dùng cho input động; khó cache và khó kiểm soát |
+| `IN ?` | Single `List<UUID>` for the last marker | Stable query text regardless of list size; needs compatible collection binding |
+| `IN (?, ?, ?)` | Three separate `UUID`s, fixed at three markers | Changing ID count alters CQL shape and requires re-preparing |
+| Concatenating `IN (literal1, ...)` | CQL string embedding each literal | Unsafe for dynamic input; hard to cache and audit |
 
-Khi số ID do người dùng nhập thay đổi từ 1 đến 20, **một marker collection** là mô hình dễ hiểu. Tuy nhiên phải xác nhận dạng query đó được server và tầng Spring Data/driver đang chạy hỗ trợ. Nếu một API không hỗ trợ binding collection theo cách mong muốn, đừng bù bằng cách lấy đầu vào chưa kiểm tra và lắp thẳng thành chuỗi CQL; hãy chọn API driver phù hợp hoặc tạo một số query shapes được kiểm soát.
+When the caller passes anywhere from 1 to 20 IDs, a **single collection marker** is cleaner. Still, verify that your running server and Spring Data/driver stack support collection binding as expected. If an API does not support collection binding in the way you want, never compensate by splicing unchecked input into raw CQL; switch to a supporting driver API or a small set of controlled query shapes.
 
-### Collection parameter không phải một cột collection
+### A Collection Parameter Is Not a Collection Column
 
-`booking_id IN ?` dùng **list các giá trị UUID** cho phép so sánh với **cột đơn kiểu uuid**. Cột `booking_id` **không phải `list<uuid>`** và việc binder nhận `List<UUID>` không thay đổi kiểu CQL của cột đó.
+`booking_id IN ?` passes a **list of UUID values** compared against a **scalar `uuid` column**. `booking_id` is **not `list<uuid>`**, and accepting `List<UUID>` in the binder does not alter the column's CQL type.
 
-## 7. Giới hạn số lượng ID: một phần của API contract
+## 7. Capping ID Count: Part of the API Contract
 
-Giới hạn đầu vào cần được thực hiện **trước khi gọi Repository**, ở ranh giới HTTP/service và được duy trì bởi gateway. Một ví dụ chính sách cho API đọc dữ liệu online:
+Input caps must run **before calling the Repository**, at the HTTP/service boundary and enforced by gateways. An example policy for an online read API:
 
-- Cho phép tối đa **30 ID** trong một request.
-- Nếu danh sách rỗng: **trả collection rỗng** mà không gửi CQL.
-- Nếu đầu vào có phần tử null: từ chối để tránh bind value không hợp lệ.
-- Nếu vượt 30: trả lỗi validation/`400 Bad Request` (hoặc mã lỗi theo API contract).
-- Loại duplicate sau khi kiểm tra giới hạn **raw input**; không chấp nhận một request hàng triệu phần tử giống nhau để rồi mới deduplicate.
+- Allow at most **30 IDs** per request.
+- If the list is empty: **return an empty collection** without sending CQL.
+- If the input contains any `null` element: reject to avoid invalid bind values.
+- If more than 30: return a validation error/`400 Bad Request` (or error code per API contract).
+- Deduplicate only **after** checking the **raw input** cap; never accept a million duplicate elements just to deduplicate them afterward.
 
-**30 không phải giới hạn cố định của Cassandra**; đây là **ngưỡng minh họa**. Giá trị thực cần benchmark theo kích thước mỗi hàng, QPS, topology, số partition và SLO của hệ thống.
+**30 is not a hard Cassandra limit**; it is an **illustrative threshold**. Choose real limits by benchmarking row sizes, QPS, topology, partition count, and system SLOs.
 
-### Service kiểm soát input
+### Service Enforcing Input Controls
 
 ```java
 package example.booking.service;
@@ -309,7 +309,7 @@ public class BookingSelectionService {
         Objects.requireNonNull(bookingIds, "ids");
 
         if (bookingIds.isEmpty()) {
-            return List.of(); // Không gửi IN rỗng đến Cassandra.
+            return List.of(); // Do not send an empty IN to Cassandra.
         }
         if (bookingIds.size() > MAX_IDS) {
             throw new IllegalArgumentException("Too many booking IDs");
@@ -327,28 +327,28 @@ public class BookingSelectionService {
 }
 ```
 
-**Lưu ý:** `authorizedTenantId` phải được lấy/xác minh từ **ngữ cảnh xác thực và phân quyền tin cậy**; không nên đơn giản tin một `tenantId` do client tự gửi. Đoạn mã trên thể hiện **giới hạn và chuẩn hóa danh sách ID**; tầng controller cần chuyển các `IllegalArgumentException` sang phản hồi validation phù hợp, đồng thời còn phải cấu hình **giới hạn byte của HTTP request**.
+**Note:** `authorizedTenantId` must come from a **trusted authentication and authorization context**, never blindly trusted from a client-supplied field. The code above handles **capping and normalizing the ID list**; controllers should translate `IllegalArgumentException` into proper validation responses, and **HTTP request byte limits** must also be configured.
 
-**Vì sao kiểm tra size trước deduplicate?** Nếu request chứa 500.000 UUID giống nhau, việc deduplicate thành một ID sau cùng không xóa chi phí parse và memory của request. Giới hạn raw input trước giúp phát hiện hành vi quá tải sớm.
+**Why check size before deduplication?** If a request sends 500,000 identical UUIDs, deduplicating down to one ID afterward still incurs parsing and memory allocation costs. Capping raw input early stops payload abuse immediately.
 
-## 8. Đầu vào rỗng, null, trùng lặp và phần tử không tồn tại
+## 8. Empty Inputs, Nulls, Duplicates, and Missing Elements
 
-Một số tình huống cần contract rõ:
+Key edge cases requiring an explicit contract:
 
-| Input | Hành vi được khuyến nghị | Lý do |
+| Input | Recommended Behavior | Reason |
 | --- | --- | --- |
-| `ids = null` | Từ chối input không hợp lệ | Không thể hiểu là một danh sách hợp lệ |
-| `ids = []` | Trả `List.of()`, không gọi Cassandra | Tránh phụ thuộc vào cách server xử lý `IN` rỗng |
-| `ids = [a, a, b]` | Giới hạn raw list, sau đó deduplicate thành `[a, b]` | Tránh tìm ID lặp không cần thiết |
-| `ids = [a, null]` | Từ chối | Tránh giá trị khóa không hợp lệ hoặc semantics mơ hồ |
-| `ids = [a, missing]` | Trả những hàng tồn tại và được phép đọc | Không tự tạo hàng ảo cho ID chưa tồn tại |
-| `ids.size() > MAX_IDS` | Trả lỗi trước khi query | Tránh request lớn gây tốn tài nguyên |
+| `ids = null` | Reject invalid input | Cannot be interpreted as a valid list |
+| `ids = []` | Return `List.of()`, skip Cassandra | Avoids relying on how the server handles empty `IN` |
+| `ids = [a, a, b]` | Cap raw list first, then deduplicate to `[a, b]` | Avoids redundant key lookups |
+| `ids = [a, null]` | Reject | Avoids invalid key values or ambiguous semantics |
+| `ids = [a, missing]` | Return only existing authorized rows | Never synthesize phantom records for missing IDs |
+| `ids.size() > MAX_IDS` | Fail before querying | Prevents oversized resource-heavy requests |
 
-**Không bao giờ quy ước `ids = []` là “bỏ lọc và lấy tất cả”** trừ khi API có mục đích hoàn toàn khác và được thiết kế riêng. Đây là một lỗi nguy hiểm vì có thể biến “không chọn booking nào” thành “đọc mọi booking của tenant”.
+**Never treat `ids = []` as "skip filtering and return everything"** unless the API has a completely different, explicitly designed contract. That bug turns "no booking selected" into "dump all bookings for the tenant."
 
-### Danh sách trả về không giữ thứ tự input
+### Returned List Does Not Preserve Input Order
 
-Giả sử client gửi `[bookingB, bookingA, bookingC]`. CQL `IN` không hứa trả các hàng theo đúng thứ tự đó. Nếu API cần giữ thứ tự, có thể **reorder sau khi query**:
+Suppose a client sends `[bookingB, bookingA, bookingC]`. CQL `IN` does not promise rows in that order. If the API must preserve caller order, **reorder after querying**:
 
 ```java
 import java.util.Map;
@@ -366,11 +366,11 @@ List<BookingByTenantDay> ordered = uniqueIds.stream()
     .toList();
 ```
 
-Đoạn trên giả định `BookingKey` đã có `getBookingId()`, `rows` là kết quả đọc, `uniqueIds` đã được validate và ID không trùng trong kết quả. Cách này **không tạo bản ghi giả cho ID không tồn tại** và phải giới hạn kích thước list đầu vào. Trả kết quả theo thứ tự input là **logic của ứng dụng**, không phải bảo đảm của CQL `IN`.
+This assumes `BookingKey` exposes `getBookingId()`, `rows` holds query results, `uniqueIds` was validated, and IDs are unique in the results. It **never creates fake entries for missing IDs** and relies on the input list already being bounded. Preserving input order is **application logic**, not a guarantee of CQL `IN`.
 
-## 9. Tình huống B: IN trên partition key, nhiều partition
+## 9. Scenario B: `IN` on the Partition Key (Multiple Partitions)
 
-Một bảng khác được thiết kế để tra cứu booking trực tiếp theo ID toàn cục:
+Another table may be designed for direct global booking lookup by ID:
 
 ```sql
 CREATE TABLE IF NOT EXISTS bookings_by_id (
@@ -381,7 +381,7 @@ CREATE TABLE IF NOT EXISTS bookings_by_id (
 );
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT booking_id, tenant_id, booking_day, status
@@ -392,21 +392,21 @@ WHERE booking_id IN (
 );
 ```
 
-Điều kiện `IN` ở đây nằm trên **partition key `booking_id`**. Hai ID có thể map tới những partition/tập replica khác nhau. Tăng danh sách lên 100 hay 10.000 ID có thể tạo fan-out lớn, không thể mặc định coi nó như một truy vấn “chỉ một lần đọc đĩa”.
+Here, `IN` operates on **partition key `booking_id`**. The two IDs can map to different partitions and replica sets. Growing the list to 100 or 10,000 IDs causes heavy fan-out and cannot be treated like a single-lookup query.
 
-**Các điểm cần cân nhắc:**
+**Key considerations:**
 
-1. Truy vấn nhiều partition có thể tăng số RPC/round trip bên trong cluster và tải trên coordinator.
-2. Thứ tự kết quả giữa nhiều partition **không phải thứ tự sắp xếp toàn cục có bảo đảm**.
-3. Một request lớn dễ có p99 cao, timeout và retry khuếch đại tải.
-4. Token-aware routing của driver hoạt động tốt nhất khi request có **một routing key cụ thể**; `IN` nhiều partition không biến thành một point lookup duy nhất.
-5. Bảng `bookings_by_id` chứa `tenant_id` như **cột thường**, nên không thể chỉ thêm `AND tenant_id = ?` vào mọi CQL như thể nó là một phần partition key. Cần giải quyết **phân quyền tenant** ở đường API/data model.
+1. Multi-partition queries increase internal cluster RPCs/round-trips and coordinator load.
+2. Result order across multiple partitions has **no global sort guarantee**.
+3. Large requests easily suffer high p99 latency, timeouts, and load-amplifying retries.
+4. The driver's token-aware routing works best with **a single routing key**; a multi-partition `IN` does not collapse into one point lookup.
+5. `bookings_by_id` stores `tenant_id` as a **regular column**, so you cannot simply tack `AND tenant_id = ?` onto arbitrary CQL as if it were part of the partition key. **Tenant authorization** must be handled in the API or data model.
 
-Nếu ứng dụng multi-tenant, hãy bảo đảm mỗi kết quả được xác minh quyền truy cập trước khi trả về, hoặc ưu tiên một bảng/khóa cho phép giới hạn truy vấn theo tenant ngay trong CQL. **Chặn client đọc ID của tenant khác là yêu cầu bảo mật, không chỉ tối ưu hiệu năng.**
+In multi-tenant systems, verify authorization on every returned record before returning it, or prefer a table/key design that scopes queries by tenant directly in CQL. **Blocking clients from reading another tenant's IDs is a security requirement, not just a performance tip.**
 
-## 10. Kết hợp nhiều cột khóa với IN: không được tùy tiện
+## 10. Combining Multiple Key Columns with `IN`: Do Not Guess
 
-Cassandra hỗ trợ `IN` theo **những quy tắc cụ thể về partition key và clustering columns**, không phải bất cứ điều kiện SQL nào cũng hợp lệ. Với bảng `bookings_by_tenant_day` ở mục 3, câu:
+Cassandra allows `IN` only under **specific rules for partition keys and clustering columns**—not every SQL combination is valid. On `bookings_by_tenant_day` from section 3:
 
 ```sql
 SELECT booking_id, status
@@ -416,30 +416,30 @@ WHERE tenant_id = ?
   AND booking_id IN ?;
 ```
 
-có một partition key **đầy đủ** và `IN` trên clustering column của bảng.
+has a **complete** partition key and `IN` on the table's clustering column.
 
-Ngược lại:
+By contrast:
 
 ```sql
--- Thiếu booking_day của composite partition key.
--- Không thể giả định đây là cách đọc hiệu quả một partition:
+-- Missing booking_day from the composite partition key.
+-- Cannot assume this reads a single partition efficiently:
 -- SELECT * FROM bookings_by_tenant_day
 -- WHERE tenant_id = ? AND booking_id IN ?;
 
--- status là cột thường, không được hỗ trợ bởi đường truy vấn hiện tại:
+-- status is a regular column, unsupported by the current access path:
 -- SELECT * FROM bookings_by_tenant_day
 -- WHERE status IN ?;
 ```
 
-Ngay cả khi một truy vấn `IN` trên partition key nhiều thành phần hoặc clustering columns được cho phép ở phiên bản Cassandra cụ thể, **vị trí của `IN` so với những cột khóa còn lại và các điều kiện range/order** vẫn phải tuân quy tắc CQL. Khi thay schema hoặc mở rộng WHERE, hãy xác nhận bằng integration test thay vì copy công thức từ SQL.
+Even when `IN` on a multi-part partition key or clustering column is allowed in a particular Cassandra version, **the position of `IN` relative to other key columns, range conditions, and `ORDER BY`** still obeys strict CQL rules. Whenever changing schemas or `WHERE` clauses, verify with integration tests rather than copying SQL patterns.
 
-### Vì sao không dùng ALLOW FILTERING?
+### Why Avoid `ALLOW FILTERING`?
 
-`ALLOW FILTERING` có thể cho một số truy vấn không theo partition key chạy được bằng cách đọc rồi lọc nhiều dữ liệu. Nhưng nó có thể biến request nhỏ thành **quét nhiều partition hoặc lượng dữ liệu khó dự báo**. Nếu yêu cầu “lọc theo status” trở thành tính năng chính, hãy thiết kế bảng `bookings_by_status_day` hoặc đánh giá index/SAI thích hợp theo phiên bản, cardinality và workload, thay vì tự thêm `ALLOW FILTERING` vào mọi `@Query`.
+`ALLOW FILTERING` lets certain non-partition-key queries run by reading and discarding rows. However, it can turn small requests into **multi-partition scans with unpredictable cost**. If "filter by status" becomes a core feature, design a `bookings_by_status_day` table or evaluate indexes/SAI for your version, cardinality, and workload instead of slapping `ALLOW FILTERING` onto `@Query`.
 
-## 11. Giá trị collection phải được bind, không phải mở rộng tùy ý thành SQL
+## 11. Collection Values Must Be Bound, Never Expanded Arbitrarily as SQL
 
-Trong `@Query`:
+In `@Query`:
 
 ```java
 @Query("""
@@ -452,17 +452,17 @@ List<BookingByTenantDay> findSelectedInDay(
     UUID tenantId, LocalDate day, List<UUID> ids);
 ```
 
-`?2` là tham số phương thức do Spring Data bind; **không phải chỗ chèn một đoạn văn bản CQL thô từ danh sách ID**. Mục tiêu là truyền một collection có kiểu qua tầng binding. Nếu CQL sử dụng bind marker `IN ?`, kiểu của marker phải tương thích với **list các giá trị của cột**.
+`?2` is a method parameter bound by Spring Data; **never a slot for inserting raw CQL text from an ID list**. The goal is passing a typed collection through the binding layer. When CQL uses `IN ?`, the marker type must match a **list of that column's element type**.
 
-**Về `List` và `Set`:** `List<UUID>` là kiểu ví dụ dễ đối chiếu. Dù API HTTP có thể nhận set, hãy biết rõ contract chuyển đổi collection của Spring Data và driver. Trong đường dùng Java Driver, `setList(index, ids, UUID.class)` thể hiện rõ kiểu marker. Không mặc định mọi loại Java collection sẽ được encode giống nhau với mọi CQL IN marker.
+**About `List` and `Set`:** `List<UUID>` is a clean, clear example type. Even if an HTTP API deserializes a `Set`, know the collection conversion contract of Spring Data and the driver. At the Java Driver level, `setList(index, ids, UUID.class)` makes the marker type explicit. Never assume every Java collection type encodes identically for every CQL `IN` marker.
 
-### Named parameters có thay đổi hiệu năng không?
+### Do Named Parameters Change Performance?
 
-Một số phiên bản Spring Data hỗ trợ tham số theo tên với `@Param`, ngoài tham số theo vị trí. Cách đặt tên làm code dễ đọc hơn ở query dài, **không tự giảm số partition được đọc**. Nếu chuyển từ `?2` sang tên tham số, xác minh syntax repository `@Query` của đúng phiên bản và giữ nguyên kiểm tra input/partition key.
+Some Spring Data versions support named parameters via `@Param` alongside positional parameters. Naming improves readability in long queries, **without reducing how many partitions are read**. If switching from `?2` to a named parameter, verify repository `@Query` syntax on your version and keep all input and partition-key checks intact.
 
-## 12. Java Driver: PreparedStatement với IN ?
+## 12. Java Driver: `PreparedStatement` with `IN ?`
 
-Khi cần kiểm soát statement/caching hoặc chẩn đoán binding collection, có thể xuống mức Java Driver 4.x:
+When you need explicit control over statement caching or collection binding diagnostics, drop down to Java Driver 4.x:
 
 ```java
 import java.time.LocalDate;
@@ -510,23 +510,23 @@ public class BookingDriverQueries {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `session.prepare(...)` tạo một **prepared query shape** để tái sử dụng; không prepare lại cho từng request.
-- `setUuid(0, ...)` và `setLocalDate(1, ...)` gắn hai phần partition key.
-- `setList(2, ids, UUID.class)` gắn **một list UUID** vào marker `IN ?` ở vị trí 2.
-- `LOCAL_QUORUM` là **ví dụ**; mức consistency thực tế cần chọn theo RF, topology và yêu cầu nghiệp vụ.
-- `CqlSession` là tài nguyên dùng chung do Spring quản lý; không `close()` trong method `fetch`.
+- `session.prepare(...)` creates a reusable **prepared query shape**; never re-prepare per request.
+- `setUuid(0, ...)` and `setLocalDate(1, ...)` bind both parts of the partition key.
+- `setList(2, ids, UUID.class)` binds **a list of UUIDs** to the `IN ?` marker at index 2.
+- `LOCAL_QUORUM` is **illustrative**; choose the real consistency level based on RF, topology, and business needs.
+- `CqlSession` is a shared Spring-managed resource; never call `close()` inside `fetch`.
 
-Đây là ví dụ minh họa API driver; tầng production nên hoàn thiện **null checks của tenant/day, authorization, cap byte, metrics và ánh xạ kết quả**. Service ở mục 7 nên là nơi bảo đảm chính sách input thống nhất cho cả repository/template/driver.
+This snippet demonstrates the driver API; production code should also include **null checks for tenant/day, authorization, byte caps, metrics, and result mapping**. Keep a service like section 7 enforcing a unified input policy across repositories, templates, and driver helpers.
 
-### PreparedStatement giúp gì và không giúp gì?
+### What `PreparedStatement` Helps With—and What It Doesn't
 
-Một marker collection `IN ?` giữ **cùng query text** khi số ID thay đổi. Driver có thể tái sử dụng prepared metadata theo query shape. Nhưng `IN` có thể fan-out nhiều partition và server vẫn phải xử lý từng giá trị ứng viên; prepared statement **không làm chi phí đó biến mất**.
+A single collection marker `IN ?` preserves the **same query text** as the ID count varies, letting the driver reuse prepared metadata for that query shape. Still, `IN` can fan out across partitions and the server still evaluates every candidate key; a prepared statement **does not make that work free**.
 
-## 13. CassandraTemplate hoặc CqlOperations khi cần kiểm soát hơn @Query
+## 13. `CassandraTemplate` or `CqlOperations` When You Need More Control Than `@Query`
 
-Repository `@Query` phù hợp khi CQL có một hình dạng cố định và kết quả là entity. Khi cần projection nhỏ, callback hoặc xử lý đặc biệt, có thể dùng **`CqlOperations`** từ `CassandraTemplate`:
+Repository `@Query` works well when CQL has a fixed shape and returns entities. When you need lightweight projections, callbacks, or custom binding, use **`CqlOperations`** from `CassandraTemplate`:
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -535,7 +535,7 @@ import org.springframework.data.cassandra.core.cql.CqlOperations;
 CqlOperations cql = cassandraTemplate.getCqlOperations();
 ```
 
-Ví dụ đường CQL mức thấp với binding arguments:
+Example low-level CQL path with bound arguments:
 
 ```java
 List<UUID> returnedIds = cql.query("""
@@ -548,23 +548,23 @@ List<UUID> returnedIds = cql.query("""
     tenantId, bookingDay, validatedBookingIds);
 ```
 
-Ví dụ cần được kiểm tra trên overload `CqlOperations.query(String, RowMapper, Object...)` của phiên bản Spring Data Cassandra đang dùng, đặc biệt việc truyền `List<UUID>` cho marker `IN ?`. Nếu yêu cầu kiểm soát chuẩn bị/bind typed collection chính xác, phương án **`CqlSession` + `BoundStatement.setList`** ở mục 12 là rõ nhất.
+Verify this against the `CqlOperations.query(String, RowMapper, Object...)` overload in your Spring Data Cassandra version, especially passing `List<UUID>` for `IN ?`. When strict control over typed collection binding and preparation is required, **`CqlSession` + `BoundStatement.setList`** from section 12 is the clearest option.
 
-`CassandraTemplate` với `Query`/`Criteria` cũng cho phép xây query linh hoạt theo entity. Tuy nhiên, khi thêm/bỏ điều kiện với collection, hãy kiểm tra API `Criteria.in(...)` có nhận các giá trị đúng dạng trong phiên bản đang dùng; **không suy đoán rằng truyền một `List` sẽ luôn tự được trải thành N marker tương đương**.
+`CassandraTemplate` with `Query`/`Criteria` also supports building entity queries dynamically. When adding collection filters, verify how `Criteria.in(...)` passes values in your version; **do not assume passing a `List` always expands to N markers or binds identically everywhere**.
 
-**Tại sao không chuyển tất cả API sang driver?** Repository và Template tiết kiệm mã mapping/exception handling cho thao tác chuẩn. Chỉ đi xuống tầng thấp khi abstraction cao hơn chưa diễn đạt đúng contract hoặc cần kiểm soát hiệu năng/statement cụ thể.
+**Why not write everything directly against the driver?** Repositories and templates save boilerplate mapping and exception translation for standard operations. Drop down only when higher-level abstractions cannot express the contract or you need finer statement/performance control.
 
-## 14. IN, LIMIT và page size là ba giới hạn khác nhau
+## 14. `IN`, `LIMIT`, and Page Size Are Three Different Limits
 
-Ba con số rất dễ bị trộn:
+Three numbers that are easily confused:
 
-| Giới hạn | Nó kiểm soát điều gì? | Ví dụ |
+| Limit | What Does It Control? | Example |
 | --- | --- | --- |
-| **Số phần tử IN** | Số ứng viên/key được gửi trong một request | 20 booking IDs |
-| **CQL LIMIT** | Số hàng tối đa mà câu SELECT trả về | `LIMIT 20` |
-| **Driver page size** | Số hàng mục tiêu của mỗi lần fetch một trang | `setPageSize(10)` |
+| **`IN` element count** | Number of candidate keys sent in one request | 20 booking IDs |
+| **CQL `LIMIT`** | Maximum rows returned by the `SELECT` query | `LIMIT 20` |
+| **Driver page size** | Target rows fetched per network page | `setPageSize(10)` |
 
-Ví dụ có 30 ID trong `IN` nhưng `LIMIT 10`:
+Suppose you pass 30 IDs to `IN` with `LIMIT 10`:
 
 ```sql
 SELECT booking_id, status
@@ -575,9 +575,9 @@ WHERE tenant_id = ?
 LIMIT 10;
 ```
 
-**`LIMIT 10` không có nghĩa coordinator chỉ cần xử lý 10 giá trị ID đầu tiên** trong một danh sách 30 giá trị, cũng không bảo đảm đúng 10 ID đầu input được trả về. Nó chỉ giới hạn số hàng kết quả của query theo semantics CQL. Do đó **phải giới hạn số ID trước khi gửi**, độc lập với `LIMIT`.
+**`LIMIT 10` does not mean the coordinator inspects only the first 10 IDs** in a 30-item list, nor does it guarantee returning the first 10 IDs from the input order. It only caps total rows returned per CQL semantics. Therefore, **cap the ID list before sending**, independently of `LIMIT`.
 
-Với Java Driver:
+With Java Driver:
 
 ```java
 BoundStatement query = prepared.bind()
@@ -587,37 +587,37 @@ BoundStatement query = prepared.bind()
     .setPageSize(10);
 ```
 
-`setPageSize(10)` không thay thế cap 30 ID, cũng không thay cho `LIMIT 10`. Nếu query trả về nhiều hơn một trang, `ResultSet` đồng bộ có thể tự tải thêm khi duyệt; `AsyncResultSet` cho phép điều phối fetch theo cách không đồng bộ. Khi thiết kế API trang tiếp theo, giữ đúng query parameters, paging state và giới hạn tổng dữ liệu.
+`setPageSize(10)` does not replace the 30-ID cap, nor does it replace `LIMIT 10`. When a query spans multiple pages, synchronous `ResultSet` fetches subsequent pages automatically during iteration; `AsyncResultSet` lets you drive pages asynchronously. When exposing paginated APIs, preserve the exact query parameters, paging state, and total result bounds.
 
-## 15. Độ lớn đầu vào: số lượng chưa phải mọi thứ
+## 15. Input Magnitude: Item Count Is Not Everything
 
-Với `List<UUID>`, kích thước mỗi phần tử thường ổn định hơn danh sách chuỗi tùy ý. Nhưng một API nhận nhiều collection, chuỗi lớn hoặc nested values có thể còn tăng tải vì:
+With `List<UUID>`, element sizes are fixed and predictable compared to arbitrary strings. Still, APIs accepting large collections, long strings, or nested objects can amplify load via:
 
-- **Request body và parse JSON** trước khi vào repository.
-- **Validation và deduplicate** phải duyệt danh sách.
-- **Serialization/binding** từ Java sang giao thức CQL.
-- **Coordinator và replica** phải tìm dữ liệu tương ứng với từng key.
-- **Response** có thể chứa entity lớn hơn nhiều so với các UUID trong request.
-- **GC/heap và logging** có thể tăng nếu in toàn bộ danh sách ID hoặc materialize nhiều result rows.
+- **Request body size and JSON parsing** before reaching the repository.
+- **Validation and deduplication** scanning the incoming list.
+- **Serialization/binding** from Java types onto the CQL wire protocol.
+- **Coordinator and replicas** looking up every candidate key.
+- **Response size**, which can carry entities far larger than the request UUIDs.
+- **GC/heap and logging overhead** if logging full ID lists or materializing many rows.
 
-Vì vậy nên đặt giới hạn ở **nhiều tầng**:
+Enforce limits across **multiple layers**:
 
-1. **HTTP gateway/controller:** số byte tối đa của request, xác thực, rate limit.
-2. **Service:** số ID tối đa, định dạng/kiểu UUID, null/empty/duplicate và tenant ownership.
-3. **DAO:** query shape cố định, giới hạn kết quả và paging/concurrency.
-4. **Driver/cluster:** timeout, request in-flight, retry, metrics và capacity.
+1. **HTTP gateway/controller:** max request bytes, authentication, rate limiting.
+2. **Service:** max ID count, UUID format/type checks, null/empty/duplicate checks, tenant ownership.
+3. **DAO:** fixed query shape, result caps, paging/concurrency bounds.
+4. **Driver/cluster:** timeouts, in-flight request caps, retries, metrics, capacity planning.
 
-Không có một “giới hạn IN 30 ID” chung cho mọi Cassandra cluster. Hãy xác định ngưỡng trên bằng benchmark với dữ liệu đại diện và **đặt SLA** cho latency/CPU/bytes/partition fan-out.
+There is no universal "30-ID limit" for every Cassandra cluster. Determine safe thresholds by benchmarking representative data and **setting SLAs** for latency, CPU, bytes, and partition fan-out.
 
-### Vì sao không gửi một triệu ID rồi chia nhỏ bằng LIMIT?
+### Why Not Send a Million IDs and Slice with `LIMIT`?
 
-CQL `LIMIT` giới hạn **kết quả**, không phải số giá trị của predicate. Một danh sách một triệu ID vẫn tạo payload lớn và chi phí phân tích/binding/điều phối. Hãy **từ chối request quá lớn** hoặc sử dụng **job/batch processing có giới hạn concurrency** khi nghiệp vụ thực sự cần xử lý nhiều ID.
+CQL `LIMIT` caps **returned rows**, not predicate candidates. A list of a million IDs still creates massive request payloads and parsing/binding/coordination overhead. **Reject oversized requests** or use **concurrency-bounded batch/background jobs** when business workflows genuinely must process many IDs.
 
-## 16. Quyền tenant và an toàn dữ liệu
+## 16. Tenant Authorization and Data Safety
 
-Trong hệ thống đa tenant, danh sách booking IDs có thể bị đoán hoặc lấy từ nơi khác. Không được giả định rằng có `IN` là đủ để giới hạn quyền truy cập.
+In multi-tenant systems, booking IDs might be guessed or leaked across callers. Never assume `IN` alone enforces access control.
 
-Với bảng `bookings_by_tenant_day`, truy vấn bắt buộc:
+For `bookings_by_tenant_day`, the query requires:
 
 ```sql
 WHERE tenant_id = ?
@@ -625,69 +625,69 @@ WHERE tenant_id = ?
   AND booking_id IN ?
 ```
 
-Giá trị `tenant_id` nên lấy từ **principal đã xác thực/được cấp quyền**, không chỉ từ field JSON do caller tự khai. `booking_day` cũng phải được kiểm tra quyền/phạm vi nghiệp vụ. Nếu kết quả chứa thông tin cá nhân, cần thực thi chính sách authorization và data minimization trước khi trả ra API.
+Take `tenant_id` from an **authenticated/authorized principal**, not an unverified JSON field supplied by the caller. Also validate `booking_day` permissions/bounds. If results contain personal data, enforce authorization and data minimization before returning responses.
 
-Với bảng `bookings_by_id` có partition key chỉ là `booking_id`, truy vấn `IN` không tự giới hạn tenant. Service phải kiểm tra quyền trên **từng bản ghi trả về** hoặc thay data model để query được giới hạn theo tenant. Không giải quyết vấn đề này bằng cách thêm `AND tenant_id = ?` lên cột thường khi CQL không hỗ trợ.
+For `bookings_by_id`, where the partition key is only `booking_id`, an `IN` query does not isolate tenants on its own. The service must verify ownership on **every returned record** or move to a data model scoped by tenant in CQL. Never try to patch this by adding `AND tenant_id = ?` on an unindexed regular column where CQL rejects it.
 
-**Không log đầy đủ UUID/định danh khách nếu không cần thiết.** Thường chỉ cần log **số ID**, query shape, latency, correlation ID và thông tin tenant ở dạng được phép theo chính sách vận hành.
+**Avoid logging full lists of UUIDs or customer identifiers unnecessarily.** Usually logging **ID count**, query shape, latency, correlation ID, and permitted tenant metadata is enough.
 
-## 17. Retry, timeout và fan-out với IN nhiều partition
+## 17. Retries, Timeouts, and Fan-Out with Multi-Partition `IN`
 
-Một request `WHERE booking_id IN ?` trên bảng `bookings_by_id` có thể yêu cầu coordinator làm nhiều việc hơn so với point query. Khi quá tải:
+A `WHERE booking_id IN ?` request on `bookings_by_id` can make the coordinator work far harder than a single point query. Under load:
 
-1. Một số replica chậm, toàn request bị kéo dài.
-2. Driver gặp timeout và có thể retry theo policy.
-3. Retry lặp trên request nhiều partition có thể **nhân đôi hoặc nhân nhiều lần tải**, làm tình trạng xấu hơn.
-4. Tăng timeout vô điều kiện khiến nhiều request chờ và tăng memory/connection pressure.
+1. One slow replica drags out the entire request.
+2. The driver hits a timeout and may retry per retry policy.
+3. Retrying a multi-partition request can **multiply cluster load**, worsening saturation.
+4. Blindly raising timeouts leaves more requests queued, increasing memory and connection pressure.
 
-**Biện pháp:**
+**Mitigations:**
 
-- Cap số ID/ngày/tenant theo workload; với multi-partition IN thường cần giới hạn thận trọng hơn.
-- Giữ request đồng thời và số retry ở mức được đo kiểm; áp dụng backpressure/rate limiting.
-- Dùng consistency phù hợp replication factor/SLA, không tự hạ consistency để “chữa” query model sai.
-- Đo p95/p99 latency, request in-flight, retry, read timeout, CPU/I/O/compaction và hot partitions.
-- Với việc lấy rất nhiều ID, đánh giá **point reads song song có concurrency giới hạn** thay cho một `IN` cực lớn, hoặc một bảng phục vụ truy vấn mới.
+- Cap ID counts per request/day/tenant according to workload; multi-partition `IN` normally requires stricter caps.
+- Keep concurrency and retries bounded and tested; apply backpressure and rate limiting.
+- Pick consistency aligned with replication factor and SLAs rather than lowering consistency to "patch" a flawed query model.
+- Monitor p95/p99 latency, in-flight requests, retries, read timeouts, CPU/I/O/compaction, and hot partitions.
+- When fetching many IDs, benchmark **concurrency-bounded parallel point reads** against a large `IN`, or introduce a dedicated query-driven table.
 
-### Chia lô không có nghĩa tạo CQL BATCH để đọc
+### Batching Reads Does Not Mean Using CQL `BATCH`
 
-CQL `BATCH` hướng tới nhóm mutations ghi, **không phải cơ chế SELECT nhiều ID nhanh hơn**. “Batch read” ở tầng ứng dụng là chia input thành các nhóm có giới hạn rồi điều phối những truy vấn đọc riêng. Chọn giữa `IN` và bounded parallel point reads bằng **phép đo**, vì phương án nào tốt hơn phụ thuộc số partition, topology và tải.
+CQL `BATCH` is meant for grouping write mutations, **not speeding up multi-ID `SELECT`s**. "Batch reading" at the application layer means splitting inputs into bounded chunks and running separate read queries. Choose between `IN` and bounded parallel point reads via **measurement**, since the winner depends on partition count, topology, and load.
 
-## 18. Thứ tự, kết quả thiếu và tính nhất quán
+## 18. Ordering, Missing Results, and Consistency
 
-Một request gồm 20 IDs có thể nhận lại 17 hàng vì 3 ID chưa tồn tại, đã bị xóa/TTL hết hạn, hoặc chưa khả kiến theo điều kiện đọc. Đây **không tự chứng minh** query sai.
+A request with 20 IDs might return only 17 rows because 3 IDs never existed, were deleted/TTL-expired, or are not yet visible under the read consistency level. That **does not prove the query is broken**.
 
-**Những câu hỏi contract cần định nghĩa:**
+**Contract questions to define upfront:**
 
-- Có trả danh sách **chỉ gồm những hàng tìm thấy**, hay báo lỗi nếu thiếu ID?
-- Có cần giữ **thứ tự IDs đầu vào** không?
-- Có cần trả kết quả theo **sắp xếp thời gian** không? Nếu vậy schema có hỗ trợ không?
-- Có cần đảm bảo **read-your-writes** với consistency và topology đang dùng không?
-- Nếu dữ liệu thay đổi trong lúc đọc nhiều partition, API có cần snapshot transaction không?
+- Return a list containing **only found rows**, or fail if any ID is missing?
+- Must the API preserve **input ID order**?
+- Must results be sorted **chronologically**? If so, does the schema support it?
+- Does the flow require **read-your-writes** under the chosen consistency and topology?
+- If rows mutate while reading across partitions, does the caller expect transactional snapshot isolation?
 
-`IN` không mặc nhiên cho **snapshot nhất quán trên nhiều partition**, và Cassandra không có JOIN/transaction đọc nhiều partition giống hệ RDBMS. Consistency level của từng thao tác phải được lựa chọn đúng với replication factor và nghiệp vụ; nó không tự cung cấp thứ tự input hoặc bảo đảm tất cả các key đều tồn tại.
+`IN` does not provide **consistent multi-partition snapshots**, and Cassandra has no relational multi-partition JOINs or read transactions. Choose consistency levels per operation against replication factor and business requirements; CL neither preserves input order nor guarantees all requested keys exist.
 
-Khi API cần **thứ tự caller đưa vào**, giữ thứ tự ở service sau khi nhận những hàng đã đọc. Khi cần **top N theo thời gian**, nên thiết kế bảng theo truy vấn và clustering order; không lấy 20 kết quả ngẫu nhiên từ `IN` rồi sort trong Java và gọi đó là top 20 toàn hệ thống.
+When an API needs **caller input order**, reorder rows in the service after fetching. When it needs **top N chronologically**, model the table with clustering order and `LIMIT`; never grab 20 arbitrary rows via `IN`, sort them in Java, and call it a global top 20.
 
-## 19. Khi nào không dùng IN?
+## 19. When Not to Use `IN`
 
-| Nhu cầu | IN có phù hợp? | Phương án xem xét |
+| Requirement | Does `IN` Fit? | Alternative to Consider |
 | --- | --- | --- |
-| 5–20 ID trong **một partition tenant/ngày** | Thường phù hợp, sau khi validate | `@Query` `IN` trên clustering key |
-| 1 ID với khóa đầy đủ | Thường không cần `IN` | `findById` hoặc `WHERE key = ?` |
-| Hàng nghìn ID xuyên rất nhiều partition | Rủi ro fan-out/tail latency | Bounded parallel reads, job phân lô hoặc data model riêng |
-| Lấy 20 booking mới nhất của tenant | `IN` không phải công cụ chính | Bảng clustering theo thời gian và `LIMIT` |
-| Tìm theo `status` hoặc một cột thường không có đường truy vấn | Không tự giải quyết | Bảng theo query, đánh giá index/SAI |
-| Đọc toàn bộ data analytics | Không phù hợp làm một API IN khổng lồ | Luồng xử lý batch/analytics chuyên dụng |
-| Lọc phần tử của cột `set/list` | `IN` không tự là “contains” | `CONTAINS` khi có index/đường truy vấn hợp lệ |
-| Cần thứ tự theo IDs input | Không tự bảo đảm | Reorder kết quả nhỏ ở service |
+| 5–20 IDs in **one tenant/day partition** | Usually yes, with validation | `@Query` `IN` on clustering key |
+| 1 ID with full key | Usually no `IN` needed | `findById` or `WHERE key = ?` |
+| Thousands of IDs across many partitions | High fan-out/tail-latency risk | Bounded parallel reads, batch jobs, or dedicated data model |
+| Latest 20 bookings for a tenant | `IN` is the wrong tool | Time-clustered table with `LIMIT` |
+| Search by `status` or unindexed regular column | Does not solve it | Query-driven table or evaluated index/SAI |
+| Full analytics exports | Unsuitable as one giant `IN` API | Dedicated batch/analytics pipeline |
+| Filtering elements inside a `set`/`list` column | `IN` is not "contains" | `CONTAINS` with an appropriate index/access path |
+| Exact input ID ordering | Not guaranteed by CQL | Reorder small result set in service |
 
-**Quy tắc:** chỉ dùng `IN` nếu **số ứng viên có thể giới hạn**, query shape được Cassandra hỗ trợ và chi phí được kiểm soát. Một giải pháp “một câu CQL thay cho nhiều câu” không đương nhiên nhanh hơn.
+**Rule:** use `IN` only when **candidate count is strictly bounded**, the query shape is Cassandra-supported, and cost is measured. Replacing several queries with "one CQL query" is not automatically faster.
 
-## 20. Bài thực hành từ CQL đến @Query
+## 20. Hands-on Walkthrough: From CQL to `@Query`
 
-### Bước 1 — Tạo bảng thực hành
+### Step 1 — Create the Practice Table
 
-Trong keyspace mà `CqlSession` đã chọn:
+In the keyspace selected by your `CqlSession`:
 
 ```sql
 CREATE TABLE IF NOT EXISTS bookings_by_tenant_day (
@@ -701,7 +701,7 @@ CREATE TABLE IF NOT EXISTS bookings_by_tenant_day (
 );
 ```
 
-### Bước 2 — Ghi ba booking
+### Step 2 — Insert Three Bookings
 
 ```sql
 INSERT INTO bookings_by_tenant_day (
@@ -741,7 +741,7 @@ INSERT INTO bookings_by_tenant_day (
 );
 ```
 
-### Bước 3 — Kiểm tra IN bằng CQL
+### Step 3 — Verify `IN` in CQL
 
 ```sql
 SELECT booking_id, status
@@ -754,11 +754,11 @@ WHERE tenant_id = 7847cc7a-8a8d-4970-924b-95cd53f8b3a5
   );
 ```
 
-Kết quả mong đợi có **hai booking tương ứng**, không bảo đảm thứ tự giống thứ tự hai ID trong `IN`.
+Expect **the two matching bookings**, without any guarantee that they return in the exact order listed in `IN`.
 
-### Bước 4 — Đọc qua Repository
+### Step 4 — Read via the Repository
 
-Hoàn thiện entity/`BookingKey` ở mục 4, dùng `BookingRepository` ở mục 5 rồi gọi:
+Complete the entity/`BookingKey` from section 4, use `BookingRepository` from section 5, and invoke:
 
 ```java
 UUID tenantId = UUID.fromString(
@@ -773,119 +773,119 @@ List<BookingByTenantDay> found =
     repository.findSelectedInDay(tenantId, day, ids);
 ```
 
-Xác minh **tập booking IDs trả về** bằng phép so sánh set, thay vì khẳng định hai dòng được trả theo thứ tự input. Nếu CQL binding collection của phiên bản đang dùng báo lỗi, kiểm tra cú pháp `IN ?2`/`IN ?` của repository/driver và thử đường typed `BoundStatement.setList` ở mục 12, **không lắp trực tiếp ids thành chuỗi**.
+Assert the **set of returned booking IDs** rather than asserting they arrive in input order. If collection binding throws an error in your version, check repository/driver `IN ?2`/`IN ?` syntax and verify with the typed `BoundStatement.setList` path in section 12—**never concatenate IDs into a raw string**.
 
-### Bước 5 — Kiểm thử input validation
+### Step 5 — Test Input Validation
 
-Chạy các trường hợp:
+Test these cases:
 
-1. Danh sách rỗng → không phát CQL, trả list rỗng.
-2. Một ID hợp lệ → trả tối đa một booking.
-3. Hai ID trùng → chỉ truy vấn một ID sau chuẩn hóa.
-4. Danh sách có `null` → từ chối.
-5. Danh sách 31 ID khi `MAX_IDS = 30` → từ chối trước DAO.
-6. ID không tồn tại → không tạo một hàng giả.
-7. Tenant không được phép → từ chối theo authorization trước khi query.
+1. Empty list → sends no CQL, returns empty list.
+2. One valid ID → returns at most one booking.
+3. Two duplicate IDs → queries only one ID after normalization.
+4. List containing `null` → rejected.
+5. 31 IDs when `MAX_IDS = 30` → rejected before hitting the DAO.
+6. Nonexistent ID → does not fabricate a fake row.
+7. Unauthorized tenant → rejected by authorization before querying.
 
-### Bước 6 — Quan sát hiệu năng
+### Step 6 — Observe Performance
 
-Đo các lần gọi với 1, 5, 10, 20 và 30 ID (trong môi trường dữ liệu đại diện): p95/p99 latency, bytes, số hàng trả về và error/retry. Sau đó nếu có bảng `bookings_by_id`, thử multi-partition IN trên cùng số ID để quan sát khác biệt. **Không coi một lượt benchmark nhỏ là bằng chứng cho một ngưỡng chung của Cassandra.**
+Measure calls with 1, 5, 10, 20, and 30 IDs (on representative data): p95/p99 latency, payload bytes, returned row counts, and errors/retries. Then, if `bookings_by_id` is available, test multi-partition `IN` with the same ID counts to observe the difference. **Never treat a tiny benchmark as proof of a universal Cassandra threshold.**
 
-## 21. Những lỗi phổ biến
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `IN` trên cột thường không có đường truy vấn | Query bị từ chối hoặc quét rộng | Thiết kế bảng/index theo nhu cầu |
-| Chỉ cung cấp một phần composite partition key | Không định vị partition dự kiến | Bind đầy đủ các thành phần bắt buộc |
-| Nối danh sách giá trị vào CQL string | Khó bảo mật, sai kiểu, nhiều query shapes | Bind `List<UUID>` hoặc driver `setList` |
-| Dùng `IN ()` với list rỗng mà không có guard | Hành vi lỗi/không nhất quán theo API | Trả kết quả rỗng sớm |
-| Thấy `IN` list 30 và `LIMIT 10`, nghĩ chỉ xử lý 10 key | Hiểu sai chi phí query | Giới hạn input riêng, LIMIT riêng |
-| Coi `IN` luôn giữ nguyên thứ tự truyền IDs | Trả danh sách sai thứ tự contract | Reorder trong Java nếu cần |
-| Chỉ deduplicate rồi mới giới hạn số ID | Request cực lớn vẫn tốn parse/memory | Cap raw input trước dedup |
-| Tin `tenantId` do client khai mà không xác thực | Lộ dữ liệu khác tenant | Lấy tenant từ principal/authorization |
-| Dùng multi-partition `IN` cực lớn | Coordinator/replica quá tải, p99 tăng | Chia lô có concurrency cap hoặc thiết kế lại |
-| Dùng `ALLOW FILTERING` để ép query theo status | Chi phí scan khó dự báo | Bảng theo query hoặc index phù hợp |
-| Dùng `setPageSize(20)` như giới hạn số ID | Không giới hạn predicate input | Cap collection trước khi gọi driver |
-| Tự động retry nhiều request `IN` sau timeout | Khuếch đại fan-out | Kiểm soát retry/idempotence/backpressure |
+| Using `IN` on an unindexed regular column | Query rejected or triggers wide scan | Design table/index for the access pattern |
+| Providing only part of a composite partition key | Fails to route to intended partition | Bind all required partition key components |
+| Concatenating value lists into CQL strings | Security risks, type errors, query-shape explosion | Bind `List<UUID>` or driver `setList` |
+| Sending `IN ()` with an empty list without guarding | Errors or inconsistent server behavior | Return empty list early without querying |
+| Seeing `IN` of 30 IDs with `LIMIT 10` and thinking only 10 keys are read | Misjudges query cost | Cap input list separately from `LIMIT` |
+| Assuming `IN` preserves input ID order | Returns results violating API contract | Reorder in Java if required |
+| Capping IDs only after deduplication | Huge requests still burn parsing and heap | Cap raw input before deduplication |
+| Trusting client-supplied `tenantId` without auth | Cross-tenant data leak | Take tenant from authenticated principal/authz |
+| Running huge multi-partition `IN` | Coordinator/replica overload, high p99 | Chunk with bounded concurrency or redesign |
+| Adding `ALLOW FILTERING` to force status queries | Unpredictable scan cost | Use a query-driven table or evaluated index |
+| Treating `setPageSize(20)` as an ID count cap | Does not cap predicate input size | Cap the collection before calling the driver |
+| Auto-retrying multi-partition `IN` after timeouts | Amplifies fan-out load | Control retries, idempotency, and backpressure |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** `List<UUID> bookingIds` trong `@Query` với `booking_id IN ?2` có nghĩa cột `booking_id` phải là `list<uuid>` không?
-
-<details>
-<summary>Gợi ý trả lời</summary>
-
-Không. Cột `booking_id` vẫn có kiểu `uuid`. `List<UUID>` là tập giá trị ứng viên để kiểm tra `IN` trên cột khóa.
-</details>
-
-**Câu 2.** Vì sao bảng `bookings_by_tenant_day` ở mục 3 có thể dùng `booking_id IN ?` khi đã biết `tenant_id` và `booking_day`?
+**Question 1.** Does `List<UUID> bookingIds` in `@Query` with `booking_id IN ?2` mean column `booking_id` must be `list<uuid>`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Vì hai giá trị đã xác định **đầy đủ partition key**, còn `booking_id` là clustering column của partition đó. Đây là query shape được thiết kế cho việc chọn nhiều ID trong một partition.
+No. Column `booking_id` remains type `uuid`. `List<UUID>` is the candidate set of values tested by `IN` against that key column.
 </details>
 
-**Câu 3.** `WHERE booking_id IN ?` trên bảng `bookings_by_id` có tương đương một point lookup duy nhất không?
+**Question 2.** Why can `bookings_by_tenant_day` in section 3 use `booking_id IN ?` once `tenant_id` and `booking_day` are known?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. Mỗi ID có thể tương ứng một partition/tập replica khác nhau. Coordinator có thể phải điều phối nhiều đọc, nên cần giới hạn số ID và đo độ trễ/tải.
+Because those two values specify the **full partition key**, while `booking_id` is a clustering column within that partition. This query shape is designed for selecting multiple IDs inside one partition.
 </details>
 
-**Câu 4.** Nếu list rỗng, bạn nên tự động bỏ điều kiện `IN` để trả mọi booking trong ngày không?
+**Question 3.** Is `WHERE booking_id IN ?` on `bookings_by_id` equivalent to a single point lookup?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. Trong API “lấy các ID đã chọn”, list rỗng nghĩa là **không chọn ID nào**. Trả list rỗng mà không query giúp tránh vô tình trả toàn bộ dữ liệu.
+No. Each ID can map to a different partition and replica set. The coordinator may coordinate multiple reads, so you must cap ID count and measure latency/load.
 </details>
 
-**Câu 5.** Tại sao `LIMIT 10` không thay thế validation `bookingIds.size() <= 30`?
+**Question 4.** If the list is empty, should you automatically drop the `IN` clause and return all bookings for the day?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-`LIMIT 10` giới hạn **số hàng kết quả**, còn danh sách `IN` có thể vẫn chứa hàng trăm/hàng nghìn ứng viên mà server phải xử lý. Phải cap input độc lập với LIMIT và page size.
+No. In a "fetch selected IDs" API, an empty list means **no IDs were selected**. Returning an empty list without querying prevents accidentally leaking the whole day's data.
 </details>
 
-**Câu 6.** Vì sao cần kiểm tra tenant ownership trong một API nhận IDs?
+**Question 5.** Why does `LIMIT 10` not replace validating `bookingIds.size() <= 30`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Vì client có thể cung cấp ID không thuộc tenant đang đăng nhập. Query nên dùng tenant được xác thực và/or kiểm tra quyền trên từng kết quả, tùy schema; `IN` không tự thực thi phân quyền.
+`LIMIT 10` caps **returned rows**, while the `IN` list could still carry hundreds or thousands of candidate keys for the server to evaluate. Input caps must be enforced independently of `LIMIT` and page size.
 </details>
 
-**Câu 7.** Cách phân biệt `IN ?` và `IN (?, ?, ?)` khi chuẩn bị statement?
+**Question 6.** Why must tenant ownership be verified in an API taking a list of IDs?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-`IN ?` dùng **một marker** có thể bind một collection các giá trị, còn `IN (?, ?, ?)` có **ba markers riêng**. Một marker collection giúp query shape ổn định khi số ID thay đổi, nhưng phải dùng API/version hỗ trợ.
+Because a caller might submit IDs belonging to a different tenant. Queries should scope by the authenticated tenant and/or verify ownership on every returned row depending on schema; `IN` does not enforce authorization automatically.
 </details>
 
-**Câu 8.** Khi nào nên ngừng dùng một `IN` lớn và chuyển hướng thiết kế?
+**Question 7.** How do `IN ?` and `IN (?, ?, ?)` differ when preparing statements?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Khi danh sách ID lớn, fan-out nhiều partition, p99/timeout/retry tăng, hoặc yêu cầu truy vấn trở thành thường xuyên và không còn giới hạn được. Cân nhắc các truy vấn điểm song song có kiểm soát, job xử lý phân lô hoặc bảng/index chuyên phục vụ query.
+`IN ?` uses **one marker** bound to a collection of values, whereas `IN (?, ?, ?)` uses **three separate markers**. A collection marker keeps the query shape stable as ID count varies, provided your API/version supports it.
 </details>
 
-## 23. Ghi nhớ
+**Question 8.** When should you stop using a large `IN` and change the design?
 
-- **`IN` là phép chọn nhiều giá trị ứng viên** theo cột được CQL hỗ trợ. Nó không có nghĩa bản thân cột là collection và không thay thế thiết kế partition key.
-- Dùng **`@Query` với bind tham số `List<UUID>`**, ví dụ `booking_id IN ?2`, thay vì ghép giá trị đầu vào thành chuỗi CQL. Kiểm tra binding collection trên phiên bản Spring Data/driver đang dùng.
-- **`IN` trong một partition** có chi phí khác **`IN` trên nhiều partition**. Cả hai phải được giới hạn, còn multi-partition thường dễ gặp coordinator fan-out hơn.
-- Bảo vệ API bằng **cap số lượng ID, cap request bytes, null/empty validation, dedup, authorization, rate limit và concurrency**.
-- **Collection input size, CQL LIMIT và driver page size là ba giới hạn độc lập**. LIMIT không làm một list hàng nghìn ID trở nên miễn phí.
-- **Kết quả IN không bảo đảm theo thứ tự ID được truyền**, và số hàng trả về có thể ít hơn số ID vì dữ liệu thiếu, TTL, delete hoặc visibility.
-- **CqlSession.prepare + BoundStatement.setList** hữu ích khi cần kiểm soát typed binding; Repository/Template thích hợp khi mapping và query shape cố định đã đáp ứng.
-- Khi truy vấn có fan-out, hot partition hoặc cần lọc trên cột thường, **xem lại data model và đo hiệu năng**, không dùng `ALLOW FILTERING` hoặc tăng timeout vô hạn.
+<details>
+<summary>Suggested Answer</summary>
 
-### Tài liệu tham khảo
+When the ID list is large, fans out across many partitions, p99/timeouts/retries climb, or the lookup becomes frequent and unbounded. Consider concurrency-bounded parallel point reads, batch jobs, or a dedicated query-driven table/index.
+</details>
+
+## 23. Key Takeaways
+
+- **`IN` tests membership against multiple candidate values** on a CQL-supported column. It does not mean the column itself is a collection and does not replace partition-key design.
+- Use **`@Query` with a bound `List<UUID>`**, such as `booking_id IN ?2`, instead of concatenating inputs into CQL strings. Verify collection binding on your exact Spring Data and driver versions.
+- **Single-partition `IN`** has a very different cost profile from **multi-partition `IN`**. Both require strict caps, and multi-partition `IN` is far more prone to coordinator fan-out.
+- Protect APIs with **ID count caps, request-byte limits, null/empty validation, deduplication, authorization, rate limits, and concurrency bounds**.
+- **Collection input size, CQL `LIMIT`, and driver page size are three independent limits.** `LIMIT` does not make a thousand-ID list cheap.
+- **`IN` results do not guarantee input ordering**, and fewer rows may return than requested due to missing data, TTL expiry, deletions, or visibility rules.
+- **`CqlSession.prepare` + `BoundStatement.setList`** helps when explicit typed binding control is required; repositories/templates fit well when mapping and fixed query shapes already suffice.
+- When queries suffer fan-out, hot partitions, or regular-column filtering, **revisit the data model and benchmark**, rather than reaching for `ALLOW FILTERING` or raising timeouts endlessly.
+
+### References
 
 - [Spring Data for Apache Cassandra – Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html)
 - [Spring Data for Apache Cassandra – CqlTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html)

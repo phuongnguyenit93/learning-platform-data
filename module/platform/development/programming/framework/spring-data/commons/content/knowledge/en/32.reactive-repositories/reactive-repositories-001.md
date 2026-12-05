@@ -1,53 +1,53 @@
-# Reactive Streams, Publisher, Mono và Flux
+# Reactive Streams, Publisher, Mono, and Flux
 
-## Mục tiêu và phạm vi
+## Goals and Scope
 
-Repository reactive của Spring Data biểu diễn kết quả truy cập dữ liệu bằng các publisher thay vì trả ngay entity, collection hoặc giá trị đếm. Để dùng đúng abstraction này, cần hiểu giao thức Reactive Streams và hai kiểu thường gặp của Project Reactor: `Mono<T>` và `Flux<T>`.
+Spring Data reactive repositories represent data access results as publishers instead of immediately returning entities, collections, or count values. To use this abstraction properly, you need to understand the Reactive Streams protocol and the two common Project Reactor types: `Mono<T>` and `Flux<T>`.
 
-Spring Data Commons cung cấp những hợp đồng như `ReactiveCrudRepository`. Module store và driver tương ứng mới quyết định việc truy cập dữ liệu được thực hiện như thế nào. Một kiểu trả về `Mono` không tự chứng minh rằng toàn bộ đường thực thi là non-blocking.
+Spring Data Commons provides contracts such as `ReactiveCrudRepository`. The corresponding store module and driver determine how data access is actually performed. A `Mono` return type does not by itself prove that the entire execution path is non-blocking.
 
-Sau bài học, bạn cần phân biệt được:
+After this lesson, you should be able to distinguish between:
 
-- `Publisher`, `Subscriber` và `Subscription` trong giao thức Reactive Streams.
-- Kết quả không có phần tử, có một phần tử, có nhiều phần tử và kết quả lỗi.
-- Việc xây dựng pipeline với việc thực thi pipeline qua subscription.
-- Backpressure ở mức tín hiệu với giới hạn truy vấn, phân trang và giới hạn tài nguyên.
-- Việc kết hợp thao tác repository với việc tự gọi `subscribe()` hoặc `block()`.
+- `Publisher`, `Subscriber`, and `Subscription` in the Reactive Streams protocol.
+- Empty, single-element, multi-element, and error results.
+- Building a pipeline versus executing a pipeline via subscription.
+- Signal-level backpressure versus query limits, pagination, and resource limits.
+- Composing repository operations versus calling `subscribe()` or `block()` directly.
 
-Ví dụ repository cụ thể trong bài dùng Spring Data R2DBC. Các khái niệm Reactor áp dụng rộng hơn, nhưng mapping, query, transaction và tính năng repository phải phù hợp với từng store.
+The concrete repository examples in this lesson use Spring Data R2DBC. Reactor concepts apply more broadly, but mapping, queries, transactions, and repository features must match each store.
 
-## 1. Từ giá trị trả về đến chuỗi tín hiệu
+## 1. From Return Values to Signal Sequences
 
-Với một API đồng bộ, bên gọi thường chờ thao tác hoàn tất để nhận kết quả:
+With a synchronous API, the caller typically waits for the operation to complete to receive the result:
 
 ```java
 Product product = repository.findById(id);
 ```
 
-Đoạn trên chỉ minh họa hình thức gọi đồng bộ, không phải chữ ký chuẩn của `CrudRepository.findById`, vốn trả `Optional<T>`.
+The snippet above only illustrates a synchronous call style, not the standard signature of `CrudRepository.findById`, which returns `Optional<T>`.
 
-Với API reactive:
+With a reactive API:
 
 ```java
 Mono<Product> result = repository.findById(id);
 ```
 
-`result` không phải một `Product`. Nó là publisher mô tả cách cung cấp kết quả khi được thực thi theo giao thức.
+`result` is not a `Product`. It is a publisher describing how to provide the result when executed according to the protocol.
 
-Một lần truy vấn có thể tạo ra các tín hiệu:
+A single query can produce these signals:
 
 ```text
-Tìm thấy:
+Found:
     onNext(product) -> onComplete
 
-Không tìm thấy:
+Not found:
     onComplete
 
-Truy vấn lỗi:
+Query error:
     onError(exception)
 ```
 
-Với một truy vấn nhiều kết quả:
+For a multi-result query:
 
 ```text
 onNext(product1)
@@ -56,22 +56,22 @@ onNext(product1)
     -> onComplete
 ```
 
-Chuỗi cũng có thể phát một số phần tử rồi lỗi, hoặc có thể là nguồn không hữu hạn. Không phải publisher nào cũng chắc chắn hoàn tất.
+A sequence can also emit a few elements and then error, or it can be an unbounded source. Not every publisher is guaranteed to complete.
 
-Điểm thay đổi quan trọng là bên gọi phải làm việc với cả **dữ liệu, sự vắng mặt, lỗi và thời điểm hoàn tất**, thay vì chỉ làm việc với một giá trị Java có sẵn.
+The key shift is that the caller must handle **data, absence, errors, and completion timing**, rather than only working with a ready Java value.
 
-## 2. Reactive Streams định nghĩa giao thức trao đổi
+## 2. Reactive Streams Defines the Exchange Protocol
 
-Reactive Streams là đặc tả cho việc truyền các phần tử giữa các thành phần theo cơ chế có điều phối nhu cầu. Trong hệ sinh thái Reactor và Spring Data, các interface cơ bản thường dùng thuộc package `org.reactivestreams`.
+Reactive Streams is a specification for transferring elements between components with demand-based flow control. In the Reactor and Spring Data ecosystem, the core interfaces typically belong to the `org.reactivestreams` package.
 
-| Interface | Vai trò |
+| Interface | Role |
 |---|---|
-| `Publisher<T>` | Nguồn cung cấp chuỗi tín hiệu |
-| `Subscriber<T>` | Bên nhận các phần tử và tín hiệu kết thúc |
-| `Subscription` | Kênh để bên nhận yêu cầu thêm phần tử hoặc hủy |
-| `Processor<T, R>` | Vừa là subscriber đầu vào, vừa là publisher đầu ra |
+| `Publisher<T>` | Source providing a sequence of signals |
+| `Subscriber<T>` | Receiver of elements and terminal signals |
+| `Subscription` | Channel for the receiver to request more elements or cancel |
+| `Processor<T, R>` | Both an input subscriber and an output publisher |
 
-Các chữ ký cốt lõi có thể hình dung như sau:
+The core signatures can be visualized as follows:
 
 ```java
 interface Publisher<T> {
@@ -91,9 +91,9 @@ interface Subscription {
 }
 ```
 
-Đây là phần trích lược để giải thích giao thức. Khi viết ứng dụng, import các interface thật thay vì tự định nghĩa lại chúng.
+This is an excerpt to explain the protocol. When writing applications, import the real interfaces instead of redefining them yourself.
 
-Chuỗi tương tác điển hình:
+A typical interaction sequence:
 
 ```text
 Subscriber                         Publisher
@@ -110,34 +110,34 @@ Subscriber                         Publisher
     |<-------- onComplete -------------|
 ```
 
-Một số quy tắc quan trọng:
+Several important rules:
 
-- `onSubscribe` cung cấp subscription trước các tín hiệu dữ liệu.
-- Publisher không được phát số lượng `onNext` vượt nhu cầu còn lại đã được yêu cầu.
-- `request(n)` dùng số dương; các yêu cầu được cộng dồn theo quy tắc của giao thức.
-- `onError` và `onComplete` là tín hiệu kết thúc loại trừ nhau.
-- Sau tín hiệu kết thúc, chuỗi không tiếp tục phát dữ liệu.
-- Tín hiệu hoàn tất hoặc lỗi không cần phải chờ một yêu cầu phần tử mới.
-- `cancel()` yêu cầu dừng; không nên kỳ vọng sau đó luôn có `onComplete`.
+- `onSubscribe` provides the subscription before data signals.
+- The publisher must not emit more `onNext` signals than the remaining requested demand.
+- `request(n)` uses a positive number; requests are accumulated according to the protocol rules.
+- `onError` and `onComplete` are mutually exclusive terminal signals.
+- After a terminal signal, the sequence stops emitting data.
+- A completion or error signal does not need to wait for a new element request.
+- `cancel()` requests stopping; you should not expect `onComplete` to always follow afterward.
 
-Reactive Streams quy định giao thức, không tự cung cấp một database driver, một pool kết nối hay một transaction manager. Nó cũng không phải một lời hứa rằng publisher bất kỳ không chứa mã blocking.
+Reactive Streams specifies the protocol; it does not by itself provide a database driver, a connection pool, or a transaction manager. Nor is it a promise that an arbitrary publisher contains no blocking code.
 
-Java còn có các interface tương tự dưới `java.util.concurrent.Flow`. Chúng là các kiểu khác với `org.reactivestreams`; không trộn import chỉ vì tên phương thức giống nhau.
+Java also has similar interfaces under `java.util.concurrent.Flow`. They are different types from `org.reactivestreams`; do not mix imports just because the method names match.
 
-## 3. Backpressure: bên nhận điều phối nhu cầu
+## 3. Backpressure: The Receiver Regulates Demand
 
-Backpressure cho phép subscriber báo rằng nó sẵn sàng nhận thêm bao nhiêu phần tử, thay vì để nguồn đẩy vô hạn vào bộ nhớ của bên nhận.
+Backpressure allows a subscriber to signal how many more elements it is ready to receive, instead of letting the source push unboundedly into the receiver's memory.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Bên nhận xử lý chậm
-    -> chỉ request một lượng nhỏ
-    -> nguồn tuân thủ không phát quá nhu cầu còn lại
-    -> bên nhận xử lý xong rồi request tiếp
+Slow receiver
+    -> requests only a small amount
+    -> source honors remaining demand and does not over-emit
+    -> receiver finishes processing, then requests more
 ```
 
-Có thể quan sát demand bằng một subscriber minh họa:
+Demand can be observed with an illustrative subscriber:
 
 ```java
 import org.reactivestreams.Subscription;
@@ -160,40 +160,40 @@ Flux.range(1, 5).subscribe(new BaseSubscriber<Integer>() {
 });
 ```
 
-Đoạn trên dùng nguồn số trong bộ nhớ để minh họa giao thức; nó không chứng minh hành vi đọc dữ liệu của một driver. Trong ứng dụng WebFlux, thông thường framework là thành phần điều khiển subscription ở biên HTTP, không cần viết subscriber thủ công trong service.
+The snippet above uses an in-memory numeric source to illustrate the protocol; it does not demonstrate the data-reading behavior of a driver. In a WebFlux application, the framework typically manages the subscription at the HTTP boundary, so you do not need to write manual subscribers in services.
 
-### Backpressure không đồng nghĩa giới hạn truy vấn
+### Backpressure Is Not Query Limiting
 
-Demand nhỏ không bảo đảm database chỉ thực hiện đúng chừng đó công việc. Driver có thể dùng batch, prefetch hoặc bộ đệm; database còn có chi phí thực thi truy vấn riêng.
+Small demand does not guarantee that the database performs only that exact amount of work. The driver may use batching, prefetching, or buffering; the database also has its own query execution cost.
 
-Cần phân biệt:
+Distinguish between:
 
-| Cơ chế | Câu hỏi được giải quyết |
+| Mechanism | Question Addressed |
 |---|---|
-| `request(n)` | Downstream đang sẵn sàng nhận thêm bao nhiêu phần tử? |
-| `limitRate(...)` | Nhu cầu được chia thành các đợt upstream như thế nào? |
-| Giới hạn trong query | Store cần trả tối đa bao nhiêu kết quả theo truy vấn? |
-| Phân trang | Lấy phần nào của một tập kết quả theo thứ tự xác định? |
-| Giới hạn concurrency | Có bao nhiêu tác vụ con được thực hiện đồng thời? |
-| Pool kết nối | Có bao nhiêu kết nối được sử dụng theo cấu hình? |
+| `request(n)` | How many more elements is downstream ready to receive? |
+| `limitRate(...)` | How is demand split into upstream batches? |
+| Query limit | At most how many results should the store return for the query? |
+| Pagination | Which slice of a result set should be fetched in a deterministic order? |
+| Concurrency limit | How many sub-tasks are executed concurrently? |
+| Connection pool | How many connections are used per configuration? |
 
-`take(10)` không tự trở thành một câu SQL có `LIMIT 10`. Nó giới hạn phần tử được nhận ở mức pipeline và có thể dẫn tới hủy upstream, nhưng mức công việc đã thực hiện còn phụ thuộc nguồn.
+`take(10)` does not automatically become a SQL `LIMIT 10` clause. It limits elements received at the pipeline level and can lead to upstream cancellation, but how much work was already performed still depends on the source.
 
-Tương tự, buffering không phải lúc nào cũng là cách giải quyết một nguồn nhanh hơn bên nhận. Bộ đệm không giới hạn có thể chuyển vấn đề thành áp lực bộ nhớ.
+Likewise, buffering is not always the solution when a source is faster than a receiver. Unbounded buffers can turn the problem into memory pressure.
 
-## 4. Publisher là hợp đồng; Mono và Flux là kiểu Reactor
+## 4. Publisher Is the Contract; Mono and Flux Are Reactor Types
 
-`Publisher<T>` chỉ mô tả khả năng subscribe. Project Reactor cung cấp API phong phú để tạo và kết hợp publisher.
+`Publisher<T>` only describes subscribability. Project Reactor provides a rich API for creating and combining publishers.
 
-| Kiểu | Số phần tử dữ liệu | Kết thúc bình thường |
+| Type | Number of Data Elements | Normal Completion |
 |---|---|---|
-| `Mono<T>` | Không hoặc một | Sau không hoặc một `onNext` |
-| `Flux<T>` | Không đến nhiều, có thể không hữu hạn | Khi nguồn kết thúc |
-| `Mono<Void>` | Không có giá trị dữ liệu | Chỉ thể hiện hoàn tất thành công |
+| `Mono<T>` | Zero or one | After zero or one `onNext` |
+| `Flux<T>` | Zero to many, possibly unbounded | When the source ends |
+| `Mono<Void>` | No data value | Only indicates successful completion |
 
-Cả `Mono` và `Flux` đều có thể kết thúc bằng lỗi. Cardinality không mô tả việc truy vấn thành công hay thất bại.
+Both `Mono` and `Flux` can terminate with an error. Cardinality does not describe whether a query succeeds or fails.
 
-Các nguồn đơn giản:
+Simple sources:
 
 ```java
 Mono<String> one = Mono.just("Spring Data");
@@ -206,7 +206,7 @@ Flux<Integer> many = Flux.just(1, 2, 3);
 Flux<Integer> noItems = Flux.empty();
 ```
 
-Reactor không phát `null` như một phần tử dữ liệu hợp lệ.
+Reactor does not emit `null` as a valid data element.
 
 ```java
 String nullableName = null;
@@ -214,50 +214,50 @@ String nullableName = null;
 Mono<String> name = Mono.justOrEmpty(nullableName);
 ```
 
-Trong ví dụ này, `name` hoàn tất rỗng. Không dùng `Mono.just(null)`, không trả `null` thay cho một `Mono` và không để hàm `map` trả `null` để biểu diễn không tìm thấy.
+In this example, `name` completes empty. Do not use `Mono.just(null)`, do not return `null` instead of a `Mono`, and do not have a `map` function return `null` to represent not found.
 
-### Mono<Void> không có onNext
+### Mono<Void> Has No onNext
 
-Một thao tác xóa có thể trả `Mono<Void>`:
+A delete operation can return `Mono<Void>`:
 
 ```java
 Mono<Void> deletion = repository.deleteById(id);
 ```
 
-Nó cho biết thao tác hoàn tất hay lỗi, không cung cấp một `Boolean`, entity đã xóa hoặc số hàng bị ảnh hưởng.
+It indicates whether the operation completed or errored, without providing a `Boolean`, the deleted entity, or the number of affected rows.
 
-Vì không có phần tử, `doOnNext` không phải nơi quan sát thành công của `Mono<Void>`. Nếu cần bước tiếp theo khi hoàn tất, dùng một phép kết hợp như `then(...)` hoặc `thenReturn(...)`.
+Because there are no elements, `doOnNext` is not the place to observe success of a `Mono<Void>`. If you need a next step upon completion, use a composition operator such as `then(...)` or `thenReturn(...)`.
 
-Không suy từ completion rằng chắc chắn một entity đã tồn tại trước khi xóa. Semantics khi không có dữ liệu phải được đối chiếu với hợp đồng API và store.
+Do not infer from completion that an entity necessarily existed before deletion. Semantics when no data matches must be checked against the API and store contract.
 
-## 5. Xây dựng pipeline khác với thực thi pipeline
+## 5. Building a Pipeline Differs from Executing a Pipeline
 
-Các publisher truy cập dữ liệu reactive thường được thiết kế để trì hoãn đường thực thi đến lúc subscription.
+Reactive data access publishers are typically designed to defer the execution path until subscription time.
 
 ```java
 Mono<Product> pending = repository.findById(10L);
 ```
 
-Chỉ giữ biến `pending` không có nghĩa ứng dụng đã nhận được sản phẩm. Các operator tiếp theo xây dựng một mô tả xử lý:
+Merely holding the `pending` variable does not mean the application has received the product. Subsequent operators build a processing description:
 
 ```java
 Mono<String> productName = repository.findById(10L)
         .map(Product::name);
 ```
 
-Thành phần sử dụng cuối cùng mới subscribe để thực hiện pipeline. Trong WebFlux, controller có thể trả publisher cho framework. Trong kiểm thử Reactor, `StepVerifier` có thể là bên subscribe.
+Only the final consumer subscribes to execute the pipeline. In WebFlux, the controller can return the publisher to the framework. In Reactor tests, `StepVerifier` can act as the subscriber.
 
-### Không phải mọi việc đặt cạnh Mono đều được trì hoãn
+### Not Everything Placed Next to Mono Is Deferred
 
-Java vẫn đánh giá đối số trước khi gọi phương thức:
+Java still evaluates arguments before calling a method:
 
 ```java
 Mono<Product> wrong = Mono.just(blockingDao.findById(id));
 ```
 
-Lời gọi `blockingDao.findById(id)` đã chạy trước khi `Mono.just` được tạo. Đổi kiểu biến sang `Mono<Product>` không thay đổi sự thật đó.
+The call `blockingDao.findById(id)` already ran before `Mono.just` was created. Changing the variable type to `Mono<Product>` does not change that fact.
 
-Tương tự:
+Similarly:
 
 ```java
 Mono<UUID> captured = Mono.just(UUID.randomUUID());
@@ -265,9 +265,9 @@ Mono<UUID> generatedPerSubscription =
         Mono.fromSupplier(UUID::randomUUID);
 ```
 
-`captured` giữ UUID đã tạo lúc xây dựng nguồn. Nguồn thứ hai gọi supplier khi được subscribe.
+`captured` holds the UUID generated when constructing the source. The second source invokes the supplier when subscribed.
 
-Nếu cần trì hoãn cả việc tạo publisher:
+If you need to defer creating the publisher itself:
 
 ```java
 Mono<Product> deferred = Mono.defer(
@@ -275,73 +275,73 @@ Mono<Product> deferred = Mono.defer(
 );
 ```
 
-`defer` hữu ích khi nguồn phải được tạo theo ngữ cảnh hoặc trạng thái ở thời điểm subscription. Không cần bọc mọi repository call bằng `defer` một cách máy móc.
+`defer` is useful when the source must be created based on context or state at subscription time. There is no need to mechanically wrap every repository call in `defer`.
 
-## 6. Cold, hot và việc subscribe nhiều lần
+## 6. Cold, Hot, and Subscribing Multiple Times
 
-Nhiều publisher truy vấn dữ liệu là cold: mỗi subscription có thể bắt đầu một lần thực hiện nguồn riêng.
+Many data query publishers are cold: each subscription can start its own execution of the source.
 
 ```java
 Mono<Product> query = repository.findById(10L);
 ```
 
-Nếu pipeline này được subscribe hai lần, không mặc định rằng lần thứ hai dùng lại kết quả từ lần đầu. Nó có thể thực hiện thêm một truy vấn.
+If this pipeline is subscribed to twice, do not assume the second subscription reuses the result from the first. It may execute another query.
 
-Điều này đặc biệt quan trọng với thao tác ghi:
+This is especially important for write operations:
 
 ```text
-Một publisher lưu dữ liệu
-    -> subscription thứ nhất: thực hiện một lần ghi
-    -> subscription thứ hai: có thể thực hiện lại đường ghi
+A save-data publisher
+    -> first subscription: performs a write
+    -> second subscription: may perform the write path again
 ```
 
-Một nguồn hot có thể phát dữ liệu theo một vòng đời chia sẻ, không chờ từng subscriber bắt đầu lại từ đầu. Các operator như chia sẻ hoặc cache còn làm thay đổi hành vi subscription.
+A hot source can emit data along a shared lifecycle, without waiting for each subscriber to start over from the beginning. Operators such as sharing or caching also alter subscription behavior.
 
-Vì vậy:
+Therefore:
 
-- Không coi mọi `Publisher` là một truy vấn cold giống nhau.
-- Không thêm `cache()` chỉ để tránh truy vấn lặp mà chưa xác định thời hạn và dữ liệu có thể cũ.
-- Không tự subscribe trong service rồi lại trả cùng publisher cho controller.
-- Không dùng việc retry như một phép “thử lại giá trị”; retry có thể subscribe lại và lặp tác dụng phụ.
+- Do not treat every `Publisher` as an identical cold query.
+- Do not add `cache()` merely to avoid repeated queries without defining expiration and acceptable staleness.
+- Do not subscribe yourself inside a service and then also return the same publisher to the controller.
+- Do not treat retry as "retrying a value"; retry can re-subscribe and repeat side effects.
 
-Publisher là mô tả nguồn tín hiệu, không phải một biến đã chứa sẵn kết quả cuối cùng.
+A publisher is a description of a signal source, not a variable already holding the final result.
 
-## 7. Hợp đồng ReactiveCrudRepository trong Spring Data Commons
+## 7. The ReactiveCrudRepository Contract in Spring Data Commons
 
-Interface thường dùng:
+Commonly used interface:
 
 ```java
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
 ```
 
-Một số dạng kết quả cơ bản:
+Some basic result shapes:
 
-| Thao tác | Kiểu kết quả điển hình | Ý nghĩa |
+| Operation | Typical Result Type | Meaning |
 |---|---|---|
-| `findById(id)` | `Mono<T>` | Không hoặc một entity |
-| `findAll()` | `Flux<T>` | Chuỗi entity |
-| `save(entity)` | `Mono<S>` | Entity sau thao tác lưu |
-| `saveAll(...)` | `Flux<S>` | Các entity sau khi lưu |
-| `count()` | `Mono<Long>` | Một giá trị đếm khi truy vấn hoàn tất |
-| `existsById(id)` | `Mono<Boolean>` | Một giá trị thể hiện kết quả kiểm tra |
-| `deleteById(id)` | `Mono<Void>` | Tín hiệu hoàn tất hoặc lỗi |
+| `findById(id)` | `Mono<T>` | Zero or one entity |
+| `findAll()` | `Flux<T>` | Sequence of entities |
+| `save(entity)` | `Mono<S>` | Entity after save operation |
+| `saveAll(...)` | `Flux<S>` | Entities after saving |
+| `count()` | `Mono<Long>` | One count value when query completes |
+| `existsById(id)` | `Mono<Boolean>` | One value representing check result |
+| `deleteById(id)` | `Mono<Void>` | Completion or error signal |
 
-Một `Mono<Boolean>` phát `false` khác với `Mono.empty()`: trường hợp đầu có một giá trị dữ liệu, trường hợp sau không có giá trị.
+A `Mono<Boolean>` emitting `false` differs from `Mono.empty()`: the first has one data value, while the second has no value.
 
-Một `Flux<T>` rỗng cũng khác với lỗi truy vấn. “Không có bản ghi phù hợp” thường là kết quả hợp lệ; mất kết nối database là lỗi.
+An empty `Flux<T>` also differs from a query error. "No matching records" is normally a valid result; losing the database connection is an error.
 
-Các hợp đồng chung không quyết định mọi khả năng của store. Cần xác minh riêng:
+Common contracts do not determine all capabilities of a store. You must verify separately:
 
-- Driver và module có hỗ trợ repository reactive hay không.
-- Cú pháp derived query, query annotation và kiểu projection được hỗ trợ.
-- Khả năng sắp xếp, giới hạn kết quả và phân trang.
-- Mapping, conversion, optimistic locking và transaction.
+- Whether the driver and module support reactive repositories.
+- Supported derived query syntax, query annotations, and projection types.
+- Sorting, result limiting, and pagination capabilities.
+- Mapping, conversion, optimistic locking, and transactions.
 
-Spring Data JPA sử dụng JPA/JDBC đồng bộ, không trở thành repository non-blocking chỉ bằng cách đổi chữ ký sang `Mono` hoặc `Flux`. R2DBC và module MongoDB reactive là các hướng tích hợp có hạ tầng reactive tương ứng.
+Spring Data JPA uses synchronous JPA/JDBC and does not become a non-blocking repository merely by changing signatures to `Mono` or `Flux`. R2DBC and the reactive MongoDB module are integration options with corresponding reactive infrastructure.
 
-## 8. Ví dụ R2DBC: entity, repository và DTO
+## 8. R2DBC Example: Entity, Repository, and DTO
 
-Ví dụ dùng một bảng `product`. Database cần schema và chiến lược cấp ID phù hợp; định nghĩa record không tự tạo bảng.
+The example uses a `product` table. The database needs an appropriate schema and ID generation strategy; a record definition does not create the table automatically.
 
 ```java
 import java.math.BigDecimal;
@@ -373,7 +373,7 @@ public interface ProductRepository
 }
 ```
 
-Derived query ở đây biểu diễn điều kiện trên thuộc tính `active`. Khả năng hiểu tên method và chuyển nó thành query thuộc module R2DBC.
+The derived query here expresses a condition on the `active` property. The ability to parse the method name and translate it into a query belongs to the R2DBC module.
 
 DTO:
 
@@ -396,26 +396,26 @@ public record ProductView(
 }
 ```
 
-Mỗi kiểu public được hiểu là một đơn vị mã nguồn riêng. Ứng dụng còn cần dependency, connection factory và cấu hình repository phù hợp với R2DBC; Commons một mình không cung cấp database connection.
+Each public type is understood as a separate source unit. The application also needs the appropriate dependencies, connection factory, and repository configuration for R2DBC; Commons alone does not provide a database connection.
 
-Nếu chuyển sang MongoDB reactive, cần mapping document và cấu hình của MongoDB. Các ý tưởng về `Mono` và `Flux` vẫn dùng được, nhưng annotation mapping của ví dụ không tự chuyển thành mapping MongoDB.
+If switching to reactive MongoDB, MongoDB document mapping and configuration are required. The concepts of `Mono` and `Flux` still apply, but the mapping annotations in this example do not automatically translate into MongoDB mapping.
 
-## 9. map, flatMap và flatMapMany
+## 9. map, flatMap, and flatMapMany
 
-### 9.1. map biến một giá trị thành giá trị khác
+### 9.1. map Transforms One Value into Another
 
 ```java
 Mono<ProductView> view = repository.findById(id)
         .map(ProductView::from);
 ```
 
-Hàm trong `map` nhận `Product` và trả `ProductView`. Nó phù hợp với chuyển đổi giá trị nhanh, không blocking.
+The function in `map` receives a `Product` and returns a `ProductView`. It is suited for fast, non-blocking value transformations.
 
-Nếu nguồn rỗng, hàm chuyển đổi không được gọi. Nếu nguồn lỗi, lỗi được truyền tiếp trừ khi có xử lý phù hợp.
+If the source is empty, the transformation function is not called. If the source errors, the error is propagated unless handled appropriately.
 
-### 9.2. flatMap nối một thao tác trả publisher
+### 9.2. flatMap Chains an Operation Returning a Publisher
 
-Giả sử cần đọc sản phẩm rồi lưu một giá mới:
+Suppose you need to read a product and then save a new price:
 
 ```java
 Mono<Product> updated = repository.findById(id)
@@ -429,9 +429,9 @@ Mono<Product> updated = repository.findById(id)
         ));
 ```
 
-Hàm truyền vào `flatMap` trả `Mono<Product>`. Operator kết hợp thao tác đó vào cùng pipeline.
+The function passed to `flatMap` returns a `Mono<Product>`. The operator flattens and integrates that operation into the same pipeline.
 
-Nếu dùng `map` cho cùng hàm:
+If you use `map` for the same function:
 
 ```java
 Mono<Mono<Product>> nested = repository.findById(id)
@@ -445,13 +445,13 @@ Mono<Mono<Product>> nested = repository.findById(id)
         ));
 ```
 
-kết quả là publisher lồng publisher. Phát ra một `Mono` bên trong không đồng nghĩa thao tác lưu bên trong đã được kết hợp và thực thi đúng như mong muốn.
+the result is a nested publisher. Emitting an inner `Mono` does not mean the inner save operation has been composed and executed as intended.
 
-Đường đọc rồi lưu còn cần chính sách cạnh tranh và transaction nếu nghiệp vụ yêu cầu. `flatMap` kết hợp tín hiệu; nó không tự tạo khóa hay chống mất cập nhật.
+A read-then-save path also needs a concurrency and transaction policy if business rules require it. `flatMap` composes signals; it does not automatically create locks or prevent lost updates.
 
-### 9.3. flatMapMany chuyển từ một giá trị sang nhiều giá trị
+### 9.3. flatMapMany Transitions from One Value to Many Values
 
-Nếu một `Mono<Customer>` cần dẫn tới một truy vấn trả nhiều đơn hàng, kết quả thích hợp là `Flux<Order>`:
+If a `Mono<Customer>` needs to lead to a query returning multiple orders, the appropriate result is `Flux<Order>`:
 
 ```java
 Flux<Order> orders = customerRepository.findById(customerId)
@@ -459,15 +459,15 @@ Flux<Order> orders = customerRepository.findById(customerId)
                 orderRepository.findByCustomerId(customer.id()));
 ```
 
-Đoạn này chỉ minh họa hình dạng kết hợp, giả định các repository và kiểu miền đã được định nghĩa.
+This snippet only illustrates the composition shape, assuming the repositories and domain types are already defined.
 
-Với một `Flux`, `flatMap` có thể kết hợp nhiều publisher con đồng thời và xen kẽ kết quả. Nếu cần xử lý tuần tự theo thứ tự nguồn, `concatMap` là một lựa chọn cần hiểu. Không mặc định `flatMap` bảo toàn thứ tự hoàn tất.
+With a `Flux`, `flatMap` can combine multiple inner publishers concurrently and interleave results. If sequential processing in source order is required, `concatMap` is an option to understand. Do not assume `flatMap` preserves completion order.
 
-Giới hạn concurrency của `flatMap` cũng cần phù hợp với tài nguyên store. Non-blocking không có nghĩa có thể gửi số lượng truy vấn đồng thời không giới hạn.
+The concurrency limit of `flatMap` must also fit the store's resources. Non-blocking does not mean you can issue an unlimited number of concurrent queries.
 
-## 10. Service trả pipeline hoàn chỉnh
+## 10. Services Return Complete Pipelines
 
-Ví dụ sau kết hợp đọc, xử lý không tìm thấy và cập nhật:
+The following example combines reading, not-found handling, and updating:
 
 ```java
 import java.math.BigDecimal;
@@ -531,9 +531,9 @@ public class ProductService {
 }
 ```
 
-Service không tự gọi `subscribe()`. Bên gọi nhận một pipeline chứa cả thao tác chính, lỗi và kết quả.
+The service does not call `subscribe()` itself. The caller receives a pipeline containing the main operation, errors, and result.
 
-Nếu dùng WebFlux, controller có thể trả publisher:
+If using WebFlux, the controller can return the publisher:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -559,21 +559,21 @@ public class ProductController {
 }
 ```
 
-Framework quản lý subscription để xử lý response. Cách ánh xạ lỗi nghiệp vụ sang mã HTTP cần được thiết kế ở lớp web; kiểu exception trong service không tự xác định một hợp đồng HTTP hoàn chỉnh.
+The framework manages the subscription to handle the response. How business errors map to HTTP status codes must be designed at the web layer; exception types in the service do not by themselves define a complete HTTP contract.
 
-Khi lưu một entity bất biến như record, dùng entity mà `save` phát ra. Store có thể trả một instance mới chứa ID hoặc metadata vừa được gán; không mặc định instance đầu vào đã tự thay đổi.
+When saving an immutable entity such as a record, use the entity emitted by `save`. The store may return a new instance containing the newly assigned ID or metadata; do not assume the input instance was mutated in place.
 
-## 11. Phân biệt rỗng, lỗi và hoàn tất không có giá trị
+## 11. Distinguishing Empty, Error, and Value-less Completion
 
-Ba trạng thái này có mục đích khác nhau:
+These three states serve different purposes:
 
-| Trạng thái | Ví dụ | Cách xử lý điển hình |
+| State | Example | Typical Handling |
 |---|---|---|
-| Không tìm thấy giá trị | `findById` hoàn tất rỗng | `switchIfEmpty`, `defaultIfEmpty` hoặc giữ rỗng |
-| Lỗi | Driver phát `onError` | Truyền lỗi, ánh xạ lỗi hoặc phục hồi có chủ đích |
-| Thành công không có dữ liệu | `Mono<Void>` hoàn tất | `then`, `thenReturn` hoặc chỉ chờ hoàn tất |
+| No value found | `findById` completes empty | `switchIfEmpty`, `defaultIfEmpty`, or keep empty |
+| Error | Driver emits `onError` | Propagate error, map error, or recover intentionally |
+| Success without data | `Mono<Void>` completes | `then`, `thenReturn`, or simply wait for completion |
 
-### 11.1. switchIfEmpty không phải xử lý mọi lỗi
+### 11.1. switchIfEmpty Does Not Handle All Errors
 
 ```java
 repository.findById(id)
@@ -582,65 +582,65 @@ repository.findById(id)
         ));
 ```
 
-Đoạn trên chuyển kết quả rỗng thành lỗi nghiệp vụ. Nó không biến lỗi kết nối thành “không tìm thấy”.
+The snippet above turns an empty result into a business error. It does not turn a connection error into "not found".
 
-Không nên dùng một fallback quá rộng như:
+Avoid overly broad fallbacks such as:
 
 ```java
 repository.findById(id)
         .onErrorResume(error -> Mono.empty());
 ```
 
-nếu việc đó khiến mọi lỗi database bị che thành kết quả không có dữ liệu. Chỉ phục hồi những loại lỗi mà nghiệp vụ thực sự cho phép.
+if doing so masks all database errors as no-data results. Only recover from error types that the business rules genuinely allow.
 
-### 11.2. then nối theo tín hiệu hoàn tất
+### 11.2. then Chains on the Completion Signal
 
 ```java
 Mono<String> result = repository.deleteById(id)
         .thenReturn("Deletion operation completed");
 ```
 
-`thenReturn` phát chuỗi sau khi upstream hoàn tất thành công. Nếu upstream lỗi, lỗi vẫn được truyền tiếp.
+`thenReturn` emits the string after upstream completes successfully. If upstream errors, the error is still propagated.
 
-Nó cũng bỏ qua dữ liệu upstream nếu có. Vì thế, đừng dùng `thenReturn` khi cần giá trị entity sau khi lưu; hãy dùng `map` trên kết quả `save`.
+It also ignores upstream data if any. Therefore, do not use `thenReturn` when you need the saved entity value after saving; use `map` on the result of `save`.
 
-### 11.3. zip cần phần tử từ các nguồn dữ liệu
+### 11.3. zip Requires Elements from Data Sources
 
-Khi kết hợp hai `Mono` bằng `zip`, mỗi nguồn cần cung cấp phần tử để tạo kết quả kết hợp. Nếu một nguồn hoàn tất rỗng, không có đủ giá trị để gọi hàm kết hợp.
+When combining two `Mono` instances with `zip`, each source must supply an element to produce the combined result. If one source completes empty, there are not enough values to invoke the combinator function.
 
-Điều này dễ gây nhầm khi dùng `Mono<Void>` với `zip`: hoàn tất thành công không đồng nghĩa phát ra một giá trị `Void`.
+This easily causes confusion when using `Mono<Void>` with `zip`: successful completion does not mean emitting a `Void` value.
 
-Nếu mục tiêu là chờ các thao tác hoàn tất mà không cần ghép dữ liệu, chọn operator có semantics hoàn tất phù hợp thay vì cố ghép các phần tử không tồn tại.
+If the goal is to wait for operations to complete without combining data, choose an operator with appropriate completion semantics rather than trying to zip nonexistent elements.
 
-### 11.4. Operator quan sát không thay đổi ý nghĩa nguồn
+### 11.4. Observation Operators Do Not Alter Source Semantics
 
-`doOnNext` và `doOnError` thường dùng để quan sát, không thay thế `map`, `flatMap` hay một cơ chế phục hồi lỗi.
+`doOnNext` and `doOnError` are typically used for observation, not as replacements for `map`, `flatMap`, or an error recovery mechanism.
 
-Với `Mono`, `doOnSuccess` còn có thể nhận `null` khi nguồn hoàn tất rỗng. Đây là giá trị tham số callback quan sát, không phải một phần tử `null` được phát qua `onNext`.
+For `Mono`, `doOnSuccess` can also receive `null` when the source completes empty. This is an observation callback parameter value, not a `null` element emitted via `onNext`.
 
-## 12. Non-blocking, scheduler và mã legacy
+## 12. Non-Blocking, Schedulers, and Legacy Code
 
-Reactive không đồng nghĩa mỗi thao tác có một thread mới. Một driver non-blocking có thể tiếp tục công việc khi có tín hiệu I/O, thay vì giữ một thread chờ kết quả cho từng request.
+Reactive does not mean every operation gets a new thread. A non-blocking driver can resume work when I/O signals arrive, rather than holding a thread waiting for the result of each request.
 
-Tuy nhiên, nếu gọi JDBC, JPA hoặc một thư viện blocking ngay trong operator:
+However, if you call JDBC, JPA, or a blocking library directly inside an operator:
 
 ```java
 source.map(value -> blockingClient.call(value));
 ```
 
-thread đang chạy operator vẫn bị chặn trong lời gọi đó.
+the thread running the operator is still blocked during that call.
 
-### 12.1. block() là một ranh giới đồng bộ
+### 12.1. block() Is a Synchronous Boundary
 
-`block()` subscribe rồi chờ kết quả trên thread gọi nó. Nếu đặt trong service reactive hoặc event loop, nó phá vỡ cách phối hợp non-blocking và có thể bị từ chối trên những thread không cho phép blocking.
+`block()` subscribes and waits for the result on the calling thread. If placed in a reactive service or event loop, it breaks non-blocking coordination and may be rejected on threads where blocking is disallowed.
 
-Không dùng `block()` để “lấy entity ra khỏi Mono” rồi tiếp tục xử lý trong một endpoint reactive. Hãy kết hợp bằng operator.
+Do not use `block()` to "extract an entity out of a Mono" and continue processing inside a reactive endpoint. Compose with operators instead.
 
-Một ứng dụng đồng bộ hoặc công cụ dòng lệnh có thể chọn một ranh giới chờ có chủ đích. Điều đó cần được phân biệt với việc chặn tùy tiện bên trong pipeline của server.
+A synchronous application or command-line tool may choose an intentional waiting boundary. That should be distinguished from arbitrary blocking inside a server pipeline.
 
-### 12.2. Bọc mã blocking khi phải tích hợp tạm thời
+### 12.2. Wrapping Blocking Code When Temporary Integration Is Needed
 
-Khi cần gọi một API legacy blocking, một mẫu cầu nối thường gặp là:
+When you need to call a blocking legacy API, a common bridge pattern is:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -651,22 +651,22 @@ Mono<Product> legacyResult = Mono
         .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Ví dụ giả định DAO trả `Product` hoặc `null`; `fromCallable` hoàn tất rỗng nếu callable trả `null`.
+The example assumes the DAO returns `Product` or `null`; `fromCallable` completes empty if the callable returns `null`.
 
-Hai phần có nhiệm vụ riêng:
+The two parts have distinct responsibilities:
 
-- `fromCallable` trì hoãn việc gọi DAO đến subscription.
-- `subscribeOn` bố trí việc thực thi nguồn đó trên scheduler phù hợp cho công việc blocking.
+- `fromCallable` defers calling the DAO until subscription.
+- `subscribeOn` schedules execution of that source on a scheduler suitable for blocking work.
 
-Cầu nối vẫn sử dụng thread trong thời gian DAO chờ. Nó không biến JDBC thành driver non-blocking, không loại bỏ giới hạn kết nối và không làm JPA trở thành `ReactiveCrudRepository`.
+The bridge still occupies a thread while the DAO waits. It does not turn JDBC into a non-blocking driver, does not remove connection limits, and does not make JPA a `ReactiveCrudRepository`.
 
-Thêm `publishOn` phía sau một lời gọi blocking đã thực hiện ngay lúc xây dựng pipeline không thể quay ngược thời gian để di chuyển lời gọi đó sang thread khác.
+Adding `publishOn` after a blocking call that already executed during pipeline construction cannot turn back time to move that call onto another thread.
 
-## 13. subscribe(), retry và transaction phải có ranh giới rõ ràng
+## 13. subscribe(), retry, and Transactions Must Have Clear Boundaries
 
-### 13.1. Không tách subscription trong service
+### 13.1. Do Not Detach Subscriptions Inside Services
 
-Cách dễ sai:
+An error-prone approach:
 
 ```java
 public Mono<Void> delete(long id) {
@@ -675,9 +675,9 @@ public Mono<Void> delete(long id) {
 }
 ```
 
-Publisher được trả về không còn biểu diễn thao tác xóa. Bên gọi có thể thấy hoàn tất trước khi xóa xong; lỗi, cancellation và transaction context cũng không còn được phối hợp như một chuỗi thống nhất.
+The returned publisher no longer represents the delete operation. The caller might observe completion before deletion finishes; errors, cancellation, and transaction context are also no longer coordinated as a single chain.
 
-Cách phù hợp với service reactive:
+The approach suited for a reactive service:
 
 ```java
 public Mono<Void> delete(long id) {
@@ -685,50 +685,50 @@ public Mono<Void> delete(long id) {
 }
 ```
 
-Ứng dụng vẫn cần một biên subscribe cuối cùng, nhưng biên đó nên thuộc thành phần điều khiển vòng đời như framework, chương trình chạy tác vụ hoặc công cụ kiểm thử.
+The application still needs a final subscribe boundary, but that boundary should belong to the lifecycle-controlling component such as the framework, a task runner, or a test harness.
 
-### 13.2. retry thực hiện lại nguồn
+### 13.2. retry Re-Executes the Source
 
-`retry` thường hoạt động bằng cách subscribe lại khi nguồn lỗi. Với truy vấn đọc, đó có thể là một lần truy vấn mới. Với thao tác ghi hoặc gọi dịch vụ ngoài, đó có thể là một lần thực hiện tác dụng phụ mới.
+`retry` typically works by re-subscribing when the source errors. For a read query, that can be a new query execution. For a write operation or external service call, it can be a new execution of side effects.
 
-Chỉ retry theo những lỗi, giới hạn và chính sách idempotency phù hợp. Reactive không tự bảo đảm thao tác ghi được thực hiện đúng một lần.
+Only retry according to appropriate error types, limits, and idempotency policies. Reactive does not by itself guarantee exactly-once write execution.
 
-### 13.3. Transaction reactive phụ thuộc hạ tầng phù hợp
+### 13.3. Reactive Transactions Depend on Appropriate Infrastructure
 
-Có `Mono` hoặc `Flux` không tự tạo transaction. Transaction reactive cần transaction manager và cơ chế tích hợp thích hợp với store.
+Having `Mono` or `Flux` does not automatically create a transaction. Reactive transactions require a transaction manager and integration mechanism suited to the store.
 
-Với hạ tầng transaction reactive của Spring, ngữ cảnh transaction đi theo reactive execution context, không nên được hiểu như một transaction đồng bộ chỉ gắn với thread gọi method.
+With Spring's reactive transaction infrastructure, the transaction context follows the reactive execution context and should not be understood as a synchronous transaction tied only to the method-calling thread.
 
-Việc tự tạo subscription ở giữa pipeline có thể tách thao tác ra khỏi ngữ cảnh mà ứng dụng muốn dùng. Thay đổi scheduler cũng không phải cơ chế tự chuyển một transaction JPA đồng bộ thành transaction R2DBC.
+Creating a manual subscription mid-pipeline can detach the operation from the context the application intends to use. Changing schedulers is also not a mechanism that converts a synchronous JPA transaction into an R2DBC transaction.
 
-## 14. Streaming không thay thế phân trang và sắp xếp
+## 14. Streaming Does Not Replace Pagination and Sorting
 
-Một `Flux<Product>` mô tả chuỗi sản phẩm. Nó không tự mang metadata như tổng số phần tử, số trang hoặc tổng số trang.
+A `Flux<Product>` describes a sequence of products. It does not automatically carry metadata such as total element count, page number, or total pages.
 
-Cần thiết kế riêng khi API cần:
+Separate design is required when an API needs:
 
-- Giới hạn số kết quả.
-- Một thứ tự ổn định.
-- Offset hoặc cursor.
-- Tổng số phần tử.
-- Chính sách nhất quán giữa truy vấn dữ liệu và truy vấn đếm.
+- Limiting the number of results.
+- A deterministic order.
+- Offset or cursor.
+- Total element count.
+- A consistency policy between the data query and count query.
 
-Nếu store hỗ trợ tham số `Pageable` hoặc `Sort` cho một dạng query reactive, phải dùng theo hợp đồng của module. Không sao chép mọi chữ ký repository đồng bộ rồi mặc định các kiểu `Page`, `Slice` và publisher đều kết hợp được như nhau.
+If the store supports `Pageable` or `Sort` parameters for a reactive query form, use them according to the module's contract. Do not copy every synchronous repository signature and assume `Page`, `Slice`, and publishers compose identically.
 
-`collectList()` có thể chuyển một `Flux<Product>` thành `Mono<List<Product>>`, nhưng nó gom toàn bộ phần tử đến khi nguồn hoàn tất. Điều đó:
+`collectList()` can turn a `Flux<Product>` into a `Mono<List<Product>>`, but it collects all elements until the source completes. That:
 
-- Dùng bộ nhớ theo kích thước kết quả.
-- Trì hoãn việc cung cấp list cuối cùng đến khi thu thập xong.
-- Không cho ra list hoàn chỉnh với nguồn không bao giờ kết thúc.
-- Không tạo metadata phân trang.
+- Consumes memory proportional to the result size.
+- Delays delivering the final list until collection finishes.
+- Never yields a complete list for a source that never terminates.
+- Does not produce pagination metadata.
 
-Nếu chỉ cần tổng số bản ghi, một truy vấn đếm của repository có thể phù hợp hơn việc tải toàn bộ entity rồi đếm trong ứng dụng.
+If you only need the total record count, a repository count query may be more appropriate than loading all entities and counting them in the application.
 
-## 15. Kiểm tra pipeline và điều tra lỗi
+## 15. Testing Pipelines and Troubleshooting
 
-Reactor Test cung cấp `StepVerifier` để subscribe và xác minh tín hiệu trong kiểm thử.
+Reactor Test provides `StepVerifier` to subscribe and verify signals in tests.
 
-Ví dụ không cần database:
+Example without a database:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -741,14 +741,14 @@ StepVerifier.create(
         .verifyComplete();
 ```
 
-Kiểm tra kết quả rỗng:
+Testing an empty result:
 
 ```java
 StepVerifier.create(Mono.<String>empty())
         .verifyComplete();
 ```
 
-Kiểm tra demand trên một nguồn đơn giản:
+Testing demand on a simple source:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -762,45 +762,45 @@ StepVerifier.create(Flux.range(1, 3), 0)
         .verifyComplete();
 ```
 
-Các ví dụ trên xác minh tín hiệu Reactor, không chứng minh mapping hoặc khả năng non-blocking của driver.
+The examples above verify Reactor signals; they do not prove mapping or non-blocking driver capability.
 
-Với repository thật, cần dựng dữ liệu và application context phù hợp để kiểm tra thêm:
+With a real repository, you need to set up data and an appropriate application context to additionally test:
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Tìm ID tồn tại | Một entity rồi hoàn tất |
-| Tìm ID không tồn tại | Hoàn tất rỗng theo hợp đồng truy vấn |
-| Query không có kết quả | `Flux` rỗng, không bị coi là lỗi |
-| Store phát lỗi | Lỗi được truyền và ánh xạ có chủ đích |
-| Lưu entity có ID được store cấp | Sử dụng đúng entity phát ra từ `save` |
-| Thao tác trả `Mono<Void>` | Kiểm tra completion, không chờ một phần tử |
-| Transaction gồm nhiều bước | Commit/rollback theo hạ tầng reactive đã cấu hình |
+| Find existing ID | One entity then completion |
+| Find non-existent ID | Empty completion per query contract |
+| Query with no results | Empty `Flux`, not treated as an error |
+| Store emits error | Error is propagated and mapped intentionally |
+| Save entity with store-assigned ID | Use the exact entity emitted by `save` |
+| Operation returning `Mono<Void>` | Verify completion, do not expect an element |
+| Multi-step transaction | Commit/rollback per configured reactive infrastructure |
 
-Những dấu hiệu thường gặp khi điều tra:
+Common symptoms during troubleshooting:
 
-| Hiện tượng | Câu hỏi cần kiểm tra |
+| Symptom | Question to Check |
 |---|---|
-| Không thấy truy vấn chạy | Publisher đã được subscribe chưa, có bị bỏ đi không? |
-| Truy vấn chạy hai lần | Có nhiều subscription, retry hoặc nguồn cold được dùng lại không? |
-| Không đi vào `map` | Nguồn có hoàn tất rỗng hoặc lỗi trước đó không? |
-| Lưu không chạy sau khi đọc | Có dùng `map` tạo publisher lồng thay vì `flatMap` không? |
-| `Mono<Void>` không chạy `doOnNext` | Có đang nhầm completion với một phần tử dữ liệu không? |
-| Bộ nhớ tăng khi trả nhiều kết quả | Có `collectList`, buffering hoặc concurrency không phù hợp không? |
-| Server chậm dù dùng `Mono` | Có thao tác blocking hoặc pool kết nối bị giới hạn không? |
-| Lỗi database biến thành “không có dữ liệu” | Có fallback quá rộng đang nuốt lỗi không? |
-| Metadata phân trang bị thiếu | Có đang kỳ vọng `Flux` tự mang thông tin trang không? |
+| Query does not appear to run | Was the publisher subscribed to, or was it discarded? |
+| Query runs twice | Are there multiple subscriptions, a retry, or a reused cold source? |
+| Never enters `map` | Did the source complete empty or error earlier? |
+| Save does not run after read | Was `map` used creating a nested publisher instead of `flatMap`? |
+| `Mono<Void>` does not run `doOnNext` | Is completion being confused with a data element? |
+| Memory grows when returning many results | Is there `collectList`, buffering, or inappropriate concurrency? |
+| Server is slow despite using `Mono` | Is there a blocking operation or a constrained connection pool? |
+| Database error turns into "no data" | Is an overly broad fallback swallowing errors? |
+| Pagination metadata is missing | Is `Flux` expected to carry page metadata on its own? |
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-Với một store có hỗ trợ reactive repository, xây dựng chức năng đọc và sửa giá sản phẩm:
+Using a store that supports reactive repositories, build functionality to read and update product prices:
 
-1. Khai báo repository trả `Mono` cho một kết quả và `Flux` cho nhiều kết quả.
-2. Tạo pipeline đọc một sản phẩm rồi chuyển sang DTO bằng `map`.
-3. Xử lý ID không tồn tại bằng một chính sách rõ ràng.
-4. Nối thao tác đọc và lưu bằng `flatMap`.
-5. Trả publisher từ service lên biên thực thi, không tự subscribe ở giữa.
-6. Kiểm tra kết quả rỗng, kết quả có dữ liệu, lỗi và completion của `Mono<Void>`.
-7. Quan sát số lần truy vấn khi một nguồn được subscribe nhiều lần.
-8. Giải thích vì sao giới hạn demand không tự thay thế phân trang, và vì sao bọc JPA bằng `Mono` chưa tạo ra truy cập dữ liệu non-blocking.
+1. Declare a repository returning `Mono` for a single result and `Flux` for multiple results.
+2. Build a pipeline that reads a product and converts it to a DTO using `map`.
+3. Handle a non-existent ID with a clear policy.
+4. Chain the read and save operations using `flatMap`.
+5. Return the publisher from the service up to the execution boundary without subscribing in the middle.
+6. Test empty results, populated results, errors, and completion of `Mono<Void>`.
+7. Observe the query count when a source is subscribed to multiple times.
+8. Explain why limiting demand does not automatically replace pagination, and why wrapping JPA in `Mono` does not create non-blocking data access.
 
-Điểm cần giải thích được là: **Reactive Streams quy định cách trao đổi tín hiệu và nhu cầu; Publisher là hợp đồng nguồn; Mono và Flux biểu diễn cardinality và cung cấp operator; Spring Data ghép các hợp đồng đó với khả năng thực tế của từng store**.
+The key takeaway to be able to explain is: **Reactive Streams specifies how signals and demand are exchanged; Publisher is the source contract; Mono and Flux represent cardinality and provide operators; Spring Data matches those contracts with each store's actual capabilities**.

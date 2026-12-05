@@ -1,12 +1,12 @@
-# Chọn một kho Git hay nhiều kho theo ranh giới sở hữu
+# Choosing One Git Repository or Multiple Repositories by Ownership Boundary
 
-Khi nhiều ứng dụng Spring Boot lấy cấu hình từ Spring Cloud Config Server, nhóm cần quyết định cấu hình sẽ nằm trong một Git repository dùng chung hay được chia thành nhiều repository theo dịch vụ, nhóm hoặc miền nghiệp vụ. Quyết định này ảnh hưởng đến quyền sở hữu, quyền truy cập, cách review thay đổi, khả năng rollback và độ phức tạp khi vận hành Config Server.
+When multiple Spring Boot applications retrieve configuration from Spring Cloud Config Server, the team must decide whether configuration will live in a single shared Git repository or be split into multiple repositories by service, team, or business domain. This decision affects ownership, access permissions, change reviews, rollback capability, and Config Server operational complexity.
 
-Không có một cách tổ chức phù hợp cho mọi hệ thống. Một kho tập trung thường dễ bắt đầu và thuận tiện khi một nhóm nền tảng quản trị cấu hình cho toàn hệ thống. Nhiều kho phù hợp hơn khi các nhóm có quyền sở hữu, lịch phát hành hoặc yêu cầu truy cập độc lập. Điều quan trọng là ranh giới repository phải phản ánh cách tổ chức và chịu trách nhiệm thực tế, đồng thời cách Config Server định tuyến yêu cầu phải dễ hiểu và kiểm chứng.
+There is no single organization model that fits every system. A single centralized repository is usually easy to start with and convenient when a platform team governs configuration for the whole system. Multiple repositories fit better when teams have independent ownership, release schedules, or access requirements. What matters is that repository boundaries reflect real organizational structure and accountability, and that how Config Server routes requests remains easy to understand and verify.
 
-## 1. Repository cấu hình cần giải quyết những gì?
+## 1. What Must a Configuration Repository Solve?
 
-Một repository cấu hình là nơi lưu các file mà Config Server đọc để trả cấu hình cho Config Client. Nội dung thường gồm cấu hình dùng chung, cấu hình theo tên ứng dụng và cấu hình theo profile. Ví dụ:
+A configuration repository stores the files Config Server reads to return configuration to Config Clients. Content typically includes shared configuration, application-named configuration, and profile-specific configuration. For example:
 
 ```text
 config-repository/
@@ -18,24 +18,24 @@ config-repository/
 └── inventory-service-prod.yml
 ```
 
-Trong ví dụ này, `application.yml` có thể chứa các giá trị mặc định dùng chung; `order-service.yml` và `inventory-service.yml` chứa cấu hình riêng của từng ứng dụng; các file có hậu tố profile mô tả khác biệt theo môi trường.
+In this example, `application.yml` can hold shared default values; `order-service.yml` and `inventory-service.yml` hold each application's specific configuration; files with profile suffixes describe environment differences.
 
-Repository cần hỗ trợ ít nhất các nhu cầu sau:
+The repository must support at least the following needs:
 
-- **Sở hữu rõ ràng:** biết nhóm hoặc người chịu trách nhiệm cho từng thay đổi cấu hình.
-- **Review phù hợp:** thay đổi được xem xét bởi người hiểu tác động của ứng dụng và môi trường.
-- **Quyền truy cập:** chỉ những danh tính cần thiết mới có thể đọc hoặc thay đổi cấu hình.
-- **Lịch sử và rollback:** xác định được phiên bản cấu hình đã được triển khai và cách quay lại phiên bản trước.
-- **Phân phối dự đoán được:** Config Server tìm đúng file theo application, profile và label.
-- **Khả năng vận hành:** cấu trúc repository, nhánh, thẻ và thông tin xác thực có thể được duy trì khi số ứng dụng tăng lên.
+- **Clear ownership:** knowing which team or person is responsible for each configuration change.
+- **Appropriate review:** changes are reviewed by people who understand application and environment impact.
+- **Access control:** only necessary identities can read or modify configuration.
+- **History and rollback:** identifying which configuration version was deployed and how to revert to a previous version.
+- **Predictable distribution:** Config Server locates the right files by application, profile, and label.
+- **Operability:** repository structure, branches, tags, and credentials remain maintainable as the number of applications grows.
 
-Git cung cấp lịch sử commit, branch, tag và cơ chế review thông qua nền tảng lưu trữ. Tuy nhiên, chỉ tạo repository không tự động tạo ra quyền sở hữu hay quy trình phê duyệt. Những điều này cần được quy định trong quyền repository, quy tắc bảo vệ nhánh và quy trình triển khai.
+Git provides commit history, branches, tags, and review mechanisms through the hosting platform. However, simply creating a repository does not automatically establish ownership or approval workflows. Those must be enforced through repository permissions, branch protection rules, and deployment processes.
 
-## 2. Một repository tập trung
+## 2. A Single Centralized Repository
 
-Với mô hình một kho, các ứng dụng dùng chung một repository cấu hình. Config Server đọc một Git URI và chọn file theo tên ứng dụng, profile và label.
+In the single-repository model, applications share one configuration repository. Config Server reads from one Git URI and selects files by application name, profile, and label.
 
-Ví dụ cấu hình Config Server:
+Example Config Server configuration:
 
 ```yaml
 server:
@@ -50,29 +50,29 @@ spring:
           default-label: main
 ```
 
-Các file có thể được tổ chức theo quy ước tên của Spring Cloud Config như `application.yml`, `{application}.yml` và `{application}-{profile}.yml`. Cấu trúc này giúp người vận hành tìm được file cấu hình của dịch vụ mà không cần duy trì một Git URI cho từng ứng dụng.
+Files can be organized following Spring Cloud Config naming conventions such as `application.yml`, `{application}.yml`, and `{application}-{profile}.yml`. This structure helps operators locate a service's configuration files without maintaining a separate Git URI per application.
 
-### Ưu điểm
+### Advantages
 
-- Một nơi để tìm kiếm, review và kiểm tra thay đổi cấu hình của toàn hệ thống.
-- Dễ chia sẻ giá trị mặc định qua `application.yml` và giảm việc sao chép cấu hình chung.
-- Config Server có cấu hình Git đơn giản, ít thông tin xác thực và ít quy tắc định tuyến.
-- Có thể xem nhiều thay đổi liên quan trong cùng một pull request hoặc commit, thuận tiện khi một đợt triển khai cần cập nhật nhiều dịch vụ đồng thời.
-- Dễ áp dụng quy ước chung về tên file, profile, label, kiểm tra cú pháp và quy trình phát hành.
+- A single place to search, review, and validate configuration changes across the whole system.
+- Easy to share default values via `application.yml` and reduce duplication of common configuration.
+- Config Server has a simple Git configuration with fewer credentials and fewer routing rules.
+- Related changes can be reviewed in a single pull request or commit, which is convenient when one release needs to update multiple services together.
+- Easy to enforce common conventions for filenames, profiles, labels, syntax checks, and release workflows.
 
-### Hạn chế
+### Limitations
 
-- Quyền đọc và ghi ở cấp repository có thể quá rộng nếu nhiều nhóm cùng sử dụng nhưng không được phép xem hoặc sửa cấu hình của nhau.
-- Thay đổi ở một khu vực có thể ảnh hưởng dịch vụ khác nếu cấu hình chung bị sửa mà không kiểm tra đầy đủ.
-- Quy trình review dễ trở thành nút thắt nếu mọi thay đổi phải qua một nhóm nền tảng duy nhất.
-- Lịch sử commit chứa thay đổi của nhiều ứng dụng, nên việc xác định phạm vi tác động của một commit cần quy ước rõ.
-- Một repository lớn với nhiều profile và file trùng tên có thể khó điều hướng nếu không có cấu trúc và quy tắc đặt tên nhất quán.
+- Repository-level read and write permissions can be overly broad if multiple teams share the repo but are not permitted to view or edit each other's configuration.
+- Changes in one area can impact other services if shared configuration is modified without thorough testing.
+- The review workflow can easily become a bottleneck if every change has to pass through a single platform team.
+- Commit history contains changes from multiple applications, so determining the blast radius of a commit requires clear conventions.
+- A large repository with many profiles and similarly named files can become hard to navigate without consistent structure and naming rules.
 
-Mô hình tập trung phù hợp khi tổ chức có nhóm nền tảng chịu trách nhiệm chung, các nhóm được phép đọc cùng một phạm vi cấu hình và quy trình phát hành có thể phối hợp. Đây cũng thường là lựa chọn đơn giản cho hệ thống mới có ít dịch vụ.
+The centralized model fits well when an organization has a platform team with shared responsibility, teams are allowed to read the same configuration scope, and release workflows can be coordinated. It is also typically the simplest choice for a new system with few services.
 
-## 3. Nhiều repository theo nhóm hoặc miền nghiệp vụ
+## 3. Multiple Repositories by Team or Business Domain
 
-Trong mô hình nhiều kho, mỗi nhóm hoặc miền nghiệp vụ quản lý repository riêng. Ví dụ:
+In the multi-repository model, each team or business domain manages its own repository. For example:
 
 ```text
 platform-config/
@@ -89,7 +89,7 @@ inventory-config/
 └── inventory-service-prod.yml
 ```
 
-Config Server có thể khai báo nhiều Git repository và chọn repository theo pattern của tên ứng dụng hoặc profile:
+Config Server can declare multiple Git repositories and select a repository based on application name or profile patterns:
 
 ```yaml
 spring:
@@ -108,66 +108,66 @@ spring:
               default-label: main
 ```
 
-Đây là ví dụ minh họa cách khai báo nhiều repository; pattern thực tế cần được thiết kế theo cú pháp mà phiên bản Spring Cloud Config đang sử dụng hỗ trợ và phải được kiểm tra với các request application/profile cụ thể. Khi có nhiều repository, hãy ghi lại quy tắc định tuyến và bảo đảm mỗi ứng dụng khớp với repository dự kiến.
+This is an illustrative example showing how to declare multiple repositories; actual patterns must be designed according to the syntax supported by the Spring Cloud Config version in use and tested with concrete application/profile requests. When multiple repositories exist, document the routing rules and ensure every application matches its intended repository.
 
-### Ưu điểm
+### Advantages
 
-- Nhóm sở hữu dịch vụ có thể review và phát hành cấu hình theo lịch riêng.
-- Quyền đọc và ghi có thể được cấp theo repository, phù hợp hơn khi các nhóm có ranh giới truy cập khác nhau.
-- Lịch sử và rollback của một dịch vụ ít bị trộn với thay đổi của dịch vụ khác.
-- Nhóm có thể áp dụng quy trình kiểm thử hoặc bảo vệ nhánh phù hợp với mức độ rủi ro của miền nghiệp vụ.
-- Repository của một nhóm có thể được duy trì độc lập mà không buộc mọi nhóm cùng thay đổi cấu trúc kho trung tâm.
+- Service-owning teams can review and release configuration on their own schedules.
+- Read and write permissions can be granted per repository, which fits better when teams have distinct access boundaries.
+- One service's history and rollbacks are less mixed with changes from other services.
+- Teams can apply validation workflows or branch protection suited to their business domain's risk level.
+- One team's repository can be maintained independently without forcing every team to alter a central repository structure.
 
-### Hạn chế
+### Limitations
 
-- Config Server phải quản lý nhiều URI, pattern, nhánh mặc định và thông tin xác thực hơn.
-- Cần có quy ước thống nhất để tránh cùng một ứng dụng bị định tuyến nhầm hoặc không khớp repository nào.
-- Cấu hình dùng chung có thể bị sao chép giữa các kho và dần không đồng nhất.
-- Một thay đổi liên quan nhiều dịch vụ có thể cần nhiều pull request và nhiều lần triển khai, làm tăng công việc phối hợp.
-- Cần theo dõi trạng thái truy cập, clone, cache và khả năng sẵn sàng của nhiều Git repository.
+- Config Server must manage more URIs, patterns, default branches, and credentials.
+- Consistent conventions are needed to prevent an application from being misrouted or matching no repository.
+- Shared configuration may get copied across repositories and gradually diverge.
+- A change involving multiple services may require multiple pull requests and multiple deployments, increasing coordination work.
+- You must monitor access status, cloning, caching, and availability across multiple Git repositories.
 
-Nhiều repository phù hợp khi ranh giới sở hữu và quyền truy cập thực sự độc lập. Chia kho chỉ để mỗi ứng dụng có một repository có thể làm tăng đáng kể chi phí quản trị mà không mang lại lợi ích tương xứng.
+Multiple repositories fit when ownership boundaries and access permissions are genuinely independent. Splitting repositories just so each application has its own repository can significantly increase administrative overhead without commensurate benefit.
 
-## 4. Không nhầm định tuyến repository với việc ghép nhiều lớp cấu hình
+## 4. Do Not Confuse Repository Routing with Multi-Layer Configuration Merging
 
-Một điểm thiết kế quan trọng là Config Server chọn repository để phục vụ một yêu cầu theo cấu hình định tuyến. Không nên mặc định rằng khai báo hai repository riêng có nghĩa Config Server sẽ tự động ghép `application.yml` ở kho thứ nhất với `order-service-prod.yml` ở kho thứ hai cho cùng một request.
+An important design point is that Config Server selects a repository to serve a request based on routing configuration. Do not assume that declaring two separate repositories means Config Server will automatically merge `application.yml` in the first repository with `order-service-prod.yml` in the second repository for the same request.
 
-Nếu cần cấu hình chung và cấu hình riêng cùng xuất hiện trong kết quả, hãy chọn một thiết kế có hành vi ghép được xác định rõ:
+If both shared configuration and application-specific configuration must appear together in the result, choose a design with well-defined merging behavior:
 
-- Giữ các file chung và file riêng trong cùng repository, dùng quy ước tên file/profile của Config Server.
-- Tổ chức file theo thư mục và dùng `searchPaths` khi cấu trúc kho cần phân vùng theo ứng dụng hoặc nhóm.
-- Nếu cần tổng hợp từ nhiều backend hoặc repository độc lập, nghiên cứu và cấu hình rõ cơ chế composite environment repository được phiên bản Spring Cloud Config hỗ trợ; kiểm tra thứ tự property source và hành vi khi một backend lỗi.
+- Keep shared files and application-specific files in the same repository, using Config Server's file/profile naming conventions.
+- Organize files into directories and use `searchPaths` when the repository structure needs partitioning by application or team.
+- If you need to aggregate from multiple independent backends or repositories, study and explicitly configure a composite environment repository mechanism supported by your Spring Cloud Config version; verify property source order and behavior when a backend fails.
 
-Ví dụ, với một repository duy nhất, file `application.yml` có thể chứa giá trị mặc định chung, còn `order-service-prod.yml` chứa giá trị production. Config Server trả các property source theo mô hình chuẩn, và Spring Boot áp dụng thứ tự ưu tiên tương ứng. Với nhiều repository độc lập, cần kiểm tra response thực tế thay vì giả định có cùng cơ chế kế thừa.
+For example, with a single repository, `application.yml` can hold shared default values while `order-service-prod.yml` holds production values. Config Server returns property sources according to the standard model, and Spring Boot applies the corresponding precedence order. With multiple independent repositories, inspect the actual response instead of assuming the same inheritance mechanism applies.
 
-Đừng tạo một kho `common-config` riêng rồi kỳ vọng mọi ứng dụng tự động đọc nó cùng kho riêng của mình. Nếu muốn tái sử dụng cấu hình chung, hãy chọn một cơ chế được hỗ trợ, định nghĩa rõ nguồn nào ưu tiên hơn và kiểm thử trường hợp trùng khóa. Đối với các giá trị quan trọng như timeout, endpoint hoặc feature flag, sự mơ hồ về nguồn thắng có thể gây lỗi vận hành khó truy vết.
+Do not create a separate `common-config` repository and expect every application to automatically read it alongside its own repository. If you want to reuse shared configuration, pick a supported mechanism, define clearly which source takes precedence, and test duplicate-key cases. For critical values such as timeouts, endpoints, or feature flags, ambiguity over the winning source can cause hard-to-trace operational incidents.
 
-## 5. Chọn ranh giới theo quyền sở hữu và trách nhiệm
+## 5. Choosing Boundaries by Ownership and Accountability
 
-Ranh giới tốt thường trùng với nơi một nhóm có thể chịu trách nhiệm trọn vẹn cho thay đổi cấu hình. Hãy xem xét các câu hỏi sau trước khi tách repository:
+Good boundaries usually align with where one team can take end-to-end responsibility for configuration changes. Consider the following questions before splitting repositories:
 
-| Câu hỏi | Gợi ý thiết kế |
+| Question | Design Guidance |
 |---|---|
-| Ai chịu trách nhiệm phê duyệt thay đổi? | Nếu một nhóm chịu trách nhiệm chung, một kho tập trung có thể phù hợp. Nếu nhiều nhóm có quyền quyết định độc lập, cân nhắc tách kho. |
-| Nhóm có được phép đọc cấu hình của nhau không? | Nếu có yêu cầu hạn chế quyền đọc, cần ranh giới truy cập thực sự và chính sách bảo vệ Config Server tương ứng. |
-| Các dịch vụ có cùng lịch phát hành cấu hình không? | Lịch phát hành độc lập là lý do hợp lý để tách kho. |
-| Các thay đổi có thường xuyên phải đồng bộ nhiều dịch vụ không? | Nếu có, một kho chung hoặc quy trình phối hợp nhiều kho rõ ràng sẽ giảm rủi ro lệch phiên bản. |
-| Ai vận hành thông tin xác thực và kết nối Git? | Càng nhiều kho, càng cần quy trình quản lý credential, rotation và giám sát kết nối. |
-| Có thể rollback một nhóm dịch vụ độc lập không? | Nếu rollback độc lập là yêu cầu, label hoặc commit của từng ranh giới cần được ghi nhận riêng. |
+| Who is responsible for approving changes? | If one team has shared responsibility, a centralized repository may fit. If multiple teams hold independent decision authority, consider splitting repositories. |
+| Are teams allowed to read each other's configuration? | If read restrictions are required, you need genuine access boundaries and matching Config Server protection policies. |
+| Do services share the same configuration release schedule? | Independent release schedules are a valid reason to split repositories. |
+| Do changes frequently need to synchronize across multiple services? | If so, a shared repository or a well-defined multi-repo coordination workflow reduces version drift risk. |
+| Who operates Git credentials and connectivity? | The more repositories you have, the more credential management, rotation, and connection monitoring you need. |
+| Can a group of services be rolled back independently? | If independent rollback is required, labels or commits for each boundary must be tracked separately. |
 
-Không nên lấy số lượng ứng dụng làm tiêu chí duy nhất. Mười dịch vụ do cùng một nhóm sở hữu có thể quản lý tốt trong một repository. Ngược lại, hai miền dữ liệu có yêu cầu bảo mật và chủ sở hữu khác nhau có thể cần hai repository riêng ngay cả khi mỗi miền chỉ có một dịch vụ.
+Do not use application count as the sole criterion. Ten services owned by the same team can be managed smoothly in one repository. Conversely, two data domains with different security requirements and owners may need two separate repositories even if each domain has only one service.
 
-### Ví dụ lựa chọn
+### Choice Examples
 
-**Một nhóm nền tảng quản lý cấu hình cho toàn bộ dịch vụ nội bộ.** Nếu các nhóm ứng dụng được phép đọc cấu hình lẫn nhau và thay đổi đều đi qua quy trình review chung, một repository có file theo tên ứng dụng và profile thường đủ đơn giản.
+**A platform team manages configuration for all internal services.** If application teams are allowed to read each other's configuration and changes go through a shared review process, one repository with files named by application and profile is usually simple enough.
 
-**Các nhóm thanh toán và kho vận có quyền truy cập độc lập.** Nếu nhóm thanh toán không được xem cấu hình riêng của kho vận, hai repository riêng có thể hỗ trợ phân quyền ở Git. Config Server vẫn cần được bảo vệ để client của nhóm này không thể tùy ý yêu cầu cấu hình của nhóm khác. Tách repository một mình chưa tạo ra chính sách phân quyền ở API.
+**Payments and supply-chain teams have independent access permissions.** If the payments team must not view supply-chain-specific configuration, two separate repositories can support Git-level authorization. Config Server still needs to be secured so one team's client cannot arbitrarily request another team's configuration. Splitting repositories alone does not create an API authorization policy.
 
-**Một thay đổi chung cần triển khai đồng thời cho nhiều dịch vụ.** Nếu các dịch vụ phải chuyển sang cùng một endpoint trong một đợt phát hành, một repository chung có thể giúp review các thay đổi trong cùng một commit. Nếu đã tách nhiều repository, cần quy trình phát hành phối hợp và ghi nhận rõ commit/label của từng kho.
+**A shared change must roll out simultaneously across multiple services.** If services must switch to the same endpoint in a single release, a shared repository lets teams review the changes in one commit. If you have already split into multiple repositories, you need a coordinated release process that explicitly records the commit/label of each repository.
 
-## 6. Cấu trúc file, search path và quy ước tên
+## 6. File Structure, Search Paths, and Naming Conventions
 
-Dù dùng một hay nhiều repository, cách đặt tên file phải giúp Config Server tìm được cấu hình theo application và profile. Một cấu trúc đơn giản có thể là:
+Whether using one or multiple repositories, file naming must allow Config Server to look up configuration by application and profile. A simple layout can look like:
 
 ```text
 orders-config/
@@ -178,101 +178,101 @@ orders-config/
 └── order-service-prod.yml
 ```
 
-Nếu repository có nhiều dịch vụ, tên ứng dụng cần nhất quán với `spring.application.name` của Config Client. Profile nên phản ánh môi trường hoặc mục đích chạy đã được thống nhất, ví dụ `dev`, `staging`, `prod`; tránh tạo nhiều profile có ý nghĩa gần giống nhau nhưng không có quy tắc sử dụng.
+If a repository holds multiple services, application names must match the Config Client's `spring.application.name`. Profiles should reflect agreed environments or runtime modes—such as `dev`, `staging`, `prod`; avoid creating multiple near-identical profiles without rules for using them.
 
-`searchPaths` cho phép Config Server tìm file trong các thư mục con của repository. Tính năng này hữu ích khi nhóm muốn bố trí file theo nhóm hoặc theo ứng dụng. Tuy nhiên, cần tránh cấu trúc lồng quá sâu hoặc có nhiều file cùng tên trong các thư mục được tìm đồng thời. Khi nhiều vị trí có cùng khóa, thứ tự property source có thể làm kết quả khó đoán nếu không được kiểm tra.
+`searchPaths` lets Config Server search for files inside subdirectories of the repository. This feature is useful when a team wants to organize files by team or by application. However, avoid deeply nested structures or multiple files with the same name in directories searched simultaneously. When multiple locations contain the same key, property source ordering can make results hard to predict unless tested.
 
-Quy ước đặt tên nên bao gồm:
+Naming conventions should include:
 
-- Tên ứng dụng khớp với `spring.application.name`.
-- Profile có danh sách được quản lý, tránh tùy tiện tạo alias.
-- File dùng chung chỉ chứa thuộc tính thật sự dùng chung và có default an toàn.
-- File riêng ứng dụng chỉ chứa giá trị thuộc quyền sở hữu của ứng dụng đó.
-- Không lưu mật khẩu, token, private key hoặc bí mật dạng rõ trong Git.
-- Tài liệu hóa các file, thư mục và search path mà Config Server dùng để phân giải một request.
+- Application names matching `spring.application.name`.
+- A managed list of profiles, avoiding arbitrary aliases.
+- Shared files containing only genuinely shared properties with safe defaults.
+- Application-specific files containing only values owned by that application.
+- No passwords, tokens, private keys, or plaintext secrets stored in Git.
+- Documentation of the files, directories, and search paths Config Server uses to resolve a request.
 
-## 7. Quản lý label, branch và phiên bản cấu hình
+## 7. Managing Labels, Branches, and Configuration Versions
 
-Config Server sử dụng label để chọn phiên bản của repository, thường là tên branch, tag hoặc commit Git. Label mặc định như `main` thuận tiện khi phát triển, nhưng nội dung của branch có thể thay đổi theo thời gian.
+Config Server uses labels to select the repository version—typically a Git branch, tag, or commit name. A default label like `main` is convenient during development, but branch contents can change over time.
 
-Với môi trường production cần tái lập, nên ghi nhận label cụ thể được triển khai. Có thể dùng tag phát hành hoặc commit đã được phê duyệt, tùy chính sách của nhóm. Nếu dùng branch, cần ghi nhận commit SHA mà Config Server thực tế đã đọc tại thời điểm phát hành để hỗ trợ điều tra và rollback.
+For reproducible production environments, record the specific label deployed. You can use a release tag or an approved commit depending on team policy. If using a branch, record the exact commit SHA that Config Server actually read at release time to support investigation and rollback.
 
-Trong mô hình một repository, một label có thể đại diện cho tập cấu hình của nhiều dịch vụ tại cùng một thời điểm. Điều này thuận tiện khi cần đồng bộ cấu hình toàn hệ thống, nhưng có thể làm một thay đổi nhỏ kéo theo việc tạo phiên bản mới cho toàn kho.
+In a single-repository model, one label can represent the configuration set of multiple services at the same point in time. This is convenient for system-wide configuration synchronization, though a small change can entail cutting a new version for the entire repository.
 
-Trong mô hình nhiều repository, mỗi kho có lịch sử và label riêng. Một bản phát hành liên quan nhiều dịch vụ cần lưu lại bộ nhãn hoặc commit tương ứng của từng kho. Không nên chỉ ghi “đã triển khai config version 12” nếu không thể xác định version 12 thuộc repository nào.
+In a multi-repository model, each repository has its own history and labels. A release spanning multiple services must record the corresponding label or commit for each repository. Never simply log “deployed config version 12” if you cannot tell which repository version 12 belongs to.
 
-Hãy giữ các nguyên tắc sau:
+Keep these rules in mind:
 
-- Bảo vệ nhánh dùng làm nguồn cấu hình production.
-- Yêu cầu review cho thay đổi ảnh hưởng môi trường production.
-- Không sửa tag đã phát hành để trỏ sang nội dung khác.
-- Lưu lại label/commit cùng phiên bản ứng dụng trong hồ sơ triển khai.
-- Kiểm tra rollback bằng cách đưa ứng dụng về label/commit cấu hình đã biết là tốt.
+- Protect the branch used as the production configuration source.
+- Require reviews for changes affecting production.
+- Never rewrite an already-released tag to point to different content.
+- Record the label/commit alongside the application version in deployment records.
+- Test rollback by pointing the application back to a known-good configuration label/commit.
 
-## 8. Quyền truy cập và bảo vệ bí mật
+## 8. Access Control and Secret Protection
 
-Git repository cấu hình thường chứa endpoint nội bộ, tên tài nguyên, giới hạn vận hành và thông tin về kiến trúc hệ thống. Những dữ liệu này có thể nhạy cảm ngay cả khi không phải mật khẩu. Cần cấp quyền theo nguyên tắc tối thiểu và phân biệt quyền đọc với quyền ghi.
+Configuration Git repositories often contain internal endpoints, resource names, operational limits, and information about system architecture. These details can be sensitive even when they are not passwords. Grant permissions following least privilege and separate read access from write access.
 
-Config Server thường dùng credential riêng để đọc Git. Credential này cần được cấp qua secret manager hoặc cơ chế bảo mật của nền tảng triển khai, giới hạn quyền ở các repository cần thiết và có quy trình xoay vòng. Không đặt username/password hoặc private key dạng rõ trong file cấu hình được commit.
+Config Server usually uses dedicated credentials to read Git. These credentials should be provisioned via a secret manager or the deployment platform's security mechanism, scoped to only the required repositories, and rotated on a schedule. Never place plaintext username/password or private keys in committed configuration files.
 
-Ngoài quyền ở Git, cần bảo vệ API của Config Server. Nếu client có thể yêu cầu `/{application}/{profile}/{label}` cho một tên ứng dụng bất kỳ mà không có kiểm soát, client có thể nhận cấu hình ngoài phạm vi dự kiến nếu server cho phép truy cập. Dùng Spring Security hoặc gateway/chính sách xác thực và phân quyền phù hợp để giới hạn ai được truy cập cấu hình nào. Với ranh giới bảo mật nghiêm ngặt, có thể cần các Config Server riêng hoặc một lớp kiểm soát truy cập theo ứng dụng.
+In addition to Git permissions, protect Config Server's API. If a client can request `/{application}/{profile}/{label}` for an arbitrary application name without access checks, a client could retrieve configuration outside its intended scope if the server allows access. Use Spring Security or an appropriate gateway/authentication and authorization policy to restrict who can access which configuration. For strict security boundaries, separate Config Servers or a per-application access control layer may be necessary.
 
-Không đưa bí mật vào repository chỉ vì repository đã private. Lịch sử Git có thể giữ lại giá trị nhạy cảm sau khi file hiện tại đã được sửa. Hãy cấp mật khẩu, token và khóa mã hóa từ secret manager, Vault, KMS hoặc cơ chế quản lý bí mật của nền tảng; cấu hình Git chỉ giữ tham chiếu hoặc các giá trị không bí mật.
+Do not put secrets into a repository merely because the repository is private. Git history can retain sensitive values even after the current file is edited. Provision passwords, tokens, and encryption keys from a secret manager, Vault, KMS, or platform secret management; keep only references or non-secret values in Git configuration.
 
-## 9. Vận hành Config Server khi có nhiều repository
+## 9. Operating Config Server with Multiple Repositories
 
-Khi số repository tăng, Config Server phải quản lý thêm kết nối, credential, clone và cache. Một số điểm cần thiết kế trước:
+As the number of repositories grows, Config Server must manage more connections, credentials, clones, and caches. Several aspects should be designed upfront:
 
-**Clone và khởi động.** Config Server có thể clone repository khi cần hoặc được cấu hình clone từ sớm. Với repository quan trọng, tùy chọn clone khi khởi động giúp phát hiện sớm URI, credential hoặc lỗi truy cập, nhưng cũng có thể làm Config Server khởi động chậm hoặc phụ thuộc mạng Git ngay lúc startup. Chọn hành vi phù hợp với yêu cầu sẵn sàng.
+**Cloning and startup.** Config Server can clone repositories on demand or be configured to clone at startup. For critical repositories, cloning on startup helps catch URI, credential, or access errors early, though it can also slow Config Server startup or make startup depend on Git network reachability. Choose behavior suited to your availability requirements.
 
-**Cache và cập nhật.** Config Server có thể giữ bản sao local của repository để phục vụ request. Cần hiểu khi nào bản sao được fetch/pull và cách thay đổi Git xuất hiện trong response. Không giả định một commit vừa merge đã lập tức có mặt ở mọi Config Server instance; hãy xác định cơ chế refresh repository, thời gian cache và quy trình kiểm chứng.
+**Caching and updates.** Config Server can maintain local repository clones to serve requests. Understand when the local copy is fetched/pulled and how Git changes surface in responses. Do not assume a newly merged commit is immediately visible across every Config Server instance; define the repository refresh mechanism, cache duration, and verification workflow.
 
-**Credential và lỗi kết nối.** Theo dõi lỗi xác thực, lỗi DNS, timeout và repository không tồn tại. Credential cho từng kho cần được quản lý tập trung, giới hạn quyền và xoay vòng theo quy trình. Khi một kho lỗi, phải biết dịch vụ nào bị ảnh hưởng và hành vi fallback có được phép hay không.
+**Credentials and connection failures.** Monitor authentication failures, DNS errors, timeouts, and missing repositories. Credentials for each repository should be centrally managed, least-privilege scoped, and rotated according to policy. When a repository fails, know which services are impacted and whether fallback behavior is permitted.
 
-**Tính sẵn sàng.** Config Server là một phần của đường khởi động ứng dụng nếu client bắt buộc lấy cấu hình từ xa. Triển khai nhiều instance Config Server, bảo vệ kết nối đến Git và kiểm tra khả năng truy cập từ mạng của ứng dụng. Cân nhắc hành vi của client khi server hoặc repository không sẵn sàng.
+**Availability.** Config Server sits on the application startup path if clients require remote configuration. Deploy multiple Config Server instances, protect connectivity to Git, and verify network reachability from applications. Consider client behavior when the server or repository is unavailable.
 
-**Giám sát định tuyến.** Kiểm tra request cho từng application/profile/label để bảo đảm nó đi đến repository dự kiến. Nên có một danh sách ánh xạ được quản lý giữa tên ứng dụng, nhóm sở hữu, repository và label production.
+**Routing monitoring.** Test requests for each application/profile/label to verify they reach the expected repository. Maintain a managed mapping listing application names, owning teams, repositories, and production labels.
 
-## 10. Quy trình thay đổi và rollback
+## 10. Change and Rollback Workflow
 
-Một thay đổi cấu hình có thể làm thay đổi hành vi production mà không có lần build mã nguồn mới. Vì vậy, repository nên có quy trình review và phát hành tương xứng với rủi ro:
+A configuration change can alter production behavior without a new source code build. Therefore, the repository should enforce a review and release workflow proportional to the risk:
 
-1. Người sở hữu tạo branch và thay đổi file cấu hình thuộc phạm vi được giao.
-2. Kiểm tra cú pháp YAML/properties, tên khóa, kiểu dữ liệu và các giá trị bắt buộc.
-3. Review tác động đến application, profile, các giá trị chung và dịch vụ phụ thuộc.
-4. Kiểm tra response Config Server cho đúng application/profile/label trước khi triển khai.
-5. Merge thay đổi theo quy tắc bảo vệ nhánh; ghi nhận commit hoặc tag được duyệt.
-6. Triển khai hoặc refresh client theo quy trình; quan sát log, lỗi, độ trễ và các chỉ số liên quan.
-7. Nếu có vấn đề, quay lại label/commit đã biết là tốt và xác minh cấu hình hiệu lực sau rollback.
+1. The owner creates a branch and updates configuration files within their assigned scope.
+2. Validate YAML/properties syntax, key names, data types, and required values.
+3. Review impact on applications, profiles, shared values, and dependent services.
+4. Check Config Server's response for the exact application/profile/label before deployment.
+5. Merge the change under branch protection rules; record the approved commit or tag.
+6. Deploy or refresh clients following procedure; observe logs, errors, latency, and related metrics.
+7. If issues arise, revert to a known-good label/commit and verify the effective configuration after rollback.
 
-Với một repository tập trung, một pull request có thể bao gồm thay đổi cho nhiều dịch vụ. Cần liệt kê các dịch vụ chịu ảnh hưởng và xác nhận chủ sở hữu của từng dịch vụ đã review. Với nhiều repository, thay đổi liên quan nhiều miền cần có một kế hoạch phát hành chung ghi lại commit của từng kho và thứ tự triển khai.
+With a centralized repository, a single pull request may include changes for multiple services. List all affected services and confirm each service owner has reviewed. With multiple repositories, cross-domain changes need a shared release plan recording each repository's commit and the deployment order.
 
-Không nên dùng một nhánh đang phát triển làm nguồn production nếu nội dung có thể thay đổi ngoài quy trình phát hành. Cũng không nên xóa commit hoặc tag cũ đang được tham chiếu bởi lần triển khai hiện tại. Lịch sử cấu hình là dữ liệu quan trọng để điều tra sự cố và tái tạo trạng thái hệ thống.
+Do not use an active development branch as a production source if content can change outside the release process. Also do not delete old commits or tags currently referenced by active deployments. Configuration history is critical evidence for incident investigation and system state reconstruction.
 
-## 11. Khung quyết định
+## 11. Decision Framework
 
-Có thể bắt đầu bằng bảng định hướng sau:
+You can start with the following guidance table:
 
-| Điều kiện thực tế | Lựa chọn thường phù hợp |
+| Practical Condition | Typically Suitable Choice |
 |---|---|
-| Một nhóm sở hữu và review hầu hết cấu hình | Một repository tập trung |
-| Các nhóm có quyền đọc/ghi và lịch phát hành độc lập | Nhiều repository theo nhóm hoặc miền |
-| Nhiều dịch vụ cần thay đổi cấu hình đồng bộ | Một repository chung hoặc quy trình phát hành đa kho có điều phối |
-| Cần phân tách quyền truy cập mạnh | Tách repository kết hợp xác thực/phân quyền ở Config Server; cân nhắc server riêng |
-| Cấu hình dùng chung nhiều và cần kế thừa rõ ràng | Một repository với file chung/riêng hoặc cơ chế composite được cấu hình và kiểm thử tường minh |
-| Số dịch vụ còn ít, nhóm vận hành nhỏ | Bắt đầu với một repository và tách khi xuất hiện ranh giới sở hữu rõ ràng |
+| One team owns and reviews most configuration | One centralized repository |
+| Teams have independent read/write permissions and release schedules | Multiple repositories by team or domain |
+| Multiple services need synchronized configuration changes | One shared repository or a coordinated multi-repo release process |
+| Strong access separation is required | Split repositories combined with Config Server authentication/authorization; consider separate servers |
+| Heavy shared configuration with clear inheritance needed | One repository with shared/specific files or an explicitly configured and tested composite mechanism |
+| Few services and a small operations team | Start with one repository and split when clear ownership boundaries emerge |
 
-Đây là điểm khởi đầu để thảo luận, không phải quy tắc cứng. Khi tổ chức phát triển, có thể chuyển từ một kho sang nhiều kho nếu quyền sở hữu hoặc yêu cầu bảo mật thay đổi. Việc chuyển đổi cần giữ được lịch sử cần thiết, cập nhật định tuyến Config Server và kiểm tra response trước khi đổi client hoặc label production.
+This is a starting point for discussion, not a rigid rule. As an organization evolves, you can migrate from one repository to multiple repositories if ownership or security requirements change. Migration should preserve needed history, update Config Server routing, and verify responses before switching clients or production labels.
 
-## 12. Nguyên tắc cần ghi nhớ
+## 12. Principles to Remember
 
-- Chọn số lượng repository theo ranh giới sở hữu, quyền truy cập và vòng đời thay đổi.
-- Một repository tập trung giúp chia sẻ default và review đồng bộ; nhiều repository giúp nhóm tự chủ và phân quyền theo kho.
-- Không giả định nhiều Git repository sẽ tự động ghép cấu hình thành nhiều lớp cho cùng một request.
-- Dùng tên ứng dụng, profile, label và search path có quy ước để Config Server định tuyến dự đoán được.
-- Bảo vệ cả Git repository lẫn API Config Server; quyền đọc Git không thay thế phân quyền cho Config Client.
-- Không commit bí mật dạng rõ; cấp credential cho Config Server từ cơ chế quản lý bí mật.
-- Ghi nhận commit hoặc tag đã triển khai, kiểm tra response thực tế và chuẩn bị rollback.
-- Khi tách nhiều kho, quản lý mapping ứng dụng-repository-chủ sở hữu và credential như một phần của vận hành nền tảng.
+- Choose the number of repositories based on ownership boundaries, access permissions, and change lifecycles.
+- A centralized repository simplifies sharing defaults and synchronized reviews; multiple repositories support team autonomy and per-repo permissions.
+- Do not assume multiple Git repositories automatically merge multi-layer configuration for a single request.
+- Use consistent application names, profiles, labels, and search paths so Config Server routes predictably.
+- Protect both Git repositories and the Config Server API; Git read permissions do not replace authorization for Config Clients.
+- Do not commit plaintext secrets; provision Config Server credentials via a secret management mechanism.
+- Record deployed commits or tags, verify actual responses, and prepare rollbacks.
+- When splitting across repositories, manage the application–repository–owner mapping and credentials as part of platform operations.
 
-Một Git repository hay nhiều repository đều có thể phục vụ Spring Cloud Config. Lựa chọn tốt là lựa chọn làm rõ ai sở hữu cấu hình, ai được phép đọc và thay đổi, cách các dịch vụ nhận đúng phiên bản, và cách nhóm điều tra hoặc rollback khi cấu hình gây sự cố. Bắt đầu từ ranh giới trách nhiệm thực tế, sau đó thiết kế cấu trúc file, định tuyến Config Server, quyền truy cập và quy trình phát hành tương ứng.
+Either a single Git repository or multiple repositories can serve Spring Cloud Config well. A good choice is one that makes clear who owns configuration, who is permitted to read and modify it, how services receive the right version, and how teams investigate or roll back when configuration causes an incident. Start from real accountability boundaries, then design file structure, Config Server routing, access control, and release workflows to match.

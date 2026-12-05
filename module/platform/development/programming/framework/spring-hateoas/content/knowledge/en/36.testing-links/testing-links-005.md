@@ -1,12 +1,12 @@
-# Kiểm thử embedded trong Spring HATEOAS
+# Testing embedded resources in Spring HATEOAS
 
-HAL biểu diễn các tài nguyên được nhúng trong thuộc tính _embedded, còn các liên kết điều hướng nằm trong _links. Khi một API trả về collection, client thường đọc các item từ _embedded và theo self link hoặc association link của từng item để đi tới tài nguyên tiếp theo. Vì vậy, kiểm thử hypermedia cần xác nhận cả dữ liệu embedded, tên relation, cấu trúc lồng nhau và các link đi kèm.
+HAL represents embedded resources inside the _embedded property, while navigation links reside in _links. When an API returns a collection, clients typically read items from _embedded and follow each item's self link or association links to reach subsequent resources. Therefore, hypermedia testing needs to verify embedded data, relation names, nested structures, and accompanying links.
 
-Một response có 200 OK và _links.self vẫn có thể sai nếu collection relation bị đặt tên không đúng, item bị thiếu, thứ tự không ổn định hoặc association đáng lẽ được nhúng lại chỉ xuất hiện dưới dạng link. Bài này tập trung vào cách kiểm tra HAL _embedded bằng Spring HATEOAS, MockMvc và JSONPath, đồng thời phân biệt embedded resource với association link và thuộc tính JSON lồng nhau thông thường.
+A response with 200 OK and _links.self can still be wrong if the collection relation is misnamed, items are missing, ordering is unstable, or an association that should be embedded only appears as a link. This lesson focuses on verifying HAL _embedded using Spring HATEOAS, MockMvc, and JSONPath, while distinguishing embedded resources from association links and ordinary nested JSON properties.
 
-## 1. Embedded resource trong HAL là gì?
+## 1. What is an embedded resource in HAL?
 
-Trong HAL, _links chứa các liên kết có thể theo, còn _embedded chứa representation của tài nguyên được nhúng ngay trong response hiện tại.
+In HAL, _links holds links that can be followed, whereas _embedded holds representations of resources embedded directly inside the current response.
 
 ~~~json
 {
@@ -34,27 +34,27 @@ Trong HAL, _links chứa các liên kết có thể theo, còn _embedded chứa 
 }
 ~~~
 
-_embedded.orders chứa các representation của từng đơn hàng. Mỗi item có payload riêng và có thể có _links riêng. _links.self ở cấp ngoài trỏ tới collection; _links.self bên trong từng item trỏ tới đơn hàng tương ứng.
+_embedded.orders contains representations of individual orders. Each item has its own payload and may have its own _links. The outer _links.self points to the collection; the _links.self inside each item points to the corresponding order.
 
-Embedded resource giúp client nhận collection cùng các item trong một response. Client không cần gọi thêm một request cho từng item chỉ để lấy dữ liệu cơ bản của collection.
+Embedded resources allow clients to receive a collection along with its items in a single response. Clients do not need to send an extra request per item just to fetch basic collection data.
 
-## 2. Phân biệt _embedded, _links và thuộc tính JSON thông thường
+## 2. Distinguishing _embedded, _links, and ordinary JSON properties
 
-Ba dạng dữ liệu này có ý nghĩa khác nhau:
+These three forms carry different meanings:
 
-| Dạng | Ví dụ | Ý nghĩa |
+| Form | Example | Meaning |
 | --- | --- | --- |
-| Link association | _links.customer.href | Công bố URI của tài nguyên khách hàng để client điều hướng. |
-| Embedded association | _embedded.customer | Đưa representation khách hàng vào response hiện tại. |
-| Nested JSON property | customer.name | Dữ liệu lồng nhau thông thường; không tự mang semantics HAL relation. |
+| Link association | _links.customer.href | Publishes the URI of the customer resource for client navigation. |
+| Embedded association | _embedded.customer | Includes the customer representation in the current response. |
+| Nested JSON property | customer.name | Ordinary nested data; does not automatically carry HAL relation semantics. |
 
-Không nên chỉ kiểm tra chuỗi customer xuất hiện trong JSON rồi kết luận association đã được embedded. Hãy kiểm tra đúng đường dẫn $._embedded.customer nếu hợp đồng yêu cầu embedded relation, hoặc $._links.customer.href nếu hợp đồng chỉ yêu cầu link.
+Do not simply check that the string customer appears in the JSON and conclude that the association is embedded. Assert the exact path $._embedded.customer if the contract requires an embedded relation, or $._links.customer.href if the contract only requires a link.
 
-Một response có thể chứa cả link và embedded representation cho cùng một relation. Khi đó client có thể đọc dữ liệu ngay trong response và vẫn có URI để tải bản đầy đủ hoặc điều hướng tiếp.
+A response can contain both a link and an embedded representation for the same relation. In that case, clients can read the data immediately from the response while still having a URI to fetch the full resource or navigate further.
 
-## 3. Xác định relation của embedded resource
+## 3. Determining the relation of an embedded resource
 
-Tên relation trong _embedded là một phần của hợp đồng HAL. Với Spring HATEOAS, có thể chỉ định rõ tên relation cho item và collection bằng @Relation:
+Relation names in _embedded are part of the HAL contract. With Spring HATEOAS, you can explicitly specify item and collection relation names using @Relation:
 
 ~~~java
 import org.springframework.hateoas.server.core.Relation;
@@ -63,13 +63,13 @@ import org.springframework.hateoas.server.core.Relation;
 public record OrderView(UUID id, String status) {}
 ~~~
 
-Khi OrderView được dùng làm content của EntityModel trong CollectionModel, relation collection được dùng để đặt tên mục embedded, ở đây là orders. Mỗi item thuộc collection có relation item order trong các ngữ cảnh mà relation item được dùng.
+When OrderView is used as the content of an EntityModel inside a CollectionModel, the collection relation is used to name the embedded entry, which here is orders. Each item in the collection carries the order item relation in contexts where item relations are used.
 
-Nếu không cấu hình relation tường minh, Spring HATEOAS dùng LinkRelationProvider để suy ra tên relation từ kiểu content. Kết quả có thể không khớp tên client mong đợi nếu cách suy ra hoặc cấu hình pluralization thay đổi. Với API công khai, nên đặt relation rõ ràng và kiểm thử tên thực tế.
+Without explicit relation configuration, Spring HATEOAS uses LinkRelationProvider to infer relation names from the content type. The result may not match what clients expect if inference rules or pluralization configuration change. For public APIs, set relations explicitly and test the actual names.
 
-## 4. Tạo CollectionModel có embedded items
+## 4. Creating a CollectionModel with embedded items
 
-Một controller Spring MVC có thể trả CollectionModel<EntityModel<OrderView>>. Mỗi item được bọc trong EntityModel để giữ payload và link riêng:
+A Spring MVC controller can return CollectionModel<EntityModel<OrderView>>. Each item is wrapped in an EntityModel to hold its payload and its own links:
 
 ~~~java
 @RestController
@@ -98,7 +98,7 @@ class OrderController {
 }
 ~~~
 
-Assembler của từng item:
+Assembler for each item:
 
 ~~~java
 @Component
@@ -121,11 +121,11 @@ class OrderModelAssembler
 }
 ~~~
 
-Ví dụ giả định controller có method one(UUID id) và domain Order có getId() cùng getStatus(). Khi serializer HAL ghi CollectionModel, các item được đặt dưới _embedded.orders; link collection nằm dưới _links.self, còn link của từng item nằm trong object tương ứng.
+The example assumes the controller has a one(UUID id) method and the Order domain object has getId() and getStatus(). When the HAL serializer writes the CollectionModel, items are placed under _embedded.orders; the collection link appears under _links.self, while each item's links appear inside its respective object.
 
-## 5. Kiểm thử embedded collection bằng MockMvc
+## 5. Testing embedded collections with MockMvc
 
-Kiểm thử HTTP xác nhận cả controller, assembler và Jackson HAL serializer phối hợp đúng. Ví dụ:
+HTTP tests verify that the controller, assembler, and Jackson HAL serializer work together properly. Example:
 
 ~~~java
 @SpringBootTest
@@ -155,13 +155,13 @@ class OrderEmbeddedLinksTest {
 }
 ~~~
 
-Test cần có fixture gồm đúng hai đơn hàng với thứ tự xác định. Nếu dùng database test, tạo dữ liệu trước request; nếu mock service, cấu hình findAll() trả danh sách theo đúng thứ tự. Không dựa vào thứ tự tự nhiên của database khi truy vấn không có ORDER BY.
+The test requires a fixture containing exactly two orders in a deterministic order. If using a test database, seed the data before the request; if mocking the service, configure findAll() to return the list in the expected order. Do not rely on natural database order when a query has no ORDER BY.
 
-Các assertion quan trọng là relation orders tồn tại, embedded item là array, số lượng item đúng, payload từng item đúng và self link của từng item trỏ tới tài nguyên tương ứng.
+Key assertions verify that the orders relation exists, embedded items form an array, the item count is right, each item's payload is right, and each item's self link points to its corresponding resource.
 
-## 6. Kiểm tra embedded relation name chính xác
+## 6. Verifying the exact embedded relation name
 
-Nếu API công bố collection relation orders, test nên kiểm tra đúng $._embedded.orders. Nếu relation vô tình trở thành orderList, order, hoặc ordersView, test sẽ thất bại dù response vẫn có dữ liệu.
+If the API publishes the collection relation orders, the test should assert $._embedded.orders specifically. If the relation accidentally becomes orderList, order, or ordersView, the test will fail even though the response still contains data.
 
 ~~~java
 mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
@@ -170,13 +170,13 @@ mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._embedded.orderList").doesNotExist());
 ~~~
 
-Không nên kiểm tra tên relation bằng cách tìm substring trong toàn bộ response body. JSONPath kiểm tra đúng vị trí và giúp phân biệt _embedded.orders với một thuộc tính orders ở payload thông thường.
+Do not check relation names by searching for a substring across the entire response body. JSONPath targets the exact location and distinguishes _embedded.orders from an ordinary orders property in the payload.
 
-Nếu API dùng custom LinkRelationProvider, CURIE hoặc relation URI đầy đủ, hãy viết assertion theo đúng dạng JSON mà serializer tạo ra. Relation là hợp đồng cho client nên cần được kiểm thử như field công khai.
+If the API uses a custom LinkRelationProvider, CURIEs, or full relation URIs, write assertions matching the exact JSON produced by the serializer. Relations are part of the client contract and should be tested just like public fields.
 
-## 7. Kiểm thử nhiều embedded relation trong cùng response
+## 7. Testing multiple embedded relations in the same response
 
-Một resource có thể nhúng nhiều nhóm tài nguyên. Ví dụ dashboard có thể chứa các đơn hàng gần đây và các thông báo:
+A resource can embed multiple groups of resources. For example, a dashboard may include recent orders and alerts:
 
 ~~~json
 {
@@ -194,7 +194,7 @@ Một resource có thể nhúng nhiều nhóm tài nguyên. Ví dụ dashboard c
 }
 ~~~
 
-Test cần kiểm tra từng relation riêng:
+Tests need to verify each relation independently:
 
 ~~~java
 mockMvc.perform(get("/dashboard").accept(MediaTypes.HAL_JSON))
@@ -207,11 +207,11 @@ mockMvc.perform(get("/dashboard").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._embedded.alerts[0].id").value("a-5"));
 ~~~
 
-Đừng chỉ assert _embedded tồn tại. Một relation có thể bị thiếu trong khi các relation khác vẫn được serialize đúng. Với mỗi relation, xác nhận tên, cardinality, item content và link liên quan.
+Do not assert only that _embedded exists. One relation may be missing while other relations still serialize properly. For each relation, verify its name, cardinality, item content, and related links.
 
-## 8. Kiểm thử embedded association và association link
+## 8. Testing embedded associations vs. association links
 
-Giả sử mỗi đơn hàng liên kết với khách hàng. API có thể chỉ công bố link association:
+Suppose each order is associated with a customer. An API might only advertise an association link:
 
 ~~~json
 {
@@ -223,7 +223,7 @@ Giả sử mỗi đơn hàng liên kết với khách hàng. API có thể chỉ
 }
 ~~~
 
-Trong trường hợp này, khách hàng không được nhúng trong _embedded. Test đúng là:
+In this case, the customer is not embedded in _embedded. The right test is:
 
 ~~~java
 mockMvc.perform(get("/orders/o-101").accept(MediaTypes.HAL_JSON))
@@ -232,7 +232,7 @@ mockMvc.perform(get("/orders/o-101").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._embedded.customer").doesNotExist());
 ~~~
 
-Nếu hợp đồng yêu cầu khách hàng được nhúng, response cần có cấu trúc như:
+If the contract requires the customer to be embedded, the response should have a structure like:
 
 ~~~json
 {
@@ -253,11 +253,11 @@ Nếu hợp đồng yêu cầu khách hàng được nhúng, response cần có 
 }
 ~~~
 
-Test phải kiểm tra đường dẫn $._embedded.customer.name, không chỉ $.customer.name. Điều này xác nhận association được serialize như HAL embedded resource chứ không phải một nested property thông thường.
+The test must check the path $._embedded.customer.name, not just $.customer.name. This verifies that the association is serialized as a HAL embedded resource rather than an ordinary nested property.
 
-## 9. Kiểm thử embedded association qua projection trong Spring Data REST
+## 9. Testing embedded associations via projections in Spring Data REST
 
-Spring Data REST có thể dùng projection để chọn thuộc tính và association xuất hiện trong representation. Ví dụ projection của đơn hàng có thể công bố thông tin khách hàng:
+Spring Data REST can use projections to choose which properties and associations appear in a representation. For example, an order projection can expose customer details:
 
 ~~~java
 @Projection(name = "orderSummary", types = Order.class)
@@ -273,7 +273,7 @@ public interface CustomerSummary {
 }
 ~~~
 
-Repository có thể khai báo excerpt projection:
+A repository can declare an excerpt projection:
 
 ~~~java
 @RepositoryRestResource(excerptProjection = OrderSummary.class)
@@ -281,9 +281,9 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ~~~
 
-Khi collection được trả về, projection có thể làm cho dữ liệu association xuất hiện trong embedded item theo cấu hình projection và association của ứng dụng. Hãy kiểm tra response thực tế để xác nhận tên relation và cấu trúc lồng nhau; đừng giả định một getter association luôn tạo ra _embedded trong mọi cấu hình.
+When a collection is returned, the projection may cause association data to appear inside embedded items depending on the application's projection and association configuration. Inspect the actual response to confirm relation names and nesting structure; do not assume an association getter always produces _embedded under every configuration.
 
-Ví dụ assertion khi hợp đồng đã xác định khách hàng được nhúng:
+Example assertion when the contract specifies an embedded customer:
 
 ~~~java
 mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
@@ -292,11 +292,11 @@ mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
             .value("An Nguyen"));
 ~~~
 
-Đường dẫn chính xác phụ thuộc relation name và cách exporter serialize projection. Nếu response chỉ có _links.customer, đó là association link, chưa phải nested embedded resource.
+The exact path depends on the relation name and how the exporter serializes the projection. If the response only contains _links.customer, that is an association link, not a nested embedded resource.
 
-## 10. Kiểm thử self link bên trong từng embedded item
+## 10. Testing self links inside each embedded item
 
-Mỗi item trong collection thường cần self link để client có thể mở tài nguyên chi tiết. Kiểm tra link của collection thôi là chưa đủ.
+Each item in a collection usually needs a self link so clients can open the detail resource. Checking only the collection's link is not sufficient.
 
 ~~~java
 mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
@@ -306,13 +306,13 @@ mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._embedded.orders[1]._links.self.href").exists());
 ~~~
 
-Nếu mỗi item có relation nghiệp vụ như customer, invoice hoặc items, hãy kiểm tra chúng ở đúng item và đúng URI. Tránh kiểm tra link ở cấp ngoài rồi cho rằng link đó thuộc từng item.
+If each item has business relations such as customer, invoice, or items, verify them on the right item with the right URI. Avoid checking a link at the outer level and assuming it belongs to individual items.
 
-Có thể kiểm tra URI cụ thể bằng endsWith(...) hoặc parse URI rồi xác nhận path. Khi ứng dụng chạy sau reverse proxy, host và prefix có thể khác môi trường test; so sánh path hoặc URI theo cấu hình test sẽ bền vững hơn việc hard-code hostname.
+You can validate specific URIs using endsWith(...) or by parsing the URI and checking its path. When the application runs behind a reverse proxy, the host and prefix may differ from the test environment; asserting paths or URIs according to test configuration is more resilient than hardcoding hostnames.
 
-## 11. Kiểm thử thứ tự và cardinality của embedded items
+## 11. Testing order and cardinality of embedded items
 
-HAL biểu diễn collection embedded dưới dạng array. Thứ tự array cần phản ánh hợp đồng API. Nếu endpoint công bố sort theo createdAt,desc, test nên xác nhận item mới hơn đứng trước item cũ hơn.
+HAL represents embedded collections as arrays. Array ordering should reflect the API contract. If an endpoint advertises sorting by createdAt,desc, tests should verify that newer items appear before older items.
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -325,13 +325,13 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._embedded.orders[2].id").value("o-old"));
 ~~~
 
-Nếu nhiều item có cùng giá trị sort, hãy dùng tiêu chí phụ ổn định trong query hoặc fixture để tránh test phụ thuộc vào thứ tự không được bảo đảm. Cardinality cũng cần được kiểm tra: thiếu item, item trùng hoặc relation có số lượng bất thường đều có thể làm client xử lý sai.
+If multiple items share the same sort value, add a stable secondary criterion in the query or fixture so tests do not depend on unguaranteed ordering. Cardinality must also be verified: missing items, duplicate items, or unexpected relation counts can break client handling.
 
-## 12. Kiểm thử collection rỗng
+## 12. Testing empty collections
 
-Collection rỗng là trường hợp quan trọng. API vẫn nên trả response đúng media type và self link để client biết resource collection tồn tại. Tuy nhiên, serializer HAL có thể bỏ qua relation embedded không có phần tử hoặc biểu diễn collection rỗng theo cấu hình cụ thể.
+Empty collections are an important case. The API should still return a response with the right media type and a self link so clients know the collection resource exists. However, the HAL serializer may omit empty embedded relations or represent an empty collection according to specific configuration.
 
-Với CollectionModel không phân trang, không nên mặc định mọi cấu hình serializer đều tạo _embedded.orders: []. Hãy xác định hợp đồng response của ứng dụng rồi viết test tương ứng. Nếu hợp đồng chỉ yêu cầu collection rỗng và self link, có thể kiểm tra:
+With an unpaginated CollectionModel, do not assume every serializer configuration emits _embedded.orders: []. Establish your application's response contract and write tests accordingly. If the contract only requires an empty collection and a self link, you can check:
 
 ~~~java
 mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
@@ -340,11 +340,11 @@ mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Nếu ứng dụng cam kết luôn xuất _embedded.orders với array rỗng, hãy thêm assertion isArray() và isEmpty() sau khi xác nhận serializer được cấu hình để tạo đúng cấu trúc đó. Với PagedModel, có thể kiểm tra thêm page.totalElements == 0 và metadata phân trang theo hợp đồng.
+If the application commits to always emitting _embedded.orders with an empty array, add isArray() and isEmpty() assertions after confirming the serializer is configured to produce that structure. With PagedModel, you can additionally assert page.totalElements == 0 and pagination metadata per the contract.
 
-## 13. Kiểm thử embedded resources cùng pagination
+## 13. Testing embedded resources with pagination
 
-Với PagedModel, response có thể chứa _embedded.orders, các link phân trang và object page. Test cần xác nhận page hiện tại chỉ chứa item của trang đó, relation embedded đúng tên và link next/prev xuất hiện phù hợp.
+With PagedModel, responses can contain _embedded.orders, pagination links, and the page object. Tests should confirm that the current page contains only that page's items, the embedded relation has the right name, and next/prev links appear appropriately.
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -359,39 +359,39 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.next.href").exists());
 ~~~
 
-Khi theo link next, hãy xác nhận item ở trang kế tiếp không bị lặp với trang đầu trong fixture có thứ tự ổn định. Nếu endpoint có filter hoặc sort, kiểm tra các query parameter đó được giữ trong link phân trang.
+When following the next link, confirm that items on the next page do not duplicate items from the first page in a deterministically ordered fixture. If the endpoint supports filters or sorting, verify those query parameters are preserved in pagination links.
 
-## 14. Kiểm thử embedded resource có điều kiện
+## 14. Testing conditional embedded resources
 
-Một số API chỉ nhúng tài nguyên liên quan khi thỏa điều kiện nghiệp vụ hoặc quyền truy cập. Ví dụ dashboard có thể nhúng payment khi đơn hàng đã thanh toán, hoặc chỉ nhúng customerDetails cho người dùng có quyền.
+Some APIs only embed related resources when business conditions or access permissions are satisfied. For example, a dashboard might embed payment when an order is paid, or only embed customerDetails for authorized users.
 
-Hãy kiểm thử cả hai nhánh:
+Test both branches:
 
-- Khi điều kiện đúng, relation embedded xuất hiện và payload chỉ chứa các trường được phép.
-- Khi điều kiện sai, relation embedded không xuất hiện hoặc chỉ có link phù hợp theo hợp đồng.
-- Người dùng không có quyền không nhận được dữ liệu nhạy cảm qua _embedded.
-- Gọi trực tiếp URI của association vẫn được server kiểm tra authorization.
+- When the condition holds, the embedded relation appears and its payload includes only permitted fields.
+- When the condition does not hold, the embedded relation does not appear or only an appropriate link appears per the contract.
+- Unauthorized users never receive sensitive data through _embedded.
+- Calling the association URI directly still undergoes server-side authorization checks.
 
-Không dùng việc ẩn embedded relation như biện pháp bảo mật duy nhất. Dữ liệu được nhúng là dữ liệu đã gửi qua mạng; nếu người dùng không được phép xem, server không được serialize nó.
+Never rely on hiding an embedded relation as the sole security control. Embedded data is data sent over the wire; if a user is not authorized to view it, the server must not serialize it.
 
-## 15. Kiểm thử relation name khi refactor model
+## 15. Testing relation names during model refactoring
 
-Tên class Java có thể thay đổi trong quá trình refactor, nhưng relation HAL là một phần hợp đồng công khai. Nếu OrderView được đổi tên thành OrderSummaryView, client vẫn cần nhận orders nếu relation đó được cam kết.
+Java class names can change during refactoring, but HAL relations are part of the public contract. If OrderView is renamed to OrderSummaryView, clients still expect orders when that relation is committed.
 
-Đặt relation tường minh bằng @Relation và kiểm thử:
+Declare relations explicitly with @Relation and test them:
 
 ~~~java
 @Relation(itemRelation = "order", collectionRelation = "orders")
 public record OrderSummaryView(UUID id, String status) {}
 ~~~
 
-Test cần xác nhận _embedded.orders tồn tại sau khi đổi tên class. Không để client phụ thuộc vào cách framework suy ra relation từ tên class hoặc tên collection Java.
+Tests should confirm that _embedded.orders remains present after renaming the class. Avoid letting clients depend on how the framework infers relations from Java class names or collection types.
 
-Nếu thay đổi relation là bắt buộc, hãy xem đó là thay đổi hợp đồng: cập nhật tài liệu, hỗ trợ chuyển tiếp nếu cần và kiểm tra các client đang tiêu thụ relation cũ.
+If changing a relation is unavoidable, treat it as a breaking contract change: update documentation, support a transition period if necessary, and verify clients consuming the old relation.
 
-## 16. Kiểm thử model trong bộ nhớ và kiểm thử JSON khác nhau thế nào?
+## 16. How do in-memory model tests differ from JSON tests?
 
-Có thể kiểm tra CollectionModel trước khi serialize:
+You can inspect a CollectionModel before serialization:
 
 ~~~java
 CollectionModel<EntityModel<OrderView>> model = assembler.toCollectionModel(orders);
@@ -402,21 +402,21 @@ assertThat(model.getContent())
                 assertThat(item.getLink(IanaLinkRelations.SELF)).isPresent());
 ~~~
 
-Unit test này kiểm tra số item và self link ở cấp model. Nó không xác nhận Jackson đã serialize collection thành _embedded.orders, không kiểm tra relation naming trong JSON và cũng không xác nhận content negotiation.
+This unit test checks the item count and self links at the model level. It does not verify that Jackson serializes the collection into _embedded.orders, does not verify relation naming in JSON, and does not verify content negotiation.
 
-Vì vậy, hãy kết hợp:
+Therefore, combine test types:
 
-| Loại test | Xác nhận |
+| Test type | Verifies |
 | --- | --- |
-| Unit test assembler/model | Content và link tồn tại trong object model. |
-| MockMvc/WebTestClient | _embedded, _links, relation name, JSON payload và media type. |
-| Client traversal test | Client có thể đọc embedded item và theo link thực tế. |
+| Assembler/model unit test | Content and links exist in the object model. |
+| MockMvc/WebTestClient | _embedded, _links, relation names, JSON payload, and media type. |
+| Client traversal test | Clients can read embedded items and follow real links. |
 
-Không thay thế integration test bằng assertion trên model trong bộ nhớ nếu mục tiêu là kiểm tra embedded serialization.
+Do not replace integration tests with in-memory model assertions when the goal is to verify embedded serialization.
 
-## 17. Kiểm thử client đọc embedded resource
+## 17. Testing clients reading embedded resources
 
-Một kiểm thử consumer có thể parse response thành CollectionModel<EntityModel<OrderView>> rồi kiểm tra item và link:
+A consumer test can parse the response into CollectionModel<EntityModel<OrderView>> and inspect items and links:
 
 ~~~java
 CollectionModel<EntityModel<OrderView>> orders =
@@ -435,51 +435,51 @@ assertThat(first.getContent().id()).isEqualTo(expectedId);
 assertThat(first.getRequiredLink(IanaLinkRelations.SELF)).isNotNull();
 ~~~
 
-Test này xác nhận converter HAL ở phía client có thể ánh xạ _embedded vào CollectionModel. Nếu client dùng raw CollectionModel.class, generic item type có thể không được giữ. Hãy dùng ParameterizedTypeReference khi cần kiểu content cụ thể.
+This test verifies that the client-side HAL converter maps _embedded into CollectionModel. If a client uses raw CollectionModel.class, generic item types may not be preserved. Use ParameterizedTypeReference when you need concrete content types.
 
-Trong test này, RestTemplate cần được cấu hình message converter hỗ trợ HAL và header Accept cần chứa application/hal+json. Dùng URI tuyệt đối hoặc cấu hình root URI cho RestTemplate; không truyền relative path vào RestTemplate mặc định chưa có root URI.
+In this test, RestTemplate must be configured with a HAL-capable message converter and the Accept header must include application/hal+json. Use an absolute URI or configure a root URI on RestTemplate; do not pass a relative path to a default RestTemplate without a root URI.
 
-## 18. Các lỗi thường gặp khi kiểm thử embedded
+## 18. Common pitfalls when testing embedded resources
 
-**Chỉ kiểm tra _links.** Link không chứng minh tài nguyên đã được nhúng. Kiểm tra đúng đường dẫn _embedded.
+**Checking only _links.** Links do not prove that a resource was embedded. Assert the exact _embedded path.
 
-**Nhầm association link với embedded association.** _links.customer và _embedded.customer có semantics khác nhau.
+**Confusing association links with embedded associations.** _links.customer and _embedded.customer have different semantics.
 
-**Kiểm tra nhầm thuộc tính JSON thông thường.** $.customer không tương đương $._embedded.customer; hãy dùng JSONPath chính xác.
+**Asserting ordinary JSON properties by mistake.** $.customer is not equivalent to $._embedded.customer; use the exact JSONPath.
 
-**Không cố định collection relation.** Dùng @Relation hoặc relation provider được cấu hình rõ và kiểm thử tên relation.
+**Not fixing the collection relation.** Use @Relation or an explicitly configured relation provider and test the relation name.
 
-**Chỉ kiểm tra collection relation, bỏ qua item self link.** Mỗi embedded item có thể cần self link riêng.
+**Checking only the collection relation and skipping item self links.** Each embedded item may need its own self link.
 
-**Giả định thứ tự array luôn ổn định.** Nếu hợp đồng yêu cầu thứ tự, query phải có sort rõ ràng và test fixture phải xác định.
+**Assuming array ordering is always stable.** If the contract requires ordering, queries must specify explicit sorting and test fixtures must be deterministic.
 
-**Giả định collection rỗng luôn serialize thành array rỗng.** Xác nhận hành vi serializer và chỉ assert cấu trúc mà API cam kết.
+**Assuming empty collections always serialize as empty arrays.** Verify serializer behavior and assert only the structure the API commits to.
 
-**Chỉ unit test assembler.** Unit test không kiểm tra Jackson HAL serializer; cần MockMvc hoặc WebTestClient.
+**Unit testing only the assembler.** Unit tests do not exercise the Jackson HAL serializer; use MockMvc or WebTestClient.
 
-**Nhúng dữ liệu nhạy cảm.** Kiểm tra authorization và trường dữ liệu trong từng embedded representation.
+**Embedding sensitive data.** Verify authorization and fields included in each embedded representation.
 
-**Không kiểm tra pagination links.** Embedded item và link next/prev phải cùng phản ánh page hiện tại và ngữ cảnh filter/sort.
+**Not checking pagination links.** Embedded items and next/prev links must consistently reflect the current page and filter/sort context.
 
-## 19. Bài tập thực hành và tiêu chí hoàn thành
+## 19. Hands-on exercise and completion criteria
 
-Hãy xây dựng bộ kiểm thử embedded cho API đơn hàng:
+Build an embedded test suite for the order API:
 
-1. Tạo OrderView và đặt @Relation(itemRelation = "order", collectionRelation = "orders").
-2. Dùng CollectionModel<EntityModel<OrderView>> để trả collection.
-3. Thêm self link cho collection và từng item.
-4. Viết MockMvc test kiểm tra application/hal+json và _embedded.orders.
-5. Xác nhận số lượng item, payload và self link của từng item.
-6. Thêm link association customer và kiểm tra nó nằm trong _links.
-7. Nếu nghiệp vụ yêu cầu embedded customer, cấu hình representation/projection và kiểm tra _embedded.customer riêng biệt.
-8. Kiểm tra nhiều embedded relation và relation name không bị đổi khi refactor DTO.
-9. Kiểm tra collection rỗng, page đầu, page cuối và pagination metadata.
-10. Viết unit test cho assembler, integration test cho HAL JSON và consumer test cho CollectionModel.
-11. Kiểm tra embedded data có điều kiện và không làm lộ trường người dùng không được phép xem.
+1. Create OrderView and set @Relation(itemRelation = "order", collectionRelation = "orders").
+2. Use CollectionModel<EntityModel<OrderView>> to return the collection.
+3. Add self links for the collection and for each item.
+4. Write MockMvc tests checking application/hal+json and _embedded.orders.
+5. Verify item count, payloads, and each item's self link.
+6. Add a customer association link and verify it appears under _links.
+7. If business rules require an embedded customer, configure the representation/projection and test _embedded.customer separately.
+8. Test multiple embedded relations and verify relation names do not change when refactoring DTOs.
+9. Test empty collections, first page, last page, and pagination metadata.
+10. Write unit tests for the assembler, integration tests for HAL JSON, and consumer tests for CollectionModel.
+11. Test conditional embedded data and confirm unauthorized fields are never exposed.
 
-Bạn đã nắm được cách kiểm thử embedded khi có thể xác nhận chính xác dữ liệu nào nằm trong _embedded, phân biệt nó với _links và nested JSON property, kiểm tra relation name, số lượng và thứ tự item, self link bên trong item, association lồng nhau, collection rỗng và pagination. Những kiểm thử này bảo đảm client nhận đúng representation hypermedia mà API cam kết.
+You have mastered testing embedded resources when you can accurately verify what data belongs in _embedded, distinguish it from _links and nested JSON properties, validate relation names, item counts and order, per-item self links, nested associations, empty collections, and pagination. These tests ensure clients receive the exact hypermedia representation promised by the API.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring HATEOAS Reference Documentation – HAL](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)
 - [Spring HATEOAS Reference Documentation – Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)

@@ -1,42 +1,42 @@
-# ServerExchangeRejectedHandler cùng phản hồi từ chối
+# ServerExchangeRejectedHandler and the Rejection Response
 
-## 1. Vì sao phản hồi khi firewall từ chối cần một handler riêng?
+## 1. Why Does a Firewall Rejection Response Need Its Own Handler?
 
-Trong ứng dụng Spring WebFlux có Spring Security, các request hợp lệ đi qua chuỗi WebFilter bảo mật để được xác thực, phân quyền, kiểm tra CSRF và áp dụng security headers. Nhưng một request có hình dạng nguy hiểm — chẳng hạn `TRACE /api/profile`, đường dẫn chứa `/../`, dấu chấm phẩy không được phép hoặc encoded slash `%2F` — có thể bị **Reactive HTTP firewall từ chối ngay trước khi chọn security chain**.
+In a Spring WebFlux application with Spring Security, valid requests traverse the security WebFilter chain for authentication, authorization, CSRF validation, and security headers. However, a dangerously shaped request—such as `TRACE /api/profile`, a path containing `/../`, disallowed semicolons, or encoded slashes `%2F`—can be **rejected by the Reactive HTTP firewall right before security chain selection**.
 
-Khi đó hệ thống cần trả một HTTP response có chủ đích. Không nên phản chiếu raw URL, bearer token, cookie hoặc lý do kỹ thuật quá chi tiết vào body; cũng không nên mặc định chuyển tất cả sự kiện từ chối sang `401` hoặc `403`, vì request bị từ chối do **hình dạng HTTP không hợp lệ**, không nhất thiết do user thiếu xác thực/quyền.
+When that happens, the system must return an intentional HTTP response. It should not echo the raw URL, bearer token, cookie, or overly detailed technical reasons into the body; nor should it automatically turn all rejection events into `401` or `403`, because the request was rejected due to **invalid HTTP shape**, not necessarily because the user lacks authentication/permissions.
 
-Trong Spring Security Reactive, `StrictServerWebExchangeFirewall` phát `ServerExchangeRejectedException`; `WebFilterChainProxy` dùng `ServerExchangeRejectedHandler` để tạo response. Triển khai mặc định là `HttpStatusExchangeRejectedHandler` trả **HTTP 400 Bad Request**. Ứng dụng có thể giữ response tối giản, đổi status qua Bean hoặc tự viết handler trả JSON ổn định.
+In Spring Security Reactive, `StrictServerWebExchangeFirewall` emits `ServerExchangeRejectedException`; `WebFilterChainProxy` uses `ServerExchangeRejectedHandler` to produce the response. The default implementation is `HttpStatusExchangeRejectedHandler`, returning **HTTP 400 Bad Request**. Applications can keep a minimal response, change the status via a Bean, or write a custom handler returning stable JSON.
 
-Bài thuộc chương **Firewall trên Reactive** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Mô-đun dạy áp dụng phòng vệ HTTP và trình duyệt từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall, bảo vệ session cho cả Servlet và Reactive. Riêng bài này đi sâu vào **`ServerExchangeRejectedHandler` và phản hồi từ chối**, gồm thiết kế API contract, Reactor publisher, response commit, observability, kiểm thử và xử lý xung đột với gateway/các lớp bảo vệ khác.
+This lesson belongs to the **Firewall on Reactive** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module teaches applying HTTP and browser defenses from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection for both Servlet and Reactive. This lesson dives deep into **`ServerExchangeRejectedHandler` and the rejection response**, covering API contract design, Reactor publishers, response commit handling, observability, testing, and resolving conflicts with gateways/other protection layers.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng vai trò của `ServerExchangeRejectedHandler`, `ServerExchangeRejectedException` và `HttpStatusExchangeRejectedHandler`.
-2. Lần theo luồng `WebFilterChainProxy.filter(...)` từ kiểm tra firewall đến `onErrorResume(...)` và response cuối.
-3. Giữ mặc định HTTP 400 hoặc khai báo Bean để trả status khác, hiểu giới hạn của mỗi lựa chọn.
-4. Viết custom handler tạo JSON/Problem Details tối giản, ngăn lộ dữ liệu và không chặn event loop.
-5. Xử lý `HEAD`, response đã commit, `Mono<Void>` và headers một cách có kiểm soát.
-6. Phân biệt firewall rejection với `401`, `403`, `404`, `405`, lỗi CORS/CSRF và lỗi HTTP parser/gateway.
-7. Kiểm thử trực tiếp handler, kiểm thử `WebFilterChainProxy`, `WebTestClient` và tuyến Netty/proxy thực.
-8. Thiết kế logging/metrics, quy tắc CORS/cache và checklist triển khai mà không vô hiệu strict firewall.
+1. Explain the exact roles of `ServerExchangeRejectedHandler`, `ServerExchangeRejectedException`, and `HttpStatusExchangeRejectedHandler`.
+2. Trace the `WebFilterChainProxy.filter(...)` flow from firewall inspection to `onErrorResume(...)` and the final response.
+3. Keep the default HTTP 400 or declare a Bean returning another status, understanding the trade-offs of each choice.
+4. Write a custom handler producing minimal JSON/Problem Details, preventing data leaks and never blocking the event loop.
+5. Handle `HEAD`, already-committed responses, `Mono<Void>`, and headers in a controlled manner.
+6. Distinguish firewall rejections from `401`, `403`, `404`, `405`, CORS/CSRF errors, and HTTP parser/gateway errors.
+7. Test the handler directly, test `WebFilterChainProxy`, `WebTestClient`, and the real Netty/proxy path.
+8. Design logging/metrics, CORS/cache rules, and deployment checklists without disabling the strict firewall.
 
-## 2. Hợp đồng API và phạm vi phiên bản
+## 2. API Contract and Version Scope
 
-Những type chính nằm trong package Reactive `org.springframework.security.web.server.firewall`:
+Key types reside in Reactive's `org.springframework.security.web.server.firewall` package:
 
-| Type | Vai trò | Điều quan trọng |
+| Type | Role | Key Details |
 | --- | --- | --- |
-| `ServerWebExchangeFirewall` | Kiểm tra và có thể bọc `ServerWebExchange` | `getFirewalledExchange(exchange)` trả `Mono<ServerWebExchange>` |
-| `StrictServerWebExchangeFirewall` | Triển khai strict mặc định | Từ chối request đáng ngờ thay vì tự sửa mọi input |
-| `ServerExchangeRejectedException` | `RuntimeException` báo một exchange bị reject | Không phải lỗi authentication hay controller |
-| `ServerExchangeRejectedHandler` | Interface chuyển rejection thành xử lý response | `handle(exchange, exception)` trả `Mono<Void>` |
-| `HttpStatusExchangeRejectedHandler` | Handler đơn giản trả status | Constructor không tham số chọn 400; constructor nhận `HttpStatus` |
-| `WebFilterChainProxy` | Áp firewall, chọn security chains và xử lý rejection | Có `setExchangeRejectedHandler(...)` |
+| `ServerWebExchangeFirewall` | Inspects and optionally wraps `ServerWebExchange` | `getFirewalledExchange(exchange)` returns `Mono<ServerWebExchange>` |
+| `StrictServerWebExchangeFirewall` | Default strict implementation | Rejects suspicious requests instead of trying to repair all inputs |
+| `ServerExchangeRejectedException` | `RuntimeException` signaling a rejected exchange | Not an authentication or controller error |
+| `ServerExchangeRejectedHandler` | Interface converting rejection into response handling | `handle(exchange, exception)` returns `Mono<Void>` |
+| `HttpStatusExchangeRejectedHandler` | Simple status-returning handler | No-arg constructor chooses 400; overloaded constructor takes `HttpStatus` |
+| `WebFilterChainProxy` | Applies firewall, selects security chains, and handles rejections | Has `setExchangeRejectedHandler(...)` |
 
-Chữ ký cốt lõi:
+Core signature:
 
 ```java
 public interface ServerExchangeRejectedHandler {
@@ -48,41 +48,41 @@ public interface ServerExchangeRejectedHandler {
 }
 ```
 
-`ServerExchangeRejectedException` có constructor nhận `String message`. Handler nhận đối tượng exception để có thể quan sát **loại sự cố**, nhưng không có yêu cầu phải trả `getMessage()` cho client.
+`ServerExchangeRejectedException` has a constructor taking `String message`. The handler receives the exception instance to observe **the incident category**, without any requirement to return `getMessage()` to the client.
 
-### 2.1. Kiểm tra đúng phiên bản trước khi dùng
+### 2.1. Verify the Exact Version Before Use
 
-Javadoc của nhánh Spring Security **6.4+** ghi `Since: 6.4` cho các API Reactive firewall và rejection handler được bàn ở đây. `WebFilterChainProxy` có mặt từ 5.0, nhưng không thể lấy tuổi đời của proxy để suy ra tuổi đời tất cả setter/handler.
+Javadoc on Spring Security **6.4+** branches specifies `Since: 6.4` for the Reactive firewall and rejection handler APIs discussed here. `WebFilterChainProxy` has been present since 5.0, yet the age of the proxy cannot be used to infer the age of all setters/handlers.
 
-Có một lưu ý về các nhánh bảo trì: Javadoc của **5.8.16** có thể liệt kê `ServerExchangeRejectedException` với mốc `5.7.13` do backport. Vì thế không nên khẳng định mọi artifact 5.x đều thiếu hoàn toàn class này; **khả năng class tồn tại và việc tự động wiring Bean không phải cùng một điều**. Với dự án trước 6.4, hãy đối chiếu cả jar, chữ ký class, cấu hình security và test trên version thực tế.
+One note on maintenance branches: Javadoc for **5.8.16** may list `ServerExchangeRejectedException` with milestone `5.7.13` due to backporting. Thus, do not assert absolutely that every 5.x artifact lacks this class completely; **whether a class exists and whether Bean auto-wiring works are not the same thing**. For projects prior to 6.4, verify the jar, class signatures, security configuration, and tests on the actual version.
 
-| Tình huống | Cách quyết định |
+| Situation | How to Decide |
 | --- | --- |
-| Spring Security 6.4+ | Dùng reference/Javadoc Reactive tương ứng, test Bean customization |
-| Spring Security 6.0–6.3 | Không copy ví dụ của 6.5/7.x rồi giả định hoạt động |
-| Nhánh 5.7.x/5.8.x bảo trì | Xem chính xác patch release và cách tích hợp |
-| Spring Boot có cả `starter-web` và `starter-webflux` | Xác định ứng dụng thật là Servlet hay Reactive |
-| IDE không thấy type hoặc test không gọi Bean | Kiểm tra resolved `spring-security-web`/`spring-security-config` và application context |
+| Spring Security 6.4+ | Use the corresponding Reactive reference/Javadoc and test Bean customization |
+| Spring Security 6.0–6.3 | Do not copy 6.5/7.x examples assuming they work |
+| 5.7.x/5.8.x maintenance branches | Check the exact patch release and integration approach |
+| Spring Boot has both `starter-web` and `starter-webflux` | Determine whether the real app runs Servlet or Reactive |
+| IDE cannot find type or tests do not invoke Bean | Inspect resolved `spring-security-web`/`spring-security-config` and application context |
 
-Ví dụ Java bên dưới nhắm tới Spring Security **6.4+**, Spring WebFlux và Java 17+; các snippet mô tả những cấu hình **thay thế**, không được khai báo tất cả Bean cùng một lúc.
+Java examples below target Spring Security **6.4+**, Spring WebFlux, and Java 17+; snippets illustrate **alternative** configurations and must not all be declared as Beans simultaneously.
 
-## 3. Luồng lỗi trong WebFilterChainProxy
+## 3. Error Flow Inside WebFilterChainProxy
 
 ```mermaid
 flowchart TD
-    A["Request tới HTTP server"] --> B["Proxy / Netty tạo ServerWebExchange"]
+    A["Request arrives at HTTP server"] --> B["Proxy / Netty creates ServerWebExchange"]
     B --> C["WebFilterChainProxy.filter(exchange, chain)"]
     C --> D["ServerWebExchangeFirewall.getFirewalledExchange"]
-    D --> E{"Phát exchange hay lỗi?"}
-    E -- "Exchange được chấp nhận" --> F["Chọn SecurityWebFilterChain đầu tiên match"]
+    D --> E{"Emits exchange or error?"}
+    E -- "Exchange accepted" --> F["Select first matching SecurityWebFilterChain"]
     F --> G["Authentication, authorization, CSRF, headers"]
     G --> H["Controller / Service"]
     E -- "onError(ServerExchangeRejectedException)" --> I["ServerExchangeRejectedHandler.handle"]
-    I --> J["Status và headers/body từ chối"]
-    J --> K["Hoàn tất Mono<Void>"]
+    I --> J["Rejection status and headers/body"]
+    J --> K["Complete Mono<Void>"]
 ```
 
-Phần quan trọng trong mã nguồn `WebFilterChainProxy` hiện hành có dạng:
+The relevant portion of current `WebFilterChainProxy` source code looks like:
 
 ```java
 return this.firewall.getFirewalledExchange(exchange)
@@ -93,16 +93,16 @@ return this.firewall.getFirewalledExchange(exchange)
             .then(Mono.empty()));
 ```
 
-Đây là một **trích đoạn giải thích luồng**, không phải cách tạo lại proxy cho ứng dụng. Nó cho thấy bốn điều:
+This is a **flow-explaining excerpt**, not how to re-create a proxy for an application. It highlights four things:
 
-1. Firewall kiểm tra **trước** khi tìm `SecurityWebFilterChain`. Với lỗi ban đầu từ firewall, security chain/handler thường chưa chạy.
-2. `onErrorResume` chọn **đúng loại `ServerExchangeRejectedException`**, không tự chuyển mọi exception thành 400.
-3. Handler được gọi với **original exchange** (`exchange` trước khi firewall trả exchange đã kiểm tra), nên không được giả định dữ liệu request đã được chuẩn hóa an toàn để phản chiếu.
-4. Khi handler trả `Mono<Void>` hoàn thành, request xử lý rejection kết thúc; `WebFilterChainProxy` không tiếp tục đến controller cho request đó.
+1. The firewall checks **before** searching for a `SecurityWebFilterChain`. For initial firewall errors, the security chain/handler has not yet run.
+2. `onErrorResume` selects **specifically `ServerExchangeRejectedException`**, rather than converting every exception into 400.
+3. The handler is invoked with the **original exchange** (`exchange` prior to the firewall returning the inspected exchange), so request data must not be assumed safely normalized for reflection.
+4. Once the handler's `Mono<Void>` completes, rejection handling finishes; `WebFilterChainProxy` does not proceed to the controller for that request.
 
-**Sắc thái Reactor:** Operator `onErrorResume` được đặt sau `flatMap` trên toàn upstream publisher. Do đó nếu một thành phần downstream cố tình phát cùng loại `ServerExchangeRejectedException`, operator cũng có thể bắt. **Không dùng exception này cho nghiệp vụ trong controller**, và không giả định luôn bắt nguồn từ firewall nếu ứng dụng tự phát lại type đó.
+**Reactor nuance:** The `onErrorResume` operator sits after `flatMap` across the entire upstream publisher. Hence, if a downstream component deliberately emits `ServerExchangeRejectedException`, the operator may catch it too. **Never use this exception for business logic in controllers**, and never assume it always originated from the firewall if the app re-emits that type.
 
-### 3.1. Hai request, hai đường đi khác nhau
+### 3.1. Two Requests, Two Different Paths
 
 ```mermaid
 sequenceDiagram
@@ -115,63 +115,63 @@ sequenceDiagram
     P->>F: getFirewalledExchange
     F-->>P: onError(ServerExchangeRejectedException)
     P->>R: handle(originalExchange, error)
-    R-->>C: HTTP 400, kết thúc
-    Note over S: Chưa chọn chain cho TRACE này
+    R-->>C: HTTP 400, terminates
+    Note over S: No chain selected for this TRACE
     C->>P: GET /api/profile
     P->>F: getFirewalledExchange
     F-->>P: onNext(firewalledExchange)
-    P->>S: matches và chạy filters
-    S-->>C: 200/401/403 theo chính sách
+    P->>S: matches and runs filters
+    S-->>C: 200/401/403 per policy
 ```
 
-### 3.2. Một HTTP 400 không tự chứng minh firewall đã chạy
+### 3.2. An HTTP 400 Alone Does Not Prove the Firewall Ran
 
-Trước Spring Security còn có CDN, reverse proxy và HTTP parser. Từng tầng có thể reject path, method hoặc header theo cách riêng. Chỉ khi quan sát thấy `ServerExchangeRejectedHandler` được gọi, hoặc test trực tiếp firewall phát `ServerExchangeRejectedException`, mới có bằng chứng về **nhánh rejection Spring Security**.
+Before Spring Security sit the CDN, reverse proxy, and HTTP parser. Each layer can reject paths, methods, or headers in its own way. Only by observing `ServerExchangeRejectedHandler` being called, or directly testing that the firewall emits `ServerExchangeRejectedException`, do you have proof of **the Spring Security rejection path**.
 
-## 4. Mặc định: HttpStatusExchangeRejectedHandler
+## 4. Default: HttpStatusExchangeRejectedHandler
 
-Spring Security reference quy định `HttpStatusExchangeRejectedHandler` được sử dụng mặc định để trả **400 Bad Request** khi firewall từ chối request.
+The Spring Security reference specifies that `HttpStatusExchangeRejectedHandler` is used by default to return **400 Bad Request** when the firewall rejects a request.
 
-API đơn giản:
+Simple API:
 
 ```java
-// Giữ hành vi mặc định: 400.
+// Keep default behavior: 400.
 new HttpStatusExchangeRejectedHandler();
 
-// Chọn status theo contract riêng: 404.
+// Choose status per custom contract: 404.
 new HttpStatusExchangeRejectedHandler(HttpStatus.NOT_FOUND);
 ```
 
-Nếu ứng dụng chỉ cần từ chối request đáng ngờ với status 400, **không cần khai báo Bean custom**. Giữ default giảm code và tránh tạo thêm điểm có thể lộ dữ liệu qua error body.
+If an application only needs to reject suspicious requests with status 400, **no custom Bean is needed**. Keeping the default reduces code and avoids creating another place where data could leak via an error body.
 
-### 4.1. Không nên mặc định suy ra body JSON
+### 4.1. Do Not Assume a Default JSON Body
 
-Javadoc mô tả handler là implementation gửi error với status cấu hình. Không nên viết test giả định nó tự trả:
+Javadoc describes the handler as an implementation sending an error with a configured status. Do not write tests assuming it automatically returns:
 
 ```json
 {"error":"invalid_request"}
 ```
 
-hoặc RFC 9457 Problem Details khi ứng dụng **chưa** khai báo cách tạo body. Một status-only response là hợp lệ theo contract đã thống nhất; việc chuyển status sang JSON phải được thực hiện qua custom handler và kiểm thử riêng.
+or RFC 9457 Problem Details when the application has **not** declared body generation. A status-only response is valid per an agreed contract; converting status-only into JSON must be done via a custom handler and tested separately.
 
-### 4.2. Khi nào giữ 400, khi nào cân nhắc 404?
+### 4.2. When to Keep 400, When to Consider 404?
 
-| Lựa chọn | Ưu điểm | Hạn chế |
+| Choice | Advantages | Limitations |
 | --- | --- | --- |
-| `400 Bad Request` (mặc định) | Đúng ngữ nghĩa request không hợp lệ; dễ chẩn đoán | Người gọi biết request bị từ chối ở một dạng không hợp lệ |
-| `404 Not Found` | Có thể tránh phân biệt URL “khả nghi” với URL không tồn tại theo policy | 404 cũng do router, dễ gây hiểu lầm khi thiếu telemetry |
-| `403 Forbidden` | Thường **không nên** thay mặc định | Gây nhầm với access denied, dù người gọi chưa được xác thực |
-| `401 Unauthorized` | **Không phù hợp** để thay toàn bộ firewall rejection | 401 yêu cầu semantics về challenge/authentication; đây không phải lỗi token |
-| `429 Too Many Requests` | Chỉ dùng nếu thực sự có rate-limiting contract | Firewall rejection không đồng nghĩa rate-limit |
-| `500 Internal Server Error` | Không nên cho request bị từ chối theo policy thông thường | Gắn nhầm lỗi client vào sự cố server |
+| `400 Bad Request` (default) | Accurate semantics for invalid request; easy to diagnose | Caller knows the request was rejected as invalid |
+| `404 Not Found` | May avoid distinguishing "suspicious" URLs from non-existent URLs per policy | 404 also comes from router, causing confusion without telemetry |
+| `403 Forbidden` | Generally **not recommended** to replace default | Easily confused with access denied even for unauthenticated callers |
+| `401 Unauthorized` | **Unsuitable** as a blanket firewall rejection status | 401 carries challenge/authentication semantics; this is not a token error |
+| `429 Too Many Requests` | Use only with a genuine rate-limiting contract | Firewall rejection does not equate to rate limiting |
+| `500 Internal Server Error` | Unsuitable for normal policy rejections | Misattributes client error to server failure |
 
-Nên giữ 400 trừ khi có yêu cầu API rõ ràng. Nếu đổi 404, tiêu chí test và monitoring phải **phân biệt router 404 với firewall 404**.
+Keep 400 unless there is a clear API requirement. If changing to 404, test criteria and monitoring must **distinguish router 404s from firewall 404s**.
 
-## 5. Cấu hình Bean thay status trong Spring WebFlux
+## 5. Configuring a Status-Changing Bean in Spring WebFlux
 
-Cách customization được Spring Security Reactive reference hướng dẫn là expose một Bean `ServerExchangeRejectedHandler`.
+The customization approach documented by the Spring Security Reactive reference is exposing a `ServerExchangeRejectedHandler` Bean.
 
-### 5.1. Một Bean trả 404
+### 5.1. A Bean Returning 404
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -191,25 +191,25 @@ class ReactiveRejectedHandlerConfig {
 }
 ```
 
-Khi hạ tầng Spring Security Reactive tương ứng nhận Bean này, một request firewall-rejected được trả 404 thay vì 400. **Cấu hình này không làm firewall nới bất kỳ quy tắc nào.**
+When the corresponding Spring Security Reactive infrastructure picks up this Bean, a firewall-rejected request returns 404 instead of 400. **This configuration does not relax any firewall rules.**
 
-Để tránh lỗi wiring:
+To avoid wiring bugs:
 
-- Bean phải tồn tại trong đúng **Reactive ApplicationContext** chứa `WebFilterChainProxy`.
-- Không đăng ký nhiều Bean `ServerExchangeRejectedHandler` cạnh tranh khi không có quy tắc chọn Bean rõ ràng.
-- Không tự tạo thêm `WebFilterChainProxy` chỉ để đổi status; proxy có thể chạy trùng/thiếu security filters.
-- Nếu ứng dụng sử dụng proxy tự tạo hoặc cơ chế tích hợp custom, kiểm tra `setExchangeRejectedHandler(...)` đã nhận đúng instance.
-- Với các phiên bản cũ/backport, phải test thực tế thay vì chỉ dựa vào tên method hoặc Bean.
+- The Bean must exist in the right **Reactive ApplicationContext** containing `WebFilterChainProxy`.
+- Do not register multiple competing `ServerExchangeRejectedHandler` Beans without clear Bean selection rules.
+- Do not manually create another `WebFilterChainProxy` just to change status; the proxy could duplicate or omit security filters.
+- If the app uses a manually built proxy or custom integration, verify `setExchangeRejectedHandler(...)` received the intended instance.
+- On older/backported versions, test in practice rather than relying solely on method or Bean names.
 
-### 5.2. Đừng trộn Bean handler với Bean firewall
+### 5.2. Do Not Confuse the Handler Bean with the Firewall Bean
 
-`StrictServerWebExchangeFirewall` trả lời **request nào bị reject?**, còn `ServerExchangeRejectedHandler` trả lời **phản hồi nào được gửi khi reject?**
+`StrictServerWebExchangeFirewall` answers **which requests get rejected?**, while `ServerExchangeRejectedHandler` answers **which response is sent upon rejection?**
 
 ```java
 @Bean
 StrictServerWebExchangeFirewall reactiveFirewall() {
     var firewall = new StrictServerWebExchangeFirewall();
-    // Chỉ tùy chỉnh rule khi có yêu cầu thật.
+    // Customize rules only when genuinely required.
     return firewall;
 }
 
@@ -220,42 +220,42 @@ ServerExchangeRejectedHandler rejectedHandler() {
 }
 ```
 
-Đây là ví dụ hai **loại Bean khác nhau** có thể cùng tồn tại. Không hiểu chúng là hai handler cùng xử lý một request, và không đưa `ServerExchangeRejectedHandler` vào `ServerHttpSecurity.addFilterAt(...)`: nó không phải một `WebFilter`.
+This illustrates two **different Bean types** that can coexist. Do not mistake them for two handlers processing the same request, and never add `ServerExchangeRejectedHandler` via `ServerHttpSecurity.addFilterAt(...)`: it is not a `WebFilter`.
 
-### 5.3. Phân biệt với exceptionHandling của ServerHttpSecurity
+### 5.3. Distinguishing from `ServerHttpSecurity.exceptionHandling`
 
-`ServerHttpSecurity.exceptionHandling(...)` cấu hình các điểm vào/handler cho lỗi **authentication và access denied** trong security chain, không phải API thay thế trực tiếp cho `ServerExchangeRejectedHandler` của firewall đứng ở proxy.
+`ServerHttpSecurity.exceptionHandling(...)` configures entry points/handlers for **authentication and access denied** errors inside a security chain, not a direct replacement API for the proxy-level firewall's `ServerExchangeRejectedHandler`.
 
-Một request `GET /api/me` thiếu token có thể cần `ServerAuthenticationEntryPoint`, còn `TRACE /api/me` bị firewall chặn trước khi kiểm tra token. Hai lỗi có thể đi qua hai nhánh cấu hình độc lập.
+A `GET /api/me` missing a token needs `ServerAuthenticationEntryPoint`, whereas `TRACE /api/me` is blocked by the firewall before checking tokens. The two errors follow two independent configuration paths.
 
-## 6. Thiết kế contract cho phản hồi từ chối
+## 6. Designing the Contract for Rejection Responses
 
-Một response từ chối nên có các thuộc tính:
+A rejection response should possess these properties:
 
-1. **Status có chủ đích:** thường là 400, hoặc 404 nếu đã được đánh giá.
-2. **Không tiết lộ input:** không đưa exception message, raw URL, query, cookie, token hay internal stack trace ra client.
-3. **Body ngắn và ổn định:** client có thể nhận biết `code`, không cần nội dung kỹ thuật chi tiết.
-4. **Content-Type đúng:** nếu trả JSON thì khai báo `application/json` hoặc `application/problem+json` tương ứng.
-5. **Không bị shared cache sử dụng sai:** cân nhắc `Cache-Control: no-store` cho error body, đặc biệt nếu có request-specific data.
-6. **Không gây tác dụng phụ:** không tạo session, không gọi DB/external service chỉ để soạn 400.
-7. **Không làm rối auth semantics:** đừng biến firewall rejection thành login challenge hoặc redirect form login.
-8. **Có thể đo đạc:** tách metric/log rejection an toàn với request ID không nhạy cảm.
+1. **Intentional status:** typically 400, or 404 if evaluated.
+2. **No input disclosure:** never send exception messages, raw URLs, queries, cookies, tokens, or internal stack traces to the client.
+3. **Short, stable body:** clients can recognize `code` without detailed technical content.
+4. **Accurate Content-Type:** if returning JSON, declare `application/json` or `application/problem+json` accordingly.
+5. **Prevent shared-cache misuse:** consider `Cache-Control: no-store` for error bodies, especially if any request-specific data exists.
+6. **No side effects:** never create a session or call DB/external services just to compose a 400.
+7. **Do not muddle auth semantics:** never turn a firewall rejection into a login challenge or form-login redirect.
+8. **Measurable:** emit rejection metrics/logs safely with non-sensitive request IDs.
 
-### 6.1. Status-only hay JSON body?
+### 6.1. Status-Only or JSON Body?
 
-| Kiểu response | Ví dụ | Khi nào phù hợp |
+| Response Type | Example | When Appropriate |
 | --- | --- | --- |
-| Status-only | `HTTP/1.1 400 Bad Request` | Phần lớn firewall rejection; ít code |
-| JSON cố định | `{"code":"invalid_http_request"}` | API client cần mã lỗi ổn định |
-| Problem Details | `application/problem+json` với `type/title/status` | Tổ chức đã dùng RFC 9457 |
-| HTML generic | Trang lỗi tĩnh không chứa input | Website cần UI lỗi, nhưng cân nhắc CSP và cache |
-| Redirect login | `302 /login` | **Không nên** dùng cho rejection vì hình dạng request nguy hiểm |
+| Status-only | `HTTP/1.1 400 Bad Request` | Most firewall rejections; minimal code |
+| Fixed JSON | `{"code":"invalid_http_request"}` | API clients needing a stable error code |
+| Problem Details | `application/problem+json` with `type/title/status` | Organizations already standardized on RFC 9457 |
+| Generic HTML | Static error page containing no input | Websites needing an error UI, accounting for CSP and caching |
+| Login redirect | `302 /login` | **Do not** use when rejecting due to dangerous request shapes |
 
-**Không phản chiếu** chuỗi như `/admin;hack=1/../foo` vào body với lý do “giúp debug”, bởi chính input đó có thể chứa dữ liệu nhạy cảm hoặc ký tự ảnh hưởng browser/parser/log.
+**Never reflect** strings like `/admin;hack=1/../foo` into the body claiming to "aid debugging," because that input itself may contain sensitive data or characters affecting browsers/parsers/logs.
 
-### 6.2. Problem Details không bắt buộc phải lộ `detail`/`instance`
+### 6.2. Problem Details Need Not Expose `detail`/`instance`
 
-Một phản hồi an toàn có thể là:
+A safe response can look like:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -271,13 +271,13 @@ X-Content-Type-Options: nosniff
 }
 ```
 
-`code` là extension member ứng dụng định nghĩa. **Không cần** điền `detail` bằng `exception.getMessage()` hoặc `instance` bằng raw request URI. Nếu dùng status 404, cũng phải cập nhật `status/title` cho nhất quán, không để HTTP 404 nhưng JSON `status:400`.
+`code` is an application-defined extension member. **There is no need** to populate `detail` with `exception.getMessage()` or `instance` with the raw request URI. If returning status 404, update `status/title` consistently as well; never return HTTP 404 with JSON `status:400`.
 
-## 7. Custom ServerExchangeRejectedHandler trả Problem Details cố định
+## 7. Custom ServerExchangeRejectedHandler Returning Fixed Problem Details
 
-Nếu API cần body, ví dụ dưới đây minh họa một implementation **Reactive không block**, không phản chiếu request.
+If the API requires a body, the example below illustrates a **non-blocking Reactive** implementation that never reflects request data.
 
-### 7.1. Implementation đầy đủ
+### 7.1. Full Implementation
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -312,8 +312,8 @@ public final class SafeProblemRejectedHandler
         ServerHttpResponse response = exchange.getResponse();
 
         if (response.isCommitted()) {
-            // Không thể thay status/header hoặc ghi lại body lúc này.
-            // Propagate để hạ tầng biết response đã commit.
+            // Cannot alter status/headers or rewrite body at this point.
+            // Propagate so infrastructure knows the response was committed.
             return Mono.error(rejected);
         }
 
@@ -325,7 +325,7 @@ public final class SafeProblemRejectedHandler
         response.getHeaders().set(
             "X-Content-Type-Options", "nosniff");
 
-        // HEAD không gửi response body.
+        // HEAD does not send a response body.
         if (HttpMethod.HEAD.equals(exchange.getRequest().getMethod())) {
             return response.setComplete();
         }
@@ -336,20 +336,20 @@ public final class SafeProblemRejectedHandler
 }
 ```
 
-Ví dụ có các đặc điểm quan trọng:
+Key characteristics of this example:
 
-- Handler **không dùng nội dung** của `rejected.getMessage()` hoặc `exchange.getRequest().getURI()` để tạo body.
-- `BODY` là một mảng byte không biến đổi sau khi khởi tạo; từng request tạo `DataBuffer` wrapper khi publisher được subscribe.
-- `writeWith(Mono<...>)` trả `Mono<Void>` để WebFlux điều khiển subscription/lifecycle; không gọi `subscribe()` thủ công.
-- `HEAD` chỉ tạo status/headers, không trả body. Nếu sản phẩm yêu cầu `Content-Length` với HEAD, phải thiết kế rõ semantics/adapter và test.
-- Không tự set `Content-Length` cho response đang được xử lý bởi compression/transfer-encoding middleware; để server tính hoặc thiết lập có kiểm soát nếu contract yêu cầu.
-- Với `response.isCommitted()`, implementation **không cố ghi lại một response đã bắt đầu**; thay vào đó báo lỗi để hạ tầng xử lý. Tình huống này thường hiếm với reject ngay tại firewall nhưng vẫn cần nhận diện khi vận hành.
-- Việc thêm `X-Content-Type-Options: nosniff` là chủ động vì response lỗi có thể được tạo **trước khi selected security chain áp security headers**.
-- `Cache-Control: no-store` chỉ là lớp HTTP-cache policy; CDN/proxy có rule ép cache vẫn cần được kiểm tra.
+- The handler **uses nothing** from `rejected.getMessage()` or `exchange.getRequest().getURI()` to build the body.
+- `BODY` is an immutable byte array after initialization; each request wraps a `DataBuffer` when the publisher is subscribed.
+- `writeWith(Mono<...>)` returns `Mono<Void>` so WebFlux manages subscription/lifecycle; never call `subscribe()` manually.
+- `HEAD` produces only status/headers without returning a body. If the product requires `Content-Length` on HEAD, design semantics/adapters explicitly and test.
+- Do not manually set `Content-Length` on responses processed by compression/transfer-encoding middleware; let the server compute it or set it carefully if required by contract.
+- With `response.isCommitted()`, the implementation **does not attempt to overwrite an already started response**; instead, it signals the error for infrastructure handling. This situation is rare for rejections right at the firewall yet still worth recognizing in operations.
+- Adding `X-Content-Type-Options: nosniff` is proactive because the error response may be created **before the selected security chain applies security headers**.
+- `Cache-Control: no-store` is only the HTTP-cache policy layer; CDN/proxy rules forcing caching must still be verified.
 
-Lưu ý chuyên môn: Dùng `Mono.error(rejected)` khi response đã commit không thể “quay ngược” bytes đã gửi. Nó chỉ **không che giấu lỗi**; kết nối có thể bị đóng hoặc ghi lỗi bởi hạ tầng. Không làm cho một request có body đã commit trở lại trạng thái an toàn bằng cách thử write lần hai.
+Technical note: Returning `Mono.error(rejected)` when the response is already committed cannot "unsend" bytes already transmitted. It merely **avoids hiding the error**; the connection may be closed or logged as an error by infrastructure. Never attempt to make an already-committed body "safe" by writing a second time.
 
-### 7.2. Bean đăng ký handler
+### 7.2. Registering the Handler Bean
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -366,29 +366,29 @@ class SafeProblemConfig {
 }
 ```
 
-Chỉ sử dụng **một** Bean `ServerExchangeRejectedHandler` phù hợp trong cùng context. Nếu đã dùng Bean trả 404 ở mục 5.1, coi Bean này là **phương án thay thế**.
+Use only **one** matching `ServerExchangeRejectedHandler` Bean within the same context. If you already used the 404-returning Bean in section 5.1, treat this Bean as an **alternative**.
 
-### 7.3. Khi nào không nên dùng custom handler?
+### 7.3. When Should You Avoid a Custom Handler?
 
-Nếu client chỉ cần biết 400, giữ `HttpStatusExchangeRejectedHandler` mặc định. Tự viết handler làm tăng trách nhiệm với Content-Type, HEAD semantics, DataBuffer, response commit, CORS, cache/headers và tests. Nhiều lỗi triển khai bắt đầu từ mong muốn “chuẩn hóa mọi lỗi thành JSON” nhưng vô tình phản chiếu raw input hoặc phụ thuộc DB/remote logging trên event loop.
+If clients only need 400, keep the default `HttpStatusExchangeRejectedHandler`. Writing a custom handler increases responsibility for Content-Type, HEAD semantics, `DataBuffer`, response commit, CORS, caching/headers, and tests. Many implementation bugs start from wanting to "standardize all errors into JSON" yet accidentally reflecting raw inputs or depending on DB/remote logging on the event loop.
 
-## 8. Những lỗi dễ mắc khi viết Reactive handler
+## 8. Common Pitfalls When Writing Reactive Handlers
 
-### 8.1. Gọi subscribe() thủ công
+### 8.1. Calling `subscribe()` Manually
 
 ```java
-// SAI: việc subscribe bị tách khỏi lifecycle request.
+// WRONG: subscription is detached from the request lifecycle.
 response.setComplete().subscribe();
 return Mono.empty();
 ```
 
-Cách đúng:
+Right way:
 
 ```java
 return response.setComplete();
 ```
 
-Nếu có body:
+With a body:
 
 ```java
 return response.writeWith(
@@ -396,66 +396,66 @@ return response.writeWith(
         response.bufferFactory().wrap(fixedBytes)));
 ```
 
-Framework phải quản lý subscription. Tự `subscribe()` dễ khiến lỗi, cancel và response commit lệch thời điểm.
+The framework must manage subscriptions. Calling `subscribe()` yourself easily desynchronizes errors, cancellations, and response commits.
 
-### 8.2. Dùng Blocking IO trên event loop
+### 8.2. Blocking I/O on the Event Loop
 
-Không gọi:
+Never call:
 
 ```java
-// Không nên trong handler của Netty event loop:
+// Avoid inside a Netty event loop handler:
 boolean accepted = externalAuditClient.blockingSend(rejected);
 ```
 
-trước khi trả 400. Nếu external audit server chậm, request sẽ giữ event loop và có thể làm cạn tài nguyên.
+before returning 400. If the external audit server is slow, requests hold the event loop and can exhaust resources.
 
-Thay bằng metric/log nội bộ ngắn, không blocking; nếu tổ chức yêu cầu audit bền vững, dùng cơ chế quan sát/queue độc lập được thiết kế với giới hạn, không làm phản hồi rejection phụ thuộc remote call. **Không cần biết full exception message** để đếm số request bị từ chối.
+Instead, use short, non-blocking internal metrics/logs; if the organization requires durable auditing, use an independently bounded queue/observability mechanism without making the rejection response wait on remote calls. **You do not need the full exception message** to count rejected requests.
 
-### 8.3. Trả chi tiết exception trực tiếp
+### 8.3. Returning Exception Details Directly
 
 ```java
-// SAI: raw request-target hoặc giá trị header có thể xuất hiện
-// trong message hoặc exception stack.
+// WRONG: raw request-target or header values may appear
+// inside the message or exception stack.
 String body = rejected.getMessage();
 ```
 
-Điều đó mở cửa cho lộ dữ liệu, log injection và fingerprint policy. Response client nên dùng một error code cố định; nội bộ có thể dùng loại metric đã chuẩn hóa.
+This opens doors to data leaks, log injection, and policy fingerprinting. Client responses should use a fixed error code; internal systems can use normalized metric categories.
 
-### 8.4. Thay đổi status/header sau khi commit
+### 8.4. Modifying Status/Headers After Commit
 
-Một response đã `isCommitted()` không thể đổi sang 400 một cách đáng tin cậy. Handler phải biết giới hạn này và không gửi body khác chồng lên bytes đã gửi. Trong luồng chuẩn, firewall rejection xảy ra sớm, nhưng error type có thể bị app khác phát từ downstream; đừng sử dụng nó cho nghiệp vụ.
+Once `response.isCommitted()` is true, it cannot reliably be changed to 400. Handlers must respect this constraint and avoid appending another body atop transmitted bytes. In the standard flow, firewall rejections happen early, though the same error type could be emitted downstream by custom code; never use it for business logic.
 
-### 8.5. Tạo session/cookie chỉ để gửi lỗi
+### 8.5. Creating Sessions/Cookies Just to Send an Error
 
-Không cần khởi tạo session, đặt `Set-Cookie`, redirect hoặc ghi dữ liệu cho một request bị firewall reject. Những thao tác này tạo tác dụng phụ không cần thiết và dễ gây vấn đề bảo mật/tracking.
+There is no need to initialize a session, set `Set-Cookie`, redirect, or persist data for a firewall-rejected request. Those operations introduce unnecessary side effects and security/tracking issues.
 
-## 9. Phân biệt luồng lỗi của firewall với các lớp bảo vệ khác
+## 9. Distinguishing the Firewall Error Flow from Other Protection Layers
 
-| Trường hợp | Tầng xử lý điển hình | Kết quả thường gặp | Có phải ServerExchangeRejectedHandler? |
+| Case | Typical Handling Layer | Common Outcome | Is It `ServerExchangeRejectedHandler`? |
 | --- | --- | --- | --- |
-| `TRACE /public/ping` tới strict firewall | Firewall | 400 mặc định | **Có**, nếu Spring firewall reject |
-| Path chứa `;` bị strict reject | Firewall | 400 mặc định | **Có**, nếu dấu `;` còn khi tới Spring |
-| HTTP request sai framing | Netty/proxy | 400 hoặc đóng kết nối | Thường **không** |
-| `GET /api/me` không bearer token | Authentication entry point | 401 hoặc login redirect | Không |
-| User thiếu role truy cập admin | Authorization / access denied | 403 | Không |
-| Cookie-based POST không CSRF token | CSRF filter | 403 | Không |
-| Controller không tìm thấy route | WebFlux router | 404 | Không |
-| Handler không hỗ trợ method | WebFlux handler mapping | 405 | Không |
-| JSON DTO không đúng cấu trúc | Body parser/validation | 400/422 theo contract | Không |
-| Rate limit vượt ngưỡng | Gateway/rate limiter | 429 | Không |
-| Custom rejected handler trả 404 | Firewall rejection handler | 404 | **Có**, nhưng không suy chỉ từ status |
+| `TRACE /public/ping` reaches strict firewall | Firewall | Default 400 | **Yes**, if Spring firewall rejected it |
+| Path with `;` rejected by strict firewall | Firewall | Default 400 | **Yes**, if `;` remained when reaching Spring |
+| Malformed HTTP framing | Netty/proxy | 400 or connection close | Usually **no** |
+| `GET /api/me` missing bearer token | Authentication entry point | 401 or login redirect | No |
+| User lacks role for admin | Authorization / access denied | 403 | No |
+| Cookie-based POST missing CSRF token | CSRF filter | 403 | No |
+| Controller finds no route | WebFlux router | 404 | No |
+| Handler does not support method | WebFlux handler mapping | 405 | No |
+| Malformed JSON DTO structure | Body parser/validation | 400/422 per contract | No |
+| Rate limit exceeded | Gateway/rate limiter | 429 | No |
+| Custom rejected handler returns 404 | Firewall rejection handler | 404 | **Yes**, though do not infer solely from status |
 
-### 9.1. Vì sao không tùy tiện trả 401 hoặc 403?
+### 9.1. Why Not Arbitrarily Return 401 or 403?
 
-`401` là tín hiệu authentication challenge với semantics riêng; `403` nói về authorization, không phải URI/method nguy hiểm. Một request bị reject có thể chưa hề đến authentication. Nếu tất cả đều trả 401, client có thể cố refresh token khi lỗi thật là encoded slash/TRACE; việc này không giải quyết nguyên nhân.
+`401` is an authentication challenge signal with specific semantics; `403` indicates authorization denial, not dangerous URIs/methods. A rejected request may never have reached authentication. If everything returned 401, clients might attempt refreshing tokens when the real issue was an encoded slash or `TRACE`, failing to address the root cause.
 
-### 9.2. Vì sao WebExceptionHandler không thay thế?
+### 9.2. Why Doesn't `WebExceptionHandler` Replace It?
 
-`WebExceptionHandler` là một điểm mở rộng xử lý exception ở WebFlux framework. Nó có thể được dùng cho lỗi khác ở application, nhưng **không phải cơ chế được Spring Security Reactive reference khuyến nghị để cấu hình riêng firewall rejection**: `WebFilterChainProxy` đã xử lý `ServerExchangeRejectedException` bằng `ServerExchangeRejectedHandler`. Nếu bạn chỉ custom một global `WebExceptionHandler`, có thể nó không nhìn thấy exception đã được proxy chuyển thành HTTP response.
+`WebExceptionHandler` is an exception-handling extension point in the WebFlux framework. It can be used for other application errors, yet it is **not the mechanism recommended by the Spring Security Reactive reference to customize firewall rejections**: `WebFilterChainProxy` already handles `ServerExchangeRejectedException` via `ServerExchangeRejectedHandler`. If you only customize a global `WebExceptionHandler`, it may never see exceptions already turned into HTTP responses by the proxy.
 
-### 9.3. Với Servlet, tên API khác
+### 9.3. Servlet Uses Different API Names
 
-| Khía cạnh | Reactive / WebFlux | Servlet / Spring MVC |
+| Aspect | Reactive / WebFlux | Servlet / Spring MVC |
 | --- | --- | --- |
 | Firewall | `ServerWebExchangeFirewall` | `HttpFirewall` |
 | Strict implementation | `StrictServerWebExchangeFirewall` | `StrictHttpFirewall` |
@@ -464,69 +464,69 @@ Không cần khởi tạo session, đặt `Set-Cookie`, redirect hoặc ghi dữ
 | Status handler | `HttpStatusExchangeRejectedHandler` | `HttpStatusRequestRejectedHandler` |
 | Proxy | `WebFilterChainProxy` | `FilterChainProxy` |
 | Request model | `ServerWebExchange` | `HttpServletRequest` |
-| Test tools | `StepVerifier`, `WebTestClient` | Servlet filter test, `MockMvc` |
+| Test tools | `StepVerifier`, `WebTestClient` | Servlet filter tests, `MockMvc` |
 
-Không import `org.springframework.security.web.firewall.RequestRejectedHandler` vào WebFlux. Một ứng dụng có cả Spring MVC/WebFlux dependencies phải kiểm tra runtime stack thật trước khi thiết kế Bean.
+Do not import `org.springframework.security.web.firewall.RequestRejectedHandler` into WebFlux. Applications carrying both Spring MVC and WebFlux dependencies must check the real runtime stack before designing Beans.
 
-## 10. Header của response bị reject: vì sao cần xét riêng?
+## 10. Headers on Rejected Responses: Why Inspect Them Separately?
 
-Firewall rejection xảy ra **trước khi một `SecurityWebFilterChain` được chọn**. Vì thế không thể tự động suy rằng bộ response security headers nằm trong selected chain sẽ được áp cho response 400.
+Firewall rejection happens **before a `SecurityWebFilterChain` is selected**. Consequently, you cannot automatically assume response security headers configured inside the selected chain will be applied to a 400 response.
 
-### 10.1. Nhóm header cần xem xét
+### 10.1. Header Groups to Consider
 
-| Header | Mục tiêu | Lưu ý |
+| Header | Goal | Notes |
 | --- | --- | --- |
-| `Cache-Control: no-store` | Không lưu error body/metadata nhạy cảm | Kiểm tra CDN không override |
-| `Content-Type: application/problem+json` | Trình duyệt/client diễn giải đúng JSON | Phải đúng với bytes thực |
-| `X-Content-Type-Options: nosniff` | Hạn chế MIME sniffing | Có thể được thêm tại handler hoặc proxy |
-| `Content-Security-Policy` | Khi response là HTML, giới hạn nội dung thực thi | HTML error page cần CSP phù hợp |
-| `Strict-Transport-Security` | Bảo vệ kết nối HTTPS trên browser | Thường quản lý ở TLS terminator/outer WebFilter theo topology |
-| `Access-Control-Allow-Origin` | Cho browser đọc response khi CORS hợp lệ | Không echo mọi Origin chỉ để sửa CORS error |
-| `Vary: Origin` | Phân biệt CORS variants nếu response phụ thuộc Origin | Không thay authorization hoặc `no-store` |
-| `Retry-After` | Phù hợp một số rate-limit/service availability errors | Không tự thêm cho firewall 400 |
+| `Cache-Control: no-store` | Prevent caching sensitive error bodies/metadata | Verify CDN does not override |
+| `Content-Type: application/problem+json` | Help browsers/clients interpret JSON properly | Must match actual bytes |
+| `X-Content-Type-Options: nosniff` | Mitigate MIME sniffing | Can be added at handler or proxy |
+| `Content-Security-Policy` | When response is HTML, restrict executable content | HTML error pages need suitable CSP |
+| `Strict-Transport-Security` | Protect HTTPS browser connections | Usually managed at TLS terminator/outer WebFilter per topology |
+| `Access-Control-Allow-Origin` | Let browsers read responses when CORS is valid | Never echo arbitrary `Origin` just to fix CORS errors |
+| `Vary: Origin` | Distinguish CORS variants if response depends on Origin | Does not replace authorization or `no-store` |
+| `Retry-After` | Suitable for certain rate-limit/service availability errors | Do not add automatically to firewall 400s |
 
-Nếu tổ chức yêu cầu HSTS/CSP cho mọi response kể cả rejection, cần **đo response cuối thực tế** qua gateway/HTTPS và thiết kế việc thêm header ở tầng có thể bao phủ cả early rejection, không chỉ cấu hình chain thông thường.
+If the organization requires HSTS/CSP on all responses including rejections, **measure the actual final response** through the gateway/HTTPS and add headers at a layer covering early rejections rather than relying solely on ordinary chain config.
 
-### 10.2. HTTP 404 của firewall có thể bị cache nhầm
+### 10.2. Firewall HTTP 404s Can Be Mistakenly Cached
 
-Một CDN có thể có policy cache error responses, đặc biệt 404. Nếu bạn đổi rejection mặc định từ 400 sang 404, cần kiểm tra:
+A CDN may have a policy caching error responses, especially 404s. If you change the default rejection from 400 to 404, verify:
 
-- CDN có cache 404 theo URL hay status không?
-- Cache key có phân biệt Host, path và những context cần thiết không?
-- Có log/cache poisoning khi URL chứa phần encode bất thường?
-- Error body có data theo request/user hay chỉ JSON cố định?
-- Có `Cache-Control: no-store` hoặc bypass phù hợp không?
+- Does the CDN cache 404s by URL or status?
+- Does the cache key distinguish `Host`, path, and required context?
+- Is there log/cache poisoning risk when URLs contain abnormal encodings?
+- Does the error body contain per-request/per-user data or only fixed JSON?
+- Is `Cache-Control: no-store` or an appropriate bypass configured?
 
-Đừng đổi sang 404 chỉ vì muốn ẩn logic mà không xem chính sách cache/observability.
+Never switch to 404 merely to hide behavior without reviewing caching and observability policies.
 
-## 11. CORS và trình duyệt: khi nào client không đọc được JSON lỗi?
+## 11. CORS and Browsers: When Can Clients Not Read Error JSON?
 
-Với request từ browser cross-origin, một response firewall-rejected có thể **không qua CORS WebFilters nằm trong selected chain**. Vì vậy browser có thể chỉ hiển thị lỗi CORS/network cho JavaScript, dù server đã gửi 400/JSON đúng.
+For cross-origin browser requests, a firewall-rejected response may **skip CORS WebFilters located inside the selected chain**. Hence, the browser might show only a generic CORS/network error to JavaScript even though the server sent a valid 400/JSON.
 
-### 11.1. Không tự echo Origin bất kỳ
+### 11.1. Never Echo Arbitrary Origins
 
-Đoạn sau **không** nên dùng:
+The following **should not** be used:
 
 ```java
-// KHÔNG NÊN: mở phản hồi cho bất kỳ Origin nào.
+// AVOID: opens the response to any Origin.
 response.getHeaders().set(
     "Access-Control-Allow-Origin",
     exchange.getRequest().getHeaders().getOrigin());
 ```
 
-Đặc biệt nguy hiểm khi đi cùng `Access-Control-Allow-Credentials: true` hoặc khi response chứa dữ liệu request-specific. Nếu API contract cần browser đọc được JSON lỗi, hãy dùng **CORS policy được kiểm soát ở một tầng bao phủ rejection** (proxy/WebFilter ở vị trí thích hợp) và kiểm tra đúng allowed origins, credentials, headers và preflight.
+This is especially dangerous when combined with `Access-Control-Allow-Credentials: true` or when the response contains request-specific data. If the API contract requires browsers to read error JSON, enforce **a controlled CORS policy at a layer covering rejections** (proxy/outer WebFilter in the appropriate position) and validate allowed origins, credentials, headers, and preflights properly.
 
-Không tự suy CORS headers sẽ được thêm bởi `ServerHttpSecurity.cors(...)` nếu request bị strict firewall reject trước khi chain chạy.
+Do not assume CORS headers will be added by `ServerHttpSecurity.cors(...)` if the strict firewall rejects the request before the chain runs.
 
-### 11.2. OPTIONS preflight và firewall
+### 11.2. OPTIONS Preflight and the Firewall
 
-Mặc định strict firewall cho phép `OPTIONS`, vì nó nằm trong tập methods chuẩn. Nếu cấu hình firewall custom chỉ GET/POST và loại OPTIONS, preflight có thể bị từ chối trước khi CORS đánh giá. **Thêm OPTIONS vào allowlist không tự định nghĩa CORS policy**. Cần test cả “method không bị firewall reject” và “CORS thực sự cho phép origin hợp lệ”.
+By default, the strict firewall allows `OPTIONS`, as it belongs to the standard method set. If a custom firewall configures only GET/POST and drops `OPTIONS`, preflight requests can be rejected before CORS runs. **Adding OPTIONS to the allowlist does not define a CORS policy by itself.** You must test both "method not rejected by firewall" and "CORS genuinely permits valid origins."
 
-## 12. Test handler status-only độc lập với Spring context
+## 12. Testing the Status-Only Handler Independently of Spring Context
 
-### 12.1. Unit test default 400 và custom 404
+### 12.1. Unit Testing Default 400 and Custom 404
 
-Với JUnit 5, `spring-test` và `reactor-test`:
+With JUnit 5, `spring-test`, and `reactor-test`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -576,15 +576,15 @@ class HttpStatusRejectedHandlerTest {
 }
 ```
 
-Trong unit test, tự tạo `ServerExchangeRejectedException` để gọi handler là hợp lý. **Không chuyển cách này thành việc ném exception cùng type ở controller**.
+In a unit test, constructing `ServerExchangeRejectedException` directly to invoke the handler is appropriate. **Never turn this pattern into throwing the same exception type from controllers.**
 
-### 12.2. Handler test khác firewall test
+### 12.2. Handler Tests Differ from Firewall Tests
 
-Test trên xác minh **handler đổi status** nhưng chưa chứng minh `StrictServerWebExchangeFirewall` reject `TRACE` hoặc Bean đã được gắn vào `WebFilterChainProxy`. Những điều đó cần test khác.
+The tests above verify **the handler sets the status**, without proving `StrictServerWebExchangeFirewall` rejects `TRACE` or that the Bean is wired into `WebFilterChainProxy`. Those require separate tests.
 
-## 13. Test SafeProblemRejectedHandler: status, headers và body
+## 13. Testing SafeProblemRejectedHandler: Status, Headers, and Body
 
-Kiểm thử implementation ở mục 7 mà không phụ thuộc server:
+Testing the implementation from section 7 without a server:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -642,11 +642,11 @@ class SafeProblemRejectedHandlerTest {
 }
 ```
 
-Test này chứng minh **phản hồi đúng từ handler đơn lẻ**. Nếu body không được ghi vì mock response đã commit hoặc logic khác, test sẽ fail. Nó không chứng minh auto-wiring của Spring Security.
+This test proves **the isolated handler emits the right response**. If the body is not written because the mock response was already committed or due to other logic, the test fails. It does not prove Spring Security auto-wiring.
 
-### 13.1. Test HEAD
+### 13.1. Testing HEAD
 
-Với `HEAD`, test cần xác nhận status/headers đúng và **không có response body**. Spring HTTP server cũng có thể áp quy tắc HEAD khi encode response, nhưng handler riêng nên tuân contract trước khi gửi bytes.
+For `HEAD`, tests must verify proper status/headers and **no response body**. The Spring HTTP server may also enforce HEAD rules when encoding responses, yet a custom handler should honor the contract before writing bytes.
 
 ```java
 var exchange = MockServerWebExchange.from(
@@ -660,15 +660,15 @@ StepVerifier.create(
         new ServerExchangeRejectedException("test")))
     .verifyComplete();
 
-// Kiểm tra status và không có body theo MockServerHttpResponse
-// của version Spring Framework đang dùng.
+// Assert status and empty body per MockServerHttpResponse
+// of the Spring Framework version in use.
 ```
 
-Đây là trích đoạn trong test đã có imports/method context; dùng thêm assertion phù hợp với API response mock của phiên bản thực.
+This is a snippet inside a test with existing imports/method context; add assertions matching the mock response API of your actual version.
 
-## 14. Test WebFilterChainProxy: handler có được gọi hay không?
+## 14. Testing WebFilterChainProxy: Is the Handler Invoked?
 
-Một test cấp proxy cần tách **firewall phát lỗi** và **handler chuyển lỗi**. Để tránh phụ thuộc raw URI có thể bị mock parser chuẩn hóa, có thể dùng một `ServerWebExchangeFirewall` test double cố tình phát exception.
+A proxy-level test should separate **firewall emitting an error** from **handler translating the error**. To avoid depending on raw URIs that a mock parser might normalize, you can use a `ServerWebExchangeFirewall` test double that deliberately emits the exception.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -723,11 +723,11 @@ class ReactiveRejectionProxyTest {
 }
 ```
 
-Đây là **test cơ chế proxy**, không dùng security chains thật và không có cấu hình Spring Boot. Lợi ích là chứng minh `WebFilterChainProxy` chuyển `ServerExchangeRejectedException` sang handler và **không chạy downstream**.
+This is a **proxy-mechanism test** with no real security chains and no Spring Boot configuration. Its value is proving `WebFilterChainProxy` routes `ServerExchangeRejectedException` to the handler and **skips downstream**.
 
-### 14.1. Test riêng StrictServerWebExchangeFirewall
+### 14.1. Testing StrictServerWebExchangeFirewall Separately
 
-Test khác cần xác minh strict firewall thật phát loại exception mong đợi:
+Another test must verify the real strict firewall emits the expected exception type:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -757,18 +757,18 @@ class StrictFirewallExceptionTest {
 }
 ```
 
-**Phân tách bằng chứng:** test strict firewall xác định **ai tạo exception**; test proxy xác định **ai xử lý exception**; test ApplicationContext xác định **Bean thực sự được wiring**.
+**Separating evidence:** the strict firewall test verifies **who creates the exception**; the proxy test verifies **who handles the exception**; the ApplicationContext test verifies **which Bean is actually wired**.
 
-## 15. WebTestClient integration: xác minh Bean trong ứng dụng
+## 15. WebTestClient Integration: Verifying the Bean in the Application
 
-Giả sử ứng dụng Spring Boot WebFlux có:
+Assume a Spring Boot WebFlux app has:
 
-- `@EnableWebFluxSecurity` và `SecurityWebFilterChain` bảo vệ URL;
-- Bean `SafeProblemRejectedHandler` ở mục 7;
-- một controller công khai `GET /public/ping`;
-- `WebTestClient` đi qua security integration.
+- `@EnableWebFluxSecurity` and a `SecurityWebFilterChain` protecting URLs;
+- the `SafeProblemRejectedHandler` Bean from section 7;
+- a public controller `GET /public/ping`;
+- `WebTestClient` running through security integration.
 
-### 15.1. Probe endpoint
+### 15.1. Probe Endpoint
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -785,7 +785,7 @@ class PublicProbeController {
 }
 ```
 
-### 15.2. Integration test
+### 15.2. Integration Test
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -829,20 +829,20 @@ class ReactiveRejectionIntegrationTest {
 }
 ```
 
-Đoạn kiểm thử dùng `MediaType.parseMediaType(...)` để truyền đúng đối tượng `MediaType` cho assertion `contentTypeCompatibleWith`. Giữ imports và đường tích hợp security phù hợp Spring Framework version đang dùng.
+This test uses `MediaType.parseMediaType(...)` to pass the right `MediaType` instance to `contentTypeCompatibleWith`. Keep imports and security integration aligned with your Spring Framework version.
 
-**Giới hạn:** Test chỉ phù hợp khi custom handler đã được Bean-wired; nếu không, default thường trả 400 nhưng không phải body Problem Details. Một `TRACE` có thể bị HTTP server/test client reject trước `WebFilterChainProxy` trong một số môi trường; kết hợp proxy test để xác nhận nguyên nhân.
+**Limitation:** This test applies only when the custom handler is Bean-wired; otherwise, the default returns 400 without the Problem Details body. `TRACE` might be rejected by the HTTP server/test client before `WebFilterChainProxy` in some setups; pair with proxy tests to confirm the cause.
 
-### 15.3. Với Bean trả 404
+### 15.3. With a 404-Returning Bean
 
-Nếu ứng dụng dùng `HttpStatusExchangeRejectedHandler(HttpStatus.NOT_FOUND)` ở mục 5, test phải mong 404 và **không** đòi JSON body nếu handler không được thiết kế trả JSON. Không lấy response status 404 làm bằng chứng auto-wiring duy nhất nếu router cũng có thể trả 404; cần test direct/proxy hoặc telemetry chứng minh handler đã được gọi.
+If the application uses `HttpStatusExchangeRejectedHandler(HttpStatus.NOT_FOUND)` from section 5, tests must expect 404 and **not** expect a JSON body if the handler is not designed to return JSON. Do not treat 404 status as sole proof of auto-wiring if the router can also return 404; use direct/proxy tests or telemetry proving the handler was invoked.
 
-## 16. Kiểm thử E2E qua Netty và reverse proxy
+## 16. E2E Testing Through Netty and a Reverse Proxy
 
-Thực hiện trong môi trường **được cấp phép**, với dữ liệu giả. Cùng một request có thể được xử lý khác nhau ở proxy và origin:
+Execute in an **authorized** environment with dummy data. The same request may be handled differently by the proxy and origin:
 
 ```bash
-# Mục đích: so request hợp lệ và không hợp lệ.
+# Purpose: compare valid and invalid requests.
 curl -i 'http://localhost:8080/public/ping'
 
 curl -i -X TRACE 'http://localhost:8080/public/ping'
@@ -857,47 +857,47 @@ curl -i --path-as-is \
   'http://localhost:8080/secure%2Freport'
 ```
 
-`--path-as-is` hạn chế `curl` tự rút gọn dot segments, **không đảm bảo** Netty/proxy không sửa path. Khi test qua gateway, phải so request-target client đã gửi với request-target origin nhìn thấy và ghi nhận **tầng tạo response**.
+`--path-as-is` prevents `curl` from collapsing dot segments, **without guaranteeing** Netty/proxy will not alter the path. When testing through a gateway, compare the request-target sent by the client with the request-target seen by origin, and record **which layer generated the response**.
 
-| Điểm quan sát | Câu hỏi |
+| Observation Point | Question |
 | --- | --- |
-| Client | Raw method/path đã gửi là gì? |
-| CDN/WAF | Có deny/normalize request trước Spring không? |
-| Reverse proxy | Có rewrite URL, thay Host, strip headers không? |
-| Reactor Netty | Parser có chấp nhận request để tạo `ServerWebExchange` không? |
-| WebFilterChainProxy | Firewall có phát `ServerExchangeRejectedException` không? |
-| Rejection handler | Default/custom Bean có được gọi không? |
-| SecurityWebFilterChain | Nếu firewall chấp nhận, chain nào match? |
-| Controller/service | Request có tới handler không, phân quyền dữ liệu đúng không? |
+| Client | What raw method/path was sent? |
+| CDN/WAF | Did it deny/normalize the request before Spring? |
+| Reverse proxy | Did it rewrite the URL, alter Host, or strip headers? |
+| Reactor Netty | Did the parser accept the request to create `ServerWebExchange`? |
+| WebFilterChainProxy | Did the firewall emit `ServerExchangeRejectedException`? |
+| Rejection handler | Was the default/custom Bean invoked? |
+| SecurityWebFilterChain | If firewall accepted, which chain matched? |
+| Controller/service | Did the request reach the handler, and was data authorization enforced? |
 
-**Không gửi raw HTTP request-smuggling payload trên hệ thống không được phép**. Kiểm tra `Content-Length`/`Transfer-Encoding` thuộc phương án test hạ tầng có phê duyệt riêng; một WebFilter sau HTTP parser không thể thay proxy/server trong vấn đề message framing.
+**Never send raw HTTP request-smuggling payloads to unauthorized systems.** Testing `Content-Length`/`Transfer-Encoding` belongs in separately approved infrastructure test plans; a WebFilter running after the HTTP parser cannot substitute for the proxy/server on message framing.
 
-### 16.1. Test header có được giữ qua edge?
+### 16.1. Testing Whether Headers Survive Edge Proxies
 
-Khi custom handler trả `Content-Type`, `Cache-Control` và `nosniff`, proxy/CDN có thể thêm hoặc ghi đè headers. Nên kiểm thử response cuối qua HTTPS domain thực, không chỉ test MockServerWebExchange.
+When a custom handler returns `Content-Type`, `Cache-Control`, and `nosniff`, a proxy/CDN may add or overwrite headers. Test the final response over the real HTTPS domain, not just `MockServerWebExchange`.
 
-Nếu tổ chức bắt buộc thêm HSTS cho mọi HTTPS response, kiểm tra cấu hình ở TLS terminator/outer infrastructure vì firewall reject có thể xảy ra trước security chain thêm HSTS. Đừng tắt TLS certificate verification để thực hiện kiểm thử.
+If the organization mandates HSTS on all HTTPS responses, check TLS terminator/outer infrastructure configuration because firewall rejections can happen before the security chain adds HSTS. Never disable TLS certificate verification to run tests.
 
-## 17. Quan sát và báo cáo lỗi an toàn
+## 17. Safe Observability and Error Reporting
 
-Một rejected request có thể mang URL chứa encoded control characters, header độc hại hoặc credential. Đừng ghi `rejected.getMessage()` hoặc raw request-target vào log thông thường.
+A rejected request may carry URLs with encoded control characters, malicious headers, or credentials. Never write `rejected.getMessage()` or raw request-targets into routine logs.
 
-### 17.1. Trường nên ghi
+### 17.1. Fields to Record
 
-| Thuộc tính | Khuyến nghị |
+| Attribute | Recommendation |
 | --- | --- |
-| Timestamp/service/environment | Ghi |
-| Request ID đã sinh hoặc validate | Ghi |
-| Loại event `FIREWALL_REJECTED` | Ghi |
-| Status cuối của handler | Ghi |
-| Lớp từ chối (proxy/Netty/Spring firewall) | Ghi nếu xác định được |
-| Số lượng request cùng loại theo thời gian | Đếm, sampling/rate limit |
-| Raw `Authorization`/`Cookie`/token | Không ghi |
-| Exception message hoặc stack trace đầy đủ của mọi rejected request | Tránh |
-| Raw URI/query/header values có control chars | Không ghi vào log thông thường |
-| Label metric theo user input | Không dùng vì lộ dữ liệu và cardinality lớn |
+| Timestamp/service/environment | Record |
+| Generated or validated request ID | Record |
+| Event type `FIREWALL_REJECTED` | Record |
+| Final handler status | Record |
+| Rejecting layer (proxy/Netty/Spring firewall) | Record if determinable |
+| Request count of same type over time | Count, sample/rate-limit |
+| Raw `Authorization`/`Cookie`/tokens | Do not record |
+| Full exception message or stack trace for every rejected request | Avoid |
+| Raw URI/query/header values with control chars | Do not write to routine logs |
+| Metric labels from user input | Do not use due to data exposure and high cardinality |
 
-Ví dụ metric minh họa:
+Illustrative metric example:
 
 ```text
 spring_reactive_firewall_rejections_total{
@@ -907,158 +907,158 @@ spring_reactive_firewall_rejections_total{
 }
 ```
 
-Đây là tên **tự đề xuất**, không phải metric được Spring Security đảm bảo xuất ra tự động. Không dùng raw exception message làm label và không tạo metric cardinality cao bằng từng URI.
+This is a **suggested** name, not a metric guaranteed to be emitted automatically by Spring Security. Never use raw exception messages as labels or create high-cardinality metrics per URI.
 
-### 17.2. Ghi log ở đâu?
+### 17.2. Where to Log?
 
-Đặt telemetry ở tầng có khả năng quan sát chắc chắn rejection, chẳng hạn một custom `ServerExchangeRejectedHandler` hoặc tracing ở proxy. Không phụ thuộc vào controller `@ExceptionHandler` vì controller **chưa chạy** khi firewall reject sớm.
+Place telemetry at a layer guaranteed to observe rejections, such as a custom `ServerExchangeRejectedHandler` or proxy tracing. Do not rely on controller `@ExceptionHandler` because controllers **have not executed yet** when the firewall rejects early.
 
-Nếu có tracing framework, gắn tag ổn định như `security.rejection=firewall` và status, tránh đưa chuỗi raw user input vào trace attributes. Giới hạn tốc độ log vì một bot có thể gửi hàng nghìn malformed requests.
+If using a tracing framework, attach stable tags like `security.rejection=firewall` and status, avoiding raw user input strings in trace attributes. Rate-limit logs because a bot can send thousands of malformed requests.
 
-## 18. Chẩn đoán sự cố
+## 18. Incident Troubleshooting
 
-| Triệu chứng | Giả thuyết | Hướng kiểm tra |
+| Symptom | Hypothesis | Investigation Path |
 | --- | --- | --- |
-| TRACE trả 400 nhưng custom handler không được gọi | Netty/proxy đã reject trước Spring | So direct firewall, proxy unit và log tầng trước |
-| TRACE trả 404 sau đổi Bean | Handler custom được áp hoặc router 404 | Test proxy/telemetry riêng; không suy từ status |
-| `400` có full exception message trong body | Custom error handling phản chiếu input | Thay bằng body cố định, không ghi raw details |
-| HTTP response đã commit khi handler chạy | Exception cùng loại phát muộn/downstream | Không dùng exception này cho nghiệp vụ; xem lifecycle |
-| Client browser không đọc được JSON 400 | CORS không bao phủ early rejection | Kiểm tra CORS policy ở outer filter/proxy và Origin allowlist |
-| Custom handler 404 bị CDN cache | Edge rule cache 404 | Thêm no-store/bypass, verify E2E |
-| POST trả 403 | CSRF/authorization, không phải firewall | Xem CSRF token/authz chain |
-| GET private trả 401 | Authentication entry point | Không thay rejected handler để sửa |
-| PUT trả 405 | Handler không hỗ trợ method | Phân biệt allowlist firewall với controller mapping |
-| Bean tồn tại nhưng response vẫn default 400 | Bean chưa được proxy wiring, sai stack hoặc test gọi đường khác | Kiểm tra Reactive ApplicationContext và integration test |
-| Hai handler Bean cùng type | Bean selection ambiguity/configuration không nhất quán | Giữ một handler có chủ đích |
-| Sau nâng cấp dependency, test body/status đổi | Thay đổi version/HTTP parser/Bean wiring | Đối chiếu Javadoc và regression |
-| Mọi rejection tạo stack trace rất lớn | Logging quá chi tiết hoặc traffic scan | Sampling/metrics, không log raw input |
-| Một URL hợp lệ vào handler mà không auth | Không security chain match/catch-all thiếu | Sửa chain coverage; firewall không phải default deny |
-| Test HEAD có body | Custom handler bỏ qua HTTP HEAD semantics | Không ghi bytes cho HEAD; test HTTP server/proxy |
+| TRACE returns 400 yet custom handler is not invoked | Netty/proxy rejected before Spring | Compare direct firewall, proxy unit tests, and upstream logs |
+| TRACE returns 404 after changing Bean | Custom handler applied or router 404 | Run dedicated proxy/telemetry test; do not infer from status |
+| `400` contains full exception message in body | Custom error handling reflects input | Replace with fixed body; stop logging raw details |
+| HTTP response already committed when handler runs | Same exception type thrown late/downstream | Never use this exception for business logic; inspect lifecycle |
+| Browser client cannot read 400 JSON | CORS does not cover early rejections | Inspect CORS policy on outer filter/proxy and Origin allowlist |
+| Custom handler 404 cached by CDN | Edge rule caches 404 | Add no-store/bypass, verify E2E |
+| POST returns 403 | CSRF/authorization, not firewall | Check CSRF token/authz chain |
+| Private GET returns 401 | Authentication entry point | Do not modify rejected handler to fix this |
+| PUT returns 405 | Handler does not support method | Distinguish firewall allowlist from controller mapping |
+| Bean exists yet response stays default 400 | Bean not wired to proxy, wrong stack, or test takes different path | Inspect Reactive ApplicationContext and integration tests |
+| Two handler Beans of same type | Ambiguous Bean selection/inconsistent config | Keep one deliberate handler |
+| After dependency upgrade, test body/status changes | Changes in version/HTTP parser/Bean wiring | Check Javadoc and run regressions |
+| Every rejection creates huge stack traces | Overly verbose logging or scan traffic | Use sampling/metrics; stop logging raw input |
+| A valid URL reaches handler without auth | No security chain matched / missing catch-all | Fix chain coverage; firewall is not default deny |
+| HEAD test returns a body | Custom handler ignores HTTP HEAD semantics | Write no bytes for HEAD; test HTTP server/proxy |
 
-### 18.1. Trình tự điều tra ngắn
+### 18.1. Short Investigation Sequence
 
-1. Xác nhận version và runtime WebFlux.
-2. Test handler trực tiếp: status và response body/headers.
-3. Test firewall trực tiếp: `ServerExchangeRejectedException`.
-4. Test proxy trực tiếp: handler được gọi và downstream không chạy.
-5. Test ApplicationContext bằng WebTestClient: đúng Bean đã được tích hợp.
-6. Test qua Netty và gateway: raw request có thật sự tới Spring không?
-7. Phân biệt 400/401/403/404/405, không nới firewall cho tới khi biết nguyên nhân.
-8. Chạy lại test an toàn và test backward compatibility sau khi sửa.
+1. Verify version and WebFlux runtime.
+2. Test handler directly: status and response body/headers.
+3. Test firewall directly: `ServerExchangeRejectedException`.
+4. Test proxy directly: handler invoked and downstream skipped.
+5. Test ApplicationContext with `WebTestClient`: correct Bean integrated.
+6. Test via Netty and gateway: did the raw request actually reach Spring?
+7. Distinguish 400/401/403/404/405; do not relax the firewall until the cause is known.
+8. Re-run security and backward-compatibility tests after fixing.
 
-## 19. Ma trận kiểm thử nên có trong pipeline
+## 19. Pipeline Test Matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| H01 | Default handler với synthetic exception | Trả 400 |
-| H02 | Handler cấu hình 404 | Trả 404, không khẳng định có JSON body |
-| H03 | Custom Problem handler | `application/problem+json`, status 400, body cố định |
-| H04 | Exception message chứa marker nhạy cảm | Marker không có trong response |
-| H05 | Custom handler cho HEAD | Không gửi body |
-| H06 | Response đã commit | Không cố write status/body lần hai |
-| H07 | Rejection handler không blocking | Không gọi I/O đồng bộ trước khi hoàn tất |
-| F01 | Strict firewall với GET chuẩn | Phát exchange hợp lệ |
-| F02 | Strict firewall với TRACE | Phát `ServerExchangeRejectedException` |
-| F03 | Strict firewall với semicolon mặc định | Reject nếu input đến firewall còn dấu `;` |
-| P01 | WebFilterChainProxy dùng handler custom | Handler được gọi, downstream không chạy |
-| P02 | Proxy không có chain match với request hợp lệ | Không nhầm firewall pass với authorization deny |
-| I01 | WebTestClient gọi public GET | Success theo contract |
-| I02 | WebTestClient gọi TRACE | Status/body theo handler đã cấu hình |
-| I03 | CORS OPTIONS hợp lệ | Không bị custom method allowlist reject sai |
-| I04 | POST cookie thiếu CSRF | Lỗi CSRF, không nhầm firewall |
-| I05 | GET private không auth | Lỗi authentication, không nhầm firewall |
-| E01 | Raw URI bất thường qua proxy | Không bypass quyền, xác định tầng reject |
-| E02 | Response custom qua CDN | Cache-Control, Content-Type, nosniff không bị ghi đè trái policy |
-| E03 | Đổi handler 400→404 | Monitor phân biệt firewall 404 với route 404 |
-| E04 | Nâng cấp Spring Security/Netty | Regression các status/headers/response |
+| H01 | Default handler with synthetic exception | Returns 400 |
+| H02 | Handler configured with 404 | Returns 404, no JSON body asserted |
+| H03 | Custom Problem handler | `application/problem+json`, status 400, fixed body |
+| H04 | Exception message contains sensitive marker | Marker absent from response |
+| H05 | Custom handler for HEAD | Sends no body |
+| H06 | Already committed response | Does not attempt writing status/body twice |
+| H07 | Non-blocking rejection handler | Performs no synchronous I/O before completing |
+| F01 | Strict firewall with standard GET | Emits valid exchange |
+| F02 | Strict firewall with TRACE | Emits `ServerExchangeRejectedException` |
+| F03 | Strict firewall with default semicolon | Rejects if `;` remains when reaching firewall |
+| P01 | `WebFilterChainProxy` using custom handler | Handler called, downstream not executed |
+| P02 | Proxy with no matching chain on valid request | Do not mistake firewall pass for authorization deny |
+| I01 | `WebTestClient` calling public GET | Succeeds per contract |
+| I02 | `WebTestClient` calling TRACE | Status/body matches configured handler |
+| I03 | Valid CORS OPTIONS | Not mistakenly rejected by custom method allowlist |
+| I04 | Cookie POST missing CSRF | CSRF error, not confused with firewall |
+| I05 | Private GET unauthenticated | Authentication error, not confused with firewall |
+| E01 | Abnormal raw URI through proxy | No permission bypass; identify rejecting layer |
+| E02 | Custom response through CDN | Cache-Control, Content-Type, nosniff not overwritten against policy |
+| E03 | Changing handler 400→404 | Monitoring separates firewall 404 from route 404 |
+| E04 | Upgrading Spring Security/Netty | Regress statuses/headers/responses |
 
-Bài test pass có ý nghĩa khi nó chứng minh đúng **tầng chịu trách nhiệm**; chỉ assert `status != 200` có thể bỏ qua lỗi route security hoặc đổi status không mong đợi.
+A passing test is meaningful when it proves the **responsible layer**; merely asserting `status != 200` can miss route security bugs or unexpected status changes.
 
-## 20. Bài thực hành tổng hợp: chuẩn hóa phản hồi từ chối cho API Reactive
+## 20. Comprehensive Practice Exercise: Standardizing Rejection Responses for a Reactive API
 
-Một ứng dụng Spring WebFlux dùng Spring Security 6.5+ có:
+A Spring WebFlux application running Spring Security 6.5+ has:
 
-- `GET /public/ping` công khai;
-- `GET /api/profile` yêu cầu bearer token;
-- `POST /api/documents` yêu cầu xác thực và chính sách CSRF theo kiến trúc;
-- `/admin/**` yêu cầu role ADMIN;
-- frontend chạy khác origin qua CDN;
-- custom `StrictServerWebExchangeFirewall` chỉ cho GET và POST;
-- `ServerExchangeRejectedHandler` đang trả 404;
-- một số client mong `application/problem+json` với mã lỗi ổn định.
+- public `GET /public/ping`;
+- `GET /api/profile` requiring bearer tokens;
+- `POST /api/documents` requiring authentication and architectural CSRF policy;
+- `/admin/**` requiring role ADMIN;
+- a cross-origin frontend routed through a CDN;
+- custom `StrictServerWebExchangeFirewall` allowing only GET and POST;
+- `ServerExchangeRejectedHandler` currently returning 404;
+- some clients expecting `application/problem+json` with a stable error code.
 
-Đội vận hành thấy:
+The operations team observes:
 
-1. `OPTIONS /api/documents` nhận 404 và frontend báo CORS error.
-2. `TRACE /public/ping` nhận 404, nhưng controller không chạy.
-3. `GET /api/profile` không bearer token nhận 401.
-4. `POST /api/documents` thiếu CSRF trong flow cookie nhận 403.
-5. Proxy không ghi rõ liệu lỗi 404 đến từ router hay rejected handler.
-6. Một developer muốn in `exception.getMessage()` vào JSON để tiện debug.
+1. `OPTIONS /api/documents` receives 404 and the frontend reports a CORS error.
+2. `TRACE /public/ping` receives 404, yet the controller never executes.
+3. `GET /api/profile` without a bearer token receives 401.
+4. `POST /api/documents` missing CSRF in cookie flow receives 403.
+5. The proxy does not clearly indicate whether 404 came from the router or rejected handler.
+6. A developer wants to print `exception.getMessage()` into JSON to simplify debugging.
 
-### Bài tập
+### Tasks
 
-1. Vẽ luồng `WebFilterChainProxy → StrictServerWebExchangeFirewall → onErrorResume → ServerExchangeRejectedHandler`.
-2. Phân biệt sự kiện nào thật sự có `ServerExchangeRejectedException`, sự kiện nào thuộc CORS, CSRF, authentication hoặc routing.
-3. Giữ mặc định 400 hay đổi 404? Trình bày trade-off về semantics, cache và observability.
-4. Viết Bean `ServerExchangeRejectedHandler` chỉ trả 400 hoặc 404; nêu cách chứng minh Bean được wiring.
-5. Viết một custom handler trả Problem Details **cố định**, không lộ exception message/URI/token.
-6. Bổ sung `Cache-Control: no-store` và `X-Content-Type-Options: nosniff` nếu policy áp dụng cho response JSON.
-7. Giải thích vì sao `OPTIONS` cần nằm trong method allowlist để preflight tới CORS logic; thêm OPTIONS không tự mở mọi origin.
-8. Viết StepVerifier test cho default handler 400, custom handler 404 và strict firewall TRACE rejection.
-9. Viết proxy test chứng minh custom handler được gọi và downstream không chạy.
-10. Viết WebTestClient test status, Content-Type, Cache-Control và JSON `code`.
-11. Dùng curl qua origin/proxy để xác định URL có semicolon/encoded slash bị chặn ở đâu.
-12. Tạo một metric và quy tắc logging an toàn, không dùng raw URI/token hoặc exception message.
-13. Kiểm tra HEAD semantics và xử lý response đã commit.
-14. Chứng minh security chains có catch-all default deny và service bảo vệ đúng owner/tenant, không trông chờ firewall thực hiện nhiệm vụ đó.
+1. Diagram the flow `WebFilterChainProxy → StrictServerWebExchangeFirewall → onErrorResume → ServerExchangeRejectedHandler`.
+2. Distinguish which events genuinely produce `ServerExchangeRejectedException` and which belong to CORS, CSRF, authentication, or routing.
+3. Keep default 400 or switch to 404? Present trade-offs in semantics, caching, and observability.
+4. Write a `ServerExchangeRejectedHandler` Bean returning only 400 or 404; explain how to prove the Bean is wired.
+5. Write a custom handler returning **fixed** Problem Details without leaking exception messages/URIs/tokens.
+6. Add `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` if policy applies to JSON responses.
+7. Explain why `OPTIONS` must be in the method allowlist so preflight reaches CORS logic; adding `OPTIONS` does not open all origins.
+8. Write `StepVerifier` tests for default handler 400, custom handler 404, and strict firewall `TRACE` rejection.
+9. Write a proxy test proving the custom handler is called and downstream does not run.
+10. Write `WebTestClient` tests for status, `Content-Type`, `Cache-Control`, and JSON `code`.
+11. Use `curl` across origin/proxy to determine where URLs with semicolons/encoded slashes get blocked.
+12. Create a safe metric and logging policy avoiding raw URIs/tokens or exception messages.
+13. Verify `HEAD` semantics and handling of already-committed responses.
+14. Prove security chains have catch-all default deny and services protect owner/tenant properly rather than expecting the firewall to do that job.
 
-### Gợi ý đáp án
+### Answer Guide
 
-- Strict firewall reject request đáng ngờ; proxy bắt `ServerExchangeRejectedException` và gọi handler **trước khi selected chain chạy**.
-- `HttpStatusExchangeRejectedHandler` mặc định trả 400; custom Bean 404 thay status, không đổi chính sách firewall.
-- Client cần JSON có thể nhận `application/problem+json` với `type/title/status/code` cố định; không phản chiếu `getMessage()`.
-- Với frontend CORS, xử lý `OPTIONS` và chính sách allowed origin/method/header là trách nhiệm riêng; error response early có thể thiếu CORS headers nếu không có outer policy.
-- `401`/`403` thuộc authn/authz/CSRF, không phải mặc định firewall rejection.
-- Test phải tách **handler → proxy → ApplicationContext → proxy/CDN thật**.
-- Logging dùng request ID hợp lệ, loại event và status; metrics label cố định, không chứa raw input.
-- Không tắt strict firewall hoặc vô hiệu hóa validation methods để “giảm lỗi” khi chưa biết tầng gây lỗi.
+- The strict firewall rejects suspicious requests; the proxy catches `ServerExchangeRejectedException` and calls the handler **before the selected chain runs**.
+- `HttpStatusExchangeRejectedHandler` defaults to 400; a custom 404 Bean changes only the status, not the firewall policy.
+- Clients needing JSON can receive `application/problem+json` with fixed `type/title/status/code`; never echo `getMessage()`.
+- For frontend CORS, `OPTIONS` handling and allowed origin/method/header policies are separate responsibilities; early error responses may lack CORS headers without an outer policy.
+- `401`/`403` belong to authn/authz/CSRF, not default firewall rejection.
+- Tests must separate **handler → proxy → ApplicationContext → real proxy/CDN**.
+- Logging uses valid request IDs, event types, and statuses; metric labels remain fixed with no raw inputs.
+- Never disable the strict firewall or method validation just to "reduce errors" before knowing which layer rejected.
 
-## 21. Checklist nghiệm thu
+## 21. Acceptance Checklist
 
-- [ ] Đúng Spring Security version/API và runtime WebFlux, không nhầm Servlet.
-- [ ] `ServerExchangeRejectedHandler` được chọn một cách rõ ràng trong ApplicationContext.
-- [ ] Phản hồi mặc định 400 hoặc status custom có tài liệu thiết kế.
-- [ ] Không dùng `ServerExchangeRejectedException` như exception nghiệp vụ.
-- [ ] JSON error không chứa raw exception message, URI, credentials, PII hoặc stack trace.
-- [ ] Problem Details status/title khớp HTTP status cuối.
-- [ ] Content-Type, no-store, nosniff và HEAD semantics được kiểm thử nếu custom body.
-- [ ] Handler không blocking, không tự `subscribe()` và không cố ghi response đã commit.
-- [ ] CORS policy được kiểm tra trên response bị firewall reject nếu browser phải đọc body.
-- [ ] Không biến firewall rejection thành 401/403 sai ngữ nghĩa.
-- [ ] Custom 404 không bị CDN cache sai hoặc trộn với route 404 trong monitoring.
-- [ ] Hạ tầng ghi nhận có phân biệt edge, HTTP parser, firewall, authentication, authorization và controller.
-- [ ] Log/metric không chứa token, cookie, exception message hoặc raw path bất thường.
-- [ ] StepVerifier, proxy-level, WebTestClient và network-path tests đều PASS trong phạm vi được cấp phép.
-- [ ] Các `SecurityWebFilterChain` có coverage/default deny và service vẫn kiểm tra quyền trên từng record/tenant.
-- [ ] Có kế hoạch regression khi đổi Spring Security, gateway, Netty, routing hoặc error contract.
+- [ ] Correct Spring Security version/API and WebFlux runtime, not confused with Servlet.
+- [ ] `ServerExchangeRejectedHandler` is unambiguously selected in the ApplicationContext.
+- [ ] Default 400 response or custom status is documented in design.
+- [ ] `ServerExchangeRejectedException` is never used as a business exception.
+- [ ] JSON errors contain no raw exception messages, URIs, credentials, PII, or stack traces.
+- [ ] Problem Details `status`/`title` match the final HTTP status.
+- [ ] `Content-Type`, `no-store`, `nosniff`, and `HEAD` semantics tested when returning custom bodies.
+- [ ] Handler is non-blocking, never calls `subscribe()` manually, and never writes to an already-committed response.
+- [ ] CORS policy tested on firewall-rejected responses if browsers must read the body.
+- [ ] Firewall rejections are not semantically converted into 401/403.
+- [ ] Custom 404 is neither mis-cached by CDN nor conflated with route 404s in monitoring.
+- [ ] Infrastructure logs/metrics distinguish edge, HTTP parser, firewall, authentication, authorization, and controller.
+- [ ] Logs/metrics contain no tokens, cookies, exception messages, or abnormal raw paths.
+- [ ] `StepVerifier`, proxy-level, `WebTestClient`, and network-path tests all pass within authorized scope.
+- [ ] `SecurityWebFilterChain` instances have coverage/default deny and services still verify per-record/tenant permissions.
+- [ ] Regression plan exists for changes to Spring Security, gateway, Netty, routing, or error contracts.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Reactive ServerWebExchangeFirewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html): mặc định, tùy biến Bean và `ServerExchangeRejectedHandler`.
-- [Spring Security — ServerExchangeRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/ServerExchangeRejectedHandler.html): hợp đồng `handle(exchange, exception)`.
-- [Spring Security — HttpStatusExchangeRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/HttpStatusExchangeRejectedHandler.html): handler trả status mặc định 400 và constructor custom.
-- [Spring Security — ServerExchangeRejectedException Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/ServerExchangeRejectedException.html): loại lỗi từ chối exchange.
-- [Spring Security — StrictServerWebExchangeFirewall Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/StrictServerWebExchangeFirewall.html): các quy tắc firewall.
-- [Spring Security — WebFilterChainProxy Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/WebFilterChainProxy.html): `setExchangeRejectedHandler` và `setFirewall`.
-- [Spring Security — WebFilterChainProxy source](https://github.com/spring-projects/spring-security/blob/main/web/src/main/java/org/springframework/security/web/server/WebFilterChainProxy.java): luồng `getFirewalledExchange`/`onErrorResume`.
-- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): security chains và default deny.
-- [Spring Security — Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): preflight và allowed-origin policy.
-- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): phân biệt lỗi CSRF với firewall.
-- [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): integration tests WebFlux.
-- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` và publisher lifecycle.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): `application/problem+json`, `type`, `title`, `status` và extension members.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP status/HEAD và response semantics.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, HTTP parser và proxy.
-- [OWASP — HTTP Verb Tampering](https://owasp.org/www-community/attacks/HTTP_Verb_Tampering): rủi ro method handling.
+- [Spring Security — Reactive ServerWebExchangeFirewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html): defaults, Bean customization, and `ServerExchangeRejectedHandler`.
+- [Spring Security — ServerExchangeRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/ServerExchangeRejectedHandler.html): `handle(exchange, exception)` contract.
+- [Spring Security — HttpStatusExchangeRejectedHandler Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/HttpStatusExchangeRejectedHandler.html): default 400 status handler and custom status constructor.
+- [Spring Security — ServerExchangeRejectedException Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/ServerExchangeRejectedException.html): exchange rejection error type.
+- [Spring Security — StrictServerWebExchangeFirewall Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/StrictServerWebExchangeFirewall.html): firewall rules.
+- [Spring Security — WebFilterChainProxy Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/WebFilterChainProxy.html): `setExchangeRejectedHandler` and `setFirewall`.
+- [Spring Security — WebFilterChainProxy source](https://github.com/spring-projects/spring-security/blob/main/web/src/main/java/org/springframework/security/web/server/WebFilterChainProxy.java): `getFirewalledExchange`/`onErrorResume` flow.
+- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): security chains and default deny.
+- [Spring Security — Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): preflight and allowed-origin policy.
+- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): distinguishing CSRF errors from firewall errors.
+- [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): WebFlux integration tests.
+- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` and publisher lifecycle.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): `application/problem+json`, `type`, `title`, `status`, and extension members.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP statuses/HEAD and response semantics.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): message framing, HTTP parser, and proxies.
+- [OWASP — HTTP Verb Tampering](https://owasp.org/www-community/attacks/HTTP_Verb_Tampering): method handling risks.
 - [OWASP — Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): URI/path normalization.

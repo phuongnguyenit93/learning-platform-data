@@ -1,33 +1,33 @@
-# Tách chức năng Consul Config khỏi Consul Service Discovery
+# Separating Consul Config from Consul Service Discovery
 
-Spring Cloud Consul tích hợp Consul với ứng dụng Spring Boot qua nhiều chức năng độc lập. **Consul Config** đọc cấu hình từ Consul Key/Value (KV) và đưa các giá trị vào Spring `Environment`. **Consul Service Discovery** đăng ký instance vào service catalog, kiểm tra health và cho phép ứng dụng tìm địa chỉ các service khác. Hai chức năng cùng kết nối đến Consul Agent nhưng phục vụ hai mục đích khác nhau.
+Spring Cloud Consul integrates Consul with Spring Boot applications through multiple independent features. **Consul Config** reads configuration from Consul Key/Value (KV) and places values into the Spring `Environment`. **Consul Service Discovery** registers instances into the service catalog, performs health checks, and enables applications to look up other services' addresses. Both features connect to the Consul Agent, yet serve two different purposes.
 
-Một ứng dụng có thể dùng Config mà không đăng ký service, dùng Discovery mà không đọc KV, hoặc bật cả hai. Việc chọn đúng starter và thuộc tính `enabled` giúp giảm dependency, quyền ACL và hành vi khởi động không cần thiết. Đặc biệt, không nên xem việc ứng dụng kết nối được Consul là bằng chứng rằng nó đã đăng ký service hoặc đã nạp cấu hình.
+An application can use Config without registering as a service, use Discovery without reading KV, or enable both. Choosing the right starter and `enabled` property reduces unnecessary dependencies, ACL permissions, and startup behaviors. In particular, do not treat the fact that an application can connect to Consul as proof that it has registered as a service or loaded configuration.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Consul KV configuration với Consul service catalog.
-- Chọn starter chỉ cho Config, chỉ cho Discovery hoặc cho cả hai.
-- Nạp cấu hình từ Consul bằng `spring.config.import`.
-- Hiểu context path theo application name, profile và default context.
-- Phân biệt Config Watch với Catalog Watch.
-- Bật hoặc tắt Config và Discovery độc lập.
-- Kiểm tra ACL token, health check, service registration và cấu hình được nạp.
+- Distinguish Consul KV configuration from the Consul service catalog.
+- Choose starters for Config-only, Discovery-only, or both.
+- Load configuration from Consul using `spring.config.import`.
+- Understand context paths by application name, profile, and default context.
+- Distinguish Config Watch from Catalog Watch.
+- Enable or disable Config and Discovery independently.
+- Verify ACL tokens, health checks, service registration, and loaded configuration.
 
-## 1. Hai chức năng, hai loại dữ liệu
+## 1. Two Features, Two Types of Data
 
-Consul cung cấp nhiều API. Spring Cloud Consul dùng các API khác nhau cho cấu hình và discovery:
+Consul provides multiple APIs. Spring Cloud Consul uses different APIs for configuration and discovery:
 
-| Chức năng | Dữ liệu Consul sử dụng | Kết quả trong ứng dụng |
+| Feature | Consul data used | Result in the application |
 |---|---|---|
-| Consul Config | KV store: key, value và các context cấu hình | `PropertySource` trong Spring `Environment`. |
-| Consul Service Discovery | Service catalog, instance metadata và health checks | `DiscoveryClient`, service instances và tích hợp Spring Cloud LoadBalancer. |
+| Consul Config | KV store: keys, values, and configuration contexts | `PropertySource` in Spring `Environment`. |
+| Consul Service Discovery | Service catalog, instance metadata, and health checks | `DiscoveryClient`, service instances, and Spring Cloud LoadBalancer integration. |
 
-Ví dụ, `catalog-service` có thể đọc `catalog.search.timeout` từ KV nhưng không cần đăng ký chính nó vào service catalog. Một batch worker không mở HTTP port vẫn có thể cần Consul Config để đọc lịch chạy hoặc thông tin kết nối; worker đó có thể không cần Discovery.
+For example, `catalog-service` can read `catalog.search.timeout` from KV without registering itself in the service catalog. A batch worker that exposes no HTTP port may still need Consul Config to read schedules or connection details; that worker may not need Discovery.
 
-Ngược lại, một API có thể đăng ký vào Consul để các service khác tìm thấy nó, trong khi cấu hình được cung cấp hoàn toàn qua file, environment variables hoặc Spring Cloud Config Server. API đó không cần Consul Config.
+Conversely, an API may register in Consul so other services can discover it, while its configuration comes entirely from files, environment variables, or Spring Cloud Config Server. That API does not need Consul Config.
 
 ```mermaid
 flowchart TD
@@ -40,19 +40,19 @@ flowchart TD
     G --> H[DiscoveryClient / LoadBalancer]
 ```
 
-Hai chức năng có thể cùng dùng địa chỉ Consul Agent, thường là `localhost:8500` khi agent chạy cạnh ứng dụng. Việc dùng chung agent không làm cho Config và Discovery trở thành một chức năng duy nhất.
+Both features can share the same Consul Agent address, typically `localhost:8500` when the agent runs alongside the application. Sharing an agent does not merge Config and Discovery into a single feature.
 
-## 2. Chọn dependency theo nhu cầu
+## 2. Choosing Dependencies by Need
 
-Spring Cloud Consul cung cấp starter riêng cho từng chức năng:
+Spring Cloud Consul provides a separate starter for each feature:
 
-| Nhu cầu | Starter |
+| Need | Starter |
 |---|---|
-| Chỉ đọc cấu hình từ Consul KV | `spring-cloud-starter-consul-config` |
-| Chỉ đăng ký và tìm service | `spring-cloud-starter-consul-discovery` |
-| Cả Config và Discovery | Thêm cả hai starter hoặc dùng `spring-cloud-starter-consul-all`. |
+| Only read configuration from Consul KV | `spring-cloud-starter-consul-config` |
+| Only register and discover services | `spring-cloud-starter-consul-discovery` |
+| Both Config and Discovery | Add both starters or use `spring-cloud-starter-consul-all`. |
 
-Ví dụ Gradle cho ứng dụng chỉ dùng Config:
+Gradle example for a Config-only application:
 
 ```groovy
 dependencies {
@@ -60,7 +60,7 @@ dependencies {
 }
 ```
 
-Ứng dụng chỉ dùng Discovery:
+A Discovery-only application:
 
 ```groovy
 dependencies {
@@ -68,7 +68,7 @@ dependencies {
 }
 ```
 
-Ứng dụng cần cả hai:
+An application needing both:
 
 ```groovy
 dependencies {
@@ -77,13 +77,13 @@ dependencies {
 }
 ```
 
-Dùng Spring Cloud BOM để quản lý phiên bản starter tương thích với Spring Boot. Tránh tự ghim các phiên bản Spring Cloud Consul khác nhau cho từng dependency. Nếu ứng dụng chỉ cần một chức năng, dùng starter chuyên biệt thay vì `spring-cloud-starter-consul-all` để tránh kích hoạt các tích hợp không cần thiết.
+Use a Spring Cloud BOM to manage starter versions compatible with Spring Boot. Avoid pinning differing Spring Cloud Consul versions per dependency. If an application needs only one feature, use the dedicated starter rather than `spring-cloud-starter-consul-all` to avoid activating unnecessary integrations.
 
-## 3. Consul Config đọc KV trực tiếp
+## 3. Consul Config Reads KV Directly
 
-Consul Config là một cách cung cấp cấu hình phân tán thay thế cho mô hình Spring Cloud Config Server/Client. Với starter `spring-cloud-starter-consul-config`, mỗi Config Client kết nối đến Consul Agent và đọc các context trong KV store.
+Consul Config is a distributed configuration approach that serves as an alternative to the Spring Cloud Config Server/Client model. With the `spring-cloud-starter-consul-config` starter, each Config Client connects to the Consul Agent and reads contexts from the KV store.
 
-Ở cơ chế Spring Boot Config Data hiện đại, khai báo import trong `application.yml`:
+In the modern Spring Boot Config Data mechanism, declare the import in `application.yml`:
 
 ```yaml
 spring:
@@ -102,17 +102,17 @@ spring:
         profile-separator: ','
 ```
 
-`spring.config.import=optional:consul:` yêu cầu Spring Boot nạp Config Data từ Consul. Tiền tố `optional:` cho phép ứng dụng tiếp tục khởi động nếu Consul Config không thể cung cấp nguồn này. Bỏ `optional:` nếu cấu hình Consul là bắt buộc và ứng dụng không được khởi động khi không truy cập được Consul.
+`spring.config.import=optional:consul:` instructs Spring Boot to load Config Data from Consul. The `optional:` prefix allows the application to continue starting if Consul Config cannot supply this source. Omit `optional:` if Consul configuration is mandatory and the application must not start when Consul is unreachable.
 
-Với Config Data import từ Spring Boot 2.4 trở lên, không cần tạo `bootstrap.yml` chỉ để kết nối Consul. Nếu dự án chủ động bật legacy bootstrap processing hoặc dùng `spring-cloud-starter-bootstrap`, các thuộc tính điều khiển Consul Config cần được đặt ở bootstrap context theo cơ chế legacy đang sử dụng.
+With Config Data import in Spring Boot 2.4 and later, you do not need to create `bootstrap.yml` just to connect to Consul. If the project intentionally enables legacy bootstrap processing or uses `spring-cloud-starter-bootstrap`, properties controlling Consul Config must be placed in the bootstrap context per the legacy mechanism in use.
 
-Consul Config đọc trực tiếp KV; nó không yêu cầu ứng dụng phải đăng ký vào service catalog. Vì vậy, ứng dụng chỉ dùng Config có thể không thêm `spring-cloud-starter-consul-discovery`.
+Consul Config reads KV directly; it does not require the application to register in the service catalog. Therefore, a Config-only application can omit `spring-cloud-starter-consul-discovery`.
 
-## 4. Context path được tạo từ application và profile
+## 4. Context Paths Built from Application and Profile
 
-Consul Config tổ chức cấu hình theo các context trong KV. Mặc định, prefix là `config`, application name lấy từ `spring.application.name`, default context là `application` và profile separator là dấu phẩy.
+Consul Config organizes configuration into contexts in KV. By default, the prefix is `config`, the application name comes from `spring.application.name`, the default context is `application`, and the profile separator is a comma.
 
-Ví dụ `catalog-service` chạy với profile `prod` sẽ tìm các context theo thứ tự từ cụ thể đến tổng quát:
+For example, `catalog-service` running with the `prod` profile looks up contexts in order from specific to general:
 
 ```text
 config/catalog-service,prod/
@@ -121,26 +121,26 @@ config/application,prod/
 config/application/
 ```
 
-| Context | Phạm vi |
+| Context | Scope |
 |---|---|
-| `config/catalog-service,prod/` | Cấu hình riêng Catalog ở profile `prod`. |
-| `config/catalog-service/` | Cấu hình mặc định riêng Catalog. |
-| `config/application,prod/` | Cấu hình chung cho profile `prod`. |
-| `config/application/` | Cấu hình mặc định dùng chung. |
+| `config/catalog-service,prod/` | Catalog-specific configuration in the `prod` profile. |
+| `config/catalog-service/` | Catalog-specific default configuration. |
+| `config/application,prod/` | Shared configuration for the `prod` profile. |
+| `config/application/` | Shared default configuration. |
 
-Property source cụ thể hơn được đặt trước nguồn tổng quát hơn. Do đó, giá trị trong `config/catalog-service,prod/` có thể ghi đè giá trị cùng khóa trong `config/application/`.
+More specific property sources are placed ahead of more general sources. Therefore, a value in `config/catalog-service,prod/` can override a value for the same key in `config/application/`.
 
-Các thuộc tính tùy chỉnh:
+Customization properties:
 
-| Thuộc tính | Ý nghĩa | Mặc định thường dùng |
+| Property | Meaning | Typical default |
 |---|---|---|
-| `spring.cloud.consul.config.prefix` | Prefix gốc trong KV | `config` |
-| `spring.cloud.consul.config.default-context` | Context chung cho các ứng dụng | `application` |
-| `spring.cloud.consul.config.name` | Tên context ứng dụng thay cho `spring.application.name` | Tên ứng dụng |
-| `spring.cloud.consul.config.profile-separator` | Ký tự phân cách profile | `,` |
-| `spring.cloud.consul.config.enabled` | Bật/tắt Consul Config | `true` khi Config starter được dùng |
+| `spring.cloud.consul.config.prefix` | Root prefix in KV | `config` |
+| `spring.cloud.consul.config.default-context` | Shared context for applications | `application` |
+| `spring.cloud.consul.config.name` | Application context name instead of `spring.application.name` | Application name |
+| `spring.cloud.consul.config.profile-separator` | Profile separator string | `,` |
+| `spring.cloud.consul.config.enabled` | Enable/disable Consul Config | `true` when Config starter is used |
 
-Ví dụ đổi prefix và separator:
+Example changing prefix and separator:
 
 ```yaml
 spring:
@@ -152,18 +152,18 @@ spring:
         profile-separator: '-'
 ```
 
-Khi đó, context theo profile có thể có dạng `platform-config/catalog-service-prod/` và `platform-config/shared-prod/`. Cần thống nhất quy ước path với nhóm quản trị Consul trước khi đổi prefix hoặc separator, vì ứng dụng sẽ tìm các key ở vị trí mới.
+Then profile contexts can take the form `platform-config/catalog-service-prod/` and `platform-config/shared-prod/`. Align path conventions with the team managing Consul before changing prefixes or separators, because the application will look up keys at the new locations.
 
-## 5. Lưu key/value hoặc một tài liệu YAML
+## 5. Storing Key/Values or a YAML Document
 
-Consul Config hỗ trợ nhiều format. Với format mặc định `KEY_VALUE`, mỗi key trong context có thể đại diện cho một property. Ví dụ:
+Consul Config supports multiple formats. With the default `KEY_VALUE` format, each key under a context can represent one property. Example:
 
 ```text
 config/catalog-service,prod/catalog.search.timeout = 2s
 config/catalog-service,prod/catalog.search.retry-count = 3
 ```
 
-Nếu muốn lưu một tài liệu YAML hoặc Properties trong một key, đặt `format` tương ứng. Ví dụ YAML:
+If you want to store a YAML or Properties document in one key, set `format` accordingly. YAML example:
 
 ```yaml
 spring:
@@ -174,7 +174,7 @@ spring:
         data-key: data
 ```
 
-Lưu nội dung YAML vào key `data` của context tương ứng, ví dụ `config/catalog-service,prod/data`:
+Store the YAML content in the `data` key of the corresponding context, for example `config/catalog-service,prod/data`:
 
 ```yaml
 catalog:
@@ -183,15 +183,15 @@ catalog:
     retry-count: 3
 ```
 
-Với format `PROPERTIES`, cách lưu cũng dùng key dữ liệu được chỉ định bởi `data-key`. `data-key` mặc định là `data`. Không nhầm key `data` này với toàn bộ context; nó là nơi chứa blob YAML/Properties bên trong context.
+With the `PROPERTIES` format, storage also uses the data key specified by `data-key`. `data-key` defaults to `data`. Do not confuse this `data` key with the entire context; it is the container for the YAML/Properties blob inside the context.
 
-Nếu dùng `git2consul` để đồng bộ file từ Git sang các key riêng lẻ trong Consul, có thể xem xét format `FILES`. Khi đó tên file trở thành key và các file `.yml` hoặc `.properties` được phân tích theo quy tắc của Config Watch/Config loader. Chọn một cách lưu thống nhất để tránh cùng một thuộc tính xuất hiện ở nhiều định dạng khó kiểm soát.
+If using `git2consul` to sync files from Git into individual keys in Consul, you can consider the `FILES` format. In that case, filenames become keys and `.yml` or `.properties` files are parsed according to Config Watch/Config loader rules. Choose one consistent storage approach to avoid the same property appearing across multiple formats that are hard to control.
 
-## 6. Config Watch chỉ theo dõi cấu hình KV
+## 6. Config Watch Monitors Only KV Configuration
 
-Consul Config có Config Watch. Watch dùng blocking query trên một prefix KV để phát hiện dữ liệu cấu hình thay đổi. Khi có thay đổi liên quan đến context của ứng dụng, Spring Cloud Consul phát refresh event tương đương việc gọi endpoint `/refresh` của ứng dụng.
+Consul Config includes Config Watch. Watch uses a blocking query on a KV prefix to detect changes in configuration data. When a change relevant to the application's contexts occurs, Spring Cloud Consul publishes a refresh event equivalent to calling the application's `/refresh` endpoint.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 spring:
@@ -204,13 +204,13 @@ spring:
           wait-time: 55
 ```
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.cloud.consul.config.watch.enabled` | Bật/tắt theo dõi thay đổi KV; mặc định thường bật. |
-| `spring.cloud.consul.config.watch.delay` | Khoảng delay giữa các lần chạy watch, tính bằng mili giây; mặc định `1000`. |
-| `spring.cloud.consul.config.watch.wait-time` | Thời gian blocking query chờ thay đổi, tính bằng giây; mặc định thường là `55`. |
+| `spring.cloud.consul.config.watch.enabled` | Enable/disable watching for KV changes; typically enabled by default. |
+| `spring.cloud.consul.config.watch.delay` | Delay interval between watch runs, in milliseconds; defaults to `1000`. |
+| `spring.cloud.consul.config.watch.wait-time` | Duration the blocking query waits for changes, in seconds; typically defaults to `55`. |
 
-Có thể tắt Config Watch nếu ứng dụng chỉ cần đọc cấu hình lúc khởi động hoặc muốn điều khiển refresh bằng một quy trình riêng:
+You can disable Config Watch if the application only needs to read configuration at startup or wants to control refreshes through a separate process:
 
 ```yaml
 spring:
@@ -221,13 +221,13 @@ spring:
           enabled: false
 ```
 
-Config Watch chỉ theo dõi KV context. Nó không đăng ký service, không cập nhật danh sách instance và không thực hiện health check cho service catalog.
+Config Watch monitors only KV contexts. It does not register services, update instance lists, or perform health checks for the service catalog.
 
-## 7. Consul Service Discovery đăng ký và tìm service
+## 7. Consul Service Discovery Registers and Discovers Services
 
-Service Discovery dùng service catalog của Consul. Khi ứng dụng đăng ký, Consul nhận metadata như service name, instance ID, host, port và tags. Ứng dụng khác có thể dùng `DiscoveryClient` hoặc Spring Cloud LoadBalancer để tìm instance theo tên logic thay vì hard-code địa chỉ IP/port.
+Service Discovery uses Consul's service catalog. When an application registers, Consul receives metadata such as service name, instance ID, host, port, and tags. Other applications can use `DiscoveryClient` or Spring Cloud LoadBalancer to look up instances by logical name instead of hardcoding IP addresses/ports.
 
-Ví dụ dependency:
+Dependency example:
 
 ```groovy
 dependencies {
@@ -235,7 +235,7 @@ dependencies {
 }
 ```
 
-Ví dụ cấu hình đăng ký service:
+Service registration configuration example:
 
 ```yaml
 spring:
@@ -253,9 +253,9 @@ spring:
         health-check-interval: 10s
 ```
 
-Consul Discovery thường đăng ký HTTP health check tới `/actuator/health` và mặc định kiểm tra định kỳ. Nếu health check thất bại, instance có thể được đánh dấu critical trong catalog. Cần có Actuator health endpoint hoặc cấu hình health check khác phù hợp với ứng dụng.
+Consul Discovery typically registers an HTTP health check to `/actuator/health` and checks it periodically by default. If the health check fails, the instance can be marked critical in the catalog. Ensure an Actuator health endpoint or another suitable health check configuration exists for the application.
 
-Trong mã Java, ứng dụng có thể dùng `DiscoveryClient`:
+In Java code, the application can use `DiscoveryClient`:
 
 ```java
 import java.util.List;
@@ -277,27 +277,27 @@ public class InventoryEndpointLookup {
 }
 ```
 
-Discovery trả về danh sách instance đã đăng ký. Việc chọn instance và cân bằng tải có thể do Spring Cloud LoadBalancer thực hiện khi dùng client được đánh dấu `@LoadBalanced`.
+Discovery returns the list of registered instances. Instance selection and load balancing can be handled by Spring Cloud LoadBalancer when using a client annotated with `@LoadBalanced`.
 
-## 8. Catalog Watch khác Config Watch
+## 8. Catalog Watch Differs from Config Watch
 
-Spring Cloud Consul có các cơ chế watch khác nhau:
+Spring Cloud Consul has different watch mechanisms:
 
-| Cơ chế | Theo dõi | Kết quả |
+| Mechanism | Watches | Result |
 |---|---|---|
-| Consul Config Watch | Thay đổi KV trong các context cấu hình | Phát refresh event để cập nhật Environment. |
-| Consul Catalog Watch | Thay đổi danh sách service trong catalog | Phát heartbeat/event để discovery client cập nhật thông tin service. |
-| Health check | Trạng thái một instance/service | Consul đánh dấu trạng thái passing, warning hoặc critical theo check. |
+| Consul Config Watch | KV changes in configuration contexts | Publishes a refresh event to update Environment. |
+| Consul Catalog Watch | Service list changes in the catalog | Publishes heartbeat/events so discovery clients update service info. |
+| Health check | Status of an instance/service | Consul marks status as passing, warning, or critical per the check. |
 
-Catalog Watch không đọc `config/` và không thay đổi `PropertySource`. Config Watch không đăng ký hoặc deregister service. Health check không tự làm mới cấu hình.
+Catalog Watch does not read `config/` and does not alter `PropertySource`s. Config Watch does not register or deregister services. Health checks do not refresh configuration on their own.
 
-Điều này quan trọng khi chẩn đoán. Nếu một key KV thay đổi nhưng `Environment` chưa cập nhật, kiểm tra Config Watch và refresh processing. Nếu một service mới đã đăng ký nhưng client chưa tìm thấy instance, kiểm tra Catalog Watch, service name, ACL và trạng thái health check.
+This distinction matters when diagnosing issues. If a KV key changes but `Environment` does not update, inspect Config Watch and refresh processing. If a new service has registered but clients cannot find instances yet, inspect Catalog Watch, service name, ACLs, and health check status.
 
-## 9. Bật Config nhưng tắt Discovery
+## 9. Enabling Config While Disabling Discovery
 
-Đây là cấu hình phù hợp cho batch worker hoặc ứng dụng cần lấy cấu hình từ KV nhưng không cần xuất hiện trong service catalog.
+This setup suits a batch worker or an application that needs to fetch configuration from KV without appearing in the service catalog.
 
-Dependency chỉ gồm Config:
+Dependencies include only Config:
 
 ```groovy
 dependencies {
@@ -305,7 +305,7 @@ dependencies {
 }
 ```
 
-Cấu hình:
+Configuration:
 
 ```yaml
 spring:
@@ -321,7 +321,7 @@ spring:
         enabled: false
 ```
 
-Nếu ứng dụng đang dùng starter gộp hoặc dependency khác đã kéo Discovery vào, `spring.cloud.consul.discovery.enabled=false` tắt Discovery Client. Nếu chỉ cần tắt đăng ký nhưng vẫn muốn dùng DiscoveryClient để tra cứu service, dùng:
+If an application uses an all-in-one starter or another dependency pulls Discovery in, `spring.cloud.consul.discovery.enabled=false` disables the Discovery Client. If you only want to disable registration while still using DiscoveryClient to look up services, use:
 
 ```yaml
 spring:
@@ -331,11 +331,11 @@ spring:
         register: false
 ```
 
-`register: false` không tương đương `enabled: false`: nó ngăn đăng ký local service nhưng Discovery Client vẫn có thể được dùng để lookup. Khi dùng Config-only, không cần cấu hình health check đăng ký service vì ứng dụng không đăng ký instance.
+`register: false` is not equivalent to `enabled: false`: it prevents registering the local service while still allowing Discovery Client to be used for lookups. When running Config-only, there is no need to configure service registration health checks because the application does not register an instance.
 
-## 10. Bật Discovery nhưng tắt Config
+## 10. Enabling Discovery While Disabling Config
 
-Một API có thể đăng ký vào Consul để các service khác tìm thấy, nhưng lấy cấu hình từ Config Server hoặc file ngoài. Dependency chỉ gồm Discovery:
+An API can register in Consul so other services can find it while fetching configuration from Config Server or external files. Dependencies include only Discovery:
 
 ```groovy
 dependencies {
@@ -343,7 +343,7 @@ dependencies {
 }
 ```
 
-Cấu hình:
+Configuration:
 
 ```yaml
 spring:
@@ -358,13 +358,13 @@ spring:
         enabled: false
 ```
 
-Nếu Config starter không nằm trên classpath, không cần `spring.config.import=consul:`. Nếu ứng dụng đang dùng starter gộp hoặc dependency kéo Consul Config vào, `spring.cloud.consul.config.enabled=false` tắt tích hợp Config.
+If the Config starter is not on the classpath, `spring.config.import=consul:` is not needed. If the application uses an all-in-one starter or a dependency pulls Consul Config in, `spring.cloud.consul.config.enabled=false` disables Config integration.
 
-Ứng dụng vẫn có thể dùng `spring.config.import=configserver:...` để đọc từ Spring Cloud Config Server. Việc tắt Consul Config không ảnh hưởng đến Config Client của Spring Cloud Config nếu hai cơ chế được cấu hình độc lập.
+The application can still use `spring.config.import=configserver:...` to read from Spring Cloud Config Server. Disabling Consul Config does not affect the Spring Cloud Config Client if both mechanisms are configured independently.
 
-## 11. Dùng đồng thời Config và Discovery
+## 11. Using Both Config and Discovery Together
 
-Một microservice có thể cần cả hai chức năng: đọc cấu hình từ Consul KV và đăng ký địa chỉ vào service catalog. Khi đó, thêm cả hai starter và cấu hình hai nhánh riêng:
+A microservice may need both features: reading configuration from Consul KV and registering its address in the service catalog. In that case, add both starters and configure both branches separately:
 
 ```yaml
 spring:
@@ -386,20 +386,20 @@ spring:
         service-name: catalog-service
 ```
 
-Trong mô hình này:
+In this model:
 
-- Config đọc `config/catalog-service...` và `config/application...` từ KV.
-- Discovery đăng ký `catalog-service` vào service catalog.
-- Config Watch theo dõi KV để phát refresh event.
-- Health check và Catalog Watch theo dõi trạng thái/danh sách service.
+- Config reads `config/catalog-service...` and `config/application...` from KV.
+- Discovery registers `catalog-service` in the service catalog.
+- Config Watch monitors KV to publish refresh events.
+- Health checks and Catalog Watch monitor service status and service lists.
 
-Nếu chỉ một chức năng gặp lỗi, không nên mặc định chức năng còn lại cũng hỏng. Kiểm tra log và health của từng tích hợp riêng biệt.
+If only one feature encounters an error, do not assume the other feature is also broken. Check the logs and health of each integration separately.
 
-## 12. ACL token và quyền truy cập riêng
+## 12. Separate ACL Tokens and Permissions
 
-Consul ACL kiểm soát quyền đọc/ghi KV và quyền đăng ký/tìm service. Nếu ứng dụng chỉ cần Config, cấp quyền `read` cho đúng prefix KV và không cấp quyền ghi hoặc đăng ký service nếu không cần.
+Consul ACLs control KV read/write permissions and service registration/lookup permissions. If an application only needs Config, grant `read` permission on the exact KV prefixes and do not grant write or service registration permissions if unneeded.
 
-Spring Cloud Consul có thể cấu hình token riêng cho từng chức năng:
+Spring Cloud Consul can configure separate tokens for each feature:
 
 ```yaml
 spring:
@@ -411,9 +411,9 @@ spring:
         acl-token: ${CONSUL_DISCOVERY_TOKEN}
 ```
 
-Các biến token phải được cấp qua secret manager hoặc nền tảng triển khai; không commit giá trị thật vào Git. Dùng token có quyền tối thiểu và tách token Config với Discovery nếu chính sách bảo mật yêu cầu.
+Token variables must be supplied through a secret manager or deployment platform; never commit real values to Git. Use least-privilege tokens and separate Config and Discovery tokens if required by security policy.
 
-Một policy KV chỉ đọc có thể có dạng minh họa:
+An illustrative read-only KV policy might look like:
 
 ```hcl
 key_prefix "config/catalog-service" {
@@ -425,13 +425,13 @@ key_prefix "config/application" {
 }
 ```
 
-Policy này chỉ minh họa quyền đọc context Catalog và cấu hình chung. Cần kiểm tra chính xác prefix, profile path và quyền cần thiết theo phiên bản Consul. Pipeline cập nhật cấu hình nên dùng danh tính khác có quyền write trên path cần quản lý; không cấp write cho mọi Config Client.
+This policy only illustrates read permissions for Catalog and shared configuration contexts. Verify the exact prefix, profile paths, and required permissions for your Consul version. Configuration update pipelines should use a separate identity with write access on managed paths; do not grant write access to every Config Client.
 
-Discovery cần quyền đọc catalog để lookup service; workload đăng ký service cần quyền write phù hợp với service name và node/agent theo chính sách Consul. Không cấp quyền KV write chỉ vì ứng dụng có quyền đăng ký service, và ngược lại.
+Discovery needs catalog read permission for service lookup; workloads registering services need appropriate write permissions on the service name and node/agent per Consul policy. Do not grant KV write permission merely because an application can register a service, and vice versa.
 
-## 13. Fail-fast và hành vi khi Consul không sẵn sàng
+## 13. Fail-Fast and Behavior When Consul Is Unavailable
 
-Consul Config có thể được cấu hình để ứng dụng dừng khởi động nếu không lấy được cấu hình. Với Config Data import:
+Consul Config can be configured to halt application startup if configuration cannot be fetched. With Config Data import:
 
 ```yaml
 spring:
@@ -439,70 +439,70 @@ spring:
     import: "consul:"
 ```
 
-Không có `optional:` nghĩa là nguồn được yêu cầu; nếu không thể kết nối hoặc tải dữ liệu, quá trình khởi động có thể thất bại. Với môi trường local hoặc test không yêu cầu Consul, có thể dùng `optional:consul:`.
+Omitting `optional:` means the source is required; if it cannot connect or load data, startup can fail. For local or test environments that do not require Consul, you can use `optional:consul:`.
 
-Thuộc tính `spring.cloud.consul.config.fail-fast` cũng điều khiển hành vi khi truy vấn cấu hình thất bại trong các cơ chế hỗ trợ thuộc tính này. Khi đặt `false`, module có thể ghi warning và cho ứng dụng tiếp tục khởi động. Hãy xác định rõ cơ chế Config Data hay legacy bootstrap đang dùng và kiểm thử hành vi thực tế; không dựa vào một thuộc tính fail-fast để vô tình bỏ qua cấu hình bắt buộc trong production.
+The `spring.cloud.consul.config.fail-fast` property also controls behavior when configuration queries fail in mechanisms supporting it. When set to `false`, the module can log a warning and allow the application to continue starting. Be clear whether Config Data or legacy bootstrap is in use and test actual behavior; do not rely on a fail-fast setting to accidentally skip mandatory configuration in production.
 
-Discovery có chính sách riêng cho đăng ký service, ví dụ `spring.cloud.consul.discovery.fail-fast`. Nếu Config đọc KV thành công nhưng Discovery không thể đăng ký, hoặc ngược lại, log của từng tích hợp sẽ cho biết nhánh nào thất bại.
+Discovery has its own policy for service registration, such as `spring.cloud.consul.discovery.fail-fast`. If Config reads KV successfully while Discovery fails to register, or vice versa, logs for each integration will identify which branch failed.
 
-## 14. Chẩn đoán khi Config và Discovery bị nhầm lẫn
+## 14. Diagnosing Confusion Between Config and Discovery
 
-| Triệu chứng | Nên kiểm tra | Không nên kết luận ngay |
+| Symptom | What to check | What not to conclude immediately |
 |---|---|---|
-| Ứng dụng đọc được KV nhưng không xuất hiện trong catalog | Có `consul-discovery` starter không, `discovery.enabled`, `register`, ACL và agent | Consul Config đã kết nối không có nghĩa service đã đăng ký. |
-| Service đã đăng ký nhưng thiếu property | Config starter, `spring.config.import`, prefix, context, profile và KV ACL | Service registration thành công không có nghĩa KV đã được đọc. |
-| Sửa KV nhưng Environment chưa đổi | Config Watch, watch delay/wait-time, refresh event và bean refresh support | Catalog Watch không theo dõi KV. |
-| Service mới không xuất hiện trong lookup | Service name, health status, Catalog Watch và discovery ACL | Config Watch không cập nhật service catalog. |
-| 403 khi đọc KV | Config ACL token và key prefix policy | Discovery ACL token không tự cấp quyền đọc KV. |
-| 403 khi đăng ký hoặc lookup | Discovery ACL token và service/node policy | Config ACL token không tự cấp quyền service catalog. |
-| Ứng dụng fail lúc khởi động | `optional:consul:`, Config fail-fast, agent host/port và network | Không phải mọi lỗi Consul đều là lỗi discovery. |
+| Application reads KV but does not appear in catalog | Presence of `consul-discovery` starter, `discovery.enabled`, `register`, ACL, and agent | Connected Consul Config does not mean the service registered. |
+| Service registered but properties are missing | Config starter, `spring.config.import`, prefix, context, profile, and KV ACL | Successful service registration does not mean KV was read. |
+| KV edited but Environment did not update | Config Watch, watch delay/wait-time, refresh event, and bean refresh support | Catalog Watch does not monitor KV. |
+| New service does not appear in lookup | Service name, health status, Catalog Watch, and discovery ACL | Config Watch does not update the service catalog. |
+| 403 when reading KV | Config ACL token and key prefix policy | A Discovery ACL token does not automatically grant KV read permission. |
+| 403 when registering or looking up | Discovery ACL token and service/node policy | A Config ACL token does not automatically grant service catalog permission. |
+| Application fails at startup | `optional:consul:`, Config fail-fast, agent host/port, and network | Not every Consul error is a discovery error. |
 
-Quy trình điều tra:
+Investigation steps:
 
-1. Xác định starter Config, Discovery hay cả hai đang có trên classpath.
-2. Kiểm tra `spring.config.import` và `spring.cloud.consul.config.enabled` nếu cần Config.
-3. Kiểm tra service registration và `spring.cloud.consul.discovery.enabled/register` nếu cần Discovery.
-4. Kiểm tra host/port và kết nối tới Consul Agent.
-5. Kiểm tra ACL token tương ứng với API KV hoặc service catalog.
-6. Với Config, kiểm tra context KV, profile, format và Config Watch.
-7. Với Discovery, kiểm tra service name, instance ID, health check và Catalog Watch.
+1. Identify whether the Config starter, Discovery starter, or both are on the classpath.
+2. Check `spring.config.import` and `spring.cloud.consul.config.enabled` if Config is needed.
+3. Check service registration and `spring.cloud.consul.discovery.enabled/register` if Discovery is needed.
+4. Check host/port and connectivity to the Consul Agent.
+5. Check the ACL token corresponding to the KV API or service catalog.
+6. For Config, check KV contexts, profiles, format, and Config Watch.
+7. For Discovery, check service name, instance ID, health check, and Catalog Watch.
 
-## 15. Kiểm thử ba kiểu triển khai
+## 15. Testing Three Deployment Modes
 
-Nên có kiểm thử riêng cho Config-only, Discovery-only và combined để xác nhận hai chức năng thật sự độc lập.
+You should have separate tests for Config-only, Discovery-only, and combined modes to confirm the two features are genuinely independent.
 
-| Kịch bản | Cấu hình kiểm thử | Kết quả mong đợi |
+| Scenario | Test configuration | Expected outcome |
 |---|---|---|
-| Config-only | Config starter, KV context có property, Discovery tắt | Property xuất hiện trong Environment; service không tự đăng ký vào catalog. |
-| Discovery-only | Discovery starter, registration bật, Config tắt | Service xuất hiện trong catalog và health check hoạt động; không yêu cầu KV context. |
-| Combined | Cả hai starter, KV context và registration | Property được nạp, service được đăng ký và hai watch hoạt động độc lập. |
+| Config-only | Config starter, KV context has properties, Discovery disabled | Properties appear in Environment; service does not auto-register in catalog. |
+| Discovery-only | Discovery starter, registration enabled, Config disabled | Service appears in catalog and health check works; no KV context required. |
+| Combined | Both starters, KV contexts, and registration | Properties loaded, service registered, and both watches operate independently. |
 
-Các bài test nên xác minh thêm:
+Tests should additionally verify:
 
-- Config đọc đúng application/profile và thứ tự context.
-- Config Watch phát refresh event khi KV thay đổi.
-- Tắt Config Watch không làm tắt Catalog Watch.
-- Tắt Discovery registration không làm Config Data import ngừng hoạt động.
-- Token chỉ có quyền KV read không thể đăng ký service.
-- Token chỉ có quyền service catalog không thể đọc secret KV.
-- Khi Consul không sẵn sàng, hành vi optional/required phù hợp với môi trường.
+- Config reads the right application/profile and context order.
+- Config Watch publishes a refresh event when KV changes.
+- Disabling Config Watch does not disable Catalog Watch.
+- Disabling Discovery registration does not stop Config Data import from working.
+- A token with only KV read permission cannot register services.
+- A token with only service catalog permission cannot read secret KV entries.
+- When Consul is unavailable, optional/required behavior matches environment policy.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-- Consul Config đọc KV và tạo `PropertySource`; Consul Service Discovery làm việc với service catalog, registration và health checks.
-- Hai chức năng dùng chung Consul Agent nhưng có starter, thuộc tính, ACL và watch riêng.
-- Dùng `spring-cloud-starter-consul-config` khi chỉ cần cấu hình; dùng `spring-cloud-starter-consul-discovery` khi chỉ cần discovery.
-- `spring.config.import=optional:consul:` là cách Config Data hiện đại để nạp KV; bỏ `optional:` khi nguồn bắt buộc.
-- Config contexts mặc định dựa trên application name, profile, default context và prefix.
-- Config Watch theo dõi KV; Catalog Watch theo dõi service catalog; health check đánh giá instance.
-- `spring.cloud.consul.config.enabled` và `spring.cloud.consul.discovery.enabled` cho phép bật/tắt độc lập.
-- `spring.cloud.consul.discovery.register=false` ngăn đăng ký local service nhưng vẫn có thể giữ Discovery Client để lookup.
-- ACL token và policy nên tách theo quyền KV và service catalog.
-- Kiểm thử Config-only, Discovery-only và combined để tránh phụ thuộc ngoài ý muốn.
+- Consul Config reads KV and creates `PropertySource`s; Consul Service Discovery handles the service catalog, registration, and health checks.
+- The two features share the Consul Agent but have separate starters, properties, ACLs, and watches.
+- Use `spring-cloud-starter-consul-config` when only configuration is needed; use `spring-cloud-starter-consul-discovery` when only discovery is needed.
+- `spring.config.import=optional:consul:` is the modern Config Data way to load KV; omit `optional:` when the source is required.
+- Default config contexts are derived from application name, profile, default context, and prefix.
+- Config Watch monitors KV; Catalog Watch monitors the service catalog; health checks evaluate instances.
+- `spring.cloud.consul.config.enabled` and `spring.cloud.consul.discovery.enabled` allow independent toggling.
+- `spring.cloud.consul.discovery.register=false` prevents local service registration while still keeping Discovery Client available for lookups.
+- ACL tokens and policies should be separated by KV and service catalog permissions.
+- Test Config-only, Discovery-only, and combined modes to prevent unintended coupling.
 
-Tách Consul Config khỏi Consul Service Discovery giúp mỗi ứng dụng chỉ mang theo tích hợp mà nó cần. Khi chọn starter, bật/tắt đúng nhánh, phân quyền ACL riêng và theo dõi đúng loại watch, nhóm vận hành có thể dùng Consul làm nguồn cấu hình, service registry hoặc cả hai mà không nhầm lẫn trạng thái giữa chúng.
+Separating Consul Config from Consul Service Discovery ensures each application carries only the integration it needs. By choosing the right starter, toggling the proper branch, assigning separate ACLs, and monitoring the appropriate watch type, operations teams can use Consul as a configuration source, a service registry, or both without confusing state between them.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Consul – Distributed Configuration](https://docs.spring.io/spring-cloud-consul/reference/config.html)
 - [Spring Cloud Consul – Service Discovery](https://docs.spring.io/spring-cloud-consul/reference/discovery.html)

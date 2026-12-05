@@ -1,87 +1,87 @@
-# Bài toán tự phục vụ tài nguyên và vai trò của service broker
+# The Self-Service Resource Problem and the Role of a Service Broker
 
-Một ứng dụng thường cần nhiều tài nguyên bên ngoài mã nguồn của nó: cơ sở dữ liệu PostgreSQL, Redis, hàng đợi thông điệp, bộ lưu trữ đối tượng hoặc một dịch vụ tìm kiếm. Khi mỗi yêu cầu phải đi qua một nhóm vận hành để tạo tài nguyên, cấp tài khoản, phân phối thông tin kết nối và thu hồi khi không còn dùng, quá trình phát triển dễ bị chậm và khó kiểm soát. Service broker giải quyết bài toán này bằng cách cung cấp một giao diện chuẩn để nền tảng có thể yêu cầu tạo, thay đổi, kết nối và xóa tài nguyên theo cách tự phục vụ có kiểm soát.
+An application often requires many resources outside its source code: a PostgreSQL database, Redis, a message queue, object storage, or a search service. When every request must go through an operations team to create resources, issue accounts, distribute connection details, and decommission them when no longer needed, development slows down and becomes harder to control. A service broker solves this problem by providing a standard interface so platforms can request to create, modify, connect to, and delete resources in a controlled, self-service manner.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, ta xây dựng broker bằng hệ sinh thái Spring Cloud và tuân theo **Open Service Broker API (OSB API)**. Trọng tâm không chỉ là tạo một REST API, mà còn là quản lý vòng đời tài nguyên, trạng thái thao tác, xử lý bất đồng bộ, tính idempotent, bảo mật thông tin truy cập và tích hợp với nền tảng triển khai như Cloud Foundry hoặc Kubernetes.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, we build a broker using the Spring Cloud ecosystem and conform to the **Open Service Broker API (OSB API)**. The focus is not just creating a REST API, but also managing the resource lifecycle, operation state, asynchronous processing, idempotency, credential security, and integration with deployment platforms such as Cloud Foundry or Kubernetes.
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao nền tảng cần cơ chế tự phục vụ tài nguyên và service broker tham gia vào quy trình đó như thế nào.
-- Phân biệt service, service plan, service instance và service binding.
-- Nhận diện các thao tác chính của OSB API: catalog, provision, update, deprovision, bind và unbind.
-- Hiểu vì sao một thao tác cấp phát có thể cần xử lý bất đồng bộ, và cách nền tảng theo dõi kết quả.
-- Giải thích cách broker tránh tạo tài nguyên trùng lặp khi nền tảng gửi lại yêu cầu, đồng thời bảo vệ thông tin xác thực.
-- Mô tả vai trò của Spring Cloud Open Service Broker trong việc triển khai hợp đồng OSB API.
+- Explain why platforms need a self-service resource mechanism and how a service broker participates in that workflow.
+- Distinguish between service, service plan, service instance, and service binding.
+- Identify the main operations of the OSB API: catalog, provision, update, deprovision, bind, and unbind.
+- Understand why a provisioning operation may need asynchronous handling, and how the platform tracks the result.
+- Explain how a broker avoids creating duplicate resources when a platform resends a request, while protecting credentials.
+- Describe the role of Spring Cloud Open Service Broker in implementing the OSB API contract.
 
-## 1. Bài toán tự phục vụ tài nguyên
+## 1. The Self-Service Resource Problem
 
-Hãy hình dung một nhóm phát triển chuẩn bị triển khai ứng dụng thương mại điện tử. Ứng dụng cần một cơ sở dữ liệu, một cache và một hàng đợi thông điệp. Nếu quy trình hoàn toàn thủ công, nhóm phát triển phải gửi yêu cầu, chờ người vận hành chọn cấu hình, tạo tài nguyên, thiết lập quyền truy cập rồi chuyển thông tin kết nối qua một kênh khác. Khi cần môi trường thử nghiệm mới, tăng dung lượng hoặc ngừng sử dụng, quy trình lại lặp lại.
+Imagine a development team preparing to deploy an e-commerce application. The application needs a database, a cache, and a message queue. If the workflow is completely manual, the development team must submit a request, wait for an operator to choose the configuration, create the resources, set up access permissions, and send connection details through another channel. Whenever a new test environment is needed, capacity needs to increase, or a resource is retired, the process repeats.
 
-Cách làm này tạo ra một số vấn đề:
+This approach creates several problems:
 
-- **Thời gian chờ dài:** nhóm phát triển phụ thuộc vào lịch và khối lượng công việc của nhóm vận hành.
-- **Thiếu nhất quán:** mỗi người có thể tạo tài nguyên với cấu hình, cách đặt tên và chính sách bảo mật khác nhau.
-- **Khó kiểm soát quyền:** thông tin kết nối có thể được chia sẻ thủ công, cấp quá quyền hoặc không được thu hồi đúng lúc.
-- **Tài nguyên bị bỏ quên:** môi trường thử nghiệm đã kết thúc nhưng cơ sở dữ liệu, tài khoản hoặc dung lượng lưu trữ vẫn tồn tại và tiếp tục tiêu thụ chi phí.
-- **Khó kiểm toán:** nền tảng thiếu một lịch sử thống nhất về ai yêu cầu tài nguyên, tài nguyên thuộc môi trường nào và thao tác đã hoàn tất hay chưa.
+- **Long wait times:** the development team depends on the operations team's schedule and workload.
+- **Lack of consistency:** each person may create resources with different configurations, naming conventions, and security policies.
+- **Difficult access control:** connection details might be shared manually, granted excessive privileges, or not revoked on time.
+- **Orphaned resources:** test environments have ended, yet databases, accounts, or storage volumes still exist and continue incurring costs.
+- **Difficult auditing:** the platform lacks a unified history of who requested a resource, which environment it belongs to, and whether the operation completed.
 
-Tự phục vụ (self-service) cho phép người dùng yêu cầu tài nguyên qua giao diện hoặc API của nền tảng mà không cần thực hiện từng bước vận hành thủ công. Tuy nhiên, tự phục vụ không có nghĩa là người dùng được toàn quyền tạo bất kỳ tài nguyên nào. Nền tảng vẫn cần áp dụng danh mục dịch vụ được phê duyệt, giới hạn theo tổ chức hoặc môi trường, quota, chính sách truy cập và cơ chế ghi nhận hoạt động.
+Self-service allows users to request resources via a platform UI or API without performing manual operational steps one by one. However, self-service does not mean users have unrestricted permission to create any resource. The platform still needs to enforce an approved service catalog, limits by organization or environment, quotas, access policies, and activity logging.
 
-Ví dụ, người phát triển chọn dịch vụ PostgreSQL với plan `small` trong catalog. Nền tảng gửi yêu cầu đến broker. Broker kiểm tra yêu cầu, gọi hệ thống cung cấp PostgreSQL để tạo cơ sở dữ liệu và báo lại trạng thái. Sau đó, ứng dụng yêu cầu binding để nhận thông tin kết nối. Khi môi trường không còn cần thiết, nền tảng gọi các thao tác thu hồi binding và xóa instance.
+For example, a developer selects the PostgreSQL service with the `small` plan in the catalog. The platform sends the request to the broker. The broker validates the request, calls the PostgreSQL provisioning system to create the database, and reports the status. Next, the application requests a binding to receive connection details. When the environment is no longer needed, the platform calls the operations to remove the binding and delete the instance.
 
-## 2. Service broker là gì?
+## 2. What Is a Service Broker?
 
-Service broker là thành phần trung gian cung cấp một hợp đồng API thống nhất giữa nền tảng và hệ thống tạo tài nguyên thực tế. Broker nhận yêu cầu từ nền tảng, chuyển yêu cầu thành thao tác phù hợp với nhà cung cấp dịch vụ, theo dõi kết quả và trả trạng thái theo định dạng mà nền tảng hiểu được.
+A service broker is an intermediary component that provides a unified API contract between the platform and the system that actually creates resources. The broker receives requests from the platform, translates them into operations appropriate for the service provider, tracks the result, and returns status in a format the platform understands.
 
-Broker thường thuộc **control plane**: nó điều phối việc tạo và quản lý tài nguyên. Dữ liệu ứng dụng vẫn được xử lý bởi dịch vụ nền như PostgreSQL, Redis hoặc Kafka; broker không nhất thiết phải lưu trữ hay truyền tải dữ liệu nghiệp vụ của ứng dụng.
+The broker typically belongs to the **control plane**: it orchestrates resource creation and management. Application data is still handled by backing services such as PostgreSQL, Redis, or Kafka; the broker does not necessarily store or transport the application's business data.
 
-Một quy trình điển hình có bốn thành phần:
+A typical workflow has four components:
 
-1. **Người dùng hoặc ứng dụng:** chọn dịch vụ, plan và yêu cầu quyền truy cập.
-2. **Nền tảng (platform):** cung cấp catalog, tiếp nhận yêu cầu, xác định danh tính và ngữ cảnh tổ chức/môi trường, sau đó gọi broker.
-3. **Service broker:** triển khai hợp đồng OSB API, xác thực yêu cầu, điều phối vòng đời, lưu trạng thái và quản lý thông tin binding.
-4. **Nhà cung cấp hoặc hệ thống nền (backing service):** thực sự tạo và vận hành cơ sở dữ liệu, cache, hàng đợi hoặc tài nguyên khác.
+1. **User or application:** selects a service and plan, and requests access.
+2. **Platform:** presents the catalog, receives requests, identifies the identity and organization/environment context, and calls the broker.
+3. **Service broker:** implements the OSB API contract, validates requests, orchestrates the lifecycle, persists state, and manages binding information.
+4. **Provider or backing system (backing service):** actually creates and operates the database, cache, queue, or other resource.
 
-Ví dụ, broker có thể gọi API quản trị của một cụm PostgreSQL để tạo database và user. Với một dịch vụ khác, broker có thể gọi API của nhà cung cấp cloud để tạo bucket lưu trữ. Nền tảng không cần biết chi tiết riêng của từng nhà cung cấp; nó chỉ cần hiểu hợp đồng broker.
+For example, a broker might call the management API of a PostgreSQL cluster to create a database and user. For another service, the broker might call a cloud provider's API to create a storage bucket. The platform does not need to know the specific details of each provider; it only needs to understand the broker contract.
 
-Broker chịu trách nhiệm công bố dịch vụ và plan có thể sử dụng, thực hiện các thao tác vòng đời, quản lý trạng thái, xử lý lỗi và cung cấp thông tin truy cập khi binding. Nhà cung cấp dịch vụ chịu trách nhiệm về khả năng tạo tài nguyên thực tế, dung lượng, tính sẵn sàng và các đặc tính vận hành của tài nguyên đó. Ranh giới này giúp thay đổi nhà cung cấp mà không buộc ứng dụng phải thay đổi cách yêu cầu dịch vụ.
+The broker is responsible for advertising available services and plans, executing lifecycle operations, managing state, handling errors, and providing access information during binding. The service provider is responsible for actual resource provisioning capability, capacity, availability, and operational characteristics of that resource. This boundary makes it possible to change providers without forcing applications to change how they request services.
 
-## 3. Những khái niệm cốt lõi
+## 3. Core Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Service** | Một loại dịch vụ mà broker cung cấp trong catalog. | `postgresql`, `redis`, `message-queue` |
-| **Service plan** | Một cấu hình hoặc cấp dịch vụ, mô tả tính năng, giới hạn, dung lượng hay mức chất lượng. | `small`, `standard`, `high-availability` |
-| **Service instance** | Một tài nguyên cụ thể được tạo từ service và plan. | Database `orders-db` được tạo theo plan `small` |
-| **Service binding** | Một quan hệ cấp quyền truy cập giữa ứng dụng và service instance; thường đi kèm credentials. | User/password và JDBC URL dành cho ứng dụng `orders-api` |
+| **Service** | A type of service that the broker offers in its catalog. | `postgresql`, `redis`, `message-queue` |
+| **Service plan** | A configuration or service tier describing features, limits, capacity, or quality level. | `small`, `standard`, `high-availability` |
+| **Service instance** | A specific resource created from a service and plan. | Database `orders-db` created under the `small` plan |
+| **Service binding** | An access-granting relationship between an application and a service instance; usually includes credentials. | User/password and JDBC URL for the `orders-api` application |
 
-Service và plan mô tả những gì người dùng có thể chọn. Instance là tài nguyên đã được cấp phát. Binding mô tả cách một ứng dụng được phép sử dụng tài nguyên đó. Một instance có thể có nhiều binding nếu dịch vụ và chính sách cho phép; mỗi binding có thể có credentials riêng để dễ giới hạn và thu hồi quyền.
+Services and plans describe what users can choose. An instance is a provisioned resource. A binding describes how an application is permitted to use that resource. An instance can have multiple bindings if the service and policy allow it; each binding can have its own credentials to make limiting and revoking permissions easier.
 
-Không phải dịch vụ nào cũng hỗ trợ binding. Một dịch vụ có thể cung cấp endpoint dùng chung hoặc một cơ chế truy cập khác. Broker phải công bố khả năng binding trong catalog để nền tảng không gửi thao tác mà dịch vụ không hỗ trợ.
+Not every service supports binding. A service may provide a shared endpoint or another access mechanism. The broker must declare binding capability in the catalog so the platform does not send operations that the service does not support.
 
-## 4. Open Service Broker API chuẩn hóa giao tiếp
+## 4. Open Service Broker API Standardizes Communication
 
-Open Service Broker API là hợp đồng HTTP REST để nền tảng quản lý dịch vụ thông qua broker. Nhờ hợp đồng chung, nền tảng không cần tích hợp một bộ API riêng cho từng loại database, cache hay dịch vụ cloud. Broker chịu trách nhiệm ánh xạ các yêu cầu chuẩn sang API hoặc công cụ quản trị của nhà cung cấp.
+The Open Service Broker API is an HTTP REST contract for platforms to manage services through a broker. Thanks to a shared contract, the platform does not need to integrate a separate API for each type of database, cache, or cloud service. The broker is responsible for mapping standard requests to the provider's API or management tools.
 
-Các thao tác chính gồm:
+The main operations include:
 
-| Thao tác | HTTP endpoint | Mục đích |
+| Operation | HTTP Endpoint | Purpose |
 |---|---|---|
-| Lấy catalog | `GET /v2/catalog` | Công bố các service và plan broker hỗ trợ. |
-| Provision | `PUT /v2/service_instances/{instance_id}` | Tạo một service instance. |
-| Update | `PATCH /v2/service_instances/{instance_id}` | Thay đổi plan hoặc tham số được dịch vụ cho phép. |
-| Deprovision | `DELETE /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id}` | Thu hồi và giải phóng service instance. |
-| Bind | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Tạo quyền truy cập cho một ứng dụng hoặc consumer. |
-| Unbind | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}?service_id={service_id}&plan_id={plan_id}` | Thu hồi quyền truy cập đã cấp qua binding. |
-| Theo dõi thao tác | `GET /v2/service_instances/{instance_id}/last_operation?operation={operation}` | Trả trạng thái của một thao tác instance đang hoặc đã được xử lý. |
+| Get catalog | `GET /v2/catalog` | Publishes the services and plans supported by the broker. |
+| Provision | `PUT /v2/service_instances/{instance_id}` | Creates a service instance. |
+| Update | `PATCH /v2/service_instances/{instance_id}` | Changes the plan or parameters permitted by the service. |
+| Deprovision | `DELETE /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id}` | Revokes and releases the service instance. |
+| Bind | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Grants access to an application or consumer. |
+| Unbind | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}?service_id={service_id}&plan_id={plan_id}` | Revokes access granted through a binding. |
+| Poll operation | `GET /v2/service_instances/{instance_id}/last_operation?operation={operation}` | Returns the status of an instance operation that is being or has been processed. |
 
-Các endpoint nằm dưới tiền tố `/v2` của OSB API. Request cũng mang header phiên bản API `X-Broker-API-Version` để broker và nền tảng xác định phiên bản hợp đồng đang sử dụng. Theo hợp đồng OSB API, broker phải hỗ trợ HTTP Basic Authentication; giao tiếp cần được bảo vệ bằng HTTPS để bảo vệ thông tin xác thực trên đường truyền. Request deprovision và unbind mang `service_id` cùng `plan_id` dưới dạng query parameter. Khi nền tảng cho phép thao tác bất đồng bộ, request gửi `accepts_incomplete=true`; nếu broker trả về `operation`, nền tảng truyền mã đó khi gọi `last_operation` để theo dõi đúng thao tác.
+The endpoints live under the `/v2` prefix of the OSB API. Requests also carry the `X-Broker-API-Version` API version header so the broker and platform agree on the contract version being used. Under the OSB API contract, the broker must support HTTP Basic Authentication; communication should be protected with HTTPS to safeguard credentials in transit. Deprovision and unbind requests pass `service_id` and `plan_id` as query parameters. When the platform allows asynchronous operations, the request sends `accepts_incomplete=true`; if the broker returns an `operation`, the platform passes that identifier when calling `last_operation` to track the exact operation.
 
-### 4.1. Catalog và service plan
+### 4.1. Catalog and Service Plans
 
-Catalog cho nền tảng biết broker đang cung cấp dịch vụ nào, dịch vụ có binding hay không và những plan nào có thể chọn. Một catalog rút gọn có thể trông như sau:
+The catalog tells the platform which services the broker provides, whether a service supports binding, and which plans can be chosen. A condensed catalog might look like this:
 
 ```json
 {
@@ -89,19 +89,19 @@ Catalog cho nền tảng biết broker đang cung cấp dịch vụ nào, dịch
     {
       "id": "svc-postgres",
       "name": "postgresql",
-      "description": "Cơ sở dữ liệu PostgreSQL được quản lý",
+      "description": "Managed PostgreSQL database",
       "bindable": true,
       "plan_updateable": true,
       "plans": [
         {
           "id": "plan-small",
           "name": "small",
-          "description": "Phù hợp cho môi trường phát triển và thử nghiệm"
+          "description": "Suitable for development and testing environments"
         },
         {
           "id": "plan-standard",
           "name": "standard",
-          "description": "Dành cho ứng dụng có tải ổn định"
+          "description": "Designed for applications with steady workloads"
         }
       ]
     }
@@ -109,11 +109,11 @@ Catalog cho nền tảng biết broker đang cung cấp dịch vụ nào, dịch
 }
 ```
 
-Các `id` là định danh ổn định mà nền tảng sử dụng trong những request vòng đời. Tên và mô tả giúp người dùng hiểu lựa chọn; `bindable` cho biết dịch vụ có hỗ trợ binding; `plan_updateable` cho biết broker hỗ trợ thay đổi plan theo hợp đồng. Một plan nên thể hiện những khác biệt có ý nghĩa như dung lượng, giới hạn kết nối, tính sẵn sàng hoặc tính năng. Broker không nên công bố một plan nếu chưa thể thực hiện đúng những cam kết của plan đó.
+The `id` fields are stable identifiers that the platform uses in lifecycle requests. Names and descriptions help users understand the options; `bindable` indicates whether the service supports binding; `plan_updateable` indicates whether the broker supports changing plans under the contract. A plan should represent meaningful differences such as capacity, connection limits, availability, or features. A broker should not advertise a plan if it cannot fulfill that plan's commitments.
 
-### 4.2. Provision một service instance
+### 4.2. Provisioning a Service Instance
 
-Khi người dùng chọn một service và plan, nền tảng gửi yêu cầu provision. Ví dụ phần thân request:
+When a user selects a service and plan, the platform sends a provision request. Example request body:
 
 ```json
 {
@@ -128,13 +128,13 @@ Khi người dùng chọn một service và plan, nền tảng gửi yêu cầu 
 }
 ```
 
-`service_id` và `plan_id` tham chiếu đến catalog. `organization_guid` và `space_guid` cung cấp ngữ cảnh nơi tài nguyên được yêu cầu. `parameters` chứa các tùy chọn riêng của dịch vụ; broker phải kiểm tra chúng theo schema và chính sách của mình, không được mặc định tin mọi giá trị từ client.
+`service_id` and `plan_id` reference the catalog. `organization_guid` and `space_guid` provide the context where the resource is requested. `parameters` holds service-specific options; the broker must validate them against its schema and policies rather than blindly trusting every value from the client.
 
-`instance_id` nằm trong URL và do nền tảng quản lý. Broker dùng định danh này để liên kết request, tài nguyên bên dưới và bản ghi trạng thái. Nếu thao tác hoàn tất nhanh, broker có thể trả kết quả thành công đồng bộ. Nếu cần nhiều thời gian, broker có thể nhận yêu cầu ở chế độ bất đồng bộ khi nền tảng gửi `accepts_incomplete=true`, rồi trả `202 Accepted` cùng mã `operation` để nền tảng theo dõi.
+`instance_id` is in the URL and managed by the platform. The broker uses this identifier to link the request, the underlying resource, and the state record. If the operation finishes quickly, the broker can return a synchronous success result. If it takes longer, the broker can accept the request in asynchronous mode when the platform sends `accepts_incomplete=true`, then return `202 Accepted` along with an `operation` identifier for the platform to poll.
 
-### 4.3. Bind và unbind
+### 4.3. Bind and Unbind
 
-Provision tạo ra tài nguyên; bind cấp quyền để một consumer sử dụng tài nguyên đó. Ví dụ, sau khi tạo database, broker có thể tạo một database user riêng, đặt quyền trên database và trả về credentials:
+Provision creates the resource; bind grants permission for a consumer to use that resource. For example, after creating a database, the broker can create a dedicated database user, set permissions on the database, and return credentials:
 
 ```json
 {
@@ -147,54 +147,54 @@ Provision tạo ra tài nguyên; bind cấp quyền để một consumer sử d�
 }
 ```
 
-Đây là dữ liệu minh họa; credentials thực tế phải được sinh và lưu trữ an toàn. Nền tảng chuyển thông tin kết nối đến ứng dụng theo cơ chế cấu hình của nền tảng. Khi ứng dụng ngừng sử dụng dịch vụ, unbind thu hồi quyền hoặc credentials tương ứng. Unbind không đồng nghĩa với xóa database: service instance vẫn có thể tồn tại và được binding bởi consumer khác.
+This is illustrative data; real credentials must be generated and stored securely. The platform delivers the connection details to the application according to the platform's configuration mechanism. When the application stops using the service, unbind revokes the corresponding permissions or credentials. Unbind does not mean deleting the database: the service instance can still exist and be bound by another consumer.
 
-### 4.4. Update và deprovision
+### 4.4. Update and Deprovision
 
-Update cho phép thay đổi plan hoặc các tham số mà broker hỗ trợ, chẳng hạn tăng dung lượng. Broker phải kiểm tra khả năng chuyển đổi, giới hạn của plan và trạng thái hiện tại trước khi thực hiện. Nếu dịch vụ không hỗ trợ cập nhật một thuộc tính, broker cần từ chối yêu cầu rõ ràng thay vì âm thầm áp dụng một cấu hình khác.
+Update allows changing the plan or parameters supported by the broker, such as increasing storage. The broker must check transition eligibility, plan limits, and current state before executing. If the service does not support updating a property, the broker must clearly reject the request instead of silently applying a different configuration.
 
-Deprovision yêu cầu broker thu hồi service instance và giải phóng tài nguyên bên dưới. Tùy chính sách, việc này có thể bao gồm xóa database, thu hồi user, giải phóng địa chỉ hoặc xóa dữ liệu. Đây là thao tác có tác động lớn, vì vậy cần áp dụng xác thực, kiểm tra quyền, ghi nhận lịch sử và chính sách lưu giữ dữ liệu phù hợp.
+Deprovision asks the broker to decommission the service instance and release underlying resources. Depending on policy, this may include deleting the database, revoking users, releasing addresses, or deleting data. This is a high-impact operation, so it requires authentication, authorization checks, audit logging, and an appropriate data retention policy.
 
-## 5. Vòng đời và luồng tương tác
+## 5. Lifecycle and Interaction Flow
 
-Một vòng đời phổ biến bắt đầu bằng việc nền tảng đọc catalog, sau đó provision instance, tạo binding cho ứng dụng và cuối cùng thu hồi binding rồi deprovision instance khi không còn sử dụng.
+A common lifecycle begins with the platform reading the catalog, then provisioning an instance, creating a binding for an application, and finally removing the binding and deprovisioning the instance when it is no longer used.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Dev as Người phát triển
-    participant Platform as Nền tảng
+    actor Dev as Developer
+    participant Platform as Platform
     participant Broker as Service broker
-    participant Provider as Nhà cung cấp dịch vụ
+    participant Provider as Service provider
 
-    Dev->>Platform: Chọn service và plan
+    Dev->>Platform: Select service and plan
     Platform->>Broker: GET /v2/catalog
-    Broker-->>Platform: Danh sách service và plan
+    Broker-->>Platform: List of services and plans
     Platform->>Broker: PUT service_instances/{id}
-    Broker->>Provider: Tạo tài nguyên
-    Provider-->>Broker: Kết quả cấp phát
-    Broker-->>Platform: 201 hoặc 202 + operation
-    opt Thao tác bất đồng bộ
+    Broker->>Provider: Create resource
+    Provider-->>Broker: Provisioning result
+    Broker-->>Platform: 201 or 202 + operation
+    opt Asynchronous operation
         Platform->>Broker: GET last_operation
         Broker-->>Platform: in progress / succeeded / failed
     end
     Platform->>Broker: PUT service_bindings/{binding_id}
-    Broker->>Provider: Tạo quyền và credentials
-    Provider-->>Broker: Thông tin binding
+    Broker->>Provider: Create permissions and credentials
+    Provider-->>Broker: Binding details
     Broker-->>Platform: Credentials
-    Platform-->>Dev: Cấu hình truy cập cho ứng dụng
-    Note over Platform,Provider: Khi kết thúc: unbind trước, sau đó deprovision instance
+    Platform-->>Dev: Configure access for application
+    Note over Platform,Provider: At teardown: unbind first, then deprovision instance
 ```
 
-Nền tảng điều phối trải nghiệm của người dùng; broker chịu trách nhiệm thực hiện hợp đồng và tương tác với nhà cung cấp. Trong một triển khai thực tế, broker cần lưu mối liên hệ giữa `instance_id`, `binding_id`, tài nguyên bên dưới và tổ chức/space tương ứng để có thể xử lý update, retry và thu hồi chính xác.
+The platform orchestrates the user experience; the broker is responsible for fulfilling the contract and interacting with the provider. In a real implementation, the broker needs to persist the relationship between `instance_id`, `binding_id`, the underlying resource, and the corresponding organization/space so that it can handle updates, retries, and deprovisioning accurately.
 
-## 6. Quản lý trạng thái và xử lý bất đồng bộ
+## 6. State Management and Asynchronous Processing
 
-Tạo database, cấp cụm cache hoặc cấu hình hàng đợi có thể mất nhiều thời gian hơn thời hạn chờ HTTP của nền tảng. Giữ một request mở cho đến khi mọi việc hoàn tất làm tăng nguy cơ timeout. Khi client timeout, broker có thể đã tạo xong tài nguyên nhưng nền tảng không nhận được response; nếu nền tảng gửi lại request mà broker không quản lý trạng thái tốt, tài nguyên trùng lặp có thể xuất hiện.
+Creating a database, provisioning a cache cluster, or configuring a queue can take longer than the platform's HTTP timeout. Keeping a request open until everything completes increases the risk of timeouts. When a client times out, the broker may have already finished creating the resource while the platform never receives the response; if the platform resends the request and the broker does not manage state well, duplicate resources can appear.
 
-Với xử lý bất đồng bộ, broker tiếp nhận yêu cầu, ghi nhận thao tác và trả về mã `operation`. Một worker thực hiện công việc ở nền sau. Nền tảng gọi endpoint `last_operation` để hỏi trạng thái cho đến khi thao tác kết thúc. Các trạng thái phổ biến trong phản hồi là `in progress`, `succeeded` và `failed`.
+With asynchronous processing, the broker accepts the request, records the operation, and returns an `operation` identifier. A worker performs the work in the background. The platform calls the `last_operation` endpoint to poll the status until the operation finishes. The standard states in the response are `in progress`, `succeeded`, and `failed`.
 
-Ví dụ, broker có thể trả phản hồi dạng:
+For example, the broker might return a response like:
 
 ```json
 {
@@ -202,101 +202,101 @@ Ví dụ, broker có thể trả phản hồi dạng:
 }
 ```
 
-Trong lúc xử lý, `last_operation` có thể trả:
+While processing, `last_operation` might return:
 
 ```json
 {
   "state": "in progress",
-  "description": "Đang tạo database và cấu hình quyền truy cập"
+  "description": "Creating database and configuring access permissions"
 }
 ```
 
-Khi hoàn tất, trạng thái chuyển thành `succeeded`; nếu không thể hoàn thành, broker trả `failed` cùng mô tả lỗi phù hợp. Không đưa password, token hoặc dữ liệu nhạy cảm vào trường mô tả hay log.
+When finished, the state transitions to `succeeded`; if it cannot complete, the broker returns `failed` with an appropriate error description. Do not include passwords, tokens, or sensitive data in the description field or in logs.
 
-Một thiết kế có thể quản lý các trạng thái instance như `provisioning`, `active`, `updating`, `deleting` và `failed`; thao tác có thể có trạng thái riêng như `queued`, `running`, `succeeded` hoặc `failed`. Đây là mô hình nội bộ của broker, cần ánh xạ nhất quán sang trạng thái OSB API. Việc lưu trạng thái phải bền vững qua lần khởi động lại; không nên chỉ giữ operation trong bộ nhớ của một tiến trình.
+A design might manage instance states such as `provisioning`, `active`, `updating`, `deleting`, and `failed`; operations might have their own states such as `queued`, `running`, `succeeded`, or `failed`. This is the broker's internal model, which must map consistently to OSB API states. State persistence must survive restarts; operations should not be kept solely in a single process's memory.
 
-Một quy trình xử lý đáng tin cậy thường thực hiện các bước sau:
+A reliable processing workflow typically follows these steps:
 
-1. Kiểm tra request, quyền và trạng thái hiện tại.
-2. Ghi nhận instance hoặc binding cùng operation trong kho lưu trữ bền vững.
-3. Đưa công việc vào hàng đợi hoặc cơ chế thực thi nền.
-4. Worker gọi nhà cung cấp, cập nhật kết quả và lưu lỗi có thể phục vụ vận hành.
-5. Endpoint `last_operation` đọc trạng thái đã lưu để trả lời nền tảng.
+1. Validate the request, permissions, and current state.
+2. Record the instance or binding along with the operation in durable storage.
+3. Enqueue the job into a queue or background execution mechanism.
+4. The worker calls the provider, updates the result, and stores operational error details.
+5. The `last_operation` endpoint reads the persisted state to reply to the platform.
 
-Nếu nhà cung cấp tạo được tài nguyên nhưng bước lưu kết quả của broker thất bại, broker cần có cách đối soát hoặc thử lại an toàn. Nếu một quy trình gồm nhiều bước bị lỗi giữa chừng, cần xác định bước nào có thể retry, bước nào phải bù trừ (compensation) và cách dọn tài nguyên đã tạo dở. Mục tiêu là đưa hệ thống về một trạng thái có thể xác định, thay vì để tài nguyên mồ côi.
+If the provider creates the resource but the broker's step to save the result fails, the broker needs a way to reconcile or safely retry. If a multi-step workflow fails midway, it is necessary to determine which steps can be retried, which steps require compensation, and how to clean up partially created resources. The goal is to bring the system to a deterministic state rather than leaving orphaned resources.
 
-## 7. Idempotency: an toàn khi request được gửi lại
+## 7. Idempotency: Safety When Requests Are Retried
 
-Trong hệ thống phân tán, request có thể được gửi lại do timeout, mất kết nối hoặc retry tự động. Broker phải xử lý việc lặp lại sao cho cùng một yêu cầu logic không tạo ra nhiều tài nguyên ngoài ý muốn. Đó là tính idempotent.
+In distributed systems, requests can be resent due to timeouts, dropped connections, or automatic retries. The broker must handle repetition so that the same logical request does not create unintended duplicate resources. That is idempotency.
 
-OSB API sử dụng định danh instance và binding do nền tảng truyền qua URL. Broker cần dùng các định danh ổn định này làm khóa để tra cứu và đồng bộ thao tác. Ví dụ:
+The OSB API uses instance and binding identifiers passed by the platform in the URL. The broker must use these stable identifiers as keys to look up and coordinate operations. For example:
 
-- Nếu nhận lại yêu cầu provision cho cùng `instance_id` với service và plan tương ứng, broker cần nhận diện instance đã có hoặc operation đang chạy, rồi trả kết quả phù hợp thay vì tạo database thứ hai.
-- Nếu cùng một định danh được dùng với thông tin không tương thích, broker cần phát hiện xung đột và phản hồi theo hợp đồng; không được âm thầm ghi đè tài nguyên hiện hữu.
-- Nếu nhận lại yêu cầu bind với cùng `binding_id`, broker không nên tạo thêm user hoặc secret trùng lặp.
-- Nếu một yêu cầu unbind hoặc deprovision được gửi lại sau khi tài nguyên đã được thu hồi, broker cần xử lý theo trạng thái đã biết và quy tắc của API để hệ thống hội tụ về trạng thái mong muốn.
+- If a provision request arrives again for the same `instance_id` with the matching service and plan, the broker must recognize the existing instance or running operation and return the appropriate result rather than creating a second database.
+- If the same identifier is used with incompatible details, the broker must detect the conflict and respond according to the contract; it must never silently overwrite an existing resource.
+- If a bind request arrives again with the same `binding_id`, the broker should not create duplicate users or secrets.
+- If an unbind or deprovision request is resent after the resource has already been released, the broker must handle it according to the known state and API rules so the system converges to the desired state.
 
-Để thực hiện điều này, broker có thể dùng unique constraint cho định danh, transaction khi tạo bản ghi, khóa hoặc cơ chế điều phối theo instance, cùng bảng operation có mã định danh ổn định. Worker cũng cần kiểm tra trạng thái trước khi thực hiện lại tác vụ. Chỉ dựa vào việc kiểm tra trong bộ nhớ là không đủ khi có nhiều replica broker cùng nhận request.
+To achieve this, the broker can use unique constraints on identifiers, transactions when creating records, locks or per-instance coordination mechanisms, and an operations table with stable operation IDs. Workers also need to check state before re-executing a task. Relying solely on in-memory checks is insufficient when multiple broker replicas receive requests concurrently.
 
-Idempotency không có nghĩa là bỏ qua mọi request trùng. Broker vẫn phải so sánh service, plan và các thuộc tính liên quan để nhận biết một lần retry hợp lệ với một yêu cầu xung đột. Mục tiêu là bảo đảm retry an toàn và trạng thái cuối cùng có thể dự đoán.
+Idempotency does not mean ignoring every duplicate request. The broker still must compare service, plan, and relevant attributes to distinguish a valid retry from a conflicting request. The goal is to ensure retries are safe and the final state is predictable.
 
-## 8. Bảo mật và kiểm soát truy cập
+## 8. Security and Access Control
 
-Broker thường xử lý thông tin có quyền tạo hoặc xóa tài nguyên và trả credentials cho ứng dụng. Vì vậy, bảo mật phải được thiết kế xuyên suốt vòng đời:
+A broker often handles credentials with authority to create or delete resources and return credentials to applications. Therefore, security must be designed across the entire lifecycle:
 
-- **Xác thực nền tảng:** kiểm tra thông tin xác thực mà nền tảng dùng khi gọi broker. Bảo vệ kết nối bằng HTTPS và quản lý secret đăng ký broker an toàn.
-- **Phân quyền:** xác định request được phép tác động đến tổ chức, space, project hoặc tenant nào. Không coi các GUID và context trong request là bằng chứng xác thực độc lập.
-- **Nguyên tắc quyền tối thiểu:** tài khoản broker dùng để gọi nhà cung cấp chỉ có quyền cần thiết cho thao tác được giao.
-- **Bảo vệ credentials:** sinh secret đủ mạnh, lưu trong secret manager hoặc kho lưu trữ được mã hóa, giới hạn người có thể đọc và hỗ trợ thu hồi hoặc xoay vòng.
-- **Không để lộ secret:** không ghi password, token hay toàn bộ binding response vào log, thông báo lỗi hoặc metric label.
-- **Kiểm tra tham số:** xác thực kiểu dữ liệu, miền giá trị, tên tài nguyên và quota; tránh để parameters trở thành đường truyền trực tiếp tới lệnh hệ thống hoặc truy vấn không an toàn.
-- **Cô lập tenant và kiểm toán:** gắn tài nguyên với đúng chủ sở hữu, ghi lại ai yêu cầu thao tác nào, thời điểm và kết quả mà không lưu nội dung bí mật.
+- **Platform authentication:** verify the credentials the platform uses when calling the broker. Protect connections with HTTPS and manage broker registration secrets securely.
+- **Authorization:** determine which organization, space, project, or tenant the request is allowed to affect. Do not treat GUIDs and context in the request as standalone proof of authentication.
+- **Principle of least privilege:** the account the broker uses to call the provider should have only the permissions needed for the assigned operations.
+- **Credential protection:** generate sufficiently strong secrets, store them in a secret manager or encrypted store, restrict who can read them, and support revocation or rotation.
+- **Never leak secrets:** do not write passwords, tokens, or entire binding responses into logs, error messages, or metric labels.
+- **Parameter validation:** validate data types, value ranges, resource names, and quotas; prevent parameters from becoming a direct conduit to system commands or unsafe queries.
+- **Tenant isolation and auditing:** associate resources with the proper owner, and record who requested which operation, when, and the outcome without storing secret contents.
 
-Binding cần được xem như một quyền truy cập có vòng đời riêng. Khi unbind, broker phải thu hồi hoặc vô hiệu hóa credential tương ứng ở nhà cung cấp nếu loại dịch vụ đó hỗ trợ. Khi deprovision, broker cần áp dụng chính sách dữ liệu đã công bố để tránh xóa nhầm tài nguyên vẫn đang được sử dụng.
+A binding should be treated as an access grant with its own lifecycle. On unbind, the broker must revoke or disable the corresponding credential at the provider if that service type supports it. On deprovision, the broker must apply the published data policy to avoid accidentally deleting resources that are still in use.
 
-## 9. Tích hợp với Cloud Foundry, Kubernetes và Spring Cloud
+## 9. Integration with Cloud Foundry, Kubernetes, and Spring Cloud
 
 ### Cloud Foundry
 
-Cloud Foundry có mô hình service broker để nền tảng đăng ký broker, đọc catalog và hiển thị các service plan cho người dùng. Khi người dùng yêu cầu một service instance hoặc binding, Cloud Foundry gọi các endpoint OSB API tương ứng. Broker không cần biết giao diện người dùng của Cloud Foundry; nó tập trung thực hiện hợp đồng và trả kết quả đúng định dạng.
+Cloud Foundry has a service broker model for the platform to register a broker, read its catalog, and display service plans to users. When a user requests a service instance or binding, Cloud Foundry calls the corresponding OSB API endpoints. The broker does not need to know Cloud Foundry's UI; it focuses on fulfilling the contract and returning properly formatted results.
 
 ### Kubernetes
 
-Trong môi trường Kubernetes, một controller, operator hoặc lớp adapter tương thích OSB có thể chuyển trạng thái mong muốn được khai báo trong tài nguyên Kubernetes thành request tới broker. Controller theo dõi trạng thái, retry khi phù hợp và cập nhật trạng thái tài nguyên Kubernetes dựa trên kết quả broker. Cách tích hợp cụ thể phụ thuộc vào thành phần service catalog hoặc operator mà cụm đang sử dụng; không nên giả định mọi bản phân phối Kubernetes đều có sẵn cùng một cơ chế OSB.
+In a Kubernetes environment, an OSB-compatible controller, operator, or adapter layer can translate the desired state declared in Kubernetes resources into requests to the broker. The controller tracks status, retries when appropriate, and updates the Kubernetes resource status based on the broker's result. The exact integration depends on the service catalog component or operator the cluster is using; you should not assume every Kubernetes distribution includes the same OSB mechanism out of the box.
 
 ### Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp nền tảng lập trình Spring để triển khai broker theo OSB API. Thư viện giúp xử lý phần giao tiếp và ánh xạ request của API vào các handler theo nghiệp vụ như catalog, provision, update, deprovision, bind và unbind. Nhờ vậy, ứng dụng Spring có thể tập trung vào logic tích hợp nhà cung cấp, kiểm tra tham số, lưu trạng thái, xử lý operation và bảo mật.
+Spring Cloud Open Service Broker provides a Spring programming model for implementing a broker according to the OSB API. The library handles protocol communication and maps API requests to business handlers for catalog, provision, update, deprovision, bind, and unbind. As a result, the Spring application can focus on provider integration logic, parameter validation, state persistence, operation handling, and security.
 
-Thư viện không tự tạo database, cache hay tài nguyên cloud thay cho nhà cung cấp. Người triển khai vẫn phải thiết kế kho trạng thái bền vững, kết nối tới backing service, cơ chế worker nếu cần bất đồng bộ, quản lý secret, phân quyền và chiến lược retry. Một broker Spring Cloud hoàn chỉnh là sự kết hợp giữa hợp đồng OSB API, các handler nghiệp vụ và phần tích hợp vận hành đáng tin cậy.
+The library does not automatically create databases, caches, or cloud resources in place of a provider. Implementers still have to design durable state storage, connections to backing services, worker mechanisms if asynchronous processing is needed, secret management, authorization, and retry strategies. A complete Spring Cloud broker is the combination of the OSB API contract, business handlers, and reliable operational integration.
 
-## 10. Ví dụ tổng hợp: cấp PostgreSQL cho ứng dụng
+## 10. End-to-End Example: Provisioning PostgreSQL for an Application
 
-Giả sử catalog công bố service `postgresql` với hai plan `small` và `standard`. Một nhóm phát triển chọn `small` cho môi trường thử nghiệm:
+Suppose the catalog publishes a `postgresql` service with two plans, `small` and `standard`. A development team selects `small` for a test environment:
 
-1. Nền tảng gửi provision với `instance_id` ổn định, `service_id`, `plan_id` và context của môi trường.
-2. Broker xác thực request, kiểm tra plan và quota, ghi nhận instance ở trạng thái `provisioning`, sau đó giao operation cho worker.
-3. Worker gọi API quản trị PostgreSQL để tạo database. Khi thành công, broker lưu thông tin tham chiếu tài nguyên và chuyển instance sang `active`.
-4. Nền tảng gửi bind với `binding_id`. Broker tạo database user có quyền tối thiểu, lưu liên kết binding và trả credentials cho nền tảng.
-5. Ứng dụng nhận cấu hình kết nối thông qua cơ chế của nền tảng và kết nối tới database.
-6. Khi ứng dụng không còn cần quyền truy cập, nền tảng gọi unbind. Broker thu hồi user hoặc credential của binding đó.
-7. Khi toàn bộ môi trường thử nghiệm kết thúc, nền tảng gọi deprovision. Broker kiểm tra trạng thái, xóa database theo chính sách và giải phóng tài nguyên.
+1. The platform sends a provision request with a stable `instance_id`, `service_id`, `plan_id`, and environment context.
+2. The broker validates the request, checks the plan and quota, records the instance in the `provisioning` state, and hands the operation to a worker.
+3. The worker calls the PostgreSQL management API to create the database. Upon success, the broker stores the resource reference and transitions the instance to `active`.
+4. The platform sends a bind request with a `binding_id`. The broker creates a least-privilege database user, saves the binding association, and returns credentials to the platform.
+5. The application receives connection configuration through the platform's mechanism and connects to the database.
+6. When the application no longer needs access, the platform calls unbind. The broker revokes that binding's user or credential.
+7. When the entire test environment is retired, the platform calls deprovision. The broker checks state, deletes the database according to policy, and releases resources.
 
-Nếu request provision ở bước 1 bị timeout và nền tảng gửi lại, broker tra cứu `instance_id` để tiếp tục hoặc trả trạng thái của operation hiện có. Đây là điểm kết nối giữa quản lý trạng thái và idempotency: trạng thái được lưu bền vững giúp broker biết request đã đi đến đâu, còn idempotency giúp việc retry không tạo thêm database.
+If the provision request in step 1 times out and the platform resends it, the broker looks up `instance_id` to resume or return the status of the existing operation. This is where state management and idempotency meet: durably persisted state tells the broker how far the request has progressed, while idempotency ensures retries do not create an extra database.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-- **Coi mọi thao tác đều hoàn tất ngay:** cấp phát tài nguyên lớn thường cần thời gian; broker cần hỗ trợ xử lý bất đồng bộ khi phù hợp.
-- **Không lưu operation bền vững:** broker khởi động lại có thể mất khả năng trả lời trạng thái cho nền tảng.
-- **Tạo tài nguyên mới mỗi lần nhận request:** retry sau timeout sẽ tạo instance trùng lặp và tăng chi phí.
-- **Nhầm instance với binding:** thu hồi quyền truy cập của một ứng dụng không nhất thiết phải xóa tài nguyên dùng chung.
-- **Công bố plan vượt quá khả năng thực thi:** catalog là cam kết của broker; plan phải tương ứng với cấu hình thực tế.
-- **Đưa credentials vào log:** log và hệ thống quan sát thường có nhiều người hoặc dịch vụ truy cập hơn kho secret.
-- **Bỏ qua lỗi một phần:** cần có cơ chế retry, đối soát hoặc bù trừ khi nhà cung cấp đã thực hiện một phần thao tác.
-- **Không kiểm tra quyền theo tenant:** một request hợp lệ về cấu trúc vẫn có thể tác động sai tổ chức hoặc môi trường nếu broker không kiểm tra context.
+- **Assuming every operation completes immediately:** provisioning large resources often takes time; the broker must support asynchronous processing when appropriate.
+- **Not persisting operations durably:** a broker restart can cause it to lose the ability to report status to the platform.
+- **Creating a new resource on every incoming request:** retries after timeouts will create duplicate instances and increase costs.
+- **Confusing an instance with a binding:** revoking one application's access does not necessarily require deleting a shared resource.
+- **Advertising plans beyond actual execution capability:** the catalog is the broker's commitment; plans must correspond to real configurations.
+- **Writing credentials to logs:** logs and observability systems are typically accessible to more people or services than a secret store.
+- **Ignoring partial failures:** there must be retry, reconciliation, or compensation mechanisms when a provider has completed part of an operation.
+- **Skipping tenant-level authorization checks:** a structurally valid request can still affect the wrong organization or environment if the broker does not validate context.
 
-## Kết luận
+## Conclusion
 
-Service broker biến việc cấp phát và quản lý tài nguyên thành một quy trình tự phục vụ có hợp đồng rõ ràng. Open Service Broker API chuẩn hóa cách nền tảng khám phá catalog, provision, update, bind, unbind và deprovision; broker ánh xạ các thao tác đó sang hệ thống cung cấp dịch vụ thực tế. Khi triển khai bằng Spring Cloud Open Service Broker, phần API được hỗ trợ bởi framework Spring, còn độ tin cậy của hệ thống phụ thuộc vào cách thiết kế trạng thái, operation bất đồng bộ, idempotency, bảo mật và tích hợp nền tảng.
+A service broker turns resource provisioning and management into a self-service workflow with a clear contract. The Open Service Broker API standardizes how platforms discover the catalog, provision, update, bind, unbind, and deprovision; the broker maps those operations to actual service-providing systems. When implemented with Spring Cloud Open Service Broker, the API layer is supported by the Spring framework, while the reliability of the system depends on how state, asynchronous operations, idempotency, security, and platform integration are designed.
 
-Khi đọc hoặc xây dựng một broker, hãy luôn lần theo ba câu hỏi: nền tảng đang yêu cầu thay đổi trạng thái nào, broker lưu và xác minh trạng thái đó ra sao, và thao tác ở nhà cung cấp có thể được retry hoặc thu hồi an toàn như thế nào. Trả lời được ba câu hỏi này là nền tảng để xây dựng broker có thể vận hành ổn định trong môi trường thực tế.
+When reading or building a broker, always trace three questions: what state change is the platform requesting, how does the broker persist and verify that state, and how can the provider operation be safely retried or rolled back. Answering these three questions is the foundation for building a broker that can operate reliably in production environments.

@@ -1,27 +1,27 @@
-# PagingAndSortingRepository và ListPagingAndSortingRepository
+# PagingAndSortingRepository and ListPagingAndSortingRepository
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một màn hình danh mục thường cần lấy dữ liệu theo thứ tự, chỉ hiển thị một phần kết quả và cho phép chuyển sang trang tiếp theo. Spring Data Commons cung cấp những hợp đồng chung cho các nhu cầu đó qua `PagingAndSortingRepository`, `ListPagingAndSortingRepository`, `Sort`, `Pageable` và `Page`.
+A catalog screen typically needs to fetch data in order, display only a portion of results, and allow moving to the next page. Spring Data Commons provides shared contracts for these needs through `PagingAndSortingRepository`, `ListPagingAndSortingRepository`, `Sort`, `Pageable`, and `Page`.
 
-Bài học thuộc chương **Giao diện repository** của module SPRING_DATA_COMMONS. Trọng tâm là chọn đúng interface và hiểu chính xác khả năng mà interface đó đưa vào API repository.
+This lesson belongs to the **Repository Interfaces** chapter of the SPRING_DATA_COMMONS module. The focus is on choosing the right interface and understanding precisely what capabilities that interface introduces into the repository API.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểu trả về của hai sorting repository.
-- Kết hợp khả năng CRUD với phân trang, sắp xếp khi ứng dụng cần cả hai.
-- Tạo yêu cầu sắp xếp và phân trang bằng các kiểu của Commons.
-- Đọc nội dung và metadata của một `Page`.
-- Tránh nhầm lẫn giữa `List`, một trang dữ liệu và toàn bộ tập kết quả.
-- Nhận diện những giới hạn cần kiểm tra ở module lưu trữ cụ thể.
+- Distinguish the return types of the two sorting repositories.
+- Combine CRUD capabilities with pagination and sorting when the application needs both.
+- Construct sorting and pagination requests using Commons types.
+- Read the content and metadata of a `Page`.
+- Avoid confusing `List`, a page of data, and the entire result set.
+- Identify limits that must be verified on the specific storage module.
 
-Bài sử dụng hệ interface từ Spring Data 3.0 trở đi. Từ mốc này, các sorting repository không còn tự kế thừa CRUD repository như ở các dòng cũ; các biến thể trả về `List` cũng được cung cấp để thể hiện rõ kiểu collection mong muốn.
+This lesson uses the interface hierarchy from Spring Data 3.0 onward. Starting from this milestone, sorting repositories no longer automatically extend CRUD repositories as in older lines; variants returning `List` are also provided to explicitly express the desired collection type.
 
-## 1. Hai interface cung cấp những method nào?
+## 1. Which Methods Do the Two Interfaces Provide?
 
 ### 1.1. PagingAndSortingRepository
 
-Hợp đồng chính có thể mô tả ngắn gọn như sau:
+The core contract can be summarized concisely as follows:
 
 ~~~java
 interface PagingAndSortingRepository<T, ID>
@@ -33,18 +33,18 @@ interface PagingAndSortingRepository<T, ID>
 }
 ~~~
 
-Đây là đoạn rút gọn để đọc API, không phải mã nguồn cần khai báo lại trong dự án. Các kiểu thuộc namespace `org.springframework.data.repository` và `org.springframework.data.domain` tương ứng.
+This is an abridged snippet for reading the API, not source code to redeclare in your project. The types belong to the `org.springframework.data.repository` and `org.springframework.data.domain` namespaces respectively.
 
-Hai method giải quyết hai yêu cầu khác nhau:
+The two methods address two different needs:
 
-- `findAll(Sort)`: lấy tập đối tượng theo thứ tự được yêu cầu, không có giới hạn trang trong hợp đồng này.
-- `findAll(Pageable)`: lấy kết quả theo yêu cầu phân trang, trả về một `Page<T>`.
+- `findAll(Sort)`: fetches objects in the requested order, with no page limit in this contract.
+- `findAll(Pageable)`: fetches results per a pagination request, returning a `Page<T>`.
 
-Điểm quan trọng là overload nhận `Sort` trả về `Iterable<T>`, còn overload nhận `Pageable` trả về `Page<T>`.
+The key point is that the overload accepting `Sort` returns `Iterable<T>`, while the overload accepting `Pageable` returns `Page<T>`.
 
 ### 1.2. ListPagingAndSortingRepository
 
-Biến thể này kế thừa `PagingAndSortingRepository` và thu hẹp kiểu trả về của thao tác lấy toàn bộ có sắp xếp:
+This variant extends `PagingAndSortingRepository` and narrows the return type of the sorted full-retrieval operation:
 
 ~~~java
 interface ListPagingAndSortingRepository<T, ID>
@@ -55,27 +55,27 @@ interface ListPagingAndSortingRepository<T, ID>
 }
 ~~~
 
-Method `findAll(Pageable)` vẫn được kế thừa và vẫn trả về `Page<T>`.
+The `findAll(Pageable)` method is still inherited and still returns `Page<T>`.
 
-Chữ “List” trong tên interface không biến kết quả phân trang thành `List<T>`. Nó thể hiện kiểu trả về cụ thể hơn của method nhận `Sort`.
+The word "List" in the interface name does not turn the paged result into `List<T>`. It expresses a more specific return type for the method taking `Sort`.
 
-### 1.3. Bảng đối chiếu
+### 1.3. Comparison Table
 
-| Khả năng | PagingAndSortingRepository | ListPagingAndSortingRepository |
+| Capability | PagingAndSortingRepository | ListPagingAndSortingRepository |
 | --- | --- | --- |
 | `findAll(Sort)` | `Iterable<T>` | `List<T>` |
 | `findAll(Pageable)` | `Page<T>` | `Page<T>` |
-| Tự cung cấp `findAll()` không tham số | Không, trong hệ interface đang xét. | Không. |
-| Tự cung cấp `save`, `findById`, `deleteById` | Không. | Không. |
-| Tự tạo giới hạn số phần tử cho method nhận `Sort` | Không. | Không. |
+| Provides no-arg `findAll()` on its own | No, in the interface hierarchy discussed. | No. |
+| Provides `save`, `findById`, `deleteById` on its own | No. | No. |
+| Automatically limits element count for the `Sort` method | No. | No. |
 
-Một `Page<T>` có nội dung được lấy qua `getContent()` dưới dạng `List<T>` ở cả hai trường hợp. Vì thế, không cần đổi sang `ListPagingAndSortingRepository` chỉ để lấy danh sách phần tử của một trang.
+A `Page<T>` provides its content via `getContent()` as a `List<T>` in both cases. Therefore, you do not need to switch to `ListPagingAndSortingRepository` just to obtain a page's elements as a list.
 
-## 2. Quan hệ với các interface CRUD
+## 2. Relationship with CRUD Interfaces
 
-### 2.1. Sorting và CRUD là hai khả năng riêng
+### 2.1. Sorting and CRUD Are Separate Capabilities
 
-Trong hệ interface hiện hành được bài sử dụng, có thể hình dung:
+In the current interface hierarchy used in this lesson, you can picture it as:
 
 ~~~mermaid
 flowchart TD
@@ -85,9 +85,9 @@ flowchart TD
     P --> LP["ListPagingAndSortingRepository"]
 ~~~
 
-Mũi tên đi từ interface nền đến interface mở rộng. Hai nhánh mô tả hai nhóm khả năng khác nhau.
+Arrows point from the base interface to the extending interface. The two branches describe two distinct groups of capabilities.
 
-Nếu repository chỉ khai báo:
+If a repository only declares:
 
 ~~~java
 public interface BookBrowseRepository
@@ -95,11 +95,11 @@ public interface BookBrowseRepository
 }
 ~~~
 
-thì biến có kiểu `BookBrowseRepository` chưa có method `save` hoặc `findById`. Không nên dựa vào một ví dụ cũ rồi cho rằng khả năng CRUD luôn có sẵn.
+then a variable of type `BookBrowseRepository` does not yet have `save` or `findById`. Do not rely on an older example and assume CRUD capabilities are always included.
 
-### 2.2. Kết hợp khi cần cả CRUD và sorting
+### 2.2. Combining When Both CRUD and Sorting Are Needed
 
-Nếu muốn các thao tác CRUD và sorting có collection dạng `Iterable`:
+If you want CRUD and sorting operations with `Iterable` collections:
 
 ~~~java
 import org.springframework.data.repository.CrudRepository;
@@ -111,7 +111,7 @@ public interface BookRepository
 }
 ~~~
 
-Nếu muốn các thao tác trả nhiều phần tử tương ứng dùng `List`:
+If you want the corresponding multi-element operations to use `List`:
 
 ~~~java
 import org.springframework.data.repository.ListCrudRepository;
@@ -123,72 +123,72 @@ public interface BookRepository
 }
 ~~~
 
-Hai đoạn là hai lựa chọn thay thế cho cùng một repository, không phải hai interface cùng tên để đặt cạnh nhau.
+The two snippets are alternative choices for the same repository, not two identically named interfaces to place side by side.
 
-Với lựa chọn thứ hai:
+With the second choice:
 
-| Lời gọi | Kiểu kết quả |
+| Call | Result type |
 | --- | --- |
-| `findAll()` | `List<Book>` từ nhánh ListCrudRepository. |
-| `findAll(sort)` | `List<Book>` từ nhánh ListPagingAndSortingRepository. |
-| `findAll(pageable)` | `Page<Book>` từ nhánh phân trang. |
-| `findById(id)` | `Optional<Book>` từ nhánh CRUD. |
-| `save(book)` | Đối tượng đã lưu theo hợp đồng CRUD. |
+| `findAll()` | `List<Book>` from the ListCrudRepository branch. |
+| `findAll(sort)` | `List<Book>` from the ListPagingAndSortingRepository branch. |
+| `findAll(pageable)` | `Page<Book>` from the pagination branch. |
+| `findById(id)` | `Optional<Book>` from the CRUD branch. |
+| `save(book)` | Saved object per the CRUD contract. |
 
-Khả năng được công khai phụ thuộc interface bạn chọn kế thừa. Interface trả về `List` không tự thêm hành vi nghiệp vụ hoặc cơ chế tối ưu hóa dữ liệu khác.
+Exposed capabilities depend on which interfaces you choose to extend. Interfaces returning `List` do not automatically add business behavior or different data optimization mechanisms.
 
-Trong ứng dụng JPA, `JpaRepository` là một lựa chọn chuyên biệt xây dựng trên những khả năng chung này. Khi học Commons, cần nhận diện đúng phần abstraction dùng chung trước khi chọn interface gắn với một module.
+In a JPA application, `JpaRepository` is a specialized option built on top of these shared capabilities. When studying Commons, identify the shared abstraction part accurately before selecting a module-specific interface.
 
-## 3. Sắp xếp bằng Sort
+## 3. Sorting with Sort
 
-### 3.1. Sort mô tả thứ tự, không mô tả kích thước trang
+### 3.1. Sort Describes Ordering, Not Page Size
 
-Ví dụ:
+Example:
 
 ~~~java
 Sort sort = Sort.by("title").ascending()
     .and(Sort.by("id").ascending());
 ~~~
 
-Yêu cầu này sắp xếp theo `title` tăng dần, rồi dùng `id` tăng dần làm thứ tự phụ.
+This request sorts by `title` ascending, then uses `id` ascending as a tie-breaker.
 
-Các chuỗi thuộc tính thường tham chiếu mô hình domain, không phải tên cột vật lý. Nếu thuộc tính Java tên `title` nhưng được ánh xạ sang một cột khác tên, phía repository vẫn phải dùng đường dẫn thuộc tính theo cơ chế của module.
+Property strings typically reference the domain model, not physical column names. If a Java property is named `title` yet mapped to a differently named column, the repository side must still use the property path per the module's mechanism.
 
-Không truyền nguyên một đoạn SQL như `"title ASC, id ASC"` để thay thế danh sách thuộc tính. `Sort` không phải nơi viết một mệnh đề SQL tùy ý.
+Do not pass a raw SQL fragment like `"title ASC, id ASC"` in place of the property list. `Sort` is not a place to write arbitrary SQL clauses.
 
-Với một repository trả `List`:
+With a repository returning `List`:
 
 ~~~java
 List<Book> books = repository.findAll(sort);
 ~~~
 
-kết quả bao gồm tập dữ liệu phù hợp với thao tác `findAll`, theo thứ tự được yêu cầu. Lời gọi này không tự giới hạn ở 10, 20 hay 100 đối tượng.
+the result includes the dataset matching `findAll`, in the requested order. This call does not automatically cap results at 10, 20, or 100 items.
 
-### 3.2. Vì sao cần thứ tự phụ?
+### 3.2. Why Is a Secondary Sort Needed?
 
-Nếu nhiều sách có cùng tiêu đề, chỉ sắp theo tiêu đề chưa xác định rõ vị trí tương đối giữa chúng. Thêm ID làm tiêu chí phụ giúp tạo thứ tự có khả năng phân biệt các phần tử.
+If multiple books share the same title, sorting only by title leaves their relative order unspecified. Adding ID as a secondary criterion establishes a deterministic order capable of distinguishing elements.
 
-Điều này đặc biệt quan trọng khi chia trang. Một thứ tự không đủ rõ ràng có thể làm ranh giới giữa các trang khó dự đoán ngay cả khi dữ liệu không thay đổi.
+This is especially important when paginating. An insufficiently specific order can make page boundaries unpredictable even when the data has not changed.
 
-Tuy nhiên, thứ tự phụ không tạo ảnh chụp nhất quán xuyên suốt nhiều lần đọc. Nếu có dữ liệu được chèn, xóa hoặc sửa giữa hai yêu cầu, vị trí các phần tử vẫn có thể thay đổi.
+However, a secondary sort does not create a consistent snapshot across multiple reads. If data is inserted, deleted, or modified between two requests, item positions can still shift.
 
-### 3.3. Không yêu cầu sắp xếp
+### 3.3. Requesting No Sort
 
-Khi chủ động không cần thứ tự:
+When deliberately needing no sort order:
 
 ~~~java
 Iterable<Book> books = repository.findAll(Sort.unsorted());
 ~~~
 
-Nếu repository là biến thể List, kiểu kết quả của cùng lời gọi sẽ là `List<Book>`.
+If the repository is the List variant, the return type of the same call will be `List<Book>`.
 
-`Sort.unsorted()` nghĩa là không yêu cầu sắp xếp từ API này. Không được suy ra dữ liệu sẽ luôn theo ID tăng dần, thứ tự tạo hoặc thứ tự quan sát ở lần chạy trước.
+`Sort.unsorted()` means no sorting is requested from this API. Do not infer that data will always be ordered by ascending ID, creation order, or the order observed in a previous run.
 
-Những lựa chọn như bỏ qua hoa thường hoặc gợi ý vị trí của giá trị null còn phụ thuộc khả năng của module và kho dữ liệu. Commons có thể diễn đạt một yêu cầu mà module cụ thể chưa hỗ trợ đầy đủ.
+Options such as ignoring case or null-handling hints also depend on the capabilities of the module and data store. Commons can express a request that a specific module may not fully support.
 
-## 4. Phân trang bằng Pageable và PageRequest
+## 4. Pagination with Pageable and PageRequest
 
-`Pageable` mô tả yêu cầu phân trang. `PageRequest` là một cách tạo giá trị đó:
+`Pageable` describes a pagination request. `PageRequest` is one way to construct that value:
 
 ~~~java
 Pageable request = PageRequest.of(
@@ -201,53 +201,53 @@ Pageable request = PageRequest.of(
 Page<Book> page = repository.findAll(request);
 ~~~
 
-Yêu cầu trên có ý nghĩa:
+The request above means:
 
-- Trang số 0, tức trang đầu tiên.
-- Kích thước trang tối đa 20 phần tử.
-- Sắp xếp theo tiêu đề rồi ID.
+- Page index 0, meaning the first page.
+- Maximum page size of 20 items.
+- Sorted by title then ID.
 
-### 4.1. Chỉ số trang bắt đầu từ 0
+### 4.1. Page Indexes Start at 0
 
-| Trang hiển thị theo cách gọi thông thường | page truyền vào PageRequest |
+| Displayed page in everyday terms | page passed to PageRequest |
 | --- | --- |
-| Trang thứ nhất | 0 |
-| Trang thứ hai | 1 |
-| Trang thứ ba | 2 |
+| First page | 0 |
+| Second page | 1 |
+| Third page | 2 |
 
-Nếu giao diện dùng cách đánh số từ 1, tầng nhận yêu cầu cần chuyển đổi trước khi tạo `PageRequest`. Không cộng hoặc trừ 1 ở nhiều tầng khác nhau.
+If the UI uses 1-based numbering, the request-handling layer must convert before constructing `PageRequest`. Do not add or subtract 1 across multiple layers.
 
-`PageRequest` yêu cầu chỉ số trang không âm và kích thước trang lớn hơn 0. Giới hạn kích thước tối đa, chẳng hạn 100 phần tử, là chính sách mà ứng dụng có thể bổ sung, không phải giới hạn mặc định chung của Commons.
+`PageRequest` requires a non-negative page index and a page size greater than 0. A maximum page size limit, such as 100 items, is a policy the application can enforce, not a universal default limit in Commons.
 
-### 4.2. Không nhầm số trang với offset
+### 4.2. Do Not Confuse Page Number with Offset
 
-Với mô hình page/size thông thường:
+With the standard page/size model:
 
 ~~~text
 offset = page × size
 ~~~
 
-Chẳng hạn, trang số 2 với kích thước 20 tương ứng yêu cầu bắt đầu sau 40 phần tử đầu, không phải sau 2 phần tử.
+For instance, page number 2 with size 20 corresponds to starting after the first 40 elements, not after 2 elements.
 
-Công thức mô tả vị trí theo yêu cầu phân trang. Cách thực thi thực tế và khả năng truy cập đến vị trí đó phụ thuộc module lưu trữ. Một giao diện dùng `Pageable` không bảo đảm việc đi đến trang rất sâu luôn rẻ.
+The formula describes position according to the pagination request. Actual execution and the cost of reaching that position depend on the storage module. An interface using `Pageable` does not guarantee that jumping to very deep pages is always cheap.
 
-### 4.3. Hai overload không kết hợp bằng hai tham số riêng
+### 4.3. The Two Overloads Do Not Combine into Two Separate Parameters
 
-Không có method kế thừa sau trong hai interface đang học:
+The following inherited method does not exist in the two interfaces being studied:
 
 ~~~java
 findAll(pageable, sort)
 ~~~
 
-Thứ tự sắp xếp được đưa vào chính `Pageable`, như ví dụ `PageRequest.of(page, size, sort)`. Overload `findAll(Sort)` là một yêu cầu khác, không phân trang.
+Sort order is carried inside `Pageable` itself, as in `PageRequest.of(page, size, sort)`. The `findAll(Sort)` overload is a different request that does not paginate.
 
-Nếu một ứng dụng có method nhận cả hai tham số, đó phải là API được thiết kế riêng chứ không phải hợp đồng mặc định của hai interface này.
+If an application has a method accepting both parameters, it must be a custom-designed API rather than the default contract of these two interfaces.
 
-## 5. Ví dụ repository và service trong ứng dụng JPA
+## 5. Repository and Service Example in a JPA Application
 
-Phần này minh họa cách dùng abstraction Commons trên Spring Data JPA. Giả định ứng dụng đã cấu hình datasource, entity scanning, repository scanning và bộ dependency tương thích.
+This section illustrates using Commons abstractions on top of Spring Data JPA. Assume the application already configures a datasource, entity scanning, repository scanning, and compatible dependencies.
 
-### 5.1. Domain Book
+### 5.1. Book Domain
 
 File `domain/Book.java`:
 
@@ -297,9 +297,9 @@ public class Book {
 }
 ~~~
 
-Mapping và chiến lược sinh ID là phần JPA của ví dụ. Commons không yêu cầu mọi domain của mọi kho dữ liệu phải mang các annotation này.
+Mapping and ID generation strategy belong to the JPA side of the example. Commons does not require every domain of every data store to carry these annotations.
 
-### 5.2. Repository kết hợp CRUD và List sorting
+### 5.2. Repository Combining CRUD and List Sorting
 
 File `repository/BookRepository.java`:
 
@@ -320,11 +320,11 @@ public interface BookRepository
 }
 ~~~
 
-Repository có các method kế thừa để thao tác dữ liệu và có thêm một derived query chỉ lấy sách đang sẵn có.
+The repository has inherited methods for data operations plus a derived query retrieving only available books.
 
-Method `findAll(Pageable)` không tự áp dụng điều kiện `available = true`. Muốn lọc theo điều kiện đó, bên gọi phải chọn đúng method query đã khai báo.
+`findAll(Pageable)` does not automatically apply `available = true`. To filter by that condition, callers must invoke the declared query method.
 
-### 5.3. Service gọi đúng overload
+### 5.3. Service Calling the Right Overloads
 
 File `BookBrowseService.java`:
 
@@ -366,13 +366,13 @@ public class BookBrowseService {
     private Pageable createRequest(int page, int size) {
         if (page < 0) {
             throw new IllegalArgumentException(
-                "Chỉ số trang không được âm"
+                "Page index must not be negative"
             );
         }
 
         if (size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                "Kích thước trang phải từ 1 đến 100"
+                "Page size must be between 1 and 100"
             );
         }
 
@@ -386,21 +386,21 @@ public class BookBrowseService {
 }
 ~~~
 
-Ba method công khai thể hiện ba nhu cầu:
+The three public methods represent three needs:
 
-| Method service | Kết quả và phạm vi |
+| Service method | Result and scope |
 | --- | --- |
-| `browse` | Một trang trong toàn bộ sách. |
-| `browseAvailable` | Một trang trong tập sách đang sẵn có. |
-| `listAllByTitle` | Toàn bộ sách theo thứ tự, không có giới hạn trang. |
+| `browse` | One page across all books. |
+| `browseAvailable` | One page within the set of available books. |
+| `listAllByTitle` | All books in order, with no page limit. |
 
-Giới hạn 100 trong service là quyết định của ví dụ. Nó không áp dụng cho `listAllByTitle` vì method đó không đi qua một `PageRequest`.
+The limit of 100 in the service is an example design decision. It does not apply to `listAllByTitle` because that method does not go through a `PageRequest`.
 
-Nếu không muốn công khai CRUD, có thể chỉ kế thừa `ListPagingAndSortingRepository` trong một repository phục vụ tra cứu. Việc kết hợp với `ListCrudRepository` ở ví dụ nhằm thể hiện cách khai báo khi ứng dụng cần cả hai nhóm khả năng.
+If you do not want to expose CRUD, you can extend only `ListPagingAndSortingRepository` in a lookup-focused repository. Combining it with `ListCrudRepository` in the example demonstrates how to declare when an application needs both capability groups.
 
-## 6. Đọc nội dung và metadata của Page
+## 6. Reading Content and Metadata of a Page
 
-Ví dụ:
+Example:
 
 ~~~java
 Page<Book> result = repository.findAll(
@@ -422,27 +422,27 @@ int totalPages = result.getTotalPages();
 boolean hasNext = result.hasNext();
 ~~~
 
-Các giá trị không có cùng ý nghĩa:
+The values do not share the same meaning:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getContent()` | Danh sách phần tử thuộc trang hiện tại. |
-| `getNumber()` | Chỉ số trang hiện tại, bắt đầu từ 0. |
-| `getSize()` | Kích thước trang theo thông tin yêu cầu/kết quả. |
-| `getNumberOfElements()` | Số phần tử thực tế trong trang hiện tại. |
-| `getTotalElements()` | Tổng số phần tử của tập kết quả mà truy vấn biểu diễn. |
-| `getTotalPages()` | Tổng số trang theo kích thước trang. |
-| `hasNext()` | Có trang tiếp theo theo metadata của kết quả hay không. |
+| `getContent()` | List of elements belonging to the current page. |
+| `getNumber()` | Current page index, starting from 0. |
+| `getSize()` | Page size per the request/result metadata. |
+| `getNumberOfElements()` | Actual number of elements on the current page. |
+| `getTotalElements()` | Total number of elements in the result set represented by the query. |
+| `getTotalPages()` | Total number of pages based on page size. |
+| `hasNext()` | Whether a next page exists according to the result metadata. |
 
-Trang cuối có thể có ít phần tử hơn kích thước được yêu cầu. Ví dụ, kích thước trang là 3 nhưng trang cuối chỉ chứa 1 phần tử thì `getSize()` và `getNumberOfElements()` không bằng nhau.
+The last page may contain fewer elements than the requested size. For example, if the page size is 3 and the last page holds only 1 element, `getSize()` and `getNumberOfElements()` are not equal.
 
-Với query lọc sách sẵn có, `getTotalElements()` phản ánh tổng số sách phù hợp điều kiện query đó, không phải tổng số mọi sách trong kho dữ liệu.
+For a query filtering available books, `getTotalElements()` reflects the total number of books matching that query condition, not the total count of all books in the data store.
 
-Không chuyển sang chỉ giữ `getContent()` nếu bên gọi còn cần tổng số trang hoặc trạng thái trang tiếp theo. Một `List` riêng không mang các metadata đó.
+Do not switch to keeping only `getContent()` if callers still need total page count or next-page status. A standalone `List` does not carry that metadata.
 
-## 7. Quan sát bằng một tập dữ liệu nhỏ
+## 7. Observing with a Small Dataset
 
-Giả sử dữ liệu không thay đổi trong thời gian kiểm tra và có thứ tự theo `title ASC, id ASC` như sau. ID trong bảng chỉ dùng để minh họa.
+Assume the data does not change during inspection and is ordered by `title ASC, id ASC` as follows. IDs in the table are purely illustrative.
 
 | ID | title |
 | --- | --- |
@@ -454,27 +454,27 @@ Giả sử dữ liệu không thay đổi trong thời gian kiểm tra và có t
 | 15 | Redis |
 | 16 | Spring |
 
-Với kích thước trang bằng 3:
+With page size 3:
 
-| Yêu cầu | Nội dung theo ID | Số phần tử trong trang | Tổng phần tử | Tổng trang |
+| Request | Content by ID | Elements on page | Total elements | Total pages |
 | --- | --- | --- | --- | --- |
 | `PageRequest.of(0, 3, sort)` | 10, 11, 12 | 3 | 7 | 3 |
 | `PageRequest.of(1, 3, sort)` | 13, 14, 15 | 3 | 7 | 3 |
 | `PageRequest.of(2, 3, sort)` | 16 | 1 | 7 | 3 |
 
-Đối chiếu với:
+Compare with:
 
 ~~~java
 List<Book> all = repository.findAll(sort);
 ~~~
 
-Kết quả không phân trang sẽ chứa cả 7 đối tượng theo thứ tự, thay vì chỉ một nhóm 3 đối tượng.
+The unpaged result contains all 7 objects in order, rather than just a batch of 3 objects.
 
-Hai sách cùng tiêu đề Core có thứ tự rõ nhờ ID phụ. Nếu bỏ tiêu chí ID, không nên dựa vào việc một lần chạy tình cờ trả ID 10 trước ID 11.
+The two books titled Core have a clear order thanks to the secondary ID sort. Without the ID criterion, you should not rely on one run happening to return ID 10 before ID 11.
 
-Một trang nằm ngoài phạm vi dữ liệu có thể có nội dung rỗng. Nội dung rỗng của một trang không tự chứng minh toàn bộ tập dữ liệu không có phần tử; cần đọc thêm metadata và kiểm tra chỉ số trang yêu cầu.
+A page beyond the data range can have empty content. Empty content on a single page does not prove the entire dataset has no elements; inspect the metadata and check the requested page index.
 
-### Chuyển trang bằng metadata kết quả
+### Moving Pages Using Result Metadata
 
 ~~~java
 Page<Book> current = repository.findAll(
@@ -488,160 +488,160 @@ if (current.hasNext()) {
 }
 ~~~
 
-Kiểm tra `hasNext()` trước khi dùng yêu cầu trang kế tiếp. Khi không có trang tiếp theo, `nextPageable()` có thể trả về giá trị unpaged; không nên gọi tiếp một cách máy móc rồi vô tình thay đổi ý nghĩa truy vấn.
+Check `hasNext()` before using the next-page request. When no next page exists, `nextPageable()` may return an unpaged value; do not keep calling blindly and unintentionally alter query meaning.
 
-## 8. Những nhầm lẫn về List, Page và Slice
+## 8. Common Confusions Around List, Page, and Slice
 
-### 8.1. List không phải một trang có metadata
+### 8.1. List Is Not a Page with Metadata
 
-`List<Book>` chỉ thể hiện một collection theo kiểu Java. Kiểu này không cho biết collection là toàn bộ kết quả hay một phần, cũng không cung cấp tổng số phần tử của truy vấn.
+`List<Book>` only represents a Java-typed collection. The type does not indicate whether the collection is the entire result or a subset, nor does it provide the query's total element count.
 
-Trong `ListPagingAndSortingRepository`, `findAll(Sort)` không có tham số giới hạn và không phải cơ chế bảo vệ trước việc lấy quá nhiều dữ liệu.
+In `ListPagingAndSortingRepository`, `findAll(Sort)` has no limit parameter and is not a safeguard against fetching too much data.
 
-Ngược lại, `findAll(Pageable)` trả `Page<Book>` ở cả hai interface. Chính tham số và hợp đồng method quyết định yêu cầu phân trang, không phải chữ “List” trong tên interface.
+Conversely, `findAll(Pageable)` returns `Page<Book>` in both interfaces. It is the parameter and method contract that determine pagination behavior, not the word "List" in the interface name.
 
-### 8.2. Iterable không bảo đảm xử lý lười
+### 8.2. Iterable Does Not Guarantee Lazy Processing
 
-Việc `PagingAndSortingRepository.findAll(Sort)` trả `Iterable` không cam kết rằng dữ liệu được đọc từng phần từ kho lưu trữ hoặc có thể xử lý một tập rất lớn với bộ nhớ cố định.
+The fact that `PagingAndSortingRepository.findAll(Sort)` returns `Iterable` does not promise that data is read incrementally from the store or that a very large dataset can be processed in constant memory.
 
-Tương tự, chọn biến thể `List` không tự làm truy vấn nhanh hơn hoặc chậm hơn. Cần xem cách thực thi của module và lượng dữ liệu thực tế.
+Likewise, choosing the `List` variant does not automatically make queries faster or slower. Examine the module's execution strategy and actual data volume.
 
-### 8.3. Page có tổng số phần tử, Slice không yêu cầu tổng đó
+### 8.3. Page Carries Total Element Count, Slice Does Not Require That Total
 
-Một `Page` cung cấp tổng số phần tử và tổng số trang. Để tạo metadata này, module có thể cần thêm truy vấn đếm; trong một số tình huống có thể suy ra tổng mà không chạy một truy vấn đếm riêng.
+A `Page` provides total elements and total pages. To produce that metadata, the module may need an additional count query; in some situations it can infer the total without running a separate count query.
 
-Nếu giao diện chỉ cần biết còn phần tiếp theo, một query trả `Slice` có thể phù hợp khi module hỗ trợ. Ví dụ một method khác có thể được khai báo:
+If the UI only needs to know whether more items follow, a query returning `Slice` may be suitable when the module supports it. For example, another method can be declared:
 
 ~~~java
 Slice<Book> findSliceByAvailableTrue(Pageable pageable);
 ~~~
 
-Đây là method query bổ sung, cần import `org.springframework.data.domain.Slice` và được module lưu trữ hỗ trợ.
+This is an additional query method; it requires importing `org.springframework.data.domain.Slice` and storage module support.
 
-Không thể đổi chữ ký method kế thừa thành:
+You cannot change the inherited method signature to:
 
 ~~~java
 Slice<Book> findAll(Pageable pageable);
 ~~~
 
-để thay thế method trả `Page<Book>` trong cùng hệ kế thừa. `Slice` là kiểu rộng hơn `Page`, nên thay đổi đó không phải override kiểu trả về hợp lệ trong Java.
+to replace the method returning `Page<Book>` within the same inheritance hierarchy. `Slice` is a broader supertype of `Page`, so that change is not a valid return-type override in Java.
 
-Chọn một method query khác hoặc một hợp đồng repository thích hợp nếu muốn dùng `Slice`. Đổi interface sang biến thể List không thay đổi method phân trang kế thừa thành Slice.
+Choose a separate query method or an appropriate repository contract if you want to use `Slice`. Switching the interface to the List variant does not turn the inherited pagination method into `Slice`.
 
-## 9. Đặt điều kiện lọc vào truy vấn trước khi phân trang
+## 9. Put Filter Conditions into the Query Before Paginating
 
-Một lỗi thiết kế phổ biến là lấy trang tất cả sách, sau đó mới lọc những sách sẵn có trong Java.
+A common design mistake is fetching a page of all books and then filtering available books in Java.
 
 ~~~text
-Lấy 20 sách bất kỳ theo trang
-    -> lọc available trong bộ nhớ
-    -> chỉ còn vài sách
+Fetch 20 arbitrary books by page
+    -> filter available in memory
+    -> only a few books remain
 ~~~
 
-Cách này làm kích thước nội dung sau lọc và metadata tổng không còn mô tả đúng màn hình sách sẵn có. Một sách phù hợp nằm ở trang khác cũng chưa được xem xét.
+With that approach, the post-filter content size and total metadata no longer accurately describe the available-books screen. Matching books sitting on other pages are also missed.
 
-Trong ví dụ, cách diễn đạt đúng là:
+In the example, the proper expression is:
 
 ~~~java
 Page<Book> availableBooks =
     repository.findByAvailableTrue(request);
 ~~~
 
-Điều kiện lọc trở thành một phần truy vấn mà module thực thi trước khi hình thành trang kết quả phù hợp.
+The filter condition becomes part of the query that the module executes before forming the matching result page.
 
-Cùng nguyên tắc đó áp dụng cho derived queries, Query by Example hoặc các cơ chế truy vấn khác khi module hỗ trợ. Hai interface đang học cung cấp nền tảng phân trang/sắp xếp; chúng không tự thiết kế mọi điều kiện lọc của ứng dụng.
+The same principle applies to derived queries, Query by Example, or other query mechanisms supported by the module. The two interfaces studied here provide the pagination/sorting foundation; they do not automatically design every application filter condition.
 
-## 10. Ranh giới trách nhiệm và hiệu năng
+## 10. Responsibility Boundaries and Performance
 
-### 10.1. Commons diễn đạt yêu cầu, module thực thi
+### 10.1. Commons Expresses the Request, the Module Executes It
 
-Commons cung cấp:
+Commons provides:
 
-- Hợp đồng `PagingAndSortingRepository` và biến thể List.
-- `Sort`, `Pageable` và `PageRequest` để diễn đạt yêu cầu.
-- `Page` cùng metadata kết quả.
+- The `PagingAndSortingRepository` contract and its List variant.
+- `Sort`, `Pageable`, and `PageRequest` to express requests.
+- `Page` along with result metadata.
 
-Module lưu trữ quyết định cách thực hiện yêu cầu dựa trên mô hình, driver và khả năng của kho dữ liệu.
+The storage module decides how to execute the request based on the model, driver, and data store capabilities.
 
-Bởi vậy, cùng một `PageRequest` không bảo đảm mọi module hỗ trợ cùng cách phân trang hoặc có chi phí tương đương. Có interface trên classpath cũng không có nghĩa mọi tổ hợp khả năng đều được mọi module triển khai.
+Therefore, the same `PageRequest` does not guarantee every module supports the same pagination strategy or has comparable cost. Having the interface on the classpath also does not mean every capability combination is implemented by every module.
 
-### 10.2. Trang sâu có thể tốn chi phí
+### 10.2. Deep Pages Can Be Expensive
 
-Một yêu cầu trang có offset lớn có thể khiến hệ thống phải xử lý hoặc bỏ qua nhiều dữ liệu trước khi trả phần cần thiết. Index phù hợp có thể giúp truy vấn, nhưng không biến mọi kiểu phân trang thành truy cập chi phí cố định.
+A page request with a large offset can force the system to process or skip substantial data before returning the needed slice. Proper indexes can help the query, but they do not turn every pagination pattern into constant-cost access.
 
-Nếu ứng dụng cần duyệt sâu hoặc cuộn liên tục trên dữ liệu lớn, có thể phải đánh giá cursor, keyset hoặc scrolling theo khả năng module. Chuyển từ PagingAndSortingRepository sang ListPagingAndSortingRepository không tự kích hoạt những cơ chế đó.
+If the application needs deep traversal or continuous scrolling over large datasets, you may need to evaluate cursor, keyset, or scrolling approaches depending on module capabilities. Switching from `PagingAndSortingRepository` to `ListPagingAndSortingRepository` does not enable those mechanisms.
 
-### 10.3. Tổng số phần tử cũng là một yêu cầu dữ liệu
+### 10.3. Total Element Count Is Also a Data Query
 
-Khi dùng `Page`, hãy xác định giao diện có thật sự cần tổng số kết quả hay không. Truy vấn đếm có thể đáng kể trên một số điều kiện hoặc cấu trúc dữ liệu.
+When using `Page`, verify whether the UI genuinely needs the total result count. Count queries can be expensive for certain filter conditions or data structures.
 
-Nếu chọn Slice hoặc phương án khác để không cần tổng, vẫn phải xem chi phí truy cập phần dữ liệu chính. Không có tổng số phần tử không tự làm mọi truy vấn phân trang trở nên rẻ.
+If choosing `Slice` or another approach to avoid totals, still examine the cost of accessing the main data slice. Lacking a total count does not automatically make every paginated query cheap.
 
-### 10.4. Phân trang không tạo tính nhất quán xuyên nhiều lần gọi
+### 10.4. Pagination Does Not Guarantee Consistency Across Multiple Calls
 
-Nếu dữ liệu thay đổi giữa lần lấy trang 0 và trang 1, người dùng có thể thấy phần tử dịch chuyển, lặp lại hoặc không còn xuất hiện ở vị trí dự kiến.
+If data changes between fetching page 0 and page 1, users may observe items shifting, repeating, or disappearing from expected positions.
 
-Sắp xếp có tiêu chí phân biệt là điều cần thiết để thứ tự rõ ràng, nhưng không thay thế thiết kế transaction, snapshot hoặc chiến lược duyệt dữ liệu của hệ thống.
+Sorting with a tie-breaking criterion is necessary for deterministic ordering, yet it does not replace system-level transaction design, snapshots, or traversal strategies.
 
-### 10.5. Unpaged phải được dùng có chủ đích
+### 10.5. Unpaged Must Be Used Intentionally
 
-Có thể diễn đạt một yêu cầu không phân trang bằng:
+You can express an unpaged request with:
 
 ~~~java
 Page<Book> all = repository.findAll(Pageable.unpaged());
 ~~~
 
-Với module hỗ trợ lời gọi tương ứng, kết quả không còn giới hạn theo kích thước trang như `PageRequest`. Kiểu trả về vẫn là `Page`, nhưng sự có mặt của kiểu Page không tự bảo đảm dữ liệu đã bị giới hạn.
+With modules supporting that call, the result is no longer bounded by a page size like `PageRequest`. The return type remains `Page`, yet the presence of `Page` alone does not guarantee the data has been bounded.
 
-Khi cần lấy toàn bộ có sắp xếp, overload `findAll(Sort)` thể hiện nhu cầu trực tiếp hơn. Trong cả hai trường hợp, lượng dữ liệu vẫn cần phù hợp với mục đích sử dụng.
+When you need all results sorted, the `findAll(Sort)` overload expresses that intent more directly. In both cases, the data volume must still fit the intended use.
 
-## 11. Các lỗi thường gặp và cách phân tích
+## 11. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách điều chỉnh |
+| Symptom | Cause to check | Adjustment |
 | --- | --- | --- |
-| Không gọi được `save` sau khi đổi interface. | Repository chỉ kế thừa sorting repository ở dòng API tách CRUD. | Kế thừa thêm CrudRepository hoặc ListCrudRepository nếu API cần ghi. |
-| Không gọi được `findAll()` không tham số. | Không có nhánh CRUD cung cấp method đó. | Chọn đúng hợp đồng hoặc gọi overload có tham số theo nhu cầu. |
-| Không gán được kết quả `findAll(sort)` cho List. | Interface hiện tại trả Iterable. | Dùng biến thể List hoặc xử lý theo hợp đồng Iterable. |
-| Dùng ListPaging nhưng method pageable vẫn trả Page. | Đây là hợp đồng đúng của interface. | Lấy content bằng `getContent()` hoặc giữ cả Page nếu cần metadata. |
-| Trang đầu không như mong đợi. | Nhầm chỉ số bắt đầu từ 0 hoặc chuyển đổi chỉ số ở nhiều tầng. | Chốt quy ước giữa giao diện và service. |
-| Kết quả giữa các trang có thứ tự không rõ. | Thiếu Sort hoặc thiếu tiêu chí phân biệt khi giá trị trùng nhau. | Thêm thứ tự phụ thích hợp và xét thay đổi dữ liệu giữa các lần đọc. |
-| Một trang có ít phần tử dù còn dữ liệu phù hợp. | Đã lọc trong bộ nhớ sau khi lấy trang. | Đưa điều kiện vào query trước khi phân trang. |
-| Tên trường sắp xếp gây lỗi. | Dùng sai thuộc tính domain hoặc dùng tên cột thay cho thuộc tính. | Đối chiếu mapping và đường dẫn thuộc tính mà module hỗ trợ. |
-| Tải toàn bộ dữ liệu ngoài dự kiến. | Gọi overload Sort hoặc truyền unpaged. | Kiểm tra chính đối tượng tham số và overload được gọi. |
-| Lấy Page chậm. | Query chính, vị trí trang, count hoặc index chưa phù hợp. | Xác định thành phần tốn chi phí trước khi chọn hướng tối ưu. |
+| Cannot call `save` after switching interfaces. | Repository only extends a sorting repository in the CRUD-separated API line. | Also extend `CrudRepository` or `ListCrudRepository` if the API needs writes. |
+| Cannot call no-arg `findAll()`. | No CRUD branch provides that method. | Choose the right contract or call the parameterized overload as needed. |
+| Cannot assign `findAll(sort)` result to `List`. | The current interface returns `Iterable`. | Use the List variant or handle per the `Iterable` contract. |
+| Using ListPaging, yet the `pageable` method still returns `Page`. | This is the interface's proper contract. | Extract content via `getContent()` or keep the `Page` if metadata is needed. |
+| First page is not as expected. | Confused 0-based index or shifted indexes across multiple layers. | Standardize the convention between UI and service. |
+| Order across pages is unclear. | Missing `Sort` or missing tie-breaker when values collide. | Add a suitable secondary sort and account for data changes between reads. |
+| A page has fewer elements even though more matching data exists. | Filtered in memory after fetching the page. | Move the condition into the query before paginating. |
+| Sort field name causes an error. | Wrong domain property or using a column name instead of property name. | Check mapping and property paths supported by the module. |
+| Unexpectedly loaded all data. | Called the `Sort` overload or passed unpaged. | Inspect the exact parameter object and overload invoked. |
+| Fetching `Page` is slow. | Main query, page offset, count query, or missing index. | Identify the expensive part before choosing an optimization path. |
 
-Nếu đang nâng cấp từ một dòng Spring Data cũ, nên kiểm tra lại hệ interface mà repository thực sự kế thừa. Bổ sung khả năng CRUD cần thiết ở khai báo repository thay vì thêm các method tùy tiện chỉ để chữa từng lỗi biên dịch.
+If upgrading from an older Spring Data line, verify which interfaces your repository actually extends. Add needed CRUD capabilities on the repository declaration rather than adding ad-hoc methods just to silence individual compiler errors.
 
-Không mặc định rằng một method repository không hoạt động là do thiếu interface. Cấu hình module, mapping, dependency tương thích và khả năng của kho dữ liệu vẫn cần được xem xét.
+Do not assume a non-working repository method is caused by a missing interface. Module configuration, mapping, compatible dependencies, and data store capabilities still must be checked.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài tập 1: Chọn đúng hệ interface
+### Exercise 1: Choosing the Right Interface Hierarchy
 
-Một chức năng quản lý cần:
+A management feature needs to:
 
-- Lưu và tìm sách theo ID.
-- Lấy toàn bộ sách theo thứ tự dưới dạng List.
-- Lấy một Page sách theo yêu cầu phân trang.
+- Save and find books by ID.
+- Retrieve all books in order as a `List`.
+- Retrieve a `Page` of books per a pagination request.
 
-Một lựa chọn phù hợp là kết hợp `ListCrudRepository<Book, Long>` và `ListPagingAndSortingRepository<Book, Long>` trong module có hỗ trợ tương ứng.
+A suitable choice is combining `ListCrudRepository<Book, Long>` and `ListPagingAndSortingRepository<Book, Long>` in a module with matching support.
 
-Nếu chức năng chỉ tra cứu có phân trang và sắp xếp, không cần công khai CRUD, có thể chỉ chọn sorting repository phù hợp với kiểu collection mong muốn.
+If the feature only browses with pagination and sorting and should not expose CRUD, you can extend only the sorting repository matching the desired collection type.
 
-### Bài tập 2: Đọc metadata
+### Exercise 2: Reading Metadata
 
-Với 7 phần tử và kích thước trang 3, hãy xác định:
+With 7 elements and page size 3, determine:
 
-1. Chỉ số của trang cuối.
-2. Số phần tử thực tế trong trang cuối.
-3. Khác biệt giữa `getSize()` và `getNumberOfElements()` ở trang đó.
-4. Kết quả của `hasNext()` khi đang ở trang cuối.
+1. The index of the last page.
+2. The actual number of elements on the last page.
+3. The difference between `getSize()` and `getNumberOfElements()` on that page.
+4. The result of `hasNext()` when on the last page.
 
-Đáp án trong điều kiện tập dữ liệu không đổi: trang cuối có chỉ số 2, chứa 1 phần tử, kích thước yêu cầu là 3 và không có trang tiếp theo.
+Answer assuming an unchanged dataset: the last page has index 2, contains 1 element, requested size is 3, and there is no next page.
 
-### Bài tập 3: Phân biệt hai overload
+### Exercise 3: Distinguishing Two Overloads
 
-So sánh:
+Compare:
 
 ~~~java
 repository.findAll(
@@ -649,7 +649,7 @@ repository.findAll(
 );
 ~~~
 
-với:
+with:
 
 ~~~java
 repository.findAll(
@@ -661,6 +661,6 @@ repository.findAll(
 );
 ~~~
 
-Lời gọi đầu yêu cầu toàn bộ kết quả có sắp xếp, còn lời gọi sau yêu cầu trang đầu tối đa 10 phần tử và trả metadata Page. Với biến thể List, khác biệt đó vẫn giữ nguyên.
+The first call requests the entire sorted result set, while the second requests the first page of up to 10 items and returns `Page` metadata. With the List variant, that distinction stays the same.
 
-Khi thiết kế một repository, hãy quyết định riêng ba điều: có cần CRUD hay không, kết quả lấy toàn bộ cần Iterable hay List, và truy vấn cần toàn bộ dữ liệu hay một trang. Ba quyết định này giúp chọn đúng interface và đúng method mà không gán thêm khả năng cho tên gọi của repository.
+When designing a repository, decide three things separately: whether CRUD is needed, whether full retrieval needs `Iterable` or `List`, and whether queries need all data or a page. These three decisions let you choose the right interfaces and methods without attributing extra guarantees to a repository's name.

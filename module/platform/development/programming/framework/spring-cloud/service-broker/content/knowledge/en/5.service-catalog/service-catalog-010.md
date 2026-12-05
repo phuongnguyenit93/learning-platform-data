@@ -1,59 +1,59 @@
-# Đồng bộ danh mục với năng lực cấp phát thực tế của broker
+# Synchronizing the catalog with the broker's actual provisioning capabilities
 
-Catalog là hợp đồng công khai cho biết service broker có thể cung cấp dịch vụ nào, theo plan nào và hỗ trợ những thao tác nào. Nếu catalog quảng bá một khả năng mà broker hoặc nhà cung cấp chưa thực hiện được, nền tảng có thể cho người dùng chọn một dịch vụ rồi gặp lỗi khi provision, bind hoặc update. Ngược lại, nếu catalog bỏ sót khả năng đã triển khai ổn định, người dùng và nền tảng sẽ không khai thác được dịch vụ đó.
+The catalog is the public contract stating which services a service broker can provide, under which plans, and which operations it supports. If the catalog advertises a capability that the broker or provider cannot yet execute, the platform may let users choose a service only to encounter errors during provision, bind, or update. Conversely, if the catalog omits a stably implemented capability, users and platforms cannot take advantage of that feature.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, catalog cần được đồng bộ với năng lực thực tế của ứng dụng broker, adapter nhà cung cấp và hạ tầng đích. Spring Cloud Open Service Broker giúp triển khai hợp đồng OSB API trên nền Spring; phần quyết định một service hay plan có thể được cung cấp ra sao vẫn cần được thiết kế và duy trì trong ứng dụng.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the catalog must stay synchronized with the actual capabilities of the broker application, provider adapters, and target infrastructure. Spring Cloud Open Service Broker helps implement the OSB API contract on Spring; deciding how a service or plan can be delivered still needs to be designed and maintained in the application.
 
-Bài học này trình bày cách mô hình hóa catalog, ánh xạ năng lực provision và binding thành metadata phù hợp, kiểm tra yêu cầu ở thời điểm thực thi, xử lý thay đổi plan và tránh để catalog trở thành một danh sách quảng cáo không phản ánh hành vi thật.
+This lesson explains how to model the catalog, map provisioning and binding capabilities into proper metadata, validate requests at execution time, handle plan changes, and prevent the catalog from becoming a marketing list that fails to reflect real behavior.
 
-## 1. Catalog là hợp đồng giữa nền tảng và broker
+## 1. The catalog is a contract between platform and broker
 
-Nền tảng gọi endpoint catalog của broker để lấy danh sách dịch vụ và plan mà broker công bố. Từ dữ liệu này, nền tảng có thể hiển thị lựa chọn cho người dùng, kiểm tra một số khả năng và chuẩn bị request theo hợp đồng OSB API.
+The platform calls the broker's catalog endpoint to retrieve the list of services and plans published by the broker. From this data, the platform can display choices to users, verify certain capabilities, and prepare requests per the OSB API contract.
 
-Một mục catalog thường mô tả:
+A catalog entry typically describes:
 
-- **Service**: loại dịch vụ được cung cấp, chẳng hạn PostgreSQL, Redis hoặc object storage.
-- **Plan**: biến thể của dịch vụ, chẳng hạn dung lượng, hiệu năng, mức sẵn sàng hoặc chính sách backup.
-- **Capability**: các thao tác mà broker hỗ trợ cho service, ví dụ có thể binding hoặc thay đổi plan.
-- **Schema**: cấu trúc và giới hạn của tham số mà nền tảng có thể gửi khi provision, update hoặc bind.
-- **Metadata**: thông tin mô tả, phân loại hoặc hiển thị phù hợp với hợp đồng.
+- **Service**: the type of service provided, such as PostgreSQL, Redis, or object storage.
+- **Plan**: a variant of the service, such as capacity, performance, availability level, or backup policy.
+- **Capability**: the operations the broker supports for the service, such as binding or plan changes.
+- **Schema**: the structure and constraints of parameters the platform can send during provision, update, or bind.
+- **Metadata**: descriptive, categorization, or display details conforming to the contract.
 
-Catalog vì vậy là một phần của API công khai. Khi broker khai báo service có thể bind, nền tảng có quyền kỳ vọng thao tác bind được hỗ trợ theo hợp đồng. Khi broker công bố plan có thể update, nền tảng có thể đưa ra luồng thay đổi plan. Mọi khai báo phải có phần xử lý tương ứng ở phía broker.
+The catalog is therefore part of the public API. When the broker declares a service as bindable, the platform has the right to expect bind operations to be supported per the contract. When the broker advertises that plans are updateable, the platform can expose a plan-change flow. Every declaration must have corresponding handling on the broker side.
 
-Catalog không phải bản sao tùy ý của danh sách sản phẩm trên trang marketing. Nó cần phản ánh những gì broker có thể cung cấp qua API, trong phạm vi nhà cung cấp, cấu hình và chính sách mà broker quản lý.
+The catalog is not an arbitrary copy of a product list from a marketing page. It must reflect what the broker can deliver over the API within the scope of providers, configurations, and policies managed by the broker.
 
-## 2. Phân biệt service, plan và năng lực thao tác
+## 2. Distinguishing services, plans, and operational capabilities
 
-Service xác định một loại sản phẩm. Plan xác định một cấu hình hoặc mức dịch vụ của sản phẩm đó. Capability mô tả những thao tác được hỗ trợ đối với service hoặc instance.
+A service defines a product type. A plan defines a configuration or service tier of that product. Capabilities describe the operations supported for the service or its instances.
 
-Ví dụ, một broker có thể cung cấp dịch vụ PostgreSQL với ba plan:
+For example, a broker can offer a PostgreSQL service with three plans:
 
-| Service | Plan | Đặc điểm minh họa |
+| Service | Plan | Illustrative characteristics |
 |---|---|---|
-| PostgreSQL | small | Dung lượng và tài nguyên cơ bản |
-| PostgreSQL | standard | Tài nguyên cao hơn, có backup định kỳ |
-| PostgreSQL | high-availability | Có dự phòng và khả năng phục hồi cao hơn |
+| PostgreSQL | small | Basic capacity and resources |
+| PostgreSQL | standard | Higher resources, scheduled backups |
+| PostgreSQL | high-availability | Redundancy and higher recovery capability |
 
-Ba plan có thể cùng hỗ trợ provision và bind nhưng khác nhau về dung lượng, giá, thời gian backup hoặc khả năng chuyển đổi. Việc một plan có thể được tạo không có nghĩa plan đó có thể nâng cấp hoặc hạ cấp sang plan khác.
+All three plans might support provision and bind while differing in storage, price, backup retention, or transition eligibility. Being able to create a plan does not imply that the plan can be upgraded or downgraded to another plan.
 
-Năng lực cần được đánh giá theo từng thao tác:
+Capabilities must be evaluated operation by operation:
 
-| Thao tác | Điều broker phải làm được |
+| Operation | What the broker must be able to do |
 |---|---|
-| Provision | Tạo instance theo service, plan và parameters hợp lệ |
-| Bind | Tạo thông tin kết nối hoặc quyền truy cập cho consumer |
-| Unbind | Thu hồi binding và quyền tương ứng |
-| Update | Thực hiện các thay đổi được công bố, chẳng hạn chuyển plan nếu hỗ trợ |
-| Deprovision | Thu hồi instance theo chính sách và trạng thái thực tế |
-| Retrieve instance/binding | Trả thông tin nếu broker công bố hỗ trợ khả năng truy xuất tương ứng |
+| Provision | Create an instance according to valid service, plan, and parameters |
+| Bind | Generate connection details or access permissions for a consumer |
+| Unbind | Revoke the corresponding binding and permissions |
+| Update | Apply advertised changes, such as switching plans if supported |
+| Deprovision | Reclaim the instance according to policy and actual state |
+| Retrieve instance/binding | Return details if the broker advertises the corresponding retrieval capability |
 
-Nên mô hình hóa năng lực một cách tường minh. Ví dụ, plan small có thể provision và bind nhưng không cho phép chuyển sang plan khác do giới hạn kỹ thuật. Plan standard có thể hỗ trợ update sang high-availability nếu nhà cung cấp có quy trình nâng cấp an toàn. Sự khác nhau này cần được phản ánh trong logic catalog và xử lý request.
+Capabilities should be modeled explicitly. For instance, the `small` plan may allow provision and bind while disallowing transitions to other plans due to technical constraints. The `standard` plan might support updating to `high-availability` if the provider has a safe upgrade procedure. These differences must be reflected in both catalog logic and request handling.
 
-## 3. Các trường catalog cần phản ánh đúng hành vi
+## 3. Catalog fields must accurately reflect behavior
 
-OSB API định nghĩa cấu trúc service và plan cùng một số trường thể hiện khả năng. Các trường cụ thể cần được xác nhận theo phiên bản giao thức mà broker triển khai.
+The OSB API defines service and plan structures along with fields expressing capabilities. Specific fields must be verified against the protocol version implemented by the broker.
 
-Một ví dụ catalog rút gọn:
+A condensed catalog example:
 
 ~~~json
 {
@@ -61,7 +61,7 @@ Một ví dụ catalog rút gọn:
     {
       "id": "postgres-service",
       "name": "postgresql",
-      "description": "Cơ sở dữ liệu PostgreSQL được quản lý",
+      "description": "Managed PostgreSQL database",
       "bindable": true,
       "plan_updateable": false,
       "tags": ["database", "relational"],
@@ -69,7 +69,7 @@ Một ví dụ catalog rút gọn:
         {
           "id": "postgres-small-v1",
           "name": "small",
-          "description": "Plan cơ bản cho môi trường phát triển",
+          "description": "Basic plan for development environments",
           "free": false,
           "metadata": {
             "displayName": "PostgreSQL Small"
@@ -102,96 +102,96 @@ Một ví dụ catalog rút gọn:
 }
 ~~~
 
-Ví dụ này chỉ minh họa cấu trúc và ý nghĩa. Một catalog thật cần tuân theo schema của phiên bản OSB API đang dùng và những trường bắt buộc của hợp đồng.
+This example only illustrates structure and semantics. A real catalog must conform to the schema of the OSB API version in use and the contract's required fields.
 
-### Những trường quan trọng
+### Key fields
 
-**id** là định danh ổn định của service hoặc plan. Nền tảng dùng ID trong các thao tác vòng đời. Không nên tái sử dụng một ID cũ cho một sản phẩm có ngữ nghĩa khác, vì instance đã tồn tại có thể vẫn tham chiếu ID đó.
+**id** is the stable identifier of a service or plan. The platform uses IDs in lifecycle operations. Never reuse an old ID for a product with different semantics, because existing instances may still reference that ID.
 
-**name** và **description** giúp con người hiểu dịch vụ. Có thể thay đổi nội dung hiển thị có kiểm soát, nhưng cần giữ ổn định ý nghĩa và không dùng tên hiển thị thay cho định danh.
+**name** and **description** help humans understand the service. Display content can be updated in a controlled manner, while keeping meanings stable and never using display names in place of identifiers.
 
-**bindable** cho biết service có hỗ trợ tạo binding hay không. Nếu broker không có quy trình tạo và thu hồi thông tin truy cập, không nên đặt trường này thành true.
+**bindable** indicates whether the service supports creating bindings. If the broker lacks a workflow to create and revoke access details, do not set this field to true.
 
-**plan_updateable** cho biết service có hỗ trợ thay đổi plan theo hợp đồng hay không. Chỉ bật khi handler update và tích hợp nhà cung cấp thực sự hỗ trợ những chuyển đổi được cho phép. Việc có endpoint update trong giao thức không đồng nghĩa mọi service đều có thể update.
+**plan_updateable** indicates whether the service supports plan changes per the contract. Enable this only when the update handler and provider integration genuinely support the permitted transitions. Having an update endpoint in the protocol does not mean every service is updateable.
 
-**plans** chứa những lựa chọn được cung cấp cho service. Mỗi plan cần có ID, tên, mô tả và các metadata hoặc schema phù hợp. Không đưa một plan vào catalog nếu broker không thể provision plan đó trong phạm vi đã cam kết.
+**plans** contains the choices offered for the service. Each plan must have an ID, name, description, and appropriate metadata or schemas. Do not put a plan into the catalog if the broker cannot provision that plan within the promised scope.
 
-**schemas** mô tả tham số mà broker chấp nhận. Schema giúp nền tảng xây dựng biểu mẫu hoặc kiểm tra dữ liệu, nhưng broker vẫn phải xác thực ở phía server. Request có thể đến từ client không dùng giao diện của nền tảng.
+**schemas** describes the parameters the broker accepts. Schemas help the platform build forms or validate inputs, yet the broker must still validate on the server side. Requests can come from clients not using the platform's UI.
 
-Tùy phiên bản OSB API, catalog còn có thể chứa các capability như truy xuất service instance, truy xuất binding hoặc cho phép cập nhật context. Chỉ khai báo những capability đã được triển khai và kiểm thử. Không tự thêm trường ngoài schema của phiên bản đang hỗ trợ.
+Depending on the OSB API version, the catalog can also contain capabilities such as retrieving service instances, retrieving bindings, or allowing context updates. Declare only capabilities that have been implemented and tested. Never add custom fields outside the schema of the supported version.
 
-## 4. Đồng bộ catalog với năng lực thực tế của nhà cung cấp
+## 4. Synchronizing the catalog with the provider's real capabilities
 
-Năng lực của broker không chỉ phụ thuộc vào API của nhà cung cấp. Một tính năng chỉ được xem là khả dụng khi tất cả thành phần cần thiết đều thực hiện được nó:
+Broker capabilities do not depend solely on the provider's API. A feature is considered available only when every required component can execute it:
 
-1. Nhà cung cấp có API hoặc cơ chế vận hành hỗ trợ.
-2. Adapter của broker gọi và diễn giải được API đó.
-3. Ứng dụng broker có handler thực hiện đúng quy trình OSB.
-4. Broker lưu và phục hồi được trạng thái cần thiết.
-5. Broker có thể xử lý lỗi, retry, bảo mật và các trường hợp biên.
-6. Nền tảng đích hiểu capability và request tương ứng.
+1. The provider has a supporting API or operational mechanism.
+2. The broker adapter can invoke and interpret that API.
+3. The broker application has a handler implementing the proper OSB workflow.
+4. The broker can persist and recover the required state.
+5. The broker can handle errors, retries, security, and edge cases.
+6. The target platform understands the capability and corresponding requests.
 
-Ví dụ, nhà cung cấp database có thể hỗ trợ tạo database và thay đổi dung lượng. Nhưng nếu broker chưa có handler update, chưa lưu operation hoặc chưa xử lý được trường hợp nhà cung cấp timeout, broker chưa nên công bố khả năng update plan.
+For example, a database provider might support creating databases and resizing storage. Yet if the broker lacks an update handler, does not persist operations, or cannot handle provider timeouts, the broker should not advertise plan update capability yet.
 
-Có thể mô hình hóa năng lực theo ma trận:
+Capabilities can be modeled as a matrix:
 
-| Năng lực | Nhà cung cấp | Adapter broker | Handler broker | Có thể công bố? |
+| Capability | Provider | Broker adapter | Broker handler | Publishable? |
 |---|---|---|---|---|
-| Provision PostgreSQL | Có | Có | Có | Có, sau kiểm thử |
-| Bind credentials | Có | Có | Có | Có, sau kiểm thử |
-| Update plan | Có điều kiện | Chưa có | Chưa có | Không |
-| Retrieve binding | Có API | Có | Có | Có nếu đúng hợp đồng |
-| Backup theo lịch tùy chỉnh | Có | Có | Chưa xử lý tham số | Chưa |
+| Provision PostgreSQL | Yes | Yes | Yes | Yes, after testing |
+| Bind credentials | Yes | Yes | Yes | Yes, after testing |
+| Update plan | Conditional | Not yet | Not yet | No |
+| Retrieve binding | Has API | Yes | Yes | Yes if contract-compliant |
+| Custom-schedule backup | Yes | Yes | Parameter not handled yet | Not yet |
 
-Catalog phải dựa trên năng lực đầu cuối của broker, không chỉ dựa trên một API riêng lẻ mà nhà cung cấp quảng bá.
+The catalog must rely on the broker's end-to-end capability, not merely an isolated API advertised by a provider.
 
-### Không đồng nhất khả năng kỹ thuật với quyền sử dụng
+### Do not equate technical capability with usage eligibility
 
-Một nhà cung cấp có thể hỗ trợ một loại instance nhưng tài khoản cloud hiện tại không có quyền tạo nó. Một region có thể không có đủ quota. Một plan có thể bị giới hạn theo hợp đồng hoặc chính sách của tổ chức.
+A provider may support an instance type, yet the current cloud account lacks permission to create it. A region may lack sufficient quota. A plan may be restricted by contract or organizational policy.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish among:
 
-- **Capability**: broker có triển khai thao tác đó hay không.
-- **Eligibility**: tổ chức, region hoặc tenant cụ thể có đủ điều kiện sử dụng hay không.
-- **Capacity**: tại thời điểm yêu cầu, nhà cung cấp còn tài nguyên hay không.
+- **Capability**: whether the broker implements that operation.
+- **Eligibility**: whether a specific organization, region, or tenant qualifies to use it.
+- **Capacity**: whether the provider still has resources at request time.
 
-Catalog mô tả các dịch vụ broker cam kết cung cấp trong phạm vi xác định. Provision vẫn phải kiểm tra quyền, quota, region và capacity hiện tại. Không nên xem một mục catalog là bảo đảm tài nguyên luôn sẵn có ở mọi thời điểm.
+The catalog describes services the broker commits to providing within a defined scope. Provisioning must still verify permissions, quota, region, and current capacity. Never treat a catalog entry as a guarantee that resources are always available at any moment.
 
-Nếu dịch vụ chỉ có ở một số region hoặc nhóm tenant, broker cần thiết kế cách công bố rõ ràng theo khả năng của nền tảng. Có thể định nghĩa các service/plan có phạm vi cụ thể hoặc dùng context/parameters theo hợp đồng để xác định phạm vi cấp phát. Dù chọn cách nào, broker phải kiểm tra lại điều kiện thực tế khi nhận request.
+If a service is available only in certain regions or tenant groups, the broker must design a clear publication strategy matching platform capabilities. You can define scoped services/plans or use contract context/parameters to determine provisioning scope. Whichever approach is chosen, the broker must re-verify actual conditions when receiving requests.
 
-## 5. Thiết kế catalog như một nguồn dữ liệu có kiểm soát
+## 5. Designing the catalog as a controlled data source
 
-Trong ứng dụng Spring, nên tập trung định nghĩa catalog ở một nơi có thể kiểm tra và tái sử dụng. Cấu hình này có thể đến từ cấu hình ứng dụng, cơ sở dữ liệu quản trị hoặc một registry nội bộ. Tránh khai báo một bộ plan trong catalog, một bộ khác trong handler provision và một bộ thứ ba trong adapter nhà cung cấp.
+In a Spring application, centralize catalog definitions in one verifiable and reusable place. This configuration can come from application config, an administration database, or an internal registry. Avoid declaring one set of plans in the catalog, another in the provision handler, and a third in the provider adapter.
 
-Một mô hình nội bộ có thể gồm:
+An internal model might include:
 
-- **ServiceDefinition**: ID, tên, mô tả, metadata và danh sách plan.
-- **PlanDefinition**: ID, giới hạn tài nguyên, giá hoặc chính sách, schema tham số.
-- **CapabilitySet**: các thao tác đã được triển khai và kiểm thử.
-- **ProviderProfile**: nhà cung cấp, region, loại tài nguyên và điều kiện hỗ trợ.
-- **LifecyclePolicy**: quy tắc provision, update, bind, unbind và deprovision.
+- **ServiceDefinition**: ID, name, description, metadata, and plan list.
+- **PlanDefinition**: ID, resource limits, pricing or policy, parameter schemas.
+- **CapabilitySet**: operations that have been implemented and tested.
+- **ProviderProfile**: provider, region, resource type, and support conditions.
+- **LifecyclePolicy**: rules for provision, update, bind, unbind, and deprovision.
 
-Từ mô hình này, ứng dụng xây dựng catalog response và dùng cùng định nghĩa để xác thực request. Framework Spring Cloud Open Service Broker cung cấp các điểm tích hợp để trả catalog và xử lý các thao tác OSB; chi tiết class và cấu hình phải theo đúng phiên bản thư viện mà dự án đang sử dụng.
+From this model, the application builds the catalog response and uses the same definition to validate requests. The Spring Cloud Open Service Broker framework provides integration points to return the catalog and handle OSB operations; exact classes and configuration must follow the library version your project uses.
 
-Một luồng xây dựng catalog có thể mô tả như sau:
+A catalog construction flow can be described as:
 
 ~~~mermaid
 flowchart TD
-    Config["Service/Plan definitions"] --> Capability["Đối chiếu capability broker"]
+    Config["Service/Plan definitions"] --> Capability["Cross-check broker capabilities"]
     Provider["Provider profiles"] --> Capability
-    Capability --> Validate["Kiểm tra schema và tính nhất quán"]
-    Validate --> Snapshot["Catalog snapshot đã xác thực"]
+    Capability --> Validate["Validate schema and consistency"]
+    Validate --> Snapshot["Validated catalog snapshot"]
     Snapshot --> Endpoint["GET /v2/catalog"]
     Snapshot --> Provision["Provision handler"]
     Snapshot --> Update["Update handler"]
     Snapshot --> Binding["Binding handlers"]
 ~~~
 
-Điểm quan trọng là catalog và handler phải dùng cùng một định nghĩa về service, plan và capability. Nếu catalog được xây dựng từ một nguồn nhưng handler đọc một nguồn khác, hai phía có thể lệch nhau sau một lần thay đổi cấu hình.
+The key point is that the catalog and handlers must share the exact same definitions of services, plans, and capabilities. If the catalog is built from one source while handlers read from another, the two sides can drift apart after a configuration change.
 
-### Sinh catalog từ cấu hình
+### Generating the catalog from configuration
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ~~~yaml
 broker:
@@ -211,142 +211,141 @@ broker:
           supports-update: false
 ~~~
 
-Đây là cấu hình minh họa cho mô hình nội bộ, không phải YAML schema chuẩn của OSB API hay cấu hình có thể sao chép trực tiếp vào mọi phiên bản Spring Cloud Open Service Broker.
+This is an illustrative configuration for an internal model, not a standard OSB API YAML schema or a configuration you can copy directly into every Spring Cloud Open Service Broker version.
 
-Khi khởi động ứng dụng hoặc nạp lại cấu hình, broker có thể kiểm tra:
+At application startup or configuration reload, the broker can verify:
 
-- ID service và plan không trùng nhau trong phạm vi yêu cầu.
-- Mỗi plan tham chiếu đến provider profile tồn tại.
-- bindable phù hợp với handler bind và unbind.
-- plan_updateable chỉ bật khi có quy trình update hoàn chỉnh.
-- Giới hạn trong schema phù hợp với giới hạn nhà cung cấp.
-- Các trường bắt buộc của OSB API được tạo đầy đủ.
-- Không có tham số bí mật trong catalog.
+- Service and plan IDs do not collide within required scopes.
+- Every plan references an existing provider profile.
+- `bindable` aligns with bind and unbind handlers.
+- `plan_updateable` is enabled only when a complete update workflow exists.
+- Limits in schemas align with provider limits.
+- All required OSB API fields are properly generated.
+- No secret parameters exist in the catalog.
 
-Nếu kiểm tra thất bại, ứng dụng nên từ chối nạp cấu hình không hợp lệ hoặc không công bố snapshot lỗi. Một catalog sai có thể ảnh hưởng đến mọi người dùng nền tảng.
+If validation fails, the application should reject loading the invalid configuration or refuse to publish the faulty snapshot. A broken catalog can affect every user on the platform.
 
-## 6. Giữ catalog nhất quán khi năng lực thay đổi
+## 6. Keeping the catalog consistent when capabilities change
 
-Năng lực nhà cung cấp có thể thay đổi theo thời gian. Một API có thể ngừng hỗ trợ một loại tài nguyên, region có thể hết quota, plan có thể bị ngừng bán hoặc một phiên bản adapter có thể chưa xử lý được API mới.
+Provider capabilities can change over time. An API might retire a resource type, a region might exhaust quota, a plan might be discontinued, or an adapter version might not handle a new API yet.
 
-Không phải mọi thay đổi đều yêu cầu cập nhật catalog ngay lập tức. Cần phân loại:
+Not every change requires updating the catalog immediately. Classify them carefully:
 
-| Thay đổi | Cách xử lý phù hợp |
+| Change | Appropriate handling |
 |---|---|
-| Plan bị ngừng cung cấp cho yêu cầu mới | Ngừng công bố plan theo chính sách; vẫn xử lý vòng đời instance cũ |
-| Nhà cung cấp tạm hết capacity | Giữ catalog nếu plan vẫn là sản phẩm hợp lệ; từ chối provision có kiểm soát hoặc thông báo trạng thái phù hợp |
-| Broker mất khả năng bind sau một thay đổi triển khai | Tắt capability hoặc đưa service vào trạng thái không nhận yêu cầu mới cho đến khi khôi phục |
-| Giới hạn dung lượng thay đổi | Cập nhật schema và kiểm tra ở handler đồng bộ với provider |
-| Provider API đổi phiên bản | Kiểm tra adapter và hợp đồng trước khi công bố capability mới |
-| Plan được thay thế bằng plan mới | Thêm ID mới; giữ xử lý tương thích với instance cũ |
+| Plan discontinued for new requests | Unpublish the plan per policy; continue handling existing instance lifecycles |
+| Provider temporarily out of capacity | Keep catalog if the plan remains a valid offering; reject provisioning gracefully or report appropriate status |
+| Broker loses bind capability after a deployment change | Disable the capability or put the service in a state rejecting new requests until restored |
+| Capacity limits change | Update schemas and handler validation in lockstep with the provider |
+| Provider API changes version | Verify adapter and contract before advertising new capabilities |
+| Plan replaced by a new plan | Add a new ID; preserve compatibility handling for old instances |
 
-Một nguyên tắc quan trọng là **ngừng bán không đồng nghĩa xóa bỏ lịch sử vòng đời**. Nếu plan cũ không còn xuất hiện cho yêu cầu mới, broker vẫn có thể cần nhận bind, unbind, update hoặc deprovision cho các instance đã tạo bằng plan đó. Cần lưu định nghĩa cũ hoặc dữ liệu tương đương đủ để xử lý tài nguyên hiện hữu.
+A fundamental rule is that **discontinuing sales does not mean deleting lifecycle history**. Even when an old plan no longer appears for new requests, the broker may still need to handle bind, unbind, update, or deprovision for instances created under that plan. Retain the old definition or equivalent data sufficient to manage existing resources.
 
-### Catalog snapshot và cập nhật nguyên tử
+### Catalog snapshots and atomic updates
 
-Nếu catalog được tạo từ nhiều nguồn cấu hình, tránh cập nhật từng phần trong lúc request đang đọc. Một request có thể nhận service mới nhưng thiếu plan, hoặc thấy capability mới trong khi handler chưa được nạp.
+If the catalog is built from multiple configuration sources, avoid partial updates while requests are reading. A request might see a new service without plans, or see a new capability before the handler is loaded.
 
-Có thể dùng catalog snapshot bất biến:
+You can use immutable catalog snapshots:
 
-1. Nạp cấu hình service, plan và provider.
-2. Xây dựng snapshot mới.
-3. Kiểm tra ID, schema, capability và quan hệ tham chiếu.
-4. Chạy các kiểm tra nội bộ cần thiết.
-5. Chuyển snapshot hiện hành sang snapshot mới một cách nguyên tử.
-6. Ghi nhận phiên bản cấu hình và thời điểm áp dụng.
+1. Load service, plan, and provider configurations.
+2. Construct a new snapshot.
+3. Validate IDs, schemas, capabilities, and reference integrity.
+4. Run necessary internal checks.
+5. Atomically swap the active snapshot to the new snapshot.
+6. Record the configuration version and effective timestamp.
 
-Các request đang xử lý có thể tiếp tục dùng snapshot đã bắt đầu; request mới đọc snapshot hiện hành. Với nhiều instance broker, cần có cơ chế phân phối cùng phiên bản cấu hình để tránh mỗi node trả một catalog khác nhau.
+In-flight requests can keep using the snapshot they started with; new requests read the active snapshot. With multiple broker instances, establish a mechanism to distribute the same configuration version so nodes do not return differing catalogs.
 
-Không nên thay đổi catalog dựa trên một lỗi timeout đơn lẻ từ provider. Trạng thái lỗi tạm thời cần được phân biệt với việc plan thực sự bị thu hồi. Cần có chính sách retry, thời gian xác nhận và cơ chế quan sát trước khi thay đổi nội dung công bố.
+Do not alter the catalog based on a single transient timeout error from a provider. Temporary failure states must be distinguished from a plan genuinely being withdrawn. Have retry policies, confirmation windows, and observability before changing published content.
 
-## 7. Provision phải xác thực lại những gì catalog đã mô tả
+## 7. Provisioning must re-validate what the catalog describes
 
-Catalog giúp nền tảng hiểu lựa chọn hợp lệ, nhưng không thay thế xác thực ở endpoint provision. Client có thể gửi request trực tiếp, dùng catalog cũ hoặc chọn plan đã bị ngừng cung cấp.
+The catalog helps the platform understand valid options, but it does not replace validation at the provision endpoint. Clients can send requests directly, use a stale catalog, or pick a retired plan.
 
-Khi nhận provision, broker nên kiểm tra theo trình tự:
+Upon receiving a provision request, the broker should validate in order:
 
-1. **Định danh**: service_id và plan_id có được broker nhận diện không?
-2. **Trạng thái cung cấp**: plan còn cho phép tạo instance mới không?
-3. **Phạm vi**: organization, space, region hoặc context có được phép sử dụng plan không?
-4. **Parameters**: kiểu dữ liệu, trường bắt buộc, giới hạn và quan hệ giữa các trường có hợp lệ không?
-5. **Provider**: tài khoản, quota, capacity và API nhà cung cấp có đáp ứng yêu cầu không?
-6. **Idempotency**: request retry với instance_id hiện có phải trả kết quả nhất quán hay không?
-7. **Operation**: nếu xử lý bất đồng bộ, broker phải lưu operation và cho nền tảng truy vấn tiến độ.
+1. **Identifiers**: are `service_id` and `plan_id` recognized by the broker?
+2. **Offering status**: does the plan still allow creating new instances?
+3. **Scope**: are the organization, space, region, or context permitted to use the plan?
+4. **Parameters**: are data types, required fields, limits, and cross-field relationships valid?
+5. **Provider**: do the account, quota, capacity, and provider API satisfy the request?
+6. **Idempotency**: must a retried request with an existing `instance_id` return a consistent result?
+7. **Operation**: if processed asynchronously, the broker must persist the operation and allow the platform to poll progress.
 
-Ví dụ, catalog cho phép storage_gb trong khoảng 10 đến 100. Provision vẫn cần từ chối giá trị 500. Nếu catalog cho biết service bindable, broker vẫn cần kiểm tra instance đã provision thành công và binding request có hợp lệ trước khi cấp credentials.
+For example, the catalog permits `storage_gb` between 10 and 100. Provisioning must still reject a value of 500. Even if the catalog says a service is bindable, the broker must still verify the instance is successfully provisioned and the binding request is valid before issuing credentials.
 
-Khi plan không còn nhận provision mới nhưng instance cũ vẫn tồn tại, broker phải phân biệt hai trạng thái này. Không nên dùng một cờ disabled duy nhất để chặn mọi thao tác, vì deprovision và thu hồi binding vẫn có thể cần thực hiện.
+When a plan no longer accepts new provisions while old instances still exist, the broker must distinguish those two states. Never use a single `disabled` flag to block every operation, because deprovisioning and unbinding may still need to run.
 
-## 8. Đồng bộ binding và các capability liên quan
+## 8. Synchronizing binding and related capabilities
 
-Binding là một phần quan trọng của hợp đồng dịch vụ. Một service chỉ nên được công bố là bindable khi broker có thể tạo thông tin truy cập hoặc cấu hình kết nối theo yêu cầu.
+Binding is a critical part of the service contract. A service should be published as bindable only when the broker can create access details or connection configurations on demand.
 
-Khi tạo binding, broker cần xác thực:
+When creating a binding, the broker must verify:
 
-- Instance tồn tại và ở trạng thái cho phép bind.
-- Service và plan hỗ trợ binding theo catalog.
-- Binding ID chưa được dùng cho một binding khác với dữ liệu không tương thích.
-- Consumer context và parameters hợp lệ.
-- Provider có thể tạo user, role, credential hoặc quyền truy cập tương ứng.
-- Credentials được trả về đúng hợp đồng, được bảo vệ trong quá trình truyền và không xuất hiện trong log.
+- The instance exists and is in a state allowing binding.
+- The service and plan support binding per the catalog.
+- The binding ID is not already used for another binding with incompatible data.
+- Consumer context and parameters are valid.
+- The provider can create the corresponding user, role, credential, or access permission.
+- Credentials are returned per the contract, protected in transit, and excluded from logs.
 
-Khi unbind, broker phải thu hồi hoặc vô hiệu hóa quyền truy cập theo chính sách dịch vụ. Nếu provider chưa thể xác nhận thu hồi ngay, cần lưu trạng thái và xử lý theo mô hình phù hợp; không nên báo hoàn tất chỉ vì đã gửi lệnh thu hồi.
+When unbinding, the broker must revoke or disable access according to service policy. If the provider cannot confirm immediate revocation, persist state and handle it using an appropriate model; do not report completion merely because a revocation command was sent.
 
-Một số capability truy xuất instance hoặc binding có thể được khai báo trong catalog tùy phiên bản OSB API. Nếu công bố, endpoint tương ứng phải trả dữ liệu đúng với trạng thái mà broker quản lý. Dữ liệu trả về không nên tiết lộ credentials hoặc thông tin nội bộ không cần thiết.
+Some instance or binding retrieval capabilities may be declared in the catalog depending on the OSB API version. When advertised, the corresponding endpoints must return data matching the state managed by the broker. Returned data must not expose unnecessary credentials or internal details.
 
-## 9. Ví dụ: catalog thay đổi khi một plan bị ngừng cung cấp
+## 9. Example: catalog changes when a plan is discontinued
 
-Giả sử broker đang công bố hai plan standard và premium. Nhà cung cấp thông báo plan standard sẽ ngừng cấp phát instance mới vào cuối tháng, nhưng các database hiện tại vẫn được duy trì và có thể deprovision bình thường.
+Suppose a broker currently publishes two plans: `standard` and `premium`. The provider announces that the `standard` plan will stop provisioning new instances at month-end, while existing databases remain maintained and can be deprovisioned normally.
 
-Cách xử lý hợp lý:
+Appropriate handling:
 
-- Đặt plan standard thành trạng thái không nhận provision mới trong nguồn cấu hình nội bộ.
-- Từ thời điểm áp dụng, loại plan khỏi danh sách lựa chọn mới trong catalog theo chính sách công bố.
-- Giữ ánh xạ ID và metadata cần thiết để nhận diện instance cũ.
-- Cho phép các thao tác vòng đời cần thiết đối với instance đã tồn tại, đặc biệt là unbind và deprovision.
-- Nếu có chính sách migrate sang premium, chỉ cho phép update khi provider và broker hỗ trợ chuyển đổi an toàn.
-- Ghi nhận thời điểm ngừng bán, lý do và phiên bản catalog để có thể đối soát khi nền tảng gửi request dựa trên dữ liệu cũ.
+- Mark the `standard` plan as closed for new provisions in the internal configuration source.
+- From the effective date, remove the plan from the new-selection list in the catalog per publication policy.
+- Keep the ID mapping and metadata needed to recognize old instances.
+- Allow necessary lifecycle operations for existing instances, especially unbind and deprovision.
+- If a migration policy to `premium` exists, permit updates only when both provider and broker support safe transitions.
+- Record the retirement timestamp, reason, and catalog version for reconciliation when the platform sends requests based on older data.
 
-Không nên xóa hoàn toàn định nghĩa standard khỏi kho dữ liệu nội bộ nếu các instance cũ vẫn tham chiếu nó. Catalog công khai và dữ liệu lịch sử phục vụ vòng đời là hai phạm vi khác nhau.
+Never completely delete the `standard` definition from the internal data store while old instances still reference it. The public catalog and historical lifecycle data serve two distinct scopes.
 
-## 10. Kiểm thử tính nhất quán giữa catalog và handler
+## 10. Testing consistency between the catalog and handlers
 
-Kiểm thử catalog không chỉ xác nhận endpoint trả HTTP 200 hoặc JSON parse được. Cần kiểm tra nội dung catalog có khớp với hành vi của broker.
+Catalog testing goes beyond verifying that the endpoint returns HTTP 200 or valid JSON. You must verify that catalog content matches broker behavior.
 
-Một bộ kiểm tra hợp đồng có thể gồm:
+A contract test suite might cover:
 
-| Kiểm tra | Điều kiện cần xác nhận |
+| Verification | Condition to confirm |
 |---|---|
-| ID service/plan | Ổn định, duy nhất và được handler nhận diện |
-| Bindable | true thì bind và unbind có luồng xử lý thực tế |
-| Plan updateable | true thì update handler hỗ trợ các chuyển đổi được công bố |
-| Schema parameters | Request hợp lệ được chấp nhận; request ngoài schema bị từ chối |
-| Provider profile | Mỗi plan có adapter và cấu hình provider tương ứng |
-| Plan ngừng bán | Không nhận provision mới nhưng vẫn xử lý instance cũ |
-| Capability truy xuất | Endpoint được công bố trả dữ liệu nhất quán |
-| Catalog snapshot | Các node broker trả cùng một phiên bản catalog đã phát hành |
+| Service/plan IDs | Stable, unique, and recognized by handlers |
+| Bindable | When true, bind and unbind have real execution flows |
+| Plan updateable | When true, the update handler supports advertised transitions |
+| Parameter schemas | Valid requests are accepted; out-of-schema requests are rejected |
+| Provider profile | Every plan has a matching adapter and provider configuration |
+| Retired plan | Rejects new provisions while still handling old instances |
+| Retrieval capabilities | Advertised endpoints return consistent data |
+| Catalog snapshot | Broker nodes return the same released catalog version |
 
-Có thể bổ sung kiểm thử tích hợp với nền tảng để xác nhận nền tảng đọc catalog, hiển thị đúng plan, gửi đúng request và xử lý response đồng bộ hoặc bất đồng bộ. Khi nâng phiên bản Spring Cloud Open Service Broker hoặc OSB API, cần chạy lại các kiểm thử hợp đồng liên quan.
+You can add integration tests with the platform to confirm the platform reads the catalog, displays the right plans, sends accurate requests, and handles synchronous or asynchronous responses. When upgrading Spring Cloud Open Service Broker or the OSB API version, re-run all relevant contract tests.
 
-## 11. Những lỗi thường gặp
+## 11. Common mistakes
 
-**Khai báo bindable chỉ vì service có URL.** Có endpoint kết nối không có nghĩa broker có khả năng tạo và thu hồi binding theo hợp đồng. Phải có luồng cấp quyền và thu hồi quyền thực tế.
+**Declaring bindable just because a service has a URL.** Having a connection endpoint does not mean the broker can create and revoke bindings per the contract. Real credential issuance and revocation flows must exist.
 
-**Đặt plan_updateable thành true vì provider có API update.** Broker còn phải có handler, xác thực chuyển đổi, quản lý operation, xử lý retry và bảo đảm trạng thái nhất quán. Chỉ một API của provider là chưa đủ.
+**Setting plan_updateable to true because the provider has an update API.** The broker also needs handlers, transition validation, operation tracking, retry handling, and consistent state guarantees. A provider API alone is insufficient.
 
-**Để catalog và provision dùng hai bộ cấu hình khác nhau.** Người dùng có thể thấy một plan mà handler không nhận diện, hoặc schema cho phép giá trị mà provider từ chối. Hãy dùng chung nguồn định nghĩa và kiểm tra ở runtime.
+**Letting catalog and provisioning use two different configurations.** Users might see a plan that handlers do not recognize, or schemas might allow values the provider rejects. Share a single definition source and validate at runtime.
 
-**Xóa plan cũ khỏi toàn bộ dữ liệu khi ngừng bán.** Instance hiện hữu vẫn có thể tham chiếu plan đó. Cần duy trì thông tin lịch sử để xử lý các thao tác vòng đời còn lại.
+**Deleting an old plan from all data when retiring it.** Existing instances may still reference that plan. Historical information must be preserved to handle remaining lifecycle operations.
 
-**Coi catalog là bảo đảm capacity.** Catalog mô tả dịch vụ được cung cấp, còn quota và capacity có thể thay đổi. Provision phải xác thực điều kiện hiện tại.
+**Treating the catalog as a capacity guarantee.** The catalog describes offered services, whereas quotas and capacity can fluctuate. Provisioning must validate current conditions.
 
-**Công bố capability chưa được kiểm thử trên nền tảng đích.** Broker có thể trả catalog hợp lệ nhưng nền tảng không hiểu hoặc không sử dụng được capability. Cần kiểm thử tích hợp với phiên bản nền tảng thực tế.
+**Advertising capabilities untested on the target platform.** The broker may return a valid catalog, yet the platform cannot understand or use the capability. Integration tests against the actual platform version are essential.
 
-## 12. Nguyên tắc triển khai trong Spring Cloud Service Broker
+## 12. Implementation principles in Spring Cloud Service Broker
 
-Trong ứng dụng Spring Cloud Open Service Broker, hãy tổ chức định nghĩa service, plan, schema và capability sao cho catalog endpoint và các handler dùng chung một nguồn dữ liệu. Mỗi thay đổi catalog nên đi cùng thay đổi ở handler, adapter nhà cung cấp, persistence, bảo mật và kiểm thử hợp đồng.
+In a Spring Cloud Open Service Broker application, organize service, plan, schema, and capability definitions so that the catalog endpoint and handlers share one data source. Every catalog change should accompany corresponding updates to handlers, provider adapters, persistence, security, and contract tests.
 
-Catalog cần có ID ổn định, schema phản ánh giới hạn thực tế và capability chỉ được công bố khi broker hoàn thành toàn bộ quy trình. Với thay đổi nhà cung cấp, cần phân biệt khả năng kỹ thuật, quyền sử dụng và capacity tại thời điểm yêu cầu. Với plan ngừng bán, giữ dữ liệu lịch sử để phục vụ instance đã tồn tại. Với broker chạy nhiều instance, phân phối catalog snapshot nhất quán để các node không công bố những năng lực khác nhau.
+The catalog needs stable IDs, schemas reflecting real limits, and capabilities published only once the broker completes the full workflow. For provider changes, distinguish technical capability, usage eligibility, and capacity at request time. For retired plans, retain historical data to serve existing instances. For multi-instance brokers, distribute consistent catalog snapshots so nodes do not advertise conflicting capabilities.
 
-Khi nền tảng gọi provision, update, bind hoặc deprovision, broker luôn xác thực lại yêu cầu và trạng thái tài nguyên. Catalog giúp nền tảng đưa ra lựa chọn chính xác; handler và adapter mới chịu trách nhiệm thực hiện lựa chọn đó một cách an toàn, có thể quan sát và nhất quán với nhà cung cấp.
-
+When the platform calls provision, update, bind, or deprovision, the broker always re-validates the request and resource state. The catalog helps the platform make accurate choices; handlers and adapters bear responsibility for executing those choices safely, observably, and consistently with the provider.

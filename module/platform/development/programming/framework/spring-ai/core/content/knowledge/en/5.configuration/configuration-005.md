@@ -1,71 +1,71 @@
-# Phân biệt tên mô hình, bí danh và tên triển khai của nhà cung cấp
+# Distinguishing Provider Model Names, Aliases, and Deployment Names
 
-Khi cấu hình Spring AI, một chuỗi như `gpt-4o`, `latest` hoặc `support-chat-prod` có thể xuất hiện ở vị trí chọn mô hình. Tuy nhiên, các chuỗi này không nhất thiết nói đến cùng một thứ. Một tên có thể chỉ họ mô hình, một mã khác là định danh mà API của nhà cung cấp chấp nhận, một bí danh có thể trỏ đến đích thay đổi theo thời gian, còn tên triển khai thường là tài nguyên được tạo trong tài khoản hoặc vùng dịch vụ của nhà cung cấp.
+When configuring Spring AI, a string like `gpt-4o`, `latest`, or `support-chat-prod` can appear in the model selection field. However, these strings do not necessarily refer to the same kind of thing. One name may identify a model family, another is the identifier accepted by the provider's API, an alias may point to a target that changes over time, and a deployment name is usually a resource created inside a provider account or service region.
 
-Phân biệt đúng các khái niệm này giúp tránh lỗi cấu hình, hiểu rõ mô hình nào đang xử lý request và kiểm soát thay đổi khi triển khai ứng dụng. Spring AI cung cấp abstraction như `ChatModel` và `ChatClient`, nhưng tên model, alias và deployment vẫn tuân theo hợp đồng của provider cụ thể.
+Properly distinguishing these concepts helps prevent configuration errors, makes clear which model handles each request, and keeps deployment changes under control. Spring AI provides abstractions such as `ChatModel` and `ChatClient`, while model names, aliases, and deployments still follow the specific provider's contract.
 
-## 1. Bốn khái niệm thường gặp
+## 1. Four Common Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ minh họa |
+| Concept | Meaning | Illustrative Example |
 | --- | --- | --- |
-| Họ hoặc tên mô hình (model family/name) | Tên để con người nhận diện dòng mô hình và khả năng của nó | GPT-4o, Claude Sonnet, Llama |
-| Model ID | Định danh mà API của provider dùng để chọn một model hoặc phiên bản cụ thể | `gpt-4o-2024-08-06` hoặc một ID theo quy ước của provider |
-| Alias (bí danh) | Tên tượng trưng được một bên ánh xạ đến model hoặc deployment đích | `latest`, `production-chat`, `support-assistant` |
-| Deployment name (tên triển khai) | Tên tài nguyên triển khai model trong một dịch vụ, project hoặc region của provider | `support-chat-prod` |
+| Model family / name | Human-facing name identifying a model line and its capabilities | GPT-4o, Claude Sonnet, Llama |
+| Model ID | Identifier used by the provider API to select a specific model or version | `gpt-4o-2024-08-06` or an ID following the provider's convention |
+| Alias | Symbolic name mapped by a party to a target model or deployment | `latest`, `production-chat`, `support-assistant` |
+| Deployment name | Name of a model deployment resource in a provider service, project, or region | `support-chat-prod` |
 
-Các ví dụ trên nhằm minh họa cách đặt tên, không khẳng định mọi provider đều chấp nhận các chuỗi đó. Một provider có thể dùng thuật ngữ hoặc định dạng khác; cần đọc cấu hình và tài liệu API tương ứng.
+These examples illustrate naming conventions; they do not assert that every provider accepts these exact strings. A provider may use different terminology or formats; consult the corresponding configuration and API documentation.
 
-### Họ mô hình và model ID
+### Model Family and Model ID
 
-Họ mô hình là cách gọi ở mức sản phẩm hoặc dòng model. Một họ có thể có nhiều biến thể, phiên bản, kích thước hoặc cấu hình. Model ID là giá trị kỹ thuật được API chấp nhận để định tuyến request đến một đích cụ thể.
+A model family is a product-level or model-line label. One family can include multiple variants, versions, sizes, or configurations. The model ID is the technical value accepted by the API to route a request to a specific target.
 
-Ví dụ, tài liệu sản phẩm có thể giới thiệu một model dưới tên dễ nhớ, trong khi API yêu cầu một chuỗi ID có thêm hậu tố phiên bản. Không nên tự ghép hoặc đoán ID từ tên hiển thị. Hãy dùng đúng giá trị provider công bố cho endpoint và tài khoản đang sử dụng.
+For example, product documentation might introduce a model using a memorable display name, while the API requires an ID string with a version suffix. Do not piece together or guess an ID from a display name. Use the exact value published by the provider for your endpoint and account.
 
-Một ID có phiên bản cố định thường giúp kiểm soát thay đổi tốt hơn một tên chung, nhưng mức độ cố định phụ thuộc cam kết của provider. Không phải provider nào cũng cung cấp ID bất biến hoặc cho phép chọn mọi snapshot cũ.
+A version-pinned ID usually offers better change control than a generic name, though stability guarantees depend on the provider's commitments. Not every provider offers immutable IDs or retains access to every historical snapshot.
 
-### Alias có thể được quản lý ở hai cấp
+### Aliases Can Be Managed at Two Levels
 
-Alias là tên thay thế cho một đích khác. Cần phân biệt:
+An alias is an alternate name pointing to another target. Distinguish between:
 
-- **Alias do provider quản lý:** tên do API hoặc dịch vụ của nhà cung cấp định nghĩa. Provider quyết định alias hiện trỏ đến model hay phiên bản nào. Alias dạng `latest` có thể được cập nhật khi provider thay đổi sản phẩm.
-- **Alias do ứng dụng quản lý:** tên logic do đội phát triển đặt, ví dụ `support-assistant`. Ứng dụng ánh xạ tên đó sang provider, model ID hoặc deployment theo môi trường.
+- **Provider-managed alias:** a name defined by the provider's API or service. The provider decides which model or version the alias currently points to. An alias like `latest` can be updated when the provider changes offerings.
+- **Application-managed alias:** a logical name assigned by the development team, such as `support-assistant`. The application maps that name to a provider, model ID, or deployment per environment.
 
-Alias cấp ứng dụng hữu ích khi muốn mã nghiệp vụ không phụ thuộc vào tên model cụ thể. Tuy nhiên, ánh xạ của alias cần được quản lý như cấu hình triển khai và có lịch sử thay đổi. Nếu alias được chuyển sang model khác, chất lượng, chi phí, độ trễ hoặc hành vi của ứng dụng có thể đổi dù mã nguồn không đổi.
+Application-level aliases are useful when keeping business code independent of specific model names. However, alias mappings must be managed like deployment configuration with a change history. If an alias is repointed to a different model, quality, cost, latency, or application behavior can change even without code changes.
 
-### Deployment name là tên tài nguyên của provider
+### Deployment Names Are Provider Resources
 
-Một số nền tảng yêu cầu người dùng tạo deployment trước khi gọi model. Khi đó, ứng dụng gửi tên deployment thay vì tên họ model. Deployment thường gắn với một model và phiên bản, cùng cấu hình triển khai như vùng, quota, năng lực phục vụ hoặc chính sách mạng.
+Some platforms require users to create a deployment before calling a model. In that case, the application sends the deployment name instead of a model family name. A deployment is typically bound to a model and version along with deployment settings such as region, quota, serving capacity, or network policies.
 
-Ví dụ, trong một dịch vụ quản lý deployment, model nền có thể là một phiên bản GPT cụ thể, còn deployment do đội vận hành đặt tên là `support-chat-prod`. Tên deployment có ý nghĩa trong phạm vi tài nguyên và endpoint của tài khoản đó; một tài khoản khác có thể dùng tên khác cho cùng model.
+For example, in a deployment-managed service, the underlying model might be a specific GPT version, while the deployment created by operations is named `support-chat-prod`. The deployment name has meaning within that account's resources and endpoint; another account may use a different name for the same model.
 
-Deployment name có thể trông giống alias, nhưng hai khái niệm khác nhau về quyền sở hữu và vòng đời. Alias là một ánh xạ tên logic; deployment là tài nguyên mà provider quản lý. Một deployment vẫn có thể được cập nhật hoặc cấu hình lại, nên giữ nguyên deployment name không tự động chứng minh model bên dưới không đổi.
+A deployment name can look like an alias, but the two differ in ownership and lifecycle. An alias is a logical name mapping; a deployment is a provider-managed resource. A deployment can still be updated or reconfigured, so keeping the same deployment name does not automatically prove the underlying model has not changed.
 
-## 2. Quan hệ giữa các tên trong một request
+## 2. Relationship Between Names in a Request
 
-Có thể hình dung chuỗi định danh như sau:
+You can visualize the identifier chain as follows:
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng\nlogical alias: support-assistant] --> B[Ánh xạ theo môi trường]
-    B --> C[Provider và endpoint]
-    C --> D{Cách chọn đích}
+    A[Application\nlogical alias: support-assistant] --> B[Environment-specific mapping]
+    B --> C[Provider and endpoint]
+    C --> D{Target selection mode}
     D --> E[Model ID]
     D --> F[Deployment name]
-    E --> G[Model hoặc phiên bản được phục vụ]
+    E --> G[Served model or version]
     F --> G
 ```
 
-Trong một số API, alias được phân giải trước khi request đến model. Ở nền tảng khác, ứng dụng gửi thẳng model ID hoặc deployment name. Không có một quy tắc chung áp dụng cho mọi provider.
+In some APIs, aliases are resolved before the request reaches the model. On other platforms, the application sends a model ID or deployment name directly. There is no single rule across all providers.
 
-Khi điều tra một request, cần xác định ít nhất ba điều: request đi đến provider/endpoint nào, trường chọn đích của API mang giá trị gì, và provider ánh xạ giá trị đó đến model hoặc deployment nào tại thời điểm gọi.
+When investigating a request, determine at least three things: which provider/endpoint the request reached, what value the API's target-selection field carried, and which model or deployment the provider mapped that value to at call time.
 
-## 3. Cấu hình trong Spring AI phụ thuộc provider
+## 3. Configuration in Spring AI Depends on the Provider
 
-Spring AI cung cấp các abstraction chung, nhưng cấu hình chọn model nằm trong starter và implementation của provider. Vì vậy, tên thuộc tính cũng có thể khác nhau.
+Spring AI provides shared abstractions, while model-selection configuration lives in the provider starter and implementation. As a result, property names also vary.
 
-### Ví dụ với OpenAI
+### OpenAI Example
 
-Với starter OpenAI, cấu hình chat thường chọn model qua thuộc tính `model`:
+With the OpenAI starter, chat configuration typically selects a model via the `model` property:
 
 ```yaml
 spring:
@@ -78,11 +78,11 @@ spring:
           temperature: 0.2
 ```
 
-Ở ví dụ này, `gpt-4o` là giá trị mặc định minh họa cho trường model. Trong môi trường triển khai, có thể đặt `OPENAI_CHAT_MODEL` thành model ID mà tài khoản và API đang dùng hỗ trợ. API key được lấy từ biến môi trường thay vì ghi trực tiếp vào file cấu hình.
+In this example, `gpt-4o` is an illustrative default value for the model field. In deployment environments, set `OPENAI_CHAT_MODEL` to a model ID supported by your account and API. The API key comes from an environment variable rather than being written directly in the configuration file.
 
-### Ví dụ với Azure OpenAI
+### Azure OpenAI Example
 
-Với Azure OpenAI, ứng dụng thường kết nối đến endpoint của tài nguyên và chọn deployment bằng thuộc tính `deployment-name`:
+With Azure OpenAI, the application typically connects to a resource endpoint and selects a deployment using the `deployment-name` property:
 
 ```yaml
 spring:
@@ -96,82 +96,82 @@ spring:
             deployment-name: ${AZURE_OPENAI_DEPLOYMENT}
 ```
 
-Ở đây, `AZURE_OPENAI_DEPLOYMENT` là tên deployment đã được tạo trong tài nguyên Azure tương ứng. Nó không nhất thiết giống tên model nền. Endpoint, thông tin xác thực và deployment phải thuộc cùng tài nguyên hoặc cấu hình mà provider yêu cầu.
+Here, `AZURE_OPENAI_DEPLOYMENT` is the deployment name created inside the corresponding Azure resource. It does not necessarily match the underlying base model name. Endpoint, credentials, and deployment must belong to the same resource or configuration required by the provider.
 
-Hai ví dụ minh họa hai cách chọn đích khác nhau. Tên thuộc tính và cấu trúc cấu hình có thể thay đổi theo phiên bản Spring AI và starter. Khi nâng cấp thư viện, cần đối chiếu lại property reference của đúng phiên bản đang dùng.
+These two examples illustrate two different target-selection mechanisms. Property names and configuration structure can vary across Spring AI and starter versions. When upgrading libraries, re-check the property reference for the exact version in use.
 
-## 4. Giữ tên provider ở ranh giới cấu hình
+## 4. Keeping Provider Names at the Configuration Boundary
 
-Trong ứng dụng lớn, tránh rải model ID hoặc deployment name trong nhiều service. Có thể dùng một tên logic của ứng dụng làm điểm cấu hình:
+In large applications, avoid scattering model IDs or deployment names across many services. Use an application-level logical name as the configuration point:
 
-| Môi trường | Alias ứng dụng | Provider | Đích provider |
+| Environment | Application Alias | Provider | Provider Target |
 | --- | --- | --- | --- |
-| local | `support-assistant` | Provider thử nghiệm | Model ID phù hợp cho phát triển |
-| staging | `support-assistant` | Provider kiểm thử | Model ID hoặc deployment staging |
-| production | `support-assistant` | Provider production | Model ID đã phê duyệt hoặc deployment production |
+| local | `support-assistant` | Test provider | Model ID suited for development |
+| staging | `support-assistant` | Staging provider | Staging model ID or deployment |
+| production | `support-assistant` | Production provider | Approved model ID or production deployment |
 
-Service nghiệp vụ chỉ cần biết nó đang dùng chức năng `support-assistant`. Lớp cấu hình quyết định provider và đích cụ thể. Nếu ứng dụng có nhiều model cho các tác vụ khác nhau, nên đặt alias theo mục đích như `support-assistant`, `document-summary` hoặc `classification` thay vì dùng một tên chung cho mọi tác vụ.
+The business service only needs to know it is using the `support-assistant` capability. The configuration layer decides the concrete provider and target. If the application uses multiple models for different tasks, name aliases by purpose such as `support-assistant`, `document-summary`, or `classification` instead of reusing one generic name for everything.
 
-Ví dụ, một service có thể nhận `ChatClient` đã được cấu hình cho tác vụ hỗ trợ. Khi chuyển môi trường hoặc thay provider, thay đổi được thực hiện tại cấu hình và wiring của client. Nếu cần nhiều provider cùng tồn tại, hãy tạo các client/model bean có tên rõ ràng và inject đúng bean bằng qualifier; không dựa vào thứ tự khởi tạo hoặc giả định một bean mặc định sẽ luôn là đích mong muốn.
+For instance, a service can receive a `ChatClient` pre-configured for the support task. When switching environments or providers, changes happen in configuration and client wiring. If multiple providers must coexist, define clearly named client/model beans and inject the right bean using qualifiers; do not rely on initialization order or assume a default bean will always be the intended target.
 
-## 5. Chọn model hay deployment theo tiêu chí nào?
+## 5. Criteria for Choosing a Model or Deployment
 
-Trước khi cấu hình, hãy kiểm tra các thuộc tính sau:
+Before configuring, inspect the following attributes:
 
-- **Khả năng:** model có hỗ trợ chat, structured output, tool calling, streaming, hình ảnh hoặc âm thanh cần thiết không?
-- **Giới hạn:** context window, giới hạn token đầu ra, tốc độ request và quota có phù hợp không?
-- **Chất lượng:** model có đáp ứng ngôn ngữ, độ chính xác và dạng tác vụ của ứng dụng không?
-- **Chi phí và độ trễ:** giá đầu vào/đầu ra, thời gian phản hồi và mức tải có phù hợp với ngân sách không?
-- **Khu vực và dữ liệu:** endpoint, region và chính sách lưu trữ/xử lý dữ liệu có đáp ứng yêu cầu hệ thống không?
-- **Vòng đời:** model ID có phiên bản cố định không, alias có thể thay đổi không, deployment do ai quản lý và quy trình cập nhật là gì?
+- **Capabilities:** does the model support the chat, structured output, tool calling, streaming, image, or audio features needed?
+- **Limits:** are the context window, output token limit, request rate, and quota adequate?
+- **Quality:** does the model meet language, accuracy, and task-type requirements?
+- **Cost and latency:** do input/output pricing, response times, and load capacity fit the budget?
+- **Region and data handling:** do endpoint, region, and data retention/processing policies meet system requirements?
+- **Lifecycle:** is the model ID version-pinned, can the alias change, who manages the deployment, and what is the update process?
 
-Không nên chọn model chỉ dựa vào tên hoặc thế hệ. Một model mới hơn không tự động tốt hơn cho mọi tác vụ, và một deployment có tên ổn định không đồng nghĩa cấu hình phía sau luôn ổn định.
+Do not select a model based solely on name or generation. A newer model is not automatically better for every task, and a stable deployment name does not mean the underlying configuration never changes.
 
-## 6. Quản lý thay đổi và tránh trôi cấu hình
+## 6. Managing Changes and Preventing Configuration Drift
 
-Một cấu hình có thể thay đổi hành vi mà không cần sửa mã nguồn. Các trường hợp thường gặp gồm alias provider được cập nhật, deployment được trỏ sang phiên bản khác, model ID thay đổi chính sách hỗ trợ hoặc endpoint chuyển vùng.
+A configuration can change behavior without modifying source code. Common cases include updated provider aliases, deployments repointed to a newer version, model IDs changing support policies, or endpoints shifting regions.
 
-Đối với production, nên:
+For production, you should:
 
-1. Ghi rõ provider, endpoint/region và model ID hoặc deployment name được dùng.
-2. Nếu provider cho phép, ưu tiên phiên bản model đã được kiểm tra và ghi lại chính sách nâng cấp.
-3. Quản lý alias ứng dụng trong cấu hình có kiểm soát phiên bản; ghi nhận ai thay đổi, thời điểm và lý do.
-4. Kiểm thử lại chất lượng, schema, tool calling, streaming, độ trễ và chi phí trước khi chuyển đích.
-5. Có kế hoạch quay lui về cấu hình đã biết khi model hoặc deployment mới gây suy giảm.
+1. Document the exact provider, endpoint/region, and model ID or deployment name in use.
+2. When allowed by the provider, prefer verified pinned model versions and record the upgrade policy.
+3. Manage application aliases in version-controlled configuration; record who changed them, when, and why.
+4. Re-test quality, schemas, tool calling, streaming, latency, and cost before switching targets.
+5. Maintain a rollback plan to a known configuration if a new model or deployment causes regressions.
 
-Không nên log bí mật như API key. Có thể ghi provider, model ID, deployment name, phiên bản cấu hình và correlation ID để truy vết. Nếu provider trả metadata model thực tế, hãy lưu metadata cần thiết đó cùng request; đừng giả định mọi provider đều trả về cùng mức thông tin.
+Never log secrets such as API keys. You may log the provider, model ID, deployment name, configuration version, and correlation ID for traceability. If the provider returns actual model metadata, store the needed metadata alongside the request; do not assume every provider returns the same level of detail.
 
-## 7. Fallback và định tuyến nhiều model
+## 7. Fallback and Multi-Model Routing
 
-Một ứng dụng có thể định tuyến các tác vụ khác nhau đến các model khác nhau, hoặc dùng model dự phòng khi provider chính gặp sự cố. Khi thiết kế fallback, cần xác định rõ:
+An application can route different tasks to different models, or use a fallback model when the primary provider fails. When designing fallback, clearly specify:
 
-- Lỗi nào được phép chuyển sang đích dự phòng: lỗi tạm thời, hết quota, timeout hay cả lỗi chất lượng?
-- Model dự phòng có đáp ứng cùng schema, ngôn ngữ, khả năng tool và giới hạn dữ liệu không?
-- Hệ thống có ghi lại đích thực tế đã xử lý request để điều tra chi phí và chất lượng không?
-- Việc chuyển model có làm thay đổi cam kết dữ liệu, region hoặc chính sách bảo mật không?
+- Which errors permit falling back: transient errors, quota exhaustion, timeouts, or also quality failures?
+- Does the fallback model satisfy the same schema, language, tool capabilities, and data constraints?
+- Does the system record which target actually served the request for cost and quality investigations?
+- Does switching models alter data commitments, region, or security policies?
 
-Fallback không nên diễn ra âm thầm nếu nó làm thay đổi đáng kể chất lượng, chi phí hoặc vị trí xử lý dữ liệu. Với tác vụ quan trọng, có thể trả lỗi rõ ràng hoặc yêu cầu quy trình phê duyệt thay vì tự chuyển sang một model có đặc tính khác.
+Fallback should never happen silently if it significantly alters quality, cost, or data processing location. For critical tasks, return an explicit error or require an approval workflow instead of automatically switching to a model with different characteristics.
 
-## 8. Các lỗi cấu hình thường gặp
+## 8. Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Provider báo không tìm thấy model | Gửi tên hiển thị thay vì model ID API yêu cầu | Đối chiếu model ID trong tài liệu/API của provider |
-| Deployment không tồn tại | Dùng tên model nền thay cho deployment name hoặc chọn sai tài nguyên | Kiểm tra deployment trong project/resource và endpoint tương ứng |
-| Request đến sai model | Alias trỏ đến đích khác dự kiến hoặc biến môi trường ghi đè cấu hình | Kiểm tra giá trị cấu hình cuối cùng và ánh xạ alias |
-| Local chạy được nhưng production lỗi | Secret, endpoint, region hoặc deployment khác nhau | So sánh metadata cấu hình không nhạy cảm giữa các môi trường |
-| Kết quả thay đổi sau khi triển khai | Alias/deployment/model version hoặc tham số đã thay đổi | Đối chiếu model thực tế, phiên bản cấu hình và prompt version |
-| Không dùng được tính năng mong muốn | Model hoặc deployment không hỗ trợ capability đó | Kiểm tra ma trận khả năng của đúng model và provider |
+| Provider reports model not found | Display name sent instead of the API-required model ID | Cross-check the model ID in the provider's docs/API |
+| Deployment does not exist | Base model name used instead of deployment name, or wrong resource selected | Check deployments in the corresponding project/resource and endpoint |
+| Request hits the wrong model | Alias points to an unexpected target or environment variable overrides config | Inspect the final resolved config value and alias mapping |
+| Works locally but fails in production | Secrets, endpoint, region, or deployment differ | Compare non-sensitive configuration metadata across environments |
+| Results change after deployment | Alias/deployment/model version or parameters changed | Compare actual served model, config version, and prompt version |
+| Desired feature does not work | Model or deployment does not support that capability | Check the capability matrix for the exact model and provider |
 
-Khi nhận lỗi, cần giữ nguyên thông tin chẩn đoán hữu ích từ provider trong log nội bộ có kiểm soát, đồng thời chuyển thông báo an toàn và dễ hiểu đến người dùng. Không trả API key, endpoint nội bộ hoặc chi tiết xác thực trong response công khai.
+When handling errors, preserve useful diagnostic information from the provider in access-controlled internal logs, while returning a safe, understandable message to users. Never return API keys, internal endpoints, or authentication details in public responses.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Họ mô hình và model ID khác nhau như thế nào?
-2. Alias do provider quản lý khác alias do ứng dụng quản lý ở quyền kiểm soát và vòng đời ra sao?
-3. Vì sao deployment name có thể khác tên model nền?
-4. Trong ví dụ cấu hình Azure OpenAI, giá trị nào xác định tài nguyên endpoint và giá trị nào chọn deployment?
-5. Vì sao giữ nguyên alias hoặc deployment name không bảo đảm model được phục vụ không thay đổi?
-6. Khi chuyển model production, cần kiểm tra những khía cạnh nào ngoài việc request có trả về thành công?
+1. How do a model family and a model ID differ?
+2. How do provider-managed aliases differ from application-managed aliases in control and lifecycle?
+3. Why might a deployment name differ from the underlying base model name?
+4. In the Azure OpenAI configuration example, which value identifies the endpoint resource and which selects the deployment?
+5. Why does keeping an alias or deployment name unchanged not guarantee the served model has not changed?
+6. When switching a production model, what aspects should be checked beyond whether a request returns success?
 
-Khi đọc một cấu hình Spring AI, hãy xác định provider trước, sau đó xem trường chọn đích đang yêu cầu model ID, alias hay deployment name. Tiếp theo, truy vết ánh xạ đến model thực tế và ghi nhận phiên bản cấu hình. Cách đọc này giúp lựa chọn model có chủ đích và vận hành ứng dụng ổn định hơn.
+When reading a Spring AI configuration, identify the provider first, then see whether the target-selection field expects a model ID, alias, or deployment name. Next, trace the mapping to the actual model and record the configuration version. This reading approach supports deliberate model selection and more reliable application operations.

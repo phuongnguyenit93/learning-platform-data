@@ -1,68 +1,68 @@
-# Tách bộ test nhanh khỏi kiểm thử tích hợp có phụ thuộc hạ tầng
+# Separating Fast Tests from Infrastructure-Dependent Integration Tests
 
-Một bộ kiểm thử Spring Security đáng tin cậy cần cho lập trình viên biết nhanh khi một quy tắc xác thực/phân quyền bị phá vỡ, đồng thời vẫn phát hiện lỗi phát sinh khi ứng dụng kết nối với database, LDAP server, OAuth2 provider hoặc các dịch vụ bên ngoài. Nếu mọi test đều khởi động container và chờ mạng, phản hồi trên pull request sẽ chậm, dễ lỗi ngẫu nhiên. Nếu chỉ chạy `@WithMockUser` và mock JWT, pipeline có thể xanh dù cấu hình decoder, LDAP bind hoặc kho authorized client thật không hoạt động.
+A reliable Spring Security test suite must give developers rapid feedback when an authentication or authorization rule breaks, while still catching failures when the application connects to a database, LDAP server, OAuth2 provider, or external services. If every test spins up containers and waits on the network, pull-request feedback becomes slow and flaky. If you only run `@WithMockUser` and mock JWTs, the pipeline can stay green even though the real decoder, LDAP bind, or authorized client store is broken.
 
-Giải pháp là **tách bộ test nhanh khỏi kiểm thử tích hợp có phụ thuộc hạ tầng**, nhưng không được đồng nghĩa với **bỏ qua kiểm thử tích hợp**. Mỗi nhóm phải có mục tiêu, môi trường chạy, yêu cầu về dữ liệu, cách kích hoạt và điều kiện bắt buộc trước khi merge/release rõ ràng.
+The solution is to **separate fast tests from infrastructure-dependent integration tests**, without letting that turn into **skipping integration tests**. Each group must have clear goals, execution environments, data requirements, trigger mechanisms, and mandatory merge/release criteria.
 
-Bài thuộc chương **Bộ kiểm thử và CI** của module **SPRING_SECURITY_TESTING**. Module tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, với MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, JWT/OAuth2/OIDC giả lập và những ca được phép hoặc bị từ chối. Bài này hướng dẫn tổ chức các ca kiểm thử đó thành **nhiều lớp tốc độ**, cấu hình **JUnit 5 + Gradle**, vận hành **CI có hai nhóm job**, bảo vệ tính độc lập của dữ liệu và tránh tình trạng test quan trọng bị skip mà nhóm phát triển không biết.
+This lesson belongs to the **Test Suites and CI** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and real HTTP protection with `spring-security-test` on Servlet and Reactive applications, using MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, simulated JWT/OAuth2/OIDC, and allow/deny cases. This lesson guides you through organizing those tests into **speed tiers**, configuring **JUnit 5 + Gradle**, operating **CI with two job groups**, protecting data isolation, and preventing critical tests from being silently skipped without the team knowing.
 
-## 1. Phân chia theo ranh giới phụ thuộc, không chỉ theo tên annotation
+## 1. Partition by dependency boundary, not just annotation names
 
-“Unit test”, “slice test” và “integration test” là cách gọi phạm vi kiểm thử. Còn “nhanh” hay “cần hạ tầng” là phân loại **về chi phí và sự phụ thuộc khi chạy**. Hai cách phân loại có liên quan nhưng không hoàn toàn trùng nhau.
+"Unit test", "slice test", and "integration test" describe test scope. "Fast" versus "infrastructure-dependent" classifies **runtime cost and execution dependencies**. The two classifications are related, yet do not completely overlap.
 
-| Nhóm | Ví dụ Spring Security | Phụ thuộc khi chạy | Mục tiêu chính |
+| Group | Spring Security examples | Runtime dependencies | Primary goal |
 | --- | --- | --- | --- |
-| **Nhanh — logic thuần** | Kiểm tra converter JWT claims → authorities, chính sách mapping role, decision function | JUnit/Mockito, không network | Phản hồi tức thời cho logic nhỏ |
-| **Nhanh — MVC slice** | `@WebMvcTest` + MockMvc + `user()`, `jwt()`, `csrf()` | Spring MVC context nhỏ, mock service | HTTP 200/401/403 và controller binding |
-| **Nhanh — Reactive slice** | `@WebFluxTest` + WebTestClient + `mockUser()`, `mockJwt()` | Mock WebFlux context | Filter chain, Reactive principal và authorization |
-| **Nhanh — method security** | `@PreAuthorize` với Spring proxy, `StepVerifier` và fake collaborator | Test Spring context tối thiểu | Chặn nghiệp vụ khi thiếu quyền |
-| **Tích hợp — JDBC/DB** | `@SpringBootTest` + PostgreSQL Testcontainers | Docker/container, migration, DB | Quyền truy cập cùng dữ liệu persist thật |
-| **Tích hợp — LDAP** | Embedded LDAP hoặc server test, bind/search, group mapping | LDAP server, LDIF, socket/port | Xác thực password và nhóm thật |
-| **Tích hợp — OAuth2/OIDC/JWT** | Mock identity provider chạy HTTP, JWKS/decoder thật, token endpoint | HTTP server, key pairs, protocol state | Kiểm chứng token/issuer/flows thật |
-| **Tích hợp — hệ thống** | App + database + queue + external sandbox | Nhiều dịch vụ, resource limits, network | Phát hiện lỗi phối hợp và cấu hình hệ thống |
+| **Fast — pure logic** | Testing JWT claims → authorities converter, role-mapping policy, decision functions | JUnit/Mockito, no network | Instant feedback on small logic |
+| **Fast — MVC slice** | `@WebMvcTest` + MockMvc + `user()`, `jwt()`, `csrf()` | Small Spring MVC context, mock services | HTTP 200/401/403 and controller binding |
+| **Fast — Reactive slice** | `@WebFluxTest` + WebTestClient + `mockUser()`, `mockJwt()` | Mock WebFlux context | Filter chain, Reactive principal, and authorization |
+| **Fast — method security** | `@PreAuthorize` with Spring proxy, `StepVerifier`, and fake collaborators | Minimal Spring test context | Block business calls lacking authority |
+| **Integration — JDBC/DB** | `@SpringBootTest` + PostgreSQL Testcontainers | Docker/container, migrations, DB | Access rules alongside real persisted data |
+| **Integration — LDAP** | Embedded LDAP or test server, bind/search, group mapping | LDAP server, LDIF, socket/port | Real password authentication and group lookup |
+| **Integration — OAuth2/OIDC/JWT** | Local HTTP mock identity provider, real JWKS/decoder, token endpoint | HTTP server, key pairs, protocol state | Verify real tokens/issuers/flows |
+| **Integration — system** | App + database + queue + external sandbox | Multiple services, resource limits, network | Catch coordination and system config errors |
 
-**Đừng dùng nguyên tắc “có `@SpringBootTest` thì chắc chắn chậm, có `@WebMvcTest` thì chắc chắn nhanh”.** Một integration test dùng H2 trong JVM có thể tương đối nhanh; một MVC slice có listener gọi dịch vụ ngoài có thể chậm và không ổn định. Hãy xét **tài nguyên phải khởi động, I/O thực sự và mục tiêu kiểm chứng**.
+**Do not apply a blanket rule that "`@SpringBootTest` is always slow and `@WebMvcTest` is always fast".** An integration test using in-JVM H2 can be relatively fast; an MVC slice with a listener calling an external service can be slow and unstable. Evaluate **what resources must start, actual I/O, and the verification goal**.
 
-Một cách tổ chức đơn giản cho module là:
+A simple organization for the module is:
 
-- **Bộ fast:** không cần Docker, LDAP ngoài, broker, cloud account hoặc network; xác minh logic và chính sách web/method theo fixture giả lập.
-- **Bộ infra:** có thể yêu cầu Docker, server LDAP, provider thử nghiệm, database hoặc kết nối ngoài; tự cấp tài nguyên và tự dọn.
-- **Bộ external/staging (nếu có):** kiểm tra hệ thống tích hợp bên ngoài CI sandbox; chạy dưới kiểm soát và thông tin đăng nhập riêng, không thay thế hai bộ trên.
+- **Fast suite:** requires no Docker, external LDAP, broker, cloud account, or network; verifies logic and web/method policies against simulated fixtures.
+- **Infra suite:** may require Docker, an LDAP server, a test provider, a database, or external connections; provisions and cleans up its own resources.
+- **External/staging suite (if present):** tests integrated systems outside the CI sandbox; runs under controlled policies and dedicated credentials, never replacing the two suites above.
 
-## 2. Mục tiêu bảo mật nào được bảo đảm ở mỗi tầng?
+## 2. Which security goals are guaranteed at each tier?
 
-Ví dụ endpoint `POST /api/reports` cần `SCOPE_reports.write` và phải ghi báo cáo với đúng chủ sở hữu.
+Consider an endpoint `POST /api/reports` requiring `SCOPE_reports.write` that must persist the report with the proper owner.
 
 ```mermaid
 flowchart TD
-    A[Thay đổi mã nguồn] --> B[Fast tests]
+    A[Code change] --> B[Fast tests]
     B --> C[MockMvc / WebTestClient / StepVerifier]
-    C --> D{Rule role, CSRF, principal đúng?}
-    D -- Không --> E[Fail sớm]
-    D -- Có --> F[Infra tests]
-    F --> G[DB, LDAP, JWT decoder, OAuth2 provider test]
-    G --> H{Bind/token/storage/flow đúng?}
-    H -- Không --> I[Fail integration gate]
-    H -- Có --> J[Sẵn sàng cho các bước đánh giá tiếp]
+    C --> D{Role, CSRF, principal rules valid?}
+    D -- No --> E[Fail fast]
+    D -- Yes --> F[Infra tests]
+    F --> G[DB, LDAP, JWT decoder, test OAuth2 provider]
+    G --> H{Bind/token/storage/flow valid?}
+    H -- No --> I[Fail integration gate]
+    H -- Yes --> J[Ready for subsequent review steps]
 ```
 
-| Yêu cầu | Bộ fast có thể chứng minh | Bộ infra phải bổ sung khi yêu cầu |
+| Requirement | Can the fast suite prove it? | What the infra suite must add when required |
 | --- | --- | --- |
-| Người dùng không đủ quyền bị chặn | Có: `user()`, `mockJwt()`, `@WithMockUser` | Kiểm chứng authority được tạo đúng từ credential thật |
-| Anonymous bị từ chối | Có: không gắn Authentication, assert 401/redirect | Kiểm tra entry point thực tế và reverse proxy nếu liên quan |
-| POST có CSRF phù hợp | Có: `csrf()` hoặc `mockCsrf()` tùy stack | Kiểm tra cookie/session/browser flow nếu cần |
-| Principal và owner không lẫn Alice/Bob | Có: hai mock principal và assertion body | Kiểm tra persistence/session/cache qua nhiều request thật |
-| JWT signature/issuer/audience hết hạn được kiểm tra | **Không** khi chỉ dùng `jwt()`/`mockJwt()` | Có: token ký bằng khóa test và decoder thật |
-| LDAP password bind hoạt động | **Không** với `@WithMockUser` | Có: LDAP server test, user search và bind |
-| OAuth2 authorization code hoặc OIDC callback hoạt động | **Không** với `oauth2Login()`/`mockOidcLogin()` | Có: provider thử nghiệm và flow HTTP tương ứng |
-| Database schema, migration và transaction tương thích | Không nếu mock repository | Có: database thử nghiệm và dữ liệu persist |
-| Token/authorized client được cô lập | Kiểm thử logic repository in-memory | Kiểm tra service/store thật khi có JDBC/cache/session |
+| Unauthorized user is blocked | Yes: `user()`, `mockJwt()`, `@WithMockUser` | Verify authorities are built properly from real credentials |
+| Anonymous is rejected | Yes: no Authentication, assert 401/redirect | Verify real entry point and reverse proxy if applicable |
+| POST has proper CSRF | Yes: `csrf()` or `mockCsrf()` per stack | Verify cookie/session/browser flow if needed |
+| Principal and owner do not mix Alice/Bob | Yes: two mock principals and body assertions | Verify persistence/session/cache across real multi-request flows |
+| JWT signature/issuer/audience/expiration checked | **No** when using `jwt()`/`mockJwt()` alone | Yes: token signed with test key and real decoder |
+| LDAP password bind works | **No** with `@WithMockUser` | Yes: test LDAP server, user search, and bind |
+| OAuth2 authorization code or OIDC callback works | **No** with `oauth2Login()`/`mockOidcLogin()` | Yes: test provider and matching HTTP flow |
+| Database schema, migrations, and transactions compatible | No if repository is mocked | Yes: test database and persisted records |
+| Tokens/authorized clients isolated | In-memory repository logic tests | Real service/store tests when JDBC/cache/session is used |
 
-Điểm quan trọng nhất là **không suy diễn kết quả của test giả lập thành bằng chứng cho cơ chế thật mà mock đã bỏ qua**.
+The most important point is **never extrapolating simulated-test results as proof for real mechanisms bypassed by the mock**.
 
-## 3. Quy ước tên, tag và vị trí test
+## 3. Naming conventions, tags, and test placement
 
-Không bắt buộc mỗi loại test phải nằm trong một source set riêng. Để triển khai ban đầu, có thể dùng JUnit 5 `@Tag` và một số quy ước dễ đọc:
+Each test type does not have to live in a separate source set. For an initial rollout, you can use JUnit 5 `@Tag` and readable naming conventions:
 
 ```text
 src/test/java/.../
@@ -74,14 +74,14 @@ src/test/java/.../
   JwtDecoderIntegrationIT.java           # @Tag("infra")
 ```
 
-Quy ước đề xuất:
+Suggested conventions:
 
-- Tất cả test **mặc định** chạy trong task `test`, **ngoại trừ** test gắn `@Tag("infra")`.
-- Test có Docker/LDAP/HTTP server/dữ liệu ngoài được đánh dấu `@Tag("infra")` ở **cấp class** để tránh bỏ sót một method.
-- Suffix `IT` giúp người đọc nhận biết ý định, nhưng **suffix một mình không đủ** nếu Gradle cấu hình lọc dựa trên tag.
-- Test cần một hệ thống staging thật có thể nhận tag riêng như `external`, nhưng phải có task/job và chính sách vận hành rõ; không âm thầm gộp với fast.
+- All tests run **by default** in the `test` task, **except** tests annotated with `@Tag("infra")`.
+- Tests requiring Docker/LDAP/HTTP servers/external data carry `@Tag("infra")` at the **class level** so no method is overlooked.
+- The `IT` suffix communicates intent to readers, yet **a suffix alone is insufficient** if Gradle filters by tag.
+- Tests requiring a live staging system can get a separate tag such as `external`, with an explicit task/job and operating policy; never silently mix them into fast.
 
-Ví dụ:
+Example:
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -92,23 +92,23 @@ class LdapAuthenticationIT {
 
     @Test
     void wrongPasswordIsRejectedByLdapServer() {
-        // Bài test mở LDAP server test hoặc kết nối tới fixture của test.
+        // Test starts a test LDAP server or connects to the test fixture.
     }
 }
 ```
 
-**Quy tắc review:** khi một test mới gọi Docker, LDAP, broker hoặc API network, người viết phải chỉ rõ nó chạy ở job nào. Một `@Tag("infra")` không được task nào include sẽ khiến test tồn tại trong repo nhưng **không bao giờ chạy**.
+**Review rule:** whenever a new test uses Docker, LDAP, a broker, or network APIs, the author must state which CI job runs it. A `@Tag("infra")` included by no task leaves the test sitting in the repo **never executing**.
 
-## 4. Ví dụ ứng dụng bảo mật để tạo bộ fast
+## 4. Sample secured application for building the fast suite
 
-Ta sử dụng một HTTP API Servlet với hai endpoint:
+We use a Servlet HTTP API with two endpoints:
 
-- `GET /api/identity`: cho phép mọi người đã xác thực, trả tên principal.
-- `POST /api/reports`: yêu cầu `SCOPE_reports.write`, có CSRF hợp lệ và gọi service tạo báo cáo.
+- `GET /api/identity`: allows any authenticated user, returning the principal name.
+- `POST /api/reports`: requires `SCOPE_reports.write`, valid CSRF, and calls the service to create a report.
 
-Mô hình này nhỏ nhưng có đủ trường hợp **200, 201, 401, 403 và “không gọi nghiệp vụ khi bị từ chối”**.
+This small model covers **200, 201, 401, 403, and "do not invoke business logic when denied"**.
 
-### Controller và service contract
+### Controller and service contract
 
 ```java
 import java.util.Map;
@@ -149,7 +149,7 @@ class ReportController {
 }
 ```
 
-### SecurityFilterChain test
+### Test SecurityFilterChain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -172,19 +172,19 @@ class ReportSecurityConfig {
                     .authenticated()
                 .anyRequest().denyAll())
             .httpBasic(Customizer.withDefaults())
-            // Mặc định để CSRF bật trong ví dụ MVC.
+            // Keep CSRF enabled by default in the MVC example.
             .build();
     }
 }
 ```
 
-Với entry point HTTP Basic, GET anonymous thường nhận **401**. POST có `Authentication` thiếu authority nhưng CSRF hợp lệ sẽ nhận **403** do authorization. Nếu POST thiếu CSRF, request cũng có thể nhận **403** do cơ chế khác — vì vậy các bài test phải tách nguyên nhân.
+With the HTTP Basic entry point, anonymous GET typically receives **401**. A POST with an `Authentication` lacking the authority yet carrying valid CSRF receives **403** from authorization. If POST lacks CSRF, the request can also receive **403** from a different mechanism — so tests must separate the causes.
 
-Ở dự án thật, bộ fast nên sử dụng chính sách HTTP được khai báo cho ứng dụng, không tự tạo một cấu hình dễ dãi khiến test xanh dù config production không được kiểm tra. Nếu dùng một test configuration riêng, phải bổ sung một tầng kiểm thử tích hợp xác nhận security config thật.
+In a real project, the fast suite should use the HTTP policy declared for the application rather than inventing a permissive test config that lets tests pass while production config remains untested. If a separate test configuration is used, add an integration tier that verifies the real security config.
 
-## 5. Fast MockMvc: đủ trường hợp cho phép và từ chối
+## 5. Fast MockMvc: full allow and deny coverage
 
-Một `@WebMvcTest` slice cho controller, import `SecurityFilterChain` liên quan và mock `ReportService` sẽ không cần DB, LDAP, OAuth2 provider hoặc HTTP server ngoài.
+A `@WebMvcTest` slice for the controller, importing the relevant `SecurityFilterChain` and mocking `ReportService`, needs no DB, LDAP, OAuth2 provider, or external HTTP server.
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -279,17 +279,17 @@ class ReportControllerSecurityTest {
 }
 ```
 
-Mẫu dùng `@MockitoBean` của Spring Framework 6.2+ / Spring Boot 3.4+. Với phiên bản cũ, phải chọn annotation mock bean tương thích. Các thành phần Spring Boot/Spring Security dùng đúng phiên bản do dự án quản lý.
+This sample uses `@MockitoBean` from Spring Framework 6.2+ / Spring Boot 3.4+. On older versions, choose the compatible mock-bean annotation. Spring Boot/Spring Security components use the versions managed by the project.
 
-**Vì sao xếp vào fast?** Request chạy bằng MockMvc với context MVC và filter chain phù hợp, service được mock; không khởi động database/container hay gọi LDAP. Bài test vẫn kiểm tra **Spring Security HTTP authorization thật** ở tầng MockMvc, chứ không chỉ kiểm tra một hàm Java thuần.
+**Why classify as fast?** Requests run via MockMvc with the MVC context and proper filter chain, while the service is mocked; no database/container starts and no LDAP calls happen. The test still verifies **real Spring Security HTTP authorization** at the MockMvc layer, not just a plain Java function.
 
-**Giới hạn:** `user("alice")` được gắn vào request bởi test helper; nó không kiểm chứng password, JWT signature, LDAP bind hoặc OAuth2 login flow. Các kiểm chứng đó thuộc bộ hạ tầng khi ứng dụng sử dụng chúng.
+**Limitation:** `user("alice")` is attached to the request by a test helper; it does not verify passwords, JWT signatures, LDAP binds, or OAuth2 login flows. Those verifications belong in the infrastructure suite when the application uses them.
 
-## 6. Fast test cũng phải kiểm chứng “không gọi nghiệp vụ”
+## 6. Fast tests must also verify "business logic was not invoked"
 
-Chỉ thấy `403` không chứng minh request không gây tác dụng phụ. Lập trình viên có thể vô tình gọi service rồi tự trả `ResponseEntity.status(403)`.
+Seeing `403` alone does not prove the request caused no side effects. A developer might accidentally call the service and then return `ResponseEntity.status(403)`.
 
-Do đó một ca từ chối quan trọng cần **hai lớp assertion**:
+Hence an important denial case needs **two assertion layers**:
 
 ```java
 mvc.perform(post("/api/reports")
@@ -302,15 +302,15 @@ mvc.perform(post("/api/reports")
 verifyNoInteractions(reports);
 ```
 
-Trong bộ fast, mock service chính là ranh giới quan sát tốt. Trong integration test với service thật, cần xác minh **trạng thái database/queue không đổi**, hoặc repository/downstream publisher không bị gọi khi bị từ chối.
+In the fast suite, the mocked service is a clean observation boundary. In integration tests with real services, verify **database/queue state is unchanged**, or that repositories/downstream publishers are not called when denied.
 
-Cũng cần phân biệt **403 do thiếu authority** và **403 do thiếu CSRF**: luôn thêm `csrf()` cho test mà mục tiêu là thiếu role/scope, rồi viết một ca thiếu CSRF riêng. Nếu không, test 403 vẫn có thể xanh ngay cả khi rule authorization bị gỡ.
+Also distinguish **403 from missing authority** from **403 from missing CSRF**: always include `csrf()` when the goal is testing missing roles/scopes, and write a separate missing-CSRF test. Otherwise, the 403 test could stay green even if the authorization rule is removed.
 
-## 7. Fast test Reactive: WebTestClient và StepVerifier
+## 7. Fast Reactive tests: WebTestClient and StepVerifier
 
-Ứng dụng WebFlux có stack riêng: `SecurityWebFilterChain`, `ServerHttpSecurity`, `WebTestClient` và context Reactive. Đừng tự mang `HttpSecurity`/Servlet MockMvc vào một Reactive application.
+WebFlux applications have their own stack: `SecurityWebFilterChain`, `ServerHttpSecurity`, `WebTestClient`, and the Reactive context. Never bring `HttpSecurity`/Servlet MockMvc into a Reactive application.
 
-Một bộ fast HTTP có thể sử dụng:
+A fast HTTP suite can use:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -330,7 +330,7 @@ WebTestClient aliceClient =
 WebTestClient bobClient =
     baseClient.mutateWith(mockUser("bob").roles("VIEWER"));
 
-// Giả sử GET /api/private yêu cầu ROLE_READER:
+// Assuming GET /api/private requires ROLE_READER:
 aliceClient.get().uri("/api/private")
     .exchange()
     .expectStatus().isOk();
@@ -344,9 +344,9 @@ baseClient.get().uri("/api/private")
     .expectStatus().isUnauthorized();
 ```
 
-Ví dụ giả định `applicationContext` có controller và một `SecurityWebFilterChain` sử dụng HTTP Basic entry point; mã status anonymous phụ thuộc cấu hình cụ thể. Các client local từ `mutateWith` không làm thay đổi `baseClient`.
+This example assumes `applicationContext` has a controller and a `SecurityWebFilterChain` using an HTTP Basic entry point; the anonymous status code depends on the specific config. Derived clients from `mutateWith` do not mutate `baseClient`.
 
-Ở tầng method security, test trực tiếp publisher bằng `StepVerifier`:
+At the method-security layer, test the publisher directly with `StepVerifier`:
 
 ```java
 import static org.springframework.security.core.context
@@ -364,13 +364,13 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Đoạn này cần một Spring bean `securedReportService` được proxy bởi `@EnableReactiveMethodSecurity` và fake collaborator trả giá trị như kỳ vọng. Các trường hợp thiếu quyền nên assert `AccessDeniedException` và không có interaction nghiệp vụ. Ở cấp `StepVerifier`, ta kiểm tra **tín hiệu publisher**, không phải HTTP 401/403.
+This snippet requires a Spring bean `securedReportService` proxied by `@EnableReactiveMethodSecurity` and fake collaborators returning expected values. Insufficient-authority cases should assert `AccessDeniedException` and zero business interactions. At the `StepVerifier` level, you verify **publisher signals**, not HTTP 401/403.
 
-**Fast không có nghĩa là vô giá trị:** nó giúp bắt sai rule, sai principal, sai authority hoặc sai chỗ đặt Reactor Context ngay khi sửa code, mà không phụ thuộc container.
+**Fast does not mean low-value:** it catches broken rules, wrong principals, wrong authorities, or misplaced Reactor Context immediately while editing code, without container dependencies.
 
-## 8. Fast test về JWT/OAuth2/OIDC và giới hạn cần ghi rõ
+## 8. Fast tests for JWT/OAuth2/OIDC and explicit limitations
 
-Trong một bài thử **Resource Server riêng** (giả sử ứng dụng có `GET /api/reports` yêu cầu `SCOPE_reports.read`; endpoint này không thuộc controller minh họa ở mục 4), có thể dùng:
+In a **separate Resource Server** test (assuming the app has `GET /api/reports` requiring `SCOPE_reports.read`; this endpoint is not part of the illustrative controller in section 4), you can use:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -382,38 +382,38 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Trong MockMvc Servlet, `jwt()` tạo đối tượng authentication/claims phục vụ kiểm thử; nó **không gửi một JWT được ký qua HTTP** để decoder kiểm tra chữ ký. Với WebFlux, công cụ tương ứng là `mockJwt()`.
+In Servlet MockMvc, `jwt()` constructs a test authentication/claims object; it **does not send a signed JWT over HTTP** for a decoder to verify the signature. In WebFlux, the counterpart is `mockJwt()`.
 
-Tương tự:
+Similarly:
 
-- `oauth2Login()` (Servlet MockMvc) và `mockOAuth2Login()` (WebFlux) mô phỏng user **đã** đăng nhập OAuth2.
-- `oidcLogin()` và `mockOidcLogin()` mô phỏng OIDC principal/token claims.
-- `@WithMockUser` mô phỏng một user đã xác thực theo cách thông thường; không thực hiện LDAP/DB password authentication.
+- `oauth2Login()` (Servlet MockMvc) and `mockOAuth2Login()` (WebFlux) simulate a user who has **already** logged in via OAuth2.
+- `oidcLogin()` and `mockOidcLogin()` simulate an OIDC principal/token claims.
+- `@WithMockUser` simulates a conventionally authenticated user; it performs no LDAP/DB password authentication.
 
-Các bài test này nên nằm trong **fast** khi mục tiêu là business rule/authorization với principal đã dựng sẵn. Nhưng nếu mục tiêu là **signature/JWKS/issuer/audience/expiration**, **authorization code/PKCE/state**, hoặc **LDAP password bind**, phải có kiểm thử tích hợp dùng cơ chế thật với credential/key/provider test.
+These tests belong in **fast** when the goal is business rules/authorization with a pre-built principal. However, when the goal is **signature/JWKS/issuer/audience/expiration**, **authorization code/PKCE/state**, or **LDAP password bind**, you must have integration tests running the real mechanism against test credentials/keys/providers.
 
-Một pipeline chỉ chạy mocks rồi gọi trạng thái “OAuth2 end-to-end PASSED” là tự đánh giá quá mức phạm vi đã kiểm chứng.
+A pipeline that only runs mocks and reports "OAuth2 end-to-end PASSED" overstates the verified scope.
 
-## 9. Xác định “có phụ thuộc hạ tầng” bằng một tiêu chí rõ ràng
+## 9. Identifying "infrastructure-dependent" with clear criteria
 
-Thử đặt câu hỏi khi phân loại test:
+Ask these questions when classifying a test:
 
-1. Test có yêu cầu Docker daemon hay container image không?
-2. Test có mở server socket LDAP/HTTP/WireMock/Keycloak giả lập không?
-3. Test có kết nối PostgreSQL, Redis, Kafka, broker hay filesystem chia sẻ không?
-4. Test có yêu cầu thời gian chờ health-check/migration hoặc dữ liệu seed phức tạp không?
-5. Test có cần tài khoản sandbox, secret hoặc network bên ngoài máy chạy không?
-6. Test có thể chạy offline với JVM/JUnit/Mockito/Spring Test context đơn giản không?
+1. Does the test require a Docker daemon or container image?
+2. Does the test open an LDAP/HTTP/WireMock/simulated Keycloak server socket?
+3. Does the test connect to PostgreSQL, Redis, Kafka, a broker, or a shared filesystem?
+4. Does the test require health-check/migration wait times or complex seed data?
+5. Does the test need a sandbox account, secret, or network outside the runner?
+6. Can the test run offline with just JVM/JUnit/Mockito/a simple Spring Test context?
 
-Nếu test có **phụ thuộc thật** vào một hoặc nhiều hạ tầng có vòng đời riêng, nên phân vào nhóm `infra` và có cơ chế cấp phát/cleanup tương ứng.
+If a test has a **real dependency** on one or more infrastructure components with their own lifecycle, classify it under `infra` with corresponding provisioning/cleanup.
 
-**Một integration test không nhất thiết là external-system test.** Embedded LDAP được tạo trong JVM, H2 in-memory và fake identity provider local vẫn là những integration test có kết nối hoặc trạng thái; chúng có thể chạy rất nhanh. Việc phân loại cuối cùng dựa trên **giá trị bảo mật, độ ổn định và chi phí khởi động đo được**, không chỉ dựa trên nhãn “embedded”.
+**An integration test is not necessarily an external-system test.** In-JVM embedded LDAP, in-memory H2, and a local fake identity provider are still integration tests with connections or state; they may run quite quickly. Final classification rests on **security value, stability, and measured startup cost**, not merely the word "embedded".
 
-## 10. Ví dụ hạ tầng: Spring Boot + PostgreSQL Testcontainers
+## 10. Infrastructure example: Spring Boot + PostgreSQL Testcontainers
 
-Giả sử ứng dụng production lưu báo cáo thật vào PostgreSQL. Một bài tích hợp cần chứng minh HTTP request được cho phép rồi thực sự ghi đúng owner, không chỉ trả response từ mock `ReportService`.
+Suppose the production app persists real reports to PostgreSQL. An integration test must prove that an allowed HTTP request writes the right owner, rather than returning a response from a mocked `ReportService`.
 
-Phụ thuộc bổ sung (Gradle Kotlin DSL):
+Additional dependencies (Gradle Kotlin DSL):
 
 ```kotlin
 dependencies {
@@ -424,7 +424,7 @@ dependencies {
 }
 ```
 
-Với Spring Boot 3.1+, `@ServiceConnection` có thể tự tạo connection details từ Testcontainers. Bài test khung:
+With Spring Boot 3.1+, `@ServiceConnection` automatically provides connection details from Testcontainers. Skeleton test:
 
 ```java
 import java.util.UUID;
@@ -483,32 +483,32 @@ class ReportPostgresIT {
 }
 ```
 
-Đây là **khung** dành cho ứng dụng đã có entity, repository `ReportRepository.findByTitle(...)`, `ReportEntity.getOwner()`, service implementation thật và migration/schema tương ứng. Các loại đó phải được định nghĩa theo codebase thực tế; đừng chép ví dụ vào một dự án không có repository rồi coi đó là test chạy ngay.
+This is a **skeleton** for an app that already has the entity, repository `ReportRepository.findByTitle(...)`, `ReportEntity.getOwner()`, real service implementation, and matching migration/schema. Those types must be defined in the real codebase; do not paste the example into a project without a repository and treat it as immediately runnable.
 
-Mục tiêu mà khung minh họa: **request đã được security cho phép và dữ liệu thật được ghi với owner đúng**. Tuy nhiên `.with(user("writer"))` vẫn là mock Authentication. Vì vậy đây là test **persistence + authorization web** với PostgreSQL thật, **chưa** kiểm chứng JWT signature hoặc LDAP bind. Nếu muốn kiểm tra cơ chế xác thực thật, bổ sung test credential tương ứng.
+The goal illustrated by the skeleton: **the request is permitted by security and real data is persisted with the right owner**. However, `.with(user("writer"))` is still mock Authentication. Thus this tests **persistence + web authorization** with real PostgreSQL, **not** JWT signatures or LDAP binds. To test the real authentication mechanism, add the matching credential tests.
 
-### Lưu ý cách quản lý container
+### Notes on container management
 
-- `@Container` trên trường static thường khởi động container một lần cho lớp test và dừng khi lớp kết thúc.
-- Các test nên dùng dữ liệu có ID riêng; không dựa vào row còn lại từ một test khác.
-- Đừng tự dùng lại Spring ApplicationContext đã cache với DataSource trỏ tới container **đã bị dừng**. Nếu nhiều lớp chia sẻ context/container, cần thiết kế vòng đời chung tương ứng hoặc phân tách context rõ ràng.
-- Docker unavailable **phải tạo tín hiệu thất bại rõ ràng** nếu đây là một gate bắt buộc. Tránh cấu hình vô tình bỏ qua test khi Docker không sẵn có.
-- Không lưu credential PostgreSQL production vào test. Container phải dùng database riêng và dữ liệu giả.
+- `@Container` on a static field typically starts the container once per test class and stops it when the class finishes.
+- Tests should use data with unique IDs; never depend on rows left over from another test.
+- Never reuse a cached Spring `ApplicationContext` whose `DataSource` points to a **stopped** container. If multiple classes share a context/container, design a matching shared lifecycle or separate contexts cleanly.
+- Docker unavailability **must produce a clear failure signal** if this is a mandatory gate. Avoid configurations that silently skip tests when Docker is absent.
+- Never store production PostgreSQL credentials in tests. Containers must use dedicated databases and dummy data.
 
-## 11. Kiểm thử hạ tầng với LDAP, JWT và OAuth2 provider
+## 11. Infrastructure testing with LDAP, JWT, and OAuth2 providers
 
-Không phải mọi bài tích hợp đều cần PostgreSQL. Ví dụ:
+Not every integration test needs PostgreSQL. For example:
 
-| Cơ chế | Hạ tầng kiểm thử | Assertion không thể có chỉ với mock principal |
+| Mechanism | Test infrastructure | Assertions impossible with a mock principal alone |
 | --- | --- | --- |
-| **LDAP** | UnboundID in-memory server hoặc container LDAP với LDIF riêng | Password đúng bind thành công; sai password 401; group editors → `ROLE_EDITORS`; thiếu quyền 403 |
-| **JWT Resource Server** | RSA/EC test key, decoder/JWKS hoặc HTTP issuer giả lập | Token chữ ký sai, issuer/audience không hợp lệ, hết hạn bị từ chối trước controller |
-| **OAuth2 Client** | Provider stub với authorize/token endpoints | Authorization Code/PKCE/state, token exchange, client registration đúng |
-| **OIDC Login** | OIDC provider thử nghiệm với discovery/JWKS/ID Token | `iss`, `aud`, `nonce`, ID Token và UserInfo được xử lý theo flow thật |
-| **Authorized-client persistence** | JDBC/session/cache repository thật | Token/refresh token của Alice không bị dùng cho Bob, xóa/refresh đúng khóa |
-| **Database authorization** | PostgreSQL/Testcontainers và rows theo tenant | User A không đọc/ghi row tenant B qua service/repository thật |
+| **LDAP** | UnboundID in-memory server or LDAP container with dedicated LDIF | Right password binds; wrong password → 401; editors group → `ROLE_EDITORS`; missing role → 403 |
+| **JWT Resource Server** | RSA/EC test keys, real decoder/JWKS, or simulated HTTP issuer | Tampered signature, invalid issuer/audience, or expired token rejected before controller |
+| **OAuth2 Client** | Provider stub with authorize/token endpoints | Authorization Code/PKCE/state, token exchange, right client registration |
+| **OIDC Login** | Test OIDC provider with discovery/JWKS/ID Token | `iss`, `aud`, `nonce`, ID Token, and UserInfo processed through real flow |
+| **Authorized-client persistence** | Real JDBC/session/cache repository | Alice's tokens/refresh tokens never leak to Bob; proper key deletion/refresh |
+| **Database authorization** | PostgreSQL/Testcontainers and tenant-scoped rows | User A cannot read/write tenant B rows through real service/repository |
 
-Ví dụ kiểm thử LDAP qua HTTP phải gửi credential:
+An HTTP LDAP test must send credentials:
 
 ```java
 mvc.perform(get("/api/me")
@@ -520,30 +520,30 @@ mvc.perform(get("/api/me")
     .andExpect(status().isUnauthorized());
 ```
 
-Với một `LdapAuthenticationProvider` thật được cấu hình trỏ đến server test, `httpBasic(...)` gửi credential cho filter authentication xử lý. Khác hoàn toàn với `.with(user("alice"))`, vốn dựng sẵn Authentication trong request và bỏ qua LDAP.
+With a real `LdapAuthenticationProvider` configured against the test server, `httpBasic(...)` sends credentials to the authentication filter for processing. This differs completely from `.with(user("alice"))`, which pre-populates `Authentication` on the request and skips LDAP.
 
-Đối với JWT, nếu mục tiêu là decoder thật, gửi `Authorization: Bearer <test-signed-token>` qua HTTP (dùng key/issuer do test sở hữu), không dùng `jwt()` hoặc `mockJwt()` thay thế. Test cũng cần trường hợp **signature sai**, **expiry**, **issuer/audience sai** và **scope bị từ chối**, tùy contract của hệ thống.
+For JWT, when the target is the real decoder, send `Authorization: Bearer <test-signed-token>` over HTTP (using test-owned keys/issuer) rather than substituting `jwt()` or `mockJwt()`. Tests also need **invalid signature**, **expiry**, **wrong issuer/audience**, and **rejected scope** cases depending on the system contract.
 
-## 12. Tách JUnit 5 tags bằng Gradle tasks
+## 12. Splitting JUnit 5 tags with Gradle tasks
 
-Có hai cách chính:
+There are two primary approaches:
 
-1. Cùng `src/test/java`, đánh dấu `@Tag("infra")` và khai báo **hai Gradle Test tasks**.
-2. Tạo source set riêng `src/integrationTest/java` (hoặc JVM Test Suite plugin) khi cần dependency/classpath, vòng đời hay số lượng test hoàn toàn khác.
+1. Keep `src/test/java`, annotate `@Tag("infra")`, and declare **two Gradle Test tasks**.
+2. Create a separate `src/integrationTest/java` source set (or JVM Test Suite plugin) when dependencies/classpaths, lifecycles, or test counts differ substantially.
 
-Để bắt đầu đơn giản, dùng **cách 1**. Trong `build.gradle.kts` (Kotlin DSL), thêm cấu hình sau vào dự án đã áp dụng Java/Spring Boot plugin và JUnit Platform:
+To start simple, use **approach 1**. In `build.gradle.kts` (Kotlin DSL), add this configuration to a project already using Java/Spring Boot plugins and JUnit Platform:
 
 ```kotlin
 import org.gradle.api.tasks.testing.Test
 
-// task test mặc định: chạy mọi JUnit Jupiter test không gắn "infra".
+// Default test task: runs all JUnit Jupiter tests not tagged "infra".
 tasks.named<Test>("test") {
     useJUnitPlatform {
         excludeTags("infra")
     }
 }
 
-// Cùng test source set, nhưng chỉ chạy các test @Tag("infra").
+// Same test source set, running only tests with @Tag("infra").
 val infraTest by tasks.registering(Test::class) {
     description = "Run security integration tests requiring infrastructure"
     group = "verification"
@@ -558,7 +558,7 @@ val infraTest by tasks.registering(Test::class) {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```bash
 # Linux/macOS:
@@ -571,43 +571,43 @@ gradlew.bat test
 gradlew.bat infraTest
 ```
 
-**Cách các task chọn test:**
+**How the tasks select tests:**
 
-- Test không có tag hoặc tag `fast` được chạy trong task `test`.
-- Lớp có `@Tag("infra")` không chạy trong `test`; nó chạy trong `infraTest`.
-- Một lớp vô tình có cả `fast` và `infra` vẫn bị loại khỏi `test` theo `excludeTags("infra")`.
-- `shouldRunAfter` **không tạo dependency**: gọi chỉ `infraTest` vẫn chỉ chạy infra. Đây là chủ ý để có thể chạy hai nhóm riêng.
-- `infraTest` dùng cùng output/classpath từ test source set. Đây không phải một source set mới.
+- Tests with no tag or tagged `fast` run in the `test` task.
+- Classes with `@Tag("infra")` do not run in `test`; they run in `infraTest`.
+- A class accidentally tagged both `fast` and `infra` is still excluded from `test` by `excludeTags("infra")`.
+- `shouldRunAfter` **creates no task dependency**: invoking `infraTest` alone runs only infra. This is intentional so both groups can run independently.
+- `infraTest` reuses the output/classpath of the `test` source set. It is not a separate source set.
 
-**Đừng coi `@Tag("infra")` là một điều kiện tự động được CI bảo vệ.** Nếu pipeline chỉ chạy `./gradlew test`, test infra sẽ **không chạy**. CI phải có job gọi `infraTest`; khi tính năng bảo mật quan trọng phụ thuộc vào nó, job đó phải là required check trước merge.
+**Do not treat `@Tag("infra")` as automatically enforced by CI.** If the pipeline only calls `./gradlew test`, infra tests **will not run**. CI must have a job invoking `infraTest`; when critical security features depend on it, that job must be a required pre-merge check.
 
-## 13. Những sai lầm Gradle/JUnit làm test biến mất khỏi pipeline
+## 13. Gradle/JUnit mistakes that make tests vanish from pipelines
 
-| Sai sót | Hậu quả | Cách phát hiện |
+| Mistake | Consequence | How to detect |
 | --- | --- | --- |
-| Đặt `@Tag("infra")` nhưng CI không gọi `infraTest` | Test không bao giờ chạy | Kiểm tra CI job và test reports |
-| Chỉ đặt tên lớp `*IT` mà không có tag | `test` có thể chạy hạ tầng ngoài ý muốn | Quy ước review + tag hoặc source set riêng |
-| Chỉ lọc `includeTags("fast")` cho fast, quên gắn tag vào test mới | Test mới bị bỏ qua | Mặc định chạy mọi test **trừ infra** |
-| Infra task dùng classpath sai | Test không discover được hoặc thiếu thư viện | Cấu hình testClassesDirs/classpath theo source set |
-| Docker thiếu, test dùng chế độ tự skip | Job CI xanh dù tích hợp chưa chạy | Không cho skip lặng lẽ, yêu cầu môi trường sẵn có |
-| Chạy task nhưng không có test được discover | Có nguy cơ kết luận xanh giả | Kiểm tra reports/count và ít nhất một sentinel test |
-| Test bị `@Disabled` mà không có thời hạn | Bao phủ bảo mật giảm dần | Review danh sách skipped/disabled trên CI |
-| Test retry đến khi xanh, không theo dõi lần fail đầu | Che giấu flaky/đua dữ liệu | Giữ first-failure logs, phân loại và sửa nguyên nhân |
+| Adding `@Tag("infra")` without CI calling `infraTest` | Tests never execute | Inspect CI jobs and test reports |
+| Naming class `*IT` without a tag | `test` may accidentally run infra | Review rule + tag or separate source set |
+| Filtering fast via `includeTags("fast")` and forgetting to tag new tests | New tests are silently skipped | Run all tests by default **except infra** |
+| Infra task configured with wrong classpath | Tests not discovered or missing libraries | Configure `testClassesDirs`/`classpath` from source set |
+| Docker missing, tests configured to auto-skip | CI job stays green even though integration never ran | Disallow silent skips; require environment readiness |
+| Task runs with zero discovered tests | Risk of false green | Check reports/counts and at least one sentinel test |
+| Tests marked `@Disabled` with no deadline | Security coverage erodes | Review skipped/disabled lists in CI |
+| Retrying tests until green without tracking initial failures | Masks flakiness/data races | Retain first-failure logs, triage, and fix root cause |
 
-**Một cách kiểm tra thủ công hữu ích:** tạo một ca infra cố tình fail trong nhánh thử nghiệm, chạy `./gradlew test` phải không bị ảnh hưởng, còn `./gradlew infraTest` phải fail. Khôi phục test sau khi xác minh. Cách này giúp chắc chắn filter tags thực sự hoạt động.
+**A useful manual check:** create an intentionally failing infra case on a scratch branch; running `./gradlew test` must remain unaffected, while `./gradlew infraTest` must fail. Revert the test after verifying. This confirms tag filtering actually works.
 
-Nếu tổ chức source set riêng, dùng Test Suite/plugin Gradle phù hợp phiên bản đang dùng; đừng trộn các ví dụ Maven Failsafe/Surefire với Gradle rồi suy luận chúng chọn cùng tên test.
+If using a separate source set, use the Test Suite/Gradle plugin matching your Gradle version; do not mix Maven Failsafe/Surefire examples with Gradle and assume identical class-name selection.
 
-## 14. Pipeline CI với hai quality gates
+## 14. CI pipeline with two quality gates
 
-Một pipeline lý tưởng thực hiện:
+An ideal pipeline executes:
 
-1. **Job fast** trên mọi pull request: compile/test nhanh, báo lỗi authorization sớm.
-2. **Job infra** khi job fast thành công: khởi động Docker/service giả lập, chạy các test có phụ thuộc hạ tầng.
-3. **Chính sách merge** chỉ cho phép merge khi **các checks bắt buộc đều thành công**.
-4. **Báo cáo**: luôn lưu JUnit XML, test reports hoặc artifacts hữu ích khi test fail.
+1. **Fast job** on every pull request: compiles and runs fast tests, reporting authorization bugs early.
+2. **Infra job** after the fast job succeeds: starts Docker/mock services and runs infrastructure-dependent tests.
+3. **Merge policy** allowing merges only when **all mandatory checks succeed**.
+4. **Reports**: always archive JUnit XML, test reports, or helpful artifacts when tests fail.
 
-Mẫu GitHub Actions minh họa:
+Illustrative GitHub Actions template:
 
 ```yaml
 name: Security test suites
@@ -669,164 +669,163 @@ jobs:
           if-no-files-found: warn
 ```
 
-Đây là cấu hình **tham khảo** cho repository Gradle Kotlin DSL có hai test tasks ở mục trước; đường dẫn báo cáo phải điều chỉnh nếu build đa module. GitHub-hosted Linux runners thường có Docker nhưng vẫn kiểm tra `docker info`; với self-hosted runner, chuẩn bị Docker/service và quyền truy cập an toàn là một bước riêng.
+This is a **reference** configuration for a Gradle Kotlin DSL repository with the two test tasks from the previous section; report paths must be adjusted for multi-module builds. GitHub-hosted Linux runners normally include Docker yet still check `docker info`; on self-hosted runners, provisioning Docker/services and secure permissions is a separate setup step.
 
-**Vì sao dùng `needs: fast`?** Test hạ tầng đắt hơn chỉ bắt đầu sau khi bộ nhanh thành công. Nếu ưu tiên rút ngắn tổng thời gian thay vì tiết kiệm tài nguyên, có thể chạy hai job song song, miễn là không chia sẻ trạng thái. Cần cân nhắc trên số liệu thực tế.
+**Why use `needs: fast`?** More expensive infrastructure tests start only after the fast suite passes. If optimizing total wall-clock time over compute cost, both jobs can run in parallel provided they share no state. Decide based on actual metrics.
 
-Quan trọng: đặt **hai checks** là bắt buộc trong branch protection/rulesets nếu sự an toàn của tính năng phụ thuộc cả hai. Một job nightly không đủ thay thế gate trước merge nếu thay đổi code hôm nay có thể phá vỡ đường xác thực production.
+Important: mark **both checks** as required in branch protection/rulesets if feature safety depends on both. A nightly job cannot replace a pre-merge gate if today's code change could break production authentication.
 
-## 15. Không dùng secret production để chạy test hạ tầng
+## 15. Never use production secrets to run infrastructure tests
 
-Với Testcontainers, LDAP nhúng hoặc OIDC provider giả lập, hãy cấp **secret fixture** ngắn hạn, khóa test và dữ liệu giả. Không dùng token hay tài khoản production.
+For Testcontainers, embedded LDAP, or simulated OIDC providers, provision short-lived **fixture secrets**, test keys, and dummy data. Never use production tokens or accounts.
 
-Những quy tắc nên áp dụng:
+Rules to enforce:
 
-- Testcontainers sử dụng database riêng, không kết nối nhầm tới database công ty.
-- LDAP server chỉ listen loopback hoặc private network test; dùng DN giả và password giả.
-- Test JWT dùng khóa riêng được sinh cho test hoặc key pair test, không log private key.
-- Stub OAuth2/OIDC chỉ phục vụ test, không nhận redirect/credential của người dùng thật.
-- Không in Authorization header, cookie, refresh token, password hoặc client secret vào logs/artifacts.
-- Với pull request từ fork, không cung cấp secret nhạy cảm cho code chưa tin cậy; tránh cấp quyền ghi hoặc token release vào job thực thi code của pull request.
-- Không dùng `pull_request_target` để chạy mã chưa tin cậy với token đặc quyền.
-- Nếu bắt buộc test tới một sandbox ngoài, tạo tài khoản chỉ có quyền tối thiểu và cơ chế rotation/cleanup; tách job đó khỏi luồng PR không đáng tin.
+- Testcontainers use isolated databases, never accidentally connecting to company databases.
+- LDAP servers bind only on loopback or private test networks; use dummy DNs and dummy passwords.
+- JWT tests use freshly generated test private keys or test key pairs, never logging private keys.
+- OAuth2/OIDC stubs serve tests only, never accepting real user redirects/credentials.
+- Never print Authorization headers, cookies, refresh tokens, passwords, or client secrets in logs/artifacts.
+- For pull requests from forks, never expose sensitive secrets to untrusted code; avoid granting write permissions or release tokens to jobs running pull-request code.
+- Never use `pull_request_target` to run untrusted code with privileged tokens.
+- If testing against an external sandbox is unavoidable, create a least-privilege account with rotation/cleanup; isolate that job from untrusted PR flows.
 
-**Bộ infra tự chứa** thường có lợi hơn test phụ thuộc staging chia sẻ, vì nó không phải đợi environment hoặc trạng thái dữ liệu không kiểm soát được.
+A **self-contained infra suite** is usually superior to tests depending on shared staging, as it avoids waiting on environments or uncontrolled data states.
 
-## 16. Kiểm soát cô lập dữ liệu khi chạy hai bộ test
+## 16. Controlling data isolation across two test suites
 
-Chuyển test sang `infraTest` không làm nó tự độc lập. Một test PostgreSQL để lại rows, một test OAuth2 để lại authorized client hoặc một test LDAP sửa group membership vẫn có thể làm ca tiếp theo phụ thuộc thứ tự.
+Moving a test to `infraTest` does not automatically make it independent. A PostgreSQL test leaving rows behind, an OAuth2 test leaving an authorized client, or an LDAP test mutating group memberships can still make the next test order-dependent.
 
-| Loại trạng thái | Ranh giới cô lập nên có |
+| State type | Required isolation boundary |
 | --- | --- |
-| SecurityContext Servlet | `@WithMockUser` theo method hoặc request postprocessor; dọn context nếu tự đặt |
-| Reactor Context | `contextWrite(withAuthentication(...))` theo subscription |
-| HTTP session | Session/cookie riêng cho Alice và Bob; không static session dùng chung |
-| Mockito stubbing | Mock do Spring Test/MockitoExtension quản lý, reset phù hợp |
-| PostgreSQL | Database/schema riêng hoặc ID fixture duy nhất; cleanup đúng test-owned rows |
-| LDAP | Server fixture, LDIF bất biến hoặc reset/snapshot/cleanup DN đúng phạm vi |
-| OAuth2 authorized client | Phân tách `registrationId + principalName`, cleanup mỗi record |
-| Redis/cache | Prefix key theo test hoặc database/instance riêng |
-| Kafka/queue | Topic/consumer group riêng, theo dõi message và xóa tài nguyên |
-| Clock/token expiration | Dùng `Clock` cố định khi có thể; không trông vào `Thread.sleep` |
+| Servlet SecurityContext | Per-method `@WithMockUser` or request post-processor; clear context if set manually |
+| Reactor Context | Per-subscription `contextWrite(withAuthentication(...))` |
+| HTTP session | Separate sessions/cookies for Alice and Bob; no shared static session |
+| Mockito stubbing | Mocks managed by Spring Test/MockitoExtension, reset properly |
+| PostgreSQL | Separate database/schema or unique fixture IDs; clean up only test-owned rows |
+| LDAP | Server fixture, immutable LDIF, or scoped DN reset/snapshot/cleanup |
+| OAuth2 authorized client | Separate by `registrationId + principalName`, clean up each record |
+| Redis/cache | Test-prefixed keys or isolated database/instance |
+| Kafka/queue | Isolated topic/consumer group, track messages and clean up resources |
+| Clock/token expiration | Fixed `Clock` wherever possible; avoid relying on `Thread.sleep` |
 
-**Đừng xóa toàn bộ database/cache chia sẻ** khi các test đang chạy song song. Thay vào đó, cấp schema/namespace riêng hoặc cleanup chỉ những record do test sở hữu. `@Transactional` trên test có thể rollback thao tác cùng transaction, nhưng không tự rollback những request HTTP chạy transaction khác hoặc các side effects như message queue.
+**Never wipe the entire shared database/cache** while tests run in parallel. Instead, give each test its own schema/namespace or clean up only records owned by that test. `@Transactional` on a test rolls back work in the same transaction, yet does not automatically roll back HTTP requests executing in separate transactions or external side effects like message queues.
 
-Test cần ngăn trùng principal/tenant nên có fixture Alice/Bob với khóa rõ; test trả `403` và `verifyNoInteractions(service)` có thể đi cùng assert repository không có row mới.
+Tests verifying principal/tenant isolation should create Alice/Bob fixtures with distinct keys; tests asserting `403` and `verifyNoInteractions(service)` can pair with assertions that the repository gained no new rows.
 
-## 17. Phân quyền bảo mật trong CI: đừng kiểm tra mỗi happy path
+## 17. Security checks in CI: never test only happy paths
 
-Một số ca tối thiểu nên luôn nằm trong **fast**:
+Minimum cases that should always live in **fast**:
 
-| Hành vi | Kỳ vọng |
+| Behavior | Expectation |
 | --- | --- |
-| Anonymous vào endpoint bảo vệ | 401 hoặc redirect được cấu hình |
-| Authenticated nhưng thiếu quyền | 403 |
-| Đủ quyền nhưng thiếu CSRF với form/cookie API | 403 |
-| Đủ quyền và CSRF hợp lệ | 2xx, response đúng |
-| Alice/Bob gọi cùng endpoint | Principal/tenant được tách đúng |
-| Request bị từ chối | Collaborator nghiệp vụ không chạy |
+| Anonymous hits protected endpoint | 401 or configured redirect |
+| Authenticated lacking authority | 403 |
+| Sufficient authority lacking CSRF on form/cookie API | 403 |
+| Sufficient authority and valid CSRF | 2xx, accurate response |
+| Alice/Bob call same endpoint | Principal/tenant properly isolated |
+| Denied request | Business collaborator never invoked |
 
-Với **infra**, bổ sung các ca mà mocks không thể xác minh:
+In **infra**, add cases that mocks cannot verify:
 
-| Hành vi | Kỳ vọng |
+| Behavior | Expectation |
 | --- | --- |
-| JWT bị sửa chữ ký | Decoder từ chối trước business code |
-| JWT hết hạn, issuer/audience sai | 401/exception tương ứng theo entry point |
-| LDAP password sai | Bind thất bại, không có Authentication hợp lệ |
-| LDAP group không khớp | Xác thực thành công, nhưng thiếu authority → 403 |
-| Database migrations | Schema lên đúng phiên bản, query/transaction hoạt động |
-| OAuth2 authorized client của Bob | Không dùng/access token của Alice |
-| OIDC callback với nonce/issuer không hợp lệ | Flow bị từ chối, không tạo session đăng nhập |
+| JWT with tampered signature | Decoder rejects before business code |
+| Expired JWT, wrong issuer/audience | 401/matching exception per entry point |
+| Wrong LDAP password | Bind fails, no valid Authentication |
+| Non-matching LDAP group | Authentication succeeds, missing authority → 403 |
+| Database migrations | Schema reaches target version, queries/transactions work |
+| OIDC callback with invalid nonce/issuer | Flow rejected, no logged-in session created |
 
-Kết quả cụ thể 401/403/redirect sẽ phụ thuộc cấu hình production; điều quan trọng là test nhận dạng được **nguồn gốc từ chối** và chứng minh dữ liệu hoặc hành động nhạy cảm không lọt qua.
+Exact 401/403/redirect results depend on production configuration; what matters is that tests identify **the origin of denial** and prove sensitive data or actions do not slip through.
 
-## 18. Báo cáo test, thời gian chạy và tỷ lệ flaky
+## 18. Test reporting, execution time, and flakiness rates
 
-Sau khi tách bộ test, hãy đo cả **độ nhanh** và **độ tin cậy**, không chỉ đếm số test:
+After splitting the suites, measure both **speed** and **reliability**, not just test counts:
 
-- **Fast suite duration:** thường được kỳ vọng ngắn để lập trình viên chạy thường xuyên; đặt SLO theo kích thước module thực tế.
-- **Infrastructure suite duration:** đo thời gian khởi động container/migration và thời gian test; tối ưu reuse tài nguyên hợp lý.
-- **Flaky rate:** tỷ lệ test fail rồi pass lại mà không đổi code; cần tìm lỗi race, timeouts, shared state hoặc tài nguyên môi trường.
-- **Skipped/disabled tests:** nhất là các test JWT/LDAP/OIDC quan trọng không được âm thầm biến mất.
-- **Test coverage theo ranh giới:** mỗi endpoint và cơ chế xác thực quan trọng có ca được phép, bị từ chối và thiếu credential.
-- **First-failure artifacts:** log, JUnit XML, screenshot/report nếu có; redaction secrets trước khi upload.
+- **Fast suite duration:** expected to stay short so developers run it often; set SLOs matching actual module size.
+- **Infrastructure suite duration:** measure container/migration startup time plus test execution; optimize resource reuse prudently.
+- **Flaky rate:** rate of tests failing then passing without code changes; hunt down races, timeouts, shared state, or environment contention.
+- **Skipped/disabled tests:** critical JWT/LDAP/OIDC tests especially must never silently vanish.
+- **Coverage by boundary:** each critical endpoint and authentication mechanism has allow, deny, and missing-credential cases.
+- **First-failure artifacts:** logs, JUnit XML, screenshots/reports if any; redact secrets before uploading.
 
-Retry không phải giải pháp lâu dài. Một test infra thất bại ngẫu nhiên do cùng port, dữ liệu LDAP cũ hoặc thời gian hết hạn JWT bất định cần được sửa nguồn gốc. Nếu buộc phải quarantine test, ghi rõ chủ sở hữu, lý do, thời hạn và tác động đến merge gate; không để một test authorization quan trọng bị disable vô thời hạn.
+Retries are not a long-term fix. An infra test failing intermittently due to port collisions, stale LDAP data, or nondeterministic JWT expiration must be fixed at the root cause. If forced to quarantine a test, document the owner, reason, deadline, and impact on merge gates; never leave an important authorization test disabled indefinitely.
 
-## 19. Những anti-pattern khiến phân tầng kiểm thử phản tác dụng
+## 19. Anti-patterns that make layered testing backfire
 
-### Đưa mọi bài @SpringBootTest sang infra
+### Moving every `@SpringBootTest` to infra
 
-Một `@SpringBootTest` chỉ dùng in-memory fake và context nhỏ có thể vẫn chạy nhanh. Cần đo trước khi di chuyển. Ngược lại, một `@WebMvcTest` phụ thuộc remote service (do bean bị scan sai hoặc mock thiếu) không xứng đáng được xếp fast.
+A `@SpringBootTest` using only in-memory fakes and a small context can still be fast. Measure before moving it. Conversely, a `@WebMvcTest` reaching a remote service (due to accidental component scanning or a missing mock) does not deserve to stay in fast.
 
-### Dùng MockMvc user() để “chứng minh LDAP/JWT thật”
+### Using MockMvc `user()` to "prove real LDAP/JWT"
 
-`user()`, `jwt()` và `@WithMockUser` cấp Authentication mô phỏng; chúng kiểm tra authorization sau khi danh tính đã có. Nếu claim “JWT signature verified” hoặc “LDAP bind passed”, phải có request credential/token đi qua provider/decoder thật.
+`user()`, `jwt()`, and `@WithMockUser` inject simulated `Authentication`; they check authorization after identity already exists. To claim "JWT signature verified" or "LDAP bind passed", a request carrying credentials/tokens must traverse the real provider/decoder.
 
-### Chỉ chạy infra vào ban đêm khi đó là gate bắt buộc
+### Running infra only nightly when it is a mandatory gate
 
-Nightly rất hữu ích cho bài test dài, nhưng một lỗi phân quyền nguy hiểm cần bị chặn **trước khi merge** nếu dự án dựa vào tầng tích hợp đó. Có thể chọn subset infra trọng yếu trên PR và bộ đầy đủ theo lịch; phải ghi rõ risk acceptance cho phần không chạy tại merge gate.
+Nightly runs are great for long tests, yet a dangerous authorization bug must be blocked **before merge** if the project relies on that integration layer. You can run a critical infra subset on PRs and the full suite on a schedule; document explicit risk acceptance for anything deferred from the merge gate.
 
-### Auto-skip khi Docker không sẵn sàng
+### Auto-skipping when Docker is unavailable
 
-Dùng chế độ “không có Docker thì skip” trên CI khiến pipeline xanh dù chưa kiểm tra kết nối DB. Với một required integration job, môi trường không sẵn sàng là **lỗi hạ tầng cần hiển thị**, không phải test PASSED.
+Using "skip when Docker is missing" in CI leaves pipelines green even though DB connectivity was never verified. For a required integration job, an unready environment is an **infrastructure failure to surface**, not a PASSED test.
 
-### Chia sẻ database, cache và HTTP session
+### Sharing databases, caches, and HTTP sessions
 
-Nếu test Bob chỉ pass khi chạy sau Alice, hoặc test đọc cache bị dính token của test trước, việc chuyển sang `infraTest` không sửa được. Cần fixture theo test ID, cleanup và context/session riêng.
+If Bob's test only passes after Alice's, or a cache-reading test picks up a token from a prior test, moving it to `infraTest` will not fix it. Use per-test-ID fixtures, cleanup, and isolated contexts/sessions.
 
-### Gộp Gradle test và infraTest nhưng không lưu báo cáo riêng
+### Merging Gradle `test` and `infraTest` without separate reports
 
-Khi cùng một nguồn test được chạy bởi hai task khác nhau, báo cáo theo task giúp xác định fail ở logic hay hạ tầng. Nếu chỉ xuất một tổng trạng thái không có test count/artifacts, rất khó phát hiện test bị bỏ lọc.
+When the same test source set runs via two different tasks, per-task reports reveal whether logic or infrastructure broke. Outputting only a single combined status without test counts/artifacts makes silent filtering drops hard to spot.
 
-### Giảm tiêu chuẩn assertions để test nhanh
+### Lowering assertion standards to make tests fast
 
-Đừng bỏ `verifyNoInteractions`, case 401/403 hay test các tài khoản khác nhau để giảm thời gian. Fast suite được thiết kế để **bắt lỗi bảo mật sớm**, không phải chỉ tập hợp happy-path tests.
+Never strip out `verifyNoInteractions`, 401/403 cases, or distinct-account tests to shave seconds. The fast suite is built to **catch security bugs early**, not merely collect happy-path checks.
 
-## 20. Kế hoạch áp dụng từng bước trong dự án
+## 20. Step-by-step adoption plan in a project
 
-Nếu dự án đang có một task `test` chứa lẫn mọi loại test, có thể chuyển đổi theo thứ tự:
+If a project currently has a single `test` task mixing all test types, transition in order:
 
-1. **Lập danh sách phụ thuộc thực tế** của các lớp test: Mockito-only, MockMvc slice, Reactive slice, PostgreSQL, LDAP, OIDC stub, broker.
-2. **Đánh dấu `@Tag("infra")`** cho những lớp cần hạ tầng. Giữ các test còn lại được chạy mặc định bởi `test`.
-3. **Tạo Gradle task `infraTest`** với JUnit Platform tag filter; xác minh cả hai task thực sự discover và chạy test đúng nhóm.
-4. **Tách fixture và dữ liệu:** dùng fake credentials, cổng ngẫu nhiên, database riêng, session/tenant/authorized-client key riêng.
-5. **Chạy fast suite** trên developer machine và mọi PR; xử lý test fail sớm.
-6. **Bổ sung infra job** trên CI runner có Docker và các server thử nghiệm cần thiết; giữ logs/results sau thất bại.
-7. **Đặt merge gates** cho những nhóm bắt buộc để bảo vệ hành vi xác thực và phân quyền production.
-8. **Đo thời gian/flaky**; chỉ tối ưu hoặc di chuyển các ca dựa trên quan sát thực.
-9. **Kiểm chứng security coverage:** có 401/403, success, CSRF, user isolation và test token/password/provider thật ở đúng tầng.
-10. **Không nhầm hoàn tất việc tách task với hoàn tất kiểm thử:** cả hai nhóm phải có assertion đủ mạnh và được thực thi thường xuyên.
+1. **Inventory real dependencies** across test classes: Mockito-only, MockMvc slice, Reactive slice, PostgreSQL, LDAP, OIDC stub, broker.
+2. **Mark `@Tag("infra")`** on classes requiring infrastructure. Keep remaining tests running by default in `test`.
+3. **Create the Gradle `infraTest` task** with a JUnit Platform tag filter; verify both tasks actually discover and run their intended groups.
+4. **Separate fixtures and data:** use dummy credentials, random ports, isolated databases, and isolated session/tenant/authorized-client keys.
+5. **Run the fast suite** locally and on every PR; fix failures early.
+6. **Add the infra job** on CI runners equipped with Docker and required test servers; retain logs/results on failure.
+7. **Set merge gates** on mandatory groups to protect production authentication and authorization behavior.
+8. **Measure duration/flakiness**; optimize or relocate cases based on real measurements.
+9. **Verify security coverage:** ensure 401/403, allow, CSRF, user isolation, and real token/password/provider tests exist at the right tiers.
+10. **Do not confuse finishing the task split with finishing testing:** both groups must maintain strong assertions and run regularly.
 
-## 21. Bài thực hành: xây pipeline hai bộ cho Spring Security
+## 21. Capstone exercise: building a two-suite CI pipeline for Spring Security
 
-Giả sử ứng dụng có:
+Assume an application has:
 
-- `GET /api/reports/{id}` yêu cầu `SCOPE_reports.read`.
-- `POST /api/reports` yêu cầu `SCOPE_reports.write` và ghi PostgreSQL.
-- Người dùng đăng nhập qua LDAP hoặc OIDC; API còn hỗ trợ Bearer JWT.
+- `GET /api/reports/{id}` requiring `SCOPE_reports.read`.
+- `POST /api/reports` requiring `SCOPE_reports.write` and writing to PostgreSQL.
+- Users logging in via LDAP or OIDC; the API also accepts Bearer JWTs.
 
-Hãy thực hiện các bước sau:
+Complete the following steps:
 
-1. Tạo `@WebMvcTest` fast: anonymous 401, viewer thiếu quyền 403, writer được phép 2xx; với POST có CSRF bật, tách ca thiếu CSRF và ca thiếu authority.
-2. Dùng `verifyNoInteractions(reportService)` để chứng minh request bị từ chối không gọi nghiệp vụ.
-3. Tạo `@WebFluxTest` nếu có endpoint Reactive: dùng `WebTestClient.mutateWith(mockJwt())` hoặc `mockUser()` theo security configuration; kiểm tra 200/401/403 mà không cần server ngoài.
-4. Tạo test `@Tag("infra")` với PostgreSQL Testcontainers và repository/service thật: request được phép phải ghi đúng owner/tenant; request thiếu quyền không tạo row.
-5. Với cơ chế xác thực thực tế đang dùng, thêm ít nhất một integration test: LDAP bind sai password trả 401 **hoặc** JWT signature/issuer sai bị decoder từ chối. Không dùng `@WithMockUser` làm bằng chứng cho bước này.
-6. Thêm test cô lập Alice/Bob, hai session/tenant hoặc hai OAuth2 authorized clients; không chia sẻ dữ liệu từ test trước.
-7. Cấu hình Gradle `test` loại tag `infra` và `infraTest` chỉ nhận tag `infra`; chạy riêng từng task và chạy chung.
-8. Trong CI, chạy hai job và lưu reports. Tạm thời làm một test infra fail có chủ đích để xác nhận job infra thật sự chặn merge; sau đó khôi phục.
-9. Chạy lại suite với thứ tự test khác nhau, quan sát timing và flaky; giải quyết port fixed, shared DB hoặc cache còn sót.
-10. Ghi rõ ở README nhóm phát triển: lệnh chạy fast/local, điều kiện chạy infra, quy ước tag, nơi xem báo cáo và điều kiện để được merge.
+1. Create fast `@WebMvcTest` cases: anonymous 401, viewer lacking authority 403, writer allowed 2xx; for POST with CSRF enabled, separate missing CSRF from missing authority.
+2. Use `verifyNoInteractions(reportService)` to prove denied requests never invoke business logic.
+3. Create `@WebFluxTest` if Reactive endpoints exist: use `WebTestClient.mutateWith(mockJwt())` or `mockUser()` matching security config; check 200/401/403 without an external server.
+4. Create a `@Tag("infra")` test with PostgreSQL Testcontainers and real repository/service: allowed requests must persist the right owner/tenant; unauthorized requests create no row.
+5. For the real authentication mechanism in use, add at least one integration test: LDAP bind with wrong password returns 401 **or** JWT with bad signature/issuer is rejected by the decoder. Do not use `@WithMockUser` as evidence for this step.
+6. Add an isolation test for Alice/Bob, two sessions/tenants, or two OAuth2 authorized clients; do not share data from prior tests.
+7. Configure Gradle `test` to exclude `infra` and `infraTest` to include only `infra`; run each task individually and together.
+8. In CI, run both jobs and archive reports. Temporarily make one infra test fail intentionally to confirm the infra job blocks merge; then revert.
+9. Re-run the suite in different test orders, watching timings and flakiness; fix fixed ports, shared DBs, or leftover caches.
+10. Document in the team README: commands for fast/local runs, prerequisites for infra runs, tag conventions, where to inspect reports, and merge requirements.
 
-**Tiêu chí đạt:** phân loại test theo ranh giới phụ thuộc; có hai Gradle tasks chọn đúng ca; CI chạy cả fast và infra theo gate phù hợp; không sử dụng mocks để tuyên bố đã kiểm tra token/LDAP/provider thật; mọi ca bảo mật quan trọng có nhánh cho phép/bị từ chối, kiểm tra không có side effect trái phép; và hạ tầng test có dữ liệu/tài nguyên độc lập, không cần credential production.
+**Completion criteria:** Tests are classified by dependency boundary; two Gradle tasks select the right cases; CI runs both fast and infra under appropriate gates; mocks are never used to claim real token/LDAP/provider verification; every critical security rule has allow/deny branches and checks zero unauthorized side effects; and test infrastructure uses isolated data/resources with no production credentials.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Servlet Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html): MockMvc, request postprocessors, security testing.
 - [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): WebTestClient, mock JWT/OAuth2/OIDC, method security.
-- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): cấu hình Test tasks và JUnit Platform.
-- [JUnit 5 — Tagging and Filtering](https://docs.junit.org/current/user-guide/#writing-tests-tagging-and-filtering): `@Tag` và include/exclude tags.
-- [Testcontainers — Java](https://java.testcontainers.org/): PostgreSQL container, JUnit Jupiter lifecycle và connection.
-- [Spring Boot — Testcontainers Support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` và test database integration.
-- [GitHub Actions — Workflow Syntax](https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions): jobs, dependencies, runner, artifact steps và permissions.
+- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): configuring Test tasks and JUnit Platform.
+- [JUnit 5 — Tagging and Filtering](https://docs.junit.org/current/user-guide/#writing-tests-tagging-and-filtering): `@Tag` and include/exclude tags.
+- [Testcontainers — Java](https://java.testcontainers.org/): PostgreSQL container, JUnit Jupiter lifecycle, and connections.
+- [Spring Boot — Testcontainers Support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` and test database integration.
+- [GitHub Actions — Workflow Syntax](https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions): jobs, dependencies, runners, artifact steps, and permissions.

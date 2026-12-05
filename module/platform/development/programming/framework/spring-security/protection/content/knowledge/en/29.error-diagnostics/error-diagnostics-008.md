@@ -1,11 +1,11 @@
-# CORS header trùng hoặc origin cấu hình không khớp
+# Duplicate CORS Headers or Mismatched Origin Configuration
 
-> **Chương:** Chẩn đoán lỗi  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Error Diagnostics  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive stacks, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Bài toán: HTTP 200 nhưng JavaScript vẫn báo lỗi CORS
+## 1. The Problem: HTTP 200 Yet JavaScript Still Reports a CORS Error
 
-Giả sử frontend chạy tại `https://app.example.com`, gọi API Spring Boot tại `https://api.example.com`. Network hiển thị:
+Suppose the frontend runs at `https://app.example.com` and calls a Spring Boot API at `https://api.example.com`. Network shows:
 
 ~~~http
 GET /api/profile HTTP/1.1
@@ -13,7 +13,7 @@ Host: api.example.com
 Origin: https://app.example.com
 ~~~
 
-Server thật sự xử lý thành công và trả:
+The server actually succeeds and returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -24,15 +24,15 @@ Content-Type: application/json
 {"displayName":"Alice"}
 ~~~
 
-Nhưng browser không cho JavaScript đọc response. Nhiều công cụ gộp hai dòng header thành dạng:
+Yet the browser forbids JavaScript from reading the response. Many tools display the two header lines merged as:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com, *
 ~~~
 
-Đây **không phải** cách hợp lệ để cho phép hai origin. `Access-Control-Allow-Origin` (*ACAO*) phải biểu diễn **một** origin được phép hoặc giá trị `*` trong trường hợp thích hợp, không phải danh sách nhiều origin. Khi một Spring `CorsFilter` và một gateway cùng thêm ACAO, chúng có thể tạo phản hồi có **nhiều giá trị** dù mỗi tầng riêng lẻ tưởng đang cấu hình đúng.
+This is **not** a valid way to allow two origins. `Access-Control-Allow-Origin` (*ACAO*) must represent **a single** permitted origin or the value `*` where appropriate, never a list of multiple origins. When both a Spring `CorsFilter` and a gateway inject ACAO, they can produce a response with **multiple values** even though each layer individually appears configured properly.
 
-Một tình huống khác:
+Another scenario:
 
 ~~~http
 GET /api/profile
@@ -42,111 +42,111 @@ HTTP/1.1 200 OK
 Access-Control-Allow-Origin: https://app.example.com
 ~~~
 
-Lần này ACAO không trùng, nhưng **không khớp Origin của trang đang gọi**. Browser cũng từ chối cho JavaScript đọc response. Việc backend trả 200 không thay đổi kết quả CORS ở browser.
+This time ACAO is not duplicated, yet it **does not match the calling page's Origin**. The browser also refuses to let JavaScript read the response. The backend returning 200 does not alter the browser's CORS outcome.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Đọc chính xác `Origin` và các `Access-Control-Allow-*` headers trong **preflight** và **actual response**.
-2. Phân biệt ACAO bị lặp, ACAO chứa danh sách, Origin không khớp, wildcard đi cùng credentials và thiếu CORS headers.
-3. Xác định tầng nào phát header trùng: CDN/WAF, reverse proxy, API gateway, Spring MVC/WebFlux, `CorsFilter`/`CorsWebFilter` hoặc custom filter.
-4. Thiết kế **một chủ sở hữu chính sách CORS rõ ràng**, giữ authentication, CSRF và session protections.
-5. Cấu hình, kiểm thử và chẩn đoán trên **Servlet** lẫn **Reactive/WebFlux**, từ HTTP client tới browser.
+1. Read `Origin` and `Access-Control-Allow-*` headers accurately in both **preflight** and **actual responses**.
+2. Distinguish duplicate ACAO, comma-joined ACAO lists, mismatched Origin, wildcard with credentials, and missing CORS headers.
+3. Pinpoint which layer emitted duplicate headers: CDN/WAF, reverse proxy, API gateway, Spring MVC/WebFlux, `CorsFilter`/`CorsWebFilter`, or a custom filter.
+4. Establish **one explicit CORS policy owner**, while preserving authentication, CSRF, and session protections.
+5. Configure, test, and diagnose on both **Servlet** and **Reactive/WebFlux**, from HTTP clients to the browser.
 
-## 2. Tư duy chính xác: CORS là kiểm tra trên response, không chỉ status
+## 2. The Right Mental Model: CORS Checks the Response, Not Just the Status
 
-Browser thực hiện một phép kiểm tra riêng sau khi nhận response cross-origin. Server có thể đã xử lý request trước khi trình duyệt kết luận JavaScript có được đọc response hay không.
+The browser performs its own check after receiving a cross-origin response. The server may have already processed the request before the browser decides whether JavaScript may read the response.
 
 ~~~mermaid
 flowchart TD
-    A[Trang tại Origin A gọi API tại Origin B] --> B{Request cần preflight?}
-    B -- Có --> C[OPTIONS với Origin và Access-Control-Request-*]
-    C --> D{Preflight được chấp thuận?}
-    D -- Không --> E[Browser không gửi actual request]
-    D -- Có --> F[Browser gửi actual request]
-    B -- Không --> F
-    F --> G[API xử lý và trả HTTP response]
-    G --> H{Actual response thỏa CORS?}
-    H -- Không --> I[JavaScript không được đọc response]
-    H -- Có --> J[JavaScript nhận status/body theo Fetch API]
+    A[Page at Origin A calls API at Origin B] --> B{Does request need preflight?}
+    B -- Yes --> C[OPTIONS with Origin and Access-Control-Request-*]
+    C --> D{Preflight approved?}
+    D -- No --> E[Browser never sends actual request]
+    D -- Yes --> F[Browser sends actual request]
+    B -- No --> F
+    F --> G[API processes and returns HTTP response]
+    G --> H{Does actual response satisfy CORS?}
+    H -- No --> I[JavaScript cannot read response]
+    H -- Yes --> J[JavaScript receives status/body per Fetch API]
 ~~~
 
-**Hai kết luận cần ghi nhớ:**
+**Two takeaways to remember:**
 
-- OPTIONS thành công chỉ là bước xin phép; **actual response cũng cần CORS headers phù hợp**.
-- Một actual request có thể **đã thay đổi dữ liệu ở server** rồi browser mới chặn quyền đọc response. Không tự động retry POST chỉ vì `fetch` ném `TypeError` hoặc console báo CORS: có nguy cơ thực hiện thao tác hai lần.
+- A passing OPTIONS request is only permission to send; **the actual response also needs matching CORS headers**.
+- An actual request may **have already modified data on the server** before the browser blocks reading the response. Never auto-retry a POST merely because `fetch` throws `TypeError` or the console reports CORS: you risk executing the action twice.
 
-Lỗi CORS không được giải quyết bằng cách chuyển mọi POST sang GET, tắt CSRF hoặc bỏ xác thực. CORS, authentication, CSRF và authorization điều khiển những mục tiêu bảo mật khác nhau.
+CORS errors are not solved by converting all POSTs to GET, disabling CSRF, or skipping authentication. CORS, authentication, CSRF, and authorization govern distinct security goals.
 
-## 3. Origin chính xác gồm scheme, host và port
+## 3. An Exact Origin Consists of Scheme, Host, and Port
 
-Browser đưa Origin lên request theo **scheme + hostname + port**. Khi so policy, không chỉ so hostname hay subdomain.
+Browsers send `Origin` on requests as **scheme + hostname + port**. When comparing against policy, do not match only hostname or subdomain.
 
-| Frontend URL | Origin được browser gửi (minh họa) | Có bằng `https://app.example.com` không? |
+| Frontend URL | Browser-Sent Origin (Illustrative) | Equals `https://app.example.com`? |
 |---|---|---|
-| `https://app.example.com/dashboard` | `https://app.example.com` | Có |
-| `http://app.example.com/dashboard` | `http://app.example.com` | Không, scheme khác |
-| `https://app.example.com:8443/dashboard` | `https://app.example.com:8443` | Không, port khác |
-| `https://staging.app.example.com` | `https://staging.app.example.com` | Không, host khác |
-| `https://api.example.com` | `https://api.example.com` | Không, host khác |
-| `https://app.example.com:443/dashboard` | Thông thường `https://app.example.com` | Port HTTPS mặc định được chuẩn hóa |
+| `https://app.example.com/dashboard` | `https://app.example.com` | Yes |
+| `http://app.example.com/dashboard` | `http://app.example.com` | No, different scheme |
+| `https://app.example.com:8443/dashboard` | `https://app.example.com:8443` | No, different port |
+| `https://staging.app.example.com` | `https://staging.app.example.com` | No, different host |
+| `https://api.example.com` | `https://api.example.com` | No, different host |
+| `https://app.example.com:443/dashboard` | Usually `https://app.example.com` | Default HTTPS port normalized |
 
-Một origin **không có dấu gạch chéo kết thúc**:
+An origin **has no trailing slash**:
 
 ~~~text
-Đúng kiểu origin:
+Valid origin form:
 https://app.example.com
 
-Không phải origin:
+Not an origin:
 https://app.example.com/
 https://app.example.com/dashboard
 https://app.example.com?mode=dev
 ~~~
 
-Policy Spring `setAllowedOrigins(...)` nên khai báo origin chính xác, không dùng URL có path/trailing slash như một entry mong có tác dụng tương đương.
+Spring's `setAllowedOrigins(...)` policy should declare exact origins, never URLs with paths or trailing slashes expecting them to match equivalently.
 
-### Same-origin khác same-site
+### Same-Origin Differs from Same-Site
 
-`https://app.example.com` và `https://api.example.com` là **khác origin**, dù thường cùng site theo quy tắc cookie khi dùng cùng scheme và registrable domain. Cookie `SameSite=Lax` có thể không chặn request cùng site, nhưng **CORS vẫn được kiểm tra** vì khác origin.
+`https://app.example.com` and `https://api.example.com` are **cross-origin**, even though they are usually same-site under cookie rules when sharing scheme and registrable domain. A `SameSite=Lax` cookie may allow a same-site request, yet **CORS is still enforced** because the origins differ.
 
-`SameSite` giải quyết việc gửi cookie theo ngữ cảnh site; CORS giải quyết quyền truy cập response từ JavaScript theo origin. Không dùng một policy làm vật thay thế cho policy còn lại.
+`SameSite` governs cookie transmission by site context; CORS governs JavaScript access to responses by origin. Never treat one policy as a substitute for the other.
 
-## 4. Quy tắc của Access-Control-Allow-Origin: một giá trị có ý nghĩa rõ
+## 4. Access-Control-Allow-Origin Rules: One Clear Value
 
-Các dạng chính:
+Main forms:
 
-| ACAO response | Ý nghĩa/đánh giá |
+| ACAO Response | Meaning/Assessment |
 |---|---|
-| `Access-Control-Allow-Origin: https://app.example.com` | Cho phép đúng origin đó nếu khớp request |
-| `Access-Control-Allow-Origin: *` | Cho phép đọc trong một số request không dùng credentials; không hợp lệ cho credentialed CORS |
-| Không có ACAO | Browser không cho JS đọc cross-origin response nếu cần CORS |
-| `Access-Control-Allow-Origin: https://app.example.com, https://admin.example.com` | **Sai:** không phải danh sách hợp lệ |
-| Hai dòng ACAO giống hoặc khác nhau | **Sai:** nhiều giá trị ACAO không trở thành hợp lệ vì giống nhau |
-| `Access-Control-Allow-Origin: null` | Giá trị đặc biệt cho serialized origin `null`, nguy hiểm khi cho phép bừa bãi |
+| `Access-Control-Allow-Origin: https://app.example.com` | Permits that exact origin if it matches the request |
+| `Access-Control-Allow-Origin: *` | Permits reads on certain uncredentialed requests; invalid for credentialed CORS |
+| Missing ACAO | Browser forbids JS from reading cross-origin responses where CORS applies |
+| `Access-Control-Allow-Origin: https://app.example.com, https://admin.example.com` | **Invalid:** not a valid list header |
+| Two identical or different ACAO lines | **Invalid:** multiple ACAO values do not become valid by being identical |
+| `Access-Control-Allow-Origin: null` | Special value for serialized `null` origin; dangerous if allowed indiscriminately |
 
-Không nên dùng phép so sánh chuỗi theo kiểu `origin.endsWith("example.com")` để cho phép các domain. Nó có thể vô tình tin `attackerexample.com` hoặc một hostname ngoài trust boundary. Với Origin được phép có tên cụ thể, dùng exact allowlist và so khớp theo framework.
+Do not use naive string checks like `origin.endsWith("example.com")` to permit domains. That can accidentally trust `attackerexample.com` or hosts outside your trust boundary. For named permitted origins, use an exact allowlist and framework matching.
 
-### Lặp ACAO khác với header dạng danh sách
+### Duplicate ACAO Differs from List-Valued Headers
 
-Các headers như `Access-Control-Allow-Methods` và `Access-Control-Allow-Headers` **có thể chứa danh sách**:
+Headers such as `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers` **can contain lists**:
 
 ~~~http
 Access-Control-Allow-Methods: GET,POST,PUT
 Access-Control-Allow-Headers: content-type,x-csrf-token
 ~~~
 
-Nhưng không nên áp dụng quy tắc danh sách đó cho ACAO. Nếu nhìn thấy:
+Never apply that list rule to ACAO. If you observe:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com, *
 ~~~
 
-đừng thử tách bằng dấu phẩy ở frontend rồi tự chọn một giá trị. Browser là bên thực thi Fetch/CORS; sửa **nguồn response headers**, không phải chỉnh logic parse bằng JavaScript.
+do not try to split on commas in the frontend and pick one value. The browser enforces Fetch/CORS; fix **the source of the response headers**, not JavaScript parsing.
 
-## 5. Credentials khiến wildcard không còn là lời giải
+## 5. Credentials Make Wildcards Invalid as a Solution
 
-Giả sử SPA dùng cookie session:
+Suppose an SPA uses session cookies:
 
 ~~~javascript
 await fetch("https://api.example.com/api/profile", {
@@ -161,9 +161,9 @@ Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-không phải credentialed CORS response hợp lệ. Với requests có credentials, server cần cho phép **origin cụ thể** và khi cần cho frontend đọc response thì `Access-Control-Allow-Credentials: true`.
+is not a valid credentialed CORS response. For credentialed requests, the server must allow a **specific origin** and, when allowing frontend reads, emit `Access-Control-Allow-Credentials: true`.
 
-Ví dụ phù hợp hơn:
+A better example:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -171,88 +171,88 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-**Không đọc “credentials” là chỉ session cookie.** Đối với Fetch/CORS, credentials mode còn liên quan tới HTTP authentication và client credentials theo ngữ nghĩa browser. Việc frontend chủ động đặt header `Authorization` còn có thể kích hoạt preflight; policy CORS và authentication vẫn cần được đánh giá theo request thực.
+**Do not read "credentials" as meaning only session cookies.** In Fetch/CORS, credentials mode also encompasses HTTP authentication and client credentials per browser semantics. Having the frontend explicitly set an `Authorization` header can also trigger preflight; CORS policy and authentication must still be evaluated on the actual request.
 
-### Wildcard trong những headers khác
+### Wildcards in Other Headers
 
-Khi có credentials, một số wildcard CORS headers (ví dụ cách xử lý `Access-Control-Allow-Headers` hay `Access-Control-Allow-Methods`) cũng có quy tắc riêng theo Fetch và browser support. **Ưu tiên khai báo chính xác method/header** thay vì dùng `*` như cách nới toàn bộ policy. Không suy từ ACAO wildcard rằng tất cả headers cũng dùng chung luật.
+With credentials, wildcard values in other CORS headers (such as `Access-Control-Allow-Headers` or `Access-Control-Allow-Methods`) also follow specific Fetch rules and browser support nuances. **Prefer declaring exact methods/headers** rather than using `*` to loosen the whole policy. Do not assume ACAO wildcard rules apply identically to every header.
 
-## 6. Vì sao response có hai ACAO?
+## 6. Why Would a Response Have Two ACAOs?
 
-Trong hệ thống Spring Boot triển khai thật, có thể có nhiều tầng cùng xử lý CORS:
+In real Spring Boot deployments, multiple layers may touch CORS simultaneously:
 
 ~~~mermaid
 flowchart LR
     B[Browser] --> E[CDN / edge proxy]
     E --> G[Gateway / ingress]
     G --> S[Spring Security CORS]
-    S --> M[Spring MVC hoặc WebFlux]
+    S --> M[Spring MVC or WebFlux]
     M --> C[Controller/custom filter]
     C --> G
     G --> E
     E --> B
 ~~~
 
-Mỗi tầng có thể:
+Each layer can:
 
-- **Ghi đè** header đã có.
-- **Thêm một giá trị** vào header hiện có.
-- **Phát lại** header được backend trả, rồi tự thêm header khác.
-- Chỉ xử lý preflight nhưng không xử lý actual response, hoặc ngược lại.
+- **Overwrite** an existing header.
+- **Append a value** to an existing header.
+- **Forward** the backend's header and inject another one of its own.
+- Handle only preflight without handling the actual response, or vice versa.
 
-Ví dụ Spring trả:
+For example, Spring returns:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 ~~~
 
-Sau gateway:
+After the gateway:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 Access-Control-Allow-Origin: *
 ~~~
 
-Đây là một dấu hiệu **trùng chủ sở hữu CORS**, không phải Spring Security cần được cho `permitAll()` trên endpoint.
+This indicates **overlapping CORS ownership**, not a need to give the endpoint `permitAll()` in Spring Security.
 
-### Một số nguồn trùng thường gặp
+### Common Sources of Duplication
 
-1. `http.cors(...)` cùng với một servlet `CorsFilter` đăng ký riêng có hành vi phát header không được điều phối.
-2. Spring Security CORS cùng Spring MVC `@CrossOrigin` hoặc `WebMvcConfigurer#addCorsMappings`, cộng thêm custom filter viết ACAO thủ công.
-3. Spring Cloud Gateway hoặc ingress nginx/Traefik/Envoy tự thêm ACAO trong khi Spring Boot cũng trả header.
-4. CDN rule hoặc reverse proxy `add_header` áp trên mọi response, kể cả response có ACAO từ origin.
-5. Global error handler thêm ACAO lần nữa cho response 401/403/500.
-6. Một service proxy sang service khác, giữ nguyên ACAO upstream rồi thêm ACAO của chính nó.
+1. `http.cors(...)` alongside a separately registered servlet `CorsFilter` emitting headers without coordination.
+2. Spring Security CORS plus Spring MVC `@CrossOrigin` or `WebMvcConfigurer#addCorsMappings`, plus a custom filter writing ACAO manually.
+3. Spring Cloud Gateway or an nginx/Traefik/Envoy ingress injecting ACAO while Spring Boot also emits it.
+4. A CDN rule or reverse-proxy `add_header` applying to every response, including responses already carrying ACAO from origin.
+5. A global error handler injecting ACAO again on 401/403/500 responses.
+6. One service proxying to another, preserving upstream ACAO and adding its own ACAO.
 
-**Không kết luận mọi sự kết hợp `@CrossOrigin` + `http.cors(...)` đều tạo header trùng.** Trong cấu hình Spring MVC tích hợp chuẩn, Spring Security có thể dùng chính CORS metadata của MVC, nên chỉ có một response ACAO hợp lệ. Lỗi xuất hiện khi các tầng/filter **độc lập** cùng ghi header mà không có hợp đồng.
+**Do not assume every combination of `@CrossOrigin` + `http.cors(...)` creates duplicate headers.** In standard integrated Spring MVC configs, Spring Security can consume MVC's own CORS metadata, producing a single valid ACAO. Duplication arises when **independent** layers/filters write headers without a shared contract.
 
-## 7. Phân biệt lặp header và không khớp Origin bằng chứng HTTP
+## 7. Distinguishing Duplicate Headers from Mismatched Origin Using HTTP Evidence
 
-| Triệu chứng Network/Console | Giả thuyết mạnh | Cần xác minh |
+| Network/Console Symptom | Strong Hypothesis | What to Verify |
 |---|---|---|
-| ACAO có hai dòng | Nhiều tầng cùng ghi header | So origin Spring vs public gateway |
-| ACAO có chuỗi `origin, *` | Các giá trị bị ghép thành danh sách không hợp lệ | Raw response headers ở từng tầng |
-| ACAO duy nhất nhưng khác `Origin` request | Sai allowlist hoặc nhầm frontend hostname | URL của trang thực và header Origin |
-| ACAO là `*` và frontend dùng credentials `include` | Wildcard không hợp lệ với credentials | Fetch credentials + cookie/authorization context |
-| Origin hợp lệ nhưng thiếu ACAO trên 401/403 | Error response không qua CORS hoặc gateway bỏ header | Nguồn response lỗi, filter order |
-| OPTIONS PASS, GET/POST bị CORS | Actual response thiếu/sai ACAO hoặc ACAC | So hai response riêng |
-| OPTIONS 403 `Invalid CORS request` | CORS processor đã chạy và từ chối | Allowed origins/methods/headers |
-| OPTIONS 401/302 login | Authentication trước CORS hoặc chain sai | Selected security chain/filter order |
-| Chỉ production lỗi | CDN/proxy/infrastructure CORS | So direct origin vs public URL |
-| Chỉ một browser hoặc tab lỗi | Cache preflight, redirect, policy/extension | Fresh browser context, request ID |
+| ACAO has two lines | Multiple layers writing the header | Compare Spring origin vs. public gateway |
+| ACAO shows string `origin, *` | Values merged into an invalid list | Raw response headers at each hop |
+| Single ACAO differs from request `Origin` | Wrong allowlist or wrong frontend hostname | Actual page URL and `Origin` header |
+| ACAO is `*` while frontend uses `credentials: "include"` | Wildcard invalid for credentialed CORS | Fetch credentials + cookie/authorization context |
+| Valid Origin, yet ACAO missing on 401/403 | Error response bypassed CORS or gateway stripped header | Error response source, filter order |
+| OPTIONS passes, GET/POST hits CORS error | Actual response missing/wrong ACAO or ACAC | Inspect both responses separately |
+| OPTIONS 403 `Invalid CORS request` | CORS processor ran and rejected | Allowed origins/methods/headers |
+| OPTIONS 401/302 login | Auth ran before CORS or wrong chain | Selected security chain / filter order |
+| Fails only in production | CDN/proxy/infrastructure CORS | Compare direct origin vs. public URL |
+| Fails in only one browser or tab | Preflight cache, redirect, policy/extension | Fresh browser context, request ID |
 
-Không chẩn đoán chỉ qua một dòng lỗi console. Browser có thể chọn thông báo khác nhau cho cùng một response, và một lỗi network/TLS/CSP có thể bị JavaScript tổng quát hóa thành `TypeError: Failed to fetch`.
+Never diagnose from a single console error string alone. Browsers phrase messages differently for the same response, and JavaScript often generalizes network/TLS/CSP errors into `TypeError: Failed to fetch`.
 
-## 8. Vary: Origin và cache không làm ACAO thành danh sách
+## 8. Vary: Origin and Caching Do Not Turn ACAO into a List
 
-Khi CORS processor trả ACAO khác nhau theo request Origin, HTTP cache cần biết response phụ thuộc vào Origin:
+When a CORS processor returns a different ACAO per request `Origin`, HTTP caches must know the response varies by `Origin`:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ~~~
 
-Với preflight, response còn có thể thay đổi theo:
+For preflights, responses may also vary by:
 
 ~~~http
 Vary: Origin
@@ -260,29 +260,29 @@ Vary: Access-Control-Request-Method
 Vary: Access-Control-Request-Headers
 ~~~
 
-Hoặc một dòng `Vary` chứa nhiều tên trường. **Các giá trị `Vary` lặp hoặc được gộp hợp lệ khác hoàn toàn với ACAO lặp**.
+Or a single `Vary` line listing multiple field names. **Multiple or legitimately merged `Vary` values are completely different from duplicate ACAO headers.**
 
-### Cache hit sai origin
+### Cache Hit Serving the Wrong Origin
 
 ~~~text
 Request 1:
   Origin: https://app.example.com
-  CDN cache response:
+  CDN caches response:
     ACAO: https://app.example.com
 
 Request 2:
   Origin: https://admin.example.com
-  CDN trả lại cached response của Request 1
+  CDN serves Request 1's cached response
     ACAO: https://app.example.com
 ~~~
 
-Kết quả request 2 nhận ACAO **không khớp**. Đây có thể không phải Spring allowlist sai: response đúng tại origin nhưng CDN cache variant sai.
+Request 2 receives a **mismatched** ACAO. The Spring allowlist may not be wrong at all: the origin produced the right header, while the CDN cached the wrong variant.
 
-**Giải pháp:** review cache key/`Vary`/bypass caching theo dữ liệu và method; không tự thêm một ACAO thứ hai ở CDN để “sửa” cached header. Với API personalized, ngoài CORS còn phải tránh cache chia sẻ dữ liệu người dùng.
+**Solution:** review cache keys/`Vary`/cache bypass rules by data sensitivity and HTTP method; never add a second ACAO at the CDN to "patch" cached headers. For personalized APIs, also ensure responses containing user data are never shared-cached.
 
-## 9. Preflight và actual response: hai lớp cần kiểm tra độc lập
+## 9. Preflight and Actual Response: Two Layers to Inspect Independently
 
-Request có custom header:
+Request with custom header:
 
 ~~~http
 OPTIONS /api/profile HTTP/1.1
@@ -291,7 +291,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Response hợp lệ có thể là:
+A valid response might be:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -302,7 +302,7 @@ Access-Control-Allow-Credentials: true
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-Sau đó POST thật:
+Then the actual POST:
 
 ~~~http
 POST /api/profile HTTP/1.1
@@ -312,7 +312,7 @@ Content-Type: application/json
 X-CSRF-TOKEN: ...
 ~~~
 
-Response POST vẫn phải có CORS headers phù hợp:
+The POST response must still carry valid CORS headers:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -321,39 +321,39 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Một OPTIONS trả đúng headers trong khi POST bị gateway thêm ACAO thứ hai là **lỗi chỉ ở actual response path**. Ngược lại, preflight có ACAO trùng khiến browser **không gửi POST**, nên không có CSRF của POST để chẩn đoán.
+OPTIONS returning valid headers while POST gets a second ACAO from a gateway is a **bug strictly on the actual response path**. Conversely, duplicate ACAO on preflight stops the browser from **sending POST at all**, leaving no POST CSRF to diagnose.
 
-### Với request không cần preflight
+### Requests Requiring No Preflight
 
-Một GET cross-origin không có custom headers có thể được browser gửi ngay và chỉ kiểm tra CORS trên response. Do đó **không thấy OPTIONS không đồng nghĩa lỗi CORS không tồn tại**.
+A cross-origin GET without custom headers can be sent immediately by the browser, checking CORS only on the response. Hence **not seeing OPTIONS does not mean CORS issues cannot happen**.
 
-## 10. Kiến trúc đúng: xác định một tầng sở hữu chính sách CORS
+## 10. Right Architecture: Designate One CORS Policy Owner
 
-Trước khi sửa, ghi rõ **tầng nào quyết định Origin được phép và tầng nào chỉ chuyển tiếp**:
+Before fixing, document **which layer decides allowed Origins and which layers only forward**:
 
-| Phương án | Chủ sở hữu | Điều phải bảo đảm |
+| Approach | Owner | What Must Be Guaranteed |
 |---|---|---|
-| Spring Boot tự xử lý CORS | Spring Security CORS integration với MVC/Reactive source | Gateway/CDN không thêm ACAO độc lập |
-| Gateway xử lý preflight và actual response | Gateway với allowlist đã review | Spring không phát ACAO mâu thuẫn, gateway xử lý cả success lẫn error responses |
-| BFF/same-origin proxy | Frontend và API đi qua một origin công khai | Không còn CORS browser giữa frontend và BFF, nhưng auth/CSRF/headers vẫn cần |
-| Phân vùng API nhiều origins | Policy per route/service với trách nhiệm rõ | Không có global catch-all filter ghi header trên mọi response |
+| Spring Boot handles CORS itself | Spring Security CORS integration with MVC/Reactive source | Gateway/CDN does not independently append ACAO |
+| Gateway handles preflight and actual responses | Gateway with a reviewed allowlist | Spring emits no conflicting ACAO; gateway covers both success and error responses |
+| BFF/same-origin proxy | Frontend and API share one public origin | No browser CORS between frontend and BFF, though auth/CSRF/headers remain required |
+| Multi-origin API partitioning | Per-route/service policies with clear ownership | No global catch-all filter injecting headers onto all responses |
 
-### Không có một đáp án duy nhất cho mọi hệ thống
+### No Single Answer Fits Every System
 
-Ví dụ API public có thể muốn ACAO `*` đối với request **không có credentials**, trong khi API tài khoản chỉ cho một frontend cụ thể. Nếu gateway buộc một ACAO chung cho cả hai, rất dễ phát sinh xung đột.
+For instance, a public API may want ACAO `*` for **uncredentialed** requests while an account API allows only one specific frontend. If a gateway forces one global ACAO across both, conflicts easily appear.
 
-**Khuyến nghị vận hành:** chọn một tầng sở hữu policy theo từng hostname/path, ghi nhận contract và test qua **public URL**. Các tầng không sở hữu CORS nên **không tự thêm hoặc nhân bản Access-Control-Allow-* headers**.
+**Operational recommendation:** designate one policy owner per hostname/path, document the contract, and test via **public URLs**. Layers that do not own CORS must **never add or duplicate `Access-Control-Allow-*` headers**.
 
-### Hai khả năng sau cần được phân biệt
+### Distinguish Two Different Cases
 
-- **Một nơi cấu hình, nhiều nơi gọi lại API CORS của cùng framework:** có thể là tích hợp hợp lệ. Ví dụ Spring Security dùng CORS metadata từ Spring MVC.
-- **Hai nơi độc lập cùng ghi response header:** có thể tạo duplicate ACAO, dù mỗi nơi đều dùng cùng allowed origin.
+- **One config source, multiple framework entry points reading it:** can be valid integration (e.g. Spring Security reading CORS metadata from Spring MVC).
+- **Two independent writers emitting response headers:** produces duplicate ACAO even if both specify the exact same allowed origin.
 
-Mục tiêu là loại bỏ việc **hai chủ thể độc lập phát header**, không xóa mọi annotation/filter mà không hiểu luồng.
+The goal is eliminating **two independent header writers**, not blindly deleting every annotation/filter without understanding the flow.
 
-## 11. Spring Security Servlet: cấu hình một CorsConfigurationSource rõ ràng
+## 11. Spring Security Servlet: Configuring One Explicit CorsConfigurationSource
 
-Ví dụ ứng dụng Servlet Spring Boot dùng session cookie ở frontend `https://app.example.com` và API `https://api.example.com`:
+Example Spring Boot Servlet app using session cookies between frontend `https://app.example.com` and API `https://api.example.com`:
 
 ~~~java
 import java.util.List;
@@ -405,37 +405,37 @@ public class ServletCorsSecurityConfig {
 }
 ~~~
 
-Đây là code minh họa cho Spring Security Servlet với CORS source một bean. Nếu API dùng Bearer thay form login, thay phần authentication theo thiết kế; **không mặc nhiên tắt CSRF** trên tất cả API nếu còn cookie/session hoặc browser ambient credentials.
+This illustrates Spring Security Servlet with a single `CorsConfigurationSource` bean. If the API uses Bearer instead of form login, swap the authentication setup per design; **do not disable CSRF by default** across all APIs if cookies/sessions or ambient browser credentials remain in use.
 
-### Vì sao hai Origins trong allowedOrigins không tạo ACAO dạng danh sách?
+### Why Do Two Origins in allowedOrigins Not Produce a List-Shaped ACAO?
 
-`setAllowedOrigins(List.of(A, B))` là **danh sách phía server được phép đối chiếu**, không phải câu lệnh phát hai ACAO. Với request:
+`setAllowedOrigins(List.of(A, B))` is a **server-side allowlist to match against**, not an instruction to emit two ACAOs. For a request carrying:
 
 ~~~http
 Origin: https://staging.app.example.com
 ~~~
 
-CORS processor phải chọn **một Origin khớp** và trả:
+the CORS processor selects **the single matching Origin** and returns:
 
 ~~~http
 Access-Control-Allow-Origin: https://staging.app.example.com
 ~~~
 
-Nó không phải trả `https://app.example.com, https://staging.app.example.com`.
+It does not return `https://app.example.com, https://staging.app.example.com`.
 
-### Những yêu cầu còn cần xác minh
+### Conditions Still Requiring Verification
 
-- Origin frontend thực sự thuộc allowlist và được viết theo dạng origin (không có path/trailing slash).
-- `/api/**` là path Spring thực nhận sau reverse proxy/context path.
-- Security chain chọn đúng `CorsConfigurationSource`; ứng dụng nhiều chains có thể cần source tường minh cho từng chain.
-- Gateway/proxy không thêm ACAO thứ hai.
-- Response lỗi do authentication/CSRF/authorization cũng có CORS headers đúng, để frontend phân biệt HTTP status mà không mở quyền ngoài dự kiến.
+- The frontend Origin is actually in the allowlist and formatted as an origin (no path/trailing slash).
+- `/api/**` matches the actual path Spring receives after reverse proxy/context path.
+- The security chain selects the right `CorsConfigurationSource`; multi-chain apps may need explicit sources per chain.
+- Gateway/proxy does not inject a second ACAO.
+- Error responses from authentication/CSRF/authorization also carry valid CORS headers so the frontend can distinguish HTTP statuses without unintended access expansion.
 
-**Không coi mọi response 401/403 thiếu ACAO là lý do làm endpoint `permitAll()`.** Hãy xác định thứ tự CORS và cách error response đi qua filter chain.
+**Never treat missing ACAO on 401/403 as a reason to mark an endpoint `permitAll()`.** Fix CORS ordering and ensure error responses traverse the filter chain properly.
 
-## 12. Servlet: @CrossOrigin, WebMvcConfigurer và http.cors có nhất thiết xung đột?
+## 12. Servlet: Do @CrossOrigin, WebMvcConfigurer, and http.cors Necessarily Conflict?
 
-Spring MVC có thể khai báo CORS tại controller:
+Spring MVC can declare CORS on controllers:
 
 ~~~java
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -454,7 +454,7 @@ class PublicCatalogController {
 }
 ~~~
 
-Hoặc khai báo toàn cục qua MVC:
+Or globally via MVC:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -475,11 +475,11 @@ class MvcCorsConfig implements WebMvcConfigurer {
 }
 ~~~
 
-**Hai ví dụ thể hiện các lựa chọn, không phải yêu cầu copy cả hai cùng lúc.** Nếu MVC đã có CORS metadata, Spring Security có thể tích hợp thông tin đó qua `http.cors(...)`, tùy cấu hình bean/phiên bản và việc dùng Spring MVC. Đừng mặc định `@CrossOrigin` và `http.cors(...)` là “lỗi duplicate” — chính cách **nhiều tầng độc lập ghi ACAO** mới cần tìm.
+**These two examples show alternative options, not a requirement to copy both together.** When MVC defines CORS metadata, Spring Security can integrate it via `http.cors(...)` depending on bean setup, version, and Spring MVC usage. Do not automatically blame `@CrossOrigin` + `http.cors(...)` as a "duplicate bug" — look for **multiple independent layers writing ACAO**.
 
-### Trường hợp dễ gây duplicate
+### Case Prone to Causing Duplicates
 
-Một developer thêm custom servlet filter:
+A developer adds a custom servlet filter:
 
 ~~~java
 import jakarta.servlet.*;
@@ -495,38 +495,38 @@ public class UnreviewedCorsHeaderFilter implements Filter {
             throws IOException, ServletException {
         HttpServletResponse http = (HttpServletResponse) response;
 
-        // ĐÂY LÀ PHẢN VÍ DỤ: có thể tạo ACAO trùng.
+        // ANTI-PATTERN: can produce duplicate ACAO.
         http.addHeader("Access-Control-Allow-Origin", "*");
         chain.doFilter(request, response);
     }
 }
 ~~~
 
-Trong Servlet API, `addHeader` có thể **thêm** giá trị bên cạnh giá trị đã có. Nếu Spring CorsFilter phát `Access-Control-Allow-Origin: https://app.example.com`, custom filter có thể khiến browser thấy ACAO lặp. **Không dùng filter này làm cấu hình production.**
+In the Servlet API, `addHeader` **appends** a value alongside existing values. If Spring's `CorsFilter` emits `Access-Control-Allow-Origin: https://app.example.com`, the custom filter causes the browser to see duplicate ACAOs. **Never use such a filter in production.**
 
-Thay `addHeader` bằng `setHeader` không tự biến policy thành đúng: nó chỉ tránh một dạng lặp trong **một response do filter sở hữu**, và có thể ghi đè Origin do security processor tính đúng thành giá trị sai. Giải pháp là **gỡ bỏ header writer trùng**, phân định chủ sở hữu CORS và test policy.
+Replacing `addHeader` with `setHeader` does not make the policy right either: it only prevents duplication within **one response owned by the filter**, while potentially overwriting the valid Origin computed by the security processor with a wrong value. The right fix is **removing the duplicate header writer**, clarifying CORS ownership, and testing the policy.
 
-## 13. Một số bean CorsConfigurationSource và nhiều SecurityFilterChain
+## 13. Multiple CorsConfigurationSource Beans and Multiple SecurityFilterChains
 
-Trong Servlet, ứng dụng có thể khai báo:
+In Servlet, an application may define:
 
 ~~~text
-SecurityFilterChain 1: /api/** -> CORS API dành cho SPA
-SecurityFilterChain 2: /admin/** -> CORS admin riêng hoặc same-origin
-SecurityFilterChain 3: fallback web form
+SecurityFilterChain 1: /api/** -> SPA API CORS
+SecurityFilterChain 2: /admin/** -> separate admin CORS or same-origin
+SecurityFilterChain 3: web form fallback
 ~~~
 
-Điểm cần điều tra:
+Points to investigate:
 
-1. `@Order` và `securityMatcher` của mỗi chain có được thiết kế cho **cả OPTIONS lẫn actual method**?
-2. Mỗi chain sử dụng CORS source nào? Có nhiều beans cùng kiểu làm auto-detection mơ hồ không?
-3. Có một security catch-all chain match trước tất cả route và dùng policy khác không?
-4. MVC controller/source có thêm policy khác với selected security chain không?
-5. Gateway có route `/api/**` và `/admin/**` bằng policy toàn cục khác với backend không?
+1. Are `@Order` and `securityMatcher` on each chain designed for **both OPTIONS and actual methods**?
+2. Which CORS source does each chain use? Do multiple beans of the same type make auto-detection ambiguous?
+3. Does a catch-all security chain match first across all routes with a different policy?
+4. Does an MVC controller/source inject a policy that differs from the selected security chain?
+5. Does a gateway route `/api/**` and `/admin/**` with a global policy different from the backend?
 
-### Gắn source tường minh khi nhiều policies
+### Explicitly Wiring Sources When Multiple Policies Exist
 
-Trong cấu hình Servlet hiện đại có thể sử dụng:
+In modern Servlet configs, you can inject explicitly:
 
 ~~~java
 @Bean
@@ -542,24 +542,24 @@ SecurityFilterChain apiChain(HttpSecurity http,
 }
 ~~~
 
-Ví dụ này minh họa **ý tưởng tiêm source đúng cho chain**; khi có nhiều beans cùng loại, cần dùng `@Qualifier` hoặc khai báo rõ bean name để inject không mơ hồ. Đảm bảo bean thực tế đã cấu hình allowedOrigins/methods/headers đúng, và các auth/CSRF/session filters vẫn được bố trí theo threat model.
+This illustrates **injecting the exact source for a chain**; when multiple beans of the same type exist, use `@Qualifier` or explicit bean names to avoid ambiguity. Verify the bean sets proper `allowedOrigins`/methods/headers and that auth/CSRF/session filters align with your threat model.
 
-**CORS source dùng sai không nhất thiết gây ACAO trùng** — nó cũng có thể tạo ACAO đơn nhưng không khớp Origin hoặc 403 preflight. Cần phân loại đúng triệu chứng.
+**Using the wrong CORS source does not always produce duplicate ACAO** — it can also produce a single ACAO that mismatches the Origin or a 403 preflight. Classify the exact symptom.
 
-## 14. Spring Reactive/WebFlux: nguồn gốc và vị trí xử lý CORS
+## 14. Spring Reactive/WebFlux: Sources and Placement of CORS Processing
 
-Reactive dùng các lớp khác Servlet:
+Reactive uses different classes from Servlet:
 
 | Servlet | Reactive/WebFlux |
 |---|---|
 | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | `HttpSecurity` | `ServerHttpSecurity` |
-| `CorsFilter` | `CorsWebFilter` hoặc CORS integration trong reactive security |
+| `CorsFilter` | `CorsWebFilter` or reactive security CORS integration |
 | `org.springframework.web.cors.UrlBasedCorsConfigurationSource` | `org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource` |
 | `HttpServletRequest` | `ServerWebExchange` |
 | `MockMvc` | `WebTestClient` |
 
-Giả sử WebFlux endpoint tại `/api/**` có CORS source:
+Suppose a WebFlux endpoint under `/api/**` has a CORS source:
 
 ~~~java
 import java.util.List;
@@ -594,7 +594,7 @@ public class ReactiveCorsConfig {
 }
 ~~~
 
-### Gắn CORS source vào Reactive security chain
+### Attaching the CORS Source to a Reactive Security Chain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -625,11 +625,11 @@ public class ReactiveSecurityConfig {
 }
 ~~~
 
-Các API Java ở đây minh họa cấu hình Spring Security WebFlux phiên bản tương thích. Với Spring Session Reactive hoặc gateway Reactive, hãy kiểm tra bean thực tế và source CORS nào được sử dụng. **Không import nhầm source Servlet** vào reactive security configuration.
+These Java APIs illustrate configuration for compatible Spring Security WebFlux versions. With Spring Session Reactive or Reactive gateways, verify which beans and CORS sources are actually active. **Do not accidentally import the Servlet source** into reactive security configuration.
 
-## 15. CorsWebFilter toàn cục + ServerHttpSecurity.cors: đừng phát header hai lần
+## 15. Global CorsWebFilter + ServerHttpSecurity.cors: Avoid Emitting Headers Twice
 
-WebFlux cũng cho phép đăng ký một `CorsWebFilter`:
+WebFlux also allows registering a `CorsWebFilter`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -642,24 +642,24 @@ CorsWebFilter corsWebFilter(CorsConfigurationSource source) {
 }
 ~~~
 
-**Không tự động thêm filter này vào một ứng dụng đã có CORS được tích hợp ở security chain**, rồi cho rằng browser sẽ chấp nhận nhiều ACAO hơn. Nếu có cả global `CorsWebFilter`, Security CORS integration, WebFlux handler mapping CORS và gateway CORS, phải điều tra order, policy và **người thực sự viết header**.
+**Do not automatically add this filter to an app that already integrates CORS in the security chain**, assuming browsers will accept extra ACAOs. When global `CorsWebFilter`, Security CORS integration, WebFlux handler mapping CORS, and gateway CORS coexist, inspect order, policies, and **who actually writes the header**.
 
-Không phải cứ có hai cơ chế hỗ trợ CORS là chắc chắn response lặp: một processor có thể kết thúc xử lý preflight sớm; một processor khác có thể nhận biết header đã có hoặc không chạy. **Phép thử cuối cùng là headers thực tế của cả preflight và actual response**.
+Having two CORS mechanisms does not always guarantee duplicate headers: one processor may short-circuit preflight early, or another may detect an existing header or not run. **The ultimate test is inspecting actual headers on both preflight and actual responses.**
 
-### Custom WebFilter có thể ghi đè sai
+### Custom WebFilter Can Overwrite Incorrectly
 
-Một đoạn code dạng:
+Code like:
 
 ~~~java
 exchange.getResponse().getHeaders()
     .add("Access-Control-Allow-Origin", "*");
 ~~~
 
-ở custom `WebFilter` hoặc error handler có thể thêm giá trị ACAO vào response do CORS processor đã tạo. Đừng “sửa” bằng cách thêm `.set(...)` ở nhiều chỗ. Loại bỏ nguồn ghi header không thuộc chủ sở hữu CORS.
+in a custom `WebFilter` or error handler can append an ACAO value onto a response already populated by the CORS processor. Do not "fix" this by sprinkling `.set(...)` in multiple places. Remove header writers that do not belong to the CORS owner.
 
-## 16. Origin patterns, wildcard subdomain và null Origin
+## 16. Origin Patterns, Wildcard Subdomains, and null Origin
 
-Trong Spring, `CorsConfiguration` có thể hỗ trợ `allowedOriginPatterns` cho các mô hình cần linh hoạt, thay cho `allowedOrigins` exact list.
+In Spring, `CorsConfiguration` can support `allowedOriginPatterns` for flexible patterns instead of an exact `allowedOrigins` list.
 
 ~~~java
 CorsConfiguration cors = new CorsConfiguration();
@@ -669,9 +669,9 @@ cors.setAllowedOriginPatterns(List.of(
 cors.setAllowCredentials(true);
 ~~~
 
-Đây là **ví dụ khả năng cấu hình, không phải khuyến nghị mặc định**. Với credentials, pattern rộng như vậy có thể cho phép cả subdomain không đáng tin (preview sites, user-content hosts, subdomain takeover). Spring có thể phát **origin cụ thể đã được so khớp** thay vì literal pattern trong ACAO, nhưng việc pattern trùng kỹ thuật không đồng nghĩa tất cả origin được phép đều an toàn.
+This is an **example of configuration capability, not a default recommendation**. With credentials, such a broad pattern can admit untrusted subdomains (preview sites, user-content hosts, subdomain takeovers). Spring can emit the **specific matched origin** rather than the literal pattern in ACAO, yet a technical pattern match does not guarantee every matched origin is safe.
 
-### Ưu tiên danh sách origin tường minh
+### Prefer an Explicit Origin List
 
 ~~~java
 cors.setAllowedOrigins(List.of(
@@ -680,94 +680,94 @@ cors.setAllowedOrigins(List.of(
 ));
 ~~~
 
-Nếu môi trường review/deploy tạo subdomain động, thiết kế một cơ chế origin allowlist có quản lý và thu hồi được. Không dùng `setAllowedOriginPatterns(List.of("*"))` cho endpoint có session credentials chỉ để “hết CORS”.
+If review/deploy environments spin up dynamic subdomains, design a managed, revocable origin allowlist. Never use `setAllowedOriginPatterns(List.of("*"))` on endpoints with session credentials just to "stop CORS".
 
-### Origin: null là một trường hợp đặc biệt
+### Origin: null Is a Special Case
 
-Browser có thể serialize Origin thành `null` trong một số ngữ cảnh opaque origin như sandboxed iframe hoặc file URL:
+Browsers may serialize `Origin` as `null` in opaque origin contexts such as sandboxed iframes or file URLs:
 
 ~~~http
 Origin: null
 ~~~
 
-**Không mặc định cho phép `Access-Control-Allow-Origin: null` đối với API nhạy cảm**. Nhiều nguồn không đáng tin có thể tạo opaque origin, nên “cho phép null” không mang nghĩa chỉ tin một file local cụ thể.
+**Do not allow `Access-Control-Allow-Origin: null` by default on sensitive APIs.** Many untrusted sources can produce an opaque origin, so "allowing null" does not mean trusting only a specific local file.
 
-### Biểu thức tự viết không thay thế parser Origin
+### Custom String Expressions Do Not Replace Origin Parsers
 
-Nếu tự viết code kiểm tra CORS:
+If you hand-write CORS checks:
 
 ~~~java
 if (origin.endsWith("example.com")) {
-    // Phản ví dụ: kiểm tra hậu tố chuỗi không đủ an toàn.
+    // Anti-pattern: suffix string matching is unsafe.
 }
 ~~~
 
-thì một hostname không thuộc trust boundary có thể qua kiểm tra trong những điều kiện nhất định. Dùng cơ chế CORS do framework cung cấp, exact origins hoặc pattern có quy tắc chặt và đã review.
+a hostname outside your trust boundary can pass under certain conditions. Use the framework's built-in CORS mechanism, exact origins, or tightly constrained, reviewed patterns.
 
-## 17. Header Access-Control-Allow-Credentials và biến thể response lỗi
+## 17. Access-Control-Allow-Credentials Header and Error Response Variants
 
-Trong response có credentials, header:
+In credentialed responses, the header:
 
 ~~~http
 Access-Control-Allow-Credentials: true
 ~~~
 
-cần có giá trị theo cú pháp mong đợi; không dùng:
+must have the exact expected syntax; never treat forms like:
 
 ~~~http
 Access-Control-Allow-Credentials: True
 Access-Control-Allow-Credentials: true, true
 ~~~
 
-như thể các dạng đó tương đương. Khi nhiều tầng tự thêm `Access-Control-Allow-Credentials`, giá trị lặp hoặc bị gộp cũng có thể làm browser từ chối.
+as equivalent. When multiple layers inject `Access-Control-Allow-Credentials`, duplicated or merged values can also cause browser rejection.
 
-### Response 401/403/500 cũng là CORS response
+### 401/403/500 Responses Are Still CORS Responses
 
-Nếu actual API request có Origin hợp lệ nhưng authentication filter trả 401 trước khi một custom CORS middleware chạy, browser có thể thấy **CORS error** thay vì cho JavaScript đọc HTTP 401. Điều đó làm frontend không biết nên hiển thị login hay báo lỗi kết nối.
+If an actual API request carries a valid Origin yet an authentication filter returns 401 before custom CORS middleware runs, the browser may surface a **CORS error** instead of letting JavaScript read HTTP 401. That leaves the frontend unable to tell whether to prompt for login or report a network failure.
 
-Một cấu hình đúng cần:
+A proper configuration should:
 
-- Xử lý CORS ở vị trí thích hợp trước authentication/authorization.
-- Cho phép Origin hợp lệ nhận response lỗi có CORS headers phù hợp, **không tiết lộ thông tin nhạy cảm hơn mức cần thiết**.
-- Giữ 401/403 thật của authentication/authorization; không đổi chúng thành 200 để che lỗi.
-- Đảm bảo gateway/CDN error responses không thêm ACAO `*` bên cạnh ACAO đã tính.
+- Process CORS at the right position before authentication/authorization.
+- Allow valid Origins to read error responses with matching CORS headers, **without exposing more sensitive details than necessary**.
+- Preserve real 401/403 statuses from authentication/authorization rather than converting them to 200 to hide errors.
+- Ensure gateway/CDN error responses do not append ACAO `*` alongside an already computed ACAO.
 
-### Không tự gắn ACAO vào tất cả exception handlers
+### Do Not Sprinkle ACAO into Every Exception Handler
 
-Một `@ControllerAdvice` hoặc `ErrorWebExceptionHandler` thêm ACAO để “sửa CORS trên lỗi 500” có thể tạo xung đột với policy của security filter. Hãy để **CORS owner** xử lý header cho mọi response path đúng chức năng, test cả success và failure.
+A `@ControllerAdvice` or `ErrorWebExceptionHandler` injecting ACAO to "fix CORS on 500 errors" can conflict with the security filter's policy. Let the **CORS owner** handle headers cleanly across all response paths, and test both successes and failures.
 
-## 18. DevTools: nhìn đồng thời Origin và ACAO trên từng request
+## 18. DevTools: Inspect Both Origin and ACAO on Each Request
 
-Trong browser DevTools → Network, bắt đầu bằng một request lỗi có thể tái hiện. Bật Preserve log khi có redirect để không mất response preflight hoặc login. Ghi:
+In browser DevTools → Network, start with a reproducible failing request. Enable Preserve log across redirects so preflight or login responses aren't lost. Record:
 
-| Vị trí | Trường cần xem | Ý nghĩa |
+| Location | Fields to Inspect | Meaning |
 |---|---|---|
-| Document đang chạy | URL thật, scheme/host/port | Origin của JavaScript là gì? |
-| OPTIONS request (nếu có) | `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers` | Browser đang xin phép gì? |
-| OPTIONS response | Status, ACAO, Allow-Methods, Allow-Headers, ACAC | Browser đã chấp thuận preflight chưa? |
-| Actual request | `Origin`, method, URL, Cookie/Authorization presence | Có request thật được gửi không? |
-| Actual response | ACAO, ACAC, status, `Vary` | Tại sao JS không đọc được response? |
-| Redirect/error response | `Location`, ACAO, response source | Header sai chỉ ở error/redirect branch? |
+| Active document | Real URL, scheme/host/port | What is JavaScript's Origin? |
+| OPTIONS request (if any) | `Origin`, `Access-Control-Request-Method`, `Access-Control-Request-Headers` | What is the browser asking permission for? |
+| OPTIONS response | Status, ACAO, Allow-Methods, Allow-Headers, ACAC | Did the browser approve preflight? |
+| Actual request | `Origin`, method, URL, Cookie/Authorization presence | Was the real request sent? |
+| Actual response | ACAO, ACAC, status, `Vary` | Why couldn't JS read the response? |
+| Redirect/error response | `Location`, ACAO, response source | Are headers wrong only on error/redirect branches? |
 
-### Đừng chỉ nhìn Headers được DevTools gộp lại
+### Do Not Look Only at Headers Merged by DevTools
 
-Các công cụ có thể hiển thị ACAO lặp thành một dòng có dấu phẩy. Một số trình duyệt có thông báo dạng “multiple values” hoặc “not equal to the supplied origin”. Khi điều tra:
+Tools may render duplicate ACAO lines as one comma-separated line. Some browsers report messages like "multiple values" or "not equal to the supplied origin". When investigating:
 
-1. Ghi chính xác giá trị `Origin` của **request đang lỗi**.
-2. Ghi số lượng/dạng ACAO trong **response tương ứng**, không lấy ACAO từ request khác.
-3. So `https://app.example.com` với `http://app.example.com`, `https://staging.app.example.com` và port thực.
-4. Xem `Access-Control-Allow-Credentials` có đúng trong credentialed flow.
-5. Nếu GET thành công nhưng POST lỗi, kiểm tra **OPTIONS, POST, response POST** theo từng bước.
+1. Record the exact `Origin` of **the failing request**.
+2. Record the count and exact format of ACAO in **its corresponding response**, never taking ACAO from another request.
+3. Compare `https://app.example.com` against `http://app.example.com`, `https://staging.app.example.com`, and the actual port.
+4. Verify `Access-Control-Allow-Credentials` is accurate for credentialed flows.
+5. If GET succeeds while POST fails, inspect **OPTIONS, POST, and POST's response** step by step.
 
-**Nếu OPTIONS không xuất hiện**, có thể do request không cần preflight, browser có preflight cache, hoặc CSP/mixed content/network chặn trước khi gửi. Đừng coi “không có OPTIONS” là bằng chứng policy CORS không được dùng.
+**If OPTIONS is absent**, the request may not require preflight, the browser may have cached preflight, or CSP/mixed content/network blocked it before sending. Do not treat "no OPTIONS" as proof that the CORS policy wasn't used.
 
-### Không chia sẻ nguyên secrets
+### Never Share Raw Secrets
 
-Trong ảnh Network hoặc log kỹ thuật, che `Cookie`, `Authorization`, CSRF header values và thông tin cá nhân. Để chẩn đoán CORS chỉ cần **tên header, Origin, status, ACAO/ACAC, path và request ID**. Không chụp lại Bearer token hoặc session ID.
+In Network screenshots or technical logs, redact `Cookie`, `Authorization`, CSRF header values, and personal data. Diagnosing CORS requires only **header names, Origin, status, ACAO/ACAC, path, and request ID**. Never capture Bearer tokens or session IDs.
 
-## 19. Curl: tái hiện preflight đúng bộ header
+## 19. Curl: Reproducing Preflight with Exact Headers
 
-Trong lab có quyền kiểm soát, giả lập preflight mà browser có thể gửi:
+In an authorized lab, simulate the preflight a browser sends:
 
 ~~~bash
 curl -i -X OPTIONS 'https://api.example.com/api/profile' \
@@ -776,7 +776,7 @@ curl -i -X OPTIONS 'https://api.example.com/api/profile' \
   -H 'Access-Control-Request-Headers: content-type,x-csrf-token'
 ~~~
 
-Khi response là:
+When the response is:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -785,9 +785,9 @@ Access-Control-Allow-Origin: *
 Access-Control-Allow-Methods: GET,POST,PUT
 ~~~
 
-thì lỗi duplicate ACAO đã có ngay ở preflight. Tìm owner ở tầng response.
+the duplicate ACAO bug is already visible on preflight. Locate the owner at the response layer.
 
-### Đối chứng Origin không khớp
+### Mismatched Origin Control Check
 
 ~~~bash
 curl -i -X OPTIONS 'https://api.example.com/api/profile' \
@@ -796,96 +796,96 @@ curl -i -X OPTIONS 'https://api.example.com/api/profile' \
   -H 'Access-Control-Request-Headers: content-type,x-csrf-token'
 ~~~
 
-Nếu staging origin chưa được cấp phép, framework có thể trả `403 Invalid CORS request` hoặc một response không được browser chấp thuận; **đây có thể là quyết định bảo mật đúng**, không phải lúc nào cũng cần sửa thành 200.
+If the staging origin is not allowlisted, the framework may return `403 Invalid CORS request` or a response the browser rejects; **this may be the right security decision**, not something you always want to turn into 200.
 
-### Không tự mang credentials vào preflight
+### Do Not Inject Credentials into Preflight
 
-CORS preflight của browser thường không kèm Cookie hoặc Bearer credential của actual request:
+Browser CORS preflights do not carry actual-request Cookies or Bearer credentials:
 
 ~~~http
 Origin: https://app.example.com
 Access-Control-Request-Headers: authorization,x-csrf-token
 ~~~
 
-Trong trường hợp này browser chỉ hỏi có được gửi **tên header** `Authorization` và `X-CSRF-TOKEN` sau đó hay không; preflight không gửi giá trị secret.
+Here the browser is only asking whether it may later send the **header names** `Authorization` and `X-CSRF-TOKEN`; preflight sends no secret values.
 
-### Curl không thực thi CORS như browser
+### Curl Does Not Enforce CORS Like a Browser
 
-`curl` nhận 200 và in JSON là kết quả HTTP client; nó **không chứng minh JavaScript cross-origin được browser cho đọc**. Khi cần kết luận, kết hợp response headers từ curl với DevTools/Playwright.
+`curl` getting 200 and printing JSON is an HTTP client result; it **does not prove a browser permits cross-origin JavaScript to read it**. To conclude, combine curl response headers with DevTools/Playwright.
 
-Không dùng `-L` khi đang muốn tìm redirect 301/302 của preflight vì nó có thể che response ban đầu. Không thêm `-k` để bỏ kiểm tra TLS làm “cách sửa CORS”; lỗi certificate/TLS phải được chẩn đoán và sửa riêng.
+Avoid `-L` when checking for 301/302 preflight redirects because it hides the initial response. Never add `-k` to skip TLS checks as a "CORS fix"; diagnose and fix certificate/TLS errors separately.
 
-## 20. So sánh tại Spring origin và đường public để tìm tầng thêm header
+## 20. Comparing Spring Origin Against Public Path to Find the Header-Adding Layer
 
-Đây là phép thử quan trọng nhất cho **duplicate ACAO do hạ tầng**.
+This is the single most important check for **infrastructure-caused duplicate ACAO**.
 
 ~~~text
 Browser
   -> https://api.example.com  (public CDN/gateway)
-  -> http://spring-service:8080  (origin nội bộ)
+  -> http://spring-service:8080  (internal origin)
 ~~~
 
-Ở môi trường kiểm thử được phép, gửi **cùng method, path, Origin và ACR headers** tới hai điểm:
+In an authorized test environment, send the **exact same method, path, Origin, and ACR headers** to both endpoints:
 
-| Quan sát | Diễn giải |
+| Observation | Interpretation |
 |---|---|
-| Origin trả 1 ACAO, public trả 2 ACAO | Có tầng phía trước thêm header |
-| Origin đã trả 2 ACAO | Điều tra Spring/custom filters/handlers hoặc proxy còn gần origin |
-| Origin trả ACAO đúng, public trả ACAO sai | Gateway rewrite/override hoặc cache |
-| OPTIONS origin 200, public 401/403/405 | Edge/proxy có thể chặn preflight trước CORS |
-| Origin và public đều đúng, browser vẫn lỗi | Kiểm tra URL/Origin thực, credentials, CSP, redirect và browser behavior |
+| Origin returns 1 ACAO, public returns 2 ACAOs | An upstream edge/gateway layer appended a header |
+| Origin already returns 2 ACAOs | Investigate Spring/custom filters/handlers or an inner proxy near origin |
+| Origin returns right ACAO, public returns wrong ACAO | Gateway rewrite/override or caching |
+| Origin OPTIONS returns 200, public returns 401/403/405 | Edge/proxy likely blocks preflight before CORS |
+| Both origin and public are clean, browser still fails | Check real URL/Origin, credentials, CSP, redirects, and browser behavior |
 
-**Đừng dùng “direct origin URL” tùy tiện trên production** nếu nó bỏ qua authentication hoặc network boundary. Chỉ thử trong staging/đường quản trị đã được cấp phép, dùng DNS/routing phù hợp. Nếu không thể gọi trực tiếp origin, đối chiếu có kiểm soát các access logs và header snapshots tại proxy.
+**Never use a "direct origin URL" arbitrarily in production** if it bypasses authentication or network boundaries. Test only in staging or authorized admin paths using proper DNS/routing. If direct origin access is unavailable, compare controlled access logs and header snapshots at the proxy.
 
-### Chọn đúng Host và đường đi
+### Match Host and Path Accurately
 
-Khi proxy thay host hoặc path, một request tới origin bằng URL nội bộ có thể được chọn sang virtual host/security chain khác với public request. Để phép thử có giá trị:
+When a proxy alters host or path, a request sent directly to origin via an internal URL may hit a different virtual host or security chain than public traffic. To keep the comparison valid:
 
-1. Ghi public URL và upstream route.
-2. Bảo đảm path cuối cùng thực nhận tại Spring tương đương.
-3. Nếu cần, sử dụng header forwarded/Host **chỉ trên môi trường cho phép** với trust boundary đúng.
-4. So cùng Origin và CORS policy version.
-5. Đối chiếu response theo request ID, không so hai request tình cờ khác route.
+1. Record the public URL and upstream route.
+2. Ensure the final path received by Spring is equivalent.
+3. If needed, supply forwarded/Host headers **only in authorized test environments** within trust boundaries.
+4. Compare the same Origin and CORS policy version.
+5. Match responses by request ID rather than comparing two requests that hit different routes.
 
-## 21. Lỗi trùng chỉ xuất hiện với 401/403/500 hoặc redirect
+## 21. Duplication Only Appears on 401/403/500 or Redirects
 
-Một hệ thống có thể:
+A system might behave like this:
 
 ~~~text
-GET /api/public/ping -> 200 + ACAO đúng (Spring)
-GET /api/profile     -> 401 + ACAO trùng (Gateway error handler)
-POST /api/profile    -> 403 + ACAO thiếu (Security entry point trước CORS)
+GET /api/public/ping -> 200 + valid ACAO (Spring)
+GET /api/profile     -> 401 + duplicate ACAO (Gateway error handler)
+POST /api/profile    -> 403 + missing ACAO (Security entry point before CORS)
 ~~~
 
-Nếu chỉ test 200 happy path, sẽ bỏ sót lỗi ở response lỗi.
+Testing only the 200 happy path will miss bugs on error responses.
 
-### Cách lập ma trận kiểm tra
+### Test Matrix to Build
 
-| Response branch | Mục tiêu xác nhận |
+| Response Branch | Verification Goal |
 |---|---|
-| Public GET thành công | ACAO một giá trị đúng |
-| Authenticated GET thiếu session | 401/302 thật, ACAO đúng nếu origin được phép |
-| POST có session nhưng thiếu CSRF | CSRF 403 thật, không thêm ACAO lần hai |
-| User thiếu quyền | Authorization 403 thật, browser đọc status theo CORS contract |
-| Controller validation 400 | Không mất ACAO khi error handler trả body |
-| Internal error 500 | Không phản chiếu Origin bừa bãi, không rò exception |
-| Redirect 301/302/307/308 | Location/canonical URL hợp lý, không phụ thuộc vào redirect của preflight |
+| Public GET success | Single valid ACAO |
+| Authenticated GET missing session | Real 401/302, valid ACAO if origin is allowed |
+| POST with session but missing CSRF | Real CSRF 403, no second ACAO added |
+| User missing permissions | Real authorization 403, browser reads status per CORS contract |
+| Controller validation 400 | ACAO preserved when error handler returns body |
+| Internal error 500 | Does not reflect arbitrary Origins or leak exceptions |
+| Redirect 301/302/307/308 | Sensible `Location`/canonical URL, preflight does not rely on redirects |
 
-Lưu ý: HTTP error response có CORS headers phù hợp **không có nghĩa** browser hay frontend được phép thực hiện nghiệp vụ; nó chỉ giúp frontend đọc status/body an toàn theo policy.
+Note: an HTTP error response carrying valid CORS headers **does not mean** the browser or frontend gained business access; it merely allows the frontend to read the error status/body safely per policy.
 
-### Quy tắc an toàn
+### Safety Rule
 
-Không thêm:
+Never add:
 
 ~~~http
 Access-Control-Allow-Origin: *
 ~~~
 
-vào mọi error response của proxy để giấu lỗi. Nếu response đã có một ACAO hợp lệ, gateway thêm wildcard có thể **làm lỗi nặng hơn**; với credentials wildcard càng sai.
+to every proxy error response to mask failures. If the response already carries a valid ACAO, a gateway appending wildcard can **make the error worse**; with credentials, wildcard is flatly invalid.
 
-## 22. MockMvc: khẳng định ACAO chỉ có một giá trị
+## 22. MockMvc: Asserting ACAO Has Exactly One Value
 
-Giả định Servlet app có `CorsConfigurationSource` và `SecurityFilterChain` như mục 11. Khi kiểm thử, **không chỉ assert getHeader() trả origin mong đợi**, vì điều đó có thể không phát hiện nhiều values.
+Assume the Servlet app has `CorsConfigurationSource` and `SecurityFilterChain` from section 11. When testing, **do not assert only `getHeader()` returning the expected origin**, because that can miss multiple values.
 
 ~~~java
 import java.util.Collection;
@@ -910,12 +910,12 @@ assertEquals("https://app.example.com",
     acao.iterator().next(), "ACAO must match request Origin");
 ~~~
 
-Ví dụ kỳ vọng `CorsFilter` mặc định của Spring trả HTTP 200 cho preflight; một custom CORS handler có thể trả 204, khi đó điều chỉnh assertion status theo hợp đồng thực tế. Kiểm tra `Collection.size()==1` và **giá trị chính xác**: nếu một proxy gộp hai ACAO thành cùng một string chứa dấu phẩy, chỉ kiểm tra size là chưa đủ.
+This example expects Spring's default `CorsFilter` to return HTTP 200 on preflight; if a custom CORS handler returns 204, adjust the status assertion to match your contract. Check both `Collection.size() == 1` and **exact value**: if a proxy merged two ACAOs into one comma-containing string, checking size alone is insufficient.
 
-### Test Origin khác và Origin không được phép
+### Testing Another Allowed Origin and a Disallowed Origin
 
 ~~~java
-// Đã được cho phép trong cấu hình ví dụ.
+// Permitted in the example configuration.
 MvcResult staging = mockMvc.perform(options("/api/profile")
         .header("Origin", "https://staging.app.example.com")
         .header("Access-Control-Request-Method", "POST"))
@@ -925,16 +925,16 @@ MvcResult staging = mockMvc.perform(options("/api/profile")
 assertEquals("https://staging.app.example.com",
     staging.getResponse().getHeader("Access-Control-Allow-Origin"));
 
-// Không nằm trong allowlist.
+// Not in allowlist.
 mockMvc.perform(options("/api/profile")
         .header("Origin", "https://untrusted.example.net")
         .header("Access-Control-Request-Method", "POST"))
     .andExpect(status().isForbidden());
 ~~~
 
-Test cuối mô phỏng Spring CorsFilter chuẩn thường trả 403 khi Origin không hợp lệ. Nếu ứng dụng có custom processor/gateway trả status khác, kiểm tra policy thực tế **không cho browser chấp thuận** thay vì ép mọi triển khai có cùng mã lỗi.
+The final test assumes standard Spring `CorsFilter` returning 403 for an invalid Origin. If a custom processor/gateway returns another status, verify the real policy **denies browser approval** rather than forcing identical error codes everywhere.
 
-### Test origin khác scheme/port
+### Testing Different Scheme/Port Origins
 
 ~~~java
 mockMvc.perform(options("/api/profile")
@@ -948,11 +948,11 @@ mockMvc.perform(options("/api/profile")
     .andExpect(status().isForbidden());
 ~~~
 
-Hai negative cases phát hiện các bug mà một test chỉ so hostname có thể bỏ qua. Không dùng `allowedOriginPatterns("*")` để làm chúng thành công một cách ngầm định.
+These two negative cases catch bugs that hostname-only checks miss. Never use `allowedOriginPatterns("*")` to make them pass implicitly.
 
-## 23. MockMvc: kiểm tra actual response và lỗi CSRF độc lập
+## 23. MockMvc: Testing Actual Responses and CSRF Failures Independently
 
-Giả định controller demo `POST /api/profile` trả 204 khi được phép:
+Assume demo controller `POST /api/profile` returns 204 when permitted:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -987,13 +987,13 @@ assertEquals("https://app.example.com", csrfDenied.getResponse()
     .getHeader("Access-Control-Allow-Origin"));
 ~~~
 
-**Điều kiện:** project có dependency `spring-security-test`, MockMvc gắn Spring Security filters, endpoint tồn tại, authentication/authorization cho phép user demo và controller trả 204. Đây là ví dụ đặt trong test method, không phải test class biên dịch độc lập.
+**Conditions:** the project includes `spring-security-test`, MockMvc wires Spring Security filters, the endpoint exists, auth/authorization permits the demo user, and the controller returns 204. This snippet goes inside an existing test method, not as a standalone compiling class.
 
-Không thấy ACAO trên một 403 tùy biến thì phải xác định CORS filter order hoặc handler đã tạo response; **đừng sửa bằng cách tắt CSRF**. Test `with(csrf())` còn không chứng minh browser thật biết lấy CSRF token; muốn chứng minh điều đó cần test GET token → POST cùng cookie/session.
+If ACAO is missing on a custom 403, inspect CORS filter order or whichever handler wrote the response; **do not fix by disabling CSRF**. Also note `with(csrf())` does not prove a real browser can fetch CSRF tokens; prove that with `GET token → POST` sharing cookies/session.
 
-## 24. CORS đơn nhưng sai Origin do cache hoặc nhiều environment
+## 24. Single ACAO with Wrong Origin Due to Caching or Multiple Environments
 
-Một lỗi dễ hiểu sai:
+An easily misunderstood bug:
 
 ~~~http
 Origin: https://preview-123.app.example.com
@@ -1001,19 +1001,19 @@ Origin: https://preview-123.app.example.com
 Access-Control-Allow-Origin: https://app.example.com
 ~~~
 
-Không có ACAO duplicate. Có thể:
+There is no duplicate ACAO. Possibilities:
 
-- Frontend preview origin chưa được phép.
-- Environment variables của Spring/gateway chỉ chứa production origin.
-- Proxy trả response cache của production Origin.
-- Canonical redirect đưa request sang host/port khác.
-- Một error handler hard-code origin mặc định, bỏ qua Origin hợp lệ của request.
+- Frontend preview origin is not yet allowlisted.
+- Spring/gateway environment variables contain only the production origin.
+- A proxy served a cached response built for the production Origin.
+- A canonical redirect shifted the request to another host/port.
+- An error handler hard-codes a default origin, ignoring the request's valid Origin.
 
-**Phép thử:** gọi OPTIONS và actual GET từ từng origin được phép; so ACAO tại Spring origin và public CDN; kiểm tra `Vary: Origin`, cache status và config version. Chỉ thêm preview origin theo quy trình đã review, tránh mở toàn bộ `https://*.example.com` nếu có subdomain không đáng tin.
+**Verification test:** call OPTIONS and actual GET from each allowed origin; compare ACAO at Spring origin vs. public CDN; inspect `Vary: Origin`, cache status, and config version. Add preview origins only via a reviewed process rather than opening all of `https://*.example.com` if untrusted subdomains exist.
 
-## 25. WebTestClient: kiểm thử ACAO trong Reactive/WebFlux
+## 25. WebTestClient: Testing ACAO in Reactive/WebFlux
 
-Với cấu hình Reactive tại mục 14, một preflight không cần mock authentication:
+With the Reactive setup from section 14, a preflight needs no mock authentication:
 
 ~~~java
 import java.util.List;
@@ -1035,7 +1035,7 @@ List<String> allowOrigin = preflight.getResponseHeaders()
     .getOrEmpty("Access-Control-Allow-Origin");
 assertEquals(List.of("https://app.example.com"), allowOrigin);
 
-// Origin không có trong danh sách được duyệt.
+// Origin not on the approved list.
 webTestClient.options()
     .uri("/api/profile")
     .header("Origin", "https://untrusted.example.net")
@@ -1044,21 +1044,21 @@ webTestClient.options()
     .expectStatus().isForbidden();
 ~~~
 
-Như Servlet, test này giả định Spring CORS processor mặc định trả 200 cho preflight hợp lệ và 403 cho Origin không hợp lệ. Nếu stack đã custom CORS handler/response status, thay assertion HTTP cụ thể nhưng vẫn phải xác minh **browser không được chấp thuận với Origin sai**.
+As in Servlet, this assumes Spring's default CORS processor returns 200 for valid preflight and 403 for invalid Origin. If the stack customizes CORS handler statuses, adapt the HTTP status assertion while still verifying **the browser is denied for wrong Origins**.
 
-### Đọc danh sách header, không chỉ lấy giá trị đầu tiên
+### Read the Full Header List, Not Just the First Value
 
-`getResponseHeaders().getOrEmpty("Access-Control-Allow-Origin")` trả danh sách giá trị mà WebTestClient nhìn thấy. So với `List.of(expectedOrigin)` giúp phát hiện cả tình huống:
+`getResponseHeaders().getOrEmpty("Access-Control-Allow-Origin")` returns all values WebTestClient sees. Comparing against `List.of(expectedOrigin)` catches all three issues:
 
-- Hai giá trị header tách biệt.
-- Một giá trị đã bị gộp thành `expectedOrigin, *`.
-- Một ACAO duy nhất nhưng không đúng origin.
+- Two separate header values.
+- One value merged into `expectedOrigin, *`.
+- A single ACAO that mismatches the origin.
 
-Test chỉ quan sát mock/reactive response, **không phát hiện ACAO do gateway thêm sau Spring**. Với lỗi production, cần thêm test qua HTTP public URL.
+Tests observing only the mock/reactive response **cannot catch ACAOs appended by a gateway after Spring**. For production issues, add tests over the public HTTP URL.
 
-## 26. WebTestClient: actual response, CSRF và lỗi không được che bởi CORS
+## 26. WebTestClient: Actual Responses, CSRF, and Errors Not Masked by CORS
 
-Giả sử WebFlux có endpoint `POST /api/profile` trả 204 khi user có quyền và CSRF token hợp lệ:
+Assume WebFlux has `POST /api/profile` returning 204 when the user is authorized with a valid CSRF token:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -1101,9 +1101,9 @@ assertEquals(List.of("https://app.example.com"),
         .getOrEmpty("Access-Control-Allow-Origin"));
 ~~~
 
-Ví dụ giả định route đã có controller chấp nhận JSON, trả 204 sau authorization và CSRF validation; `spring-security-test` được cấu hình. Nếu API dùng Bearer-only stateless hoặc custom denial handler, thay test theo đúng auth contract. **CORS hợp lệ không có nghĩa POST thiếu CSRF phải thành công.**
+Assumes the route has a controller accepting JSON and returning 204 after authorization and CSRF validation, with `spring-security-test` configured. For stateless Bearer-only APIs or custom denial handlers, adjust tests to match the auth contract. **Valid CORS does not mean POST without CSRF should succeed.**
 
-### Minimal controller fixture của lab
+### Minimal Lab Controller Fixture
 
 ~~~java
 import java.util.Map;
@@ -1122,17 +1122,17 @@ class ApiLabController {
 
     @PostMapping("/api/profile")
     ResponseEntity<Void> update(@RequestBody Map<String, String> body) {
-        // Chỉ dùng trong môi trường kiểm thử, không ghi dữ liệu thật.
+        // Test environment only; performs no real data writes.
         return ResponseEntity.noContent().build();
     }
 }
 ~~~
 
-Không copy controller demo này sang production mà thiếu validation và resource-level authorization. CSRF bảo vệ một kiểu tấn công liên quan browser credentials, không thay thế kiểm tra quyền sở hữu tài nguyên.
+Never copy this demo controller to production without validation and resource-level authorization. CSRF protects against browser-credentialed cross-site attacks, not missing resource-ownership checks.
 
-## 27. Playwright: kiểm tra chính browser có đọc được response
+## 27. Playwright: Verifying Whether the Browser Actually Reads the Response
 
-Một HTTP client có thể nhận 200 ngay cả khi CORS response sai. Với browser E2E, hãy đặt frontend và API trên **hai origins thật**, HTTPS với certificate hợp lệ trong môi trường test. Ví dụ:
+An HTTP client can receive 200 even when CORS headers are invalid. For browser E2E, place frontend and API on **two real origins** over HTTPS with valid test certificates. Example:
 
 ~~~text
 Frontend: https://app.example.test/test-page
@@ -1142,14 +1142,14 @@ Spring/Gateway lab CORS allowlist:
   https://app.example.test
 ~~~
 
-Các hostname chỉ là ví dụ dùng trong lab do đội kiểm thử thiết lập; chúng không tự tồn tại. Nếu dùng bộ config các mục trên, đổi allowlist **trong môi trường lab** cho phù hợp.
+These hostnames are lab examples configured by the QA team; they do not exist automatically. If reusing configs from earlier sections, update the allowlist **in the lab environment** to match.
 
-### Test Origin hợp lệ
+### Testing a Valid Origin
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
 
-test("frontend origin hợp lệ đọc được API", async ({ page }) => {
+test("valid frontend origin can read API", async ({ page }) => {
   await page.goto("https://app.example.test/test-page");
 
   const result = await page.evaluate(async () => {
@@ -1157,7 +1157,7 @@ test("frontend origin hợp lệ đọc được API", async ({ page }) => {
       "https://api.example.test/api/public/ping",
       {
         method: "GET",
-        // Header tùy chỉnh chỉ để kích hoạt preflight ở lab:
+        // Custom header solely to trigger preflight in the lab:
         headers: { "X-CSRF-TOKEN": "lab-placeholder" }
       }
     );
@@ -1172,14 +1172,14 @@ test("frontend origin hợp lệ đọc được API", async ({ page }) => {
 });
 ~~~
 
-Test giả định `/test-page` không bị CSP `connect-src` chặn API và policy cho `X-CSRF-TOKEN`; API ping không dùng token placeholder làm chứng cứ CSRF. Test này chỉ đo khả năng **browser gửi và đọc GET cross-origin** qua preflight.
+This test assumes `/test-page` is not blocked by CSP `connect-src` from calling the API and the policy allows `X-CSRF-TOKEN`; the ping API does not treat the placeholder token as CSRF proof. It purely measures the **browser's ability to send and read a cross-origin GET** after preflight.
 
-### Test Origin không được phép
+### Testing a Disallowed Origin
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
 
-test("origin không hợp lệ không đọc được response", async ({ page }) => {
+test("invalid origin cannot read response", async ({ page }) => {
   await page.goto("https://untrusted.example.test/test-page");
 
   const blocked = await page.evaluate(async () => {
@@ -1197,17 +1197,17 @@ test("origin không hợp lệ không đọc được response", async ({ page }
 });
 ~~~
 
-Một `fetch` bị reject **cũng có thể do DNS, TLS, CSP hoặc network**, không chỉ CORS. Với negative test, cần đối chiếu browser Console/Network và API/gateway access logs để chứng minh nguyên nhân. Không phải chỉ thấy test `blocked === true` là kết luận policy CORS đúng.
+A rejected `fetch` **can also stem from DNS, TLS, CSP, or networking**, not just CORS. For negative tests, correlate browser Console/Network and API/gateway access logs to prove the cause. Never conclude the CORS policy is right solely from seeing `blocked === true`.
 
-### Test duplicate headers qua gateway
+### Testing Duplicate Headers Through a Gateway
 
-Trong một **môi trường lab có gateway cố tình thêm ACAO trùng**, cùng test Origin hợp lệ phải thất bại ở browser; khi bỏ header writer trùng ở gateway, test sẽ thành công. Đừng kiểm thử bằng cách vô hiệu browser web security hoặc cài tiện ích bỏ CORS: như vậy mất chính cơ chế cần xác minh.
+In a **lab environment where a gateway intentionally appends a duplicate ACAO**, the exact same valid-Origin test must fail in the browser; once the duplicate header writer is removed from the gateway, the test passes. Never test with browser web security disabled or CORS-bypass extensions: doing so defeats the very mechanism under test.
 
-**Hạn chế của Playwright request events:** preflight được cache/hiển thị khác nhau giữa browser engines; không viết assertion phụ thuộc tuyệt đối vào việc Playwright luôn bắt được OPTIONS dưới dạng event thông thường. Dùng browser fetch để xác nhận hành vi và proxy logs/curl để xác nhận header của preflight.
+**Limitation of Playwright request events:** preflights are cached and surfaced differently across browser engines; avoid assertions strictly requiring Playwright to intercept OPTIONS as a regular request event. Use browser `fetch` to verify behavior and proxy logs/curl to verify preflight headers.
 
-## 28. Những lỗi CORS từ hạ tầng mà MockMvc không thể nhìn thấy
+## 28. Infrastructure CORS Bugs Invisible to MockMvc
 
-Một sơ đồ production:
+A production topology:
 
 ~~~text
 Browser
@@ -1217,55 +1217,55 @@ Browser
   -> Spring Boot API
 ~~~
 
-Các sự cố đặc thù:
+Characteristic incidents:
 
-1. CDN hoặc ingress thêm ACAO vào response vốn đã có ACAO.
-2. Gateway tự phản hồi OPTIONS nhưng upstream Spring trả ACAO khác trên actual response.
-3. WAF sinh response 403 có ACAO `*` thay vì origin được phép.
-4. HTTP/2 hoặc reverse proxy ghép nhiều header lines thành một giá trị chứa dấu phẩy.
-5. CDN cache một ACAO variant rồi trả cho Origin khác.
-6. Redirect sau login làm frontend gọi API tại hostname/port khác, không có trong allowlist.
-7. Một rule chỉ áp dụng cho `/api/v1/**`, trong khi version mới dùng `/api/v2/**`.
-8. Gateway strip `Vary: Origin` hoặc bộ headers CORS trên error branches.
+1. CDN or ingress appends ACAO onto a response that already carries ACAO.
+2. Gateway handles OPTIONS itself, while upstream Spring emits a different ACAO on the actual response.
+3. WAF generates a 403 response with ACAO `*` instead of the allowed origin.
+4. HTTP/2 or a reverse proxy folds multiple header lines into one comma-separated string.
+5. CDN caches one ACAO variant and serves it to a different Origin.
+6. A post-login redirect causes the frontend to call the API at a different hostname/port absent from the allowlist.
+7. A rule applies only to `/api/v1/**`, while the new release uses `/api/v2/**`.
+8. Gateway strips `Vary: Origin` or CORS headers on error branches.
 
-### Nguyên tắc điều tra
+### Investigation Principles
 
-- **So response Spring gốc và public**, theo cùng request metadata.
-- Ghi phiên bản CORS config ở từng tầng.
-- Xác định gateway có *add*, *set*, *append*, *preserve* hoặc *strip* header.
-- Kiểm tra **OPTIONS và actual response** qua đường public.
-- Khi bỏ nguồn header trùng, xác nhận origin không được phép vẫn bị từ chối.
-- Đảm bảo không tạo side effect nghiệp vụ trong phép thử POST nếu không cần; dùng GET ping hoặc fixtures an toàn trước.
+- **Compare original Spring and public responses** using identical request metadata.
+- Record the CORS config version at each layer.
+- Determine whether the gateway *adds*, *sets*, *appends*, *preserves*, or *strips* headers.
+- Test both **OPTIONS and actual responses** through the public path.
+- After removing a duplicate header writer, confirm disallowed origins remain rejected.
+- Avoid business side effects during POST tests when unnecessary; start with GET ping or safe fixtures.
 
-Một code change trong Spring không thể sửa ACAO do CDN thêm **sau khi Spring đã trả response**. Chỉ sửa tầng đã được chứng minh là nguồn lỗi.
+A Spring code change cannot fix an ACAO added by a CDN **after Spring already returned its response**. Fix only the layer proven to be the fault source.
 
-## 29. CSP, HTTPS và proxy redirect cũng có thể được báo như lỗi CORS
+## 29. CSP, HTTPS, and Proxy Redirects Can Also Surface as CORS Errors
 
-Một frontend có CSP:
+A frontend with CSP:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; connect-src 'self'
 ~~~
 
-và gọi `https://api.example.com` từ `https://app.example.com`. Browser có thể chặn trước khi gửi vì `connect-src` không cho API origin. Khi đó **không có HTTP response ACAO để phân tích**.
+calling `https://api.example.com` from `https://app.example.com` can be blocked by the browser before sending because `connect-src` disallows the API origin. In that case, **there is no HTTP ACAO response to analyze**.
 
-Các tình huống khác:
+Other scenarios:
 
-- HTTP API được gọi từ HTTPS document bị mixed-content policy chặn hoặc được browser nâng cấp theo policy.
-- Preflight nhận redirect từ HTTP tới HTTPS hoặc từ `/api/profile` tới `/api/profile/`.
-- Certificate/TLS handshake thất bại.
-- Service worker trả response khác với API mạng thực.
-- Browser extension hoặc enterprise policy chặn request.
+- An HTTP API called from an HTTPS document is blocked by mixed-content policy or upgraded by the browser.
+- Preflight receives a redirect from HTTP to HTTPS or `/api/profile` to `/api/profile/`.
+- Certificate/TLS handshake fails.
+- A service worker returns a response differing from the real network API.
+- A browser extension or enterprise policy blocks the request.
 
-**Phân biệt bằng chứng:** xem Network request thật sự xuất hiện chưa, Console nêu CSP/mixed content/TLS hay ACAO mismatch, redirect chain và origin public. Không nới CORS khi lỗi còn chưa tới CORS layer.
+**Separate via evidence:** check whether a real Network request appears, whether Console cites CSP/mixed content/TLS vs. ACAO mismatch, the redirect chain, and the public origin. Do not relax CORS when the failure occurs before the CORS layer.
 
-### CORS không thay thế CSP
+### CORS Does Not Replace CSP
 
-`connect-src` kiểm soát nơi tài liệu được kết nối, còn CORS kiểm soát quyền đọc response cross-origin. Một request phải thỏa **cả hai** nếu applicable. Không dùng `'unsafe-inline'` CSP hay vô hiệu HSTS để sửa ACAO duplicate.
+`connect-src` controls where a document may connect, while CORS controls cross-origin response reading. A request must satisfy **both** where applicable. Never add `'unsafe-inline'` CSP or disable HSTS to fix duplicate ACAO.
 
-## 30. Cookie/session và CSRF: vì sao ACAO đúng chưa đủ
+## 30. Cookies/Sessions and CSRF: Why Valid ACAO Is Still Not Enough
 
-Một SPA credentialed:
+A credentialed SPA:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/profile", {
@@ -1279,28 +1279,28 @@ const response = await fetch("https://api.example.com/api/profile", {
 });
 ~~~
 
-Sau khi CORS được sửa:
+Once CORS is fixed:
 
-| Tình huống | Kết quả có thể thấy | Điều cần sửa |
+| Situation | Possible Outcome | What to Fix |
 |---|---|---|
-| Session cookie không gửi vì `Domain`/`Path`/`SameSite`/`Secure` | 401/302 login hoặc CSRF 403 | Cookie/session/credentials; không nới CORS |
-| JS không gửi CSRF header hợp lệ | 403 từ CSRF filter | Bootstrap token đúng ngữ cảnh |
-| Token cũ sau login/logout | 403 CSRF | Tải token mới, giữ đúng session |
-| User thiếu quyền | 403 authorization | Role/scope/ownership, không tắt CSRF |
-| HTTP firewall từ chối URL | 400 hoặc custom rejection | Sửa canonical URL/request |
-| Tất cả hợp lệ, controller xử lý | 2xx/3xx/4xx theo nghiệp vụ | Kiểm thử response/side effects |
+| Session cookie omitted due to `Domain`/`Path`/`SameSite`/`Secure` | 401/302 login or CSRF 403 | Cookie/session/credentials; do not loosen CORS |
+| JS fails to send a valid CSRF header | 403 from CSRF filter | Bootstrap token in the right context |
+| Stale token after login/logout | 403 CSRF | Fetch fresh token while keeping the right session |
+| User lacks permissions | 403 authorization | Role/scope/ownership; do not disable CSRF |
+| HTTP firewall rejects URL | 400 or custom rejection | Fix canonical URL/request |
+| Everything valid, controller runs | 2xx/3xx/4xx per business logic | Test response/side effects |
 
-**Cẩn trọng:** khi CORS sai, actual POST có thể **đã thực thi**, browser chỉ không đọc được response. Không tự retry POST thanh toán/đặt hàng để “chữa” lỗi CORS; cần xác minh trạng thái nghiệp vụ và dùng idempotency controls nếu phù hợp.
+**Be careful:** when CORS fails, the actual POST may **have already executed** while the browser merely blocked reading the response. Never auto-retry payment/order POSTs to "fix" a CORS error; verify business state and use idempotency controls where appropriate.
 
-### Fetch credentials không bỏ qua cookie policy
+### Fetch Credentials Do Not Bypass Cookie Policy
 
-`credentials: "include"` cho phép trình duyệt gửi credentials cross-origin khi cookie đủ điều kiện, nhưng nó **không bỏ qua** cookie Secure/SameSite/Domain/Path, third-party cookie restrictions hoặc CORS.
+`credentials: "include"` allows the browser to send credentials cross-origin when cookies qualify, yet it **never bypasses** `Secure`/`SameSite`/`Domain`/`Path`, third-party cookie restrictions, or CORS.
 
-Đừng dùng ACAO wildcard để “làm cookie đi được”. ACAO điều khiển quyền đọc response; cookie policy thuộc một lớp khác.
+Never use wildcard ACAO to "make cookies travel". ACAO controls response readability; cookie policy belongs to a different layer.
 
-## 31. Kịch bản A — Spring đúng một ACAO, Nginx/gateway thêm ACAO thứ hai
+## 31. Scenario A — Spring Emits One ACAO, Nginx/Gateway Appends a Second ACAO
 
-**Hiện tượng:** local Spring Boot và test MockMvc đều PASS; staging qua reverse proxy thì browser báo multiple ACAO values.
+**Symptom:** local Spring Boot and MockMvc tests pass; staging behind a reverse proxy triggers browser errors about multiple ACAO values.
 
 ~~~text
 Spring origin:
@@ -1313,23 +1313,23 @@ Public HTTPS gateway:
   Access-Control-Allow-Origin: *
 ~~~
 
-**Bằng chứng cần thu:** cùng request GET/OPTIONS, Origin/path giống nhau; so response headers ở Spring origin và public URL. Trong gateway config, tìm rule thêm ACAO áp toàn cục, đặc biệt trên mọi status code hoặc trong error handler.
+**Evidence to collect:** same GET/OPTIONS request with identical Origin/path; compare response headers at Spring origin vs. public URL. In gateway config, locate global ACAO-adding rules, especially rules applying to every status code or inside error handlers.
 
-**Cách sửa đúng:** chọn Spring làm CORS owner **hoặc** gateway làm CORS owner cho route; bỏ nguồn header writer trùng. Nếu gateway chỉ forward, giữ ACAO Spring và không tự append. Nếu gateway xử lý CORS, policy phải được áp dụng nhất quán cho preflight lẫn actual/error response và Spring không phát xung đột.
+**Proper fix:** designate either Spring **or** the gateway as the route's CORS owner and remove the duplicate header writer. If the gateway merely forwards, preserve Spring's ACAO without appending. If the gateway handles CORS, enforce its policy consistently across preflight, actual, and error responses while stopping Spring from emitting conflicting headers.
 
-**Kiểm thử hồi quy:**
+**Regression tests:**
 
-1. OPTIONS Origin hợp lệ có đúng **một** ACAO.
-2. GET public có đúng một ACAO.
-3. Response 401/403/500 không thêm wildcard hoặc giá trị thứ hai.
-4. Origin không hợp lệ không được browser chấp thuận.
-5. Playwright từ frontend origin thật đọc được response khi được phép.
+1. OPTIONS for a valid Origin returns **exactly one** ACAO.
+2. Public GET returns exactly one ACAO.
+3. 401/403/500 responses do not add wildcards or second values.
+4. Disallowed Origins are rejected by the browser.
+5. Playwright from the real frontend origin can read the response when allowed.
 
-**Không sửa** bằng cách chuyển ACAO Spring sang `*`: gateway vẫn thêm một giá trị nữa và policy credentialed còn sai.
+**Do not fix** by switching Spring's ACAO to `*`: the gateway still appends another value and credentialed policy breaks further.
 
-## 32. Kịch bản B — Frontend staging khác Origin production, policy chỉ cho production
+## 32. Scenario B — Staging Frontend Has a Different Origin from Production; Policy Allows Only Production
 
-**Hiện tượng:** production frontend hoạt động; staging/preview lại bị CORS dù API response trả 200.
+**Symptom:** production frontend works; staging/preview hits CORS errors even though the API returns 200.
 
 ~~~text
 Browser:
@@ -1339,21 +1339,21 @@ API response:
   Access-Control-Allow-Origin: https://app.example.com
 ~~~
 
-**Phân tích:** ACAO chỉ có một giá trị nhưng **không khớp**. Nguyên nhân có thể là:
+**Analysis:** ACAO has a single value, yet it **does not match**. Possible causes:
 
-- `allowedOrigins` không có staging origin.
-- Deployment environment variable chưa được cập nhật.
-- Preview frontend dùng port hoặc scheme khác với policy.
-- Proxy cache bản response được tạo cho production Origin.
-- Một fallback/error handler luôn hard-code production Origin.
+- `allowedOrigins` omits the staging origin.
+- Deployment environment variables were not updated.
+- Preview frontend uses a different port or scheme from the policy.
+- Proxy served a cached response created for the production Origin.
+- A fallback/error handler hard-codes the production Origin.
 
-**Quy trình:** xác nhận Origin trong Network, kiểm tra cấu hình tại đúng backend/gateway version, so response uncached và cached, tìm `Vary: Origin`, rồi thêm origin cụ thể **nếu thực sự được cho phép**.
+**Workflow:** confirm Origin in Network, check configuration in the active backend/gateway version, compare uncached vs. cached responses, inspect `Vary: Origin`, and add the exact origin **only if genuinely permitted**.
 
-**Không dùng allowed origin kiểu `https://*.example.com` theo phản xạ** nếu có subdomains không đáng tin hoặc user-generated content. Preview environments cần một quy trình cấp và thu hồi origin đã review.
+**Do not use `https://*.example.com` reflexively** if untrusted subdomains or user-generated content share that domain. Preview environments need a reviewed origin issuance and revocation process.
 
-## 33. Kịch bản C — ACAO "*" và credentials true
+## 33. Scenario C — ACAO "*" Combined with Credentials True
 
-**Hiện tượng:**
+**Symptom:**
 
 ~~~javascript
 fetch("https://api.example.com/api/account", {
@@ -1368,96 +1368,96 @@ Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-Browser từ chối cho JavaScript đọc response credentialed dù HTTP status thành công.
+The browser blocks JavaScript from reading the credentialed response even though the HTTP status succeeded.
 
-**Nguyên nhân:** wildcard ACAO không phù hợp với credentials mode như vậy.
+**Cause:** wildcard ACAO is incompatible with credentialed mode.
 
-**Sửa đúng:** dùng allowlist origin cụ thể ở server, trả ACAO **khớp Origin request**, và có `Access-Control-Allow-Credentials: true` khi flow thực sự dùng credentials. Kiểm tra cookie policy, CSRF và authentication sau khi browser được đọc response.
+**Proper fix:** configure an explicit origin allowlist on the server, emit an ACAO **matching the request Origin**, and include `Access-Control-Allow-Credentials: true` when the flow genuinely uses credentials. Verify cookie policy, CSRF, and authentication once the browser can read responses.
 
-**Đối chứng:** thử một origin không được cho phép; không phản chiếu request Origin bất kể nguồn nào.
+**Control check:** test a disallowed origin; never blindly reflect arbitrary request Origins.
 
-### Trường hợp API không dùng credentials
+### Uncredentialed APIs
 
-Đối với một API public thực sự không dùng credentialed CORS, ACAO `*` có thể phù hợp. Nhưng đừng lấy policy của endpoint public này để áp dụng cho endpoint account/session; **mô hình dữ liệu và credentials quyết định policy**.
+For a genuinely public API using no credentialed CORS, ACAO `*` may be appropriate. Never copy that public endpoint's policy onto account/session endpoints; **the data and credential model dictates the policy**.
 
-## 34. Kịch bản D — OPTIONS trả đúng headers, actual POST bị gateway thêm ACAO
+## 34. Scenario D — OPTIONS Returns Right Headers, Actual POST Gets Extra ACAO from Gateway
 
-**Hiện tượng:**
+**Symptom:**
 
 ~~~text
 OPTIONS /api/profile:
-  200 + ACAO https://app.example.com (chỉ một giá trị)
+  200 + ACAO https://app.example.com (single value)
 
 POST /api/profile:
   204 + ACAO https://app.example.com
-      + ACAO * (thêm bởi gateway error/response filter)
+      + ACAO * (added by gateway error/response filter)
 ~~~
 
-Browser gửi POST và backend xử lý dữ liệu, nhưng frontend nhận lỗi CORS.
+The browser sends POST and the backend updates data, yet the frontend receives a CORS error.
 
-**Chẩn đoán:** xem Network có POST thật và response POST có ACAO duplicate không. So response origin/public; kiểm tra gateway rule nào chỉ chạy trên actual methods, route hoặc status khác OPTIONS.
+**Diagnosis:** check Network to see whether POST ran and whether POST's response carries duplicate ACAOs. Compare origin vs. public responses; locate gateway rules executing only on actual methods, specific routes, or non-OPTIONS statuses.
 
-**Hướng sửa:** loại nguồn header duplicate ở path actual response; test cả OPTIONS và POST/GET/401/403. Đừng dựa vào OPTIONS PASS để kết luận CORS đã xong.
+**Fix direction:** remove the duplicate header writer on the actual response path; test OPTIONS as well as POST/GET/401/403. Never assume a passing OPTIONS means CORS is fully working.
 
-**Đặc biệt với POST không idempotent:** không tự gửi lại request khi browser báo CORS; API có thể đã thay đổi dữ liệu. Kiểm tra trạng thái bằng request an toàn hoặc idempotency mechanism theo thiết kế.
+**Especially for non-idempotent POSTs:** never auto-resubmit on a browser CORS error; the API may have already mutated state. Check status via safe reads or idempotency mechanisms per design.
 
-## 35. Kịch bản E — Header trùng chỉ khi authentication hoặc CSRF từ chối
+## 35. Scenario E — Duplicate Headers Appear Only When Authentication or CSRF Rejects
 
-**Hiện tượng:**
+**Symptom:**
 
 ~~~text
-GET /api/public/ping -> 200, ACAO đúng
-GET /api/profile -> 401, ACAO không có
-POST /api/profile thiếu CSRF -> 403, ACAO trùng
+GET /api/public/ping -> 200, valid ACAO
+GET /api/profile -> 401, missing ACAO
+POST /api/profile without CSRF -> 403, duplicate ACAO
 ~~~
 
-**Khả năng:**
+**Possibilities:**
 
-- Authentication entry point tạo response trước khi CORS processor được áp dụng.
-- Custom `AccessDeniedHandler` thêm ACAO dù CorsFilter đã phát.
-- Gateway cấu hình thêm ACAO chỉ trên 4xx responses.
-- Spring Boot error dispatch hoặc exception handler có CORS writer riêng.
+- Authentication entry point commits a response before the CORS processor applies.
+- Custom `AccessDeniedHandler` appends ACAO even though `CorsFilter` already emitted it.
+- Gateway injects ACAO specifically on 4xx responses.
+- Spring Boot error dispatch or exception handler has its own CORS writer.
 
-**Cách thử có đối chứng:** cùng Origin và path, thử auth hợp lệ/không hợp lệ, token CSRF hợp lệ/không hợp lệ. Ghi chain/handler phát response và header tại origin/public.
+**Controlled experiment:** with the same Origin and path, test valid/invalid auth and valid/invalid CSRF tokens. Record which chain/handler generated the response and headers at origin vs. public.
 
-**Cách sửa:** CORS owner phải có khả năng áp dụng policy cho response lỗi của các origin được phép; gỡ custom header writer trùng, không sửa HTTP 401/403 thành 200.
+**How to fix:** ensure the CORS owner applies its policy cleanly to error responses for permitted origins; remove duplicate custom header writers, and never change HTTP 401/403 into 200.
 
-**Nhận định quan trọng:** một response 403 có CORS headers đúng **vẫn là 403**. Mục tiêu là frontend được đọc status hợp lệ, không phải bỏ authentication, CSRF hoặc authorization.
+**Key takeaway:** a 403 response with valid CORS headers **is still 403**. The goal is letting the frontend read the legitimate status, not removing authentication, CSRF, or authorization.
 
-## 36. Kịch bản F — Một CORS policy cho toàn bộ domain làm API sai ranh giới
+## 36. Scenario F — One Domain-Wide CORS Policy Breaks API Trust Boundaries
 
-**Bối cảnh:** cùng hostname có:
+**Context:** on the same hostname:
 
 ~~~text
-/api/public/**   -> dữ liệu công khai không cần cookies
-/api/account/**  -> dữ liệu cá nhân dùng session
-/api/admin/**    -> quyền quản trị và origin admin riêng
+/api/public/**   -> public data requiring no cookies
+/api/account/**  -> personal data using sessions
+/api/admin/**    -> admin permissions and dedicated admin origin
 ~~~
 
-Gateway thêm:
+The gateway injects:
 
 ~~~http
 Access-Control-Allow-Origin: *
 ~~~
 
-cho tất cả routes. Spring Security lại phát ACAO cụ thể cho account/admin, dẫn tới duplicate; nếu gateway ghi đè thay vì append, nó còn có thể làm policy quá rộng.
+on all routes. Spring Security emits specific ACAOs for account/admin, causing duplicates; if the gateway overwrites rather than appends, it can dangerously widen the policy.
 
-**Sửa theo phạm vi:** xác định chính sách cho từng route/trust boundary. Có thể:
+**Scoped fix:** define policies per route and trust boundary. Options include:
 
-- Để Spring Security nắm CORS cho account/admin và gateway không thêm ACAO.
-- Tách gateway routes với CORS policies có allowlist riêng và không cho origin Spring phát header trùng.
-- Dùng same-origin BFF cho các session-backed endpoints nếu phù hợp kiến trúc.
+- Letting Spring Security own CORS for account/admin while the gateway adds no ACAO.
+- Splitting gateway routes with per-allowlist CORS policies while preventing Spring origin from emitting duplicate headers.
+- Using a same-origin BFF for session-backed endpoints if architecture fits.
 
-**Phải kiểm thử negative cases cho admin origin**: frontend public không được đọc API quản trị chỉ vì cùng domain public, kể cả khi user có một số cookies.
+**Negative tests are mandatory for admin origins**: public frontends must never read admin APIs merely because they share a public domain, even when the user holds cookies.
 
-## 37. Kịch bản G — Cache/CDN phát ACAO của người dùng/Origin khác
+## 37. Scenario G — Cache/CDN Serves Another User/Origin's ACAO
 
-**Hiện tượng:** refresh nhiều lần thì lúc PASS lúc FAIL; tất cả instances Spring cùng code.
+**Symptom:** refreshing repeatedly alternates between PASS and FAIL; all Spring instances run identical code.
 
 ~~~text
 Request A:
   Origin: https://app.example.com
-  Response cached: ACAO https://app.example.com
+  Cached response: ACAO https://app.example.com
 
 Request B:
   Origin: https://staging.app.example.com
@@ -1465,248 +1465,248 @@ Request B:
     ACAO https://app.example.com
 ~~~
 
-Một response lỗi có thể do CDN không đưa `Origin` vào cache variant; còn response từ Spring origin với staging Origin vẫn trả ACAO đúng.
+Failing responses occur because the CDN does not include `Origin` in the cache variant, whereas direct requests to Spring origin with the staging Origin return the right ACAO.
 
-**Bằng chứng:**
+**Evidence:**
 
-1. Ghi cache status/age/vary headers qua public path.
-2. So request cache hit và cache miss với cùng Origin.
-3. So trực tiếp origin hoặc origin logs nếu được phép.
-4. Xem CDN có strip hoặc không tôn trọng `Vary: Origin`.
-5. Với preflight, kiểm tra cả `Access-Control-Request-Method` và `Access-Control-Request-Headers` trong cache variation.
+1. Record cache status, age, and `Vary` headers on the public path.
+2. Compare cache-hit vs. cache-miss requests for the same Origin.
+3. Compare directly against origin or origin logs if authorized.
+4. Check whether the CDN strips or ignores `Vary: Origin`.
+5. For preflights, check `Access-Control-Request-Method` and `Access-Control-Request-Headers` in cache variation as well.
 
-**Sửa đúng:** cập nhật cache policy/key cho các response khác nhau theo Origin, hoặc không cache responses nhạy cảm; không tự thêm ACAO thứ hai trong edge. Với dữ liệu authenticated, cần kiểm tra riêng cache của response body có gây rò dữ liệu hay không.
+**Proper fix:** update cache policy/keys for Origin-varying responses, or disable caching on sensitive responses; never inject a second ACAO at the edge. For authenticated data, also verify that cached response bodies cannot leak user data.
 
-## 38. Bảng chẩn đoán tổng hợp theo biểu hiện
+## 38. Symptom-Based Summary Diagnostic Table
 
-| Dấu hiệu | Nguồn có khả năng | Kiểm tra ưu tiên | Hướng khắc phục |
+| Signal | Likely Source | Priority Check | Remediation Direction |
 |---|---|---|---|
-| `Access-Control-Allow-Origin: A, *` | Header append từ nhiều tầng | Raw headers origin/public | Một CORS owner; bỏ nguồn append |
-| Hai dòng ACAO cùng A | Multiple writers | HTTP headers list ở từng hop | Bỏ writer trùng, không chỉ kiểm tra first value |
-| ACAO = A, request Origin = B | Allowlist/config/cache sai | Origin thực, config version, Vary | Chỉ thêm B nếu được duyệt; sửa cache |
-| ACAO `*` + credentials include | Wildcard sai credentialed CORS | Fetch mode, ACAC, Cookie | Specific allowed origin |
-| Preflight 403 Invalid CORS request | Method/headers/Origin bị policy từ chối | ACR-Method/Headers và allowlist | Giữ từ chối khi không hợp lệ |
-| Preflight 401/302 | Auth/chain chạy trước CORS | Filter ordering/chain matcher | Tích hợp CORS sớm |
-| OPTIONS PASS, actual 200 CORS FAIL | Actual response headers sai | Headers của GET/POST thật | Fix actual CORS owner |
-| Chỉ 4xx/5xx CORS FAIL | Error handler/gateway policy khác | Test fail cases | CORS hợp lệ cả lỗi, giữ status |
-| Chỉ staging/preview FAIL | Origin khác scheme/host/port | Network Origin vs allowedOrigins | Exact allowlist per environment |
-| Chỉ qua CDN FAIL | Edge append/rewrite/cache | Direct origin/public diff | Fix edge header/cache |
-| Browser báo lỗi, Network không có request | CSP/mixed-content/TLS | Console, network trace | Sửa đúng lớp trước CORS |
-| OPTIONS 200, POST 403 CSRF | Actual request thiếu token | CSRF exception và request headers | Giữ CSRF; bootstrap token |
-| OPTIONS 200, POST 401 | Cookie/auth sai | Request Cookies/Authorization | Sửa authentication/cookie |
-| CORS chạy đúng nhưng JS thiếu response body | Exposed headers/binary/file policy hoặc logic JS | Browser response, Expose-Headers | Chỉ expose headers cần thiết |
-| `Origin: null` được allow | Opaque origins có thể được tin quá rộng | Policy for sandbox/file context | Không allow null mặc định |
-| Multiple `Vary` entries | Có thể là HTTP hợp lệ | Trường cụ thể và semantic | Đừng xóa Vary vì nhầm với ACAO |
+| `Access-Control-Allow-Origin: A, *` | Header appended by multiple layers | Raw origin/public headers | One CORS owner; remove extra appender |
+| Two ACAO lines both equal to A | Multiple writers | Full HTTP header list at each hop | Remove duplicate writer; do not check only first value |
+| ACAO = A, request Origin = B | Wrong allowlist/config/cache | Real Origin, config version, `Vary` | Add B only if approved; fix cache |
+| ACAO `*` + `credentials: "include"` | Wildcard invalid for credentialed CORS | Fetch mode, ACAC, Cookies | Explicit allowed origin |
+| Preflight 403 Invalid CORS request | Policy rejected method/headers/Origin | ACR-Method/Headers and allowlist | Keep rejecting when invalid |
+| Preflight 401/302 | Auth/chain ran before CORS | Filter ordering/chain matcher | Integrate CORS early |
+| OPTIONS passes, actual 200 CORS fails | Wrong actual-response headers | Headers on real GET/POST | Fix actual CORS owner |
+| Only 4xx/5xx CORS fails | Different error handler/gateway policy | Test failure cases | Apply valid CORS to errors; preserve status |
+| Only staging/preview fails | Origin differs in scheme/host/port | Network Origin vs. `allowedOrigins` | Exact allowlist per environment |
+| Fails only behind CDN | Edge append/rewrite/cache | Origin vs. public diff | Fix edge headers/cache |
+| Browser errors, no request in Network | CSP/mixed content/TLS | Console, network trace | Fix the pre-CORS layer |
+| OPTIONS 200, POST 403 CSRF | Actual request lacks token | CSRF exception and request headers | Keep CSRF; bootstrap token |
+| OPTIONS 200, POST 401 | Missing/wrong cookie/auth | Request Cookies/Authorization | Fix authentication/cookies |
+| CORS passes, JS lacks response headers/body | Exposed headers/binary/file policy or JS logic | Browser response, `Expose-Headers` | Expose only needed headers |
+| `Origin: null` allowed | Opaque origins trusted too broadly | Policy for sandbox/file contexts | Do not allow `null` by default |
+| Multiple `Vary` entries | Can be valid HTTP | Specific fields and semantics | Do not delete `Vary` mistaking it for ACAO |
 
-**Không có một thông báo browser duy nhất xác nhận toàn bộ nguyên nhân.** Cùng một ACAO mismatch có thể do allowlist sai hoặc cache nhầm; duplicate có thể xuất hiện tại Spring, gateway hoặc proxy sau Spring. Dùng phép thử so sánh **cùng request, khác một yếu tố** để định vị.
+**No single browser message confirms the entire cause.** An identical ACAO mismatch can stem from a wrong allowlist or a bad cache; duplicates can arise in Spring, a gateway, or a proxy after Spring. Use **single-variable comparison tests** to isolate the source.
 
-## 39. Runbook: tìm và sửa nguồn ACAO trùng hoặc sai Origin
+## 39. Runbook: Finding and Fixing Duplicate or Mismatched ACAO
 
 ~~~mermaid
 flowchart TD
-    A[Browser báo lỗi CORS] --> B{HTTP request thực đã được gửi?}
-    B -- Không --> C[CSP, mixed content, DNS/TLS, preflight chưa được cho phép]
-    B -- Có --> D{Đây là OPTIONS hay actual request?}
-    D --> E[Đọc Origin và response ACAO/ACAC]
-    E --> F{ACAO là một giá trị đúng Origin?}
-    F -- Có --> G[Kiểm tra credentials, Allow-Methods/Headers, actual response]
-    F -- Không --> H{ACAO bị lặp hoặc có dấu phẩy?}
-    H -- Có --> I[So origin Spring vs public gateway/CDN]
-    H -- Không --> J[So exact scheme-host-port, allowlist và cache]
-    I --> K[Chọn một CORS owner, bỏ nguồn header trùng]
-    J --> L[Sửa allowlist/Origin hoặc cache variant theo quyền]
+    A[Browser reports CORS error] --> B{Did a real HTTP request go out?}
+    B -- No --> C[CSP, mixed content, DNS/TLS, disallowed preflight]
+    B -- Yes --> D{Is this OPTIONS or actual request?}
+    D --> E[Read Origin and response ACAO/ACAC]
+    E --> F{Is ACAO a single value matching Origin?}
+    F -- Yes --> G[Check credentials, Allow-Methods/Headers, actual response]
+    F -- No --> H{Is ACAO duplicated or comma-joined?}
+    H -- Yes --> I[Compare Spring origin vs. public gateway/CDN]
+    H -- No --> J[Compare exact scheme-host-port, allowlist, and cache]
+    I --> K[Choose one CORS owner; remove duplicate writer]
+    J --> L[Fix allowlist/Origin or cache variant per policy]
     K --> M[Test OPTIONS + actual GET/POST/error responses]
     L --> M
     G --> M
-    M --> N[Positive + negative browser E2E + security regression]
+    M --> N[Positive + negative browser E2E + security regressions]
 ~~~
 
-### Bước 1 — Chọn đúng request lỗi
+### Step 1 — Select the Exact Failing Request
 
-Ghi URL tài liệu frontend, Origin, API URL public, method, credentials mode, tên headers request và mã lỗi. Đừng nhầm error console từ request này với ACAO của request khác. Nếu không có request, kiểm tra CSP/TLS/mixed content và preflight cache trước.
+Record frontend document URL, Origin, public API URL, method, credentials mode, request header names, and error code. Do not mix console errors from one request with ACAO from another. If no request appears, check CSP/TLS/mixed content and preflight cache first.
 
-### Bước 2 — Tách OPTIONS khỏi GET/POST
+### Step 2 — Separate OPTIONS from GET/POST
 
-Nếu có preflight, xem status và Allow-Origin/Methods/Headers của **OPTIONS**. Nếu OPTIONS đã thành công nhưng POST/GET bị CORS, hãy tập trung vào **actual response** thay vì tiếp tục sửa preflight.
+If a preflight ran, inspect status and `Allow-Origin`/`Methods`/`Headers` on **OPTIONS**. If OPTIONS succeeded yet POST/GET fails CORS, focus on the **actual response** instead of tweaking preflight.
 
-### Bước 3 — Đếm giá trị ACAO
+### Step 3 — Count ACAO Values
 
-Kiểm tra raw headers:
+Inspect raw headers:
 
 ~~~text
-Kỳ vọng:
+Expected:
   Access-Control-Allow-Origin: https://app.example.com
 
-Sai: hai values
+Invalid: two values
   Access-Control-Allow-Origin: https://app.example.com
   Access-Control-Allow-Origin: *
 
-Sai: một string được gộp từ hai values
+Invalid: one string merged from two values
   Access-Control-Allow-Origin: https://app.example.com, *
 ~~~
 
-Đếm số lượng header **và** kiểm tra cả giá trị; không dựa vào một helper `getHeader()` chỉ lấy phần tử đầu.
+Count header occurrences **and** check the value; do not rely on a `getHeader()` helper that returns only the first element.
 
-### Bước 4 — Nếu không trùng, so Origin tuyệt đối
+### Step 4 — If Not Duplicated, Compare Exact Origin
 
-So scheme, hostname và port, tính cả môi trường staging/preview, custom ports và redirect. Kiểm tra Origin không có path; xem frontend có thực sự chạy ở origin được đăng ký không.
+Compare scheme, hostname, and port, accounting for staging/preview environments, custom ports, and redirects. Confirm Origins contain no paths, and verify whether the frontend actually runs at a registered origin.
 
-### Bước 5 — Phân định trách nhiệm giữa các tầng
+### Step 5 — Separate Responsibilities Across Layers
 
-Gửi cùng request vào Spring origin và qua public hostname theo đường kiểm thử được phép. So gateway/ingress/CDN config, Spring Security chain, Spring MVC/WebFlux CORS source, custom filter và exception handler.
+Send the same request to Spring origin and via the public hostname through an authorized test path. Compare gateway/ingress/CDN config, Spring Security chain, Spring MVC/WebFlux CORS source, custom filters, and exception handlers.
 
-### Bước 6 — Kiểm tra cache và response lỗi
+### Step 6 — Check Caching and Error Responses
 
-Nếu ACAO khác nhau theo Origin hoặc status, kiểm tra `Vary`/cache key, HTTP status 401/403/500, redirects, route rewrites và WAF. Đặc biệt kiểm tra error responses do gateway sinh, không chỉ controller responses.
+If ACAO varies across Origins or statuses, check `Vary`/cache keys, HTTP 401/403/500 responses, redirects, route rewrites, and WAF rules. Specifically inspect gateway-generated error responses, not just controller responses.
 
-### Bước 7 — Sửa đúng lớp
+### Step 7 — Fix the Right Layer
 
-Xóa nguồn header writer trùng hoặc sửa exact allowedOrigins/pattern policy **sau security review**. Không dùng một wildcard global để che mismatch. Nếu là lỗi cache, sửa cache variant hoặc bypass cache nhạy cảm.
+Remove the duplicate header writer, or fix exact `allowedOrigins`/pattern policies **after security review**. Never use a global wildcard to mask a mismatch. For cache bugs, fix cache variants or bypass caching on sensitive responses.
 
-### Bước 8 — Kiểm thử hồi quy
+### Step 8 — Regression Testing
 
-Kiểm thử:
+Test:
 
-1. Origin hợp lệ được ACAO một giá trị đúng.
-2. Origin không hợp lệ không được browser chấp thuận.
-3. OPTIONS với allowed method/header được chấp thuận; method/header không hợp lệ bị từ chối.
-4. Actual response thành công có ACAO/ACAC đúng.
-5. 401/403/500 và redirect branches không bị duplicate hoặc thiếu header vô cớ.
-6. Auth, authorization và CSRF vẫn từ chối request không hợp lệ.
-7. Browser E2E qua **public hostname**, không chỉ mock application context.
+1. Valid Origin receives a single exact matching ACAO.
+2. Disallowed Origin is blocked by the browser.
+3. OPTIONS with allowed method/header is approved; disallowed method/header is rejected.
+4. Successful actual response carries valid ACAO/ACAC.
+5. 401/403/500 and redirect branches neither duplicate nor arbitrarily drop headers.
+6. Auth, authorization, and CSRF still reject invalid requests.
+7. Browser E2E runs through the **public hostname**, not solely a mock application context.
 
-## 40. Bật log để định vị policy, không tiết lộ secrets
+## 40. Enabling Logs to Locate Policy Without Exposing Secrets
 
-Trong dev/staging khi cần:
+In dev/staging when needed:
 
 ~~~properties
 logging.level.org.springframework.web.cors=DEBUG
 logging.level.org.springframework.security=DEBUG
 
-# Chỉ trong thời gian điều tra selected Servlet chain.
+# Only while investigating selected Servlet chain.
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 
-# Nếu dùng Reactive security, bật trace tạm thời.
+# If using Reactive security, enable trace temporarily.
 logging.level.org.springframework.security.web.server.WebFilterChainProxy=TRACE
 ~~~
 
-Các logger và chi tiết log phụ thuộc framework version. Không thấy log từ một logger cụ thể **không chứng minh** CorsFilter chưa chạy nếu cấu hình logging chưa đúng. Kết hợp ứng dụng, proxy access logs và response headers.
+Exact loggers and log details depend on framework version. Absence of logs from a specific logger **does not prove** `CorsFilter` didn't run if logging configuration differs. Combine application logs, proxy access logs, and response headers.
 
-### Bảng chứng cứ an toàn
+### Safe Evidence Table
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Request ID | `req-12345` |
 | Path/Method | `OPTIONS /api/profile` |
 | Browser Origin | `https://app.example.com` |
 | ACR-Method, ACR-Headers | `POST`, `content-type,x-csrf-token` |
-| CORS owner theo thiết kế | Spring Security Servlet chain API |
-| Header ACAO origin | 1 value: frontend Origin |
-| Header ACAO public | 2 values: frontend Origin và wildcard |
-| Gateway version/policy | ID cấu hình không chứa secrets |
+| Intended CORS owner | Spring Security Servlet API chain |
+| Origin ACAO header | 1 value: frontend Origin |
+| Public ACAO header | 2 values: frontend Origin and wildcard |
+| Gateway policy/version | Secret-free configuration ID |
 | Browser CORS outcome | rejected: multiple ACAO values |
 | Actual request sent | yes/no |
 
-**Không log:** CSRF token, `Cookie`, session ID, JWT/Bearer, `Authorization` value, passwords hoặc response body chứa dữ liệu người dùng. CORS diagnosis thường chỉ cần **header names**, Origin và policy decision, không cần header secrets.
+**Never log:** CSRF tokens, `Cookie`, session IDs, JWT/Bearer tokens, `Authorization` values, passwords, or response bodies containing user data. CORS diagnosis typically needs only **header names**, Origin, and policy decisions—never header secrets.
 
-## 41. Những cách sửa sai làm CORS yếu đi hoặc che lỗi
+## 41. Wrong Fixes That Weaken CORS or Mask Bugs
 
-| Anti-pattern | Vấn đề | Thay bằng |
+| Anti-Pattern | Problem | Replace With |
 |---|---|---|
-| Thêm ACAO `*` vào gateway trong khi Spring đã có ACAO | Duplicate và credentials incompatibility | Một owner; bỏ append |
-| Gộp nhiều origins bằng dấu phẩy trong một ACAO | Không hợp lệ theo CORS | Server chọn một origin phù hợp mỗi request |
-| `allowedOrigins("*")` cho cookie-authenticated API | Wildcard sai với credentials và mở policy | Exact origin allowlist |
-| `allowedOriginPatterns("*")` với credentials | Chấp nhận quá rộng các nguồn đọc dữ liệu | Origin quản lý chặt, review trust boundary |
-| Reflect mọi Origin từ request | Bỏ kiểm soát nguồn | Kiểm tra Origin trong allowlist server |
-| Chuyển `credentials: "include"` thành `omit` để hết lỗi | Làm mất authentication và có thể che nguồn lỗi | Sửa ACAO/ACAC khi cần cookie |
-| Xóa `Vary: Origin` để giảm header duplication | Cache có thể phát ACAO sai origin | Giữ Vary/cache key đúng |
-| Chỉnh only OPTIONS response | Actual response vẫn có thể sai | Test OPTIONS + GET/POST/4xx |
-| Thêm ACAO trong mọi `@ControllerAdvice` | Dễ phát header trùng/ghi đè | CORS owner xử lý response paths |
-| Tắt Spring Security/CSRF để POST trả 200 | Mất hàng rào bảo mật HTTP | Giữ auth/CSRF, sửa CORS riêng |
-| Bật CORS wildcard trên tất cả routes/admin | Mở trust boundary không cần thiết | Policy per route/role of frontend |
-| Coi ACAO là danh sách và parse tại frontend | Browser vẫn thực thi CORS riêng | Sửa server response |
-| Dùng trình duyệt với web security bị vô hiệu | Test không còn phản ánh người dùng thật | Browser mặc định, HTTPS và valid certificates |
-| Dùng `curl -k` rồi kết luận CORS đã đúng | Bỏ TLS validation, không test browser | Sửa TLS, dùng browser E2E |
-| Retry POST ngay khi thấy CORS error | POST có thể đã thành công ở server | Xác minh trạng thái, idempotency |
-| Lưu cookie/token vào log để debug | Rò credentials | Flags, request IDs, header names |
+| Adding ACAO `*` in gateway while Spring already emits ACAO | Duplication and credentials incompatibility | One owner; remove extra append |
+| Joining multiple origins with commas in one ACAO | Invalid under CORS | Server selects one matching origin per request |
+| `allowedOrigins("*")` on cookie-authenticated API | Wildcard invalid with credentials and widens policy | Exact origin allowlist |
+| `allowedOriginPatterns("*")` with credentials | Admits overly broad data-reading sources | Tightly managed origins; review trust boundary |
+| Reflecting any request Origin | Removes origin control | Validate Origin against server allowlist |
+| Changing `credentials: "include"` to `omit` to stop errors | Drops authentication and masks root cause | Fix ACAO/ACAC when cookies are needed |
+| Removing `Vary: Origin` to reduce header differences | Cache may serve ACAO to wrong origin | Keep proper `Vary`/cache keys |
+| Fixing only the OPTIONS response | Actual response may still fail | Test OPTIONS + GET/POST/4xx |
+| Adding ACAO in every `@ControllerAdvice` | Easily emits duplicate/overwriting headers | Let CORS owner handle response paths |
+| Disabling Spring Security/CSRF so POST returns 200 | Removes HTTP security barriers | Keep auth/CSRF; fix CORS separately |
+| Enabling wildcard CORS on all routes/admin | Opens unnecessary trust boundaries | Per-route/frontend-role policies |
+| Treating ACAO as a list and parsing it in frontend | Browser still enforces CORS independently | Fix server response |
+| Testing in a browser with web security disabled | Tests no longer reflect real users | Default browser, HTTPS, valid certificates |
+| Using `curl -k` and concluding CORS is fine | Skips TLS validation and doesn't test browser | Fix TLS; run browser E2E |
+| Immediately retrying POST on CORS errors | POST may have already succeeded server-side | Check state; use idempotency |
+| Saving cookies/tokens into debug logs | Leaks credentials | Flags, request IDs, header names |
 
-**Khuyến nghị bảo vệ:** kiểm soát CORS là một trong nhiều lớp. CORS không thay thế CSRF, authentication, authorization, HSTS, CSP, security headers hay HTTP firewall. Một origin được phép đọc response không có nghĩa người dùng tại origin đó được phép thực hiện mọi thao tác.
+**Defense reminder:** CORS is one layer among many. CORS does not replace CSRF, authentication, authorization, HSTS, CSP, security headers, or the HTTP firewall. Allowing an origin to read responses does not mean users at that origin are permitted to perform every action.
 
-## 42. Bài thực hành tổng hợp: sửa lỗi ACAO trùng trong ứng dụng Spring
+## 42. Comprehensive Practice Lab: Fixing Duplicate ACAO in a Spring App
 
-**Bối cảnh:** một Spring Boot app giả lập có:
+**Context:** A simulated Spring Boot app has:
 
 ~~~text
 Frontend 1: https://app.example.test
 Frontend 2: https://staging.app.example.test
-Frontend sai: https://untrusted.example.test
+Bad frontend: https://untrusted.example.test
 API: https://api.example.test
-Gateway: thêm/ghi đè CORS headers theo rule kiểm thử
+Gateway: injects/overwrites CORS headers per test rules
 ~~~
 
-Ứng dụng có `GET /api/public/ping` (public JSON) và `POST /api/profile` (user authenticated, CSRF protected). Các hostname/HTTPS certs phải được cấu hình trong môi trường do nhóm quản lý; ví dụ không dựa vào dịch vụ thật.
+The app has `GET /api/public/ping` (public JSON) and `POST /api/profile` (authenticated user, CSRF-protected). Hostnames/HTTPS certs must be provisioned in a team-managed environment; examples do not rely on real external services.
 
-### Nhiệm vụ theo thứ tự
+### Ordered Tasks
 
-1. Tạo endpoint public ping và profile lab không thay dữ liệu thật. Cấu hình Servlet `CorsConfigurationSource` cho **hai Origin được duyệt**, không cho Origin thứ ba.
-2. Kiểm tra bằng curl preflight từ `app.example.test`, gửi đủ Origin/ACR-Method/ACR-Headers. Ghi số lượng ACAO và exact value.
-3. Viết MockMvc test ACAO chỉ một giá trị và bằng request Origin; thêm negative cases khác scheme/port, Origin không cho phép.
-4. Kiểm tra actual GET public qua browser: status/body đọc được khi Origin hợp lệ.
-5. Thêm **có chủ đích trong lab** một gateway rule append ACAO `*` trên response. So origin response (một ACAO) và public response (hai ACAO); quan sát lỗi browser.
-6. Bỏ gateway rule duplicate, giữ Spring làm CORS owner; chạy lại cùng test.
-7. Đổi frontend sang staging origin nhưng giữ policy chỉ production trong một biến thể lab. Quan sát ACAO mismatch/403; cập nhật allowlist staging **sau khi xác nhận origin hợp lệ**.
-8. Thử frontend untrusted; xác nhận browser không đọc được response ngay cả sau khi sửa.
-9. Tạo biến thể credentialed fetch, thử ACAO wildcard + `Access-Control-Allow-Credentials: true` để quan sát lỗi; sửa thành exact origin, giữ cookies/CSRF theo thiết kế.
-10. Test OPTIONS thành công nhưng actual response có ACAO trùng do một gateway response filter chỉ chạy trên POST. Chứng minh POST đã gửi và không tự retry.
-11. Tạo 401 thiếu authentication và 403 thiếu CSRF; xác nhận response error có CORS đúng nhưng vẫn giữ status bảo mật.
-12. Chạy cùng bài trên **Reactive/WebFlux** với reactive CORS source, WebTestClient tests và kiểm tra `CorsWebFilter`/`SecurityWebFilterChain`.
-13. Thử cache một response theo Origin A rồi request từ Origin B; kiểm tra `Vary`/cache key và xác minh không lộ dữ liệu.
-14. Lập bảng so sánh origin Spring/public: Origin, ACAO values, ACAC, Vary, status, CORS owner, actual request sent?, browser outcome, root cause và fix.
+1. Create a public ping and lab profile endpoint that mutates no real data. Configure Servlet `CorsConfigurationSource` for **the two approved Origins**, excluding the third.
+2. Use curl to test preflight from `app.example.test` with full Origin/ACR-Method/ACR-Headers. Record the ACAO count and exact value.
+3. Write a MockMvc test asserting ACAO has exactly one value equal to the request Origin; add negative cases for different scheme/port and disallowed Origin.
+4. Test the actual public GET in the browser: status/body are readable when Origin is valid.
+5. **Intentionally add in the lab** a gateway rule appending ACAO `*` on responses. Compare origin response (one ACAO) vs. public response (two ACAOs); observe browser failure.
+6. Remove the duplicate gateway rule, keeping Spring as CORS owner; re-run the same tests.
+7. Switch frontend to the staging origin while keeping a production-only policy in a lab variant. Observe ACAO mismatch/403; update the staging allowlist **after verifying the origin is legitimate**.
+8. Test the untrusted frontend; confirm the browser still cannot read responses after the fix.
+9. Create a credentialed-fetch variant and test wildcard ACAO + `Access-Control-Allow-Credentials: true` to observe the error; fix to exact origin while keeping cookies/CSRF per design.
+10. Test a case where OPTIONS succeeds yet the actual response gets a duplicate ACAO from a gateway response filter running only on POST. Confirm POST executed and do not auto-retry.
+11. Trigger 401 (missing auth) and 403 (missing CSRF); verify error responses carry valid CORS headers while keeping security status codes.
+12. Repeat the exercise on **Reactive/WebFlux** with a reactive CORS source, WebTestClient tests, and `CorsWebFilter`/`SecurityWebFilterChain` verification.
+13. Test caching a response for Origin A and requesting from Origin B; verify `Vary`/cache keys and ensure no data leaks.
+14. Compile a Spring-origin vs. public comparison table: Origin, ACAO values, ACAC, `Vary`, status, CORS owner, actual request sent?, browser outcome, root cause, and fix.
 
-### Kết quả kỳ vọng
+### Expected Results
 
-| Ca | Header server đúng? | Kết quả browser dự kiến |
+| Case | Server Headers Valid? | Expected Browser Outcome |
 |---|---|---|
-| Frontend hợp lệ, ACAO một origin đúng | Có | JS đọc được response nếu điều kiện khác đúng |
-| Frontend hợp lệ, hai ACAO | Không | CORS rejected |
-| Frontend hợp lệ, ACAO = origin khác | Không | CORS rejected |
-| Credentialed fetch, ACAO `*` | Không | CORS rejected |
-| Origin sai bị CORS processor từ chối | Chính sách đúng | JS không được đọc response |
-| OPTIONS hợp lệ, actual POST thiếu CSRF | CORS có thể đúng | POST 403 do CSRF, JS đọc status nếu CORS response đúng |
-| OPTIONS đúng, actual response ACAO trùng | Sai ở actual path | Browser có thể chặn đọc response dù POST được xử lý |
-| ACAO đúng nhưng CSP connect-src chặn | CORS chưa phải tầng lỗi | Browser có thể không gửi request |
+| Valid frontend, single matching ACAO | Yes | JS reads response if other checks pass |
+| Valid frontend, two ACAOs | No | CORS rejected |
+| Valid frontend, ACAO = different origin | No | CORS rejected |
+| Credentialed fetch, ACAO `*` | No | CORS rejected |
+| Disallowed Origin rejected by CORS processor | Valid policy | JS cannot read response |
+| Valid OPTIONS, actual POST lacks CSRF | CORS can be valid | POST 403 from CSRF; JS reads status if CORS response is valid |
+| Valid OPTIONS, actual response has duplicate ACAO | Broken on actual path | Browser may block reading response even though POST ran |
+| Valid ACAO, yet CSP `connect-src` blocks | Failure is before CORS | Browser may not send request at all |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao hai header ACAO giống hệt nhau vẫn không được coi là một giá trị ACAO hợp lệ?
-2. ACAO chứa dấu phẩy khác với `Access-Control-Allow-Methods` chứa nhiều methods thế nào?
-3. Origin phải được so theo những thành phần nào?
-4. Tại sao `https://app.example.com/` không phải một origin string đúng để đặt trong allowedOrigins?
-5. Vì sao browser có thể báo CORS dù API đã trả HTTP 200?
-6. Vì sao CORS không thể dùng để ngăn POST có tác dụng phụ trong mọi trường hợp?
-7. `credentials: "include"` thay đổi điều kiện hợp lệ của ACAO thế nào?
-8. Vì sao wildcard ACAO không phù hợp với session-backed credentialed API?
-9. Có thể khai báo nhiều allowedOrigins phía server mà vẫn chỉ phát một ACAO không? Vì sao?
-10. Khi nào `@CrossOrigin` và `http.cors(...)` phối hợp hợp lệ, khi nào nên nghi duplicate?
-11. Các nguồn tạo ACAO trùng phổ biến ở gateway/CDN/Spring là gì?
-12. Vì sao chỉ test preflight OPTIONS chưa đủ để chứng minh toàn luồng CORS?
-13. Nếu OPTIONS PASS nhưng POST báo CORS, phải quan sát request nào?
-14. Nếu Spring origin trả một ACAO nhưng public trả hai, lớp nào cần được sửa?
-15. `Vary: Origin` giúp giải quyết vấn đề gì với cache?
-16. Vì sao nhiều `Vary` values có thể hợp lệ nhưng nhiều ACAO không hợp lệ?
-17. `allowedOriginPatterns` có nguy cơ nào nếu áp dụng rộng cho các subdomains?
-18. Vì sao `Origin: null` không nên được allow một cách mặc định?
-19. Tại sao 401 thiếu ACAO có thể khiến frontend hiểu nhầm lỗi authentication thành lỗi mạng?
-20. MockMvc/WebTestClient có thể kiểm tra ACAO duplicate bằng cách nào thay vì chỉ `getHeader()`?
-21. Vì sao vẫn cần Playwright nếu MockMvc và WebTestClient đã PASS?
-22. CORS khác CSRF và cookie SameSite ở đâu?
-23. Nếu actual POST đã được thực thi nhưng browser chặn response, có nên retry ngay không?
-24. Điều kiện để tuyên bố sửa CORS thành công là gì ngoài việc Origin hợp lệ được phép?
+1. Why do two identical ACAO headers still fail to count as a single valid ACAO value?
+2. How does a comma-containing ACAO differ from `Access-Control-Allow-Methods` containing multiple methods?
+3. Which components must match when comparing Origins?
+4. Why is `https://app.example.com/` not a valid origin string for `allowedOrigins`?
+5. Why can a browser report a CORS error even though the API returned HTTP 200?
+6. Why cannot CORS prevent side-effecting POST requests in every scenario?
+7. How does `credentials: "include"` change ACAO validity requirements?
+8. Why is wildcard ACAO unsuitable for session-backed credentialed APIs?
+9. Can the server configure multiple `allowedOrigins` while still emitting only one ACAO? Why?
+10. When do `@CrossOrigin` and `http.cors(...)` cooperate cleanly, and when should you suspect duplication?
+11. What are common sources of duplicate ACAOs in gateways, CDNs, and Spring?
+12. Why is testing OPTIONS preflight alone insufficient to prove the full CORS flow?
+13. If OPTIONS passes while POST reports CORS, which request must you inspect?
+14. If Spring origin returns one ACAO while public returns two, which layer needs fixing?
+15. What caching issue does `Vary: Origin` help solve?
+16. Why can multiple `Vary` values be valid while multiple ACAO values are invalid?
+17. What risks does `allowedOriginPatterns` carry when applied broadly across subdomains?
+18. Why should `Origin: null` not be allowed by default?
+19. Why can a 401 lacking ACAO mislead the frontend into treating an auth error as a network failure?
+20. How can MockMvc/WebTestClient check for duplicate ACAOs instead of calling only `getHeader()`?
+21. Why is Playwright still needed even when MockMvc and WebTestClient pass?
+22. How does CORS differ from CSRF and `SameSite` cookies?
+23. If an actual POST executed yet the browser blocked reading the response, should you retry immediately?
+24. Besides the valid Origin being allowed, what else is required before declaring a CORS fix complete?
 
-## 43. Ghi nhớ
+## 43. Key Takeaways
 
-**CORS header trùng và origin cấu hình không khớp là hai lỗi khác nhau.** Với request cross-origin, `Access-Control-Allow-Origin` phải là **một giá trị hợp lệ** phù hợp Origin mà browser gửi, không phải chuỗi liệt kê nhiều origins; khi có credentials, không dùng wildcard ACAO. Các giá trị `Vary` hoặc lists trong `Access-Control-Allow-Methods`/`Access-Control-Allow-Headers` có ngữ nghĩa khác, không thể dùng để hợp thức hóa ACAO lặp.
+**Duplicate CORS headers and mismatched origin configurations are two distinct errors.** For cross-origin requests, `Access-Control-Allow-Origin` must be **a single valid value** matching the browser's `Origin`, not a comma-separated list of origins; with credentials, never use wildcard ACAO. `Vary` values or lists inside `Access-Control-Allow-Methods`/`Access-Control-Allow-Headers` have different semantics and cannot justify duplicate ACAO headers.
 
-Trong **Servlet**, kiểm tra `CorsConfigurationSource`, `HttpSecurity.cors(...)`, `CorsFilter`, `SecurityFilterChain` và MVC metadata. Trong **Reactive/WebFlux**, dùng đúng reactive `CorsConfigurationSource`, `ServerHttpSecurity.cors(...)`, `CorsWebFilter` và `SecurityWebFilterChain`. Quan trọng hơn cả là **so headers tại Spring origin và public gateway/CDN**, xác định một CORS owner và test cả OPTIONS, actual response, 401/403/500 và các Origins không được phép.
+In **Servlet**, inspect `CorsConfigurationSource`, `HttpSecurity.cors(...)`, `CorsFilter`, `SecurityFilterChain`, and MVC metadata. In **Reactive/WebFlux**, use reactive `CorsConfigurationSource`, `ServerHttpSecurity.cors(...)`, `CorsWebFilter`, and `SecurityWebFilterChain`. Most importantly, **compare headers at Spring origin vs. the public gateway/CDN**, designate one CORS owner, and test OPTIONS, actual responses, 401/403/500 responses, and disallowed Origins.
 
-Hãy giữ CSRF, authentication, authorization, cookie protections, CSP, HSTS, security headers và HTTP firewall khi sửa CORS. Trong `SPRING_SECURITY_HTTP_PROTECTION`, một bản sửa tốt vừa cho **Origin hợp lệ đọc response đúng cách**, vừa bảo đảm **Origin không được phép vẫn bị từ chối** và không có header writer thứ hai vô tình mở rộng quyền.
+Preserve CSRF, authentication, authorization, cookie protections, CSP, HSTS, security headers, and the HTTP firewall while fixing CORS. Within `SPRING_SECURITY_HTTP_PROTECTION`, a solid fix lets **legitimate Origins read responses cleanly** while ensuring **disallowed Origins stay rejected** and no second header writer accidentally widens access.

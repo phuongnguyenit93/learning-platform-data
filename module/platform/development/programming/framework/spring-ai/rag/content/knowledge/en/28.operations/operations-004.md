@@ -1,68 +1,68 @@
-# Thay embedding, splitter hoặc metadata schema theo phiên bản
+# Changing Embeddings, Splitters, or Metadata Schemas by Version
 
-Một hệ thống RAG không đứng yên sau lần ingestion đầu tiên. Nhóm phát triển có thể cần thay embedding model để cải thiện khả năng tìm kiếm, đổi splitter để giữ ngữ cảnh tốt hơn hoặc thay metadata schema để hỗ trợ tenant filter, ACL và phiên bản tài liệu. Những thay đổi này tác động trực tiếp đến dữ liệu đã lưu trong vector store. Nếu cập nhật không đồng bộ, truy vấn có thể dùng embedding không tương thích, tài liệu bị chia chunk theo nhiều quy tắc hoặc filter đọc metadata theo schema mới trong khi index vẫn chứa schema cũ.
+A RAG system does not stay static after its initial ingestion. Development teams may need to change the embedding model to improve search relevance, switch splitters to better preserve context, or update the metadata schema to support tenant filters, ACLs, and document versioning. These changes directly affect data already stored in the vector store. If updated out of sync, queries may use incompatible embeddings, documents may be chunked under conflicting rules, or filters may query metadata according to the new schema while the index still holds the old schema.
 
-Vận hành an toàn cần coi mỗi cấu hình index là một phiên bản có thể nhận diện và tái tạo. Index mới được xây dựng song song từ nguồn dữ liệu chuẩn, kiểm tra đầy đủ, chạy shadow và canary trước khi chuyển traffic. Cấu hình embedding, splitter, metadata schema, vector store và query path phải được chuyển cùng nhau. Index cũ được giữ đủ lâu để rollback và chỉ xóa sau khi hết thời hạn lưu giữ.
+Safe operations require treating each index configuration as an identifiable, reproducible version. The new index is built in parallel from the authoritative data source, thoroughly validated, and tested via shadow and canary traffic before shifting production traffic. Embedding, splitter, metadata schema, vector store, and query-path configurations must switch together. The old index is retained long enough to roll back and is deleted only after its retention period expires.
 
-Trong Spring AI, VectorStore, EmbeddingModel, Document và các thành phần retrieval cung cấp nền tảng cho pipeline. Spring AI không tự thực hiện toàn bộ quy trình blue-green migration cho index đang phục vụ production; ứng dụng cần quản lý manifest, backfill, đồng bộ thay đổi, routing, validation và rollback. Bài học này trình bày cách tổ chức quy trình đó khi thay embedding model, splitter hoặc metadata schema.
+In Spring AI, VectorStore, EmbeddingModel, Document, and retrieval components provide the foundation for the pipeline. Spring AI does not automatically execute the entire blue-green migration workflow for a production-serving index; the application must manage manifests, backfills, change synchronization, routing, validation, and rollback. This lesson explains how to organize that workflow when changing an embedding model, splitter, or metadata schema.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao embedding, splitter và metadata schema cần được version hóa.
-- Xác định các thành phần phải tương thích trong một index generation.
-- Thiết kế manifest mô tả cấu hình index và corpus.
-- Xây dựng index mới song song mà không làm gián đoạn truy vấn hiện tại.
-- Backfill dữ liệu và đồng bộ các thay đổi phát sinh trong lúc rebuild.
-- Kiểm tra tính đầy đủ, tính nhất quán, chất lượng retrieval và hiệu năng trước cutover.
-- Dùng shadow read và canary để giảm rủi ro chuyển traffic.
-- Thiết kế rollback có thể thực hiện được, kể cả khi dữ liệu tiếp tục thay đổi.
-- Quản lý riêng migration embedding, splitter và metadata schema.
-- Tổ chức state machine, quan sát và kiểm thử migration trong ứng dụng Spring AI.
+- Explain why embeddings, splitters, and metadata schemas need versioning.
+- Identify which components must stay compatible within an index generation.
+- Design a manifest describing index and corpus configuration.
+- Build a new index in parallel without disrupting active queries.
+- Backfill data and synchronize changes occurring during the rebuild.
+- Verify completeness, consistency, retrieval quality, and performance before cutover.
+- Use shadow reads and canaries to reduce traffic-cutover risk.
+- Design a workable rollback, even as data continues changing.
+- Manage embedding, splitter, and metadata schema migrations individually.
+- Organize a migration state machine, observability, and testing in a Spring AI application.
 
-## Vì sao cần version hóa index?
+## Why Version Indexes?
 
-Vector store lưu vector và metadata được tạo theo một cấu hình cụ thể. Khi cấu hình thay đổi, dữ liệu cũ có thể không còn phù hợp với cách truy vấn mới.
+A vector store persists vectors and metadata generated under a specific configuration. When that configuration changes, older data may no longer match the new way queries execute.
 
-Ví dụ:
+Examples:
 
-- Embedding model cũ tạo vector 768 chiều; model mới tạo vector 1.024 chiều.
-- Hai embedding model cùng tạo vector 1.024 chiều nhưng học hai không gian ngữ nghĩa khác nhau.
-- Splitter cũ tạo chunk theo 500 token; splitter mới tạo chunk theo heading và giới hạn 800 token.
-- Metadata cũ lưu visibility dưới dạng chuỗi; schema mới dùng enum hoặc các field ACL riêng.
-- Filter mới yêu cầu tenantId và policyVersion nhưng index cũ không có hai trường này.
+- The old embedding model produces 768-dimensional vectors; the new model produces 1,024-dimensional vectors.
+- Two embedding models both produce 1,024-dimensional vectors yet learn two different semantic spaces.
+- The old splitter creates 500-token chunks; the new splitter chunks by headings with an 800-token limit.
+- Old metadata stores visibility as a string; the new schema uses an enum or dedicated ACL fields.
+- New filters require tenantId and policyVersion, yet the old index lacks those two fields.
 
-Nếu ghi đè dữ liệu cũ từng phần, index có thể chứa vector và metadata từ nhiều thế hệ. Một request có thể embed query bằng model mới nhưng tìm trong vector cũ; một filter mới có thể coi metadata thiếu là không giới hạn; một source update có thể xóa chunk mới nhưng để lại chunk cũ.
+Overwriting old data in place leaves the index holding vectors and metadata from multiple generations. A request might embed a query with the new model while searching old vectors; a new filter might treat missing metadata as unrestricted; a source update might delete new chunks while leaving old chunks behind.
 
-### Invariant của một index generation
+### Invariants of an Index Generation
 
-Mỗi generation phải có một cấu hình nhất quán:
+Each generation must have a consistent configuration:
 
-1. Embedding model dùng cho document phải tương thích với embedding model dùng cho query.
-2. Dimension, normalization và distance metric phải phù hợp với vector đã lưu và backend index.
-3. Splitter và quy tắc tạo chunk ID phải được xác định rõ.
-4. Metadata schema và filter semantics phải tương thích với dữ liệu đã index.
-5. Query transformer, retriever, reranker và citation mapping phải hiểu cùng phiên bản metadata.
-6. Mỗi Document/chunk phải truy ngược được về source record và generation.
-7. Routing phải chọn đúng bộ cấu hình cho cùng một request.
+1. The embedding model used for documents must be compatible with the embedding model used for queries.
+2. Dimensions, normalization, and distance metric must match the stored vectors and backend index.
+3. The splitter and chunk ID generation rules must be clearly defined.
+4. Metadata schema and filter semantics must match the indexed data.
+5. Query transformers, retrievers, rerankers, and citation mapping must understand the same metadata version.
+6. Every Document/chunk must trace back to a source record and generation.
+7. Routing must select the matching configuration set for a single request.
 
-Không được ghép một phần cấu hình của generation mới với phần còn lại của generation cũ chỉ vì chúng cùng có thể khởi tạo thành bean.
+Never mix part of a new generation's configuration with part of an old generation's configuration merely because both can be wired as beans.
 
-## Kiến trúc versioned index
+## Versioned Index Architecture
 
-Thay vì sửa index đang phục vụ trực tiếp, tạo một generation mới có tên hoặc ID riêng. Ví dụ:
+Instead of modifying the serving index directly, create a new generation with a distinct name or ID. For example:
 
-| Thành phần | Generation hiện tại | Generation mới |
+| Component | Current generation | New generation |
 | --- | --- | --- |
 | Index ID | rag-v12 | rag-v13 |
 | Embedding | embed-v2 | embed-v3 |
 | Splitter | split-v4 | split-v4 |
 | Metadata schema | meta-v3 | meta-v3 |
 | Corpus snapshot | corpus-2026-10 | corpus-2026-11 |
-| Trạng thái | ACTIVE | BUILDING |
+| Status | ACTIVE | BUILDING |
 
-Khi generation mới vượt qua validation, trạng thái có thể lần lượt chuyển BUILDING, VALIDATING, SHADOW, CANARY, ACTIVE. Generation cũ chuyển sang ROLLBACK_READY hoặc RETIRED tùy chính sách.
+As the new generation passes validation, its status can transition through BUILDING, VALIDATING, SHADOW, CANARY, and ACTIVE. The old generation transitions to ROLLBACK_READY or RETIRED depending on policy.
 
 ~~~mermaid
 flowchart TD
@@ -79,11 +79,11 @@ flowchart TD
     A --> O["Observe and retain v12"]
 ~~~
 
-Điểm chuyển traffic nên thay đổi một route hoặc một cấu hình generation đã được công bố nguyên tử. Không cập nhật riêng embedding bean, vector store bean và metadata parser qua nhiều bước độc lập.
+The traffic-cutover point should atomically switch a published route or generation configuration. Do not update the embedding bean, vector store bean, and metadata parser separately across independent steps.
 
-### Index manifest
+### Index Manifest
 
-Manifest mô tả cách generation được tạo và truy vấn:
+The manifest describes how a generation is built and queried:
 
 ~~~json
 {
@@ -111,13 +111,13 @@ Manifest mô tả cách generation được tạo và truy vấn:
 }
 ~~~
 
-Đây là manifest minh họa do ứng dụng định nghĩa. Model ID, dimension, mode, normalization, splitter parameters, metadata schema, vector collection và metric phải lấy từ cấu hình thực tế khi build index. Không tự suy dimension chỉ từ tên model.
+This is an illustrative application-defined manifest. Model ID, dimensions, mode, normalization, splitter parameters, metadata schema, vector collection, and metric must come from the actual configuration used when building the index. Do not infer dimensions solely from the model name.
 
-Manifest nên bất biến sau khi generation bắt đầu build. Nếu thay một tham số, tạo manifest/generation mới hoặc đánh dấu build hiện tại không hợp lệ rồi khởi tạo lại. Lưu content hash hoặc version của prompt/query transform nếu chúng ảnh hưởng đến retrieval.
+The manifest should be immutable once a generation starts building. If a parameter changes, create a new manifest/generation or mark the current build invalid and reinitialize. Record content hashes or versions of prompts/query transforms if they affect retrieval.
 
-### Bundle cấu hình runtime
+### Runtime Configuration Bundle
 
-Runtime cần chọn một bundle thống nhất:
+At runtime, select one unified bundle:
 
 ~~~java
 public record IndexGeneration(
@@ -131,175 +131,175 @@ public record IndexGeneration(
 }
 ~~~
 
-IndexGeneration là kiểu dữ liệu do ứng dụng định nghĩa; EmbeddingModel, VectorStore và DocumentRetriever là abstraction của Spring AI. Trong triển khai thực tế, bundle còn có thể chứa filter compiler, citation resolver, reranker, tokenizer và manifest. Không cho phép các thành phần lấy version độc lập từ nhiều nguồn cấu hình trong cùng request.
+IndexGeneration is an application-defined type; EmbeddingModel, VectorStore, and DocumentRetriever are Spring AI abstractions. In a real implementation, the bundle may also contain the filter compiler, citation resolver, reranker, tokenizer, and manifest. Never allow components to resolve versions independently from multiple configuration sources within the same request.
 
-## Phân biệt ba loại migration
+## Distinguishing the Three Migration Types
 
-### Thay embedding model
+### Changing the Embedding Model
 
-Embedding model ánh xạ văn bản vào một không gian vector. Khi thay model:
+An embedding model maps text into a vector space. When changing models:
 
-- Vector của document cần được tạo lại bằng model mới.
-- Query phải được embed bằng model tương thích với vector đã lưu.
-- Dimension và cấu hình index của vector store phải phù hợp.
-- Metric như cosine, dot product hoặc Euclidean distance cần được kiểm tra lại.
-- Chuẩn hóa vector và chế độ query/document phải nhất quán theo hợp đồng của model.
+- Document vectors must be regenerated using the new model.
+- Queries must be embedded using a model compatible with the stored vectors.
+- Vector store dimensions and index settings must match.
+- Metrics such as cosine, dot product, or Euclidean distance must be re-verified.
+- Vector normalization and query/document modes must remain consistent with the model's contract.
 
-Hai model có cùng dimension vẫn có thể tạo ra hai không gian vector không tương thích. Không thể chỉ cập nhật query embedding model rồi giữ nguyên vector cũ. Cần tạo index generation mới và re-embed toàn bộ nội dung cần tìm kiếm.
+Two models sharing the same dimensions can still produce incompatible vector spaces. You cannot simply update the query embedding model while keeping old vectors. You must create a new index generation and re-embed all searchable content.
 
-Nếu model hỗ trợ chế độ embedding riêng cho query và document, hãy lưu cả hai chế độ trong manifest và dùng đúng chế độ lúc ingestion/retrieval. Nếu provider thay model alias mà không giữ version cố định, cần ghi lại model version hoặc deployment revision quan sát được.
+If the model supports separate embedding modes for queries and documents, record both modes in the manifest and use the proper mode during ingestion/retrieval. If the provider rotates a model alias without preserving a fixed version, record the observed model version or deployment revision.
 
-### Thay splitter
+### Changing the Splitter
 
-Splitter thay đổi ranh giới chunk, số lượng chunk, overlap và metadata về vị trí nguồn. Khi thay splitter:
+A splitter alters chunk boundaries, chunk counts, overlap, and source location metadata. When changing splitters:
 
-- Re-chunk từ nội dung nguồn chuẩn, không chia lại từ chunk cũ nếu đã mất ngữ cảnh.
-- Tạo chunk ID mới hoặc ID có chứa splitter version.
-- Giữ sourceId, tenant, ACL, version tài liệu và provenance.
-- Cập nhật mapping từ chunk đến trang, heading, offset hoặc đoạn nguồn.
-- Tính lại embedding cho tất cả chunk mới.
-- Đánh giá retrieval recall, context noise và citation location.
+- Re-chunk from normalized source content, not by re-splitting old chunks if context was already lost.
+- Generate new chunk IDs or IDs incorporating the splitter version.
+- Preserve sourceId, tenant, ACL, document version, and provenance.
+- Update mappings from chunks to pages, headings, offsets, or source passages.
+- Recompute embeddings for all new chunks.
+- Evaluate retrieval recall, context noise, and citation locations.
 
-Không nên giữ chunk ID cũ nếu ID được tạo từ ordinal nhưng thứ tự hoặc ranh giới chunk đã thay đổi. Điều này có thể khiến cache, citation hoặc thao tác delete trỏ đến nội dung khác.
+Do not reuse old chunk IDs if IDs are derived from ordinals while chunk order or boundaries changed. Doing so can cause caches, citations, or delete operations to point to different content.
 
-### Thay metadata schema
+### Changing the Metadata Schema
 
-Metadata schema quyết định cách filter, authorization, versioning và citation hoạt động. Thay đổi schema có thể là:
+The metadata schema governs how filtering, authorization, versioning, and citations work. Schema changes can include:
 
-- Thêm field mới.
-- Đổi tên field.
-- Đổi kiểu dữ liệu.
-- Thay cách biểu diễn ACL.
-- Thay ý nghĩa của giá trị hoặc default.
-- Thay field được dùng làm filter bắt buộc.
+- Adding a new field.
+- Renaming a field.
+- Changing a data type.
+- Changing how ACLs are represented.
+- Changing value semantics or defaults.
+- Changing which fields act as mandatory filters.
 
-Thêm field tùy chọn có thể hỗ trợ migration tương thích ngược nếu reader cũ bỏ qua field mới và reader mới xử lý được record cũ. Đổi kiểu dữ liệu, xóa field hoặc thay semantics filter thường cần backfill hoặc generation mới.
+Adding an optional field can support backward-compatible migration if old readers ignore the new field and new readers handle old records. Changing data types, removing fields, or changing filter semantics typically requires a backfill or a new generation.
 
-Đặc biệt, không dùng default rộng quyền khi metadata thiếu. Nếu tenantId, visibility hoặc ACL chưa được migrate, record phải bị loại khỏi kết quả hoặc generation chưa được đưa vào phục vụ.
+In particular, never fall back to permissive defaults when metadata is missing. If tenantId, visibility, or ACLs have not been migrated yet, exclude the record from results or keep the generation out of service.
 
-## Quy trình migration chung
+## General Migration Workflow
 
-### Bước 1: Xác định phạm vi và lý do thay đổi
+### Step 1: Define Scope and Rationale
 
-Ghi rõ vấn đề cần giải quyết:
+Document the exact problem being solved:
 
-- Embedding mới cải thiện retrieval cho nhóm query nào?
-- Splitter mới giảm mất ngữ cảnh hoặc tăng citation precision ra sao?
-- Metadata schema mới hỗ trợ filter/ACL hoặc source version nào?
+- Which query cohorts does the new embedding improve retrieval for?
+- How does the new splitter reduce context loss or improve citation precision?
+- Which filters/ACLs or source versions does the new metadata schema support?
 
-Định nghĩa metric thành công trước khi build. Ví dụ: Recall@10 tăng, nDCG không giảm, citation coverage đạt ngưỡng, p95 retrieval dưới giới hạn và không có lỗi tenant filter.
+Define success metrics before building. For example: Recall@10 increases, nDCG does not regress, citation coverage meets threshold, p95 retrieval stays within limits, and zero tenant filter errors occur.
 
-### Bước 2: Chụp snapshot nguồn dữ liệu
+### Step 2: Capture a Data Source Snapshot
 
-Chọn một snapshot nhất quán của source of truth. Snapshot cần xác định:
+Choose a consistent snapshot of the source of truth. The snapshot must identify:
 
-- Danh sách source record.
-- Version hoặc content hash của từng nguồn.
-- Tenant và ACL.
-- Trạng thái active/deleted.
-- Thời điểm hoặc sequence watermark.
+- List of source records.
+- Version or content hash of each source.
+- Tenant and ACLs.
+- Active/deleted status.
+- Timestamp or sequence watermark.
 
-Trong lúc build, tài liệu vẫn có thể được thêm, sửa hoặc xóa. Vì vậy, snapshot cần đi kèm change log, outbox hoặc CDC để bắt các thay đổi sau watermark.
+During the build, documents may still be added, updated, or deleted. Therefore, pair the snapshot with a change log, outbox, or CDC to capture post-watermark changes.
 
-### Bước 3: Tạo generation mới
+### Step 3: Create the New Generation
 
-Tạo collection/index hoặc namespace mới. Xác minh dimension, distance metric, metadata filter capability, index parameters và quyền truy cập. Chỉ worker migration được ghi vào generation BUILDING; production query tiếp tục dùng generation ACTIVE.
+Create a new collection/index or namespace. Verify dimensions, distance metric, metadata filter capabilities, index parameters, and access permissions. Only migration workers may write to a BUILDING generation; production queries continue using the ACTIVE generation.
 
-### Bước 4: Backfill từ nguồn chuẩn
+### Step 4: Backfill from the Authoritative Source
 
-Đọc từng source record, áp dụng splitter/metadata schema mới và tạo embedding bằng model gắn với generation đích. Ghi theo batch có giới hạn, retry có kiểm soát và idempotency key.
+Read each source record, apply the new splitter/metadata schema, and generate embeddings using the model bound to the target generation. Write in bounded batches with controlled retries and idempotency keys.
 
-Không lấy vector cũ rồi đổi metadata để giả vờ đã chuyển embedding. Nếu thay splitter, không tái sử dụng chunk cũ khi nội dung hoặc ranh giới đã thay đổi.
+Do not take old vectors and swap metadata to pretend embeddings were migrated. When changing splitters, do not reuse old chunks when content or boundaries changed.
 
-### Bước 5: Đồng bộ thay đổi trong lúc backfill
+### Step 5: Sync Changes During Backfill
 
-Ghi lại các sự kiện add, update và delete phát sinh sau snapshot watermark. Có thể dual-write hoặc replay từ change log:
+Record add, update, and delete events occurring after the snapshot watermark. You can dual-write or replay from the change log:
 
-- Backfill xử lý snapshot.
-- Change log xử lý mọi thay đổi sau snapshot.
-- Upsert phải idempotent.
-- Delete phải được biểu diễn bằng tombstone hoặc sự kiện xóa có thứ tự.
-- Chỉ đánh dấu catch-up hoàn tất khi target đã xử lý đến watermark mới nhất.
+- Backfill processes the snapshot.
+- Change log processes all post-snapshot changes.
+- Upserts must be idempotent.
+- Deletes must be represented via tombstones or ordered delete events.
+- Only mark catch-up complete once the target has processed up to the latest watermark.
 
-Không dựa vào dual-write đơn thuần nếu một trong hai lần ghi có thể thất bại mà không được retry/reconcile. Change log là bằng chứng để khôi phục và so sánh.
+Do not rely solely on naive dual-writes if one of the two writes can fail without retry/reconciliation. The change log serves as evidence for recovery and comparison.
 
-### Bước 6: Kiểm tra tính đầy đủ và nhất quán
+### Step 6: Verify Completeness and Consistency
 
-Kiểm tra:
+Verify:
 
-- Số source record cần index và số source đã xử lý.
-- Số chunk kỳ vọng và số chunk thực tế theo từng source.
-- Không thiếu tenant/ACL/source metadata bắt buộc.
-- Không còn chunk của source đã xóa.
-- Vector dimension và model version phù hợp manifest.
-- Không có record trùng hoặc chunk mồ côi.
-- Metadata filter trả đúng phạm vi.
-- Mọi lỗi batch đã được retry hoặc ghi vào dead-letter queue.
+- Number of source records to index vs. number of sources processed.
+- Expected chunk count vs. actual chunk count per source.
+- No missing mandatory tenant/ACL/source metadata.
+- No chunks remaining for deleted sources.
+- Vector dimensions and model version match the manifest.
+- No duplicate records or orphan chunks.
+- Metadata filters return the proper scope.
+- All batch errors have been retried or routed to a dead-letter queue.
 
-Số lượng vector bằng nhau chưa chứng minh nội dung giống nhau. Có thể so sánh content hash, source version, chunk lineage và các aggregate theo tenant.
+Equal vector counts alone do not prove identical content. Compare content hashes, source versions, chunk lineage, and per-tenant aggregates.
 
-### Bước 7: Chạy retrieval evaluation
+### Step 7: Run Retrieval Evaluation
 
-Chạy cùng representative query set trên generation cũ và mới:
+Run the same representative query set against both old and new generations:
 
-- Recall@k, Precision@k, MRR và nDCG.
-- Relevance, completeness, factual correctness và groundedness.
-- Citation validity và citation coverage.
-- Kết quả theo từng intent, ngôn ngữ, tenant và độ khó.
-- Trường hợp không có nguồn và trường hợp filter ACL.
+- Recall@k, Precision@k, MRR, and nDCG.
+- Relevance, completeness, factual correctness, and groundedness.
+- Citation validity and citation coverage.
+- Results sliced by intent, language, tenant, and difficulty.
+- No-source cases and ACL-filtered cases.
 
-Không chỉ so sánh score trung bình. Kiểm tra các query có độ quan trọng cao và nhóm bị suy giảm. Với embedding mới, kiểm tra query/document mode và phân phối similarity threshold vì ngưỡng cũ có thể không còn phù hợp.
+Do not compare average scores alone. Inspect high-priority queries and regressed cohorts. For new embeddings, verify query/document modes and similarity score distributions because old thresholds may no longer fit.
 
-### Bước 8: Shadow read
+### Step 8: Shadow Read
 
-Gửi bản sao query đến generation mới nhưng không dùng kết quả đó để tạo câu trả lời cho người dùng. So sánh:
+Send copies of queries to the new generation without using its results to generate user-facing answers. Compare:
 
-- Latency và error rate.
-- Document IDs/chunk IDs được trả về.
-- Recall và thứ hạng trên tập có gold evidence.
+- Latency and error rate.
+- Returned document IDs/chunk IDs.
+- Recall and ranking on test queries with gold evidence.
 - Filter/ACL correctness.
-- Context token count và citation mapping.
+- Context token count and citation mapping.
 
-Shadow traffic phải bảo đảm không nhân đôi side effect hoặc gọi model tốn kém ngoài ý muốn. Nếu shadow chỉ kiểm tra retrieval, không cần chạy generation lần hai. Nếu cần so sánh generation, phải giới hạn tỷ lệ và ghi rõ chi phí phát sinh.
+Shadow traffic must guarantee no duplicated side effects or unintended expensive model calls. If shadow testing only checks retrieval, do not run generation a second time. If comparing generation as well, cap the sampling rate and account for the extra cost.
 
-### Bước 9: Canary và cutover
+### Step 9: Canary and Cutover
 
-Chọn một tỷ lệ request hoặc tenant nhỏ để dùng generation mới. Theo dõi quality, latency, error, token usage và cost. Tăng tỷ lệ theo các nấc khi mọi guardrail đạt yêu cầu.
+Select a small percentage of requests or tenants to use the new generation. Monitor quality, latency, errors, token usage, and cost. Step up traffic in increments once all guardrails pass.
 
-Cutover thực hiện bằng một thay đổi route/alias/configuration nguyên tử để mọi request mới chọn bundle generation mới. Request đang chạy cần giữ bundle đã chọn từ đầu đến cuối, không đổi index giữa query embedding và vector search.
+Execute cutover through an atomic route/alias/configuration change so all new requests pick up the new generation bundle. In-flight requests must keep the bundle chosen at the start through completion, without switching indexes between query embedding and vector search.
 
-### Bước 10: Giữ rollback window và retire generation cũ
+### Step 10: Maintain Rollback Window and Retire Old Generation
 
-Sau cutover, giữ generation cũ trong thời hạn rollback đã định. Trong thời gian này:
+After cutover, keep the old generation for the defined rollback window. During this period:
 
-- Tiếp tục ghi hoặc replay các thay đổi cần thiết để index cũ vẫn có thể phục vụ nếu rollback.
-- Theo dõi quality và SLO của generation mới.
-- Kiểm tra delete/ACL changes được áp dụng nhất quán.
-- Không xóa source snapshot hoặc change log cần cho rollback.
+- Continue writing or replaying necessary changes so the old index can still serve if rolled back.
+- Monitor quality and SLOs of the new generation.
+- Verify delete/ACL changes are applied consistently.
+- Do not delete source snapshots or change logs needed for rollback.
 
-Chỉ retire generation cũ khi hết rollback window, dữ liệu đã ổn định và có phê duyệt vận hành theo quy trình nội bộ. Việc xóa cần có retention policy, backup và xác minh đúng tenant/index.
+Retire the old generation only after the rollback window expires, data is stable, and operational approval is granted per internal procedure. Deletion requires a retention policy, backups, and verification of the exact tenant/index.
 
-## Xử lý đồng bộ thay đổi và tính idempotent
+## Handling Change Synchronization and Idempotency
 
-### Vì sao backfill cần checkpoint?
+### Why Does Backfill Need Checkpoints?
 
-Corpus lớn có thể mất nhiều giờ hoặc nhiều ngày để reprocess. Nếu worker dừng giữa chừng, cần tiếp tục từ checkpoint thay vì chạy lại toàn bộ hoặc tạo duplicate.
+A large corpus can take hours or days to reprocess. If a worker stops midway, it must resume from a checkpoint rather than restarting from scratch or creating duplicates.
 
-Checkpoint nên ghi:
+Checkpoints should record:
 
 - generationId.
 - snapshot watermark.
-- source partition hoặc cursor.
-- sourceId cuối cùng đã xử lý.
-- số record thành công/thất bại.
-- batch ID và thời điểm.
-- change log offset đã áp dụng.
+- source partition or cursor.
+- last processed sourceId.
+- success/failure record counts.
+- batch ID and timestamp.
+- applied change log offset.
 
-Mỗi batch cần có trạng thái rõ. Khi retry, worker phải biết record nào đã được upsert thành công và không tạo thêm chunk trùng.
+Each batch needs a clear status. On retry, workers must know which records were already upserted successfully and avoid creating duplicate chunks.
 
-### Idempotency key và chunk identity
+### Idempotency Keys and Chunk Identity
 
-Một khóa chunk có thể được tạo từ:
+A chunk key can be constructed from:
 
 ~~~text
 chunkId = hash(
@@ -311,133 +311,133 @@ chunkId = hash(
 )
 ~~~
 
-Đây là chiến lược minh họa. Khóa thực tế cần phù hợp giới hạn ID của vector store và phải ổn định trong cùng một generation. Đưa splitterVersion vào identity giúp chunk từ hai cách chia khác nhau không ghi đè nhau. Nếu embedding model thay đổi nhưng nội dung chunk không đổi, generation ID vẫn phải phân biệt vector mới với vector cũ.
+This is an illustrative strategy. Real keys must fit the vector store's ID constraints and remain stable within the same generation. Including splitterVersion in the identity prevents chunks from two different splitting rules from overwriting one another. If the embedding model changes while chunk text does not, the generation ID must still separate new vectors from old vectors.
 
-### Thứ tự update và delete
+### Ordering of Updates and Deletes
 
-Nếu source được update trong khi backfill:
+If a source is updated during backfill:
 
-1. Backfill có thể đọc version 5.
-2. Source thay đổi thành version 6.
-3. Change log phát sự kiện version 6.
-4. Target phải kết thúc ở version 6, không để batch cũ ghi đè version mới.
+1. Backfill may read version 5.
+2. Source updates to version 6.
+3. Change log emits version 6 event.
+4. Target must end at version 6, without letting an older batch overwrite the newer version.
 
-Dùng source version, sequence number hoặc event ordering để loại sự kiện cũ. Với delete, ghi tombstone có version để một batch backfill chậm không thể khôi phục tài liệu đã bị xóa.
+Use source versions, sequence numbers, or event ordering to reject stale events. For deletes, write versioned tombstones so a slow backfill batch cannot resurrect a deleted document.
 
-## Thay embedding model: quy trình chi tiết
+## Changing the Embedding Model: Detailed Workflow
 
-### Kiểm tra tương thích trước khi build
+### Pre-Build Compatibility Checks
 
-Trước khi tạo target index, xác nhận:
+Before creating the target index, confirm:
 
-- Model ID và version cụ thể.
-- Vector dimension.
-- Query/document embedding mode.
-- Normalization và output type.
-- Distance metric mà vector store hỗ trợ.
-- Batch size, rate limit và quota.
-- Chính sách xử lý lỗi và retry.
+- Specific model ID and version.
+- Vector dimensions.
+- Query/document embedding modes.
+- Normalization and output type.
+- Distance metric supported by the vector store.
+- Batch size, rate limits, and quotas.
+- Error handling and retry policy.
 
-Dimension bằng nhau không có nghĩa vector tương thích. Không trộn vector từ hai model trong cùng một index trừ khi có thiết kế multi-vector riêng, tách field/namespace và query path rõ ràng.
+Identical dimensions do not mean compatible vectors. Never mix vectors from two models in the same index unless using an explicit multi-vector design with separated fields/namespaces and query paths.
 
-### Re-embed và đánh giá
+### Re-Embedding and Evaluation
 
-Re-embed từ chunk text chuẩn. Giữ nguyên splitter nếu mục tiêu chỉ là thay embedding để cô lập biến số. Sau khi index mới hoàn tất:
+Re-embed from normalized chunk text. Keep the splitter unchanged if the goal is solely to replace the embedding model, isolating the variable. Once the new index completes:
 
-- So sánh retrieval metrics trên cùng dataset.
-- Kiểm tra threshold và score distribution.
-- Đo query embedding latency.
-- Đo ingestion throughput và tổng chi phí re-embedding.
-- Kiểm tra ngôn ngữ, tên riêng, mã và câu hỏi dài.
+- Compare retrieval metrics on the same dataset.
+- Inspect thresholds and score distributions.
+- Measure query embedding latency.
+- Measure ingestion throughput and total re-embedding cost.
+- Check multiple languages, proper nouns, codes, and long queries.
 
-Không chọn threshold mới chỉ dựa trên một vài query. Chọn trên tập development rồi xác nhận trên benchmark/regression độc lập.
+Do not pick a new threshold based on just a few queries. Tune on a development set and validate on an independent benchmark/regression suite.
 
-### Chi phí và thời gian
+### Cost and Timeline
 
-Ước tính số chunk cần embed, token hoặc request tính phí, tốc độ batch, quota và thời gian hoàn tất. Dành capacity riêng cho backfill để không chiếm hết quota phục vụ query production. Nếu provider có rate limit, dùng queue và worker concurrency giới hạn.
+Estimate the number of chunks to embed, billable tokens or requests, batch throughput, quotas, and completion time. Reserve dedicated capacity for backfill so it does not exhaust quotas needed by production queries. If the provider enforces rate limits, use queues and bounded worker concurrency.
 
-## Thay splitter: quy trình chi tiết
+## Changing the Splitter: Detailed Workflow
 
-### Tạo lại chunk từ source of truth
+### Re-Chunking from the Source of Truth
 
-Splitter mới cần đọc lại tài liệu gốc hoặc bản chuẩn đã lưu. Không nối các chunk cũ để tạo chunk mới vì ranh giới trước đó có thể đã loại bỏ heading, bảng, ngữ cảnh hoặc cấu trúc.
+The new splitter must re-read the original document or stored normalized source. Never concatenate old chunks to build new ones because earlier boundaries may have stripped headings, tables, context, or structure.
 
-Giữ metadata lineage:
+Preserve metadata lineage:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 | --- | --- |
-| sourceId | Tài liệu nguồn |
-| sourceVersion | Phiên bản nội dung |
-| splitterVersion | Quy tắc chia chunk |
-| chunkId | Định danh chunk |
-| page/section | Vị trí trong nguồn |
-| startOffset/endOffset | Vị trí nếu parser cung cấp ổn định |
-| parentChunkId | Liên kết nếu có chunk cha/con |
-| contentHash | Hash nội dung chunk |
+| sourceId | Source document |
+| sourceVersion | Content version |
+| splitterVersion | Chunking rules |
+| chunkId | Chunk identifier |
+| page/section | Location within source |
+| startOffset/endOffset | Position if parser provides stable offsets |
+| parentChunkId | Link if parent/child chunks exist |
+| contentHash | Chunk content hash |
 
-### Đánh giá chunking mới
+### Evaluating New Chunking
 
-Kiểm tra:
+Verify:
 
-- Chunk không cắt mất câu, bảng hoặc heading quan trọng.
-- Chunk có đủ ngữ cảnh để hiểu độc lập.
-- Overlap không làm tăng duplicate quá mức.
-- Số chunk và tổng token có thể vận hành được.
-- Citation trỏ đúng page/section/offset.
-- Recall@k và context precision không giảm ở nhóm query mục tiêu.
+- Chunks do not sever sentences, tables, or critical headings.
+- Chunks carry enough context to be understood independently.
+- Overlap does not inflate duplicates excessively.
+- Chunk count and total tokens are operationally manageable.
+- Citations point to accurate pages/sections/offsets.
+- Recall@k and context precision do not drop on target query groups.
 
-Splitter mới thường làm thay đổi số chunk. Không so sánh chỉ số dựa trên top-k giống nhau mà bỏ qua tổng token context; top-k 5 của hai generation có thể đại diện cho lượng văn bản rất khác.
+New splitters often alter chunk counts. Do not compare metrics using the same top-k while ignoring total context tokens; top-k 5 across two generations may represent vastly different text volumes.
 
-## Thay metadata schema: quy trình chi tiết
+## Changing the Metadata Schema: Detailed Workflow
 
-### Phân loại thay đổi schema
+### Classifying Schema Changes
 
-| Loại thay đổi | Ví dụ | Cách migration thường dùng |
+| Change type | Example | Common migration approach |
 | --- | --- | --- |
-| Thêm field tùy chọn | Thêm sourceVersion | Dual-read, backfill field, sau đó yêu cầu field |
-| Đổi tên field | owner thành ownerId | Reader hỗ trợ cả hai, backfill, rồi bỏ field cũ |
-| Đổi kiểu dữ liệu | createdAt string thành timestamp | Tạo field mới hoặc generation mới, validate chuyển đổi |
-| Đổi semantics | visibility PUBLIC thành GLOBAL_APPROVED | Migration policy và re-evaluate authorization |
-| Thay ACL model | allowedGroups thành policy references | Recompute metadata từ source of truth |
-| Thêm filter bắt buộc | tenantId hoặc classification | Không activate index trước khi backfill và test filter |
+| Add optional field | Add sourceVersion | Dual-read, backfill field, then require field |
+| Rename field | owner to ownerId | Reader supports both, backfill, then drop old field |
+| Change data type | createdAt string to timestamp | Add new field or new generation, validate conversion |
+| Change semantics | visibility PUBLIC to GLOBAL_APPROVED | Migrate policies and re-evaluate authorization |
+| Replace ACL model | allowedGroups to policy references | Recompute metadata from source of truth |
+| Add mandatory filter | tenantId or classification | Do not activate index before backfill and filter tests |
 
-### Expand-migrate-contract
+### Expand-Migrate-Contract
 
-Với thay đổi có thể tương thích ngược, dùng ba pha:
+For backward-compatible changes, use three phases:
 
-1. **Expand:** thêm field mới và cho reader hiểu cả schema cũ lẫn mới.
-2. **Migrate:** backfill field mới, kiểm tra completeness và chuyển writer sang ghi cả hai nếu cần.
-3. **Contract:** chỉ sau khi toàn bộ dữ liệu và consumer đã chuyển, bỏ field cũ và loại logic tương thích cũ.
+1. **Expand:** add the new field and teach readers to understand both old and new schemas.
+2. **Migrate:** backfill the new field, verify completeness, and switch writers to populate both if needed.
+3. **Contract:** only after all data and consumers have migrated, drop the old field and remove compatibility logic.
 
-Nếu thay đổi kiểu dữ liệu hoặc semantics có thể làm sai quyền truy cập, tạo generation mới an toàn hơn việc sửa tại chỗ. Không chuyển record thiếu ACL sang một default rộng quyền để tránh lỗi filter.
+If a data type or semantics change could break access permissions, creating a new generation is safer than patching in place. Never map records missing ACLs to a permissive default just to avoid filter errors.
 
-### Filter semantics phải được kiểm thử
+### Filter Semantics Must Be Tested
 
-Metadata không chỉ là dữ liệu mô tả. Nó có thể quyết định tenant isolation, visibility, retention và version. Mỗi migration cần test:
+Metadata is not merely descriptive. It can enforce tenant isolation, visibility, retention, and versioning. Every migration must test:
 
-- Record thiếu field mới được xử lý thế nào.
-- Null, empty string và empty array có semantics gì.
-- Kiểu dữ liệu không hợp lệ có bị từ chối không.
-- Filter kết hợp AND/OR có giữ đúng phạm vi không.
-- Query theo version hiện hành có loại tài liệu hết hiệu lực không.
-- ACL thay đổi có được áp dụng cho toàn bộ chunk không.
+- How records missing the new field are handled.
+- Semantics of null, empty string, and empty array.
+- Whether invalid data types are rejected.
+- Whether combined AND/OR filters preserve exact scope.
+- Whether current-version queries exclude expired documents.
+- Whether ACL changes propagate to all chunks.
 
-## Tổ chức migration state machine
+## Organizing the Migration State Machine
 
-Không điều phối migration bằng một boolean như isMigrating. Dùng state machine để xác định thao tác nào được phép:
+Do not coordinate a migration with a single boolean like isMigrating. Use a state machine to determine which operations are permitted:
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển |
+| State | Meaning | Transition condition |
 | --- | --- | --- |
-| PLANNED | Manifest và kế hoạch đã được duyệt | Tạo target thành công |
-| BUILDING | Đang backfill snapshot | Backfill và replay hoàn tất |
-| CATCHING_UP | Đang áp dụng change log | Đạt watermark yêu cầu |
-| VALIDATING | Kiểm tra cấu trúc và chất lượng | Tất cả gate đạt |
-| SHADOW | So sánh query trên target | Shadow window đạt |
-| CANARY | Một phần traffic dùng target | Canary guardrail đạt |
-| ACTIVE | Target phục vụ chính | Cutover thành công |
-| ROLLBACK_READY | Generation trước còn khả năng phục vụ | Hết rollback window |
-| RETIRED | Đã ngừng phục vụ và chờ xóa theo retention | Retention hoàn tất |
-| FAILED | Có lỗi cần xử lý | Retry hoặc tạo migration mới |
+| PLANNED | Manifest and plan approved | Target created successfully |
+| BUILDING | Backfilling snapshot | Backfill and replay complete |
+| CATCHING_UP | Applying change log | Required watermark reached |
+| VALIDATING | Checking structure and quality | All gates pass |
+| SHADOW | Comparing queries on target | Shadow window passes |
+| CANARY | Partial traffic on target | Canary guardrails pass |
+| ACTIVE | Target serving primary traffic | Cutover succeeded |
+| ROLLBACK_READY | Previous generation still servable | Rollback window expires |
+| RETIRED | Out of service, awaiting retention deletion | Retention complete |
+| FAILED | Error requiring intervention | Retry or create new migration |
 
 ~~~mermaid
 stateDiagram-v2
@@ -457,15 +457,15 @@ stateDiagram-v2
     RETIRED --> [*]
 ~~~
 
-State transition phải được ghi bền vững và có điều kiện kiểm tra. Worker migration có thể restart; trạng thái và checkpoint phải đủ để tiếp tục. Không để hai worker cùng chạy một migration nếu chưa có lease hoặc lock phù hợp.
+State transitions must be persisted durably with guard conditions. Migration workers may restart; persisted state and checkpoints must suffice to resume. Never let two workers run the same migration without proper leases or locks.
 
-## Tích hợp với Spring AI
+## Integrating with Spring AI
 
-Spring AI cung cấp VectorStore abstraction để thêm và truy vấn Document, cùng EmbeddingModel để tạo vector. Ứng dụng có thể cấu hình các bean riêng cho từng generation và để một registry/router chọn bundle đang hoạt động. Các abstraction này không tự bảo đảm quy trình backfill, dual-write, catch-up, cutover hoặc rollback; đó là trách nhiệm của lớp vận hành ứng dụng.
+Spring AI provides the VectorStore abstraction to add and query Documents, along with EmbeddingModel to generate vectors. Applications can configure separate beans per generation and let a registry/router select the active bundle. These abstractions do not inherently manage backfills, dual-writes, catch-up, cutover, or rollback; those are responsibilities of the application's operational layer.
 
-### Khởi tạo bundle theo generation
+### Initializing Per-Generation Bundles
 
-Ví dụ cấu hình ở mức kiến trúc:
+Architectural-level configuration example:
 
 ~~~java
 @Configuration
@@ -493,9 +493,9 @@ class RagIndexConfiguration {
 }
 ~~~
 
-Các factory createEmbeddingModelV2/V3 và createVectorStoreV12/V13 là placeholder cho cấu hình provider/backend cụ thể. Không phải mọi VectorStore implementation đều nhận EmbeddingModel trong constructor; một số backend nhận vector đã được tạo qua integration layer hoặc cấu hình embedding riêng. Phải bảo đảm index writer và query path dùng đúng model/version theo manifest.
+The createEmbeddingModelV2/V3 and createVectorStoreV12/V13 factories are placeholders for provider/backend-specific configuration. Not every VectorStore implementation accepts an EmbeddingModel in its constructor; some backends accept precomputed vectors through an integration layer or configure embeddings separately. Ensure the index writer and query path use the exact model/version declared in the manifest.
 
-### Router chọn generation
+### Generation Selection Router
 
 ~~~java
 public final class ActiveIndexRouter {
@@ -512,11 +512,11 @@ public final class ActiveIndexRouter {
 }
 ~~~
 
-IndexGenerationRegistry là thành phần ứng dụng lưu route hiện hành. Một request phải lấy bundle đúng một lần khi bắt đầu và dùng bundle đó cho query embedding, retrieval, reranking và citation lookup. Nếu route đổi giữa chừng, request đang chạy vẫn hoàn tất với generation ban đầu.
+IndexGenerationRegistry is an application component holding the current route. A request must resolve its bundle exactly once at the beginning and use that bundle for query embedding, retrieval, reranking, and citation lookup. If the route switches mid-flight, an already-running request still finishes on its initial generation.
 
-### Backfill qua Document và VectorStore
+### Backfill via Document and VectorStore
 
-Một adapter ingestion có thể thực hiện:
+An ingestion adapter can do:
 
 ~~~java
 void indexSource(
@@ -542,9 +542,9 @@ void indexSource(
 }
 ~~~
 
-documentReaderFor, splitterFor, metadataMapperFor và validateGenerationDocuments là factory/logic do ứng dụng định nghĩa. Ví dụ mô tả thứ tự xử lý; API cụ thể của reader, transformer và splitter phụ thuộc component Spring AI hoặc thư viện đang dùng. Khi target cần embedding model riêng, bảo đảm adapter tạo vector bằng model gắn với target trước khi ghi.
+documentReaderFor, splitterFor, metadataMapperFor, and validateGenerationDocuments are application-defined factories/logic. The example shows processing order; exact APIs for readers, transformers, and splitters depend on the Spring AI components or libraries used. When the target requires its own embedding model, ensure the adapter generates vectors using the model bound to the target before writing.
 
-### Truy vấn bằng đúng generation
+### Querying with the Matching Generation
 
 ~~~java
 Answer answer(QueryRequest request) {
@@ -566,220 +566,220 @@ Answer answer(QueryRequest request) {
 }
 ~~~
 
-QueryFactory và AnswerGenerator là thành phần ứng dụng. generationId nên đi cùng trace và citation mapping để điều tra câu trả lời được tạo từ index nào. Không dùng query embedding của v3 với vector store v12.
+QueryFactory and AnswerGenerator are application components. generationId should travel with traces and citation mappings to investigate which index produced an answer. Never use v3 query embeddings against vector store v12.
 
-## Shadow read, canary và cutover
+## Shadow Reads, Canary, and Cutover
 
-### Shadow read
+### Shadow Read
 
-Shadow read gửi cùng một query tới active generation và candidate generation. Chỉ active result được trả cho người dùng. Candidate result dùng để đo:
+Shadow reads send the same query to both the active generation and the candidate generation. Only the active result is returned to the user. Candidate results are used to measure:
 
-- Tài liệu và thứ hạng khác biệt.
-- Recall trên test query có gold evidence.
-- Số chunk và context token.
+- Differing documents and rankings.
+- Recall on test queries with gold evidence.
+- Chunk count and context tokens.
 - Filter correctness.
-- Latency và lỗi.
+- Latency and errors.
 
-Không ghi candidate result vào cache dùng chung với active generation. Cache key cần chứa generation ID và policy scope. Nếu chạy shadow generation, phải tính cả chi phí bổ sung vào benchmark.
+Do not write candidate results into a cache shared with the active generation. Cache keys must include the generation ID and policy scope. If running shadow answer generation as well, include the extra cost in benchmarks.
 
 ### Canary
 
-Canary có thể phân traffic theo:
+Canaries can split traffic by:
 
-- Tỷ lệ request ngẫu nhiên có kiểm soát.
-- Nhóm tenant đã chọn.
-- Nhóm người dùng nội bộ.
-- Query class cụ thể.
+- Controlled random request percentage.
+- Selected tenant cohort.
+- Internal user group.
+- Specific query class.
 
-Không dùng canary để bỏ qua kiểm thử ACL. Tất cả request vẫn phải giữ authorization giống production. Theo dõi guardrail theo từng cohort; không chỉ nhìn số liệu tổng.
+Never use canary routing to bypass ACL checks. All requests must still enforce production authorization. Monitor guardrails per cohort; do not look solely at aggregate numbers.
 
-### Điều kiện cutover
+### Cutover Criteria
 
-Trước khi chuyển active route, xác nhận:
+Before switching the active route, confirm:
 
-- Backfill và change log đã catch up đến watermark.
-- Không còn lỗi ingestion chưa xử lý.
-- Count, hash, metadata và vector validation đạt.
-- Retrieval quality đạt ngưỡng tổng và theo nhóm quan trọng.
-- Latency, throughput, error và cost nằm trong SLO.
-- Tenant/ACL filter tests đạt.
-- Citation mapping trỏ đúng source và generation.
-- Rollback generation vẫn sẵn sàng.
+- Backfill and change log have caught up to the watermark.
+- Zero unresolved ingestion errors remain.
+- Count, hash, metadata, and vector validations pass.
+- Retrieval quality meets overall and critical-cohort thresholds.
+- Latency, throughput, errors, and cost stay within SLOs.
+- Tenant/ACL filter tests pass.
+- Citation mappings resolve to accurate sources and generation.
+- Rollback generation remains ready.
 
-Thay route bằng thao tác nguyên tử hoặc cơ chế version pointer có consistency rõ. Ghi audit event gồm old generation, new generation, thời điểm, người thực hiện và manifest hash.
+Switch the route via an atomic operation or version-pointer mechanism with clear consistency semantics. Log an audit event containing old generation, new generation, timestamp, operator, and manifest hash.
 
-## Rollback và phục hồi
+## Rollback and Recovery
 
-Rollback chỉ đáng tin nếu generation cũ vẫn có dữ liệu mới nhất cần thiết. Nếu trong canary hệ thống chỉ ghi target mới, generation cũ có thể bị tụt dữ liệu. Cần chọn một chiến lược:
+Rollback is only reliable if the old generation still holds the latest required data. If during canary the system wrote only to the new target, the old generation may fall behind. Choose one strategy:
 
-- Dual-write vào cả hai generation trong rollback window.
-- Ghi change log bền vững và replay ngược vào generation cũ trước khi rollback.
-- Chấp nhận một khoảng dữ liệu stale có giới hạn và định nghĩa rõ nghiệp vụ cho phép hay không.
+- Dual-write to both generations during the rollback window.
+- Persist a durable change log and replay back into the old generation before rolling back.
+- Accept a bounded staleness window and explicitly document whether business policy allows it.
 
-Khi rollback:
+When rolling back:
 
-1. Ngừng tăng canary traffic.
-2. Kiểm tra old generation đã catch up đến watermark được chấp nhận.
-3. Chuyển active route về old generation một cách nguyên tử.
-4. Giữ candidate generation để điều tra, không xóa ngay.
-5. Ghi nguyên nhân, phạm vi request và manifest liên quan.
-6. Khắc phục rồi tạo migration mới hoặc tiếp tục candidate theo checkpoint an toàn.
+1. Stop increasing canary traffic.
+2. Verify the old generation has caught up to an acceptable watermark.
+3. Atomically switch the active route back to the old generation.
+4. Keep the candidate generation for investigation; do not delete immediately.
+5. Record root cause, affected request scope, and relevant manifests.
+6. Remediate and start a new migration or resume the candidate from a safe checkpoint.
 
-Không sửa manifest của candidate đang lỗi để biến nó thành một generation khác. Giữ bằng chứng cấu hình và tạo version mới cho lần thử tiếp theo.
+Never edit the manifest of a failing candidate to turn it into a different generation. Preserve configuration evidence and create a new version for the next attempt.
 
-### Các tình huống phục hồi
+### Recovery Scenarios
 
-| Sự cố | Hành động |
+| Incident | Action |
 | --- | --- |
-| Backfill worker dừng | Khôi phục từ checkpoint và retry idempotent |
-| Provider embedding bị rate limit | Giảm concurrency, giữ queue và tiếp tục theo quota |
-| Một batch có metadata sai | Đưa vào dead-letter queue, sửa mapper rồi replay |
-| Change log bị trễ | Không cutover; tiếp tục catch-up |
-| Target index dimension sai | Đánh dấu FAILED, tạo index đúng dimension |
-| Quality giảm sau canary | Dừng tăng traffic và rollback |
-| Citation trỏ sai chunk | Dừng cutover, kiểm tra lineage và source mapping |
-| Old index không còn catch up | Không rollback mù; khôi phục từ log hoặc snapshot mới |
-| Delete event đến trễ | Áp dụng tombstone/version ordering trước khi activate |
+| Backfill worker crashes | Resume from checkpoint with idempotent retries |
+| Embedding provider rate-limits | Reduce concurrency, retain queue, continue within quota |
+| One batch has bad metadata | Route to dead-letter queue, fix mapper, replay |
+| Change log lags | Do not cut over; continue catching up |
+| Wrong target index dimensions | Mark FAILED, create new index with right dimensions |
+| Quality drops during canary | Stop traffic ramp and roll back |
+| Citations point to wrong chunks | Halt cutover, inspect lineage and source mapping |
+| Old index no longer caught up | Do not roll back blindly; recover from log or fresh snapshot |
+| Late-arriving delete event | Apply tombstone/version ordering before activation |
 
-## Kiểm thử migration
+## Testing Migrations
 
-### Unit test
+### Unit Tests
 
-Kiểm tra:
+Test:
 
-- Manifest validation và compatibility rules.
-- Generation router chọn đúng bundle.
-- Chunk ID chứa generation/splitter identity phù hợp.
-- Metadata mapper tạo đủ field và đúng kiểu.
-- Embedding writer dùng đúng model được khai báo.
-- Retry và checkpoint không tạo duplicate.
-- Event version cũ không ghi đè version mới.
-- Delete tombstone không bị backfill khôi phục.
+- Manifest validation and compatibility rules.
+- Generation router selecting the right bundle.
+- Chunk IDs containing proper generation/splitter identity.
+- Metadata mapper producing all fields with right types.
+- Embedding writer using the declared model.
+- Retries and checkpoints not creating duplicates.
+- Older version events not overwriting newer versions.
+- Delete tombstones not resurrected by backfill.
 
-### Integration test
+### Integration Tests
 
-Với vector store test:
+With a test vector store:
 
-- Tạo index cũ và mới độc lập.
-- Ghi cùng source vào hai generation bằng cấu hình tương ứng.
-- Kiểm tra dimension, metric, filter và metadata.
-- Truy vấn mỗi generation bằng embedding model tương ứng.
-- Xác minh không thể query nhầm generation qua router.
-- Kiểm tra update/delete được đồng bộ và không để chunk mồ côi.
+- Create old and new indexes independently.
+- Write the same source to both generations using their respective configurations.
+- Verify dimensions, metrics, filters, and metadata.
+- Query each generation with its corresponding embedding model.
+- Verify the router cannot accidentally query the wrong generation.
+- Verify updates/deletes stay synchronized without orphan chunks.
 
-### Migration test với thay đổi đồng thời
+### Concurrent-Change Migration Tests
 
-Một kịch bản quan trọng:
+An important test scenario:
 
-1. Bắt đầu backfill từ snapshot watermark 100.
-2. Trong khi backfill, cập nhật source A lên version 2.
-3. Xóa source B.
-4. Thêm source C.
-5. Cho worker xử lý snapshot và change log theo thứ tự khác nhau.
-6. Xác minh target cuối cùng có A version 2, không có B và có C.
+1. Start backfill from snapshot watermark 100.
+2. During backfill, update source A to version 2.
+3. Delete source B.
+4. Add source C.
+5. Let workers process snapshot and change log in varying orders.
+6. Verify the final target contains A version 2, lacks B, and contains C.
 
-Kịch bản này phát hiện lỗi race giữa backfill và event replay.
+This scenario catches race conditions between backfill and event replay.
 
-### Benchmark regression
+### Benchmark Regression
 
-Chạy cùng representative query set trên old/new generation. Báo:
+Run the same representative query set on old and new generations. Report:
 
-- Retrieval Recall@k, MRR và nDCG.
-- Relevance, completeness, factual correctness và groundedness.
+- Retrieval Recall@k, MRR, and nDCG.
+- Relevance, completeness, factual correctness, and groundedness.
 - Citation validity.
-- p50/p95/p99 retrieval và end-to-end latency.
-- Query embedding cost, generation cost và tổng cost.
-- Kết quả theo tenant, ngôn ngữ, intent và độ khó.
+- p50/p95/p99 retrieval and end-to-end latency.
+- Query embedding cost, generation cost, and total cost.
+- Results sliced by tenant, language, intent, and difficulty.
 
-Chỉ số tổng không đủ. Một embedding mới có thể cải thiện tiếng Anh nhưng giảm retrieval tiếng Việt; một splitter mới có thể tăng recall nhưng làm citation offset sai.
+Aggregate metrics alone are insufficient. A new embedding might improve English while degrading Vietnamese retrieval; a new splitter might raise recall while breaking citation offsets.
 
-## Quan sát và vận hành migration
+## Observing and Operating Migrations
 
-Mỗi migration nên có dashboard và trace theo generation:
+Each migration should have a per-generation dashboard and traces:
 
-- Trạng thái migration và thời gian ở từng state.
-- Tổng source, processed, failed, retried và pending.
-- Chunk count theo source và tenant.
-- Backfill throughput và estimated completion time.
-- Change log lag và applied watermark.
-- Embedding token/request usage và cost.
-- Vector write latency, throttling và error rate.
-- Validation failures theo loại.
-- Shadow mismatch, canary quality, latency và cost.
+- Migration state and time spent in each state.
+- Total sources, processed, failed, retried, and pending.
+- Chunk counts by source and tenant.
+- Backfill throughput and estimated completion time.
+- Change log lag and applied watermark.
+- Embedding token/request usage and cost.
+- Vector write latency, throttling, and error rate.
+- Validation failures by type.
+- Shadow mismatches, canary quality, latency, and cost.
 - Route switch/rollback events.
 
-Dùng generationId, migrationId và manifest hash trong log/trace. Tránh đưa query text, nội dung tài liệu hoặc tenant identifier nhạy cảm vào metric label có cardinality cao.
+Include generationId, migrationId, and manifest hash in logs/traces. Avoid putting query text, document content, or sensitive tenant identifiers into high-cardinality metric labels.
 
-### Runbook cutover
+### Cutover Runbook
 
-Trước cutover:
+Before cutover:
 
-- Xác nhận người chịu trách nhiệm và cửa sổ thay đổi.
-- Kiểm tra target manifest và validation report.
-- Kiểm tra change log lag bằng 0 hoặc nằm trong ngưỡng được duyệt.
-- Xác nhận rollback route và dữ liệu old generation còn sẵn sàng.
-- Chạy smoke query và ACL test trên target.
+- Confirm owner and change window.
+- Review target manifest and validation report.
+- Confirm change log lag is 0 or within approved bounds.
+- Confirm rollback route and old generation data remain ready.
+- Run smoke queries and ACL tests on target.
 
-Trong cutover:
+During cutover:
 
-- Chuyển một cohort canary.
-- Theo dõi lỗi, latency, quality và cost.
-- Tăng traffic theo nấc, có thời gian quan sát giữa các nấc.
-- Dừng ngay khi vi phạm guardrail.
+- Shift a canary cohort.
+- Monitor errors, latency, quality, and cost.
+- Ramp traffic in steps with observation intervals between steps.
+- Halt immediately on any guardrail breach.
 
-Sau cutover:
+After cutover:
 
-- Ghi nhận active generation và manifest hash.
-- Theo dõi trong rollback window.
-- Kiểm tra cache và citation resolver đã theo generation mới.
-- Chỉ retire index cũ sau khi hết thời gian giữ và hoàn tất phê duyệt.
+- Record the active generation and manifest hash.
+- Monitor throughout the rollback window.
+- Verify caches and citation resolvers follow the new generation.
+- Retire the old index only after the retention window ends and approval is complete.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đổi query embedding trước khi re-embed corpus | Query và document vector không cùng không gian | Tạo generation mới và re-embed toàn bộ |
-| Cho rằng cùng dimension nghĩa là tương thích | Similarity không còn ý nghĩa | Pin model/version và kiểm tra vector space |
-| Trộn chunk từ hai splitter | Duplicate, thiếu hoặc sai citation | Generation riêng và chunk identity có version |
-| Sửa metadata schema tại chỗ không kiểm tra | Filter sai hoặc mở rộng quyền | Expand-migrate-contract hoặc generation mới |
-| Backfill không có snapshot watermark | Bỏ sót hoặc ghi đè thay đổi mới | Snapshot + change log catch-up |
-| Retry không idempotent | Tạo chunk/vector trùng | Idempotency key và checkpoint |
-| Bỏ qua delete event | Tài liệu đã xóa vẫn truy xuất được | Tombstone và version ordering |
-| Chỉ so sánh document count | Không phát hiện nội dung hoặc metadata sai | Hash, lineage, filter và retrieval validation |
-| Cutover từng bean riêng | Một request dùng model và index khác version | Route theo bundle generation nguyên tử |
-| Không giữ old index | Không rollback được | Retain old generation trong rollback window |
-| Shadow traffic chạy generation khác nhưng không tính cost | Báo cáo cost thấp hơn thực tế | Tính riêng shadow workload |
-| Xóa index cũ quá sớm | Mất đường phục hồi và đối chiếu | Retention và retirement gate |
+| Switching query embeddings before re-embedding corpus | Query and document vectors inhabit different spaces | Create a new generation and re-embed all content |
+| Assuming equal dimensions imply compatibility | Similarity scores lose meaning | Pin model/version and verify vector space |
+| Mixing chunks from two splitters | Duplicates, missing data, or wrong citations | Separate generations and versioned chunk identity |
+| Patching metadata schema in place without checks | Broken filters or broadened access | Expand-migrate-contract or new generation |
+| Backfilling without a snapshot watermark | Missed or overwritten recent changes | Snapshot + change log catch-up |
+| Non-idempotent retries | Duplicate chunks/vectors created | Idempotency keys and checkpoints |
+| Ignoring delete events | Deleted documents remain retrievable | Tombstones and version ordering |
+| Comparing document counts only | Misses corrupted content or metadata | Hash, lineage, filter, and retrieval validation |
+| Cutting over beans individually | One request mixes model and index versions | Route by atomic generation bundle |
+| Not retaining the old index | Unable to roll back | Retain old generation during rollback window |
+| Running shadow generation without counting cost | Underreported real cost | Account separately for shadow workloads |
+| Retiring the old index too early | Loses recovery and comparison path | Enforce retention and retirement gates |
 
-## Checklist triển khai
+## Implementation Checklist
 
-- [ ] Mỗi index có generation ID và manifest bất biến.
-- [ ] Manifest ghi embedding, dimension, mode, normalization, splitter, metadata schema và vector metric.
-- [ ] Query embedding và document embedding dùng cấu hình tương thích.
-- [ ] Thay embedding tạo index mới và re-embed corpus.
-- [ ] Thay splitter tạo lại chunk từ source of truth và cập nhật lineage.
-- [ ] Metadata migration có compatibility plan và không default rộng quyền.
-- [ ] Source snapshot có watermark và change log/outbox.
-- [ ] Backfill có checkpoint, bounded concurrency và idempotent upsert.
-- [ ] Update/delete event có version ordering và tombstone.
-- [ ] Target được validate count, hash, metadata, dimension và filter.
-- [ ] Retrieval evaluation dùng cùng representative query set.
-- [ ] Shadow read không ảnh hưởng response production và được tính chi phí.
-- [ ] Canary có guardrail theo cohort và có thể dừng nhanh.
-- [ ] Cutover chuyển nguyên tử cả bundle cấu hình.
-- [ ] Request đang chạy giữ nguyên generation từ đầu đến cuối.
-- [ ] Old generation được giữ đủ dữ liệu để rollback.
-- [ ] Có unit, integration, race-condition và benchmark regression tests.
-- [ ] Có dashboard cho backfill, lag, quality, latency, cost và route state.
-- [ ] Chỉ retire generation cũ sau rollback window và retention approval.
+- [ ] Every index has a generation ID and an immutable manifest.
+- [ ] Manifest records embedding, dimensions, mode, normalization, splitter, metadata schema, and vector metric.
+- [ ] Query embedding and document embedding use compatible configurations.
+- [ ] Changing embeddings creates a new index and re-embeds the corpus.
+- [ ] Changing splitters re-chunks from the source of truth and updates lineage.
+- [ ] Metadata migrations have a compatibility plan and never default to overly broad permissions.
+- [ ] Source snapshots include watermarks and a change log/outbox.
+- [ ] Backfills have checkpoints, bounded concurrency, and idempotent upserts.
+- [ ] Update/delete events have version ordering and tombstones.
+- [ ] Target is validated for counts, hashes, metadata, dimensions, and filters.
+- [ ] Retrieval evaluation uses the same representative query set.
+- [ ] Shadow reads do not affect production responses and are cost-accounted.
+- [ ] Canaries have per-cohort guardrails and can stop quickly.
+- [ ] Cutover atomically switches the entire configuration bundle.
+- [ ] In-flight requests retain the same generation from start to finish.
+- [ ] Old generation retains sufficient data to roll back.
+- [ ] Unit, integration, race-condition, and benchmark regression tests exist.
+- [ ] Dashboards cover backfill, lag, quality, latency, cost, and route state.
+- [ ] Old generations are retired only after the rollback window and retention approval.
 
-## Ghi nhớ
+## Key Takeaways
 
-Thay embedding, splitter hoặc metadata schema là một migration dữ liệu và runtime, không phải một lần đổi cấu hình đơn lẻ. Hãy version hóa index, tạo generation mới song song, backfill từ nguồn chuẩn, bắt kịp update/delete qua change log, kiểm tra dữ liệu và retrieval quality, sau đó shadow, canary và cutover bằng một bundle cấu hình nguyên tử. Giữ generation cũ cùng đường đồng bộ đủ lâu để rollback.
+Changing an embedding model, splitter, or metadata schema is a data and runtime migration, not a single configuration tweak. Version your indexes, build new generations in parallel, backfill from the authoritative source, catch up on updates/deletes via a change log, validate data and retrieval quality, and then shadow, canary, and cut over using an atomic configuration bundle. Keep the old generation and its sync path alive long enough to roll back.
 
-Trong Spring AI, VectorStore và EmbeddingModel cung cấp các abstraction để xây dựng từng generation. Ứng dụng cần quản lý manifest, source snapshot, chunk lineage, metadata compatibility, migration state machine, routing và runbook. Khi mọi request dùng đúng embedding model, vector store, splitter assumptions và metadata schema của cùng một generation, hệ thống có thể thay đổi dần mà vẫn duy trì khả năng truy xuất, kiểm soát quyền và phục hồi.
+In Spring AI, VectorStore and EmbeddingModel provide the abstractions to build each generation. The application must manage manifests, source snapshots, chunk lineage, metadata compatibility, the migration state machine, routing, and runbooks. When every request uses the matching embedding model, vector store, splitter assumptions, and metadata schema of a single generation, the system can evolve safely while preserving retrievability, access control, and recoverability.
 
-## Tài liệu tham khảo
+## References
 
 - Spring AI Reference: Vector Stores — https://docs.spring.io/spring-ai/reference/api/vectordbs.html
 - Spring AI Reference: ETL Pipeline — https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html

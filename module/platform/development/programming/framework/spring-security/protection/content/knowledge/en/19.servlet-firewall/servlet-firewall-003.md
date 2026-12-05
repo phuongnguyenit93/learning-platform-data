@@ -1,17 +1,17 @@
-# Đường dẫn chưa chuẩn hóa và khác biệt giữa các container
+# Unnormalized Paths and Differences Across Containers
 
-## 1. Đặt vấn đề: một URL có thể có nhiều cách hiểu
+## 1. Problem statement: one URL can have multiple interpretations
 
-Trong chương **Firewall trên Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**, chúng ta cần bảo vệ hệ thống từ lúc nhận HTTP request cho đến khi áp dụng đúng security chain. Dịch vụ này còn bao gồm CSRF, CORS, security headers, CSP, HSTS và phòng vệ session; tất cả đều phụ thuộc vào việc request được định tuyến và cấp quyền đúng.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, we need to protect the system from the moment an HTTP request is received until the right security chain is applied. This service also covers CSRF, CORS, security headers, CSP, HSTS, and session defenses; all of them depend on the request being routed and authorized accurately.
 
-Một ứng dụng có thể xác định:
+An application might define:
 
 ```text
-/public/**  -> cho phép xem công khai
-/admin/**   -> chỉ ROLE_ADMIN
+/public/**  -> allow public viewing
+/admin/**   -> ROLE_ADMIN only
 ```
 
-Với `GET /admin/reports`, việc chọn chính sách khá rõ ràng. Nhưng những cách biểu diễn như:
+With `GET /admin/reports`, policy selection is straightforward. Yet representations such as:
 
 ```text
 /public/../admin/reports
@@ -22,61 +22,61 @@ Với `GET /admin/reports`, việc chọn chính sách khá rõ ràng. Nhưng nh
 /admin\reports
 ```
 
-có thể đặt ra câu hỏi khó: **Servlet container, reverse proxy, Spring Security matcher và Spring MVC handler có nhìn thấy cùng một đường dẫn không?**
+can raise a difficult question: **Do the Servlet container, reverse proxy, Spring Security matcher, and Spring MVC handler see the same path?**
 
-Nếu lớp bảo vệ xác định đây là request cho `/public/**` nhưng lớp định tuyến phía sau nhận nó như `/admin/**`, chính sách phân quyền có thể bị áp cho **sai tài nguyên**. Đây là một lớp rủi ro *path interpretation mismatch*, không đơn thuần là “có thể dùng ký tự đặc biệt trong URL”.
+If the protection layer identifies this as a request for `/public/**` while the downstream routing layer receives it as `/admin/**`, the authorization policy can be applied to **the wrong resource**. This is a class of *path interpretation mismatch* risk, not merely "special characters can be used in URLs".
 
-`HttpFirewall` của Spring Security Servlet, đặc biệt là `StrictHttpFirewall` được dùng mặc định ở nhiều phiên bản hiện đại, giảm rủi ro bằng cách **kiểm tra và từ chối những biểu diễn request không được chấp nhận trước khi chọn `SecurityFilterChain`**.
+Spring Security Servlet's `HttpFirewall`, particularly `StrictHttpFirewall` used by default in many modern versions, reduces this risk by **inspecting and rejecting unacceptable request representations before selecting `SecurityFilterChain`**.
 
-Bài này tập trung vào **đường dẫn chưa chuẩn hóa và sự khác biệt giữa các Servlet container**. Không nên suy rằng mọi biến thể URL trong ví dụ đều có kết quả giống nhau ở mọi phiên bản Tomcat, Jetty, Undertow hoặc NGINX. Phải phân biệt **đường dẫn thực sự đến được Java** với **đường dẫn mà client đã gõ**.
+This lesson focuses on **unnormalized paths and differences across Servlet containers**. Do not assume every URL variant in examples produces the same result across all versions of Tomcat, Jetty, Undertow, or NGINX. Distinguish **the path that actually reaches Java** from **the path the client typed**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, người học có thể:
+After this lesson, the learner can:
 
-1. Phân biệt request-target HTTP, `requestURI`, `contextPath`, `servletPath` và `pathInfo`.
-2. Nhận ra các nguồn mơ hồ từ dot segments, dấu `//`, semicolon, encoded slash, encoded dot, backslash và nhiều lớp giải mã.
-3. Giải thích tại sao hành vi có thể khác giữa Servlet containers, connector settings và proxy/CDN.
-4. Mô tả cách `FilterChainProxy` dùng `HttpFirewall` trước khi chọn security chain, và giới hạn của normalization.
-5. Thiết kế quy tắc URL rõ ràng hơn thay vì nới firewall một cách bừa bãi.
-6. Viết unit test `StrictHttpFirewall`, integration test MockMvc và phép kiểm tra có kiểm soát qua HTTP server thật.
-7. Chẩn đoán sai khác status `400`, `401`, `403`, `404` giữa các môi trường mà không nhầm với CSRF, CORS hay lỗi header writer.
+1. Distinguish HTTP request-target, `requestURI`, `contextPath`, `servletPath`, and `pathInfo`.
+2. Recognize sources of ambiguity from dot segments, `//`, semicolons, encoded slashes, encoded dots, backslashes, and multi-layer decoding.
+3. Explain why behavior can differ across Servlet containers, connector settings, and proxies/CDNs.
+4. Describe how `FilterChainProxy` uses `HttpFirewall` before selecting a security chain, and the limits of normalization.
+5. Design clearer URL rules instead of indiscriminately relaxing the firewall.
+6. Write `StrictHttpFirewall` unit tests, MockMvc integration tests, and controlled checks through a real HTTP server.
+7. Diagnose `400`, `401`, `403`, and `404` status discrepancies across environments without confusing them with CSRF, CORS, or header writer errors.
 
-## 2. Năm biểu diễn đường dẫn cần phân biệt
+## 2. Five path representations to distinguish
 
-Trong HTTP/1.1, request-line chứa **request-target**, chẳng hạn:
+In HTTP/1.1, the request-line contains the **request-target**, for example:
 
 ```http
 GET /portal/admin/reports?year=2026 HTTP/1.1
 Host: app.example.test
 ```
 
-Trong HTTP/2/HTTP/3, đường dẫn thường được biểu diễn bằng `:path` và các pseudo-header/protocol structure tương ứng thay vì request-line HTTP/1.1. Dù giao thức khác nhau, khi đến Servlet container, ứng dụng vẫn quan sát request qua API Servlet.
+In HTTP/2/HTTP/3, the path is typically represented via `:path` and corresponding pseudo-headers/protocol structures rather than an HTTP/1.1 request-line. Regardless of protocol differences, upon reaching the Servlet container, the application observes the request through the Servlet API.
 
-Các phương thức quan trọng:
+Important methods:
 
-| API hoặc khái niệm | Ví dụ trong ứng dụng dưới `/portal` | Ý nghĩa |
+| API or concept | Example in app mounted under `/portal` | Meaning |
 | --- | --- | --- |
-| Request-target path | `/portal/admin/reports` | Đường dẫn ở cấp HTTP mà client dự định gửi; có thể đã bị proxy rewrite trước backend. |
-| `request.getRequestURI()` | `/portal/admin/reports` | URI path theo representation do Servlet container cung cấp, **không gồm query string**. |
-| `request.getContextPath()` | `/portal` | Prefix ứng dụng web được mount. |
-| `request.getServletPath()` | `/admin/reports` | Phần path tương ứng servlet mapping; ví dụ giả định DispatcherServlet dùng mapping phù hợp. |
-| `request.getPathInfo()` | Có thể `null` | Phần bổ sung sau servlet path nếu servlet mapping tạo ra nó. |
-| `request.getQueryString()` | `year=2026` | Phần query, tách khỏi path. |
+| Request-target path | `/portal/admin/reports` | Path at the HTTP level intended by the client; may have been rewritten by a proxy before backend. |
+| `request.getRequestURI()` | `/portal/admin/reports` | URI path representation provided by the Servlet container, **excluding query string**. |
+| `request.getContextPath()` | `/portal` | Prefix where the web application is mounted. |
+| `request.getServletPath()` | `/admin/reports` | Path portion corresponding to the servlet mapping; example assumes DispatcherServlet uses an appropriate mapping. |
+| `request.getPathInfo()` | May be `null` | Additional portion after the servlet path if produced by the servlet mapping. |
+| `request.getQueryString()` | `year=2026` | Query portion, separated from the path. |
 
-Giá trị trên là **ví dụ minh họa**, không phải một định luật rằng `servletPath` luôn bằng “`requestURI` trừ `contextPath`”. Kết quả còn phụ thuộc Servlet mapping, cách container xử lý path parameters và phép giải mã.
+The values above are **illustrative examples**, not a universal law that `servletPath` always equals "`requestURI` minus `contextPath`". Results also depend on Servlet mappings, how the container handles path parameters, and decoding.
 
-### 2.1. `getRequestURI()` không phải `getRequestURL()`
+### 2.1. `getRequestURI()` is not `getRequestURL()`
 
-`getRequestURI()` cho phần URI path từ request, không bao gồm protocol, hostname hoặc query. `getRequestURL()` tạo URL dạng đầy đủ dựa trên scheme, hostname, port và request URI mà container nhìn thấy.
+`getRequestURI()` gives the URI path from the request, excluding protocol, hostname, or query. `getRequestURL()` constructs a full URL based on the scheme, hostname, port, and request URI seen by the container.
 
-Khi có reverse proxy hoặc forwarded headers, URL đầy đủ do Java dựng lại có thể khác URL public. Không dùng `getRequestURL()` làm “bằng chứng duy nhất” về request-target nguyên bản trước proxy.
+When a reverse proxy or forwarded headers are present, the full URL reconstructed by Java may differ from the public URL. Do not use `getRequestURL()` as the "sole proof" of the original request-target before the proxy.
 
-### 2.2. `getServletPath()` và `getPathInfo()` bị ảnh hưởng bởi mapping
+### 2.2. `getServletPath()` and `getPathInfo()` are affected by mappings
 
-Trong Servlet, cách tách path phụ thuộc mapping như exact mapping, path-prefix mapping hay mapping “/”. Một `DispatcherServlet` và một servlet khác có thể tạo các cặp `servletPath`/`pathInfo` khác nhau cho request cùng dạng.
+In Servlet, path splitting depends on mappings such as exact mapping, path-prefix mapping, or "/" mapping. A `DispatcherServlet` and another servlet can produce different `servletPath`/`pathInfo` pairs for identically shaped requests.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Request URI:       /portal/api/orders/17
@@ -86,275 +86,275 @@ Servlet path:      /api
 Path info:         /orders/17
 ```
 
-Với mapping “/” trong một ứng dụng Spring MVC thông thường, cách tách có thể khác. Do đó không được tự xây rule authorization bằng cách **nối chuỗi thủ công** các thành phần path mà chưa hiểu mapping của container.
+With "/" mapping in a typical Spring MVC application, the split can differ. Therefore, do not build authorization rules by **manually concatenating** path components without understanding the container's mapping.
 
-### 2.3. Query khác path
+### 2.3. Query differs from path
 
-`/admin/report?file=a%2Fb` không đồng nghĩa `/admin/report/a%2Fb`.
+`/admin/report?file=a%2Fb` is not equivalent to `/admin/report/a%2Fb`.
 
-- `%2F` trong **query value** có thể mang nghĩa dữ liệu văn bản.
-- `%2F` trong **path segment** có thể thay đổi ranh giới segment nếu được giải mã thành `/`.
+- `%2F` in a **query value** can represent text data.
+- `%2F` in a **path segment** can alter segment boundaries if decoded into `/`.
 
-Đối với dữ liệu có slash, việc dùng body hoặc query parameter được validate thường dễ xây dựng hợp đồng ổn định hơn so với cố giữ encoded slash trong path variable.
+For data containing slashes, using a validated body or query parameter usually yields a more stable contract than trying to keep encoded slashes inside a path variable.
 
-## 3. Normalization, decoding và canonicalization không phải một việc
+## 3. Normalization, decoding, and canonicalization are not the same thing
 
-Ba thuật ngữ này thường bị dùng thay cho nhau, nhưng cần phân biệt:
+These three terms are often used interchangeably, yet must be distinguished:
 
-- **Decoding**: chuyển biểu diễn percent-encoded thành ký tự hoặc byte tương ứng, ví dụ `%2F` thành slash theo một quy tắc nhất định.
-- **Path normalization**: xử lý các cấu trúc như dấu `.`, `..` hoặc slash lặp để có representation nhất quán, hoặc **từ chối** vì không chuẩn.
-- **Canonicalization**: chọn một biểu diễn chuẩn được ứng dụng và hệ thống đồng thuận cho một resource, xét cả cách encoding, Unicode, ký tự phân cách, case-sensitivity và routing.
+- **Decoding**: converting percent-encoded representations into corresponding characters or bytes, such as `%2F` into slash under a defined rule.
+- **Path normalization**: processing constructs like `.`, `..`, or repeated slashes to yield a consistent representation, or **rejecting** them as non-standard.
+- **Canonicalization**: choosing a standard representation agreed upon by the application and system for a resource, accounting for encoding, Unicode, separator characters, case-sensitivity, and routing.
 
-Không phải mọi tầng đều tự động làm cả ba thao tác. Đặc biệt, **decode một lần** và **decode hai lần** không tương đương:
+Not every layer automatically performs all three operations. In particular, **decoding once** and **decoding twice** are not equivalent:
 
 ```text
-Chuỗi ban đầu:    a%252Fb
-Sau một lần decode: a%2Fb
-Sau hai lần decode: a/b
+Initial string:     a%252Fb
+After one decode:   a%2Fb
+After two decodes:  a/b
 ```
 
-Nếu gateway chỉ decode một lần nhưng thành phần phía sau decode thêm, một ký tự slash có thể xuất hiện **muộn hơn bước security matching**. Đây là lý do không nên xác định quyền chỉ bằng một chuỗi path được xử lý theo giả định.
+If the gateway decodes only once while a downstream component decodes again, a slash character can appear **later than the security matching step**. This is why permissions should not be determined solely by a path string processed under assumptions.
 
 ### 3.1. Dot segments
 
-Theo khái niệm URI path, `.` và `..` có thể biểu thị những segment cần xử lý theo quy tắc tham chiếu URI. Tuy nhiên, việc chúng bị loại bỏ, từ chối hoặc được giữ đến từng tầng phụ thuộc client, proxy, container và framework.
+Conceptually in URI paths, `.` and `..` can indicate segments processed per URI reference rules. However, whether they are stripped, rejected, or preserved at each layer depends on the client, proxy, container, and framework.
 
-Ví dụ:
+Example:
 
 ```text
 /public/../admin/report
 ```
 
-Một tầng có thể xem đường dẫn này là chưa chuẩn và trả `400`; tầng khác có thể chuẩn hóa thành `/admin/report`. **Không bao giờ dựa vào việc “nó bắt đầu bằng /public”** để cấp quyền nếu tồn tại khả năng lớp sau chuyển thành resource admin.
+One layer may treat this path as unnormalized and return `400`; another layer may normalize it to `/admin/report`. **Never rely on "it starts with /public"** to grant access if a subsequent layer could resolve it to an admin resource.
 
-### 3.2. Slash lặp
+### 3.2. Repeated slashes
 
 ```text
 /admin//report
 ```
 
-Dấu `//` có thể được giữ nguyên, gộp thành một slash hoặc bị từ chối. Với matcher theo pattern, điều này có thể ảnh hưởng cả **lựa chọn chain** lẫn route ở Spring MVC.
+`//` may be preserved, collapsed into a single slash, or rejected. For pattern-based matchers, this can affect both **chain selection** and routing in Spring MVC.
 
-Một thay đổi proxy từ “giữ nguyên slash” thành “merge slash” cần được coi là thay đổi có thể ảnh hưởng tới bảo mật URL, không chỉ tối ưu routing.
+A proxy change from "preserve slashes" to "merge slashes" must be treated as a change that can impact URL security, not merely a routing optimization.
 
-### 3.3. Backslash
+### 3.3. Backslashes
 
 ```text
 /admin\report
 /admin%5Creport
 ```
 
-Backslash không phải dấu phân cách path segment thông thường của URL HTTP như slash, nhưng một số hệ thống hoặc thư viện có thể xử lý nó gần giống slash. Không được coi `\` là ký tự vô hại trong mọi container/proxy. Thông thường nên từ chối các representation này nếu service không có yêu cầu hợp pháp được phân tích kỹ.
+Backslash is not a standard HTTP URL path segment delimiter like slash, yet some systems or libraries may treat it similarly to slash. Never assume `\` is harmless across every container/proxy. Typically these representations should be rejected unless the service has a thoroughly analyzed legitimate requirement.
 
-## 4. Dấu chấm phẩy: case kinh điển của khác biệt Servlet container
+## 4. Semicolons: the classic case of Servlet container differences
 
-Dấu `;` trong path có thể biểu thị **path parameter** hoặc **matrix variable**:
+The `;` character in a path can denote a **path parameter** or **matrix variable**:
 
 ```text
 /products;color=red/42
 ```
 
-Trên thực tế, các Servlet container/framework có thể khác nhau ở cách path parameter xuất hiện trong `requestURI`, `servletPath` và `pathInfo`. **Servlet specification và behavior của từng container không bảo đảm mọi security matcher sẽ được cung cấp cùng một chuỗi sau khi xử lý semicolon**.
+In practice, Servlet containers/frameworks can differ in how path parameters appear in `requestURI`, `servletPath`, and `pathInfo`. **The Servlet specification and individual container behaviors do not guarantee every security matcher receives the exact same string after semicolon handling**.
 
-Giả sử có rule:
+Suppose there is a rule:
 
 ```text
 /admin/** -> require ADMIN
 ```
 
-và request:
+and a request:
 
 ```text
 /admin;view=compact/reports
 ```
 
-Một thành phần có thể bỏ `;view=compact` khi xác định segment, còn thành phần khác xem nó là phần của segment. Nếu bước chọn security chain và controller không thống nhất, có nguy cơ áp sai chính sách.
+One component might strip `;view=compact` when identifying the segment, while another treats it as part of the segment. If the security chain selection step and the controller disagree, there is a risk of applying the wrong policy.
 
-Đây là một lý do `StrictHttpFirewall` thường **từ chối semicolon theo mặc định**.
+This is one reason `StrictHttpFirewall` typically **rejects semicolons by default**.
 
-### 4.1. Vì sao matrix variables không tự động là lý do bật semicolon?
+### 4.1. Why are matrix variables not automatically a reason to enable semicolons?
 
-Nếu dự án thực sự cần matrix variables, giải pháp không chỉ là:
+If a project truly needs matrix variables, the solution is not merely:
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// Chỉ cân nhắc khi đã đánh giá toàn bộ đường đi request.
+// Consider only after evaluating the entire request path.
 firewall.setAllowSemicolon(true);
 ```
 
-Một setter chỉ thay policy firewall; nó **không buộc** gateway, Servlet container, Spring MVC router và security matcher đồng thuận về cách tách path parameter.
+A setter only changes the firewall policy; it **does not force** the gateway, Servlet container, Spring MVC router, and security matcher to agree on how path parameters are stripped.
 
-Cần kiểm tra:
+Verify:
 
-1. Matrix variables có phải yêu cầu API được mô tả rõ không?
-2. Các URL đó có đi qua reverse proxy rewrite hoặc CDN cache-key không?
-3. `servletPath`/`pathInfo` thực tế ở mỗi container ra sao?
-4. Security chain matcher nào sẽ áp với semicolon?
-5. Controller/handler nào thực sự xử lý request và áp authorization trên resource nào?
-6. Có ca âm tính để tránh bypass rule `/admin/**` hoặc access tài nguyên ngoài phạm vi không?
+1. Are matrix variables a clearly documented API requirement?
+2. Do those URLs go through reverse proxy rewrites or CDN cache keys?
+3. What are the actual `servletPath`/`pathInfo` values on each container?
+4. Which security chain matcher applies with semicolons present?
+5. Which controller/handler actually processes the request and enforces authorization on which resource?
+6. Are there negative test cases to prevent bypassing `/admin/**` rules or accessing out-of-scope resources?
 
-Nếu không có nhu cầu thật, **giữ cách từ chối mặc định** giúp dễ bảo đảm tính nhất quán hơn.
+Without a real need, **keeping the default rejection** makes consistency far easier to maintain.
 
-### 4.2. Không tự “làm sạch” bằng thao tác xóa semicolon
+### 4.2. Do not "sanitize" by simply deleting semicolons
 
 Anti-pattern:
 
 ```java
-// KHÔNG dùng chuỗi thay thế đơn giản để chuẩn hóa request path.
+// DO NOT use simple string replacement to normalize request paths.
 String path = request.getRequestURI().replace(";", "");
 ```
 
-Ví dụ này có thể biến `/admin;view=compact` thành `/adminview=compact`, một resource khác hoàn toàn. “Xóa ký tự lạ” không phải canonicalization an toàn. Hãy xác định URI grammar được phép, dùng parser/router tương thích và từ chối biểu diễn ngoài hợp đồng.
+This example can turn `/admin;view=compact` into `/adminview=compact`, an entirely different resource. "Deleting strange characters" is not safe canonicalization. Define the allowed URI grammar, use compatible parsers/routers, and reject out-of-contract representations.
 
-## 5. Encoded slash: case lệch nhau giữa gateway và Servlet container
+## 5. Encoded slash: a divergence case between gateway and Servlet container
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 GET /files/tenantA%2Freport.pdf HTTP/1.1
 Host: app.example.test
 ```
 
-Một tầng có thể giữ `%2F` như dữ liệu nằm trong segment, tầng khác có thể decode thành slash:
+One layer may keep `%2F` as data within a segment, while another decodes it into a slash:
 
 ```text
 Representation A: /files/tenantA%2Freport.pdf
 Representation B: /files/tenantA/report.pdf
 ```
 
-Hai representation này có thể dẫn đến **hai cách chọn resource**. Nếu app authorization phụ thuộc đường dẫn theo tenant, khác biệt có thể nghiêm trọng.
+These two representations can lead to **two different resource selections**. If app authorization depends on tenant path structure, the discrepancy can be severe.
 
-**Không có một bảng mặc định bền vững qua mọi version** kiểu “Tomcat luôn giải mã `%2F`, Jetty luôn giữ `%2F`, Undertow luôn từ chối”. Kết quả thay đổi theo phiên bản, connector, route, cách khởi tạo request và cấu hình security.
+**There is no durable default lookup table across all versions** like "Tomcat always decodes `%2F`, Jetty always keeps `%2F`, Undertow always rejects". Outcomes vary by version, connector, route, how requests are constructed, and security configuration.
 
-### 5.1. Những câu hỏi phải hỏi khi gặp encoded slash
+### 5.1. Questions to ask when encountering encoded slashes
 
-| Câu hỏi | Cần xác định từ đâu |
+| Question | Where to verify |
 | --- | --- |
-| Client HTTP có giữ nguyên `%2F` trong path không? | HTTP trace hoặc phép thử kiểm soát client. |
-| Gateway forward nguyên chuỗi hay decode/rewrite? | Cấu hình và log đã escape của gateway. |
-| Servlet connector cho phép hoặc từ chối encoded slash? | Documentation/setting của phiên bản container đang chạy. |
-| `getRequestURI()` là gì sau container? | Quan sát có kiểm soát trong backend/staging. |
-| `getServletPath()`/`getPathInfo()` được tách thế nào? | Servlet mapping và container thật. |
-| `StrictHttpFirewall` còn nhìn thấy biểu diễn nguy hiểm không? | Unit + integration tests theo version. |
-| Security matcher và controller cùng chọn resource không? | Integration tests với authorization và routing. |
+| Does the HTTP client preserve `%2F` in the path? | HTTP trace or controlled client test. |
+| Does the gateway forward the raw string or decode/rewrite it? | Gateway configuration and escaped logs. |
+| Does the Servlet connector allow or reject encoded slashes? | Documentation/settings for the running container version. |
+| What is `getRequestURI()` after the container? | Controlled observation in backend/staging. |
+| How are `getServletPath()`/`getPathInfo()` split? | Servlet mapping and real container. |
+| Does `StrictHttpFirewall` still see a dangerous representation? | Unit + integration tests per version. |
+| Do the security matcher and controller select the same resource? | Integration tests covering authorization and routing. |
 
-Nếu câu trả lời ở từng tầng khác nhau, **không dùng `setAllowUrlEncodedSlash(true)` như cách chữa đầu tiên**.
+If the answers differ across layers, **do not use `setAllowUrlEncodedSlash(true)` as a first fix**.
 
-### 5.2. API ID có slash nên được thiết kế thế nào?
+### 5.2. How should API IDs containing slashes be designed?
 
-Một ID thực sự chứa slash thường phù hợp hơn khi:
+An ID that genuinely contains a slash is usually better served by:
 
-- Dùng opaque identifier không chứa dấu phân cách URL.
-- Dùng query parameter hoặc request body với validation/schema rõ ràng.
-- Tách những thành phần của ID thành các path segment **có ngữ nghĩa riêng**, thay vì giả vờ toàn bộ chuỗi có slash là một segment.
+- Using an opaque identifier without URL separator characters.
+- Using a query parameter or request body with clear validation/schema.
+- Splitting the ID's parts into **semantically distinct** path segments, rather than pretending the entire slash-containing string is one segment.
 
-Chỉ dùng encoded slash trong path khi hợp đồng protocol bắt buộc và đã được chứng minh **end-to-end** qua tất cả hạ tầng.
+Only use encoded slashes in paths when mandated by a protocol contract and proven **end-to-end** across all infrastructure.
 
-## 6. Double encoding và encoded dot: rủi ro khi giải mã nhiều lần
+## 6. Double encoding and encoded dots: risks of multi-pass decoding
 
-Giả sử request path chứa:
+Suppose the request path contains:
 
 ```text
 /public/%252e%252e/admin
 ```
 
-Một lần giải mã có thể cho:
+One decoding pass can yield:
 
 ```text
 /public/%2e%2e/admin
 ```
 
-Một tầng khác giải mã tiếp có thể thành:
+A subsequent decoding pass at another layer can become:
 
 ```text
 /public/../admin
 ```
 
-Khi đó cơ chế chuẩn hóa dot segments có thể biến đường dẫn thành resource khác. **Điểm quan trọng không phải payload cụ thể**, mà là việc một tầng kiểm tra chuỗi trước khi tầng khác làm xuất hiện ký tự đặc biệt.
+At that point, dot-segment normalization can turn the path into a different resource. **The key issue is not the specific payload**, but one layer inspecting a string before another layer materializes special characters.
 
-### 6.1. Không xác thực đường dẫn trước rồi decode lại không kiểm soát
+### 6.1. Do not validate a path first and then decode uncontrolled afterward
 
 Anti-pattern:
 
 ```java
-// KHÔNG xem đây là quy trình authorization an toàn.
+// DO NOT treat this as a safe authorization flow.
 String raw = request.getRequestURI();
 
 if (raw.startsWith("/public/")) {
     String decodedLater = java.net.URLDecoder.decode(
         raw, java.nio.charset.StandardCharsets.UTF_8);
-    // Sử dụng decodedLater để định tuyến hoặc truy cập file
+    // Use decodedLater to route or access files
 }
 ```
 
-`URLDecoder` được thiết kế cho quy tắc application/x-www-form-urlencoded, không nên áp mù quáng cho toàn bộ URI path: dấu `+` cũng có semantics khác so với URI path thông thường. Ví dụ còn vi phạm thứ tự **kiểm tra quyền trước rồi giải mã sau**.
+`URLDecoder` is designed for `application/x-www-form-urlencoded` rules and should not be applied blindly to an entire URI path: `+` also has different semantics than in ordinary URI paths. The example also violates ordering by **checking permissions first and decoding afterward**.
 
-Cách làm an toàn hơn là sử dụng router/framework đã xác định cách xử lý URI và thực hiện authorization **trên resource hoặc ID đã được parse và validate một lần theo hợp đồng rõ ràng**. Không tự decode thêm sau khi security chain đã quyết định quyền theo một representation khác.
+A safer approach is using a router/framework with defined URI handling and enforcing authorization **on the resource or ID parsed and validated once under a clear contract**. Never decode again manually after the security chain has already made authorization decisions on a different representation.
 
-### 6.2. Unicode normalization cũng là một ranh giới
+### 6.2. Unicode normalization is also a boundary
 
-Với hệ thống dùng tên file, slug hoặc path chứa Unicode, nhiều chuỗi ký tự có thể biểu diễn giống nhau ở giao diện nhưng khác byte/code point. Bên cạnh URL encoding, tầng storage và service có thể áp normalization Unicode hoặc case-folding riêng.
+For systems using filenames, slugs, or paths containing Unicode, multiple character sequences can look identical in the UI yet differ in bytes/code points. Alongside URL encoding, storage and service layers may apply their own Unicode normalization or case-folding.
 
-`StrictHttpFirewall` **không thay thế** một chiến lược canonical resource identity. Với tài nguyên theo tenant/user, hãy định nghĩa rõ quy tắc ID, so sánh identity theo dữ liệu phía server và tránh cấp quyền chỉ theo những chuỗi path tự dựng.
+`StrictHttpFirewall` **does not replace** a canonical resource identity strategy. For tenant/user resources, clearly define ID rules, compare identities against server-side data, and avoid granting permissions solely from self-assembled path strings.
 
-## 7. Vì sao mỗi Servlet container có thể trả kết quả khác nhau?
+## 7. Why can each Servlet container return different results?
 
-Spring Security hoạt động trên **Servlet API**, không trực tiếp xử lý raw TCP/TLS bytes. Trước khi đến Java, HTTP request đã đi qua HTTP connector và bộ parser của container.
+Spring Security operates on the **Servlet API**, not directly on raw TCP/TLS bytes. Before reaching Java, an HTTP request has already passed through the container's HTTP connector and parser.
 
-Khác biệt có thể xuất hiện tại:
+Differences can arise at:
 
-1. **Request parsing:** URI có ký tự lạ hoặc percent-encoding không hợp lệ có được chấp nhận không?
-2. **Encoded separator policy:** `%2F`, `%5C` có được giữ, giải mã hoặc từ chối?
-3. **Normalization:** dot segments, slash lặp và path parameters được xử lý ở giai đoạn nào?
-4. **Servlet mapping:** cách tính `contextPath`, `servletPath`, `pathInfo`.
-5. **Character decoding:** encoding, ký tự không hợp lệ hoặc chuỗi nhiều byte được xử lý ra sao?
-6. **Request rejection:** status và error body do container tạo có qua Spring Security filter registration không?
-7. **Configuration/version:** connector options, runtime flags, framework integration, security patches.
+1. **Request parsing:** are unusual characters or invalid percent-encodings accepted in the URI?
+2. **Encoded separator policy:** are `%2F` and `%5C` preserved, decoded, or rejected?
+3. **Normalization:** at what stage are dot segments, repeated slashes, and path parameters handled?
+4. **Servlet mapping:** how `contextPath`, `servletPath`, and `pathInfo` are computed.
+5. **Character decoding:** how encodings, invalid characters, or multi-byte sequences are handled.
+6. **Request rejection:** do statuses and error bodies produced by the container pass through Spring Security's filter registration?
+7. **Configuration/version:** connector options, runtime flags, framework integration, and security patches.
 
-### 7.1. Tomcat, Jetty, Undertow: so sánh đúng cách
+### 7.1. Tomcat, Jetty, Undertow: comparing properly
 
-| Container | Những nơi nên kiểm tra | Điều **không nên mặc định khẳng định** |
+| Container | Places to inspect | What **not to claim by default** |
 | --- | --- | --- |
-| **Tomcat** | Connector settings liên quan URI, encoded solidus/backslash, version/Servlet mapping. | “Tomcat luôn decode encoded slash” hoặc “Tomcat luôn trả 400”. |
-| **Jetty** | URI compliance mode, normalization, ambiguous path handling và version. | “Jetty nhận mọi encoded path” hoặc “Jetty giống Tomcat”. |
-| **Undertow** | URL decoding, encoded slash handling, options tại HTTP listener/server và version. | “Undertow luôn giữ nguyên encoding” hoặc “Undertow tự thay firewall”. |
-| **Gateway trước container** | URI rewrite, percent decode, slash merge, routing, WAF và cache. | “Backend nhất định nhìn thấy URI mà browser gửi”. |
+| **Tomcat** | Connector settings related to URI, encoded solidus/backslash, version/Servlet mapping. | "Tomcat always decodes encoded slash" or "Tomcat always returns 400". |
+| **Jetty** | URI compliance mode, normalization, ambiguous path handling, and version. | "Jetty accepts every encoded path" or "Jetty behaves like Tomcat". |
+| **Undertow** | URL decoding, encoded slash handling, options on HTTP listener/server, and version. | "Undertow always preserves encoding" or "Undertow replaces the firewall". |
+| **Gateway in front of container** | URI rewrite, percent decode, slash merge, routing, WAF, and cache. | "The backend definitely sees the exact URI the browser sent". |
 
-Tên cài đặt cụ thể thay đổi giữa phiên bản sản phẩm và cách nhúng Spring Boot. Đừng sao chép một option từ bài viết của phiên bản cũ vào production hiện tại mà chưa xác minh tài liệu của **container đang chạy**.
+Exact setting names change across product versions and Spring Boot embeddings. Never copy an option from an article for an older version into current production without verifying the documentation of the **running container**.
 
-### 7.2. Servlet specification bảo đảm gì và không bảo đảm gì?
+### 7.2. What does the Servlet specification guarantee and not guarantee?
 
-Servlet API định nghĩa các phương thức truy cập request path, servlet mapping và context. Nhưng ứng dụng không nên suy rằng mọi HTTP server **đều giữ nguyên chuỗi request-target dạng raw** đến mọi API Servlet, đặc biệt với path parameters và những URL bất thường.
+The Servlet API defines methods for accessing the request path, servlet mapping, and context. However, applications should not assume every HTTP server **preserves the raw request-target string** across all Servlet APIs, especially with path parameters and abnormal URLs.
 
-Một phần dữ liệu path có thể đã được xử lý trước khi một Servlet filter có cơ hội đọc. Bởi vậy **MockHttpServletRequest không mô phỏng đầy đủ connector semantics**. Unit test chỉ chứng minh behavior đối với request object mà ta tự dựng.
+Portions of path data may already be processed before a Servlet filter gets a chance to read them. Thus **`MockHttpServletRequest` does not fully simulate connector semantics**. Unit tests only prove behavior for the request object you construct yourself.
 
-### 7.3. Khác biệt do cấu hình, không chỉ do tên container
+### 7.3. Differences due to configuration, not just container name
 
-Hai môi trường đều dùng Tomcat nhưng một môi trường bật reverse proxy rewrite hoặc nâng phiên bản connector có thể xử lý URI khác nhau. Hai ứng dụng Spring Boot có dependency/container khác nhau cũng có thể phản ứng khác dù security Java configuration giống hệt.
+Two environments both running Tomcat, where one enables reverse proxy rewriting or upgrades the connector version, can process URIs differently. Two Spring Boot applications with different dependencies/containers can also react differently even with identical Java security configuration.
 
-Khi so sánh local và staging, hãy thu thập:
+When comparing local and staging, gather:
 
-- Container name **và version**.
+- Container name **and version**.
 - Spring Framework / Spring Security version.
-- Servlet API version và servlet mappings.
-- HTTP connector relevant settings.
+- Servlet API version and servlet mappings.
+- Relevant HTTP connector settings.
 - Gateway/CDN/ingress behavior.
-- URL/method thực tế, status và log rejection.
-- Cấu hình `StrictHttpFirewall` đã tùy chỉnh hay chưa.
+- Actual URL/method, status, and rejection logs.
+- Whether `StrictHttpFirewall` configuration has been customized.
 
-## 8. Vị trí của `HttpFirewall` trong `FilterChainProxy`
+## 8. Position of `HttpFirewall` inside `FilterChainProxy`
 
-Một request đi qua Spring Security Servlet thường theo sơ đồ:
+A request passing through Spring Security Servlet typically follows this diagram:
 
 ```mermaid
 flowchart TD
-    A[HTTP request từ container] --> B[DelegatingFilterProxy]
+    A[HTTP request from container] --> B[DelegatingFilterProxy]
     B --> C[FilterChainProxy]
     C --> D[HttpFirewall.getFirewalledRequest]
-    D --> E{Hợp lệ?}
-    E -->|Không| X[RequestRejectedException]
-    E -->|Có| F[FirewalledRequest]
+    D --> E{Valid?}
+    E -->|No| X[RequestRejectedException]
+    E -->|Yes| F[FirewalledRequest]
     F --> G[SecurityFilterChain matcher]
     G --> H[Security filters: auth, CSRF, headers, authorization]
     H --> I[DispatcherServlet / handler]
@@ -362,53 +362,53 @@ flowchart TD
     X --> K[Request rejection handling]
 ```
 
-**Bất biến kiến trúc:** firewall kiểm tra request **trước khi** các matcher của `SecurityFilterChain` quyết định chain.
+**Architectural invariant:** the firewall inspects the request **before** `SecurityFilterChain` matchers decide the chain.
 
-### 8.1. Firewall thường từ chối thay vì âm thầm biến đổi URL
+### 8.1. The firewall generally rejects rather than silently transforming URLs
 
-`StrictHttpFirewall` có chủ đích nghiêm ngặt với những URL không đạt policy; nó không phải một “URL repair service” biến mọi dạng mơ hồ thành path chuẩn.
+`StrictHttpFirewall` is intentionally strict toward URLs failing policy; it is not a "URL repair service" converting all ambiguous forms into canonical paths.
 
-Một implementation khác là `DefaultHttpFirewall` có hành vi/lịch sử khác. Đừng đổi sang implementation khác chỉ vì Strict từ chối một URL hợp lệ về mặt ý định nghiệp vụ; việc này thay đổi trust boundary và cần đánh giá kỹ.
+Another implementation, `DefaultHttpFirewall`, has different historical behaviors. Do not switch implementations just because Strict rejects a URL valid in business intent; doing so alters the trust boundary and requires careful evaluation.
 
-### 8.2. `FirewalledRequest` và `reset()`
+### 8.2. `FirewalledRequest` and `reset()`
 
-`HttpFirewall.getFirewalledRequest(request)` trả `FirewalledRequest` khi request được chấp nhận. Wrapper này được dùng trong quá trình security matching và có cơ chế `reset()` phục vụ việc khôi phục cách nhìn request ở phạm vi thích hợp.
+`HttpFirewall.getFirewalledRequest(request)` returns a `FirewalledRequest` when the request is accepted. This wrapper is used during security matching and provides a `reset()` mechanism to restore the request view at the appropriate scope.
 
-Đừng suy wrapper “đã sửa sạch” URI để controller và storage có thể bỏ qua validation. Mục tiêu là **matching an toàn và nhất quán**, không thay thế kiểm tra resource ID ở ứng dụng.
+Do not assume the wrapper "sanitized" the URI so controllers and storage can skip validation. The goal is **safe, consistent matching**, not replacing application-level resource ID checks.
 
-### 8.3. `permitAll` không sửa được firewall rejection
+### 8.3. `permitAll` cannot fix a firewall rejection
 
-Nếu URL không được firewall chấp nhận, việc thêm:
+If a URL is rejected by the firewall, adding:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers("/public/**").permitAll());
 ```
 
-không giúp request vượt firewall; authorization còn chưa được thực thi. Cần xác định **tại sao request không hợp lệ** hoặc vì sao container/proxy tạo ra URI khác dự kiến.
+will not let the request pass the firewall; authorization has not even executed. You must identify **why the request is invalid** or why the container/proxy produced an unexpected URI.
 
-## 9. Bảng quyết định: URL nào nên được đưa vào hợp đồng API?
+## 9. Decision table: which URLs belong in the API contract?
 
-Một API nên công bố URI grammar rõ ràng. Ví dụ:
+An API should publish a clear URI grammar. For example:
 
-| Nhóm | Đề xuất | Lý do |
+| Category | Recommendation | Rationale |
 | --- | --- | --- |
-| Path segment định danh | Opaque ID hoặc slug an toàn, không cần encoded separator. | Matcher, router và cache-key dễ nhất quán. |
-| Dữ liệu có dấu slash | Dùng query/body được validate hoặc cấu trúc path segments có chủ ý. | Không phụ thuộc `%2F` có được giải mã hay không. |
-| Matrix variables | Tránh nếu không cần; nếu cần phải đặc tả và test end-to-end. | Dấu `;` có thể gây khác biệt path parameters. |
-| Unicode slug | Quy định encoding và normalization; lấy quyền từ ID canonical phía server. | Tránh hai chuỗi nhìn giống nhau trỏ resource khác. |
-| Dot segments | Không đưa vào URL nghiệp vụ đã công bố. | Tránh chồng nhiều bước path normalization. |
-| Slash lặp | Chuẩn hóa ở URL generator/client; kiểm thử request bất thường. | Tránh matcher hiểu sai số segment. |
-| URL có nguồn từ user | Không đưa thẳng vào redirect `Location` hoặc file access. | Giảm open redirect và path traversal. |
-| API dưới proxy prefix | Mô tả public path và backend mapping tách biệt. | Security matcher đúng path backend thực nhận. |
+| Identifying path segment | Opaque ID or safe slug, no encoded separators needed. | Matchers, routers, and cache keys stay consistent. |
+| Data containing slashes | Use validated query/body or deliberate path segment structure. | Independent of whether `%2F` gets decoded. |
+| Matrix variables | Avoid unless needed; if needed, specify and test end-to-end. | `;` can cause path parameter discrepancies. |
+| Unicode slugs | Specify encoding and normalization; derive permissions from canonical server-side ID. | Prevents visually identical strings from pointing to different resources. |
+| Dot segments | Exclude from published business URLs. | Avoids stacked path normalization steps. |
+| Repeated slashes | Normalize in URL generators/clients; test abnormal requests. | Prevents matchers from miscounting segments. |
+| User-supplied URLs | Never pass directly into redirect `Location` or file access. | Reduces open redirect and path traversal risks. |
+| API behind proxy prefix | Document public path and backend mapping separately. | Ensures security matchers align with the path backend actually receives. |
 
-**Không giải quyết path confusion bằng cách “cho phép tất cả URL rồi kiểm tra ở controller”.** Một số request có thể đã đi vào security chain **không phù hợp** trước khi đến controller.
+**Do not solve path confusion by "allowing all URLs and checking in the controller".** Some requests may already enter an **inappropriate** security chain before reaching the controller.
 
-## 10. Cấu hình Spring Security Servlet: không nới firewall chỉ để tương thích
+## 10. Spring Security Servlet configuration: do not relax the firewall solely for compatibility
 
-Spring Security hiện đại thường có firewall mặc định. Khi cần thay đổi có chủ đích, có thể cấu hình qua `WebSecurityCustomizer` ở cấp `WebSecurity`.
+Modern Spring Security usually includes a default firewall. When an intentional change is needed, it can be configured via `WebSecurityCustomizer` at the `WebSecurity` level.
 
-Ví dụ sau **không nới semicolon/encoded slash**, chỉ minh họa nơi đặt policy và allowlist method thông dụng:
+The following example **does not relax semicolons/encoded slashes**, only illustrating where to place policy and a common method allowlist:
 
 ```java
 import java.util.List;
@@ -431,28 +431,28 @@ class FirewallConfiguration {
                 "PATCH", "DELETE", "OPTIONS"
             ));
 
-            // Không bật allowSemicolon/allowUrlEncodedSlash
-            // trừ khi có thiết kế và phê duyệt cụ thể.
+            // Do not enable allowSemicolon/allowUrlEncodedSlash
+            // unless there is specific design and approval.
             web.httpFirewall(firewall);
         };
     }
 }
 ```
 
-Nếu version đang dùng đã có allowlist này theo mặc định, **không cần định nghĩa lại**. Cấu hình trên là mẫu minh họa Spring Security 6.x. Luôn đối chiếu behavior/version runtime trước khi áp dụng.
+If the version in use already provides this allowlist by default, **there is no need to redefine it**. The configuration above is an illustrative Spring Security 6.x sample. Always verify runtime behavior/version before applying.
 
-### 10.1. Vì sao không dùng `HttpSecurity.addFilterBefore(...)`?
+### 10.1. Why not use `HttpSecurity.addFilterBefore(...)`?
 
-Một filter được thêm bằng `HttpSecurity.addFilterBefore(...)` nằm **bên trong một security chain đã được chọn**. Trong khi đó `HttpFirewall` tham gia **trước bước chọn chain** trong `FilterChainProxy`.
+A filter added with `HttpSecurity.addFilterBefore(...)` sits **inside an already selected security chain**. Meanwhile, `HttpFirewall` participates **before the chain selection step** inside `FilterChainProxy`.
 
-Thêm một custom filter sau chain selection không thể thay thế chức năng tránh path ambiguity ở ranh giới **trước-matcher**.
+Adding a custom filter after chain selection cannot replace the function of preventing path ambiguity at the **pre-matcher** boundary.
 
-### 10.2. Rủi ro của các setter nới lỏng
+### 10.2. Risks of relaxing setters
 
 ```java
 StrictHttpFirewall firewall = new StrictHttpFirewall();
 
-// ANTI-PATTERN nếu mục đích chỉ là làm lỗi 400 biến mất:
+// ANTI-PATTERN if the sole purpose is making 400 errors disappear:
 // firewall.setAllowSemicolon(true);
 // firewall.setAllowUrlEncodedSlash(true);
 // firewall.setAllowBackSlash(true);
@@ -460,13 +460,13 @@ StrictHttpFirewall firewall = new StrictHttpFirewall();
 // firewall.setAllowUrlEncodedPercent(true);
 ```
 
-Những setter ở phiên bản hỗ trợ có thể mở rộng tập request được chấp nhận; **không phải danh sách cần bật cho mọi ứng dụng**. Cho phép encoded slash tại Spring Security vẫn không bảo đảm gateway/container chấp nhận hoặc xử lý nó giống nhau.
+These setters in supported versions can broaden accepted requests; **they are not a checklist to enable for every application**. Allowing encoded slashes in Spring Security still does not guarantee the gateway/container accepts or handles them identically.
 
-Nếu có yêu cầu matrix variables, encoded separator hoặc path syntax khác thường, phải thiết kế **một ngoại lệ hẹp** có security review và test chống chọn sai chain, không bật hàng loạt rồi chỉ kiểm tra status 200.
+If there is a requirement for matrix variables, encoded separators, or unusual path syntax, design **a narrow exception** with security review and anti-wrong-chain tests rather than enabling setters in bulk and checking only status 200.
 
-## 11. Một ví dụ hai security chains để thấy hậu quả của path mismatch
+## 11. A two-security-chain example to see the consequences of path mismatch
 
-Giả sử ứng dụng có một chain chuyên cho admin và một chain còn lại:
+Suppose an application has one dedicated admin chain and one fallback chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -508,29 +508,29 @@ class SecurityChainDemoConfig {
 }
 ```
 
-`X-Demo-Chain` là **header chẩn đoán**, không phải security header tiêu chuẩn; chỉ dùng để quan sát chain trong môi trường học tập rồi gỡ bỏ. Cấu hình production cần giữ CSRF, CORS, session, authentication và policy header theo yêu cầu thật.
+`X-Demo-Chain` is a **diagnostic header**, not a standard security header; use it only to observe chain selection in a learning environment and then remove it. Production configurations must preserve CSRF, CORS, session, authentication, and header policies per actual requirements.
 
-### 11.1. Điều gì phải đúng với request bình thường?
+### 11.1. What must hold true for normal requests?
 
-| Request | Firewall | Chain kỳ vọng | Authorization |
+| Request | Firewall | Expected chain | Authorization |
 | --- | --- | --- | --- |
-| `GET /public/info` | Chấp nhận | SITE | `permitAll`. |
-| `GET /admin/reports` | Chấp nhận | ADMIN | Cần role ADMIN. |
-| `GET /profile` | Chấp nhận | SITE | Cần xác thực. |
-| `GET /public/../admin/reports` | Phải được xử lý theo strict policy; có thể bị từ chối tại firewall hoặc tầng trước. | Không được vô tình hưởng quyền public. | Không dùng status 200 làm phép kiểm đủ. |
-| `GET /admin;v=1/reports` | Thường bị strict policy từ chối. | Không nên rơi vào SITE theo cách bỏ qua kiểm tra. | Không nới semicolon nếu chưa có review. |
+| `GET /public/info` | Accept | SITE | `permitAll`. |
+| `GET /admin/reports` | Accept | ADMIN | Requires ADMIN role. |
+| `GET /profile` | Accept | SITE | Requires authentication. |
+| `GET /public/../admin/reports` | Must be handled under strict policy; may be rejected at firewall or an earlier layer. | Must never accidentally inherit public permissions. | Do not use status 200 as sufficient proof. |
+| `GET /admin;v=1/reports` | Typically rejected by strict policy. | Should not fall into SITE in a way that bypasses checks. | Do not relax semicolons without review. |
 
-Đối với URL bất thường, kết quả status chính xác phụ thuộc **container, firewall version và handler**; điều quan trọng là không để request được diễn giải thành resource nhạy cảm sau khi đã hưởng policy công khai.
+For abnormal URLs, the exact status result depends on **container, firewall version, and handler**; what matters is never letting a request be interpreted as a sensitive resource after inheriting a public policy.
 
-### 11.2. Bảo vệ resource cần hơn một path prefix
+### 11.2. Protecting resources requires more than a path prefix
 
-Ngay cả khi `/admin/**` được bảo vệ chính xác, một API như `GET /files/{id}` vẫn cần kiểm tra người dùng có quyền xem file `id` đó không. Path normalization bảo vệ bước chọn chain; nó **không thay object-level authorization** hay kiểm tra tenant/user ownership.
+Even when `/admin/**` is properly protected, an API like `GET /files/{id}` still needs to check whether the user is authorized to view that specific file `id`. Path normalization protects chain selection; it **does not replace object-level authorization** or tenant/user ownership checks.
 
-## 12. Unit test `StrictHttpFirewall` với request objects được kiểm soát
+## 12. Unit testing `StrictHttpFirewall` with controlled request objects
 
-Unit test giúp kiểm tra trực tiếp firewall **đối với biểu diễn Servlet request mà ta dựng**, không cần HTTP connector.
+Unit tests directly verify the firewall **against the Servlet request representation you construct**, without needing an HTTP connector.
 
-Ví dụ JUnit 5, `spring-test` và `spring-security-web`:
+Example using JUnit 5, `spring-test`, and `spring-security-web`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -584,11 +584,11 @@ class ServletPathFirewallTest {
 }
 ```
 
-**Giải thích giới hạn:** Mock request được tạo với `requestURI` và `servletPath` do chính test thiết lập. Container thật có thể từ chối request trước khi tạo `HttpServletRequest`, hoặc cung cấp `servletPath` đã được xử lý khác. Nếu test URL mơ hồ cho kết quả không như kỳ vọng sau khi nâng version, cần kiểm tra policy thực của `StrictHttpFirewall` và representation mà test đã tạo.
+**Explanation of limitations:** Mock requests are created with `requestURI` and `servletPath` set by the test itself. A real container may reject the request before creating an `HttpServletRequest`, or supply a differently processed `servletPath`. If an ambiguous-URL test produces unexpected results after a version upgrade, check the actual `StrictHttpFirewall` policy and the representation constructed by the test.
 
-### 12.1. Kiểm tra độc lập đường dẫn chứa slash kép
+### 12.1. Independently testing paths with double slashes
 
-Một test bổ sung:
+An additional test:
 
 ```java
 @Test
@@ -599,11 +599,11 @@ void rejectsDoubleSlashWhenPathIsNotNormalized() {
 }
 ```
 
-Đây là expectation đối với strict policy ở các phiên bản thường dùng. Không suy từ unit test rằng một HTTP client sẽ truyền nguyên `//` qua proxy hoặc container.
+This matches the expectation under strict policy in commonly used versions. Do not infer from the unit test that an HTTP client will deliver raw `//` unchanged through a proxy or container.
 
-### 12.2. So sánh raw URI và servletPath trong mock
+### 12.2. Comparing raw URI and servletPath in mocks
 
-Một cặp request mock giúp người học thấy việc tách path là **một phần của đầu vào** mà firewall nhận:
+A mock request test helps learners see that path splitting is **part of the input** the firewall receives:
 
 ```java
 @Test
@@ -622,17 +622,17 @@ void canonicalContextPathCanBeAccepted() {
 }
 ```
 
-Test này không cố gắng mô phỏng servlet mapping phức tạp; nó minh họa rằng **context path và servlet path không cùng một chuỗi**. Muốn biết container thật trả các giá trị đó ra sao, phải kiểm thử qua Servlet container đúng phiên bản.
+This test does not attempt to simulate complex servlet mappings; it illustrates that **context path and servlet path are not the same string**. To see how a real container populates those values, test through the exact Servlet container version.
 
-### 12.3. Không trộn unit test firewall với status HTTP
+### 12.3. Do not mix firewall unit tests with HTTP status assertions
 
-`assertThrows(RequestRejectedException.class, ...)` chứng minh firewall từ chối request object. Nó **không chứng minh client thật luôn nhận `400`**. Tầng `RequestRejectedHandler` có thể chuyển exception thành response, còn gateway/container có thể phát lỗi trước Spring Security.
+`assertThrows(RequestRejectedException.class, ...)` proves the firewall rejects the request object. It **does not prove a real client always receives `400`**. A `RequestRejectedHandler` layer may turn the exception into a response, while a gateway/container may emit an error before Spring Security.
 
-Test nên tách **quy tắc firewall** khỏi **behavior của endpoint HTTP cuối cùng**.
+Tests should separate **firewall rules** from **final HTTP endpoint behavior**.
 
-## 13. Integration test với MockMvc: đúng chain và đúng quyền
+## 13. Integration testing with MockMvc: right chain and right permissions
 
-Một controller test:
+A test controller:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -653,7 +653,7 @@ class SecurityRoutingDemoController {
 }
 ```
 
-Ví dụ MockMvc, giả định `SecurityChainDemoConfig` được nạp trong test context:
+MockMvc example, assuming `SecurityChainDemoConfig` is loaded in the test context:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -695,36 +695,36 @@ class SecurityPathRoutingIntegrationTest {
 }
 ```
 
-`user(...)` thuộc `spring-security-test`. Test giả định MockMvc được cấu hình với Spring Security filters và controller mẫu trả đúng status. Nếu test context có nhiều security configurations khác, kết quả sẽ khác; không tạo thêm chain trùng matcher trong một ứng dụng production chỉ để làm ví dụ hoạt động.
+`user(...)` belongs to `spring-security-test`. The test assumes MockMvc is configured with Spring Security filters and the sample controller returns the expected status. If the test context contains other security configurations, results will differ; never add extra chains with overlapping matchers in a production application just to make an example work.
 
-Điểm quan trọng là test cả:
+The key is testing all of:
 
-- **Chain selection**: header marker chứng minh chain nào được chọn trong test.
-- **Authorization**: người dùng thiếu role không vào được resource admin.
-- **Baseline security headers**: có thể bổ sung assertion `nosniff` và những policy phù hợp.
-- **Route đúng**: controller thực sự nhận URL canonical đã được bảo vệ.
+- **Chain selection**: the marker header proves which chain was selected in the test.
+- **Authorization**: an under-privileged user cannot access the admin resource.
+- **Baseline security headers**: you can add assertions for `nosniff` and appropriate policies.
+- **Correct route**: the controller actually receives the protected canonical URL.
 
-### 13.1. Đừng hardcode `400` cho mọi URL bị từ chối trong MockMvc
+### 13.1. Do not hardcode `400` for every rejected URL in MockMvc
 
-`MockMvc` có thể chuyển request qua filters mà không mô phỏng toàn bộ parser HTTP của container; `RequestRejectedException` cũng có thể được ném ra hoặc được một handler chuyển thành HTTP status tùy config.
+`MockMvc` can pass requests through filters without simulating the container's entire HTTP parser; `RequestRejectedException` may also be thrown directly or converted into an HTTP status by a handler depending on configuration.
 
-Do đó một test như:
+Therefore a test like:
 
 ```java
-// Chỉ minh họa ý tưởng; KHÔNG phải kỳ vọng chung cho mọi test context.
+// Illustrates the idea; NOT a general expectation for every test context.
 // mvc.perform(get("/public/../admin/reports"))
 //    .andExpect(status().isBadRequest());
 ```
 
-có thể thất bại vì test framework xử lý exception theo cách khác. **Unit test xác minh rejection** ở `StrictHttpFirewall`; còn **HTTP server integration test** xác minh status/headers on-wire của container thật.
+may fail because the test framework handles the exception differently. **Unit tests verify rejection** at `StrictHttpFirewall`, whereas **HTTP server integration tests** verify on-wire statuses/headers of a real container.
 
-### 13.2. Dữ liệu từ mock không thể chứng minh container behavior
+### 13.2. Mock data cannot prove container behavior
 
-Một test mock có thể đặt `servletPath` theo ý người viết. Nhưng container thật có thể từ chối URL bất thường trước filter registration hoặc điền `servletPath` khác. Những lỗi path interpretation do **cross-layer mismatch** cần được kiểm tra bằng một server HTTP thật và proxy cùng config production/staging.
+A mock test can set `servletPath` however the author likes. Yet a real container might reject an abnormal URL before filter registration or populate a different `servletPath`. Path interpretation bugs caused by **cross-layer mismatch** must be verified using a real HTTP server and proxy matching production/staging configuration.
 
-## 14. Kiểm thử qua Servlet container thật và gateway
+## 14. Testing through a real Servlet container and gateway
 
-### 14.1. Ba điểm cần so sánh
+### 14.1. Three points to compare
 
 ```mermaid
 sequenceDiagram
@@ -732,249 +732,249 @@ sequenceDiagram
     participant G as Gateway / Ingress
     participant T as Tomcat / Jetty / Undertow
     participant S as Spring Security
-    C->>G: URI public được chọn để test
-    G->>T: URI sau rewrite / normalization
-    T->>S: HttpServletRequest (nếu được chấp nhận)
-    S->>S: StrictHttpFirewall rồi chọn chain
-    S-->>T: Response hoặc RequestRejectedException
+    C->>G: Public URI chosen for testing
+    G->>T: URI after rewrite / normalization
+    T->>S: HttpServletRequest (if accepted)
+    S->>S: StrictHttpFirewall then select chain
+    S-->>T: Response or RequestRejectedException
     T-->>G: Backend response
     G-->>C: Public response
 ```
 
-Một phép thử đúng cần trả lời:
+A proper test must answer:
 
-1. **HTTP client gửi request-target nào?**
-2. **Gateway chuyển đến upstream path nào?**
-3. **Container chấp nhận hay từ chối? Nếu chấp nhận, các Servlet path APIs trả gì?**
-4. **Firewall chấp nhận hay ném `RequestRejectedException`?**
-5. **Nếu được chấp nhận, chain và controller nào được chọn?**
-6. **Client cuối cùng thấy status và headers gì?**
+1. **Which request-target did the HTTP client send?**
+2. **Which upstream path did the gateway forward?**
+3. **Did the container accept or reject? If accepted, what do the Servlet path APIs return?**
+4. **Did the firewall accept or throw `RequestRejectedException`?**
+5. **If accepted, which chain and controller were selected?**
+6. **What status and headers did the client finally observe?**
 
-### 14.2. Dùng curl có kiểm soát
+### 14.2. Using curl in a controlled manner
 
-Với endpoint bình thường:
+For a normal endpoint:
 
 ```bash
 curl -sS -D - -o /dev/null \
   https://staging.example.test/admin/reports
 ```
 
-Với một URL có dot segment, nhiều HTTP client có thể **tự normalize trước khi gửi**. `curl` có tùy chọn `--path-as-is` để giảm việc client tự loại dot segments; chỉ chạy trên staging **do bạn sở hữu hoặc được phép kiểm thử**, theo kịch bản đã phê duyệt:
+For a URL containing dot segments, many HTTP clients **normalize it themselves before sending**. `curl` has a `--path-as-is` option to avoid client-side stripping of dot segments; run only against staging **that you own or are authorized to test**, under an approved scenario:
 
 ```bash
 curl --path-as-is -sS -D - -o /dev/null \
   'https://staging.example.test/public/../admin/reports'
 ```
 
-Lệnh trên là phép thử **quan sát chính sách phòng vệ**, không phải bảo đảm request sẽ đến Java dưới dạng chính xác đó. Gateway hoặc Servlet container vẫn có thể thay đổi URI hoặc từ chối request. Không gửi hàng loạt request bất thường lên production hay hệ thống bên thứ ba.
+The command above is a test for **observing defense policy**, not a guarantee that the request will reach Java in that exact form. The gateway or Servlet container may still alter the URI or reject the request. Do not send bursts of abnormal requests to production or third-party systems.
 
-Trên Windows PowerShell có thể dùng `curl.exe` và thay `/dev/null` bằng `NUL`. Đừng đưa session cookie/Authorization token thật vào ví dụ hoặc log công khai.
+On Windows PowerShell you can use `curl.exe` and replace `/dev/null` with `NUL`. Never put real session cookies or Authorization tokens into examples or public logs.
 
-### 14.3. Đừng chỉ nhìn status code
+### 14.3. Do not look only at the status code
 
-| Status quan sát | Những khả năng cần phân biệt |
+| Observed status | Possibilities to distinguish |
 | --- | --- |
-| `200` | Request có thể đi đúng route, **hoặc** bị rewrite tới resource khác. Cần kiểm tra handler/authorization. |
-| `301/302/308` | Gateway hoặc app chuyển hướng; phải đọc `Location` và request tiếp theo. |
-| `400` | Proxy, container parser, `RequestRejectedHandler` hoặc thành phần khác. |
-| `401` | Authentication entry point; firewall có thể đã chấp nhận request. |
-| `403` | Authorization hoặc CSRF, không mặc định là firewall rejection. |
-| `404` | Không có route, hoặc path bị rewrite sai; không chứng minh firewall chặn. |
-| `502/503` | Gateway/upstream lỗi; backend có thể chưa nhận request. |
+| `200` | Request may have reached the right route, **or** been rewritten to another resource. Verify handler/authorization. |
+| `301/302/308` | Gateway or app redirected; inspect `Location` and the subsequent request. |
+| `400` | Proxy, container parser, `RequestRejectedHandler`, or another component. |
+| `401` | Authentication entry point; the firewall may have accepted the request. |
+| `403` | Authorization or CSRF, not a firewall rejection by default. |
+| `404` | No matching route, or mis-rewritten path; does not prove firewall blocked it. |
+| `502/503` | Gateway/upstream error; backend may not have received the request. |
 
-**Có `RequestRejectedException` trong log backend** là bằng chứng mạnh hơn về việc firewall Spring Security từ chối so với chỉ nhìn HTTP `400` trên public URL. Tuy nhiên, logging cũng cần correlation ID và cách escape dữ liệu request không đáng tin.
+**Having `RequestRejectedException` in backend logs** is stronger evidence of Spring Security firewall rejection than merely observing HTTP `400` on a public URL. However, logging also requires a correlation ID and escaping of untrusted request data.
 
-### 14.4. Kiểm tra headers trên lỗi từ chối sớm
+### 14.4. Checking headers on early rejection errors
 
-`HttpFirewall` chạy trước chain selection; `HeaderWriterFilter` thuộc chain đã chọn. Vì vậy response từ chối rất sớm có thể **không nhận đầy đủ CSP/XFO/HSTS** của backend.
+`HttpFirewall` runs before chain selection; `HeaderWriterFilter` belongs to the selected chain. Thus very early rejection responses may **not receive full backend CSP/XFO/HSTS**.
 
-Nếu tổ chức yêu cầu baseline security headers trên mọi error response public, hãy thiết kế policy ở nơi có thể phát lỗi ấy (container, gateway hoặc edge), tránh để hai tầng thêm CSP/HSTS mâu thuẫn.
+If the organization requires baseline security headers on all public error responses, design the policy at the component capable of emitting that error (container, gateway, or edge), avoiding conflicting CSP/HSTS from two layers.
 
-## 15. Thay đổi khi chuyển container hoặc nâng Spring Boot
+## 15. Changes when switching containers or upgrading Spring Boot
 
-Khi một ứng dụng chuyển từ Tomcat sang Jetty, từ embedded server sang external container, hoặc nâng Spring Boot/Spring Security, nên coi **URI acceptance và path matching** là một nhóm hồi quy bảo mật.
+When an application moves from Tomcat to Jetty, from an embedded server to an external container, or upgrades Spring Boot/Spring Security, treat **URI acceptance and path matching** as a security regression area.
 
-### 15.1. Checklist trước và sau nâng phiên bản
+### 15.1. Pre- and post-upgrade checklist
 
-| Tiêu chí | Trước nâng | Sau nâng |
+| Criterion | Before upgrade | After upgrade |
 | --- | --- | --- |
-| Servlet container và connector settings | Ghi nhận version, URI handling config. | Kiểm tra version/behavior mới. |
-| Spring Security firewall | `StrictHttpFirewall` hay custom implementation? | Xem defaults và các setter thay đổi. |
-| Security chain selection | Matcher và thứ tự `@Order`. | Xác nhận API/WEB/admin vẫn vào đúng chain. |
-| Servlet mapping | `contextPath`, `servletPath`, `pathInfo`. | Kiểm tra trên container thật. |
-| Encoded slash, semicolon, dot segment | Ma trận test staging đã được duyệt. | So status, handler, rejection và resource identity. |
-| Proxy path rewriting | Prefix stripping, normalize URI. | Xác minh path đến backend không đổi bất ngờ. |
-| Error responses | `RequestRejectedException`/container `400`. | Theo dõi thay đổi error handler và headers. |
-| CSRF/CORS/authorization | Test dương và âm tính theo policy. | Xác nhận không bị bypass bởi URL representation. |
+| Servlet container and connector settings | Record version, URI handling config. | Verify new version/behavior. |
+| Spring Security firewall | `StrictHttpFirewall` or custom implementation? | Review defaults and changed setters. |
+| Security chain selection | Matchers and `@Order` ordering. | Confirm API/WEB/admin still enter the right chains. |
+| Servlet mapping | `contextPath`, `servletPath`, `pathInfo`. | Verify on the real container. |
+| Encoded slash, semicolon, dot segment | Approved staging test matrix. | Compare status, handler, rejection, and resource identity. |
+| Proxy path rewriting | Prefix stripping, URI normalization. | Verify the path arriving at backend did not change unexpectedly. |
+| Error responses | `RequestRejectedException`/container `400`. | Track changes in error handler and headers. |
+| CSRF/CORS/authorization | Positive and negative tests per policy. | Confirm no bypass via URL representation. |
 
-### 15.2. Không dùng mỗi “HTTP 200” làm tiêu chí thành công
+### 15.2. Do not use "HTTP 200" alone as the success criterion
 
-Nếu sau khi bật `setAllowSemicolon(true)` thì `/admin;v=1/reports` trả `200`, câu hỏi vẫn còn:
+If after enabling `setAllowSemicolon(true)`, `/admin;v=1/reports` returns `200`, questions still remain:
 
-- User nào có thể truy cập?
-- Chain ADMIN hay SITE thực sự chạy?
-- Controller nhận resource nào?
-- Có proxy/cache route sai không?
-- Có đường dẫn tương tự nào vô tình hưởng `permitAll`?
-- Một container khác có tiếp tục xử lý giống nhau khi deploy không?
+- Which users can access it?
+- Did the ADMIN or SITE chain actually run?
+- Which resource did the controller receive?
+- Is there any mis-routed proxy/cache entry?
+- Do any similar paths accidentally inherit `permitAll`?
+- Will another container continue processing it identically on deployment?
 
-Chỉ khi các câu hỏi đó được trả lời bằng test cụ thể, thay đổi mới có đủ căn cứ để đánh giá.
+Only when those questions are answered with concrete tests is there sufficient basis to evaluate the change.
 
-## 16. CORS, CSRF, security headers và session liên quan thế nào?
+## 16. How do CORS, CSRF, security headers, and sessions relate?
 
-Chủ đề URL normalization tập trung vào **đầu vào request**; nó không được thay bằng các lớp bảo vệ khác của dịch vụ.
+The URL normalization topic focuses on **request input**; it must not replace other defense layers of the service.
 
-### 16.1. CSRF và authorization
+### 16.1. CSRF and authorization
 
-Một `POST /admin/report` có path canonical có thể qua `StrictHttpFirewall` nhưng bị `CsrfFilter` từ chối vì thiếu CSRF token. Cũng có thể bị authorization từ chối vì thiếu role. Không nới firewall để chữa `403` của CSRF, và không tắt CSRF để URL chưa chuẩn hóa hoạt động.
+A `POST /admin/report` with a canonical path may pass `StrictHttpFirewall` yet be rejected by `CsrfFilter` for missing a CSRF token. It may also be denied by authorization due to missing roles. Do not relax the firewall to fix CSRF `403`s, and do not disable CSRF to make unnormalized URLs work.
 
 ### 16.2. CORS preflight
 
-Browser có thể gửi `OPTIONS /api/orders` trước request POST cross-origin. Nếu service tự thu hẹp HTTP method allowlist mà loại `OPTIONS`, preflight có thể bị từ chối trước khi CORS processor xử lý.
+A browser can send `OPTIONS /api/orders` before a cross-origin POST request. If the service narrows its HTTP method allowlist and omits `OPTIONS`, preflight can be rejected before the CORS processor handles it.
 
-Đó là **một kiểu lỗi khác** với encoded slash: cùng xảy ra trước authorization nhưng lý do là method policy, không phải path normalization. Hãy kiểm tra preflight, Origin, `Access-Control-Request-*` và CORS config thay vì thêm wildcard CORS tùy tiện.
+That is **a different failure mode** from encoded slashes: both occur before authorization, but the reason is method policy, not path normalization. Check preflight, Origin, `Access-Control-Request-*`, and CORS configuration instead of arbitrarily adding wildcard CORS.
 
 ### 16.3. Response security headers/CSP/HSTS
 
-Một response `200` từ controller có thể nhận `X-Content-Type-Options`, CSP và HSTS nếu HTTPS phù hợp. Một request bị container/firewall từ chối trước chain có thể không có những headers ấy. Điều này không tự chứng minh firewall hoạt động sai.
+A `200` response from a controller can receive `X-Content-Type-Options`, CSP, and HSTS if HTTPS applies. A request rejected by the container/firewall before the chain may lack those headers. This alone does not prove the firewall is malfunctioning.
 
-HSTS liên quan **HTTPS public host**, không phải một cách ngăn request path traversal. CSP kiểm soát một số hành vi browser, không sửa path confusion ở server.
+HSTS concerns the **public HTTPS host**, not a mechanism to stop request path traversal. CSP controls certain browser behaviors, not server-side path confusion.
 
-### 16.4. Session và tài nguyên đa tenant
+### 16.4. Session and multi-tenant resources
 
-Ngay cả với path canonical, endpoint `GET /files/{id}` phải kiểm tra file `id` thuộc tenant/user được phép. Cookie session phải có attributes phù hợp (`Secure`, `HttpOnly`, `SameSite`) và cơ chế session fixation/logout riêng.
+Even with a canonical path, an endpoint `GET /files/{id}` must verify that file `id` belongs to an authorized tenant/user. Session cookies must carry proper attributes (`Secure`, `HttpOnly`, `SameSite`) along with dedicated session fixation/logout handling.
 
-**Không coi canonical path là bằng chứng ownership của resource.** Một user đã xác thực vẫn có thể truy cập sai resource nếu thiếu object-level authorization.
+**Do not treat a canonical path as proof of resource ownership.** An authenticated user can still access the wrong resource if object-level authorization is missing.
 
-## 17. Phân biệt Servlet với Reactive/WebFlux
+## 17. Distinguishing Servlet from Reactive/WebFlux
 
-Bài này nói về **Servlet container** và `StrictHttpFirewall` của Spring Security Servlet. Dù module bao gồm cả Servlet lẫn Reactive, không được mang API Servlet áp nguyên xi sang WebFlux.
+This lesson covers **Servlet containers** and Spring Security Servlet's `StrictHttpFirewall`. Even though the module covers both Servlet and Reactive, never carry Servlet APIs verbatim into WebFlux.
 
-| Chủ đề | Servlet | Reactive/WebFlux |
+| Topic | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request abstraction | `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` |
-| Path APIs | `requestURI`, `contextPath`, `servletPath`, `pathInfo` | Reactive path abstractions không có servlet mapping tương tự. |
+| Path APIs | `requestURI`, `contextPath`, `servletPath`, `pathInfo` | Reactive path abstractions have no equivalent servlet mapping. |
 | Security chain | `SecurityFilterChain` / `FilterChainProxy` | `SecurityWebFilterChain` / `WebFilterChainProxy` |
-| Firewall đang bàn | `HttpFirewall` / `StrictHttpFirewall` | Không phải cùng Servlet `StrictHttpFirewall` API. |
+| Firewall under discussion | `HttpFirewall` / `StrictHttpFirewall` | Not the same Servlet `StrictHttpFirewall` API. |
 | Matcher | `RequestMatcher` | `ServerWebExchangeMatcher` |
-| HTTP server | Servlet container (Tomcat/Jetty/Undertow tùy runtime) | Reactive server (Reactor Netty/Jetty/etc. tùy runtime) |
+| HTTP server | Servlet container (Tomcat/Jetty/Undertow depending on runtime) | Reactive server (Reactor Netty/Jetty/etc. depending on runtime) |
 | Security header writer | `HeaderWriter` / `HeaderWriterFilter` | `ServerHttpHeadersWriter` / `HttpHeaderWriterWebFilter` |
-| Kiểm thử | MockMvc + embedded Servlet server | WebTestClient + Reactive server/edge tests |
+| Testing | MockMvc + embedded Servlet server | WebTestClient + Reactive server/edge tests |
 
-WebFlux vẫn phải xử lý rủi ro **URI decoding, routing/path matching khác nhau giữa các tầng và quyền truy cập tài nguyên**. Nhưng không được tự giả định có một `StrictHttpFirewall` reactive với cùng setter/defaults. Hãy dùng mô hình và công cụ đúng stack, và kiểm tra URI handling của HTTP server thực.
+WebFlux still has to address risks of **URI decoding, divergent routing/path matching across layers, and resource access permissions**. However, do not assume there is a reactive `StrictHttpFirewall` with identical setters/defaults. Use the right model and tools for the stack, and verify URI handling of the actual HTTP server.
 
-## 18. Chẩn đoán theo dấu hiệu thực tế
+## 18. Diagnosing from real-world symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible cause | Investigation approach |
 | --- | --- | --- |
-| URL có `;` trả `400` local nhưng `404` staging | Container/gateway khác treatment; firewall có thể thấy path khác. | Kiểm tra raw URI và Servlet path APIs ở từng môi trường. |
-| `%2F` qua được một server, bị từ chối ở server khác | Connector URI settings/decoder/firewall khác. | So version và settings, cân nhắc thay thiết kế ID. |
-| `RequestRejectedException` trước log authorization | Firewall từ chối trước khi chọn chain. | Không chữa bằng `permitAll`; tìm lý do rejection. |
-| Một URL sau rewrite vào sai chain | Proxy stripped prefix hoặc decoded path khác. | Quan sát backend path, matcher và `@Order`. |
-| Encoded slash vẫn trả `400` sau khi bật setter | Tầng trước Spring Security đã từ chối. | Kiểm tra gateway và Servlet parser trước khi nới tiếp. |
-| Mock unit test pass, HTTP endpoint khác behavior | Mock tự điền `servletPath`; container có normalization riêng. | Test trên embedded server/ingress đúng version. |
-| Client báo `404` dù backend có handler | Public path không map đúng after rewrite, hoặc path parameter. | So client URL, upstream URI và handler mapping. |
-| `GET /admin` bị `401`, còn path có `..` trả `400` | Hai tầng từ chối khác nhau. | Phân biệt authentication và firewall/parser rejection. |
-| `POST` trả `403` nhưng path hợp lệ | CSRF/authorization. | Kiểm tra token/quyền, không thay firewall. |
-| CORS preflight lỗi sau khi đổi allowed methods | `OPTIONS` bị loại hoặc CORS config sai. | Test OPTIONS, origin/method/headers. |
-| Security headers thiếu chỉ trên lỗi `400` | Response tạo trước `HeaderWriterFilter`. | Thiết kế error policy ở tầng tạo response nếu cần. |
-| Nhiều URL tương đương dẫn tới nhiều cache entries | Gateway/CDN cache key không canonical nhất quán. | Xác định canonical URL/redirect hoặc policy reject. |
-| Unicode slug chỉ lỗi trên một OS/container | Normalization/case folding/encoding không thống nhất. | Quy định canonical ID và test storage/router. |
-| Team chuyển sang `DefaultHttpFirewall` để hết lỗi | Trust boundary thay đổi không được đánh giá. | Xem xét lại API URI, strict policy và tests. |
-| Một URL trông hợp lệ trên browser nhưng curl khác | Client tự normalize hoặc encode path. | Kiểm tra request-target thực, `--path-as-is` trong staging. |
-| Logs chứa URI lạ làm hỏng nhiều dòng | Log injection từ input không escape. | Escape/control log, không ghi token/query nhạy cảm. |
+| URL with `;` returns `400` locally but `404` on staging | Container/gateway treats it differently; firewall may see a different path. | Inspect raw URI and Servlet path APIs in each environment. |
+| `%2F` passes on one server, rejected on another | Different connector URI settings/decoder/firewall. | Compare versions and settings; consider redesigning IDs without slashes. |
+| `RequestRejectedException` before authorization logs | Firewall rejects before chain selection. | Do not fix with `permitAll`; find the reason for rejection. |
+| A URL enters the wrong chain after rewrite | Proxy stripped prefix or decoded path differently. | Observe backend path, matchers, and `@Order`. |
+| Encoded slash still returns `400` after enabling setter | Layer before Spring Security rejected it. | Check gateway and Servlet parser before relaxing further. |
+| Mock unit test passes, HTTP endpoint behaves differently | Mock sets `servletPath` manually; container normalizes differently. | Test on embedded server/ingress matching the real version. |
+| Client reports `404` even though backend has handler | Public path does not map properly after rewrite, or path parameter issue. | Compare client URL, upstream URI, and handler mapping. |
+| `GET /admin` gets `401`, while path with `..` returns `400` | Two different layers rejecting. | Distinguish authentication from firewall/parser rejection. |
+| `POST` returns `403` yet path is valid | CSRF/authorization. | Check token/permissions; do not change firewall. |
+| CORS preflight fails after changing allowed methods | `OPTIONS` removed or wrong CORS config. | Test OPTIONS, origin/method/headers. |
+| Security headers missing only on `400` errors | Response created before `HeaderWriterFilter`. | Design error policy at the response-emitting layer if needed. |
+| Multiple equivalent URLs lead to multiple cache entries | Gateway/CDN cache key is not canonically consistent. | Define canonical URL/redirect or rejection policy. |
+| Unicode slug fails only on one OS/container | Inconsistent normalization/case folding/encoding. | Define canonical ID and test storage/router. |
+| Team switches to `DefaultHttpFirewall` to eliminate errors | Trust boundary changed without evaluation. | Revisit API URIs, strict policy, and tests. |
+| A URL looks valid in browser yet curl differs | Client normalizes or encodes paths itself. | Check actual request-target, `--path-as-is` on staging, and logs. |
+| Logs contain weird URIs breaking multiple lines | Log injection from unescaped input. | Escape/control logs; avoid logging sensitive tokens/queries. |
 
-### Quy trình chẩn đoán bảy bước
+### Seven-step diagnostic process
 
-1. **Mô tả request thật:** URL, method, host, query, scheme, auth context và client.
-2. **Xác định status và tầng tạo response:** edge, container, firewall, auth/CSRF hay handler.
-3. **Quan sát path tại từng hop:** client request-target, gateway upstream path, Servlet `requestURI`/`contextPath`/`servletPath`/`pathInfo`.
-4. **Kiểm tra firewall policy:** implementation, version, setter nào được bật, có `RequestRejectedException` không?
-5. **Kiểm tra chain và resource:** matcher nào khớp, authorization nào được áp, controller truy cập resource nào.
-6. **Sửa nguyên nhân nhỏ nhất:** URL contract, proxy rewrite, connector config hoặc ngoại lệ firewall đã được review.
-7. **Regression test:** cả canonical và bất thường, local/staging/container thật, auth/CSRF/CORS và public headers.
+1. **Describe the actual request:** URL, method, host, query, scheme, auth context, and client.
+2. **Identify status and response-emitting layer:** edge, container, firewall, auth/CSRF, or handler.
+3. **Observe the path at each hop:** client request-target, gateway upstream path, Servlet `requestURI`/`contextPath`/`servletPath`/`pathInfo`.
+4. **Inspect firewall policy:** implementation, version, which setters are enabled, is `RequestRejectedException` present?
+5. **Inspect chain and resource:** which matcher matched, what authorization applied, which resource did the controller access?
+6. **Fix the smallest root cause:** URL contract, proxy rewrite, connector config, or a reviewed firewall exception.
+7. **Regression test:** both canonical and abnormal inputs, local/staging/real container, auth/CSRF/CORS, and public headers.
 
-## 19. Bài tập tình huống
+## 19. Practice exercises
 
-### Bài A — requestURI khác servletPath
+### Exercise A — requestURI differs from servletPath
 
-`GET /portal/api/orders/17` có context path `/portal`, servlet mapping `/api/*`. Tại sao `requestURI` có thể là `/portal/api/orders/17` nhưng `servletPath` chỉ là `/api`?
+`GET /portal/api/orders/17` has context path `/portal`, servlet mapping `/api/*`. Why can `requestURI` be `/portal/api/orders/17` while `servletPath` is only `/api`?
 
-**Gợi ý:** `requestURI` đại diện URI path, `servletPath` phụ thuộc servlet mapping; không thể xác định authorization bằng cách so chuỗi hai giá trị mà chưa xét `pathInfo` và context path.
+**Hint:** `requestURI` represents the URI path, whereas `servletPath` depends on the servlet mapping; you cannot determine authorization by comparing those two strings without considering `pathInfo` and context path.
 
-### Bài B — route public bị mơ hồ
+### Exercise B — ambiguous public route
 
-Client gửi `/public/../admin/reports`. Một tầng chuẩn hóa về `/admin/reports`; tầng khác nhìn prefix `/public`.
+A client sends `/public/../admin/reports`. One layer normalizes to `/admin/reports`; another sees the `/public` prefix.
 
-**Gợi ý:** không cho request hưởng chính sách public chỉ vì prefix raw URI. Giữ strict rejection hoặc bảo đảm một pipeline canonicalization được phê duyệt và áp dụng **trước khi chọn quyền**.
+**Hint:** never grant a request public policy solely from a raw URI prefix. Keep strict rejection or ensure an approved canonicalization pipeline runs **before permission selection**.
 
-### Bài C — semicolon trong matrix variables
+### Exercise C — semicolon in matrix variables
 
-Ứng dụng muốn hỗ trợ `/products;color=red/42`. Sau khi bật `setAllowSemicolon(true)`, test `200` pass.
+An application wants to support `/products;color=red/42`. After enabling `setAllowSemicolon(true)`, a `200` test passes.
 
-**Gợi ý:** chưa đủ. Test security chain, authorization, route identity, proxy path rewrite và những semicolon variants trên route admin.
+**Hint:** not sufficient. Test security chain selection, authorization, route identity, proxy path rewrites, and semicolon variants on admin routes.
 
-### Bài D — encoded slash khi chuyển container
+### Exercise D — encoded slash when switching containers
 
-Tomcat staging từ chối `/files/a%2Fb` nhưng môi trường khác cho qua.
+Tomcat on staging rejects `/files/a%2Fb` while another environment lets it pass.
 
-**Gợi ý:** kiểm tra connector/version và đường dẫn thực vào Java. Không khẳng định hành vi cố định theo tên container; ưu tiên thiết kế ID không chứa slash.
+**Hint:** inspect connector/version and the actual path entering Java. Do not assume fixed behavior by container name; prefer designing IDs without slashes.
 
-### Bài E — client tự normalize
+### Exercise E — client self-normalizes
 
-Một QA gọi `https://app.example.test/public/../admin` bằng HTTP client và thấy `401` thay vì `400`.
+A QA calls `https://app.example.test/public/../admin` with an HTTP client and observes `401` instead of `400`.
 
-**Gợi ý:** client có thể tự loại `..` trước khi gửi. Xác minh request-target thực; thử `curl --path-as-is` trên staging được phép và so logs từng hop.
+**Hint:** the client may strip `..` itself before sending. Verify the actual request-target; try `curl --path-as-is` on authorized staging and compare per-hop logs.
 
-### Bài F — double decoding
+### Exercise F — double decoding
 
-Gateway thấy `%252e%252e`, container/framework làm xuất hiện `..` ở bước sau.
+The gateway sees `%252e%252e`, and the container/framework materializes `..` at a later step.
 
-**Gợi ý:** ngăn việc kiểm tra trước rồi decode lại không kiểm soát. Tài nguyên đích cần được định danh canonical và bảo vệ bằng authorization phía server.
+**Hint:** prevent checking first and decoding uncontrolled later. Target resources must have canonical identifiers and be protected by server-side authorization.
 
-### Bài G — unit test và server thật khác nhau
+### Exercise G — unit test and real server differ
 
-Mock test đặt `servletPath` bằng chuỗi raw nên firewall từ chối; embedded container thật trả `400` ngay từ parser.
+A mock test sets `servletPath` to the raw string so the firewall rejects it; the real embedded container returns `400` right from the parser.
 
-**Gợi ý:** cả hai có thể đúng ở tầng của chúng. Unit test chứng minh firewall với input mock, không chứng minh request đã tới Java qua HTTP server.
+**Hint:** both can be right at their respective layers. Unit tests prove firewall behavior for mock inputs, not that the request reached Java through an HTTP server.
 
-### Bài H — reverse proxy đổi prefix
+### Exercise H — reverse proxy changes prefix
 
-Client gọi `/portal/admin/reports`; proxy forward `/admin/reports`. Matcher backend nào cần xử lý?
+The client calls `/portal/admin/reports`; the proxy forwards `/admin/reports`. Which path should the backend matcher evaluate?
 
-**Gợi ý:** matcher phải đánh giá URI mà backend/framework thực nhận. Nhưng quyền và resource vẫn phải nhất quán với public routing, tránh lỗ hổng do prefix rewrite.
+**Hint:** the matcher must evaluate the URI actually received by the backend/framework. However, permissions and resources must still align with public routing to avoid vulnerabilities from prefix rewriting.
 
-### Bài I — `400` không có CSP
+### Exercise I — `400` missing CSP
 
-URL malformed bị container trả `400` không có CSP; response 200 của ứng dụng có.
+A malformed URL receives `400` from the container without CSP; the application's 200 responses have CSP.
 
-**Gợi ý:** response `400` có thể chưa qua Spring Security header writer. Nếu cần CSP/HSTS trên error page public, định nghĩa owner tại tầng phát response, không kết luận firewall hỏng.
+**Hint:** the `400` response may not have passed through the Spring Security header writer. If CSP/HSTS is needed on public error pages, define ownership at the response-emitting layer rather than concluding the firewall is broken.
 
-### Bài J — có canonical path rồi có cần authorization không?
+### Exercise J — with a canonical path, is authorization still needed?
 
-`GET /files/tenantA/secret.pdf` đi qua firewall và matcher.
+`GET /files/tenantA/secret.pdf` passes the firewall and matcher.
 
-**Gợi ý:** vẫn phải kiểm tra principal có quyền xem file và tenantA, kiểm soát session/CSRF khi phù hợp, không chỉ dựa trên định dạng path hợp lệ.
+**Hint:** you still must verify that the principal is authorized to view the file and tenantA, enforce session/CSRF where applicable, and not rely solely on valid path formatting.
 
-## 20. Checklist áp dụng trong production
+## 20. Production deployment checklist
 
-1. **Xác định hợp đồng URI của service:** path segments, encoding, slash, semicolon, Unicode và canonical resource identity.
-2. **Không xem URL client gõ là URL Java nhận:** kiểm tra gateway rewrite, Servlet parser và servlet mapping.
-3. **Không tự giải mã/chuẩn hóa thêm sau authorization** rồi dùng representation mới để truy cập tài nguyên nhạy cảm.
-4. **Giữ `StrictHttpFirewall` nghiêm ngặt theo mặc định** trừ khi có use case chính đáng và security review.
-5. **Không bật hàng loạt `setAllow...`** để một request có đường dẫn bất thường trả `200`.
-6. **Đừng nhầm `requestURI` với `servletPath`/`pathInfo`**; context path, servlet mapping và container version đều quan trọng.
-7. **Chọn chain theo path đã được firewall kiểm tra**, test cả route admin/API/public và các biến thể path mơ hồ.
-8. **Thực hiện authorization trên resource thật và identity canonical**, không chỉ theo string prefix.
-9. **Giữ các bảo vệ khác:** CSRF, CORS, response headers/CSP/HSTS, session/cookie, authentication và authorization.
-10. **Test trực tiếp firewall bằng mock và test xuyên HTTP server thật**; không dùng một loại test thay tất cả.
-11. **Thử lại khi đổi Tomcat/Jetty/Undertow, Spring Security, Spring Boot hoặc NGINX/CDN**.
-12. **Phân biệt HTTP `400` từ edge/parser/firewall với `401`/`403` và `404`**.
-13. **Kiểm tra HTTPS public, error responses và cache key** nếu gateway có normalized path khác backend.
-14. **Ghi log an toàn, có escaping**, không lộ token, cookie hay query chứa bí mật.
-15. **Mỗi ngoại lệ normalization phải có owner, regression tests và rollback plan**.
+1. **Define the service's URI contract:** path segments, encoding, slashes, semicolons, Unicode, and canonical resource identity.
+2. **Do not treat the URL typed by the client as the URL Java receives:** verify gateway rewrites, Servlet parser, and servlet mappings.
+3. **Do not decode/normalize further after authorization** and then use the new representation to access sensitive resources.
+4. **Keep `StrictHttpFirewall` strict by default** unless there is a legitimate use case and security review.
+5. **Do not enable `setAllow...` in bulk** just to make an abnormally pathed request return `200`.
+6. **Do not confuse `requestURI` with `servletPath`/`pathInfo`**; context path, servlet mapping, and container version all matter.
+7. **Select chains based on firewall-checked paths**, testing admin/API/public routes as well as ambiguous path variants.
+8. **Enforce authorization on real resources and canonical identities**, not solely on string prefixes.
+9. **Maintain other protections:** CSRF, CORS, response headers/CSP/HSTS, session/cookie, authentication, and authorization.
+10. **Test the firewall directly with mocks and end-to-end through a real HTTP server**; do not let one test type substitute for all.
+11. **Re-test when changing Tomcat/Jetty/Undertow, Spring Security, Spring Boot, or NGINX/CDN**.
+12. **Distinguish HTTP `400` from edge/parser/firewall vs. `401`/`403` and `404`**.
+13. **Check public HTTPS, error responses, and cache keys** if the gateway normalizes paths differently from the backend.
+14. **Log safely with escaping**, avoiding leaking tokens, cookies, or queries containing secrets.
+15. **Every normalization exception must have an owner, regression tests, and a rollback plan**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet Security Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
 - [Spring Security Reference — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
@@ -989,4 +989,3 @@ URL malformed bị container trả `400` không có CSP; response 200 của ứn
 - [Apache Tomcat Configuration — HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html)
 - [Eclipse Jetty Documentation](https://jetty.org/docs/)
 - [Undertow Documentation](https://undertow.io/undertow-docs/)
-

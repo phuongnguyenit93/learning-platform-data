@@ -1,164 +1,164 @@
-# Ghi nhận refresh thành công, thất bại và cấu hình đang dùng
+# Recording Refresh Success, Failure, and Active Configuration
 
-## Mục tiêu và tình huống thực tế
+## Objective and Real-World Scenario
 
-Trong chương **Khả năng quan sát** của module **SPRING_CLOUD_KUBERNETES**, bài này tập trung vào một câu hỏi vận hành: sau khi ConfigMap hoặc Secret thay đổi, làm sao biết từng Pod đã nhận tín hiệu refresh, refresh có lỗi hay không và luồng nghiệp vụ đang sử dụng cấu hình nào?
+In the **Observability** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson focuses on an operational question: after a ConfigMap or Secret changes, how do you know whether each Pod received the refresh signal, whether the refresh failed, and which configuration the business flow is currently using?
 
-Giả sử `order-service` có ba replica, dùng Configuration Watcher để nhận thông báo cập nhật. Bạn đổi giới hạn số sản phẩm trong một đơn từ 20 thành 50. Watcher có log gửi thông báo, `/actuator/refresh` trả HTTP 200, nhưng người dùng vẫn thỉnh thoảng gặp giới hạn cũ. Muốn giải thích được hiện tượng này, bạn cần quan sát cả quá trình phân phối tín hiệu, việc làm mới trong ứng dụng và trạng thái của bean thực sự tiêu thụ cấu hình.
+Suppose `order-service` has three replicas and uses Configuration Watcher to receive update notifications. You raise the per-order item limit from 20 to 50. Watcher logs that it sent notifications, `/actuator/refresh` returns HTTP 200, yet users still intermittently hit the old limit. To explain this symptom, you must observe signal delivery, in-application refresh execution, and the state of the bean actually consuming the configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa rõ refresh “thành công” ở cấp độ nào.
-- Ghi log và metric cho mỗi lần gọi refresh, kể cả lần không làm thay đổi khóa nào.
-- Quan sát một tập cấu hình không nhạy cảm tại bean mà nghiệp vụ sử dụng.
-- Phân biệt lỗi ở Watcher, discovery, HTTP, đọc nguồn, bind/khởi tạo bean và xác minh hành vi.
-- Đối chiếu kết quả theo từng Pod để phát hiện replica chưa hội tụ về cấu hình mong muốn.
+- Clearly define at which stage a refresh counts as "successful."
+- Record logs and metrics for every refresh call, including calls that change zero keys.
+- Observe a non-sensitive configuration set directly at the bean consumed by business logic.
+- Distinguish errors in Watcher, discovery, HTTP, source reading, bean binding/creation, and behavior verification.
+- Cross-check results per Pod to detect replicas that have not converged to the desired configuration.
 
-Ví dụ Java dành cho ứng dụng JVM dùng Spring Boot 3.5, Spring Cloud Commons 4.3 và Spring Cloud Kubernetes 3.3, với BOM tương thích. Các tên metric và endpoint tự viết trong bài là thiết kế minh họa, không phải tính năng telemetry mặc định của Spring Cloud Kubernetes.
+Java examples target a JVM application using Spring Boot 3.5, Spring Cloud Commons 4.3, and Spring Cloud Kubernetes 3.3, with a compatible BOM. The custom metric names and endpoints in this lesson are illustrative designs, not built-in telemetry features of Spring Cloud Kubernetes.
 
-## 1. Định nghĩa thành công theo từng mốc
+## 1. Define Success at Each Checkpoint
 
-Một lần cập nhật cấu hình có nhiều mốc độc lập:
+A configuration update has multiple independent checkpoints:
 
-| Mốc | Bằng chứng cần có | Chưa chứng minh được |
+| Checkpoint | Required Evidence | What It Does Not Yet Prove |
 | --- | --- | --- |
-| Nguồn đã thay đổi | ConfigMap/Secret được cập nhật; có định danh thay đổi | Pod đã đọc được dữ liệu mới |
-| Watcher phát hiện thay đổi | Log phát hiện resource trong đúng namespace | Đã tìm đủ instance cần thông báo |
-| Thông báo đã gửi | Kết quả gửi tới từng instance hoặc publish Bus event | Ứng dụng đã xử lý xong refresh |
-| Phương thức refresh hoàn tất | `ContextRefresher.refresh()` trả về bình thường | Mọi bean lazy đã tạo thành công |
-| Bean đọc được cấu hình mới | Snapshot từ đúng bean phục vụ nghiệp vụ | Tất cả request đang chạy đều dùng bản mới |
-| Hành vi được xác minh | Một phép kiểm tra nghiệp vụ an toàn cho kết quả mong đợi | Mọi replica đều đã hội tụ |
+| Source changed | ConfigMap/Secret updated; change identifier present | That Pods have read the new data |
+| Watcher detected change | Log showing resource detected in the right namespace | That all target instances were discovered |
+| Notification dispatched | Per-instance send result or Bus event published | That the application finished processing refresh |
+| Refresh method completed | `ContextRefresher.refresh()` returned normally | That every lazy bean instantiated successfully |
+| Bean reads new configuration | Snapshot from the exact bean serving business logic | That all in-flight requests use the new version |
+| Behavior verified | A safe business check yields the expected outcome | That all replicas have converged |
 
-Trong Configuration Watcher, HTTP là một cách gửi thông báo đến endpoint refresh của các instance được discovery; một lựa chọn khác là Spring Cloud Bus. Cách chọn resource, ứng dụng đích và cổng quản trị phải khớp cấu hình thực tế. Xem [Configuration Watcher, dòng 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+In Configuration Watcher, HTTP is one way to send notifications to discovered instances' refresh endpoints; another option is Spring Cloud Bus. Resource selection, target application, and management port must match actual configuration. See [Configuration Watcher, 3.3 line](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nên dùng các tên kết quả chính xác như:
+Use precise outcome names such as:
 
-~~~text
+```text
 notification_sent
 notification_failed
 refresh_method_success
 refresh_method_failure
 config_verification_success
 config_verification_failure
-~~~
+```
 
-Đây là từ vựng đề xuất cho hệ thống log của bạn. Không gom tất cả về một trường `success=true` mà không nêu giai đoạn.
+This is a recommended vocabulary for your logging system. Do not collapse everything into a single `success=true` field without naming the stage.
 
-Ví dụ, caller bị timeout nên ghi `notification_outcome=unknown` hoặc một trạng thái tương đương khi chưa biết kết quả phía ứng dụng. Request có thể đã tới Pod và refresh vẫn tiếp tục sau khi caller ngừng chờ. Ngược lại, HTTP 401/403 trước khi vào endpoint là lỗi truy cập; bộ đo bên trong `ContextRefresher` sẽ không có một lần chạy tương ứng.
+For instance, a timed-out caller should log `notification_outcome=unknown` or an equivalent status when the application-side outcome is unknown. The request may have reached the Pod and refresh may still continue after the caller stopped waiting. Conversely, an HTTP 401/403 before entering the endpoint is an access error; instrumentation inside `ContextRefresher` will record no corresponding execution.
 
-## 2. Hiểu vòng đời refresh để đặt điểm quan sát
+## 2. Understand the Refresh Lifecycle to Place Observation Points
 
-### 2.1 Thứ tự của Spring Cloud Context
+### 2.1 Sequence in Spring Cloud Context
 
-Ở Commons 4.3.0, `ContextRefresher.refresh()` thực hiện việc cập nhật Environment, phát `EnvironmentChangeEvent`, sau đó gọi `RefreshScope.refreshAll()` và trả lại tập khóa thay đổi. Xem [mã nguồn ContextRefresher](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java).
+In Commons 4.3.0, `ContextRefresher.refresh()` updates the Environment, publishes `EnvironmentChangeEvent`, then calls `RefreshScope.refreshAll()`, and returns the set of changed keys. See [ContextRefresher Source](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/refresh/ContextRefresher.java).
 
-Sơ đồ khái quát:
+Conceptual sequence:
 
-~~~mermaid
+```mermaid
 sequenceDiagram
-    participant W as Watcher hoặc caller
+    participant W as Watcher or caller
     participant A as RefreshEndpoint
     participant C as ContextRefresher
     participant R as RefreshScope
-    participant B as Bean nghiệp vụ
+    participant B as Business bean
     W->>A: POST /actuator/refresh
     A->>C: refresh()
-    C->>C: Cập nhật Environment
-    C->>C: Phát EnvironmentChangeEvent
+    C->>C: Update Environment
+    C->>C: Publish EnvironmentChangeEvent
     C->>R: refreshAll()
-    R->>R: Xóa target cũ trong scope
-    R-->>C: Hoàn tất bước scope
-    C-->>A: Tập khóa thay đổi
+    R->>R: Evict old targets in scope
+    R-->>C: Scope step completed
+    C-->>A: Set of changed keys
     A-->>W: HTTP response
-    Note over W,B: Lời gọi tiếp theo mới có thể kích hoạt tạo target mới
-    B->>R: Truy cập bean qua proxy
-    R-->>B: Tạo hoặc trả target hiện tại
-~~~
+    Note over W,B: Subsequent call may trigger creation of a new target
+    B->>R: Access bean through proxy
+    R-->>B: Instantiate or return current target
+```
 
-`RefreshScope` dùng proxy và có cơ chế tạo lại target khi được truy cập sau khi cache bị xóa. Sự kiện `RefreshScopeRefreshedEvent` báo bước làm mới scope; nó không xác nhận mọi target mới đã được khởi tạo và sử dụng thành công. Xem [mã nguồn RefreshScope](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
+`RefreshScope` uses proxies and recreates targets when accessed after the cache is cleared. `RefreshScopeRefreshedEvent` signals the scope refresh step; it does not confirm that every new target instantiated and worked properly. See [RefreshScope Source](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
 
-### 2.2 Không dùng một event làm bằng chứng toàn bộ quá trình
+### 2.2 Do Not Treat One Event as Proof of the Whole Process
 
-| Điểm quan sát | Hữu ích cho | Giới hạn |
+| Observation Point | Useful For | Limitation |
 | --- | --- | --- |
-| `EnvironmentChangeEvent` | Đếm khóa thay đổi, biết Environment đã đi tới bước phát event | Bước refresh scope hoặc tạo bean về sau vẫn có thể lỗi |
-| `RefreshScopeRefreshedEvent` | Biết scope đã được làm mới ở mốc tương ứng | Bean lazy có thể lỗi ở lần truy cập kế tiếp |
-| Biên vào/ra `ContextRefresher.refresh()` | Ghi thời gian, kết quả trả về hoặc exception của phương thức | Chưa bao phủ các lỗi nghiệp vụ phát sinh sau đó |
-| Snapshot tại consumer | Biết cấu hình mà consumer vừa đọc | Là quan sát tại một thời điểm, một instance |
-| Kiểm tra hành vi | Biết một luồng nghiệp vụ cụ thể hoạt động | Cần giới hạn side effect và phạm vi kiểm tra |
+| `EnvironmentChangeEvent` | Counting changed keys, knowing Environment reached event publication | Subsequent scope refresh or bean creation can still fail |
+| `RefreshScopeRefreshedEvent` | Knowing the scope was refreshed at that point | Lazy beans can fail on the next access |
+| Entry/exit boundary of `ContextRefresher.refresh()` | Recording duration, return value, or method exception | Does not cover downstream business failures |
+| Snapshot at consumer | Knowing which config the consumer just read | Single-point-in-time observation on one instance |
+| Behavior verification | Confirming a specific business flow works | Must limit side effects and test scope |
 
-Không gán listener quan sát với các tác vụ chậm hoặc dễ ném exception: listener đồng bộ có thể làm chậm hay phá chính luồng refresh đang được quan sát. Nếu listener chạy bất đồng bộ, phải chủ động truyền ngữ cảnh tương quan; thread hiện tại không còn là bằng chứng đủ.
+Do not attach slow or exception-prone work to observation listeners: a synchronous listener can slow down or break the very refresh flow being observed. If a listener runs asynchronously, actively propagate correlation context; the current thread is no longer sufficient evidence.
 
-### 2.3 Danh sách khóa thay đổi rỗng không đồng nghĩa thất bại
+### 2.3 An Empty Changed-Keys List Does Not Mean Failure
 
-Refresh endpoint trả tập tên khóa do `ContextRefresher` trả lại. Phản hồi `[]` có thể xuất hiện khi không có chênh lệch được phát hiện, kể cả trường hợp nhận thông báo lặp. Xem [mã nguồn RefreshEndpoint](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/endpoint/RefreshEndpoint.java).
+The refresh endpoint returns the set of key names returned by `ContextRefresher`. A `[]` response can occur when no diff is detected, including duplicate notifications. See [RefreshEndpoint Source](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-context/src/main/java/org/springframework/cloud/endpoint/RefreshEndpoint.java).
 
-Khi dự kiến có thay đổi mà vẫn thấy `[]`, cần kiểm tra:
+When a change was expected yet `[]` appears, check:
 
-- Pod đã đọc được nguồn mới chưa?
-- Giá trị có bị một property source ưu tiên hơn ghi đè không?
-- Thay đổi vừa nhận có trùng với một lần refresh đã xử lý không?
-- Bạn có gọi đúng Pod và đúng application context không?
+- Has the Pod read the updated source yet?
+- Is the value overridden by a higher-precedence property source?
+- Does the incoming notification duplicate a refresh that was already processed?
+- Did you call the right Pod and the right application context?
 
-`changed_key_count=0` là một kết quả cần diễn giải, không phải mã lỗi và cũng không đủ để xác nhận cấu hình mong muốn đã được áp dụng.
+`changed_key_count=0` is a result to interpret, not an error code and not sufficient to confirm the desired configuration took effect.
 
-## 3. Thiết kế dữ liệu quan sát
+## 3. Designing Observation Data
 
-### 3.1 Tách danh tính thay đổi, lần thử và replica
+### 3.1 Separate Change Identity, Attempt, and Replica
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `service` | `order-service` | Liên kết với ứng dụng |
-| `namespace` | `refresh-lab` | Xác định phạm vi Kubernetes |
-| `pod_name`, `pod_uid` | Tên Pod và UID thực tế | Phân biệt replica và vòng đời Pod |
-| `process_start_time` hoặc instance ID | Thời điểm tiến trình bắt đầu | Nhận biết lần restart container |
-| `attempt_id` | Một UUID cho mỗi lần gọi | Liên kết các bản ghi của một lần thử |
-| `change_id` | `policy-018` | Liên kết nhiều replica với cùng một thay đổi |
-| `stage`, `outcome` | `context_refresh`, `method_success` | Cho biết kết quả ở giai đoạn nào |
-| `duration_ms` | `84` | Phát hiện refresh chậm |
-| `changed_key_count` | `3` | Cho biết mức thay đổi được phát hiện |
-| `error_type` | `IllegalArgumentException` | Phân loại lỗi mà không ghi giá trị lỗi |
-| `bean_revision` | `policy-018` | Phiên bản quan sát được tại bean |
+| `service` | `order-service` | Links to application |
+| `namespace` | `refresh-lab` | Identifies Kubernetes scope |
+| `pod_name`, `pod_uid` | Actual Pod name and UID | Distinguishes replicas and Pod lifecycle |
+| `process_start_time` or instance ID | Process start timestamp | Identifies container restarts |
+| `attempt_id` | A UUID per invocation | Correlates logs of a single attempt |
+| `change_id` | `policy-018` | Correlates multiple replicas to the same change |
+| `stage`, `outcome` | `context_refresh`, `method_success` | Shows outcome at a specific stage |
+| `duration_ms` | `84` | Detects slow refreshes |
+| `changed_key_count` | `3` | Indicates magnitude of detected change |
+| `error_type` | `IllegalArgumentException` | Classifies errors without logging error values |
+| `bean_revision` | `policy-018` | Revision observed at the bean |
 
-Pod UID không đổi khi chỉ container restart trong cùng một Pod. Vì vậy, nếu cần phân biệt vòng đời JVM, thêm thời điểm khởi động tiến trình hoặc một instance ID riêng.
+Pod UID does not change when only a container restarts inside the same Pod. Therefore, if you need to distinguish JVM lifecycles, add process start time or a separate instance ID.
 
-`attempt_id` không thay cho `change_id`. Một thay đổi có thể gây nhiều lần thử; một lần refresh có thể gom các thay đổi từ nhiều nguồn. Configuration Watcher mặc định không có hợp đồng đảm bảo truyền toàn bộ metadata nguồn vào mỗi request refresh để ứng dụng tự biết resourceVersion tương ứng.
+`attempt_id` does not replace `change_id`. One change can trigger multiple attempts; one refresh can aggregate changes from multiple sources. Default Configuration Watcher has no contract guaranteeing it passes full source metadata into every refresh request so the application knows the corresponding `resourceVersion`.
 
-Nếu cần tương quan xuyên Watcher và ứng dụng, hãy thiết kế header/event metadata có kiểm soát hoặc đối chiếu log theo nguồn, Pod và cửa sổ thời gian. Không khẳng định hai UUID độc lập là cùng một thao tác.
+If correlation across Watcher and application is needed, design controlled headers/event metadata or match logs by source, Pod, and time window. Never claim two independent UUIDs represent the same operation.
 
-### 3.2 Version nghiệp vụ khác resourceVersion
+### 3.2 Business Version Differs from resourceVersion
 
-Nên đặt một marker không nhạy cảm trong dữ liệu cấu hình:
+Place a non-sensitive marker inside configuration data:
 
-~~~yaml
+```yaml
 demo:
   policy:
     revision: policy-018
     mode: standard
     max-items: 50
-~~~
+```
 
-Marker này đi cùng các giá trị nó mô tả. Trong khi đó, `metadata.resourceVersion` là định danh phiên bản resource của Kubernetes, hữu ích để theo dõi nguồn; nó không tự được bind vào bean và không nên bị coi là bộ đếm số để so sánh lớn/nhỏ giữa các resource.
+This marker travels alongside the values it describes. Meanwhile, `metadata.resourceVersion` is Kubernetes's resource version identifier, useful for tracking the source; it does not bind into beans automatically and must not be treated as a numeric counter for greater/less-than comparisons across resources.
 
-Một marker đơn lẻ chưa chứng minh cả tập cấu hình đồng bộ. Muốn xác nhận chính sách đang dùng, hãy đọc revision và các trường cho phép từ **cùng snapshot** tại consumer.
+A single marker alone does not prove the entire configuration set is synchronized. To confirm active policy, read the revision and allowed fields from the **same snapshot** at the consumer.
 
-Khi có nhiều ConfigMap/Secret, có thể cần một tập định danh theo từng nguồn thay vì một version tổng giả tạo. Hash cũng chỉ có ý nghĩa khi bạn nêu rõ tập đầu vào, thứ tự chuẩn hóa và việc hash được tính trên dữ liệu mong muốn hay dữ liệu đã có hiệu lực.
+When using multiple ConfigMaps/Secrets, you may need per-source identifiers rather than a synthetic combined version. A hash is meaningful only when you specify the input set, canonical ordering, and whether the hash was computed over desired data or active data.
 
-### 3.3 Giới hạn dữ liệu nhạy cảm
+### 3.3 Restrict Sensitive Data
 
-Không ghi giá trị Secret, mật khẩu, token, connection string hoặc dump toàn bộ Environment. Tên khóa và thông báo exception cũng có thể chứa thông tin nhạy cảm.
+Never log Secret values, passwords, tokens, connection strings, or full Environment dumps. Key names and exception messages can also contain sensitive information.
 
-Dùng allowlist cho các trường công khai như revision chính sách, mode hoặc giới hạn nghiệp vụ đã được duyệt. Một hash trực tiếp của Secret ít entropy vẫn có thể tạo điều kiện đoán giá trị; không mặc định xem hash là cách công bố Secret an toàn.
+Use an allowlist for public fields such as policy revision, mode, or approved business limits. Even a direct hash of a low-entropy Secret can allow guessing the value; do not assume hashing makes Secrets safe to publish.
 
-Đối với Secret, có thể quan sát version xoay credential từ hệ thống quản lý, trạng thái đọc nguồn và kết quả xác thực an toàn với dependency. Không xuất credential thực vào endpoint chẩn đoán.
+For Secrets, you can observe credential rotation versions from your secret manager, source read status, and safe authentication outcomes with dependencies. Never expose real credentials on diagnostic endpoints.
 
-## 4. Ví dụ đo thành công và thất bại của phương thức refresh
+## 4. Example Measuring Refresh Method Success and Failure
 
-### 4.1 Chuẩn bị dependency
+### 4.1 Preparing Dependencies
 
-Giả định ứng dụng đã nạp được cấu hình Kubernetes bằng cơ chế đã chọn và có Spring Cloud Context. Thêm Actuator và Spring AOP vào dự án được BOM quản lý:
+Assume the application already loads Kubernetes configuration via the chosen mechanism and has Spring Cloud Context. Add Actuator and Spring AOP to the BOM-managed project:
 
-~~~xml
+```xml
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-actuator</artifactId>
@@ -167,15 +167,15 @@ Giả định ứng dụng đã nạp được cấu hình Kubernetes bằng cơ
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-aop</artifactId>
 </dependency>
-~~~
+```
 
-Nếu chưa có Spring Cloud Context, dependency tương ứng là `org.springframework.cloud:spring-cloud-context`; dùng phiên bản từ BOM thay vì tự ghép các dòng không tương thích. Để xuất metric theo định dạng Prometheus, thêm `io.micrometer:micrometer-registry-prometheus`.
+If Spring Cloud Context is not yet present, the corresponding dependency is `org.springframework.cloud:spring-cloud-context`; use versions from the BOM instead of mixing incompatible lines. To export metrics in Prometheus format, add `io.micrometer:micrometer-registry-prometheus`.
 
-### 4.2 Đặt aspect quanh đúng biên thực thi
+### 4.2 Placing an Aspect Around the Exact Execution Boundary
 
-Ví dụ này đo lời gọi `refresh()` đi qua Spring proxy. Nó không thay endpoint chuẩn, không tự gọi refresh lần thứ hai và không nuốt exception từ refresh:
+This example measures `refresh()` invocations passing through the Spring proxy. It does not replace the standard endpoint, does not trigger a second refresh, and does not swallow exceptions from refresh:
 
-~~~java
+```java
 package com.example.orders.observability;
 
 import java.util.Collection;
@@ -246,7 +246,7 @@ public class RefreshMethodTelemetry {
                     .record(elapsedNanos, TimeUnit.NANOSECONDS);
         }
         catch (RuntimeException ignored) {
-            // Loi telemetry khong thay doi ket qua refresh.
+            // Telemetry errors do not alter refresh outcome.
         }
 
         try {
@@ -267,39 +267,39 @@ public class RefreshMethodTelemetry {
             }
         }
         catch (RuntimeException ignored) {
-            // Khong che exception goc bang loi ghi log.
+            // Do not mask the original exception with a logging error.
         }
     }
 }
-~~~
+```
 
-Bộ đo chỉ xuất tên loại exception; nó chủ động không ghi `ex.getMessage()` hoặc toàn bộ đối tượng cấu hình. Trong hệ thống thực, cần thêm giám sát độc lập cho pipeline log/metric để biết khi telemetry bị mất. Các khối bảo vệ trên chỉ giúp telemetry không thay thế kết quả của thao tác được đo.
+The instrumentation emits only the exception class name; it deliberately omits `ex.getMessage()` or full configuration objects. In real systems, add independent monitoring for the log/metric pipeline to detect telemetry loss. The guard blocks above merely ensure telemetry does not replace the outcome of the measured operation.
 
-Timer đã cung cấp số lần ghi nhận và tổng thời gian; không cần tăng thêm một counter giống hệt chỉ để đếm cùng các lần hoàn tất. Xem [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html).
+A Timer already provides invocation count and total duration; there is no need to increment an identical counter just to count the same completions. See [Micrometer Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html).
 
-### 4.3 Giới hạn phải ghi rõ
+### 4.3 Limitations to Document Clearly
 
-- Aspect chỉ bắt các lời gọi qua proxy của bean Spring; một đối tượng tự tạo bằng `new` hoặc lời gọi bỏ qua proxy nằm ngoài phạm vi.
-- Trong Spring AOP, self-invocation không tự đi qua proxy. Xem [Spring Framework: Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html).
-- Bộ đo nhắm `ContextRefresher.refresh()`, không bao phủ mọi cách gọi trực tiếp `refreshEnvironment()` hay `RefreshScope.refreshAll()`.
-- Request bị chặn ở security/network trước khi vào phương thức không tạo kết quả metric này.
-- Timer ghi khi phương thức thoát. Một lần bị treo hoặc tiến trình bị kill giữa chừng có thể chưa có bản ghi kết thúc; cần log truy cập hoặc tín hiệu in-flight riêng nếu muốn phát hiện.
-- Thời gian advice đo có thể bao gồm thời gian chờ khóa khi có các lần gọi đồng thời. Không gán nó hoàn toàn thành độ trễ API Kubernetes.
-- Chiến lược restart/shutdown cần quan sát vòng đời Pod/JVM; không dùng số lần thành công của phương thức này để đại diện cho chúng.
+- The aspect intercepts only calls passing through a Spring bean proxy; an object instantiated manually with `new` or calls bypassing the proxy fall outside its scope.
+- In Spring AOP, self-invocation does not automatically go through the proxy. See [Spring Framework: Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html).
+- The instrumentation targets `ContextRefresher.refresh()`, not direct calls to `refreshEnvironment()` or `RefreshScope.refreshAll()`.
+- Requests blocked by security/networking before entering the method produce no metric record here.
+- The Timer records when the method exits. A hung invocation or mid-flight killed process may lack an exit record; use access logs or a separate in-flight signal to detect hangs.
+- Time measured by the advice can include lock wait time under concurrent calls. Do not attribute it entirely to Kubernetes API latency.
+- Restart/shutdown strategies require observing Pod/JVM lifecycle; do not use this method's success count as a proxy for them.
 
-Ngay cả khi `outcome=method_success`, vẫn cần bước xác minh bean và hành vi. Đó là phần quan trọng tiếp theo.
+Even when `outcome=method_success`, bean and behavior verification is still required. That is the next critical part.
 
-## 5. Quan sát cấu hình tại bean phục vụ nghiệp vụ
+## 5. Observing Configuration at the Business-Serving Bean
 
-### 5.1 Dùng snapshot có hợp đồng rõ ràng
+### 5.1 Use a Snapshot with a Clear Contract
 
-Đọc một key từ Environment chỉ cho biết kết quả phân giải property lúc đọc. Nó chưa cho biết một singleton đã copy giá trị vào field cũ, một HTTP client đã dựng xong hay một connection pool đang dùng tham số gì.
+Reading a key from `Environment` shows only property resolution at read time. It does not reveal whether a singleton copied the value into an old field, what an already-built HTTP client uses, or what parameters a connection pool holds.
 
-Spring Cloud hỗ trợ rebind `@ConfigurationProperties` và làm mới các bean refresh scope theo cơ chế riêng; không phải mọi đối tượng đã khởi tạo đều tự chuyển sang giá trị mới. Xem [Spring Cloud Context: Environment Changes và Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html).
+Spring Cloud supports rebinding `@ConfigurationProperties` and refreshing refresh-scoped beans via its own mechanisms; not every already-initialized object switches to new values automatically. See [Spring Cloud Context: Environment Changes and Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html).
 
-Ví dụ sau tạo một chính sách bất biến trong mỗi target của refresh scope. Đặt từng lớp public vào file Java tương ứng trong package được scan:
+The example below builds an immutable policy inside each refresh-scope target. Place each public class in its corresponding Java file inside a scanned package:
 
-~~~java
+```java
 package com.example.orders.policy;
 
 import org.springframework.cloud.context.config.annotation.RefreshScope;
@@ -343,25 +343,25 @@ public class OrderPolicy {
             String revision, String mode, int maxItems) {
     }
 }
-~~~
+```
 
-Đây là một consumer cấu hình minh họa, không phải trình quản lý cấu hình dùng chung. Snapshot gắn revision với các giá trị trong một target. Nghiệp vụ phải dùng chính bean này và giữ snapshot trong biến local cho mỗi thao tác:
+This is an illustrative configuration consumer, not a general-purpose configuration manager. The snapshot binds the revision together with the values inside one target. Business logic must use this exact bean and hold the snapshot in a local variable per operation:
 
-~~~java
+```java
 OrderPolicy.Snapshot policy = orderPolicy.snapshot();
 boolean accepted = itemCount <= policy.maxItems();
-// Neu can audit, gan policy.revision() vao ket qua hoac log nghiep vu.
-~~~
+// If auditing is needed, attach policy.revision() to the result or business log.
+```
 
-Đừng đọc `revision` ở một lần gọi proxy và `maxItems` ở lần gọi khác rồi coi chúng chắc chắn cùng phiên bản. Một refresh có thể xen giữa hai lần gọi.
+Do not read `revision` in one proxy call and `maxItems` in another call and assume they belong to the same version. A refresh can interleave between the two calls.
 
-Snapshot bất biến giúp giữ nhất quán khi sử dụng, nhưng bản thân việc đọc nhiều property trong constructor không tạo một giao dịch trên mọi property source. Lab nên dùng một nguồn chính sách và cập nhật tuần tự; hệ thống có yêu cầu nhất quán mạnh cần cơ chế xây, kiểm tra và hoán đổi snapshot nguyên khối.
+An immutable snapshot preserves consistency during use, though reading multiple properties in a constructor does not itself create a transaction across all property sources. Labs should use one policy source and update sequentially; systems with strict consistency requirements need atomic snapshot construction, validation, and swapping.
 
-### 5.2 Endpoint xác minh chỉ xuất trường được phép
+### 5.2 Verification Endpoint Exposing Only Allowed Fields
 
-Endpoint dưới đây đọc snapshot của `OrderPolicy`, đồng thời hiển thị revision do Environment phân giải để phát hiện chênh lệch:
+The endpoint below reads `OrderPolicy`'s snapshot while also showing the revision resolved by `Environment` to detect divergence:
 
-~~~java
+```java
 package com.example.orders.observability;
 
 import java.time.Instant;
@@ -432,11 +432,11 @@ public class EffectiveConfigEndpoint {
                 ? revision : "unavailable";
     }
 }
-~~~
+```
 
-Phản hồi thành công có thể là:
+A successful response might look like:
 
-~~~json
+```json
 {
   "state": "bean_readable",
   "observedAt": "2026-11-24T08:10:15Z",
@@ -448,28 +448,28 @@ Phản hồi thành công có thể là:
   "maxItems": 50,
   "matchesEnvironment": true
 }
-~~~
+```
 
-Cần đọc đúng hợp đồng:
+Read the contract carefully:
 
-- `bean_readable` nghĩa là endpoint vừa đọc được snapshot của bean mẫu.
-- `matchesEnvironment` chỉ so sánh revision của bean với revision phân giải tại thời điểm kiểm tra; nó không so với cấu hình mong muốn của hệ thống triển khai.
-- Phải đối chiếu cả các giá trị `mode`, `maxItems` với chính sách mong muốn nếu revision chưa được quản lý chặt.
-- Endpoint bắt lỗi và trả `state=verification_failed` dưới dạng dữ liệu chẩn đoán. HTTP 200 của endpoint này không có nghĩa xác minh thành công; caller phải đọc `state`.
-- GET này có thể kích hoạt tạo target refresh scope. Đây là phép xác minh chủ động, không phải bản dump thụ động hoàn toàn không tác động.
-- Một request nghiệp vụ đang chạy có thể vẫn giữ snapshot cũ. Quan sát mới không sửa lại dữ liệu mà request trước đã lấy.
+- `bean_readable` means the endpoint successfully read the sample bean's snapshot.
+- `matchesEnvironment` compares only the bean's revision against the revision resolved at check time; it does not compare against the deployment system's desired configuration.
+- Also cross-check `mode` and `maxItems` against the expected policy if revisions are not strictly managed.
+- The endpoint catches errors and returns `state=verification_failed` as diagnostic data. HTTP 200 from this endpoint does not mean verification succeeded; callers must read `state`.
+- This GET may trigger instantiation of the refresh-scope target. It is an active verification, not a completely side-effect-free passive dump.
+- An in-flight business request may still hold the old snapshot. A new observation does not alter data already captured by an earlier request.
 
-Khi constructor của target mới lỗi, endpoint không trả lại một `beanRevision` cũ rồi gọi đó là cấu hình hiện tại. Kết quả đang dùng là **chưa xác minh được** đối với target được truy cập. Nếu hệ thống có cơ chế giữ bản tốt gần nhất, phải thiết kế nó riêng và công bố rõ đây là last-known-good, kèm thời điểm quan sát.
+When the new target's constructor fails, the endpoint does not return an old `beanRevision` and call it the current configuration. The active state is **unverified** for the accessed target. If the system includes a last-known-good fallback mechanism, design it separately and explicitly report it as last-known-good along with its observation timestamp.
 
-Mẫu này chỉ kiểm tra một chính sách. Nó không xác minh rằng DataSource, HTTP client, cache hoặc mọi bean khác đã nhận cấu hình tương ứng.
+This sample checks only one policy. It does not verify that a `DataSource`, HTTP client, cache, or every other bean received corresponding configuration.
 
-## 6. Cấu hình một lab có thể quan sát được
+## 6. Configuring an Observable Lab
 
-### 6.1 Nguồn cấu hình mẫu
+### 6.1 Sample Configuration Source
 
-Lab chọn ConfigMap mount thành file để thấy rõ khác biệt giữa thay đổi nguồn và dữ liệu trong Pod:
+The lab chooses a ConfigMap mounted as a file to clearly observe the difference between source changes and in-Pod data:
 
-~~~yaml
+```yaml
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -484,13 +484,13 @@ data:
         revision: policy-017
         mode: standard
         max-items: 20
-~~~
+```
 
-Giả định namespace, Deployment, Service `order-service` và Configuration Watcher đã được triển khai đúng; Service phải chọn các Pod ứng dụng cần được thông báo. Bài này tập trung telemetry, không cung cấp toàn bộ manifest của hệ thống.
+Assume the namespace, Deployment, `order-service` Service, and Configuration Watcher are properly deployed; the Service must select the application Pods to be notified. This lesson focuses on telemetry and does not provide full manifests for the entire system.
 
-Trong `application.yml` đóng gói cùng ứng dụng:
+In `application.yml` packaged with the application:
 
-~~~yaml
+```yaml
 spring:
   application:
     name: order-service
@@ -509,15 +509,15 @@ management:
       show-values: never
     configprops:
       show-values: never
-~~~
+```
 
-`prometheus` cần registry Prometheus đã nêu ở trên; nếu không dùng, bỏ ID đó khỏi exposure. Endpoint `env` và `configprops` không nằm trong danh sách được expose của ví dụ.
+`prometheus` requires the Prometheus registry noted earlier; if unused, remove that ID from exposure. The `env` and `configprops` endpoints are not in the example's exposed list.
 
-`access: unrestricted` là mức cho phép thao tác endpoint của Actuator, không phải cấu hình bỏ xác thực HTTP. Cần bảo vệ endpoint refresh và effectiveconfig bằng Spring Security/mạng phù hợp, đồng thời cho Watcher gọi đúng địa chỉ. Expose endpoint không đồng nghĩa đã cấp quyền gọi. Xem [Spring Boot: Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
+`access: unrestricted` is Actuator's endpoint access level, not a setting disabling HTTP authentication. Protect `refresh` and `effectiveconfig` endpoints with Spring Security and appropriate network controls while allowing Watcher to call the right address. Exposing an endpoint does not automatically grant permission to call it. See [Spring Boot: Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html).
 
-Fragment của `spec.template.spec` trong Deployment:
+Fragment of `spec.template.spec` in the Deployment:
 
-~~~yaml
+```yaml
 containers:
   - name: order-service
     image: example/order-service:refresh-lab
@@ -541,241 +541,241 @@ volumes:
   - name: policy-config
     configMap:
       name: order-service
-~~~
+```
 
-Ứng dụng đọc file mount không cần quyền API chỉ để đọc file đó; Watcher vẫn cần quyền quan sát nguồn và tìm các instance theo kiến trúc discovery đã chọn. Phân biệt lỗi RBAC tới API Kubernetes với lỗi security khi gọi HTTP Actuator.
+An application reading mounted files needs no API permissions just to read that file; Watcher still needs permissions to observe sources and discover instances per the chosen discovery architecture. Distinguish Kubernetes API RBAC errors from HTTP Actuator security errors.
 
-### 6.2 Lưu ý cơ chế truyền dữ liệu
+### 6.2 Notes on Data Propagation Mechanisms
 
-Kubernetes cập nhật dữ liệu ConfigMap trong volume theo cơ chế eventual; biến môi trường lấy từ ConfigMap không tự thay đổi trong container đang chạy, và mount dùng `subPath` không nhận cập nhật như volume thông thường. Xem [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Kubernetes updates ConfigMap data in volumes with eventual consistency; environment variables sourced from ConfigMaps do not change in running containers, and mounts using `subPath` do not receive updates like normal volumes. See [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Watcher có tùy chọn trì hoãn trước khi gửi tín hiệu, ví dụ biến môi trường trong Deployment **của Watcher**:
+Watcher has an option to delay before sending signals, e.g., an environment variable in the **Watcher** Deployment:
 
-~~~yaml
+```yaml
 - name: SPRING_CLOUD_KUBERNETES_CONFIGURATION_WATCHER_REFRESHDELAY
   value: "10000"
-~~~
+```
 
-Giá trị minh họa là 10.000 ms. Đo trên cluster thực để chọn thời gian phù hợp. Một độ trễ cố định không phải bằng chứng rằng mọi Pod chắc chắn đã nhận file mới; vì thế vẫn phải xác minh revision tại từng instance.
+The illustrative value is 10,000 ms. Measure in a real cluster to choose an appropriate delay. A fixed delay is not proof that every Pod has definitely received the new file; therefore, you must still verify the revision on each instance.
 
-Trong lab, không đồng thời nạp cùng các key qua nhiều đường API, file mount và biến môi trường mà không biết thứ tự ưu tiên. Khi một giá trị khác mong đợi, kiểm tra property source thắng cuộc; Spring Boot có quy tắc ưu tiên cụ thể cho các nguồn cấu hình. Xem [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+In the lab, do not simultaneously load the same keys via API, mounted files, and environment variables without knowing precedence order. When a value differs from expectations, inspect the winning property source; Spring Boot defines explicit precedence rules for configuration sources. See [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-## 7. Đọc log và metric theo đúng ý nghĩa
+## 7. Reading Logs and Metrics Accurately
 
-### 7.1 Log hoàn tất ở cấp phương thức
+### 7.1 Method-Level Completion Logs
 
-Aspect mẫu tạo bản ghi dạng:
+The sample aspect produces records such as:
 
-~~~text
+```text
 event=config_refresh_finished stage=context_refresh attempt_id=example-1 outcome=method_success duration_ms=84.2 changed_key_count=3 error_type=none
-~~~
+```
 
-Nếu luồng refresh ném exception:
+If the refresh flow throws an exception:
 
-~~~text
+```text
 event=config_refresh_finished stage=context_refresh attempt_id=example-2 outcome=method_failure duration_ms=22.5 changed_key_count=-1 error_type=IllegalStateException
-~~~
+```
 
-`-1` trong mẫu nghĩa là chưa nhận được tập khóa trả về, không phải số lượng khóa thay đổi âm. Nếu bean lazy lỗi sau refresh, bạn có thể thấy một cặp bằng chứng:
+`-1` in this example means no returned key set was received, not a negative count of changed keys. If a lazy bean fails after refresh, you may see a pair of evidence lines:
 
-~~~text
+```text
 event=config_refresh_finished stage=context_refresh attempt_id=example-3 outcome=method_success duration_ms=35.0 changed_key_count=2 error_type=none
 event=config_verification_failed pod_name=order-service-example-a error_type=BeanCreationException
-~~~
+```
 
-Hai dòng không mâu thuẫn: phương thức đã hoàn tất nhưng target mới không tạo được khi xác minh. Mã mẫu không tự liên kết hai dòng bằng cùng `attempt_id`; nếu cần quan hệ đó, phải lưu ngữ cảnh lần refresh gần nhất với quy tắc xử lý đồng thời rõ ràng.
+The two lines do not contradict each other: the method finished, yet the new target failed to instantiate during verification. The sample code does not automatically link the two lines by the same `attempt_id`; if that correlation is required, store the latest refresh context with explicit concurrency rules.
 
-Collector có thể bổ sung namespace, Pod name, UID và container metadata. Các trường đó không xuất hiện tự động chỉ vì code dùng SLF4J. Cũng không gán `trigger=http` hoặc `trigger=bus` từ suy đoán khi aspect chưa biết nguồn gọi.
+A collector can enrich namespace, Pod name, UID, and container metadata. Those fields do not appear automatically just because the code uses SLF4J. Also do not attach `trigger=http` or `trigger=bus` by guessing when the aspect does not know the caller source.
 
-Log framework hoặc stack trace khác vẫn có thể chứa tên khóa hay giá trị nhạy cảm dù bộ đo mẫu đã giới hạn dữ liệu. Kiểm tra cấu hình logger, redaction và quyền đọc log của toàn hệ thống.
+Framework logs or other stack traces can still leak key names or sensitive values even when custom instrumentation limits data. Review logger configurations, redaction, and log access controls across the whole system.
 
-### 7.2 Metric ít nhãn, định nghĩa rõ mẫu số
+### 7.2 Low-Cardinality Metrics with Clear Denominators
 
-Với registry Prometheus, timer `app.config.refresh` thường được xuất thành các series như:
+With a Prometheus registry, the `app.config.refresh` timer is typically exported as series such as:
 
-~~~text
+```text
 app_config_refresh_seconds_count{outcome="method_success"} 12
 app_config_refresh_seconds_sum{outcome="method_success"} 0.845
 app_config_refresh_seconds_count{outcome="method_failure"} 1
 app_config_refresh_seconds_sum{outcome="method_failure"} 0.122
-~~~
+```
 
-Đối chiếu tên thực tế do phiên bản registry/backend xuất ra. Đây là metric ứng dụng tự đăng ký; không phải tên built-in của Configuration Watcher.
+Verify exact names emitted by your registry/backend version. This is an application-registered metric, not a built-in metric name of Configuration Watcher.
 
-Truy vấn minh họa để phát hiện có lỗi trong 15 phút:
+Illustrative query to detect failures within 15 minutes:
 
-~~~promql
+```promql
 sum(
   increase(app_config_refresh_seconds_count{
     outcome="method_failure"
   }[15m])
 ) > 0
-~~~
+```
 
-Thời gian trung bình của các lần hoàn tất trong 5 phút:
+Average completion duration over 5 minutes:
 
-~~~promql
+```promql
 sum(rate(app_config_refresh_seconds_sum[5m]))
 /
 sum(rate(app_config_refresh_seconds_count[5m]))
-~~~
+```
 
-Khi không có lần refresh, mẫu số bằng 0 và không có phép đo trung bình có ý nghĩa. Không biến trường hợp thiếu dữ liệu thành kết luận hệ thống đang tốt.
+When no refreshes occur, the denominator is 0 and no meaningful average exists. Do not turn missing data into a conclusion that the system is healthy.
 
-Chỉ dùng nhãn có tập giá trị hữu hạn như `outcome`. Không đưa attempt ID, revision, danh sách khóa, resourceVersion, exception message hoặc Secret vào nhãn metric. Danh tính Pod thường được gắn từ scrape target; vẫn phải theo dõi chi phí series do rollout và quy mô replica.
+Use only labels with bounded value sets such as `outcome`. Never put attempt IDs, revisions, key lists, `resourceVersion`, exception messages, or Secrets into metric labels. Pod identity usually comes from the scrape target; still monitor series churn caused by rollouts and replica scale.
 
-Nếu bổ sung metric xác minh, nêu rõ đang đếm **số lần kiểm tra** hay **số thay đổi đã áp dụng**. Poll endpoint 100 lần không có nghĩa cấu hình được áp dụng 100 lần. Các chỉ báo về version hiện tại nên nằm ở dữ liệu chẩn đoán/log hoặc một bộ thu thập hội tụ được thiết kế riêng.
+If adding verification metrics, clarify whether you are counting **check attempts** or **applied changes**. Polling an endpoint 100 times does not mean configuration was applied 100 times. Current-version indicators belong in diagnostic data/logs or a dedicated convergence collector.
 
-### 7.3 Không chỉ cảnh báo khi có exception
+### 7.3 Do Not Alert Only on Exceptions
 
-Một hệ thống có thể không báo lỗi vì không có refresh nào tới được ứng dụng. Nên bổ sung:
+A system might emit no errors simply because no refreshes ever reach the application. Add:
 
-- Cảnh báo nguồn đã đổi nhưng chưa đủ Pod xác nhận trong thời hạn.
-- Cảnh báo không đọc được endpoint xác minh hoặc dữ liệu quan sát quá cũ.
-- Cảnh báo tỉ lệ gửi thông báo thất bại, tách khỏi tỉ lệ phương thức refresh lỗi.
-- Theo dõi số Pod cần xác minh và số Pod thực sự đã được kiểm tra.
+- Alerts when the source changed yet not enough Pods confirmed within the deadline.
+- Alerts when the verification endpoint is unreachable or observation data is stale.
+- Alerts on notification send failure rate, separate from refresh method failure rate.
+- Tracking of how many Pods require verification vs. how many were actually checked.
 
-Không dùng “lần refresh thành công cuối cùng cách đây lâu” làm cảnh báo độc lập nếu cấu hình vốn ít thay đổi. Chỉ có ý nghĩa khi gắn với thay đổi mong muốn hoặc một lịch xác minh cụ thể.
+Do not use "time since last successful refresh is long" as a standalone alert if configuration rarely changes. It is meaningful only when tied to a desired change or a scheduled verification cadence.
 
-## 8. Xác minh trên từng Pod và đo thời gian hội tụ
+## 8. Verifying Per Pod and Measuring Convergence Time
 
-### 8.1 Bảng đối chiếu tối thiểu
+### 8.1 Minimum Cross-Check Table
 
-Với thay đổi `policy-018`, lập bảng từ các quan sát riêng:
+For change `policy-018`, compile a table from individual observations:
 
-| Pod | Revision mong muốn | Revision bean | Trạng thái xác minh | Kết luận |
+| Pod | Expected Revision | Bean Revision | Verification Status | Conclusion |
 | --- | --- | --- | --- | --- |
-| Pod A | `policy-018` | `policy-018` | Đọc được snapshot, giá trị đúng | Đã xác nhận tại thời điểm quan sát |
-| Pod B | `policy-018` | `policy-017` | Đọc được snapshot cũ | Chưa hội tụ |
-| Pod C | `policy-018` | Chưa biết | Endpoint không truy cập được | Chưa có bằng chứng |
+| Pod A | `policy-018` | `policy-018` | Snapshot readable, values match | Confirmed at observation time |
+| Pod B | `policy-018` | `policy-017` | Old snapshot readable | Not yet converged |
+| Pod C | `policy-018` | Unknown | Endpoint unreachable | No evidence yet |
 
-Đừng tính Pod C như đã thành công hoặc loại nó khỏi mẫu số để có 100%. Ghi riêng unavailable, stale và verified.
+Do not count Pod C as succeeded or exclude it from the denominator to hit 100%. Record unavailable, stale, and verified separately.
 
-Chốt tập Pod cần quan sát ở thời điểm kiểm tra, kèm quy tắc cho Pod đang terminating và Pod mới xuất hiện do rollout. Hệ thống triển khai có thể thay đổi tập đích trong khi cấu hình đang được áp dụng.
+Fix the target Pod set at check time, along with rules for terminating Pods and new Pods appearing from rollouts. The deployment system may change the target set while configuration is rolling out.
 
-### 8.2 Mốc thời gian
+### 8.2 Time Checkpoints
 
-Định nghĩa:
+Definitions:
 
-~~~text
-t_source: thời điểm thay đổi được hệ thống điều phối ghi nhận thành công
-t_verified(pod): thời điểm xác minh Pod dùng snapshot mong muốn
-convergence_time: max(t_verified của các Pod cần xét) - t_source
-~~~
+```text
+t_source: timestamp when the orchestration system recorded the change successfully
+t_verified(pod): timestamp when the Pod was verified to use the desired snapshot
+convergence_time: max(t_verified across target Pods) - t_source
+```
 
-Đây là phép đo của quy trình quan sát, có sai số do chu kỳ polling và đồng bộ đồng hồ. Nó không đồng nghĩa với thời gian chạy phương thức refresh. Nếu kiểm tra mỗi 30 giây, không nên công bố độ chính xác hội tụ tới từng mili giây.
+This is a measurement of the observation workflow, carrying error from polling intervals and clock synchronization. It does not equal refresh method execution time. If checking every 30 seconds, do not report convergence accuracy down to milliseconds.
 
-`observedAt` cho biết lúc endpoint tạo quan sát, không phải chính xác lúc cấu hình bắt đầu có hiệu lực. Để biết một request đã dùng version nào, gắn revision snapshot vào telemetry của request đó theo mức chi tiết phù hợp.
+`observedAt` records when the endpoint produced the observation, not the exact instant configuration took effect. To know which version a specific request used, attach the snapshot revision to that request's telemetry at the appropriate detail level.
 
-### 8.3 Service và LoadBalancer có thể che replica cũ
+### 8.3 Services and LoadBalancers Can Hide Stale Replicas
 
-Gọi endpoint qua Service hoặc Spring Cloud LoadBalancer nhiều lần không bảo đảm đã chạm tới mọi Pod. Kết nối giữ lâu, cache danh sách instance và cách chọn instance có thể làm một replica xuất hiện nhiều lần.
+Calling an endpoint through a Service or Spring Cloud LoadBalancer repeatedly does not guarantee hitting every Pod. Persistent connections, cached instance lists, and selection algorithms can route repeatedly to one replica.
 
-Để xác minh rollout cấu hình, hãy gọi theo danh tính instance hoặc port-forward từng Pod. Dùng DiscoveryClient để tìm đích cũng cần đối chiếu với tập Pod kỳ vọng; replica không được discovery trả về không tự biến thành replica đã xác minh.
+To verify configuration rollout, call instances directly by identity or port-forward each Pod. Using `DiscoveryClient` to find targets must also be cross-checked against the expected Pod set; replicas omitted by discovery do not automatically become verified replicas.
 
-## 9. Quy trình thực hành có kiểm soát
+## 9. Controlled Hands-On Procedure
 
-Chạy các bước này trong namespace lab, với endpoint đã được bảo vệ phù hợp. Các placeholder `<pod-a>` phải được thay bằng tên Pod thật.
+Run these steps in the lab namespace against properly secured endpoints. Replace `<pod-a>` placeholders with actual Pod names.
 
-### Bước 1: Ghi trạng thái ban đầu
+### Step 1: Record Initial State
 
-~~~powershell
+```powershell
 kubectl -n refresh-lab get pods -l app=order-service -o wide
 kubectl -n refresh-lab get configmap order-service -o jsonpath='{.metadata.resourceVersion}'
 kubectl -n refresh-lab logs -l app=order-service --since=10m --prefix=true
-~~~
+```
 
-Giữ port-forward tới một Pod trong một terminal:
+Keep a port-forward open to one Pod in one terminal:
 
-~~~powershell
+```powershell
 kubectl -n refresh-lab port-forward pod/<pod-a> 18081:8080
-~~~
+```
 
-Ở terminal khác, dùng phương thức xác thực đã cấu hình cho lab khi cần:
+In another terminal, supply the authentication configured for the lab when required:
 
-~~~powershell
+```powershell
 curl.exe -i http://127.0.0.1:18081/actuator/effectiveconfig
-~~~
+```
 
-Ghi snapshot `policy-017`, `maxItems=20` và danh tính Pod. Lặp lại cho các replica bằng port-forward riêng. Port-forward không bỏ qua Spring Security.
+Record snapshot `policy-017`, `maxItems=20`, and Pod identity. Repeat for remaining replicas via separate port-forwards. Port-forwarding does not bypass Spring Security.
 
-### Bước 2: Đổi nguồn và để Watcher hoạt động
+### Step 2: Update the Source and Let Watcher Act
 
-~~~powershell
+```powershell
 kubectl -n refresh-lab edit configmap order-service
-~~~
+```
 
-Trong một lần sửa, đổi revision thành `policy-018` và `max-items` thành `50` trong nội dung `application.yml`. Giữ định dạng YAML hợp lệ.
+In a single edit, change `revision` to `policy-018` and `max-items` to `50` inside `application.yml`. Keep valid YAML formatting.
 
-Theo dõi log Deployment của Watcher bằng tên thật trong cluster; ví dụ nếu Deployment tên `configuration-watcher`:
+Tail the Watcher Deployment logs using its actual name in your cluster; for example, if the Deployment is named `configuration-watcher`:
 
-~~~powershell
+```powershell
 kubectl -n refresh-lab logs deployment/configuration-watcher --since=10m
-~~~
+```
 
-Đối chiếu thời điểm phát hiện, ứng dụng đích và kết quả gửi. Bật DEBUG có thời hạn nếu cần xác định namespace, label và danh sách instance. Không kết luận ứng dụng đã áp dụng chỉ từ log Watcher.
+Check detection timestamp, target application, and dispatch outcomes. Enable time-boxed DEBUG logging if needed to verify namespace, labels, and instance lists. Never conclude the application applied the change solely from Watcher logs.
 
-### Bước 3: Xác nhận kết quả trong từng Pod
+### Step 3: Confirm Outcomes Inside Each Pod
 
-~~~powershell
+```powershell
 kubectl -n refresh-lab logs pod/<pod-a> --since=10m
 curl.exe -i http://127.0.0.1:18081/actuator/effectiveconfig
-~~~
+```
 
-Đọc `outcome` của refresh và snapshot riêng. Lặp lại cho toàn bộ tập Pod cần xét; lưu thời điểm xác minh để tính hội tụ.
+Read both refresh `outcome` and the separate snapshot. Repeat across the entire target Pod set; save verification timestamps to compute convergence.
 
-Nếu cần tách lỗi gửi thông báo khỏi lỗi xử lý trong ứng dụng, có thể gọi thủ công **đúng một Pod**:
+If you need to separate notification delivery errors from in-app processing errors, you can manually invoke **exactly one Pod**:
 
-~~~powershell
+```powershell
 curl.exe -i -X POST http://127.0.0.1:18081/actuator/refresh
-~~~
+```
 
-Không cần body chứa dữ liệu cấu hình. Lệnh này là kích hoạt thêm một lần refresh, không phải thao tác đọc. Ghi nhận rằng lần gọi thủ công có thể làm thay đổi kết quả thí nghiệm Watcher và chỉ ảnh hưởng Pod đang được port-forward.
+No request body with configuration data is needed. This command triggers an additional refresh, not a read operation. Note that manual invocation can alter Watcher experiment results and affects only the port-forwarded Pod.
 
-### Bước 4: Kiểm tra trường hợp không thay đổi
+### Step 4: Test the No-Change Case
 
-Sau khi xác minh bean đang ở `policy-018`, gọi refresh thêm một lần mà không đổi nguồn. Có thể nhận `[]`, log `method_success` và `changed_key_count=0`.
+After confirming the bean is on `policy-018`, trigger another refresh without changing the source. You may receive `[]`, a `method_success` log, and `changed_key_count=0`.
 
-Điều cần học là “không phát hiện chênh lệch” khác với lỗi. Việc tạo lại bean vẫn có vòng đời của nó; đừng spam refresh như một cách polling vô hại.
+The takeaway is that "no difference detected" differs from an error. Recreating beans still has lifecycle overhead; do not spam refresh as harmless polling.
 
-### Bước 5: Tạo cấu hình không hợp lệ trong lab
+### Step 5: Introduce an Invalid Configuration in the Lab
 
-Đổi revision thành `policy-019` và `max-items` thành `0`. Với consumer mẫu, kiểm tra range nằm trong constructor của target refresh scope.
+Change `revision` to `policy-019` and `max-items` to `0`. In the sample consumer, range validation lives inside the refresh-scope target's constructor.
 
-Bạn có thể quan sát phương thức refresh hoàn tất, rồi `effectiveconfig` báo `verification_failed` khi tạo target mới. Tùy cơ chế bind, listener và bean thực tế, lỗi cũng có thể xuất hiện sớm hơn ngay trong refresh; không ép mọi ứng dụng phải tái hiện một thứ tự lỗi duy nhất.
+You may observe the refresh method complete, followed by `effectiveconfig` reporting `verification_failed` when instantiating the new target. Depending on actual binding mechanisms, listeners, and beans, errors can also surface earlier during refresh; do not expect every application to reproduce one identical failure sequence.
 
-Khôi phục nguồn hợp lệ bằng một revision mới, chẳng hạn `policy-020` với `max-items=50`. Đợi dữ liệu tới Pod, refresh lại và xác minh từng replica. Sửa file nguồn chưa đủ để kết luận cache lỗi hay target lỗi đã được thay thế.
+Restore a valid source using a new revision, such as `policy-020` with `max-items=50`. Wait for data to reach the Pod, refresh again, and verify every replica. Editing the source file alone does not prove failed caches or broken targets were replaced.
 
-Thao tác rollback cũng là một lần cập nhật cần được phân phối và xác minh. Refresh thất bại không có hợp đồng tự động hoàn tác mọi thay đổi Environment hoặc mọi bean về một trạng thái cũ nguyên vẹn.
+A rollback is also an update that must be propagated and verified. A failed refresh carries no contract to automatically roll back all Environment changes or all beans to an intact prior state.
 
-## 10. Khoanh vùng lỗi từ bằng chứng
+## 10. Isolating Failures from Evidence
 
-| Quan sát | Khả năng cần kiểm tra | Bằng chứng tiếp theo |
+| Observation | Likely Causes to Check | Next Evidence |
 | --- | --- | --- |
-| Nguồn đổi nhưng không có log Watcher phù hợp | Namespace, label, quyền đọc/watch, watcher không hoạt động | Log khởi tạo và lỗi RBAC của Watcher |
-| Watcher phát hiện nhưng không thấy đủ đích | Service name, selector, discovery, instance chưa ready | Danh sách instance và tập Pod kỳ vọng |
-| Gửi HTTP nhận 401/403 | Xác thực, phân quyền hoặc CSRF ở ứng dụng | Log truy cập/security; chưa quy thành lỗi bind |
-| Caller timeout, không biết refresh có chạy không | Mạng chậm hoặc xử lý vẫn đang tiếp diễn | Log phía Pod, snapshot và thời gian phương thức |
-| Refresh trả `[]`, bean vẫn cũ | Nguồn chưa tới, ưu tiên property, thông báo lặp | File mount, Environment, danh tính Pod |
-| Method success nhưng snapshot lỗi | Tạo target lazy hoặc validation tại consumer lỗi | `errorType` và log được kiểm soát |
-| Environment mới, singleton vẫn giữ giá trị cũ | Bean không được rebind/refresh hoặc consumer đã copy giá trị | Vòng đời bean và snapshot consumer thực |
-| Một Pod mới, một Pod cũ | Thông báo thiếu, dữ liệu chưa đồng bộ, rollout hoặc override riêng | Bảng xác minh theo Pod UID và version tiến trình |
-| Health `UP` nhưng cấu hình sai | Health hiện tại không kiểm tra hợp đồng cấu hình | Snapshot và phép kiểm tra nghiệp vụ |
-| Không có metric refresh | Không có lần gọi, aspect không áp dụng, chưa scrape hoặc mất telemetry | Log request, proxy bean và pipeline metric |
+| Source changed but no matching Watcher log | Namespace, labels, read/watch permissions, Watcher down | Watcher startup logs and RBAC errors |
+| Watcher detects change but finds too few targets | Service name, selector, discovery, unready instances | Instance list and expected Pod set |
+| HTTP call gets 401/403 | Authentication, authorization, or CSRF in application | Access/security logs; do not misattribute as binding failure |
+| Caller times out; unknown if refresh ran | Slow network or processing still in progress | Pod-side logs, snapshot, and method duration |
+| Refresh returns `[]`, bean stays stale | Source not arrived yet, property precedence, duplicate notification | Mounted file, Environment, Pod identity |
+| Method success yet snapshot fails | Lazy target creation or consumer validation failed | `errorType` and controlled logs |
+| Environment updated, singleton keeps old value | Bean not rebound/refreshed or consumer copied value | Bean lifecycle and real consumer snapshot |
+| One Pod updated, one Pod stale | Missed notification, unsynced file, rollout, or local override | Verification table by Pod UID and process version |
+| Health `UP` yet wrong config | Current health check does not validate config contract | Snapshot and business verification check |
+| No refresh metrics | No invocations, aspect not applied, not scraped, or telemetry lost | Request logs, bean proxying, and metric pipeline |
 
-Các giá trị từ `/actuator/env` hoặc `/actuator/configprops` có thể hỗ trợ chẩn đoán sâu khi được bảo vệ, nhưng không thay thế bằng chứng consumer thực sự dùng tham số nào. Chỉ expose chúng có chủ đích và giữ cơ chế che giá trị phù hợp.
+Values from `/actuator/env` or `/actuator/configprops` can aid deep diagnostics when secured, but do not replace evidence of which parameters the consumer actually uses. Expose them only deliberately and retain proper value masking.
 
-Đừng đưa lỗi refresh của một dependency chung vào liveness theo phản xạ. Restart toàn bộ replica có thể làm gián đoạn rộng hơn mà không sửa được nguồn cấu hình sai. Nếu quyết định readiness phụ thuộc cấu hình hợp lệ, cần nêu rõ chính sách với last-known-good, target mới bị lỗi và các request đang chạy.
+Never wire refresh failures of a shared dependency reflexively into liveness probes. Restarting all replicas can widen an outage without fixing a broken configuration source. If deciding that readiness should depend on valid configuration, explicitly define policies for last-known-good, failed new targets, and in-flight requests.
 
-## 11. Kết quả cần có sau bài học
+## 11. Expected Outcomes After This Lesson
 
-Một thiết kế quan sát đủ dùng cần trả lời được cho mỗi thay đổi:
+An adequate observability design should answer for every change:
 
-1. Nguồn cấu hình nào đổi, trong namespace nào và marker mong muốn là gì?
-2. Watcher hoặc Bus đã nhắm tới những instance nào; đích nào chưa có kết quả chắc chắn?
-3. Mỗi Pod có lời gọi refresh hoàn tất hay lỗi; thời gian và giai đoạn lỗi là gì?
-4. Bean nghiệp vụ vừa được xác minh đang dùng snapshot nào và quan sát còn mới không?
-5. Còn Pod nào cũ, không truy cập được hoặc chưa được kiểm tra?
-6. Nếu phải khôi phục, cấu hình phục hồi đã được xác minh trên toàn bộ tập đích chưa?
+1. Which configuration source changed, in which namespace, and what is the expected marker?
+2. Which instances did Watcher or Bus target; which targets lack definite outcomes?
+3. Did each Pod's refresh call succeed or fail; what was the duration and failure stage?
+4. Which snapshot is the verified business bean using, and is the observation still fresh?
+5. Are any Pods stale, unreachable, or unverified?
+6. If a rollback was required, has the recovery configuration been verified across all targets?
 
-Chọn mức quan sát theo cơ chế triển khai thực sự cần: ứng dụng chỉ nạp cấu hình khi khởi động có thể theo dõi version và rollout; ứng dụng dùng refresh động cần thêm bằng chứng cho từng giai đoạn. Không thêm Configuration Watcher, DiscoveryClient hoặc Bus chỉ để tạo telemetry khi luồng cập nhật cấu hình không sử dụng chúng.
+Choose an observability level matching the deployment mechanism actually needed: applications loading configuration only at startup can track versions and rollouts; applications using dynamic refresh need evidence at each stage. Do not add Configuration Watcher, `DiscoveryClient`, or Bus solely to generate telemetry when your configuration update flow does not use them.

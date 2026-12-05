@@ -1,14 +1,14 @@
-# Kiểm chứng nguồn gốc giá trị sau khi tổng hợp
+# Verifying Value Provenance After Aggregation
 
-Khi Spring Cloud Config Server tổng hợp cấu hình từ nhiều repository, một thuộc tính có thể xuất hiện ở nhiều nguồn với các giá trị khác nhau. Ví dụ, repository nền tảng đặt `orders.timeout` là `2s`, còn repository của nhóm đơn hàng đặt cùng khóa thành `5s`. Client nhận giá trị nào phụ thuộc thứ tự ưu tiên của composite repository, thứ tự các property source bên trong từng repository và những nguồn cấu hình khác được áp dụng ở phía client.
+When Spring Cloud Config Server aggregates configuration from multiple repositories, a property can appear in multiple sources with different values. For example, the platform repository sets `orders.timeout` to `2s`, while the orders team repository sets the same key to `5s`. Which value the client receives depends on composite repository precedence order, property source order within each repository, and other configuration sources applied on the client side.
 
-Vì vậy, kiểm tra rằng API trả `200 OK` hoặc nhìn thấy khóa trong response là chưa đủ. Nhóm cần xác định repository nào cung cấp giá trị thắng, file và profile nào chứa khóa đó, label nào đã được đọc, và giá trị cuối cùng mà Spring Boot bind vào ứng dụng. Quá trình này được gọi là truy vết nguồn gốc cấu hình (configuration provenance).
+Therefore, verifying that the API returns `200 OK` or seeing the key in the response is not enough. The team needs to identify which repository supplied the winning value, which file and profile contained that key, which label was read, and what final value Spring Boot binds into the application. This process is called configuration provenance tracing.
 
-## 1. Composite Environment Repository ghép cấu hình ra sao?
+## 1. How Does Composite Environment Repository Merge Configuration?
 
-Composite Environment Repository cho phép Config Server đọc nhiều backend cấu hình và ghép các kết quả thành một Environment. Các backend có thể là nhiều Git repository hoặc những loại repository được Spring Cloud Config hỗ trợ. Client vẫn gửi một request theo application, profile và label; Config Server truy vấn các repository đã cấu hình rồi trả về danh sách `propertySources`.
+Composite Environment Repository allows Config Server to read multiple configuration backends and merge the results into one Environment. Backends can be multiple Git repositories or any repository types supported by Spring Cloud Config. The client still sends a single request by application, profile, and label; Config Server queries the configured repositories and returns the `propertySources` list.
 
-Ví dụ Config Server sử dụng hai Git repository:
+Example Config Server using two Git repositories:
 
 ```yaml
 spring:
@@ -26,11 +26,11 @@ spring:
             default-label: main
 ```
 
-Trong composite repository, thứ tự khai báo quyết định độ ưu tiên. Repository đầu tiên có ưu tiên cao nhất. Nếu cùng một khóa tồn tại trong nhiều repository, giá trị ở repository đứng trước sẽ thắng giá trị ở repository đứng sau. Với ví dụ trên, `orders-config` có ưu tiên cao hơn `platform-config`.
+In a composite repository, declaration order determines precedence. The first repository has the highest precedence. If the same key exists in multiple repositories, the value in the earlier repository beats the value in the later repository. In the example above, `orders-config` has higher precedence than `platform-config`.
 
-Điều này có nghĩa nhóm có thể đặt mặc định ở kho nền tảng và cho phép từng nhóm dịch vụ ghi đè bằng repository riêng. Nếu muốn mặc định nền tảng thắng mọi giá trị riêng, phải đổi thứ tự và ghi rõ ý định đó trong tài liệu thiết kế.
+This means a team can place defaults in the platform repository and let individual service teams override them with their own repositories. If platform defaults must beat all team-specific values, reverse the order and document that intent clearly in the design docs.
 
-Ví dụ hai repository chứa cùng khóa:
+Example of two repositories holding the same keys:
 
 ```yaml
 # orders-config/order-service-prod.yml
@@ -46,22 +46,22 @@ orders:
   retry-limit: 3
 ```
 
-Với thứ tự `[orders-config, platform-config]`, kết quả tổng hợp dự kiến là `orders.timeout=5s` và `orders.retry-limit=2`. Nếu đổi thứ tự thành `[platform-config, orders-config]`, hai khóa trùng sẽ nhận giá trị từ kho nền tảng.
+With order `[orders-config, platform-config]`, the expected aggregated result is `orders.timeout=5s` and `orders.retry-limit=2`. If the order is changed to `[platform-config, orders-config]`, both overlapping keys take values from the platform repository.
 
-Thứ tự repository chỉ giải quyết xung đột giữa các nguồn trong composite. Nó không tự quyết định mọi ưu tiên trong toàn bộ Spring Boot Environment của Config Client. Biến môi trường, tham số dòng lệnh, system properties, cấu hình đóng gói và các property source khác vẫn có thể tác động đến giá trị cuối cùng. Vì vậy, phải kiểm tra cả response của Config Server lẫn Environment ở phía client.
+Repository order only resolves conflicts among sources inside the composite. It does not single-handedly govern all precedence across the Config Client's entire Spring Boot Environment. Environment variables, command-line arguments, system properties, packaged configuration, and other property sources can still affect the final value. Therefore, inspect both the Config Server response and the client-side Environment.
 
-### Trường hợp dùng nhiều backend profile thay cho `composite`
+### Using Multiple Backend Profiles Instead of `composite`
 
-Nếu các backend có loại khác nhau và nhóm kích hoạt các profile backend riêng thay vì profile `composite` (ví dụ `git,vault`), có thể dùng thuộc tính `order` trên từng backend để xác định ưu tiên. Giá trị số `order` càng nhỏ thì ưu tiên càng cao. Đây là cơ chế cấu hình khác với thứ tự danh sách trong `spring.cloud.config.server.composite`; khi truy vết, cần ghi nhận đúng kiểu triển khai mà Config Server đang chạy.
+If backends are of different types and the team activates individual backend profiles instead of the `composite` profile (for example, `git,vault`), you can use the `order` property on each backend to define precedence. Smaller `order` numbers have higher precedence. This is a different configuration mechanism from list ordering under `spring.cloud.config.server.composite`; when tracing provenance, record the exact deployment style Config Server is running.
 
-## 2. Phân biệt thứ tự repository và thứ tự file trong một repository
+## 2. Distinguishing Repository Order from File Order Within a Repository
 
-Có hai lớp ưu tiên riêng biệt:
+There are two separate precedence layers:
 
-1. **Giữa các repository:** composite repository ưu tiên theo thứ tự khai báo; repository đầu tiên thắng khi trùng khóa.
-2. **Bên trong mỗi repository:** Config Server áp dụng quy tắc phân giải application/profile tương tự Spring Boot. File theo application và profile cụ thể thường có ưu tiên cao hơn file mặc định dùng chung.
+1. **Across repositories:** the composite repository prioritizes by declaration order; the first repository wins on key collisions.
+2. **Within each repository:** Config Server applies application/profile resolution rules similar to Spring Boot. Files for a specific application and profile generally have higher precedence than shared default files.
 
-Ví dụ Config Client yêu cầu:
+Example Config Client request:
 
 ```yaml
 spring:
@@ -71,7 +71,7 @@ spring:
     active: dev,mysql
 ```
 
-Trong một location dạng file, thứ tự property source thường đi từ ưu tiên cao xuống thấp như sau:
+Within a file-based location, property source order typically runs from highest to lowest precedence as follows:
 
 1. `order-service-mysql.yml`
 2. `application-mysql.yml`
@@ -80,26 +80,26 @@ Trong một location dạng file, thứ tự property source thường đi từ 
 5. `order-service.yml`
 6. `application.yml`
 
-Profile active có ưu tiên cao hơn cấu hình mặc định; khi có nhiều profile, profile được liệt kê sau có ưu tiên cao hơn profile đứng trước theo quy tắc phân giải của Spring. File riêng ứng dụng cũng có ưu tiên cao hơn file `application` dùng chung ở cùng lớp profile.
+Active profiles have higher precedence than default configuration; when multiple profiles are active, profiles listed later have higher precedence than earlier ones under Spring's resolution rules. Application-specific files also have higher precedence than shared `application` files at the same profile tier.
 
-Khi có composite, hai lớp này cùng tồn tại. Không nên nhìn riêng tên file rồi kết luận đó là giá trị cuối cùng. Cần quan sát danh sách property source mà Config Server trả về, theo đúng application/profile/label mà client yêu cầu.
+With composite, both layers coexist. Do not look at a filename in isolation and conclude it holds the final value. Observe the property source list returned by Config Server for the exact application/profile/label requested by the client.
 
-## 3. Đọc `propertySources` trong response của Config Server
+## 3. Reading `propertySources` in the Config Server Response
 
-Endpoint Environment của Config Server có dạng:
+Config Server's Environment endpoint has the form:
 
 ```text
 GET /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl -sS \
   http://localhost:8888/order-service/prod/main
 ```
 
-Response chứa tên ứng dụng, danh sách profile, label và các property source. Cấu trúc minh họa:
+The response contains the application name, profile list, label, and property sources. Illustrative structure:
 
 ```json
 {
@@ -125,16 +125,16 @@ Response chứa tên ứng dụng, danh sách profile, label và các property s
 }
 ```
 
-Đây là dữ liệu minh họa để giải thích cách đọc response; tên property source thực tế phụ thuộc backend và phiên bản. Trong response thật, hãy xem:
+This is illustrative data explaining how to read the response; actual property source names depend on backend and version. In a real response, inspect:
 
-- `name`, `profiles` và `label` để xác nhận đúng request đã được xử lý.
-- Thứ tự các phần tử trong `propertySources`; phần tử đứng trước có độ ưu tiên cao hơn.
-- Tên của từng property source để nhận diện repository, file hoặc location nếu backend cung cấp thông tin đó.
-- `source` để tìm tất cả nơi khai báo một khóa và so sánh các giá trị trùng.
+- `name`, `profiles`, and `label` to confirm the expected request was processed.
+- The order of elements in `propertySources`; earlier elements have higher precedence.
+- Each property source's name to identify the repository, file, or location if the backend supplies that detail.
+- `source` to find every place a key is declared and compare overlapping values.
 
-Nếu `orders.timeout` xuất hiện trong property source đầu tiên với giá trị `5s`, còn property source sau có `2s`, thì giá trị thắng trong Environment do Config Server tổng hợp là `5s`. Property source phía sau vẫn có thể xuất hiện trong response; sự hiện diện của nó không có nghĩa nó đang thắng.
+If `orders.timeout` appears in the first property source with value `5s`, and a later property source has `2s`, the winning value in the Environment aggregated by Config Server is `5s`. The later property source can still appear in the response; its presence does not mean it is winning.
 
-Có thể lọc nhanh một khóa bằng `jq`:
+You can quickly filter a single key using `jq`:
 
 ```bash
 curl -sS http://localhost:8888/order-service/prod/main |
@@ -143,11 +143,11 @@ curl -sS http://localhost:8888/order-service/prod/main |
          {name, value: .source["orders.timeout"]}]}'
 ```
 
-Kết quả cho thấy khóa có mặt ở những nguồn nào và tên nguồn tương ứng. Nếu công cụ hoặc backend không cung cấp tên repository/file rõ ràng, cần đối chiếu cấu trúc repository và log server để xác định nguồn chính xác.
+The output shows which sources contain the key and their corresponding source names. If the tool or backend does not provide clear repository/file names, cross-reference repository layout and server logs to pinpoint the exact source.
 
-## 4. Truy vết một thuộc tính từ repository đến ứng dụng
+## 4. Tracing a Property from Repository to Application
 
-Một quy trình kiểm chứng tốt cần theo dõi một khóa cụ thể qua toàn bộ đường đi:
+A sound verification workflow tracks a specific key end-to-end:
 
 ```text
 Config Client
@@ -161,51 +161,51 @@ Composite Environment Repository
   repository order: 1 -> 2 -> 3
         |
         v
-Property sources của từng repository
+Property sources of each repository
   application/profile-specific files
         |
         v
-Giá trị thắng trong Environment trả về
+Winning value in returned Environment
         |
         v
 Config Client Environment
   remote config + local sources + overrides
         |
         v
-@ConfigurationProperties / bean sử dụng giá trị
+@ConfigurationProperties / bean consuming the value
 ```
 
-Với mỗi khóa cần kiểm tra, ghi lại ít nhất các thông tin sau:
+For each key under inspection, record at least the following information:
 
-| Thông tin | Câu hỏi cần trả lời |
+| Field | Question to Answer |
 |---|---|
-| Property key | Khóa chính xác là gì, có đúng prefix và cách viết không? |
-| Application | Client yêu cầu tên ứng dụng nào? |
-| Profile | Những profile nào đang active và theo thứ tự nào? |
-| Label | Config Server đọc branch, tag hoặc commit nào? |
-| Repository | Khóa xuất hiện trong những repository nào? |
-| File/property source | File nào cung cấp giá trị ở từng repository? |
-| Composite order | Repository nào có ưu tiên cao nhất? |
-| Winning value | Giá trị nào xuất hiện đầu tiên theo thứ tự ưu tiên? |
-| Client override | Có nguồn cấu hình phía client ghi đè kết quả từ xa không? |
-| Bound value | Bean hoặc `@ConfigurationProperties` thực tế nhận giá trị nào? |
+| Property key | What is the exact key, with the right prefix and spelling? |
+| Application | Which application name is the client requesting? |
+| Profile | Which profiles are active and in what order? |
+| Label | Which branch, tag, or commit is Config Server reading? |
+| Repository | Which repositories contain the key? |
+| File/property source | Which file supplies the value in each repository? |
+| Composite order | Which repository has the highest precedence? |
+| Winning value | Which value appears first according to precedence order? |
+| Client override | Does any client-side configuration source override the remote result? |
+| Bound value | What value does the bean or `@ConfigurationProperties` actually receive? |
 
-Ví dụ phiếu truy vết:
+Example provenance record:
 
-| Thuộc tính | Nguồn | Giá trị | Kết luận |
+| Property | Source | Value | Conclusion |
 |---|---|---:|---|
-| `orders.timeout` | `orders-config/order-service-prod.yml` | `5s` | Thắng do repository đứng đầu |
-| `orders.timeout` | `platform-config/application.yml` | `2s` | Bị ghi đè bởi nguồn ưu tiên cao hơn |
-| `orders.retry-limit` | `orders-config/order-service-prod.yml` | `2` | Thắng do repository đứng đầu |
-| `orders.retry-limit` | `platform-config/application.yml` | `3` | Giá trị mặc định ở nguồn thấp hơn |
+| `orders.timeout` | `orders-config/order-service-prod.yml` | `5s` | Wins because repository is listed first |
+| `orders.timeout` | `platform-config/application.yml` | `2s` | Overridden by higher-priority source |
+| `orders.retry-limit` | `orders-config/order-service-prod.yml` | `2` | Wins because repository is listed first |
+| `orders.retry-limit` | `platform-config/application.yml` | `3` | Default value in lower-priority source |
 
-Phiếu này có thể lưu cùng pull request hoặc hồ sơ triển khai cho những thay đổi rủi ro cao. Nó giúp người review nhìn thấy cả giá trị thắng lẫn giá trị bị ghi đè.
+This record can be attached to pull requests or deployment records for high-risk changes. It helps reviewers see both the winning value and the overridden values.
 
-## 5. Kiểm tra nguồn gốc ở phía Config Client bằng Actuator
+## 5. Checking Client-Side Provenance with Actuator
 
-Response Config Server cho biết cấu hình được tổng hợp từ các repository như thế nào. Nhưng giá trị cuối cùng trong ứng dụng còn có thể bị tác động bởi các nguồn cấu hình của chính client. Spring Boot Actuator cung cấp endpoint `env` để xem Environment và nguồn của từng thuộc tính khi endpoint được bật.
+The Config Server response shows how configuration is aggregated across repositories. Yet the final value inside the application can still be affected by the client's own configuration sources. Spring Boot Actuator provides the `env` endpoint to inspect the Environment and the source of each property when the endpoint is enabled.
 
-Ví dụ cấu hình chỉ expose endpoint cần thiết:
+Example exposing only the required endpoints:
 
 ```yaml
 management:
@@ -215,58 +215,58 @@ management:
         include: health,env,configprops
 ```
 
-Trên Config Client, truy vấn một thuộc tính cụ thể:
+On the Config Client, query a specific property:
 
 ```bash
 curl -sS \
   http://localhost:8080/actuator/env/orders.timeout
 ```
 
-Response của Actuator có thể cho biết:
+The Actuator response can show:
 
-- `property.value`: giá trị đã phân giải cho khóa được truy vấn.
-- `property.source`: property source cung cấp giá trị đang có hiệu lực.
-- `property.origin`: nguồn gốc chi tiết nếu có metadata origin, ví dụ file và vị trí dòng/cột.
-- `propertySources`: danh sách các property source theo thứ tự ưu tiên, bao gồm những nguồn có khai báo khóa đó.
+- `property.value`: the resolved value for the queried key.
+- `property.source`: the property source supplying the effective value.
+- `property.origin`: detailed origin if origin metadata is present, such as file and line/column position.
+- `propertySources`: list of property sources in precedence order, including those declaring that key.
 
-Với Config Client dùng Spring Cloud Config, tên property source có thể chứa URL của repository/file từ xa, ví dụ dạng `configserver:<repository>/<file>`. Metadata origin nếu được truyền có thể chỉ ra file cấu hình và vị trí của khóa. Tên và mức độ chi tiết phụ thuộc backend, phiên bản và việc nguồn có cung cấp origin metadata hay không.
+For a Config Client using Spring Cloud Config, the property source name may include the remote repository/file URL, such as `configserver:<repository>/<file>`. Origin metadata, if propagated, can indicate the config file and key position. Naming and level of detail depend on the backend, version, and whether the source provides origin metadata.
 
-`/actuator/env` là nơi kiểm tra nguồn thuộc tính trong Environment của client. `/actuator/configprops` hữu ích để xem các thuộc tính đã bind vào `@ConfigurationProperties`; hai endpoint phục vụ mục đích khác nhau. Nếu Environment có giá trị đúng nhưng bean nhận giá trị khác, hãy kiểm tra prefix, kiểu dữ liệu, validation, default trong lớp cấu hình và thời điểm bean được tạo.
+`/actuator/env` is where you inspect property sources in the client's Environment. `/actuator/configprops` is useful for inspecting properties bound into `@ConfigurationProperties`; the two endpoints serve different purposes. If Environment holds the right value but a bean receives another value, check prefix, data type, validation, defaults in the configuration class, and when the bean is created.
 
-## 6. Phân biệt giá trị trong Config Server và giá trị hiệu lực trong Client
+## 6. Distinguishing Config Server Values from Effective Client Values
 
-Một lỗi phổ biến là kiểm tra response Config Server, thấy `orders.timeout=5s`, rồi kết luận ứng dụng chắc chắn đang dùng `5s`. Điều đó chỉ chứng minh Config Server trả giá trị này trong Environment từ xa.
+A common mistake is checking the Config Server response, seeing `orders.timeout=5s`, and concluding the application is definitely using `5s`. That only proves Config Server returns that value in the remote Environment.
 
-Ví dụ Config Client có biến môi trường:
+For example, the Config Client has an environment variable:
 
 ```text
 ORDERS_TIMEOUT=1s
 ```
 
-Hoặc được khởi chạy với tham số:
+Or is launched with an argument:
 
 ```bash
 java -jar order-service.jar --orders.timeout=750ms
 ```
 
-Các property source phía client có thể có độ ưu tiên cao hơn cấu hình từ xa theo quy tắc Spring Boot đang áp dụng. Khi đó, Config Server vẫn trả `5s`, nhưng ứng dụng cuối cùng dùng giá trị khác. Cần kiểm tra `/actuator/env/orders.timeout` trên đúng instance client và xác định nguồn đang thắng.
+Client-side property sources can outrank remote configuration under Spring Boot's active rules. In that case, Config Server still returns `5s`, yet the application ends up using a different value. Check `/actuator/env/orders.timeout` on the actual client instance and identify which source is winning.
 
-Ngoài biến môi trường và tham số dòng lệnh, hãy xem xét:
+In addition to environment variables and command-line arguments, check:
 
-- `application.yml` hoặc `application-prod.yml` được đóng gói cùng client.
-- System properties truyền qua JVM.
-- Cấu hình từ Config Data import khác.
-- Placeholder hoặc default trong `@Value` và `@ConfigurationProperties`.
-- `spring.cloud.config.server.overrides` nếu Config Server được cấu hình property overrides cho tất cả client.
-- Giá trị được gán lại trong code, cache hoặc logic khởi tạo riêng.
+- `application.yml` or `application-prod.yml` packaged inside the client.
+- System properties passed via the JVM.
+- Configuration from other Config Data imports.
+- Placeholders or defaults in `@Value` and `@ConfigurationProperties`.
+- `spring.cloud.config.server.overrides` if Config Server is configured with property overrides for all clients.
+- Values reassigned in code, caches, or custom initialization logic.
 
-Không nên suy luận thứ tự ưu tiên toàn cục chỉ từ thứ tự repository. Composite order chỉ giải quyết thứ tự giữa các Environment Repository trong composite. Các nguồn ở những tầng khác phải được kiểm tra trên client.
+Do not infer global precedence purely from repository order. Composite order only resolves precedence among Environment Repositories within the composite. Sources in other layers must be verified on the client.
 
-## 7. Label và profile phải nhất quán giữa các repository
+## 7. Labels and Profiles Must Be Consistent Across Repositories
 
-Composite request sử dụng một bộ application, profile và label để truy vấn các repository. Với các composite repository, tất cả repository cần có label tương ứng. Nếu client yêu cầu label `release-2026.11` nhưng một repository không có branch/tag tương ứng, request composite có thể thất bại.
+A composite request uses one application, profile, and label tuple to query repositories. With composite repositories, all repositories need matching labels. If a client requests label `release-2026.11` but one repository lacks the corresponding branch/tag, the composite request may fail.
 
-Ví dụ, nếu composite có ba Git repository:
+For example, if a composite has three Git repositories:
 
 ```text
 orders-config       -> release-2026.11
@@ -274,23 +274,23 @@ platform-config     -> release-2026.11
 security-config     -> main only
 ```
 
-Yêu cầu label `release-2026.11` có thể thất bại do `security-config` không có label đó, ngay cả khi hai repository còn lại đã sẵn sàng. Trước khi phát hành, cần tạo hoặc xác nhận label tương ứng ở tất cả repository được composite sử dụng.
+A request for label `release-2026.11` can fail because `security-config` lacks that label, even when the other two repositories are ready. Before releasing, create or confirm the corresponding label across all repositories used by the composite.
 
-Đối với production, nên lưu lại commit SHA của từng repository cùng phiên bản ứng dụng. Một label tên giống nhau ở các kho không bảo đảm các commit được tạo cùng thời điểm hoặc cùng một đợt phát hành. Hồ sơ triển khai nên ghi:
+For production, record each repository's commit SHA alongside the application version. Identical label names across repositories do not guarantee commits were created at the same time or for the same release. Deployment records should capture:
 
-- application/profile được yêu cầu;
-- label được gửi;
-- Git URI của từng repository;
-- commit SHA thực tế được sử dụng;
-- thứ tự ưu tiên composite tại thời điểm phát hành.
+- requested application/profile;
+- sent label;
+- Git URI of each repository;
+- actual commit SHA used;
+- composite precedence order at release time.
 
-Điều này đặc biệt quan trọng khi rollback hoặc điều tra sự cố xảy ra sau khi một repository được cập nhật nhưng các repository khác chưa được cập nhật.
+This is especially important when rolling back or investigating incidents that occur after one repository was updated while other repositories were not.
 
-## 8. Xử lý khi một repository trong composite bị lỗi
+## 8. Handling When a Repository in Composite Fails
 
-Theo mặc định, lỗi khi lấy dữ liệu từ một repository trong composite có thể làm toàn bộ composite request thất bại. Điều này tránh việc server âm thầm trả về một tập cấu hình thiếu nguồn.
+By default, an error fetching data from one repository in a composite can fail the entire composite request. This prevents the server from silently returning a configuration set missing a source.
 
-Có thể cấu hình:
+You can configure:
 
 ```yaml
 spring:
@@ -300,15 +300,15 @@ spring:
         fail-on-composite-error: false
 ```
 
-Khi đặt `fail-on-composite-error: false`, composite có thể tiếp tục dù một repository gặp lỗi. Cách này có thể hữu ích khi một nguồn thực sự là tùy chọn, nhưng nó cũng tạo nguy cơ trả cấu hình một phần. Nếu repository chứa khóa bắt buộc bị lỗi, giá trị từ nguồn ưu tiên thấp hơn có thể trở thành giá trị thắng hoặc ứng dụng có thể rơi về default.
+When `fail-on-composite-error: false` is set, composite can continue even if one repository fails. This can help when a source is truly optional, but it also introduces the risk of returning partial configuration. If a repository containing mandatory keys fails, a value from a lower-priority source may become the winning value or the application may fall back to defaults.
 
-Không nên bật tùy chọn này chỉ để tránh lỗi khởi động. Trước khi sử dụng, phải phân loại repository bắt buộc và tùy chọn, xác định khóa nào bị ảnh hưởng khi nguồn lỗi, giám sát trạng thái từng repository và thể hiện rõ trong response/log rằng composite đang thiếu nguồn. Với cấu hình bảo mật, endpoint thanh toán, quyền truy cập hoặc giới hạn giao dịch, phản hồi thất bại rõ ràng thường an toàn hơn cấu hình một phần.
+Do not enable this option merely to avoid startup errors. Before using it, classify mandatory and optional repositories, identify which keys are affected when a source fails, monitor each repository's status, and make it clear in responses/logs that the composite is missing a source. For security configuration, payment endpoints, access permissions, or transaction limits, a clear failure response is usually safer than partial configuration.
 
-## 9. Kiểm chứng thứ tự ưu tiên bằng một thử nghiệm có chủ đích
+## 9. Verifying Precedence with a Deliberate Experiment
 
-Khi thiết kế composite mới hoặc đổi thứ tự repository, nên tạo một thử nghiệm trong môi trường phát triển với cùng một khóa có giá trị khác nhau ở từng nguồn.
+When designing a new composite or changing repository order, run an experiment in a development environment with the same key holding different values in each source.
 
-Ví dụ:
+Example:
 
 ```yaml
 # repo-first/application.yml
@@ -322,70 +322,70 @@ provenance:
   marker: FROM_REPO_SECOND
 ```
 
-Đặt thứ tự composite là `repo-first`, sau đó `repo-second`, rồi gọi endpoint:
+Set composite order to `repo-first`, then `repo-second`, and call the endpoint:
 
 ```bash
 curl -sS \
   http://localhost:8888/order-service/prod/main
 ```
 
-Kiểm tra response để xác nhận:
+Inspect the response to confirm:
 
-1. Cả hai property source đều xuất hiện nếu cả hai repository cung cấp file phù hợp.
-2. Property source từ `repo-first` đứng trước property source từ `repo-second`.
-3. Giá trị hiệu lực của `provenance.marker` là `FROM_REPO_FIRST`.
-4. Khi đổi thứ tự repository, giá trị thắng thay đổi theo thiết kế mới.
-5. Trên Config Client, `/actuator/env/provenance.marker` xác nhận nguồn và giá trị cuối cùng.
+1. Both property sources appear if both repositories provide matching files.
+2. The property source from `repo-first` precedes the property source from `repo-second`.
+3. The effective value of `provenance.marker` is `FROM_REPO_FIRST`.
+4. When reversing repository order, the winning value changes according to the new design.
+5. On the Config Client, `/actuator/env/provenance.marker` confirms the final source and value.
 
-Thử nghiệm này biến quy tắc ưu tiên thành hành vi có thể quan sát. Sau khi xác nhận, hãy giữ lại kết quả hoặc kiểm tra tự động trong pipeline để phát hiện việc đổi thứ tự ngoài ý muốn.
+This experiment turns precedence rules into observable behavior. After confirming, retain the result or add an automated check in your pipeline to catch accidental order changes.
 
-## 10. Bảo vệ endpoint chẩn đoán và dữ liệu nhạy cảm
+## 10. Protecting Diagnostic Endpoints and Sensitive Data
 
-Endpoint Config Server trả về nội dung cấu hình. Endpoint Actuator `env` có thể cho biết tên property source, origin và giá trị của thuộc tính nếu được phép hiển thị. Những thông tin này hữu ích cho vận hành nhưng có thể tiết lộ endpoint nội bộ, tên repository, cấu trúc hạ tầng hoặc bí mật.
+Config Server endpoints return configuration contents. The Actuator `env` endpoint can reveal property source names, origins, and property values if allowed to display them. This information helps operations but can expose internal endpoints, repository names, infrastructure layout, or secrets.
 
-Các nguyên tắc bảo vệ:
+Protection principles:
 
-- Chỉ expose `/actuator/env` và `/actuator/configprops` trong mạng quản trị hoặc cho nhóm vận hành được cấp quyền.
-- Bật xác thực và phân quyền cho endpoint; không dựa vào việc URL khó đoán.
-- Giữ cơ chế sanitization giá trị nhạy cảm theo mặc định; không bật hiển thị toàn bộ secret chỉ để debug.
-- Không gửi response Environment đầy đủ vào log công khai hoặc ticket không được bảo vệ.
-- Nếu cần kiểm tra một khóa nhạy cảm, xác nhận source/origin và trạng thái có giá trị mà không tiết lộ nội dung bí mật.
-- Dùng request ID để nối log giữa Config Client, Config Server, proxy và hệ thống Git.
+- Expose `/actuator/env` and `/actuator/configprops` only on management networks or to authorized operations teams.
+- Enable authentication and authorization on endpoints; never rely on obscure URLs.
+- Keep sensitive-value sanitization enabled by default; do not enable full secret display solely for debugging.
+- Do not send full Environment responses to public logs or unprotected tickets.
+- If a sensitive key must be verified, confirm source/origin and populated status without revealing the secret content.
+- Use request IDs to correlate logs across Config Client, Config Server, proxies, and the Git system.
 
-Nếu một property source tùy chỉnh không cung cấp origin metadata, đừng giả định Actuator có thể xác định chính xác file hoặc dòng. Hãy bổ sung metadata nguồn trong implementation hoặc tạo audit record ở pipeline cấu hình. Tên property source có thể cho biết backend nhưng không nhất thiết chỉ ra vị trí chính xác của từng khóa.
+If a custom property source does not supply origin metadata, do not assume Actuator can identify the exact file or line. Add source metadata in the implementation or create audit records in the configuration pipeline. A property source name may identify the backend without necessarily pinpointing each key's exact location.
 
-## 11. Checklist truy vết trước khi phát hành
+## 11. Pre-Release Provenance Checklist
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing Condition |
 |---|---|
-| Composite order | Danh sách repository và thứ tự ưu tiên được review, có chủ sở hữu |
-| Duplicate keys | Các khóa trùng được liệt kê; giá trị thắng được xác nhận có chủ đích |
-| Application/profile | Client gửi đúng application và profile; profile được sắp theo quy tắc đã thống nhất |
-| Label | Tất cả repository có label được yêu cầu; commit SHA được ghi nhận |
-| Property sources | Response Config Server cho thấy đúng nguồn và thứ tự mong đợi |
-| Client Environment | Actuator env trên instance thực tế cho thấy đúng source và effective value |
-| Bound configuration | `@ConfigurationProperties` nhận đúng giá trị và vượt qua validation |
-| Client overrides | Biến môi trường, JVM args, command line và file local không ghi đè ngoài dự kiến |
-| Repository availability | Tất cả nguồn bắt buộc truy cập được; không có composite partial ngoài ý muốn |
-| Security | Endpoint chẩn đoán được bảo vệ và giá trị nhạy cảm được sanitization |
-| Rollback | Có thể tái tạo tổ hợp label/commit trước đó và xác minh lại nguồn thắng |
+| Composite order | Repository list and precedence order are reviewed and have clear owners |
+| Duplicate keys | Overlapping keys are listed; winning values are confirmed intentional |
+| Application/profile | Client sends expected application and profiles; profiles follow agreed ordering rules |
+| Label | All repositories have the requested label; commit SHAs are recorded |
+| Property sources | Config Server response shows expected sources and order |
+| Client Environment | Actuator env on a real instance shows expected source and effective value |
+| Bound configuration | `@ConfigurationProperties` receives expected values and passes validation |
+| Client overrides | Environment variables, JVM args, command line, and local files do not override unexpectedly |
+| Repository availability | All mandatory sources are reachable; no unintended partial composite |
+| Security | Diagnostic endpoints are protected and sensitive values are sanitized |
+| Rollback | Previous label/commit combination can be reproduced and winning sources re-verified |
 
-## 12. Nguyên tắc cần ghi nhớ
+## 12. Key Principles to Remember
 
-- Repository đầu tiên trong cấu hình `composite` có ưu tiên cao nhất; khóa trùng ở nguồn sau bị ghi đè.
-- Thứ tự file/profile bên trong từng repository là một lớp ưu tiên riêng.
-- `propertySources` trong Environment được sắp theo độ ưu tiên; tên nguồn và nội dung source giúp nhận diện nơi khai báo khóa.
-- Config Server Environment cho biết giá trị tổng hợp từ xa; Actuator `env` trên Config Client cho biết nguồn và giá trị trong Environment cuối cùng.
-- `configprops` giúp xác nhận giá trị đã bind vào bean; cần đối chiếu với `env` nếu có chênh lệch.
-- Composite repository cần label tương ứng ở tất cả backend; một label thiếu có thể làm request thất bại.
-- Mặc định lỗi một repository có thể làm cả composite thất bại; chỉ cho phép lỗi một phần khi nguồn đó thật sự tùy chọn và có giám sát.
-- Ghi nhận repository, file, label, commit SHA và thứ tự ưu tiên cho các lần phát hành production.
-- Bảo vệ endpoint Actuator và không làm lộ giá trị bí mật khi truy vết.
+- The first repository in `composite` configuration has highest precedence; overlapping keys in later sources are overridden.
+- File/profile order within each repository is a separate precedence layer.
+- `propertySources` in the Environment are ordered by precedence; source names and `source` contents help identify where keys are declared.
+- Config Server Environment shows the remotely aggregated values; Actuator `env` on Config Client shows the sources and values in the final Environment.
+- `configprops` helps verify values bound to beans; compare against `env` if discrepancies appear.
+- Composite repositories need matching labels across all backends; a missing label can fail requests.
+- By default, a single repository failure can fail the entire composite; allow partial errors only when that source is truly optional and monitored.
+- Record repository, file, label, commit SHA, and precedence order for production releases.
+- Protect Actuator endpoints and never expose secret values while tracing provenance.
 
-Kiểm chứng nguồn gốc giá trị sau khi tổng hợp là việc nối được ba câu trả lời: repository nào đã cung cấp thuộc tính, quy tắc ưu tiên nào khiến giá trị đó thắng, và Config Client cuối cùng đang sử dụng giá trị nào. Khi kiểm tra cả `propertySources` ở Config Server lẫn `env`/`configprops` ở client, nhóm có thể giải thích và tái lập hành vi cấu hình thay vì chỉ đoán dựa trên file YAML.
+Verifying value provenance after aggregation means connecting three answers: which repository supplied the property, which precedence rule made that value win, and which value the Config Client ultimately uses. By inspecting both `propertySources` on Config Server and `env`/`configprops` on the client, teams can explain and reproduce configuration behavior instead of guessing from YAML files alone.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Composite Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/composite-repositories.html)
-- [Spring Cloud Config — Environment Repository và quy tắc profile](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)
+- [Spring Cloud Config — Environment Repository and Profile Rules](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)
 - [Spring Boot Actuator — Environment (`env`) endpoint](https://docs.spring.io/spring-boot/api/rest/actuator/env.html)

@@ -1,25 +1,25 @@
-# Dựng RabbitMQ cục bộ bằng Docker Compose cho thực hành
+# Setting Up Local RabbitMQ with Docker Compose for Practice
 
-Để học **Spring AMQP**, cần một RabbitMQ broker mà ta có thể chủ động khởi động, dừng, tạo exchange/queue/binding và quan sát việc gửi nhận thông điệp. **Docker Compose** giúp dựng môi trường thực hành nhất quán: chỉ cần một tệp cấu hình để chạy broker RabbitMQ cùng giao diện **RabbitMQ Management**, sau đó kết nối từ ứng dụng Spring Boot sử dụng **RabbitTemplate** và **@RabbitListener**.
+To learn **Spring AMQP**, you need a RabbitMQ broker that you can actively start, stop, create exchanges/queues/bindings on, and observe message sending and receiving. **Docker Compose** helps build a consistent practice environment: you only need a single configuration file to run the RabbitMQ broker along with the **RabbitMQ Management** UI, then connect from a Spring Boot application using **RabbitTemplate** and **@RabbitListener**.
 
-Bài này hướng dẫn xây dựng môi trường **cục bộ phục vụ học tập**. Cuối bài, bạn sẽ có thể:
+This lesson guides you through building a **local environment for learning**. By the end of this lesson, you will be able to:
 
-1. Khởi chạy RabbitMQ với Docker Compose và giữ dữ liệu trong Docker volume.
-2. Phân biệt cổng **5672** dành cho AMQP với **15672** dành cho giao diện quản trị HTTP.
-3. Tự tạo exchange, queue, binding và kiểm chứng một message đi đến nhiều queue.
-4. Kết nối Spring AMQP, gửi message bằng RabbitTemplate và xử lý bằng @RabbitListener.
-5. Quan sát tình trạng broker, kiểm tra kết nối và xử lý lỗi cấu hình thường gặp.
+1. Start RabbitMQ with Docker Compose and persist data in a Docker volume.
+2. Distinguish port **5672** for AMQP from **15672** for the HTTP management interface.
+3. Manually create exchanges, queues, and bindings, and verify that one message is delivered to multiple queues.
+4. Connect Spring AMQP, send messages with RabbitTemplate, and process them with @RabbitListener.
+5. Observe broker status, verify connectivity, and troubleshoot common configuration errors.
 
-## 1. Môi trường cần chuẩn bị
+## 1. Prerequisites and Environment Setup
 
-Bạn cần:
+You need:
 
-- **Docker Engine** đang chạy: trên Windows/macOS thường là Docker Desktop; trên Linux có thể dùng Docker Engine.
-- **Docker Compose V2**, sử dụng cú pháp lệnh **docker compose** (có dấu cách).
-- Một terminal (PowerShell, Terminal hoặc shell), trình duyệt web và một thư mục trống cho bài thực hành.
-- Nếu thực hành phần Java: JDK và dự án Spring Boot có dependency **spring-boot-starter-amqp**.
+- **Docker Engine** running: on Windows/macOS this is typically Docker Desktop; on Linux you can use Docker Engine.
+- **Docker Compose V2**, using the **docker compose** command syntax (with a space).
+- A terminal (PowerShell, Terminal, or shell), a web browser, and an empty directory for the lab.
+- If practicing the Java part: a JDK and a Spring Boot project with the **spring-boot-starter-amqp** dependency.
 
-Kiểm tra Docker và Compose trong terminal:
+Verify Docker and Compose in your terminal:
 
 ~~~bash
 docker version
@@ -27,45 +27,45 @@ docker compose version
 docker info
 ~~~
 
-Lệnh **docker version** cho biết Docker client và server có giao tiếp được không; **docker compose version** xác nhận plugin Compose; **docker info** giúp phát hiện Docker Engine chưa khởi động. Nếu báo không kết nối được Docker daemon, hãy khởi động Docker Desktop hoặc Docker Engine rồi thử lại.
+The **docker version** command tells you whether the Docker client and server can communicate; **docker compose version** confirms the Compose plugin; **docker info** helps detect if Docker Engine has not started. If it reports that it cannot connect to the Docker daemon, start Docker Desktop or Docker Engine and try again.
 
-Tạo một thư mục thực hành, ví dụ **spring-amqp-lab**, và đặt tệp **compose.yaml** trong đó:
+Create a practice directory, for example **spring-amqp-lab**, and place the **compose.yaml** file inside it:
 
 ~~~text
 spring-amqp-lab/
 └── compose.yaml
 ~~~
 
-Không cần cài RabbitMQ trực tiếp lên máy, cũng không cần cài Erlang riêng: image Docker đã chứa môi trường chạy RabbitMQ.
+You do not need to install RabbitMQ directly on your machine, nor do you need to install Erlang separately: the Docker image already includes the RabbitMQ runtime environment.
 
-## 2. Hiểu các thành phần của mô hình
+## 2. Understanding the Components of the Setup
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Spring Boot<br/>RabbitTemplate / @RabbitListener"]
+    A["Spring Boot Application<br/>RabbitTemplate / @RabbitListener"]
     B["127.0.0.1:5672<br/>AMQP 0-9-1"]
     C[("RabbitMQ<br/>Docker container")]
     D["127.0.0.1:15672<br/>HTTP Management"]
-    E["Trình duyệt web"]
+    E["Web browser"]
     V[("Docker volume<br/>rabbitmq_data")]
-    A <-->|"Gửi / nhận message"| B
+    A <-->|"Send / receive messages"| B
     B <--> C
-    E <-->|"Giám sát / thao tác"| D
+    E <-->|"Monitor / operate"| D
     D <--> C
-    C <-->|"Dữ liệu broker"| V
+    C <-->|"Broker data"| V
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-- **RabbitMQ container** chạy broker và plugin Management.
-- **Cổng 5672** dùng giao thức AMQP để ứng dụng Spring AMQP kết nối. Đây **không** phải địa chỉ để mở trong trình duyệt.
-- **Cổng 15672** dùng HTTP cho trang quản trị RabbitMQ và API Management.
-- **Volume** giữ trạng thái dữ liệu của broker khi container bị xóa và tạo lại, miễn là volume vẫn còn.
-- **Exchange** nhận message được publish; **binding** quyết định queue nào nhận; **queue** giữ message cho consumer. RabbitMQ Management giúp quan sát các thành phần này.
+- **RabbitMQ container** runs the broker and the Management plugin.
+- **Port 5672** uses the AMQP protocol for Spring AMQP applications to connect. This is **not** an address to open in a web browser.
+- **Port 15672** uses HTTP for the RabbitMQ management page and Management API.
+- **Volume** preserves the broker's data state when the container is removed and recreated, as long as the volume still exists.
+- **Exchange** receives published messages; **binding** determines which queue receives them; **queue** holds messages for consumers. RabbitMQ Management lets you inspect these components.
 
-## 3. Viết compose.yaml
+## 3. Writing compose.yaml
 
-Tạo tệp **compose.yaml** với nội dung sau:
+Create the **compose.yaml** file with the following content:
 
 ~~~yaml
 name: spring-amqp-lab
@@ -99,37 +99,37 @@ volumes:
   rabbitmq_data:
 ~~~
 
-Ví dụ dùng image **rabbitmq:4-management** để có RabbitMQ 4.x cùng plugin Management. Tag theo dòng phiên bản lớn có thể được cập nhật theo thời gian; nếu cần môi trường nhóm hoặc CI tái lập chính xác, hãy thống nhất và cố định tag phiên bản cụ thể hoặc digest image. Mật khẩu **local_dev_password** chỉ dành cho môi trường thực hành; không dùng nó cho hệ thống triển khai thật.
+The example uses the **rabbitmq:4-management** image to get RabbitMQ 4.x along with the Management plugin. Major version tags can be updated over time; if you need an exact reproducible team or CI environment, agree on and pin a specific version tag or image digest. The password **local_dev_password** is only for the practice environment; do not use it for production deployments.
 
-Giải thích các cấu hình chính:
+Explanation of the main configurations:
 
-| Khai báo | Tác dụng |
+| Declaration | Purpose |
 | --- | --- |
-| **name: spring-amqp-lab** | Đặt tên Compose project, dùng để phân biệt tài nguyên với project khác. |
-| **services.rabbitmq** | Đặt tên service. Các container cùng mạng Compose có thể tìm broker qua hostname DNS **rabbitmq**. |
-| **image: rabbitmq:4-management** | Dùng image RabbitMQ kèm giao diện quản trị. |
-| **hostname: rabbitmq** | Giữ hostname ổn định, hữu ích khi sử dụng volume chứa dữ liệu của RabbitMQ node. |
-| **RABBITMQ_DEFAULT_USER / PASS** | Tạo tài khoản mặc định trong quá trình khởi tạo broker mới. |
-| **RABBITMQ_DEFAULT_VHOST: /** | Dùng virtual host mặc định **/**. |
-| **127.0.0.1:5672:5672** | Chỉ mở AMQP trên loopback của máy chạy Docker. |
-| **127.0.0.1:15672:15672** | Chỉ mở giao diện Management trên loopback. |
-| **rabbitmq_data:/var/lib/rabbitmq** | Lưu dữ liệu broker vào named volume. |
-| **healthcheck** | Kiểm tra RabbitMQ application đã chạy bằng **rabbitmq-diagnostics check_running**. |
-| **restart: unless-stopped** | Cho Docker tự khởi động lại container trong các trường hợp phù hợp, trừ khi người dùng chủ động dừng. |
+| **name: spring-amqp-lab** | Sets the Compose project name, used to distinguish resources from other projects. |
+| **services.rabbitmq** | Names the service. Containers on the same Compose network can locate the broker via the DNS hostname **rabbitmq**. |
+| **image: rabbitmq:4-management** | Uses the RabbitMQ image bundled with the management UI. |
+| **hostname: rabbitmq** | Keeps the hostname stable, which is useful when using a volume that stores RabbitMQ node data. |
+| **RABBITMQ_DEFAULT_USER / PASS** | Creates the default account during initial broker initialization. |
+| **RABBITMQ_DEFAULT_VHOST: /** | Uses the default virtual host **/**. |
+| **127.0.0.1:5672:5672** | Exposes AMQP only on the loopback interface of the Docker host machine. |
+| **127.0.0.1:15672:15672** | Exposes the Management UI only on the loopback interface. |
+| **rabbitmq_data:/var/lib/rabbitmq** | Stores broker data in a named volume. |
+| **healthcheck** | Checks whether the RabbitMQ application is running using **rabbitmq-diagnostics check_running**. |
+| **restart: unless-stopped** | Lets Docker automatically restart the container in appropriate cases, unless explicitly stopped by the user. |
 
-### Tại sao chỉ công khai cổng trên 127.0.0.1?
+### Why expose ports only on 127.0.0.1?
 
-Cấu hình **127.0.0.1:5672:5672** và **127.0.0.1:15672:15672** giúp môi trường thực hành chỉ nhận kết nối từ chính máy host, tránh vô tình mở tài khoản demo cho các máy khác trong mạng. Nếu truy cập từ máy từ xa hoặc dựng môi trường phân tán, cần thiết kế mạng, tài khoản, quyền và bảo mật phù hợp thay vì bỏ giới hạn loopback một cách tùy tiện.
+Configuring **127.0.0.1:5672:5672** and **127.0.0.1:15672:15672** ensures the practice environment only accepts connections from the host machine itself, preventing demo credentials from accidentally being exposed to other machines on the network. If accessing from remote machines or building a distributed environment, you should design proper networking, accounts, permissions, and security rather than arbitrarily removing the loopback restriction.
 
-Các cổng nội bộ khác của RabbitMQ (ví dụ phục vụ giao tiếp node) không cần ánh xạ ra host cho bài học với **một broker**.
+Other internal RabbitMQ ports (for example, those used for inter-node communication) do not need to be mapped to the host for a **single-broker** lab.
 
-### Vì sao dùng named volume?
+### Why use a named volume?
 
-Thông điệp, định nghĩa queue/exchange, người dùng và thông tin broker có thể được giữ lại khi bạn chạy **docker compose down** rồi **docker compose up -d**. Tuy nhiên, volume không biến message thành bất tử: muốn message tồn tại qua restart còn phụ thuộc queue durable, delivery mode persistent và chính sách broker. Lệnh **docker compose down -v** sẽ xóa cả volume do Compose quản lý, vì vậy chỉ dùng khi thực sự muốn làm mới toàn bộ dữ liệu thực hành.
+Messages, queue/exchange definitions, users, and broker metadata can be preserved when you run **docker compose down** and then **docker compose up -d**. However, a volume does not make messages indestructible: keeping messages across restarts also depends on durable queues, persistent delivery mode, and broker policies. The command **docker compose down -v** also removes volumes managed by Compose, so only use it when you truly want to reset all practice data.
 
-## 4. Khởi chạy và kiểm tra trạng thái RabbitMQ
+## 4. Starting and Checking RabbitMQ Status
 
-Trong thư mục chứa **compose.yaml**, chạy lần lượt:
+In the directory containing **compose.yaml**, run these commands in order:
 
 ~~~bash
 docker compose config
@@ -137,58 +137,58 @@ docker compose up -d
 docker compose ps
 ~~~
 
-**docker compose config** giúp kiểm tra Compose có đọc và phân tích cấu hình hay không; nó không đảm bảo broker đã chạy. **docker compose up -d** tải image nếu cần rồi khởi động container ở chế độ nền. **docker compose ps** hiển thị service, trạng thái và ánh xạ cổng.
+**docker compose config** verifies whether Compose can read and parse the configuration; it does not guarantee the broker is running. **docker compose up -d** pulls the image if needed and starts the container in the background. **docker compose ps** displays the service, its status, and port mappings.
 
-Bạn có thể thấy trạng thái **starting** trong giai đoạn RabbitMQ khởi động. Kiểm tra thêm:
+You may see the **starting** status while RabbitMQ is initializing. Check further with:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmq-diagnostics -q check_running
 docker compose logs --tail=100 rabbitmq
 ~~~
 
-Nếu lệnh **check_running** thành công và container ở trạng thái **healthy**, broker đã qua kiểm tra sức khỏe được cấu hình. Có thể theo dõi log trực tiếp bằng:
+If the **check_running** command succeeds and the container is in the **healthy** state, the broker has passed the configured health check. You can follow logs live with:
 
 ~~~bash
 docker compose logs -f rabbitmq
 ~~~
 
-Nhấn **Ctrl+C** để thoát chế độ theo dõi log; container vẫn tiếp tục chạy. Log thường hữu ích khi cần xem broker đã bật listener AMQP/HTTP hay có lỗi cấu hình, phân quyền hoặc cổng.
+Press **Ctrl+C** to exit log following; the container will keep running. Logs are often helpful when you need to see whether the broker has started the AMQP/HTTP listeners or if there are configuration, permission, or port errors.
 
-**Lưu ý:** Compose chạy được container không có nghĩa ứng dụng Java đã kết nối được. Kết nối cần đúng host, cổng, user, password và virtual host.
+**Note:** Compose running the container successfully does not mean your Java application can connect. Connecting requires the correct host, port, user, password, and virtual host.
 
-## 5. Đăng nhập RabbitMQ Management
+## 5. Logging into RabbitMQ Management
 
-Mở địa chỉ:
+Open the address:
 
 **http://localhost:15672**
 
-Đăng nhập bằng tài khoản trong **compose.yaml**:
+Log in using the credentials in **compose.yaml**:
 
-| Trường | Giá trị bài thực hành |
+| Field | Lab value |
 | --- | --- |
 | Username | **app** |
 | Password | **local_dev_password** |
-| Virtual host khi ứng dụng AMQP kết nối | **/** |
+| Virtual host when AMQP app connects | **/** |
 
-Trong Management UI, các vùng cần làm quen là:
+In the Management UI, the areas to get familiar with are:
 
-- **Overview:** tổng quan tình trạng broker, message rate, kết nối và số lượng queue.
-- **Connections:** kết nối TCP/AMQP giữa ứng dụng và broker.
-- **Channels:** các AMQP channel đang hoạt động; một connection có thể có nhiều channel.
-- **Exchanges:** exchange nhận thông điệp từ publisher, loại exchange và binding.
-- **Queues and Streams / Queues:** danh sách queue, ready/unacked message, consumer và các thao tác gửi nhận kiểm tra. Tên tab có thể khác giữa các phiên bản Management UI.
+- **Overview:** summary of broker health, message rates, connections, and queue counts.
+- **Connections:** TCP/AMQP connections between applications and the broker.
+- **Channels:** active AMQP channels; a single connection can have multiple channels.
+- **Exchanges:** exchanges that receive messages from publishers, exchange types, and bindings.
+- **Queues and Streams / Queues:** list of queues, ready/unacked messages, consumers, and test publish/get operations. The tab name may vary across Management UI versions.
 
-Khi mới khởi tạo, broker có thể chỉ có các exchange hệ thống và chưa có queue nghiệp vụ. Đây là trạng thái bình thường.
+When freshly initialized, the broker may only have system exchanges and no business queues yet. This is normal.
 
-## 6. Thực hành định tuyến trực tiếp trên Management UI
+## 6. Practicing Routing Directly in the Management UI
 
-Mục tiêu: gửi **một** sự kiện vào một **fanout exchange** nhưng thấy **hai queue** cùng nhận. Chưa cần khởi chạy ứng dụng Spring Boot ở bước này.
+Goal: send **one** event to a **fanout exchange** and observe **two queues** both receiving it. You do not need to run the Spring Boot application in this step yet.
 
-### 6.1. Tạo exchange
+### 6.1. Create an exchange
 
-Trong tab **Exchanges**, tìm chức năng tạo exchange mới:
+In the **Exchanges** tab, find the option to add a new exchange:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 | --- | --- |
 | Name | **lab.events** |
 | Type | **fanout** |
@@ -196,22 +196,22 @@ Trong tab **Exchanges**, tìm chức năng tạo exchange mới:
 | Auto delete | **false** |
 | Virtual host | **/** |
 
-**Fanout** định tuyến message đến tất cả queue được bind với exchange, không xét routing key. **Durable exchange** tiếp tục tồn tại qua broker restart nếu trạng thái broker được duy trì.
+**Fanout** routes messages to all queues bound to the exchange, ignoring routing keys. A **durable exchange** continues to exist across broker restarts if broker state is persisted.
 
-### 6.2. Tạo hai queue
+### 6.2. Create two queues
 
-Trong **Queues**, lần lượt tạo:
+In **Queues**, create the following two queues in turn:
 
-| Queue name | Durable | Mục đích |
+| Queue name | Durable | Purpose |
 | --- | --- | --- |
-| **lab.email** | **true** | Nhận sự kiện để gửi email. |
-| **lab.audit** | **true** | Nhận sự kiện để ghi nhật ký nghiệp vụ. |
+| **lab.email** | **true** | Receives events to send emails. |
+| **lab.audit** | **true** | Receives events to record business audit logs. |
 
-Chọn cùng virtual host **/** và để các tùy chọn khác theo mặc định cho bài thực hành. Nếu UI hỏi queue type, có thể chọn kiểu queue mặc định của broker; hãy dùng cùng loại queue trong suốt lần thực hành. Một queue durable không tự đảm bảo mọi message sẽ được ghi bền nếu message không được publish persistent.
+Select the same virtual host **/** and leave other options at their defaults for this lab. If the UI asks for a queue type, you can select the broker's default queue type; use the same queue type throughout the lab session. A durable queue does not automatically guarantee every message will be persisted to disk if the message is not published as persistent.
 
-### 6.3. Tạo hai binding
+### 6.3. Create two bindings
 
-Mở exchange **lab.events**, tìm khu vực **Bindings** và tạo hai binding có **destination type = queue**:
+Open the **lab.events** exchange, locate the **Bindings** section, and create two bindings with **destination type = queue**:
 
 ~~~text
 lab.events (fanout)
@@ -219,36 +219,36 @@ lab.events (fanout)
    └── lab.audit
 ~~~
 
-Với fanout, routing key của binding không quyết định việc message có được gửi tới queue hay không. Khi kiểm tra exchange, cần thấy **hai binding tới hai queue**.
+With fanout, the binding's routing key does not determine whether a message is sent to a queue. When inspecting the exchange, you should see **two bindings to two queues**.
 
-### 6.4. Publish một message
+### 6.4. Publish a message
 
-Tại trang chi tiết exchange **lab.events**, dùng chức năng **Publish message** với payload dạng văn bản:
+On the **lab.events** exchange details page, use the **Publish message** feature with a plain-text payload:
 
 ~~~text
 order.created:O-1001
 ~~~
 
-Để routing key trống nếu UI cho phép; fanout không cần key để chọn queue. Đặt **content type = text/plain** nếu giao diện hỗ trợ. Dùng văn bản giúp ví dụ tương thích với listener nhận **String** ở phần Spring Boot. Nếu gửi payload JSON với **application/json**, cần cấu hình message converter phù hợp hoặc xử lý đúng dạng payload ở phía consumer.
+Leave the routing key empty if the UI allows; fanout does not need a key to select queues. Set **content type = text/plain** if the interface supports it. Using plain text keeps the example compatible with a listener expecting **String** in the Spring Boot section. If you send a JSON payload with **application/json**, you must configure an appropriate message converter or handle the payload format properly on the consumer side.
 
-Vì chưa có consumer chạy, quay lại danh sách queue và kiểm tra:
+Since no consumer is running yet, return to the queue list and check:
 
-| Queue | Ready dự kiến sau một lần publish | Consumers |
+| Queue | Expected Ready after one publish | Consumers |
 | --- | ---: | ---: |
 | **lab.email** | 1 | 0 |
 | **lab.audit** | 1 | 0 |
 
-Các con số này giả định hai queue ban đầu trống, binding đúng, không có consumer hoặc chính sách tự loại message. Nếu publish hai lần thì mỗi queue có thể có hai message. Nếu bạn dùng chức năng **Get messages** của UI và chọn chế độ xác nhận/xóa, số message sẽ thay đổi.
+These numbers assume both queues were initially empty, the bindings are correct, and there are no consumers or automatic message-dropping policies. If you publish twice, each queue can have two messages. If you use the UI's **Get messages** feature and choose an ack/remove mode, the message count will change.
 
-Ở ví dụ này, exchange **định tuyến**, còn mỗi queue giữ **một bản sao logic độc lập**. Nếu hai consumer cùng nghe **lab.email** thay vì mỗi consumer nghe một queue, hai consumer sẽ **chia nhau** xử lý message trong queue đó, không cùng nhận mọi message.
+In this example, the exchange **routes**, while each queue holds **an independent logical copy**. If two consumers both listen to **lab.email** instead of each listening to its own queue, the two consumers will **share** processing of the messages in that queue rather than both receiving every message.
 
-## 7. Kết nối ứng dụng Spring Boot với RabbitMQ cục bộ
+## 7. Connecting a Spring Boot Application to Local RabbitMQ
 
-Sau khi môi trường hoạt động, tích hợp cơ bản vào Spring AMQP để thử **RabbitTemplate**, **@RabbitListener**, exchange, queue và binding. Ví dụ dưới đây giả định bạn đã có một dự án Spring Boot được cấu hình dependency management phù hợp với phiên bản Spring Boot đang dùng.
+Once the environment is working, perform a basic integration into Spring AMQP to try **RabbitTemplate**, **@RabbitListener**, exchanges, queues, and bindings. The examples below assume you already have a Spring Boot project configured with dependency management appropriate for your Spring Boot version.
 
-### 7.1. Thêm Spring AMQP starter
+### 7.1. Add the Spring AMQP starter
 
-Với Gradle:
+For Gradle:
 
 ~~~groovy
 dependencies {
@@ -256,7 +256,7 @@ dependencies {
 }
 ~~~
 
-Với Maven:
+For Maven:
 
 ~~~xml
 <dependency>
@@ -265,11 +265,11 @@ Với Maven:
 </dependency>
 ~~~
 
-Starter cung cấp cấu hình kết nối RabbitMQ, **RabbitTemplate**, listener container và các thành phần liên quan. Thông thường không cần tự mở TCP socket hay tự tạo AMQP connection theo cách thủ công.
+The starter provides RabbitMQ connection configuration, **RabbitTemplate**, listener containers, and related components. Normally, you do not need to manually open TCP sockets or manually create AMQP connections.
 
-### 7.2. Cấu hình application.yml
+### 7.2. Configure application.yml
 
-Nếu Spring Boot chạy **trực tiếp trên máy host**, sử dụng:
+If Spring Boot runs **directly on the host machine**, use:
 
 ~~~yaml
 spring:
@@ -281,9 +281,9 @@ spring:
     virtual-host: /
 ~~~
 
-Đây là thông tin kết nối tương ứng với **compose.yaml**. Giá trị username/password trong ví dụ chỉ dành cho máy thực hành. Với dự án thật, truyền thông tin nhạy cảm qua biến môi trường hoặc cơ chế quản lý secret.
+These connection details match **compose.yaml**. The username/password values in the example are only for the practice machine. For real projects, pass sensitive information via environment variables or a secret management mechanism.
 
-**Nếu ứng dụng Spring Boot cũng chạy trong container thuộc cùng Compose network**, host phải là **rabbitmq** và port nội bộ vẫn là **5672**:
+**If the Spring Boot application also runs in a container on the same Compose network**, the host must be **rabbitmq** and the internal port remains **5672**:
 
 ~~~yaml
 spring:
@@ -295,11 +295,11 @@ spring:
     virtual-host: /
 ~~~
 
-Bên trong container, **localhost** chỉ chính container đó; dùng **localhost** để tìm RabbitMQ ở container khác là nguyên nhân kết nối lỗi rất phổ biến.
+Inside a container, **localhost** refers to that container itself; using **localhost** to reach RabbitMQ in another container is a very common cause of connection errors.
 
-### 7.3. Khai báo exchange, queue và binding từ Spring AMQP
+### 7.3. Declare exchanges, queues, and bindings from Spring AMQP
 
-Lớp cấu hình sau sử dụng **cùng tên exchange/queue** đã tạo bằng UI. Nếu trước đó đã khai báo các đối tượng này với thuộc tính tương thích, Spring sẽ làm việc với chúng. Nếu bạn chưa tạo bằng UI, Spring AMQP có thể khai báo chúng tự động thông qua **RabbitAdmin** khi có kết nối với broker.
+The following configuration class uses the **same exchange/queue names** created in the UI. If these objects were previously declared with compatible properties, Spring will work with them. If you have not created them via the UI yet, Spring AMQP can declare them automatically via **RabbitAdmin** once connected to the broker.
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -350,11 +350,11 @@ public class LabTopology {
 }
 ~~~
 
-Các bean khai báo topology thống nhất giữa code Java và broker. **QueueBuilder.durable(...)** tạo queue durable. Hai binding nối cùng fanout exchange đến hai queue độc lập.
+These topology declaration beans keep the Java code and the broker consistent. **QueueBuilder.durable(...)** creates a durable queue. The two bindings connect the same fanout exchange to two independent queues.
 
-Nếu bạn đã tạo queue qua giao diện với kiểu queue hoặc các thuộc tính không tương thích với khai báo Java, RabbitMQ có thể từ chối khai báo lại bằng lỗi **PRECONDITION_FAILED**. Khi đó cần đồng bộ cấu hình thay vì cố khai báo một tên queue với hai cấu hình khác nhau.
+If you already created a queue via the UI with a queue type or properties incompatible with the Java declaration, RabbitMQ may reject the re-declaration with a **PRECONDITION_FAILED** error. In that case, synchronize the configuration instead of trying to declare the same queue name with two different configurations.
 
-### 7.4. Viết publisher dùng RabbitTemplate
+### 7.4. Write a publisher using RabbitTemplate
 
 ~~~java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -384,11 +384,11 @@ public class LabPublisher {
 }
 ~~~
 
-Publisher gửi **một message** vào exchange **lab.events**. Với fanout exchange, cả **lab.email** và **lab.audit** đều có thể nhận một bản sao. Trong ví dụ này payload là chuỗi văn bản, nên listener đọc **String** mà không cần tự khai báo JSON message converter.
+The publisher sends **one message** to the **lab.events** exchange. With a fanout exchange, both **lab.email** and **lab.audit** can receive a copy. In this example the payload is a text string, so the listener reads a **String** without needing to declare a JSON message converter.
 
-Đặt delivery mode **PERSISTENT** giúp message phù hợp với queue durable trong bài thực hành lưu trữ. Đây chưa phải bảo đảm tuyệt đối chống mất dữ liệu: khi đi sâu về độ tin cậy, cần học **publisher confirms**, **consumer acknowledgements**, retry và dead-letter.
+Setting the delivery mode to **PERSISTENT** aligns the message with durable queues in the persistence lab. This is not an absolute guarantee against data loss: when diving deeper into reliability, you need to learn **publisher confirms**, **consumer acknowledgements**, retries, and dead-lettering.
 
-### 7.5. Viết hai listener
+### 7.5. Write two listeners
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -409,7 +409,7 @@ public class LabConsumers {
 }
 ~~~
 
-Mỗi listener lắng nghe **một queue riêng**, nên hai chức năng có thể cùng nhận sự kiện. Để tự publish một message khi ứng dụng Spring Boot khởi động, có thể thêm bean **ApplicationRunner** vào một lớp **@Configuration**:
+Each listener listens to **its own queue**, so both features can receive the event simultaneously. To automatically publish a message when the Spring Boot application starts, you can add an **ApplicationRunner** bean to a **@Configuration** class:
 
 ~~~java
 import org.springframework.boot.ApplicationRunner;
@@ -425,37 +425,37 @@ public class DemoRunner {
 }
 ~~~
 
-Chạy ứng dụng bằng IDE hoặc lệnh chạy Spring Boot theo công cụ build của dự án. Khi kết nối thành công và hai listener đang chạy, output có thể tương tự:
+Run the application from your IDE or with the Spring Boot run command for your project's build tool. When the connection succeeds and both listeners are running, the output may look like:
 
 ~~~text
 [email] order.created:O-1002
 [audit] order.created:O-1002
 ~~~
 
-Thứ tự hai dòng không được đảm bảo. Nếu bạn đã publish message **text/plain** qua Management UI trước đó, listener có thể xử lý những message đang chờ trước hoặc cùng thời điểm với message mới. Khi consumer xử lý và ack, chỉ số **Ready** của queue có thể trở về 0.
+The order of the two lines is not guaranteed. If you previously published **text/plain** messages via the Management UI, the listeners may process those waiting messages before or at the same time as the new message. Once the consumers process and ack them, the queue's **Ready** count can return to 0.
 
-## 8. Quan sát kết nối, queue và trạng thái message
+## 8. Observing Connections, Queues, and Message Status
 
-Mở **Management UI** trong lúc Spring Boot đang chạy để xem:
+Open the **Management UI** while Spring Boot is running to view:
 
-| Nơi quan sát | Thông tin cần kiểm tra |
+| Where to look | What to check |
 | --- | --- |
-| **Connections** | Có connection từ ứng dụng Spring Boot đến broker. |
-| **Channels** | Channel được dùng để publish hoặc consume message. |
-| **Exchanges → lab.events** | Exchange kiểu fanout và hai binding đúng. |
-| **Queues → lab.email** | Queue tồn tại, có consumer; Ready và Unacked thay đổi khi nhận message. |
-| **Queues → lab.audit** | Queue thứ hai độc lập với trạng thái queue email. |
-| **Message rates** | Tốc độ publish, deliver và acknowledge khi có hoạt động. |
+| **Connections** | There is a connection from the Spring Boot application to the broker. |
+| **Channels** | Channels used to publish or consume messages. |
+| **Exchanges → lab.events** | Exchange of type fanout and two correct bindings. |
+| **Queues → lab.email** | Queue exists and has a consumer; Ready and Unacked change as messages arrive. |
+| **Queues → lab.audit** | Second queue, independent of the email queue's state. |
+| **Message rates** | Publish, deliver, and acknowledge rates when activity occurs. |
 
-Ba chỉ số phổ biến:
+Three common metrics:
 
-- **Ready:** message đang ở queue và sẵn sàng giao cho consumer.
-- **Unacked:** message đã giao cho consumer nhưng chưa được xác nhận hoàn tất.
-- **Total:** tổng Ready và Unacked ở thời điểm quan sát.
+- **Ready:** messages currently in the queue and ready to be delivered to a consumer.
+- **Unacked:** messages delivered to a consumer that have not yet been acknowledged as completed.
+- **Total:** sum of Ready and Unacked at the time of observation.
 
-Không nên mong đợi các số đếm đứng yên khi listener đang xử lý: RabbitMQ có thể chuyển message từ **Ready → Unacked → được ack/xóa** rất nhanh.
+Do not expect the counters to sit still while listeners are processing: RabbitMQ can transition a message from **Ready → Unacked → acked/removed** very quickly.
 
-Ngoài UI, có thể quan sát bằng lệnh trong container:
+Besides the UI, you can observe via commands inside the container:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_exchanges name type
@@ -463,58 +463,58 @@ docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready message
 docker compose exec rabbitmq rabbitmqctl list_bindings
 ~~~
 
-Lệnh **rabbitmqctl list_queues** thường hiển thị danh sách thuộc virtual host mặc định nếu không chỉ định vhost; trong bài này vhost là **/**. Khi làm việc với nhiều virtual host, cần chỉ định đúng phạm vi nếu muốn kiểm tra queue khác.
+The **rabbitmqctl list_queues** command typically displays the list for the default virtual host if no vhost is specified; in this lesson the vhost is **/**. When working with multiple virtual hosts, specify the appropriate scope if you want to inspect other queues.
 
-**Quan sát hệ thống là một phần của độ tin cậy**: broker chạy khỏe chưa đủ; còn cần biết queue có tồn đọng hay không, consumer có kết nối hay không, số lượng message unacked có tăng liên tục hay không, và liệu message lỗi có bị chuyển sang dead-letter queue theo chính sách dự kiến.
+**Observability is part of reliability**: a healthy running broker is not enough; you also need to know whether queues are backing up, whether consumers are connected, whether the number of unacked messages is rising continuously, and whether failed messages are being routed to a dead-letter queue according to the expected policy.
 
-## 9. Kiểm tra tính bền qua vòng đời container
+## 9. Testing Durability Across the Container Lifecycle
 
-Phân biệt các lệnh để tránh mất dữ liệu ngoài ý muốn:
+Distinguish these commands to avoid unintended data loss:
 
-| Lệnh | Điều xảy ra |
+| Command | What happens |
 | --- | --- |
-| **docker compose stop** | Dừng container, giữ lại container và volume. |
-| **docker compose start** | Khởi động lại container đã dừng. |
-| **docker compose restart rabbitmq** | Khởi động lại service RabbitMQ. |
-| **docker compose down** | Dừng và xóa container/network do Compose quản lý; named volume vẫn được giữ theo mặc định. |
-| **docker compose up -d** | Tạo lại hoặc khởi chạy service từ cấu hình hiện có. |
-| **docker compose down -v** | Xóa cả named volume của Compose; dữ liệu RabbitMQ trong volume sẽ mất. |
+| **docker compose stop** | Stops the container, keeping both the container and volume. |
+| **docker compose start** | Starts a previously stopped container. |
+| **docker compose restart rabbitmq** | Restarts the RabbitMQ service. |
+| **docker compose down** | Stops and removes Compose-managed containers/networks; named volumes are kept by default. |
+| **docker compose up -d** | Recreates or starts services from the current configuration. |
+| **docker compose down -v** | Also deletes Compose named volumes; RabbitMQ data inside the volume will be lost. |
 
-Thử thực hành:
+Try this exercise:
 
-1. Tắt ứng dụng Spring Boot để không có consumer lấy message.
-2. Publish một message thông qua Management UI tới **lab.events**, kiểm tra hai queue có message **Ready**.
-3. Chạy **docker compose restart rabbitmq**.
-4. Truy cập lại Management UI và kiểm tra exchange, queue cùng message còn đó trong điều kiện đã khai báo durable, message persistent và volume còn nguyên.
+1. Stop the Spring Boot application so no consumer takes messages.
+2. Publish a message through the Management UI to **lab.events**, and verify both queues have a **Ready** message.
+3. Run **docker compose restart rabbitmq**.
+4. Reopen the Management UI and verify that the exchange, queues, and messages are still there, provided durable declarations, persistent messages, and an intact volume are used.
 
-Đối với message publish từ Management UI, cần **chọn thuộc tính delivery mode persistent** khi thực hiện thử nghiệm bền dữ liệu. Nếu bạn chỉ publish message transient rồi khởi động lại broker, không thể dùng kết quả đó để kết luận cơ chế durable hoạt động sai.
+For messages published from the Management UI, you must **select the persistent delivery mode property** when running a persistence test. If you only publish a transient message and then restart the broker, you cannot use that result to conclude that durability is broken.
 
-**Phân biệt ba mức độ:**
+**Distinguish three levels:**
 
-- **Durable exchange:** định nghĩa exchange có thể tồn tại qua restart.
-- **Durable queue:** định nghĩa queue có thể tồn tại qua restart.
-- **Persistent message:** message có yêu cầu được lưu bền tại broker trong queue thích hợp. Kết hợp các tùy chọn này vẫn cần xét publisher confirms, loại queue và các kịch bản lỗi khi thiết kế độ tin cậy thực tế.
+- **Durable exchange:** the exchange definition can survive a restart.
+- **Durable queue:** the queue definition can survive a restart.
+- **Persistent message:** the message requests durable storage on the broker within an appropriate queue. Combining these options still requires considering publisher confirms, queue types, and failure scenarios when designing real-world reliability.
 
-Với RabbitMQ, thay đổi **RABBITMQ_DEFAULT_USER** hoặc **RABBITMQ_DEFAULT_PASS** trong Compose thường **không đặt lại** người dùng đã được lưu trong volume cũ; các biến mặc định này chủ yếu áp dụng lúc khởi tạo broker mới. Nếu cần đổi mật khẩu khi volume đã tồn tại, hãy dùng công cụ quản lý user của RabbitMQ hoặc chủ động tạo lại môi trường thực hành khi không cần dữ liệu cũ.
+With RabbitMQ, changing **RABBITMQ_DEFAULT_USER** or **RABBITMQ_DEFAULT_PASS** in Compose usually **does not reset** users already stored in an existing volume; these default variables primarily apply when initializing a new broker. If you need to change a password when a volume already exists, use RabbitMQ's user management tools or intentionally recreate the lab environment when old data is no longer needed.
 
-## 10. Sự cố thường gặp và cách xử lý
+## 10. Common Issues and How to Resolve Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra/xử lý |
+| Symptom | Possible cause | How to check/fix |
 | --- | --- | --- |
-| **Cannot connect to Docker daemon** | Docker Engine chưa chạy hoặc CLI trỏ sai Docker context | Kiểm tra Docker Desktop/Engine, **docker info**, context Docker đang chọn. |
-| **Port is already allocated** ở 5672 hoặc 15672 | Dịch vụ khác đã chiếm cổng trên máy host | Tắt dịch vụ xung đột hoặc đổi **cổng phía host**, rồi cập nhật cấu hình Spring Boot/URL UI. |
-| **http://localhost:15672** không mở | Container chưa ready, lỗi startup, sai cổng đã ánh xạ | Dùng **docker compose ps**, **docker compose logs rabbitmq** và kiểm tra healthcheck. |
-| **ACCESS_REFUSED / login failed** | Sai user/password hoặc tài khoản/permission của volume cũ khác cấu hình hiện tại | Kiểm tra tài khoản thực trên broker, vhost; nhớ biến **RABBITMQ_DEFAULT_*** không tự ghi đè user đã tồn tại. |
-| **Connection refused** từ Spring Boot | Sai host/cổng hoặc broker chưa chạy | Ứng dụng trên host dùng **localhost:5672**; ứng dụng trong Compose network dùng **rabbitmq:5672**. |
-| **NOT_FOUND - no exchange/queue** | Chưa khai báo topology hoặc sai vhost/tên | Kiểm tra **Exchanges**, **Queues**, **Bindings**, vhost và bean khai báo. |
-| **PRECONDITION_FAILED - inequivalent arg** | Khai báo lại queue/exchange cùng tên nhưng khác thuộc tính | So sánh kiểu queue, durable, auto-delete và các argument; đồng bộ topology trước khi chạy lại. |
-| Publish thành công nhưng queue không có message | Exchange không có binding khớp, consumer đã xử lý rất nhanh hoặc message bị loại | Kiểm tra binding, routing key, consumer, message rates và chính sách TTL/limit. |
-| Queue tăng **Ready**, không có consumer | Listener chưa chạy hoặc đang nghe queue khác | Kiểm tra **@RabbitListener**, connection, tên queue và log ứng dụng. |
-| Queue tăng **Unacked**, không giảm | Consumer nhận nhưng chưa ack, xử lý chậm hoặc bị kẹt | Kiểm tra log listener, prefetch, thời gian xử lý và chính sách ack/retry. |
+| **Cannot connect to Docker daemon** | Docker Engine is not running or CLI points to the wrong Docker context | Check Docker Desktop/Engine, **docker info**, and the active Docker context. |
+| **Port is already allocated** on 5672 or 15672 | Another service is already occupying the port on the host machine | Stop the conflicting service or change the **host-side port**, then update the Spring Boot config / UI URL. |
+| **http://localhost:15672** does not open | Container not ready yet, startup error, or wrong mapped port | Use **docker compose ps**, **docker compose logs rabbitmq**, and check the healthcheck. |
+| **ACCESS_REFUSED / login failed** | Wrong user/password or credentials/permissions in an old volume differ from current config | Check actual users on the broker and vhost; remember **RABBITMQ_DEFAULT_*** variables do not overwrite existing users. |
+| **Connection refused** from Spring Boot | Wrong host/port or broker not running | Apps on the host use **localhost:5672**; apps in the Compose network use **rabbitmq:5672**. |
+| **NOT_FOUND - no exchange/queue** | Topology not declared or wrong vhost/name | Check **Exchanges**, **Queues**, **Bindings**, vhost, and declaration beans. |
+| **PRECONDITION_FAILED - inequivalent arg** | Redeclaring a queue/exchange with the same name but different properties | Compare queue type, durable, auto-delete, and arguments; synchronize the topology before rerunning. |
+| Publish succeeds but queue has no messages | Exchange has no matching binding, consumer processed it very quickly, or message was dropped | Check bindings, routing key, consumers, message rates, and TTL/limit policies. |
+| Queue **Ready** grows, no consumers | Listener is not running or is listening to a different queue | Check **@RabbitListener**, connection, queue name, and application logs. |
+| Queue **Unacked** grows, does not drop | Consumer received messages without acking, processing is slow, or it is stuck | Check listener logs, prefetch, processing time, and ack/retry policy. |
 
-### Đổi cổng host khi máy đã dùng 5672 hoặc 15672
+### Changing host ports when 5672 or 15672 are already in use
 
-Bạn có thể thay riêng phần cổng **bên trái** trong Compose:
+You can change only the **left-hand** port in Compose:
 
 ~~~yaml
 ports:
@@ -522,9 +522,9 @@ ports:
   - "127.0.0.1:15673:15672"
 ~~~
 
-Khi đó Spring Boot chạy trên host kết nối **localhost:5673**, còn Management UI mở tại **http://localhost:15673**. Nếu Spring Boot chạy trong cùng Compose network, nó vẫn dùng **rabbitmq:5672** vì cổng nội bộ không thay đổi. Sau khi chỉnh cấu hình, chạy lại **docker compose up -d** để Compose áp dụng thay đổi container.
+In that case, Spring Boot running on the host connects to **localhost:5673**, and the Management UI opens at **http://localhost:15673**. If Spring Boot runs on the same Compose network, it still uses **rabbitmq:5672** because the internal port has not changed. After editing the configuration, rerun **docker compose up -d** for Compose to apply the container changes.
 
-### Xem log nhanh khi có lỗi
+### Checking logs quickly when an error occurs
 
 ~~~bash
 docker compose ps
@@ -532,51 +532,51 @@ docker compose logs --tail=200 rabbitmq
 docker compose exec rabbitmq rabbitmq-diagnostics -q check_running
 ~~~
 
-Nếu container đã thoát nên không thể dùng **exec**, ưu tiên xem **docker compose logs rabbitmq** để tìm nguyên nhân khởi động thất bại.
+If the container has exited so **exec** cannot be used, check **docker compose logs rabbitmq** first to find why startup failed.
 
-## 11. Dừng môi trường và vệ sinh sau khi thực hành
+## 11. Stopping the Environment and Cleaning Up After Practice
 
-Khi muốn giữ dữ liệu cho buổi học tiếp theo:
+When you want to keep data for the next study session:
 
 ~~~bash
 docker compose down
 ~~~
 
-Lần sau, trong cùng thư mục:
+Next time, in the same directory:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Chỉ khi đã xác định không cần **bất kỳ** dữ liệu thực hành nào trong named volume, mới dùng:
+Only when you are sure you do not need **any** practice data in the named volume, run:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Lệnh có **-v** xóa dữ liệu RabbitMQ trong volume liên quan, bao gồm queue, message và định nghĩa đã lưu. Đây là thao tác dọn sạch môi trường học tập, không phù hợp khi bạn muốn tiếp tục kiểm chứng persistence.
+The **-v** flag deletes RabbitMQ data in the associated volume, including saved queues, messages, and definitions. This is a cleanup operation for resetting the learning environment and is not appropriate when you want to continue verifying persistence.
 
-## 12. Bước tiếp theo khi học Spring AMQP
+## 12. Next Steps in Learning Spring AMQP
 
-Từ môi trường vừa dựng, có thể mở rộng dần các bài thực hành:
+From the environment you just built, you can gradually expand your labs:
 
-| Chủ đề tiếp theo | Cách thử trong môi trường này |
+| Next topic | How to try in this environment |
 | --- | --- |
-| **Direct / topic exchange** | Tạo exchange và binding key, publish với các routing key khác nhau; quan sát queue nào nhận. |
-| **Competing consumers** | Chạy hai instance listener cùng nghe một queue và quan sát cách chúng chia việc. |
-| **Publisher confirms / returns** | Bật cấu hình phía publisher và thử gửi đến exchange/routing không tồn tại hoặc không khớp; quan sát kết quả theo từng cơ chế. |
-| **Consumer ack / nack** | Cho listener xử lý lỗi có kiểm soát; theo dõi Ready/Unacked và redelivery. |
-| **Retry / dead-letter** | Khai báo retry policy, dead-letter exchange và dead-letter queue; quan sát thông điệp lỗi. |
-| **Giao dịch / tính nhất quán** | Phân tích việc publish message và ghi database có thể thất bại độc lập; cân nhắc cơ chế đảm bảo nhất quán phù hợp. |
-| **Monitoring** | Theo dõi backlog, consumer count, unacked, connections và tốc độ publish/ack trong Management UI. |
+| **Direct / topic exchange** | Create exchanges and binding keys, publish with different routing keys, and observe which queues receive them. |
+| **Competing consumers** | Run two listener instances listening to the same queue and observe how they share the work. |
+| **Publisher confirms / returns** | Enable publisher-side settings and try sending to a non-existent exchange or unmatched routing key; observe results for each mechanism. |
+| **Consumer ack / nack** | Have a listener simulate controlled errors; monitor Ready/Unacked and redelivery. |
+| **Retry / dead-letter** | Declare a retry policy, dead-letter exchange, and dead-letter queue; observe failed messages. |
+| **Transactions / consistency** | Analyze how message publishing and database writes can fail independently; consider appropriate consistency mechanisms. |
+| **Monitoring** | Track backlog, consumer count, unacked, connections, and publish/ack rates in the Management UI. |
 
-**Kiểm tra kết quả bài thực hành:**
+**Lab completion checklist:**
 
-1. Docker Compose hiển thị RabbitMQ đang chạy và healthcheck thành công.
-2. Có thể đăng nhập **http://localhost:15672** bằng tài khoản thực hành.
-3. Exchange **lab.events** có hai binding đến **lab.email** và **lab.audit**.
-4. Một lần publish tạo message trong **cả hai queue** khi chưa có consumer.
-5. Ứng dụng Spring Boot kết nối bằng **localhost:5672**, RabbitTemplate gửi và hai @RabbitListener nhận sự kiện.
-6. Có thể dùng Management UI hoặc **rabbitmqctl** để xem queue, binding, consumer và Ready/Unacked.
+1. Docker Compose shows RabbitMQ running and the healthcheck passing.
+2. You can log into **http://localhost:15672** with the practice account.
+3. The **lab.events** exchange has two bindings to **lab.email** and **lab.audit**.
+4. A single publish places a message into **both queues** when no consumer is running.
+5. The Spring Boot application connects via **localhost:5672**, RabbitTemplate sends, and both @RabbitListener methods receive the event.
+6. You can use the Management UI or **rabbitmqctl** to inspect queues, bindings, consumers, and Ready/Unacked counts.
 
-Khi đạt được các mục trên, môi trường đã sẵn sàng để học sâu hơn về định tuyến, xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống trong **Spring AMQP**.
+Once these items are achieved, the environment is ready to dive deeper into routing, delivery confirmations, retries, dead-lettering, transactions, and observability in **Spring AMQP**.

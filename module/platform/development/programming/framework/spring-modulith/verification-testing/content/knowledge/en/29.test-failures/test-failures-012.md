@@ -1,47 +1,47 @@
-# Phân biệt lỗi cấu hình test với lỗi production code
+# Distinguishing Test Configuration Errors from Production Code Bugs
 
-Trong chương **Test failure** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**, một bài kiểm thử Spring Modulith thất bại không đồng nghĩa ngay với việc nghiệp vụ trong production bị lỗi. `@ApplicationModuleTest` cố ý tạo một `ApplicationContext` hẹp, trong khi production có thể khởi động nhiều module và các cấu hình khác nhau. Một bean thiếu trong module test, một profile không được bật, một test transaction chưa commit hoặc một test double sai hợp đồng đều có thể khiến test đỏ dù đường chạy production đúng.
+In the **Test failure** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module, a failing Spring Modulith test does not immediately mean production business logic is broken. `@ApplicationModuleTest` intentionally builds a narrow `ApplicationContext`, whereas production starts multiple modules with different configurations. A missing bean in a module test, an inactive profile, an uncommitted test transaction, or a contract-breaking test double can all make a test go red even though the production execution path is sound.
 
-Chiều ngược lại cũng quan trọng: **test pass sau khi thêm mock không chứng minh production đúng**. Nếu implementation thật hoặc nhánh business thực sự có lỗi, mock có thể che khuất nó. Mục tiêu là tìm **nguyên nhân gốc đã được chứng minh**, không gắn nhãn lỗi chỉ dựa trên dòng exception cuối.
+The reverse is equally important: **a test passing after adding a mock does not prove production is right**. If the real implementation or a business branch actually has a bug, a mock can mask it. The goal is finding a **proven root cause**, never labeling an error solely from the last exception line.
 
-Sau bài học, bạn sẽ biết cách nhận diện pha lỗi; tạo các phép đối chứng ở đúng ranh giới module; viết Java/JUnit xác nhận một lỗi setup và một lỗi production độc lập; kiểm tra test double, profile, transaction, event, dữ liệu và quality gate trong CI. Những ví dụ dưới đây dựa trên Spring Boot, Spring Modulith, Java 17+, JUnit Jupiter và AssertJ.
+After this lesson, you will know how to identify failure phases; design controlled comparisons at the right module boundaries; write Java/JUnit tests confirming a setup error and a production bug independently; inspect test doubles, profiles, transactions, events, data, and CI quality gates. The examples below use Spring Boot, Spring Modulith, Java 17+, JUnit Jupiter, and AssertJ.
 
-## 1. Định nghĩa theo nguyên nhân, không theo màu đỏ của test
+## 1. Classify by Cause, Not by Test Redness
 
-Để phân loại đúng, trước tiên hãy tách **môi trường kiểm thử** khỏi **hợp đồng mà production phải giữ**.
+To classify accurately, first separate **the test environment** from **the contract production must uphold**.
 
-**Lỗi cấu hình/thiết kế test** là lỗi do cách dựng hoặc quan sát hệ thống trong test: thiếu một test dependency có chủ đích, mở sai module, dùng sai profile, test double trả dữ liệu vô lý, giữ transaction chưa commit, hoặc assertion chờ thứ không thuộc hợp đồng. Nếu chỉnh **chỉ test setup** theo thiết kế hợp lệ mà vẫn giữ nguyên production code và test xác nhận được hành vi mong đợi, đó là bằng chứng mạnh về lỗi test.
+**A test configuration/design error** is caused by how the system is assembled or observed in tests: missing an intentional test dependency, opening the wrong module, using the wrong profile, a test double returning nonsense data, holding a transaction uncommitted, or an assertion expecting something outside the contract. If adjusting **only test setup** according to a valid design while leaving production code untouched lets the test verify expected behavior, that is strong evidence of a test bug.
 
-**Lỗi production code hoặc production configuration** là lỗi ở hành vi/cấu hình hệ thống thực tế: service publish sai payload, bỏ sót validation, adapter thực truy vấn nhầm kho, listener không được đăng ký trong cấu hình triển khai, migration sai hoặc transaction ở đường chạy production không được mở. Nếu một test có tiền điều kiện hợp lệ và mô hình production phù hợp vẫn chứng minh vi phạm hợp đồng, đó là bằng chứng về lỗi phía production.
+**A production code or production configuration bug** is a flaw in real system behavior/configuration: a service emits the wrong payload, skips validation, a real adapter queries the wrong warehouse, a listener is unregistered in deployment config, a migration is broken, or a transaction on the production path is never opened. If a test with valid preconditions and a matching production model still proves a contract violation, that is evidence of a production bug.
 
-**Lỗi trong chính đặc tả/assertion** là trường hợp test mong sai. Ví dụ: đơn bị từ chối hợp lệ nhưng test vẫn mong `OrderSubmitted`; hoặc test đồng nhất “event nguồn đã publish” với “listener AFTER_COMMIT đã chạy”. Đây không phải lỗi production chỉ vì assertion fail.
+**An error in the specification/assertion itself** occurs when the test expects the wrong thing. For example: an order is validly rejected yet the test still expects `OrderSubmitted`; or the test equates "source event published" with "AFTER_COMMIT listener ran". This is not a production bug simply because an assertion failed.
 
-| Tiêu chí | Nghiêng về lỗi test | Nghiêng về lỗi production |
+| Criterion | Leans toward test error | Leans toward production bug |
 | --- | --- | --- |
-| Chỉ xảy ra khi bootstrap module cô lập | Thiếu bean ngoài module, test import/fixture sai | Vẫn có thể là production nếu module bắt buộc tự đủ dependency nhưng không đáp ứng |
-| Xảy ra trong integration context gần production | Có thể do test secrets/DB/clock giả | Tăng xác suất lỗi wiring, query, validation, listener thực |
-| `@TestConfiguration` cấp fake đúng hợp đồng và test chuyển xanh | Có bằng chứng setup thiếu | Chưa loại trừ lỗi adapter thật |
-| Context hợp lệ; Act chấp nhận; payload event sai | Ít phù hợp với lỗi setup | Service tạo event sai |
-| `PublishedEvents` có nguồn, `Scenario` chờ outcome timeout | Có thể sai bootstrap/transaction của test | Có thể listener production lỗi; cần thêm bằng chứng |
-| `ApplicationModules.verify()` fail | Test invocation đơn giản thường không phải nguyên nhân | Source dependency/module metadata vi phạm kiến trúc |
+| Occurs only when bootstrapping an isolated module | Missing cross-module bean, wrong test import/fixture | Could still be production if the module must satisfy its own dependency yet fails |
+| Occurs in a production-like integration context | Could be fake test secrets/DB/clock | Raises probability of real wiring, query, validation, or listener bugs |
+| `@TestConfiguration` supplies a contract-compliant fake and test turns green | Evidence of missing setup | Does not yet rule out real adapter bugs |
+| Valid context; Act accepts; event payload wrong | Unlikely to be setup error | Service constructs wrong event |
+| `PublishedEvents` has source, `Scenario` outcome wait times out | Could be test bootstrap/transaction flaw | Could be failing production listener; needs more evidence |
+| `ApplicationModules.verify()` fails | Simple test invocation is rarely the cause | Source dependencies/module metadata violate architecture |
 
-**Không dùng quy tắc tuyệt đối** như “`Failed to load ApplicationContext` = lỗi test”. Production thật cũng có thể không khởi động vì thiếu bean/cấu hình. Tương tự, một `AssertionError` có thể do fixture sai hoặc bug nghiệp vụ. Phải xác nhận nơi gây khác biệt.
+**Avoid absolute rules** like "`Failed to load ApplicationContext` = test error". Real production can also fail to start from a missing bean/config. Likewise, an `AssertionError` can stem from a bad fixture or a business bug. Always verify where the discrepancy originates.
 
-## 2. Đọc lỗi theo pha: compile → bootstrap → Arrange → Act → Assert
+## 2. Read Failures by Phase: Compile → Bootstrap → Arrange → Act → Assert
 
-Nên phân loại sự cố theo **bước đầu tiên không đạt**, không theo exception cuối cùng trong log dài.
+Classify failures by the **first step that fails**, not by the last exception in a long log.
 
-| Pha | Triệu chứng điển hình | Câu hỏi đầu tiên | Phép kiểm phù hợp |
+| Phase | Typical symptom | First question | Appropriate check |
 | --- | --- | --- | --- |
-| **Compile/test discovery** | `cannot find symbol`, test không được tìm thấy | Import/package/version test có đúng không? | Kiểm tra Java source và dependency phiên bản |
-| **Bootstrap** | `Failed to load ApplicationContext` + `NoSuchBeanDefinitionException` | Bean không tồn tại trong context nào? | Xem `@ApplicationModuleTest` mode, module, bean definitions |
-| **Arrange** | `DataIntegrityViolationException`; fixture thiếu trạng thái | Dữ liệu có thỏa precondition không? | Validate fixture, `flush`/readback khi cần |
-| **Act** | `IllegalStateException` do nhánh nghiệp vụ | Service từ chối đúng hay sai? | Ghi input, state trước/sau Act, business rule |
-| **Event assertion** | Expected one `OrderSubmitted`, actual zero/two | Có publish, type và ID đúng không? | `PublishedEvents` lọc type/correlation ID |
-| **Async/transaction wait** | `Scenario` timeout | Listener có trong context? Commit đã xảy ra? | Bean introspection, transaction boundary, callback logs |
-| **Architecture** | `ApplicationModules.verify()` báo violation | Import API nội bộ hoặc cycle nào? | Source dependency graph và exposed interfaces |
+| **Compile/test discovery** | `cannot find symbol`, test not discovered | Are imports/packages/test versions right? | Inspect Java source and dependency versions |
+| **Bootstrap** | `Failed to load ApplicationContext` + `NoSuchBeanDefinitionException` | Which context lacks the bean? | Check `@ApplicationModuleTest` mode, module, bean definitions |
+| **Arrange** | `DataIntegrityViolationException`; fixture lacks state | Does data satisfy preconditions? | Validate fixtures, `flush`/readback as needed |
+| **Act** | `IllegalStateException` from business branch | Did the service reject rightly or wrongly? | Record inputs, pre/post-Act state, business rules |
+| **Event assertion** | Expected one `OrderSubmitted`, actual zero/two | Was it published with the right type and ID? | `PublishedEvents` filtered by type/correlation ID |
+| **Async/transaction wait** | `Scenario` timeout | Is listener in context? Did commit happen? | Bean introspection, transaction boundary, callback logs |
+| **Architecture** | `ApplicationModules.verify()` reports violation | Which internal API import or cycle? | Source dependency graph and exposed interfaces |
 
-Một stack trace bootstrap **minh họa**, không phải log được chạy từ bài:
+An **illustrative** bootstrap stack trace, not a log executed from this lesson:
 
 ```text
 java.lang.IllegalStateException: Failed to load ApplicationContext
@@ -52,29 +52,29 @@ Caused by: org.springframework.beans.factory.NoSuchBeanDefinitionException:
   'com.example.shop.inventory.api.StockAvailability' available
 ```
 
-Kết luận hợp lệ duy nhất từ đoạn log trên: **`OrderSubmissionService` không được inject `StockAvailability` trong context hiện tại**. Chưa đủ chứng minh production thiếu implementation. Phải biết test đang chạy `STANDALONE`, có fake bean không, và ứng dụng thật có adapter phù hợp không.
+The only valid conclusion from that excerpt: **`OrderSubmissionService` was not injected with `StockAvailability` in the current context**. It is not enough to prove production lacks an implementation. You must check whether the test runs in `STANDALONE`, whether a fake bean exists, and whether the real app has a matching adapter.
 
-### Dùng một cây quyết định ngắn
+### Use a Short Decision Tree
 
 ```mermaid
 flowchart TD
-    A["JUnit thất bại"] --> B{"ApplicationContext đã khởi động?"}
-    B -->|"Không"| C["Đọc root cause và module bootstrap"]
-    C --> D{"Chỉ test scope thiếu bean?"}
-    D -->|"Có"| E["Sửa test boundary/fake theo hợp đồng"]
-    D -->|"Không hoặc chưa rõ"| F["Đối chứng cấu hình production-like"]
-    B -->|"Có"| G{"Fixture thỏa precondition?"}
-    G -->|"Không"| H["Sửa Arrange/expectation"]
-    G -->|"Có"| I{"Use case vi phạm hợp đồng?"}
-    I -->|"Có"| J["Tái hiện bằng test tối thiểu và sửa production"]
-    I -->|"Không/không rõ"| K["Xem event type, listener, commit, DB visibility"]
+    A["JUnit fails"] --> B{"ApplicationContext started?"}
+    B -->|"No"| C["Read root cause and module bootstrap"]
+    C --> D{"Only test scope missing bean?"}
+    D -->|"Yes"| E["Fix test boundary/fake per contract"]
+    D -->|"No or unclear"| F["Compare against production-like config"]
+    B -->|"Yes"| G{"Fixture satisfies preconditions?"}
+    G -->|"No"| H["Fix Arrange/expectations"]
+    G -->|"Yes"| I{"Use case violates contract?"}
+    I -->|"Yes"| J["Reproduce with minimal test and fix production"]
+    I -->|"No/unclear"| K["Check event type, listener, commit, DB visibility"]
 ```
 
-Điểm quan trọng là **từng phép đối chứng chỉ thay một biến**. Nếu đồng thời đổi bootstrap mode, sửa production service, bật mọi profile và tăng timeout, một test xanh trở lại không cho biết sửa đổi nào đã giải quyết nguyên nhân.
+The crucial rule is **changing only one variable per controlled comparison**. If you simultaneously change bootstrap mode, edit the production service, enable every profile, and raise timeouts, a test turning green tells you nothing about which edit fixed the cause.
 
-## 3. Kịch bản Java xuyên module để làm đối chứng
+## 3. Cross-Module Java Scenario for Controlled Comparison
 
-Ta dùng hai module mặc định dưới package gốc `com.example.shop`:
+We use two default modules under root package `com.example.shop`:
 
 ```text
 src/main/java/com/example/shop/
@@ -96,11 +96,11 @@ src/test/java/com/example/shop/
     └── OrderSubmissionModuleTests.java
 ```
 
-Module `orders` cần hỏi tồn kho qua **public port** `StockAvailability`. Nó không được import repository nội bộ của `inventory`. Trong ví dụ, một đơn được chấp nhận khi SKU hợp lệ, quantity dương và tồn kho xác nhận đủ hàng; sau đó phải publish **đúng một** `OrderSubmitted` với quantity gốc.
+The `orders` module needs to query stock via the **public port** `StockAvailability`. It must not import `inventory`'s internal repository. In this example, an order is accepted when the SKU is valid, quantity is positive, and stock confirms availability; it must then publish **exactly one** `OrderSubmitted` with the original quantity.
 
-### 3.1. API của inventory và module dependency rule
+### 3.1. Inventory API and Module Dependency Rule
 
-Tệp `inventory/api/StockAvailability.java`:
+File `inventory/api/StockAvailability.java`:
 
 ```java
 package com.example.shop.inventory.api;
@@ -110,14 +110,14 @@ public interface StockAvailability {
 }
 ```
 
-Tệp `inventory/api/package-info.java`:
+File `inventory/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("availability")
 package com.example.shop.inventory.api;
 ```
 
-Tệp `orders/package-info.java`:
+File `orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -125,9 +125,9 @@ Tệp `orders/package-info.java`:
 package com.example.shop.orders;
 ```
 
-Các annotation ở `package-info.java` mô tả API exposure và giới hạn phụ thuộc. Chúng **không tự tạo Spring bean** cho `StockAvailability`. Đây là khác biệt cốt lõi giữa **hợp lệ về kiến trúc** và **đầy đủ về runtime wiring**.
+The annotations in `package-info.java` describe API exposure and dependency restrictions. They **do not automatically create a Spring bean** for `StockAvailability`. That is the core difference between **architectural validity** and **runtime wiring completeness**.
 
-Một adapter mẫu thuộc module `inventory`:
+A sample adapter inside `inventory`:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -140,7 +140,7 @@ class InventoryStockAdapter implements StockAvailability {
 
     @Override
     public boolean available(String sku, int quantity) {
-        // Adapter tối giản cho ví dụ; production thật có thể đọc DB.
+        // Minimal adapter for the example; real production might query a DB.
         return sku.startsWith("SKU-")
                 && quantity > 0
                 && quantity <= 10;
@@ -148,11 +148,11 @@ class InventoryStockAdapter implements StockAvailability {
 }
 ```
 
-Adapter này có thể được tạo trong application context đầy đủ. Nhưng một test `@ApplicationModuleTest` của **orders** ở chế độ mặc định `STANDALONE` không được giả định sẽ bootstrap bean thuộc module **inventory**.
+This adapter can be instantiated in the full application context. However, an `@ApplicationModuleTest` for **orders** in default `STANDALONE` mode must not assume beans belonging to **inventory** are bootstrapped.
 
-### 3.2. Service và event production đúng hợp đồng
+### 3.2. Contract-Compliant Production Service and Event
 
-Tệp `orders/OrderSubmitted.java`:
+File `orders/OrderSubmitted.java`:
 
 ```java
 package com.example.shop.orders;
@@ -166,7 +166,7 @@ public record OrderSubmitted(
 }
 ```
 
-Tệp `orders/OrderSubmissionService.java`:
+File `orders/OrderSubmissionService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -209,11 +209,11 @@ public class OrderSubmissionService {
 }
 ```
 
-Tệp `ShopApplication.java` có `@SpringBootApplication` tại `com.example.shop`. Phần tiếp theo chỉ sử dụng **một lớp service này** và một public port để cho thấy: *cùng một production code đúng* có thể fail khi test setup thiếu; *cùng test setup đúng* có thể phát hiện một bug production thật.
+`ShopApplication.java` carries `@SpringBootApplication` at `com.example.shop`. The next sections use **this same service class** and public port to show how *the exact same sound production code* can fail when test setup is incomplete, and how *the exact same sound test setup* catches a genuine production bug.
 
-## 4. Đối chứng A — production đúng, @ApplicationModuleTest thiếu bean
+## 4. Comparison A — Production Is Right, @ApplicationModuleTest Lacks a Bean
 
-Một module test không import test double:
+A module test without importing a test double:
 
 ```java
 package com.example.shop.orders;
@@ -230,16 +230,16 @@ class BrokenOrderModuleTests {
 
     @Test
     void submitsOrder() {
-        // Không chạy được nếu StockAvailability bean vắng mặt.
+        // Cannot run if the StockAvailability bean is absent.
     }
 }
 ```
 
-Giả sử `orders` được bootstrap ở `STANDALONE` và không có bean `StockAvailability` từ test setup. Context không thể tạo `OrderSubmissionService` vì thiếu constructor dependency. **Bài test chưa tới phần Act**. Đây là bằng chứng mạnh về **thiếu test wiring**, không phải bằng chứng `submit(…)` có bug.
+Suppose `orders` bootstraps in `STANDALONE` and no `StockAvailability` bean comes from test setup. The context cannot instantiate `OrderSubmissionService` due to the missing constructor dependency. **The test never reaches Act**. This is strong evidence of **missing test wiring**, not evidence of a bug in `submit(…)`.
 
-### 4.1. Sửa bằng một fake đúng hợp đồng
+### 4.1. Fix with a Contract-Compliant Fake
 
-Tệp test hoàn chỉnh:
+Complete test file:
 
 ```java
 package com.example.shop.orders;
@@ -273,7 +273,7 @@ class OrderSubmissionModuleTests {
 
         @Bean
         StockAvailability stockAvailability() {
-            // Quy tắc fake có chủ đích và có thể dự đoán.
+            // Purposeful and predictable fake rules.
             return (sku, quantity) ->
                     sku.startsWith("SKU-")
                     && quantity > 0
@@ -327,19 +327,19 @@ class OrderSubmissionModuleTests {
 }
 ```
 
-Lý do bài test này đáng tin hơn cách “mở scan toàn ứng dụng”:
+Why this test is more trustworthy than "opening app-wide component scan":
 
-1. Giữ **service production thật** và public `StockAvailability` port; chỉ thay thế phần **ngoài module đang test** bằng fake.
-2. Sửa **chính xác một thiếu sót** của `STANDALONE`: có bean đáp ứng constructor dependency.
-3. Assertion `getBeanNamesForType(…)` đưa ra bằng chứng rằng context đã có đúng một ứng viên theo type.
-4. `PublishedEvents` kiểm chứng event nguồn theo `orderId`, payload và số lần; không chỉ xác nhận service không ném exception.
-5. Negative test kiểm chứng nhánh từ chối, tránh fake “luôn true” làm mọi input được chấp nhận.
+1. Keeps the **real production service** and public `StockAvailability` port; replaces only the part **outside the module under test** with a fake.
+2. Fixes **precisely one omission** of `STANDALONE`: providing a bean to satisfy the constructor dependency.
+3. The `getBeanNamesForType(…)` assertion supplies evidence that the context has exactly one candidate of that type.
+4. `PublishedEvents` verifies the source event by `orderId`, payload, and count; not merely asserting the service threw no exception.
+5. The negative test checks the rejection branch, preventing an "always true" fake from accepting every input.
 
-**Giới hạn:** Bài test này **không kiểm chứng `InventoryStockAdapter` thật** hoặc SQL tồn kho. Nó kiểm chứng hợp đồng của **orders module với một port được mô phỏng**. Nếu production adapter sai, module test này vẫn có thể pass. Một integration test dùng adapter thật phải bảo vệ phần đó.
+**Limitation:** This test **does not verify the real `InventoryStockAdapter`** or inventory SQL. It verifies the contract of the **orders module against a simulated port**. If the production adapter is broken, this module test can still pass. An integration test using the real adapter must guard that part.
 
-### 4.2. Khi nào thay fake bằng DIRECT_DEPENDENCIES?
+### 4.2. When to Replace the Fake with DIRECT_DEPENDENCIES?
 
-Nếu mục tiêu là kiểm tra wiring **orders ↔ inventory** thật, có thể dùng:
+If the goal is testing real **`orders` ↔ `inventory`** wiring, you can use:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -347,24 +347,24 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 
 @ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrdersInventoryIntegrationTests {
-    // Inject OrderSubmissionService và kiểm tra với inventory thật.
+    // Inject OrderSubmissionService and test with real inventory.
 }
 ```
 
-Đây là **mẫu định nghĩa lớp integration test**, không phải bài test hoàn chỉnh. `DIRECT_DEPENDENCIES` mở các module mà **orders trực tiếp phụ thuộc**, có thể bao gồm `inventory` theo module graph. Nếu adapter inventory cần JPA, datasource hoặc migration, integration test phải chuẩn bị những thứ ấy. Không dùng mode rộng hơn chỉ để làm một unit-level module test khởi động.
+This is an **integration test class definition pattern**, not a complete test. `DIRECT_DEPENDENCIES` opens modules that **`orders` directly depends on**, which can include `inventory` per the module graph. If inventory's adapter requires JPA, a datasource, or migrations, the integration test must provide them. Do not use a wider mode solely to get a unit-level module test to start.
 
-## 5. Đối chứng B — test setup đúng nhưng production code publish sai
+## 5. Comparison B — Test Setup Is Right Yet Production Code Publishes Wrongly
 
-Giữ nguyên fake và ba test ở phần 4.1. Giả sử trong `OrderSubmissionService` có một lỗi do refactor: khi tạo event, developer tăng quantity thêm một:
+Keep the exact same fake and three tests from section 4.1. Suppose `OrderSubmissionService` picks up a bug during refactoring: when constructing the event, the developer increments quantity by one:
 
 ```java
-// Đoạn LỖI được đưa vào trong OrderSubmissionService.submit(...).
-// Các validation và lời gọi stock.available(...) vẫn đúng.
+// BUGGY snippet introduced into OrderSubmissionService.submit(...).
+// Validations and stock.available(...) calls remain unchanged.
 publisher.publishEvent(new OrderSubmitted(
-        orderId, sku, quantity + 1)); // Bug production.
+        orderId, sku, quantity + 1)); // Production bug.
 ```
 
-Với stimulus `submit(orderId, "SKU-BOOK", 3)`:
+With stimulus `submit(orderId, "SKU-BOOK", 3)`:
 
 ```text
 Input:           quantity = 3
@@ -373,46 +373,46 @@ Service event:   quantity = 4  <-- violation
 Test expected:   quantity = 3
 ```
 
-Test `acceptedOrderPublishesCorrectPayload` **khởi động context thành công**, lời gọi `submit` đi hết nhánh hợp lệ, và `PublishedEvents` ghi nhận event. Nhưng assertion `event.quantity() == quantity` fail. Đây là một **production behavior defect** được test setup hợp lệ phát hiện.
+`acceptedOrderPublishesCorrectPayload` **starts the context cleanly**, `submit` follows the valid branch, and `PublishedEvents` records the event. Yet the `event.quantity() == quantity` assertion fails. This is a **production behavior defect** caught by a valid test setup.
 
-Không nên “sửa” bằng cách đổi expectation thành 4 hoặc cho fake trả một giá trị làm nhánh code bị bỏ qua. Hãy sửa đúng dòng trong production:
+Never "fix" this by changing the expectation to 4 or making the fake return a value that bypasses the branch. Fix the exact line in production:
 
 ```java
 publisher.publishEvent(new OrderSubmitted(
         orderId, sku, quantity));
 ```
 
-### 5.1. Thử nghiệm có kiểm soát
+### 5.1. Controlled Experiment
 
-| Lần chạy | Production code | Test configuration | Kết quả kỳ vọng | Suy luận |
+| Run | Production code | Test configuration | Expected result | Inference |
 | --- | --- | --- | --- | --- |
-| A | Đúng | Không có fake `StockAvailability` | Bootstrap fail | Setup của module test thiếu dependency |
-| B | Đúng | Có fake hợp đồng rõ ràng | Event đúng payload, test pass | Cấu hình module test đã đủ cho hợp đồng này |
-| C | `quantity + 1` | Giữ y nguyên fake | Test assertion payload fail | Bug nằm trong behavior production |
-| D | Sửa lại `quantity` | Giữ nguyên fake | Test pass | Thay đổi production code giải quyết violation |
+| A | Correct | No `StockAvailability` fake | Bootstrap fails | Module test setup lacks dependency |
+| B | Correct | Clear contract fake | Right event payload, test passes | Module test config suffices for this contract |
+| C | `quantity + 1` | Same exact fake kept | Payload assertion fails | Bug resides in production behavior |
+| D | Fixed back to `quantity` | Same fake kept | Test passes | Production code change resolved violation |
 
-Chính việc **chỉ thay một biến ở mỗi lần** khiến kết luận có căn cứ. Nếu bạn vừa thêm fake vừa sửa service, việc test xanh lại không phân biệt nguyên nhân.
+Changing **only one variable at a time** makes the conclusion grounded. If you both add a fake and edit the service at once, the test turning green fails to isolate the cause.
 
-### 5.2. Không để test double che lỗi của chính dependency
+### 5.2. Do Not Let a Test Double Mask Bugs in the Dependency Itself
 
-Giả sử `InventoryStockAdapter` trong production có bug:
+Suppose `InventoryStockAdapter` in production has a bug:
 
 ```java
-// Ví dụ sai trong adapter thật:
-return quantity <= 100; // Đáng lẽ chỉ đủ tối đa 10.
+// Buggy example in real adapter:
+return quantity <= 100; // Should only allow up to 10.
 ```
 
-Test `orders` dùng fake vẫn pass vì **adapter thật không được chạy**. Vì thế cần một kiểm thử khác:
+The `orders` test using the fake still passes because **the real adapter never ran**. Therefore additional tests are required:
 
-- Unit/contract test trực tiếp `InventoryStockAdapter` với `quantity = 11` phải từ chối.
-- Integration test bootstrap inventory thật với dữ liệu kho và assertion theo contract.
-- Test xuyên module khi behavior phụ thuộc đồng thời đơn hàng và tồn kho thật.
+- Unit/contract test directly on `InventoryStockAdapter` ensuring `quantity = 11` rejects.
+- Integration test bootstrapping real inventory with stock data and contract assertions.
+- Cross-module test when behavior depends simultaneously on real orders and real inventory.
 
-**Test pass chỉ có ý nghĩa trong boundary mà test đã thật sự khởi động và quan sát.** Đây là nguyên tắc quan trọng để tránh kết luận sai rằng “production đúng vì mọi module test đều xanh”.
+**A passing test is meaningful only within the boundary that the test actually booted and observed.** This principle prevents falsely concluding "production works because every module test is green".
 
-## 6. Listener không có trong test khác với listener production bị lỗi
+## 6. Listener Missing in Test Differs from Broken Production Listener
 
-Sự nhầm lẫn thường gặp thứ hai là `Scenario` timeout. Khi module `orders` publish `OrderSubmitted` và module `notifications` nhận event, dependency tĩnh đi theo chiều:
+A second common confusion is `Scenario` timeouts. When `orders` publishes `OrderSubmitted` and `notifications` receives it, static dependencies point in this direction:
 
 ```text
 notifications -- imports orders.OrderSubmitted --> orders
@@ -421,11 +421,11 @@ Runtime event:
 orders -- publish OrderSubmitted --> notifications listener
 ```
 
-Một `@ApplicationModuleTest` đặt ở **orders** mặc định bootstrap orders, không tự nạp consumer `notifications`. Kể cả `DIRECT_DEPENDENCIES` từ orders cũng **không đảm bảo** nạp module **phụ thuộc vào** orders. Nếu test trong orders cố chờ `NotificationPrepared`, timeout có thể là **lỗi thiết kế phạm vi test**, không phải listener production sai.
+An `@ApplicationModuleTest` placed in **`orders`** bootstraps `orders` by default and does not automatically load consumer `notifications`. Even `DIRECT_DEPENDENCIES` from `orders` **does not guarantee** loading modules that **depend on** `orders`. If a test in `orders` tries to wait for `NotificationPrepared`, timing out can be a **test scope design mistake**, not a broken production listener.
 
-### 6.1. Kiểm chứng listener trong chính module consumer
+### 6.1. Verifying the Listener Inside the Consumer Module Itself
 
-Giả sử production có:
+Suppose production has:
 
 ```java
 package com.example.shop.notifications;
@@ -436,7 +436,7 @@ public record NotificationPrepared(UUID orderId) {
 }
 ```
 
-Listener thuộc module notifications:
+Listener belonging to `notifications`:
 
 ```java
 package com.example.shop.notifications.internal;
@@ -465,7 +465,7 @@ public class OrderNotificationListener {
 }
 ```
 
-Đặt test tại `com.example.shop.notifications`:
+Place the test in `com.example.shop.notifications`:
 
 ```java
 package com.example.shop.notifications;
@@ -515,28 +515,28 @@ class NotificationListenerModuleTests {
 }
 ```
 
-Test này xác minh **listener bean có mặt** và consumer phản ứng với event public đúng hợp đồng. Nó không cần gọi service bên trong orders vì trọng tâm là **hành vi của notifications**. Kết hợp với publisher module test ở phần 4 để tách hai contract.
+This test verifies **the listener bean is present** and the consumer reacts to the public event per contract. It does not need to call services inside `orders` because the focus is **`notifications`'s behavior**. Pair it with the publisher module test in section 4 to separate the two contracts.
 
-### 6.2. Listener bean có nhưng callback không chạy?
+### 6.2. Listener Bean Exists Yet Callback Does Not Run?
 
-Khi `getBeanNamesForType(…)` đã tìm thấy listener, hãy xem:
+Once `getBeanNamesForType(…)` locates the listener, inspect:
 
-- `@EventListener` method có nhận đúng event type không?
-- Có `@TransactionalEventListener(AFTER_COMMIT)` nhưng transaction chưa commit không?
-- Bean có condition/SpEL lọc event không?
-- Listener `@Async` có exception trong worker thread không?
-- Result event có đúng type và `matching(orderId)` không?
-- Listener chỉ thay đổi database state mà **không hề phát outcome event** theo contract không?
+- Does the `@EventListener` method accept the right event type?
+- Is there an `@TransactionalEventListener(AFTER_COMMIT)` awaiting an uncommitted transaction?
+- Does the bean have a condition/SpEL filter dropping events?
+- Did an `@Async` listener throw an exception on a worker thread?
+- Does the outcome event have the right type and `matching(orderId)`?
+- Does the listener only mutate database state without **ever emitting an outcome event** in the contract?
 
-Một bean tồn tại không đồng nghĩa invocation thành công, nhưng **không có bean** là bằng chứng tốt để dừng điều tra logic callback và sửa test bootstrap/registration trước.
+A bean existing does not guarantee invocation succeeds, yet **no bean existing** is strong evidence to pause investigating callback logic and fix test bootstrap/registration first.
 
-## 7. Test profile, conditional configuration và test double làm sai kết luận
+## 7. Test Profiles, Conditional Configuration, and Test Doubles Misleading Conclusions
 
-Ngay cả khi module scope đúng, cấu hình test khác production vẫn có thể tạo false negative hoặc false positive.
+Even with the right module scope, test settings diverging from production can create false negatives or false positives.
 
-### 7.1. @Profile / @ConditionalOnProperty loại listener
+### 7.1. @Profile / @ConditionalOnProperty Excluding the Listener
 
-Ví dụ một listener được bật theo property:
+Example of a property-gated listener:
 
 ```java
 @Component
@@ -549,7 +549,7 @@ public class OrderNotificationListener {
 }
 ```
 
-Nếu test không cấp `notifications.enabled=true`, bean có thể **không được đăng ký**. Trong bài test chẩn đoán cụ thể, có thể dùng:
+If the test omits `notifications.enabled=true`, the bean may **not be registered**. In a targeted diagnostic test, you can use:
 
 ```java
 @ApplicationModuleTest
@@ -559,19 +559,19 @@ class NotificationsEnabledModuleTests {
 }
 ```
 
-Đây là các đoạn minh họa **biến thể có điều kiện**, không phải phiên bản mới để chạy song song với listener không điều kiện ở phần 6. Cần import `org.springframework.boot.autoconfigure.condition.ConditionalOnProperty` và `org.springframework.test.context.TestPropertySource`.
+These snippets illustrate **a conditional variant**, not a second version to run alongside the unconditional listener in section 6. Import `org.springframework.boot.autoconfigure.condition.ConditionalOnProperty` and `org.springframework.test.context.TestPropertySource`.
 
-Phân loại chính xác:
+Classify carefully:
 
-- Nếu **chỉ test** thiếu property mà cấu hình production chủ đích bật listener: lỗi test configuration.
-- Nếu **production deployment** cũng thiếu property bắt buộc và listener cần thiết không hoạt động: lỗi cấu hình production, không phải “chỉ là test”.
-- Nếu listener **phải mặc định tắt** theo contract, test chờ outcome dù không bật feature có thể đang **kỳ vọng sai**.
+- If **only the test** lacks the property while production config intentionally enables the listener: test configuration error.
+- If **production deployment** also lacks the required property and a needed listener fails to run: production configuration bug, not "just a test issue".
+- If the listener **must default to off** per contract, a test expecting outcomes without turning the feature on may have **wrong expectations**.
 
-Với `@Profile("notifications")`, dùng cùng cách đối chiếu active profiles của test với contract triển khai. Không bật profile production thật trong CI chỉ để đạt test nếu profile đó kết nối gateway, credentials hoặc dữ liệu bên ngoài.
+With `@Profile("notifications")`, similarly compare the test's active profiles against the deployment contract. Never enable a real production profile in CI just to pass a test if that profile connects to live gateways, secrets, or external data.
 
-### 7.2. Test double phải chứng minh được contract, không chỉ khiến context xanh
+### 7.2. Test Doubles Must Exercise Contract Branches, Not Just Make the Context Green
 
-Một fake như:
+A fake like:
 
 ```java
 @Bean
@@ -580,9 +580,9 @@ StockAvailability stockAvailability() {
 }
 ```
 
-làm mọi đơn có thể vượt qua kiểm tra tồn kho. Nếu test cần kiểm tra nhánh không đủ hàng, fake này **không có khả năng tạo tình huống đó**. Kết quả fail từ negative test có thể là **test fixture sai**, không phải `OrderSubmissionService` bỏ qua stock.
+lets every order pass stock checks. If a test must verify the insufficient-stock branch, this fake **cannot produce that scenario**. A failing negative test in that case can be a **broken test fixture**, not `OrderSubmissionService` ignoring stock.
 
-Tối thiểu hãy kiểm tra giả định của fake:
+At minimum, verify the fake's assumptions:
 
 ```java
 @Test
@@ -598,51 +598,51 @@ void stockFakeSupportsBothBranches() {
 }
 ```
 
-Đây là đoạn method dùng các import JUnit, AssertJ và `StockAvailability` đã giới thiệu; trong dự án có thể đặt vào một test riêng. Fake không nhất thiết phải mô phỏng mọi quy tắc tồn kho, nhưng những nhánh mà module test phụ thuộc phải **được thiết kế có chủ đích**.
+This method uses JUnit, AssertJ, and `StockAvailability` already introduced; in a project it can sit in its own test. A fake does not have to model every inventory rule, yet the branches the module test relies on must be **designed purposefully**.
 
-### 7.3. Khi nào mocking làm test “quá xanh”?
+### 7.3. When Does Mocking Make Tests “Too Green”?
 
-Nếu mục tiêu là kiểm tra `OrderSubmissionService`, có thể fake **external port `StockAvailability`**. Nhưng không nên mock chính `OrderSubmissionService` rồi kết luận use case production đã publish đúng `OrderSubmitted`; khi ấy không còn chạy logic cần kiểm tra.
+If the goal is testing `OrderSubmissionService`, faking the **external port `StockAvailability`** is valid. However, do not mock `OrderSubmissionService` itself and conclude the production use case publishes `OrderSubmitted` properly; you are no longer running the logic under test.
 
-Tương tự, mock `ApplicationEventPublisher` để verify một lời gọi có thể hữu ích ở unit test, nhưng không thay `PublishedEvents` khi mục tiêu là kiểm tra event thực sự được phát trong module test. Hãy nói rõ **đối tượng thật và đối tượng giả** trong mỗi test.
+Similarly, mocking `ApplicationEventPublisher` to verify an invocation can help in unit tests, yet never replaces `PublishedEvents` when verifying real events published in a module test. Explicitly state **which objects are real and which are doubles** in every test.
 
-### 7.4. Bean overriding và duplicate test configuration
+### 7.4. Bean Overriding and Duplicate Test Configuration
 
-Nếu chuyển từ `STANDALONE` sang `DIRECT_DEPENDENCIES` nhưng vẫn `@Import` cùng một fake, context có thể có cả fake và adapter thật cùng type, gây `NoUniqueBeanDefinitionException`; nếu trùng **bean name**, có thể gây `BeanDefinitionOverrideException`. Hai lỗi này là **wiring setup** ở context hiện tại, không chứng minh thuật toán của service sai.
+If you switch from `STANDALONE` to `DIRECT_DEPENDENCIES` while still `@Import`ing the same fake, the context may contain both the fake and the real adapter of the same type, causing `NoUniqueBeanDefinitionException`; if they share a **bean name**, it may cause `BeanDefinitionOverrideException`. Both errors are **wiring setup issues** in the current context, not proof that the service's algorithm is wrong.
 
-`@Primary` hoặc `@Qualifier` có thể chọn **một trong nhiều bean khác tên**, nhưng không giải quyết được collision của **hai bean definition cùng tên**. Chọn một phạm vi kiểm thử rõ ràng: test contract với fake, hoặc integration với adapter thật.
+`@Primary` or `@Qualifier` can select **one among differently named beans**, yet cannot resolve a collision of **two bean definitions with the same name**. Choose one clear test scope: contract tests with a fake, or integration tests with the real adapter.
 
-## 8. Transaction và database: test có thể tạo lỗi mà production không có
+## 8. Transactions and Databases: Tests Can Create Failures Production Does Not Have
 
-Một khác biệt lớn giữa test và runtime là **điểm commit**. `@TransactionalEventListener(phase = AFTER_COMMIT)` không nhận event theo pha hậu commit cho đến khi transaction nguồn **commit thành công**.
+A major difference between tests and runtime is the **commit point**. `@TransactionalEventListener(phase = AFTER_COMMIT)` does not receive post-commit events until the source transaction **commits cleanly**.
 
-### 8.1. Test-managed transaction gây vòng chờ
+### 8.1. Test-Managed Transactions Creating a Wait Cycle
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```java
 @Test
 @Transactional
 void waitsForAfterCommitInsideOpenTestTransaction(
         Scenario scenario) {
-    // Stimulate publish event trong transaction của test.
-    // Ngay sau đó đợi listener AFTER_COMMIT.
-    // Commit thường chưa xảy ra trước khi method kết thúc.
+    // Stimulate publishing event inside the test's transaction.
+    // Immediately wait for AFTER_COMMIT listener.
+    // Commit normally does not happen before the method ends.
 }
 ```
 
-Spring Test thường rollback test-managed transaction sau method. Trong trường hợp này:
+Spring Test normally rolls back test-managed transactions after the method. In this case:
 
-1. `PublishedEvents` có thể thấy event **đã publish**.
-2. Listener `AFTER_COMMIT` chưa được kích hoạt vì transaction chưa commit.
-3. `Scenario` chờ result và timeout.
-4. Việc sửa `@Commit` trên method không tự giải quyết điểm chờ **ngay trong method**, vì commit vẫn ở cuối vòng đời test.
+1. `PublishedEvents` may see the event **published**.
+2. The `AFTER_COMMIT` listener has not fired because the transaction has not committed.
+3. `Scenario` waits for the result and times out.
+4. Adding `@Commit` to the method does not resolve waiting **inside the method**, because commit still happens at the end of the test lifecycle.
 
-Đây là lỗi **điều phối transaction của test** nếu đường chạy production thực sự commit đúng như thiết kế.
+This is a **test transaction coordination error** if the real production path commits cleanly as designed.
 
-### 8.2. Tạo transaction thực sự được commit trước bước chờ
+### 8.2. Create a Genuinely Committed Transaction Before Waiting
 
-Trong integration test có `PlatformTransactionManager`:
+In an integration test with a `PlatformTransactionManager`:
 
 ```java
 TransactionTemplate tx =
@@ -661,33 +661,33 @@ scenario.stimulate(() ->
                         .isEqualTo(orderId));
 ```
 
-**Điều kiện của snippet:** đây là **phần thân test tích hợp**, cần `transactionManager`, `publisher`, `scenario`, `orderId` và import `TransactionTemplate`. Listener phải thực sự dùng `@TransactionalEventListener(AFTER_COMMIT)` và publish `NotificationPrepared`. Không được để một `@Transactional` của test bao ngoài giữ transaction mở: `TransactionTemplate` mặc định dùng propagation `REQUIRED` nên có thể **chỉ tham gia**, không tạo commit độc lập.
+**Snippet prerequisites:** this is an **integration test body**, requiring `transactionManager`, `publisher`, `scenario`, `orderId`, and `TransactionTemplate` import. The listener must genuinely use `@TransactionalEventListener(AFTER_COMMIT)` and emit `NotificationPrepared`. Never wrap this inside an outer test `@Transactional` keeping a transaction open: `TransactionTemplate` defaults to `REQUIRED` propagation so it may **merely join** without committing independently.
 
-Nếu transaction nguồn đã commit mà listener thực vẫn lỗi, hoặc code production publish event **ngoài transaction** trong khi listener mặc định `fallbackExecution = false`, đó có thể là bug production transaction boundary. Cần đối chứng trên đường gọi thực (bao gồm lỗi self-invocation `@Transactional` không đi qua proxy), không chỉ chỉnh test.
+If the source transaction committed yet the real listener still fails, or production code publishes **outside a transaction** while the listener keeps `fallbackExecution = false`, that may be a production transaction-boundary bug. Verify along the real call path (including `@Transactional` self-invocation bypassing proxies), rather than tweaking only tests.
 
-### 8.3. H2/test slice khác production database
+### 8.3. H2/Test Slices Differing from the Production Database
 
-Một test `@DataJpaTest` dùng H2 có thể xanh nhưng production PostgreSQL vẫn gặp lỗi do SQL dialect, migration, enum mapping, collation, JSON type hoặc transaction isolation. Ngược lại, một test slice thiếu schema/seed đúng có thể đỏ trong khi truy vấn production hợp lệ.
+A `@DataJpaTest` using H2 can pass while production PostgreSQL still fails due to SQL dialect, migrations, enum mappings, collations, JSON types, or transaction isolation. Conversely, a test slice missing proper schemas/seeds can fail while production queries are valid.
 
-Để phân loại:
+To classify:
 
-| Hiện tượng | Bước đối chứng |
+| Symptom | Verification step |
 | --- | --- |
-| Test JPA fail `DataIntegrityViolationException` | Đọc constraint gốc; kiểm tra fixture và migration test |
-| H2 xanh, database tương thích production đỏ | Chạy integration DB đúng dialect/migration, xem SQL/DDL |
-| Repository đọc được row trong cùng transaction nhưng listener không thấy | Kiểm tra commit, connection/isolation và async thread |
-| `saveAndFlush` xanh nhưng dữ liệu không bền vững | Nhớ **flush không phải commit**; đọc lại sau commit độc lập |
-| Test slice thiếu bean ngoài JPA | Xem scope của slice; không vội sửa service production |
+| JPA test fails with `DataIntegrityViolationException` | Read root constraint; check fixtures and test migrations |
+| H2 green, production-equivalent DB red | Run DB integration with matching dialect/migrations, check SQL/DDL |
+| Repository sees row in same tx yet listener misses it | Check commits, connections/isolation, and async threads |
+| `saveAndFlush` green yet data not durable | Remember **flush is not commit**; re-read after independent commit |
+| Test slice lacks non-JPA bean | Check slice scope; do not rush to edit production services |
 
-Một test hạ tầng gần production, chẳng hạn Spring Boot integration test dùng database container và migration giống deployment, cung cấp bằng chứng mạnh hơn về behavior adapter thật. Nhưng nếu test chạy nhầm profile, secret hoặc schema khác, kết luận vẫn phải ghi rõ giới hạn.
+A production-like infrastructure test, such as a Spring Boot integration test running a containerized database and deployment migrations, gives stronger evidence about real adapter behavior. Still, if a test runs with wrong profiles, secrets, or schemas, note those limits clearly.
 
-## 9. Quy trình đối chứng thực tế: chỉ thay một biến mỗi lần
+## 9. Practical Comparison Workflow: Change Only One Variable at a Time
 
-Khi lỗi chưa rõ, dùng một quy trình hữu hạn thay vì thử nhiều annotation ngẫu nhiên.
+When a failure is unclear, follow a bounded workflow instead of trying random annotations.
 
-### Bước 1 — Ghi giả thuyết theo bằng chứng hiện có
+### Step 1 — Write a Hypothesis from Current Evidence
 
-Ví dụ:
+For example:
 
 ```text
 Failure: Failed to load ApplicationContext
@@ -699,31 +699,31 @@ Hypothesis: inventory adapter absent because only orders bootstrapped
 Confidence: hypothesis, not confirmed
 ```
 
-Không ghi “production service broken” nếu body của `@Test` chưa được thực hiện.
+Never write "production service broken" if the `@Test` body never executed.
 
-### Bước 2 — Kiểm tra contract của module đang test
+### Step 2 — Check the Contract of the Module Under Test
 
-Xác định một case có input/fixture và output rõ ràng. Với ví dụ: `submit(orderId, "SKU-BOOK", 3)` phải publish một `OrderSubmitted` cùng quantity 3. Phân biệt đường hợp lệ và nhánh từ chối quantity 11.
+Identify a case with clear inputs/fixtures and outputs. In our example: `submit(orderId, "SKU-BOOK", 3)` must publish one `OrderSubmitted` with quantity 3. Distinguish the valid path from the quantity 11 rejection path.
 
-### Bước 3 — Phép thử setup tối thiểu
+### Step 3 — Minimal Setup Experiment
 
-Trong context `STANDALONE`, thêm **một** fake `StockAvailability` qua `@TestConfiguration` và assert bean count. Nếu context khởi động và event test bắt đầu chạy, giả thuyết thiếu dependency trong test có bằng chứng hỗ trợ.
+In the `STANDALONE` context, add **one** `StockAvailability` fake via `@TestConfiguration` and assert bean count. If the context starts and the event test runs, your missing-test-dependency hypothesis has supporting evidence.
 
-### Bước 4 — Phép thử behavior với setup cố định
+### Step 4 — Behavior Experiment with Fixed Setup
 
-Giữ nguyên fake và stimulus, assert event type, count, payload và trạng thái. Nếu assertion fail như `quantity = 4` thay vì 3, test đã đưa ra bằng chứng về behavior lỗi **trên code thật đang chạy**.
+Keeping the fake and stimulus fixed, assert event type, count, payload, and state. If an assertion fails (such as `quantity = 4` instead of 3), the test provides evidence of a behavioral bug **in the real running code**.
 
-### Bước 5 — Phép thử adapter thật
+### Step 5 — Real Adapter Experiment
 
-Đổi **phạm vi kiểm thử** có chủ đích sang integration với `inventory` thật, tránh vừa import fake vừa thêm adapter. Nếu test chỉ fail khi adapter thật hoạt động, điều tra implementation/data/config của adapter, không mặc định service orders sai.
+Intentionally shift **test scope** to integration with real `inventory`, avoiding importing both the fake and the adapter. If the test fails only when the real adapter runs, investigate the adapter's implementation/data/config instead of blaming `orders`.
 
-### Bước 6 — Kiểm tra khác biệt runtime
+### Step 6 — Check Runtime Differences
 
-Đối chiếu profiles, `@ConditionalOnProperty`, transaction manager, datasource, schema, clock, timezone, feature flags và listener bean registration. Chỉ tập trung vào những yếu tố **có thể giải thích đúng failure đã quan sát**.
+Compare profiles, `@ConditionalOnProperty`, transaction managers, datasources, schemas, clocks, timezones, feature flags, and listener bean registrations. Focus strictly on factors **that can explain the exact observed failure**.
 
-### Bước 7 — Ghi điều gì đã chứng minh và điều gì chưa
+### Step 7 — Record What Is Proven and What Remains Unproven
 
-Ví dụ handoff:
+Handoff example:
 
 ```text
 Observed:
@@ -742,22 +742,22 @@ Next validation:
   - ApplicationModules.verify()
 ```
 
-### Bước 8 — Rerun đúng gate, tránh làm xanh giả
+### Step 8 — Re-run the Right Gates, Avoiding False Greens
 
-Sau khi sửa setup, chạy lại **test vừa fail**, rồi đến adapter/integration tests có liên quan. Nếu production code thật được sửa, thêm regression test vào bộ nhỏ nhất có thể bắt lại lỗi. Không sửa assertion/timeout/feature flag chỉ để bỏ triệu chứng mà không có giải thích nhân quả.
+After fixing setup, re-run **the failing test**, followed by related adapter/integration tests. If real production code changed, add a regression test to the smallest suite capable of catching it again. Never tweak assertions/timeouts/feature flags just to hide symptoms without a causal explanation.
 
-**Hai phép kiểm bổ trợ có ích:**
+**Two helpful controls:**
 
-- **Positive control:** một input hợp lệ phải tạo outcome mong đợi.
-- **Negative control:** một input bị từ chối không được tạo outcome. Nếu fake luôn trả `true`, negative control báo setup chưa đủ.
+- **Positive control:** a valid input must produce the expected outcome.
+- **Negative control:** a rejected input must not produce the outcome. If a fake always returns `true`, the negative control immediately flags insufficient setup.
 
-Không cần khởi động full application cho mọi phép thử. Mục tiêu là **một thử nghiệm có thể quy kết nguyên nhân**, không phải độ lớn của context.
+You do not need to start the full application for every check. The goal is **an experiment whose cause can be attributed**, not context size.
 
-## 10. Chặn kết luận sai bằng quality gate CI và bài thực hành
+## 10. Preventing Wrong Conclusions with CI Quality Gates and Practice
 
-### 10.1. Architecture verification không phải runtime wiring test
+### 10.1. Architecture Verification Is Not a Runtime Wiring Test
 
-Test kiểm chứng ranh giới:
+Boundary verification test:
 
 ```java
 package com.example.shop;
@@ -774,49 +774,49 @@ class ArchitectureVerificationTests {
 }
 ```
 
-Nếu `orders` import `inventory.internal.InventoryRepository` hoặc tạo cycle không hợp lệ, `verify()` có thể fail dù test với fake `StockAvailability` chạy được. Nếu `verify()` pass, nó **không chứng minh** một bean `StockAvailability` đã được đăng ký trong `STANDALONE` context.
+If `orders` imports `inventory.internal.InventoryRepository` or creates an illegal cycle, `verify()` can fail even while tests with a fake `StockAvailability` run fine. Conversely, `verify()` passing **does not prove** a `StockAvailability` bean is registered in a `STANDALONE` context.
 
-**Ba câu hỏi độc lập:**
+**Three independent questions:**
 
-1. `ApplicationModules.verify()`: *Dependency giữa module có hợp lệ không?*
-2. `@ApplicationModuleTest`: *Trong phạm vi context này, use case có hành vi đúng không?*
-3. Integration test: *Adapter, transaction, DB và listener thật có hoạt động đúng trong cấu hình cần triển khai không?*
+1. `ApplicationModules.verify()`: *Are cross-module dependencies valid?*
+2. `@ApplicationModuleTest`: *Within this context scope, does the use case behave properly?*
+3. Integration tests: *Do real adapters, transactions, DBs, and listeners work in the deployment configuration?*
 
-### 10.2. Gate CI theo loại lỗi cần bắt
+### 10.2. CI Gates by Error Type Caught
 
-| Gate | Điều cần chứng minh | Gợi ý failure |
+| Gate | What it proves | Failure hint |
 | --- | --- | --- |
-| Compile + test discovery | Source/test dependency và API tương thích | Không biên dịch, test không chạy |
-| Architecture | `ApplicationModules.verify()` | Import internal package, cycle, allowlist sai |
-| Module context smoke | Một bean port phù hợp, fixture hợp lệ | Test fake/profile/condition thiếu |
-| Module behavior | `PublishedEvents` đúng count, ID, payload | Bug service, test expectation sai |
-| Adapter contract | Implementation inventory thật trả đúng theo dữ liệu | Fake che lỗi adapter |
-| Consumer contract | Listener bean có mặt, `Scenario` outcome đúng | Sai bootstrap, event type, transaction |
-| Persistence integration | Schema/migration và dữ liệu sau commit | SQL dialect, constraint, isolation |
-| Production-like smoke | Cấu hình triển khai không thiếu dependency/feature | Production configuration thực sự sai |
+| Compile + test discovery | Source/test dependencies and APIs compatible | Fails to compile, tests undiscovered |
+| Architecture | `ApplicationModules.verify()` | Internal package imports, cycles, wrong allowlists |
+| Module context smoke | Matching port bean, valid fixtures | Missing test fake/profile/condition |
+| Module behavior | `PublishedEvents` exact count, ID, payload | Service bug, wrong test expectation |
+| Adapter contract | Real inventory implementation returns per data | Fake masking adapter bug |
+| Consumer contract | Listener bean present, `Scenario` outcome right | Wrong bootstrap, event type, transaction |
+| Persistence integration | Schema/migrations and post-commit data | SQL dialect, constraints, isolation |
+| Production-like smoke | Deployment config lacks no dependencies/features | Real production configuration bug |
 
-**Không mở profile production với secrets hoặc gateway thật trong CI không được cô lập**. “Production-like” nghĩa là **cấu trúc cấu hình/hạ tầng tương đương và an toàn**, không phải kết nối bừa tới dịch vụ sống.
+**Never enable production profiles with live secrets or real gateways in unisolated CI**. "Production-like" means **equivalent and safe configuration/infrastructure structure**, not hitting live services indiscriminately.
 
-### 10.3. Bài thực hành chẩn đoán
+### 10.3. Diagnostic Practice Exercises
 
-1. **Thiếu bean có chủ đích:** chạy `BrokenOrderModuleTests` trong `STANDALONE`. Viết kết luận chỉ từ `NoSuchBeanDefinitionException`; chưa đổ lỗi cho `submit`.
-2. **Sửa setup tối thiểu:** thêm `StockFixture`. Kiểm tra `getBeanNamesForType(StockAvailability.class)` trả đúng một ứng viên và positive/negative paths đều chạy.
-3. **Tạo bug production:** sửa production `quantity` thành `quantity + 1` trong event. Giữ nguyên test setup; chỉ ra assertion nào phát hiện bug.
-4. **Fake sai contract:** đổi fake thành `return true` cho mọi SKU/quantity. Chỉ ra vì sao `unavailableStockIsRejectedWithoutEvent` fail dù validation và publish code không đổi.
-5. **Đổi bootstrap mode:** dùng `DIRECT_DEPENDENCIES` với adapter inventory thật. Bỏ fake để không có hai bean cùng type. Phân biệt lỗi SQL của adapter với lỗi service orders.
-6. **Consumer đặt sai module:** ở test `orders` `STANDALONE` chờ `NotificationPrepared`; giải thích vì sao listener thuộc `notifications` không tự xuất hiện.
-7. **Property condition:** bật/tắt `notifications.enabled` và đo bean registration; phân biệt feature flag test với cấu hình production thiếu.
-8. **AFTER_COMMIT:** dùng test-managed transaction rollback rồi chờ listener hậu commit. Tạo một integration test commit thật trước khi chờ, không chỉ tăng timeout.
-9. **Database lệch dialect:** so kết quả một repository test trên H2 và database cùng dialect với deployment; không khẳng định production sai khi chưa tái hiện bằng schema/config phù hợp.
-10. **Architecture:** giữ test `ApplicationModules.verify()` và cố tình import một internal type để thấy lỗi kiến trúc không được giải quyết bằng `@MockBean` hoặc `@TestConfiguration`.
+1. **Intentional missing bean:** run `BrokenOrderModuleTests` in `STANDALONE`. Write a conclusion solely from `NoSuchBeanDefinitionException`; do not blame `submit`.
+2. **Minimal setup fix:** add `StockFixture`. Verify `getBeanNamesForType(StockAvailability.class)` returns one candidate and both positive/negative paths run.
+3. **Introduce production bug:** change production `quantity` to `quantity + 1` in the event. Keep the test setup unchanged; note which assertion catches the bug.
+4. **Contract-breaking fake:** change the fake to `return true` for all SKUs/quantities. Show why `unavailableStockIsRejectedWithoutEvent` fails even though validation and publishing code are untouched.
+5. **Switch bootstrap mode:** use `DIRECT_DEPENDENCIES` with the real inventory adapter. Remove the fake so there are not two beans of the same type. Separate adapter SQL bugs from `orders` service bugs.
+6. **Consumer in wrong module:** in an `orders` `STANDALONE` test, wait for `NotificationPrepared`; explain why `notifications`'s listener does not appear automatically.
+7. **Property condition:** toggle `notifications.enabled` and measure bean registration; distinguish a test feature flag from missing production config.
+8. **AFTER_COMMIT:** use a rolling-back test-managed transaction then wait for the post-commit listener. Build an integration test that genuinely commits before waiting instead of raising timeouts.
+9. **Database dialect mismatch:** compare repository test results on H2 vs. a database matching deployment dialect; do not claim production is broken until reproduced with matching schema/config.
+10. **Architecture:** keep `ApplicationModules.verify()` and deliberately import an internal type to see that architectural flaws cannot be solved by `@MockBean` or `@TestConfiguration`.
 
-**Tiêu chí đạt:** với mỗi failure, người học viết được **bằng chứng hiện có**, **giả thuyết gốc**, **một phép đối chứng chỉ thay một yếu tố**, **kết luận có giới hạn** và **test hồi quy tối thiểu**.
+**Completion criteria:** for each failure, the learner documents **observed evidence**, **root hypothesis**, **one single-variable comparison**, **bounded conclusion**, and **minimal regression test**.
 
-### 10.4. Kết luận
+### 10.4. Conclusion
 
-Không có phép thử duy nhất để kết luận một failure là “chỉ do test” hay “chắc chắn do production”. Cách hiệu quả là phân loại theo pha, dựng một **test setup hợp lệ nhưng cô lập**, kiểm tra cả positive/negative contract rồi **giữ setup cố định** khi kiểm chứng behavior thật. Với Spring Modulith, `@ApplicationModuleTest(STANDALONE)` thiếu external port có thể là lỗi test wiring; còn service tạo `OrderSubmitted` sai quantity vẫn là lỗi production dù context đã được sửa. Ngược lại, một test dùng fake xanh chưa chứng minh adapter, transaction, listener hay database production đúng. Duy trì architecture, module, adapter và integration quality gates riêng trong CI để tránh cả **false negative** và **false confidence**.
+There is no single test that proves whether a failure is "test-only" or "definitely production". The effective method is classifying by phase, building a **valid yet isolated test setup**, verifying both positive and negative contracts, and then **holding setup constant** while checking real behavior. In Spring Modulith, `@ApplicationModuleTest(STANDALONE)` lacking an external port may be test wiring; a service building `OrderSubmitted` with the wrong quantity remains a production bug even after the context is fixed. Conversely, a green test using a fake does not prove production adapters, transactions, listeners, or databases work. Maintain separate architecture, module, adapter, and integration quality gates in CI to avoid both **false negatives** and **false confidence**.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Application Module Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

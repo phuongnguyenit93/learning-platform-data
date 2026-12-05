@@ -1,18 +1,18 @@
-# Chuyển từ phiên trong bộ nhớ sang Redis và kiểm chứng qua hai nút
+# Migrating from In-Memory Sessions to Redis and Verifying Across Two Nodes
 
-Trong một ứng dụng Spring chạy trên một máy chủ, session trong bộ nhớ có thể đáp ứng nhu cầu ban đầu. Khi triển khai nhiều instance, mỗi instance có bộ nhớ riêng. Nếu request đầu tạo session ở node A nhưng request sau đến node B, B không biết trạng thái mà A đã lưu. Sticky session có thể giảm hiện tượng này, nhưng không chia sẻ dữ liệu và không bảo vệ tốt khi node restart.
+In a Spring application running on a single server, in-memory sessions can meet initial needs. When deploying multiple instances, each instance has its own memory. If the initial request creates a session on node A but a subsequent request reaches node B, B has no knowledge of the state A saved. Sticky sessions can mitigate this symptom, but they do not share data and do not protect well against node restarts.
 
-Spring Session tách API session khỏi nơi lưu trữ. Khi chuyển sang Redis, nhiều instance có thể đọc và ghi cùng repository. Bài thực hành này chuyển cấu hình in-memory sang Redis, chạy hai node từ cùng một ứng dụng, rồi xác minh một cookie có thể dùng qua lại giữa hai node. Sau đó kiểm tra restart, logout, TTL, lỗi cấu hình và cutover.
+Spring Session decouples the session API from the storage backend. Once switched to Redis, multiple instances can read and write to the same repository. This hands-on practice migrates an in-memory configuration to Redis, runs two nodes from the same application, and verifies that a single cookie works back and forth between the two nodes. Afterward, it verifies restarts, logout, TTL, misconfigurations, and cutover.
 
-## 1. Mục tiêu và kiến trúc đích
+## 1. Objectives and Target Architecture
 
-- Node A và node B chạy cùng phiên bản ứng dụng.
-- Cả hai kết nối cùng Redis deployment và namespace.
-- Cả hai dùng cùng cookie name, path, domain, serializer và chính sách session.
-- Session tạo ở A được đọc và cập nhật ở B.
-- Session vẫn tồn tại khi node tạo session restart, miễn Redis còn dữ liệu hợp lệ.
-- Invalidate ở một node có hiệu lực khi request tiếp theo tới node còn lại.
-- Không phụ thuộc sticky session.
+- Node A and node B run the same application version.
+- Both connect to the same Redis deployment and namespace.
+- Both use the same cookie name, path, domain, serializer, and session policy.
+- A session created on A is read and updated on B.
+- The session survives when the node that created it restarts, provided Redis still holds valid data.
+- Invalidation on one node takes effect when the next request reaches the other node.
+- No dependency on sticky sessions.
 
 ~~~mermaid
 flowchart LR
@@ -28,69 +28,69 @@ flowchart LR
     B <--> R
 ~~~
 
-Cookie chỉ mang session ID. Trạng thái session nằm trong Redis. Node A và B không cần chia sẻ heap; chúng cần thống nhất cách diễn giải ID và dữ liệu đã serialize.
+The cookie only carries the session ID. Session state resides in Redis. Nodes A and B do not need to share a heap; they need to agree on how to interpret the ID and the serialized data.
 
-## 2. Phân biệt session trong bộ nhớ và Spring Session Redis
+## 2. Distinguishing In-Memory Sessions from Spring Session Redis
 
-| Kiểu lưu | Nơi giữ trạng thái | Hành vi khi request sang node khác |
+| Storage Type | Where State Resides | Behavior When Requests Hit Another Node |
 |---|---|---|
-| HttpSession mặc định của Servlet container | Bộ nhớ của container/node | Node khác thường không tìm thấy session |
-| Spring Session với MapSessionRepository | Map trong bộ nhớ của ứng dụng | Mỗi instance có map riêng nếu không chia sẻ implementation |
-| Spring Session với Redis | Redis dùng chung | Mọi node có cùng cấu hình có thể tìm session |
-| Spring Session với JDBC | Database dùng chung | Mọi node có cùng schema/repository có thể tìm session |
+| Default Servlet container HttpSession | Container/node memory | Other nodes usually cannot find the session |
+| Spring Session with MapSessionRepository | Application in-memory Map | Each instance has its own map unless sharing an implementation |
+| Spring Session with Redis | Shared Redis | Any node with matching configuration can find the session |
+| Spring Session with JDBC | Shared database | Any node with matching schema/repository can find the session |
 
-MapSessionRepository hữu ích cho test hoặc ứng dụng đơn giản, nhưng không phải kho phân tán chỉ vì nó triển khai SessionRepository. Một Map trong JVM vẫn thuộc về một tiến trình.
+`MapSessionRepository` is useful for tests or simple applications, but it is not a distributed store merely because it implements `SessionRepository`. A `Map` inside a JVM still belongs to a single process.
 
-Trong bài này, mục tiêu là ứng dụng Servlet dùng Spring Session Redis. Nếu ứng dụng dùng WebFlux, phải dùng WebSession và reactive Redis repository tương ứng; không áp dụng filter Servlet hoặc HttpSession trực tiếp cho WebFlux.
+In this guide, the target is a Servlet application using Spring Session Redis. If the application uses WebFlux, it must use `WebSession` and the corresponding reactive Redis repository; do not apply Servlet filters or `HttpSession` directly to WebFlux.
 
-## 3. Kiểm kê trước khi chuyển đổi
+## 3. Pre-Migration Inventory
 
-Ghi nhận:
+Record the following:
 
-- Spring Boot, Spring Framework, Spring Security và Spring Session version.
-- Cách tạo và cấu hình HttpSession hiện tại.
-- Cookie name, path, domain, Secure, HttpOnly, SameSite và thời hạn cookie.
-- Session timeout và absolute lifetime nếu có.
-- Các attribute: tên, kiểu dữ liệu, kích thước gần đúng và mức độ nhạy cảm.
-- Object Java tùy chỉnh, entity JPA, proxy hoặc dữ liệu lớn được lưu trong session.
-- Code phụ thuộc JSESSIONID, session ID hoặc API riêng của container.
-- Security configuration và các secret mà mọi node phải dùng chung.
+- Spring Boot, Spring Framework, Spring Security, and Spring Session versions.
+- How `HttpSession` is currently created and configured.
+- Cookie name, path, domain, `Secure`, `HttpOnly`, `SameSite`, and cookie expiration.
+- Session timeout and absolute lifetime if applicable.
+- Attributes: names, data types, approximate sizes, and sensitivity levels.
+- Custom Java objects, JPA entities, proxies, or large data stored in the session.
+- Code relying on `JSESSIONID`, session IDs, or container-specific APIs.
+- Security configuration and secrets that all nodes must share.
 
-Tìm các nơi đọc session ID trực tiếp, ghi cookie thủ công hoặc truy vấn session container-specific. Khi dùng Spring Session, repository và filter quản lý vòng đời session; code ứng dụng nên làm việc qua HttpSession.
+Locate places that read session IDs directly, write cookies manually, or query container-specific sessions. With Spring Session, the repository and filter manage the session lifecycle; application code should work through `HttpSession`.
 
-### 3.1. Kiểm tra attribute có thể serialize
+### 3.1. Checking Attribute Serializability
 
-Redis cần lưu dữ liệu đã serialize. Tránh đưa vào session:
+Redis must store serialized data. Avoid putting into the session:
 
-- Connection, stream, thread, request/response object.
-- Entity graph có proxy lazy hoặc vòng tham chiếu.
-- Object không tương thích giữa phiên bản node.
-- File hoặc byte array lớn.
-- Cache hoặc danh sách nghiệp vụ không giới hạn.
+- Connections, streams, threads, request/response objects.
+- Entity graphs with lazy proxies or circular references.
+- Objects incompatible across node versions.
+- Large files or byte arrays.
+- Caches or unbounded business lists.
 
-Ưu tiên lưu ID tham chiếu như cartId, orderId hoặc workflowId. Giữ payload session nhỏ để giảm RAM, mạng và chi phí serialize mỗi request.
+Prefer storing reference IDs such as `cartId`, `orderId`, or `workflowId`. Keep session payloads small to reduce RAM, network usage, and per-request serialization cost.
 
-## 4. Chuẩn bị Redis dùng riêng cho thực hành
+## 4. Preparing a Dedicated Redis Instance for Practice
 
-Chạy Redis riêng cho môi trường phát triển/test, không dùng Redis production hoặc instance đang chứa dữ liệu của ứng dụng khác:
+Run a dedicated Redis instance for development/testing; do not use production Redis or an instance holding data from other applications:
 
 ~~~bash
 docker run --name spring-session-practice-redis -p 6379:6379 -d redis:7
 ~~~
 
-Xác minh Redis sẵn sàng:
+Verify Redis is ready:
 
 ~~~bash
 docker exec spring-session-practice-redis redis-cli PING
 ~~~
 
-Kết quả mong đợi là PONG. Nếu môi trường không dùng Docker, có thể dùng Redis cài sẵn hoặc dịch vụ Redis test được cấp riêng. Ghi lại host, port, credentials, TLS và database/namespace được phép dùng.
+The expected output is `PONG`. If the environment does not use Docker, you can use a locally installed Redis or a dedicated test Redis service. Record the host, port, credentials, TLS, and allowed database/namespace.
 
-Không mở Redis test ra Internet. Trong môi trường chia sẻ, dùng authentication/ACL và network policy; không đặt mật khẩu thật trong file cấu hình được commit.
+Do not expose test Redis to the Internet. In shared environments, use authentication/ACLs and network policies; never put real passwords in committed configuration files.
 
-## 5. Thêm dependency Spring Session Redis
+## 5. Adding the Spring Session Redis Dependency
 
-Với Spring Boot, dùng dependency management/BOM của dự án để giữ phiên bản tương thích. Các dependency thường cần:
+With Spring Boot, use the project's dependency management/BOM to keep versions compatible. Commonly required dependencies:
 
 ~~~xml
 <dependency>
@@ -103,17 +103,17 @@ Với Spring Boot, dùng dependency management/BOM của dự án để giữ ph
 </dependency>
 ~~~
 
-Ứng dụng Servlet cũng cần web starter tương ứng. Không tự chỉ định phiên bản Spring Session khác với dòng Spring Boot đang quản lý nếu chưa kiểm tra compatibility matrix. Nếu dự án dùng starter tích hợp Spring Session Redis riêng của phiên bản Boot đang chạy, theo đúng cách dependency management của dự án; tránh thêm đồng thời dependency gây cấu hình trùng.
+Servlet applications also require the corresponding web starter. Do not manually specify a Spring Session version different from what Spring Boot manages without checking the compatibility matrix. If the project uses a dedicated integrated Spring Session Redis starter for the active Boot version, follow the project's dependency management approach; avoid adding overlapping dependencies that cause duplicate configuration.
 
-Sau khi thêm dependency, xác nhận ứng dụng khởi động được và có RedisConnectionFactory. Chỉ có Redis client dependency chưa đủ để chứng minh request đang dùng Spring Session Redis; cần bật cấu hình Spring Session hoặc auto-configuration đúng cách.
+After adding dependencies, confirm the application starts and has a `RedisConnectionFactory`. Simply having a Redis client dependency does not prove requests are using Spring Session Redis; Spring Session configuration or auto-configuration must be enabled properly.
 
-## 6. Bật Spring Session Redis cho Servlet
+## 6. Enabling Spring Session Redis for Servlet
 
-Có hai hướng phổ biến: để Spring Boot auto-configuration tạo repository, hoặc cấu hình tường minh bằng annotation. Chọn một hướng làm nguồn cấu hình chính; không bật hai cấu hình repository khác nhau cùng lúc.
+There are two common approaches: letting Spring Boot auto-configuration create the repository, or configuring it explicitly via annotations. Choose one approach as the primary configuration source; do not enable two different repository configurations at the same time.
 
-### 6.1. Ví dụ dùng Spring Boot properties
+### 6.1. Example Using Spring Boot Properties
 
-Trong application.yml:
+In `application.yml`:
 
 ~~~yaml
 server:
@@ -138,13 +138,13 @@ spring:
       port: 6379
 ~~~
 
-Các thuộc tính có thể thay đổi theo phiên bản Spring Boot. Kiểm tra metadata/configuration properties của đúng phiên bản đang dùng, đặc biệt tên prefix cho Redis và cookie. Với ứng dụng có reverse proxy HTTPS, đặt Secure=true và cấu hình forwarded headers đúng để ứng dụng nhận biết request gốc dùng HTTPS.
+Properties may vary across Spring Boot versions. Check the configuration metadata/properties for the exact version in use, especially prefixes for Redis and cookies. For applications behind an HTTPS reverse proxy, set `Secure=true` and configure forwarded headers properly so the application recognizes the original request used HTTPS.
 
-Namespace phải giống nhau trên cả hai node. Nếu dùng Redis cho nhiều ứng dụng, đặt namespace riêng để tránh key collision. Không dùng namespace mặc định chung cho các hệ thống không liên quan.
+The namespace must be identical on both nodes. If sharing Redis across multiple applications, assign distinct namespaces to prevent key collisions. Do not use the shared default namespace for unrelated systems.
 
-### 6.2. Ví dụ cấu hình annotation
+### 6.2. Example Annotation Configuration
 
-Nếu ứng dụng quản lý Spring Session bằng Java configuration:
+If the application manages Spring Session via Java configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -163,29 +163,29 @@ public class RedisSessionConfiguration {
 }
 ~~~
 
-Ví dụ dành cho Servlet. Nếu dùng cấu hình annotation này, không cấu hình một repository khác song song với auto-configuration. Đảm bảo RedisConnectionFactory đã được tạo.
+This example is for Servlet. If using this annotation configuration, do not configure another repository alongside auto-configuration. Ensure `RedisConnectionFactory` is created.
 
-ON_SAVE gom các thay đổi và flush khi repository lưu session; ON_SET_ATTRIBUTE phù hợp khi ứng dụng gọi setAttribute/removeAttribute rõ ràng. Nếu code sửa object mutable tại chỗ, hãy kiểm thử SaveMode; thay đổi bên trong collection có thể không được phát hiện theo cách mong muốn. Không đổi sang ALWAYS một cách máy móc vì có thể làm tăng serialization và write load.
+`ON_SAVE` batches changes and flushes when the repository saves the session; `ON_SET_ATTRIBUTE` works well when the application calls `setAttribute`/`removeAttribute` explicitly. If code mutates objects in place, test `SaveMode`; modifications inside collections may not be detected as expected. Do not switch blindly to `ALWAYS` as it can increase serialization and write load.
 
-## 7. Cookie phải giống nhau trên hai node
+## 7. Cookies Must Match Across Both Nodes
 
-Cookie là cách trình duyệt mang session ID qua các request. Để hai node dùng cùng phiên, cần thống nhất:
+Cookies are how the browser carries the session ID across requests. For two nodes to share the same session, align on:
 
-- Cookie name, ví dụ SESSION.
-- Path và Domain.
-- Secure, HttpOnly và SameSite.
-- Cách encode/decode session ID.
-- Chính sách cookie hết hạn.
+- Cookie name, for example `SESSION`.
+- Path and Domain.
+- `Secure`, `HttpOnly`, and `SameSite`.
+- How the session ID is encoded/decoded.
+- Cookie expiration policy.
 
-Cookie không gắn với port. Khi hai node chạy trên localhost ở port 8081 và 8082, HTTP client có thể gửi cùng cookie đến cả hai port nếu host/path phù hợp. Khi triển khai sau load balancer, trình duyệt thường chỉ thấy một hostname chung.
+Cookies are not bound to ports. When two nodes run on `localhost` at ports 8081 and 8082, an HTTP client can send the same cookie to both ports if host and path match. When deployed behind a load balancer, the browser typically sees only one shared hostname.
 
-Không để node A phát cookie tên SESSION còn node B chờ JSESSIONID. Không cấu hình domain khác nhau giữa node. Nếu chạy HTTPS phía proxy, kiểm tra Set-Cookie có Secure đúng như mong muốn.
+Do not let node A issue a cookie named `SESSION` while node B expects `JSESSIONID`. Do not configure different domains across nodes. When running HTTPS behind a proxy, verify `Set-Cookie` carries `Secure` as intended.
 
-Session ID là bearer credential. Không log Cookie hoặc Set-Cookie, không đưa ID vào URL, metric label, exception message hoặc ảnh chụp màn hình hỗ trợ.
+A session ID is a bearer credential. Never log `Cookie` or `Set-Cookie`, and never put IDs in URLs, metric labels, exception messages, or support screenshots.
 
-## 8. Chuẩn bị hai node từ cùng một artifact
+## 8. Preparing Two Nodes from the Same Artifact
 
-Build một artifact duy nhất, ví dụ app.jar, rồi chạy hai tiến trình với cấu hình giống nhau. Chỉ khác node identifier và port:
+Build a single artifact, such as `app.jar`, then run two processes with identical configuration, differing only by node identifier and port:
 
 ~~~bash
 java -jar app.jar --server.port=8081 --spring.data.redis.host=localhost --spring.data.redis.port=6379 --spring.session.redis.namespace=spring:session:practice
@@ -195,13 +195,13 @@ java -jar app.jar --server.port=8081 --spring.data.redis.host=localhost --spring
 java -jar app.jar --server.port=8082 --spring.data.redis.host=localhost --spring.data.redis.port=6379 --spring.session.redis.namespace=spring:session:practice
 ~~~
 
-Nếu cấu hình bằng annotation, namespace và timeout nằm trong Java configuration; không kỳ vọng command-line property ghi đè thuộc tính annotation. Đặt cấu hình node/port qua biến môi trường hoặc property riêng. Cả hai node phải dùng cùng Redis, namespace, cookie policy, serializer và session timeout.
+If configured via annotations, the namespace and timeout live in Java configuration; do not expect command-line properties to override annotation attributes. Pass node/port configuration through environment variables or dedicated properties. Both nodes must use the same Redis, namespace, cookie policy, serializer, and session timeout.
 
-Không dùng hai namespace khác nhau để tách node. Làm vậy sẽ tạo hai kho session riêng và bài kiểm chứng chéo node thất bại đúng như thiết kế.
+Do not use two different namespaces to separate nodes. Doing so creates two isolated session stores and causes cross-node verification to fail by design.
 
-## 9. Tạo endpoint thực hành để quan sát session
+## 9. Creating a Practice Endpoint to Observe Sessions
 
-Trong profile thực hành/test, tạo controller đơn giản để tăng bộ đếm session, đọc trạng thái và invalidate. Không đưa endpoint này vào production nếu không có lý do nghiệp vụ và bảo vệ phù hợp.
+In a practice/test profile, create a simple controller to increment a session counter, read state, and invalidate. Do not ship this endpoint to production without a business reason and proper protection.
 
 ~~~java
 import java.util.Map;
@@ -240,210 +240,210 @@ class SessionPracticeController {
 }
 ~~~
 
-Ví dụ dùng Jakarta Servlet API cho Spring Boot 3+/Spring Framework 6+. Với dòng Spring cũ dùng javax.servlet thay cho jakarta.servlet. Endpoint increment dùng POST vì nó thay đổi trạng thái. Nếu Spring Security bật CSRF, test HTTP phải gửi CSRF token hợp lệ; không tắt CSRF trong production chỉ để đơn giản hóa bài thực hành.
+This example uses the Jakarta Servlet API for Spring Boot 3+/Spring Framework 6+. Older Spring versions use `javax.servlet` instead of `jakarta.servlet`. The `increment` endpoint uses POST because it mutates state. If Spring Security enables CSRF, HTTP tests must send a valid CSRF token; do not disable CSRF in production just to simplify a practice exercise.
 
-Bộ đếm này chỉ để kiểm chứng tuần tự giữa hai node. Hai request increment đồng thời có thể đọc cùng giá trị và ghi đè nhau. Không dùng session attribute làm bộ đếm nghiệp vụ hoặc rate limit cần tính nguyên tử.
+This counter is only for sequential verification between two nodes. Two concurrent `increment` requests can read the same value and overwrite each other. Do not use a session attribute as a business counter or rate limiter requiring atomicity.
 
-## 10. Kiểm chứng từng bước qua hai node
+## 10. Step-by-Step Verification Across Two Nodes
 
-Dùng cùng một cookie jar cho cả hai node. Ví dụ với curl:
+Use the same cookie jar for both nodes. Example with curl:
 
 ~~~bash
-# Tạo hoặc cập nhật session ở node A
+# Create or update session on node A
 curl -i -c session-cookie.txt -b session-cookie.txt -X POST http://localhost:8081/practice/session/increment
 
-# Đọc cùng session ở node B
+# Read the same session on node B
 curl -i -c session-cookie.txt -b session-cookie.txt http://localhost:8082/practice/session
 ~~~
 
-Kết quả mong đợi: node B đọc được count: 1. Tiếp tục:
+Expected result: node B reads `count: 1`. Continue:
 
 ~~~bash
-# Tăng bộ đếm tại node B
+# Increment counter on node B
 curl -i -c session-cookie.txt -b session-cookie.txt -X POST http://localhost:8082/practice/session/increment
 
-# Đọc lại ở node A
+# Read again on node A
 curl -i -c session-cookie.txt -b session-cookie.txt http://localhost:8081/practice/session
 ~~~
 
-Kết quả mong đợi: node A đọc được count: 2. Cookie jar giữ cookie từ response và gửi lại trong request. Nếu ứng dụng bật CSRF, lấy token theo cấu hình Spring Security và gửi token đó trong POST; các lệnh rút gọn trên giả định endpoint thực hành không yêu cầu token hoặc test client đã bổ sung token hợp lệ.
+Expected result: node A reads `count: 2`. The cookie jar retains cookies from responses and sends them back on requests. If the application enables CSRF, obtain the token per Spring Security configuration and send it in the POST; the condensed commands above assume the practice endpoints do not require a token or the test client adds a valid one.
 
-Để kiểm tra cookie được phát, xem header Set-Cookie nhưng không sao chép giá trị session ID vào tài liệu hoặc log. Có thể xác minh tên cookie và thuộc tính Secure/HttpOnly/SameSite mà không tiết lộ giá trị.
+To verify a cookie is issued, inspect the `Set-Cookie` header without copying the session ID value into documentation or logs. You can verify the cookie name and `Secure`/`HttpOnly`/`SameSite` attributes without exposing the value.
 
-### 10.1. Không dùng sticky session trong phép thử
+### 10.1. Do Not Use Sticky Sessions During This Test
 
-Gọi trực tiếp port 8081 và 8082 để chắc chắn request đi qua hai tiến trình khác nhau. Nếu chỉ gọi một URL load balancer có sticky routing, mọi request có thể luôn về node A và test không chứng minh được shared repository.
+Call ports 8081 and 8082 directly to guarantee requests traverse two different processes. Calling only a load balancer URL with sticky routing may send all requests to node A, failing to prove the shared repository.
 
-## 11. Kiểm chứng node restart
+## 11. Verifying Node Restart
 
-Sau khi tạo session ở node A và đọc được ở B:
+After creating a session on node A and reading it on B:
 
-1. Giữ nguyên cookie jar.
-2. Dừng node A.
-3. Gửi request với cookie cũ tới node B.
-4. Xác nhận B vẫn đọc được count đã lưu.
-5. Khởi động lại node A với cùng cấu hình Redis.
-6. Gửi request tới A và xác nhận session vẫn được khôi phục.
+1. Keep the cookie jar intact.
+2. Stop node A.
+3. Send a request with the old cookie to node B.
+4. Confirm B can still read the saved `count`.
+5. Restart node A with the same Redis configuration.
+6. Send a request to A and confirm the session is still restored.
 
-Nếu session biến mất sau khi A restart, kiểm tra xem ứng dụng còn dùng session local, namespace có khác, Redis có bị restart/flush, hoặc cookie có bị thay đổi hay không. Với Redis không bật persistence, việc Redis restart có thể làm mất dữ liệu; khả năng sống sót của session phụ thuộc cấu hình persistence/HA của Redis.
+If the session disappears after A restarts, check whether the application still uses local sessions, whether namespaces differ, whether Redis restarted/flushed, or whether the cookie was altered. With Redis persistence disabled, restarting Redis can lose data; session survival depends on Redis persistence/HA configuration.
 
-## 12. Kiểm chứng logout/invalidate xuyên node
+## 12. Verifying Cross-Node Logout/Invalidation
 
-Với cookie jar đã tạo:
+With the existing cookie jar:
 
 ~~~bash
-# Invalidate session qua node B
+# Invalidate session via node B
 curl -i -c session-cookie.txt -b session-cookie.txt -X POST http://localhost:8082/practice/session/logout
 
-# Gửi lại cookie jar tới node A
+# Send the cookie jar again to node A
 curl -i -c session-cookie.txt -b session-cookie.txt http://localhost:8081/practice/session
 ~~~
 
-Kết quả mong đợi: session cũ không còn được khôi phục; request tới A tạo session mới hoặc trả trạng thái theo chính sách ứng dụng. Cookie jar có thể được cập nhật nếu response logout phát Set-Cookie xóa cookie. Để kiểm tra ID cũ bị từ chối, có thể lưu cookie cũ riêng trong biến test trước logout và gửi lại; không in giá trị đó ra output.
+Expected result: the old session is no longer restored; the request to A creates a new session or returns state according to application policy. The cookie jar may be updated if the logout response sends `Set-Cookie` to delete the cookie. To verify the old ID is rejected, save the old cookie separately in a test variable before logout and resend it; do not print that value to output.
 
-Logout qua Spring Security có thể xóa SecurityContext, invalidate session và xóa cookie theo cấu hình. Test endpoint trên chỉ kiểm tra Servlet session invalidation; cần một test riêng qua logout flow thực nếu muốn chứng minh toàn bộ Spring Security integration.
+Logout via Spring Security can clear `SecurityContext`, invalidate the session, and delete cookies per configuration. The endpoint test above only checks Servlet session invalidation; a separate test through the real logout flow is needed to prove full Spring Security integration.
 
-## 13. Kiểm chứng TTL và idle timeout
+## 13. Verifying TTL and Idle Timeout
 
-Cấu hình timeout 30 phút trong ví dụ là max inactive interval. Với test, nên dùng timeout ngắn hơn trong profile riêng, ví dụ 30 giây:
+The 30-minute timeout in the example is the max inactive interval. For testing, use a shorter timeout in a dedicated profile, such as 30 seconds:
 
-1. Tạo session qua node A.
-2. Gửi request qua B trước khi hết hạn và xác nhận state còn.
-3. Chờ vượt idle timeout mà không gửi request.
-4. Gửi lại cookie cũ tới A hoặc B.
-5. Xác nhận session cũ không còn được khôi phục.
+1. Create a session via node A.
+2. Send a request via B before expiration and confirm state remains.
+3. Wait past the idle timeout without sending requests.
+4. Resend the old cookie to A or B.
+5. Confirm the old session is no longer restored.
 
-Phân biệt hết hạn logic với xóa vật lý. Repository có thể từ chối session đã hết hạn trước khi Redis key hoặc index được cleanup hoàn toàn. Không yêu cầu cleanup xảy ra chính xác cùng thời điểm với timeout.
+Distinguish logical expiration from physical deletion. The repository may reject an expired session before Redis keys or indexes are fully cleaned up. Do not require cleanup to occur at the exact instant of timeout.
 
-Không dùng sleep dài trong test suite nếu có thể dùng polling có deadline. Với TTL Redis thực, virtual time của Reactor không điều khiển đồng hồ Redis. Tách test logic timeout khỏi test cleanup vật lý.
+Avoid long sleeps in test suites when polling with a deadline works. With real Redis TTL, Reactor virtual time does not control the Redis server clock. Separate logical timeout tests from physical cleanup tests.
 
-## 14. Xác nhận Redis thực sự đang giữ session
+## 14. Confirming Redis Actually Holds the Session
 
-Có thể dùng Redis CLI trong môi trường thực hành để kiểm tra namespace và số key, nhưng tránh in session ID hoặc payload. Ví dụ:
+In a practice environment, you can use Redis CLI to check the namespace and key count, while avoiding printing session IDs or payloads. Example:
 
 ~~~powershell
 redis-cli --scan --pattern 'spring:session:practice:*' | Measure-Object
 ~~~
 
-Lệnh trên minh họa cách đếm kết quả trong PowerShell khi redis-cli nằm trong PATH. Với bash, có thể pipe sang wc -l. Không dùng KEYS * trên Redis production; lệnh này có thể chặn server khi keyspace lớn. SCAN vẫn cần giới hạn phạm vi, sampling hoặc chạy ngoài đường request.
+The command above illustrates counting results in PowerShell when `redis-cli` is in `PATH`. In bash, you can pipe to `wc -l`. Never run `KEYS *` on production Redis; this command can block the server when the keyspace is large. `SCAN` still needs scope limits, sampling, or execution outside the request path.
 
-Không dùng GET/HGETALL để dump toàn bộ session vào terminal. Payload có thể chứa SecurityContext, thông tin người dùng hoặc token. Nếu cần xác minh dữ liệu, dùng test repository API hoặc thống kê tổng hợp đã làm sạch.
+Do not use `GET`/`HGETALL` to dump entire sessions into the terminal. Payloads may contain `SecurityContext`, user information, or tokens. If data verification is needed, use test repository APIs or sanitized aggregate statistics.
 
-## 15. Chuyển đổi từ session local: cutover và người dùng hiện tại
+## 15. Migrating from Local Sessions: Cutover and Existing Users
 
-Việc bật Spring Session Redis không tự động chuyển các session đang nằm trong bộ nhớ của Servlet container hoặc MapSessionRepository sang Redis. Hai repository không tự chia sẻ dữ liệu.
+Enabling Spring Session Redis does not automatically migrate sessions residing in Servlet container memory or `MapSessionRepository` to Redis. The two repositories do not share data automatically.
 
-Một cutover đơn giản và an toàn thường chấp nhận người dùng đăng nhập lại:
+A simple and safe cutover typically accepts having users sign in again:
 
-1. Triển khai phiên bản ứng dụng có Spring Session Redis.
-2. Dùng cookie name mới hoặc chủ động hết hạn cookie cũ.
-3. Session cũ không được tìm thấy trong Redis nên không được khôi phục.
-4. Người dùng xác thực lại và nhận session ID mới.
-5. Tất cả node mới dùng Redis repository chung.
+1. Deploy the application version with Spring Session Redis.
+2. Use a new cookie name or actively expire the old cookie.
+3. Old sessions are not found in Redis and therefore are not restored.
+4. Users re-authenticate and receive a new session ID.
+5. All new nodes use the shared Redis repository.
 
-Nếu giữ nguyên cookie name, session ID cũ có thể được gửi tới Spring Session nhưng không tồn tại trong Redis; ứng dụng thường tạo session mới theo chính sách. Tuy vậy, đổi cookie name hoặc hết hạn cookie cũ làm ranh giới cutover rõ ràng hơn, đặc biệt nếu có nhiều ứng dụng cùng domain.
+If keeping the same cookie name, old session IDs may be sent to Spring Session without existing in Redis; the application normally creates a new session per policy. However, changing the cookie name or expiring the old cookie creates a cleaner cutover boundary, especially when multiple applications share a domain.
 
-Nếu nghiệp vụ bắt buộc giữ phiên đăng nhập, cần thiết kế một cơ chế migration riêng: đọc session cũ từ nơi có thẩm quyền, kiểm tra danh tính, chuyển dữ liệu được cho phép và phát ID mới. Không thể chỉ copy một session ID local sang Redis nếu dữ liệu session không được chuyển. Cơ chế bridge phải có thời hạn, chống replay và không giữ lại credential cũ ngoài chính sách.
+If the business requires preserving logged-in sessions, design a dedicated migration mechanism: read the old session from an authoritative source, verify identity, transfer permitted data, and issue a new ID. You cannot simply copy a local session ID to Redis without migrating the session data. Any bridge mechanism must be time-bounded, replay-resistant, and must not retain old credentials beyond policy.
 
-## 16. Đồng bộ cấu hình bảo mật giữa các node
+## 16. Synchronizing Security Configuration Across Nodes
 
-Hai node dùng chung session store nhưng vẫn cần tương thích về:
+Two nodes sharing a session store still need compatibility across:
 
 - Spring Boot/Spring Session/Spring Security versions.
-- Serialization format và class definitions.
-- SecurityContext và authentication principal representation.
-- Cookie serializer/resolver.
-- Session timeout và policy rotation.
-- Các secret dùng để ký hoặc mã hóa dữ liệu ứng dụng nếu session attributes chứa dữ liệu phụ thuộc secret đó.
-- CSRF/session fixation/logout configuration.
+- Serialization formats and class definitions.
+- `SecurityContext` and authentication principal representations.
+- Cookie serializers/resolvers.
+- Session timeout and rotation policies.
+- Secrets used to sign or encrypt application data if session attributes contain data depending on those secrets.
+- CSRF/session fixation/logout configurations.
 
-Không nên triển khai node A và B với hai phiên bản class không tương thích trong khi cùng đọc/ghi object session phức tạp. Rolling deployment cần bảo đảm phiên bản mới đọc được session do phiên bản cũ tạo, và ngược lại trong thời gian hai phiên bản cùng chạy nếu node cũ vẫn nhận traffic.
+Do not deploy nodes A and B with two incompatible class versions while both read/write complex session objects. Rolling deployments must ensure the new version can read sessions created by the old version, and vice versa while both versions run concurrently if old nodes still receive traffic.
 
-Nếu serializer là Java serialization, thay đổi class có thể làm session cũ không deserialize được. Dùng DTO ổn định, version hóa dữ liệu và có kế hoạch hết hạn/di trú session khi thay schema.
+If the serializer is Java serialization, class changes can prevent old sessions from deserializing. Use stable DTOs, version the data, and plan session expiration/migration when schemas change.
 
-## 17. Kiểm thử tự động bằng hai application instance
+## 17. Automated Testing with Two Application Instances
 
-Một integration test đầy đủ có thể khởi động Redis test container và hai application context/instance:
+A complete integration test can start a Redis test container and two application contexts/instances:
 
-1. Redis container được tạo một lần cho test class hoặc suite.
-2. Node A và B dùng cùng host/port, namespace test và cookie policy.
-3. Mỗi node có server port riêng.
-4. Web client gửi request tới A, lấy Set-Cookie.
-5. Cùng cookie được gửi tới B.
-6. B cập nhật session; A đọc lại kết quả.
-7. Test invalidate qua B và xác nhận A không còn truy cập session cũ.
-8. Dọn namespace test khi kết thúc.
+1. The Redis container is created once per test class or suite.
+2. Nodes A and B use the same host/port, test namespace, and cookie policy.
+3. Each node has its own server port.
+4. A web client sends a request to A and captures `Set-Cookie`.
+5. The same cookie is sent to B.
+6. B updates the session; A reads the result back.
+7. Test invalidation via B and verify A can no longer access the old session.
+8. Clean up the test namespace when finished.
 
-Nếu dùng hai SpringApplication context trong cùng JVM, phải đặt tên bean/context riêng và đóng cả hai sau test. Nếu dùng hai tiến trình, dùng cùng artifact và cùng biến môi trường; ghi log theo node ID nhưng không ghi session ID.
+If running two `SpringApplication` contexts in the same JVM, assign separate bean/context names and close both after the test. If using two processes, use the same artifact and environment variables; log by node ID without logging session IDs.
 
-Một test đơn node với Redis thật chỉ chứng minh repository kết nối được Redis. Nó chưa chứng minh hai node có cùng namespace/cookie/serializer. Bài test chéo node là điều kiện bắt buộc cho mục tiêu thực hành này.
+A single-node test against real Redis only proves the repository can connect to Redis. It does not prove two nodes share the same namespace, cookie settings, and serializer. Cross-node testing is mandatory for this practice objective.
 
-## 18. Kiểm thử lỗi cấu hình và sự cố
+## 18. Testing Configuration Errors and Failures
 
-| Thử nghiệm | Cách tạo tình huống | Kết quả mong đợi |
+| Test | How to Trigger | Expected Result |
 |---|---|---|
-| Node dùng namespace khác | Đổi namespace ở B | B không tìm thấy session A; test phải phát hiện mismatch |
-| Node dùng Redis khác | Đổi host hoặc database ở B | Session không chia sẻ; cấu hình phải được kiểm tra |
-| Cookie name khác | Đổi tên cookie ở B | B không nhận cookie của A |
-| Serializer không tương thích | Dùng class/config khác có kiểm soát | Lỗi đọc được phát hiện, không cấp quyền mặc định |
-| Redis unavailable | Dừng Redis test | Request cần session fail theo chính sách; không xác thực giả |
-| Node A restart | Dừng và khởi động lại A | B vẫn đọc được session nếu Redis còn dữ liệu |
-| Redis restart không persistence | Restart Redis test | Có thể mất session; test chứng minh phụ thuộc persistence |
-| Session hết hạn | Chờ quá idle timeout | Cookie cũ không khôi phục session hết hạn |
-| Logout tại node khác | Invalidate qua B | A không khôi phục session cũ |
+| Node uses different namespace | Change namespace on B | B cannot find A's session; test must detect mismatch |
+| Node uses different Redis | Change host or database on B | Sessions are not shared; configuration must be checked |
+| Different cookie name | Change cookie name on B | B does not accept A's cookie |
+| Incompatible serializer | Use intentionally different class/config | Read error is detected, no default privileges granted |
+| Redis unavailable | Stop test Redis | Requests requiring session fail per policy; no fake authentication |
+| Node A restarts | Stop and restart A | B still reads session if Redis retains data |
+| Redis restarts without persistence | Restart test Redis | Sessions may be lost; test demonstrates persistence dependency |
+| Session expires | Wait past idle timeout | Old cookie does not restore expired session |
+| Logout on another node | Invalidate via B | A does not restore old session |
 
-Không chạy các thử nghiệm phá hoại trên Redis dùng chung. Mỗi tình huống phải dùng instance, namespace và dữ liệu test riêng.
+Do not run destructive tests on shared Redis. Every scenario must use isolated test instances, namespaces, and data.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Issues and Fixes
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Node A đọc được, B tạo session mới | Namespace hoặc Redis endpoint khác | So sánh cấu hình runtime của hai node |
-| Mỗi node có bộ đếm riêng | Ứng dụng vẫn dùng session local/in-memory | Xác minh Spring Session filter/repository thực sự được kích hoạt |
-| Cookie liên tục đổi | Cookie policy, proxy hoặc resolver không thống nhất | Đồng bộ cookie name/path/domain và forwarded headers |
-| Node B lỗi deserialize | Class hoặc serializer không tương thích | Đồng bộ artifact và serialization schema |
-| Session mất sau restart node | Dữ liệu chỉ nằm trong heap hoặc Redis bị mất dữ liệu | Xác minh repository và Redis persistence/HA |
-| Logout ở B nhưng A vẫn đọc session | Hai node không dùng cùng store/namespace hoặc request cũ ghi lại | Kiểm tra config, stale save và cơ chế invalidate |
-| Redis RAM tăng nhanh | Payload lớn, TTL dài hoặc nhiều session | Giảm payload, đặt timeout và theo dõi memory |
-| Redis ghi lỗi khi đầy bộ nhớ | maxmemory policy hoặc capacity không phù hợp | Tăng headroom, cảnh báo và xử lý lỗi ghi |
-| POST test trả 403 | CSRF token thiếu hoặc security chain chặn | Gửi CSRF token hợp lệ và xác thực theo cấu hình |
-| Test pass nhưng production fail | Chỉ test mock/local hoặc sticky routing | Test hai instance và Redis thật, bỏ sticky routing |
+| Node A reads it, B creates a new session | Different namespace or Redis endpoint | Compare runtime configuration of both nodes |
+| Each node has its own counter | App still uses local/in-memory sessions | Verify Spring Session filter/repository is actually active |
+| Cookie keeps changing | Inconsistent cookie policy, proxy, or resolver | Align cookie name/path/domain and forwarded headers |
+| Node B fails to deserialize | Incompatible classes or serializer | Align artifacts and serialization schema |
+| Session lost after node restart | Data only in heap or Redis lost data | Verify repository and Redis persistence/HA |
+| Logout on B yet A still reads session | Different store/namespace or stale request overwrote | Check config, stale saves, and invalidation mechanism |
+| Redis RAM grows rapidly | Large payloads, long TTL, or too many sessions | Shrink payloads, set timeouts, and monitor memory |
+| Redis write errors when memory full | Unsuitable maxmemory policy or capacity | Increase headroom, alert, and handle write errors |
+| POST test returns 403 | Missing CSRF token or blocked by security chain | Send valid CSRF token and authenticate per config |
+| Tests pass but production fails | Tested only mock/local or sticky routing | Test two real instances with real Redis, disable sticky routing |
 
-## 20. Checklist trước khi triển khai
+## 20. Pre-Deployment Checklist
 
-- [ ] Xác nhận ứng dụng đang dùng Servlet HttpSession hay WebFlux WebSession.
-- [ ] Chọn đúng Spring Session Redis module và version tương thích.
-- [ ] Chỉ có một cấu hình repository rõ ràng.
-- [ ] Redis host, credentials, TLS và namespace giống nhau giữa các node.
-- [ ] Cookie name/path/domain/Secure/HttpOnly/SameSite tương thích.
-- [ ] Session timeout và serializer tương thích.
-- [ ] Attribute session nhỏ, serializable và không chứa resource đang mở.
-- [ ] Cả hai node chạy cùng artifact hoặc phiên bản tương thích đã được kiểm chứng.
-- [ ] Tạo session ở A, đọc và cập nhật ở B, đọc lại ở A.
-- [ ] Restart A và xác minh B vẫn đọc được session.
-- [ ] Invalidate ở B và xác minh A từ chối session cũ.
-- [ ] Kiểm thử TTL, Redis unavailable và serialization failure.
-- [ ] Không phụ thuộc sticky session cho trạng thái.
-- [ ] Không log cookie, session ID hoặc payload nhạy cảm.
-- [ ] Có kế hoạch cutover cho session local và người dùng cần đăng nhập lại.
+- [ ] Confirm whether the app uses Servlet `HttpSession` or WebFlux `WebSession`.
+- [ ] Select the right Spring Session Redis module and compatible version.
+- [ ] Have only one clear repository configuration.
+- [ ] Redis host, credentials, TLS, and namespace match across nodes.
+- [ ] Cookie name/path/domain/`Secure`/`HttpOnly`/`SameSite` match.
+- [ ] Session timeout and serializer match.
+- [ ] Session attributes are small, serializable, and hold no open resources.
+- [ ] Both nodes run the same artifact or verified compatible versions.
+- [ ] Create session on A, read and update on B, read back on A.
+- [ ] Restart A and verify B still reads the session.
+- [ ] Invalidate on B and verify A rejects the old session.
+- [ ] Test TTL, Redis unavailability, and serialization failures.
+- [ ] Do not rely on sticky sessions for state.
+- [ ] Do not log cookies, session IDs, or sensitive payloads.
+- [ ] Have a cutover plan for local sessions and users needing to re-login.
 
-## 21. Kết quả cần ghi nhận
+## 21. Results to Record
 
-Sau khi hoàn thành, lưu kết quả kiểm thử ở dạng không chứa bí mật:
+Once completed, record test results without secrets:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 |---|---|
 | Redis PING | PONG |
-| Node A tạo session | Thành công |
-| Node B đọc session A | Đọc được cùng state |
-| Node B cập nhật session | Thành công |
-| Node A đọc lại | Nhận state mới |
-| Node A restart | Session còn nếu Redis giữ dữ liệu |
-| Logout tại B | Cookie cũ không truy cập state cũ ở A |
-| TTL | Session hết hạn theo idle timeout |
-| Namespace mismatch test | Phát hiện không chia sẻ |
-| Security/cookie | Thuộc tính đúng, không lộ ID |
+| Node A creates session | Success |
+| Node B reads session A | Reads identical state |
+| Node B updates session | Success |
+| Node A reads back | Receives updated state |
+| Node A restarts | Session persists if Redis retains data |
+| Logout on B | Old cookie cannot access old state on A |
+| TTL | Session expires per idle timeout |
+| Namespace mismatch test | Non-sharing detected |
+| Security/cookie | Correct attributes, no ID leaked |
 
-Không đưa session ID, cookie value, Redis password hoặc payload vào báo cáo. Chỉ ghi phiên bản ứng dụng, namespace test đã làm sạch, node/port, thời điểm và pass/fail.
+Do not include session IDs, cookie values, Redis passwords, or payloads in reports. Record only application version, sanitized test namespace, node/port, timestamp, and pass/fail.
 
-Chuyển từ session trong bộ nhớ sang Redis là thay đổi về nơi lưu trạng thái và cách vận hành vòng đời phiên. Kết quả chỉ được xác nhận khi cùng một cookie hoạt động qua hai tiến trình độc lập, thay đổi ở node này được node kia đọc thấy, và invalidate/expiration có hiệu lực xuyên node. Cấu hình Redis đúng nhưng chỉ kiểm thử một node chưa chứng minh được mục tiêu chia sẻ session của Spring Session.
+Migrating from in-memory sessions to Redis changes where state is stored and how session lifecycles operate. Results are only confirmed when the same cookie works across two independent processes, changes on one node are visible on the other, and invalidation/expiration take effect cross-node. Properly configuring Redis while testing only a single node does not prove Spring Session's session-sharing objective.

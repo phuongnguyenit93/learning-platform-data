@@ -1,38 +1,38 @@
-# Thay cập nhật toàn tài liệu bằng sub-document khi phù hợp
+# Replacing Full-Document Updates with Sub-Document Operations When Appropriate
 
-## 1. Vấn đề: chỉ đổi một trường nhưng phải gửi lại cả document
+## 1. The Problem: Changing One Field Yet Sending the Entire Document
 
-Một order trong Couchbase chứa trạng thái, thông tin khách hàng, danh sách sản phẩm, địa chỉ giao hàng, thông tin khuyến mại và lịch sử hoạt động. Một endpoint chỉ cần ghi trạng thái `SHIPPED` hoặc tăng bộ đếm lần xem. Nếu service luôn thực hiện:
+An order in Couchbase holds status, customer details, line items, shipping address, promotions, and activity history. An endpoint only needs to set status to `SHIPPED` or increment a view counter. If the service always performs:
 
 ~~~text
-KV GET toàn document
+KV GET full document
     -> deserialize JSON / map entity
-    -> thay một field
-    -> serialize toàn document
-    -> KV REPLACE toàn document
+    -> change one field
+    -> serialize full document
+    -> KV REPLACE full document
 ~~~
 
-thì kích thước JSON, chi phí chuyển đổi, băng thông và cạnh tranh ghi có thể lớn hơn mức công việc thực sự cần. Với document 80 KiB, thay một số nguyên hoặc chuỗi ngắn không nhất thiết cần client truyền lại 80 KiB.
+then JSON size, conversion CPU, bandwidth, and write contention can far exceed the actual work required. For an 80 KiB document, updating a single integer or short string should not require the client to send all 80 KiB back.
 
-**Sub-document operations** trong Couchbase cho phép đọc hoặc sửa một phần JSON theo path, qua **KV Data service** thay vì Query service. Lệnh `mutateIn` có thể gom nhiều thao tác sửa path của **cùng một document** vào một mutation có tính nguyên tử; `lookupIn` chỉ đọc một số path khi cần.
+**Sub-document operations** in Couchbase let you read or modify specific JSON paths through the **KV Data service** instead of the Query service. `mutateIn` combines multiple path edits on **the same document** into a single atomic mutation; `lookupIn` reads only selected paths when needed.
 
-Bài **“Thay cập nhật toàn tài liệu bằng sub-document khi phù hợp”** thuộc chương **Hiệu năng** của module **SPRING_DATA_COUCHBASE**. Phạm vi module là xây dựng tầng truy cập Couchbase với document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++; thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive để đảm bảo hiệu năng, nhất quán và khả năng vận hành.
+The lesson **"Replacing Full-Document Updates with Sub-Document Operations When Appropriate"** belongs to the **Performance** chapter of the **SPRING_DATA_COUCHBASE** module. The module scope covers building a Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries; and designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive API choices to ensure performance, consistency, and operability.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Biết khi nào `mutateIn` phù hợp hơn `get + replace` hay `repository.save`.
-2. Sử dụng các phép `upsert`, `replace`, `insert`, `remove`, `increment` và array operations theo path.
-3. Hiểu nguyên tử **nhiều path trong một document**, giới hạn số specs và khác biệt với transaction.
-4. Phân biệt path-level semantics với document-level `StoreSemantics`.
-5. Dùng CAS khi quyết định ghi phụ thuộc vào trạng thái đã đọc; tránh lost update và race.
-6. Giữ TTL bằng `preserveExpiry(true)` hoặc đặt deadline phù hợp, không âm thầm hồi sinh document.
-7. Tích hợp SDK KV với Spring Data mà không phá schema/converter/`@Version`.
-8. Dùng reactive/async có giới hạn concurrency và retry/idempotency phù hợp.
-9. Benchmark latency, bytes, index maintenance, error rate và tính đúng đắn trước khi tối ưu.
+1. Know when `mutateIn` fits better than `get + replace` or `repository.save`.
+2. Use path-level `upsert`, `replace`, `insert`, `remove`, `increment`, and array operations.
+3. Understand **multi-path atomicity within one document**, spec limits, and how it differs from transactions.
+4. Distinguish path-level semantics from document-level `StoreSemantics`.
+5. Use CAS when write decisions depend on previously read state; prevent lost updates and races.
+6. Preserve TTL via `preserveExpiry(true)` or set appropriate deadlines without silently resurrecting expired documents.
+7. Integrate SDK KV operations with Spring Data without breaking schemas, converters, or `@Version`.
+8. Use reactive/async APIs with bounded concurrency, proper retries, and idempotency.
+9. Benchmark latency, bytes, index maintenance, error rates, and correctness before optimizing.
 
-Ví dụ theo phong cách Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x, Couchbase Server 7.x trở lên khi dùng `preserveExpiry(true)`. API và hành vi phụ thuộc phiên bản chính xác; phần ví dụ chuyên biệt cần kiểm chứng bằng integration test với server đang dùng.
+Examples follow Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x, and Couchbase Server 7.x+ when using `preserveExpiry(true)`. Exact APIs and behaviors depend on exact versions; specialized examples must be verified with integration tests against your target server.
 
-## 2. Một document mẫu để đối chiếu
+## 2. A Sample Document for Reference
 
 Bucket/scope/collection:
 
@@ -70,51 +70,51 @@ JSON:
 }
 ~~~
 
-Các thay đổi có thể xảy ra:
+Possible changes:
 
-| Nghiệp vụ | Phần cần sửa | Khả năng dùng sub-document |
+| Business Operation | Portion to Modify | Sub-Document Suitability |
 | --- | --- | --- |
-| Cập nhật `shipping.city` | Một scalar | Phù hợp nếu không đổi nhiều bất biến |
-| Tăng `metrics.viewCount` | Một counter | `increment` là ứng viên tốt |
-| Đánh dấu `status = SHIPPED` | Một field, nhưng có state transition | Dùng CAS và xác minh business rule |
-| Ghi `status` + `updatedAt` | Hai paths | Một `mutateIn` có nhiều specs |
-| Thêm event lịch sử | Append vào array | Phù hợp nếu kích thước mảng được kiểm soát |
-| Thay toàn bộ `items` và giá tiền/tổng | Nhiều fields liên quan | Cân nhắc full replace/CAS hoặc transaction theo ngữ nghĩa |
-| Thay model JSON toàn bộ | Hầu hết nội dung | Full document update thường rõ ràng hơn |
-| Cập nhật order và inventory khác document | Nhiều documents | Sub-document **không đủ** làm multi-document transaction |
+| Update `shipping.city` | Single scalar | Suitable if few invariants change |
+| Increment `metrics.viewCount` | Single counter | `increment` is a strong candidate |
+| Mark `status = SHIPPED` | Single field, but a state transition | Use CAS and validate business rules |
+| Write `status` + `updatedAt` | Two paths | Single `mutateIn` with multiple specs |
+| Append history event | Array append | Suitable if array growth is bounded |
+| Replace entire `items` and totals | Multiple coupled fields | Consider full replace/CAS or transaction per semantics |
+| Overhaul JSON model | Most of content | Full-document update is usually clearer |
+| Update order and separate inventory doc | Multiple documents | Sub-document is **not sufficient** for multi-doc transactions |
 
-## 3. Phân biệt full-document và sub-document
+## 3. Distinguishing Full-Document from Sub-Document
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu ghi thay đổi"] --> B{"Sửa bao nhiêu phần JSON?"}
-    B -- "Hầu hết nội dung" --> C["Full replace / repository.save"]
-    B -- "Một vài paths" --> D{"Có phụ thuộc state cũ?"}
-    D -- "Không, update độc lập" --> E["SDK mutateIn"]
-    D -- "Có invariant/state transition" --> F["Read state + CAS mutateIn"]
-    F --> G{"Liên quan nhiều documents?"}
-    G -- "Có" --> H["Transaction / saga / outbox"]
-    G -- "Không" --> E
-    E --> I["Test TTL, mapping, errors và benchmark"]
+    A["Write change request"] --> B{"How much JSON changes?"}
+    B -- "Most content" --> C["Full replace / repository.save"]
+    B -- "A few paths" --> D{"Depends on prior state?"}
+    D -- "No, independent update" --> E["SDK mutateIn"]
+    D -- "Yes, invariant/state transition" --> F["Read state + CAS mutateIn"]
+    F --> G{"Involves multiple documents?"}
+    G -- "Yes" --> H["Transaction / saga / outbox"]
+    G -- "No" --> E
+    E --> I["Test TTL, mapping, errors, and benchmark"]
     C --> I
     H --> I
 ~~~
 
-### 3.1. Lợi ích có thể đạt
+### 3.1. Achievable Benefits
 
-- Client gửi **paths và values thay đổi**, thay vì serialize lại JSON lớn.
-- Tránh một bước GET đầy đủ nếu mutation không cần xem nội dung trước đó.
-- Gom nhiều path edits của cùng document trong **một operation**.
-- Tránh overwrite các phần JSON độc lập do ứng dụng gửi một bản sao cũ.
-- Có thể giảm byte truyền, CPU serialize/map và thời gian một số hot path.
+- Client sends **changed paths and values** instead of re-serializing large JSON.
+- Avoids a full GET when the mutation does not depend on previous content.
+- Combines multiple path edits on the same document into **one operation**.
+- Prevents overwriting unrelated JSON sections with a stale client copy.
+- Can reduce transferred bytes, serialization/mapping CPU, and latency on hot paths.
 
-### 3.2. Điều không được mặc định
+### 3.2. What Must Not Be Assumed
 
-Sub-document **không bảo đảm** server chỉ ghi đúng từng byte của JSON xuống disk, không loại bỏ chi phí cập nhật index, không tự giải quyết mọi race và không tự nhanh hơn trong mọi workload. Phải đo tác động thực lên KV latency, server CPU, mutation throughput và index maintenance.
+Sub-document operations **do not guarantee** the server only writes exact delta bytes to disk, do not eliminate index maintenance costs, do not automatically solve every race condition, and are not automatically faster for every workload. Measure actual effects on KV latency, server CPU, mutation throughput, and index maintenance.
 
-## 4. SDK Java 3.x: mở Collection đúng keyspace
+## 4. Java SDK 3.x: Open Collection in the Right Keyspace
 
-Trong Spring Boot, tái sử dụng SDK client do Spring Data quản lý:
+In Spring Boot, reuse the Spring Data-managed SDK client:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -136,13 +136,13 @@ public final class OrderKvAccess {
 }
 ~~~
 
-Helper này cần được đăng ký bean hoặc tạo từ configuration của ứng dụng. Bucket `commerce` đã được cấu hình và scope/collection phải tồn tại. `Collection` handle nên dùng lại; **không tạo `Cluster.connect()` rồi `disconnect()` cho mỗi request**.
+Register this helper as a bean or construct it from application configuration. The `commerce` bucket must be configured and the scope/collection must exist. Reuse the `Collection` handle; **never call `Cluster.connect()` and `disconnect()` per request**.
 
-Spring Boot connection properties, RBAC và TLS vẫn cần cấu hình theo môi trường. Một document key chỉ có ý nghĩa khi đặt trong đúng bucket/scope/collection.
+Spring Boot connection properties, RBAC, and TLS still require environment-specific configuration. A document key only has meaning inside the exact bucket/scope/collection.
 
-## 5. Bản đầy đủ: GET rồi REPLACE
+## 5. Full Version: GET Then REPLACE
 
-Trước khi tối ưu, hiểu đường cũ:
+Before optimizing, inspect the existing path:
 
 ~~~java
 import com.couchbase.client.java.kv.GetResult;
@@ -168,13 +168,13 @@ orders.replace(
 );
 ~~~
 
-Khi chạy thành công, `replace` gửi lại **toàn bộ JSON** đã sửa; với document lớn, chi phí đọc, serialize và truyền có thể đáng kể. CAS giúp chặn lost update nhưng cũng khiến thao tác có thể phải retry nếu người khác thay cùng document.
+When it succeeds, `replace` sends back the **entire modified JSON**; for large documents, read, serialization, and transfer costs can be substantial. CAS prevents lost updates but also means the operation may need retries if another writer edits the same document.
 
-**Đoạn minh họa:** production cần validation, authorized update, timeout/retry và xử lý null của `shipping`. `preserveExpiry(true)` ở Server 7.0+ cần được kiểm tra thực tế.
+**Illustrative snippet:** production requires input validation, authorized update checks, timeouts/retries, and null handling for `shipping`. `preserveExpiry(true)` on Server 7.0+ must be verified in your environment.
 
-## 6. Thay bằng `mutateIn` trên hai path
+## 6. Replacing with `mutateIn` on Two Paths
 
-SDK Java 3.x:
+Java SDK 3.x:
 
 ~~~java
 import java.time.Instant;
@@ -204,20 +204,20 @@ MutateInResult result = orders.mutateIn(
 long newCas = result.cas();
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. `replace("shipping.city", ...)` yêu cầu path tồn tại.
-2. `upsert("updatedAtEpochMs", ...)` thêm hoặc thay field lá khi cha cần thiết có sẵn.
-3. Các specs trong cùng `mutateIn` được xử lý như **một mutation nguyên tử trên document**.
-4. `StoreSemantics.REPLACE` yêu cầu **document gốc đã tồn tại**; nó khác tên `replace` ở path.
-5. `preserveExpiry(true)` giữ TTL metadata hiện có ở server hỗ trợ.
-6. `result.cas()` là token phiên bản sau mutation để dùng nếu cần.
+1. `replace("shipping.city", ...)` requires the path to exist.
+2. `upsert("updatedAtEpochMs", ...)` adds or replaces the leaf field when its parent exists.
+3. All specs inside the same `mutateIn` execute as **one atomic mutation on the document**.
+4. `StoreSemantics.REPLACE` requires the **root document to already exist**; it is distinct from path-level `replace`.
+5. `preserveExpiry(true)` preserves existing TTL metadata on supporting servers.
+6. `result.cas()` returns the post-mutation version token for subsequent use if needed.
 
-Không cần tải toàn bộ JSON về ứng dụng trong đường này. Tuy nhiên schema validation, business authorization và sự tương thích mapping vẫn do service chịu trách nhiệm.
+The service avoids downloading the full JSON on this path. However, schema validation, business authorization, and mapping compatibility remain the service's responsibility.
 
-## 7. Tính nguyên tử của nhiều specs
+## 7. Atomicity of Multiple Specs
 
-Ví dụ muốn sửa đồng thời `status` và timestamp:
+Suppose you want to update `status` and timestamp together:
 
 ~~~java
 orders.mutateIn(
@@ -234,84 +234,84 @@ orders.mutateIn(
 );
 ~~~
 
-Nếu một path operation thất bại, **toàn bộ mutation sub-document bị từ chối**, không để `status` đã đổi nhưng `updatedAtEpochMs` chưa đổi trong cùng lệnh.
+If one path operation fails, **the entire sub-document mutation is rejected**—you will never end up with `status` updated while `updatedAtEpochMs` failed within the same call.
 
-Đây là atomicity **trong một document**. Nó không biến một lệnh `mutateIn` thành transaction bao gồm `order`, `inventory` và `payment` ở các keys khác nhau.
+This is atomicity **within a single document**. It does not turn a `mutateIn` call into a multi-document transaction spanning `order`, `inventory`, and `payment` keys.
 
-### 7.1. Giới hạn số specs
+### 7.1. Spec Count Limit
 
-Couchbase sub-document API hỗ trợ **tối đa 16 operations trong một lệnh** theo tài liệu SDK hiện hành. Nếu cần thay hàng chục hoặc hàng trăm field, xem lại modeling và cân nhắc full-document mutation.
+The Couchbase sub-document API supports **at most 16 operations per call** per current SDK documentation. If you need to edit dozens or hundreds of fields, revisit your data model or consider a full-document mutation.
 
-**Đừng tách 20 specs thành hai `mutateIn` rồi mặc định cả 20 vẫn là một transaction.** Hai lệnh riêng biệt có thể thành công/thất bại độc lập.
+**Do not split 20 specs into two `mutateIn` calls and assume all 20 remain a single transaction.** Two separate calls can succeed or fail independently.
 
-### 7.2. Một lệnh không có nghĩa “không conflict”
+### 7.2. One Call Does Not Mean "Conflict-Free"
 
-Atomicity bảo vệ không có partial update **bên trong một lệnh**. Hai client vẫn có thể cùng ghi field `status`, hoặc một client ghi full JSON trong khi client khác mutate path. Phải thiết kế concurrency/ordering riêng.
+Atomicity prevents partial updates **inside a single call**. Two clients can still overwrite `status` concurrently, or one client can overwrite full JSON while another mutates a path. Concurrency and ordering must still be designed explicitly.
 
-## 8. Các thao tác field path cần phân biệt
+## 8. Path-Level Spec Operations to Distinguish
 
-| Spec | Ý nghĩa | Hành vi khi field lá |
+| Spec | Meaning | Behavior at Leaf Field |
 | --- | --- | --- |
-| `MutateInSpec.replace(path, value)` | Thay field đã tồn tại | Lỗi nếu path không tồn tại |
-| `MutateInSpec.insert(path, value)` | Thêm field mới | Lỗi nếu field đã tồn tại |
-| `MutateInSpec.upsert(path, value)` | Thêm hoặc thay | Không yêu cầu field lá đã có |
-| `MutateInSpec.remove(path)` | Xóa field | Lỗi nếu path không tồn tại |
-| `MutateInSpec.increment(path, delta)` | Cộng số nguyên | Dùng atomic counter, có ràng buộc kiểu/range |
-| `MutateInSpec.decrement(path, delta)` | Trừ số nguyên | Ràng buộc kiểu/range tương tự |
-| `MutateInSpec.arrayAppend(path, values)` | Thêm vào cuối mảng | Path phải là array hoặc dùng cơ chế tạo phù hợp |
-| `MutateInSpec.arrayPrepend(path, values)` | Thêm vào đầu mảng | Kiểm tra array type/size |
-| `MutateInSpec.arrayAddUnique(path, value)` | Thêm scalar nếu chưa tồn tại | Giới hạn kiểu JSON và thứ tự |
+| `MutateInSpec.replace(path, value)` | Replace existing field | Errors if path does not exist |
+| `MutateInSpec.insert(path, value)` | Add new field | Errors if field already exists |
+| `MutateInSpec.upsert(path, value)` | Add or replace | Does not require leaf field to exist |
+| `MutateInSpec.remove(path)` | Delete field | Errors if path does not exist |
+| `MutateInSpec.increment(path, delta)` | Add integer | Uses atomic counter; type/range constraints apply |
+| `MutateInSpec.decrement(path, delta)` | Subtract integer | Similar type/range constraints |
+| `MutateInSpec.arrayAppend(path, values)` | Append to end of array | Path must be an array or use appropriate creation option |
+| `MutateInSpec.arrayPrepend(path, values)` | Prepend to start of array | Check array type/size |
+| `MutateInSpec.arrayAddUnique(path, value)` | Add scalar if absent | JSON type and ordering constraints apply |
 
-Chọn spec có ý nghĩa **với business contract**; không dùng `upsert` cho mọi đường chỉ vì nó ít báo lỗi nhất.
+Choose the spec matching your **business contract**; do not default to `upsert` everywhere just because it fails less often.
 
-## 9. `replace` và `upsert` ở path khác document-level UPSERT
+## 9. Path-Level `replace`/`upsert` vs. Document-Level `UPSERT`
 
-Một nhầm lẫn dễ gặp:
+A common confusion:
 
 ~~~java
 MutateInSpec.upsert("shipping.city", "Da Nang");
 ~~~
 
-Lời gọi này mô tả **upsert JSON path**, **không tự bảo đảm tạo document gốc nếu key chưa tồn tại**.
+This call specifies **upserting the JSON path**, and **does not automatically create the root document if the key does not exist**.
 
-Document-level semantics được cấu hình riêng:
+Document-level semantics are configured separately:
 
 ~~~java
 MutateInOptions.mutateInOptions()
         .storeSemantics(StoreSemantics.REPLACE);
 ~~~
 
-Một bảng so sánh:
+Comparison table:
 
-| Lớp | Giá trị | Ý nghĩa |
+| Level | Value | Meaning |
 | --- | --- | --- |
-| Document-level | `StoreSemantics.REPLACE` | Chỉ sửa document gốc có sẵn |
-| Document-level | `StoreSemantics.INSERT` | Chỉ tạo document gốc chưa có |
-| Document-level | `StoreSemantics.UPSERT` | Cho phép tạo hoặc ghi vào document |
-| Path-level | `MutateInSpec.insert` | Field lá phải chưa có |
-| Path-level | `MutateInSpec.replace` | Field lá phải có |
-| Path-level | `MutateInSpec.upsert` | Field lá có hoặc chưa có |
+| Document-level | `StoreSemantics.REPLACE` | Only update an existing root document |
+| Document-level | `StoreSemantics.INSERT` | Only create a new root document |
+| Document-level | `StoreSemantics.UPSERT` | Allow creating or updating the root document |
+| Path-level | `MutateInSpec.insert` | Leaf field must not exist yet |
+| Path-level | `MutateInSpec.replace` | Leaf field must already exist |
+| Path-level | `MutateInSpec.upsert` | Leaf field may or may not exist |
 
-Với order đã tồn tại, dùng `StoreSemantics.REPLACE` để tránh vô ý **hồi sinh document đã hết hạn**. Với document thực sự mới, hãy thiết kế API tạo mới rõ ràng và test schema/TTL.
+For existing orders, use `StoreSemantics.REPLACE` to avoid accidentally **resurrecting an expired document**. For genuinely new documents, design an explicit creation API and test schema/TTL behavior.
 
-## 10. Nested path và `createPath()`
+## 10. Nested Paths and `createPath()`
 
-Giả sử JSON có:
+Suppose the JSON contains:
 
 ~~~json
 {"shipping":{"city":"Ha Noi"}}
 ~~~
 
-Lệnh:
+This spec:
 
 ~~~java
 MutateInSpec.upsert(
         "shipping.method", "EXPRESS");
 ~~~
 
-có thể thêm field `method` do cha `shipping` có sẵn.
+can add `method` because parent `shipping` already exists.
 
-Nhưng nếu chưa có `shipping`, thao tác vào `shipping.method` có thể báo `PathNotFoundException`. Khi nghiệp vụ cho phép tạo cả nhánh cha:
+If `shipping` does not exist yet, mutating `shipping.method` throws `PathNotFoundException`. When business logic intentionally allows creating missing parent objects:
 
 ~~~java
 MutateInSpec.upsert(
@@ -319,15 +319,15 @@ MutateInSpec.upsert(
         .createPath();
 ~~~
 
-**Không bật `createPath()` vô điều kiện:** một lỗi gõ sai tên path như `shiping.method` có thể âm thầm tạo cấu trúc sai, khó phát hiện. Nên định nghĩa path constants, schema validation và integration tests.
+**Do not enable `createPath()` unconditionally:** a typo like `shiping.method` will silently create a malformed branch that is hard to spot. Define path constants, schema validation, and integration tests.
 
-### 10.1. Nếu field cha sai kiểu
+### 10.1. If the Parent Field Has the Wrong Type
 
-Nếu `shipping` là chuỗi thay vì object, thao tác vào `shipping.city` có thể gặp lỗi kiểu/path. Đừng catch tất cả lỗi rồi tạo document mới; phải phân biệt schema cũ, dữ liệu lỗi và đường ghi cạnh tranh.
+If `shipping` is a string instead of an object, mutating `shipping.city` fails with a path/type mismatch error. Never catch all errors and recreate the document; distinguish legacy schemas, bad data, and concurrent writers.
 
-## 11. `insert` khi cần bảo vệ sự tồn tại của field
+## 11. `insert` to Guard Field Existence
 
-Một use case muốn ghi dấu thời điểm xác nhận **chỉ lần đầu**, có thể dùng:
+A use case needing to record an approval timestamp **only the first time** can use:
 
 ~~~java
 orders.mutateIn(
@@ -340,15 +340,15 @@ orders.mutateIn(
 );
 ~~~
 
-Lệnh `insert` thất bại nếu field đã có; điều đó có thể giúp phát hiện ghi trùng. **Nhưng không tự đủ để xác minh nghiệp vụ**: còn cần kiểm tra trạng thái order, quyền user, deadline và side effects theo contract.
+`insert` fails if the field already exists, helping detect duplicate writes. **Yet this alone is not sufficient for business validation**: you still need to check order status, user permissions, deadlines, and side effects per contract.
 
-Với parent `approval` chưa tồn tại, cần khởi tạo cấu trúc hoặc dùng `createPath()` có chủ đích.
+If parent `approval` does not exist yet, initialize the parent structure or use `createPath()` intentionally.
 
-### 11.1. Khi nào `upsert` sẽ nguy hiểm?
+### 11.1. When Is `upsert` Dangerous?
 
-Nếu muốn ghi `consumedAt` chỉ một lần mà dùng `upsert`, request lặp có thể ghi đè thời điểm đã có. Khi business yêu cầu one-time, cần state transition được kiểm tra/CAS/idempotency, không chỉ một phép gán field.
+If you intend to record `consumedAt` strictly once but use `upsert`, a retried request can overwrite the existing timestamp. When business rules require once-only semantics, use a validated state transition, CAS, and idempotency—not just a field assignment.
 
-## 12. `remove` để xóa field cũ
+## 12. `remove` to Clean Up Legacy Fields
 
 ~~~java
 orders.mutateIn(
@@ -361,15 +361,15 @@ orders.mutateIn(
 );
 ~~~
 
-`remove(path)` xóa field JSON, không xóa toàn document.
+`remove(path)` deletes a JSON field, not the whole document.
 
-Nếu field đã bị xóa hoặc chưa từng có, path removal có thể báo `PathNotFoundException`. Nếu migration cần idempotent cleanup, phải định nghĩa cách đối soát missing path, không catch mọi exception thành success.
+If the field was already removed or never existed, path removal throws `PathNotFoundException`. If a migration needs idempotent cleanup, define how missing paths are reconciled instead of blindly swallowing all exceptions as success.
 
-**Bảo mật dữ liệu:** xóa một field khỏi document hiện tại không đồng nghĩa toàn bộ byte đã biến mất tức thời khỏi backups, replica hay downstream systems; retention cần chính sách riêng.
+**Data privacy note:** removing a field from the live document does not immediately scrub those bytes from backups, replicas, or downstream systems; data retention requires separate policies.
 
-## 13. Counter nội bộ bằng `increment`
+## 13. In-Document Counters with `increment`
 
-Ví dụ tăng số lần xem:
+Example incrementing a view counter:
 
 ~~~java
 import com.couchbase.client.java.kv.MutateInResult;
@@ -388,34 +388,34 @@ MutateInResult updated = orders.mutateIn(
 Long count = updated.contentAs(0, Long.class);
 ~~~
 
-`increment` thực hiện thao tác số ở server, tránh luồng:
+`increment` executes the arithmetic on the server, avoiding the race:
 
 ~~~text
 GET viewCount=41
-A tính 42
-B cũng tính 42
-A replace 42
-B replace 42
-=> Mất một lần tăng
+A computes 42
+B also computes 42
+A replaces with 42
+B replaces with 42
+=> One increment is lost
 ~~~
 
-Với một counter độc lập, subdocument increment là ứng viên phù hợp hơn GET/replace toàn document.
+For an independent counter, subdocument `increment` is a better fit than full-document GET/replace.
 
-### 13.1. Hạn chế và quyết định nghiệp vụ
+### 13.1. Limitations and Business Decisions
 
-- Counter phải là numeric integer phù hợp giới hạn server.
-- Nếu field chưa tồn tại, SDK/server có thể tạo field counter theo semantics; nếu cha thiếu thì cần `createPath()` hoặc khởi tạo.
-- Không coi increment là sự kiện idempotent. Một retry sau ambiguous timeout có thể **tăng hai lần**.
-- Nếu số đếm gắn với quyền/billing, cần idempotency key hoặc record sự kiện, không chỉ increment vô điều kiện.
-- Một hot key vẫn có thể chịu contention/tải cao dù không có lost update của read-modify-write thông thường.
+- Counters must be numeric integers within server bounds.
+- If the field does not exist yet, the SDK/server can create it per semantics; if a parent object is missing, `createPath()` or initialization is needed.
+- Never treat `increment` as idempotent. Retrying after an ambiguous timeout can **double-count**.
+- If a counter ties to permissions or billing, use an idempotency key or event log rather than unconditional increments.
+- A hot key can still experience high contention/load even without read-modify-write lost updates.
 
-### 13.2. Tại sao không luôn dùng CAS cho counter?
+### 13.2. Why Not Always Use CAS for Counters?
 
-CAS giúp chặn ghi dựa trên phiên bản cũ, nhưng một increment đơn lẻ có thể hoạt động atomically mà không cần đọc CAS trước. Nếu business invariant phụ thuộc **nhiều field** hoặc trạng thái, cần điều kiện/CAS phù hợp. Không thêm GET + CAS vào mọi counter rồi vô tình loại bỏ lợi ích giảm round trip.
+CAS prevents stale-version overwrites, whereas a standalone `increment` works atomically without first reading CAS. If a business invariant depends on **multiple fields** or state, use conditional logic and CAS. Do not add GET + CAS to every counter if it unnecessarily reintroduces round trips.
 
-## 14. Array append và nguy cơ tăng kích thước document
+## 14. Array Append and Document Growth Risk
 
-Thêm một event:
+Appending an event:
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -436,21 +436,21 @@ orders.mutateIn(
 );
 ~~~
 
-`arrayAppend` yêu cầu array path hợp lệ, cho phép gửi **phần tử mới** thay vì gửi lại toàn bộ array/document qua client.
+`arrayAppend` requires a valid array path and sends **only the new element** rather than resending the whole array or document.
 
-**Nhưng:** mảng lịch sử tăng vô hạn có thể biến một order thành document lớn và hot. Nếu audit history thực sự nhiều, cân nhắc lưu event thành document riêng hoặc stream/outbox để tránh unbounded growth.
+**However:** an unbounded history array can turn an order into a huge, hot document. If audit history grows heavily, consider storing events as separate documents or using an event stream/outbox to avoid unbounded document growth.
 
-### 14.1. Append không idempotent
+### 14.1. Append Is Not Idempotent
 
-Hai lần append cùng event tạo hai phần tử nếu không có cơ chế chống trùng. Với ambiguous timeout, đừng retry mù quáng rồi mong Couchbase tự loại duplicate. Xem xét event ID ổn định và dedupe ở tầng nghiệp vụ.
+Appending the same event twice inserts two elements unless deduplication exists. On an ambiguous timeout, do not retry blindly expecting Couchbase to deduplicate. Use stable event IDs and business-layer deduplication.
 
-### 14.2. Array position có thể thay đổi
+### 14.2. Array Positions Can Shift
 
-`arrayInsert("items[1]", ...)` và các thao tác theo index bị ảnh hưởng khi writer khác append/remove/insert. Nếu vị trí item mang ý nghĩa business, cân nhắc CAS và kiểm tra version. Tránh dùng vị trí mảng thay cho định danh bền vững khi dữ liệu thay đổi thường xuyên.
+`arrayInsert("items[1]", ...)` and index-based edits are sensitive to concurrent appends, removals, or inserts by other writers. If item position carries business meaning, use CAS and version checks. Avoid positional array indexes as durable identifiers when data mutates frequently.
 
-## 15. `arrayAddUnique` không phải unique constraint cho mọi object
+## 15. `arrayAddUnique` Is Not a General Unique Constraint for Objects
 
-SDK hỗ trợ thêm một scalar duy nhất vào array ở một số trường hợp:
+The SDK supports adding a unique scalar into an array in certain cases:
 
 ~~~java
 orders.mutateIn(
@@ -462,16 +462,16 @@ orders.mutateIn(
 );
 ~~~
 
-Nếu giá trị đã có, thao tác có thể báo path-exists. Có giới hạn với JSON float, object hoặc array; không dùng nó như một cơ chế unique index tổng quát cho domain objects.
+If the value is already present, the call returns a path-exists error. It has restrictions for JSON floats, objects, and arrays; never treat it as a general-purpose unique index for domain objects.
 
-Thứ tự phần tử với “unique set” không phải semantics sắp xếp đáng tin cậy. Nếu business cần ordered events, sử dụng array append/event records với chiến lược khác.
+Element ordering in a "unique set" is not reliable for event ordering. If business logic requires ordered events, use array append or separate event records with a different strategy.
 
-## 16. Nhiều specs cùng một document khác nhiều operations song song
+## 16. Multiple Specs on One Document vs. Parallel Operations
 
-So sánh:
+Compare:
 
 ~~~java
-// Một mutateIn: nhiều specs trên một document.
+// One mutateIn: multiple specs on one document.
 orders.mutateIn(
         id,
         List.of(
@@ -482,10 +482,10 @@ orders.mutateIn(
 );
 ~~~
 
-với:
+versus:
 
 ~~~java
-// Ba lệnh độc lập: KHÔNG có nguyên tử chung.
+// Three independent calls: NO shared atomicity.
 orders.mutateIn(
         id, List.of(MutateInSpec.replace("status", "PACKED")));
 orders.mutateIn(
@@ -494,13 +494,13 @@ orders.mutateIn(
         id, List.of(MutateInSpec.increment("metrics.updateCount", 1)));
 ~~~
 
-Nếu lệnh thứ hai thất bại, trạng thái sau cùng có thể không đồng bộ. Gom các edits **cần đi cùng nhau** vào một `mutateIn` nếu giới hạn specs và schema cho phép.
+If the second call fails, final state becomes inconsistent. Combine edits that **must happen together** into a single `mutateIn` when spec limits and schema allow.
 
-Đừng nhầm `flatMap` nhiều mutateIn calls là “batch atomic”; các emissions trong Reactor không tạo một transaction chỉ vì nằm trong cùng publisher.
+Do not mistake `flatMap` over multiple `mutateIn` calls for an "atomic batch"; Reactor emissions do not form a transaction merely by living in the same publisher.
 
-## 17. Path-level atomicity không đủ cho state transition
+## 17. Path-Level Atomicity Is Not Enough for State Transitions
 
-Ví dụ chỉ được đổi order từ `PAID` sang `PACKED`. Lệnh:
+Suppose an order can only transition from `PAID` to `PACKED`. This call:
 
 ~~~java
 orders.mutateIn(
@@ -510,26 +510,26 @@ orders.mutateIn(
 );
 ~~~
 
-sẽ thay field hiện có mà **không biết giá trị trước là `PAID`, `CANCELLED` hay `SHIPPED`**. Đây là lỗi business nếu transition chỉ hợp lệ từ PAID.
+overwrites the existing field **without knowing whether the prior value was `PAID`, `CANCELLED`, or `SHIPPED`**. That is a business-logic bug if transitions are only valid from `PAID`.
 
-Cần đọc trạng thái và dùng CAS/transaction phù hợp:
+Read the state first and apply CAS or a transaction:
 
 ~~~mermaid
 flowchart TD
     A["GET / lookupIn status + CAS"] --> B{"status = PAID?"}
-    B -- "Không" --> C["Reject invalid transition"]
-    B -- "Có" --> D["mutateIn status + updatedAt với CAS"]
-    D --> E{"Mutation thành công?"}
-    E -- "Có" --> F["Transition accepted"]
-    E -- "CAS mismatch" --> G["Read lại + validate + retry hữu hạn"]
-    E -- "Not found/expired" --> H["Reject hoặc xử lý theo contract"]
+    B -- "No" --> C["Reject invalid transition"]
+    B -- "Yes" --> D["mutateIn status + updatedAt with CAS"]
+    D --> E{"Mutation succeeded?"}
+    E -- "Yes" --> F["Transition accepted"]
+    E -- "CAS mismatch" --> G["Re-read + validate + bounded retry"]
+    E -- "Not found/expired" --> H["Reject or handle per contract"]
 ~~~
 
-Atomicity bảo đảm các path trong mutation không bị nửa vời; **CAS** bảo đảm mutation chỉ áp lên phiên bản document đã kiểm tra.
+Atomicity guarantees paths inside the mutation are never half-applied; **CAS** guarantees the mutation applies only to the exact document version you validated.
 
 ## 18. `lookupIn` + CAS + `mutateIn`
 
-Một ví dụ skeleton:
+A skeleton example:
 
 ~~~java
 import com.couchbase.client.java.kv.LookupInResult;
@@ -572,34 +572,34 @@ orders.mutateIn(
 );
 ~~~
 
-Các hàm `authorizeOwner` và biến `authenticatedUserId` do tầng service cung cấp. Đây là ví dụ cơ chế, chưa xử lý retry và external side effects.
+`authorizeOwner` and `authenticatedUserId` come from the service layer. This illustrates the mechanism; retries and external side effects are omitted.
 
-Nếu một writer khác sửa document giữa `lookupIn` và `mutateIn`, CAS mismatch là tín hiệu để đọc/kiểm tra lại. **Không bỏ CAS rồi retry bằng blind replace** vì sẽ làm sai state machine.
+If another writer edits the document between `lookupIn` and `mutateIn`, CAS mismatch signals you to re-read and re-validate. **Never drop CAS and retry with a blind replace**, as that breaks the state machine.
 
-### 18.1. Đọc một vài field có đủ để validate không?
+### 18.1. Is Reading a Few Fields Enough to Validate?
 
-Nếu logic cần kiểm tra `status`, `paymentConfirmed`, `shippingMethod` và `fraudHold`, cần đọc tất cả field có liên quan hoặc dùng một cơ chế business invariant khác. LookupIn ít fields quá mức có thể khiến validation thiếu điều kiện quan trọng.
+If business logic must verify `status`, `paymentConfirmed`, `shippingMethod`, and `fraudHold`, read all relevant fields or enforce another invariant mechanism. Over-narrowing `lookupIn` can omit critical validation checks.
 
-## 19. CAS mismatch và vòng retry đúng
+## 19. CAS Mismatch and Proper Retry Loops
 
-Một vòng xử lý hợp lý:
+A sound handling loop:
 
-1. Đọc content cần thiết và CAS.
-2. Validate authorization và state transition.
-3. Tạo mutation specs cho cùng phiên bản.
-4. Gửi `mutateIn(...).cas(readCas)`.
-5. Nếu CAS mismatch, **đọc lại** vì content đã đổi.
-6. Kiểm tra lại toàn bộ business conditions; retry giới hạn nếu còn hợp lệ.
-7. Với not-found hoặc expired, không tự chuyển sang UPSERT.
-8. Với timeout mơ hồ, **đối soát trạng thái** trước khi retry nếu mutation không idempotent.
+1. Read required content and CAS.
+2. Validate authorization and state transition.
+3. Build mutation specs for that exact version.
+4. Send `mutateIn(...).cas(readCas)`.
+5. On CAS mismatch, **re-read** because content has changed.
+6. Re-validate all business conditions; retry up to a bounded limit if still valid.
+7. On not-found or expired, never fall back automatically to UPSERT.
+8. On ambiguous timeout, **reconcile state** before retrying if the mutation is not idempotent.
 
-CAS có thể đổi cả khi writer khác chỉ sửa path không liên quan. Đây là trade-off: optimistic locking bảo vệ phiên bản document, nhưng hot document nhiều writers có thể tạo contention.
+CAS changes even if another writer modifies an unrelated path. This is a trade-off: optimistic locking protects document versions, while hot documents with many concurrent writers can experience contention.
 
-Không có giải pháp “CAS luôn tốt” hay “không CAS luôn tốt”. Cần chọn theo invariant của từng mutation.
+Neither "always use CAS" nor "never use CAS" is universally right. Choose based on each mutation's invariants.
 
-## 20. Đường cập nhật độc lập: khi nào không cần GET?
+## 20. Independent Update Paths: When Is GET Unnecessary?
 
-Một mutation:
+A mutation like:
 
 ~~~java
 orders.mutateIn(
@@ -613,23 +613,23 @@ orders.mutateIn(
 );
 ~~~
 
-có thể phù hợp nếu:
+can be appropriate when:
 
-- Endpoint đã xác thực quyền bằng nguồn tin cậy khác.
-- Field last viewed không phụ thuộc các field trong document.
-- Không cần điều kiện “chỉ cập nhật nếu status hiện là X”.
-- Semantics last-write-wins được chấp nhận.
-- TTL/expiry được cấu hình đúng (ví dụ cần preserve).
+- The endpoint already verified authorization via another trusted source.
+- The last-viewed field does not depend on other fields in the document.
+- There is no condition like "only update if current status is X."
+- Last-write-wins semantics are acceptable.
+- TTL/expiry is handled properly (e.g., preserved if required).
 
-Nếu cập nhật dựa trên phiên bản đã đọc, không bỏ GET/CAS chỉ vì muốn cắt round trip. Cần phân loại từng đường nghiệp vụ.
+If an update depends on previously read state, never drop GET/CAS just to shave a round trip. Classify each business path individually.
 
-## 21. TTL khi mutateIn: bẫy quan trọng
+## 21. TTL on `mutateIn`: A Critical Pitfall
 
-**Đừng mặc định sub-document mutation sẽ giữ nguyên expiry.** Trong Couchbase Java SDK 3.x, `MutateInOptions.preserveExpiry` có mặc định `false` theo tài liệu API; khi không chủ động preserve hoặc đặt expiry, mutation có thể làm thay đổi deadline theo server bucket/collection `maxTTL` và operation semantics.
+**Never assume a sub-document mutation preserves expiry by default.** In Couchbase Java SDK 3.x, `MutateInOptions.preserveExpiry` defaults to `false` per API docs; without explicitly preserving or setting expiry, a mutation can reset or alter the deadline according to bucket/collection `maxTTL` and operation semantics.
 
-Với OTP, session hard deadline, reservation hoặc dữ liệu tạm, thay một field **không đồng nghĩa được gia hạn hoặc xóa TTL**.
+For OTPs, hard-deadline sessions, reservations, or ephemeral data, modifying one field **must not unintentionally extend or wipe out TTL**.
 
-Ví dụ đúng với document cần giữ hạn:
+Correct example for a document that must keep its deadline:
 
 ~~~java
 orders.mutateIn(
@@ -643,11 +643,11 @@ orders.mutateIn(
 );
 ~~~
 
-`preserveExpiry(true)` yêu cầu Couchbase Server 7.0+ cho API tương ứng. Nếu triển khai trên version cũ, phải kiểm tra chiến lược đọc expiry/đặt lại `expiry(Instant)` với giới hạn race và CAS.
+`preserveExpiry(true)` requires Couchbase Server 7.0+ for the corresponding API. On older versions, evaluate reading expiry and re-applying `expiry(Instant)` carefully with CAS and race awareness.
 
-### 21.1. Gán deadline mới khi nghiệp vụ thật sự cho phép
+### 21.1. Assigning a New Deadline When Business Rules Explicitly Permit
 
-Một giỏ hàng được làm mới TTL sau thao tác sửa hợp lệ có thể dùng:
+A shopping cart whose TTL refreshes on valid edits can use:
 
 ~~~java
 carts.mutateIn(
@@ -661,15 +661,15 @@ carts.mutateIn(
 );
 ~~~
 
-Đoạn ví dụ giả định `carts` là SDK `Collection` trỏ tới keyspace giỏ hàng, còn `cartId` và `nowString` do service cung cấp. Khi TTL có hard deadline, dùng `expiry(Instant)` hoặc giới hạn duration theo hard deadline, không refresh vô điều kiện.
+This assumes `carts` is an SDK `Collection` pointing to the carts keyspace, while `cartId` and `nowString` are provided by the service. When TTL has a hard deadline, use `expiry(Instant)` or cap duration to the hard deadline—never refresh unconditionally.
 
-### 21.2. `maxTTL` và CAS
+### 21.2. `maxTTL` and CAS
 
-Server maxTTL có thể áp deadline mặc định/giới hạn thời gian sống. `preserveExpiry` không làm một document bất tử hoặc miễn trừ policy. Khi cần fixed deadline, đọc metadata expiry và test end-to-end với đúng collection/version.
+Server `maxTTL` can enforce a default or upper-bound lifetime. `preserveExpiry` does not make a document immortal or exempt from policy. When a fixed deadline matters, inspect expiry metadata and test end-to-end on the exact target collection and server version.
 
-## 22. Metadata expiry phải được kiểm tra trên server
+## 22. Verify Expiry Metadata on the Server
 
-SDK có thể yêu cầu expiry:
+The SDK can request expiry metadata:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -682,67 +682,67 @@ var read = orders.get(
 var expiry = read.expiryTime();
 ~~~
 
-Một integration test:
+An integration test should:
 
-1. Tạo document test với TTL 60 giây hoặc deadline tương lai.
-2. Đọc metadata trước mutation.
-3. Thực hiện `mutateIn` có `preserveExpiry(true)`.
-4. Đọc metadata sau mutation.
-5. Assert expiry không bị dịch vượt dung sai độ phân giải.
-6. Assert content thay đổi đúng.
-7. Kiểm tra mutation không hồi sinh document sau expiry.
+1. Create a test document with a 60-second TTL or future deadline.
+2. Read expiry metadata before the mutation.
+3. Run `mutateIn` with `preserveExpiry(true)`.
+4. Read expiry metadata after the mutation.
+5. Assert expiry did not shift beyond clock-resolution tolerance.
+6. Assert the modified path content updated properly.
+7. Verify the mutation does not resurrect the document after expiry.
 
-Nếu chỉ kiểm tra `status == PACKED` thì có thể bỏ sót lỗi TTL bị reset; nếu chỉ kiểm tra expiry thì bỏ sót lỗi path update không đúng.
+Asserting only `status == PACKED` misses TTL-reset bugs; asserting only expiry misses broken path updates.
 
-## 23. Phân loại lỗi sub-document đúng cách
+## 23. Classifying Sub-Document Errors Properly
 
-| Lỗi/tín hiệu | Nguyên nhân thường gặp | Hành động |
+| Error / Signal | Common Cause | Action |
 | --- | --- | --- |
-| `DocumentNotFoundException` | Document gốc không tồn tại, đã xóa/hết hạn, sai keyspace | Không tự UPSERT nếu đang update |
-| `PathNotFoundException` | Field hoặc parent path không có | Xác minh schema/migration |
-| `PathExistsException` | `insert` đã gặp field hiện hữu hoặc unique append conflict | Phân biệt request lặp |
-| `PathMismatchException` | Path/object/array không đúng kiểu | Kiểm tra version schema |
-| `CasMismatchException` | Writer khác cập nhật document | Đọc lại, validate, retry giới hạn |
-| Timeout không rõ kết quả | Server có thể đã áp mutation | Đối soát/idempotency |
-| Auth/RBAC error | Thiếu quyền trên collection | Không xem là missing path |
-| Durability error | Không đạt yêu cầu độ bền đã chọn | Xử lý outcome theo SDK contract |
+| `DocumentNotFoundException` | Root document missing, deleted/expired, wrong keyspace | Do not auto-UPSERT during an update |
+| `PathNotFoundException` | Field or parent path missing | Verify schema/migration |
+| `PathExistsException` | `insert` hit existing field or unique append conflict | Distinguish duplicate request |
+| `PathMismatchException` | Path/object/array type mismatch | Check schema version |
+| `CasMismatchException` | Concurrent writer updated document | Re-read, validate, bounded retry |
+| Ambiguous timeout | Server may have applied mutation | Reconcile / check idempotency |
+| Auth/RBAC error | Missing collection permissions | Do not treat as missing path |
+| Durability error | Selected durability guarantee not met | Handle outcome per SDK contract |
 
-Không catch `Exception` rồi coi mutation thành công hoặc chuyển thành 404. Cần phân biệt lỗi business, mismatch schema, race và outage để monitoring/HTTP response phản ánh đúng vấn đề.
+Never catch `Exception` and treat a mutation as succeeded or convert it into a 404. Distinguish business errors, schema mismatches, concurrency races, and infrastructure outages so monitoring and HTTP responses reflect the true cause.
 
-### 23.1. Một spec fail thì sao?
+### 23.1. What If One Spec Fails?
 
-Với **multi-spec mutateIn**, nếu một mutation path lỗi, **toàn bộ mutation bị rollback về mặt logic** trên document. Đây là bảo đảm quan trọng nhưng không thay thế test: hãy kiểm tra cả những field còn lại chưa đổi sau khi cố tình đưa một path sai.
+In a **multi-spec `mutateIn`**, if one path mutation fails, **the entire mutation is logically rolled back** on the document. While this guarantee is fundamental, still test it: assert that unaffected fields remain untouched after intentionally submitting one invalid path.
 
-## 24. Retry: idempotent và non-idempotent khác nhau
+## 24. Retries: Idempotent vs. Non-Idempotent Mutations Differ
 
-Một số mutation lặp lại có thể cho cùng giá trị:
+Some repeated mutations produce the same state:
 
 ~~~java
 MutateInSpec.upsert("shipping.city", "Da Nang");
 ~~~
 
-Nhưng kết luận “retry luôn an toàn” vẫn cần xét timeout, CAS, TTL và side effects.
+Even so, claiming "retries are always safe" requires checking timeouts, CAS, TTL, and side effects.
 
-Những mutation thường **không idempotent**:
+Mutations that are typically **non-idempotent**:
 
 ~~~java
 MutateInSpec.increment("metrics.viewCount", 1);
 MutateInSpec.arrayAppend("statusHistory", List.of(event));
 ~~~
 
-Nếu request timeout sau khi server đã thực hiện increment/append, retry có thể tạo lần tăng hoặc event thứ hai.
+If a request times out after the server already executed the increment or append, retrying can create a second increment or duplicate event.
 
-Thiết kế:
+Design accordingly:
 
-- Operation/request ID ổn định.
-- State machine/cờ consumed hoặc dedupe records có deadline đúng.
-- Đọc lại kết quả khi ambiguous mutation.
-- Không retry vô hạn trong WebFlux `retryWhen`.
-- Nếu side effect bên ngoài như email, inventory hoặc payment, cần idempotency/outbox ở tầng phù hợp.
+- Stable operation/request IDs.
+- State machines, consumed flags, or deduplication records with appropriate deadlines.
+- Re-reading state on ambiguous mutations.
+- Never configure unbounded retries in WebFlux `retryWhen`.
+- When external side effects exist (email, inventory, payment), enforce idempotency/outbox at the appropriate layer.
 
-## 25. MutateIn không phải transaction đa document
+## 25. `mutateIn` Is Not a Multi-Document Transaction
 
-Một order shipment có thể yêu cầu:
+Shipping an order may require:
 
 ~~~text
 order::O-2026-001   -> status=SHIPPED
@@ -750,15 +750,15 @@ inventory::SKU-A    -> reserved -= 2
 shipment::S-001     -> created
 ~~~
 
-Một lệnh `mutateIn` chỉ làm việc với **một document key**. Không thể gom ba document trên thành một multi-path mutation chỉ bằng cách đặt nhiều specs.
+A single `mutateIn` operates on **one document key**. You cannot bundle those three documents into one multi-path mutation by combining specs.
 
-Nếu cần tính nguyên tử nhiều document, cân nhắc **Couchbase Transactions** trong phạm vi/version hỗ trợ. Với hệ thống ngoài Couchbase, dùng saga/outbox/idempotency theo contract. Đừng quảng cáo “subdocument atomic” như bảo đảm thanh toán và inventory đều commit.
+If multi-document atomicity is required, evaluate **Couchbase Transactions** within supported scopes and versions. Across external systems, use saga, outbox, and idempotency patterns per contract. Never advertise "sub-document atomicity" as guaranteeing both payment and inventory commit together.
 
-### 25.1. Chi phí transaction và mục tiêu hiệu năng
+### 25.1. Transaction Cost vs. Performance Targets
 
-Một giao dịch nhiều document thường tốn công việc hơn một mutateIn đơn. Nhưng nếu nghiệp vụ cần consistency, bỏ transaction để tăng throughput có thể làm sai dữ liệu. Benchmark phải giữ cùng correctness contract.
+A multi-document transaction typically costs more than a single `mutateIn`. Yet if business correctness demands atomicity, dropping transactions for throughput compromises data integrity. Benchmarks must hold the correctness contract constant.
 
-## 26. Spring Data entity mapping và `@Version`
+## 26. Spring Data Entity Mapping and `@Version`
 
 Entity:
 
@@ -806,23 +806,23 @@ public interface OrderRepository
 }
 ~~~
 
-`repository.save(entity)` qua mapper có thể sử dụng `@Version` để optimistic locking. Nhưng **SDK `Collection.mutateIn` trực tiếp không tự đọc annotation `@Version` hay lifecycle callbacks của Spring Data**.
+`repository.save(entity)` uses `@Version` via the mapper for optimistic locking. However, **direct SDK `Collection.mutateIn` does not read `@Version` annotations or invoke Spring Data lifecycle callbacks**.
 
-### 26.1. Vấn đề hai writers dùng hai đường khác nhau
+### 26.1. Two Writers Using Two Different Paths
 
 ~~~text
 Writer A: repository.findById -> entity version CAS c1
 Writer B: SDK mutateIn status -> CAS c2
-Writer A: repository.save(entity với CAS c1) -> conflict
+Writer A: repository.save(entity with CAS c1) -> conflict
 ~~~
 
-Đây là hành vi tốt nếu optimistic locking đang hoạt động, vì tránh writer A ghi đè giá trị của B.
+This is healthy behavior when optimistic locking is active, preventing Writer A from clobbering Writer B's update.
 
-**Không chữa conflict bằng xóa `@Version`**. Hãy xác định rõ ownership từng field, điều kiện mutation, retry/reload và thời điểm dùng SDK path.
+**Never "fix" conflicts by deleting `@Version`.** Clarify field ownership, mutation rules, reload/retry handling, and when the SDK path is used.
 
-## 27. Spring Data repository không tự biến `save` thành sub-document
+## 27. Spring Data Repositories Do Not Automatically Turn `save` into Sub-Document Edits
 
-Một service:
+A service doing:
 
 ~~~java
 OrderDocument order = repository.findById(id)
@@ -832,9 +832,9 @@ order.changeStatus("PACKED");
 repository.save(order);
 ~~~
 
-vẫn thực hiện entity load + save theo mapping/operation behavior của Spring Data release. **Không mặc định repository.save tự suy ra “chỉ status thay đổi” rồi gửi mutateIn**.
+still performs entity load + save according to your Spring Data release's mapping and repository behavior. **Do not assume `repository.save` automatically diffs "only status changed" and sends `mutateIn`.**
 
-Muốn dùng subdocument trong một service Spring Data, có thể thiết kế **custom repository fragment** hoặc một **KV gateway** dùng SDK handle do Spring quản lý:
+To use sub-document updates inside a Spring Data service, design a **custom repository fragment** or a **KV gateway** wrapping the Spring-managed SDK handle:
 
 ~~~java
 public interface OrderPatchGateway {
@@ -889,11 +889,11 @@ public final class SdkOrderPatchGateway
 }
 ~~~
 
-Code còn cần authorization và business invariants; method trả CAS để service có thể dùng khi cần. Nếu `shipping.city` phải phụ thuộc trạng thái order, dùng lookup+CAS như ví dụ trước, không blind update.
+This code still needs authorization and business invariant checks; the method returns the resulting CAS for the service to use if needed. If `shipping.city` depends on order status, use lookup + CAS as shown earlier rather than a blind update.
 
-## 28. Mapping JSON field name không trùng Java property
+## 28. Mapped JSON Field Names May Differ from Java Properties
 
-Spring Data có thể dùng:
+Spring Data may configure:
 
 ~~~java
 import org.springframework.data.couchbase.core.mapping.Field;
@@ -902,36 +902,36 @@ import org.springframework.data.couchbase.core.mapping.Field;
 private ShippingAddress shippingAddress;
 ~~~
 
-Khi dùng SDK subdocument, path phải là **JSON đã lưu trên Couchbase**, không phải tên property Java:
+When calling SDK sub-document operations, paths must match the **JSON stored in Couchbase**, not the Java property name:
 
 ~~~text
 Java: shippingAddress.city
 JSON: shipping_address.city
 ~~~
 
-Đọc sai path có thể báo not-found hoặc tạo field trùng nếu dùng upsert/createPath.
+Using the wrong path causes path-not-found errors or creates duplicate fields when using `upsert`/`createPath`.
 
-Nếu converter tùy chỉnh serialize money, enum, timestamp hoặc type metadata, SDK raw JSON phải tuân thủ format đó. Trước khi chuyển một phần code sang SDK, hãy kiểm tra document được repository lưu thật và path mapping.
+If custom converters serialize money, enums, timestamps, or type metadata, raw SDK JSON writes must adhere to that exact format. Inspect real documents saved by the repository and verify path mappings before migrating code to the SDK.
 
-## 29. Lifecycle hooks, auditing và validation có thể không chạy
+## 29. Lifecycle Hooks, Auditing, and Validation May Not Run
 
-Spring Data có các cơ chế như auditing annotations, entity callbacks/converters, Bean Validation ở những nơi ứng dụng cấu hình. Một lệnh SDK `mutateIn` trực tiếp **không mặc định chạy các bước Java đó**.
+Spring Data provides auditing annotations, entity callbacks/converters, and Bean Validation where configured. A direct SDK `mutateIn` call **does not automatically run those Java hooks**.
 
-Ví dụ ứng dụng mong `updatedAt` luôn do auditor cập nhật. Nếu chuyển từ `repository.save` sang `mutateIn("status")` mà quên update timestamp, có thể mất tính nhất quán nghiệp vụ.
+For instance, if the application expects `updatedAt` to be maintained by Spring Data auditing, switching from `repository.save` to `mutateIn("status")` without updating the timestamp breaks business consistency.
 
-Giải pháp:
+Solutions:
 
-- Định nghĩa `updatedAtEpochMs` là một spec trong cùng `mutateIn`.
-- Validate đầu vào tại service/gateway trước khi gọi SDK.
-- Giữ permissions và audit events ở tầng nghiệp vụ.
-- Nếu có lifecycle side effects phức tạp, cân nhắc giữ repository save hoặc chuyển rõ logic sang service.
-- Integration test hai đường ghi để phát hiện khác biệt.
+- Include `updatedAtEpochMs` as a spec in the same `mutateIn`.
+- Validate inputs in the service/gateway before calling the SDK.
+- Keep permissions and audit events in the business layer.
+- If complex lifecycle side effects exist, consider keeping `repository.save` or explicitly moving that logic to the service.
+- Integration test both write paths to catch discrepancies.
 
-Subdocument là tối ưu **data access**, không thay thế business domain layer.
+Sub-document operations optimize **data access**, not replace the business domain layer.
 
-## 30. Index/SQL++ vẫn chịu ảnh hưởng của mutation
+## 30. Indexes and SQL++ Are Still Affected by Sub-Document Mutations
 
-Sửa một path bằng mutateIn không có nghĩa Index service có thể bỏ qua toàn bộ công việc duy trì index. Nếu field `status` đang được index:
+Editing one path with `mutateIn` does not mean the Index service can skip index maintenance. If `status` is indexed:
 
 ~~~sql
 CREATE INDEX ix_orders_status_created
@@ -941,23 +941,23 @@ ON `commerce`.`sales`.`orders` (
 );
 ~~~
 
-thì mutation `status` hoặc `updatedAtEpochMs` vẫn có thể tạo index maintenance, ảnh hưởng mutation throughput và query visibility.
+then mutating `status` or `updatedAtEpochMs` still triggers index maintenance, affecting mutation throughput and query visibility.
 
-**Không tuyên bố “mutateIn chỉ ghi vài byte trên disk hoặc không cập nhật index”.** SDK gửi path/value nhỏ hơn, nhưng server cần duy trì document/index và durability theo engine/version.
+**Never claim "`mutateIn` only writes a few bytes to disk or skips index updates."** The SDK sends smaller paths and values, yet the server still handles document storage, indexing, and durability per engine and version.
 
-### 30.1. Read-after-write qua Query service
+### 30.1. Read-After-Write via the Query Service
 
-Sau khi mutateIn trả thành công, KV GET theo key và SQL++ query dựa trên secondary index có thể có thời điểm quan sát khác nhau theo scan consistency.
+After `mutateIn` succeeds, a KV GET by key and a secondary-index SQL++ query can observe the update at different times depending on scan consistency:
 
-- KV read theo key không phải đợi GSI.
-- SQL++ `NOT_BOUNDED` có thể chưa thấy mutation mới.
-- `REQUEST_PLUS` hoặc mutation-state consistency khi phù hợp có thể yêu cầu index đạt độ mới cần thiết, nhưng đổi lấy thời gian chờ.
+- KV reads by key do not wait on GSI.
+- SQL++ `NOT_BOUNDED` may not reflect the new mutation yet.
+- `REQUEST_PLUS` or mutation-state consistency (where supported) waits for required index freshness at the cost of query latency.
 
-Giữ đúng consistency contract khi benchmark trước/sau.
+Keep consistency contracts identical in before/after benchmarks.
 
-## 31. Durability và timeout của subdocument mutation
+## 31. Durability and Timeouts for Sub-Document Mutations
 
-`MutateInOptions` hỗ trợ các cấu hình durability theo SDK Java 3.x. Ví dụ khi nghiệp vụ cần bảo đảm ghi cao hơn mặc định:
+`MutateInOptions` supports durability settings in Java SDK 3.x. When business rules require stronger write guarantees than default:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -974,13 +974,13 @@ var result = orders.mutateIn(
 );
 ~~~
 
-Mức durability thực tế phải phù hợp cluster topology, latency SLO và nghiệp vụ. Không so mutateIn không durability với full replace có durability mạnh hơn rồi quy toàn bộ chênh lệch cho subdocument.
+The chosen durability level must match cluster topology, latency SLOs, and business needs. Never compare `mutateIn` with no durability against a full replace with strict durability and attribute the entire difference to sub-document efficiency.
 
-**Timeout của SDK không phải TTL của document.** Khi timeout mutation, đặc biệt ambiguous outcome, server có thể đã áp thay đổi. Retry phải được thiết kế theo idempotency.
+**An SDK timeout is not document TTL.** When a mutation times out—especially with an ambiguous outcome—the server may already have applied the edit. Design retries around idempotency.
 
-## 32. Async và reactive API
+## 32. Async and Reactive APIs
 
-Java SDK hỗ trợ blocking, async (`CompletableFuture`) và reactive (`Mono`). Ví dụ reactive mutation:
+The Java SDK supports blocking, async (`CompletableFuture`), and reactive (`Mono`) APIs. Reactive mutation example:
 
 ~~~java
 import java.util.List;
@@ -1000,17 +1000,17 @@ Mono<MutateInResult> patch =
         );
 ~~~
 
-Không có yêu cầu rằng `Mono` đã chạy chỉ vì biến `patch` được tạo; operation thực thi khi publisher được subscribe trong đúng pipeline.
+Creating the `Mono` variable `patch` does not execute anything; the operation runs only when the publisher is subscribed to in the pipeline.
 
-Đường reactive không tự khiến một mutateIn duy nhất nhanh hơn server xử lý; lợi ích chủ yếu là quản lý I/O, thread và concurrency theo workload.
+Reactive execution does not speed up how fast the server processes a single `mutateIn`; its value lies in managing I/O, threads, and workload concurrency.
 
-### 32.1. Không gọi `block()` trong WebFlux event loop
+### 32.1. Never Call `block()` on a WebFlux Event Loop
 
-Đừng chuyển pipeline reactive thành blocking bằng `patch.block()` trong handler WebFlux. Khi cần chờ kết quả, compose bằng `map`/`flatMap`/`then` và xử lý error signals.
+Do not turn a reactive pipeline blocking with `patch.block()` inside a WebFlux handler. When you need the result, compose with `map`/`flatMap`/`then` and handle error signals properly.
 
-## 33. Bounded concurrency trên nhiều document keys
+## 33. Bounded Concurrency Across Multiple Document Keys
 
-Khi cần patch 100 documents độc lập:
+When patching 100 independent documents:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -1035,62 +1035,62 @@ Flux<Long> newCasValues =
                 );
 ~~~
 
-`flatMap(..., 8)` giới hạn đồng thời ở cấp publisher của **một pipeline**; vẫn cần theo dõi tổng in-flight qua toàn bộ instances và requests. Không gán số 8 là ngưỡng tối ưu chung.
+`flatMap(..., 8)` bounds concurrency within **one pipeline**; still monitor total in-flight operations across all instances and concurrent requests. Do not treat 8 as a universal magic number.
 
-Các mutations giữa **nhiều document keys** trong ví dụ có thể thành công/thất bại độc lập, **không có transaction toàn batch**. Nếu muốn “tất cả hoặc không cái nào”, xem transaction hoặc thiết kế state machine/outbox phù hợp.
+Mutations across **multiple document keys** in this example succeed or fail independently—**there is no batch-wide transaction**. If all-or-nothing semantics are needed, evaluate transactions or an appropriate state-machine/outbox design.
 
-### 33.1. `flatMap` và thứ tự
+### 33.1. `flatMap` and Ordering
 
-`flatMap` không bảo đảm thứ tự output như input. Nếu order matters, dùng operator thích hợp và cân nhắc throughput trade-off. Nhiều mutations trên **cùng một key** gửi song song có thể cập nhật theo thứ tự không như người dùng mong đợi.
+`flatMap` does not preserve input order in its output. If order matters, use an order-preserving operator and weigh the throughput trade-off. Concurrent mutations targeting **the same key** can also land in an unexpected order.
 
-## 34. Benchmark đúng: giảm bytes chưa chắc giảm p99
+## 34. Proper Benchmarking: Fewer Bytes Do Not Guarantee Lower p99
 
-So sánh hai phương án cùng business contract:
+Compare options under the same business contract:
 
 ~~~text
-A. GET toàn JSON -> sửa shipping.city -> REPLACE + CAS
-B. LOOKUP_IN khi cần check -> MUTATE_IN paths + CAS
-C. MUTATE_IN trực tiếp khi update độc lập
+A. GET full JSON -> edit shipping.city -> REPLACE + CAS
+B. LOOKUP_IN when checks needed -> MUTATE_IN paths + CAS
+C. Direct MUTATE_IN when update is independent
 ~~~
 
-Đo:
+Measure:
 
 | Metric | A | B | C |
 | --- | --- | --- | --- |
-| Số round trips | Đo | Đo | Đo |
-| Request bytes | Đo | Đo | Đo |
-| Response bytes | Đo | Đo | Đo |
-| KV p50/p95/p99 | Đo | Đo | Đo |
-| Business goodput/s | Đo | Đo | Đo |
-| CAS conflicts | Đo | Đo | Đo |
-| Unexpected errors/timeouts | Đo | Đo | Đo |
-| Data service CPU/disk | Đo | Đo | Đo |
-| Index maintenance | Đo | Đo | Đo |
-| GC/allocations | Đo | Đo | Đo |
+| Round trips | Measure | Measure | Measure |
+| Request bytes | Measure | Measure | Measure |
+| Response bytes | Measure | Measure | Measure |
+| KV p50/p95/p99 | Measure | Measure | Measure |
+| Business goodput/s | Measure | Measure | Measure |
+| CAS conflicts | Measure | Measure | Measure |
+| Unexpected errors/timeouts | Measure | Measure | Measure |
+| Data service CPU/disk | Measure | Measure | Measure |
+| Index maintenance | Measure | Measure | Measure |
+| GC/allocations | Measure | Measure | Measure |
 | TTL preservation | Assert | Assert | Assert |
 | Correct state transition | Assert | Assert | Assert |
 
-Không so A có CAS với C không kiểm tra state rồi gọi đó là cùng công việc. Nếu business transition cần validation, benchmark B với A ở contract tương đương.
+Do not compare Option A (with CAS) against Option C (without state checks) and call them equivalent work. When state transitions require validation, benchmark B against A under the same contract.
 
-### 34.1. Kích thước document quyết định lợi ích
+### 34.1. Document Size Drives the Benefit
 
-Trường hợp khả dĩ:
+Likely outcomes:
 
-- Document 1 KiB, update 500 byte: overhead thêm của subdoc path/options có thể làm lợi ích nhỏ.
-- Document 200 KiB, update 20 byte: có cơ hội tiết kiệm băng thông và serialization rõ rệt.
-- Document lớn nhưng index và disk bottleneck: bytes client giảm không bảo đảm server p99 giảm tương ứng.
+- 1 KiB document, 500-byte update: subdoc path/options overhead may leave little gain.
+- 200 KiB document, 20-byte update: substantial savings in bandwidth and serialization.
+- Large document where indexes or disk are the bottleneck: reducing client bytes does not guarantee server p99 drops proportionally.
 
-Phải thử nhiều size distribution và hot/cold keys gần production.
+Test across realistic size distributions and hot/cold key mixes close to production.
 
-## 35. Công thức ước lượng payload thay đổi
+## 35. Formula for Estimating Payload Reduction
 
-Giả sử full replace phải gửi body `S_full` bytes, còn mutateIn gửi các path/value có payload `S_patch` bytes. Mức giảm logical request body ước lượng là:
+Suppose a full replace sends `S_full` body bytes, while `mutateIn` sends `S_patch` path/value bytes. Estimated logical request body reduction is:
 
 ~~~text
 Reduction = 1 - (S_patch / S_full)
 ~~~
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 S_full  = 100 KiB
@@ -1099,25 +1099,25 @@ S_patch =   1 KiB
 Reduction ≈ 99% logical request body
 ~~~
 
-Đây là **ước lượng phần thân**; không bao gồm protocol/TLS headers, retries, request framing, response bytes hoặc server internal I/O. Không lấy 99% để tuyên bố latency cũng giảm 99%.
+This is a **body-only estimate**; it excludes protocol/TLS headers, retries, request framing, response bytes, and server internal I/O. Never claim a 99% body reduction equals a 99% latency reduction.
 
-Nếu đường full update phải GET trước, thêm response full JSON trong phép so và ghi rõ số round trips. Đo cả end-to-end latency, không chỉ bytes.
+If the full-update path requires a preceding GET, include the full-JSON GET response in the comparison and note the round-trip count. Measure end-to-end latency, not just bytes.
 
-## 36. Test tích hợp: patch đúng hai field, giữ phần còn lại
+## 36. Integration Test: Patch Two Fields, Preserve Everything Else
 
-Một test phù hợp:
+A solid test should:
 
-1. Tạo key test duy nhất trong collection test.
-2. Lưu document với `shipping.city`, `total`, `items`, `statusHistory` và TTL.
-3. Đọc body cùng expiry metadata trước mutation.
-4. Gọi `mutateIn` thay `shipping.city` và `updatedAtEpochMs`.
-5. Đọc document sau mutation.
-6. Assert hai path được sửa.
-7. Assert các field khác giữ nguyên.
-8. Assert expiry metadata đúng policy.
-9. Cleanup đúng key test.
+1. Create a unique test key in the test collection.
+2. Save a document containing `shipping.city`, `total`, `items`, `statusHistory`, and TTL.
+3. Read body and expiry metadata before mutation.
+4. Run `mutateIn` updating `shipping.city` and `updatedAtEpochMs`.
+5. Read the document after mutation.
+6. Assert both paths updated.
+7. Assert all other fields remained intact.
+8. Assert expiry metadata follows policy.
+9. Clean up only the test key.
 
-Ví dụ phần assertion:
+Sample assertions:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1134,11 +1134,11 @@ assertThat(after.getArray("items").size())
         .isEqualTo(2);
 ~~~
 
-Đây là **đoạn kiểm tra** trong fixture có sẵn, không phải class test hoàn chỉnh chạy độc lập. Cần test read-back CAS và expiry bằng API metadata riêng.
+This is an **assertion snippet** within an existing fixture, not a standalone test class. Test CAS read-back and expiry via dedicated metadata APIs.
 
-## 37. Test nguyên tử nhiều specs khi một path sai
+## 37. Testing Multi-Spec Atomicity When One Path Fails
 
-Arrange một document có:
+Arrange a document containing:
 
 ~~~json
 {
@@ -1164,24 +1164,24 @@ orders.mutateIn(
 );
 ~~~
 
-Test kỳ vọng mutation thất bại vì path không hợp lệ, sau đó GET và khẳng định `status` vẫn là `PAID` và timestamp không đổi. Không chỉ assert exception rồi bỏ qua câu hỏi liệu có partial write.
+The test expects the mutation to fail on the invalid path, then runs GET and asserts `status` is still `PAID` and the timestamp is unchanged. Never just assert the exception and skip checking for partial writes.
 
-### 37.1. Test lỗi phải bắt đúng loại
+### 37.1. Error Tests Must Assert the Right Exception Type
 
-Nếu test dự kiến path error nhưng cluster bị timeout, không được đánh đồng. Bắt exception cụ thể theo SDK version và để lỗi hạ tầng làm test fail.
+If a test expects a path error yet the cluster times out, do not conflate them. Assert the specific SDK exception for your version so infrastructure failures still fail the test.
 
-## 38. Test CAS conflict có thể tái hiện
+## 38. Reproducible CAS Conflict Test
 
-Không dùng `Thread.sleep(17)` và hy vọng tạo race:
+Do not call `Thread.sleep(17)` hoping to trigger a race:
 
-1. GET/lookupIn document, giữ CAS c1.
-2. Writer B mutateIn một field hợp lệ, CAS chuyển thành c2.
-3. Writer A cố mutateIn với `cas(c1)`.
-4. Assert `CasMismatchException` (hoặc lỗi tương ứng SDK).
-5. Đọc lại xác minh thay đổi của B được giữ.
-6. Nếu service có retry, thử đọc lại và validate trạng thái.
+1. GET/`lookupIn` the document and capture CAS `c1`.
+2. Writer B executes `mutateIn` on a valid field, advancing CAS to `c2`.
+3. Writer A attempts `mutateIn` with `.cas(c1)`.
+4. Assert `CasMismatchException` (or the SDK's corresponding error).
+5. Re-read and verify Writer B's edit persisted.
+6. If the service implements retries, test re-reading and re-validating state.
 
-Ví dụ logic:
+Logic illustration:
 
 ~~~java
 var first = orders.lookupIn(
@@ -1196,7 +1196,7 @@ orders.mutateIn(
         )
 );
 
-// Với CAS đã cũ, mutation tiếp theo phải conflict.
+// With stale CAS, the next mutation must conflict.
 orders.mutateIn(
         id,
         List.of(
@@ -1207,77 +1207,77 @@ orders.mutateIn(
 );
 ~~~
 
-Đoạn cuối **được kỳ vọng ném lỗi**; trong JUnit bao bằng `assertThrows`. Cần khởi tạo test document, cleanup và schema đúng trước khi chạy.
+The final call is **expected to throw**; wrap it with `assertThrows` in JUnit. Ensure test document setup, cleanup, and schema are in place before running.
 
-## 39. Test retry và idempotency
+## 39. Testing Retries and Idempotency
 
-Hai test không nên bỏ qua:
+Two tests you should not skip:
 
-- **Scalar upsert:** retry với cùng value và deadline fixed; kiểm tra không tạo thêm side effects, TTL không drift.
-- **Increment/array append:** mô phỏng timeout mơ hồ rồi retry; xác minh service đối soát/idempotency, không tăng hai lần hoặc chèn duplicate nếu business chỉ cho một lần.
+- **Scalar upsert:** retry with the same value and a fixed deadline; verify no extra side effects occur and TTL does not drift.
+- **Increment / array append:** simulate an ambiguous timeout and retry; verify the service reconciles/enforces idempotency without double-incrementing or inserting duplicates when business rules allow only once.
 
-Một phương pháp là mock gateway tạo một timeout sau khi state trong test fake đã thay đổi, rồi kiểm tra logic service. Integration fault injection nên chạy riêng để không tạo flaky CI.
+One approach is mocking the gateway to throw a timeout after updating state in a test fake, then verifying service recovery logic. Run fault-injection integration tests separately so CI does not become flaky.
 
-## 40. Test performance ở nhiều mức tải
+## 40. Load Testing Across Multiple Traffic Levels
 
-Trước/sau tối ưu nên chạy cùng:
+Run before/after tests under identical conditions:
 
-- Document sizes 2 KiB, 50 KiB và 200 KiB, hoặc phân bố size production.
-- Key popularity uniform và hot-key mix.
-- Update tỷ lệ nhỏ/trung bình/nhiều fields.
-- Concurrency 1, 8, 32 và số requests/s thực.
-- Read/write mix có chỉ mục trên field đang sửa.
-- TLS, consistency/durability, TTL và retry giống nhau.
-- Cùng number of clients, JVM heap/GC và cluster topology.
+- Document sizes of 2 KiB, 50 KiB, and 200 KiB, or the production size distribution.
+- Uniform key popularity and hot-key mixes.
+- Small, medium, and many-field updates.
+- Concurrency 1, 8, 32, and realistic requests/sec.
+- Mixed read/write workload with indexes on mutated fields.
+- Identical TLS, consistency/durability, TTL, and retry policies.
+- Identical client count, JVM heap/GC, and cluster topology.
 
-Đo p95/p99, goodput, bytes, CPU/GC, CAS conflicts và error rate. Nếu mutation theo subdocument nhanh hơn ở 1 request nhưng làm tăng index/CPU ở tải lớn, phải điều tra thay vì kết luận chung.
+Measure p95/p99, goodput, bytes, CPU/GC, CAS conflicts, and error rates. If sub-document mutations are faster for 1 request yet drive up index or CPU load at scale, investigate rather than generalizing.
 
-## 41. Những trường hợp không nên chuyển sang sub-document
+## 41. Cases Where You Should Not Switch to Sub-Document
 
-| Tình huống | Lý do |
+| Situation | Reason |
 | --- | --- |
-| Thay gần hết JSON | Full replace đơn giản, có thể không đắt hơn |
-| Cần validate toàn bộ aggregate | Đọc + CAS/full entity có thể rõ ràng hơn |
-| Có nhiều thay đổi liên quan phức tạp | 16 specs limit, cần business invariants |
-| Nhiều documents phải đổi atomically | Cần transaction/saga/outbox |
-| Entity dùng converter phức tạp | SDK path dễ phá mapping |
-| Lifecycle/auditing bắt buộc | SDK trực tiếp không tự kích hoạt callbacks |
-| Payload nhỏ, traffic thấp | Lợi ích có thể không bù độ phức tạp |
-| Mutation theo index/position thiếu ổn định | CAS/schema redesign cần thiết |
-| Retry không idempotent chưa có giải pháp | Increment/append có thể lặp |
-| Schema đang đổi nhiều versions | Path-level code dễ vỡ, cần migration |
-| Hot document có conflict lớn | Có thể cần data modeling/sharding |
-| Cần update qua SQL++ predicate nhiều documents | `mutateIn` chỉ biết key, không tìm tập |
+| Changing nearly the whole JSON | Full replace is simpler and may not cost more |
+| Need to validate the entire aggregate | Read + CAS / full entity can be clearer |
+| Many tightly coupled changes | 16-spec limit, complex business invariants |
+| Multiple documents must change atomically | Requires transaction / saga / outbox |
+| Entity uses complex converters | Raw SDK paths can easily break mapping |
+| Mandatory lifecycle hooks/auditing | Direct SDK bypasses Spring Data callbacks |
+| Small payloads, low traffic | Gains may not justify added complexity |
+| Unstable index/positional array mutations | Needs CAS and schema redesign |
+| Unsolved non-idempotent retry cases | Increments/appends risk duplication |
+| Rapidly evolving schema versions | Path-level code is brittle without migrations |
+| Hot documents with heavy contention | May need data modeling or sharding |
+| Updating many docs via SQL++ predicates | `mutateIn` requires keys, cannot search sets |
 
-Không xem sub-document là nguyên tắc thay thế `repository.save` trong mọi trường hợp. Đây là tối ưu cho **access pattern chọn lọc, schema ổn định và contract đã hiểu**.
+Do not treat sub-document operations as a blanket replacement for `repository.save` everywhere. They are an optimization for **selective access patterns, stable schemas, and well-understood contracts**.
 
 ## 42. Troubleshooting
 
-| Dấu hiệu | Khả năng | Cách khắc phục |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `mutateIn` báo not-found | Key sai, TTL hết hạn, sai collection | Kiểm tra keyspace, không tự UPSERT |
-| `replace("x.y")` thất bại | Path chưa có | Kiểm tra schema hoặc `upsert` có chủ đích |
-| `upsert("x.y")` lỗi cha thiếu | Parent `x` chưa tồn tại | Khởi tạo path hoặc `createPath` |
-| Path mismatch | Cha là scalar/array sai kiểu | Migration/schema validation |
-| Trùng field sau SDK patch | Java property khác JSON mapped field | Kiểm tra `@Field` và converter |
-| TTL bị reset sau patch | Không preserve expiry | `preserveExpiry(true)` và metadata test |
-| Counter tăng hai lần | Retry sau timeout mơ hồ | Idempotency/đối soát |
-| Array có duplicate events | Append non-idempotent | Event ID/dedupe, không blind retry |
-| Status đổi từ trạng thái cấm | Blind field replace | Read state + CAS |
-| CAS conflict tăng cao | Nhiều writers cùng doc | Retry hữu hạn hoặc redesign |
-| Repo save sau SDK patch báo conflict | CAS đã thay | Reload entity, validate |
-| Query chưa thấy status mới | Index consistency | Kiểm tra SQL++ consistency |
-| Index write load không giảm | Indexed field vẫn đổi | Đo index maintenance |
-| Client bytes giảm nhưng p99 không giảm | Bottleneck server/network khác | Trace và benchmark |
-| Reactive mutation không chạy | Publisher chưa subscribe | Compose/subscribe |
-| Batch chỉ update một phần documents | Mỗi key độc lập | Transaction hoặc per-item result |
-| Audit timestamp không được ghi | SDK bỏ callback | Thêm spec/logic trong gateway |
-| Remove path làm service crash | Path chưa tồn tại | Phân loại missing path |
-| 17 specs bị từ chối | Vượt giới hạn subdoc | Gom model hoặc full replace |
+| `mutateIn` returns not-found | Wrong key, expired TTL, wrong collection | Check keyspace; do not auto-UPSERT |
+| `replace("x.y")` fails | Path does not exist yet | Check schema or use intentional `upsert` |
+| `upsert("x.y")` fails missing parent | Parent `x` does not exist | Initialize parent or use `createPath` |
+| Path mismatch | Parent is scalar/array of wrong type | Schema migration / validation |
+| Duplicate fields after SDK patch | Java property differs from mapped JSON field | Check `@Field` and converters |
+| TTL reset after patch | Expiry not preserved | Use `preserveExpiry(true)` and test metadata |
+| Counter incremented twice | Retried after ambiguous timeout | Add idempotency / reconciliation |
+| Duplicate events in array | Non-idempotent append | Event IDs / dedupe; no blind retries |
+| Status changed from forbidden state | Blind field replace | Read state + CAS |
+| High CAS conflict rate | Many writers on same doc | Bounded retry or data redesign |
+| Repo save fails after SDK patch | CAS changed | Reload entity and re-validate |
+| Query misses new status | Index consistency lag | Check SQL++ scan consistency |
+| Index write load did not drop | Indexed field still mutated | Measure index maintenance |
+| Client bytes fell but p99 did not | Bottleneck elsewhere on server/network | Trace and benchmark |
+| Reactive mutation never executes | Publisher never subscribed | Compose/subscribe properly |
+| Batch updated only part of docs | Each key is independent | Use transaction or per-item results |
+| Audit timestamp missing | Direct SDK skipped callbacks | Add spec/logic in gateway |
+| Removing path crashes service | Path did not exist | Handle missing path explicitly |
+| 17 specs rejected | Exceeds subdoc operation limit | Restructure model or use full replace |
 
-## 43. Bài tập tình huống
+## 43. Practice Scenario
 
-Một ứng dụng có:
+An application has:
 
 ~~~text
 commerce.sales.orders
@@ -1286,84 +1286,83 @@ commerce.auth.otp_challenges
 commerce.inventory.stock
 ~~~
 
-Các yêu cầu:
+Requirements:
 
-1. Chỉ cập nhật `shipping.city` của order 80 KiB.
-2. Chỉ tăng `metrics.viewCount`.
-3. Ghi `status` và `updatedAt` trong một thao tác.
-4. Chuyển order từ PAID sang PACKED, cấm chuyển từ CANCELLED.
-5. Thêm event lịch sử vận chuyển vào mảng có thể dài.
-6. Giảm `attemptsRemaining` của OTP không được gia hạn deadline.
-7. Update item[2] khi nhiều users sửa cart đồng thời.
-8. Chuyển order sang SHIPPED và trừ inventory khác document.
-9. Reactive batch patch 200 orders theo key.
-10. Đổi endpoint repository save sang SDK mutateIn mà không phá converter.
-11. Một mutation timeout sau increment: client có nên retry ngay không?
-12. Index trên `status` bị update 1000 lần/s: subdoc có chắc giảm Index CPU không?
-13. Một document mất `shipping`: nên createPath hay fail?
-14. Collection có maxTTL 10 phút, order cần thời hạn 1 giờ: patch phải chú ý gì?
-15. Dataset JSON nhỏ 512 bytes: có nên mặc định chuyển toàn bộ saves sang mutateIn?
+1. Update only `shipping.city` on an 80 KiB order.
+2. Increment only `metrics.viewCount`.
+3. Write `status` and `updatedAt` in a single operation.
+4. Transition an order from PAID to PACKED; forbid transitioning from CANCELLED.
+5. Append shipping history events to a potentially long array.
+6. Decrement OTP `attemptsRemaining` without extending the deadline.
+7. Update `item[2]` while multiple users concurrently edit a cart.
+8. Mark an order SHIPPED and decrement inventory in a separate document.
+9. Reactive batch patch of 200 orders by key.
+10. Migrate an endpoint from `repository.save` to SDK `mutateIn` without breaking converters.
+11. A mutation times out after an increment: should the client retry immediately?
+12. An index on `status` sees 1,000 updates/s: will subdoc definitely lower Index CPU?
+13. A document is missing `shipping`: should you enable `createPath` or fail?
+14. Collection has `maxTTL` of 10 minutes, order requires 1-hour lifetime: what must the patch watch out for?
+15. Dataset has tiny 512-byte JSON documents: should all saves default to `mutateIn`?
 
-**Định hướng:**
+**Guidance:**
 
-- Bài 1: `mutateIn(replace path)` với schema/permission checks.
-- Bài 2: `increment`, phân biệt retry và idempotency.
-- Bài 3: nhiều specs trong một `mutateIn`.
-- Bài 4: `lookupIn + CAS + mutateIn`, kiểm tra lại sau conflict.
-- Bài 5: `arrayAppend` có quản lý kích thước/dedupe hoặc event documents riêng.
-- Bài 6: cố định deadline, `preserveExpiry(true)`, CAS nếu counter/state cần ràng buộc.
-- Bài 7: vị trí mảng có race, cân nhắc ID bền vững và CAS.
-- Bài 8: transaction/saga/outbox, không chỉ subdoc.
-- Bài 9: bounded `flatMap` và kết quả từng key.
-- Bài 10: kiểm tra `@Field`, `@Version`, lifecycle, TTL và serialization.
-- Bài 11: không blind retry non-idempotent mutation.
-- Bài 12: có thể vẫn phải duy trì index.
-- Bài 13: phụ thuộc contract schema; không luôn tự tạo.
-- Bài 14: effective server maxTTL và expiry metadata.
-- Bài 15: benchmark cùng correctness, tránh over-engineering.
+- Case 1: `mutateIn(replace path)` with schema and permission checks.
+- Case 2: `increment`, distinguishing retries and idempotency.
+- Case 3: multiple specs in one `mutateIn`.
+- Case 4: `lookupIn + CAS + mutateIn`, re-checking state after conflict.
+- Case 5: `arrayAppend` with bounded size/dedupe or separate event documents.
+- Case 6: fixed deadline, `preserveExpiry(true)`, CAS if counter/state constraints apply.
+- Case 7: array positions suffer races; consider stable item IDs and CAS.
+- Case 8: transaction/saga/outbox, not subdoc alone.
+- Case 9: bounded `flatMap` with per-key outcomes.
+- Case 10: verify `@Field`, `@Version`, lifecycle hooks, TTL, and serialization.
+- Case 11: never blind-retry non-idempotent mutations.
+- Case 12: index maintenance still occurs.
+- Case 13: depends on schema contract; do not always auto-create.
+- Case 14: check effective server `maxTTL` and expiry metadata.
+- Case 15: benchmark alongside correctness; avoid over-engineering.
 
-## 44. Checklist production
+## 44. Production Checklist
 
-- [ ] Đã xác định phần JSON thật sự cần cập nhật.
-- [ ] Document ID và bucket/scope/collection đúng.
-- [ ] Đã benchmark full replace vs mutateIn trên kích thước dữ liệu thật.
-- [ ] Đường nghiệp vụ có yêu cầu state transition được kiểm tra.
-- [ ] Nhiều paths liên quan đã được gom trong một lệnh khi phù hợp.
-- [ ] Không vượt giới hạn số specs/lệnh được SDK/server hỗ trợ.
-- [ ] Phân biệt path `upsert/replace/insert` với document `StoreSemantics`.
-- [ ] Không dùng document upsert cho update của document đã expired.
-- [ ] Tên JSON path khớp `@Field`/converter và schema persisted.
-- [ ] `createPath()` chỉ bật khi nghiệp vụ cho phép.
-- [ ] Path/array type/parent missing có error handling rõ.
-- [ ] Counter uses correct integer range/semantics.
-- [ ] Array append không vô hạn; event duplicate/ordering được xử lý.
-- [ ] One-time/status transition có CAS hoặc phương án phù hợp.
-- [ ] CAS conflict retry có giới hạn và kiểm tra lại business conditions.
-- [ ] Retry timeout phân biệt mutation idempotent và non-idempotent.
-- [ ] SDK direct không bỏ auditing/callback/validation của Spring Data.
-- [ ] Entity `@Version` và raw SDK CAS phối hợp rõ ràng.
-- [ ] TTL được preserve hoặc đặt lại theo policy, không reset âm thầm.
-- [ ] `maxTTL` server được đối chiếu trong đúng collection.
-- [ ] Có integration test đọc expiry metadata trước/sau patch.
-- [ ] Có test atomicity một spec fail thì các specs khác không ghi.
-- [ ] Có test CAS mismatch và concurrent independent paths.
-- [ ] Có test cross-path invariant, đặc biệt status và timestamps.
-- [ ] Subdocument mutation không được hiểu là transaction nhiều keys.
-- [ ] Authorization và tenant validation được giữ nguyên.
-- [ ] Durability/consistency giữ nguyên khi so performance.
-- [ ] SQL++/index visibility được kiểm tra theo yêu cầu.
-- [ ] Reactive publisher được subscribe, không block event loop.
-- [ ] Batch mutations giới hạn concurrency và xử lý partial outcomes.
-- [ ] Metrics có KV latency p50/p95/p99, throughput và error rate.
-- [ ] Đã đo logical payload/wire bytes và Data/Index service load.
-- [ ] Không kết luận server disk writes tỷ lệ thuận với patch bytes.
-- [ ] Có rollback/migration nếu đổi đường repository save sang SDK.
+- [ ] Identified the exact portion of JSON that truly needs updating.
+- [ ] Verified document ID and bucket/scope/collection.
+- [ ] Benchmarked full replace vs. `mutateIn` on realistic data sizes.
+- [ ] Checked business paths requiring state transitions.
+- [ ] Grouped related paths into one call where appropriate.
+- [ ] Stayed within SDK/server spec-count limits per call.
+- [ ] Distinguished path `upsert/replace/insert` from document `StoreSemantics`.
+- [ ] Avoided document upsert for updates targeting expired documents.
+- [ ] JSON paths match `@Field`/converters and persisted schema.
+- [ ] Enabled `createPath()` only where business rules allow.
+- [ ] Clear error handling for missing paths, array/type mismatches, and missing parents.
+- [ ] Counters adhere to integer ranges and semantics.
+- [ ] Array appends bounded; duplicate/ordering issues handled.
+- [ ] Once-only/status transitions protected with CAS or equivalent.
+- [ ] CAS conflict retries bounded and re-validate business conditions.
+- [ ] Timeout retries distinguish idempotent vs. non-idempotent mutations.
+- [ ] Direct SDK calls do not silently skip Spring Data auditing/callbacks/validation.
+- [ ] Entity `@Version` and raw SDK CAS interactions clearly coordinated.
+- [ ] TTL preserved or updated per policy, never silently reset.
+- [ ] Server `maxTTL` verified in the exact target collection.
+- [ ] Integration tests verify expiry metadata before and after patch.
+- [ ] Atomicity tests confirm one failing spec prevents other specs from writing.
+- [ ] Tests cover CAS mismatch and concurrent independent paths.
+- [ ] Cross-path invariants tested, especially status and timestamps.
+- [ ] Sub-document mutations are never treated as multi-key transactions.
+- [ ] Authorization and tenant validation preserved.
+- [ ] Durability/consistency held constant when comparing performance.
+- [ ] SQL++/index visibility checked per requirements.
+- [ ] Reactive publishers subscribed properly without blocking event loops.
+- [ ] Batch mutations bound concurrency and handle partial failures.
+- [ ] Metrics track KV p50/p95/p99 latency, throughput, and error rates.
+- [ ] Logical payload/wire bytes and Data/Index service load measured.
+- [ ] Never assumed server disk writes scale linearly with patch bytes.
+- [ ] Rollback/migration plan ready when switching from `repository.save` to SDK.
 
-## 45. Tổng kết
+## 45. Summary
 
-**Sub-document `mutateIn`** là công cụ tối ưu tốt khi ứng dụng **đã biết document key** và chỉ cần thay một vài path của JSON. Nó giảm nhu cầu GET/serialize/REPLACE toàn document, có thể gom nhiều path edits **nguyên tử trong một document**, hỗ trợ increment/array operations và giảm băng thông trên hot path.
+**Sub-document `mutateIn`** is an effective optimization when the application **already knows the document key** and only needs to update a few JSON paths. It eliminates full-document GET/serialize/REPLACE cycles, combines multiple path edits **atomically within one document**, supports atomic counters and array operations, and trims hot-path bandwidth.
 
-Tuy nhiên, **atomicity không thay CAS**, và CAS không thay transaction nhiều document. `StoreSemantics` của document gốc khác `upsert` ở JSON path; TTL có thể đổi nếu không dùng `preserveExpiry` đúng cách; SDK trực tiếp không tự chạy converter, `@Version` và lifecycle callbacks của Spring Data.
+However, **atomicity does not replace CAS**, and CAS does not replace multi-document transactions. Root-document `StoreSemantics` differs from JSON path `upsert`; TTL can change unless `preserveExpiry` is configured properly; and direct SDK calls do not automatically invoke Spring Data converters, `@Version`, or lifecycle callbacks.
 
-Khi quyết định thay toàn bộ `repository.save` hoặc `Collection.replace` bằng `mutateIn`, hãy bắt đầu từ **contract nghiệp vụ**, kiểm tra schema/CAS/TTL, đánh giá idempotency và đo thật trên workload về **latency, bytes, throughput, index/write cost và errors**. Tối ưu chỉ đáng dùng nếu lợi ích đo được lớn hơn độ phức tạp và vẫn bảo vệ tính đúng đắn của dữ liệu.
-
+When deciding to replace `repository.save` or `Collection.replace` with `mutateIn`, start from the **business contract**, verify schema/CAS/TTL, design idempotency, and measure real workloads for **latency, bytes, throughput, index/write costs, and errors**. An optimization is only worthwhile when measured gains outweigh added complexity while preserving data correctness.

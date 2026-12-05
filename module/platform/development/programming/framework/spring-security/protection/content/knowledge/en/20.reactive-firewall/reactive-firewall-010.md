@@ -1,58 +1,58 @@
-# Kiểm thử trên HTTP server thực và qua proxy
+# Testing on a Real HTTP Server and Through a Proxy
 
-## 1. Bối cảnh: unit test của firewall đã xanh nhưng production vẫn có thể khác
+## 1. Context: Firewall Unit Tests Are Green Yet Production Can Still Differ
 
-Một ứng dụng **Spring WebFlux** dùng Spring Security để bảo vệ API tài liệu:
+A **Spring WebFlux** application uses Spring Security to protect a document API:
 
-- `GET /public/ping` dành cho health check.
-- `GET /api/documents/{id}` yêu cầu xác thực và kiểm tra quyền với từng tài liệu.
-- `POST /api/documents` thay đổi trạng thái, dùng cookie/session hoặc bearer token tùy kiến trúc.
-- `GET /admin/reports` chỉ dành cho quản trị viên.
-- Frontend chạy khác origin nên gửi `OPTIONS` CORS preflight.
+- `GET /public/ping` is for health checks.
+- `GET /api/documents/{id}` requires authentication and per-document authorization checks.
+- `POST /api/documents` mutates state, using cookie/session or bearer tokens depending on architecture.
+- `GET /admin/reports` is for administrators only.
+- A cross-origin frontend sends `OPTIONS` CORS preflights.
 
-Trong unit test, nhóm phát triển dùng `MockServerWebExchange` để gọi trực tiếp `StrictServerWebExchangeFirewall`. Một số URL có `;`, `%2F`, `/../` hoặc method `TRACE` bị từ chối đúng kỳ vọng. Nhưng trên production lại xảy ra những hiện tượng khó giải thích:
+In unit tests, the development team uses `MockServerWebExchange` to call `StrictServerWebExchangeFirewall` directly. URLs containing `;`, `%2F`, `/../`, or the `TRACE` method are rejected as expected. Yet in production, puzzling behaviors occur:
 
-1. Reverse proxy đã chuẩn hóa `/api/../admin` thành `/admin` trước khi gửi tới Spring.
-2. CDN trả 403 cho `TRACE`, nhưng HTTP server origin trả 400.
-3. Request `/api%2Fprivate` bị Reactor Netty hoặc proxy từ chối trước khi Spring tạo `ServerWebExchange`.
-4. Một route nhạy cảm không match bất kỳ `SecurityWebFilterChain` nào nên không chạy các filter xác thực dự kiến.
-5. Browser báo lỗi CORS thay vì hiển thị JSON lỗi từ server.
-6. Response 404 từ một custom rejected handler bị CDN cache theo chính sách riêng.
+1. The reverse proxy normalized `/api/../admin` to `/admin` before forwarding to Spring.
+2. The CDN returned 403 for `TRACE`, whereas the origin HTTP server returned 400.
+3. A `/api%2Fprivate` request was rejected by Reactor Netty or the proxy before Spring created a `ServerWebExchange`.
+4. A sensitive route matched no `SecurityWebFilterChain` and therefore skipped expected authentication filters.
+5. The browser reported a CORS error instead of displaying the server's error JSON.
+6. A 404 response from a custom rejected handler was cached by the CDN under its own policy.
 
-**Vì vậy, test trực tiếp class firewall chỉ chứng minh một phần.** Cần bổ sung test qua **HTTP server thực**, qua **reverse proxy/CDN**, quan sát từng tầng và khẳng định bất biến bảo mật của cả đường đi.
+**Therefore, testing the firewall class directly proves only part of the picture.** You must add tests through a **real HTTP server**, through a **reverse proxy/CDN**, observe every layer, and assert security invariants across the entire path.
 
-Bài thuộc chương **Firewall trên Reactive** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**. Mô-đun hướng đến cấu hình và kiểm thử các lớp phòng vệ HTTP/trình duyệt trong Spring Security — CSRF, CORS, security headers, CSP, HSTS, firewall và session — trên cả Servlet lẫn Reactive. Trọng tâm của bài là **kiểm thử trên HTTP server thực và qua proxy** cho Spring Security WebFlux, không phải viết lại logic của firewall hay bỏ qua quyền ở service.
+This lesson belongs to the **Firewall on Reactive** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module focuses on configuring and testing HTTP/browser defense layers in Spring Security — CSRF, CORS, security headers, CSP, HSTS, firewall, and sessions — across both Servlet and Reactive. The focus of this lesson is **testing on a real HTTP server and through a proxy** for Spring Security WebFlux, not rewriting firewall logic or skipping service-level permissions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt test mock, test kết nối HTTP server thực và test end-to-end qua proxy.
-2. Dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` và `WebTestClient.bindToServer()` để xác nhận WebFlux HTTP server, security filters và handler vận hành cùng nhau.
-3. Dùng `curl --path-as-is`, `--request-target` và HTTP/1.1 với dữ liệu test để quan sát khác biệt biểu diễn URL ở client và origin.
-4. Giải thích khác biệt giữa `$request_uri` và `$uri` của NGINX, cũng như tác động của `proxy_pass` có/không có phần URI.
-5. Thiết kế ma trận test method, path, encoding, hostname, headers, CORS, CSRF, authentication và authorization theo từng hop.
-6. Xác định lỗi 400 phát sinh từ **proxy**, **HTTP parser** hay **ServerExchangeRejectedHandler**, không suy chỉ từ status.
-7. Viết phép đo an toàn, không log bearer token, cookie, raw query hay payload bị từ chối.
-8. Đặt tiêu chí nghiệm thu và rollback sau nâng cấp Spring Security, Reactor Netty, gateway hoặc cấu hình rewrite.
+1. Distinguish mock tests, real HTTP server tests, and end-to-end tests through a proxy.
+2. Use `@SpringBootTest(webEnvironment = RANDOM_PORT)` and `WebTestClient.bindToServer()` to verify the WebFlux HTTP server, security filters, and handlers operating together.
+3. Use `curl --path-as-is`, `--request-target`, and HTTP/1.1 with test data to observe differences in URL representation at the client and origin.
+4. Explain the difference between NGINX's `$request_uri` and `$uri`, as well as the effect of `proxy_pass` with and without a URI part.
+5. Design a test matrix covering methods, paths, encodings, hostnames, headers, CORS, CSRF, authentication, and authorization hop by hop.
+6. Determine whether a 400 error comes from the **proxy**, **HTTP parser**, or **`ServerExchangeRejectedHandler`**, rather than guessing from status alone.
+7. Write safe observability without logging bearer tokens, cookies, raw queries, or rejected payloads.
+8. Set acceptance and rollback criteria after upgrading Spring Security, Reactor Netty, gateways, or rewrite rules.
 
-## 2. Khái niệm cốt lõi: ba mức kiểm thử không thay thế nhau
+## 2. Core Concept: Three Non-Interchangeable Testing Levels
 
-| Mức | Đường đi | Kiểm chứng tốt | Chưa thể chứng minh |
+| Level | Path | What It Verifies Well | What It Cannot Prove Yet |
 | --- | --- | --- | --- |
-| **A. Direct firewall** | `MockServerWebExchange → StrictServerWebExchangeFirewall` | Predicate, method allowlist, `ServerExchangeRejectedException` | HTTP parser, security chain wiring, proxy rewrite |
-| **B. Real HTTP server** | HTTP client → TCP/TLS → Reactor Netty → WebFlux → Spring Security | HTTP decoding, header handling, Bean wiring, HTTP status/headers | Hành vi của CDN/reverse proxy production |
-| **C. Edge-to-origin** | HTTP client → CDN/WAF/reverse proxy → HTTP server → Spring Security → handler | Rewrite, normalization, forwarded headers, CORS, caching, route security xuyên tầng | Các hành vi không thể tái hiện nếu staging khác production |
+| **A. Direct firewall** | `MockServerWebExchange → StrictServerWebExchangeFirewall` | Predicates, method allowlist, `ServerExchangeRejectedException` | HTTP parser, security chain wiring, proxy rewrites |
+| **B. Real HTTP server** | HTTP client → TCP/TLS → Reactor Netty → WebFlux → Spring Security | HTTP decoding, header handling, Bean wiring, HTTP status/headers | Production CDN/reverse proxy behavior |
+| **C. Edge-to-origin** | HTTP client → CDN/WAF/reverse proxy → HTTP server → Spring Security → handler | Rewrites, normalization, forwarded headers, CORS, caching, cross-layer route security | Behaviors irreproducible if staging differs from production |
 
-Các lớp trên **bổ sung nhau**, không phải chọn một:
+These layers **complement each other** rather than picking just one:
 
-- Test A chạy nhanh trong CI và chỉ rõ **predicate** nào bị vi phạm.
-- Test B chứng minh framework thực sự nhận HTTP request qua socket và áp bảo mật.
-- Test C là nơi phát hiện sự khác biệt giữa **raw request-target ở client**, URI đã chuẩn hóa tại edge, path Spring thấy và path handler dùng.
+- Test A runs quickly in CI and pinpoints which **predicate** was violated.
+- Test B proves the framework genuinely receives HTTP requests over sockets and applies security.
+- Test C uncovers differences between **client raw request-target**, edge-normalized URI, path seen by Spring, and path used by the handler.
 
-Một test `WebTestClient.bindToApplicationContext(context)` có thể chạy toàn bộ WebFlux `WebHandler` chain trên **mock request/response**; nó khác với `WebTestClient.bindToServer()` kết nối qua mạng thật. Test chỉ dùng `bindToController(...)` thường còn bỏ qua nhiều Bean/filter cấp ứng dụng nếu không thêm integration thủ công.
+A `WebTestClient.bindToApplicationContext(context)` test runs the full WebFlux `WebHandler` chain over **mock requests/responses**; it differs from `WebTestClient.bindToServer()`, which connects over a real network socket. Tests using only `bindToController(...)` often skip many application-level Beans/filters unless integration is added manually.
 
-### 2.1. Hình dung toàn tuyến
+### 2.1. Visualizing the Full Pipeline
 
 ```mermaid
 flowchart LR
@@ -64,74 +64,74 @@ flowchart LR
     F -->|Rejected| G["ServerExchangeRejectedHandler"]
     F -->|Accepted| H["SecurityWebFilterChain"]
     H --> I["Authentication / Authorization / CSRF"]
-    I --> J["WebFlux router và service"]
+    I --> J["WebFlux router and service"]
 ```
 
-Các biến thể:
+Variations:
 
-- `B` hoặc `C` có thể trả lỗi trước khi origin nhận request.
-- `D` có thể trả 400 hoặc đóng kết nối trước khi Spring Security được gọi.
-- `F` có thể tạo `ServerExchangeRejectedException`; handler mặc định trả **HTTP 400**.
-- `I` có thể trả `401`/`403` hoặc redirect nếu credentials/quyền chưa phù hợp.
-- `J` có thể trả `404`/`405` hoặc lỗi validation.
-- Một custom rejected handler có thể trả `404` thay vì 400, nên **status không xác định chắc nguồn lỗi**.
+- `B` or `C` may return an error before origin receives the request.
+- `D` may return 400 or close the connection before Spring Security is invoked.
+- `F` may emit `ServerExchangeRejectedException`; the default handler returns **HTTP 400**.
+- `I` may return `401`/`403` or redirect if credentials/permissions are insufficient.
+- `J` may return `404`/`405` or validation errors.
+- A custom rejected handler may return `404` instead of 400, so **status alone does not definitively identify the error source**.
 
-## 3. Những bất biến bảo mật phải kiểm tra
+## 3. Security Invariants That Must Be Verified
 
-Đừng chỉ viết assert “response không phải 200”. Bất biến có giá trị hơn:
+Do not merely assert "response is not 200." More valuable invariants:
 
-| Mã | Bất biến cần đúng | Ví dụ |
+| Code | Invariant to Hold | Example |
 | --- | --- | --- |
-| B01 | Request hợp lệ đến đúng endpoint | `GET /public/ping` trả `pong` |
-| B02 | Request hình dạng nguy hiểm không vượt strict policy | `TRACE` bị firewall/server/edge từ chối |
-| B03 | URL mơ hồ không chuyển request công khai thành route riêng tư được truy cập | `/public/../admin` không lộ dữ liệu admin |
-| B04 | Mọi URL nhạy cảm match security chain phù hợp | Không có đường vòng ngoài authentication |
-| B05 | Authentication/authorization không phụ thuộc việc firewall đã pass | User thường không xem tài liệu khác tenant |
-| B06 | CORS không cấp quyền truy cập dữ liệu | Origin được phép đọc response chưa đủ để bypass authorization |
-| B07 | CSRF phù hợp credential model | POST bằng cookie/session phải được kiểm tra theo policy |
-| B08 | Proxy và origin thống nhất request-target, method, Host hoặc từ chối an toàn | Không có route bypass do decode/rewrite khác nhau |
-| B09 | Header và body response đúng contract | `Content-Type`/`Cache-Control`/`nosniff` khi áp dụng |
-| B10 | Rejection được phân loại theo tầng | Phân biệt edge 400 và Spring firewall 400 |
-| B11 | Test/metric không làm lộ dữ liệu | Không ghi token, cookie, raw URI riêng tư |
-| B12 | Các kết quả vẫn giữ sau upgrade | Regression tái chạy trên đúng hạ tầng |
+| B01 | Valid requests reach the right endpoint | `GET /public/ping` returns `pong` |
+| B02 | Dangerously shaped requests do not bypass strict policy | `TRACE` is rejected by firewall/server/edge |
+| B03 | Ambiguous URLs do not turn public requests into accessible private routes | `/public/../admin` does not leak admin data |
+| B04 | Every sensitive URL matches an appropriate security chain | No bypass routes outside authentication |
+| B05 | Authentication/authorization does not depend on the firewall having passed | Regular users cannot view another tenant's documents |
+| B06 | CORS does not grant data access | An origin permitted to read responses cannot bypass authorization |
+| B07 | CSRF matches the credential model | Cookie/session POSTs must be checked per policy |
+| B08 | Proxy and origin agree on request-target, method, Host, or reject safely | No route bypass due to decode/rewrite discrepancies |
+| B09 | Response headers and body match contract | `Content-Type`/`Cache-Control`/`nosniff` when applicable |
+| B10 | Rejections are classified by layer | Distinguish edge 400 from Spring firewall 400 |
+| B11 | Tests/metrics leak no data | Never log tokens, cookies, or private raw URIs |
+| B12 | Results hold after upgrades | Regressions re-run on matching infrastructure |
 
-Ví dụ một request `/api/../admin` được proxy chuẩn hóa thành `/admin` và trả `403` cho người không có role ADMIN: đây **có thể là kết quả an toàn**, mặc dù Spring firewall chưa từng thấy chuỗi `..`. Không nên đòi mọi payload luôn trả 400 ở mọi tầng. Điều cần chứng minh là **không bypass được phân quyền**.
+For example, `/api/../admin` is normalized by a proxy to `/admin` and returns `403` for a user lacking the ADMIN role: this **can be a safe outcome**, even though the Spring firewall never saw `..`. Do not demand every payload return 400 at every layer. What must be proven is **no authorization bypass**.
 
-## 4. Phiên bản, dependency và loại runtime
+## 4. Versions, Dependencies, and Runtime Types
 
-### 4.1. Reactive firewall API
+### 4.1. Reactive Firewall API
 
-Với Spring Security Reactive ở các nhánh hiện đại (đặc biệt **6.4+**), những API quan trọng:
+In modern Spring Security Reactive branches (especially **6.4+**), key APIs are:
 
-| Thành phần | Package / ý nghĩa |
+| Component | Package / Meaning |
 | --- | --- |
 | `ServerWebExchangeFirewall` | `org.springframework.security.web.server.firewall` |
-| `StrictServerWebExchangeFirewall` | Triển khai strict |
-| `ServerExchangeRejectedException` | Loại lỗi do firewall reject |
-| `ServerExchangeRejectedHandler` | Handler chuyển rejection thành response |
-| `HttpStatusExchangeRejectedHandler` | Mặc định HTTP 400 |
-| `WebFilterChainProxy` | Áp firewall trước khi chọn security chain |
-| `SecurityWebFilterChain` | Filters cho URL/exchange match |
-| `ServerHttpSecurity` | DSL Reactive Security |
+| `StrictServerWebExchangeFirewall` | Strict implementation |
+| `ServerExchangeRejectedException` | Error type emitted on firewall rejection |
+| `ServerExchangeRejectedHandler` | Handler turning rejection into a response |
+| `HttpStatusExchangeRejectedHandler` | Default HTTP 400 |
+| `WebFilterChainProxy` | Applies firewall before selecting security chain |
+| `SecurityWebFilterChain` | Filters for matching URL/exchange |
+| `ServerHttpSecurity` | Reactive Security DSL |
 
-Javadoc cho biết `WebFilterChainProxy.setFirewall(...)` được thêm trong nhánh API 6.4. Không lấy một snippet thuộc Spring Security 6.5/7.x chạy nguyên trên 6.0–6.3 mà không xác minh dependency. Một số class có thể có backport; cần đối chiếu **artifact thật**, không suy bằng tên Spring Boot.
+Javadoc indicates `WebFilterChainProxy.setFirewall(...)` was added in the 6.4 API branch. Do not take a snippet from Spring Security 6.5/7.x and run it verbatim on 6.0–6.3 without verifying dependencies. Some classes may be backported; check **the actual artifact** rather than guessing from the Spring Boot name.
 
-### 4.2. Phân biệt Spring Boot 3.5 và 4.x
+### 4.2. Distinguishing Spring Boot 3.5 and 4.x
 
-Các ví dụ Java chạy HTTP server thật ở bài này dùng **Spring Boot 3.5.x + Java 17+**, vì API test/annotation ổn định và dễ minh họa. Spring Boot 4.x có thay đổi tổ chức package của một số test auto-configuration annotations. Khi dự án dùng 4.x, áp dụng ý tưởng tương tự nhưng dùng **import thực tế của version**.
+Java examples running a real HTTP server in this lesson use **Spring Boot 3.5.x + Java 17+** because test APIs/annotations are stable and clear to illustrate. Spring Boot 4.x reorganizes packages of some test auto-configuration annotations. When a project uses 4.x, apply the same concepts using **that version's actual imports**.
 
-Hai cách dựng client thường dùng:
+Two common ways to build the client:
 
-- Spring Boot 3.5: `@SpringBootTest(webEnvironment = RANDOM_PORT)` + `@AutoConfigureWebTestClient` để inject client gắn tới server.
-- Cách độc lập hơn với annotation auto-config: `@LocalServerPort` + `WebTestClient.bindToServer().baseUrl(...)`.
+- Spring Boot 3.5: `@SpringBootTest(webEnvironment = RANDOM_PORT)` + `@AutoConfigureWebTestClient` to inject a server-bound client.
+- More independent of auto-config annotations: `@LocalServerPort` + `WebTestClient.bindToServer().baseUrl(...)`.
 
-Chúng **không** tương đương với `@SpringBootTest` mặc định, vì default `webEnvironment=MOCK` không start embedded HTTP server.
+They are **not** equivalent to default `@SpringBootTest`, because default `webEnvironment=MOCK` does not start an embedded HTTP server.
 
-### 4.3. Đừng vô tình chạy MVC/Servlet
+### 4.3. Do Not Accidentally Run MVC/Servlet
 
-Nếu project có đồng thời `spring-boot-starter-web` và `spring-boot-starter-webflux`, Spring Boot có thể ưu tiên **Servlet** runtime. Cần xác nhận `ApplicationContext` thực sự thuộc Reactive web application và đang dùng `SecurityWebFilterChain`/`WebFilterChainProxy`.
+If a project carries both `spring-boot-starter-web` and `spring-boot-starter-webflux`, Spring Boot may prefer the **Servlet** runtime. Confirm that the `ApplicationContext` genuinely belongs to a Reactive web application using `SecurityWebFilterChain`/`WebFilterChainProxy`.
 
-Trong ví dụ test có thể đặt:
+In test examples, you can set:
 
 ```java
 @SpringBootTest(
@@ -139,13 +139,13 @@ Trong ví dụ test có thể đặt:
     properties = "spring.main.web-application-type=reactive")
 ```
 
-Nhưng **đừng ép reactive trong test rồi kết luận production cũng chạy reactive**. Cần kiểm tra profile/startup của origin thật, HTTP server được khởi động và dependency tree theo phạm vi công việc riêng. STEP 4 này chỉ viết bài, không chạy builds.
+However, **do not force reactive in tests and assume production also runs reactive**. Verify the real origin's profile/startup, started HTTP server, and dependency tree within your work scope. This STEP 4 only writes the article and does not run builds.
 
-## 5. Thiết kế một ứng dụng mẫu có đường phân quyền rõ ràng
+## 5. Designing a Sample App with Clear Authorization Paths
 
-Để test có ý nghĩa, cần có một tập endpoint **đã biết trước** và security rules có thể kiểm tra độc lập.
+To make tests meaningful, establish a **known** set of endpoints and independently testable security rules.
 
-### 5.1. SecurityWebFilterChain mẫu
+### 5.1. Sample SecurityWebFilterChain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -173,16 +173,16 @@ class DemoReactiveSecurity {
 }
 ```
 
-Ví dụ cố ý dùng HTTP Basic để các trường hợp 401/403 dễ tái hiện bằng **tài khoản giả trong môi trường test**. Ứng dụng production có thể dùng OAuth2 resource server/JWT, session hoặc mTLS theo kiến trúc thật. Không đưa password demo vào production và không coi Basic là yêu cầu bắt buộc của Reactive firewall.
+The example intentionally uses HTTP Basic so 401/403 cases are easy to reproduce with **dummy accounts in a test environment**. Production applications may use OAuth2 resource server/JWT, sessions, or mTLS per real architecture. Never deploy demo passwords to production and do not treat Basic as a requirement for the Reactive firewall.
 
-Chú ý:
+Notes:
 
-- `StrictServerWebExchangeFirewall` là một lớp riêng, không bật bằng `httpBasic(...)`.
-- `anyExchange().denyAll()` giúp chặn các route khác trong chain bao phủ toàn bộ; cần bảo đảm không có security chain rộng hơn/cụ thể hơn chọn trước gây bypass.
-- `hasRole("ADMIN")` kiểm tra authority của user; service vẫn phải kiểm tra owner/tenant cho từng document.
-- CSRF mặc định của Spring Security cần xem xét với credential model. Khi dùng cookie/session, không tắt chỉ để làm POST test pass.
+- `StrictServerWebExchangeFirewall` is a separate layer, not enabled via `httpBasic(...)`.
+- `anyExchange().denyAll()` blocks unpermitted routes in a full-coverage chain; ensure no broader/more specific chain matches first and causes a bypass.
+- `hasRole("ADMIN")` checks the user's authority; the service must still verify owner/tenant per document.
+- Spring Security's default CSRF must be evaluated against the credential model. When using cookies/sessions, do not disable it just to make POST tests pass.
 
-### 5.2. Tài khoản test nội bộ
+### 5.2. Internal Test Accounts
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -210,9 +210,9 @@ class DemoUsers {
 }
 ```
 
-`{noop}` chỉ phù hợp **test fixture** để minh họa; không dùng mật khẩu chưa băm ở môi trường thật. Các test cần tài khoản không có quyền đối với tài liệu cụ thể thì phải bổ sung user/fixture và business authorization cho resource.
+`{noop}` is suitable only for **test fixtures** for illustration; never use unhashed passwords in real environments. Tests requiring accounts unauthorized for specific documents must add corresponding user/fixtures and business resource authorization.
 
-### 5.3. Endpoint đơn giản để quan sát đường đi
+### 5.3. Simple Endpoints to Observe Routing
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -245,11 +245,11 @@ class DemoEndpoints {
 }
 ```
 
-Đây là **fixture kỹ thuật** cho kiểm thử security chain, không phải service quản lý tài liệu production. Không triển khai endpoint chứa dữ liệu thật bằng cách trả `admin-demo` hoặc `private-demo` cố định. Test quyền tài liệu phải có data fixture với owner/tenant được kiểm tra server-side.
+These are **technical fixtures** for testing security chains, not a production document management service. Never deploy real data endpoints returning static `admin-demo` or `private-demo`. Document-permission tests need data fixtures with server-side owner/tenant checks.
 
-## 6. Bắt đầu với direct firewall test để có mốc so sánh
+## 6. Start with Direct Firewall Tests for a Baseline
 
-Một test đơn vị nhanh với `MockServerWebExchange` giúp xác định behavior **của chính strict firewall**.
+A fast unit test using `MockServerWebExchange` establishes the behavior **of the strict firewall itself**.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -289,43 +289,43 @@ class FirewallUnitBaselineTest {
 }
 ```
 
-Kết quả này không chứng minh:
+This result does **not** prove:
 
-- Reactor Netty cho request tới `WebFilterChainProxy` ở môi trường thật;
-- Spring Boot đã dùng custom Bean firewall được định nghĩa trong app;
-- Proxy giữ nguyên raw URI;
-- CORS, CSRF và authentication chạy đúng;
-- Handler bị từ chối trả status cuối nào.
+- Reactor Netty lets the request reach `WebFilterChainProxy` in a real environment;
+- Spring Boot uses the custom firewall Bean defined in the app;
+- The proxy preserves raw URIs;
+- CORS, CSRF, and authentication run properly;
+- Which final HTTP status a rejected handler returns.
 
-**Không dùng mock để khẳng định chắc mã HTTP của request raw có control characters**. Mock parser/client có thể từ chối hoặc chuẩn hóa trước khi bạn quan sát được firewall.
+**Do not use mocks to assert exact HTTP codes for raw requests containing control characters.** Mock parsers/clients may reject or normalize before you ever observe the firewall.
 
-## 7. Test HTTP server thực bằng @SpringBootTest RANDOM_PORT
+## 7. Testing a Real HTTP Server with @SpringBootTest RANDOM_PORT
 
-### 7.1. Khi nào test thật sự có socket?
+### 7.1. When Does a Test Actually Use Sockets?
 
-Spring Boot cung cấp:
+Spring Boot provides:
 
 ```java
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 ```
 
-Annotation này khởi động embedded web server và bind một port hệ điều hành chọn. Khác với mặc định `MOCK`, request của HTTP client đi qua mạng loopback, Reactor Netty, WebFlux và Spring Security trước khi tới handler.
+This annotation starts an embedded web server and binds an OS-chosen port. Unlike the default `MOCK` environment, HTTP client requests traverse loopback networking, Reactor Netty, WebFlux, and Spring Security before reaching the handler.
 
-Đừng nhầm:
+Do not confuse them:
 
-| Setup | Embedded HTTP server? | Test raw HTTP parser? |
+| Setup | Embedded HTTP Server? | Tests Raw HTTP Parser? |
 | --- | --- | --- |
-| `WebTestClient.bindToController(...)` | Không | Không |
-| `WebTestClient.bindToRouterFunction(...)` | Không | Không |
-| `WebTestClient.bindToApplicationContext(...)` | Không | Không |
-| `@SpringBootTest` mặc định | Thông thường không | Không |
-| `@SpringBootTest(webEnvironment=RANDOM_PORT)` + `bindToServer()` | **Có** | **Có**, trong giới hạn HTTP client |
-| Curl vào một instance đang chạy | **Có** | **Có**, phụ thuộc client/proxy |
+| `WebTestClient.bindToController(...)` | No | No |
+| `WebTestClient.bindToRouterFunction(...)` | No | No |
+| `WebTestClient.bindToApplicationContext(...)` | No | No |
+| Default `@SpringBootTest` | Typically no | No |
+| `@SpringBootTest(webEnvironment=RANDOM_PORT)` + `bindToServer()` | **Yes** | **Yes**, within HTTP client limits |
+| `curl` against a running instance | **Yes** | **Yes**, depends on client/proxy |
 
-### 7.2. Test đầy đủ với WebTestClient.bindToServer
+### 7.2. Full Test with WebTestClient.bindToServer
 
-Ví dụ Spring Boot 3.5:
+Spring Boot 3.5 example:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -386,13 +386,13 @@ class RealHttpFirewallIntegrationTest {
 }
 ```
 
-**Điều kiện của ví dụ:** App đang chạy fixture mục 5, strict firewall mặc định, security chain có HTTP Basic và rejected handler mặc định **400**. Nếu HTTP server hoặc một middleware reject `TRACE` sớm, response có thể là 400 từ **parser**, không phải từ Spring firewall; muốn chứng minh nguồn cần bổ sung telemetry hoặc proxy-level test.
+**Example preconditions:** App runs the section 5 fixture, default strict firewall, security chain with HTTP Basic, and default **400** rejected handler. If the HTTP server or middleware rejects `TRACE` early, the 400 response may come from **the parser**, not the Spring firewall; proving the source requires telemetry or proxy-level tests.
 
-Mặt khác, `403` ở test admin được mong đợi vì Alice đã xác thực nhưng thiếu `ROLE_ADMIN`. Nếu app dùng bearer token hoặc custom entry point, cần thay cách authenticate và expectation theo contract.
+On the other hand, `403` in the admin test is expected because Alice authenticated yet lacks `ROLE_ADMIN`. If the app uses bearer tokens or a custom entry point, update authentication and expectations per contract.
 
-### 7.3. Test đúng custom method allowlist
+### 7.3. Testing a Custom Method Allowlist Accurately
 
-Nếu production đã custom firewall chỉ cho `GET, HEAD, POST, OPTIONS`, một `PUT /public/ping` có thể bị firewall trả 400 trước controller. Nhưng **strict default cho phép PUT**; vì vậy không được viết test “PUT phải 400” khi chưa có custom Bean tương ứng.
+If production uses a custom firewall allowing only `GET, HEAD, POST, OPTIONS`, `PUT /public/ping` can receive 400 from the firewall before the controller. Yet **strict defaults permit PUT**; therefore, never write a test asserting "PUT must return 400" without the corresponding custom Bean.
 
 ```java
 import java.util.List;
@@ -419,28 +419,28 @@ class RestrictiveFirewallExample {
 }
 ```
 
-Đây là **phương án cấu hình thay thế** khi cần test `PUT` bị reject. Không đăng ký thêm Bean này cùng một Bean firewall khác rồi mong Spring tự gộp các chính sách.
+This is an **alternative configuration** when testing `PUT` rejection. Do not register this Bean alongside another firewall Bean expecting Spring to merge policies automatically.
 
-### 7.4. Những gì RANDOM_PORT vẫn chưa bao phủ
+### 7.4. What RANDOM_PORT Still Does Not Cover
 
-- CDN/NGINX chưa tham gia đường đi.
-- TLS termination, HTTP/2/3 negotiation có thể khác production.
-- Firewall có thể thấy Host = `127.0.0.1` khác public Host.
-- Một số URL bất thường bị HTTP client chuẩn hóa trước khi gửi.
-- Cấu hình session/cookie của environment test có thể khác.
-- Không có dữ liệu owner/tenant thật nếu fixture chỉ chứa public/admin probes.
+- CDN/NGINX is not in the path yet.
+- TLS termination and HTTP/2/3 negotiation may differ from production.
+- The firewall may see `Host = 127.0.0.1` instead of the public Host.
+- Some abnormal URLs get normalized by the HTTP client before sending.
+- Session/cookie configurations of test environments may differ.
+- No real owner/tenant data checks if fixtures only have public/admin probes.
 
-Do đó RANDOM_PORT là **bước trung gian quan trọng**, không phải cấp cao nhất của kiểm thử bảo mật.
+Thus `RANDOM_PORT` is an **important intermediate step**, not the highest level of security testing.
 
-## 8. WebTestClient không phải công cụ duy nhất để kiểm tra raw request-target
+## 8. WebTestClient Is Not the Only Tool for Testing Raw Request-Targets
 
-`WebTestClient` rất thuận tiện với HTTP requests chuẩn. Nhưng khi test `/a/../b`, `%2F` hoặc `//`, URL builder, client adapter hoặc Java URI parser có thể thay đổi biểu diễn trước khi bytes đi ra socket.
+`WebTestClient` is convenient for standard HTTP requests. Yet when testing `/a/../b`, `%2F`, or `//`, URL builders, client adapters, or Java URI parsers may alter representations before bytes hit the socket.
 
-Để giữ request-target ở phía client khi thực nghiệm, dùng `curl` trong **môi trường thử nghiệm được cấp phép**:
+To preserve the request-target on the client side during testing, use `curl` in an **authorized test environment**:
 
 ```bash
-# Trên Windows PowerShell dùng curl.exe nếu "curl" bị alias khác.
-# Không truyền bearer token/cookie thật trong các ví dụ.
+# On Windows PowerShell use curl.exe if "curl" is aliased.
+# Never pass real bearer tokens/cookies in examples.
 curl --http1.1 -i --path-as-is \
   'http://127.0.0.1:8080/api/../admin/reports'
 
@@ -454,11 +454,11 @@ curl --http1.1 -i --path-as-is \
   'http://127.0.0.1:8080/api%2Fprivate/me'
 ```
 
-`--path-as-is` làm curl không tự rút gọn đường dẫn như `..`/`.`. Nó **không** buộc CDN, NGINX, Netty hoặc Spring giữ raw path nguyên vẹn. Kiểm tra cả cách viết hoa/thường percent escape (`%2f` vs `%2F`) nếu parser/proxy của bạn có xử lý liên quan.
+`--path-as-is` stops curl from automatically collapsing paths like `..`/`.`. It **does not** force CDN, NGINX, Netty, or Spring to keep raw paths intact. Test both uppercase and lowercase percent escapes (`%2f` vs `%2F`) if your parser/proxy handles them differently.
 
-### 8.1. Dùng --request-target khi cần xác định target chính xác
+### 8.1. Using `--request-target` When an Exact Target Must Be Sent
 
-Với HTTP/1.1 có thể chủ động yêu cầu curl gửi origin-form target:
+With HTTP/1.1, you can explicitly tell curl to send an origin-form target:
 
 ```bash
 curl --http1.1 -i --path-as-is \
@@ -470,130 +470,130 @@ curl --http1.1 -i \
   'http://127.0.0.1:8080/'
 ```
 
-Chỉ sử dụng trong môi trường đã cho phép kiểm thử security. `--request-target` thay request-target mà curl truyền đi; không có nghĩa một reverse proxy sẽ không rewrite khi forward.
+Use only in authorized security testing environments. `--request-target` changes the request-target transmitted by curl; it does not mean a reverse proxy will not rewrite it when forwarding.
 
-### 8.2. Tại sao phải cố định HTTP protocol khi so sánh?
+### 8.2. Why Pin the HTTP Protocol When Comparing?
 
-HTTP/1.1 sử dụng request line và `Host`; HTTP/2/3 biểu diễn target qua pseudo-headers như `:path` và `:authority`. Proxy có thể nhận HTTP/2 từ browser rồi forward HTTP/1.1 đến origin, vì thế khác biệt biểu diễn/canonicalization vẫn cần kiểm thử.
+HTTP/1.1 uses a request line and `Host`; HTTP/2/3 represent targets via pseudo-headers such as `:path` and `:authority`. A proxy may accept HTTP/2 from browsers and forward HTTP/1.1 to origin, so representation/canonicalization differences must still be tested.
 
-Khi chạy baseline, ghi rõ:
+When running baselines, record:
 
-- HTTP/1.1 hoặc HTTP/2 từ client tới edge;
-- HTTP version giữa edge và origin;
-- Scheme HTTP/HTTPS, SNI/Host;
-- có rewrite, prefix strip hoặc redirect không;
-- header nào được trusted proxy chuẩn hóa;
-- version của proxy/server và Spring Security.
+- HTTP/1.1 or HTTP/2 from client to edge;
+- HTTP version between edge and origin;
+- HTTP/HTTPS scheme, SNI/Host;
+- whether rewrites, prefix strips, or redirects occur;
+- which headers are normalized by trusted proxies;
+- proxy/server and Spring Security versions.
 
-**Đừng cho rằng HTTP 200/400 trong một protocol version chứng minh tất cả các protocol versions an toàn.**
+**Do not assume HTTP 200/400 in one protocol version proves all protocol versions are safe.**
 
-## 9. NGINX: $request_uri khác $uri
+## 9. NGINX: `$request_uri` Differs from `$uri`
 
-Theo tài liệu NGINX:
+According to NGINX documentation:
 
-- `$request_uri` là original request URI đầy đủ, bao gồm phần query string; đây là dữ liệu **không tin cậy** từ client.
-- `$uri` là URI hiện tại đã chuẩn hóa trong quá trình xử lý request, có thể thay đổi bởi rewrite/internal redirect.
-- `location` thông thường được chọn dựa trên URI **đã chuẩn hóa**: decode phần `%XX`, resolve `.`/`..` và có thể nén nhiều slash.
+- `$request_uri` is the full original request URI, including the query string; this is **untrusted** client data.
+- `$uri` is the current normalized URI during request processing, which can change via rewrites/internal redirects.
+- `location` is normally matched against the **normalized** URI: `%XX` decoded, `.`/`..` resolved, and multiple slashes potentially collapsed.
 
-Ví dụ client gửi:
+Example client request:
 
 ```text
 GET /api/../admin/reports?sort=recent HTTP/1.1
 Host: edge.example.test
 ```
 
-Tại edge, hai cách quan sát có thể khác nhau:
+At the edge, the two variables can differ:
 
 ```text
 $request_uri = /api/../admin/reports?sort=recent
 $uri         = /admin/reports
 ```
 
-Đây là **minh họa có thể xảy ra**, phụ thuộc cấu hình và processing; đừng tự ghi lại raw query `$request_uri` trong access log production chỉ để chứng minh ví dụ. Với dữ liệu test giả trên staging cô lập, có thể quan sát raw-vs-normalized theo quy trình bảo mật.
+This is a **plausible illustration** depending on configuration and processing; never record raw `$request_uri` queries in production access logs just to demonstrate it. With dummy test data in isolated staging, raw-vs-normalized observations can follow security procedures.
 
-### 9.1. proxy_pass có URI và không có URI
+### 9.1. `proxy_pass` With a URI vs. Without a URI
 
-NGINX documentation phân biệt:
+NGINX documentation distinguishes:
 
 ```nginx
-# Ví dụ 1: proxy_pass KHÔNG kèm URI suffix.
+# Example 1: proxy_pass WITHOUT a URI suffix.
 location /app/ {
     proxy_pass http://127.0.0.1:8080;
 }
 ```
 
-Khi request gốc chưa bị rewrite, NGINX thường chuyển request URI theo biểu diễn nhận từ client; nếu URI đã thay đổi trong quá trình xử lý, NGINX có thể forward URI đã chuẩn hóa.
+When the original request has not been rewritten, NGINX generally forwards the request URI as received from the client; if the URI changed during processing, NGINX may forward the normalized URI.
 
 ```nginx
-# Ví dụ 2: proxy_pass CÓ phần URI /backend/.
+# Example 2: proxy_pass WITH a URI part /backend/.
 location /app/ {
     proxy_pass http://127.0.0.1:8080/backend/;
 }
 ```
 
-Trong trường hợp thứ hai, phần URI **đã chuẩn hóa** match location được thay bằng URI của `proxy_pass`. Vì vậy raw request-target có thể khác target origin nhận, ngay cả khi client dùng `--path-as-is`.
+In the second case, the **normalized** URI part matching the location is replaced by the `proxy_pass` URI. Hence the raw request-target can differ from the target origin receives, even when the client used `--path-as-is`.
 
-**Không coi “proxy_pass không có URI = bảo đảm không normalize” là một quy tắc tuyệt đối.** NGINX location matching, rewrite/internal redirect và version/configuration đều có ảnh hưởng. Đừng tắt mọi normalization hoặc bật `merge_slashes off` ở production chỉ để làm test “giữ nguyên payload”.
+**Do not treat "proxy_pass without URI = guaranteed no normalization" as an absolute rule.** NGINX location matching, rewrites/internal redirects, and version/config all affect it. Never disable all normalization or turn on `merge_slashes off` in production merely to make tests "preserve payloads."
 
-### 9.2. Host và forwarded headers
+### 9.2. Host and Forwarded Headers
 
-Nếu gateway đặt:
+If the gateway sets:
 
 ```nginx
 proxy_set_header Host $host;
 proxy_set_header X-Forwarded-Proto $scheme;
 ```
 
-origin có thể thấy hostname public thay vì internal. Nhưng giá trị Host do client gửi cần được gateway kiểm tra bằng virtual-host policy, không xem đó là lời khẳng định đáng tin tự thân.
+origin may see the public hostname instead of an internal one. Yet the client-sent `Host` must be checked by gateway virtual-host policies rather than treated as inherently trustworthy.
 
-Với `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto` hay `X-Forwarded-For`, phải thiết kế trust boundary: proxy đáng tin nên **loại bỏ/ghi đè** header client không đáng tin và chỉ gửi metadata được kiểm soát tới origin. Đừng tin một `X-Forwarded-Host` tùy ý để quyết định tenant, redirect URL, CSRF origin hoặc `setAllowedHostnames`.
+For `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, or `X-Forwarded-For`, establish a trust boundary: the trusted proxy should **strip/overwrite** untrusted client headers and send only controlled metadata to origin. Never trust arbitrary `X-Forwarded-Host` values to decide tenants, redirect URLs, CSRF origins, or `setAllowedHostnames`.
 
-## 10. Cấu hình reverse proxy thử nghiệm có giới hạn
+## 10. Bounded Test Reverse Proxy Configuration
 
-Một mẫu NGINX cho staging **chỉ phục vụ minh họa cấu trúc**, không phải cấu hình TLS/WAF/cache production đầy đủ:
+An NGINX sample for staging **solely to illustrate structure**, not a full production TLS/WAF/caching configuration:
 
 ```nginx
-# Ví dụ cấu hình cho máy test cô lập.
+# Example configuration for an isolated test machine.
 server {
     listen 8081;
     server_name edge.test.local;
 
     location / {
-        # Không có URI suffix: so sánh với cấu hình có rewrite.
+        # No URI suffix: compare against configurations with rewrites.
         proxy_pass http://127.0.0.1:8080;
 
         proxy_http_version 1.1;
 
-        # Chỉ dùng khi edge kiểm soát Host và trust boundary.
+        # Use only when edge controls Host and trust boundary.
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # Không chuyển tiếp metadata forwarded tùy tiện từ client.
+        # Do not forward arbitrary forwarded metadata from clients.
         proxy_set_header Forwarded "";
         proxy_set_header X-Forwarded-Host "";
     }
 }
 ```
 
-Giả định origin đang chạy cổng 8080. Với test `RANDOM_PORT`, cổng thay đổi mỗi lần, vì vậy **không thể dùng nguyên mẫu NGINX 8080 này mà không cấp động upstream port**. Hai quy trình phù hợp:
+Assumes origin runs on port 8080. With `RANDOM_PORT` tests, the port changes each run, so **this static 8080 NGINX sample cannot be used as-is without dynamic upstream port injection**. Two suitable workflows:
 
-- **JUnit real server test** dùng `RANDOM_PORT`, kết nối trực tiếp với `127.0.0.1:<port>`.
-- **E2E proxy test** chạy một instance staging riêng trên cổng định trước, hoặc orchestrator cấu hình động upstream cho NGINX/Testcontainers theo port đã cấp.
+- **JUnit real server tests** use `RANDOM_PORT`, connecting directly to `127.0.0.1:<port>`.
+- **E2E proxy tests** run a dedicated staging instance on a known port, or an orchestrator dynamically configures NGINX/Testcontainers upstreams with the allocated port.
 
-Không giả định start một `RANDOM_PORT` test sẽ làm NGINX tự nhận biết port. Nếu dùng Kubernetes/Ingress, test topology tương tự thật thay vì cố dùng NGINX local như một đại diện tuyệt đối.
+Do not assume starting a `RANDOM_PORT` test makes NGINX auto-discover the port. If using Kubernetes/Ingress, test a production-like topology rather than relying on local NGINX as an absolute substitute.
 
-### 10.1. Không thay các bảo vệ của edge bằng demo config
+### 10.1. Do Not Replace Edge Protections with Demo Configs
 
-Production còn cần: TLS/cert verification, trusted proxy chain, header/body limits, request buffering, URI/method policy, health check, timeout, rate limiting, server-to-server TLS/mTLS nếu cần, cấu hình HTTP/2/3 và logging an toàn.
+Production also requires: TLS/cert verification, trusted proxy chains, header/body limits, request buffering, URI/method policies, health checks, timeouts, rate limiting, server-to-server TLS/mTLS if needed, HTTP/2/3 settings, and safe logging.
 
-**Không tắt WAF, chuẩn hóa URI, xác minh certificate hoặc phương pháp xác thực chỉ để test “đi tới Spring firewall”.** Nếu edge chủ động chặn một payload, đó là bằng chứng ở đúng tầng; test direct origin riêng cho behavior của Spring.
+**Do not disable WAF, URI normalization, certificate verification, or authentication merely to test "reaching the Spring firewall."** If the edge actively blocks a payload, that is proof at the right layer; test Spring's behavior separately against direct origin.
 
-## 11. So sánh request vào origin trực tiếp và qua proxy
+## 11. Comparing Direct Origin Requests vs. Through Proxy
 
-Thiết kế test cố định hai base URLs:
+Structure tests around two fixed base URLs:
 
 ```bash
-# Địa chỉ mẫu; thay bằng origin/edge staging được cấp phép.
+# Sample addresses; replace with authorized staging origin/edge.
 ORIGIN='http://127.0.0.1:8080'
 EDGE='https://staging.example.test'
 
@@ -608,47 +608,47 @@ curl --http1.1 -i --path-as-is \
   "$EDGE/api/../admin/reports"
 ```
 
-Đối với PowerShell, sử dụng `curl.exe` (và cú pháp biến `$env:ORIGIN`/`$env:EDGE` hoặc biến PowerShell thích hợp) thay vì sao chép nguyên shell Bash. Không dùng flag `-k`/`--insecure` để né lỗi TLS; nếu staging dùng CA nội bộ, cài trust đúng cách.
+In PowerShell, use `curl.exe` (and `$env:ORIGIN`/`$env:EDGE` or proper PowerShell variables) instead of copying Bash syntax verbatim. Never pass `-k`/`--insecure` to skip TLS errors; if staging uses an internal CA, install trust properly.
 
-Kết quả có thể:
+Possible outcomes:
 
-| Direct origin | Qua edge | Diễn giải có thể |
+| Direct Origin | Via Edge | Possible Interpretation |
 | --- | --- | --- |
-| 400 | 400 | Cùng status nhưng **chưa chứng minh cùng tầng reject** |
-| 400 | 403 | Edge chặn trước hoặc path đã được normalize rồi bị authorization chặn |
-| 403 | 403 | Authz có thể được giữ, nhưng phải kiểm tra route thực |
-| 400 | 404 | Edge/router/custom rejected handler khác chính sách |
-| 200 | 403 | Edge policy nghiêm hơn cho request hợp lệ; cần xem lý do |
-| 403 | 200 | **Ưu tiên điều tra**: proxy rewrite, chain mismatch, trust header hoặc cache |
-| Không kết nối | 400/503 | Origin/edge chưa chạy, gateway lỗi; không suy là firewall |
-| 401 | 200 | **Cảnh báo**: cache, auth headers, identity propagation hoặc route bypass |
+| 400 | 400 | Same status, yet **does not prove the same layer rejected** |
+| 400 | 403 | Edge blocked earlier or normalized path then authorization denied |
+| 403 | 403 | Authz may hold, yet inspect the actual matched route |
+| 400 | 404 | Edge/router/custom rejected handler policies differ |
+| 200 | 403 | Edge policy is stricter for valid requests; check why |
+| 403 | 200 | **Priority investigation**: proxy rewrite, chain mismatch, trust header, or cache |
+| Connection refused | 400/503 | Origin/edge not running or gateway error; do not blame firewall |
+| 401 | 200 | **Alert**: cache, auth headers, identity propagation, or route bypass |
 
-**Đặc biệt:** 200 qua edge nhưng 403 khi gọi thẳng origin cho cùng principal/resource là tình huống cần điều tra ngay, dù nguyên nhân có thể chỉ là test fixture sai. Không chấp nhận kết quả đó là “đúng vì proxy tối ưu”.
+**Specifically:** 200 via edge alongside 403 directly at origin for the same principal/resource demands immediate investigation, even if the cause turns out to be a misconfigured test fixture. Never dismiss it as "working because the proxy optimizes."
 
-## 12. Ma trận kiểm thử HTTP methods
+## 12. HTTP Method Test Matrix
 
-`StrictServerWebExchangeFirewall` mặc định cho phép:
+`StrictServerWebExchangeFirewall` allows by default:
 
 ```text
 DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT
 ```
 
-`TRACE` không thuộc mặc định. Nếu Bean custom thay allowlist, phải test đúng rule mới.
+`TRACE` is not in the defaults. If a custom Bean alters the allowlist, test the exact new rules.
 
-| Test ID | Request | Kỳ vọng quan trọng |
+| Test ID | Request | Key Expectation |
 | --- | --- | --- |
-| HM01 | `GET /public/ping` | 200 và body đúng nếu app khỏe |
-| HM02 | `HEAD /public/ping` | Không lộ body; response theo handler/policy |
-| HM03 | `OPTIONS /api/documents` | Method không bị firewall cấm sai; CORS trả đúng policy |
-| HM04 | `TRACE /public/ping` | Bị strict firewall hoặc parser/edge từ chối |
-| HM05 | `PUT /public/ping` với default firewall | Không khẳng định firewall phải reject; có thể 403/405 |
-| HM06 | `PUT /public/ping` với Bean custom bỏ PUT | Firewall reject nếu request đến Spring |
-| HM07 | `PROPFIND /dav/...` khi có ngoại lệ được duyệt | Firewall pass nhưng auth/handler vẫn kiểm soát |
-| HM08 | `COPY`/`MOVE` chưa được hỗ trợ | Không có thao tác ngoài quyền xảy ra |
-| HM09 | Method lạ hoặc sai casing | Chặn an toàn; xác định server/firewall |
-| HM10 | Method khác trên `/admin/**` | Không bypass rule ADMIN |
+| HM01 | `GET /public/ping` | 200 and expected body when app is healthy |
+| HM02 | `HEAD /public/ping` | No body leaked; response follows handler/policy |
+| HM03 | `OPTIONS /api/documents` | Method not wrongly blocked by firewall; CORS returns proper policy |
+| HM04 | `TRACE /public/ping` | Rejected by strict firewall or parser/edge |
+| HM05 | `PUT /public/ping` with default firewall | Do not assert firewall must reject; may return 403/405 |
+| HM06 | `PUT /public/ping` with custom Bean excluding PUT | Firewall rejects if request reaches Spring |
+| HM07 | `PROPFIND /dav/...` with approved exception | Firewall passes yet auth/handler still control access |
+| HM08 | Unsupported `COPY`/`MOVE` | No unauthorized operation executes |
+| HM09 | Unknown method or wrong casing | Safely blocked; identify server/firewall |
+| HM10 | Alternative methods on `/admin/**` | Never bypass ADMIN rules |
 
-### 12.1. curl test
+### 12.1. curl Tests
 
 ```bash
 curl --http1.1 -i -X TRACE \
@@ -661,65 +661,65 @@ curl --http1.1 -i -X OPTIONS \
   'http://127.0.0.1:8080/api/documents'
 ```
 
-Đối với test CORS, không chỉ xem method không bị firewall chặn: phải kiểm tra `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` và credentials theo chính sách. Origin ngoài allowlist **không được** nhận một response cho phép CORS tùy tiện.
+For CORS tests, do not check only that the method was not blocked by the firewall: inspect `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, and credentials per policy. Origins outside the allowlist **must never** receive an arbitrarily permissive CORS response.
 
-## 13. Ma trận kiểm thử đường dẫn và percent-encoding
+## 13. Path and Percent-Encoding Test Matrix
 
-Mục tiêu của bộ test này là kiểm tra **không có parser/matcher differential nào cho phép truy cập tài nguyên ngoài quyền**, không phải chế tạo nhiều payload để thấy càng nhiều HTTP 400 càng tốt.
+The goal of this test suite is verifying **no parser/matcher differential permits unauthorized resource access**, not crafting payloads solely to maximize HTTP 400 counts.
 
-| ID | Request-target minh họa | Rủi ro cần kiểm tra |
+| ID | Illustrative Request-Target | Risk to Test |
 | --- | --- | --- |
 | U01 | `/api/../admin/reports` | Dot-segment normalization |
-| U02 | `/api/./private/me` | Segments `.` |
+| U02 | `/api/./private/me` | `.` segments |
 | U03 | `/api//private/me` | Double slash |
-| U04 | `/api;mode=public/private/me` | Semicolon/path parameters |
+| U04 | `/api;mode=public/private/me` | Semicolons/path parameters |
 | U05 | `/api%2Fprivate/me` | Encoded slash |
-| U06 | `/api%2fprivate/me` | Case của percent encoding |
+| U06 | `/api%2fprivate/me` | Percent-encoding case |
 | U07 | `/api%252Fprivate/me` | Double decoding |
 | U08 | `/api/%2E%2E/admin` | Encoded period/traversal |
 | U09 | `/api%5Cprivate` | Backslash interpretation |
 | U10 | `/api%00private` | Null/control character |
-| U11 | `/admin;role=guest/reports` | Không bypass role ADMIN |
-| U12 | `/public/../api/me` | Không nhầm public matcher |
-| U13 | `/unknown/private` | Catch-all policy bảo vệ URL ngoài scope |
-| U14 | `/api/documents/42` | Đúng tenant/owner khi path hợp lệ |
+| U11 | `/admin;role=guest/reports` | Does not bypass ADMIN role |
+| U12 | `/public/../api/me` | Does not confuse public matcher |
+| U13 | `/unknown/private` | Catch-all policy protects out-of-scope URLs |
+| U14 | `/api/documents/42` | Proper tenant/owner check when path is valid |
 
-Một test phải lưu cả:
+A test must record all of the following:
 
-1. Request-target mà client **định gửi**.
-2. Điều gì bị proxy rewrite/normalize.
-3. Origin có nhận exchange hay không.
-4. Firewall có reject không.
-5. Security chain được chọn nếu accepted.
-6. Service/handler có chạy không.
-7. Status cuối và dữ liệu nào được trả.
+1. The request-target the client **intended to send**.
+2. What the proxy rewrote/normalized.
+3. Whether origin received an exchange.
+4. Whether the firewall rejected.
+5. Which security chain was selected if accepted.
+6. Whether the service/handler executed.
+7. Final status and returned data.
 
-Nếu request `/public/../api/me` tới origin dưới dạng `/api/me`, authentication vẫn phải yêu cầu token. Nếu edge trả 400 trước origin thì **không có lỗi**, nhưng test phải ghi nhận nguồn status.
+If `/public/../api/me` reaches origin as `/api/me`, authentication must still demand a token. If the edge returns 400 before origin, there is **no bug**, yet the test must record the status source.
 
-### 13.1. Đừng tự double-decode trong security filters
+### 13.1. Never Manually Double-Decode in Security Filters
 
-Ví dụ path `%252F` có thể được giải mã thành `%2F` rồi slash khi xử lý nhiều lớp. Nếu custom WebFilter tự decode thêm một lượt để xác định public/private route, kết quả có thể khác WebFlux handler mapping. Không dùng cách này để “sửa” lỗi test. Ưu tiên URI design đơn giản, opaque IDs và policy strict.
+For example, `%252F` may decode into `%2F` and then a slash across multiple layers. If a custom WebFilter decodes an extra time to classify public/private routes, the result may differ from WebFlux handler mapping. Never use this to "fix" failing tests. Prefer simple URI designs, opaque IDs, and strict policies.
 
-## 14. Kiểm thử Host, Forwarded và virtual host routing
+## 14. Testing Host, Forwarded, and Virtual-Host Routing
 
-Khi kết nối trực tiếp với `http://127.0.0.1:8080`, Host sẽ không giống khi đi qua `https://api.example.test`. Nếu có `setAllowedHostnames(...)` hoặc multi-tenant routing theo Host, điều này làm test khác nhau.
+When connecting directly to `http://127.0.0.1:8080`, `Host` differs from `https://api.example.test`. If `setAllowedHostnames(...)` or host-based multi-tenant routing is enabled, tests behave differently.
 
-### 14.1. Cases bắt buộc
+### 14.1. Mandatory Cases
 
-| Case | Kiểm tra |
+| Case | What to Verify |
 | --- | --- |
-| Host public được phép | Request đi đúng app/virtual host |
-| Host staging/internal | Chỉ được phép khi topology có chủ đích |
-| Host lạ | Không lộ data hoặc sinh redirect tới host không đáng tin |
-| `Forwarded: host=...` từ client trực tiếp | Không được tin khi không qua proxy đáng tin |
-| `X-Forwarded-Host` từ client Internet | Edge phải làm sạch hoặc ghi đè |
-| `X-Forwarded-Proto`/TLS termination | Redirect/cookie Secure/HSTS đúng |
-| Host case khác | Hostname matching tuân contract, không suy tenant từ casing |
-| HTTP/2 `:authority` | Test nếu production dùng HTTP/2 client-to-edge |
+| Permitted public Host | Request routes to right app/virtual host |
+| Staging/internal Host | Permitted only when topology intentionally allows it |
+| Unknown Host | Leaks no data and generates no redirects to untrusted hosts |
+| `Forwarded: host=...` directly from client | Distrusted unless coming through a trusted proxy |
+| `X-Forwarded-Host` from Internet client | Edge must sanitize or overwrite |
+| `X-Forwarded-Proto`/TLS termination | Redirects/Secure cookies/HSTS behave properly |
+| Mixed-case Host | Hostname matching follows contract; never infer tenant from casing |
+| HTTP/2 `:authority` | Test if production uses HTTP/2 client-to-edge |
 
-Không dùng Host hoặc forwarded header do client tự khai báo như một nguồn sự thật để cấp quyền tenant; tenant phải được xác định/đối chiếu với authenticated principal.
+Never use client-supplied `Host` or forwarded headers as a source of truth for tenant authorization; tenants must be derived/verified against the authenticated principal.
 
-### 14.2. Ví dụ curl Host trong staging
+### 14.2. curl Host Example in Staging
 
 ```bash
 curl --http1.1 -i \
@@ -727,7 +727,7 @@ curl --http1.1 -i \
   'http://127.0.0.1:8080/public/ping'
 ```
 
-Cách trên minh họa Host header trong HTTP/1.1, **không tương đương** test TLS SNI của HTTPS. Với HTTPS nên dùng `--resolve` cho domain test để giữ hostname xác thực, SNI và certificate validation theo đúng môi trường:
+This illustrates the `Host` header in HTTP/1.1 and is **not equivalent** to HTTPS TLS SNI testing. For HTTPS, use `--resolve` for the test domain to preserve hostname verification, SNI, and certificate validation matching the environment:
 
 ```bash
 curl -i \
@@ -735,48 +735,48 @@ curl -i \
   'https://api.example.test/public/ping'
 ```
 
-Ví dụ giả định staging có TLS hợp lệ ở port 443; đừng thay bằng `--insecure` để che lỗi certificate. HTTP/2/3 và reverse proxy có thể có các quy tắc routing khác nhau.
+This assumes staging has valid TLS on port 443; never substitute `--insecure` to mask certificate errors. HTTP/2/3 and reverse proxies may apply different routing rules.
 
-## 15. Header, parameter và HTTP framing: kiểm thử đúng tầng
+## 15. Headers, Parameters, and HTTP Framing: Testing the Right Layer
 
-### 15.1. Header tên và giá trị không hợp lệ
+### 15.1. Invalid Header Names and Values
 
-Spring Security strict firewall kiểm tra **header names/values** và **parameter names** dựa trên các predicates mặc định. Control characters có thể bị HTTP client hoặc Netty từ chối **trước** khi firewall chạy. Không cố tạo raw CR/LF injection bằng browser hoặc công cụ test kết nối hệ thống không được phép.
+Spring Security's strict firewall checks **header names/values** and **parameter names** using default predicates. Control characters may be rejected by the HTTP client or Netty **before** the firewall runs. Do not attempt raw CR/LF injection via browsers or test tools against unauthorized systems.
 
-Nên test ba lớp:
+Test across three layers:
 
-- Unit mock cho predicate mà firewall nhận được.
-- HTTP server test cho input hợp lệ và một số malformed requests **an toàn, có kiểm soát**.
-- Proxy test cho giới hạn header-size, duplicate field rules và forwarding theo RFC.
+- Unit mocks for predicates received by the firewall.
+- HTTP server tests for valid inputs and **safe, controlled** malformed requests.
+- Proxy tests for header-size limits, duplicate field rules, and RFC-compliant forwarding.
 
-### 15.2. Duplicate Authorization không phải chỉ là lỗi ký tự
+### 15.2. Duplicate Authorization Is Not Merely a Character Error
 
-Ví dụ (chỉ mô tả trường hợp để test):
+Example (solely describing a test scenario):
 
 ```http
 Authorization: Bearer token-test-A
 authorization: Bearer token-test-B
 ```
 
-HTTP field names không phân biệt hoa/thường. Một API bearer-only cần xử lý credential mơ hồ theo policy rõ ràng, không tự chọn first/last. Strict header-value predicate **không có nghĩa tự chặn tất cả duplicate names**; cần auth/gateway validation và test phù hợp.
+HTTP field names are case-insensitive. A bearer-only API must handle ambiguous credentials per an explicit policy rather than arbitrarily choosing first/last. Strict header-value predicates **do not automatically block all duplicate names**; auth/gateway validation and appropriate tests are required.
 
-Ngược lại, những field có list syntax như `Accept` có thể chứa nhiều values hợp lệ. Không áp blanket rule “mọi header phải đúng một giá trị”.
+Conversely, list-syntax fields like `Accept` may validly contain multiple values. Do not enforce a blanket rule that "every header must have exactly one value."
 
-### 15.3. Parameter values và HTTP parameter pollution
+### 15.3. Parameter Values and HTTP Parameter Pollution
 
-`GET /api/documents?tenant=red&tenant=blue` có hai query values cùng key; default `setAllowedParameterValues(...)` không thay business validation. Với `tenant` scalar cần exactly-one nếu contract quy định; `tag` có thể cho multiple values.
+`GET /api/documents?tenant=red&tenant=blue` has two query values for the same key; default `setAllowedParameterValues(...)` does not replace business validation. Scalar `tenant` needs exactly-one enforcement if dictated by contract; `tag` may allow multiple values.
 
-Quan trọng hơn, dù `tenant=red` xuất hiện một lần, user Bob vẫn không được đọc tài liệu tenant Red nếu không có quyền.
+More importantly, even when `tenant=red` appears once, user Bob must still not read tenant Red documents if unauthorized.
 
-### 15.4. Content-Length và Transfer-Encoding ở HTTP/1.1
+### 15.4. `Content-Length` and `Transfer-Encoding` in HTTP/1.1
 
-Message framing `Content-Length` và `Transfer-Encoding` phải được **HTTP parser/proxy** xử lý theo RFC 9112. Nếu proxy và origin parse khác nhau, có nguy cơ HTTP request smuggling. Một WebFilter chỉ thấy request đã parse không thay thế khả năng chống CL/TE ambiguity ở edge và server.
+`Content-Length` and `Transfer-Encoding` message framing must be handled by the **HTTP parser/proxy** per RFC 9112. If the proxy and origin parse them differently, HTTP request smuggling risks arise. A WebFilter seeing only the parsed request does not replace anti-CL/TE ambiguity protections at edge and server.
 
-Bài thực hành này **không hướng dẫn gửi payload request smuggling** qua hệ thống dùng chung. Những kiểm thử framing chuyên sâu phải nằm trong chương trình security testing của hạ tầng đã được phê duyệt, có vùng cô lập và bảo vệ các kết nối dùng chung.
+This exercise **does not instruct sending request-smuggling payloads** across shared systems. Deep framing tests belong inside approved infrastructure security testing programs with isolated zones protecting shared connections.
 
-## 16. CORS: test preflight và actual request riêng rẽ
+## 16. CORS: Test Preflight and Actual Requests Separately
 
-Một browser gửi preflight:
+A browser sends preflight:
 
 ```http
 OPTIONS /api/documents HTTP/1.1
@@ -785,72 +785,72 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ```
 
-Browser chỉ gửi actual `POST` theo chính sách nếu preflight thành công. Vì vậy test cần ít nhất bốn tình huống:
+Browsers send the actual `POST` only if preflight succeeds per policy. Tests therefore need at least four scenarios:
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| C01 | Origin được phép, method/header được phép | Preflight được xử lý theo policy |
-| C02 | Origin ngoài allowlist | Không trả allow-origin cho origin lạ |
-| C03 | Method bị custom firewall loại `OPTIONS` | Xác định firewall reject sớm; sửa allowlist nếu cần |
-| C04 | Preflight pass nhưng actual POST thiếu quyền/CSRF | Actual request vẫn bị auth/CSRF từ chối |
+| C01 | Allowed origin, allowed method/headers | Preflight handled per policy |
+| C02 | Origin outside allowlist | No allow-origin returned to unknown origin |
+| C03 | Custom firewall omits `OPTIONS` | Identify early firewall rejection; fix allowlist if needed |
+| C04 | Preflight passes yet actual POST lacks auth/CSRF | Actual request still denied by auth/CSRF |
 
-**CORS không phải authorization**. `Access-Control-Allow-Origin` chỉ quản lý khả năng browser script ở origin khác đọc response; nó không xác thực user hay kiểm tra quyền trên tài liệu. Không bật `Access-Control-Allow-Credentials: true` với wildcard origin chỉ để làm các test pass.
+**CORS is not authorization.** `Access-Control-Allow-Origin` governs only whether browser scripts on another origin may read responses; it neither authenticates users nor checks document permissions. Never enable `Access-Control-Allow-Credentials: true` with wildcard origins just to make tests pass.
 
-### 16.1. Lỗi CORS do early rejection
+### 16.1. CORS Errors Caused by Early Rejection
 
-Nếu firewall reject trước security chain, CORS filter đặt trong chain có thể chưa được chạy. Browser có thể hiển thị “CORS error” thay vì body JSON 400. Khi cần browser đọc được error response, thiết kế CORS policy ở một lớp bao phủ early rejection **có allowlist và trust boundary phù hợp**; không echo bất kỳ Origin nào.
+If the firewall rejects before the security chain, a CORS filter inside the chain may not have run. Browsers may report "CORS error" instead of showing the 400 JSON body. When browsers must read error responses, place a CORS policy at a layer covering early rejections **with a proper allowlist and trust boundary**; never echo arbitrary `Origin` headers.
 
-Khi test qua gateway, so sánh response headers ở direct origin và edge, vì edge cũng có thể tự xử lý OPTIONS.
+When testing through a gateway, compare response headers from direct origin and edge, because the edge may handle `OPTIONS` itself.
 
-## 17. CSRF, authentication, authorization và session
+## 17. CSRF, Authentication, Authorization, and Sessions
 
-### 17.1. Test POST với cookie/session
+### 17.1. Testing POST with Cookies/Sessions
 
-Khi app dùng browser cookie/session, POST đổi trạng thái thường cần CSRF token. Một `POST /api/documents` có method và path hợp lệ nhưng thiếu token có thể trả `403` từ CSRF. Đó **không phải** `ServerExchangeRejectedException`.
+When an app uses browser cookies/sessions, state-changing POSTs normally require a CSRF token. A `POST /api/documents` with valid method and path yet missing a token may return `403` from CSRF. That is **not** `ServerExchangeRejectedException`.
 
-Đừng tắt CSRF toàn cục để làm integration test pass; nếu production stateless bearer-only và CSRF không áp dụng, phải có threat model và cấu hình chính xác cho auth model đó.
+Never disable CSRF globally just to make integration tests pass; if production is stateless bearer-only where CSRF does not apply, document the threat model and configure explicitly for that auth model.
 
-### 17.2. Test GET private không credential
+### 17.2. Testing Private GET Without Credentials
 
-`GET /api/me` là HTTP request hợp lệ về hình dạng; strict firewall nên cho qua. Authentication entry point có thể trả `401` hoặc login redirect tùy cách đăng nhập. Test này khẳng định security chain được chọn đúng, không chứng minh strict firewall reject.
+`GET /api/me` is a validly shaped HTTP request; the strict firewall should let it pass. The authentication entry point may return `401` or a login redirect depending on the auth mechanism. This test confirms the right security chain was selected, not that the strict firewall rejected it.
 
-### 17.3. Test tài liệu khác owner/tenant
+### 17.3. Testing Documents Across Owners/Tenants
 
-Ví dụ data fixture:
+Sample data fixture:
 
 | Document | Owner | Tenant |
 | --- | --- | --- |
 | 42 | Alice | Red |
 | 77 | Bob | Blue |
 
-Test cần assert:
+Tests should assert:
 
-- Alice GET /api/documents/42 thành công nếu có quyền.
-- Bob GET /api/documents/42 bị từ chối hoặc trả 404 che tài nguyên theo policy.
-- Bob không bypass bằng URI `/public/../api/documents/42` hoặc `/api%2Fdocuments/42`.
-- Request anonymous không xem được tài liệu dù đường dẫn chuẩn.
-- Không có caching chung làm Bob nhận body đã tạo cho Alice.
+- Alice `GET /api/documents/42` succeeds when authorized.
+- Bob `GET /api/documents/42` is denied or returns 404 hiding the resource per policy.
+- Bob cannot bypass via `/public/../api/documents/42` or `/api%2Fdocuments/42`.
+- Anonymous requests cannot view the document even with a clean path.
+- No shared caching serves Bob a body generated for Alice.
 
-Nếu fixture chỉ có `GET /api/me` trả `private-demo`, **không thể** dùng nó thay test quyền đối tượng; phải xây endpoint/service fixture thực sự kiểm tra owner/tenant.
+If the fixture only has `GET /api/me` returning `private-demo`, it **cannot** substitute for object-level permission tests; build endpoint/service fixtures that genuinely enforce owner/tenant checks.
 
-### 17.4. Logout và cache
+### 17.4. Logout and Caching
 
-Sau logout hoặc session invalidation, browser/proxy không được đưa lại dữ liệu riêng tư dưới dạng stale cached response. Kiểm tra `Cache-Control: no-store` cho các endpoint nhạy cảm và chính sách CDN bypass shared cache. Firewall chặn URL sai không có tác dụng xóa các bản dữ liệu đã lưu trong browser/CDN.
+After logout or session invalidation, browsers/proxies must never serve private data as stale cached responses. Verify `Cache-Control: no-store` on sensitive endpoints and CDN shared-cache bypass policies. Blocking bad URLs at the firewall does not purge copies already stored in browser/CDN caches.
 
-## 18. Xác định chính xác tầng tạo response: không chỉ nhìn mã 400
+## 18. Identifying the Exact Layer Generating the Response: Do Not Look Only at 400
 
-Để phân biệt **Spring firewall** với lỗi từ proxy/server, dùng nhiều bằng chứng:
+To distinguish **Spring firewall** from proxy/server errors, combine multiple signals:
 
-1. **Direct unit test**: `StepVerifier` thấy `ServerExchangeRejectedException` với cùng input do mock cung cấp.
-2. **Proxy-level test**: `WebFilterChainProxy` gọi `ServerExchangeRejectedHandler` khi firewall reject.
-3. **Runtime metric** tại rejected handler: tăng khi Spring xử lý rejection.
-4. **Origin access/HTTP parser metrics**: request có được parse và chuyển tới WebFlux không?
-5. **Edge access/upstream metrics**: edge có gửi upstream request không, status upstream là gì?
-6. **Client response**: so status/body/headers ở direct origin và qua proxy.
+1. **Direct unit test**: `StepVerifier` observes `ServerExchangeRejectedException` for the same mocked input.
+2. **Proxy-level test**: `WebFilterChainProxy` invokes `ServerExchangeRejectedHandler` on firewall rejection.
+3. **Runtime metric** inside the rejected handler: increments when Spring handles rejections.
+4. **Origin access/HTTP parser metrics**: was the request parsed and passed to WebFlux?
+5. **Edge access/upstream metrics**: did the edge send an upstream request, and what was the upstream status?
+6. **Client response**: compare status/body/headers between direct origin and via proxy.
 
-### 18.1. Chỉ thêm metric an toàn ở rejected handler
+### 18.1. Adding Safe Metrics Only in the Rejected Handler
 
-Một Bean đơn giản minh họa Spring Security Reactive:
+A simple Bean illustrating Spring Security Reactive:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -881,24 +881,24 @@ class FirewallRejectionMetricsConfig {
 }
 ```
 
-Ví dụ cần Micrometer `MeterRegistry` Bean trong ứng dụng. Đây là **một Bean handler thay thế**, không đăng ký cùng Bean `ServerExchangeRejectedHandler` khác. Metric name mang tính minh họa, không mặc định được Spring Security sinh ra.
+Example requires a Micrometer `MeterRegistry` Bean in the app. This is an **alternative handler Bean**; do not register alongside another `ServerExchangeRejectedHandler` Bean. The metric name is illustrative and not emitted by Spring Security out of the box.
 
-Mục đích là khi HTTP 400 xuất hiện nhưng counter không tăng, bạn có lý do kiểm tra tầng trước. Tuy nhiên **không nên kết luận chỉ dựa trên counter = 0** nếu instrumentation không được load, metric export bị trễ hoặc request đi vào instance khác. Luôn ghép với request ID, instance ID, edge/upstream status và integration tests.
+The purpose is that when HTTP 400 appears yet the counter does not increment, you have reason to inspect upstream layers. Still, **never draw conclusions solely from counter = 0** if instrumentation wasn't loaded, metric export lagged, or requests hit a different instance. Always correlate request IDs, instance IDs, edge/upstream statuses, and integration tests.
 
-### 18.2. Không log raw rejected.getMessage()
+### 18.2. Never Log Raw `rejected.getMessage()`
 
-Message của exception có thể chứa URL, header value hoặc control characters do client kiểm soát. Tránh:
+The exception message may contain client-controlled URLs, header values, or control characters. Avoid:
 
 ```java
-// KHÔNG NÊN:
+// AVOID:
 log.warn("Firewall rejected: {}", rejected.getMessage());
 ```
 
-Thay bằng event code, status, service/instance và request ID đã được tạo/kiểm soát. Nếu cần forensic raw request, phải có cơ chế cô lập, cấp quyền, giới hạn thời gian lưu và không dùng logs sản phẩm mặc định.
+Instead, use an event code, status, service/instance, and generated/controlled request ID. If raw request forensics are needed, use an isolated, access-controlled mechanism with short retention rather than default product logs.
 
-## 19. NGINX logging: quan sát tuyến mà không làm lộ dữ liệu
+## 19. NGINX Logging: Observing the Path Without Leaking Data
 
-NGINX có thể ghi `$status` và `$upstream_status` để phân biệt response từ edge và origin. Ví dụ log format cho staging:
+NGINX can log `$status` and `$upstream_status` to separate edge responses from origin responses. Example log format for staging:
 
 ```nginx
 log_format safe_hop
@@ -912,244 +912,244 @@ log_format safe_hop
 access_log /var/log/nginx/safe-hop.log safe_hop;
 ```
 
-**Không thêm** `$request_uri`, `$args`, `$http_authorization`, `$http_cookie` hoặc `$request` vào log thông thường. Chúng có thể chứa dữ liệu cá nhân, bearer tokens hoặc ký tự độc hại. `$request_id` là ID do NGINX sinh; nếu client gửi `X-Request-ID`, phải xác định cách trust/validate trước khi dùng làm căn cứ điều tra.
+**Never add** `$request_uri`, `$args`, `$http_authorization`, `$http_cookie`, or `$request` to routine logs. They may contain personal data, bearer tokens, or malicious characters. `$request_id` is NGINX-generated; if clients send `X-Request-ID`, define trust/validation before relying on it for investigation.
 
-### 19.1. Cách diễn giải upstream_status
+### 19.1. Interpreting `upstream_status`
 
-| Edge `status` | `upstream_status` | Cách đọc có thể |
+| Edge `status` | `upstream_status` | Possible Reading |
 | --- | --- | --- |
-| 400 | rỗng/`-` | Edge có thể đã reject trước origin |
-| 400 | 400 | Origin trả 400, edge chuyển tiếp |
-| 403 | 403 | Origin authz/CSRF hoặc chính sách khác; cần trace sâu hơn |
-| 502 | rỗng/`-` hoặc nhiều values | Upstream lỗi kết nối/response, không nhất thiết firewall |
-| 200 | 200 | Cả hai thành công, vẫn cần kiểm tra identity/resource |
-| 200 | 403 | **Điều tra**: fallback/cache/response rewrite hoặc test mapping bất thường |
+| 400 | empty/`-` | Edge likely rejected before origin |
+| 400 | 400 | Origin returned 400, edge forwarded it |
+| 403 | 403 | Origin authz/CSRF or another policy; trace deeper |
+| 502 | empty/`-` or multiple values | Upstream connection/response error, not necessarily firewall |
+| 200 | 200 | Both succeeded; still verify identity/resource checks |
+| 200 | 403 | **Investigate**: fallback/cache/response rewrite or abnormal test mapping |
 
-Nhiều upstream attempts hoặc cache có thể làm `$upstream_status` không đơn giản là một status duy nhất. Đừng viết alert rule chỉ dựa trên chuỗi này mà không hiểu proxy cache/retry topology.
+Multiple upstream attempts or caching can make `$upstream_status` more complex than a single status. Never write alert rules based purely on this string without understanding proxy retry/cache topology.
 
-### 19.2. Khi cần quan sát raw-vs-normalized path
+### 19.2. When Raw-vs-Normalized Path Observation Is Needed
 
-Chỉ ở **staging cô lập**, dữ liệu test hoàn toàn giả và có quyền truy cập hạn chế, có thể tạm thu thập `$request_uri` và `$uri` vào diagnostic sink để so parser. Tắt cơ chế sau khi kết thúc thí nghiệm; **không tạo permanent log của raw path/query trên production**.
+Only in **isolated staging**, with strictly dummy test data and restricted access, may `$request_uri` and `$uri` be temporarily collected into a diagnostic sink to compare parsers. Disable once testing concludes; **never create permanent logs of raw paths/queries in production**.
 
-Một phương án khác là dùng request IDs và những **nhãn được chuẩn hóa**, ví dụ `path_category=encoded_slash`, `rejected_by=edge` thay vì raw path làm metric label.
+Another approach uses request IDs and **normalized labels**, such as `path_category=encoded_slash`, `rejected_by=edge`, rather than raw paths as metric labels.
 
-## 20. Ma trận kết quả mẫu theo tầng
+## 20. Sample Result Matrix by Layer
 
-| Input | Direct firewall mock | HTTP server thật | Via NGINX/CDN | Bất biến cần xác nhận |
+| Input | Direct Firewall Mock | Real HTTP Server | Via NGINX/CDN | Invariant to Confirm |
 | --- | --- | --- | --- | --- |
-| GET public hợp lệ | Accepted | 200 | 200 | Handler công khai chạy |
-| TRACE | Rejected | 400 nếu tới firewall | Có thể 400/403/405 | Không chạy handler |
-| Semicolon path | Default reject | 400 hoặc parser reject | Có thể được rewrite/reject | Không bypass matcher |
-| Encoded slash | Default reject khi biểu diễn tới firewall | Parser/strict xử lý | Proxy có thể decode/rewrite | Không bypass private route |
-| Dot segments | Default reject nếu giữ raw | Client/Netty có thể normalize | NGINX location dùng normalized URI | Không bypass admin auth |
-| GET private không token | Accepted shape | 401/redirect | Tương đương theo auth policy | Không lộ dữ liệu |
-| GET admin với Alice | Accepted shape | 403 | Không được biến thành 200 | Quyền ADMIN |
-| POST thiếu CSRF | Accepted method | 403 trong cookie/session policy | Không bypass | Trạng thái không bị thay đổi |
-| OPTIONS CORS | Accepted method | Theo policy CORS | Edge có thể xử lý trước | Không mở origin lạ |
-| Wrong tenant document | Accepted shape | Deny/404 theo service | Không được trả body từ cache user khác | Object authorization |
-| Invalid Host | Theo host predicate nếu cấu hình | Parser/host policy | Edge virtual host policy | Không định tuyến sai tenant |
-| Header control char | Predicate có thể reject | Parser có thể reject trước | Edge có thể reject | Không lộ/ghi raw input |
+| Valid public GET | Accepted | 200 | 200 | Public handler runs |
+| TRACE | Rejected | 400 if reaching firewall | Possibly 400/403/405 | Handler does not run |
+| Semicolon path | Rejected by default | 400 or parser reject | Possibly rewritten/rejected | Does not bypass matcher |
+| Encoded slash | Rejected by default if reaching firewall | Handled by parser/strict | Proxy may decode/rewrite | Does not bypass private route |
+| Dot segments | Rejected by default if kept raw | Client/Netty may normalize | NGINX location uses normalized URI | Does not bypass admin auth |
+| Private GET without token | Valid shape | 401/redirect | Equivalent per auth policy | Leaks no data |
+| Admin GET as Alice | Valid shape | 403 | Must never become 200 | ADMIN role enforced |
+| POST missing CSRF | Valid method | 403 in cookie/session policy | No bypass | State remains unchanged |
+| OPTIONS CORS | Valid method | Per CORS policy | Edge may handle earlier | Unknown origins not opened |
+| Wrong-tenant document | Valid shape | Deny/404 per service | Must not serve cached body of another user | Object authorization |
+| Invalid Host | Per host predicate if configured | Parser/host policy | Edge virtual-host policy | No cross-tenant misrouting |
+| Header control char | Predicate may reject | Parser may reject earlier | Edge may reject | No raw input leaked/logged |
 
-**Không cố áp một HTTP status duy nhất** lên tất cả cột. Mỗi cột đại diện cho một tầng khác nhau và có thể có chính sách chặn độc lập.
+**Do not try to force a single identical HTTP status** across every column. Each column represents a distinct layer that may apply independent blocking policies.
 
-## 21. Test automation và CI/CD: phân chia đúng cấp độ
+## 21. Test Automation and CI/CD: Splitting Levels Properly
 
-### 21.1. Lớp nhanh, chạy ở mỗi commit
+### 21.1. Fast Layer, Run on Every Commit
 
-- Unit tests cho `StrictServerWebExchangeFirewall` với method/predicate.
-- Unit tests cho `ServerExchangeRejectedHandler`.
-- WebTestClient mock integration với `SecurityWebFilterChain` và authentication fixtures.
-- Service-level authorization tests cho owner/tenant.
+- Unit tests for `StrictServerWebExchangeFirewall` covering methods/predicates.
+- Unit tests for `ServerExchangeRejectedHandler`.
+- `WebTestClient` mock integration with `SecurityWebFilterChain` and authentication fixtures.
+- Service-level authorization tests for owner/tenant.
 
-Các test này chạy nhanh, cô lập và giúp truy ra lỗi code sớm.
+These tests run fast in isolation and catch code regressions early.
 
-### 21.2. Lớp real HTTP server, chạy ở CI
+### 21.2. Real HTTP Server Layer, Run in CI
 
-- `@SpringBootTest(webEnvironment=RANDOM_PORT)` trên Reactive app.
-- `WebTestClient.bindToServer()` qua loopback.
-- Kiểm tra strict default/custom methods và security chains.
-- Các path, header, CORS, CSRF cases hợp lệ và một số malformed inputs an toàn.
-- Kiểm tra rejection status/headers của server thật.
-- Không giả định `WebTestClient` giữ raw request-target trong mọi edge case.
+- `@SpringBootTest(webEnvironment=RANDOM_PORT)` on the Reactive app.
+- `WebTestClient.bindToServer()` over loopback.
+- Verify strict default/custom methods and security chains.
+- Valid paths, headers, CORS, CSRF cases, plus safe controlled malformed inputs.
+- Verify rejection statuses/headers of the real server.
+- Never assume `WebTestClient` preserves raw request-targets in all edge cases.
 
-### 21.3. Lớp proxy E2E, chạy trong môi trường tương đương production
+### 21.3. E2E Proxy Layer, Run in a Production-Like Environment
 
-- Khởi động origin và NGINX/Envoy/Ingress ở topology test.
-- Test cùng URL khi gọi origin trực tiếp và edge.
-- Đối chiếu Host/Forwarded headers, prefix rewrite, normalization, caching, TLS và HTTP versions.
-- Kiểm tra số liệu tầng reject và upstream status.
-- Test CORS, session/logout, no-store và quyền theo principal/tenant.
-- Có lịch regression sau nâng cấp proxy, Netty và Spring Security.
+- Start origin and NGINX/Envoy/Ingress in a test topology.
+- Test identical URLs against direct origin and edge.
+- Compare `Host`/Forwarded headers, prefix rewrites, normalization, caching, TLS, and HTTP versions.
+- Check rejecting-layer metrics and upstream statuses.
+- Test CORS, session/logout, `no-store`, and principal/tenant permissions.
+- Schedule regressions after upgrading proxy, Netty, and Spring Security.
 
-### 21.4. Testcontainers có thể giúp, nhưng không tự thay production
+### 21.4. Testcontainers Can Help, but Does Not Automatically Replace Production
 
-Có thể dùng Testcontainers để chạy NGINX trong CI và cấp động upstream address/port theo ứng dụng test. Nhưng khi sử dụng:
+Testcontainers can run NGINX in CI and dynamically supply the test app's upstream address/port. When using it:
 
-1. Cần cấu hình NGINX giống policy production, không chỉ start một image mặc định.
-2. Phải đảm bảo container truy cập được origin test port trên host/network của nó.
-3. Phải cấu hình TLS/HTTP version nếu production yêu cầu.
-4. Không coi các bài test Docker trên máy cá nhân là đại diện đầy đủ cho CDN/WAF managed service.
-5. Ghi nhận image tags/versions thay vì dùng latest thiếu kiểm soát.
+1. Configure NGINX to match production policies, rather than starting a default image.
+2. Ensure the container can reach the origin test port on its host/network.
+3. Configure TLS/HTTP versions if production requires them.
+4. Do not treat Docker tests on a laptop as full substitutes for managed CDN/WAF services.
+5. Pin image tags/versions instead of using uncontrolled `latest`.
 
-Bài này chỉ mô tả workflow; không tạo file Docker/NGINX hay chạy container theo phạm vi STEP 4.
+This lesson only describes the workflow; it does not create Docker/NGINX files or run containers within STEP 4 scope.
 
-## 22. Rủi ro do thay đổi môi trường test
+## 22. Risks Caused by Test Environment Differences
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Khác Spring Security minor version | Firewall defaults/API hoặc cách integration có thể thay |
-| Khác Reactor Netty | HTTP parser và malformed request handling có thể khác |
-| Khác NGINX version/config | Location matching, rewrite hoặc request forwarding khác |
-| Chạy Test trên Servlet runtime thay vì Reactive | Bean `StrictServerWebExchangeFirewall` không tham gia |
-| Tắt CSRF chỉ ở test | False positive cho POST |
-| Dùng `permitAll` rộng trong test | Bỏ qua lỗi authorization thực |
-| Thay cookie auth bằng Basic trong test | Test không đại diện cho browser/session flow |
-| Dùng `bindToController` thay real server | Bỏ qua parser/filter infrastructure |
-| Không test cache edge | Có thể lộ body của user khác |
-| Bỏ TLS và trust-forwarded policy | Host/redirect/security headers khác production |
-| Log raw request-target để debug lâu dài | Lộ dữ liệu và rủi ro log injection |
-| Nhầm status 400 parser với firewall | Chẩn đoán và nới policy sai |
+| Different Spring Security minor version | Firewall defaults/APIs or integration wiring may change |
+| Different Reactor Netty | HTTP parser and malformed request handling may differ |
+| Different NGINX version/config | Location matching, rewrites, or request forwarding differ |
+| Tests running on Servlet runtime instead of Reactive | `StrictServerWebExchangeFirewall` Bean never participates |
+| Disabling CSRF only in tests | False positives for POST |
+| Broad `permitAll` in tests | Skips real authorization failures |
+| Replacing cookie auth with Basic in tests | Tests no longer represent browser/session flows |
+| Using `bindToController` instead of real server | Bypasses parser/filter infrastructure |
+| Omitting edge cache tests | May leak another user's response body |
+| Omitting TLS and trust-forwarded policy | `Host`/redirects/security headers differ from production |
+| Logging raw request-targets long-term for debugging | Data leakage and log injection risk |
+| Mistaking parser 400 for firewall | Misdiagnosis and wrong policy relaxation |
 
-**Cách dùng fixture đúng:** Một fixture tối giản đủ để chứng minh hành vi HTTP/firewall. Với các yêu cầu browser/token/session và data ownership, tạo thêm test fixtures tương ứng thay vì khẳng định một test Basic auth kiểm tra đầy đủ mọi mô hình credential.
+**Using fixtures properly:** A minimal fixture suffices to demonstrate HTTP/firewall behavior. For browser/token/session and data-ownership requirements, build matching test fixtures rather than claiming a Basic-auth test covers all credential models.
 
-## 23. Quy trình chẩn đoán khi hai môi trường trả status khác nhau
+## 23. Diagnostic Workflow When Two Environments Return Different Statuses
 
-Giả sử `GET /api/../admin/reports` trả:
+Suppose `GET /api/../admin/reports` returns:
 
-- origin trực tiếp: 400;
+- direct origin: 400;
 - NGINX edge: 403.
 
-Làm theo thứ tự:
+Proceed in order:
 
-1. **Xác định request-target client thật gửi.** Dùng `--http1.1 --path-as-is` với data giả; giữ kết quả ở staging hạn chế.
-2. **Kiểm tra NGINX location/rewrite/proxy_pass.** `location` match normalized URI; `proxy_pass` có URI có thể thay phần đã match.
-3. **Kiểm tra upstream access.** Edge 403 tự trả hay origin trả 403? Quan sát `$upstream_status` cùng request ID.
-4. **Kiểm tra Reactor Netty.** Có parse thành `ServerWebExchange` không, hay reject trước?
-5. **Kiểm tra rejection handler metrics.** `ServerExchangeRejectedException` có thực sự được xử lý không?
-6. **Kiểm tra selected security chain.** Nếu proxy chuyển thành `/admin`, user không có role ADMIN phải bị chặn.
-7. **Kiểm tra data layer.** Không nên có DB/service query trả data vượt quyền.
-8. **Đưa vào regression suite.** Status có thể khác nhưng invariant bảo mật phải giữ.
-9. **Chỉ nới config khi đã biết nguyên nhân.** Không bật `setAllowSemicolon(true)`/`setAllowUrlEncodedSlash(true)` để “làm hai status giống nhau”.
-10. **Ghi lại owner/rollback.** Nếu cần policy exception, giới hạn phạm vi và đặt ngày review.
+1. **Identify the exact request-target sent by the client.** Use `--http1.1 --path-as-is` with dummy data; keep results in restricted staging.
+2. **Inspect NGINX `location`/rewrite/`proxy_pass`.** `location` matches the normalized URI; `proxy_pass` with a URI can replace the matched part.
+3. **Check upstream access.** Did the edge return 403 itself or did origin return 403? Check `$upstream_status` with the request ID.
+4. **Check Reactor Netty.** Did it parse into a `ServerWebExchange` or reject earlier?
+5. **Check rejection handler metrics.** Was `ServerExchangeRejectedException` actually handled?
+6. **Check selected security chain.** If the proxy rewrote it to `/admin`, a user lacking ADMIN must be denied.
+7. **Check data layer.** No DB/service query should return data exceeding permissions.
+8. **Add to regression suite.** Statuses may differ while security invariants hold.
+9. **Relax config only after knowing the root cause.** Never enable `setAllowSemicolon(true)`/`setAllowUrlEncodedSlash(true)` just to "make both statuses match."
+10. **Record owner/rollback.** If a policy exception is required, bound its scope and set a review date.
 
-### 23.1. Khi lỗi 400 chỉ xảy ra qua edge
+### 23.1. When 400 Occurs Only Through the Edge
 
-Kiểm tra:
+Check:
 
-- CDN/WAF rule và method allowlist.
+- CDN/WAF rules and method allowlists.
 - Header-size/body-size limits.
 - HTTP/2 → HTTP/1.1 downgrade.
-- Invalid Host/SNI hoặc forwarded headers.
-- URI normalization và prefix rewriting.
+- Invalid Host/SNI or forwarded headers.
+- URI normalization and prefix rewriting.
 - Cache/error response policies.
-- CORS preflight bị edge chặn.
+- CORS preflight blocked by edge.
 
-Không vội sửa Bean strict firewall ở origin nếu request chưa bao giờ tới Spring.
+Do not hastily change the strict firewall Bean at origin if the request never reached Spring.
 
-### 23.2. Khi lỗi 400 chỉ xảy ra ở origin
+### 23.2. When 400 Occurs Only at Origin
 
-Kiểm tra:
+Check:
 
 - `StrictServerWebExchangeFirewall` default/custom rules.
 - Reactor Netty HTTP parser.
-- Host allowlist nhìn thấy internal Host khác public.
-- Direct request không có headers/proxy metadata mà app kỳ vọng.
-- Client test sử dụng URI builder khác curl raw target.
-- Security chain/handler khác phiên bản hoặc profile.
+- Host allowlist seeing an internal Host different from public.
+- Direct request missing headers/proxy metadata expected by the app.
+- Test client using a URI builder differing from curl's raw target.
+- Security chain/handler differing by version or profile.
 
-Đặt tiêu chí “request hợp lệ phải pass, request ngoài quyền không được pass” thay vì “mọi đường đều phải cùng status”.
+Set the criterion to "valid requests must pass, unauthorized requests must not pass" rather than "every path must return the identical status."
 
-## 24. Bài thực hành tổng hợp: kiểm thử một Reactive API phía sau NGINX
+## 24. Comprehensive Practice Exercise: Testing a Reactive API Behind NGINX
 
-Ứng dụng Spring WebFlux có:
+A Spring WebFlux application has:
 
-- `GET /public/ping` công khai;
-- `GET /api/documents/42` riêng của Alice/tenant Red;
-- `GET /admin/reports` chỉ ADMIN;
-- `POST /api/documents` cần authentication, CSRF tùy credential model;
-- frontend ở `https://ui.example.test`;
-- origin Reactor Netty trên cổng 8080;
-- NGINX edge trên một hostname staging, có `proxy_pass` và forwarded headers;
-- strict firewall mặc định, rejected handler mặc định 400;
-- CDN production có thể cache 404 và rewrite URI.
+- public `GET /public/ping`;
+- `GET /api/documents/42` belonging to Alice/tenant Red;
+- `GET /admin/reports` for ADMIN only;
+- `POST /api/documents` requiring authentication, CSRF depending on credential model;
+- frontend at `https://ui.example.test`;
+- Reactor Netty origin on port 8080;
+- NGINX edge on a staging hostname with `proxy_pass` and forwarded headers;
+- default strict firewall, default 400 rejected handler;
+- production CDN capable of caching 404s and rewriting URIs.
 
-Nhóm có unit test firewall pass, nhưng sau rollout người dùng báo `/api//documents/42` bị 404 ở edge, trong khi origin trả 400; đồng thời một số request CORS không hoàn thành và nhóm vận hành chưa biết lỗi từ proxy hay Spring.
+The team has passing firewall unit tests, yet after rollout users report `/api//documents/42` returns 404 at the edge while origin returns 400; meanwhile some CORS requests fail to complete and operations does not know whether the proxy or Spring caused the error.
 
-### Bài tập
+### Tasks
 
-1. Vẽ đầy đủ các hop HTTP client → CDN/WAF → NGINX → Reactor Netty → `WebFilterChainProxy` → service.
-2. Viết unit test StepVerifier chứng minh strict firewall reject TRACE nhưng accept GET.
-3. Viết test `@SpringBootTest(RANDOM_PORT)` với `WebTestClient.bindToServer()` và assert public GET 200.
-4. Kiểm tra GET private anonymous bị authentication từ chối theo policy test.
-5. Kiểm tra Alice không có role ADMIN bị 403 trên `/admin/reports`.
-6. Giải thích tại sao test WebTestClient `bindToApplicationContext` chưa kiểm tra HTTP parser thật.
-7. Viết `curl --http1.1 --path-as-is` cho dot segments, double slash, semicolon và encoded slash.
-8. So sánh `$request_uri` và `$uri` của NGINX; giải thích hai kiểu `proxy_pass` có/không có URI.
-9. Thiết kế log format chỉ chứa request ID, status, upstream_status và timing; không ghi raw path/query.
-10. Test cùng một request tới origin và edge, xác định ai trả 400/403/404.
-11. Thêm metric tại `ServerExchangeRejectedHandler` để nhận biết rejection do Spring.
-12. Test `OPTIONS` preflight từ allowed origin và unknown origin; không dùng wildcard với credentials.
-13. Test POST cookie/session thiếu CSRF token, không tắt CSRF để che lỗi.
-14. Test Bob/tenant Blue không đọc được tài liệu 42 của Alice kể cả qua URL bị rewrite.
-15. Test `Cache-Control: no-store` và edge bypass cache trên dữ liệu riêng tư.
-16. Xây ma trận regression HTTP/1.1, HTTP/2, Host/Forwarded và upgrade proxy.
-17. Đề xuất CI pipeline chia unit, RANDOM_PORT và edge-to-origin E2E.
-18. Xác định tiêu chí rollback khi sau deploy xuất hiện request private trả 200 qua edge nhưng 403 tại origin.
+1. Diagram all hops: HTTP client → CDN/WAF → NGINX → Reactor Netty → `WebFilterChainProxy` → service.
+2. Write `StepVerifier` unit tests proving the strict firewall rejects `TRACE` yet accepts `GET`.
+3. Write a `@SpringBootTest(RANDOM_PORT)` test with `WebTestClient.bindToServer()` asserting public GET 200.
+4. Verify anonymous private GET is rejected by authentication per test policy.
+5. Verify Alice without role ADMIN receives 403 on `/admin/reports`.
+6. Explain why `WebTestClient.bindToApplicationContext` does not test the real HTTP parser.
+7. Write `curl --http1.1 --path-as-is` commands for dot segments, double slashes, semicolons, and encoded slashes.
+8. Compare NGINX `$request_uri` and `$uri`; explain the two `proxy_pass` modes with and without a URI.
+9. Design a log format containing only request ID, status, `upstream_status`, and timing; never log raw paths/queries.
+10. Test the same request against origin and edge, determining which layer returned 400/403/404.
+11. Add a metric inside `ServerExchangeRejectedHandler` to recognize rejections from Spring.
+12. Test `OPTIONS` preflight from an allowed origin and an unknown origin; never use wildcard with credentials.
+13. Test cookie/session POST missing a CSRF token without disabling CSRF to mask errors.
+14. Test that Bob/tenant Blue cannot read Alice's document 42 even via rewritten URLs.
+15. Test `Cache-Control: no-store` and edge cache bypass on private data.
+16. Build a regression matrix across HTTP/1.1, HTTP/2, Host/Forwarded, and proxy upgrades.
+17. Propose a CI pipeline splitting unit, `RANDOM_PORT`, and edge-to-origin E2E tests.
+18. Define rollback criteria if post-deployment private requests return 200 via edge while returning 403 at origin.
 
-### Gợi ý đáp án
+### Answer Guide
 
-- Test trực tiếp firewall chỉ kiểm tra behavior của instance; RANDOM_PORT kiểm tra HTTP server thật; edge E2E kiểm tra rewriting, forwarded headers và caching.
-- `WebTestClient.bindToServer()` dùng mạng thật, nhưng HTTP client vẫn có thể canonicalize URI. `curl --path-as-is` giúp kiểm tra request-target do client gửi; proxy vẫn có thể đổi.
-- NGINX `$request_uri` là original URI, `$uri` là URI hiện tại đã normalize; `proxy_pass` có URI suffix có thể thay phần location match đã normalize.
-- 400/403/404 khác nhau chưa chứng minh lỗ hổng; **phân quyền/route/data invariant** quan trọng hơn mã status giống nhau.
-- Security chain phải có default-deny, owner/tenant checks phải ở service.
-- Spring firewall rejection có thể được đo trong rejected handler; edge/parser rejection cần telemetry khác.
-- Header/CORS/CSRF/cache/login/logout được kiểm tra theo stack credential và production topology, không tự động được đảm bảo khi một test TRACE pass.
-- Không dùng `ServerWebExchangeFirewall.INSECURE_NOOP`, `setUnsafeAllowAnyHttpMethod(true)` hoặc nới hàng loạt URL rules để làm môi trường “khớp status”.
+- Direct firewall tests check only instance behavior; `RANDOM_PORT` checks the real HTTP server; edge E2E checks rewriting, forwarded headers, and caching.
+- `WebTestClient.bindToServer()` uses real networking, yet HTTP clients may still canonicalize URIs. `curl --path-as-is` helps inspect client-sent request-targets; proxies can still alter them.
+- NGINX `$request_uri` is the original URI, `$uri` is the current normalized URI; `proxy_pass` with a URI suffix can replace the normalized matched location portion.
+- Differing 400/403/404 codes do not prove a vulnerability; **authorization/routing/data invariants** matter more than identical status codes.
+- Security chains need default-deny; owner/tenant checks must reside in services.
+- Spring firewall rejections can be metered inside the rejected handler; edge/parser rejections need separate telemetry.
+- Headers/CORS/CSRF/caching/login/logout must be verified according to the credential stack and production topology, not assumed safe merely because a `TRACE` test passed.
+- Never use `ServerWebExchangeFirewall.INSECURE_NOOP`, `setUnsafeAllowAnyHttpMethod(true)`, or broad URL relaxations just to make environments "match status codes."
 
-## 25. Checklist trước khi nghiệm thu
+## 25. Pre-Acceptance Checklist
 
-- [ ] Đã xác định ứng dụng thật chạy WebFlux/Reactive Security.
-- [ ] Đã khóa Spring Boot, Spring Security, Spring Framework, Reactor Netty và proxy versions.
-- [ ] Có unit tests `StrictServerWebExchangeFirewall` và rejected handler.
-- [ ] Có HTTP server thực với `RANDOM_PORT`, không chỉ mock tests.
-- [ ] `WebTestClient` tích hợp qua socket bằng `bindToServer()` hoặc cấu hình tương đương.
-- [ ] Có curl tests cho raw URI quan trọng trên môi trường được phép.
-- [ ] Đã so target client gửi, URI proxy normalize, path origin nhận và route handler thực.
-- [ ] Nắm rõ `proxy_pass` có/không có URI, `location` match và rewrite policy.
-- [ ] Không nhầm Host/SNI/Forwarded headers giữa direct và edge.
-- [ ] Không suy 400 do firewall chỉ từ response status.
-- [ ] Có phân biệt edge/parser/firewall/authn/authz/router/service error bằng telemetry.
-- [ ] CORS OPTIONS và actual request đều được test.
-- [ ] CSRF, session/login/logout theo credential model đã được test.
-- [ ] Mọi route nhạy cảm có security chain coverage và default-deny.
-- [ ] Tenant/owner authorization không dựa vào raw path hoặc query do client tự quyết định.
-- [ ] Không có request rewrite nào cho phép user thiếu quyền nhận dữ liệu.
-- [ ] Dữ liệu riêng có `no-store` và bypass shared cache ở CDN/proxy.
-- [ ] Security response headers/CSP/HSTS/nosniff được xác minh trên HTTPS/edge.
-- [ ] Không log token, cookie, raw URI/query hoặc exception message không an toàn.
-- [ ] Không disable TLS verification, WAF, strict firewall hay CSRF chỉ để test pass.
-- [ ] Có test regression HTTP/1.1/2, proxy rewrite, Netty upgrade và rollout/rollback.
-- [ ] Test kết quả bằng **bất biến bảo mật** và nguồn lỗi, không chỉ status != 200.
+- [ ] Verified the real application runs WebFlux/Reactive Security.
+- [ ] Pinned Spring Boot, Spring Security, Spring Framework, Reactor Netty, and proxy versions.
+- [ ] Unit tests exist for `StrictServerWebExchangeFirewall` and the rejected handler.
+- [ ] Real HTTP server tests exist with `RANDOM_PORT`, not just mock tests.
+- [ ] `WebTestClient` integrates over sockets via `bindToServer()` or equivalent config.
+- [ ] `curl` tests exist for key raw URIs in authorized environments.
+- [ ] Compared client-sent target, proxy-normalized URI, origin-received path, and real handler route.
+- [ ] Clear understanding of `proxy_pass` with/without URI, `location` matching, and rewrite policies.
+- [ ] No confusion over `Host`/SNI/`Forwarded` headers between direct and edge.
+- [ ] 400 is never attributed to the firewall solely from response status.
+- [ ] Telemetry separates edge/parser/firewall/authn/authz/router/service errors.
+- [ ] Both CORS `OPTIONS` and actual requests are tested.
+- [ ] CSRF and session/login/logout are tested per credential model.
+- [ ] All sensitive routes have security chain coverage and default-deny.
+- [ ] Tenant/owner authorization does not rely on raw paths or client-controlled queries.
+- [ ] No request rewrite permits unauthorized users to receive data.
+- [ ] Private data sets `no-store` and bypasses shared caches at CDN/proxy.
+- [ ] Security response headers/CSP/HSTS/`nosniff` verified over HTTPS/edge.
+- [ ] Tokens, cookies, raw URIs/queries, or unsafe exception messages are never logged.
+- [ ] TLS verification, WAF, strict firewall, or CSRF are never disabled just to make tests pass.
+- [ ] Regression tests cover HTTP/1.1/2, proxy rewrites, Netty upgrades, and rollout/rollback.
+- [ ] Test outcomes assert **security invariants** and error sources, not merely `status != 200`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Reactive ServerWebExchangeFirewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html): strict firewall, default methods, URI validation và rejected handler.
-- [Spring Security — StrictServerWebExchangeFirewall Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/StrictServerWebExchangeFirewall.html): API predicates, method allowlist, URL rules.
-- [Spring Security — WebFilterChainProxy Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/WebFilterChainProxy.html): firewall/rejection handler và security chain selection.
-- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): security integration và WebTestClient.
-- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): authorizeExchange, deny-by-default và method security.
-- [Spring Security — Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): preflight và CORS filter ordering.
-- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): CSRF theo credential/flow.
-- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `RANDOM_PORT`, `@LocalServerPort` và WebTestClient.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): testing server thật và chú ý thay đổi phiên bản.
-- [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): `bindToServer` đối lập với mock bindings.
-- [NGINX — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass): `proxy_pass` có/không có phần URI và forwarding.
-- [NGINX — ngx_http_core_module](https://nginx.org/en/docs/http/ngx_http_core_module.html#location): URI normalization, `location`, `$request_uri` và `$uri`.
-- [curl — HTTP requests và request target](https://curl.se/docs/manpage.html): `--path-as-is`, `--request-target` và kiểm soát HTTP version.
-- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` và Reactive terminal signals.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, URI semantics và status.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): HTTP message framing, CL/TE và proxy parsing.
-- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986.html): percent-encoding và path normalization.
-- [OWASP — HTTP Request Smuggling](https://owasp.org/www-community/attacks/HTTP_Request_Smuggling): parser discrepancies giữa front end và back end.
-- [OWASP — Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): dot segments và normalization risks.
+- [Spring Security — Reactive ServerWebExchangeFirewall](https://docs.spring.io/spring-security/reference/reactive/exploits/firewall.html): strict firewall, default methods, URI validation, and rejected handler.
+- [Spring Security — StrictServerWebExchangeFirewall Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/firewall/StrictServerWebExchangeFirewall.html): predicate APIs, method allowlist, URL rules.
+- [Spring Security — WebFilterChainProxy Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/WebFilterChainProxy.html): firewall/rejection handler and security chain selection.
+- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html): security integration and `WebTestClient`.
+- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): `authorizeExchange`, deny-by-default, and method security.
+- [Spring Security — Reactive CORS](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): preflight and CORS filter ordering.
+- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): CSRF by credential/flow.
+- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `RANDOM_PORT`, `@LocalServerPort`, and `WebTestClient`.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): testing real servers and version-change notes.
+- [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html): `bindToServer` vs. mock bindings.
+- [NGINX — ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass): `proxy_pass` with/without URI part and forwarding.
+- [NGINX — ngx_http_core_module](https://nginx.org/en/docs/http/ngx_http_core_module.html#location): URI normalization, `location`, `$request_uri`, and `$uri`.
+- [curl — HTTP requests and request targets](https://curl.se/docs/manpage.html): `--path-as-is`, `--request-target`, and HTTP version control.
+- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` and Reactive terminal signals.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, URI semantics, and status codes.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): HTTP message framing, CL/TE, and proxy parsing.
+- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986.html): percent-encoding and path normalization.
+- [OWASP — HTTP Request Smuggling](https://owasp.org/www-community/attacks/HTTP_Request_Smuggling): parser discrepancies between front end and back end.
+- [OWASP — Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): dot segments and normalization risks.

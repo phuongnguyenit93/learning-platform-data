@@ -1,59 +1,59 @@
-# Lấy danh sách service ID và các ServiceInstance
+# Retrieving Service IDs and ServiceInstances
 
-## 1. Service ID và ServiceInstance là gì?
+## 1. What are a Service ID and a ServiceInstance?
 
-Trong Spring Cloud, discovery thường được trình bày qua hai khái niệm:
+In Spring Cloud, discovery is typically presented through two concepts:
 
-- **Service ID** là tên logic của một dịch vụ, chẳng hạn orders hoặc catalog.
-- **ServiceInstance** là một địa chỉ có thể gọi của một instance thuộc service ID đó, thường gồm host, port, scheme, metadata và thông tin bảo mật tùy implementation.
+- **Service ID** is the logical name of a service, such as orders or catalog.
+- **ServiceInstance** is a callable address for an instance belonging to that service ID, typically containing host, port, scheme, metadata, and security details depending on the implementation.
 
-Service ID giúp ứng dụng không phải ghi cứng host của backend. ServiceInstance cung cấp dữ liệu để một client hoặc LoadBalancer chọn đích cụ thể.
+A Service ID keeps the application from hard-coding backend hosts. ServiceInstance provides the data so a client or LoadBalancer can choose a concrete target.
 
-Khi dùng Kubernetes, cần nhớ rằng service ID trong abstraction Spring không tự động đồng nghĩa với:
+When using Kubernetes, remember that a service ID in the Spring abstraction does not automatically equate to:
 
-- tên Deployment;
-- tên Pod;
-- tên namespace;
-- tên DNS đầy đủ;
-- địa chỉ mà client có thể kết nối trực tiếp.
+- a Deployment name;
+- a Pod name;
+- a namespace name;
+- a full DNS name;
+- an address that a client can connect to directly.
 
-Một integration có thể ánh xạ service ID đến Kubernetes Service, EndpointSlice hoặc một nguồn discovery khác. Vì vậy, trước khi dùng danh sách instance, phải biết dữ liệu được tạo từ resource nào và địa chỉ trả về thuộc tầng nào.
+An integration can map a service ID to a Kubernetes Service, an EndpointSlice, or another discovery source. Therefore, before using the instance list, you must know which resource the data is built from and which layer the returned address belongs to.
 
-## 2. Đường đi của discovery
+## 2. The discovery path
 
-Một mô hình tổng quát:
+A general model:
 
 ~~~text
-Ứng dụng Spring
+Spring Application
       |
-      | getServices() hoặc getInstances(serviceId)
+      | getServices() or getInstances(serviceId)
       v
 DiscoveryClient abstraction
       |
       +--> Kubernetes Service / EndpointSlice
-      |       hoặc registry khác
+      |       or another registry
       |
       v
 ServiceInstance list
       |
       v
-Spring Cloud LoadBalancer hoặc code ứng dụng
+Spring Cloud LoadBalancer or application code
       |
       v
-HTTP client gửi request
+HTTP client sends request
 ~~~
 
-Nếu chỉ gọi một Kubernetes Service qua DNS, đường đi có thể ngắn hơn:
+If you only call a Kubernetes Service via DNS, the path can be shorter:
 
 ~~~text
 HTTP client -> orders.shop.svc.cluster-domain -> ClusterIP -> Pod
 ~~~
 
-Trong trường hợp đó, ứng dụng không cần lấy danh sách service ID hoặc instance để gọi API đơn giản. Discovery API chỉ cần khi ứng dụng thật sự cần thông tin danh sách.
+In that case, the application does not need to fetch the list of service IDs or instances to make a simple API call. The Discovery API is only needed when the application genuinely requires the list data.
 
-## 3. DiscoveryClient cung cấp những thao tác nào?
+## 3. What operations does DiscoveryClient provide?
 
-Ở mức abstraction, DiscoveryClient thường có hai loại thao tác:
+At the abstraction level, DiscoveryClient typically provides two types of operations:
 
 ~~~java
 List<String> serviceIds = discoveryClient.getServices();
@@ -61,33 +61,33 @@ List<ServiceInstance> instances =
         discoveryClient.getInstances("orders");
 ~~~
 
-Tên method và interface cụ thể phụ thuộc dependency Spring Cloud. Ý nghĩa cần giữ:
+Specific method names and interfaces depend on the Spring Cloud dependency. The semantics to keep in mind:
 
-- getServices trả về các service ID mà discovery source biết;
-- getInstances nhận một service ID và trả các instance tương ứng;
-- danh sách có thể rỗng;
-- dữ liệu có thể có độ trễ hoặc cache;
-- response không bảo đảm instance sẽ còn sẵn sàng ngay lúc request được gửi.
+- getServices returns the service IDs known to the discovery source;
+- getInstances takes a service ID and returns the corresponding instances;
+- the list can be empty;
+- the data can have latency or come from a cache;
+- the response does not guarantee an instance will still be ready at the moment the request is sent.
 
-Không nên gọi getServices trên mỗi HTTP request để chọn backend. Discovery data nên được cache hoặc để LoadBalancer quản lý theo behavior của integration.
+Do not call getServices on every HTTP request to pick a backend. Discovery data should be cached or managed by LoadBalancer according to the integration's behavior.
 
-## 4. Service ID không phải hostname
+## 4. A Service ID is not a hostname
 
-Giả sử discovery trả service ID orders. Có ít nhất ba cách ánh xạ:
+Suppose discovery returns the service ID orders. There are at least three ways it can be mapped:
 
-| Mô hình | Service ID orders được biến thành | Tầng chọn backend |
+| Model | Service ID orders becomes | Backend selection layer |
 | --- | --- | --- |
-| DNS Service | orders:8080 | Kubernetes Service |
-| Instance discovery | host và port từng endpoint | Client hoặc LoadBalancer |
-| Gateway discovery | URL gateway và metadata route | Gateway hoặc client |
+| Service DNS | orders:8080 | Kubernetes Service |
+| Instance discovery | host and port of each endpoint | Client or LoadBalancer |
+| Gateway discovery | gateway URL and route metadata | Gateway or client |
 
-Nếu HTTP client nhận URL http://orders:8080, orders là hostname được DNS phân giải. Nếu client nhận service ID orders, cần một resolver, interceptor hoặc LoadBalancer biết cách chuyển service ID thành ServiceInstance.
+If an HTTP client receives the URL http://orders:8080, orders is a hostname resolved by DNS. If the client receives the service ID orders, a resolver, interceptor, or LoadBalancer is needed to turn the service ID into a ServiceInstance.
 
-Không đổi hostname thành service ID chỉ bằng cách sửa chuỗi URL. Phải có integration xử lý service ID.
+Do not turn a hostname into a service ID simply by changing the URL string. An integration must exist to process the service ID.
 
-## 5. Cấu trúc của ServiceInstance
+## 5. Structure of a ServiceInstance
 
-Một ServiceInstance thường có các dữ liệu khái niệm:
+A ServiceInstance typically holds conceptual fields:
 
 ~~~text
 serviceId: orders
@@ -100,36 +100,36 @@ metadata:
   version: v2
 ~~~
 
-Các field thường được dùng:
+Commonly used fields:
 
-- serviceId: tên logic của service;
-- host: hostname hoặc IP của instance;
-- port: cổng đích;
-- scheme: http, https hoặc scheme được hỗ trợ;
-- secure: tín hiệu về kết nối bảo mật;
-- metadata: nhãn phục vụ policy chọn.
+- serviceId: logical name of the service;
+- host: hostname or IP of the instance;
+- port: target port;
+- scheme: http, https, or a supported scheme;
+- secure: indicator of a secure connection;
+- metadata: labels used for selection policies.
 
-Không phải implementation nào cũng điền tất cả field giống nhau. Host có thể là địa chỉ Pod, địa chỉ Service, hostname gateway hoặc tên DNS. Metadata có thể không có hoặc không đồng nhất.
+Not every implementation populates every field the same way. The host may be a Pod address, a Service address, a gateway hostname, or a DNS name. Metadata may be absent or inconsistent.
 
-Trước khi dùng host và port để tạo URL, kiểm tra:
+Before using host and port to construct a URL, verify:
 
-- client có route được tới host không;
-- host có tồn tại trong network của Pod không;
-- port có phải cổng client gọi không;
-- scheme có khớp TLS không;
-- metadata có được tin cậy cho policy không.
+- whether the client can route to the host;
+- whether the host exists on the Pod's network;
+- whether the port is the one the client should call;
+- whether the scheme matches TLS;
+- whether metadata can be trusted for policy decisions.
 
-## 6. Kubernetes ánh xạ instance như thế nào?
+## 6. How does Kubernetes map instances?
 
-Kubernetes có nhiều resource liên quan:
+Kubernetes has multiple related resources:
 
-- Service cung cấp tên và cổng ổn định;
-- EndpointSlice biểu diễn địa chỉ endpoint;
-- Pod có IP và label;
-- readiness ảnh hưởng endpoint sẵn sàng;
-- namespace tạo scope cho Service và endpoint.
+- Service provides a stable name and port;
+- EndpointSlice represents endpoint addresses;
+- Pod has an IP and labels;
+- readiness affects which endpoints are ready;
+- namespace provides scope for Services and endpoints.
 
-Một discovery integration có thể chọn Service làm đơn vị service ID và dùng endpoint phía sau để tạo ServiceInstance. Cách ánh xạ cụ thể phụ thuộc implementation và cấu hình.
+A discovery integration may treat Service as the service ID unit and use the backing endpoints to construct ServiceInstance objects. The exact mapping depends on the implementation and configuration.
 
 ~~~text
 Service orders
@@ -145,11 +145,11 @@ EndpointSlice
 ServiceInstance list for orders
 ~~~
 
-Nếu integration chỉ trả ClusterIP, hai instance Pod không nhất thiết xuất hiện thành hai ServiceInstance. Nếu integration trả endpoint trực tiếp, client cần có network path đến địa chỉ đó. Đừng suy ra behavior từ tên class; kiểm tra dữ liệu thực tế và tài liệu của version dependency.
+If the integration only returns a ClusterIP, two Pod instances will not necessarily appear as two ServiceInstances. If the integration returns endpoints directly, the client needs a network path to those addresses. Do not infer behavior from class names; verify the actual data and the dependency version's documentation.
 
-## 7. Lấy danh sách service ID
+## 7. Retrieving the list of service IDs
 
-Một use case có thể hiển thị danh sách service mà discovery source biết:
+One use case is displaying the list of services known to the discovery source:
 
 ~~~java
 @Service
@@ -167,21 +167,21 @@ public class ServiceCatalog {
 }
 ~~~
 
-Không nên expose danh sách này công khai nếu nó chứa topology hoặc tên nội bộ. Nếu dùng cho diagnostics, bảo vệ endpoint và lọc dữ liệu.
+Do not expose this list publicly if it contains internal topology or names. If used for diagnostics, protect the endpoint and filter the data.
 
-Danh sách service ID có thể:
+The list of service IDs may:
 
-- không bao gồm service ngoài namespace;
-- bao gồm service không có endpoint Ready;
-- thay đổi theo RBAC;
-- thay đổi theo label hoặc filter của integration;
-- rỗng khi API server hoặc discovery source chưa sẵn sàng.
+- omit services outside the namespace;
+- include services with no Ready endpoints;
+- vary according to RBAC;
+- vary according to the integration's labels or filters;
+- be empty when the API server or discovery source is not yet ready.
 
-getServices không phải health check. Có service ID trong danh sách không bảo đảm service có thể phục vụ request.
+getServices is not a health check. Seeing a service ID in the list does not guarantee the service can handle requests.
 
-## 8. Lấy ServiceInstance theo service ID
+## 8. Retrieving ServiceInstances by service ID
 
-Ví dụ gateway lấy instance của orders:
+Example of a gateway looking up instances of orders:
 
 ~~~java
 @Service
@@ -199,20 +199,20 @@ public class OrdersInstanceLookup {
 }
 ~~~
 
-Một lớp ứng dụng không nên tự chọn instance bằng cách lấy phần tử đầu tiên:
+Application code should not pick an instance by taking the first element:
 
 ~~~java
-// Không nên dùng như policy production
+// Do not use as a production policy
 return discoveryClient.getInstances("orders").get(0);
 ~~~
 
-Danh sách có thể rỗng, thứ tự không phải chính sách cân bằng tải và instance đầu tiên không nhất thiết khỏe hoặc phù hợp vùng. Dùng Spring Cloud LoadBalancer hoặc policy rõ ràng nếu cần chọn.
+The list may be empty, ordering is not a load-balancing policy, and the first instance is not necessarily healthy or in the right zone. Use Spring Cloud LoadBalancer or an explicit policy if selection is required.
 
-Nếu chỉ cần gọi API orders, cách đơn giản hơn có thể là base URL Service DNS. Discovery list chỉ nên được dùng khi metadata hoặc instance-level routing là yêu cầu thật.
+If you only need to call the orders API, a simpler option may be a Service DNS base URL. The discovery list should only be used when metadata or instance-level routing is a real requirement.
 
-## 9. Kết hợp với Spring Cloud LoadBalancer
+## 9. Combining with Spring Cloud LoadBalancer
 
-Mô hình thường gặp:
+Common model:
 
 ~~~text
 service ID orders
@@ -221,47 +221,47 @@ service ID orders
 DiscoveryClient: [instance A, instance B, instance C]
        |
        v
-LoadBalancer chọn một instance
+LoadBalancer selects an instance
        |
        v
-HTTP client gọi instance
+HTTP client calls instance
 ~~~
 
-LoadBalancer chịu trách nhiệm policy chọn và có thể có cache. DiscoveryClient chịu trách nhiệm cung cấp dữ liệu. Cần tránh trộn hai lớp:
+LoadBalancer is responsible for the selection policy and may maintain a cache. DiscoveryClient is responsible for supplying the data. Avoid mixing the two layers:
 
-- discovery không bảo đảm retry request nghiệp vụ;
-- LoadBalancer không tạo ra instance nếu discovery rỗng;
-- HTTP client vẫn cần timeout;
-- instance được chọn có thể mất sau khi chọn;
-- connection pool có thể giữ request trên cùng connection.
+- discovery does not guarantee retries for business requests;
+- LoadBalancer cannot create an instance if discovery is empty;
+- the HTTP client still needs timeouts;
+- a selected instance may disappear after selection;
+- a connection pool may keep requests on the same connection.
 
-Nếu discovery trả ClusterIP thay vì Pod endpoint, LoadBalancer có thể chọn ClusterIP; Kubernetes Service vẫn chọn Pod phía sau. Khi đó, client-side policy không kiểm soát trực tiếp Pod cuối cùng.
+If discovery returns a ClusterIP instead of a Pod endpoint, LoadBalancer may pick the ClusterIP; the Kubernetes Service still chooses the backing Pod. In that case, the client-side policy does not directly control the final Pod.
 
-## 10. Namespace và service ID
+## 10. Namespace and service ID
 
-Một service ID có thể bị trùng giữa các namespace:
+A service ID can collide across namespaces:
 
 ~~~text
-orders trong shop
-orders trong staging
-orders trong payments
+orders in shop
+orders in staging
+orders in payments
 ~~~
 
-Nếu discovery client chỉ nhận orders mà không có namespace context, cần biết integration xử lý scope thế nào. Có thể:
+If the discovery client only receives orders without namespace context, you need to know how the integration handles scope. Options include:
 
-- chỉ discovery trong namespace hiện tại;
-- service ID được mở rộng bằng namespace;
-- cấu hình danh sách namespace;
-- discovery source đã lọc theo label;
-- ứng dụng tự đưa namespace vào metadata.
+- discovering only in the current namespace;
+- qualifying the service ID with the namespace;
+- configuring a list of namespaces;
+- having the discovery source filter by label;
+- having the application place the namespace in metadata.
 
-Không tự nối orders.shop thành service ID mới nếu integration không hỗ trợ. Với DNS, orders.shop là hostname hợp lệ trong mô hình cluster; với DiscoveryClient, service ID là dữ liệu logic theo abstraction.
+Do not manually concatenate orders.shop as a new service ID if the integration does not support it. For DNS, orders.shop is a valid hostname in the cluster model; for DiscoveryClient, a service ID is a logical identifier in the abstraction.
 
-Một lựa chọn an toàn là giới hạn discovery trong namespace workload và dùng tên Service rõ ràng. Cross-namespace discovery chỉ cần khi có yêu cầu kiến trúc được ghi rõ.
+A safe choice is to restrict discovery to the workload's namespace and use clear Service names. Cross-namespace discovery should only be used when there is a clearly documented architectural requirement.
 
-## 11. RBAC cho getServices và getInstances
+## 11. RBAC for getServices and getInstances
 
-Nếu discovery dựa trên Kubernetes API, danh sách service ID và instance yêu cầu quyền đọc resource. Resource cụ thể phụ thuộc integration, nhưng mô hình quyền có thể gồm Service và EndpointSlice:
+If discovery relies on the Kubernetes API, listing service IDs and instances requires read permissions on resources. Specific resources depend on the integration, though a permission model may include Service and EndpointSlice:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -278,7 +278,7 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Binding vào ServiceAccount:
+Bind it to the ServiceAccount:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -291,90 +291,90 @@ subjects:
     name: checkout
     namespace: shop
 roleRef:
+  apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: checkout-discovery-reader
-  apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Không cấp quyền đọc Secret nếu discovery chỉ cần Service và EndpointSlice. Không cấp list Pod chỉ vì muốn gọi Service qua DNS. Kiểm tra implementation trước khi chốt rule.
+Do not grant read access to Secrets if discovery only needs Services and EndpointSlices. Do not grant list Pods just because you want to call a Service via DNS. Check the implementation before finalizing rules.
 
-## 12. Readiness và danh sách instance
+## 12. Readiness and the instance list
 
-Discovery data cần được liên hệ với readiness:
+Discovery data must be considered alongside readiness:
 
 ~~~text
-Pod process chạy
+Pod process running
       |
       v
 readiness probe
       |
-      +--> NotReady: không nên là endpoint phục vụ thông thường
+      +--> NotReady: should not be a normal serving endpoint
       |
-      +--> Ready: có thể xuất hiện trong endpoint discovery
+      +--> Ready: can appear in endpoint discovery
 ~~~
 
-Có độ trễ giữa probe, EndpointSlice, cache discovery và request client. Một instance có thể được trả về ngay trước khi bị đánh dấu NotReady; client vẫn phải xử lý timeout và lỗi kết nối.
+There is latency between the probe, EndpointSlice, the discovery cache, and client requests. An instance may be returned right before it is marked NotReady; the client must still handle timeouts and connection errors.
 
-Discovery list không thay thế health check. Không gọi health endpoint của mọi instance trên mỗi getInstances nếu việc đó tạo tải và làm discovery chậm. Dùng tín hiệu Kubernetes cùng cơ chế quan sát phù hợp.
+A discovery list does not replace health checks. Do not call every instance's health endpoint on every getInstances call if doing so adds load and slows down discovery. Rely on Kubernetes signals along with appropriate observability.
 
-## 13. Cache và độ tươi của danh sách
+## 13. Cache and list freshness
 
-ServiceInstance list có thể được cache để tránh gọi API server liên tục. Cache cần chính sách:
+The ServiceInstance list may be cached to avoid continuously calling the API server. The cache needs a policy covering:
 
-- thời gian sống;
-- cập nhật khi nhận watch event;
-- resync khi watch mất;
-- behavior khi cache rỗng;
-- behavior khi cache đã quá cũ;
-- giới hạn bộ nhớ nếu nhiều service ID.
+- time-to-live;
+- updates when watch events arrive;
+- resync when a watch is lost;
+- behavior when the cache is empty;
+- behavior when the cache is too stale;
+- memory limits if there are many service IDs.
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
-Cache mới:
-  dùng cho LoadBalancer.
-Watch mất ngắn hạn:
-  giữ cache và phát cảnh báo.
-Cache quá tuổi:
-  không chọn instance cũ vô hạn.
-Không có instance ban đầu:
-  trả lỗi rõ hoặc dùng Service DNS fallback.
+Fresh cache:
+  use for LoadBalancer.
+Short-lived watch loss:
+  keep cache and emit a warning.
+Expired cache:
+  do not select stale instances indefinitely.
+No initial instances:
+  return a clear error or use Service DNS fallback.
 ~~~
 
-Giá trị thời gian phải phụ thuộc độ nhạy của hệ thống. Một service thanh toán có policy khác một service đọc catalog.
+Timeout values must reflect the system's sensitivity. A payment service has a different policy than a catalog-reading service.
 
-Không tự tạo cache riêng nếu LoadBalancer hoặc discovery integration đã quản lý cache. Nhiều lớp cache làm khó biết instance nào đang được dùng.
+Do not build your own cache if LoadBalancer or the discovery integration already manages caching. Multiple caching layers make it hard to know which instance is actually being used.
 
-## 14. Xử lý danh sách rỗng
+## 14. Handling an empty list
 
-getInstances có thể trả danh sách rỗng vì:
+getInstances can return an empty list because:
 
-- service ID không tồn tại;
-- namespace sai;
-- selector không khớp;
-- không có Pod Ready;
-- RBAC lọc hoặc chặn resource;
-- API server chưa truy cập được;
-- discovery filter loại mọi instance;
-- cache chưa khởi tạo.
+- the service ID does not exist;
+- the namespace is wrong;
+- the selector does not match;
+- no Pods are Ready;
+- RBAC filters or blocks the resource;
+- the API server is unreachable;
+- a discovery filter excludes all instances;
+- the cache has not been initialized yet.
 
-Ứng dụng cần phân biệt:
+The application needs to distinguish:
 
 ~~~text
-service ID sai
-khác với
-service tồn tại nhưng không có Ready endpoint
-khác với
-API server đang timeout
+wrong service ID
+differs from
+service exists but has no Ready endpoints
+differs from
+API server is timing out
 ~~~
 
-Ba trường hợp có thông báo, fallback và alert khác nhau. Không trả HTTP 500 chung chung mà không ghi nguyên nhân nội bộ có thể chẩn đoán an toàn.
+The three cases have different messages, fallbacks, and alerts. Do not return a generic HTTP 500 without safely logging an internal cause that aids diagnosis.
 
-Nếu fallback sang DNS Service, cần chắc chắn Service DNS là một đường được hỗ trợ và semantics routing chấp nhận được. Fallback không nên làm client vô tình bỏ qua yêu cầu chọn vùng hoặc tenant.
+If falling back to Service DNS, make sure Service DNS is a supported path and its routing semantics are acceptable. A fallback must not cause the client to silently bypass zone or tenant selection requirements.
 
-## 15. Metadata và routing
+## 15. Metadata and routing
 
-Metadata có thể hỗ trợ policy như zone, version hoặc capability:
+Metadata can support policies such as zone, version, or capability:
 
 ~~~text
 serviceId: orders
@@ -384,45 +384,45 @@ metadata:
   capability: refund
 ~~~
 
-Không coi metadata là sự thật bảo mật. Metadata có thể đến từ label, annotation hoặc integration mapping và cần được kiểm soát bởi hệ thống triển khai.
+Do not treat metadata as security truth. Metadata can come from labels, annotations, or integration mappings and must be controlled by the deployment system.
 
-Nếu policy chọn instance theo metadata:
+If a policy selects instances by metadata:
 
-1. xác định nguồn metadata;
-2. kiểm tra key có luôn tồn tại không;
-3. quy định khi metadata sai hoặc thiếu;
-4. giới hạn tập instance;
-5. đặt timeout và fallback;
-6. quan sát instance được chọn.
+1. identify the metadata source;
+2. check whether the key is always present;
+3. define what happens when metadata is wrong or missing;
+4. constrain the set of candidate instances;
+5. set timeouts and fallbacks;
+6. observe which instance was selected.
 
-Không đưa tenant authorization vào metadata discovery rồi tin tuyệt đối. Quyền truy cập vẫn phải được xác thực ở API nghiệp vụ.
+Do not put tenant authorization in discovery metadata and trust it blindly. Access control must still be authenticated and authorized by the business API.
 
-## 16. Không dùng getServices làm health endpoint
+## 16. Do not use getServices as a health endpoint
 
-Một health endpoint gọi getServices mỗi lần có thể gây vấn đề:
+A health endpoint that calls getServices every time can cause problems:
 
-- health probe chạy thường xuyên;
-- API server bị tải thêm;
-- API server chậm làm Pod bị NotReady;
-- lỗi discovery làm liveness restart container;
-- thông tin topology bị lộ.
+- health probes run frequently;
+- the API server receives extra load;
+- a slow API server causes the Pod to become NotReady;
+- discovery failures cause liveness probes to restart the container;
+- topology information gets exposed.
 
-Nếu cần health indicator cho discovery, dùng timeout ngắn, cache trạng thái và tách readiness khỏi liveness. Discovery có thể là dependency tùy chọn; không phải mọi lỗi API server đều cần restart process.
+If a health indicator is needed for discovery, use short timeouts, cache the state, and separate readiness from liveness. Discovery can be an optional dependency; not every API server error warrants restarting the process.
 
-## 17. Chẩn đoán theo lớp
+## 17. Layered diagnostics
 
-| Hiện tượng | Kiểm tra |
+| Symptom | Check |
 | --- | --- |
-| getServices trả rỗng | Namespace, filter, RBAC, API availability |
-| getInstances trả rỗng | Service name, selector, readiness, EndpointSlice |
-| 403 từ API server | Role, Binding, ServiceAccount, verb và namespace |
-| Instance host không gọi được | Network route, NetworkPolicy, port và scheme |
-| Danh sách cũ | Cache age, watch reconnect, resync và resource version |
-| Chọn instance lệch | LoadBalancer policy, cache, connection pool |
-| Service DNS hoạt động nhưng discovery fail | Discovery API/RBAC riêng với DNS |
-| Discovery hoạt động nhưng API 401 | Authentication của API nghiệp vụ riêng |
+| getServices returns empty | Namespace, filters, RBAC, API availability |
+| getInstances returns empty | Service name, selector, readiness, EndpointSlice |
+| 403 from API server | Role, Binding, ServiceAccount, verbs, and namespace |
+| Instance host is unreachable | Network route, NetworkPolicy, port, and scheme |
+| Stale list | Cache age, watch reconnects, resync, and resource version |
+| Skewed instance selection | LoadBalancer policy, cache, connection pool |
+| Service DNS works but discovery fails | Discovery API/RBAC is separate from DNS |
+| Discovery works but API returns 401 | Business API authentication is separate |
 
-Các lệnh kiểm tra người vận hành có thể dùng:
+Diagnostic commands operators can use:
 
 ~~~bash
 kubectl -n shop get service orders
@@ -432,29 +432,29 @@ kubectl auth can-i list endpointslices \
   --as=system:serviceaccount:shop:checkout -n shop
 ~~~
 
-Đây là thao tác chẩn đoán, không phải quyền mà checkout cần cho một đường gọi DNS thông thường.
+These are diagnostic operations, not permissions that checkout needs for a normal DNS call path.
 
-## 18. Quy trình chọn cách gọi
+## 18. Workflow for choosing a call approach
 
-Trước khi dùng getServices hoặc getInstances:
+Before using getServices or getInstances:
 
-1. Client có thật sự cần danh sách service không?
-2. Có thể gọi một Service bằng DNS không?
-3. Nếu cần instance, địa chỉ trả về có thể kết nối trực tiếp không?
-4. Metadata nào quyết định lựa chọn?
-5. Discovery source là Service, EndpointSlice hay registry?
-6. Namespace scope là gì?
-7. RBAC resource và verb nào cần?
-8. Cache và watch được quản lý ở lớp nào?
-9. Danh sách rỗng và API timeout xử lý ra sao?
-10. LoadBalancer có thực sự chọn Pod cuối cùng hay chỉ chọn Service?
+1. Does the client genuinely need the list of services?
+2. Can a Service be called via DNS instead?
+3. If instances are needed, are the returned addresses directly reachable?
+4. Which metadata governs selection?
+5. Is the discovery source a Service, an EndpointSlice, or a registry?
+6. What is the namespace scope?
+7. Which RBAC resources and verbs are required?
+8. At which layer are caching and watches managed?
+9. How are empty lists and API timeouts handled?
+10. Does LoadBalancer actually choose the final Pod, or only the Service?
 
-Trả lời được các câu hỏi này trước khi thêm code giúp tránh biến một đường gọi đơn giản thành nhiều lớp discovery không cần thiết.
+Answering these questions before adding code helps avoid turning a simple call path into multiple unnecessary discovery layers.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Service ID là tên logic của dịch vụ; ServiceInstance là dữ liệu địa chỉ và metadata của một đích có thể gọi. DiscoveryClient cung cấp danh sách, còn HTTP client gửi request và LoadBalancer có thể chọn instance. Kubernetes Service và DNS là một mô hình khác, thường đủ cho client gọi API nội bộ bằng tên ổn định.
+A Service ID is the logical name of a service; a ServiceInstance contains the address and metadata of a callable target. DiscoveryClient supplies the list, while the HTTP client sends requests and LoadBalancer can pick an instance. Kubernetes Services and DNS form a different model, often sufficient for clients calling internal APIs by a stable name.
 
-Khi dùng DiscoveryClient trên Kubernetes, cần biết integration ánh xạ resource nào, scope namespace ra sao, host và port có thể gọi được không, readiness và cache ảnh hưởng thế nào, cùng RBAC cần những resource và verb nào. Danh sách rỗng, instance cũ và lỗi API server phải được phân biệt.
+When using DiscoveryClient on Kubernetes, you need to know which resources the integration maps, how namespaces are scoped, whether hosts and ports are reachable, how readiness and caching affect results, and which RBAC resources and verbs are needed. Empty lists, stale instances, and API server errors must be distinguished.
 
-Chỉ lấy danh sách service ID hoặc ServiceInstance khi ứng dụng thật sự cần thông tin đó. Nếu không, dùng Service DNS và HTTP client thông thường sẽ giảm dependency, quyền RBAC và failure mode vận hành.
+Only retrieve the list of service IDs or ServiceInstances when the application truly needs that information. Otherwise, using Service DNS and a standard HTTP client reduces dependencies, RBAC permissions, and operational failure modes.

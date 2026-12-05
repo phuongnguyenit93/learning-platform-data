@@ -1,30 +1,30 @@
-# Nhân bản dữ liệu, chuyển đổi dự phòng và giới hạn mất cập nhật
+# Data Replication, Failover, and Bounding Lost Updates
 
-Spring Session cho phép nhiều instance ứng dụng đọc và ghi cùng trạng thái HTTP session thông qua một kho dữ liệu dùng chung như Redis hoặc JDBC. Khi kho dữ liệu được triển khai theo mô hình primary-replica hoặc primary-standby, dữ liệu còn được nhân bản sang nút dự phòng để hệ thống có thể tiếp tục phục vụ khi nút chính gặp sự cố.
+Spring Session lets multiple application instances read and write the same HTTP session state through a shared data store such as Redis or JDBC. When the data store is deployed in a primary-replica or primary-standby model, data is also replicated to standby nodes so the system can continue serving requests when the primary encounters an outage.
 
-Nhân bản và chuyển đổi dự phòng tăng tính sẵn sàng, nhưng không tự bảo đảm mọi lần ghi đã được xác nhận đều tồn tại sau mọi kiểu sự cố. Redis replication thường bất đồng bộ; database standby cũng có thể nhận transaction trễ nếu dùng asynchronous replication. Vì vậy, một request có thể đã nhận HTTP response thành công nhưng lần cập nhật session gần nhất vẫn chưa tới replica được chọn làm primary mới. Cần xác định RPO/RTO, hiểu semantics của datastore, thiết kế retry an toàn và không đặt dữ liệu nghiệp vụ không thể mất chỉ trong session.
+Replication and failover improve availability, yet they do not automatically guarantee that every acknowledged write survives every failure mode. Redis replication is typically asynchronous; database standbys can also receive transactions with delay when using asynchronous replication. Consequently, a request may have received an HTTP success response while the latest session update had not yet reached the replica elected as the new primary. You must define RPO/RTO, understand datastore semantics, design safe retries, and avoid storing irreplaceable business data solely inside sessions.
 
-## 1. Phân biệt ba vấn đề thường bị gọi chung là mất cập nhật
+## 1. Distinguishing Three Problems Often Grouped Together as Lost Updates
 
-Trong hệ thống nhiều instance, có ít nhất ba dạng sự cố khác nhau:
+In a multi-instance system, at least three distinct failure modes occur:
 
-1. **Concurrent lost update:** hai request cùng đọc một giá trị cũ, mỗi request sửa theo bản cũ rồi request ghi sau ghi đè thay đổi của request trước. Đây là race condition giữa các writer.
-2. **Replication lag hoặc failover data loss:** primary đã nhận một lần ghi nhưng replica chưa nhận kịp; khi primary hỏng và replica được promote, lần ghi đó có thể biến mất.
-3. **Client không biết kết quả commit:** datastore hoặc kết nối bị ngắt ngay sau khi gửi lệnh. Client không biết lệnh đã commit hay chưa và retry có thể tạo thao tác trùng.
+1. **Concurrent lost update:** two requests read the same old value, each modifies its own copy based on that stale value, and the second write overwrites the first request's changes. This is a race condition between writers.
+2. **Replication lag or failover data loss:** the primary accepted a write, but the replica had not yet received it; when the primary fails and the replica is promoted, that write can disappear.
+3. **Unknown commit outcome at the client:** the datastore or connection drops right after a command is sent. The client does not know whether the command committed, and retrying may duplicate operations.
 
-Ba vấn đề cần các biện pháp khác nhau. Optimistic locking hoặc atomic update xử lý concurrent lost update ở dữ liệu nghiệp vụ. Replication mode, persistence và failover policy ảnh hưởng khả năng giữ lần ghi đã xác nhận. Idempotency key giúp xử lý retry khi kết quả commit không rõ.
+These three problems require different mitigations. Optimistic locking or atomic updates address concurrent lost updates on business data. Replication mode, persistence, and failover policy govern the survival of acknowledged writes. Idempotency keys handle retries when commit outcomes are ambiguous.
 
-| Vấn đề | Ví dụ | Biện pháp chính |
+| Problem | Example | Primary Mitigation |
 | --- | --- | --- |
-| Concurrent lost update | Hai tab cùng cập nhật `cartState` | Versioning, transaction, atomic update hoặc merge |
-| Replica chưa nhận lần ghi | Redis primary hỏng ngay sau khi ghi session | Chọn HA/persistence phù hợp, hiểu RPO, giảm cửa sổ replication lag |
-| Kết quả ghi không rõ | Connection mất sau khi gửi `SET`/commit | Retry có giới hạn, thao tác idempotent và kiểm tra lại trạng thái |
+| Concurrent lost update | Two tabs update `cartState` simultaneously | Versioning, transactions, atomic updates, or merging |
+| Replica has not received write | Redis primary fails right after saving a session | Choose suitable HA/persistence, understand RPO, narrow the replication lag window |
+| Ambiguous write outcome | Connection drops right after sending `SET`/commit | Bounded retries, idempotent operations, and state re-verification |
 
-Không nên cho rằng chuyển sang Redis Cluster, bật Sentinel hoặc tăng `FlushMode` sẽ tự giải quyết cả ba dạng lỗi.
+Do not assume that switching to Redis Cluster, enabling Sentinel, or changing `FlushMode` will automatically resolve all three classes of errors.
 
-## 2. Kiến trúc Spring Session với kho dữ liệu được nhân bản
+## 2. Spring Session Architecture with a Replicated Data Store
 
-Trong triển khai nhiều instance, các application node không nhân bản object `HttpSession` trực tiếp cho nhau. Mỗi node sử dụng Spring Session repository để đọc/ghi trạng thái trong một kho dùng chung. Hạ tầng datastore chịu trách nhiệm nhân bản dữ liệu sang standby/replica và chuyển vai trò khi có lỗi.
+In a multi-instance deployment, application nodes do not replicate `HttpSession` objects directly to one another. Each node uses a Spring Session repository to read/write state in a shared store. The datastore infrastructure is responsible for replicating data to standbys/replicas and switching roles upon failure.
 
 ```mermaid
 flowchart TD
@@ -37,45 +37,45 @@ flowchart TD
     P -. replication .-> S[(Replica / standby)]
     M[HA monitor / Sentinel / DB cluster manager] --> P
     M --> S
-    M -. promote khi lỗi .-> S
+    M -. promote on failure .-> S
 ```
 
-Các application node cần dùng cùng endpoint logic, namespace, schema, serializer và chính sách timeout. Endpoint logic có thể là Redis Sentinel, Redis Cluster hoặc địa chỉ writer của database HA. Không cấu hình một node ứng dụng ghi primary còn node khác đọc một replica độc lập nếu chưa chấp nhận semantics nhất quán yếu.
+Application nodes must share the same logical endpoint, namespace, schema, serializer, and timeout policy. The logical endpoint may be Redis Sentinel, Redis Cluster, or an HA database writer endpoint. Do not configure one application node to write to the primary while another reads from an independent replica unless weak consistency semantics are explicitly acceptable.
 
-Sticky session ở load balancer không thay thế datastore dùng chung. Sticky routing chỉ cố gắng gửi request của một client tới cùng application node. Khi node đó hỏng, request có thể tới node khác; nếu session chỉ nằm trong heap của node cũ, trạng thái sẽ mất. Với Spring Session Redis/JDBC, các node đọc session từ repository chung nên có thể tiếp tục sau khi application node thay đổi.
+Load balancer sticky sessions do not replace a shared datastore. Sticky routing only tries to send a client's requests to the same application node. When that node fails, requests move to another node; if the session lived only in the old node's heap, state is lost. With Spring Session Redis/JDBC, nodes read sessions from the shared repository and can continue seamlessly after an application node changes.
 
-## 3. Redis primary-replica replication
+## 3. Redis Primary-Replica Replication
 
-Redis replication thường hoạt động theo mô hình primary-replica. Application ghi vào primary; primary truyền các thay đổi sang một hoặc nhiều replica. Replica có thể phục vụ một số truy vấn đọc nếu ứng dụng chấp nhận dữ liệu trễ, nhưng các thao tác ghi thường đi tới primary hiện tại.
+Redis replication typically operates in a primary-replica model. Applications write to the primary; the primary streams changes to one or more replicas. Replicas may serve certain read queries if the application tolerates stale data, while writes normally go to the current primary.
 
-Trong mô hình mặc định phổ biến, replication là bất đồng bộ. Primary không nhất thiết đợi tất cả replica nhận và áp dụng một write trước khi trả kết quả cho client. Vì vậy:
+In the common default configuration, replication is asynchronous. The primary does not necessarily wait for all replicas to receive and apply a write before returning a response to the client. As a result:
 
-- Request lưu session có thể thành công ở primary.
-- Replica vẫn đang nhận dữ liệu hoặc đang xử lý backlog.
-- Primary gặp sự cố trước khi write được replica áp dụng.
-- Replica được promote có thể thiếu lần ghi gần nhất.
+- A request saving a session can succeed on the primary.
+- A replica is still receiving data or working through its backlog.
+- The primary fails before the replica applies that write.
+- The promoted replica can lack the most recent writes.
 
-Điều này có thể làm người dùng bị yêu cầu đăng nhập lại, mất trạng thái wizard hoặc mất thuộc tính tạm trong session. Nếu ứng dụng lưu dữ liệu quan trọng như giỏ hàng có giá trị, tiến trình thanh toán hoặc draft không thể mất trong session, cần lưu bản chính trong database/service nghiệp vụ có durability phù hợp.
+This can force users to log in again, lose wizard progress, or lose temporary attributes in the session. If the application stores important data such as high-value carts, checkout progress, or unlosable drafts in the session, keep the authoritative copy in a business database/service with appropriate durability.
 
-Replication lag thường được đo bằng thời gian hoặc lượng dữ liệu replica còn chậm so với primary. Lag tăng khi mạng chậm, replica quá tải, primary ghi nhiều hoặc replica đang thực hiện thao tác nặng. Một replica khỏe về kết nối chưa chắc đã theo kịp mọi write.
+Replication lag is usually measured by time or byte offset by which a replica trails the primary. Lag grows under slow networks, overloaded replicas, heavy primary write rates, or expensive operations running on the replica. A replica that appears healthy at the network level is not guaranteed to be caught up on every write.
 
-## 4. Redis Sentinel và Redis Cluster
+## 4. Redis Sentinel and Redis Cluster
 
-Sentinel và Cluster giải quyết các phần khác nhau của bài toán Redis HA:
+Sentinel and Cluster solve different parts of the Redis HA problem:
 
-| Cơ chế | Mục đích | Cách failover khái quát | Điều cần lưu ý |
+| Mechanism | Purpose | High-Level Failover Behavior | Key Considerations |
 | --- | --- | --- | --- |
-| Redis Sentinel | Theo dõi primary/replica và điều phối failover cho một nhóm primary | Sentinel thống nhất primary không khả dụng, chọn replica và promote thành primary mới | Không biến replication bất đồng bộ thành strong consistency |
-| Redis Cluster | Chia dữ liệu thành hash slot trên nhiều primary, mỗi shard có replica | Replica của shard có thể được promote khi primary shard lỗi | Mỗi shard có replication riêng; failover và tính nhất quán vẫn phụ thuộc replication async |
-| Redis primary-replica thủ công | Nhân bản dữ liệu, failover do vận hành hoặc hệ thống ngoài điều phối | Operator hoặc orchestrator thay đổi primary | Dễ xảy ra cấu hình lệch hoặc thời gian khôi phục dài nếu runbook không đầy đủ |
+| Redis Sentinel | Monitors primary/replicas and coordinates failover for a primary group | Sentinels agree the primary is unreachable, pick a replica, and promote it | Does not turn asynchronous replication into strong consistency |
+| Redis Cluster | Partitions data into hash slots across multiple primaries; each shard has replicas | A shard's replica can be promoted when its shard primary fails | Each shard has its own replication; failover and consistency still depend on async replication |
+| Manual primary-replica Redis | Replicates data; failover coordinated manually or externally | Operator or orchestrator switches the primary | Prone to config drift or long recovery times without thorough runbooks |
 
-Sentinel không phải Redis Cluster và không phân vùng dữ liệu theo hash slot. Cluster không phải một cơ chế sao lưu; replica không thay thế backup độc lập. Cả hai đều cần theo dõi replica health, replication offset/lag, memory, persistence và khả năng kết nối của client.
+Sentinel is not Redis Cluster and does not partition data by hash slot. Cluster is not a backup mechanism; replicas do not replace independent backups. Both require monitoring replica health, replication offset/lag, memory, persistence, and client connectivity.
 
-Ứng dụng Spring nên kết nối thông qua cơ chế discovery/HA tương ứng thay vì ghim vào địa chỉ IP của primary hiện tại. Với Sentinel, client cần biết Sentinel nodes và tên master logic. Với Cluster, client cần danh sách seed nodes và khả năng cập nhật topology.
+Spring applications should connect through the appropriate discovery/HA mechanism instead of pinning to the current primary's IP address. With Sentinel, clients need the Sentinel nodes and logical master name. With Cluster, clients need seed nodes and topology refresh capability.
 
-## 5. Cấu hình Spring Boot kết nối Redis Sentinel
+## 5. Configuring Spring Boot to Connect to Redis Sentinel
 
-Ví dụ cấu hình minh họa cho ứng dụng dùng Spring Session Redis và Redis Sentinel:
+Illustrative configuration for an application using Spring Session Redis and Redis Sentinel:
 
 ```yaml
 spring:
@@ -97,15 +97,15 @@ spring:
       save-mode: on-set-attribute
 ```
 
-Tên property có thể khác giữa các phiên bản Spring Boot; hãy dùng metadata cấu hình của phiên bản dự án. Ví dụ giả định Sentinel đã được triển khai, có quorum phù hợp và các node Sentinel cùng giám sát master `session-master`. Không đặt password trực tiếp trong file cấu hình được commit.
+Property names may vary across Spring Boot versions; consult your project version's configuration metadata. This example assumes Sentinel is already deployed with a proper quorum and all Sentinel nodes monitor the `session-master` master. Never place passwords directly in committed configuration files.
 
-Tất cả application instance phải dùng cùng master name, Sentinel endpoints, namespace và serializer. Sau failover, client cần phát hiện primary mới và kết nối lại. Kiểm tra phiên bản Lettuce/Jedis và cấu hình connection factory để bảo đảm client hỗ trợ topology/discovery đang dùng.
+Every application instance must use the same master name, Sentinel endpoints, namespace, and serializer. After failover, clients must discover the new primary and reconnect. Verify your Lettuce/Jedis version and connection factory setup to ensure the client supports the active topology/discovery mode.
 
-Không tự thêm `@EnableRedisHttpSession` nếu auto-configuration Spring Boot đã tạo repository/filter phù hợp. Trước khi tùy chỉnh, xác minh repository bean thực tế và tránh tạo hai cấu hình quản lý session đồng thời.
+Do not add `@EnableRedisHttpSession` manually if Spring Boot auto-configuration already creates the appropriate repository/filter. Before customizing, inspect the actual repository bean and avoid creating two competing session management configurations.
 
-## 6. Kết nối Redis Cluster
+## 6. Connecting to Redis Cluster
 
-Với Redis Cluster, các key được phân phối theo hash slot. Mỗi shard có primary và các replica của riêng nó. Cấu hình Spring Boot thường nhận danh sách cluster nodes để client khám phá topology:
+With Redis Cluster, keys are distributed by hash slot. Each shard has a primary and its own replicas. Spring Boot configuration typically takes a list of cluster nodes for topology discovery:
 
 ```yaml
 spring:
@@ -123,246 +123,246 @@ spring:
       namespace: portal:sessions
 ```
 
-Đây là cấu hình khung; kiểm tra property prefix, TLS, ACL, topology refresh và timeout của client theo phiên bản Spring Boot/Redis client đang dùng. Mỗi node ứng dụng cần có khả năng cập nhật topology khi slot được chuyển hoặc primary shard được thay thế.
+This is a skeleton configuration; verify property prefixes, TLS, ACLs, topology refresh, and client timeouts for your Spring Boot/Redis client versions. Every application node must be able to refresh topology when slots move or a shard primary is replaced.
 
-Không giả định mọi thao tác đa key trong repository đều được phân phối tùy ý qua nhiều slot. Redis Cluster áp dụng quy tắc hash slot cho multi-key command và transaction. Spring Session implementation cần tự xử lý các key theo cách tương thích; không viết code truy cập key nội bộ hoặc ghép lệnh Redis thủ công dựa trên cấu trúc key không được hỗ trợ.
+Do not assume arbitrary multi-key operations in a repository spread freely across slots. Redis Cluster enforces hash-slot rules on multi-key commands and transactions. Spring Session implementations must handle keys compatibly; avoid writing custom code that accesses internal keys directly or assembling raw multi-key Redis commands around unsupported key layouts.
 
-## 7. Replica read và read-after-write consistency
+## 7. Replica Reads and Read-After-Write Consistency
 
-Một số client Redis cho phép định tuyến đọc sang replica để giảm tải primary. Với session, lựa chọn này cần đặc biệt thận trọng. Nếu request A vừa đăng nhập và lưu session trên primary, request B ngay sau đó đọc từ replica chưa theo kịp, B có thể không tìm thấy session hoặc nhìn thấy attributes cũ.
+Some Redis clients allow routing reads to replicas to offload the primary. For sessions, this choice requires extreme caution. If request A just logged in and saved a session on the primary, and request B immediately reads from a lagging replica, B may miss the session or observe stale attributes.
 
-Các tình huống dễ gặp:
+Common failure scenarios:
 
-- Đăng nhập thành công nhưng request tiếp theo bị xem là anonymous.
-- Logout đã xóa session trên primary nhưng request khác đọc replica cũ vẫn thấy session trước đó.
-- Cập nhật thuộc tính session được ghi ở primary nhưng trang tiếp theo đọc phiên bản cũ.
-- Session ID vừa rotate nhưng replica chưa nhận bản cập nhật liên quan.
+- Login succeeds, yet the very next request is treated as anonymous.
+- Logout deletes the session on the primary, yet another request reading a lagging replica still sees the prior session.
+- A session attribute update is written to the primary, yet the next page reads the old version.
+- The session ID was rotated, yet the replica has not received the updated record.
 
-Đối với session và trạng thái xác thực, ưu tiên đọc từ primary hoặc dùng cấu hình bảo đảm read-after-write consistency theo khả năng client/repository. Không bật replica-preferred reads chỉ để giảm tải mà chưa kiểm thử các luồng login, logout, session fixation, attribute update và concurrent requests.
+For sessions and authentication state, prefer reading from the primary or using settings that guarantee read-after-write consistency within client/repository capabilities. Do not enable replica-preferred reads purely to cut load without testing login, logout, session fixation, attribute updates, and concurrent request flows.
 
-Replication async vẫn có thể tạo cửa sổ mất cập nhật khi failover ngay cả khi mọi request bình thường đều đọc primary. Đọc primary giảm stale reads trong vận hành bình thường; nó không tự biến failover thành zero data loss.
+Async replication can still open a data-loss window on failover even when normal reads always hit the primary. Primary reads eliminate stale reads during normal operation; they do not automatically make failover zero-data-loss.
 
-## 8. Acknowledgement, replication lag và giới hạn mất dữ liệu Redis
+## 8. Acknowledgements, Replication Lag, and Redis Data-Loss Bounds
 
-Một phản hồi thành công từ primary có nghĩa primary đã chấp nhận/thực hiện lệnh theo semantics của lệnh đó. Nó không mặc nhiên chứng minh mọi replica đã nhận write hoặc dữ liệu đã được fsync xuống thiết bị lưu trữ bền vững.
+A success response from the primary means the primary accepted/executed the command according to that command's semantics. It does not inherently prove that all replicas have received the write or that data has been fsynced to durable storage.
 
-Redis có lệnh `WAIT` để chờ một số replica xác nhận đã xử lý các write trước đó trên cùng kết nối, trong một khoảng timeout. `WAIT` có thể giảm xác suất mất write khi primary hỏng ngay sau đó, nhưng không cung cấp strong consistency hay bảo đảm tuyệt đối rằng write sẽ sống sót qua mọi failover. Replica acknowledgement không đồng nghĩa với durable fsync.
+Redis provides the `WAIT` command to wait until a specified number of replicas acknowledge processing prior writes on the same connection, within a timeout. `WAIT` can reduce the probability of losing a write if the primary fails immediately afterward, yet it does not provide strong consistency or an absolute guarantee that writes survive every failover. Replica acknowledgement does not equate to durable fsync.
 
-Redis phiên bản mới còn có cơ chế `WAITAOF` liên quan tới xác nhận ghi AOF ở local/replica. Đây là cơ chế chuyên sâu, phụ thuộc phiên bản và cấu hình persistence; cần đánh giá semantics, độ trễ và khả năng tích hợp client. Không giả định Spring Session tự gọi `WAIT` hoặc `WAITAOF` cho mỗi lần lưu session.
+Newer Redis versions also provide `WAITAOF` for local/replica AOF write acknowledgements. This is an advanced mechanism dependent on Redis version and persistence configuration; evaluate its semantics, latency impact, and client support carefully. Do not assume Spring Session automatically invokes `WAIT` or `WAITAOF` on every session save.
 
-Các yếu tố ảnh hưởng độ bền dữ liệu:
+Factors affecting data durability:
 
-- Số replica và khoảng cách mạng tới replica.
-- Replication lag và tải của primary/replica.
-- Persistence mode như RDB, AOF và fsync policy.
-- Cấu hình `min-replicas-to-write`/`min-replicas-max-lag` nếu được sử dụng.
-- Timeout, network partition và quá trình Sentinel/Cluster chọn primary mới.
-- Cách client nhận biết primary mới và retry lệnh.
+- Replica count and network distance to replicas.
+- Replication lag and primary/replica load.
+- Persistence mode such as RDB, AOF, and fsync policy.
+- `min-replicas-to-write`/`min-replicas-max-lag` settings if enabled.
+- Timeouts, network partitions, and how Sentinel/Cluster elects a new primary.
+- How clients discover the new primary and retry commands.
 
-Không có một property Spring Session đơn lẻ nào biến Redis HA thành kho dữ liệu strong-consistency. Nếu cần bảo đảm không mất một transaction nghiệp vụ đã xác nhận, hãy dùng datastore và commit policy được thiết kế cho yêu cầu đó.
+No single Spring Session property turns Redis HA into a strongly consistent datastore. If you cannot afford to lose a confirmed business transaction, use a datastore and commit policy built for that requirement.
 
-## 9. JDBC database HA và standby replication
+## 9. JDBC Database HA and Standby Replication
 
-Với Spring Session JDBC, nhiều application instance cùng dùng một database hoặc một endpoint writer logic. Hệ quản trị database có thể dùng primary-standby replication, synchronous replication, asynchronous replication hoặc managed failover service.
+With Spring Session JDBC, multiple application instances share a database or a logical writer endpoint. The database engine may use primary-standby replication, synchronous replication, asynchronous replication, or a managed failover service.
 
-| Kiểu replication | Khi primary commit | Rủi ro khi failover |
+| Replication Type | When the Primary Commits | Failover Risk |
 | --- | --- | --- |
-| Asynchronous | Primary có thể xác nhận commit trước khi standby nhận WAL/log đầy đủ | Transaction gần nhất có thể chưa có trên standby được promote |
-| Synchronous | Commit có thể chờ standby xác nhận theo mức cấu hình | Giảm cửa sổ mất commit đã xác nhận nhưng tăng latency và phụ thuộc standby/network |
-| Synchronous apply/remote apply | Một số hệ thống có thể chờ standby áp dụng transaction trước khi xác nhận | Độ trễ cao hơn; semantics cụ thể phụ thuộc DB và cấu hình |
+| Asynchronous | Primary can acknowledge commit before standby receives full WAL/logs | Most recent transactions may be missing on the promoted standby |
+| Synchronous | Commit can wait for standby acknowledgement per configuration level | Shrinks the window for losing committed writes, at higher latency and standby/network dependency |
+| Synchronous apply/remote apply | Some engines can wait for standby to apply the transaction before acknowledging | Higher latency; exact semantics depend on DB engine and settings |
 
-Không phải mọi hệ quản trị dùng cùng định nghĩa “synchronous”. Một số chế độ chờ ghi log vào standby, một số chờ flush hoặc apply. Hãy đọc tài liệu database và xác định failure model mà cấu hình bảo đảm. Đồng bộ replication cũng không bảo vệ khỏi xóa nhầm, lỗi logic, corruption được nhân bản hoặc mất toàn bộ site; vẫn cần backup độc lập.
+Not every database uses the same definition of "synchronous." Some modes wait for log receipt on the standby; others wait for flush or apply. Read your database documentation and clarify the failure model guaranteed by your settings. Synchronous replication also does not protect against accidental deletes, logic bugs, replicated corruption, or full-site loss; independent backups remain mandatory.
 
-Ứng dụng nên kết nối tới writer endpoint/VIP/managed database endpoint được nền tảng HA quản lý. Không cấu hình từng node Spring Session tới IP primary cố định nếu địa chỉ có thể đổi sau failover. Tất cả instance phải dùng cùng schema, table name, isolation policy và migration version.
+Applications should connect to the writer endpoint/VIP/managed database endpoint controlled by the HA platform. Do not point Spring Session nodes at a fixed primary IP if that address changes on failover. All instances must use the same schema, table names, isolation policy, and migration version.
 
-## 10. JDBC connection pool sau failover
+## 10. JDBC Connection Pools After Failover
 
-Khi database failover, connection đang mở tới primary cũ có thể bị reset hoặc trở thành connection lỗi. HikariCP hoặc pool khác không tự đảm bảo mọi connection hiện hữu sẽ chuyển sang primary mới nếu JDBC driver/endpoint không hỗ trợ failover.
+During a database failover, open connections to the old primary may be reset or become broken connections. HikariCP or other pools do not automatically migrate existing connections to the new primary unless the JDBC driver/endpoint supports failover.
 
-Cần kiểm tra:
+Verify:
 
-- JDBC URL dùng endpoint HA, DNS hoặc proxy có chuyển writer đúng cách.
-- Driver có hỗ trợ reconnect/failover theo nền tảng database.
-- Connection pool loại bỏ connection lỗi và tạo connection mới.
-- Validation/keepalive không tạo tải quá mức nhưng phát hiện connection chết phù hợp.
-- Transaction đang chạy khi failover được rollback hoặc trả lỗi rõ ràng.
-- Retry chỉ xảy ra ở ranh giới an toàn; không tự retry thao tác không idempotent.
+- The JDBC URL uses an HA endpoint, DNS, or proxy that routes writers cleanly.
+- The driver supports reconnect/failover for your database platform.
+- The connection pool evicts broken connections and opens fresh ones.
+- Validation/keepalive probes detect dead connections promptly without overloading the database.
+- In-flight transactions during failover are rolled back or return clear errors.
+- Retries happen only at safe boundaries; never auto-retry non-idempotent operations.
 
-Một request lưu session có thể nhận lỗi khi database đang chuyển primary. Không nên nuốt exception rồi coi session đã được lưu. Phân biệt request thất bại chắc chắn với request có kết quả commit không rõ; với trường hợp không rõ, cần đọc lại trạng thái hoặc dùng idempotency/version để quyết định.
+A request saving a session may fail while the database switches primaries. Never swallow the exception and pretend the session was saved. Distinguish definite failures from ambiguous commit outcomes; for ambiguous outcomes, re-read state or use idempotency/versioning to decide.
 
-## 11. RPO và RTO cho session store
+## 11. RPO and RTO for the Session Store
 
-Hai chỉ số cần xác định trước khi chọn kiến trúc:
+Two metrics to define before choosing an architecture:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất khi xảy ra sự cố, thường biểu diễn bằng thời gian hoặc số lần ghi.
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để dịch vụ khôi phục sau sự cố.
+- **RPO (Recovery Point Objective):** the maximum acceptable data loss during an incident, typically expressed in time or number of writes.
+- **RTO (Recovery Time Objective):** the maximum acceptable time to restore service after an incident.
 
-Ví dụ, nếu RPO là 5 giây, hệ thống chấp nhận mất tối đa khoảng 5 giây dữ liệu session gần nhất trong failure model đã định nghĩa. Nếu RTO là 60 giây, hạ tầng cần phát hiện lỗi, promote replica, cập nhật topology và khôi phục kết nối trong khoảng thời gian đó.
+For example, if RPO is 5 seconds, the system tolerates losing up to roughly the last 5 seconds of session updates under the defined failure model. If RTO is 60 seconds, infrastructure must detect the outage, promote a replica, update topology, and restore connectivity within that window.
 
-Session có thể có mức quan trọng khác nhau:
+Session data can carry varying criticality:
 
-| Dữ liệu trong session | Tác động khi mất | Cách xử lý |
+| Data in Session | Impact When Lost | How to Handle |
 | --- | --- | --- |
-| Trạng thái tab, bộ lọc tìm kiếm | Người dùng phải chọn lại | Có thể chấp nhận RPO lớn hơn |
-| Trạng thái wizard nhiều bước | Người dùng phải làm lại một phần | Cân nhắc lưu draft bền vững nếu chi phí làm lại cao |
-| Authentication session | Người dùng có thể phải đăng nhập lại | Đánh giá UX và chính sách bảo mật; không hạ thấp yêu cầu thu hồi |
-| Giỏ hàng có giá trị | Mất lựa chọn hoặc quantity | Lưu giỏ hàng chính trong database, session chỉ giữ cart ID |
-| Thanh toán, đơn hàng, số dư | Có thể gây sai lệch tài chính | Không dùng session làm nguồn dữ liệu chính; cần transaction/audit/idempotency |
+| Tab state, search filters | User must reselect options | Can tolerate a larger RPO |
+| Multi-step wizard state | User must redo part of the flow | Consider durable draft storage if rework cost is high |
+| Authentication session | User may need to log in again | Weigh UX and security policy; never weaken revocation |
+| High-value shopping cart | Lost item selections or quantities | Store primary cart in database; keep only cart ID in session |
+| Payments, orders, balances | Can cause financial discrepancies | Never use session as primary data source; require transactions/audit/idempotency |
 
-RPO/RTO phải gắn với failure model cụ thể: hỏng process, hỏng máy, mất availability zone, network partition hay mất toàn bộ region. Không có một con số “HA” chung áp dụng cho mọi trường hợp.
+RPO/RTO must be tied to a concrete failure model: process crash, host failure, availability zone loss, network partition, or full region loss. There is no single universal "HA" number covering all cases.
 
-## 12. Spring Session flush/save mode không phải cam kết replication
+## 12. Spring Session Flush/Save Modes Are Not Replication Guarantees
 
-Spring Session cung cấp `FlushMode` và `SaveMode` để điều khiển cách/ thời điểm ghi session. Ví dụ `FlushMode.ON_SAVE` thường lưu thay đổi tại bước save; `IMMEDIATE` yêu cầu ghi sớm hơn khi repository nhận biết thay đổi. `SaveMode.ON_SET_ATTRIBUTE`, `ON_GET_ATTRIBUTE` và `ALWAYS` quyết định thuộc tính nào được xem xét lưu.
+Spring Session provides `FlushMode` and `SaveMode` to control how and when sessions are written. For instance, `FlushMode.ON_SAVE` typically writes changes at the save step; `IMMEDIATE` requests earlier writes as changes are detected. `SaveMode.ON_SET_ATTRIBUTE`, `ON_GET_ATTRIBUTE`, and `ALWAYS` determine which attributes are considered for persistence.
 
-Các chế độ này ảnh hưởng thời điểm dữ liệu được gửi tới datastore và lượng dữ liệu cần ghi. Chúng không bảo đảm replica đã nhận write, không ép database standby apply transaction và không thay thế durability policy.
+These modes affect when data is sent to the datastore and how much data is written. They do not guarantee replicas received the write, do not force database standbys to apply transactions, and do not replace durability policies.
 
-Ví dụ, đổi sang `FlushMode.IMMEDIATE` có thể làm một thay đổi được gửi tới Redis sớm hơn trong request, nhưng primary vẫn có thể hỏng trước khi replica nhận thay đổi. Tương tự, `SaveMode.ALWAYS` có thể tăng số lần serialize/write nhưng không làm các lần ghi trở nên đồng bộ giữa các node.
+For example, switching to `FlushMode.IMMEDIATE` may push an attribute change to Redis earlier in the request, yet the primary can still crash before the replica receives that change. Likewise, `SaveMode.ALWAYS` may increase serialization/writes without making writes synchronous across nodes.
 
-Chọn mode theo workload và yêu cầu persistence của ứng dụng. Để giảm mất dữ liệu do failover, cần cấu hình HA/persistence của Redis/database và kiểm thử trên failure mode thực tế.
+Pick modes based on application workload and persistence semantics. To reduce failover data loss, configure Redis/database HA and persistence properly and test against realistic failure modes.
 
-## 13. Retry, idempotency và kết quả commit không rõ
+## 13. Retries, Idempotency, and Ambiguous Commit Outcomes
 
-Khi connection bị ngắt trong lúc ghi, client có thể không biết lệnh đã được thực thi ở primary hay chưa. Nếu gửi lại lệnh, thao tác có thể được thực hiện hai lần. Với cập nhật session dạng đặt một giá trị cụ thể, ghi lặp đôi khi có thể idempotent; với increment, append, tạo record hoặc gửi message thì không mặc nhiên như vậy.
+When a connection drops mid-write, the client may not know whether the command executed on the primary. Re-sending the command could execute it twice. Setting a specific value in a session can sometimes be idempotent on retry; incrementing, appending, inserting records, or emitting messages is not inherently idempotent.
 
-Các nguyên tắc:
+Principles:
 
-- Retry kết nối với backoff và jitter, giới hạn số lần và tổng thời gian.
-- Không retry vô hạn trong request thread.
-- Phân biệt lỗi trước khi gửi lệnh, lỗi trong khi chờ phản hồi và lỗi sau commit chưa được xác nhận.
-- Dùng idempotency key cho nghiệp vụ có side effect.
-- Với cập nhật có version, đọc lại version/state trước khi quyết định thử lại.
-- Nếu session save thất bại, không báo thành công một cách chắc chắn nếu nghiệp vụ phụ thuộc vào trạng thái đó.
+- Retry connections with backoff and jitter, capping attempt count and total elapsed time.
+- Never retry indefinitely on a request thread.
+- Distinguish pre-send failures, mid-response failures, and unconfirmed post-commit failures.
+- Use idempotency keys for business operations with side effects.
+- For versioned updates, re-read the version/state before deciding whether to retry.
+- If a session save fails, never falsely report overall success if business logic relies on that state.
 
-Ví dụ, người dùng bấm “tạo đơn hàng” và server ghi đơn hàng thành công nhưng response bị mất do failover. Client gửi lại request. Nếu không có idempotency key, có thể tạo hai đơn hàng. Đây là lỗi nghiệp vụ cần giải quyết ở order service/database, không phải chỉ bằng Spring Session.
+For example, a user clicks "place order," the server commits the order, and the response is lost during failover. The client retries the request. Without an idempotency key, two orders may be created. This is a business integrity problem to solve in the order service/database, not in Spring Session alone.
 
-## 14. Serializer và tương thích dữ liệu khi failover/rolling deployment
+## 14. Serializers and Data Compatibility During Failover/Rolling Deployments
 
-Replication chuyển các byte hoặc record đã lưu giữa các node datastore; nó không chuyển đổi class Java hay schema session. Nếu application node phiên bản mới ghi một kiểu object mà node cũ không deserialize được, failover datastore thành công vẫn có thể làm request lỗi khi session được đọc.
+Replication transfers stored bytes or records between datastore nodes; it does not transform Java classes or session schemas. If a new-version application node writes an object type that an old node cannot deserialize, even a clean datastore failover can cause request errors when reading the session.
 
-Trong rolling deployment, phiên bản cũ và mới có thể cùng đọc/ghi session. Vì vậy:
+During rolling deployments, old and new versions can read and write sessions concurrently. Therefore:
 
-- Dùng session attribute nhỏ, DTO ổn định, tránh lưu entity/framework object.
-- Quản lý thay đổi schema/serialization theo hướng tương thích ngược trong thời gian rolling.
-- Có version trong DTO nếu cần chuyển đổi định dạng.
-- Giữ khả năng đọc dữ liệu cũ trong thời gian cần thiết hoặc chủ động invalidate session theo kế hoạch.
-- Kiểm thử dữ liệu session được ghi bởi phiên bản trước trên phiên bản mới và ngược lại nếu hai phiên bản có thể cùng chạy.
+- Keep session attributes small using stable DTOs; avoid ORM entities or framework-internal objects.
+- Manage schema/serialization changes with backward compatibility during rolling windows.
+- Include versions inside DTOs when format transitions are needed.
+- Preserve ability to read old formats as long as needed, or proactively invalidate sessions on a planned cutover.
+- Test session data written by the previous version on the new version, and vice versa if both versions run simultaneously.
 
-Không nhầm replica promotion với application rollback. Datastore có thể khôi phục đúng các byte cũ nhưng application mới vẫn không hiểu format đó. Cũng không thay serializer chỉ trong một node; mọi node cần tương thích trong giai đoạn triển khai hỗn hợp.
+Do not confuse replica promotion with an application rollback. The datastore may faithfully recover older bytes while new application code fails to parse them, or vice versa. Also never swap serializers on a single node; all nodes must stay compatible throughout mixed-version rollouts.
 
-## 15. Session expiration, index và event sau failover
+## 15. Session Expiration, Indexes, and Events After Failover
 
-Spring Session Redis có thể sử dụng TTL, các key phụ và keyspace notifications để quản lý hết hạn, principal index hoặc sự kiện vòng đời. Khi Redis failover hoặc subscriber mất kết nối, event Pub/Sub có thể bị trễ hoặc bỏ lỡ; Pub/Sub không phải hàng đợi bền vững phát lại toàn bộ thông điệp đã mất.
+Spring Session Redis can rely on TTLs, auxiliary keys, and keyspace notifications to manage expiration, principal indexes, or lifecycle events. When Redis fails over or a subscriber disconnects, Pub/Sub events may be delayed or missed; Pub/Sub is not a durable queue that replays missed messages.
 
-Vì vậy:
+Therefore:
 
-- Kiểm tra keyspace notifications và listener sau khi primary thay đổi.
-- Xác minh TTL vẫn được áp dụng trên primary mới và các key liên quan.
-- Không giả định event hết hạn/xóa luôn được giao đúng một lần tới mọi instance.
-- Các tác vụ phụ thuộc event cần idempotent và có cơ chế đối soát nếu cần bảo đảm.
-- Không dùng một event đã nhận làm nguồn chân lý duy nhất nếu có thể đọc lại trạng thái repository.
+- Verify keyspace notifications and listeners after a primary change.
+- Confirm TTLs remain active on the new primary and related keys.
+- Never assume expiration/deletion events are delivered exactly once to every instance.
+- Tasks driven by events must be idempotent and paired with reconciliation if guarantees are needed.
+- Never treat a received event as the sole source of truth when you can re-read repository state.
 
-Với JDBC, scheduled cleanup có thể tiếp tục sau failover khi connection pool phục hồi, nhưng transaction đang chạy có thể rollback hoặc kết quả không rõ. Kiểm tra job cleanup, quyền database, index expiry và log sau khi database chuyển primary.
+With JDBC, scheduled cleanup can resume after failover once the connection pool recovers, though in-flight transactions may roll back or finish ambiguously. Verify cleanup jobs, database privileges, expiry indexes, and logs after a database primary switch.
 
-## 16. Quy trình failover và phục hồi ứng dụng
+## 16. Failover and Application Recovery Workflow
 
-Khi primary datastore hỏng, một chuỗi sự kiện thường diễn ra:
+When the primary datastore fails, a typical sequence unfolds:
 
-1. Monitoring phát hiện primary không phản hồi hoặc bị phân vùng mạng.
-2. Sentinel/Cluster/database manager xác định trạng thái và chọn standby/replica đủ điều kiện.
-3. Replica được promote hoặc writer endpoint được chuyển sang primary mới.
-4. Client hiện tại có thể nhận timeout, connection reset hoặc lỗi topology.
-5. Connection factory/client phát hiện thay đổi và kết nối tới primary mới.
-6. Các request mới tiếp tục đọc/ghi session; một số request đang chạy có thể thất bại và cần retry an toàn.
-7. Monitoring xác nhận replication, persistence, session lookup và error rate trở lại bình thường.
+1. Monitoring detects the primary is unresponsive or network-partitioned.
+2. Sentinel/Cluster/database manager evaluates state and selects an eligible standby/replica.
+3. The replica is promoted or the writer endpoint flips to the new primary.
+4. Active clients may experience timeouts, connection resets, or topology errors.
+5. The connection factory/client detects the change and connects to the new primary.
+6. New requests resume reading/writing sessions; some in-flight requests may fail and require safe retry.
+7. Monitoring confirms replication, persistence, session lookups, and error rates return to normal.
 
-Không nên để mỗi application node tự quyết định primary riêng. Dùng một HA control plane và discovery endpoint nhất quán. Nếu các node tạm thời nhìn thấy topology khác nhau, có thể xuất hiện lỗi ghi, redirect hoặc đọc stale.
+Do not let individual application nodes independently decide who the primary is. Use one consistent HA control plane and discovery endpoint. If nodes temporarily observe divergent topologies, write errors, redirects, or stale reads can occur.
 
-Runbook vận hành nên xác định ai được quyền promote thủ công, cách xác minh primary hiện tại, cách kiểm tra replica lag, khi nào được phép failback và cách xử lý node cũ khi nó quay lại. Tránh đưa primary cũ trở lại như một writer độc lập khi chưa đồng bộ lại topology; split-brain có thể tạo hai nhánh dữ liệu khác nhau.
+Operational runbooks should define who is authorized to trigger manual promotion, how to verify the current primary, how to inspect replica lag, when failback is allowed, and how to rejoin the old primary safely. Avoid bringing an old primary back as an independent writer before resynchronizing topology; split-brain can create two diverging branches of data.
 
-## 17. Kiểm thử failover có kiểm soát
+## 17. Controlled Failover Testing
 
-Một integration test chỉ kiểm tra tạo/đọc session bình thường không chứng minh được HA. Cần kiểm thử chuyển đổi dự phòng trong môi trường tương tự production.
+An integration test covering only normal session creation/reading does not prove HA. Test failover in a production-like environment.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Tạo session rồi đọc từ node ứng dụng khác | Repository dùng chung và node khác khôi phục được session |
-| Ghi session rồi theo dõi replica | Xác định replication lag và thời điểm replica nhận dữ liệu |
-| Dừng primary Redis có kiểm soát | Sentinel/Cluster promote replica và client kết nối lại |
-| Failover ngay sau một lần ghi | Xác định có thể mất lần ghi vừa xác nhận hay không theo cấu hình |
-| Đọc session ngay sau failover | Request không bị stale-read ngoài chính sách đã chọn |
-| Logout rồi failover | Session đã thu hồi không xuất hiện lại từ replica cũ |
-| Database primary failover | Pool loại bỏ connection cũ và kết nối tới writer mới |
-| Transaction đang chạy khi failover | Rollback/unknown outcome được xử lý an toàn |
-| Client retry sau timeout | Không nhân đôi side effect nghiệp vụ |
-| Rolling deployment trong lúc failover | Serializer/schema session tương thích giữa phiên bản |
-| Event listener reconnect | Expiration/delete event và index được xử lý hoặc đối soát |
-| Replica lag vượt ngưỡng | Cảnh báo và chính sách hạn chế ghi hoạt động đúng |
+| Create session, then read from another app node | Shared repository works and the other node restores the session |
+| Save session, then inspect replica | Measure replication lag and confirm when the replica receives data |
+| Controlled Redis primary stop | Sentinel/Cluster promotes a replica and clients reconnect |
+| Failover immediately after a write | Determine whether the just-acknowledged write can be lost under current config |
+| Read session immediately after failover | Requests do not suffer stale reads outside chosen policy |
+| Logout followed by failover | Revoked session does not resurrect from a lagging replica |
+| Database primary failover | Pool evicts stale connections and connects to the new writer |
+| In-flight transaction during failover | Rollback/ambiguous outcome is handled safely |
+| Client retry after timeout | No duplicated business side effects |
+| Rolling deployment during failover | Session serializers/schemas stay compatible across versions |
+| Event listener reconnect | Expiration/delete events and indexes are handled or reconciled |
+| Replica lag exceeds threshold | Alerts fire and write-limiting policies work as intended |
 
-Để đo RPO, tạo các lần ghi có sequence/version và xác minh lần cuối cùng còn tồn tại sau failover. Để đo RTO, ghi thời điểm phát hiện lỗi, thời điểm primary mới được promote, thời điểm client phục hồi và thời điểm request session thành công ổn định. Không thử phá hủy primary production để kiểm tra; dùng môi trường staging có dữ liệu giả lập và kịch bản được phê duyệt.
+To measure RPO, issue writes carrying sequence numbers or versions and check which latest write survives failover. To measure RTO, record failure detection time, new primary promotion time, client recovery time, and when session requests stabilize. Never destroy a production primary to test; use a staging environment with synthetic data and approved test plans.
 
-## 18. Quan sát và cảnh báo
+## 18. Observability and Alerting
 
-Theo dõi ở cả tầng application và datastore.
+Monitor at both application and datastore layers.
 
 **Application/Spring Session:**
 
-- Tỷ lệ lỗi đọc/ghi session và latency repository.
-- Số request nhận lỗi Redis/JDBC, timeout, connection reset.
-- Số session không tìm thấy bất thường sau login hoặc failover.
-- Lỗi serialize/deserialize và lỗi schema.
-- Tỷ lệ login/logout thất bại trong thời gian chuyển primary.
-- Số lần retry và kết quả retry.
+- Session read/write error rates and repository latency.
+- Count of requests hitting Redis/JDBC errors, timeouts, and connection resets.
+- Unusual spikes in missing sessions after login or failover.
+- Serialization/deserialization errors and schema errors.
+- Failed login/logout rates during primary transitions.
+- Retry counts and retry outcomes.
 
 **Redis:**
 
-- Replication offset và lag của từng replica.
-- Trạng thái primary/replica, Sentinel quorum hoặc Cluster slot health.
-- Failover count, failover duration và client reconnect.
-- Memory, eviction, rejected connections và persistence/AOF health.
-- Keyspace notification listener và event processing lag.
+- Replication offset and lag per replica.
+- Primary/replica health, Sentinel quorum, or Cluster slot health.
+- Failover count, failover duration, and client reconnect metrics.
+- Memory, evictions, rejected connections, and persistence/AOF health.
+- Keyspace notification listener health and event processing lag.
 
 **JDBC database:**
 
-- Replication lag, standby state và synchronous commit status.
-- Connection pool active/idle, connection creation failure và validation error.
-- Transaction rollback, deadlock, lock wait và commit latency.
-- Query latency của session lookup/save/cleanup.
-- Trạng thái backup và khả năng restore độc lập.
+- Replication lag, standby state, and synchronous commit status.
+- Connection pool active/idle counts, connection creation failures, and validation errors.
+- Transaction rollbacks, deadlocks, lock waits, and commit latency.
+- Query latency for session lookup/save/cleanup.
+- Backup status and independent restore verification.
 
-Không dùng session ID, cookie hoặc token làm metric label. Dùng correlation ID, node ID và loại lỗi; dữ liệu principal cần được ẩn danh hóa theo chính sách.
+Never use session IDs, cookies, or tokens as metric labels. Use correlation IDs, node IDs, and error categories; anonymize principal data per policy.
 
-## 19. Lựa chọn kiến trúc theo mức mất dữ liệu chấp nhận được
+## 19. Choosing Architecture by Acceptable Data Loss
 
-| Nhu cầu | Hướng thiết kế |
+| Requirement | Design Approach |
 | --- | --- |
-| Session chỉ chứa trạng thái giao diện có thể tạo lại | Redis HA với async replication có thể phù hợp nếu chấp nhận một cửa sổ mất session |
-| Cần giảm thời gian gián đoạn | Sentinel/Cluster hoặc managed Redis HA, client discovery/reconnect và kiểm thử failover |
-| Cần giảm nguy cơ mất write gần nhất | Đánh giá replica acknowledgement, persistence và cấu hình đồng bộ theo semantics datastore |
-| Session JDBC là một phần của DB HA | Chọn synchronous/asynchronous replication theo RPO/RTO và khả năng chịu latency |
-| Dữ liệu nghiệp vụ không được mất | Lưu trong database/service có transaction và durability policy phù hợp; session chỉ giữ ID |
-| Cần chống cập nhật đồng thời | Atomic operation, optimistic/pessimistic locking hoặc merge tại tầng nghiệp vụ |
-| Cần retry an toàn | Idempotency key, version và kiểm tra kết quả commit trước khi lặp |
+| Session holds only recreatable UI state | Redis HA with async replication may fit if a small session-loss window is acceptable |
+| Need to minimize disruption duration | Sentinel/Cluster or managed Redis HA, client discovery/reconnect, and failover testing |
+| Need to reduce risk of losing recent writes | Evaluate replica acknowledgements, persistence, and sync settings per datastore semantics |
+| JDBC sessions as part of DB HA | Choose synchronous/asynchronous replication per RPO/RTO and latency budget |
+| Business data cannot be lost | Store in a database/service with fitting transactions and durability policies; keep only ID in session |
+| Need to prevent concurrent overwrites | Atomic operations, optimistic/pessimistic locking, or merging at the business layer |
+| Need safe retries | Idempotency keys, versioning, and commit verification before retrying |
 
-Không nên chọn synchronous replication chỉ vì nghe có vẻ an toàn hơn mà không đánh giá latency, availability và failure model. Ngược lại, không nên chấp nhận async replication nếu nghiệp vụ không thể chấp nhận mất các lần ghi đã xác nhận. Hãy định lượng yêu cầu trước khi chọn cấu hình.
+Do not pick synchronous replication merely because it sounds safer without evaluating latency, availability, and failure modes. Conversely, do not accept asynchronous replication if the business cannot tolerate losing acknowledged writes. Quantify requirements before selecting a configuration.
 
-## 20. Checklist triển khai và vận hành
+## 20. Deployment and Operations Checklist
 
-- Tất cả application node dùng cùng Redis/database HA endpoint, namespace, schema và serializer.
-- Không dùng sticky session thay cho shared repository.
-- Xác định Redis Sentinel hay Cluster và hiểu mô hình replication của từng shard/primary.
-- Với JDBC, dùng writer endpoint được HA manager quản lý và kiểm tra connection pool sau failover.
-- Xác định RPO/RTO cho session và phân loại dữ liệu nào có thể mất.
-- Không route session reads sang replica nếu chưa chấp nhận stale-read và đã kiểm thử login/logout.
-- Hiểu rằng `FlushMode.IMMEDIATE` không bảo đảm replica đã nhận hoặc ghi bền vững.
-- Theo dõi replication lag, failover, persistence, pool health và repository error rate.
-- Retry có backoff, giới hạn và idempotency; xử lý kết quả commit không rõ.
-- Giữ dữ liệu tài chính/nghiệp vụ quan trọng ngoài session; session chỉ giữ ID hoặc trạng thái tạm.
-- Kiểm thử failover, logout, expiry, event listener, rolling deployment và concurrent requests.
-- Có runbook promote/failback, backup/restore và đối soát dữ liệu sau sự cố.
+- All application nodes use the same Redis/database HA endpoint, namespace, schema, and serializer.
+- Never replace a shared repository with sticky sessions.
+- Decide between Redis Sentinel or Cluster and understand replication behavior per primary/shard.
+- For JDBC, use the writer endpoint managed by the HA manager and verify connection pools after failover.
+- Define RPO/RTO for sessions and classify which data may be lost.
+- Do not route session reads to replicas without accepting stale reads and testing login/logout flows.
+- Understand that `FlushMode.IMMEDIATE` does not guarantee replicas received or durably persisted writes.
+- Monitor replication lag, failovers, persistence, pool health, and repository error rates.
+- Use bounded retries with backoff and idempotency; handle ambiguous commit outcomes explicitly.
+- Keep critical financial/business data outside the session; store only IDs or temporary state in sessions.
+- Test failover, logout, expiry, event listeners, rolling deployments, and concurrent requests.
+- Maintain runbooks for promotion/failback, backup/restore, and post-incident data reconciliation.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Spring Session giúp nhiều application instance dùng chung session repository; Redis/JDBC HA giúp kho dữ liệu tiếp tục phục vụ khi primary gặp lỗi. Hai lớp này cần được thiết kế cùng nhau nhưng có bảo đảm khác nhau. Replication async có thể làm mất những lần ghi gần nhất khi failover; synchronous replication giảm cửa sổ đó theo semantics cụ thể nhưng có chi phí latency và availability. `SaveMode`/`FlushMode` điều khiển cách Spring Session ghi dữ liệu, không thay thế durability hoặc concurrency control của datastore.
+Spring Session enables multiple application instances to share a session repository; Redis/JDBC HA enables the data store to keep serving when a primary fails. Both layers must be designed together while recognizing their distinct guarantees. Async replication can lose recent writes during failover; synchronous replication narrows that window under specific semantics at the cost of latency and availability. `SaveMode`/`FlushMode` govern how Spring Session writes data, not datastore durability or concurrency control.
 
-Để giới hạn mất cập nhật, cần phân biệt race giữa request với mất write do replication lag, định lượng RPO/RTO, giữ session attributes nhỏ và có thể tái tạo, dùng transaction/version/idempotency cho dữ liệu nghiệp vụ, đồng thời kiểm thử failover thật. Khi primary mới được promote và mọi node kết nối lại đúng topology, request có thể tiếp tục dùng session repository chung với giới hạn mất dữ liệu đã được hiểu và chấp nhận.
+To bound lost updates, distinguish request-level races from replication-lag write loss, quantify RPO/RTO, keep session attributes small and recreatable, enforce transactions/versioning/idempotency for business data, and test real failovers. Once a new primary is promoted and all nodes reconnect to the updated topology, requests can keep using the shared session repository within well-understood and accepted data-loss bounds.

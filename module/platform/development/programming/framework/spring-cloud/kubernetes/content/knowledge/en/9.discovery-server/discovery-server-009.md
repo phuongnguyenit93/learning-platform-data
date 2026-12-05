@@ -1,40 +1,40 @@
-# Giới hạn truy cập và bảo vệ endpoint khám phá
+# Restricting Access and Protecting Discovery Endpoints
 
-> Chương: Discovery Server  
+> Chapter: Discovery Server  
 > Module: SPRING_CLOUD_KUBERNETES
 
-Endpoint khám phá có thể cung cấp tên dịch vụ, địa chỉ instance, cổng và metadata của hệ thống. Vì vậy, quyền đọc danh mục cần được thiết kế cùng với quyền gọi API nghiệp vụ. Một ứng dụng được phép gọi một API sản phẩm chưa đương nhiên cần xem toàn bộ danh mục dịch vụ.
+Discovery endpoints can expose service names, instance addresses, ports, and system metadata. Therefore, catalog read permissions should be designed alongside business API permissions. An application allowed to call a product API does not automatically need to view the entire service catalog.
 
-Spring Cloud Kubernetes Discovery Server đọc dữ liệu Kubernetes và cung cấp giao diện HTTP cho caller. Bài này trình bày cách giới hạn dữ liệu server đọc, giới hạn nguồn kết nối và xác thực, phân quyền request HTTP. Ví dụ sử dụng namespace `platform-discovery` cho server và `shop` cho các ứng dụng được khám phá.
+Spring Cloud Kubernetes Discovery Server reads Kubernetes data and exposes an HTTP interface for callers. This lesson shows how to restrict what the server reads, restrict connection sources, and authenticate and authorize HTTP requests. The examples use the `platform-discovery` namespace for the server and `shop` for discovered applications.
 
-Các manifest, đoạn Java và kết quả kỳ vọng dưới đây là tài liệu thực hành. Chúng chưa được áp dụng hoặc chạy trên một cluster cụ thể. Ví dụ Java dành cho bản build tùy biến dùng Spring Boot 3.x, WebFlux và Spring Security 6.x, cùng bộ Spring Cloud Kubernetes tương thích do dự án quản lý.
+The manifests, Java snippets, and expected outcomes below are practice materials. They have not been applied or executed on a specific cluster. The Java examples are for a custom build using Spring Boot 3.x, WebFlux, and Spring Security 6.x, alongside a compatible Spring Cloud Kubernetes set managed by the project.
 
-## 1. Mục tiêu bảo vệ
+## 1. Protection Goals
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định thông tin có thể bị công bố qua API khám phá.
-- Phân biệt quyền Kubernetes của server với quyền HTTP của caller.
-- Viết NetworkPolicy giới hạn nguồn kết nối theo namespace và nhãn Pod.
-- Thiết kế xác thực máy với máy và quyền đọc discovery.
-- Bảo vệ TLS, credential, metadata và endpoint quản trị.
-- Xây dựng phép kiểm tra cho cả request được phép và request phải bị từ chối.
+- Identify what information can be exposed through discovery APIs.
+- Distinguish the server's Kubernetes permissions from callers' HTTP permissions.
+- Write NetworkPolicies restricting connection sources by namespace and Pod labels.
+- Design machine-to-machine authentication and discovery read permissions.
+- Protect TLS, credentials, metadata, and management endpoints.
+- Construct verification tests for both allowed requests and requests that must be denied.
 
-Trong tình huống minh họa, `orders` cần khám phá các instance của `catalog`. Một Pod khác, dù cùng cluster, không mặc nhiên được quyền nhận danh mục đó.
+In the illustrative scenario, `orders` needs to discover `catalog` instances. Another Pod, even in the same cluster, is not implicitly authorized to receive that catalog.
 
-## 2. Xác định những endpoint và dữ liệu cần bảo vệ
+## 2. Identifying Endpoints and Data to Protect
 
-Các đường dẫn HTTP discovery được tài liệu Spring mô tả gồm:
+The HTTP discovery paths described in Spring's documentation include:
 
-| Endpoint | Dữ liệu trả về |
+| Endpoint | Data returned |
 | --- | --- |
-| `GET /apps` | Danh mục dịch vụ cùng các instance |
-| `GET /apps/{name}` | Các instance của một dịch vụ |
-| `GET /app/{name}/{instanceid}` | Thông tin một instance |
+| `GET /apps` | Service catalog along with instances |
+| `GET /apps/{name}` | Instances of a single service |
+| `GET /app/{name}/{instanceid}` | Information for a single instance |
 
-Đường dẫn cuối sử dụng `app` ở dạng số ít. Xem [giao diện Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html#_endpoints).
+The last path uses singular `app`. See [Discovery Server interface](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html#_endpoints).
 
-Một response có thể chứa thông tin như:
+A response may contain information such as:
 
 ```json
 {
@@ -49,51 +49,51 @@ Một response có thể chứa thông tin như:
 }
 ```
 
-Đây là dữ liệu minh họa đã rút gọn. Nó đủ để thấy ba dạng thông tin cần xét:
+This is abbreviated illustrative data. It is enough to show three types of information to consider:
 
-- **Danh tính dịch vụ:** tên ứng dụng và namespace có thể bộc lộ cấu trúc hệ thống.
-- **Vị trí mạng:** host và cổng giúp xác định các đích kết nối nội bộ.
-- **Metadata:** label hoặc annotation có thể mang thông tin triển khai ngoài nhu cầu discovery.
+- **Service identity:** application names and namespaces can reveal system structure.
+- **Network location:** hosts and ports help identify internal connection targets.
+- **Metadata:** labels or annotations can carry deployment details beyond discovery needs.
 
-Với ví dụ này, hãy xác định trước caller cần xem danh mục nào, trường dữ liệu nào phục vụ lựa chọn instance và trường nào có thể bỏ. Việc response chỉ phục vụ thao tác đọc vẫn cần phân quyền khi dữ liệu có giá trị nội bộ.
+For this example, determine upfront which catalog callers need to see, which data fields serve instance selection, and which fields can be omitted. Even read-only responses require authorization when the data has internal value.
 
-## 3. Ba ranh giới cần kiểm soát độc lập
+## 3. Three Boundaries to Control Independently
 
 ```mermaid
 flowchart LR
-    C["orders trong shop"] -->|"1. Nguồn mạng được phép + TLS"| S["Discovery Server có bảo vệ HTTP"]
-    S -->|"2. Kiểm tra danh tính và quyền discovery.read"| H["Handler discovery"]
-    H -->|"3. ServiceAccount và RBAC"| K["Kubernetes API"]
-    H -->|"Danh mục trong phạm vi cho phép"| C
+    C["orders in shop"] -->|"1. Permitted network source + TLS"| S["Discovery Server with HTTP protection"]
+    S -->|"2. Verify identity and discovery.read permission"| H["Discovery handler"]
+    H -->|"3. ServiceAccount and RBAC"| K["Kubernetes API"]
+    H -->|"Catalog within allowed scope"| C
 ```
 
-| Ranh giới | Câu hỏi cần trả lời | Cơ chế minh họa |
+| Boundary | Question to answer | Illustrative mechanism |
 | --- | --- | --- |
-| Mạng | Pod nào có thể mở kết nối tới server? | ClusterIP và NetworkPolicy |
-| HTTP | Danh tính nào được đọc endpoint discovery? | JWT, kiểm tra audience và scope |
-| Kubernetes API | Server được đọc tài nguyên trong phạm vi nào? | ServiceAccount, Role và RoleBinding |
+| Network | Which Pods can open a connection to the server? | ClusterIP and NetworkPolicy |
+| HTTP | Which identities may read discovery endpoints? | JWT, audience validation, and scopes |
+| Kubernetes API | Which resources and scope may the server read? | ServiceAccount, Role, and RoleBinding |
 
-Từ luồng trên có thể rút ra những giới hạn thực tế:
+From the flow above, practical limits follow:
 
-- Chỉ cấp một Role hẹp cho server vẫn để lại câu hỏi ai được gọi API HTTP của nó.
-- Chỉ kiểm tra JWT vẫn để lại câu hỏi phạm vi dữ liệu mà server đã đọc và công bố.
-- Chỉ giới hạn mạng theo nhãn Pod vẫn để lại câu hỏi ai được tạo hoặc sửa workload mang nhãn đó.
+- Granting only a narrow Role to the server still leaves open who may call its HTTP API.
+- Checking only a JWT still leaves open what data scope the server read and published.
+- Restricting network traffic only by Pod labels still leaves open who may create or modify workloads carrying those labels.
 
-Các cơ chế bổ sung cho nhau. Khi đánh giá thiết kế, phải xác định rõ mỗi cơ chế đang đưa ra quyết định tại ranh giới nào.
+These mechanisms complement each other. When reviewing a design, explicitly identify which boundary each mechanism enforces.
 
-### 3.1. Danh tính Kubernetes và danh tính HTTP
+### 3.1. Kubernetes Identity and HTTP Identity
 
-ServiceAccount của Discovery Server là danh tính dùng để đọc Kubernetes API trong ví dụ. Access token của `orders` là credential mà server kiểm tra khi nhận request HTTP.
+Discovery Server's ServiceAccount is the identity used to read the Kubernetes API in the example. `orders`'s access token is the credential the server checks upon receiving an HTTP request.
 
-Không suy ra rằng một token ServiceAccount bất kỳ sẽ được Discovery Server tự chấp nhận. Nếu muốn dùng danh tính workload hoặc xác thực dựa trên Kubernetes token, phải thiết kế bên kiểm tra, audience và cách ánh xạ quyền tương ứng.
+Do not assume an arbitrary ServiceAccount token is automatically accepted by Discovery Server. If you intend to use workload identity or Kubernetes-token-based authentication, design the verifier, audience, and permission mapping explicitly.
 
-Tương tự, RoleBinding của `orders` không tự được áp dụng cho `GET /apps/catalog`. Trong mô hình HTTP, ứng dụng server hoặc lớp bảo vệ trước nó phải đưa ra quyết định phân quyền request.
+Similarly, `orders`'s RoleBinding is not automatically enforced on `GET /apps/catalog`. In the HTTP model, the server application or a protection layer in front of it must make the request authorization decision.
 
-## 4. Giới hạn phạm vi server đọc từ Kubernetes
+## 4. Restricting the Scope the Server Reads from Kubernetes
 
-Trong mô hình HTTP discovery, phạm vi namespace tìm kiếm được cấu hình ở phía server. Tài liệu Spring mô tả sự khác biệt này trong [cấu hình DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+In the HTTP discovery model, the search namespace scope is configured on the server side. Spring's documentation describes this distinction in [DiscoveryClient configuration](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Cấu hình minh họa cho server:
+Illustrative server configuration:
 
 ```yaml
 spring:
@@ -105,7 +105,7 @@ spring:
           - shop
 ```
 
-Kết hợp phạm vi đó với một ServiceAccount chuyên dụng:
+Pair that scope with a dedicated ServiceAccount:
 
 ```yaml
 apiVersion: v1
@@ -139,7 +139,7 @@ roleRef:
   name: discovery-reader
 ```
 
-Role trên minh họa một triển khai đọc tài nguyên `Endpoints`. Nếu phiên bản và chế độ server thực tế sử dụng `EndpointSlice`, bổ sung quy tắc cần thiết rồi loại các quyền không còn dùng:
+The Role above illustrates a deployment reading `Endpoints` resources. If the actual server version and mode use `EndpointSlice`, add the required rule and remove unused permissions:
 
 ```yaml
 - apiGroups: ["discovery.k8s.io"]
@@ -147,19 +147,19 @@ Role trên minh họa một triển khai đọc tài nguyên `Endpoints`. Nếu 
   verbs: ["get", "list", "watch"]
 ```
 
-Không coi việc cấp đồng thời mọi tài nguyên là định nghĩa của quyền tối thiểu. Cần đối chiếu tài nguyên được server thực sự sử dụng. Tài liệu [quyền của Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html#_permissions) nêu các thao tác đọc cần thiết cho discovery.
+Do not treat granting every resource simultaneously as the definition of least privilege. Cross-check which resources the server actually uses. The [Discovery Server permissions](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html#_permissions) documentation lists the read operations needed for discovery.
 
-Deployment của server phải tham chiếu ServiceAccount đó tại `spec.template.spec.serviceAccountName`. Trong ví dụ, server cần credential để đọc Kubernetes API; không tắt mount token của server một cách máy móc khi chưa có phương thức xác thực thay thế.
+The server's Deployment must reference that ServiceAccount at `spec.template.spec.serviceAccountName`. In the example, the server needs credentials to read the Kubernetes API; do not mechanically disable token mounting on the server without an alternative authentication method.
 
-Role có phạm vi namespace; RoleBinding có thể tham chiếu một ServiceAccount ở namespace khác. Quyền RBAC có tính cộng gộp, nên cần xét các binding khác của cùng danh tính. Xem [RBAC Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Roles are namespaced; a RoleBinding can reference a ServiceAccount in another namespace. RBAC permissions are additive, so inspect any other bindings for the same identity. See [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Với chức năng discovery trong bài, không có nhu cầu cấp quyền sửa workload hoặc liệt kê Secret. Nếu server còn thực hiện chức năng khác, hãy ghi rõ lý do và tách yêu cầu quyền của chức năng đó.
+For the discovery function in this lesson, there is no need to grant workload modification or Secret listing permissions. If the server performs other functions, document the reason and separate those functions' permission requirements.
 
-## 5. Giới hạn đường mạng tới server
+## 5. Restricting Network Paths to the Server
 
-### 5.1. Công bố bằng Service nội bộ
+### 5.1. Exposing via an Internal Service
 
-Bản server tùy biến của lab sẽ nghe HTTPS tại cổng 8443. Service ánh xạ cổng 443 tới cổng này:
+The lab's custom server build will listen for HTTPS on port 8443. The Service maps port 443 to this port:
 
 ```yaml
 apiVersion: v1
@@ -178,13 +178,13 @@ spec:
       protocol: TCP
 ```
 
-Cổng 8443 ở đây là lựa chọn của lab. Phải cấu hình tiến trình server tương ứng; riêng tên `https` của Service không bật TLS.
+Port 8443 here is the lab's choice. Configure the server process accordingly; naming the Service port `https` alone does not enable TLS.
 
-Dùng ClusterIP giúp giữ đường công bố Service ở phạm vi nội bộ theo mô hình mạng cluster. Việc giới hạn caller bên trong cluster vẫn cần chính sách riêng. Đồng thời kiểm tra hệ thống có Ingress, Gateway, NodePort, hostPort hoặc đường công bố khác tới cùng backend hay không.
+Using ClusterIP keeps Service exposure internal per the cluster network model. Restricting in-cluster callers still requires dedicated policies. Also check whether the system has any Ingress, Gateway, NodePort, hostPort, or other exposure paths to the same backend.
 
-### 5.2. Chỉ cho một nhóm Pod mở kết nối
+### 5.2. Allowing Only a Specific Group of Pods to Connect
 
-Policy minh họa:
+Illustrative policy:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -212,36 +212,36 @@ spec:
           port: 8443
 ```
 
-Hai selector nằm trong cùng một phần tử `from`: nguồn phải đồng thời thuộc namespace `shop` và có các nhãn Pod được chỉ định. Nếu tách thành hai phần tử, tập nguồn cho phép sẽ rộng hơn theo cách kết hợp OR.
+Both selectors are inside the same `from` item: the source must simultaneously belong to the `shop` namespace and carry the specified Pod labels. Splitting them into two items widens the allowed source set via OR semantics.
 
-Policy chọn cổng đích của Pod là 8443, tương ứng với `targetPort` của Service. Cần kiểm tra mạng cluster thực sự hỗ trợ và thực thi NetworkPolicy; chỉ tạo thành công đối tượng policy chưa chứng minh traffic đã bị chặn.
+The policy targets Pod port 8443, matching the Service's `targetPort`. Verify that the cluster network actually supports and enforces NetworkPolicy; merely creating the policy object successfully does not prove traffic is blocked.
 
-NetworkPolicy có tính cộng gộp: policy khác có thể cho phép thêm nguồn. Kết nối cũng chịu egress policy của Pod nguồn nếu có. Các quy tắc và cách kết hợp được mô tả trong [NetworkPolicy Kubernetes](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+NetworkPolicies are additive: another policy can allow additional sources. Connections are also subject to the source Pod's egress policies if present. Rules and combination semantics are described in [Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Ví dụ này chỉ cấu hình ingress. Nếu môi trường đã giới hạn egress, cần cho phép đúng các kết nối phụ thuộc như caller tới server, server tới Kubernetes API, DNS và nơi cung cấp khóa xác minh JWT. Không mở egress toàn bộ chỉ để che một lỗi kết nối chưa xác định.
+This example only configures ingress. If the environment restricts egress as well, allow the exact dependent connections such as caller to server, server to Kubernetes API, DNS, and the JWT verification key provider. Do not open all egress just to hide an unidentified connection failure.
 
-### 5.3. Nhãn là một phần của chính sách vận hành
+### 5.3. Labels Are Part of Operational Policy
 
-Policy trên giả định quyền tạo workload và quyền sửa nhãn được kiểm soát. Một người có thể tạo Pod mang nhãn `app: orders` trong namespace `shop` có thể khiến Pod đó thỏa điều kiện mạng.
+The policy above assumes workload creation and label modification permissions are controlled. Someone able to create a Pod labeled `app: orders` in the `shop` namespace could make that Pod satisfy the network condition.
 
-Vì vậy, hãy xem nhãn như dữ liệu phục vụ lựa chọn nguồn mạng. Xác thực HTTP vẫn cần kiểm tra credential của caller. Với các ranh giới tin cậy chặt hơn, có thể đánh giá danh tính workload và mTLS theo cơ chế của nền tảng.
+Therefore, treat labels as network source selection metadata. HTTP authentication still needs to verify caller credentials. For tighter trust boundaries, evaluate workload identity and mTLS using platform mechanisms.
 
-## 6. Thêm xác thực và phân quyền HTTP
+## 6. Adding HTTP Authentication and Authorization
 
-Có hai cách bố trí thường gặp:
+There are two common layouts:
 
-| Bố trí | Điểm cần kiểm soát |
+| Layout | What to control |
 | --- | --- |
-| Bảo vệ ngay trong bản server tùy biến | Dependency bảo mật, filter chain, cấu hình token và TLS của server |
-| Bảo vệ tại proxy hoặc gateway phía trước | Cơ chế xác thực ở proxy, đường tới backend và khả năng caller bỏ qua proxy |
+| Protect directly inside a custom server build | Security dependencies, filter chain, token configuration, and server TLS |
+| Protect at a proxy or gateway in front | Proxy authentication mechanism, path to backend, and whether callers can bypass proxy |
 
-Nếu dùng proxy, backend phải chỉ nhận kết nối từ các thành phần được chỉ định. Một endpoint đi qua proxy yêu cầu đăng nhập nhưng vẫn có một Service khác gọi thẳng backend chưa tạo được ranh giới bảo vệ đầy đủ.
+If using a proxy, the backend must accept connections only from designated components. An endpoint behind a proxy requiring login while another Service can call the backend directly does not establish a complete security boundary.
 
-Ví dụ sau chọn cách bảo vệ trong server để minh họa rõ quyết định tại từng request. Mã nguồn Discovery Server được Spring công bố sử dụng WebFlux; có thể tham khảo [khai báo dependency của dự án](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/main/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-discoveryserver/pom.xml). Khi triển khai, cần làm việc với đúng release đã chọn, thay vì sử dụng nhánh phát triển làm phiên bản triển khai.
+The example below chooses in-server protection to clearly illustrate per-request decisions. The Discovery Server source published by Spring uses WebFlux; see the [project dependency declaration](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/main/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-discoveryserver/pom.xml). When deploying, work with the exact chosen release rather than using the development branch as a deployment version.
 
-### 6.1. Điều kiện của bản build tùy biến
+### 6.1. Prerequisites for a Custom Build
 
-Bổ sung hỗ trợ OAuth2 Resource Server vào dự án server đã quản lý bộ phiên bản tương thích:
+Add OAuth2 Resource Server support to a server project already managing compatible versions:
 
 ```xml
 <dependency>
@@ -250,25 +250,25 @@ Bổ sung hỗ trợ OAuth2 Resource Server vào dự án server đã quản lý
 </dependency>
 ```
 
-Đây là dependency minh họa cho nền Spring Boot 3.x của bài. Bản build cần có các thành phần Spring Security cho Resource Server và xác minh JWT tương ứng. Không giả định một image Discovery Server bất kỳ đã chứa dependency hoặc tự nạp lớp Java bên dưới.
+This is an illustrative dependency for the lesson's Spring Boot 3.x base. The build needs the Spring Security components for Resource Server and corresponding JWT verification. Do not assume an arbitrary prebuilt Discovery Server image already contains this dependency or automatically loads the Java classes below.
 
-Chỉ truyền `spring.security.user.password` hoặc một biến môi trường có tên gợi ý bảo mật không chứng minh endpoint đã được bảo vệ. Hành vi còn phụ thuộc classpath và cấu hình security thực sự được nạp. Xem [tích hợp Spring Security của Spring Boot](https://docs.spring.io/spring-boot/reference/web/spring-security.html).
+Simply passing `spring.security.user.password` or an environment variable with a security-sounding name does not prove endpoints are protected. Behavior still depends on the classpath and security configuration actually loaded. See [Spring Boot Spring Security integration](https://docs.spring.io/spring-boot/reference/web/spring-security.html).
 
-### 6.2. Hợp đồng access token của lab
+### 6.2. The Lab's Access Token Contract
 
-Lab sử dụng access token có các điều kiện:
+The lab uses an access token with these conditions:
 
-| Thuộc tính | Điều kiện minh họa |
+| Attribute | Illustrative condition |
 | --- | --- |
-| Chữ ký | Hợp lệ theo khóa của nơi cấp token được tin cậy |
-| `iss` | Khớp issuer đã cấu hình |
-| `aud` | Có giá trị `discovery-api` |
-| Thời hạn | Token còn hiệu lực theo các validator thời gian |
-| Quyền | Có scope `discovery.read` |
+| Signature | Valid against the trusted token issuer's keys |
+| `iss` | Matches configured issuer |
+| `aud` | Contains value `discovery-api` |
+| Expiration | Token is still valid per time validators |
+| Permission | Contains scope `discovery.read` |
 
-Các giá trị này cần được thống nhất với hệ thống cấp token. Một JWT có cấu trúc đọc được chưa đủ để đáp ứng hợp đồng.
+These values must be aligned with the token issuer. A syntactically readable JWT is not enough to satisfy the contract.
 
-Ví dụ claim đã rút gọn, không phải token sử dụng thật:
+Abbreviated claim example, not a real usable token:
 
 ```json
 {
@@ -279,9 +279,9 @@ Ví dụ claim đã rút gọn, không phải token sử dụng thật:
 }
 ```
 
-Dùng access token dành cho API và audience phù hợp. Không lấy một ID token hoặc một token dành cho API khác để thay thế chỉ vì nó cũng ở định dạng JWT.
+Use an access token issued for the appropriate API and audience. Do not substitute an ID token or a token meant for another API merely because it is also in JWT format.
 
-### 6.3. Security filter chain và validator
+### 6.3. Security Filter Chain and Validator
 
 ```java
 package example.discovery.security;
@@ -351,32 +351,32 @@ public class DiscoveryEndpointSecurity {
 }
 ```
 
-Các property dưới `app.security.jwt` là property tự định nghĩa của ví dụ, được đọc bởi các tham số `@Value`. Chúng không phải tên cấu hình bảo mật tích hợp sẵn của Spring Cloud Kubernetes.
+Properties under `app.security.jwt` are custom example properties read by the `@Value` parameters. They are not built-in security configuration property names of Spring Cloud Kubernetes.
 
-Validator audience được ghép với bộ validator mặc định có issuer, giữ việc kiểm tra thời gian và issuer. Decoder vẫn thực hiện xác minh chữ ký. Spring Security ánh xạ scope sang authority với tiền tố `SCOPE_`; xem [JWT Resource Server cho WebFlux](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html).
+The audience validator is combined with the default validator with issuer, preserving time and issuer checks. The decoder still verifies signatures. Spring Security maps scopes to authorities with the `SCOPE_` prefix; see [JWT Resource Server for WebFlux](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html).
 
-Rule chỉ cho phép GET trên các đường dẫn đã liệt kê và từ chối phần còn lại. Thứ tự rule cần được giữ có chủ đích vì quy tắc được xét theo thứ tự. Xem [phân quyền request trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html).
+The rules allow only GET on the listed paths and deny everything else. Rule order must be maintained intentionally because rules are evaluated in order. See [request authorization in WebFlux](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html).
 
-Mẫu giữ cơ chế CSRF mặc định. Các endpoint discovery được cho phép ở đây chỉ dùng GET; không cần vô hiệu hóa CSRF trên toàn ứng dụng chỉ để phục vụ những request đó.
+The sample keeps the default CSRF mechanism. The discovery endpoints permitted here only use GET; there is no need to disable CSRF application-wide solely for those requests.
 
-Hai endpoint probe được cho phép truy cập không có token theo quyết định của lab. Phần sau giới hạn thông tin health được công bố; dữ liệu discovery vẫn yêu cầu quyền đọc.
+The two probe endpoints are allowed without a token by lab decision. A later section restricts the health info exposed; discovery data still requires read permission.
 
-### 6.4. Phạm vi dữ liệu sau khi đã xác thực
+### 6.4. Data Scope After Authentication
 
-Trong mẫu, `discovery.read` cho phép đọc toàn bộ danh mục mà server này công bố. Scope đó không tự tạo ra bộ lọc chỉ dành cho từng service hoặc namespace.
+In the sample, `discovery.read` allows reading the entire catalog published by this server. That scope does not automatically create a per-service or per-namespace filter.
 
-Nếu cần `orders` chỉ thấy `catalog`, phải thiết kế thêm chính sách ở mức dữ liệu hoặc bố trí server có phạm vi riêng. Cần xử lý đồng thời:
+If `orders` should see only `catalog`, design additional data-level policies or deploy servers with separate scopes. Handle all of these together:
 
-- Danh mục tổng tại `/apps`.
-- Danh sách instance tại `/apps/{name}`.
-- Tra cứu instance riêng tại `/app/{name}/{instanceid}`.
-- Các đường discovery bổ sung mà phiên bản hoặc tính năng đang dùng thực sự yêu cầu.
+- Full catalog at `/apps`.
+- Instance list at `/apps/{name}`.
+- Single-instance lookup at `/app/{name}/{instanceid}`.
+- Any additional discovery paths actually required by the version or active features.
 
-Chặn riêng một đường tra cứu cụ thể vẫn có thể để dữ liệu xuất hiện qua danh mục tổng. Đồng thời, thu hẹp endpoint mà không xét cách HTTP DiscoveryClient làm việc có thể làm caller lỗi. Cần kiểm tra đầy đủ luồng discovery của client/server được lựa chọn, bao gồm tính năng catalog watch nếu bật.
+Blocking one specific lookup path alone can still leave data visible via the full catalog. Conversely, restricting endpoints without considering how HTTP DiscoveryClient operates can break callers. Verify the full discovery flow of the chosen client/server, including catalog watch if enabled.
 
-## 7. Bật TLS và giới hạn health endpoint
+## 7. Enabling TLS and Restricting Health Endpoints
 
-Cấu hình minh họa bổ sung cho bản server tùy biến:
+Additional illustrative configuration for the custom server build:
 
 ```yaml
 server:
@@ -406,19 +406,19 @@ management:
       show-components: never
 ```
 
-URL issuer và JWK Set URI là địa chỉ minh họa; thay bằng địa chỉ của nhà cung cấp danh tính thực tế. Kết nối lấy khóa cũng cần sử dụng TLS và trust phù hợp.
+The issuer URL and JWK Set URI are illustrative addresses; replace them with your actual identity provider's addresses. Connections fetching keys must also use appropriate TLS and trust settings.
 
-Spring Boot hỗ trợ cấu hình TLS bằng certificate và private key theo [hướng dẫn embedded web server](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.configure-ssl). Chứng thư phục vụ discovery phải có SAN phù hợp với tên caller dùng, chẳng hạn:
+Spring Boot supports configuring TLS with certificates and private keys per the [embedded web server guide](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.configure-ssl). The certificate serving discovery must have a SAN matching the name callers use, such as:
 
 ```text
 kubernetes-discovery.platform-discovery.svc.cluster.local
 ```
 
-Đuôi domain trên là giả định của lab. Caller phải tin CA cấp chứng thư; không coi việc bỏ kiểm tra chứng thư là cách khắc phục lâu dài cho lỗi trust hoặc tên host.
+The domain suffix above is a lab assumption. Callers must trust the CA issuing the certificate; never treat disabling certificate verification as a long-term fix for trust or hostname errors.
 
-### 7.1. Gắn vật liệu TLS từ Secret
+### 7.1. Mounting TLS Material from a Secret
 
-Một phần của Pod template trong Deployment:
+Excerpt of the Pod template in the Deployment:
 
 ```yaml
 spec:
@@ -445,28 +445,28 @@ spec:
         secretName: discovery-serving-tls
 ```
 
-Đây là trích đoạn đặt dưới `spec.template` của Deployment, không phải một Deployment hoàn chỉnh. Secret `discovery-serving-tls` phải được chuẩn bị trong `platform-discovery`, với các key chứa certificate và private key theo đường dẫn đã cấu hình. Image tùy biến, cấu hình, labels và các trường triển khai khác phải được bổ sung tương ứng.
+This is an excerpt placed under `spec.template` of the Deployment, not a complete Deployment. The Secret `discovery-serving-tls` must be prepared in `platform-discovery` with keys containing the certificate and private key matching the configured paths. Custom image, configuration, labels, and other deployment fields must be added accordingly.
 
-Quyền đọc Kubernetes phục vụ discovery vẫn giới hạn theo Role đã thiết kế. Việc kubelet gắn một Secret đã khai báo vào Pod không đồng nghĩa tiến trình discovery cần quyền API để liệt kê mọi Secret.
+Kubernetes read permissions for discovery remain scoped to the designed Role. Kubelet mounting a declared Secret into a Pod does not mean the discovery process needs API permissions to list all Secrets.
 
-### 7.2. Health và dữ liệu quản trị
+### 7.2. Health and Management Data
 
-Actuator có cơ chế exposure và phân quyền riêng. Cấu hình exposure của Actuator không dùng để đóng các route `/apps` của controller discovery. Xem [endpoint và Kubernetes probe trong Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+Actuator has its own exposure and authorization mechanisms. Actuator's exposure configuration does not close the discovery controller's `/apps` routes. See [endpoints and Kubernetes probes in Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-Trong ví dụ:
+In the example:
 
-- Chỉ expose Actuator health qua HTTP.
-- Không trả chi tiết hoặc danh sách thành phần health.
-- Chỉ hai route probe được filter chain cho phép không có token.
-- `/actuator/health` tổng và các route quản trị khác không nằm trong rule cho phép.
+- Only Actuator health is exposed over HTTP.
+- No health details or component lists are returned.
+- Only the two probe routes are permitted by the filter chain without a token.
+- Root `/actuator/health` and other management routes are not in the permit rule.
 
-Cần kiểm tra probe hoạt động sau khi bật TLS, đổi cổng hoặc thay policy mạng. Probe thành công cho biết phép kiểm tra health của nó đạt điều kiện; cần phép kiểm tra riêng để chứng minh JWT và quyền discovery được thực thi.
+Verify probes work after enabling TLS, changing ports, or updating network policies. A passing probe indicates its health check passes; separate tests are needed to prove JWT and discovery permissions are enforced.
 
-## 8. Giảm dữ liệu công bố và bảo vệ credential
+## 8. Reducing Published Data and Protecting Credentials
 
-### 8.1. Metadata chỉ nên chứa thông tin cần thiết
+### 8.1. Metadata Should Contain Only Needed Information
 
-Có thể đánh giá cấu hình metadata phía server như sau:
+You can evaluate server-side metadata configuration as follows:
 
 ```yaml
 spring:
@@ -481,64 +481,64 @@ spring:
           add-pod-annotations: false
 ```
 
-Đây là lựa chọn minh họa khi caller không cần metadata bổ sung. Trước khi sử dụng, xác định metadata nào đang được dùng để lọc hoặc chọn instance; tắt một trường đang được caller sử dụng có thể làm thay đổi hành vi. Các property được liệt kê trong [phụ lục Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+This is an illustrative choice when callers do not need extra metadata. Before applying, verify which metadata is currently used for filtering or instance selection; turning off a field callers rely on can alter behavior. Properties are listed in the [Spring Cloud Kubernetes appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Các quy tắc này không xóa nhu cầu phân quyền response. Caller được cấp quyền vẫn có thể nhận tên dịch vụ, host và port theo hợp đồng discovery.
+These rules do not remove the need to authorize responses. Authorized callers still receive service names, hosts, and ports per the discovery contract.
 
-Không đặt mật khẩu, access token hoặc private key vào label/annotation. Một giá trị cấu hình có nguồn từ Secret cũng phải được giữ kín sau khi ứng dụng đọc vào bộ nhớ hoặc biến môi trường.
+Do not place passwords, access tokens, or private keys in labels/annotations. Any configuration value sourced from a Secret must also remain confidential after the application loads it into memory or environment variables.
 
-### 8.2. Quản lý token và khóa
+### 8.2. Managing Tokens and Keys
 
-Các quyết định cần có cho lab khi chuyển sang môi trường vận hành:
+Decisions required for the lab when moving to an operational environment:
 
-| Loại dữ liệu | Cách quản lý cần xác định |
+| Data type | Management approach to define |
 | --- | --- |
-| Private key TLS | Lưu trong cơ chế Secret được kiểm soát; chỉ mount cho thành phần cần dùng |
-| Access token của caller | Cấp theo danh tính caller, thời hạn phù hợp và cơ chế cấp lại |
-| Khóa công khai xác minh JWT | Lấy từ nguồn tin cậy, có kế hoạch xử lý xoay khóa |
-| CA tin cậy phía caller | Phân phối và cập nhật theo quy trình chứng thư |
-| Credential cấp token | Hạn chế quyền truy cập, phạm vi và nơi sử dụng |
+| TLS private key | Store in a controlled Secret mechanism; mount only to components that need it |
+| Caller access token | Issued per caller identity, with appropriate lifetime and renewal mechanism |
+| JWT verification public key | Retrieved from a trusted source, with a key-rotation handling plan |
+| Caller-side trusted CA | Distributed and updated per certificate lifecycle process |
+| Token-issuing credentials | Restrict access permissions, scope, and usage locations |
 
-Secret sử dụng base64 để biểu diễn dữ liệu; base64 không tạo tính bí mật. Cần quản lý quyền truy cập, lưu trữ và việc sử dụng giá trị Secret theo [hướng dẫn Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+Secrets use base64 to encode data; base64 does not provide secrecy. Manage access permissions, storage, and Secret usage according to [Kubernetes Secrets good practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Không đưa token vào URL truy vấn hoặc nội dung log. Ưu tiên cơ chế truyền credential tránh in giá trị ra terminal, bản ghi lệnh hoặc báo cáo lỗi. Việc đọc credential từ một file cũng cần quyền file, quyền mount và thời hạn thích hợp.
+Do not put tokens into query URLs or log contents. Prefer credential passing mechanisms that avoid printing values to terminals, command logs, or error reports. Reading credentials from a file also requires appropriate file permissions, mount permissions, and lifetime limits.
 
-### 8.3. Tích hợp credential vào HTTP DiscoveryClient
+### 8.3. Integrating Credentials into HTTP DiscoveryClient
 
-URL cấu hình của caller phải trỏ tới điểm HTTPS được bảo vệ. Ngoài URL và CA trust, còn cần cơ chế đưa access token hoặc credential phù hợp vào request discovery.
+The caller's configured URL must point to the protected HTTPS endpoint. In addition to the URL and CA trust, a mechanism is needed to attach the access token or appropriate credentials to discovery requests.
 
-Các bước cần xác định theo phiên bản HTTP client đang dùng:
+Steps to define for the HTTP client version in use:
 
-1. Điểm tích hợp để cấp header xác thực hoặc sử dụng danh tính kết nối.
-2. Cách caller lấy token với audience và quyền dành cho discovery.
-3. Cách cấp lại token trước khi hết hạn.
-4. Cách xử lý khi việc cấp token hoặc discovery thất bại.
-5. Cách bảo đảm mọi đường discovery cần thiết đều đi qua cơ chế đó.
+1. Integration point for supplying authentication headers or using connection identity.
+2. How the caller obtains a token with the audience and permissions meant for discovery.
+3. How the token is renewed before expiration.
+4. How failures to obtain tokens or perform discovery are handled.
+5. How to ensure every required discovery path goes through that mechanism.
 
-Không suy ra rằng cấu hình OAuth2 Resource Server ở phía server sẽ tự cấp token cho caller. Trong ví dụ của bài, hai phía giữ trách nhiệm khác nhau: server kiểm tra token, caller phải gửi credential đúng.
+Do not infer that configuring OAuth2 Resource Server on the server automatically issues tokens to callers. In this lesson's example, the two sides hold different responsibilities: the server validates tokens, while callers must send valid credentials.
 
-## 9. Ma trận kiểm tra quyền truy cập
+## 9. Access Control Test Matrix
 
-Trước khi kiểm tra, cần có server tùy biến, cấu hình, chứng thư, nơi cấp token, ServiceAccount, Service và policy phù hợp. Network plugin phải thực thi NetworkPolicy.
+Before testing, ensure you have the custom server, configuration, certificates, token issuer, ServiceAccount, Service, and policies ready. The network plugin must enforce NetworkPolicy.
 
-Bảng dưới đây ghi **kết quả kỳ vọng của thiết kế**, chưa phải kết quả đã chạy:
+The table below lists **expected design outcomes**, not already-executed results:
 
-| Nguồn và credential | Request | Kỳ vọng |
+| Source and credential | Request | Expectation |
 | --- | --- | --- |
-| Pod orders được phép, không có token | GET /apps | 401 |
-| Pod orders được phép, token sai chữ ký hoặc hết hạn | GET /apps | 401 |
-| Pod orders được phép, token sai issuer hoặc audience | GET /apps/catalog | 401 |
-| Pod orders được phép, token hợp lệ thiếu discovery.read | GET /apps/catalog | 403 |
-| Pod orders được phép, token đủ quyền | GET /apps/catalog | 200 nếu handler và dữ liệu hoạt động đúng |
-| Pod orders được phép, token đủ quyền | GET /app/catalog/{instanceid} | Truy cập được phép; kết quả còn phụ thuộc instance tồn tại |
-| Pod thiếu nhãn cho phép | GET /apps | Bị chặn ở lớp mạng |
-| Pod ở namespace khác | GET /apps | Bị chặn ở lớp mạng |
-| Pod được phép, không có header xác thực | GET /actuator/health/readiness | Không bị yêu cầu JWT; mã health phụ thuộc trạng thái |
-| Pod được phép, token discovery hợp lệ | GET /actuator/env | Bị từ chối theo rule HTTP |
+| Allowed orders Pod, no token | GET /apps | 401 |
+| Allowed orders Pod, bad signature or expired token | GET /apps | 401 |
+| Allowed orders Pod, wrong issuer or audience token | GET /apps/catalog | 401 |
+| Allowed orders Pod, valid token missing discovery.read | GET /apps/catalog | 403 |
+| Allowed orders Pod, token with sufficient permissions | GET /apps/catalog | 200 if handler and data work properly |
+| Allowed orders Pod, token with sufficient permissions | GET /app/catalog/{instanceid} | Access allowed; result also depends on instance existing |
+| Pod missing allowed labels | GET /apps | Blocked at network layer |
+| Pod in another namespace | GET /apps | Blocked at network layer |
+| Allowed Pod, no auth header | GET /actuator/health/readiness | No JWT required; health code depends on state |
+| Allowed Pod, valid discovery token | GET /actuator/env | Denied by HTTP rules |
 
-Kết nối bị chặn mạng thường không cung cấp một mã 403 HTTP từ ứng dụng. Cần phân biệt timeout, lỗi TCP, lỗi TLS và response từ security filter.
+A network-blocked connection typically does not produce an HTTP 403 from the application. Distinguish timeouts, TCP errors, TLS errors, and responses from the security filter.
 
-### 9.1. Quan sát policy và tài nguyên được chọn
+### 9.1. Inspect Policies and Selected Resources
 
 ```powershell
 kubectl -n platform-discovery get service kubernetes-discovery -o yaml
@@ -547,99 +547,99 @@ kubectl -n platform-discovery describe networkpolicy discovery-ingress-from-orde
 kubectl -n shop get pods --show-labels
 ```
 
-Cần đối chiếu Pod đích, cổng đích và các selector với tài nguyên thật. Đồng thời xem toàn bộ policy áp dụng lên server và caller trong môi trường lab để phát hiện rule khác mở rộng hoặc chặn kết nối.
+Cross-check target Pods, target ports, and selectors against actual resources. Also review all policies applying to the server and callers in the lab environment to spot other rules widening or blocking connections.
 
-### 9.2. Kiểm tra từ Pod được phép
+### 9.2. Testing from an Allowed Pod
 
-Giả sử một Pod thử nghiệm có tên `discovery-allowed` trong `shop`, mang nhãn `app: orders` và `discovery-client: "true"`. Pod có công cụ curl, CA tại `/run/discovery-client/ca.crt` và các mount cần thiết.
+Suppose a test Pod named `discovery-allowed` in `shop` carries labels `app: orders` and `discovery-client: "true"`. The Pod has `curl`, the CA at `/run/discovery-client/ca.crt`, and the needed mounts.
 
-Kiểm tra request thiếu token:
+Test a request missing a token:
 
 ```powershell
 kubectl -n shop exec discovery-allowed -- curl --silent --show-error --connect-timeout 3 --max-time 10 --cacert /run/discovery-client/ca.crt --output /dev/null --write-out "%{http_code}" https://kubernetes-discovery.platform-discovery.svc.cluster.local/apps
 ```
 
-Theo mẫu security, kỳ vọng 401. Không dùng tùy chọn bỏ xác minh TLS để làm phép kiểm tra này vượt qua lỗi chứng thư.
+Per the security sample, expect 401. Do not use TLS verification bypass flags to make this test pass a certificate error.
 
-Để kiểm tra token đủ quyền, chuẩn bị riêng một file chỉ chứa dòng header Authorization tại `/run/discovery-client/authorization.header`. Token phải được cấp qua quy trình của lab, không chép giá trị thật vào bài học hoặc log.
+To test a token with sufficient permissions, prepare a separate file containing only the Authorization header line at `/run/discovery-client/authorization.header`. The token must be issued through the lab's flow; never copy real values into lesson materials or logs.
 
-Với phiên bản curl hỗ trợ đọc header từ file:
+With a `curl` version supporting reading headers from a file:
 
 ```powershell
 kubectl -n shop exec discovery-allowed -- curl --silent --show-error --connect-timeout 3 --max-time 10 --cacert /run/discovery-client/ca.crt --header @/run/discovery-client/authorization.header --output /dev/null --write-out "%{http_code}" https://kubernetes-discovery.platform-discovery.svc.cluster.local/apps/catalog
 ```
 
-Lệnh chỉ hiển thị mã HTTP. File header vẫn là dữ liệu nhạy cảm; giới hạn quyền đọc và thời gian tồn tại theo vòng đời token.
+The command only prints the HTTP status code. The header file remains sensitive data; restrict read permissions and lifetime according to the token lifecycle.
 
-Nếu request được phép trả danh sách rỗng, cần kiểm tra phạm vi và dữ liệu discovery riêng. Mã 200 chưa chứng minh có instance đáp ứng nghiệp vụ.
+If an allowed request returns an empty list, check discovery scope and data separately. A 200 code does not prove business-ready instances exist.
 
-### 9.3. Kiểm tra từ Pod bị từ chối
+### 9.3. Testing from a Denied Pod
 
-Chuẩn bị Pod `discovery-denied` trong `shop` với công cụ và CA tương tự, nhưng không mang đủ nhãn được policy cho phép:
+Prepare Pod `discovery-denied` in `shop` with similar tools and CA, but lacking the full set of labels permitted by the policy:
 
 ```powershell
 kubectl -n shop exec discovery-denied -- curl --silent --show-error --connect-timeout 3 --max-time 10 --cacert /run/discovery-client/ca.crt --output /dev/null --write-out "%{http_code}" https://kubernetes-discovery.platform-discovery.svc.cluster.local/apps
 ```
 
-Mục tiêu là chứng minh request không tới HTTP handler do lớp mạng. Tùy cơ chế thực thi, có thể thấy timeout hoặc lỗi kết nối; cần ghi nhận cả exit code và thông báo lỗi. Nếu nhận 401 từ chính Discovery Server, đường mạng vẫn đang cho phép request đó đi tới server.
+The goal is to prove the request does not reach the HTTP handler due to the network layer. Depending on enforcement, you may see a timeout or connection error; record both exit code and error message. If you receive 401 from Discovery Server itself, the network path is still allowing that request to reach the server.
 
-Port-forward từ máy vận hành có thể hữu ích để quan sát HTTP, nhưng không thay thế phép kiểm tra bằng Pod nguồn thật cho NetworkPolicy.
+Port-forwarding from an operator machine can be useful for inspecting HTTP, but does not replace testing from a real source Pod for NetworkPolicy verification.
 
-### 9.4. Kiểm tra quyền của server
+### 9.4. Verifying Server Permissions
 
 ```powershell
 kubectl auth can-i list services -n shop --as=system:serviceaccount:platform-discovery:discovery-reader
 kubectl auth can-i list secrets -n shop --as=system:serviceaccount:platform-discovery:discovery-reader
 ```
 
-Với thiết kế Role của bài và không có binding cấp thêm, kỳ vọng lần lượt là `yes` và `no`. Tài khoản thực hiện lệnh cần quyền impersonation cho `--as`; lỗi thiếu quyền impersonation chưa cho phép kết luận ServiceAccount server thiếu quyền discovery.
+With the lesson's Role design and no extra bindings, expect `yes` and `no` respectively. The account executing the command needs impersonation permissions for `--as`; an impersonation permission error does not allow concluding the server's ServiceAccount lacks discovery permissions.
 
-## 10. Chẩn đoán theo ranh giới phát sinh lỗi
+## 10. Diagnosing by Failure Boundary
 
-| Hiện tượng | Phạm vi cần kiểm tra trước |
+| Symptom | Scope to check first |
 | --- | --- |
-| Timeout từ Pod được phép | NetworkPolicy, egress caller, selector, cổng đích và route |
-| TLS handshake thất bại | CA trust, SAN, tên URL, thời hạn và cấu hình TLS |
-| Không có token mà vẫn đọc được /apps | Security chain được nạp, route thực tế và khả năng đi tới backend khác |
-| Token hợp lệ nhưng nhận 401 | Issuer, audience, chữ ký, thời hạn, nguồn khóa và đồng hồ |
-| Token hợp lệ nhưng nhận 403 | Scope, ánh xạ authority và rule đang khớp |
-| Server ghi lỗi Kubernetes API 403 | ServiceAccount, RoleBinding và tài nguyên server đang đọc |
-| Pod sai nhãn vẫn kết nối được | Policy có chọn đúng Pod đích không, policy khác có mở thêm không, CNI có thực thi không |
-| Probe lỗi sau khi đổi bảo mật | Scheme, cổng, route health và rule cho phép tương ứng |
-| Một nhóm caller thấy dữ liệu của nhóm khác | Phạm vi server, quyền HTTP và thiết kế lọc dữ liệu |
-| Bật policy mới làm server mất dữ liệu | Các đường phụ thuộc bị chặn, đặc biệt API server hoặc nguồn khóa JWT |
+| Timeout from an allowed Pod | NetworkPolicy, caller egress, selectors, target port, and routing |
+| TLS handshake fails | CA trust, SAN, URL hostname, expiration, and TLS config |
+| Can read `/apps` without a token | Loaded security chain, actual route, and whether another path reaches backend |
+| Valid token yet receives 401 | Issuer, audience, signature, expiration, key source, and clock skew |
+| Valid token yet receives 403 | Scope, authority mapping, and matching rules |
+| Server logs Kubernetes API 403 | ServiceAccount, RoleBinding, and resources the server reads |
+| Pod with wrong labels can still connect | Whether policy selects target Pods, whether another policy opens access, whether CNI enforces it |
+| Probes fail after security change | Scheme, port, health route, and corresponding permit rule |
+| One caller group sees another group's data | Server scope, HTTP permissions, and data-filtering design |
+| Enabling new policy causes server to lose data | Blocked dependency paths, especially API server or JWT key source |
 
-Theo dõi riêng số request 401, 403, lỗi TLS, request được phép và lỗi đọc Kubernetes. Log nên có thời điểm, route đã chuẩn hóa, quyết định và mã tương quan; giới hạn việc ghi tên dịch vụ hoặc instance ID nếu chúng thuộc dữ liệu nhạy cảm.
+Track 401 counts, 403 counts, TLS errors, allowed requests, and Kubernetes read errors separately. Logs should include timestamp, normalized route, decision, and correlation ID; limit logging service names or instance IDs if they constitute sensitive data.
 
-Không ghi Authorization header, private key hoặc toàn bộ response discovery vào log thông thường. Nếu đặt rate limit để bảo vệ tài nguyên server, chọn điểm thực thi và giới hạn theo nhu cầu caller; quá giới hạn có thể trả 429 theo chính sách đã cấu hình. Bài không giả định Discovery Server có một property rate limit tích hợp sẵn.
+Never log Authorization headers, private keys, or full discovery responses in normal logs. If adding rate limits to protect server resources, pick the enforcement point and bounds based on caller needs; exceeding limits can return 429 per configured policy. This lesson does not assume Discovery Server has a built-in rate-limit property.
 
-## 11. Thay đổi chính sách và cập nhật cấu hình
+## 11. Policy Changes and Configuration Updates
 
-Bảo vệ endpoint cần được duy trì khi có thay đổi:
+Endpoint protection must be preserved across changes:
 
-- Đổi namespace hoặc labels của orders phải được đối chiếu với policy mạng.
-- Đổi issuer, audience hoặc scope cần được phối hợp với bên cấp token và caller.
-- Xoay khóa TLS cần bảo đảm server nạp vật liệu mới và caller còn tin chuỗi chứng thư.
-- Thu hẹp phạm vi server cần kiểm tra tác động tới danh mục các caller đang dùng.
-- Thêm endpoint hoặc bật catalog watch cần cập nhật rule có chủ đích.
+- Changing `orders`'s namespace or labels must be reconciled with network policies.
+- Changing issuer, audience, or scopes must be coordinated with the token issuer and callers.
+- Rotating TLS keys must ensure the server loads new material and callers still trust the certificate chain.
+- Narrowing server scope requires checking impact on catalogs used by active callers.
+- Adding endpoints or enabling catalog watch requires intentionally updating rules.
 
-Có thể quản lý giá trị không nhạy cảm bằng ConfigMap và vật liệu nhạy cảm bằng Secret phù hợp. Tuy nhiên, một thay đổi đối tượng Kubernetes hoặc sự kiện Configuration Watcher chưa chứng minh filter chain, JWT decoder hay bộ nạp TLS đã áp dụng giá trị mới. Phải xác định cơ chế reload, refresh hoặc rollout mà bản build hỗ trợ và kiểm tra hành vi sau cập nhật.
+Non-sensitive values can be managed with ConfigMaps and sensitive material with appropriate Secrets. However, a Kubernetes resource change or Configuration Watcher event does not prove the security filter chain, JWT decoder, or TLS loader has applied the new values. Identify the reload, refresh, or rollout mechanism supported by your build and verify behavior after updates.
 
-Nếu dùng proxy hoặc gateway, hãy kiểm tra cả đường vào được công bố lẫn đường gọi thẳng backend. Việc thêm một cơ chế bảo vệ ở ngoài cần đi cùng việc đóng những đường vòng có thể bỏ qua nó.
+If using a proxy or gateway, inspect both the exposed entry path and any direct backend path. Adding an outer protection mechanism must go hand in hand with closing bypass paths around it.
 
-## 12. Tự kiểm tra thiết kế trước khi triển khai
+## 12. Design Self-Check Before Deployment
 
-Một thiết kế hoàn chỉnh cần trả lời được:
+A complete design should be able to answer:
 
-1. Server được phép đọc tài nguyên nào và trong namespace nào?
-2. Ai có thể tạo hoặc sửa workload thỏa selector mạng?
-3. Caller được xác thực bằng credential nào và token dành cho audience nào?
-4. Quyền đọc áp dụng cho toàn bộ danh mục hay có lọc theo caller?
-5. Tất cả endpoint discovery đang dùng có cùng chính sách bảo vệ không?
-6. API quản trị và probe được công bố với mức thông tin nào?
-7. Caller lấy, cấp lại và giữ kín credential theo cơ chế nào?
-8. Khi token, chứng thư hoặc chính sách đổi, thành phần nào phải reload hoặc rollout?
-9. Phép kiểm tra nào chứng minh caller bị cấm thực sự bị từ chối?
-10. Khi truy cập lỗi, dữ liệu quan sát có đủ để phân biệt mạng, TLS, HTTP và Kubernetes API không?
+1. Which resources and in which namespaces is the server allowed to read?
+2. Who can create or modify workloads matching network selectors?
+3. What credentials authenticate callers, and which audience are tokens issued for?
+4. Does read permission apply to the entire catalog or is there per-caller filtering?
+5. Do all active discovery endpoints share the same protection policy?
+6. At what detail level are management APIs and probes exposed?
+7. How do callers obtain, renew, and safeguard credentials?
+8. When tokens, certificates, or policies change, which components must reload or roll out?
+9. Which tests prove unauthorized callers are actually denied?
+10. When access fails, is observability sufficient to distinguish network, TLS, HTTP, and Kubernetes API failures?
 
-Giới hạn truy cập endpoint khám phá là việc phối hợp phạm vi dữ liệu, kết nối mạng và quyền của danh tính HTTP. Với Spring Cloud Kubernetes, cần kiểm chứng riêng từng ranh giới để bảo đảm danh mục được công bố đúng cho những caller thực sự cần sử dụng.
+Restricting discovery endpoint access means coordinating data scope, network connectivity, and HTTP identity permissions. With Spring Cloud Kubernetes, verify each boundary separately to ensure the catalog is exposed accurately to the callers that truly need it.

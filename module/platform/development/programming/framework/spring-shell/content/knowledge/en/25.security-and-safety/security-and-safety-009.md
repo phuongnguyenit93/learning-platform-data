@@ -1,29 +1,29 @@
-# Chế độ xem trước, xác nhận và ghi nhận tác vụ có ảnh hưởng lớn
+# Preview Mode, Confirmation, and Auditing for High-Impact Tasks
 
-Command có thể xóa dữ liệu, thu hồi quyền, triển khai phiên bản, đóng tài khoản hoặc thay đổi cấu hình của cả hệ thống. Với những thao tác như vậy, chỉ kiểm tra cú pháp và gọi service ngay khi người dùng nhấn Enter là chưa đủ. Người dùng cần thấy trước phạm vi ảnh hưởng, có cơ hội xác nhận rõ ràng và hệ thống cần lưu lại bằng chứng về quyết định cùng kết quả thực thi.
+A command can delete data, revoke permissions, deploy releases, close accounts, or alter system-wide configuration. For such operations, merely checking syntax and calling a service as soon as the user hits Enter is not enough. Users need to see the scope of impact beforehand, have a clear opportunity to confirm, and the system must record evidence of the decision along with the execution outcome.
 
-Spring Shell cung cấp các thành phần tương tác như ConfirmationInput và ComponentFlow để xây dựng bước xác nhận trong phiên shell. Tuy nhiên, chế độ xem trước, quy tắc phê duyệt, tính an toàn của thao tác và audit trail là trách nhiệm của ứng dụng. Bài học này trình bày cách kết hợp các phần đó thành một quy trình có thể kiểm soát, kiểm thử và truy vết.
+Spring Shell provides interactive components such as ConfirmationInput and ComponentFlow to build confirmation steps inside a shell session. However, preview mode, approval rules, operational safety, and the audit trail remain the application's responsibility. This lesson shows how to combine those parts into a controllable, testable, and traceable workflow.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế command có chế độ xem trước mà không làm thay đổi dữ liệu.
-- Phân biệt preview, dry-run, confirmation và execution.
-- Dùng ConfirmationInput hoặc ComponentFlow để hỏi xác nhận trong phiên tương tác.
-- Chọn cách xác nhận tường minh cho command chạy bằng script hoặc automation.
-- Thiết kế thông tin preview để người dùng hiểu chính xác đối tượng và tác động.
-- Kiểm tra lại trạng thái, quyền và dữ liệu ngay trước khi thực thi.
-- Ghi audit event cho preview, từ chối, hủy, bắt đầu, thành công và thất bại.
-- Phân biệt audit trail với log kỹ thuật thông thường.
-- Bảo vệ thao tác khỏi chạy lặp, dữ liệu thay đổi giữa preview và execution, và việc ghi nhận thiếu nhất quán.
-- Kiểm thử cả nhánh xác nhận, hủy, dry-run, non-interactive và lỗi thực thi.
+- Design commands with a preview mode that mutates no data.
+- Distinguish preview, dry-run, confirmation, and execution.
+- Use ConfirmationInput or ComponentFlow to prompt for confirmation in an interactive session.
+- Choose explicit confirmation mechanisms for commands run via scripts or automation.
+- Design preview information so users understand the exact targets and impact.
+- Re-verify state, permissions, and data immediately before execution.
+- Record audit events for preview, rejection, cancellation, start, success, and failure.
+- Distinguish an audit trail from regular technical logs.
+- Protect operations against duplicate runs, data changing between preview and execution, and inconsistent logging.
+- Test confirmation, cancellation, dry-run, non-interactive, and execution failure paths.
 
-## 1. Vì sao tác vụ có ảnh hưởng lớn cần quy trình riêng?
+## 1. Why do high-impact tasks require a dedicated workflow?
 
-Một lệnh như liệt kê khách hàng thường chỉ đọc dữ liệu. Nếu người dùng nhập sai bộ lọc, hậu quả chủ yếu là nhận kết quả không mong muốn. Ngược lại, một lệnh xóa hàng nghìn bản ghi hoặc triển khai lên production có thể gây tác động khó đảo ngược.
+A command such as listing customers normally only reads data. If a user enters the wrong filter, the consequence is mainly receiving unexpected results. By contrast, a command that deletes thousands of records or deploys to production can cause irreversible effects.
 
-Ví dụ:
+Examples:
 
 ~~~text
 storage purge --bucket customer-archive --older-than-days 365
@@ -32,86 +32,86 @@ deployment apply --environment production --version 2026.11.26
 access revoke --role billing-admin --user user-42
 ~~~
 
-Trước khi thực hiện những lệnh này, người dùng cần biết:
+Before running these commands, the user needs to know:
 
-- Đối tượng nào sẽ bị tác động.
-- Phạm vi và số lượng bản ghi hoặc tài nguyên liên quan.
-- Môi trường hoặc tenant đích.
-- Hành động có thể đảo ngược hay không.
-- Điều kiện nào có thể làm kết quả khác với dự kiến.
-- Hệ thống sẽ làm gì nếu một phần thao tác thất bại.
+- Which targets will be affected.
+- The scope and count of affected records or resources.
+- The target environment or tenant.
+- Whether the action is reversible.
+- What conditions could cause results to differ from expectations.
+- What the system will do if part of the operation fails.
 
-Một quy trình an toàn thường có bốn giai đoạn:
+A safe workflow typically has four stages:
 
-1. **Preview:** tính toán và trình bày tác động dự kiến.
-2. **Confirmation:** yêu cầu người dùng xác nhận đúng hành động và phạm vi đó.
-3. **Execution:** kiểm tra lại điều kiện rồi thực hiện thay đổi.
-4. **Audit:** ghi nhận ai đã yêu cầu, ai xác nhận, điều gì đã xảy ra và kết quả cuối cùng.
+1. **Preview:** compute and present the expected impact.
+2. **Confirmation:** ask the user to confirm that specific action and scope.
+3. **Execution:** re-check conditions and perform the change.
+4. **Audit:** record who requested, who confirmed, what happened, and the final outcome.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận command và kiểm tra input] --> B[Kiểm tra danh tính và quyền]
-    B --> C[Tạo preview chỉ đọc]
-    C --> D[Hiển thị đối tượng và tác động]
-    D --> E{Chỉ xem trước?}
-    E -->|Có| F[Ghi nhận preview]
-    F --> G[Kết thúc, không thay đổi dữ liệu]
-    E -->|Không| H{Có xác nhận hợp lệ?}
-    H -->|Không| I[Ghi nhận hủy hoặc từ chối]
-    I --> J[Kết thúc, không thực hiện]
-    H -->|Có| K[Kiểm tra lại trạng thái và quyền]
-    K --> L[Thực hiện trong transaction hoặc cơ chế an toàn]
-    L --> M[Ghi audit kết quả]
-    M --> N[Trả kết quả cho người dùng]
+    A[Receive command and validate input] --> B[Verify identity and permissions]
+    B --> C[Generate read-only preview]
+    C --> D[Display targets and impact]
+    D --> E{Preview only?}
+    E -->|Yes| F[Record preview]
+    F --> G[Exit without modifying data]
+    E -->|No| H{Valid confirmation?}
+    H -->|No| I[Record cancellation or rejection]
+    I --> J[Exit without executing]
+    H -->|Yes| K[Re-verify state and permissions]
+    K --> L[Execute inside transaction or safe guard]
+    L --> M[Write audit outcome]
+    M --> N[Return result to user]
 ~~~
 
-Các giai đoạn này có thể được triển khai ở nhiều lớp. Spring Shell nhận input và điều khiển trải nghiệm command; service/domain layer chịu trách nhiệm kiểm tra và thực hiện hành động; audit service ghi nhận sự kiện.
+These stages can span multiple layers. Spring Shell handles input and drives the command experience; the service/domain layer verifies and executes the action; the audit service records events.
 
-## 2. Phân biệt preview, dry-run, confirmation và execution
+## 2. Distinguishing preview, dry-run, confirmation, and execution
 
-Các thuật ngữ này thường được dùng gần nhau nhưng có ý nghĩa khác nhau:
+These terms are often used near one another yet carry distinct meanings:
 
-| Khái niệm | Mục đích | Có thay đổi dữ liệu nghiệp vụ không? |
+| Concept | Purpose | Modifies business data? |
 |---|---|---|
-| Preview | Cho biết điều gì dự kiến xảy ra | Không |
-| Dry-run | Chạy quy trình tính toán/kiểm tra mà không commit thay đổi | Không, nếu được thiết kế đúng |
-| Confirmation | Ghi nhận người dùng đồng ý với hành động và phạm vi đã trình bày | Không |
-| Execution | Thực hiện hành động thật | Có thể |
-| Audit | Lưu dấu vết về yêu cầu, quyết định và kết quả | Ghi dữ liệu audit, không thay đổi dữ liệu nghiệp vụ mục tiêu |
+| Preview | Shows what is expected to happen | No |
+| Dry-run | Runs the calculation/validation workflow without committing changes | No, when designed properly |
+| Confirmation | Records the user's agreement to the presented action and scope | No |
+| Execution | Performs the real action | Potentially yes |
+| Audit | Persists a trace of the request, decision, and outcome | Writes audit data, does not modify target business data |
 
-Spring Shell không tự động cung cấp một cờ dry-run chung cho mọi command. Ứng dụng tự khai báo option như --dry-run và bảo đảm nhánh đó không gọi thao tác ghi dữ liệu. Tương tự, việc hiển thị một prompt xác nhận không tự bảo đảm service chỉ thực hiện đúng nội dung đã được preview.
+Spring Shell does not automatically provide a universal dry-run flag for all commands. The application declares an option such as --dry-run itself and ensures that branch invokes no write operations. Similarly, displaying a confirmation prompt does not automatically ensure the service executes only what was previewed.
 
-Một dry-run đúng nghĩa không chỉ bỏ qua câu lệnh cuối cùng. Nó cần tránh mọi tác dụng phụ trong toàn bộ luồng, chẳng hạn:
+A true dry-run does not merely skip the final write statement. It must avoid side effects across the entire flow, such as:
 
-- Không xóa, cập nhật hoặc tạo bản ghi nghiệp vụ.
-- Không gửi email hoặc thông báo thật.
-- Không phát lệnh tới hệ thống triển khai.
-- Không tiêu thụ tài nguyên hoặc quota theo cách không thể hoàn tác.
-- Không tạo reservation hoặc khóa tài nguyên mà không có quy tắc giải phóng rõ ràng.
+- Never deleting, updating, or creating business records.
+- Never sending real emails or notifications.
+- Never dispatching commands to a deployment system.
+- Never irreversibly consuming resources or quotas.
+- Never creating reservations or resource locks without clear release rules.
 
-Có thể vẫn ghi audit event cho việc preview đã được yêu cầu. Event đó phải được phân biệt với event thực thi thành công để báo cáo không nhầm dry-run thành thay đổi thật.
+You may still record an audit event noting that a preview was requested. That event must remain distinct from a successful execution event so reports do not mistake a dry-run for a real change.
 
-## 3. Thiết kế preview chỉ đọc
+## 3. Designing a read-only preview
 
-Preview cần được tạo từ cùng quy tắc lọc và cùng điều kiện nghiệp vụ với thao tác thực tế. Nếu preview đếm bản ghi theo một bộ lọc nhưng execution dùng bộ lọc khác, người dùng có thể xác nhận một tác động trong khi hệ thống thực hiện tác động khác.
+The preview must be generated from the exact same filtering rules and business conditions as the real operation. If the preview counts records using one filter while execution uses another, users may confirm one impact while the system applies another.
 
-Một preview hữu ích nên thể hiện:
+A useful preview should show:
 
-| Thông tin | Ví dụ |
+| Information | Example |
 |---|---|
-| Hành động | Xóa bản lưu trữ cũ |
-| Đối tượng đích | Bucket customer-archive |
-| Môi trường | production |
-| Phạm vi | 2.480 object |
-| Dung lượng dự kiến | 18,6 GB |
-| Điều kiện lọc | Object cũ hơn 365 ngày |
-| Tác động | Không thể khôi phục sau khi retention window kết thúc |
+| Action | Delete old archive objects |
+| Target | Bucket customer-archive |
+| Environment | production |
+| Scope | 2,480 objects |
+| Estimated size | 18.6 GB |
+| Filter condition | Objects older than 365 days |
+| Impact | Unrecoverable after the retention window ends |
 | Snapshot/version | storage revision 8f3a... |
-| Thời điểm tính toán | 2026-11-26T14:20:00Z |
+| Calculation timestamp | 2026-11-26T14:20:00Z |
 
-Thông tin snapshot hoặc version giúp phát hiện dữ liệu thay đổi giữa preview và execution. Nếu nguồn dữ liệu không hỗ trợ version, service cần tính lại điều kiện và so sánh tác động trước khi commit.
+Snapshot or version metadata helps detect data changes between preview and execution. If the data source does not support versions, the service must recalculate conditions and compare impact before committing.
 
-Ví dụ model:
+Example model:
 
 ~~~java
 public record PurgePreview(
@@ -125,7 +125,7 @@ public record PurgePreview(
 }
 ~~~
 
-Service chỉ tạo preview:
+Service creating only the preview:
 
 ~~~java
 public PurgePreview previewPurge(String bucket, int olderThanDays) {
@@ -143,55 +143,55 @@ public PurgePreview previewPurge(String bucket, int olderThanDays) {
 }
 ~~~
 
-Đây là ví dụ minh họa. Repository phải thực hiện truy vấn chỉ đọc; không xóa, đánh dấu, chuyển trạng thái hoặc đặt chỗ tài nguyên trong phương thức preview.
+This example is illustrative. The repository must execute a read-only query; never delete, mark, transition state, or reserve resources inside the preview method.
 
-### 3.1. Preview không phải khóa dữ liệu
+### 3.1. A preview is not a data lock
 
-Preview phản ánh trạng thái tại một thời điểm. Sau khi hiển thị, bản ghi mới có thể được tạo, quyền có thể bị thu hồi hoặc điều kiện lọc có thể thay đổi. Không coi preview như một reservation hoặc bảo đảm rằng execution sẽ có đúng số lượng đã hiển thị.
+A preview reflects state at a point in time. After it is shown, new records may be created, permissions may be revoked, or filter criteria may shift. Never treat a preview as a reservation or a guarantee that execution will affect the exact count shown.
 
-Một cách an toàn là gắn preview với snapshot version, revision hoặc token có thời hạn. Khi người dùng xác nhận, service:
+A safe approach is binding the preview to a snapshot version, revision, or time-limited token. When the user confirms, the service:
 
-1. Đọc lại trạng thái hiện tại.
-2. Xác nhận actor vẫn có quyền.
-3. Kiểm tra version/snapshot còn phù hợp.
-4. Tính lại phạm vi tác động nếu cần.
-5. Từ chối và yêu cầu preview mới nếu phạm vi đã thay đổi đáng kể.
+1. Re-reads current state.
+2. Verifies the actor still holds permission.
+3. Verifies the version/snapshot still matches.
+4. Recomputes the affected scope if needed.
+5. Rejects and requires a fresh preview if the scope has changed materially.
 
-Với thao tác có thể gây hậu quả lớn, không tự động mở rộng phạm vi sau khi người dùng xác nhận. Nếu preview hiển thị 100 tài nguyên nhưng execution hiện tìm thấy 140 tài nguyên, hãy dừng và yêu cầu xác nhận lại.
+For high-consequence operations, never silently expand the scope after the user has confirmed. If the preview showed 100 resources but execution now finds 140 resources, stop and require fresh confirmation.
 
-## 4. Trình bày preview để người dùng xác nhận đúng
+## 4. Presenting the preview so users confirm accurately
 
-Không chỉ hiển thị một câu chung chung như “Bạn có chắc không?”. Prompt cần gắn với thông tin người dùng vừa xem:
+Do not show only a generic question like “Are you sure?”. The prompt must tie back to the details the user just reviewed:
 
 ~~~text
-KẾ HOẠCH XÓA LƯU TRỮ
+STORAGE PURGE PLAN
 
-Môi trường:       production
+Environment:      production
 Bucket:           customer-archive
-Điều kiện:        cũ hơn 365 ngày
-Số object:        2.480
-Dung lượng:       18,6 GB
-Khả năng khôi phục: Không có sau khi xóa
+Condition:        older than 365 days
+Object count:     2,480
+Size:             18.6 GB
+Recoverability:   None after deletion
 
-Hành động này sẽ xóa vĩnh viễn các object trong phạm vi trên.
-Tiếp tục? [y/N]
+This action will permanently delete the objects in the scope above.
+Continue? [y/N]
 ~~~
 
-Thông tin quan trọng nên nằm gần câu hỏi xác nhận để người dùng không phải nhớ một bản preview đã hiển thị từ lâu. Với thao tác có nhiều bước, hãy tóm tắt lại đối tượng và tác động ngay trước bước cuối.
+Key facts should sit close to the confirmation question so users do not have to remember a preview printed much earlier. For multi-step workflows, summarize the target and impact right before the final step.
 
-Đối với thao tác rủi ro rất cao, câu trả lời yes/no có thể chưa đủ. Có thể yêu cầu người dùng nhập lại tên môi trường hoặc một cụm xác nhận cụ thể, ví dụ:
+For very high-risk operations, a yes/no answer may not be enough. You can require the user to retype the environment name or a specific confirmation phrase, for example:
 
 ~~~text
-Để tiếp tục, nhập chính xác: DELETE customer-archive
+To continue, type exactly: DELETE customer-archive
 ~~~
 
-Typed confirmation giúp giảm thao tác nhầm, nhưng vẫn không phải authorization. Người dùng nhập đúng cụm từ vẫn phải có quyền thực hiện hành động.
+Typed confirmation helps reduce accidental actions, yet it is still not authorization. A user who types the exact phrase must still possess permission to perform the action.
 
-## 5. Hỏi xác nhận trong Spring Shell 3.4
+## 5. Prompting for confirmation in Spring Shell 3.4
 
-Spring Shell 3.4 có ConfirmationInput, một component hỏi câu trả lời yes/no. Component nhận terminal, nội dung câu hỏi và giá trị mặc định. Tài liệu dùng giá trị mặc định false để người dùng phải chủ động chọn Yes thay vì vô tình chấp nhận bằng cách nhấn Enter.
+Spring Shell 3.4 provides ConfirmationInput, a component that prompts for a yes/no response. The component takes a terminal, question text, and default value. Documentation recommends defaulting to false so the user must actively choose Yes rather than accidentally accepting by pressing Enter.
 
-Ví dụ dưới đây dùng mô hình annotation legacy để minh họa component tương tác:
+The example below uses the legacy annotation model to illustrate the interactive component:
 
 ~~~java
 import org.springframework.shell.component.ConfirmationInput;
@@ -219,34 +219,34 @@ public class StorageCommands extends AbstractShellComponent {
 }
 ~~~
 
-Giá trị false ở constructor là lựa chọn mặc định. Nếu người dùng chỉ nhấn Enter, component không xác nhận hành động. Kết quả được đọc qua getResultValue().
+The false argument in the constructor sets the default choice. If the user merely presses Enter, the component does not confirm the action. The outcome is read via getResultValue().
 
-Tài liệu chính thức: [Confirmation component — Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/components/ui/confirmation.html) và [ConfirmationInput API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/ConfirmationInput.html).
+Official docs: [Confirmation component — Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/components/ui/confirmation.html) and [ConfirmationInput API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/ConfirmationInput.html).
 
-### 5.1. Chỉ hỏi sau khi đã hiển thị preview
+### 5.1. Prompt only after displaying the preview
 
-Thứ tự nên là:
+The order should be:
 
-1. Tạo preview.
-2. In toàn bộ thông tin tác động.
-3. Đặt câu hỏi xác nhận có nhắc lại đối tượng và phạm vi.
-4. Nếu người dùng từ chối, kết thúc mà không gọi service thay đổi dữ liệu.
-5. Nếu người dùng đồng ý, gọi service thực thi với snapshot/version đã preview.
+1. Generate the preview.
+2. Print all impact information.
+3. Ask the confirmation question referencing the target and scope.
+4. If the user declines, exit without calling the data-mutating service.
+5. If the user confirms, call the execution service with the previewed snapshot/version.
 
-Không hỏi xác nhận trước khi tính toán phạm vi. Nếu người dùng xác nhận trước khi biết sẽ xóa bao nhiêu bản ghi, sự đồng ý đó không gắn với một tác động cụ thể.
+Never ask for confirmation before calculating the scope. If the user confirms before knowing how many records will be deleted, that consent is not bound to a concrete impact.
 
-### 5.2. Kết hợp nhiều bước bằng ComponentFlow
+### 5.2. Combining multiple steps with ComponentFlow
 
-Khi cần nhập thêm dữ liệu và xác nhận, ComponentFlow có thể kết nối nhiều component thành một flow. Ví dụ, flow có thể yêu cầu người dùng chọn môi trường, nhập lý do thay đổi rồi xác nhận cuối cùng.
+When additional input and confirmation are needed, ComponentFlow can chain multiple components into one flow. For example, a flow might ask the user to select an environment, enter a change reason, and give final confirmation.
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("reason")
-            .name("Lý do thay đổi")
+            .name("Reason for change")
             .and()
         .withConfirmationInput("confirm")
-            .name("Xác nhận triển khai lên production")
+            .name("Confirm deployment to production")
             .defaultValue(false)
             .and()
         .build();
@@ -254,29 +254,29 @@ ComponentFlow flow = componentFlowBuilder.clone()
 ComponentFlow.ComponentFlowResult result = flow.run();
 ~~~
 
-Các component chạy theo thứ tự khai báo. ComponentFlow cũng hỗ trợ điều hướng có điều kiện qua hàm next; nếu hàm trả null hoặc ID không tồn tại, flow dừng. Xem [Flow components — Spring Shell](https://docs.spring.io/spring-shell/reference/components/flow/index.html) và [ConfirmationInputSpec API](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/api/java/org/springframework/shell/component/flow/ConfirmationInputSpec.html).
+Components execute in declaration order. ComponentFlow also supports conditional navigation via a next handler; if the handler returns null or a nonexistent ID, the flow stops. See [Flow components — Spring Shell](https://docs.spring.io/spring-shell/reference/components/flow/index.html) and [ConfirmationInputSpec API](https://docs.spring.io/spring-shell/reference/3.4-SNAPSHOT/api/java/org/springframework/shell/component/flow/ConfirmationInputSpec.html).
 
-Flow giúp tổ chức input tương tác. Nó không tự tạo transaction, audit record hoặc kiểm tra quyền. Những trách nhiệm đó vẫn thuộc service và ứng dụng.
+Flow organizes interactive input. It does not automatically create transactions, audit records, or permission checks. Those responsibilities still belong to services and the application.
 
-## 6. Xử lý command trong non-interactive mode
+## 6. Handling commands in non-interactive mode
 
-Automation, CI/CD và script thường không có người ngồi trước terminal để trả lời prompt. Một command chờ ConfirmationInput trong môi trường này có thể treo vô thời hạn hoặc thất bại vì không có terminal tương tác.
+Automation, CI/CD, and scripts usually do not have a human at the terminal to answer prompts. A command waiting on ConfirmationInput in this environment may hang indefinitely or fail due to lacking an interactive terminal.
 
-Với non-interactive mode, không nên tự động coi việc thiếu câu trả lời là đồng ý. Có thể thiết kế command automation yêu cầu một cờ xác nhận tường minh:
+In non-interactive mode, never automatically treat the absence of an answer as consent. You can design automation commands to require an explicit confirmation flag:
 
 ~~~text
 storage purge-batch --bucket customer-archive --older-than-days 365 --yes
 ~~~
 
-Quy tắc:
+Rules:
 
-- Nếu chỉ có --dry-run, tạo preview và kết thúc.
-- Nếu muốn thay đổi thật, yêu cầu --yes hoặc một approval token hợp lệ.
-- Nếu thiếu xác nhận tường minh, từ chối trước khi gọi thao tác ghi.
-- --yes chỉ bỏ qua prompt; nó không cấp quyền và không bỏ qua kiểm tra nghiệp vụ.
-- Với thao tác cần phê duyệt hai người, --yes không thể thay thế approval workflow.
+- If only --dry-run is present, generate the preview and exit.
+- If a real change is intended, require --yes or a valid approval token.
+- If explicit confirmation is missing, reject before invoking any write operation.
+- --yes only skips the interactive prompt; it grants no permissions and bypasses no business checks.
+- For operations requiring two-person approval, --yes cannot replace the approval workflow.
 
-Ví dụ command batch:
+Example batch command:
 
 ~~~java
 @ShellMethod(key = "storage purge-batch")
@@ -304,37 +304,37 @@ public String purgeBatch(
 }
 ~~~
 
-Đây là entry point dành cho automation nên không mở prompt. Command tương tác có thể dùng ConfirmationInput; cả hai entry point nên gọi chung một service thực thi để không tạo hai bộ quy tắc nghiệp vụ khác nhau.
+This is an entry point for automation, so it opens no prompt. An interactive command can use ConfirmationInput; both entry points should invoke the same execution service to avoid maintaining two diverging sets of business rules.
 
-Trong Spring Shell 4.x, runner được chọn ở cấp ứng dụng khi khởi động. Nếu chạy non-interactive, hãy thiết kế command để nhận đủ input từ arguments và từ chối khi thiếu xác nhận tường minh. Không dựa vào việc có thể đọc thêm từ terminal.
+In Spring Shell 4.x, the runner is selected at the application level on startup. When running non-interactively, design commands to accept all required inputs from arguments and fail when explicit confirmation is missing. Do not rely on reading further input from the terminal.
 
-API component cũng thay đổi package giữa các major version. Trong 4.x, ConfirmationInput và ComponentFlow nằm dưới package org.springframework.shell.jline.tui.component và org.springframework.shell.jline.tui.component.flow; ứng dụng cần module JLine tương ứng để dùng các component này. Hãy đối chiếu import với minor version đang dùng, không sao chép package org.springframework.shell.component của 3.x.
+Component APIs also changed packages across major versions. In 4.x, ConfirmationInput and ComponentFlow reside under packages org.springframework.shell.jline.tui.component and org.springframework.shell.jline.tui.component.flow; the application needs the corresponding JLine module to use them. Match imports against your active minor version instead of copying 3.x's org.springframework.shell.component package.
 
-## 7. Cờ dry-run và cờ yes phải có ý nghĩa độc lập
+## 7. The dry-run and yes flags must have independent semantics
 
-Hai cờ thường gặp:
+Two common flags:
 
-- --dry-run: chỉ tính toán và trình bày tác động, không commit thay đổi.
-- --yes: xác nhận rõ ràng cho một lần thực thi không tương tác.
+- --dry-run: only calculates and presents impact without committing changes.
+- --yes: explicit confirmation for a single non-interactive execution.
 
-Ma trận hành vi gợi ý:
+Recommended behavior matrix:
 
-| --dry-run | --yes | Hành vi |
+| --dry-run | --yes | Behavior |
 |---|---|---|
-| false | false | Phiên tương tác hỏi xác nhận; batch từ chối |
-| true | false | Chỉ preview, không thay đổi dữ liệu |
-| true | true | Vẫn chỉ preview, không thay đổi dữ liệu |
-| false | true | Có thể thực thi sau khi kiểm tra quyền và điều kiện |
+| false | false | Interactive session asks confirmation; batch rejects |
+| true | false | Preview only, modifies no data |
+| true | true | Still preview only, modifies no data |
+| false | true | May execute after permission and condition checks |
 
-Không để --yes vô hiệu hóa --dry-run. Khi người dùng yêu cầu dry-run, hệ thống không được commit kể cả khi cờ yes cũng xuất hiện.
+Never let --yes override --dry-run. When the user requests a dry-run, the system must not commit even if the yes flag is also passed.
 
-Đặt default của cả hai cờ là false. Tránh default yes, tránh một option có tên mơ hồ như --force mà không mô tả chính xác nó bỏ qua bước nào. Nếu có --force, tài liệu phải nêu rõ giới hạn và không để nó bỏ qua authorization, validation hoặc kiểm tra trạng thái.
+Default both flags to false. Avoid defaulting to yes, and avoid vague flags like --force without documenting precisely which step it bypasses. If --force exists, documentation must state its exact limits and never let it bypass authorization, validation, or state checks.
 
-## 8. Thực thi đúng kế hoạch đã xác nhận
+## 8. Executing the exact confirmed plan
 
-Sau khi người dùng đồng ý, không nên chỉ gọi lại một câu truy vấn chung rồi thực hiện trên toàn bộ kết quả mới nhất. Service cần liên hệ execution với preview mà người dùng đã thấy.
+Once the user agrees, do not simply rerun a generic query and act on whatever latest results match. The service must bind execution to the preview the user reviewed.
 
-Ví dụ:
+Example:
 
 ~~~java
 public PurgeResult executePurge(
@@ -357,68 +357,68 @@ public PurgeResult executePurge(
 }
 ~~~
 
-Đoạn code minh họa nguyên tắc, không phải một triển khai repository hoàn chỉnh. Trong ứng dụng thật, filter nên được lưu dưới dạng dữ liệu có kiểu thay vì chuỗi mô tả; snapshot version cần được tạo và kiểm tra theo cơ chế của kho dữ liệu.
+This snippet illustrates the principle, not a full repository implementation. In a real application, filters should be represented as typed data rather than a descriptive string; snapshot versions should be generated and checked using the data store's mechanisms.
 
-Các điểm quan trọng:
+Key points:
 
-- Service kiểm tra lại authorization theo actor và tài nguyên cụ thể.
-- Service xác minh preview chưa hết hạn hoặc dữ liệu chưa thay đổi.
-- Thao tác ghi và kiểm tra cạnh tranh phải được bảo vệ bằng transaction, lock hoặc optimistic concurrency phù hợp.
-- Nếu phạm vi thay đổi, dừng và yêu cầu preview mới.
-- Không dùng một preview do client gửi lên làm bằng chứng rằng người dùng đã được cấp quyền.
+- The service re-checks authorization for the specific actor and resource.
+- The service verifies the preview has not expired and data has not changed.
+- Writes and concurrency checks must be protected by transactions, locks, or optimistic concurrency control.
+- If scope changed, abort and require a fresh preview.
+- Never accept a client-submitted preview as proof that the user was granted permission.
 
-## 9. Xác nhận không thay thế authorization
+## 9. Confirmation does not replace authorization
 
-Người dùng đồng ý không có nghĩa người dùng được phép. Một tài khoản có thể nhập --yes hoặc chọn Yes trong prompt nhưng vẫn không có quyền xóa dữ liệu của tenant khác.
+A user consenting does not mean the user is authorized. An account could pass --yes or pick Yes in a prompt while still lacking permission to delete another tenant's data.
 
-Luồng kiểm tra cần tách biệt:
+Verification layers must stay distinct:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Authentication | Ai đang gọi command? |
-| Authorization | Actor có quyền thực hiện hành động trên tài nguyên này không? |
-| Preview | Tác động dự kiến là gì? |
-| Confirmation | Actor có đồng ý với hành động và phạm vi đã trình bày không? |
-| Execution guard | Trạng thái và quyền còn hợp lệ ngay lúc commit không? |
-| Audit | Ai đã yêu cầu/xác nhận, quyết định nào được đưa ra và kết quả là gì? |
+| Authentication | Who is invoking the command? |
+| Authorization | Is the actor permitted to perform this action on this resource? |
+| Preview | What is the expected impact? |
+| Confirmation | Did the actor agree to the presented action and scope? |
+| Execution guard | Are state and permissions still valid at commit time? |
+| Audit | Who requested/confirmed, what decision was made, and what was the outcome? |
 
-Service cần nhận actor từ ngữ cảnh xác thực đáng tin cậy. Không nhận một chuỗi --user-id từ command rồi mặc nhiên coi đó là danh tính đã xác thực.
+The service must obtain the actor from a trusted authentication context. Never accept a --user-id string from the command and blindly treat it as an authenticated identity.
 
-Nếu người dùng có thể xác nhận một thao tác mà họ không có quyền thực hiện, prompt chỉ tạo cảm giác kiểm soát mà không bảo vệ tài nguyên.
+If a user can confirm an operation they are not permitted to run, the prompt creates an illusion of control without protecting the resource.
 
-## 10. Ghi nhận tác vụ bằng audit trail
+## 10. Recording operations with an audit trail
 
-Audit trail là lịch sử sự kiện có cấu trúc về các hành động quan trọng. Nó giúp trả lời:
+An audit trail is a structured event history of significant actions. It helps answer:
 
-- Ai đã yêu cầu thao tác?
-- Tài nguyên hoặc phạm vi nào bị ảnh hưởng?
-- Ai đã xác nhận hoặc từ chối?
-- Thời điểm nào thao tác được bắt đầu và kết thúc?
-- Hệ thống đã thực hiện bao nhiêu thay đổi?
-- Kết quả thành công, thất bại hay bị hủy?
-- Có lỗi hoặc chính sách nào ngăn thao tác?
+- Who requested the operation?
+- Which resource or scope was affected?
+- Who confirmed or declined?
+- When did the operation start and finish?
+- How many changes did the system perform?
+- Was the outcome success, failure, or cancellation?
+- Did any error or policy block the operation?
 
-Spring Shell không tự động tạo audit trail cho mọi command. Ứng dụng cần tích hợp audit service hoặc cơ chế event logging phù hợp.
+Spring Shell does not automatically generate an audit trail for every command. The application must integrate an audit service or an appropriate event-logging mechanism.
 
-Một audit event nên có các trường:
+An audit event should contain these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| eventId | Định danh duy nhất của event |
-| operationId/correlationId | Liên kết các event thuộc cùng một lần thao tác |
-| occurredAt | Thời điểm theo UTC |
-| actorId | Danh tính đã xác thực của người thực hiện |
-| action | Tên hành động, ví dụ storage.purge |
-| target | Bucket, account, environment hoặc tài nguyên đích |
-| scopeSummary | Phạm vi ảnh hưởng đã được preview |
-| previewVersion | Snapshot/version đã được xác nhận |
-| confirmation | Interactive yes, explicit flag, approval token hoặc declined |
-| executionMode | Interactive, non-interactive hoặc automation |
-| outcome | Previewed, cancelled, started, succeeded, failed hoặc rejected |
-| reason | Lý do từ chối/thất bại đã được làm sạch |
-| affectedCount | Số lượng thực tế được thay đổi nếu có |
+| eventId | Unique identifier of the event |
+| operationId/correlationId | Links events belonging to the same operation |
+| occurredAt | Timestamp in UTC |
+| actorId | Authenticated identity of the actor |
+| action | Action name, e.g., storage.purge |
+| target | Target bucket, account, environment, or resource |
+| scopeSummary | Previewed impact scope |
+| previewVersion | Confirmed snapshot/version |
+| confirmation | Interactive yes, explicit flag, approval token, or declined |
+| executionMode | Interactive, non-interactive, or automation |
+| outcome | Previewed, cancelled, started, succeeded, failed, or rejected |
+| reason | Sanitized rejection/failure reason |
+| affectedCount | Actual count changed, if applicable |
 
-Ví dụ record:
+Example record:
 
 ~~~json
 {
@@ -440,71 +440,71 @@ Ví dụ record:
 }
 ~~~
 
-Đây là schema minh họa. Không đưa password, access token, session cookie hoặc dữ liệu bí mật vào event. Chỉ lưu dữ liệu cá nhân khi có mục đích, quyền truy cập và thời hạn lưu phù hợp.
+This is an illustrative schema. Never include passwords, access tokens, session cookies, or secret data in events. Store personal data only when justified by purpose, access controls, and retention limits.
 
-## 11. Ghi nhiều event theo vòng đời thao tác
+## 11. Recording multiple events across the operation lifecycle
 
-Một event duy nhất ở cuối command thường không đủ để phân biệt thao tác bị hủy, bị từ chối hay đã bắt đầu nhưng thất bại. Với hành động quan trọng, nên ghi các mốc:
+A single event at the end of a command is rarely enough to distinguish an operation that was cancelled, rejected, or started and then failed. For important actions, record lifecycle milestones:
 
-| Event | Khi nào ghi |
+| Event | When to record |
 |---|---|
-| PREVIEWED | Preview được tạo và trả cho người dùng |
-| CONFIRMATION_DECLINED | Người dùng chọn No hoặc hủy prompt |
-| EXECUTION_REJECTED | Không có xác nhận hoặc không đủ quyền |
-| EXECUTION_STARTED | Đã qua kiểm tra và bắt đầu thay đổi |
-| EXECUTION_SUCCEEDED | Thao tác đã commit thành công |
-| EXECUTION_FAILED | Thao tác thất bại, kèm mã lỗi an toàn |
+| PREVIEWED | Preview is generated and returned to the user |
+| CONFIRMATION_DECLINED | User selects No or cancels the prompt |
+| EXECUTION_REJECTED | Missing confirmation or insufficient permissions |
+| EXECUTION_STARTED | Passed checks and began applying changes |
+| EXECUTION_SUCCEEDED | Operation committed successfully |
+| EXECUTION_FAILED | Operation failed, with a safe error code |
 
-Không phải ứng dụng nào cũng cần tất cả event. Chọn tập event đủ để tái dựng vòng đời và phục vụ kiểm toán.
+Not every application needs all events. Choose a set sufficient to reconstruct the lifecycle and support auditing.
 
-Một quy trình có thể ghi:
+A workflow might record:
 
 ~~~text
 15:20:01Z PREVIEWED          actor=operator-17 target=customer-archive count=2480
 15:20:08Z CONFIRMATION_DECLINED actor=operator-17 target=customer-archive
 ~~~
 
-Trong trường hợp này không có EXECUTION_STARTED hoặc EXECUTION_SUCCEEDED vì người dùng đã hủy.
+In this case there is no EXECUTION_STARTED or EXECUTION_SUCCEEDED because the user cancelled.
 
-Nếu command bị từ chối do thiếu --yes trong batch, ghi EXECUTION_REJECTED với lý do phù hợp. Không ghi thành công chỉ vì process kết thúc mà không có exception.
+If a command is rejected due to missing --yes in batch mode, log EXECUTION_REJECTED with an appropriate reason. Never log success simply because the process exited without an exception.
 
-## 12. Phân biệt audit log với log vận hành
+## 12. Distinguishing audit logs from operational logs
 
-Log vận hành phục vụ debug và theo dõi hệ thống. Audit trail phục vụ truy vết hành động và trách nhiệm. Hai loại log có thể được xuất đến cùng một nền tảng nhưng không nên coi chúng là một.
+Operational logs serve debugging and system monitoring. An audit trail serves action traceability and accountability. Both log streams may be shipped to the same platform, yet they should not be treated as identical.
 
-| Log vận hành | Audit trail |
+| Operational logs | Audit trail |
 |---|---|
-| Tập trung vào lỗi, latency, stack trace, metrics | Tập trung vào actor, action, target, decision và outcome |
-| Có thể có mức debug/info/warn | Cần schema ổn định và chính sách lưu giữ rõ |
-| Có thể lấy mẫu hoặc giảm chi tiết theo tải | Không tùy tiện bỏ event quan trọng |
-| Dùng cho kỹ sư vận hành | Dùng cho vận hành, bảo mật và kiểm toán theo quyền |
-| Stack trace có thể hữu ích | Reason phải được làm sạch và không lộ bí mật |
+| Focus on errors, latency, stack traces, metrics | Focus on actor, action, target, decision, and outcome |
+| May vary across debug/info/warn levels | Requires a stable schema and explicit retention policy |
+| May be sampled or throttled under load | Must not arbitrarily drop critical events |
+| Used by operations engineers | Used by operations, security, and authorized auditors |
+| Stack traces can be helpful | Reasons must be sanitized and never leak secrets |
 
-Không dùng câu log tự do như “user did something” làm audit record duy nhất. Hãy lưu event có cấu trúc để truy vấn theo actor, action, target, thời gian và operation ID.
+Never use a free-form log message like “user did something” as the sole audit record. Store structured events queryable by actor, action, target, timestamp, and operation ID.
 
-Audit storage cần có kiểm soát truy cập, thời hạn lưu, sao lưu và cơ chế phát hiện sửa/xóa trái phép phù hợp với mức rủi ro. Với hệ thống có yêu cầu kiểm toán cao, cân nhắc kho append-only hoặc cơ chế integrity verification.
+Audit storage needs access controls, retention limits, backups, and unauthorized tamper detection matching the risk level. For systems with strict audit requirements, consider append-only stores or integrity verification mechanisms.
 
-## 13. Gắn audit với transaction và xử lý lỗi
+## 13. Coupling audits with transactions and error handling
 
-Audit record thành công cần phản ánh đúng trạng thái đã commit. Nếu ghi audit thành công trước khi transaction nghiệp vụ commit, có thể xuất hiện event “succeeded” dù dữ liệu thực tế đã rollback.
+A success audit record must accurately reflect committed state. If a success audit is written before the business transaction commits, an event saying “succeeded” could appear even though the data actually rolled back.
 
-Một số lựa chọn:
+Several options:
 
-**Cùng transaction:** ghi thay đổi nghiệp vụ và audit event trong cùng transaction database. Nếu transaction rollback, cả hai cùng rollback. Cách này bảo đảm nhất quán khi cùng một database hỗ trợ transaction phù hợp.
+**Same transaction:** write the business change and audit event in the same database transaction. If the transaction rolls back, both roll back. This ensures consistency when a single database supports suitable transactions.
 
-**Transactional outbox:** ghi thay đổi nghiệp vụ và một outbox event trong cùng transaction. Một publisher đọc outbox rồi chuyển event tới hệ thống audit/log tập trung. Cách này hữu ích khi audit store là hệ thống riêng.
+**Transactional outbox:** write the business change and an outbox event in the same transaction. A publisher reads the outbox and forwards events to the centralized audit/log store. This helps when the audit store is a separate system.
 
-**Event bắt đầu và kết quả:** ghi EXECUTION_STARTED trước thao tác, rồi ghi SUCCEEDED hoặc FAILED sau khi biết kết quả. Nếu process chết giữa chừng, event started chưa có kết quả là tín hiệu cần đối soát.
+**Start and outcome events:** log EXECUTION_STARTED before the operation, then log SUCCEEDED or FAILED once the outcome is known. If the process crashes mid-flight, a started event with no outcome signals the need for reconciliation.
 
-Với thao tác có side effect ở hệ thống bên ngoài, transaction database không thể tự rollback side effect đó. Cần idempotency key, trạng thái operation, retry có kiểm soát và quy trình reconciliation.
+For operations with side effects in external systems, a database transaction cannot automatically roll back those external effects. You need idempotency keys, operation state tracking, controlled retries, and reconciliation workflows.
 
-Không nuốt lỗi khi audit bắt buộc phải ghi. Nếu audit store không sẵn sàng, chính sách cần xác định hành động có được phép tiếp tục hay phải dừng. Với thao tác có ảnh hưởng lớn, nhiều hệ thống chọn fail-closed: không thực hiện thay đổi nếu không thể ghi nhận theo yêu cầu.
+Never swallow errors when auditing is mandatory. If the audit store is unavailable, policy must specify whether the action may proceed or must halt. For high-impact operations, many systems fail closed: refuse to execute the change if required auditing cannot be recorded.
 
-## 14. Chống chạy lặp và retry ngoài ý muốn
+## 14. Preventing duplicate runs and unintended retries
 
-Script, scheduler và CI có thể gửi lại cùng command khi timeout hoặc không nhận được kết quả. Nếu command xóa, tạo hoặc triển khai không idempotent, retry có thể gây tác động lặp.
+Scripts, schedulers, and CI systems may resend the same command after timeouts or missing responses. If a delete, create, or deploy command is not idempotent, retries can cause duplicate effects.
 
-Có thể dùng operation ID hoặc idempotency key:
+You can use an operation ID or idempotency key:
 
 ~~~text
 storage purge-batch \
@@ -514,19 +514,19 @@ storage purge-batch \
   --yes
 ~~~
 
-Service lưu trạng thái operation ID và từ chối hoặc trả lại kết quả đã có nếu cùng request được gửi lại. Key phải được ràng buộc với actor, action và payload đã chuẩn hóa; không cho phép tái sử dụng cùng key với nội dung khác.
+The service stores the operation ID state and rejects or returns the prior outcome if the same request is replayed. The key must be bound to the actor, action, and normalized payload; disallow reusing the same key with different parameters.
 
-Với thao tác theo lô, cần xác định rõ tính nguyên tử:
+For batch operations, clearly define atomicity semantics:
 
-- Toàn bộ batch thành công hoặc thất bại.
-- Thành công từng phần và trả danh sách lỗi.
-- Chia thành nhiều chunk có checkpoint.
+- Entire batch succeeds or fails together.
+- Partial success returning an error list.
+- Split into multiple checkpointed chunks.
 
-Audit trail phải phản ánh chính sách đó, đặc biệt khi một phần dữ liệu đã thay đổi trước khi lỗi xảy ra.
+The audit trail must reflect that policy, especially when part of the data was modified before an error occurred.
 
-## 15. Quy trình xử lý từ command đến service
+## 15. Processing flow from command to service
 
-Một command có thể tổ chức theo cấu trúc:
+A command can follow this structure:
 
 ~~~java
 public String purgeInteractive(String bucket, int olderThanDays) {
@@ -541,204 +541,204 @@ public String purgeInteractive(String bucket, int olderThanDays) {
 
     if (!confirmationService.confirm(preview)) {
         auditService.recordCancelled(preview, actor);
-        return "Đã hủy. Không có dữ liệu nào bị thay đổi.";
+        return "Cancelled. No data was modified.";
     }
 
     PurgeResult result = purgeService.executePurge(preview, actor);
     auditService.recordSucceeded(preview, result, actor);
 
-    return "Đã xóa " + result.affectedObjects() + " object.";
+    return "Deleted " + result.affectedObjects() + " objects.";
 }
 ~~~
 
-Đây là cấu trúc minh họa ở mức ứng dụng; các interface currentActor, authorization, terminalOutput, confirmationService và auditService là thành phần do dự án định nghĩa. Spring Shell cung cấp cơ chế nhận command và component tương tác, còn các dịch vụ này cần được triển khai theo hệ thống cụ thể.
+This illustrates application-level structure; interfaces such as currentActor, authorization, terminalOutput, confirmationService, and auditService are project-defined components. Spring Shell provides command dispatch and interactive components, while these services must be implemented for the specific system.
 
-Không để command method trở thành nơi duy nhất bảo vệ thao tác. Service thực thi phải tự kiểm tra quyền, snapshot/version và tính hợp lệ. Nếu service được gọi từ REST, scheduler hoặc message consumer, các quy tắc vẫn phải có hiệu lực.
+Never let the command method be the only place guarding the operation. The executing service must independently check permissions, snapshot/version, and validity. If the service is invoked from REST, a scheduler, or a message consumer, those rules must still hold.
 
-## 16. Xử lý từ chối, hủy và lỗi
+## 16. Handling rejections, cancellations, and failures
 
-Ba tình huống này cần được phân biệt:
+These three situations must be distinguished:
 
-| Tình huống | Ý nghĩa | Hành vi |
+| Situation | Meaning | Behavior |
 |---|---|---|
-| Declined/cancelled | Người dùng đã xem preview nhưng không đồng ý | Không thực thi, ghi nhận hủy |
-| Rejected | Thiếu quyền, thiếu --yes hoặc vi phạm policy | Từ chối trước khi thay đổi |
-| Failed | Đã bắt đầu thực thi nhưng xảy ra lỗi | Ghi nhận thất bại và trạng thái thực tế |
+| Declined/cancelled | User viewed preview and chose not to proceed | Do not execute; record cancellation |
+| Rejected | Missing permission, missing --yes, or policy violation | Reject prior to mutation |
+| Failed | Execution started but encountered an error | Record failure and actual resulting state |
 
-Không coi Cancelled là Failed. Người dùng chọn No là một kết quả hợp lệ của quy trình an toàn.
+Never treat Cancelled as Failed. A user choosing No is a valid outcome of a safe workflow.
 
-Không hiển thị stack trace hoặc thông tin nội bộ trong terminal production. Có thể trả thông báo dễ hiểu và gắn operation ID để người vận hành tra cứu audit/log:
+Never print stack traces or internal details in a production terminal. Return a clear message with an operation ID so operators can look up audit/logs:
 
 ~~~text
-Không thể thực hiện thao tác vì dữ liệu đã thay đổi sau preview.
-Hãy tạo preview mới. Operation: op-20261126-0042
+Unable to perform the operation because data changed after preview.
+Please create a new preview. Operation: op-20261126-0042
 ~~~
 
-Nếu một phần thao tác đã thành công trước khi lỗi, output và audit phải nêu rõ phần đã thay đổi. Không báo “không có thay đổi” khi hệ thống đã commit một phần.
+If part of an operation succeeded before failing, output and audits must clearly state what was modified. Never report “no changes made” when the system already committed partial changes.
 
-## 17. Kiểm thử preview, confirmation và audit
+## 17. Testing preview, confirmation, and auditing
 
-Spring Shell cung cấp test utilities để gửi command, mô phỏng input và kiểm tra output. Trong Spring Shell 4.0.3, tài liệu mô tả ShellTest, ShellTestClient, ShellScreen, ShellAssertions và ShellInputProvider. [Testing — Spring Shell 4.0.3](https://docs.spring.io/spring-shell/reference/testing.html).
+Spring Shell provides test utilities to send commands, simulate input, and assert on output. In Spring Shell 4.0.3, documentation describes ShellTest, ShellTestClient, ShellScreen, ShellAssertions, and ShellInputProvider. [Testing — Spring Shell 4.0.3](https://docs.spring.io/spring-shell/reference/testing.html).
 
-Kiểm thử nên bao gồm nhiều lớp:
+Testing should cover multiple layers:
 
-### 17.1. Unit test cho preview service
+### 17.1. Unit tests for the preview service
 
-- Preview không gọi repository write method.
-- Bộ lọc và phạm vi preview khớp với execution.
-- affected count và estimated size được tính đúng.
-- Snapshot/version được tạo và giữ trong preview.
-- Preview không tạo reservation hoặc gửi thông báo thật.
+- Preview never invokes repository write methods.
+- Preview filters and scope match execution.
+- affected count and estimated size are calculated accurately.
+- Snapshot/version is created and retained in the preview.
+- Preview creates no reservations and sends no real notifications.
 
-### 17.2. Unit test cho confirmation policy
+### 17.2. Unit tests for confirmation policy
 
-- Giá trị mặc định của prompt là No.
-- Câu trả lời No không gọi service thực thi.
-- Câu trả lời Yes chỉ tiếp tục sau khi preview đã hiển thị.
-- Typed confirmation phải khớp chính xác nếu policy yêu cầu.
-- Hủy prompt hoặc mất terminal không được diễn giải thành Yes.
+- Prompt defaults to No.
+- Answering No does not invoke the execution service.
+- Answering Yes proceeds only after the preview was shown.
+- Typed confirmation must match exactly when policy requires it.
+- Cancelling the prompt or losing the terminal is never interpreted as Yes.
 
-### 17.3. Integration test cho command
+### 17.3. Integration tests for the command
 
-- --dry-run chỉ gọi preview và không gọi mutation.
-- --dry-run kết hợp --yes vẫn không thay đổi dữ liệu.
-- Interactive No không thực hiện thao tác.
-- Interactive Yes thực hiện đúng phạm vi preview.
-- Non-interactive thiếu --yes bị từ chối và không chờ input.
-- Non-interactive có --yes vẫn kiểm tra authorization.
-- Snapshot thay đổi sau preview làm execution bị từ chối.
-- Quyền bị thu hồi trước commit làm execution bị từ chối.
+- --dry-run calls preview only and triggers no mutations.
+- --dry-run combined with --yes still modifies no data.
+- Interactive No performs no operation.
+- Interactive Yes executes the exact previewed scope.
+- Non-interactive missing --yes is rejected without waiting for input.
+- Non-interactive with --yes still checks authorization.
+- Snapshot changing after preview causes execution rejection.
+- Permissions revoked before commit cause execution rejection.
 
-### 17.4. Kiểm thử audit
+### 17.4. Testing audit logging
 
-- Preview tạo event PREVIEWED.
-- Người dùng hủy tạo event CONFIRMATION_DECLINED.
-- Thiếu --yes tạo event EXECUTION_REJECTED.
-- Bắt đầu thao tác tạo EXECUTION_STARTED.
-- Commit thành công tạo EXECUTION_SUCCEEDED.
-- Lỗi thực thi tạo EXECUTION_FAILED.
-- Operation ID liên kết được các event.
-- Audit không chứa password, token hoặc bí mật.
-- Retry cùng idempotency key không tạo side effect lặp.
+- Preview emits a PREVIEWED event.
+- User cancellation emits a CONFIRMATION_DECLINED event.
+- Missing --yes emits an EXECUTION_REJECTED event.
+- Execution start emits EXECUTION_STARTED.
+- Successful commit emits EXECUTION_SUCCEEDED.
+- Execution error emits EXECUTION_FAILED.
+- Operation ID correlates related events.
+- Audit records contain no passwords, tokens, or secrets.
+- Retries with the same idempotency key cause no duplicate side effects.
 
-Ma trận kiểm thử tổng hợp:
+Summary test matrix:
 
-| Kịch bản | Thay đổi dữ liệu | Audit mong đợi |
+| Scenario | Modifies data | Expected audit |
 |---|---|---|
-| Preview bình thường | Không | PREVIEWED |
-| Dry-run | Không | PREVIEWED hoặc DRY_RUN_COMPLETED |
-| Người dùng chọn No | Không | CONFIRMATION_DECLINED |
-| Batch thiếu --yes | Không | EXECUTION_REJECTED |
-| Không có quyền | Không | EXECUTION_REJECTED |
-| Yes và điều kiện còn hợp lệ | Có | STARTED, SUCCEEDED |
-| Snapshot đã thay đổi | Không | EXECUTION_REJECTED/FAILED theo policy |
-| Lỗi giữa chừng | Có thể một phần | STARTED, FAILED và thông tin phần đã commit |
+| Normal preview | No | PREVIEWED |
+| Dry-run | No | PREVIEWED or DRY_RUN_COMPLETED |
+| User chooses No | No | CONFIRMATION_DECLINED |
+| Batch missing --yes | No | EXECUTION_REJECTED |
+| Unauthorized | No | EXECUTION_REJECTED |
+| Yes with valid conditions | Yes | STARTED, SUCCEEDED |
+| Snapshot changed | No | EXECUTION_REJECTED/FAILED per policy |
+| Mid-execution failure | Potentially partial | STARTED, FAILED, and details of committed portion |
 
-Với interactive component, dùng test input provider để mô phỏng câu trả lời. Với non-interactive execution, test ở cấp process hoặc runner để xác nhận chương trình kết thúc và không chờ terminal input.
+For interactive components, use a test input provider to simulate answers. For non-interactive execution, test at the process or runner level to verify the program terminates without waiting on terminal input.
 
-## 18. Những lỗi thường gặp
+## 18. Common mistakes
 
-### Dry-run vẫn tạo side effect
+### Dry-run still triggers side effects
 
-Kiểm tra toàn bộ luồng, không chỉ câu lệnh delete/update cuối cùng. Gửi email, đặt reservation, phát message hoặc ghi trạng thái phụ cũng là side effect.
+Inspect the entire flow, not only the final delete/update statement. Sending emails, creating reservations, publishing messages, or writing secondary state are also side effects.
 
-### Xác nhận trước khi hiển thị phạm vi
+### Confirming before showing scope
 
-Người dùng không biết mình đang đồng ý với điều gì. Hãy tạo và trình bày preview trước, rồi mới hỏi.
+Users do not know what they are agreeing to. Generate and display the preview first, then prompt.
 
-### Prompt mặc định là Yes
+### Defaulting prompts to Yes
 
-Người dùng có thể nhấn Enter theo thói quen và vô tình thực hiện thao tác. Dùng default false và yêu cầu hành động xác nhận rõ ràng.
+Users may press Enter out of habit and unintentionally trigger the operation. Default to false and require an explicit affirmative action.
 
-### ConfirmationInput được gọi trong batch
+### Invoking ConfirmationInput in batch mode
 
-Không có terminal tương tác có thể khiến command treo hoặc lỗi. Tách đường chạy interactive và automation, hoặc dùng policy nhận biết execution mode; non-interactive phải yêu cầu xác nhận tường minh.
+Lacking an interactive terminal can cause commands to hang or fail. Separate interactive and automation paths, or use an execution-mode-aware policy; non-interactive runs must require explicit confirmation flags.
 
-### --yes bỏ qua authorization
+### Letting --yes bypass authorization
 
---yes chỉ biểu thị xác nhận cho một lần chạy. Service vẫn phải xác thực actor, kiểm tra quyền và trạng thái.
+--yes only indicates confirmation for a single run. The service must still authenticate the actor and check permissions and state.
 
-### Preview cũ được dùng để thực thi
+### Executing against a stale preview
 
-Dữ liệu có thể thay đổi giữa hai thời điểm. Gắn preview với version hoặc tính toán lại; từ chối và yêu cầu preview mới khi phạm vi khác.
+Data can change between the two steps. Bind the preview to a version or recompute; reject and require a fresh preview when the scope differs.
 
-### Chỉ ghi audit sau khi hoàn tất
+### Writing audits only after completion
 
-Nếu process chết giữa chừng, không có dấu vết cho biết thao tác đã bắt đầu. Ghi event bắt đầu và event kết quả theo chính sách.
+If the process dies mid-flight, no trace shows the operation ever started. Record start and outcome events according to policy.
 
-### Audit event được ghi trước commit nhưng không đồng bộ
+### Writing audit events asynchronously before commit
 
-Có thể ghi thành công dù transaction rollback. Dùng cùng transaction hoặc transactional outbox khi cần nhất quán.
+Success may be logged even if the transaction rolls back. Use the same transaction or a transactional outbox when consistency is required.
 
-### Ghi cả command line vào log
+### Logging the entire command line
 
-Command có thể chứa token hoặc thông tin nhạy cảm. Ghi tham số đã chuẩn hóa và làm sạch; không lưu bí mật.
+Commands may contain tokens or sensitive details. Log normalized, sanitized arguments; never store secrets.
 
-### Coi Cancelled là Failed
+### Treating Cancelled as Failed
 
-Người dùng chọn No là một kết quả hợp lệ. Ghi nhận trạng thái cancelled riêng.
+A user selecting No is a valid outcome. Record a distinct cancelled state.
 
-### Retry gây thực thi lặp
+### Retries causing duplicate execution
 
-Dùng idempotency key/operation ID, kiểm tra trạng thái operation và thiết kế service an toàn khi nhận lại request.
+Use an idempotency key/operation ID, track operation state, and design services to handle repeated requests safely.
 
-## 19. Checklist trước khi phát hành command có ảnh hưởng lớn
+## 19. Pre-release checklist for high-impact commands
 
-- [ ] Command có mô tả rõ đối tượng và phạm vi tác động.
-- [ ] Preview chỉ đọc và không có side effect.
-- [ ] Preview hiển thị môi trường, đối tượng, số lượng, điều kiện lọc và hậu quả.
-- [ ] Preview có version/snapshot hoặc cơ chế phát hiện thay đổi.
-- [ ] Dry-run không commit dù có --yes.
-- [ ] Confirmation chỉ xuất hiện sau khi người dùng thấy preview.
-- [ ] Giá trị mặc định của xác nhận là No.
-- [ ] Non-interactive không chờ prompt và yêu cầu xác nhận tường minh.
-- [ ] --yes không bỏ qua authentication, authorization hoặc validation.
-- [ ] Service kiểm tra lại quyền và trạng thái ngay trước commit.
-- [ ] Thao tác có transaction, lock hoặc concurrency control phù hợp.
-- [ ] Có idempotency key hoặc cơ chế chống retry gây lặp khi cần.
-- [ ] Audit ghi actor, action, target, thời điểm, decision và outcome.
-- [ ] Audit phân biệt preview, cancelled, rejected, started, succeeded và failed.
-- [ ] Audit không chứa password, token hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Có chính sách lưu giữ, quyền đọc và bảo vệ tính toàn vẹn audit.
-- [ ] Có test cho dry-run, Yes, No, batch, lỗi, stale preview và audit.
+- [ ] Command clearly documents target objects and impact scope.
+- [ ] Preview is strictly read-only with zero side effects.
+- [ ] Preview displays environment, target, count, filter criteria, and consequences.
+- [ ] Preview includes a version/snapshot or change-detection mechanism.
+- [ ] Dry-run never commits even when --yes is supplied.
+- [ ] Confirmation appears only after the user sees the preview.
+- [ ] Confirmation defaults to No.
+- [ ] Non-interactive mode never waits on prompts and requires explicit confirmation.
+- [ ] --yes never bypasses authentication, authorization, or validation.
+- [ ] Service re-verifies permissions and state immediately before commit.
+- [ ] Operation uses appropriate transactions, locks, or concurrency controls.
+- [ ] Idempotency keys or duplicate-retry guards exist where needed.
+- [ ] Audit records actor, action, target, timestamp, decision, and outcome.
+- [ ] Audit distinguishes previewed, cancelled, rejected, started, succeeded, and failed.
+- [ ] Audit never contains passwords, tokens, or unnecessary sensitive data.
+- [ ] Retention policy, read permissions, and tamper protection exist for audit logs.
+- [ ] Tests cover dry-run, Yes, No, batch, failures, stale previews, and auditing.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-**Câu 1.** Preview khác execution như thế nào?
+**Question 1.** How does preview differ from execution?
 
-**Gợi ý trả lời:** Preview tính toán và trình bày tác động dự kiến, không thay đổi dữ liệu nghiệp vụ. Execution thực hiện thay đổi thật sau khi qua các kiểm tra cần thiết.
+**Suggested answer:** Preview calculates and presents expected impact without modifying business data. Execution performs the real change after passing all required checks.
 
-**Câu 2.** Vì sao giá trị mặc định của ConfirmationInput nên là false?
+**Question 2.** Why should ConfirmationInput default to false?
 
-**Gợi ý trả lời:** Để thao tác không được chấp nhận chỉ vì người dùng nhấn Enter hoặc không chủ động chọn Yes.
+**Suggested answer:** So an operation is never accepted merely because the user pressed Enter or failed to actively choose Yes.
 
-**Câu 3.** Vì sao không nên mở prompt xác nhận trong non-interactive mode?
+**Question 3.** Why should a confirmation prompt never be opened in non-interactive mode?
 
-**Gợi ý trả lời:** Automation không có người trả lời prompt; command có thể treo hoặc thất bại. Hãy yêu cầu cờ xác nhận tường minh như --yes và từ chối nếu thiếu.
+**Suggested answer:** Automation has no human to answer prompts; the command can hang or fail. Require an explicit confirmation flag such as --yes and reject if missing.
 
-**Câu 4.** --yes có thay thế authorization không?
+**Question 4.** Does --yes replace authorization?
 
-**Gợi ý trả lời:** Không. Nó chỉ biểu thị xác nhận thực thi trong một lần gọi. Service vẫn phải xác thực actor và kiểm tra quyền trên tài nguyên.
+**Suggested answer:** No. It only signals execution confirmation for a single invocation. The service must still authenticate the actor and check resource permissions.
 
-**Câu 5.** Vì sao phải kiểm tra lại snapshot sau khi người dùng xác nhận?
+**Question 5.** Why must the snapshot be re-checked after the user confirms?
 
-**Gợi ý trả lời:** Dữ liệu hoặc quyền có thể thay đổi giữa preview và execution. Nếu phạm vi đã thay đổi, cần dừng và yêu cầu preview/xác nhận mới.
+**Suggested answer:** Data or permissions may change between preview and execution. If the scope has changed, stop and require a fresh preview and confirmation.
 
-**Câu 6.** Audit event nào nên được ghi khi người dùng chọn No?
+**Question 6.** Which audit event should be recorded when the user chooses No?
 
-**Gợi ý trả lời:** Ghi event xác nhận bị từ chối hoặc thao tác bị hủy, chẳng hạn CONFIRMATION_DECLINED; không ghi EXECUTION_SUCCEEDED.
+**Suggested answer:** Record a confirmation-declined or cancellation event, such as CONFIRMATION_DECLINED; never record EXECUTION_SUCCEEDED.
 
-**Câu 7.** Làm thế nào để audit phản ánh đúng transaction?
+**Question 7.** How do you keep audits consistent with transactions?
 
-**Gợi ý trả lời:** Ghi audit trong cùng transaction hoặc dùng transactional outbox; với thao tác dài hay side effect ngoài database, ghi mốc started và kết quả sau đó.
+**Suggested answer:** Write audits in the same transaction or use a transactional outbox; for long-running operations or external side effects, record a started event and the final outcome afterward.
 
-## Kết luận
+## Conclusion
 
-Tác vụ có ảnh hưởng lớn cần một quy trình rõ ràng từ preview đến audit. Preview phải chỉ đọc và cho người dùng thấy đúng phạm vi; confirmation phải gắn với hành động cụ thể và mặc định từ chối; execution phải kiểm tra lại quyền, snapshot và điều kiện ngay trước khi thay đổi; audit trail phải ghi được ai yêu cầu, ai xác nhận và kết quả thực tế.
+High-impact tasks require a clear workflow from preview to audit. The preview must be read-only and show the exact scope; confirmation must bind to a specific action and default to declining; execution must re-verify permissions, snapshots, and preconditions right before mutating state; and the audit trail must capture who requested, who confirmed, and the real outcome.
 
-Spring Shell 3.4 cung cấp ConfirmationInput và ComponentFlow để xây dựng trải nghiệm xác nhận trong phiên tương tác. Với automation, hãy yêu cầu xác nhận tường minh qua arguments và không chờ prompt. Các cơ chế này không thay thế authorization, transaction hoặc audit service. Khi những trách nhiệm đó được đặt đúng tầng và kiểm thử riêng, CLI có thể thực hiện thao tác quan trọng một cách dễ hiểu, có kiểm soát và truy vết được.
+Spring Shell 3.4 provides ConfirmationInput and ComponentFlow for building confirmation experiences in interactive sessions. For automation, require explicit confirmation through arguments and never wait on prompts. These mechanisms do not replace authorization, transactions, or audit services. When each responsibility lives in the right layer and is tested independently, a CLI can carry out critical operations clearly, safely, and traceably.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — Confirmation component](https://docs.spring.io/spring-shell/reference/3.4/components/ui/confirmation.html)
 - [Spring Shell 3.4.3 — Flow components](https://docs.spring.io/spring-shell/reference/components/flow/index.html)

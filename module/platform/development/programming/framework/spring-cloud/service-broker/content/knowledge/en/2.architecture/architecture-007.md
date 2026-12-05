@@ -1,41 +1,41 @@
-# Nhận diện nền tảng bằng `platformInstanceId` và tiền tố đường dẫn
+# Identifying Platforms Using `platformInstanceId` and Path Prefixes
 
-Một Spring Cloud Service Broker có thể phục vụ nhiều môi trường nền tảng cùng lúc, chẳng hạn nhiều Cloud Foundry foundation hoặc nhiều cụm Kubernetes. Các môi trường này có thể gọi cùng một dịch vụ broker, nhưng mỗi môi trường có catalog, cấu hình kết nối, phạm vi tài nguyên và thông tin xác thực riêng. Broker cần biết request đến từ môi trường nào trước khi xử lý thao tác.
+A Spring Cloud Service Broker can serve multiple platform environments simultaneously, such as multiple Cloud Foundry foundations or multiple Kubernetes clusters. These environments may call the same broker service, yet each environment has its own catalog, connection configuration, resource scope, and authentication credentials. The broker needs to know which environment a request comes from before processing the operation.
 
-Một cách tổ chức rõ ràng là cấp cho mỗi môi trường một `platformInstanceId` ổn định và đưa mã này vào tiền tố đường dẫn của broker. Tiền tố giúp định tuyến request đến đúng cấu hình nền tảng; `platformInstanceId` trở thành khóa phạm vi để kiểm tra quyền sở hữu service instance, binding và operation. Đây là quy ước mở rộng ở tầng tích hợp của broker. Open Service Broker API (OSB API) vẫn giữ các endpoint và payload chuẩn của nó.
+A clear organizational approach is assigning each environment a stable `platformInstanceId` and placing that identifier into the broker's path prefix. The prefix helps route the request to the right platform configuration; `platformInstanceId` becomes a scoping key to verify ownership of service instances, bindings, and operations. This is an extension convention at the broker's integration layer. The Open Service Broker API (OSB API) still retains its standard endpoints and payloads.
 
-## 1. Vì sao broker cần nhận diện từng platform instance?
+## 1. Why Does a Broker Need to Identify Each Platform Instance?
 
-Giả sử một broker quản lý dịch vụ cơ sở dữ liệu cho ba môi trường:
+Suppose a broker manages a database service for three environments:
 
 - `cf-prod-01`: Cloud Foundry production.
 - `cf-staging-01`: Cloud Foundry staging.
-- `k8s-prod-01`: cụm Kubernetes production.
+- `k8s-prod-01`: Kubernetes production cluster.
 
-Cả ba môi trường có thể gọi các thao tác catalog, provision, update, deprovision và binding. Tuy nhiên, cùng một `service_id` hoặc `plan_id` có thể được bật ở môi trường này nhưng bị tắt ở môi trường khác. Hai nền tảng cũng có thể gửi cùng một `service_instance_id`; mã này chỉ có ý nghĩa trong phạm vi nền tảng đã tạo ra nó.
+All three environments may invoke catalog, provision, update, deprovision, and binding operations. However, the same `service_id` or `plan_id` may be enabled in one environment and disabled in another. Two platforms might also send the same `service_instance_id`; that ID is meaningful only within the scope of the platform that generated it.
 
-Nếu broker chỉ lưu `service_instance_id` làm khóa toàn cục, dữ liệu của hai môi trường có nguy cơ va chạm. Nếu broker dùng một cấu hình kết nối chung, request từ staging có thể vô tình tác động đến tài nguyên production. Vì vậy, mỗi request cần mang theo ngữ cảnh platform đã được xác định và xác thực.
+If the broker stores `service_instance_id` merely as a global key, data from two environments risks colliding. If the broker uses a shared connection configuration, a request from staging could accidentally affect production resources. Therefore, every request must carry an identified and authenticated platform context.
 
-Hai khái niệm cần được phân biệt:
+Two concepts must be distinguished:
 
-- **Platform type** cho biết loại nền tảng, ví dụ `CLOUDFOUNDRY` hoặc `KUBERNETES`.
-- **Platform instance** là một cài đặt cụ thể của nền tảng, ví dụ một Cloud Foundry foundation hoặc một cụm Kubernetes. `platformInstanceId` định danh instance đó trong hệ thống broker.
+- **Platform type** indicates the kind of platform, such as `CLOUDFOUNDRY` or `KUBERNETES`.
+- **Platform instance** is a specific installation of a platform, such as a Cloud Foundry foundation or a Kubernetes cluster. `platformInstanceId` identifies that instance within the broker system.
 
-`platformInstanceId` nên là mã ổn định, duy nhất trong phạm vi broker, không phụ thuộc tên hiển thị, địa chỉ có thể thay đổi hoặc thông tin bí mật. Có thể dùng UUID hoặc mã slug đã được kiểm soát như `cf-prod-01`. Khi endpoint, tên cụm hoặc thông tin xác thực thay đổi, mã định danh vẫn được giữ nguyên để các bản ghi tài nguyên không mất liên kết.
+`platformInstanceId` should be a stable, unique identifier within the broker's scope, independent of display names, mutable addresses, or secrets. A UUID or controlled slug such as `cf-prod-01` can be used. When endpoints, cluster names, or credentials change, the identifier remains intact so resource records do not lose their associations.
 
-## 2. Đặt `platformInstanceId` trong tiền tố đường dẫn
+## 2. Placing `platformInstanceId` in the Path Prefix
 
-OSB API định nghĩa các đường dẫn chuẩn như `/v2/catalog`, `/v2/service_instances/{service_instance_id}` và `/v2/service_instances/{service_instance_id}/service_bindings/{binding_id}`. API không định nghĩa một trường chuẩn tên `platformInstanceId`. Vì vậy, broker có thể đưa mã instance vào phần base path của URL mà nền tảng dùng để gọi broker.
+The OSB API defines standard paths such as `/v2/catalog`, `/v2/service_instances/{service_instance_id}`, and `/v2/service_instances/{service_instance_id}/service_bindings/{binding_id}`. The API does not define a standard field named `platformInstanceId`. Thus, the broker can include the instance identifier in the base path of the URL the platform uses to call the broker.
 
-Ví dụ, cấu hình broker URL cho từng môi trường như sau:
+For example, the broker URL configuration per environment might look like:
 
-| Platform instance | Base URL được cấu hình | Endpoint catalog thực tế |
+| Platform instance | Configured Base URL | Actual catalog endpoint |
 |---|---|---|
 | `cf-prod-01` | `https://broker.example.com/platforms/cf-prod-01` | `/platforms/cf-prod-01/v2/catalog` |
 | `cf-staging-01` | `https://broker.example.com/platforms/cf-staging-01` | `/platforms/cf-staging-01/v2/catalog` |
 | `k8s-prod-01` | `https://broker.example.com/platforms/k8s-prod-01` | `/platforms/k8s-prod-01/v2/catalog` |
 
-Nền tảng tiếp tục gọi các endpoint OSB API bên dưới base URL đã cấu hình. Ví dụ:
+The platform continues calling OSB API endpoints beneath the configured base URL. For example:
 
 ```http
 GET /platforms/cf-prod-01/v2/catalog HTTP/1.1
@@ -44,7 +44,7 @@ X-Broker-API-Version: 2.15
 Authorization: Basic <credentials>
 ```
 
-Các thao tác tài nguyên dùng cùng tiền tố:
+Resource operations use the same prefix:
 
 ```text
 GET    /platforms/{platformInstanceId}/v2/catalog
@@ -56,44 +56,44 @@ DELETE /platforms/{platformInstanceId}/v2/service_instances/{serviceInstanceId}/
 GET    /platforms/{platformInstanceId}/v2/service_instances/{serviceInstanceId}/last_operation
 ```
 
-Danh sách trên minh họa cách thêm tiền tố vào base path; phương thức HTTP và phần endpoint OSB API vẫn tuân theo phiên bản đặc tả mà broker hỗ trợ. Khi cấu hình URL trên một nền tảng cụ thể, cần kiểm tra nền tảng đó có nối `/v2/...` vào base URL hay yêu cầu URL đầy đủ, tránh cấu hình lặp `/v2/v2`.
+The list above illustrates how a prefix is added to the base path; HTTP methods and OSB API endpoint paths still follow the specification version supported by the broker. When configuring the URL on a specific platform, check whether that platform appends `/v2/...` to the base URL or requires the full URL, avoiding duplicate `/v2/v2` configuration.
 
-Tiền tố nên có cấu trúc nhất quán, chẳng hạn `/platforms/{platformInstanceId}`. Không nên dùng tên hiển thị làm định danh vì tên có thể đổi hoặc trùng nhau. Cũng không đưa password, token hay secret vào đường dẫn: URL thường xuất hiện trong access log, trace và lịch sử proxy.
+The prefix should follow a consistent structure, such as `/platforms/{platformInstanceId}`. Do not use display names as identifiers because names can change or collide. Also never put passwords, tokens, or secrets in the path: URLs routinely appear in access logs, traces, and proxy histories.
 
-## 3. Luồng nhận diện và định tuyến request
+## 3. Request Identification and Routing Flow
 
-Broker nên giải quyết `platformInstanceId` ở đầu luồng xử lý, sau đó truyền ngữ cảnh đã xác định đến các lớp nghiệp vụ. Luồng tổng quát:
+The broker should resolve `platformInstanceId` at the start of the processing flow, then pass the resolved context down to business layers. The overall flow:
 
 ```mermaid
 flowchart TD
-    A[Platform gửi request OSB API] --> B[Gateway nhận URL có tiền tố]
-    B --> C[Đọc platformInstanceId]
-    C --> D[Tra cứu Platform Registry]
-    D --> E{Instance tồn tại và đang hoạt động?}
-    E -- Không --> F[Trả lỗi phù hợp]
-    E -- Có --> G[Xác thực caller và đối chiếu instance]
-    G --> H{Được phép gọi instance này?}
-    H -- Không --> I[Trả 401 hoặc 403]
-    H -- Có --> J[Tạo PlatformContext]
-    J --> K[OSB Controller và Service]
-    K --> L[Đọc hoặc cập nhật tài nguyên trong đúng phạm vi]
+    A[Platform sends OSB API request] --> B[Gateway receives prefixed URL]
+    B --> C[Extract platformInstanceId]
+    C --> D[Look up Platform Registry]
+    D --> E{Instance exists and is active?}
+    E -- No --> F[Return appropriate error]
+    E -- Yes --> G[Authenticate caller and verify against instance]
+    G --> H{Authorized to call this instance?}
+    H -- No --> I[Return 401 or 403]
+    H -- Yes --> J[Create PlatformContext]
+    J --> K[OSB Controller and Service]
+    K --> L[Read or update resources within the right scope]
 ```
 
-Các bước có ý nghĩa như sau:
+The steps have the following meanings:
 
-1. **Nhận đường dẫn:** gateway hoặc ứng dụng nhận request có dạng `/platforms/{platformInstanceId}/v2/...`.
-2. **Kiểm tra mã định danh:** kiểm tra định dạng và tra cứu mã trong Platform Registry. Không tự tạo instance mới chỉ vì nhận được một mã chưa biết.
-3. **Xác thực:** xác minh caller bằng cơ chế đã cấu hình, ví dụ HTTP Basic, bearer token hoặc mutual TLS. Sau đó kiểm tra danh tính đã xác thực có quyền gọi đúng `platformInstanceId` trong URL.
-4. **Tạo ngữ cảnh:** tạo một `PlatformContext` bất biến chứa các thông tin cần cho request như mã instance, loại nền tảng và tenant hoặc organization scope.
-5. **Thực thi nghiệp vụ:** catalog, provision, update, deprovision, binding và truy vấn trạng thái đều nhận ngữ cảnh này để giới hạn dữ liệu và thao tác.
+1. **Receive path:** the gateway or application receives a request of the form `/platforms/{platformInstanceId}/v2/...`.
+2. **Validate identifier:** validate the format and look up the identifier in the Platform Registry. Never automatically create a new instance simply because an unknown ID was received.
+3. **Authenticate:** verify the caller using the configured mechanism, such as HTTP Basic, bearer token, or mutual TLS. Then check that the authenticated identity is permitted to call the exact `platformInstanceId` in the URL.
+4. **Build context:** create an immutable `PlatformContext` containing the details needed for the request, such as instance ID, platform type, and tenant or organization scope.
+5. **Execute business logic:** catalog, provision, update, deprovision, binding, and status queries all receive this context to scope data and operations.
 
-Việc tách bước nhận diện khỏi nghiệp vụ giúp mọi endpoint áp dụng cùng một quy tắc. Nếu mỗi controller tự phân tích URL hoặc tự tìm cấu hình nền tảng, các endpoint dễ xử lý khác nhau và có thể bỏ sót kiểm tra quyền.
+Separating identification from business logic ensures all endpoints apply the same rules. If each controller parses URLs or looks up platform configuration independently, endpoints easily diverge in behavior and may omit authorization checks.
 
-## 4. Tổ chức triển khai trong Spring
+## 4. Organizing Implementation in Spring
 
-### 4.1. Mô hình ngữ cảnh platform
+### 4.1. Platform Context Model
 
-Tạo một kiểu dữ liệu chỉ chứa thông tin định danh và phạm vi cần thiết cho request:
+Create a data type containing only the identification and scoping details needed for the request:
 
 ```java
 public record PlatformContext(
@@ -103,7 +103,7 @@ public record PlatformContext(
 ) {}
 ```
 
-`PlatformType` có thể là enum nội bộ:
+`PlatformType` can be an internal enum:
 
 ```java
 public enum PlatformType {
@@ -112,13 +112,13 @@ public enum PlatformType {
 }
 ```
 
-Không nên đưa secret vào `PlatformContext`, vì đối tượng này có thể được truyền qua nhiều lớp hoặc xuất hiện trong log khi debug. Thành phần cần kết nối đến control plane nên lấy thông tin xác thực từ kho secret theo quyền phù hợp.
+Do not put secrets into `PlatformContext`, because this object may pass through many layers or appear in logs during debugging. Components needing to connect to a control plane should retrieve credentials from a secret store with appropriate permissions.
 
-### 4.2. Tra cứu Platform Registry
+### 4.2. Looking Up the Platform Registry
 
-Platform Registry lưu ánh xạ từ `platformInstanceId` đến cấu hình của instance. Một bản ghi có thể chứa loại nền tảng, tenant hoặc organization scope, trạng thái hoạt động, endpoint quản trị và tham chiếu đến secret. Secret thực tế nên được lưu trong secret manager hoặc kho bảo mật tương đương.
+The Platform Registry stores the mapping from `platformInstanceId` to instance configuration. A record can contain platform type, tenant or organization scope, active status, management endpoint, and secret reference. Actual secrets should be stored in a secret manager or equivalent secure store.
 
-Ví dụ lớp tra cứu:
+Example lookup class:
 
 ```java
 @Service
@@ -148,11 +148,11 @@ public class PlatformRegistry {
 }
 ```
 
-Đoạn mã minh họa một quy ước slug chữ thường, chữ số và dấu gạch ngang. Nếu hệ thống dùng UUID hoặc định dạng khác, cần thay bộ kiểm tra cho phù hợp. Mã không hợp lệ, không tồn tại hoặc đã ngừng hoạt động phải bị từ chối trước khi chạy nghiệp vụ.
+This snippet illustrates a convention of lowercase letters, digits, and hyphens for slugs. If the system uses UUIDs or another format, replace the validator accordingly. Invalid, non-existent, or inactive IDs must be rejected before running business logic.
 
-### 4.3. Ánh xạ endpoint OSB API
+### 4.3. Mapping OSB API Endpoints
 
-Với Spring MVC, có thể khai báo tiền tố chung ở controller. Mỗi request nhận `platformInstanceId` từ path variable rồi phân giải thành `PlatformContext`:
+With Spring MVC, a common prefix can be declared on the controller. Each request extracts `platformInstanceId` from the path variable and resolves it into a `PlatformContext`:
 
 ```java
 @RestController
@@ -178,7 +178,7 @@ public class OsbCatalogController {
 }
 ```
 
-Các controller provision, update, deprovision và binding áp dụng cùng cách lấy ngữ cảnh. Nên chuyển `PlatformContext` vào service nghiệp vụ một cách tường minh để người đọc thấy thao tác đang chạy trong phạm vi nào:
+Controllers for provision, update, deprovision, and binding apply the same approach to obtain context. Pass `PlatformContext` explicitly into business services so readers can clearly see which scope the operation executes within:
 
 ```java
 @PutMapping("/service_instances/{serviceInstanceId}")
@@ -192,11 +192,11 @@ public ProvisionResponse provision(
 }
 ```
 
-Đây là phần minh họa cách định tuyến và truyền ngữ cảnh; controller thực tế vẫn phải tuân thủ đầy đủ request, response, header phiên bản API và quy tắc lỗi của OSB API.
+This illustrates routing and context propagation; actual controllers must still comply fully with OSB API request/response models, API version headers, and error rules.
 
-### 4.4. Tích hợp Spring Cloud Gateway
+### 4.4. Spring Cloud Gateway Integration
 
-Nếu broker đặt sau Spring Cloud Gateway, gateway có thể định tuyến mọi request có tiền tố `/platforms/*/v2/**` đến ứng dụng broker:
+If the broker sits behind Spring Cloud Gateway, the gateway can route all requests with the `/platforms/*/v2/**` prefix to the broker application:
 
 ```yaml
 spring:
@@ -209,77 +209,77 @@ spring:
             - Path=/platforms/*/v2/**
 ```
 
-Ví dụ này giữ nguyên tiền tố trong request chuyển tiếp để ứng dụng broker đọc được `platformInstanceId`. Nếu gateway dùng `StripPrefix` hoặc rewrite path để bỏ tiền tố, ứng dụng phía sau sẽ không còn dữ liệu định danh trong URL. Khi đó gateway phải chuyển mã instance qua một metadata header do gateway tự thiết lập sau khi xác thực, đồng thời xóa header cùng tên do client gửi vào. Không được tin một header tùy ý từ Internet như thể nó đã được gateway xác nhận.
+This example preserves the prefix in forwarded requests so the broker application can read `platformInstanceId`. If the gateway uses `StripPrefix` or rewrites paths to drop the prefix, the downstream application will no longer have the identifier in the URL. In that case, the gateway must pass the instance ID via a metadata header set by the gateway itself after authentication, while stripping any header of the same name sent by the client. Never trust an arbitrary header from the Internet as if it were verified by the gateway.
 
-## 5. Kết hợp nhận diện với bảo mật
+## 5. Combining Identification with Security
 
-`platformInstanceId` là thông tin định tuyến, không phải bằng chứng xác thực. Người gọi có thể thử thay mã trong URL; nếu broker chỉ tra cứu mã rồi thực hiện request, một caller có credential hợp lệ cho staging có thể thử truy cập production.
+`platformInstanceId` is routing information, not proof of authentication. A caller could try altering the ID in the URL; if the broker merely looks up the ID and executes the request, a caller holding valid credentials for staging could attempt to access production.
 
-Broker cần ràng buộc danh tính đã xác thực với instance trong URL. Ví dụ, mỗi platform instance có một credential hoặc certificate riêng; sau khi xác thực, broker kiểm tra credential đó được phép sử dụng `platformInstanceId` nào. Nếu nhiều instance dùng chung một credential, mã trong URL chỉ phân vùng dữ liệu chứ không chứng minh request thực sự đến từ instance tương ứng.
+The broker must bind the authenticated identity to the instance in the URL. For example, each platform instance has its own credential or certificate; after authentication, the broker verifies which `platformInstanceId` that credential is authorized to use. If multiple instances share one credential, the ID in the URL only partitions data rather than proving the request truly originated from the corresponding instance.
 
-Một số nguyên tắc cần giữ:
+Several principles to maintain:
 
-- Không xem `platformInstanceId` là password hoặc token. Mã này có thể xuất hiện trong URL và log.
-- Chỉ chấp nhận ID tồn tại trong registry và đang hoạt động; không tự suy ra cấu hình từ một ID lạ.
-- Kiểm tra quyền trên mọi endpoint, kể cả catalog và `last_operation`, không chỉ endpoint provision.
-- Giới hạn định dạng ID, từ chối dấu `/`, segment `.` hoặc `..`, và các dạng mã hóa đường dẫn bất thường. Không tự giải mã URL nhiều lần.
-- Chỉ tin `Forwarded` hoặc `X-Forwarded-*` khi request đến từ proxy tin cậy đã được cấu hình. Không dùng `X-Forwarded-Prefix` do client trực tiếp gửi để xác định instance.
-- Không ghi Authorization header, token hoặc secret vào log.
+- Do not treat `platformInstanceId` as a password or token. This identifier may appear in URLs and logs.
+- Accept only IDs that exist in the registry and are active; never infer configuration from an unfamiliar ID.
+- Enforce authorization on every endpoint, including catalog and `last_operation`, not only the provision endpoint.
+- Restrict ID format, rejecting `/`, `.` or `..` segments, and anomalous path encodings. Do not perform multiple URL decoding passes.
+- Trust `Forwarded` or `X-Forwarded-*` headers only when requests arrive from a configured trusted proxy. Do not use a client-supplied `X-Forwarded-Prefix` to identify an instance.
+- Never write `Authorization` headers, tokens, or secrets into logs.
 
-OSB API có header `X-Broker-API-Originating-Identity` để truyền thông tin định danh nguồn gốc theo quy ước của platform. Khi header này được hỗ trợ và caller đã được xác thực, broker có thể dùng nó cho audit hoặc chính sách theo người dùng. Tuy nhiên, thông tin người dùng nguồn gốc không đồng nghĩa với `platformInstanceId`; header này không nên là nguồn duy nhất để chọn cấu hình platform.
+The OSB API includes the `X-Broker-API-Originating-Identity` header to pass originating identity details according to platform conventions. When this header is supported and the caller is authenticated, the broker can use it for auditing or per-user policies. However, originating user identity is not synonymous with `platformInstanceId`; this header should not be the sole source for selecting platform configuration.
 
-## 6. Giữ đúng phạm vi dữ liệu và xử lý bất đồng bộ
+## 6. Maintaining Data Scoping and Handling Asynchronous Processing
 
-Nhận diện platform chỉ có giá trị khi được duy trì xuyên suốt vòng đời tài nguyên. Trong cơ sở dữ liệu, nên lưu `platform_instance_id` cùng các ID do platform gửi. Ví dụ:
+Platform identification is only valuable when preserved throughout the resource lifecycle. In the database, store `platform_instance_id` alongside the IDs sent by the platform. For example:
 
-| Bản ghi | Khóa phạm vi đề xuất | Mục đích |
+| Record | Recommended scoping key | Purpose |
 |---|---|---|
-| Service instance | `(platform_instance_id, service_instance_id)` | Cho phép hai platform có cùng service instance ID mà không va chạm |
-| Service binding | `(platform_instance_id, binding_id)` hoặc khóa liên kết đến service instance | Cô lập binding theo platform |
-| Operation | `platform_instance_id` cùng service instance và operation key | Đảm bảo truy vấn trạng thái thuộc đúng platform |
+| Service instance | `(platform_instance_id, service_instance_id)` | Allows two platforms to have the same service instance ID without collision |
+| Service binding | `(platform_instance_id, binding_id)` or foreign key linked to service instance | Isolates bindings by platform |
+| Operation | `platform_instance_id` along with service instance and operation key | Ensures status queries belong to the right platform |
 
-Khi xử lý request, broker phải xác minh service instance được truy cập thuộc đúng `platformInstanceId` trong URL. Không tìm tài nguyên chỉ bằng `service_instance_id` rồi trả kết quả nếu không kiểm tra quyền sở hữu. Cùng nguyên tắc áp dụng cho binding ID và operation key.
+When handling a request, the broker must verify that the accessed service instance belongs to the exact `platformInstanceId` in the URL. Never look up a resource solely by `service_instance_id` and return a result without checking ownership. The same rule applies to binding IDs and operation keys.
 
-Provisioning có thể chạy bất đồng bộ. Trong trường hợp đó, broker lưu `platformInstanceId` vào bản ghi operation trước khi đẩy công việc sang hàng đợi. Worker nền đọc lại ngữ cảnh từ bản ghi này để chọn cấu hình kết nối và phạm vi tài nguyên. Không dựa vào request thread hoặc `ThreadLocal` để mang platform context sang thread khác; ngữ cảnh có thể mất khi tác vụ được thực thi bởi executor hoặc message consumer.
+Provisioning can run asynchronously. In that case, the broker stores `platformInstanceId` in the operation record before pushing work to the queue. Background workers read the context back from this record to select connection configuration and resource scope. Do not rely on the request thread or `ThreadLocal` to carry platform context to another thread; context can be lost when tasks are executed by an executor or message consumer.
 
-Idempotency cũng cần có phạm vi platform. Khi nhận lại một request provision hoặc deprovision, broker phải tìm operation và service instance trong đúng instance đã xác định. Một request lặp từ `cf-prod-01` không được trùng với request có cùng ID từ `cf-staging-01`. Có thể dùng khóa duy nhất kết hợp `platform_instance_id` với `service_instance_id` và thông tin operation phù hợp với mô hình dữ liệu.
+Idempotency must also be platform-scoped. When receiving a repeated provision or deprovision request, the broker must look up the operation and service instance within the exact identified platform instance. A repeated request from `cf-prod-01` must not collide with a request carrying the same ID from `cf-staging-01`. A unique key combining `platform_instance_id` with `service_instance_id` and appropriate operation fields can be used according to the data model.
 
-Catalog có thể được lọc theo platform context. Chẳng hạn, một plan chỉ hỗ trợ Cloud Foundry có thể không xuất hiện trong catalog của Kubernetes. Việc lọc cần dựa trên cấu hình và capability đã đăng ký của instance, không dựa vào suy đoán từ tên path.
+The catalog can be filtered by platform context. For instance, a plan supporting only Cloud Foundry might not appear in the Kubernetes catalog. Filtering should rely on registered instance configuration and capabilities rather than guessing from path names.
 
-## 7. Vòng đời của `platformInstanceId`
+## 7. Lifecycle of `platformInstanceId`
 
-Platform Registry cần có quy trình đăng ký, cập nhật và ngừng hoạt động rõ ràng:
+The Platform Registry needs clear registration, update, and decommissioning workflows:
 
-1. **Đăng ký:** tạo ID duy nhất, gắn platform type, tenant scope và tham chiếu secret. Cấp URL có tiền tố tương ứng để cấu hình trên platform.
-2. **Cập nhật:** thay đổi endpoint, certificate hoặc secret mà vẫn giữ ID nếu đó vẫn là cùng một platform instance.
-3. **Tạm ngừng:** chuyển trạng thái instance sang inactive để broker từ chối request mới theo chính sách đã chọn.
-4. **Ngừng sử dụng:** xử lý tài nguyên và operation còn tồn tại trước khi đóng hồ sơ instance. Không tái sử dụng ID cũ cho một môi trường khác.
+1. **Registration:** generate a unique ID, attach platform type, tenant scope, and secret reference. Issue the correspondingly prefixed URL for configuration on the platform.
+2. **Update:** update endpoints, certificates, or secrets while preserving the ID if it remains the same platform instance.
+3. **Suspension:** transition the instance state to inactive so the broker rejects new requests per the chosen policy.
+4. **Decommissioning:** settle remaining resources and operations before closing the instance record. Never reuse an old ID for a different environment.
 
-Không nên xóa một bản ghi platform ngay khi endpoint bị ngắt kết nối. Service instance và operation lịch sử có thể vẫn tham chiếu đến ID đó. Giữ tombstone hoặc bản ghi đã ngừng hoạt động giúp audit và ngăn một ID cũ vô tình trỏ sang môi trường mới.
+Do not delete a platform record immediately when an endpoint is disconnected. Historical service instances and operations may still reference that ID. Keeping a tombstone or deactivated record supports auditing and prevents an old ID from accidentally pointing to a new environment.
 
-## 8. Lỗi thường gặp và cách kiểm tra
+## 8. Common Pitfalls and Testing Approaches
 
-| Tình huống | Hậu quả | Cách xử lý |
+| Scenario | Consequence | How to handle it |
 |---|---|---|
-| Dùng tên hiển thị làm ID | Đổi tên làm hỏng liên kết hoặc gây trùng | Dùng ID ổn định, không phụ thuộc tên |
-| Chỉ kiểm tra ID có tồn tại | Caller có thể thử ID của instance khác | Ràng buộc credential hoặc certificate với ID |
-| Gateway bỏ tiền tố trước khi broker đọc ID | Broker không biết request thuộc instance nào | Giữ nguyên path hoặc chuyển metadata qua kênh tin cậy |
-| Lưu service instance bằng ID toàn cục | Các platform có thể va chạm ID | Dùng khóa có `platform_instance_id` |
-| Worker nền không lưu platform context | Tác vụ bất đồng bộ có thể dùng nhầm cấu hình | Lưu ID trong operation và truyền tường minh |
-| Tin header do client tự gửi | Có thể giả mạo instance | Chỉ nhận metadata từ proxy hoặc cơ chế xác thực tin cậy |
+| Using display names as IDs | Renaming breaks links or causes collisions | Use stable IDs independent of display names |
+| Checking only whether the ID exists | Callers can probe IDs of other instances | Bind credentials or certificates to the ID |
+| Gateway strips prefix before the broker reads the ID | Broker cannot tell which instance owns the request | Preserve the path or pass metadata over a trusted channel |
+| Storing service instances by global ID | Platforms can collide on IDs | Use keys scoped with `platform_instance_id` |
+| Background worker does not persist platform context | Async tasks may use the wrong configuration | Persist the ID in the operation and pass it explicitly |
+| Trusting client-supplied headers | Callers can spoof instances | Accept metadata only from trusted proxies or authentication mechanisms |
 
-Các kiểm thử tích hợp quan trọng gồm:
+Key integration tests include:
 
-- Gọi catalog bằng từng tiền tố và xác nhận catalog trả về đúng cấu hình của instance đó.
-- Gửi ID không tồn tại, ID sai định dạng hoặc instance đã inactive và xác nhận broker từ chối request.
-- Dùng credential của `cf-staging-01` với path `cf-prod-01` và xác nhận không thể truy cập instance production.
-- Tạo hai service instance có cùng `service_instance_id` ở hai platform khác nhau và xác nhận dữ liệu được tách biệt.
-- Gửi request `last_operation` bằng sai tiền tố và xác nhận không thể đọc trạng thái operation của platform khác.
-- Kiểm tra gateway giữ đúng path prefix, đồng thời không tin header định danh do client tự chèn.
-- Chạy một operation bất đồng bộ, khởi chạy worker nền và xác nhận worker dùng đúng `platformInstanceId` đã lưu.
+- Call the catalog using each prefix and confirm the catalog returns the exact configuration for that instance.
+- Send non-existent IDs, malformed IDs, or inactive instance IDs and confirm the broker rejects the request.
+- Use `cf-staging-01` credentials with the `cf-prod-01` path and confirm production instances cannot be accessed.
+- Create two service instances with the same `service_instance_id` on two different platforms and confirm data remains isolated.
+- Send a `last_operation` request using the wrong prefix and confirm another platform's operation status cannot be read.
+- Verify the gateway preserves the exact path prefix while ignoring identity headers injected by clients.
+- Execute an asynchronous operation, restart or run background workers, and confirm workers use the persisted `platformInstanceId`.
 
-Log và metric nên có `platformInstanceId` để phân tích lỗi theo môi trường. Có thể ghi thêm `platformType`, request ID và operation key. Không đưa credential, token hoặc dữ liệu nhạy cảm vào nhãn metric hay log. Với metric có cardinality cao, cân nhắc dùng `platformType` làm label phổ biến và giữ `platformInstanceId` trong log hoặc trace.
+Logs and metrics should include `platformInstanceId` to analyze errors by environment. You can also record `platformType`, request ID, and operation key. Never put credentials, tokens, or sensitive data into metric labels or logs. For high-cardinality metrics, consider using `platformType` as a general label while keeping `platformInstanceId` in logs or traces.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Tiền tố `/platforms/{platformInstanceId}` cung cấp một điểm nhận diện nhất quán trước các endpoint `/v2` của OSB API. Platform Registry chuyển mã này thành cấu hình và phạm vi hoạt động cụ thể; `PlatformContext` đưa ngữ cảnh đó đến controller, service và worker nền. Khi kết hợp với xác thực caller, kiểm tra quyền sở hữu tài nguyên và khóa dữ liệu có phạm vi platform, broker có thể phục vụ nhiều Cloud Foundry foundation hoặc cụm Kubernetes trên cùng một hệ thống mà vẫn cô lập catalog, service instance, binding và operation.
+The `/platforms/{platformInstanceId}` prefix provides a consistent identification point ahead of OSB API `/v2` endpoints. The Platform Registry resolves this identifier into concrete configuration and operational scope; `PlatformContext` carries that context to controllers, services, and background workers. When combined with caller authentication, resource ownership checks, and platform-scoped data keys, a broker can serve multiple Cloud Foundry foundations or Kubernetes clusters on a single system while keeping catalogs, service instances, bindings, and operations isolated.

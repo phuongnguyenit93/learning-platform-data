@@ -1,52 +1,52 @@
-# Test order và vì sao nên tránh phụ thuộc thứ tự trong JUnit Jupiter và Spring Modulith
+# Test Order and Why Order Dependency Should Be Avoided in JUnit Jupiter and Spring Modulith
 
-## 1. Bài test xanh vì đúng nghiệp vụ hay vì chạy đúng thứ tự?
+## 1. Is a Test Green Because Business Logic Works, or Because It Ran in the Right Order?
 
-Giả sử module `order` có hai bài kiểm thử:
+Suppose the `order` module has two tests:
 
-- Bài **A** tạo một đơn hàng `order-001`.
-- Bài **B** đọc lại đơn hàng ấy và kiểm tra nó còn tồn tại.
+- Test **A** creates an order `order-001`.
+- Test **B** reads that order back and checks that it still exists.
 
-Nếu B chỉ xanh sau khi A đã chạy, B **không độc lập**: chạy B riêng từ IDE sẽ thất bại; đổi cách sắp thứ tự hoặc chạy song song trên CI có thể gây lỗi khó tái hiện. Trường hợp nguy hiểm hơn là B vẫn xanh nhờ **dữ liệu còn sót từ lần chạy trước**, che đi một hồi quy thực sự.
+If B only passes after A has run, B is **not independent**: running B alone from an IDE fails; changing the ordering or running in parallel on CI can cause hard-to-reproduce failures. Worse still, B might stay green due to **leftover data from a previous run**, masking a real regression.
 
-Trong ứng dụng **Spring Modulith**, vấn đề này còn dễ gặp hơn vì nhiều bài `@ApplicationModuleTest` sử dụng chung Spring `ApplicationContext` được cache, singleton bean, datasource, event publisher và đôi khi listener bất đồng bộ. Một bài module test có phạm vi hẹp **không tự động** đồng nghĩa mọi trạng thái được tạo mới cho từng phương thức JUnit.
+In a **Spring Modulith** application, this problem is even easier to trigger because multiple `@ApplicationModuleTest` classes share a cached Spring `ApplicationContext`, singleton beans, datasources, event publishers, and sometimes asynchronous listeners. A narrowly scoped module test **does not automatically** mean every piece of state is created fresh per JUnit method.
 
-**Nguyên tắc cốt lõi:** Mỗi test phải tự chuẩn bị tiền điều kiện, tự thực hiện hành động và tự xác minh kết quả; nó phải thành công khi **chạy riêng**, **chạy trước hoặc sau bài khác**, và **chạy lại** trong môi trường đã được thiết lập đúng.
+**Core principle:** Every test must prepare its own preconditions, perform its own action, and verify its own outcome; it must pass when **run alone**, **run before or after other tests**, and **re-run** in a properly initialized environment.
 
-Bài thuộc chương **JUnit integration** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Học phần rèn kỹ năng kiểm chứng ranh giới bằng `ApplicationModules` và quy tắc phụ thuộc giữa module, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, kết hợp quality gate trong CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **JUnit integration** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module. The module builds skills in verifying boundaries via `ApplicationModules` and inter-module dependency rules, practicing `@ApplicationModuleTest`, testing events, databases, and integrations, combined with CI quality gates to prevent invalid dependencies and regressions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **thứ tự thực thi JUnit**, **vòng đời test instance**, **Spring context cache** và **dữ liệu nghiệp vụ tồn tại lâu hơn một test**.
-- Sử dụng đúng `@TestMethodOrder`, `@Order` và các `MethodOrderer` mà không dựa vào chúng để che lỗi isolation.
-- Phát hiện và sửa anti-pattern “test sau dùng kết quả của test trước”.
-- Viết `@ApplicationModuleTest` với fixture tự chủ, `@MockitoBean`, `PublishedEvents` và cleanup đúng phạm vi.
-- Dùng `MethodOrderer.Random` và seed tái hiện để tìm dependency vô tình giữa test.
-- Áp dụng rollback/cleanup cho database, `Scenario` cho event flow, và `ApplicationModules.verify()` làm quality gate CI.
+- Distinguish **JUnit execution order**, **test instance lifecycle**, **Spring context cache**, and **business data outliving a test**.
+- Use `@TestMethodOrder`, `@Order`, and `MethodOrderer` implementations appropriately without relying on them to mask isolation bugs.
+- Detect and fix the "later test relies on earlier test's output" anti-pattern.
+- Write `@ApplicationModuleTest` classes with self-contained fixtures, `@MockitoBean`, `PublishedEvents`, and properly scoped cleanup.
+- Use `MethodOrderer.Random` and reproducible seeds to uncover accidental dependencies between tests.
+- Apply rollback/cleanup for databases, `Scenario` for event flows, and `ApplicationModules.verify()` as a CI quality gate.
 
-## 2. JUnit Jupiter thật sự quyết định test order như thế nào?
+## 2. How Does JUnit Jupiter Actually Determine Test Order?
 
-JUnit Jupiter **không hứa** chạy test method theo thứ tự khai báo trong file Java, theo tên chữ cái hay theo tên `@DisplayName` khi bạn **không** cấu hình orderer. Theo JUnit User Guide, mặc định JUnit dùng một thuật toán **deterministic nhưng cố ý không hiển nhiên** (*deterministic but intentionally nonobvious*).
+JUnit Jupiter does **not promise** to run test methods in source declaration order, alphabetical order, or `@DisplayName` order when you do **not** configure an orderer. According to the JUnit User Guide, by default JUnit uses an algorithm that is **deterministic but intentionally nonobvious**.
 
-Điều đó nghĩa là:
+That means:
 
-1. Một test suite thường chạy theo thứ tự lặp lại trong điều kiện tương tự.
-2. Không được xem thứ tự đó là **API hay hợp đồng** mà chương trình kiểm thử có quyền phụ thuộc.
-3. Thay đổi phiên bản, tập phương thức, cấu hình runner, cách chọn test hoặc chạy song song có thể làm thứ tự quan sát khác đi.
+1. A test suite generally runs in a repeatable order under identical conditions.
+2. You must never treat that order as an **API or contract** that tests are allowed to depend on.
+3. Changing versions, the set of methods, runner settings, test selection, or parallel execution can change the observed order.
 
-### Các lựa chọn `MethodOrderer`
+### `MethodOrderer` Options
 
-| Cơ chế | Nguyên tắc | Phù hợp khi |
+| Mechanism | Rule | Best Used When |
 | --- | --- | --- |
-| **Mặc định** | Thuật toán ổn định nhưng không hiển nhiên | Các test **không phụ thuộc thứ tự** |
-| `MethodOrderer.MethodName` | Sắp theo tên method và danh sách tham số | Tạo cách trình bày có thể dự đoán; **không** nên biến tên thành dependency |
-| `MethodOrderer.DisplayName` | Sắp theo display name | Điều chỉnh thứ tự báo cáo theo tên dễ đọc |
-| `MethodOrderer.OrderAnnotation` | Sắp theo giá trị `@Order` | Trường hợp **cố ý cần một trình tự** và có lý do rõ |
-| `MethodOrderer.Random` | Sắp giả ngẫu nhiên | **Phát hiện test phụ thuộc thứ tự** |
+| **Default** | Stable yet nonobvious algorithm | Tests are **order-independent** |
+| `MethodOrderer.MethodName` | Sorts by method name and parameter list | Predictable presentation; must **not** turn names into dependencies |
+| `MethodOrderer.DisplayName` | Sorts by display name | Ordering reports by human-readable names |
+| `MethodOrderer.OrderAnnotation` | Sorts by `@Order` value | Cases where a **deliberate sequence** is needed with clear justification |
+| `MethodOrderer.Random` | Pseudo-random order | **Detecting order-dependent tests** |
 
-Ví dụ cấu hình thứ tự tường minh:
+Example of explicit ordering configuration:
 
 ```java
 package com.example.shop.testing;
@@ -62,47 +62,47 @@ class PresentationOrderExample {
     @Test
     @Order(1)
     void rejectsInvalidValues() {
-        // Phải có assertions thật trong ứng dụng thực tế.
+        // Real assertions required in an actual application.
     }
 
     @Test
     @Order(2)
     void acceptsValidValues() {
-        // Không được dựa vào side effect từ method trước.
+        // Must not rely on side effects from the previous method.
     }
 }
 ```
 
-`@Order` trên **test methods** chỉ được dùng để sắp thứ tự theo số khi JUnit đã chọn `MethodOrderer.OrderAnnotation` (tường minh hoặc qua cấu hình mặc định). Đặt `@Order(1)` mà không có orderer phù hợp **không phải bảo đảm rằng test sẽ chạy đầu tiên**.
+`@Order` on **test methods** only sorts numerically when JUnit has selected `MethodOrderer.OrderAnnotation` (explicitly or via default configuration). Placing `@Order(1)` without a matching orderer **does not guarantee the test runs first**.
 
-**Không nhầm với ordering của class:** `@TestClassOrder` cùng `ClassOrderer` điều khiển thứ tự **lớp test** hoặc các lớp `@Nested`. `@TestMethodOrder` điều khiển **method test** trong phạm vi áp dụng. Cả hai đều không thay thế isolation.
+**Do not confuse with class ordering:** `@TestClassOrder` with `ClassOrderer` controls the order of **test classes** or `@Nested` classes. `@TestMethodOrder` controls **test methods** within its scope. Neither substitutes for isolation.
 
-## 3. Vì sao test-order dependency là lỗi thiết kế?
+## 3. Why Is Test-Order Dependency a Design Flaw?
 
 ```mermaid
 flowchart LR
-    A[Test A: tạo order-001] -->|để lại state| S[(Bean / database / broker)]
-    S --> B[Test B: đọc order-001]
-    R[Test runner đổi thứ tự] -.-> B
-    B -->|Không có fixture| F[Test thất bại]
+    A[Test A: creates order-001] -->|leaves state behind| S[(Bean / database / broker)]
+    S --> B[Test B: reads order-001]
+    R[Test runner changes order] -.-> B
+    B -->|Missing fixture| F[Test fails]
 ```
 
-Một test phụ thuộc bài khác thường có các triệu chứng sau:
+A test that depends on another test typically shows these symptoms:
 
-| Triệu chứng | Nguyên nhân có thể | Điều đang bị che |
+| Symptom | Possible Cause | What Is Being Masked |
 | --- | --- | --- |
-| Cả lớp xanh, chạy riêng một method đỏ | Method dựa vào fixture do method khác tạo | Thiếu setup trong chính test đó |
-| Chạy theo ABC xanh, đổi tên method lại đỏ | Vô tình phụ thuộc thứ tự hiện tại | Coupling vào runner thay vì hợp đồng nghiệp vụ |
-| CI khác IDE | Context cache, profile, seed, test selection, database hoặc parallelism khác | Hành vi không độc lập môi trường |
-| Một test chỉ thất bại khi chạy sau test khác | Singleton/static data hoặc mock stubbing còn sót | Không reset/dọn đúng tài nguyên |
-| Bài kiểm tra DB xanh lần đầu, đỏ lần hai | Unique key/record tồn từ lần trước | Không dùng ID riêng hoặc thiếu cleanup |
-| Event test thỉnh thoảng nhận event sai | Correlation ID không riêng, async listener chưa hoàn tất | Assertion quá rộng và race condition |
+| Whole class passes, single method fails | Method relies on a fixture created by another method | Missing setup inside the test itself |
+| Alphabetical run passes, renaming method fails | Accidental dependence on current order | Coupling to the runner instead of the business contract |
+| CI behaves differently from IDE | Different context cache, profile, seed, test selection, database, or parallelism | Non-environment-independent behavior |
+| A test only fails after another test runs | Leftover singleton/static data or mock stubbing | Failure to reset/clean up resources properly |
+| DB test passes first time, fails second time | Unique key/record remains from previous run | No unique IDs or missing cleanup |
+| Event test occasionally picks up wrong event | Shared correlation ID, async listener not yet finished | Overly broad assertion and race condition |
 
-Một anti-pattern thường gặp là **test B “kiểm tra kết quả A”**. Khi đó không còn hai test độc lập, mà thực chất là **một kịch bản gồm hai bước** bị chia sai thành hai phương thức JUnit. Nên gộp hai bước vào **cùng một test** (Arrange–Act–Assert), hoặc cho B tự tạo dữ liệu tiền điều kiện.
+A common anti-pattern is **test B "verifying A's result"**. In that case there are no longer two independent tests, but really **one two-step scenario** mistakenly split across two JUnit methods. Merge both steps into **the same test** (Arrange–Act–Assert), or let B create its own precondition data.
 
-## 4. Anti-pattern JUnit thuần: dùng `@Order` để chuyền trạng thái
+## 4. Plain JUnit Anti-Pattern: Using `@Order` to Pass State
 
-Đoạn sau minh họa **cách không nên viết**; mục tiêu học tập là nhận diện vấn đề, **không** sử dụng làm bài kiểm thử chuẩn trong CI.
+The following snippet shows **how not to write tests**; the learning goal is recognizing the issue, **not** using it as a standard CI test.
 
 ```java
 package com.example.shop.testing;
@@ -137,11 +137,11 @@ class FragileOrderTests {
 }
 ```
 
-Vì `PER_CLASS` dùng **một test instance** và `@Order` buộc `createOrder()` chạy trước, bài thứ hai có thể xanh. Nhưng khi chọn chạy **chỉ** `findPreviouslyCreatedOrder()` từ IDE, danh sách rỗng, test thất bại. Nếu bỏ `@TestMethodOrder` hoặc đảo thứ tự, lỗi có thể lộ ra.
+Because `PER_CLASS` uses **a single test instance** and `@Order` forces `createOrder()` to run first, the second test may pass. However, selecting **only** `findPreviouslyCreatedOrder()` from the IDE leaves the list empty and fails the test. Removing `@TestMethodOrder` or reversing the order also exposes the bug.
 
-Lỗi không nằm ở `@Order` tự thân; lỗi là **test B không tự thiết lập trạng thái** mà B yêu cầu. Việc chú thích rằng “phải chạy cả lớp để test B hoạt động” không giải quyết sự thiếu độc lập.
+The flaw is not `@Order` itself; the flaw is that **test B fails to set up the state** B requires. Adding a comment saying "must run the whole class for test B to work" does not fix the lack of independence.
 
-### Refactor: mỗi test tự tạo dữ liệu cần thiết
+### Refactor: Each Test Creates the Data It Needs
 
 ```java
 package com.example.shop.testing;
@@ -177,41 +177,41 @@ class IndependentOrderTests {
 }
 ```
 
-Mỗi test có fixture riêng và không cần bảo đảm method nào chạy trước. Bạn có thể chuyển bước setup lặp thành **helper** được gọi ở chính test, nhưng helper không được phụ thuộc vào việc test khác đã chạy.
+Each test gets its own fixture and needs no guarantee about which method ran earlier. You can extract repeated setup steps into a **helper** called by each test, as long as the helper does not rely on another test having run first.
 
-### Checklist Arrange–Act–Assert
+### Arrange–Act–Assert Checklist
 
-Trong từng testcase, hãy tự hỏi:
+For every test case, ask yourself:
 
-1. **Arrange:** Test có tự chuẩn bị đầy đủ dữ liệu, mock, profile và điều kiện không?
-2. **Act:** Hành động cần kiểm chứng có được gọi **trong chính testcase** không?
-3. **Assert:** Kết quả được kiểm chứng có thuộc riêng stimulus vừa tạo không?
-4. **Cleanup:** Side effect có được rollback/xóa để test sau không chịu ảnh hưởng không?
+1. **Arrange:** Does the test prepare all required data, mocks, profiles, and conditions on its own?
+2. **Act:** Is the action under verification invoked **within this same test case**?
+3. **Assert:** Does the verified outcome belong strictly to the stimulus just triggered?
+4. **Cleanup:** Are side effects rolled back/deleted so later tests are unaffected?
 
-## 5. Bẫy đặc biệt trong `@ApplicationModuleTest`: lifecycle `PER_CLASS`
+## 5. A Special Trap in `@ApplicationModuleTest`: `PER_CLASS` Lifecycle
 
-Theo Javadoc của **Spring Modulith 1.4**, `@ApplicationModuleTest` được meta-annotate với `@SpringBootTest`, các extension Modulith và `@TestInstance(PER_CLASS)`. Nghĩa là với phiên bản đó, JUnit có thể dùng **cùng một instance của lớp test** trong nhiều test methods.
+According to the Javadoc of **Spring Modulith 1.4**, `@ApplicationModuleTest` is meta-annotated with `@SpringBootTest`, the Modulith extensions, and `@TestInstance(PER_CLASS)`. That means in that version, JUnit can reuse **the same test class instance** across multiple test methods.
 
-Song song với điều đó, **Spring TestContext cache** có thể tái sử dụng một `ApplicationContext` cho nhiều method hoặc lớp có cấu hình tương đương. Đây là **hai cấp vòng đời khác nhau**:
+Alongside that, the **Spring TestContext cache** can reuse one `ApplicationContext` across multiple methods or classes with equivalent configurations. These are **two different lifecycle levels**:
 
-| Phần trạng thái | Tồn tại ở đâu? | Vì sao có thể rò rỉ? |
+| Piece of State | Where Does It Live? | Why Can It Leak? |
 | --- | --- | --- |
-| Field Java trên test class | Test instance `PER_CLASS` | Test khác dùng lại field đã bị thay đổi |
-| `static` field | JVM/classloader | Còn giá trị qua nhiều test class |
-| Singleton `@Service`/`@Repository` | Spring `ApplicationContext` | Context được cache và bean không tự tạo mới |
-| Mockito bean `@MockitoBean` | Spring TestContext | Mock được reset theo chính sách, không đồng nghĩa reset state nghiệp vụ khác |
-| H2/PostgreSQL, Redis, message broker | Hạ tầng ngoài test instance | Dữ liệu tồn tại sau khi method JUnit kết thúc |
-| Async listener/transaction khác thread | Executor và transaction riêng | Side effect có thể đến muộn hoặc đã commit |
+| Java field on the test class | `PER_CLASS` test instance | Another test reads a field mutated earlier |
+| `static` field | JVM/classloader | Retains values across multiple test classes |
+| `@Service`/`@Repository` singleton | Spring `ApplicationContext` | Context is cached and beans are not recreated |
+| Mockito bean `@MockitoBean` | Spring TestContext | Mock is reset per policy, which does not reset other business state |
+| H2/PostgreSQL, Redis, message broker | Infrastructure outside test instance | Data persists after the JUnit method finishes |
+| Async listener/cross-thread transaction | Separate executor and transaction | Side effects may arrive late or already be committed |
 
-**Không suy luận:** `@TestInstance(PER_METHOD)` sẽ tạo lại Spring context cho mỗi test. Nó chỉ ảnh hưởng vòng đời **test object**. Tương tự, `@TestInstance(PER_CLASS)` **không bắt buộc** các test phải phụ thuộc nhau — chỉ cần không dùng field mutable để truyền dữ liệu.
+**Do not infer:** "`@TestInstance(PER_METHOD)` recreates the Spring context for every test." It only affects the **test object** lifecycle. Likewise, `@TestInstance(PER_CLASS)` **does not force** tests to depend on each other — just avoid using mutable fields to pass data.
 
-Khi dùng Spring Modulith 2.x hoặc stack khác, kiểm tra Javadoc của phiên bản thực tế thay vì mặc định mọi version đều có cùng meta-annotation. Quy tắc độc lập của testcase vẫn đúng bất kể lifecycle.
+When using Spring Modulith 2.x or another stack, check the Javadoc for that exact version rather than assuming every version shares the same meta-annotations. The rule of test-case independence holds regardless of lifecycle.
 
-## 6. Chuẩn bị ứng dụng mẫu với state có thể quan sát
+## 6. Preparing a Sample Application with Observable State
 
-Ví dụ Java dưới đây dùng **Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4 và JUnit Jupiter 5** với các BOM tương thích; Java 17+. `@MockitoBean` có từ Spring Framework 6.2. Với Spring Boot 4/Spring Modulith 2.x, cần kiểm tra phiên bản và package import tương ứng.
+The Java examples below use **Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4, and JUnit Jupiter 5** with compatible BOMs; Java 17+. `@MockitoBean` was introduced in Spring Framework 6.2. For Spring Boot 4/Spring Modulith 2.x, check the matching versions and package imports.
 
-Ứng dụng gồm module `order`, API công khai `inventory` và một module `notification` độc lập. Để quan sát rõ state, ví dụ dùng **in-memory `OrderBook`** thuộc module `order`; trong ứng dụng production nó có thể được thay bằng repository JDBC/JPA.
+The application contains an `order` module, a public `inventory` API, and an independent `notification` module. To make state clearly observable, the example uses an **in-memory `OrderBook`** inside the `order` module; in a production application this can be replaced by a JDBC/JPA repository.
 
 ```text
 src/
@@ -234,9 +234,9 @@ src/
     └── ModuleArchitectureTests.java
 ```
 
-### Các dependency Maven
+### Maven Dependencies
 
-Trong dự án đã quản lý Spring Boot và Spring Modulith BOM phù hợp:
+In a project already managing compatible Spring Boot and Spring Modulith BOMs:
 
 ```xml
 <dependency>
@@ -255,9 +255,9 @@ Trong dự án đã quản lý Spring Boot và Spring Modulith BOM phù hợp:
 </dependency>
 ```
 
-Đây là đoạn dependency cần thiết, không phải toàn bộ `pom.xml`. Ví dụ lõi không cần datasource/broker để minh họa vấn đề test order; phần sau phân tích cách mở rộng sang database và listener thực.
+This is the required dependency snippet, not a complete `pom.xml`. The core example omits datasources/brokers to illustrate test-order issues; later sections examine extending to real databases and listeners.
 
-### Cấu hình ứng dụng gốc
+### Root Application Configuration
 
 File `src/main/java/com/example/shop/ShopApplication.java`:
 
@@ -275,7 +275,7 @@ public class ShopApplication {
 }
 ```
 
-### API công khai của module `inventory`
+### Public API of the `inventory` Module
 
 File `src/main/java/com/example/shop/inventory/StockAvailability.java`:
 
@@ -304,9 +304,9 @@ public class StockAvailabilityService implements StockAvailability {
 }
 ```
 
-Module `order` chỉ phụ thuộc vào **interface công khai** `StockAvailability`, không import class thuộc `inventory.internal`. Trong bài `@ApplicationModuleTest` `STANDALONE`, implementation `StockAvailabilityService` được chủ ý thay bằng mock.
+The `order` module depends only on the **public interface** `StockAvailability`, without importing classes from `inventory.internal`. In the `STANDALONE` `@ApplicationModuleTest`, `StockAvailabilityService` is intentionally replaced by a mock.
 
-### Bản ghi đơn hàng và in-memory store
+### Order Record and In-Memory Store
 
 File `src/main/java/com/example/shop/order/OrderRecord.java`:
 
@@ -355,9 +355,9 @@ public class OrderBook {
 }
 ```
 
-`OrderBook` là bean singleton của Spring: map được chia sẻ giữa các lần gọi nếu context được cache. API `deleteById` được sử dụng trong ví dụ để xóa **đúng record của testcase** thay vì xóa mù mọi dữ liệu của context. Trong ứng dụng production với database, cần thiết kế transaction/cleanup tương ứng.
+`OrderBook` is a Spring singleton bean: its map is shared across calls when the context is cached. The `deleteById` API is used in the example to delete **only the test case's own record** rather than blindly wiping all context data. In a production application with a database, design transactions/cleanup accordingly.
 
-### Event và use case của module `order`
+### Event and Use Case of the `order` Module
 
 File `src/main/java/com/example/shop/order/OrderPlaced.java`:
 
@@ -412,9 +412,9 @@ public class OrderService {
 }
 ```
 
-Nghiệp vụ từ chối input sai **trước khi gọi kho**, từ chối đơn hết hàng **trước khi lưu**, và chỉ publish event sau khi lưu bản ghi. Không có `@Transactional` ở ví dụ in-memory: vì vậy không được suy rằng ghi map và phát event là một transaction database nguyên tử. Để kiểm thử tính nguyên tử trong hệ thống thật, cần JPA/JDBC transaction và listener event phù hợp.
+The business logic rejects invalid input **before calling inventory**, rejects out-of-stock orders **before saving**, and only publishes the event after saving the record. There is no `@Transactional` in this in-memory example: therefore, do not assume writing to the map and publishing the event form an atomic database transaction. To test atomicity in a real system, use JPA/JDBC transactions and appropriate event listeners.
 
-Thêm bean độc lập ở module `notification` để thấy giới hạn scanning:
+Add an independent bean in the `notification` module to observe scanning limits:
 
 ```java
 package com.example.shop.notification;
@@ -429,9 +429,9 @@ public class NotificationFacade {
 }
 ```
 
-Bean này không được khởi tạo mặc định trong `STANDALONE` test của `order`. Phần nội dung còn lại sẽ dùng chính ứng dụng mẫu này để so sánh test phụ thuộc thứ tự với test độc lập.
+This bean is not instantiated by default in a `STANDALONE` test of `order`. The rest of the lesson uses this sample application to compare order-dependent tests with independent tests.
 
-## 7. Anti-pattern trong module test: “tạo trước, kiểm tra sau”
+## 7. Anti-Pattern in Module Tests: "Create First, Verify Later"
 
 File `src/test/java/com/example/shop/order/FragileOrderModuleTests.java`:
 
@@ -451,7 +451,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-// ANTI-PATTERN: chỉ để phân tích, không đưa vào CI như test chuẩn.
+// ANTI-PATTERN: for analysis only, do not include in CI as a standard test.
 @ApplicationModuleTest
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class FragileOrderModuleTests {
@@ -480,18 +480,18 @@ class FragileOrderModuleTests {
 }
 ```
 
-Đây là **mẫu lỗi cố ý**. Vì Spring Modulith 1.4 áp dụng `PER_CLASS`, field `orderId` có thể còn giá trị giữa hai phương thức; `OrderBook` lại là singleton trong Spring context. `@Order(1)` và `@Order(2)` khiến B thường chạy sau A khi chạy cả lớp.
+This is a **deliberately flawed example**. Because Spring Modulith 1.4 applies `PER_CLASS`, the `orderId` field can retain its value between both methods; meanwhile, `OrderBook` is a singleton in the Spring context. `@Order(1)` and `@Order(2)` ensure B usually runs after A when running the whole class.
 
-**Thử nghiệm để thấy lỗi:**
+**Experiment to see the bug:**
 
-1. Chạy cả lớp theo đúng `OrderAnnotation`: nhiều khả năng hai test đều xanh.
-2. Chỉ chạy `readsOrderCreatedByPreviousTest()`: `orderId` không được thiết lập, assertion đầu thất bại.
-3. Bỏ `@TestMethodOrder` hoặc đổi sang `MethodOrderer.Random`: thứ tự không còn bảo đảm theo số, B có thể chạy trước A và thất bại.
-4. Chạy lại cùng context sau khi A đã tạo đơn: record có thể vẫn tồn tại, khiến test khác thấy dữ liệu không thuộc mình.
+1. Run the whole class under `OrderAnnotation`: most likely both tests pass.
+2. Run only `readsOrderCreatedByPreviousTest()`: `orderId` is unset and the first assertion fails.
+3. Remove `@TestMethodOrder` or switch to `MethodOrderer.Random`: numeric order is no longer guaranteed, so B may run before A and fail.
+4. Re-run against the same context after A created an order: the record may still exist, exposing unrelated data to another test.
 
-Test thứ nhất cũng **không có assertion** kiểm chứng kết quả tạo đơn và **không cleanup** record sau khi test xong. Việc dùng `@Order` ở đây che đi **hai lỗi thiết kế độc lập**: thiếu assertion và thiếu test isolation.
+The first test also has **no assertions** verifying order creation and **no cleanup** of the record afterward. Using `@Order` here masks **two independent design flaws**: missing assertions and missing test isolation.
 
-## 8. Sửa đúng: mỗi module test tự tạo ID, tự assert và tự cleanup
+## 8. The Right Fix: Each Module Test Creates Its Own ID, Asserts, and Cleans Up
 
 File `src/test/java/com/example/shop/order/IndependentOrderModuleTests.java`:
 
@@ -517,7 +517,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @Tag("module")
-@DisplayName("Order — các hành vi không phụ thuộc thứ tự test")
+@DisplayName("Order — order-independent behaviors")
 @ApplicationModuleTest
 @TestPropertySource(properties = "orders.max-quantity=3")
 @TestMethodOrder(MethodOrderer.Random.class)
@@ -528,7 +528,7 @@ class IndependentOrderModuleTests {
     @MockitoBean StockAvailability stock;
 
     @Test
-    @DisplayName("Đủ hàng → lưu đúng đơn và phát OrderPlaced")
+    @DisplayName("In stock → saves matching order and publishes OrderPlaced")
     void savesAndPublishesOrderWhenStockIsAvailable(
             PublishedEvents events) {
 
@@ -550,7 +550,7 @@ class IndependentOrderModuleTests {
     }
 
     @Test
-    @DisplayName("Số lượng sai → không gọi kho, không lưu, không phát event")
+    @DisplayName("Invalid quantity → does not call inventory, save, or publish event")
     void rejectsInvalidQuantityWithoutSideEffects(
             PublishedEvents events) {
 
@@ -571,7 +571,7 @@ class IndependentOrderModuleTests {
     }
 
     @Test
-    @DisplayName("Hết hàng → từ chối trước khi lưu hoặc phát event")
+    @DisplayName("Out of stock → rejects before saving or publishing event")
     void rejectsUnavailableStockWithoutSideEffects(
             PublishedEvents events) {
 
@@ -595,37 +595,37 @@ class IndependentOrderModuleTests {
 }
 ```
 
-### Vì sao phiên bản mới không phụ thuộc thứ tự?
+### Why Is the New Version Order-Independent?
 
-- **Mỗi test tự tạo `UUID`** nên không cần field chung như `orderId` trong anti-pattern.
-- **Mỗi test tự tạo stimulus**: stub mock, gọi use case và kiểm chứng kết quả đều nằm trong cùng method.
-- **Assertion có phạm vi cụ thể**: tra record bằng `id` do chính test tạo, lọc `OrderPlaced` theo correlation ID và kiểm tra không phát event ở nhánh từ chối.
-- **`finally` cleanup** ngay cả khi assertion thất bại giữa chừng; không cần “test cleanup” được chạy **sau** test khác.
-- **`@MockitoBean` được Spring Test quản lý reset** theo chính sách mặc định giữa các test methods; mỗi method vẫn chủ động stub dữ liệu nó dùng.
-- **`MethodOrderer.Random`** được dùng ở đây như một bước **chẩn đoán/test độ độc lập**, không phải thành phần bắt buộc để tính năng nghiệp vụ chạy đúng.
+- **Each test creates its own `UUID`**, eliminating shared fields like `orderId` from the anti-pattern.
+- **Each test drives its own stimulus**: stubbing the mock, calling the use case, and verifying the outcome all occur inside the same method.
+- **Scoped assertions**: querying the record by the test's own `id`, filtering `OrderPlaced` by correlation ID, and verifying no events on rejection paths.
+- **`finally` cleanup** runs even if an assertion fails mid-test; there is no need for a "cleanup test" scheduled **after** another test.
+- **`@MockitoBean` is reset by Spring Test** under default policies between test methods; each method still explicitly stubs the data it uses.
+- **`MethodOrderer.Random`** is used here as an **independence check/diagnostic**, not a requirement for the business feature to work.
 
-Lớp được nạp theo `@ApplicationModuleTest` ở module `order` với `STANDALONE`. `OrderService` và `OrderBook` là bean thật của module `order`; `StockAvailability` là mock ở API module `inventory`. Test **không** giả vờ đã kiểm chứng logic `StockAvailabilityService` thật.
+The class loads via `@ApplicationModuleTest` on the `order` module in `STANDALONE` mode. `OrderService` and `OrderBook` are real beans of `order`; `StockAvailability` is a mock at the `inventory` module API boundary. The test does **not** pretend to verify real `StockAvailabilityService` logic.
 
-**Giới hạn của ví dụ:** `OrderBook` là repository in-memory đồng bộ. `finally` xóa record theo ID sau test là đủ cho phạm vi minh họa, nhưng trong ứng dụng thật với listener bất đồng bộ, database transaction hoặc message broker, việc cleanup có thể cần đợi side effect hoàn tất; các phần sau bàn riêng.
+**Scope limitation of the example:** `OrderBook` is a synchronous in-memory repository. Using `finally` to delete the record by ID afterward is sufficient for illustration, yet in real applications with async listeners, database transactions, or message brokers, cleanup may need to wait for side effects to finish; later sections cover those separately.
 
-### Vì sao không reset toàn bộ `OrderBook` ở `@BeforeEach`?
+### Why Not Wipe the Entire `OrderBook` in `@BeforeEach`?
 
-Xóa mọi record trước mỗi test có vẻ đơn giản, nhưng có thể làm hỏng testcase khác đang chạy song song hoặc che lỗi do side effect còn đến muộn. **Xóa theo ID của testcase** chính xác hơn khi nhiều bài test chia sẻ datasource/context. Nếu test cần một trạng thái “database trống hoàn toàn”, hãy dùng database/schema/transaction riêng hoặc một fixture được quản lý rõ, thay vì xóa toàn bộ dữ liệu không thuộc mình.
+Deleting every record before each test looks simple, yet it can break another test case running in parallel or hide bugs caused by late-arriving side effects. **Deleting by the test case's own ID** is safer when multiple tests share a datasource/context. If a test truly needs a "completely empty database" state, use a separate database/schema/transaction or an explicitly managed fixture rather than deleting all data you do not own.
 
-## 9. `@BeforeEach`, `@AfterEach` và `@TestInstance`: dùng đúng mục đích
+## 9. `@BeforeEach`, `@AfterEach`, and `@TestInstance`: Use for the Right Purpose
 
-JUnit Jupiter cung cấp callback để tạo/thu hồi tài nguyên per test:
+JUnit Jupiter provides callbacks to allocate/reclaim per-test resources:
 
-| Công cụ | Chạy khi nào? | Sử dụng thích hợp |
+| Tool | When Does It Run? | Appropriate Use |
 | --- | --- | --- |
-| `@BeforeEach` | Trước **mỗi** test method hoặc invocation | Reset biến tạm, tạo fixture đặc trưng |
-| `@AfterEach` | Sau **mỗi** test method hoặc invocation | Xóa tài nguyên do test vừa tạo |
-| `@BeforeAll` | Trước tất cả test của lớp | Setup tài nguyên thật sự dùng chung và bất biến |
-| `@AfterAll` | Sau tất cả test của lớp | Đóng tài nguyên chung |
-| `@TestInstance(PER_METHOD)` | JUnit tạo instance mới cho mỗi method/invocation | Hạn chế chia sẻ field instance |
-| `@TestInstance(PER_CLASS)` | JUnit dùng cùng instance của lớp | Tiện constructor/BeforeAll non-static nhưng phải quản lý field mutable |
+| `@BeforeEach` | Before **each** test method or invocation | Reset local temporary variables, create specific fixtures |
+| `@AfterEach` | After **each** test method or invocation | Delete resources just created by that test |
+| `@BeforeAll` | Before all tests in the class | Set up genuinely shared, immutable resources |
+| `@AfterAll` | After all tests in the class | Close shared resources |
+| `@TestInstance(PER_METHOD)` | JUnit creates a new instance per method/invocation | Limits accidental sharing of instance fields |
+| `@TestInstance(PER_CLASS)` | JUnit reuses the same class instance | Convenient for constructor/non-static `@BeforeAll`, but requires managing mutable fields |
 
-Một pattern dùng `@AfterEach` thay `try/finally`:
+A pattern using `@AfterEach` instead of `try/finally`:
 
 ```java
 @ApplicationModuleTest
@@ -647,32 +647,32 @@ class OrderCleanupExample {
         }
     }
 
-    // @Test: gán createdOrderId trước khi ghi order,
-    // rồi dùng cùng ID để query/assert.
+    // @Test: assign createdOrderId before saving order,
+    // then use the same ID to query/assert.
 }
 ```
 
-Đây là **mẫu cấu trúc**, không phải bài test đầy đủ. Nó cần import `Autowired`, `BeforeEach`, `AfterEach`, `UUID` và `ApplicationModuleTest` khi đặt vào dự án. Pattern dùng field `createdOrderId` **chỉ an toàn trong chế độ thực thi tuần tự** hoặc khi tracking state được cô lập cho mỗi invocation. Với `PER_CLASS` và chạy song song, các method có thể ghi đè field này: hãy ưu tiên `try/finally` với **biến cục bộ** hoặc cơ chế fixture per invocation thích hợp.
+This is a **structural template**, not a complete test. It requires importing `Autowired`, `BeforeEach`, `AfterEach`, `UUID`, and `ApplicationModuleTest` when used in a project. The `createdOrderId` field pattern is **safe only in sequential execution** or when tracking state is isolated per invocation. Under `PER_CLASS` and parallel execution, methods can overwrite this field: prefer `try/finally` with **local variables** or an appropriate per-invocation fixture mechanism.
 
-**Tránh nhầm:** `@BeforeEach` cũng không xóa `static` field, database, broker hay mọi singleton Spring nếu bạn không tự viết logic dọn tương ứng. `PER_METHOD` không tự reset `ApplicationContext`. `@DirtiesContext` chỉ nên dùng khi context thật sự bị thay đổi đến mức không tái sử dụng an toàn, không phải giải pháp mặc định cho mỗi method.
+**Avoid confusion:** `@BeforeEach` also does not clear `static` fields, databases, brokers, or Spring singletons unless you write explicit cleanup logic. `PER_METHOD` does not reset `ApplicationContext`. `@DirtiesContext` should only be used when the context is genuinely altered beyond safe reuse, not as a default per-method workaround.
 
-## 10. Thứ tự của `@Nested` test và nhóm scenario
+## 10. Order of `@Nested` Tests and Scenario Groups
 
-`@Nested` của JUnit Jupiter tạo nhóm bối cảnh, **không phải** cách đặt dependency “nhóm A chạy để chuẩn bị cho nhóm B”. Các lớp trong có thể dùng `@BeforeEach` của lớp ngoài; outer setup chạy trước inner setup. Tuy nhiên, không nên giả định nhóm “Create” sẽ chạy trước nhóm “Read”.
+JUnit Jupiter's `@Nested` groups contexts, **not** dependencies of the form "group A runs to prepare data for group B." Inner classes can use the outer class's `@BeforeEach`; outer setup runs before inner setup. Even so, never assume a "Create" group will run before a "Read" group.
 
 ```java
-@DisplayName("Order — các scenario độc lập")
+@DisplayName("Order — independent scenarios")
 class IndependentNestedScenarios {
 
     @Nested
-    @DisplayName("Khi có đơn hợp lệ")
+    @DisplayName("When an order is valid")
     class ValidOrder {
         @Test
         void createsAnOrderWithItsOwnFixture() {}
     }
 
     @Nested
-    @DisplayName("Khi cần đọc một đơn")
+    @DisplayName("When reading an order")
     class ReadOrder {
         @Test
         void createsFixtureAndReadsItWithinSameTest() {}
@@ -680,15 +680,15 @@ class IndependentNestedScenarios {
 }
 ```
 
-Khối trên chỉ minh họa **tên và nhóm**, không có assertion nghiệp vụ. Khi cần **sắp thứ tự nhóm nested để trình bày**, JUnit cung cấp `@TestClassOrder(ClassOrderer.OrderAnnotation.class)` đặt trên lớp ngoài cùng `@Order` trên các lớp `@Nested`. Nhưng **thứ tự trình bày không được biến thành tiền đề dữ liệu**.
+The block above only illustrates **naming and grouping**, without business assertions. When you want to **order nested groups for presentation**, JUnit provides `@TestClassOrder(ClassOrderer.OrderAnnotation.class)` on the outer class alongside `@Order` on `@Nested` classes. Still, **display order must never become a data precondition**.
 
-Nếu một quy trình thật gồm **ba bước bắt buộc** như tạo đơn → xác nhận thanh toán → hoàn tất, hãy viết **một test kịch bản có ba bước** và assertion ở các điểm cần thiết. Bằng cách đó bạn thể hiện đúng thứ tự **nghiệp vụ** mà không phụ thuộc thứ tự **phương thức JUnit**.
+If a real workflow has **three mandatory steps** such as create order → confirm payment → complete, write **one scenario test with all three steps** and assertions at the relevant points. That way you express the true **business** order without depending on **JUnit method** order.
 
-## 11. Database và transaction: rollback không đồng nghĩa mọi thứ sạch
+## 11. Databases and Transactions: Rollback Does Not Mean Everything Is Clean
 
-Khi `OrderBook` in-memory được thay bằng JPA/JDBC repository, database trở thành nguồn **state dùng chung**. Nhiều lỗi phụ thuộc thứ tự đến từ việc một test insert record nhưng không xóa, khiến test sau bị trùng unique key hoặc nhận kết quả của lần chạy trước.
+When the in-memory `OrderBook` is replaced with a JPA/JDBC repository, the database becomes a source of **shared state**. Many order-dependency bugs happen when one test inserts a record without removing it, causing a subsequent test to hit a duplicate unique key or read stale rows from an earlier run.
 
-Spring TestContext hỗ trợ **test-managed transaction** nếu context có `PlatformTransactionManager` và test được gắn `@Transactional`. Theo mặc định, transaction này được **rollback sau mỗi test method**. Trong các trường hợp đồng bộ đơn giản, đây là một cơ chế isolation thuận tiện:
+Spring TestContext supports **test-managed transactions** when the context has a `PlatformTransactionManager` and the test is annotated with `@Transactional`. By default, this transaction is **rolled back after each test method**. In simple synchronous cases, this provides convenient isolation:
 
 ```java
 package com.example.shop.order;
@@ -703,70 +703,70 @@ class OrderJdbcTransactionTests {
     @Test
     @Transactional
     void persistsAnOrderWithinThisTestTransaction() {
-        // @Autowired JdbcTemplate/Repository thật.
-        // Tạo orderId riêng, insert rồi query/assert chính ID đó.
-        // Transaction test mặc định rollback sau phương thức.
+        // @Autowired real JdbcTemplate/Repository.
+        // Generate unique orderId, insert, then query/assert that exact ID.
+        // Test transaction rolls back by default after the method.
     }
 }
 ```
 
-Đây là **khung kiến thức**, không phải test có thể chạy độc lập với ứng dụng in-memory ở phần 6. Muốn kiểm chứng JDBC/JPA thực, cần dependency database, `DataSource`, schema, repository và assertion đầy đủ. `@Transactional` không tự tạo database hoặc transaction manager.
+This is a **conceptual skeleton**, not a standalone runnable test with the in-memory app from Section 6. To verify real JDBC/JPA, you need database dependencies, a `DataSource`, schema, repository, and full assertions. `@Transactional` does not create a database or transaction manager on its own.
 
-### Phân biệt loại transaction và thời điểm cleanup
+### Distinguishing Transaction Types and Cleanup Timing
 
-| Trường hợp | Phạm vi transaction/side effect | Chiến lược isolation |
+| Case | Transaction / Side-Effect Scope | Isolation Strategy |
 | --- | --- | --- |
-| Repository được gọi đồng bộ trong test `@Transactional` | Thường tham gia test-managed transaction | Rollback sau test, dữ liệu riêng theo ID |
-| `@BeforeEach` và `@AfterEach` của một test transactional | Chạy trong test-managed transaction theo Spring TestContext | Có thể chuẩn bị/dọn dữ liệu trong transaction |
-| `@BeforeAll` và `@AfterAll` | Không tự ở trong transaction per-test | Dùng transaction tường minh nếu cần |
-| `@Transactional(propagation = REQUIRES_NEW)` ở application code | Có thể commit ở một transaction khác | Cleanup riêng, đừng dựa vào rollback của test |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Listener chờ transaction nguồn commit | Test rollback mặc định có thể khiến listener không chạy |
-| HTTP server thật / listener `@Async` | Có thể dùng thread và transaction khác | Chờ hoàn tất, xóa dữ liệu do nó tạo |
-| `Scenario.stimulate(...)` hoặc `publish(...)` | Stimulus dùng transaction riêng để kích hoạt event listeners | Cleanup side effect đã commit |
+| Repository called synchronously inside `@Transactional` test | Usually joins the test-managed transaction | Roll back after test; unique IDs per test |
+| `@BeforeEach` and `@AfterEach` of a transactional test | Run inside the test-managed transaction per Spring TestContext | Can prepare/clean up data within the transaction |
+| `@BeforeAll` and `@AfterAll` | Not automatically inside per-test transactions | Use explicit transactions if needed |
+| `@Transactional(propagation = REQUIRES_NEW)` in application code | May commit in a separate transaction | Explicit cleanup; do not rely on test rollback |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Listener waits for source transaction to commit | Default test rollback may prevent the listener from running |
+| Real HTTP server / `@Async` listener | May use another thread and transaction | Wait for completion and delete data it created |
+| `Scenario.stimulate(...)` or `publish(...)` | Stimulus uses a separate transaction to trigger event listeners | Clean up committed side effects |
 
-**Đặc biệt nguy hiểm:** dùng JUnit `assertTimeoutPreemptively(...)` bao quanh thao tác database đang phụ thuộc test-managed transaction. Spring TestContext liên kết transaction với thread thực thi; timeout kiểu preemptive có thể chạy body trên thread khác và **ghi dữ liệu ngoài transaction đang được rollback**. Với kiểm thử transaction, ưu tiên timeout không đổi thread hoặc cơ chế đợi theo điều kiện được thiết kế cho async flow.
+**Especially dangerous:** wrapping database work that relies on a test-managed transaction inside JUnit's `assertTimeoutPreemptively(...)`. Spring TestContext binds the transaction to the executing thread; preemptive timeouts can run the body on a different thread and **write data outside the transaction being rolled back**. For transaction tests, prefer non-thread-switching timeouts or condition-waiting mechanisms built for async flows.
 
-Nếu test đặt `@Commit` hoặc `@Rollback(false)` thì dữ liệu có thể cố ý tồn tại sau phương thức, nhưng không được coi điều đó là fixture “cho test kế tiếp”. Khi cần kiểm chứng hành vi sau commit, hãy **thực hiện commit và assert trong cùng một testcase**, rồi cleanup dữ liệu bền vững đã tạo.
+If a test specifies `@Commit` or `@Rollback(false)`, data can intentionally persist after the method, yet it must never be treated as a fixture "for the next test." When verifying post-commit behavior, **commit and assert inside the same test case**, then clean up the persisted data created.
 
-### Ví dụ một phép thử “sau commit” có chủ đích
+### Example of a Deliberate "After Commit" Check
 
-Spring Test hỗ trợ `TestTransaction` để điều khiển kết thúc transaction hiện tại trong một test có `@Transactional`. Mẫu minh họa:
+Spring Test supports `TestTransaction` to control ending the current transaction inside an `@Transactional` test. Illustrative template:
 
 ```java
 @Test
 @Transactional
 void recordIsVisibleAfterExplicitCommit() {
-    // Tạo record với UUID riêng bằng repository thật.
+    // Create record with a unique UUID using the real repository.
 
     TestTransaction.flagForCommit();
-    TestTransaction.end(); // Kết thúc và commit transaction test.
+    TestTransaction.end(); // Ends and commits the test transaction.
 
-    // Truy vấn lại sau commit, bằng ID vừa tạo, trong cùng testcase.
-    // Xóa dữ liệu đã commit bằng cleanup riêng.
+    // Query again after commit, using the ID just created, in the same test case.
+    // Delete committed data with explicit cleanup.
 }
 ```
 
-Đoạn trên yêu cầu import `org.springframework.test.context.transaction.TestTransaction` và hạ tầng database thật. Nó **không** chạy độc lập vì còn thiếu repository và assertion, nhưng chỉ ra nguyên tắc quan trọng: **đừng tách “commit” thành test A và “verify commit” thành test B**.
+The snippet above requires importing `org.springframework.test.context.transaction.TestTransaction` and real database infrastructure. It does **not** run standalone because repository and assertions are omitted, yet it demonstrates a crucial rule: **never split "commit" into test A and "verify commit" into test B**.
 
-## 12. Event flow và async listener: dependency theo thời gian cũng là dependency
+## 12. Event Flows and Async Listeners: Temporal Dependency Is Also Dependency
 
-Spring Modulith khuyến khích giao tiếp giữa các module bằng domain event khi phù hợp. Ví dụ `order` phát `OrderPlaced`, còn `notification` xử lý event sau khi transaction commit. Nếu test B chạy ngay sau test A rồi đợi thấy “thông báo đã gửi”, nó có thể đang dựa vào:
+Spring Modulith encourages cross-module communication via domain events where appropriate. For example, `order` publishes `OrderPlaced`, and `notification` handles the event after transaction commit. If test B runs right after test A and waits to see "notification sent," it could be observing:
 
-- Event do A publish, không phải stimulus của B.
-- Listener A còn chạy bất đồng bộ khi B bắt đầu.
-- Database/event publication log chưa được cleanup.
-- Một event cùng type nhưng **sai correlation ID**.
+- An event published by A, not B's stimulus.
+- A's listener still running asynchronously when B starts.
+- An uncleaned database/event publication log.
+- An event of the same type with the **wrong correlation ID**.
 
-**Không nên viết** “test A phát event → test B chờ consumer xử lý”. Khi mục tiêu là **một event flow hoàn chỉnh**, hãy đặt cả stimulus và assertion trong **một test**.
+**Do not write** "test A publishes event → test B waits for consumer." When the goal is **a complete event flow**, put both the stimulus and the assertion inside **one test**.
 
-### `PublishedEvents` và `Scenario` giải quyết hai câu hỏi khác nhau
+### `PublishedEvents` and `Scenario` Answer Different Questions
 
-| API | Câu hỏi nó giúp trả lời | Điều nó **không** tự chứng minh |
+| API | Question It Helps Answer | What It Does **Not** Prove Alone |
 | --- | --- | --- |
-| `PublishedEvents` | Trong testcase, event nguồn đã được publish đúng payload/ID chưa? | Consumer khác module đã xử lý thành công hay chưa |
-| `Scenario` | Sau stimulus, event kết quả hoặc trạng thái mong đợi có xuất hiện trong timeout không? | Giao thức broker thật, retry, serialization nếu không được dùng trong test |
+| `PublishedEvents` | Within the test case, was the source event published with the right payload/ID? | Whether a consumer in another module handled it successfully |
+| `Scenario` | After a stimulus, does the expected resulting event or state appear within the timeout? | Real broker protocols, retries, or serialization if not used in the test |
 
-Mẫu test event flow (giả định ứng dụng được **bổ sung** listener và type `NotificationSent` trong module `notification`, cùng transaction manager cần thiết):
+Event-flow test template (assuming the application has been **extended** with a listener and `NotificationSent` type in `notification`, plus the required transaction manager):
 
 ```java
 package com.example.shop.order;
@@ -803,22 +803,22 @@ class OrderNotificationFlowTests {
 }
 ```
 
-Đây là **mẫu cấu trúc, chưa chạy với dự án tối giản** ở phần 6: bạn phải định nghĩa `NotificationSent`, listener `notification`, bean hạ tầng transaction và cleanup các side effect phù hợp. Một `@ApplicationModuleTest` ở `order` mặc định `STANDALONE` **không tự nạp consumer `notification`**, vì `notification → order` là chiều phụ thuộc ngược; `extraIncludes` chủ động bổ sung module listener.
+This is a **structural template, not yet runnable with the minimal project** from Section 6: you must define `NotificationSent`, the `notification` listener, transaction infrastructure beans, and appropriate cleanup for side effects. A default `STANDALONE` `@ApplicationModuleTest` in `order` **does not automatically load the `notification` consumer**, because `notification → order` points in the reverse dependency direction; `extraIncludes` explicitly adds the listener module.
 
-Trong test này:
+In this test:
 
-1. Event đầu vào được tạo **ngay trong testcase**; không chờ test khác publish.
-2. `UUID` riêng được dùng để lọc event kết quả, tránh nhận nhầm event của testcase khác.
-3. `Scenario` chờ theo điều kiện và timeout; không dựa vào `Thread.sleep(1000)` hoặc thời gian chạy của testcase trước.
-4. Nếu listener ghi DB hoặc publication registry, cần thêm cleanup **sau khi xử lý hoàn tất**, thường bằng callback cleanup của `Scenario` hoặc fixture cô lập theo ID.
+1. The input event is created **right inside the test case**; it does not wait for another test to publish.
+2. A unique `UUID` filters resulting events, preventing matches from other test cases.
+3. `Scenario` waits on a condition with a timeout rather than relying on `Thread.sleep(1000)` or timing from an earlier test case.
+4. If the listener writes to a DB or publication registry, add cleanup **after processing finishes**, usually via `Scenario`'s cleanup callback or ID-isolated fixtures.
 
-**Không lạm dụng tăng timeout** để che lỗi. Nếu scenario chỉ xanh khi chạy sau testcase khác, hãy kiểm tra listener registration, transaction commit, context scope, dữ liệu thừa và correlation ID trước tiên.
+**Do not abuse increasing timeouts** to hide bugs. If a scenario only passes after another test case, check listener registration, transaction commits, context scope, leftover data, and correlation IDs first.
 
-## 13. Phát hiện phụ thuộc thứ tự bằng random order có seed tái hiện
+## 13. Detecting Order Dependencies Using Random Order with a Reproducible Seed
 
-`MethodOrderer.Random` rất hữu ích như một **bài thử khả năng chịu thay đổi thứ tự**, nhưng nó không chứng minh tuyệt đối rằng không còn state leakage.
+`MethodOrderer.Random` is very useful as a **stress test for order tolerance**, though it cannot offer absolute proof that zero state leakage remains.
 
-### 13.1. Chọn random order ngay trên lớp test
+### 13.1. Choosing Random Order Directly on a Test Class
 
 ```java
 @TestMethodOrder(MethodOrderer.Random.class)
@@ -832,57 +832,57 @@ class RandomizedScenarioTests {
 }
 ```
 
-Đây là **minh họa cách cấu hình orderer**; hai method rỗng không phải test nghiệp vụ có giá trị. `IndependentOrderModuleTests` ở phần 8 đã áp dụng orderer này vào bài test có assertion thật.
+This merely **illustrates configuring the orderer**; two empty methods are not valuable business tests. `IndependentOrderModuleTests` in Section 8 applied this orderer to tests with real assertions.
 
-### 13.2. Đặt cấu hình mặc định trong `junit-platform.properties`
+### 13.2. Setting Default Ordering in `junit-platform.properties`
 
-Một cấu hình JUnit Jupiter 5.x có thể đặt trong `src/test/resources/junit-platform.properties`:
+A JUnit Jupiter 5.x configuration can live in `src/test/resources/junit-platform.properties`:
 
 ```properties
-# Chỉ khi muốn chẩn đoán phụ thuộc thứ tự toàn suite:
+# Only when diagnosing suite-wide order dependencies:
 junit.jupiter.testmethod.order.default=org.junit.jupiter.api.MethodOrderer$Random
 junit.jupiter.testclass.order.default=org.junit.jupiter.api.ClassOrderer$Random
 junit.jupiter.execution.order.random.seed=20261126
 ```
 
-Giải thích:
+Explanation:
 
-- `junit.jupiter.testmethod.order.default` chọn orderer **mặc định cho methods**; lớp có `@TestMethodOrder` riêng có thể override.
-- `junit.jupiter.testclass.order.default` chọn orderer cho **test classes**. Thứ tự lớp và thứ tự method là **hai lựa chọn riêng**.
-- `junit.jupiter.execution.order.random.seed` là một số nguyên kiểu `long`. Dùng một seed cố định giúp **tái hiện đúng lựa chọn sắp thứ tự** khi điều kiện thực thi không đổi.
-- Một seed chỉ tạo **một hoán vị có thể tái hiện**; chạy nhiều seed ở job chẩn đoán giúp tăng cơ hội phát hiện dependency ẩn. Không coi chạy một seed xanh là bằng chứng đầy đủ.
+- `junit.jupiter.testmethod.order.default` chooses the **default method orderer**; classes with their own `@TestMethodOrder` can override it.
+- `junit.jupiter.testclass.order.default` chooses the orderer for **test classes**. Class order and method order are **two separate settings**.
+- `junit.jupiter.execution.order.random.seed` is a `long` integer. Using a fixed seed allows **reproducing the exact ordering** when execution conditions remain unchanged.
+- One seed generates **one reproducible permutation**; running multiple seeds in a diagnostic job increases the odds of spotting hidden dependencies. Never treat a single green seed as complete proof.
 
-**Quan trọng:** Nếu đặt cấu hình này vào file `junit-platform.properties` của toàn dự án, nó áp dụng rộng cho các test không có cấu hình ưu tiên riêng. Đó là **ví dụ để chủ động thử nghiệm**, không phải khuyến nghị ngầm đổi thứ tự của tất cả bài test production một cách không kiểm soát.
+**Important:** Placing this configuration in the project-wide `junit-platform.properties` file applies broadly to tests lacking a higher-priority configuration. It is an **example for deliberate testing**, not a recommendation to silently randomize all production tests uncontrollably.
 
-### 13.3. Dùng seed khi tái hiện lỗi trên CI
+### 13.3. Using the Seed When Reproducing Failures in CI
 
-Khi một job random-order thất bại, ghi lại seed, JUnit version, test selection, profile, Spring context configuration và tình trạng parallel execution. Có thể cung cấp seed qua JVM system property khi chạy test:
+When a random-order job fails, record the seed, JUnit version, test selection, profile, Spring context configuration, and parallel execution status. You can pass the seed via a JVM system property when running tests:
 
 ```text
 -Djunit.jupiter.execution.order.random.seed=20261126
 ```
 
-Đoạn trên là **JVM argument**, không phải lệnh build độc lập. Cách truyền argument qua Maven Surefire hoặc Gradle test task cần theo cấu hình của từng dự án; nếu một plugin fork JVM, bảo đảm property được truyền vào **JVM chạy JUnit**.
+The snippet above is a **JVM argument**, not a standalone build command. How you pass arguments through Maven Surefire or Gradle test tasks depends on each project's configuration; if a plugin forks JVMs, ensure the property reaches the **JVM running JUnit**.
 
-Các phép kiểm tra nên thực hiện khi phát hiện lỗi:
+Checks to run when a failure surfaces:
 
-1. Chạy **riêng test thất bại** trong môi trường sạch.
-2. Chạy cả lớp với **seed đã ghi**, giữ nguyên những test có khả năng gây ảnh hưởng.
-3. Thay đổi seed để xem test nào bắt đầu gây tác dụng phụ.
-4. Kiểm tra dữ liệu DB, mock interactions, singleton/static state, async executor và context cache.
-5. **Sửa fixture/isolation**, không kết thúc bằng việc thêm `@Order` để “bắt buộc test lại xanh”.
+1. Run the **failing test alone** in a clean environment.
+2. Run the whole class with the **recorded seed**, keeping the potentially interfering tests included.
+3. Change the seed to identify which test starts causing side effects.
+4. Inspect DB data, mock interactions, singleton/static state, async executors, and the context cache.
+5. **Fix the fixture/isolation**, rather than finishing by adding `@Order` to "force the test green again."
 
-### 13.4. Test order khác parallel execution
+### 13.4. Test Order vs. Parallel Execution
 
-Random method order làm thay đổi **thứ tự**; parallel execution có thể làm hai testcase **đang chạy đồng thời**. Đây là hai vấn đề độc lập. Một bộ test xanh với random-order chạy tuần tự chưa chắc an toàn khi nhiều method dùng chung `@MockitoBean`, H2 database hoặc mutable singleton chạy song song.
+Random method order changes **sequence**; parallel execution can cause two test cases to **run concurrently**. These are two independent issues. A suite that passes under sequential random-order runs is not automatically safe when multiple methods share a `@MockitoBean`, H2 database, or mutable singleton in parallel.
 
-Nếu không bảo đảm isolation cho tài nguyên chia sẻ, hãy chạy test theo thứ tự tuần tự hợp lý; khi cần parallel, dùng dữ liệu/schema/tenant độc lập hoặc cơ chế bảo vệ tài nguyên (ví dụ JUnit `@ResourceLock`) theo thiết kế thực. **`@Order` không phải công cụ đồng bộ hóa** và không thay thế cơ chế khóa tài nguyên.
+If you cannot guarantee isolation for shared resources, run tests sequentially where sensible; when parallelism is needed, use isolated data/schemas/tenants or resource protection mechanisms (such as JUnit `@ResourceLock`) per real design. **`@Order` is not a synchronization tool** and does not replace resource locks.
 
-## 14. Test order độc lập không bảo đảm kiến trúc module đúng
+## 14. Order-Independent Tests Do Not Guarantee Correct Module Architecture
 
-Một test `order` có thể xanh ở mọi hoán vị nhưng code vẫn vi phạm ranh giới, ví dụ import class thuộc `inventory.internal`. Ngược lại, `ApplicationModules.verify()` có thể xác nhận dependency hợp lệ nhưng một test database vẫn thất bại do dữ liệu của test trước còn sót. Đây là **hai nhóm quality gate bổ sung cho nhau**.
+An `order` test may pass in every permutation while the code still violates boundaries, e.g., importing a class from `inventory.internal`. Conversely, `ApplicationModules.verify()` may confirm valid dependencies while a database test still fails due to leftover data from an earlier test. These are **two complementary groups of quality gates**.
 
-Spring Modulith cung cấp mô hình `ApplicationModules` để kiểm chứng cấu trúc mà không cần Spring `ApplicationContext`:
+Spring Modulith provides the `ApplicationModules` model to verify structure without needing a Spring `ApplicationContext`:
 
 ```java
 package com.example.shop;
@@ -901,13 +901,13 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` kiểm tra các ràng buộc kiến trúc mà Spring Modulith áp dụng, trong đó có **chu trình phụ thuộc** hoặc việc truy cập trái quy tắc vào package nội bộ của module khác. Nếu dự án dùng `allowedDependencies` để giới hạn module được phép tham chiếu, quy tắc đó cũng cần được khai báo đúng trong mô hình trước khi mong `verify()` phát hiện vi phạm.
+`ApplicationModules.verify()` checks architectural constraints enforced by Spring Modulith, including **dependency cycles** and illegal access to internal packages of other modules. If the project uses `allowedDependencies` to restrict allowed module references, those rules must also be declared properly in the model before expecting `verify()` to detect violations.
 
-`@ApplicationModuleTest` ở phiên bản Spring Modulith 1.4 có `verifyAutomatically = true` theo mặc định; nhưng một bài architecture test **độc lập** vẫn có ích vì CI có thể chạy chọn lọc module tests, còn architecture gate phải luôn hoạt động.
+`@ApplicationModuleTest` in Spring Modulith 1.4 has `verifyAutomatically = true` by default; however, an **independent** architecture test remains valuable because CI may selectively run module tests while the architecture gate must always run.
 
-### Thiết kế pipeline không dựa vào “test A chuẩn bị cho test B”
+### Designing a Pipeline That Does Not Rely on "Test A Prepares for Test B"
 
-Một chuỗi job/stage gợi ý:
+A suggested job/stage sequence:
 
 ```mermaid
 flowchart TD
@@ -916,25 +916,25 @@ flowchart TD
     U --> M[ApplicationModuleTest: module behavior]
     M --> I[Selected DB / cross-module / event integration]
     I --> F[Full application smoke / regression]
-    M -. Job chẩn đoán .-> R[Random order + nhiều seed]
-    R --> Q[Phân tích lỗi isolation nếu có]
+    M -. Diagnostic job .-> R[Random order + multiple seeds]
+    R --> Q[Analyze isolation failures if any]
 ```
 
-Các stage **có thể chạy theo thứ tự ở cấp pipeline** vì chúng có mục đích và độ nặng khác nhau; điều đó **không được biến thành tiền đề dữ liệu** giữa các test. Một stage integration test không nên ngầm dựa vào database đã được unit test tạo record trước đó.
+Stages **may run sequentially at the pipeline level** because they serve different goals and weights; that **must never become a data precondition** between tests. An integration test stage must never implicitly rely on database records inserted earlier by unit tests.
 
-| Quality gate | Điều cần bảo vệ | Dấu hiệu thất bại |
+| Quality Gate | What It Protects | Failure Signal |
 | --- | --- | --- |
-| JUnit unit tests | Quy tắc Java thuần | Assertion logic sai |
-| `@ApplicationModuleTest` `STANDALONE` | Hành vi/wiring bên trong module với API ngoài được kiểm soát | Bean thiếu hoặc nhánh nghiệp vụ sai |
-| `DIRECT_DEPENDENCIES` / `extraIncludes` | Tương tác thật giữa module liên quan | Giao tiếp module hoặc listener lỗi |
-| Database/event tests | Transaction, persistence, event flow và side effect bền vững | Record/event không đúng, timeout, dữ liệu không sạch |
-| Random-order diagnostic | Independence của các testcase | Test chỉ đỏ khi chọn thứ tự/seed khác |
-| `ApplicationModules.verify()` | Quy tắc cấu trúc và phụ thuộc module | Cycle, truy cập internal hoặc luật khai báo bị vi phạm |
-| `@SpringBootTest` smoke | Tất cả module cùng khởi động/cấu hình chung | Lỗi bean, datasource hoặc startup toàn ứng dụng |
+| JUnit unit tests | Pure Java rules | Logic assertion fails |
+| `@ApplicationModuleTest` `STANDALONE` | Behavior/wiring inside a module with controlled external APIs | Missing bean or broken business branch |
+| `DIRECT_DEPENDENCIES` / `extraIncludes` | Real interactions between related modules | Module communication or listener error |
+| Database/event tests | Transactions, persistence, event flows, and durable side effects | Wrong record/event, timeout, dirty data |
+| Random-order diagnostic | Independence of test cases | Test fails only under a different order/seed |
+| `ApplicationModules.verify()` | Structural rules and module dependencies | Cycle, internal access, or declared rule violated |
+| `@SpringBootTest` smoke | All modules starting together with shared config | Bean, datasource, or whole-app startup failure |
 
-### `@Tag`: phân nhóm nhưng đừng lọc mất architecture gate
+### `@Tag`: Grouping Without Filtering Out the Architecture Gate
 
-`IndependentOrderModuleTests` ở phần 8 dùng `@Tag("module")`; `ModuleArchitectureTests` dùng `@Tag("architecture")`. Nếu một Gradle task chỉ có:
+`IndependentOrderModuleTests` in Section 8 uses `@Tag("module")`; `ModuleArchitectureTests` uses `@Tag("architecture")`. If a Gradle task only has:
 
 ```kotlin
 tasks.test {
@@ -944,79 +944,79 @@ tasks.test {
 }
 ```
 
-thì các bài **không mang tag `module`** — trong đó có architecture test — có thể không được chạy bởi task đó. Hãy cấu hình job/task riêng hoặc bộ lọc phù hợp để architecture gate luôn chạy bắt buộc. Các dự án Maven/Gradle thực tế chạy JUnit qua `./mvnw test` hoặc `./gradlew test` theo plugin/task được cấu hình; **không** mặc định rằng mọi task trong mọi dự án tự chạy đầy đủ các nhóm test.
+then tests **without the `module` tag** — including architecture tests — may be skipped by that task. Configure a dedicated job/task or appropriate filters so the architecture gate is always mandatory. Real Maven/Gradle projects run JUnit via `./mvnw test` or `./gradlew test` per configured plugins/tasks; **never** assume every task in every project automatically runs all test groups.
 
-**Lưu ý về “fail fast”:** Chạy các bài nhanh hoặc từng thất bại trước có thể tối ưu thời gian chờ CI; đó là **thứ tự lên lịch công việc**, không phải việc test nghiệp vụ phải chia sẻ trạng thái để chạy đúng.
+**Note on "fail fast":** Running fast or previously failed tests first can optimize CI wait time; that is **job scheduling order**, not business tests sharing state to pass.
 
-## 15. Bảng chẩn đoán lỗi do thứ tự hoặc trạng thái chia sẻ
+## 15. Diagnostic Table for Order or Shared-State Failures
 
-| Triệu chứng | Bước điều tra | Hướng xử lý |
+| Symptom | Investigation Step | Resolution |
 | --- | --- | --- |
-| Chỉ chạy riêng một method thì fail | Test có tự tạo fixture/ID hay dùng field từ method khác? | Chuyển setup vào cùng testcase hoặc `@BeforeEach` |
-| `@Order(2)` fail khi bỏ `@Order(1)` | Có phụ thuộc trực tiếp giữa test methods | Gộp thành một scenario, hoặc tạo fixture riêng cho B |
-| Test ngẫu nhiên đỏ khi đổi seed | Static/singleton state, data DB, mock hoặc event listener | Tái hiện seed, xác định test gây nhiễm, cleanup/rollback |
-| Tên method đổi làm test lỗi | Đang vô tình dựa vào orderer mặc định/MethodName | Không dựa vào thứ tự tên; sửa fixture |
-| `@ApplicationModuleTest` bị ảnh hưởng bởi test trước | Context cache tái sử dụng singleton, test instance `PER_CLASS` hoặc dữ liệu lưu trữ | Không truyền state qua field; reset đúng tài nguyên |
-| Mockito verify nhận tương tác không thuộc test | Mock dùng chung/stub hoặc interaction chưa reset đúng | Từng test tự stub; kiểm tra reset policy và parallelism |
-| Có `DUPLICATE_ORDER` hoặc trùng unique key | Record của case trước chưa được xóa hoặc ID cố định | ID riêng; rollback/cleanup đúng transaction |
-| Test `@Transactional` vẫn để lại DB record | Code mở transaction khác, commit riêng hoặc chạy thread khác | Kiểm tra propagation/thread, dọn dữ liệu đã commit |
-| Listener `AFTER_COMMIT` không chạy | Transaction test đang rollback, không commit | Dùng stimulus có commit thật và quan sát kết quả trong cùng test |
-| Event test nhận event sai `orderId` | Predicate chỉ kiểm tra type, không lọc correlation ID | Dùng ID riêng và `matching(...)` đúng |
-| `Scenario` timeout lúc CI tải cao | Listener không nạp, exception async, transaction chưa commit hoặc timeout quá thấp | Điều tra root cause, log, điều kiện chờ, không chỉ sleep/tăng timeout |
-| Chạy song song làm test flaky | Hai test ghi cùng record hoặc cùng stubbing mock trong cached context | Cô lập tài nguyên, kiểm soát parallel scheduling |
-| `@DirtiesContext` khiến suite cực chậm | Buộc load lại context liên tục để chữa state leakage | Dọn đúng dữ liệu; chỉ dirty context khi thật sự cần |
-| Module test xanh nhưng CI architecture đỏ | Code phụ thuộc sai package/module | Sửa cấu trúc, không thêm `@Order` hoặc mở rộng bootstrap |
+| Fails only when a single method runs alone | Does the test create its own fixture/ID or read a field from another method? | Move setup into the same test case or `@BeforeEach` |
+| `@Order(2)` fails when `@Order(1)` is removed | Direct dependency exists between test methods | Merge into one scenario, or give B its own fixture |
+| Random test fails when seed changes | Static/singleton state, DB data, mocks, or event listeners | Reproduce with seed, identify polluting test, clean up/roll back |
+| Renaming a method breaks a test | Accidentally relying on default/MethodName orderer | Do not depend on name order; fix fixtures |
+| `@ApplicationModuleTest` affected by prior test | Cached context reuses singletons, `PER_CLASS` test instance, or stored data | Do not pass state via fields; reset resources properly |
+| Mockito verify sees unexpected interactions | Shared mock/stub or improperly reset interactions | Stub per test; check reset policy and parallelism |
+| `DUPLICATE_ORDER` or unique key collision | Record from prior case not deleted or hardcoded ID | Unique IDs; proper transaction rollback/cleanup |
+| `@Transactional` test leaves DB records | Code opens another transaction, commits separately, or runs on another thread | Check propagation/threads; clean up committed data |
+| `AFTER_COMMIT` listener never runs | Test transaction rolls back instead of committing | Use a committing stimulus and observe results in the same test |
+| Event test picks up wrong `orderId` | Predicate checks type only, without correlation ID filter | Use unique IDs and accurate `matching(...)` predicates |
+| `Scenario` times out under heavy CI load | Listener not loaded, async exception, uncommitted transaction, or timeout too low | Investigate root cause, logs, wait conditions; do not just sleep/raise timeout |
+| Parallel runs make tests flaky | Two tests write the same record or stub the same mock in a cached context | Isolate resources; control parallel scheduling |
+| `@DirtiesContext` makes suite extremely slow | Forcing constant context reloads to cure state leakage | Clean up data properly; dirty context only when truly necessary |
+| Module tests pass while CI architecture fails | Code depends on wrong package/module | Fix structure; do not add `@Order` or widen bootstrap |
 
-### Một quy trình điều tra có thể lặp lại
+### A Repeatable Investigation Process
 
-1. **Tái hiện:** Chạy đúng test bị lỗi riêng lẻ và cả lớp; lưu seed nếu dùng random order.
-2. **Khoanh tác nhân:** Lần lượt bật/tắt các test chạy trước, xác định testcase nào để lại state.
-3. **Kiểm tra các lớp state:** Test instance, `static`, Spring singleton, Mockito, DB, broker, transaction, async listener.
-4. **Xác định scope:** Dữ liệu có thuộc module đang kiểm thử không? Listener ở module nào được bootstrap?
-5. **Sửa nguyên nhân:** Tạo ID riêng, setup trong cùng test, assertion có correlation ID, cleanup/rollback hoặc tách context khi thật sự cần.
-6. **Ngăn tái diễn:** Chạy test riêng, nhiều seed, pipeline đầy đủ và `ApplicationModules.verify()`.
+1. **Reproduce:** Run the failing test alone and the full class; save the seed if using random order.
+2. **Isolate the culprit:** Toggle preceding tests on/off to see which test case leaves state behind.
+3. **Inspect state layers:** Test instance, `static`, Spring singletons, Mockito, DB, broker, transactions, async listeners.
+4. **Check scope:** Does the data belong to the module under test? Which module's listeners are bootstrapped?
+5. **Fix the root cause:** Generate unique IDs, keep setup in the same test, filter assertions by correlation ID, clean up/roll back, or split contexts when genuinely needed.
+6. **Prevent recurrence:** Run tests individually, across multiple seeds, full pipeline, and `ApplicationModules.verify()`.
 
-Nếu một bài test chỉ xanh khi “đừng chạy song song”, đó là một thông tin cần ghi nhận; nhưng cần phân biệt **ràng buộc tài nguyên thực sự không thể chia sẻ** với **test fixture chưa được thiết kế độc lập**. Chỉ định chạy tuần tự nên là quyết định có lý do, không phải cách chữa mặc định.
+If a test only passes when "not run in parallel," that is a signal worth recording; still, distinguish **genuinely non-shareable resource constraints** from **non-independent test fixtures**. Marking tests sequential should be a reasoned decision, not a default bandage.
 
-## 16. Bài tập thực hành và checklist
+## 16. Practice Exercises and Checklist
 
-### Bài tập
+### Exercises
 
-1. Chạy `FragileOrderTests` trong phần 4 dưới `PER_CLASS` và `OrderAnnotation`. Sau đó chỉ chạy `findPreviouslyCreatedOrder()` và giải thích vì sao thất bại.
-2. Sửa anti-pattern thành `IndependentOrderTests`; thử đảo tên hai method, chạy riêng từng method và kiểm tra kết quả.
-3. Chạy `FragileOrderModuleTests` rồi dùng `MethodOrderer.Random`. Ghi seed khi test fail; phân biệt lỗi field `orderId` với state trong singleton `OrderBook`.
-4. Chạy `IndependentOrderModuleTests` với ít nhất ba seed. Tại sao ba lượt xanh giúp tăng độ tin cậy nhưng không chứng minh tuyệt đối không có race condition?
-5. Thay `OrderBook` bằng repository JPA/H2. Viết hai testcase độc lập với ID khác nhau, dùng `@Transactional` và xác minh rollback sau từng case.
-6. Cố tình tạo một application method `REQUIRES_NEW` ghi dữ liệu và commit; quan sát vì sao rollback của transaction JUnit không dọn thay record đó.
-7. Bổ sung listener `@TransactionalEventListener(AFTER_COMMIT)` tại `notification`, dùng `Scenario` kiểm tra stimulus và event kết quả trong **một method** có ID riêng.
-8. Thử chạy hai testcase có `@MockitoBean` song song trong cùng context. Phân tích cách stubbing/verification có thể chen nhau; đề xuất isolation hoặc cấu hình tuần tự.
-9. Tạo lớp `@Nested` gồm nhóm “tạo đơn” và “đọc đơn”, cố tình để nhóm đọc phụ thuộc nhóm tạo. Refactor để mỗi nested test tự chuẩn bị dữ liệu cần thiết.
-10. Cố tình cho `order` import class `inventory.internal`. Chạy `ApplicationModules.verify()` và giải thích vì sao test ngẫu nhiên đổi thứ tự không thể phát hiện đầy đủ loại lỗi này.
-11. Cấu hình một job CI chỉ chạy tag `module`, xác nhận architecture test bị bỏ qua; sau đó tách job `architecture` bắt buộc để chặn phụ thuộc sai.
-12. Tạo một bài kiểm thử đầy đủ “tạo đơn → thanh toán → hoàn tất” trong **một testcase**, rồi so sánh với ba test `@Order(1/2/3)` chia sẻ DB state. Vì sao một testcase thể hiện business workflow trung thực hơn?
+1. Run `FragileOrderTests` in Section 4 under `PER_CLASS` and `OrderAnnotation`. Then run only `findPreviouslyCreatedOrder()` and explain why it fails.
+2. Refactor the anti-pattern into `IndependentOrderTests`; try reversing the two method names, running each method alone, and checking the results.
+3. Run `FragileOrderModuleTests` and then apply `MethodOrderer.Random`. Record the failing seed; distinguish the `orderId` field bug from state inside the `OrderBook` singleton.
+4. Run `IndependentOrderModuleTests` with at least three seeds. Why do three green runs increase confidence without providing absolute proof of no race conditions?
+5. Replace `OrderBook` with a JPA/H2 repository. Write two independent test cases with distinct IDs, use `@Transactional`, and verify rollback after each case.
+6. Intentionally create a `REQUIRES_NEW` application method that writes and commits data; observe why the JUnit transaction rollback does not clean up that record.
+7. Add a `@TransactionalEventListener(AFTER_COMMIT)` listener in `notification`, and use `Scenario` to test both stimulus and resulting event in **one method** with a unique ID.
+8. Try running two test cases sharing `@MockitoBean` in parallel inside the same context. Analyze how stubbing/verification can interfere; propose isolation or sequential configuration.
+9. Create a `@Nested` class containing "create order" and "read order" groups, intentionally making the read group depend on the create group. Refactor so each nested test prepares its own required data.
+10. Deliberately have `order` import an `inventory.internal` class. Run `ApplicationModules.verify()` and explain why randomized test ordering cannot reliably detect this category of error.
+11. Configure a CI job running only the `module` tag and confirm the architecture test is skipped; then split out a mandatory `architecture` job to block invalid dependencies.
+12. Write a complete "create order → pay → complete" test inside **one test case**, then compare it against three `@Order(1/2/3)` tests sharing DB state. Why does a single test case represent the business workflow more faithfully?
 
-### Checklist trước khi commit
+### Pre-Commit Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Chạy riêng từng test có xanh không? | Mỗi test tự tạo mọi tiền điều kiện |
-| Đổi method order có làm đổi kết quả không? | Không, trừ trường hợp trình tự đã được thiết kế rõ và cô lập |
-| Có truyền state qua field mutable hoặc `static`? | Không dùng kết quả của testcase trước |
-| Spring singleton/cache có giữ dữ liệu? | Side effect được kiểm soát, không xóa dữ liệu của test khác |
-| `@MockitoBean` có được stub/verify từng test? | Không dựa vào interaction từ test trước |
-| DB fixture có ID riêng, transaction và cleanup? | Không trùng khóa, không phụ thuộc dữ liệu còn sót |
-| Listener async có thể tiếp tục sau test? | Có điều kiện chờ và cleanup đúng thời điểm |
-| `PublishedEvents`/`Scenario` có lọc correlation ID? | Không nhận event của testcase khác |
-| Random order có seed để tái hiện khi lỗi? | Ghi seed, JUnit version và cấu hình runner |
-| Test chạy song song có an toàn? | Không dùng chung mutable state thiếu kiểm soát |
-| CI có bảo vệ ranh giới module? | `ApplicationModules.verify()` chạy bắt buộc |
+| Does each test pass when run individually? | Every test creates all its own preconditions |
+| Does changing method order alter the result? | No, unless an explicit sequence is intentionally designed and isolated |
+| Is state passed through mutable or `static` fields? | Never relies on outputs from an earlier test case |
+| Do Spring singletons/caches retain data? | Side effects are controlled without wiping another test's data |
+| Is `@MockitoBean` stubbed/verified per test? | No reliance on interactions from prior tests |
+| Do DB fixtures have unique IDs, transactions, and cleanup? | No key collisions or reliance on leftover data |
+| Can async listeners keep running past the test? | Explicit wait conditions and timely cleanup |
+| Do `PublishedEvents`/`Scenario` filter by correlation ID? | Never picks up events from other test cases |
+| Does random order record a seed to reproduce failures? | Seed, JUnit version, and runner settings captured |
+| Is parallel execution safe? | No uncontrolled shared mutable state |
+| Does CI protect module boundaries? | Mandatory `ApplicationModules.verify()` runs |
 
-**Ghi nhớ:** JUnit Jupiter hỗ trợ `@TestMethodOrder` và `@Order`, nhưng **thứ tự chạy không phải phương tiện quản lý fixture**. Một testcase tốt tự thiết lập trạng thái, dùng ID riêng, tự thực hiện hành động và assertion, rồi rollback/cleanup các side effect. Trong Spring Modulith, cần đặc biệt lưu ý `@ApplicationModuleTest`, lifecycle `PER_CLASS` của phiên bản 1.4, Spring context cache, singleton, transaction và event bất đồng bộ. Hãy dùng random order như công cụ **phát hiện coupling**, không dùng fixed order để che nó; đồng thời kết hợp kiểm chứng event/database với `ApplicationModules.verify()` trong CI để ngăn cả hồi quy nghiệp vụ lẫn vi phạm kiến trúc.
+**Key takeaway:** JUnit Jupiter supports `@TestMethodOrder` and `@Order`, yet **execution order is not a fixture-management tool**. A good test case sets up its own state, uses unique IDs, runs its own action and assertions, and rolls back/cleans up side effects. In Spring Modulith, pay close attention to `@ApplicationModuleTest`, the `PER_CLASS` lifecycle in version 1.4, Spring context caching, singletons, transactions, and async events. Use random ordering as a **coupling detector**, not fixed ordering to hide coupling; and pair event/database verification with `ApplicationModules.verify()` in CI to prevent both business regressions and architectural violations.
 
-### Tài liệu tham khảo
+### References
 
 - [JUnit 5.14.4 User Guide — Test Execution Order](https://docs.junit.org/5.14.4/writing-tests/test-execution-order.html)
-- [JUnit 5.14.4 API — MethodOrderer.Random và random seed](https://docs.junit.org/5.14.4/api/org.junit.jupiter.api/org/junit/jupiter/api/MethodOrderer.Random.html)
+- [JUnit 5.14.4 API — MethodOrderer.Random and Random Seed](https://docs.junit.org/5.14.4/api/org.junit.jupiter.api/org/junit/jupiter/api/MethodOrderer.Random.html)
 - [JUnit User Guide — Test Instance Lifecycle](https://docs.junit.org/5.14.4/writing-tests/test-instance-lifecycle.html)
 - [JUnit User Guide — Nested Tests](https://docs.junit.org/5.14.4/writing-tests/nested-tests.html)
 - [Spring Modulith 1.4 Javadoc — ApplicationModuleTest](https://docs.spring.io/spring-modulith/docs/1.4.0/api/org/springframework/modulith/test/ApplicationModuleTest.html)
@@ -1024,4 +1024,4 @@ Nếu một bài test chỉ xanh khi “đừng chạy song song”, đó là m�
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Framework Reference — TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html)
 - [Spring Framework Reference — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html)
-- [Spring Framework Reference — MockitoBean và MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html)
+- [Spring Framework Reference — MockitoBean and MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html)

@@ -1,31 +1,31 @@
-# Dùng chung Cluster, Bucket và Collection do Spring quản lý
+# Sharing the Spring-Managed Cluster, Bucket, and Collection
 
-Trong một ứng dụng **Spring Data Couchbase**, tầng Repository và `CouchbaseTemplate` thường đã sử dụng một kết nối tới Couchbase Server do Spring cấu hình. Khi cần gọi **Couchbase Java SDK trực tiếp**—ví dụ `lookupIn`, `mutateIn`, một tùy chọn KV đặc biệt hoặc truy vấn SQL++ với result shape riêng—ta nên **tái sử dụng hạ tầng kết nối đã được quản lý**, thay vì tạo một `Cluster.connect(...)` mới cho từng thao tác.
+In a **Spring Data Couchbase** application, the Repository layer and `CouchbaseTemplate` typically already use a connection to Couchbase Server configured by Spring. When you need to call the **Couchbase Java SDK directly**—for example, `lookupIn`, `mutateIn`, a specialized KV option, or a SQL++ query with a custom result shape—you should **reuse the managed connection infrastructure** rather than creating a new `Cluster.connect(...)` for each operation.
 
-Điểm mấu chốt không chỉ là tiết kiệm connection. Dùng chung đúng cách giúp ứng dụng có một nguồn cấu hình nhất quán về **cluster endpoint, xác thực, TLS, timeout, môi trường SDK, observability và vòng đời tài nguyên**. Tuy nhiên, dùng cùng `Cluster` **không tự bảo đảm** hai đường Repository và SDK sẽ truy cập cùng bucket/scope/collection, áp dụng cùng entity mapping, TTL, CAS, scan consistency hay cùng một transaction.
+The key point is not merely saving connections. Proper sharing gives the application a single, consistent source of configuration for **cluster endpoints, authentication, TLS, timeouts, SDK environment, observability, and resource lifecycle**. However, sharing the same `Cluster` **does not automatically guarantee** that Repository and SDK paths access the same bucket/scope/collection, apply the same entity mapping, TTL, CAS, scan consistency, or participate in the same transaction.
 
-Bài thuộc chương **Mở rộng bằng SDK** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++, đồng thời thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive cho hiệu năng, tính nhất quán, khả năng vận hành.
+This lesson belongs to the **Extending with the SDK** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase data access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++, while designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vai trò và vòng đời của `Cluster`, `Bucket`, `Scope`, `Collection` trong Couchbase Java SDK.
-2. Lấy `Cluster` đã được Spring Boot/Spring Data quản lý thông qua dependency injection (DI), không tự kết nối lại.
-3. Lấy đúng `Bucket`, `Scope`, `Collection` SDK và tái sử dụng các handle trong adapter.
-4. Hiểu đường đi giữa entity `@Scope`/`@Collection` của Spring Data và SDK `bucket.scope(...).collection(...)`.
-5. Đăng ký một SDK `Collection` bean có tên/`@Qualifier` tường minh để tránh nhầm với annotation `@Collection`.
-6. Dùng cùng hạ tầng kết nối để viết SDK KV, sub-document và SQL++ mà không đánh mất tenant, schema, TTL, CAS.
-7. Sử dụng API reactive từ `Cluster` đã quản lý mà không tạo thêm `Cluster` hoặc chặn event-loop.
-8. Nhận diện trường hợp ứng dụng thực sự có nhiều cluster hoặc nhiều bucket và buộc phải định tuyến có chủ đích.
-9. Viết integration test kiểm chứng các đường Repository, Template và SDK cùng thao tác trên đúng dữ liệu.
-10. Cấu hình lifecycle, health/readiness, quyền, lỗi, timeout và monitoring rõ ràng.
+1. Distinguish the roles and lifecycles of `Cluster`, `Bucket`, `Scope`, and `Collection` in the Couchbase Java SDK.
+2. Obtain the `Cluster` managed by Spring Boot/Spring Data via dependency injection (DI) without reconnecting manually.
+3. Obtain the right SDK `Bucket`, `Scope`, and `Collection` and reuse their handles inside adapters.
+4. Understand the mapping between Spring Data entity `@Scope`/`@Collection` annotations and the SDK's `bucket.scope(...).collection(...)`.
+5. Register an SDK `Collection` bean with an explicit name/`@Qualifier` to avoid confusion with the `@Collection` annotation.
+6. Use the same connection infrastructure for SDK KV, sub-document, and SQL++ operations without losing tenant, schema, TTL, or CAS guarantees.
+7. Use reactive APIs from the managed `Cluster` without creating extra `Cluster` instances or blocking the event loop.
+8. Recognize when an application genuinely has multiple clusters or multiple buckets and must route intentionally.
+9. Write integration tests verifying that Repository, Template, and SDK paths operate on the exact same data.
+10. Configure lifecycle, health/readiness, permissions, errors, timeouts, and monitoring clearly.
 
-> **Quy tắc thực dụng:** Hãy inject **một `Cluster` do ứng dụng quản lý**; từ đó lấy `Bucket`/`Scope`/`Collection` theo keyspace đã cấu hình; giữ các handle ở tầng adapter. **Không gọi `Cluster.connect(...)` ở mỗi request** và **không gọi `disconnect()` trong business method**.
+> **Practical Rule:** Inject **one application-managed `Cluster`**; obtain `Bucket`/`Scope`/`Collection` handles from it for the configured keyspace; keep those handles in the adapter layer. **Never call `Cluster.connect(...)` per request** and **never call `disconnect()` inside business methods**.
 
-## 2. Bốn lớp đối tượng của Couchbase SDK
+## 2. The Four Couchbase SDK Object Layers
 
-Giả sử dữ liệu nằm tại keyspace:
+Suppose data lives at the following keyspace:
 
 ~~~text
 Cluster:   couchbase.example.internal
@@ -35,12 +35,12 @@ Collection:customers
 Document:  customer::42
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Spring ApplicationContext
       |
-      | quản lý vòng đời
+      | manages lifecycle
       v
 Couchbase Java SDK Cluster
       |
@@ -55,34 +55,34 @@ Couchbase Java SDK Cluster
                                              +---- mutateIn(...)
 ~~~
 
-| Đối tượng | Nó biểu diễn gì? | Nên sử dụng thế nào? |
+| Object | What Does It Represent? | How Should It Be Used? |
 | --- | --- | --- |
-| `Cluster` | Điểm truy cập SDK vào một Couchbase deployment/cluster theo cấu hình | Một đối tượng lâu dài, được Spring quản lý trong trường hợp một deployment |
-| `Bucket` | Bucket logic và handle thao tác với bucket | Lấy từ `cluster.bucket(name)`, có thể giữ để tái sử dụng |
-| `Scope` | Namespace bên trong bucket | Lấy từ `bucket.scope(name)` |
-| `Collection` | Namespace document bên trong scope; thực hiện các KV operations | Lấy từ `scope.collection(name)`, có thể inject hoặc giữ trong adapter |
+| `Cluster` | SDK entry point to a configured Couchbase deployment/cluster | A single long-lived, Spring-managed object in single-deployment setups |
+| `Bucket` | Logical bucket and operation handle for that bucket | Obtained from `cluster.bucket(name)`, can be retained for reuse |
+| `Scope` | Namespace within a bucket | Obtained from `bucket.scope(name)` |
+| `Collection` | Document namespace within a scope; executes KV operations | Obtained from `scope.collection(name)`, can be injected or held in an adapter |
 
-Những handle này là đối tượng API để **định vị và truy cập tài nguyên**, không phải “một kết nối TCP mới cho từng Collection”. Couchbase SDK tự quản lý kết nối mạng và tài nguyên bên dưới theo cấu hình môi trường SDK.
+These handles are API objects for **addressing and accessing resources**, not "a new TCP connection per Collection." The Couchbase SDK manages underlying network connections and resources according to the SDK environment configuration.
 
-**Không gọi `close()`/`disconnect()` tùy tiện trên handle mỗi request.** Trong kiến trúc này, Spring chịu trách nhiệm đóng `Cluster` vào lúc ứng dụng shutdown. Chi tiết lifecycle/cleanup phụ thuộc cách bean được tạo và cấu hình SDK tương ứng.
+**Never call `close()`/`disconnect()` arbitrarily on handles per request.** In this architecture, Spring is responsible for closing `Cluster` at application shutdown. Exact lifecycle/cleanup details depend on how the bean is created and the corresponding SDK configuration.
 
-### `Collection` SDK khác annotation `@Collection`
+### SDK `Collection` Differs from the `@Collection` Annotation
 
-Hai tên rất dễ nhầm:
+Two names are very easy to confuse:
 
 ~~~java
-// Annotation Spring Data Couchbase, dùng trên entity:
+// Spring Data Couchbase annotation, used on entities:
 org.springframework.data.couchbase.core.mapping.Collection
 
-// Handle KV của Couchbase Java SDK:
+// Couchbase Java SDK KV handle:
 com.couchbase.client.java.Collection
 ~~~
 
-Nếu dùng cả hai trong một file Java, hãy import một tên và **viết tên đầy đủ** cho tên còn lại; Java không hỗ trợ alias import. `java.util.Collection` lại là một interface cấu trúc dữ liệu Java, không có liên hệ với Couchbase keyspace.
+If you use both in the same Java file, import one and **use the fully qualified name** for the other; Java does not support import aliases. Meanwhile, `java.util.Collection` is a Java data-structure interface unrelated to Couchbase keyspaces.
 
-## 3. Đường đi của Repository, Template và SDK
+## 3. Paths for Repository, Template, and SDK
 
-Một ứng dụng phổ biến có ba nhánh truy cập:
+A typical application has three access branches:
 
 ~~~text
                  HTTP / Service / Job
@@ -104,15 +104,15 @@ Một ứng dụng phổ biến có ba nhánh truy cập:
                                        Couchbase Server
 ~~~
 
-Repository và `CouchbaseTemplate` sử dụng Spring Data mapping và hạ tầng client theo cấu hình. SDK adapter gọi những operation thấp tầng mà abstraction chưa thể diễn đạt đủ tốt.
+Repository and `CouchbaseTemplate` use configured Spring Data mapping and client infrastructure. The SDK adapter invokes lower-level operations that the abstraction cannot express sufficiently well.
 
-**Không hiểu sơ đồ theo nghĩa mọi method có đúng cùng xử lý nội bộ.** Repository có thể dùng KV hoặc SQL++ tùy loại thao tác; Template cũng có nhiều đường truy cập. Cấu hình Spring Data sử dụng client factory, converter, mapping context và các thành phần khác theo phiên bản.
+**Do not interpret the diagram as meaning every method has identical internal handling.** Repository may use KV or SQL++ depending on the operation; Template also has multiple access paths. Spring Data configuration wires client factories, converters, mapping contexts, and other components depending on the version.
 
-Điểm cần bảo đảm là **không vô tình dựng một deployment client thứ hai** khi ứng dụng vốn đã có một `Cluster` do Spring quản lý.
+The key guarantee is **never accidentally spinning up a second deployment client** when the application already has a Spring-managed `Cluster`.
 
-## 4. Vì sao một `Cluster` dùng lâu dài tốt hơn mở mới?
+## 4. Why Is One Long-Lived `Cluster` Better Than Opening a New One?
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 public String findName(String id) {
@@ -134,20 +134,20 @@ public String findName(String id) {
 }
 ~~~
 
-Đoạn mã chỉ để minh họa **cách làm không nên sử dụng**. Mỗi request mở một client environment/kết nối mới rồi đóng lại có thể gây:
+This snippet illustrates **what not to do**. Opening and closing a new client environment/connection on every request can cause:
 
-- Chi phí kết nối/khởi tạo và discovery lặp lại.
-- Tăng tài nguyên thread/socket/heap và áp lực lên cluster.
-- Khó đồng bộ TLS, credentials, timeout, tracing và retry.
-- Khó kiểm soát readiness/health và lỗi khi kết nối.
-- Rủi ro đóng tài nguyên khi thao tác bất đồng bộ chưa hoàn tất nếu lifecycle sai.
-- Không tận dụng được hạ tầng mà Spring Data Repository/Template đã dùng.
+- Repeated connection, initialization, and cluster discovery overhead.
+- Higher thread/socket/heap consumption and extra pressure on the cluster.
+- Difficulty keeping TLS, credentials, timeouts, tracing, and retries consistent.
+- Poor control over readiness/health and connection failure handling.
+- Risk of closing resources before async operations finish if lifecycle handling is flawed.
+- Failing to leverage the infrastructure already used by Spring Data Repository/Template.
 
-Kể cả khi một SDK method chỉ thực hiện `get(id)`, nó **không phải lý do** để tạo `Cluster` mới. Mục tiêu là tái sử dụng cluster **của ứng dụng**, không phải tạo kết nối ngắn hạn rồi hy vọng SDK tối ưu lại.
+Even if an SDK method only runs `get(id)`, that is **no reason** to create a new `Cluster`. The goal is reusing the **application's** cluster, not opening short-lived connections and hoping the SDK optimizes them away.
 
-## 5. Spring Boot cấu hình một nguồn kết nối
+## 5. Spring Boot Configures a Single Connection Source
 
-Với các phiên bản Spring Boot sử dụng Couchbase auto-configuration, một cấu hình phổ biến có dạng:
+In Spring Boot versions using Couchbase auto-configuration, a typical configuration looks like this:
 
 ~~~yaml
 spring:
@@ -165,7 +165,7 @@ app:
     customers-collection: customers
 ~~~
 
-Ví dụ các biến môi trường:
+Example environment variables:
 
 ~~~text
 COUCHBASE_CONNECTION_STRING=couchbases://couchbase.example.internal
@@ -174,23 +174,23 @@ COUCHBASE_PASSWORD=<secret loaded by deployment>
 COUCHBASE_BUCKET_NAME=shop
 ~~~
 
-`couchbases://` là dạng kết nối TLS thường dùng với cluster cấu hình TLS phù hợp. Trong môi trường phát triển cục bộ, endpoint có thể khác; không hard-code mật khẩu thật vào source control.
+`couchbases://` is the TLS connection form commonly used with properly configured TLS clusters. In local development, the endpoint may differ; never hard-code real passwords in source control.
 
-Ở đây:
+Here:
 
-- `spring.couchbase.*` là **cấu hình kết nối**.
-- `spring.data.couchbase.bucket-name` chọn bucket Spring Data sử dụng theo cấu hình Boot thông dụng.
-- `app.couchbase.crm-scope` và `customers-collection` là **cấu hình nghiệp vụ do ứng dụng định nghĩa** để adapter không lặp string rải rác.
+- `spring.couchbase.*` holds **connection configuration**.
+- `spring.data.couchbase.bucket-name` selects the bucket Spring Data uses under standard Boot configuration.
+- `app.couchbase.crm-scope` and `customers-collection` are **application-defined business settings** so adapters do not scatter literal strings everywhere.
 
-**Lưu ý theo phiên bản:** tên property, cách kết hợp auto-configuration với `AbstractCouchbaseConfiguration`, thứ tự khởi tạo bean và cơ chế customize `ClusterEnvironment` cần kiểm tra theo phiên bản **Spring Boot/Spring Data Couchbase** được khóa trong dự án. Cấu hình ở trên là một cách điển hình, không có nghĩa mọi project đều dùng cùng auto-configuration.
+**Version note:** property names, how auto-configuration interacts with `AbstractCouchbaseConfiguration`, bean initialization order, and `ClusterEnvironment` customization must be checked against the **Spring Boot/Spring Data Couchbase** versions pinned in your project. The setup above is one typical example, not a guarantee that every project uses the exact same auto-configuration.
 
-### Khi nào không có auto-configuration?
+### What If Auto-Configuration Is Not Used?
 
-Một ứng dụng có thể tự cấu hình Spring Data Couchbase bằng `AbstractCouchbaseConfiguration` hoặc configuration tùy chỉnh. Nếu như vậy, hãy **tái sử dụng Cluster bean mà cấu hình đó sở hữu** hoặc expose rõ bean phù hợp. Không vô tình vừa để Boot tạo Cluster, vừa tự gọi `Cluster.connect(...)` lần nữa trong một `@Configuration` khác.
+An application may configure Spring Data Couchbase manually via `AbstractCouchbaseConfiguration` or custom configuration. In that case, **reuse the Cluster bean owned by that configuration** or expose the appropriate bean explicitly. Do not accidentally let Boot create one `Cluster` while also calling `Cluster.connect(...)` again in another `@Configuration`.
 
-## 6. Cách đơn giản nhất: constructor-inject `Cluster`
+## 6. Simplest Approach: Constructor-Inject `Cluster`
 
-SDK adapter có thể nhận `Cluster` sẵn có:
+An SDK adapter can accept the existing `Cluster`:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -216,20 +216,20 @@ public final class CustomerSdkGateway {
 }
 ~~~
 
-Những điều có chủ đích trong ví dụ:
+Intentional design choices in this example:
 
-1. Constructor nhận `Cluster` từ Spring DI; **không** dùng `Cluster.connect(...)`.
-2. Handle `Collection` được lấy **một lần** khi adapter được tạo và giữ trong field `final`.
-3. Trong mỗi method chỉ thực thi thao tác KV, không giải quyết lifecycle của toàn cluster.
-4. SDK đọc field `"display_name"` theo **tên JSON đã lưu**, không tự dùng converter `@Field`.
-5. Dữ liệu đọc theo key cần có kiểm tra tenant/authorization ở đường gọi; ví dụ này chỉ minh họa wiring.
-6. Không gọi `cluster.disconnect()` trong adapter, vì Cluster có thể đang được Repository/Template dùng chung.
+1. The constructor receives `Cluster` from Spring DI; it does **not** call `Cluster.connect(...)`.
+2. The `Collection` handle is resolved **once** when the adapter is constructed and stored in a `final` field.
+3. Each method only executes KV operations without managing cluster-wide lifecycle.
+4. The SDK reads `"display_name"` using the **stored JSON field name**, without automatically applying `@Field` converters.
+5. Reading data by key requires tenant/authorization checks on the call path; this example only demonstrates wiring.
+6. The adapter does not call `cluster.disconnect()`, because `Cluster` may be shared with Repository/Template.
 
-**Điều kiện tiên quyết:** ApplicationContext phải có bean `Cluster` tương thích. Nếu chưa có, cần sửa **cấu hình ứng dụng một cách tập trung** thay vì tự kết nối trong constructor của mọi adapter.
+**Prerequisite:** the `ApplicationContext` must contain a compatible `Cluster` bean. If one does not exist, fix the **application configuration centrally** rather than opening connections inside every adapter's constructor.
 
-## 7. Đừng hard-code keyspace trong nhiều lớp
+## 7. Do Not Hard-Code Keyspaces Across Many Classes
 
-Ví dụ trước viết trực tiếp `"shop"`, `"crm"`, `"customers"` để dễ đọc. Trong dự án thực tế, hãy giữ tên keyspace ở cấu hình.
+The previous example wrote `"shop"`, `"crm"`, and `"customers"` inline for readability. In real projects, keep keyspace names in configuration.
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -257,11 +257,11 @@ public final class CustomerSdkGateway {
 }
 ~~~
 
-Các tên lấy từ **trusted application configuration**, không phải query parameter do người dùng gửi. Một property trong ứng dụng cũng có thể khác với tên property Spring Boot nếu project dùng cấu hình thủ công; khi đó dùng một bean config chuyên biệt làm nguồn chung.
+These names come from **trusted application configuration**, not user-supplied query parameters. An application property may also differ from Spring Boot's property names if the project uses manual configuration; in that case, use a dedicated configuration bean as the shared source.
 
-### Khi ứng dụng có nhiều collection
+### When an Application Has Multiple Collections
 
-Tránh copy/paste literal trong mười adapter:
+Avoid copy-pasting literals across ten adapters:
 
 ~~~text
 CUSTOMERS: shop.crm.customers
@@ -269,11 +269,11 @@ ORDERS:    shop.sales.orders
 SESSIONS:  shop.auth.sessions
 ~~~
 
-Nên tách một component/router có **các keyspace đã đăng ký tường minh** và các method kiểu `customers()`, `orders()`, thay vì `collection(request.getParameter("collection"))`.
+Extract a component/router with **explicitly registered keyspaces** and methods like `customers()`, `orders()`, rather than `collection(request.getParameter("collection"))`.
 
-## 8. Đăng ký SDK `Collection` thành Spring bean
+## 8. Registering an SDK `Collection` as a Spring Bean
 
-Nếu nhiều service cùng cần một collection, có thể khai báo bean một lần:
+If multiple services need the same collection, you can declare the bean once:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -301,7 +301,7 @@ public class CouchbaseSdkHandlesConfiguration {
 }
 ~~~
 
-Inject theo tên để tránh mơ hồ:
+Inject by name to prevent ambiguity:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -319,27 +319,27 @@ public final class CustomerProfileSdkAdapter {
         this.customers = customers;
     }
 
-    // Dùng customers.get(...), customers.lookupIn(...), ...
+    // Use customers.get(...), customers.lookupIn(...), ...
 }
 ~~~
 
-### Có nên đăng ký bean cho mọi handle?
+### Should Every Handle Be Registered as a Bean?
 
-**Không bắt buộc.** Giữ `Collection` trong constructor của **một adapter** cũng hợp lý. Bean riêng hữu ích khi nhiều component cần cùng handle hoặc khi bạn muốn đặt tên rõ ràng và test DI dễ hơn.
+**Not necessarily.** Keeping `Collection` inside the constructor of **a single adapter** is also completely reasonable. Separate beans are helpful when multiple components need the same handle or when you want explicit naming and easier DI testing.
 
-Điều cốt lõi là:
+The essential principles are:
 
-- `Cluster` được quản lý thống nhất.
-- Keyspace được cấu hình rõ ràng.
-- Handle được dùng lại an toàn.
-- Không để controller/business code tự chọn tên collection tùy ý.
-- Không vô tình gọi `disconnect()` từ các bean dùng chung.
+- `Cluster` is managed consistently.
+- Keyspaces are configured explicitly.
+- Handles are reused safely.
+- Controllers/business code never pick arbitrary collection names.
+- Shared beans never accidentally call `disconnect()`.
 
-Nếu có nhiều bean kiểu `Collection`, dùng `@Qualifier` hoặc một interface chuyên biệt thay vì phụ thuộc hành vi inject theo type không rõ ràng.
+If multiple beans of type `Collection` exist, use `@Qualifier` or dedicated typed interfaces instead of relying on ambiguous type-based injection.
 
-## 9. Entity `@Scope`/`@Collection` phải khớp SDK path
+## 9. Entity `@Scope`/`@Collection` Must Match the SDK Path
 
-Spring Data Couchbase có thể định nghĩa entity:
+Spring Data Couchbase can define an entity like:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -365,11 +365,11 @@ public class Customer {
 
     private String tenantId;
 
-    // Constructor và accessor phù hợp.
+    // Appropriate constructor and accessors.
 }
 ~~~
 
-Tương ứng ở SDK:
+Corresponding SDK code:
 
 ~~~java
 com.couchbase.client.java.Collection sdkCollection =
@@ -378,59 +378,59 @@ com.couchbase.client.java.Collection sdkCollection =
                 .collection("customers");
 ~~~
 
-Các annotation `@Scope("crm")`/`@Collection("customers")` **không làm SDK tự chọn đường dẫn**. SDK nhận string explicit từ lời gọi.
+The `@Scope("crm")` and `@Collection("customers")` annotations **do not make the SDK choose that path automatically**. The SDK takes explicit strings from your calls.
 
-Nếu SDK adapter vô tình dùng:
+If an SDK adapter accidentally calls:
 
 ~~~java
 cluster.bucket("shop").defaultCollection();
 ~~~
 
-nó đang truy cập **default collection**, không phải `shop.crm.customers`. Ngay cả khi hai collection cùng có document key `customer::42`, đó là **hai document khác nhau ở hai keyspace khác nhau**.
+it accesses the **default collection**, not `shop.crm.customers`. Even if both collections contain a document with key `customer::42`, those are **two distinct documents in two different keyspaces**.
 
-### Kiểm tra bằng ba chiều
+### Three-Dimensional Verification
 
-| Thành phần | Spring Data | Java SDK |
+| Component | Spring Data | Java SDK |
 | --- | --- | --- |
-| Bucket | Cấu hình `spring.data.couchbase.bucket-name` hoặc cấu hình riêng | `cluster.bucket("shop")` |
-| Scope | `@Scope("crm")` hoặc default theo mapping | `bucket.scope("crm")` |
-| Collection | `@Collection("customers")` hoặc default theo mapping | `scope.collection("customers")` |
+| Bucket | `spring.data.couchbase.bucket-name` or custom config | `cluster.bucket("shop")` |
+| Scope | `@Scope("crm")` or mapping default | `bucket.scope("crm")` |
+| Collection | `@Collection("customers")` or mapping default | `scope.collection("customers")` |
 
-Không chỉ kiểm tra tên bucket. Phải kiểm tra đủ cả **bucket + scope + collection**.
+Do not check only the bucket name. Verify the entire **bucket + scope + collection** tuple.
 
-## 10. Khi entity dùng default scope/collection
+## 10. When an Entity Uses the Default Scope/Collection
 
-Couchbase có khái niệm default scope và default collection. Có thể lấy:
+Couchbase has the concept of a default scope and default collection. You can access it via:
 
 ~~~java
 com.couchbase.client.java.Collection defaults =
         cluster.bucket("shop").defaultCollection();
 ~~~
 
-Trong khi entity có annotation chỉ rõ `@Scope`/`@Collection` thì đường truy cập phải khớp annotation.
+When an entity specifies `@Scope`/`@Collection` annotations, the SDK path must match those annotations.
 
-Một số cạm bẫy:
+Common pitfalls:
 
-- Entity thiếu `@Scope` nhưng SDK adapter lại chọn `scope("crm")`.
-- Entity có `@Collection("customers")` nhưng adapter chỉ dùng `defaultCollection()`.
-- Hai môi trường dev/staging có cấu trúc namespace khác nhau, khiến bug chỉ lộ khi deploy.
-- Test chỉ xác nhận `findById` thành công trên Repository nhưng không xác nhận SDK đọc đúng cùng document.
+- The entity omits `@Scope`, yet the SDK adapter calls `scope("crm")`.
+- The entity specifies `@Collection("customers")`, yet the adapter calls `defaultCollection()`.
+- Dev and staging environments have different namespace layouts, hiding the bug until deployment.
+- Tests only verify that `findById` succeeds on Repository without verifying the SDK reads the exact same document.
 
-Hãy đưa **keyspace contract** vào configuration và integration test, không suy đoán từ tên Java class.
+Put the **keyspace contract** in configuration and integration tests rather than guessing from Java class names.
 
-## 11. Cùng Cluster không đồng nghĩa cùng mapping entity
+## 11. Same Cluster Does Not Mean Same Entity Mapping
 
-Spring Data có thể áp dụng:
+Spring Data can apply:
 
-- `@Id`: nhận diện document key.
-- `@Field("...")`: đổi tên field Java ↔ JSON.
-- `@Version`: ánh xạ optimistic locking tới cơ chế CAS.
-- Type discriminator và metadata của converter.
-- Custom conversions cho `Instant`, enum hoặc kiểu domain khác.
-- Auditing/lifecycle callbacks theo cấu hình.
-- Expiry/TTL tùy entity và operation.
+- `@Id`: identifies the document key.
+- `@Field("...")`: maps Java field names ↔ JSON field names.
+- `@Version`: maps optimistic locking to the CAS mechanism.
+- Type discriminators and converter metadata.
+- Custom conversions for `Instant`, enums, or other domain types.
+- Configured auditing/lifecycle callbacks.
+- Expiry/TTL depending on entity and operation.
 
-SDK `Collection.get(...)` có thể trả raw JSON body:
+SDK `Collection.get(...)` can return raw JSON bodies:
 
 ~~~java
 import com.couchbase.client.java.kv.GetResult;
@@ -443,20 +443,20 @@ String displayName = body.getString("display_name");
 long cas = result.cas();
 ~~~
 
-`body.getString("display_name")` đọc field **đã lưu**. Nó không tự biết property Java tên `displayName` hay quy tắc converter.
+`body.getString("display_name")` reads the **stored** field. It does not automatically know about a Java property named `displayName` or converter rules.
 
-Sai:
+Wrong:
 
 ~~~java
-// Sai nếu JSON đã lưu dùng "display_name", không phải "displayName".
+// Wrong if stored JSON uses "display_name", not "displayName".
 String name = body.getString("displayName");
 ~~~
 
-Đáng chú ý hơn: SDK JSON `upsert` không tự gọi toàn bộ conversion/auditing/type-mapping của Spring Data. Nếu một adapter SDK ghi document vào cùng collection với Repository, phải bảo toàn **document contract** mà các reader/writer khác đang sử dụng.
+More importantly, an SDK JSON `upsert` does not automatically invoke Spring Data's conversion, auditing, or type-mapping pipeline. If an SDK adapter writes documents into the same collection as a Repository, it must preserve the **document contract** expected by all other readers and writers.
 
-## 12. Không dùng kết quả KV thô như entity đã được converter tạo
+## 12. Never Treat Raw KV Results as Converter-Built Entities
 
-Giả sử SDK đọc:
+Suppose the SDK reads:
 
 ~~~json
 {
@@ -466,32 +466,32 @@ Giả sử SDK đọc:
 }
 ~~~
 
-Dữ liệu trên chỉ minh họa type metadata; tên, giá trị và quy tắc discriminator phụ thuộc converter và cấu hình thực tế. Không hard-code `_class` nếu dự án dùng quy ước khác hoặc không lưu field này.
+The data above only illustrates type metadata; exact field names, values, and discriminator rules depend on the actual converter and configuration. Do not hard-code `_class` if the project uses another convention or does not store that field.
 
-Nếu bạn tạo:
+If you construct:
 
 ~~~java
 Customer customer = new Customer();
-// Tự gán một vài field từ JsonObject.
+// Manually assign a few fields from JsonObject.
 ~~~
 
-rồi gọi `repository.save(customer)`, object thiếu các field cần thiết và thiếu version/CAS đúng. Hậu quả có thể là ghi đè dữ liệu, lost update hoặc document không còn phù hợp mapping.
+and then call `repository.save(customer)`, the object lacks required fields and the proper version/CAS. The result can be data overwrites, lost updates, or documents that no longer conform to the mapping.
 
-Các lựa chọn tốt hơn:
+Better options:
 
-1. Nếu thao tác là CRUD entity, dùng Repository/Template để có converter.
-2. Nếu chỉ cần read model nhỏ, tạo DTO rõ ràng và không gọi `save` trên DTO.
-3. Nếu cần SDK mutation một path, dùng `mutateIn` với path JSON đúng và CAS khi nghiệp vụ yêu cầu.
-4. Nếu cần ghi raw document bằng SDK, có **schema contract** và integration test qua cả hai đường.
-5. Nếu thật sự cần converter cho một luồng SDK đặc thù, dùng API conversion của Spring Data đã xác minh theo phiên bản; không tái triển khai conversion tùy ý.
+1. If the operation is standard entity CRUD, use Repository/Template so the converter runs.
+2. If you only need a small read model, create an explicit DTO and never call `save` on it.
+3. If you need an SDK mutation on one path, use `mutateIn` with the exact JSON path and CAS when business logic requires it.
+4. If you must write raw documents via the SDK, enforce a **schema contract** and cross-path integration tests.
+5. If you genuinely need the converter on a specialized SDK flow, use Spring Data's version-verified conversion API; do not reimplement conversion ad hoc.
 
-**Cùng kết nối không có nghĩa cùng mapping.** Đây là sự phân biệt quan trọng nhất khi mở rộng bằng SDK.
+**Same connection does not mean same mapping.** This is the single most important distinction when extending with the SDK.
 
-## 13. SDK KV example: cùng document đã lưu bởi Repository
+## 13. SDK KV Example: Reading the Same Document Saved by Repository
 
-Giả sử Repository vừa lưu Customer với key `customer::42` vào `shop.crm.customers`.
+Suppose Repository just saved a `Customer` with key `customer::42` into `shop.crm.customers`.
 
-SDK adapter đọc:
+The SDK adapter reads:
 
 ~~~java
 public record DisplayNameSnapshot(
@@ -506,17 +506,17 @@ public DisplayNameSnapshot readById(String documentId) {
 }
 ~~~
 
-`GetResult.cas()` là CAS của document tại lần KV đọc. Nó không phải field JSON và không phải timestamp có ý nghĩa sắp xếp toàn collection.
+`GetResult.cas()` is the document's CAS at the time of that KV read. It is not a JSON field and not a collection-wide sorting timestamp.
 
-Nếu business method dùng `@Version` ở Spring Data để lưu entity, một SDK mutation làm CAS thay đổi có thể làm lần `save` với version cũ bị từ chối; đó là hành vi mong muốn khi optimistic locking được cấu hình đúng.
+If a business method uses `@Version` in Spring Data to save the entity, an SDK mutation that changes CAS can cause a `save` carrying an old version to be rejected; that is the intended behavior when optimistic locking is properly configured.
 
-### Chú ý: KV authorization vẫn cần thiết
+### Note: KV Authorization Is Still Required
 
-Đoạn đọc chỉ để giải thích API. Biết `documentId` **không đồng nghĩa** user có quyền xem document. Service phải lấy tenant/người dùng từ context xác thực và kiểm tra quyền trước khi trả dữ liệu. Nếu app multi-tenant dùng chung collection, kiểm tra `tenantId` trong body hoặc cơ chế phân quyền tương đương và không tin prefix ID do client gửi.
+The read snippet only illustrates the API. Knowing `documentId` **does not mean** the user is permitted to view the document. The service must extract the tenant/user from the authenticated context and verify authorization before returning data. If a multi-tenant app shares a collection, verify `tenantId` in the body or an equivalent authorization mechanism rather than trusting a client-supplied ID prefix.
 
-## 14. Dùng chung Collection cho sub-document operation
+## 14. Sharing `Collection` for Sub-Document Operations
 
-Nếu yêu cầu chỉ đổi tên hiển thị, SDK có thể sửa đúng một path:
+If the requirement is only to change the display name, the SDK can update that single path:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -538,24 +538,24 @@ public void changeDisplayName(
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `"display_name"` là field JSON thật do Spring Data mapping tạo.
-- `replace` đòi path tồn tại. Nếu nghiệp vụ cho phép field mới, phải chọn `upsert` đúng chủ ý.
-- `expectedCas` phải lấy từ **lần đọc thật** của cùng document, không tự tạo ở client.
-- CAS mismatch được map thành lỗi conflict/merge theo nghiệp vụ, không phải retry mù để ghi đè.
-- `mutateIn` cập nhật một document theo semantics nguyên tử của sub-document mutation, không phải transaction nhiều document.
-- Operation SDK không tự chạy auditing callback của Spring Data; nếu doanh nghiệp yêu cầu cập nhật `updatedAt`, cần đưa nó vào mutation hoặc thiết kế luồng cập nhật có chủ đích.
+- `"display_name"` is the actual JSON field created by Spring Data mapping.
+- `replace` requires the path to already exist. If the business allows creating a missing field, intentionally choose `upsert`.
+- `expectedCas` must come from a **real read** of the same document, never fabricated on the client.
+- CAS mismatch is mapped to a conflict/merge error per business rules, not blindly retried to force an overwrite.
+- `mutateIn` updates a single document with sub-document atomic mutation semantics, not a multi-document transaction.
+- An SDK operation does not automatically run Spring Data auditing callbacks; if the business requires updating `updatedAt`, include it in the mutation or design the update flow deliberately.
 
-### Cùng Cluster không tạo cùng transaction
+### Same Cluster Does Not Create a Shared Transaction
 
-Một lệnh SDK `mutateIn` được gọi ngoài transaction context không tự nhập vào một Spring transaction chỉ vì cùng `Cluster`. Nếu cần giao dịch đa document, xem transaction integration của phiên bản Spring Data và SDK transaction API, bảo đảm **mọi thao tác thuộc transaction đều đi qua context thích hợp**. Không trộn operation bên ngoài context vào rồi kỳ vọng atomic rollback chung.
+An SDK `mutateIn` called outside a transaction context does not automatically join a Spring transaction merely because it shares the same `Cluster`. If you need multi-document transactions, inspect Spring Data's transaction integration for your version and the SDK transaction API, ensuring **all operations belonging to the transaction run through the appropriate context**. Do not mix out-of-context operations and expect unified atomic rollback.
 
-## 15. TTL/expiry: cùng handle vẫn có thể ghi khác chính sách
+## 15. TTL/Expiry: The Same Handle Can Still Write Different Policies
 
-TTL là chính sách vòng đời của document, không chỉ là field JSON.
+TTL is a document lifecycle policy, not merely a JSON field.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -568,21 +568,21 @@ customers.insert(
         insertOptions().expiry(Duration.ofMinutes(15)));
 ~~~
 
-Đây là thao tác SDK đặt expiry theo request. Nó **không tự sử dụng** annotation expiry của một entity Spring Data khác, dù cùng `Collection` SDK.
+This is an SDK operation setting per-request expiry. It **does not automatically inherit** expiry annotations from another Spring Data entity, even on the same SDK `Collection`.
 
-Khi dùng Repository/Template và SDK song song phải biết:
+When running Repository/Template and SDK side by side, clarify:
 
-- Thời hạn do entity, operation hay bucket/collection `maxTTL` quyết định?
-- Với replace/upsert, expiry được đặt lại hay bảo tồn theo semantics cụ thể của SDK và option?
-- Có dùng tùy chọn bảo tồn expiry khi cần không?
-- Document hết hạn có được phép biến mất giữa hai request đọc/phân trang không?
-- Cả hai đường writer có cùng nghĩa “hết hạn sau 15 phút kể từ khi nào” không?
+- Is lifetime governed by the entity, operation, or bucket/collection `maxTTL`?
+- On replace/upsert, is expiry reset or preserved under the specific SDK and option semantics?
+- Is the preserve-expiry option used when needed?
+- Are expired documents allowed to disappear between two read/pagination requests?
+- Do both write paths share the same meaning of "expires 15 minutes from when"?
 
-**Không áp đặt quy tắc TTL bằng suy đoán.** Thực hiện integration test với đúng version SDK/Server và đúng phương thức mutation được dùng trong dự án.
+**Do not guess TTL rules.** Run integration tests against the exact SDK/Server versions and exact mutation methods used in your project.
 
-## 16. Durability, consistency và request options vẫn có thể khác nhau
+## 16. Durability, Consistency, and Request Options Can Still Differ
 
-Một `Cluster` dùng chung có thể phục vụ các request với tùy chọn khác nhau:
+One shared `Cluster` can serve requests with different options:
 
 ~~~java
 import com.couchbase.client.java.durability.DurabilityLevel;
@@ -596,9 +596,9 @@ customers.upsert(
         upsertOptions().durability(DurabilityLevel.MAJORITY));
 ~~~
 
-Dù Repository dùng cùng Cluster, một SDK mutation có `MAJORITY` **không làm** các mutation Repository khác tự yêu cầu durability đó.
+Even though Repository uses the same `Cluster`, an SDK mutation with `MAJORITY` **does not cause** other Repository mutations to automatically require that durability level.
 
-Tương tự, với SQL++:
+Similarly, with SQL++:
 
 ~~~java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -611,21 +611,21 @@ cluster.query(
             .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
 ~~~
 
-`REQUEST_PLUS` liên quan mức mới của index cho **query này**, không tự áp dụng cho mọi Repository query hoặc SDK query khác.
+`REQUEST_PLUS` applies to index freshness for **this query**, and does not automatically apply to every Repository query or other SDK queries.
 
-| Thành phần | Dùng chung Cluster giúp gì? | Vẫn phải cấu hình hoặc kiểm tra gì? |
+| Aspect | What Does Sharing Cluster Provide? | What Must Still Be Configured or Verified? |
 | --- | --- | --- |
-| Endpoint/TLS/credentials | Có cùng client config do Spring tạo | Phạm vi RBAC và policy bảo mật |
-| Network/runtime SDK | Tái sử dụng SDK environment/connections | Timeout/request concurrency |
-| KV mutation | Đúng handle/keyspace và SDK instance | CAS, expiry, durability, idempotency |
-| SQL++ | Cùng client/query service endpoint | Predicate, index, query options, scan consistency |
-| Repository mapping | Repository/Template vẫn giữ converter | SDK thô không tự chạy converter |
-| Transactions | Có chung client dùng để tạo operation | Transaction context/semantics riêng |
-| Reactive | Có đường SDK reactive từ cùng Cluster | Không block, giới hạn dữ liệu và backpressure |
+| Endpoint/TLS/credentials | Same Spring-created client config | RBAC scope and security policy |
+| SDK network/runtime | Reused SDK environment/connections | Timeouts and request concurrency |
+| KV mutation | Correct handle/keyspace and SDK instance | CAS, expiry, durability, idempotency |
+| SQL++ | Same client/Query Service endpoint | Predicates, indexes, query options, scan consistency |
+| Repository mapping | Repository/Template keep converters | Raw SDK does not run converters automatically |
+| Transactions | Shared client used to issue operations | Dedicated transaction context and semantics |
+| Reactive | Reactive SDK path from the same Cluster | Non-blocking execution, data limits, and backpressure |
 
-## 17. SQL++ dùng chung Cluster nhưng vẫn phải chọn keyspace
+## 17. SQL++ Shares the Cluster but Still Must Specify Keyspace
 
-Ví dụ custom SQL++ trả DTO:
+Example custom SQL++ returning a DTO:
 
 ~~~java
 public record CustomerCard(String id, String displayName) {}
@@ -677,46 +677,46 @@ public List<CustomerCard> findActiveCustomerCards(
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `Cluster.query(...)` là truy vấn SQL++ qua Query Service, không phải KV get.
-- Tên keyspace được viết **đầy đủ**: bucket.scope.collection. Nếu dùng query context hoặc `scope.query(...)` ở đường SDK phù hợp, phải kiểm chứng context thực tế.
-- `META(c).id` lấy document key; khác `c.id` nếu body không có field `id`.
-- Tên JSON `display_name` là field đã lưu theo Spring Data mapping.
-- `$tenantId` và `$limit` là named parameters cho **giá trị**, không dùng cho cú pháp keyspace.
-- DTO là read model; đừng gọi `repository.save(...)` với một object thiếu field/CAS.
-- Cùng Cluster **không bỏ được yêu cầu index** của SQL++; phải dùng `EXPLAIN`/profiling để xác nhận plan.
+- `Cluster.query(...)` is a SQL++ query via the Query Service, not a KV get.
+- The keyspace name is **fully qualified**: bucket.scope.collection. If using a query context or `scope.query(...)` on an appropriate SDK path, verify the effective context.
+- `META(c).id` retrieves the document key; it differs from `c.id` if the body has no `id` field.
+- The JSON name `display_name` is the stored field produced by Spring Data mapping.
+- `$tenantId` and `$limit` are named parameters for **values**, not for keyspace syntax.
+- The DTO is a read model; never pass an object missing fields/CAS to `repository.save(...)`.
+- Sharing `Cluster` **does not eliminate SQL++ index requirements**; verify the plan with `EXPLAIN`/profiling.
 
-### Cạm bẫy: chỉ sử dụng collection handle không giải quyết query context
+### Pitfall: Holding a Collection Handle Does Not Set Query Context
 
-Một `com.couchbase.client.java.Collection` SDK phục vụ KV operations. Nó không đồng nghĩa mọi câu `Cluster.query("SELECT ...")` tự biết phải query từ collection handle đó. SQL++ phải có `FROM` đầy đủ hoặc query context phù hợp với API được chọn.
+An SDK `com.couchbase.client.java.Collection` serves KV operations. It does not make `Cluster.query("SELECT ...")` automatically know to query from that collection handle. SQL++ statements must include a full `FROM` keyspace or an appropriate query context for the chosen API.
 
-## 18. Cùng hạ tầng, hai loại consistency khác nhau
+## 18. Same Infrastructure, Two Different Types of Consistency
 
-Giả sử Repository lưu một Customer mới. Ngay sau đó:
+Suppose Repository saves a new `Customer`. Immediately afterward:
 
 ~~~java
 Customer saved = repository.save(customer);
 
-// SDK KV get theo key:
+// SDK KV get by key:
 GetResult direct = customersSdkCollection.get(saved.getId());
 
-// SDK SQL++ query theo filter:
+// SDK SQL++ query by filter:
 QueryResult result = cluster.query(sql, queryOptions());
 ~~~
 
-Đây là luồng minh họa; class cần accessor/bean được cấu hình tương ứng.
+This is an illustrative flow; the class needs the corresponding accessors and configured beans.
 
-- KV get dùng document key, không tìm kiếm bằng secondary index.
-- SQL++ query theo `WHERE` thường sử dụng index; index có thể cập nhật với độ trễ nếu query không yêu cầu chờ.
-- SDK có thể dùng `QueryScanConsistency.REQUEST_PLUS` cho query cần phản ánh các mutation đã hoàn tất theo semantics Couchbase.
-- Spring Data Repository/Template có thể có cấu hình consistency riêng cho query tương ứng.
+- KV get uses the document key and does not search via secondary indexes.
+- A SQL++ `WHERE` query typically uses an index; the index may lag behind if the query does not wait for updates.
+- The SDK can specify `QueryScanConsistency.REQUEST_PLUS` for queries that must reflect completed mutations under Couchbase semantics.
+- Spring Data Repository/Template may have their own consistency settings for corresponding queries.
 
-**Cùng Cluster không đồng nghĩa cùng một snapshot.** Hai request độc lập có thể thấy dữ liệu khác nhau vì time/mutation/index consistency. `REQUEST_PLUS` không tạo snapshot xuyên nhiều request và CAS không phải mốc phiên bản toàn cluster.
+**Same Cluster does not mean the same snapshot.** Two independent requests can observe different data due to timing, mutations, or index consistency. `REQUEST_PLUS` does not create a cross-request snapshot, and CAS is not a cluster-wide version watermark.
 
-## 19. Reactive: lấy từ `Cluster` đã được Spring inject
+## 19. Reactive: Derived from the Spring-Injected `Cluster`
 
-Nếu service dùng WebFlux, có thể chuyển sang đường SDK reactive từ chính `Cluster` đã quản lý:
+If a service uses WebFlux, you can obtain the reactive SDK path from the same managed `Cluster`:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -747,44 +747,44 @@ public final class ReactiveCustomerSdkGateway {
 }
 ~~~
 
-`cluster.reactive()` cho một API view reactive của cùng hạ tầng SDK trong phiên bản SDK hỗ trợ. Đây **không phải** yêu cầu tạo thêm một Cluster/kết nối mới.
+`cluster.reactive()` provides a reactive API view over the same SDK infrastructure in supporting SDK versions. This **does not** require creating an extra `Cluster` or connection.
 
-Có thể tối ưu code bằng cách giữ một `ReactiveCollection` handle trong constructor nếu API SDK được sử dụng cung cấp handle thích hợp. Ví dụ trên ưu tiên minh họa quan hệ với Spring-managed `Cluster`.
+You can optimize the code by retaining a `ReactiveCollection` handle in the constructor if the SDK API version provides the appropriate handle. The example above prioritizes showing the relationship with the Spring-managed `Cluster`.
 
-### Không làm blocking trong request reactive
+### Never Block in Reactive Requests
 
-Sai:
+Wrong:
 
 ~~~java
-// Không gọi blocking get trong WebFlux event-loop.
+// Do not call blocking get on the WebFlux event loop.
 return Mono.just(customersSdkCollection.get(id)
         .contentAsObject()
         .getString("display_name"));
 ~~~
 
-`Mono.just(...)` đánh giá đối số **ngay tại thời điểm tạo publisher**, vì vậy lời gọi `get` ở đây vẫn là blocking. `Mono.fromCallable(...)` cũng không tự biến SDK blocking operation thành non-blocking; nếu cần tạm bridge mã đồng bộ, phải thiết kế scheduler rõ và cân nhắc thay bằng SDK reactive.
+`Mono.just(...)` evaluates its argument **eagerly when constructing the publisher**, so the `get` call is still blocking. `Mono.fromCallable(...)` also does not magically turn a blocking SDK call into a non-blocking one; if you must temporarily bridge synchronous code, choose an explicit scheduler and consider replacing it with the reactive SDK.
 
-Đúng hướng là gọi API reactive của SDK/`ReactiveCouchbaseTemplate`, trả publisher tới WebFlux mà không `block()` trong event-loop.
+The right approach is calling the reactive SDK API/`ReactiveCouchbaseTemplate` and returning the publisher to WebFlux without calling `block()` on the event loop.
 
-### Backpressure không thay SQL++ LIMIT
+### Backpressure Does Not Replace SQL++ LIMIT
 
-Một `Flux` không tự bảo đảm Couchbase chỉ quét vài document. `Flux.take(20)` hoặc `limitRate(20)` không tương đương một câu SQL++ có `LIMIT 20` ở server. Nếu truy vấn cần giới hạn, đẩy `WHERE/ORDER BY/LIMIT` vào SQL++ và kiểm tra `EXPLAIN`.
+A `Flux` does not automatically ensure Couchbase scans only a few documents. `Flux.take(20)` or `limitRate(20)` is not equivalent to a server-side SQL++ `LIMIT 20`. If a query needs a bound, push `WHERE/ORDER BY/LIMIT` into SQL++ and inspect `EXPLAIN`.
 
-## 20. Nhiều Cluster: phải explicit thay vì âm thầm nhân đôi
+## 20. Multiple Clusters: Be Explicit Instead of Silently Duplicating
 
-Có những hệ thống thực sự kết nối nhiều Couchbase deployments: ví dụ cluster vận hành, cluster phân tích hoặc quá trình migration.
+Some systems legitimately connect to multiple Couchbase deployments: for example, an operational cluster, an analytics cluster, or during a migration.
 
-Lúc đó **không nên** áp một quy tắc “chỉ một Cluster cho mọi mục đích”. Điều đúng là:
+In those situations, **do not** force a rule like "only one Cluster for all purposes." Instead:
 
-1. Mỗi Cluster có **mục đích, lifecycle và owner** rõ ràng.
-2. Bean được đặt tên và inject bằng `@Qualifier`.
-3. Repository/Template được cấu hình đúng cluster theo dự định.
-4. SDK adapter dùng đúng bean tương ứng.
-5. Không tạo Cluster mới động trong request để thay định tuyến.
-6. Không trộn dữ liệu/transaction của hai clusters khi hợp đồng không hỗ trợ.
-7. Quan sát độc lập timeout, quyền và shutdown của từng connection manager.
+1. Give each `Cluster` a clear **purpose, lifecycle, and owner**.
+2. Name beans explicitly and inject with `@Qualifier`.
+3. Configure Repositories/Templates against the intended cluster.
+4. Ensure each SDK adapter injects the matching bean.
+5. Never dynamically create a new `Cluster` per request as a routing shortcut.
+6. Never mix data or transactions across two clusters unless the contract supports it.
+7. Monitor timeouts, permissions, and shutdown independently for each connection manager.
 
-Ví dụ mang tính cấu trúc:
+Structural example:
 
 ~~~java
 @Component
@@ -800,11 +800,11 @@ public final class CustomerSdkGateway {
 }
 ~~~
 
-Ví dụ trên **giả định** ứng dụng đã đăng ký bean tên `customerCluster`. Đừng sao chép và mong Boot tự tạo một bean có tên như vậy. Cấu hình đa Cluster cần được thiết kế đồng bộ cho cả Spring Data và SDK, không chỉ cho constructor này.
+The example above **assumes** the application already registered a bean named `customerCluster`. Do not copy it and expect Boot to auto-create a bean with that name. Multi-cluster setups must be designed consistently for both Spring Data and the SDK, not just in this constructor.
 
-## 21. Nhiều Bucket trong cùng Cluster không cần nhiều Cluster
+## 21. Multiple Buckets in the Same Cluster Do Not Require Multiple Clusters
 
-Một Couchbase deployment có thể chứa `shop` và `analytics`:
+A single Couchbase deployment can hold `shop` and `analytics`:
 
 ~~~java
 var customers = cluster.bucket("shop")
@@ -816,30 +816,30 @@ var aggregates = cluster.bucket("analytics")
         .collection("daily_totals");
 ~~~
 
-Đây là hai collection handles trên cùng Cluster; không cần gọi `Cluster.connect(...)` hai lần. Tuy nhiên:
+These are two collection handles on the same `Cluster`; you do not call `Cluster.connect(...)` twice. However:
 
-- Credentials của Cluster phải có RBAC phù hợp với cả hai keyspaces.
-- Cần xác định liệu một service **nên** có quyền tới cả hai bucket hay không; tối thiểu hóa quyền vẫn ưu tiên.
-- Spring Data Repository của một entity có thể đang mặc định ở một bucket; không suy rằng thay `@Scope`/`@Collection` cho phép chuyển bucket tùy ý.
-- SDK adapter phải dùng đúng collection handle và contract dữ liệu.
-- Cross-bucket SQL++ và transaction có giới hạn/semantics riêng tùy phiên bản, không tự suy ra từ việc dùng cùng Cluster.
+- The `Cluster` credentials must have appropriate RBAC privileges for both keyspaces.
+- Verify whether a single service **should** have access to both buckets; least privilege remains preferable.
+- A Spring Data Repository for an entity may default to one bucket; do not assume changing `@Scope`/`@Collection` lets you switch buckets arbitrarily.
+- The SDK adapter must use the right collection handle and data contract.
+- Cross-bucket SQL++ and transactions have version-specific limits and semantics; do not infer them merely from sharing the `Cluster`.
 
-Chia bucket/scope/collection theo domain là quyết định dữ liệu/permission, không phải lý do để phát sinh một network client cho mỗi collection.
+Splitting buckets/scopes/collections by domain is a data and permission decision, not a reason to spawn a separate network client per collection.
 
-## 22. Multi-tenancy: tránh keyspace injection
+## 22. Multi-Tenancy: Avoid Keyspace Injection
 
-Có hai mô hình phổ biến:
+There are two common models:
 
-1. Nhiều tenant cùng collection và phân biệt bằng `tenantId` trong document/query.
-2. Tách tenant theo collection/scope/bucket theo cấu trúc hệ thống đã kiểm soát.
+1. Multiple tenants share a collection and are separated by `tenantId` in documents and queries.
+2. Tenants are isolated by collection/scope/bucket under controlled system conventions.
 
-Trong cả hai, không nên nhận trực tiếp:
+In either case, never accept directly:
 
 ~~~http
 GET /customers?bucket=anyBucket&scope=anyScope&collection=anyCollection
 ~~~
 
-rồi gọi:
+and then invoke:
 
 ~~~java
 cluster.bucket(requestBucket)
@@ -847,40 +847,40 @@ cluster.bucket(requestBucket)
        .collection(requestCollection);
 ~~~
 
-Nếu client điều khiển tên keyspace mà không có kiểm tra quyền và allowlist, có thể vượt ranh giới tài nguyên dự kiến hoặc làm hệ thống truy cập sai dataset.
+If clients control keyspace names without authorization checks and allowlists, they can cross intended resource boundaries or point the system at the wrong dataset.
 
-Thiết kế tốt hơn:
+Better design:
 
-- Lấy tenant từ principal/authorization context đáng tin cậy.
-- Ánh xạ tenant → keyspace đã cấu hình/allowlist.
-- Kiểm tra RBAC và quyền ở tầng application, không chỉ dựa vào tên document key.
-- Định nghĩa riêng collection dành cho từng tenant nếu kiến trúc yêu cầu.
-- Không nối tên keyspace/field SQL++ tùy ý từ input vào statement.
-- Áp dụng cùng tenant/filter ở query data, count, aggregation, cursor và các thao tác KV.
+- Extract the tenant from a trusted principal/authorization context.
+- Map tenant → configured/allowlisted keyspace.
+- Enforce RBAC and application-level authorization, not just document key naming.
+- Define dedicated per-tenant collections if the architecture requires them.
+- Never interpolate arbitrary user-supplied keyspace or SQL++ field names into statements.
+- Enforce the same tenant/filter across data queries, counts, aggregations, cursors, and KV operations.
 
-**Dùng chung Cluster không cấp quyền nghiệp vụ.** SDK chỉ biết credentials của service; nếu service có quyền đọc nhiều tenant, chính ứng dụng vẫn phải kiểm tra phân quyền mỗi request.
+**Sharing `Cluster` does not grant business authorization.** The SDK only knows the service credentials; if the service has permission to read multiple tenants, the application itself must enforce authorization on every request.
 
-## 23. Vòng đời: ai được đóng `Cluster`?
+## 23. Lifecycle: Who Is Allowed to Close `Cluster`?
 
-Nếu Cluster được Spring Boot auto-configure, application context sở hữu nó. Khi ứng dụng shutdown, Spring và auto-configuration thực hiện cleanup theo bean lifecycle của phiên bản tương ứng.
+If `Cluster` is auto-configured by Spring Boot, the application context owns it. When the application shuts down, Spring and auto-configuration perform cleanup according to the version's bean lifecycle.
 
-**Không** thực hiện:
+**Never** do this:
 
 ~~~java
 public CustomerCard readThenClose(String id) {
     try {
         return readCustomer(id);
     } finally {
-        cluster.disconnect(); // SAI: đóng Cluster dùng chung.
+        cluster.disconnect(); // WRONG: closes the shared Cluster.
     }
 }
 ~~~
 
-Hậu quả có thể là Repository, Template và các SDK adapters khác không còn sử dụng được hạ tầng đã đóng.
+As a consequence, Repository, Template, and other SDK adapters can no longer use the closed infrastructure.
 
-### Nếu cấu hình Cluster thủ công
+### If Configuring `Cluster` Manually
 
-Chỉ khi **chủ đích không dùng** auto-configured Cluster và đang tự sở hữu lifecycle, có thể định nghĩa một bean duy nhất với phương thức hủy:
+Only when **intentionally not using** an auto-configured `Cluster` and managing lifecycle yourself should you define a single bean with a destroy method:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -900,63 +900,63 @@ class ManualCouchbaseSdkConfiguration {
 }
 ~~~
 
-`CouchbaseConnectionSettings` là **kiểu cấu hình ứng dụng minh họa**, phải được định nghĩa/bind secrets phù hợp nếu dùng mẫu này. Đoạn mã **không nên thêm** vào dự án đã được Spring Boot/Spring Data tạo `Cluster`, vì có thể gây bean ambiguity hoặc hai connections độc lập.
+`CouchbaseConnectionSettings` is an **illustrative application configuration type** that must be defined and bound to secrets appropriately if you use this pattern. This snippet **should not be added** to a project where Spring Boot/Spring Data already creates `Cluster`, as it can cause bean ambiguity or two independent connections.
 
-Với auto-configuration, ưu tiên inject bean hiện có; trường hợp manual bean cần được tích hợp với Spring Data client factory và mapping cấu hình, không chỉ tạo cluster xong là Repository tự dùng đúng bean.
+With auto-configuration, prefer injecting the existing bean; with a manual bean, integrate it properly with Spring Data's client factory and mapping configuration rather than assuming Repositories will automatically pick up an isolated `Cluster` bean.
 
-## 24. Khởi tạo, readiness và health check
+## 24. Startup, Readiness, and Health Checks
 
-Couchbase Java SDK có những bước discovery/connection có thể diễn ra bất đồng bộ theo môi trường. Việc `cluster.bucket("shop")` trả một handle **không chứng minh** cluster và mọi service/index đã sẵn sàng.
+The Couchbase Java SDK performs discovery and connection steps that may occur asynchronously depending on the environment. Getting a handle from `cluster.bucket("shop")` **does not prove** the cluster and all services/indexes are ready.
 
-Các lựa chọn vận hành:
+Operational options:
 
-- Kiểm tra readiness ở startup khi yêu cầu, ví dụ SDK có các API `waitUntilReady(...)` ở đối tượng phù hợp.
-- Dùng health indicator/Actuator khi ứng dụng đã cấu hình.
-- Phân biệt readiness với liveness: mất kết nối tạm thời không nhất thiết phải giết process liên tục.
-- Nếu SQL++ là một phụ thuộc quan trọng, kiểm tra cả Query Service/index và quyền thay vì chỉ ping KV.
-- Không chạy health query nặng trên mọi HTTP request.
-- Không giả định một collection handle tạo thành công đồng nghĩa collection tồn tại và user có quyền.
+- Check readiness at startup when required—for instance, the SDK provides `waitUntilReady(...)` APIs on relevant objects.
+- Use health indicators/Actuator when configured in the application.
+- Distinguish readiness from liveness: a transient disconnect need not repeatedly kill the process.
+- If SQL++ is a critical dependency, verify Query Service/indexes and permissions as well rather than only pinging KV.
+- Never run heavy health queries on every HTTP request.
+- Do not assume successfully creating a collection handle guarantees the collection exists and the user has permissions.
 
-Ví dụ ý tưởng startup check:
+Conceptual startup check example:
 
 ~~~java
-// Minh họa tùy chọn readiness; gọi tại startup khi thực sự cần,
-// không gọi cho từng document GET.
+// Illustrative readiness option; call at startup when actually needed,
+// do not call on every document GET.
 cluster.bucket("shop")
        .waitUntilReady(Duration.ofSeconds(10));
 ~~~
 
-`Duration` ở đây là `java.time.Duration`. Việc chọn timeout, service readiness, retry và hành vi khi cluster khởi động chậm thuộc chính sách triển khai; phải xác minh API/semantics trên phiên bản Java SDK thực tế.
+Here `Duration` is `java.time.Duration`. Selecting timeouts, service readiness criteria, retries, and slow-cluster startup behavior belongs to deployment policy; verify exact APIs and semantics on your actual Java SDK version.
 
-## 25. Một ứng dụng, nhiều writers: nhất quán schema và trách nhiệm
+## 25. One Application, Multiple Writers: Schema Consistency and Ownership
 
-Một hệ thống có thể ghi cùng một document qua:
+A system might write the same document via:
 
 - Spring Data Repository `save(...)`.
 - `CouchbaseTemplate.upsertById(...)`.
 - SDK `collection.upsert(...)`.
 - SDK `collection.mutateIn(...)`.
-- Một job hoặc service khác bên ngoài ứng dụng.
+- An external job or service outside the application.
 
-Dù cùng cluster và cùng collection, chúng có thể khác nhau về:
+Even on the same cluster and collection, these paths can diverge on:
 
-| Khía cạnh | Vấn đề khi dùng nhiều đường |
+| Aspect | Risk When Mixing Paths |
 | --- | --- |
-| JSON field naming | `display_name` từ `@Field` nhưng SDK raw ghi `displayName` |
-| Type metadata | SDK raw không tự thêm discriminator Spring Data |
-| CAS | Repository có `@Version` nhưng SDK replace bỏ điều kiện |
-| TTL | Đường ghi mới reset/giữ expiry khác nhau |
-| Auditing | Spring callbacks chỉ chạy ở một số đường |
-| Durability | Một đường có `MAJORITY`, đường khác dùng default |
-| Consistency | Query của mỗi đường dùng scan consistency khác |
-| Authorization | SDK KV theo ID chưa kiểm tra tenant |
-| Error mapping | CAS conflict, timeout, path not found bị xử lý không đồng nhất |
+| JSON field naming | `display_name` from `@Field` vs. raw SDK writing `displayName` |
+| Type metadata | Raw SDK does not automatically add Spring Data's discriminator |
+| CAS | Repository uses `@Version` while SDK replace skips the condition |
+| TTL | Different write paths reset or preserve expiry differently |
+| Auditing | Spring callbacks only fire on certain paths |
+| Durability | One path uses `MAJORITY`, another uses default |
+| Consistency | Queries on different paths use different scan consistencies |
+| Authorization | SDK KV lookup by ID skips tenant checks |
+| Error mapping | CAS conflicts, timeouts, and path-not-found handled inconsistently |
 
-Giải pháp là xác định **document contract** và **write invariants** rõ ràng. Khi có thể, để các mutation entity phổ biến đi qua Repository/Template; dùng SDK cho thao tác thật sự cần nhưng phải viết integration test chéo.
+The solution is defining an explicit **document contract** and **write invariants**. Whenever possible, route normal entity mutations through Repository/Template; use the SDK only where truly needed, backed by cross-path integration tests.
 
-## 26. Integration test 1: Repository ghi, SDK đọc
+## 26. Integration Test 1: Repository Writes, SDK Reads
 
-Bài test đúng trọng tâm phải xác minh **cùng keyspace và mapping**:
+A focused test must verify **the exact same keyspace and mapping**:
 
 ~~~java
 @SpringBootTest
@@ -971,7 +971,7 @@ class SharedCouchbaseWiringIT {
 
     @Test
     void repositoryWriteIsVisibleThroughSdk() {
-        Customer customer = new Customer(/* dữ liệu test hợp lệ */);
+        Customer customer = new Customer(/* valid test data */);
         customer.setId("test::customer::42");
         customer.setDisplayName("Minh");
         customer.setTenantId("tenant-test");
@@ -987,188 +987,188 @@ class SharedCouchbaseWiringIT {
 }
 ~~~
 
-Đây là **khung test minh họa**: constructor/accessors, imports, phương thức cleanup và cách khởi tạo test data phải phù hợp với entity thực của dự án. Không nên copy toàn khối rồi xem là test compile sẵn.
+This is an **illustrative test skeleton**: constructors/accessors, imports, cleanup logic, and test data setup must match your project's actual entity. Do not copy the block verbatim expecting it to compile out of the box.
 
-Test phải chạy với Couchbase/test container/cụm thử nghiệm phù hợp, không chỉ mock Repository và SDK; nếu mock thì rất khó phát hiện hai đường đang trỏ vào **hai collection khác nhau**.
+The test must run against real Couchbase / Testcontainers / a suitable test cluster rather than mocking Repository and SDK; mocking hides the bug where two paths point to **two different collections**.
 
-### Cleanup test
+### Test Cleanup
 
-Khi sử dụng key test thật, cần xóa dữ liệu sau test và tránh đụng tên key của môi trường dùng chung. Không chạy integration test ghi/xóa lên production bucket. Dữ liệu multi-tenant test phải có isolation để không làm sai các bài test khác.
+When using real test keys, clean up test data afterward and avoid colliding with keys in shared environments. Never run write/delete integration tests against a production bucket. Multi-tenant test data must be isolated so tests do not interfere with each other.
 
-## 27. Integration test 2: SDK mutate, Repository đọc lại
+## 27. Integration Test 2: SDK Mutates, Repository Reads Back
 
-Luồng kiểm thử:
+Test flow:
 
 ~~~text
-Given Repository lưu Customer:
+Given Repository saves Customer:
       id=test::customer::42
       displayName=Minh
       tenantId=tenant-test
 
 When SDK mutateIn:
       path="display_name"
-      value="Minh mới"
+      value="New Minh"
       with matching CAS
 
 Then Repository.findById:
-      displayName="Minh mới"
-      và entity mapping không bị hỏng
+      displayName="New Minh"
+      and entity mapping remains intact
 ~~~
 
-Cần kiểm tra:
+Checks to perform:
 
-1. SDK dùng đúng `shop.crm.customers`.
-2. JSON path là `display_name` chứ không phải `displayName`.
-3. CAS được lấy từ lần đọc hợp lệ, mutation có kiểm tra phiên bản nếu hợp đồng yêu cầu.
-4. Entity sau mutation vẫn đọc được bằng Spring converter.
-5. Những field không được sửa vẫn giữ nguyên.
-6. Auditing fields/TTL bảo toàn theo chính sách.
-7. Nếu mutation làm document chứa dữ liệu thiếu type discriminator hoặc giá trị sai kiểu, test phải phát hiện.
-8. Repository ghi tiếp với version cũ thì xử lý conflict đúng thay vì âm thầm đè.
+1. The SDK uses the exact `shop.crm.customers` keyspace.
+2. The JSON path is `display_name`, not `displayName`.
+3. CAS is obtained from a valid read and the mutation checks version when required by the contract.
+4. After mutation, the entity can still be read back via Spring's converter.
+5. Unmodified fields remain intact.
+6. Auditing fields and TTL are preserved per policy.
+7. If a mutation drops the type discriminator or stores a mismatched type, tests must catch it.
+8. A subsequent Repository save using an older version handles the conflict properly rather than silently overwriting.
 
-Mục tiêu là chứng minh **cùng document contract**, không chỉ “SDK trả status thành công”.
+The goal is proving a **shared document contract**, not merely that "the SDK returned a success status."
 
-## 28. Integration test 3: hai Cluster không mong muốn
+## 28. Integration Test 3: Unintended Duplicate Clusters
 
-Một rủi ro ít lộ trong unit test là ứng dụng tạo hai `Cluster` beans hoặc hai kết nối thủ công với cấu hình khác nhau.
+A subtle risk hidden by unit tests is an application creating two `Cluster` beans or two manual connections with different configurations.
 
-Các hướng kiểm tra:
+Verification steps:
 
-- Kiểm tra số bean `Cluster` trong ApplicationContext khi kiến trúc thiết kế chỉ có một.
-- Dùng `@Qualifier` cho adapter nếu ứng dụng nhiều cluster có chủ đích.
-- So effective connection string/bucket/scope/collection của môi trường, không log credentials.
-- Xác nhận test Repository ghi document và SDK adapter đọc **chính document đó**.
-- Sau khi adapter chạy, các Repository/Template methods khác vẫn hoạt động; adapter không được đóng Cluster dùng chung.
-- Mô phỏng application shutdown để kiểm tra tài nguyên được giải phóng đúng owner.
-- Xác minh không có lời gọi `Cluster.connect(...)` trong request-scoped/business code bằng code review/static check.
+- Assert the count of `Cluster` beans in the `ApplicationContext` when the architecture specifies a single one.
+- Use `@Qualifier` on adapters when the application intentionally uses multiple clusters.
+- Compare effective connection string/bucket/scope/collection settings in the environment without logging credentials.
+- Verify a test where Repository writes a document and the SDK adapter reads **that exact document**.
+- After the adapter runs, verify Repository/Template methods continue working; the adapter must never close the shared `Cluster`.
+- Simulate application shutdown to verify resources are released by the proper owner.
+- Confirm via code review or static checks that no `Cluster.connect(...)` calls appear in request-scoped or business code.
 
-Nếu dự án thật sự dùng multi-cluster, test phải kiểm tra **đúng định tuyến**, không áp đặt “mọi lúc phải có một bean duy nhất”.
+If the project genuinely uses multiple clusters, tests should verify **correct routing** rather than blindly asserting "there must always be a single bean."
 
-## 29. Lỗi thường gặp
+## 29. Common Mistakes
 
-| Triệu chứng hoặc anti-pattern | Vì sao có vấn đề | Cách sửa |
+| Symptom or Anti-Pattern | Why It Is a Problem | Fix |
 | --- | --- | --- |
-| Gọi `Cluster.connect(...)` trong mỗi request | Tạo client mới, mất tái sử dụng, khó quản lý tài nguyên | Inject Spring-managed `Cluster` |
-| Gọi `cluster.disconnect()` sau `get` | Đóng tài nguyên Repository/Template cũng đang dùng | Chỉ owner/lifecycle Spring đóng |
-| Mở Cluster thứ hai trong `@Bean` cạnh auto-config | Bean ambiguity/hai hạ tầng cấu hình khác | Dùng Cluster hiện có hoặc chủ đích custom hóa một nơi |
-| SDK dùng `defaultCollection()` còn entity ở `crm.customers` | Đọc khác keyspace | Kiểm tra bucket/scope/collection |
-| Cùng Cluster nhưng SQL++ query không đúng `FROM` | Query sai keyspace/context | Chọn fully qualified keyspace/query context |
-| SDK gọi field `displayName` thay vì `display_name` | Converter mapping khác nhau | Theo JSON field thực và integration test |
-| Raw SDK upsert thiếu discriminator | Repository có thể không nhận/mapping đúng | Giữ document contract hoặc dùng converter |
-| SDK replace bỏ CAS | Lost update | CAS conditional mutation theo nghiệp vụ |
-| SDK mutation reset/bỏ TTL | Document hết hạn sai | Quy định expiry/expiry preservation |
-| `@Qualifier` bị bỏ khi có hai Collection bean | Inject mơ hồ | Bean name hoặc typed gateway |
-| User input thành collection name | Quyền/keyspace injection | Allowlist, trusted tenant routing |
-| SDK get theo ID không kiểm tra tenant | Lộ dữ liệu dù biết key | Authorization ở application |
-| Reactive code bọc blocking `get` trong `Mono.just` | Vẫn block ngay khi tạo publisher | SDK reactive API |
-| Repository thấy dữ liệu vừa ghi nhưng SQL++ không thấy | Index chưa bắt kịp tùy consistency | Xem `REQUEST_PLUS`/mutation consistency |
-| Gọi `waitUntilReady` trên mỗi request | Tăng latency không cần | Health/readiness ở lifecycle thích hợp |
-| Nghĩ một Cluster đồng nghĩa một transaction | Không có transaction context chung tự động | Thiết kế transaction rõ ràng |
-| Dùng SDK raw DTO rồi `save` như entity | Thiếu ID/version/field | Tách read model và entity mutation |
+| Calling `Cluster.connect(...)` per request | Creates new clients, loses reuse, complicates resource management | Inject Spring-managed `Cluster` |
+| Calling `cluster.disconnect()` after `get` | Shuts down infrastructure Repository/Template still rely on | Let only the Spring owner/lifecycle close it |
+| Opening a second `Cluster` in a `@Bean` alongside auto-config | Bean ambiguity or two differently configured infrastructures | Reuse existing `Cluster` or customize intentionally in one place |
+| SDK uses `defaultCollection()` while entity is in `crm.customers` | Reads the wrong keyspace | Verify bucket/scope/collection |
+| Same `Cluster` yet SQL++ query lacks proper `FROM` | Queries wrong keyspace/context | Specify fully qualified keyspace or query context |
+| SDK accesses field `displayName` instead of `display_name` | Converter mapping differs | Match actual JSON field names and integration tests |
+| Raw SDK upsert omits discriminator | Repository may fail to recognize/map the document | Preserve document contract or use converter |
+| SDK replace skips CAS | Lost update | Use CAS conditional mutations per business rules |
+| SDK mutation resets/drops TTL | Wrong document expiration | Enforce expiry / expiry preservation policy |
+| Missing `@Qualifier` with two `Collection` beans | Ambiguous injection | Use bean names or typed gateways |
+| User input becomes collection name | Authorization / keyspace injection | Allowlist and trusted tenant routing |
+| SDK get by ID skips tenant check | Data leak even if key is known | Enforce authorization in application layer |
+| Reactive code wraps blocking `get` in `Mono.just` | Still blocks eagerly when constructing publisher | Use the reactive SDK API |
+| Repository sees new write while SQL++ does not | Index may lag depending on consistency | Evaluate `REQUEST_PLUS` / mutation consistency |
+| Calling `waitUntilReady` on every request | Unnecessary latency | Run health/readiness at appropriate lifecycle points |
+| Assuming one `Cluster` means one transaction | No automatic shared transaction context | Design transaction boundaries explicitly |
+| Saving raw SDK DTO via `save` as an entity | Missing ID/version/fields | Separate read models from entity mutations |
 
-## 30. Checklist review trước khi merge
+## 30. Pre-Merge Review Checklist
 
-### Cấu hình và ownership
+### Configuration and Ownership
 
-- [ ] Spring Boot/Spring Data hoặc custom configuration sở hữu `Cluster` rõ ràng.
-- [ ] Không tạo `Cluster.connect(...)` trong adapter/method request.
-- [ ] Không gọi `disconnect()` bên ngoài owner shutdown.
-- [ ] Không tạo hai Cluster beans ngoài ý muốn.
-- [ ] Tên bucket/scope/collection đến từ trusted configuration.
-- [ ] Có `@Qualifier` khi nhiều collection/cluster beans cùng type.
-- [ ] Có readiness/health và timeout phù hợp với deployment.
+- [ ] Spring Boot/Spring Data or custom configuration clearly owns `Cluster`.
+- [ ] No `Cluster.connect(...)` calls inside adapters or request methods.
+- [ ] No `disconnect()` calls outside owner shutdown.
+- [ ] No unintended duplicate `Cluster` beans.
+- [ ] Bucket/scope/collection names come from trusted configuration.
+- [ ] `@Qualifier` is used when multiple collection/cluster beans share a type.
+- [ ] Readiness/health and timeouts match deployment requirements.
 
-### Dữ liệu và semantics
+### Data and Semantics
 
-- [ ] SDK path trùng entity `@Scope`/`@Collection` và cấu hình bucket.
-- [ ] JSON field names khớp `@Field` và custom converters.
-- [ ] Type discriminator được bảo toàn khi SDK raw ghi.
-- [ ] `@Id` và `@Version` không bị hiểu thành JSON field tùy ý.
-- [ ] CAS conflict được xử lý đúng, không ghi đè vô điều kiện.
-- [ ] TTL/expiry và durability phù hợp chính sách.
-- [ ] Query SQL++ tự thêm tenant/discriminator/filter cần thiết.
-- [ ] Query SQL++ có index và scan consistency đã được kiểm chứng.
-- [ ] Không làm lộ dữ liệu ngoài tenant hoặc collection dự kiến.
+- [ ] SDK path matches entity `@Scope`/`@Collection` and bucket configuration.
+- [ ] JSON field names match `@Field` and custom converters.
+- [ ] Type discriminator is preserved when raw SDK writes occur.
+- [ ] `@Id` and `@Version` are not mistaken for arbitrary JSON fields.
+- [ ] CAS conflicts are handled properly without unconditional overwrites.
+- [ ] TTL/expiry and durability conform to policy.
+- [ ] SQL++ queries explicitly include required tenant/discriminator/filters.
+- [ ] SQL++ queries have verified indexes and scan consistency.
+- [ ] No data leaks outside the intended tenant or collection.
 
-### Ứng dụng và vận hành
+### Application and Operations
 
-- [ ] SDK adapter expose domain methods, không phát tán SDK handles ra controller.
-- [ ] DTO đọc riêng, không lưu partial entity bằng Repository.
-- [ ] Blocking/reactive paths không trộn bừa; WebFlux không gọi `block()`.
-- [ ] Có error mapping, timeout, retry và idempotency phù hợp operation.
-- [ ] Có metrics/tracing mà không log credentials hoặc PII.
-- [ ] Có integration tests hai chiều Repository ↔ SDK.
-- [ ] Test trên môi trường cô lập và Couchbase/Spring Data versions đang sử dụng.
-- [ ] Có tài liệu decision/owner nếu mở rộng sang nhiều bucket/cluster.
+- [ ] SDK adapter exposes domain methods rather than leaking SDK handles to controllers.
+- [ ] Read DTOs remain separate; partial entities are never saved via Repository.
+- [ ] Blocking and reactive paths are not carelessly mixed; WebFlux never calls `block()`.
+- [ ] Error mapping, timeouts, retries, and idempotency suit each operation.
+- [ ] Metrics/tracing are present without logging credentials or PII.
+- [ ] Bidirectional Repository ↔ SDK integration tests exist.
+- [ ] Tests run in an isolated environment against the project's Couchbase/Spring Data versions.
+- [ ] Ownership/decision docs exist if scaling out to multiple buckets or clusters.
 
-## 31. Bài tập thực hành
+## 31. Hands-On Exercise
 
-Xây dựng một service quản lý Customer với dữ liệu ở `shop.crm.customers`.
+Build a `Customer` management service with data stored in `shop.crm.customers`.
 
-**Phần A — Wiring**
+**Part A — Wiring**
 
-1. Cấu hình `spring.couchbase.*` và `spring.data.couchbase.bucket-name` bằng biến môi trường.
-2. Entity `Customer` dùng `@Scope("crm")`, `@Collection("customers")`, `@Field("display_name")`.
-3. Repository CRUD thông thường qua Spring Data.
-4. Tạo bean `customersSdkCollection` từ `Cluster` đã được Spring inject.
-5. Tạo `CustomerProfileSdkAdapter` inject bean đó bằng `@Qualifier`.
-6. Kiểm tra không có `Cluster.connect(...)` bên trong adapter hoặc request method.
+1. Configure `spring.couchbase.*` and `spring.data.couchbase.bucket-name` using environment variables.
+2. Annotate `Customer` with `@Scope("crm")`, `@Collection("customers")`, and `@Field("display_name")`.
+3. Implement standard CRUD through a Spring Data Repository.
+4. Create a `customersSdkCollection` bean from the Spring-injected `Cluster`.
+5. Create `CustomerProfileSdkAdapter` injecting that bean via `@Qualifier`.
+6. Verify there are no `Cluster.connect(...)` calls inside adapters or request methods.
 
-**Phần B — SDK mở rộng**
+**Part B — Extending with the SDK**
 
-1. Viết `readDisplayName` từ KV get hoặc `lookupIn`.
-2. Viết `changeDisplayName` với `mutateIn` và optional expected CAS theo nghiệp vụ.
-3. Bổ sung validation, tenant authorization và xử lý not found/CAS mismatch.
-4. Đọc lại document bằng Repository; chứng minh converter hiểu field mới.
-5. Thử document có TTL, xác nhận mutation không phá chính sách expiry.
+1. Implement `readDisplayName` using KV `get` or `lookupIn`.
+2. Implement `changeDisplayName` using `mutateIn` and optional expected CAS per business rules.
+3. Add validation, tenant authorization, and handling for not-found and CAS mismatch.
+4. Read the document back through Repository; prove the converter parses the updated field.
+5. Test with a TTL-enabled document and verify the mutation respects the expiry policy.
 
-**Phần C — Reactive và SQL++**
+**Part C — Reactive and SQL++**
 
-1. Tạo một method dùng `cluster.reactive()` đọc theo key bằng API reactive.
-2. Tạo một SQL++ projection từ keyspace `shop.crm.customers`, viết tên keyspace đầy đủ trong SQL++, dùng named parameters và `META(c).id`. So sánh với KV get theo key.
-3. So sánh query KV theo key và SQL++ tìm theo filter; ghi nhận index và consistency khác nhau.
-4. Không dùng `Mono.just(blockingGet())` hoặc `Flux.take(20)` để thay `LIMIT 20` ở SQL++.
-5. Bật `EXPLAIN` cho query thực tế và ghi nhận query plan.
+1. Add a method using `cluster.reactive()` to read by key via the reactive API.
+2. Create a SQL++ projection against `shop.crm.customers` using a fully qualified keyspace, named parameters, and `META(c).id`. Compare it with a key-based KV get.
+3. Compare key-based KV lookups with filter-based SQL++ queries; note differences in indexes and consistency.
+4. Avoid `Mono.just(blockingGet())` or `Flux.take(20)` as substitutes for SQL++ `LIMIT 20`.
+5. Run `EXPLAIN` on the actual query and record the query plan.
 
-**Phần D — Test lỗi cấu hình**
+**Part D — Misconfiguration Tests**
 
-1. Đổi sai scope sang `_default` trong SDK adapter; xác minh test chéo phát hiện document không có ở đúng keyspace.
-2. Đổi sai field JSON từ `display_name` thành `displayName`; xác minh test mapping thất bại.
-3. Gọi Repository save rồi SDK mutate; kiểm tra CAS conflict khi writer khác sửa.
-4. Tạo hai Collection beans cùng type mà không `@Qualifier`; xác minh wiring trở nên mơ hồ và sửa lại.
-5. Đảm bảo controller tenant A không thể dùng document key tenant B để đọc dữ liệu.
+1. Change the scope to `_default` in the SDK adapter; verify cross-path tests catch that the document is missing from the expected keyspace.
+2. Change the JSON field from `display_name` to `displayName`; verify mapping tests fail.
+3. Save via Repository and mutate via SDK; test CAS conflict when another writer intervenes.
+4. Define two `Collection` beans of the same type without `@Qualifier`; observe the ambiguous wiring failure and fix it.
+5. Verify a tenant A controller cannot read tenant B data using tenant B's document key.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `Cluster` SDK được Spring quản lý đem lại những lợi ích lifecycle và cấu hình nào?
-2. `Bucket`/`Scope`/`Collection` handles có đồng nghĩa mỗi handle mở một network connection mới không?
-3. Vì sao không nên gọi `Cluster.connect(...)` trong mỗi repository method?
-4. Một entity `@Scope("crm") @Collection("customers")` có tự khiến SDK `defaultCollection()` trỏ đúng document không?
-5. `@Collection` của Spring Data khác `com.couchbase.client.java.Collection` như thế nào?
-6. Cùng `Cluster` có tự dùng converter `@Field("display_name")` khi SDK raw get/upsert không?
-7. `META(c).id` khác body field `c.id` ở điểm nào?
-8. Tại sao KV get theo key và SQL++ `WHERE` có thể thấy dữ liệu mới ở thời điểm khác nhau?
-9. `REQUEST_PLUS` có tạo snapshot cho nhiều request không?
-10. Vì sao không được gọi `disconnect()` trong adapter dùng chung?
-11. Khi nào cần `@Qualifier` cho `Collection` hoặc `Cluster`?
-12. Nếu app dùng hai clusters có chủ đích, chính sách lifecycle phải thay đổi thế nào?
-13. CAS và TTL được bảo toàn tự động giữa Repository và raw SDK không? Cần làm gì?
-14. Vì sao `Mono.just(customers.get(id))` chưa phải non-blocking?
-15. Test tích hợp nào chứng minh chắc nhất Repository và SDK dùng đúng **cùng keyspace và document contract**?
+1. What lifecycle and configuration benefits does a Spring-managed SDK `Cluster` provide?
+2. Do `Bucket`/`Scope`/`Collection` handles each open a new network connection?
+3. Why should `Cluster.connect(...)` never be called inside each repository method?
+4. Does an entity annotated with `@Scope("crm") @Collection("customers")` cause SDK `defaultCollection()` to point to that document?
+5. How does Spring Data's `@Collection` differ from `com.couchbase.client.java.Collection`?
+6. Does sharing `Cluster` make raw SDK `get`/`upsert` automatically apply `@Field("display_name")` converters?
+7. How does `META(c).id` differ from a body field `c.id`?
+8. Why can a key-based KV get and a SQL++ `WHERE` query observe newly written data at different times?
+9. Does `REQUEST_PLUS` create a snapshot across multiple requests?
+10. Why must `disconnect()` never be called inside a shared adapter?
+11. When is `@Qualifier` needed for `Collection` or `Cluster`?
+12. If an app intentionally uses two clusters, how must lifecycle policy change?
+13. Are CAS and TTL automatically preserved between Repository and raw SDK? What must you do?
+14. Why is `Mono.just(customers.get(id))` not non-blocking?
+15. Which integration test best proves Repository and SDK use the exact **same keyspace and document contract**?
 
-## 32. Tài liệu chính thức và chú ý theo phiên bản
+## 32. Official Documentation and Version Notes
 
-- [Spring Data Couchbase — Configuring Couchbase](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): cấu hình hạ tầng Couchbase và quan hệ Spring Data/SDK.
-- [Spring Data Couchbase — CouchbaseTemplate](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): Template, operations, khả năng truy cập cấu hình bên dưới.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository mapping và query methods.
-- [Spring Data Couchbase — Object Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Field`, metadata và converter.
-- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): Cluster, Bucket, Scope và Collection handles; lifecycle.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `upsert`, CAS, expiry, durability.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn` và CAS.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): SQL++, named parameters, scan consistency và result shape.
-- [Couchbase Java SDK — Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive SDK và threading.
-- [Spring Boot — Couchbase](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.couchbase): auto-configuration và connection properties của Spring Boot.
+- [Spring Data Couchbase — Configuring Couchbase](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): configuring Couchbase infrastructure and the Spring Data/SDK relationship.
+- [Spring Data Couchbase — CouchbaseTemplate](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): Template, operations, and accessing underlying configuration.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository mapping and query methods.
+- [Spring Data Couchbase — Object Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Id`, `@Field`, metadata, and converters.
+- [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): Cluster, Bucket, Scope, and Collection handles; lifecycle.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `upsert`, CAS, expiry, and durability.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, and CAS.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): SQL++, named parameters, scan consistency, and result shapes.
+- [Couchbase Java SDK — Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive SDK and threading.
+- [Spring Boot — Couchbase](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.couchbase): Spring Boot auto-configuration and connection properties.
 
-**Kiểm chứng phiên bản:** tên cấu hình Boot, bean exposure, `AbstractCouchbaseConfiguration`, handle APIs, mapping metadata, dependency versions và SDK lifecycle có thể khác theo Spring Boot, Spring Data Couchbase, Couchbase Java SDK và Server. Khi triển khai, xem cấu hình thực tế được khóa và chạy integration test để xác nhận Spring Data/SDK **cùng Cluster, cùng bucket/scope/collection và đúng semantics nghiệp vụ**.
+**Version verification:** Boot property names, bean exposure, `AbstractCouchbaseConfiguration`, handle APIs, mapping metadata, dependency versions, and SDK lifecycle details can vary across Spring Boot, Spring Data Couchbase, Couchbase Java SDK, and Server releases. During implementation, inspect the actual pinned configuration and run integration tests to confirm Spring Data and the SDK share the **same Cluster, same bucket/scope/collection, and right business semantics**.
 
-> **Ghi nhớ:** **Dùng chung `Cluster` do Spring quản lý** là nguyên tắc tổ chức hạ tầng; các handle `Bucket`/`Scope`/`Collection` là cách chọn keyspace để KV hoặc SQL++ thao tác. Dùng chung hạ tầng không làm SDK raw tự có converter, CAS, TTL, quyền tenant hay transaction của Repository. Hãy inject và tái sử dụng đúng handle, để Spring sở hữu lifecycle, và kiểm chứng giao tiếp chéo Repository ↔ SDK bằng integration test.
+> **Key Takeaway:** **Sharing the Spring-managed `Cluster`** is an infrastructure organization principle; `Bucket`/`Scope`/`Collection` handles select the keyspace for KV or SQL++ operations. Sharing infrastructure does not automatically give raw SDK calls Repository's converters, CAS, TTL, tenant authorization, or transactions. Inject and reuse the right handles, let Spring own the lifecycle, and verify Repository ↔ SDK interoperability with integration tests.

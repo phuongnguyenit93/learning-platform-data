@@ -1,12 +1,12 @@
 # `_templates`
 
-Trong HAL-FORMS, `_templates` là vùng metadata mô tả các thao tác mà client có thể thực hiện trên tài nguyên. Mỗi template cung cấp tên thao tác, HTTP method, media type của request và danh sách property mà client cần gửi. Nhờ đó, client có thể dựng form hoặc giao diện tương tác dựa trên response hypermedia thay vì phải hard-code mọi endpoint và cấu trúc request.
+In HAL-FORMS, `_templates` is the metadata section that describes the actions a client can perform on a resource. Each template provides an action name, HTTP method, request media type, and the list of properties the client needs to send. As a result, a client can build a form or interactive UI based on the hypermedia response instead of hardcoding every endpoint and request structure.
 
-Spring HATEOAS có thể tạo template từ affordance gắn với link. Khi controller công bố một affordance cho thao tác cập nhật hoặc hủy đơn hàng, HAL-FORMS serializer chuyển metadata đó thành các entry trong `_templates`. Client đọc template, thu thập giá trị input rồi gửi request đến target với method và content type đã công bố.
+Spring HATEOAS can generate templates from affordances attached to links. When a controller publishes an affordance for updating or cancelling an order, the HAL-FORMS serializer converts that metadata into entries inside `_templates`. The client reads the template, collects input values, and submits a request to the target with the published method and content type.
 
-## `_templates` nằm ở đâu trong HAL-FORMS?
+## Where Does `_templates` Appear in HAL-FORMS?
 
-HAL-FORMS dùng media type `application/prs.hal-forms+json`. Một representation có thể chứa dữ liệu tài nguyên, `_links` để điều hướng và `_templates` để mô tả các thao tác có input:
+HAL-FORMS uses the `application/prs.hal-forms+json` media type. A representation can include resource data, `_links` for navigation, and `_templates` to describe actions that accept input:
 
 ```json
 {
@@ -19,34 +19,34 @@ HAL-FORMS dùng media type `application/prs.hal-forms+json`. Một representatio
   },
   "_templates": {
     "default": {
-      "title": "Cập nhật đơn hàng",
+      "title": "Update order",
       "method": "PUT",
       "contentType": "application/json",
       "target": "https://shop.example/api/orders/o-42",
       "properties": [
         {
           "name": "note",
-          "prompt": "Ghi chú",
+          "prompt": "Note",
           "type": "text",
           "required": false
         },
         {
           "name": "deliveryDate",
-          "prompt": "Ngày giao dự kiến",
+          "prompt": "Estimated delivery date",
           "type": "date",
           "required": true
         }
       ]
     },
     "cancel": {
-      "title": "Hủy đơn hàng",
+      "title": "Cancel order",
       "method": "POST",
       "contentType": "application/json",
       "target": "https://shop.example/api/orders/o-42/cancellation",
       "properties": [
         {
           "name": "reason",
-          "prompt": "Lý do hủy",
+          "prompt": "Cancellation reason",
           "type": "text",
           "required": true,
           "maxLength": 250
@@ -57,65 +57,65 @@ HAL-FORMS dùng media type `application/prs.hal-forms+json`. Một representatio
 }
 ```
 
-`_templates` là một object ánh xạ tên template sang định nghĩa template. Trong ví dụ:
+`_templates` is an object mapping template names to template definitions. In this example:
 
-- `default` là tên template mặc định của tài nguyên, mô tả cách cập nhật đơn hàng.
-- `cancel` là template có tên riêng cho thao tác hủy.
-- `method` cho biết HTTP method mà client dùng khi submit.
-- `contentType` cho biết media type của request body.
-- `target` xác định URI nhận request; nếu không được công bố riêng, target mặc định gắn với URI của resource theo quy tắc HAL-FORMS.
-- `properties` mô tả các trường input mà client có thể thu thập.
+- `default` is the resource's default template name, describing how to update the order.
+- `cancel` is a named template for the cancellation action.
+- `method` indicates the HTTP method the client uses when submitting.
+- `contentType` indicates the media type of the request body.
+- `target` specifies the URI that receives the request; if not published explicitly, the target defaults to the resource's URI according to HAL-FORMS rules.
+- `properties` describes the input fields the client can collect.
 
-`_templates` không phải một HTML form đã render. Nó là metadata có cấu trúc để client tự dựng giao diện phù hợp với nền tảng của mình: web, mobile, desktop hoặc một HTTP client tự động.
+`_templates` is not a rendered HTML form. It is structured metadata so the client can build a UI suited to its platform: web, mobile, desktop, or an automated HTTP client.
 
-## Phân biệt `_links` và `_templates`
+## Distinguishing `_links` and `_templates`
 
-Hai vùng này bổ sung cho nhau nhưng có vai trò khác nhau:
+These two sections complement each other but serve different roles:
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 | --- | --- | --- |
-| `_links` | Công bố URI và relation để client điều hướng đến resource. | `self`, `customer`, `items` |
-| `_templates` | Công bố cách thực hiện một thao tác, gồm method, target, content type và input properties. | `default`, `cancel` |
+| `_links` | Publishes URIs and relations for the client to navigate to resources. | `self`, `customer`, `items` |
+| `_templates` | Publishes how to perform an action, including method, target, content type, and input properties. | `default`, `cancel` |
 
-Một link `self` cho client biết URI của đơn hàng. Một template `default` có thể cho biết client gửi `PUT` đến URI đó với body gồm `note` và `deliveryDate`. Link cho biết có thể điều hướng đến đâu; template cho biết có thể gửi thao tác theo hình thức nào.
+A `self` link tells the client the order's URI. A `default` template can tell the client to send a `PUT` to that URI with a body containing `note` and `deliveryDate`. Links tell the client where it can navigate; templates tell the client how it can submit an action.
 
-Không phải mọi link đều cần template. Link đến một tài nguyên chỉ đọc có thể không có thao tác nhập liệu. Ngược lại, một template thường gắn với resource và target cụ thể để client biết thao tác đó áp dụng ở đâu. Một relation trong `_links` không tự động tạo ra template nếu server không công bố affordance tương ứng.
+Not every link needs a template. A link to a read-only resource may have no input actions. Conversely, a template is normally tied to a specific resource and target so the client knows where the action applies. A relation in `_links` does not automatically generate a template if the server does not publish a corresponding affordance.
 
-## Các trường chính của template
+## Key Fields of a Template
 
-Một template có thể chứa các metadata sau:
+A template can contain the following metadata:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `title` | Nhãn mô tả thao tác để giao diện hiển thị. | `Cập nhật đơn hàng` |
-| `method` | HTTP method được dùng khi gửi request. | `PUT`, `POST`, `PATCH`, `DELETE` |
-| `contentType` | Media type của request body. | `application/json` |
-| `target` | URI đích của thao tác khi được công bố. | `/api/orders/o-42` |
-| `properties` | Danh sách trường input và metadata của chúng. | `status`, `note` |
+| `title` | Label describing the action for UI display. | `Update order` |
+| `method` | HTTP method used when sending the request. | `PUT`, `POST`, `PATCH`, `DELETE` |
+| `contentType` | Media type of the request body. | `application/json` |
+| `target` | Target URI of the action when published. | `/api/orders/o-42` |
+| `properties` | List of input fields and their metadata. | `status`, `note` |
 
-Tên template là khóa trong `_templates`, chẳng hạn `default`, `cancel` hoặc `approve`. `default` có ý nghĩa quy ước để client chọn template mặc định; tên khác cho phép một resource công bố nhiều thao tác. Tên cần ổn định và có ý nghĩa, vì client có thể dùng nó để chọn đúng luồng tương tác.
+A template name is a key in `_templates`, such as `default`, `cancel`, or `approve`. `default` carries a conventional meaning so a client can pick the default template; other names allow a resource to publish multiple actions. Names should be stable and meaningful, because clients may use them to select the right interaction flow.
 
-`method` và `contentType` giúp client tạo request đúng với endpoint. `target` cho phép template chỉ rõ URI nhận request; client không nên tự suy ra endpoint từ tên template. Nếu target vắng mặt, client áp dụng quy tắc mặc định của HAL-FORMS và ngữ cảnh resource thay vì tự nối URL.
+`method` and `contentType` help the client construct a request matching the endpoint. `target` allows a template to specify the receiving URI explicitly; clients should not infer the endpoint from the template name. When `target` is absent, the client applies HAL-FORMS default rules and the resource context rather than concatenating URLs manually.
 
-## Property mô tả input
+## Properties Describing Input
 
-Mỗi phần tử trong `properties` mô tả một trường mà client có thể hiển thị hoặc gửi. Một property có thể có:
+Each element in `properties` describes a field the client can display or submit. A property can have:
 
-- `name`: tên thuộc tính trong request payload.
-- `prompt`: nhãn gợi ý cho giao diện.
-- `type`: kiểu input phù hợp như `text`, `number`, `date`, `email`, `checkbox` hoặc `select`.
-- `required`: cho biết trường có bắt buộc theo metadata template hay không.
-- `readOnly`: cho biết trường chỉ hiển thị và không nên cho người dùng sửa.
-- `value`: giá trị mặc định hoặc giá trị hiện tại được công bố.
-- `min`, `max`, `minLength`, `maxLength`, `regex`: ràng buộc gợi ý cho input.
-- `options`: tập lựa chọn cho kiểu input như select hoặc radio.
+- `name`: the property name in the request payload.
+- `prompt`: a UI hint label.
+- `type`: an appropriate input type such as `text`, `number`, `date`, `email`, `checkbox`, or `select`.
+- `required`: indicates whether the field is required according to the template metadata.
+- `readOnly`: indicates that the field is display-only and should not be edited by the user.
+- `value`: a default or current published value.
+- `min`, `max`, `minLength`, `maxLength`, `regex`: suggested input constraints.
+- `options`: a set of choices for input types like select or radio.
 
-Ví dụ property cho cập nhật trạng thái đơn hàng:
+Example property for updating an order status:
 
 ```json
 {
   "name": "status",
-  "prompt": "Trạng thái đơn hàng",
+  "prompt": "Order status",
   "type": "select",
   "required": true,
   "value": "PENDING",
@@ -130,11 +130,11 @@ Ví dụ property cho cập nhật trạng thái đơn hàng:
 }
 ```
 
-Với kiểu lựa chọn, `options` có thể mô tả tập lựa chọn inline hoặc chỉ đến nguồn options để client tải thêm; các trường như `promptField` và `valueField` giúp ánh xạ nhãn hiển thị và giá trị gửi đi. Cấu trúc options cần khớp với quy ước HAL-FORMS mà client hỗ trợ. Property metadata giúp client dựng input phù hợp mà không phải biết trước toàn bộ schema. Tuy nhiên, nó chỉ mô tả giao diện và ràng buộc được công bố. Server vẫn phải validate request thực tế, kiểm tra quyền và áp dụng quy tắc nghiệp vụ khi nhận dữ liệu.
+For choice fields, `options` can describe an inline list or point to an options source for the client to fetch; fields such as `promptField` and `valueField` help map display labels and submitted values. The options structure must match the HAL-FORMS conventions supported by the client. Property metadata helps the client build appropriate inputs without knowing the entire schema ahead of time. However, it only describes the UI and published constraints. The server must still validate incoming requests, check permissions, and enforce business rules upon receiving data.
 
-## Nhiều template trên cùng một resource
+## Multiple Templates on the Same Resource
 
-Một resource có thể công bố nhiều template cho các thao tác khác nhau. Ví dụ đơn hàng đang `PENDING` có thể cho phép cập nhật ghi chú và hủy đơn. Cả hai template được đặt trong `_templates` nhưng có tên, method, target và properties riêng.
+A resource can publish multiple templates for different actions. For example, an order in the `PENDING` state may allow updating notes and cancelling the order. Both templates live under `_templates` with their own names, methods, targets, and properties.
 
 ```json
 {
@@ -145,22 +145,22 @@ Một resource có thể công bố nhiều template cho các thao tác khác nh
   },
   "_templates": {
     "default": {
-      "title": "Cập nhật đơn hàng",
+      "title": "Update order",
       "method": "PATCH",
       "contentType": "application/json",
       "properties": [
-        { "name": "note", "prompt": "Ghi chú", "type": "text" }
+        { "name": "note", "prompt": "Note", "type": "text" }
       ]
     },
     "cancel": {
-      "title": "Hủy đơn hàng",
+      "title": "Cancel order",
       "method": "POST",
       "contentType": "application/json",
       "target": "https://shop.example/api/orders/o-42/cancellation",
       "properties": [
         {
           "name": "reason",
-          "prompt": "Lý do",
+          "prompt": "Reason",
           "type": "text",
           "required": true
         }
@@ -170,13 +170,13 @@ Một resource có thể công bố nhiều template cho các thao tác khác nh
 }
 ```
 
-Client có thể hiển thị nút “Cập nhật đơn hàng” và “Hủy đơn hàng”. Khi người dùng chọn một thao tác, client đọc template tương ứng để biết request cần gửi. Server chỉ nên công bố template khi thao tác có ý nghĩa với trạng thái resource và người dùng hiện tại.
+The client can render buttons for "Update order" and "Cancel order". When the user chooses an action, the client reads the corresponding template to determine what request to send. The server should only publish a template when the action is valid for the current resource state and current user.
 
-## Công bố template từ Spring HATEOAS affordance
+## Publishing Templates from Spring HATEOAS Affordances
 
-Spring HATEOAS tạo HAL-FORMS template từ affordance gắn với link. Affordance mô tả một thao tác có thể thực hiện trên resource, gồm mapping controller và metadata input/output. HAL-FORMS converter chuyển affordance thành `_templates` khi controller trả representation với media type HAL-FORMS.
+Spring HATEOAS generates HAL-FORMS templates from affordances attached to links. An affordance describes an action that can be performed on a resource, including controller mapping and input/output metadata. The HAL-FORMS converter transforms affordances into `_templates` when a controller returns a representation using the HAL-FORMS media type.
 
-Ví dụ DTO đầu vào cho hai thao tác:
+Example input DTOs for the two actions:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -193,7 +193,7 @@ public record CancelOrderRequest(
 }
 ```
 
-Controller định nghĩa các endpoint tương ứng:
+The controller defines the corresponding endpoints:
 
 ```java
 import java.util.UUID;
@@ -245,7 +245,7 @@ class OrderController {
 }
 ```
 
-Assembler gắn affordance cho self link:
+The assembler attaches affordances to the self link:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -282,13 +282,13 @@ class OrderAssembler {
 }
 ```
 
-Trong ví dụ, `Affordances.of(self)` bắt đầu từ self link của đơn hàng. `afford(...)` mô tả endpoint cập nhật; `withInput(UpdateOrderRequest.class)` cung cấp kiểu dữ liệu đầu vào để Spring HATEOAS tạo property metadata; `withName("default")` đặt tên template. `andAfford(...)` thêm template hủy với input riêng. `toLink()` trả về link có các affordance gắn kèm.
+In this example, `Affordances.of(self)` starts from the order's self link. `afford(...)` describes the update endpoint; `withInput(UpdateOrderRequest.class)` supplies the input type so Spring HATEOAS generates property metadata; `withName("default")` sets the template name. `andAfford(...)` adds the cancel template with its own input. `toLink()` returns a link with the attached affordances.
 
-`methodOn(...)` chỉ mô tả method mapping để tạo URI và metadata, không gọi endpoint cập nhật hoặc hủy. Khi serialize representation dưới HAL-FORMS, các affordance được chuyển thành `_templates`. Các kiểu `Order`, `OrderDto`, `OrderService` và `OrderAssembler` là thành phần ứng dụng; cần định nghĩa chúng theo domain thực tế.
+`methodOn(...)` only describes the method mapping to build the URI and metadata; it does not invoke the update or cancel endpoints. When serializing the representation as HAL-FORMS, the affordances are converted into `_templates`. The `Order`, `OrderDto`, `OrderService`, and `OrderAssembler` types are application components; define them according to your actual domain.
 
-## Tạo template mặc định và template có tên
+## Creating Default and Named Templates
 
-`withName("default")` đặt tên template mặc định. Một template bổ sung có thể dùng tên như `cancel`, `approve` hoặc `ship`. Tên này trở thành key trong `_templates` và giúp client chọn đúng thao tác.
+`withName("default")` sets the default template name. An additional template can use a name like `cancel`, `approve`, or `ship`. This name becomes the key in `_templates` and helps the client choose the right action.
 
 ```java
 Affordances.of(self)
@@ -303,13 +303,13 @@ Affordances.of(self)
         .toLink();
 ```
 
-Nếu chỉ có một affordance và không đặt tên riêng, Spring HATEOAS có thể sử dụng quy tắc mặc định của builder/serializer. Với hợp đồng mà client cần chọn template rõ ràng, hãy đặt tên tường minh và kiểm tra JSON thực tế để bảo đảm key mong đợi được công bố.
+If there is only a single affordance and no custom name is given, Spring HATEOAS may apply the builder/serializer's default rules. For contracts where the client needs to pick a template explicitly, assign an explicit name and inspect the actual JSON to confirm the expected key is published.
 
-Không dùng cùng một tên cho nhiều thao tác có ý nghĩa khác nhau. Cũng không nên để client suy ra hành động từ tên method Java; tên template là một phần hợp đồng hypermedia và nên ổn định qua refactor.
+Do not reuse the same name for actions with different semantics. Also avoid letting clients infer behavior from Java method names; template names are part of the hypermedia contract and should remain stable across refactorings.
 
-## Metadata của template lấy từ đâu?
+## Where Does Template Metadata Come From?
 
-Spring HATEOAS có thể lấy thông tin input từ kiểu DTO được truyền vào `withInput(...)`. Các trường của DTO cùng metadata validation có thể được dùng để mô tả property trong HAL-FORMS. Ví dụ:
+Spring HATEOAS can extract input information from the DTO type passed to `withInput(...)`. The DTO's fields along with validation metadata can be used to describe properties in HAL-FORMS. For example:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -324,13 +324,13 @@ public record UpdateDeliveryRequest(
 }
 ```
 
-Các annotation validation có thể cung cấp ràng buộc để Spring HATEOAS hiển thị trong property metadata nếu cấu hình metadata tương ứng được bật. Tùy phiên bản và cấu hình, có thể cần `HalFormsConfiguration` hoặc custom property metadata để điều chỉnh prompt, type, options và cách diễn giải validation.
+Validation annotations can supply constraints for Spring HATEOAS to expose in property metadata if the corresponding metadata configuration is enabled. Depending on the version and setup, you may need `HalFormsConfiguration` or custom property metadata to adjust prompt, type, options, and validation interpretation.
 
-Đừng coi việc có annotation `@NotBlank` đồng nghĩa client chắc chắn nhận đúng mọi metadata mong muốn. Hãy kiểm tra response HAL-FORMS thực tế. Validation server vẫn phải chạy trên endpoint; client có thể bỏ qua metadata hoặc gửi request không hợp lệ.
+Do not assume that adding `@NotBlank` guarantees the client receives every piece of metadata you expect. Check the actual HAL-FORMS response. Server-side validation must still run on the endpoint; clients can ignore metadata or send invalid requests.
 
-## Template và trạng thái resource
+## Templates and Resource State
 
-Không phải mọi thao tác đều khả dụng trong mọi trạng thái. Ví dụ đơn hàng `PENDING` có thể cho phép `default` và `cancel`; đơn hàng `SHIPPED` có thể không còn template hủy. Assembler hoặc lớp ứng dụng cần quyết định affordance nào được gắn vào resource hiện tại.
+Not every action is available in every state. For instance, an order in `PENDING` might allow `default` and `cancel`; a `SHIPPED` order might no longer include the cancel template. The assembler or application layer must decide which affordances are attached to the current resource.
 
 ```java
 var affordances = Affordances.of(self)
@@ -350,22 +350,22 @@ if (order.canBeCancelled()) {
 Link link = affordances.toLink();
 ```
 
-Ví dụ minh họa việc tạo template có điều kiện; kiểu builder cụ thể cần được giữ nhất quán với phiên bản Spring HATEOAS đang dùng. Điều kiện nghiệp vụ nên được tính từ domain/service hoặc một policy collaborator, tránh để assembler tự truy vấn database.
+This example illustrates conditional template creation; keep the exact builder types consistent with the Spring HATEOAS version you are using. Business conditions should be evaluated by the domain/service or a policy collaborator, avoiding database queries inside the assembler.
 
-Ẩn template không thay thế bảo mật. Endpoint `cancel` vẫn phải xác thực, phân quyền và kiểm tra trạng thái tại thời điểm nhận request. Client có thể gửi request thủ công ngay cả khi template không xuất hiện trong response trước đó.
+Hiding a template does not replace security. The `cancel` endpoint must still perform authentication, authorization, and state checks when receiving a request. A client can send a request manually even if the template did not appear in an earlier response.
 
-## Client sử dụng `_templates`
+## How Clients Consume `_templates`
 
-Client không cần biết trước endpoint hủy hoặc cấu trúc input. Quy trình tổng quát:
+The client does not need to know the cancel endpoint or input structure in advance. The general workflow is:
 
-1. Gửi GET và yêu cầu `application/prs.hal-forms+json`.
-2. Đọc `_templates` trong response.
-3. Chọn template theo tên hoặc theo hành động hiển thị cho người dùng.
-4. Dựng input từ `properties`, dùng `prompt`, `type`, `required`, `options` và các constraint để hỗ trợ nhập liệu.
-5. Gửi request đến `target` với HTTP method và `contentType` của template.
-6. Đọc response mới để cập nhật resource và các template/links hiện hành.
+1. Send a GET request asking for `application/prs.hal-forms+json`.
+2. Read `_templates` in the response.
+3. Choose a template by name or by the action displayed to the user.
+4. Build inputs from `properties`, using `prompt`, `type`, `required`, `options`, and constraints to assist data entry.
+5. Send the request to `target` using the template's HTTP method and `contentType`.
+6. Read the new response to update the resource and current templates/links.
 
-Ví dụ client chọn template `cancel` có thể gửi:
+For example, a client selecting the `cancel` template can send:
 
 ```http
 POST /api/orders/o-42/cancellation HTTP/1.1
@@ -373,15 +373,15 @@ Content-Type: application/json
 Accept: application/prs.hal-forms+json
 
 {
-  "reason": "Khách hàng yêu cầu hủy"
+  "reason": "Customer requested cancellation"
 }
 ```
 
-Client lấy target, method và content type từ template; body được tạo từ property có tên `reason`. Nếu server trả lỗi validation, client cần hiển thị lỗi tương ứng và cho phép người dùng sửa input. Sau khi thao tác thành công, client nên đọc representation mới để nhận template và link phù hợp với trạng thái đã thay đổi.
+The client obtains target, method, and content type from the template; the body is built from the property named `reason`. If the server returns a validation error, the client should display the corresponding error and let the user correct the input. After a successful action, the client should read the new representation to receive templates and links matching the updated state.
 
-## Content negotiation cho HAL-FORMS
+## Content Negotiation for HAL-FORMS
 
-Spring HATEOAS cung cấp hằng `MediaTypes.HAL_FORMS_JSON` và `MediaTypes.HAL_FORMS_JSON_VALUE` cho media type `application/prs.hal-forms+json`:
+Spring HATEOAS provides the constants `MediaTypes.HAL_FORMS_JSON` and `MediaTypes.HAL_FORMS_JSON_VALUE` for the `application/prs.hal-forms+json` media type:
 
 ```java
 import org.springframework.hateoas.MediaTypes;
@@ -392,19 +392,19 @@ EntityModel<OrderDto> one(@PathVariable UUID id) {
 }
 ```
 
-Client cần gửi:
+The client should send:
 
 ```http
 Accept: application/prs.hal-forms+json
 ```
 
-Server phải trả `Content-Type` tương thích với media type này để client biết response có `_templates`. Với Spring Boot, thêm starter HATEOAS và cấu hình hypermedia phù hợp. Nếu bật hỗ trợ thủ công, có thể chọn `HypermediaType.HAL_FORMS` trong `@EnableHypermediaSupport`; tránh đăng ký trùng khi auto-configuration đã đảm nhiệm việc đó.
+The server must return a `Content-Type` compatible with this media type so the client knows the response includes `_templates`. With Spring Boot, add the HATEOAS starter and configure hypermedia appropriately. If enabling support manually, you can select `HypermediaType.HAL_FORMS` in `@EnableHypermediaSupport`; avoid duplicate registration when auto-configuration already handles it.
 
-HAL-FORMS khác HAL JSON thông thường ở media type và metadata template. Nếu client chỉ yêu cầu `application/hal+json`, server không nên âm thầm trả HAL-FORMS document như thể hai định dạng hoàn toàn giống nhau. Hãy khai báo `produces` và kiểm thử negotiation theo hợp đồng.
+HAL-FORMS differs from standard HAL JSON in its media type and template metadata. If a client only requests `application/hal+json`, the server should not silently return a HAL-FORMS document as though the two formats were identical. Declare `produces` and test negotiation against your contract.
 
-## Kiểm thử `_templates` bằng MockMvc
+## Testing `_templates` with MockMvc
 
-Kiểm thử response giúp bảo vệ tên template, method, target và property metadata mà client dựa vào:
+Testing the response protects the template names, methods, targets, and property metadata that clients rely on:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -444,30 +444,30 @@ class OrderHalFormsTest {
 }
 ```
 
-Fixture cần có đơn hàng `o-42` ở trạng thái cho phép cả hai thao tác. Nếu template được công bố có điều kiện, hãy thêm test cho trạng thái không cho phép hủy và xác nhận `_templates.cancel` không xuất hiện. Cũng nên kiểm thử request gửi theo template thực sự được endpoint chấp nhận, thay vì chỉ kiểm tra metadata.
+The test fixture needs order `o-42` to be in a state that allows both actions. If templates are published conditionally, add a test for a state where cancellation is disallowed and verify `_templates.cancel` is absent. You should also test that a request constructed from the template is actually accepted by the endpoint, rather than only asserting metadata.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Resolution |
 | --- | --- | --- |
-| Nhầm `_templates` với `_links` | Client tìm template như một link hoặc không dựng được form. | Đọc template trong `_templates`; dùng `_links` cho điều hướng. |
-| Dùng sai media type | Client không nhận diện response là HAL-FORMS. | Dùng `application/prs.hal-forms+json` và hằng `MediaTypes.HAL_FORMS_JSON`. |
-| Không đặt tên template rõ ràng | Client khó chọn đúng thao tác khi có nhiều template. | Dùng `default` và tên riêng như `cancel`, `approve`. |
-| Metadata property không khớp DTO | Client gửi payload thiếu hoặc sai tên field. | Đồng bộ input type, controller request DTO và kiểm thử JSON. |
-| Coi `required` hoặc `regex` là validation bảo mật | Request sai vẫn có thể đến server. | Validate lại ở endpoint bằng Bean Validation và quy tắc nghiệp vụ. |
-| Công bố template cho thao tác không khả dụng | Giao diện đưa ra hành động thất bại theo trạng thái hiện tại. | Tạo affordance theo trạng thái và quyền; endpoint vẫn kiểm tra lại. |
-| Client tự ghép target | URI sai khi route thay đổi. | Dùng `target` của template hoặc quy tắc target HAL-FORMS. |
+| Confusing `_templates` with `_links` | Client looks for templates as links or fails to build forms. | Read templates from `_templates`; use `_links` for navigation. |
+| Using the wrong media type | Client does not recognize the response as HAL-FORMS. | Use `application/prs.hal-forms+json` and the `MediaTypes.HAL_FORMS_JSON` constant. |
+| Not naming templates clearly | Client struggles to choose the right action when multiple templates exist. | Use `default` and distinct names such as `cancel`, `approve`. |
+| Property metadata out of sync with DTO | Client sends incomplete payloads or wrong field names. | Keep input types, controller request DTOs, and JSON tests aligned. |
+| Treating `required` or `regex` as security validation | Invalid requests can still reach the server. | Re-validate at the endpoint with Bean Validation and business rules. |
+| Publishing templates for unavailable actions | UI presents actions that fail in the current state. | Build affordances based on state and permissions; endpoint still re-checks. |
+| Client assembling target manually | URIs break when routes change. | Use the template's `target` or HAL-FORMS target rules. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Dùng `_templates` để công bố metadata thao tác có input trong HAL-FORMS.
-- Phân biệt template với link điều hướng trong `_links`.
-- Dùng tên `default` cho thao tác mặc định và tên riêng cho hành động bổ sung.
-- Công bố rõ `method`, `contentType`, `target` và `properties`.
-- Dùng `withInput(...)` để mô tả DTO request và kiểm tra property metadata được serialize.
-- Chỉ công bố affordance phù hợp với trạng thái và quyền hiện tại.
-- Xem property constraints là gợi ý giao diện; server luôn validate request.
-- Dùng media type `application/prs.hal-forms+json` và kiểm thử content negotiation.
-- Kiểm thử cả metadata template lẫn request thực tế theo template.
+- Use `_templates` to publish metadata for input-driven actions in HAL-FORMS.
+- Distinguish templates from navigation links in `_links`.
+- Use `default` for the default action and distinct names for additional actions.
+- Explicitly publish `method`, `contentType`, `target`, and `properties`.
+- Use `withInput(...)` to describe the request DTO and verify serialized property metadata.
+- Only publish affordances appropriate to the current state and permissions.
+- Treat property constraints as UI hints; the server always validates requests.
+- Use the `application/prs.hal-forms+json` media type and test content negotiation.
+- Test both template metadata and actual requests executed from the template.
 
-`_templates` giúp HAL-FORMS mô tả các thao tác ngay trong representation của resource. Client đọc metadata để dựng giao diện và gửi request đúng method, target, content type cùng input properties. Khi template được đặt tên ổn định và phản ánh đúng khả năng hiện tại, server có thể hướng dẫn client tương tác với API mà không buộc client phải hard-code mọi endpoint và form.
+`_templates` allows HAL-FORMS to describe actions directly inside a resource representation. Clients read the metadata to build UIs and send requests with the right method, target, content type, and input properties. When templates have stable names and accurately reflect current capabilities, the server can guide client interaction with the API without forcing clients to hardcode every endpoint and form.

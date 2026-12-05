@@ -1,22 +1,22 @@
-# Chuẩn bị DN mới và object class trước khi tạo LDAP entry
+# Preparing a New DN and Object Class Before Creating an LDAP Entry
 
-Tạo một entry trong LDAP không chỉ là gửi tên người dùng và vài thuộc tính lên máy chủ. Trước tiên, ứng dụng phải chọn đúng **vị trí trong Directory Information Tree (DIT)**, tạo **Distinguished Name (DN)** hợp lệ, xác định **object class** theo schema và cung cấp đầy đủ những thuộc tính bắt buộc. Nếu chuẩn bị sai một trong các yếu tố này, yêu cầu tạo entry có thể bị từ chối hoặc tạo entry ở vị trí không như mong muốn.
+Creating an entry in LDAP is not just a matter of sending a username and a few attributes to the server. First, the application must choose the right **location in the Directory Information Tree (DIT)**, construct a valid **Distinguished Name (DN)**, determine the **object class** according to the schema, and provide all required attributes. If any of these elements is prepared incorrectly, the entry creation request may be rejected or the entry may be created in an unintended location.
 
-Trong Spring LDAP, ta thường xây DN bằng `LdapNameBuilder`, chuẩn bị các attribute bằng `DirContextAdapter` và cuối cùng gọi `LdapTemplate.bind(...)`. Bài học thuộc chương **Bind và tạo entry** của module **Spring LDAP**, nằm trong lộ trình thực hành DN, schema, filter, thao tác entry, cấu hình `ContextSource`, kết nối TLS và quyền truy cập thư mục an toàn.
+In Spring LDAP, we typically build the DN with `LdapNameBuilder`, prepare the attributes with `DirContextAdapter`, and finally call `LdapTemplate.bind(...)`. This lesson belongs to the **Binding and Creating Entries** chapter of the **Spring LDAP** module, as part of the practical path covering DNs, schemas, filters, entry operations, `ContextSource` configuration, TLS connections, and secure directory access permissions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chỉ ra sự khác biệt giữa DN, RDN, DN tương đối và base DN của `ContextSource`.
-- Chọn một **parent DN đã tồn tại** và xây DN của entry mới bằng API xử lý tên LDAP.
-- Giải thích vai trò `objectClass`, structural object class, auxiliary object class, thuộc tính `MUST`/`MAY` và schema inheritance.
-- Chuẩn bị một `inetOrgPerson`, một `organizationalUnit` và phân biệt yêu cầu của các object class khác.
-- Tạo entry bằng `DirContextAdapter` và `LdapTemplate.bind(...)` mà không nhầm với LDAP Bind để xác thực.
-- Xử lý các lỗi thường gặp: DN trùng, thiếu parent, sai RDN, thiếu `cn`/`sn`, lỗi schema và thiếu quyền.
-- Thiết kế kiểm thử trước/sau khi tạo, kiểm soát dữ liệu đầu vào và giới hạn đặc quyền ghi.
+- Point out the differences between a DN, RDN, relative DN, and the base DN of `ContextSource`.
+- Select an **existing parent DN** and build the new entry's DN using the LDAP name-handling API.
+- Explain the roles of `objectClass`, structural object class, auxiliary object class, `MUST`/`MAY` attributes, and schema inheritance.
+- Prepare an `inetOrgPerson`, an `organizationalUnit`, and distinguish the requirements of other object classes.
+- Create an entry using `DirContextAdapter` and `LdapTemplate.bind(...)` without confusing it with LDAP Bind for authentication.
+- Handle common errors: duplicate DN, missing parent, invalid RDN, missing `cn`/`sn`, schema errors, and insufficient permissions.
+- Design pre-/post-creation tests, validate input data, and restrict write privileges.
 
-## 1. Tình huống: thêm một tài khoản vào cây thư mục
+## 1. Scenario: Adding an Account to the Directory Tree
 
-Giả sử LDAP server đang có cây:
+Suppose the LDAP server currently has the following tree:
 
 ```text
 dc=example,dc=org
@@ -28,22 +28,22 @@ dc=example,dc=org
 └── ou=services
 ```
 
-Ứng dụng cần tạo người dùng `uid=an` dưới nhánh `ou=people`. DN mới dự kiến:
+The application needs to create the user `uid=an` under the `ou=people` branch. Expected new DN:
 
 ```text
 uid=an,ou=people,dc=example,dc=org
 ```
 
-Muốn gửi yêu cầu tạo entry thành công, cần xác định:
+To submit an entry creation request successfully, you need to ensure:
 
-1. **Entry cha** `ou=people,dc=example,dc=org` đã tồn tại.
-2. **RDN mới** `uid=an` hợp lệ với naming policy và schema của server.
-3. **DN mới** chưa có entry nào sử dụng trong cùng directory.
-4. **Object class** của entry mô tả đúng kiểu người dùng cần tạo.
-5. Các **attribute bắt buộc** của object class đã được khai báo.
-6. Tài khoản dùng kết nối có **quyền thêm entry** tại nhánh này.
+1. **Parent entry** `ou=people,dc=example,dc=org` already exists.
+2. **New RDN** `uid=an` complies with the server's naming policy and schema.
+3. **New DN** is not already used by any entry in the same directory.
+4. **Object class** of the entry accurately describes the type of user to be created.
+5. **Required attributes** of the object class are declared.
+6. The account used for the connection has **permission to add entries** in this branch.
 
-Ví dụ entry mong muốn dưới dạng LDIF:
+Example of the desired entry in LDIF format:
 
 ```ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -58,47 +58,47 @@ givenName: An
 mail: an@example.org
 ```
 
-Các dòng `objectClass` biểu diễn những class tham gia vào hệ phân cấp của entry. `uid` là attribute dùng làm RDN trong ví dụ, `cn` và `sn` là những attribute cần có theo lớp `person`. Tập thuộc tính cuối cùng phải hợp lệ với schema của LDAP server thật.
+The `objectClass` lines represent the classes participating in the entry's hierarchy. `uid` is the attribute used as the RDN in this example, while `cn` and `sn` are attributes required by the `person` class. The final set of attributes must be valid against the schema of the actual LDAP server.
 
-**Lưu ý thuật ngữ “bind”:** trong giao thức LDAP, **Bind operation** dùng để xác thực một kết nối. Trong JNDI/Spring LDAP, `LdapTemplate.bind(...)` lại được dùng trong quy trình **tạo/bind một entry vào directory** (tương ứng ý nghĩa thêm entry). Hai thao tác khác mục đích: gọi `ldapTemplate.bind(entry)` **không phải đăng nhập một người dùng mới**, và không tự động tạo mật khẩu hoặc quyền đăng nhập cho người đó.
+**Note on the term "bind":** in the LDAP protocol, the **Bind operation** is used to authenticate a connection. In JNDI/Spring LDAP, `LdapTemplate.bind(...)` is instead used in the workflow of **creating/binding an entry into the directory** (corresponding to adding an entry). These two operations serve different purposes: calling `ldapTemplate.bind(entry)` **does not log in a new user**, and does not automatically create a password or login permissions for that user.
 
-## 2. DN và RDN: xác định đúng địa chỉ của entry mới
+## 2. DN and RDN: Identifying the Exact Address of the New Entry
 
-Một **DN** là tên xác định vị trí entry trong cây LDAP. Tên được viết từ RDN của chính entry tới các RDN của cấp cha.
+A **DN** is a name that identifies an entry's location in the LDAP tree. The name is written from the entry's own RDN to the RDNs of its parent levels.
 
 ```text
-DN đầy đủ: uid=an,ou=people,dc=example,dc=org
+Full DN: uid=an,ou=people,dc=example,dc=org
              │       │           └── suffix / domain components
-             │       └── OU cha
-             └── RDN của entry mới
+             │       └── Parent OU
+             └── RDN of the new entry
 ```
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| RDN mới | `uid=an` | Tên của entry đối với entry cha |
-| Parent DN đầy đủ | `ou=people,dc=example,dc=org` | Entry trực tiếp chứa entry mới |
-| DN đầy đủ mới | `uid=an,ou=people,dc=example,dc=org` | Tên entry trên directory server |
-| `ContextSource.base` | `dc=example,dc=org` | Gốc tương đối của các thao tác Spring LDAP |
-| DN tương đối mới | `uid=an,ou=people` | Tên thường truyền cho `LdapTemplate.bind` |
+| New RDN | `uid=an` | The name of the entry relative to its parent entry |
+| Full Parent DN | `ou=people,dc=example,dc=org` | The entry directly containing the new entry |
+| New Full DN | `uid=an,ou=people,dc=example,dc=org` | The entry name on the directory server |
+| `ContextSource.base` | `dc=example,dc=org` | The relative root for Spring LDAP operations |
+| New Relative DN | `uid=an,ou=people` | The name typically passed to `LdapTemplate.bind` |
 
-**Parent DN phải tồn tại trước.** LDAP không tự tạo `ou=people` khi bạn thêm `uid=an`. Nếu nhánh people chưa tồn tại, phải tạo OU cha bằng một yêu cầu riêng trước, có schema và quyền ghi phù hợp.
+**The parent DN must exist first.** LDAP does not automatically create `ou=people` when you add `uid=an`. If the people branch does not exist yet, you must first create the parent OU in a separate request, with the appropriate schema and write permissions.
 
-Tính duy nhất của DN mang tính **cấu trúc cây**: hai entry có cùng RDN `uid=an` nhưng nằm dưới hai OU cha khác nhau vẫn có thể có DN khác nhau, nếu chính sách directory cho phép. Ngược lại, không thể tạo hai entry khác nhau có **cùng DN** trong một directory.
+The uniqueness of a DN is **tree-structured**: two entries with the same RDN `uid=an` but located under two different parent OUs can still have distinct DNs, if directory policy allows it. Conversely, you cannot create two different entries with the **same DN** within a single directory.
 
-### Đừng nhầm “uid duy nhất” với “DN duy nhất”
+### Do Not Confuse "Unique uid" with "Unique DN"
 
-Giả sử có:
+Suppose you have:
 
 ```text
 uid=an,ou=employees,dc=example,dc=org
 uid=an,ou=contractors,dc=example,dc=org
 ```
 
-Hai entry có giá trị `uid=an` nhưng DN khác nhau. LDAP **không mặc định bảo đảm** rằng attribute `uid` phải duy nhất trong toàn bộ cây. Nếu doanh nghiệp cần một mã đăng nhập duy nhất, phải có chính sách và cơ chế kiểm soát riêng; không chỉ dựa vào việc DN mới chưa bị trùng.
+Both entries have the value `uid=an`, but their DNs are different. LDAP **does not guarantee by default** that the `uid` attribute is unique across the entire tree. If an enterprise requires a unique login ID, it must implement a separate policy and control mechanism; do not rely solely on the new DN not colliding.
 
-## 3. DN tương đối khi ContextSource đã cấu hình base
+## 3. Relative DN When ContextSource Already Configures a Base
 
-Một cấu hình Spring Boot minh họa:
+An illustrative Spring Boot configuration:
 
 ```yaml
 spring:
@@ -109,43 +109,43 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Ví dụ trên sử dụng biến môi trường cho URL, bind DN và mật khẩu. Trong hệ thống thật cần cấu hình chứng chỉ/CA tin cậy, xác minh hostname TLS và giữ mật khẩu ngoài repository.
+The example above uses environment variables for the URL, bind DN, and password. In a production system, you need to configure trusted certificates/CAs, verify the TLS hostname, and keep passwords out of the repository.
 
-Với `ContextSource.base = "dc=example,dc=org"`:
+With `ContextSource.base = "dc=example,dc=org"`:
 
 ```text
-DN tương đối để gửi vào LdapTemplate:
+Relative DN to pass into LdapTemplate:
 uid=an,ou=people
 
 ContextSource base:
 dc=example,dc=org
 
-DN mà LDAP server định vị:
+DN located by the LDAP server:
 uid=an,ou=people,dc=example,dc=org
 ```
 
-| Cấu hình ContextSource base | DN cần đưa vào `LdapTemplate` |
+| ContextSource base configuration | DN to pass to `LdapTemplate` |
 | --- | --- |
 | `dc=example,dc=org` | `uid=an,ou=people` |
 | `ou=people,dc=example,dc=org` | `uid=an` |
-| Base rỗng | `uid=an,ou=people,dc=example,dc=org` |
+| Empty base | `uid=an,ou=people,dc=example,dc=org` |
 
-Nếu template đã có base `dc=example,dc=org` mà bạn lại truyền DN đầy đủ `uid=an,ou=people,dc=example,dc=org`, hậu tố có thể bị áp dụng **hai lần**, khiến thao tác trỏ sai nơi.
+If the template already has the base `dc=example,dc=org` and you pass the full DN `uid=an,ou=people,dc=example,dc=org`, the suffix may be applied **twice**, causing the operation to target the wrong location.
 
-**Bind DN của tài khoản dịch vụ** (ví dụ `cn=app-writer,ou=services,dc=example,dc=org`) là danh tính dùng kết nối/xác thực. Nó không phải DN của entry mới và thường được cấu hình riêng.
+**The service account's Bind DN** (for example `cn=app-writer,ou=services,dc=example,dc=org`) is the identity used for connecting/authenticating. It is not the DN of the new entry and is usually configured separately.
 
-## 4. Dựng DN an toàn bằng LdapNameBuilder
+## 4. Building DNs Safely with LdapNameBuilder
 
-DN có cấu trúc, không nên tạo từ phép nối chuỗi:
+A DN is structured and should not be built by string concatenation:
 
 ```java
-// Tránh:
+// Avoid:
 String dn = "uid=" + suppliedUid + ",ou=people";
 ```
 
-Nếu `suppliedUid` chứa dấu phẩy, dấu cộng, dấu gạch chéo ngược, ký tự đặc biệt hoặc khoảng trắng ở vị trí cần escape, chuỗi ghép thô có thể trở thành một DN sai cấu trúc hoặc trỏ sang entry khác.
+If `suppliedUid` contains commas, plus signs, backslashes, special characters, or spaces in positions requiring escaping, raw string concatenation can produce a malformed DN or point to another entry.
 
-Spring LDAP cung cấp `LdapNameBuilder`:
+Spring LDAP provides `LdapNameBuilder`:
 
 ```java
 import javax.naming.Name;
@@ -163,17 +163,17 @@ public static Name newPersonDn(String suppliedUid) {
 }
 ```
 
-Với `suppliedUid = "an"`, tên tương đối được biểu diễn là:
+With `suppliedUid = "an"`, the relative name is represented as:
 
 ```text
 uid=an,ou=people
 ```
 
-Với `suppliedUid = "an,qa"`, builder xử lý dấu phẩy là **một phần của giá trị RDN**, không tách thành RDN mới. Tuy nhiên, **escape đúng không đồng nghĩa dữ liệu được phép sử dụng**: nghiệp vụ vẫn phải kiểm tra độ dài, pattern, chuẩn hóa và quy tắc cho UID. Một ứng dụng có thể chỉ cho phép UID gồm chữ cái, chữ số và dấu gạch ngang; đó là quyết định riêng của ứng dụng/directory.
+With `suppliedUid = "an,qa"`, the builder treats the comma as **part of the RDN value**, rather than splitting it into a new RDN. However, **proper escaping does not mean the data is allowed to be used**: business logic must still validate length, patterns, normalization, and UID rules. An application might only allow UIDs consisting of letters, digits, and hyphens; that is a separate decision for the application/directory.
 
-### Tạo DN có nhiều OU
+### Creating a DN with Multiple OUs
 
-Nếu entry cần nằm trực tiếp dưới `ou=hanoi,ou=employees,ou=people`:
+If the entry needs to reside directly under `ou=hanoi,ou=employees,ou=people`:
 
 ```java
 Name dn = LdapNameBuilder.newInstance()
@@ -184,33 +184,33 @@ Name dn = LdapNameBuilder.newInstance()
     .build();
 ```
 
-Kết quả tương đối có dạng:
+The relative result has the form:
 
 ```text
 uid=an,ou=hanoi,ou=employees,ou=people
 ```
 
-Mọi entry cha `ou=people`, `ou=employees` và `ou=hanoi` cần tồn tại đúng đường dẫn. Nếu ứng dụng có nhiều tổ chức/tenant, **không lấy nguyên chuỗi OU từ request để quyết định parent DN không kiểm soát**. Nên ánh xạ quyền/tenant sang một tập nhánh được phép ở phía server ứng dụng.
+Every parent entry `ou=people`, `ou=employees`, and `ou=hanoi` must exist along the exact path. If the application has multiple organizations/tenants, **do not take a raw OU string directly from a request to decide the parent DN unchecked**. Map permissions/tenants to an allowed set of branches on the application server side.
 
-### RDN có thể không phải uid
+### The RDN Might Not Be uid
 
-Một số directory dùng RDN `cn=...` để đặt tên person, `ou=...` cho organizational unit, hoặc RDN nhiều thành phần. Không có một quy tắc toàn cục rằng mọi `inetOrgPerson` đều phải dùng `uid` làm RDN. Hãy tuân theo cấu trúc directory và các **name form / DIT structure rule** được server áp dụng, nếu có.
+Some directories use `cn=...` as the RDN for naming a person, `ou=...` for an organizational unit, or multi-valued RDNs. There is no universal rule that every `inetOrgPerson` must use `uid` as its RDN. Follow the directory structure and any **name forms / DIT structure rules** enforced by the server, if present.
 
-Khi RDN chứa `uid=an`, entry mới phải mang attribute `uid` với giá trị phù hợp. Không chỉ đặt tên theo RDN rồi bỏ quên giá trị attribute mà schema/naming rule đòi hỏi.
+When the RDN contains `uid=an`, the new entry must carry the `uid` attribute with a matching value. Do not just set the name via the RDN and forget the attribute value required by the schema/naming rules.
 
-## 5. Object class quyết định mô hình entry
+## 5. Object Classes Determine the Entry Model
 
-**`objectClass` là một thuộc tính LDAP nhiều giá trị** cho biết entry thuộc các object class nào. Từ schema của từng object class, LDAP server xác định các ràng buộc về loại và số lượng attribute.
+**`objectClass` is a multi-valued LDAP attribute** that indicates which object classes an entry belongs to. From the schema of each object class, the LDAP server determines constraints on attribute types and counts.
 
-Ba nhóm object class quan trọng:
+Three key groups of object classes:
 
-| Loại object class | Vai trò | Ví dụ |
+| Object class type | Role | Example |
 | --- | --- | --- |
-| **Abstract** | Làm cơ sở kế thừa, không dùng một mình như loại entry cụ thể | `top` |
-| **Structural** | Xác định bản chất cấu trúc của entry và kế thừa các yêu cầu | `person`, `organizationalPerson`, `inetOrgPerson`, `organizationalUnit` |
-| **Auxiliary** | Bổ sung tập thuộc tính/hành vi cho structural class nếu schema cho phép | Các auxiliary class được directory triển khai |
+| **Abstract** | Serves as a base for inheritance; not used alone as a concrete entry type | `top` |
+| **Structural** | Defines the structural nature of the entry and inherits requirements | `person`, `organizationalPerson`, `inetOrgPerson`, `organizationalUnit` |
+| **Auxiliary** | Adds extra attributes/behavior to a structural class if permitted by the schema | Auxiliary classes deployed by the directory |
 
-Một entry thông thường phải tuân theo quy tắc structural object class hợp lệ. Trong ví dụ:
+A regular entry must follow valid structural object class rules. In the example:
 
 ```text
 top (ABSTRACT)
@@ -219,28 +219,28 @@ top (ABSTRACT)
               └── inetOrgPerson (STRUCTURAL)
 ```
 
-Đây là **một chuỗi kế thừa structural**, không phải bốn structural class độc lập cùng cạnh tranh. Tạo entry có `inetOrgPerson` cần tính cả các yêu cầu được kế thừa từ `person`.
+This is **one structural inheritance chain**, not four independent competing structural classes. Creating an entry with `inetOrgPerson` requires accounting for the requirements inherited from `person` as well.
 
-### MUST và MAY
+### MUST and MAY
 
-| Khái niệm trong schema | Ý nghĩa |
+| Schema concept | Meaning |
 | --- | --- |
-| `MUST` | Thuộc tính bắt buộc phải có để entry tuân schema |
-| `MAY` | Thuộc tính được phép có, nhưng không bắt buộc |
-| `SINGLE-VALUE` | Attribute type chỉ cho phép tối đa một giá trị |
-| Syntax / matching rule | Xác định dạng giá trị hợp lệ và cách so khớp |
+| `MUST` | Attribute required to be present for the entry to conform to the schema |
+| `MAY` | Attribute allowed to be present, but not required |
+| `SINGLE-VALUE` | Attribute type that permits at most one value |
+| Syntax / matching rule | Defines the valid value format and how comparisons are performed |
 
-Với object class `person`, hai attribute được yêu cầu quan trọng là **`cn` và `sn`**. `inetOrgPerson` kế thừa các yêu cầu này. Một entry chứa `uid`, `mail` hoặc `givenName` có thể dùng chúng nếu schema phù hợp, nhưng không thay thế được `cn` và `sn`.
+For the `person` object class, two key required attributes are **`cn` and `sn`**. `inetOrgPerson` inherits these requirements. An entry containing `uid`, `mail`, or `givenName` may use them if the schema permits, but they cannot replace `cn` and `sn`.
 
-### Không tự ý chọn object class theo tên nghiệp vụ
+### Do Not Arbitrarily Pick an Object Class by Business Name
 
-“Nhân viên” không nhất thiết là một object class có tên `employee`. Trong nhiều hệ thống, người dùng được mô hình bằng `inetOrgPerson` cùng thuộc tính hoặc auxiliary class riêng. Việc chọn class phải dựa trên **schema thực có** của server, không suy từ tên DTO Java hoặc bảng SQL.
+"Employee" is not necessarily an object class named `employee`. In many systems, users are modeled with `inetOrgPerson` along with custom attributes or auxiliary classes. Choosing a class must be based on the **actual schema** of the server, not inferred from Java DTO names or SQL tables.
 
-Nếu hệ thống cần một auxiliary class như `posixAccount`, phải bảo đảm class đó thực sự có trong schema và cung cấp các attribute MUST bổ sung. Chỉ thêm tên class mới mà không tạo đủ thuộc tính bắt buộc có thể khiến server trả lỗi `objectClassViolation`.
+If the system needs an auxiliary class such as `posixAccount`, make sure that class actually exists in the schema and provide its additional `MUST` attributes. Adding only the new class name without providing all required attributes may cause the server to return an `objectClassViolation` error.
 
-## 6. Chuẩn bị tập objectClass cho inetOrgPerson
+## 6. Preparing the objectClass Set for inetOrgPerson
 
-Một cách khai báo rõ ràng khi tạo entry mới:
+An explicit way to declare this when creating a new entry:
 
 ```java
 context.setAttributeValues("objectClass", new String[] {
@@ -251,27 +251,27 @@ context.setAttributeValues("objectClass", new String[] {
 });
 ```
 
-Đây là toàn bộ chuỗi lớp kế thừa trong ví dụ. `objectClass` là multi-valued attribute; gọi liên tiếp `setAttributeValue("objectClass", "...")` cho từng class có thể khiến giá trị trước đó bị thay thế, không còn tập lớp mong muốn.
+This is the full inheritance class chain in the example. `objectClass` is a multi-valued attribute; calling `setAttributeValue("objectClass", "...")` consecutively for each class may overwrite the previous value, leaving you without the desired set of classes.
 
-Sau đó cung cấp các attribute:
+Then provide the attributes:
 
 ```java
-context.setAttributeValue("uid", "an");       // Tên RDN và attribute UID
-context.setAttributeValue("cn", "An Nguyen");  // Bắt buộc theo person
-context.setAttributeValue("sn", "Nguyen");     // Bắt buộc theo person
-context.setAttributeValue("givenName", "An");  // Tùy chọn trong schema phù hợp
+context.setAttributeValue("uid", "an");       // RDN name and UID attribute
+context.setAttributeValue("cn", "An Nguyen");  // Required by person
+context.setAttributeValue("sn", "Nguyen");     // Required by person
+context.setAttributeValue("givenName", "An");  // Optional in a matching schema
 context.setAttributeValue("mail", "an@example.org");
 ```
 
-**Không chỉ dùng `objectClass: inetOrgPerson` như một lối tắt mà mặc định mọi directory server sẽ xử lý identically**: server có thể suy ra hoặc yêu cầu thể hiện đầy đủ chuỗi class tùy chính sách/triển khai. Khi dùng ví dụ để học hoặc kiểm thử, liệt kê rõ hệ lớp giúp nhìn thấy các yêu cầu kế thừa.
+**Do not simply use `objectClass: inetOrgPerson` as a shortcut and assume every directory server will handle it identically**: the server may infer or require the full class chain depending on policy/implementation. When using examples for learning or testing, explicitly listing the class hierarchy makes the inherited requirements clear.
 
-Nếu directory có thêm custom object class, cần đọc định nghĩa schema, các attribute `MUST/MAY`, loại class, super class và ràng buộc naming/DIT trước khi thêm vào entry.
+If the directory includes custom object classes, read the schema definitions, `MUST/MAY` attributes, class kinds, superclasses, and naming/DIT constraints before adding them to an entry.
 
-## 7. Tạo một organizationalUnit trước khi tạo entry con
+## 7. Creating an organizationalUnit Before Creating Child Entries
 
-Khi muốn thêm người dùng vào OU mới, hãy tạo **parent OU** trước, theo thứ tự từ trên xuống.
+When you want to add users to a new OU, create the **parent OU** first, in top-down order.
 
-Ví dụ tạo `ou=contractors,ou=people,dc=example,dc=org` khi `ou=people` đã tồn tại:
+For example, creating `ou=contractors,ou=people,dc=example,dc=org` when `ou=people` already exists:
 
 ```ldif
 dn: ou=contractors,ou=people,dc=example,dc=org
@@ -281,9 +281,9 @@ ou: contractors
 description: External contractors
 ```
 
-Khác với `inetOrgPerson`, object class `organizationalUnit` yêu cầu attribute `ou`. Không nên thêm `cn` và `sn` rồi coi OU là một người dùng.
+Unlike `inetOrgPerson`, the `organizationalUnit` object class requires the `ou` attribute. You should not add `cn` and `sn` and treat an OU as a user.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import javax.naming.Name;
@@ -304,17 +304,17 @@ ouContext.setAttributeValue("description", "External contractors");
 ldapTemplate.bind(ouContext);
 ```
 
-Đoạn ví dụ giả định có biến `ldapTemplate` đã được cấu hình và tài khoản service có quyền tạo OU. Đây là thao tác thêm **một entry OU**. Chỉ sau khi OU đó đã tồn tại mới tạo các user nằm trực tiếp dưới nó:
+This snippet assumes a configured `ldapTemplate` variable and a service account with permission to create OUs. This operation adds **one OU entry**. Only after that OU exists should you create users directly beneath it:
 
 ```text
 uid=an,ou=contractors,ou=people,dc=example,dc=org
 ```
 
-Nếu có nhiều OU cần được tạo, các thao tác thêm nhiều entry là những yêu cầu riêng. Không tự coi chuỗi nhiều lần `bind` là một giao dịch LDAP có rollback toàn bộ.
+If multiple OUs need to be created, adding multiple entries are separate requests. Do not assume a sequence of multiple `bind` calls is an LDAP transaction with full rollback.
 
-## 8. Viết repository tạo người dùng bằng Spring LDAP
+## 8. Writing a Repository to Create Users with Spring LDAP
 
-Đoạn ví dụ Java 17+ sau cho thấy quy trình **chuẩn bị DN, object class và các attribute**, rồi mới gửi Add request thông qua `LdapTemplate.bind(...)`. Nó dùng `DirContextAdapter` để tránh tự tạo cấu trúc `Attributes` bằng JNDI.
+The following Java 17+ example demonstrates the workflow of **preparing the DN, object classes, and attributes**, and only then sending the Add request via `LdapTemplate.bind(...)`. It uses `DirContextAdapter` to avoid manually building JNDI `Attributes` structures.
 
 ```java
 import java.util.List;
@@ -343,13 +343,13 @@ public final class PersonEntryRepository {
         requireText(surname, "surname");
         Objects.requireNonNull(emails, "emails");
 
-        // App xác nhận người dùng được tạo dưới ou=people.
+        // The app confirms the user is created under ou=people.
         Name relativeDn = LdapNameBuilder.newInstance()
             .add("ou", "people")
             .add("uid", uid)
             .build();
 
-        // Context mới: chưa có entry nào được ghi lên server.
+        // New context: no entry has been written to the server yet.
         DirContextAdapter entry = new DirContextAdapter(relativeDn);
         entry.setAttributeValues("objectClass", new String[] {
             "top", "person", "organizationalPerson", "inetOrgPerson"
@@ -358,7 +358,7 @@ public final class PersonEntryRepository {
         entry.setAttributeValue("cn", commonName);
         entry.setAttributeValue("sn", surname);
 
-        // Mail là optional; ví dụ này đặt toàn bộ tập được gửi.
+        // Mail is optional; this example sets the entire submitted set.
         if (!emails.isEmpty()) {
             entry.setAttributeValues(
                 "mail",
@@ -366,7 +366,7 @@ public final class PersonEntryRepository {
             );
         }
 
-        // Chỉ lời gọi này yêu cầu LDAP server tạo entry.
+        // Only this call asks the LDAP server to create the entry.
         ldapTemplate.bind(entry);
     }
 
@@ -379,39 +379,39 @@ public final class PersonEntryRepository {
 }
 ```
 
-Giải thích từng quyết định:
+Explanation of each decision:
 
-1. **Kiểm tra dữ liệu bắt buộc trước khi gửi.** Ví dụ này chỉ kiểm tra rỗng; ứng dụng thật cần policy UID, độ dài, định dạng email và các điều kiện nghiệp vụ.
-2. **Dùng `LdapNameBuilder` để tạo DN an toàn.** Chọn parent `ou=people` do ứng dụng kiểm soát thay vì nhận toàn bộ DN từ request.
-3. **Tạo `DirContextAdapter(relativeDn)`.** Đây là object trong bộ nhớ chuẩn bị entry mới, không phải kết quả của `lookupContext`.
-4. **Thiết lập object classes trước.** Mảng chứa lớp abstract và structural chain phù hợp với người dùng.
-5. **Điền các attribute.** `uid` phù hợp với RDN; `cn` và `sn` đáp ứng yêu cầu từ `person`.
-6. **Chỉ đặt `mail` khi có giá trị.** Không truyền mảng rỗng để biểu diễn “một email rỗng”.
-7. **Gọi `ldapTemplate.bind(entry)`.** Spring LDAP lấy context qua `ContextSource` và gửi yêu cầu tạo entry. Nếu server trả lỗi, đừng ghi nhận tạo thành công.
+1. **Validate required data before sending.** This example only checks for blank values; a real application needs UID policies, lengths, email formats, and business constraints.
+2. **Use `LdapNameBuilder` to construct the DN safely.** Select the `ou=people` parent controlled by the application rather than accepting an entire DN from the request.
+3. **Create `DirContextAdapter(relativeDn)`.** This is an in-memory object preparing the new entry, not the result of `lookupContext`.
+4. **Set object classes first.** The array contains the abstract class and structural chain appropriate for a user.
+5. **Populate the attributes.** `uid` matches the RDN; `cn` and `sn` satisfy the requirements from `person`.
+6. **Set `mail` only when values are present.** Do not pass an empty array to represent "an empty email".
+7. **Call `ldapTemplate.bind(entry)`.** Spring LDAP obtains a context via `ContextSource` and sends the entry creation request. If the server returns an error, do not record the creation as successful.
 
-### Vì sao ví dụ không tạo userPassword?
+### Why Doesn't the Example Create userPassword?
 
-Tạo entry thư mục và thiết lập **credential đăng nhập** là hai nghiệp vụ liên quan nhưng khác nhau. `userPassword`, chính sách password, cách hash, yêu cầu bảo mật và cách thay đổi password phụ thuộc LDAP server. Không tự thêm mật khẩu dạng plaintext vào LDIF hoặc log. Nếu có yêu cầu tạo tài khoản đăng nhập, hãy thực hiện riêng theo chính sách xác thực, TLS và quản lý secret của directory.
+Creating a directory entry and setting **login credentials** are two related but distinct operations. `userPassword`, password policies, hashing methods, security requirements, and password change flows depend on the LDAP server. Do not add plaintext passwords to LDIF files or logs. If there is a requirement to create a login account, handle it separately according to the directory's authentication, TLS, and secret-management policies.
 
-### Còn LdapClient và ODM?
+### What About LdapClient and ODM?
 
-Ở phiên bản Spring LDAP hỗ trợ, `LdapClient` và ODM có thể cung cấp cách diễn đạt thao tác tạo entry hoặc mapping từ model. Dù chọn API nào, **DN, object class, attribute bắt buộc và quyền thêm entry** vẫn phải đúng. `LdapTemplate.bind(...)` được dùng trong bài vì làm rõ nhất quá trình chuẩn bị dữ liệu.
+In supported Spring LDAP versions, `LdapClient` and ODM can provide ways to express entry creation operations or map from models. Whichever API you choose, the **DN, object class, required attributes, and permission to add entries** must still be right. `LdapTemplate.bind(...)` is used in this lesson because it makes the data preparation process clearest.
 
-## 9. Trình tự tạo entry và lưu ý về cập nhật
+## 9. Entry Creation Flow and Notes on Updates
 
-Khi đã chuẩn bị xong, luồng cơ bản:
+Once prepared, the basic flow is:
 
 ```text
-Yêu cầu nghiệp vụ
+Business request
       │
       ▼
-Chọn OU được phép, xác minh parent đã tồn tại
+Select allowed OU, verify parent already exists
       │
       ▼
-LdapNameBuilder → DN tương đối hợp lệ
+LdapNameBuilder → valid relative DN
       │
       ▼
-Chọn structural object class + attribute MUST/MAY
+Choose structural object class + MUST/MAY attributes
       │
       ▼
 DirContextAdapter → objectClass, uid, cn, sn, ...
@@ -419,46 +419,46 @@ DirContextAdapter → objectClass, uid, cn, sn, ...
       ▼
 LdapTemplate.bind(entry)
       │
-      ├── Thành công → có entry mới tại DN
-      └── Lỗi → phân loại nguyên nhân / quyết định xử lý
+      ├── Success → new entry exists at DN
+      └── Error → classify root cause / decide handling
 ```
 
-**`bind` là thao tác tạo, không phải “create-or-update” tự động.** Nếu entry tại DN đã tồn tại, máy chủ có thể trả `entryAlreadyExists`. Khi muốn **sửa** attribute của một entry hiện có, quy trình đúng thường là:
+**`bind` is a creation operation, not an automatic "create-or-update".** If an entry at the DN already exists, the server may return `entryAlreadyExists`. When you want to **modify** attributes of an existing entry, the proper workflow is usually:
 
 ```java
-// Ý tưởng cập nhật, không thay thế cho bind khi tạo mới:
+// Update concept, not a replacement for bind when creating a new entry:
 var current = ldapTemplate.lookupContext(relativeDn);
 current.setAttributeValue("displayName", "An N.");
 ldapTemplate.modifyAttributes(current);
 ```
 
-Khi muốn **chuyển entry sang DN mới**, sử dụng thao tác rename/ModifyDN phù hợp, không tự đổi thuộc tính `uid` rồi coi DN đã đổi.
+When you want to **move an entry to a new DN**, use the appropriate rename/ModifyDN operation instead of changing the `uid` attribute and assuming the DN has changed.
 
-### “Check tồn tại rồi bind” vẫn có race condition
+### "Check Existence Then Bind" Still Has a Race Condition
 
-Ứng dụng đôi khi tìm trước:
+Applications sometimes check first:
 
 ```text
-lookup(DN) → chưa thấy
-bind(DN)   → tạo
+lookup(DN) → not found
+bind(DN)   → create
 ```
 
-Giữa hai lời gọi, một request khác có thể đã tạo entry tại cùng DN. Vì vậy, kiểm tra trước chỉ giúp hiển thị thông báo thân thiện; **server vẫn là nơi quyết định tính duy nhất tại thời điểm thêm**. Luôn xử lý trường hợp `entryAlreadyExists` ngay khi gọi `bind`.
+Between those two calls, another request may have created an entry at the same DN. Therefore, pre-checking only helps display a friendly message; **the server remains the authority on uniqueness at the moment of addition**. Always handle `entryAlreadyExists` right when calling `bind`.
 
-Tương tự, nếu kết nối bị mất **sau khi đã gửi** yêu cầu Add nhưng trước khi ứng dụng nhận phản hồi, trạng thái thực tế có thể không rõ. Không retry mù quáng như thể thao tác chắc chắn chưa xảy ra. Có thể tra cứu lại DN với quyền phù hợp, xác minh các thuộc tính nhận dạng và dùng chính sách idempotency của ứng dụng.
+Similarly, if the connection drops **after** the Add request has been sent but before the application receives a response, the actual state may be unknown. Do not retry blindly as if the operation definitely did not happen. You can look up the DN again with appropriate permissions, verify identifying attributes, and apply your application's idempotency policy.
 
-## 10. Tạo nhóm hoặc loại entry khác cần schema khác
+## 10. Creating Groups or Other Entry Types Requires Different Schemas
 
-Chọn `inetOrgPerson` cho một tài khoản cá nhân **không có nghĩa** mọi entry khác dùng cùng tập thuộc tính.
+Choosing `inetOrgPerson` for an individual account **does not mean** every other entry uses the same set of attributes.
 
-| Loại entry | Structural object class minh họa | Attribute bắt buộc điển hình | RDN hay dùng |
+| Entry type | Illustrative structural object class | Typical required attributes | Common RDN |
 | --- | --- | --- | --- |
-| Người dùng | `inetOrgPerson` (kế thừa `person`) | `cn`, `sn` | `uid` hoặc `cn` theo naming policy |
+| User | `inetOrgPerson` (inherits from `person`) | `cn`, `sn` | `uid` or `cn` per naming policy |
 | Organizational unit | `organizationalUnit` | `ou` | `ou` |
 | Group of names | `groupOfNames` | `cn`, `member` | `cn` |
-| Domain component | `domain` hoặc class tương ứng do server hỗ trợ | Phụ thuộc schema, thường có `dc` | `dc` |
+| Domain component | `domain` or equivalent class supported by server | Schema-dependent, usually includes `dc` | `dc` |
 
-Ví dụ tối giản về nhóm:
+Minimal example of a group:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -468,59 +468,59 @@ cn: developers
 member: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Lớp `groupOfNames` thường yêu cầu có ít nhất một giá trị `member`. Nếu nghiệp vụ cần **nhóm rỗng**, không được tự bỏ `member` và giả định server vẫn cho tạo; hãy lựa chọn mô hình group/schema phù hợp với directory server.
+The `groupOfNames` class typically requires at least one `member` value. If business logic requires an **empty group**, do not simply omit `member` and assume the server will still allow creation; choose a group model/schema supported by your directory server.
 
-Giá trị `member` là **DN của entry thành viên**, không phải DN của chính nhóm. Parent `ou=groups` cũng phải tồn tại. Việc server có kiểm tra member DN thực sự tồn tại không còn phụ thuộc implementation/chính sách, nên ứng dụng cần chính sách kiểm chứng phù hợp.
+The `member` value is the **DN of the member entry**, not the DN of the group itself. The parent `ou=groups` must also exist. Whether the server validates that the member DN actually exists depends on the implementation/policy, so the application needs an appropriate validation policy.
 
-**Không trộn structural object class không tương thích.** Ví dụ gắn cả `inetOrgPerson` và `organizationalUnit` như hai nhánh structural độc lập vào cùng một entry có thể gây lỗi `objectClassViolation`. Nếu cần gắn thông tin bổ sung, chọn auxiliary class phù hợp và xem schema.
+**Do not mix incompatible structural object classes.** For example, attaching both `inetOrgPerson` and `organizationalUnit` as two independent structural branches to the same entry may cause an `objectClassViolation` error. If you need to attach additional information, select an appropriate auxiliary class and check the schema.
 
-## 11. Những lỗi LDAP thường gặp khi chuẩn bị DN và schema
+## 11. Common LDAP Errors When Preparing DNs and Schemas
 
-| Kết quả/lỗi từ server | Ý nghĩa hay gặp | Cách kiểm tra |
+| Result/error from server | Common meaning | How to check |
 | --- | --- | --- |
-| `entryAlreadyExists (68)` | DN mới đã được dùng | Kiểm tra tên chuẩn hóa và chính sách xử lý trùng |
-| `noSuchObject (32)` | Entry cha hoặc một nhánh cần thiết không tồn tại | Kiểm tra parent DN, base context, tạo OU cha trước |
-| `objectClassViolation (65)` | Thiếu `MUST`, attribute không được phép hoặc chuỗi object class sai | Đọc schema; kiểm tra `objectClass`, `cn`, `sn` |
-| `invalidAttributeSyntax (21)` | Giá trị không đúng syntax của attribute | Xác minh định dạng và kiểu dữ liệu |
-| `namingViolation (64)` | Tên vi phạm naming rule/DIT structure | Kiểm tra RDN và name form server áp dụng |
-| `insufficientAccessRights (50)` | Bind account không có quyền Add/ghi tại OU | Kiểm tra ACL và phạm vi service account |
-| Lỗi kết nối, bind hoặc TLS | Không tới server, bind sai hoặc chứng chỉ không hợp lệ | Kiểm tra URL, CA/truststore, secret và mạng |
+| `entryAlreadyExists (68)` | The new DN is already in use | Check normalized name and duplicate handling policy |
+| `noSuchObject (32)` | The parent entry or a required branch does not exist | Check parent DN, base context, create parent OU first |
+| `objectClassViolation (65)` | Missing `MUST`, disallowed attribute, or wrong object class chain | Read schema; check `objectClass`, `cn`, `sn` |
+| `invalidAttributeSyntax (21)` | Value does not match the attribute's syntax | Verify format and data type |
+| `namingViolation (64)` | Name violates naming rules/DIT structure | Check RDN and name forms enforced by the server |
+| `insufficientAccessRights (50)` | Bind account lacks Add/write permissions in the OU | Check ACLs and service account scope |
+| Connection, bind, or TLS error | Server unreachable, invalid bind, or invalid certificate | Check URL, CA/truststore, secret, and network |
 
-Các mã trong bảng là result code của giao thức LDAP; thư viện Spring LDAP thường biểu diễn lỗi qua exception tương ứng. **Tên lớp exception chính xác phụ thuộc version và cách dịch lỗi**, nên không nên bắt một `Exception` duy nhất rồi coi mọi tình huống là “đã tồn tại”.
+The codes in the table are LDAP protocol result codes; the Spring LDAP library typically represents errors via corresponding exceptions. **Exact exception class names depend on the version and error translation**, so you should not catch a single `Exception` and treat every situation as "already exists".
 
-Hai vấn đề dễ nhầm:
+Two issues that are easy to confuse:
 
-- **Entry cha không tồn tại:** không thể tạo entry con trực tiếp dù DN của con trông hợp lệ.
-- **Entry con đã tồn tại:** cần trả lỗi trùng hoặc thực hiện luồng cập nhật có chủ đích, không gọi Add lặp lại để cố “upsert”.
+- **Parent entry does not exist:** a child entry cannot be created directly even if the child's DN looks valid.
+- **Child entry already exists:** return a duplicate error or run an intentional update flow; do not repeatedly call Add trying to "upsert".
 
-Với kết nối bị lỗi giữa chừng, phải ghi nhận trạng thái **chưa xác định** khi không nhận được phản hồi cuối cùng. Không chỉ dựa vào việc client ném exception để khẳng định server chắc chắn chưa tạo entry.
+If a connection fails mid-operation, record the state as **unknown** when no final response is received. Do not rely solely on the client throwing an exception to conclude the server definitely did not create the entry.
 
-## 12. Checklist an toàn trước khi tạo entry
+## 12. Safety Checklist Before Creating an Entry
 
-Đối với một endpoint cho phép thêm người dùng, hãy kiểm tra:
+For an endpoint that allows adding users, check:
 
-| Điều cần kiểm tra | Vì sao quan trọng |
+| Item to verify | Why it matters |
 | --- | --- |
-| **Nhánh đích đã được phê duyệt** | Tránh request tự tạo entry ở OU/tenant không được phép |
-| **Parent DN tồn tại** | LDAP Add không tạo tự động toàn bộ đường dẫn cha |
-| **RDN có kiểu thuộc tính phù hợp** | Tên đúng naming policy, schema và dữ liệu của entry |
-| **Giá trị RDN được escape** | Không dùng phép nối chuỗi DN không kiểm soát |
-| **DN chưa bị trùng** | Trả lỗi rõ khi `entryAlreadyExists`, tránh giả định UID unique toàn cây |
-| **Object class tồn tại trong schema** | Không gửi custom class chưa đăng ký trên server |
-| **MUST/MAY và syntax hợp lệ** | Bao gồm các thuộc tính kế thừa và ràng buộc đơn/đa trị |
-| **ACL của account tạo entry** | Chỉ cấp quyền Add ở những nhánh cần thiết |
-| **TLS và secret an toàn** | LDAPS/StartTLS, chứng chỉ tin cậy, bind password không nằm trong log |
-| **Không gửi dữ liệu nhạy cảm ngoài nhu cầu** | Giảm bề mặt rủi ro và tránh attribute không được phép |
-| **Xử lý lỗi tạo entry rõ ràng** | Phân biệt trùng DN, thiếu parent, thiếu quyền, schema và outage |
-| **Chiến lược xử lý retry** | Không tạo trùng hoặc báo sai trong tình huống phản hồi không xác định |
+| **Target branch is approved** | Prevents requests from arbitrarily creating entries in unauthorized OUs/tenants |
+| **Parent DN exists** | LDAP Add does not automatically create the entire parent path |
+| **RDN has appropriate attribute type** | Name conforms to naming policy, schema, and entry data |
+| **RDN value is escaped** | Avoids unchecked DN string concatenation |
+| **DN is not a duplicate** | Returns a clear error on `entryAlreadyExists`, avoids assuming tree-wide UID uniqueness |
+| **Object class exists in schema** | Prevents sending custom classes not registered on the server |
+| **Valid MUST/MAY and syntax** | Includes inherited attributes and single/multi-value constraints |
+| **ACL of entry-creating account** | Grants Add permission only on necessary branches |
+| **Secure TLS and secrets** | LDAPS/StartTLS, trusted certificates, bind password not in logs |
+| **Do not send unnecessary sensitive data** | Reduces risk surface and avoids disallowed attributes |
+| **Clear entry creation error handling** | Distinguishes duplicate DN, missing parent, missing permission, schema errors, and outages |
+| **Retry handling strategy** | Avoids duplicates or misreporting in unknown-response scenarios |
 
-Một tài khoản dịch vụ **chỉ cần đọc** không nên được cấp quyền tạo entry. Nếu ứng dụng có cả thao tác đọc và ghi, có thể tách quyền bind hoặc giới hạn ACL theo chức năng/OU; không sử dụng tài khoản quản trị directory cho mọi request thông thường.
+A **read-only** service account should not be granted permission to create entries. If an application performs both reads and writes, you can separate bind credentials or restrict ACLs by function/OU; do not use a directory administrator account for all routine requests.
 
-Đối với môi trường doanh nghiệp, cần thiết lập timeout, quan sát tỷ lệ lỗi Add và khả năng phục hồi kết nối. Pooling hoặc `ContextSource` proxy có thể hỗ trợ vận hành nhưng **không thay thế schema validation, ACL hoặc quyết định vị trí DN**.
+For enterprise environments, configure timeouts, monitor Add failure rates, and ensure connection resilience. Pooling or a `ContextSource` proxy can aid operations, but **does not replace schema validation, ACLs, or DN placement decisions**.
 
-## 13. Kiểm tra thao tác tạo bằng công cụ dòng lệnh
+## 13. Verifying Creation Operations with Command-Line Tools
 
-Lệnh OpenLDAP client `ldapadd` có thể dùng để đối chiếu với Spring LDAP trên môi trường thử nghiệm đã được phép ghi. Tệp `new-person.ldif` là dữ liệu minh họa theo phần 1, không bao gồm password.
+The OpenLDAP client command `ldapadd` can be used to cross-check Spring LDAP in a test environment where writes are permitted. The file `new-person.ldif` is sample data following section 1, without a password.
 
 ```bash
 ldapadd -x -H ldaps://ldap.example.org:636 \
@@ -528,7 +528,7 @@ ldapadd -x -H ldaps://ldap.example.org:636 \
   -f new-person.ldif
 ```
 
-Sau khi tạo, đọc lại đúng entry:
+After creation, read back that exact entry:
 
 ```bash
 ldapsearch -x -LLL -H ldaps://ldap.example.org:636 \
@@ -537,17 +537,17 @@ ldapsearch -x -LLL -H ldaps://ldap.example.org:636 \
   "(objectClass=*)" dn objectClass uid cn sn mail
 ```
 
-Chú ý: `ldapadd` và `ldapsearch -b` thường dùng **DN đầy đủ** trong LDIF và command line, khác với **DN tương đối** truyền vào `LdapTemplate` khi `ContextSource.base` đã được đặt.
+Note: `ldapadd` and `ldapsearch -b` typically use **full DNs** in LDIF and on the command line, unlike the **relative DN** passed to `LdapTemplate` when `ContextSource.base` is configured.
 
-Trong thực tế, tài khoản tạo và tài khoản đọc có thể khác nhau. Nếu một entry vừa được thêm nhưng tài khoản reader không có quyền xem, không nên kết luận ngay rằng lệnh Add thất bại; cần phân biệt quyền truy cập và kết quả ghi.
+In practice, the creating account and the reading account may differ. If an entry was just added but the reader account lacks permission to view it, do not immediately conclude that the Add command failed; distinguish access permissions from write results.
 
-**Không chạy lệnh thử trên production**, không dùng tài khoản quản trị nếu không có quy trình cấp phép, và không đưa mật khẩu trực tiếp vào tham số để tránh lộ qua lịch sử shell hoặc danh sách tiến trình.
+**Do not run test commands in production**, do not use admin accounts without an authorization process, and do not pass passwords directly as command-line arguments to avoid exposing them via shell history or process lists.
 
-## 14. Kiểm thử tạo DN và object class trong Spring LDAP
+## 14. Testing DN Construction and Object Classes in Spring LDAP
 
-Nên tách kiểm thử thành hai tầng: **unit test chuẩn bị dữ liệu** không cần LDAP server và **integration test kiểm tra Add thật**.
+Testing should be separated into two layers: **unit tests for preparing data** without an LDAP server and **integration tests to verify actual Add operations**.
 
-### 14.1. Unit test cách dựng DN
+### 14.1. Unit Testing DN Construction
 
 Java 17 + JUnit 5:
 
@@ -582,11 +582,11 @@ class PersonDnTest {
 }
 ```
 
-Test thứ hai quan trọng ở chỗ giá trị `an,qa` vẫn chỉ tạo **một RDN uid** dưới `ou=people`; dấu phẩy được escape trong DN. Nếu chính sách UID không cho phép dấu phẩy, tầng validation vẫn phải từ chối giá trị này, dù builder tạo được tên hợp lệ.
+The second test is important because the value `an,qa` still creates only **one uid RDN** under `ou=people`; the comma is escaped in the DN. If the UID policy does not permit commas, the validation layer must still reject this value, even though the builder can produce a valid name.
 
-### 14.2. Unit test tập thuộc tính của entry mới
+### 14.2. Unit Testing the New Entry's Attribute Set
 
-Không cần gửi Add request để xác minh object đã điền `objectClass`, `cn` và `sn` đúng:
+No Add request needs to be sent to verify that the object has populated `objectClass`, `cn`, and `sn` properly:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -621,45 +621,45 @@ class NewPersonAttributesTest {
 }
 ```
 
-Các test này xác minh **bộ dữ liệu cục bộ** của adapter. Chúng không chứng minh parent DN tồn tại, server chấp nhận schema hoặc account có quyền Add.
+These tests verify the **local dataset** of the adapter. They do not prove that the parent DN exists, that the server accepts the schema, or that the account has Add permissions.
 
-### 14.3. Integration test với LDAP server thử nghiệm
+### 14.3. Integration Testing with a Test LDAP Server
 
-Chuẩn bị subtree riêng (ví dụ `ou=people,dc=test,dc=example,dc=org`) và account có quyền được cấp trước. Các trường hợp cần xác minh:
+Prepare a dedicated subtree (for example `ou=people,dc=test,dc=example,dc=org`) and an account with pre-granted permissions. Cases to verify:
 
-1. **Parent đã tồn tại:** `bind` tạo được user ở nhánh test.
-2. **DN chính xác:** `lookup` theo DN tương đối trả đúng entry, không lặp hậu tố base.
-3. **Object classes:** đọc lại thấy structural chain và những attribute theo schema của server.
-4. **Thiếu `cn` hoặc `sn`:** server từ chối entry không hợp lệ.
-5. **Parent thiếu:** Add không tự tạo OU và trả lỗi tương ứng.
-6. **DN đã tồn tại:** lần tạo thứ hai bị từ chối; không tạo entry thứ hai tại cùng tên.
-7. **RDN chứa ký tự đặc biệt:** nếu naming policy cho phép, builder tạo tên đúng; server giải quyết tên được escape chính xác.
-8. **ACL:** account chỉ đọc không thể Add; account ghi chỉ có quyền trong OU test được phép.
-9. **TLS/credential:** kết nối sai chứng chỉ hoặc bind credential sai phải thất bại rõ ràng.
-10. **Kết quả không chắc chắn sau timeout:** ứng dụng có cách kiểm tra entry trước khi retry, không báo chắc “chưa tạo”.
+1. **Parent exists:** `bind` successfully creates a user in the test branch.
+2. **Exact DN:** `lookup` by relative DN returns the right entry without duplicating the base suffix.
+3. **Object classes:** reading back shows the structural chain and attributes matching the server schema.
+4. **Missing `cn` or `sn`:** the server rejects the invalid entry.
+5. **Missing parent:** Add does not automatically create the OU and returns the corresponding error.
+6. **DN already exists:** the second creation attempt is rejected; no second entry is created with the same name.
+7. **RDN with special characters:** if permitted by the naming policy, the builder constructs the name properly; the server resolves the escaped name accurately.
+8. **ACL:** a read-only account cannot Add; a write account has permissions only in the allowed test OU.
+9. **TLS/credentials:** connections with invalid certificates or wrong bind credentials must fail clearly.
+10. **Uncertain outcome after timeout:** the application has a way to check the entry before retrying, rather than definitively reporting "not created".
 
-Test dữ liệu thật chỉ thực hiện trong môi trường thử nghiệm phù hợp. Nếu cần cleanup, xóa các entry thử nghiệm theo đúng quyền và thứ tự con-trước-cha; không thao tác lên entry thuộc người dùng thật.
+Testing with real data should only be done in an appropriate test environment. If cleanup is needed, delete test entries with proper permissions in child-before-parent order; do not touch entries belonging to real users.
 
-## 15. Các hiểu nhầm cần tránh
+## 15. Misconceptions to Avoid
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| `LdapTemplate.bind` là thao tác đăng nhập | Trong ngữ cảnh tạo entry, nó yêu cầu **thêm entry**; đăng nhập LDAP Bind là thao tác riêng |
-| Chỉ cần `uid` và `mail` là đủ để tạo `inetOrgPerson` | `cn`, `sn` cũng bắt buộc do kế thừa từ `person` |
-| `objectClass` chỉ cần chọn theo tên DTO Java | Phải theo schema và loại structural/auxiliary hợp lệ |
-| DN có thể dựng bằng nối chuỗi thoải mái | Phải escape RDN và kiểm soát OU/tenant |
-| `ContextSource.base` và DN của entry mới phải đều là DN đầy đủ | Khi đã có base context, template thường nhận DN tương đối |
-| LDAP tự tạo OU cha nếu DN đủ dài | LDAP Add không tạo các parent còn thiếu |
-| `uid` luôn là RDN của mọi người dùng | RDN phụ thuộc naming policy; có thể là `cn` hoặc thuộc tính khác |
-| DN mới chưa trùng nghĩa là uid unique toàn cây | UID có thể trùng ở những OU khác nhau nếu không có policy riêng |
-| Dùng `bind` lần nữa để cập nhật entry hiện có | Thay đổi entry đã có phải dùng Modify; đổi DN phải dùng ModifyDN |
-| Gọi `setAttributeValue` là dữ liệu đã lưu trên server | Setter chỉ sửa adapter trong bộ nhớ; `bind` mới gửi yêu cầu Add |
-| Timeout chắc chắn nghĩa là Add chưa được thực hiện | Server có thể đã tạo entry trước khi phản hồi bị mất |
-| Có quyền search đồng nghĩa có quyền Add | LDAP ACL có thể cấp quyền đọc nhưng từ chối thêm entry |
+| `LdapTemplate.bind` is a login operation | In the context of creating an entry, it requests **adding an entry**; LDAP Bind authentication is a separate operation |
+| Only `uid` and `mail` are needed to create an `inetOrgPerson` | `cn` and `sn` are also required due to inheritance from `person` |
+| `objectClass` can be chosen just from the Java DTO name | It must follow the schema and valid structural/auxiliary types |
+| DNs can be built freely via string concatenation | RDNs must be escaped and OUs/tenants must be controlled |
+| Both `ContextSource.base` and the new entry's DN must be full DNs | When a base context is set, the template typically expects a relative DN |
+| LDAP automatically creates parent OUs if the DN is long enough | LDAP Add does not create missing parents |
+| `uid` is always the RDN for every user | The RDN depends on the naming policy; it may be `cn` or another attribute |
+| An unused new DN means the uid is unique across the whole tree | UIDs can collide across different OUs unless a separate policy prevents it |
+| Call `bind` again to update an existing entry | Modifying an existing entry requires Modify; changing a DN requires ModifyDN |
+| Calling `setAttributeValue` saves data on the server | The setter only modifies the in-memory adapter; `bind` is what sends the Add request |
+| A timeout definitely means the Add was not executed | The server may have created the entry before the response was lost |
+| Search permission implies Add permission | LDAP ACLs can grant read permission while denying entry additions |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercise
 
-Cho cây thư mục:
+Given the directory tree:
 
 ```text
 dc=example,dc=org
@@ -668,47 +668,47 @@ dc=example,dc=org
 └── ou=groups
 ```
 
-Ứng dụng sử dụng `ContextSource.base = "dc=example,dc=org"`, cần tạo người dùng `uid=mai` dưới `ou=employees,ou=people`. Giả định LDAP server hỗ trợ `inetOrgPerson`, RDN `uid` và tài khoản service có quyền tạo trong OU đó.
+The application uses `ContextSource.base = "dc=example,dc=org"` and needs to create user `uid=mai` under `ou=employees,ou=people`. Assume the LDAP server supports `inetOrgPerson`, RDN `uid`, and the service account has permission to create entries in that OU.
 
-**Câu hỏi:**
+**Questions:**
 
-1. DN đầy đủ của Mai phải là gì?
-2. DN tương đối nào truyền cho `new DirContextAdapter(dn)`?
-3. Dùng `LdapNameBuilder` theo thứ tự nào để tạo DN tương đối?
-4. `objectClass` nên chứa các tên nào trong chuỗi kế thừa `inetOrgPerson`?
-5. Hai attribute bắt buộc nào được kế thừa từ `person`?
-6. Vì sao không thể tạo ngay `uid=mai,ou=contractors,ou=people,...` nếu chưa có `ou=contractors`?
-7. Hai entry `uid=mai,ou=employees,...` và `uid=mai,ou=contractors,...` có cùng DN không?
-8. Nếu `bind` được gọi hai lần với cùng DN thì điều gì thường xảy ra?
-9. Khi user vừa được tạo, muốn đổi `displayName` thì có gọi lại `bind` không?
-10. Nếu client timeout sau khi gửi Add, có thể khẳng định server chưa tạo entry không?
+1. What must Mai's full DN be?
+2. Which relative DN should be passed to `new DirContextAdapter(dn)`?
+3. In what order should `LdapNameBuilder` be called to construct the relative DN?
+4. Which names should `objectClass` contain in the `inetOrgPerson` inheritance chain?
+5. Which two required attributes are inherited from `person`?
+6. Why can't `uid=mai,ou=contractors,ou=people,...` be created immediately if `ou=contractors` does not exist yet?
+7. Do the two entries `uid=mai,ou=employees,...` and `uid=mai,ou=contractors,...` have the same DN?
+8. What typically happens if `bind` is called twice with the same DN?
+9. Once the user has just been created, should you call `bind` again to change `displayName`?
+10. If the client times out after sending Add, can you be sure the server did not create the entry?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
 1. `uid=mai,ou=employees,ou=people,dc=example,dc=org`.
-2. `uid=mai,ou=employees,ou=people` vì ContextSource đã chứa `dc=example,dc=org`.
+2. `uid=mai,ou=employees,ou=people` because ContextSource already contains `dc=example,dc=org`.
 3. `newInstance().add("ou","people").add("ou","employees").add("uid","mai").build()`.
-4. `top`, `person`, `organizationalPerson` và `inetOrgPerson`.
-5. `cn` và `sn`; phải cung cấp chúng với giá trị hợp lệ.
-6. LDAP không tạo parent tự động; cần tạo/đảm bảo `ou=contractors` trước.
-7. Không. Hai DN khác nhau vì parent OU khác nhau, dù cùng giá trị UID.
-8. Lần đầu có thể thành công; lần sau thường bị từ chối vì DN đã tồn tại. Không coi `bind` là upsert.
-9. Không; dùng thao tác Modify/`LdapTemplate.modifyAttributes` phù hợp.
-10. Không. Yêu cầu có thể đã đến server và tạo thành công trước khi kết nối lỗi; cần kiểm tra lại trạng thái theo quy trình.
+4. `top`, `person`, `organizationalPerson`, and `inetOrgPerson`.
+5. `cn` and `sn`; you must provide them with valid values.
+6. LDAP does not create parents automatically; you need to create/ensure `ou=contractors` first.
+7. No. The two DNs are different because their parent OUs differ, even though the UID value is the same.
+8. The first call may succeed; the second will usually be rejected because the DN already exists. Do not treat `bind` as an upsert.
+9. No; use the appropriate Modify / `LdapTemplate.modifyAttributes` operation.
+10. No. The request may have reached the server and succeeded before the connection failed; you must re-verify the state according to your workflow.
 
-## 17. Tổng kết và tài liệu tham khảo
+## 17. Summary and References
 
-Trước khi gọi `LdapTemplate.bind(...)` để tạo entry, cần chuẩn bị **DN mới** theo cấu trúc DIT và **object class** phù hợp với schema. DN phải có parent tồn tại, RDN hợp lệ, không trùng tên và được xây an toàn bằng `LdapNameBuilder`. Nếu `ContextSource` đã có base DN, thao tác Spring LDAP thường dùng **DN tương đối** chứ không phải DN đầy đủ.
+Before calling `LdapTemplate.bind(...)` to create an entry, you must prepare the **new DN** according to the DIT structure and an **object class** compliant with the schema. The DN must have an existing parent, a valid RDN, no name collision, and be built safely with `LdapNameBuilder`. If `ContextSource` already has a base DN, Spring LDAP operations typically use a **relative DN** rather than a full DN.
 
-Với `inetOrgPerson`, cần khai báo chuỗi class hợp lệ và điền các attribute bắt buộc kế thừa như `cn`/`sn`. `DirContextAdapter` chuẩn bị attribute trong bộ nhớ, còn `LdapTemplate.bind` mới yêu cầu LDAP server tạo entry. Thành công cuối cùng luôn phụ thuộc schema, naming policy, ACL, TLS và kết quả Add từ server. Các thao tác Modify/ModifyDN là bước khác, không được thay thế bằng Add lặp lại.
+For `inetOrgPerson`, declare a valid class chain and populate inherited required attributes such as `cn`/`sn`. `DirContextAdapter` prepares attributes in memory, while `LdapTemplate.bind` actually asks the LDAP server to create the entry. Final success always depends on the schema, naming policy, ACLs, TLS, and the Add result from the server. Modify/ModifyDN are separate operations and must not be replaced by repeated Add calls.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring LDAP — Reference Documentation](https://docs.spring.io/spring-ldap/reference/): thao tác bind/create entry, `DirContextAdapter`, `LdapTemplate` và `ContextSource`.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): overload `bind`, lookup, modify và rename.
-- [Spring LDAP — DirContextAdapter API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextAdapter.html): tạo context chứa các attribute của entry mới.
-- [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/support/LdapNameBuilder.html): dựng DN/RDN có escape.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DN, object classes, `MUST`/`MAY` và schema.
-- [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): biểu diễn và escaping DN/RDN.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Bind, Add, Modify, ModifyDN và mã lỗi LDAP.
-- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): định nghĩa `inetOrgPerson`.
+- [Spring LDAP — Reference Documentation](https://docs.spring.io/spring-ldap/reference/): bind/create entry operations, `DirContextAdapter`, `LdapTemplate`, and `ContextSource`.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `bind` overloads, lookup, modify, and rename.
+- [Spring LDAP — DirContextAdapter API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/DirContextAdapter.html): creating a context holding a new entry's attributes.
+- [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/support/LdapNameBuilder.html): building escaped DNs/RDNs.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DNs, object classes, `MUST`/`MAY`, and schema.
+- [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN/RDN representation and escaping.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Bind, Add, Modify, ModifyDN, and LDAP result codes.
+- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): definition of `inetOrgPerson`.

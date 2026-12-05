@@ -1,17 +1,17 @@
-# Phân biệt lưu trữ đối tượng với bộ nhớ đệm Spring Cache
+# Distinguishing Object Storage from Spring Cache
 
-Khi một dịch vụ cần đọc thông tin sản phẩm nhiều lần, ta có thể lưu sản phẩm trong một kho dữ liệu dạng khóa–giá trị và cũng có thể dùng Spring Cache để giữ kết quả đọc gần nơi xử lý. Hai cơ chế có thể cùng xuất hiện trong một ứng dụng, thậm chí cùng dùng Redis hoặc bộ nhớ trong, nhưng chúng giải quyết hai trách nhiệm khác nhau:
+When a service needs to read product information repeatedly, you can store products in a key–value data store and also use Spring Cache to keep read results close to where processing happens. Both mechanisms can appear in the same application—even sharing Redis or in-memory storage—but they solve two different responsibilities:
 
-- **Spring Data KeyValue** cung cấp mô hình và API để lưu, tìm, cập nhật, xóa dữ liệu theo keyspace và khóa của đối tượng.
-- **Spring Cache** cung cấp một lớp trừu tượng để lưu tạm kết quả của thao tác, thường là kết quả trả về của phương thức, nhằm tránh thực hiện lại công việc tốn kém.
+- **Spring Data KeyValue** provides a model and APIs to store, find, update, and delete data by keyspace and object key.
+- **Spring Cache** provides an abstraction to temporarily store operation results—typically method return values—to avoid repeating expensive work.
 
-Muốn chọn đúng, cần xem dữ liệu nào là trạng thái ứng dụng cần quản lý và dữ liệu nào chỉ là bản sao có thể tạo lại.
+To choose properly, look at which data is application state that must be managed and which data is only a copy that can be recomputed.
 
-## 1. Lưu trữ đối tượng với Spring Data KeyValue
+## 1. Storing Objects with Spring Data KeyValue
 
-Spring Data KeyValue ánh xạ đối tượng Java vào một kho khóa–giá trị thông qua một adapter. Mỗi loại đối tượng được tổ chức trong một **keyspace**; mỗi đối tượng trong keyspace được nhận diện bằng một **ID**. Keyspace giúp phân vùng dữ liệu theo loại hoặc mục đích, còn ID xác định một bản ghi cụ thể.
+Spring Data KeyValue maps Java objects into a key–value store through an adapter. Each object type is organized in a **keyspace**; each object within a keyspace is identified by an **ID**. The keyspace partitions data by type or purpose, while the ID identifies a concrete record.
 
-Ví dụ, ứng dụng quản lý sản phẩm có thể đặt các đối tượng Product trong keyspace products:
+For example, a product management application can place Product objects in the products keyspace:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -51,7 +51,7 @@ public class Product {
 }
 ~~~
 
-Repository cung cấp API CRUD quen thuộc:
+A repository provides the familiar CRUD API:
 
 ~~~java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -61,13 +61,13 @@ public interface ProductRepository
 }
 ~~~
 
-Để repository được tạo, ứng dụng còn phải bật cơ chế repository cho loại store đang dùng và cung cấp adapter tương ứng. Interface trên mô tả hợp đồng thao tác với Product; nó không tự chọn backend lưu trữ.
+For the repository to be created, the application must also enable the repository mechanism for the store type in use and provide the corresponding adapter. The interface above describes the operation contract for Product; it does not choose the storage backend on its own.
 
-Một dịch vụ có thể lưu, đọc và xóa bản ghi thông qua repository:
+A service can save, read, and delete records through the repository:
 
 ~~~java
 Product saved = productRepository.save(
-    new Product("p-100", "Bàn phím cơ", new BigDecimal("1250000"))
+    new Product("p-100", "Mechanical Keyboard", new BigDecimal("1250000"))
 );
 
 Product product = productRepository.findById("p-100")
@@ -76,23 +76,23 @@ Product product = productRepository.findById("p-100")
 productRepository.deleteById("p-100");
 ~~~
 
-Ở mức thấp hơn, **KeyValueTemplate** và giao diện **KeyValueOperations** cho phép thao tác trực tiếp với keyspace, ID và kiểu đối tượng. Cách này hữu ích khi cần kiểm soát thao tác lưu trữ chi tiết hơn hoặc khi repository chưa biểu đạt được nhu cầu của ứng dụng.
+At a lower level, **KeyValueTemplate** and the **KeyValueOperations** interface allow operating directly with keyspace, ID, and object type. This approach is useful when you need finer-grained control over storage operations or when a repository does not express the application's needs cleanly.
 
-Điểm quan trọng là Spring Data KeyValue mô tả cách ứng dụng làm việc với dữ liệu. **Adapter quyết định dữ liệu thực sự được lưu ở đâu và có những khả năng nào.** Adapter dựa trên Map phù hợp cho học tập, thử nghiệm hoặc dữ liệu tạm trong một tiến trình. Nó không tự cung cấp độ bền qua lần khởi động lại, chia sẻ dữ liệu giữa nhiều instance hay khả năng truy vấn như một cơ sở dữ liệu đầy đủ. Với adapter kết nối một kho bên ngoài, độ bền, tính sẵn sàng, khả năng truy vấn và tính nhất quán phụ thuộc vào kho đó cùng cấu hình triển khai.
+The key point is that Spring Data KeyValue describes how the application works with data. **The adapter decides where data is actually stored and what capabilities exist.** A Map-based adapter fits learning, testing, or temporary data within a single process. It does not inherently provide durability across restarts, data sharing across multiple instances, or querying capabilities like a full database. With an adapter connecting to an external store, durability, availability, querying capabilities, and consistency depend on that store and its deployment configuration.
 
-Vì vậy, một repository KeyValue có thể đóng vai trò nơi lưu trạng thái ứng dụng nếu adapter được chọn đáp ứng yêu cầu vận hành. Bản thân tên Spring Data KeyValue không phải cam kết rằng dữ liệu sẽ tồn tại bền vững.
+Therefore, a KeyValue repository can serve as a store for application state if the chosen adapter meets operational requirements. The name Spring Data KeyValue itself is not a guarantee that data will persist durably.
 
-## 2. Bộ nhớ đệm với Spring Cache
+## 2. Caching with Spring Cache
 
-Spring Cache tập trung vào việc giữ kết quả để tái sử dụng. Ứng dụng khai báo một hoặc nhiều cache thông qua **CacheManager**; mỗi cache có tên riêng và lưu các giá trị theo khóa cache. Khóa thường được tạo từ tham số phương thức bằng quy tắc mặc định hoặc biểu thức SpEL.
+Spring Cache focuses on keeping results for reuse. The application declares one or more caches through **CacheManager**; each cache has its own name and stores values under a cache key. Keys are typically generated from method parameters using default rules or SpEL expressions.
 
-Spring Cache hỗ trợ các annotation thường dùng:
+Spring Cache supports commonly used annotations:
 
-- **@Cacheable**: kiểm tra cache trước khi chạy phương thức. Nếu tìm thấy giá trị tương ứng, Spring trả lại giá trị đó; nếu chưa có, phương thức được chạy và kết quả trả về được đưa vào cache.
-- **@CachePut**: luôn chạy phương thức rồi đưa kết quả mới vào cache. Annotation này phù hợp khi cần cập nhật giá trị cache sau thao tác ghi.
-- **@CacheEvict**: xóa một mục hoặc toàn bộ mục trong cache khi dữ liệu không còn phù hợp.
+- **@Cacheable**: checks the cache before running the method. If a matching value is found, Spring returns that value; otherwise, the method executes and its return value is placed into the cache.
+- **@CachePut**: always executes the method and then puts the new result into the cache. This annotation fits when updating the cached value after a write operation.
+- **@CacheEvict**: removes one entry or all entries from the cache when data is no longer valid.
 
-Ví dụ sau bật caching và dùng ConcurrentMapCacheManager cho một cache trong bộ nhớ:
+The following example enables caching and uses ConcurrentMapCacheManager for an in-memory cache:
 
 ~~~java
 import org.springframework.cache.CacheManager;
@@ -112,7 +112,7 @@ public class CacheConfiguration {
 }
 ~~~
 
-Dịch vụ đọc sản phẩm có thể dùng @Cacheable:
+A service that reads products can use @Cacheable:
 
 ~~~java
 import org.springframework.cache.annotation.Cacheable;
@@ -131,54 +131,54 @@ public class ProductQueryService {
     public Product findById(String id) {
         return productRepository.findById(id)
             .orElseThrow(() ->
-                new IllegalArgumentException("Không tìm thấy sản phẩm: " + id));
+                new IllegalArgumentException("Product not found: " + id));
     }
 }
 ~~~
 
-Khi lời gọi đi qua Spring proxy, lần đọc đầu tiên với ID p-100 sẽ chạy thân phương thức và truy vấn repository. Nếu lời gọi thành công, kết quả được lưu trong cache productById với khóa p-100. Lần gọi tiếp theo với cùng khóa có thể nhận kết quả từ cache mà không cần gọi repository.
+When the call passes through the Spring proxy, the first read for ID p-100 runs the method body and queries the repository. If the call succeeds, the result is stored in the productById cache under key p-100. Subsequent calls with the same key can receive the result from the cache without calling the repository.
 
 ~~~mermaid
 flowchart TD
-    A[Caller gọi findById] --> B[Spring Cache kiểm tra cache]
-    B -->|Có kết quả| C[Trả kết quả đã lưu]
-    B -->|Cache miss| D[Chạy thân phương thức]
+    A[Caller invokes findById] --> B[Spring Cache checks cache]
+    B -->|Cache hit| C[Return cached result]
+    B -->|Cache miss| D[Execute method body]
     D --> E[ProductRepository]
     E --> F[KeyValueAdapter]
-    F --> G[(Kho khóa–giá trị)]
-    G --> H[Nhận Product]
-    H --> I[Lưu kết quả vào cache]
+    F --> G[(Key–Value Store)]
+    G --> H[Receive Product]
+    H --> I[Store result in cache]
     I --> C
 ~~~
 
-ConcurrentMapCacheManager trong ví dụ chỉ là lựa chọn đơn giản cho môi trường phát triển hoặc minh họa. Nó không tự cung cấp TTL, giới hạn dung lượng hay cache dùng chung giữa nhiều tiến trình. Với môi trường thực tế, cần chọn provider phù hợp, chẳng hạn Caffeine hoặc Redis, rồi cấu hình chính sách hết hạn, dung lượng, tuần tự hóa và chia sẻ cache theo nhu cầu. Các chính sách này phụ thuộc provider; annotation Spring Cache không tự áp đặt một chính sách TTL thống nhất cho mọi loại cache.
+ConcurrentMapCacheManager in the example is simply a basic choice for development or demonstration. It does not by itself provide TTL, capacity limits, or a cache shared across multiple processes. For real environments, choose a suitable provider—such as Caffeine or Redis—and configure expiration, capacity, serialization, and cache sharing policies as needed. Those policies depend on the provider; Spring Cache annotations do not impose a uniform TTL policy across all cache types.
 
-## 3. So sánh hai cơ chế
+## 3. Comparing the Two Mechanisms
 
-| Khía cạnh | Spring Data KeyValue | Spring Cache |
+| Aspect | Spring Data KeyValue | Spring Cache |
 |---|---|---|
-| Mục tiêu | Quản lý dữ liệu dạng khóa–giá trị của ứng dụng | Giảm chi phí khi lặp lại thao tác bằng cách tái sử dụng kết quả |
-| Đơn vị được quản lý | Đối tượng hoặc bản ghi trong keyspace | Giá trị trả về của thao tác, thường là phương thức |
-| Định danh | Keyspace kết hợp với ID của đối tượng | Tên cache kết hợp với khóa cache |
-| API tiêu biểu | KeyValueRepository, KeyValueTemplate, KeyValueOperations | Cache, CacheManager, @Cacheable, @CachePut, @CacheEvict |
-| Cách đọc | Ứng dụng chủ động gọi repository hoặc template | Spring kiểm tra cache khi phương thức được gọi qua cơ chế caching |
-| Cách ghi và xóa | Ứng dụng thực hiện thao tác lưu, cập nhật hoặc xóa dữ liệu | Ứng dụng cập nhật hoặc loại bỏ bản sao cache theo chính sách |
-| Truy vấn | Phụ thuộc adapter và khả năng truy vấn được hỗ trợ | Chủ yếu tra cứu theo khóa cache; không thay thế API truy vấn miền |
-| Vòng đời | Theo nghiệp vụ và thao tác quản lý dữ liệu của ứng dụng | Theo chính sách hết hạn, thay thế, xóa và dung lượng của cache provider |
-| Độ bền | Do kho lưu trữ và cấu hình adapter quyết định | Không được bảo đảm bởi abstraction; phụ thuộc provider và cấu hình |
-| Khi mất dữ liệu | Có thể làm mất trạng thái ứng dụng nếu đây là nơi lưu chính | Thường có thể tính toán hoặc đọc lại từ nguồn dữ liệu |
+| Goal | Manage the application's key–value data | Reduce cost of repeated operations by reusing results |
+| Managed unit | Objects or records in a keyspace | Return value of an operation, typically a method |
+| Identifier | Keyspace combined with object ID | Cache name combined with cache key |
+| Typical APIs | KeyValueRepository, KeyValueTemplate, KeyValueOperations | Cache, CacheManager, @Cacheable, @CachePut, @CacheEvict |
+| How reads work | Application explicitly calls repository or template | Spring checks the cache when the method is called through caching proxy |
+| How writes and deletes work | Application executes save, update, or delete operations | Application updates or evicts cached copies according to policy |
+| Querying | Depends on adapter and supported query capabilities | Primarily lookup by cache key; does not replace a domain query API |
+| Lifecycle | Follows business rules and application data management operations | Follows the cache provider's expiration, eviction, deletion, and capacity policies |
+| Durability | Determined by the data store and adapter configuration | Not guaranteed by the abstraction; depends on provider and configuration |
+| On data loss | Can lose application state if this is the primary store | Can typically be recomputed or reloaded from the source of truth |
 
-Tên gọi hoặc công nghệ lưu trữ không quyết định vai trò. Một adapter KeyValue và một cache provider đều có thể dùng Map hoặc Redis. Dù vậy, hợp đồng sử dụng vẫn khác nhau: repository quản lý bản ghi theo mô hình dữ liệu; cache quản lý bản sao kết quả theo tên cache và khóa.
+Names or underlying storage technologies do not determine the role. A KeyValue adapter and a cache provider can both use Map or Redis. Even so, their usage contracts differ: repositories manage records according to a data model; caches manage copies of results by cache name and key.
 
-## 4. Phối hợp lưu trữ và cache
+## 4. Coordinating Storage and Caching
 
-Một thiết kế thường gặp là dùng repository làm nơi đọc/ghi dữ liệu, còn Spring Cache tăng tốc các truy vấn lặp lại. Khi đó, luồng đọc và ghi cần phối hợp:
+A common design uses a repository for reading/writing data while Spring Cache speeds up repeated lookups. In that setup, read and write flows must stay coordinated:
 
-1. Khi đọc, Spring Cache tìm kết quả theo khóa. Nếu cache miss, phương thức truy vấn repository và kết quả được lưu vào cache.
-2. Khi cập nhật, ứng dụng ghi dữ liệu mới qua repository rồi cập nhật hoặc xóa mục cache tương ứng.
-3. Khi xóa, ứng dụng xóa bản ghi trong repository và loại bỏ mục cache để lần đọc sau không nhận dữ liệu cũ.
+1. On read, Spring Cache looks up the result by key. On a cache miss, the method queries the repository and stores the result in the cache.
+2. On update, the application writes the new data via the repository and updates or evicts the corresponding cache entry.
+3. On delete, the application deletes the record in the repository and removes the cache entry so subsequent reads do not receive stale data.
 
-Ví dụ dùng @CachePut để thay giá trị cache sau khi lưu và @CacheEvict để loại bỏ cache sau khi xóa:
+Example using @CachePut to replace the cached value after saving and @CacheEvict to remove the cache entry after deleting:
 
 ~~~java
 import org.springframework.cache.annotation.CacheEvict;
@@ -206,35 +206,34 @@ public class ProductCommandService {
 }
 ~~~
 
-Với @CachePut, phương thức vẫn chạy và giá trị trả về được đưa vào cache. Biểu thức #result.id lấy ID từ đối tượng trả về. Với @CacheEvict, mục cache có khóa tương ứng được xóa sau khi phương thức xóa hoàn tất thành công theo cấu hình mặc định.
+With @CachePut, the method still executes and the return value is put into the cache. The expression #result.id reads the ID from the returned object. With @CacheEvict, the cache entry with the matching key is removed after the delete method completes successfully under default settings.
 
-Ví dụ này minh họa việc đồng bộ một cache theo ID. Nếu ứng dụng có nhiều cache cho các dạng dữ liệu khác nhau, chẳng hạn danh sách sản phẩm, chi tiết sản phẩm và kết quả tìm kiếm, một lần cập nhật có thể làm nhiều mục cache mất hiệu lực. Khi đó cần xác định rõ các cache phụ thuộc và chọn cập nhật từng mục, xóa toàn bộ một cache, hoặc dùng cơ chế phát sự kiện vô hiệu hóa phù hợp.
+This example illustrates synchronizing a single cache by ID. If the application has multiple caches for different data views—such as product lists, product details, and search results—a single update can invalidate multiple cache entries. In that case, clearly identify dependent caches and choose to update individual entries, clear an entire cache, or use an appropriate invalidation event mechanism.
 
-Một lỗi phổ biến là ghi dữ liệu qua một đường xử lý nhưng quên cập nhật cache. Khi đó repository chứa giá trị mới trong khi cache vẫn trả giá trị cũ. Nếu nhiều instance dùng cache cục bộ riêng, việc xóa cache tại một instance cũng không tự động xóa bản sao ở instance khác. Cần dùng cache provider dùng chung hoặc một cơ chế truyền thông tin vô hiệu hóa giữa các instance.
+A common bug is writing data through one processing path while forgetting to update the cache. The repository then holds the new value while the cache keeps returning the old value. If multiple instances use separate local caches, evicting the cache on one instance does not automatically remove copies on other instances. Either use a shared cache provider or a mechanism to propagate invalidation across instances.
 
-## 5. Những điểm cần kiểm tra khi lựa chọn
+## 5. Checklist When Choosing
 
-**Chọn Spring Data KeyValue làm nơi lưu dữ liệu** khi ứng dụng cần quản lý các bản ghi theo ID, có thao tác tạo/đọc/cập nhật/xóa rõ ràng và adapter đáp ứng yêu cầu lưu trữ. Hãy kiểm tra độ bền, sao lưu, phục hồi, khả năng truy vấn, tính nhất quán và hành vi khi chạy nhiều instance của adapter thực tế.
+**Choose Spring Data KeyValue as the data store** when the application needs to manage records by ID, has explicit create/read/update/delete operations, and the adapter satisfies storage requirements. Verify durability, backup, recovery, query capabilities, consistency, and multi-instance behavior of the actual adapter.
 
-**Chọn Spring Cache để tăng tốc** khi một thao tác có thể được lặp lại với cùng đầu vào, kết quả có thể tái sử dụng trong một khoảng thời gian và ứng dụng có quy tắc xác định khi nào kết quả trở nên cũ. Hãy chọn cache provider theo yêu cầu về TTL, dung lượng, phân tán, tuần tự hóa và khả năng chịu mất cache.
+**Choose Spring Cache to accelerate reads** when an operation may be repeated with the same input, its result can be reused for some period, and the application has clear rules for when results become stale. Select a cache provider based on requirements for TTL, capacity, distribution, serialization, and tolerance for cache loss.
 
-**Dùng cả hai** khi ứng dụng cần một nơi quản lý dữ liệu và một lớp tăng tốc đọc. Khi triển khai, cần trả lời được ba câu hỏi:
+**Use both** when the application needs a place to manage data and a read-acceleration layer. When implementing, be able to answer three questions:
 
-- Nguồn nào là nơi có thẩm quyền đối với dữ liệu sản phẩm?
-- Những thao tác ghi nào phải cập nhật hoặc vô hiệu hóa cache?
-- Nếu cache bị xóa, hết hạn hoặc khởi động lại, ứng dụng có thể tạo lại kết quả từ nguồn dữ liệu hay không?
+- Which source is the system of record for product data?
+- Which write operations must update or invalidate the cache?
+- If the cache is cleared, expires, or restarts, can the application regenerate the result from the data source?
 
-Không nên coi cache là nơi lưu duy nhất cho dữ liệu nghiệp vụ cần tồn tại lâu dài. Ngược lại, cũng không nên thêm cache nếu chi phí đọc dữ liệu thấp hoặc dữ liệu thay đổi thường xuyên đến mức việc duy trì tính mới của cache phức tạp hơn lợi ích thu được.
+Do not treat a cache as the sole store for business data that must live long-term. Conversely, do not add caching if read costs are low or data changes so frequently that keeping cache entries fresh is more complex than the benefit gained.
 
-Khi hai cơ chế cùng sử dụng một backend như Redis, hãy cấu hình namespace hoặc prefix riêng, quy tắc tuần tự hóa và thời hạn phù hợp cho từng mục đích. Không nên phụ thuộc vào định dạng khóa nội bộ do adapter hoặc cache provider tự sinh; định dạng đó có thể thay đổi theo phiên bản và cấu hình.
+When both mechanisms share a backend such as Redis, configure separate namespaces or prefixes, serialization rules, and expiration times appropriate to each purpose. Do not rely on internal key formats auto-generated by the adapter or cache provider; those formats may change across versions and configurations.
 
-## 6. Tự kiểm tra
+## 6. Self-Check
 
-1. Một bản ghi Product cần được lưu và tìm lại theo ID sau khi người dùng tạo sản phẩm. API nào nên chịu trách nhiệm cho thao tác này?
-2. Một phương thức đọc sản phẩm thường xuyên được gọi với cùng ID và có thể tái sử dụng kết quả. Annotation nào phù hợp để tránh truy vấn lặp lại?
-3. Sau khi cập nhật một sản phẩm, vì sao chỉ gọi repository.save() có thể chưa đủ để bảo đảm lần đọc tiếp theo nhận dữ liệu mới?
-4. Nếu adapter KeyValue đang dùng Map trong bộ nhớ, điều gì xảy ra với dữ liệu khi tiến trình ứng dụng dừng?
-5. Nếu nhiều instance ứng dụng sử dụng cache cục bộ riêng, cần xử lý việc vô hiệu hóa cache như thế nào?
+1. A Product record needs to be saved and looked up by ID after a user creates a product. Which API should be responsible for this operation?
+2. A product read method is called frequently with the same ID and its result can be reused. Which annotation is suitable for avoiding repeated lookups?
+3. After updating a product, why might calling repository.save() alone not be enough to ensure the next read receives the updated data?
+4. If the KeyValue adapter is using an in-memory Map, what happens to the data when the application process stops?
+5. If multiple application instances use separate local caches, how should cache invalidation be handled?
 
-Nếu trả lời được các câu hỏi này, bạn đã phân biệt được trách nhiệm lưu trữ dữ liệu của Spring Data KeyValue và trách nhiệm tái sử dụng kết quả của Spring Cache, đồng thời hiểu vì sao một ứng dụng có thể cần phối hợp cả hai.
-
+If you can answer these questions, you can distinguish the data storage responsibility of Spring Data KeyValue from the result reuse responsibility of Spring Cache, and understand why an application may need to coordinate both.

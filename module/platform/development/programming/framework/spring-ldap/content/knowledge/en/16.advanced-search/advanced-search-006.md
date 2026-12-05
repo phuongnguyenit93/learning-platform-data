@@ -1,14 +1,14 @@
-# Virtual List View và yêu cầu hỗ trợ của server trong Spring LDAP
+# Virtual List View and Server Support Requirements in Spring LDAP
 
-Một giao diện quản trị có thể cần hiển thị hàng chục nghìn tài khoản LDAP theo thứ tự tên, cho phép người vận hành **nhảy tới vị trí thứ 2.001**, xem một vùng nhỏ quanh vị trí đó, hoặc cuộn qua một danh sách dài mà không tải toàn bộ thư mục. Cách gọi `LdapTemplate.search(...)` rồi sắp xếp và cắt danh sách trong Java không thích hợp: ứng dụng phải nhận quá nhiều entry, chịu giới hạn tài nguyên của server và dễ cho kết quả sai khi dữ liệu thay đổi.
+An administration UI may need to display tens of thousands of LDAP accounts ordered by name, allowing operators to **jump to position 2,001**, inspect a small slice around that position, or scroll through a long list without loading the entire directory. Calling `LdapTemplate.search(...)` and then sorting and slicing the list in Java is unsuitable: the application must receive far too many entries, hit server resource limits, and produce wrong results when data changes.
 
-**Virtual List View (VLV)** là một cơ chế mở rộng LDAP sử dụng *search controls* để yêu cầu server trả về **một cửa sổ nhỏ trong tập kết quả đã sắp xếp**. Khác với phân trang đơn giản, VLV hướng tới việc duyệt danh sách theo **vị trí** hoặc **giá trị sắp xếp**, với điều kiện quan trọng: **LDAP server phải hỗ trợ VLV lẫn Server-Side Sorting (SSS)** cho truy vấn cụ thể.
+**Virtual List View (VLV)** is an LDAP extension using *search controls* to ask the server to return **a small window within a sorted result set**. Unlike simple pagination, VLV targets list browsing by **position** or **sort value**, with one critical requirement: **the LDAP server must support both VLV and Server-Side Sorting (SSS)** for the specific query.
 
-Bài thuộc chương **Search nâng cao** của **SPRING_LDAP**. Người học sẽ hiểu VLV request/response, cách khám phá `supportedControl` trên Root DSE, sử dụng `VirtualListViewControlAggregateDirContextProcessor` cùng `LdapTemplate`, quản lý offset và context cookie, phân biệt VLV với Simple Paged Results, xử lý server không hỗ trợ, ảnh hưởng schema/index/ACL và thiết kế kiểm thử truy cập thư mục an toàn.
+This lesson belongs to the **Advanced Search** chapter of **SPRING_LDAP**. You will understand VLV requests/responses, how to discover `supportedControl` on the Root DSE, use `VirtualListViewControlAggregateDirContextProcessor` with `LdapTemplate`, manage offsets and context cookies, distinguish VLV from Simple Paged Results, handle unsupported servers, assess schema/index/ACL impacts, and design safe directory-access tests.
 
-## 1. Bài toán: duyệt một danh sách LDAP rất lớn
+## 1. The Problem: Browsing a Very Large LDAP List
 
-Giả sử một LDAP server có DIT:
+Suppose an LDAP server has the DIT:
 
 ~~~text
 dc=example,dc=org
@@ -16,12 +16,12 @@ dc=example,dc=org
 │   ├── uid=an
 │   ├── uid=binh
 │   ├── uid=chi
-│   └── ... hàng chục nghìn entry
+│   └── ... tens of thousands of entries
 ├── ou=groups
 └── ou=services
 ~~~
 
-Một entry mẫu:
+A sample entry:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -35,62 +35,62 @@ sn: Nguyen
 mail: an@example.org
 ~~~
 
-UI yêu cầu: “Sắp theo `cn`, hiển thị 20 người một lần và có thể chuyển nhanh tới nhóm entry ở khoảng vị trí 1.001”. Có ba cách tiếp cận khác nhau:
+UI requirement: "Sort by `cn`, display 20 people at a time, and allow jumping quickly to the entries around position 1,001." There are three different approaches:
 
-| Cách tiếp cận | Server làm gì? | Hạn chế |
+| Approach | What does the server do? | Limitations |
 | --- | --- | --- |
-| Tải toàn bộ rồi cắt bằng Java | Trả tập lớn cho client | Tốn bộ nhớ/băng thông, dễ vượt size limit và quyền đọc |
-| Simple Paged Results (RFC 2696) | Trả những trang tiếp theo qua paging cookie | Phù hợp duyệt tuần tự; không phải API nhảy tới vị trí bất kỳ trong danh sách đã sắp |
-| **Virtual List View + Server-Side Sort** | Sắp tập kết quả và trả một vùng quanh vị trí/giá trị mục tiêu | Yêu cầu server hỗ trợ controls, matching/index và trạng thái điều hướng |
+| Load everything and slice in Java | Returns a huge set to the client | Consumes memory/bandwidth; easily hits size limits and read permissions |
+| Simple Paged Results (RFC 2696) | Returns sequential pages via a paging cookie | Suited for sequential iteration; not an API for jumping to an arbitrary position in a sorted list |
+| **Virtual List View + Server-Side Sort** | Sorts the result set and returns a window around a target position/value | Requires server support for controls, matching/indexes, and navigation state |
 
-VLV phù hợp với giao diện **danh sách có vị trí**; Simple Paged Results thường hợp lý hơn cho **đọc lần lượt** hoặc xử lý hàng loạt. Không cần VLV nếu mỗi truy vấn chỉ trả vài entry.
+VLV suits UIs with **positioned lists**; Simple Paged Results is usually better for **sequential reads** or batch processing. You do not need VLV when each query returns only a few entries.
 
-### VLV không thay thế search filter
+### VLV Does Not Replace a Search Filter
 
-VLV vẫn nằm trong một LDAP SearchRequest với:
+VLV still runs inside an LDAP SearchRequest with:
 
-- **Search base:** ví dụ `ou=people,dc=example,dc=org`.
-- **Search scope:** ví dụ `SUBTREE_SCOPE` để bao gồm các OU con.
-- **Filter:** ví dụ `(objectClass=inetOrgPerson)` hoặc `(&(objectClass=inetOrgPerson)(departmentNumber=DEV))`.
-- **Sorting:** thuộc tính sắp xếp được server chấp nhận, ví dụ `cn`.
-- **VLV window:** vùng kết quả mà client muốn nhận.
+- **Search base:** e.g., `ou=people,dc=example,dc=org`.
+- **Search scope:** e.g., `SUBTREE_SCOPE` to include child OUs.
+- **Filter:** e.g., `(objectClass=inetOrgPerson)` or `(&(objectClass=inetOrgPerson)(departmentNumber=DEV))`.
+- **Sorting:** a sort attribute accepted by the server, e.g., `cn`.
+- **VLV window:** the slice of results the client wants to receive.
 
-VLV **chỉ chọn cửa sổ trong tập kết quả phù hợp với filter và scope**, không phải cách bỏ qua ACL, schema hoặc mở rộng search ra ngoài base được cấp quyền.
+VLV **only selects a window from the result set matching the filter and scope**; it is not a way to bypass ACLs, schema, or expand a search outside the authorized base.
 
-## 2. VLV là control của giao thức LDAP, không phải một filter
+## 2. VLV Is an LDAP Protocol Control, Not a Filter
 
-LDAP v3 cho phép đính kèm **controls** vào một SearchRequest. VLV không phải chuỗi filter như `(uid=*)`, không phải thuộc tính bên trong entry và cũng không phải parameter HTTP của Spring Boot.
+LDAPv3 allows attaching **controls** to a SearchRequest. VLV is not a filter string like `(uid=*)`, not an attribute inside an entry, and not a Spring Boot HTTP parameter.
 
-Các OID quan trọng:
+Key OIDs:
 
 | Control | Request OID | Response OID |
 | --- | --- | --- |
 | **VLV** | `2.16.840.1.113730.3.4.9` | `2.16.840.1.113730.3.4.10` |
 | **Server-Side Sorting (SSS)** | `1.2.840.113556.1.4.473` | `1.2.840.113556.1.4.474` |
-| **Simple Paged Results** | `1.2.840.113556.1.4.319` | Cùng cơ chế control của RFC 2696 |
+| **Simple Paged Results** | `1.2.840.113556.1.4.319` | Same RFC 2696 control mechanism |
 
-**VLV không phải phần cốt lõi mà mọi LDAPv3 server bắt buộc triển khai.** Mô tả cơ chế VLV truyền thống nằm trong các tài liệu *Internet-Draft* về scrolling view; đừng gọi nó là tính năng mặc định của RFC 4511. Tính năng cụ thể có thể khác nhau theo sản phẩm server, phiên bản, plugin/index và chính sách quản trị.
+**VLV is not a core feature every LDAPv3 server is required to implement.** Traditional VLV mechanics are described in scrolling-view *Internet-Draft* documents; do not call it a mandatory default feature of RFC 4511. Specific behavior can vary by server product, version, plugins/indexes, and administrative policy.
 
-Điểm mấu chốt trong mô hình VLV truyền thống: **một VLV request phải đi kèm Server-Side Sorting request**. Nếu không, server có thể báo lỗi `sortControlMissing (60)` trong VLV response hoặc từ chối yêu cầu.
+The crucial rule in the traditional VLV model: **a VLV request must be accompanied by a Server-Side Sorting request**. Otherwise, the server may report `sortControlMissing (60)` in the VLV response or reject the request.
 
 ~~~mermaid
 sequenceDiagram
-    participant UI as UI điều hướng
+    participant UI as Navigation UI
     participant App as Spring LDAP service
     participant LDAP as LDAP server
-    UI->>App: Lấy 20 entry quanh offset=101
+    UI->>App: Fetch 20 entries around offset=101
     App->>LDAP: Search(base, scope, filter) + SSS(cn) + VLV(offset=101)
-    LDAP->>LDAP: Lọc theo ACL/filter; sắp và chọn cửa sổ
-    LDAP-->>App: SearchResultEntry[] và response controls
-    App->>App: Kiểm tra SSS/VLV result, contentCount/contextID
-    App-->>UI: 20 hàng + metadata của cửa sổ
+    LDAP->>LDAP: Filter by ACL/filter; sort and slice window
+    LDAP-->>App: SearchResultEntry[] and response controls
+    App->>App: Check SSS/VLV result, contentCount/contextID
+    App-->>UI: 20 rows + window metadata
 ~~~
 
-**Không sắp lại toàn bộ một trang đã trả về rồi coi đó là server-side sort.** VLV dựa trên thứ tự do server tạo cho **toàn bộ tập kết quả**, còn sắp từng cửa sổ ở Java có thể làm các trang không nhất quán.
+**Never re-sort a single returned page in Java and treat that as server-side sorting.** VLV relies on the server-computed order of the **entire result set**, whereas sorting individual windows in Java makes pages inconsistent.
 
-## 3. Các thành phần của VLV request
+## 3. Components of a VLV Request
 
-Mô hình điều khiển VLV request thường được mô tả dưới dạng:
+The VLV request control model is typically described as:
 
 ~~~text
 VirtualListViewRequest ::= SEQUENCE {
@@ -98,8 +98,8 @@ VirtualListViewRequest ::= SEQUENCE {
     afterCount   INTEGER,
     target       CHOICE {
         byOffset {
-            offset        INTEGER,  -- vị trí 1-based
-            contentCount  INTEGER   -- thông tin về tổng số trước đó
+            offset        INTEGER,  -- 1-based position
+            contentCount  INTEGER   -- previously known total size info
         },
         greaterThanOrEqual AssertionValue
     },
@@ -107,51 +107,51 @@ VirtualListViewRequest ::= SEQUENCE {
 }
 ~~~
 
-Các trường:
+Fields:
 
-| Trường | Ý nghĩa thực hành |
+| Field | Practical meaning |
 | --- | --- |
-| **`beforeCount`** | Số entry yêu cầu lấy **trước** mục tiêu |
-| **`afterCount`** | Số entry yêu cầu lấy **sau** mục tiêu |
-| **`target.byOffset.offset`** | Vị trí mục tiêu trong tập đã sắp, **đếm từ 1** |
-| **`target.byOffset.contentCount`** | Thông tin kích thước danh sách client đã biết; `0` có thể biểu diễn chưa biết |
-| **`target.greaterThanOrEqual`** | Chọn vùng dựa trên giá trị so sánh theo sort order thay vì số thứ tự |
-| **`contextID`** | Dữ liệu trạng thái opaque do server cung cấp để liên hệ các lượt duyệt, nếu có |
+| **`beforeCount`** | Number of entries requested **before** the target |
+| **`afterCount`** | Number of entries requested **after** the target |
+| **`target.byOffset.offset`** | Target position in the sorted set, **1-based** |
+| **`target.byOffset.contentCount`** | List size info known by the client; `0` can represent unknown |
+| **`target.greaterThanOrEqual`** | Selects the window by comparing a value in sort order instead of numeric position |
+| **`contextID`** | Opaque state data provided by the server to link browsing steps, if present |
 
-Ví dụ: danh sách có các vị trí `1..1000`, người dùng muốn cửa sổ quanh mục tiêu `101`:
+Example: a list has positions `1..1000`, and the user wants a window around target `101`:
 
 ~~~text
 targetOffset = 101
 beforeCount = 2
 afterCount  = 3
 
-Các vị trí mong đợi (nếu đủ entry):
+Expected positions (if enough entries exist):
 99, 100, [101], 102, 103, 104
 ~~~
 
-Ở ví dụ trên, cửa sổ có **tối đa 6 entry** vì tính cả entry mục tiêu: `2 + 1 + 3`. Gần đầu/cuối danh sách, server có thể trả ít hơn hoặc điều chỉnh vị trí hiệu lực theo khả năng/protocol.
+In the example above, the window contains **at most 6 entries** because it includes the target entry itself: `2 + 1 + 3`. Near the start or end of the list, the server may return fewer entries or adjust the effective position per its capabilities/protocol.
 
-### Offset 1-based và lỗi off-by-one
+### 1-Based Offset and Off-by-One Errors
 
-Trong web frontend, mảng và trang thường được đánh số từ **0**, trong khi `byOffset.offset` của VLV bắt đầu ở **1**.
+In web frontends, arrays and pages are usually indexed from **0**, whereas VLV's `byOffset.offset` starts at **1**.
 
-| UI | VLV target offset minh họa |
+| UI | Illustrative VLV target offset |
 | --- | --- |
-| Dòng đầu tiên, index `0` | `1` |
-| Dòng thứ 21, index `20` | `21` |
-| Dòng thứ 101, index `100` | `101` |
+| First row, index `0` | `1` |
+| 21st row, index `20` | `21` |
+| 101st row, index `100` | `101` |
 
-Nếu UI chia trang 20 dòng và trang đầu được đánh số 0, vị trí bắt đầu của trang `pageIndex` là `pageIndex * 20 + 1`. Phải kiểm soát overflow và giới hạn offset hợp lệ; không cộng một cách tùy tiện cho mọi trường hợp.
+If the UI paginates 20 rows per page and the first page is numbered 0, the starting position for `pageIndex` is `pageIndex * 20 + 1`. Always check for overflow and valid offset bounds; never add blindly in all cases.
 
-### Chọn theo giá trị, không chỉ theo offset
+### Selecting by Value, Not Only by Offset
 
-`greaterThanOrEqual` hữu ích cho hành vi “nhảy tới phần danh sách bắt đầu gần chữ N” khi điều kiện sắp xếp phù hợp. Đây **không phải filter equality trên thuộc tính**, mà là cách chọn vị trí dựa vào giá trị trong thứ tự sắp của VLV.
+`greaterThanOrEqual` is useful for behaviors like "jump to the part of the list starting near the letter N" when the sort criterion matches. This is **not an attribute equality filter**, but a way to locate a position based on value within VLV's sort order.
 
-Không phải API client nào cũng cung cấp cùng mức hỗ trợ cho cả hai cách chọn mục tiêu. Nếu chỉ dùng API processor của Spring LDAP trong ví dụ bên dưới, ta tập trung vào **cửa sổ theo offset**; muốn gửi assertion target kiểu khác có thể cần API/control cụ thể của client hoặc provider.
+Not every client API offers equal support for both target-selection modes. When using Spring LDAP's processor API in the examples below, we focus on **offset-based windows**; sending other assertion target types may require client- or provider-specific APIs/controls.
 
-## 4. VLV response: vị trí, số lượng và context cookie
+## 4. VLV Response: Position, Count, and Context Cookie
 
-Một VLV response control có thể trả:
+A VLV response control may return:
 
 ~~~text
 VirtualListViewResponse ::= SEQUENCE {
@@ -162,75 +162,75 @@ VirtualListViewResponse ::= SEQUENCE {
 }
 ~~~
 
-| Trường | Cách diễn giải |
+| Field | Interpretation |
 | --- | --- |
-| `targetPosition` | Vị trí mục tiêu server đã xác định trong tập kết quả |
-| `contentCount` | Số lượng/kích thước danh sách theo response; có thể là thông tin ước tính tùy server |
-| `virtualListViewResult` | Trạng thái xử lý VLV, không nên bỏ qua |
-| `contextID` | Token opaque mà server có thể trả để client dùng ở các yêu cầu tiếp theo |
+| `targetPosition` | Target position determined by the server in the result set |
+| `contentCount` | List count/size from the response; may be an estimate depending on the server |
+| `virtualListViewResult` | VLV processing status; must not be ignored |
+| `contextID` | Opaque token the server may return for the client to pass in subsequent requests |
 
-**`contentCount` không phải bản cam kết tổng số vĩnh viễn hoặc một snapshot bất biến.** Khi entry được thêm/xóa, filter thay đổi, quyền người dùng đổi hoặc truy vấn đi qua server/replica khác, tổng số và vị trí có thể thay đổi. Một server cũng có thể cung cấp giá trị ước lượng.
+**`contentCount` is not a permanent total guarantee or an immutable snapshot.** When entries are added/deleted, filters change, user permissions change, or queries hit another server/replica, totals and positions can shift. A server may also return an estimated count.
 
-Một số VLV-specific result cần lưu ý:
+Notable VLV-specific result codes:
 
-- `success (0)` — control được xử lý thành công.
-- `sortControlMissing (60)` — thiếu Server-Side Sort request bắt buộc.
-- `offsetRangeError (61)` — offset được yêu cầu nằm ngoài phạm vi hợp lệ của server/tập kết quả.
-- Các trạng thái giới hạn như thời gian, quyền, busy hoặc unwilling-to-perform có thể được trả về tùy triển khai.
+- `success (0)` — control processed successfully.
+- `sortControlMissing (60)` — mandatory Server-Side Sort request missing.
+- `offsetRangeError (61)` — requested offset falls outside the valid range of the server/result set.
+- Limit statuses such as time limit, access rights, busy, or unwilling-to-perform may also be returned depending on implementation.
 
-**Lỗi VLV trong response control không nhất thiết xuất hiện như một exception Java cho toàn bộ search.** Ứng dụng phải kiểm tra phản hồi của control, trạng thái SSS và những lỗi mà processor/client phơi bày, thay vì giả định có `List` là đủ.
+**A VLV error in the response control does not necessarily surface as a Java exception for the entire search.** The application must inspect the control response, SSS status, and errors exposed by the processor/client, rather than assuming a returned `List` suffices.
 
-### Context cookie không phải Paged Results cookie
+### Context Cookie Is Not a Paged Results Cookie
 
-VLV `contextID` là dữ liệu nhị phân opaque, có thể được Spring LDAP đưa vào `VirtualListViewResultsCookie`. Nó **khác** cookie của Simple Paged Results (RFC 2696) và không được đổi qua lại giữa hai API.
+VLV `contextID` is opaque binary data, which Spring LDAP can wrap in `VirtualListViewResultsCookie`. It is **different** from the Simple Paged Results (RFC 2696) cookie and must never be swapped between the two APIs.
 
-Khi dùng cookie:
+When handling the cookie:
 
-- Giữ nguyên bytes do server trả về; không phân tích, tự tăng số hoặc sửa nội dung.
-- Chỉ dùng lại với **ngữ cảnh truy vấn tương thích**: cùng base, scope, filter, sort, danh tính và server/session theo chính sách.
-- Không mặc định cookie tồn tại, không hết hạn hoặc dùng được trên replica khác.
-- Không dùng cookie làm access token, không ghi nó vào log công khai; ứng dụng vẫn cần phân quyền chính xác.
-- Khi cookie hết hiệu lực hoặc dữ liệu thay đổi quá nhiều, sẵn sàng tạo lại một phiên duyệt thay vì lặp vô hạn.
+- Preserve the exact bytes returned by the server; never parse, increment, or alter its contents.
+- Reuse it only with a **compatible query context**: same base, scope, filter, sort, identity, and server/session per policy.
+- Never assume the cookie persists forever, never expires, or works across replicas.
+- Never treat the cookie as an access token or print it into public logs; the application still needs proper authorization.
+- When the cookie expires or data changes too much, be prepared to restart a browsing session rather than looping infinitely.
 
-## 5. Yêu cầu bắt buộc ở LDAP server
+## 5. Mandatory Requirements on the LDAP Server
 
-VLV là tính năng **server-side**. Việc thêm dependency Spring LDAP hoặc tạo `DirContextProcessor` **không tự bật VLV cho server**.
+VLV is a **server-side** feature. Adding the Spring LDAP dependency or instantiating a `DirContextProcessor` **does not enable VLV on the server**.
 
-Thông thường cần kiểm tra các nhóm điều kiện:
+You normally need to verify these requirements:
 
-| Điều kiện | Vì sao quan trọng |
+| Requirement | Why it matters |
 | --- | --- |
-| LDAP server công bố hỗ trợ VLV request OID | Client biết có thể gửi control |
-| Server cũng hỗ trợ SSS request OID | VLV cần thứ tự kết quả phía server |
-| User bind được phép search và sử dụng controls | ACL/giới hạn quản trị có thể chặn một số thao tác |
-| Sort key được schema hỗ trợ | Matching rule/ordering của thuộc tính ảnh hưởng việc sort |
-| Index/cấu hình cho filter và sort phù hợp | Server có thể yêu cầu VLV/sort index hoặc áp limit khi quá tải |
-| Search base/scope hợp lệ | Control không thay thế DN, search filter, subtree và permission |
-| Kết quả không vượt ngưỡng bộ nhớ, CPU, thời gian của server | Một cửa sổ nhỏ vẫn có thể cần server xử lý tập lớn |
-| Response controls được client đọc và kiểm tra | Không bỏ qua lỗi sort hoặc VLV |
+| LDAP server advertises the VLV request OID | Lets clients know the control can be sent |
+| Server also supports the SSS request OID | VLV requires server-side result ordering |
+| Bind user is permitted to search and use controls | ACLs/administrative limits can block certain operations |
+| Sort key is supported by the schema | Attribute ordering/matching rules affect sorting |
+| Appropriate indexes/config for filter and sort | Servers may require VLV/sort indexes or impose limits under load |
+| Valid search base/scope | Controls do not replace DNs, search filters, subtrees, and permissions |
+| Execution stays within server memory, CPU, and time thresholds | Even a small window may require the server to process a large set |
+| Response controls are read and checked by the client | Never ignore sort or VLV errors |
 
-**Có OID trong Root DSE là tín hiệu cần thiết để khám phá khả năng, không phải bảo đảm mọi kiểu VLV search đều chạy thành công.** Server có thể cần index riêng, cho phép VLV trên một số base/attribute nhất định, hoặc chặn truy vấn rộng. Một proxy/virtual directory cũng có thể xử lý controls khác với backend.
+**Seeing the OID in Root DSE is a necessary discovery signal, not a guarantee that every VLV search will succeed.** The server may require dedicated indexes, restrict VLV to specific bases/attributes, or reject broad queries. A proxy or virtual directory may also handle controls differently from the backend.
 
-### Không suy luận theo tên nhà cung cấp
+### Do Not Infer Support From Vendor Name Alone
 
-Một số LDAP server hỗ trợ VLV trực tiếp, một số hỗ trợ trong phiên bản/cấu hình nhất định, số khác không hỗ trợ hoặc cần plugin/index. Cách xử lý đúng là **đọc capabilities của endpoint cụ thể đang kết nối, rồi kiểm thử truy vấn thật**. Không khẳng định “cứ dùng Active Directory/OpenLDAP/LDAP bất kỳ là VLV hoạt động” khi chưa xác minh đúng phiên bản và cấu hình.
+Some LDAP servers support VLV out of the box, some support it in specific versions/configurations, and others do not support it or require plugins/indexes. The right approach is to **read capabilities from the actual endpoint you connect to and test real queries**. Never claim "any Active Directory/OpenLDAP/LDAP server works with VLV" without verifying the exact version and configuration.
 
-## 6. Khám phá khả năng bằng Root DSE
+## 6. Discovering Capabilities via the Root DSE
 
-**Root DSE** là entry đặc biệt có DN rỗng `""` ở gốc server, khác với naming context như `dc=example,dc=org`. Nó thường công bố các giá trị `supportedControl`.
+The **Root DSE** is the special entry with empty DN `""` at the server root, distinct from naming contexts like `dc=example,dc=org`. It commonly publishes `supportedControl` values.
 
-Cần tìm ít nhất:
+Look for at least:
 
 ~~~text
 supportedControl: 2.16.840.1.113730.3.4.9
 supportedControl: 1.2.840.113556.1.4.473
 ~~~
 
-Lưu ý **Root DSE không phải entry ở `dc=example,dc=org`**. Nếu `LdapContextSource` của ứng dụng có `base=dc=example,dc=org`, tìm bằng `.base("")` trong query builder có thể vẫn ở naming context root theo cấu hình chứ không chắc là Root DSE. Vì vậy nên dùng kết nối/công cụ cho phép truy vấn DN rỗng ở cấp server.
+Note that **the Root DSE is not the entry at `dc=example,dc=org`**. If the application's `LdapContextSource` sets `base=dc=example,dc=org`, querying `.base("")` in a query builder may still target the configured naming context root rather than the Root DSE. Therefore, use a connection or tool capable of querying the empty DN at the server root level.
 
-### Kiểm tra với `ldapsearch` trong môi trường lab
+### Checking With `ldapsearch` in a Lab Environment
 
-Lệnh minh họa với bộ công cụ OpenLDAP:
+Illustrative command using OpenLDAP utilities:
 
 ~~~bash
 ldapsearch -x \
@@ -238,7 +238,7 @@ ldapsearch -x \
   -s base -b "" supportedControl
 ~~~
 
-Nếu server yêu cầu xác thực để đọc Root DSE, dùng tài khoản read-only và nhập password qua prompt an toàn:
+If the server requires authentication to read the Root DSE, use a read-only account and enter the password via a safe prompt:
 
 ~~~bash
 ldapsearch -x \
@@ -247,57 +247,57 @@ ldapsearch -x \
   -W -s base -b "" supportedControl
 ~~~
 
-Lệnh này chỉ **đọc metadata**, không ghi thư mục. Phải cấu hình CA/trust store phù hợp và **không tắt kiểm tra TLS** để cố vượt lỗi chứng chỉ. Tham số `-W` yêu cầu nhập password tương tác, không đưa secret vào lịch sử shell.
+This command only **reads metadata** and writes nothing to the directory. Configure the proper CA/truststore and **never disable TLS verification** to bypass certificate errors. The `-W` flag prompts interactively for the password, keeping secrets out of shell history.
 
-Khi nhìn response:
+When reading the response:
 
-- Có **cả** VLV request OID và SSS request OID → có cơ sở thử VLV trên directory lab.
-- Có SSS nhưng **không có VLV** → chỉ dùng server-side sort hoặc cách phân trang khác; không coi VLV là mặc định.
-- Không thấy `supportedControl` → cần xem quyền đọc Root DSE, proxy, phiên bản server và tài liệu chính thức. Không tự động diễn giải “trống” thành “hỗ trợ”.
-- Có OID nhưng request thực tế lỗi → kiểm tra index, giới hạn, quyền, sort key và response control trước khi quyết định bật tính năng.
+- **Both** VLV request OID and SSS request OID present → viable basis to test VLV in the lab directory.
+- SSS present **without VLV** → use server-side sorting or another pagination mechanism; do not assume VLV by default.
+- No `supportedControl` visible → check Root DSE read permissions, proxies, server version, and official docs. Never interpret "empty" as "supported."
+- OIDs present yet real requests fail → check indexes, limits, permissions, sort keys, and response controls before enabling the feature.
 
-### Tách kiểm tra capability khỏi request nghiệp vụ
+### Separate Capability Checks From Business Requests
 
-Nên khám phá capability ở bước khởi tạo hoặc kiểm tra sức khỏe có kiểm soát, cache theo endpoint/cấu hình với thời hạn phù hợp. Khi cluster có nhiều LDAP backend, **khả năng hỗ trợ có thể không đồng nhất**: request VLV gửi tới một replica khác có thể không xử lý như server đầu tiên.
+Discover capabilities during startup or controlled health checks, caching per endpoint/configuration with an appropriate TTL. In a cluster with multiple LDAP backends, **support may be heterogeneous**: a VLV request routed to another replica might not behave identically to the first server.
 
-Không nên mở một search dữ liệu lớn trên mỗi request HTTP chỉ để “thử xem server có hỗ trợ VLV không”. Hãy kiểm tra capability, giới hạn phạm vi và có fallback được thiết kế trước.
+Avoid running a large data search on every HTTP request just to "test whether the server supports VLV." Check capabilities proactively, bound scope, and prepare a fallback in advance.
 
-## 7. Spring LDAP đã có processor hỗ trợ VLV
+## 7. Spring LDAP Processors Supporting VLV
 
-Spring LDAP cung cấp các class trong package `org.springframework.ldap.control`:
+Spring LDAP provides classes in `org.springframework.ldap.control`:
 
-| Lớp | Vai trò |
+| Class | Role |
 | --- | --- |
-| `VirtualListViewControlDirContextProcessor` | Xử lý request/response VLV |
-| `SortControlDirContextProcessor` | Xử lý Server-Side Sort |
-| **`VirtualListViewControlAggregateDirContextProcessor`** | Gộp processor VLV và processor Sort bắt buộc |
-| `VirtualListViewResultsCookie` | Giữ context cookie, target position và content count từ response |
-| `PagedResultsDirContextProcessor` | Cơ chế **Simple Paged Results**, khác VLV |
+| `VirtualListViewControlDirContextProcessor` | Handles VLV requests/responses |
+| `SortControlDirContextProcessor` | Handles Server-Side Sort |
+| **`VirtualListViewControlAggregateDirContextProcessor`** | Combines the VLV processor and the required Sort processor |
+| `VirtualListViewResultsCookie` | Holds the context cookie, target position, and content count from the response |
+| `PagedResultsDirContextProcessor` | **Simple Paged Results** mechanism, distinct from VLV |
 
-Dùng **aggregate processor** là phương án đơn giản khi cần VLV và SSS cùng nhau. `LdapTemplate.search(...)` có overload nhận `DirContextProcessor`; Spring LDAP gọi processor trước và sau search để gắn request controls rồi đọc response controls.
+Using the **aggregate processor** is the straightforward option when VLV and SSS are needed together. `LdapTemplate.search(...)` has overloads accepting a `DirContextProcessor`; Spring LDAP calls the processor before and after the search to attach request controls and read response controls.
 
-Đây **không** phải cú pháp `LdapQueryBuilder.where(...).is(...)`. Query builder xác định filter/base/scope; processor gắn **controls bổ sung vào cùng search request**.
+This is **not** `LdapQueryBuilder.where(...).is(...)` syntax. The query builder defines filter/base/scope; the processor attaches **additional controls to that search request**.
 
-### Thứ tự công việc trong một lần search
+### Execution Order Within a Single Search
 
 ~~~text
 LdapTemplate.search(base, filter, SearchControls, mapper, processor)
-  ├─ Lấy context từ ContextSource
+  ├─ Acquire context from ContextSource
   ├─ processor.preProcess(context)
-  │    └─ Thêm Sort request + VLV request vào LdapContext
-  ├─ Gửi SearchRequest
-  ├─ Duyệt các SearchResultEntry của cửa sổ
-  ├─ mapper chuyển entry thành Java DTO
+  │    └─ Add Sort request + VLV request to LdapContext
+  ├─ Send SearchRequest
+  ├─ Iterate SearchResultEntry items in the window
+  ├─ mapper converts each entry to a Java DTO
   ├─ processor.postProcess(context)
-  │    └─ Đọc response controls và cookie/trạng thái
-  └─ Trả DTO và metadata cho service
+  │    └─ Read response controls and cookie/status
+  └─ Return DTOs and metadata to the service
 ~~~
 
-Processor có **trạng thái gắn với một lần search**, nên tạo mới cho mỗi request/cửa sổ. Không lưu một instance processor mutable trong singleton rồi dùng chung cho các thread.
+The processor holds **state tied to a single search**, so instantiate a new one per request/window. Never store a mutable processor instance in a singleton shared across threads.
 
-## 8. Ví dụ Java: lấy cửa sổ đầu tiên bằng Spring LDAP
+## 8. Java Example: Fetching the First Window With Spring LDAP
 
-Giả sử `LdapContextSource.base=dc=example,dc=org`; tài khoản dịch vụ chỉ có quyền search dưới `ou=people` và server hỗ trợ VLV/SSS cho thuộc tính `cn`.
+Assume `LdapContextSource.base=dc=example,dc=org`, the service account has search rights only under `ou=people`, and the server supports VLV/SSS for the `cn` attribute.
 
 ~~~java
 import java.util.List;
@@ -334,7 +334,7 @@ public class PersonDirectoryBrowser {
         });
         controls.setTimeLimit(3000);
 
-        // Aggregate kết hợp Sort(cn) với VLV.
+        // Aggregate combines Sort(cn) with VLV.
         VirtualListViewControlAggregateDirContextProcessor processor =
                 new VirtualListViewControlAggregateDirContextProcessor(
                         "cn", pageSize);
@@ -370,32 +370,32 @@ public class PersonDirectoryBrowser {
 }
 ~~~
 
-**Điều kiện để chạy:** ứng dụng đã cung cấp bean `LdapTemplate` sử dụng `ContextSource` hợp lệ; server thật sự hỗ trợ hai control; phiên bản Spring LDAP chứa các class trên; schema cho phép đọc/sort thuộc tính `cn`; ACL/TLS/limit của server phù hợp.
+**Conditions to run:** the application provides an `LdapTemplate` bean backed by a valid `ContextSource`; the server actually supports both controls; your Spring LDAP version contains these classes; schema permits reading/sorting `cn`; and server ACLs/TLS/limits are satisfied.
 
-Giải thích:
+Explanation:
 
-1. `SearchControls.SUBTREE_SCOPE` tìm trong cả subtree của `ou=people`.
-2. `setReturningAttributes(...)` chỉ tải những field cần để hiển thị; `mail` có thể không có nên mapper cho phép `null`.
-3. Filter cố định chọn người dùng theo `objectClass`. Với filter động, dùng `LdapQueryBuilder` hoặc filter builder để escape dữ liệu thay vì nối text.
-4. Aggregate processor **gửi Sort và VLV cùng nhau**, không cần người viết tự mã hóa BER của VLV control.
-5. `cookie.getContentCount()` là **giá trị được server báo trong response**, không phải số lượng chính xác bảo đảm cho mọi thời điểm.
-6. `entry.getDn()` là DN trong ngữ cảnh Spring LDAP; phải hiểu base của `ContextSource` trước khi dùng làm định danh ở hệ thống khác.
-7. Trong ví dụ, server chịu trách nhiệm chọn cửa sổ và sắp xếp; mapper chỉ chuyển entry được trả về thành DTO.
+1. `SearchControls.SUBTREE_SCOPE` searches across the entire `ou=people` subtree.
+2. `setReturningAttributes(...)` loads only fields needed for display; `mail` may be absent so the mapper allows `null`.
+3. A static filter selects users by `objectClass`. For dynamic filters, use `LdapQueryBuilder` or filter builders to escape values rather than concatenating strings.
+4. The aggregate processor **sends Sort and VLV together**, without requiring you to hand-encode BER for the VLV control.
+5. `cookie.getContentCount()` is **the value reported by the server in the response**, not a guaranteed exact count at all times.
+6. `entry.getDn()` is the DN in Spring LDAP's context; understand `ContextSource`'s base before using it as an identifier in another system.
+7. In this example, the server selects the window and sorts; the mapper only converts returned entries into DTOs.
 
-**Điểm cần điều chỉnh cho production:** mã trên minh họa happy path và việc có cookie không thay thế kiểm tra trạng thái sort/VLV. Với triển khai thực tế, cần phát hiện và phân loại response control lỗi, điều kiện unsupported, timeout, cookie không hợp lệ, trạng thái 0 entry và server-side limits. Không đưa `VirtualListViewResultsCookie` thô vào JSON cho frontend; quản lý nó ở tầng backend với quyền và thời hạn phù hợp.
-## 9. Chuyển sang cửa sổ tiếp theo và dùng metadata của server
+**Adjustments needed for production:** the code above illustrates the happy path, and having a cookie does not replace checking sort/VLV status. In real deployments, detect and classify response control errors, unsupported conditions, timeouts, invalid cookies, zero-entry states, and server-side limits. Never serialize raw `VirtualListViewResultsCookie` into frontend JSON; manage it on the backend with proper permissions and expiration.
+## 9. Moving to the Next Window and Using Server Metadata
 
-Với API Spring LDAP được trình bày ở mục 8, aggregate processor còn có constructor nhận:
+In the Spring LDAP API shown in section 8, the aggregate processor also offers a constructor taking:
 
 ~~~java
 new VirtualListViewControlAggregateDirContextProcessor(
         sortKey, pageSize, targetOffset, listSize, previousCookie);
 ~~~
 
-Ví dụ user muốn chuyển tới vị trí **21** trong danh sách đã sắp `cn`, với `pageSize=20` và kết quả cửa sổ trước đó được lưu trong `previous`:
+For example, the user wants to jump to position **21** in the `cn`-sorted list with `pageSize=20` and the previous window's result held in `previous`:
 
 ~~~java
-// Phương thức thêm vào PersonDirectoryBrowser ở mục 8.
+// Method added to PersonDirectoryBrowser from section 8.
 public VlvWindow windowAt(int targetOffset, VlvWindow previous) {
     final int pageSize = 20;
 
@@ -447,26 +447,26 @@ public VlvWindow windowAt(int targetOffset, VlvWindow previous) {
 }
 ~~~
 
-Đoạn này minh họa **chỉ một lượt tiếp theo**; `previous` ở đây là kết quả của cùng bộ base/filter/sort và danh tính truy vấn. Trong thực tế cần kiểm tra trạng thái VLV/SSS, khả năng cookie đã hết hiệu lực và tính hợp lệ của metadata trước khi điều hướng.
+This snippet illustrates **just a single follow-up step**; `previous` here comes from the exact same base/filter/sort and query identity. In production, verify VLV/SSS status, handle possible cookie expiration, and validate metadata before navigating.
 
-Những nguyên tắc quan trọng khi sử dụng đoạn mã:
+Important rules when using this code:
 
-- `targetOffset` là vị trí **1-based**; với 20 entry một cửa sổ, các vị trí bắt đầu lý tưởng lần lượt là `1`, `21`, `41`.
-- `listSize` là thông tin `contentCount` từ response trước, **không tự lấy `rows.size()` làm tổng danh sách**.
-- `previous.cookie()` là wrapper của server context ID và metadata, **không phải** cookie của HTTP browser.
-- Các thuộc tính trong projection, filter, scope và sort phải tương thích với phiên duyệt; không dùng cookie của `ou=people` cho `ou=groups`.
-- Giới hạn offset tại API để tránh yêu cầu phi lý hoặc gây tải không cần thiết; giá trị 100.000 là **chính sách minh họa**, không phải giới hạn của giao thức.
-- Nếu server thay đổi danh sách hoặc cookie không còn hợp lệ, ứng dụng cần cơ chế **tạo lại lượt duyệt**, thông báo UI hoặc chọn cách phân trang khác.
+- `targetOffset` is **1-based**; with 20 entries per window, ideal starting offsets are `1`, `21`, `41`, etc.
+- `listSize` is the `contentCount` from the previous response; **never substitute `rows.size()` as the total list size**.
+- `previous.cookie()` wraps the server context ID and metadata—it is **not** an HTTP browser cookie.
+- Projected attributes, filter, scope, and sort must stay compatible with the browsing session; never reuse an `ou=people` cookie for `ou=groups`.
+- Bound the offset at the API layer to prevent absurd requests or unnecessary load; `100,000` is an **illustrative policy**, not a protocol limit.
+- If the server mutates the list or the cookie becomes invalid, the application needs a mechanism to **restart the browsing session**, inform the UI, or switch to another paging approach.
 
-### Nếu UI muốn nhảy tới trang rất xa
+### What If the UI Wants to Jump Very Far Ahead?
 
-VLV cho phép thể hiện mong muốn chọn vùng ở một vị trí cụ thể mà không nhất thiết phải lấy tất cả các trang trước đó. Tuy vậy, điều này **không đồng nghĩa độ phức tạp O(1)** hay chi phí không đổi: server có thể phải lọc/sắp xếp tập kết quả hoặc dùng index đã xây dựng.
+VLV expresses the desire to select a window at a given position without necessarily fetching every preceding page. Still, this **does not mean O(1) complexity** or constant cost: the server may still have to filter/sort the result set or consult prebuilt indexes.
 
-Một số server chỉ hỗ trợ tốt VLV khi sort key và search filter được index phù hợp; với truy vấn rất rộng, việc nhảy xa có thể bị từ chối vì size/time/admin limit.
+Some servers only perform VLV efficiently when both the sort key and search filter are properly indexed; for very broad queries, distant jumps may be rejected due to size/time/admin limits.
 
-## 10. Đảm bảo thứ tự nhất quán: sort key, matching rule và index
+## 10. Ensuring Consistent Ordering: Sort Keys, Matching Rules, and Indexes
 
-VLV chỉ có ý nghĩa khi server tạo thứ tự sắp xếp tương đối ổn định. Với tên người dùng, hai entry có thể có cùng `cn`:
+VLV is meaningful only when the server produces a relatively stable sort order. With user names, two entries can share the same `cn`:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -478,95 +478,95 @@ cn: Nguyen Van An
 uid: an.hr
 ~~~
 
-Nếu sort chỉ theo `cn`, hai entry này **bằng nhau theo khóa sắp xếp**. Thứ tự giữa chúng có thể không được xác định rõ, dẫn tới hiện tượng một dòng nằm ở hai cửa sổ khác nhau hoặc bị bỏ qua khi dữ liệu thay đổi.
+If sorted only by `cn`, these two entries **tie on the sort key**. Their relative order may be unspecified, causing one row to appear in two different windows or be skipped when data changes.
 
-| Vấn đề | Hệ quả | Thiết kế phù hợp |
+| Issue | Consequence | Appropriate design |
 | --- | --- | --- |
-| Sort key không duy nhất | Thứ tự giữa các entry cùng giá trị có thể không ổn định | Dùng khóa phụ hoặc khóa định danh ổn định khi API/server hỗ trợ |
-| Sort key không có giá trị trên mọi entry | Vị trí không dễ dự đoán | Chọn filter/dữ liệu bảo đảm thuộc tính sort, hoặc có quy tắc thiếu giá trị |
-| Schema/matching rule khác kỳ vọng | Chữ hoa/thường hoặc thứ tự ký tự có thể khác UI | Kiểm thử với schema/server đang vận hành |
-| Sort không có index phù hợp | CPU/memory cao hoặc lỗi server limit | Trao đổi quản trị viên về index/sort configuration |
-| Dữ liệu cập nhật trong khi duyệt | Offset bị dịch, có thể lặp/bỏ entry | Chấp nhận consistency phù hợp hoặc dùng cơ chế session/cookie do server hỗ trợ |
-| Sắp xếp một trang ở Java | Không tạo thứ tự toàn cục | Dựa vào Server-Side Sort của cùng SearchRequest |
+| Non-unique sort key | Order among tied entries can be unstable | Use a secondary key or stable identifier when supported by API/server |
+| Sort key missing on some entries | Positions become unpredictable | Filter/enforce data so sort attributes exist, or define missing-value rules |
+| Unexpected schema/matching rule | Case sensitivity or character order differs from UI | Test against the actual schema/server in operation |
+| Sort lacks a proper index | High CPU/memory or server limit errors | Coordinate with admins on index/sort configuration |
+| Data updated during browsing | Offsets shift; entries may duplicate or disappear | Accept appropriate consistency or use server-supported session/cookie mechanisms |
+| Sorting a single page in Java | Does not create a global order | Rely on Server-Side Sort within the same SearchRequest |
 
-Spring LDAP aggregate processor nhận một `sortKey` dạng String; nếu nghiệp vụ yêu cầu **tie-breaker nhiều khóa**, phải xem khả năng của Server-Side Sort API/provider và cấu hình processor phù hợp. Không tự khẳng định một khóa `cn` luôn tạo tổng thứ tự duy nhất.
+Spring LDAP's aggregate processor accepts a single `String` `sortKey`; if business logic requires a **multi-key tie-breaker**, check the capabilities of the Server-Side Sort API/provider and configure an appropriate processor. Never assume a single `cn` key always yields a strict total order.
 
-### VLV và phân quyền
+### VLV and Access Control
 
-Một server có thể không cho tài khoản bind đọc một số thuộc tính. Nếu ứng dụng sắp theo thuộc tính bị ACL che hoặc một thuộc tính nội bộ nhạy cảm, hành vi tìm kiếm có thể không giống khi dùng tài khoản quản trị.
+A server may deny the bind account read access to certain attributes. If the application sorts on an ACL-hidden attribute or a sensitive internal attribute, search behavior may differ from running as an administrator.
 
-Chỉ yêu cầu những thuộc tính cần hiển thị, nhưng vẫn phải bảo đảm sort key hợp lệ và có quyền sử dụng. Không tăng bind account lên toàn quyền chỉ để “cho VLV hoạt động”.
+Request only attributes needed for display, while ensuring the sort key is valid and authorized. Never elevate the bind account to full admin privileges just to "make VLV work."
 
-## 11. So sánh VLV với Simple Paged Results
+## 11. Comparing VLV With Simple Paged Results
 
-Hai cơ chế này cùng giảm số entry trả về **mỗi lần**, nhưng không nên đánh đồng:
+Both mechanisms reduce the number of entries returned **per call**, yet they should not be equated:
 
-| Tiêu chí | Virtual List View + SSS | Simple Paged Results |
+| Criterion | Virtual List View + SSS | Simple Paged Results |
 | --- | --- | --- |
-| Trọng tâm | **Cửa sổ tại một vị trí** trong danh sách đã sắp | **Duyệt tiếp** qua các trang |
-| Giao thức | VLV controls và Sort control | RFC 2696, OID `1.2.840.113556.1.4.319` |
-| Có nhảy tới vị trí `1.001`? | Có thể, nếu server hỗ trợ và đủ điều kiện | Không được bảo đảm bằng cookie paging |
-| Bắt buộc Server-Side Sort? | **Có** theo mô hình VLV | Không bắt buộc bởi RFC 2696, dù sort có thể cần cho UI |
-| Metadata tổng số | `contentCount` của VLV, có thể là ước lượng | Cookie và thông tin kích thước nếu server cung cấp |
-| Token trạng thái | VLV `contextID` | Paged Results cookie riêng |
-| Phù hợp | LDAP directory browser, danh sách cuộn/nhảy vị trí | Đọc lần lượt, đồng bộ, batch processing |
-| Khả năng server | Không phổ biến đồng nhất | Tương đối phổ biến hơn nhưng vẫn cần kiểm tra OID |
-| Khả năng lặp/bỏ dữ liệu khi tập đổi | Có thể xảy ra | Cũng cần xét consistency khi dữ liệu đổi |
+| Focus | **Window at a position** in a sorted list | **Sequential forward traversal** across pages |
+| Protocol | VLV controls and Sort control | RFC 2696, OID `1.2.840.113556.1.4.319` |
+| Jump to position `1,001`? | Possible, if supported by server and prerequisites are met | Not supported by paging cookies |
+| Server-Side Sort required? | **Yes** under the VLV model | Not required by RFC 2696, though sorting may be desired for UI |
+| Total count metadata | VLV `contentCount`, may be an estimate | Cookie and optional size estimate if provided by server |
+| State token | VLV `contextID` | Dedicated Paged Results cookie |
+| Best suited for | LDAP directory browsers, scroll/jump lists | Sequential reads, synchronization, batch processing |
+| Server availability | Not uniformly supported | More common, though OID must still be verified |
+| Duplicates/skips when dataset changes | Can occur | Must also account for consistency on mutating data |
 
-**Không truyền đồng thời VLV và Simple Paged Results một cách tùy tiện rồi mong chúng phối hợp chuẩn trên mọi server.** Tương tác giữa controls là khả năng theo triển khai và cần kiểm thử nếu hệ thống thực sự có yêu cầu đặc biệt.
+**Never send VLV and Simple Paged Results simultaneously expecting them to interoperate reliably across every server.** Control interaction is implementation-specific and must be tested if your system truly has special requirements.
 
-Với tác vụ **xuất toàn bộ danh bạ hoặc đồng bộ dữ liệu**, thường nên cân nhắc Simple Paged Results, cơ chế đồng bộ LDAP chuyên dụng hoặc chiến lược khác thay cho VLV. Với UI chỉ xem 20 hàng quanh vị trí cụ thể trong tập đã sắp, VLV có thể phù hợp hơn.
+For **exporting an entire directory or syncing data**, prefer Simple Paged Results, dedicated LDAP sync mechanisms, or another strategy instead of VLV. For a UI viewing 20 rows around a specific position in a sorted set, VLV can be a better fit.
 
-## 12. Thiết kế fallback khi LDAP server không hỗ trợ VLV
+## 12. Designing a Fallback When the LDAP Server Does Not Support VLV
 
-Một hệ thống chạy được trên nhiều directory không nên phụ thuộc vào VLV như một tính năng luôn có. Ví dụ chiến lược:
+A system targeting diverse directories should not assume VLV is always available. Example strategy:
 
 ~~~mermaid
 flowchart TD
-    A["API yêu cầu duyệt danh sách"] --> B["Kiểm tra capability đã cache"]
-    B --> C{"Có VLV và SSS?"}
-    C -->|Có| D["Thử search VLV + SSS trong phạm vi giới hạn"]
-    D --> E{"Server xử lý thành công?"}
-    E -->|Có| F["Trả VLV window + metadata"]
-    E -->|Không| G["Phân loại lỗi, ghi telemetry"]
-    C -->|Không| H["Chọn phương án phân trang khác"]
+    A["API requests list browsing"] --> B["Check cached capability"]
+    B --> C{"VLV and SSS available?"}
+    C -->|Yes| D["Attempt bounded VLV + SSS search"]
+    D --> E{"Server succeeded?"}
+    E -->|Yes| F["Return VLV window + metadata"]
+    E -->|No| G["Classify error, record telemetry"]
+    C -->|No| H["Choose alternative paging strategy"]
     G --> H
-    H --> I{"Simple Paged Results hỗ trợ?"}
-    I -->|Có| J["PagedResultsDirContextProcessor"]
-    I -->|Không| K["Search bị giới hạn và không hứa random access"]
-    J --> L["Trả cursor/next token"]
+    H --> I{"Simple Paged Results supported?"}
+    I -->|Yes| J["PagedResultsDirContextProcessor"]
+    I -->|No| K["Bounded search without promising random access"]
+    J --> L["Return cursor/next token"]
     K --> L
 ~~~
 
-Một fallback tốt cần đảm bảo **không thay đổi ngữ nghĩa API âm thầm**:
+A good fallback must **never silently alter API semantics**:
 
-1. Khi hỗ trợ VLV, UI có thể yêu cầu vị trí tùy ý.
-2. Khi chỉ có Simple Paged Results, UI nên chuyển sang kiểu “Next/Previous” hoặc cursor; không giả vờ có thể nhảy thẳng tới trang 1000.
-3. Khi không có cả hai, chỉ trả một tập nhỏ dưới base/filter hẹp và giới hạn rõ; không tải toàn bộ LDAP vào bộ nhớ.
-4. Nếu request sử dụng **critical control** mà server không hỗ trợ, thường phải xử lý lỗi `unavailableCriticalExtension (12)` thay vì coi kết quả không phân trang là thành công.
-5. Việc tự động fallback có thể cần giới hạn quyền, chi phí, thời gian và thông báo UI; không chạy lại một truy vấn toàn cây vô hạn.
+1. When VLV is supported, the UI can request arbitrary positions.
+2. When only Simple Paged Results is available, the UI should switch to "Next/Previous" or cursor style; never pretend it can jump directly to page 1000.
+3. When neither is available, return only a small subset under a narrow base/filter and strict limits; never pull the entire LDAP tree into memory.
+4. If the request uses a **critical control** that the server does not support, handle `unavailableCriticalExtension (12)` properly instead of treating unpaged results as success.
+5. Automatic fallbacks may require limits on permissions, cost, duration, and UI notices; never fall back into an unbounded whole-tree query.
 
-### Phân biệt “không có VLV” với “VLV bị lỗi”
+### Distinguishing "No VLV" From "VLV Error"
 
-Một server có thể quảng bá cả hai OID nhưng vẫn không thực hiện được truy vấn cụ thể do index, quyền, schema, size/time limit hoặc control response không thành công. Không nên đánh dấu server “không hỗ trợ VLV” toàn cục ngay sau một request lỗi.
+A server may advertise both OIDs yet still fail a specific query due to indexes, permissions, schema, size/time limits, or unsuccessful control responses. Never globally flag a server as "VLV unsupported" immediately after a single failed request.
 
-| Dạng vấn đề | Hướng xử lý |
+| Issue category | Resolution |
 | --- | --- |
-| Root DSE không công bố VLV | Tránh VLV hoặc kiểm tra cấu hình/provider với quản trị viên |
-| Thiếu SSS control | Sửa client để gửi Sort và VLV cùng lúc |
-| Sort key không phù hợp | Chọn thuộc tính được server hỗ trợ, xem schema/index |
-| VLV trả `offsetRangeError` | Sửa offset hoặc tải lại metadata danh sách |
-| Cookie hết hạn/không hợp lệ | Tạo cửa sổ đầu mới theo filter/sort hiện hành |
-| ACL bị từ chối | Giải quyết quyền theo chính sách, không tự tăng quyền service |
-| Server busy/time limit | Thu hẹp base/filter, giảm tải, retry giới hạn theo loại lỗi |
-| Unsupported critical control | Dùng phương án khác đã được thiết kế, hoặc báo unsupported |
-| Kết quả thiếu/trùng khi dữ liệu đổi | Xem consistency và ổn định sort key trước khi quy lỗi cho mapper |
+| Root DSE does not advertise VLV | Avoid VLV or review server/provider config with administrators |
+| Missing SSS control | Fix the client to send Sort and VLV together |
+| Unsuitable sort key | Pick a server-supported attribute; inspect schema/indexes |
+| VLV returns `offsetRangeError` | Fix the offset or reload list metadata |
+| Expired/invalid cookie | Request a fresh initial window for the current filter/sort |
+| ACL denied | Resolve permissions per policy; do not escalate service privileges |
+| Server busy/time limit | Narrow base/filter, reduce load, apply bounded retries by error type |
+| Unsupported critical control | Use the designed alternative strategy or report unsupported |
+| Missing/duplicate results on changing data | Check consistency and sort-key stability before blaming the mapper |
 
-## 13. Những giới hạn quan trọng đối với tính nhất quán
+## 13. Crucial Consistency Limitations
 
-VLV không tự tạo một snapshot giao dịch bất biến xuyên nhiều HTTP request.
+VLV does not automatically provide an immutable transactional snapshot across multiple HTTP requests.
 
-Giả sử danh sách ban đầu (đã sắp):
+Suppose the initial sorted list is:
 
 ~~~text
 1  An
@@ -577,7 +577,7 @@ Giả sử danh sách ban đầu (đã sắp):
 6  Lan
 ~~~
 
-Người dùng xem cửa sổ đầu, rồi một tiến trình khác thêm entry `Bao` vào giữa. Danh sách mới:
+The user views the first window, and another process inserts `Bao` in the middle. The updated list becomes:
 
 ~~~text
 1  An
@@ -589,70 +589,70 @@ Người dùng xem cửa sổ đầu, rồi một tiến trình khác thêm entr
 7  Lan
 ~~~
 
-Nếu ứng dụng gọi cửa sổ tiếp theo bằng offset cũ mà không có cơ chế giữ context/consistency phù hợp, người dùng có thể thấy một entry bị lặp hoặc bỏ qua.
+If the application fetches the next window using the old offset without appropriate context/consistency handling, the user may see a duplicated or skipped entry.
 
-Các tác động cần dự kiến:
+Effects to anticipate:
 
-- **Thay đổi membership của filter:** entry mới có thể xuất hiện hoặc biến mất khỏi tập.
-- **Thay đổi sort key:** một entry có thể chuyển từ vị trí này sang vị trí khác.
-- **Replication lag:** hai backend khác nhau có thể thấy số lượng và thứ tự khác nhau.
-- **Context cookie:** có thể giúp server giữ ngữ cảnh hoặc tối ưu việc duyệt, nhưng không tự bảo đảm snapshot nhất quán theo mọi thời điểm/server.
-- **ACL thay đổi:** các entry được phép nhìn thấy có thể thay đổi, nên count và offset thay đổi theo.
+- **Filter membership changes:** new entries can enter or leave the matching set.
+- **Sort key changes:** an entry can shift from one position to another.
+- **Replication lag:** two different backends may observe different counts and orders.
+- **Context cookie:** may help the server retain context or optimize traversal, yet does not guarantee a consistent snapshot across all times/servers.
+- **ACL changes:** visible entries can change, shifting counts and offsets accordingly.
 
-Với nghiệp vụ **bắt buộc không bỏ sót, không lặp entry** như đồng bộ hoặc xuất dữ liệu kiểm toán, cần đánh giá một phương án dựa trên khóa bất biến và cơ chế đồng bộ/chụp dữ liệu thích hợp, thay vì coi VLV là transaction cursor.
+For workflows **requiring zero omissions or duplicates**, such as data sync or audit exports, evaluate an approach based on immutable identifiers and proper sync/snapshot mechanisms rather than treating VLV as a transactional cursor.
 
-## 14. Xử lý lỗi và giám sát vận hành
+## 14. Error Handling and Operational Monitoring
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `unavailableCriticalExtension (12)` | Server không hỗ trợ control critical | `supportedControl` và endpoint thực |
-| `sortControlMissing (60)` trong VLV response | Search không có sort control phù hợp | Gắn aggregate Sort + VLV, xem response |
-| `offsetRangeError (61)` | Vị trí ngoài phạm vi hiệu lực | Chuyển offset 0-based → 1-based, cập nhật count |
-| Sort response không thành công | Attribute/rule sort không hỗ trợ hoặc tài nguyên hạn chế | Sort key, schema, index và SSS result |
-| Không có VLV cookie | Server không cung cấp hoặc processor không nhận được response hợp lệ | Phân tích response control, không giả định thành công |
-| `timeLimitExceeded (3)` hoặc timeout | Sort/search quá rộng | Filter, base, indexing, time limit |
-| `adminLimitExceeded (11)` | Vượt giới hạn vận hành server | Giảm phạm vi, trao đổi quản trị viên |
-| `insufficientAccessRights (50)` | Bind account không có quyền | ACL, thuộc tính sort, search base |
-| `noSuchObject (32)` | Search base không tồn tại | `ContextSource.base` và DN tương đối |
-| Kết quả danh sách bất thường | Cookie cũ, trùng sort key, dữ liệu thay đổi hoặc replica khác | Target position, sort, identity và server |
-| Lỗi TLS hoặc xác thực | Chứng chỉ, bind DN/secret, endpoint | Kiểm tra TLS/truststore, secret rotation, pooling |
+| `unavailableCriticalExtension (12)` | Server does not support the critical control | `supportedControl` and actual endpoint |
+| `sortControlMissing (60)` in VLV response | Search lacked a matching sort control | Attach aggregate Sort + VLV and inspect responses |
+| `offsetRangeError (61)` | Position outside valid bounds | Convert 0-based → 1-based offset; refresh count |
+| Unsuccessful sort response | Unsupported sort attribute/rule or resource limits | Sort key, schema, indexes, and SSS result |
+| Missing VLV cookie | Server omitted it or processor got no valid response | Inspect response controls; do not assume success |
+| `timeLimitExceeded (3)` or timeout | Sort/search too broad | Filter, base, indexing, time limit |
+| `adminLimitExceeded (11)` | Exceeded server operational limit | Narrow scope; coordinate with admins |
+| `insufficientAccessRights (50)` | Bind account lacks privileges | ACLs, sort attributes, search base |
+| `noSuchObject (32)` | Search base does not exist | `ContextSource.base` and relative DN |
+| Anomalous list results | Stale cookie, tied sort keys, data changes, or different replica | Target position, sort, identity, and server |
+| TLS or authentication failure | Certificates, bind DN/secret, endpoint | TLS/truststore, secret rotation, pooling |
 
-### Nên đo những gì?
+### What Should You Measure?
 
-Một dịch vụ LDAP browser có thể theo dõi **chỉ số không nhạy cảm**:
+An LDAP browser service can safely track **non-sensitive metrics**:
 
-- Latency của mỗi VLV search, tỉ lệ timeout và kết quả lỗi.
-- Search base/scope ở mức danh mục an toàn, kích thước cửa sổ và sort key đã allowlist.
-- Số lượng entry thực nhận so với cửa sổ yêu cầu.
-- `targetPosition`, `contentCount` server báo và số lần reset cookie, khi không vi phạm chính sách dữ liệu.
-- Tỉ lệ dùng VLV thành công và tỉ lệ chuyển fallback.
-- LDAP endpoint/replica xử lý và phiên bản capability nếu có.
+- Latency per VLV search, timeout rate, and error outcomes.
+- Search base/scope at a safe category level, window size, and allowlisted sort key.
+- Actual entries received vs. requested window size.
+- Server-reported `targetPosition`, `contentCount`, and cookie reset counts, when permitted by data policy.
+- VLV success rate vs. fallback rate.
+- Serving LDAP endpoint/replica and capability version if available.
 
-Không log **mật khẩu bind**, dữ liệu entry nhạy cảm, toàn bộ DN của nhân viên hoặc bytes của cookie trong log phổ thông. Với thông tin metadata có thể dùng để suy đoán quy mô tổ chức, cần chính sách hiển thị và audit phù hợp.
+Never log **bind passwords**, sensitive entry attributes, full employee DNs, or raw cookie bytes in general logs. For metadata that could reveal organization size, enforce appropriate visibility and audit policies.
 
-## 15. Bảo mật: VLV không vượt ACL và không hợp thức hóa truy vấn rộng
+## 15. Security: VLV Does Not Bypass ACLs or Justify Broad Queries
 
-Spring LDAP lấy context từ `ContextSource`; với service bind đơn giản cần **LDAPS hoặc StartTLS được xác minh chứng chỉ**, đúng CA và hostname. Secret phải lấy từ nguồn được quản lý thay vì hardcode trong source code.
+Spring LDAP acquires contexts from `ContextSource`; simple service binds require **LDAPS or StartTLS with verified certificates**, proper CA, and hostname validation. Secrets must come from managed storage rather than hardcoded source strings.
 
-Các nguyên tắc:
+Principles:
 
-1. **Least privilege:** tài khoản search chỉ được đọc OU/attributes cần thiết.
-2. **Base hẹp:** tìm dưới `ou=people` thay vì toàn bộ naming context nếu UI chỉ cần nhân viên.
-3. **Filter an toàn:** với input người dùng, dùng `LdapQueryBuilder`/filter builder; không ghép filter thô.
-4. **Sort key allowlist:** không nhận tên attribute tùy ý từ request. Chỉ cho phép những trường đã được kiểm tra schema, index và quyền truy cập.
-5. **Page size giới hạn:** đặt ngưỡng nhỏ hợp lý (ví dụ 20–100 tùy hệ thống), kiểm soát offset và tổng tài nguyên của request.
-6. **Phân quyền API:** người được phép xem danh sách phải được xác định ở ứng dụng **và** LDAP ACL; VLV không biến thông tin nội bộ thành dữ liệu công khai.
-7. **Cookie và dữ liệu trạng thái:** không để client sửa bytes contextID hoặc dùng cookie của một quyền truy cập khác.
-8. **Timeout/pooling:** không trộn ngữ cảnh xác thực của người dùng khác; kiểm tra tính tương thích của controls, TLS và pooling theo provider.
-9. **Không mặc định count công khai:** ngay cả việc hiển thị tổng số nhân viên cũng có thể cần quyền.
+1. **Least privilege:** the search account may read only required OUs and attributes.
+2. **Narrow base:** search under `ou=people` rather than the entire naming context if the UI only needs employees.
+3. **Safe filters:** for user input, use `LdapQueryBuilder`/filter builders; never concatenate raw filter strings.
+4. **Sort key allowlist:** never accept arbitrary attribute names from requests. Allow only fields verified for schema, indexes, and access rights.
+5. **Bounded page size:** enforce a sensible small cap (e.g., 20–100 depending on the system), plus bounds on offset and total request cost.
+6. **API authorization:** who may view the list must be enforced at both the application **and** LDAP ACLs; VLV does not turn internal records into public data.
+7. **Cookies and state:** never let clients tamper with `contextID` bytes or reuse cookies from another privilege level.
+8. **Timeouts/pooling:** never mix authentication contexts across users; check compatibility of controls, TLS, and pooling in your provider.
+9. **Never expose counts publicly by default:** even displaying total headcount may require authorization.
 
-Một ứng dụng có thể giữ VLV cookie trong session server-side, cấp cho UI một mã tham chiếu ứng dụng ngắn hạn và ràng buộc mã này với user/filter/sort/base. Nếu frontend cần lưu cursor, phải thiết kế xác thực và kiểm soát quyền riêng; không coi contextID của LDAP là token bảo mật.
+An application can store the VLV cookie in a server-side session, issue a short-lived application reference token to the UI, and bind that token to the user, filter, sort, and base. If the frontend must store a cursor, design separate authentication and authorization checks; never treat an LDAP `contextID` as a security token.
 
-## 16. Kiểm thử: từ capability đến hành vi thật
+## 16. Testing: From Capabilities to Real Behavior
 
-Unit test có thể kiểm tra phép tính offset và cách service tạo processor, nhưng **không thể chứng minh server hỗ trợ VLV**. Cần integration test có LDAP server đã bật tính năng và index phù hợp.
+Unit tests can verify offset arithmetic and how the service constructs processors, yet they **cannot prove the server supports VLV**. You need integration tests against an LDAP server with the feature and proper indexes enabled.
 
-### Unit test offset 1-based
+### Unit Testing 1-Based Offsets
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -691,11 +691,11 @@ class VlvOffsetTest {
 }
 ~~~
 
-Đây chỉ là kiểm thử chuyển đổi chỉ số của ứng dụng sang VLV target offset, không tạo VLV control và không kết nối LDAP.
+This only tests converting application indices to VLV target offsets; it creates no VLV controls and connects to no LDAP server.
 
-### Unit test metadata wrapper
+### Unit Testing the Metadata Wrapper
 
-Spring LDAP cung cấp `VirtualListViewResultsCookie` với các thành phần context cookie, target position và content count:
+Spring LDAP provides `VirtualListViewResultsCookie` holding the context cookie, target position, and content count:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -718,117 +718,117 @@ class VlvCookieTest {
 }
 ~~~
 
-Test này xác nhận thao tác với wrapper, **không chứng minh 1200 là số entry thực tế**. Context cookie trong ví dụ chỉ là byte giả lập; ứng dụng không được tự tạo cookie để gửi cho server như thể nó đã được cấp.
+This test verifies working with the wrapper, **not that 1200 is an actual entry count**. The context cookie in the example is merely dummy bytes; the application must never fabricate a cookie and send it to the server as if it had been issued.
 
-### Kịch bản integration test cần có
+### Essential Integration Test Scenarios
 
-Chuẩn bị một LDAP lab có:
+Prepare a lab LDAP server with:
 
-- Ít nhất vài chục hoặc vài trăm entry `inetOrgPerson` trong `ou=people`.
-- Một số entry có cùng `cn` để kiểm tra tính ổn định sort.
-- Các UID và CN dễ quan sát thứ tự; tránh dữ liệu cá nhân thật.
-- Tài khoản read-only có quyền search thuộc tính `uid`, `cn` theo chính sách.
-- VLV và SSS control được server hỗ trợ, với cấu hình index/sort phù hợp.
+- At least dozens or hundreds of `inetOrgPerson` entries in `ou=people`.
+- Several entries sharing the same `cn` to test sort stability.
+- UIDs and CNs whose ordering is easy to inspect; avoid real personal data.
+- A read-only account authorized to search `uid` and `cn` per policy.
+- VLV and SSS controls supported by the server, with appropriate index/sort configuration.
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Expected outcome to verify |
 | --- | --- |
-| Root DSE công bố VLV và SSS | Hai OID được nhận diện chính xác |
-| Cửa sổ đầu 20 entry | Trả cửa sổ đúng kích thước khả thi và metadata có thể đọc |
-| Cửa sổ bắt đầu ở 21 | Không bị lỗi off-by-one; xác minh vị trí theo response |
-| Offset nằm gần cuối danh sách | Không trả số entry vượt quá thực tế hoặc giả định luôn đủ 20 |
-| Offset vượt giới hạn | Xử lý `offsetRangeError`/hành vi server rõ ràng |
-| Thiếu sort control | Quan sát cách server từ chối hoặc báo thiếu sort |
-| Sort key không được hỗ trợ | Không coi kết quả không sắp là VLV hợp lệ |
-| Server không hỗ trợ VLV | Fallback hoạt động, không tải toàn bộ entry |
-| Cookie bị thay/không hợp lệ | Có quy trình reset; không reuse bừa qua filter khác |
-| Hai người dùng có ACL khác nhau | Không lẫn kết quả/cookie giữa danh tính |
-| Dữ liệu đổi giữa hai lượt | Ghi nhận khả năng lặp/bỏ và phương án xử lý |
-| Truy vấn rộng gây limit | Xử lý size/time/admin limit, không tăng quyền |
-| LDAP backend khác nhau | Kiểm tra capabilities và cookie compatibility |
+| Root DSE advertises VLV and SSS | Both OIDs are accurately detected |
+| First window of 20 entries | Returns the expected feasible window size and readable metadata |
+| Window starting at 21 | No off-by-one error; verify position from response |
+| Offset near the end of the list | Does not return more entries than exist or assume 20 are always returned |
+| Out-of-bounds offset | Handles `offsetRangeError`/server behavior clearly |
+| Missing sort control | Observe how the server rejects or reports missing sort |
+| Unsupported sort key | Never treats unsorted results as valid VLV output |
+| Server lacks VLV support | Fallback works without loading all entries |
+| Tampered/invalid cookie | Reset flow works; never blindly reused across different filters |
+| Two users with different ACLs | No leakage of results/cookies across identities |
+| Data mutated between two calls | Handles possible duplicates/skips cleanly |
+| Broad query triggers limit | Handles size/time/admin limits without escalating privileges |
+| Different LDAP backends | Verifies capabilities and cookie compatibility |
 
-Đừng kiểm thử bằng cách đột ngột tải toàn bộ DIT production. Server-side sort và VLV trên dữ liệu lớn có thể tiêu tốn tài nguyên dù mỗi response chứa ít entry.
+Never test by suddenly loading an entire production DIT. Server-side sort and VLV over large datasets can consume substantial resources even though each response contains few entries.
 
-## 17. Bài thực hành: xây giao diện LDAP browser có thể fallback
+## 17. Lab Exercise: Building a Fallback-Capable LDAP Browser UI
 
-Hệ thống nhân sự có 50.000 hồ sơ trong `ou=people`. Màn hình web hiển thị 25 người mỗi lần, sắp xếp theo một thuộc tính tên và hỗ trợ chuyển tới trang bất kỳ nếu hạ tầng cho phép. Ứng dụng dùng Spring LDAP với `ContextSource.base=dc=example,dc=org`.
+An HR system holds 50,000 profiles under `ou=people`. A web screen displays 25 people at a time, sorted by a name attribute, and supports jumping to an arbitrary page when infrastructure permits. The application uses Spring LDAP with `ContextSource.base=dc=example,dc=org`.
 
-### Nhiệm vụ
+### Tasks
 
-1. Liệt kê **hai OID request** mà server cần hỗ trợ để dùng VLV theo mô hình truyền thống.
-2. Giải thích vì sao chỉ bật VLV control nhưng không có Server-Side Sort là sai.
-3. Nếu UI đánh số trang từ 0, trang thứ 4 (`pageIndex=3`) với `pageSize=25` bắt đầu ở VLV target offset nào?
-4. `contentCount=50000` trong response có phải cam kết mọi request sau vẫn thấy đúng 50.000 entry không?
-5. `contextID` có thể được gửi lại với filter khác hoặc server khác tùy tiện không?
-6. Dùng class nào của Spring LDAP để gộp VLV và SSS?
-7. Nếu Root DSE chỉ có `1.2.840.113556.1.4.319` và không có VLV OID, giao diện nên làm gì?
-8. Tại sao `cn` không duy nhất có thể khiến trải nghiệm cuộn thiếu ổn định?
-9. Nếu người dùng nhập từ khóa, nên nối thẳng vào chuỗi `(cn=*...*)` hay dùng builder an toàn?
-10. Nếu app nhận được một danh sách nhưng response control báo VLV thất bại, có được coi là thành công không?
+1. List the **two request OIDs** the server must support to use VLV under the traditional model.
+2. Explain why enabling the VLV control without Server-Side Sort is wrong.
+3. If the UI numbers pages starting at 0, which VLV target offset does page 4 (`pageIndex=3`) with `pageSize=25` start at?
+4. Does `contentCount=50000` in the response guarantee that every subsequent request will still see exactly 50,000 entries?
+5. Can `contextID` be arbitrarily resent with a different filter or to a different server?
+6. Which Spring LDAP class combines VLV and SSS?
+7. If Root DSE lists only `1.2.840.113556.1.4.319` and no VLV OID, what should the UI do?
+8. Why can a non-unique `cn` make scrolling behavior unstable?
+9. If a user enters a search keyword, should you concatenate it directly into `(cn=*...*)` or use a safe builder?
+10. If the app receives a list yet the response control reports VLV failure, can the call be considered successful?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-| Câu | Đáp án |
+| Question | Answer |
 | --- | --- |
-| 1 | VLV `2.16.840.1.113730.3.4.9` và SSS `1.2.840.113556.1.4.473` |
-| 2 | Không có thứ tự toàn cục đáng tin cho vị trí VLV; server có thể trả `sortControlMissing` |
-| 3 | `3 * 25 + 1 = 76`, do offset VLV 1-based |
-| 4 | Không. Đây là metadata theo lần xử lý của server; tập kết quả có thể đổi và count có thể được ước lượng |
-| 5 | Không. Cookie opaque gắn với ngữ cảnh request/server theo quy tắc của provider |
+| 1 | VLV `2.16.840.1.113730.3.4.9` and SSS `1.2.840.113556.1.4.473` |
+| 2 | There is no reliable global order for VLV positioning; the server may return `sortControlMissing` |
+| 3 | `3 * 25 + 1 = 76`, because VLV offsets are 1-based |
+| 4 | No. It is metadata for that server evaluation; the result set may change and counts may be estimated |
+| 5 | No. The opaque cookie is tied to request/server context according to provider rules |
 | 6 | `VirtualListViewControlAggregateDirContextProcessor` |
-| 7 | Cân nhắc `PagedResultsDirContextProcessor` và UI cursor/next; không hứa random access |
-| 8 | Các entry trùng khóa sort có thể đổi thứ tự giữa các cửa sổ; cần khóa phụ/khóa ổn định |
-| 9 | Dùng `LdapQueryBuilder`/filter builder, kiểm soát wildcard, base, scope và trường được phép |
-| 10 | Không. Phải kiểm tra kết quả sort/VLV, xử lý lỗi hoặc fallback đúng hợp đồng |
+| 7 | Consider `PagedResultsDirContextProcessor` with a cursor/next UI; do not promise random access |
+| 8 | Entries sharing the same sort key can shift order between windows; a secondary/stable key is needed |
+| 9 | Use `LdapQueryBuilder`/filter builders, and restrict wildcards, base, scope, and allowed fields |
+| 10 | No. Always inspect sort/VLV outcomes, handle errors, or fall back per contract |
 
-### Bài tập thiết kế fallback
+### Fallback Design Exercise
 
-Điền hành vi tương ứng:
+Fill in the corresponding behavior:
 
 ~~~text
-Kết quả kiểm tra capability:
-A. Có VLV + SSS
-B. Có Paged Results nhưng không có VLV
-C. Không có hai cơ chế trên
+Capability check outcome:
+A. VLV + SSS available
+B. Paged Results available, no VLV
+C. Neither mechanism available
 
-Yêu cầu:
-- Tính năng nào được bật?
-- UI có được nhảy tới trang tùy ý không?
-- Có giới hạn gì để tránh tải quá mức?
+Requirements:
+- Which feature is enabled?
+- May the UI jump to an arbitrary page?
+- What limits prevent excessive load?
 ~~~
 
-Gợi ý:
+Hints:
 
-- **A:** thử VLV với filter/sort/index đã kiểm tra; bật nhảy vị trí khi query thực sự thành công.
-- **B:** dùng Simple Paged Results với cursor; UI chủ yếu duyệt tuần tự.
-- **C:** giới hạn search hẹp, cảnh báo tính năng duyệt danh sách lớn không được hỗ trợ; không kéo tất cả entry về rồi “phân trang giả”.
+- **A:** use VLV with verified filter/sort/indexes; enable position jumping only when queries actually succeed.
+- **B:** use Simple Paged Results with a cursor; the UI primarily navigates sequentially.
+- **C:** restrict searches tightly and warn that large-list browsing is unsupported; never pull all entries and simulate "fake pagination."
 
-## 18. Checklist đưa VLV vào sản phẩm
+## 18. Production Readiness Checklist for VLV
 
-- [ ] Xác định nhu cầu **random-access theo vị trí** có thực sự cần thiết không.
-- [ ] Kiểm tra Root DSE của **đúng LDAP endpoint**, gồm VLV OID và SSS OID.
-- [ ] Xác minh server/index/ACL thực sự xử lý VLV cho filter, base và sort key đã chọn.
-- [ ] Dùng `VirtualListViewControlAggregateDirContextProcessor` để gắn cả VLV lẫn Sort.
-- [ ] Chỉ gửi filter an toàn, sort key từ allowlist, search base/scope được giới hạn.
-- [ ] Chuyển UI offset 0-based sang VLV target offset 1-based và kiểm tra overflow.
-- [ ] Không xem `contentCount` là tổng chính xác bất biến hoặc cookie là snapshot bảo đảm.
-- [ ] Quản lý cookie ở backend, ràng buộc với query và danh tính; xử lý cookie hết hiệu lực.
-- [ ] Kiểm tra response controls và lỗi, không coi sự tồn tại của `List` là thành công.
-- [ ] Có fallback sang Simple Paged Results hoặc search giới hạn, và phản ánh đúng khả năng UI.
-- [ ] Theo dõi timeout, index, search cost, admin limits và năng lực server khi tải lớn.
-- [ ] Bảo vệ kết nối bằng LDAPS/StartTLS, xác minh chứng chỉ, giữ secret an toàn.
-- [ ] Unit test offset/cookie logic; integration test VLV/SSS, unsupported và thay đổi dữ liệu trên LDAP lab.
+- [ ] Confirm whether **positional random-access** is genuinely required.
+- [ ] Inspect the Root DSE of **the exact LDAP endpoint**, checking both VLV OID and SSS OID.
+- [ ] Verify the server/indexes/ACLs actually execute VLV for the chosen filter, base, and sort key.
+- [ ] Use `VirtualListViewControlAggregateDirContextProcessor` to attach both VLV and Sort.
+- [ ] Send only safe filters, allowlisted sort keys, and bounded search base/scope.
+- [ ] Convert 0-based UI offsets to 1-based VLV target offsets and guard against overflow.
+- [ ] Never treat `contentCount` as an immutable exact total or the cookie as a guaranteed snapshot.
+- [ ] Manage cookies on the backend, bound to query and identity; handle expired cookies.
+- [ ] Inspect response controls and errors; never treat a non-null `List` as success.
+- [ ] Provide a fallback to Simple Paged Results or bounded search, and reflect actual capabilities in the UI.
+- [ ] Monitor timeouts, indexes, search cost, admin limits, and server capacity under heavy load.
+- [ ] Protect connections with LDAPS/StartTLS, verify certificates, and store secrets safely.
+- [ ] Unit-test offset/cookie logic; integration-test VLV/SSS, unsupported servers, and mutating data on an LDAP lab.
 
-## 19. Những điểm cần nhớ
+## 19. Key Takeaways
 
-- **Virtual List View** giúp yêu cầu **cửa sổ quanh một vị trí hoặc giá trị** trong tập kết quả **đã sắp xếp phía server**; không phải LDAP filter hay cơ chế cắt danh sách trong Java.
-- **Server-Side Sort là thành phần đi kèm quan trọng** của VLV. Client cần cả control VLV lẫn SSS; server phải hỗ trợ **thực sự**, không chỉ về mặt cú pháp.
-- **Khám phá khả năng ở Root DSE qua `supportedControl`** và thử với directory lab. Spring LDAP có processor VLV và aggregate processor, nhưng dependency Java không thể bật tính năng bị tắt ở server.
-- **Offset VLV là 1-based; `contentCount` và `contextID` là metadata từ server**, không phải bảo đảm số lượng bất biến hoặc token dùng được giữa mọi server/truy vấn.
-- **VLV khác RFC 2696 Simple Paged Results**: VLV hướng tới vị trí trong danh sách đã sort, còn paging thường hướng tới duyệt tiếp bằng cookie.
-- **Schema, matching rule, index, ACL, sort-key uniqueness và dữ liệu thay đổi** đều ảnh hưởng kết quả. Cửa sổ ít entry không chứng minh server xử lý rẻ.
-- Luôn có **fallback an toàn, giới hạn tài nguyên, TLS và kiểm thử tích hợp** trước khi bật VLV cho giao diện production.
+- **Virtual List View** lets you request **a window around a position or value** inside a **server-side sorted** result set; it is neither an LDAP filter nor Java list slicing.
+- **Server-Side Sort is an essential companion** to VLV. The client must send both VLV and SSS controls; the server must support them **in practice**, not just syntactically.
+- **Discover capabilities via Root DSE `supportedControl`** and verify in a lab directory. Spring LDAP provides VLV and aggregate processors, yet a Java dependency cannot enable a feature disabled on the server.
+- **VLV offsets are 1-based; `contentCount` and `contextID` are server metadata**, not immutable count guarantees or tokens portable across arbitrary servers/queries.
+- **VLV differs from RFC 2696 Simple Paged Results**: VLV targets positions in a sorted list, whereas paging targets sequential traversal via cookies.
+- **Schema, matching rules, indexes, ACLs, sort-key uniqueness, and mutating data** all affect results. A small window does not prove server processing is cheap.
+- Always implement **safe fallbacks, resource limits, TLS, and integration tests** before enabling VLV in a production UI.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP — Javadoc package `org.springframework.ldap.control`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/control/package-summary.html)
 - [Spring LDAP — VirtualListViewControlAggregateDirContextProcessor](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/control/VirtualListViewControlAggregateDirContextProcessor.html)

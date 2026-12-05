@@ -1,12 +1,12 @@
-# verify() chạy một lần so với detectViolations()
+# verify() Running Once vs. detectViolations()
 
-Bài này thuộc chương **Verification** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith giúp mô hình hóa các application module trong ứng dụng Spring Boot và kiểm tra xem cấu trúc package, API công khai cùng quan hệ phụ thuộc có tuân thủ các quy tắc kiến trúc đã chọn hay không.
+This lesson belongs to the **Verification** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith helps model application modules in a Spring Boot application and verify whether package structure, public APIs, and dependency relationships follow the chosen architectural rules.
 
-Hai phương thức `ApplicationModules.verify()` và `ApplicationModules.detectViolations()` cùng thực hiện các kiểm tra kiến trúc, nhưng có cách xử lý kết quả và chính sách thực thi khác nhau. **`verify()` tránh chạy lại verification trên cùng instance sau khi đã thực hiện; `detectViolations()` luôn chạy verification và trả về đối tượng `Violations` để nhóm đọc, lọc hoặc quyết định có ném lỗi hay không.**
+Both `ApplicationModules.verify()` and `ApplicationModules.detectViolations()` run architectural checks, yet they differ in result handling and execution policy. **`verify()` avoids re-running verification on the same instance once it has already been executed; `detectViolations()` always runs verification and returns a `Violations` object so the team can read, filter, or decide whether to throw.**
 
-## 1. Hai phương thức phục vụ hai nhu cầu khác nhau
+## 1. Two Methods Serve Two Different Needs
 
-Thông thường, nhóm muốn một bài test kiến trúc thất bại ngay khi phát hiện vi phạm. Khi đó, `verify()` là lựa chọn ngắn gọn:
+Usually, a team wants an architecture test to fail immediately when violations are detected. In that case, `verify()` is the concise choice:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -14,7 +14,7 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules.of(Application.class).verify();
 ~~~
 
-Nếu cần thu thập kết quả để phân tích, in thông báo, lọc một số trường hợp đã được chấp thuận hoặc tự quyết định thời điểm ném lỗi, hãy dùng `detectViolations()`:
+If you need to collect results for analysis, print messages, filter approved cases, or decide when to throw an error, use `detectViolations()`:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -29,35 +29,35 @@ if (violations.hasViolations()) {
 }
 ~~~
 
-Sự khác nhau không nằm ở việc một phương thức có kiểm tra kiến trúc còn phương thức kia không. Cả hai đều chạy các verification được cấu hình cho mô hình application module. Điểm khác biệt nằm ở việc `verify()` dùng chính sách chạy một lần trên instance, còn `detectViolations()` luôn thực thi lại và trả kết quả có thể xử lý tiếp.
+The difference is not that one method verifies architecture while the other does not. Both run the verifications configured for the application module model. The difference lies in `verify()` using a run-once-per-instance policy, while `detectViolations()` always re-runs and returns a result that can be processed further.
 
-## 2. verify() chạy một lần trên cùng ApplicationModules instance
+## 2. verify() Runs Once on the Same ApplicationModules Instance
 
-Javadoc mô tả `verify()` là thực thi các verification cần áp dụng, trừ khi chúng đã được thực hiện trước đó. Điều này có nghĩa việc chạy một lần được gắn với instance `ApplicationModules` đang sử dụng.
+The Javadoc describes `verify()` as executing the applicable verifications unless they have already been executed previously. That means the run-once behavior is tied to the specific `ApplicationModules` instance in use.
 
-Ví dụ:
+Example:
 
 ~~~java
 ApplicationModules modules = ApplicationModules.of(Application.class);
 
-modules.verify(); // Thực hiện verification lần đầu.
-modules.verify(); // Không thực hiện lại trên cùng instance.
+modules.verify(); // Runs verification for the first time.
+modules.verify(); // Does not re-run on the same instance.
 ~~~
 
-Cách dùng này phù hợp khi cùng một đối tượng mô hình được nhiều đoạn test hoặc helper sử dụng và nhóm không muốn lặp lại chi phí phân tích kiến trúc.
+This usage fits when the same model object is shared across multiple test snippets or helpers and the team does not want to repeat the cost of architectural analysis.
 
-Cần hiểu đúng phạm vi của chính sách này:
+Understand the exact scope of this policy:
 
-- Đây không phải một cờ toàn cục khiến toàn bộ JVM chỉ kiểm tra một lần.
-- Tạo instance mới bằng `ApplicationModules.of(...)` sẽ tạo một đối tượng mô hình mới; lần gọi `verify()` trên instance mới có thể thực hiện verification.
-- Gọi `detectViolations()` vẫn chạy lại verification, kể cả khi instance đó đã được gọi `verify()` trước đó.
-- `verify()` ném exception nếu phát hiện vi phạm; khi không có vi phạm, phương thức trả về một `ApplicationModules` để có thể nối tiếp lời gọi.
+- It is not a global flag causing the entire JVM to check only once.
+- Creating a new instance via `ApplicationModules.of(...)` creates a new model object; calling `verify()` on that new instance can execute verification.
+- Calling `detectViolations()` still re-runs verification, even if `verify()` was previously called on that instance.
+- `verify()` throws an exception if violations are detected; when there are no violations, it returns an `ApplicationModules` instance to allow method chaining.
 
-Do đó, không nên diễn giải “chạy một lần” thành “mỗi ứng dụng chỉ kiểm tra một lần trong suốt vòng đời”. Hãy hiểu là phương thức tránh thực thi lặp lại trên cùng mô hình sau khi verification đã được thực hiện.
+Therefore, do not interpret "runs once" as "each application is checked only once over its lifetime." Think of it as avoiding repeated execution on the same model after verification has already occurred.
 
-## 3. detectViolations() luôn thực hiện verification
+## 3. detectViolations() Always Executes Verification
 
-Khác với `verify()`, phương thức `detectViolations()` được thiết kế để luôn chạy các verification và trả về `Violations`.
+Unlike `verify()`, the `detectViolations()` method is designed to always run verifications and return `Violations`.
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -69,17 +69,17 @@ Violations first = modules.detectViolations();
 Violations second = modules.detectViolations();
 ~~~
 
-Hai lời gọi trên đều thực hiện verification. Mỗi kết quả `Violations` mô tả các vi phạm được phát hiện trong lần chạy tương ứng.
+Both calls execute verification. Each `Violations` result describes the violations detected in its corresponding run.
 
-Điều này hữu ích khi nhóm cần:
+This is useful when the team needs to:
 
-- Chạy lại kiểm tra một cách tường minh.
-- Thu thập danh sách vi phạm mà không ném exception ngay lập tức.
-- In hoặc ghi log thông báo để hỗ trợ chẩn đoán.
-- Lọc một số vi phạm đã được xem xét và chấp thuận.
-- Kết hợp kết quả verification với logic kiểm tra riêng của test.
+- Explicitly re-run checks.
+- Collect the list of violations without immediately throwing an exception.
+- Print or log messages to assist diagnostics.
+- Filter certain reviewed and approved violations.
+- Combine verification results with custom test assertion logic.
 
-Nếu chỉ cần bảo đảm không có vi phạm, có thể gọi `throwIfPresent()` trên kết quả:
+If you only need to ensure there are no violations, you can call `throwIfPresent()` on the result:
 
 ~~~java
 ApplicationModules.of(Application.class)
@@ -87,23 +87,23 @@ ApplicationModules.of(Application.class)
         .throwIfPresent();
 ~~~
 
-Cách này thực hiện verification và ném chính đối tượng `Violations` nếu kết quả không rỗng.
+This runs verification and throws the `Violations` object itself if the result is non-empty.
 
-## 4. Đối tượng Violations cung cấp những gì?
+## 4. What Does the Violations Object Provide?
 
-`Violations` là kiểu kết quả dùng để tập hợp và báo cáo các vi phạm kiến trúc. Đây cũng là một runtime exception, vì vậy có thể ném nó khi nhóm muốn test hoặc luồng xử lý thất bại.
+`Violations` is a result type used to aggregate and report architectural violations. It is also a runtime exception, so you can throw it when the team wants a test or workflow to fail.
 
-Một số phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `hasViolations()` | Kiểm tra có vi phạm nào được phát hiện hay không. |
-| `getMessages()` | Lấy danh sách thông báo vi phạm dưới dạng `List<String>`. |
-| `getMessage()` | Lấy thông báo tổng hợp. |
-| `filter(Predicate<Violation>)` | Tạo kết quả chỉ gồm các vi phạm khớp predicate. |
-| `throwIfPresent()` | Ném `Violations` nếu kết quả còn vi phạm. |
+| `hasViolations()` | Checks whether any violations were detected. |
+| `getMessages()` | Retrieves the list of violation messages as `List<String>`. |
+| `getMessage()` | Retrieves the aggregated message. |
+| `filter(Predicate<Violation>)` | Creates a result containing only violations matching the predicate. |
+| `throwIfPresent()` | Throws `Violations` if violations remain in the result. |
 
-Ví dụ thu thập và hiển thị tất cả thông báo:
+Example collecting and displaying all messages:
 
 ~~~java
 Violations violations = ApplicationModules.of(Application.class)
@@ -118,11 +118,11 @@ if (!violations.hasViolations()) {
 }
 ~~~
 
-Cách này giúp nhóm xem nhiều lỗi trong cùng một lần chạy và hiểu rõ module nguồn, module đích hoặc package liên quan trước khi quyết định cách sửa.
+This lets the team see multiple errors in a single run and clearly understand the source module, target module, or package involved before deciding how to fix them.
 
-## 5. verify() phù hợp với bài test kiến trúc thông thường
+## 5. verify() Fits Standard Architecture Tests
 
-Trong phần lớn dự án, mục tiêu của test kiến trúc là làm build thất bại nếu module vi phạm ranh giới đã thiết kế. Vì vậy, `verify()` thường là lựa chọn dễ đọc nhất:
+In most projects, the goal of an architecture test is to fail the build if modules violate their designed boundaries. Therefore, `verify()` is usually the most readable option:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -137,21 +137,21 @@ class ModularityTests {
 }
 ~~~
 
-Nếu có vi phạm, test thất bại với thông tin từ exception. Nhóm có thể xử lý nguyên nhân bằng cách:
+If violations exist, the test fails with details from the exception. The team can address root causes by:
 
-- Loại bỏ dependency không hợp lệ.
-- Chuyển kiểu được chia sẻ sang API công khai hoặc named interface phù hợp.
-- Cập nhật `allowedDependencies` khi quan hệ phụ thuộc là chủ đích.
-- Phá chu trình giữa các module.
-- Điều chỉnh package/module detection nếu ranh giới được nhận diện không đúng.
+- Removing invalid dependencies.
+- Moving shared types to a public API or an appropriate named interface.
+- Updating `allowedDependencies` when a dependency relationship is intentional.
+- Breaking cycles between modules.
+- Adjusting package/module detection if boundaries are not being recognized accurately.
 
-Không cần tự kiểm tra `hasViolations()` sau `verify()`, vì phương thức đã thể hiện chính sách fail-fast bằng cách ném exception khi phát hiện vi phạm.
+There is no need to check `hasViolations()` manually after `verify()`, because the method already embodies a fail-fast policy by throwing an exception when violations are detected.
 
-## 6. detectViolations() phù hợp với chẩn đoán và xử lý kết quả
+## 6. detectViolations() Fits Diagnostics and Result Handling
 
-Khi đang làm sạch một codebase legacy, nhóm có thể muốn xem toàn bộ vi phạm trước khi quyết định cách xử lý. `detectViolations()` cho phép tách hai bước: chạy kiểm tra và xử lý kết quả.
+When cleaning up a legacy codebase, a team may want to view all violations before deciding how to proceed. `detectViolations()` lets you separate two steps: running checks and handling results.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -174,21 +174,21 @@ class ModuleArchitectureReport {
 }
 ~~~
 
-Có thể dùng kết quả này để:
+You can use these results to:
 
-- Tạo báo cáo tổng hợp trong test.
-- In thông báo theo từng lần chạy.
-- Đếm số vi phạm trước và sau một đợt refactor.
-- Phân loại thông báo theo module hoặc nội dung.
-- Chỉ ném lỗi sau khi đã áp dụng chính sách lọc được nhóm thống nhất.
+- Generate a summary report in tests.
+- Print messages per run.
+- Count violations before and after a refactoring effort.
+- Categorize messages by module or content.
+- Throw errors only after applying a team-agreed filtering policy.
 
-Hãy nhớ rằng việc thu thập kết quả không đồng nghĩa với việc chấp nhận mọi vi phạm. Nếu đây là test CI, cuối cùng cần một điều kiện rõ ràng để build thất bại khi còn vi phạm không được chấp thuận.
+Keep in mind that collecting results does not mean accepting every violation. If this is a CI test, you still need a clear condition to fail the build when unapproved violations remain.
 
-## 7. Lọc vi phạm có chủ đích
+## 7. Filtering Violations Intentionally
 
-`Violations.filter(...)` trả về một tập kết quả mới chỉ gồm các vi phạm khớp predicate. Nhóm có thể giữ lại những vi phạm chưa được miễn trừ rồi gọi `throwIfPresent()`.
+`Violations.filter(...)` returns a new result set containing only violations matching the predicate. Teams can keep non-exempt violations and then call `throwIfPresent()`.
 
-Ví dụ, trong giai đoạn migration, nhóm đã chấp thuận tạm thời một vi phạm có thông báo chứa mã tham chiếu cụ thể:
+For example, during a migration, a team temporarily approved a violation whose message contains a specific reference code:
 
 ~~~java
 ApplicationModules modules = ApplicationModules.of(Application.class);
@@ -199,23 +199,23 @@ modules.detectViolations()
         .throwIfPresent();
 ~~~
 
-Predicate trên giữ lại các vi phạm không chứa mã `LEGACY-ARCH-001`. Nếu còn vi phạm nào khác, `throwIfPresent()` sẽ ném exception.
+The predicate above keeps violations that do not contain `LEGACY-ARCH-001`. If any other violations remain, `throwIfPresent()` throws an exception.
 
-Trong thực tế, lọc theo một đoạn thông báo có thể mong manh nếu wording thay đổi giữa các phiên bản. Hãy giới hạn phạm vi miễn trừ, ghi lý do và thời điểm xem xét lại. Không nên lọc bỏ toàn bộ kết quả chỉ để làm test xanh.
+In practice, filtering by a message fragment can be brittle if wording changes across versions. Keep the exemption scope narrow, and record the reason and review date. Never filter out all results just to make a test pass.
 
-Một quy tắc miễn trừ tốt cần trả lời:
+A solid exemption rule should answer:
 
-- Vi phạm nào được chấp thuận tạm thời?
-- Ai chịu trách nhiệm xử lý?
-- Vì sao chưa thể sửa ngay?
-- Khi nào cần xóa ngoại lệ?
-- Những vi phạm mới có tiếp tục làm test thất bại không?
+- Which violation is temporarily approved?
+- Who is responsible for resolving it?
+- Why can it not be fixed immediately?
+- When must the exemption be removed?
+- Will new violations still fail the test?
 
-## 8. Kết hợp với VerificationOptions
+## 8. Combining with VerificationOptions
 
-Cả `verify()` và `detectViolations()` đều có overload nhận `VerificationOptions`. Các tùy chọn này cho phép điều chỉnh những verification được áp dụng, ví dụ bổ sung quy tắc kiến trúc hoặc thay đổi tập verification mặc định.
+Both `verify()` and `detectViolations()` have overloads accepting `VerificationOptions`. These options allow customizing which verifications apply, such as adding architectural rules or altering the default verification set.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -227,56 +227,56 @@ ApplicationModules modules = ApplicationModules.of(Application.class);
 
 modules.verify(options);
 
-// Hoặc thu thập kết quả theo cùng options:
+// Or collect results with the same options:
 var violations = modules.detectViolations(options);
 ~~~
 
-Khi dùng options, hãy bảo đảm test và báo cáo đang áp dụng cùng một bộ quy tắc nếu mục tiêu là so sánh kết quả. Nếu hai lần chạy sử dụng cấu hình khác nhau, số lượng hoặc loại vi phạm có thể khác nhau do chính sách verification đã thay đổi.
+When using options, make sure tests and reports apply the same rule set if your goal is comparing results. If two runs use different configurations, the count or types of violations may differ because the verification policy changed.
 
-Overload nhận `VerificationOptions` của `verify(options)` cũng tuân theo nguyên tắc không thực thi lại trên cùng instance khi verification đã được thực hiện trước đó. `detectViolations(options)` vẫn luôn chạy.
+The `VerificationOptions` overload `verify(options)` also follows the rule of not re-running on the same instance once verification has already been executed. `detectViolations(options)` still always runs.
 
-## 9. So sánh hai phương thức
+## 9. Comparing the Two Methods
 
-| Tiêu chí | `verify()` | `detectViolations()` |
+| Criterion | `verify()` | `detectViolations()` |
 |---|---|---|
-| Có chạy verification? | Có, nếu instance chưa thực hiện trước đó. | Luôn chạy. |
-| Kết quả trả về | `ApplicationModules` nếu không có vi phạm. | `Violations`. |
-| Khi có vi phạm | Ném exception. | Trả về tập vi phạm; chưa tự ném cho tới khi gọi `throwIfPresent()`. |
-| Xử lý kết quả | Phù hợp với test yêu cầu kiến trúc hợp lệ và thất bại khi có vi phạm. | Có thể đọc message, kiểm tra, lọc và xử lý. |
-| Gọi lại trên cùng instance | Không chạy lại nếu đã verification trước đó. | Chạy lại mỗi lần gọi. |
-| Trường hợp sử dụng | Test kiến trúc thông thường, CI. | Chẩn đoán, báo cáo, lọc ngoại lệ có kiểm soát. |
+| Does it run verification? | Yes, if the instance has not done so previously. | Always runs. |
+| Return value | `ApplicationModules` when no violations exist. | `Violations`. |
+| When violations exist | Throws an exception. | Returns the violation collection; does not throw until `throwIfPresent()` is called. |
+| Result handling | Suits tests requiring valid architecture and failing on violations. | Lets you read messages, inspect, filter, and process. |
+| Calling again on same instance | Does not re-run if previously verified. | Re-runs on every call. |
+| Use cases | Standard architecture tests, CI. | Diagnostics, reporting, controlled exemption filtering. |
 
-Có thể ghi nhớ bằng hai câu:
+You can remember the difference in two sentences:
 
-- `verify()`: kiểm tra và thất bại ngay nếu mô hình vi phạm, đồng thời tránh lặp lại kiểm tra trên cùng instance.
-- `detectViolations()`: chạy kiểm tra mỗi lần gọi và trao quyền xử lý tập vi phạm cho code của nhóm.
+- `verify()`: checks and fails immediately if the model violates rules, while avoiding repeated checks on the same instance.
+- `detectViolations()`: runs checks on every call and hands control of handling the violation set to your code.
 
-## 10. Tránh hiểu nhầm về cache và thay đổi code
+## 10. Avoiding Misconceptions About Caching and Code Changes
 
-Việc `verify()` không chạy lại trên cùng instance không phải cơ chế theo dõi file thay đổi hoặc tự cập nhật mô hình. `ApplicationModules` là mô hình được xây dựng từ các lớp/package mà nó nhập tại thời điểm tạo.
+The fact that `verify()` does not re-run on the same instance is not a file-watching or automatic model-refresh mechanism. `ApplicationModules` is a model built from the classes and packages loaded when it was created.
 
-Nếu nhóm thay đổi code rồi cần kiểm tra lại, cần bảo đảm quá trình build/test đã biên dịch lại các lớp liên quan và tạo mô hình phù hợp với code mới. Trong một tiến trình test, không nên giả định instance cũ tự phát hiện thay đổi trên file system.
+If the team modifies code and needs to re-check it, ensure the build/test process has recompiled the relevant classes and constructed a model reflecting the new code. Within a single test run, do not assume an old instance automatically detects filesystem changes.
 
-Một số nguyên tắc thực tế:
+Practical guidelines:
 
-- Dùng instance mới khi cần xây dựng lại mô hình từ một classpath/build output mới.
-- Dùng `detectViolations()` khi muốn chủ động chạy lại verification trên instance hiện tại.
-- Không dùng kết quả cũ để kết luận code vừa thay đổi đã hợp lệ.
-- Giữ mỗi test có mục tiêu rõ ràng và tránh chia sẻ instance mutable giữa nhiều test không liên quan.
+- Create a new instance when rebuilding the model from fresh classpath/build output.
+- Use `detectViolations()` when you want to explicitly re-run verification on the current instance.
+- Do not use stale results to conclude that newly changed code is valid.
+- Keep each test focused and avoid sharing mutable state across unrelated tests.
 
-## 11. Quy trình chọn phương thức trong test và CI
+## 11. Workflow for Choosing a Method in Tests and CI
 
-1. **Xác định mục tiêu.** Nếu chỉ cần bảo vệ kiến trúc và làm test thất bại khi có lỗi, ưu tiên `verify()`.
-2. **Cần xem chi tiết?** Dùng `detectViolations()` để lấy đối tượng `Violations`.
-3. **Đọc kết quả.** Kiểm tra `hasViolations()`, `getMessages()` hoặc `getMessage()`.
-4. **Có ngoại lệ được chấp thuận?** Dùng `filter(...)` với điều kiện hẹp, có lý do và người chịu trách nhiệm.
-5. **Giữ kiểm tra bắt buộc cho lỗi còn lại.** Gọi `throwIfPresent()` sau khi lọc để test vẫn thất bại nếu còn vi phạm.
-6. **Cần quy tắc riêng?** Truyền cùng `VerificationOptions` cho phương thức phù hợp.
-7. **Đưa vào CI.** Chạy test kiến trúc thường xuyên để thay đổi package hoặc dependency được phát hiện sớm.
+1. **Define the goal.** If you only need to guard architecture and fail on errors, prefer `verify()`.
+2. **Need to inspect details?** Use `detectViolations()` to retrieve the `Violations` object.
+3. **Read the results.** Inspect `hasViolations()`, `getMessages()`, or `getMessage()`.
+4. **Have approved exemptions?** Use `filter(...)` with a narrow condition, documented reason, and owner.
+5. **Keep enforcement for remaining errors.** Call `throwIfPresent()` after filtering so the test still fails when violations remain.
+6. **Need custom rules?** Pass the same `VerificationOptions` to the chosen method.
+7. **Integrate into CI.** Run architecture tests regularly so package or dependency changes are caught early.
 
-## 12. Ví dụ test kiểm tra và báo cáo
+## 12. Verification and Reporting Test Examples
 
-Một test dùng `verify()` cho chính sách fail-fast:
+A test using `verify()` for a fail-fast policy:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -291,7 +291,7 @@ class ModuleVerificationTests {
 }
 ~~~
 
-Một test dùng `detectViolations()` để kiểm tra và hiển thị thông báo:
+A test using `detectViolations()` to check and display messages:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -315,15 +315,15 @@ class ModuleViolationReportTests {
 }
 ~~~
 
-Cả hai test đều kiểm tra cấu trúc module. Test đầu dùng exception do `verify()` phát ra; test thứ hai chủ động lấy kết quả và đưa thông báo vào assertion của JUnit.
+Both tests verify module structure. The first relies on the exception thrown by `verify()`; the second explicitly retrieves the results and supplies the message to a JUnit assertion.
 
-## Ghi nhớ
+## Key Takeaways
 
-`verify()` thực thi verification nếu instance `ApplicationModules` chưa kiểm tra trước đó; nếu có vi phạm, nó ném exception. `detectViolations()` luôn chạy verification và trả về `Violations`, cho phép đọc message, lọc kết quả hoặc gọi `throwIfPresent()` theo chính sách của nhóm.
+`verify()` executes verification if the `ApplicationModules` instance has not already been verified; if violations exist, it throws an exception. `detectViolations()` always executes verification and returns `Violations`, allowing you to read messages, filter results, or call `throwIfPresent()` according to your team's policy.
 
-Dùng `verify()` cho test kiến trúc thông thường và CI. Dùng `detectViolations()` khi cần chẩn đoán, báo cáo hoặc xử lý ngoại lệ có kiểm soát. Khi cần kiểm tra lại sau thay đổi, hãy tạo mô hình mới từ build output phù hợp hoặc gọi `detectViolations()` trên instance hiện tại, thay vì kỳ vọng `verify()` chạy lặp lại.
+Use `verify()` for standard architecture tests and CI. Use `detectViolations()` when you need diagnostics, reporting, or controlled exemption handling. When you need to verify again after code changes, construct a new model from updated build output or call `detectViolations()` on the current instance rather than expecting `verify()` to re-run.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

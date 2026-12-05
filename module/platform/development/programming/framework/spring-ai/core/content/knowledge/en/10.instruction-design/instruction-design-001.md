@@ -1,209 +1,209 @@
-# Xác định tác vụ, đối tượng sử dụng và tiêu chí đầu ra
+# Defining Tasks, Target Audience, and Output Criteria
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Mô tả một tác vụ AI bằng mục tiêu, đầu vào, phạm vi và giới hạn rõ ràng.
-- Xác định đối tượng sử dụng cùng kiến thức nền, ngôn ngữ và nhu cầu của họ.
-- Chuyển yêu cầu chung chung thành tiêu chí đầu ra có thể kiểm tra.
-- Tổ chức các thành phần đó thành system message, user message và prompt template trong Spring AI.
-- Đánh giá prompt bằng các trường hợp đại diện và điều chỉnh khi kết quả không đáp ứng yêu cầu.
+- Describe an AI task with clear goals, inputs, scope, and limits.
+- Identify the target audience along with their background knowledge, language, and needs.
+- Turn general requirements into testable output criteria.
+- Organize those components into system messages, user messages, and prompt templates in Spring AI.
+- Evaluate prompts using representative cases and adjust them when outputs do not meet requirements.
 
-## Vì sao cần thiết kế chỉ dẫn trước khi gọi model?
+## Why Design Instructions Before Calling a Model?
 
-Một yêu cầu như “Hãy phân tích ticket này” chưa cho model biết cần phân tích điều gì, ai sẽ dùng kết quả, phạm vi nào được phép kết luận và kết quả cần có hình dạng ra sao. Model có thể viết một đoạn văn dài, trong khi ứng dụng chỉ cần nhãn phân loại và một lý do ngắn. Một người mới học Java có thể cần giải thích từng bước, còn kỹ sư giàu kinh nghiệm có thể chỉ cần các điểm kỹ thuật quan trọng.
+A request like "Analyze this ticket" does not tell the model what to analyze, who will use the result, what scope is allowed for conclusions, or what shape the output needs to have. The model might write a long paragraph when the application only needs a classification label and a short reason. A Java beginner might need a step-by-step explanation, whereas an experienced engineer might only need the key technical points.
 
-Thiết kế chỉ dẫn bắt đầu bằng việc xác định ba điều: **tác vụ cần hoàn thành**, **đối tượng sẽ sử dụng kết quả** và **tiêu chí để biết đầu ra đạt yêu cầu**. Ba yếu tố này giúp prompt tập trung vào mục tiêu, giảm cách diễn giải mơ hồ và tạo cơ sở kiểm thử hành vi của model.
+Instruction design begins by defining three things: **the task to be completed**, **the audience that will use the result**, and **the criteria to know whether the output meets requirements**. These three elements keep the prompt focused on the goal, reduce ambiguous interpretations, and provide a basis for testing model behavior.
 
-Trong Spring AI, chỉ dẫn có thể được đặt trong system message, còn dữ liệu cụ thể của từng request thường được truyền qua user message hoặc prompt template. `ChatClient` và `PromptTemplate` giúp tổ chức cách gửi những chỉ dẫn đó; chất lượng yêu cầu vẫn do người thiết kế xác định.
+In Spring AI, instructions can be placed in the system message, while request-specific data is typically passed via the user message or a prompt template. `ChatClient` and `PromptTemplate` help organize how those instructions are sent; the quality of the requirements is still determined by the designer.
 
-## Xác định tác vụ: model phải làm việc gì?
+## Defining the Task: What Must the Model Do?
 
-Một tác vụ tốt nên mô tả hành động cụ thể bằng động từ có thể quan sát được, chẳng hạn:
+A good task should describe a concrete action using observable verbs, such as:
 
-- Phân loại một yêu cầu vào một trong các nhóm được cung cấp.
-- Tóm tắt tài liệu thành các ý chính.
-- Trích xuất tên, ngày tháng và mã tham chiếu từ nội dung.
-- Giải thích một khái niệm cho người mới học.
-- Soạn bản nháp phản hồi dựa trên chính sách đã cung cấp.
-- So sánh hai phương án theo các tiêu chí xác định.
+- Classify a request into one of the provided groups.
+- Summarize a document into main points.
+- Extract names, dates, and reference codes from content.
+- Explain a concept to a beginner.
+- Draft a response based on the provided policy.
+- Compare two options against defined criteria.
 
-Tránh chỉ dùng các động từ rộng như “xử lý”, “phân tích” hoặc “làm tốt hơn” mà không nói rõ kết quả cần tạo ra. Nếu tác vụ có nhiều bước, hãy xác định thứ tự và kết quả trung gian cần thiết.
+Avoid only using broad verbs like "handle", "analyze", or "improve" without specifying the output to produce. If the task has multiple steps, specify the order and the required intermediate outputs.
 
-### Nêu mục tiêu và đầu vào
+### Stating Goals and Inputs
 
-Với mỗi tác vụ, hãy xác định:
+For each task, define:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ: phân loại ticket |
+| Component | Question to Answer | Example: Ticket Classification |
 |---|---|---|
-| Mục tiêu | Model cần tạo ra kết quả gì? | Gán một nhóm hỗ trợ cho ticket. |
-| Đầu vào | Model nhận dữ liệu nào? | Nội dung ticket và danh sách nhóm hợp lệ. |
-| Phạm vi | Model được phép kết luận dựa trên nguồn nào? | Chỉ dựa trên nội dung ticket đã cung cấp. |
-| Giới hạn | Model không được làm gì? | Không tự tạo nhóm mới hoặc suy đoán thông tin khách hàng. |
-| Kết quả tiếp theo | Ứng dụng sẽ dùng đầu ra ra sao? | Đưa ticket vào hàng đợi để nhân viên xem xét. |
+| Goal | What output must the model produce? | Assign a support group to the ticket. |
+| Input | What data does the model receive? | Ticket content and list of valid groups. |
+| Scope | What sources is the model allowed to base conclusions on? | Only based on the provided ticket content. |
+| Limits | What must the model not do? | Do not invent new groups or speculate on customer details. |
+| Next outcome | How will the application use the output? | Route the ticket into a queue for staff review. |
 
-Đầu vào nên có ranh giới rõ ràng. Nếu model cần sử dụng một chính sách, tài liệu hoặc danh sách giá trị, hãy cung cấp đúng phiên bản mà ứng dụng đã chọn. Không yêu cầu model tự đoán dữ liệu nghiệp vụ mà server có thể truy xuất và xác minh.
+Inputs should have clear boundaries. If the model needs to use a policy, document, or list of values, provide the exact version selected by the application. Do not ask the model to guess business data that the server can retrieve and verify.
 
-### Giới hạn phạm vi và quyền hạn
+### Limiting Scope and Permissions
 
-Prompt cần nêu rõ model chỉ tạo đề xuất hay được phép thực hiện một thao tác thông qua tool. Ví dụ, “đề xuất nhóm xử lý” khác với “chuyển ticket sang nhóm xử lý”. Trong trường hợp thứ hai, ứng dụng cần kiểm tra quyền, xác minh dữ liệu và thực thi thao tác ở backend.
+The prompt should clearly state whether the model only generates a suggestion or is allowed to perform an action via a tool. For example, "suggest a handling group" differs from "transfer the ticket to the handling group". In the second case, the application must check permissions, verify data, and execute the action in the backend.
 
-Chỉ dẫn ngôn ngữ tự nhiên không cấp quyền cho model. Các giới hạn quan trọng như quyền truy cập, danh sách tool được phép, quota và điều kiện phê duyệt phải được thực thi trong code ứng dụng.
+Natural-language instructions do not grant permissions to the model. Critical restrictions such as access rights, allowed tool lists, quotas, and approval conditions must be enforced in application code.
 
-## Xác định đối tượng sử dụng
+## Identifying the Target Audience
 
-Đầu ra chỉ hữu ích khi phù hợp với người đọc. Cùng một chủ đề có thể cần nhiều cách giải thích khác nhau tùy kiến thức nền và mục đích sử dụng.
+Output is only useful when it fits the reader. The same topic may require different explanations depending on background knowledge and intended use.
 
-Hãy xác định ít nhất các yếu tố sau:
+Identify at least the following factors:
 
-| Yếu tố | Ví dụ lựa chọn | Ảnh hưởng đến đầu ra |
+| Factor | Example Choices | Impact on Output |
 |---|---|---|
-| Vai trò | Người học, nhân viên hỗ trợ, quản lý, kỹ sư | Quyết định thuật ngữ và góc nhìn cần dùng. |
-| Kiến thức nền | Mới bắt đầu, trung cấp, chuyên sâu | Quyết định mức giải thích và lượng kiến thức giả định. |
-| Mục đích | Học tập, ra quyết định, xử lý công việc, tra cứu | Quyết định thông tin nào cần ưu tiên. |
-| Ngôn ngữ | Tiếng Việt, tiếng Anh hoặc song ngữ | Quyết định ngôn ngữ và cách dùng thuật ngữ. |
-| Mức chi tiết | Tóm tắt, hướng dẫn từng bước, phân tích chuyên sâu | Quyết định độ dài và cấu trúc. |
+| Role | Learner, support agent, manager, engineer | Determines terminology and perspective to use. |
+| Background knowledge | Beginner, intermediate, advanced | Determines level of explanation and assumed knowledge. |
+| Purpose | Learning, decision-making, task execution, reference | Determines which information to prioritize. |
+| Language | Vietnamese, English, or bilingual | Determines the language and terminology style. |
+| Level of detail | Summary, step-by-step guide, in-depth analysis | Determines length and structure. |
 
-Không cần đưa mọi thuộc tính vào prompt cho mọi tác vụ. Chỉ chọn yếu tố làm thay đổi đáng kể cách trình bày hoặc nội dung cần cung cấp.
+You do not need to include every attribute in the prompt for every task. Only select factors that significantly change how content is presented or what content must be provided.
 
-### Ví dụ cùng tác vụ cho hai đối tượng
+### Example: Same Task for Two Audiences
 
-Yêu cầu nền: giải thích dependency injection trong Spring.
+Core request: explain dependency injection in Spring.
 
-Với người mới học:
+For beginners:
 
 ```text
-Đối tượng: Người mới học Java và Spring.
-Kiến thức nền: Biết class, object và constructor; chưa quen IoC.
-Yêu cầu: Giải thích bằng ngôn ngữ đơn giản, giới thiệu thuật ngữ trước,
-đưa ra ví dụ Java ngắn và mô tả cách Spring cung cấp dependency.
+Audience: Beginners learning Java and Spring.
+Background knowledge: Familiar with classes, objects, and constructors; unfamiliar with IoC.
+Request: Explain in simple language, introduce terminology first,
+provide a short Java example, and describe how Spring provides dependencies.
 ```
 
-Với kỹ sư Spring có kinh nghiệm:
+For experienced Spring engineers:
 
 ```text
-Đối tượng: Kỹ sư Java đã dùng Spring Boot trong dự án thực tế.
-Kiến thức nền: Đã biết IoC container, bean lifecycle và constructor injection.
-Yêu cầu: Tập trung vào trade-off giữa constructor, setter và field injection,
-khả năng kiểm thử và các lỗi thiết kế thường gặp.
+Audience: Java engineers who have used Spring Boot in production projects.
+Background knowledge: Familiar with IoC container, bean lifecycle, and constructor injection.
+Request: Focus on trade-offs between constructor, setter, and field injection,
+testability, and common design pitfalls.
 ```
 
-Hai prompt cùng yêu cầu giải thích một khái niệm, nhưng độ sâu, thuật ngữ và ví dụ khác nhau vì người đọc có nhu cầu khác nhau.
+Both prompts ask to explain the same concept, but depth, terminology, and examples differ because readers have different needs.
 
-## Xác định tiêu chí đầu ra
+## Defining Output Criteria
 
-Tiêu chí đầu ra mô tả thế nào là kết quả đạt yêu cầu. Một tiêu chí hữu ích phải đủ cụ thể để người review hoặc chương trình có thể kiểm tra.
+Output criteria describe what constitutes a satisfactory result. Useful criteria must be specific enough for a reviewer or a program to verify.
 
-Ví dụ tiêu chí cho tác vụ tóm tắt ticket:
+Example criteria for a ticket summarization task:
 
-- Giữ lại vấn đề chính mà khách hàng mô tả.
-- Không thêm nguyên nhân chưa có bằng chứng trong ticket.
-- Có trường `summary`, `category` và `urgency`.
-- `category` phải thuộc danh sách `BILLING`, `LOGIN` hoặc `DELIVERY`.
-- `urgency` phải thuộc `LOW`, `MEDIUM` hoặc `HIGH`.
-- `summary` không vượt quá 60 từ.
-- Nếu thiếu thông tin để phân loại, đặt trạng thái cần xem xét thay vì tự suy đoán.
+- Retain the main issue described by the customer.
+- Do not add causes without evidence in the ticket.
+- Include `summary`, `category`, and `urgency` fields.
+- `category` must belong to the list `BILLING`, `LOGIN`, or `DELIVERY`.
+- `urgency` must belong to `LOW`, `MEDIUM`, or `HIGH`.
+- `summary` must not exceed 60 words.
+- If information is insufficient for classification, set a needs-review status instead of guessing.
 
-Tiêu chí càng rõ thì càng dễ đánh giá. Các câu như “trả lời hay”, “đầy đủ”, “ngắn gọn” cần được chuyển thành chỉ báo cụ thể: giới hạn số từ, số mục, trường bắt buộc, tập giá trị cho phép hoặc dữ kiện phải giữ lại.
+The clearer the criteria, the easier they are to evaluate. Phrases like "answer well", "complete", or "concise" need to be turned into concrete indicators: word limits, item counts, required fields, allowed value sets, or facts that must be preserved.
 
-### Chọn dạng đầu ra
+### Choosing the Output Format
 
-Đầu ra nên phù hợp với thành phần tiếp nhận:
+The output should match the consuming component:
 
-| Nơi sử dụng | Dạng đầu ra phù hợp |
+| Where Used | Appropriate Output Format |
 |---|---|
-| Hiển thị trực tiếp cho người dùng | Văn bản có tiêu đề, đoạn ngắn hoặc danh sách. |
-| Chuyển vào workflow | JSON hoặc đối tượng có trường rõ ràng. |
-| Tạo báo cáo | Các phần có cấu trúc, bảng hoặc mục kết luận. |
-| Phân loại và định tuyến | Một nhãn trong tập giá trị cho phép, kèm lý do ngắn. |
-| Trả lời có căn cứ | Câu trả lời kèm nguồn hoặc đoạn tham chiếu đã truy xuất. |
+| Displayed directly to users | Text with headings, short paragraphs, or lists. |
+| Passed into a workflow | JSON or an object with clear fields. |
+| Generating reports | Structured sections, tables, or conclusion blocks. |
+| Classification and routing | One label from an allowed value set, with a short reason. |
+| Grounded answers | Answer accompanied by retrieved sources or reference passages. |
 
-Nếu đầu ra được xử lý bằng code, hãy ưu tiên cấu trúc có schema và validation thay vì phân tích một đoạn văn tự do. Structured output có thể giúp chuyển kết quả thành kiểu Java, nhưng ứng dụng vẫn phải kiểm tra giá trị và quy tắc nghiệp vụ.
+If the output is processed by code, prefer a structure with a schema and validation instead of parsing free-form prose. Structured output can help convert results into Java types, but the application must still validate values and business rules.
 
-## Mẫu thiết kế chỉ dẫn
+## Instruction Design Template
 
-Một mẫu thực hành có thể gồm các phần sau:
+A practical template can include the following sections:
 
-1. **Vai trò:** model đang hỗ trợ loại công việc nào?
-2. **Tác vụ:** cần thực hiện hành động cụ thể nào?
-3. **Đối tượng:** ai sẽ sử dụng kết quả và có kiến thức nền gì?
-4. **Ngữ cảnh và nguồn:** dữ liệu nào được phép dùng?
-5. **Ràng buộc:** điều gì phải làm hoặc không được làm?
-6. **Định dạng:** đầu ra cần có cấu trúc gì?
-7. **Tiêu chí đạt:** những điều kiện nào phải đúng?
-8. **Xử lý thiếu thông tin:** cần hỏi lại, đánh dấu chưa đủ dữ liệu hay trả về trạng thái khác?
+1. **Role:** What kind of work is the model assisting with?
+2. **Task:** What specific action needs to be performed?
+3. **Audience:** Who will use the result and what background knowledge do they have?
+4. **Context and sources:** What data is allowed to be used?
+5. **Constraints:** What must or must not be done?
+6. **Format:** What structure must the output follow?
+7. **Acceptance criteria:** What conditions must hold true?
+8. **Handling missing information:** Should it ask follow-up questions, mark insufficient data, or return another status?
 
-Không phải prompt nào cũng cần tám phần riêng biệt. Với tác vụ đơn giản, có thể gộp chúng thành vài câu. Với tác vụ có ảnh hưởng đến workflow hoặc dữ liệu, nên ghi rõ từng phần để dễ review.
+Not every prompt needs eight separate sections. For simple tasks, they can be combined into a few sentences. For tasks affecting workflows or data, writing each section explicitly makes review easier.
 
-## Ví dụ: thiết kế prompt phân loại ticket
+## Example: Designing a Ticket Classification Prompt
 
-Yêu cầu ban đầu còn mơ hồ:
+Vague initial request:
 
 ```text
-Hãy đọc ticket và phân loại nó.
+Read the ticket and classify it.
 ```
 
-Prompt được thiết kế rõ hơn:
+A more clearly designed prompt:
 
 ```text
-Vai trò: Bạn là trợ lý phân loại yêu cầu hỗ trợ khách hàng.
+Role: You are a customer support request classification assistant.
 
-Tác vụ: Chọn đúng một category và một mức urgency cho ticket.
+Task: Choose exactly one category and one urgency level for the ticket.
 
-Đối tượng sử dụng: Nhân viên điều phối hàng đợi hỗ trợ.
+Target audience: Support queue triage staff.
 
-Nguồn dữ liệu: Chỉ sử dụng nội dung ticket và danh sách category được cung cấp.
+Data sources: Use only the ticket content and the provided category list.
 
-Ràng buộc:
-- Không tạo category ngoài danh sách.
-- Không suy đoán dữ kiện không có trong ticket.
-- Nếu chưa đủ thông tin, đặt needsReview=true.
+Constraints:
+- Do not create categories outside the list.
+- Do not speculate on facts not present in the ticket.
+- If there is not enough information, set needsReview=true.
 
-Đầu ra:
-- category: một trong BILLING, LOGIN, DELIVERY, OTHER.
-- urgency: một trong LOW, MEDIUM, HIGH.
+Output:
+- category: one of BILLING, LOGIN, DELIVERY, OTHER.
+- urgency: one of LOW, MEDIUM, HIGH.
 - needsReview: boolean.
-- reason: tối đa 30 từ, nêu căn cứ từ ticket.
+- reason: maximum 30 words, stating evidence from the ticket.
 ```
 
-User message có thể chứa dữ liệu thực tế:
+The user message can contain the actual data:
 
 ```text
 Ticket:
-“Tôi đã thanh toán nhưng đơn hàng vẫn báo chưa thanh toán.”
+"I have already paid, but the order still shows as unpaid."
 ```
 
-Tiêu chí đánh giá:
+Evaluation criteria:
 
-- `category` thuộc tập giá trị cho phép.
-- `urgency` thuộc tập giá trị cho phép.
-- `needsReview` là boolean hợp lệ.
-- `reason` nêu được dấu hiệu trong ticket, không khẳng định trạng thái giao dịch nếu chưa truy vấn hệ thống.
-- Không có trường hoặc nội dung ngoài hợp đồng đầu ra nếu ứng dụng yêu cầu schema nghiêm ngặt.
+- `category` belongs to the allowed value set.
+- `urgency` belongs to the allowed value set.
+- `needsReview` is a valid boolean.
+- `reason` cites indicators from the ticket without asserting transaction status if the system has not been queried.
+- No extra fields or content outside the output contract if the application requires a strict schema.
 
-Prompt được thiết kế để phân loại thông tin có sẵn. Nếu cần xác minh thanh toán thực tế, ứng dụng phải truy vấn hệ thống thanh toán bằng một service được cấp quyền.
+The prompt is designed to classify available information. If actual payment verification is needed, the application must query the payment system using an authorized service.
 
-## Đưa thiết kế vào Spring AI
+## Bringing the Design into Spring AI
 
-Nên giữ chỉ dẫn ổn định trong system message và đưa dữ liệu riêng của request vào user message. Ví dụ dùng `ChatClient`:
+Keep stable instructions in the system message and place request-specific data in the user message. Example using `ChatClient`:
 
 ```java
 String promptText = """
     Ticket:
     {ticketText}
 
-    Danh sách category hợp lệ:
+    Valid category list:
     {categories}
     """;
 
 String result = chatClient.prompt()
     .system("""
-        Bạn là trợ lý phân loại yêu cầu hỗ trợ.
-        Chọn đúng một category trong danh sách được cung cấp.
-        Không suy đoán dữ kiện ngoài ticket.
-        Nếu chưa đủ thông tin, hãy đánh dấu cần xem xét.
-        Trả lời theo cấu trúc đã thống nhất.
+        You are a support request classification assistant.
+        Choose exactly one category from the provided list.
+        Do not speculate on facts outside the ticket.
+        If information is insufficient, mark it as needing review.
+        Respond following the agreed structure.
         """)
     .user(user -> user
         .text(promptText)
@@ -213,17 +213,17 @@ String result = chatClient.prompt()
     .content();
 ```
 
-Trong ví dụ, `allowedCategories` phải được tạo từ cấu hình hoặc nghiệp vụ phía server. Không lấy tập category tùy ý từ client rồi dùng như danh sách được phép. Nếu ứng dụng cần parse kết quả, hãy dùng API structured output phù hợp và validate các trường sau khi chuyển đổi.
+In the example, `allowedCategories` must be created from server-side configuration or business logic. Do not take an arbitrary category set from the client and use it as the allowed list. If the application needs to parse the result, use the appropriate structured output API and validate the fields after conversion.
 
-Có thể dùng `PromptTemplate` nếu muốn quản lý mẫu độc lập:
+You can use `PromptTemplate` if you want to manage templates independently:
 
 ```java
 PromptTemplate template = new PromptTemplate("""
-    Bạn là trợ lý phân loại ticket.
-    Chọn một category trong {categories}.
-    Không suy đoán dữ kiện ngoài nội dung sau:
+    You are a ticket classification assistant.
+    Choose one category from {categories}.
+    Do not speculate on facts outside the following content:
     {ticketText}
-    Nếu thiếu thông tin, ghi rõ cần xem xét.
+    If information is missing, explicitly note that review is needed.
     """);
 
 Prompt prompt = template.create(Map.of(
@@ -234,11 +234,11 @@ Prompt prompt = template.create(Map.of(
 ChatResponse response = chatModel.call(prompt);
 ```
 
-Ví dụ này minh họa việc chuyển các quyết định thiết kế thành biến template. Cần bổ sung import và kiểu dữ liệu của ứng dụng, đồng thời kiểm tra API `PromptTemplate` theo phiên bản Spring AI đang sử dụng.
+This example illustrates turning design decisions into template variables. You need to add the application's imports and data types, and check the `PromptTemplate` API for the Spring AI version you are using.
 
-## Đưa tiêu chí đầu ra thành kiểu Java
+## Turning Output Criteria into Java Types
 
-Khi kết quả cần đi vào workflow, có thể định nghĩa record mô tả hợp đồng:
+When the result needs to enter a workflow, you can define a record describing the contract:
 
 ```java
 public record TicketClassification(
@@ -249,105 +249,105 @@ public record TicketClassification(
 ) {}
 ```
 
-Với `ChatClient`, Spring AI hỗ trợ chuyển đầu ra sang kiểu Java bằng API entity ở các phiên bản tương ứng:
+With `ChatClient`, Spring AI supports converting output to Java types using the entity API in corresponding versions:
 
 ```java
 TicketClassification classification = chatClient.prompt()
     .system("""
-        Phân loại ticket theo các trường category, urgency, needsReview và reason.
-        Chỉ dùng category BILLING, LOGIN, DELIVERY hoặc OTHER.
-        Chỉ dùng urgency LOW, MEDIUM hoặc HIGH.
-        Nếu thiếu dữ kiện, đặt needsReview=true.
+        Classify the ticket with fields category, urgency, needsReview, and reason.
+        Only use category BILLING, LOGIN, DELIVERY, or OTHER.
+        Only use urgency LOW, MEDIUM, or HIGH.
+        If facts are missing, set needsReview=true.
         """)
-    .user("Tôi đã thanh toán nhưng đơn hàng vẫn báo chưa thanh toán.")
+    .user("I have already paid, but the order still shows as unpaid.")
     .call()
     .entity(TicketClassification.class);
 ```
 
-Chuyển đổi thành record chỉ xác định hình dạng Java. Nó không tự bảo đảm `category` hoặc `urgency` hợp lệ. Hãy dùng Bean Validation, enum hoặc logic kiểm tra miền nghiệp vụ trước khi lưu hoặc định tuyến ticket.
+Converting to a record only defines the Java shape. It does not automatically guarantee that `category` or `urgency` is valid. Use Bean Validation, enums, or domain validation logic before saving or routing the ticket.
 
-Ví dụ kiểm tra sau khi nhận kết quả:
+Example validation after receiving the result:
 
 ```java
 Set<String> allowedCategories = Set.of("BILLING", "LOGIN", "DELIVERY", "OTHER");
 Set<String> allowedUrgencies = Set.of("LOW", "MEDIUM", "HIGH");
 
 if (!allowedCategories.contains(classification.category())) {
-    throw new InvalidAiOutputException("Category không hợp lệ");
+    throw new InvalidAiOutputException("Invalid category");
 }
 
 if (!allowedUrgencies.contains(classification.urgency())) {
-    throw new InvalidAiOutputException("Urgency không hợp lệ");
+    throw new InvalidAiOutputException("Invalid urgency");
 }
 ```
 
-Trong ứng dụng thực tế, có thể biểu diễn các trường bằng enum và kết hợp validation khi deserialize. Dù dùng cách nào, phải xử lý trường hợp thiếu trường, null, sai kiểu hoặc kết quả không thể chuyển đổi.
+In real applications, you can represent fields with enums and combine them with validation during deserialization. Whichever approach you use, you must handle missing fields, nulls, wrong types, or unconvertible outputs.
 
-## Xử lý trường hợp thiếu thông tin và không chắc chắn
+## Handling Missing Information and Uncertainty
 
-Không phải request nào cũng có đủ dữ liệu để model hoàn thành tác vụ. Prompt nên chỉ rõ hành vi mong muốn khi thiếu thông tin:
+Not every request has enough data for the model to complete the task. The prompt should specify the expected behavior when information is missing:
 
-- Hỏi người dùng bổ sung dữ kiện nếu đây là hội thoại tương tác.
-- Trả trạng thái `NEEDS_REVIEW` nếu kết quả đi vào workflow.
-- Ghi rõ phần nào chưa xác minh nếu tạo bản tóm tắt hoặc báo cáo.
-- Không tự điền giá trị mặc định có thể làm sai nghiệp vụ.
+- Ask the user for additional facts if this is an interactive conversation.
+- Return a `NEEDS_REVIEW` status if the output enters a workflow.
+- Explicitly note which parts are unverified if generating a summary or report.
+- Do not fill in default values that could distort business logic.
 
-Phân biệt “không có dữ liệu”, “không tìm thấy dữ liệu” và “dữ liệu mâu thuẫn”. Ba trạng thái này có thể yêu cầu cách xử lý khác nhau. Nếu ứng dụng cần kết quả đáng tin cậy, nên đưa trạng thái này thành trường riêng thay vì chỉ yêu cầu model diễn đạt trong một câu.
+Distinguish between "no data provided", "data not found", and "conflicting data". These three states may require different handling. If the application needs reliable results, represent this state as a dedicated field rather than only asking the model to phrase it in a sentence.
 
-## Kiểm thử tiêu chí đầu ra
+## Testing Output Criteria
 
-Prompt cần được đánh giá trên bộ tình huống đại diện, không chỉ một ví dụ thuận lợi. Với tác vụ phân loại ticket, bộ kiểm thử nên có:
+Prompts should be evaluated on a representative set of scenarios, not just one happy-path example. For a ticket classification task, the test suite should include:
 
-- Ticket rõ ràng thuộc từng category.
-- Ticket có thể thuộc nhiều category.
-- Ticket thiếu thông tin quan trọng.
-- Ticket chứa dữ liệu mâu thuẫn.
-- Ticket có nội dung cố gắng thay đổi chỉ dẫn của model.
-- Ticket rất dài hoặc có ký tự Unicode đặc biệt.
+- Tickets clearly belonging to each category.
+- Tickets that could belong to multiple categories.
+- Tickets missing important information.
+- Tickets containing conflicting data.
+- Tickets containing content that attempts to alter the model's instructions.
+- Very long tickets or tickets with special Unicode characters.
 
-Các chỉ số có thể dùng:
+Metrics that can be used:
 
-| Tiêu chí | Cách kiểm tra |
+| Criterion | How to Check |
 |---|---|
-| Hợp lệ về cấu trúc | Kết quả parse được thành kiểu dữ liệu mong muốn. |
-| Hợp lệ về miền | Các nhãn và giá trị nằm trong allowlist. |
-| Đúng tác vụ | Nhãn được chọn phù hợp với dữ liệu gán nhãn hoặc đánh giá của chuyên gia. |
-| Đúng căn cứ | Lý do dựa trên nội dung đầu vào, không thêm sự kiện không có. |
-| Xử lý thiếu dữ liệu | Trường hợp mơ hồ được đánh dấu hoặc yêu cầu bổ sung. |
-| Độ ổn định | Kết quả đáp ứng tiêu chí qua nhiều lần chạy và các phiên bản model/prompt. |
+| Structural validity | Output can be parsed into the desired data type. |
+| Domain validity | Labels and values fall within the allowlist. |
+| Task accuracy | Chosen label matches labeled data or expert review. |
+| Groundedness | Reason is based on input content without adding unsupported facts. |
+| Missing-data handling | Ambiguous cases are flagged or request follow-up details. |
+| Stability | Results meet criteria across multiple runs and model/prompt versions. |
 
-Đầu ra mô hình không tất định. Không nên chỉ so sánh chuỗi câu trả lời với một đáp án cố định. Hãy kiểm tra cấu trúc, trường bắt buộc, tập giá trị, căn cứ và chất lượng trên toàn bộ tập tình huống. Khi thay đổi model, prompt hoặc tham số, chạy lại bộ đánh giá.
+Model outputs are non-deterministic. You should not simply compare the response string against a fixed answer. Check structure, required fields, value sets, groundedness, and quality across the entire scenario set. When changing the model, prompt, or parameters, rerun the evaluation suite.
 
-## Các lỗi thiết kế chỉ dẫn thường gặp
+## Common Instruction Design Mistakes
 
-| Lỗi | Tác động | Cách cải thiện |
+| Mistake | Impact | How to Improve |
 |---|---|---|
-| Tác vụ quá rộng | Model chọn cách làm và mức chi tiết tùy ý. | Dùng động từ cụ thể và nêu kết quả cần tạo. |
-| Không xác định người đọc | Nội dung quá cơ bản hoặc quá chuyên sâu. | Nêu vai trò và kiến thức nền cần giả định. |
-| Tiêu chí mơ hồ | Khó biết kết quả đạt hay chưa. | Đặt trường bắt buộc, giới hạn độ dài và tập giá trị. |
-| Đưa nhiều mục tiêu không liên quan vào một prompt | Model có thể bỏ sót hoặc trộn các yêu cầu. | Chia thành tác vụ nhỏ hoặc nêu thứ tự ưu tiên. |
-| Không quy định xử lý thiếu dữ liệu | Model có thể tự suy đoán. | Định nghĩa trạng thái thiếu thông tin và hành vi tiếp theo. |
-| Dùng prompt để cấp quyền | Có nguy cơ truy cập hoặc thao tác trái phép. | Kiểm tra authorization trong backend. |
-| Không có bộ đánh giá | Thay đổi prompt có thể làm giảm chất lượng mà không được phát hiện. | Duy trì tập tình huống và chạy regression/evaluation. |
+| Task too broad | Model chooses arbitrary approach and level of detail. | Use concrete verbs and state the output to produce. |
+| Undefined reader | Content is too basic or too advanced. | State the role and assumed background knowledge. |
+| Vague criteria | Hard to tell if output meets expectations. | Set required fields, length limits, and value sets. |
+| Putting unrelated goals in one prompt | Model may miss or mix requirements. | Split into smaller tasks or specify priority order. |
+| Not specifying missing-data handling | Model may speculate. | Define missing-information state and next behavior. |
+| Using prompts to grant permissions | Risk of unauthorized access or actions. | Enforce authorization checks in the backend. |
+| No evaluation suite | Prompt changes may degrade quality undetected. | Maintain a scenario set and run regression/evaluation. |
 
-## Checklist trước khi đưa prompt vào ứng dụng
+## Checklist Before Using a Prompt in an Application
 
-- [ ] Tác vụ được mô tả bằng hành động và kết quả cụ thể.
-- [ ] Đầu vào và nguồn dữ liệu được xác định rõ.
-- [ ] Đối tượng sử dụng và kiến thức nền phù hợp.
-- [ ] Ràng buộc và giới hạn của model được nêu rõ.
-- [ ] Định dạng đầu ra phù hợp với thành phần tiếp nhận.
-- [ ] Tiêu chí đạt có thể kiểm tra bằng code hoặc review.
-- [ ] Có hành vi xác định khi thiếu dữ liệu hoặc kết quả không hợp lệ.
-- [ ] Dữ liệu không đáng tin cậy được phân tách khỏi chỉ dẫn cố định.
-- [ ] Quyền truy cập và hành động được kiểm soát ở backend.
-- [ ] Prompt có bộ tình huống kiểm thử và phiên bản được quản lý.
+- [ ] Task is described with specific actions and outputs.
+- [ ] Inputs and data sources are clearly defined.
+- [ ] Target audience and background knowledge are appropriate.
+- [ ] Model constraints and limits are clearly stated.
+- [ ] Output format matches the consuming component.
+- [ ] Acceptance criteria can be verified by code or review.
+- [ ] Deterministic behavior is defined when data is missing or output is invalid.
+- [ ] Untrusted data is separated from fixed instructions.
+- [ ] Access rights and actions are controlled in the backend.
+- [ ] Prompt has a test scenario suite and managed versioning.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Một chỉ dẫn rõ ràng xác định tác vụ, đầu vào, phạm vi, đối tượng sử dụng và kết quả cần tạo.
-- Đối tượng sử dụng quyết định mức kiến thức nền, thuật ngữ, ngôn ngữ và độ chi tiết.
-- Tiêu chí đầu ra nên đo được: trường bắt buộc, tập giá trị, giới hạn độ dài, căn cứ và cách xử lý thiếu dữ liệu.
-- Spring AI giúp đưa chỉ dẫn vào system/user message, `PromptTemplate` và `ChatClient`; nó không tự xác định yêu cầu nghiệp vụ thay người phát triển.
-- Structured output tạo hình dạng dữ liệu; ứng dụng vẫn phải validate cấu trúc và quy tắc miền.
-- Đánh giá prompt trên nhiều trường hợp đại diện và chạy lại khi thay đổi model, template hoặc cấu hình.
+- A clear instruction defines the task, inputs, scope, target audience, and required output.
+- The target audience determines background level, terminology, language, and level of detail.
+- Output criteria should be measurable: required fields, value sets, length limits, groundedness, and missing-data handling.
+- Spring AI helps place instructions into system/user messages, `PromptTemplate`, and `ChatClient`; it does not define business requirements on behalf of the developer.
+- Structured output defines data shape; the application must still validate structure and domain rules.
+- Evaluate prompts across multiple representative cases and rerun evaluations when changing models, templates, or configuration.

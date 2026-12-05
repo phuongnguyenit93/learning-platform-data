@@ -1,50 +1,50 @@
-# Đo public API nào được kiểm tra
+# Measuring Which Public APIs Are Tested
 
-**“Module orders có test” không trả lời được “public API nào của orders đã được kiểm tra”.** Một bài `@ApplicationModuleTest` có thể chỉ gọi `PlaceOrder.place(...)`; trong khi `CancelOrder.cancel(...)`, query API hoặc named event contract vẫn chưa có bài test nào chứng minh hành vi. Vì thế cần đổi đơn vị đo: từ **application module** sang **public contract operation**, rồi truy vết từng operation tới test case và kết quả thực thi.
+**“The `orders` module has tests” does not answer “which public APIs of `orders` have been tested.”** An `@ApplicationModuleTest` may only call `PlaceOrder.place(...)`, leaving `CancelOrder.cancel(...)`, query APIs, or named event contracts with no test proving their behavior. Therefore, the unit of measurement must change: from **application module** to **public contract operation**, tracing each operation to its test case and execution result.
 
-Đối với **SPRING_MODULITH_VERIFICATION_TESTING**, cách đo hữu ích là:
+For **SPRING_MODULITH_VERIFICATION_TESTING**, a useful measurement pipeline is:
 
 ```text
 ApplicationModules discovery
     -> Public module API / named interfaces
-    -> Danh sách contract operations cần bảo vệ
-    -> JUnit test case thực sự assert hợp đồng đó
-    -> JUnit execution results của CI run hiện tại
-    -> Gap: thiếu test / chưa chạy / fail / chưa đủ negative-integrated evidence
+    -> List of contract operations to protect
+    -> JUnit test case actually asserting that contract
+    -> JUnit execution results from the current CI run
+    -> Gap: missing test / not executed / failed / insufficient negative-integration evidence
 ```
 
-Bài thuộc chương **Coverage theo module**. Trọng tâm là phương pháp trả lời chính xác câu hỏi **“Đo public API nào được kiểm tra”**, có ví dụ Java/JUnit, bảng truy vết và quality gate. Không suy luận coverage chỉ từ file tồn tại, một annotation, hay JaCoCo line coverage.
+This lesson belongs to the **Module Coverage** chapter. The focus is on methods to accurately answer **“Measuring which public APIs are tested”**, complete with Java/JUnit examples, traceability tables, and quality gates. Coverage must not be inferred solely from file existence, an annotation, or JaCoCo line coverage.
 
-## 1. Xác định đúng đơn vị đo: API surface, operation và scenario
+## 1. Define the Right Units of Measurement: API Surface, Operation, and Scenario
 
-Một Spring Modulith application module có thể công bố nhiều phần API:
+A Spring Modulith application module can expose multiple API parts:
 
-- **Public API mặc định** ở package gốc module, như `com.acme.shop.orders.PlaceOrder`.
-- **Named interface** công bố có chủ đích ở package con, như `orders::events` qua `@NamedInterface("events")`.
-- **Hợp đồng event/value type** được consumer sử dụng, không nhất thiết là Spring bean.
-- API query, command, integration ports hoặc các type khác mà chính sách kiến trúc công bố.
+- **Default public API** in the module's root package, such as `com.acme.shop.orders.PlaceOrder`.
+- **Named interface** deliberately exposed in a subpackage, such as `orders::events` via `@NamedInterface("events")`.
+- **Event/value type contracts** used by consumers, not necessarily Spring beans.
+- Query APIs, commands, integration ports, or other types exposed by architectural policy.
 
-Ngược lại, một class Java `public` nằm trong `orders.internal` **không tự trở thành public application-module API** chỉ vì Java compiler cho phép import nó.
+Conversely, a Java `public` class inside `orders.internal` **does not automatically become a public application-module API** just because the Java compiler allows importing it.
 
-### 1.1. Hai cấp độ thống kê phải tách nhau
+### 1.1. Two Aggregation Levels Must Be Kept Separate
 
-| Cấp | Đơn vị | Ví dụ | Câu hỏi |
+| Level | Unit | Example | Question |
 |---|---|---|---|
-| **API surface** | Interface/record/named interface công bố | `orders.PlaceOrder`, `orders::events` | Hợp đồng này đã có bằng chứng kiểm tra chưa? |
-| **API operation** | Method hoặc hành vi thuộc contract | `PlaceOrder.place(UUID,int)` | Operation cụ thể nào được test gọi/quan sát? |
-| **Scenario** | Nhánh hành vi/điều kiện của operation | Place thành công; product không tồn tại; quantity không hợp lệ | Test đã bao phủ những nhánh có rủi ro nào? |
+| **API surface** | Exposed interface/record/named interface | `orders.PlaceOrder`, `orders::events` | Is there verification evidence for this contract? |
+| **API operation** | Method or behavior belonging to the contract | `PlaceOrder.place(UUID,int)` | Which specific operation does the test invoke/observe? |
+| **Scenario** | Behavioral branch/condition of an operation | Successful place; nonexistent product; invalid quantity | Which risky branches has the test covered? |
 
-Một API operation có thể có **nhiều scenarios**. Nếu chỉ có một happy-path test, operation có thể được đánh dấu “đã có test”, nhưng **không** nên được tuyên bố “đã đủ bằng chứng”.
+One API operation can have **multiple scenarios**. If only a single happy-path test exists, the operation may be marked “has a test,” but it must **not** be declared “sufficiently evidenced.”
 
-### 1.2. Dùng định danh operation ổn định
+### 1.2. Use Stable Operation Identifiers
 
-Với method, một định danh dễ truy vết là:
+For methods, an easily traceable identifier is:
 
 ```text
 <fully-qualified-public-type>#<method>(<parameter-types>)
 ```
 
-Ví dụ:
+For example:
 
 ```text
 com.acme.shop.catalog.ProductLookup#exists(UUID)
@@ -52,7 +52,7 @@ com.acme.shop.orders.PlaceOrder#place(UUID,int)
 com.acme.shop.shipping.ShippingStatus#received(UUID)
 ```
 
-Với record event, bổ sung tên surface để không nhầm với implementation:
+For event records, add the surface name to avoid confusion with implementations:
 
 ```text
 surface = orders::events
@@ -60,30 +60,30 @@ contract = com.acme.shop.orders.events.OrderSubmitted
 observable fields = orderId(), productId(), quantity()
 ```
 
-Các method overload cần phân biệt bằng parameter types; không gom tất cả `place(...)` vào một ô khi behavior khác nhau. Với REST endpoint hoặc message consumer, có thể dùng route/method, message type/version, hoặc use-case ID thay cho chữ ký Java, **miễn là định danh truy vết ổn định và có owner**.
+Overloaded methods must be distinguished by parameter types; do not lump all `place(...)` overloads into one row when their behaviors differ. For REST endpoints or message consumers, route/method, message type/version, or use-case IDs can be used instead of Java signatures, **as long as the tracking identifier is stable and has an owner**.
 
-### 1.3. Không lấy số phương thức Java bất kỳ làm mẫu số
+### 1.3. Do Not Use Arbitrary Java Methods as the Denominator
 
-Không tính vào public API coverage:
+Exclude from public API coverage:
 
-- Private/package-private implementation.
-- `internal` package chưa được công bố.
-- Getter/setter của persistence entity nội bộ.
-- Methods kế thừa `Object` như `toString()` nếu chúng không là hợp đồng cần test riêng.
-- Compiler-generated, bridge, synthetic methods không mang contract nghiệp vụ.
-- Test-only fixture hoặc fake.
+- Private/package-private implementations.
+- Unexposed `internal` packages.
+- Getters/setters of internal persistence entities.
+- Methods inherited from `Object` such as `toString()` unless they are an explicit contract requiring dedicated testing.
+- Compiler-generated, bridge, and synthetic methods without business contracts.
+- Test-only fixtures or fakes.
 
-Ngược lại, một public contract **không phải Spring bean** vẫn cần xét: `OrderSubmitted` có thể là record, nhưng thay đổi field của event gây lỗi consumer.
+Conversely, a public contract that is **not a Spring bean** must still be tracked: `OrderSubmitted` may be a record, yet changing an event field breaks consumers.
 
-**Quy tắc:** Mẫu số là **các operation thuộc public module contract được chọn theo kiến trúc**, không phải mọi method có Java `public` modifier.
+**Rule:** The denominator is **the operations belonging to public module contracts selected by architecture**, not every method carrying the Java `public` modifier.
 
-## 2. Kiểm kê public API từ mô hình module và contract ledger
+## 2. Inventory Public APIs from the Module Model and Contract Ledger
 
-Bắt đầu bằng `ApplicationModules` để biết đúng module nào tồn tại. Sau đó lập **contract ledger** gồm public root interfaces, named interfaces và operation/scenario tương ứng.
+Start with `ApplicationModules` to know exactly which modules exist. Then build a **contract ledger** comprising public root interfaces, named interfaces, and their corresponding operations/scenarios.
 
-### 2.1. Xác minh danh sách module trước khi đếm API
+### 2.1. Verify the Module List Before Counting APIs
 
-Với ứng dụng có `catalog`, `orders`, `shipping`, đặt `ShopApplication` ở root `com.acme.shop`. Một test kiến trúc:
+With an application containing `catalog`, `orders`, and `shipping`, place `ShopApplication` in root `com.acme.shop`. An architecture test:
 
 ```java
 package com.acme.shop;
@@ -107,22 +107,22 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Đây là **guard kiểm phạm vi**, không phải bản kiểm kê tự động tất cả public methods. Nếu có module `billing` được thêm mới, quy trình coverage phải xem xét surface mới của billing thay vì chỉ đo ba tên đã biết.
+This is a **scope guard**, not an automatic inventory of all public methods. If a `billing` module is added, the coverage process must inspect billing's new surface instead of only measuring the three known names.
 
-### 2.2. Contract ledger mẫu
+### 2.2. Sample Contract Ledger
 
-| Surface | Public type | Operation/contract | Owner | Bằng chứng tối thiểu |
+| Surface | Public Type | Operation/Contract | Owner | Minimum Evidence |
 |---|---|---|---|---|
-| `catalog` | `ProductLookup` | `exists(UUID)` | catalog | Hợp lệ và không tồn tại |
-| `orders` | `PlaceOrder` | `place(UUID,int)` | orders | Thành công, input sai, product không tồn tại |
-| `orders::events` | `OrderSubmitted` | `orderId()` | orders | Producer assert ID; consumer dùng ID |
-| `orders::events` | `OrderSubmitted` | `productId()` | orders | Producer assert dữ liệu sản phẩm |
-| `orders::events` | `OrderSubmitted` | `quantity()` | orders | Producer assert số lượng; contract evolution |
-| `shipping` | `ShippingStatus` | `received(UUID)` | shipping | Consumer nhận đúng ID |
+| `catalog` | `ProductLookup` | `exists(UUID)` | catalog | Valid and nonexistent |
+| `orders` | `PlaceOrder` | `place(UUID,int)` | orders | Success, invalid input, nonexistent product |
+| `orders::events` | `OrderSubmitted` | `orderId()` | orders | Producer asserts ID; consumer uses ID |
+| `orders::events` | `OrderSubmitted` | `productId()` | orders | Producer asserts product data |
+| `orders::events` | `OrderSubmitted` | `quantity()` | orders | Producer asserts quantity; contract evolution |
+| `shipping` | `ShippingStatus` | `received(UUID)` | shipping | Consumer receives matching ID |
 
-Ledger này **tập trung vào public contract**. Nếu public API `orders.CancelOrder` xuất hiện, phải **thêm surface/operation và bằng chứng**, không được để ledger cũ giữ báo cáo 100%.
+This ledger **focuses on public contracts**. If public API `orders.CancelOrder` appears, its **surface/operation and evidence must be added** rather than letting the stale ledger keep reporting 100%.
 
-### 2.3. Named interface khác Java package visibility
+### 2.3. Named Interfaces Differ from Java Package Visibility
 
 File `orders/events/package-info.java`:
 
@@ -140,59 +140,59 @@ File `shipping/package-info.java`:
 package com.acme.shop.shipping;
 ```
 
-`shipping` được phép tham chiếu event contract theo cấu hình minh họa, **không** được dùng `orders.internal.DefaultPlaceOrder`. Khi lập ledger, không mở mọi class thuộc `orders` như một API shipping dùng được.
+`shipping` is allowed to reference the event contract under the illustrated configuration, **not** `orders.internal.DefaultPlaceOrder`. When building the ledger, do not expose every class in `orders` as an API usable by `shipping`.
 
-### 2.4. Tránh lỗi “ledger tự định nghĩa thế giới”
+### 2.4. Avoiding the “Self-Defining Ledger” Trap
 
-Một manifest thủ công dễ bảo trì, nhưng **không thể tự chứng minh đã liệt kê mọi public type mới**. Nên có hai lớp:
+A manual manifest is easy to maintain, but **cannot prove on its own that every new public type has been listed**. There should be two layers:
 
-1. **Module discovery + architecture verification** xác nhận các module và dependency policy.
-2. **API inventory review/automation** phát hiện public root/named-interface types mới, và so sánh operations công bố với ledger.
+1. **Module discovery + architecture verification** confirming modules and dependency policy.
+2. **API inventory review/automation** detecting new public root/named-interface types and comparing exposed operations against the ledger.
 
-Có thể dùng Spring Modulith model và/hoặc ArchUnit để xác định surface tùy phiên bản/cấu hình. Nếu chưa có bộ liệt kê toàn surface, ghi rõ **“ledger bao phủ các public types đã đăng ký”**; không tuyên bố hoàn chỉnh chỉ vì mọi dòng ledger có test.
+The Spring Modulith model and/or ArchUnit can be used to determine the surface depending on version/configuration. If full-surface enumeration is not yet automated, state clearly **“the ledger covers registered public types”**; do not claim completeness just because every ledger row has a test.
 
-## 3. Đo theo contract/scenario thay vì chỉ đếm test methods
+## 3. Measure by Contract/Scenario Instead of Just Counting Test Methods
 
-Một operation `PlaceOrder.place(UUID,int)` có thể có những yêu cầu khác nhau:
+An operation `PlaceOrder.place(UUID,int)` can have distinct requirements:
 
-| Scenario ID | Operation | Preconditions | Assertion bắt buộc |
+| Scenario ID | Operation | Preconditions | Required Assertion |
 |---|---|---|---|
-| ORD-PLACE-01 | `place(...)` | Product tồn tại, quantity dương | Trả order ID và publish đúng `OrderSubmitted` |
-| ORD-PLACE-02 | `place(...)` | Product không tồn tại | Ném lỗi nghiệp vụ, **không publish event** |
-| ORD-PLACE-03 | `place(...)` | Quantity bằng 0 | Reject trước khi gọi catalog; không publish |
-| EVT-001 | `OrderSubmitted` | Producer thành công | `orderId`, `productId`, `quantity` đúng |
-| EVT-002 | `OrderSubmitted` | Consumer nhận event | Shipping xử lý đúng `orderId` |
-| SHIP-Q-01 | `received(UUID)` | Đã nhận event | Query trả true cho order tương ứng |
+| ORD-PLACE-01 | `place(...)` | Product exists, positive quantity | Returns order ID and publishes exact `OrderSubmitted` |
+| ORD-PLACE-02 | `place(...)` | Product does not exist | Throws business error, **publishes no event** |
+| ORD-PLACE-03 | `place(...)` | Quantity equals 0 | Rejects before calling catalog; publishes nothing |
+| EVT-001 | `OrderSubmitted` | Producer succeeds | `orderId`, `productId`, `quantity` match |
+| EVT-002 | `OrderSubmitted` | Consumer receives event | Shipping processes matching `orderId` |
+| SHIP-Q-01 | `received(UUID)` | Event received | Query returns true for corresponding order |
 
-Một JUnit method có thể kiểm nhiều operations/scenarios, nhưng khi báo cáo phải ghi **operation ID và scenario ID nào được assert**. Mười tests gọi cùng happy path vẫn không thay thế một negative-path test.
+One JUnit method may verify multiple operations/scenarios, but reporting must state **which operation IDs and scenario IDs are asserted**. Ten tests calling the same happy path still do not replace one negative-path test.
 
-### 3.1. Bốn trạng thái bằng chứng nên hiển thị
+### 3.1. Four Evidence States to Display
 
-| Trạng thái | Câu hỏi | Nguồn chứng cứ |
+| State | Question | Source of Evidence |
 |---|---|---|
-| **Mapped** | Contract có được liên kết với test case được chỉ định? | Ledger/truy vết |
-| **Executed** | Test case đó có thực sự chạy trong CI run hiện tại? | JUnit execution report |
-| **Passed** | Testcase chạy đạt, không fail/error/skip trái chính sách? | JUnit result |
-| **Qualified** | Assertion có chứng minh đúng nghĩa của contract và đủ scenario rủi ro? | Review test + integration evidence |
+| **Mapped** | Is the contract linked to a designated test case? | Ledger/traceability |
+| **Executed** | Did that test case actually run in the current CI run? | JUnit execution report |
+| **Passed** | Did the testcase pass without policy-violating failures/errors/skips? | JUnit result |
+| **Qualified** | Do the assertions prove the true meaning of the contract and cover risky scenarios? | Test review + integration evidence |
 
-Một operation có thể **Mapped=yes, Executed=no** nếu test bị exclude. Có thể **Passed=yes, Qualified=no** khi test chỉ gọi method rồi assert “not null” nhưng contract quan trọng là giao dịch commit hoặc event được xử lý.
+An operation can be **Mapped=yes, Executed=no** if the test is excluded. It can be **Passed=yes, Qualified=no** when the test only calls the method and asserts “not null” while the real contract concerns transaction commit or event handling.
 
-### 3.2. Đo public API không đồng nghĩa JaCoCo
+### 3.2. Measuring Public APIs Does Not Equal JaCoCo
 
-JaCoCo line/branch coverage hữu ích để thấy code chạy qua những nhánh nào. Nhưng:
+JaCoCo line/branch coverage is useful to see which branches ran. However:
 
-- Method public có line coverage 100% vẫn có thể chưa assert side effect/hợp đồng đúng.
-- Một method do mock thay thế có thể làm test xanh mà implementation thật không chạy.
-- Event record accessors có thể được gọi nhiều lần nhưng không chứng minh tương thích consumer.
-- `@ApplicationModuleTest` đã pass không bảo đảm mọi public operation của module đều được gọi.
+- A public method with 100% line coverage may still lack assertions on side effects or the contract itself.
+- A method replaced by a mock can make tests green while the real implementation never runs.
+- Event record accessors may be invoked repeatedly without proving consumer compatibility.
+- Passing `@ApplicationModuleTest` does not guarantee every public operation of the module was invoked.
 
-**Không cộng JaCoCo và public API coverage thành một tỷ lệ duy nhất.** Nên hiển thị cạnh nhau: operation mapping, execution pass, scenario/risk evidence, line/branch coverage.
+**Do not combine JaCoCo and public API coverage into a single percentage.** Display them side by side: operation mapping, execution pass, scenario/risk evidence, and line/branch coverage.
 
-## 4. Ví dụ nhất quán: bốn public contracts của ba module
+## 4. Cohesive Example: Four Public Contracts Across Three Modules
 
-Để có code kiểm chứng, ta dựng một application mẫu. Phần implementation dùng in-memory state và synchronous event listener, nên **không** tuyên bố đã kiểm database commit.
+To have verifiable code, let us build a sample application. The implementation uses in-memory state and a synchronous event listener, so it does **not** claim database commits were verified.
 
-### 4.1. Package root và module dependencies
+### 4.1. Root Package and Module Dependencies
 
 File `com/acme/shop/ShopApplication.java`:
 
@@ -220,9 +220,9 @@ File `orders/package-info.java`:
 package com.acme.shop.orders;
 ```
 
-File `orders/events/package-info.java` là `@NamedInterface("events")` như mục 2, và `shipping/package-info.java` giới hạn dependency vào `orders::events`.
+File `orders/events/package-info.java` is `@NamedInterface("events")` as in section 2, and `shipping/package-info.java` restricts dependencies to `orders::events`.
 
-### 4.2. Catalog public API và adapter demo
+### 4.2. Catalog Public API and Demo Adapter
 
 File `catalog/ProductLookup.java`:
 
@@ -259,9 +259,9 @@ class DemoProductLookup implements ProductLookup {
 }
 ```
 
-Adapter này là **production component của ứng dụng demo**, không phải database provider thật. Nó tồn tại để minh họa `catalog.ProductLookup#exists(UUID)` có behavior kiểm được.
+This adapter is a **production component of the demo application**, not a real database provider. It exists to illustrate that `catalog.ProductLookup#exists(UUID)` has testable behavior.
 
-### 4.3. Orders public use case và event contract
+### 4.3. Orders Public Use Case and Event Contract
 
 File `orders/PlaceOrder.java`:
 
@@ -333,9 +333,9 @@ class DefaultPlaceOrder implements PlaceOrder {
 }
 ```
 
-`DefaultPlaceOrder` nằm trong package internal và là class package-private. Nó chỉ dùng `catalog.ProductLookup` public API, không import adapter nội bộ catalog.
+`DefaultPlaceOrder` resides in the internal package and is package-private. It only uses the `catalog.ProductLookup` public API without importing catalog's internal adapter.
 
-### 4.4. Shipping public query và consumer
+### 4.4. Shipping Public Query and Consumer
 
 File `shipping/ShippingStatus.java`:
 
@@ -402,13 +402,13 @@ class OnOrderSubmitted {
 }
 ```
 
-**Ranh giới:** shipping phụ thuộc **event API** của orders; orders không inject bean shipping. Test producer và consumer phải đo hai hợp đồng khác nhau.
+**Boundary:** `shipping` depends on the **event API** of `orders`; `orders` does not inject any `shipping` bean. Producer and consumer tests must measure two separate contracts.
 
-## 5. JUnit tests tạo bằng chứng cho từng public operation
+## 5. JUnit Tests Producing Evidence per Public Operation
 
-Tất cả test class dưới đây có `@ApplicationModuleTest` và đặt ở package gốc module được kiểm. Để đo **Qualified**, chúng có assertions về kết quả, lỗi và event, không chỉ `contextLoads()`.
+All test classes below carry `@ApplicationModuleTest` and are placed in the root package of the module under test. To qualify for **Qualified**, they assert outcomes, errors, and events rather than just `contextLoads()`.
 
-### 5.1. Catalog: operation exists(UUID)
+### 5.1. Catalog: Operation exists(UUID)
 
 ```java
 package com.acme.shop.catalog;
@@ -440,9 +440,9 @@ class CatalogModuleTests {
 }
 ```
 
-Hai test methods cùng map tới **một operation** `ProductLookup#exists(UUID)`, nhưng bảo vệ hai scenarios khác nhau. Nếu công thức coverage chỉ đếm methods có test, numerator vẫn tăng **một operation**, không phải hai.
+Both test methods map to **one operation** `ProductLookup#exists(UUID)`, while protecting two different scenarios. If the coverage formula simply counts tested operations, the numerator increments by **one operation**, not two.
 
-### 5.2. Orders: operation place(UUID,int) và event accessors
+### 5.2. Orders: Operation place(UUID,int) and Event Accessors
 
 ```java
 package com.acme.shop.orders;
@@ -512,18 +512,18 @@ class OrdersModuleTests {
 }
 ```
 
-`@MockitoBean` cung cấp Spring bean mock cho `ProductLookup` ngoài module khi chạy `@ApplicationModuleTest` STANDALONE. Import hiển thị dành cho Spring Framework 6.2+; với một số tổ hợp Spring Boot cũ cần `@MockBean` tương ứng. Không dùng `@Mock` thuần nếu Spring cần inject bean.
+`@MockitoBean` supplies the Spring mock bean for external `ProductLookup` when running `@ApplicationModuleTest` in `STANDALONE` mode. The import shown is for Spring Framework 6.2+; some older Spring Boot combinations require `@MockBean` instead. Do not use plain `@Mock` if Spring must inject the bean.
 
-**Những điều được chứng minh:**
+**What is proven:**
 
-- Public operation `place(...)` được gọi trên bean thật của orders.
-- Success path publish đúng một event với payload được assert.
-- Unknown product và bad quantity không publish event.
-- Bad quantity không gọi catalog collaborator.
+- Public operation `place(...)` is invoked on the real `orders` bean.
+- The success path publishes exactly one event with asserted payload fields.
+- Unknown products and invalid quantities emit no event.
+- Invalid quantities do not invoke the `catalog` collaborator.
 
-**Chưa được chứng minh:** catalog database adapter thật, transaction commit, shipping consumer xử lý hay asynchronous delivery. Những điều này không nên được tự động đánh dấu covered chỉ từ `PublishedEvents`.
+**Not yet proven:** the real catalog database adapter, transaction commit, shipping consumer handling, or asynchronous delivery. These must not be automatically marked covered based solely on `PublishedEvents`.
 
-### 5.3. Shipping: operation received(UUID) và consumer contract
+### 5.3. Shipping: Operation received(UUID) and Consumer Contract
 
 ```java
 package com.acme.shop.shipping;
@@ -558,28 +558,28 @@ class ShippingModuleTests {
 }
 ```
 
-Test shipping chỉ import `orders.events.OrderSubmitted` từ named interface. Với `@EventListener` đồng bộ mặc định và projection in-memory, nó kiểm tra **consumer effect**; không cần gọi `orders.internal.DefaultPlaceOrder`.
+The `shipping` test only imports `orders.events.OrderSubmitted` from the named interface. With the default synchronous `@EventListener` and in-memory projection, it tests **consumer effect**; there is no need to call `orders.internal.DefaultPlaceOrder`.
 
-### 5.4. Cách đọc bằng chứng theo public API
+### 5.4. How to Read Evidence by Public API
 
-| Public operation | Test case hiện diện | Điều thực sự assert | Chưa có bằng chứng |
+| Public Operation | Present Test Cases | What Is Actually Asserted | Missing Evidence |
 |---|---|---|---|
-| `ProductLookup.exists` | `findsKnownProduct`, `rejectsMissingProduct` | True/false cho ID | DB lookup thật |
-| `PlaceOrder.place` | `publishesSubmittedEvent` + 2 negative tests | Kết quả, validation, no-event on failure | Order persistence/commit |
-| `OrderSubmitted.orderId` | `publishesSubmittedEvent`; consumer `handlesSubmittedEvent` | ID producer và consumer | Delivery sau commit |
-| `OrderSubmitted.productId` | `publishesSubmittedEvent` | Product ID giữ nguyên | Serialization/version compatibility |
-| `OrderSubmitted.quantity` | `publishesSubmittedEvent` | Quantity đúng | Consumer phản ứng với quantity khác |
-| `ShippingStatus.received` | `handlesSubmittedEvent` | False trước, true sau publish | Shipment database |
+| `ProductLookup.exists` | `findsKnownProduct`, `rejectsMissingProduct` | True/false for ID | Real DB lookup |
+| `PlaceOrder.place` | `publishesSubmittedEvent` + 2 negative tests | Result, validation, no-event on failure | Order persistence/commit |
+| `OrderSubmitted.orderId` | `publishesSubmittedEvent`; consumer `handlesSubmittedEvent` | Producer and consumer ID | After-commit delivery |
+| `OrderSubmitted.productId` | `publishesSubmittedEvent` | Product ID preserved | Serialization/version compatibility |
+| `OrderSubmitted.quantity` | `publishesSubmittedEvent` | Quantity matches | Consumer reaction to varying quantities |
+| `ShippingStatus.received` | `handlesSubmittedEvent` | False before, true after publish | Shipment database |
 
-Một test có thể cung cấp bằng chứng cho **nhiều operations** nếu assertions xác minh chúng thật sự. Nhưng không được nhân tỷ lệ coverage theo số assertions hoặc số test methods.
+One test can provide evidence for **multiple operations** if its assertions genuinely verify them. However, the coverage ratio must never be multiplied by assertion count or test method count.
 
-## 6. Java/JUnit contract inventory gate: mapping phải tồn tại và không thiếu operation mới
+## 6. Java/JUnit Contract Inventory Gate: Mappings Must Exist and Not Miss New Operations
 
-**Mục đích:** phát hiện public operation đã đăng ký nhưng không có test mapping, method bị đổi signature, test class/method mất hoặc package test không đúng owner. Một gate tĩnh có thể kiểm tra những điểm này mà **không cần chạy lại chính các test methods được trỏ tới**.
+**Purpose:** detect registered public operations lacking test mappings, methods whose signatures changed, vanished test classes/methods, or test packages with the wrong owner. A static gate can verify these points **without re-running the target test methods themselves**.
 
-Giới hạn quan trọng: gate chỉ bảo đảm **mapping có cấu trúc hợp lệ**. Nó không tự chạy test, không đọc nội dung assertions và không chứng minh toàn bộ public types mới đã được phát hiện. Bằng chứng chạy thực nằm ở mục 7.
+Important limitation: the gate only ensures **the mapping is structurally valid**. It does not run the tests, inspect assertion bodies, or prove all new public types have been discovered. Actual execution evidence is covered in section 7.
 
-### 6.1. Contract manifest kiểm tra bằng reflection
+### 6.1. Contract Manifest Verified via Reflection
 
 File `src/test/java/com/acme/shop/PublicApiCoverageInventoryTests.java`:
 
@@ -683,14 +683,14 @@ class PublicApiCoverageInventoryTests {
 
         for (Evidence row : EVIDENCE) {
             assertThat(modules.getModuleByName(row.ownerModule()))
-                .as("Module owner: %s", row.ownerModule())
+                .as("Owner module: %s", row.ownerModule())
                 .isPresent();
 
             assertThat(modules.getModuleByName(row.testModule()))
-                .as("Module đang kiểm thử: %s", row.testModule())
+                .as("Module under test: %s", row.testModule())
                 .isPresent();
 
-            // Trong app minh họa chỉ có named interface orders::events.
+            // In the sample app, only the named interface orders::events exists.
             String expectedPackage =
                 row.surface().equals("orders::events")
                     ? "com.acme.shop.orders.events"
@@ -728,7 +728,7 @@ class PublicApiCoverageInventoryTests {
             );
 
             assertThat(testMethod.isAnnotationPresent(Test.class))
-                .as("Evidence cần @Test: %s#%s",
+                .as("Evidence requires @Test: %s#%s",
                     row.testClass(), row.testMethod())
                 .isTrue();
         }
@@ -736,8 +736,8 @@ class PublicApiCoverageInventoryTests {
 
     @Test
     void allPublicOperationsOfTrackedTypesAppearInTheLedger() {
-        // Không tự phát hiện mọi public TYPE mới trong project.
-        // Chỉ kiểm đủ methods thuộc bốn public types đã đưa vào registry.
+        // Does not automatically discover every new public TYPE in the project.
+        // Only verifies all methods belonging to the four public types in the registry.
         List<Class<?>> trackedTypes = List.of(
             ProductLookup.class,
             PlaceOrder.class,
@@ -767,40 +767,40 @@ class PublicApiCoverageInventoryTests {
                 .collect(Collectors.toSet());
 
             assertThat(mapped)
-                .as("Public operations của %s", type.getName())
+                .as("Public operations of %s", type.getName())
                 .containsExactlyInAnyOrderElementsOf(declared);
         }
     }
 }
 ```
 
-### 6.2. Phạm vi bảo đảm thực tế của gate
+### 6.2. Practical Guarantees of the Gate
 
-- Nếu đổi `PlaceOrder.place(UUID,int)` sang signature khác mà chưa cập nhật ledger, phép tra cứu method sẽ lỗi.
-- Nếu đổi tên `OrdersModuleTests.publishesSubmittedEvent`, reflection không tìm ra test method.
-- Nếu test class bị dời sang package không khớp convention, gate sẽ báo.
-- Nếu thêm public method vào **một trong bốn type đã tracked** nhưng không thêm ledger, phép đối chiếu declared/mapped operations sẽ báo.
-- Nếu thêm một **public type mới** dưới package API của orders mà chưa khai báo vào `trackedTypes`, gate **có thể không biết**. Muốn đảm bảo toàn bộ API surface, cần một lớp inventory/discovery theo public package + named interfaces và phép review danh sách types.
-- Vì code chỉ nhận `@Test` trực tiếp, `@ParameterizedTest`, `@TestFactory` hoặc meta-annotations cần được mở rộng policy và cách xác thực; không được lặng lẽ coi chúng là thiếu test.
+- Changing `PlaceOrder.place(UUID,int)` to another signature without updating the ledger causes method lookup to fail.
+- Renaming `OrdersModuleTests.publishesSubmittedEvent` causes reflection to fail finding the test method.
+- Moving a test class to a package violating convention triggers a gate failure.
+- Adding a public method to **one of the four tracked types** without adding a ledger row triggers a failure when comparing declared vs. mapped operations.
+- Adding a **new public type** under `orders`'s API package without declaring it in `trackedTypes` **might go unnoticed**. To cover the entire API surface, add an inventory/discovery layer over public packages + named interfaces and review the type list.
+- Because the code checks only for direct `@Test`, `@ParameterizedTest`, `@TestFactory`, or meta-annotations require extending the policy and verification logic; do not silently treat them as missing tests.
 
-### 6.3. Không dùng reflection thành “đường tắt kiến trúc”
+### 6.3. Do Not Turn Reflection into an “Architectural Shortcut”
 
-Reflection trong gate này chỉ **kiểm metadata của các API/test types đã khai báo**. Nó không thực thi production implementation nội bộ của module khác. Test behavior vẫn đi qua `@ApplicationModuleTest` với public API. Đừng dùng reflection để gọi `orders.internal.*` từ shipping test nhằm nâng coverage.
+Reflection in this gate only **checks metadata of declared API/test types**. It never executes internal production implementations of other modules. Behavior tests still go through `@ApplicationModuleTest` via public APIs. Never use reflection to invoke `orders.internal.*` from a `shipping` test to inflate coverage.
 
-## 7. Bằng chứng thực thi: nối API ledger với JUnit report của CI
+## 7. Execution Evidence: Linking the API Ledger to CI JUnit Reports
 
-Gate mục 6 chỉ nói **“operation A được trỏ tới test method T tồn tại”**. Để nói **“operation A đã được kiểm tra trong revision này”**, phải đối chiếu test method T với kết quả **thực sự chạy**.
+The gate in section 6 only states **“operation A points to an existing test method T”**. To state **“operation A was verified in this revision”**, test method T must be matched against **actual execution results**.
 
-### 7.1. Những nguồn dữ liệu cần giữ
+### 7.1. Data Sources to Retain
 
 - Contract ledger: `operation ID → test class/method → scenario IDs`.
-- Test execution report của **CI run hiện tại**.
+- Test execution reports from the **current CI run**.
 - Build commit SHA/revision.
-- Test task/profile và filters/exclusions.
-- Số tests executed/passed/failed/skipped.
-- Khi cần, integration test report và environment (DB/container/event mode).
+- Test task/profile and filters/exclusions.
+- Counts of tests executed/passed/failed/skipped.
+- When applicable, integration test reports and environment details (DB/container/event mode).
 
-Các đường dẫn JUnit XML thường gặp:
+Common JUnit XML paths:
 
 ```text
 Maven Surefire: target/surefire-reports/TEST-*.xml
@@ -810,9 +810,9 @@ Gradle custom integrationTest:
                 build/test-results/integrationTest/TEST-*.xml
 ```
 
-Chúng là convention, không phải file bắt buộc tồn tại nếu build cấu hình khác.
+These are conventions, not guaranteed files if the build is configured differently.
 
-### 7.2. Ví dụ XML và join key
+### 7.2. XML Example and Join Key
 
 ```xml
 <testsuite tests="3" failures="0" errors="0" skipped="0">
@@ -828,7 +828,7 @@ Chúng là convention, không phải file bắt buộc tồn tại nếu build c
 </testsuite>
 ```
 
-Đối chiếu được:
+Traceability established:
 
 ```text
 public API: orders.PlaceOrder#place(UUID,int)
@@ -837,14 +837,14 @@ public API: orders.PlaceOrder#place(UUID,int)
     -> Executed=YES, Passed=YES
 
 event API: orders::events.OrderSubmitted#quantity()
-    -> cùng JUnit testcase
-    -> test source có assertion quantity đúng
-    -> qualified status tùy checklist, không chỉ XML
+    -> same JUnit testcase
+    -> test source asserts quantity accurately
+    -> qualified status depends on checklist, not XML alone
 ```
 
-Với JUnit Jupiter parameterized/dynamic tests, XML `name` có thể chứa invocation display name hoặc format theo test engine. Cách tương quan cần được **thử trên reports thực tế**; nếu tổ chức cần ID ổn định, có thể tạo mapping dựa trên JUnit Platform test identifiers hoặc naming/annotation convention có kiểm soát. Không gán bừa testcase có tên gần giống vào một contract.
+With JUnit Jupiter parameterized/dynamic tests, XML `name` may contain the invocation display name or engine-specific formatting. Correlation must be **tested against real reports**; if an organization needs stable IDs, mappings can be built from JUnit Platform test identifiers or controlled naming/annotation conventions. Never loosely assign a similarly named testcase to a contract.
 
-### 7.3. Thuật toán report verification
+### 7.3. Report Verification Algorithm
 
 ```text
 contracts = public API operation inventory
@@ -877,30 +877,30 @@ fail merge if a REQUIRED contract is:
     or missing required qualified scenarios
 ```
 
-Đây là pseudocode cho CI report verifier, **không phải một script đã thực thi**.
+This is pseudocode for a CI report verifier, **not an executed script**.
 
-### 7.4. Những lỗi đo cần chống
+### 7.4. Measurement Errors to Prevent
 
-- Dùng XML từ build cũ hoặc workspace không clean.
-- Chỉ đọc Surefire, trong khi module tests chạy ở một task khác.
-- Không phân biệt test `@Disabled`/excluded với test pass.
-- Gắn một end-to-end test duy nhất cho mọi API operation dù không assert từng contract.
-- Đếm một API operation hai lần vì hai test classes cùng map tới nó.
-- Gán module test đúng package nhưng mock **subject** thay vì collaborator.
-- Đánh dấu public event covered khi chỉ có producer test mà chưa xét consumer risk.
-- Báo 100% dựa trên manifest nhưng không có kiểm tra API surface mới được thêm.
+- Using XML from a stale build or dirty workspace.
+- Reading only Surefire while module tests run in a separate task.
+- Failing to distinguish `@Disabled`/excluded tests from passing tests.
+- Attaching a single end-to-end test to every API operation without asserting each contract.
+- Double-counting an API operation because two test classes map to it.
+- Placing a module test in the right package while mocking the **subject** instead of collaborators.
+- Marking a public event covered when only a producer test exists without considering consumer risk.
+- Reporting 100% from a manifest without checking newly added API surfaces.
 
-## 8. Tỷ lệ và ma trận kết quả: coverage có điều kiện, không phải màu xanh trang trí
+## 8. Ratios and Result Matrix: Conditional Coverage, Not Decorative Green
 
-Gọi:
+Let:
 
-- `C`: tập API operations **eligible** trong public contract inventory.
-- `M`: operations có test mapping hợp lệ.
-- `X`: operations có required testcases được thực thi trong CI run hiện tại.
-- `P`: operations có required testcases chạy đạt.
-- `Q`: operations có đủ assertions/scenarios quan trọng theo policy.
+- `C`: set of **eligible** API operations in the public contract inventory.
+- `M`: operations with valid test mappings.
+- `X`: operations whose required testcases were executed in the current CI run.
+- `P`: operations whose required testcases executed and passed.
+- `Q`: operations with sufficient critical assertions/scenarios per policy.
 
-Khi `|C| > 0`:
+When `|C| > 0`:
 
 \[
 \text{Mapped API coverage}=\frac{|C\cap M|}{|C|}\times100\%
@@ -914,44 +914,44 @@ Khi `|C| > 0`:
 \text{Passed API coverage}=\frac{|C\cap P|}{|C|}\times100\%
 \]
 
-Đừng định nghĩa “Qualified coverage” bằng tổng số test methods; nó là **phép đánh giá đáp ứng scenario matrix** có owner, yêu cầu và traceability. Nếu không có API operation eligible, báo **N/A**, không tự hiển thị 100%.
+Do not define “Qualified coverage” by total test method count; it is an **evaluation against the scenario matrix** with an owner, requirements, and traceability. If no eligible API operations exist, report **N/A** rather than defaulting to 100%.
 
-### 8.1. Bảng báo cáo theo API operation
+### 8.1. Reporting Table by API Operation
 
 | Contract ID | Mapped | Executed | Passed | Qualified | Gap |
 |---|---|---|---|---|---|
-| `catalog.ProductLookup#exists` | Yes | Yes | Yes | Partial | Demo in-memory, chưa DB |
-| `orders.PlaceOrder#place` | Yes | Yes | Yes | Yes cho logic đơn giản | Chưa persistence/commit |
-| `orders::events.OrderSubmitted#orderId` | Yes | Yes | Yes | Yes cho payload demo | Chưa after-commit delivery |
-| `orders::events.OrderSubmitted#productId` | Yes | Yes | Yes | Yes cho payload demo | Chưa schema compatibility |
-| `orders::events.OrderSubmitted#quantity` | Yes | Yes | Yes | Partial | Chưa consumer sử dụng quantity |
-| `shipping.ShippingStatus#received` | Yes | No | No data | No | Test bị exclude khỏi CI |
+| `catalog.ProductLookup#exists` | Yes | Yes | Yes | Partial | In-memory demo, no DB yet |
+| `orders.PlaceOrder#place` | Yes | Yes | Yes | Yes for simple logic | No persistence/commit yet |
+| `orders::events.OrderSubmitted#orderId` | Yes | Yes | Yes | Yes for demo payload | No after-commit delivery yet |
+| `orders::events.OrderSubmitted#productId` | Yes | Yes | Yes | Yes for demo payload | No schema compatibility yet |
+| `orders::events.OrderSubmitted#quantity` | Yes | Yes | Yes | Partial | Consumer does not use quantity yet |
+| `shipping.ShippingStatus#received` | Yes | No | No data | No | Test excluded from CI |
 
-Bảng là **tình huống minh họa**, không phải kết quả đã đo từ repository này. Với sáu operations trong ledger, khi shipping test không chạy, không được hiển thị “6/6 executed”. Tùy mapping bắt buộc, ít nhất `ShippingStatus#received` chưa có execution proof, và operation event `orderId` có thể thiếu consumer evidence nếu policy yêu cầu cả producer lẫn consumer.
+This table is an **illustrative scenario**, not measured output from this repository. With six operations in the ledger, when the `shipping` test does not run, do not display “6/6 executed.” Depending on required mappings, at minimum `ShippingStatus#received` lacks execution proof, and event operation `orderId` may lack consumer evidence if policy requires both producer and consumer.
 
-### 8.2. Vì sao phải phân biệt public event contract?
+### 8.2. Why Public Event Contracts Must Be Distinguished?
 
-`OrderSubmitted` là public API dù không được inject như Spring bean. Có ba mức evidence khác nhau:
+`OrderSubmitted` is a public API even though it is not injected as a Spring bean. There are three distinct evidence levels:
 
-| Bằng chứng | Test | Kết luận chính xác |
+| Evidence | Test | Accurate Conclusion |
 |---|---|---|
-| **Published** | Orders `PublishedEvents` | Producer đã tạo event và payload đúng |
-| **Handled** | Shipping module test | Consumer xử lý một event đầu vào |
-| **Committed** | DB/transaction integration | Trạng thái đã bền vững sau commit nếu có DB |
+| **Published** | Orders `PublishedEvents` | Producer created the event with the right payload |
+| **Handled** | Shipping module test | Consumer handles an incoming event |
+| **Committed** | DB/transaction integration | State is durable after commit when a DB is used |
 
-Nếu listener chuyển sang `@ApplicationModuleListener`, `@TransactionalEventListener(AFTER_COMMIT)` hoặc async dispatch, test đồng bộ/in-memory ở mục 5 **chưa đủ**. Cần setup transaction, chờ trạng thái quan sát được và kiểm event replay/idempotency khi phù hợp.
+If the listener switches to `@ApplicationModuleListener`, `@TransactionalEventListener(AFTER_COMMIT)`, or async dispatch, the synchronous/in-memory test in section 5 is **no longer sufficient**. Transaction setup, waiting for observable state, and testing event replay/idempotency are needed when applicable.
 
-### 8.3. Đối với DB, định nghĩa thêm integration evidence
+### 8.3. For Databases, Define Additional Integration Evidence
 
-Nếu `catalog.ProductLookup` trong production dùng PostgreSQL, có thể dùng Testcontainers để test lookup thật cùng migration/constraint. Nhưng **Testcontainers khởi động không đồng nghĩa API operation đã được kiểm tra**: phải gọi public API, assert kết quả và khi cần chứng minh transaction/commit.
+If `catalog.ProductLookup` uses PostgreSQL in production, Testcontainers can test the real lookup along with migrations and constraints. Yet **starting Testcontainers does not mean the API operation is tested**: you must call the public API, assert the result, and when needed prove transaction/commit behavior.
 
-Đối với `orders.PlaceOrder` có persistence thật, test cần kiểm trạng thái sau commit và nhánh rollback. Đối với `shipping` cần idempotency, một boolean `received(orderId)` không chứng minh không có hai side effects; phải đếm record/tác dụng cuối và xem unique constraint/concurrency.
+For `orders.PlaceOrder` with real persistence, tests must check post-commit state and rollback branches. For `shipping` needing idempotency, a boolean `received(orderId)` does not prove there were no duplicate side effects; count records/final effects and examine unique constraints/concurrency.
 
-Giữ những bằng chứng này trong **cột integration** thay vì gán hết vào “public API đã có test”.
+Keep this evidence in an **integration column** rather than collapsing everything into “public API is tested.”
 
-## 9. CI quality gate và phép thử âm tính cho báo cáo public API
+## 9. CI Quality Gate and Negative Tests for Public API Reporting
 
-Mục tiêu của gate là **fail khi một hợp đồng công khai bị thêm, đổi hoặc mất bằng chứng**. Một quy trình thực tế:
+The gate's goal is to **fail when a public contract is added, changed, or loses evidence**. A practical flow:
 
 ```mermaid
 flowchart TD
@@ -959,20 +959,20 @@ flowchart TD
     PR --> SURFACE["Inventory public/named API surfaces"]
     DISC --> LEDGER["Contract ledger + reflection JUnit gate"]
     SURFACE --> LEDGER
-    LEDGER --> REG{"Public operations có mapping hợp lệ?"}
-    REG -->|Không| FIX["Chặn merge: sửa API ledger/test"]
-    REG -->|Có| RUN["Run module tests + integration suites cần thiết"]
-    RUN --> XML["JUnit XML đúng CI run"]
+    LEDGER --> REG{"Do public operations have valid mappings?"}
+    REG -->|No| FIX["Block merge: fix API ledger/test"]
+    REG -->|Yes| RUN["Run module tests + required integration suites"]
+    RUN --> XML["JUnit XML from current CI run"]
     XML --> JOIN["Join contract -> test method -> testcase result"]
     JOIN --> E{"Required cases executed & passed?"}
-    E -->|Không| FIX
-    E -->|Có| RISK["Review scenario/DB/event risk evidence"]
-    RISK --> FINAL{"Required checks đạt?"}
-    FINAL -->|Có| REVIEW["Có thể review/merge"]
-    FINAL -->|Không| FIX
+    E -->|No| FIX
+    E -->|Yes| RISK["Review scenario/DB/event risk evidence"]
+    RISK --> FINAL{"Required checks pass?"}
+    FINAL -->|Yes| REVIEW["Ready for review/merge"]
+    FINAL -->|No| FIX
 ```
 
-### 9.1. Các phép kiểm tra độc lập
+### 9.1. Independent Verification Checks
 
 **Architecture verification:**
 
@@ -991,119 +991,119 @@ class ModuleArchitectureTests {
 }
 ```
 
-Nó bảo vệ dependency graph và boundary rules, **không** bảo đảm mọi public method có test.
+It protects the dependency graph and boundary rules; it does **not** ensure every public method has a test.
 
-**API inventory gate:** `PublicApiCoverageInventoryTests` kiểm method signatures, test class/method mapping và hiện diện annotation.
+**API inventory gate:** `PublicApiCoverageInventoryTests` checks method signatures, test class/method mappings, and annotation presence.
 
-**Execution gate:** bộ đối chiếu JUnit XML để chứng minh test methods trong ledger thực sự chạy/đạt.
+**Execution gate:** the JUnit XML correlator proves ledger test methods actually ran and passed.
 
-**Behavior/risk gate:** các module tests và integration tests kiểm public behavior, event, transaction hoặc database ở mức cần thiết.
+**Behavior/risk gate:** module tests and integration tests verify public behavior, events, transactions, or databases at the required depth.
 
-### 9.2. Lệnh build minh họa
+### 9.2. Illustrative Build Commands
 
 ```bash
-# Maven; CI phải đảm bảo các plugin/profile liên quan được kích hoạt.
+# Maven; CI must ensure the relevant plugins/profiles are enabled.
 ./mvnw -B clean verify
 
-# Gradle; nếu có custom integrationTest task thì gọi thêm task đó.
+# Gradle; if a custom integrationTest task exists, invoke it as well.
 ./gradlew clean test
 ```
 
-Không tự kết luận Maven `verify` hay Gradle `test` luôn chạy tất cả integration suites. Report verifier cần biết chính xác các test tasks/profiles bắt buộc của dự án, và source revision/commit mà mỗi artifact thuộc về.
+Do not assume Maven `verify` or Gradle `test` always runs every integration suite. The report verifier needs to know the project's exact required test tasks/profiles and the source revision/commit each artifact belongs to.
 
-### 9.3. Thử âm tính cho coverage gate
+### 9.3. Negative Testing the Coverage Gate
 
-Trên nhánh thử nghiệm, mỗi lỗi cần làm **đúng gate** báo đỏ:
+On a test branch, each fault must turn the **exact corresponding gate** red:
 
-1. **Đổi signature** `PlaceOrder.place(UUID,int)` nhưng chưa cập nhật ledger → reflection gate lỗi.
-2. **Thêm public operation** `PlaceOrder.cancel(UUID)` vào type đã tracked mà chưa có ledger row → declared-operation gate lỗi.
-3. **Thêm public API type mới** `orders.CancelOrder` → API surface inventory/review gate phải phát hiện; reflection với bốn tracked types chưa đủ.
-4. **Đổi tên test method** `publishesSubmittedEvent` → evidence mapping lỗi.
-5. **Gắn `@Disabled`** vào `ShippingModuleTests` → report/execution gate báo skipped/not executed, dù ledger còn đó.
-6. **Sửa payload quantity sai** trong `DefaultPlaceOrder` → `PublishedEvents` test đỏ.
-7. **Bỏ `OnOrderSubmitted` listener** → shipping consumer test đỏ.
-8. **Cho orders dùng `catalog.internal`** → `ApplicationModules.verify()` đỏ.
-9. **Làm duplicate event tạo hai DB rows** ở ứng dụng có persistence → DB/idempotency integration gate đỏ.
+1. **Change the signature** of `PlaceOrder.place(UUID,int)` without updating the ledger → reflection gate fails.
+2. **Add a public operation** `PlaceOrder.cancel(UUID)` to a tracked type without a ledger row → declared-operation gate fails.
+3. **Add a new public API type** `orders.CancelOrder` → API surface inventory/review gate must catch it; reflection over four tracked types alone is not enough.
+4. **Rename test method** `publishesSubmittedEvent` → evidence mapping fails.
+5. **Add `@Disabled`** to `ShippingModuleTests` → report/execution gate reports skipped/not executed, even though the ledger still lists it.
+6. **Mutate payload quantity** in `DefaultPlaceOrder` → `PublishedEvents` test turns red.
+7. **Remove `OnOrderSubmitted` listener** → shipping consumer test turns red.
+8. **Make `orders` use `catalog.internal`** → `ApplicationModules.verify()` turns red.
+9. **Make a duplicate event create two DB rows** in a persistent app → DB/idempotency integration gate turns red.
 
-Sau từng thử nghiệm, khôi phục mã hợp lệ và xác nhận **toàn bộ required checks PASS trên commit cần merge**. Không giữ vi phạm cố ý trong nhánh chính.
+After each experiment, restore valid code and confirm **all required checks PASS on the commit to be merged**. Do not leave intentional violations on the main branch.
 
-### 9.4. Những metadata cần xuất cùng tỷ lệ
+### 9.4. Metadata to Emit Alongside Ratios
 
-- Commit SHA, CI run ID và thời điểm chạy.
-- Version Spring Boot/Spring Modulith/JUnit và build task/profile.
-- Application modules và named interfaces đã được phát hiện.
-- Public operations eligible và ngoại lệ có lý do/owner.
+- Commit SHA, CI run ID, and execution timestamp.
+- Spring Boot/Spring Modulith/JUnit versions and build task/profile.
+- Discovered application modules and named interfaces.
+- Eligible public operations and exceptions with reasons/owners.
 - Mapping `operation ID → JUnit test class/method → scenario ID`.
-- Executed/passed/failed/skipped/missing evidence theo operation.
-- Mức qualified và coverage gaps chưa xử lý.
-- Trạng thái `ApplicationModules.verify()`, event/DB integration khi áp dụng.
+- Executed/passed/failed/skipped/missing evidence per operation.
+- Qualified status and unresolved coverage gaps.
+- Status of `ApplicationModules.verify()` and event/DB integration when applicable.
 
-Chỉ số coverage **không gắn với revision hoặc artifact cụ thể** không đủ để làm quality gate.
+A coverage number **not bound to a specific revision or artifact** is insufficient as a quality gate.
 
-## 10. Checklist triển khai và bài tập red–green
+## 10. Implementation Checklist and Red–Green Exercise
 
-### 10.1. Checklist kiểm chứng từng public API
+### 10.1. Checklist for Verifying Each Public API
 
-| # | Câu hỏi | Bằng chứng mong đợi |
+| # | Question | Expected Evidence |
 |---|---|---|
-| 1 | Đã phát hiện đúng application modules? | `ApplicationModules` discovery report |
-| 2 | Public default API và named interfaces có được kiểm kê? | API surface inventory, `package-info.java` |
-| 3 | Có lẫn type `internal` vào mẫu số không? | Review surface/module ownership |
-| 4 | Có bỏ sót public type hoặc operation mới không? | Type/method diff + inventory gate |
-| 5 | Chữ ký overload được phân biệt chưa? | Operation ID có parameter types |
-| 6 | Mỗi operation eligible có test mapping? | Ledger rows |
-| 7 | Test class thuộc đúng module và dùng `@ApplicationModuleTest`? | Package/annotation checks |
-| 8 | Test method có tồn tại và được JUnit phát hiện? | Reflection + JUnit execution report |
-| 9 | Subject là bean thật của module, không bị mock? | Test source/code review |
-| 10 | Có assertion đầu ra, trạng thái hoặc event payload đúng? | Test code và assertions |
-| 11 | Negative path/invalid input được kiểm khi quan trọng? | Scenario matrix |
-| 12 | Public event có producer và consumer evidence riêng? | `PublishedEvents`/consumer tests |
-| 13 | Test bị skip/exclude có bị đánh dấu gap? | JUnit XML của CI run |
-| 14 | Cần DB/transaction/after-commit evidence riêng không? | Integration report |
-| 15 | `ApplicationModules.verify()` có chạy độc lập? | Architecture gate |
-| 16 | Metric có gắn commit và ngoại lệ/owner? | CI artifact/report |
-| 17 | Có thử âm tính chứng minh gate báo đỏ? | Red–green log |
+| 1 | Are application modules discovered accurately? | `ApplicationModules` discovery report |
+| 2 | Are public default APIs and named interfaces inventoried? | API surface inventory, `package-info.java` |
+| 3 | Are `internal` types excluded from the denominator? | Surface/module ownership review |
+| 4 | Are new public types or operations caught? | Type/method diff + inventory gate |
+| 5 | Are overloaded signatures distinguished? | Operation IDs with parameter types |
+| 6 | Does every eligible operation have a test mapping? | Ledger rows |
+| 7 | Does the test class belong to the right module and use `@ApplicationModuleTest`? | Package/annotation checks |
+| 8 | Does the test method exist and get discovered by JUnit? | Reflection + JUnit execution report |
+| 9 | Is the subject a real module bean, not mocked? | Test source/code review |
+| 10 | Are outputs, states, or event payloads asserted properly? | Test code and assertions |
+| 11 | Are negative paths/invalid inputs tested where critical? | Scenario matrix |
+| 12 | Do public events have separate producer and consumer evidence? | `PublishedEvents`/consumer tests |
+| 13 | Are skipped/excluded tests flagged as gaps? | JUnit XML of the CI run |
+| 14 | Is separate DB/transaction/after-commit evidence required? | Integration report |
+| 15 | Does `ApplicationModules.verify()` run independently? | Architecture gate |
+| 16 | Are metrics bound to commit and exceptions/owners? | CI artifact/report |
+| 17 | Have negative tests proven the gate turns red? | Red–green log |
 
-### 10.2. Bài tập thực hành
+### 10.2. Hands-On Exercise
 
-**Tình huống:** dự án có `catalog`, `orders` và `shipping`; nhóm báo “module test coverage 100%” vì cả ba module đều có ít nhất một test class.
+**Scenario:** the project has `catalog`, `orders`, and `shipping`; the team reports “100% module test coverage” because all three modules have at least one test class.
 
-**Phần A — Kiểm kê hợp đồng.** Dùng `ApplicationModules.of(ShopApplication.class)` xác nhận ba module. Liệt kê các public type ở package gốc và `orders::events`. Tạo ledger theo mẫu mục 2, đếm operation ID duy nhất thay vì số methods của test.
+**Part A — Inventory contracts.** Use `ApplicationModules.of(ShopApplication.class)` to confirm the three modules. List public types in root packages and `orders::events`. Create a ledger following section 2, counting unique operation IDs rather than test method counts.
 
-**Phần B — Nối tới bằng chứng.** Viết `CatalogModuleTests`, `OrdersModuleTests` và `ShippingModuleTests` ở package root tương ứng. Chỉ ra operation/scenario nào từng test method xác minh. Tách published event của orders và consumer behavior shipping.
+**Part B — Link to evidence.** Write `CatalogModuleTests`, `OrdersModuleTests`, and `ShippingModuleTests` in their respective root packages. Specify which operation/scenario each test method verifies. Separate `orders` published events from `shipping` consumer behavior.
 
-**Phần C — Tạo inventory gate.** Dùng `PublicApiCoverageInventoryTests` để xác minh public signatures, mapping class/method và module owner. Bổ sung quy trình phát hiện **public type mới** vì reflection gate chỉ theo dõi tracked types.
+**Part C — Create the inventory gate.** Use `PublicApiCoverageInventoryTests` to verify public signatures, class/method mappings, and module owners. Add a process to detect **new public types** since the reflection gate only inspects tracked types.
 
-**Phần D — Đo thực thi.** Chạy CI test tasks thực sự, thu JUnit XML cùng commit SHA, nối `classname/testcase` với ledger và phân biệt missing, skipped, failed, passed. Không dùng report cũ.
+**Part D — Measure execution.** Run actual CI test tasks, collect JUnit XML with the commit SHA, join `classname/testcase` with the ledger, and distinguish missing, skipped, failed, and passed. Do not use stale reports.
 
-**Phần E — Thử âm tính.** Thêm method `PlaceOrder.cancel(UUID)` nhưng không thêm ledger → gate phải đỏ. Khôi phục rồi disable shipping test → execution gate phải đỏ. Sửa payload quantity sai → producer test đỏ. Sau đó khôi phục và chạy lại suite.
+**Part E — Negative testing.** Add `PlaceOrder.cancel(UUID)` without updating the ledger → gate must turn red. Restore and disable the `shipping` test → execution gate must turn red. Break payload quantity → producer test turns red. Then restore and re-run the suite.
 
-**Phần F — Kết luận chính xác.** Xuất bảng theo operation, kèm registered/mapped, executed, passed và qualified. Viết rõ còn thiếu DB/after-commit/idempotency nếu ứng dụng thực cần những bằng chứng đó. Chỉ tuyên bố “100%” với **mẫu số và loại coverage được định nghĩa rõ**.
+**Part F — Accurate conclusion.** Output a table per operation, including registered/mapped, executed, passed, and qualified. Explicitly note missing DB/after-commit/idempotency evidence if the real app needs it. Only claim “100%” with a **clearly defined denominator and coverage type**.
 
-### 10.3. Câu hỏi ôn tập
+### 10.3. Review Questions
 
-**1. Module orders có `@ApplicationModuleTest`, có thể kết luận mọi public operation của orders đã được kiểm tra không?** Không. Phải đối chiếu từng operation trong public API inventory với test cases và assertions.
+**1. Module `orders` has `@ApplicationModuleTest`; can we conclude all public operations of `orders` are tested?** No. Each operation in the public API inventory must be cross-checked against test cases and assertions.
 
-**2. Java `public` class trong `orders.internal` có tự được tính là public module API không?** Không. Java visibility khác với public module API theo Spring Modulith.
+**2. Does a Java `public` class in `orders.internal` automatically count as a public module API?** No. Java visibility differs from Spring Modulith public module APIs.
 
-**3. Tại sao một record `OrderSubmitted` cần được đo dù nó không phải Spring bean?** Vì nó là event contract công bố cho consumers; sai payload/schema có thể phá integration.
+**3. Why should record `OrderSubmitted` be measured even though it is not a Spring bean?** Because it is an event contract exposed to consumers; payload/schema drift can break integration.
 
-**4. Một test method assert ba event fields thì tính bao nhiêu operation?** Có thể mang bằng chứng cho ba accessors/contract obligations, nhưng phải có mapping và assertions rõ; không nhân test count để tính coverage.
+**4. A single test method asserts three event fields—how many operations does it count as?** It can provide evidence for three accessors/contract obligations, provided mappings and assertions are explicit; do not multiply test counts to calculate coverage.
 
-**5. Reflection inventory gate chứng minh test đã chạy chưa?** Chưa. Nó chỉ chứng minh mapping và chữ ký tồn tại. Cần JUnit execution report từ CI run hiện tại.
+**5. Does the reflection inventory gate prove tests actually ran?** No. It only proves mappings and signatures exist. A JUnit execution report from the current CI run is required.
 
-**6. API inventory có bốn types, khi thêm public type thứ năm thì gate tự bắt được không?** Không nếu chỉ scan bốn tracked types. Phải bổ sung discovery/diff quy mô surface.
+**6. The API inventory has four types; if a fifth public type is added, will the gate catch it automatically?** Not if it only scans the four tracked types. Surface-level discovery/diffing must be added.
 
-**7. `PublishedEvents` pass có chứng minh shipping đã lưu DB không?** Không. Published, handled và committed là ba lớp evidence khác nhau.
+**7. Does a passing `PublishedEvents` test prove `shipping` saved to the DB?** No. Published, handled, and committed are three distinct evidence layers.
 
-**8. Test `@Disabled` có được tính passed nếu annotation còn đó không?** Không. Mapping có thể còn nhưng execution/pass phải báo gap.
+**8. Does a `@Disabled` test count as passed if the annotation is present?** No. The mapping may remain, but execution/pass must report a gap.
 
-**9. JaCoCo 95% line coverage có thay được public API coverage không?** Không. Mẫu số khác, và code chạy không đồng nghĩa contract được assert.
+**9. Can 95% JaCoCo line coverage replace public API coverage?** No. The denominator differs, and executing code does not mean the contract was asserted.
 
-**10. Khi nào dùng Testcontainers trong đánh giá public API?** Khi cần kiểm database, migration, constraint và trạng thái sau commit của provider thật; container sẵn sàng chưa đủ chứng minh operation đúng.
+**10. When should Testcontainers be used in evaluating public APIs?** When verifying databases, migrations, constraints, and post-commit state of a real provider; a running container alone does not prove the operation is correct.
 
-## Kết luận
+## Conclusion
 
-Để **đo public API nào được kiểm tra**, phải có **danh sách công khai rõ ràng của application modules và named interfaces**, định danh từng operation, rồi truy vết **operation → scenario → JUnit test → kết quả thực thi hiện tại**. Một module có test, một test class được annotate hoặc một tỷ lệ JaCoCo cao đều **không thay thế** phép đối chiếu ấy.
+To **measure which public APIs are tested**, maintain an **explicit list of application modules and named interfaces**, identify each operation, and trace **operation → scenario → JUnit test → current execution result**. Having a tested module, an annotated test class, or a high JaCoCo percentage does **not replace** that cross-check.
 
-Trong **SPRING_MODULITH_VERIFICATION_TESTING**, `ApplicationModules.verify()` bảo vệ dependency boundaries; `@ApplicationModuleTest` bảo vệ behavior của public contracts; `PublishedEvents`, consumer tests và DB/transaction integration bổ sung bằng chứng cho event/persistence. Kết hợp **API inventory gate**, **JUnit execution report verifier** và **CI quality gate** sẽ làm lộ rõ public operation bị bỏ sót, test bị skip, mapping sai hoặc hợp đồng mới chưa được kiểm chứng — thay vì báo cáo một con số “coverage 100%” không có căn cứ.
+In **SPRING_MODULITH_VERIFICATION_TESTING**, `ApplicationModules.verify()` guards dependency boundaries; `@ApplicationModuleTest` verifies public contract behavior; `PublishedEvents`, consumer tests, and DB/transaction integration supply event/persistence evidence. Combining an **API inventory gate**, a **JUnit execution report verifier**, and a **CI quality gate** exposes omitted public operations, skipped tests, broken mappings, or unverified new contracts—instead of reporting an unsubstantiated “100% coverage” figure.

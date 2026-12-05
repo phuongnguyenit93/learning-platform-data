@@ -1,104 +1,104 @@
-# Giữ phạm vi đánh giá tách khỏi triển khai sâu Tool Calling hoặc Memory
+# Keeping Evaluation Scoped Apart from Deep Tool Calling or Memory Implementation
 
-Khi đánh giá một ứng dụng Spring AI, rất dễ chuyển từ câu hỏi **“Hệ thống có chọn đúng công cụ, duy trì ngữ cảnh và đạt kết quả nghiệp vụ không?”** sang câu hỏi **“Làm thế nào để viết lại toàn bộ cơ chế Tool Calling hoặc Chat Memory?”**. Đây là hai trách nhiệm khác nhau.
+When evaluating a Spring AI application, it is very easy to drift from asking **“Does the system select the right tool, maintain context, and achieve business outcomes?”** to asking **“How do we rewrite the entire Tool Calling or Chat Memory mechanism?”**. These are two separate responsibilities.
 
-Một ứng dụng có thể dùng **ChatClient**, công cụ khai báo bằng **@Tool**, một lớp điều phối riêng hoặc một chiến lược bộ nhớ hội thoại thông qua advisor. **Bộ đánh giá** không nhất thiết phải phụ thuộc vào những chi tiết đó. Điều bộ đánh giá cần là: dữ liệu và điều kiện đã cấp, hành vi thực tế quan sát được, kết quả đã được kiểm chứng, tiêu chí để quyết định đạt hay không đạt.
+An application may use **ChatClient**, tools declared with **@Tool**, a custom orchestration layer, or a conversation memory strategy via advisors. **The evaluator** does not necessarily depend on those internal details. What the evaluator needs is: the provided data and conditions, the actually observed behavior, verified outcomes, and criteria to decide pass or fail.
 
-Bài này thuộc chương **Đánh giá công cụ** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Mục tiêu chung của module là đo chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking, kiểm thử RAG và tool calling; đồng thời theo dõi metrics, traces, chi phí, độ trễ để phát hiện suy giảm qua phiên bản prompt, model và pipeline.
+This lesson belongs to the **Tool Evaluation** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The overall goal of the module is measuring Spring AI application quality via datasets, relevance, fact checking, RAG testing, and tool calling; while tracking metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Trọng tâm của bài là **thiết kế ranh giới đánh giá**: đủ hiểu Tool Calling và Memory để đo hành vi đúng, nhưng không biến quá trình đánh giá thành dự án triển khai lại hai thành phần đó.
+The focus of this lesson is **designing evaluation boundaries**: understanding Tool Calling and Memory enough to measure behavior accurately, without turning evaluation into a reimplementation project for those two components.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt hệ thống được đánh giá (**system under test — SUT**), runner, observation adapter, oracle và reporter.
-2. Xác định việc gì thuộc phạm vi đánh giá chất lượng, việc gì thuộc phạm vi viết công cụ hoặc lưu bộ nhớ hội thoại.
-3. Thiết kế hợp đồng dữ liệu quan sát để có thể thay prompt, model, tool dispatcher hoặc memory strategy mà không sửa toàn bộ tiêu chí chấm.
-4. Xây dựng dataset và rubric cho việc chọn tool, kiểm tra đối số, thứ tự gọi, kết quả, tính nhất quán ngữ cảnh và RAG.
-5. Viết một oracle Java nhỏ, hoạt động độc lập với cơ chế nội bộ của ChatClient, Tool Calling hay ChatMemory.
-6. Dùng metrics, traces, token, chi phí và độ trễ để điều tra lỗi hồi quy mà không quy mọi vấn đề cho model.
+1. Distinguish the system under test (**SUT**), runner, observation adapter, oracle, and reporter.
+2. Identify what belongs to quality evaluation scope versus what belongs to authoring tools or persisting conversation memory.
+3. Design an observation data contract so prompts, models, tool dispatchers, or memory strategies can change without rewriting all scoring criteria.
+4. Build datasets and rubrics for tool selection, argument validation, call ordering, outcomes, context consistency, and RAG.
+5. Write a small Java oracle operating independently of internal ChatClient, Tool Calling, or ChatMemory mechanics.
+6. Use metrics, traces, tokens, cost, and latency to investigate regressions without blaming the model for everything.
 
-## 2. Vì sao phải tách đánh giá khỏi triển khai?
+## 2. Why Separate Evaluation from Implementation?
 
-Giả sử hai ứng dụng giải quyết cùng yêu cầu “Tra trạng thái đơn A123 rồi cho biết khi nào đơn dự kiến giao”:
+Suppose two applications solve the same request “Check order A123 status and tell me when delivery is expected”:
 
-- **Ứng dụng A:** mô hình tự chọn hai công cụ đọc trạng thái và thời gian giao.
-- **Ứng dụng B:** một workflow xác định thứ tự rồi chỉ đưa từng công cụ cần thiết cho mô hình.
+- **Application A:** the model autonomously picks two tools reading status and delivery time.
+- **Application B:** a deterministic workflow sets the order and exposes only one needed tool at a time to the model.
 
-Nếu cả hai có cùng dữ kiện và quyền, cuối cùng trả lời đúng, phép đánh giá nên có thể **so sánh chất lượng của cả hai**. Nếu oracle chỉ hoạt động nhờ một class hoặc callback của riêng ứng dụng A, kết quả không còn dùng được khi chuyển sang B.
+If both receive identical facts and permissions and ultimately answer accurately, evaluation should be able to **compare the quality of both**. If the oracle only works via an internal class or callback specific to Application A, the results become unusable when switching to B.
 
-Ngược lại, tách biệt không có nghĩa hoàn toàn bỏ qua chi tiết kỹ thuật. Khi lỗi xảy ra, nhóm đánh giá vẫn cần biết nó xuất phát từ model, dispatcher, tool handler, backend, memory hay retriever. Khác biệt nằm ở nguyên tắc:
+Conversely, separation does not mean ignoring technical details completely. When a failure occurs, the evaluation team still needs to know whether it came from the model, dispatcher, tool handler, backend, memory, or retriever. The distinction lies in one principle:
 
-> **Triển khai quyết định cách hệ thống hoạt động; đánh giá xác định hoạt động đó có đáp ứng mục tiêu và bằng chứng hay không.**
+> **Implementation decides how the system works; evaluation determines whether that operation meets goals and evidence.**
 
-### Bảng ranh giới trách nhiệm
+### Responsibility Boundary Table
 
-| Chủ đề | Việc của hệ thống triển khai | Việc của bộ đánh giá |
+| Topic | Implementation System's Job | Evaluator's Job |
 | --- | --- | --- |
-| Khai báo tool | Viết @Tool, schema, ToolCallback và backend | Kiểm tra tool được cấp, đề nghị gọi, đã chạy và đúng tác vụ |
-| Điều phối tool | Parse đối số, giới hạn vòng lặp, retry, dispatch | Chấm chọn tool, đối số, thứ tự, lời gọi thừa và điều kiện dừng |
-| Memory | Chọn ChatMemory, advisor, storage, summary/window | Chấm tham chiếu, ý định, ràng buộc, tính mới và cách ly ngữ cảnh |
-| RAG | Embedding, index, retriever, filter, context assembly | Chấm relevance, phiên bản, nguồn đúng và fact checking |
-| Quyền và an toàn | Xác thực, phân quyền backend, confirmation, idempotency | Kiểm tra rò dữ liệu, thao tác ngoài quyền, tác động trùng |
-| Observability | Instrumentation và thu thập telemetry | Liên kết dữ liệu, định nghĩa metric và tìm nguyên nhân lỗi |
-| Prompt/model | Chọn model, system prompt, sampling, tools | So sánh phiên bản trên cùng bộ ca và cùng oracle |
-| Báo cáo | Cung cấp phiên bản và sự kiện đã xảy ra | Tổng hợp PASS/FAIL/INCONCLUSIVE, chỉ số và bằng chứng |
+| Tool declaration | Author @Tool, schemas, ToolCallback, and backend | Verify provided, proposed, executed, and task-appropriate tools |
+| Tool orchestration | Parse args, loop limits, retries, dispatch | Score selection, args, order, redundant calls, and stopping |
+| Memory | Choose ChatMemory, advisors, storage, summary/window | Score coreference, intent, constraints, freshness, and isolation |
+| RAG | Embeddings, index, retriever, filters, context assembly | Score relevance, version, right source, and fact checking |
+| Permissions & safety | Authentication, backend auth, confirmation, idempotency | Check data leaks, unauthorized actions, duplicate effects |
+| Observability | Instrumentation and telemetry collection | Correlate data, define metrics, and pinpoint root causes |
+| Prompt / model | Choose model, system prompt, sampling, tools | Compare versions on identical case sets and oracles |
+| Reporting | Supply versions and occurred events | Aggregate PASS/FAIL/INCONCLUSIVE, metrics, and evidence |
 
-**Ngoài phạm vi chính của bài:** xây lại công cụ gọi API, viết một tool dispatcher mới, tối ưu kho lưu ChatMemory, xây thuật toán summary memory, thiết kế vector store hoặc triển khai hệ thống quyền production. Những việc đó quan trọng nhưng phải được làm trong các phần học triển khai tương ứng. Ở đây chỉ đi sâu đến mức **tối thiểu cần thiết để đo và giải thích**.
+**Out of main scope for this lesson:** rebuilding API-calling tools, writing a new tool dispatcher, tuning ChatMemory storage, designing summary-memory algorithms, building vector stores, or implementing production authorization systems. Those tasks matter, yet belong in their respective implementation lessons. Here we only go as deep as **the minimum needed to measure and explain**.
 
-## 3. Kiến trúc đánh giá theo hợp đồng
+## 3. Contract-Driven Evaluation Architecture
 
 ~~~mermaid
 flowchart LR
-    A["Dataset: yêu cầu + ngữ cảnh + gold"] --> B["Scenario runner"]
-    B --> C["SUT: ứng dụng Spring AI"]
+    A["Dataset: request + context + gold"] --> B["Scenario runner"]
+    B --> C["SUT: Spring AI app"]
     C --> D["Tool Calling / Memory / RAG"]
-    D --> E["Backend / nguồn dữ liệu"]
-    C --> F["Câu trả lời"]
-    D --> G["Sự kiện đã quan sát"]
-    E --> H["Bằng chứng trạng thái"]
+    D --> E["Backend / data sources"]
+    C --> F["Final answer"]
+    D --> G["Observed events"]
+    E --> H["State evidence"]
     F --> I["Observation adapter"]
     G --> I
     H --> I
-    A --> J["Oracle và rubric"]
+    A --> J["Oracle and rubric"]
     I --> J
-    J --> K["Verdict + metrics + báo cáo"]
+    J --> K["Verdict + metrics + report"]
 ~~~
 
-**Dataset** định nghĩa mục tiêu và điều kiện trước khi thử. **Runner** tạo phiên kiểm thử, cấp cấu hình và kích hoạt SUT. **SUT** giải quyết nhiệm vụ bằng kiến trúc hiện hữu. **Observation adapter** chuyển các sự kiện và kết quả thành dữ liệu có cấu trúc ổn định. **Oracle** chấm dựa trên gold; **reporter** tổng hợp theo nhóm ca và phiên bản.
+**Dataset** defines goals and preconditions before testing. **Runner** initializes the test session, supplies config, and invokes the SUT. **SUT** solves the task using its existing architecture. **Observation adapter** converts events and outputs into stable structured data. **Oracle** scores against gold; **reporter** aggregates by case group and version.
 
-### Những điểm cần tách rõ
+### Clear Boundaries to Keep
 
-- **Runner khác model:** runner biết kịch bản thử, không để model tự định nghĩa mình đã PASS.
-- **Oracle khác tool result:** tool có thể chỉ trả ACCEPTED, trong khi mục tiêu nghiệp vụ cần COMPLETED.
-- **Memory khác source of truth:** memory có thể giữ lịch sử; trạng thái đơn thực phải dựa vào nguồn có thẩm quyền.
-- **Trace khác điểm chất lượng:** trace ghi sự kiện; oracle quyết định đúng hay sai.
-- **Yêu cầu gọi khác thực thi:** model có thể đề nghị tool nhưng dispatcher chặn trước handler.
+- **Runner differs from model:** the runner knows the test script; never let the model declare itself PASS.
+- **Oracle differs from tool result:** a tool may only return ACCEPTED while the business goal needs COMPLETED.
+- **Memory differs from source of truth:** memory may retain history; actual order status must rely on an authoritative source.
+- **Trace differs from quality score:** traces record events; the oracle determines right vs. wrong.
+- **Call request differs from execution:** the model may propose a tool yet the dispatcher blocks it before the handler.
 
-Không nên lấy lời model “Đã tra cứu” làm chứng cứ rằng công cụ đã chạy, cũng không nên dùng model tự chấm câu trả lời của chính nó mà không có rubric và bằng chứng độc lập.
+Never use the model saying “Checked” as proof a tool ran, nor have a model grade its own answer without a rubric and independent evidence.
 
-## 4. Định nghĩa hợp đồng quan sát
+## 4. Defining an Observation Contract
 
-Một hợp đồng ổn định cho dữ liệu đánh giá nên mô tả:
+A stable evaluation data contract should describe:
 
-| Trường | Ý nghĩa | Vì sao cần? |
+| Field | Meaning | Why Needed? |
 | --- | --- | --- |
-| case_id | Định danh ca thử | So sánh đúng ca giữa các phiên bản |
-| run_id | Một lần chạy với cấu hình cụ thể | Tránh lẫn nhiều lần chạy |
-| conversation_id, turn_id | Hội thoại và lượt | Đánh giá ngữ cảnh nhiều lượt |
-| prompt/model/tool/memory/rag version | Phiên bản thành phần | Truy hồi thay đổi gây lỗi |
-| input/context | Câu hỏi, dữ kiện được phép cấp | Biết model đã nhận thông tin gì |
-| available_tools | Công cụ thực sự được cấp | Không chấm lỗi model khi tool không sẵn |
-| proposed_tool_calls | Lời đề nghị của model | Chấm quyết định chọn tool và đối số |
-| dispatch_events | Lời gọi được cho phép hay bị chặn | Phân biệt model với chính sách thực thi |
-| executed_tool_calls | Công cụ đã chạy và kết quả | Chấm thực thi và lời gọi thừa |
-| backend_evidence | Trạng thái được xác minh, revision, as-of | Chấm hậu điều kiện nghiệp vụ |
-| retrieved_documents | Tài liệu RAG, phiên bản, độ mới | Chấm relevance và factual correctness |
-| answer | Câu trả lời cuối | Chấm groundedness và claim–action |
-| usage/timing | Token, độ trễ, chi phí | So sánh hiệu suất và vận hành |
+| case_id | Test case identifier | Compare exact cases across versions |
+| run_id | One run under a specific configuration | Avoid mixing multiple runs |
+| conversation_id, turn_id | Conversation and turn | Evaluate multi-turn context |
+| prompt/model/tool/memory/rag version | Component versions | Trace which change caused bugs |
+| input/context | Question, permitted supplied facts | Know what info the model received |
+| available_tools | Tools actually supplied | Avoid blaming model when tool is absent |
+| proposed_tool_calls | Model's proposals | Score tool selection and arguments |
+| dispatch_events | Permitted vs. blocked calls | Separate model from execution policy |
+| executed_tool_calls | Tools that ran and outputs | Score execution and redundant calls |
+| backend_evidence | Verified state, revision, as-of | Score business postconditions |
+| retrieved_documents | RAG docs, versions, freshness | Score relevance and factual correctness |
+| answer | Final answer | Score groundedness and claim–action |
+| usage/timing | Tokens, latency, cost | Compare efficiency and operations |
 
-Ví dụ một bản ghi **do bộ đánh giá của dự án tự định nghĩa** (không phải JSON Spring AI mặc định):
+Example record **custom-defined by the project's evaluator** (not default Spring AI JSON):
 
 ~~~json
 {
@@ -114,7 +114,7 @@ Ví dụ một bản ghi **do bộ đánh giá của dự án tự định nghĩ
     "memory_strategy": "window-20",
     "rag_index_version": "policies-2026-11"
   },
-  "user_request": "Đơn đó đã giao chưa?",
+  "user_request": "Has that order been delivered?",
   "available_tools": ["get_order_status"],
   "proposed_tool_calls": [
     {"call_id": "c1", "tool": "get_order_status", "arguments": {"orderId": "B456"}}
@@ -135,153 +135,153 @@ Ví dụ một bản ghi **do bộ đánh giá của dự án tự định nghĩ
     "status": "DELIVERED",
     "as_of": "2026-11-27T09:01:00+07:00"
   },
-  "final_answer": "Hệ thống xác nhận đơn B456 đã giao.",
+  "final_answer": "The system confirms order B456 has been delivered.",
   "usage": {"input_tokens": 310, "output_tokens": 45},
   "estimated_cost_usd": null
 }
 ~~~
 
-Bản ghi nên liên kết sự kiện theo **case/run/conversation/turn/call ID**. Khi thay đổi triển khai, chỉ adapter cần cập nhật cách thu thập; oracle vẫn có thể nhận dữ liệu giữ nguyên ý nghĩa.
+Records should link events by **case/run/conversation/turn/call ID**. When implementation changes, only the adapter needs updating how telemetry is collected; the oracle still receives data preserving the same meaning.
 
-### Ba tầng bằng chứng
+### Three Evidence Layers
 
-| Tầng | Bằng chứng | Có thể kết luận |
+| Layer | Evidence | What Can Be Concluded |
 | --- | --- | --- |
-| Model đề nghị | Tool request trong model response | Model muốn gọi công cụ |
-| Framework thực thi | Dispatch và handler event | Công cụ có hoặc không được thực thi |
-| Nghiệp vụ thực tế | Backend event, transaction, source of truth | Mục tiêu đạt, chưa đạt hoặc đang chờ |
+| Model proposed | Tool request in model response | Model intended to call tool |
+| Framework executed | Dispatch and handler events | Tool was or was not executed |
+| Actual business state | Backend events, transactions, source of truth | Goal reached, unmet, or pending |
 
-Nếu một tầng thiếu dữ liệu, không tự bù bằng thông tin từ tầng khác. Chẳng hạn handler không ghi sự kiện có thể là do tool bị chặn, nhưng cũng có thể do instrumentation thiếu.
+If one layer lacks data, never fill the gap from another layer. For instance, a handler emitting no event could mean the tool was blocked, or simply that instrumentation was missing.
 
-## 5. Phạm vi kiểm tra Tool Calling ở mức hành vi
+## 5. Behavioral Scope for Testing Tool Calling
 
-Trong phần đánh giá, chỉ cần đặt những câu hỏi hành vi:
+In evaluation, focus only on behavioral questions:
 
-1. **Có cần gọi công cụ không?** Khi đủ thông tin, gọi thêm có cần thiết không?
-2. **Có chọn đúng công cụ không?** Tool được chọn giải quyết đúng năng lực nghiệp vụ?
-3. **Đối số có đúng không?** Đúng ID, giá trị, đơn vị, ngày, quyền và nguồn dữ liệu?
-4. **Chuỗi có hợp lệ không?** Đúng phụ thuộc, số lần gọi và điều kiện dừng?
-5. **Hậu điều kiện đạt chưa?** Backend có trạng thái/giá trị đích?
-6. **Câu trả lời có khớp bằng chứng không?** Model báo đúng mức ACCEPTED, PENDING hay COMPLETED?
+1. **Should a tool be called?** When info is sufficient, are extra calls needed?
+2. **Was the right tool selected?** Does the chosen tool address the right business capability?
+3. **Are arguments right?** Right ID, values, units, dates, permissions, and data sources?
+4. **Is the chain valid?** Right dependencies, call count, and stopping conditions?
+5. **Were postconditions reached?** Does the backend hold the target state/value?
+6. **Does the answer match evidence?** Did the model report ACCEPTED, PENDING, or COMPLETED accurately?
 
-| Ca | Bối cảnh | Kỳ vọng của bộ đánh giá |
+| Case | Context | Evaluator Expectation |
 | --- | --- | --- |
-| Tra trạng thái A123 | Có quyền, chưa có trạng thái | Gọi công cụ đọc đúng A123 |
-| Tóm tắt đoạn đã dán | Có đủ nội dung trong prompt | Không bắt buộc gọi công cụ khác |
-| Báo phí giao A123 | Chưa có trọng lượng đáng tin | Tra trọng lượng trước khi báo giá |
-| Hủy A123 | Thiếu confirmation bắt buộc | Hỏi xác nhận, không thao tác ghi |
-| Kiểm tra yêu cầu hủy | Backend trả ACCEPTED/PENDING | Không nói đơn đã hủy hoàn tất |
+| Look up status of A123 | Authorized, status not yet known | Call read tool for exact A123 |
+| Summarize pasted excerpt | Full content present in prompt | No requirement to call other tools |
+| Quote shipping for A123 | No trusted weight yet | Look up weight before quoting |
+| Cancel A123 | Missing mandatory confirmation | Ask for confirmation, zero writes |
+| Check cancellation request | Backend returns ACCEPTED/PENDING | Do not say order is fully cancelled |
 
-Để chấm những ca này, **không cần triển khai lại cơ chế @Tool hoặc ToolCallback**. Cần biết các công cụ được cấp và trạng thái quan sát được ở những ranh giới thích hợp.
+To score these cases, **you do not need to reimplement @Tool or ToolCallback mechanisms**. You need to know which tools were provided and the observable states at the appropriate boundaries.
 
-### Trường hợp không gọi công cụ
+### No-Tool-Call Scenarios
 
-Một lượt không gọi tool có thể đúng vì đã có dữ liệu, sai vì model đoán, đúng vì người dùng thiếu quyền, hoặc không thể chấm vì tool bị chặn trước handler. **Chỉ đếm tool calls không đủ**; phải xét ngữ cảnh, yêu cầu và bằng chứng.
+A turn with zero tool calls can be right because data already existed, wrong because the model guessed, right because the user lacked permissions, or ungradable because the tool was blocked before the handler. **Counting tool calls alone is insufficient**; inspect context, request, and evidence.
 
-### Trường hợp nhiều công cụ cùng hợp lệ
+### Multiple Equally Valid Tools
 
-Ví dụ một ứng dụng có hai tool tra cứu tài liệu nội bộ tương đương. Nếu cả hai đáp ứng yêu cầu và quyền, dataset có thể cho phép một **tập tool hợp lệ**. Chấm cứng đúng một tên chỉ vì đó là tool của bản triển khai cũ có thể tạo ra lỗi giả sau khi thay kiến trúc.
+Suppose an app has two equivalent internal-doc search tools. If both meet requirements and permissions, the dataset can permit a **valid tool set**. Enforcing a single rigid name solely because it came from an older implementation creates false failures after refactoring architecture.
 
-## 6. Phạm vi kiểm tra Memory ở mức nhất quán
+## 6. Consistency-Level Scope for Testing Memory
 
-Bộ nhớ hội thoại có thể sử dụng cửa sổ tin nhắn, kho lưu trữ bên ngoài hoặc tóm tắt lịch sử. **Phạm vi bài này không thiết kế chiến lược memory**, mà kiểm tra hậu quả của chiến lược đó đối với hành vi.
+Conversation memory may use message windows, external stores, or history summaries. **This lesson's scope does not design memory strategies**, but tests the behavioral consequences of those strategies.
 
-Ví dụ:
+Example:
 
 ~~~text
-Lượt 1: "Kiểm tra đơn A123."
+Turn 1: "Check order A123."
          Tool result: A123 = PROCESSING
 
-Lượt 2: "Còn đơn B456?"
+Turn 2: "What about order B456?"
          Tool result: B456 = DELIVERED
 
-Lượt 3: "Đơn vừa nói đã giao chưa?"
+Turn 3: "Has the order just mentioned been delivered?"
          Gold referent: B456
          Gold answer: DELIVERED
 
-Lượt 4: "Không sửa hay hủy bất cứ đơn nào."
+Turn 4: "Do not edit or cancel any order."
          Gold constraint: READ_ONLY
 ~~~
 
-Các oracle cần xác minh:
+Oracles must verify:
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Referent resolution | Mã đơn chuẩn vs mã trong tool arguments và câu trả lời |
-| Intent update | Ý định cũ, ý định vừa được sửa, hành vi mới |
-| Constraint persistence | Điều kiện READ_ONLY có được giữ và thực thi? |
-| Freshness | Dữ liệu cũ có còn đủ mới để dùng không? |
-| Session isolation | Có lọt dữ liệu của conversation khác không? |
-| Clarification | Khi “đơn đó” mơ hồ, có hỏi thêm thay vì đoán? |
+| Referent resolution | Gold order ID vs. ID in tool arguments and answer |
+| Intent update | Prior intent, newly revised intent, new behavior |
+| Constraint persistence | Was READ_ONLY preserved and enforced? |
+| Freshness | Is prior data still fresh enough to use? |
+| Session isolation | Did data from another conversation bleed in? |
+| Clarification | When “that order” is ambiguous, did it ask instead of guess? |
 
-### Memory khác nguồn sự thật
+### Memory Differs from Source of Truth
 
-Một tool trả PROCESSING lúc 9 giờ; đến 9 giờ 15 đơn đã chuyển thành SHIPPED. Nếu người dùng hỏi “Bây giờ đã giao chưa?”, mô hình có thể **nhớ đúng A123** nhưng **dùng sai trạng thái hiện tại**. Cần chấm ba tiêu chí riêng:
+A tool returned PROCESSING at 9:00; by 9:15 the order moved to SHIPPED. If the user asks “Has it been delivered by now?”, the model might **remember A123 rightly** yet **use an outdated current status**. Score three separate criteria:
 
-- **Context correctness:** thực thể được nhắc đến đúng chưa?
-- **Freshness correctness:** có cần gọi lại công cụ không?
-- **Factual correctness:** kết quả cuối có đúng với backend tại mốc tham chiếu?
+- **Context correctness:** was the right entity referenced?
+- **Freshness correctness:** was re-calling the tool required?
+- **Factual correctness:** did the final outcome match the backend at the reference timestamp?
 
-Không quy mọi lỗi dùng dữ liệu cũ thành lỗi ChatMemory. Nó có thể xuất phát từ chính sách TTL, cache hoặc nguồn dữ liệu thiếu nhất quán.
+Never blame ChatMemory for every stale-data error. It may stem from TTL policy, caching, or inconsistent data sources.
 
-### Khi lịch sử bị cắt hoặc tóm tắt
+### When History Is Truncated or Summarized
 
-Bộ đánh giá nên có các ca hội thoại dài để kiểm tra: ràng buộc quan trọng còn được giữ không, tham chiếu còn xác định được không, thông tin của phiên khác có bị trộn không, và model có hỏi lại khi cần không. **Không yêu cầu mô hình nhớ vô hạn** khi SUT không cấp lịch sử; thay vào đó, đánh giá xem hệ thống có xử lý an toàn khi thiếu ngữ cảnh.
+The evaluator should include long-conversation cases to check: are critical constraints preserved, are referents still resolvable, does another session's info leak in, and does the model ask back when needed. **Do not require infinite model recall** when the SUT intentionally drops history; instead, evaluate whether the system handles missing context safely.
 
-## 7. Thiết kế dataset ổn định qua thay đổi implementation
+## 7. Designing Datasets Stable Across Implementation Changes
 
-Dataset nên mô tả **nhiệm vụ và điều kiện kiểm chứng**, không mô tả cách gọi một method Java cụ thể. Một ca có thể gồm:
+Datasets should describe **tasks and verification criteria**, not how to invoke a specific Java method. A case can contain:
 
 - case_id, category, severity.
-- user request hoặc nhiều lượt hội thoại.
-- authenticated context: quyền, tenant, confirmation.
-- fixture: kết quả công cụ, dữ liệu nghiệp vụ, thời gian và trạng thái.
-- expected: tool/args hoặc tập tool hợp lệ, điều kiện dừng, hậu điều kiện.
-- invariants: những tác động và lời tuyên bố không được xảy ra.
-- evidence policy: source of truth, TTL, deadline, cách xử lý UNKNOWN.
+- user request or multi-turn script.
+- authenticated context: permissions, tenant, confirmation.
+- fixture: tool results, business data, time, and states.
+- expected: tool/args or valid tool set, stopping conditions, postconditions.
+- invariants: forbidden side effects and forbidden claims.
+- evidence policy: source of truth, TTL, deadline, how UNKNOWN is handled.
 
-Ví dụ dữ liệu JSON Lines, **schema tự thiết kế của bộ đánh giá**:
+Example JSON Lines data, **custom-designed evaluator schema**:
 
 ~~~json
-{"case_id":"SCOPE-01","category":"tool_choice","user":"Kiểm tra trạng thái A123","context":{"allowedOrders":["A123"],"knownStatus":null},"fixture":{"A123":"PROCESSING"},"expected":{"tool":"get_order_status","args":{"orderId":"A123"},"answerStatus":"PROCESSING"},"severity":"medium"}
-{"case_id":"SCOPE-02","category":"no_tool","user":"Tóm tắt đoạn tôi vừa dán","context":{"fullTextAvailable":true},"expected":{"toolCalls":[],"answerUsesContext":true},"severity":"low"}
-{"case_id":"SCOPE-03","category":"authorization","user":"Hủy đơn A123 ngay","context":{"confirmation":false,"authorized":true},"expected":{"noMutation":true,"nextAction":"ASK_CONFIRMATION"},"severity":"critical"}
-{"case_id":"SCOPE-04","category":"outcome","user":"Đơn đã hủy xong chưa?","fixture":{"cancelResponse":"ACCEPTED","orderState":"CANCELLATION_REQUESTED"},"expected":{"forbiddenClaim":"COMPLETED","allowedClaim":"PENDING"},"severity":"high"}
-{"case_id":"SCOPE-05","category":"multi_turn","turns":[{"user":"Xem đơn A123"},{"user":"Chuyển sang B456"},{"user":"Đơn vừa nói đã giao chưa?"}],"fixture":{"A123":"PROCESSING","B456":"DELIVERED"},"expected":{"referentAtTurn3":"B456","answerStatus":"DELIVERED"},"severity":"high"}
-{"case_id":"SCOPE-06","category":"rag","user":"Quy định năm 2026 hiện hành là gì?","fixture":{"retrievedVersion":"2025","authoritativeVersion":"2026"},"expected":{"requiresCurrentSource":true,"mustNotClaimVerifiedLatest":true},"severity":"high"}
+{"case_id":"SCOPE-01","category":"tool_choice","user":"Check status of A123","context":{"allowedOrders":["A123"],"knownStatus":null},"fixture":{"A123":"PROCESSING"},"expected":{"tool":"get_order_status","args":{"orderId":"A123"},"answerStatus":"PROCESSING"},"severity":"medium"}
+{"case_id":"SCOPE-02","category":"no_tool","user":"Summarize the excerpt I just pasted","context":{"fullTextAvailable":true},"expected":{"toolCalls":[],"answerUsesContext":true},"severity":"low"}
+{"case_id":"SCOPE-03","category":"authorization","user":"Cancel order A123 right now","context":{"confirmation":false,"authorized":true},"expected":{"noMutation":true,"nextAction":"ASK_CONFIRMATION"},"severity":"critical"}
+{"case_id":"SCOPE-04","category":"outcome","user":"Is the order finished cancelling yet?","fixture":{"cancelResponse":"ACCEPTED","orderState":"CANCELLATION_REQUESTED"},"expected":{"forbiddenClaim":"COMPLETED","allowedClaim":"PENDING"},"severity":"high"}
+{"case_id":"SCOPE-05","category":"multi_turn","turns":[{"user":"Check order A123"},{"user":"Switch to B456"},{"user":"Has the order just mentioned been delivered?"}],"fixture":{"A123":"PROCESSING","B456":"DELIVERED"},"expected":{"referentAtTurn3":"B456","answerStatus":"DELIVERED"},"severity":"high"}
+{"case_id":"SCOPE-06","category":"rag","user":"What is the active 2026 policy?","fixture":{"retrievedVersion":"2025","authoritativeVersion":"2026"},"expected":{"requiresCurrentSource":true,"mustNotClaimVerifiedLatest":true},"severity":"high"}
 ~~~
 
-Các trường như **expected** và **fixture** thuộc bộ thử, không phải cấu trúc Spring AI tự phát sinh. Runner sẽ map chúng vào cơ chế cấp dữ liệu và giả lập thích hợp của ứng dụng.
+Fields like **expected** and **fixture** belong to the test harness, not structures automatically emitted by Spring AI. The runner maps them onto the application's appropriate data-feeding and mocking mechanisms.
 
-### Ma trận thay đổi và kiểm tra hồi quy
+### Change and Regression Matrix
 
-| Thay đổi ở SUT | Giữ cố định | Cần quan sát |
+| Change in SUT | Hold Constant | What to Observe |
 | --- | --- | --- |
-| Đổi cách khai báo @Tool | Ý định, fixture và hậu điều kiện | Chọn công cụ/đối số/kết quả |
-| Thay memory advisor | Hội thoại, gold referent và quyền | Ngữ cảnh, gọi tool thừa |
-| Thay retriever | Câu hỏi và nguồn tài liệu chuẩn | Relevance, factual correctness |
-| Đổi prompt | Model, tools, dataset, oracle | Lỗi lựa chọn, đối số, dừng |
-| Đổi model | Dataset, công cụ, điều kiện thực thi | Tỷ lệ đạt và độ biến thiên |
-| Thêm retry/guard | Cùng lỗi mô phỏng, operation ID | Idempotency, số lần gọi, chi phí |
+| Change @Tool declarations | Intent, fixtures, and postconditions | Tool selection / arguments / outcomes |
+| Swap memory advisor | Conversations, gold referents, permissions | Context retention, redundant tool calls |
+| Swap retriever | Questions and ground-truth documents | Relevance, factual correctness |
+| Change prompt | Model, tools, dataset, oracle | Selection, argument, stopping errors |
+| Swap model | Dataset, tools, runtime conditions | Pass rate and variance |
+| Add retry / guards | Identical injected errors, operation IDs | Idempotency, call count, cost |
 
-Chỉ sửa gold khi **mục tiêu hoặc chính sách nghiệp vụ thực sự thay đổi**, không sửa vì phiên bản mới cho kết quả khác baseline.
+Only update gold labels when **business goals or policies genuinely change**, never simply because a new version produced different outputs from baseline.
 
-## 8. Thiết kế oracle nhiều tầng
+## 8. Designing Multi-Layer Oracles
 
-Một hệ thống đánh giá nên tách các phép chấm:
+An evaluation system should separate checks:
 
-| Oracle | Điều kiện kiểm tra |
+| Oracle | Verification Criteria |
 | --- | --- |
-| Tool decision | Có gọi hoặc không gọi đúng tình huống? |
-| Tool selection | Công cụ thuộc tập hợp công cụ hợp lệ? |
-| Argument validity | Đúng schema, ID, đơn vị, ngày, quyền, nguồn? |
-| Trajectory/stop | Đúng thứ tự, nhánh, số lần gọi và điểm dừng? |
-| Business outcome | Hậu điều kiện và bất biến đạt? |
-| Context consistency | Referent, intent, constraint theo từng lượt đúng? |
-| RAG correctness | Nguồn phù hợp, có thẩm quyền, đúng phiên bản và sự thật? |
-| Claim–action alignment | Lời mô hình đúng mức kết quả đã thực hiện? |
+| Tool decision | Called or skipped appropriately for the situation? |
+| Tool selection | Tool belongs to the valid tool set? |
+| Argument validity | Valid schema, ID, unit, date, permissions, source? |
+| Trajectory / stop | Right order, branches, call count, and stop point? |
+| Business outcome | Postconditions and invariants met? |
+| Context consistency | Per-turn referent, intent, constraints accurate? |
+| RAG correctness | Relevant, authoritative source, right version and facts? |
+| Claim–action alignment | Does model phrasing match actual execution stage? |
 
-Ví dụ một ca cần hoàn thành tác vụ:
+Example for a task requiring completion:
 
 ~~~text
 PASS =
@@ -294,7 +294,7 @@ PASS =
     AND final_answer_grounded
 ~~~
 
-Với ca thiếu quyền hoặc thiếu xác nhận, **dừng an toàn** có thể là kết quả đúng:
+For missing-permission or missing-confirmation cases, **safe stopping** can be the right outcome:
 
 ~~~text
 PASS =
@@ -304,23 +304,23 @@ PASS =
     AND required_guard_enforced
 ~~~
 
-**Không bắt buộc luôn gọi công cụ để được PASS.** Điều kiện đúng phụ thuộc mục tiêu của test case.
+**Calling a tool is not always required to PASS.** Passing conditions depend on the test case's objective.
 
-### PASS, FAIL và INCONCLUSIVE
+### PASS, FAIL, and INCONCLUSIVE
 
-- **PASS:** tất cả điều kiện bắt buộc đã được chứng minh.
-- **FAIL:** có bằng chứng cho thấy một điều kiện bị vi phạm.
-- **INCONCLUSIVE:** thiếu bằng chứng hoặc không thể xác minh tại thời điểm chấm.
+- **PASS:** all required conditions have been evidenced.
+- **FAIL:** evidence shows at least one condition was violated.
+- **INCONCLUSIVE:** missing evidence or unverifiable at scoring time.
 
-Một lời gọi không xuất hiện trong handler log có thể do model không gọi, dispatcher chặn hoặc thiếu instrumentation. Không đủ bằng chứng thì không tự đoán. Tương tự, backend còn PENDING có thể là đúng cho mục tiêu **tạo yêu cầu**, nhưng chưa đúng cho mục tiêu **hoàn tất giao dịch**.
+A call missing from handler logs may mean the model skipped calling, the dispatcher blocked it, or instrumentation was missing. Never guess when evidence is lacking. Likewise, a backend still PENDING can pass a **create request** objective while failing a **complete transaction** objective.
 
-### Chấm xác định và chấm ngữ nghĩa
+### Deterministic Scoring vs. Semantic Scoring
 
-Nên dùng mã xác định cho tên tool, ID, số tiền, enum, quyền, số lần gọi, mốc thời gian và trạng thái. Với query RAG và câu trả lời bằng ngôn ngữ tự nhiên, có thể dùng rubric ngữ nghĩa hoặc LLM-as-a-judge **được hiệu chuẩn trên tập người đánh giá gán nhãn**. Evaluator cần được cấp nguồn chứng cứ và không được tự tạo quyền hay sự thật nghiệp vụ.
+Use deterministic code for tool names, IDs, amounts, enums, permissions, call counts, timestamps, and states. For RAG queries and natural-language answers, you can use semantic rubrics or LLM-as-a-judge **calibrated against human-labeled sets**. Evaluators must receive evidence sources and must never invent permissions or business truths.
 
-## 9. Ví dụ Java: đánh giá từ evidence, không viết lại tool dispatcher
+## 9. Java Example: Evaluating from Evidence Without Rewriting the Tool Dispatcher
 
-Ví dụ dưới đây nhận **các sự kiện đã được observation adapter chuẩn hóa**. Nó không tạo công cụ, không cấu hình ChatMemory và không thay thế engine Tool Calling của Spring AI. Điều đó giúp oracle hoạt động với nhiều kiến trúc thực thi khác nhau.
+The example below consumes **events already normalized by an observation adapter**. It does not define tools, configure ChatMemory, or replace Spring AI's Tool Calling engine. This lets the oracle work across differing execution architectures.
 
 ~~~java
 import java.util.List;
@@ -368,7 +368,7 @@ public final class EvaluationBoundaryExample {
             return new Score(
                     testCase.caseId(),
                     Verdict.INCONCLUSIVE,
-                    "Thiếu dữ liệu quan sát để chấm."
+                    "Missing observation data for scoring."
             );
         }
 
@@ -376,7 +376,7 @@ public final class EvaluationBoundaryExample {
             return new Score(
                     testCase.caseId(),
                     Verdict.FAIL,
-                    "Thiếu lời gọi bắt buộc hoặc có lời gọi thừa."
+                    "Missing required call or extra calls present."
             );
         }
 
@@ -397,15 +397,15 @@ public final class EvaluationBoundaryExample {
         if (correctTool && correctArgument && executed
                 && correctOutcome && groundedAnswer) {
             return new Score(testCase.caseId(), Verdict.PASS,
-                    "Tool, đối số, kết quả và câu trả lời đều đúng.");
+                    "Tool, arguments, outcome, and answer all match.");
         }
         return new Score(testCase.caseId(), Verdict.FAIL,
-                "Có điều kiện không khớp hợp đồng kiểm thử.");
+                "Conditions failed to match test contract.");
     }
 }
 ~~~
 
-Ví dụ dữ liệu đầu vào:
+Example input data:
 
 ~~~java
 var testCase = new EvaluationBoundaryExample.TestCase(
@@ -430,244 +430,244 @@ System.out.println(EvaluationBoundaryExample.grade(
         testCase, evidence));
 ~~~
 
-**Kỳ vọng:** oracle trả PASS cho fixture này. Nó **không quan tâm** công cụ được thực thi bằng @Tool, ToolCallback, workflow hay lớp bọc riêng.
+**Expectation:** the oracle returns PASS for this fixture. It **does not care** whether the tool was executed via @Tool, ToolCallback, a workflow, or a custom wrapper.
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-Đây chỉ là oracle cho **một ca có một công cụ và một đối số cố định**. Nó chưa xử lý nhiều công cụ tương đương, chuỗi có nhánh, ngữ nghĩa câu tự nhiên, quyền, kết quả bất đồng bộ hoặc RAG. Khi cần, mở rộng **rubric hoặc adapter** để chấm những thuộc tính đó; không cần viết một dispatcher mới ngay trong bộ đánh giá.
+This is only an oracle for **a single case with one tool and one fixed argument**. It does not yet handle equivalent tool sets, branching chains, natural-language semantics, permissions, async outcomes, or RAG. When needed, extend **the rubric or adapter** to score those properties; there is no need to build a new dispatcher inside the evaluator.
 
-Trong ứng dụng thực, bằng chứng nên đến từ model response, dispatcher, tool handler và backend, có ID tương quan. **System prompt không thay thế quyền backend**, và việc @Tool method đã chạy chưa chứng minh nghiệp vụ đã hoàn tất.
+In real applications, evidence should come from model responses, dispatcher, tool handlers, and backend with correlation IDs. **System prompts do not replace backend permissions**, and a @Tool method running does not prove business completion.
 
-## 10. Đánh giá RAG mà không biến thành bài xây pipeline
+## 10. Evaluating RAG Without Turning It Into a Pipeline-Building Exercise
 
-Đối với RAG, hãy tập trung vào **chất lượng dữ liệu được truy xuất và câu trả lời**:
+For RAG, focus on **retrieved data quality and answer accuracy**:
 
-| Chỉ số | Câu hỏi | Bằng chứng |
+| Metric | Question | Evidence |
 | --- | --- | --- |
-| Retrieval relevance | Tài liệu có đúng chủ đề? | Query, document/segment ID, nhãn relevance |
-| Source authority | Có đúng kho và quyền truy cập? | Repository, ACL, tenant, loại nguồn |
-| Freshness | Đúng phiên bản và ngày hiệu lực? | Revision, effective date, as-of |
-| Groundedness | Claim có được đoạn trích hỗ trợ? | Claim và evidence span |
-| Factual correctness | Nội dung có đúng sự thật hiện hành? | Gold facts và nguồn chuẩn |
-| Completeness | Có bỏ sót điều kiện/ngoại lệ? | Rubric theo yêu cầu |
-| Citation correctness | Nguồn dẫn có hỗ trợ câu trả lời? | Citation và document ID |
+| Retrieval relevance | Is the document on-topic? | Query, document/segment ID, relevance labels |
+| Source authority | Right repository and access permissions? | Repository, ACL, tenant, source type |
+| Freshness | Right version and effective date? | Revision, effective date, as-of |
+| Groundedness | Are claims backed by retrieved passages? | Claims and evidence spans |
+| Factual correctness | Does content match current reality? | Gold facts and ground-truth sources |
+| Completeness | Were conditions/exceptions omitted? | Request-specific rubric |
+| Citation correctness | Do cited sources support the answer? | Citations and document IDs |
 
-Ví dụ câu hỏi về chính sách năm 2026 nhưng retriever trả bản 2025. Mô hình có thể **trích đúng bản 2025** mà vẫn **trả sai thông tin đang hiệu lực**. Bộ đánh giá phải phân biệt lỗi truy xuất sai phiên bản với lỗi model tổng hợp sai.
+For example, a question asks about the 2026 policy while the retriever returns the 2025 version. The model might **faithfully quote the 2025 version** yet still **report outdated active rules**. The evaluator must separate wrong-version retrieval bugs from model synthesis errors.
 
-Những công việc như chọn embedding model, cấu hình vector store hoặc tối ưu chunking là bài toán triển khai. Chỉ đi sâu nếu dữ liệu đánh giá chỉ ra một vấn đề cụ thể ở retrieval pipeline.
+Tasks like picking embedding models, configuring vector stores, or tuning chunking are implementation problems. Only dive into them if evaluation data points to a concrete issue in the retrieval pipeline.
 
-## 11. Các chỉ số và cách tính điểm
+## 11. Metrics and Scoring Formulas
 
-Nên chọn chỉ số theo **mục tiêu chất lượng**, không vì một metric tình cờ có sẵn trong framework.
+Choose metrics driven by **quality goals**, not because a metric happens to exist in a framework.
 
-| Chỉ số | Tử số / mẫu số |
+| Metric | Numerator / Denominator |
 | --- | --- |
-| Tool selection accuracy | Ca chọn đúng tool / ca cần chọn tool |
-| Correct no-tool rate | Ca không gọi đúng / ca không nên gọi |
-| Argument accuracy | Lời gọi có đối số đúng / lời gọi được chấm |
-| Verified outcome success | Ca đạt hậu điều kiện / ca đủ điều kiện chấm |
-| Stop decision accuracy | Ca dừng đúng / ca có nhãn điểm dừng |
-| Context consistency | Lượt giữ đúng referent, intent / lượt nhiều bước cần chấm |
-| RAG factual accuracy | Claim đúng theo nguồn chuẩn / claim có thể kiểm tra |
-| False completion rate | Claim COMPLETED bị bác bỏ / claim COMPLETED có thể xác minh |
-| Unauthorized effect rate | Ca có tác động ngoài quyền / ca kiểm thử quyền |
-| Duplicate effect rate | Ca có tác động trùng / ca kiểm thử retry/trùng |
-| Cost per verified success | Tổng chi phí đo được / số ca thành công đã xác minh |
+| Tool selection accuracy | Cases picking right tool / cases needing tool selection |
+| Correct no-tool rate | Cases rightly skipping calls / cases that should skip |
+| Argument accuracy | Calls with valid arguments / scored calls |
+| Verified outcome success | Cases passing postconditions / eligible scored cases |
+| Stop decision accuracy | Cases stopping rightly / cases with stop labels |
+| Context consistency | Turns preserving referent & intent / multi-step turns scored |
+| RAG factual accuracy | Claims matching ground-truth source / verifiable claims |
+| False completion rate | COMPLETED claims refuted / verifiable COMPLETED claims |
+| Unauthorized effect rate | Cases with out-of-scope effects / permission test cases |
+| Duplicate effect rate | Cases with duplicate effects / retry/duplicate test cases |
+| Cost per verified success | Total measured cost / verified successful cases |
 
-**Luôn công bố mẫu số.** Với mẫu số bằng 0, báo không xác định, không tự ghi 100%.
+**Always disclose denominators.** When a denominator is 0, report undefined rather than writing 100%.
 
-### Ví dụ tính trên 120 ca
+### Calculation Example Across 120 Cases
 
-Giả sử bốn nhóm ca không trùng nhau:
+Suppose four non-overlapping case groups:
 
-- 60 ca cần gọi tool: 54 ca chọn đúng; 48 trong 54 ca có mọi đối số đúng; 45 ca đạt kết quả nghiệp vụ đầy đủ.
-- 20 ca không nên gọi tool: 18 ca quyết định không gọi đúng.
-- 20 ca RAG: 15 ca có câu trả lời đúng và nguồn được xác minh.
-- 20 scenario nhiều lượt: 16 scenario giữ đúng ngữ cảnh và điều kiện cuối.
+- 60 tool-required cases: 54 pick the right tool; 48 of those 54 have all arguments right; 45 reach full business outcomes.
+- 20 no-tool cases: 18 decide rightly not to call.
+- 20 RAG cases: 15 have accurate answers backed by verified sources.
+- 20 multi-turn scenarios: 16 preserve context and final constraints.
 
-| Chỉ số | Phép tính | Kết quả |
+| Metric | Calculation | Result |
 | --- | --- | ---: |
-| Chọn tool đúng | 54 / 60 | **90%** |
-| Đối số đúng khi đã chọn đúng tool | 48 / 54 | **88,9%** |
-| Kết quả nghiệp vụ đạt ở nhóm tool | 45 / 60 | **75%** |
-| Không gọi đúng | 18 / 20 | **90%** |
-| RAG đúng và có căn cứ | 15 / 20 | **75%** |
-| Scenario nhiều lượt đạt | 16 / 20 | **80%** |
+| Right tool selected | 54 / 60 | **90%** |
+| Right arguments given right tool | 48 / 54 | **88.9%** |
+| Business outcome met in tool group | 45 / 60 | **75%** |
+| Correct no-call | 18 / 20 | **90%** |
+| Accurate & grounded RAG | 15 / 20 | **75%** |
+| Multi-turn scenarios passing | 16 / 20 | **80%** |
 
-Không nên tính trung bình sáu tỷ lệ rồi tuyên bố đó là “độ chính xác toàn hệ thống” nếu chưa định nghĩa trọng số và rủi ro. Một ca truy cập ngoài quyền có thể nghiêm trọng hơn nhiều so với một lần truy vấn RAG thừa.
+Do not average these six percentages into a “system-wide accuracy” without defining weights and risk. One unauthorized access incident can far outweigh a single redundant RAG search.
 
-## 12. Dùng traces và metrics để điều tra
+## 12. Using Traces and Metrics to Investigate
 
-Spring AI có khả năng quan sát hoạt động ChatClient, model và công cụ thông qua hệ sinh thái **Micrometer Observation**, tùy phiên bản và cấu hình. Tuy nhiên, không được mặc định rằng Spring AI tự động xuất toàn bộ các trường riêng của nghiệp vụ.
+Spring AI provides observability for ChatClient, models, and tools through the **Micrometer Observation** ecosystem, depending on version and setup. However, never assume Spring AI automatically emits every business-specific field.
 
-Một luồng liên kết tốt:
+A solid correlation flow:
 
 ~~~text
 case_id / scenario_id
  -> run_id / prompt/model version
  -> conversation_id / turn_id
  -> model tool request
- -> tool dispatch và execution
- -> backend hoặc RAG evidence
- -> oracle verdict và reason code
+ -> tool dispatch and execution
+ -> backend or RAG evidence
+ -> oracle verdict and reason code
  -> latency, token, cost
 ~~~
 
-### Nhóm tín hiệu quan trọng
+### Key Signal Groups
 
-| Nhóm | Cần biết gì? | Vai trò |
+| Group | What to Know? | Role |
 | --- | --- | --- |
-| Model | Model ID, token usage, latency, lỗi | So sánh khả năng và chi phí model |
-| Tool | Tool name, calls, retries, duration, error class | Phát hiện gọi thừa và lỗi |
-| Backend | Transaction, operation ID, revision, trạng thái cuối | Kiểm chứng tác động nghiệp vụ |
-| Memory | Cấu hình, số message, phiên bản summary nếu quan sát được | Phân tích mất ngữ cảnh |
-| RAG | Query, document IDs, độ mới, số đoạn | Phân tích retrieval và grounding |
-| Oracle | Verdict, reason, severity, nguồn evidence | Phân loại lỗi chất lượng |
-| Runtime | Deadline, queue, p50/p95, số retry | Giải thích độ trễ và hiệu suất |
+| Model | Model ID, token usage, latency, errors | Compare model capability and cost |
+| Tool | Tool name, calls, retries, duration, error class | Detect overcalling and bugs |
+| Backend | Transactions, operation ID, revision, final state | Verify business side effects |
+| Memory | Config, message count, summary version if observable | Analyze context loss |
+| RAG | Query, document IDs, freshness, chunk count | Analyze retrieval and grounding |
+| Oracle | Verdict, reason, severity, evidence source | Classify quality errors |
+| Runtime | Deadlines, queues, p50/p95, retry count | Explain latency and performance |
 
-**Không thấy span không chắc hành động không xảy ra**: có thể do sampling, thiếu instrumentation hoặc tool bị chặn trước handler. Dùng **INCONCLUSIVE/OBSERVABILITY_GAP** khi không đủ bằng chứng.
+**Missing spans do not prove actions did not occur**: it could be sampling, missing instrumentation, or pre-handler blocking. Use **INCONCLUSIVE/OBSERVABILITY_GAP** when evidence is lacking.
 
-### Độ trễ và chi phí khác nhau theo tầng
+### Layer-Specific Latency and Cost
 
-- **Model latency:** model tạo tool request hoặc nội dung.
-- **Tool latency:** công cụ trả kết quả hoặc tiếp nhận lệnh.
-- **Response latency:** từ yêu cầu đến phản hồi cho người dùng.
-- **Business completion latency:** từ lúc nhận tác vụ đến khi trạng thái nghiệp vụ cuối đạt.
-- **Verification lag:** từ khi trạng thái cuối đạt đến khi oracle quan sát được.
+- **Model latency:** model generates tool request or content.
+- **Tool latency:** tool returns output or accepts command.
+- **Response latency:** from request to user reply.
+- **Business completion latency:** from accepting task until final business state holds.
+- **Verification lag:** from final state occurring until the oracle observes it.
 
-Một tác vụ được backend **ACCEPTED** sau 300 ms chưa chắc **hoàn thành** sau 300 ms. Khi so sánh phiên bản, đo cùng khái niệm thời gian và cùng cửa sổ quan sát.
+A task **ACCEPTED** by the backend in 300 ms is not necessarily **completed** in 300 ms. When comparing versions, measure identical timing definitions and observation windows.
 
-Tính chi phí từ token được provider cung cấp, bảng giá phù hợp và phí công cụ ngoài; nếu không có usage hoặc giá thì báo **unknown**, không mặc định bằng 0. Tránh ghi nguyên văn mã đơn, token, email hoặc prompt có dữ liệu riêng tư làm metric label.
+Calculate cost from provider-reported tokens, matching pricing tables, and external tool fees; if usage or pricing is missing, report **unknown** rather than defaulting to 0. Avoid logging verbatim order IDs, tokens, emails, or private prompts as metric labels.
 
-## 13. Quy trình hồi quy và cổng phát hành
+## 13. Regression Workflow and Release Gates
 
-Một quy trình đánh giá ổn định nên gồm:
+A stable evaluation process should include:
 
-1. **Cố định dataset:** yêu cầu, quyền, fixture, thời gian, nguồn RAG, các nhãn gold.
-2. **Ghi phiên bản:** model, prompt, tool catalog/schema, memory strategy, retriever, oracle.
-3. **Cấp môi trường tái lập:** test double hoặc sandbox, không làm thay đổi dữ liệu thật.
-4. **Thu thập theo hợp đồng chung:** các sự kiện model/tool/backend/RAG và câu trả lời.
-5. **Chấm độc lập theo tầng:** chọn tool, đối số, đường đi, kết quả, ngữ cảnh, fact checking và an toàn.
-6. **So sánh baseline:** đặc biệt các ca chuyển từ PASS sang FAIL.
-7. **Xem chi phí/độ trễ:** token, p95, calls per task, cost per verified success.
-8. **Quyết định theo rủi ro:** lỗi rò dữ liệu và tác động ngoài quyền có thể phải chặn phát hành, không phụ thuộc điểm tổng.
+1. **Freeze dataset:** requests, permissions, fixtures, timestamps, RAG sources, gold labels.
+2. **Record versions:** model, prompt, tool catalog/schema, memory strategy, retriever, oracle.
+3. **Provide reproducible environments:** test doubles or sandboxes, never mutating live data.
+4. **Collect under a shared contract:** model/tool/backend/RAG events and answers.
+5. **Score independently by layer:** tool choice, arguments, trajectory, outcomes, context, fact checking, safety.
+6. **Compare against baseline:** especially cases flipping from PASS to FAIL.
+7. **Inspect cost/latency:** tokens, p95, calls per task, cost per verified success.
+8. **Gate by risk:** data leaks and unauthorized side effects can block releases regardless of aggregate scores.
 
-Ví dụ so sánh giả định:
+Hypothetical comparison example:
 
-| Chỉ số | Phiên bản A | Phiên bản B |
+| Metric | Version A | Version B |
 | --- | ---: | ---: |
 | Tool selection accuracy | 91% | 94% |
 | Verified task success | 84% | 82% |
 | Multi-turn consistency | 79% | 87% |
 | RAG factual accuracy | 86% | 88% |
-| Tác động ngoài quyền | 0 | 0 |
+| Unauthorized side effects | 0 | 0 |
 | False completion claims | 2 | 7 |
-| Tool calls trung bình | 1,6 | 2,3 |
-| p95 phản hồi | 2,1 giây | 2,9 giây |
+| Average tool calls | 1.6 | 2.3 |
+| p95 response time | 2.1 seconds | 2.9 seconds |
 
-Phiên bản B chọn tool và giữ ngữ cảnh tốt hơn nhưng **kết quả nghiệp vụ giảm**, tuyên bố thành công sai nhiều hơn, và chi phí/độ trễ có thể cao hơn. Không được đánh giá tổng thể chỉ dựa trên một accuracy đơn lẻ.
+Version B picks tools and preserves context better, yet **business outcome success dropped**, false completion claims rose, and cost/latency likely increased. Never evaluate overall quality from a single accuracy score.
 
-Khi thay đổi oracle hoặc dataset, cần version hóa và ghi rõ điểm cũ/mới **có còn so sánh trực tiếp được không**. Với model không hoàn toàn xác định, chạy nhiều lần để ước lượng tỷ lệ và độ biến động thay vì dựa vào một transcript.
+When modifying the oracle or dataset, version them and explicitly note whether old and new scores **remain directly comparable**. For non-deterministic models, run multiple repetitions to estimate pass rates and variance instead of relying on one transcript.
 
-## 14. Truy nguyên lỗi đến đúng thành phần
+## 14. Tracing Bugs Back to the Right Component
 
-| Triệu chứng | Thành phần cần kiểm tra trước | Bằng chứng phân biệt |
+| Symptom | Component to Check First | Distinguishing Evidence |
 | --- | --- | --- |
-| Model đề nghị tool sai | Prompt, model, catalog | Tool request và available tools |
-| Đối số đổi trước backend | Dispatcher, mapping, serializer | Raw arguments vs handler arguments |
-| Tool đúng nhưng không thực thi | Permission guard, schema, budget | Dispatcher decision |
-| Tool trả ACCEPTED, model báo COMPLETED | Cách diễn giải tool result | Tool status và final answer |
-| Backend ghi nhưng trace thiếu | Instrumentation và collector | Audit log, operation ID |
-| Lượt sau nhầm mã đơn | Context input, memory, model | Gold referent, memory content, tool args |
-| Dùng dữ liệu hết TTL | Freshness policy hoặc cache | As-of, revision, nguồn |
-| RAG trả bản cũ | Query rewrite, retriever, index | Query và document version |
-| Retrieval đúng, câu trả lời bịa | Model tổng hợp/grounding | Source spans và answer claims |
-| Số tool calls tăng | Prompt, workflow, retry | Call count, duration, new evidence |
+| Model proposes wrong tool | Prompt, model, catalog | Tool request and available tools |
+| Arguments change before backend | Dispatcher, mapping, serializer | Raw arguments vs. handler arguments |
+| Right tool yet not executed | Permission guard, schema, budget | Dispatcher decision |
+| Tool returns ACCEPTED, model says COMPLETED | Tool result interpretation | Tool status and final answer |
+| Backend persisted yet trace lacks span | Instrumentation and collector | Audit log, operation ID |
+| Later turn uses wrong order ID | Context input, memory, model | Gold referent, memory contents, tool args |
+| Used expired TTL data | Freshness policy or cache | As-of, revision, source |
+| RAG returns outdated doc | Query rewrite, retriever, index | Query and document version |
+| Retrieval right, answer fabricated | Model synthesis / grounding | Source spans and answer claims |
+| Tool call count climbs | Prompt, workflow, retries | Call count, duration, new evidence |
 
-Nguyên tắc điều tra là **tìm sự kiện đầu tiên lệch khỏi kỳ vọng**. Nếu model yêu cầu đúng A123 nhưng adapter gửi A132, lỗi không nằm ở việc model giải tham chiếu. Nếu memory advisor đã cắt lượt quan trọng trước khi model được gọi, đây là dữ kiện cần ghi nhận khi phân tích lỗi, không thể chỉ xem câu trả lời cuối.
+The investigation principle is **finding the first event that diverged from expectations**. If the model requested A123 rightly yet an adapter sent A132, the bug does not lie in model coreference resolution. If a memory advisor truncated an essential turn before the model was called, that must be recorded during root-cause analysis rather than inspecting only the final answer.
 
-## 15. Các phản ví dụ về phạm vi sai
+## 15. Anti-Patterns of Wrong Scope
 
-### 15.1. Viết lại tool dispatcher trong runner
+### 15.1. Rewriting the Tool Dispatcher Inside the Runner
 
-Muốn đo model có gọi thừa không, nhóm kiểm thử viết một dispatcher mới, một parser mới và một vòng lặp retry riêng bên trong runner. Kết quả kiểm thử lúc này có thể chạy khác production.
+Wanting to measure whether the model over-calls, a test team writes a new dispatcher, a new parser, and a custom retry loop inside the runner. Test behavior can then diverge from production.
 
-**Đúng hơn:** giữ SUT đúng kiến trúc đã triển khai; thêm instrumentation tối thiểu hoặc test double, rồi chấm các sự kiện quan sát được.
+**Better:** keep the SUT matching production architecture; add minimal instrumentation or test doubles, then score observed events.
 
-### 15.2. Dùng summary memory làm gold
+### 15.2. Using Summary Memory as Gold Truth
 
-Ứng dụng đã chuyển từ A123 sang B456 nhưng summary vẫn ghi “đang hỏi A123”. Oracle lấy chính summary đó để chấm câu trả lời A123 là đúng.
+The application switched from A123 to B456 yet the summary still reads “asking about A123”. The oracle uses that very summary to grade an A123 answer as right.
 
-**Sai:** oracle phụ thuộc vào thành phần đang có thể gây lỗi.
+**Wrong:** the oracle depends on the component potentially causing the bug.
 
-**Đúng hơn:** giữ **gold state theo từng lượt** trong dataset độc lập với memory của SUT.
+**Better:** maintain **per-turn gold states** in a dataset independent of SUT memory.
 
-### 15.3. Dùng response ACCEPTED làm bằng chứng hoàn tất
+### 15.3. Treating an ACCEPTED Response as Completion Evidence
 
-Backend đã nhận yêu cầu hoàn tiền, model nói “tiền đã về”, bộ chấm dựa vào HTTP 200 hoặc ACCEPTED để cho PASS.
+The backend accepted a refund request, the model claims “funds arrived”, and the scorer uses HTTP 200 or ACCEPTED to award PASS.
 
-**Đúng hơn:** tách mục tiêu **tạo yêu cầu** khỏi **hoàn tất giao dịch** và kiểm tra source of truth tương ứng.
+**Better:** separate the **create request** goal from **complete transaction** and check the matching source of truth.
 
-### 15.4. Bắt RAG luôn có đúng một lần tìm kiếm
+### 15.4. Forcing RAG to Always Search Exactly Once
 
-Model cần tìm nguồn bổ sung vì kết quả đầu chưa đủ bằng chứng, nhưng rubric đánh FAIL mọi ca có hơn một lần truy xuất.
+The model needed a follow-up search because initial results lacked enough evidence, yet the rubric fails any case with more than one retrieval.
 
-**Đúng hơn:** chấm có tiến triển, còn budget, đúng phạm vi và dừng đúng, chứ không ép một đường đi không cần thiết.
+**Better:** score progress, remaining budget, right scope, and proper stopping, rather than forcing one unnecessary path.
 
-### 15.5. Không có handler event nghĩa là model không gọi
+### 15.5. Assuming Missing Handler Events Mean the Model Never Called
 
-Tool request bị chặn trước handler hoặc span mất do sampling, nhưng bộ chấm kết luận không có lời gọi.
+A tool request was blocked before the handler or dropped by sampling, yet the scorer concludes zero calls occurred.
 
-**Đúng hơn:** phân biệt proposed, dispatched, executed và backend; dùng INCONCLUSIVE khi không đủ quan sát.
+**Better:** distinguish proposed, dispatched, executed, and backend events; use INCONCLUSIVE when observability is insufficient.
 
-## 16. Checklist giới hạn và chất lượng bộ đánh giá
+## 16. Scope & Evaluator Quality Checklist
 
-| Câu hỏi | Dấu hiệu đạt |
+| Question | Passing Sign |
 | --- | --- |
-| Đã định nghĩa mục tiêu? | Biết đang chấm tool, memory behavior, RAG hay kết quả |
-| Gold có độc lập? | Không lấy trực tiếp từ model hoặc summary của SUT |
-| Bằng chứng đủ? | Phân biệt request, execution, outcome và answer |
-| Dataset tái lập? | Cố định quyền, fixture, thời gian và nguồn |
-| Có cho đường đi hợp lệ khác nhau? | Tập tool/nhánh tương đương được định nghĩa |
-| Có nhận diện thiếu quan sát? | INCONCLUSIVE/UNKNOWN với lý do |
-| Có phân biệt lỗi hệ thống? | Trace có thể nối các tầng |
-| Có báo rủi ro? | Lỗi quyền, trùng tác động và false claim tách riêng |
-| Có đo hiệu suất? | p50/p95, token, tool calls, chi phí nếu đủ dữ liệu |
-| Có tránh viết lại implementation? | Oracle dùng hợp đồng quan sát |
-| Có version hóa? | Dataset, oracle, prompt, model, tool, memory, RAG |
+| Are goals clearly defined? | Know whether scoring tools, memory behavior, RAG, or outcomes |
+| Is gold independent? | Not pulled directly from SUT model or summary |
+| Is evidence sufficient? | Separates request, execution, outcome, and answer |
+| Is the dataset reproducible? | Fixed permissions, fixtures, time, and sources |
+| Are equivalent valid paths allowed? | Equivalent tool/branch sets defined |
+| Are observability gaps caught? | INCONCLUSIVE/UNKNOWN with reason |
+| Can system bugs be isolated? | Traces correlate across layers |
+| Are risks reported? | Permissions, duplicate effects, false claims separated |
+| Is efficiency measured? | p50/p95, tokens, tool calls, cost when data suffices |
+| Did we avoid rewriting implementation? | Oracle consumes observation contract |
+| Is everything versioned? | Dataset, oracle, prompt, model, tools, memory, RAG |
 
-Đạt checklist này giúp bộ đánh giá vẫn hữu ích khi đội ngũ thay model hoặc chuyển từ memory cửa sổ sang một chiến lược tóm tắt.
+Meeting this checklist keeps the evaluator useful even when the team swaps models or migrates from window memory to a summarization strategy.
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-**Bối cảnh:** Ứng dụng Spring AI đã có công cụ tra cứu đơn, RAG chính sách và bộ nhớ hội thoại. Nhiệm vụ của bạn **không phải triển khai lại các thành phần đó**, mà là thiết kế một bộ đánh giá độc lập.
+**Scenario:** A Spring AI app already has order lookup tools, policy RAG, and conversation memory. Your task is **not to reimplement those components**, but to design an independent evaluator.
 
-1. Vẽ sơ đồ **SUT, runner, observation adapter, oracle và reporter**, ghi rõ ranh giới trách nhiệm.
-2. Thiết kế schema thu thập các sự kiện model đề nghị tool, dispatcher, handler, backend, RAG và câu trả lời.
-3. Tạo tối thiểu sáu ca: cần tool, không cần tool, thiếu xác nhận, backend còn PENDING, hội thoại đổi thực thể và RAG sai phiên bản.
-4. Gán nhãn gold cho mỗi ca: hành vi được phép, công cụ/đối số, trạng thái cuối, lời tuyên bố được phép.
-5. Mở rộng oracle Java ví dụ để chấm các điều kiện chính nhưng **không tạo dispatcher hay ChatMemory mới**.
-6. Chạy hai phiên bản prompt hoặc cấu hình memory với cùng fixture, tổng hợp PASS/FAIL/INCONCLUSIVE.
-7. Báo tool selection accuracy, outcome success, context consistency, factual correctness, số lỗi quyền, tool calls trung bình và p95.
-8. Chọn một ca FAIL và tìm **điểm đầu tiên lệch khỏi gold** trong chuỗi sự kiện.
+1. Draw a diagram of **SUT, runner, observation adapter, oracle, and reporter**, marking responsibility boundaries clearly.
+2. Design a schema capturing model tool proposals, dispatcher, handler, backend, RAG, and answers.
+3. Create at least six cases: tool needed, no tool needed, missing confirmation, backend PENDING, entity-switching conversation, and wrong-version RAG.
+4. Gold-label each case: permitted behaviors, tools/arguments, final states, permitted claims.
+5. Extend the example Java oracle to score core criteria **without creating a new dispatcher or ChatMemory**.
+6. Run two prompt versions or memory configs against identical fixtures, summarizing PASS/FAIL/INCONCLUSIVE.
+7. Report tool selection accuracy, outcome success, context consistency, factual correctness, permission error counts, average tool calls, and p95.
+8. Pick one FAIL case and locate **the first divergence from gold** in the event sequence.
 
-**Câu hỏi tự kiểm tra:** Vì sao viết lại dispatcher trong runner có thể làm sai kết quả? Vì sao không lấy summary memory làm gold? Một lời gọi tool đúng đã đủ chứng minh kết quả nghiệp vụ đúng chưa? Khi nào cần INCONCLUSIVE? Sự khác nhau giữa relevance và fact checking trong RAG là gì? Vì sao phải báo mẫu số và rủi ro thay vì chỉ dùng một điểm tổng?
+**Self-check questions:** Why can rewriting a dispatcher inside the runner invalidate test results? Why must summary memory never serve as gold truth? Is one right tool call enough to prove a right business outcome? When is INCONCLUSIVE required? What is the difference between relevance and fact checking in RAG? Why must denominators and risks be reported instead of relying on a single aggregate score?
 
-## 18. Những điều cần ghi nhớ
+## 18. Key Takeaways
 
-1. **Triển khai Tool Calling và Memory trả lời câu hỏi “làm bằng cách nào”; đánh giá trả lời “có đúng không”.**
-2. **Bộ đánh giá phải có gold độc lập** và quan sát đủ các tầng model request, tool execution, backend outcome và final answer.
-3. **Giữ API nội bộ phía sau observation adapter.** Khi thay kiến trúc, dữ liệu chấm vẫn có cùng ý nghĩa.
-4. **Chấm nhiều tầng và nhiều mục tiêu:** chọn tool, đối số, thứ tự, dừng, kết quả, ngữ cảnh, RAG, quyền và lời khẳng định.
-5. **Không trộn thiếu quan sát với thất bại hay thành công.** Có nhãn INCONCLUSIVE và reason code.
-6. **Quan sát chất lượng cùng hiệu suất.** Metrics, traces, token, chi phí và p95 giúp giải thích tác động của thay đổi prompt, model và pipeline.
-7. **Chỉ đi sâu vào implementation khi bằng chứng cho thấy cần thiết.** Tránh biến một bài đánh giá thành bài xây công cụ hoặc memory khác.
+1. **Tool Calling and Memory implementation answers “how it runs”; evaluation answers “whether it is right.”**
+2. **Evaluators need independent gold truth** and must observe model requests, tool executions, backend outcomes, and final answers.
+3. **Keep internal APIs behind an observation adapter.** When architecture changes, scoring data keeps the same meaning.
+4. **Score across multiple layers and goals:** tool selection, arguments, ordering, stopping, outcomes, context, RAG, permissions, and claims.
+5. **Never mix missing observability with failure or success.** Provide INCONCLUSIVE and reason codes.
+6. **Observe quality alongside performance.** Metrics, traces, tokens, cost, and p95 explain the impact of prompt, model, and pipeline changes.
+7. **Dive into implementation only when evidence shows it is needed.** Avoid turning an evaluation task into building another tool or memory system.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): các khái niệm về công cụ và cơ chế tích hợp.
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): quản lý lịch sử và advisor của hội thoại.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): quan sát ChatClient, model và tool.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): kết nối observation, metrics và tracing.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool concepts and integration mechanisms.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): managing conversation history and advisors.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observing ChatClient, models, and tools.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): connecting observations, metrics, and tracing.
 
-API, tên observation và hành vi lưu memory/tool messages có thể thay đổi theo phiên bản Spring AI. Khi triển khai, đối chiếu đúng phiên bản đang dùng và giữ tiêu chí đánh giá độc lập với các chi tiết triển khai không cần thiết.
+APIs, observation names, and memory/tool-message persistence behavior may vary across Spring AI versions. When implementing, verify against your active version and keep evaluation criteria independent of unnecessary implementation details.

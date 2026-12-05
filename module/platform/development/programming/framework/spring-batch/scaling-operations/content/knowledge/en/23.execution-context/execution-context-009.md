@@ -1,42 +1,42 @@
-# Không ghi credential vào ExecutionContext trong Spring Batch
+# Never Store Credentials in Spring Batch ExecutionContext
 
-Một Spring Batch job có thể cần kết nối database, đọc file từ object storage, gọi API của đối tác hoặc gửi message qua broker. Các thao tác này thường đòi hỏi **credential** như mật khẩu database, API key, OAuth access token, refresh token, private key hoặc chuỗi kết nối có thông tin xác thực. Khi xây dựng job có khả năng restart, có người chọn cách đưa credential vào `ExecutionContext` để worker có thể “lấy lại khi chạy tiếp”.
+A Spring Batch job often needs to connect to databases, read files from object storage, call partner APIs, or publish messages to a broker. These operations typically require **credentials** such as database passwords, API keys, OAuth access tokens, refresh tokens, private keys, or connection strings containing authentication secrets. When building restartable jobs, developers are sometimes tempted to put credentials into `ExecutionContext` so workers can “grab them again when resuming”.
 
-**Đây là thiết kế không an toàn.** `ExecutionContext` là **metadata có thể được serialize và persist vào `JobRepository`**, không phải kho chứa bí mật. Credential được đặt trong context có thể tồn tại lâu hơn phiên chạy, đi vào bảng metadata, backup, bản sao database, dump phục vụ điều tra hoặc môi trường chạy của worker khác. Đổi serializer từ Java/Base64 sang JSON không làm chúng an toàn; và việc đặt secret trong `JobParameters` cũng không giải quyết vấn đề vì các tham số job có thể được lưu trong repository.
+**This is an unsafe design.** `ExecutionContext` is **metadata that can be serialized and persisted to `JobRepository`**, not a secrets vault. Credentials placed in context can outlive the run, end up in metadata tables, backups, database replicas, diagnostic dumps, or another worker's runtime environment. Switching serializers from Java/Base64 to JSON does not make them safe; putting secrets in `JobParameters` does not solve it either, because job parameters can also be persisted in the repository.
 
-Bài thuộc chương **ExecutionContext**, module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán; học đo bottleneck, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc theo tài nguyên thực tế.
+This lesson belongs to the **ExecutionContext** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module aims at scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models—measuring bottlenecks, ensuring thread safety, handling retry/restart, operating jobs, and choosing architectures suited to real resources.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Biết vì sao **không ghi credential vào `StepExecutionContext`, `JobExecutionContext` hoặc `JobParameters`**.
-- Phân biệt metadata để **định danh tài nguyên** với bí mật để **xác thực truy cập tài nguyên**.
-- Nắm đường rò rỉ qua `JobRepository`, serialization, backup, log, trace và remote worker.
-- Chọn cơ chế lấy secret **tại thời điểm cần dùng**, thông qua cấu hình bảo mật, secret provider hoặc workload identity.
-- Xử lý restart, secret rotation, token hết hạn, quyền truy cập và sự cố provider không khả dụng.
-- Viết ví dụ Java/Spring Batch 5.x, kiểm thử không persist secret và thiết kế runbook khi phát hiện rò rỉ.
+- Know why **you must never write credentials into `StepExecutionContext`, `JobExecutionContext`, or `JobParameters`**.
+- Distinguish metadata for **identifying resources** from secrets for **authenticating resource access**.
+- Understand leak paths through `JobRepository`, serialization, backups, logs, traces, and remote workers.
+- Choose mechanisms to fetch secrets **at the time of use** via security configuration, secret providers, or workload identity.
+- Handle restarts, secret rotation, expired tokens, access permissions, and provider outages.
+- Write Java/Spring Batch 5.x examples, test that secrets are never persisted, and design a leak-response runbook.
 
-## 1. Phân biệt trạng thái batch với thông tin xác thực
+## 1. Distinguishing Batch State from Authentication Credentials
 
-`ExecutionContext` là kho key–value của Spring Batch dùng để lưu trạng thái cần thiết cho khôi phục, ví dụ vị trí reader và phạm vi partition. Credential là thông tin cấp quyền truy cập vào tài nguyên; hai loại dữ liệu có **mục đích và vòng đời khác nhau**.
+`ExecutionContext` is Spring Batch's key–value store for holding state needed for recovery, such as reader positions and partition bounds. Credentials grant authorization to access resources; the two types of data have **completely different purposes and lifecycles**.
 
-| Loại dữ liệu | Ví dụ | Có phù hợp ExecutionContext? | Lý do |
+| Data Type | Example | Suitable for ExecutionContext? | Reason |
 | --- | --- | --- | --- |
-| Checkpoint | `orders.reader.nextIndex=1500` | Có, nếu đúng commit boundary | Phục hồi tiến độ |
-| Phạm vi partition | `startId=1001`, `endId=2001` | Có | Mô tả công việc logic |
-| Snapshot | `snapshotId=B2026-11` | Có | Pin input để restart |
-| Tên resource không bí mật | `sourceId=orders-v3` | Có điều kiện | Chỉ là tham chiếu và được kiểm soát quyền |
-| Database password | Mật khẩu database nguồn/đích | **Không** | Có thể đọc từ metadata/backups |
-| API key / bearer token | Khóa gọi API đối tác | **Không** | Có quyền truy cập và thường có thời hạn |
-| OAuth refresh token | Token cấp lại access token | **Không** | Nhạy cảm cao; có thể tạo nhiều token mới |
-| Private key / certificate secret | Khóa ký hoặc TLS private key | **Không** | Rủi ro nghiêm trọng nếu sao chép |
-| Full connection URL có secret | JDBC URL chứa `user/password` | **Không** | Bí mật vẫn bị lưu dù nằm trong URI |
-| Signed URL | Đường dẫn chứa chữ ký/expiry | **Thường không** | URL có thể là bearer credential |
-| Secret alias/ID | `credentialProfile=orders-readonly` | **Có điều kiện** | Phải không chứa secret; không được tự cấp quyền |
-| OAuth scope / role | Tên capability không bí mật | Có điều kiện | Chỉ mang yêu cầu nghiệp vụ, không thay thế authorization |
+| Checkpoint | `orders.reader.nextIndex=1500` | Yes, if aligned with commit boundary | Progress recovery |
+| Partition range | `startId=1001`, `endId=2001` | Yes | Describes logical work |
+| Snapshot | `snapshotId=B2026-11` | Yes | Pins input for restart |
+| Non-secret resource name | `sourceId=orders-v3` | Conditionally | Purely a reference, governed by access control |
+| Database password | Source/target database password | **No** | Readable from metadata/backups |
+| API key / bearer token | Key for calling partner APIs | **No** | Grants access and usually expires |
+| OAuth refresh token | Token issuing new access tokens | **No** | Highly sensitive; can mint new tokens |
+| Private key / certificate secret | Signing key or TLS private key | **No** | Severe risk if copied |
+| Full connection URL with secrets | JDBC URL containing `user/password` | **No** | Secret is still persisted inside the URI |
+| Signed URL | URL containing signature/expiry | **Usually no** | URL itself can act as a bearer credential |
+| Secret alias/ID | `credentialProfile=orders-readonly` | **Conditionally** | Must contain no secret; must not grant access by itself |
+| OAuth scope / role | Non-secret capability name | Conditionally | Carries business intent only, never replaces authorization |
 
-**Bài học:** Không phải tất cả chuỗi có chữ “credential” đều là secret, nhưng không được coi mọi tham chiếu là vô hại. Alias, đường dẫn kho bí mật, tenant ID hoặc role name có thể tiết lộ thông tin nội bộ; cần xác định độ nhạy cảm và giới hạn quyền theo threat model.
+**Lesson:** Not every string containing the word “credential” is a secret, yet never assume every reference is harmless. Aliases, secret vault paths, tenant IDs, or role names can disclose internal topology; classify sensitivity and restrict permissions per your threat model.
 
-### Ví dụ an toàn về checkpoint
+### Safe Checkpoint Example
 
 ```java
 import org.springframework.batch.item.ExecutionContext;
@@ -53,21 +53,21 @@ public final class OrdersCheckpoint {
         ctx.putInt("orders.checkpoint.schemaVersion", 1);
         ctx.putLong("orders.reader.resumeAfterId", resumeAfterId);
         ctx.putString("orders.reader.snapshotId", snapshotId);
-        // KHÔNG thêm dbPassword/apiKey/accessToken.
+        // DO NOT add dbPassword/apiKey/accessToken.
     }
 }
 ```
 
-Khi restart, reader mở lại nguồn theo `snapshotId` và `resumeAfterId`. Credential được cung cấp **riêng** bởi hạ tầng xác thực tại môi trường worker.
+On restart, the reader reopens the source by `snapshotId` and `resumeAfterId`. Credentials are supplied **separately** by the authentication infrastructure in the worker's environment.
 
-## 2. Vì sao ExecutionContext có thể lưu dữ liệu lâu dài?
+## 2. Why Can ExecutionContext Persist Data Long-Term?
 
-Spring Batch thường có hai context:
+Spring Batch generally has two contexts:
 
-- **`StepExecutionContext`**: thuộc một `StepExecution`, thường chứa checkpoint reader, dữ liệu phân vùng và state `ItemStream`.
-- **`JobExecutionContext`**: thuộc một `JobExecution`, thường chứa metadata cần dùng giữa các Step.
+- **`StepExecutionContext`**: belongs to a `StepExecution`, typically holding reader checkpoints, partitioning bounds, and `ItemStream` state.
+- **`JobExecutionContext`**: belongs to a `JobExecution`, typically holding metadata shared across Steps.
 
-Với JDBC `JobRepository`, các context được ghi vào các bảng như `BATCH_STEP_EXECUTION_CONTEXT` và `BATCH_JOB_EXECUTION_CONTEXT`. Các bản ghi này có thể còn tồn tại sau khi job `COMPLETED` hoặc `FAILED`, theo retention policy của hệ thống.
+With a JDBC `JobRepository`, contexts are written to tables such as `BATCH_STEP_EXECUTION_CONTEXT` and `BATCH_JOB_EXECUTION_CONTEXT`. These rows can persist long after a job finishes as `COMPLETED` or `FAILED`, governed by the system's retention policy.
 
 ```mermaid
 flowchart TB
@@ -75,99 +75,99 @@ flowchart TB
     EC --> SER["ExecutionContextSerializer"]
     SER --> JR["JobRepository DAO"]
     JR --> META[("BATCH_*_EXECUTION_CONTEXT")]
-    META --> BK["Backup / replica / snapshot"]
-    META --> REST["Deserialize khi restart"]
-    REST --> WORK["Worker / StepExecution mới"]
-    BAD["Secret trong context"] --> EC
-    BK --> RISK["Bí mật tồn tại ngoài vòng đời job"]
+    META --> BK["Backups / replicas / snapshots"]
+    META --> REST["Deserialize on restart"]
+    REST --> WORK["New Worker / StepExecution"]
+    BAD["Secret in context"] --> EC
+    BK --> RISK["Secret outlives the job lifecycle"]
     WORK --> RISK
 ```
 
-Một người có quyền vận hành metadata hoặc đọc backup có thể thấy dữ liệu nhiều thời điểm trước đó. Credential đã hết hạn vẫn có thể bị lộ, gây lộ cấu hình nội bộ hoặc được sử dụng lại ở nơi khác. Các bản sao metadata có thể nằm ngoài vùng kiểm soát của chủ sở hữu secret ban đầu.
+Anyone with read access to metadata or backups can inspect data from long before. Even expired credentials can still leak internal configuration or be replayed elsewhere. Metadata copies can end up outside the original secret owner's control boundary.
 
-**`ExecutionContext.putString(...)` không phải thao tác “chỉ giữ trong RAM”.** Khi framework persist context, giá trị có thể được ghi vào database, và không có bảo đảm nó sẽ tự biến mất sau khi job chạy xong.
+**`ExecutionContext.putString(...)` is not an “in-RAM-only” operation.** When the framework persists the context, values are written to the database with no guarantee they will vanish once the job completes.
 
-## 3. Vì sao Base64, JSON và Java serialization không bảo vệ secret?
+## 3. Why Don't Base64, JSON, and Java Serialization Protect Secrets?
 
-`ExecutionContextSerializer` chuyển dữ liệu context thành representation có thể lưu ở `JobRepository`. Trong Spring Batch 5.x, `DefaultExecutionContextSerializer` dùng Java object serialization và representation Base64; cấu hình khác có thể dùng JSON hoặc custom serializer.
+`ExecutionContextSerializer` converts context data into a representation storable in `JobRepository`. In Spring Batch 5.x, `DefaultExecutionContextSerializer` uses Java object serialization and Base64 encoding; other setups may use JSON or custom serializers.
 
-- **Base64 là encoding, không phải encryption.** Người có bytes và công cụ phù hợp có thể giải mã.
-- **JSON là format**, thường đọc trực tiếp được; không tự cung cấp confidentiality.
-- **Java serialization** có thể khó đọc bằng mắt, nhưng không phải cơ chế bảo vệ bí mật; còn có rủi ro deserialization khi dữ liệu bị sửa bởi nguồn không đáng tin.
-- **TLS** bảo vệ dữ liệu trên đường truyền đúng phạm vi, không xóa secret đã được lưu trong metadata.
-- **Database encryption at rest** bảo vệ một số tình huống truy cập storage vật lý, nhưng người có quyền truy vấn hoặc ứng dụng có quyền đọc vẫn có thể xem nội dung sau giải mã.
-- **Mã hóa riêng secret trước khi đặt vào context** có thể giảm một số rủi ro lưu trữ nhưng làm phức tạp quản lý khóa, rotation và recovery; không phải thay thế mặc định cho secret manager.
+- **Base64 is encoding, not encryption.** Anyone with the bytes and standard tools can decode it.
+- **JSON is a format**, usually directly human-readable; it provides zero confidentiality.
+- **Java serialization** may look opaque to the human eye, yet it is not a secret-protection mechanism—and adds deserialization vulnerabilities if tampered with by untrusted parties.
+- **TLS** protects data in transit within its scope, never erasing secrets stored inside metadata.
+- **Database encryption at rest** protects certain physical storage access threats, yet authorized query users or applications still see plaintext once decrypted.
+- **Encrypting secrets individually before placing them in context** reduces certain storage risks while complicating key management, rotation, and recovery; it is not a default replacement for a secret manager.
 
-Nếu ứng dụng cần bí mật, hướng ưu tiên là **đừng đưa bí mật vào context ngay từ đầu**. Cấu hình đúng secret management, kiểm soát quyền và thời gian sống của credential hiệu quả hơn việc serialize nó rồi cố che giấu.
+If an application needs secrets, the primary rule is **never put secrets into context in the first place**. Proper secret management, least-privilege access, and short credential lifetimes beat serializing secrets and trying to hide them.
 
-### Đừng dựa vào kiểm tra chuỗi thô
+### Do Not Rely on Raw Substring Checks
 
-Vì credential trong metadata có thể đã được Base64 hóa hoặc mã hóa theo định dạng khác, phép `serializedText.contains(token)` trả `false` **không chứng minh** secret không có trong context. Kiểm thử đúng phải kiểm tra **các key và giá trị trước serialize**, đối chiếu contract cho phép, và khi cần dùng quy trình kiểm chứng trên dữ liệu thử nghiệm đã được kiểm soát.
+Because credentials in metadata may be Base64-encoded or serialized in another format, checking `serializedText.contains(token) == false` **does not prove** the context is secret-free. Proper testing must inspect **keys and values before serialization** against an explicit allowlist contract, alongside controlled verification on test data.
 
-## 4. Những nơi credential có thể xuất hiện ngoài dự kiến
+## 4. Unexpected Places Where Credentials Can Surface
 
-Không chỉ có hai bảng context. Một chương trình có thể vô tình đưa secret ra các kênh khác:
+It's not just the two context tables. An application can inadvertently leak secrets into other channels:
 
-| Nơi lưu/hiển thị | Đường rò rỉ thường gặp | Phòng vệ |
+| Storage / Output | Common Leak Path | Safeguard |
 | --- | --- | --- |
-| `StepExecutionContext` | `ctx.putString("apiToken", token)` | Chỉ lưu checkpoint/metadata không bí mật |
-| `JobExecutionContext` | Listener promote secret sang Job context | Không promote/ghi credential |
-| **`JobParameters`** | Chạy job với `password`/`accessToken` | Chỉ dùng identifying/nonsecret parameters |
-| Bảng JobRepository và backup | Serialized metadata tồn tại lâu | Least privilege, retention, encryption at rest |
-| `ExitStatus` / exception message | Thư viện HTTP in URL/header/token | Redaction; exception an toàn |
-| Structured log/MDC | Log toàn bộ params/context/request | Allowlist field, không log secret |
-| Metrics/tracing | Secret vô tình làm tag/span attribute | Chỉ tags không nhạy cảm, cardinality thấp |
-| Message broker | Token được đưa vào header/payload remote | Dùng service identity của worker thay thế |
-| Thread dump/heap dump | Secret còn trong heap, bean singleton/cache | Hạn chế dump, phân quyền/retention, không giữ token dài |
-| Config/CI/CD | Password hardcode hoặc biến bị in ở pipeline | Secret injection, quyền truy cập, masking và audit |
+| `StepExecutionContext` | `ctx.putString("apiToken", token)` | Store only non-secret checkpoints/metadata |
+| `JobExecutionContext` | Listener promotes secret to Job context | Never promote/write credentials |
+| **`JobParameters`** | Launching job with `password`/`accessToken` | Use only identifying/non-secret parameters |
+| `JobRepository` tables & backups | Serialized metadata retained long-term | Least privilege, retention, encryption at rest |
+| `ExitStatus` / exception messages | HTTP client prints URL/headers/tokens | Redaction; safe exception wrapping |
+| Structured logs / MDC | Logging full params/context/requests | Field allowlist; never log secrets |
+| Metrics / tracing | Secret accidentally used as tag/span attribute | Non-sensitive, low-cardinality tags only |
+| Message brokers | Token placed in remote headers/payloads | Use worker service identity instead |
+| Thread dumps / heap dumps | Secrets lingering in heap, singletons/caches | Restrict dumps, ACL/retention, short-lived tokens |
+| Config / CI/CD | Hardcoded passwords or printed env vars in pipelines | Secret injection, strict ACLs, masking, audits |
 
-Đặt token trong `jobParameters['apiToken']` rồi dùng `@StepScope` **không giải quyết** việc lưu trong JobRepository. `JobParameters` là metadata của lần chạy và có thể được persist trong các bảng tương ứng, không phải kênh phân phối secret.
+Putting a token in `jobParameters['apiToken']` and reading it with `@StepScope` **does not prevent** persistence in `JobRepository`. `JobParameters` are run metadata and can be persisted in parameter tables—they are not a secret distribution channel.
 
-## 5. Anti-pattern: ghi password vào StepExecutionContext
+## 5. Anti-Pattern: Writing Passwords into StepExecutionContext
 
-Đoạn mã cần tránh:
+Code to avoid:
 
 ```java
-// Sai: đưa mật khẩu vào metadata restartable.
+// Wrong: putting passwords into restartable metadata.
 ExecutionContext context = stepExecution.getExecutionContext();
 context.putString("target.db.password", databasePassword);
 context.putString("api.authorization", bearerToken);
 ```
 
-Tại mỗi checkpoint mà context được persist, những giá trị này có thể được serialize và lưu vào repository. Nếu JobExecution có nhiều partition hoặc nhiều Step, nhiều bản sao có thể xuất hiện.
+At every checkpoint where the context persists, these values can be serialized and saved to the repository. If a `JobExecution` has multiple partitions or Steps, multiple copies accumulate.
 
-### Cách đúng hơn
+### Better Approach
 
 ```java
 ExecutionContext context = stepExecution.getExecutionContext();
 context.putString("input.snapshotId", snapshotId);
 context.putLong("reader.resumeAfterId", committedKey);
 
-// Worker lấy credential qua DataSource/SecretProvider được cấu hình
-// cho môi trường thực thi, không qua ExecutionContext.
+// Worker obtains credentials via a DataSource/SecretProvider configured
+// for the runtime environment, never through ExecutionContext.
 ```
 
-Khả năng restart dựa trên **dữ liệu mô tả vị trí và nguồn**, không dựa vào việc giữ nguyên mật khẩu cũ. Khi worker mới chạy, nó xác thực bằng credential còn hiệu lực được cấp đúng quyền.
+Restartability relies on **data describing position and input source**, not on preserving the old password. When a new worker runs, it authenticates using currently valid credentials granted appropriate permissions.
 
-## 6. Anti-pattern: credential trong JobParameters
+## 6. Anti-Pattern: Credentials in JobParameters
 
-Giả sử có Job `exportOrders`, launcher nhận:
+Suppose an `exportOrders` Job receives at launch:
 
 ```text
 batchId=B2026-11
 apiToken=<REDACTED>
 ```
 
-Nếu code dùng:
+If code uses:
 
 ```java
 @Value("#{jobParameters['apiToken']}")
 String apiToken;
 ```
 
-thì dù bean là `@StepScope`, token vẫn xuất phát từ `JobParameters`. Các tham số này có thể được lưu lâu trong `JobRepository`, và có nguy cơ xuất hiện trong dashboard vận hành hoặc log khi operator truy vấn job.
+then even on a `@StepScope` bean, the token still comes from `JobParameters`. Those parameters can live long-term in `JobRepository` and appear in operational dashboards or logs whenever operators inspect the job.
 
-**Thay bằng:**
+**Replace with:**
 
 ```text
 JobParameters:
@@ -178,48 +178,48 @@ Worker configuration:
   service identity / secret provider capability = orders-export
 ```
 
-Ở đây `orders-export` là một **tên capability không bí mật**; worker vẫn phải được xác thực và có quyền truy cập secret thực. Không biến một alias không được kiểm tra thành quyền cấp secret tùy ý.
+Here `orders-export` is a **non-secret capability name**; the worker must still authenticate and be authorized to access the real secret. Never turn an unchecked alias into arbitrary secret-fetching authority.
 
-### Identifying parameters cũng cần sạch
+### Identifying Parameters Must Stay Clean Too
 
-`JobParameters` có identifying flag tham gia nhận diện `JobInstance`. Không đặt token làm identifying parameter vì:
+`JobParameters` carry an identifying flag used to define `JobInstance`. Never make a token an identifying parameter because:
 
-1. Token rotation làm JobInstance identity thay đổi dù công việc nghiệp vụ không đổi.
-2. Token có thể bị lưu lại ở metadata lâu dài.
-3. Restart và audit trở nên khó hiểu vì cùng `batchId` có thể sinh nhiều instance ngoài ý muốn.
+1. Token rotation changes `JobInstance` identity even though the business work hasn't changed.
+2. Tokens get persisted in long-lived metadata.
+3. Restarts and audits become confusing when the same `batchId` unexpectedly spawns multiple instances.
 
-Một credential không phải **danh tính công việc batch**.
+A credential is not **batch job identity**.
 
-## 7. Mô hình an toàn hơn: lưu tham chiếu, lấy secret tại worker
+## 7. Safer Pattern: Store References, Fetch Secrets on the Worker
 
 ```mermaid
 flowchart LR
     S["Scheduler"] --> M["Manager Job\nbatchId/snapshotId"]
     M --> EC["ExecutionContext\ncheckpoint + logical work key"]
-    M --> Q["Partition/Chunk request\nkhông có token"]
+    M --> Q["Partition/Chunk request\nno tokens"]
     Q --> W["Worker identity"]
     W --> SP[("Secret provider / IAM")]
-    SP --> ST["Credential còn hiệu lực\nchỉ trong vùng dùng cần thiết"]
+    SP --> ST["Valid credential\nscoped only where needed"]
     ST --> DB["DB / API / broker"]
     W --> EC
 ```
 
-Một luồng lý tưởng:
+An ideal flow:
 
-1. Job được khởi chạy với **metadata công việc** không bí mật.
-2. Worker được cấp **service identity** qua hạ tầng (service account, workload identity, mTLS identity hoặc thông tin xác thực cấp theo chính sách).
-3. Trước khi gọi nguồn/đích, worker dùng identity để lấy credential/token còn hiệu lực từ **secret provider** hoặc để xác thực trực tiếp nếu tài nguyên hỗ trợ.
-4. Secret chỉ được sử dụng bởi client kết nối, không được đẩy vào `JobParameters`/`ExecutionContext`/header broker/log.
-5. Worker lưu checkpoint tại commit boundary qua `ItemStream` và `JobRepository`.
-6. Khi restart trên worker khác, identity mới lấy credential hợp lệ; checkpoint vẫn giữ nguyên vì **không phụ thuộc token**.
+1. The job launches with non-secret **job metadata**.
+2. Workers are granted a **service identity** by the infrastructure (service account, workload identity, mTLS identity, or policy-issued credentials).
+3. Before calling a source/destination, the worker uses its identity to obtain valid short-lived credentials/tokens from a **secret provider**, or authenticates directly if the resource supports it.
+4. Secrets are used solely by connection clients—never pushed into `JobParameters`, `ExecutionContext`, broker headers, or logs.
+5. Workers save checkpoints at commit boundaries via `ItemStream` and `JobRepository`.
+6. When restarting on another worker, the new identity obtains valid credentials; checkpoints remain intact because they **do not depend on tokens**.
 
-**Không đồng nhất “secret alias” và “secret content”.** Có thể lưu một key/ID tham chiếu nếu contract cho phép và alias không nhạy cảm; nhưng worker phải **authorize** alias đó theo job/tenant/role, không cho client chọn bất kỳ secret nào bằng cách sửa header/context.
+**Do not equate “secret alias” with “secret content”.** You may store a reference key/ID if your contract allows it and the alias is non-sensitive, provided the worker **authorizes** that alias against the job/tenant/role rather than letting callers pick arbitrary secrets by editing headers or contexts.
 
-## 8. Cấu hình DataSource: đặt credential ở đúng lớp
+## 8. DataSource Configuration: Put Credentials in the Right Layer
 
-Với JDBC reader/writer, lựa chọn thông thường là cấu hình `DataSource` riêng bằng hạ tầng/secret injection, thay vì để reader tự lấy mật khẩu từ `ExecutionContext`.
+For JDBC readers/writers, the standard practice is configuring a dedicated `DataSource` via infrastructure/secret injection rather than having readers pull passwords from `ExecutionContext`.
 
-Ví dụ cấu hình Spring Boot minh họa:
+Illustrative Spring Boot configuration:
 
 ```yaml
 spring:
@@ -229,11 +229,11 @@ spring:
     password: ${ORDERS_DB_PASSWORD}
 ```
 
-Biến môi trường ở đây chỉ là **một phương án truyền secret qua cấu hình runtime**, không phải tuyên bố rằng environment variables luôn an toàn. Một số hệ thống có thể lộ env qua process inspection, debug endpoint, logging, shell history hoặc CI/CD. Với yêu cầu cao, ưu tiên cơ chế workload identity/secret manager hoặc integration được nền tảng hỗ trợ, với giới hạn quyền và audit.
+Environment variables here are simply **one runtime secret-passing option**, not a claim that env vars are always secure. Some platforms expose env vars via process inspection, debug endpoints, logs, shell history, or CI/CD. For stricter requirements, prefer workload identity, secret managers, or platform-native integrations with strict ACLs and auditing.
 
-`DataSource` được cấu hình và quản lý bởi Spring, có thể dùng connection pool, TLS và rotate credential theo cơ chế phù hợp. `ItemReader`/`ItemWriter` nhận `DataSource` đã thiết lập, không truyền password qua `JobParameters`.
+`DataSource` is configured and managed by Spring, supporting connection pooling, TLS, and proper credential rotation. `ItemReader`/`ItemWriter` inject the configured `DataSource` without passing passwords through `JobParameters`.
 
-### Cấu hình reader
+### Reader Configuration
 
 ```java
 import javax.sql.DataSource;
@@ -285,25 +285,25 @@ public JdbcPagingItemReader<OrderRow> ordersReader(
 }
 ```
 
-`OrderRow` là record/class ứng dụng tự định nghĩa. Đoạn này giả định `batchId` chốt input snapshot và `id` là sort key duy nhất trong tập được chọn; production cần xác minh source immutability và index. **Không có tham số nào chứa credential**, nhưng reader vẫn kết nối database qua `ordersDataSource` được hạ tầng cấu hình.
+`OrderRow` is an application-defined record/class. This snippet assumes `batchId` locks the input snapshot and `id` is a unique sort key within the slice; production must verify source immutability and indexing. **No parameter carries credentials**, yet the reader still connects through the infrastructure-configured `ordersDataSource`.
 
-### Lưu ý về vòng đời pool
+### Pool Lifecycle Note
 
-Nếu password của database bị rotate, các connection trong pool có thể tồn tại hoặc bị từ chối tạo mới tùy DB/provider. Cần có chiến lược refresh/rebuild pool, connection validation, retry hữu hạn và graceful restart phù hợp. **ExecutionContext không nên cố lưu password cũ để giữ connection pool hoạt động**; quyền truy cập phải được quản lý ở lớp infrastructure.
+When a database password rotates, existing pooled connections may stay alive or new connections may fail depending on the DB and provider. You need a strategy for pool refresh/rebuild, connection validation, bounded retries, and graceful restarts. **`ExecutionContext` must never cache old passwords to keep pools running**; access must be managed in the infrastructure layer.
 
-## 9. Ví dụ Java: API token được lấy tại thời điểm sử dụng
+## 9. Java Example: Fetching API Tokens at Time of Use
 
-Một remote worker có thể phải gọi API đối tác, không có sẵn JDBC `DataSource`. Có thể xây một interface `TokenProvider` để trừu tượng hóa việc lấy token tại worker.
+A remote worker may need to call a partner API with no JDBC `DataSource` involved. You can define a `TokenProvider` interface to abstract token retrieval inside the worker.
 
 ```java
 public interface TokenProvider {
-    // Tìm token cho capability đã được ủy quyền tại worker.
-    // Provider phải áp dụng TTL/rotation/access control phù hợp.
+    // Retrieve a token for a capability authorized on this worker.
+    // The provider must enforce appropriate TTL, rotation, and access control.
     String currentToken(String capability) throws Exception;
 }
 
 public interface OrdersGateway {
-    // Chịu trách nhiệm HTTPS, auth headers và log redaction.
+    // Responsible for HTTPS, auth headers, and log redaction.
     void submit(
             ExportOrder order,
             String bearerToken,
@@ -311,9 +311,9 @@ public interface OrdersGateway {
 }
 ```
 
-Đây là interface minh họa, **không phải API có sẵn của Spring Batch**. Credential do implementation kết nối secret manager hoặc identity provider thực sự cung cấp.
+These are illustrative interfaces, **not built-in Spring Batch APIs**. Real credentials come from an implementation backed by an actual secret manager or identity provider.
 
-### Writer không ghi token vào state
+### Writer That Never Stores Tokens in State
 
 ```java
 import java.math.BigDecimal;
@@ -340,8 +340,8 @@ public final class ExternalOrdersWriter
     @Override
     public void write(Chunk<? extends ExportOrder> chunk)
             throws Exception {
-        // Token có thời hạn, chỉ giữ làm biến local cho lượt ghi.
-        // Không đưa vào bean state, ExecutionContext hay JobParameters.
+        // Token is short-lived; keep it strictly as a local variable for this write call.
+        // Never place it in bean state, ExecutionContext, or JobParameters.
         String token = tokens.currentToken("orders-export");
 
         for (ExportOrder order : chunk) {
@@ -353,18 +353,18 @@ public final class ExternalOrdersWriter
 }
 ```
 
-Trong project Java thực, `public record ExportOrder` và `public class ExternalOrdersWriter` phải được đặt trong các source file phù hợp. Nếu `OrdersGateway.submit` dùng HTTP, nó phải gửi token trong cơ chế Authorization chuẩn qua **HTTPS** và **không log giá trị token**.
+In a real Java project, `public record ExportOrder` and `public class ExternalOrdersWriter` belong in their respective source files. When `OrdersGateway.submit` uses HTTP, it must transmit the token via standard Authorization headers over **HTTPS** and **never log token values**.
 
-**Quan trọng về giới hạn:**
+**Important caveats:**
 
-- Token là `String`, nên Java không bảo đảm xóa hoàn toàn nội dung khỏi heap ngay sau callback. Giảm thời gian giữ tham chiếu và tránh cache/log vẫn hữu ích, nhưng **không hứa “zeroization”** cho `String`.
-- `TokenProvider` không nên fetch token mỗi item nếu điều đó gây bottleneck; có thể dùng token ngắn hạn/caching có giới hạn, rotation và invalidation theo chính sách provider.
-- Worker thất bại giữa chunk khi gọi HTTP có thể đã tạo side effect không rollback cùng transaction DB. `idempotencyKey` phải được API hỗ trợ đúng contract; nếu không, cân nhắc transactional outbox/saga.
-- Một token hết hạn giữa các request cần cơ chế refresh/retry kiểm soát, không đưa token cũ vào context để “khôi phục”.
-- Nếu provider không khả dụng, thất bại có kiểm soát và retry/backoff theo lỗi transient; không thay bằng token hardcode.
-- Client HTTP và provider có thể chia sẻ giữa worker threads nếu implementation thread-safe; token tạm không được ghi vào biến mutable singleton.
+- Because the token is a `String`, Java does not guarantee immediate erasure from the heap after the callback returns. Minimizing reference lifetimes and avoiding caches/logs still helps, yet **never promise memory “zeroization”** for `String`.
+- `TokenProvider` should not hit a remote secret endpoint on every single item if that creates a bottleneck; bounded short-lived caching, rotation, and invalidation per provider policy are appropriate.
+- A worker failing mid-chunk during HTTP calls may have produced external side effects that do not roll back with the DB transaction. `idempotencyKey` must follow the API's exact contract; otherwise, consider a transactional outbox or saga.
+- A token expiring mid-request needs controlled refresh/retry logic—never stuff old tokens into context to “recover”.
+- If the provider is unavailable, fail cleanly with bounded retry/backoff for transient errors; never fall back to a hardcoded token.
+- The HTTP client and provider can be shared across worker threads if their implementations are thread-safe; temporary tokens must never be stored in mutable singleton fields.
 
-### Tạo writer bean
+### Declaring the Writer Bean
 
 ```java
 import org.springframework.batch.item.ItemWriter;
@@ -379,11 +379,11 @@ public ItemWriter<ExportOrder> externalOrdersWriter(
 }
 ```
 
-`@StepScope` không bắt buộc chỉ để có token, vì worker này không dùng `StepExecutionContext` để cấu hình secret. Nếu cần bean theo StepExecution cho thông tin nghiệp vụ, chỉ late bind `batchId`/range/tenant đã được xác minh; **không late bind password từ context**.
+`@StepScope` is not required just to obtain tokens, because this worker does not read secrets from `StepExecutionContext`. If a bean needs `StepExecution`-scoped business parameters, late-bind only verified `batchId`/range/tenant values; **never late-bind passwords from context**.
 
-## 10. Trường hợp cần refresh token giữa job
+## 10. Refreshing Tokens Mid-Job
 
-Một job có thể chạy lâu hơn thời hạn access token. Ví dụ token có TTL 30 phút nhưng Step xử lý bốn giờ. Lưu token ban đầu trong `ExecutionContext` sẽ vừa **rò rỉ** vừa **không giải quyết hết hạn**.
+A job can run longer than an access token's lifetime—for example, a 30-minute token TTL vs. a 4-hour Step. Storing the initial token in `ExecutionContext` both **leaks it** and **fails to prevent expiration**.
 
 ```mermaid
 sequenceDiagram
@@ -391,53 +391,53 @@ sequenceDiagram
     participant SP as TokenProvider
     participant API as External API
     participant JR as JobRepository
-    W->>JR: Load checkpoint (không có secret)
-    W->>SP: Resolve token cho capability
-    SP-->>W: Token hiện tại, ngắn hạn
+    W->>JR: Load checkpoint (no secrets)
+    W->>SP: Resolve token for capability
+    SP-->>W: Current short-lived token
     W->>API: HTTPS request
-    API-->>W: Thành công
-    W->>JR: Persist checkpoint theo lifecycle
-    Note over W,SP: Token hết hạn hoặc bị rotate
-    W->>SP: Resolve/refresh token hợp lệ
-    SP-->>W: Token mới
-    W->>API: Tiếp tục cùng business operation
+    API-->>W: Success
+    W->>JR: Persist checkpoint per lifecycle
+    Note over W,SP: Token expires or is rotated
+    W->>SP: Resolve/refresh valid token
+    SP-->>W: New token
+    W->>API: Continue same business operation
 ```
 
-### Xử lý 401/403 cần phân loại
+### Handling 401/403 by Category
 
-- `401 Unauthorized` có thể do token hết hạn, bị thu hồi hoặc credential sai. Có thể thử refresh **một cách giới hạn** nếu provider hỗ trợ và lỗi đủ rõ.
-- `403 Forbidden` thường biểu thị thiếu quyền; không retry vô hạn và không tự nâng quyền. Cần kiểm tra policy/role/scope.
-- Provider mất kết nối: có thể retry transient với backoff, jitter, giới hạn tổng attempts.
-- Secret bị revoke vì sự cố bảo mật: **không tìm token cũ trong context để dùng lại**; phải tuân thủ quy trình revoke/rotate.
-- Không log toàn bộ response/header từ identity provider nếu có token nằm trong body hoặc Authorization header.
+- `401 Unauthorized` may indicate an expired, revoked, or invalid credential. You can attempt a **bounded** refresh if the provider supports it and the error clearly indicates expiry.
+- `403 Forbidden` typically signals missing permissions; never retry indefinitely and never self-escalate privileges. Audit policies, roles, and scopes.
+- Provider unreachable: apply transient retries with backoff, jitter, and a strict attempt cap.
+- Secret revoked due to a security incident: **never hunt for an old token in context to reuse**; follow revocation/rotation procedures.
+- Never log full responses/headers from identity providers when tokens appear in bodies or `Authorization` headers.
 
-Nếu TokenProvider cache theo TTL, cache thuộc lớp security/runtime, có giới hạn và cơ chế refresh; không dùng `ExecutionContext` làm cache token.
+If `TokenProvider` caches tokens by TTL, that cache belongs in the security/runtime layer with strict bounds and refresh hooks; never use `ExecutionContext` as a token cache.
 
-## 11. Credential rotation và khả năng restart
+## 11. Credential Rotation and Restartability
 
-Bất biến cần có: **restart cùng JobInstance vẫn xử lý cùng business snapshot, nhưng có thể sử dụng credential mới hợp lệ**.
+Required invariant: **restarting the same `JobInstance` still processes the exact same business snapshot, while freely using newly issued valid credentials**.
 
-| Giá trị | Giữa JobExecution trước và sau restart | Tại sao |
+| Value | Across JobExecutions Before and After Restart | Why |
 | --- | --- | --- |
-| `batchId` / identifying business params | Thường giữ nguyên | Cùng JobInstance |
-| `snapshotId`, partition range | Giữ ổn định theo contract | Đọc đúng tập input |
-| Checkpoint reader | Khôi phục từ context đã persist | Tiếp tục đúng commit point |
-| `JobExecutionId`, `StepExecutionId` | Có thể thay | Lần chạy mới |
-| **DB password / OAuth token** | **Có thể và thường cần đổi** | Rotation, expiry, revoke |
-| Worker host/thread | Có thể đổi | Partition/remote scheduling |
-| Secret provider identity policy | Phải cấp đúng quyền cho worker mới | Không gắn quyền vào checkpoint cũ |
+| `batchId` / identifying business params | Typically unchanged | Same `JobInstance` |
+| `snapshotId`, partition range | Kept immutable per contract | Reads exact input set |
+| Reader checkpoint | Restored from persisted context | Resumes at exact commit point |
+| `JobExecutionId`, `StepExecutionId` | May change | New execution attempt |
+| **DB password / OAuth token** | **Can and often must change** | Rotation, expiry, revocation |
+| Worker host/thread | May change | Partition/remote scheduling |
+| Secret provider identity policy | Must authorize the new worker | Never bind permissions to old checkpoints |
 
-Nếu restart bị lỗi vì token phiên bản trước đã hết hạn, **không đưa token vào JobParameters để cố tái sử dụng**. Sửa cơ chế resolve và quyền truy cập của worker, kiểm tra output đã commit, rồi restart qua Spring Batch.
+If a restart fails because the previous run's token expired, **never put a token into `JobParameters` to reuse it**. Fix the worker's credential resolution and permissions, inspect committed outputs, and restart via Spring Batch.
 
-### Credential snapshot không phải data snapshot
+### Credential Lifetimes Are Not Data Snapshots
 
-`snapshotId` có thể là tập đơn hàng tháng 11 được chốt. Nó có tính chất **bất biến theo công việc**. Access token chỉ là cách thực thi được quyền truy cập, có tính chất **xoay vòng/hết hạn**. Đưa cả hai vào một `ExecutionContext` với yêu cầu “restart phải giống hệt bytes” là sai mô hình.
+`snapshotId` might identify a locked November order batch—it is **immutable for the job**. An access token merely authorizes execution—it is **rotatable and expiring**. Putting both into `ExecutionContext` as if “restarts must reuse identical bytes” confuses two orthogonal concerns.
 
-## 12. Local partitioning: mỗi worker không cần mang password trong context
+## 12. Local Partitioning: Workers Need No Passwords in Context
 
-Local partitioning sử dụng `Partitioner` tạo `Map<String, ExecutionContext>` cho từng worker `StepExecution`. Context nên chứa **vùng input**, không chứa credential kết nối nguồn cho worker đó.
+Local partitioning uses `Partitioner` to produce a `Map<String, ExecutionContext>` for worker `StepExecution`s. Contexts should hold **input slices**, never credentials to access sources for those workers.
 
-Ví dụ Partitioner:
+Partitioner example:
 
 ```java
 import java.util.LinkedHashMap;
@@ -463,13 +463,13 @@ public final class SimpleRangePartitioner implements Partitioner {
 }
 ```
 
-Ví dụ chỉ thể hiện **metadata gọn**; production cần chốt `bucketCount` và hash algorithm cho cùng JobInstance, không tự thay mapping theo thread count khi restart. Worker reader dựa trên `bucketId/bucketCount` và snapshot; credential đến từ `DataSource`/provider trong môi trường worker.
+This snippet demonstrates **compact metadata** only; production must lock `bucketCount` and the hash algorithm per `JobInstance` rather than varying mappings with thread counts on restart. Worker readers rely on `bucketId/bucketCount` and snapshot; credentials come from `DataSource`/providers in the worker environment.
 
-**Rủi ro bảo mật khi chia sẻ bean:** một `DataSource` hoặc TokenProvider có thể là singleton được nhiều worker threads sử dụng. Phải đánh giá thread safety và phạm vi quyền. Không viết `currentPassword` hoặc `currentTenantToken` vào mutable field singleton để chuyển giữa các partition; có thể trộn credential của tenant/worker này sang worker khác.
+**Security risk when sharing beans:** a `DataSource` or `TokenProvider` may be a singleton shared across worker threads. Audit thread safety and permission scoping. Never write `currentPassword` or `currentTenantToken` into a mutable singleton field to switch between partitions—that can leak one tenant's/worker's credentials to another worker.
 
-## 13. Remote partitioning: quyền được cấp tại worker
+## 13. Remote Partitioning: Permissions Are Granted at the Worker
 
-Trong remote partitioning, manager tạo worker `StepExecution` và `ExecutionContext`, sau đó gửi request để worker ở JVM khác thực thi. Worker có thể đọc context từ `JobRepository` theo kiến trúc.
+In remote partitioning, the manager creates worker `StepExecution`s and `ExecutionContext`s, then sends requests to workers in remote JVMs. Workers may read their contexts from `JobRepository` per architecture.
 
 ```mermaid
 flowchart TB
@@ -484,96 +484,96 @@ flowchart TB
     DS --> INPUT["Input/Output"]
 ```
 
-### Vì sao đặt token trong worker ExecutionContext đặc biệt nguy hiểm?
+### Why Putting Tokens in Worker ExecutionContext Is Especially Dangerous
 
-1. Manager có thể serialize credential để nhiều worker cùng tải, tạo **nhiều bản sao**.
-2. Worker có thể ở host/namespace khác; ai có quyền đọc metadata có thể nhìn thấy credential.
-3. Khi restart, credential cũ có thể hết hạn hoặc bị thu hồi.
-4. Manager cần quyền để cấp secret cho worker dù thực tế chỉ worker mới cần biết secret.
-5. Có nguy cơ cross-tenant nếu một partition/context bị gắn nhầm.
+1. The manager serializes credentials for multiple workers to fetch, creating **multiple copies**.
+2. Workers may run on separate hosts/namespaces; anyone able to read metadata sees the credentials.
+3. On restart, old credentials may be expired or revoked.
+4. The manager needs permission to mint/handle secrets even when only workers need them.
+5. Cross-tenant exposure occurs if a partition/context is misrouted.
 
-**Cách thiết kế phù hợp:** manager chỉ gửi mô tả công việc. Worker dùng workload identity của chính nó để lấy credential với **quyền tối thiểu**. Nếu tenant-specific, worker xác minh tenant/batch context theo policy trước khi chọn secret profile, không tin một alias tự khai báo là đủ quyền.
+**Proper design:** the manager sends only the work descriptor. Each worker uses its own workload identity to obtain **least-privilege** credentials. If tenant-specific, the worker validates the tenant/batch context against policy before selecting a secret profile—never trusting a self-declared alias as authorization.
 
-### Classpath/schema cũng là một phần rủi ro
+### Classpath/Schema Risk Too
 
-Context chứa một custom `SecretBundle` Java object có thể khiến worker khác phiên bản không deserialize được. Metadata đơn giản `String/Long/Integer` ít rủi ro hơn, nhưng **không biến String thành nơi chứa password**. “Serializable” và “không nhạy cảm” là hai kiểm tra khác nhau.
+A context containing a custom `SecretBundle` Java object can break deserialization on workers running a different version. Simple `String/Long/Integer` metadata lowers serialization risk, yet **never repurpose Strings to carry passwords**. “Serializable” and “non-sensitive” are two separate checks.
 
-## 14. Remote chunking: không bỏ token vào message header
+## 14. Remote Chunking: Never Put Tokens in Message Headers
 
-Remote chunking điển hình có **manager đọc item và gửi `ChunkRequest`**, worker xử lý/ghi và trả `ChunkResponse`. Worker handler thường không có một worker StepExecutionReader context giống remote partitioning.
+In typical remote chunking, **the manager reads items and dispatches `ChunkRequest`s**, while workers process/write them and return `ChunkResponse`s. Chunk handlers usually do not own a reader `StepExecution` context like remote partitioning.
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// Minh họa điều không nên làm:
+// Illustration of what NOT to do:
 Message<?> requestWithSecret = MessageBuilder.fromMessage(request)
         .setHeader("x-api-key", apiKey)
         .build();
 ```
 
-Đưa credential vào message header/payload của broker có thể làm nó xuất hiện trong queue, dead-letter queue, replay log, trace, dashboard hoặc bản sao message. Message broker cũng có vòng đời lưu trữ/retention và ACL khác JobRepository.
+Placing credentials into broker headers or payloads exposes them in queues, dead-letter queues, replay logs, traces, dashboards, and message replicas. Brokers also have different retention lifecycles and ACLs from `JobRepository`.
 
-**Thiết kế tốt hơn:**
+**Better design:**
 
-- Message chứa item hoặc business operation ID, correlation/Job/Step identity theo giao thức.
-- Worker xác thực chính nó với secret provider hoặc API bằng quyền runtime được cấp.
-- Broker dùng TLS, authentication/authorization, hạn chế quyền producer/consumer.
-- Không dùng raw Authorization header của API làm metadata broker.
-- Worker giữ transaction/idempotency riêng; broker redelivery có thể dẫn đến xử lý lại.
-- Message retry/replay không yêu cầu token cũ, giúp rotation không phá workflow.
+- Messages carry items or business operation IDs plus correlation/Job/Step identities per protocol.
+- Workers authenticate themselves with the secret provider or target API using runtime-issued permissions.
+- Brokers enforce TLS, authentication/authorization, and strict producer/consumer ACLs.
+- Never copy raw API `Authorization` headers into broker metadata.
+- Workers maintain independent transactions/idempotency since broker redeliveries can reprocess messages.
+- Message retries/replays never require old tokens, keeping rotation non-disruptive.
 
-**Đừng nhầm execution identity với credential.** `JobExecutionId`, `StepExecutionId` và correlation ID giúp truy vết; không phải bằng chứng quyền truy cập hay bearer token.
+**Do not confuse execution identity with credentials.** `JobExecutionId`, `StepExecutionId`, and correlation IDs aid tracing; they are neither proof of authorization nor bearer tokens.
 
-## 15. Phân quyền tối thiểu cho batch worker
+## 15. Least Privilege for Batch Workers
 
-Không ghi secret vào context chỉ là **một lớp bảo vệ**. Khi worker có quyền lấy secret runtime, phải giới hạn quyền đó.
+Keeping secrets out of context is only **one defense layer**. Once workers can fetch secrets at runtime, restrict what those secrets grant.
 
-| Tài nguyên | Quyền nên cấp | Tránh |
+| Resource | Permissions to Grant | Avoid |
 | --- | --- | --- |
-| Database nguồn | Chỉ read các schema/tables cần thiết | Superuser hoặc toàn bộ DB nếu không cần |
-| Database đích | Insert/update đúng tables nghiệp vụ | DROP/DDL hoặc đọc secret tables |
-| Secret provider | Get đúng secret/capability của service | Read/list toàn bộ secrets |
-| JobRepository | Chỉ quyền framework cần | Công khai metadata cho mọi worker/job |
-| Broker | Publish/consume đúng destination | Quyền admin hoặc access mọi queue |
-| Object storage | Read đúng bucket/prefix/snapshot | Quyền toàn bucket nếu không cần |
-| Monitoring | Log/traces đã redacted | Dashboard hiển thị headers/credential raw |
+| Source database | Read-only on required schemas/tables | Superuser or full-DB access |
+| Target database | Insert/update on specific business tables | `DROP`/DDL or reading secret tables |
+| Secret provider | Fetch only this service's specific secrets/capabilities | Reading/listing all secrets |
+| `JobRepository` | Only framework-required operations | Exposing metadata globally to every worker/job |
+| Broker | Publish/consume only designated destinations | Admin rights or wildcard queue access |
+| Object storage | Read only specific buckets/prefixes/snapshots | Whole-bucket permissions when unnecessary |
+| Monitoring | Redacted logs/traces | Dashboards displaying raw headers/credentials |
 
-Trong multi-tenant job, service identity và quyền truy cập phải phù hợp tenant/workload. Không dựa vào một header `x-tenant-id` để cấp quyền cho database nếu header đó có thể bị thay đổi ở biên giao tiếp.
+In multi-tenant jobs, service identities and access permissions must align with the tenant/workload. Never rely on a mutable `x-tenant-id` header to authorize database access if callers can spoof that header at the boundary.
 
-Khi nghi ngờ quyền rộng, giải pháp không phải che token trong `ExecutionContext` mà là **thu hẹp IAM/DB grants**, phân tách identity và audit khả năng truy cập.
+When suspecting overly broad access, the solution is **tightening IAM/DB grants**, isolating identities, and auditing access—never hiding tokens inside `ExecutionContext`.
 
-## 16. Transaction, rollback và side effect với credential runtime
+## 16. Transactions, Rollbacks, and Side Effects with Runtime Credentials
 
-Credential giúp worker **được phép thao tác**, nhưng không liên quan trực tiếp đến **tính nguyên tử của thao tác**.
+Credentials **authorize** a worker to act, yet have nothing to do with **atomicity of actions**.
 
-- JDBC writer dùng `DataSource` đã xác thực có thể tham gia chunk transaction nếu transaction manager/resource cấu hình đúng.
-- HTTP API call dù dùng token hợp lệ vẫn **không rollback** khi worker JDBC transaction rollback.
-- Message broker acknowledgement không tự commit cùng database.
-- `ExecutionContext` ghi checkpoint không bảo vệ các side effect ngoài transaction.
+- A JDBC writer using an authenticated `DataSource` can participate in chunk transactions when configured with the right transaction manager/resource.
+- An HTTP API call made with a valid token still **does not roll back** when the worker's JDBC transaction rolls back.
+- Message broker acknowledgements do not automatically commit atomically with databases.
+- Checkpoints in `ExecutionContext` do not protect out-of-transaction side effects.
 
-Ví dụ writer gọi API cho 100 item rồi lỗi ở item cuối: retry có thể gửi lại 99 request đã thành công. Token không cần được persist, nhưng **idempotency key** cho từng business operation cần ổn định qua restart.
+For example, a writer calls an API for 100 items and fails on the last one: retry may resend the 99 already-succeeded requests. Tokens never need persistence, yet **idempotency keys** for each business operation must remain stable across restarts.
 
-### Dùng outbox khi phải gửi event sau DB commit
+### Use an Outbox When Publishing Events After DB Commit
 
 ```mermaid
 flowchart LR
-    C["Chunk transaction"] --> O["Ghi output DB"]
-    C --> E["Ghi outbox event ID"]
-    O --> COM["COMMIT cùng DB"]
+    C["Chunk transaction"] --> O["Write DB output"]
+    C --> E["Write outbox event ID"]
+    O --> COM["COMMIT same DB"]
     E --> COM
     COM --> PUB["Publisher"]
     PUB --> SP["Runtime secret / identity"]
     SP --> BROKER["Broker/API"]
-    BROKER --> CON["Consumer idempotent"]
+    BROKER --> CON["Idempotent consumer"]
 ```
 
-Publisher lấy credential runtime cho broker/API; outbox lưu **business event payload và ID**, không lưu access token. Nếu publisher crash sau send trước khi đánh dấu published, event có thể phát lại; consumer cần idempotency.
+The publisher obtains runtime credentials for the broker/API; the outbox stores **business event payloads and IDs**, never access tokens. If the publisher crashes after sending yet before marking published, events can replay; consumers must enforce idempotency.
 
-**Không dùng `ExecutionContext` làm outbox chứa danh sách request cùng token.** Một transaction-aware outbox/bảng công việc bền vững giải quyết lifecycle event; context chỉ lưu metadata batch.
+**Never use `ExecutionContext` as an outbox holding request lists alongside tokens.** A transaction-aware outbox or durable work table manages event lifecycles; context holds only batch metadata.
 
-## 17. Lưu secret alias có thực sự an toàn?
+## 17. Is Storing a Secret Alias Truly Safe?
 
-Một số job xử lý nhiều đối tác cần chọn tài khoản kết nối. Có thể dùng nonsecret `credentialProfileId` trong metadata, nhưng phải xem nó là **tham chiếu**, không là quyền truy cập.
+Jobs handling multiple partners sometimes need to pick connection accounts. A non-secret `credentialProfileId` may appear in metadata, provided it is treated strictly as a **reference**, never as authorization.
 
 ```text
 JobParameters:
@@ -585,59 +585,59 @@ Job/Step metadata:
   credentialProfileId=orders-import-readonly
 
 Worker:
-  service identity xác thực với provider
-  policy kiểm tra partner-A được dùng orders-import-readonly
-  provider trả secret ngắn hạn
+  service identity authenticates with provider
+  policy verifies partner-A may use orders-import-readonly
+  provider issues short-lived secret
 ```
 
-**Rủi ro cần xử lý:**
+**Risks to address:**
 
-1. Alias có thể tiết lộ tên khách hàng/địa chỉ hạ tầng; không lưu tên nhạy cảm không cần thiết.
-2. Nếu job nhận alias do caller tự nhập, phải kiểm tra caller có quyền yêu cầu profile đó.
-3. Worker không được đọc secret bất kỳ chỉ vì có một alias hợp lệ về mặt cú pháp.
-4. Khi secret được rotate, alias vẫn có thể trỏ tới phiên bản mới — **không pin secret value** vào JobInstance.
-5. Nếu cần tái hiện business result, pin **quy tắc xử lý/snapshot**, không pin credential cũ.
-6. Nếu policy provider thay đổi, worker cần fail an toàn và báo lỗi vận hành, không tự hạ tiêu chuẩn xác thực.
+1. Aliases may reveal customer names or infrastructure endpoints; avoid storing sensitive identifiers unnecessarily.
+2. If callers supply the alias, verify the caller is authorized to request that profile.
+3. Workers must never fetch arbitrary secrets merely because an alias is syntactically valid.
+4. When a secret rotates, the alias still points to the newest version—**never pin secret values** into `JobInstance`.
+5. To reproduce business outputs, pin **processing rules and snapshots**, not old credentials.
+6. If provider policies change, workers must fail safely and raise operational alerts rather than weakening authentication.
 
-Nhiều trường hợp không cần lưu alias trong context; nó có thể được xác định từ **config của service identity** hay mapping tenant được bảo vệ tại worker.
+Often, you don't need any alias in context at all; it can come from **the service identity's config** or a protected tenant mapping on the worker.
 
-## 18. Secret manager không khả dụng: làm gì với restart?
+## 18. Secret Manager Unavailable: What About Restarts?
 
-Đặt secret ngoài context tạo ra dependency runtime lên hạ tầng cấp credential. Đây là dependency phải vận hành đúng, không phải lý do để persist token.
+Keeping secrets outside context creates a runtime dependency on credential infrastructure. That dependency must be operated reliably—not bypassed by persisting tokens.
 
-| Tình huống | Hành vi mong muốn | Điều cần tránh |
+| Scenario | Desired Behavior | What to Avoid |
 | --- | --- | --- |
-| Secret provider timeout tạm thời | Retry hữu hạn với backoff/jitter, circuit breaker nếu phù hợp | Retry vô hạn làm bão hòa provider |
-| Token hết hạn | Refresh/re-resolve theo policy | Lấy token cũ từ checkpoint |
-| Secret bị revoke | Fail/đợi cấp quyền mới theo runbook | Sử dụng credential đã bị thu hồi |
-| Worker đổi host/JVM | Dùng workload identity của host mới | Sao chép password qua request |
-| Quyền tenant không hợp lệ | Reject có kiểm soát, audit | Chuyển sang secret của tenant mặc định |
-| Rotation database password | Làm mới pool/connection theo hỗ trợ thực tế | Đẩy password mới vào JobRepository |
-| Provider trả lỗi có message nhạy cảm | Redact/sanitize log, phân loại lỗi | Log nguyên response body/headers |
-| Job cần restart sau nhiều ngày | Fetch credential còn hiệu lực mới | Pin token từ ngày khởi chạy |
+| Temporary secret provider timeout | Bounded retries with backoff/jitter; circuit breaker if apt | Unbounded retries saturating the provider |
+| Token expired | Refresh/re-resolve per policy | Pulling an old token from checkpoints |
+| Secret revoked | Fail/wait for re-issuance per runbook | Reusing revoked credentials |
+| Worker moves host/JVM | Use new host's workload identity | Copying passwords across requests |
+| Invalid tenant permission | Reject cleanly and audit | Falling back to a default tenant's secret |
+| Database password rotation | Refresh pools/connections per supported mechanism | Pushing new passwords into `JobRepository` |
+| Provider error contains sensitive text | Redact/sanitize logs; classify error | Logging raw response bodies/headers |
+| Job restarts days later | Fetch fresh valid credentials | Pinning tokens from the original launch day |
 
-**Tính restartable không yêu cầu bí mật y hệt lần chạy trước.** Nó yêu cầu một phương thức truy cập hợp lệ vào **cùng nguồn dữ liệu nghiệp vụ** với checkpoint/JobParameters đúng.
+**Restartability does not require identical credentials to the prior run.** It requires valid access to **the same business data source** using accurate checkpoints and `JobParameters`.
 
-## 19. Log, exception và tracing là đường rò rỉ thứ cấp
+## 19. Logs, Exceptions, and Tracing Are Secondary Leak Paths
 
-Ngay cả khi không lưu secret vào context, code vẫn có thể làm lộ qua `logger.info("params={}", jobParameters)` hoặc log request HTTP có Authorization header.
+Even when contexts contain zero secrets, code can leak them via `logger.info("params={}", jobParameters)` or logging HTTP requests with `Authorization` headers.
 
-### Anti-pattern
+### Anti-Pattern
 
 ```java
-// Sai: object có thể chứa secret hoặc metadata nhạy cảm.
+// Wrong: objects may contain secrets or sensitive metadata.
 log.info("Step context: {}", stepExecution.getExecutionContext());
 log.info("Job params: {}", jobExecution.getJobParameters());
 log.debug("HTTP headers: {}", httpHeaders);
 ```
 
-### Chỉ log danh sách field cho phép
+### Log Only Allowlisted Fields
 
 ```java
 import org.springframework.batch.core.StepExecution;
 
 public void logStepProgress(StepExecution step) {
-    // Chỉ log dữ liệu vận hành đã được xem xét.
+    // Log only reviewed operational fields.
     log.info(
         "stepName={} stepExecutionId={} read={} write={} commit={}",
         step.getStepName(),
@@ -648,24 +648,24 @@ public void logStepProgress(StepExecution step) {
 }
 ```
 
-`log` là logger do ứng dụng cung cấp. Không log `ExecutionContext` nguyên bản, token, connection URL có password hoặc response body từ identity provider.
+`log` is the application-supplied logger. Never log raw `ExecutionContext`, tokens, connection URLs with passwords, or identity provider response bodies.
 
-### Khi exception chứa bí mật
+### When Exceptions Contain Secrets
 
-Một số HTTP client có thể đặt URI query, headers hoặc body vào exception message. Nếu exception được Spring Batch ghi vào `ExitStatus.exitDescription`, metadata cũng có thể chứa bí mật **dù context sạch**. Vì vậy:
+Some HTTP clients embed query strings, headers, or bodies inside exception messages. When Spring Batch writes an exception into `ExitStatus.exitDescription`, metadata can leak secrets **even if the context itself is clean**. Therefore:
 
-- Tránh credential trong query string/URL.
-- Chỉ log exception đã qua chính sách redaction; không lặp lại full request headers/body.
-- Không dùng `exception.toString()` không kiểm soát nếu thư viện gắn sensitive data vào message.
-- Khi xây exception mới, chỉ giữ **error code, endpoint logical name, HTTP status, retryable flag**.
-- Kiểm thử log/ExitStatus thực tế với token canary trong môi trường test.
-- Không in raw secrets trong tracing span attributes hoặc metric labels.
+- Avoid credentials in query strings/URLs.
+- Log only redacted exceptions; never echo full request headers or bodies.
+- Never call `exception.toString()` unchecked if libraries embed sensitive data in messages.
+- When wrapping exceptions, retain only **error code, logical endpoint name, HTTP status, and retryable flag**.
+- Test actual logs and `ExitStatus` using canary tokens in test environments.
+- Never attach raw secrets to tracing span attributes or metric labels.
 
-## 20. Chuẩn hóa schema context theo allowlist
+## 20. Standardizing Context Schemas via Allowlists
 
-Regex tìm các key như `password`, `token` hay `secret` hữu ích khi kiểm tra sơ bộ nhưng **không đủ**: một key `configuration` vẫn có thể chứa JWT hoặc URL được ký. Thiết kế mạnh hơn là **allowlist chính xác các key và kiểu dữ liệu được phép**.
+Regex scans for keys like `password`, `token`, or `secret` help as a sanity check yet **are insufficient**: a key named `configuration` can still hold a JWT or signed URL. A stronger design is an **explicit allowlist of permitted keys and data types**.
 
-Ví dụ helper:
+Helper example:
 
 ```java
 import java.util.Map;
@@ -687,7 +687,7 @@ public final class SafeContextContract {
             Object value = entry.getValue();
 
             if (!KEYS.contains(key)) {
-                // Không in key/value nếu chưa có chính sách log an toàn.
+                // Do not print key/value without a safe logging policy.
                 throw new IllegalStateException(
                         "Unexpected ExecutionContext field");
             }
@@ -706,27 +706,27 @@ public final class SafeContextContract {
 }
 ```
 
-**Phạm vi áp dụng:** helper chỉ phù hợp với **context thuộc schema ứng dụng trên đây**, không dùng trực tiếp để validate một StepExecutionContext đầy đủ có các key do **reader/writer Spring Batch tự tạo**. Trong production, cần whitelist các namespace/version thật hoặc kiểm tra **phần context do ứng dụng sở hữu** mà không xóa/chặn state chuẩn của framework.
+**Scope of application:** this helper applies only to **contexts following the application schema above**—do not apply it blindly to a full `StepExecutionContext` containing keys created by **Spring Batch's built-in readers/writers**. In production, allowlist actual namespaces/versions or validate **the application-owned slice** without stripping or blocking valid framework state.
 
-Hơn nữa, một chuỗi ngắn 64 ký tự vẫn có thể là API key. Allowlist key + semantics, data classification và kiểm thử là quan trọng; limit độ dài chỉ giúp tránh payload quá lớn, **không chứng minh không có bí mật**.
+Furthermore, a short 64-character string can still be an API key. Key + semantics allowlists, data classification, and testing matter; length caps merely prevent oversized payloads and **do not prove absence of secrets**.
 
-### Đừng ghi toàn bộ context qua codec tiện lợi
+### Never Dump Entire Config Objects via Convenience Codecs
 
 ```java
-// Sai nếu object chứa secret:
+// Wrong if the object contains secrets:
 context.put("config", entireApplicationConfiguration);
 
-// Đúng hơn: chỉ ghi state checkpoint có contract rõ:
+// Better: record only checkpoint state with an explicit contract:
 context.putInt("orders.checkpoint.schemaVersion", 1);
 context.putLong("orders.reader.resumeAfterId", nextSafeId);
 context.putString("orders.reader.snapshotId", snapshotId);
 ```
 
-Không lưu Spring `Environment`, `DataSourceProperties`, `OAuth2AuthorizedClient`, token cache, DTO cấu hình có password hoặc `SecurityContext` vào `ExecutionContext`.
+Never store Spring `Environment`, `DataSourceProperties`, `OAuth2AuthorizedClient`, token caches, password-bearing config DTOs, or `SecurityContext` in `ExecutionContext`.
 
-## 21. Unit test: ngăn credential lọt vào state
+## 21. Unit Testing: Blocking Credentials from State
 
-Ví dụ JUnit dùng một giá trị canary *không phải secret thật*. Test chỉ định rõ các key ứng dụng được phép, không phụ thuộc vào việc Base64 có làm giá trị trông khác đi hay không.
+JUnit example using a canary value *that is not a real secret*. The test explicitly enforces permitted application keys rather than checking whether Base64 disguised a string.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -770,9 +770,9 @@ class SafeContextContractTest {
 }
 ```
 
-**Đây là unit test cấu trúc**, không chứng minh mọi library trong hệ thống sẽ không log credential, hay metadata thực không chứa bí mật trong `ExitStatus`. Phải test thêm JobRepository, remote message adapters và logging pipeline.
+**This is a structural unit test**; it does not prove no library in the system logs credentials, nor that `ExitStatus` stays free of secrets. You must also test `JobRepository`, remote message adapters, and logging pipelines.
 
-### Serializer round-trip với state an toàn
+### Serializer Round-Trip with Safe State
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -809,29 +809,29 @@ class SafeStateSerializationTest {
 }
 ```
 
-Serializer unit test **không thay thế integration test** ghi/đọc `JobRepository` thật. Ở production, không cố dump toàn bộ context để kiểm tra secret nếu việc dump đó tạo thêm nơi rò rỉ; dùng bản sao được phân quyền, công cụ redaction và evidence tối thiểu.
+Serializer unit tests **do not replace integration tests** writing/reading a real `JobRepository`. In production, avoid dumping entire contexts just to search for secrets if those dumps create yet another leak path; use authorized copies, redaction tools, and minimal evidence.
 
-## 22. Integration test: JobRepository không chứa credential
+## 22. Integration Test: JobRepository Contains Zero Credentials
 
-Một bài test end-to-end nên có JDBC JobRepository đại diện và secret provider giả chỉ trả về canary, sau đó chạy job qua nhiều chunk.
+An end-to-end test should use a representative JDBC `JobRepository` and a mock secret provider returning only a canary value, running the job across multiple chunks.
 
-### Thiết kế test
+### Test Design
 
-1. Chuẩn bị JobInstance với `batchId`/snapshot không bí mật; tuyệt đối không tạo JobParameters có password.
-2. TokenProvider giả trả chuỗi canary dành riêng cho test.
-3. Chạy Step có reader, processor, writer, checkpoint state nhỏ.
-4. Inject lỗi ở chunk thứ ba để Spring Batch persist metadata của các chunk đã commit rồi chuyển sang `FAILED`.
-5. Đọc `StepExecutionContext`/`JobExecutionContext` **thông qua API hoặc truy vấn có kiểm soát**, xác minh chỉ có key/value được cho phép.
-6. Kiểm tra `BATCH_JOB_EXECUTION_PARAMS`, exit description và log/trace kiểm thử không chứa canary.
-7. Thử restart cùng JobInstance nhưng TokenProvider trả canary khác, xác minh pipeline tiếp tục đúng checkpoint.
-8. Nếu chạy remote, kiểm tra message header/payload trên broker test không chứa canary.
-9. Đối soát output không thiếu/trùng item và không có side effect ngoài transaction lặp sai.
+1. Prepare a `JobInstance` with non-secret `batchId`/snapshot; never pass passwords in `JobParameters`.
+2. Have the mock `TokenProvider` return a test-only canary string.
+3. Run a Step with reader, processor, writer, and small checkpoint state.
+4. Inject a failure in the third chunk so Spring Batch persists metadata for committed chunks and transitions to `FAILED`.
+5. Inspect `StepExecutionContext`/`JobExecutionContext` **via APIs or controlled queries**, confirming only allowed keys/values exist.
+6. Verify `BATCH_JOB_EXECUTION_PARAMS`, exit descriptions, and test logs/traces contain zero occurrences of the canary.
+7. Restart the same `JobInstance` while the `TokenProvider` returns a different canary, verifying the pipeline resumes from the right checkpoint.
+8. If running remotely, verify message headers/payloads on the test broker contain zero occurrences of the canary.
+9. Reconcile outputs for zero missing/duplicate items and zero duplicated out-of-transaction side effects.
 
-### Truy vấn read-only phục vụ điều tra có kiểm soát
+### Controlled Read-Only Investigation Query
 
 ```sql
--- Không SELECT nguyên serialized context ra log/console phổ thông.
--- Các bảng/cột/prefix phụ thuộc schema JDBC JobRepository thực tế.
+-- Do not SELECT raw serialized contexts into general logs/consoles.
+-- Exact tables/columns/prefixes depend on the actual JDBC JobRepository schema.
 SELECT se.STEP_EXECUTION_ID,
        se.STEP_NAME,
        se.STATUS,
@@ -844,70 +844,70 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.STEP_EXECUTION_ID;
 ```
 
-Để kiểm tra nội dung context, ưu tiên API đọc metadata trong môi trường test được kiểm soát và dùng **assertions tại process**, không đưa raw `SHORT_CONTEXT` hoặc `SERIALIZED_CONTEXT` vào log công khai. Nếu cần forensic, chỉ người được phân quyền mới xử lý, tuân retention và kiểm soát evidence.
+To inspect context contents, prefer metadata-reading APIs in a controlled test environment with **in-process assertions** rather than printing raw `SHORT_CONTEXT` or `SERIALIZED_CONTEXT` to public logs. When forensic inspection is required, restrict it to authorized responders under retention and evidence-handling rules.
 
-## 23. Kiểm thử kết hợp transaction, rotation và restart
+## 23. Combined Testing: Transactions, Rotation, and Restarts
 
-| Kịch bản | Cách thử | Điều cần chứng minh |
+| Scenario | Test Setup | What to Prove |
 | --- | --- | --- |
-| Worker chạy lần đầu | Resolve token khi writer bắt đầu | Không có secret trong context/params |
-| Token hết hạn giữa job | Provider trả token mới | Worker phục hồi đúng, không dùng token cũ từ metadata |
-| Provider timeout | Giả lập lỗi transient | Retry hữu hạn/backoff; không fallback hardcode |
-| Token bị revoke | Provider/API từ chối | Fail an toàn, không tái sử dụng secret cũ |
-| Worker restart trên JVM khác | Kill worker và chạy host mới | Context chỉ mang state; identity mới lấy quyền đúng |
-| DB password rotate | Đổi credential ở provider | Pool/connection mới hoạt động theo policy |
-| Credential alias bị sửa | Thay partner/profile trái phép | Authorization ngăn truy cập secret khác |
-| Batch Step dùng `@StepScope` | Thử JobParameters có token canary (test tiêu cực) | Contract/chính sách phát hiện giá trị không phù hợp |
-| Exception HTTP chứa header | Mock client ném message nhạy cảm | Log/ExitStatus được redacted |
-| Broker redeliver request | Giao cùng item hai lần | Không truyền credential trong broker; business idempotency đúng |
-| DB output và JobRepository khác resource | Crash ngay sau commit output | Checkpoint có thể chậm hơn; replay không nhân đôi |
-| Nhiều partition đồng thời | Tăng worker threads/process | Không trộn tenant token, không log token |
-| Rollback deployment | Dùng code phiên bản trước | Không cần truy xuất credential cũ từ context |
-| Backups/replicas metadata | Kiểm tra policy bằng audit/permissions | Không có secret ứng dụng bị persist |
+| Worker first run | Resolve token when writer starts | Zero secrets in context/params |
+| Token expires mid-job | Provider issues fresh token | Worker recovers cleanly without reading old tokens from metadata |
+| Provider timeout | Inject transient errors | Bounded retries with backoff; no hardcoded fallback |
+| Token revoked | Provider/API rejects requests | Fails safely without reusing old secrets |
+| Worker restarts on another JVM | Kill worker and start on new host | Context holds state only; new identity obtains valid permissions |
+| DB password rotation | Rotate credentials in provider | New pools/connections work per policy |
+| Tampered credential alias | Swap partner/profile illicitly | Authorization blocks access to another secret |
+| Batch Step using `@StepScope` | Pass canary token in `JobParameters` (negative test) | Contract/policy catches disallowed values |
+| HTTP exception contains header | Mock client throws sensitive message | Logs/`ExitStatus` are redacted |
+| Broker redelivers request | Deliver same item twice | No credentials in broker; business idempotency holds |
+| Output DB and `JobRepository` on separate resources | Crash right after output commit | Checkpoint may lag; replay creates no duplicates |
+| Multiple concurrent partitions | Scale up worker threads/processes | No tenant token cross-talk; zero token logging |
+| Deployment rollback | Revert to prior binary version | Prior version needs no credentials from context |
+| Metadata backups/replicas | Audit policies and permissions | Zero application secrets persisted |
 
-Một checklist bảo mật chỉ kiểm tra “có log token không” mà bỏ qua **metadata, broker và exception descriptions** là chưa đủ.
+A security checklist that only checks “did we log the token?” while ignoring **metadata, brokers, and exception descriptions** is incomplete.
 
-## 24. Khi đã phát hiện credential trong context: xử lý thế nào?
+## 24. When Credentials Are Found in Context: How to Respond
 
-Nếu secret từng được persist trong `ExecutionContext`, không nên chỉ xóa dòng code ghi secret rồi coi sự cố kết thúc. Secret có thể đã tồn tại trong database, bản sao, backup, logs và bản deploy cũ.
+If a secret was ever persisted in `ExecutionContext`, do not simply delete the line writing the secret and consider the incident closed. The secret may already reside in databases, replicas, backups, logs, and older deployments.
 
-### Quy trình khắc phục có kiểm soát
+### Controlled Remediation Process
 
-1. **Ngăn ghi thêm:** chặn đường code đang đẩy secret vào context/JobParameters/log/message; tạm dừng job nếu cần giảm rủi ro.
-2. **Đánh giá phạm vi:** loại credential, quyền của nó, thời gian tồn tại, JobExecution/StepExecution, các môi trường/replica/backup liên quan.
-3. **Rotate/revoke** credential bị ảnh hưởng theo quy trình bảo mật; không chờ dọn metadata mới thu hồi quyền.
-4. **Thu hẹp truy cập** `JobRepository` và backup, xem lại quyền operator, worker và CI/CD.
-5. **Sửa thiết kế** để worker dùng runtime provider/identity và context chỉ giữ checkpoint.
-6. **Lên kế hoạch xử lý metadata cũ**: cân nhắc việc job `FAILED`/`STOPPED` còn phải restart; dùng migration được kiểm chứng trên bản sao thay vì xóa key mù.
-7. **Rà soát logs, message DLQ, traces, backups** theo retention và chính sách xử lý sự cố; tránh sao chép thêm secret khi điều tra.
-8. **Kiểm tra correctness dữ liệu** trước/sau khi di chuyển state; không reset checkpoint vô tình làm mất/trùng output.
-9. **Test lại restart/rotation** sau migration bằng credential mới.
-10. **Theo dõi tái diễn** qua policy tests, code review, secret scanning có kiểm soát và audit.
+1. **Stop further writes:** block the code path pushing secrets into context/`JobParameters`/logs/messages; pause the job if needed to reduce exposure.
+2. **Assess blast radius:** credential type, granted permissions, exposure window, `JobExecution`/`StepExecution` IDs, and affected environments/replicas/backups.
+3. **Rotate/revoke** affected credentials immediately per security incident procedures—never wait for metadata cleanup before revoking access.
+4. **Tighten access** to `JobRepository` and backups; audit operator, worker, and CI/CD permissions.
+5. **Fix the design** so workers use runtime providers/identities and contexts store only checkpoints.
+6. **Plan legacy metadata handling**: account for `FAILED`/`STOPPED` jobs awaiting restart; apply a tested migration on a copy rather than blindly wiping keys.
+7. **Review logs, DLQs, traces, and backups** under retention and incident policies; avoid copying secrets further while investigating.
+8. **Verify data correctness** before and after migrating state; never reset checkpoints in ways that drop or duplicate outputs.
+9. **Re-test restarts/rotation** post-migration using fresh credentials.
+10. **Prevent recurrence** through policy tests, code reviews, controlled secret scanning, and audits.
 
-**Không chỉnh trực tiếp `BATCH_STEP_EXECUTION_CONTEXT` hoặc `BATCH_JOB_EXECUTION_CONTEXT` bằng lệnh SQL tùy ý để xóa chuỗi.** Serialized state có thể là một blob/phụ thuộc serializer; sửa một phần có thể khiến `JobRepository` không deserialize được. Migration phải hiểu định dạng, lưu giữ các state hợp lệ và có phương án rollback.
+**Never edit `BATCH_STEP_EXECUTION_CONTEXT` or `BATCH_JOB_EXECUTION_CONTEXT` directly via ad-hoc SQL to scrub strings.** Serialized state may be a binary/encoded blob; partial edits can make `JobRepository` unable to deserialize it. Any migration must understand the format, preserve valid state, and include a rollback plan.
 
-### Tại sao rotation phải đi trước dọn backup?
+### Why Must Rotation Precede Backup Cleanup?
 
-Không thể đảm bảo mọi bản backup/replica/log chứa secret được thu hồi ngay. Việc revoke/rotate giảm khả năng sử dụng credential bị lộ. Xử lý dữ liệu lưu lâu dài vẫn cần theo retention/compliance, nhưng **đừng dựa duy nhất vào việc xóa từng bản sao** như biện pháp ngăn lạm dụng.
+You can never guarantee every backup, replica, or log holding the secret can be purged instantaneously. Revoking and rotating cuts off abuse of the exposed credential immediately. Long-term stored copies still require retention/compliance cleanup, yet **never rely solely on deleting copies** to prevent misuse.
 
-## 25. Observability: giám sát mà không giám sát cả secret
+## 25. Observability: Monitor Without Monitoring the Secrets
 
-Các metric hữu ích cho phần vận hành credential:
+Useful metrics for credential operations:
 
-| Metric / tín hiệu | Ý nghĩa | Cách giữ an toàn |
+| Metric / Signal | Meaning | How to Keep It Safe |
 | --- | --- | --- |
-| Secret resolve latency | Secret provider chậm | Chỉ tag capability/service class, không log token |
-| Secret resolve errors | Provider unavailable, permission denied | Phân loại lỗi; không ghi response body nhạy cảm |
-| Token refresh count | Mức độ rotation/expiry | Không tag token ID duy nhất vào mọi metric |
-| API 401/403 rate | Authentication/authorization fail | Phân biệt nguyên nhân, không gửi secret vào logs |
-| Worker Step restart count | Tần suất restart vì auth lỗi | Correlate bằng JobExecutionId trong logs |
-| JobRepository update latency | Metadata bottleneck | Không dump serialized state |
-| Broker redelivery count | Request được giao lại | Business idempotency, không log auth header |
-| Failed output reconciliation | Công việc thực bị thiếu/trùng | Kiểm tra business key, không chứa secret |
+| Secret resolve latency | Slow secret provider | Tag only capability/service class; never log tokens |
+| Secret resolve errors | Provider unavailable, permission denied | Classify errors; omit sensitive response bodies |
+| Token refresh count | Rotation/expiry frequency | Never tag unique token IDs onto every metric |
+| API 401/403 rate | AuthN/AuthZ failures | Distinguish causes; never emit secrets to logs |
+| Worker Step restart count | Restarts triggered by auth failures | Correlate by `JobExecutionId` in logs |
+| `JobRepository` update latency | Metadata bottlenecks | Never dump serialized state |
+| Broker redelivery count | Re-dispatched requests | Enforce business idempotency; never log auth headers |
+| Failed output reconciliation | Missing/duplicate business work | Check business keys; exclude secrets |
 
-**Tránh high-cardinality metric tags** như raw `accessToken`, JWT claims đầy đủ, JobExecutionId hoặc từng operation ID trên mọi time series. Dùng log có cấu trúc với trường được cho phép và phân quyền truy cập.
+**Avoid high-cardinality metric tags** such as raw `accessToken`, full JWT claims, `JobExecutionId`, or per-operation IDs on every time series. Use structured logs with allowlisted fields and access control.
 
-### Log hữu ích nhưng không chứa credential
+### Useful Log Without Credentials
 
 ```text
 event=batch_worker_api_failure
@@ -920,96 +920,96 @@ retryable=true
 tokenValue=<NOT_LOGGED>
 ```
 
-Nếu capability/partition/tenant metadata cũng nhạy cảm trong threat model, cần giảm bớt hoặc pseudonymize theo chính sách.
+If capability, partition, or tenant metadata is also sensitive under your threat model, omit or pseudonymize it per policy.
 
-## 26. Code review: các câu hỏi phải hỏi
+## 26. Code Review: Mandatory Questions to Ask
 
-Khi xem thay đổi về `ExecutionContext`, `@StepScope`, launcher hoặc worker messaging:
+When reviewing changes touching `ExecutionContext`, `@StepScope`, launchers, or worker messaging:
 
-1. Có gọi `context.put(...)` với object có khả năng chứa credential không?
-2. Có `@Value("#{jobParameters['password']}")`, `apiKey` hoặc `refreshToken` không?
-3. Có logger nào in nguyên `JobParameters`/`ExecutionContext`/HTTP request hoặc exception message không?
-4. Có step listener nào promote secret từ Step context lên Job context không?
-5. Có writer nào dùng credential từ message header/payload trong remote chunking không?
-6. Worker có service identity với quyền tối thiểu không?
-7. Mật khẩu/token có bị cache dài hơn cần thiết trong singleton hoặc ThreadLocal không?
-8. Secret rotation có cần restart worker/pool không, và có runbook không?
-9. Retry/auth failure có làm phát lại side effect không idempotent không?
-10. Có test cố tình đưa canary token vào context/params và chứng minh guard chặn không?
-11. Có policy quản lý access, backup, retention và redaction của `JobRepository` không?
-12. Có đường migration an toàn nếu phiên bản trước từng persist secret không?
+1. Does `context.put(...)` ever receive an object that might hold credentials?
+2. Is `@Value("#{jobParameters['password']}")`, `apiKey`, or `refreshToken` used anywhere?
+3. Does any logger print raw `JobParameters`, `ExecutionContext`, HTTP requests, or exception messages?
+4. Does any step listener promote secrets from Step context to Job context?
+5. Does any remote chunking writer consume credentials from message headers/payloads?
+6. Do workers run under least-privilege service identities?
+7. Are passwords/tokens cached longer than needed in singletons or `ThreadLocal`s?
+8. Does secret rotation require worker/pool restarts, and is there a runbook?
+9. Could retries or auth failures replay non-idempotent side effects?
+10. Do tests inject canary tokens into contexts/params and verify guards block them?
+11. Are `JobRepository` ACLs, backups, retention, and redaction policies defined?
+12. Is there a safe migration path if an earlier version persisted secrets?
 
-**Không dựa vào tên biến:** một key `options` hoặc `connectionInfo` có thể che giấu secret. Cần xem nguồn dữ liệu và kiểu value thực sự, nhất là các object config lớn.
+**Do not judge by variable names alone:** a key named `options` or `connectionInfo` can hide secrets. Inspect actual data sources and runtime value types, especially for large config objects.
 
-## 27. Các hiểu lầm phổ biến
+## 27. Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Context chỉ là RAM nên không có rủi ro lưu trữ” | `JobRepository` có thể persist và backup nó |
-| “Token ở Step context an toàn hơn Job context” | Cả hai đều có thể lưu trong repository |
-| “`@StepScope` làm password bí mật” | Scope không xóa giá trị đã lưu trong JobParameters/context |
-| “`JobParameters` là nơi truyền secret hợp lý” | Tham số job thường được persist và có mặt trong dashboard |
-| “Base64 là mã hóa bí mật” | Base64 chỉ là encoding |
-| “DB có encryption at rest nên được lưu token” | Người có quyền đọc DB/app vẫn xem được giá trị |
-| “Signed URL chỉ là đường dẫn file” | Nhiều signed URL hoạt động như bearer credential |
-| “Restart phải giữ lại đúng token trước đây” | Credential nên được cấp mới theo identity/rotation |
-| “Chỉ cần xóa key secret khỏi context sau khi dùng” | Giá trị có thể đã persist ở checkpoint trước và backup |
-| “Không có secret trong context nghĩa là không thể rò rỉ” | Params, logs, exceptions, broker, heap dumps vẫn là kênh khác |
-| “TokenProvider tự đảm bảo transaction API” | Credential khác atomicity; HTTP có thể side effect trước rollback |
-| “Alias secret tương đương quyền truy cập secret” | Phải xác thực/ủy quyền worker theo policy |
-| “Xóa SQL blob là xong” | Có thể phá deserialize/restart và không xử lý backup |
-| “Người có quyền JobRepository là người nên biết mọi secret” | Least privilege; không đặt secret ở đó |
-| “Token ngắn hạn không cần bảo vệ” | Token còn hiệu lực vẫn cấp quyền và có thể bị lạm dụng |
+| “Context is in RAM only, so no storage risk” | `JobRepository` persists and backs it up |
+| “Tokens in Step context are safer than Job context” | Both can be persisted in the repository |
+| “`@StepScope` keeps passwords secret” | Scope never erases values saved in `JobParameters`/context |
+| “`JobParameters` is a proper way to pass secrets” | Job parameters are often persisted and shown in dashboards |
+| “Base64 encrypts secrets” | Base64 is strictly an encoding |
+| “DB has encryption at rest, so storing tokens is fine” | Authorized DB/app readers still see plaintext values |
+| “A signed URL is just a file path” | Many signed URLs act as bearer credentials |
+| “Restarts must keep the exact previous token” | Fresh credentials should come from identity/rotation |
+| “Just delete the secret key from context after use” | Earlier checkpoints and backups may already hold it |
+| “No secrets in context means zero leaks” | Params, logs, exceptions, brokers, and heap dumps remain leak paths |
+| “`TokenProvider` makes API calls transactional” | Auth is separate from atomicity; HTTP side effects survive rollbacks |
+| “A secret alias equals permission to access that secret” | Workers must still authenticate/authorize against policy |
+| “Just wipe the SQL blob” | Breaks deserialization/restarts and leaves backups untouched |
+| “Anyone with `JobRepository` access should know every secret” | Violates least privilege; keep secrets out of repository |
+| “Short-lived tokens don't need protection” | Live tokens grant active access and can be abused |
 
-## 28. Checklist production: không ghi credential vào context
+## 28. Production Checklist: Never Store Credentials in Context
 
-- [ ] `StepExecutionContext` chỉ lưu checkpoint/metadata công việc, không lưu password/token/API key/private key.
-- [ ] `JobExecutionContext` không chứa credential, kể cả khi promotion từ Step context.
-- [ ] `JobParameters` chỉ chứa business inputs không bí mật; không nhận password/token qua launcher.
-- [ ] Không lưu connection URL có password hoặc signed URL mang quyền truy cập.
-- [ ] Custom context values có allowlist key/type/semantics; không serialize `SecurityContext`/config bean lớn.
-- [ ] `ItemStream.open/update/close` chỉ xử lý state cần restart, không ghi cache token.
-- [ ] `JobRepository` được phân quyền, có encryption at rest/backup/retention theo chính sách.
-- [ ] Không log toàn bộ `ExecutionContext`, JobParameters, request headers hoặc client exceptions chứa secret.
-- [ ] `ExitStatus`/failure description đã được kiểm tra redaction khi lỗi client/API.
-- [ ] Worker lấy credential từ secret provider/workload identity hoặc cấu hình runtime được bảo vệ.
-- [ ] Worker chỉ được cấp quyền truy cập secret và dữ liệu cần thiết (least privilege).
-- [ ] Tenant/credential alias được authorize trước khi resolve secret.
-- [ ] Token refresh/expiry/revoke được xử lý, retry hữu hạn và có backoff.
-- [ ] Restart cùng JobInstance vẫn dùng snapshot/partition mapping ổn định nhưng credential hiện hành.
-- [ ] `DataSource`/connection pool có chiến lược refresh khi database secret rotate.
-- [ ] Local partitioning không chia sẻ mutable token/tenant state giữa worker threads.
-- [ ] Remote partitioning không gắn secret vào worker `ExecutionContext`.
-- [ ] Remote chunking không gửi token qua `ChunkRequest` header/payload.
-- [ ] Broker/queue/DLQ đã có ACL, TLS và chính sách retention/redaction.
-- [ ] Side effect ngoài JDBC transaction có idempotency key/outbox hoặc quy trình bù trừ.
-- [ ] Đã test canary secret không vào context/params/metadata/logs/message.
-- [ ] Đã test worker restart ở JVM khác, token rotate/hết hạn, provider unavailable.
-- [ ] Có kế hoạch rotate/revoke và migration khi secret đã từng bị persist.
-- [ ] Sau retry/restart, dữ liệu được đối soát bằng business keys và giá trị, không chỉ `COMPLETED`.
-- [ ] Chính sách secrets/metadata được rà soát định kỳ cùng thay đổi hạ tầng batch.
+- [ ] `StepExecutionContext` stores only work checkpoints/metadata—never passwords, tokens, API keys, or private keys.
+- [ ] `JobExecutionContext` contains zero credentials, including via promotion from Step contexts.
+- [ ] `JobParameters` hold only non-secret business inputs; launchers never accept passwords/tokens.
+- [ ] Zero connection URLs with embedded passwords or capability-bearing signed URLs stored.
+- [ ] Custom context values enforce an allowlist of keys/types/semantics; never serialize `SecurityContext` or huge config beans.
+- [ ] `ItemStream.open/update/close` handles only restart state, never token caches.
+- [ ] `JobRepository` enforces strict ACLs, encryption at rest, and compliant backup/retention policies.
+- [ ] Never log full `ExecutionContext`, `JobParameters`, request headers, or secret-bearing client exceptions.
+- [ ] `ExitStatus`/failure descriptions audited for redaction on client/API failures.
+- [ ] Workers fetch credentials from secret providers, workload identities, or protected runtime config.
+- [ ] Workers receive least-privilege access to only required secrets and data.
+- [ ] Tenant/credential aliases are authorized before resolving secrets.
+- [ ] Token refresh/expiry/revocation handled with bounded retries and backoff.
+- [ ] Restarting the same `JobInstance` preserves snapshot/partition mappings while using fresh credentials.
+- [ ] `DataSource`/connection pools define a refresh strategy for database secret rotation.
+- [ ] Local partitioning never shares mutable token/tenant state across worker threads.
+- [ ] Remote partitioning never embeds secrets into worker `ExecutionContext`.
+- [ ] Remote chunking never sends tokens inside `ChunkRequest` headers or payloads.
+- [ ] Brokers/queues/DLQs enforce ACLs, TLS, and retention/redaction policies.
+- [ ] Side effects outside JDBC transactions enforce idempotency keys, outboxes, or compensation.
+- [ ] Tested canary secrets cannot enter contexts, params, metadata, logs, or messages.
+- [ ] Tested worker restarts on different JVMs, token rotation/expiry, and provider unavailability.
+- [ ] Prepared rotation/revocation and migration playbooks in case secrets were ever persisted.
+- [ ] After retries/restarts, outputs are reconciled by business keys and values—not just `COMPLETED`.
+- [ ] Secrets/metadata policies are reviewed periodically alongside batch infrastructure changes.
 
-## 29. Câu hỏi thực hành và tự đánh giá
+## 29. Applied Questions and Self-Assessment
 
-1. Vì sao `StepExecutionContext` và `JobExecutionContext` đều không phải nơi lưu API key?
-2. Nếu một ứng dụng sử dụng `DefaultExecutionContextSerializer` và giá trị trong DB trông như Base64, token có được giữ bí mật không?
-3. Một Job được khởi chạy bằng `JobParameters.password`. Dù writer không đưa password vào context, rủi ro metadata còn tồn tại ở đâu?
-4. Phân biệt `snapshotId` bất biến với OAuth access token có TTL. Giá trị nào cần giữ nguyên qua restart?
-5. Lưu `credentialProfileId` trong context có thể chấp nhận khi nào? Những authorization checks nào vẫn bắt buộc?
-6. Một worker remote partitioning phải xử lý dữ liệu tenant A ở JVM mới. Nên nhận secret từ manager message hay tự lấy bằng service identity?
-7. Khi API trả 401 sau nửa job, có nên đọc token cũ từ `ExecutionContext` không? Trình bày chiến lược refresh/retry.
-8. Nếu `ExitStatus.exitDescription` chứa nguyên HTTP exception có Authorization header, vì sao context dù sạch vẫn có thể rò rỉ?
-9. Một signed URL được lưu làm `fileUri`. Khi nào URI thực sự là credential cần bảo vệ?
-10. Tại sao setting `token = null` sau khi gọi API không bảo đảm xóa `String` khỏi heap?
-11. Khi broker redeliver một remote chunk worker request, cần phân biệt secret rotation với business idempotency như thế nào?
-12. Hãy thiết kế integration test sử dụng canary token không phải secret thật và xác nhận không có secret trong JobRepository, logs, message headers hoặc exception descriptions.
-13. Nếu credential từng được lưu trong metadata và backup, những bước khắc phục nào nên ưu tiên?
-14. Tại sao xóa trực tiếp `SERIALIZED_CONTEXT` có thể phá restart?
-15. Khi dùng nhiều worker threads, vì sao một singleton field `currentTenantToken` nguy hiểm?
-16. Việc mã hóa token trước khi đưa vào context có phải giải pháp mặc định tốt hơn runtime secret provider không? Nêu các trade-off.
+1. Why are both `StepExecutionContext` and `JobExecutionContext` inappropriate places to store API keys?
+2. If an application uses `DefaultExecutionContextSerializer` and DB values look like Base64, is the token kept secret?
+3. A Job is launched with `JobParameters.password`. Even if the writer never puts the password into context, where does metadata risk remain?
+4. Contrast an immutable `snapshotId` with a TTL-bound OAuth access token. Which must stay unchanged across restarts?
+5. When is storing a `credentialProfileId` in context acceptable? Which authorization checks remain mandatory?
+6. A remote partitioning worker must process tenant A's data in a fresh JVM. Should it receive the secret from the manager message or fetch it via its own service identity?
+7. When an API returns `401` halfway through a job, should you read the old token from `ExecutionContext`? Describe the refresh/retry strategy.
+8. If `ExitStatus.exitDescription` captures a raw HTTP exception containing an `Authorization` header, why do secrets still leak despite a clean context?
+9. A signed URL is stored as `fileUri`. When is a URI effectively a credential requiring protection?
+10. Why does setting `token = null` after an API call not guarantee erasing the `String` from the heap?
+11. When a broker redelivers a remote chunk worker request, how should you distinguish secret rotation from business idempotency?
+12. Design an integration test using a non-real canary token to verify zero secrets enter `JobRepository`, logs, message headers, or exception descriptions.
+13. If a credential was previously persisted in metadata and backups, what remediation steps take top priority?
+14. Why can directly deleting `SERIALIZED_CONTEXT` break restarts?
+15. When running multiple worker threads, why is a singleton `currentTenantToken` field dangerous?
+16. Is encrypting tokens before putting them in context a better default than a runtime secret provider? List the trade-offs.
 
-## Kết luận
+## Conclusion
 
-**Không ghi credential vào `ExecutionContext`** là một nguyên tắc nền tảng để vận hành Spring Batch an toàn và restartable. `ExecutionContext`, `JobParameters` và `JobRepository` phục vụ nhận diện công việc, lưu tiến độ và checkpoint; chúng không phải kho bí mật. Base64/JSON/Java serialization, `@StepScope` hoặc encryption at rest không biến việc persist token thành lựa chọn mặc định phù hợp.
+**Never storing credentials in `ExecutionContext`** is a foundational rule for operating Spring Batch safely and restartably. `ExecutionContext`, `JobParameters`, and `JobRepository` exist for identifying work, tracking progress, and checkpointing—they are not secrets vaults. Base64/JSON/Java serialization, `@StepScope`, and encryption at rest do not turn persisting tokens into an acceptable default.
 
-Với workload lớn và nhiều worker, hãy **lưu business state nhỏ, có schema ổn định**, để worker **lấy credential còn hiệu lực theo service identity và quyền tối thiểu tại thời điểm cần dùng**, không truyền secret qua context hay broker message. Kết hợp secret rotation, log redaction, idempotency, retry/restart và fault injection để bảo đảm cả **bảo mật lẫn tính đúng đắn của dữ liệu**.
+With large workloads and many workers, **persist compact business state with a stable schema**, let workers **fetch live credentials at time of use via least-privilege service identities**, and never transmit secrets through contexts or broker messages. Pair secret rotation, log redaction, idempotency, retry/restart, and fault injection to protect both **security and data correctness**.

@@ -1,38 +1,38 @@
-# Tích hợp WebFlux và cô lập thư viện có thao tác chặn
+# WebFlux Integration and Isolating Blocking Libraries
 
-Khi xây API Spring WebFlux trên **Spring Data Couchbase**, một sai lầm dễ gặp là ứng dụng dùng `ReactiveCouchbaseRepository` nhưng lại gọi một thư viện **blocking** trong `map` hoặc `flatMap`: client HTTP đồng bộ, JDBC, API đọc file, hàm chờ khóa hoặc một đoạn SDK đồng bộ. Lúc đó, dù controller trả `Mono`/`Flux`, thread đang thực thi vẫn bị giữ cho đến khi lời gọi kết thúc. Nếu thread ấy là event loop của WebFlux, chỉ vài lời gọi chậm cũng có thể khiến nhiều request không liên quan phải chờ.
+When building Spring WebFlux APIs on **Spring Data Couchbase**, a common mistake is using `ReactiveCouchbaseRepository` while calling a **blocking** library inside `map` or `flatMap`: a synchronous HTTP client, JDBC, file I/O API, lock wait, or synchronous SDK call. Even though the controller returns `Mono`/`Flux`, the executing thread remains blocked until that call finishes. When that thread is a WebFlux event-loop thread, just a few slow calls can stall unrelated requests.
 
-Bài này thuộc chương **Truy cập phản ứng** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate`/`ReactiveCouchbaseTemplate`, SQL++, bucket/scope/collection, index, TTL, CAS, transaction và API reactive. Trọng tâm là **tích hợp WebFlux mà không chặn event loop**, cô lập các phụ thuộc chưa có API reactive một cách có giới hạn, bảo vệ cluster Couchbase và giữ đúng vòng đời subscription, timeout, cancellation, quyền truy cập và ngữ cảnh.
+This lesson belongs to the **Reactive Access** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`/`ReactiveCouchbaseTemplate`, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. The focus is **integrating WebFlux without blocking the event loop**, isolating dependencies lacking reactive APIs with proper bounds, protecting the Couchbase cluster, and preserving subscription lifecycles, timeouts, cancellation, authorization, and context.
 
-> **Nguyên tắc:** Tốt nhất là dùng API **non-blocking thật sự** khi có lựa chọn. Khi không thể thay thư viện blocking, bọc đúng đoạn blocking trong `Mono.fromCallable`/`Mono.fromRunnable`, thực thi bằng scheduler phù hợp như `Schedulers.boundedElastic()`, giới hạn tổng tải và đặt timeout ở **chính thư viện đó**. Việc chuyển thread không biến I/O blocking thành I/O non-blocking, cũng không làm Couchbase Server có thêm năng lực.
+> **Principle:** Prefer a genuinely **non-blocking API** whenever available. When a blocking library cannot be replaced, wrap only the blocking work in `Mono.fromCallable`/`Mono.fromRunnable`, execute it on a suitable scheduler like `Schedulers.boundedElastic()`, bound total load, and configure timeouts **inside that library itself**. Switching threads does not turn blocking I/O into non-blocking I/O, nor does it add capacity to Couchbase Server.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả vòng đời request **WebFlux → Reactor → Spring Data Couchbase → SDK → Couchbase**.
-2. Giải thích vì sao blocking trong event loop có thể làm cả ứng dụng tăng latency dù CPU chưa bão hòa.
-3. Phân biệt các đường truy cập `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` với `CouchbaseRepository`, `CouchbaseTemplate` và SDK KV đồng bộ.
-4. Phát hiện những thao tác chặn ẩn sau `Mono.just`, `map`, `flatMap`, `block`, `Future.get`, `Thread.sleep` và các API đồng bộ.
-5. Dùng `Mono.fromCallable` + `subscribeOn(Schedulers.boundedElastic())` để cô lập một thư viện blocking.
-6. Hiểu khác biệt giữa `subscribeOn` và `publishOn`, tránh di chuyển toàn bộ pipeline reactive không cần thiết.
-7. Thiết kế **scheduler riêng có giới hạn**, admission và concurrency budget cho một phụ thuộc blocking đắt tiền.
-8. Kết hợp reactive Couchbase với thư viện legacy mà không tự `subscribe()`, không nuốt lỗi và không mất context bảo mật.
-9. Phân biệt timeout của Reactor với timeout của lời gọi blocking và hiệu quả thực tế của cancellation.
-10. Xử lý `Flux`, backpressure, batch, serialization, truy vấn SQL++ và pagination mà không gom kết quả lớn tùy tiện.
-11. Đo queue wait, in-flight calls, event-loop latency, p95/p99, timeout, retry và SQL++/KV latency.
-12. Kiểm thử adapter bằng `StepVerifier`, kiểm tra scheduling và tích hợp trên môi trường Couchbase đại diện.
+1. Describe the request lifecycle **WebFlux → Reactor → Spring Data Couchbase → SDK → Couchbase**.
+2. Explain why blocking on the event loop increases latency across the whole application even when CPU is not saturated.
+3. Distinguish `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate` paths from synchronous `CouchbaseRepository`, `CouchbaseTemplate`, and blocking KV SDK calls.
+4. Spot hidden blocking calls behind `Mono.just`, `map`, `flatMap`, `block`, `Future.get`, `Thread.sleep`, and synchronous APIs.
+5. Use `Mono.fromCallable` + `subscribeOn(Schedulers.boundedElastic())` to isolate a blocking library.
+6. Understand the difference between `subscribeOn` and `publishOn`, avoiding moving entire reactive pipelines unnecessarily.
+7. Design **dedicated bounded schedulers**, admission control, and concurrency budgets for expensive blocking dependencies.
+8. Combine reactive Couchbase with legacy libraries without calling `subscribe()`, swallowing errors, or losing security context.
+9. Distinguish Reactor timeouts from native blocking-call timeouts and real cancellation behavior.
+10. Handle `Flux`, backpressure, batches, serialization, SQL++ queries, and pagination without arbitrarily buffering large results.
+11. Measure queue wait, in-flight calls, event-loop latency, p95/p99, timeouts, retries, and SQL++/KV latency.
+12. Test adapters with `StepVerifier`, verify scheduler threads, and run integration tests against a representative Couchbase environment.
 
-## 2. WebFlux và mô hình event loop
+## 2. WebFlux and the Event-Loop Model
 
-WebFlux thường chạy trên một HTTP runtime hỗ trợ non-blocking I/O, ví dụ Reactor Netty. Một số ít **event-loop threads** có thể phục vụ nhiều kết nối vì chúng không cần giữ một thread cho mỗi kết nối trong lúc chờ socket I/O.
+WebFlux typically runs on a non-blocking HTTP runtime such as Reactor Netty. A small number of **event-loop threads** can serve many connections because they do not hold one thread per connection while awaiting socket I/O.
 
-Một request điển hình:
+A typical request:
 
 ```mermaid
 flowchart LR
     A[HTTP client] --> B[WebFlux / event loop]
-    B --> C[Controller: Mono hoặc Flux]
+    B --> C[Controller: Mono or Flux]
     C --> D[Service: Reactor composition]
     D --> E[ReactiveCouchbaseRepository / Template]
     E --> F[Couchbase Java SDK reactive I/O]
@@ -41,44 +41,44 @@ flowchart LR
     H --> I[Bounded scheduler / legacy library]
 ```
 
-Ở nhánh Couchbase reactive, thread không phải ngồi chờ mỗi KV response theo kiểu synchronous socket call. Nhưng ở nhánh legacy, một blocking call vẫn chiếm **một thread** trong lúc chờ.
+On the reactive Couchbase branch, threads do not sit idle waiting for each KV response as in synchronous socket calls. On the legacy branch, however, a blocking call still ties up **one thread** while waiting.
 
-### 2.1. Vì sao một lời gọi blocking nguy hiểm?
+### 2.1. Why Is a Blocking Call Dangerous?
 
-Giả sử một HTTP client đồng bộ có lúc cần 800 ms để nhận response. Nếu đặt nó ngay trong event loop:
+Suppose a synchronous HTTP client occasionally takes 800 ms to respond. If executed directly on the event loop:
 
-- Thread không thể kịp xử lý các callback khác trong thời gian chờ đó.
-- Nhiều requests không liên quan có thể bị ảnh hưởng.
-- Các queue trong ứng dụng và ở network có thể dài thêm.
-- p95/p99 tăng dù `Mono`/`Flux` vẫn xuất hiện trong code.
-- Timeout dây chuyền dẫn đến retry storm nếu client và service đều retry.
+- The thread cannot process other callbacks during that wait.
+- Many unrelated requests suffer stalls.
+- Application and network queues back up.
+- p95/p99 latency spikes even though `Mono`/`Flux` appear in the signatures.
+- Cascading timeouts trigger retry storms if both clients and services retry.
 
-**Reactive return type không chứng minh đường thực thi không blocking.** Cần nhìn vào **lệnh thực sự chạy** trên thread nào.
+**A reactive return type does not prove execution is non-blocking.** Inspect **which thread actually runs each operation**.
 
-### 2.2. Non-blocking và concurrency không đồng nghĩa vô hạn
+### 2.2. Non-Blocking and Concurrency Do Not Mean Unbounded
 
-Couchbase reactive I/O giải quyết hiệu quả sử dụng thread. Nó **không** tự giới hạn tổng số KV/SQL++ operations đang chạy ở Server. `flatMap` trên một tập 10.000 ID vẫn cần concurrency budget, còn SQL++ query thiếu index vẫn có thể chiếm nhiều tài nguyên dù ứng dụng không chặn event loop.
+Reactive Couchbase I/O optimizes thread efficiency. It **does not** cap total KV/SQL++ operations running on the Server. Running `flatMap` over 10,000 IDs still needs a concurrency budget, and unindexed SQL++ queries still burn heavy server resources even without blocking the event loop.
 
-## 3. Liệt kê các thao tác chặn cần kiểm tra
+## 3. Checklist of Blocking Operations to Watch For
 
-| API/tình huống | Nguy cơ | Hướng xử lý |
+| API/scenario | Risk | Fix |
 | --- | --- | --- |
-| `repository.findById(id).block()` | Chặn thread đợi Couchbase response | Compose `Mono` và return cho WebFlux. |
-| `CouchbaseTemplate.findById(...).one()` đồng bộ | Truy cập Couchbase blocking trong reactive flow | Ưu tiên `ReactiveCouchbaseTemplate` hoặc repository reactive. |
-| Couchbase SDK KV API đồng bộ | Thread đợi network | Dùng SDK reactive/async API tương ứng. |
-| `RestTemplate.getForObject(...)` | HTTP blocking | Ưu tiên `WebClient` hoặc cô lập adapter. |
-| JDBC `ResultSet.next()`, JDBC client | Blocking I/O/driver | Cân nhắc R2DBC hoặc scheduler riêng và giới hạn. |
-| Đọc/ghi file đồng bộ | Có thể block thread trong lúc disk I/O | API async nếu phù hợp; nếu không, cô lập bounded scheduler. |
-| `Thread.sleep`, `Future.get`, `join`, `CountDownLatch.await` | Đợi đồng bộ | Dùng Reactor timer/async API khi có; không chặn event loop. |
-| `synchronized`/khóa chờ lâu | Thread chờ lock | Thiết kế giảm tranh chấp, không coi scheduler là thuốc chữa mọi lock. |
-| JSON/PDF/crypto xử lý CPU rất nặng | Không phải I/O blocking nhưng chiếm CPU lâu | Giới hạn CPU work; cân nhắc scheduler chuyên biệt phù hợp. |
-| DNS/SDK sync initialization/credential refresh | Có thể blocking bất ngờ trong callback | Kiểm tra tài liệu và profiling, khởi tạo resource đúng lifecycle. |
+| `repository.findById(id).block()` | Blocks thread waiting for Couchbase response | Compose `Mono` and return it to WebFlux. |
+| Synchronous `CouchbaseTemplate.findById(...).one()` | Blocking Couchbase access in a reactive flow | Prefer `ReactiveCouchbaseTemplate` or reactive repositories. |
+| Synchronous Couchbase SDK KV APIs | Thread blocks on network | Use the corresponding reactive/async SDK API. |
+| `RestTemplate.getForObject(...)` | Blocking HTTP | Prefer `WebClient` or isolate behind an adapter. |
+| JDBC `ResultSet.next()`, JDBC clients | Blocking I/O/driver | Consider R2DBC or a bounded dedicated scheduler. |
+| Synchronous file read/write | Can block threads on disk I/O | Use async APIs if suitable; otherwise isolate on bounded scheduler. |
+| `Thread.sleep`, `Future.get`, `join`, `CountDownLatch.await` | Synchronous waits | Use Reactor timers/async APIs where available; never block event loop. |
+| `synchronized`/long lock waits | Threads block on locks | Reduce contention by design; schedulers do not fix lock contention. |
+| Heavy JSON/PDF/crypto CPU work | Not I/O blocking, yet hogs CPU long | Bound CPU work; consider an appropriate specialized scheduler. |
+| DNS/sync SDK init/credential refresh | Unexpected blocking inside callbacks | Check docs and profiles; initialize resources in proper lifecycle hooks. |
 
-Không phải mọi hàm Java “đồng bộ” đều nguy hiểm: một getter, phép tính nhỏ hoặc validate vài ký tự thường không cần scheduler riêng. **Mục tiêu là cô lập công việc có thời gian chờ dài/không dự đoán được**, không di chuyển tất cả phép toán sang thread khác.
+Not every "synchronous" Java function is dangerous: a getter, tiny arithmetic, or validating a few characters does not need its own scheduler. **The goal is isolating work with long or unpredictable waits**, not moving every trivial operation to another thread.
 
-## 4. Bối cảnh Spring Data Couchbase cho ví dụ
+## 4. Spring Data Couchbase Context for Examples
 
-Giả sử ứng dụng CRM lưu customer trong bucket `app`, scope `crm`, collection `customers`:
+Suppose the CRM stores customers in bucket `app`, scope `crm`, collection `customers`:
 
 ```json
 {
@@ -90,7 +90,7 @@ Giả sử ứng dụng CRM lưu customer trong bucket `app`, scope `crm`, colle
 }
 ```
 
-Document ID là `customer::tenant-a::C001` trong metadata KV. Entity:
+Document ID is `customer::tenant-a::C001` in KV metadata. Entity:
 
 ```java
 package example.crm;
@@ -136,11 +136,11 @@ public class Customer {
     public String getStatus() { return status; }
     public String getLegacyRef() { return legacyRef; }
 
-    // Constructor và các accessors nghiệp vụ khác lược bỏ.
+    // Business constructors and other accessors omitted.
 }
 ```
 
-`@Id` ánh xạ key KV; `@Field` ánh xạ property Java sang JSON field; `@Version` tham gia optimistic locking/CAS khi được Spring Data Couchbase version và đường ghi hỗ trợ. Các ví dụ không giả định version/CAS là một JSON field thông thường.
+`@Id` maps the KV key; `@Field` maps Java properties to JSON fields; `@Version` participates in optimistic locking/CAS when supported by your Spring Data Couchbase version and write path. Examples do not assume version/CAS is an ordinary JSON field.
 
 Repository:
 
@@ -160,11 +160,11 @@ public interface CustomerRepository
 }
 ```
 
-`findById(id)` thường dùng KV lookup; `findByTenantIdAndStatus` thường được diễn dịch thành SQL++ query theo field, cần secondary index và Query Service. Cả hai trả publisher reactive, không nên chuyển sang blocking chỉ để xây response HTTP.
+`findById(id)` typically uses a KV lookup; `findByTenantIdAndStatus` typically translates into a SQL++ field query needing a secondary index and the Query Service. Both return reactive publishers and should not be blocked just to build an HTTP response.
 
-## 5. Controller WebFlux: return publisher để framework quản lý
+## 5. WebFlux Controllers: Return the Publisher for the Framework to Manage
 
-Ví dụ endpoint đọc customer:
+Customer read endpoint example:
 
 ```java
 package example.crm;
@@ -196,25 +196,25 @@ public class CustomerController {
 }
 ```
 
-`CustomerReadService`/`CustomerView` là các thành phần ứng dụng sẽ định nghĩa ở phần sau. Lỗi không tìm thấy/không được phép phải được **ánh xạ tại service/controller advice** theo hợp đồng API; ví dụ không tự hứa mọi exception thành HTTP 404.
+`CustomerReadService`/`CustomerView` are application components defined later. Not-found/unauthorized errors must be **mapped at the service/controller advice** per API contract; the example does not magically turn every exception into HTTP 404.
 
-### 5.1. Ai sở hữu subscription?
+### 5.1. Who Owns the Subscription?
 
-Khi controller trả publisher, WebFlux quản lý subscription để tạo response. Service thường **không** gọi `subscribe()` hay `block()`.
+When a controller returns a publisher, WebFlux manages the subscription to produce the response. Services generally **never** call `subscribe()` or `block()`.
 
 ```java
-// Anti-pattern: subscribe một lần rồi lại return nguồn.
+// Anti-pattern: subscribing once and returning the source anyway.
 Mono<Customer> pending = repository.findById(id);
 pending.subscribe();
 return pending;
 ```
 
-Nếu nguồn cold, hai subscriptions có thể thực thi hai KV requests. Lỗi của subscription “ẩn” khó quản lý; cancellation HTTP không nhất thiết dừng công việc được subscribe ngoài lifecycle request.
+If the source is cold, two subscriptions can run two KV requests. Errors from the "hidden" subscription are hard to handle, and HTTP cancellation will not necessarily stop work subscribed outside the request lifecycle.
 
-### 5.2. Một endpoint trả `Mono` không tự chứng minh non-blocking
+### 5.2. Returning `Mono` Does Not Prove Non-Blocking Execution
 
 ```java
-// Anti-pattern: lệnh chặn đã chạy trước khi Mono được tạo.
+// Anti-pattern: blocking call already ran before Mono was created.
 @GetMapping("/legacy-score")
 public Mono<RiskScore> badScore() {
     RiskScore score = legacyClient.lookupScore("RISK-C001");
@@ -222,14 +222,14 @@ public Mono<RiskScore> badScore() {
 }
 ```
 
-`legacyClient.lookupScore` là API blocking minh họa. Code chặn thread HTTP **ngay lúc controller được gọi**. `Mono.just(score)` chỉ bọc một giá trị **đã được tính xong**.
+`legacyClient.lookupScore` is an illustrative blocking API. This blocks the HTTP thread **right when the controller method runs**. `Mono.just(score)` merely wraps an **already-computed** value.
 
-## 6. Anti-pattern: blocking ngay trong `map`/`flatMap`
+## 6. Anti-Pattern: Blocking Directly Inside `map`/`flatMap`
 
-Ví dụ kết hợp repository reactive và thư viện legacy:
+Example mixing a reactive repository with a legacy library:
 
 ```java
-// Sai: map callback có thể thực thi trên event loop.
+// Wrong: map callback may execute on the event loop.
 Mono<CustomerView> wrong = repository.findById(id)
     .map(customer -> {
         RiskScore score = legacyClient.lookupScore(
@@ -239,22 +239,22 @@ Mono<CustomerView> wrong = repository.findById(id)
     });
 ```
 
-`RiskScore` và `toView` là các type/helper do ứng dụng triển khai. Chỉ vì `findById` reactive không có nghĩa callback `map` cũng bất đồng bộ. Nó chạy ở thread phát signal theo lịch Reactor, và **lời gọi blocking bên trong vẫn giữ thread đó**.
+`RiskScore` and `toView` are application-implemented types/helpers. Simply because `findById` is reactive does not make the `map` callback asynchronous. It runs on whichever thread emits the signal per Reactor scheduling, and **a blocking call inside holds that thread**.
 
-Một cách sửa **chưa đủ**:
+An **insufficient** fix:
 
 ```java
-// Defer để chạy lúc subscribe, NHƯNG vẫn có thể chặn event loop.
+// Defers until subscribe, YET can still block the event loop.
 Mono<RiskScore> stillBlocking = Mono.defer(() ->
     Mono.just(legacyClient.lookupScore(ref))
 );
 ```
 
-`Mono.defer` chỉ trì hoãn việc tạo publisher tới lúc subscription. Nếu subscription diễn ra trên event loop, `lookupScore` vẫn chạy ở event loop.
+`Mono.defer` only defers publisher creation until subscription. If subscription occurs on the event loop, `lookupScore` still runs on the event loop.
 
-## 7. Mẫu an toàn: `fromCallable` và `subscribeOn`
+## 7. Safe Pattern: `fromCallable` and `subscribeOn`
 
-Khi không có API bất đồng bộ tương đương, cô lập **đúng đoạn blocking**:
+When no asynchronous equivalent exists, isolate **only the blocking call**:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -266,16 +266,16 @@ Mono<RiskScore> risk = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Cơ chế:
+How it works:
 
-1. `fromCallable` trì hoãn thực thi `Callable` tới lúc có subscription.
-2. `subscribeOn(boundedElastic())` sắp xếp việc subscribe và phần synchronous producer upstream lên scheduler phù hợp với blocking work.
-3. Event loop của WebFlux không phải chờ `lookupScore` kết thúc bằng một synchronous call.
-4. Khi callable thành công, publisher phát một giá trị; khi ném exception, publisher phát `onError`.
-5. Nếu callable trả `null`, `Mono.fromCallable` thông thường **hoàn tất rỗng**; phải xử lý empty nếu nghiệp vụ đòi kết quả.
-6. Một thread boundedElastic vẫn **bị giữ** trong khi legacy call chặn; cần kiểm soát concurrency/queue và timeout phía client.
+1. `fromCallable` defers executing the `Callable` until subscription.
+2. `subscribeOn(boundedElastic())` schedules subscription and the synchronous upstream producer onto a scheduler built for blocking work.
+3. WebFlux's event loop does not wait synchronously for `lookupScore`.
+4. When the callable succeeds, the publisher emits one value; when it throws, the publisher signals `onError`.
+5. If the callable returns `null`, `Mono.fromCallable` normally **completes empty**; handle empty if business rules require a result.
+6. A boundedElastic thread is still **held** while the legacy call blocks; control concurrency/queues and client-side timeouts.
 
-### 7.1. `fromRunnable` cho thao tác không trả giá trị
+### 7.1. `fromRunnable` for Operations Returning No Value
 
 ```java
 Mono<Void> auditBestEffort = Mono.fromRunnable(() ->
@@ -285,33 +285,33 @@ Mono<Void> auditBestEffort = Mono.fromRunnable(() ->
     .then();
 ```
 
-`legacyAuditSink` là thư viện đồng bộ minh họa. Mẫu này cho phép compose việc ghi vào cùng pipeline, nhưng **không tạo transaction** giữa Couchbase và audit sink. Nếu audit bắt buộc và cần bền vững, dùng transaction/outbox/job phù hợp, không dùng fire-and-forget.
+`legacyAuditSink` is an illustrative synchronous library. This composes the write into the pipeline, yet **creates no transaction** between Couchbase and the audit sink. For mandatory durable audits, use transactions, outboxes, or durable jobs rather than fire-and-forget.
 
-### 7.2. Không tạo scheduler cho mỗi lời gọi
+### 7.2. Never Create a New Scheduler per Call
 
 ```java
-// Anti-pattern: mỗi HTTP request tạo thêm scheduler.
+// Anti-pattern: every HTTP request spawns another scheduler.
 return Mono.fromCallable(() -> legacyClient.lookupScore(ref))
     .subscribeOn(
         Schedulers.newBoundedElastic(4, 100, "temporary")
     );
 ```
 
-Scheduler được tạo riêng như trên cần được dispose. Tạo hàng nghìn scheduler theo request có thể làm cạn thread và khó quan sát. Dùng shared `Schedulers.boundedElastic()` hoặc **một scheduler riêng được tạo ở application lifecycle**.
+Custom schedulers must be disposed. Creating thousands per request exhausts threads and hurts observability. Use shared `Schedulers.boundedElastic()` or **a dedicated scheduler managed at application lifecycle scope**.
 
-## 8. Lười thực thi đúng chỗ: `just`, `defer`, `fromCallable`
+## 8. Proper Laziness: `just`, `defer`, `fromCallable`
 
-| Cách viết | Thời điểm gọi blocking library | Đúng cho WebFlux? |
+| Pattern | When blocking library runs | Valid for WebFlux? |
 | --- | --- | --- |
-| `Mono.just(legacyClient.call())` | Ngay khi đánh giá đối số. | **Sai**, có thể block event loop lúc assembly. |
-| `Mono.defer(() -> Mono.just(legacyClient.call()))` | Khi subscribe, trên thread subscription. | **Chưa đủ** nếu không chuyển scheduler. |
-| `Mono.fromCallable(legacyClient::call)` | Khi subscribe, trên thread subscription. | **Chưa đủ** nếu thread là event loop. |
-| `Mono.fromCallable(legacyClient::call).subscribeOn(boundedElastic)` | Khi subscribe, Callable chạy trên scheduler. | **Mẫu phù hợp** cho blocking dependency có kiểm soát. |
-| `Mono.fromFuture(...nonBlockingFuture...)` | Phụ thuộc future/API bất đồng bộ. | Có thể phù hợp, không nên chuyển sang boundedElastic chỉ để chờ future. |
+| `Mono.just(legacyClient.call())` | Immediately while evaluating argument. | **Wrong**; can block event loop at assembly. |
+| `Mono.defer(() -> Mono.just(legacyClient.call()))` | On subscribe, on subscribing thread. | **Insufficient** without switching schedulers. |
+| `Mono.fromCallable(legacyClient::call)` | On subscribe, on subscribing thread. | **Insufficient** if thread is event loop. |
+| `Mono.fromCallable(legacyClient::call).subscribeOn(boundedElastic)` | On subscribe, Callable runs on scheduler. | **Appropriate pattern** for bounded blocking dependencies. |
+| `Mono.fromFuture(...nonBlockingFuture...)` | Depends on future/async API. | Can fit; do not move to boundedElastic just to await a future. |
 
-Điểm quan trọng là **lời gọi blocking phải nằm trong callable/runnable được lên lịch**, không được gọi trước rồi mới đưa kết quả vào Reactor.
+The crucial point is that **the blocking call must sit inside a scheduled callable/runnable**, never called eagerly and then wrapped in Reactor.
 
-### 8.1. Lỗi đồng bộ từ Callable được chuyển thành `onError`
+### 8.1. Synchronous Exceptions from Callable Become `onError`
 
 ```java
 Mono<RiskScore> wrapped = Mono.fromCallable(() -> {
@@ -322,13 +322,13 @@ Mono<RiskScore> wrapped = Mono.fromCallable(() -> {
 }).subscribeOn(Schedulers.boundedElastic());
 ```
 
-Nếu Java method ném exception, Reactor phát lỗi cho subscriber thay vì để controller thread bị chặn hoặc exception lộ ra trước khi publisher được tạo. Nhưng **phân loại lỗi vẫn cần thực hiện**: validation không nên retry, timeout tạm thời cũng không nên retry vô hạn.
+If the Java method throws, Reactor emits `onError` to the subscriber rather than blocking the controller thread or throwing before publisher construction. Still **classify errors**: validation bugs should not retry, and transient timeouts must not retry endlessly.
 
-## 9. `subscribeOn` và `publishOn` khác nhau như thế nào?
+## 9. How Do `subscribeOn` and `publishOn` Differ?
 
-`subscribeOn(scheduler)` ảnh hưởng nơi thực hiện subscription/request và nguồn producer **upstream** theo semantics của Reactor. `publishOn(scheduler)` chuyển việc xử lý các signal **downstream từ vị trí đặt operator** sang scheduler.
+`subscribeOn(scheduler)` governs where subscription/requests and **upstream** production execute per Reactor semantics. `publishOn(scheduler)` moves signal processing **downstream of that operator's position** onto the given scheduler.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<RiskScore> isolated = Mono.fromCallable(
@@ -338,9 +338,9 @@ Mono<RiskScore> isolated = Mono.fromCallable(
     .map(this::normalizeScore);
 ```
 
-Blocking code trong `fromCallable` được offload. Hàm `normalizeScore` nhẹ có thể chạy trên thread đang phát signal sau Callable; không bắt buộc phải đổi thread về event loop để đúng.
+Blocking work in `fromCallable` is offloaded. Lightweight `normalizeScore` can run on whichever thread emits after the Callable; switching back to the event loop just for trivial transforms is not required.
 
-### 9.1. `publishOn` trước một `map` có blocking call
+### 9.1. `publishOn` Before a Blocking `map`
 
 ```java
 Mono<CustomerView> isolatedMapper = repository.findById(id)
@@ -355,12 +355,12 @@ Mono<CustomerView> isolatedMapper = repository.findById(id)
     );
 ```
 
-Mẫu này có thể tránh blocking event loop đối với `map` sau `publishOn`, nhưng nó chuyển **mọi downstream processing** qua scheduler đó cho tới khi có một ranh giới scheduling khác. Với một dependency cụ thể, cách bọc bằng `fromCallable` trong `flatMap` thường **dễ cô lập và kiểm thử hơn**.
+This avoids blocking the event loop in the `map` after `publishOn`, yet shifts **all subsequent downstream processing** onto that scheduler until another scheduling boundary. For a specific dependency, wrapping with `fromCallable` inside `flatMap` is usually **cleaner to isolate and test**.
 
-### 9.2. Đặt `publishOn` sau blocking call là quá muộn
+### 9.2. Placing `publishOn` After a Blocking Call Is Too Late
 
 ```java
-// Sai: blocking map chạy trước publishOn.
+// Wrong: blocking map executes before publishOn.
 Mono<CustomerView> wrong = repository.findById(id)
     .map(customer ->
         toView(customer, legacyClient.lookupScore(
@@ -370,21 +370,21 @@ Mono<CustomerView> wrong = repository.findById(id)
     .publishOn(Schedulers.boundedElastic());
 ```
 
-Scheduler được áp dụng **sau khi blocking đã xảy ra**.
+The scheduler applies **after blocking already happened**.
 
-### 9.3. Đừng bọc mọi Couchbase I/O trong `boundedElastic`
+### 9.3. Never Wrap All Couchbase I/O in `boundedElastic`
 
 ```java
-// Không cần nếu repository đã reactive đúng chuẩn:
+// Unnecessary if the repository is already genuinely reactive:
 return repository.findById(id)
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Cách này không làm SDK reactive nhanh hơn hay Couchbase Server có thêm năng lực; nó chỉ tác động vị trí scheduling phía subscription và có thể tăng context switch. Hãy để I/O non-blocking hoạt động theo thiết kế, chỉ cô lập **đoạn legacy blocking**.
+This neither speeds up the reactive SDK nor expands Couchbase Server capacity; it merely alters subscription scheduling and adds context switches. Let non-blocking I/O run as designed, and offload only **legacy blocking segments**.
 
-## 10. Adapter riêng cho thư viện legacy
+## 10. Dedicated Adapter for Legacy Libraries
 
-Thay vì đặt code cô lập scheduler khắp service, tạo một adapter có contract rõ:
+Instead of scattering scheduler isolation throughout services, create an adapter with a clear contract:
 
 ```java
 package example.crm;
@@ -396,7 +396,7 @@ public record RiskScore(String level, int points) {
 ```java
 package example.crm;
 
-// Thư viện giả định có API chặn; không phải Couchbase API.
+// Illustrative library with blocking API; not a Couchbase API.
 public interface LegacyRiskClient {
     RiskScore lookupScore(String externalReference);
 }
@@ -443,21 +443,21 @@ public final class LegacyRiskGateway {
 }
 ```
 
-Ưu điểm của adapter:
+Benefits of an adapter:
 
-- Nơi duy nhất biết API legacy có blocking.
-- Nơi duy nhất kiểm soát scheduler, timeout/library options, mã lỗi và metrics.
-- Service không phải biết thread nào đang được dùng.
-- Có thể mock hoặc thay bằng non-blocking implementation về sau.
-- `Mono` vẫn lazy; gọi `gateway.lookup(ref)` chưa đồng nghĩa đã gọi client cho đến khi được subscribe.
+- Single place aware the legacy API is blocking.
+- Single place managing the scheduler, native timeouts/options, error codes, and metrics.
+- Services stay decoupled from thread details.
+- Easy to mock or swap for a non-blocking implementation later.
+- `Mono` stays lazy; calling `gateway.lookup(ref)` does not invoke the client until subscribed.
 
-### 10.1. Không mặc định adapter là nguồn sự thật tuyệt đối
+### 10.1. Never Treat the Adapter as Infallible
 
-Nếu phụ thuộc là scoring/risk service, phải định nghĩa thế nào là stale, unavailable, timeout hoặc trả `null`. Nếu lookup có tác động ghi/chi phí thanh toán theo request, không retry như “read-only” chỉ vì method tên `lookup`.
+If the dependency is a scoring/risk service, define policies for stale data, unavailability, timeouts, and `null` returns. If lookup incurs per-request writes or billing charges, never retry it as "read-only" solely because the method is named `lookup`.
 
-## 11. Scheduler riêng, chia sẻ trong vòng đời ứng dụng
+## 11. Dedicated Scheduler Shared Across Application Lifecycle
 
-Có thể dành budget riêng cho thư viện blocking:
+You can allocate a separate budget for the blocking library:
 
 ```java
 package example.crm;
@@ -473,53 +473,53 @@ public class LegacySchedulingConfiguration {
     @Bean(destroyMethod = "dispose")
     Scheduler legacyScheduler() {
         return Schedulers.newBoundedElastic(
-            8,               // Giới hạn threads backing cho scheduler này.
-            100,             // Bound queue theo semantics Reactor release.
+            8,               // Caps backing threads for this scheduler.
+            100,             // Queue bound per Reactor release semantics.
             "legacy-risk"
         );
     }
 }
 ```
 
-Các số `8` và `100` **chỉ để minh họa một ngân sách thử tải**; không phải khuyến nghị chung cho JVM hoặc Couchbase. Ý nghĩa cụ thể của queued-task cap/đơn vị queue phải xác minh theo phiên bản Reactor. Đối tượng scheduler được Spring quản lý một lần cho cả application instance, dispose khi app shutdown.
+`8` and `100` are **illustrative load-testing budget numbers only**, not universal JVM or Couchbase recommendations. Verify exact queued-task cap semantics against your Reactor version. Spring manages the scheduler once per application instance and disposes it on shutdown.
 
-### 11.1. Dedicated scheduler có lợi ở đâu?
+### 11.1. Where Do Dedicated Schedulers Help?
 
-Nếu ứng dụng còn một nguồn blocking khác như tạo PDF hoặc JDBC, scheduler riêng cho risk client giúp cô lập việc risk service chậm khỏi công việc blocking khác. Nhưng có quá nhiều scheduler riêng cũng khiến tổng số threads và RAM tăng; phải có **ngân sách tổng** trên mỗi instance.
+If the app also has another blocking source like PDF generation or JDBC, a dedicated scheduler for the risk client isolates slow risk calls from other blocking work. However, creating too many dedicated schedulers inflates total threads and RAM; maintain a **per-instance total budget**.
 
-### 11.2. Shared `boundedElastic()` và scheduler riêng
+### 11.2. Shared `boundedElastic()` vs. Dedicated Schedulers
 
-`Schedulers.boundedElastic()` là scheduler dùng chung của Reactor, phù hợp làm **điểm bắt đầu** cho blocking I/O có giới hạn. Scheduler riêng phù hợp khi cần:
+`Schedulers.boundedElastic()` is Reactor's shared scheduler and makes a good **starting point** for bounded blocking I/O. Dedicated schedulers fit when you need:
 
-- Giới hạn threads/queue riêng cho một dependency.
-- Metrics và policy overload riêng.
-- Tránh nguồn chặn A chiếm slot của nguồn chặn B.
-- Điều chỉnh theo SLA và headroom của downstream service.
+- Separate thread/queue limits for a dependency.
+- Separate metrics and overload policies.
+- Isolation so blocking source A cannot starve blocking source B.
+- Tuning to a downstream service's SLA and headroom.
 
-Không có lựa chọn tốt nhất cho mọi hệ thống; cần đo tài nguyên và số dependencies thực tế.
+No single choice fits every system; measure real resources and dependencies.
 
-## 12. Không nhầm scheduler giới hạn với admission control
+## 12. Never Confuse a Bounded Scheduler with Admission Control
 
-Một scheduler hữu hạn có thể có hàng đợi. Nếu client gửi thêm việc nhanh hơn năng lực xử lý, queue vẫn có thể tăng tới giới hạn của nó. Khi đầy, scheduling có thể thất bại bằng exception loại phù hợp, chẳng hạn rejection.
+A bounded scheduler can still queue tasks. If clients submit faster than workers drain, the queue grows up to its cap. When full, scheduling fails with an appropriate rejection exception.
 
-Điều đó **không** là một API admission có chủ đích cho nghiệp vụ. Nên xác định:
+That **is not** deliberate business admission control. Define explicitly:
 
-| Giới hạn | Câu hỏi nó trả lời |
+| Limit | Question it answers |
 | --- | --- |
-| `maxInFlight` | Có bao nhiêu blocking calls thực sự được cho chạy/đang chờ kết quả? |
-| `maxQueued` | Cho phép bao nhiêu công việc chờ scheduler/worker? |
-| `maxWait` | Một request được chờ permit bao lâu? |
-| `perTenantQuota` | Một tenant được chiếm bao nhiêu năng lực? |
-| `deadline` | Caller còn bao nhiêu thời gian để hoàn tất? |
-| `retryBudget` | Cho phép bao nhiêu attempts bổ sung? |
+| `maxInFlight` | How many blocking calls may actually run/await results? |
+| `maxQueued` | How many tasks may wait on the scheduler/worker? |
+| `maxWait` | How long may a request wait for a permit? |
+| `perTenantQuota` | How much capacity may one tenant consume? |
+| `deadline` | How much time remains for the caller to finish? |
+| `retryBudget` | How many extra attempts are permitted? |
 
-Không phụ thuộc vào hàng đợi scheduler khó quan sát để giữ hàng chục nghìn HTTP requests, đặc biệt khi caller đã timeout. Với nguồn request có thể bùng nổ, sử dụng shared bulkhead/admission không blocking và phản hồi overload có chủ đích.
+Never rely on opaque scheduler queues to hold tens of thousands of HTTP requests, especially after callers time out. Under bursty traffic, use non-blocking shared bulkheads/admission control and deliberate overload responses.
 
-### 12.1. Không dùng semaphore blocking trên event loop
+### 12.1. Never Use Blocking Semaphores on the Event Loop
 
 ```java
-// Anti-pattern trong callback WebFlux.
-permits.acquire(); // Có thể block event loop.
+// Anti-pattern inside a WebFlux callback.
+permits.acquire(); // Can block the event loop.
 try {
     return legacyClient.lookupScore(ref);
 } finally {
@@ -527,20 +527,20 @@ try {
 }
 ```
 
-`permits` là biến minh họa. Nếu cần fail-fast, dùng `tryAcquire()` không blocking và bao việc nhả permit trong cleanup của publisher. Với bounded waiting, dùng cơ chế admission bất đồng bộ có queue hữu hạn và cancellation support, không giữ event loop để chờ một permit.
+`permits` is an illustrative variable. For fail-fast, use non-blocking `tryAcquire()` and release in publisher cleanup. For bounded waiting, use asynchronous admission with bounded queues and cancellation support—never hold an event-loop thread waiting for a permit.
 
-### 12.2. Một mức concurrency per request không giới hạn toàn instance
+### 12.2. Per-Request Concurrency Does Not Cap the Instance
 
 ```java
 Flux<RiskScore> scores = Flux.fromIterable(refs)
     .flatMap(gateway::lookup, 4);
 ```
 
-`4` giới hạn số inner publishers trong **Flux này**. Với 100 HTTP requests đồng thời, tổng blocking calls/scheduled work có thể lớn hơn rất nhiều. Shared scheduler, bulkhead và quota ở instance/tenant vẫn quan trọng.
+`4` limits inner publishers inside **this Flux**. Across 100 concurrent HTTP requests, total scheduled blocking calls multiply. Shared schedulers, bulkheads, and instance/tenant quotas remain essential.
 
-## 13. Service kết hợp Couchbase reactive với blocking adapter
+## 13. Service Combining Reactive Couchbase with the Blocking Adapter
 
-Một response DTO:
+Response DTO:
 
 ```java
 package example.crm;
@@ -554,12 +554,12 @@ public record CustomerView(
 }
 ```
 
-Một port lấy tenant đã xác thực:
+Port resolving the authenticated tenant:
 
 ```java
 import reactor.core.publisher.Mono;
 
-// API ứng dụng, không phải API built-in của Spring.
+// Application API, not a built-in Spring API.
 public interface TrustedTenantProvider {
     Mono<String> requireCurrentTenant();
 }
@@ -618,25 +618,25 @@ public class CustomerReadService {
 }
 ```
 
-**Luồng xử lý:** actor/tenant được lấy từ context bảo mật; repository đọc KV bằng API reactive; kiểm tra tenant xảy ra **trước khi gọi** blocking risk service; adapter cô lập phần chặn và trả `Mono`; kết quả được compose thành response cho WebFlux.
+**Execution flow:** actor/tenant comes from security context; repository performs reactive KV read; tenant check runs **before invoking** the blocking risk service; the adapter isolates the blocking call and returns `Mono`; results compose into a response for WebFlux.
 
-### 13.1. Vì sao không tạo response trước khi biết quyền?
+### 13.1. Why Check Authorization Before Enriching?
 
-Nếu service gọi scoring service cho customer ID do client nhập mà chưa kiểm tra tenant, nó có thể làm lộ tồn tại/thông tin customer qua timing, chi phí hoặc log ngay cả khi response cuối là 404. Ưu tiên xác thực/ủy quyền trước fan-out tới legacy services.
+If the service calls the scoring service for a client-supplied customer ID before verifying tenant ownership, it can leak existence or data via timing, cost, or logs even if the final HTTP response is 404. Always authenticate and authorize before fanning out to legacy services.
 
-### 13.2. Not-found, forbidden và unavailable phải khác nhau
+### 13.2. Not-Found, Forbidden, and Unavailable Must Stay Distinct
 
-`NoSuchElementException` ở đây là error minh họa. Tầng API có thể map nó sang 404 (bao gồm che tồn tại của tenant khác theo policy). Timeout/overload từ legacy client phải được map sang 502/503/504 tùy kiến trúc, **không** dùng `onErrorResume(error -> Mono.empty())` để biến outage thành “không có customer”.
+`NoSuchElementException` is an illustrative error. The API layer can map it to 404 (including hiding cross-tenant existence per policy). Timeouts/overload from the legacy client should map to 502/503/504 per architecture—**never** use `onErrorResume(error -> Mono.empty())` to mask outages as "customer not found."
 
-### 13.3. Đường thao tác không tự tạo transaction
+### 13.3. Chaining Operations Does Not Create a Transaction
 
-`findById(...).flatMap(riskGateway::lookup)` không tạo transaction phân tán giữa Couchbase và risk service. Nếu response chỉ để hiển thị, dữ liệu có thể thay đổi giữa hai bước. Nếu quyết định nghiệp vụ cần trạng thái nhất quán, cần thiết kế CAS/transaction/check/version/compensation phù hợp thay vì giả định hai publisher nằm trong một transaction.
+`findById(...).flatMap(riskGateway::lookup)` creates no distributed transaction between Couchbase and the risk service. For display-only responses, data can shift between steps. If business decisions require consistent state, design CAS, transactions, version checks, or compensation rather than assuming two publishers share a transaction.
 
-## 14. Spring Security và Reactor Context khi đổi scheduler
+## 14. Spring Security and Reactor Context Across Scheduler Switches
 
-Trong WebFlux, `ReactiveSecurityContextHolder` truyền security context theo reactive subscription. `Reactor Context` không phải `ThreadLocal` của thread HTTP.
+In WebFlux, `ReactiveSecurityContextHolder` propagates security context via reactive subscriptions. `Reactor Context` is not an HTTP-thread `ThreadLocal`.
 
-Ví dụ đọc principal:
+Reading the principal:
 
 ```java
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -647,9 +647,9 @@ Mono<String> principalName =
         .map(ctx -> ctx.getAuthentication().getName());
 ```
 
-Đoạn này minh họa lấy tên principal; cần xác minh authentication không null, không anonymous, và map sang immutable subject/tenant từ identity server tin cậy. `Authentication.getName()` không mặc định là tenant.
+This illustrates reading the principal name; verify authentication is non-null, non-anonymous, and mapped to an immutable subject/tenant from a trusted identity provider. `Authentication.getName()` is not automatically the tenant.
 
-### 14.1. Context vẫn có ý nghĩa trong composed publisher
+### 14.1. Context Persists Across Properly Composed Publishers
 
 ```java
 import reactor.util.context.Context;
@@ -663,119 +663,119 @@ Mono<String> result = actor
     .contextWrite(Context.of("audit.actor", "user-123"));
 ```
 
-Với pipeline được compose đúng, Reactor Context gắn với subscription và không tự mất chỉ vì chuyển scheduler. Nhưng một blocking library đọc **MDC/ThreadLocal** sẽ không tự có context khi worker thread khác, trừ khi ứng dụng đã cấu hình bridge phù hợp.
+In a properly composed pipeline, Reactor Context rides with the subscription and survives scheduler switches. However, a blocking library reading **MDC/ThreadLocal** will not see that context on worker threads unless an explicit bridge is configured.
 
-### 14.2. Không truyền token bí mật vào mọi thread để “tiện gọi”
+### 14.2. Never Spray Secret Tokens Across Threads for "Convenience"
 
-Nếu legacy client cần credentials, dùng API credential management thích hợp với token scope/expiry và truyền đúng dữ liệu đã xác thực. Đừng log nguyên Reactor Context, principal object hoặc access token vào scheduler tasks/MDC.
+When a legacy client needs credentials, use proper credential management with scoped, expiring tokens and pass only verified credentials. Never dump full Reactor Contexts, principal objects, or access tokens into scheduler tasks or MDC logs.
 
-### 14.3. `subscribe()` trong adapter có thể tách context
+### 14.3. `subscribe()` Inside Adapters Breaks Context
 
 ```java
-// Anti-pattern: background subscribe không thuộc HTTP request.
+// Anti-pattern: background subscribe outside the HTTP request.
 repository.findById(id)
     .doOnNext(c -> gateway.lookup(c.getLegacyRef()).subscribe())
     .subscribe();
 ```
 
-Ở đây có các subscriptions độc lập. HTTP cancel/error handler/transaction owner không thể bảo đảm cleanup hay kết quả tổng. Hãy **return publisher** và compose bằng `flatMap`/`then`.
+Here subscriptions split apart. HTTP cancel, error handlers, and transaction owners lose control over cleanup and final results. **Return publishers** and compose with `flatMap`/`then`.
 
-## 15. Timer, timeout và deadline ở các tầng
+## 15. Timers, Timeouts, and Deadlines Across Layers
 
-Một request bao gồm:
+A request spans:
 
 ```text
 WebFlux request
-  -> xác thực tenant
+  -> tenant authentication
   -> Couchbase KV read
-  -> chờ scheduler/admission
+  -> scheduler/admission wait
   -> legacy blocking HTTP/JDBC call
-  -> mapping response
+  -> response mapping
 ```
 
-Cần ít nhất ba mức thời gian:
+You need at least three timeout layers:
 
-1. **HTTP end-to-end deadline:** request được chờ tối đa bao lâu.
-2. **Blocking library timeout:** socket connect/read/operation timeout ngay trong client legacy.
-3. **Couchbase KV/SQL++ SDK timeout:** theo API và version đang dùng.
+1. **HTTP end-to-end deadline:** maximum total time the request may wait.
+2. **Blocking library timeout:** native socket connect/read/operation timeouts inside the legacy client.
+3. **Couchbase KV/SQL++ SDK timeouts:** per API and running version.
 
-### 15.1. Reactor `timeout` không đảm bảo chặn call kết thúc
+### 15.1. Reactor `timeout` Does Not Guarantee Stopping a Blocking Call
 
 ```java
 Mono<RiskScore> timed = gateway.lookup(ref)
     .timeout(java.time.Duration.ofSeconds(2));
 ```
 
-Khi không có signal đúng hạn, Reactor có thể báo timeout và cancel subscription. Nhưng nếu callable blocking đã bắt đầu trên worker thread, **không bảo đảm** thư viện đó được interrupt hoặc ngừng ngay. Thread có thể tiếp tục bị giữ tới khi socket/client timeout riêng hoặc lệnh kết thúc.
+When signals miss the deadline, Reactor emits a timeout error and cancels the subscription. Yet if the blocking callable already started on a worker thread, **there is no guarantee** the library gets interrupted or halts immediately. That thread can stay tied up until the client's own socket/operation timeout fires or the call finishes.
 
-**Thiết kế đúng:** configure timeout của legacy client **ở bên trong** thư viện; dùng Reactor timeout như lớp giới hạn chờ của caller, không phải cơ chế duy nhất để thu hồi tài nguyên.
+**Proper design:** configure native timeouts **inside** the legacy client; use Reactor `timeout` as the caller's wait cap, not the sole mechanism to reclaim worker threads.
 
-### 15.2. Time spent waiting for scheduler cũng tính vào deadline
+### 15.2. Time Spent Waiting for the Scheduler Counts Against the Deadline
 
-Nếu scheduler đã đầy queue, request có thể chờ trước khi Callable được chạy. Nếu chỉ đo thời gian thực thi của client sau khi bắt đầu, bạn sẽ bỏ qua queue wait và report latency sai.
+When the scheduler queue fills, requests wait before the Callable even starts. Measuring only client execution time after start hides queue wait and skews latency metrics.
 
-Nên đo:
+Measure:
 
 - Subscription/admission start.
-- Queue enter và task start.
+- Queue entry and task start.
 - Blocking call duration.
 - Total endpoint latency.
-- Timeout hoặc rejection trước khi Callable bắt đầu.
-- Số task còn chạy sau khi downstream cancel.
+- Timeouts or rejections before the Callable starts.
+- Tasks still running after downstream cancellation.
 
-### 15.3. Không đặt mỗi bước timeout 5 giây khi SLA tổng 5 giây
+### 15.3. Never Give Every Step a 5-Second Timeout for a 5-Second SLA
 
-Nếu KV read, legacy call và mapping cùng có timeout riêng 5 giây, tổng latency có thể lớn hơn 5 giây. Cần một deadline end-to-end và ngân sách con cho I/O, backoff, queue wait và response.
+If KV read, legacy call, and mapping each get 5-second timeouts, total latency easily exceeds 5 seconds. Allocate one end-to-end deadline with sub-budgets for I/O, backoff, queue wait, and serialization.
 
-## 16. Cancellation: ai còn chạy sau khi caller hủy?
+## 16. Cancellation: Who Keeps Running After the Caller Cancels?
 
-Giả sử HTTP client ngắt kết nối sau khi blocking legacy call bắt đầu:
+Suppose the HTTP client disconnects after the blocking legacy call begins:
 
 ```text
-T0: WebFlux subscribe service publisher
-T1: Couchbase findById hoàn tất
-T2: fromCallable bắt đầu trên legacyScheduler
-T3: Client disconnect -> WebFlux cancel upstream
-T4: Blocking legacyClient.lookupScore vẫn có thể chờ socket
-T5: Legacy call cuối cùng kết thúc/timeout
+T0: WebFlux subscribes to service publisher
+T1: Couchbase findById completes
+T2: fromCallable starts on legacyScheduler
+T3: Client disconnects -> WebFlux cancels upstream
+T4: Blocking legacyClient.lookupScore may still block on socket
+T5: Legacy call eventually finishes or times out
 ```
 
-`doFinally(SignalType.CANCEL)` trên pipeline phản ánh **subscription bị cancel**, không chứng minh legacy call đã ngừng hoặc thread đã được thu hồi.
+`doFinally(SignalType.CANCEL)` on the pipeline reflects **subscription cancellation**, not proof the legacy call halted or the worker thread returned to the pool.
 
-### 16.1. Interrupt có thể hữu ích nhưng không phải bảo đảm
+### 16.1. Interrupts Can Help, Never Guarantee
 
-Một số SDK/client hỗ trợ cancellation/interrupt; một số thao tác blocking không phản ứng hoặc chỉ phản ứng sau khi I/O hoàn tất. Hành vi còn phụ thuộc scheduler, client và thời điểm cancel. Không đưa câu “`dispose()` luôn hủy lời gọi blocking ngay” vào runbook.
+Some SDKs/clients honor cancellation or thread interrupts; others ignore interrupts or stop only after I/O finishes. Behavior depends on scheduler, client, and timing. Never put "`dispose()` always stops blocking calls instantly" into runbooks.
 
-### 16.2. Khi công việc bắt buộc tiếp tục sau HTTP disconnect
+### 16.2. When Work Must Continue After an HTTP Disconnect
 
-Nếu người dùng gửi tác vụ xuất báo cáo quan trọng hoặc thay đổi trạng thái không thể bỏ:
+When users submit critical report exports or non-droppable state transitions:
 
-- Nhận request và tạo job/command ID bền vững.
-- Persist trạng thái/idempotency và phân quyền.
-- Worker có owner subscription riêng chạy với deadline và concurrency cap.
-- API trả job ID để client theo dõi.
-- Không dùng `subscribe()` lén trong controller như một job queue.
+- Accept the request and generate a durable job/command ID.
+- Persist state/idempotency and authorization.
+- Have a dedicated worker own the subscription with deadlines and concurrency caps.
+- Return the job ID so clients can poll status.
+- Never hide `subscribe()` inside a controller as a makeshift job queue.
 
-### 16.3. Mutation Couchbase cũng có unknown outcome
+### 16.3. Couchbase Mutations Also Have Unknown Outcomes
 
-Nếu service sau legacy call thực hiện `repository.save(customer)` và client timeout sau khi SDK gửi mutation, Couchbase **có thể đã commit**. Không retry tự động với document ID khác, không suy `cancel` là rollback. Dùng ID/command ID ổn định, CAS/`@Version`, transaction/outbox hoặc kiểm tra trạng thái cuối tùy nghiệp vụ.
+If the service calls `repository.save(customer)` after a legacy call and the client times out after the SDK sends the mutation, Couchbase **may already have committed**. Never auto-retry with a different document ID or treat `cancel` as rollback. Use deterministic IDs/command IDs, CAS/`@Version`, transactions/outboxes, or final-state reconciliation per business rules.
 
-## 17. Retry khi kết hợp hai phụ thuộc
+## 17. Retries When Combining Two Dependencies
 
-Một ví dụ nguy hiểm:
+A dangerous example:
 
 ```java
-// Anti-pattern: retry toàn bộ pipeline, có thể lặp cả KV và legacy.
+// Anti-pattern: retrying the whole pipeline repeats both KV and legacy calls.
 Mono<CustomerView> badRetry = service
     .getForCurrentTenant(id)
     .retry(10);
 ```
 
-Mỗi retry có thể tạo subscription mới, đọc Couchbase lại và gọi legacy client lần nữa. Nếu lỗi là permission, validation, missing index hay client trả 400, retry vô nghĩa. Nếu legacy call tính phí theo lượt, hậu quả có thể nghiêm trọng.
+Each retry creates a new subscription, re-reads Couchbase, and re-invokes the legacy client. On permission, validation, missing-index, or 400 client errors, retrying is pointless—and if the legacy call bills per request, costly.
 
-### 17.1. Retry đúng phạm vi
+### 17.1. Place Retries at the Right Scope
 
-Đặt retry gần operation được phép lặp:
+Scope retries tightly to operations safe to repeat:
 
 ```java
 import java.time.Duration;
@@ -793,25 +793,25 @@ Mono<RiskScore> risk = gateway.lookup(ref)
     .retryWhen(legacyReadRetry);
 ```
 
-`isTransientLegacyReadFailure` là classifier ứng dụng phải triển khai, dựa trên exception thực tế và hợp đồng legacy API. Với read-only được xác nhận an toàn, retry hữu hạn có thể phù hợp; với side-effect, phải có idempotency.
+`isTransientLegacyReadFailure` is an application-implemented classifier based on real exceptions and the legacy API contract. For verified safe read-only calls, bounded retries can fit; for side effects, require idempotency.
 
-### 17.2. Retry budget phải tính cả queue
+### 17.2. Retry Budgets Must Include Queue Wait
 
-Nếu mỗi attempt đi vào scheduler queue rồi chạy 2 giây, ba attempts có thể vượt SLA rất xa. Mỗi attempt phải chịu admission, timeout và backoff trong **deadline tổng**. Đừng để retry storm làm nghẽn scheduler và Couchbase cùng lúc.
+If each attempt waits in the scheduler queue and runs 2 seconds, three attempts blow past SLAs. Bound each attempt with admission, native timeouts, and backoff within the **overall deadline** to avoid choking both the scheduler and Couchbase in a retry storm.
 
-### 17.3. Không che outage thành `Mono.empty()`
+### 17.3. Never Mask Outages as `Mono.empty()`
 
 ```java
-// Sai nếu risk score là bắt buộc cho quyết định.
+// Wrong when risk score is mandatory for decisions.
 Mono<RiskScore> wrong = gateway.lookup(ref)
     .onErrorResume(error -> Mono.empty());
 ```
 
-Nếu score thiếu mà service vẫn phát một customer “an toàn” mặc định, hệ thống có thể quyết định sai. Phải định nghĩa fallback/stale/default theo chính sách nghiệp vụ và ghi metric khi fallback dùng.
+If missing scores default customers to "safe," the system makes wrong decisions. Define explicit fallback/stale/default policies and emit metrics whenever fallbacks trigger.
 
-## 18. Backpressure và batch khi một item gọi blocking dependency
+## 18. Backpressure and Batches When Each Item Calls a Blocking Dependency
 
-`Flux<Customer>` có thể trả nhiều document từ SQL++:
+`Flux<Customer>` can stream many documents from SQL++:
 
 ```java
 Flux<Customer> active =
@@ -820,7 +820,7 @@ Flux<Customer> active =
     );
 ```
 
-Nếu mỗi row gọi legacy client:
+If each row calls the legacy client:
 
 ```java
 Flux<CustomerView> enriched = active
@@ -832,36 +832,36 @@ Flux<CustomerView> enriched = active
                 customer.getStatus(),
                 score.level()
             )),
-        4 // Tối đa bốn inner publishers ở pipeline này.
+        4 // At most four inner publishers active in this pipeline.
     );
 ```
 
-`flatMap(..., 4)` giúp **không fan-out toàn bộ** requests legacy trong một batch. Nó không bảo đảm toàn app chỉ có bốn legacy calls đang chạy.
+`flatMap(..., 4)` prevents **fanning out all** legacy requests at once within one batch. It does not limit the entire app to four concurrent legacy calls.
 
-### 18.1. `flatMap` không giữ nguyên thứ tự
+### 18.1. `flatMap` Does Not Preserve Order
 
-Nếu người dùng cần thứ tự giống SQL++ output, cân nhắc `flatMapSequential(mapper, concurrency)`: có thể chạy inner đồng thời nhưng phát kết quả theo thứ tự đầu vào, đổi lại có thể buffer kết quả chờ. Nếu bước xử lý phải chạy tuần tự vì side effect, `concatMap` phù hợp hơn trong **một pipeline**, nhưng không là transaction/serialization toàn hệ thống.
+When callers need SQL++ output order preserved, consider `flatMapSequential(mapper, concurrency)`: inners can run concurrently while emitting in input order, at the cost of buffering early completions. When side effects require serial execution, `concatMap` fits **one pipeline**, yet is not a system-wide transaction or lock.
 
-### 18.2. Không dùng `collectList` trên truy vấn không giới hạn
+### 18.2. Never Use `collectList` on Unbounded Queries
 
 ```java
-// Nguy hiểm nếu tenant có hàng trăm nghìn customer.
+// Dangerous if a tenant has hundreds of thousands of customers.
 Mono<java.util.List<Customer>> all = repository
     .findByTenantIdAndStatus(tenantId, "ACTIVE")
     .collectList();
 ```
 
-Nó gom toàn bộ kết quả trong RAM. `Flux` reactive không tự bảo đảm memory bounded nếu downstream gom list hoặc operator buffer quá nhiều. Muốn UI trả 20 customers, đặt **`LIMIT 20` tại SQL++**, projection và index phù hợp.
+This gathers the whole result set in RAM. A reactive `Flux` does not bound memory automatically if downstream collects into lists or buffers excessively. For a 20-customer UI, put **`LIMIT 20` in SQL++**, with appropriate projections and indexes.
 
-### 18.3. Không xem `limitRate` là rate limiter toàn app
+### 18.3. Never Treat `limitRate` as an App-Wide Rate Limiter
 
-`Flux.limitRate(n)` điều chỉnh demand upstream trong Reactor, không tự tạo token bucket hay giới hạn QPS tổng instance. Cần admission/quota khi có nhiều concurrent WebFlux requests.
+`Flux.limitRate(n)` shapes upstream demand within Reactor; it is neither a token bucket nor an instance-wide QPS cap. Use admission/quotas across concurrent WebFlux requests.
 
-## 19. SQL++: giảm dữ liệu tại server trước khi gọi legacy service
+## 19. SQL++: Shrink Data at the Server Before Calling Legacy Services
 
-Một derived query như `findByTenantIdAndStatus` thường dùng SQL++/secondary index, không phải KV get theo ID. Nếu query quá rộng, hàng nghìn rows có thể dẫn tới hàng nghìn blocking legacy calls.
+A derived query like `findByTenantIdAndStatus` typically uses SQL++/secondary indexes, not KV gets by ID. An overly broad query returning thousands of rows triggers thousands of blocking legacy calls.
 
-SQL++ minh họa cho một trang:
+Illustrative SQL++ for one page:
 
 ```sql
 SELECT c.customer_code, c.display_name, c.status, c.legacy_ref
@@ -872,9 +872,9 @@ ORDER BY c.customer_code ASC
 LIMIT $pageSize;
 ```
 
-Đây là SQL++ **minh họa ý định**, không phải statement Spring Data sinh nguyên văn. Nếu mapping trực tiếp vào entity, có thể cần ID/CAS/type metadata; projection DTO cần cấu hình và mapping tương ứng.
+This SQL++ **illustrates intent**, not literal generated Spring Data SQL++. Entity mapping may require ID/CAS/type metadata; DTO projections need matching config and mapping.
 
-### 19.1. Index mẫu
+### 19.1. Sample Index
 
 ```sql
 CREATE INDEX ix_customers_tenant_status_code
@@ -885,9 +885,9 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-Dùng `EXPLAIN` cho câu query thực thi để xác minh index scan/fetch/sort. Một index tồn tại không bảo đảm planner dùng nó; Spring Data có thể thêm type discriminator hoặc predicate khác.
+Run `EXPLAIN` on the actual executed query to verify index scans/fetches/sorts. Existing indexes are not guaranteed chosen; Spring Data may add type discriminators or extra predicates.
 
-### 19.2. `take(20)` không tự thêm `LIMIT 20`
+### 19.2. `take(20)` Does Not Inject `LIMIT 20`
 
 ```java
 Flux<Customer> preview = repository
@@ -895,15 +895,15 @@ Flux<Customer> preview = repository
     .take(20);
 ```
 
-`take` giới hạn item downstream và có thể cancel upstream khi đủ, **không bảo đảm** Couchbase Server chỉ scan/sort 20 rows. Khi mỗi row còn kích hoạt blocking legacy call, query-side LIMIT và admission ở app đều cần thiết.
+`take` caps downstream items and may cancel upstream once satisfied, yet **does not guarantee** Couchbase Server only scanned/sorted 20 rows. When every row also triggers a blocking legacy call, both query-side `LIMIT` and app-level admission control are necessary.
 
-### 19.3. KV tra theo ID khác SQL++ query
+### 19.3. KV Lookups by ID Differ from SQL++ Queries
 
-`findById(id)` thông thường là một KV lookup, không cần secondary index. Nhưng nếu một HTTP request nhận 5.000 IDs, `flatMap(repo::findById)` vẫn cần giới hạn đồng thời; và nếu sau mỗi KV get còn gọi legacy blocking client, cần cap **cả hai tài nguyên**, không chỉ Couchbase.
+`findById(id)` is normally a KV lookup requiring no secondary index. Still, an HTTP request sending 5,000 IDs to `flatMap(repo::findById)` needs concurrency bounds; and if every KV get triggers a legacy blocking call, cap **both resources**, not just Couchbase.
 
-## 20. WebClient thay vì `RestTemplate` khi có thể
+## 20. Prefer `WebClient` Over `RestTemplate` Whenever Possible
 
-Nếu phụ thuộc legacy thực ra là một HTTP service hỗ trợ giao thức bình thường, cân nhắc thay client đồng bộ bằng Spring `WebClient` non-blocking:
+If the legacy dependency is actually an HTTP service over standard protocols, consider replacing the synchronous client with non-blocking Spring `WebClient`:
 
 ```java
 package example.crm;
@@ -933,35 +933,35 @@ public final class RiskWebClientGateway {
 }
 ```
 
-Cấu hình `WebClient` gồm base URL, authentication, connection/read/response timeouts và error mapping theo deployment. Ví dụ không khẳng định `retrieve()` có đủ retry/circuit breaker hay mọi response lỗi đã được dịch thành domain error.
+Configure `WebClient` with base URL, authentication, connection/read/response timeouts, and error mapping per deployment. This example does not imply `retrieve()` alone includes retries/circuit breakers or translates every error response into domain errors.
 
-### 20.1. WebClient không bắt buộc chuyển sang boundedElastic
+### 20.1. `WebClient` Does Not Need `boundedElastic`
 
-`WebClient` dùng connector non-blocking phù hợp thì I/O của nó không cần bọc bằng `fromCallable`. Việc dùng `boundedElastic` cho mọi call `WebClient` không biến backend nhanh hơn, còn có thể gây scheduling không cần thiết.
+When `WebClient` uses a proper non-blocking connector, its I/O should not be wrapped in `fromCallable`. Putting `WebClient` calls on `boundedElastic` makes the backend no faster and adds needless scheduling overhead.
 
-### 20.2. Blocking client chỉ là đường tạm/được kiểm soát
+### 20.2. Blocking Clients Are a Temporary or Controlled Bridge
 
-Khi không thể thay SDK HTTP/JDBC/PDF writer blocking vì ràng buộc phiên bản/hệ thống, adapter boundedElastic là cách tương thích. Nhưng nên ghi rõ owner, timeout, concurrency và kế hoạch thay thế khi phụ thuộc non-blocking sẵn có.
+When version or system constraints forbid replacing a blocking HTTP/JDBC/PDF SDK, a `boundedElastic` adapter provides compatibility. Document the owner, timeouts, concurrency caps, and migration plan for when a non-blocking alternative becomes available.
 
-## 21. Tích hợp JDBC, file và CPU work
+## 21. Integrating JDBC, File I/O, and CPU-Bound Work
 
-Ba nhóm công việc cần xử lý khác nhau:
+Three categories require distinct handling:
 
-### 21.1. JDBC blocking
+### 21.1. Blocking JDBC
 
-Một thư viện JDBC đồng bộ có thể chờ connection pool và database I/O. Có thể cô lập bằng `fromCallable(...).subscribeOn(dedicatedScheduler)` nếu chưa thể đổi, đồng thời cần **pool size và timeout ngay ở JDBC**. Bounded scheduler không thay connection pool; nhiều threads có thể chờ pool rồi khiến cả hai queue tăng.
+A synchronous JDBC library waits on connection pools and database I/O. If it cannot yet be replaced, isolate via `fromCallable(...).subscribeOn(dedicatedScheduler)` while configuring **pool sizes and timeouts inside JDBC itself**. A bounded scheduler does not replace a connection pool; excess threads just wait on the pool while both queues grow.
 
-Nếu backend/driver hỗ trợ API reactive như R2DBC và yêu cầu phù hợp, cân nhắc migrate có kiểm soát. Không mặc định mọi JDBC transaction và Couchbase transaction trở thành một transaction nguyên tử chỉ vì cùng nằm trong một `Mono`.
+If your database/driver supports reactive APIs like R2DBC and requirements fit, consider a controlled migration. Never assume a JDBC transaction and a Couchbase transaction merge atomically simply by sharing a `Mono`.
 
-### 21.2. File/PDF export blocking
+### 21.2. Blocking File/PDF Exports
 
-Với `Files.readAllBytes`, PDF generation hoặc thư viện ghi ZIP đồng bộ, offload khi có blocking/CPU đáng kể và giới hạn tổng bytes/file size. Chỉ dùng boundedElastic không bảo đảm memory bounded: một `byte[]` vài GB vẫn nguy hiểm.
+For `Files.readAllBytes`, PDF generation, or synchronous ZIP writers, offload heavy blocking/CPU work and cap total bytes/file sizes. `boundedElastic` alone does not bound RAM: a multi-gigabyte `byte[]` still crashes the heap.
 
-Đối với export lớn, cân nhắc pipeline theo batch, output streaming có quản lý resource và job bền vững với checkpoint. Nếu user disconnect, việc dừng ghi file phải dựa vào contract của thư viện file I/O; cancel Reactor không luôn interrupt hoạt động đã bắt đầu.
+For large exports, use batched pipelines, resource-managed streaming outputs, and durable checkpointed jobs. Stopping file writes on user disconnect depends on the file I/O library's contract; Reactor cancellation does not always interrupt in-flight writes.
 
-### 21.3. Tác vụ CPU-bound
+### 21.3. CPU-Bound Tasks
 
-Mã hóa nặng, hình ảnh, nén hoặc phép tính lớn có thể chiếm CPU lâu mà không blocking I/O. Có thể dùng `Schedulers.parallel()` cho phần CPU phù hợp và concurrency cap, nhưng đừng dùng nó để chờ socket hoặc lock.
+Heavy encryption, image encoding, compression, or large computations burn CPU without blocking on I/O. Use `Schedulers.parallel()` with concurrency caps for pure CPU work, never for waiting on sockets or locks.
 
 ```java
 Mono<ReportDigest> digest = Mono.fromCallable(
@@ -970,13 +970,13 @@ Mono<ReportDigest> digest = Mono.fromCallable(
     .subscribeOn(Schedulers.parallel());
 ```
 
-`ReportDigest` và `heavyCpuDigest` là API minh họa; chỉ phù hợp khi tác vụ tính toán được kiểm soát. Không đẩy 10.000 CPU-heavy tasks cùng lúc rồi kỳ vọng `parallel()` tự xử lý overload.
+`ReportDigest` and `heavyCpuDigest` are illustrative APIs suitable only when compute work is bounded. Never dump 10,000 heavy CPU tasks concurrently expecting `parallel()` to cure overload.
 
-## 22. Khi thư viện đã có API asynchronous
+## 22. When a Library Already Provides an Asynchronous API
 
-Một số SDK trả `CompletableFuture<T>` hoặc `CompletionStage<T>` không blocking. Khi đó nên **chuyển đổi completion signal**, không gọi `get()` trên Future ở event loop.
+Some SDKs return non-blocking `CompletableFuture<T>` or `CompletionStage<T>`. **Bridge the completion signal** instead of calling `get()` on the event loop.
 
-Sai:
+Wrong:
 
 ```java
 // Anti-pattern: blocking wait.
@@ -985,134 +985,134 @@ Mono<RiskScore> wrong = Mono.fromCallable(() ->
 );
 ```
 
-Đoạn này có thể cần boundedElastic để không chặn event loop, nhưng tạo một thread chờ Future không cần thiết nếu có adapter bất đồng bộ.
+This might avoid blocking the event loop if placed on `boundedElastic`, yet dedicating a thread just to await a Future wastes threads when an async adapter exists.
 
-Ví dụ ý tưởng cho API hoàn toàn async:
+Conceptual pattern for a genuinely async API:
 
 ```java
-// Kiểm tra overload từ Future/Supplier theo Reactor version.
+// Check Future/Supplier overloads for your Reactor version.
 Mono<RiskScore> async = Mono.fromFuture(
     () -> legacyAsyncClient.lookup(ref)
 );
 ```
 
-`legacyAsyncClient.lookup` được giả định trả `CompletableFuture<RiskScore>` không chặn. Cần kiểm tra thời điểm bắt đầu Future, khả năng cancel/timeout và semantics của API. Một SDK có tên "async" vẫn có thể làm synchronous setup/blocking trong lời gọi tạo Future; cần profiling khi nghi ngờ.
+`legacyAsyncClient.lookup` is assumed to return a non-blocking `CompletableFuture<RiskScore>`. Verify when the Future starts executing, cancel/timeout support, and API semantics. Some SDKs labeled "async" still perform synchronous blocking setup before returning the Future; profile when in doubt.
 
-### 22.1. Không tự block Future để “chuyển về Mono”
+### 22.1. Never Block a Future to "Convert It to Mono"
 
-`Mono.fromFuture` hoặc `Mono.fromCompletionStage` theo Reactor release giúp compose kết quả bất đồng bộ. Đừng dùng `future.join()` trong `map`/`flatMap` rồi xem đó là reactive vì cuối cùng return `Mono`.
+`Mono.fromFuture` or `Mono.fromCompletionStage` (per Reactor release) composes async results cleanly. Never call `future.join()` inside `map`/`flatMap` and call it reactive just because the method returns `Mono`.
 
-### 22.2. Async ≠ không giới hạn
+### 22.2. Async ≠ Unbounded
 
-Future-based API có thể tạo hàng nghìn requests ngay khi được gọi. Vẫn cần concurrency/admission, deadline và bộ nhớ có giới hạn. Tương tự, Couchbase Java SDK reactive không có nghĩa SQL++ query có thể chạy vô hạn mà cluster không quá tải.
+Future-based APIs can fire thousands of requests instantaneously. You still need concurrency/admission caps, deadlines, and memory bounds. Similarly, reactive Couchbase Java SDK does not let SQL++ queries run unbounded without overloading the cluster.
 
-## 23. Giữ đúng vòng đời Spring Data Couchbase transaction
+## 23. Preserving Spring Data Couchbase Transaction Lifecycles
 
-Một service có thể cần transaction nhiều document và đồng thời tra một thư viện legacy:
+A service might need a multi-document transaction while also consulting a legacy library:
 
 ```text
 Couchbase transaction attempt
-   -> đọc và ghi document Couchbase bằng API transaction-aware
+   -> read and write Couchbase documents via transaction-aware API
    -> commit
 
 External legacy service
-   -> KHÔNG nằm trong cùng Couchbase transaction theo mặc định
+   -> NOT part of the Couchbase transaction by default
 ```
 
-**Không** gọi blocking legacy HTTP bên trong transaction attempt kéo dài nếu không cần thiết: nó giữ transaction sống lâu, tăng khả năng expiry/conflict. Nếu một yêu cầu cần phối hợp nhiều hệ thống, cân nhắc saga/outbox/idempotency và định nghĩa failure semantics.
+**Do not** make slow blocking legacy HTTP calls inside an open transaction attempt unless unavoidable: it stretches transaction duration and raises expiry/conflict rates. When workflows span multiple systems, use saga/outbox/idempotency patterns with explicit failure semantics.
 
-### 23.1. `@Transactional` không phải phép màu
+### 23.1. `@Transactional` Is Not Magic
 
-Spring `@Transactional`/`TransactionalOperator` chỉ có ý nghĩa với transaction manager/resource integration tương thích. Gắn annotation vào một method WebFlux không tự làm mọi `repository.save`, Couchbase SDK call, JDBC và legacy HTTP call trở thành một transaction chung.
+Spring `@Transactional`/`TransactionalOperator` only works with a compatible transaction manager and resource integration. Putting `@Transactional` on a WebFlux method does not combine `repository.save`, Couchbase SDK calls, JDBC, and legacy HTTP calls into one atomic transaction.
 
-### 23.2. Callback transaction có thể bị retry
+### 23.2. Transaction Callbacks Can Retry
 
-Transaction engine có thể retry attempt theo SDK/version. Nếu đặt legacy call có side effect trong callback, nó có thể chạy nhiều lần; một email, thanh toán hoặc external mutation không tự rollback cùng Couchbase. Dùng idempotency key ổn định và outbox/compensation nếu nghiệp vụ yêu cầu.
+The transaction engine can retry attempts per SDK/version. Putting legacy calls with side effects inside the callback can run them multiple times; emails, payments, and external mutations do not roll back alongside Couchbase. Use stable idempotency keys and outboxes/compensation as required.
 
-### 23.3. Reactor Context khác SDK transaction attempt context
+### 23.3. Reactor Context Differs from SDK Transaction Attempt Context
 
-`Reactor Context` truyền metadata theo subscriber; transaction attempt context của Couchbase SDK quản lý operation tham gia giao dịch. Không tự đặt `Context.of("tx", ...)` rồi xem operation repository thường đã tham gia SDK transaction.
+`Reactor Context` carries subscriber metadata; Couchbase SDK's transaction attempt context governs operations enlisted in a transaction. Never set `Context.of("tx", ...)` expecting regular repository calls to join an SDK transaction.
 
-## 24. CAS, TTL và auditing khi kết hợp API blocking
+## 24. CAS, TTL, and Auditing When Mixing Blocking APIs
 
-### 24.1. CAS bảo vệ update cạnh tranh
+### 24.1. CAS Protects Concurrent Updates
 
-`@Version` trên entity có thể giúp phát hiện xung đột CAS khi Spring Data Couchbase thực sự dùng optimistic locking cho đường save. Nếu legacy call chạy lâu giữa `findById` và `save`, nhiều thao tác khác có thể sửa document trong khoảng đó.
+`@Version` on an entity detects CAS conflicts when Spring Data Couchbase enforces optimistic locking on that save path. When a slow legacy call runs between `findById` and `save`, concurrent requests have a wider window to modify the document.
 
 ```java
 Mono<Customer> updateAfterExternalCheck = repository.findById(id)
     .flatMap(customer ->
         gateway.lookup(customer.getLegacyRef())
             .flatMap(score -> {
-                // Validate quyền/trạng thái và version trước khi save.
-                // Kiểu cập nhật Customer lược bỏ ở ví dụ này.
+                // Validate permissions/state and version before saving.
+                // Customer mutation fields omitted in this example.
                 return repository.save(customer);
             })
     );
 ```
 
-Đây chỉ là **khung** cho thấy khoảng thời gian chờ, không phải workflow cập nhật đúng: còn thiếu entity setter, rules, authorization và idempotency. Với nghiệp vụ nhạy cảm, tránh đọc một document rồi chờ lâu mới ghi; có thể xác minh lại trạng thái/CAS hoặc thiết kế lại transaction boundary.
+This is only a **skeleton** highlighting the wait window, not a complete update workflow: it omits setters, rules, authorization, and idempotency. For sensitive flows, avoid reading a document and waiting long before writing; re-verify state/CAS or redesign transaction boundaries.
 
-### 24.2. TTL có thể hết hạn trong lúc chờ
+### 24.2. TTL Can Expire While Waiting
 
-Document có TTL có thể biến mất sau khi KV read nhưng trước update, hoặc khi request đang chờ scheduler queue. Không chuyển lỗi/not-found thành một upsert “tạo lại” nếu nghiệp vụ không cho phép. Cần kiểm tra expiration và các behavior giữ/đặt lại TTL của mutation theo API/version.
+Documents with TTL can vanish after a KV read and before an update, or while waiting in a scheduler queue. Never turn errors/not-found into an upsert that "recreates" the document unless business rules permit. Check expiration and mutation TTL preservation/reset behavior for your API/version.
 
-### 24.3. Auditing lấy actor đúng context
+### 24.3. Auditing Reads the Actor from the Right Context
 
-Nếu entity dùng `@LastModifiedBy`/`@LastModifiedDate`, cần xác minh auditing callback được Spring Data Couchbase version hỗ trợ ở reactive path. Cô lập blocking library trên scheduler không tự truyền `SecurityContextHolder` ThreadLocal; hãy lấy actor từ reactive security context và truyền dữ liệu đã xác thực vào service, hoặc dùng `ReactiveAuditorAware` khi integration thật sự hỗ trợ.
+If the entity uses `@LastModifiedBy`/`@LastModifiedDate`, verify your Spring Data Couchbase version supports auditing callbacks on reactive paths. Isolating a blocking library onto a scheduler does not propagate `SecurityContextHolder` ThreadLocal automatically; extract the actor from reactive security context and pass verified data to services, or use `ReactiveAuditorAware` where genuinely supported.
 
-### 24.4. Không dùng scheduler để che lỗi bảo mật
+### 24.4. Never Use Schedulers to Mask Security Bugs
 
-Nếu blocking SDK cần tenant/credential, không nên lấy tenant từ một `ThreadLocal` không được propagate rồi fallback mọi missing tenant thành `SYSTEM`. Điều đó có thể làm request chạy bằng quyền quá rộng. Fail closed với actor/tenant thiếu và kiểm chứng source của context.
+If a blocking SDK needs tenant/credentials, never read tenant from an unpropagated `ThreadLocal` and fall back missing tenants to `SYSTEM`. That runs requests with overbroad privileges. Fail closed on missing actors/tenants and verify context provenance.
 
-## 25. Quan sát event loop, worker pool và Couchbase
+## 25. Observing the Event Loop, Worker Pools, and Couchbase
 
-Để biết offload có hiệu quả hay chỉ chuyển nghẽn sang nơi khác, cần đo ở nhiều tầng:
+To tell whether offloading helped or merely moved a bottleneck, measure across layers:
 
-| Tầng | Chỉ số/dấu hiệu | Ý nghĩa |
+| Layer | Metrics/signals | Meaning |
 | --- | --- | --- |
-| HTTP/WebFlux | Requests active, p50/p95/p99, 4xx/5xx, client disconnect | SLO và áp lực đầu vào. |
-| Event loop | Event-loop pending tasks/latency, thread stack, slow callback | Có code blocking trên event loop không? |
-| Legacy scheduler | Active tasks, queued tasks, worker saturation, rejected tasks | Có chuyển nghẽn sang queue mới không? |
-| Legacy client | Connect/read timeout, latency, retries, pool exhaustion | Nguồn blocking chậm vì đâu? |
-| Couchbase SDK | KV/query latency, timeout, retried ops, request diagnostics | Có lỗi I/O hoặc retry storm riêng không? |
-| Query/Index Service | Query plan, scans, rows/bytes, CPU và index load | Có SQL++ thiếu index/limit không? |
-| Security/context | Missing actor/tenant, unauthorized attempts | Có mất ngữ cảnh khi chuyển scheduler không? |
-| Mutation | CAS conflicts, unknown outcomes, duplicate commands | Retry/cancel có gây sai dữ liệu không? |
-| Memory | Heap/GC, payload size, buffers, queue depth | Có `collectList`/buffer hoặc queue tăng không? |
+| HTTP/WebFlux | Active requests, p50/p95/p99, 4xx/5xx, client disconnects | SLAs and ingress pressure. |
+| Event loop | Event-loop pending tasks/latency, thread stacks, slow callbacks | Is code blocking the event loop? |
+| Legacy scheduler | Active tasks, queued tasks, worker saturation, rejected tasks | Did bottlenecks shift to a new queue? |
+| Legacy client | Connect/read timeouts, latency, retries, pool exhaustion | Why is the blocking dependency slow? |
+| Couchbase SDK | KV/query latency, timeouts, retried ops, request diagnostics | Separate I/O errors or retry storms. |
+| Query/Index Service | Query plans, scans, rows/bytes, CPU and index load | Missing SQL++ indexes or limits? |
+| Security/context | Missing actor/tenant, unauthorized attempts | Context lost across scheduler hops? |
+| Mutations | CAS conflicts, unknown outcomes, duplicate commands | Are retries/cancels corrupting data? |
+| Memory | Heap/GC, payload sizes, buffers, queue depths | Are `collectList`/buffers/queues growing? |
 
-Tên metric cụ thể phụ thuộc Reactor, Spring Boot/Micrometer, Netty, Couchbase SDK/Server và công cụ quan sát được bật. Bảng diễn đạt **bằng chứng cần tìm**, không khẳng định mọi metric đều có sẵn trong mọi release.
+Exact metric names depend on Reactor, Spring Boot/Micrometer, Netty, Couchbase SDK/Server, and enabled telemetry. This table lists **what evidence to gather**, not a claim every release exposes every metric identically.
 
-### 25.1. Đo total latency và blocking-call latency riêng
+### 25.1. Measure Total Latency Separately from Blocking-Call Latency
 
-Nếu `legacyClient.lookupScore` mất 40 ms nhưng HTTP endpoint mất 2 giây, nguyên nhân có thể ở queue scheduler, KV read, auth, serialization hoặc contention. Đừng chỉ tăng `boundedElastic` threads khi chưa đo phân đoạn.
+If `legacyClient.lookupScore` takes 40 ms while the HTTP endpoint takes 2 seconds, the delay may lie in scheduler queues, KV reads, auth, serialization, or contention. Never bump `boundedElastic` threads blindly before measuring each segment.
 
-### 25.2. Không log dữ liệu nhạy cảm
+### 25.2. Never Log Sensitive Data
 
-Ghi correlation ID, loại operation, queue wait, elapsed time, exception class đã phân loại và bounded payload size; tránh ghi customer JSON, token, full SQL++ bind params hoặc thông tin chéo tenant.
+Log correlation IDs, operation types, queue wait, elapsed time, classified exception types, and bounded payload sizes; avoid logging customer JSON, tokens, full SQL++ bind params, or cross-tenant data.
 
-## 26. Phát hiện blocking: profiling và BlockHound
+## 26. Detecting Blocking: Profiling and BlockHound
 
-Một hướng kiểm tra là:
+Practical ways to detect blocking:
 
-- Dùng thread dump/profiler để phát hiện event-loop threads đang chờ network/file/lock.
-- Xem tracing/timing theo từng operator và external client.
-- Quan sát event-loop latency, Netty metrics và slow callback.
-- Dùng **BlockHound** trong môi trường test nếu tương thích reactor/JDK/dependencies và được cấu hình đúng.
+- Take thread dumps or run a profiler to spot event-loop threads waiting on network, files, or locks.
+- Inspect per-operator and external-client timings/traces.
+- Monitor event-loop latency, Netty metrics, and slow callbacks.
+- Run **BlockHound** in test environments when compatible with your Reactor/JDK/dependencies and properly configured.
 
-**BlockHound** là công cụ có thể phát hiện một số blocking call trên thread được đánh dấu non-blocking. Nó không phát hiện mọi tình huống, có thể cần allowlist cho library thực sự an toàn và có ràng buộc tương thích phiên bản.
+**BlockHound** detects certain blocking calls on threads marked non-blocking. It does not catch every scenario, may need allowlists for known-safe libraries, and has version compatibility constraints.
 
-### 26.1. Không coi BlockHound PASS là chứng minh mọi API non-blocking
+### 26.1. Never Treat Passing BlockHound as Proof Everything Is Safe
 
-Một thư viện blocking có thể chạy trên boundedElastic nên BlockHound không báo lỗi — điều này đúng nếu offload đã có chủ đích, nhưng nó không chứng minh scheduler không đầy hoặc legacy client có timeout an toàn.
+A blocking library running on `boundedElastic` passes BlockHound—which is expected when offloading deliberately—yet proves neither that the scheduler won't saturate nor that the legacy client has safe timeouts.
 
-### 26.2. Không dùng `Thread.sleep` làm “test chịu tải”
+### 26.2. Never Use `Thread.sleep` as a "Load Test"
 
-Sleep trong unit test có thể giúp quan sát một thread bị chặn nhưng rất dễ flaky và làm chậm suite. Để đo tải thật, dùng tool load test/circuit breaker/connection timeouts và một stub server có kiểm soát trên môi trường test, thay vì race với `Thread.sleep` tùy ý.
+Sleeping in unit tests helps visualize a blocked thread yet makes suites slow and flaky. For real load validation, use load-testing tools, circuit breakers, connection timeouts, and a controlled stub server in a test environment rather than racing arbitrary `Thread.sleep` calls.
 
-## 27. Unit test adapter: chỉ chạy khi subscribe
+## 27. Unit Testing Adapters: Execution Only on Subscribe
 
-Ví dụ test dùng một scheduler riêng và một fake client đếm số lần gọi:
+Test using a dedicated scheduler and a fake client counting calls:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1161,31 +1161,31 @@ class LegacyRiskGatewayTest {
 }
 ```
 
-`LegacyRiskClient` là interface minh họa ở mục 10. Test xác minh callable **chưa chạy khi assembly**, chỉ chạy khi có subscription, và được chạy ở scheduler được chỉ định. Đây là unit test scheduler, **không phải benchmark** chứng minh legacy library có thể chạy 8 threads hoặc Couchbase response đáp ứng SLA.
+`LegacyRiskClient` is the illustrative interface from section 10. This test verifies the callable **does not run at assembly**, runs only upon subscription, and executes on the designated scheduler. This is a scheduler unit test, **not a benchmark** proving the legacy library scales to 8 threads or Couchbase responses meet SLAs.
 
-### 27.1. Test null và exception của thư viện
+### 27.1. Test Nulls and Library Exceptions
 
-Nên thêm các trường hợp:
+Also cover:
 
-- Legacy client trả `null` → `fromCallable` hoàn tất rỗng, adapter chuyển thành lỗi theo policy.
-- Legacy client ném validation exception → publisher báo error, không retry.
-- Legacy client ném lỗi transient → classifier retry nếu operation an toàn.
-- Scheduler đã dispose/reject → API trả lỗi overload rõ ràng, không biến thành not-found.
-- Subscriber cancel khi Callable chưa bắt đầu → kiểm tra queuing/cancellation theo scheduler version.
-- Caller timeout khi Callable đang block → xác minh client timeout thực sự ngăn giữ thread quá lâu, không chỉ `Mono.timeout`.
+- Legacy client returns `null` → `fromCallable` completes empty; adapter turns it into an error per policy.
+- Legacy client throws a validation exception → publisher emits error without retrying.
+- Legacy client throws a transient failure → classifier retries if operation is safe.
+- Scheduler disposed/rejecting → API returns clear overload error rather than not-found.
+- Subscriber cancels before Callable starts → check queuing/cancellation per scheduler version.
+- Caller times out while Callable blocks → confirm native client timeout frees the thread rather than relying only on `Mono.timeout`.
 
-## 28. Unit test pipeline Couchbase + legacy gateway
+## 28. Unit Testing the Couchbase + Legacy Gateway Pipeline
 
-Dùng mock hoặc fake reactive repository để kiểm tra service **chỉ gọi legacy sau khi kiểm tra tenant**.
+Use a mock or fake reactive repository to confirm the service **calls the legacy gateway only after verifying tenant authorization**.
 
-Khung minh họa:
+Illustrative skeleton:
 
 ```java
 import static org.mockito.Mockito.*;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
-// Đặt trong test class có setup mock Customer, repository, gateway.
+// Inside a test class with mocked Customer, repository, and gateway.
 when(tenantProvider.requireCurrentTenant())
     .thenReturn(Mono.just("tenant-a"));
 
@@ -1201,38 +1201,38 @@ StepVerifier.create(
 verifyNoInteractions(riskGateway);
 ```
 
-`customerBelongingToTenantB` là fixture đã seed; `service`/mock theo constructor ở mục 13. Mục tiêu là không gọi dependency blocking cho dữ liệu chưa qua authorization. Đây **không** phải source file Java độc lập; phải cấu hình Mockito/JUnit cho test thực tế.
+`customerBelongingToTenantB` is a seeded fixture; `service`/mocks follow section 13's constructor. The goal is never invoking blocking dependencies for unauthorized data. This is **not** a standalone Java file; configure Mockito/JUnit for real tests.
 
-### 28.1. Test positive path
+### 28.1. Test the Positive Path
 
-Với tenant đúng, repository phát một customer; gateway phát `Mono.just(new RiskScore("LOW",1))`; `StepVerifier` assert `CustomerView` có ID, display name và risk level mong muốn.
+With matching tenant, the repository emits a customer and the gateway emits `Mono.just(new RiskScore("LOW", 1))`; `StepVerifier` asserts `CustomerView` has the expected ID, display name, and risk level.
 
-### 28.2. Test không tự subscribe
+### 28.2. Test No Self-Subscription
 
-Dùng `AtomicInteger` trong fake repository/gateway, assert trước `StepVerifier.create(...).verify()` chưa có I/O. Kịch bản này bảo vệ khỏi việc service gọi `subscribe()` ngầm và trả một publisher không đại diện toàn bộ công việc.
+Using `AtomicInteger` inside fake repository/gateway implementations, assert zero I/O occurs before `StepVerifier.create(...).verify()`. This guards against services calling `subscribe()` behind the scenes and returning a detached publisher.
 
-## 29. Integration test WebFlux và Couchbase
+## 29. WebFlux and Couchbase Integration Testing
 
-Một bài test tích hợp cần Spring Boot WebFlux, test database Couchbase riêng, index/fixture phù hợp và stub cho legacy service. **Không chạy benchmark/thử timeout trên production**.
+An integration test needs Spring Boot WebFlux, a dedicated Couchbase test database, matching indexes/fixtures, and a stub for the legacy service. **Never run benchmarks or timeout experiments against production.**
 
-### 29.1. Kịch bản tối thiểu
+### 29.1. Minimal Scenarios
 
-| Test | Điều cần chứng minh |
+| Test | What to verify |
 | --- | --- |
-| Đọc theo ID hợp lệ | `Mono<ResponseEntity<CustomerView>>` trả kết quả đúng tenant. |
-| Không tồn tại/khác tenant | Trả not-found hoặc forbidden theo chính sách, không gọi legacy. |
-| Legacy client chậm | Event loop không bị chặn; p95/p99 còn trong SLA hoặc fail-fast đúng. |
-| Scheduler saturated | Có rejection/admission, không tăng queue/RAM vô hạn. |
-| Client ngắt kết nối | Không tự tuyên bố blocking call/SDK đã dừng ngay. |
-| Legacy timeout thực | Thread được giải phóng theo timeout library, không chỉ Reactor error. |
-| KV lỗi/timeout | Không trả dữ liệu giả, phân loại 5xx/timeout. |
-| SQL++ query theo status | Có index/`LIMIT` server-side và không gọi legacy vô hạn. |
-| Concurrent tenants | Quota/authorization và không có dữ liệu chéo tenant. |
-| Request retry | Không tạo trùng mutation nếu có đường ghi. |
-| TTL và CAS | Outcome phù hợp khi document hết hạn hoặc bị sửa cạnh tranh. |
-| Transaction/audit nếu có | Không tạo cảm giác hai hệ thống cùng một transaction. |
+| Read valid ID | `Mono<ResponseEntity<CustomerView>>` returns right tenant's data. |
+| Missing/wrong tenant | Returns not-found or forbidden per policy without calling legacy. |
+| Slow legacy client | Event loop stays unblocked; p95/p99 stays within SLA or fails fast cleanly. |
+| Scheduler saturated | Clean admission rejection without unbounded queue/RAM growth. |
+| Client disconnects | Never assume blocking calls or SDK halted instantaneously. |
+| Native legacy timeout | Thread freed by library timeout, not just Reactor error. |
+| KV error/timeout | No fabricated data; properly classified 5xx/timeout. |
+| SQL++ status query | Server-side index/`LIMIT`, avoiding unbounded legacy calls. |
+| Concurrent tenants | Quotas/authorization hold with zero cross-tenant leakage. |
+| Request retries | No duplicate mutations on write paths. |
+| TTL and CAS | Proper outcomes on expired documents or concurrent edits. |
+| Transactions/audits if present | No illusion that two systems share one transaction. |
 
-### 29.2. Khung repository integration test
+### 29.2. Repository Integration Test Skeleton
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1262,183 +1262,183 @@ class ReactiveCustomerRepositoryIT {
 }
 ```
 
-Test cần cluster/credentials/test collection/fixture. Nó không tự kiểm chứng event-loop scheduling; dùng fake/stub và integration/load test riêng để kiểm tra legacy adapter.
+This requires a test cluster, credentials, test collection, and fixtures. It does not automatically verify event-loop scheduling; pair with fakes/stubs and dedicated integration/load tests for the legacy adapter.
 
-### 29.3. `WebTestClient` cho HTTP behavior
+### 29.3. `WebTestClient` for HTTP Behavior
 
-`WebTestClient` có thể kiểm tra status/body của controller reactive trong test configuration. Nhưng một test HTTP 200 không chứng minh event loop chưa từng bị block. Cần profiling/metrics hoặc test với stub slow dependency, xác minh nhiều concurrent requests vẫn có độ trễ chấp nhận được.
+`WebTestClient` can test reactive controller statuses and bodies in test setups. Yet a single HTTP 200 never proves the event loop was never blocked. Use profiling/metrics or tests with a slow stub dependency confirming multiple concurrent requests retain acceptable latency.
 
-## 30. Lỗi và response: đừng che timeout thành 404
+## 30. Errors and Responses: Never Mask Timeouts as 404
 
-Một API cần ánh xạ lỗi rõ ràng:
+An API needs explicit error mapping:
 
-| Lỗi | Response thường xem xét |
+| Error | Typical HTTP response to consider |
 | --- | --- |
-| Input ID sai | 400 Bad Request |
-| Document không tồn tại theo policy | 404 Not Found |
-| Không được quyền | 403 hoặc 404 theo chính sách bảo mật |
-| External legacy client trả lỗi 4xx có ý nghĩa nghiệp vụ | Map sang domain error phù hợp; không retry mù quáng |
-| Legacy dependency unavailable | 502 Bad Gateway hoặc 503 Service Unavailable |
-| Deadline vượt | 504 Gateway Timeout tùy kiến trúc |
-| Scheduler/bulkhead quá tải | 503 hoặc 429 theo quota/overload policy |
-| CAS conflict trên update | 409 Conflict |
-| SQL++ syntax/index error | Lỗi hệ thống kèm correlation ID, không lộ raw query |
+| Invalid ID input | 400 Bad Request |
+| Document missing per policy | 404 Not Found |
+| Unauthorized | 403 or 404 per security policy |
+| Legacy client returns domain 4xx | Map to suitable domain error; do not retry blindly |
+| Legacy dependency unavailable | 502 Bad Gateway or 503 Service Unavailable |
+| Deadline exceeded | 504 Gateway Timeout per architecture |
+| Scheduler/bulkhead overloaded | 503 or 429 per quota/overload policy |
+| CAS conflict on update | 409 Conflict |
+| SQL++ syntax/index error | System error with correlation ID; never expose raw query |
 
-Không có ánh xạ tự động chỉ vì `Mono` báo `RejectedExecutionException`. Tầng exception handler (ví dụ `@RestControllerAdvice`) cần gắn code và thông báo phù hợp.
+`Mono` emitting `RejectedExecutionException` produces no automatic mapping. An exception handler (such as `@RestControllerAdvice`) must assign appropriate codes and messages.
 
-### 30.1. Fallback chỉ khi business chấp nhận
+### 30.1. Fallbacks Only When Business Rules Allow
 
-Nếu risk score không có, fallback cache có thể stale. Với UI mang tính tham khảo có thể gắn nhãn `source=cache`/`asOf`; với quyết định cấp tín dụng, quyền truy cập hoặc thanh toán, dữ liệu cũ có thể không chấp nhận được. Không dùng `onErrorResume(error -> Mono.just(defaultRisk))` khi chưa có chính sách.
+When risk score is unavailable, a cache fallback may be stale. Informational UIs can label `source=cache`/`asOf`; credit approval, authorization, or payment decisions may forbid stale data. Never add `onErrorResume(error -> Mono.just(defaultRisk))` without an approved policy.
 
-## 31. Những sai lầm thường gặp
+## 31. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why it is dangerous | Fix |
 | --- | --- | --- |
-| `Mono.just(blockingClient.call())` | Blocking chạy trước khi Mono được tạo. | `fromCallable` + `subscribeOn`. |
-| `Mono.defer` nhưng không scheduler | Lazy nhưng vẫn chặn thread subscribe. | Offload đúng nguồn blocking. |
-| Blocking trong `map` trên event loop | Giữ event-loop thread. | Cô lập adapter hoặc `publishOn` đúng vị trí. |
-| `publishOn` sau blocking `map` | Chuyển thread quá muộn. | Đặt trước hoặc bọc callable. |
-| `block()` trong WebFlux controller | Chặn event loop/mất lifecycle. | Return publisher. |
-| `Future.get()` trong `map` | Chờ đồng bộ dù future đã async. | `fromFuture`/`fromCompletionStage`. |
-| `subscribe()` trong service | Tách request owner/context/error. | Compose `flatMap`/`then`. |
-| Mỗi request tạo một scheduler | Cạn threads/resource leaks. | Scheduler bean chia sẻ. |
-| Chỉ thêm boundedElastic, không có cap | Saturation chuyển sang queue. | Admission/concurrency/quota/deadline. |
-| Dùng `Schedulers.parallel()` cho blocking HTTP/JDBC | Chiếm CPU workers. | BoundedElastic hoặc async API thật. |
-| Chạy cả repository reactive trên boundedElastic vô cớ | Context switch, không tăng năng lực Server. | Chỉ offload blocking. |
-| `Mono.timeout` được xem là interrupt bảo đảm | Thread/socket có thể còn bị giữ. | Timeout ở chính library. |
-| Retry toàn service nhiều lần | Lặp KV query và external call. | Retry có điều kiện đúng phạm vi. |
-| `flatMap(..., 4)` được xem là cap toàn app | Mỗi request có operator riêng. | Shared bulkhead và quota. |
-| `collectList` query không giới hạn | Tăng RAM. | Query-side LIMIT, paging/streaming. |
-| `take(10)` được xem là SQL++ LIMIT | Server vẫn có thể scan/sort nhiều. | `WHERE`/`ORDER BY`/`LIMIT` và index. |
-| Tin tenant từ request header | Có thể lộ dữ liệu chéo tenant. | Security context và auth. |
-| Dùng ThreadLocal thay Reactor Context | Mất/sai context khi đổi scheduler. | ReactiveSecurityContextHolder. |
-| Coi hai `flatMap` là transaction | Không có all-or-nothing. | Transaction/outbox nếu cần. |
-| Tin cancel là rollback mutation | Couchbase có thể đã commit. | CAS/idempotency và xác minh outcome. |
-| Chỉ test HTTP 200 | Không phát hiện event-loop blocking. | Scheduler tests, profiling, load test. |
+| `Mono.just(blockingClient.call())` | Blocking runs before Mono is constructed. | `fromCallable` + `subscribeOn`. |
+| `Mono.defer` without a scheduler | Lazy, yet still blocks the subscribing thread. | Offload the blocking source. |
+| Blocking inside `map` on the event loop | Ties up event-loop threads. | Isolate in an adapter or place `publishOn` properly. |
+| `publishOn` after a blocking `map` | Switches threads too late. | Place before, or wrap in `fromCallable`. |
+| `block()` inside WebFlux controllers | Blocks event loop and breaks lifecycle. | Return the publisher. |
+| `Future.get()` inside `map` | Synchronously waits on an async future. | `fromFuture`/`fromCompletionStage`. |
+| `subscribe()` inside services | Detaches request owner/context/errors. | Compose via `flatMap`/`then`. |
+| Creating a scheduler per request | Exhausts threads and leaks resources. | Shared scheduler bean. |
+| Adding `boundedElastic` with no cap | Shifts saturation into queues. | Admission, concurrency caps, quotas, deadlines. |
+| Using `Schedulers.parallel()` for blocking HTTP/JDBC | Starves CPU workers. | Use `boundedElastic` or real async APIs. |
+| Running already-reactive repositories on `boundedElastic` | Needless context switches without raising Server capacity. | Offload only blocking work. |
+| Treating `Mono.timeout` as a guaranteed interrupt | Threads/sockets can remain held. | Set native timeouts inside the library. |
+| Retrying the entire service many times | Repeats KV queries and external calls. | Scope conditional retries tightly. |
+| Treating `flatMap(..., 4)` as an app-wide cap | Each request gets its own operator. | Shared bulkheads and quotas. |
+| `collectList` on unbounded queries | Spikes RAM. | Query-side `LIMIT`, paging/streaming. |
+| Treating `take(10)` as SQL++ `LIMIT` | Server still scans/sorts many docs. | `WHERE`/`ORDER BY`/`LIMIT` and indexes. |
+| Trusting tenant from request headers | Risks cross-tenant data leaks. | Security context and authorization. |
+| Using ThreadLocal instead of Reactor Context | Context lost/swapped on scheduler switches. | `ReactiveSecurityContextHolder`. |
+| Treating two `flatMap` steps as a transaction | No all-or-nothing guarantee. | Transactions/outboxes if needed. |
+| Treating cancel as mutation rollback | Couchbase may already have committed. | CAS/idempotency and outcome verification. |
+| Testing only HTTP 200 | Misses event-loop blocking. | Scheduler tests, profiling, load tests. |
 
-## 32. Bài tập vận dụng
+## 32. Practice Exercises
 
-### Bài A — `Mono.just` hay `fromCallable`?
+### Exercise A — `Mono.just` or `fromCallable`?
 
-Một thư viện đồng bộ gọi HTTP mất khoảng 500 ms. Controller thực hiện `return Mono.just(client.fetch())`. Điều gì sai?
+A synchronous HTTP library takes ~500 ms per call. A controller writes `return Mono.just(client.fetch())`. What is wrong?
 
-**Đáp án:** `client.fetch()` chạy ngay trên caller thread, có thể chặn event loop trước khi `Mono` được tạo. Chuyển thành `Mono.fromCallable(client::fetch).subscribeOn(boundedScheduler)` và cấu hình timeout thực trong client.
+**Answer:** `client.fetch()` executes immediately on the caller thread, potentially blocking the event loop before `Mono` is even built. Change it to `Mono.fromCallable(client::fetch).subscribeOn(boundedScheduler)` and configure a real native timeout inside the client.
 
-### Bài B — `defer` đã đủ chưa?
+### Exercise B — Is `defer` Enough?
 
-Thay `Mono.just(client.fetch())` bằng `Mono.defer(() -> Mono.just(client.fetch()))` có bảo vệ event loop không?
+Does replacing `Mono.just(client.fetch())` with `Mono.defer(() -> Mono.just(client.fetch()))` protect the event loop?
 
-**Đáp án:** Không. Nó chỉ trì hoãn lời gọi tới subscription; nếu subscription trên event loop, vẫn chặn. Cần scheduler offload hoặc API non-blocking.
+**Answer:** No. It only delays execution until subscription; if subscribed on the event loop, it still blocks. Offload to a scheduler or switch to a non-blocking API.
 
-### Bài C — Vị trí `publishOn`
+### Exercise C — `publishOn` Placement
 
-Pipeline dùng `repository.findById(id).map(c -> blockingScore(c)).publishOn(boundedElastic)`. Blocking đã được cô lập chưa?
+A pipeline uses `repository.findById(id).map(c -> blockingScore(c)).publishOn(boundedElastic)`. Is the blocking isolated?
 
-**Đáp án:** Chưa. `map` chạy trước `publishOn`. Đặt scheduling trước callback blocking hoặc tốt hơn bọc riêng trong `fromCallable`/`flatMap`.
+**Answer:** No. `map` runs before `publishOn`. Place scheduling before the blocking callback, or better yet isolate it inside `fromCallable`/`flatMap`.
 
-### Bài D — Thêm threads mãi?
+### Exercise D — Keep Adding Threads?
 
-Legacy client đang chậm do pool connection 10 slots. Tăng boundedElastic threads từ 10 lên 200 có chắc cải thiện throughput?
+A legacy client is slow due to a 10-slot connection pool. Will bumping `boundedElastic` threads from 10 to 200 reliably improve throughput?
 
-**Đáp án:** Không. Có thể chỉ tăng số threads chờ connection pool, queue, RAM và timeout. Đo pool/queue/latency, giới hạn admission và tối ưu dependency.
+**Answer:** No. It may only pile up more threads waiting on the connection pool, growing queues, RAM, and timeouts. Measure pool/queue/latency, enforce admission limits, and fix the bottleneck.
 
-### Bài E — Shared concurrency
+### Exercise E — Shared Concurrency
 
-Một endpoint dùng `flatMap(gateway::lookup, 4)` và có 100 HTTP requests đồng thời. Có phải toàn app tối đa bốn legacy calls?
+An endpoint uses `flatMap(gateway::lookup, 4)` under 100 concurrent HTTP requests. Is the app capped at four legacy calls total?
 
-**Đáp án:** Không. Mỗi Flux có giới hạn riêng; cần shared scheduler/bulkhead và quota theo instance/tenant.
+**Answer:** No. Each Flux has its own limit; use shared schedulers/bulkheads and instance/tenant quotas.
 
-### Bài F — Cancellation
+### Exercise F — Cancellation
 
-Client đóng tab khi legacy synchronous call đã chạy. `Mono.timeout` hoặc cancel có chắc hủy socket ngay không?
+A client closes their browser tab after a synchronous legacy call begins. Will `Mono.timeout` or cancel close the socket immediately?
 
-**Đáp án:** Không. Cần client socket/connect/read timeout hoặc API cancellation được kiểm chứng. Reactor cancellation chỉ là tín hiệu, không đảm bảo blocking call dừng tức thì.
+**Answer:** No. You need native client socket/connect/read timeouts or verified API cancellation. Reactor cancellation is only a signal, not a guarantee blocking calls stop instantly.
 
-### Bài G — WebClient
+### Exercise G — WebClient
 
-Một external REST service có API HTTP và không yêu cầu thư viện đồng bộ riêng. Giữa `WebClient` và `RestTemplate` bọc boundedElastic, lựa chọn nên xem xét đầu tiên?
+An external REST service exposes standard HTTP APIs and requires no proprietary synchronous SDK. Between `WebClient` and `RestTemplate` wrapped in `boundedElastic`, which should you evaluate first?
 
-**Đáp án:** `WebClient` non-blocking nếu phù hợp, vì không phải giữ worker thread chờ I/O. Vẫn cần timeout, retry budget và admission.
+**Answer:** Non-blocking `WebClient` when suitable, because it avoids holding worker threads during I/O. Still configure timeouts, retry budgets, and admission control.
 
-### Bài H — Future
+### Exercise H — Future
 
-Thư viện đã trả `CompletableFuture<RiskScore>`. Có cần gọi `get()` trong `fromCallable` không?
+A library already returns `CompletableFuture<RiskScore>`. Should you call `.get()` inside `fromCallable`?
 
-**Đáp án:** Không nên. Dùng adapter future/CompletionStage vào Reactor theo version, tránh dành một thread chỉ để chờ Future.
+**Answer:** No. Use Reactor's Future/CompletionStage adapter for your version to avoid tying up a thread just waiting on a Future.
 
-### Bài I — CPU-bound
+### Exercise I — CPU-Bound
 
-Một bước xử lý ảnh mất nhiều CPU nhưng không chờ I/O. Có nên cho vào boundedElastic mặc định để “bất đồng bộ” không?
+An image-processing step uses heavy CPU without I/O waits. Should you put it on `boundedElastic` by default just to make it "asynchronous"?
 
-**Đáp án:** Không mặc định. Đây là CPU workload; cân nhắc scheduler phù hợp như `parallel`/worker riêng với cap, hoặc job offloading, sau khi đo CPU và memory. Không dùng `parallel` cho socket blocking.
+**Answer:** Not by default. That is a CPU workload; consider an appropriate scheduler like `parallel`/dedicated bounded workers or job offloading after measuring CPU and memory. Never use `parallel` for socket blocking.
 
-### Bài J — SQL++ server-side LIMIT
+### Exercise J — SQL++ Server-Side LIMIT
 
-Query có hàng triệu customer, WebFlux áp `take(20)` trước khi gọi legacy. Có chắc Couchbase chỉ scan 20 document?
+A query matches millions of customers, and WebFlux applies `.take(20)` before calling the legacy service. Is Couchbase guaranteed to scan only 20 documents?
 
-**Đáp án:** Không. `take` giới hạn item downstream; cần query-side `LIMIT`/`ORDER BY`/index và `EXPLAIN` để giảm chi phí server.
+**Answer:** No. `take` caps downstream items; use query-side `LIMIT`/`ORDER BY`/indexes and `EXPLAIN` to reduce server cost.
 
-### Bài K — Security context
+### Exercise K — Security Context
 
-Sau `subscribeOn`, một blocking client đọc tenant từ `ThreadLocal` được set trong HTTP filter. Có chắc tenant đúng request?
+After `subscribeOn`, a blocking client reads the tenant from a `ThreadLocal` set in an HTTP filter. Is it guaranteed to read the right request's tenant?
 
-**Đáp án:** Không. Thread có thể khác; lấy tenant từ reactive security context, xác thực ở tầng service và truyền dữ liệu đã kiểm chứng vào adapter.
+**Answer:** No. The thread can differ; resolve tenant from reactive security context, authorize in the service layer, and pass verified data into the adapter.
 
-### Bài L — Timeout và retry
+### Exercise L — Timeouts and Retries
 
-Legacy client timeout sau 2 giây nhưng thực tế socket call tiếp tục treo 30 giây. Có thể giải quyết chỉ bằng `Mono.timeout(2s).retry(3)` không?
+A legacy client times out after 2 seconds while the underlying socket stays hung for 30 seconds. Can `Mono.timeout(2s).retry(3)` solve this?
 
-**Đáp án:** Không. Nhiều blocking calls cũ có thể vẫn chiếm threads trong khi retry mới được lên lịch. Cần native timeout, concurrency budget, backoff/jitter và deadline tổng.
+**Answer:** No. Old blocking calls can stay wedged on threads while new retries pile on. Configure native timeouts, concurrency budgets, backoff/jitter, and overall deadlines.
 
-### Bài M — Transaction
+### Exercise M — Transactions
 
-Service đọc Couchbase, gọi legacy HTTP để tính phí, rồi save, tất cả qua `flatMap`. Đây có phải transaction giữa hai hệ thống?
+A service reads Couchbase, calls a legacy HTTP API to compute fees, and saves—all via `flatMap`. Is this a transaction across both systems?
 
-**Đáp án:** Không. `flatMap` chỉ compose publisher; Couchbase transaction không tự bao gồm external API. Thiết kế saga/outbox/idempotency/compensation nếu yêu cầu giao dịch phân tán.
+**Answer:** No. `flatMap` only composes publishers; Couchbase transactions do not span external APIs. Design sagas/outboxes/idempotency/compensation if distributed atomicity is required.
 
-### Bài N — Auditing
+### Exercise N — Auditing
 
-Entity reactive save dùng `@LastModifiedBy`. Scheduler đổi thread có đảm bảo `SecurityContextHolder.getContext()` trả đúng actor không?
+A reactive entity save uses `@LastModifiedBy`. When schedulers switch threads, is `SecurityContextHolder.getContext()` guaranteed to return the right actor?
 
-**Đáp án:** Không. Cần `ReactiveSecurityContextHolder`/`ReactiveAuditorAware` khi Couchbase integration/version thực sự hỗ trợ, hoặc server-side stamping với actor tin cậy.
+**Answer:** No. Use `ReactiveSecurityContextHolder`/`ReactiveAuditorAware` when genuinely supported by your Couchbase integration/version, or stamp explicitly server-side with a trusted actor.
 
-### Bài O — Kiểm thử
+### Exercise O — Testing
 
-`StepVerifier.verifyComplete()` trên `Mono.fromCallable` thành công. Điều đó có chứng minh WebFlux không bị block hoặc cluster Couchbase không quá tải không?
+`StepVerifier.verifyComplete()` passes on `Mono.fromCallable`. Does that prove WebFlux is unblocked and the Couchbase cluster will not overload?
 
-**Đáp án:** Không. Cần test thread scheduler, latency/queue, integration WebFlux/Couchbase và load test đại diện.
+**Answer:** No. You also need scheduler thread tests, latency/queue metrics, WebFlux/Couchbase integration tests, and representative load tests.
 
-### Checklist trước khi đưa WebFlux + blocking dependency vào production
+### Pre-Production Checklist for WebFlux + Blocking Dependencies
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Có thực sự cần thư viện blocking? | Đã xét WebClient/SDK reactive/async API. |
-| Blocking call nằm trong `fromCallable`/`fromRunnable`? | Không thực thi trước subscription. |
-| Có `subscribeOn` đúng vị trí? | Unit test kiểm tra thread. |
-| Có blocking `map` trước `publishOn` không? | Review operator order. |
-| Có `block()`/`Future.get()`/`Thread.sleep()` trong WebFlux không? | Static review/profiler/BlockHound phù hợp. |
-| Scheduler có được chia sẻ đúng lifecycle? | Một bean, dispose khi shutdown. |
-| Scheduler có thread/queue bounds? | Cấu hình đúng Reactor release. |
-| Có shared admission và quota không? | Concurrency, queue wait, rejects. |
-| Có timeout ngay trong legacy library? | Client connect/read/operation timeout. |
-| Có deadline end-to-end? | Tổng thời gian gồm queue, I/O, retry, mapping. |
-| Cancellation có thể không dừng call? | Fault tests và in-flight metrics. |
-| Retry có budget, backoff, idempotency? | Không retry mọi lỗi hoặc side-effect. |
-| Couchbase vẫn dùng API reactive đúng đường? | `ReactiveCouchbaseRepository`/Template/SDK. |
-| Có SQL++ query-side LIMIT/index? | Statement thực và `EXPLAIN`. |
-| Có hạn chế `collectList`/buffer? | Memory bounds và bytes/row. |
-| `flatMap` concurrency được cấu hình? | Load test per request và tổng instance. |
-| Có phân quyền tenant trước external call? | Cross-tenant tests. |
-| Actor/tenant có dựa vào ThreadLocal không? | Reactor/Security Context tests. |
-| Có entity CAS/TTL nếu update sau chờ dài? | Conflict/expiration tests. |
-| Có transaction/outbox nếu nhiều side effects? | API integration và reconciliation. |
-| Có metrics event loop/worker pool/SDK? | p95/p99, saturation, timeouts. |
-| Có test source lazy và scheduler thread? | `StepVerifier` + fake client. |
-| Có integration test WebFlux và Couchbase? | Stub slow dependency và DB fixtures. |
-| Có runbook overload/rollback config? | Limits, retry, alerting và deployment version. |
+| Is the blocking library truly unavoidable? | Evaluated WebClient, reactive SDKs, and async APIs. |
+| Are blocking calls wrapped in `fromCallable`/`fromRunnable`? | Zero execution before subscription. |
+| Is `subscribeOn` placed properly? | Unit tests verifying execution threads. |
+| Are blocking `map`s absent before `publishOn`? | Operator order review. |
+| Are `block()`/`Future.get()`/`Thread.sleep()` absent in WebFlux? | Static checks, profiler, or BlockHound. |
+| Is the scheduler shared cleanly across lifecycle? | Single bean disposed on shutdown. |
+| Does the scheduler have thread/queue bounds? | Configured per Reactor release semantics. |
+| Are shared admission and quotas in place? | Concurrency, queue wait, and rejection metrics. |
+| Are timeouts configured inside the legacy library? | Native client connect/read/operation timeouts. |
+| Is there an end-to-end deadline? | Covers queue wait, I/O, retries, and mapping. |
+| Can cancellations leave calls still running? | Fault tests and in-flight metrics. |
+| Do retries have budgets, backoff, and idempotency? | Never retry all errors or non-idempotent side effects. |
+| Does Couchbase still use reactive APIs properly? | `ReactiveCouchbaseRepository`/Template/SDK. |
+| Do SQL++ queries have server-side `LIMIT`/indexes? | Executed statements and `EXPLAIN`. |
+| Are `collectList`/buffers bounded? | Memory bounds and bytes/row checks. |
+| Is `flatMap` concurrency tuned? | Load tests per request and per instance. |
+| Is tenant authorized before external calls? | Cross-tenant tests. |
+| Are actor/tenant free from ThreadLocal reliance? | Reactor/Security Context tests. |
+| Are CAS/TTL handled on updates after long waits? | Conflict and expiration tests. |
+| Are transactions/outboxes used for multi-system side effects? | API integration and reconciliation tests. |
+| Are event-loop, worker-pool, and SDK metrics collected? | p95/p99, saturation, and timeouts. |
+| Are laziness and scheduler threads unit-tested? | `StepVerifier` + fake client tests. |
+| Are WebFlux and Couchbase integration-tested? | Slow dependency stubs and DB fixtures. |
+| Are overload runbooks and rollback configs ready? | Limits, retries, alerts, and deployment versions. |
 
-## 33. Ghi nhớ
+## 33. Summary
 
-**WebFlux non-blocking chỉ hiệu quả khi những đoạn chạy trên event loop không thực hiện thao tác chặn kéo dài.** Với Spring Data Couchbase, dùng `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` hoặc SDK reactive đúng API; return publisher cho WebFlux thay vì `block()`/`subscribe()`. Khi bắt buộc dùng thư viện blocking, **cô lập đúng lời gọi** bằng `Mono.fromCallable`/`Mono.fromRunnable` và `subscribeOn(Schedulers.boundedElastic())` hoặc scheduler riêng, có giới hạn threads/queue/admission. `publishOn` khác `subscribeOn`; đặt scheduler sai vị trí có thể khiến event loop vẫn bị chặn.
+**Non-blocking WebFlux works only when code running on the event loop avoids long blocking operations.** With Spring Data Couchbase, use `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`, or the reactive SDK properly, returning publishers to WebFlux rather than calling `block()` or `subscribe()`. When a blocking library is unavoidable, **isolate only the blocking call** via `Mono.fromCallable`/`Mono.fromRunnable` and `subscribeOn(Schedulers.boundedElastic())` or a dedicated scheduler bounded by threads, queues, and admission control. `publishOn` differs from `subscribeOn`; placing scheduling in the wrong spot still blocks the event loop.
 
-Một adapter đúng không chỉ là chuyển thread: nó cần **native timeout, deadline tổng, concurrency/quota, retry có điều kiện, observability và cancellation semantics rõ**. Đồng thời phải đặt SQL++ `WHERE`/`ORDER BY`/`LIMIT` và index ở phía Couchbase, không trông chờ `take`/`limitRate` giảm server scan; bảo vệ tenant/actor qua reactive context, và xử lý CAS/TTL/transaction/idempotency nếu có mutation. Chỉ khi kiểm tra **cả Reactor scheduler, WebFlux latency, legacy worker saturation và Couchbase KV/Query Service** trên dữ liệu đại diện, ta mới có thể khẳng định giải pháp thật sự ổn định và bảo vệ cluster.
+A solid adapter does more than switch threads: it requires **native timeouts, overall deadlines, concurrency/quotas, conditional retries, observability, and clear cancellation semantics**. At the same time, enforce SQL++ `WHERE`/`ORDER BY`/`LIMIT` and indexes on Couchbase rather than expecting `take`/`limitRate` to shrink server scans; carry tenant/actor safely via reactive context; and handle CAS, TTL, transactions, and idempotency on mutations. Only by verifying **Reactor schedulers, WebFlux latency, legacy worker saturation, and Couchbase KV/Query Service** together on representative data can you confirm the solution is truly stable and protects the cluster.

@@ -1,55 +1,55 @@
-# Giới hạn số đoạn mỗi nguồn để tránh một nguồn lấn át
+# Limiting Passages Per Source to Prevent One Source from Dominating
 
-Trong ứng dụng **SPRING_AI_RAG**, một câu hỏi có thể truy xuất nhiều chunk từ cùng một tài liệu, cùng một kho tri thức hoặc cùng một hệ thống nguồn. Nếu chỉ lấy các kết quả có điểm cao nhất, một nguồn có nhiều chunk gần nghĩa hoặc được chia nhỏ dày đặc có thể chiếm phần lớn context. Mô hình khi đó nhìn thấy nhiều đoạn lặp lại từ một nguồn nhưng thiếu góc nhìn bổ sung từ các nguồn khác.
+In a **SPRING_AI_RAG** application, a single question can retrieve multiple chunks from the same document, the same knowledge base, or the same source system. If you simply take the highest-scoring results, a source with many semantically close chunks or dense chunking can occupy most of the context. The model then sees repeated passages from a single source while missing complementary perspectives from other sources.
 
-Giới hạn số đoạn mỗi nguồn (per-source cap) là quy tắc giới hạn số chunk được giữ từ cùng một nguồn trong tập kết quả cuối cùng. Quy tắc này giúp tăng độ đa dạng của bằng chứng, giảm lặp và dành chỗ cho các nguồn độc lập. Tuy nhiên, cap không tự làm cho câu trả lời đúng hơn. Nếu đặt quá thấp, hệ thống có thể loại bỏ các đoạn bổ sung điều kiện, ngoại lệ hoặc chi tiết quan trọng trong chính tài liệu có thẩm quyền.
+A per-source cap is a rule limiting how many chunks are retained from the same source in the final result set. This rule increases evidence diversity, reduces repetition, and leaves room for independent sources. However, a cap does not automatically make answers more accurate. If set too low, the system may discard passages containing additional conditions, exceptions, or critical details within an authoritative document.
 
-Để dùng cap đúng cách, cần xác định rõ “nguồn” là gì, áp dụng giới hạn ở giai đoạn nào, cách xếp hạng và bổ sung kết quả, cũng như cách đánh giá chất lượng sau khi ghép. Bài học này trình bày các quyết định đó và cách tổ chức xử lý kết quả trong pipeline Spring AI.
+To use a cap effectively, clearly define what a "source" is, at which stage to apply the limit, how to rank and backfill results, and how to evaluate post-merge quality. This lesson presents those decisions and how to organize result processing in a Spring AI pipeline.
 
-## 1. Vì sao một nguồn có thể lấn át kết quả?
+## 1. Why Can One Source Dominate Results?
 
-Một vector store thường lưu nhiều chunk được tạo từ cùng tài liệu hoặc cùng nguồn dữ liệu. Khi truy vấn, nhiều chunk gần nhau có thể cùng đạt điểm tương đồng cao và xuất hiện liên tiếp trong top-k.
+A vector store typically holds many chunks generated from the same document or data source. During retrieval, adjacent chunks can simultaneously score high similarity and appear consecutively in top-k.
 
-Ví dụ, một tài liệu hướng dẫn dài 80 trang được chia thành 200 chunk. Một câu hỏi về cấu hình xác thực có thể trả về 7 chunk từ tài liệu đó, trong khi một chính sách bảo mật và một FAQ khác chỉ có một chunk mỗi nguồn. Dù cả ba nguồn đều hữu ích, danh sách kết quả ban đầu đang bị chi phối bởi tài liệu dài.
+For example, an 80-page guide is split into 200 chunks. A question about authentication configuration might return 7 chunks from that guide, while a security policy and a separate FAQ have only one chunk each. Although all three sources are useful, the initial result list is dominated by the long guide.
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- **Số lượng chunk không đồng đều:** tài liệu dài hoặc nguồn được nạp thường xuyên có nhiều cơ hội xuất hiện trong top-k hơn.
-- **Chunk overlap lớn:** các chunk kế tiếp lặp lại phần lớn nội dung, tạo nhiều kết quả gần giống nhau.
-- **Nội dung lặp giữa các trang:** header, footer, phần giới thiệu hoặc điều khoản chung được lặp lại trong nhiều chunk.
-- **Một nguồn bao phủ nhiều thuật ngữ:** tài liệu tổng hợp có thể chứa nhiều từ khóa liên quan đến truy vấn và chiếm nhiều vị trí.
-- **Mật độ lập chỉ mục khác nhau:** một nguồn được chia chunk nhỏ hơn có thể tạo nhiều vector ứng viên hơn nguồn có chunk lớn.
-- **Truy vấn rộng:** câu hỏi chung có thể khớp với nhiều phần trong một nguồn lớn.
+- **Uneven chunk counts:** long documents or frequently ingested sources have more chances to appear in top-k.
+- **Large chunk overlap:** consecutive chunks repeat large portions of text, producing many near-identical hits.
+- **Repeated content across pages:** headers, footers, introductions, or boilerplate clauses repeat across multiple chunks.
+- **One source covering many terms:** overview documents may contain many query-related keywords and claim multiple slots.
+- **Different indexing density:** a source split into smaller chunks generates more candidate vectors than one with larger chunks.
+- **Broad queries:** general questions can match many sections within a single large source.
 
-Nếu gửi toàn bộ top-k vào prompt, context có thể chứa nhiều đoạn cùng diễn đạt một ý. Điều này tiêu tốn token và khiến các bằng chứng độc lập ít có cơ hội xuất hiện. Mô hình có thể nhầm việc một ý được lặp lại nhiều lần với việc có nhiều nguồn độc lập xác nhận ý đó.
+If the entire top-k is sent into the prompt, the context can end up containing multiple passages stating the same point. This consumes tokens and leaves independent evidence with fewer chances to appear. The model may also mistake a single repeated point for confirmation by multiple independent sources.
 
-## 2. Xác định “nguồn” trước khi đặt giới hạn
+## 2. Define "Source" Before Setting a Limit
 
-Per-source cap chỉ có ý nghĩa khi khóa nhóm (source key) được định nghĩa đúng. Trong một hệ thống RAG, “nguồn” có thể chỉ nhiều cấp khác nhau.
+A per-source cap is meaningful only when the grouping key (source key) is properly defined. In a RAG system, "source" can refer to several different levels.
 
-| Cấp nguồn | Ví dụ | Câu hỏi cần trả lời |
+| Source Level | Example | Question to Answer |
 |---|---|---|
-| Chunk | Một đoạn văn được embedding | Có cần loại chunk trùng lặp không? |
-| Tài liệu | Một PDF, trang wiki hoặc bản ghi hướng dẫn | Một tài liệu được phép đóng góp tối đa bao nhiêu chunk? |
-| Nhóm tài liệu | Bộ chính sách, bộ hướng dẫn sản phẩm hoặc một bộ FAQ | Một nhóm tài liệu có đang chiếm phần lớn kết quả không? |
-| Hệ thống nguồn | SharePoint, wiki nội bộ, cơ sở dữ liệu nghiệp vụ | Một hệ thống nguồn có đang lấn át các hệ thống khác không? |
-| Nhà xuất bản/chủ thể | Cơ quan ban hành, nhóm sản phẩm hoặc đơn vị sở hữu nội dung | Có cần đa dạng hóa giữa các chủ thể độc lập không? |
-| Kênh truy xuất | Vector search, keyword search, database lookup | Một retriever có đang đóng góp quá nhiều kết quả vào danh sách hợp nhất không? |
+| Chunk | An embedded passage | Do duplicate chunks need removal? |
+| Document | A PDF, wiki page, or guide record | At most how many chunks may one document contribute? |
+| Document group | A policy suite, product guide set, or FAQ collection | Is one document group occupying most results? |
+| Source system | SharePoint, internal wiki, business database | Is one source system crowding out others? |
+| Publisher/owner | Issuing authority, product team, or content-owning unit | Do we need diversity across independent owners? |
+| Retrieval channel | Vector search, keyword search, database lookup | Is one retriever contributing too many results to the merged list? |
 
-Cần phân biệt **nguồn nội dung** với **kênh truy xuất**. Một chunk từ tài liệu chính sách có thể được tìm thấy bởi cả vector search và keyword search. Nguồn nội dung vẫn là tài liệu chính sách đó, dù nó xuất hiện qua hai kênh. Ngược lại, một vector store có thể chứa tài liệu đến từ nhiều hệ thống nguồn khác nhau.
+Distinguish **content source** from **retrieval channel**. A chunk from a policy document may be retrieved by both vector search and keyword search. The content source remains that policy document, even though it surfaced through two channels. Conversely, a single vector store can contain documents originating from multiple distinct source systems.
 
-Tùy vấn đề cần giải quyết, cap có thể áp dụng theo:
+Depending on the problem being solved, the cap can apply by:
 
-- `document_id` để giới hạn số chunk từ cùng một tài liệu.
-- `source_id` hoặc `source_uri` đã chuẩn hóa để giới hạn theo nguồn nội dung.
-- `collection_id` để giới hạn theo nhóm hoặc kho tài liệu.
-- `retriever_id` để giới hạn đóng góp từ từng kênh truy xuất.
+- `document_id` to limit chunks from the same document.
+- Normalized `source_id` or `source_uri` to limit by content source.
+- `collection_id` to limit by group or repository.
+- `retriever_id` to limit contributions from each retrieval channel.
 
-Một hệ thống có thể dùng nhiều cấp cùng lúc, ví dụ tối đa 2 chunk mỗi tài liệu và tối đa 5 chunk mỗi collection. Không nên dùng một trường metadata có tên chung chung như `source` mà không quy định rõ nó đại diện cho cấp nào.
+A system can enforce multiple levels simultaneously, such as at most 2 chunks per document and at most 5 chunks per collection. Never use a generic metadata field like `source` without specifying which level it represents.
 
-### 2.1. Thiết kế source key ổn định
+### 2.1. Designing a Stable Source Key
 
-Metadata của mỗi chunk nên có định danh nguồn nhất quán:
+Each chunk's metadata should carry consistent source identifiers:
 
 ```text
 document_id: policy-retention-v4
@@ -60,157 +60,157 @@ retriever_id: vector-main
 chunk_id: policy-retention-v4-section-3-02
 ```
 
-Nếu cap theo tài liệu, dùng `document_id`. Nếu cap theo hệ thống nguồn, dùng `source_id`. Đừng dùng URL thô nếu URL có thể chứa query parameter, anchor hoặc các biến thể đường dẫn trỏ đến cùng một tài liệu. Nên chuẩn hóa URL hoặc gán source ID ổn định từ pipeline ingestion.
+If capping by document, use `document_id`. If capping by source system, use `source_id`. Do not use raw URLs if URLs may contain query parameters, anchors, or path variants pointing to the same document. Normalize URLs or assign stable source IDs from the ingestion pipeline.
 
-Không nên gom tất cả chunk thiếu metadata vào một nhóm có khóa `unknown`. Làm vậy có thể khiến một chunk thiếu nguồn làm cap loại bỏ toàn bộ chunk thiếu nguồn còn lại. Cũng không nên âm thầm coi mỗi chunk thiếu source key là một nguồn riêng, vì điều đó làm cap mất tác dụng. Hãy xác định chính sách dữ liệu thiếu nguồn: từ chối công bố chunk, đưa vào hàng chờ sửa metadata hoặc xử lý trong một nhóm riêng có giám sát.
+Do not lump all chunks missing metadata into a group keyed `unknown`. Doing so lets one unattributed chunk cause the cap to drop all remaining unattributed chunks. Nor should you silently treat every chunk missing a source key as its own separate source, because that defeats the cap. Define a clear policy for missing-source data: reject publishing the chunk, route it to a metadata-remediation queue, or handle it in a separate monitored group.
 
-## 3. Per-source cap hoạt động như thế nào?
+## 3. How Does a Per-Source Cap Work?
 
-Giả sử retrieval trả về các ứng viên đã được xếp hạng:
+Suppose retrieval returns ranked candidates:
 
-| Thứ hạng | Chunk | Nguồn | Điểm minh họa |
+| Rank | Chunk | Source | Illustrative Score |
 |---:|---|---|---:|
-| 1 | A-01 | Tài liệu A | 0,94 |
-| 2 | A-02 | Tài liệu A | 0,92 |
-| 3 | A-03 | Tài liệu A | 0,90 |
-| 4 | B-01 | Tài liệu B | 0,89 |
-| 5 | C-01 | Tài liệu C | 0,88 |
-| 6 | B-02 | Tài liệu B | 0,86 |
-| 7 | D-01 | Tài liệu D | 0,84 |
+| 1 | A-01 | Document A | 0.94 |
+| 2 | A-02 | Document A | 0.92 |
+| 3 | A-03 | Document A | 0.90 |
+| 4 | B-01 | Document B | 0.89 |
+| 5 | C-01 | Document C | 0.88 |
+| 6 | B-02 | Document B | 0.86 |
+| 7 | D-01 | Document D | 0.84 |
 
-Nếu giới hạn tối đa 2 chunk mỗi tài liệu, thuật toán duyệt theo thứ hạng và giữ chunk tốt nhất cho đến khi nguồn đạt cap. Kết quả có thể gồm A-01, A-02, B-01, C-01, B-02 và D-01. A-03 bị loại vì tài liệu A đã đạt giới hạn.
+With a limit of at most 2 chunks per document, the algorithm scans in rank order and keeps the highest-ranked chunks until a source reaches its cap. The output can include A-01, A-02, B-01, C-01, B-02, and D-01. A-03 is dropped because Document A has reached the limit.
 
-Điểm quan trọng là cap được áp dụng trên danh sách ứng viên đã xếp hạng, còn thứ tự tương đối của các kết quả được giữ lại vẫn phải có ý nghĩa. Nếu nhiều retriever đóng góp điểm số khác thang đo, cần hợp nhất hoặc chuẩn hóa thứ hạng trước khi áp dụng một cap toàn cục.
+Crucially, the cap operates on a ranked candidate list, and the relative order of retained results must remain meaningful. If multiple retrievers contribute scores on different scales, merge or normalize rankings before applying a global cap.
 
-### 3.1. Cap cứng và cap mềm
+### 3.1. Hard Cap vs. Soft Cap
 
-**Cap cứng (hard cap)** quy định số lượng tối đa tuyệt đối. Khi nguồn đã đạt cap, mọi chunk tiếp theo từ nguồn đó đều bị loại khỏi tập kết quả hiện tại.
+A **hard cap** sets an absolute maximum count. Once a source reaches the cap, every subsequent chunk from that source is excluded from the current result set.
 
-Ví dụ: tối đa 2 chunk mỗi tài liệu. Cách này đơn giản, dễ kiểm tra và hữu ích khi cần giới hạn token hoặc giảm lặp.
+For example: at most 2 chunks per document. This approach is simple, easy to test, and effective for bounding tokens or reducing repetition.
 
-**Cap mềm (soft cap)** đặt mục tiêu hoặc ngưỡng ưu tiên. Hệ thống ưu tiên nguồn chưa đạt quota, nhưng vẫn có thể nhận thêm chunk từ một nguồn nếu các nguồn khác không có bằng chứng đủ tốt hoặc chunk bổ sung có giá trị đặc biệt.
+A **soft cap** sets a target or priority threshold. The system favors sources under quota, yet can still accept extra chunks from a source if other sources lack strong evidence or the additional chunk adds essential value.
 
-Ví dụ: ưu tiên tối đa 2 chunk mỗi nguồn; nếu kết quả thứ ba từ một nguồn chứa ngoại lệ cần thiết và không có nguồn khác hỗ trợ, cho phép thêm theo chính sách.
+For example: prefer at most 2 chunks per source; if a third result from a source contains a required exception and no other source covers it, allow it per policy.
 
-Cap mềm cần tiêu chí rõ ràng để tránh biến ngoại lệ thành đường vòng mặc định. Cần ghi nhận lý do vượt cap và đánh giá tỷ lệ vượt cap trong vận hành.
+A soft cap requires clear criteria so exceptions do not become a default bypass. Log reasons for exceeding the cap and monitor the cap-override rate in production.
 
-### 3.2. Cap theo tài liệu và cap theo nguồn
+### 3.2. Document-Level Cap vs. Source-Level Cap
 
-Hai cách này giải quyết hai dạng tập trung khác nhau:
+These two approaches address different forms of concentration:
 
-- Cap theo tài liệu ngăn một file dài chiếm nhiều vị trí.
-- Cap theo hệ thống nguồn ngăn một kho tài liệu lớn chiếm phần lớn context dù có nhiều file khác nhau.
+- A document-level cap prevents a single long file from occupying many slots.
+- A source-system cap prevents a large document repository from dominating the context even across many distinct files.
 
-Ví dụ, một knowledge base có 30 tài liệu về cùng sản phẩm. Cap 2 chunk mỗi tài liệu vẫn có thể đưa 20 chunk từ knowledge base đó vào kết quả. Nếu mục tiêu là đa dạng giữa các hệ thống nguồn, cần thêm cap ở cấp collection hoặc source system.
+For instance, a knowledge base has 30 documents on the same product. A cap of 2 chunks per document can still put 20 chunks from that knowledge base into the results. If the goal is diversity across source systems, add a cap at the collection or source-system level.
 
-Ngược lại, nếu câu hỏi yêu cầu phân tích sâu một chính sách duy nhất, cap theo hệ thống nguồn quá thấp có thể làm mất các điều khoản cần tổng hợp. Chọn cấp cap theo mục tiêu câu hỏi và cấu trúc bằng chứng.
+Conversely, if a question requires deep analysis of a single policy, an overly tight source-system cap can drop clauses needed for synthesis. Choose cap levels according to query goals and evidence structure.
 
-## 4. Chọn cap ở giai đoạn nào?
+## 4. At Which Stage Should the Cap Be Applied?
 
-Có thể áp dụng giới hạn tại nhiều vị trí. Mỗi vị trí có ảnh hưởng khác nhau đến recall, độ đa dạng và chi phí.
+Limits can be enforced at multiple points. Each point impacts recall, diversity, and cost differently.
 
-### 4.1. Trước khi hợp nhất kết quả
+### 4.1. Before Merging Results
 
-Mỗi retriever có thể giới hạn số chunk đóng góp trước khi gửi kết quả cho bộ hợp nhất. Cách này giúp kiểm soát một retriever có lượng kết quả lớn ngay từ đầu.
+Each retriever can limit how many chunks it contributes before sending results to the merger. This keeps a high-volume retriever under control early on.
 
-Tuy nhiên, cap theo retriever không bảo đảm đa dạng nguồn nội dung. Một retriever duy nhất có thể trả nhiều chunk từ cùng một tài liệu. Nếu vấn đề là tài liệu A lấn át, cần cap theo `document_id` hoặc `source_id` bên trong nhánh đó.
+However, a per-retriever cap does not guarantee content-source diversity. A single retriever can still return multiple chunks from the same document. If the issue is Document A dominating, cap by `document_id` or `source_id` inside that branch.
 
-### 4.2. Sau khi hợp nhất và xếp hạng
+### 4.2. After Merging and Ranking
 
-Đây là vị trí thường phù hợp để áp dụng cap toàn cục:
+This is generally the right place to apply a global cap:
 
-1. Lấy ứng viên từ các retriever.
-2. Hợp nhất kết quả theo một thứ hạng chung.
-3. Loại bản sao cùng chunk hoặc cùng nội dung.
-4. Áp dụng cap theo tài liệu/nguồn.
-5. Chọn tối đa số chunk cần đưa vào context.
+1. Fetch candidates from retrievers.
+2. Merge results into a unified ranking.
+3. Deduplicate identical chunks or identical content.
+4. Apply document/source caps.
+5. Select up to the target number of chunks for the context.
 
-Cách này cho phép cap xét tất cả ứng viên thay vì chỉ nhìn từng nhánh riêng. Nhưng nó đòi hỏi thứ hạng chung có ý nghĩa. Nếu điểm similarity từ hai vector store khác nhau không cùng thang đo, không nên sắp xếp trực tiếp bằng score thô.
+This lets the cap consider all candidates rather than inspecting each branch in isolation. However, it requires a meaningful unified ranking. If similarity scores from two different vector stores are on different scales, do not sort directly by raw score.
 
-### 4.3. Khi xây dựng context cho chat model
+### 4.3. When Building Context for the Chat Model
 
-Một ứng dụng có thể giữ danh sách retrieval thô để phục vụ đánh giá, sau đó áp dụng cap khi chọn context cuối cùng. Cách này giúp so sánh nhiều chính sách cap mà không phải truy vấn lại vector store.
+An application can retain the raw retrieval list for evaluation and then apply the cap when selecting the final context. This allows comparing multiple cap policies without re-querying the vector store.
 
-Tuy nhiên, nếu danh sách retrieval đã bị cắt top-k quá nhỏ, post-processing không thể khôi phục các nguồn đã không được lấy vào. Cần over-fetch một tập ứng viên đủ rộng trước khi cap, đồng thời kiểm soát giới hạn truy xuất và chi phí.
+However, if the retrieval list was already cut to a very small top-k, post-processing cannot recover sources that were never fetched. Over-fetch a sufficiently wide candidate pool before capping while keeping retrieval limits and cost under control.
 
-## 5. Hợp nhất thứ hạng từ nhiều retriever trước khi áp dụng cap
+## 5. Merging Rankings Across Retrievers Before Capping
 
-Một pipeline có thể kết hợp vector search, keyword search và các nguồn dữ liệu nghiệp vụ. Điểm của các retriever có thể không cùng thang đo. Ví dụ, cosine similarity 0,82 không thể mặc nhiên so sánh với BM25 score 12,4.
+A pipeline can combine vector search, keyword search, and business data sources. Retriever scores may not share the same scale. For example, a cosine similarity of 0.82 cannot by default be compared directly with a BM25 score of 12.4.
 
-Một lựa chọn là hợp nhất theo thứ hạng thay vì cộng trực tiếp score thô. Reciprocal Rank Fusion (RRF) là một phương pháp phổ biến:
+One option is rank-based merging instead of summing raw scores directly. Reciprocal Rank Fusion (RRF) is a common method:
 
 ```text
 RRF(d) = Σ [ 1 / (k + rank_i(d)) ]
 ```
 
-Trong đó `rank_i(d)` là thứ hạng của tài liệu hoặc chunk trong retriever thứ i; `k` là hằng số làm giảm ảnh hưởng của vị trí. Cần thống nhất đơn vị hợp nhất là chunk, tài liệu hay nguồn.
+Where `rank_i(d)` is the rank of the document or chunk in retriever `i`, and `k` is a constant dampening positional differences. Standardize whether the merge unit is chunk, document, or source.
 
-Sau khi hợp nhất:
+After merging:
 
-- Dùng ID ổn định để nhận diện cùng một chunk được trả từ nhiều retriever.
-- Không gộp hai chunk khác nội dung chỉ vì cùng URL hoặc cùng tài liệu.
-- Lưu lại retriever nào tìm thấy kết quả để phục vụ phân tích.
-- Áp dụng cap theo nguồn nội dung và, nếu cần, cap riêng theo kênh truy xuất.
+- Use stable IDs to recognize the same chunk returned by multiple retrievers.
+- Do not merge two chunks with different content simply because they share a URL or document.
+- Record which retrievers found each result for analysis.
+- Apply caps by content source and, if needed, separate caps by retrieval channel.
 
-Một chunk xuất hiện ở nhiều retriever có thể là tín hiệu hỗ trợ cho thứ hạng, nhưng không phải nhiều bằng chứng độc lập. Khi đánh giá số nguồn xác nhận một nhận định, phải đếm nguồn nội dung độc lập chứ không đếm số retriever trả cùng chunk.
+A chunk appearing across multiple retrievers can serve as a ranking reinforcement signal, but it does not count as multiple independent pieces of evidence. When measuring how many sources corroborate a claim, count independent content sources rather than how many retrievers returned the same chunk.
 
-## 6. Xử lý trùng lặp trước và sau cap
+## 6. Handling Duplicates Before and After Capping
 
-Trùng lặp có thể xuất hiện theo nhiều dạng:
+Duplicates can take several forms:
 
-- Cùng một chunk được trả về bởi vector search và keyword search.
-- Hai chunk overlap lớn từ cùng tài liệu.
-- Cùng một đoạn được sao chép sang hai tài liệu.
-- Một trang FAQ lặp lại nội dung của chính sách gốc.
-- Các phiên bản khác nhau có nội dung gần như giống nhau.
+- The same chunk returned by both vector search and keyword search.
+- Two heavily overlapping chunks from the same document.
+- The same passage copied into two documents.
+- An FAQ page repeating content from the primary policy.
+- Different versions containing nearly identical text.
 
-Nên thực hiện deduplication trước cap ở mức định danh chunk để tránh cùng một chunk tiêu tốn quota nhiều lần. Sau đó có thể kiểm tra trùng lặp ngữ nghĩa trong cùng nguồn hoặc giữa các nguồn.
+Run deduplication before capping at the chunk-identifier level so the same chunk does not consume quota multiple times. Afterward, check for semantic duplicates within the same source or across sources.
 
-Không nên xóa mọi đoạn tương tự nhau. Hai đoạn có thể giống câu chữ nhưng một đoạn chứa điều kiện bổ sung hoặc ngoại lệ. Nếu loại bỏ nhầm, câu trả lời có thể mất chi tiết quan trọng.
+Do not delete every similar passage. Two passages may share wording while one adds an extra condition or exception. Wrongly removing it can strip critical details from the answer.
 
-Với tài liệu có phiên bản, deduplication phải xét phiên bản và trạng thái hiệu lực. Không gộp chunk hiện hành với chunk cũ rồi vô tình giữ lại nội dung đã hết hiệu lực.
+For versioned documents, deduplication must inspect version and effective status. Never merge a current chunk with an outdated chunk and inadvertently retain expired content.
 
-## 7. Chọn quota theo số lượng và chất lượng bằng chứng
+## 7. Choosing Quotas Based on Evidence Quantity and Quality
 
-Không có một cap cố định phù hợp với mọi câu hỏi. Cap cần phụ thuộc vào kích thước context, số nguồn có sẵn, độ phức tạp câu hỏi và yêu cầu bằng chứng.
+No single fixed cap fits every question. Caps should depend on context size, available sources, question complexity, and evidence requirements.
 
-Một số nguyên tắc:
+Several principles:
 
-- Câu hỏi thực tế đơn giản có thể chỉ cần 1–2 chunk từ một nguồn đáng tin cậy.
-- Câu hỏi cần so sánh nên dành chỗ cho mỗi đối tượng hoặc mỗi nguồn liên quan.
-- Câu hỏi cần tổng hợp nhiều điều khoản có thể cần nhiều chunk từ cùng tài liệu.
-- Câu hỏi yêu cầu kiểm chứng độc lập cần ưu tiên nguồn độc lập, không phải nhiều chunk từ cùng một nguồn.
-- Câu hỏi không có đủ nguồn độc lập không nên tạo ra sự đa dạng giả bằng cách hạ chất lượng kết quả.
+- Simple factual questions may need only 1–2 chunks from one trusted source.
+- Comparison questions should reserve space for each subject or relevant source.
+- Questions synthesizing multiple clauses may need several chunks from the same document.
+- Questions requiring independent verification must prioritize independent sources rather than multiple chunks from one source.
+- Questions lacking enough independent sources should not fabricate artificial diversity by lowering result quality.
 
-Có thể dùng quota theo loại câu hỏi hoặc theo ngân sách context. Ví dụ:
+Quotas can be tuned by question type or context budget. For example:
 
-| Loại yêu cầu | Chính sách cap có thể thử |
+| Request Type | Cap Policy to Try |
 |---|---|
-| Hỏi một quy định cụ thể | Cap theo tài liệu ở mức thấp, giữ đoạn có bằng chứng trực tiếp |
-| So sánh nhiều sản phẩm | Phân bổ quota theo từng sản phẩm hoặc nhóm nguồn |
-| Tổng hợp nhiều điều khoản | Cho phép nhiều chunk từ cùng tài liệu nếu cần để giữ điều kiện |
-| Kiểm chứng chéo | Giới hạn chunk mỗi nguồn và yêu cầu nhiều nguồn nội dung độc lập |
-| Tra cứu mã lỗi/API | Ưu tiên kết quả khớp chính xác; cap chỉ dùng để loại lặp |
+| Asking about a specific rule | Low document-level cap; retain passages with direct evidence |
+| Comparing multiple products | Allocate quotas per product or source group |
+| Synthesizing multiple clauses | Allow multiple chunks from the same document when needed to preserve conditions |
+| Cross-verification | Cap chunks per source and require multiple independent content sources |
+| Error code / API lookup | Prioritize exact matches; use cap only to remove repetition |
 
-Đây là hướng thiết kế để thử nghiệm, không phải con số mặc định. Cần đo trên tập câu hỏi thực tế và ghi nhận loại yêu cầu khi chọn quota.
+These are design directions to experiment with, not default constants. Measure on real question sets and record the request type when selecting quotas.
 
-### 7.1. Phân bổ quota có trọng số
+### 7.1. Weighted Quota Allocation
 
-Một số nguồn có thẩm quyền cao hơn hoặc phù hợp hơn với miền câu hỏi. Có thể gán quota khác nhau theo chính sách:
+Some sources carry higher authority or better domain fit. Different quotas can be assigned by policy:
 
-- Tài liệu chính sách đã phê duyệt: tối đa 3 chunk.
-- Tài liệu hướng dẫn: tối đa 2 chunk.
-- Bài viết tham khảo: tối đa 1 chunk.
+- Approved policy documents: up to 3 chunks.
+- Guideline documents: up to 2 chunks.
+- Reference articles: up to 1 chunk.
 
-Nhưng quota cao hơn không có nghĩa nguồn đó luôn được ưu tiên hơn mọi bằng chứng khác. Xếp hạng vẫn cần dựa trên relevance, phạm vi và hiệu lực. Không dùng độ tin cậy nguồn để bỏ qua điều kiện hoặc mâu thuẫn.
+However, a higher quota does not mean that source always overrides all other evidence. Ranking must still account for relevance, scope, and effective dates. Never use source trustworthiness to ignore conditions or contradictions.
 
-Nếu cần một nguồn có thẩm quyền trả lời câu hỏi pháp lý/nghiệp vụ, nên định nghĩa rõ nguồn chuẩn và cách xử lý khi nguồn đó thiếu nội dung. Đừng cố tạo cân bằng số lượng giữa nguồn chuẩn và nguồn tham khảo khi hai loại nguồn có vai trò khác nhau.
+If an authoritative source is required to answer legal or business questions, clearly define the canonical source and how to handle gaps when that source lacks coverage. Do not force equal counts between canonical and reference sources when the two play different roles.
 
-## 8. Ví dụ thuật toán cap theo nguồn bằng Java
+## 8. Java Example of a Per-Source Cap Algorithm
 
-Spring AI biểu diễn kết quả truy xuất bằng `Document`, trong đó metadata có thể chứa `document_id`, `source_id` và các trường phục vụ dẫn nguồn. Có thể triển khai cap ở lớp hậu xử lý sau khi có danh sách ứng viên đã xếp hạng.
+Spring AI represents retrieval results as `Document` objects, whose metadata can hold `document_id`, `source_id`, and citation fields. Capping can be implemented in a post-processing layer once you have a ranked candidate list.
 
-Ví dụ sau giả định danh sách đầu vào đã được sắp theo thứ hạng tốt nhất trước. Điểm và thứ hạng được bọc trong kiểu dữ liệu do ứng dụng định nghĩa:
+The following example assumes the input list is already sorted best-first. Scores and ranks are wrapped in an application-defined data type:
 
 ```java
 public record RankedChunk(
@@ -260,183 +260,183 @@ public List<RankedChunk> limitPerSource(
 }
 ```
 
-Thuật toán duyệt từ kết quả tốt nhất đến thấp hơn. Khi một nguồn đạt giới hạn, các chunk tiếp theo từ nguồn đó bị bỏ qua; chunk từ nguồn khác vẫn có thể được giữ nếu còn trong ngân sách kết quả.
+The algorithm iterates from highest-ranked to lowest-ranked. Once a source hits its limit, further chunks from that source are skipped; chunks from other sources can still be retained within the result budget.
 
-Đây là mã hậu xử lý do ứng dụng định nghĩa, không phải API cap có sẵn của Spring AI. Nếu đầu vào chưa được xếp hạng, cần sắp xếp bằng score có cùng quy ước hoặc dùng rank fusion trước. Không dùng score thô của nhiều retriever khác nhau để sắp xếp chung.
+This is application-defined post-processing code, not a built-in Spring AI cap API. If the input is not yet ranked, sort by scores on a common convention or apply rank fusion first. Never sort directly using raw scores from disparate retrievers.
 
-### 8.1. Cap theo nhiều cấp
+### 8.1. Multi-Level Capping
 
-Nếu cần giới hạn đồng thời theo tài liệu và collection, theo dõi hai bộ đếm:
+If you need simultaneous limits by document and collection, track two counters:
 
 ```java
 Map<String, Integer> documentCounts = new HashMap<>();
 Map<String, Integer> collectionCounts = new HashMap<>();
 
-// Mỗi candidate được chấp nhận khi:
+// Each candidate is accepted when:
 // documentCounts[documentId] < maxPerDocument
-// và collectionCounts[collectionId] < maxPerCollection.
+// and collectionCounts[collectionId] < maxPerCollection.
 ```
 
-Trong triển khai, phải kiểm tra metadata bắt buộc trước khi tăng bộ đếm. Cần xác định rõ hành vi khi thiếu `document_id` hoặc `collection_id`; không tự suy ra một khóa có thể gộp nhầm các nguồn khác nhau.
+In implementation, validate required metadata before incrementing counters. Define explicit behavior when `document_id` or `collection_id` is missing; do not infer a fallback key that could accidentally lump distinct sources together.
 
-### 8.2. Giữ lại thông tin nguồn cho citation
+### 8.2. Preserving Source Information for Citations
 
-Cap chỉ thay đổi tập chunk được chọn. Mỗi chunk còn lại cần giữ metadata nguồn, vị trí, phiên bản và ID để tạo citation. Không chỉ giữ văn bản sau khi cap rồi bỏ mất ánh xạ nguồn.
+Capping only changes which chunks are selected. Each remaining chunk must retain its source metadata, location, version, and ID for citation generation. Never keep only plain text after capping and discard source mappings.
 
-Khi chat model tạo câu trả lời, ứng dụng nên tạo citation ID từ danh sách đã chọn, sau đó kiểm tra rằng mỗi citation trỏ đến đúng chunk và nguồn. Chunk bị loại do cap không được xuất hiện trong citation của câu trả lời.
+When the chat model generates an answer, the application should build citation IDs from the selected list and verify that every citation points to the right chunk and source. Chunks dropped by the cap must never appear in the answer's citations.
 
-## 9. Kết hợp cap với QuestionAnswerAdvisor và Retrieval Augmentation
+## 9. Combining Caps with QuestionAnswerAdvisor and Retrieval Augmentation
 
-Các advisor của Spring AI có thể hỗ trợ kết nối retrieval với chat model, nhưng chính sách cap theo nguồn có thể cần một bước hậu xử lý riêng.
+Spring AI advisors help wire retrieval to the chat model, though a per-source cap policy may require a dedicated post-processing step.
 
-Có ba cách tổ chức thường gặp:
+Three common patterns exist:
 
-1. **Hậu xử lý trước advisor/context:** ứng dụng tự gọi retriever hoặc vector store, áp dụng cap, rồi đưa các tài liệu đã chọn vào context.
-2. **Retriever tùy chỉnh:** thực hiện truy xuất, hợp nhất, deduplicate và cap bên trong thành phần retriever để advisor nhận kết quả đã kiểm soát.
-3. **Pipeline Retrieval Augmentation:** tổ chức retriever và các bước post-processing thành các thành phần riêng, sau đó cung cấp tập tài liệu cuối cùng cho bước augmentation.
+1. **Post-processing before advisor/context:** the application calls the retriever or vector store itself, applies the cap, and passes selected documents into context.
+2. **Custom retriever:** retrieval, merging, deduplication, and capping happen inside the retriever component so the advisor receives controlled results.
+3. **Retrieval Augmentation pipeline:** organize retrievers and post-processing steps as separate components, then feed the final document set into the augmentation step.
 
-Không nên giả định `QuestionAnswerAdvisor` tự hỗ trợ per-source cap nếu API của phiên bản đang dùng không có tùy chọn đó. Nếu advisor mặc định truy xuất và đưa toàn bộ kết quả vào prompt trước khi ứng dụng có thể xử lý, cap ở phía sau không còn tác dụng giảm context. Cần đặt cap ở đúng ranh giới trước khi tài liệu được gửi cho chat model.
+Do not assume `QuestionAnswerAdvisor` natively supports per-source capping if your version's API lacks that option. If a default advisor retrieves and injects all results into the prompt before the application can intervene, downstream capping cannot shrink the context. Place the cap at the exact boundary before documents are sent to the chat model.
 
-Một luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["Câu hỏi"] --> B["Các retriever"]
-    B --> C["Tập ứng viên theo từng kênh"]
-    C --> D["Hợp nhất thứ hạng"]
+    A["Question"] --> B["Retrievers"]
+    B --> C["Per-channel candidate sets"]
+    C --> D["Rank fusion"]
     D --> E["Deduplicate"]
-    E --> F["Cap theo tài liệu/nguồn"]
-    F --> G["Kiểm tra phạm vi và bằng chứng"]
-    G --> H["Chọn context và giữ citation"]
+    E --> F["Cap by document/source"]
+    F --> G["Scope and evidence check"]
+    G --> H["Select context and preserve citations"]
     H --> I["Chat model"]
-    I --> J["Câu trả lời đã kiểm tra"]
+    I --> J["Verified answer"]
 ```
 
-Nếu dùng retriever tùy chỉnh, cần bảo đảm filter bảo mật và tenant được áp dụng trước khi nội dung đi vào bước hợp nhất. Per-source cap là quy tắc chất lượng và đa dạng; nó không thay thế authorization filter.
+When using a custom retriever, ensure security and tenant filters run before content enters the merging step. A per-source cap is a quality and diversity rule; it does not replace authorization filters.
 
-## 10. Không để cap làm mất bằng chứng cần thiết
+## 10. Never Let Caps Drop Essential Evidence
 
-Một cap quá thấp có thể gây ra các lỗi:
+An overly low cap can cause errors such as:
 
-- Chỉ giữ một đoạn tổng quan mà bỏ đoạn chứa ngoại lệ.
-- Loại bỏ phần giải thích điều kiện ở chunk liền kề.
-- Không đủ chunk để so sánh hai phiên bản hoặc hai sản phẩm.
-- Chỉ giữ một nguồn dù câu hỏi yêu cầu xác minh độc lập.
-- Giữ nhiều nguồn khác nhau nhưng các nguồn đó đều là bản sao của cùng nội dung.
+- Keeping an overview passage while dropping the passage with exceptions.
+- Dropping condition explanations in an adjacent chunk.
+- Having too few chunks to compare two versions or two products.
+- Keeping only one source even when the question demands independent verification.
+- Keeping multiple different sources that are merely copies of the same content.
 
-Vì vậy, không nên áp dụng cap máy móc cho mọi loại câu hỏi. Có thể dùng chính sách có điều kiện:
+Therefore, do not apply a single rigid cap across every question type. Conditional policies work better:
 
-- Với câu hỏi cần một sự kiện đơn lẻ, cap thấp giúp giảm lặp.
-- Với câu hỏi tổng hợp nhiều mục của cùng tài liệu, cho phép tăng cap theo tài liệu.
-- Với câu hỏi so sánh, phân bổ quota theo từng đối tượng cần so sánh.
-- Với câu hỏi kiểm chứng, cần nguồn nội dung độc lập và kiểm tra nguồn có thực sự độc lập không.
-- Khi bằng chứng còn thiếu, truy xuất bổ sung hoặc nêu giới hạn thay vì âm thầm nới cap không kiểm soát.
+- For questions needing a single fact, a low cap reduces repetition.
+- For questions synthesizing multiple items from one document, allow raising the per-document cap.
+- For comparison questions, allocate quotas per item being compared.
+- For verification questions, require independent content sources and verify they are genuinely independent.
+- When evidence is still lacking, perform targeted follow-up retrieval or state the limitation instead of silently loosening caps uncontrollably.
 
-Một cách hữu ích là giữ cả danh sách retrieval thô và danh sách context sau cap. Nếu câu trả lời sai, có thể xác định chunk cần thiết đã không được truy xuất hay đã bị cap loại bỏ.
+A helpful practice is storing both the raw retrieval list and the post-cap context list. When an answer is wrong, you can see whether the needed chunk was never retrieved or was dropped by the cap.
 
-## 11. Đánh giá hiệu quả của per-source cap
+## 11. Evaluating Per-Source Cap Effectiveness
 
-Không thể kết luận cap tốt chỉ vì số nguồn trong context tăng. Cần đánh giá đồng thời mức đa dạng, độ phủ bằng chứng và chất lượng câu trả lời.
+You cannot conclude a cap is good merely because the number of sources in context increased. Evaluate diversity, evidence coverage, and answer quality together.
 
-### 11.1. Các chỉ số nên theo dõi
+### 11.1. Metrics to Monitor
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Max source share | Tỷ lệ chunk lớn nhất đến từ một nguồn |
-| Distinct source count | Số nguồn nội dung khác nhau trong tập kết quả |
-| Source concentration (HHI) | Mức tập trung phân bố chunk giữa các nguồn |
-| Effective source count | Số nguồn hiệu dụng suy ra từ mức tập trung |
-| Duplicate rate | Tỷ lệ chunk trùng hoặc gần trùng |
-| Evidence coverage | Tỷ lệ khía cạnh cần thiết được hỗ trợ |
-| Recall@k / nDCG | Khả năng tìm thấy và xếp hạng bằng chứng |
-| Citation diversity | Mức đa dạng nguồn được trích dẫn trong câu trả lời |
-| Answer correctness | Độ đúng của câu trả lời cuối cùng |
-| Context token count | Số token được đưa vào prompt |
-| Latency and cost | Độ trễ và chi phí của retrieval/post-processing/generation |
+| Max source share | Largest fraction of chunks coming from a single source |
+| Distinct source count | Number of distinct content sources in the result set |
+| Source concentration (HHI) | Concentration of chunk distribution across sources |
+| Effective source count | Effective number of sources derived from concentration |
+| Duplicate rate | Percentage of duplicate or near-duplicate chunks |
+| Evidence coverage | Percentage of required aspects supported |
+| Recall@k / nDCG | Ability to find and rank evidence |
+| Citation diversity | Diversity of sources cited in the answer |
+| Answer correctness | Accuracy of the final answer |
+| Context token count | Number of tokens placed into the prompt |
+| Latency and cost | Latency and cost of retrieval/post-processing/generation |
 
-Có thể tính tỷ trọng nguồn i:
+Source `i`'s share can be computed as:
 
 ```text
-share_i = số chunk của nguồn i / tổng số chunk được chọn
+share_i = number of chunks from source i / total selected chunks
 ```
 
-Chỉ số Herfindahl–Hirschman Index (HHI) trên phân bố chunk:
+Herfindahl–Hirschman Index (HHI) over the chunk distribution:
 
 ```text
 HHI = Σ share_i²
 Effective source count = 1 / HHI
 ```
 
-HHI cao biểu thị kết quả tập trung vào ít nguồn. Effective source count là cách diễn giải mức đa dạng hiệu dụng, không phải số nguồn độc lập đã được xác minh. Hai tài liệu sao chép cùng một chính sách vẫn có thể là một nguồn bằng chứng về mặt nội dung.
+High HHI indicates results are concentrated in few sources. Effective source count is a way to interpret effective diversity, not the count of verified independent sources. Two documents copying the same policy may still represent only a single content evidence source.
 
-### 11.2. So sánh các cấu hình cap
+### 11.2. Comparing Cap Configurations
 
-Tạo benchmark với cùng tập câu hỏi và các cấu hình:
+Benchmark using the same question set across configurations:
 
-- Không cap.
-- Cap 1 chunk mỗi tài liệu.
-- Cap 2 chunk mỗi tài liệu.
-- Cap 3 chunk mỗi tài liệu.
-- Cap theo tài liệu kết hợp cap theo collection.
-- Cap mềm có ngoại lệ cho bằng chứng bổ sung.
+- No cap.
+- Cap of 1 chunk per document.
+- Cap of 2 chunks per document.
+- Cap of 3 chunks per document.
+- Document cap combined with collection cap.
+- Soft cap with exceptions for complementary evidence.
 
-Giữ cố định corpus, embedding, retriever, top-k ứng viên, reranker và prompt. Đánh giá theo từng nhóm câu hỏi, đặc biệt là câu hỏi cần nhiều đoạn từ cùng một tài liệu.
+Hold the corpus, embeddings, retrievers, candidate top-k, reranker, and prompt constant. Evaluate per question slice, especially questions requiring multiple passages from the same document.
 
-Không chỉ so sánh số nguồn. Nếu cap tăng diversity nhưng làm giảm evidence coverage hoặc answer correctness, cấu hình đó không phù hợp. Mục tiêu là giảm sự lặp không cần thiết mà vẫn giữ đủ bằng chứng.
+Do not compare source counts alone. If a cap increases diversity while hurting evidence coverage or answer correctness, that configuration is unsuitable. The goal is cutting unnecessary repetition while retaining sufficient evidence.
 
-### 11.3. Kiểm tra các trường hợp thất bại
+### 11.3. Auditing Failure Cases
 
-Mỗi trường hợp câu trả lời sai cần xác định:
+For every incorrect answer, check:
 
-1. Chunk cần thiết có xuất hiện trong danh sách retrieval thô không?
-2. Chunk đó có bị deduplicate nhầm không?
-3. Chunk có bị loại vì nguồn đã đạt cap không?
-4. Cap áp dụng theo cấp nguồn nào?
-5. Có nguồn thay thế nào chứa cùng bằng chứng không?
-6. Context sau cap còn đủ điều kiện, ngoại lệ và phạm vi không?
-7. Chat model có sử dụng đúng các chunk còn lại không?
+1. Did the required chunk appear in the raw retrieval list?
+2. Was that chunk mistakenly deduplicated?
+3. Was the chunk dropped because its source hit the cap?
+4. Which source level was the cap applied to?
+5. Did any alternative source contain the same evidence?
+6. Did the post-cap context still retain sufficient conditions, exceptions, and scope?
+7. Did the chat model properly use the remaining chunks?
 
-Nếu chunk cần thiết bị cap loại, có thể tăng cap cho loại câu hỏi tương ứng, đổi cấp nhóm nguồn hoặc thêm bước truy xuất bổ sung có mục tiêu. Không nên tăng cap toàn cục ngay khi chưa xác định nguyên nhân.
+If a required chunk was dropped by the cap, raise the cap for that question type, change the source-grouping level, or add a targeted follow-up retrieval step. Never raise the global cap blindly before identifying the cause.
 
-## 12. Quan sát và vận hành
+## 12. Observability and Operations
 
-Trong mỗi request, nên ghi nhận metadata đủ để tái hiện quyết định chọn kết quả:
+In every request, record enough metadata to reproduce selection decisions:
 
-- Số ứng viên trước merge và sau merge.
-- Số chunk trùng lặp bị loại.
-- Số chunk bị loại theo từng cấp cap.
-- Source key và số chunk được giữ của mỗi nguồn.
-- Thứ hạng/score trước và sau hợp nhất.
-- Số chunk cuối cùng và số token context.
-- Lý do vượt cap nếu dùng cap mềm.
-- Citation ID và nguồn được đưa vào generation.
+- Candidate counts before and after merging.
+- Number of duplicate chunks removed.
+- Number of chunks dropped at each cap level.
+- Source key and retained chunk count per source.
+- Ranks/scores before and after merging.
+- Final chunk count and context token count.
+- Override reason when using a soft cap.
+- Citation IDs and sources passed to generation.
 
-Không ghi toàn bộ nội dung tài liệu hoặc dữ liệu nhạy cảm vào log nếu không cần thiết. Có thể dùng ID tài liệu, ID chunk, source key đã bảo vệ và số liệu tổng hợp; giới hạn quyền truy cập và thời gian lưu log theo chính sách của ứng dụng.
+Avoid logging full document contents or sensitive data unnecessarily. Use document IDs, chunk IDs, protected source keys, and aggregate counts; restrict log access and retention per application policy.
 
-Cần theo dõi các xu hướng:
+Watch for trends:
 
-- Một nguồn liên tục chiếm tỷ trọng lớn trong nhiều loại câu hỏi.
-- Cap loại bỏ nhiều chunk có relevance cao.
-- Tỷ lệ kết quả cuối cùng thấp hơn ngân sách context vì thiếu nguồn khác.
-- Tỷ lệ câu trả lời thiếu điều kiện tăng sau khi bật cap.
-- Một retriever đóng góp quá nhiều kết quả trong pipeline đa nguồn.
-- Chi phí giảm nhưng citation accuracy hoặc evidence coverage cũng giảm.
+- One source consistently holds a large share across many question types.
+- The cap drops many high-relevance chunks.
+- Final result counts fall below the context budget due to lack of other sources.
+- Rate of answers missing conditions rises after enabling the cap.
+- One retriever contributes too many results in a multi-source pipeline.
+- Cost decreases, yet citation accuracy or evidence coverage drops as well.
 
-Khi thay đổi chunk size, overlap, nguồn dữ liệu, top-k hoặc reranker, phân bố nguồn có thể thay đổi. Cần đánh giá lại cap thay vì giữ nguyên một giới hạn được chọn từ corpus cũ.
+Whenever chunk size, overlap, data sources, top-k, or the reranker changes, source distributions can shift. Re-evaluate caps rather than keeping a limit tuned on an old corpus.
 
-## 13. Quy trình triển khai
+## 13. Implementation Workflow
 
-Có thể triển khai theo thứ tự:
+Implementation can follow this sequence:
 
-1. Xác định cấp nguồn cần giới hạn: tài liệu, collection, hệ thống nguồn hay retriever.
-2. Bổ sung source key ổn định vào metadata của từng chunk.
-3. Đo phân bố nguồn trong kết quả retrieval hiện tại để xác định vấn đề tập trung.
-4. Chọn top-k ứng viên đủ rộng và xác định cách hợp nhất thứ hạng.
-5. Deduplicate theo ID và nội dung trước khi áp dụng cap.
-6. Áp dụng cap sau bước xếp hạng chung hoặc tại từng nhánh theo mục tiêu.
-7. Giữ lại metadata citation và ghi nhận lý do loại chunk.
-8. Kiểm tra evidence coverage, recall, source concentration và answer correctness.
-9. Điều chỉnh cap theo loại câu hỏi và ngân sách context.
-10. Theo dõi tỷ lệ vượt cap, lỗi thiếu bằng chứng và chi phí sau triển khai.
+1. Identify the source level to limit: document, collection, source system, or retriever.
+2. Add stable source keys to every chunk's metadata.
+3. Measure source distribution in current retrieval outputs to diagnose concentration.
+4. Pick a sufficiently wide candidate top-k and define rank-merging rules.
+5. Deduplicate by ID and content before applying the cap.
+6. Apply the cap after unified ranking or per branch depending on the goal.
+7. Preserve citation metadata and log chunk drop reasons.
+8. Measure evidence coverage, recall, source concentration, and answer correctness.
+9. Tune caps by question type and context budget.
+10. Monitor cap-override rates, missing-evidence errors, and cost after deployment.
 
-Với pipeline Spring AI, `Document` metadata là nơi thích hợp để lưu định danh tài liệu và nguồn; việc giới hạn số chunk thường được triển khai như một bước hậu xử lý hoặc một phần của retriever tùy chỉnh. Cần đặt bước này sau khi đã có thứ hạng có thể so sánh và trước khi tài liệu được ghép vào prompt. Cap giúp context đa dạng hơn, nhưng chỉ có giá trị khi nguồn được định danh chính xác, bằng chứng được giữ đầy đủ và tác động được kiểm chứng bằng dữ liệu.
+In a Spring AI pipeline, `Document` metadata is the natural place to store document and source identifiers; chunk capping is typically implemented as a post-processing step or inside a custom retriever. Place this step after a comparable ranking is established and before documents are assembled into the prompt. Caps make context more diverse, but they only add value when sources are accurately identified, evidence remains complete, and impact is verified with data.

@@ -1,57 +1,57 @@
-# X-Broker-API-Version và kiểm tra phiên bản giao thức
+# X-Broker-API-Version and Protocol Version Verification
 
-## Bối cảnh
+## Background
 
-Service broker theo Open Service Broker API (OSB API) giao tiếp với nền tảng qua HTTP. Nền tảng có thể là Cloud Foundry hoặc một hệ thống tích hợp broker để cung cấp dịch vụ trên Kubernetes. Hai phía cần hiểu cùng một hợp đồng: endpoint nào được gọi, request có cấu trúc gì, response nào hợp lệ và những khả năng giao thức nào được phép sử dụng.
+A service broker built according to the Open Service Broker API (OSB API) communicates with a platform over HTTP. The platform may be Cloud Foundry or a system integrating brokers to provide services on Kubernetes. Both sides must share the same understanding of the contract: which endpoints are called, how requests are structured, which responses are valid, and which protocol capabilities are permitted.
 
-OSB API dùng header HTTP `X-Broker-API-Version` để nền tảng khai báo phiên bản giao thức mà nó đang sử dụng khi gửi request tới broker. Broker dùng thông tin này để xác định request có nằm trong phạm vi tương thích hay không, đặc biệt khi broker phụ thuộc vào một tính năng chỉ xuất hiện ở phiên bản API mới hơn.
+The OSB API uses the `X-Broker-API-Version` HTTP header so the platform declares the protocol version it is using when sending requests to the broker. The broker uses this information to determine whether the request falls within its compatibility range, especially when the broker relies on a feature introduced in a newer API version.
 
-Header này thuộc **giao thức giữa Platform và Service Broker**. Nó không phải phiên bản ứng dụng broker, phiên bản Spring Boot, phiên bản thư viện Spring Cloud Open Service Broker, phiên bản catalog hay phiên bản của một service plan. Phân biệt đúng các loại phiên bản giúp tránh nâng cấp nhầm thành phần hoặc từ chối request hợp lệ.
+This header belongs to the **protocol between the Platform and the Service Broker**. It is not the broker application version, Spring Boot version, Spring Cloud Open Service Broker library version, catalog version, or a service plan version. Distinguishing these version types correctly helps avoid upgrading the wrong component or rejecting valid requests.
 
-## 1. Cấu trúc và ý nghĩa của header
+## 1. Header Structure and Meaning
 
-Mỗi request từ Platform tới Service Broker phải chứa header `X-Broker-API-Version`. Giá trị có định dạng `MAJOR.MINOR`, ví dụ:
+Every request from the Platform to the Service Broker must include the `X-Broker-API-Version` header. The value follows the `MAJOR.MINOR` format, for example:
 
 ~~~http
 X-Broker-API-Version: 2.17
 ~~~
 
-Trong đó:
+Where:
 
-- `MAJOR` là số phiên bản chính. Thay đổi major có thể đi kèm thay đổi không tương thích trong hợp đồng.
-- `MINOR` là số phiên bản phụ. Các lần tăng minor của OSB API được thiết kế theo hướng bổ sung, giữ khả năng tương thích với các phiên bản minor trước.
+- `MAJOR` is the major version number. A major change may introduce breaking changes to the contract.
+- `MINOR` is the minor version number. Minor increments of the OSB API are designed to be additive, preserving compatibility with earlier minor versions.
 
-Giá trị header thể hiện phiên bản API mà Platform đang sử dụng để tạo request. Nó không khẳng định broker đã triển khai mọi tính năng của phiên bản đó. Broker cần hiểu request theo hợp đồng và chính sách tương thích mà nó hỗ trợ.
+The header value indicates the API version the Platform is using to construct the request. It does not assert that the broker has implemented every feature of that version. The broker needs to interpret the request according to the contract and compatibility policy it supports.
 
-Một điểm dễ nhầm là path `/v2` và header `X-Broker-API-Version` có mục đích khác nhau:
+A common point of confusion is that the `/v2` path and the `X-Broker-API-Version` header serve different purposes:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Path phiên bản major | `/v2/catalog` | Nhóm endpoint của OSB API major version 2 |
-| Header phiên bản đầy đủ | `X-Broker-API-Version: 2.17` | Phiên bản major và minor mà Platform đang sử dụng |
-| Phiên bản Spring Cloud Open Service Broker | Ví dụ phiên bản dependency trong Gradle/Maven | Phiên bản thư viện triển khai broker |
-| Phiên bản service plan | ID hoặc metadata do broker quản lý | Cấu hình gói dịch vụ mà khách hàng chọn |
+| Major version path | `/v2/catalog` | Endpoint group for OSB API major version 2 |
+| Full version header | `X-Broker-API-Version: 2.17` | Major and minor version used by the Platform |
+| Spring Cloud Open Service Broker version | E.g., dependency version in Gradle/Maven | Version of the library implementing the broker |
+| Service plan version | ID or metadata managed by the broker | Configuration of the service tier chosen by the customer |
 
-Do đó, endpoint có thể vẫn là `GET /v2/catalog` trong khi Platform gửi header `X-Broker-API-Version: 2.17`. Không đổi path thành `/v2.17/catalog` và cũng không dùng phiên bản dependency làm giá trị header.
+Therefore, the endpoint remains `GET /v2/catalog` while the Platform sends the header `X-Broker-API-Version: 2.17`. Do not change the path to `/v2.17/catalog` and do not use the dependency version as the header value.
 
-## 2. Header được gửi trong những request nào?
+## 2. Which Requests Include This Header?
 
-Header được yêu cầu trên các request OSB API do Platform gửi tới broker, không chỉ các thao tác thay đổi dữ liệu. Ví dụ:
+The header is required on OSB API requests sent by the Platform to the broker, not just state-mutating operations. For example:
 
-| Nhóm request | Ví dụ endpoint | Header phiên bản |
+| Request Group | Example Endpoint | Version Header |
 |---|---|---|
-| Đọc catalog | `GET /v2/catalog` | Bắt buộc |
-| Cấp phát service instance | `PUT /v2/service_instances/{instance_id}` | Bắt buộc |
-| Truy vấn service instance | `GET /v2/service_instances/{instance_id}` | Bắt buộc |
-| Cập nhật service instance | `PATCH /v2/service_instances/{instance_id}` | Bắt buộc |
-| Thu hồi service instance | `DELETE /v2/service_instances/{instance_id}` | Bắt buộc |
-| Theo dõi operation | `GET /v2/service_instances/{instance_id}/last_operation` | Bắt buộc |
-| Tạo binding | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Bắt buộc |
-| Thu hồi binding | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Bắt buộc |
+| Read catalog | `GET /v2/catalog` | Required |
+| Provision service instance | `PUT /v2/service_instances/{instance_id}` | Required |
+| Fetch service instance | `GET /v2/service_instances/{instance_id}` | Required |
+| Update service instance | `PATCH /v2/service_instances/{instance_id}` | Required |
+| Deprovision service instance | `DELETE /v2/service_instances/{instance_id}` | Required |
+| Poll operation | `GET /v2/service_instances/{instance_id}/last_operation` | Required |
+| Create binding | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Required |
+| Delete binding | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | Required |
 
-Header cần có ngay cả khi request chỉ đọc catalog. Vì vậy, không nên chỉ kiểm tra phiên bản trong controller cấp phát hoặc cập nhật instance. Cơ chế kiểm tra nên được áp dụng nhất quán cho toàn bộ bề mặt endpoint OSB API.
+The header is required even when the request only reads the catalog. Accordingly, version validation should not live solely inside provision or instance update controllers. The validation mechanism should be applied consistently across the entire OSB API endpoint surface.
 
-Ví dụ request đọc catalog:
+Example catalog read request:
 
 ~~~http
 GET /v2/catalog HTTP/1.1
@@ -61,7 +61,7 @@ X-Broker-API-Version: 2.17
 Accept: application/json
 ~~~
 
-Ví dụ request cấp phát:
+Example provision request:
 
 ~~~http
 PUT /v2/service_instances/db-instance-42?accepts_incomplete=true HTTP/1.1
@@ -82,81 +82,81 @@ Content-Type: application/json
 }
 ~~~
 
-`2.17` trong ví dụ là giá trị minh họa. Khi tích hợp thật, cần dùng giá trị do Platform gửi và đối chiếu với phiên bản OSB API mà broker đã triển khai.
+`2.17` in the examples is an illustrative value. In real integrations, use the value sent by the Platform and cross-check it against the OSB API version implemented by the broker.
 
-## 3. Quy tắc tương thích giữa major và minor version
+## 3. Compatibility Rules Between Major and Minor Versions
 
-### Major version
+### Major Version
 
-Major version phân định thế hệ hợp đồng. Thay đổi major có thể làm thay đổi cấu trúc hoặc ý nghĩa của request/response theo cách không tương thích. Một broker triển khai endpoint thuộc major version 2 không được mặc nhiên xem một major version khác là tương đương.
+The major version defines the contract generation. A major change can alter request/response structures or semantics in non-backward-compatible ways. A broker implementing endpoints under major version 2 must not implicitly treat another major version as equivalent.
 
-Khi có major version mới, cần đánh giá rõ:
+When a new major version arrives, clearly evaluate:
 
-- Broker có endpoint và mô hình dữ liệu tương ứng hay chưa.
-- Những quy tắc xử lý, status code và error response có thay đổi không.
-- Platform nào đang gọi broker và major version mà chúng hỗ trợ.
-- Cần triển khai endpoint song song, adapter chuyển đổi hay một đợt nâng cấp đồng bộ.
+- Whether the broker has the corresponding endpoints and data models.
+- Whether processing rules, status codes, and error responses have changed.
+- Which Platforms are calling the broker and which major versions they support.
+- Whether to deploy parallel endpoints, translation adapters, or a coordinated upgrade.
 
-Không nên chỉ so sánh chuỗi header hoặc bỏ qua phần major. Nếu major không thuộc hợp đồng mà broker triển khai, request không được xử lý như thể nó thuộc major hiện tại.
+Do not perform simple string comparisons or ignore the major component. If the major version falls outside the contract implemented by the broker, the request must not be processed as if it belonged to the current major version.
 
-### Minor version
+### Minor Version
 
-Các minor revision của OSB API được thiết kế theo hướng bổ sung. Một minor version mới có thể thêm trường, header hoặc khả năng giao thức mà không làm thay đổi cách hiểu các phần đã tồn tại trong phiên bản trước.
+Minor revisions of the OSB API are designed to be additive. A new minor version may add fields, headers, or protocol capabilities without changing the interpretation of parts that existed in prior versions.
 
-Điều này dẫn đến một nguyên tắc quan trọng: broker không nên từ chối mọi request chỉ vì giá trị minor trong header lớn hơn minor mà nhóm phát triển ghi nhớ hoặc từng triển khai. Header cho biết phiên bản Platform sử dụng; nó không phải phép so sánh đơn giản với số phiên bản của thư viện Java.
+This leads to an important principle: a broker should not reject every request solely because the minor number in the header is higher than the minor version the development team remembers or previously implemented. The header indicates the version the Platform is using; it is not a simple equality check against a Java library version number.
 
-Tuy nhiên, broker có thể phụ thuộc vào một khả năng chỉ được định nghĩa ở minor version mới. Khi Platform khai báo phiên bản thấp hơn mức cần thiết, broker có thể trả `412 Precondition Failed` và giải thích phiên bản API mà Platform cần sử dụng. Ví dụ, nếu một luồng nghiệp vụ của broker bắt buộc dựa vào một trường hoặc hành vi được bổ sung từ minor version mới, broker phải kiểm tra Platform có công bố phiên bản đủ mới trước khi thực hiện luồng đó.
+However, the broker may depend on a capability defined only in a newer minor version. When the Platform declares a version lower than required, the broker can return `412 Precondition Failed` and explain which API version the Platform needs to use. For example, if a broker business flow strictly relies on a field or behavior introduced in a newer minor version, the broker must verify that the Platform advertises a sufficiently new version before executing that flow.
 
-### Không biến minor version thành khóa chính xác
+### Do Not Turn Minor Version Into an Exact Match Key
 
-Một chính sách chỉ chấp nhận đúng `2.17` sẽ dễ gây lỗi tích hợp. Platform đang dùng `2.16` có thể vẫn gửi các request hoàn toàn tương thích với broker; ngược lại, Platform dùng `2.18` có thể gửi thêm dữ liệu tùy chọn mà broker không cần sử dụng.
+A policy that accepts only exact `2.17` easily causes integration failures. A Platform running `2.16` may still send requests fully compatible with the broker; conversely, a Platform running `2.18` may send extra optional data that the broker does not need to use.
 
-Chính sách nên xác định:
+The policy should define:
 
-1. Những major version mà broker thực sự hỗ trợ.
-2. Phiên bản tối thiểu cần thiết cho từng tính năng mà broker sử dụng.
-3. Cách xử lý các trường hoặc hành vi được bổ sung ở minor version mới.
-4. Thông điệp lỗi rõ ràng khi Platform cần nâng cấp phiên bản.
+1. Which major versions the broker actually supports.
+2. The minimum version required for each feature the broker uses.
+3. How to handle fields or behaviors added in newer minor versions.
+4. Clear error messages when the Platform needs to upgrade its version.
 
-Nếu một tính năng không phụ thuộc vào thay đổi giao thức mới, broker nên tiếp tục xử lý theo hợp đồng tương thích. Nếu tính năng đó bắt buộc, broker cần từ chối trước khi tạo side effect và cung cấp hướng dẫn nâng cấp cụ thể.
+If a feature does not depend on new protocol changes, the broker should continue processing under the compatible contract. If that feature is mandatory, the broker must reject the request before causing side effects and provide concrete upgrade guidance.
 
-## 4. Quy trình kiểm tra phiên bản trong broker
+## 4. Version Verification Flow in the Broker
 
-Việc kiểm tra nên diễn ra ở ranh giới HTTP hoặc lớp giao thức, trước khi controller gọi service nghiệp vụ. Mục tiêu là loại request không đáp ứng hợp đồng ngay từ đầu, đồng thời không để logic kiểm tra bị lặp ở từng use case.
+Validation should happen at the HTTP boundary or protocol layer, before controllers invoke business services. The goal is to reject non-compliant requests early while avoiding duplicated validation logic across use cases.
 
-Quy trình đề xuất:
+Recommended flow:
 
-1. Đọc `X-Broker-API-Version` từ request.
-2. Kiểm tra header có hiện diện hay không.
-3. Kiểm tra giá trị có đúng định dạng `MAJOR.MINOR` hay không.
-4. Chuyển hai thành phần thành số nguyên để so sánh.
-5. Kiểm tra major version thuộc phạm vi broker hỗ trợ.
-6. Kiểm tra Platform có đáp ứng phiên bản tối thiểu của tính năng mà request cần sử dụng hay không.
-7. Chỉ sau khi hợp lệ mới chuyển request vào controller/service để xử lý nghiệp vụ.
+1. Read `X-Broker-API-Version` from the request.
+2. Check whether the header is present.
+3. Verify the value matches the `MAJOR.MINOR` format.
+4. Parse both components into integers for comparison.
+5. Verify the major version falls within the broker's supported range.
+6. Verify the Platform meets the minimum version required by the feature the request uses.
+7. Only after validation passes, forward the request to the controller/service for business processing.
 
-### Thiếu header hoặc header sai định dạng
+### Missing or Malformed Header
 
-Header là dữ liệu bắt buộc theo hợp đồng. Nếu request thiếu header, đặc tả cho phép broker trả `400 Bad Request` và thông báo header là bắt buộc. Giá trị sai định dạng cũng cần được xử lý như dữ liệu request không hợp lệ, với thông báo đủ rõ để người vận hành xác định lỗi cấu hình phía Platform hoặc proxy.
+The header is mandatory per the contract. If a request omits the header, the specification allows the broker to return `400 Bad Request` stating that the header is required. Malformed values must also be treated as invalid request data, with a message clear enough for operators to identify configuration issues on the Platform or proxy side.
 
-Ví dụ các giá trị không phù hợp với định dạng `MAJOR.MINOR`:
+Examples of values that do not match the `MAJOR.MINOR` format:
 
-| Giá trị | Vấn đề |
+| Value | Issue |
 |---|---|
-| Không có header | Thiếu dữ liệu bắt buộc |
-| `2` | Thiếu thành phần minor |
-| `2.17.1` | Có thành phần patch ngoài định dạng hai thành phần của header OSB API |
-| `v2.17` | Có tiền tố không thuộc định dạng được mô tả |
-| `two.seventeen` | Không phải hai thành phần số |
-| `2.x` | Minor không phải số nguyên |
-| Chuỗi rỗng | Không có giá trị phiên bản |
+| Missing header | Missing mandatory data |
+| `2` | Missing minor component |
+| `2.17.1` | Contains a patch component outside the two-part OSB API header format |
+| `v2.17` | Contains a prefix not part of the described format |
+| `two.seventeen` | Not two numeric components |
+| `2.x` | Minor is not an integer |
+| Empty string | No version value |
 
-Không nên parse giá trị này thành số thực. Nếu coi `2.10` là số thập phân thì nó có thể bị hiểu thành `2.1`, làm sai kết quả so sánh. Hãy tách chuỗi tại dấu chấm, parse `major` và `minor` thành số nguyên, đồng thời kiểm tra số thành phần trước khi so sánh.
+Do not parse this value as a floating-point number. Treating `2.10` as a decimal can misinterpret it as `2.1`, yielding wrong comparison results. Split the string on the dot, parse `major` and `minor` as integers, and verify the component count before comparing.
 
-### Phiên bản không đáp ứng yêu cầu của broker
+### Version Does Not Meet Broker Requirements
 
-Nếu broker cần một khả năng chỉ có trong phiên bản API mới hơn và Platform gửi phiên bản thấp hơn, broker có thể trả `412 Precondition Failed`. Response nên nói rõ phiên bản hiện tại và phiên bản tối thiểu cần dùng. Broker phải thực hiện kiểm tra trước khi thay đổi database, tạo tài nguyên provider, ghi operation hoặc gửi công việc vào hàng đợi.
+If the broker requires a capability available only in a newer API version and the Platform sends an older version, the broker can return `412 Precondition Failed`. The response should clearly state the current version and the minimum version required. The broker must run this check before mutating the database, creating provider resources, recording operations, or enqueuing jobs.
 
-Ví dụ response minh họa:
+Illustrative response example:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -168,33 +168,33 @@ Content-Type: application/json
 }
 ~~~
 
-Mã lỗi `UnsupportedApiVersion` ở đây là ví dụ do broker lựa chọn; phần quan trọng là status code và mô tả phải giúp vận hành nhận biết điều kiện phiên bản không đáp ứng. Không dùng `412` thay cho mọi lỗi parse hoặc lỗi xác thực.
+The `UnsupportedApiVersion` error code here is a broker-chosen example; the critical part is that the status code and description help operations recognize the unmet version condition. Do not use `412` as a catch-all for every parse error or authentication failure.
 
-## 5. Phân biệt 400, 401, 403 và 412
+## 5. Distinguishing 400, 401, 403, and 412
 
-Các lỗi ở lớp giao thức có nguyên nhân khác nhau và cần phản hồi đúng để Platform hoặc người vận hành xử lý:
+Errors at the protocol layer have different causes and require accurate responses so the Platform or operator can act on them:
 
-| HTTP status | Khi nào dùng | Hướng xử lý |
+| HTTP Status | When to Use | Resolution Path |
 |---|---|---|
-| `400 Bad Request` | Thiếu header bắt buộc, header sai định dạng hoặc request malformed | Sửa request, cấu hình proxy hoặc client |
-| `401 Unauthorized` | Thiếu hoặc sai thông tin xác thực broker | Kiểm tra credential và cơ chế authentication |
-| `403 Forbidden` | Caller đã được xác thực nhưng không được phép thực hiện hành động | Kiểm tra quyền và chính sách truy cập |
-| `412 Precondition Failed` | Broker yêu cầu một phiên bản API mới hơn để sử dụng tính năng mà request cần | Nâng cấp hoặc cấu hình Platform dùng phiên bản phù hợp |
+| `400 Bad Request` | Missing required header, malformed header, or malformed request | Fix the request, proxy config, or client |
+| `401 Unauthorized` | Missing or invalid broker authentication credentials | Check credentials and authentication mechanism |
+| `403 Forbidden` | Caller is authenticated but not permitted to perform the action | Check permissions and access policies |
+| `412 Precondition Failed` | Broker requires a newer API version for the capability the request needs | Upgrade or configure the Platform to use an appropriate version |
 
-`X-Broker-API-Version` không phải credential và không chứng minh danh tính caller. Một request có phiên bản hợp lệ vẫn phải đi qua authentication, authorization và kiểm tra quyền sở hữu service instance. Ngược lại, credential đúng cũng không làm cho một request thiếu header phiên bản trở thành hợp lệ.
+`X-Broker-API-Version` is not a credential and does not prove caller identity. A request with a valid version must still go through authentication, authorization, and service instance ownership checks. Conversely, valid credentials do not make a request missing the version header valid.
 
-## 6. Thiết kế bộ kiểm tra phiên bản
+## 6. Designing the Version Validator
 
-Nên tập trung logic đọc và kiểm tra header vào một thành phần dùng chung. Tùy kiến trúc ứng dụng, thành phần đó có thể là filter, interceptor, argument resolver hoặc cơ chế hỗ trợ sẵn trong phiên bản Spring Cloud Open Service Broker đang sử dụng.
+Centralize header reading and validation logic into a shared component. Depending on application architecture, that component may be a filter, interceptor, argument resolver, or built-in support in the Spring Cloud Open Service Broker version in use.
 
-Một thiết kế tối thiểu có các phần:
+A minimal design includes these parts:
 
-- `ApiVersion`: kiểu dữ liệu bất biến gồm `major` và `minor`.
-- `ApiVersionParser`: kiểm tra định dạng và chuyển chuỗi header thành `ApiVersion`.
-- `ApiVersionPolicy`: xác định major được hỗ trợ và phiên bản tối thiểu cho từng khả năng.
-- `ApiVersionFilter` hoặc lớp tích hợp tương đương: đọc header, gọi parser/policy và tạo lỗi HTTP phù hợp.
+- `ApiVersion`: immutable data type containing `major` and `minor`.
+- `ApiVersionParser`: validates format and converts the header string into an `ApiVersion`.
+- `ApiVersionPolicy`: defines supported major versions and minimum versions per capability.
+- `ApiVersionFilter` or equivalent integration layer: reads the header, invokes the parser/policy, and emits the appropriate HTTP error.
 
-Ví dụ Java dưới đây minh họa cách parse phiên bản. Đây là mã mô hình hóa, không phải API class có sẵn của Spring Cloud Open Service Broker:
+The Java example below illustrates version parsing. This is modeling code, not a pre-built API class from Spring Cloud Open Service Broker:
 
 ~~~java
 public record ApiVersion(int major, int minor)
@@ -236,14 +236,14 @@ public record ApiVersion(int major, int minor)
 }
 ~~~
 
-So sánh hai phiên bản bằng số nguyên cho kết quả đúng:
+Comparing two versions using integers gives accurate results:
 
 ~~~java
 ApiVersion.parse("2.10").compareTo(ApiVersion.parse("2.9"));
-// Kết quả dương: 2.10 mới hơn 2.9
+// Positive result: 2.10 is newer than 2.9
 ~~~
 
-Sau bước parse, policy có thể kiểm tra khả năng cụ thể:
+After parsing, the policy can verify a specific capability:
 
 ~~~java
 void requireVersion(ApiVersion platformVersion, ApiVersion minimum) {
@@ -254,11 +254,11 @@ void requireVersion(ApiVersion platformVersion, ApiVersion minimum) {
 }
 ~~~
 
-Đoạn mã trên chỉ minh họa phép so sánh. Trong ứng dụng thực tế, cần xử lý ngoại lệ thành response OSB API và kết hợp kiểm tra major version theo policy. Cũng cần quyết định rõ liệu một endpoint có yêu cầu phiên bản tối thiểu riêng hay toàn bộ broker có một mức tối thiểu chung.
+The snippet above only illustrates the comparison. In a real application, exceptions must be translated into OSB API responses and combined with major version checks per policy. Also decide clearly whether an individual endpoint requires its own minimum version or the entire broker shares one baseline minimum.
 
-### Ví dụ filter ở ranh giới HTTP
+### Example Filter at the HTTP Boundary
 
-Một filter minh họa có thể kiểm tra header trước khi request đi vào controller:
+An illustrative filter can validate the header before requests enter controllers:
 
 ~~~java
 public class OsbApiVersionFilter extends OncePerRequestFilter {
@@ -326,122 +326,122 @@ public class OsbApiVersionFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Đây là ví dụ kiến trúc, cần điều chỉnh cho ứng dụng thực tế. Các import `ObjectMapper`, `MediaType` và `Map` được lược bỏ để tập trung vào luồng xử lý. Cần giới hạn filter cho các route OSB API, giữ nguyên các route quản trị/health check, và phối hợp thứ tự với Spring Security để không làm thay đổi cách trả lỗi authentication. Bảo đảm filter không tạo xung đột với filter hoặc cơ chế kiểm tra phiên bản mà framework đã đăng ký. Với broker dùng Spring WebFlux, cần dùng `WebFilter` và kiểu xử lý reactive tương ứng thay vì Servlet `OncePerRequestFilter`.
+This is an architectural example and must be adapted for real applications. Imports for `ObjectMapper`, `MediaType`, and `Map` are omitted to focus on the processing flow. Limit the filter to OSB API routes, leave management/health-check routes untouched, and coordinate ordering with Spring Security so authentication error handling is not altered. Ensure the filter does not conflict with filters or version-checking mechanisms already registered by the framework. For brokers using Spring WebFlux, use `WebFilter` and reactive handling instead of Servlet `OncePerRequestFilter`.
 
-## 7. Tích hợp với Spring Cloud Open Service Broker
+## 7. Integrating with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp các thành phần để triển khai endpoint và hợp đồng OSB API trên Spring Boot. Khi tích hợp kiểm tra phiên bản, cần xác định rõ trách nhiệm nào framework đã xử lý và trách nhiệm nào thuộc ứng dụng.
+Spring Cloud Open Service Broker provides components to implement OSB API endpoints and contracts on Spring Boot. When integrating version verification, clearly identify which responsibilities the framework already handles and which belong to the application.
 
-Các nguyên tắc thực hiện:
+Implementation principles:
 
-1. Kiểm tra tài liệu của đúng phiên bản Spring Cloud Open Service Broker đang dùng để biết cơ chế hỗ trợ `X-Broker-API-Version`.
-2. Không tự tạo một controller trùng với endpoint mà framework đã đăng ký.
-3. Nếu framework đã kiểm tra header và từ chối phiên bản không phù hợp, cấu hình policy tại extension point được hỗ trợ thay vì thêm một filter cạnh tranh.
-4. Nếu ứng dụng cần giới hạn phiên bản tối thiểu theo tính năng riêng, đặt policy ở lớp giao thức hoặc application boundary trước khi gọi nghiệp vụ.
-5. Giữ service nghiệp vụ độc lập với HTTP header. Chuyển thông tin phiên bản thành một context hoặc capability đã chuẩn hóa nếu use case thật sự cần biết.
+1. Check the documentation of the exact Spring Cloud Open Service Broker version in use to see how `X-Broker-API-Version` is supported.
+2. Do not create custom controllers duplicating endpoints already registered by the framework.
+3. If the framework already validates the header and rejects incompatible versions, configure policy at the supported extension point rather than adding a competing filter.
+4. If the application needs to enforce feature-specific minimum versions, place the policy at the protocol layer or application boundary before invoking business logic.
+5. Keep business services decoupled from HTTP headers. Translate version information into a normalized context or capability object if a use case truly needs to know it.
 
-Ví dụ, `CatalogService` không nên tự đọc `HttpServletRequest` để kiểm tra header. Việc xác định request có đáp ứng giao thức hay không thuộc lớp HTTP/protocol. Catalog service chỉ cần cung cấp catalog theo mô hình mà ứng dụng quản lý. Tương tự, `ServiceInstanceService` tập trung xử lý provision, retrieve, update và deprovision sau khi request đã qua kiểm tra giao thức.
+For example, `CatalogService` should not read `HttpServletRequest` directly to inspect headers. Determining whether a request complies with the protocol belongs to the HTTP/protocol layer. The catalog service simply provides the catalog according to the model managed by the application. Similarly, `ServiceInstanceService` focuses on provisioning, retrieving, updating, and deprovisioning after the request has passed protocol checks.
 
-Nếu broker dùng nhiều adapter cho Cloud Foundry và Kubernetes, mỗi adapter nền tảng có thể bổ sung context hoặc chính sách riêng. Tuy nhiên, cả hai vẫn phải tuân theo cùng quy tắc phiên bản OSB API trên ranh giới Platform-to-Broker. Phiên bản Kubernetes, phiên bản Cloud Foundry và phiên bản OSB API là ba thông tin độc lập.
+If a broker uses multiple adapters for Cloud Foundry and Kubernetes, each platform adapter may contribute its own context or policy. However, both must still follow the same OSB API versioning rules across the Platform-to-Broker boundary. The Kubernetes version, Cloud Foundry version, and OSB API version are three independent pieces of information.
 
-## 8. Khả năng tương thích khi nâng cấp
+## 8. Compatibility During Upgrades
 
-Khi nâng cấp broker hoặc Spring Cloud Open Service Broker, nhóm phát triển cần lập bảng tương thích thay vì chỉ đổi version dependency. Một lần nâng cấp có thể thay đổi thư viện Java mà không thay đổi OSB API mà broker công bố; cũng có thể bổ sung khả năng OSB API mới mà không cần thay đổi major version.
+When upgrading the broker or Spring Cloud Open Service Broker, the development team should maintain a compatibility matrix rather than just bumping dependency versions. An upgrade might update Java libraries without changing the OSB API advertised by the broker; it might also add new OSB API capabilities without changing the major version.
 
-Một bảng policy nội bộ có thể được quản lý như sau:
+An internal policy table can be managed as follows:
 
-| Thuộc tính | Ví dụ minh họa | Cách sử dụng |
+| Attribute | Illustrative Example | Usage |
 |---|---|---|
-| Major được hỗ trợ | `2` | Từ chối major ngoài hợp đồng đã triển khai |
-| Minor thấp nhất cho tính năng cơ bản | `2.13` | Bảo đảm Platform có các khả năng tối thiểu cần dùng |
-| Minor thấp nhất cho tính năng nâng cao | `2.17` | Chỉ yêu cầu khi request thực sự cần tính năng đó |
-| Phiên bản thư viện Spring | Giá trị dependency riêng | Quản lý tương thích ở tầng Java/framework |
-| Phiên bản catalog | Thông tin service/plan do broker quản lý | Quản lý sản phẩm được công bố |
+| Supported major | `2` | Reject majors outside the implemented contract |
+| Lowest minor for core features | `2.13` | Ensure the Platform has the minimum required capabilities |
+| Lowest minor for advanced features | `2.17` | Require only when a request actually needs that feature |
+| Spring library version | Specific dependency value | Manage compatibility at the Java/framework layer |
+| Catalog version | Broker-managed service/plan info | Manage advertised offerings |
 
-Các con số trong bảng chỉ minh họa cách tổ chức policy, không phải tuyên bố rằng mọi broker đều phải hỗ trợ các phiên bản đó. Giá trị thực tế cần dựa trên tính năng OSB API mà broker dùng và khả năng của Platform tích hợp.
+The numbers in the table only illustrate how to organize policy, not a claim that every broker must support those versions. Actual values must be based on the OSB API features the broker uses and the capabilities of integrated Platforms.
 
-### Nguyên tắc nâng cấp an toàn
+### Safe Upgrade Principles
 
-- Đọc release note và thay đổi của OSB API trước khi dùng tính năng mới.
-- Giữ tương thích với các minor version cũ khi broker không phụ thuộc vào tính năng mới.
-- Chỉ đặt minimum version cao hơn khi có lý do giao thức cụ thể.
-- Nếu phải nâng minimum version, thông báo rõ cho đội vận hành Platform trước khi triển khai.
-- Kiểm thử request từ từng Platform version được hỗ trợ, gồm catalog, provision, update, deprovision, binding và polling.
-- Triển khai theo từng môi trường, theo dõi lỗi `400` và `412`, rồi mới mở rộng.
-- Có kế hoạch rollback nếu Platform chưa thể nâng phiên bản hoặc proxy làm mất header.
+- Read release notes and OSB API changes before adopting new features.
+- Maintain compatibility with older minor versions when the broker does not depend on new features.
+- Raise the minimum version only when there is a specific protocol reason.
+- If the minimum version must be raised, notify Platform operations teams clearly before deployment.
+- Test requests from every supported Platform version, including catalog, provision, update, deprovision, binding, and polling.
+- Roll out environment by environment, monitor `400` and `412` errors, and expand only afterward.
+- Prepare a rollback plan in case the Platform cannot upgrade yet or a proxy strips headers.
 
-## 9. Lỗi thường gặp trong triển khai
+## 9. Common Implementation Pitfalls
 
-### Proxy hoặc ingress loại bỏ header
+### Proxies or Ingresses Stripping Headers
 
-Một request có header ở phía Platform nhưng đến Spring Boot lại không có header có thể do reverse proxy chưa chuyển tiếp header tùy chỉnh. Hãy kiểm tra cấu hình forwarding, gateway route và log metadata an toàn ở cả hai phía. Không ghi toàn bộ request headers nếu chúng có thể chứa credential.
+A request that carries the header at the Platform side but arrives at Spring Boot without it may indicate a reverse proxy is not forwarding custom headers. Check forwarding configuration, gateway routes, and safe metadata logs on both sides. Never log all request headers if they may contain credentials.
 
-### Parse phiên bản thành số thực
+### Parsing Versions as Floating-Point Numbers
 
-So sánh `2.10` với `2.9` bằng kiểu `double` có thể tạo kết quả sai về mặt phiên bản. Hãy parse thành hai số nguyên và so sánh theo thứ tự major rồi minor.
+Comparing `2.10` with `2.9` as `double` values can yield incorrect version comparisons. Parse into two integers and compare major first, then minor.
 
-### Chỉ chấp nhận một minor version
+### Accepting Only a Single Minor Version
 
-Kiểm tra bằng chuỗi bằng chính xác như `value.equals("2.17")` khiến broker từ chối các request tương thích. Hãy mô hình hóa major được hỗ trợ và yêu cầu tối thiểu của từng khả năng.
+Checking exact string equality like `value.equals("2.17")` causes the broker to reject compatible requests. Model supported majors and per-capability minimum requirements instead.
 
-### Trả sai status code
+### Returning the Wrong Status Code
 
-Thiếu header hoặc request malformed thuộc nhóm `400`. Khi broker cần một phiên bản API mới hơn để sử dụng khả năng bắt buộc, `412 Precondition Failed` là phản hồi phù hợp. Không dùng `401` hoặc `403` để báo lỗi phiên bản.
+Missing headers or malformed requests belong in `400`. When the broker needs a newer API version for a mandatory capability, `412 Precondition Failed` is the appropriate response. Never use `401` or `403` to report version errors.
 
-### Kiểm tra phiên bản sau khi đã tạo tài nguyên
+### Checking Version After Creating Resources
 
-Nếu broker tạo database hoặc ghi operation rồi mới phát hiện Platform không đáp ứng phiên bản yêu cầu, hệ thống có thể để lại tài nguyên mồ côi. Hãy kiểm tra header và policy trước mọi side effect nghiệp vụ.
+If the broker creates a database or records an operation before discovering the Platform does not meet the required version, the system can leave behind orphaned resources. Validate headers and policy before any business side effects.
 
-### Nhầm phiên bản thư viện với phiên bản giao thức
+### Confusing Library Version with Protocol Version
 
-Nâng `spring-cloud-open-service-broker` lên phiên bản mới không có nghĩa tự động phải đổi giá trị header mà Platform gửi. Hai phiên bản được quản lý độc lập và phải được ghi nhận riêng trong cấu hình, tài liệu triển khai và kiểm thử.
+Upgrading `spring-cloud-open-service-broker` to a newer version does not automatically mean changing the header value sent by the Platform. The two versions are managed independently and must be tracked separately in configuration, deployment docs, and tests.
 
-## 10. Kiểm thử và quan sát
+## 10. Testing and Observability
 
-Kiểm thử phiên bản cần bao phủ cả trường hợp hợp lệ, lỗi định dạng và điều kiện tương thích:
+Version testing should cover valid cases, format errors, and compatibility conditions:
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Expected Outcome to Verify |
 |---|---|
-| Header hợp lệ, tính năng tương thích | Request đi tiếp tới controller/service |
-| Thiếu header | `400 Bad Request` theo chính sách broker |
-| Header rỗng hoặc sai định dạng | Request bị từ chối trước nghiệp vụ |
-| Major version không hỗ trợ | Broker không xử lý như major hiện tại |
-| Minor thấp hơn yêu cầu của tính năng | `412 Precondition Failed` kèm hướng dẫn nâng cấp |
-| Minor mới hơn, không có phụ thuộc tính năng mới | Broker vẫn xử lý phần hợp đồng tương thích |
-| Proxy chuyển tiếp request | Header tới ứng dụng giữ nguyên giá trị |
-| Request phiên bản lỗi gọi provision | Không tạo instance, không ghi operation, không gọi provider |
+| Valid header, compatible features | Request proceeds to controller/service |
+| Missing header | `400 Bad Request` per broker policy |
+| Empty or malformed header | Request rejected before business logic |
+| Unsupported major version | Broker does not process as current major |
+| Minor lower than feature requirement | `412 Precondition Failed` with upgrade guidance |
+| Newer minor, no dependency on new features | Broker still processes the compatible contract |
+| Proxy forwards request | Header reaches the application intact |
+| Invalid-version request calls provision | No instance created, no operation recorded, no provider called |
 
-Kiểm thử tích hợp nên gửi HTTP request thật qua endpoint broker, không chỉ gọi trực tiếp parser. Cách này xác nhận header được đọc đúng sau security filter, reverse proxy test setup và router. Với các luồng thay đổi tài nguyên, cần kiểm tra repository và mock provider để chắc chắn request bị từ chối không tạo side effect.
+Integration tests should send real HTTP requests through broker endpoints rather than only calling the parser directly. This verifies that headers are read properly after security filters, test reverse-proxy setups, and routers. For resource-mutating flows, inspect repositories and mock providers to confirm rejected requests produce zero side effects.
 
-Về observability, nên ghi nhận:
+For observability, record:
 
-- Số request theo major/minor version và endpoint.
-- Số request thiếu hoặc sai định dạng header.
-- Số response `412` theo endpoint và lý do policy.
-- Phiên bản Platform được quan sát theo thời gian để lên kế hoạch nâng cấp.
-- Trace ID hoặc request identity để liên kết request với log, nếu Platform gửi header tương ứng.
+- Request counts by major/minor version and endpoint.
+- Request counts with missing or malformed headers.
+- `412` response counts by endpoint and policy reason.
+- Observed Platform versions over time to plan upgrades.
+- Trace ID or request identity to correlate requests with logs, if the Platform sends the corresponding header.
 
-Không đưa `instance_id`, tenant ID hoặc giá trị header tùy ý thành nhãn metric có cardinality cao. Không log credential, token hoặc toàn bộ header nhạy cảm. Thông tin phiên bản có thể dùng cho vận hành và thống kê, nhưng không thay thế authentication hoặc authorization.
+Do not place `instance_id`, tenant IDs, or arbitrary header values into high-cardinality metric labels. Do not log credentials, tokens, or full sensitive headers. Version information can support operations and metrics, but it does not replace authentication or authorization.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Tất cả endpoint OSB API đều nhận và kiểm tra `X-Broker-API-Version`.
-- [ ] Header được parse theo định dạng `MAJOR.MINOR` bằng số nguyên.
-- [ ] Policy phân biệt major version và minor version.
-- [ ] Các minor version tương thích được xử lý theo nguyên tắc additive của OSB API.
-- [ ] Chỉ trả `412` khi Platform cần phiên bản mới hơn cho khả năng broker phụ thuộc.
-- [ ] Thiếu header hoặc request malformed được xử lý theo `400`.
-- [ ] Kiểm tra phiên bản diễn ra trước side effect.
-- [ ] Proxy và ingress giữ nguyên header khi chuyển tiếp request.
-- [ ] Không trộn version của OSB API với version thư viện hoặc version catalog.
-- [ ] Có integration test cho request hợp lệ, thiếu header, sai định dạng và phiên bản không đáp ứng.
-- [ ] Có metric và log an toàn để phát hiện Platform cũ trước khi nâng minimum version.
+- [ ] All OSB API endpoints receive and validate `X-Broker-API-Version`.
+- [ ] The header is parsed in `MAJOR.MINOR` format using integers.
+- [ ] The policy distinguishes major versions from minor versions.
+- [ ] Compatible minor versions are handled according to the additive principle of the OSB API.
+- [ ] `412` is returned only when the Platform requires a newer version for a capability the broker depends on.
+- [ ] Missing headers or malformed requests are handled with `400`.
+- [ ] Version validation occurs before any side effects.
+- [ ] Proxies and ingresses preserve headers when forwarding requests.
+- [ ] The OSB API version is never conflated with library or catalog versions.
+- [ ] Integration tests cover valid requests, missing headers, malformed headers, and unsupported versions.
+- [ ] Safe metrics and logs exist to detect older Platforms before raising the minimum version.
 
-## Kết luận
+## Conclusion
 
-`X-Broker-API-Version` là tín hiệu để broker hiểu phiên bản hợp đồng mà Platform đang sử dụng. Broker cần yêu cầu header trên mọi request OSB API, parse chính xác dạng `MAJOR.MINOR`, kiểm tra tương thích trước khi gọi nghiệp vụ và trả lỗi phù hợp khi request không đáp ứng điều kiện. Chính sách tốt giữ được khả năng tương thích giữa các minor version, chỉ yêu cầu Platform nâng cấp khi một tính năng thực sự phụ thuộc vào phiên bản mới, nhờ đó việc tích hợp Cloud Foundry, Kubernetes và các nền tảng khác ổn định hơn.
+`X-Broker-API-Version` is the signal allowing the broker to understand which contract version the Platform is using. The broker must require this header on all OSB API requests, parse `MAJOR.MINOR` accurately, check compatibility before invoking business logic, and return appropriate errors when conditions are not met. A sound policy preserves compatibility across minor versions and only requires Platform upgrades when a feature genuinely depends on a newer version, making integrations with Cloud Foundry, Kubernetes, and other platforms more reliable.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API specification — API Version Header](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#api-version-header)
+- [Open Service Broker API Specification — API Version Header](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#api-version-header)
 - [Spring Cloud Open Service Broker — GitHub project](https://github.com/spring-cloud/spring-cloud-open-service-broker)

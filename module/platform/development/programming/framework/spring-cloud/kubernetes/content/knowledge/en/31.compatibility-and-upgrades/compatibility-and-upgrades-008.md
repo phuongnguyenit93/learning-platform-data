@@ -1,51 +1,51 @@
-# Kiểm thử thứ tự cấu hình, quyền RBAC và endpoint quản trị
+# Testing Configuration Precedence, RBAC Permissions, and Management Endpoints
 
-Trong chương **Tương thích và nâng cấp** của module **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn xây dựng các kiểm thử hồi quy cho ba phần dễ thay đổi khi nâng cấp: nguồn cấu hình đang có hiệu lực, quyền gọi Kubernetes API và khả năng truy cập endpoint quản trị.
+In the **Compatibility and Upgrades** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through building regression tests for three areas prone to change during upgrades: effective configuration sources, Kubernetes API permissions, and management endpoint accessibility.
 
-Một ứng dụng khởi động thành công vẫn có thể dùng giá trị mặc định sai, được cấp quyền rộng hơn dự kiến hoặc vô tình mở một endpoint nhạy cảm. Bộ kiểm thử cần chứng minh cả những hành động được phép lẫn những hành động phải bị từ chối.
+An application that starts up successfully may still use wrong default values, hold broader permissions than intended, or accidentally expose a sensitive endpoint. The test suite must prove both allowed actions and actions that must be denied.
 
-Ví dụ API dùng Spring Cloud Kubernetes **3.3.x/Fabric8**; các ví dụ Actuator và Spring Security lấy **Spring Boot 3.5.x, Spring Security 6.5.x** làm mốc. Trước khi áp dụng, chọn Spring Cloud BOM tương thích và đối chiếu tài liệu đúng phiên bản. Không trộn cấu hình của các nhánh chỉ vì tên thuộc tính giống nhau.
+API examples use Spring Cloud Kubernetes **3.3.x/Fabric8**; Actuator and Spring Security examples use **Spring Boot 3.5.x, Spring Security 6.5.x** as the baseline. Before applying, select a compatible Spring Cloud BOM and cross-check documentation for your exact versions. Do not mix settings across branches merely because property names look similar.
 
-Các đoạn mã là mẫu để thực hành trong môi trường học, chưa phải kết quả đã chạy trên cluster của bạn. Chỉ dùng dữ liệu giả cho việc tạo xung đột cấu hình hoặc kiểm tra che giá trị.
+The code snippets are samples for practicing in a learning environment, not results already run on your cluster. Use only dummy data when creating configuration conflicts or verifying value sanitization.
 
-## 1. Tách ba hợp đồng cần kiểm thử
+## 1. Separate Three Contracts to Test
 
-| Hợp đồng | Câu hỏi kiểm thử | Bằng chứng phù hợp |
+| Contract | Test question | Appropriate evidence |
 | --- | --- | --- |
-| Thứ tự cấu hình | Thuộc tính đến từ đâu, nguồn nào thắng, giá trị có đúng kiểu? | Giá trị thử nghiệm, nguồn hoặc origin và hành vi bean sử dụng |
-| Kubernetes RBAC | Danh tính ứng dụng được thực hiện thao tác nào trên tài nguyên nào? | Kiểm tra phân quyền theo ServiceAccount và lần gọi API thực tế |
-| Endpoint quản trị | Endpoint có tồn tại, được expose, được bảo vệ và gọi được đúng đường mạng? | Kiểm thử HTTP, Spring Security, probe và đường truy cập triển khai |
+| Configuration precedence | Where does a property come from, which source wins, and is the type right? | Test values, source or origin, and behavior of consuming beans |
+| Kubernetes RBAC | Which operations on which resources is the application identity allowed to perform? | ServiceAccount authorization checks and real API calls |
+| Management endpoints | Does the endpoint exist, is it exposed, protected, and reachable over the right network path? | HTTP tests, Spring Security, probes, and deployment access paths |
 
-Đây là các lớp khác nhau. Role Kubernetes cho phép đọc ConfigMap không cấp vai trò gọi `POST /actuator/refresh`. Một operator gọi được Actuator cũng chưa chứng minh JVM có quyền đọc Secret.
+These are separate layers. A Kubernetes Role allowing ConfigMap reads does not grant a role to call `POST /actuator/refresh`. An operator able to call Actuator also does not prove the JVM has permission to read Secrets.
 
 ```mermaid
 flowchart LR
-    R["ConfigMap hoặc Secret"] --> A["Kubernetes API"]
-    A -->|"ServiceAccount và RBAC"| P["Provider trong ứng dụng"]
+    R["ConfigMap or Secret"] --> A["Kubernetes API"]
+    A -->|"ServiceAccount and RBAC"| P["Provider in application"]
     P --> E["Spring Environment"]
-    E --> B["Bean và hành vi nghiệp vụ"]
-    C["Operator hoặc Configuration Watcher"] -->|"Mạng và xác thực HTTP"| S["Spring Security"]
-    S --> M["Endpoint Actuator"]
-    M -->|"Nếu có cơ chế refresh phù hợp"| B
+    E --> B["Beans and business behavior"]
+    C["Operator or Configuration Watcher"] -->|"Network and HTTP authentication"| S["Spring Security"]
+    S --> M["Actuator Endpoints"]
+    M -->|"If a matching refresh mechanism exists"| B
 ```
 
-Phân chia kiểm thử thành ba mức:
+Divide testing into three levels:
 
-- Trong tiến trình Spring: nạp cấu hình, chuyển kiểu, mapping và quy tắc phân quyền HTTP.
-- Với Kubernetes thật trong môi trường thử nghiệm: nguồn API, ServiceAccount và phạm vi namespace.
-- Với bản triển khai thật: Service, Ingress, cổng quản trị, probe và luồng Watcher.
+- Inside the Spring process: loading configuration, type conversion, mappings, and HTTP authorization rules.
+- Against real Kubernetes in a test environment: API sources, ServiceAccount, and namespace scope.
+- Against the real deployment: Service, Ingress, management port, probes, and Watcher flow.
 
-Một mức kiểm thử không thay thế hoàn toàn các mức còn lại.
+One testing level does not fully replace the others.
 
-## 2. Chuẩn bị bộ dữ liệu thử có thể phân biệt nguồn
+## 2. Prepare a Test Dataset That Distinguishes Sources
 
-Ví dụ dùng ứng dụng `orders-api`, namespace `upgrade-lab`, ConfigMap `orders-config` và ServiceAccount `orders-api`. Giả định namespace học tập đã tồn tại; namespace `upgrade-other` dành cho kiểm tra truy cập chéo cũng được chuẩn bị trước.
+Examples use the `orders-api` application, `upgrade-lab` namespace, `orders-config` ConfigMap, and `orders-api` ServiceAccount. Assume the learning namespace already exists; the `upgrade-other` namespace for cross-namespace access checks is also prepared beforehand.
 
-Các dependency cần thiết tùy mẫu gồm Spring MVC, Actuator, Spring Security, starter `spring-cloud-starter-kubernetes-fabric8-config`, cùng `spring-boot-starter-test` và `spring-security-test` cho kiểm thử. Giữ một họ Kubernetes client trong ứng dụng. [Các starter Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html)
+Required dependencies depending on the sample include Spring MVC, Actuator, Spring Security, the `spring-cloud-starter-kubernetes-fabric8-config` starter, plus `spring-boot-starter-test` and `spring-security-test` for testing. Keep one Kubernetes client family in the application. [Spring Cloud Kubernetes Starters](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html)
 
-### 2.1. Cấu hình chung của ứng dụng thử
+### 2.1. Shared Configuration of the Test Application
 
-Đặt trong `application.yaml`:
+Place in `application.yaml`:
 
 ```yaml
 spring:
@@ -87,13 +87,13 @@ management:
       show-values: never
 ```
 
-Mẫu cho phép endpoint health và refresh tham gia bài kiểm thử. `access: unrestricted` là mức hoạt động của endpoint, **không phải** cho phép người dùng ẩn danh; Spring Security ở mục 6 sẽ kiểm soát người gọi.
+The sample permits the `health` and `refresh` endpoints to participate in the test suite. `access: unrestricted` is the endpoint's access level, **not** permission for anonymous users; Spring Security in section 6 governs callers.
 
-JMX được tắt để thu hẹp phạm vi mẫu. Trong hệ thống có JMX, kiểm tra riêng kênh này; danh sách HTTP exposure không thay thế chính sách JMX. Các thuộc tính quản trị phải được đối chiếu đúng nhánh Boot. [Danh sách thuộc tính Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html)
+JMX is disabled to narrow the sample scope. In systems with JMX, test that channel separately; the HTTP exposure list does not replace JMX policy. Management properties must be verified against the exact Boot branch. [Spring Boot 3.5 Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html)
 
-### 2.2. Profile đọc ConfigMap qua API
+### 2.2. Profile for Reading a ConfigMap via API
 
-Đặt trong `application-upgrade-api.yaml`:
+Place in `application-upgrade-api.yaml`:
 
 ```yaml
 spring:
@@ -112,9 +112,9 @@ spring:
           enabled: false
 ```
 
-Chỉ bật profile `upgrade-api` khi kiểm tra nguồn Kubernetes. Không đồng thời bật legacy bootstrap. Trong mẫu, tắt tìm nguồn bổ sung theo profile để chỉ có một ConfigMap cần đối chiếu.
+Enable the `upgrade-api` profile only when testing the Kubernetes source. Do not simultaneously enable legacy bootstrap. In the sample, profile-specific additional source lookups are disabled so only one ConfigMap needs to be compared.
 
-ConfigMap dùng dữ liệu không nhạy cảm:
+The ConfigMap uses non-sensitive data:
 
 ```yaml
 apiVersion: v1
@@ -127,28 +127,28 @@ data:
   verification.limit: "25"
 ```
 
-Nếu ứng dụng thật dùng nhiều `sources`, prefix, label hoặc tài nguyên theo profile, bổ sung các ca kiểm thử tương ứng. Đừng thu gọn tập nguồn trong lúc kiểm thử rồi kết luận cấu hình production được giữ nguyên. [Cách chọn và xử lý ConfigMap](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html)
+If the real application uses multiple `sources`, prefixes, labels, or profile-specific resources, add corresponding test cases. Do not shrink the source set during testing and conclude production configuration stayed intact. [Selecting and Processing ConfigMaps](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html)
 
-## 3. Kiểm thử thứ tự cấu hình bằng giá trị xung đột
+## 3. Testing Configuration Precedence Using Conflicting Values
 
-### 3.1. Khai báo kết quả kỳ vọng trước khi chạy
+### 3.1. Declare Expected Results Before Running
 
-| Mã ca | Đầu vào | marker kỳ vọng | limit kỳ vọng |
+| Case ID | Input | Expected `marker` | Expected `limit` |
 | --- | --- | --- | --- |
-| C01 | Không bật nguồn API, không có ghi đè ngoài | `from-jar` | `5` |
-| C02 | Bật profile API, ConfigMap hợp lệ | `from-configmap` | `25` |
-| C03 | Như C02, thêm `VERIFICATION_MARKER=from-env` | `from-env` | `25` |
-| C04 | Như C03, thêm `--verification.marker=from-cli` | `from-cli` | `25` |
-| C05 | Nguồn bắt buộc không tải được | Theo chính sách thất bại đã định nghĩa | Không âm thầm phục vụ bằng mặc định sai |
-| C06 | Nguồn có `verification.limit=not-a-number` | Phát hiện lỗi chuyển kiểu hoặc validation | Không chấp nhận cấu hình không hợp lệ |
+| C01 | API source disabled, no external overrides | `from-jar` | `5` |
+| C02 | API profile enabled, valid ConfigMap | `from-configmap` | `25` |
+| C03 | Same as C02, plus `VERIFICATION_MARKER=from-env` | `from-env` | `25` |
+| C04 | Same as C03, plus `--verification.marker=from-cli` | `from-cli` | `25` |
+| C05 | Required source fails to load | Follows defined failure policy | Does not silently serve with wrong defaults |
+| C06 | Source has `verification.limit=not-a-number` | Detects conversion or validation error | Rejects invalid configuration |
 
-Trong Config Data, nguồn import có ưu tiên cao hơn tài liệu khai báo import; nguồn môi trường và đối số dòng lệnh có thể tiếp tục ghi đè. Khi có nhiều vị trí import trong một danh sách, vị trí sau có ưu tiên cao hơn vị trí trước. [Thứ tự nguồn Kubernetes Config Data](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence)
+In Config Data, imported sources take higher precedence than the document declaring the import; environment variables and command-line arguments can override further. When multiple import locations appear in one list, later entries take precedence over earlier ones. [Kubernetes Config Data Source Precedence](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html#_property_source_precedence)
 
-Giữ cấu hình kích hoạt nguồn như tên ứng dụng, namespace và import ở nơi có sẵn trước lần tải. Một giá trị chọn nguồn chỉ nằm trong chính ConfigMap chưa được tìm thấy không giúp client định vị nguồn đó.
+Keep source-activation settings such as application name, namespace, and import where they are available before loading. A source-selection value residing solely inside the unlocated ConfigMap itself will not help the client locate that source.
 
-### 3.2. Ví dụ kiểm thử tích hợp một ca cụ thể
+### 3.2. Integration Test Example for One Specific Case
 
-Mẫu sau kiểm tra C02. Đặt lớp test trong package mà `@SpringBootTest` tìm được lớp ứng dụng:
+The sample below tests C02. Place the test class in a package where `@SpringBootTest` finds the application class:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -178,27 +178,27 @@ class KubernetesConfigurationContractIT {
 }
 ```
 
-Đây là kiểm thử tích hợp: tiến trình test cần truy cập được cluster thử nghiệm với credential được cấp rõ. Không mock provider hoặc nhét chính hai giá trị mong đợi vào `@TestPropertySource`, vì khi đó test có thể đạt dù ConfigMap không được tải.
+This is an integration test: the test process needs access to the test cluster with explicitly provided credentials. Do not mock the provider or inject those exact two expected values into `@TestPropertySource`, because the test would then pass even if the ConfigMap never loaded.
 
-Nếu test chạy trên máy quản trị, nó kiểm chứng danh tính của tiến trình test. Muốn đánh giá đúng ServiceAccount của Pod, cần thêm kiểm thử trên bản triển khai hoặc chạy tiến trình kiểm thử trong môi trường dùng danh tính đó.
+If the test runs on an operator's workstation, it verifies the test process's identity. To evaluate the Pod's actual ServiceAccount, add tests on the deployed workload or run the test process in an environment using that identity.
 
-`RANDOM_PORT` khởi động một web context thật; MockMvc ở mục 7 dùng web context giả lập để kiểm tra HTTP trong tiến trình. Chúng có phạm vi khác nhau. [Các chế độ Spring Boot Test](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
+`RANDOM_PORT` starts a real web context; `MockMvc` in section 7 uses a mock web context to test HTTP in-process. They cover different scopes. [Spring Boot Test Modes](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
 
-### 3.3. Không để nguồn test che mất lỗi nguồn thật
+### 3.3. Prevent Test Sources From Masking Real Source Bugs
 
-Các thuộc tính do test cung cấp có thể có ưu tiên cao. Kiểm tra những nơi như `@SpringBootTest(properties=...)`, `@DynamicPropertySource`, biến môi trường của CI và đối số khởi động.
+Test-supplied properties can carry high precedence. Check places such as `@SpringBootTest(properties=...)`, `@DynamicPropertySource`, CI environment variables, and startup arguments.
 
-Đối với C03 và C04, thay đổi đầu vào của tiến trình rồi dùng assertion tương ứng; không giữ assertion của C02 và gọi đó là một lần chạy khác. Ngoài giá trị, xác nhận nguồn có hiệu lực bằng công cụ chẩn đoán origin hoặc cấu hình log phù hợp với dữ liệu thử. [Thứ tự cấu hình và nguồn do test cung cấp](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html)
+For C03 and C04, alter the process inputs and write matching assertions; do not keep C02's assertions and call it a different run. Besides values, verify the effective source via origin diagnostics or log settings suited to test data. [Configuration Precedence and Test Sources](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html)
 
-Khi bật đồng thời ConfigMap và Secret trên nhánh 3.3, thêm một ca xung đột riêng: tài liệu quy định ConfigMap có ưu tiên cao hơn Secret khi trùng key. Chỉ tạo dữ liệu giả cho ca này, không đặt mật khẩu thật vào ConfigMap để thử. [Thứ tự ConfigMap và Secret](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html)
+When enabling both ConfigMap and Secret on the 3.3 branch, add a dedicated conflict case: the documentation specifies that ConfigMap takes higher precedence than Secret when keys collide. Create only dummy data for this case; do not put real passwords in a ConfigMap to test it. [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html)
 
-Cuối cùng, xác nhận bean hoặc client nghiệp vụ thực sự sử dụng cấu hình vừa kiểm tra. `Environment` đúng chưa đủ nếu một singleton đã lưu bản sao giá trị cũ.
+Finally, confirm business beans or clients actually use the configuration just verified. A right `Environment` is insufficient if a singleton cached a copy of an old value.
 
-## 4. Kiểm thử RBAC theo ServiceAccount thực tế
+## 4. Testing RBAC Against the Actual ServiceAccount
 
-### 4.1. Cấp quyền đúng cho fixture
+### 4.1. Grant Exact Permissions for the Fixture
 
-Ví dụ chỉ đọc ConfigMap lúc khởi động; không dùng Secret API, discovery hoặc theo dõi sự kiện trong JVM:
+The example only reads a ConfigMap at startup; it does not use the Secret API, discovery, or in-JVM event watching:
 
 ```yaml
 apiVersion: v1
@@ -232,31 +232,31 @@ roleRef:
   name: orders-config-reader
 ```
 
-Deployment phải chọn `serviceAccountName: orders-api`. Với client dùng credential in-cluster, bảo đảm cơ chế cung cấp token được cấu hình phù hợp.
+The Deployment must specify `serviceAccountName: orders-api`. For clients using in-cluster credentials, ensure the token provisioning mechanism is properly configured.
 
-Role này cho phép đọc ConfigMap trong toàn namespace, không chỉ `orders-config`. Không thêm `resourceNames` vào một Role vẫn cần `list` rồi mặc định nó sẽ giới hạn truy cập như mong muốn; loại truy vấn và hành vi client cần được kiểm chứng. [Ngữ nghĩa Role, RoleBinding và resourceNames](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+This Role allows reading ConfigMaps across the entire namespace, not just `orders-config`. Do not add `resourceNames` to a Role that still needs `list` and assume it restricts access as intended; query types and client behavior must be verified. [Role, RoleBinding, and resourceNames Semantics](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 
-Không mở thêm quyền Secret hoặc quyền ghi để làm test khởi động đạt. Với ứng dụng có DiscoveryClient hoặc Watcher, xây dựng hợp đồng tài nguyên và verb riêng theo chức năng thực sự bật. [Quyền theo thành phần Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html)
+Do not open Secret permissions or write permissions just to get a startup test passing. For applications with `DiscoveryClient` or Watcher, build a separate resource and verb contract matching actually enabled features. [Spring Cloud Kubernetes Component Permissions](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html)
 
-### 4.2. Ma trận quyền dương và âm
+### 4.2. Positive and Negative Permission Matrix
 
-| Mã ca | Thao tác của orders-api | Kỳ vọng trong fixture |
+| Case ID | Operation by `orders-api` | Expectation in fixture |
 | --- | --- | --- |
-| R01 | `get configmaps/orders-config` ở `upgrade-lab` | Cho phép |
-| R02 | `list configmaps` ở `upgrade-lab` | Cho phép |
-| R03 | `list configmaps` ở `upgrade-other` | Từ chối |
-| R04 | `get` hoặc `list secrets` ở `upgrade-lab` | Từ chối |
-| R05 | `create secrets` ở `upgrade-lab` | Từ chối |
-| R06 | `update configmaps/orders-config` | Từ chối |
-| R07 | `watch configmaps` khi fixture không dùng watch | Từ chối |
+| R01 | `get configmaps/orders-config` in `upgrade-lab` | Allowed |
+| R02 | `list configmaps` in `upgrade-lab` | Allowed |
+| R03 | `list configmaps` in `upgrade-other` | Denied |
+| R04 | `get` or `list secrets` in `upgrade-lab` | Denied |
+| R05 | `create secrets` in `upgrade-lab` | Denied |
+| R06 | `update configmaps/orders-config` | Denied |
+| R07 | `watch configmaps` when fixture does not use watch | Denied |
 
-R07 chỉ là hợp đồng của fixture. Nếu ứng dụng thật cần theo dõi, chuyển kỳ vọng cho đúng thiết kế và kiểm tra quyền đó có nằm đúng namespace hay không.
+R07 reflects the fixture contract only. If the real application needs watching, adjust the expectation to match the design and verify whether that permission is scoped to the right namespace.
 
-Kubernetes RBAC là cơ chế cộng quyền. Một Role hẹp không thu hồi quyền đã được cấp bởi RoleBinding hoặc ClusterRoleBinding khác. Vì vậy các ca âm rất quan trọng: chúng phát hiện quyền rộng còn sót lại từ nhóm hoặc binding khác.
+Kubernetes RBAC is purely additive. A narrow Role does not revoke permissions already granted by another RoleBinding or ClusterRoleBinding. That is why negative cases are critical: they catch overly broad permissions left over from another group or binding.
 
-### 4.3. Gọi can-i với danh tính và nhóm phù hợp
+### 4.3. Invoke can-i With the Appropriate Identity and Groups
 
-Các lệnh sau dùng Bash:
+The following commands use Bash:
 
 ```bash
 SA_ID=system:serviceaccount:upgrade-lab:orders-api
@@ -278,51 +278,51 @@ kubectl auth can-i update configmaps/orders-config -n upgrade-lab "${AS_ARGS[@]}
 kubectl auth can-i watch configmaps -n upgrade-lab "${AS_ARGS[@]}"
 ```
 
-Hai dòng đầu mong đợi `yes`; các dòng còn lại mong đợi `no` với hợp đồng mẫu. Lệnh kiểm tra quyền không cần in nội dung Secret hoặc thực hiện thao tác ghi.
+The first two lines expect `yes`; the remaining lines expect `no` under the sample contract. Permission checks do not need to print Secret contents or perform write operations.
 
-Người chạy phải có quyền impersonation tương ứng cho người dùng và nhóm được giả danh. Một lỗi “không được phép impersonate” là lỗi của bước kiểm thử, không được ghi nhận thành một ca RBAC âm đạt. [Lệnh kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
+The operator running the command must hold impersonation permissions for the impersonated user and groups. An "impersonation not allowed" error is a test-step failure, not a passing negative RBAC case. [kubectl auth can-i Command](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
 
-Trong CI, phân biệt ba kết quả: được phép, bị từ chối đúng chính sách và không đánh giá được do lỗi công cụ/credential. Không dùng quy tắc “mọi exit code khác 0 đều là từ chối đúng”.
+In CI, distinguish three outcomes: allowed, policy-denied as expected, and unevaluated due to tool/credential error. Do not use a rule that treats "any non-zero exit code as a valid denial."
 
-### 4.4. Đối chiếu với lần truy cập thật
+### 4.4. Cross-Check Against Real Access
 
-`can-i` đánh giá phân quyền cho thao tác được hỏi; nó không chứng minh token trong Pod hợp lệ, JVM dùng đúng cluster hoặc đường mạng đến API server thông suốt.
+`can-i` evaluates authorization for the queried operation; it does not prove the Pod's token is valid, the JVM targets the right cluster, or the network path to the API server is open.
 
-Sau R01/R02, khởi động Pod mới bằng đúng ServiceAccount và xác nhận C02. Khi gây lỗi quyền trong namespace thử, đối chiếu danh tính, verb, resource và namespace trong phản hồi 403. Với 401, kiểm tra xác thực; với timeout hoặc TLS, kiểm tra kết nối và CA.
+After R01/R02, start a new Pod with the exact ServiceAccount and verify C02. When inducing a permission error in a test namespace, inspect the identity, verb, resource, and namespace in the 403 response. For 401, check authentication; for timeouts or TLS errors, check connectivity and CA configuration.
 
-Nếu ứng dụng nhận Secret qua volume hoặc biến môi trường, việc ServiceAccount không có quyền đọc Secret API có thể là thiết kế đúng. Không ép mọi ứng dụng phải đạt một ca đọc Secret API chỉ vì chúng có sử dụng dữ liệu Secret.
+If the application receives Secrets via volumes or environment variables, the ServiceAccount lacking Secret API read permission may be the intended design. Do not force every application to pass a Secret API read test just because it consumes Secret data.
 
-## 5. Định nghĩa hợp đồng endpoint quản trị
+## 5. Define the Management Endpoint Contract
 
-Khả năng gọi một endpoint phụ thuộc nhiều điều kiện:
+Whether an endpoint can be invoked depends on several conditions:
 
-1. Endpoint và operation được cung cấp bởi dependency/cấu hình.
-2. Mức `access` cho phép operation đó.
-3. Endpoint được expose qua HTTP hoặc kênh tương ứng.
-4. Request đi qua kiểm soát xác thực, phân quyền và CSRF.
-5. Người gọi thực sự đi được đến đúng cổng và đường dẫn.
+1. The endpoint and operation are provided by dependencies/configuration.
+2. The `access` level permits that operation.
+3. The endpoint is exposed over HTTP or the corresponding channel.
+4. The request passes authentication, authorization, and CSRF controls.
+5. The caller can actually reach the right port and path.
 
-Trong Boot 3.5, mức access không cho phép có thể khiến endpoint bị loại khỏi context; `read-only` không cho phép write operation. Chỉ thêm endpoint vào exposure chưa đảm bảo gọi được. [Access và exposure của Actuator](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.access)
+In Boot 3.5, a disallowed `access` level can exclude the endpoint from the context; `read-only` disallows write operations. Simply adding an endpoint to `exposure` does not guarantee it can be invoked. [Actuator Access and Exposure](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.access)
 
-Với fixture của bài, hợp đồng HTTP là:
+For this lesson's fixture, the HTTP contract is:
 
-| Mã ca | Request | Kỳ vọng |
+| Case ID | Request | Expectation |
 | --- | --- | --- |
-| E01 | Ẩn danh `GET /actuator/health` khi ứng dụng khỏe | 200, không lộ chi tiết nhạy cảm |
-| E02 | Ẩn danh `GET /actuator/health/liveness` | 200 khi liveness đạt |
-| E03 | Ẩn danh `GET /actuator/health/readiness` | Phản ánh readiness thực tế |
-| E04 | Ẩn danh POST refresh, có CSRF token hợp lệ trong test | 401 |
-| E05 | Đã xác thực nhưng thiếu vai trò, POST refresh có CSRF | 403 |
-| E06 | Có vai trò nhưng thiếu CSRF token | 403 với chính sách mẫu |
-| E07 | Có vai trò và CSRF hợp lệ, POST refresh | 200 khi endpoint hoạt động bình thường |
-| E08 | Operator đã xác thực gọi `GET /actuator/env` | 404 vì không expose trong fixture |
-| E09 | Operator đã xác thực gọi `GET /actuator/configprops` | 404 vì không expose trong fixture |
+| E01 | Anonymous `GET /actuator/health` when app is healthy | 200, no sensitive details leaked |
+| E02 | Anonymous `GET /actuator/health/liveness` | 200 when liveness passes |
+| E03 | Anonymous `GET /actuator/health/readiness` | Reflects actual readiness |
+| E04 | Anonymous POST refresh, with valid CSRF token in test | 401 |
+| E05 | Authenticated but missing role, POST refresh with CSRF | 403 |
+| E06 | Has role but missing CSRF token | 403 under the sample policy |
+| E07 | Has role and valid CSRF, POST refresh | 200 when endpoint functions normally |
+| E08 | Authenticated operator calls `GET /actuator/env` | 404 because unexposed in fixture |
+| E09 | Authenticated operator calls `GET /actuator/configprops` | 404 because unexposed in fixture |
 
-Các mã HTTP này gắn với cấu hình mẫu ở mục 6. Trong hệ thống khác, một lớp bảo vệ có thể trả 401/403 trước khi request đến mapping của endpoint. Không kết luận endpoint đã bị tắt chỉ dựa vào một request ẩn danh bị từ chối.
+These HTTP codes correspond to the sample configuration in section 6. In another system, an upstream security layer might return 401/403 before a request reaches the endpoint mapping. Do not conclude an endpoint is disabled solely because an anonymous request was rejected.
 
-## 6. Ví dụ chính sách Spring Security dành cho fixture
+## 6. Spring Security Policy Example for the Fixture
 
-Mẫu Servlet dưới đây dùng Actuator cùng cổng ứng dụng, base path mặc định `/actuator`, HTTP Basic cho bài thử và giữ CSRF mặc định. Danh tính thực cần được cấp bởi cơ chế xác thực của môi trường; không nhúng mật khẩu vào mã.
+The Servlet sample below runs Actuator on the same port as the application, default base path `/actuator`, HTTP Basic for testing, and keeps CSRF defaults intact. Real identities must be supplied by the environment's authentication mechanism; do not hardcode passwords in code.
 
 ```java
 import jakarta.servlet.DispatcherType;
@@ -359,15 +359,15 @@ class UpgradeFixtureSecurity {
 }
 ```
 
-`hasRole("CONFIG_REFRESH")` kiểm tra authority `ROLE_CONFIG_REFRESH`; đây là vai trò trong ứng dụng, không phải Role Kubernetes.
+`hasRole("CONFIG_REFRESH")` checks the `ROLE_CONFIG_REFRESH` authority; this is an application role, not a Kubernetes Role.
 
-Mẫu chủ động chặn các route ngoài fixture. Khi áp dụng vào dự án có API nghiệp vụ, ghép chính sách tương ứng để không chặn nhầm API. Nếu có nhiều filter chain hoặc đổi management port/base path, kiểm thử lại matcher và chain thực sự nhận request. [Quy tắc phân quyền HTTP của Spring Security](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/authorize-http-requests.html)
+The sample intentionally denies routes outside the fixture. When applying to a project with business APIs, merge matching policies so business endpoints are not accidentally blocked. If multiple filter chains exist or management port/base path changes, re-test matchers and which chain actually handles the request. [Spring Security HTTP Authorization Rules](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/authorize-http-requests.html)
 
-Không tắt toàn bộ CSRF chỉ để một ca POST hết 403. Với Watcher hoặc client máy, thiết kế cơ chế xác thực và xử lý CSRF phù hợp rồi kiểm chứng luồng thật. `with(csrf())` trong MockMvc không tự cung cấp token cho Watcher trên cluster.
+Do not disable CSRF globally just to make one POST test stop returning 403. For Watcher or machine clients, design an appropriate authentication and CSRF handling mechanism and verify the real flow. `with(csrf())` in `MockMvc` does not provide a token to Watcher on the cluster.
 
-## 7. Kiểm thử endpoint bằng MockMvc
+## 7. Testing Endpoints With MockMvc
 
-Mẫu dùng cấu hình chung ở mục 2, không bật profile `upgrade-api`; do đó không cần gọi Kubernetes để kiểm tra chính sách HTTP.
+The sample uses the shared configuration from section 2 without enabling the `upgrade-api` profile; therefore, no Kubernetes calls are needed to verify HTTP policy.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -442,44 +442,44 @@ class ManagementEndpointContractTest {
 }
 ```
 
-Ca POST ẩn danh cố ý có CSRF token hợp lệ để kiểm tra xác thực. Ca đúng vai trò nhưng thiếu token kiểm tra CSRF độc lập; nếu gộp hai điều kiện, một mã 403 có thể bị giải thích sai. [Kiểm thử CSRF với MockMvc](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/csrf.html)
+The anonymous POST case intentionally includes a valid CSRF token to isolate authentication testing. The valid-role case without a token tests CSRF independently; combining both conditions can misattribute a 403 status. [Testing CSRF With MockMvc](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/csrf.html)
 
-`@WithMockUser` đưa một danh tính thử vào SecurityContext. Nó kiểm tra phân quyền theo danh tính đó, không kiểm chứng mật khẩu thật, JWT, chứng chỉ hoặc quá trình đăng nhập của operator. Cần thêm kiểm thử xác thực HTTP thực trên môi trường triển khai. [Danh tính mô phỏng trong Spring Security Test](https://docs.spring.io/spring-security/reference/6.5/servlet/test/method.html)
+`@WithMockUser` places a test identity into `SecurityContext`. It tests authorization for that identity; it does not verify real passwords, JWTs, certificates, or operator login flows. Real HTTP authentication tests in the deployment environment are still required. [Mock Identities in Spring Security Test](https://docs.spring.io/spring-security/reference/6.5/servlet/test/method.html)
 
-Ca health giả định môi trường thử khỏe; nếu có health indicator cho dịch vụ ngoài, chuẩn bị dependency hoặc điều chỉnh hợp đồng một cách tường minh. Không mock toàn bộ hệ thống bảo vệ để làm các assertion đạt.
+The health test assumes a healthy test environment; if health indicators exist for external services, prepare dependencies or adjust the contract explicitly. Do not mock away the entire security layer to make assertions pass.
 
-Ca refresh 200 chỉ xác nhận một caller hợp lệ đến được operation trong fixture. Muốn chứng minh refresh có tác dụng, cần kiểm tra thay đổi cấu hình và hành vi sử dụng ở mục 9.
+A 200 on refresh only confirms an authorized caller reached the operation in the fixture. To prove refresh actually takes effect, test configuration updates and consuming behavior in section 9.
 
-### Kiểm tra không lộ dữ liệu khi bật chẩn đoán tạm
+### Checking Against Data Leaks When Diagnostics Are Temporarily Enabled
 
-Trong một profile chẩn đoán riêng, có thể bật `env` hoặc `configprops` với access chỉ đọc và `show-values: never`. Chèn một giá trị giả dễ nhận diện, gọi bằng operator hợp lệ rồi kiểm tra:
+In a dedicated diagnostic profile, you can enable `env` or `configprops` with read-only access and `show-values: never`. Inject an easily recognizable dummy value, query as an authorized operator, and verify:
 
-- Response đúng endpoint và thực sự có thông tin thuộc tính cần chẩn đoán.
-- Chuỗi giả không xuất hiện ở dạng rõ trong response.
-- Log lỗi, log request và báo cáo CI cũng không chứa chuỗi đó.
-- Profile chẩn đoán không hiện diện trong cấu hình rollout thông thường.
+- The response comes from the right endpoint and actually contains the diagnostic property entry.
+- The dummy string does not appear in plaintext in the response.
+- Error logs, request logs, and CI reports also do not contain that string.
+- The diagnostic profile is absent from normal rollout configurations.
 
-Dùng giá trị giả giúp kiểm tra sanitization mà không đưa Secret thật vào báo cáo. Tránh chỉ assertion “không thấy chuỗi” trên một response 401 hoặc 404, vì khi đó cơ chế che giá trị chưa được kiểm tra.
+Using a dummy value verifies sanitization without putting real Secrets into reports. Avoid asserting merely "string absent" on a 401 or 404 response, as value masking was never exercised in that case.
 
-## 8. Kiểm thử đường mạng và sức khỏe Pod
+## 8. Testing Network Paths and Pod Health
 
-MockMvc không mở cổng mạng. Một request qua `kubectl port-forward` cũng không chứng minh đường Service, Ingress hoặc NetworkPolicy hoạt động đúng như người gọi thật.
+`MockMvc` does not open network ports. A request through `kubectl port-forward` also does not prove Service, Ingress, or `NetworkPolicy` paths behave the same as real callers.
 
-Kiểm tra riêng từng đường đang có trong thiết kế:
+Verify each path present in your design separately:
 
-| Đường truy cập | Điều cần xác nhận |
+| Access path | What must be confirmed |
 | --- | --- |
-| Kubelet tới probe của Pod | Đúng cổng, path, trạng thái và thời gian khởi động |
-| Operator qua kênh quản trị | Cơ chế xác thực thật và vai trò được chấp thuận |
-| Pod Watcher tới ứng dụng | Kết nối, identity và khả năng gọi refresh |
-| Pod thông thường không có quyền quản trị | Không truy cập được operation quản trị ngoài thiết kế |
-| Ingress công khai | Chỉ có các endpoint dự kiến được đưa ra ngoài |
+| Kubelet to Pod probes | Correct port, path, status, and startup timing |
+| Operator via management channel | Real authentication mechanism and accepted role |
+| Watcher Pod to application | Connectivity, identity, and ability to invoke refresh |
+| Regular Pod without management privileges | Cannot reach unintended management operations |
+| Public Ingress | Only intended endpoints are exposed externally |
 
-NetworkPolicy kiểm soát kết nối theo khả năng hỗ trợ của network plugin; nó không thay thế xác thực và phân quyền HTTP. Một policy khai báo trong manifest cũng cần được kiểm chứng bằng lưu lượng từ đúng nguồn. [NetworkPolicy trong Kubernetes](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+`NetworkPolicy` controls connectivity according to the network plugin's capabilities; it does not replace HTTP authentication and authorization. A policy declared in manifests must also be verified with traffic from actual sources. [NetworkPolicy in Kubernetes](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
 
-### Kiểm tra probe đúng hợp đồng
+### Testing Probes Against the Contract
 
-Ở fixture, probe có thể dùng:
+In the fixture, probes can use:
 
 ```yaml
 livenessProbe:
@@ -492,82 +492,82 @@ readinessProbe:
     port: 8080
 ```
 
-Đây là đoạn cấu hình container; bổ sung startup probe và ngân sách thời gian theo đặc tính ứng dụng. Nếu management dùng cổng riêng, đổi đúng cổng probe và kiểm tra thêm khả năng phục vụ trên cổng nghiệp vụ.
+This is a container configuration snippet; add a `startupProbe` and timing budgets tailored to application characteristics. If management uses a separate port, update probe ports accordingly and also verify serving capability on the business port.
 
-Liveness không nên phụ thuộc đơn thuần vào việc cơ sở dữ liệu hay Kubernetes API đang khả dụng, vì lỗi ngoài ứng dụng có thể tạo vòng restart. Readiness cần phản ánh chính sách nhận traffic của ứng dụng. Việc probe quản trị thành công không tự chứng minh API nghiệp vụ phục vụ được. [Kubernetes probes của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
+Liveness should not depend solely on database or Kubernetes API availability, because external failures can trigger restart loops. Readiness must reflect the application's traffic-acceptance policy. Passing management probes does not prove business APIs can serve traffic. [Spring Boot Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
 
-Trong kiểm thử lỗi, xác nhận readiness thay đổi như mong đợi và Service không tiếp tục đưa traffic đến Pod chưa sẵn sàng. Ghi cả Event và số lần restart; trạng thái Running không đồng nghĩa với Ready. [Vòng đời Pod và probe](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-probes)
+During failure testing, confirm readiness transitions as expected and the Service stops sending traffic to unready Pods. Record both Events and restart counts; `Running` status does not mean `Ready`. [Pod Lifecycle and Probes](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-probes)
 
-## 9. Kiểm thử luồng cập nhật cấu hình đầy đủ
+## 9. Testing the Full Configuration Update Flow
 
-Nếu hệ thống dùng Configuration Watcher, cần một ca xuyên suốt sau khi ba nhóm kiểm thử độc lập đã đạt:
+If the system uses Configuration Watcher, run an end-to-end case after the three independent test groups pass:
 
-1. Khởi động các replica bằng cấu hình phiên bản thử đầu tiên.
-2. Xác nhận marker và hành vi nghiệp vụ ban đầu trên từng replica.
-3. Cập nhật ConfigMap bằng một giá trị giả mới.
-4. Xác nhận Watcher phát hiện đúng nguồn và gửi thông báo đến đúng ứng dụng.
-5. Xác nhận request quản trị được xác thực/phân quyền đúng.
-6. Đợi đến khi bean hoặc client đích dùng cấu hình mới trong thời hạn đã định.
-7. Xác nhận caller không hợp lệ vẫn không thực hiện được thao tác tương tự.
+1. Start replicas with the first test configuration version.
+2. Confirm initial markers and business behavior on every replica.
+3. Update the ConfigMap with a new dummy value.
+4. Confirm Watcher detects the right source and notifies the right application.
+5. Confirm management requests are authenticated/authorized properly.
+6. Wait until target beans or clients pick up the new configuration within the set deadline.
+7. Confirm an unauthorized caller still cannot perform the same operation.
 
-Với ConfigMap `orders-config` và ứng dụng `orders-api`, kiểm tra label `spring.cloud.kubernetes.config: "true"` và ánh xạ ứng dụng bằng annotation `spring.cloud.kubernetes.configmap.apps: "orders-api"` khi sử dụng cơ chế này của nhánh 3.3.
+With ConfigMap `orders-config` and application `orders-api`, verify label `spring.cloud.kubernetes.config: "true"` and application mapping via annotation `spring.cloud.kubernetes.configmap.apps: "orders-api"` when using this 3.3 branch mechanism.
 
-Watcher có ServiceAccount riêng và quyền riêng. Một Watcher đọc được ConfigMap nhưng bị HTTP 401/403 ở ứng dụng là lỗi khác với việc ứng dụng không có quyền tải nguồn. Kiểm tra cả cổng/path quản trị tùy biến nếu có. [Configuration Watcher và đích refresh](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
+Watcher has its own ServiceAccount and permissions. A Watcher that can read ConfigMaps yet gets HTTP 401/403 from the application is a different failure from the application lacking source-read permissions. Also check custom management ports/paths if configured. [Configuration Watcher and Refresh Targets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
 
-Không dừng ở log “đã nhận sự kiện” hoặc HTTP 200. Refresh phải đi tới bean được hỗ trợ cập nhật; connection pool và tài nguyên lưu trạng thái có thể cần quy trình riêng. Với volume, còn phải tính độ trễ chiếu dữ liệu trước khi đọc lại. [Refresh Scope và endpoint Spring Cloud](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html)
+Do not stop at logs saying "event received" or HTTP 200. Refresh must reach refresh-capable beans; connection pools and stateful resources may require separate procedures. With volumes, account for projection sync latency before reloading. [Refresh Scope and Spring Cloud Endpoints](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html)
 
-Mẫu Security ở mục 6 giữ CSRF. Watcher thực tế sẽ không tự có token do MockMvc tạo; nếu luồng máy cần chính sách khác, triển khai chính sách đó với credential phù hợp và chạy lại cả ca được phép lẫn ca bị từ chối.
+The Security sample in section 6 retains CSRF. A real Watcher will not automatically carry a token generated by `MockMvc`; if machine-to-machine flows require a different policy, implement that policy with proper credentials and re-run both allowed and denied cases.
 
-Nếu hệ thống không dùng cập nhật động, kiểm thử quy trình rollout thay thế và giữ refresh không expose trong cấu hình vận hành. Endpoint không cần thiết không phải điều kiện bắt buộc để sử dụng Spring Cloud Kubernetes.
+If the system does not use dynamic updates, test the alternative rollout workflow and keep `refresh` unexposed in operational configuration. Unnecessary endpoints are not a requirement for using Spring Cloud Kubernetes.
 
-## 10. Đưa bằng chứng vào quy trình nâng cấp
+## 10. Embedding Evidence Into the Upgrade Process
 
-Chạy cùng hợp đồng trên phiên bản hiện tại và phiên bản dự kiến nâng cấp. Giữ dữ liệu thử, namespace, quyền và đầu vào HTTP ổn định để so sánh có ý nghĩa.
+Run the exact same contract on the current version and the planned target version. Keep test data, namespaces, permissions, and HTTP inputs stable so comparisons remain meaningful.
 
-Có thể chia các bước xác nhận thành:
+Verification steps can be divided into:
 
-1. Kiểm thử cấu hình trong Spring và chính sách endpoint trong CI.
-2. Kiểm tra RBAC dương/âm trên cluster thử nghiệm.
-3. Kiểm tra nguồn API với danh tính triển khai thực.
-4. Kiểm tra probe, đường truy cập quản trị và luồng refresh hoặc rollout.
-5. Chạy canary và quan sát trước khi mở rộng triển khai.
+1. Spring configuration tests and endpoint policy tests in CI.
+2. Positive/negative RBAC checks on the test cluster.
+3. API source checks with the real deployment identity.
+4. Probe checks, management access path checks, and refresh or rollout flows.
+5. Canary execution and observation before expanding rollout.
 
-Báo cáo theo mẫu:
+Report using this template:
 
-| Trường bằng chứng | Ví dụ thông tin |
+| Evidence field | Sample information |
 | --- | --- |
-| Mã ca | `C02`, `R04`, `E07` |
-| Phiên bản và artifact | Bộ BOM, image digest, mã bản build |
-| Đầu vào | Profile, tên nguồn, namespace, biến thử không nhạy cảm |
-| Danh tính | ServiceAccount hoặc vai trò operator; không ghi token |
-| Kỳ vọng và kết quả | Giá trị, quyết định phân quyền hoặc mã HTTP |
-| Nguồn bằng chứng | Assertion, log đã lọc, Event hoặc trace trong môi trường thử |
-| Kết luận | PASS, FAIL hoặc chưa đánh giá được |
+| Case ID | `C02`, `R04`, `E07` |
+| Versions and artifacts | BOM set, image digest, build ID |
+| Inputs | Profile, source names, namespace, non-sensitive test variables |
+| Identity | ServiceAccount or operator role; do not record tokens |
+| Expectation and result | Values, authorization decision, or HTTP status code |
+| Source of evidence | Assertions, filtered logs, Events, or traces in test environment |
+| Conclusion | PASS, FAIL, or unevaluated |
 
-Không đổi một ca FAIL thành PASS bằng cách mở `include: "*"`, cấp `cluster-admin`, tắt toàn bộ bộ lọc bảo vệ hoặc đưa giá trị mong đợi vào nguồn test có ưu tiên cao. Khi hợp đồng cần thay đổi thật, ghi rõ lý do và sửa kết quả kỳ vọng có chủ đích.
+Do not turn a FAIL into a PASS by opening `include: "*"`, granting `cluster-admin`, disabling all security filters, or injecting expected values into a high-precedence test source. When a contract genuinely needs to change, state the reason clearly and update expected results intentionally.
 
-Khi rollback, khôi phục artifact và cấu hình tương thích. Lịch sử Deployment không tự khôi phục nội dung ConfigMap/Secret đã sửa tại chỗ; cần quản lý phiên bản cấu hình hoặc có bản khôi phục tương ứng. Sau rollback, chạy lại các ca quan trọng về nguồn dữ liệu, quyền và endpoint.
+When rolling back, restore compatible artifacts and configuration. Deployment history does not automatically revert ConfigMap/Secret contents modified in place; manage configuration versions or retain corresponding restoration snapshots. After rollback, re-run key checks for data sources, permissions, and endpoints.
 
-## 11. Bài thực hành và tiêu chí hoàn thành
+## 11. Hands-On Lab and Completion Criteria
 
-Thực hiện từng thay đổi trong namespace học tập:
+Perform each change in the learning namespace:
 
-- Tạo xung đột giữa giá trị trong JAR, ConfigMap và môi trường; chứng minh nguồn thắng.
-- Bỏ quyền `list` khi client cần thao tác đó; xác nhận lỗi không bị nhầm với thiếu ConfigMap.
-- Tạo một binding thừa trong môi trường thử rồi dùng ca âm để phát hiện quyền mở rộng.
-- Thử caller ẩn danh, caller sai vai trò và caller đúng vai trò nhưng thiếu CSRF.
-- Đưa `env` vào profile chẩn đoán riêng và kiểm tra giá trị giả được che.
-- Kiểm tra một thay đổi cấu hình đến hành vi ứng dụng hoặc một lần rollout trên Pod mới.
+- Create a conflict between values in the JAR, ConfigMap, and environment; prove which source wins.
+- Remove `list` permission when the client requires it; confirm the error is not mistaken for a missing ConfigMap.
+- Create an extra binding in the test environment and use a negative test case to detect the broadened permission.
+- Test an anonymous caller, a caller with the wrong role, and a caller with the right role missing CSRF.
+- Enable `env` in a dedicated diagnostic profile and verify dummy values are masked.
+- Trace a configuration change through to application behavior or perform a rollout onto new Pods.
 
-Sau mỗi lần gây lỗi, khôi phục trạng thái ban đầu trước khi thử tình huống khác. Không xóa binding dùng chung hoặc làm thay đổi namespace production để tạo bài tập.
+After each injected failure, restore initial state before testing another scenario. Do not delete shared bindings or modify production namespaces to run exercises.
 
-Chỉ xác nhận bộ kiểm thử nâng cấp đạt khi:
+Confirm the upgrade test suite passes only when:
 
-- Các ca cấu hình chứng minh đúng giá trị, kiểu và nguồn có hiệu lực.
-- Quyền cần thiết được cho phép và các quyền ngoài hợp đồng vẫn bị từ chối.
-- Lỗi công cụ, impersonation hoặc kết nối được phân biệt với kết quả từ chối hợp lệ.
-- Endpoint cần dùng hoạt động đúng với danh tính hợp lệ; endpoint không cần dùng không bị mở ngoài dự kiến.
-- Giá trị nhạy cảm được che và không đi vào log hoặc artifact kiểm thử.
-- Probe và đường truy cập thực tế được kiểm tra ngoài MockMvc.
-- Luồng refresh hoặc rollout đạt đến hành vi ứng dụng, có bằng chứng trên các replica liên quan.
-- Báo cáo ghi rõ phiên bản, kết quả đã quan sát và những phần chưa được kiểm chứng.
+- Configuration cases prove accurate values, types, and effective sources.
+- Required permissions are allowed while out-of-contract permissions remain denied.
+- Tooling, impersonation, or connectivity errors are separated from valid denials.
+- Necessary endpoints work for valid identities; unnecessary endpoints are not exposed unexpectedly.
+- Sensitive values are masked and stay out of logs or test artifacts.
+- Probes and real network access paths are tested outside `MockMvc`.
+- Refresh or rollout flows reach application behavior, with evidence across affected replicas.
+- The report clearly documents versions, observed outcomes, and any unverified areas.

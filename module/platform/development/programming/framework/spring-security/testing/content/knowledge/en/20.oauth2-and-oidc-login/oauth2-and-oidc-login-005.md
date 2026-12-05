@@ -1,32 +1,32 @@
-# Tùy chỉnh ClientRegistration cho ngữ cảnh đăng nhập
+# Customizing ClientRegistration for Login Contexts
 
-Trong một ứng dụng Spring Security, người dùng có thể chọn đăng nhập bằng OpenID Connect (OIDC) của công ty, nhà cung cấp OAuth2 bên ngoài hoặc hệ thống nhận dạng của một đối tác. Để điều khiển client nào được dùng, trình duyệt được chuyển đến đâu, callback nào được nhận và những scope nào được yêu cầu, Spring Security sử dụng **`ClientRegistration`**.
+In a Spring Security application, users may choose to log in using the company's OpenID Connect (OIDC), an external OAuth2 provider, or a partner's identity system. To control which client is used, where the browser is redirected, which callback is received, and which scopes are requested, Spring Security uses **`ClientRegistration`**.
 
-Bài học thuộc chương **Đăng nhập OAuth2 và OIDC** của module **SPRING_SECURITY_TESTING**. Mục tiêu của module là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng **Servlet** và **Reactive**. Người học kết hợp `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` cùng các principal JWT/OAuth2/OIDC giả lập để xác nhận cả yêu cầu được phép và bị từ chối. Ở đây, trọng tâm là tùy chỉnh `ClientRegistration` và chứng minh cấu hình đăng nhập thực sự được áp dụng.
+This lesson belongs to the **OAuth2 and OIDC Login** chapter of the **SPRING_SECURITY_TESTING** module. The module's goal is to verify authentication, authorization, and real HTTP protection using `spring-security-test` on **Servlet** and **Reactive** applications. Learners combine `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mock JWT/OAuth2/OIDC principals to verify both allowed and denied requests. Here, the focus is on customizing `ClientRegistration` and proving that the login configuration is actually applied.
 
-## 1. ClientRegistration mô tả điều gì?
+## 1. What Does ClientRegistration Describe?
 
-Một `ClientRegistration` mô tả **ứng dụng của chúng ta đã đăng ký với một Authorization Server/Identity Provider**:
+A `ClientRegistration` describes **our application as registered with an Authorization Server/Identity Provider**:
 
-| Thuộc tính | Ý nghĩa khi đăng nhập | Ví dụ |
+| Property | Meaning During Login | Example |
 |---|---|---|
-| `registrationId` | Khóa nội bộ để chọn cấu hình client trong Spring Security | `corporate` |
-| `clientId` | ID mà IdP cấp cho ứng dụng | `portal-web` |
-| `clientSecret` | Bí mật của confidential client, nếu phương thức xác thực yêu cầu | Đọc từ secret store |
-| `clientAuthenticationMethod` | Cách xác thực client với token endpoint | `client_secret_basic` |
-| `authorizationGrantType` | Luồng OAuth2 sử dụng | `authorization_code` |
-| `redirectUri` | URI callback, có thể chứa template | `{baseUrl}/login/oauth2/code/{registrationId}` |
-| `scopes` | Các quyền/claim xin cấp | `openid`, `profile`, `email` |
-| `authorizationUri` | Endpoint đưa browser đến để xin authorization code | `https://login.example.test/authorize` |
-| `tokenUri` | Endpoint đổi code thành token | `https://login.example.test/token` |
-| `jwkSetUri` | Endpoint chứa public keys để xác minh OIDC ID token | `https://login.example.test/jwks` |
-| `issuerUri` | Danh tính issuer tin cậy của IdP | `https://login.example.test` |
-| `userInfoUri` | Endpoint cung cấp thông tin người dùng khi dùng đến | `https://login.example.test/userinfo` |
-| `clientName` | Tên dễ đọc trong giao diện đăng nhập | `Đăng nhập công ty` |
+| `registrationId` | Internal key to select the client configuration in Spring Security | `corporate` |
+| `clientId` | ID issued to the application by the IdP | `portal-web` |
+| `clientSecret` | Confidential client secret, if required by the authentication method | Read from secret store |
+| `clientAuthenticationMethod` | How the client authenticates with the token endpoint | `client_secret_basic` |
+| `authorizationGrantType` | OAuth2 flow in use | `authorization_code` |
+| `redirectUri` | Callback URI, which may contain template variables | `{baseUrl}/login/oauth2/code/{registrationId}` |
+| `scopes` | Requested permissions/claims | `openid`, `profile`, `email` |
+| `authorizationUri` | Endpoint where the browser is sent to obtain an authorization code | `https://login.example.test/authorize` |
+| `tokenUri` | Endpoint to exchange the code for tokens | `https://login.example.test/token` |
+| `jwkSetUri` | Endpoint holding public keys to verify OIDC ID tokens | `https://login.example.test/jwks` |
+| `issuerUri` | Trusted issuer identity of the IdP | `https://login.example.test` |
+| `userInfoUri` | Endpoint providing user information when used | `https://login.example.test/userinfo` |
+| `clientName` | Human-readable name in the login UI | `Corporate Login` |
 
-**Đừng nhầm `registrationId` với `clientId`.** `registrationId` là khóa chọn cấu hình trong application, còn `clientId` do nhà cung cấp danh tính cấp. Tương tự, `issuerUri` định danh nhà phát hành token, không nhất thiết trùng `authorizationUri` hay hostname ứng dụng.
+**Do not confuse `registrationId` with `clientId`.** `registrationId` is the key for selecting configuration in the application, whereas `clientId` is issued by the identity provider. Likewise, `issuerUri` identifies the token issuer and does not necessarily match `authorizationUri` or the application's hostname.
 
-### ClientRegistration xuất hiện trong luồng Authorization Code
+### ClientRegistration in the Authorization Code Flow
 
 ```mermaid
 sequenceDiagram
@@ -38,36 +38,36 @@ sequenceDiagram
     App->>Repo: findByRegistrationId("corporate")
     Repo-->>App: ClientRegistration
     App-->>Browser: 302 authorizationUri?client_id=...&state=...&redirect_uri=...
-    Browser->>IdP: Truy cập authorization endpoint
-    IdP-->>Browser: Redirect về callback với code + state
+    Browser->>IdP: Visit authorization endpoint
+    IdP-->>Browser: Redirect to callback with code + state
     Browser->>App: GET /login/oauth2/code/corporate?code=...&state=...
-    App->>App: Kiểm tra state + authorization request đã lưu
-    App->>IdP: POST tokenUri: đổi authorization code
-    IdP-->>App: Token response, có ID token nếu OIDC
-    App->>App: Kiểm tra token/claims, tạo Authentication
-    App-->>Browser: Thiết lập SecurityContext + điều hướng
+    App->>App: Validate state + saved authorization request
+    App->>IdP: POST tokenUri: exchange authorization code
+    IdP-->>App: Token response, with ID token if OIDC
+    App->>App: Validate token/claims, create Authentication
+    App-->>Browser: Establish SecurityContext + redirect
 ```
 
-Với cấu hình mặc định của Servlet OAuth2 Login, URL bắt đầu đăng nhập là `/oauth2/authorization/{registrationId}` và callback được xử lý ở `/login/oauth2/code/{registrationId}`. Hai địa chỉ này thực hiện **hai chức năng khác nhau**. Nếu đổi callback, phải cập nhật đồng bộ URI mẫu trong `ClientRegistration`, matcher nhận callback và allowlist callback của IdP.
+With the default Servlet OAuth2 Login configuration, the login initiation URL is `/oauth2/authorization/{registrationId}` and the callback is handled at `/login/oauth2/code/{registrationId}`. These two addresses perform **two different functions**. If you change the callback, you must update the URI template in `ClientRegistration`, the callback matcher, and the IdP's callback allowlist together.
 
-## 2. Phân biệt OAuth2 Login, OIDC Login và Bearer JWT
+## 2. Distinguishing OAuth2 Login, OIDC Login, and Bearer JWT
 
-`ClientRegistration` thuộc bối cảnh ứng dụng hoạt động như **OAuth2 Client**. Trong Spring Security:
+`ClientRegistration` belongs to the context where the application acts as an **OAuth2 Client**. In Spring Security:
 
-| Chức năng | Thành phần chính | Principal thường gặp |
+| Capability | Core Components | Typical Principal |
 |---|---|---|
-| OAuth2 browser login | `oauth2Login()`, `ClientRegistrationRepository` | `OAuth2User` trong `OAuth2AuthenticationToken` |
-| OIDC browser login | OAuth2 Login với scope `openid`, ID token, OIDC validators | `OidcUser` trong `OAuth2AuthenticationToken` |
-| API Resource Server nhận JWT | `oauth2ResourceServer().jwt()`, `JwtDecoder` | `JwtAuthenticationToken` |
-| OAuth2 Client gọi API thay mặt người dùng | `OAuth2AuthorizedClientRepository`/manager | Authorized client với access token |
+| OAuth2 browser login | `oauth2Login()`, `ClientRegistrationRepository` | `OAuth2User` in `OAuth2AuthenticationToken` |
+| OIDC browser login | OAuth2 Login with `openid` scope, ID token, OIDC validators | `OidcUser` in `OAuth2AuthenticationToken` |
+| Resource Server API accepting JWT | `oauth2ResourceServer().jwt()`, `JwtDecoder` | `JwtAuthenticationToken` |
+| OAuth2 Client calling an API on the user's behalf | `OAuth2AuthorizedClientRepository`/manager | Authorized client with access token |
 
-Một ứng dụng có thể dùng đồng thời OIDC Login cho web UI và Bearer JWT cho API. Khi đó cần kiểm tra đúng filter chain của từng đường dẫn. **`ClientRegistration` không thay thế `JwtDecoder` của Resource Server**, và `@WithMockUser` không khởi tạo OAuth2 browser login.
+An application can simultaneously use OIDC Login for a web UI and Bearer JWT for an API. In that case, test the exact filter chain for each path. **`ClientRegistration` does not replace the Resource Server's `JwtDecoder`**, and `@WithMockUser` does not initiate an OAuth2 browser login.
 
-Chỉ cấu hình `scope: openid` cũng chưa đủ để trao quyền `ROLE_ADMIN`. Claim, group, role và scope của IdP phải được ánh xạ thành authorities theo chính sách ứng dụng, thông qua user service hoặc authorities mapper phù hợp.
+Simply configuring `scope: openid` is also not enough to grant `ROLE_ADMIN`. IdP claims, groups, roles, and scopes must be mapped into authorities per application policy via an appropriate user service or authorities mapper.
 
-## 3. Cấu hình cơ bản bằng application.yml
+## 3. Basic Configuration with application.yml
 
-Ứng dụng Spring Boot có dependency OAuth2 Client có thể khai báo:
+A Spring Boot application with the OAuth2 Client dependency can declare:
 
 ```yaml
 spring:
@@ -86,21 +86,21 @@ spring:
               - openid
               - profile
               - email
-            client-name: "Đăng nhập công ty"
+            client-name: "Corporate Login"
         provider:
           staff-idp:
             issuer-uri: https://id.example.test/realms/staff
 ```
 
-Ở đây, `corporate` là **registration ID** và `staff-idp` là **provider alias**. Việc dùng `provider: staff-idp` cho phép nhiều client registration có thể cùng sử dụng metadata của một provider nhưng khác `clientId` hoặc scopes.
+Here, `corporate` is the **registration ID** and `staff-idp` is the **provider alias**. Using `provider: staff-idp` allows multiple client registrations to share one provider's metadata while having different `clientId`s or scopes.
 
-Khi có `issuer-uri`, Spring Security có thể sử dụng cơ chế discovery của nhà phát hành để lấy authorization endpoint, token endpoint, JWKS endpoint và metadata liên quan. Tùy cách dựng `ClientRegistrationRepository` và phiên bản Spring, việc truy cập metadata có thể diễn ra khi khởi tạo ứng dụng hoặc trong quá trình chuẩn bị đăng nhập. Vì vậy, một test offline chỉ cần assert cấu hình cũng có thể thất bại khi IdP không truy cập được.
+When `issuer-uri` is present, Spring Security can use the issuer's discovery mechanism to retrieve the authorization endpoint, token endpoint, JWKS endpoint, and related metadata. Depending on how `ClientRegistrationRepository` is built and the Spring version, metadata fetching may occur at application startup or when preparing login. Therefore, even an offline test that only asserts configuration can fail if the IdP is unreachable.
 
-**Bảo mật cấu hình:** biến môi trường hoặc secret manager chứa secret thật; không ghi secret vào Git hoặc response/log. Public client có thể dùng `ClientAuthenticationMethod.NONE` và PKCE theo cấu hình phù hợp. Không áp dụng `client_secret_basic` cho mọi loại client.
+**Configuration security:** environment variables or a secret manager hold real secrets; never commit secrets to Git or write them to responses/logs. Public clients can use `ClientAuthenticationMethod.NONE` and PKCE as configured. Do not apply `client_secret_basic` to every client type.
 
-### Redirect URI được tạo như thế nào?
+### How Is the Redirect URI Constructed?
 
-Với registration ở trên:
+With the registration above:
 
 ```text
 Registration ID : corporate
@@ -111,11 +111,11 @@ Resolved redirect_uri:
   https://app.example.test/login/oauth2/code/corporate
 ```
 
-IdP phải chấp nhận chính xác redirect URI này theo quy tắc allowlist của provider. Sai scheme `http`/`https`, port, hostname, prefix hoặc callback path thường gây `redirect_uri_mismatch`. Không giải quyết lỗi bằng cách mở wildcard redirect URI tùy ý.
+The IdP must accept this exact redirect URI under the provider's allowlist rules. A wrong `http`/`https` scheme, port, hostname, prefix, or callback path typically causes `redirect_uri_mismatch`. Do not work around the error by opening up arbitrary wildcard redirect URIs.
 
-## 4. Dựng ClientRegistration bằng Java
+## 4. Building ClientRegistration in Java
 
-Với test muốn độc lập mạng/discovery, hoặc khi cấu hình lấy từ nguồn đáng tin cậy khác YAML, có thể tạo `ClientRegistration` trực tiếp:
+For tests that must stay independent of network/discovery, or when configuration comes from a trusted source other than YAML, you can build `ClientRegistration` directly:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -146,7 +146,7 @@ class CorporateClientConfiguration {
                 .issuerUri("https://id.example.test")
                 .userInfoUri("https://id.example.test/userinfo")
                 .userNameAttributeName("sub")
-                .clientName("Đăng nhập công ty")
+                .clientName("Corporate Login")
                 .build();
     }
 
@@ -158,13 +158,13 @@ class CorporateClientConfiguration {
 }
 ```
 
-Ví dụ Java sử dụng endpoint và secret **giả phục vụ test**. Khi tạo bean `ClientRegistrationRepository` thủ công, Spring Boot có thể không tạo repository tự động từ các registration trong YAML; không giả định hai nguồn cấu hình sẽ được trộn lại.
+The Java example uses **mock endpoints and a test-only secret**. When defining a `ClientRegistrationRepository` bean manually, Spring Boot may not auto-create a repository from registrations in YAML; do not assume the two configuration sources will be merged.
 
-Khi `ClientRegistration` được dựng trực tiếp, việc có `issuerUri` và `jwkSetUri` không nhất thiết khiến discovery được thực hiện; các endpoint đã được chỉ định. Để kiểm thử chính cơ chế discovery, cần dựng một metadata server giả lập và cấu hình để Spring thực sự gọi nó.
+When `ClientRegistration` is built directly, having both `issuerUri` and `jwkSetUri` does not necessarily trigger discovery; the endpoints are already specified. To test the discovery mechanism itself, stand up a mock metadata server and configure Spring to actually call it.
 
-## 5. Hai registration cho nhân viên và đối tác
+## 5. Two Registrations for Employees and Partners
 
-Nếu ứng dụng có hai login provider, có thể chọn theo đường dẫn:
+If an application has two login providers, you can select by path:
 
 ```yaml
 spring:
@@ -179,7 +179,7 @@ spring:
             authorization-grant-type: authorization_code
             redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
             scope: [openid, profile, email]
-            client-name: "Nhân viên"
+            client-name: "Employees"
           partners:
             provider: partner-idp
             client-id: ${PARTNERS_CLIENT_ID}
@@ -187,7 +187,7 @@ spring:
             authorization-grant-type: authorization_code
             redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
             scope: [openid, email]
-            client-name: "Đối tác"
+            client-name: "Partners"
         provider:
           employee-idp:
             issuer-uri: https://id.company.example/employee
@@ -195,20 +195,20 @@ spring:
             issuer-uri: https://id.partner.example/external
 ```
 
-Trang đăng nhập có thể có hai link:
+The login page can have two links:
 
 ```text
-Đăng nhập nhân viên -> /oauth2/authorization/employees
-Đăng nhập đối tác   -> /oauth2/authorization/partners
+Employee login -> /oauth2/authorization/employees
+Partner login  -> /oauth2/authorization/partners
 ```
 
-Spring Security lựa chọn `ClientRegistration` theo `registrationId`; code xử lý OIDC sau callback cần biết registration nào đã được chọn để áp dụng đúng issuer/client ID. Khi làm multi-tenant, repository hoặc danh sách đăng ký động phải lấy dữ liệu từ **nguồn cấu hình tin cậy**, không tự tạo issuer, JWKS URL hoặc client secret trực tiếp từ tham số người dùng.
+Spring Security selects `ClientRegistration` by `registrationId`; OIDC processing after the callback needs to know which registration was chosen in order to apply the right issuer/client ID. In multi-tenant setups, a dynamic repository or registration list must read data from a **trusted configuration source**, never building issuers, JWKS URLs, or client secrets directly from user parameters.
 
-**Lưu ý trang login mặc định:** Nếu dùng repository tự tạo chỉ biết `findByRegistrationId` mà không thể liệt kê registrations, Spring Security có thể không thể hiển thị danh sách lựa chọn đăng nhập tự động. Khi đó cung cấp login page có những link đã được kiểm soát.
+**Note on the default login page:** If you use a custom repository that only implements `findByRegistrationId` without being able to enumerate registrations, Spring Security may not be able to render the automatic login selection list. In that case, provide a login page with controlled links.
 
-## 6. Cấu hình OAuth2 Login trong Servlet
+## 6. Configuring OAuth2 Login in Servlet
 
-Nếu Spring Boot đã tạo được `ClientRegistrationRepository`, cấu hình cơ bản của Spring Security có thể là:
+If Spring Boot has already created a `ClientRegistrationRepository`, a basic Spring Security configuration can be:
 
 ```java
 @Bean
@@ -222,7 +222,7 @@ SecurityFilterChain webSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Nếu muốn trang login và callback khác mặc định:
+If you want a non-default login page and callback:
 
 ```java
 @Bean
@@ -241,38 +241,38 @@ SecurityFilterChain customWebLogin(HttpSecurity http) throws Exception {
 }
 ```
 
-Với cấu hình này, trang `/login` do ứng dụng tự cung cấp phải có link như `/sso/start/corporate`. `ClientRegistration.redirectUri` cũng phải đổi thành `{baseUrl}/sso/callback/{registrationId}`, và IdP phải cho phép callback tương ứng.
+With this configuration, the custom `/login` page provided by the application must contain links such as `/sso/start/corporate`. `ClientRegistration.redirectUri` must also change to `{baseUrl}/sso/callback/{registrationId}`, and the IdP must allow the corresponding callback.
 
-Không chỉ thay `redirect-uri` trong YAML rồi kết luận Spring sẽ đổi endpoint xử lý callback. URI được gửi sang IdP và matcher của `redirectionEndpoint` là hai cấu hình cần nhất quán.
+Do not just change `redirect-uri` in YAML and assume Spring will change the callback-handling endpoint. The URI sent to the IdP and the `redirectionEndpoint` matcher are two configurations that must match.
 
-### Reverse proxy và địa chỉ callback public
+### Reverse Proxy and Public Callback Address
 
-Trong môi trường thực, browser có thể gọi `https://portal.example.com` nhưng app nhận kết nối từ proxy ở `http://localhost:8080`. Nếu `{baseUrl}` được resolve theo địa chỉ nội bộ, IdP sẽ từ chối callback hoặc redirect về host sai.
+In a real environment, the browser might call `https://portal.example.com` while the app receives connections from a proxy at `http://localhost:8080`. If `{baseUrl}` resolves to the internal address, the IdP will reject the callback or redirect to the wrong host.
 
-Một tùy chọn Spring Boot thường được dùng khi triển khai sau reverse proxy là:
+A Spring Boot option commonly used when deploying behind a reverse proxy is:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Ứng dụng cần có ranh giới tin cậy với proxy: không chấp nhận `Forwarded`/`X-Forwarded-*` tùy ý từ client bên ngoài để xây dựng callback. Trên production, kiểm tra giá trị `redirect_uri` thực tế được gửi sang IdP sau proxy, thay vì chỉ xem template của `ClientRegistration`.
+The application must establish a trust boundary with the proxy: do not accept arbitrary `Forwarded`/`X-Forwarded-*` headers from external clients to construct callbacks. In production, verify the actual `redirect_uri` value sent to the IdP behind the proxy, rather than only looking at the `ClientRegistration` template.
 
-## 7. Phân biệt thuộc tính tĩnh với tham số theo lần đăng nhập
+## 7. Distinguishing Static Properties from Per-Login Parameters
 
-Không phải mọi tùy chỉnh ở login URL đều nên thay đổi `ClientRegistration`:
+Not every login URL customization should modify `ClientRegistration`:
 
-| Nhu cầu | Cấu hình thích hợp |
+| Need | Appropriate Configuration |
 |---|---|
-| IdP, client ID, callback URI chuẩn, scopes chuẩn | `ClientRegistration` |
-| Trang hiển thị lựa chọn provider | Login page hoặc login entry point |
-| Thêm `prompt=login`, `login_hint` theo lần request | `OAuth2AuthorizationRequestResolver`/request customizer |
-| Bật PKCE cho authorization request | Authorization request customizer/phương thức hỗ trợ PKCE |
-| Ánh xạ claim/group thành role | OIDC/OAuth2 user service hoặc `GrantedAuthoritiesMapper` |
-| Điều hướng sau login thành công/thất bại | Success/failure handler |
-| Lưu authorized client/access token | `OAuth2AuthorizedClientRepository` hoặc service |
+| IdP, client ID, standard callback URI, standard scopes | `ClientRegistration` |
+| Page displaying provider choices | Login page or login entry point |
+| Adding `prompt=login`, `login_hint` per request | `OAuth2AuthorizationRequestResolver`/request customizer |
+| Enabling PKCE for authorization requests | Authorization request customizer/PKCE helper method |
+| Mapping claims/groups to roles | OIDC/OAuth2 user service or `GrantedAuthoritiesMapper` |
+| Redirecting after login success/failure | Success/failure handler |
+| Storing authorized clients/access tokens | `OAuth2AuthorizedClientRepository` or service |
 
-Ví dụ cấu hình PKCE cho quá trình tạo authorization request (Servlet):
+Example configuring PKCE during authorization request creation (Servlet):
 
 ```java
 @Bean
@@ -294,13 +294,13 @@ SecurityFilterChain pkceLogin(
 }
 ```
 
-Đoạn trên yêu cầu các import Spring Security OAuth2 Client tương ứng và phiên bản có API `OAuth2AuthorizationRequestCustomizers.withPkce()`. Spring Security cũng có thể tự thêm PKCE trong một số cấu hình public client; kiểm tra hành vi phiên bản đang dùng để tránh suy đoán.
+This snippet requires the corresponding Spring Security OAuth2 Client imports and a version providing `OAuth2AuthorizationRequestCustomizers.withPkce()`. Spring Security may also add PKCE automatically in certain public client configurations; check your version's behavior instead of guessing.
 
-Khi tùy chỉnh resolver để thêm tham số OIDC như `prompt` hoặc `login_hint`, cần giữ nguyên những bảo vệ của luồng Authorization Code như `state`, PKCE và `nonce`. Không tự ghép URL rồi làm mất authorization request đã lưu trong session. `login_hint` nhận từ request phải được kiểm soát và encode trước khi đưa sang IdP.
+When customizing the resolver to add OIDC parameters like `prompt` or `login_hint`, preserve Authorization Code Flow protections such as `state`, PKCE, and `nonce`. Do not manually concatenate URLs in a way that loses the authorization request stored in the session. Any `login_hint` received from a request must be validated and encoded before forwarding to the IdP.
 
-## 8. Kiểm tra repository bằng Spring Security Test
+## 8. Testing the Repository with Spring Security Test
 
-Sau khi tạo bean Java ở mục 4, có thể kiểm tra dữ liệu `ClientRegistration` ngay trong Spring Boot test:
+After creating the Java bean in section 4, you can verify `ClientRegistration` data directly in a Spring Boot test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -331,11 +331,11 @@ class RegistrationServletTest {
 }
 ```
 
-Kiểm tra repository phát hiện sai `clientId`, `scope`, callback URI hoặc endpoint ngay cả khi chưa gửi HTTP request. Nhưng nó chưa chứng minh filter chain chọn đúng registration khi nhận URL login.
+Testing the repository catches wrong `clientId`, `scope`, callback URI, or endpoints even before sending an HTTP request. However, it does not yet prove that the filter chain selects the right registration when receiving the login URL.
 
-## 9. MockMvc: kiểm tra redirect khởi động login thật
+## 9. MockMvc: Testing the Real Login-Initiation Redirect
 
-Mở rộng class `RegistrationServletTest` bên trên bằng test:
+Extend the `RegistrationServletTest` class above with a test:
 
 ```java
 import static org.springframework.test.web.servlet.request
@@ -368,11 +368,11 @@ void authorizationEndpointUsesCorporateRegistration() throws Exception {
 }
 ```
 
-Ca test này cần context có `SecurityFilterChain` bật `oauth2Login()` và có `ClientRegistrationRepository` chứa `corporate`. MockMvc mặc định thường dùng `http://localhost` làm request base URL; nếu thay `serverName`, port, scheme hoặc forwarded headers, giá trị `redirect_uri` phải được assert theo request thực tế.
+This test case requires a context with a `SecurityFilterChain` enabling `oauth2Login()` and a `ClientRegistrationRepository` containing `corporate`. Default MockMvc usually uses `http://localhost` as the request base URL; if you change `serverName`, port, scheme, or forwarded headers, assert `redirect_uri` against the actual request.
 
-Nên bổ sung assertion có `scope=openid...` và `state` không rỗng bằng parser query, thay vì chỉ kiểm tra substring, khi cần test chuyên sâu về OIDC.
+You should also add assertions that `scope=openid...` is present and `state` is non-empty using a query parser rather than substring checks alone when writing deeper OIDC tests.
 
-### Trường hợp registrationId không tồn tại
+### Non-Existent registrationId Case
 
 ```java
 @Test
@@ -387,13 +387,13 @@ void unknownRegistrationMustNotRedirectToCorporateIdp() throws Exception {
 }
 ```
 
-Status với `registrationId` lạ có thể phụ thuộc filter, fallback mapping và error handling của ứng dụng. Chỉ assert mã cụ thể sau khi đã định nghĩa API contract; điều quan trọng là **không được âm thầm dùng một registration khác**.
+The status for an unknown `registrationId` can depend on the filter, fallback mapping, and application error handling. Only assert a specific status code after defining the API contract; what matters is that **it must never silently fall back to another registration**.
 
-Tương tự, nếu có `employees` và `partners`, viết ít nhất một test cho mỗi ID và assert hostname/đường dẫn authorization endpoint cùng `client_id`, `redirect_uri` tương ứng. Không chỉ test client đầu tiên.
+Similarly, if you have `employees` and `partners`, write at least one test per ID and assert the authorization endpoint hostname/path along with the matching `client_id` and `redirect_uri`. Do not test only the first client.
 
-## 10. @WithMockUser, oauth2Login() và oidcLogin() kiểm tra tầng nào?
+## 10. Which Layer Do @WithMockUser, oauth2Login(), and oidcLogin() Test?
 
-Một controller cần thông tin OIDC user có thể nhận `OAuth2AuthenticationToken` chứa `OidcUser`. Với `spring-security-test`:
+A controller needing OIDC user info can accept an `OAuth2AuthenticationToken` containing an `OidcUser`. With `spring-security-test`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -417,9 +417,9 @@ void loggedInOidcUserCanSeeProfile() throws Exception {
 }
 ```
 
-Các ca trên giả định endpoint `/me` tồn tại và cho phép người dùng đã xác thực. `oauth2Login()`/`oidcLogin()` tạo authentication giả cho request. Chúng **không** chuyển browser đến IdP, đổi authorization code, tải JWKS hoặc kiểm tra chữ ký ID token thực.
+These cases assume `/me` exists and permits authenticated users. `oauth2Login()`/`oidcLogin()` create a mock authentication for the request. They do **not** redirect the browser to an IdP, exchange an authorization code, fetch JWKS, or validate a real ID token signature.
 
-Khi logic ứng dụng phụ thuộc registration ID, có thể gắn registration vào OIDC principal giả:
+When application logic depends on the registration ID, you can attach the registration to the mock OIDC principal:
 
 ```java
 ClientRegistration corporate =
@@ -430,9 +430,9 @@ mvc.perform(get("/me")
         .andExpect(status().isOk());
 ```
 
-Controller có thể đọc `OAuth2AuthenticationToken.getAuthorizedClientRegistrationId()` để phân biệt loại đăng nhập. Với test trên, registration ID được đặt bởi test fixture; nó **không** chứng minh repository đã được tra cứu khi browser khởi động login.
+A controller can read `OAuth2AuthenticationToken.getAuthorizedClientRegistrationId()` to distinguish the login type. In the test above, the registration ID is supplied by the test fixture; it does **not** prove the repository was looked up when the browser initiated login.
 
-`@WithMockUser` lại tạo principal kiểu user cơ bản, phù hợp kiểm tra role/authority:
+`@WithMockUser` creates a basic user principal instead, suitable for testing roles/authorities:
 
 ```java
 @Test
@@ -442,47 +442,47 @@ void authenticatedUserCanAccessHome() throws Exception {
 }
 ```
 
-`@WithMockUser` có thể đủ nếu endpoint chỉ xét `isAuthenticated()` hoặc `ROLE_USER`. Nó không phải test OIDC nếu controller/service cần `OidcUser`, ID token claims hoặc OAuth2 authorized client.
+`@WithMockUser` can be sufficient if an endpoint only checks `isAuthenticated()` or `ROLE_USER`. It is not an OIDC test if the controller/service needs `OidcUser`, ID token claims, or an OAuth2 authorized client.
 
-| Cách dựng request | Kiểm chứng tốt nhất | Không kiểm chứng |
+| Request Construction | Best For Verifying | Does Not Verify |
 |---|---|---|
 | `@WithMockUser` | Authentication, roles, authorities | Redirect/callback/IdP |
-| `oauth2Login()` | Quyền và controller đọc `OAuth2User` giả | Code exchange, UserInfo thật |
-| `oidcLogin()` | Quyền và controller đọc `OidcUser` giả | Chữ ký ID token, `nonce`, issuer |
-| `GET /oauth2/authorization/{id}` | Có client và authorization redirect thực | Token exchange/callback |
-| Callback với mock IdP | Kết nối token endpoint, state/nonce/ID token validation | Môi trường production |
+| `oauth2Login()` | Authorities and controllers reading mock `OAuth2User` | Code exchange, real UserInfo |
+| `oidcLogin()` | Authorities and controllers reading mock `OidcUser` | ID token signature, `nonce`, issuer |
+| `GET /oauth2/authorization/{id}` | Client existence and real authorization redirect | Token exchange/callback |
+| Callback with mock IdP | Token endpoint integration, state/nonce/ID token validation | Production environment |
 
-## 11. Khi nào cần test callback thật?
+## 11. When Do You Need a Real Callback Test?
 
-Nếu thay đổi `redirect-uri`, `token-uri`, `client-authentication-method`, `jwk-set-uri` hoặc issuer, test `oidcLogin()` chưa đủ. Một integration test có mock Identity Provider cần đi xuyên qua:
+If you change `redirect-uri`, `token-uri`, `client-authentication-method`, `jwk-set-uri`, or issuer, `oidcLogin()` tests are not enough. An integration test with a mock Identity Provider needs to go end-to-end through:
 
 ```mermaid
 flowchart TD
     A["GET /oauth2/authorization/corporate"] --> B["302 + state + redirect_uri"]
-    B --> C["Mock IdP cấp authorization code"]
+    B --> C["Mock IdP issues authorization code"]
     C --> D["GET /login/oauth2/code/corporate?code=...&state=..."]
-    D --> E["Spring đổi code ở token endpoint"]
-    E --> F["Nhận access token và OIDC ID token ký bởi khóa test"]
-    F --> G["Xác minh state, nonce, issuer, audience, chữ ký"]
-    G --> H["Tạo OAuth2AuthenticationToken / OidcUser"]
-    H --> I["Lưu SecurityContext và kiểm tra quyền"]
+    D --> E["Spring exchanges code at token endpoint"]
+    E --> F["Receives access token and OIDC ID token signed by test key"]
+    F --> G["Validates state, nonce, issuer, audience, signature"]
+    G --> H["Creates OAuth2AuthenticationToken / OidcUser"]
+    H --> I["Saves SecurityContext and checks permissions"]
 ```
 
-Tối thiểu nên có một ca **callback thành công** và các ca:
+At minimum, include one **successful callback** case and these failure cases:
 
-1. `state` không khớp hoặc thiếu: callback bị từ chối, không tạo phiên xác thực.
-2. IdP từ chối `redirect_uri`: phát hiện callback sai cấu hình.
-3. Token endpoint từ chối client secret hoặc client authentication: không được coi là đăng nhập thành công.
-4. ID token sai chữ ký, issuer, audience hoặc nonce: không có authenticated session.
-5. Authorization request của client A nhưng callback dùng registration của client B: không được trao đổi/nhận token nhầm IdP.
+1. Mismatched or missing `state`: callback is rejected; no authenticated session is created.
+2. IdP rejects `redirect_uri`: catches misconfigured callbacks.
+3. Token endpoint rejects client secret or client authentication: must not count as a successful login.
+4. ID token has wrong signature, issuer, audience, or nonce: no authenticated session.
+5. Authorization request started for client A, but callback uses client B's registration: must not exchange/accept tokens from the wrong IdP.
 
-Không đóng đinh một HTTP status chung cho mọi trường hợp vì Spring Security version, exception handler và login failure handler có thể điều hướng đến trang lỗi. Kỳ vọng bền vững là **không có principal đã đăng nhập và không truy cập được tài nguyên bảo vệ**.
+Do not hardcode a single HTTP status across every error case, because Spring Security versions, exception handlers, and login failure handlers may redirect to an error page. The durable expectation is **no authenticated principal and no access to protected resources**.
 
-Với OIDC, claim `aud` của **ID token** phải phù hợp client ID mà ID token được cấp; đừng nhầm nó với `aud` của access token cấp cho API khác.
+In OIDC, the `aud` claim of the **ID token** must match the client ID to which the ID token was issued; do not confuse it with the `aud` of an access token issued for another API.
 
-## 12. ClientRegistration trên WebFlux
+## 12. ClientRegistration in WebFlux
 
-Trong ứng dụng Reactive, repository dùng giao diện **`ReactiveClientRegistrationRepository`**; một triển khai thông dụng là `InMemoryReactiveClientRegistrationRepository`:
+In Reactive applications, the repository uses the **`ReactiveClientRegistrationRepository`** interface; a common implementation is `InMemoryReactiveClientRegistrationRepository`:
 
 ```java
 @Configuration
@@ -507,9 +507,9 @@ class ReactiveLoginConfiguration {
 }
 ```
 
-Đây là cấu hình cho **ứng dụng WebFlux riêng**; không áp dụng đồng thời `HttpSecurity` (Servlet) và `ServerHttpSecurity` (Reactive) vào cùng một loại application context. Khi dùng Spring Boot Reactive, các property client tương ứng có thể được bind vào repository phản ứng.
+This configuration is for a **dedicated WebFlux application**; do not apply both `HttpSecurity` (Servlet) and `ServerHttpSecurity` (Reactive) to the same application context type. When using Spring Boot Reactive, matching client properties can be bound into the reactive repository.
 
-Kiểm tra authorization redirect bằng `WebTestClient` với security chain thật:
+Verify the authorization redirect with `WebTestClient` against the real security chain:
 
 ```java
 @Test
@@ -524,7 +524,7 @@ void reactiveOAuth2AuthorizationUsesCorporateClient() {
 }
 ```
 
-Kiểm tra controller với OIDC principal giả:
+Test a controller with a mock OIDC principal:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -542,47 +542,47 @@ void reactiveOidcUserCanAccessAccount() {
 }
 ```
 
-Ví dụ giả định endpoint `/account` tồn tại. Nếu tự xây `WebTestClient` từ application context, hãy áp dụng configurer Spring Security phù hợp; một client không chạy filter bảo mật có thể trả 200 ngay cả khi cấu hình login bị thiếu.
+The example assumes an `/account` endpoint exists. If you construct `WebTestClient` manually from the application context, apply the appropriate Spring Security configurer; a client that does not run security filters can return 200 even when login configuration is missing.
 
-`mockOidcLogin()` có cùng giới hạn khái niệm với `oidcLogin()`: kiểm thử principal và authorization, không kiểm tra authorization redirect/callback hay token signature.
+`mockOidcLogin()` shares the same conceptual limits as `oidcLogin()`: it tests the principal and authorization, not the authorization redirect/callback or token signature.
 
-## 13. Phân loại lỗi cấu hình để chẩn đoán đúng
+## 13. Classifying Configuration Errors for Accurate Diagnosis
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bài test/quan sát |
+| Symptom | Hypothesis to Check | Test / Observation |
 |---|---|---|
-| Link "Nhân viên" chuyển đến IdP đối tác | Link dùng sai `registrationId` hoặc repository mapping | Assert host/path trong `Location` theo từng ID |
-| `redirect_uri_mismatch` từ IdP | `redirectUri` template, public base URL, path, port hoặc allowlist sai | Decode `redirect_uri` trong Location và so với IdP |
-| Callback đến ứng dụng nhưng không được xử lý | `redirectionEndpoint.baseUri` khác path trong ClientRegistration | Test request callback tại path thực tế |
-| Context không khởi tạo được khi mất mạng | Metadata discovery theo `issuer-uri` | Kiểm tra request đến metadata endpoint và dùng mock IdP |
-| Authorization redirect thành công nhưng callback lỗi | Token endpoint, client authentication, state/nonce hoặc ID token validation | Integration test qua callback thật |
-| Test `oidcLogin()` pass nhưng production login thất bại | Test chỉ chèn Authentication giả | Test redirect và callback với mock IdP |
-| Sau login có 403 | Claims/authorities mapping hoặc HTTP/method security | Assert authorities, scopes, route matcher |
-| OIDC user thiếu `email` | Scope, consent, IdP policy hoặc UserInfo response | Assert fixture claim thực tế, không giả định luôn có email |
-| State mất sau khi browser quay về | Session cookie, SameSite/domain, proxy hoặc authorization request repository | Test xuyên redirect/callback trong cùng phiên |
+| "Employees" link redirects to partner IdP | Link uses wrong `registrationId` or repository mapping | Assert host/path in `Location` per ID |
+| `redirect_uri_mismatch` from IdP | Wrong `redirectUri` template, public base URL, path, port, or allowlist | Decode `redirect_uri` in `Location` and compare with IdP |
+| Callback reaches app but is not handled | `redirectionEndpoint.baseUri` differs from path in `ClientRegistration` | Test callback request at the actual path |
+| Context fails to start when offline | Metadata discovery via `issuer-uri` | Check requests to metadata endpoint and use a mock IdP |
+| Authorization redirect succeeds, callback fails | Token endpoint, client authentication, state/nonce, or ID token validation | Integration test through a real callback |
+| `oidcLogin()` test passes, production login fails | Test only injects a mock `Authentication` | Test redirect and callback with a mock IdP |
+| `403` after login | Claims/authorities mapping or HTTP/method security | Assert authorities, scopes, and route matchers |
+| OIDC user missing `email` | Scope, consent, IdP policy, or UserInfo response | Assert realistic claim fixtures; do not assume email is always present |
+| `state` lost when browser returns | Session cookie, SameSite/domain, proxy, or authorization request repository | Test across redirect/callback within the same session |
 
-Không tự suy ra nguyên nhân từ một mã HTTP `302` hay `403`. Ví dụ, `302` sang IdP chứng minh đường khởi động login hoạt động; `302` sang trang lỗi sau callback lại có thể là authentication failure. Cần kiểm tra `Location` và trạng thái SecurityContext.
+Do not jump to conclusions from a bare HTTP `302` or `403`. For example, a `302` to the IdP proves the login initiation path works; a `302` to an error page after a callback can indicate an authentication failure. Inspect `Location` and the `SecurityContext` state.
 
-## 14. Lưu ý bảo mật và khả năng vận hành
+## 14. Security and Operability Notes
 
-- **Chỉ tin IdP đã được phê duyệt.** `registrationId` có thể được chọn qua URL, nhưng repository phải ánh xạ nó đến các issuer/endpoint được quản lý. Tránh tạo issuer/JWK URL tùy ý từ dữ liệu người dùng khi chưa xác thực.
-- **Không lưu secret trong Git/log.** Test dùng secret giả; production lấy secret từ hệ thống quản lý bí mật với quy trình rotation.
-- **Giữ nguyên `state`/`nonce`/PKCE khi cần.** Đó là các cơ chế ràng buộc phản hồi vào authorization request ban đầu. Không disable để khiến test callback “xanh”.
-- **Chú ý session, cookie và reverse proxy.** OAuth2 browser login thường cần giữ authorization request giữa hai lần browser chuyển hướng; kiểm soát cookie domain, SameSite, TLS và forwarded headers.
-- **Không coi scope là role nội bộ.** Nếu chính sách yêu cầu `ROLE_FINANCE`, cần test riêng mapping từ OIDC claims hoặc group thành authority đó và cả tình huống thiếu quyền.
-- **Không log authorization code/ID token/access token thật.** Khi debug, dùng correlation ID, registrationId và endpoint/status đã được lọc để truy vết.
+- **Trust only approved IdPs.** `registrationId` may be chosen from a URL, but the repository must map it to managed issuers/endpoints. Avoid constructing arbitrary issuer/JWK URLs from unverified user input.
+- **Do not store secrets in Git/logs.** Tests use fake secrets; production reads secrets from a secret management system with a rotation process.
+- **Keep `state`/`nonce`/PKCE enabled as required.** These mechanisms bind responses to the original authorization request. Do not disable them just to make a callback test "green".
+- **Watch sessions, cookies, and reverse proxies.** OAuth2 browser login usually needs to preserve the authorization request across two browser redirects; verify cookie domain, SameSite, TLS, and forwarded headers.
+- **Do not treat scopes as internal roles.** If policy requires `ROLE_FINANCE`, separately test the mapping from OIDC claims or groups to that authority as well as missing-authority cases.
+- **Do not log real authorization codes, ID tokens, or access tokens.** When debugging, use correlation IDs, `registrationId`, and filtered endpoints/statuses for tracing.
 
-## 15. Checklist áp dụng và bài thực hành
+## 15. Implementation Checklist and Practice Exercise
 
-Trước khi chốt thay đổi đăng nhập, hãy xác minh registration ID trong link, `clientId` và phương thức xác thực client, provider endpoint, scopes, public callback URI, lưu state/nonce, token validation, authorities và behavior của cả login thành công lẫn thất bại.
+Before finalizing login changes, verify the registration ID in links, `clientId` and client authentication method, provider endpoints, scopes, public callback URI, state/nonce storage, token validation, authorities, and the behavior of both successful and failed logins.
 
-**Bài thực hành:** Ứng dụng có hai registration: `employees` dùng issuer công ty, `partners` dùng issuer đối tác. Mỗi IdP có client ID riêng và callback `{baseUrl}/login/oauth2/code/{registrationId}`.
+**Practice exercise:** An application has two registrations: `employees` using the company issuer, and `partners` using a partner issuer. Each IdP has its own client ID and callback `{baseUrl}/login/oauth2/code/{registrationId}`.
 
-1. Viết YAML hoặc Java tạo hai `ClientRegistration` với mọi endpoint/scope cần thiết. Secret chỉ là giá trị test.
-2. Dùng MockMvc assert `GET /oauth2/authorization/employees` và `/oauth2/authorization/partners` chuyển đến hai hostname khác nhau, có đúng `client_id` và `redirect_uri`.
-3. Tạo test cho `registrationId` không tồn tại, chứng minh ứng dụng không chuyển sang IdP bất kỳ.
-4. Dùng `oidcLogin()` với claims khác nhau để kiểm quyền `GET /dashboard`; viết thêm một ca bị từ chối.
-5. Mô phỏng reverse proxy HTTPS và xác nhận redirect URI dùng public origin hợp lệ.
-6. Nếu ứng dụng WebFlux, chuyển test redirect sang `WebTestClient` và test principal sang `mockOidcLogin()`.
-7. Mô tả/test callback với mock IdP, gồm ca state không khớp và ID token sai issuer.
+1. Write YAML or Java creating both `ClientRegistration`s with all necessary endpoints/scopes. Use test-only secrets.
+2. Use MockMvc to assert that `GET /oauth2/authorization/employees` and `/oauth2/authorization/partners` redirect to two different hostnames with the right `client_id` and `redirect_uri`.
+3. Write a test for a non-existent `registrationId`, proving the application does not redirect to any IdP.
+4. Use `oidcLogin()` with different claims to test access to `GET /dashboard`; add a denied case.
+5. Simulate an HTTPS reverse proxy and verify the redirect URI uses the valid public origin.
+6. If the application uses WebFlux, port the redirect test to `WebTestClient` and the principal test to `mockOidcLogin()`.
+7. Describe/test the callback with a mock IdP, including mismatched `state` and wrong-issuer ID token cases.
 
-**Tiêu chí hoàn thành:** Có bằng chứng riêng cho ba tầng: **chọn đúng ClientRegistration**, **khởi động/hoàn tất OAuth2/OIDC Login an toàn**, và **phân quyền đúng sau khi có Authentication**. Không kết luận “OIDC Login đã hoạt động” chỉ từ `@WithMockUser` hoặc `oidcLogin()` trả về 200.
+**Completion criteria:** Have separate evidence for all three layers: **selecting the right ClientRegistration**, **initiating/completing OAuth2/OIDC Login securely**, and **enforcing authorization once Authentication exists**. Never conclude "OIDC Login works" solely from `@WithMockUser` or `oidcLogin()` returning 200.

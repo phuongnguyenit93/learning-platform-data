@@ -1,121 +1,121 @@
-# Connection pool của middleware khi mở rộng Spring Batch
+# Middleware Connection Pools When Scaling Spring Batch
 
-## 1. Vì sao cần quan tâm đến pool kết nối?
+## 1. Why Care About Connection Pools?
 
-Một job Spring Batch xử lý hàng triệu bản ghi có thể đọc dữ liệu từ database, gửi sự kiện sang RabbitMQ/Kafka, cập nhật Redis, gọi HTTP API hoặc nhận công việc từ một message broker. Khi tăng từ một worker lên nhiều thread, partition hoặc máy xử lý, số thao tác tới **middleware** cũng tăng. Nếu không quản lý kết nối, job có thể mất thời gian tạo kết nối liên tục, chạm giới hạn broker hoặc chờ tài nguyên lâu hơn thời gian xử lý dữ liệu.
+A Spring Batch job processing millions of records may read data from a database, send events to RabbitMQ/Kafka, update Redis, call HTTP APIs, or receive work from a message broker. When scaling from one worker to multiple threads, partitions, or processing nodes, the number of operations targeting **middleware** also increases. Without managing connections, a job can waste time repeatedly creating connections, hit broker limits, or wait for resources longer than it spends processing data.
 
-Trong chương **Resource pool** của module `SPRING_BATCH_SCALING_OPERATIONS`, bài học này tập trung vào **connection pool của middleware**: cách tái sử dụng kết nối hoặc tài nguyên phiên làm việc, tính giới hạn concurrency, đo điểm nghẽn và bảo đảm retry/restart an toàn khi scale Spring Batch. Phạm vi bao gồm multi-threaded step, parallel steps, partitioning cục bộ và các kiến trúc batch phân tán.
+Within the **Resource pool** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module, this lesson focuses on **middleware connection pools**: how to reuse connections or session resources, calculate concurrency limits, measure bottlenecks, and ensure safe retry/restart behavior when scaling Spring Batch. The scope covers multi-threaded steps, parallel steps, local partitioning, and distributed batch architectures.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết middleware nào dùng pool kết nối TCP, middleware nào chủ yếu tái sử dụng channel/session hoặc dùng client có kết nối nội bộ.
-- Ước lượng quy mô pool từ số worker đồng thời, số request đang bay và giới hạn của phía server.
-- Cấu hình ví dụ pool channel với Spring AMQP và hiểu tại sao `cache size` khác `hard limit`.
-- Phân biệt timeout chờ lấy kết nối với timeout gửi/nhận, đồng thời xử lý quá tải bằng backpressure.
-- Phân tích tác động của pool lên transaction, retry, restart, idempotency và metric vận hành.
+- Identify which middleware uses TCP connection pools, which primarily reuses channels/sessions, and which uses clients with internally managed connections.
+- Estimate pool size from concurrent worker count, in-flight requests, and server-side limits.
+- Configure an example channel pool with Spring AMQP and understand why `cache size` differs from a `hard limit`.
+- Distinguish connection-acquisition wait timeouts from send/receive timeouts, and handle overload using backpressure.
+- Analyze the impact of pooling on transactions, retries, restarts, idempotency, and operational metrics.
 
-> **Khái niệm:** Pool là cơ chế giữ và cho mượn lại tài nguyên đắt đỏ như connection, channel, session hoặc HTTP connection. Không phải thư viện middleware nào cũng có khái niệm `borrow/return` giống HikariCP của JDBC. Phải hiểu đúng client đang quản lý tài nguyên nào.
+> **Concept:** A pool is a mechanism for retaining and lending out expensive resources such as connections, channels, sessions, or HTTP connections. Not every middleware library has a `borrow/return` model like JDBC's HikariCP. You must understand accurately which resource the client manages.
 
-## 2. Phân biệt TCP connection, channel, session và client
+## 2. Distinguishing TCP Connections, Channels, Sessions, and Clients
 
-Khi nói “tăng pool lên 32”, cần trả lời trước: **32 tài nguyên gì?**
+When someone says "increase the pool to 32," you first need to answer: **32 of which resource?**
 
-| Middleware/client | Đơn vị thường được quản lý | Lưu ý về concurrency |
+| Middleware/Client | Typically Managed Unit | Concurrency Notes |
 |---|---|---|
-| **RabbitMQ với Spring AMQP** | Một hoặc vài TCP connection được tái sử dụng; `CachingConnectionFactory` cache các AMQP **channel** | `RabbitTemplate` thường được chia sẻ; channel không nên dùng đồng thời bởi nhiều thread. Channel cache không luôn là giới hạn tối đa. |
-| **JMS** | Physical connection, `Session`, producer/consumer tùy provider | `Session` nói chung không thread-safe; Spring JMS có `CachingConnectionFactory` cache session theo chế độ sử dụng. |
-| **Kafka Java client** | Producer/consumer tự quản lý kết nối đến broker | `KafkaProducer` hỗ trợ gọi từ nhiều thread; `KafkaConsumer` không thread-safe. Không tạo “pool KafkaProducer/Consumer” theo thói quen JDBC. |
-| **Redis (Lettuce/Jedis)** | Lettuce có thể chia sẻ native connection cho lệnh thường; Jedis thường borrow connection từ pool | Lệnh blocking, transaction hoặc thao tác có trạng thái có thể cần connection riêng. |
-| **HTTP client** | Pool kết nối keep-alive tới từng host/route | Cần xét cả `max total`, `max per route`, thời gian chờ borrow và timeout request. |
+| **RabbitMQ with Spring AMQP** | One or a few reused TCP connections; `CachingConnectionFactory` caches AMQP **channels** | `RabbitTemplate` is typically shared; a channel should not be used concurrently by multiple threads. Channel cache size is not always a hard maximum. |
+| **JMS** | Physical connection, `Session`, producer/consumer depending on provider | `Session` is generally not thread-safe; Spring JMS has `CachingConnectionFactory` to cache sessions according to usage mode. |
+| **Kafka Java client** | Producer/consumer manages broker connections internally | `KafkaProducer` supports calls from multiple threads; `KafkaConsumer` is not thread-safe. Do not build a "KafkaProducer/Consumer pool" out of JDBC habit. |
+| **Redis (Lettuce/Jedis)** | Lettuce can share a native connection for standard commands; Jedis typically borrows connections from a pool | Blocking commands, transactions, or stateful operations may require a dedicated connection. |
+| **HTTP client** | Keep-alive connection pool per host/route | Must consider `max total`, `max per route`, borrow wait time, and request timeout. |
 
-Ví dụ, 12 AMQP channel trên **một TCP connection** không tương đương 12 TCP connection. Chỉ số cần giám sát ở RabbitMQ gồm cả số connections và số channels; với HTTP có thể phải xem số connection tới từng hostname.
+For example, 12 AMQP channels over **one TCP connection** are not equivalent to 12 TCP connections. Metrics to monitor in RabbitMQ include both connection counts and channel counts; with HTTP, you may need to watch connection counts per hostname.
 
-### Luồng tài nguyên khi một partition gửi dữ liệu ra middleware
+### Resource Flow When a Partition Sends Data to Middleware
 
 ~~~mermaid
 flowchart LR
-    J[Spring Batch job] --> M[Manager hoặc parallel flow]
+    J[Spring Batch job] --> M[Manager or parallel flow]
     M --> W1[Worker 1]
     M --> W2[Worker 2]
     M --> W3[Worker N]
-    W1 --> C[Client dùng chung: RabbitTemplate/HTTP]
+    W1 --> C[Shared client: RabbitTemplate/HTTP]
     W2 --> C
     W3 --> C
-    C --> P[Pool/cache: borrow và release]
-    P --> B[Broker hoặc API gateway]
-    W1 --> D[Database và JobRepository]
+    C --> P[Pool/cache: borrow and release]
+    P --> B[Broker or API gateway]
+    W1 --> D[Database and JobRepository]
     W2 --> D
     W3 --> D
 ~~~
 
-Mỗi worker có thể giữ tài nguyên từ nhiều hệ thống cùng lúc: connection tới database, AMQP channel, HTTP connection, bộ nhớ chứa chunk và thread thực thi. Khi một thành phần bị bão hòa, các worker có thể chờ dây chuyền. Vì vậy, tăng số thread mà không kiểm tra giới hạn của các pool liên quan có thể khiến job **chậm hơn**.
+Each worker can hold resources from multiple systems at the same time: a database connection, an AMQP channel, an HTTP connection, chunk memory, and an execution thread. When one component saturates, workers can block in a chain reaction. Therefore, increasing the thread count without checking the limits of all involved pools can make the job **slower**.
 
-## 3. Pool hoạt động ra sao và khi nào gây nghẽn?
+## 3. How Pools Work and When They Cause Bottlenecks
 
-Một pool thường có ba trạng thái logic:
+A pool typically has three logical states:
 
-1. **Idle:** tài nguyên đã tạo và đang rảnh, có thể dùng lại.
-2. **In use/active:** tài nguyên được worker hoặc client giữ để thực hiện thao tác.
-3. **Pending/waiting:** yêu cầu cần tài nguyên nhưng pool đã chạm giới hạn; caller chờ đến khi có tài nguyên hoặc hết thời gian chờ.
+1. **Idle:** resource has been created and is free, available for reuse.
+2. **In use/active:** resource is held by a worker or client to perform an operation.
+3. **Pending/waiting:** a request needs a resource, but the pool has reached its limit; the caller waits until a resource becomes available or the wait times out.
 
-Một request thành công đi qua chuỗi:
+A successful request flows through this sequence:
 
 ~~~text
-worker lấy tài nguyên -> thực hiện I/O -> trả tài nguyên
-                         |
-                         +-- timeout/lỗi mạng -> xử lý lỗi -> đóng/hủy tài nguyên hỏng
+worker acquires resource -> performs I/O -> returns resource
+                           |
+                           +-- timeout/network error -> handle error -> close/discard broken resource
 ~~~
 
-Tùy client, việc mượn và trả có thể được thực hiện bên trong `RabbitTemplate` hoặc HTTP client, chứ không xuất hiện trong code của worker. Ngược lại, khi tự gọi một API cấp tài nguyên dạng `Session` hoặc `Channel`, code phải tôn trọng vòng đời close/return mà thư viện quy định.
+Depending on the client, borrowing and returning may happen inside `RabbitTemplate` or the HTTP client rather than appearing directly in worker code. Conversely, when calling a resource-granting API such as `Session` or `Channel` directly, code must honor the close/return lifecycle specified by the library.
 
-Các thời hạn khác nhau cần cấu hình riêng:
+Different timeouts must be configured separately:
 
-| Timeout | Đo khoảng thời gian nào? | Khi hết hạn |
+| Timeout | Interval Measured | On Expiration |
 |---|---|---|
-| **Pool acquisition/checkout timeout** | Chờ có tài nguyên rảnh trong pool | Fail fast hoặc báo quá tải ở client; không có nghĩa broker đã từ chối message. |
-| **Connect timeout** | Thiết lập socket/connection tới server | Chẩn đoán mạng, DNS, firewall hoặc server không sẵn sàng. |
-| **Read/response timeout** | Chờ phản hồi sau khi kết nối đã thiết lập | Có thể đã gửi yêu cầu nhưng chưa biết server xử lý thành công hay chưa. |
-| **Shutdown/drain timeout** | Đợi các tác vụ đang chạy hoàn thành khi dừng job/app | Cần phối hợp stop step và ứng dụng để tránh bỏ dở công việc. |
+| **Pool acquisition/checkout timeout** | Waiting for a free resource in the pool | Fail fast or signal client-side overload; does not mean the broker rejected the message. |
+| **Connect timeout** | Establishing a socket/connection to the server | Diagnoses network, DNS, firewall, or server unavailability. |
+| **Read/response timeout** | Waiting for a response after the connection is established | The request may have been sent, and it is unknown whether the server processed it successfully. |
+| **Shutdown/drain timeout** | Waiting for in-flight tasks to finish when stopping the job/app | Must coordinate step and application shutdown to avoid abandoning work mid-flight. |
 
-**Không dùng timeout cực dài để che dấu thiếu capacity.** Khi mọi worker xếp hàng chờ pool, heap và số thread bị giữ tăng; job mất khả năng phản hồi khi cần stop/restart. Ưu tiên deadline hữu hạn, hàng đợi có giới hạn và tín hiệu lỗi rõ ràng.
+**Do not use extremely long timeouts to mask capacity shortages.** When all workers queue up waiting on the pool, heap usage and held threads rise; the job loses responsiveness when it needs to stop/restart. Prefer finite deadlines, bounded queues, and clear error signals.
 
-## 4. Tính kích thước pool từ workload thực tế
+## 4. Sizing the Pool from Real Workload
 
-Không có một con số đúng cho mọi hệ thống. Một mô hình bắt đầu dễ dùng là:
+There is no single right number for every system. A practical starting model is:
 
-- `P`: số worker thực sự chạy đồng thời (có thể nhỏ hơn số partition).
-- `K`: số thao tác tới middleware **đồng thời** tối đa trong một worker.
-- `R`: lượng tài nguyên dành cho listener, tác vụ quản trị, health check và khoảng dự phòng, tính trong cùng đơn vị.
+- `P`: number of workers actually running concurrently (may be smaller than partition count).
+- `K`: maximum number of **concurrent** middleware operations inside a single worker.
+- `R`: resources reserved for listeners, administrative tasks, health checks, and headroom, measured in the same unit.
 
-Với middleware có cơ chế mượn tài nguyên theo mỗi thao tác, ước lượng đỉnh ban đầu:
+For middleware that borrows a resource per operation, an initial peak estimate is:
 
 \[
 C_{\text{candidate}} \approx P \times K + R
 \]
 
-Ví dụ, manager chia 24 partition nhưng executor chỉ chạy tối đa 8 worker. Nếu mỗi worker gọi `RabbitTemplate` **tuần tự** trong một vòng lặp, `K = 1`; thêm 4 channel dự phòng, có thể thử cấu hình giới hạn **12–16 channel** rồi đo. `chunk(500)` không có nghĩa cần 500 channel: 500 item trong một chunk vẫn có thể được gửi tuần tự từ một thread.
+For example, a manager creates 24 partitions, but the executor runs at most 8 workers. If each worker calls `RabbitTemplate` **sequentially** in a loop, `K = 1`; adding 4 reserve channels, you can test a limit of **12–16 channels** and measure. `chunk(500)` does not mean 500 channels are needed: 500 items in a chunk can still be sent sequentially from one thread.
 
-Nếu worker tự mở nhiều thao tác bất đồng bộ cùng lúc, `K` sẽ lớn hơn 1; phải đo số operation *in-flight* thực tế thay vì giả định một channel cho mỗi worker trong mọi trường hợp.
+If a worker launches multiple asynchronous operations concurrently, `K` will be greater than 1; measure the actual *in-flight* operations rather than assuming one channel per worker in all cases.
 
-### Dùng Little's Law để kiểm tra chéo
+### Using Little's Law for Cross-Checking
 
-Với hệ thống tương đối ổn định, mức concurrency trung bình xấp xỉ:
+In a relatively steady system, average concurrency is approximately:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó `λ` là số yêu cầu hoàn thành mỗi giây và `W` là thời gian trung bình một yêu cầu giữ tài nguyên (giây). Nếu throughput 120 request/giây và thời gian giữ channel trung bình 0,05 giây, ta có `L ≈ 6` request in-flight. Đây chỉ là **trung bình**, chưa phản ánh burst, đuôi p95/p99, retry hoặc thời gian dừng broker. Không chọn giới hạn pool chỉ dựa trên `L`.
+Where `λ` is completed requests per second and `W` is the average duration a request holds a resource (seconds). If throughput is 120 requests/second and average channel hold time is 0.05 seconds, then `L ≈ 6` in-flight requests. This is only an **average** and does not reflect bursts, p95/p99 tails, retries, or broker pauses. Do not choose a pool limit based solely on `L`.
 
-### Giới hạn phải tính trên toàn cụm
+### Limits Must Be Calculated Cluster-Wide
 
-Giả sử có ba instance ứng dụng, mỗi instance giữ tối đa 16 channel, thì toàn cụm có thể dùng tới **48 channel** cho chức năng đó (chưa tính listener và ứng dụng khác). Nếu mặc định mỗi instance dùng một shared AMQP TCP connection, điều đó vẫn không đồng nghĩa 48 connection TCP.
+Suppose there are three application instances, each holding up to 16 channels; the entire cluster can use up to **48 channels** for that feature (excluding listeners and other apps). If by default each instance uses one shared AMQP TCP connection, that still does not equate to 48 TCP connections.
 
-Hãy lập ngân sách theo **đúng loại tài nguyên mà server giới hạn**: số TCP connection, channel trên mỗi connection, số session/consumer, request in-flight, throughput hay quota API. Từ ngân sách server, trừ tài nguyên mà các dịch vụ khác và công việc vận hành cần sử dụng trước khi chia phần cho các batch instance.
+Budget according to **the exact resource type the server limits**: TCP connections, channels per connection, sessions/consumers, in-flight requests, throughput, or API quotas. From the server budget, subtract resources needed by other services and operational tasks before allocating shares to batch instances.
 
-## 5. Ví dụ Spring AMQP: cache channel phục vụ nhiều worker
+## 5. Spring AMQP Example: Channel Caching for Multiple Workers
 
-Giả sử một Spring Batch job chia đơn hàng thành nhiều partition và mỗi worker phát sự kiện tới RabbitMQ. Với Spring Boot 3.x và Spring AMQP, có thể cấu hình qua `application.yml`:
+Suppose a Spring Batch job partitions orders and each worker emits events to RabbitMQ. With Spring Boot 3.x and Spring AMQP, you can configure via `application.yml`:
 
 ~~~yaml
 spring:
@@ -130,16 +130,16 @@ spring:
         checkout-timeout: 2s
 ~~~
 
-Các thuộc tính trên cấu hình `CachingConnectionFactory` do Spring Boot tạo khi dùng starter AMQP phù hợp. Ở chế độ mặc định `CacheMode.CHANNEL`:
+These properties configure the `CachingConnectionFactory` created by Spring Boot when using the corresponding AMQP starter. Under the default `CacheMode.CHANNEL`:
 
-- Client thường sử dụng một shared physical connection và quản lý cache các AMQP channel.
-- `size: 16` quy định kích thước channel cache. **Nếu không có checkout timeout dương**, đây chủ yếu là số channel nhàn rỗi được giữ lại; client vẫn có thể tạo thêm channel vượt giá trị cache khi cần.
-- `checkout-timeout: 2s` làm kích thước cache hoạt động như **giới hạn channel được cấp đồng thời trên một connection** trong chế độ này; caller có thể chờ rồi nhận lỗi nếu hết thời hạn.
-- Cấu hình giới hạn channel phải được đối chiếu với hạn mức của broker, cấu hình publisher/consumer, cache mode và số instance ứng dụng.
+- The client typically uses a single shared physical connection and manages a cache of AMQP channels.
+- `size: 16` specifies the channel cache size. **Without a positive checkout timeout**, this primarily governs how many idle channels are retained; the client can still create additional channels beyond the cache size when needed.
+- `checkout-timeout: 2s` makes the cache size act as a **limit on concurrently checked-out channels per connection** in this mode; callers can wait and then receive an error if the timeout expires.
+- Channel limit configuration must be reconciled against broker quotas, publisher/consumer settings, cache mode, and application instance count.
 
-> Nếu ứng dụng dùng nhiều connection, publisher connection chuyên biệt hoặc cache mode khác, số giới hạn phải tính cho từng nhóm tài nguyên tương ứng. Không suy rằng mọi ứng dụng Spring AMQP đều có duy nhất một TCP connection.
+> If the application uses multiple connections, dedicated publisher connections, or another cache mode, limits must be calculated for each respective resource group. Do not assume every Spring AMQP application has only one TCP connection.
 
-Trong Spring Batch 5, một `ItemWriter` có thể gửi message bằng `RabbitTemplate` được Spring quản lý:
+In Spring Batch 5, an `ItemWriter` can send messages using a Spring-managed `RabbitTemplate`:
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -159,7 +159,7 @@ public class OrderEventWriter implements ItemWriter<Long> {
     public void write(Chunk<? extends Long> chunk) {
         for (Long orderId : chunk.getItems()) {
             rabbitTemplate.convertAndSend(
-                "batch.events",      // exchange đã được khai báo
+                "batch.events",      // declared exchange
                 "order.processed",   // routing key
                 "orderId=" + orderId
             );
@@ -168,15 +168,15 @@ public class OrderEventWriter implements ItemWriter<Long> {
 }
 ~~~
 
-Trong ví dụ, `OrderEventWriter` có thể được dùng bởi nhiều `StepExecution` nếu component và client được dùng theo contract thread-safety của Spring. `RabbitTemplate` quản lý việc lấy/trả channel thông qua connection factory; **không lưu một đối tượng `Channel` lấy thủ công vào field singleton rồi chia sẻ cho các thread**.
+In this example, `OrderEventWriter` can be used by multiple `StepExecution` instances if the component and client are used according to Spring's thread-safety contracts. `RabbitTemplate` manages borrowing/returning channels via the connection factory; **never store a manually obtained `Channel` object in a singleton field and share it across threads**.
 
-Để ví dụ có thể gửi thành công, phía broker phải có exchange `batch.events` và binding/queue tương ứng, cùng quyền publish cho tài khoản ứng dụng. Việc định nghĩa exchange, listener và serialization phụ thuộc hệ thống; code trên dùng payload `String` để tránh phụ thuộc cấu hình JSON converter.
+For the example to publish successfully, the broker must have the `batch.events` exchange and corresponding binding/queue, along with publish permissions for the application account. Exchange definitions, listeners, and serialization depend on the system; the code above uses a `String` payload to avoid depending on JSON converter configuration.
 
-**Điểm an toàn dữ liệu:** `convertAndSend` chỉ minh họa thao tác dùng pool. Nó không làm cho transaction của Spring Batch và việc publish lên RabbitMQ trở thành một transaction nguyên tử. Nếu một chunk rollback sau khi message đã gửi, worker có thể gửi lặp khi retry/restart. Đối với event nghiệp vụ quan trọng, nên dùng **transactional outbox**, message ID ổn định, consumer idempotent và cơ chế publisher confirms phù hợp.
+**Data safety point:** `convertAndSend` only illustrates a pool-using operation. It does not make the Spring Batch transaction and RabbitMQ publishing into a single atomic transaction. If a chunk rolls back after a message has been sent, the worker may send duplicates on retry/restart. For critical business events, use a **transactional outbox**, stable message IDs, idempotent consumers, and appropriate publisher confirms.
 
-### Với remote chunking hoặc worker tiêu thụ từ queue
+### With Remote Chunking or Workers Consuming from a Queue
 
-Khi RabbitMQ còn được dùng để **nhận** công việc, consumer concurrency và prefetch trở thành phần của ngân sách middleware, không chỉ channel publish. Ví dụ:
+When RabbitMQ is also used to **receive** work, consumer concurrency and prefetch become part of the middleware budget, not just publish channels. For example:
 
 ~~~yaml
 spring:
@@ -188,17 +188,17 @@ spring:
         prefetch: 20
 ~~~
 
-Đây là cấu hình minh họa cho `SimpleRabbitListenerContainerFactory` khi ứng dụng sử dụng cơ chế listener tương ứng. Với 8 consumer đang hoạt động và prefetch 20, tối đa khoảng **160 message chưa ACK** có thể được phân phối cho nhóm consumer đó, tùy tình trạng hàng đợi và cách broker cấp phát. Điều này ảnh hưởng đến bộ nhớ, độ công bằng và thời gian phục hồi khi một worker lỗi. Prefetch không đồng nghĩa số thread hay số connection.
+This is an illustrative configuration for `SimpleRabbitListenerContainerFactory` when the application uses the corresponding listener mechanism. With 8 active consumers and prefetch 20, up to roughly **160 unacknowledged messages** can be dispatched to that consumer group, depending on queue state and broker delivery behavior. This affects memory, fairness, and recovery time when a worker fails. Prefetch does not equal thread count or connection count.
 
-Trong remote partitioning/remote chunking, cũng cần ngân sách cho consumer ở các worker process khác, retry queue, reply channel và lưu lượng acknowledgment. Không áp đặt một pool size cho cả nơi publish lẫn nơi consume chỉ vì cả hai đều dùng RabbitMQ.
+In remote partitioning/remote chunking, you must also budget for consumers in other worker processes, retry queues, reply channels, and acknowledgment traffic. Do not apply one pool size to both publishing and consuming simply because both use RabbitMQ.
 
-## 6. Cách tiếp cận khác nhau ở JMS, Kafka, Redis và HTTP
+## 6. Different Approaches in JMS, Kafka, Redis, and HTTP
 
-### JMS: cache session, không chia sẻ session tùy ý
+### JMS: Cache Sessions, Do Not Share Sessions Arbitrarily
 
-Một `Connection` JMS thường đắt hơn việc tạo và dùng lại `Session`. Spring JMS cung cấp `CachingConnectionFactory` để tái sử dụng session, producer/consumer theo chính sách cache. `JmsTemplate` là API thuận tiện cho caller; `Session` thông thường không an toàn nếu nhiều thread cùng thao tác trực tiếp.
+A JMS `Connection` is typically more expensive than creating and reusing a `Session`. Spring JMS provides `CachingConnectionFactory` to reuse sessions and producers/consumers according to its cache policy. `JmsTemplate` is a convenient API for callers; a raw `Session` is generally unsafe if multiple threads operate on it directly.
 
-Ví dụ minh họa cấu hình khi **đã có** bean `vendorJmsConnectionFactory` từ provider:
+Illustrative configuration example when a `vendorJmsConnectionFactory` bean **already exists** from the provider:
 
 ~~~java
 import jakarta.jms.ConnectionFactory;
@@ -215,137 +215,137 @@ CachingConnectionFactory batchJmsConnectionFactory(
 }
 ~~~
 
-`sessionCacheSize` là số session được **cache theo từng chế độ acknowledge/transaction** của Spring JMS, không nên hiểu giản lược thành số session tồn tại tối đa trong toàn hệ thống. Hành vi thực tế còn phụ thuộc provider và loại listener container. Dùng một session cố định cho nhiều thread hoặc cache consumer tùy tiện với selector/destination động có thể gây vấn đề; cần kiểm tra mô hình nhận message của ứng dụng.
+`sessionCacheSize` is the number of sessions **cached per acknowledge/transaction mode** in Spring JMS and should not be oversimplified as the maximum number of sessions existing system-wide. Actual behavior also depends on the provider and listener container type. Sharing a fixed session across multiple threads or caching consumers indiscriminately with dynamic selectors/destinations can cause issues; inspect the application's message consumption model.
 
-### Kafka: điều chỉnh producer/consumer, không mặc định dựng pool
+### Kafka: Tune Producer/Consumer, Do Not Build a Pool by Default
 
-- `KafkaProducer` được thiết kế để dùng từ nhiều thread, giữ buffer và kết nối mạng bên trong. Nhiều producer instance không tự động tăng throughput; chúng có thể nhân thêm buffer và số connection.
-- `KafkaConsumer` không thread-safe, nên listener concurrency thường tạo consumer riêng cho từng luồng xử lý. Số consumer thực sự nhận dữ liệu trong cùng consumer group còn bị giới hạn bởi số partition topic.
-- Các tham số như `buffer.memory`, `batch.size`, `linger.ms`, `max.in.flight.requests.per.connection` và `max.poll.records` có mục đích khác nhau; **`max.in.flight.requests.per.connection` không phải kích thước connection pool**.
-- Theo dõi producer buffer exhaustion, request latency, consumer lag, rebalance, độ trễ commit offset và số kết nối tới broker. Tăng concurrency khi phân vùng dữ liệu/topic, CPU và network đủ sức.
+- `KafkaProducer` is designed for multi-threaded use, maintaining internal buffers and network connections. Multiple producer instances do not automatically raise throughput; they can multiply buffers and connection counts.
+- `KafkaConsumer` is not thread-safe, so listener concurrency typically creates a separate consumer per processing thread. The number of consumers actively receiving data within the same consumer group is also bounded by the topic's partition count.
+- Parameters such as `buffer.memory`, `batch.size`, `linger.ms`, `max.in.flight.requests.per.connection`, and `max.poll.records` serve different purposes; **`max.in.flight.requests.per.connection` is not a connection pool size**.
+- Monitor producer buffer exhaustion, request latency, consumer lag, rebalances, offset commit latency, and broker connection count. Increase concurrency when topic/data partitioning, CPU, and network have capacity.
 
-### Redis: hiểu đặc tính của driver trước khi bật pool
+### Redis: Understand Driver Characteristics Before Enabling a Pool
 
-- Với **Lettuce**, kết nối native có thể multiplex nhiều lệnh thông thường, và Spring Data Redis thường tận dụng chia sẻ kết nối trong những trường hợp thích hợp. Việc bật pool cho tất cả thao tác có thể tăng số kết nối mà không cải thiện tốc độ.
-- Với **Jedis**, pool connection thường là một phần quan trọng của quản lý concurrency: cần giới hạn max active, max wait và trả connection đúng vòng đời.
-- Lệnh blocking, transaction, pub/sub hoặc API yêu cầu trạng thái kết nối riêng cần được xem xét tách biệt với lệnh Redis thường. Theo dõi saturation, latency và cấu hình của Redis server.
+- With **Lettuce**, a native connection can multiplex many standard commands, and Spring Data Redis often leverages connection sharing where appropriate. Enabling a pool for all operations may increase connections without improving speed.
+- With **Jedis**, connection pooling is typically an essential part of concurrency management: cap max active, max wait, and return connections properly per lifecycle.
+- Blocking commands, transactions, pub/sub, or APIs requiring dedicated connection state must be evaluated separately from standard Redis commands. Monitor saturation, latency, and Redis server configuration.
 
-### HTTP: pool theo route/host và kiểm soát deadline
+### HTTP: Pool Per Route/Host and Control Deadlines
 
-Với job gọi REST API theo chunk hoặc partition, HTTP client có keep-alive pool thường tiết kiệm công tạo TCP/TLS connection. Tuy nhiên:
+For jobs calling REST APIs per chunk or partition, an HTTP client with a keep-alive pool typically saves TCP/TLS connection establishment overhead. However:
 
-| Thiết lập | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| Max connections total | Giới hạn tổng connection mà HTTP client quản lý. |
-| Max connections per route/host | Giới hạn kết nối đồng thời đến cùng đích; một API duy nhất có thể chạm trần này trước trần tổng. |
-| Connection-request timeout | Thời gian đợi lấy một connection từ pool. |
-| Connect/response timeout | Giới hạn kết nối mạng và chờ phản hồi từ API. |
-| Max idle/lifetime/eviction | Giảm sử dụng connection chết hoặc quá cũ khi load balancer/NAT đóng kết nối. |
+| Max connections total | Limits total connections managed by the HTTP client. |
+| Max connections per route/host | Limits concurrent connections to the same target; a single API may hit this cap before the total cap. |
+| Connection-request timeout | Time spent waiting to borrow a connection from the pool. |
+| Connect/response timeout | Limits network connection establishment and waiting for an API response. |
+| Max idle/lifetime/eviction | Reduces use of dead or stale connections when load balancers/NAT close connections. |
 
-Nếu API áp quota 100 request/giây, pool 100 connection không cho phép vượt quota đó. Cần thêm **rate limiter**, backoff có jitter, giới hạn request in-flight và xử lý `429 Too Many Requests`/`Retry-After` nếu server cung cấp.
+If an API enforces a quota of 100 requests/second, a 100-connection pool does not allow exceeding that quota. You also need a **rate limiter**, jittered backoff, in-flight request limits, and handling for `429 Too Many Requests`/`Retry-After` if the server provides it.
 
-## 7. Pool, transaction và khả năng restart của Spring Batch
+## 7. Pools, Transactions, and Spring Batch Restartability
 
-### Một chunk có thể giữ nhiều tài nguyên cùng lúc
+### One Chunk Can Hold Multiple Resources Simultaneously
 
-Hãy tưởng tượng worker đang thực hiện:
+Imagine a worker executing:
 
-1. Mở transaction database để đọc và ghi trạng thái chunk.
-2. Gửi một số message hoặc gọi HTTP khi transaction DB vẫn mở.
-3. Gặp tình trạng middleware pool cạn, chờ 2 giây để mượn channel.
-4. Trong lúc chờ, transaction và connection DB vẫn có thể bị giữ, làm tăng lock wait và áp lực lên DB pool.
+1. Opening a database transaction to read and write chunk state.
+2. Sending several messages or making HTTP calls while the DB transaction remains open.
+3. Encountering an exhausted middleware pool and waiting 2 seconds to borrow a channel.
+4. While waiting, the DB transaction and connection may still be held, increasing lock waits and pressure on the DB pool.
 
-Đây là một dạng **giữ chéo tài nguyên**. Tăng pool JDBC không luôn chữa được khi nguyên nhân gốc là middleware nghẽn. Một số hướng xử lý là rút ngắn thời gian giữ transaction, giới hạn đồng thời theo middleware, ghi outbox trong transaction rồi phát message sau, và tách stage khi phù hợp.
+This is a form of **cross-resource holding**. Increasing the JDBC pool does not always fix it when the root cause is middleware congestion. Remedies include shortening transaction duration, bounding concurrency to match middleware, writing to an outbox inside the transaction and publishing messages afterward, and separating stages where appropriate.
 
-### Retry có thể nhân tải đúng lúc hệ thống quá tải
+### Retries Can Multiply Load Right When the System Is Overloaded
 
-Khi pool hết tài nguyên, tất cả worker cùng retry ngay có thể tạo **retry storm**: thêm yêu cầu vào cùng tài nguyên đang nghẽn. Nên kết hợp:
+When a pool runs out of resources, all workers retrying immediately can trigger a **retry storm**: adding requests to the exact resource already bottlenecked. Combine:
 
-- Timeout borrow hữu hạn và queue/executor có giới hạn.
-- Retry cho lỗi tạm thời, số lần retry giới hạn; exponential backoff kèm jitter nếu các worker có khả năng lỗi đồng thời.
-- Phân biệt lỗi timeout **trước khi gửi** và timeout **sau khi gửi**: trường hợp sau có thể không biết broker/API đã nhận công việc hay chưa.
-- Message ID/khóa nghiệp vụ cố định khi retry; deduplication hoặc outbox/inbox với tác vụ không thể gửi hai lần.
-- Circuit breaker, rate limiter hoặc giảm concurrency khi phía middleware báo quá tải kéo dài.
+- Finite borrow timeouts and bounded queues/executors.
+- Retries for transient failures with capped attempts; exponential backoff with jitter if workers are likely to fail together.
+- Distinguishing timeouts **before sending** from timeouts **after sending**: in the latter case, it may be unknown whether the broker/API received the work.
+- Fixed message IDs/business keys on retry; deduplication or outbox/inbox patterns for operations that must not be delivered twice.
+- Circuit breakers, rate limiters, or throttling concurrency when middleware signals sustained overload.
 
-**Restart của Spring Batch** khôi phục tiến độ theo `JobRepository` và `ExecutionContext` của các step/partition. Nó không tự xác nhận một message đã đến broker hay một HTTP request đã được xử lý. Nếu cần cam kết nghiệp vụ chính xác, phải thiết kế biên giới transaction và cơ chế đối soát riêng.
+**Spring Batch restart** restores progress based on `JobRepository` and the `ExecutionContext` of steps/partitions. It does not automatically verify whether a message reached the broker or an HTTP request was processed. If strict business guarantees are required, you must design explicit transaction boundaries and reconciliation mechanisms.
 
-### Tránh tạo pool theo từng partition
+### Avoid Creating a Pool Per Partition
 
-Thông thường nên tạo client, connection factory hoặc HTTP pool dưới dạng **singleton do container Spring quản lý**. Các reader/processor có state theo partition mới là đối tượng cần cân nhắc `@StepScope`. Nếu mỗi trong 100 partition tạo một connection factory và pool 16 tài nguyên, ứng dụng có nguy cơ tạo tới 1.600 tài nguyên thay vì cùng chia sẻ ngân sách theo process.
+Clients, connection factories, or HTTP pools should normally be created as **Spring-managed singletons**. Partition-stateful readers/processors are the components that warrant considering `@StepScope`. If each of 100 partitions creates its own connection factory and a pool of 16 resources, the application risks creating up to 1,600 resources instead of sharing a process-wide budget.
 
-Quy tắc áp dụng:
+Rules to follow:
 
-- Chia sẻ **client/factory** khi thư viện cho phép và bảo đảm vòng đời qua Spring.
-- Tạo riêng **đối tượng không thread-safe hoặc có trạng thái phiên**, như một JMS `Session` hay Kafka `Consumer`, theo cách framework hỗ trợ.
-- Không giữ kết nối/channel mượn từ pool xuyên suốt cả job khi chỉ cần dùng trong từng thao tác ngắn.
-- Khi dừng ứng dụng, đóng client/pool có kiểm soát sau khi giảm hoặc ngừng nhận công việc mới.
+- Share **clients/factories** when the library permits and manage their lifecycle through Spring.
+- Create **non-thread-safe or session-stateful objects**, such as a JMS `Session` or Kafka `Consumer`, per thread/scope in the manner supported by the framework.
+- Do not hold a borrowed connection/channel for the entire job when it is only needed for brief operations.
+- When shutting down the application, close clients/pools gracefully after stopping or draining new work.
 
-## 8. Đo hiệu năng và phát hiện nút thắt
+## 8. Measuring Performance and Identifying Bottlenecks
 
-Với cùng dữ liệu và điều kiện kiểm thử, hãy chạy baseline một worker, sau đó tăng concurrency theo mức 2, 4, 8 rồi so sánh. Cần đo **thời gian hoàn thành job và độ đúng của kết quả**, thay vì chỉ nhìn số lượng thread.
+With identical data and test conditions, run a single-worker baseline, then increase concurrency to 2, 4, 8 and compare. Measure **job completion time and output correctness**, rather than just looking at thread count.
 
-| Phạm vi | Chỉ số nên thu thập | Cách diễn giải |
+| Scope | Metrics to Collect | Interpretation |
 |---|---|---|
-| Spring Batch | Job/step duration, worker active, throughput, `readCount`, `writeCount`, skip/retry/rollback | Throughput không tăng tương ứng khi thêm worker là tín hiệu cần tìm bottleneck. |
-| Middleware pool | Active/idle resources, pending requests, p95/p99 acquisition wait, timeout/exhaustion count | Wait tăng dù broker còn khỏe có thể do pool phía client quá nhỏ. |
-| RabbitMQ/JMS/Kafka | Connections/channels/sessions, publish latency, confirms/nacks, queue depth, unacked count/consumer lag | Phân biệt broker quá tải với client không đủ tài nguyên. |
-| HTTP/Redis | Client in-flight, pool per route, response p95/p99, 429/5xx, server latency | Nếu API đang rate-limit, tăng pool thường làm lỗi nhiều hơn. |
-| JVM và executor | CPU, heap, GC pause, active/queued/rejected tasks | Thread đang chờ I/O không đồng nghĩa thiếu CPU. |
-| Database | HikariCP active/pending, lock wait, slow SQL, connection timeout | Middleware nghẽn có thể kéo dài thời gian giữ connection DB. |
-| Nghiệp vụ | Số item kỳ vọng/đã xử lý, message ID trùng, event bị thiếu | Pool hoạt động “đúng” chưa đủ để khẳng định kết quả batch đúng. |
+| Spring Batch | Job/step duration, active workers, throughput, `readCount`, `writeCount`, skip/retry/rollback | Throughput failing to scale with added workers signals a bottleneck to locate. |
+| Middleware pool | Active/idle resources, pending requests, p95/p99 acquisition wait, timeout/exhaustion count | Rising wait while the broker remains healthy may indicate an undersized client pool. |
+| RabbitMQ/JMS/Kafka | Connections/channels/sessions, publish latency, confirms/nacks, queue depth, unacked count/consumer lag | Separates broker overload from client resource starvation. |
+| HTTP/Redis | Client in-flight, pool per route, response p95/p99, 429/5xx, server latency | If the API is rate-limiting, enlarging the pool usually increases errors. |
+| JVM and executor | CPU, heap, GC pauses, active/queued/rejected tasks | Threads waiting on I/O do not mean CPU starvation. |
+| Database | HikariCP active/pending, lock waits, slow SQL, connection timeouts | Middleware bottlenecks can prolong DB connection hold times. |
+| Business | Expected vs. processed item counts, duplicate message IDs, missing events | A pool working "properly" is not enough to prove batch outputs are correct. |
 
-Ví dụ cách đánh giá:
+Sample diagnostic matrix:
 
-| Đo được | Khả năng xảy ra | Thử nghiệm tiếp |
+| Observation | Likely Cause | Next Experiment |
 |---|---|---|
-| Pool pending cao, broker còn nhiều capacity, retry thấp | Pool client có thể là nút thắt | Tăng giới hạn pool từng bước hoặc rút ngắn thời gian giữ tài nguyên. |
-| Pool pending thấp, broker CPU/queue/latency tăng mạnh | Broker hoặc downstream bão hòa | Giảm concurrency, tối ưu broker/topology, chia tải. |
-| Worker active cao, HikariCP pending tăng, transaction lâu | Giữ connection DB trong khi chờ middleware | Đo thời gian transaction, thử outbox/tách giai đoạn I/O. |
-| Tăng pool nhưng throughput đứng yên, timeout tăng | Vượt năng lực server/quota hoặc lỗi mạng | Giữ pool nhỏ hơn, đo p99 và limit thực tế. |
-| Partition hoàn thành không đều, middleware pool nhàn | Chia partition lệch tải hoặc nguồn dữ liệu có skew | Cân bằng phân vùng và chi phí mỗi item. |
+| High pool pending, ample broker capacity, low retries | Client pool may be the bottleneck | Incrementally raise pool limit or shorten resource hold time. |
+| Low pool pending, steep rise in broker CPU/queue/latency | Broker or downstream saturated | Lower concurrency, optimize broker/topology, distribute load. |
+| High active workers, rising HikariCP pending, long transactions | Holding DB connection while waiting on middleware | Measure transaction duration, test outbox/separating I/O stages. |
+| Pool enlarged but throughput flat, timeouts rising | Exceeded server capacity/quota or network errors | Keep a smaller pool, measure p99 and actual limits. |
+| Uneven partition completion, idle middleware pool | Skewed partitioning or skewed data source | Balance partitions and per-item cost. |
 
-Một số hệ thống không cung cấp trực tiếp metric “active vs idle” đúng loại tài nguyên. Có thể dùng metric do client/driver hỗ trợ, số liệu broker, `CachingConnectionFactory.getCacheProperties()` (đọc theo phiên bản Spring AMQP) và timer/counter tự instrument quanh thao tác gửi để xác định nơi chờ. **Không đồng nhất “thời gian gửi message” với “thời gian chờ lấy channel”** nếu chưa tách được các thành phần trong đo lường.
+Some systems do not directly expose "active vs. idle" metrics for the exact resource type. You can use client/driver-provided metrics, broker metrics, `CachingConnectionFactory.getCacheProperties()` (verify for your Spring AMQP version), and custom timers/counters around send operations to pinpoint where time is spent waiting. **Do not conflate "message send duration" with "channel acquisition wait time"** unless instrumentation separates them.
 
-## 9. Sự cố thường gặp và cách xử lý
+## 9. Common Issues and Remediation
 
-| Hiện tượng | Nguyên nhân hay gặp | Hướng xử lý |
+| Symptom | Common Cause | Remediation |
 |---|---|---|
-| Lỗi chờ mượn channel/session/connection | Pool đã chạm giới hạn, caller giữ tài nguyên quá lâu | Xem active/pending, leak, timeout và số worker; tăng pool có kiểm soát nếu broker còn capacity. |
-| Broker báo chạm connection/channel limit | Quá nhiều app instance, pool theo partition, leak hoặc reconnect liên tục | Đếm tổng tài nguyên toàn cụm; dùng singleton factory và giới hạn theo server quota. |
-| RabbitMQ channel bị đóng hoặc publish không ổn định | Dùng một raw `Channel` từ nhiều thread hoặc broker đóng channel | Để `RabbitTemplate` quản lý channel; xem exception protocol và channel lifecycle. |
-| Restart tạo message trùng | Broker đã nhận event nhưng chunk DB rollback; retry không idempotent | Outbox, message key cố định, consumer deduplication và đối soát. |
-| Kafka lag tăng dù thêm consumer | Ít topic partition, thời gian xử lý/poll quá dài hoặc broker nghẽn | Kiểm tra partition count, lag per partition, poll và downstream capacity. |
-| HTTP pool có connection idle nhưng request vẫn chờ | Hết giới hạn `per route` hoặc bị rate limiter | Theo dõi pending theo route và quota API; không chỉ nhìn max total. |
-| Latency tăng sau khi scale nhiều máy | Tổng connection và in-flight request tăng đột biến | Dùng ngân sách toàn cụm, giới hạn worker và backpressure. |
-| Dừng job rất lâu, nhiều worker mắc kẹt | Timeout I/O và shutdown quá dài; request đang chờ pool | Đặt deadline hữu hạn, ngừng cấp việc mới rồi drain tác vụ có kiểm soát. |
+| Timeout waiting to borrow channel/session/connection | Pool hit limit, callers hold resources too long | Inspect active/pending, leaks, timeouts, and worker count; increase pool cautiously if broker has capacity. |
+| Broker reports connection/channel limit reached | Too many app instances, per-partition pools, leaks, or constant reconnects | Count cluster-wide resources; use singleton factories and cap against server quotas. |
+| RabbitMQ channel closed or unstable publishing | Using one raw `Channel` from multiple threads or broker closing channel | Let `RabbitTemplate` manage channels; inspect protocol exceptions and channel lifecycle. |
+| Restart produces duplicate messages | Broker received event before DB chunk rolled back; non-idempotent retry | Outbox, fixed message keys, consumer deduplication, and reconciliation. |
+| Kafka lag grows despite adding consumers | Too few topic partitions, long processing/poll times, or broker congestion | Check partition count, lag per partition, poll settings, and downstream capacity. |
+| HTTP pool has idle connections yet requests wait | Exhausted `per route` limit or rate limiter | Monitor pending per route and API quotas; do not look only at max total. |
+| Latency spikes after scaling out multiple nodes | Sudden surge in total connections and in-flight requests | Apply cluster-wide budgets, worker caps, and backpressure. |
+| Job shutdown takes very long, many workers stuck | Overly long I/O and shutdown timeouts; requests waiting on pool | Set finite deadlines, stop accepting new work, then drain tasks cleanly. |
 
-### Checklist trước khi vận hành production
+### Production Readiness Checklist
 
-- [ ] Đã xác định chính xác đơn vị được pool/cache: TCP connection, AMQP channel, JMS session, HTTP connection hoặc tài nguyên nội bộ của client.
-- [ ] Đã đối chiếu giới hạn trên **mỗi ứng dụng và toàn cụm** với hạn mức broker/API và các tác vụ khác.
-- [ ] Số worker, request in-flight, channel/session/consumer và connection pool được tính trong cùng một sơ đồ tài nguyên.
-- [ ] Có giới hạn acquisition wait, connect/response timeout và số lần retry; không giữ tài nguyên vô hạn.
-- [ ] Client được chia sẻ đúng theo contract thread safety; các resource stateful không bị dùng đồng thời trái phép.
-- [ ] Đã kiểm tra retry/restart và cơ chế idempotency, nhất là trường hợp publish thành công nhưng chunk rollback.
-- [ ] Có metric pending/timeout/latency cùng chỉ số broker, JVM, database và kết quả nghiệp vụ.
-- [ ] Đã thử khi middleware khởi động lại, giảm throughput, đóng kết nối đang dùng hoặc broker áp quota.
+- [ ] Exactly identified the pooled/cached unit: TCP connection, AMQP channel, JMS session, HTTP connection, or internal client resource.
+- [ ] Reconciled **per-application and cluster-wide** limits against broker/API quotas and other workloads.
+- [ ] Worker count, in-flight requests, channels/sessions/consumers, and connection pools are accounted for in a single resource diagram.
+- [ ] Bounded acquisition waits, connect/response timeouts, and retry counts are set; no unbounded resource holds.
+- [ ] Clients are shared per thread-safety contracts; stateful resources are never used concurrently in violation of those contracts.
+- [ ] Tested retry/restart and idempotency mechanisms, especially when publishing succeeds before chunk rollback.
+- [ ] Pending/timeout/latency metrics are collected alongside broker, JVM, database, and business outcome metrics.
+- [ ] Tested behavior during middleware restarts, throttled throughput, closed active connections, or broker-enforced quotas.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Tính ngân sách tài nguyên.** Một job tạo 40 partition, executor tối đa 8 worker; mỗi worker gửi tuần tự một message tại một thời điểm. Có 3 ứng dụng batch chạy đồng thời, cần dự phòng 4 channel mỗi ứng dụng. Hãy tính mức channel candidate cho từng ứng dụng và tổng số channel có thể dùng trên toàn cụm. Giải thích tại sao số TCP connection có thể nhỏ hơn nhiều tổng số channel.
+**Exercise 1 — Resource budgeting.** A job creates 40 partitions with an executor of up to 8 workers; each worker sequentially sends one message at a time. There are 3 batch applications running concurrently, needing 4 reserve channels per application. Calculate the candidate channel limit per application and the total channels usable cluster-wide. Explain why the number of TCP connections can be much smaller than the total channel count.
 
-**Bài 2 — Thử nghiệm saturation.** Dùng RabbitMQ và cấu hình `channel.cache.size = 2`, `channel.cache.checkout-timeout = 500ms` với workload publish đồng thời nhiều hơn hai thao tác. Đo số lần checkout timeout và thời gian job. Tăng giới hạn lên 4, 8 và kiểm tra xem throughput có thực sự tăng hay chỉ đẩy áp lực sang broker. Tách riêng metric chờ channel và metric xác nhận publish nếu thư viện/quan sát hỗ trợ.
+**Exercise 2 — Saturation experiment.** Use RabbitMQ and configure `channel.cache.size = 2`, `channel.cache.checkout-timeout = 500ms` with a workload publishing more than two operations concurrently. Measure checkout timeout counts and job duration. Raise the limit to 4, then 8, and check whether throughput genuinely increases or merely shifts pressure to the broker. Separate channel wait metrics from publish confirmation metrics if your libraries/observability tools support it.
 
-**Bài 3 — Phục hồi và dữ liệu trùng.** Tạo tình huống gửi được message rồi cố tình làm chunk thất bại trước commit. Restart job, quan sát message trùng. Thiết kế outbox hoặc consumer idempotent và kiểm chứng lại kết quả.
+**Exercise 3 — Recovery and duplicates.** Create a scenario where a message is sent and then intentionally fail the chunk before commit. Restart the job and observe duplicate messages. Design an outbox or idempotent consumer and verify the results again.
 
-**Bài 4 — Chẩn đoán pool.** Khi tăng từ 4 lên 12 worker, job không chạy nhanh hơn, HTTP pool pending tăng nhưng CPU vẫn thấp. Hãy phân biệt ba khả năng: hết connection `per route`, API áp rate limit, hoặc database giữ lock quá lâu; nêu phép đo cần thiết cho mỗi giả thuyết.
+**Exercise 4 — Pool diagnosis.** When scaling from 4 to 12 workers, job speed does not improve, HTTP pool pending rises, yet CPU remains low. Distinguish three possibilities: `per route` connection exhaustion, API rate limiting, or overly long database locks; specify the measurements needed for each hypothesis.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao `channelCacheSize = 16` không phải lúc nào cũng giới hạn số channel đang mở ở mức 16?
-2. Vì sao `KafkaConsumer` không thể được chia sẻ giữa các worker theo cách chia sẻ `KafkaProducer`?
-3. Tăng số partition có làm tăng số TCP connection tới RabbitMQ theo tỷ lệ 1:1 hay không? Điều kiện nào khiến câu trả lời thay đổi?
-4. Vì sao retry một yêu cầu timeout có thể tạo dữ liệu trùng dù connection pool hoạt động bình thường?
-5. Khi throughput ngừng tăng, vì sao cần xem cả metric của middleware, executor, database và transaction?
+1. Why does `channelCacheSize = 16` not always cap open channels at 16?
+2. Why can `KafkaConsumer` not be shared among workers the same way `KafkaProducer` is?
+3. Does increasing partitions increase TCP connections to RabbitMQ in a 1:1 ratio? Under what conditions would the answer change?
+4. Why can retrying a timed-out request create duplicate data even when the connection pool is working normally?
+5. When throughput stops increasing, why must you inspect middleware, executor, database, and transaction metrics together?
 
-**Kết luận:** Connection pool của middleware là một phần của **ngân sách tài nguyên toàn job**, không phải một nút vặn tăng tốc độc lập. Với Spring Batch, cấu hình tốt bắt đầu từ hiểu đúng loại tài nguyên của từng client, giới hạn concurrency, quan sát thời gian chờ và bảo đảm idempotency khi retry/restart. Chỉ tăng pool khi phép đo chứng minh pool đang giới hạn throughput và phía middleware còn khả năng tiếp nhận tải.
+**Conclusion:** Middleware connection pools are part of the **job-wide resource budget**, not an independent speed-up knob. In Spring Batch, sound configuration starts from understanding each client's exact resource type, bounding concurrency, observing wait times, and ensuring idempotency across retries and restarts. Increase a pool only when measurements prove the pool is limiting throughput and the middleware still has capacity to absorb the load.

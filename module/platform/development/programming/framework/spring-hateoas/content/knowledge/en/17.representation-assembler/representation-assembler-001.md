@@ -1,22 +1,22 @@
 # RepresentationModelAssembler
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể giải thích vai trò của `RepresentationModelAssembler` trong Spring HATEOAS, chuyển domain object thành representation có dữ liệu và hypermedia links, xây dựng representation cho collection, tích hợp assembler với controller và kiểm thử hợp đồng HAL.
+After this lesson, you will be able to explain the role of `RepresentationModelAssembler` in Spring HATEOAS, convert a domain object into a representation with data and hypermedia links, build a representation for a collection, integrate an assembler with a controller, and test the HAL contract.
 
-## 1. Vì sao cần assembler?
+## 1. Why Do We Need an Assembler?
 
-Một ứng dụng thường có nhiều lớp dữ liệu phục vụ những mục đích khác nhau:
+An application typically has multiple data layers serving different purposes:
 
-- **Domain object** biểu diễn nghiệp vụ và có thể chứa trạng thái, quy tắc hoặc quan hệ nội bộ.
-- **Representation model** biểu diễn dữ liệu mà API muốn công bố cho client, kèm các liên kết hypermedia.
-- **Controller** nhận HTTP request, gọi service và trả representation phù hợp.
+- **Domain object** represents business logic and may contain internal state, rules, or relationships.
+- **Representation model** represents the data that the API wants to expose to the client, along with hypermedia links.
+- **Controller** receives an HTTP request, calls a service, and returns an appropriate representation.
 
-Nếu mỗi controller tự chuyển domain object thành response, logic ánh xạ trường dữ liệu và tạo link sẽ dễ bị lặp. Một endpoint có thể thêm link `self`, endpoint khác quên link đó; hoặc hai response dùng tên relation khác nhau cho cùng một quan hệ.
+If each controller converts domain objects into responses on its own, field-mapping and link-creation logic is easily duplicated. One endpoint might add a `self` link while another forgets it; or two responses might use different relation names for the same relationship.
 
-Spring HATEOAS cung cấp `RepresentationModelAssembler` để tập trung công việc chuyển một đối tượng nguồn thành representation. Assembler xác định dữ liệu nào được công bố, các relation nào cần có và href nào dẫn đến tài nguyên hoặc hành động liên quan.
+Spring HATEOAS provides `RepresentationModelAssembler` to centralize the work of converting a source object into a representation. The assembler determines which data is exposed, which relations should be present, and which hrefs lead to related resources or actions.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ```mermaid
 flowchart TD
@@ -29,33 +29,33 @@ flowchart TD
     G --> H[HTTP response]
 ```
 
-Controller không cần tự biết cách tạo từng link. Nó nhận dữ liệu từ service, chuyển qua assembler và trả representation cho Spring để tuần tự hóa.
+The controller does not need to know how to build each link itself. It receives data from the service, passes it through the assembler, and returns the representation to Spring for serialization.
 
-## 2. RepresentationModelAssembler là gì?
+## 2. What Is RepresentationModelAssembler?
 
-Interface `RepresentationModelAssembler<T, D>` nằm trong package `org.springframework.hateoas.server`. Hai tham số kiểu có ý nghĩa:
+The `RepresentationModelAssembler<T, D>` interface is located in the `org.springframework.hateoas.server` package. The two type parameters have the following meanings:
 
-- `T`: kiểu đối tượng nguồn, thường là domain object hoặc kết quả từ service.
-- `D`: kiểu representation đích, phải là một kiểu kế thừa `RepresentationModel`.
+- `T`: the source object type, typically a domain object or a result from a service.
+- `D`: the target representation type, which must be a type extending `RepresentationModel`.
 
-Phương thức chính:
+Key methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `toModel(T entity)` | Chuyển một đối tượng nguồn thành một representation |
-| `toCollectionModel(Iterable<? extends T> entities)` | Chuyển nhiều đối tượng nguồn thành `CollectionModel<D>` |
+| `toModel(T entity)` | Converts a single source object into a representation |
+| `toCollectionModel(Iterable<? extends T> entities)` | Converts multiple source objects into a `CollectionModel<D>` |
 
-Một assembler thường thực hiện ba việc:
+An assembler typically performs three tasks:
 
-1. Chọn và ánh xạ các trường dữ liệu cần công bố.
-2. Tạo các liên kết như `self`, `customer`, `collection` hoặc link hành động.
-3. Trả model có kiểu rõ ràng để controller và serializer sử dụng.
+1. Selects and maps the data fields to expose.
+2. Creates links such as `self`, `customer`, `collection`, or action links.
+3. Returns a strongly typed model for the controller and serializer to use.
 
-`toCollectionModel(...)` có implementation mặc định gọi `toModel(...)` cho từng phần tử và gom kết quả thành `CollectionModel`. Có thể ghi đè phương thức này nếu collection cần link hoặc metadata cấp tập hợp riêng.
+`toCollectionModel(...)` has a default implementation that calls `toModel(...)` for each element and collects the results into a `CollectionModel`. You can override this method if the collection needs its own collection-level links or metadata.
 
-## 3. Xây dựng representation model
+## 3. Building a Representation Model
 
-Ví dụ API đơn hàng có domain object `Order`. Thay vì trả trực tiếp entity persistence, ta tạo lớp `OrderModel` để kiểm soát dữ liệu công khai:
+For example, an order API has a domain object `Order`. Instead of returning the persistence entity directly, we create an `OrderModel` class to control the public data:
 
 ```java
 import java.math.BigDecimal;
@@ -91,13 +91,13 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Lớp này kế thừa `RepresentationModel<OrderModel>`, vì vậy có thể mang các link hypermedia. Nó chỉ công bố mã đơn, trạng thái và tổng tiền; các trường nội bộ như ghi chú vận hành, khóa persistence hoặc thông tin nhạy cảm không tự động xuất hiện trong response.
+This class extends `RepresentationModel<OrderModel>`, so it can carry hypermedia links. It only exposes the order ID, status, and total amount; internal fields such as operational notes, persistence keys, or sensitive information do not automatically appear in the response.
 
-Annotation `@Relation` định nghĩa relation dùng cho một phần tử (`order`) và relation của collection nhúng (`orders`) trong HAL. Nhờ vậy, response collection có thể dùng tên `_embedded.orders` ổn định thay vì phụ thuộc vào tên lớp Java.
+The `@Relation` annotation defines the relation used for a single item (`order`) and the relation for the embedded collection (`orders`) in HAL. As a result, the collection response can use a stable `_embedded.orders` name instead of depending on the Java class name.
 
-## 4. Cài đặt assembler cho một tài nguyên
+## 4. Implementing an Assembler for a Single Resource
 
-Assembler nhận một `Order`, tạo `OrderModel`, rồi thêm link dựa trên mapping controller:
+The assembler takes an `Order`, creates an `OrderModel`, and then adds links based on controller mappings:
 
 ```java
 import org.springframework.hateoas.server.RepresentationModelAssembler;
@@ -134,23 +134,23 @@ public class OrderModelAssembler
 }
 ```
 
-Các điểm chính:
+Key points:
 
-- `implements RepresentationModelAssembler<Order, OrderModel>` khai báo nguồn là `Order`, đích là `OrderModel`.
-- `toModel(...)` ánh xạ dữ liệu nghiệp vụ sang model dành cho API.
-- `withSelfRel()` tạo relation `self` trỏ đến endpoint đọc chính đơn hàng.
-- `withRel("customer")` tạo link đến khách hàng liên quan.
-- Link `cancel` chỉ được thêm khi trạng thái đơn hàng cho phép hủy.
+- `implements RepresentationModelAssembler<Order, OrderModel>` declares the source as `Order` and the target as `OrderModel`.
+- `toModel(...)` maps business data to the model intended for the API.
+- `withSelfRel()` creates the `self` relation pointing to the endpoint that reads the order itself.
+- `withRel("customer")` creates a link to the related customer.
+- The `cancel` link is only added when the order status allows cancellation.
 
-Đối số `null` trong lời gọi `cancelOrder(..., null)` là giá trị giữ chỗ để Spring HATEOAS phân tích chữ ký phương thức có request body. `methodOn` không gửi request và không thực thi hành động hủy.
+The `null` argument in the `cancelOrder(..., null)` call is a placeholder value so that Spring HATEOAS can inspect the method signature that has a request body. `methodOn` does not send a request and does not execute the cancellation action.
 
-Ví dụ giả định controller có các phương thức `getOrder(UUID)`, `cancelOrder(UUID, CancellationRequest)` và controller khách hàng có `getCustomer(UUID)`. Trong ứng dụng thực tế, hãy thay các kiểu và phương thức này bằng mapping đang có.
+The example assumes the controller has `getOrder(UUID)` and `cancelOrder(UUID, CancellationRequest)` methods, and the customer controller has `getCustomer(UUID)`. In a real application, replace these types and methods with your existing mappings.
 
-Việc công bố link `cancel` là hướng dẫn cho client. Endpoint hủy vẫn phải kiểm tra trạng thái, quyền người dùng và dữ liệu request ở server, vì client có thể gửi request trực tiếp hoặc dùng một representation cũ.
+Exposing the `cancel` link is guidance for the client. The cancellation endpoint must still verify the state, user permissions, and request data on the server, because a client can send a request directly or use a stale representation.
 
-## 5. Tạo collection bằng toCollectionModel
+## 5. Creating a Collection with toCollectionModel
 
-Khi controller trả danh sách, assembler có thể chuyển từng domain object thành model bằng `toCollectionModel(...)`. Ta cũng có thể ghi đè phương thức này để thêm link ở cấp collection:
+When a controller returns a list, the assembler can convert each domain object into a model using `toCollectionModel(...)`. You can also override this method to add collection-level links:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -170,15 +170,15 @@ public CollectionModel<OrderModel> toCollectionModel(
 }
 ```
 
-Lời gọi `RepresentationModelAssembler.super.toCollectionModel(orders)` sử dụng implementation mặc định để ánh xạ từng phần tử thông qua `toModel(...)`. Sau đó assembler bổ sung self link cho collection.
+The call `RepresentationModelAssembler.super.toCollectionModel(orders)` uses the default implementation to map each element via `toModel(...)`. The assembler then appends a self link for the collection.
 
-Nhờ cách tổ chức này, mỗi `OrderModel` có self link riêng và collection có self link cấp ngoài. Nếu cần link tìm kiếm, tạo mới hoặc thống kê ở cấp tập hợp, có thể thêm chúng vào `collection` trước khi trả về.
+With this organization, each `OrderModel` has its own self link and the collection has an outer-level self link. If you need search, creation, or summary links at the collection level, you can add them to `collection` before returning.
 
-Không phải collection nào cũng cần ghi đè `toCollectionModel`. Nếu chỉ cần chuyển từng phần tử và không có link cấp collection bổ sung, implementation mặc định đã đủ.
+Not every collection needs to override `toCollectionModel`. If you only need to convert each element and have no additional collection-level links, the default implementation is sufficient.
 
-## 6. Tích hợp assembler với controller
+## 6. Integrating the Assembler with a Controller
 
-Controller có thể inject assembler qua constructor và sử dụng cùng một quy tắc ánh xạ cho cả endpoint chi tiết lẫn endpoint collection:
+The controller can inject the assembler via its constructor and use the same mapping rules for both the detail endpoint and the collection endpoint:
 
 ```java
 @RestController
@@ -215,7 +215,7 @@ public class OrderController {
 }
 ```
 
-Các import minh họa cho controller:
+Illustrative imports for the controller:
 
 ```java
 import java.util.UUID;
@@ -229,13 +229,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Controller chỉ điều phối request và service. Việc chuyển `Order` thành `OrderModel` được thực hiện nhất quán ở assembler. Sau khi thao tác hủy hoàn tất, controller gọi lại `toModel(...)`; assembler sẽ quyết định link `cancel` còn phù hợp với trạng thái mới hay không.
+The controller only coordinates requests and services. Converting `Order` to `OrderModel` is performed consistently in the assembler. After the cancellation operation completes, the controller calls `toModel(...)` again; the assembler decides whether the `cancel` link is still appropriate for the new state.
 
-Cách này cũng giúp response của nhiều endpoint không bị lệch cấu trúc. Nếu cần đổi tên trường hoặc bổ sung relation, có thể cập nhật assembler và representation model tại một nơi.
+This approach also prevents responses from multiple endpoints from drifting in structure. If you need to rename a field or add a relation, you can update the assembler and representation model in one place.
 
-## 7. Dùng assembler với kết quả phân trang
+## 7. Using an Assembler with Paginated Results
 
-Với Spring Data, service thường trả `Page<Order>` thay vì toàn bộ danh sách. `PagedResourcesAssembler` có thể phối hợp với `RepresentationModelAssembler` để chuyển các phần tử thành model và tạo metadata phân trang:
+With Spring Data, services often return `Page<Order>` instead of the entire list. `PagedResourcesAssembler` can work together with `RepresentationModelAssembler` to convert elements into models and generate pagination metadata:
 
 ```java
 @GetMapping("/search")
@@ -249,19 +249,19 @@ public PagedModel<OrderModel> searchOrders(
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Pageable` chứa số trang, kích thước trang và thông tin sắp xếp.
-- `Page<Order>` chứa các domain object của trang hiện tại cùng tổng số phần tử.
-- `PagedResourcesAssembler` gọi assembler cho từng phần tử, tạo `PagedModel` với metadata và các link điều hướng.
+- `Pageable` holds the page number, page size, and sorting information.
+- `Page<Order>` holds the domain objects of the current page along with the total element count.
+- `PagedResourcesAssembler` invokes the assembler for each element, creating a `PagedModel` with metadata and navigation links.
 
-Client nhận được các relation như `first`, `prev`, `self`, `next` và `last` khi chúng phù hợp với vị trí trang. Không cần tự ghép URL phân trang trong controller.
+The client receives relations such as `first`, `prev`, `self`, `next`, and `last` when they are appropriate for the page position. There is no need to manually construct pagination URLs in the controller.
 
-Nếu API cần giữ các bộ lọc hoặc tiêu chí sắp xếp khi điều hướng, hãy bảo đảm các tham số đó được giữ trong request và các link trang được tạo từ ngữ cảnh truy vấn phù hợp.
+If the API needs to preserve filters or sorting criteria during navigation, make sure those parameters are retained in the request and that page links are generated from the appropriate query context.
 
-## 8. Cấu trúc HAL sau khi assembler chạy
+## 8. HAL Structure After the Assembler Runs
 
-Với `OrderModel` có relation được khai báo bằng `@Relation`, response collection HAL có thể có dạng:
+With `OrderModel` having relations declared via `@Relation`, a HAL collection response can look like:
 
 ```json
 {
@@ -293,19 +293,19 @@ Với `OrderModel` có relation được khai báo bằng `@Relation`, response 
 }
 ```
 
-Response minh họa thể hiện hai cấp:
+The sample response shows two levels:
 
-- `_embedded.orders` chứa các representation của từng đơn hàng.
-- `_links.self` ở cấp ngoài trỏ đến collection.
-- Các link `self`, `customer` và `cancel` bên trong một phần tử mô tả tài nguyên và các quan hệ của đơn hàng đó.
+- `_embedded.orders` contains the representations of individual orders.
+- `_links.self` at the outer level points to the collection.
+- The `self`, `customer`, and `cancel` links inside an item describe that order's resource and its relationships.
 
-Nếu trạng thái đơn hàng không cho phép hủy, assembler không thêm relation `cancel`. Khi đó, client có thể điều chỉnh giao diện theo các hành động mà server công bố. Server vẫn phải thực thi kiểm tra nghiệp vụ khi nhận request.
+If the order status does not allow cancellation, the assembler does not add the `cancel` relation. The client can then adjust its UI according to the actions advertised by the server. The server must still enforce business checks when receiving a request.
 
-## 9. Kiểm thử assembler và response
+## 9. Testing the Assembler and Response
 
-Kiểm thử HTTP với MockMvc xác nhận kết quả cuối cùng sau khi controller gọi assembler và Spring tuần tự hóa model thành HAL.
+HTTP tests with MockMvc verify the final output after the controller invokes the assembler and Spring serializes the model into HAL.
 
-Kiểm tra endpoint chi tiết:
+Testing the detail endpoint:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -316,7 +316,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.customer.href").exists());
 ```
 
-Với đơn hàng đang chờ xử lý và có thể hủy, kiểm tra link hành động:
+For a pending order that can be cancelled, verify the action link:
 
 ```java
 mockMvc.perform(get("/orders/{id}", pendingOrderId)
@@ -325,7 +325,7 @@ mockMvc.perform(get("/orders/{id}", pendingOrderId)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ```
 
-Với đơn hàng đã giao, link hủy không nên xuất hiện:
+For a shipped order, the cancel link should not appear:
 
 ```java
 mockMvc.perform(get("/orders/{id}", shippedOrderId)
@@ -334,7 +334,7 @@ mockMvc.perform(get("/orders/{id}", shippedOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ```
 
-Kiểm tra collection:
+Testing the collection:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -345,36 +345,35 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._embedded.orders[0]._links.self.href").exists());
 ```
 
-Ngoài kiểm thử response, có thể viết unit test cho assembler để xác nhận các trường được ánh xạ đúng và relation thay đổi theo trạng thái. Test HTTP vẫn cần thiết vì nó xác nhận relation được tuần tự hóa theo đúng media type và tên collection relation mà client sử dụng.
+In addition to response tests, you can write unit tests for the assembler to verify that fields are mapped correctly and relations change according to state. HTTP tests are still necessary because they verify that relations are serialized with the expected media type and collection relation name used by clients.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-**Trả domain object trực tiếp ở mọi endpoint.** Entity có thể chứa trường nội bộ hoặc quan hệ persistence không nên công bố. Dùng representation model để kiểm soát hợp đồng dữ liệu.
+**Returning domain objects directly from every endpoint.** Entities may contain internal fields or persistence relationships that should not be exposed. Use a representation model to control the data contract.
 
-**Lặp logic tạo link trong nhiều controller.** Link có thể thiếu hoặc không nhất quán. Chuyển quy tắc ánh xạ và link vào assembler dùng chung.
+**Duplicating link-creation logic across multiple controllers.** Links can become missing or inconsistent. Move mapping and link rules into a shared assembler.
 
-**Quên link cấp collection.** Implementation mặc định của `toCollectionModel` chuyển từng phần tử; nếu collection cần self link hoặc link tìm kiếm riêng, hãy bổ sung bằng cách ghi đè phương thức.
+**Forgetting collection-level links.** The default implementation of `toCollectionModel` converts each item; if the collection needs its own self link or search link, add it by overriding the method.
 
-**Dùng sai relation cho collection nhúng.** Nếu client phụ thuộc `_embedded.orders`, khai báo collection relation rõ ràng bằng `@Relation` và kiểm thử JSON thực tế.
+**Using the wrong relation for an embedded collection.** If clients depend on `_embedded.orders`, declare the collection relation explicitly with `@Relation` and test the actual JSON.
 
-**Đưa logic nghiệp vụ vào assembler.** Assembler nên chuyển đổi dữ liệu và mô tả khả năng điều hướng. Việc tính giá, kiểm tra trạng thái phức tạp hoặc truy vấn dữ liệu nên thuộc service hoặc tầng nghiệp vụ.
+**Putting business logic into the assembler.** An assembler should transform data and describe navigation capabilities. Price calculation, complex state checks, or data queries belong in the service or domain layer.
 
-**Cho rằng link bảo vệ endpoint.** Link chỉ hướng dẫn client. Controller/service/security vẫn phải xác thực, phân quyền và kiểm tra điều kiện trên mỗi request.
+**Assuming links secure endpoints.** Links only guide clients. The controller/service/security layer must still authenticate, authorize, and validate conditions on every request.
 
-**Bỏ qua collection rỗng và phân trang.** Hãy kiểm thử cả collection không có phần tử và các trang đầu/cuối để bảo đảm link điều hướng và metadata phù hợp.
+**Ignoring empty collections and pagination.** Test empty collections as well as first and last pages to ensure navigation links and metadata are appropriate.
 
-## 11. Nguyên tắc thiết kế
+## 11. Design Principles
 
-- Một assembler tập trung cho một loại representation giúp dữ liệu và relation nhất quán.
-- Dùng DTO hoặc representation model để kiểm soát các trường công khai.
-- Dùng `toModel(...)` cho từng phần tử và `toCollectionModel(...)` cho tập hợp.
-- Ghi đè `toCollectionModel(...)` khi collection cần link hoặc metadata cấp ngoài.
-- Dùng `@Relation` để kiểm soát tên relation của item và collection nhúng.
-- Dùng `PagedResourcesAssembler` khi nguồn dữ liệu là `Page<T>`.
-- Chỉ công bố affordance phù hợp với trạng thái và quyền hiện tại, nhưng luôn kiểm tra lại ở server.
-- Kiểm thử relation, href, dữ liệu và media type như một phần hợp đồng API.
+- One centralized assembler per representation type keeps data and relations consistent.
+- Use DTOs or representation models to control public fields.
+- Use `toModel(...)` for individual items and `toCollectionModel(...)` for collections.
+- Override `toCollectionModel(...)` when the collection needs outer-level links or metadata.
+- Use `@Relation` to control relation names for items and embedded collections.
+- Use `PagedResourcesAssembler` when the data source is `Page<T>`.
+- Only advertise affordances appropriate for the current state and permissions, while always re-checking on the server.
+- Test relations, hrefs, data, and media types as part of the API contract.
 
-## Kết luận
+## Conclusion
 
-`RepresentationModelAssembler<T, D>` là điểm tập trung để chuyển domain object thành representation có dữ liệu và hypermedia links. `toModel(...)` tạo model cho một tài nguyên; `toCollectionModel(...)` ánh xạ một tập hợp và có thể được ghi đè để thêm link cấp collection. Khi tích hợp với controller hoặc `PagedResourcesAssembler`, cùng một quy tắc ánh xạ được sử dụng cho response chi tiết, collection và phân trang. Tách assembler khỏi nghiệp vụ, kiểm soát relation và kiểm thử response HAL giúp hợp đồng API nhất quán và dễ tiến hóa.
-
+`RepresentationModelAssembler<T, D>` is the central place for converting a domain object into a representation with data and hypermedia links. `toModel(...)` builds the model for a single resource; `toCollectionModel(...)` maps a collection and can be overridden to add collection-level links. When integrated with controllers or `PagedResourcesAssembler`, the same mapping rules are used for detail, collection, and paginated responses. Separating the assembler from business logic, controlling relations, and testing HAL responses keep the API contract consistent and easy to evolve.

@@ -1,25 +1,25 @@
-# Namespace, label và annotation
+# Namespaces, Labels, and Annotations
 
-## 1. Ba cơ chế metadata có vai trò khác nhau
+## 1. Three Metadata Mechanisms with Distinct Roles
 
-Trong Kubernetes, Namespace, label và annotation đều xuất hiện trong metadata nhưng giải quyết ba vấn đề khác nhau. Namespace tạo ranh giới logic cho tài nguyên. Label là dữ liệu có cấu trúc để chọn và nhóm tài nguyên. Annotation lưu thông tin bổ sung cho công cụ hoặc người vận hành, nhưng không được dùng làm selector.
+In Kubernetes, namespaces, labels, and annotations all appear in metadata, yet they solve three different problems. A namespace creates a logical boundary for resources. A label is structured data for selecting and grouping resources. An annotation stores supplementary information for tools or operators, and is not used as a selector.
 
-Với ứng dụng Spring chạy trong Kubernetes, phân biệt này giúp thiết kế Deployment, Service, ConfigMap, Secret và RBAC rõ ràng. Spring Cloud Kubernetes có thể đọc hoặc sử dụng thông tin dịch vụ, cấu hình và tài nguyên Kubernetes; tuy nhiên, thư viện trong ứng dụng không thay đổi quy tắc namespace, selector hay metadata của cluster.
+For Spring applications running in Kubernetes, this distinction clarifies how to design `Deployment`, `Service`, `ConfigMap`, `Secret`, and RBAC. Spring Cloud Kubernetes can read or use service, configuration, and Kubernetes resource information; however, libraries inside the application do not alter cluster rules for namespaces, selectors, or metadata.
 
 ```mermaid
 flowchart LR
-    NS[Namespace: ranh giới logic] --> R[Resource trong namespace]
-    R --> L[Label: chọn và nhóm]
-    R --> A[Annotation: thông tin bổ sung]
-    L --> S[Selector của Service/Deployment/RBAC]
-    A --> T[Tool, controller, quan sát và audit]
+    NS[Namespace: logical boundary] --> R[Resources in namespace]
+    R --> L[Label: select and group]
+    R --> A[Annotation: supplementary info]
+    L --> S[Selectors for Service/Deployment/RBAC]
+    A --> T[Tools, controllers, observability, and audit]
 ```
 
-Ví dụ, một Pod có thể thuộc namespace `orders-prod`, mang label `app.kubernetes.io/name: order-service` và có annotation chứa mã build. Service dùng label để chọn Pod; công cụ triển khai dùng annotation để ghi revision; namespace giúp tách workload production khỏi staging.
+For example, a Pod can belong to namespace `orders-prod`, carry the label `app.kubernetes.io/name: order-service`, and have an annotation containing the build ID. A `Service` uses labels to select Pods; deployment tools use annotations to record revisions; the namespace separates production workloads from staging.
 
-## 2. Namespace là ranh giới logic
+## 2. Namespace Is a Logical Boundary
 
-Namespace là phạm vi tên và phạm vi quản trị logic cho nhiều tài nguyên namespaced. Hai Deployment cùng tên có thể tồn tại trong hai namespace khác nhau. Khi gọi API hoặc dùng `kubectl`, phải xác định đúng namespace nếu tài nguyên không nằm ở namespace mặc định.
+A namespace is a naming scope and logical administrative boundary for many namespaced resources. Two Deployments with the same name can exist in two different namespaces. When calling the API or using `kubectl`, you must specify the right namespace if the resource is not in the default namespace.
 
 ```yaml
 apiVersion: v1
@@ -31,7 +31,7 @@ metadata:
     team: commerce
 ```
 
-Deployment trong namespace đó:
+A Deployment in that namespace:
 
 ```yaml
 apiVersion: apps/v1
@@ -54,25 +54,25 @@ spec:
           image: registry.example.invalid/team/order-service:1.4.0
 ```
 
-Namespace không phải ranh giới mạng tuyệt đối. Pod ở namespace khác vẫn có thể giao tiếp nếu DNS, Service và NetworkPolicy cho phép. Namespace cũng không tự cấp quyền; RBAC RoleBinding, ServiceAccount và policy liên quan mới quyết định danh tính nào được thao tác tài nguyên.
+A namespace is not an absolute network boundary. Pods in different namespaces can still communicate if DNS, Services, and `NetworkPolicy` allow it. Nor does a namespace grant permissions on its own; RBAC `RoleBinding`, `ServiceAccount`, and related policies determine which identities can act on resources.
 
-ConfigMap, Secret, Service, Deployment, ReplicaSet và Pod thường là tài nguyên namespaced. Một số tài nguyên như Node, PersistentVolume và ClusterRole có phạm vi cluster. Không nên suy luận rằng đặt một tài nguyên vào namespace là đã cô lập mọi thứ bên dưới nó.
+`ConfigMap`, `Secret`, `Service`, `Deployment`, `ReplicaSet`, and `Pod` are normally namespaced resources. Some resources such as `Node`, `PersistentVolume`, and `ClusterRole` are cluster-scoped. Do not assume that placing a resource into a namespace isolates everything beneath it.
 
-## 3. Tên, DNS và phạm vi truy cập
+## 3. Names, DNS, and Access Scope
 
-Trong một namespace, tên của tài nguyên cùng loại phải phù hợp quy tắc duy nhất của Kubernetes. Cùng một tên Service có thể tồn tại ở namespace khác. DNS Service thường bao gồm tên Service và namespace, chẳng hạn:
+Within a namespace, names of resources of the same kind must follow Kubernetes uniqueness rules. The same Service name can exist in another namespace. Service DNS typically includes both the Service name and namespace, for example:
 
 ```text
 inventory-service.orders-prod.svc.cluster.local
 ```
 
-Ứng dụng trong cùng namespace thường có thể gọi tên ngắn `inventory-service`. Ứng dụng ở namespace khác nên chỉ rõ namespace khi có thể trùng tên hoặc khi thiết kế yêu cầu. Spring Boot có thể nhận URL này qua cấu hình; Spring Cloud Kubernetes chỉ cần tham gia khi ứng dụng cần mô hình discovery hoặc load balancing tích hợp.
+Applications in the same namespace can usually call the short name `inventory-service`. Applications in other namespaces should specify the namespace when names might collide or when the design requires it. Spring Boot can receive this URL via configuration; Spring Cloud Kubernetes only needs to participate when the application requires integrated discovery or load balancing models.
 
-Namespace cũng ảnh hưởng RBAC. Một Role trong `orders-prod` chỉ mô tả quyền trong namespace đó. RoleBinding tham chiếu Role có thể gán quyền cho ServiceAccount trong phạm vi đã định. ClusterRole và ClusterRoleBinding có phạm vi rộng hơn; không cấp quyền cluster chỉ vì ứng dụng cần đọc một ConfigMap trong một namespace.
+Namespaces also affect RBAC. A `Role` in `orders-prod` only describes permissions within that namespace. A `RoleBinding` referencing that `Role` grants permissions to a `ServiceAccount` within the defined scope. `ClusterRole` and `ClusterRoleBinding` have broader scope; do not grant cluster-wide permissions just because an application needs to read one `ConfigMap` in one namespace.
 
-## 4. Label là dữ liệu để chọn
+## 4. Labels Are Data for Selection
 
-Label là cặp khóa-giá trị có cấu trúc gắn vào object. Kubernetes và các công cụ dùng label selector để chọn một tập tài nguyên. Deployment dùng selector để liên kết Pod template; ReplicaSet dùng selector để quản lý Pod; Service dùng selector để tạo endpoint; lệnh quan sát dùng selector để lọc tài nguyên.
+Labels are structured key-value pairs attached to objects. Kubernetes and tooling use label selectors to select a set of resources. A `Deployment` uses a selector to link its Pod template; a `ReplicaSet` uses a selector to manage Pods; a `Service` uses a selector to build endpoints; observability commands use selectors to filter resources.
 
 ```yaml
 metadata:
@@ -84,9 +84,9 @@ metadata:
     app.kubernetes.io/version: 1.4.0
 ```
 
-Mỗi label nên biểu diễn một thuộc tính có ý nghĩa cho việc chọn, nhóm hoặc truy vấn. `name` nhận diện ứng dụng, `instance` phân biệt một bản triển khai, `component` mô tả vai trò và `version` hỗ trợ quan sát. Không đưa dữ liệu dài hoặc thay đổi liên tục vào label chỉ để lưu thông tin.
+Each label should represent a meaningful attribute for selection, grouping, or querying. `name` identifies the application, `instance` distinguishes a deployment instance, `component` describes the role, and `version` aids observability. Do not put long strings or continuously changing data into labels just to store information.
 
-Label selector có thể dùng điều kiện bằng hoặc điều kiện tập hợp:
+Label selectors can use equality-based or set-based conditions:
 
 ```text
 app.kubernetes.io/name=order-service
@@ -94,11 +94,11 @@ environment in (staging, production)
 tier notin (batch)
 ```
 
-Selector càng rộng càng có nguy cơ chọn nhầm tài nguyên. Selector `app: backend` có thể nhận cả `order-service` và `payment-service` nếu hai ứng dụng đều dùng label đó. Selector của Service và Deployment phải được kiểm tra cùng với label thực tế trên Pod.
+The broader a selector is, the greater the risk of selecting unintended resources. A selector `app: backend` can match both `order-service` and `payment-service` if both applications carry that label. Both Service and Deployment selectors must be checked alongside the actual labels on Pods.
 
-## 5. Annotation là dữ liệu bổ sung
+## 5. Annotations Are Supplementary Data
 
-Annotation cũng là cặp khóa-giá trị trong metadata, nhưng dành cho dữ liệu không dùng để nhận diện hoặc chọn object. Annotation có thể lưu mã commit, thông tin công cụ triển khai, checksum cấu hình, mô tả tích hợp, dấu vết audit hoặc chỉ thị cho một controller cụ thể.
+Annotations are also key-value pairs in metadata, intended for data not used to identify or select objects. Annotations can store commit hashes, deployment tool metadata, configuration checksums, integration descriptors, audit trails, or directives for a specific controller.
 
 ```yaml
 metadata:
@@ -108,19 +108,19 @@ metadata:
     example.com/config-checksum: "sha256:replace-me"
 ```
 
-Annotation không tự tạo hành vi. Một annotation chỉ có tác dụng nếu Kubernetes hoặc controller tương ứng được thiết kế để đọc nó. Ví dụ, một ingress controller có thể đọc annotation riêng của nó; annotation tự đặt `restart: true` không tự khởi động lại Pod nếu không có controller nào hiểu khóa đó.
+Annotations do not produce behavior by themselves. An annotation only has an effect if Kubernetes or a corresponding controller is designed to read it. For example, an ingress controller may read its own annotations; inventing an annotation `restart: true` does not restart a Pod if no controller understands that key.
 
-Không dùng annotation cho dữ liệu cần selector. Service không chọn Pod dựa trên annotation và Deployment không dùng annotation để xác định Pod thuộc ReplicaSet. Nếu cần chọn, hãy dùng label; nếu chỉ cần ghi chú hoặc truyền tùy chọn cho một controller, hãy cân nhắc annotation.
+Do not use annotations for data that needs a selector. A `Service` does not select Pods based on annotations, and a `Deployment` does not use annotations to determine which Pods belong to a `ReplicaSet`. If you need selection, use labels; if you only need notes or options passed to a controller, consider annotations.
 
-## 6. Quan hệ giữa Namespace, label và annotation
+## 6. Relationship Between Namespace, Label, and Annotation
 
-| Cơ chế | Câu hỏi trả lời | Ví dụ sử dụng |
+| Mechanism | Question answered | Usage example |
 | --- | --- | --- |
-| Namespace | Tài nguyên thuộc phạm vi logic nào? | `orders-prod` và `orders-staging` |
-| Label | Tài nguyên nào được chọn hoặc cùng nhóm? | Service chọn Pod có `app.kubernetes.io/name` |
-| Annotation | Thông tin hoặc chỉ thị bổ sung là gì? | Mã build, checksum, cấu hình controller |
+| Namespace | Which logical scope does the resource belong to? | `orders-prod` and `orders-staging` |
+| Label | Which resources are selected or grouped together? | Service selects Pods with `app.kubernetes.io/name` |
+| Annotation | What supplementary info or directive is attached? | Build ID, checksum, controller configuration |
 
-Một object có thể dùng cả ba cơ chế. Namespace `orders-prod` giữ workload production; label xác định Pod của `order-service`; annotation ghi revision image và checksum ConfigMap. Mỗi thông tin đi vào đúng nơi sẽ giúp controller và người vận hành suy luận chính xác hơn.
+One object can use all three mechanisms. Namespace `orders-prod` holds production workloads; labels identify `order-service` Pods; annotations record image revision and `ConfigMap` checksum. Putting each piece of information in its proper place helps controllers and operators reason more accurately.
 
 ```mermaid
 flowchart TD
@@ -129,12 +129,12 @@ flowchart TD
     Pod --> Label[Labels: name, instance, version]
     Pod --> Annotation[Annotations: revision, checksum]
     Service[Service] -->|label selector| Pod
-    Tool[Tool hoặc controller] -->|đọc annotation| Pod
+    Tool[Tool or controller] -->|reads annotation| Pod
 ```
 
-## 7. Label trong Deployment và Service
+## 7. Labels in Deployments and Services
 
-Deployment selector phải khớp label trong Pod template. Service selector cũng phải khớp label của Pod mà Service cần phục vụ. Hai selector này có mục đích khác nhau nhưng đều dựa trên label.
+The Deployment selector must match labels in the Pod template. The Service selector must also match labels on the Pods that the Service should serve. These two selectors serve different purposes while both relying on labels.
 
 ```yaml
 apiVersion: v1
@@ -152,13 +152,13 @@ spec:
       targetPort: http
 ```
 
-Trong ví dụ, Service chỉ chọn Pod có cả hai label. Pod có `name: order-service` nhưng `instance: staging` sẽ không được Service production chọn. Đây là cách label giúp tách các bản triển khai mà không cần hard-code IP Pod.
+In this example, the Service only selects Pods carrying both labels. A Pod with `name: order-service` and `instance: staging` will not be selected by the production Service. This is how labels separate deployments without hardcoding Pod IPs.
 
-Để chẩn đoán Service không có endpoint, kiểm tra namespace của Service, selector của Service, label thực tế trên Pod và trạng thái readiness. Thêm annotation vào Pod sẽ không sửa selector. Đổi label có thể làm Pod rời khỏi Service, nên thay đổi label nhận diện cần được xem như thay đổi hành vi triển khai.
+To diagnose a Service with no endpoints, inspect the Service's namespace, the Service's selector, actual Pod labels, and readiness state. Adding an annotation to a Pod will not fix a selector. Changing labels can remove a Pod from a Service, so changing identifying labels should be treated as a deployment behavior change.
 
-## 8. Label và version trong rollout
+## 8. Labels and Version During Rollouts
 
-Label `version` có thể giúp quan sát hoặc tách traffic, nhưng không tự tạo canary hoặc blue-green deployment. Nếu Service selector chỉ chọn `app.kubernetes.io/name`, cả revision cũ và mới có thể được chọn trong quá trình RollingUpdate. Nếu selector chứa thêm version, cần có quy trình cập nhật Service hoặc tài nguyên routing tương ứng.
+A `version` label can aid observability or traffic splitting, though it does not create canary or blue-green deployments on its own. If a Service selector only matches `app.kubernetes.io/name`, both old and new revisions may be selected during a `RollingUpdate`. If the selector also includes `version`, a process must update the Service or corresponding routing resources.
 
 ```yaml
 labels:
@@ -166,13 +166,13 @@ labels:
   app.kubernetes.io/version: "1.5.0"
 ```
 
-Không nên thay đổi các label mà selector của Deployment yêu cầu một cách tùy tiện. Một selector của Deployment có ràng buộc với Pod template và thay đổi selector có thể bị hạn chế hoặc làm mất quan hệ quản lý. Khi cần thêm label phục vụ quan sát, thêm label không nằm trong selector thường ít rủi ro hơn, nhưng vẫn cần kiểm tra công cụ downstream.
+Do not arbitrarily modify labels required by a Deployment's selector. A Deployment's selector is coupled to its Pod template, and changing the selector may be restricted or break management linkage. When adding labels purely for observability, adding labels outside the selector is usually less risky, though downstream tooling should still be checked.
 
-Annotation checksum thường được dùng để làm thay đổi Pod template khi nội dung ConfigMap hoặc Secret thay đổi. Khi checksum được tính lại và ghi vào annotation của Pod template, Deployment nhận thấy template đổi và tạo revision mới. Annotation tự thay đổi trên ConfigMap nhưng không được đưa vào Pod template không tự buộc Deployment rollout.
+Checksum annotations are commonly used to change a Pod template when `ConfigMap` or `Secret` contents change. When the checksum is recomputed and written into an annotation on the Pod template, the Deployment sees that the template changed and creates a new revision. Changing an annotation directly on a `ConfigMap` without propagating it into the Pod template does not force a Deployment rollout.
 
-## 9. Namespace và RBAC
+## 9. Namespaces and RBAC
 
-Namespace giúp giới hạn phạm vi Role và RoleBinding, còn RBAC mới là cơ chế cấp quyền. Ví dụ, ServiceAccount của `order-service` có thể được cấp quyền đọc một số ConfigMap trong `orders-prod`:
+Namespaces scope `Role` and `RoleBinding` objects, while RBAC is the mechanism that grants permissions. For example, `order-service`'s `ServiceAccount` can be granted permission to read specific ConfigMaps in `orders-prod`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -201,13 +201,13 @@ roleRef:
   name: order-config-reader
 ```
 
-Quyền trên chỉ cho phép `get` ConfigMap có tên `order-settings` trong namespace đã định. Nếu thành phần discovery cần liệt kê Service hoặc Pod, đó là quyền khác và cần cân nhắc phạm vi. Không cấp `cluster-admin` để xử lý lỗi `403 Forbidden` của một thao tác namespaced.
+The permission above only allows `get` on the ConfigMap named `order-settings` in the specified namespace. If a discovery component needs to list Services or Pods, that is a separate permission whose scope must be evaluated. Do not grant `cluster-admin` to work around a `403 Forbidden` error for a namespaced operation.
 
-Spring Cloud Kubernetes dùng danh tính mà Pod được cấu hình khi truy cập Kubernetes API. Việc ứng dụng chạy trong namespace không đồng nghĩa ứng dụng có quyền đọc mọi tài nguyên ở namespace đó. Khi tích hợp discovery, ConfigMap, Secret hoặc Configuration Watcher, cần ghi rõ thành phần nào đọc API và Role nào cấp quyền.
+Spring Cloud Kubernetes uses the identity configured for the Pod when accessing the Kubernetes API. Running inside a namespace does not mean the application has permission to read every resource in that namespace. When integrating discovery, `ConfigMap`, `Secret`, or Configuration Watcher, document which component calls the API and which `Role` grants the permissions.
 
-## 10. Annotation trong triển khai Spring
+## 10. Annotations in Spring Deployments
 
-Annotation có thể lưu dấu vết của pipeline:
+Annotations can store pipeline trace metadata:
 
 ```yaml
 metadata:
@@ -217,15 +217,15 @@ metadata:
     app.example.com/config-revision: "orders-v7"
 ```
 
-Những giá trị này hữu ích khi đối chiếu Pod đang chạy với release đã triển khai. Không nên đưa Secret, token hoặc dữ liệu nhạy cảm vào annotation vì metadata thường được nhiều người và công cụ có quyền đọc. Annotation cũng có thể làm object lớn; dữ liệu lớn nên đặt trong tài nguyên phù hợp hoặc hệ thống lưu trữ riêng.
+These values help correlate running Pods with deployed releases. Do not place Secrets, tokens, or sensitive data in annotations because metadata is often readable by many people and tools. Annotations can also bloat object sizes; large data belongs in appropriate resources or separate storage systems.
 
-Nếu một controller yêu cầu annotation riêng, phải dùng đúng tên khóa, giá trị và phạm vi mà controller hỗ trợ. Việc đặt annotation không hợp lệ có thể bị bỏ qua hoặc tạo hành vi ngoài dự kiến. Annotation không phải cơ chế cấu hình chung thay thế ConfigMap hoặc Secret.
+If a controller requires specific annotations, use the exact key names, values, and scope supported by that controller. Invalid annotations may be ignored or trigger unexpected behavior. Annotations are not a general configuration mechanism to replace `ConfigMap` or `Secret`.
 
-## 11. Namespace cho môi trường và tenant
+## 11. Namespaces for Environments and Tenants
 
-Có thể dùng namespace để tách `orders-dev`, `orders-staging` và `orders-prod`, nhưng namespace không tự giải quyết mọi yêu cầu isolation. Cần kết hợp quota, RBAC, NetworkPolicy, policy image, admission control và quy trình đặt tên nếu môi trường yêu cầu ranh giới mạnh hơn.
+Namespaces can separate `orders-dev`, `orders-staging`, and `orders-prod`, though namespaces alone do not satisfy every isolation requirement. Combine quotas, RBAC, `NetworkPolicy`, image policies, admission control, and naming conventions if an environment requires stronger boundaries.
 
-Label hỗ trợ truy vấn chéo theo môi trường:
+Labels support cross-cutting queries across environments:
 
 ```yaml
 metadata:
@@ -235,13 +235,13 @@ metadata:
     cost-center: cc-42
 ```
 
-Không dùng namespace và label lẫn lộn. Namespace trả lời tài nguyên thuộc phạm vi nào; label trả lời tài nguyên có thuộc nhóm hoặc điều kiện nào. Một team có thể sở hữu nhiều namespace và một namespace có thể chứa nhiều component, tùy mô hình quản trị.
+Do not confuse namespaces and labels. A namespace answers which scope a resource belongs to; a label answers which group or criteria a resource satisfies. One team may own multiple namespaces, and one namespace may contain multiple components, depending on the governance model.
 
-ResourceQuota và LimitRange thường được áp dụng theo namespace. Nếu Deployment không tạo đủ replica, quota namespace có thể là nguyên nhân dù node còn tài nguyên. Vì vậy chẩn đoán cần kiểm tra cả namespace, quota, events và quyền.
+`ResourceQuota` and `LimitRange` are typically applied per namespace. If a Deployment fails to create enough replicas, namespace quota may be the reason even when nodes still have spare capacity. Diagnostics should therefore check namespaces, quotas, events, and permissions.
 
-## 12. Cấu hình cho ứng dụng Spring
+## 12. Configuration for Spring Applications
 
-Deployment có thể đặt namespace, label và annotation trong manifest; ConfigMap và Secret cung cấp dữ liệu cấu hình. Spring Boot đọc dữ liệu được đưa vào environment hoặc file. Spring Cloud Kubernetes chỉ cần khi ứng dụng cần đọc Kubernetes API, discovery hoặc cơ chế watcher tích hợp.
+A Deployment can set namespace, labels, and annotations in its manifest; `ConfigMap` and `Secret` supply configuration data. Spring Boot reads data injected via environment variables or files. Spring Cloud Kubernetes is only needed when the application must read the Kubernetes API, use discovery, or use an integrated watcher mechanism.
 
 ```yaml
 apiVersion: v1
@@ -258,23 +258,23 @@ data:
   orders.max-items: "20"
 ```
 
-Label trên ConfigMap giúp truy vấn và quản lý; annotation lưu thông tin bổ sung. Chúng không tự đưa dữ liệu `data` vào ứng dụng. Deployment phải tham chiếu ConfigMap, volume hoặc cơ chế tích hợp phù hợp.
+Labels on a `ConfigMap` assist querying and management; annotations hold supplementary information. They do not automatically inject `data` into the application. The Deployment must reference the `ConfigMap`, volume, or appropriate integration mechanism.
 
-Nếu Configuration Watcher theo dõi ConfigMap theo label hoặc namespace, cần kiểm tra phạm vi theo dõi, selector mà thành phần đó hỗ trợ và quyền RBAC. Không suy luận rằng mọi annotation hoặc label đều được watcher sử dụng; chỉ hành vi đã được cấu hình trong implementation mới có hiệu lực.
+If Configuration Watcher tracks ConfigMaps by label or namespace, check the watch scope, the selectors supported by that component, and RBAC permissions. Do not assume every annotation or label is used by the watcher; only behavior configured in the implementation takes effect.
 
-## 13. Chẩn đoán lỗi metadata
+## 13. Troubleshooting Metadata Issues
 
-| Hiện tượng | Kiểm tra |
+| Symptom | Check |
 | --- | --- |
-| `kubectl get` không thấy Deployment | Namespace hiện tại và tên tài nguyên |
-| Service không có endpoint | Namespace, selector, label Pod và readiness |
-| Discovery không thấy service | Namespace được tìm, quyền API, label hoặc bộ lọc discovery |
-| ConfigMap không được đọc | Tên, namespace, key, mount/env và RBAC |
-| Annotation không có tác dụng | Controller có hỗ trợ đúng annotation không |
-| Pod thuộc nhầm nhóm | Selector quá rộng hoặc label không nhất quán |
-| Không tạo được Pod mới | Quota, LimitRange, RBAC, scheduler và events |
+| `kubectl get` does not show the Deployment | Current namespace and resource name |
+| Service has no endpoints | Namespace, selector, Pod labels, and readiness |
+| Discovery cannot find service | Searched namespaces, API permissions, labels, or discovery filters |
+| `ConfigMap` is not read | Name, namespace, key, mount/env, and RBAC |
+| Annotation has no effect | Whether the controller supports that exact annotation |
+| Pod ends up in wrong group | Overly broad selector or inconsistent labels |
+| Cannot create new Pods | Quota, `LimitRange`, RBAC, scheduler, and events |
 
-Các lệnh quan sát minh họa:
+Illustrative inspection commands:
 
 ```text
 kubectl get namespaces
@@ -286,50 +286,49 @@ kubectl get configmap order-settings -n orders-prod -o yaml
 kubectl auth can-i get configmap/order-settings --as=system:serviceaccount:orders-prod:order-service -n orders-prod
 ```
 
-Luôn chỉ rõ `-n orders-prod` khi chẩn đoán tài nguyên namespaced. Một lệnh thành công trong namespace mặc định không chứng minh workload production được cấu hình đúng.
+Always specify `-n orders-prod` when diagnosing namespaced resources. A command succeeding in the default namespace does not prove the production workload is configured properly.
 
-## 14. Quy tắc thiết kế thực tế
+## 14. Practical Design Rules
 
-1. Chọn namespace theo ranh giới quản trị và vòng đời, không chỉ theo tên ứng dụng.
-2. Dùng label cho thuộc tính cần chọn, nhóm hoặc truy vấn.
-3. Dùng annotation cho dấu vết, mô tả hoặc chỉ thị của controller hỗ trợ nó.
-4. Dùng tiền tố thuộc tổ chức cho label và annotation tùy chỉnh để tránh xung đột.
-5. Giữ selector ổn định và đủ cụ thể.
-6. Đặt cùng bộ label cơ bản trên Deployment, Pod, Service và ConfigMap khi cần truy vết.
-7. Không đưa Secret, token hoặc dữ liệu nhạy cảm vào label hay annotation.
-8. Kiểm tra namespace của mọi tài nguyên namespaced và quyền ServiceAccount.
-9. Khi đổi label nhận diện, kiểm tra Deployment, ReplicaSet, Service, NetworkPolicy và công cụ quan sát.
-10. Chỉ dùng annotation có tài liệu hoặc controller thực sự đọc nó.
+1. Choose namespaces based on administrative and lifecycle boundaries, not merely application names.
+2. Use labels for attributes needed for selection, grouping, or querying.
+3. Use annotations for audit trails, descriptions, or directives read by supporting controllers.
+4. Use organization-owned prefixes for custom labels and annotations to avoid collisions.
+5. Keep selectors stable and sufficiently specific.
+6. Apply the same core label set across `Deployment`, `Pod`, `Service`, and `ConfigMap` when traceability is needed.
+7. Never put Secrets, tokens, or sensitive data into labels or annotations.
+8. Verify the namespace of all namespaced resources and `ServiceAccount` permissions.
+9. When changing identifying labels, review `Deployment`, `ReplicaSet`, `Service`, `NetworkPolicy`, and observability tooling.
+10. Only use annotations that have documentation or a controller actually reading them.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-### Namespace có phải ranh giới mạng tuyệt đối không?
+### Is a namespace an absolute network boundary?
 
-Không. Namespace là ranh giới logic và quản trị. Kết nối giữa Pod phụ thuộc Service, DNS, NetworkPolicy và cấu hình mạng của cluster.
+No. A namespace is a logical and administrative boundary. Connectivity between Pods depends on Services, DNS, `NetworkPolicy`, and cluster networking configuration.
 
-### Service dùng label hay annotation để chọn Pod?
+### Does a Service use labels or annotations to select Pods?
 
-Service dùng label selector. Annotation không được dùng làm selector của Service.
+A Service uses label selectors. Annotations are not used as Service selectors.
 
-### Có thể dùng label để lưu checksum dài không?
+### Can labels be used to store long checksums?
 
-Label phù hợp với dữ liệu có cấu trúc để chọn và nhóm. Checksum dài hoặc thông tin triển khai thường nên đặt trong annotation; nếu checksum cần trigger rollout, đưa nó vào annotation của Pod template.
+Labels are suited for structured data used for selection and grouping. Long checksums or deployment metadata generally belong in annotations; if a checksum must trigger a rollout, place it in an annotation on the Pod template.
 
-### Đổi annotation của ConfigMap có làm Deployment rollout không?
+### Does changing an annotation on a ConfigMap trigger a Deployment rollout?
 
-Không tự động. Deployment chỉ tạo revision khi Pod template của nó thay đổi hoặc có controller khác thực hiện rollout. Một pattern phổ biến là đưa checksum cấu hình vào annotation trong Pod template.
+Not automatically. A Deployment creates a new revision only when its Pod template changes or another controller triggers a rollout. A common pattern is placing a configuration checksum into a Pod template annotation.
 
-### Spring Cloud Kubernetes có tự tìm mọi namespace không?
+### Does Spring Cloud Kubernetes automatically search all namespaces?
 
-Không nên giả định như vậy. Phạm vi discovery hoặc đọc cấu hình phụ thuộc implementation, cấu hình và quyền RBAC. Cần chỉ rõ namespace và quyền mà thành phần tích hợp được phép sử dụng.
+Do not assume that. The scope of discovery or configuration reading depends on implementation, configuration, and RBAC permissions. Explicitly define the namespaces and permissions the integration is allowed to use.
 
-### Vì sao Pod có label đúng nhưng Service vẫn không có endpoint?
+### Why might Pods have matching labels while the Service still has no endpoints?
 
-Có thể Service ở namespace khác, selector thiếu điều kiện, Pod chưa readiness, cổng không khớp hoặc Service không dùng selector như thiết kế. Hãy kiểm tra toàn bộ quan hệ thay vì chỉ nhìn một label.
+The Service might be in another namespace, the selector might have an extra unmatched condition, Pods might not pass readiness, ports might not match, or the Service might not use a selector as designed. Inspect the full relationship rather than looking at a single label.
 
-## Kết luận
+## Conclusion
 
-Namespace xác định phạm vi logic và quản trị; label cung cấp dữ liệu có cấu trúc để selector chọn tài nguyên; annotation lưu thông tin bổ sung cho công cụ và người vận hành. Ba cơ chế này bổ sung cho nhau nhưng không thay thế nhau.
+Namespaces define logical and administrative boundaries; labels provide structured data for selectors to pick resources; annotations store supplementary information for tools and operators. These three mechanisms complement each other and do not replace one another.
 
-Khi chạy ứng dụng thuộc phạm vi `SPRING_CLOUD_KUBERNETES` trên Kubernetes, hãy thiết kế namespace, label, annotation và RBAC cùng một mô hình. Service và Deployment cần selector nhất quán; ConfigMap và Secret cần đúng namespace; Spring Cloud Kubernetes cần quyền và phạm vi đọc rõ ràng. Metadata tốt giúp controller làm việc đúng, rollout dễ quan sát và chẩn đoán lỗi nhanh hơn.
-
+When running `SPRING_CLOUD_KUBERNETES` applications on Kubernetes, design namespaces, labels, annotations, and RBAC as one coherent model. Services and Deployments need consistent selectors; `ConfigMap` and `Secret` need the right namespace; Spring Cloud Kubernetes needs clear permissions and read scope. Sound metadata helps controllers work reliably, keeps rollouts observable, and speeds up troubleshooting.

@@ -1,102 +1,102 @@
-# Phân biệt chuỗi gốc với danh sách đối số đã qua shell hệ điều hành
+# Distinguishing the Raw Command String from the OS Shell-Parsed Argument List
 
-Khi người dùng nhập một lệnh vào terminal, chương trình đích thường không nhận nguyên văn dòng ký tự mà người dùng đã gõ. Shell của hệ điều hành phân tích dòng lệnh trước, xử lý dấu nháy, biến môi trường, ký tự đặc biệt và tách thành các đối số. Java sau đó nhận một mảng `String[]` trong `main`. Vì vậy, **chuỗi gốc và danh sách đối số là hai biểu diễn khác nhau**.
+When a user enters a command in a terminal, the target program usually does not receive the literal character line that the user typed. The operating system shell parses the command line first, handles quotes, environment variables, and special characters, and splits it into arguments. Java then receives a `String[]` array in `main`. Therefore, **the raw string and the argument list are two different representations**.
 
-Điều này quan trọng khi xây dựng CLI bằng Spring Shell. Một dòng nhập trong prompt Spring Shell được parser của Spring Shell xử lý trực tiếp như văn bản lệnh. Khi chạy ứng dụng từ Bash, PowerShell hoặc `cmd.exe`, các quy tắc của shell hệ điều hành đã tác động trước khi Spring Shell nhận được đối số. Bài viết làm rõ ranh giới này, cách quan sát dữ liệu thực tế và cách truyền giá trị có khoảng trắng hoặc ký tự đặc biệt an toàn hơn.
+This matters when building a CLI with Spring Shell. A line entered at the Spring Shell prompt is processed directly by the Spring Shell parser as command text. When running the application from Bash, PowerShell, or `cmd.exe`, the operating system shell's rules have already taken effect before Spring Shell receives the arguments. This article clarifies that boundary, how to inspect the actual data, and how to pass values containing spaces or special characters more safely.
 
-## 1. Hai biểu diễn cần phân biệt
+## 1. Two representations to distinguish
 
-Giả sử người dùng gõ:
+Suppose the user types:
 
 ```bash
 java -jar catalog-cli.jar search --query "spring shell guide"
 ```
 
-Có thể nhìn lệnh này theo hai cách:
+This command can be viewed in two ways:
 
-- **Chuỗi lệnh gốc (raw command text):** toàn bộ văn bản người dùng nhập, bao gồm dấu nháy, khoảng trắng, ký tự escape và cú pháp riêng của shell.
-- **Danh sách đối số (argument vector, thường gọi là `argv`):** danh sách các chuỗi mà tiến trình nhận được sau khi shell và trình khởi chạy xử lý lệnh.
+- **Raw command text:** the entire text entered by the user, including quotes, spaces, escape characters, and shell-specific syntax.
+- **Argument vector (commonly called `argv`):** the list of strings the process receives after the shell and launcher process the command.
 
-Trong ví dụ trên, dấu nháy kép được dùng để giữ `spring shell guide` thành một đối số duy nhất. Dấu nháy chỉ có vai trò cú pháp; nó thường bị loại bỏ trước khi Java nhận giá trị.
+In the example above, double quotes are used to keep `spring shell guide` as a single argument. The quotes only play a syntactic role; they are usually removed before Java receives the value.
 
-| Biểu diễn | Giá trị minh họa |
+| Representation | Illustrative value |
 |---|---|
-| Văn bản người dùng gõ | `java -jar catalog-cli.jar search --query "spring shell guide"` |
-| Đối số ứng dụng nhận | `args[0] = "search"` |
+| Text typed by the user | `java -jar catalog-cli.jar search --query "spring shell guide"` |
+| Arguments received by the application | `args[0] = "search"` |
 |  | `args[1] = "--query"` |
 |  | `args[2] = "spring shell guide"` |
 
-Mảng `args` giữ ranh giới giữa các đối số, nhưng không lưu lại cách người dùng đã viết dòng lệnh. Ứng dụng không biết người dùng đã dùng dấu nháy đơn, dấu nháy kép hay ký tự escape để tạo ra cùng một giá trị.
+The `args` array preserves the boundaries between arguments, but it does not retain how the user wrote the command line. The application does not know whether the user used single quotes, double quotes, or escape characters to produce the same value.
 
-## 2. Đường đi của một lệnh từ terminal đến command method
+## 2. The path of a command from the terminal to the command method
 
-Khi khởi chạy ứng dụng Java từ shell hệ điều hành, dữ liệu đi qua nhiều lớp:
+When launching a Java application from the operating system shell, data passes through multiple layers:
 
 ```text
-Người dùng nhập dòng lệnh
+User enters command line
         |
         v
-Bash / PowerShell / cmd.exe phân tích cú pháp
+Bash / PowerShell / cmd.exe parses syntax
         |
         v
 Expansion, quote handling, word splitting, escaping
         |
         v
-Trình khởi chạy Java nhận đối số của chính nó
+Java launcher receives its own arguments
         |
         v
-Java launcher tạo String[] cho main(String[] args)
+Java launcher builds String[] for main(String[] args)
         |
         v
-Spring Boot nhận application arguments
+Spring Boot receives application arguments
         |
         v
-Spring Shell runner nhận String[] args
+Spring Shell runner receives String[] args
         |
         v
-Spring Shell parser phân tích command, option và argument
+Spring Shell parser parses command, option, and argument
         |
         v
-Command method được gọi với tham số đã bind
+Command method is invoked with bound parameters
 ```
 
-Các lớp không có cùng trách nhiệm:
+The layers do not share the same responsibilities:
 
-1. **Shell hệ điều hành** xử lý cú pháp của Bash, PowerShell hoặc `cmd.exe`. Đây là nơi dấu nháy được dùng để nhóm từ, biến môi trường được thay thế hoặc wildcard được mở rộng.
-2. **Java launcher** phân biệt tùy chọn JVM, class/JAR được chạy và đối số dành cho ứng dụng. Các đối số sau tên class hoặc sau `-jar jarfile` được chuyển đến `main`.
-3. **Java application** chỉ nhận mảng chuỗi `String[] args`; nó không được cung cấp một bản sao phổ quát của dòng lệnh gốc mà người dùng đã nhập.
-4. **Spring Shell** phân tích đầu vào theo cú pháp command của nó, rồi bind token vào `@Argument`, `@Option` hoặc `@Arguments`.
+1. **The operating system shell** handles the syntax of Bash, PowerShell, or `cmd.exe`. This is where quotes are used to group words, environment variables are substituted, or wildcards are expanded.
+2. **The Java launcher** distinguishes JVM options, the class/JAR to run, and arguments intended for the application. Arguments after the class name or after `-jar jarfile` are passed to `main`.
+3. **The Java application** only receives the `String[] args` array; it is not provided with a universal copy of the raw command line that the user entered.
+4. **Spring Shell** parses the input according to its command syntax, then binds tokens to `@Argument`, `@Option`, or `@Arguments`.
 
-Ranh giới tiến trình cũng khác nhau giữa hệ điều hành. Trên hệ Unix-like, shell thường gọi `execve` với một mảng `argv` đã được tạo. Trên Windows, API `CreateProcess` nhận một chuỗi command line; chương trình được khởi chạy hoặc runtime của nó phải diễn giải chuỗi đó thành đối số. `CommandLineToArgvW` là một hàm phân tích phổ biến của Windows, nhưng không phải mọi chương trình native đều bắt buộc dùng cùng một parser. Java launcher tiếp tục chuyển dữ liệu khởi chạy thành `String[]` cho `main`.
+Process boundaries also differ across operating systems. On Unix-like systems, the shell typically calls `execve` with a constructed `argv` array. On Windows, the `CreateProcess` API takes a command-line string; the launched program or its runtime must interpret that string into arguments. `CommandLineToArgvW` is a common Windows parsing function, though not every native program is required to use the same parser. The Java launcher proceeds to convert the launch data into `String[]` for `main`.
 
-Khi chạy command trong prompt tương tác của Spring Shell, đường đi khác ở bước đầu: Spring Shell đọc một dòng văn bản từ terminal và chuyển dòng đó cho command parser. Dấu nháy khi ấy thuộc cú pháp của Spring Shell, không phải cú pháp dùng để khởi chạy tiến trình Java.
+When running a command in Spring Shell's interactive prompt, the path differs at the first step: Spring Shell reads a line of text from the terminal and passes that line to the command parser. Quotes in that case belong to Spring Shell's syntax, not the syntax used to launch the Java process.
 
-## 3. Java `main(String[] args)` nhận dữ liệu gì?
+## 3. What data does Java `main(String[] args)` receive?
 
-Java launcher truyền các đối số dành cho ứng dụng vào mảng `String[]`. Với chế độ chạy JAR, các token sau `-jar` và tên JAR là đối số của ứng dụng:
+The Java launcher passes the arguments intended for the application into the `String[]` array. In JAR execution mode, the tokens after `-jar` and the JAR filename are application arguments:
 
 ```bash
 java [JVM options] -jar catalog-cli.jar [application arguments...]
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 java -Xmx512m -Dapp.region=apac -jar catalog-cli.jar search --query "spring shell guide"
 ```
 
-Trong đó:
+Where:
 
-- `-Xmx512m` là tùy chọn JVM.
-- `-Dapp.region=apac` là Java System Property, cũng là tùy chọn JVM.
-- `-jar catalog-cli.jar` chỉ định ứng dụng cần chạy.
-- `search`, `--query` và giá trị tìm kiếm là application arguments được truyền cho `main`.
+- `-Xmx512m` is a JVM option.
+- `-Dapp.region=apac` is a Java System Property, also a JVM option.
+- `-jar catalog-cli.jar` specifies the application to run.
+- `search`, `--query`, and the search value are application arguments passed to `main`.
 
-`args[0]` là đối số ứng dụng đầu tiên, không phải tên executable `java`, không phải `-jar` và cũng không phải tên file JAR.
+`args[0]` is the first application argument, not the `java` executable name, not `-jar`, and not the JAR filename.
 
-### In từng đối số để quan sát ranh giới thực tế
+### Printing each argument to observe actual boundaries
 
-Trong lúc phát triển, có thể tạm thời in nội dung và chỉ số của từng đối số:
+During development, you can temporarily print the content and index of each argument:
 
 ```java
 public class ArgumentProbe {
@@ -111,13 +111,13 @@ public class ArgumentProbe {
 }
 ```
 
-Nếu chạy:
+If you run:
 
 ```bash
 java ArgumentProbe search --query "spring shell guide"
 ```
 
-Kết quả có dạng:
+The output looks like:
 
 ```text
 Argument count: 3
@@ -126,15 +126,15 @@ args[1] = <--query>
 args[2] = <spring shell guide>
 ```
 
-Các ký tự `<` và `>` trong kết quả chỉ là dấu phân cách do chương trình in ra. Chúng giúp nhìn thấy khoảng trắng ở đầu hoặc cuối một giá trị nếu có.
+The `<` and `>` characters in the output are only delimiters printed by the program. They help reveal leading or trailing whitespace in a value if present.
 
-Không dùng `args.toString()` để xem nội dung mảng. Cách đó in ra định danh đối tượng mảng, không in từng phần tử. `Arrays.toString(args)` cũng hữu ích cho kiểm tra nhanh, nhưng vòng lặp có chỉ số rõ hơn khi cần phát hiện đối số rỗng hoặc khoảng trắng ở đầu/cuối.
+Do not use `args.toString()` to inspect array contents. That prints the array object identity, not its elements. `Arrays.toString(args)` is also useful for quick inspection, though an indexed loop is clearer when you need to detect empty arguments or leading/trailing whitespace.
 
-### Spring Boot `ApplicationArguments` không khôi phục dòng lệnh gốc
+### Spring Boot `ApplicationArguments` does not recover the original command line
 
-Trong ứng dụng Spring Boot, `ApplicationArguments` là lớp tiện ích bao quanh application arguments. Nó cho phép đọc `getSourceArgs()`, tên option, giá trị option và các non-option argument. Đây là cách phân loại mảng đối số cho code khởi động; nó không lưu lại dấu nháy hoặc cú pháp gốc của shell hệ điều hành.
+In a Spring Boot application, `ApplicationArguments` is a utility wrapper around application arguments. It lets you read `getSourceArgs()`, option names, option values, and non-option arguments. It is a way to classify the argument array for startup code; it does not preserve quotes or the original operating system shell syntax.
 
-Ví dụ một `ApplicationRunner` có thể quan sát:
+For example, an `ApplicationRunner` can observe:
 
 ```java
 import java.util.Arrays;
@@ -155,11 +155,11 @@ public class ArgumentsReporter implements ApplicationRunner {
 }
 ```
 
-Nếu cần phân biệt chính xác phần tử nào là option và phần tử nào là positional argument theo quy tắc của Spring Boot, dùng API của `ApplicationArguments`. Nếu cần văn bản gốc người dùng gõ, API này không cung cấp dữ liệu đó.
+If you need to accurately distinguish which elements are options and which are positional arguments according to Spring Boot's rules, use the `ApplicationArguments` API. If you need the exact original text the user typed, this API does not provide that data.
 
-## 4. Vì sao không thể khôi phục chuỗi gốc từ `args`?
+## 4. Why can't the raw string be reconstructed from `args`?
 
-Nhiều cách viết khác nhau có thể tạo ra cùng một danh sách đối số. Ví dụ trong Bash:
+Different ways of writing a command can produce the exact same argument list. For example, in Bash:
 
 ```bash
 java ArgumentProbe search --query "spring shell guide"
@@ -167,135 +167,135 @@ java ArgumentProbe search --query 'spring shell guide'
 java ArgumentProbe search --query spring\ shell\ guide
 ```
 
-Các cách viết trên đều có thể tạo ra cùng giá trị đối số cuối cùng là `spring shell guide`. Sau khi Bash xử lý quote removal và escaping, Java không còn thông tin để biết người dùng đã chọn cách viết nào.
+All of the above can produce the same final argument value `spring shell guide`. After Bash performs quote removal and escaping, Java has no remaining information to tell which form the user chose.
 
-Việc ghép lại mảng bằng dấu cách cũng không khôi phục được dữ liệu ban đầu. Hai mảng khác nhau:
+Joining the array back with spaces also fails to restore the original data. Two different arrays:
 
 ```text
 ["spring shell", "guide"]
 ["spring", "shell guide"]
 ```
 
-đều có thể trở thành cùng một chuỗi nếu dùng `String.join(" ", args)`:
+can both become the exact same string when using `String.join(" ", args)`:
 
 ```text
 spring shell guide
 ```
 
-Khi ghép, ranh giới giữa phần tử đã mất. Tương tự, các dấu nháy, dấu escape, wildcard trước khi mở rộng và biểu thức biến môi trường cũng không được lưu lại trong `args`.
+When joined, the boundaries between elements are lost. Similarly, quotes, escape characters, unexpanded wildcards, and environment variable expressions are not stored in `args`.
 
-Vì vậy:
+Therefore:
 
-- Không dùng `String.join(" ", args)` rồi coi kết quả là dòng lệnh gốc.
-- Không cố suy luận người dùng đã dùng loại dấu nháy nào từ giá trị trong `args`.
-- Nếu ứng dụng cần lưu lại chính xác văn bản đầu vào, hãy thu thập văn bản ở lớp đang nhận nó, ví dụ input line trong interactive shell, hoặc yêu cầu người gọi truyền riêng một trường dữ liệu có định dạng rõ ràng.
+- Do not use `String.join(" ", args)` and treat the result as the original command line.
+- Do not try to infer what kind of quotes the user used from the values in `args`.
+- If the application needs to preserve the exact input text, capture the text at the layer receiving it, such as the input line in the interactive shell, or require the caller to pass a separate explicitly formatted data field.
 
-## 5. Shell hệ điều hành đã xử lý những gì?
+## 5. What has the operating system shell already processed?
 
-Shell hệ điều hành không chỉ tách từ theo khoảng trắng. Tùy loại shell, nó có thể thay thế biến, mở rộng wildcard, thực thi command substitution, xử lý pipe và redirection, hoặc diễn giải ký tự đặc biệt.
+The operating system shell does more than split words on whitespace. Depending on the shell, it may substitute variables, expand wildcards, perform command substitution, handle pipes and redirections, or interpret special characters.
 
-### Bash và các shell kiểu POSIX
+### Bash and POSIX-style shells
 
-Bash thực hiện các bước như brace expansion, tilde expansion, parameter expansion, command substitution, arithmetic expansion, word splitting, pathname expansion và quote removal trước khi thực thi command.
+Bash performs steps such as brace expansion, tilde expansion, parameter expansion, command substitution, arithmetic expansion, word splitting, pathname expansion, and quote removal before executing a command.
 
-Ví dụ:
+Example:
 
 ```bash
 QUERY="spring shell"
 java -jar catalog-cli.jar search --query "$QUERY"
 ```
 
-Giá trị của `$QUERY` được thay thế trước khi chương trình Java được khởi chạy. Dấu nháy kép giữ giá trị chứa khoảng trắng thành một word duy nhất; dấu nháy không được truyền như ký tự dữ liệu.
+The value of `$QUERY` is substituted before the Java program is launched. Double quotes keep a value containing spaces as a single word; the quotes are not passed as data characters.
 
-So sánh:
+Compare:
 
 ```bash
 java -jar catalog-cli.jar search --query $QUERY
 java -jar catalog-cli.jar search --query "$QUERY"
 ```
 
-Ở dòng đầu, giá trị không được đặt trong dấu nháy kép nên có thể bị word splitting và pathname expansion. Ở dòng thứ hai, kết quả mở rộng được giữ trong một đối số. Nếu biến chứa `spring shell`, dòng đầu có thể tạo hai đối số giá trị `spring` và `shell`, trong khi dòng thứ hai tạo một đối số `spring shell`.
+In the first line, the value is unquoted and therefore subject to word splitting and pathname expansion. In the second line, the expansion result is kept within one argument. If the variable contains `spring shell`, the first line can produce two arguments `spring` and `shell`, while the second line produces one argument `spring shell`.
 
-Một ví dụ khác với wildcard:
+Another example with a wildcard:
 
 ```bash
 java -jar catalog-cli.jar import *.csv
 ```
 
-Nếu thư mục hiện tại có các file CSV, Bash có thể mở rộng `*.csv` thành danh sách tên file trước khi Java nhận đối số. Nếu muốn truyền chính chuỗi `*.csv` cho ứng dụng để ứng dụng tự xử lý, cần quote hoặc escape wildcard:
+If the current directory contains CSV files, Bash can expand `*.csv` into a list of filenames before Java receives the arguments. If you want to pass the literal string `*.csv` to the application so the application handles it itself, you need to quote or escape the wildcard:
 
 ```bash
 java -jar catalog-cli.jar import '*.csv'
 ```
 
-### PowerShell trên Windows
+### PowerShell on Windows
 
-PowerShell phân tích command thành token ở chế độ expression hoặc argument. Dấu nháy đơn tạo chuỗi literal; dấu nháy kép cho phép nội suy biến và biểu thức. Với native executable, PowerShell chuyển các đối số đã phân tích thành cách truyền phù hợp cho tiến trình đích.
+PowerShell parses commands into tokens in expression mode or argument mode. Single quotes create literal strings; double quotes allow variable and expression interpolation. For native executables, PowerShell converts parsed arguments into an appropriate representation for passing to the target process.
 
-Ví dụ:
+Example:
 
 ```powershell
 $query = "spring shell guide"
 java -jar .\catalog-cli.jar search --query "$query"
 ```
 
-Giá trị biến được nội suy trong chuỗi dấu nháy kép. Dùng dấu nháy đơn nếu muốn giữ `$query` nguyên văn:
+The variable value is interpolated inside the double-quoted string. Use single quotes if you want to keep `$query` literal:
 
 ```powershell
 java -jar .\catalog-cli.jar search --query '$query'
 ```
 
-Trong PowerShell, backtick (`` ` ``) là ký tự escape của ngôn ngữ. Dấu gạch chéo ngược `\` không phải ký tự escape chung của PowerShell; nó có vai trò riêng trong cách native process nhận chuỗi trên Windows.
+In PowerShell, the backtick (`` ` ``) is the language's escape character. The backslash `\` is not PowerShell's general escape character; it has its own role in how native processes receive strings on Windows.
 
-PowerShell 7.3 thay đổi cách truyền đối số cho native command và bổ sung `$PSNativeCommandArgumentPassing` với các chế độ `Legacy`, `Standard` và `Windows`. Windows PowerShell 5.1 có hành vi cũ. Vì vậy, script cần xử lý dấu nháy lồng nhau, chuỗi rỗng hoặc ký tự đặc biệt nên được kiểm tra trên đúng phiên bản PowerShell dùng trong môi trường triển khai.
+PowerShell 7.3 changed how arguments are passed to native commands and added `$PSNativeCommandArgumentPassing` with `Legacy`, `Standard`, and `Windows` modes. Windows PowerShell 5.1 uses the legacy behavior. Therefore, scripts that handle nested quotes, empty strings, or special characters should be tested on the exact PowerShell version used in the deployment environment.
 
 ### cmd.exe
 
-`cmd.exe` có quy tắc quote và escape khác Bash và PowerShell. Dấu nháy kép thường được dùng để nhóm đường dẫn hoặc giá trị có khoảng trắng; dấu nháy đơn không đóng vai trò quote như trong Bash.
+`cmd.exe` has different quoting and escaping rules from Bash and PowerShell. Double quotes are commonly used to group paths or values with spaces; single quotes do not act as quotes like in Bash.
 
-Ví dụ:
+Example:
 
 ```bat
 java -jar catalog-cli.jar search --query "spring shell guide"
 ```
 
-Không sao chép nguyên xi cú pháp escape của Bash hoặc PowerShell sang batch file. Nếu script cần xử lý nhiều lớp quote hoặc truyền dữ liệu phức tạp, hãy giảm số lớp phân tích bằng cách dùng file script hoặc chương trình gọi tiến trình với danh sách đối số rõ ràng.
+Do not copy Bash or PowerShell escape syntax verbatim into batch files. If a script needs multiple layers of quoting or complex data passing, reduce the number of parsing layers by using a script file or invoking the process from a program with an explicit argument list.
 
-Do Windows tạo process bằng một command-line string, cách executable phân tích dấu nháy và dấu gạch chéo ngược có thể phụ thuộc vào runtime hoặc thư viện mà chương trình sử dụng. Java launcher xử lý quy tắc của nó để tạo `main(String[] args)`; một native executable khác có thể cho kết quả khác khi nhận cùng một chuỗi.
+Because Windows creates a process with a command-line string, how an executable parses quotes and backslashes can depend on the runtime or library the program uses. The Java launcher applies its own rules to build `main(String[] args)`; another native executable might produce different results when given the same string.
 
-## 6. Dấu nháy thuộc shell nào?
+## 6. Which shell do the quotes belong to?
 
-Một ứng dụng Spring Shell có thể có hai lần phân tích khác nhau tùy cách chạy:
+A Spring Shell application can go through two different parsing passes depending on how it is run:
 
-| Cách chạy | Thành phần đọc cú pháp trước | Dấu nháy được xử lý ở đâu? |
+| Execution mode | Component reading syntax first | Where are quotes handled? |
 |---|---|---|
-| Người dùng gõ `search --query "spring shell"` tại prompt Spring Shell | Spring Shell | `CommandParser` của Spring Shell |
-| Người dùng chạy `java -jar app.jar search --query "spring shell"` từ Bash | Bash, rồi Java launcher và Spring Shell runner | Bash xử lý quote của dòng khởi chạy; Spring Shell chỉ thấy dữ liệu còn lại |
-| Người dùng chạy cùng lệnh từ PowerShell | PowerShell, rồi native argument passing và Java launcher | PowerShell xử lý quote/expansion theo phiên bản; Java nhận đối số sau bước truyền native |
-| Một Java process khác gọi CLI bằng `ProcessBuilder` | `ProcessBuilder` và cơ chế tạo process của hệ điều hành | Mỗi phần tử trong danh sách command được dùng làm một đối số theo API |
+| User types `search --query "spring shell"` at the Spring Shell prompt | Spring Shell | Spring Shell's `CommandParser` |
+| User runs `java -jar app.jar search --query "spring shell"` from Bash | Bash, then Java launcher and Spring Shell runner | Bash handles launch-line quotes; Spring Shell only sees the remaining data |
+| User runs the same command from PowerShell | PowerShell, then native argument passing and Java launcher | PowerShell handles quotes/expansion per version; Java receives arguments after native passing |
+| Another Java process invokes the CLI via `ProcessBuilder` | `ProcessBuilder` and the OS process creation mechanism | Each element in the command list is used as one argument per the API |
 
-Trong interactive mode, Spring Shell có thể nhận nguyên văn input line, ví dụ:
+In interactive mode, Spring Shell can receive the literal input line, for example:
 
 ```text
 shell:>search --query="spring shell guide"
 ```
 
-`CommandParser.parse(String input)` nhận chuỗi input thô và parser xử lý dấu nháy, khoảng trắng, option cùng argument theo cú pháp Spring Shell. Dấu nháy được dùng để nhóm giá trị sẽ không thuộc nội dung giá trị sau khi parse.
+`CommandParser.parse(String input)` receives the raw input string, and the parser handles quotes, spaces, options, and arguments according to Spring Shell syntax. Quotes used to group a value are not part of the value's content after parsing.
 
-Khi chạy non-interactive, `ShellRunner.run(String[] args)` nhận mảng đối số của tiến trình. API này không cung cấp lại dòng lệnh gốc mà Bash hoặc PowerShell đã nhận. Không nên giả định cách xử lý quote của prompt interactive giống hệt cách runner xử lý mảng đối số khởi chạy; hãy kiểm thử trên đúng runner và phiên bản Spring Shell đang dùng.
+When running non-interactively, `ShellRunner.run(String[] args)` receives the process argument array. This API does not provide the original command line that Bash or PowerShell received. Do not assume that interactive prompt quote handling is identical to how the runner handles a startup argument array; test against the exact runner and Spring Shell version in use.
 
-## 7. Spring Shell parser xử lý raw input của chính nó
+## 7. Spring Shell's parser processes its own raw input
 
-Spring Shell 4 có `CommandParser` để phân tích văn bản command thành `ParsedInput`. Parser mặc định hỗ trợ:
+Spring Shell 4 provides `CommandParser` to parse command text into `ParsedInput`. The default parser supports:
 
-- Tên command và các subcommand nhiều token.
-- Option dài dạng `--key=value` hoặc `--key value`.
-- Option ngắn dạng `-k=value` hoặc `-k value`.
-- Argument vị trí và option xuất hiện theo thứ tự khác nhau.
-- Dấu nháy đơn hoặc kép để nhóm giá trị có khoảng trắng trong input line.
-- Escape dấu nháy bằng backslash trong giá trị được quote.
+- Command names and multi-token subcommands.
+- Long options in `--key=value` or `--key value` form.
+- Short options in `-k=value` or `-k value` form.
+- Positional arguments and options appearing in different orders.
+- Single or double quotes to group values containing spaces in an input line.
+- Escaping quotes with a backslash inside quoted values.
 
-Ví dụ input line mà Spring Shell parser có thể xử lý:
+Examples of input lines that the Spring Shell parser can process:
 
 ```text
 search --query="spring shell guide"
@@ -304,13 +304,13 @@ search "spring shell guide"
 search --query="He said \"hello\""
 ```
 
-Các cách viết này mô tả quy tắc của parser Spring Shell khi nó nhận được raw input line. Nếu cùng các dấu nháy được dùng ở dòng lệnh khởi chạy từ Bash hoặc PowerShell, shell hệ điều hành có thể loại bỏ chúng trước. Vì thế, không thể lấy ví dụ quote trong prompt Spring Shell rồi mặc định rằng `main(String[] args)` sẽ thấy nguyên văn cùng chuỗi.
+These examples describe the rules of the Spring Shell parser when it receives a raw input line. If the same quotes are used on the launch command line from Bash or PowerShell, the operating system shell may strip them first. Thus, you cannot take a quoting example from the Spring Shell prompt and assume `main(String[] args)` will see the exact same string.
 
-Spring Shell 4 cung cấp interface `CommandParser`; nếu cú pháp mặc định không đáp ứng nhu cầu, có thể triển khai parser riêng và đăng ký nó thành bean. Parser tùy chỉnh chỉ kiểm soát bước parse của Spring Shell. Nó không thay đổi cách Bash, PowerShell hoặc Windows tạo đối số cho tiến trình Java.
+Spring Shell 4 provides the `CommandParser` interface; if the default syntax does not meet your needs, you can implement a custom parser and register it as a bean. A custom parser only controls Spring Shell's parsing step. It does not change how Bash, PowerShell, or Windows builds arguments for the Java process.
 
-## 8. Ví dụ command Spring Shell và cách kiểm tra
+## 8. Spring Shell command example and how to test
 
-Giả sử có command tìm kiếm:
+Suppose there is a search command:
 
 ```java
 @Component
@@ -324,14 +324,14 @@ public class SearchCommands {
 }
 ```
 
-Trong prompt tương tác Spring Shell, nhập:
+In the Spring Shell interactive prompt, enter:
 
 ```text
 shell:>search --query="spring shell guide"
 Searching for: [spring shell guide]
 ```
 
-Để kiểm tra đối số của process khi khởi chạy ứng dụng, in `args` ngay trong `main` trước khi gọi `SpringApplication.run`:
+To inspect process arguments when launching the application, print `args` directly in `main` before calling `SpringApplication.run`:
 
 ```java
 @SpringBootApplication
@@ -346,23 +346,23 @@ public class CatalogCliApplication {
 }
 ```
 
-Chạy từ PowerShell:
+Run from PowerShell:
 
 ```powershell
 java -jar .\catalog-cli.jar search --query 'spring shell guide'
 ```
 
-Chạy từ Bash:
+Run from Bash:
 
 ```bash
 java -jar ./catalog-cli.jar search --query 'spring shell guide'
 ```
 
-Quan sát `args` để xác nhận ranh giới thực tế. Sau đó kiểm tra command ở non-interactive mode trên đúng phiên bản Spring Shell. Nếu giá trị có khoảng trắng, dấu nháy lồng nhau hoặc ký tự đặc biệt, hãy thêm kiểm thử đầu cuối thay vì suy luận từ cách dòng lệnh được viết.
+Observe `args` to confirm actual boundaries. Then test the command in non-interactive mode on the exact Spring Shell version. If values contain spaces, nested quotes, or special characters, add end-to-end tests rather than inferring behavior from how the command line is written.
 
-## 9. Gọi CLI từ một Java process khác
+## 9. Invoking a CLI from another Java process
 
-Nếu một ứng dụng Java cần khởi chạy CLI khác, dùng `ProcessBuilder` với danh sách đối số. Tránh ghép toàn bộ command thành một chuỗi rồi phụ thuộc vào shell bên ngoài phân tích lại.
+If a Java application needs to launch another CLI, use `ProcessBuilder` with a list of arguments. Avoid concatenating the entire command into a single string and relying on an external shell to re-parse it.
 
 ```java
 import java.io.IOException;
@@ -386,77 +386,77 @@ public class CliProcessLauncher {
 }
 ```
 
-Mỗi phần tử trong danh sách là một thành phần của command: executable, tùy chọn JVM, tên JAR hoặc một đối số ứng dụng. Giá trị `spring shell guide` là một phần tử duy nhất; `ProcessBuilder` chịu trách nhiệm chuyển danh sách này sang cơ chế tạo process của hệ điều hành.
+Each element in the list is one part of the command: the executable, a JVM option, the JAR name, or an application argument. The value `spring shell guide` is a single element; `ProcessBuilder` is responsible for passing this list to the operating system's process creation mechanism.
 
-Không dùng cách sau cho dữ liệu có khoảng trắng:
+Do not use the following approach for data containing spaces:
 
 ```java
 Runtime.getRuntime().exec(
         "java -jar catalog-cli.jar search --query spring shell guide");
 ```
 
-Chuỗi này phụ thuộc vào quy tắc phân tích của nền tảng và overload được gọi. Nó không biểu đạt rõ ranh giới giữa `spring shell guide` là một đối số hay ba đối số. Dùng `ProcessBuilder` với từng phần tử riêng giúp ý định của chương trình rõ ràng hơn.
+This string depends on platform parsing rules and the overload being called. It does not clearly express the boundary of whether `spring shell guide` is one argument or three arguments. Using `ProcessBuilder` with separate elements makes the program's intent clear.
 
-## 10. Khi cần giữ nguyên văn bản lệnh, hãy lưu nó ở đúng lớp
+## 10. When you need to preserve the exact command text, store it at the right layer
 
-Nếu yêu cầu nghiệp vụ cần lưu lại chính xác nội dung người dùng nhập, không thể chỉ lưu `String[] args` rồi gọi đó là raw command line. Có một số lựa chọn:
+If a business requirement needs to save the exact content the user entered, you cannot simply store `String[] args` and call it the raw command line. There are several options:
 
-1. **Trong interactive Spring Shell:** thu thập input line trước hoặc tại lớp đọc terminal, nếu ứng dụng thực sự cần lưu dấu nháy và cách viết gốc. Không chỉ lưu `ParsedInput` vì đó là kết quả sau parse.
-2. **Trong non-interactive mode:** yêu cầu caller gửi thêm một trường dữ liệu riêng nếu cần lưu câu lệnh gốc, hoặc ghi lệnh vào script file để giữ nguyên văn bản từng dòng.
-3. **Khi Java process gọi Java process khác:** lưu danh sách đối số có cấu trúc riêng, chẳng hạn JSON array, thay vì ghép thành một chuỗi không có quy tắc quoting rõ ràng.
+1. **In interactive Spring Shell:** capture the input line before or at the terminal reading layer, if the application truly needs to preserve quotes and original formatting. Do not store only `ParsedInput`, as that is the post-parse result.
+2. **In non-interactive mode:** require the caller to send a separate field if the original command string must be saved, or write commands to a script file to preserve line-by-line text.
+3. **When a Java process calls another Java process:** store a structured argument list, such as a JSON array, instead of joining it into a string without clear quoting rules.
 
-Spring Shell `NonInteractiveShellRunner` hỗ trợ chạy script bằng cách truyền tên file có tiền tố `@` làm đối số. Ví dụ:
+Spring Shell's `NonInteractiveShellRunner` supports running scripts by passing a filename prefixed with `@` as an argument. Example:
 
 ```bash
 java -jar catalog-cli.jar @commands.txt
 ```
 
-Nội dung `commands.txt` có thể chứa các dòng lệnh Spring Shell:
+The contents of `commands.txt` can contain Spring Shell command lines:
 
 ```text
 search --query="spring shell guide"
 search --query='command parser'
 ```
 
-Ở đây, dấu nháy được lưu trong file và được Spring Shell parser xử lý khi đọc từng dòng. File script phù hợp khi cần chạy nhiều command hoặc cần duy trì cách viết command có quote qua các lần chạy. Kiểm tra cú pháp script và encoding file trong môi trường triển khai thực tế.
+Here, quotes are stored in the file and processed by the Spring Shell parser as it reads each line. Script files are suitable when you need to run multiple commands or preserve quoted command syntax across runs. Verify script syntax and file encoding in the actual deployment environment.
 
-## 11. Lỗi thường gặp khi nhầm chuỗi gốc và argv
+## 11. Common errors when confusing the raw string and argv
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Java nhận hai đối số `spring` và `shell` thay vì một | Giá trị chứa khoảng trắng không được quote ở shell hệ điều hành | Quote giá trị theo đúng cú pháp của Bash, PowerShell hoặc `cmd.exe` |
-| `args` không còn dấu nháy đã gõ | Shell đã dùng dấu nháy để nhóm token và loại bỏ chúng | Đây là hành vi bình thường; không tìm dấu nháy trong `args` |
-| Dùng `String.join(" ", args)` nhưng không dựng lại được lệnh ban đầu | Ranh giới giữa các phần tử và cách quote ban đầu đã mất | Giữ `String[]` như dữ liệu có cấu trúc hoặc lưu raw input ở lớp nhận nó |
-| Wildcard truyền vào Java thành nhiều tên file | Bash mở rộng pathname pattern trước khi chạy Java | Quote wildcard nếu muốn truyền nguyên mẫu cho ứng dụng |
-| Biến môi trường xuất hiện thành giá trị trong đối số | Shell đã nội suy biến trước khi tạo process | Dùng quote phù hợp hoặc truyền dữ liệu theo cơ chế cấu hình riêng |
-| Script chạy khác nhau giữa Windows PowerShell 5.1 và PowerShell 7.3+ | Cách truyền đối số native đã thay đổi theo phiên bản PowerShell | Kiểm tra `$PSNativeCommandArgumentPassing` và chạy test trên đúng phiên bản |
-| Prompt Spring Shell parse được quote nhưng non-interactive chạy sai | Hai đường chạy nhận đầu vào ở hai dạng khác nhau: raw input line và `String[]` | Kiểm thử đúng `ShellRunner`; cân nhắc dùng script file `@commands.txt` cho lệnh phức tạp |
-| Dùng `args.toString()` mà không thấy từng giá trị | `toString()` của mảng không in nội dung phần tử | Dùng vòng lặp hoặc `Arrays.toString(args)` để debug |
+| Java receives two arguments `spring` and `shell` instead of one | A value containing spaces was not quoted in the OS shell | Quote the value according to Bash, PowerShell, or `cmd.exe` syntax |
+| `args` no longer contains the typed quotes | The shell used the quotes to group tokens and removed them | This is normal behavior; do not look for quotes inside `args` |
+| Using `String.join(" ", args)` fails to reconstruct the original command | Element boundaries and original quoting were lost | Keep `String[]` as structured data or save raw input at the receiving layer |
+| A wildcard passed to Java turns into multiple filenames | Bash expanded the pathname pattern before running Java | Quote the wildcard if you want to pass the literal pattern to the application |
+| An environment variable appears expanded inside an argument | The shell interpolated the variable before creating the process | Use appropriate quoting or pass data via a separate configuration mechanism |
+| A script behaves differently between Windows PowerShell 5.1 and PowerShell 7.3+ | Native argument passing changed across PowerShell versions | Check `$PSNativeCommandArgumentPassing` and run tests on the exact version |
+| Spring Shell prompt parses quotes fine, but non-interactive mode fails | The two execution paths receive input in two different forms: raw input line vs. `String[]` | Test the exact `ShellRunner`; consider using a script file `@commands.txt` for complex commands |
+| Using `args.toString()` does not show individual values | Array `toString()` does not print element contents | Use a loop or `Arrays.toString(args)` for debugging |
 
-## 12. Checklist khi thiết kế và kiểm thử đối số
+## 12. Checklist for designing and testing arguments
 
-- [ ] Đã phân biệt văn bản người dùng gõ với `String[] args` của Java.
-- [ ] Đã xác định shell hệ điều hành thực tế: Bash, PowerShell hay `cmd.exe`.
-- [ ] Đã quote giá trị có khoảng trắng theo đúng cú pháp của shell đó.
-- [ ] Đã kiểm tra biến môi trường, wildcard, command substitution và ký tự đặc biệt có bị shell mở rộng không.
-- [ ] Đã in từng phần tử `args` để xác nhận số lượng và ranh giới đối số.
-- [ ] Không giả định dấu nháy gõ ở terminal sẽ còn nguyên trong `args`.
-- [ ] Không dùng `String.join(" ", args)` để khôi phục chuỗi lệnh gốc.
-- [ ] Đã phân biệt parser input line của Spring Shell với `ShellRunner.run(String[] args)`.
-- [ ] Đã kiểm thử command non-interactive với giá trị có khoảng trắng và dấu nháy trên đúng phiên bản shell hệ điều hành.
-- [ ] Dùng `ProcessBuilder` với danh sách đối số khi Java gọi một tiến trình khác.
-- [ ] Dùng script file hoặc định dạng dữ liệu có cấu trúc nếu cần lưu và tái chạy đầu vào phức tạp.
+- [ ] Distinguished user-typed text from Java's `String[] args`.
+- [ ] Identified the actual operating system shell: Bash, PowerShell, or `cmd.exe`.
+- [ ] Quoted values containing spaces according to that shell's syntax.
+- [ ] Checked whether environment variables, wildcards, command substitution, and special characters are expanded by the shell.
+- [ ] Printed each `args` element to confirm argument count and boundaries.
+- [ ] Did not assume quotes typed in the terminal will remain intact in `args`.
+- [ ] Did not use `String.join(" ", args)` to reconstruct the original command string.
+- [ ] Distinguished Spring Shell's input-line parser from `ShellRunner.run(String[] args)`.
+- [ ] Tested non-interactive commands with spaces and quotes on the exact OS shell version.
+- [ ] Used `ProcessBuilder` with an argument list when Java invokes another process.
+- [ ] Used script files or structured data formats when complex inputs need to be saved and re-executed.
 
-## Tài liệu tham khảo
+## References
 
-1. [Java Tutorials – Command-Line Arguments](https://docs.oracle.com/javase/tutorial/essential/environment/cmdLineArgs.html) – cách Java chuyển đối số vào `main(String[] args)`.
-2. [Java Language Specification – JVM Startup](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-12.html#jls-12.1) – quy tắc khởi động và truyền mảng chuỗi vào `main`.
-3. [Java – ProcessBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html) – tạo process bằng danh sách executable và đối số.
-4. [Bash Reference Manual – Shell Expansions](https://www.gnu.org/software/bash/manual/bash.html#Shell-Expansions) và [Quote Removal](https://www.gnu.org/software/bash/manual/html_node/Quote-Removal.html) – expansion, word splitting và loại bỏ dấu nháy.
-5. [Microsoft Learn – about_Parsing](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_parsing) – PowerShell tokenization, argument mode và native argument passing.
-6. [Microsoft Learn – CommandLineToArgvW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-commandlinetoargvw) – một quy tắc phân tích command-line string trên Windows.
-7. [Spring Shell 4 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) – cú pháp option, argument, quote và escape của Spring Shell parser.
-8. [Spring Shell 4 – CommandParser API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html) – parser nhận raw input string và trả về `ParsedInput`.
-9. [Spring Shell 4 – ShellRunner API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/ShellRunner.html) và [NonInteractiveShellRunner API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) – runner nhận `String[] args` và thực thi command/script.
+1. [Java Tutorials – Command-Line Arguments](https://docs.oracle.com/javase/tutorial/essential/environment/cmdLineArgs.html) – how Java passes arguments into `main(String[] args)`.
+2. [Java Language Specification – JVM Startup](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-12.html#jls-12.1) – startup rules and passing the string array to `main`.
+3. [Java – ProcessBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html) – creating processes with a list of executable and arguments.
+4. [Bash Reference Manual – Shell Expansions](https://www.gnu.org/software/bash/manual/bash.html#Shell-Expansions) and [Quote Removal](https://www.gnu.org/software/bash/manual/html_node/Quote-Removal.html) – expansion, word splitting, and quote removal.
+5. [Microsoft Learn – about_Parsing](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_parsing) – PowerShell tokenization, argument mode, and native argument passing.
+6. [Microsoft Learn – CommandLineToArgvW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-commandlinetoargvw) – a Windows command-line string parsing rule.
+7. [Spring Shell 4 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) – option, argument, quote, and escape syntax of the Spring Shell parser.
+8. [Spring Shell 4 – CommandParser API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html) – parser that takes a raw input string and returns `ParsedInput`.
+9. [Spring Shell 4 – ShellRunner API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/ShellRunner.html) and [NonInteractiveShellRunner API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) – runners that receive `String[] args` and execute commands/scripts.
 
-Khi xử lý lỗi đối số, hãy quan sát dữ liệu ở ranh giới đầu tiên mà ứng dụng kiểm soát được: `String[] args` trong Java hoặc raw input line trong Spring Shell interactive mode. Nếu dữ liệu đã thay đổi trước ranh giới đó, cần sửa cách gọi ở shell hệ điều hành hoặc cách chương trình cha tạo process; parser Spring Shell không thể khôi phục thông tin đã bị loại bỏ ở bước trước.
+When troubleshooting argument errors, inspect data at the first boundary your application controls: `String[] args` in Java or the raw input line in Spring Shell interactive mode. If the data has already changed before that boundary, fix the invocation in the operating system shell or how the parent program creates the process; the Spring Shell parser cannot recover information that was stripped in an earlier step.

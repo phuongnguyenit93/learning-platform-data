@@ -1,53 +1,53 @@
-# Tách tài khoản ứng dụng, kiểm thử và di trú lược đồ trong Spring Data Cassandra
+# Separating Application, Testing, and Schema Migration Accounts in Spring Data Cassandra
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Goal and Practical Scenario
 
-Một dịch vụ **Spring Data Cassandra** thường dùng repository, `CassandraTemplate` và `CqlSession` để đọc/ghi Apache Cassandra. Dịch vụ cũng cần tạo bảng lúc triển khai, chạy kiểm thử tích hợp và đôi khi thực hiện chuyển dữ liệu khi thay đổi mô hình truy vấn. Nếu tất cả công việc đó sử dụng **cùng một tài khoản Cassandra có quyền cao**, một lỗi cấu hình hoặc một thao tác ngoài ý muốn của ứng dụng có thể ảnh hưởng đến lược đồ và dữ liệu vượt quá phạm vi nghiệp vụ.
+A **Spring Data Cassandra** service typically uses repositories, `CassandraTemplate`, and `CqlSession` to read from and write to Apache Cassandra. The service also needs to create tables during deployment, run integration tests, and occasionally migrate data when query models change. If all of these tasks use **the same high-privilege Cassandra account**, a configuration bug or an unintended application action can affect schemas and data beyond the business scope.
 
-Ví dụ: API đơn hàng chỉ cần đọc/ghi bảng `commerce.orders_by_customer`. Nếu API dùng luôn tài khoản có quyền `DROP`, một đoạn mã chạy nhầm lệnh xóa bảng hoặc một script quản trị bị gọi sai sẽ có phạm vi tác động rất lớn. Ngược lại, nếu tài khoản API chỉ có quyền truy cập đúng những bảng cần thiết, một số thao tác ngoài phạm vi sẽ bị Cassandra từ chối.
+For example, an orders API only needs to read from and write to `commerce.orders_by_customer`. If the API uses an account with `DROP` permission, a bug executing a table-drop command or a mis-invoked admin script will have a massive blast radius. Conversely, if the API account only has access to the exact tables it needs, out-of-scope operations will be rejected by Cassandra.
 
-Bài học thuộc chương **Bảo mật**, tập trung vào cách phân tách quyền cho ba loại công việc:
+This lesson belongs to the **Security** chapter and focuses on separating permissions across three workloads:
 
-1. **Ứng dụng runtime:** phục vụ request của người dùng, đọc/ghi các bảng được cấp phép.
-2. **Kiểm thử:** chạy test với dữ liệu và keyspace riêng, có quyền vừa đủ để chuẩn bị và dọn fixture.
-3. **Di trú lược đồ (schema migration):** chạy DDL và các bước chuyển đổi dữ liệu trong pipeline triển khai, có kiểm soát và có dấu vết.
+1. **Runtime application:** serves user requests and reads/writes authorized tables.
+2. **Testing:** runs tests against dedicated data and keyspaces, with just enough permissions to prepare and clean up fixtures.
+3. **Schema migration:** executes DDL and data-migration steps inside a controlled, auditable deployment pipeline.
 
-Kết thúc bài, bạn cần giải thích được vì sao ba tài khoản này không nên dùng chung; cấu hình authentication/authorization, phân quyền bằng CQL, kết nối Spring Boot bằng bí mật riêng, kiểm thử cả thao tác cho phép và bị cấm, và tổ chức migration không làm hỏng các truy vấn theo partition key, consistency hay paging.
+By the end of this lesson, you should be able to explain why these three accounts must not be shared; configure authentication/authorization, grant permissions via CQL, connect Spring Boot using separate secrets, test both allowed and forbidden operations, and organize migrations without breaking partition-key queries, consistency, or paging.
 
-## 2. Phân biệt xác thực, phân quyền và kiểm soát ở tầng nghiệp vụ
+## 2. Distinguishing Authentication, Authorization, and Business-Layer Controls
 
-| Cơ chế | Câu hỏi | Ví dụ trong Cassandra | Giới hạn |
+| Mechanism | Question | Example in Cassandra | Limitation |
 | --- | --- | --- | --- |
-| Authentication (xác thực) | Ai đang kết nối? | Role có `LOGIN = true`, xác thực bằng mật khẩu hoặc cơ chế hỗ trợ khác | Xác thực thành công không đồng nghĩa được đọc bảng |
-| Authorization (phân quyền) | Role được phép làm gì trên tài nguyên nào? | `GRANT SELECT ON TABLE commerce.orders_by_customer ...` | Chủ yếu kiểm soát keyspace/table/resource, không tự thực thi quyền truy cập theo từng khách hàng |
-| Application authorization | Người dùng cuối được xem dữ liệu của ai? | API lấy tenant/customer từ principal đã xác minh và tạo truy vấn theo partition key | Phải do tầng ứng dụng/thiết kế dữ liệu triển khai |
-| Network và transport security | Kết nối có được bảo vệ không? | TLS, chính sách mạng và xác minh certificate | Không thay thế quyền `SELECT`/`MODIFY` |
-| Audit và observability | Ai đã thay đổi quyền, schema hoặc dữ liệu? | Log triển khai, audit theo khả năng hệ thống, metrics | Không tự ngăn được thao tác đã có quyền |
+| Authentication | Who is connecting? | A role with `LOGIN = true`, authenticated via password or another supported mechanism | Successful authentication does not grant permission to read tables |
+| Authorization | What is the role allowed to do on which resource? | `GRANT SELECT ON TABLE commerce.orders_by_customer ...` | Primarily controls keyspace/table/resource access; does not automatically enforce per-customer access |
+| Application authorization | Whose data can the end user view? | The API extracts tenant/customer from a verified principal and builds partition-key queries | Must be implemented by the application layer and data design |
+| Network and transport security | Is the connection protected? | TLS, network policies, and certificate verification | Does not replace `SELECT`/`MODIFY` permissions |
+| Audit and observability | Who changed permissions, schemas, or data? | Deployment logs, auditing as supported by the system, metrics | Does not block an operation that already has permission |
 
-**Điểm mấu chốt:** trong mô hình multi-tenant, `GRANT SELECT ON TABLE orders_by_customer` không có nghĩa “chỉ đọc được đơn hàng của một `customer_id`”. Tài khoản được cấp quyền trên bảng có thể truy cập những hàng mà CQL và schema cho phép. Ứng dụng vẫn phải xác thực người dùng cuối, kiểm tra quyền truy cập tenant, dựng `WHERE` dựa trên thông tin đã xác minh và có kiểm thử chống đọc chéo tenant.
+**Key takeaway:** in a multi-tenant model, `GRANT SELECT ON TABLE orders_by_customer` does not mean "read orders for only one `customer_id`." An account granted permission on a table can access any rows permitted by CQL and the schema. The application must still authenticate the end user, check tenant access, construct `WHERE` clauses from verified information, and have tests preventing cross-tenant reads.
 
-## 3. Bật bảo vệ trên cluster trước khi thiết kế role
+## 3. Enabling Cluster Protection Before Designing Roles
 
-### 3.1. Mặc định Cassandra có thể chưa thực thi RBAC
+### 3.1. Cassandra May Not Enforce RBAC by Default
 
-Apache Cassandra cho phép cấu hình các backend xác thực và phân quyền trong `cassandra.yaml`. Với cơ chế nội bộ thông dụng, hai cấu hình cốt lõi là:
+Apache Cassandra lets you configure authentication and authorization backends in `cassandra.yaml`. For common built-in mechanisms, the two core settings are:
 
 ```yaml
-# Ví dụ phần cấu hình cluster Apache Cassandra; không phải application.yml.
+# Example Apache Cassandra cluster configuration snippet; not application.yml.
 authenticator: PasswordAuthenticator
 authorizer: CassandraAuthorizer
 role_manager: CassandraRoleManager
 ```
 
-Tên cấu hình có thể cần viết đầy đủ tên lớp tùy phiên bản/cách đóng gói. Hãy kiểm tra phiên bản Cassandra và quy trình triển khai cluster trước khi thay đổi. Khi dùng `PasswordAuthenticator`, mật khẩu được lưu dưới dạng hash trong hạ tầng phân quyền của Cassandra; cần cấu hình độ sẵn sàng/replication thích hợp cho keyspace hệ thống `system_auth` theo tài liệu vận hành.
+Configuration names may need fully qualified class names depending on the version/packaging. Check your Cassandra version and cluster deployment runbook before making changes. When using `PasswordAuthenticator`, passwords are stored as hashes in Cassandra's auth infrastructure; configure appropriate availability/replication for the `system_auth` system keyspace according to operational documentation.
 
-Ở một số cấu hình mặc định của Cassandra, `AllowAllAuthenticator` không xác thực kết nối và `AllowAllAuthorizer` không kiểm tra quyền. Trong môi trường như vậy, việc viết `GRANT` không cung cấp lớp bảo vệ mà bạn đang mong đợi. Phải kiểm tra backend đang bật và **thử thật bằng tài khoản ít quyền** trước khi kết luận hệ thống đã thực thi quyền tối thiểu.
+In some default Cassandra configurations, `AllowAllAuthenticator` does not authenticate connections and `AllowAllAuthorizer` does not check permissions. In such an environment, writing `GRANT` statements does not provide the protection layer you expect. Check the active backend and **actually test with a low-privilege account** before concluding the system enforces least privilege.
 
-Việc thay đổi authentication/authorization trên một cluster đang phục vụ là thao tác vận hành cấp cluster: cần quy trình rollout, tài khoản quản trị thay thế, phương án phục hồi và tính sẵn sàng của `system_auth`. Không áp dụng trực tiếp thay đổi bảo mật vào production chỉ từ một ví dụ YAML.
+Changing authentication/authorization on a live cluster is a cluster-level operational procedure: it requires a rollout plan, fallback administrative accounts, a recovery plan, and `system_auth` availability. Never apply security changes directly to production from a YAML snippet alone.
 
-### 3.2. Quyền kế thừa theo phạm vi tài nguyên
+### 3.2. Inherited Permissions by Resource Scope
 
-Cassandra có cây tài nguyên dữ liệu:
+Cassandra has a data resource hierarchy:
 
 ```text
 ALL KEYSPACES
@@ -57,47 +57,47 @@ ALL KEYSPACES
     └── TABLE customer_profiles
 ```
 
-Quyền cấp tại `KEYSPACE commerce` áp dụng cho các bảng con theo quy tắc phân quyền; quyền cấp trực tiếp tại `TABLE` giới hạn vào bảng đó. Vì thế:
+Permissions granted on `KEYSPACE commerce` apply to child tables according to authorization rules; permissions granted directly on a `TABLE` are restricted to that table. Therefore:
 
-- `GRANT SELECT ON TABLE commerce.orders_by_customer` hẹp hơn `GRANT SELECT ON KEYSPACE commerce`.
-- `GRANT MODIFY ON KEYSPACE commerce` cho phép thay đổi dữ liệu trên tất cả bảng phù hợp trong keyspace, bao gồm bảng được tạo về sau.
-- `GRANT ALL PERMISSIONS` trên keyspace thường rộng hơn rất nhiều nhu cầu của runtime.
-- `SUPERUSER = true` bỏ qua kiểm soát quyền thông thường; không nên gắn với kết nối dịch vụ.
+- `GRANT SELECT ON TABLE commerce.orders_by_customer` is narrower than `GRANT SELECT ON KEYSPACE commerce`.
+- `GRANT MODIFY ON KEYSPACE commerce` allows modifying data across all applicable tables in the keyspace, including tables created later.
+- `GRANT ALL PERMISSIONS` on a keyspace is usually far broader than runtime needs.
+- `SUPERUSER = true` bypasses normal permission checks; never attach it to service connections.
 
-Các permission thường gặp:
+Common permissions:
 
-| Permission | Phạm vi sử dụng | Lưu ý |
+| Permission | Scope of Use | Notes |
 | --- | --- | --- |
-| `SELECT` | Đọc bảng bằng CQL | Không bảo đảm lọc tenant hay truy vấn hiệu quả |
-| `MODIFY` | `INSERT`, `UPDATE`, `DELETE`, và cả `TRUNCATE` trên bảng được cấp quyền | Cassandra không tách riêng “chỉ INSERT, không DELETE/TRUNCATE” bằng permission cơ bản này |
-| `CREATE` | Tạo tài nguyên phù hợp, ví dụ bảng trong keyspace | Dành cho migration/schema provisioning |
-| `ALTER` | Thay đổi schema/keyspace/table theo phạm vi được cấp | Không dành cho API runtime |
-| `DROP` | Xóa tài nguyên theo phạm vi được cấp | Chỉ cấp cho bước có kiểm soát, tránh để mặc định |
-| `AUTHORIZE` | Cấp/thu hồi quyền tương ứng | Thường dành cho quản trị quyền |
-| `SUPERUSER` | Quyền đặc biệt ở mức cao nhất | Dành cho kênh quản trị cực hạn, không phải tài khoản ứng dụng |
+| `SELECT` | Read tables via CQL | Does not guarantee tenant filtering or efficient queries |
+| `MODIFY` | `INSERT`, `UPDATE`, `DELETE`, and also `TRUNCATE` on the granted table | Cassandra does not separate "INSERT only, no DELETE/TRUNCATE" via this basic permission |
+| `CREATE` | Create matching resources, e.g., tables in a keyspace | Intended for migrations / schema provisioning |
+| `ALTER` | Alter schema/keyspace/table within the granted scope | Not intended for runtime APIs |
+| `DROP` | Drop resources within the granted scope | Grant only for controlled steps, avoid granting by default |
+| `AUTHORIZE` | Grant/revoke corresponding permissions | Usually reserved for permission administrators |
+| `SUPERUSER` | Highest special privilege | Reserved for strict administrative channels, never application accounts |
 
-Bảng này mô tả quyền trên tài nguyên dữ liệu; Cassandra còn có permission đối với role, function, MBean và các tài nguyên khác. Một permission không phải lúc nào cũng áp dụng cho mọi loại tài nguyên. Khi cấp quyền ở phạm vi cha, cần kiểm tra quyền kế thừa và những role đã được `GRANT` vào role đăng nhập.
+This table describes permissions on data resources; Cassandra also has permissions for roles, functions, MBeans, and other resources. A permission does not always apply to every resource type. When granting at a parent scope, inspect inherited permissions and roles `GRANT`ed to login roles.
 
-**Lưu ý quan trọng về `MODIFY`:** nếu runtime được phép ghi một bảng, Cassandra native RBAC cũng cho phép một số lệnh dữ liệu nguy hiểm như `TRUNCATE` trên bảng đó. Tách tài khoản chỉ giảm phạm vi truy cập; để ngăn xóa dữ liệu vô ý vẫn cần giới hạn code path, quy trình vận hành, sao lưu/khôi phục và quyền triển khai phù hợp.
+**Important note on `MODIFY`:** if runtime is allowed to write to a table, Cassandra native RBAC also permits destructive data commands such as `TRUNCATE` on that table. Separating accounts only limits access scope; preventing accidental data deletion still requires restricting code paths, operational procedures, backup/restore practices, and deployment permissions.
 
-## 4. Thiết kế ma trận tài khoản theo công việc
+## 4. Designing an Account Matrix by Workload
 
-Giả sử hệ thống có keyspace production `commerce` và keyspace kiểm thử `commerce_it`.
+Suppose the system has a production keyspace `commerce` and a testing keyspace `commerce_it`.
 
-| Danh tính/role đăng nhập | Môi trường | Quyền tối thiểu dự kiến | Không nên có |
+| Identity / Login Role | Environment | Expected Minimum Permissions | Should Not Have |
 | --- | --- | --- | --- |
-| `orders_runtime` | Production | `SELECT`, `MODIFY` trên bảng đơn hàng cần thiết | `CREATE`, `ALTER`, `DROP`, `AUTHORIZE`, `SUPERUSER` |
-| `orders_report_reader` | Production | `SELECT` trên bảng báo cáo hoặc projection đã cho phép | `MODIFY` và DDL |
-| `orders_test_runner` | Integration | `SELECT`/`MODIFY` trên bảng test; quyền chuẩn bị fixture theo nhu cầu | Quyền trên `commerce` production |
-| `orders_schema_migrator` | Production qua CI/CD | `CREATE`/`ALTER` ở phạm vi cần thiết; `SELECT`/`MODIFY` bổ sung chỉ khi backfill | Quyền superuser; `DROP` mặc định |
-| `security_admin` | Kênh quản trị | Tạo role, grant/revoke, bootstrap tài nguyên | Credential được nhúng trong ứng dụng hoặc image |
+| `orders_runtime` | Production | `SELECT`, `MODIFY` on required order tables | `CREATE`, `ALTER`, `DROP`, `AUTHORIZE`, `SUPERUSER` |
+| `orders_report_reader` | Production | `SELECT` on approved reporting or projection tables | `MODIFY` and DDL |
+| `orders_test_runner` | Integration | `SELECT`/`MODIFY` on test tables; fixture setup permissions as needed | Permissions on production `commerce` |
+| `orders_schema_migrator` | Production via CI/CD | `CREATE`/`ALTER` in required scope; additional `SELECT`/`MODIFY` only for backfills | Superuser; default `DROP` |
+| `security_admin` | Admin channel | Create roles, grant/revoke, bootstrap resources | Credentials embedded in apps or images |
 
-Tài khoản runtime và migrator có vòng đời khác nhau. Runtime chạy liên tục, nên có số quyền ít nhất; migrator chạy trong **một job phát hành ngắn hạn**, có quyền DDL được cấp theo kế hoạch. Tài khoản test dùng để làm sạch fixture và thử quyền bị từ chối, nên chỉ tồn tại trong môi trường riêng.
+The runtime and migrator accounts have different lifecycles. Runtime runs continuously, so it holds the fewest privileges; the migrator runs in a **short-lived release job**, holding planned DDL permissions. The test account cleans up fixtures and tests denied permissions, so it exists only in an isolated environment.
 
-Có thể dùng **role quyền không đăng nhập** làm nhóm quyền, rồi cấp vai trò đó cho các login role. Phương án này hữu ích khi nhiều service có cùng quyền, nhưng phải rà soát kế thừa để không cấp rộng ngoài ý muốn. Ví dụ:
+You can use a **non-login permission role** as a permission group, then grant that role to login roles. This helps when multiple services share the same permissions, though you must review inheritance to avoid unintentional privilege expansion. Example:
 
 ```sql
--- Role nhóm quyền; mặc định LOGIN và SUPERUSER đều false.
+-- Permission-group role; LOGIN and SUPERUSER are both false by default.
 CREATE ROLE commerce_orders_rw WITH LOGIN = false
     AND SUPERUSER = false;
 
@@ -106,21 +106,21 @@ GRANT SELECT ON TABLE commerce.orders_by_customer
 GRANT MODIFY ON TABLE commerce.orders_by_customer
     TO commerce_orders_rw;
 
--- Được thực hiện bởi tài khoản có quyền quản trị phù hợp.
+-- Executed by an account with appropriate administrative privileges.
 GRANT commerce_orders_rw TO orders_runtime;
 ```
 
-Trong trường hợp chỉ có một service, cấp quyền trực tiếp trên table cho login role cũng có thể đơn giản hơn. Dù dùng nhóm hay quyền trực tiếp, phải kiểm tra **tổng quyền thực tế** của login role, bao gồm quyền kế thừa.
+When only one service exists, granting table permissions directly to the login role can be simpler. Whether using groups or direct grants, check the **total effective permissions** of the login role, including inherited permissions.
 
-## 5. Cấp tài khoản và permission bằng CQL
+## 5. Provisioning Accounts and Permissions with CQL
 
-### 5.1. Khởi tạo role bằng kênh quản trị
+### 5.1. Initializing Roles via an Admin Channel
 
-Đoạn sau minh họa cách định nghĩa ba login role. Chạy bằng tài khoản quản trị đã được bảo vệ, **không đưa mật khẩu thật vào Git, log CI hay tài liệu**. Các chuỗi bên dưới là placeholder, không phải mật khẩu sử dụng được:
+The snippet below illustrates defining three login roles. Run it using a protected administrative account, and **never put real passwords into Git, CI logs, or documentation**. The strings below are placeholders, not usable passwords:
 
 ```sql
--- Minh họa bootstrap roles; dùng công cụ provisioning bảo mật
--- để phát hành mật khẩu hoặc credential thực tế.
+-- Illustrative role bootstrap; use a secure provisioning tool
+-- to issue actual passwords or credentials.
 CREATE ROLE orders_runtime
 WITH LOGIN = true
 AND SUPERUSER = false
@@ -137,11 +137,11 @@ AND SUPERUSER = false
 AND PASSWORD = '<PROVISION_FOR_MIGRATION_JOB>';
 ```
 
-CQL `CREATE ROLE` yêu cầu quyền quản lý role thích hợp. Trong một hệ thống có secret manager, nên để quy trình provisioning tạo mật khẩu an toàn và truyền credential qua kênh được kiểm soát; tránh script SQL tĩnh chứa credential. Đừng dựa vào `CREATE ROLE IF NOT EXISTS` để xoay vòng mật khẩu: khi role đã tồn tại, lệnh sẽ không tự đồng bộ password/permission theo trạng thái mong đợi.
+`CREATE ROLE` requires appropriate role-management permissions. In a system with a secret manager, let the provisioning workflow generate secure passwords and deliver credentials via a controlled channel; avoid static SQL scripts containing credentials. Do not rely on `CREATE ROLE IF NOT EXISTS` to rotate passwords: when a role already exists, the command does not automatically synchronize passwords or permissions to the expected state.
 
-### 5.2. Cấp quyền runtime đúng bảng
+### 5.2. Granting Runtime Permissions on the Exact Tables
 
-Giả sử API ghi/đọc một bảng được thiết kế theo truy vấn “đơn hàng của khách hàng”:
+Suppose the API reads and writes a table designed for the "orders by customer" query:
 
 ```sql
 CREATE TABLE IF NOT EXISTS commerce.orders_by_customer (
@@ -153,7 +153,7 @@ CREATE TABLE IF NOT EXISTS commerce.orders_by_customer (
     PRIMARY KEY ((customer_id), created_at, order_id)
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 
--- Chạy bởi người hoặc pipeline có quyền cấp permission.
+-- Executed by an operator or pipeline with grant permissions.
 GRANT SELECT ON TABLE commerce.orders_by_customer
     TO orders_runtime;
 
@@ -161,15 +161,15 @@ GRANT MODIFY ON TABLE commerce.orders_by_customer
     TO orders_runtime;
 ```
 
-Trong môi trường thực, bảng phải được tạo qua **schema migration job** trước khi chạy phần cấp quyền. Lệnh `CREATE TABLE` ở đây chỉ mô tả fixture của ví dụ. Không cấu hình runtime tự tạo lại bảng bằng entity mapping.
+In a real environment, the table must be created via a **schema migration job** before running the grant step. The `CREATE TABLE` statement here only describes the example fixture. Do not configure runtime to recreate tables from entity mappings.
 
-Nếu ứng dụng chỉ đọc, chỉ cấp `SELECT`. Nếu một endpoint chỉ cần đọc bảng `customer_profiles`, không nên cấp `MODIFY` trên bảng đó. Khi service sử dụng nhiều bảng phục vụ các mẫu truy vấn khác nhau, lập danh sách riêng từng bảng và thao tác CQL cần thiết.
+If an application only reads data, grant only `SELECT`. If an endpoint only needs to read `customer_profiles`, do not grant `MODIFY` on that table. When a service uses multiple tables for different query patterns, list each table and its required CQL operations individually.
 
-Không dùng `GRANT ALL PERMISSIONS ON ALL KEYSPACES` hoặc `GRANT ALL ON KEYSPACE commerce` như cách sửa nhanh lỗi quyền. Cấp rộng làm mất ý nghĩa phân tách tài khoản.
+Do not use `GRANT ALL PERMISSIONS ON ALL KEYSPACES` or `GRANT ALL ON KEYSPACE commerce` as a quick fix for permission errors. Broad grants defeat the purpose of account separation.
 
-### 5.3. Cấp quyền di trú lược đồ có kiểm soát
+### 5.3. Granting Controlled Schema Migration Permissions
 
-Migrator chỉ cần quyền trên keyspace mà nó quản lý. Các ví dụ sau cho phép tạo bảng và thay đổi schema trong `commerce`:
+The migrator only needs permissions on the keyspace it manages. The following examples allow creating tables and altering schemas in `commerce`:
 
 ```sql
 GRANT CREATE ON KEYSPACE commerce
@@ -178,18 +178,18 @@ GRANT CREATE ON KEYSPACE commerce
 GRANT ALTER ON KEYSPACE commerce
     TO orders_schema_migrator;
 
--- Không cấp DROP mặc định.
--- Chỉ cấp thêm SELECT/MODIFY trên bảng cụ thể nếu migration
--- thật sự cần đọc hoặc backfill dữ liệu.
+-- Do not grant DROP by default.
+-- Only add SELECT/MODIFY on specific tables if the migration
+-- genuinely needs to read or backfill data.
 ```
 
-Có thể cấp `ALTER` trên bảng cụ thể thay vì cả keyspace nếu migration chỉ sửa một tập tài nguyên xác định. Tuy nhiên tạo **bảng mới** cần `CREATE` trên keyspace liên quan; vì vậy quyền của migration job phải phản ánh đúng loại thay đổi. Khi role tạo một tài nguyên mới, Cassandra có cơ chế tự cấp quyền tương ứng cho role tạo tài nguyên đó. Sau mỗi migration phải kiểm tra effective permissions để tránh tích lũy quyền ngoài kế hoạch.
+You can grant `ALTER` on specific tables instead of the entire keyspace if migrations only alter a known set of resources. However, creating **new tables** requires `CREATE` on the target keyspace; therefore, the migration job's permissions must reflect the exact change type. When a role creates a new resource, Cassandra automatically grants corresponding permissions on that resource to the creating role. After each migration, inspect effective permissions to prevent unintended privilege accumulation.
 
-Quyền `DROP` chỉ nên cấp tạm thời cho release có bước phá hủy schema được phê duyệt; đối với thay đổi bất tương thích, thường nên tạo bảng mới, chuyển dữ liệu rồi xóa bảng cũ ở một release sau.
+`DROP` should only be granted temporarily for a release with an approved destructive schema step; for incompatible changes, prefer creating a new table, migrating data, and dropping the old table in a later release.
 
-### 5.4. Cấp quyền test trên keyspace riêng
+### 5.4. Granting Test Permissions on a Dedicated Keyspace
 
-Trong môi trường integration test, cấp quyền cho `orders_test_runner` trên **keyspace test đã được tạo bởi quy trình bootstrap**:
+In an integration test environment, grant permissions to `orders_test_runner` on the **test keyspace created by the bootstrap process**:
 
 ```sql
 GRANT SELECT ON KEYSPACE commerce_it
@@ -197,18 +197,18 @@ GRANT SELECT ON KEYSPACE commerce_it
 GRANT MODIFY ON KEYSPACE commerce_it
     TO orders_test_runner;
 
--- Nếu chính test runner cần tự tạo bảng fixture:
+-- If the test runner itself needs to create fixture tables:
 GRANT CREATE ON KEYSPACE commerce_it
     TO orders_test_runner;
 GRANT ALTER ON KEYSPACE commerce_it
     TO orders_test_runner;
 ```
 
-Nếu test chỉ thực thi repository trên bảng đã tạo sẵn, không cần `CREATE`/`ALTER`. Trường hợp test runner có quyền chuẩn bị schema, hãy giới hạn tài khoản đó vào cluster hoặc keyspace test, **không** tái sử dụng credential production. Cấu hình authorization của Cassandra không có khái niệm “tài khoản này là test nên câu CQL sẽ an toàn”; an toàn đến từ quyền và phạm vi môi trường đã định.
+If tests only execute repositories against pre-created tables, `CREATE`/`ALTER` are unnecessary. When a test runner has permission to prepare schemas, restrict that account to a test cluster or test keyspace—**never** reuse production credentials. Cassandra authorization has no concept of "this is a test account so its CQL is safe"; safety comes from enforced permissions and environment boundaries.
 
-### 5.5. Kiểm tra và thu hồi quyền
+### 5.5. Inspecting and Revoking Permissions
 
-Người quản trị có quyền phù hợp có thể kiểm tra:
+An administrator with appropriate privileges can inspect:
 
 ```sql
 LIST ALL PERMISSIONS OF orders_runtime;
@@ -216,20 +216,20 @@ LIST ALL PERMISSIONS OF orders_test_runner;
 LIST ALL PERMISSIONS OF orders_schema_migrator;
 ```
 
-Xem cả quyền được kế thừa từ nhóm role. Muốn thu hồi một quyền cấp trực tiếp:
+Review permissions inherited from group roles as well. To revoke a directly granted permission:
 
 ```sql
 REVOKE ALTER ON KEYSPACE commerce
     FROM orders_schema_migrator;
 ```
 
-Không nên thu hồi rồi cho rằng mọi kết nối hiện tại tức khắc có cùng góc nhìn quyền mới: cơ chế cache authorization và thời điểm áp dụng thay đổi tùy cấu hình cluster. Khi xoay vòng hoặc rút quyền khẩn cấp, kiểm tra cả phiên đăng nhập hiện có, cache và thời gian chuyển đổi.
+Do not revoke a permission and assume every active connection immediately sees the new permission state: authorization caching and propagation timing depend on cluster configuration. During rotation or emergency revocation, account for existing login sessions, caches, and transition windows.
 
-## 6. Spring Boot và Spring Data Cassandra dùng credential runtime
+## 6. Using Runtime Credentials in Spring Boot and Spring Data Cassandra
 
-### 6.1. Cấu hình ứng dụng để không được phép sửa schema
+### 6.1. Configuring the Application Not to Modify Schemas
 
-Ví dụ với Spring Boot 3.x, sử dụng cấu hình username/password được cấp qua secret manager hoặc biến môi trường:
+Example with Spring Boot 3.x using username/password provided via a secret manager or environment variables:
 
 ```yaml
 spring:
@@ -248,141 +248,141 @@ spring:
       verify-hostname: true
 ```
 
-Tên máy và datacenter chỉ là ví dụ. Việc bật TLS cần **tin cậy đúng CA/certificate** và cấu hình TLS của server; không đủ chỉ đặt một cờ ở client. Với Spring Boot hiện đại có thể dùng SSL bundle khi cần cung cấp trust material. Không bỏ kiểm tra hostname để “sửa” lỗi chứng chỉ trong production.
+Hostnames and datacenter names are examples only. Enabling TLS requires **trusting the proper CA/certificate** and matching server TLS configuration; setting a client flag alone is not enough. Modern Spring Boot versions can use SSL bundles when trust material must be supplied. Do not disable hostname verification to "fix" certificate errors in production.
 
-`schema-action: NONE` biểu thị ứng dụng không tự thao tác schema khi khởi động. Đây là một lớp phòng vệ ở phía framework; **quyền Cassandra mới là lớp kiểm soát thực sự**. Nếu cấu hình vô tình đổi sang chế độ tạo/sửa schema, tài khoản runtime thiếu DDL vẫn phải bị server từ chối.
+`schema-action: NONE` tells the application not to perform schema operations on startup. This is a framework-level defense; **Cassandra permissions are the actual enforcement layer**. If configuration is accidentally changed to create/modify schemas, a runtime account lacking DDL privileges will still be rejected by the server.
 
-Repository và `CassandraTemplate` sử dụng `CqlSession` do Spring quản lý. Khi một ứng dụng có thể tự khởi tạo thêm session với credential khác, phải kiểm tra toàn bộ code path để tránh có một kết nối “ẩn” dùng tài khoản quản trị.
+Repositories and `CassandraTemplate` use the Spring-managed `CqlSession`. If an application can manually construct additional sessions with different credentials, audit all code paths to ensure no "hidden" connection uses an admin account.
 
-### 6.2. Không lưu bí mật trong mã nguồn hoặc log
+### 6.2. Never Store Secrets in Source Code or Logs
 
-Credential runtime, test và migrator nên được quản lý riêng; pipeline chỉ nhận secret đúng môi trường trong thời gian cần thiết. Tránh:
+Runtime, test, and migrator credentials should be managed separately; pipelines should receive only the environment-appropriate secret for the duration required. Avoid:
 
-- Commit mật khẩu vào `application.yml`, file migration, unit test hoặc container image.
-- Ghi nguyên username/password trong exception, debug output hoặc biến trace.
-- Truyền secret trong tham số command line dễ lộ qua process listing hoặc lịch sử shell.
-- Dùng cùng một secret cho tất cả môi trường và mọi service.
+- Committing passwords into `application.yml`, migration files, unit tests, or container images.
+- Printing raw usernames/passwords in exceptions, debug output, or trace variables.
+- Passing secrets as command-line arguments easily exposed via process listings or shell history.
+- Using the same secret across all environments and services.
 
-Có thể sử dụng biến môi trường, secret volume hoặc một secret manager theo hạ tầng đang dùng; chọn phương án phù hợp quy định bảo vệ secret của đội. Cần hạn chế quyền xem secret và giữ audit trail khi có truy cập hoặc thay đổi.
+You can use environment variables, secret volumes, or a secret manager supported by your infrastructure; choose an option matching your team's secret-protection policies. Restrict read access to secrets and retain an audit trail for reads and changes.
 
-### 6.3. Xoay vòng credential không gián đoạn
+### 6.3. Zero-Downtime Credential Rotation
 
-Một phương án chuyển giao thường an toàn hơn đổi mật khẩu trên tài khoản duy nhất là dùng **hai login role luân phiên**:
+A rollout approach that is generally safer than changing the password on a single account is using **two alternating login roles**:
 
-1. Provision `orders_runtime_v2` với quyền giống role cũ, xác minh permission và thử kết nối.
-2. Cập nhật secret cấu hình để các instance mới đăng nhập bằng role v2; triển khai lần lượt.
-3. Kiểm tra tỷ lệ lỗi authentication, truy vấn đọc/ghi, latency và trạng thái connection pool.
-4. Xác nhận những instance dùng role cũ đã dừng và không còn job phụ thuộc.
-5. Thu hồi quyền/khả năng login của role cũ và dọn credential theo quy trình, tính tới cache và kết nối cũ.
+1. Provision `orders_runtime_v2` with the same permissions as the old role, verify permissions, and test connectivity.
+2. Update secret configuration so new instances log in with role v2; roll out incrementally.
+3. Monitor authentication error rates, read/write queries, latency, and connection pool health.
+4. Confirm instances using the old role have stopped and no jobs still depend on it.
+5. Revoke permissions/login ability on the old role and clean up credentials per procedure, accounting for caches and old connections.
 
-Nếu chính sách bắt buộc giữ một username, có thể dùng thay đổi mật khẩu kèm rolling reconnect nhưng phải nắm rõ cách xác thực lại của driver và thời điểm cấu hình mới có hiệu lực. Dù cách nào, không công bố hoàn tất rotation chỉ vì secret manager đã cập nhật; cần thử kết nối và truy vấn qua phiên đăng nhập mới.
+If policy requires keeping a single username, you can use password rotation with rolling reconnects, provided you understand driver re-authentication behavior and when new configurations take effect. Either way, do not declare rotation complete merely because the secret manager updated; test connections and queries over a new login session.
 
-## 7. Tách bước di trú schema khỏi khởi động ứng dụng
+## 7. Separating Schema Migration from Application Startup
 
-### 7.1. Vì sao không để mỗi instance tự chạy DDL?
+### 7.1. Why Not Let Every Instance Run DDL?
 
-Giả sử 10 pod cùng khởi động, cả 10 đều chạy `CREATE TABLE` hoặc `ALTER TABLE`. Dù vài câu lệnh hỗ trợ `IF NOT EXISTS`, cách này dễ gây tranh chấp, tạo trạng thái không đồng nhất giữa thời điểm triển khai và mở rộng quyền cho runtime. DDL trong Cassandra phải cân nhắc schema agreement và các phiên bản ứng dụng đang cùng truy cập bảng.
+Suppose 10 pods start concurrently and all 10 run `CREATE TABLE` or `ALTER TABLE`. Even when some statements support `IF NOT EXISTS`, this easily causes contention, inconsistent states during deployment, and overly broad runtime privileges. DDL in Cassandra must account for schema agreement and multiple application versions accessing the table concurrently.
 
-Một pipeline phù hợp thường có trình tự:
+A proper pipeline typically follows this sequence:
 
 ```mermaid
 flowchart TD
-    A[Thẩm định migration và quyền yêu cầu] --> B[Provision schema/role cần thiết]
-    B --> C[Chạy migration một lần theo release]
-    C --> D[Kiểm tra schema agreement và metadata]
-    D --> E[Chạy smoke test bằng runtime role]
-    E --> F[Triển khai/cho phép các instance mới nhận traffic]
-    F --> G[Quan sát lỗi CQL, latency, dữ liệu và paging]
-    G --> H[Thu hồi quyền tạm và đóng job migration]
+    A[Review migration and required permissions] --> B[Provision required schema/roles]
+    B --> C[Run migration once per release]
+    C --> D[Verify schema agreement and metadata]
+    D --> E[Run smoke tests with runtime role]
+    E --> F[Deploy/allow new instances to receive traffic]
+    F --> G[Observe CQL errors, latency, data, and paging]
+    G --> H[Revoke temporary permissions and close migration job]
 ```
 
-Không bắt buộc mọi hệ thống dùng đúng công cụ migration. Điều bắt buộc là **có versioning, trạng thái áp dụng, cách phát hiện thất bại, quyền riêng và kiểm chứng kết quả**. Các công cụ phổ biến trong cơ sở dữ liệu SQL không tự động hỗ trợ mọi tính năng Cassandra; chỉ dùng runner/migration tool đã xác nhận tương thích với cluster và CQL đang chạy.
+Not every system must use the exact same migration tool. What is mandatory is **versioning, applied state tracking, failure detection, dedicated credentials, and outcome verification**. Tools common in SQL databases do not automatically support all Cassandra features; only use a runner/migration tool verified compatible with your cluster and CQL version.
 
-### 7.2. Ví dụ migration mở rộng schema
+### 7.2. Example Schema-Expansion Migration
 
-Giả sử cần bổ sung cột `source` vào `commerce.orders_by_customer`:
+Suppose you need to add a `source` column to `commerce.orders_by_customer`:
 
 ```sql
--- Migration V002, chạy bằng orders_schema_migrator.
+-- Migration V002, executed by orders_schema_migrator.
 ALTER TABLE commerce.orders_by_customer
 ADD source text;
 ```
 
-Cần kiểm tra schema ban đầu, lịch sử migration và điều kiện chạy lại trước khi thực thi. Nếu migration đã chạy một phần, pipeline phải phát hiện và xử lý trạng thái đó theo quy trình. Đừng sử dụng `CREATE TABLE IF NOT EXISTS` như công cụ xác nhận schema đúng: lệnh không chứng minh tất cả cột, kiểu và clustering order đang khớp với entity.
+Inspect the initial schema, migration history, and re-run conditions before executing. If a migration applied partially, the pipeline must detect and handle that state per procedure. Do not use `CREATE TABLE IF NOT EXISTS` as a schema correctness check: the command does not verify that all columns, types, and clustering orders match the entity.
 
-Quy trình triển khai tương thích:
+Compatible rollout workflow:
 
-1. **Expand:** thêm cột mới, nhưng code hiện hành vẫn chạy được khi cột còn `null`.
-2. **Deploy:** phiên bản ứng dụng mới biết đọc cột tùy chọn và có thể bắt đầu ghi dữ liệu mới.
-3. **Backfill:** nếu cần, thực hiện chuyển dữ liệu theo partition, có checkpoint và giới hạn tốc độ.
-4. **Verify:** đối chiếu mẫu dữ liệu cũ/mới, tỷ lệ lỗi, paging và consistency theo use case.
-5. **Contract:** chỉ khi những phiên bản cũ đã rút hết mới áp dụng ràng buộc nghiệp vụ mới hoặc ngừng tương thích với dữ liệu cũ.
+1. **Expand:** add the new column while current code can still run with the column `null`.
+2. **Deploy:** new application version knows how to read the optional column and can begin writing the new field.
+3. **Backfill:** if needed, migrate data partition by partition with checkpoints and rate limiting.
+4. **Verify:** compare old/new data samples, error rates, paging, and consistency per use case.
+5. **Contract:** only after all old versions are retired do you enforce new business constraints or drop compatibility with legacy data.
 
-Cassandra không có cơ chế transaction DDL bao trùm nhiều bước migration như mong đợi ở một số hệ quản trị SQL. Một migration thành công ở bước đầu rồi thất bại ở bước sau cần kế hoạch **tiếp tục/khôi phục theo từng bước**, không giả định rollback tự động toàn bộ schema.
+Cassandra does not provide multi-step transactional DDL as expected in some SQL databases. A migration that succeeds on an early step and fails on a later step needs a **step-by-step resume/recovery plan**—never assume automatic rollback of the entire schema.
 
-### 7.3. Khi thay partition key hoặc clustering key
+### 7.3. When Changing Partition Keys or Clustering Keys
 
-Trong Cassandra, thiết kế bảng bắt đầu từ truy vấn. Nếu API chuyển từ “liệt kê theo khách hàng” sang “liệt kê theo trạng thái trong một khoảng thời gian”, sửa repository hay `@Query` chưa đủ. Thường cần bảng truy vấn mới, ví dụ `orders_by_status_day`, với partition key và clustering key đáp ứng truy vấn đó.
+In Cassandra, table design starts from queries. If an API shifts from "list by customer" to "list by status within a time range," editing the repository or `@Query` is not enough. You typically need a new query table, such as `orders_by_status_day`, with partition keys and clustering keys tailored to that query.
 
-Quy trình thận trọng:
+Careful workflow:
 
-- Tạo bảng mới bằng migration role, với primary key phù hợp và chính sách TTL/replication được xem xét.
-- Bổ sung luồng cập nhật bảng mới (dual-write hoặc pipeline có đối soát), xử lý retry/idempotency.
-- Backfill dữ liệu cũ theo các partition có giới hạn, tránh full scan gây quá tải.
-- Kiểm tra truy vấn `@Query`, repository, paging state, thứ tự clustering và nhất quán ở bảng mới.
-- Chuyển dần luồng đọc, quan sát chất lượng dữ liệu và latency; chỉ dọn bảng cũ sau khi đã hết phụ thuộc.
+- Create the new table using the migration role, with an appropriate primary key and reviewed TTL/replication policies.
+- Add an update path for the new table (dual-write or a reconciled pipeline), handling retries and idempotency.
+- Backfill historical data across bounded partitions, avoiding full scans that overload the cluster.
+- Verify `@Query` statements, repositories, paging state, clustering order, and consistency on the new table.
+- Gradually shift read traffic, monitor data quality and latency, and only clean up the old table once all dependencies are gone.
 
-Đừng thêm `ALLOW FILTERING` để né nhu cầu thiết kế bảng mới. Nó có thể cho phép một số truy vấn nhưng không đảm bảo chi phí thấp, nhất là với bảng lớn hoặc điều kiện thiếu partition key.
+Do not add `ALLOW FILTERING` to dodge designing a new table. It may permit certain queries, but provides no guarantee of low cost, especially on large tables or queries missing a partition key.
 
-### 7.4. Quyền schema chưa đồng nghĩa quyền backfill
+### 7.4. Schema Permissions Do Not Imply Backfill Permissions
 
-Migrator được `CREATE`/`ALTER` trên keyspace không nhất thiết có quyền đọc/ghi **mọi bảng hiện hữu**. Nếu job backfill cần:
+A migrator granted `CREATE`/`ALTER` on a keyspace does not necessarily have permission to read/write **every existing table**. If a backfill job needs:
 
 ```sql
 SELECT * FROM commerce.orders_by_customer
 WHERE customer_id = ?;
 ```
 
-thì phải xét cấp `SELECT` phù hợp; nếu ghi bảng đích thì cần `MODIFY` trên bảng đích. Không nên cấp `SELECT` và `MODIFY` trên toàn bộ keyspace nếu chỉ cần hai bảng cụ thể. Tương tự, thao tác xóa bảng ở cuối lộ trình cần phê duyệt và `DROP` thích hợp, có thể thực hiện bằng job bảo trì tách biệt.
+you must evaluate granting appropriate `SELECT`; writing to a target table requires `MODIFY` on that target table. Do not grant `SELECT` and `MODIFY` across the whole keyspace if only two specific tables are needed. Likewise, dropping an old table at the end of the lifecycle requires approval and appropriate `DROP` permission, potentially run by a separate maintenance job.
 
-Ngoài quyền, backfill cần quản lý throughput và paging: đọc theo partition/paging state thay vì giả định offset SQL, tránh vô tình tạo partition rất lớn; theo dõi consistency, timeout và retry để không gây áp lực lên cluster.
+Beyond permissions, backfills must manage throughput and paging: read by partition/paging state rather than assuming SQL offsets, avoid accidentally creating oversized partitions, and monitor consistency, timeouts, and retries so the cluster is not overloaded.
 
-## 8. Kiểm thử bảo mật phải chạy với authorization thật
+## 8. Security Tests Must Run Against Real Authorization
 
-### 8.1. Vì sao mock repository không kiểm chứng được quyền?
+### 8.1. Why Mock Repositories Cannot Verify Permissions
 
-Một bài test như:
+A test like:
 
 ```java
 when(repository.findByKeyCustomerId("KH-01"))
     .thenReturn(List.of(order));
 ```
 
-không đăng nhập vào Cassandra và không gửi CQL qua driver; nó không thể chứng minh `SELECT` được phép hay `CREATE TABLE` bị chặn.
+does not log in to Cassandra and does not send CQL through the driver; it cannot prove `SELECT` is allowed or `CREATE TABLE` is blocked.
 
-Một bộ kiểm thử bảo mật nên có Cassandra thật với authentication và authorization **được bật**. Testcontainers là lựa chọn khả thi để cô lập môi trường, nhưng **container Cassandra dùng cấu hình mặc định có thể không bật RBAC**. Cần khởi động cluster test với `PasswordAuthenticator`/`CassandraAuthorizer` và bootstrap role, keyspace, bảng theo một fixture được kiểm soát trước khi thử negative test. Nếu bỏ bước này, test thao tác bị cấm có thể chạy thành công và tạo cảm giác an toàn giả.
+A security test suite should run against real Cassandra with authentication and authorization **enabled**. Testcontainers is a viable option for isolating environments, but a **Cassandra container using default settings may not enable RBAC**. Start the test cluster with `PasswordAuthenticator`/`CassandraAuthorizer` and bootstrap roles, keyspaces, and tables via a controlled fixture before running negative tests. Skipping this step allows forbidden operations to succeed and creates a false sense of security.
 
-### 8.2. Ma trận kiểm thử tích hợp cho từng vai trò
+### 8.2. Integration Test Matrix by Role
 
-| Vai trò | Thao tác | Kết quả cần kiểm chứng |
+| Role | Operation | Expected Result to Verify |
 | --- | --- | --- |
-| Runtime read/write | `SELECT` đúng bảng | Thành công |
-| Runtime read/write | `INSERT` đúng bảng | Thành công |
-| Runtime read/write | `CREATE TABLE` trong keyspace test | Bị từ chối |
-| Runtime read/write | `ALTER TABLE`/`DROP TABLE` bảng fixture | Bị từ chối |
-| Runtime read/write | `SELECT` bảng nhạy cảm không được cấp | Bị từ chối |
-| Reader | `SELECT` bảng được cấp | Thành công |
-| Reader | `INSERT`/`DELETE` trên bảng được cấp đọc | Bị từ chối |
-| Test runner | Đọc/ghi và dọn fixture thuộc `commerce_it` | Thành công trong quyền đã định |
-| Test runner | Truy cập keyspace production | Bị từ chối/không tồn tại trong môi trường test |
-| Migrator | `CREATE`/`ALTER` schema test được phân quyền | Thành công |
-| Migrator | `DROP` nếu chưa được cấp | Bị từ chối |
+| Runtime read/write | `SELECT` on allowed table | Succeeds |
+| Runtime read/write | `INSERT` on allowed table | Succeeds |
+| Runtime read/write | `CREATE TABLE` in test keyspace | Denied |
+| Runtime read/write | `ALTER TABLE`/`DROP TABLE` on fixture table | Denied |
+| Runtime read/write | `SELECT` on ungranted sensitive table | Denied |
+| Reader | `SELECT` on granted table | Succeeds |
+| Reader | `INSERT`/`DELETE` on read-only granted table | Denied |
+| Test runner | Read/write and clean up fixtures in `commerce_it` | Succeeds within granted scope |
+| Test runner | Access production keyspace | Denied / does not exist in test environment |
+| Migrator | `CREATE`/`ALTER` on authorized test schema | Succeeds |
+| Migrator | `DROP` if not granted | Denied |
 
-Mỗi test cần kiểm tra **nguyên nhân** của thất bại. Câu lệnh có thể thất bại vì sai cú pháp, thiếu cột, kết nối hỏng hoặc sai datacenter; những lỗi đó không chứng minh phân quyền. Nếu driver trả lỗi authorization (chẳng hạn `UnauthorizedException`), kiểm tra cause chain phù hợp với phiên bản Spring Data và Cassandra Java Driver được dùng.
+Every test must verify the **cause** of failure. A statement can fail due to syntax errors, missing columns, broken connections, or a wrong datacenter; those errors do not prove authorization. When the driver returns an authorization error (such as `UnauthorizedException`), inspect the cause chain appropriate for your Spring Data and Cassandra Java Driver versions.
 
-### 8.3. Ví dụ test trực tiếp với `CqlSession`
+### 8.3. Example Testing Directly with `CqlSession`
 
-Ví dụ sau minh họa một phần kiểm thử với Java Driver 4, JUnit 5 và AssertJ. Session kết nối với một **cluster test riêng** đã có role `runtime_it`, chỉ được `SELECT`/`MODIFY` trên bảng `commerce_it.orders_by_customer`:
+The following example illustrates part of a test using Java Driver 4, JUnit 5, and AssertJ. The session connects to a **dedicated test cluster** where role `runtime_it` only has `SELECT`/`MODIFY` on `commerce_it.orders_by_customer`:
 
 ```java
 @Test
@@ -405,15 +405,15 @@ void runtimeRoleCannotCreateTable() {
 }
 ```
 
-Các import chính là `com.datastax.oss.driver.api.core.CqlSession`, `com.datastax.oss.driver.api.core.servererrors.UnauthorizedException`, `java.net.InetSocketAddress` và `org.assertj.core.api.Assertions.assertThatThrownBy`. Các biến `testHost`, `testPort`, `testDatacenter` và test credentials lấy từ fixture/cấu hình kiểm thử, không phải literal hardcoded trong mã nguồn.
+Main imports are `com.datastax.oss.driver.api.core.CqlSession`, `com.datastax.oss.driver.api.core.servererrors.UnauthorizedException`, `java.net.InetSocketAddress`, and `org.assertj.core.api.Assertions.assertThatThrownBy`. Variables `testHost`, `testPort`, `testDatacenter`, and test credentials come from test fixtures/config, not hardcoded source literals.
 
-Nếu test đi qua Spring Data Repository hoặc `CassandraTemplate`, framework có thể chuyển/bọc exception. Khi đó assertion cần duyệt `getCause()` để xác định lỗi authorization từ driver, thay vì kiểm tra trực tiếp lớp ngoài cùng.
+If the test goes through a Spring Data Repository or `CassandraTemplate`, the framework may translate/wrap the exception. In that case, assertions must walk `getCause()` to verify the driver's authorization error rather than checking only the outermost class.
 
-**Không chạy ví dụ với keyspace production.** Negative test DDL chỉ nên dùng tài nguyên test hoặc môi trường tích hợp. Mọi câu lệnh cố ý phá giới hạn quyền đều cần scope rõ ràng.
+**Never run this example against a production keyspace.** Negative DDL tests must use only test resources or integration environments. Every statement intentionally probing permission limits needs a clear scope.
 
-### 8.4. Test cả quyền được phép
+### 8.4. Also Test Allowed Permissions
 
-Chỉ kiểm tra “CREATE bị từ chối” là chưa đủ: role quá ít quyền cũng khiến tất cả request thực tế đều lỗi. Phải kiểm tra happy path:
+Checking only that "`CREATE` is denied" is not enough: an overly restricted role will also fail real requests. Always test the happy path:
 
 ```java
 @Test
@@ -431,33 +431,33 @@ void runtimeRoleCanReadItsAllowedTable() {
 }
 ```
 
-Trong test thực, helper `connectAsTestRuntimeRole()` phải tạo session với đúng credential đang kiểm tra; fixture cần chuẩn bị chính xác hai hàng thuộc partition `KH-01` trước khi chạy. Tương tự, test ghi cần `INSERT` bằng tham số bind và đọc lại để xác minh dữ liệu, không chỉ kết luận từ việc lệnh không ném exception.
+In a real test, the `connectAsTestRuntimeRole()` helper must build a session with the exact credentials under test; fixtures must seed two rows in partition `KH-01` beforehand. Similarly, write tests should `INSERT` with bound parameters and read back to verify the data, rather than concluding success merely because no exception was thrown.
 
-Câu truy vấn có partition key là một phần thiết kế test: nếu viết `SELECT * FROM table` rồi bị Cassandra từ chối vì cấu trúc truy vấn hoặc chi phí filtering, đó là **lỗi mẫu CQL**, không nhất thiết là lỗi permission.
+Having a partition key in the query is part of test design: if you write `SELECT * FROM table` and Cassandra rejects it due to query structure or filtering cost, that is a **CQL pattern error**, not necessarily a permission error.
 
-### 8.5. Test cô lập và giới hạn tác dụng phụ
+### 8.5. Test Isolation and Limiting Side Effects
 
-Khi chạy nhiều test song song:
+When running multiple tests in parallel:
 
-- Tạo keyspace/table fixture riêng theo suite hoặc giới hạn tính song song.
-- Không dùng `TRUNCATE` trên bất kỳ bảng nào ngoài môi trường kiểm thử. Nhớ rằng `MODIFY` có thể bao gồm `TRUNCATE`.
-- Chuẩn bị dữ liệu xác định, ít nhất hai partition nếu kiểm thử truy vấn theo khóa.
-- Tạo script bootstrap cấp quyền trước suite, không để test tùy ý kết nối bằng superuser.
-- Dọn tài nguyên bằng job có quyền và phạm vi riêng sau suite, không dùng lại tài khoản production.
+- Create dedicated fixture keyspaces/tables per suite or limit concurrency.
+- Never use `TRUNCATE` on any table outside a test environment. Remember that `MODIFY` may include `TRUNCATE`.
+- Seed deterministic data across at least two partitions when testing key-based queries.
+- Run a bootstrap script to provision permissions before the suite; do not let tests connect arbitrarily as superuser.
+- Clean up resources via a dedicated-scope job after the suite; never reuse production accounts.
 
-Điều này vừa bảo vệ dữ liệu vừa giúp test có kết quả ổn định. Với CI/CD, nên khóa quyền truy cập từ job test tới cluster production ngay ở mạng/secret provisioning, không chỉ dựa vào lời hứa của code test.
+This both protects data and keeps test results deterministic. In CI/CD, block test jobs from reaching production clusters at the network/secret-provisioning layer, not just by trusting test code.
 
-## 9. Quyền trên bảng không thay thế kiểm thử chống lộ dữ liệu giữa tenant
+## 9. Table Permissions Do Not Replace Cross-Tenant Data-Leak Testing
 
-Giả sử API có endpoint:
+Suppose an API exposes the endpoint:
 
 ```text
 GET /customers/KH-02/orders
 ```
 
-Tài khoản runtime được phép `SELECT` bảng `orders_by_customer`. Nếu người dùng chỉ sở hữu `KH-01` nhưng API lấy nguyên `KH-02` từ URL rồi truyền vào repository, Cassandra vẫn có thể trả dữ liệu KH-02 vì permission native là ở **bảng**, không tự giới hạn theo customer ID.
+The runtime account is allowed to `SELECT` from `orders_by_customer`. If a user only owns `KH-01`, yet the API takes `KH-02` straight from the URL and passes it to the repository, Cassandra can still return KH-02's data because native permissions operate at the **table** level, not per customer ID.
 
-Mẫu service an toàn hơn:
+A safer service pattern:
 
 ```java
 public List<OrderByCustomer> ordersForCurrentCustomer(
@@ -472,11 +472,11 @@ public List<OrderByCustomer> ordersForCurrentCustomer(
 }
 ```
 
-Ví dụ này dùng giao diện domain `AuthenticatedPrincipal` mang tính minh họa; hãy thay bằng principal/authorization service thực tế và xác định quyền tenant từ nguồn đã xác minh. Có thể bỏ hẳn `requestedCustomerId` từ input nếu API chỉ cho truy cập khách hàng hiện tại.
+This example uses an illustrative `AuthenticatedPrincipal` domain interface; replace it with your real principal/authorization service and derive tenant permissions from a verified source. You can omit `requestedCustomerId` from the input entirely if the API only serves the current customer.
 
-Cần test hai hướng: (1) user KH-01 đọc KH-01 thành công và (2) user KH-01 không đọc được KH-02. Đừng chỉ kiểm tra role Cassandra, vì cả hai request đều có thể đi qua cùng một tài khoản runtime hợp lệ.
+Test both directions: (1) user KH-01 succeeds reading KH-01, and (2) user KH-01 cannot read KH-02. Do not test only the Cassandra role, because both requests traverse the same valid runtime account.
 
-Đồng thời, giá trị `customer_id` cần được bind vào CQL; tránh ghép trực tiếp input:
+At the same time, `customer_id` must be bound in CQL; avoid direct string concatenation:
 
 ```java
 @Query("""
@@ -486,80 +486,80 @@ Cần test hai hướng: (1) user KH-01 đọc KH-01 thành công và (2) user K
 List<OrderByCustomer> findByCustomerId(String customerId);
 ```
 
-Bind parameter bảo vệ cấu trúc câu truy vấn; còn việc có được phép đọc customer ID đó hay không là trách nhiệm của application authorization.
+Parameter binding protects query structure; whether reading that customer ID is permitted remains the responsibility of application authorization.
 
-## 10. Những sự cố hay gặp và cách chẩn đoán
+## 10. Common Incidents and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hành động đúng |
+| Symptom | Causes to Check | Correct Action |
 | --- | --- | --- |
-| Kết nối lỗi sau khi bật xác thực | Username/password sai, role `LOGIN = false`, TLS hoặc local DC sai | Kiểm tra cấu hình driver và phiên đăng nhập bằng role tương ứng |
-| Kết nối được nhưng `SELECT` bị từ chối | Thiếu `SELECT` đúng table/keyspace, role grant không kế thừa như dự kiến | Kiểm tra `LIST ALL PERMISSIONS OF ...` và đường role |
-| Ứng dụng không khởi động sau thay schema | Runtime cố chạy DDL hoặc schema migration chưa hoàn tất | Giữ `schema-action: NONE`, chạy migration job riêng và kiểm tra schema |
-| Migrator tạo được bảng nhưng không backfill | Có `CREATE` nhưng thiếu `SELECT` nguồn hoặc `MODIFY` đích | Cấp quyền dữ liệu chính xác cho bước backfill |
-| Test “không được phép CREATE” lại thành công | Container test chưa bật CassandraAuthorizer; role đã được cấp quyền rộng | Kiểm tra RBAC backend và quyền effective |
-| Runtime ghi thất bại vì schema mới | Bảng/cột chưa triển khai, schema agreement chưa ổn hoặc lệch keyspace | Dừng rollout, đối chiếu CQL schema thực tế và migration history |
-| Chỉ một service lỗi sau rotation | Instance vẫn dùng secret cũ, pool chưa tái kết nối hoặc role cũ bị thu hồi quá sớm | Kiểm tra release, credential, reconnect và auth cache |
-| Truy vấn timeout dù có `SELECT` | Partition lớn, query sai thiết kế, consistency không đủ replica, paging/tải | Điều tra CQL/cluster/độ trễ, không cấp thêm quyền để “sửa” timeout |
-| Người dùng đọc nhầm tenant | API thiếu bước authorization theo tenant | Sửa kiểm tra quyền ở service và bổ sung test chéo tenant |
+| Connection fails after enabling auth | Wrong username/password, role has `LOGIN = false`, wrong TLS or local DC | Verify driver config and login session with the matching role |
+| Connects successfully but `SELECT` is denied | Missing `SELECT` on table/keyspace, role grant not inherited as expected | Check `LIST ALL PERMISSIONS OF ...` and role hierarchy |
+| App fails to start after schema change | Runtime tried to run DDL or schema migration has not finished | Keep `schema-action: NONE`, run dedicated migration job, and verify schema |
+| Migrator created table but cannot backfill | Has `CREATE` but lacks source `SELECT` or target `MODIFY` | Grant exact data permissions needed for the backfill step |
+| Test "cannot CREATE" unexpectedly passes | Test container lacks `CassandraAuthorizer`; role received broad grants | Inspect RBAC backend and effective permissions |
+| Runtime write fails on new schema | Table/column not deployed, schema agreement unstable, or keyspace mismatch | Halt rollout, compare actual CQL schema and migration history |
+| Only one service fails after rotation | Instance still uses old secret, pool did not reconnect, or old role revoked too soon | Check release, credentials, reconnect behavior, and auth cache |
+| Query times out despite having `SELECT` | Large partition, poorly designed query, insufficient replicas for consistency, paging/load | Investigate CQL/cluster/latency; never grant extra permissions to "fix" timeouts |
+| User reads wrong tenant | API missing tenant authorization step | Fix service-layer permission check and add cross-tenant tests |
 
-### Runbook khi release thất bại vì permission
+### Runbook When a Release Fails Due to Permissions
 
-1. **Khoanh vùng identity:** xác nhận instance đang dùng role nào và keyspace nào, qua cấu hình/metadata an toàn; không in password.
-2. **Tìm lỗi gốc:** phân biệt thất bại xác thực, bị từ chối quyền, sai CQL/schema và timeout; xem root cause của driver/Spring Data.
-3. **Kiểm tra quyền effective:** bằng kênh quản trị, xem quyền và role kế thừa của danh tính thực tế, không chỉ một câu `GRANT` trong script.
-4. **Đối chiếu migration:** schema mới đã được áp dụng trên đúng cluster? Có yêu cầu `CREATE/ALTER/SELECT/MODIFY` mới hay không?
-5. **Sửa đúng nơi:** nếu runtime cần một quyền dữ liệu hợp lệ, cập nhật cấp quyền hẹp và review; nếu runtime đang cố DDL, chuyển DDL sang migrator thay vì cấp `ALTER` cho runtime.
-6. **Xác minh:** chạy smoke test bằng chính role runtime, thử một truy vấn đọc/ghi đại diện và một thao tác DDL bị từ chối trong môi trường test.
-7. **Đóng sự cố:** theo dõi tỷ lệ lỗi, độ trễ, auth failures và audit trail; thu hồi quyền tạm nếu có.
+1. **Isolate the identity:** confirm which role and keyspace the failing instance uses via safe config/metadata; never print passwords.
+2. **Find the root cause:** distinguish auth failure, permission denial, invalid CQL/schema, and timeout; inspect the driver/Spring Data root cause.
+3. **Check effective permissions:** via an admin channel, inspect permissions and inherited roles of the actual identity, not just a single `GRANT` in a script.
+4. **Cross-check migrations:** has the new schema been applied to the right cluster? Are new `CREATE/ALTER/SELECT/MODIFY` permissions required?
+5. **Fix in the right place:** if runtime genuinely needs a valid data permission, add the narrow grant and review it; if runtime is attempting DDL, move DDL to the migrator instead of granting `ALTER` to runtime.
+6. **Verify:** run smoke tests as the actual runtime role, executing a representative read/write query and confirming a DDL operation is denied in a test environment.
+7. **Close the incident:** monitor error rates, latency, auth failures, and audit trails; revoke temporary permissions if any were used.
 
-**Không sửa sự cố bằng cách cấp superuser cho service.** Lỗi authorization là tín hiệu ranh giới bảo mật đang hoạt động; cần xác định thay đổi quyền nào thực sự hợp lệ theo thiết kế.
+**Never resolve an incident by granting superuser to a service.** Authorization errors signal that security boundaries are active; identify which permission change is genuinely valid by design.
 
-## 11. Bài tập tình huống
+## 11. Case Study Exercise
 
-Một team đang triển khai hai thay đổi:
+A team is deploying two changes:
 
-- Endpoint mới đọc danh sách đơn hàng từ bảng `commerce.orders_by_customer`; bảng đã tồn tại.
-- Release cần tạo `commerce.orders_by_status_day` để hỗ trợ truy vấn theo trạng thái/ngày, backfill dữ liệu từ bảng cũ và sau đó cập nhật luồng ghi.
+- A new endpoint reads order lists from `commerce.orders_by_customer`; the table already exists.
+- The release needs to create `commerce.orders_by_status_day` to support queries by status/day, backfill data from the old table, and then update the write path.
 
-Đề xuất ban đầu là cấp:
+An initial proposal suggests granting:
 
 ```sql
 GRANT ALL PERMISSIONS ON KEYSPACE commerce TO orders_runtime;
 ```
 
-Vì “như vậy sẽ không bị lỗi permission”.
+Because "that way there won't be permission errors."
 
-**Phân tích:** cách cấp này không phù hợp vì runtime nhận cả quyền schema và có thể truy cập rộng hơn phạm vi bảng cần thiết. Phân chia hợp lý hơn:
+**Analysis:** this grant is inappropriate because runtime receives schema permissions and broader access than the required tables. A better split:
 
-1. Runtime chỉ giữ `SELECT`/`MODIFY` trên những bảng thật sự dùng; cấp thêm quyền bảng mới sau khi có schema và trước khi release code đọc/ghi nó.
-2. Migration job có `CREATE` trên `commerce` và những quyền dữ liệu cụ thể để đọc bảng cũ, ghi bảng đích; chỉ có `ALTER` khi script cần.
-3. Backfill theo partition, giới hạn tốc độ, có checkpoint; xác minh số liệu và tính nhất quán trước khi chuyển đọc.
-4. Kiểm thử tích hợp phải chạy dưới role tương ứng, xác minh query theo partition key và paging của bảng mới.
-5. Quyền `DROP` trên bảng cũ chỉ được xem xét trong release dọn dẹp sau khi đã xác nhận không còn code sử dụng; không cấp quyền đó thường trực cho runtime.
+1. Runtime keeps only `SELECT`/`MODIFY` on the tables it actually uses; grant access to the new table after its schema exists and before releasing code that reads/writes it.
+2. The migration job holds `CREATE` on `commerce` plus the specific data permissions to read the old table and write the target table; grant `ALTER` only when the script needs it.
+3. Backfill partition by partition with rate limiting and checkpoints; verify counts and consistency before switching reads.
+4. Integration tests must run under the respective roles, verifying partition-key queries and paging on the new table.
+5. `DROP` permission on the old table is considered only in a cleanup release after confirming no code uses it; never grant it permanently to runtime.
 
-Khi hoàn tất, team vừa có cơ chế phân quyền rõ ràng vừa có lộ trình migration phù hợp mô hình Cassandra thiết kế bảng theo truy vấn.
+Once complete, the team has both clear permission boundaries and a migration path aligned with Cassandra's query-driven table design.
 
-## 12. Checklist bảo mật và phát hành
+## 12. Security and Release Checklist
 
-- [ ] Cluster thực sự bật authentication và authorization; đã kiểm tra bằng login role ít quyền.
-- [ ] Runtime, test và schema migration dùng danh tính/credential khác nhau.
-- [ ] Runtime không có `SUPERUSER`, `CREATE`, `ALTER`, `DROP` hoặc `AUTHORIZE`.
-- [ ] Quyền `SELECT`/`MODIFY` được giới hạn vào các bảng thực sự cần dùng.
-- [ ] Đã ghi nhận rằng `MODIFY` bao gồm cả những thao tác như `TRUNCATE`; có kiểm soát bổ sung ngoài RBAC.
-- [ ] Test runner chỉ truy cập keyspace/cluster test; test có authentication/authorization thật.
-- [ ] Migrator có quyền DDL theo mục tiêu, quyền dữ liệu backfill chỉ khi cần, và chỉ chạy trong pipeline được kiểm soát.
-- [ ] Spring Boot dùng `schema-action: NONE`, secret runtime lấy từ hệ thống quản lý bí mật và TLS xác minh server.
-- [ ] Có trình tự migration versioned, schema verification, compatibility, backfill, rollback/roll-forward theo từng bước.
-- [ ] Các test xác minh thao tác được phép **và** bị từ chối với loại lỗi đúng.
-- [ ] API kiểm tra quyền tenant/customer ngoài quyền Cassandra; tham số CQL được bind.
-- [ ] Có audit/monitoring cho thay đổi role, permission, schema, lỗi auth và hiệu năng.
-- [ ] Credential rotation được kiểm chứng bằng session mới, không chỉ bằng việc cập nhật secret.
-- [ ] Những quyền tạm thời được thu hồi sau migration; quyền effective được rà soát định kỳ.
+- [ ] Cluster truly enables authentication and authorization; verified using a low-privilege login role.
+- [ ] Runtime, testing, and schema migration use separate identities/credentials.
+- [ ] Runtime does not have `SUPERUSER`, `CREATE`, `ALTER`, `DROP`, or `AUTHORIZE`.
+- [ ] `SELECT`/`MODIFY` permissions are scoped to only the tables actually required.
+- [ ] Noted that `MODIFY` covers operations such as `TRUNCATE`; extra non-RBAC safeguards exist.
+- [ ] Test runner accesses only test keyspaces/clusters; tests run with real authentication/authorization.
+- [ ] Migrator holds targeted DDL permissions, backfill data permissions only when required, and runs only inside a controlled pipeline.
+- [ ] Spring Boot sets `schema-action: NONE`, runtime secrets come from a secret manager, and TLS verifies the server.
+- [ ] Versioned migration workflow includes schema verification, compatibility, backfill, and step-by-step rollback/roll-forward.
+- [ ] Tests verify allowed **and** denied operations with the right exception types.
+- [ ] API checks tenant/customer permissions in addition to Cassandra permissions; CQL parameters are bound.
+- [ ] Auditing/monitoring covers role, permission, and schema changes, auth failures, and performance.
+- [ ] Credential rotation is verified with a new session, not merely by updating the secret store.
+- [ ] Temporary permissions are revoked after migration; effective permissions are reviewed periodically.
 
-## 13. Tài liệu chính thức để đối chiếu phiên bản
+## 13. Official Documentation for Version Reference
 
-- [Apache Cassandra — Database Roles và CQL permission](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/security.html): cú pháp `CREATE ROLE`, `GRANT`, `REVOKE`, phạm vi tài nguyên và vai trò kế thừa.
-- [Apache Cassandra — Security Operations](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/security.html): cấu hình authenticator/authorizer và những lưu ý khi bật RBAC trên cluster.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `spring.cassandra.username`, `password`, `schema-action`, SSL và các cấu hình kết nối.
+- [Apache Cassandra — Database Roles and CQL Permissions](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/security.html): syntax for `CREATE ROLE`, `GRANT`, `REVOKE`, resource scopes, and inherited roles.
+- [Apache Cassandra — Security Operations](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/security.html): authenticator/authorizer configuration and operational notes when enabling RBAC on a cluster.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `spring.cassandra.username`, `password`, `schema-action`, SSL, and connection properties.
 
-**Ghi nhớ:** với **Spring Data Cassandra**, “ứng dụng kết nối được” chỉ chứng minh phiên đăng nhập tồn tại; “được đọc/ghi bảng” là permission Cassandra; “được đọc đơn hàng của khách hàng nào” là quyền nghiệp vụ. Tách tài khoản runtime, kiểm thử và di trú lược đồ giúp giới hạn tác động của mỗi loại thao tác. Khi kết hợp RBAC đúng phạm vi, secret/TLS, kiểm thử tích hợp có authorization thật và pipeline migration theo thiết kế bảng truy vấn, dịch vụ vừa an toàn hơn vừa dễ vận hành khi schema thay đổi.
+**Remember:** with **Spring Data Cassandra**, "the application can connect" only proves a login session exists; "can read/write a table" is a Cassandra permission; "can read a specific customer's orders" is a business permission. Separating runtime, testing, and schema migration accounts limits the blast radius of each workload. Combining properly scoped RBAC, secrets/TLS, integration tests against real authorization, and migration pipelines aligned with query-driven table design makes your service both safer and easier to operate as schemas evolve.

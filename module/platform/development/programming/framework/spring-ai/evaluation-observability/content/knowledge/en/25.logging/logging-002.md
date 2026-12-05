@@ -1,89 +1,89 @@
-# Ghi sự kiện nghiệp vụ, cấu hình và lỗi có thể xử lý
+# Logging Business Events, Configuration, and Actionable Errors
 
-Một evaluation run của ứng dụng Spring AI kết thúc với 12 case thất bại. Dashboard chỉ cho biết tỷ lệ lỗi tăng, còn log ghi những dòng chung chung như “Request failed” hoặc “Invalid response”. Người trực vận hành không biết case nào bị ảnh hưởng, lỗi xảy ra ở retrieval hay model, có thể retry hay phải can thiệp cấu hình, và ai cần xử lý tiếp theo.
+An evaluation run of a Spring AI application finishes with 12 failed cases. The dashboard only shows that the error rate increased, while the logs record generic lines like “Request failed” or “Invalid response”. The on-call operator does not know which cases were affected, whether the error occurred during retrieval or the model call, whether it can be retried or requires a configuration fix, or who needs to handle it next.
 
-Một hệ thống logging tốt cần ghi lại ba nhóm thông tin có ý nghĩa khác nhau: **sự kiện nghiệp vụ** mô tả trạng thái và quyết định của ứng dụng; **sự kiện cấu hình** giải thích hệ thống đang chạy với thiết lập nào và thiết lập đó thay đổi ra sao; **sự kiện lỗi có thể xử lý** cho biết điều gì hỏng, mức độ ảnh hưởng và bước tiếp theo cần thực hiện.
+A solid logging system needs to record three distinct categories of meaningful information: **business events** describing application state and decisions; **configuration events** explaining which settings the system is running with and how those settings change; and **actionable error events** indicating what broke, the severity of impact, and what next step should be taken.
 
-Với Spring AI, ba nhóm này giúp nối kết quả đánh giá với prompt/model/pipeline version, theo dõi việc kích hoạt cấu hình, giải thích tool authorization, phân loại provider errors và đưa cảnh báo tới đúng người xử lý. Log phải có cấu trúc và correlation IDs, nhưng không nên trở thành nơi lưu raw prompt, secrets hoặc toàn bộ payload của người dùng.
+With Spring AI, these three categories help link evaluation results to prompt/model/pipeline versions, track configuration activations, explain tool authorizations, classify provider errors, and route alerts to the right owners. Logs must be structured and include correlation IDs, without becoming a place to store raw prompts, secrets, or full user payloads.
 
-Bài học thuộc module **SPRING_AI_EVALUATION_OBSERVABILITY**. Nội dung tập trung vào thiết kế event contract, ghi nhận business lifecycle, cấu hình hiệu lực, error taxonomy, retry semantics, outbox, Spring Boot/SLF4J và kiểm thử. Các ví dụ sử dụng Java và Spring theo hướng trung lập với provider; tên property hoặc event schema là quy ước của ứng dụng mẫu, không phải API bắt buộc của Spring AI.
+This lesson belongs to the **SPRING_AI_EVALUATION_OBSERVABILITY** module. It focuses on event contract design, recording business lifecycles, effective configuration, error taxonomy, retry semantics, outbox patterns, Spring Boot/SLF4J, and testing. Examples use Java and Spring in a provider-neutral way; property names and event schemas are sample application conventions, not mandatory Spring AI APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt business event, diagnostic log, configuration event, audit event, metric và trace.
-2. Thiết kế event envelope có event ID, schema version, timestamp, producer và correlation metadata.
-3. Ghi lại các chuyển trạng thái nghiệp vụ của evaluation run, case, prompt rollout và tool operation.
-4. Phân biệt log để quan sát với event cần lưu bền vững và phát cho consumer.
-5. Dùng transactional outbox để tránh mất business event khi transaction commit.
-6. Ghi nhận cấu hình khởi động và cấu hình thay đổi mà không lộ secret.
-7. Phân biệt desired configuration với effective configuration thực sự đang chạy.
-8. Xây error taxonomy có severity, stage, retry disposition và operator action.
-9. Phân loại lỗi transient, permanent, quota, authorization, timeout và unknown outcome.
-10. Thiết kế log an toàn bằng SLF4J, Logback và allowlisted fields.
-11. Nối event với run/case/attempt, trace ID, span ID và evidence reference.
-12. Kiểm thử event schema, redaction, outbox idempotency và error classification.
-13. Tạo quy trình điều tra có thể chuyển từ log tới hành động xử lý cụ thể.
+1. Distinguish between business events, diagnostic logs, configuration events, audit events, metrics, and traces.
+2. Design an event envelope with event ID, schema version, timestamp, producer, and correlation metadata.
+3. Record business state transitions for evaluation runs, cases, prompt rollouts, and tool operations.
+4. Distinguish logs for observability from events that must be persisted durably and emitted to consumers.
+5. Use a transactional outbox to prevent losing business events when transactions commit.
+6. Record startup configuration and configuration changes without leaking secrets.
+7. Distinguish desired configuration from the effective configuration actually running.
+8. Build an error taxonomy with severity, stage, retry disposition, and operator action.
+9. Classify transient, permanent, quota, authorization, timeout, and unknown outcome errors.
+10. Design safe logs using SLF4J, Logback, and allowlisted fields.
+11. Link events with run/case/attempt, trace ID, span ID, and evidence references.
+12. Test event schemas, redaction, outbox idempotency, and error classification.
+13. Establish an investigation workflow that leads from logs to concrete remediation actions.
 
-## 2. Bốn loại sự kiện cần phân biệt
+## 2. Four Event Categories to Distinguish
 
-Từ “event” thường được dùng cho nhiều loại dữ liệu. Nếu không phân biệt mục đích, nhóm phát triển dễ dùng log thay message queue, dùng metric thay business history hoặc coi một lỗi chất lượng là lỗi kỹ thuật.
+The word “event” is often used for many kinds of data. Without distinguishing their purpose, teams easily misuse logs as message queues, metrics as business history, or treat quality failures as technical errors.
 
-| Loại | Mục đích | Ví dụ | Cách lưu phù hợp |
+| Type | Purpose | Example | Appropriate Storage |
 | --- | --- | --- | --- |
-| Diagnostic log | Giải thích một thao tác nội bộ | Vector search mất 120 ms | Log backend |
-| Business event | Ghi một sự kiện nghiệp vụ đã xảy ra | Evaluation run hoàn tất | Event store/outbox hoặc domain event pipeline |
-| Configuration event | Ghi cấu hình được nạp/thay đổi | Prompt release v8 được kích hoạt | Audit/config event store và structured log |
-| Error event | Ghi sự cố và hướng xử lý | Provider trả 429, có thể retry sau 2 giây | Structured log, error stream hoặc incident system |
-| Audit event | Chứng minh một hành động nhạy cảm/được kiểm soát | Người có quyền phê duyệt prompt release | Kho audit có quyền và retention riêng |
+| Diagnostic log | Explain an internal operation | Vector search took 120 ms | Log backend |
+| Business event | Record a business fact that occurred | Evaluation run completed | Event store/outbox or domain event pipeline |
+| Configuration event | Record configuration loaded/changed | Prompt release v8 activated | Audit/config event store and structured log |
+| Error event | Record an incident and how to handle it | Provider returned 429, retryable after 2 seconds | Structured log, error stream, or incident system |
+| Audit event | Prove a sensitive/controlled action | Authorized user approved prompt release | Audit store with separate permissions and retention |
 
-Metrics và traces là hai loại telemetry khác:
+Metrics and traces are two other telemetry types:
 
-- Metric tổng hợp số lượng, tỷ lệ, histogram hoặc trạng thái theo thời gian.
-- Trace mô tả request đi qua các operation và spans nào.
-- Event/log ghi lại một sự kiện cụ thể và metadata để điều tra.
+- Metrics aggregate counts, rates, histograms, or statuses over time.
+- Traces describe which operations and spans a request passed through.
+- Events/logs record a specific occurrence and metadata for investigation.
 
-### 2.1. Business event khác log message
+### 2.1. Business Events vs. Log Messages
 
-Một business event mô tả sự thật đã xảy ra trong domain, ví dụ EvaluationRunCompleted. Consumer có thể dùng nó để cập nhật report, gửi thông báo hoặc kích hoạt bước tiếp theo.
+A business event describes a fact that occurred in the domain, such as EvaluationRunCompleted. Consumers can use it to update reports, send notifications, or trigger the next step.
 
-Một log message như “Finished evaluation run” chỉ là thông tin chẩn đoán. Nó có thể bị sampling, hết retention hoặc mất khi log collector gặp sự cố. Không dùng log message làm hợp đồng tích hợp giữa các service.
+A log message like “Finished evaluation run” is merely diagnostic information. It may be sampled, expire per retention, or be lost if the log collector fails. Do not use log messages as integration contracts between services.
 
-### 2.2. Error event không phải lúc nào cũng là business event
+### 2.2. Error Events Are Not Always Business Events
 
-Một case có verdict FAIL là kết quả đánh giá hợp lệ. Một tool authorization DENY có thể là hành vi bảo mật đúng. Provider timeout là lỗi kỹ thuật. Ba trường hợp này không nên được gộp thành một event ERROR duy nhất.
+A case with a FAIL verdict is a valid evaluation result. A tool authorization DENY can be proper security behavior. A provider timeout is a technical failure. These three scenarios should not be collapsed into a single ERROR event.
 
-Tách outcome theo ý nghĩa:
+Separate outcomes by meaning:
 
-- execution outcome: thao tác có hoàn tất hay không.
-- business outcome: trạng thái nghiệp vụ đã đạt tới đâu.
-- quality verdict: nội dung AI PASS/FAIL/NOT_EVALUATED.
+- execution outcome: whether the operation completed.
+- business outcome: what business state was reached.
+- quality verdict: AI content PASS/FAIL/NOT_EVALUATED.
 - security decision: ALLOW/DENY.
-- technical failure: lỗi hệ thống hoặc dependency.
+- technical failure: system or dependency error.
 
-## 3. Event envelope thống nhất
+## 3. Unified Event Envelope
 
-Mỗi event nên có một envelope chung để consumer biết ai tạo, tạo khi nào, thuộc luồng nào và cần diễn giải theo schema version nào.
+Every event should share a common envelope so consumers know who produced it, when it occurred, which flow it belongs to, and which schema version to parse it with.
 
-| Field | Kiểu | Ý nghĩa |
+| Field | Type | Meaning |
 | --- | --- | --- |
-| eventId | UUID/ULID | Định danh duy nhất của event |
-| eventName | string | Tên event ổn định |
-| eventVersion | integer | Version của schema |
-| occurredAt | timestamp UTC | Thời điểm sự kiện thực sự xảy ra |
-| recordedAt | timestamp UTC | Thời điểm hệ thống ghi nhận |
-| producer | string | Service/component phát event |
-| environment | string | Môi trường chạy |
-| subjectType | string | Loại aggregate/entity liên quan |
-| subjectId | string | ID của aggregate/entity |
-| runId/caseId/attemptId | string | Correlation nghiệp vụ nếu có |
-| traceId/spanId | string | Distributed tracing context nếu có |
-| causationId | string | Event/command trực tiếp gây ra event này |
-| correlationId | string | Nhóm các message cùng một workflow |
-| payload | object | Dữ liệu nghiệp vụ đã được allowlist |
+| eventId | UUID/ULID | Unique identifier of the event |
+| eventName | string | Stable event name |
+| eventVersion | integer | Schema version |
+| occurredAt | timestamp UTC | When the event actually occurred |
+| recordedAt | timestamp UTC | When the system persisted it |
+| producer | string | Service/component emitting the event |
+| environment | string | Runtime environment |
+| subjectType | string | Related aggregate/entity type |
+| subjectId | string | ID of the aggregate/entity |
+| runId/caseId/attemptId | string | Business correlation if applicable |
+| traceId/spanId | string | Distributed tracing context if available |
+| causationId | string | Event/command that directly caused this event |
+| correlationId | string | Groups messages within the same workflow |
+| payload | object | Allowlisted business data |
 
-Ví dụ envelope:
+Envelope example:
 
 ~~~json
 {
@@ -109,60 +109,60 @@ Ví dụ envelope:
 }
 ~~~
 
-Giá trị minh họa. Không phải mọi event đều cần đủ mọi field. Schema có thể cho phép trace IDs vắng mặt nếu tracing không được bật hoặc event được tạo ngoài request context. Không tự tạo trace ID giả để lấp field.
+Values are illustrative. Not every event requires every field. The schema may allow trace IDs to be absent if tracing is disabled or the event is emitted outside a request context. Do not fabricate trace IDs to fill fields.
 
-### 3.1. occurredAt và recordedAt
+### 3.1. occurredAt and recordedAt
 
-occurredAt mô tả lúc domain event xảy ra; recordedAt mô tả lúc event được ghi vào store hoặc broker. Hai thời điểm có thể khác nhau khi outbox dispatcher chạy trễ hoặc event được replay.
+occurredAt captures when the domain event happened; recordedAt captures when the event was written to a store or broker. The two timestamps can differ if the outbox dispatcher runs with delay or an event is replayed.
 
-Dùng timestamp UTC và đồng bộ clock giữa các node. Nếu cần thứ tự trong cùng aggregate, dùng aggregate sequence/version; không chỉ dựa vào timestamp vì clock skew và concurrency có thể đảo thứ tự.
+Use UTC timestamps and synchronize clocks across nodes. If ordering within an aggregate matters, use aggregate sequence/version numbers; do not rely solely on timestamps because clock skew and concurrency can invert order.
 
-### 3.2. eventId và idempotency
+### 3.2. eventId and Idempotency
 
-eventId phải ổn định khi cùng một outbox record được publish lại. Consumer dùng eventId để chống xử lý trùng. Nếu producer tạo event mới cho cùng một business transition, eventId mới là hợp lý; idempotency key của command/operation là khái niệm riêng.
+eventId must remain stable when the same outbox record is republished. Consumers use eventId for deduplication. If a producer creates a new event for the same business transition, a new eventId makes sense; a command/operation idempotency key is a separate concept.
 
-### 3.3. Event version
+### 3.3. Event Version
 
-Thêm field optional tương thích thường không cần đổi major event version nếu contract cho phép. Đổi type, đổi semantics hoặc xóa required field là breaking change; tạo version mới và có kế hoạch chuyển consumer.
+Adding backward-compatible optional fields usually does not require bumping the major event version if the contract permits. Changing types, altering semantics, or removing required fields are breaking changes; create a new version and plan consumer migration.
 
-Không giữ version cũ nhưng âm thầm đổi ý nghĩa của status hoặc timestamp.
+Never keep an old version while silently changing the meaning of status or timestamps.
 
-## 4. Đặt tên business event theo sự thật đã xảy ra
+## 4. Naming Business Events After Facts That Occurred
 
-Tên event nên diễn tả sự kiện đã xảy ra, thường dùng past tense hoặc dạng completed/activated/denied. Tránh tên mơ hồ như process, update hoặc doAction.
+Event names should describe facts that have happened, typically using past tense or forms like completed/activated/denied. Avoid vague names like process, update, or doAction.
 
-Ví dụ cho hệ thống evaluation:
+Examples for an evaluation system:
 
-| Event name | Sự thật được ghi nhận |
+| Event name | Fact Recorded |
 | --- | --- |
-| evaluation.run.started | Một run đã bắt đầu |
-| evaluation.case.started | Một case attempt đã bắt đầu |
-| evaluation.case.completed | Case execution đã kết thúc |
-| evaluation.verdict.recorded | Một evaluator verdict đã được lưu |
-| evaluation.report.published | Report artifact đã được phát hành |
-| prompt.version.activated | Prompt version mới đã được kích hoạt |
-| model.route.changed | Model routing policy đã đổi |
-| tool.authorization.denied | Một tool operation bị từ chối |
-| tool.operation.reconciled | Unknown outcome đã được đối soát |
-| evaluation.run.cancelled | Run đã bị hủy |
+| evaluation.run.started | A run has started |
+| evaluation.case.started | A case attempt has started |
+| evaluation.case.completed | Case execution has finished |
+| evaluation.verdict.recorded | An evaluator verdict has been saved |
+| evaluation.report.published | Report artifact has been published |
+| prompt.version.activated | A new prompt version has been activated |
+| model.route.changed | Model routing policy has changed |
+| tool.authorization.denied | A tool operation was denied |
+| tool.operation.reconciled | An unknown outcome has been reconciled |
+| evaluation.run.cancelled | Run was cancelled |
 
-### 4.1. Không ghi ý định thành sự thật
+### 4.1. Do Not Record Intent as Fact
 
-evaluation.run.started chỉ phát sau khi run được tạo và chuyển sang trạng thái bắt đầu theo domain contract. evaluation.report.published chỉ phát sau khi report artifact đã được persist và có thể truy cập theo policy.
+evaluation.run.started is emitted only after the run is created and transitioned into the started state per the domain contract. evaluation.report.published is emitted only after the report artifact has been persisted and made accessible per policy.
 
-Nếu thao tác mới được yêu cầu nhưng chưa thực hiện, dùng command/request event hoặc log nhận yêu cầu. Đừng phát event completed trước khi transaction hoặc side effect hoàn tất.
+If an operation has only been requested but not executed yet, use a command/request event or a request-received log. Never emit a completed event before the transaction or side effect finishes.
 
-### 4.2. Event payload tối thiểu
+### 4.2. Minimal Event Payload
 
-Một business event chỉ nên chứa dữ liệu consumer cần. Ví dụ evaluation.verdict.recorded cần run/case/attempt IDs, metric name, status, rubric version, judge version và evidence refs đã được phép. Không cần nhúng toàn bộ prompt, answer hay context vào broker message.
+A business event should only contain data consumers need. For example, evaluation.verdict.recorded needs run/case/attempt IDs, metric name, status, rubric version, judge version, and permitted evidence refs. There is no need to embed full prompts, answers, or context in broker messages.
 
-### 4.3. Một verdict mới không ghi đè verdict cũ
+### 4.3. A New Verdict Does Not Overwrite an Old Verdict
 
-Nếu judge/rubric thay đổi và chấm lại answer, tạo evaluation ID và verdict event mới. Event history phải giữ được verdict trước đó để giải thích report đã phát hành.
+If the judge/rubric changes and an answer is re-scored, create a new evaluation ID and verdict event. Event history must retain the previous verdict to explain previously published reports.
 
-## 5. Luồng event trong một ứng dụng Spring AI
+## 5. Event Flow in a Spring AI Application
 
-Một pipeline evaluation có thể tạo diagnostic logs, metrics, traces, evidence artifacts và business events cùng lúc.
+An evaluation pipeline can simultaneously produce diagnostic logs, metrics, traces, evidence artifacts, and business events.
 
 ~~~mermaid
 flowchart TD
@@ -184,21 +184,21 @@ flowchart TD
     I --> M["Reporting / notification / workflow"]
 ~~~
 
-Sơ đồ minh họa kiến trúc logic. Một ứng dụng đơn giản có thể chưa cần broker; outbox/event store vẫn giúp phân biệt durable business history với diagnostic logs.
+This diagram illustrates the logical architecture. A simple application might not need a broker yet; an outbox/event store still helps separate durable business history from diagnostic logs.
 
-### 5.1. Diagnostic log có thể best-effort
+### 5.1. Diagnostic Logs Can Be Best-Effort
 
-Log như “retrieval completed in 46 ms” phục vụ điều tra. Nếu log collector tạm thời không nhận được record, business transaction vẫn có thể thành công. Metrics/traces cũng có export pipeline và sampling riêng.
+Logs like “retrieval completed in 46 ms” serve investigation. If the log collector temporarily misses a record, the business transaction can still succeed. Metrics/traces also have their own export pipelines and sampling.
 
-### 5.2. Business event cần durability theo hợp đồng
+### 5.2. Business Events Need Contracted Durability
 
-Nếu consumer phải biết run nào đã hoàn tất, event không được mất chỉ vì log sink down. Ghi event cùng transaction với thay đổi trạng thái, thường qua transactional outbox. Nếu event chỉ là local UI notification không quan trọng, in-memory Spring application event có thể đủ; phải xác định rõ guarantee.
+If consumers must know which runs completed, events must not be lost simply because a log sink is down. Write the event in the same transaction as the state change, typically via a transactional outbox. If an event is just an unimportant local UI notification, an in-memory Spring application event may suffice; clearly define the guarantee.
 
-## 6. Các business events quan trọng của evaluation workflow
+## 6. Key Business Events in an Evaluation Workflow
 
-### 6.1. Run lifecycle
+### 6.1. Run Lifecycle
 
-Các event run thường gồm:
+Run events typically include:
 
 - evaluation.run.created
 - evaluation.run.started
@@ -208,13 +208,13 @@ Các event run thường gồm:
 - evaluation.run.failed
 - evaluation.run.cancelled
 
-Payload nên chứa run ID, suite/dataset snapshot, run type, selected case count, initiator/service actor, started/ended timestamps, outcome và report ref khi có.
+Payloads should contain run ID, suite/dataset snapshot, run type, selected case count, initiator/service actor, started/ended timestamps, outcome, and report ref when available.
 
-Không ghi toàn bộ dataset vào event. Dùng immutable dataset snapshot reference/version.
+Do not include the entire dataset in the event. Use an immutable dataset snapshot reference/version.
 
-### 6.2. Case lifecycle
+### 6.2. Case Lifecycle
 
-Một case có thể retry nhiều lần. Event cần phân biệt case ID với attempt ID:
+A case may be retried multiple times. Events must distinguish case ID from attempt ID:
 
 ~~~json
 {
@@ -236,31 +236,31 @@ Một case có thể retry nhiều lần. Event cần phân biệt case ID với
 }
 ~~~
 
-Case execution completed nhưng quality FAIL là một trạng thái hợp lệ. Không phát evaluation.case.failed chỉ vì nội dung answer không đạt rubric.
+Case execution completed with quality FAIL is a valid state. Do not emit evaluation.case.failed merely because the answer content did not satisfy the rubric.
 
-### 6.3. Prompt/model rollout
+### 6.3. Prompt/Model Rollout
 
-Khi prompt version hoặc model routing thay đổi, ghi:
+When a prompt version or model routing changes, record:
 
-- Version cũ và mới (hoặc fingerprint).
-- Environment/tenant/scope áp dụng.
-- Người hoặc service khởi tạo thay đổi.
-- Approval/change request reference nếu có.
-- Thời điểm effective.
-- Kết quả validation/activation.
-- Rollback event nếu thay đổi bị đảo ngược.
+- Old and new versions (or fingerprints).
+- Target environment/tenant/scope.
+- User or service initiating the change.
+- Approval/change request reference if any.
+- Effective timestamp.
+- Validation/activation result.
+- Rollback event if the change is reverted.
 
-Không ghi raw prompt vào event. Dùng prompt artifact ref/digest, access policy và version.
+Do not put raw prompts in the event. Use prompt artifact ref/digest, access policy, and version.
 
-### 6.4. Tool operation
+### 6.4. Tool Operation
 
-Tool calling có thể tạo side effect. Business event nên ghi operation ID, tool name/schema version, authorization decision, idempotency reference, backend result status và reconciliation state. Arguments nhạy cảm phải được redact hoặc lưu trong secure evidence store.
+Tool calling can produce side effects. Business events should record operation ID, tool name/schema version, authorization decision, idempotency reference, backend result status, and reconciliation state. Sensitive arguments must be redacted or stored in a secure evidence store.
 
-## 7. Spring ApplicationEventPublisher và giới hạn của in-memory events
+## 7. Spring ApplicationEventPublisher and Limits of In-Memory Events
 
-Spring cung cấp ApplicationEventPublisher để một component phát application event cho listener trong cùng application context.
+Spring provides ApplicationEventPublisher for a component to publish application events to listeners within the same application context.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Instant;
@@ -299,13 +299,13 @@ public class EvaluationRunService {
 }
 ~~~
 
-Đây là ví dụ local event đơn giản. ApplicationEventPublisher không tự tạo durable queue, không đảm bảo consumer khác service nhận event và không tự cung cấp replay sau process crash.
+This is a simple local event example. ApplicationEventPublisher does not create a durable queue, guarantee delivery to consumers in other services, or provide replay after a process crash.
 
-### 7.1. Transaction-bound listener
+### 7.1. Transaction-Bound Listeners
 
-Nếu listener cần chạy sau khi transaction commit, có thể dùng @TransactionalEventListener với phase AFTER_COMMIT. Cách này tránh listener chạy trước khi transaction commit thành công, nhưng event in-memory vẫn có thể mất nếu process dừng sau commit trước khi listener thực thi.
+If a listener needs to run after a transaction commits, you can use @TransactionalEventListener with phase AFTER_COMMIT. This avoids running the listener before the transaction commits, but an in-memory event can still be lost if the process stops after commit before the listener executes.
 
-Ví dụ listener chỉ cập nhật projection sau khi transaction của service commit:
+Example listener that only updates a projection after the service transaction commits:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -327,25 +327,25 @@ public class EvaluationProjectionListener {
 }
 ~~~
 
-Với event quan trọng, transactional outbox là lựa chọn bền vững hơn.
+For critical events, a transactional outbox is the more durable choice.
 
-### 7.2. Không thực hiện side effect nặng trong transaction
+### 7.2. Do Not Perform Heavy Side Effects Inside a Transaction
 
-Không gọi provider, gửi email hoặc publish HTTP request dài bên trong database transaction chỉ để phát event. Transaction kéo dài sẽ giữ lock/connection và có thể rollback DB trong khi side effect bên ngoài đã thành công.
+Do not call providers, send emails, or issue long HTTP requests inside a database transaction just to emit events. Long-running transactions hold locks/connections and may roll back the DB after an external side effect has already succeeded.
 
-Persist business state + outbox record trong một transaction ngắn; dispatcher thực hiện publish sau commit.
+Persist business state + outbox record in a short transaction; have the dispatcher publish after commit.
 
-## 8. Transactional outbox: không để event biến mất sau commit
+## 8. Transactional Outbox: Never Lose Events After Commit
 
-Vấn đề dual-write xảy ra khi service vừa commit database vừa publish message tới broker:
+The dual-write problem occurs when a service both commits to a database and publishes a message to a broker:
 
-1. DB commit thành công.
-2. Process crash trước khi publish.
-3. Consumer không nhận event dù trạng thái đã đổi.
+1. DB commit succeeds.
+2. Process crashes before publishing.
+3. Consumers never receive the event even though state changed.
 
-Đảo thứ tự cũng có vấn đề: publish thành công rồi DB rollback sẽ phát một event cho trạng thái chưa tồn tại.
+Reversing the order has issues too: a successful publish followed by a DB rollback emits an event for a state that does not exist.
 
-Transactional outbox ghi business state và event record trong cùng một database transaction. Một dispatcher đọc outbox và publish sau commit.
+A transactional outbox writes business state and the event record in the same database transaction. A dispatcher reads the outbox and publishes after commit.
 
 ~~~mermaid
 sequenceDiagram
@@ -365,7 +365,7 @@ sequenceDiagram
     C->>C: Deduplicate by eventId
 ~~~
 
-### 8.1. Bảng outbox gợi ý
+### 8.1. Suggested Outbox Table
 
 ~~~sql
 CREATE TABLE event_outbox (
@@ -388,64 +388,64 @@ CREATE INDEX idx_outbox_pending
     ON event_outbox (publish_status, next_attempt_at, created_at);
 ~~~
 
-Schema minh họa. Với PostgreSQL có thể dùng JSONB; với database khác chọn kiểu phù hợp. Không đưa secrets hoặc raw prompts vào payload_json.
+Schema is illustrative. With PostgreSQL you can use JSONB; choose an appropriate type for other databases. Do not put secrets or raw prompts into payload_json.
 
-### 8.2. Publish ít nhất một lần và consumer idempotent
+### 8.2. At-Least-Once Publishing and Idempotent Consumers
 
-Outbox dispatcher có thể publish thành công rồi crash trước khi đánh dấu row PUBLISHED. Khi chạy lại, nó publish lần nữa. Vì vậy, outbox thường cung cấp at-least-once delivery; consumer phải deduplicate bằng eventId hoặc xử lý idempotent.
+An outbox dispatcher may publish successfully and crash before marking the row PUBLISHED. On restart, it publishes again. Therefore, an outbox typically provides at-least-once delivery; consumers must deduplicate by eventId or handle messages idempotently.
 
-Không tuyên bố exactly-once chỉ vì có transaction. Exactly-once end-to-end phụ thuộc broker, consumer transaction và side effects; thường vẫn cần idempotency.
+Do not claim exactly-once merely because a transaction is used. End-to-end exactly-once depends on the broker, consumer transactions, and side effects; idempotency is usually still required.
 
-### 8.3. Ordering theo aggregate
+### 8.3. Ordering by Aggregate
 
-Nếu thứ tự event quan trọng, lưu aggregate version/sequence và đảm bảo dispatcher/consumer xử lý đúng thứ tự trong cùng aggregate. Không giả định nhiều worker poll song song sẽ tự giữ ordering.
+If event order matters, store an aggregate version/sequence and ensure the dispatcher/consumer processes events in order within the same aggregate. Do not assume multiple concurrent polling workers preserve ordering automatically.
 
-### 8.4. Retention và cleanup
+### 8.4. Retention and Cleanup
 
-Chỉ xóa outbox rows đã publish và hết retention theo policy. Giữ đủ metadata để đối soát và replay nếu yêu cầu nghiệp vụ cần. Event store, broker retention và audit store có thể có thời hạn khác nhau.
+Only delete outbox rows that are published and past retention per policy. Retain enough metadata for reconciliation and replay if business requirements demand it. Event stores, broker retention, and audit stores may have different retention periods.
 
-## 9. Ghi cấu hình khởi động và cấu hình hiệu lực
+## 9. Logging Startup Configuration and Effective Configuration
 
-Một ứng dụng Spring AI có thể dùng cấu hình từ application.yaml, profile, environment variables, command-line args, secret manager hoặc config server. Giá trị hiệu lực thường là kết quả của precedence giữa các property sources.
+A Spring AI application may pull configuration from application.yaml, profiles, environment variables, command-line args, secret managers, or config servers. Effective values are typically the result of precedence across property sources.
 
-Để điều tra một run cũ, cần biết **cấu hình hiệu lực** khi run bắt đầu, không chỉ biết file cấu hình mặc định trong repository.
+To investigate an older run, you must know the **effective configuration** when the run started, not just the default configuration file in the repository.
 
-### 9.1. Cấu hình nào nên được ghi?
+### 9.1. Which Configuration Should Be Recorded?
 
-Với pipeline AI, các trường có ích thường gồm:
+For an AI pipeline, useful fields typically include:
 
-| Nhóm | Metadata cần ghi |
+| Group | Metadata to Record |
 | --- | --- |
 | Application | build/commit ID, Spring Boot/Spring AI versions |
 | Model | provider, requested/resolved model ID, operation |
 | Generation | temperature, max output tokens, response format |
 | Prompt | template version/digest, system instruction version |
 | Retrieval | VectorStore/index/corpus version, top-k, filter version |
-| Embedding | embedding model/version, dimensions nếu biết |
+| Embedding | embedding model/version, dimensions if known |
 | Tool | tool schema version, authorization policy version |
 | Evaluation | rubric, judge model/prompt version, aggregation policy |
 | Runtime | timeout, retry policy, concurrency/queue limits |
 
-Không phải mọi field đều phải log ở mọi request. Ghi startup/config snapshot theo version, sau đó liên kết run với snapshot ID. Khi cấu hình thay đổi, tạo event mới.
+Not every field needs to be logged on every request. Record a versioned startup/config snapshot, then link runs to the snapshot ID. When configuration changes, emit a new event.
 
-### 9.2. Desired config và effective config
+### 9.2. Desired Config vs. Effective Config
 
-- Desired config: giá trị khai báo trong deployment, config repository hoặc control plane.
-- Effective config: giá trị ứng dụng thực sự bind và sử dụng sau precedence, validation, defaulting và runtime overrides.
+- Desired config: values declared in deployment manifests, config repositories, or control planes.
+- Effective config: values the application actually binds and uses after precedence, validation, defaulting, and runtime overrides.
 
-Ví dụ desired model là chat-model-stable nhưng provider adapter resolve sang revision khác. Ghi cả requested và resolved nếu provider cho phép. Nếu không có resolved revision, ghi trạng thái NOT_EXPOSED.
+For example, the desired model is chat-model-stable, but the provider adapter resolves to a different revision. Record both requested and resolved if the provider exposes it. If no resolved revision is available, record status NOT_EXPOSED.
 
-### 9.3. Không dump toàn bộ Environment
+### 9.3. Do Not Dump the Entire Environment
 
-Spring Environment có thể chứa password, API key, bearer token, database URL, proxy credentials và secret references. Không log tất cả property sources hoặc /actuator/env/configprops output vào log thường.
+Spring Environment can contain passwords, API keys, bearer tokens, database URLs, proxy credentials, and secret references. Do not log all property sources or /actuator/env/configprops output to regular logs.
 
-Dùng typed configuration snapshot với allowlist các field an toàn. Secret chỉ ghi logical secret name/version/reference nếu policy cho phép; tuyệt đối không ghi secret value.
+Use a typed configuration snapshot with an allowlist of safe fields. For secrets, record only the logical secret name/version/reference if policy allows; never log secret values.
 
-## 10. Configuration fingerprint và snapshot
+## 10. Configuration Fingerprints and Snapshots
 
-Một config snapshot giúp xác định run dùng cấu hình nào. Có thể tạo fingerprint từ các trường đã chọn và canonicalized.
+A config snapshot identifies which configuration a run used. A fingerprint can be computed from selected, canonicalized fields.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -478,21 +478,21 @@ Ví dụ:
 }
 ~~~
 
-### 10.1. Fingerprint không thay thế snapshot
+### 10.1. Fingerprints Do Not Replace Snapshots
 
-Fingerprint giúp so sánh nhanh nhưng không thể khôi phục cấu hình. Lưu snapshot hoặc immutable reference tới snapshot; fingerprint chỉ là kiểm tra/tìm kiếm bổ sung.
+Fingerprints allow quick comparisons but cannot reconstruct configuration. Store the snapshot or an immutable reference to the snapshot; the fingerprint is merely a supplementary check/lookup aid.
 
 ### 10.2. Canonicalization
 
-Trước khi hash, serialize field theo thứ tự ổn định, encoding xác định và loại bỏ volatile metadata không thuộc config identity. Ghi canonicalization version. Không hash một Map có thứ tự iteration không xác định rồi mong digest ổn định.
+Before hashing, serialize fields in a deterministic order with deterministic encoding and strip volatile metadata that is not part of config identity. Record the canonicalization version. Never hash a Map with non-deterministic iteration order and expect a stable digest.
 
-### 10.3. Không hash trực tiếp secret để làm fingerprint
+### 10.3. Do Not Hash Secrets Directly to Form Fingerprints
 
-Hash API key hoặc password có thể tạo oracle để kiểm tra secret guesses. Loại secret value khỏi snapshot/fingerprint. Nếu cần biết credential rotation, lưu secret reference/version do secret manager cấp, không lưu digest của secret.
+Hashing an API key or password can create an oracle to test secret guesses. Exclude secret values from snapshots/fingerprints. If tracking credential rotation is needed, store the secret reference/version issued by the secret manager, not a digest of the secret.
 
-## 11. Java: typed configuration properties và startup event
+## 11. Java: Typed Configuration Properties and Startup Events
 
-Ví dụ dùng application-owned configuration prefix để minh họa. Prefix app.ai.* dưới đây là quy ước của ứng dụng mẫu; không phải tên property mặc định của Spring AI.
+The example uses an application-owned configuration prefix for illustration. The app.ai.* prefix below is a sample application convention, not a default Spring AI property name.
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -514,9 +514,9 @@ public record AiRuntimeProperties(
         @NotBlank String rubricVersion) {}
 ~~~
 
-Đăng ký properties bằng @ConfigurationPropertiesScan hoặc @EnableConfigurationProperties theo cấu trúc ứng dụng.
+Register properties via @ConfigurationPropertiesScan or @EnableConfigurationProperties according to your application structure.
 
-### 11.1. Log startup snapshot
+### 11.1. Logging the Startup Snapshot
 
 ~~~java
 import org.slf4j.Logger;
@@ -557,17 +557,17 @@ public class AiConfigurationStartupLogger {
 }
 ~~~
 
-Đoạn code chỉ log allowlisted values từ typed properties. Nó không truy cập toàn bộ Environment và không log credential. Với nhiều model routes/tenants, snapshot nên được tạo theo scope cấu hình và gắn configSnapshotId vào run.
+This snippet logs only allowlisted values from typed properties. It does not access the full Environment and logs no credentials. With multiple model routes/tenants, snapshots should be created per configuration scope and configSnapshotId attached to runs.
 
-### 11.2. Validation phải xảy ra trước khi nhận traffic
+### 11.2. Validation Must Occur Before Serving Traffic
 
-Nếu model ID, timeout hoặc top-k không hợp lệ, ứng dụng nên fail startup hoặc từ chối activation thay vì chạy với giá trị ngầm định sai. Configuration loaded event chỉ được ghi sau khi cấu hình đã validate và ứng dụng sẵn sàng.
+If a model ID, timeout, or top-k is invalid, the application should fail startup or reject activation instead of running with wrong implicit defaults. The configuration loaded event should only be logged after configuration is validated and the application is ready.
 
-## 12. Ghi nhận cấu hình thay đổi khi runtime
+## 12. Logging Runtime Configuration Changes
 
-Một số hệ thống hỗ trợ dynamic refresh hoặc model routing thay đổi mà không restart. Khi đó cần ghi ai/what/when/scope và kết quả apply.
+Some systems support dynamic refresh or model routing changes without restarting. In that case, log who/what/when/scope and the apply result.
 
-Ví dụ config change event:
+Config change event example:
 
 ~~~json
 {
@@ -593,33 +593,33 @@ Ví dụ config change event:
 }
 ~~~
 
-### 12.1. Chỉ ghi changed keys đã allowlist
+### 12.1. Log Only Allowlisted Changed Keys
 
-Không dump old/new values cho mọi property. Một số field có thể là secret hoặc dữ liệu nhạy cảm. Với giá trị an toàn, có thể ghi old/new values; với secret, ghi reference/version hoặc chỉ ghi “rotated”.
+Do not dump old/new values for every property. Some fields may be secrets or sensitive data. For safe values, old/new values may be logged; for secrets, log a reference/version or just “rotated”.
 
-### 12.2. Phân biệt requested, validated và applied
+### 12.2. Distinguish Requested, Validated, and Applied
 
-- REQUESTED: thay đổi được gửi tới hệ thống.
-- VALIDATED: schema/policy checks đã thành công.
-- APPLIED: runtime thực sự sử dụng cấu hình mới.
-- REJECTED: validation/policy từ chối.
-- ROLLED_BACK: đã quay về snapshot trước.
+- REQUESTED: change submitted to the system.
+- VALIDATED: schema/policy checks passed.
+- APPLIED: runtime is actively using the new configuration.
+- REJECTED: validation/policy rejected the change.
+- ROLLED_BACK: reverted to a previous snapshot.
 
-Không phát APPLIED khi chỉ mới ghi config file hoặc gọi refresh endpoint.
+Do not emit APPLIED when merely writing a config file or calling a refresh endpoint.
 
-### 12.3. Config refresh phải có version
+### 12.3. Config Refresh Must Be Versioned
 
-Mỗi config snapshot có ID/fingerprint mới. Một evaluation run ghi configSnapshotId khi bắt đầu; các case trong cùng run phải tuân theo policy nhất quán. Nếu dynamic change giữa run được phép, record snapshot theo attempt và đánh dấu run không còn single-config.
+Each config snapshot gets a new ID/fingerprint. An evaluation run records configSnapshotId at start; cases within the same run must follow a consistent policy. If mid-run dynamic changes are allowed, record the snapshot per attempt and mark the run as no longer single-config.
 
-### 12.4. Rollback là event riêng
+### 12.4. Rollback Is a Separate Event
 
-Rollback không xóa event change trước đó. Ghi ai rollback, từ snapshot nào về snapshot nào, reason code và activation result. Lịch sử bất biến giúp điều tra regression sau deployment.
+A rollback does not erase the previous change event. Record who rolled back, from which snapshot to which snapshot, reason code, and activation result. An immutable history helps investigate post-deployment regressions.
 
-## 13. Configuration events trong Spring AI
+## 13. Configuration Events in Spring AI
 
-Các thay đổi cấu hình có thể tác động trực tiếp đến chất lượng và chi phí.
+Configuration changes can directly impact quality and cost.
 
-| Thay đổi | Tác động cần quan sát |
+| Change | Impact to Observe |
 | --- | --- |
 | Model/provider route | Answer quality, latency, token pricing, rate limit |
 | Prompt template | Relevance, instruction following, format |
@@ -632,33 +632,33 @@ Các thay đổi cấu hình có thể tác động trực tiếp đến chất 
 | Rubric/judge prompt | Score distribution, evaluator consistency |
 | Retry/timeout | Error rate, latency, duplicate side effects |
 
-### 13.1. Snapshot theo run và theo attempt
+### 13.1. Run-Level vs. Attempt-Level Snapshots
 
-Run-level snapshot đủ khi config bất biến trong suốt run. Nếu runtime cho phép per-tenant routing hoặc config refresh giữa chừng, ghi snapshot ID ở attempt level để mỗi kết quả có provenance chính xác.
+A run-level snapshot suffices when configuration is immutable throughout the run. If runtime permits per-tenant routing or mid-run config refresh, record snapshot IDs at the attempt level so every result has accurate provenance.
 
-### 13.2. Model alias và resolved revision
+### 13.2. Model Alias vs. Resolved Revision
 
-Lưu requested model ID và resolved model ID nếu provider cung cấp. Nếu provider chỉ cung cấp alias, ghi rõ resolution status. Không giả định alias stable luôn trỏ tới cùng implementation.
+Store the requested model ID and the resolved model ID if the provider supplies it. If the provider only exposes an alias, clearly record the resolution status. Never assume a stable alias always points to the same implementation.
 
-### 13.3. Không coi config file là nguồn sự thật duy nhất
+### 13.3. Do Not Treat Config Files as the Sole Source of Truth
 
-Environment variables, command-line args, remote config và secret manager có thể override file. Hãy ghi source summary hoặc property origin cho các field đã allowlist, nhưng tránh log toàn bộ environment.
+Environment variables, command-line args, remote config, and secret managers can override files. Record a source summary or property origin for allowlisted fields while avoiding dumping the entire environment.
 
-## 14. Thiết kế lỗi có thể xử lý
+## 14. Designing Actionable Errors
 
-Một error log hữu ích không chỉ chứa exception. Người trực vận hành cần biết:
+A useful error log contains more than an exception. On-call operators need to know:
 
-- Lỗi ở stage nào?
-- Service/case/attempt nào bị ảnh hưởng?
-- Mã lỗi chuẩn hóa là gì?
-- Có thể retry không? Nếu có, khi nào và với điều kiện gì?
-- Có side effect chưa rõ trạng thái không?
-- Cần người vận hành làm gì?
-- Ai/team nào sở hữu vấn đề?
-- Có runbook/incident reference nào?
-- Error đã được xử lý, retry, reconcile hay vẫn mở?
+- At which stage did the error occur?
+- Which service/case/attempt is affected?
+- What is the standardized error code?
+- Is it retryable? If so, when and under what conditions?
+- Are there side effects with unknown status?
+- What does the operator need to do?
+- Which person/team owns the issue?
+- Is there a runbook/incident reference?
+- Has the error been handled, retried, reconciled, or is it still open?
 
-Một error event có thể dùng schema:
+An error event might use this schema:
 
 ~~~json
 {
@@ -690,75 +690,75 @@ Một error event có thể dùng schema:
 }
 ~~~
 
-### 14.1. Error code phải ổn định
+### 14.1. Error Codes Must Be Stable
 
-Không dùng exception message làm error code. Message có thể đổi theo SDK version, chứa dynamic values hoặc locale. Error code thuộc contract của ứng dụng, ví dụ AI_PROVIDER_RATE_LIMITED hoặc AI_EVIDENCE_PERSISTENCE_FAILED.
+Do not use exception messages as error codes. Messages can change across SDK versions, contain dynamic values, or vary by locale. Error codes belong to the application contract, such as AI_PROVIDER_RATE_LIMITED or AI_EVIDENCE_PERSISTENCE_FAILED.
 
-### 14.2. Severity khác retryability
+### 14.2. Severity Differs from Retryability
 
-Một lỗi WARN vẫn có thể retryable. Một lỗi ERROR có thể không retry được. Severity biểu thị mức ảnh hưởng/vận hành; retry disposition biểu thị hành động kỹ thuật.
+A WARN error can still be retryable. An ERROR may not be retryable. Severity expresses operational impact; retry disposition expresses technical action.
 
-### 14.3. Operator action phải cụ thể
+### 14.3. Operator Actions Must Be Specific
 
-Tránh message “Please investigate”. Hành động tốt hơn là “Kiểm tra quota của provider; nếu Retry-After còn hiệu lực, giữ case ở trạng thái retry-pending”. Action phải dựa trên lỗi đã phân loại, không đưa ra chỉ dẫn nguy hiểm hoặc thay đổi quyền không cần thiết.
+Avoid messages like “Please investigate”. A better action is “Check provider quota; if Retry-After is still active, keep case in retry-pending status”. Actions must be grounded in the classified error without giving dangerous instructions or unnecessary privilege changes.
 
-## 15. Error taxonomy cho Spring AI
+## 15. Error Taxonomy for Spring AI
 
-Một taxonomy ứng dụng có thể gồm các nhóm sau:
+An application taxonomy might include these categories:
 
-| Error code | Nhóm | Retry disposition | Hành động |
+| Error code | Category | Retry disposition | Action |
 | --- | --- | --- | --- |
-| AI_INPUT_INVALID | INPUT | NEVER | Sửa dataset/request schema |
-| AI_CONFIGURATION_INVALID | CONFIGURATION | NEVER | Sửa config rồi validate lại |
-| AI_AUTHENTICATION_FAILED | SECURITY/CONFIG | NEVER | Kiểm tra credential reference/rotation |
-| AI_PERMISSION_DENIED | SECURITY | NEVER | Xác minh policy và scope |
-| AI_PROVIDER_RATE_LIMITED | DEPENDENCY | AFTER_RETRY_AFTER | Tuân thủ Retry-After/quota |
-| AI_PROVIDER_UNAVAILABLE | DEPENDENCY | IF_IDEMPOTENT | Retry có budget/backoff |
-| AI_PROVIDER_TIMEOUT | DEPENDENCY | RECONCILE_FIRST hoặc IF_IDEMPOTENT | Kiểm tra unknown outcome |
-| AI_PROVIDER_QUOTA_EXCEEDED | QUOTA | NEVER hoặc DEFER | Kiểm tra billing/quota window |
-| AI_RESPONSE_MALFORMED | OUTPUT | POLICY_DEPENDENT | Kiểm schema/model response |
-| AI_RETRIEVAL_EMPTY | BUSINESS/QUALITY | NEVER mặc định | Kiểm query/corpus/filter |
-| AI_VECTOR_STORE_UNAVAILABLE | DEPENDENCY | IF_IDEMPOTENT | Kiểm VectorStore/service |
-| AI_TOOL_ARGUMENT_INVALID | TOOL/INPUT | NEVER hoặc model-correction flow | Kiểm schema/tool prompt |
-| AI_TOOL_AUTHORIZATION_DENIED | SECURITY | NEVER | Kiểm quyền theo policy |
-| AI_TOOL_UNKNOWN_OUTCOME | TOOL/DEPENDENCY | RECONCILE_FIRST | Đối soát operation ID |
-| AI_EVALUATOR_TIMEOUT | EVALUATION | IF_IDEMPOTENT | Retry judge trong budget |
-| AI_EVIDENCE_PERSISTENCE_FAILED | PERSISTENCE | POLICY_DEPENDENT | Không publish report thiếu evidence |
-| AI_RUN_CANCELLED | CONTROL | NEVER | Giữ trạng thái cancelled |
+| AI_INPUT_INVALID | INPUT | NEVER | Fix dataset/request schema |
+| AI_CONFIGURATION_INVALID | CONFIGURATION | NEVER | Fix config and revalidate |
+| AI_AUTHENTICATION_FAILED | SECURITY/CONFIG | NEVER | Check credential reference/rotation |
+| AI_PERMISSION_DENIED | SECURITY | NEVER | Verify policy and scope |
+| AI_PROVIDER_RATE_LIMITED | DEPENDENCY | AFTER_RETRY_AFTER | Respect Retry-After/quota |
+| AI_PROVIDER_UNAVAILABLE | DEPENDENCY | IF_IDEMPOTENT | Retry with budget/backoff |
+| AI_PROVIDER_TIMEOUT | DEPENDENCY | RECONCILE_FIRST or IF_IDEMPOTENT | Check unknown outcome |
+| AI_PROVIDER_QUOTA_EXCEEDED | QUOTA | NEVER or DEFER | Check billing/quota window |
+| AI_RESPONSE_MALFORMED | OUTPUT | POLICY_DEPENDENT | Check schema/model response |
+| AI_RETRIEVAL_EMPTY | BUSINESS/QUALITY | NEVER by default | Check query/corpus/filter |
+| AI_VECTOR_STORE_UNAVAILABLE | DEPENDENCY | IF_IDEMPOTENT | Check VectorStore/service |
+| AI_TOOL_ARGUMENT_INVALID | TOOL/INPUT | NEVER or model-correction flow | Check schema/tool prompt |
+| AI_TOOL_AUTHORIZATION_DENIED | SECURITY | NEVER | Check permissions per policy |
+| AI_TOOL_UNKNOWN_OUTCOME | TOOL/DEPENDENCY | RECONCILE_FIRST | Reconcile operation ID |
+| AI_EVALUATOR_TIMEOUT | EVALUATION | IF_IDEMPOTENT | Retry judge within budget |
+| AI_EVIDENCE_PERSISTENCE_FAILED | PERSISTENCE | POLICY_DEPENDENT | Do not publish report missing evidence |
+| AI_RUN_CANCELLED | CONTROL | NEVER | Keep cancelled status |
 
-Các mã là ví dụ của service. Retrieval empty thường là kết quả nghiệp vụ cần đánh giá, không phải dependency exception. Một query có thể hợp lệ nhưng không tìm thấy tài liệu.
+Codes are service examples. Empty retrieval is typically a business result to evaluate, not a dependency exception. A query may be valid yet find no documents.
 
-## 16. Retry disposition và unknown outcome
+## 16. Retry Disposition and Unknown Outcomes
 
-Không phải mọi exception đều có thể retry. Retry an toàn cần xem tính tạm thời, idempotency, deadline, budget và side effects.
+Not every exception can be retried. Safe retries consider transience, idempotency, deadlines, budgets, and side effects.
 
-| Disposition | Ý nghĩa | Ví dụ |
+| Disposition | Meaning | Example |
 | --- | --- | --- |
-| NEVER | Không retry tự động | Input invalid, 401/403 |
-| IF_IDEMPOTENT | Retry nếu operation an toàn lặp lại | Read-only model call, vector search |
-| AFTER_RETRY_AFTER | Chờ thời điểm provider cho phép | HTTP 429 |
-| RECONCILE_FIRST | Đối soát trạng thái trước retry | Tool tạo đơn bị timeout |
-| DEFER | Chuyển sang hàng đợi/lịch sau | Quota reset sau một khoảng thời gian |
+| NEVER | Do not retry automatically | Invalid input, 401/403 |
+| IF_IDEMPOTENT | Retry if operation is safe to repeat | Read-only model call, vector search |
+| AFTER_RETRY_AFTER | Wait until provider permits | HTTP 429 |
+| RECONCILE_FIRST | Reconcile state before retrying | Order-creation tool timed out |
+| DEFER | Move to later queue/schedule | Quota resets after a time window |
 
-### 16.1. Timeout không chứng minh operation thất bại
+### 16.1. A Timeout Does Not Prove the Operation Failed
 
-Nếu client timeout sau khi gửi tool request, backend có thể đã commit side effect. Retry ngay có thể tạo đơn/hoàn tiền hai lần. Ghi UNKNOWN_OUTCOME, operation ID và idempotency reference; thực hiện reconciliation trước.
+If a client times out after sending a tool request, the backend may have committed the side effect. Retrying immediately could create duplicate orders/refunds. Record UNKNOWN_OUTCOME, operation ID, and idempotency reference; perform reconciliation first.
 
 ### 16.2. Provider Retry-After
 
-Khi provider trả Retry-After, tôn trọng header sau khi parse/validate. Nếu delay vượt deadline hoặc retry budget, chuyển trạng thái deferred/exhausted và ghi operator action.
+When a provider returns Retry-After, honor the header after parsing/validating it. If the delay exceeds the deadline or retry budget, transition to deferred/exhausted status and record an operator action.
 
-Nếu provider 429 không gửi Retry-After, retry coordinator có thể dùng backoff policy đã cấu hình; không giả định delay bằng 0.
+If a 429 provider response omits Retry-After, the retry coordinator can use a configured backoff policy; never assume a 0 delay.
 
-### 16.3. Retry budget và deadline
+### 16.3. Retry Budget and Deadline
 
-Ghi attempt number, maximum attempts, budget remaining, next eligible time và total elapsed time. Không retry chỉ vì exception là RuntimeException. Error classifier phải có provider-specific adapter để phân loại mã status và exception wrapper chính xác.
+Log attempt number, maximum attempts, budget remaining, next eligible time, and total elapsed time. Do not retry simply because an exception is a RuntimeException. Error classifiers need provider-specific adapters to accurately classify status codes and exception wrappers.
 
-### 16.4. Log một lỗi ở đúng boundary
+### 16.4. Log an Error at the Proper Boundary
 
-Các tầng dưới có thể thêm context rồi rethrow; không cần mỗi tầng ghi cùng stack trace. Ghi event đầy đủ ở boundary chịu trách nhiệm quyết định retry/fail/return. Nếu tầng thấp ghi debug, hãy tránh duplicate ERROR events.
+Lower layers can add context and rethrow; every layer does not need to log the same stack trace. Emit the complete event at the boundary responsible for deciding retry/fail/return. If lower layers log at debug, avoid duplicate ERROR events.
 
-## 17. Java: mô hình failure có kiểu rõ ràng
+## 17. Java: Strongly Typed Failure Model
 
 ~~~java
 import java.time.Duration;
@@ -808,11 +808,11 @@ public record AiFailure(
 }
 ~~~
 
-Record không chứa exception message nguyên trạng hoặc request payload. Exception gốc có thể được giữ trong memory để xử lý, nhưng khi tạo event/log cần chọn safe fields rõ ràng.
+The record does not hold raw exception messages or request payloads. The original exception can stay in memory for handling, while building events/logs requires explicitly selecting safe fields.
 
-### 17.1. Provider adapter phân loại lỗi
+### 17.1. Provider Adapter Classifies Errors
 
-Không nên để domain layer phụ thuộc trực tiếp vào mọi SDK provider. Tạo adapter chuẩn hóa response metadata:
+Do not let the domain layer depend directly on every provider SDK. Create an adapter that normalizes response metadata:
 
 ~~~java
 public record ProviderFailureDetails(
@@ -823,7 +823,7 @@ public record ProviderFailureDetails(
         String retryAfterHeader) {}
 ~~~
 
-Adapter chịu trách nhiệm lấy metadata từ SDK exception, chuẩn hóa header và loại bỏ secrets. Domain classifier dùng dữ liệu này để quyết định disposition.
+The adapter extracts metadata from SDK exceptions, normalizes headers, and strips secrets. The domain classifier uses this data to determine disposition.
 
 ~~~java
 import java.time.Duration;
@@ -937,13 +937,13 @@ public final class ProviderFailureClassifier {
 }
 ~~~
 
-Ví dụ trên chỉ minh họa Retry-After dạng số giây. HTTP cũng cho phép dạng HTTP-date; adapter thực tế nên hỗ trợ cả hai, kiểm tra clock skew và giới hạn delay theo deadline/budget. Không dùng classifier này thay provider-specific error mapping.
+The example only illustrates numeric seconds for Retry-After. HTTP also allows HTTP-date format; a real adapter should support both, account for clock skew, and cap delays by deadline/budget. Do not use this classifier in place of provider-specific error mapping.
 
-Hai enum và record public trong ví dụ nên được đặt ở các file Java riêng trong dự án. Classifier chỉ parse dạng Retry-After là số giây để giữ ví dụ ngắn; adapter production phải hỗ trợ cả dạng HTTP-date.
+The two public enums and record in the example should live in separate Java files in a real project. The classifier only parses integer seconds for Retry-After to keep the example concise; a production adapter must support HTTP-date format as well.
 
-## 18. Structured logging cho actionable errors
+## 18. Structured Logging for Actionable Errors
 
-SLF4J 2.x fluent API hỗ trợ key-value fields. Log event nên ghi error code, stage, retry disposition và operator action đã sanitize.
+The SLF4J 2.x fluent API supports key-value fields. Log events should include sanitized error code, stage, retry disposition, and operator action.
 
 ~~~java
 import org.slf4j.Logger;
@@ -1000,21 +1000,21 @@ public final class AiFailureLogger {
 }
 ~~~
 
-Ví dụ không truyền raw exception vào logger. Nếu cần stack trace để debug unexpected exception, dùng sink có quyền phù hợp và sanitizer kiểm tra exception messages/causes. Không log API headers, request body hoặc secret.
+This example does not pass raw exceptions to the logger. If stack traces are needed to debug unexpected exceptions, use an appropriately restricted sink and a sanitizer checking exception messages/causes. Do not log API headers, request bodies, or secrets.
 
-### 18.1. Một event, một quyết định
+### 18.1. One Event, One Decision
 
-Log một event khi classifier và retry coordinator đã đưa ra quyết định. Nếu cùng exception bị log ở HTTP client, service, controller và global handler, một sự cố có thể tạo bốn alert. Các tầng có thể enrich context nhưng chỉ boundary chịu trách nhiệm xử lý nên phát actionable error event chính.
+Emit one event when the classifier and retry coordinator have made a decision. If the same exception is logged at the HTTP client, service, controller, and global handler, one failure can generate four alerts. Layers may enrich context, but only the boundary responsible for handling should emit the primary actionable error event.
 
-### 18.2. User-facing message khác operator action
+### 18.2. User-Facing Messages vs. Operator Actions
 
-Người dùng có thể chỉ cần biết “Yêu cầu hiện chưa hoàn tất; vui lòng thử lại sau”. Operator cần biết “Provider trả 429; đợi Retry-After, kiểm quota và retry budget”. Không trả stack trace hoặc internal hostnames cho người dùng.
+Users may only need to know “The request could not be completed right now; please try again later.” Operators need to know “Provider returned 429; wait for Retry-After, inspect quota and retry budget.” Never return stack traces or internal hostnames to users.
 
-## 19. Configuration errors và validation failures
+## 19. Configuration Errors and Validation Failures
 
-Lỗi cấu hình thường xuất hiện khi startup hoặc lúc refresh. Cần chỉ ra property key/scope và cách sửa mà không lộ giá trị bí mật.
+Configuration errors usually surface at startup or during refresh. They must point out the property key/scope and remediation without exposing secret values.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -1035,121 +1035,121 @@ Ví dụ:
 }
 ~~~
 
-### 19.1. Fail fast với config bắt buộc
+### 19.1. Fail Fast on Required Config
 
-Nếu model, provider, corpus version hoặc rubric là bắt buộc, validate trước khi nhận traffic. Không âm thầm fallback sang model mặc định vì sẽ làm thay đổi kết quả evaluation mà không có provenance.
+If model, provider, corpus version, or rubric is required, validate before accepting traffic. Do not silently fall back to a default model, as doing so alters evaluation results without provenance.
 
-### 19.2. Không log invalid secret values
+### 19.2. Do Not Log Invalid Secret Values
 
-Nếu secret reference không resolve, log logical key, secret manager, version/reference và error code. Không log giá trị nhận được, kể cả giá trị có vẻ đã bị mask một phần.
+If a secret reference fails to resolve, log the logical key, secret manager, version/reference, and error code. Do not log the received value, even if it appears partially masked.
 
-### 19.3. Config drift
+### 19.3. Config Drift
 
-So sánh desired snapshot với effective snapshot theo field đã allowlist. Khi drift được phát hiện, ghi event có expected/actual version refs, scope, detection time và severity. Không dump toàn bộ config để chứng minh drift.
+Compare the desired snapshot with the effective snapshot across allowlisted fields. When drift is detected, emit an event with expected/actual version refs, scope, detection time, and severity. Do not dump the entire config to prove drift.
 
-## 20. Business event và error event có thể cùng xuất hiện
+## 20. Business Events and Error Events Can Co-Occur
 
-Một workflow có thể tạo business event và diagnostic/error event khác nhau.
+A single workflow can emit distinct business events and diagnostic/error events.
 
-Ví dụ provider timeout trong một attempt:
+Example of a provider timeout during an attempt:
 
-1. ai.model.call.failed: diagnostic error với provider code, duration và retry disposition.
-2. evaluation.case.retry_scheduled: business event khi scheduler đã thực sự lên lịch attempt tiếp theo.
-3. evaluation.case.completed: business event sau khi case có kết quả cuối.
-4. evaluation.verdict.recorded: business event khi verdict được lưu.
-5. evaluation.run.completed: business event khi toàn run hoàn tất.
+1. ai.model.call.failed: diagnostic error with provider code, duration, and retry disposition.
+2. evaluation.case.retry_scheduled: business event once the scheduler actually schedules the next attempt.
+3. evaluation.case.completed: business event after the case has a final result.
+4. evaluation.verdict.recorded: business event when the verdict is saved.
+5. evaluation.run.completed: business event when the entire run finishes.
 
-Không phát retry_scheduled chỉ vì classifier nói lỗi có thể retry. Phải đợi scheduler ghi nhận lịch retry. Nếu budget hết, phát event retry_exhausted hoặc case execution failed theo domain contract.
+Do not emit retry_scheduled just because the classifier says the error is retryable. Wait until the scheduler persists the retry schedule. If the budget is exhausted, emit retry_exhausted or case execution failed per domain contract.
 
-### 20.1. Một lỗi có thể không làm business operation thất bại
+### 20.1. An Error Might Not Fail the Business Operation
 
-Model call đầu tiên có thể timeout nhưng retry thứ hai thành công. Run cuối cùng vẫn COMPLETED. Giữ attempt failure history và run completion history; không xóa error event đầu tiên.
+The first model call may time out while the second retry succeeds. The run still ends COMPLETED. Retain both the attempt failure history and run completion history; do not erase the initial error event.
 
-### 20.2. Một business event có thể không có error log
+### 20.2. A Business Event Might Have No Error Log
 
-Run hoàn tất bình thường vẫn cần business event nếu consumer cần biết. Không ép mọi event thành log ERROR/INFO dựa vào severity; event stream và logging level phục vụ hai mục đích khác nhau.
+A normally completed run still needs a business event if consumers need to know. Do not force every event into ERROR/INFO logs based on severity; event streams and logging levels serve two different purposes.
 
-## 21. Audit event và hành động nhạy cảm
+## 21. Audit Events and Sensitive Actions
 
-Một số hành động cần bằng chứng về actor và authorization:
+Certain actions require proof of actor and authorization:
 
-- Ai kích hoạt prompt/model version?
-- Ai thay đổi tool authorization policy?
-- Ai truy cập raw evidence?
-- Ai phê duyệt report cho release?
-- Ai yêu cầu retention deletion hoặc rollback?
+- Who activated a prompt/model version?
+- Who modified a tool authorization policy?
+- Who accessed raw evidence?
+- Who approved a report for release?
+- Who requested retention deletion or rollback?
 
-Audit event nên chứa actor reference, action, target, policy/version, decision, timestamp và change/approval reference. Dùng identity ID đã được hệ thống quản lý; không cần đưa email cá nhân hoặc raw identity token vào log.
+Audit events should contain actor reference, action, target, policy/version, decision, timestamp, and change/approval reference. Use system-managed identity IDs; there is no need to put personal emails or raw identity tokens into logs.
 
-### 21.1. Audit store khác operational log
+### 21.1. Audit Store vs. Operational Logs
 
-Operational logs có thể sampling/retention ngắn. Audit events thường cần integrity, access control và retention theo policy riêng. Không tuyên bố application log là audit trail đầy đủ nếu chưa có durability và tamper controls.
+Operational logs may use sampling/short retention. Audit events typically need integrity, access control, and policy-driven retention. Do not claim application logs are a full audit trail without durability and tamper controls.
 
-### 21.2. Append-only và correction event
+### 21.2. Append-Only and Correction Events
 
-Không sửa event lịch sử để thay quyết định cũ. Nếu phát hiện sai, tạo correction/reversal event trỏ event trước và ghi lý do/actor. Consumer có thể xây current view từ history nhưng lịch sử vẫn giữ nguyên.
+Never edit historical events to rewrite past decisions. If an error is discovered, emit a correction/reversal event pointing to the prior event with reason and actor. Consumers can build a current view from history while history remains intact.
 
-## 22. Correlation với trace, span và evidence
+## 22. Correlation with Traces, Spans, and Evidence
 
-Business/error/config events cần nối được với telemetry và evidence liên quan.
+Business/error/config events must link to related telemetry and evidence.
 
-Các field có thể dùng:
+Fields that can be used:
 
-- run.id, case.id, attempt.id cho correlation nghiệp vụ.
-- model.call.id, tool.call.id, evaluation.id cho invocation cụ thể.
-- trace.id/span.id lấy từ OpenTelemetry context.
-- evidence.ref cho artifact đã được persist.
-- config.snapshot.id cho cấu hình hiệu lực.
-- event.id/causation.id/correlation.id cho event workflow.
+- run.id, case.id, attempt.id for business correlation.
+- model.call.id, tool.call.id, evaluation.id for specific invocations.
+- trace.id/span.id obtained from OpenTelemetry context.
+- evidence.ref for persisted artifacts.
+- config.snapshot.id for effective configuration.
+- event.id/causation.id/correlation.id for event workflows.
 
-### 22.1. Không tự tạo trace ID
+### 22.1. Do Not Fabricate Trace IDs
 
-Trace ID phải đến từ tracing context đang hoạt động hoặc instrumentation đã cấu hình. Event được tạo ngoài trace có thể không có trace ID. Để field vắng mặt hoặc ghi trace status phù hợp; không tạo chuỗi ngẫu nhiên và gọi đó là trace ID.
+Trace IDs must come from an active tracing context or configured instrumentation. Events created outside a trace may not have a trace ID. Leave the field absent or record an appropriate trace status; never generate a random string and call it a trace ID.
 
-### 22.2. Span ID là phạm vi operation
+### 22.2. Span ID Scopes the Operation
 
-Một trace thường chứa nhiều spans. Model call, retrieval và tool operation có thể nằm ở các spans khác nhau. Log event nên gắn span đang bao quanh đúng operation nếu có. Không copy root span ID vào tất cả event nếu nó làm mất khả năng xác định stage cụ thể.
+A trace typically contains multiple spans. Model calls, retrieval, and tool operations can reside in different spans. Log events should carry the span enclosing the exact operation if available. Do not copy the root span ID onto every event if doing so loses the ability to identify the specific stage.
 
-### 22.3. Trace không thay event history
+### 22.3. Traces Do Not Replace Event History
 
-Trace có thể bị sampling hoặc hết retention. Business event/outbox cần durability theo contract; log event và evidence refs có retention riêng. Khi trace không có, vẫn phải truy được trạng thái nghiệp vụ.
+Traces may be sampled or expire per retention. Business events/outbox need contracted durability; log events and evidence refs have their own retention. When traces are unavailable, business state must still be traceable.
 
-### 22.4. Evidence reference không phải bearer URL
+### 22.4. Evidence References Are Not Bearer URLs
 
-Dùng opaque artifact ID hoặc reference được kiểm quyền khi truy cập. Không log signed URL có token dài hạn. Người xem report phải được authorization ở thời điểm mở evidence.
+Use opaque artifact IDs or references with access checks upon access. Do not log signed URLs with long-lived tokens. Report viewers must be authorized at the time they open evidence.
 
-## 23. Bảo vệ dữ liệu trong business/config/error events
+## 23. Protecting Data in Business/Config/Error Events
 
-Event payload có thể bị nhân bản sang broker, consumer, search index và archive. Chỉ đưa dữ liệu cần thiết.
+Event payloads can be replicated across brokers, consumers, search indexes, and archives. Include only necessary data.
 
-| Dữ liệu | Chính sách |
+| Data | Policy |
 | --- | --- |
-| Prompt/answer/context raw | Secure evidence store nếu được phép; không log mặc định |
-| API keys/passwords/bearer tokens | Tuyệt đối không ghi |
-| Secret values | Không ghi; chỉ secret reference/version |
-| Tool arguments | Allowlist hoặc redacted reference |
-| User identity | Pseudonymized reference theo policy |
-| Document IDs | Đánh giá sensitivity/tenant exposure |
-| Error code/stage/retry disposition | Nên ghi |
-| Config version/fingerprint | Nên ghi nếu không chứa secret-derived data |
-| Approval/actor reference | Ghi theo audit policy |
-| Evidence reference | Opaque reference có access control |
+| Raw prompt/answer/context | Secure evidence store if permitted; do not log by default |
+| API keys/passwords/bearer tokens | Never log |
+| Secret values | Do not log; secret reference/version only |
+| Tool arguments | Allowlist or redacted reference |
+| User identity | Pseudonymized reference per policy |
+| Document IDs | Assess sensitivity/tenant exposure |
+| Error code/stage/retry disposition | Should be logged |
+| Config version/fingerprint | Should be logged if free of secret-derived data |
+| Approval/actor reference | Log per audit policy |
+| Evidence reference | Opaque reference with access control |
 
-### 23.1. Allowlist theo event type
+### 23.1. Allowlist Per Event Type
 
-Không dùng một event DTO khổng lồ cho mọi loại sự kiện. Prompt event, tool event, config event và error event có trường hợp lệ khác nhau. Typed DTO giúp review privacy và schema dễ hơn.
+Do not use one giant event DTO for all event types. Prompt events, tool events, config events, and error events have different valid fields. Typed DTOs make privacy and schema reviews easier.
 
-### 23.2. Không serialize exception hoặc config object nguyên trạng
+### 23.2. Do Not Serialize Raw Exceptions or Config Objects
 
-Gọi toString() trên exception/config object có thể đưa secrets, URLs hoặc raw payload vào message. Chuyển thành safe error record và config snapshot allowlist trước khi serialize.
+Calling toString() on exception/config objects can inject secrets, URLs, or raw payloads into messages. Convert them to safe error records and allowlisted config snapshots before serialization.
 
-### 23.3. Retention theo mục đích
+### 23.3. Purpose-Based Retention
 
-Business history, operational log, config audit và raw evidence có thể có retention khác nhau. Khi evidence hết hạn, event có thể giữ trạng thái EXPIRED nếu policy cho phép; không giữ payload raw hoặc token reference nhằm né yêu cầu xóa.
+Business history, operational logs, config audits, and raw evidence may have different retention periods. When evidence expires, events can hold an EXPIRED status if policy allows; do not retain raw payloads or token references to evade deletion requirements.
 
-## 24. Java: business event envelope và outbox record
+## 24. Java: Business Event Envelope and Outbox Record
 
-Một model tối thiểu:
+A minimal model:
 
 ~~~java
 import java.time.Instant;
@@ -1185,9 +1185,9 @@ public record BusinessEventEnvelope(
 }
 ~~~
 
-Map.copyOf tạo shallow immutable copy; payload lồng nhau vẫn cần immutable/canonical serialization trong implementation thật. Schema validation phải được thực hiện trước khi ghi outbox.
+Map.copyOf creates a shallow immutable copy; nested payloads still require immutable/canonical serialization in a real implementation. Schema validation must run before writing to the outbox.
 
-### 24.1. Repository contract cho outbox
+### 24.1. Repository Contract for the Outbox
 
 ~~~java
 public interface OutboxWriter {
@@ -1195,9 +1195,9 @@ public interface OutboxWriter {
 }
 ~~~
 
-Service gọi OutboxWriter trong cùng transaction với cập nhật domain state. Adapter persistence chịu trách nhiệm serialize schema version đã validate và lưu event ID duy nhất.
+Services call OutboxWriter in the same transaction as domain state updates. The persistence adapter is responsible for serializing the validated schema version and storing the unique event ID.
 
-### 24.2. Transactional service minh họa
+### 24.2. Illustrative Transactional Service
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -1233,11 +1233,11 @@ public class EvaluationCompletionService {
 }
 ~~~
 
-Repository và outbox adapter là abstraction của ví dụ. Không publish trực tiếp ra broker bên trong transaction này. Dispatcher sẽ publish sau commit.
+The repository and outbox adapter are illustrative abstractions. Do not publish directly to a broker inside this transaction. The dispatcher publishes after commit.
 
-## 25. Java: consumer idempotency
+## 25. Java: Consumer Idempotency
 
-Consumer cần ghi nhận event ID đã xử lý trong cùng transaction với side effect nội bộ.
+Consumers must record processed event IDs in the same transaction as their internal side effects.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -1270,9 +1270,9 @@ public class EvaluationReportConsumer {
 }
 ~~~
 
-Trong hệ thống thực, uniqueness constraint trên event ID là lớp bảo vệ cuối cùng trước concurrent duplicate delivery. Kiểm tra tồn tại rồi insert riêng lẻ có race condition; dùng insert-on-conflict/unique constraint và xử lý duplicate key trong transaction.
+In a real system, a uniqueness constraint on the event ID is the final defense against concurrent duplicate delivery. Checking existence then inserting separately has a race condition; use insert-on-conflict/unique constraints and handle duplicate keys within the transaction.
 
-## 26. JUnit: kiểm error classification và event contract
+## 26. JUnit: Testing Error Classification and Event Contracts
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1332,122 +1332,122 @@ class ProviderFailureClassifierTest {
 }
 ~~~
 
-Các test kiểm classification minh họa. Integration tests cần xác nhận provider adapter đọc status/header thực tế, outbox insert cùng transaction, dispatcher publish/ack, consumer deduplicate và log encoder serialize đúng field.
+These tests illustrate classification checks. Integration tests need to verify that the provider adapter reads real status/headers, the outbox inserts in the same transaction, the dispatcher publishes/acknowledges, consumers deduplicate, and the log encoder serializes the right fields.
 
-### 26.1. Kiểm event payload không chứa secrets
+### 26.1. Verifying Event Payloads Contain No Secrets
 
-Test contract nên serialize event DTO mẫu và assert không có field/giá trị nhạy cảm. Đừng chỉ kiểm một regex; hãy kiểm schema allowlist và kiểm soát nơi raw data được tạo.
+Contract tests should serialize sample event DTOs and assert no sensitive fields/values are present. Do not rely on checking a single regex; verify the schema allowlist and control where raw data is created.
 
-### 26.2. Kiểm outbox rollback
+### 26.2. Testing Outbox Rollback
 
-Một integration test nên làm transaction thất bại sau khi domain state được cập nhật trong memory và xác nhận cả domain row lẫn outbox row rollback. Đây là bằng chứng outbox writer tham gia đúng transaction manager.
+An integration test should fail a transaction after domain state is updated in memory and confirm both the domain row and the outbox row roll back. This proves the outbox writer participates in the proper transaction manager.
 
-## 27. Alert và operator workflow
+## 27. Alerts and Operator Workflows
 
-Actionable error chỉ hữu ích khi event được nối với quy trình xử lý.
+Actionable errors are only useful when events connect to handling workflows.
 
-Một error event nên giúp hệ thống alert xác định:
+An error event should help an alerting system determine:
 
 - Severity/impact.
-- Error code và stage.
+- Error code and stage.
 - Provider/model/tool dependency.
-- Số lần xảy ra và phạm vi affected runs/cases.
-- Retryability và retry budget.
+- Occurrence count and scope of affected runs/cases.
+- Retryability and retry budget.
 - Owner/team.
-- Operator action hoặc runbook reference.
-- First seen/last seen và recovery state.
+- Operator action or runbook reference.
+- First seen/last seen and recovery state.
 
-### 27.1. Không alert theo mọi log ERROR
+### 27.1. Do Not Alert on Every ERROR Log
 
-Một evaluation batch có thể có nhiều case quality FAIL theo chủ đích. Alert vận hành nên dựa vào error category, rate, impact, SLO và persistence/integrity failures. Dùng metric counter/histogram để phát hiện xu hướng; log cung cấp chi tiết cho incident.
+An evaluation batch may intentionally have many quality FAIL cases. Operational alerts should be driven by error category, rate, impact, SLOs, and persistence/integrity failures. Use metric counters/histograms to detect trends; logs supply incident details.
 
-### 27.2. Alert deduplication
+### 27.2. Alert Deduplication
 
-Dùng error code, service, provider, environment và incident fingerprint để gộp alert lặp. Không dùng raw user/case ID làm alert group key cho hàng nghìn case độc lập nếu không cần.
+Use error code, service, provider, environment, and incident fingerprint to group repeated alerts. Avoid using raw user/case IDs as alert grouping keys across thousands of independent cases when unnecessary.
 
-### 27.3. Recovery event
+### 27.3. Recovery Events
 
-Khi dependency phục hồi hoặc config được sửa, ghi recovery/config applied event và đóng incident theo quy trình. Không xóa error history cũ.
+When a dependency recovers or configuration is fixed, emit a recovery/config-applied event and close the incident per procedure. Do not delete historical error records.
 
-### 27.4. Error budget và evaluation quality gate
+### 27.4. Error Budgets and Evaluation Quality Gates
 
-Technical SLO (availability/latency) và quality gate (factual correctness/relevance/tool correctness) có thể cùng chặn release nhưng là hai policy khác nhau. Report cần tách technical errors khỏi quality FAIL/NOT_EVALUATED để không làm sai denominator.
+Technical SLOs (availability/latency) and quality gates (factual correctness/relevance/tool correctness) may both block releases, yet they are two distinct policies. Reports must separate technical errors from quality FAIL/NOT_EVALUATED to avoid distorting denominators.
 
-## 28. Điều tra một incident từ business/config/error events
+## 28. Investigating an Incident from Business/Config/Error Events
 
-Ví dụ factual correctness giảm sau một model rollout.
+Example: factual correctness drops after a model rollout.
 
-1. Mở evaluation.run.completed để xác định run, dataset snapshot và report.
-2. Lọc evaluation.verdict.recorded có status FAIL.
-3. Mở case/attempt IDs và đối chiếu prompt/model/config snapshot IDs.
-4. Tìm ai.configuration.changed và prompt.version.activated trong thời điểm rollout.
-5. Xác nhận event APPLIED và effective snapshot thực sự được run sử dụng.
-6. Mở retrieval/model events và traces để xác định stage.
-7. Mở evidence refs cho effective context, answer và reference facts.
-8. Kiểm error events: timeout, rate limit, malformed response hoặc persistence failures.
-9. So sánh với baseline run dùng snapshot trước.
-10. Ghi root cause đã xác minh, corrective action và event rollback nếu cần.
+1. Open evaluation.run.completed to identify the run, dataset snapshot, and report.
+2. Filter evaluation.verdict.recorded with status FAIL.
+3. Open case/attempt IDs and cross-check prompt/model/config snapshot IDs.
+4. Look up ai.configuration.changed and prompt.version.activated around the rollout time.
+5. Confirm the APPLIED event and the effective snapshot actually used by the run.
+6. Open retrieval/model events and traces to pinpoint the stage.
+7. Open evidence refs for effective context, answer, and reference facts.
+8. Inspect error events: timeouts, rate limits, malformed responses, or persistence failures.
+9. Compare against a baseline run using the previous snapshot.
+10. Record the verified root cause, corrective action, and rollback event if needed.
 
-### 28.1. Ví dụ timeline
+### 28.1. Timeline Example
 
-| Thời điểm | Event | Ý nghĩa |
+| Timestamp | Event | Meaning |
 | --- | --- | --- |
-| 10:00 | ai.configuration.loaded | Service khởi động với cfg-v7 |
-| 10:15 | ai.configuration.changed | Config change yêu cầu cfg-v8 |
-| 10:16 | ai.configuration.applied | Runtime xác nhận cfg-v8 hiệu lực |
-| 10:20 | evaluation.run.started | Run candidate-v5 bắt đầu với cfg-v8 |
-| 10:22 | ai.operation.failed | Provider 429 ở một attempt |
-| 10:22 | evaluation.case.retry_scheduled | Scheduler lên lịch retry |
-| 10:25 | evaluation.verdict.recorded | Case có factual FAIL |
-| 10:30 | evaluation.run.completed | Report được tạo |
+| 10:00 | ai.configuration.loaded | Service started with cfg-v7 |
+| 10:15 | ai.configuration.changed | Config change requested cfg-v8 |
+| 10:16 | ai.configuration.applied | Runtime confirmed cfg-v8 effective |
+| 10:20 | evaluation.run.started | Run candidate-v5 started with cfg-v8 |
+| 10:22 | ai.operation.failed | Provider 429 on an attempt |
+| 10:22 | evaluation.case.retry_scheduled | Scheduler scheduled retry |
+| 10:25 | evaluation.verdict.recorded | Case received factual FAIL |
+| 10:30 | evaluation.run.completed | Report generated |
 
-Timeline minh họa; khi điều tra phải dùng timestamp/event IDs thực tế và xem xét clock skew. Không suy ra config gây lỗi chỉ vì config event đứng trước regression.
+The timeline is illustrative; real investigations must use actual timestamps/event IDs and account for clock skew. Do not assume config caused a regression merely because the config event preceded it.
 
-### 28.2. Xác định hành động tiếp theo
+### 28.2. Determining the Next Action
 
-Nếu error là 429, xem quota, Retry-After và concurrency. Nếu config invalid, rollback hoặc sửa config rồi validate. Nếu retrieval empty, kiểm query/filter/corpus. Nếu evidence persistence fail, giữ report ở trạng thái incomplete và xử lý kho lưu trữ. Nếu tool unknown outcome, reconcile backend operation trước retry.
+If the error is 429, check quota, Retry-After, and concurrency. If config is invalid, roll back or fix config and revalidate. If retrieval is empty, check query/filter/corpus. If evidence persistence fails, keep the report incomplete and resolve storage issues. If a tool has an unknown outcome, reconcile the backend operation before retrying.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Pitfalls
 
-**Dùng log message làm business event.** Log có thể mất, bị sampling và không có contract cho consumer.
+**Using log messages as business events.** Logs can be lost, sampled, and lack consumer contracts.
 
-**Publish event trước khi transaction commit.** Consumer có thể thấy trạng thái chưa tồn tại.
+**Publishing events before transaction commit.** Consumers may observe state that does not exist.
 
-**Dùng ApplicationEventPublisher như durable broker.** In-memory event không bảo đảm replay sau crash.
+**Using ApplicationEventPublisher as a durable broker.** In-memory events do not guarantee replay after crashes.
 
-**Ghi event completed trước khi thao tác hoàn tất.** Tạo lịch sử nghiệp vụ sai.
+**Emitting completed events before operations finish.** Produces inaccurate business history.
 
-**Dùng exception message làm error code.** Message không ổn định và có thể chứa secret.
+**Using exception messages as error codes.** Messages are unstable and may contain secrets.
 
-**Gộp quality FAIL vào technical ERROR.** Làm sai alert và metric denominator.
+**Lumping quality FAIL into technical ERROR.** Distorts alerts and metric denominators.
 
-**Retry mọi RuntimeException.** Có thể lặp side effect hoặc che lỗi cấu hình.
+**Retrying every RuntimeException.** Can repeat side effects or mask configuration errors.
 
-**Coi timeout là chắc chắn thất bại.** Backend có thể đã commit; cần unknown outcome và reconciliation.
+**Treating timeouts as definite failures.** The backend may have committed; unknown outcomes and reconciliation are needed.
 
-**Dump toàn bộ Spring Environment.** Có nguy cơ lộ credentials và secrets.
+**Dumping the full Spring Environment.** Risks exposing credentials and secrets.
 
-**Hash secret để chứng minh rotation.** Có thể tạo oracle kiểm tra secret; dùng secret reference/version.
+**Hashing secrets to prove rotation.** Can create a secret-guessing oracle; use secret references/versions.
 
-**Chỉ log desired config.** Không biết effective configuration sau precedence.
+**Logging only desired config.** Fails to show effective configuration after precedence.
 
-**Ghi old/new config values không redaction.** Có thể lộ secret hoặc dữ liệu nhạy cảm.
+**Logging old/new config values without redaction.** Can leak secrets or sensitive data.
 
-**Không version event schema.** Consumer diễn giải sai payload sau deploy.
+**Not versioning event schemas.** Consumers misinterpret payloads after deploys.
 
-**Không deduplicate consumer.** Outbox at-least-once có thể xử lý event nhiều lần.
+**Not deduplicating consumers.** At-least-once outbox delivery can process events multiple times.
 
-**Không ghi recovery event.** Incident vẫn khó đóng và khó biết thời điểm phục hồi.
+**Not recording recovery events.** Makes incidents hard to close and obscures recovery timing.
 
-**Alert theo mọi ERROR log.** Quality test failures bình thường có thể tạo alert noise.
+**Alerting on every ERROR log.** Normal quality test failures can create alert noise.
 
-## 30. Bài thực hành: ghi business, config và actionable error events
+## 30. Lab: Logging Business, Config, and Actionable Error Events
 
-**Bối cảnh:** một evaluation service Spring AI chạy RAG, model calls và tool getOrderStatus. Prompt/model có thể được rollout runtime. Provider đôi khi trả 429/timeout. Team cần audit cấu hình, theo dõi trạng thái run và hướng dẫn xử lý lỗi.
+**Scenario:** A Spring AI evaluation service runs RAG, model calls, and the getOrderStatus tool. Prompts/models can be rolled out at runtime. Providers occasionally return 429/timeout. The team needs configuration auditing, run state tracking, and error-handling guidance.
 
-### Phần A — Định nghĩa event catalog
+### Part A — Define the Event Catalog
 
-Tạo schema cho:
+Create schemas for:
 
 - evaluation.run.started/completed
 - evaluation.case.completed
@@ -1457,97 +1457,97 @@ Tạo schema cho:
 - ai.retry.scheduled/exhausted
 - tool.operation.reconciled
 
-Mỗi schema có event ID, version, timestamp, producer, subject, correlation và payload allowlist.
+Each schema includes event ID, version, timestamp, producer, subject, correlation, and allowlisted payload.
 
-**Đầu ra:** event catalog và JSON examples.
+**Output:** An event catalog and JSON examples.
 
-### Phần B — Ghi business lifecycle
+### Part B — Record Business Lifecycle
 
-Tạo service cập nhật run state và ghi outbox event trong cùng transaction. Thêm dispatcher publish sau commit. Consumer deduplicate theo event ID.
+Create a service that updates run state and writes an outbox event in the same transaction. Add a dispatcher publishing after commit. Consumers deduplicate by event ID.
 
-**Đầu ra:** transactional outbox và consumer idempotency test.
+**Output:** A transactional outbox and consumer idempotency tests.
 
-### Phần C — Ghi configuration snapshot
+### Part C — Record Configuration Snapshots
 
-Tạo typed configuration properties cho provider/model/prompt/corpus/rubric. Log startup snapshot và config change event. Ghi desired/effective versions, changed keys và source summary. Không log secrets.
+Create typed configuration properties for provider/model/prompt/corpus/rubric. Log the startup snapshot and config change events. Record desired/effective versions, changed keys, and source summary. Do not log secrets.
 
-**Đầu ra:** configuration snapshot, fingerprint và redaction tests.
+**Output:** Configuration snapshots, fingerprints, and redaction tests.
 
-### Phần D — Chuẩn hóa actionable errors
+### Part D — Standardize Actionable Errors
 
-Định nghĩa error codes, severity, stage, retry disposition, operator action và owner. Implement provider adapter cho 400/401/403/429/5xx/timeout. Phân biệt retryable với reconcile-first.
+Define error codes, severity, stage, retry disposition, operator action, and owner. Implement a provider adapter for 400/401/403/429/5xx/timeouts. Distinguish retryable from reconcile-first.
 
-**Đầu ra:** error classifier và JUnit tests.
+**Output:** An error classifier and JUnit tests.
 
-### Phần E — Nối telemetry và evidence
+### Part E — Link Telemetry and Evidence
 
-Gắn run/case/attempt, trace/span IDs thực tế, config snapshot ID và evidence refs. Không tạo trace ID giả; không đưa raw payload vào business event.
+Attach run/case/attempt, real trace/span IDs, config snapshot ID, and evidence refs. Do not fabricate trace IDs; do not put raw payloads in business events.
 
-**Đầu ra:** incident timeline có thể drill-down.
+**Output:** A drill-down-capable incident timeline.
 
-### Phần F — Diễn tập incident
+### Part F — Incident Drill
 
-Mô phỏng config rollout gây regression, provider 429, timeout ở tool side effect, evidence persistence failure và rollback. Xác nhận operator action phù hợp, alert không trùng và recovery event được ghi.
+Simulate a config rollout causing a regression, provider 429, tool side-effect timeout, evidence persistence failure, and rollback. Verify operator actions are accurate, alerts are not duplicated, and recovery events are recorded.
 
-**Đầu ra:** runbook, event history và report điều tra.
+**Output:** A runbook, event history, and investigation report.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Phân biệt business event, diagnostic log, config event, error event và audit event.
-- [ ] Event envelope có ID, version, timestamp và producer.
-- [ ] Business event chỉ phát sau khi sự thật nghiệp vụ đã xảy ra.
-- [ ] Domain state và outbox row được commit cùng transaction.
-- [ ] Consumer deduplicate theo event ID.
-- [ ] Event ordering/aggregate version được xác định khi cần.
-- [ ] Run/case/attempt IDs được giữ xuyên workflow.
-- [ ] Config snapshot mô tả effective configuration.
-- [ ] Config event ghi changed keys, actor/scope và apply status.
-- [ ] Secrets chỉ có reference/version, không có raw values.
-- [ ] Error code ổn định và không lấy từ exception message.
-- [ ] Severity tách khỏi retry disposition.
-- [ ] Quality FAIL tách khỏi technical failure.
-- [ ] Timeout side effect có unknown outcome/reconciliation.
-- [ ] Retry-After và retry budget được ghi đúng.
-- [ ] Operator action và owner có thể hiểu và thực hiện.
-- [ ] Trace/span IDs lấy từ tracing context thật.
-- [ ] Evidence refs có access control và retention.
-- [ ] Consumer/dispatcher có metrics và recovery handling.
-- [ ] JUnit/integration tests kiểm schema, transaction và idempotency.
+- [ ] Business events, diagnostic logs, config events, error events, and audit events are distinguished.
+- [ ] Event envelopes include ID, version, timestamp, and producer.
+- [ ] Business events are emitted only after the business fact occurred.
+- [ ] Domain state and outbox rows commit in the same transaction.
+- [ ] Consumers deduplicate by event ID.
+- [ ] Event ordering/aggregate version is defined when needed.
+- [ ] Run/case/attempt IDs are preserved across the workflow.
+- [ ] Config snapshots describe effective configuration.
+- [ ] Config events record changed keys, actor/scope, and apply status.
+- [ ] Secrets have only references/versions, never raw values.
+- [ ] Error codes are stable and not taken from exception messages.
+- [ ] Severity is separated from retry disposition.
+- [ ] Quality FAIL is separated from technical failure.
+- [ ] Side-effect timeouts have unknown outcome/reconciliation.
+- [ ] Retry-After and retry budgets are accurately recorded.
+- [ ] Operator actions and owners are understandable and executable.
+- [ ] Trace/span IDs come from real tracing contexts.
+- [ ] Evidence refs have access control and retention.
+- [ ] Consumers/dispatchers have metrics and recovery handling.
+- [ ] JUnit/integration tests verify schemas, transactions, and idempotency.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Business event khác diagnostic log như thế nào?
-2. Vì sao ApplicationEventPublisher không phải durable event broker?
-3. Transactional outbox giải quyết dual-write ra sao?
-4. Vì sao outbox thường cần at-least-once và consumer idempotency?
-5. occurredAt khác recordedAt như thế nào?
-6. Khi nào event schema cần tăng version?
-7. Desired config khác effective config ở đâu?
-8. Vì sao không được dump toàn bộ Spring Environment?
-9. Configuration fingerprint có thể thay thế snapshot không?
-10. Vì sao secret value không nên được hash để tạo fingerprint?
-11. Một model timeout có luôn retry được không?
-12. Khi nào tool timeout cần RECONCILE_FIRST?
-13. Severity khác retry disposition như thế nào?
-14. Vì sao quality FAIL không phải technical ERROR?
-15. Một actionable error cần những trường nào để operator biết phải làm gì?
-16. Khi nào config change được xem là APPLIED?
-17. Vì sao rollback phải là event mới?
-18. Làm sao liên kết business event với trace/span và evidence?
-19. Vì sao không dùng raw exception message làm error code?
-20. Làm sao phân biệt lỗi provider 429 với quota exhausted?
+1. How does a business event differ from a diagnostic log?
+2. Why is ApplicationEventPublisher not a durable event broker?
+3. How does a transactional outbox solve the dual-write problem?
+4. Why does an outbox typically require at-least-once delivery and consumer idempotency?
+5. How does occurredAt differ from recordedAt?
+6. When does an event schema need its version incremented?
+7. Where does desired config differ from effective config?
+8. Why must the entire Spring Environment never be dumped?
+9. Can a configuration fingerprint replace a snapshot?
+10. Why should secret values not be hashed to create fingerprints?
+11. Is a model timeout always retryable?
+12. When does a tool timeout require RECONCILE_FIRST?
+13. How does severity differ from retry disposition?
+14. Why is quality FAIL not a technical ERROR?
+15. Which fields does an actionable error need so operators know what to do?
+16. When is a config change considered APPLIED?
+17. Why must a rollback be a new event?
+18. How do you link business events with traces/spans and evidence?
+19. Why should raw exception messages not be used as error codes?
+20. How do you distinguish provider 429 errors from quota exhausted?
 
-## 31. Tổng kết
+## 31. Summary
 
-Ghi sự kiện nghiệp vụ, cấu hình và lỗi có thể xử lý giúp ứng dụng Spring AI tạo ra lịch sử có ý nghĩa cho cả developer, evaluator và operator. Business event mô tả trạng thái thực sự đã xảy ra; configuration event ghi lại snapshot hiệu lực và thay đổi; actionable error cho biết lỗi, mức độ ảnh hưởng, retry disposition, owner và bước xử lý.
+Logging business events, configuration, and actionable errors helps Spring AI applications produce meaningful history for developers, evaluators, and operators alike. Business events describe state transitions that actually occurred; configuration events capture effective snapshots and changes; actionable errors identify the error, impact severity, retry disposition, owner, and next remediation steps.
 
-Business event cần contract ổn định, event ID, schema version và durability theo yêu cầu. Với sự kiện quan trọng, transactional outbox ghi domain state và event trong cùng transaction; dispatcher publish sau commit; consumer xử lý idempotent vì delivery có thể lặp. ApplicationEventPublisher hữu ích cho local in-memory events nhưng không tự bảo đảm durability.
+Business events require stable contracts, event IDs, schema versions, and appropriate durability. For critical events, a transactional outbox writes domain state and the event in the same transaction; the dispatcher publishes after commit; consumers handle events idempotently since delivery may repeat. ApplicationEventPublisher is useful for local in-memory events but does not guarantee durability on its own.
 
-Configuration snapshot phải phản ánh giá trị hiệu lực sau precedence, validation và runtime overrides. Chỉ ghi field đã allowlist, version/fingerprint và secret references; không dump Environment hoặc secret values. Error taxonomy cần tách severity, retryability, business outcome và quality verdict. Timeout của side effect có thể tạo unknown outcome nên phải đối soát trước retry.
+Configuration snapshots must reflect effective values after precedence, validation, and runtime overrides. Record only allowlisted fields, versions/fingerprints, and secret references; never dump Environment or secret values. Error taxonomies must separate severity, retryability, business outcomes, and quality verdicts. Side-effect timeouts can leave unknown outcomes and must be reconciled before retrying.
 
-Khi business/config/error events liên kết với run/case/attempt IDs, trace/span IDs thật và evidence references có quyền truy cập, đội vận hành có thể xác định điều gì đã xảy ra, cấu hình nào có hiệu lực và bước xử lý nào tiếp theo. Log khi đó trở thành một phần của quy trình vận hành có thể kiểm tra, thay vì chỉ là các dòng thông báo rời rạc.
+When business/config/error events link to run/case/attempt IDs, real trace/span IDs, and access-controlled evidence references, operations teams can determine what happened, which configuration was active, and what action comes next. Logs then become part of an auditable operational workflow rather than isolated lines of text.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot — Type-safe Configuration Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties)

@@ -1,12 +1,12 @@
-# Tên test mô tả danh tính, hành động và quyết định mong đợi
+# Test Names Describing Identity, Action, and Expected Decision
 
-Một bài test bảo mật thất bại trên CI phải cho người đọc biết ngay: **ai đang gửi yêu cầu, người đó làm gì và hệ thống phải cho phép hay từ chối theo chính sách nào**. Nếu tên chỉ là `testSecurity()`, `shouldReturn403()` hoặc `accessTest2()`, nhóm phát triển phải mở source code mới biết đây là người dùng ẩn danh, một người đã đăng nhập nhưng thiếu quyền, hay request có token CSRF không hợp lệ.
+A failing security test in CI should immediately tell the reader: **who is sending the request, what they are doing, and whether the system must allow or deny them according to policy**. If the name is merely `testSecurity()`, `shouldReturn403()`, or `accessTest2()`, the team has to open the source code just to find out whether it represents an anonymous user, an authenticated user lacking permissions, or a request with an invalid CSRF token.
 
-Trong chương **Bộ kiểm thử và CI** của module **SPRING_SECURITY_TESTING**, mục tiêu là tổ chức các phép kiểm chứng xác thực, phân quyền và bảo vệ HTTP sao cho có thể đọc, bảo trì và phân tích kết quả ổn định. Kỹ thuật được dùng trải từ `MockMvc`, `@WithMockUser`, `SecurityContext`, `WebTestClient` đến JWT/OAuth2/OIDC giả lập. Bài học này tập trung vào một quy tắc rất thực dụng:
+In the **Test Suites and CI** chapter of the **SPRING_SECURITY_TESTING** module, the goal is to organize authentication, authorization, and HTTP protection checks so they remain readable, maintainable, and reliable to analyze. The techniques span from `MockMvc`, `@WithMockUser`, `SecurityContext`, and `WebTestClient` to simulated JWT/OAuth2/OIDC. This lesson focuses on one highly practical rule:
 
-> **Tên test = danh tính/điều kiện bảo mật + hành động + quyết định mong đợi.**
+> **Test name = identity/security condition + action + expected decision.**
 
-Quy tắc không ép mọi nhóm phải dùng đúng một kiểu đặt tên, nhưng ba thông tin trên cần hiện rõ trong **tên phương thức hoặc display name**. Ví dụ:
+The rule does not force every team to adopt a single naming syntax, yet those three pieces of information must be unmistakable in the **method name or display name**. For example:
 
 ```java
 anonymous_whenReadingReports_isUnauthorized()
@@ -16,41 +16,41 @@ editor_whenCreatingReportWithoutCsrf_isForbidden()
 editor_whenCreatingReportWithCsrf_isCreated()
 ```
 
-Năm tên này mô tả các nhánh khác nhau của **cùng một hợp đồng bảo mật** mà không cần nhìn vào thân phương thức test.
+These five names describe different branches of **the same security contract** without needing to inspect the test method body.
 
-## 1. Test name là một phần của security contract
+## 1. A test name is part of the security contract
 
-Một hệ thống có thể có hàng trăm test trả về `200`, `401`, `403` và redirect. Khi test được gom trong JUnit XML hoặc CI, tên phương thức chính là “nhãn” đầu tiên giúp nhận biết rủi ro hồi quy.
+A system can have hundreds of tests returning `200`, `401`, `403`, and redirects. When tests are aggregated in JUnit XML or CI, the method name is the first "label" for identifying regression risk.
 
-So sánh:
+Compare:
 
-| Tên mơ hồ | Tên phản ánh hợp đồng | Lợi ích |
+| Vague name | Contract-reflecting name | Benefit |
 | --- | --- | --- |
-| `testGet()` | `anonymous_whenReadingReports_isUnauthorized()` | Biết danh tính và hành động bị chặn |
-| `testRole()` | `readerWithoutWriteRole_whenCreatingReport_isForbidden()` | Phân biệt người đã đăng nhập nhưng thiếu quyền |
-| `shouldBe403()` | `editorWithoutCsrf_whenCreatingReport_isForbidden()` | Biết nguyên nhân dự kiến là CSRF, không phải role |
-| `testAdmin()` | `admin_whenDeletingAnotherUsersRecord_isForbidden()` | Không ngầm hiểu admin được phép xóa mọi dữ liệu |
-| `jwtTest()` | `jwtWithInvalidIssuer_whenReadingReports_isUnauthorized()` | Diễn đạt điều kiện token đang được kiểm chứng |
-| `oauthTest()` | `oauth2CallbackWithWrongState_whenCompletingLogin_isRejected()` | Cho biết nhánh kiểm tra luồng OAuth2 |
-| `testReactive()` | `anonymous_whenCallingReactiveAdminEndpoint_isUnauthorized()` | Có ngữ cảnh công nghệ và quyết định |
+| `testGet()` | `anonymous_whenReadingReports_isUnauthorized()` | Identifies the identity and blocked action |
+| `testRole()` | `readerWithoutWriteRole_whenCreatingReport_isForbidden()` | Distinguishes an authenticated user lacking authority |
+| `shouldBe403()` | `editorWithoutCsrf_whenCreatingReport_isForbidden()` | Shows the expected cause is CSRF, not role |
+| `testAdmin()` | `admin_whenDeletingAnotherUsersRecord_isForbidden()` | Avoids assuming admin can delete all data |
+| `jwtTest()` | `jwtWithInvalidIssuer_whenReadingReports_isUnauthorized()` | Expresses the token condition under test |
+| `oauthTest()` | `oauth2CallbackWithWrongState_whenCompletingLogin_isRejected()` | Identifies the OAuth2 flow branch being tested |
+| `testReactive()` | `anonymous_whenCallingReactiveAdminEndpoint_isUnauthorized()` | Includes technical context and decision |
 
-Đặc biệt, **`403` không phải một nguyên nhân**: request có thể bị từ chối vì thiếu authority, thiếu CSRF, ownership không phù hợp hoặc policy khác. Một tên như `shouldReturn403()` chỉ mô tả mã HTTP; nó chưa nói **vì sao đó là quyết định đúng**.
+In particular, **`403` is not a single cause**: a request can be denied due to missing authority, missing CSRF, improper ownership, or another policy. A name like `shouldReturn403()` only states the HTTP status code; it does not say **why that is the right decision**.
 
-Ở phía ngược lại, tên `adminCanDoEverything()` là một hợp đồng nguy hiểm: role quản trị vẫn có thể bị hạn chế bởi tenant, phạm vi dữ liệu, policy nhạy cảm và điều kiện xác thực lại. Chọn tên đủ cụ thể để các giới hạn ấy được nhìn thấy.
+Conversely, a name like `adminCanDoEverything()` represents a dangerous contract: administrative roles can still be constrained by tenant, data scope, sensitive-action policies, and re-authentication requirements. Choose specific enough names so those boundaries stay visible.
 
-## 2. Công thức gợi ý: identity_whenAction_expectedDecision
+## 2. Suggested formula: identity_whenAction_expectedDecision
 
-Ta chọn công thức Java lowerCamelCase với ba phần:
+We choose a Java lowerCamelCase formula with three parts:
 
 ```text
 <identityOrSecurityState>_when<ActionAndContext>_<expectedDecision>
           |                    |                   |
-          |                    |                   +-- quyết định bảo mật
-          |                    +-- HTTP operation + tài nguyên + điều kiện
-          +-- danh tính, quyền, token, session hoặc trạng thái ẩn danh
+          |                    |                   +-- security decision
+          |                    +-- HTTP operation + resource + condition
+          +-- identity, authority, token, session, or anonymous state
 ```
 
-Ví dụ:
+Examples:
 
 ```java
 anonymous_whenReadingPrivateProfile_isUnauthorized()
@@ -62,24 +62,24 @@ loggedInUserWithoutCsrf_whenUpdatingProfile_isForbidden()
 validOidcUser_whenReadingDashboard_isAllowed()
 ```
 
-Quy ước này không bắt buộc phải ghi cả URL, phương thức HTTP, role và status code vào mọi tên. **Giữ phần có ý nghĩa bảo mật** là quan trọng nhất.
+This convention does not require cramming URL, HTTP method, role, and status code into every name. **Preserving the security-meaningful parts** is what matters most.
 
-### Phần 1 — Danh tính hoặc trạng thái xác thực
+### Part 1 — Identity or authentication state
 
-Các tên hữu ích gồm:
+Useful prefixes include:
 
-- `anonymous`, `unauthenticated`: chưa có Authentication được chấp nhận.
-- `reader`, `editor`, `tenantAdmin`: role nghiệp vụ cụ thể; cần định nghĩa rõ trong security config.
-- `authenticatedUserWithoutWriteScope`: đã xác thực nhưng thiếu authority cần thiết.
-- `jwtWithExpiredSignature` là một tên **sai về khái niệm**: token có thời điểm hết hạn, còn chữ ký thì hợp lệ hoặc không. Nên tách `expiredJwt` và `jwtWithInvalidSignature`.
-- `oauth2UserWithoutRequiredAuthority`, `oidcUserWithVerifiedEmail`: dùng khi test thật sự kiểm tra đúng điều kiện đó, không chỉ giả lập claim tùy ý.
-- `otherTenantUser`: nhấn mạnh sự khác biệt về ownership/tenant dù role có thể giống nhau.
+- `anonymous`, `unauthenticated`: no accepted `Authentication`.
+- `reader`, `editor`, `tenantAdmin`: specific business roles; clearly defined in security config.
+- `authenticatedUserWithoutWriteScope`: authenticated, yet missing the required authority.
+- `jwtWithExpiredSignature` is a **conceptually incorrect** name: a token has an expiration timestamp, whereas a signature is valid or invalid. Separate `expiredJwt` from `jwtWithInvalidSignature`.
+- `oauth2UserWithoutRequiredAuthority`, `oidcUserWithVerifiedEmail`: use when the test genuinely checks that condition rather than mocking arbitrary claims.
+- `otherTenantUser`: emphasizes ownership/tenant isolation even when roles match.
 
-Tên identity không nhất thiết là tên riêng `alice` hay `bob`; nếu hai tên chỉ là dữ liệu ví dụ, `reader` và `editor` giúp người đọc hiểu policy hơn. Tên riêng vẫn hữu ích khi chính **sự khác nhau giữa principal** là điều đang kiểm tra.
+Identity names do not have to be proper names like `alice` or `bob`; when two names are just sample data, `reader` and `editor` help readers understand the policy better. Proper names remain useful when **the difference between principals** itself is what is under test.
 
-### Phần 2 — Hành động có bối cảnh
+### Part 2 — Action with context
 
-Tốt:
+Good:
 
 ```text
 whenReadingReports
@@ -89,7 +89,7 @@ whenCompletingOauth2CallbackWithWrongState
 whenCallingResourceServerWithInvalidAudience
 ```
 
-Kém thông tin:
+Low-information:
 
 ```text
 whenRequest
@@ -98,51 +98,51 @@ whenGet
 whenTest
 ```
 
-Nếu `GET /api/reports` và `POST /api/reports` có policy khác nhau, tên `whenReadingReports` và `whenCreatingReport` tốt hơn việc cùng đặt `whenAccessingReports`. Với method-level security, tên có thể dựa vào hành động nghiệp vụ như `whenApprovingTransfer` thay vì nói chung `whenCallingService`.
+If `GET /api/reports` and `POST /api/reports` have different policies, `whenReadingReports` and `whenCreatingReport` are better than calling both `whenAccessingReports`. For method-level security, names can be based on business operations such as `whenApprovingTransfer` rather than a generic `whenCallingService`.
 
-### Phần 3 — Quyết định mong đợi
+### Part 3 — Expected decision
 
-Có thể chọn từ vựng:
+You can adopt a consistent vocabulary:
 
-| Hậu tố | Khi dùng | Dạng kiểm chứng thường gặp |
+| Suffix | When to use | Typical verification |
 | --- | --- | --- |
-| `isAllowed` | Request hợp lệ theo policy | `200 OK`, `204 No Content` hoặc phản hồi nghiệp vụ phù hợp |
-| `isCreated` | Thao tác tạo tài nguyên được phép và thành công | `201 Created` |
-| `isUnauthorized` | Server yêu cầu authentication hoặc từ chối credential | `401 Unauthorized` |
-| `isForbidden` | Request bị policy/CSRF chặn | `403 Forbidden` |
-| `redirectsToLogin` | Ứng dụng web chuyển sang trang login | `302/303` và Location hợp lệ |
-| `isNotFoundToHideExistence` | Policy cố ý trả 404 để tránh lộ sự tồn tại tài nguyên | `404 Not Found` |
-| `isRejectedAsInvalidRequest` | Cú pháp/tham số xác thực không hợp lệ theo hợp đồng | Thường `400 Bad Request` |
-| `keepsSessionUnauthenticated` | Callback SSO thất bại không được tạo đăng nhập | Kiểm tra request tiếp theo vẫn không được vào route bảo vệ |
+| `isAllowed` | Request is valid under policy | `200 OK`, `204 No Content`, or appropriate business response |
+| `isCreated` | Resource creation is permitted and succeeds | `201 Created` |
+| `isUnauthorized` | Server requires authentication or rejects credentials | `401 Unauthorized` |
+| `isForbidden` | Request is blocked by policy/CSRF | `403 Forbidden` |
+| `redirectsToLogin` | Web application redirects to the login page | `302/303` with valid `Location` |
+| `isNotFoundToHideExistence` | Policy intentionally returns 404 to avoid disclosing resource existence | `404 Not Found` |
+| `isRejectedAsInvalidRequest` | Authentication syntax/parameters are invalid per contract | Typically `400 Bad Request` |
+| `keepsSessionUnauthenticated` | Failed SSO callback must not create a logged-in session | Next request still cannot enter protected routes |
 
-**Chọn quyết định từ security policy đang được kiểm thử**, không suy diễn máy móc từ danh tính. Một ứng dụng browser dùng form login có thể redirect khi anonymous thay vì trả 401; Resource Server với HTTP Bearer thường trả 401 cho request thiếu authentication; API có thể chủ động trả 404 khi không muốn tiết lộ tài nguyên.
+**Choose the decision from the security policy under test**, rather than mechanically inferring it from the identity. A browser app using form login may redirect anonymous users instead of returning 401; a Resource Server with HTTP Bearer typically returns 401 for unauthenticated requests; an API may deliberately return 404 when hiding resource existence.
 
-## 3. Ma trận đặt tên theo nguyên nhân bị chặn
+## 3. Naming matrix by denial reason
 
-Một bộ kiểm thử tốt không chỉ có test “happy path” mà phân biệt những kiểu từ chối sau:
+A solid test suite does not only contain "happy path" tests, but distinguishes these denial types:
 
-| Chủ thể / điều kiện | Hành động | Kỳ vọng khi cấu hình tương ứng |
+| Principal / condition | Action | Expected under matching config |
 | --- | --- | --- |
-| Anonymous | GET tài nguyên cần login | 401 hoặc redirect tới login |
-| Đã đăng nhập, đủ role | GET tài nguyên được phép | 200 |
-| Đã đăng nhập, thiếu role | GET tài nguyên cần role khác | 403 |
-| Đã đăng nhập, đúng role nhưng không phải owner | GET tài nguyên người khác | 403 hoặc 404 theo policy |
-| Đủ role, thiếu CSRF | POST form có CSRF protection | 403 |
-| Đủ role, có CSRF hợp lệ | POST form hợp lệ | 200/201/204 theo API |
-| JWT giả lập có scope đúng | GET Resource Server route | Cho phép theo scope, **chưa đo chữ ký JWT** |
-| JWT đã ký nhưng sai issuer | GET Resource Server route | 401 khi decoder thật từ chối |
-| Token hợp lệ nhưng thiếu scope | GET Resource Server route | 403 |
-| OAuth2 callback sai `state` | Hoàn tất login | Không đăng nhập thành công |
-| OIDC ID token sai issuer/audience/nonce | Hoàn tất OIDC login | Không được tạo session tin cậy |
-| User từ tenant A | Sửa tài nguyên tenant B | Bị từ chối theo ownership policy |
+| Anonymous | GET resource requiring login | 401 or redirect to login |
+| Logged in, sufficient role | GET allowed resource | 200 |
+| Logged in, insufficient role | GET resource requiring another role | 403 |
+| Logged in, right role, not owner | GET another user's resource | 403 or 404 per policy |
+| Sufficient role, missing CSRF | POST form with CSRF protection | 403 |
+| Sufficient role, valid CSRF | POST valid form | 200/201/204 per API |
+| Simulated JWT with right scope | GET Resource Server route | Allowed by scope, **does not test JWT signature** |
+| Signed JWT with wrong issuer | GET Resource Server route | 401 when real decoder rejects |
+| Valid token lacking scope | GET Resource Server route | 403 |
+| OAuth2 callback wrong `state` | Complete login | Login does not succeed |
+| OIDC ID token wrong issuer/audience/nonce | Complete OIDC login | Trusted session not created |
+| User from tenant A | Modify tenant B resource | Denied under ownership policy |
 
-Tên test cần giúp phân biệt **phép thử dùng principal giả** với phép thử đi qua **cơ chế xác thực thật**. Nếu dùng `jwt()` để gắn authentication giả, không đặt tên `invalidSignatureIsRejected()` vì decoder **không có cơ hội xác minh chữ ký**. Điều kiện trong tên phải thật sự được fixture và assertion kiểm tra.
+Test names should help distinguish **tests using a simulated principal** from tests exercising **real authentication mechanisms**. If you use `jwt()` to attach simulated authentication, do not name the test `invalidSignatureIsRejected()` because the decoder **never gets a chance to verify the signature**. The condition stated in the name must actually be exercised by the fixture and assertions.
 
-## 4. Ví dụ Servlet: một SecurityFilterChain để đặt tên nhất quán
+## 4. Servlet example: a SecurityFilterChain for consistent naming
 
-Ta xây dựng ứng dụng tối thiểu dùng Spring Boot 3.x, Spring Security 6.x và Spring MVC. Endpoint đọc báo cáo cần `ROLE_READER`; endpoint tạo báo cáo cần `ROLE_EDITOR` và token CSRF hợp lệ. HTTP Basic được bật để request thiếu chứng thực nhận `401` trong ví dụ. Các test với `user(...)` tập trung vào policy; không phải test password thực.
+Let's build a minimal application using Spring Boot 3.x, Spring Security 6.x, and Spring MVC. The report-reading endpoint requires `ROLE_READER`; the report-creation endpoint requires `ROLE_EDITOR` and a valid CSRF token. HTTP Basic is enabled so unauthenticated requests receive `401` in this example. Tests with `user(...)` focus on policy; they are not real password tests.
 
-Dependency Gradle:
+Gradle dependencies:
 
 ```gradle
 dependencies {
@@ -154,7 +154,7 @@ dependencies {
 }
 ```
 
-Cấu hình bảo mật:
+Security configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -178,13 +178,13 @@ class ReportsSecurityConfig {
                     .hasRole("EDITOR")
                 .anyRequest().denyAll())
             .httpBasic(Customizer.withDefaults())
-            // CSRF vẫn bật theo cấu hình mặc định.
+            // CSRF remains enabled by default configuration.
             .build();
     }
 }
 ```
 
-Controller minh họa:
+Illustrative controller:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -211,9 +211,9 @@ class ReportsController {
 }
 ```
 
-Ví dụ không truy cập database; mục đích là đo quyết định security qua HTTP. Nếu hệ thống thật ghi dữ liệu, cần bổ sung assertion rằng request bị từ chối **không tạo bản ghi** và kiểm soát transaction/test isolation theo chính sách dữ liệu của dự án.
+The example does not access a database; its purpose is to observe security decisions over HTTP. If a real system persists data, add assertions that denied requests **create no records** and manage transactions/test isolation according to the project's data policy.
 
-## 5. MockMvc: tên test đọc được hợp đồng chỉ qua báo cáo CI
+## 5. MockMvc: test names whose contract is readable from CI reports alone
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -289,104 +289,104 @@ class ReportsSecurityContractTests {
 }
 ```
 
-Điều quan trọng không chỉ là tên dễ đọc mà còn là cách **cố định các điều kiện khác** để test đo đúng nguyên nhân:
+What matters is not just readable names, but how **other conditions are held constant** so each test measures the right cause:
 
-- `reader_whenCreatingReportWithCsrf_isForbidden`: cung cấp **CSRF hợp lệ**, nên request bị từ chối vì thiếu role `EDITOR`, không bị chặn sớm do CSRF.
-- `editor_whenCreatingReportWithoutCsrf_isForbidden`: cung cấp **role đúng**, nên 403 là bằng chứng về chính sách CSRF trong cấu hình này.
-- `editor_whenCreatingReportWithCsrf_isCreated`: có role và CSRF phù hợp, giúp xác nhận endpoint thực sự cho phép trường hợp hợp lệ.
-- `anonymous_whenReadingReports_isUnauthorized`: chọn GET để không có CSRF làm sai lệch kết luận về authentication.
-- `editorWithoutReadRole_whenReadingReports_isForbidden`: chứng minh một người có role khác không mặc nhiên có quyền đọc.
+- `reader_whenCreatingReportWithCsrf_isForbidden`: provides **valid CSRF**, so the request is denied for lacking `EDITOR`, not blocked early by CSRF.
+- `editor_whenCreatingReportWithoutCsrf_isForbidden`: provides **the right role**, so `403` proves the CSRF policy in this configuration.
+- `editor_whenCreatingReportWithCsrf_isCreated`: has both the right role and CSRF, confirming the endpoint truly permits valid cases.
+- `anonymous_whenReadingReports_isUnauthorized`: uses GET so CSRF does not skew the authentication conclusion.
+- `editorWithoutReadRole_whenReadingReports_isForbidden`: proves a user with another role does not implicitly receive read access.
 
-Sáu test tạo thành một ma trận nhỏ nhưng nhiều thông tin: cùng URL, hai HTTP method, ba trạng thái danh tính và hai điều kiện CSRF.
+These six tests form a small yet informative matrix: the same URL, two HTTP methods, three identity states, and two CSRF conditions.
 
-### Tên test chính xác không đồng nghĩa test đã kiểm toàn bộ lớp bảo mật
+### Accurate test names do not mean the test checks every security layer
 
-`user("alice").roles("READER")` là request postprocessor của `spring-security-test`: nó cung cấp principal/authorities cho MockMvc, **không kiểm tra HTTP Basic password**. Một bài test riêng dùng `.with(httpBasic("alice", "wrong-password"))` chỉ phù hợp khi application context có `UserDetailsService` và password encoder thật để xác thực.
+`user("alice").roles("READER")` is a `spring-security-test` request post-processor: it supplies principal/authorities to MockMvc and **does not verify HTTP Basic passwords**. A separate test using `.with(httpBasic("alice", "wrong-password"))` is only appropriate when the application context has a real `UserDetailsService` and password encoder to authenticate against.
 
-Không gọi những phương thức sử dụng `user()` là “real login authentication test”. Có thể đặt tên:
+Do not call methods using `user()` a "real login authentication test". You can name them:
 
 ```text
 readerWithMockAuthentication_whenReadingReports_isAllowed
 wrongBasicPassword_whenReadingReports_isUnauthorized
 ```
 
-nếu nhóm cần phân biệt **fixture giả lập** và **credential được xử lý thật** ngay trong tên; không nhất thiết thêm chữ `mock` vào mọi test authorization nếu scope của class và tài liệu đã làm rõ điều đó.
+if the team needs to distinguish **simulated fixtures** from **real credential processing** right in the method name; there is no need to add the word `mock` to every authorization test if the class scope and documentation already make that clear.
 
-## 6. Phân biệt authentication, authorization, CSRF và nghiệp vụ
+## 6. Separating authentication, authorization, CSRF, and business rules
 
-Một mã HTTP có thể được tạo ở nhiều tầng. Nếu tên test chỉ nói status code, sau khi refactor security chain ta có thể nhận cùng mã nhưng vì **nguyên nhân khác**.
+One HTTP status code can originate in multiple layers. If a test name only states the status code, after refactoring the security chain you may get the same code for **a different reason**.
 
 ```text
 HTTP request
     |
-    +-- CSRF filter: POST thiếu token -> có thể 403
+    +-- CSRF filter: POST missing token -> may return 403
     |
-    +-- Authentication filter: credential sai -> có thể 401
+    +-- Authentication filter: wrong credentials -> may return 401
     |
-    +-- Authorization: có Authentication nhưng thiếu role -> 403
+    +-- Authorization: has Authentication but lacks role -> 403
     |
-    +-- Controller / service: rule nghiệp vụ -> 400, 403, 404...
+    +-- Controller / service: business rule -> 400, 403, 404...
 ```
 
-Khi test nguyên nhân cụ thể:
+When testing a specific cause:
 
-1. **Cố định prerequisites.** Ví dụ test “thiếu role” cần gửi CSRF hợp lệ nếu request dùng POST, và có Authentication hợp lệ.
-2. **Assert hành vi quan sát được.** Status, redirect, header `WWW-Authenticate`, body hoặc dữ liệu không thay đổi theo contract.
-3. **Không suy nguyên nhân chỉ từ status.** Khi cần, kiểm tra event, mock interaction hoặc handler bằng cách cô lập thành phần đúng mức; đừng viết test yếu mà có tên tuyên bố quá mạnh.
-4. **Tạo cặp đối chứng.** Có role và thiếu role; có CSRF và thiếu CSRF; token hợp lệ và token sai.
-5. **Giữ mã phản hồi đúng policy.** Không ép form login trả 401 nếu ứng dụng được thiết kế redirect; không ép API cần giấu existence phải trả 403 khi policy chọn 404.
+1. **Fix prerequisites.** For instance, a "missing role" test needs valid CSRF on POST and a valid Authentication.
+2. **Assert observable behavior.** Status, redirect, `WWW-Authenticate` header, body, or unchanged data per contract.
+3. **Do not infer cause from status alone.** When needed, verify events, mock interactions, or handlers by isolating components at the right level; do not write weak tests with overclaiming names.
+4. **Create control pairs.** With role vs. without role; with CSRF vs. without CSRF; valid token vs. invalid token.
+5. **Keep status codes aligned with policy.** Do not force form login to return 401 if the app is designed to redirect; do not force an API hiding resource existence to return 403 when policy chooses 404.
 
-Ví dụ tên quá mạnh:
+Example of an overclaiming name:
 
 ```java
-// Sai mục đích: không thể chứng minh JWT signature từ .with(jwt()).
+// Wrong purpose: cannot prove JWT signature from .with(jwt()).
 void invalidJwtSignature_whenReadingReports_isUnauthorized() {
     // mvc.perform(... .with(jwt())) ...
 }
 ```
 
-Trong trường hợp đó, hãy đổi **fixture và loại test** để dùng JWT ký thật qua `Authorization: Bearer ...`, cho `JwtDecoder`/validator chạy; hoặc đổi tên theo điều đang đo, ví dụ `jwtWithoutReadScope_whenReadingReports_isForbidden()`.
+In that case, change the **fixture and test type** to send a real signed JWT via `Authorization: Bearer ...` and let the `JwtDecoder`/validators run; or rename it to reflect what is actually measured, such as `jwtWithoutReadScope_whenReadingReports_isForbidden()`.
 
-## 7. Dùng @DisplayName để phù hợp tiếng Việt và báo cáo JUnit
+## 7. Using @DisplayName for natural-language readability and JUnit reports
 
-Tên phương thức Java có thể giữ ổn định theo quy ước của codebase, còn `@DisplayName` giúp người đọc báo cáo CI nhìn thấy câu mô tả tự nhiên:
+Java method names can remain stable per codebase conventions, while `@DisplayName` lets CI report readers see natural descriptions:
 
 ```java
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-@DisplayName("Bảo mật báo cáo: danh tính, hành động, quyết định")
+@DisplayName("Report security: identity, action, decision")
 class ReportsSecurityDisplayNameTests {
 
     @Test
-    @DisplayName("Ẩn danh đọc danh sách báo cáo → 401 Unauthorized")
+    @DisplayName("Anonymous reading report list -> 401 Unauthorized")
     void anonymous_whenReadingReports_isUnauthorized() {
-        // Gọi MockMvc như phần trước.
+        // Call MockMvc as in the previous section.
     }
 
     @Test
-    @DisplayName("Editor tạo báo cáo nhưng thiếu CSRF → 403 Forbidden")
+    @DisplayName("Editor creating report without CSRF -> 403 Forbidden")
     void editor_whenCreatingReportWithoutCsrf_isForbidden() {
-        // Gọi MockMvc như phần trước.
+        // Call MockMvc as in the previous section.
     }
 }
 ```
 
-Đoạn mã minh họa cách đặt tên; **đừng sao chép các method body rỗng thành phép kiểm thử thực tế**. Trong project, các method có `@Test` phải chứa assertion hoặc gọi một helper assertion thực sự.
+This snippet illustrates naming; **do not copy empty method bodies as real tests**. In a project, `@Test` methods must contain assertions or call an actual assertion helper.
 
-Ưu điểm và giới hạn:
+Benefits and limitations:
 
-- Tên method nhất quán hỗ trợ IDE search, Git blame, `--tests` filter và thảo luận trong code review.
-- `@DisplayName` giúp người đọc kết quả JUnit dễ hiểu; một số công cụ CI dùng `display-name`, một số dùng `className + methodName`. Nên giữ **cả hai** có ý nghĩa, không phụ thuộc hoàn toàn vào một báo cáo.
-- Không đưa access token, SAML assertion, email cá nhân hoặc dữ liệu nhạy cảm vào `@DisplayName` hay tên `@ParameterizedTest`: chúng có thể được ghi vào artifact CI lưu trữ lâu dài.
+- Consistent method names help IDE search, Git blame, `--tests` filters, and code review discussions.
+- `@DisplayName` helps humans reading JUnit results; some CI tools show `display-name`, while others show `className + methodName`. Keep **both** meaningful rather than relying entirely on one report view.
+- Do not put access tokens, SAML assertions, personal emails, or sensitive data into `@DisplayName` or `@ParameterizedTest` names: they may be stored in long-lived CI artifacts.
 
-Nên quy ước thống nhất một ngôn ngữ cho tên method (`lowerCamelCase` tiếng Anh trong bài này) và display name bằng tiếng Việt nếu nhóm cần. Điều quan trọng là đọc tên không phải đoán điều kiện bảo mật.
+Standardize on one language for method names (English `lowerCamelCase` in this lesson) and localized display names if the team needs them. What matters is that reading the name leaves no guesswork about the security condition.
 
-## 8. Parameterized test: tên mỗi trường hợp phải giữ identity rõ ràng
+## 8. Parameterized tests: every case name must keep identity clear
 
-Parameterized tests rất phù hợp khi nhiều danh tính thực hiện cùng hành động. Nhưng tên `testAccessParameterized[1]`, `testAccessParameterized[2]` không hữu ích trong CI nếu không có label cho từng row.
+Parameterized tests work well when multiple identities perform the same action. However, names like `testAccessParameterized[1]`, `testAccessParameterized[2]` are unhelpful in CI without labels for each row.
 
-Ví dụ với cùng security config ở mục 4:
+Example using the same security config from section 4:
 
 ```java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -397,7 +397,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ParameterizedTest(name =
-    "Danh tính role={0} đọc báo cáo: quyết định HTTP {1}")
+    "Identity role={0} reads reports: HTTP decision {1}")
 @CsvSource({
     "READER, 200",
     "EDITOR, 403"
@@ -411,30 +411,30 @@ void authenticatedRole_whenReadingReports_matchesExpectedDecision(
 }
 ```
 
-Đặt phương thức này **trong class `ReportsSecurityContractTests`** đã có `mvc`. Tên hiển thị JUnit của mỗi row sẽ chứa role, hành động và status mong đợi. Không dùng cùng phương thức với nhiều vai trò mà đặt tên `reader_whenReadingReports_isAllowed()`: điều đó không đúng với row `EDITOR`.
+Place this method **inside `ReportsSecurityContractTests`**, which already has `mvc`. Each row's JUnit display name will contain the role, action, and expected status. Do not reuse a multi-role method named `reader_whenReadingReports_isAllowed()`: that name is inaccurate for the `EDITOR` row.
 
-Những thực hành nên áp dụng:
+Recommended practices:
 
-- Đặt `@ParameterizedTest(name = "...")` có danh tính và quyết định; tránh chỉ dùng `{index}`.
-- Với nhiều điều kiện như `principal`, `scope`, `tenant`, `csrf`, dùng `@MethodSource` trả về **case label có ý nghĩa** thay vì nhồi nhiều chuỗi khó đọc vào một `CsvSource`.
-- Đảm bảo mỗi case có fixture độc lập; không tái sử dụng `SecurityContext`, session hoặc database state không được reset.
-- Không tạo dữ liệu ngẫu nhiên không có seed/trace rõ ràng trong tên test; CI phải tái hiện được trường hợp thất bại.
+- Set `@ParameterizedTest(name = "...")` including identity and decision; avoid bare `{index}`.
+- With multiple conditions like `principal`, `scope`, `tenant`, and `csrf`, use `@MethodSource` returning a **meaningful case label** instead of cramming unreadable strings into `CsvSource`.
+- Ensure each case has an independent fixture; do not reuse unreset `SecurityContext`, session, or database state.
+- Do not generate random data without a clear seed/trace in the test name; CI must be able to reproduce any failure.
 
-## 9. JWT, opaque token và OAuth2/OIDC: tên phải nói mức độ xác minh
+## 9. JWT, opaque tokens, and OAuth2/OIDC: names must state the verification depth
 
-Trong module **SPRING_SECURITY_TESTING**, có nhiều helper giả lập Authentication. Tên test phải phản ánh đúng **lớp được đo**:
+In the **SPRING_SECURITY_TESTING** module, there are many helpers that simulate `Authentication`. Test names must accurately reflect **the layer being measured**:
 
-| Cơ chế | Helper phổ biến | Tên test đúng mục tiêu | Không nên tuyên bố |
+| Mechanism | Common helper | Accurate test name | Should not claim |
 | --- | --- | --- | --- |
-| Servlet mock principal | `user()`, `@WithMockUser` | `reader_whenReadingReports_isAllowed` | Đã xác minh password thực |
-| Servlet JWT authorization | `jwt()` | `jwtWithoutReadScope_whenReadingReports_isForbidden` | Chữ ký JWT đã được kiểm |
-| Servlet opaque-token authorization | `opaqueToken()` | `opaquePrincipalWithoutPermission_whenReadingReports_isForbidden` | Introspection đã chạy |
-| OAuth2 Client | `oauth2Client("catalog")` | `catalogAuthorizedClientWithReadScope_whenCallingCatalog_isAllowed` | Authorization Code đã trao đổi |
-| OAuth2 Login | `oauth2Login()` | `oauth2PrincipalWithoutAdminRole_whenReadingAdminPage_isForbidden` | Callback/state/token endpoint đã chạy |
-| OIDC Login | `oidcLogin()` | `oidcPrincipalWithProfileClaim_whenReadingProfile_isAllowed` | ID token/JWKS/nonce đã được xác minh |
-| Reactive | `mockUser()`, `mockJwt()`, `mockOAuth2Login()` | `jwtPrincipalWithoutScope_whenCallingReactiveApi_isForbidden` | Request đã gửi JWT ký thật qua HTTP |
+| Servlet mock principal | `user()`, `@WithMockUser` | `reader_whenReadingReports_isAllowed` | Real password was verified |
+| Servlet JWT authorization | `jwt()` | `jwtWithoutReadScope_whenReadingReports_isForbidden` | JWT signature was checked |
+| Servlet opaque-token authorization | `opaqueToken()` | `opaquePrincipalWithoutPermission_whenReadingReports_isForbidden` | Introspection executed |
+| OAuth2 Client | `oauth2Client("catalog")` | `catalogAuthorizedClientWithReadScope_whenCallingCatalog_isAllowed` | Authorization Code was exchanged |
+| OAuth2 Login | `oauth2Login()` | `oauth2PrincipalWithoutAdminRole_whenReadingAdminPage_isForbidden` | Callback/state/token endpoint ran |
+| OIDC Login | `oidcLogin()` | `oidcPrincipalWithProfileClaim_whenReadingProfile_isAllowed` | ID token/JWKS/nonce were verified |
+| Reactive | `mockUser()`, `mockJwt()`, `mockOAuth2Login()` | `jwtPrincipalWithoutScope_whenCallingReactiveApi_isForbidden` | Request sent a real signed JWT over HTTP |
 
-Ví dụ **mã kiểm thử scope** riêng cho ứng dụng Resource Server Servlet có rule `hasAuthority("SCOPE_reports:read")`:
+Dedicated **scope-testing code** example for a Servlet Resource Server app with `hasAuthority("SCOPE_reports:read")`:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -454,9 +454,9 @@ void jwtWithoutReportsReadScope_whenReadingReports_isForbidden()
 }
 ```
 
-**Đây là ví dụ cho cấu hình Resource Server khác cấu hình HTTP Basic ở mục 4**. Khi áp dụng, phải cấu hình `oauth2ResourceServer().jwt()` và rule scope tương ứng. `jwt()` gắn Authentication giả; test trên **không** đi qua chữ ký JWT, `issuer`, `audience` hoặc clock validation.
+**This is an example for a Resource Server configuration different from the HTTP Basic config in section 4.** When applying it, you must configure `oauth2ResourceServer().jwt()` and the corresponding scope rule. `jwt()` attaches a simulated `Authentication`; the test above does **not** run JWT signature, `issuer`, `audience`, or clock validation.
 
-Đối với test thật, tên cần khớp với fixture:
+For real tests, names should match the fixtures:
 
 ```text
 jwtWithWrongSignature_whenReadingReports_isUnauthorized
@@ -468,11 +468,11 @@ oauth2CallbackWithWrongState_whenCompletingLogin_isRejected
 opaqueTokenWithInactiveIntrospection_whenReadingReports_isUnauthorized
 ```
 
-Những test này chỉ có ý nghĩa nếu **gửi credential/protocol response thật** vào filter và để decoder, introspector hoặc login handler thực sự kiểm tra. Không đặt tên `wrongIssuer` nếu token cũng sai chữ ký: test có thể bị từ chối vì lý do khác.
+These tests are only meaningful if they **send real credentials/protocol responses** into the filter and let the real decoder, introspector, or login handler validate them. Do not name a test `wrongIssuer` if the token also has an invalid signature: the test may be rejected for a different reason.
 
-## 10. WebTestClient Reactive: giữ nguyên ba thành phần của tên
+## 10. Reactive WebTestClient: keep all three parts of the name
 
-Với WebFlux, dùng `SecurityWebFilterChain` và `WebTestClient` đã gắn vào ApplicationContext. `mockUser()` giúp kiểm chứng authorization khi request đã có principal giả:
+With WebFlux, use `SecurityWebFilterChain` and `WebTestClient` bound to the `ApplicationContext`. `mockUser()` verifies authorization when the request already has a simulated principal:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -518,13 +518,13 @@ class ReactiveReportsSecurityContractTests {
 }
 ```
 
-**Điều kiện tiên quyết:** đây là ví dụ dành riêng cho một ứng dụng WebFlux có `SecurityWebFilterChain` với route `GET /api/reports` yêu cầu `hasRole("READER")`, controller trả thành công và test dùng `spring-security-test`. Nó **không chạy nguyên xi trong project Servlet** của mục 4 nếu không thay ứng dụng sang WebFlux.
+**Prerequisite:** this example is specifically for a WebFlux application with a `SecurityWebFilterChain` whose `GET /api/reports` route requires `hasRole("READER")`, a controller returning success, and tests using `spring-security-test`. It **does not run verbatim in the Servlet project** from section 4 without switching the application to WebFlux.
 
-Trong remote integration test `WebTestClient.bindToServer()`, mock mutator không truyền một đối tượng Authentication Java sang server HTTP ngoài tiến trình. Phải gửi Basic/Bearer/cookie thật. Vì thế tên `validJwt_whenCallingRemoteReportsApi_isAllowed()` phải gắn với JWT đã ký và decoder/validator thật; không thể chứng minh chỉ nhờ `mockJwt()`.
+In a remote integration test using `WebTestClient.bindToServer()`, mock mutators do not transmit a Java `Authentication` object across processes to the HTTP server. You must send real Basic/Bearer/cookies. Hence a name like `validJwt_whenCallingRemoteReportsApi_isAllowed()` must be backed by a real signed JWT and a real decoder/validator; it cannot be proved with `mockJwt()` alone.
 
-## 11. Tên class và cấu trúc suite hỗ trợ tìm lỗi
+## 11. Class names and suite structure aid fault localization
 
-Tên method có ba thành phần, còn **tên class** giúp định vị phạm vi:
+Method names carry three parts, while **class names** locate the scope:
 
 ```text
 ReportsAuthorizationMockMvcTests
@@ -536,48 +536,48 @@ OidcTokenValidationIntegrationTests
 ReactiveReportsAuthorizationWebTestClientTests
 ```
 
-Không cần thêm mọi chi tiết vào cả class và method. Một class tên `ReportsCsrfMockMvcTests` có thể có phương thức `editor_whenCreatingWithoutCsrf_isForbidden`, vì danh tính và hành động vẫn rõ.
+You do not need to repeat every detail in both the class and method names. A class named `ReportsCsrfMockMvcTests` can have `editor_whenCreatingWithoutCsrf_isForbidden`, because identity and action remain clear.
 
-Nên tách test dựa trên **hợp đồng và mức độ tích hợp**, không chỉ dựa trên file nào thuận tiện:
+Split tests based on **contract and integration level**, not merely whichever file is convenient:
 
-1. **Authorization tests**: MockMvc/WebTestClient với `user()`, `mockUser()`, `jwt()`, `oauth2Login()`; chạy nhanh, cô lập.
-2. **Authentication mechanism tests**: decoder JWT, opaque introspection, HTTP Basic/form login, OAuth2/OIDC callback, SAML2 validation; cần fixture thật và assertions phù hợp.
-3. **HTTP integration tests**: port thật, cookie/session/CSRF, persistence và các boundary của network/transaction.
-4. **End-to-end tests**: browser, IdP test, reverse proxy, CORS/cookie/SameSite và đường đi deploy gần thực tế.
+1. **Authorization tests**: MockMvc/WebTestClient with `user()`, `mockUser()`, `jwt()`, `oauth2Login()`; fast and isolated.
+2. **Authentication mechanism tests**: JWT decoder, opaque introspection, HTTP Basic/form login, OAuth2/OIDC callbacks, SAML2 validation; require real fixtures and proper assertions.
+3. **HTTP integration tests**: real port, cookies/sessions/CSRF, persistence, and network/transaction boundaries.
+4. **End-to-end tests**: browser, test IdP, reverse proxy, CORS/cookie/SameSite, and near-production deployment paths.
 
-Một test thất bại tên `jwtWithWrongIssuer_whenReadingReports_isUnauthorized` trong class `JwtSignatureValidationIntegrationTests` định vị vấn đề rõ hơn nhiều so với một tên `test4` dưới class `SecurityTests`.
+A failing test named `jwtWithWrongIssuer_whenReadingReports_isUnauthorized` inside `JwtSignatureValidationIntegrationTests` pinpoints the issue far more clearly than `test4` under `SecurityTests`.
 
-## 12. CI: thông tin cần có khi test thất bại
+## 12. CI: information needed when a test fails
 
-Trong CI, kết quả thường được đọc dưới dạng **JUnit XML**, summary và report HTML. Bộ test nên cung cấp đủ ngữ cảnh để người không vừa viết code cũng triage được.
+In CI, results are typically consumed as **JUnit XML**, summaries, and HTML reports. The test suite should supply enough context so an engineer who did not just write the code can triage it.
 
-| Thông tin | Nguồn | Ví dụ |
+| Information | Source | Example |
 | --- | --- | --- |
-| Class test | Package/class JUnit | `ReportsSecurityContractTests` |
+| Test class | JUnit package/class | `ReportsSecurityContractTests` |
 | Method/display name | `@Test`, `@DisplayName` | `editor_whenCreatingReportWithoutCsrf_isForbidden` |
-| Điều kiện hiện tại | Fixture và assertions | Editor đã xác thực, thiếu CSRF |
-| Mong đợi | Matcher | HTTP 403 |
-| Thực tế | Assertion failure | HTTP 201 |
-| Tác động bảo mật | Phân tích sau khi đọc test | Request thay đổi trạng thái vượt CSRF |
-| Cách tái hiện | Lệnh Gradle/JUnit filter và fixture | Chạy đúng class/method test |
+| Current condition | Fixture and assertions | Authenticated editor, missing CSRF |
+| Expected | Matcher | HTTP 403 |
+| Actual | Assertion failure | HTTP 201 |
+| Security impact | Analysis after reading test | State-changing request bypassed CSRF |
+| How to reproduce | Gradle/JUnit filter command and fixture | Run exact test class/method |
 
-Ví dụ lệnh cục bộ *minh họa*, không phải bước thực thi trong bài viết:
+Illustrative local commands (*not* execution steps in this article):
 
 ```bash
-# Chạy toàn bộ unit và integration tests gắn với task test.
+# Run all unit and integration tests attached to the test task.
 ./gradlew test
 
-# Chạy một lớp có hợp đồng bảo mật rõ ràng.
+# Run a class with a clear security contract.
 ./gradlew test --tests '*ReportsSecurityContractTests'
 
-# Chạy một case cụ thể khi cần phân tích.
+# Run one specific case during investigation.
 ./gradlew test --tests \
   '*ReportsSecurityContractTests.editor_whenCreatingReportWithoutCsrf_isForbidden'
 ```
 
-Tên method ổn định giúp chạy lại một case bằng `--tests` dễ hơn. `@DisplayName` hỗ trợ người xem report, nhưng việc filter test theo display name có thể khác giữa công cụ; hãy dùng method/class name khi chạy Gradle để tránh phụ thuộc giao diện báo cáo.
+Stable method names make re-running a single case with `--tests` much easier. `@DisplayName` helps report readers, but filtering tests by display name varies across tools; use method/class names when running Gradle to avoid depending on report UI behavior.
 
-### Ví dụ cấu hình Gradle test report
+### Example Gradle test report configuration
 
 ```gradle
 tasks.named("test", Test) {
@@ -595,11 +595,11 @@ tasks.named("test", Test) {
 }
 ```
 
-Tùy cấu hình Gradle, report XML thường ở `build/test-results/test/`, report HTML ở `build/reports/tests/test/`. Không để report in access token, password, session cookie hoặc raw authorization code: tên test và exception message cũng có thể là **artifact lưu trữ** trên CI.
+Depending on Gradle configuration, XML reports typically go to `build/test-results/test/` and HTML reports to `build/reports/tests/test/`. Never let reports print access tokens, passwords, session cookies, or raw authorization codes: test names and exception messages can become **archived CI artifacts**.
 
-### Ví dụ quy trình CI
+### Example CI workflow
 
-Đây là workflow mẫu cho GitHub Actions chạy build/test và giữ report ngay cả khi test thất bại. Phần `gradle/actions/setup-gradle` hỗ trợ cache Gradle; version của Java cần khớp dự án thực.
+Below is a sample GitHub Actions workflow that runs build/test and retains reports even on test failure. `gradle/actions/setup-gradle` provides Gradle caching; the Java version must match the actual project.
 
 ```yaml
 name: Security test suite
@@ -634,80 +634,79 @@ jobs:
           if-no-files-found: warn
 ```
 
-Workflow trên là **mẫu giảng dạy**, không phải file cần tạo trong STEP 4 NEW này. Trong dự án thực, chú ý wrapper executable, dependency proxy/registry, version workflow actions, tách các task test nếu có nhiều source set, và quyền truy cập artifact. Không thêm test secrets vào output report; nếu bài integration test bắt buộc dùng IdP, tạo test credentials riêng qua secrets/fixtures bảo mật.
+The workflow above is a **teaching template**, not a file to be created in this STEP 4 NEW. In real projects, ensure the wrapper is executable, account for dependency proxies/registries, pin workflow action versions, split test tasks when using multiple source sets, and restrict artifact access permissions. Never expose test secrets in report output; if an integration test must call an IdP, provision dedicated test credentials via secure secrets/fixtures.
 
-## 13. Tránh tên “xanh giả” và test dễ vỡ trên CI
+## 13. Avoiding "false green" names and brittle CI tests
 
-Tên mô tả chính xác là cần thiết nhưng **chưa đủ** nếu test không kiểm soát điều kiện.
+Descriptive names are necessary, yet **insufficient** if the test fails to control preconditions.
 
-### Tránh nhầm nguyên nhân 403
+### Avoid confusing the cause of 403
 
-Test `reader_whenCreatingReport_isForbidden` có thể trả 403 ngay vì thiếu CSRF, **chứ không phải** thiếu role. Nếu muốn đo rule `ROLE_EDITOR`, dùng `.with(csrf())` và đặt tên `reader_whenCreatingReportWithCsrf_isForbidden`.
+A test `reader_whenCreatingReport_isForbidden` might return 403 immediately due to missing CSRF, **rather than** a missing role. To measure the `ROLE_EDITOR` rule, pass `.with(csrf())` and name it `reader_whenCreatingReportWithCsrf_isForbidden`.
 
-### Tránh dùng mock identity khi muốn test authentication thật
+### Avoid using mock identities when testing real authentication
 
-`@WithMockUser` làm cho nhiều test trông như đã “login thành công”, nhưng không kiểm chứng mật khẩu, JWT signature hoặc OAuth2/OIDC. Đặt class theo phạm vi và viết thêm integration test với credentials/protocol thật khi cần.
+`@WithMockUser` makes many tests look like "login succeeded", yet verifies neither passwords, JWT signatures, nor OAuth2/OIDC. Scope classes properly and write integration tests with real credentials/protocols where required.
 
-### Tránh chia sẻ SecurityContext giữa các test
+### Avoid sharing SecurityContext across tests
 
-`SecurityContextHolder` thường dựa trên ThreadLocal trong Servlet. Đừng gọi `SecurityContextHolder.setContext(...)` thủ công rồi bỏ quên `clearContext()`; JUnit test sau có thể “được phép” vì danh tính từ test trước. Spring Security Test cung cấp listener phù hợp cho `@WithMockUser`, nhưng những thread/task tự tạo vẫn cần cleanup. Một suite có tên tốt mà bị nhiễm danh tính giữa test vẫn không đáng tin.
+`SecurityContextHolder` is typically `ThreadLocal`-based in Servlet apps. Do not manually call `SecurityContextHolder.setContext(...)` and forget `clearContext()`; a subsequent JUnit test might be "allowed" due to the prior test's identity. Spring Security Test provides listeners for `@WithMockUser`, but custom threads/tasks still need cleanup. A well-named suite polluted by cross-test identity leakage remains untrustworthy.
 
-### Tránh chia sẻ session/cookie/token giữa các scenario
+### Avoid sharing sessions/cookies/tokens across scenarios
 
-Test anonymous phải thật sự **không có session đã đăng nhập**. Nếu dùng một `MockHttpSession` hoặc client mutable dùng chung sau ca đăng nhập, test `anonymous_whenReadingReports_isUnauthorized` có thể không còn anonymous. Với WebTestClient/MockMvc, tạo request độc lập và kiểm tra fixture mỗi case.
+An anonymous test must genuinely have **no logged-in session**. Reusing a `MockHttpSession` or a shared mutable client after a login test can make `anonymous_whenReadingReports_isUnauthorized` no longer anonymous. With WebTestClient/MockMvc, create independent requests and check fixtures per case.
 
-### Tránh để dữ liệu của test trước quyết định outcome
+### Avoid letting a previous test's data dictate outcomes
 
-Authorization có thể dựa vào owner và tenant trong database. Với HTTP integration test, transaction của JUnit không nhất thiết rollback transaction ở server thread. Cleanup dữ liệu đã commit cần chạy đúng nơi; không mặc định `@Transactional` trên test sẽ xóa mọi row được HTTP request tạo ra.
+Authorization can depend on owner and tenant records in the database. In HTTP integration tests, JUnit transactions do not automatically roll back transactions committed on server threads. Clean up committed data in the right place; do not assume `@Transactional` on the test removes rows created by HTTP requests.
 
-### Tránh tên dựa trên implementation thay vì hợp đồng
+### Avoid implementation-coupled names instead of contract names
 
-Tên `filter3_callsMethodX()` dễ lỗi thời khi refactor code. Một tên `anonymous_whenReadingReports_isUnauthorized()` mô tả policy còn giá trị dù controller hoặc filter được tổ chức lại. Đặt tên theo behavior trừ khi chính unit test đang đo tương tác của một collaborator cụ thể.
+A name like `filter3_callsMethodX()` quickly goes stale during refactoring. A name like `anonymous_whenReadingReports_isUnauthorized()` describes a policy that remains valid even when controllers or filters are reorganized. Name after behavior unless a unit test specifically measures interaction with a collaborator.
 
-### Tránh nuốt lỗi và retry vô điều kiện
+### Avoid swallowing failures and blind retries
 
-Security test thất bại vì thực sự cho phép request đáng lẽ bị chặn là lỗi cần xử lý, không phải lý do để thêm `Thread.sleep()` hoặc retry liên tục. Với các ca có network/clock/IdP, dùng timeout và test fixtures xác định được; khi cần retry ở tầng hạ tầng, phân biệt rõ lỗi môi trường với lỗi policy và vẫn giữ kết quả thất bại có thể điều tra.
+A security test failing because a request that should be blocked actually succeeded is a bug to fix, not a reason to add `Thread.sleep()` or loop retries. For network/clock/IdP cases, use bounded timeouts and deterministic test fixtures; if infrastructure retries are needed, clearly separate environment errors from policy failures and preserve actionable failure results.
 
-## 14. Checklist review tên test trước khi merge
+## 14. Pre-merge test naming review checklist
 
-Với từng test mới hoặc được sửa, hãy tự hỏi:
+For every new or modified test, ask:
 
-- [ ] Tên nói rõ **danh tính hoặc trạng thái bảo mật**: anonymous, role nào, token/authority nào, tenant nào?
-- [ ] Tên nói rõ **hành động**: đọc, tạo, sửa, xóa, callback, gọi API nào?
-- [ ] Tên nói rõ **quyết định**: allowed, forbidden, unauthorized, redirect, rejected?
-- [ ] Nếu trả 403, test đã cố định CSRF/role/ownership để **không đo nhầm nguyên nhân** chưa?
-- [ ] Nếu tên nói JWT invalid signature/issuer, fixture có gửi **JWT thực qua decoder** không?
-- [ ] Nếu tên nói OAuth2/OIDC login, test có thật sự đi qua state/callback/token/nonce hay chỉ gắn principal giả?
-- [ ] Nếu test parameterized, tên từng row có chứa identity và expected decision thay vì chỉ index không?
-- [ ] Nếu test chạy qua HTTP thật, request có credential/session/cookie phù hợp và dữ liệu được cleanup độc lập không?
-- [ ] Tên và display name không lộ token, mật khẩu, email, PII hoặc thông tin nhạy cảm trong CI artifact chứ?
-- [ ] Khi test thất bại, kỹ sư khác có thể hiểu lý do dự kiến **chỉ từ tên, assert và failure output** không?
+- [ ] Does the name state **identity or security condition**: anonymous, which role, which token/authority, which tenant?
+- [ ] Does the name state **the action**: reading, creating, updating, deleting, callback, calling which API?
+- [ ] Does the name state **the decision**: allowed, forbidden, unauthorized, redirect, rejected?
+- [ ] If returning 403, does the test fix CSRF/role/ownership so it **cannot measure the wrong cause**?
+- [ ] If the name claims invalid JWT signature/issuer, does the fixture send a **real JWT through the decoder**?
+- [ ] If the name claims OAuth2/OIDC login, does the test genuinely traverse state/callback/token/nonce or merely attach a simulated principal?
+- [ ] If parameterized, does each row's name include identity and expected decision instead of only an index?
+- [ ] If running over real HTTP, do requests carry proper credentials/sessions/cookies and clean up data independently?
+- [ ] Do names and display names avoid leaking tokens, passwords, emails, PII, or sensitive data into CI artifacts?
+- [ ] When a test fails, can another engineer understand the expected reason **solely from the name, assertions, and failure output**?
 
-Đừng đổi tên chỉ để đẹp hình thức. Nếu đổi tên khiến ta nhận ra mình **chưa thiết lập đúng điều kiện của ca test**, hãy sửa cả fixture/assertion để khớp contract.
+Do not rename tests purely for cosmetics. If renaming reveals that you **have not set up the case's preconditions properly**, fix the fixture/assertions to match the contract as well.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-1. Đổi tên `testCreate()`, `testRead()`, `forbiddenTest()` trong một suite thành tên theo `identity_whenAction_expectedDecision`; ghi rõ thông tin trước đó bị thiếu.
-2. Viết ba test cho `GET /api/reports`: anonymous bị 401, reader được 200, editor thiếu role đọc bị 403. Không thay đổi security config giữa các ca.
-3. Viết hai test `POST /api/reports` đều trả 403 nhưng vì nguyên nhân khác nhau: reader **có CSRF** vẫn thiếu role; editor **không có CSRF** bị chặn. Đặt tên để report phân biệt rõ.
-4. Bổ sung ca editor **có CSRF** tạo thành công với 201. Giải thích vì sao đây là đối chứng cần thiết cho hai ca âm.
-5. Chuyển cặp reader/editor sang `@ParameterizedTest` có `name = "..."`, bảo đảm từng invocation trong report chứa role và expected HTTP decision.
-6. Với Resource Server, tạo hai nhóm test: `jwtWithoutReadScope_whenReadingReports_isForbidden` dùng `jwt()`; `jwtWithInvalidSignature_whenReadingReports_isUnauthorized` gửi bearer token ký sai qua decoder thật. Viết rõ bằng chứng của mỗi nhóm.
-7. Viết `oauth2CallbackWithWrongState_whenCompletingLogin_isRejected` bằng HTTP flow thật và đối chiếu với `oauth2PrincipalWithoutAdminRole_whenReadingAdminPage_isForbidden` dùng `oauth2Login()`.
-8. Trên WebFlux, dùng `WebTestClient.bindToApplicationContext(...)` và `mockUser()` để kiểm tra rule role. Đổi sang `bindToServer()`, gửi credential thật và giải thích vì sao tên test phải phản ánh phạm vi đó.
-9. Xem một report JUnit XML hoặc HTML trong CI. Chỉ dựa vào tên failed test, xác định identity, action, expected decision; những trường hợp chưa rõ hãy sửa tên/fixture.
-10. Tạo một bảng review các ca 401, 403, 404, redirect login và CSRF; xác định response nào là contract của hệ thống, tránh ép mọi app trả cùng một status.
+1. Rename `testCreate()`, `testRead()`, and `forbiddenTest()` in a suite using `identity_whenAction_expectedDecision`; note which information was previously missing.
+2. Write three tests for `GET /api/reports`: anonymous gets 401, reader gets 200, editor lacking read role gets 403. Do not change security config between cases.
+3. Write two tests for `POST /api/reports` that both return 403 but for different reasons: reader **with CSRF** still lacks the role; editor **without CSRF** is blocked. Name them so reports clearly distinguish the two.
+4. Add an editor **with CSRF** case succeeding with 201. Explain why this control case is necessary alongside the two negative cases.
+5. Convert the reader/editor pair into a `@ParameterizedTest` with `name = "..."`, ensuring each invocation in the report contains the role and expected HTTP decision.
+6. For a Resource Server, create two test groups: `jwtWithoutReadScope_whenReadingReports_isForbidden` using `jwt()`; and `jwtWithInvalidSignature_whenReadingReports_isUnauthorized` sending a wrongly signed bearer token through the real decoder. Document the evidence provided by each group.
+7. Write `oauth2CallbackWithWrongState_whenCompletingLogin_isRejected` via the real HTTP flow and contrast it with `oauth2PrincipalWithoutAdminRole_whenReadingAdminPage_isForbidden` using `oauth2Login()`.
+8. On WebFlux, use `WebTestClient.bindToApplicationContext(...)` and `mockUser()` to test role rules. Switch to `bindToServer()`, send real credentials, and explain why the test name must reflect that scope.
+9. Inspect a JUnit XML or HTML report in CI. Relying solely on the failed test name, identify the identity, action, and expected decision; fix names/fixtures for any unclear cases.
+10. Build a review table covering 401, 403, 404, login redirects, and CSRF; identify which response matches the system's contract rather than forcing every app to return the same status.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-- **Tên test là phần đọc được của security contract:** danh tính nào, hành động gì, quyết định nào.
-- **Quy ước `identity_whenAction_expectedDecision` giúp báo cáo CI tự giải thích**, nhưng cần thống nhất từ vựng và viết tên đủ ngữ cảnh.
-- **401, 403, redirect và 404 không thay thế được nguyên nhân.** Tên phải diễn đạt điều kiện bảo mật, còn fixture phải cô lập đúng nhánh được đo.
-- **Dùng tên phù hợp với mức độ test:** `user()`, `jwt()`, `oauth2Login()` mô phỏng authentication; decoder, introspector và callback thật cần integration test riêng.
-- **`@DisplayName` và tên parameterized invocation tăng khả năng triage**, nhưng cả method name vẫn cần ổn định để IDE/Gradle/CI tìm được test.
-- **Có cả ca bị từ chối và ca được phép.** Một test chỉ nhìn thấy 403 có thể qua do thiếu CSRF, route sai hoặc lỗi config khác.
-- **Giữ test độc lập và không rò credential.** SecurityContext, session, JWT/token, database và report CI cần được cách ly, cleanup và bảo vệ.
-- **Tên tốt phải đi cùng assertion có giá trị.** Đừng đặt tên tuyên bố đã xác minh chữ ký, role hoặc login thật khi test chưa chạy cơ chế tương ứng.
+- **Test names are the human-readable part of the security contract:** which identity, which action, which decision.
+- **The `identity_whenAction_expectedDecision` convention makes CI reports self-explanatory**, provided vocabulary is consistent and names carry full context.
+- **401, 403, redirects, and 404 cannot substitute for the root cause.** Names must express the security condition, while fixtures must isolate the exact branch under measurement.
+- **Match names to test depth:** `user()`, `jwt()`, and `oauth2Login()` simulate authentication; real decoders, introspectors, and callbacks require dedicated integration tests.
+- **`@DisplayName` and parameterized invocation names improve triage**, yet method names must remain stable so IDEs/Gradle/CI can locate tests reliably.
+- **Include both denied and allowed cases.** A test that only sees 403 might pass due to missing CSRF, wrong routes, or another config mistake.
+- **Keep tests independent and free of credential leaks.** SecurityContext, sessions, JWT/tokens, databases, and CI reports must be isolated, cleaned up, and protected.
+- **Good names must pair with meaningful assertions.** Never write names claiming signature, role, or real login verification when the test does not exercise the corresponding mechanism.
 
-Trong **SPRING_SECURITY_TESTING**, một kỹ sư đọc dòng test thất bại như `editor_whenCreatingReportWithoutCsrf_isForbidden` cần biết ngay **ai đang làm gì và quyết định bảo mật mong đợi là gì**. Khi tên, fixture và assertion cùng kể một câu chuyện, các bộ kiểm thử bảo mật mới thực sự có ích trong code review, hồi quy và CI.
-
+In **SPRING_SECURITY_TESTING**, an engineer reading a failing test line like `editor_whenCreatingReportWithoutCsrf_isForbidden` needs to know immediately **who is doing what and what security decision is expected**. Only when names, fixtures, and assertions tell the same story do security test suites truly pay off in code review, regression detection, and CI.

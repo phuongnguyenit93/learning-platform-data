@@ -1,61 +1,61 @@
-# Kiểm tra, sửa và phát lại thông điệp lỗi có kiểm soát
+# Inspecting, fixing, and replaying failed messages under control
 
-> **Chương:** Dead-letter và trì hoãn  
-> **Công nghệ:** RabbitMQ với Spring AMQP (`RabbitTemplate`, `@RabbitListener`, exchange, queue và binding).  
-> **Trọng tâm:** Tìm hiểu vì sao message vào dead-letter queue (DLQ), xác định cách khắc phục, rồi replay có giới hạn và có bằng chứng giao nhận. Đây là một quy trình vận hành cho hệ thống bất đồng bộ đáng tin cậy, không phải thao tác gửi lại mọi message lỗi.
+> **Chapter:** Dead-letter and delayed messages  
+> **Technology:** RabbitMQ with Spring AMQP (`RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings).  
+> **Focus:** Finding out why a message entered the dead-letter queue (DLQ), determining the fix, and replaying with limits and delivery evidence. This is an operational workflow for reliable asynchronous systems, not a blind "resend every failed message" button.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lần theo đường đi của một message từ queue xử lý tới DLQ, đọc `x-death` và kết hợp với log, trace, dữ liệu nghiệp vụ để xác định nguyên nhân.
-2. Phân biệt lỗi dữ liệu, lỗi nghiệp vụ vĩnh viễn, lỗi hạ tầng tạm thời và lỗi phần mềm; quyết định **giữ cách ly, sửa, retry có độ trễ hay replay**.
-3. Thiết kế quy trình replay có phê duyệt, kiểm tra điều kiện trước khi phát, giới hạn số lượng/tốc độ, ghi audit và xử lý trường hợp phát lại thất bại.
-4. Dùng Spring AMQP để cấu hình DLX/DLQ, reject message, phát lại message đã được duyệt và kiểm tra publisher confirm cùng returned message.
-5. Giải thích được vì sao replay thường có ngữ nghĩa **at-least-once**, cần idempotency, và vì sao `basicAck` bản gốc phải đặt sau khi đã có bằng chứng publish thành công.
+1. Trace a message's path from the processing queue to the DLQ, read `x-death`, and combine it with logs, traces, and business data to pinpoint root causes.
+2. Distinguish data errors, permanent business errors, transient infrastructure failures, and software bugs; decide whether to **keep quarantined, fix, delay-retry, or replay**.
+3. Design a replay workflow with approvals, pre-publish checks, batch/rate limits, audit logging, and handling for replay failures.
+4. Use Spring AMQP to configure DLX/DLQ, reject messages, replay approved messages, and check publisher confirms alongside returned messages.
+5. Explain why replay typically has **at-least-once** semantics, requires idempotency, and why `basicAck` on the original must happen after confirmed publish evidence.
 
-### Tình huống xuyên suốt
+### Running scenario
 
-Ứng dụng bán hàng nhận sự kiện `OrderCreated` từ `orders.work.x` qua `orders.work.q`. Consumer cập nhật đơn hàng và có thể gọi dịch vụ ngoài. Một số message chứa phiên bản payload cũ khiến consumer không đọc được; số khác gặp lỗi kết nối cơ sở dữ liệu. Nếu cứ `requeue=true`, chúng có thể lặp vô hạn và chiếm worker. Hệ thống chuyển chúng tới `orders.dlq` để vận hành viên điều tra, triển khai bản sửa phù hợp và chỉ phát lại những sự kiện đủ điều kiện.
+An e-commerce app receives `OrderCreated` events from `orders.work.x` via `orders.work.q`. The consumer updates orders and may call external services. Some messages carry an old payload version that the consumer fails to deserialize; others hit database connection errors. Simply using `requeue=true` would spin infinitely and starve workers. The system routes them to `orders.dlq` so operators can investigate, deploy an appropriate fix, and replay only eligible events.
 
-Một message bị đưa vào DLQ **không có nghĩa** là nên phát lại ngay. Nó là một sự kiện cần quyết định xử lý dựa trên nguyên nhân, tính hợp lệ của dữ liệu và trạng thái nghiệp vụ hiện tại.
+Landing in a DLQ **does not mean** a message should be replayed immediately. It is an incident requiring a decision based on root cause, data validity, and current business state.
 
-## 2. Đường đi của message và các điểm có thể mất kiểm soát
+## 2. Message flow and points where control can be lost
 
 ```mermaid
 flowchart LR
     P[Producer] --> X[orders.work.x]
     X -- created --> Q[orders.work.q]
     Q --> L[Spring @RabbitListener]
-    L -- Xử lý thành công / ack --> S[Hoàn tất]
-    L -- reject hoặc nack / requeue=false --> DX[orders.dead.x]
+    L -- Processed / ack --> S[Complete]
+    L -- reject or nack / requeue=false --> DX[orders.dead.x]
     DX -- failed --> D[orders.dlq]
-    D --> I[Điều tra và phân loại]
-    I --> H[Giữ cách ly / xử lý thủ công]
-    I --> F[Sửa và kiểm chứng]
-    F --> A[Phê duyệt replay theo lô]
-    A --> R[Publisher có confirm + return]
+    D --> I[Investigate and classify]
+    I --> H[Keep quarantined / handle manually]
+    I --> F[Fix and verify]
+    F --> A[Approve batch replay]
+    A --> R[Publisher with confirm + return]
     R -- created --> X
 ```
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Thành phần | Vai trò | Điểm cần lưu ý |
+| Component | Role | Points to note |
 |---|---|---|
-| **DLX** (dead-letter exchange) | Exchange nhận message do RabbitMQ dead-letter từ queue nguồn. | DLX vẫn định tuyến theo exchange type, routing key và binding. Có DLX không đồng nghĩa có DLQ nhận được message. |
-| **DLQ** (dead-letter queue) | Queue được binding tới DLX để giữ message lỗi. | Cần theo dõi độ sâu, tuổi message, quyền truy cập và chính sách lưu giữ. |
-| **Reject/Nack** | Consumer từ chối một delivery. | `requeue=false` cho phép broker dead-letter nếu queue có DLX; `requeue=true` đưa lại queue, thường không tăng dấu vết dead-letter. |
-| **Retry queue** | Queue trung gian dùng TTL/DLX để thử lại sau một khoảng trễ. | Là cơ chế retry tự động có giới hạn; không thay thế bước điều tra và phê duyệt replay thủ công. |
-| **Replay** | Publish một message đã được kiểm tra vào luồng xử lý đã chọn. | Tạo một lần delivery mới; có thể lặp hiệu ứng nếu consumer không idempotent. |
-| **Quarantine** | Giữ dữ liệu chưa an toàn để xử lý. | Có thể là DLQ hoặc vùng lưu trữ riêng có quyền và thời hạn lưu giữ. |
+| **DLX** (dead-letter exchange) | Exchange receiving messages dead-lettered by RabbitMQ from a source queue. | DLX still routes by exchange type, routing key, and bindings. Having a DLX does not guarantee a DLQ receives messages. |
+| **DLQ** (dead-letter queue) | Queue bound to a DLX to retain failed messages. | Monitor depth, message age, access permissions, and retention policy. |
+| **Reject/Nack** | Consumer refuses a delivery. | `requeue=false` lets the broker dead-letter if the queue has a DLX; `requeue=true` returns to queue without incrementing dead-letter history. |
+| **Retry queue** | Intermediate queue using TTL/DLX to retry after a delay. | A bounded automated retry mechanism; does not replace manual investigation and replay approval. |
+| **Replay** | Publishing an inspected message back into a chosen processing flow. | Creates a new delivery; can duplicate side effects if the consumer is not idempotent. |
+| **Quarantine** | Holding data unsafe for processing. | Can be a DLQ or a dedicated store with strict access controls and retention windows. |
 
-RabbitMQ có thể dead-letter khi consumer reject/nack với `requeue=false`, message hết TTL, queue vượt giới hạn độ dài hoặc quorum queue vượt `delivery-limit`. Không nên suy ra mọi message trong DLQ đều xuất phát từ exception của `@RabbitListener`. Từng trường hợp có hướng xử lý khác nhau.
+RabbitMQ can dead-letter on consumer reject/nack with `requeue=false`, message TTL expiration, queue length overflow, or quorum queue `delivery-limit` exceeded. Never assume every message in a DLQ came from a `@RabbitListener` exception. Each cause demands a different response.
 
-**Ranh giới bảo đảm:** Trong cấu hình thông thường, việc broker chuyển message sang DLX không tự động tương đương một giao dịch end-to-end có xác nhận từ queue đích. Sai exchange/routing key, thiếu binding hoặc lỗi ở đích có thể khiến dead-letter không tới nơi. Với quorum queue, RabbitMQ hỗ trợ chiến lược dead-letter `at-least-once` trong những điều kiện cấu hình nhất định; cần kiểm tra phiên bản và chính sách thực tế. Hãy giám sát đường đi vào DLQ và kiểm tra topology bằng thử nghiệm.
+**Guarantee boundary:** In default configurations, the broker moving a message to a DLX is not automatically an end-to-end transaction confirmed by the target queue. Wrong exchange/routing key, missing bindings, or target errors can keep dead letters from arriving. For quorum queues, RabbitMQ supports an `at-least-once` dead-letter strategy under specific settings; verify your broker version and effective policies. Monitor the path into the DLQ and verify topology with tests.
 
-## 3. Cấu hình topology tối thiểu với Spring AMQP
+## 3. Minimal topology configuration with Spring AMQP
 
-Ví dụ dùng Java configuration cho mục đích học tập. Trong hệ thống vận hành, cân nhắc **RabbitMQ policy** để quản lý DLX/routing key thay vì đóng cứng mọi `x-argument` khi khai báo queue: thay đổi argument của queue hiện hữu có thể cần tái tạo queue và di chuyển dữ liệu.
+The example uses Java configuration for learning purposes. In operational environments, consider **RabbitMQ policies** to manage DLX/routing keys instead of hard-coding every `x-argument` on queue declaration: changing arguments on an existing queue may require recreating the queue and migrating data.
 
 ```java
 import org.springframework.amqp.core.*;
@@ -99,9 +99,9 @@ public class OrderRabbitTopology {
 }
 ```
 
-Điều kiện để ví dụ hoạt động: RabbitMQ có quyền tạo exchange/queue/binding; ứng dụng dùng Spring Boot với `spring-boot-starter-amqp`; producer publish tới `orders.work.x` với routing key `created`. Các tên topology là ví dụ, không bắt buộc phải trùng tên của ứng dụng thật.
+Prerequisites for the example to run: RabbitMQ permissions to create exchanges/queues/bindings; Spring Boot app with `spring-boot-starter-amqp`; producer publishes to `orders.work.x` with routing key `created`. Topology names are examples and need not match your production naming verbatim.
 
-Consumer sử dụng manual acknowledgment để quyết định rõ thời điểm hoàn tất hoặc dead-letter:
+The consumer uses manual acknowledgment to explicitly control when to complete or dead-letter:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -133,43 +133,43 @@ public class OrderConsumer {
                 mapper.readValue(raw.getBody(), OrderCreated.class);
             service.processIdempotently(event);
         } catch (Exception processingError) {
-            // Ghi log có eventId/correlationId và mã lỗi đã phân loại
-            // ở hệ thống thực tế; không log vô điều kiện toàn bộ payload.
+            // In production, log eventId/correlationId and classified error code;
+            // never log the entire raw payload unconditionally.
             channel.basicReject(deliveryTag, false);
             return;
         }
 
-        // Chỉ ack sau khi xử lý nghiệp vụ cần thiết đã hoàn tất.
+        // Only ack after required business work is complete.
         channel.basicAck(deliveryTag, false);
     }
 }
 ```
 
-`OrderCreated` và `OrderService` là các kiểu nghiệp vụ của ứng dụng; ví dụ cố ý không áp đặt schema cụ thể. Với mã production, cần bổ sung phân loại exception, logging/metrics và chính sách retry có giới hạn. Trong đoạn minh họa, mọi lỗi xử lý đều được gửi về DLQ để tránh vòng lặp requeue nóng; đây không phải chính sách tối ưu cho mọi hệ thống.
+`OrderCreated` and `OrderService` are application business types; the example intentionally avoids prescribing a concrete schema. Production code should add exception classification, logging/metrics, and bounded retry policies. In the snippet, all processing errors go to the DLQ to avoid a hot requeue loop; that is not optimal for every system.
 
-**Lưu ý:** `basicReject(tag, false)` từ chối một delivery; `basicNack(tag, false, false)` cũng có thể dùng cho một delivery. Nếu queue nguồn không cấu hình DLX thích hợp, reject có thể khiến message bị loại bỏ, thay vì xuất hiện trong DLQ. Không dùng `basicAck` khi chưa hoàn tất xử lý cần bảo đảm.
+**Note:** `basicReject(tag, false)` refuses one delivery; `basicNack(tag, false, false)` can also refuse a single delivery. If the source queue lacks a proper DLX, rejecting can discard the message instead of placing it in a DLQ. Never call `basicAck` before essential guaranteed work completes.
 
-## 4. Điều tra: xem cái gì trước khi quyết định sửa?
+## 4. Investigating: what to inspect before deciding on a fix?
 
-### 4.1. Thu thập một “hồ sơ sự cố” cho từng message
+### 4.1. Gathering an "incident dossier" per message
 
-Ở lần kiểm tra đầu, ghi nhận ít nhất:
+During initial inspection, capture at least:
 
-| Nhóm thông tin | Nội dung nên lấy | Mục đích |
+| Information group | Details to collect | Purpose |
 |---|---|---|
-| Định danh | `messageId`, `correlationId`, `eventId` nghiệp vụ, loại sự kiện, phiên bản schema | Truy vết, chống trùng và đối chiếu trạng thái hiện tại. |
-| Đường đi | Queue đang nằm, `exchange`/`routingKey` đầu vào ứng dụng ghi nhận, `x-first-death-*`, `x-death` | Xác định bước đưa vào DLQ và khả năng replay về đúng đích. |
-| Kỹ thuật | Timestamp producer, content type, encoding, kích thước payload, exception, stack trace rút gọn, phiên bản ứng dụng | Phân biệt lỗi mã hóa, schema, lỗi code và hạ tầng. |
-| Nghiệp vụ | Trạng thái đơn hàng hiện tại, sự kiện liên quan đã xử lý, hiệu ứng phụ đã thực hiện | Xem replay còn hợp lệ không và có nguy cơ xử lý trùng không. |
-| Vận hành | Thời điểm vào DLQ, số lần xử lý/replay, số message cùng lỗi, tình trạng dependency | Xác định mức độ lan rộng và thứ tự ưu tiên. |
+| Identity | `messageId`, `correlationId`, business `eventId`, event type, schema version | Tracing, deduplication, and checking current state. |
+| Path | Current queue, inbound `exchange`/`routingKey` logged by app, `x-first-death-*`, `x-death` | Identify the step that entered the DLQ and where replays can route. |
+| Technical | Producer timestamp, content type, encoding, payload size, exception, truncated stack trace, app version | Distinguish encoding, schema, code, and infrastructure errors. |
+| Business | Current order state, related processed events, side effects already executed | Check whether replay is still valid and assess duplicate risk. |
+| Operations | Time entered DLQ, processing/replay counts, count of messages with same error, dependency status | Determine blast radius and triage priority. |
 
-Không dùng riêng `messageId` làm bằng chứng duy nhất rằng một sự kiện chưa được xử lý: producer có thể không điền trường này hoặc điền không ổn định. Một `eventId` nghiệp vụ có hợp đồng rõ ràng thường phù hợp hơn để deduplicate.
+Do not use `messageId` alone as sole proof that an event has not been processed: producers may omit it or generate unstable values. A business `eventId` with a strict contract is usually better for deduplication.
 
-Đối với dữ liệu nhạy cảm, chỉ lưu thông tin cần điều tra; che thông tin cá nhân trong log/dashboard và bảo vệ bản sao message theo quyền truy cập.
+For sensitive data, retain only what investigation requires; mask personal information in logs/dashboards and protect message copies behind access controls.
 
-### 4.2. Đọc header `x-death` đúng cách
+### 4.2. Reading the `x-death` header properly
 
-Khi broker dead-letter, RabbitMQ thường gắn thông tin lịch sử dead-letter như `x-death` và các header `x-first-death-*`. Dưới đây là cách diễn giải **minh họa sau khi chuyển header AMQP sang dạng JSON**, không phải biểu diễn byte chính xác trên wire:
+When the broker dead-letters a message, RabbitMQ usually attaches history metadata such as `x-death` and `x-first-death-*` headers. Below is an **illustrative JSON-formatted view of AMQP headers**, not the exact wire byte representation:
 
 ```json
 {
@@ -192,95 +192,95 @@ Khi broker dead-letter, RabbitMQ thường gắn thông tin lịch sử dead-let
 }
 ```
 
-Diễn giải:
+Interpretation:
 
-- `x-first-death-queue` cho biết queue nơi message **lần đầu** bị dead-letter; `x-first-death-reason` có thể là `rejected`, `expired`, `maxlen` hoặc `delivery_limit` tùy trường hợp và phiên bản RabbitMQ.
-- `x-death` là danh sách các lần dead-letter được **gộp theo queue và lý do**; `count` không phải số lần consumer đã thử xử lý nói chung. Một chuỗi retry `requeue=true` không thể suy ra đầy đủ chỉ từ `x-death`.
-- Các header `x-first-death-*` hoặc `x-death` là bằng chứng hữu ích nhưng không thay thế audit ứng dụng. Một message được ứng dụng publish mới có thể không còn đầy đủ header dead-letter của bản cũ.
-- `exchange` và `routing-keys` trong lịch sử phản ánh lần dead-letter tương ứng; không tùy tiện dùng chúng làm đích replay khi topology đã thay đổi. Nên lưu đích nghiệp vụ được cho phép trong cấu hình công cụ replay.
-- Bản sao từ UI, script hay exporter có thể chuyển đổi kiểu AMQP (timestamp, long-string, bảng header); khi kiểm tra cần giữ nguyên giá trị và nguồn trích xuất.
+- `x-first-death-queue` tells which queue **first** dead-lettered the message; `x-first-death-reason` may be `rejected`, `expired`, `maxlen`, or `delivery_limit` depending on cause and RabbitMQ version.
+- `x-death` is a list of dead-letter events **grouped by queue and reason**; `count` is not total consumer processing attempts in general. A series of `requeue=true` retries cannot be reconstructed from `x-death` alone.
+- `x-first-death-*` and `x-death` headers are useful evidence, not a substitute for application auditing. A newly published message from the app may no longer retain the old copy's full dead-letter headers.
+- `exchange` and `routing-keys` in the history reflect the corresponding dead-letter event; never blindly use them as replay targets if topology changed. Store permitted business destinations in replay tool config.
+- Exports from UI, scripts, or exporters may convert AMQP types (timestamps, long-strings, header tables); preserve original values and extraction sources during audits.
 
-Kiểm tra thêm **messages ready** và **messages unacknowledged**: một DLQ ít message ready chưa chắc đã sạch nếu có tool đang lấy message nhưng chưa ack. So sánh biểu đồ độ sâu DLQ, tốc độ đi vào, tuổi message lâu nhất và các log có cùng `correlationId`.
+Also check **messages ready** and **messages unacknowledged**: a DLQ with low ready count may not actually be empty if a tool holds unacked deliveries. Correlate DLQ depth charts, ingress rate, oldest message age, and logs sharing `correlationId`.
 
-### 4.3. Đọc message từ Management UI mà không vô tình xóa
+### 4.3. Reading messages from the Management UI without accidentally deleting them
 
-Trong RabbitMQ Management UI, truy cập queue DLQ, xem bindings, arguments và chọn mục lấy mẫu message nếu cần. Đặc biệt kiểm tra chế độ xác nhận khi “Get messages”:
+In the RabbitMQ Management UI, open the DLQ, inspect bindings and arguments, and sample messages if needed. Always check the acknowledgment mode in "Get messages":
 
-| Chế độ/phương án | Hệ quả | Dùng khi nào |
+| Mode / option | Consequence | When to use |
 |---|---|---|
-| Get rồi **requeue** | Broker trả message về queue; thứ tự có thể thay đổi, và thao tác không tạo bản sao lưu bền vững. | Chỉ dùng để xem mẫu với tần suất thấp, biết tác động lên consumer. |
-| Get rồi **ack** | Message bị xóa khỏi queue sau khi lấy. | Chỉ dùng trong quy trình di chuyển/lưu trữ đã được phê duyệt, có bằng chứng đầu ra. |
-| Reject/Nack không requeue | Message có thể bị dead-letter lần nữa hoặc bị bỏ tùy DLX. | Không phải thao tác mặc định để điều tra. |
-| Consumer quan sát chuyên dụng / bản sao cách ly | Có thể giữ bản ghi an toàn và audit thao tác. | Nên ưu tiên khi cần phân tích hàng loạt hoặc chứa dữ liệu nhạy cảm. |
+| Get with **requeue** | Broker returns message to queue; ordering may change, and this creates no durable backup. | Use sparingly for low-frequency sampling, aware of consumer impact. |
+| Get with **ack** | Message is deleted from the queue upon fetch. | Only inside an approved migration/archival workflow with verified output capture. |
+| Reject/Nack without requeue | Message may dead-letter again or be dropped depending on DLX. | Not a standard inspection action. |
+| Dedicated inspection consumer / isolated copy | Preserves records safely and audits access. | Preferred for bulk analysis or sensitive payloads. |
 
-Không thử nghiệm `purge` trên DLQ đang phục vụ xử lý thật. Việc nhận message để quan sát qua `basic.get`/Management API cũng là một thao tác trên queue, không giống đọc một bảng dữ liệu bất biến.
+Never test `purge` on a DLQ serving live traffic. Fetching messages via `basic.get`/Management API mutates queue state—it is not like reading an immutable database table.
 
-### 4.4. Checklist xác định nguyên nhân gốc
+### 4.4. Root-cause determination checklist
 
-Theo trình tự sau, tránh “replay thử xem có chạy”:
+Follow this sequence instead of "replaying to see if it works":
 
-1. **Xác nhận DLQ nhận đúng message:** kiểm tra binding từ DLX đến DLQ, routing key, vhost và tên queue; đối chiếu trạng thái producer/consumer.
-2. **Tìm lỗi đầu tiên:** dùng timestamp, `correlationId` và log consumer để tìm exception gốc; tránh chỉ xem lỗi cuối cùng sau nhiều retry.
-3. **Tách lỗi hàng loạt và lỗi cá biệt:** bao nhiêu event cùng schema version, cùng order type hoặc cùng dependency?
-4. **Đánh giá ảnh hưởng nghiệp vụ:** message trùng, quá hạn, thứ tự sai, giao dịch đã hoàn tất hay đơn hàng đã hủy?
-5. **Xác định cách sửa kiểm chứng được:** sửa code, cấu hình, dependency hay payload? Có test/đối chiếu trước khi replay không?
-6. **Ghi quyết định:** mỗi nhóm message phải có người phê duyệt, lý do, phiên bản sửa, đích replay, ngưỡng số lần và thời điểm hết hiệu lực.
+1. **Confirm the DLQ received the expected message:** verify DLX-to-DLQ binding, routing key, vhost, and queue name; cross-check producer/consumer state.
+2. **Find the first error:** use timestamps, `correlationId`, and consumer logs to locate the initial exception; avoid looking only at the final error after retries.
+3. **Separate systemic vs. isolated failures:** how many events share the same schema version, order type, or downstream dependency?
+4. **Assess business impact:** duplicate messages, expired windows, out-of-order arrival, already-completed transactions, or canceled orders?
+5. **Define a verifiable fix:** code change, config fix, dependency recovery, or payload repair? Are tests/checks ready before replay?
+6. **Record the decision:** each message group needs an approver, rationale, fix version, replay target, attempt cap, and expiration window.
 
-## 5. Phân loại lỗi và chọn hành động
+## 5. Classifying failures and choosing actions
 
-| Dấu hiệu | Ví dụ | Hướng xử lý | Điều kiện trước replay |
+| Signal | Example | Action | Pre-replay condition |
 |---|---|---|---|
-| **Payload không hợp lệ** | JSON hỏng, thiếu khóa bắt buộc, kiểu dữ liệu sai | Cách ly; sửa tại nguồn hoặc bằng bản biến đổi có quy tắc, lưu bản gốc | Schema hợp lệ, giá trị nghiệp vụ được xác thực; không bịa dữ liệu. |
-| **Khác phiên bản schema** | Consumer mới bỏ hỗ trợ payload v1 | Triển khai bộ chuyển đổi tương thích hoặc consumer sửa lỗi | Chạy test với mẫu thực và xác nhận trường dữ liệu được ánh xạ chính xác. |
-| **Lỗi tạm thời** | Database timeout, API 503 | Retry có backoff/TTL và giới hạn; DLQ nếu vượt ngưỡng | Dependency đã phục hồi, sức chứa còn đủ; không flood khi hồi phục. |
-| **Bug consumer** | NullPointerException cho nhóm dữ liệu hợp lệ | Sửa và triển khai code | Có kiểm thử hồi quy; phiên bản sửa đang chạy ở tất cả consumer đích. |
-| **Lỗi nghiệp vụ vĩnh viễn** | Đơn hàng bị hủy, mã đối tượng không tồn tại và không được tạo lại | Giữ để audit/đóng sự cố; không replay mù | Phải có quyết định nghiệp vụ rõ ràng nếu muốn tái xử lý. |
-| **Đã xử lý nhưng ack thất bại** | Giao dịch DB commit rồi mất kết nối RabbitMQ | Kiểm tra trạng thái/nhật ký hiệu ứng trước | Consumer idempotent và xác nhận không tạo tác dụng phụ lần hai. |
-| **Quá nhiều lần thất bại** | Message poison lặp qua nhiều đợt | Dừng tự động, chuyển sang xử lý thủ công | Tìm và khắc phục nguyên nhân; phê duyệt mới trước khi tiếp tục. |
+| **Invalid payload** | Malformed JSON, missing required key, wrong data type | Quarantine; fix at producer or via versioned transform, keeping original | Valid schema, verified business values; never fabricate data. |
+| **Schema version mismatch** | New consumer dropped v1 payload support | Deploy compatible adapter or fixed consumer | Tested against real samples confirming accurate field mapping. |
+| **Transient failure** | Database timeout, HTTP 503 API | Bounded retry with backoff/TTL; DLQ if threshold exceeded | Dependency recovered, capacity sufficient; throttle to avoid flooding on recovery. |
+| **Consumer bug** | `NullPointerException` on valid input | Fix and deploy code | Regression tests pass; patched version running on all target consumers. |
+| **Permanent business error** | Canceled order, nonexistent entity that won't be recreated | Retain for audit / close incident; do not replay blindly | Requires explicit business sign-off if reprocessing is desired. |
+| **Processed but ack failed** | DB transaction committed right before RabbitMQ disconnect | Check prior state / side-effect logs | Idempotent consumer verified not to apply side effects twice. |
+| **Too many failures** | Poison message looping across waves | Stop automation, escalate to manual handling | Root cause fixed; fresh approval required before resuming. |
 
-**Nguyên tắc sửa lỗi:** ưu tiên khắc phục tại producer/consumer hoặc bằng cơ chế chuyển đổi có phiên bản, có thể kiểm thử. Nếu buộc phải sửa payload để replay, lưu **bản gốc bất biến**, bản đã sửa, diff, lý do và người phê duyệt. Không sửa dữ liệu tiền tệ, danh tính hay trạng thái nghiệp vụ chỉ để qua validation.
+**Remediation principle:** prefer fixing at the producer/consumer or using a versioned, testable transformer. If payload patching is unavoidable for replay, store the **immutable original**, edited copy, diff, rationale, and approver. Never alter monetary figures, identities, or business states just to pass validation.
 
-### Retry tự động khác replay vận hành
+### Automated retry vs. operational replay
 
-Retry tự động có thể được xử lý bởi Spring Retry, container retry interceptor hoặc mô hình queue TTL/DLX. Đối với tác vụ ngắn hạn, giới hạn số lần thử và backoff; chuyển sang DLQ khi vượt ngưỡng. Replay vận hành là một hành động mới sau khi đã biết nguyên nhân và đủ điều kiện, thường theo danh sách `eventId`/batch đã duyệt.
+Automated retry can be handled by Spring Retry, container retry interceptors, or TTL/DLX queues. For short-lived faults, cap attempts and apply backoff; route to DLQ when exhausted. Operational replay is a deliberate new action after root cause is known and conditions are met, typically targeting an approved `eventId` list or batch.
 
-Không đưa message từ DLQ quay ngay về work queue bằng một consumer tự động không giới hạn: chu trình `work → DLQ → work` có thể lặp mãi, làm nghẽn RabbitMQ và khuếch đại tác dụng phụ. Với retry queue sử dụng TTL, cần hiểu rằng TTL/DLX quyết định độ trễ dựa trên thiết lập queue và vị trí message; không nên coi đó là bộ hẹn giờ chính xác đến mili-giây.
+Never wire a DLQ straight back into a work queue with an unbounded auto-consumer: the `work → DLQ → work` loop can cycle forever, congesting RabbitMQ and amplifying side effects. With TTL retry queues, remember TTL/DLX timing depends on queue settings and message position; do not treat it as a millisecond-precision timer.
 
-## 6. Quy trình replay có kiểm soát trong production
+## 6. Controlled production replay workflow
 
-Một quy trình tốt tách **điều tra**, **chuẩn bị**, **thực thi** và **đối soát**. Ví dụ chính sách nội bộ cho một batch:
+A solid workflow separates **investigation**, **preparation**, **execution**, and **reconciliation**. Example internal policy for a replay batch:
 
-| Quy tắc mẫu | Giá trị minh họa | Mục đích |
+| Sample rule | Illustrative value | Purpose |
 |---|---|---|
-| Danh sách được duyệt | `eventId` cụ thể hoặc bộ lọc đã được xem xét | Tránh phát lại toàn bộ DLQ. |
-| Kích thước batch | Tối đa 100 message | Giảm ảnh hưởng nếu bản sửa chưa đủ tốt. |
-| Tốc độ | Tối đa 10 message/giây | Không gây đột biến tải downstream. |
-| Replay budget | Tối đa 2 lượt replay vận hành cho một `eventId` | Chặn poison message quay vòng. |
-| Điều kiện thành công | Broker confirm ACK, không có basic.return; sau đó consumer xử lý thành công | Tách “đã publish” và “đã hoàn tất nghiệp vụ”. |
-| Audit | `batchId`, `eventId`, hash bản gốc, người duyệt, mã sửa, kết quả confirm, thời điểm | Truy vết và có thể dừng/hủy batch an toàn. |
+| Approved list | Specific `eventId` list or reviewed filter | Avoids replaying the entire DLQ. |
+| Batch size | Max 100 messages | Limits blast radius if the fix is incomplete. |
+| Rate limit | Max 10 messages/second | Prevents downstream load spikes. |
+| Replay budget | Max 2 operational replays per `eventId` | Stops looping poison messages. |
+| Success condition | Broker confirms ACK with no `basic.return`; then target consumer succeeds | Separates "published" from "business completed." |
+| Audit | `batchId`, `eventId`, original hash, approver, fix ID, confirm outcome, timestamp | Full traceability and safe batch halt/abort. |
 
-Các con số là **ví dụ cấu hình**, cần điều chỉnh theo năng lực consumer, lưu lượng và mức độ quan trọng của dữ liệu.
+Numbers are **example settings**—tune them to consumer capacity, traffic, and data criticality.
 
-### Bước 1 — Chốt phạm vi và điểm phục hồi
+### Step 1 — Lock scope and recovery point
 
-- Chụp metric và lưu thông tin đủ nhận diện các message cần xử lý, gồm hash của payload và phiên bản schema; lưu bản gốc an toàn khi cần sửa nội dung.
-- Chọn đích replay từ danh sách exchange/routing key được phép. Không nhận tên exchange hoặc routing key tùy ý từ yêu cầu người dùng/HTTP.
-- Đối chiếu số message theo lỗi, số message trùng `eventId`, trạng thái nghiệp vụ đang có và thứ tự phụ thuộc giữa các event.
-- Với hàng đợi FIFO hoặc quy trình phụ thuộc thứ tự, lên kế hoạch theo từng aggregate/order; replay ngẫu nhiên có thể tạo trạng thái sai dù từng message riêng lẻ hợp lệ.
+- Snapshot metrics and capture identifying details for target messages, including payload hash and schema version; archive originals safely whenever modifying content.
+- Pick replay destination from an allowlist of exchanges/routing keys. Never accept arbitrary exchange or routing key names from user/HTTP inputs.
+- Reconcile error counts, duplicate `eventId` occurrences, current business states, and ordering dependencies across events.
+- For FIFO queues or order-sensitive flows, schedule per aggregate/order; random replay can corrupt state even when individual messages are valid.
 
-### Bước 2 — Sửa và kiểm chứng
+### Step 2 — Fix and verify
 
-Với mỗi loại lỗi, tạo bản sửa có thể tái lập (code fix/schema migration/transform). Thử trên dữ liệu đã che thông tin nhạy cảm và môi trường kiểm thử bằng các message đại diện. Kiểm tra cả trường hợp thất bại lặp lại, duplicate và downstream không sẵn sàng.
+For each failure class, prepare a reproducible fix (code patch / schema migration / transformer). Test using masked data in a test environment with representative messages. Verify repeated failures, duplicates, and downstream unavailability too.
 
-Nếu sửa payload, giữ khóa nghiệp vụ `eventId` ổn định để deduplicate; chỉ tạo `messageId` mới theo quy định định danh message của ứng dụng, không cố giả mạo header do broker sở hữu như `x-death`. Một số metadata dùng cho replay nên được thêm mới: `replay-batch-id`, `replay-attempt`, `replayed-at`, `original-event-id`.
+If patching payloads, keep the business `eventId` stable for deduplication; generate a fresh transport `messageId` per app conventions without forging broker-owned headers like `x-death`. Add dedicated replay metadata instead: `replay-batch-id`, `replay-attempt`, `replayed-at`, `original-event-id`.
 
-### Bước 3 — Duyệt và khóa batch
+### Step 3 — Approve and lock the batch
 
-Lưu bản ghi batch với trạng thái `APPROVED`, danh sách message, người duyệt, lý do và chính sách giới hạn. Job chỉ chạy khi batch được phê duyệt và các dependency đã qua health check. Duy trì nút dừng (kill switch), giới hạn concurrency và prefetch; xử lý batch nhỏ trước, rồi tăng dần khi kết quả tốt.
+Persist a batch record with status `APPROVED`, message list, approver, reason, and throttling limits. Run the job only when the batch is approved and dependencies pass health checks. Keep a kill switch, cap concurrency and prefetch; start with a small pilot batch and scale up once results look healthy.
 
-Nếu công cụ đọc trực tiếp bằng `basicGet(queue, autoAck=false)`, RabbitMQ **chỉ trả message ở đầu queue**, không hỗ trợ tìm tùy ý theo `eventId`. Nếu phải chọn từng ID, cần thiết kế vùng cách ly/index/staging riêng hoặc cơ chế chuẩn bị được kiểm soát; không quét queue sống rồi ack những bản tin không khớp.
+If tooling reads directly via `basicGet(queue, autoAck=false)`, RabbitMQ **only returns the head message**—it does not support arbitrary lookup by `eventId`. If you must pick individual IDs, build a dedicated quarantine/index/staging store or controlled staging workflow; never scan a live queue and ack non-matching messages.
 
-### Bước 4 — Publish, xác nhận và ack nguồn theo đúng thứ tự
+### Step 4 — Publish, confirm, and ack source in the right order
 
 ```mermaid
 sequenceDiagram
@@ -289,40 +289,40 @@ sequenceDiagram
     participant X as Work exchange
     participant W as Work queue
     participant C as Consumer
-    O->>D: Nhận message với manual ack
+    O->>D: Receive message with manual ack
     D-->>O: Body + metadata + deliveryTag
-    O->>O: Kiểm tra duyệt, transform, idempotency, budget
+    O->>O: Check approval, transform, idempotency, budget
     O->>X: Publish (mandatory=true, correlation data)
-    X-->>O: Publisher confirm + (nếu có) basic.return
-    alt Confirm ACK và không returned
-        O->>D: basicAck bản gốc
-        X->>W: Routing / enqueue
-        W->>C: Delivery mới
-        C-->>W: Ack sau xử lý nghiệp vụ
-    else NACK, timeout hoặc returned
-        O->>D: basicNack(requeue=true), ghi audit và dừng/giảm nhịp
+    X-->>O: Publisher confirm + (if any) basic.return
+    alt Confirm ACK and not returned
+        O->>D: basicAck original
+        X->>W: Route / enqueue
+        W->>C: New delivery
+        C-->>W: Ack after business processing
+    else NACK, timeout, or returned
+        O->>D: basicNack(requeue=true), audit and pause/throttle
     end
 ```
 
-**Điểm dễ nhầm:** publisher confirm ACK cho biết broker đã nhận/xử lý publish ở cấp broker theo cơ chế confirm; nó **không** bảo đảm consumer đã thực thi thành công. Khi `mandatory=true` và broker không route được message, message có thể được trả qua `basic.return` dù publish được confirm ACK. Chỉ ack bản gốc sau khi đã kiểm tra **cả confirm lẫn return**. Nếu cần chứng minh kết quả nghiệp vụ, theo dõi thêm trạng thái xử lý bằng `eventId` ở consumer hoặc hệ thống audit.
+**Common pitfall:** publisher confirm ACK means the broker accepted/handled the publish at the broker level per confirm semantics; it **does not** guarantee the consumer succeeded. When `mandatory=true` and the broker cannot route the message, it can come back via `basic.return` even though the publish got a confirm ACK. Only ack the original after verifying **both confirm and no return**. To prove business completion, track processing state by `eventId` at the consumer or audit store.
 
-Trong cửa sổ lỗi “publish thành công nhưng tiến trình chết trước khi ack DLQ”, cả bản gốc và bản publish mới có thể tồn tại. Vì vậy thiết kế vẫn cần **idempotent consumer** và không được tự nhận là exactly-once.
+In the failure window where "publish succeeded but the process crashed before ACKing the DLQ," both the original and replayed copy can exist. That is why the design still requires an **idempotent consumer** and cannot claim to be `exactly-once`.
 
-### Bước 5 — Đối soát và đóng batch
+### Step 5 — Reconcile and close the batch
 
-Phân biệt ba con số:
+Distinguish three counts:
 
-1. `selected`: message thuộc batch được duyệt.
-2. `republished`: có confirm ACK và không bị return; bản nguồn đã được ack sau khi xác nhận.
-3. `processed`: consumer đích đã hoàn tất nghiệp vụ và ack.
+1. `selected`: messages included in the approved batch.
+2. `republished`: received confirm ACK and not returned; original acked after confirmation.
+3. `processed`: target consumer completed business logic and acked.
 
-Đối soát bằng `eventId` thay vì chỉ nhìn DLQ giảm hay work queue rỗng. Lưu danh sách lỗi chưa khôi phục, số message replay sinh ra dead-letter mới và thời điểm dừng batch. Nếu tỉ lệ lỗi hoặc độ trễ tăng bất thường, dừng batch và điều tra trước khi tiếp tục.
+Reconcile by `eventId` rather than merely watching the DLQ shrink or the work queue empty out. Record unresolved failures, replays that triggered new dead letters, and batch stop timestamps. If error rate or latency spikes, pause the batch and investigate before resuming.
 
-## 7. Ví dụ Java: publish lại một message đã được duyệt
+## 7. Java example: republishing an approved message
 
-Ví dụ sau minh họa **bước phát lại**. Giả định một job vận hành đã lấy message nguồn bằng cơ chế manual ack, xác minh batch/`eventId`, sửa và validate payload. Hàm chỉ publish và xác nhận; chính job giữ delivery nguồn có trách nhiệm gọi `basicAck` **sau khi hàm trả về thành công**. Nếu hàm ném lỗi, job cần `basicNack(requeue=true)` hoặc để message được requeue khi channel mất kết nối.
+The snippet below illustrates the **replay publish step**. Assume an operational job fetched the source message with manual ack, verified the batch/`eventId`, and patched/validated the payload. This method only publishes and confirms; the job holding the source delivery is responsible for calling `basicAck` **after this method returns successfully**. If it throws, the job should `basicNack(requeue=true)` or allow requeue on channel loss.
 
-Kích hoạt publisher confirms và returns:
+Enable publisher confirms and returns:
 
 ```yaml
 spring:
@@ -361,9 +361,9 @@ public class ApprovedReplayPublisher {
         String approvedBatchId,
         int newReplayAttempt
     ) throws Exception {
-        // Những tham số này PHẢI đã được xác thực bởi replay job:
-        // batch đã duyệt, eventId được phép, payload hợp lệ,
-        // số lần replay trong giới hạn, đích publish thuộc allowlist.
+        // These inputs MUST already be validated by the replay job:
+        // approved batch, permitted eventId, valid payload,
+        // replay count within budget, publish target on allowlist.
         MessageProperties props = new MessageProperties();
         props.setContentType("application/json");
         props.setContentEncoding(StandardCharsets.UTF_8.name());
@@ -378,8 +378,8 @@ public class ApprovedReplayPublisher {
         props.setHeader("replay-attempt", newReplayAttempt);
         props.setHeader("replayed-at", Instant.now().toString());
 
-        // Tạo MessageProperties mới để không copy x-death, deliveryTag,
-        // redelivered... vốn gắn với delivery/hành trình cũ.
+        // Create fresh MessageProperties so x-death, deliveryTag,
+        // redelivered, etc. from the prior delivery/journey are not copied.
         Message replay = new Message(validatedBody, props);
         CorrelationData correlation =
             new CorrelationData(UUID.randomUUID().toString());
@@ -406,25 +406,25 @@ public class ApprovedReplayPublisher {
             );
         }
 
-        // Chỉ xác nhận đã PUBLISH thành công, chưa khẳng định
-        // consumer đích đã hoàn thành nghiệp vụ.
+        // Only confirms PUBLISH succeeded; does not guarantee
+        // the target consumer completed business processing.
     }
 }
 ```
 
-Hàm sử dụng Spring AMQP với correlated publisher confirms. Khi publisher returns và `mandatory` hoạt động, Spring AMQP liên kết returned message vào `CorrelationData` tương ứng trước khi hoàn tất confirm future. Nếu dùng callback/channel tùy biến, cần bảo đảm vẫn đối chiếu return và confirm cho **đúng lần publish**.
+This method uses Spring AMQP with correlated publisher confirms. When publisher returns and `mandatory` are active, Spring AMQP attaches the returned message to the matching `CorrelationData` before completing the confirm future. If using custom callbacks/channels, make sure returns and confirms still correlate to the **exact publish**.
 
-Trong ứng dụng thực tế, nếu payload ban đầu có content type khác JSON hoặc cần bảo toàn header nghiệp vụ, hãy xây dựng **allowlist header** rõ ràng. Không copy nguyên `MessageProperties` từ delivery cũ vì chứa các header/properties gắn với broker và có thể gây sai lệch lịch sử. `eventId` nghiệp vụ phải ổn định qua các lần replay dù `messageId` transport có thể thay đổi.
+In real applications, if the original payload uses a content type other than JSON or needs business headers preserved, define an explicit **header allowlist**. Never copy `MessageProperties` wholesale from the old delivery because it carries broker-managed headers/properties that can distort history. Business `eventId` must remain stable across replays even though transport `messageId` changes.
 
-### 7.1. Kết nối với manual ack của job nhận DLQ
+### 7.1. Connecting to the DLQ job's manual ack
 
-Mẫu điều khiển dưới đây là **pseudocode**, thể hiện thứ tự và các ranh giới nghiệp vụ; cần hiện thực bằng consumer thủ công có giới hạn hoặc công cụ replay nội bộ:
+The control flow below is **pseudocode**, showing ordering and business boundaries; implement it using a bounded manual consumer or internal replay tool:
 
 ```text
 for each APPROVED event in this replay batch, while budget is available:
     delivery = receiveFromSourceWithManualAck()
     if delivery is not approved or does not match the batch:
-        keepSafelyForReview(delivery)  // không ack/xóa nhầm
+        keepSafelyForReview(delivery)  // do not ack/delete by mistake
         stopOrSkipUsingAnExplicitQuarantineDesign()
         continue
 
@@ -446,15 +446,15 @@ afterwards:
     reconcileWithDestinationConsumerByEventId()
 ```
 
-Một job thật phải xử lý riêng sự cố **audit đã ghi nhưng ack chưa thành công**, hoặc **ack thành công nhưng audit lưu lỗi**. Cần cho phép retry an toàn bằng khóa idempotency và mô hình trạng thái batch; không nên xem thứ tự gọi cơ bản ở trên là một giao dịch phân tán nguyên tử giữa RabbitMQ và database.
+A real job must explicitly handle **audit persisted but ack failed**, or **ack succeeded but audit write failed**. Allow safe retries using idempotency keys and a batch state machine; never treat the basic call order above as an atomic distributed transaction between RabbitMQ and a database.
 
-Với retry có trì hoãn, sau khi được phép retry có thể publish tới một retry exchange/queue có TTL và DLX trả về work exchange, nhưng vẫn phải có bộ đếm/budget và cơ chế đưa về DLQ khi hết giới hạn. Đừng dùng TTL queue để tự động replay vô hạn các message đã bị cách ly.
+For delayed retries, once approved to retry, you can publish to a TTL retry exchange/queue with a DLX returning to the work exchange, while still keeping a counter/budget and routing to a DLQ once exhausted. Do not use a TTL queue to infinitely auto-replay quarantined messages.
 
-## 8. Idempotency: điều kiện bắt buộc để replay an toàn
+## 8. Idempotency: mandatory prerequisite for safe replay
 
-Giả sử một `OrderCreated(eventId=evt-77)` đã ghi đơn hàng vào DB, nhưng kết nối RabbitMQ ngắt ngay trước `basicAck`. Broker có thể giao lại bản gốc; replay vận hành sau đó còn có thể tạo thêm một bản nữa. Nếu mỗi delivery đều tăng điểm thưởng hoặc trừ tồn kho, kết quả sẽ sai.
+Suppose `OrderCreated(eventId=evt-77)` wrote an order to the DB, then the RabbitMQ connection dropped right before `basicAck`. The broker may redeliver the original; a later operational replay could create yet another copy. If every delivery adds loyalty points or deducts inventory, data becomes corrupt.
 
-Thiết kế consumer dựa trên **định danh sự kiện ổn định**. Một cách đơn giản khi hiệu ứng nghiệp vụ nằm cùng database là đặt unique key `event_id` và thực hiện trong **cùng transaction**:
+Design consumers around a **stable event identifier**. When business effects live in the same database, a clean approach is a unique `event_id` key executed inside the **same transaction**:
 
 ```sql
 CREATE TABLE processed_events (
@@ -462,83 +462,83 @@ CREATE TABLE processed_events (
     processed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Pseudocode SQL theo cú pháp PostgreSQL, thực hiện trong 1 transaction:
+-- Pseudocode SQL in PostgreSQL syntax, executed in 1 transaction:
 INSERT INTO processed_events(event_id)
 VALUES (:eventId)
 ON CONFLICT DO NOTHING;
 
--- Nếu số hàng vừa insert = 0:
---   sự kiện đã được ghi nhận, bỏ qua hiệu ứng trùng.
--- Nếu số hàng vừa insert = 1:
---   thực hiện cập nhật nghiệp vụ trong cùng transaction,
---   rồi COMMIT trước khi ack RabbitMQ.
+-- If inserted row count = 0:
+--   event already recorded; skip duplicate side effect.
+-- If inserted row count = 1:
+--   perform business updates in the same transaction,
+--   then COMMIT before ACKing RabbitMQ.
 ```
 
-Nếu side effect nằm ngoài DB (gửi email, thanh toán, gọi REST), DB transaction đơn lẻ không bao phủ được hệ thống ngoài. Khi đó cần idempotency key được bên nhận hỗ trợ, outbox/inbox, hoặc cơ chế đối soát trạng thái trước khi gọi lại. Đừng chỉ kiểm tra `existsById` ngoài transaction rồi mới ghi, vì hai consumer đồng thời có thể vượt qua cùng một phép kiểm tra.
+If side effects touch external systems (emails, payments, REST calls), a single DB transaction cannot span the external service. In that case, use receiver-supported idempotency keys, outbox/inbox tables, or state reconciliation before re-invoking. Never check `existsById` outside a transaction and write afterward, because two concurrent consumers can pass the same check simultaneously.
 
-Phân biệt ba loại trùng lặp: message được broker redeliver; message mới do replay job publish; và producer gửi lại cùng sự kiện. Thiết kế idempotency phải chịu được cả ba.
+Distinguish three duplicate sources: broker redelivery; new message published by a replay job; and producer resending the same event. Your idempotency design must withstand all three.
 
-## 9. Quan sát, cảnh báo và quyền vận hành
+## 9. Observability, alerting, and operational permissions
 
-Các tín hiệu quan trọng:
+Key signals:
 
-| Tín hiệu | Ý nghĩa | Phản ứng gợi ý |
+| Signal | Meaning | Suggested response |
 |---|---|---|
-| `dlq_messages_ready`, `dlq_messages_unacked` | DLQ tồn đọng hoặc đang bị tool giữ delivery | Kiểm tra rate dead-letter, consumer/tool liên quan và thời gian giữ unacked. |
-| Tuổi message cũ nhất | Nguy cơ vi phạm SLA và quá hạn nghiệp vụ | Ưu tiên phân loại và đối soát, không replay theo tuổi đơn thuần. |
-| Số dead-letter theo `reason`/queue | Phân biệt invalid payload, TTL, delivery limit | Tìm thay đổi schema, bug, cấu hình TTL hay retry. |
-| `replay_attempts_total` theo result | Replay có thành công, bị return hay NACK | Dừng batch khi tỉ lệ thất bại vượt ngưỡng. |
-| Consumer error và processing latency | Ảnh hưởng phía đích sau replay | Giảm tốc, tạm dừng và điều tra nguyên nhân mới. |
-| Số duplicate bị bỏ qua | Idempotency có đang chặn xử lý lặp | Đối chiếu với số replay và redelivery. |
+| `dlq_messages_ready`, `dlq_messages_unacked` | DLQ backlog or tool holding unacked deliveries | Check dead-letter rate, active consumers/tools, and unacked age. |
+| Oldest message age | Risk of SLA breach and stale business data | Prioritize triage and reconciliation; do not replay blindly by age. |
+| Dead-letter count by `reason`/queue | Separates invalid payload, TTL, delivery limit | Look for schema shifts, bugs, TTL settings, or retry loops. |
+| `replay_attempts_total` by result | Whether replays succeed, return, or NACK | Halt batch if failure rate crosses threshold. |
+| Consumer errors and processing latency | Downstream impact after replay | Throttle, pause, and investigate new root causes. |
+| Duplicates skipped | Whether idempotency is blocking repeat effects | Cross-check against replay and redelivery counts. |
 
-Tên metric là gợi ý cho ứng dụng, không phải khẳng định RabbitMQ tự cung cấp nguyên xi các metric trên. Có thể lấy queue metrics từ RabbitMQ Management/Prometheus plugin và tự xuất application metrics bằng Micrometer. Đừng đưa `eventId`/`messageId` vào **label metric** vì cardinality sẽ tăng không kiểm soát; dùng log có cấu trúc và trace cho định danh từng bản tin.
+Metric names are application suggestions, not a claim that RabbitMQ exports those exact names verbatim. Collect queue metrics from RabbitMQ Management/Prometheus plugin and emit app metrics via Micrometer. Never put `eventId`/`messageId` into a **metric label**, or cardinality explodes unboundedly; use structured logs and traces for per-message identifiers.
 
-Phân quyền cần tách vai trò đọc/điều tra, duyệt batch và kích hoạt replay. Audit phải trả lời: **ai duyệt**, **vì sao**, **bản gốc là gì**, **đã sửa gì**, **đã gửi về đâu**, **kết quả xác nhận ra sao**. Bảo vệ quyền `purge`, sửa policy và publish tới exchange sản xuất; không mở endpoint replay công khai.
+Separate RBAC roles for read/investigation, batch approval, and replay execution. Audits must answer: **who approved**, **why**, **what the original looked like**, **what changed**, **where it was sent**, and **what confirmation came back**. Guard `purge`, policy edits, and publishing to production exchanges; never expose a public replay endpoint.
 
-### Những sai lầm phổ biến
+### Common mistakes
 
-- **Ack bản gốc trước khi publish:** tiến trình chết ở giữa sẽ làm mất cơ hội khôi phục từ DLQ.
-- **Chỉ kiểm tra publisher ACK:** broker có thể confirm một publish không route tới queue đích; phải kiểm tra `basic.return` khi dùng `mandatory`.
-- **Sao chép nguyên header `x-death`:** gây nhiễu nguồn gốc message; lưu lịch sử replay ở audit/header nghiệp vụ riêng.
-- **Replay toàn bộ DLQ sau deploy:** có thể gửi lại message không hợp lệ, đã quá hạn hoặc đã hoàn thành.
-- **Nack requeue=true trong vòng lặp nóng:** không tạo backoff và có thể làm đầy worker/log.
-- **Dùng `x-death.count` làm số lần thử duy nhất:** redelivery, publish mới và dead-letter qua queue khác tạo lịch sử khác nhau.
-- **Xem queue rỗng là thành công:** message có thể đang unacked, đã bị thất lạc trong routing, hoặc consumer đích chưa hoàn tất.
+- **ACKing the original before publishing:** crashing in between permanently loses recovery from the DLQ.
+- **Checking only publisher ACK:** the broker can confirm a publish that never routed to any queue; check `basic.return` when using `mandatory`.
+- **Copying raw `x-death` headers:** pollutes message provenance; store replay history in audit records or dedicated app headers.
+- **Replaying the entire DLQ after a deploy:** can resend invalid, expired, or already-completed messages.
+- **Nack `requeue=true` in a hot loop:** provides no backoff and can saturate workers/logs.
+- **Using `x-death.count` as the sole attempt counter:** redeliveries, fresh publishes, and dead-letters from other queues produce different histories.
+- **Assuming an empty queue means success:** messages could be unacked, dropped during routing, or still failing at the target consumer.
 
-## 10. Thực hành: khôi phục có chọn lọc một batch lỗi
+## 10. Practice: selectively recovering a failed batch
 
-### Bài tập
+### Exercise
 
-Giả sử `orders.dlq` đang có 12 sự kiện. Bảy sự kiện v1 có trường `customerId` kiểu chuỗi trong khi consumer mới yêu cầu đối tượng con; ba sự kiện lỗi do DB timeout; hai sự kiện thuộc đơn hàng đã bị hủy.
+Suppose `orders.dlq` holds 12 events. Seven v1 events have `customerId` as a string while the new consumer expects a nested object; three events failed due to a DB timeout; two events belong to canceled orders.
 
-Hãy lập kế hoạch:
+Build a plan:
 
-1. Tạo báo cáo phân loại 12 message theo `eventId`, `x-first-death-reason`, schema version, thời điểm lỗi và trạng thái đơn hàng; đối chiếu log với `x-death`.
-2. Với bảy sự kiện v1: xây dựng transform v1 → v2 có test; triển khai consumer tương thích hoặc dùng bản transform đã duyệt. Giữ bản gốc và diff.
-3. Với ba sự kiện timeout: kiểm tra DB đã hồi phục, hiệu ứng DB có bị commit trước khi mất ack hay không; replay theo nhịp nhỏ có idempotency.
-4. Với hai đơn hàng đã hủy: giữ cách ly/đóng sự cố theo quyết định nghiệp vụ; **không** mặc định replay.
-5. Mở batch pilot 2 message, xác minh publisher confirm + route + xử lý nghiệp vụ, rồi mới tăng số lượng; dừng nếu phát sinh DLQ mới hoặc lỗi đích.
-6. Kết thúc bằng báo cáo `selected`/`republished`/`processed`, message còn cách ly, duplicate đã chặn và audit người duyệt.
+1. Generate a triage report across all 12 messages by `eventId`, `x-first-death-reason`, schema version, error timestamp, and order status; correlate logs with `x-death`.
+2. For the seven v1 events: write a tested v1 → v2 transform; deploy a compatible consumer or apply the approved transform. Keep originals and diffs.
+3. For the three timeout events: verify DB recovery and check whether DB effects committed before ack was lost; replay slowly with idempotency.
+4. For the two canceled orders: keep quarantined or close the incident per business decision; **do not** replay by default.
+5. Run a pilot batch of 2 messages, verify publisher confirm + routing + business completion, then scale up; halt if new DLQ entries or target errors appear.
+6. Close with a report of `selected`/`republished`/`processed`, remaining quarantined items, blocked duplicates, and approver audit trail.
 
-### Kịch bản kiểm thử bắt buộc trước khi áp dụng
+### Mandatory test cases before rollout
 
-| Thử nghiệm | Kết quả cần quan sát |
+| Test | Expected observation |
 |---|---|
-| Consumer nhận payload sai schema và reject `requeue=false` | Message xuất hiện ở DLQ đúng binding; có metadata dead-letter phù hợp. |
-| Replay đã duyệt, exchange và binding tồn tại | Publisher confirm ACK, không returned; nguồn chỉ ack sau khi có kết quả. |
-| Đích publish không có binding | Mandatory return được phát hiện; nguồn chưa bị xóa, batch ghi lỗi. |
-| Broker/connection gián đoạn trước confirm | Không ack nguồn; retry có giới hạn, ghi audit và đối soát khi phục hồi. |
-| Publish thành công nhưng job chết trước ack nguồn | Có thể có message trùng; consumer chỉ thực hiện hiệu ứng nghiệp vụ một lần. |
-| Message không trong batch/đã quá budget | Không publish, không xóa nguồn trái phép; được giữ để điều tra. |
-| Consumer sau replay vẫn thất bại | Message được cách ly lại; replay job dừng theo ngưỡng, không tạo vòng lặp vô hạn. |
+| Consumer receives invalid schema and rejects `requeue=false` | Message lands in DLQ via matching binding with proper dead-letter metadata. |
+| Approved replay, exchange and binding exist | Publisher confirms ACK, not returned; source acked only after result. |
+| Publish target has no binding | Mandatory return detected; source not deleted, batch logs error. |
+| Broker/connection drops before confirm | Source not acked; bounded retry, audit logged, reconciled on recovery. |
+| Publish succeeds but job crashes before source ack | Duplicate may occur; consumer applies business side effect only once. |
+| Message not in batch / budget exhausted | Not published, source not deleted improperly; kept for investigation. |
+| Target consumer still fails after replay | Message re-quarantined; replay job stops at threshold without infinite loops. |
 
-**Câu hỏi tự kiểm tra:** Vì sao `confirm.isAck() == true` chưa đủ để xóa bản gốc khỏi DLQ? Vì sao hai message có cùng `eventId` nhưng `messageId` khác nhau vẫn phải được xem là có khả năng trùng hiệu ứng? Nếu DLQ tăng đột biến do outage, bạn sẽ chọn retry theo giờ hay replay theo batch dựa vào những bằng chứng nào?
+**Self-check questions:** Why is `confirm.isAck() == true` insufficient to delete the original from the DLQ? Why must two messages with the same `eventId` but different `messageId` still be treated as potential duplicate side effects? If the DLQ spikes due to an outage, what evidence guides choosing timed retries versus batched replay?
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-Quy trình **inspect → classify → fix → approve → replay → reconcile** là cách xử lý DLQ có trách nhiệm. Với Spring AMQP, `RabbitTemplate` giúp publish và nhận confirm, `@RabbitListener` cùng manual acknowledgment giúp kiểm soát delivery, còn exchange/queue/binding quyết định message đi tới đâu. Chỉ khi có đủ thông tin nguyên nhân, trạng thái nghiệp vụ, idempotency và quan sát sau replay, việc gửi lại message mới thực sự góp phần xây dựng hệ thống bất đồng bộ đáng tin cậy.
+The **inspect → classify → fix → approve → replay → reconcile** workflow is the responsible way to handle a DLQ. In Spring AMQP, `RabbitTemplate` handles publishing and confirms, `@RabbitListener` with manual acknowledgment controls deliveries, and exchanges/queues/bindings determine routing. Only with root-cause visibility, current business state checks, idempotency, and post-replay observability does replaying messages truly contribute to a reliable asynchronous system.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - RabbitMQ — Dead Letter Exchanges: https://www.rabbitmq.com/docs/dlx
 - RabbitMQ — Consumer Acknowledgements and Publisher Confirms: https://www.rabbitmq.com/docs/confirms

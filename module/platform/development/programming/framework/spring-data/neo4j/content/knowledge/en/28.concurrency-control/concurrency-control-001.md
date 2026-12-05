@@ -1,79 +1,79 @@
-# Mất cập nhật khi nhiều giao dịch cùng sửa node hoặc relationship
+# Lost Updates When Multiple Transactions Modify a Node or Relationship Concurrently
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích hiện tượng lost update khi nhiều transaction cùng đọc rồi ghi một node hoặc relationship.
-- Phân biệt khóa ghi tự động của Neo4j với optimistic locking ở tầng Spring Data Neo4j (SDN).
-- Dùng `@Version` để phát hiện entity bị cập nhật từ một transaction khác.
-- Viết phép cập nhật Cypher nguyên tử cho bộ đếm hoặc thuộc tính cần tăng giảm đồng thời.
-- Nhận biết khi nào cần khóa ghi tường minh, xử lý deadlock và retry transaction.
-- Chọn cách mô hình hóa phù hợp khi một relationship có trạng thái nghiệp vụ cần được kiểm soát độc lập.
+- Explain the lost update phenomenon when multiple transactions concurrently read and then write a node or relationship.
+- Distinguish Neo4j's automatic write lock from optimistic locking at the Spring Data Neo4j (SDN) layer.
+- Use `@Version` to detect an entity that has been updated by another transaction.
+- Write atomic Cypher updates for counters or properties that need concurrent incrementing/decrementing.
+- Recognize when explicit write locks are needed, handle deadlocks, and retry transactions.
+- Choose an appropriate modeling approach when a relationship has business state that needs independent control.
 
-## 1. Lost update là gì?
+## 1. What Is a Lost Update?
 
-Lost update (mất cập nhật) xảy ra khi hai transaction cùng đọc một giá trị cũ, tự tính giá trị mới rồi ghi đè lên nhau. Cả hai thao tác ghi có thể hoàn tất, nhưng kết quả cuối cùng chỉ phản ánh một lần thay đổi.
+A lost update occurs when two transactions both read an old value, independently compute a new value, and overwrite each other. Both write operations may complete, yet the final result reflects only one change.
 
-Ví dụ, tồn kho của một sản phẩm đang là 10. Hai đơn hàng đồng thời đặt mỗi đơn một sản phẩm:
+For example, the stock of a product is currently 10. Two concurrent orders each order one item:
 
-| Thời điểm | Transaction A | Transaction B |
+| Time | Transaction A | Transaction B |
 | --- | --- | --- |
-| 1 | Đọc tồn kho = 10 | |
-| 2 | | Đọc tồn kho = 10 |
-| 3 | Tính 10 - 1 = 9 | |
-| 4 | | Tính 10 - 1 = 9 |
-| 5 | Ghi tồn kho = 9 | |
-| 6 | | Ghi tồn kho = 9 |
-| Kết quả | **Tồn kho = 9** | Đáng lẽ phải là 8 |
+| 1 | Read stock = 10 | |
+| 2 | | Read stock = 10 |
+| 3 | Compute 10 - 1 = 9 | |
+| 4 | | Compute 10 - 1 = 9 |
+| 5 | Write stock = 9 | |
+| 6 | | Write stock = 9 |
+| Result | **Stock = 9** | Should have been 8 |
 
-Cả hai đơn hàng đều có thể được xử lý thành công, nhưng một lần giảm tồn kho đã bị ghi đè. Đây là lỗi dữ liệu nghiệp vụ, dù từng câu lệnh riêng lẻ không báo lỗi.
+Both orders may be processed successfully, yet one stock decrement was overwritten. This is a business data bug, even though each individual statement did not report an error.
 
-Hiện tượng tương tự xảy ra khi nhiều transaction cập nhật:
+A similar phenomenon occurs when multiple transactions update:
 
-- Số lượt xem hoặc bộ đếm trên node.
-- Điểm số, trạng thái hoặc số lần tham gia trên relationship.
-- Số dư, hạn mức, số lượng tồn hoặc số lượng đặt trước.
-- Các thuộc tính tổng hợp được tính từ giá trị đọc trước đó.
+- View counts or counters on a node.
+- Scores, statuses, or participation counts on a relationship.
+- Balances, limits, inventory quantities, or reserved quantities.
+- Aggregated properties computed from a previously read value.
 
-Điểm chung là giá trị ghi được tính từ một bản đọc đã lỗi thời.
+The common factor is that the written value is computed from a stale read.
 
-## 2. Vì sao transaction không tự ngăn lost update?
+## 2. Why Don't Transactions Automatically Prevent Lost Updates?
 
-Neo4j cung cấp transaction ACID. Tuy nhiên, mức cô lập mặc định là **read committed**. Một transaction đọc node hoặc relationship không tự giữ khóa ngăn transaction khác ghi lên đối tượng đó trước khi transaction đầu tiên kết thúc.
+Neo4j provides ACID transactions. However, the default isolation level is **read committed**. A transaction that reads a node or relationship does not automatically hold a lock preventing another transaction from writing to that object before the first transaction finishes.
 
-Neo4j tự động dùng write lock khi thực hiện thay đổi dữ liệu. Khóa này giúp các thao tác ghi đồng thời không sửa cùng một bản ghi tại cùng một thời điểm. Tuy vậy, khóa ghi không tự sửa một giá trị đã được ứng dụng đọc và tính toán từ trước.
+Neo4j automatically uses a write lock when modifying data. This lock prevents concurrent write operations from modifying the same record at the exact same time. Even so, a write lock does not automatically fix a value that the application already read and computed beforehand.
 
-Ví dụ luồng đọc và ghi tách thành hai câu truy vấn:
+For example, a flow where reading and writing are split into two queries:
 
 ```cypher
-// Đọc ở một thời điểm
+// Read at one point in time
 MATCH (p:Product {id: $id})
 RETURN p.stock AS stock
 ```
 
-Ứng dụng tính `newStock = stock - quantity`, sau đó gửi câu lệnh khác:
+The application computes `newStock = stock - quantity`, then sends another statement:
 
 ```cypher
 MATCH (p:Product {id: $id})
 SET p.stock = $newStock
 ```
 
-Khi câu lệnh thứ hai chạy, Neo4j lấy write lock để ghi property. Nhưng `$newStock` đã được tính từ lần đọc cũ. Nếu transaction khác đã cập nhật trước đó, câu lệnh vẫn có thể ghi giá trị cũ lên trên giá trị mới.
+When the second statement runs, Neo4j acquires a write lock to write the property. However, `$newStock` was computed from the stale read. If another transaction already updated it beforehand, the statement can still overwrite the newer value with the old-based value.
 
-Vì thế cần phân biệt:
+Therefore, you need to distinguish:
 
-- **Write lock của Neo4j:** tuần tự hóa việc sửa cùng node hoặc relationship trong lúc ghi.
-- **Optimistic locking của SDN:** phát hiện object được lưu dựa trên version đã cũ.
-- **Cập nhật nguyên tử trong Cypher:** đọc giá trị hiện tại và tính giá trị mới ngay trong biểu thức ghi có dependency trực tiếp.
+- **Neo4j write lock:** serializes modifications to the same node or relationship during the write.
+- **SDN optimistic locking:** detects that the saved object is based on a stale version.
+- **Atomic update in Cypher:** reads the current value and computes the new value right inside a write expression with a direct dependency.
 
-`@Transactional` xác định ranh giới commit và rollback. Nó không tự biến mọi lần đọc thành thao tác khóa và không tự bật optimistic locking.
+`@Transactional` defines commit and rollback boundaries. It does not automatically turn every read into a locking operation and does not automatically enable optimistic locking.
 
-## 3. Lost update có thể xảy ra trên cả node và relationship
+## 3. Lost Updates Can Happen on Both Nodes and Relationships
 
-Node và relationship đều có property. Neo4j có thể lấy write lock ở cấp node hoặc relationship khi property được thêm, thay đổi hoặc xóa.
+Both nodes and relationships have properties. Neo4j can acquire a write lock at the node or relationship level when a property is added, modified, or deleted.
 
-Ví dụ cập nhật điểm trên node:
+Example of updating a score on a node:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -81,7 +81,7 @@ SET p.score = $newScore
 RETURN p.score AS score
 ```
 
-Ví dụ cập nhật điểm trên relationship:
+Example of updating a score on a relationship:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -91,15 +91,15 @@ SET r.score = $newScore
 RETURN r.score AS score
 ```
 
-Nếu `$newScore` được tính từ dữ liệu đã đọc trong một request trước đó, hai transaction vẫn có thể ghi đè giá trị của nhau. Khóa ghi ở cấp relationship chỉ bảo vệ thao tác ghi đang diễn ra; nó không xác nhận rằng dữ liệu đầu vào của ứng dụng vẫn mới nhất.
+If `$newScore` is computed from data read in a previous request, two transactions can still overwrite each other's values. A relationship-level write lock only protects the ongoing write operation; it does not verify that the application's input data is still the latest.
 
-Trong SDN, relationship có property thường được ánh xạ bằng `@RelationshipProperties`. `@RelationshipId` giúp SDN nhận diện relationship khi lưu object graph. Đây là định danh kỹ thuật của relationship, không phải bộ đếm version để phát hiện mọi cập nhật đồng thời.
+In SDN, a relationship with properties is typically mapped using `@RelationshipProperties`. `@RelationshipId` helps SDN identify the relationship when saving the object graph. This is a technical identifier of the relationship, not a version counter to detect all concurrent updates.
 
-## 4. Dùng @Version để phát hiện cập nhật trên entity
+## 4. Using @Version to Detect Updates on an Entity
 
-SDN hỗ trợ optimistic locking bằng annotation `@Version` trên một field kiểu `Long`. SDN tự tăng version khi cập nhật và kiểm tra version hiện tại trong thao tác lưu. Không tự gán hoặc tăng field này trong code nghiệp vụ.
+SDN supports optimistic locking via the `@Version` annotation on a `Long` field. SDN automatically increments the version on update and checks the current version during the save operation. Do not manually assign or increment this field in business code.
 
-Ví dụ entity tồn kho:
+Example inventory entity:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -178,58 +178,58 @@ public class InventoryService {
 }
 ```
 
-Giả sử hai transaction cùng tải một sản phẩm ở version 4:
+Suppose two transactions both load a product at version 4:
 
-1. Transaction A đọc `stock = 10, version = 4`.
-2. Transaction B cũng đọc `stock = 10, version = 4`.
-3. A giảm tồn kho còn 9 và lưu thành công. SDN tăng version lên 5.
-4. B cố lưu object vẫn mang version 4.
-5. SDN phát hiện version trong object không còn khớp với dữ liệu hiện tại và ném `OptimisticLockingFailureException`.
+1. Transaction A reads `stock = 10, version = 4`.
+2. Transaction B also reads `stock = 10, version = 4`.
+3. A decreases stock to 9 and saves successfully. SDN increments version to 5.
+4. B attempts to save the object still carrying version 4.
+5. SDN detects that the version in the object no longer matches the current data and throws `OptimisticLockingFailureException`.
 
-Transaction B phải đọc lại dữ liệu mới nhất rồi thực hiện lại quy tắc nghiệp vụ. Với tồn kho, lần đọc mới sẽ thấy 9 trước khi quyết định có thể đặt thêm hàng hay không.
+Transaction B must re-read the latest data and re-run the business rules. For inventory, the fresh read will see 9 before deciding whether more items can be ordered.
 
-### 4.1. Version được quản lý như thế nào?
+### 4.1. How Is Version Managed?
 
-- Dùng field kiểu `Long` có `@Version`.
-- Giá trị version khởi đầu do SDN quản lý.
-- SDN tăng version khi cập nhật entity thành công.
-- Không tự sửa version trong setter hoặc service.
-- Nếu version cũ không còn khớp, thao tác lưu thất bại bằng `OptimisticLockingFailureException`.
-- Khi xử lý xung đột, tải entity mới và áp dụng lại ý định nghiệp vụ lên trạng thái mới.
+- Use a `Long` field annotated with `@Version`.
+- The initial version value is managed by SDN.
+- SDN increments the version when the entity is updated successfully.
+- Do not manually modify the version in setters or services.
+- If the old version no longer matches, the save operation fails with `OptimisticLockingFailureException`.
+- When handling a conflict, load the fresh entity and reapply the business intent to the new state.
 
-`@Version` cũng cần thiết khi entity dùng business ID do ứng dụng gán để SDN phân biệt entity mới và entity đã tồn tại.
+`@Version` is also required when an entity uses an application-assigned business ID so that SDN can distinguish between a new entity and an existing entity.
 
-### 4.2. Version kiểm soát phạm vi nào?
+### 4.2. What Scope Does Version Control?
 
-`@Version` bảo vệ thao tác lưu entity có trường version. Không nên xem version của một node là khóa version tự động cho mọi node và relationship có thể truy cập từ node đó.
+`@Version` protects the save operation of the entity that owns the version field. Do not treat one node's version as an automatic version lock for every node and relationship reachable from that node.
 
-Nếu một relationship có trạng thái nghiệp vụ được nhiều luồng cập nhật độc lập, hãy xác định rõ phạm vi cần kiểm soát. Có thể dùng Cypher cập nhật nguyên tử trực tiếp trên relationship, hoặc mô hình hóa quan hệ đó thành một node riêng nếu nó cần vòng đời, repository và version độc lập.
+If a relationship has business state updated independently by multiple flows, clearly define the scope that needs control. You can use Cypher for atomic updates directly on the relationship, or model that relationship as a separate node if it needs an independent lifecycle, repository, and version.
 
-## 5. Retry đúng cách sau OptimisticLockingFailureException
+## 5. Retrying Properly After OptimisticLockingFailureException
 
-Optimistic locking không tự giải quyết xung đột. Nó phát hiện object đã cũ và yêu cầu ứng dụng quyết định cách xử lý.
+Optimistic locking does not resolve conflicts automatically. It detects stale objects and asks the application to decide how to handle them.
 
-Một quy trình retry hợp lý:
+A proper retry workflow:
 
-1. Nhận `OptimisticLockingFailureException`.
-2. Kết thúc transaction thất bại.
-3. Bắt đầu transaction mới.
-4. Đọc lại entity để lấy giá trị và version hiện tại.
-5. Kiểm tra lại điều kiện nghiệp vụ.
-6. Áp dụng thay đổi trên trạng thái mới.
-7. Lưu lại; nếu tiếp tục xung đột thì retry trong giới hạn đã định.
+1. Catch `OptimisticLockingFailureException`.
+2. Terminate the failed transaction.
+3. Start a new transaction.
+4. Re-read the entity to get the current value and version.
+5. Re-check business conditions.
+6. Apply the change on the new state.
+7. Save again; if another conflict occurs, retry within a configured limit.
 
-Không retry bằng cách gọi `save()` lặp lại với chính object cũ, vì object vẫn chứa version không hợp lệ. Cũng không nên bắt exception rồi tiếp tục làm việc trong transaction đã bị đánh dấu rollback-only.
+Do not retry by repeatedly calling `save()` on the same old object, because the object still holds the invalid version. Also do not catch the exception and continue working inside a transaction already marked rollback-only.
 
-Retry nên có số lần thử hữu hạn và backoff ngắn có jitter khi tải đồng thời cao. Chỉ retry lỗi có thể phục hồi như optimistic locking hoặc deadlock; không retry các lỗi dữ liệu sai, vi phạm constraint hay lỗi nghiệp vụ.
+Retries should have a finite attempt limit and a short backoff with jitter under high concurrency. Only retry recoverable errors such as optimistic locking or deadlocks; do not retry invalid data errors, constraint violations, or business errors.
 
-Nếu transaction có gửi email, gọi thanh toán hoặc phát message, hãy tránh thực hiện side effect lặp lại trong mỗi lần retry. Có thể dùng outbox hoặc idempotency key để tách việc commit dữ liệu khỏi việc phát sự kiện ra hệ thống ngoài.
+If the transaction sends emails, invokes payment services, or publishes messages, avoid repeating side effects on every retry. You can use an outbox or idempotency key to decouple committing data from emitting events to external systems.
 
-## 6. Dùng phép cập nhật nguyên tử trong Cypher
+## 6. Using Atomic Updates in Cypher
 
-Với bộ đếm hoặc phép cộng trừ đơn giản, có thể để Neo4j đọc giá trị hiện tại và tính giá trị mới trong cùng biểu thức `SET`.
+For simple counters or addition/subtraction, you can let Neo4j read the current value and compute the new value within the same `SET` expression.
 
-Ví dụ tăng bộ đếm:
+Example of incrementing a counter:
 
 ```cypher
 MATCH (c:Counter {id: $id})
@@ -237,7 +237,7 @@ SET c.value = coalesce(c.value, 0) + $delta
 RETURN c.value AS value
 ```
 
-Ví dụ tăng điểm của relationship:
+Example of incrementing a relationship score:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -247,55 +247,55 @@ SET r.score = coalesce(r.score, 0) + $delta
 RETURN r.score AS score
 ```
 
-Trong các biểu thức này, vế phải của `SET` đọc trực tiếp property đang được cập nhật. Neo4j tự lấy write lock trước khi đọc giá trị đó, nhờ vậy các lần tăng đồng thời được tuần tự hóa và không bị mất như cách đọc ở request trước rồi ghi một hằng số mới.
+In these expressions, the right-hand side of `SET` directly reads the property being updated. Neo4j automatically acquires a write lock before reading that value, so concurrent increments are serialized and are not lost like reading in a previous request and writing a new constant.
 
-Đây là lựa chọn phù hợp cho phép cập nhật có tính cộng dồn, chẳng hạn tăng lượt xem, cộng điểm hoặc điều chỉnh bộ đếm. `coalesce()` xử lý trường hợp property chưa có giá trị.
+This is a suitable choice for additive updates, such as incrementing view counts, adding points, or adjusting counters. `coalesce()` handles the case where the property has no value yet.
 
-Không nên tách biểu thức thành một bước `WITH c.value AS current` rồi mới tính và ghi lại nếu cần bảo đảm phép cập nhật nguyên tử. Khi giá trị được đọc ở một statement trước hoặc không còn dependency trực tiếp trong biểu thức `SET`, Neo4j có thể không lấy write lock trước lúc đọc giá trị cũ.
+Do not split the expression into a `WITH c.value AS current` step before computing and writing back if you need to guarantee an atomic update. When the value is read in an earlier statement or no longer has a direct dependency inside the `SET` expression, Neo4j may not acquire a write lock before reading the old value.
 
-### 6.1. Cập nhật có điều kiện nghiệp vụ
+### 6.1. Updates with Business Conditions
 
-Các phép cập nhật phức tạp như đặt chỗ, trừ tồn kho có điều kiện hoặc chuyển trạng thái cần kiểm tra cả điều kiện và thay đổi dữ liệu trong cùng một quy trình được bảo vệ.
+Complex updates such as reservations, conditional stock deductions, or state transitions need to check both the condition and modify the data within the same protected workflow.
 
-Không nên chỉ kiểm tra điều kiện ở một truy vấn, rồi để ứng dụng tính giá trị mới và gửi một truy vấn ghi khác. Một transaction khác có thể thay đổi dữ liệu giữa hai bước.
+Do not check the condition in one query, then let the application compute the new value and send another write query. Another transaction can change the data between the two steps.
 
-Với entity được quản lý bằng SDN, `@Version` là lựa chọn rõ ràng để phát hiện trạng thái đã thay đổi. Với custom Cypher, cần thiết kế điều kiện, biểu thức ghi và khóa sao cho việc kiểm tra không dựa trên một giá trị đã lỗi thời. Hãy kiểm thử tình huống hai transaction cùng vượt qua điều kiện ở thời điểm gần nhau, không chỉ kiểm thử từng request riêng lẻ.
+For entities managed by SDN, `@Version` is a clear choice to detect that state has changed. With custom Cypher, you need to design conditions, write expressions, and locks so that the check does not rely on a stale value. Test scenarios where two transactions pass the condition at nearly the same time, not only single sequential requests.
 
-## 7. Khi cần khóa ghi tường minh
+## 7. When Explicit Write Locks Are Needed
 
-Có trường hợp phép tính phụ thuộc vào nhiều bước hoặc nhiều property, khiến Cypher không thể dùng dependency trực tiếp trong biểu thức `SET`. Khi đó, Neo4j có thể không tự lấy write lock trước thời điểm đọc property cần thiết.
+There are cases where a calculation depends on multiple steps or multiple properties, preventing Cypher from using a direct dependency in the `SET` expression. In such cases, Neo4j may not automatically acquire a write lock before reading the required properties.
 
-Tài liệu Neo4j mô tả một workaround để lấy write lock tường minh: ghi rồi xóa ngay một property tạm trên node hoặc relationship. Khóa ghi vẫn được giữ đến khi transaction kết thúc.
+Neo4j documentation describes a workaround to acquire an explicit write lock: write and immediately remove a temporary property on a node or relationship. The write lock remains held until the transaction ends.
 
-Ví dụ trên node:
+Example on a node:
 
 ```cypher
 MATCH (n:Counter {id: $id})
 SET n.__writeLock = true
 REMOVE n.__writeLock
 WITH n, n.value AS currentValue
-// Tính toán các giá trị phụ thuộc currentValue tại đây.
+// Compute values that depend on currentValue here.
 SET n.value = currentValue + $delta
 RETURN n.value AS value
 ```
 
-Ví dụ trên relationship có thể áp dụng cùng ý tưởng bằng cách đặt và xóa property tạm trên biến relationship.
+The same idea can be applied to a relationship by setting and removing a temporary property on the relationship variable.
 
-Cách này cần được dùng thận trọng:
+This approach should be used cautiously:
 
-- Thực hiện trong cùng một transaction.
-- Đảm bảo property tạm không bị ứng dụng khác sử dụng.
-- Giữ thời gian transaction ngắn để giảm lock contention.
-- Chỉ dùng khi phép cập nhật không thể viết thành biểu thức nguyên tử đơn giản.
-- Kiểm tra kỹ mọi nhánh truy vấn để property tạm được xóa trước commit.
+- Execute within the same transaction.
+- Ensure the temporary property is not used by other applications.
+- Keep transaction duration short to reduce lock contention.
+- Only use it when the update cannot be written as a simple atomic expression.
+- Carefully verify every query branch so the temporary property is removed before commit.
 
-Đây là workaround về khóa, không phải cú pháp khóa chuyên biệt của Cypher. Nếu có thể biểu diễn phép cập nhật bằng dependency trực tiếp trong `SET`, hãy ưu tiên cách đó.
+This is a locking workaround, not a dedicated Cypher locking syntax. If you can express the update using a direct dependency in `SET`, prefer that approach.
 
-## 8. Kiểm soát cập nhật relationship
+## 8. Controlling Relationship Updates
 
-Neo4j lấy write lock trên relationship khi property của relationship được thêm, thay đổi hoặc xóa. Điều này bảo vệ thao tác ghi ở cấp relationship, nhưng ứng dụng vẫn cần tránh gửi giá trị đã tính từ một lần đọc cũ.
+Neo4j acquires a write lock on a relationship when a relationship property is added, modified, or deleted. This protects the write operation at the relationship level, but the application still needs to avoid sending values computed from a stale read.
 
-Ví dụ `Membership` là relationship có property `score`:
+For example, `Membership` is a relationship with a `score` property:
 
 ```cypher
 MATCH (p:Person {id: $personId})
@@ -306,9 +306,9 @@ SET membership.score =
 RETURN membership.score AS score
 ```
 
-Vì biểu thức cập nhật phụ thuộc trực tiếp vào `membership.score`, Neo4j có thể lấy write lock trước khi đọc property để tính giá trị mới.
+Because the update expression depends directly on `membership.score`, Neo4j can acquire a write lock before reading the property to compute the new value.
 
-Trong mô hình SDN, relationship có property có thể được ánh xạ bằng:
+In an SDN model, a relationship with properties can be mapped using:
 
 ```java
 @RelationshipProperties
@@ -324,105 +324,105 @@ public class Membership {
 }
 ```
 
-`@RelationshipId` giúp SDN nhận diện relationship trong object graph. Nó không phải optimistic version. Nếu nhiều transaction sửa độc lập cùng một relationship, cần quyết định rõ chiến lược:
+`@RelationshipId` helps SDN identify the relationship in the object graph. It is not an optimistic version. If multiple transactions independently modify the same relationship, you need to clearly choose a strategy:
 
-- Dùng custom Cypher với biểu thức cập nhật nguyên tử nếu thay đổi là phép cộng dồn.
-- Giữ transaction ngắn và giới hạn phạm vi relationship được cập nhật.
-- Nếu relationship có trạng thái phức tạp, nhiều thuộc tính cần kiểm soát đồng thời và vòng đời riêng, cân nhắc mô hình hóa nó thành node `Membership` với `@Id` và `@Version`.
-- Nếu cần khóa cho phép tính nhiều bước, dùng cơ chế khóa tường minh đã được kiểm tra trong môi trường Neo4j mục tiêu.
+- Use custom Cypher with an atomic update expression if the change is additive.
+- Keep transactions short and limit the scope of updated relationships.
+- If the relationship has complex state, multiple properties requiring concurrency control, and its own lifecycle, consider modeling it as a `Membership` node with `@Id` and `@Version`.
+- If locking is needed for multi-step calculations, use an explicit locking mechanism tested in the target Neo4j environment.
 
-Khi chuyển relationship thành node, membership trở thành một entity độc lập. Ứng dụng có thể tải, kiểm tra version, cập nhật và lưu nó như một aggregate riêng.
+When turning a relationship into a node, membership becomes an independent entity. The application can load, version-check, update, and save it as a separate aggregate.
 
-## 9. Lock contention và deadlock
+## 9. Lock Contention and Deadlocks
 
-Khóa ghi giúp dữ liệu nhất quán nhưng cũng khiến transaction phải chờ nếu transaction khác đang giữ khóa trên cùng node hoặc relationship. Đây là lock contention.
+Write locks keep data consistent but also cause transactions to wait if another transaction holds a lock on the same node or relationship. This is lock contention.
 
-Deadlock xảy ra khi hai transaction giữ những khóa khác nhau và chờ khóa mà transaction còn lại đang giữ. Ví dụ:
+A deadlock occurs when two transactions hold different locks and wait for the lock held by the other transaction. For example:
 
-- Transaction A khóa node `A`, sau đó chờ node `B`.
-- Transaction B khóa node `B`, sau đó chờ node `A`.
+- Transaction A locks node `A`, then waits for node `B`.
+- Transaction B locks node `B`, then waits for node `A`.
 
-Neo4j phát hiện deadlock và hủy một transaction với lỗi transient, thường có mã `Neo.TransientError.Transaction.DeadlockDetected`. Ứng dụng có thể retry toàn bộ công việc trong transaction mới.
+Neo4j detects deadlocks and aborts one transaction with a transient error, typically with code `Neo.TransientError.Transaction.DeadlockDetected`. The application can retry the entire unit of work in a new transaction.
 
-Một số cách giảm nguy cơ deadlock:
+Several ways to reduce deadlock risk:
 
-- Cập nhật nhiều node hoặc relationship theo cùng một thứ tự ổn định, chẳng hạn sắp xếp theo ID.
-- Giữ transaction ngắn và tránh gọi API bên ngoài khi đang giữ lock.
-- Tránh để nhiều luồng cùng ghi vào một node nóng nếu có thể phân vùng hoặc gom cập nhật.
-- Giảm số node và relationship bị sửa trong cùng transaction.
-- Retry deadlock có giới hạn, có backoff và bắt đầu transaction mới.
+- Update multiple nodes or relationships in the same consistent order, such as sorting by ID.
+- Keep transactions short and avoid calling external APIs while holding locks.
+- Avoid having many threads concurrently write to a hot node if updates can be partitioned or batched.
+- Reduce the number of nodes and relationships modified in a single transaction.
+- Retry deadlocks with a limit, backoff, and a new transaction.
 
-Không nên tăng số lần retry vô hạn. Deadlock thường là dấu hiệu các transaction đang cập nhật tài nguyên giao nhau theo thứ tự không nhất quán; cần sửa thiết kế truy cập dữ liệu nếu lỗi xảy ra thường xuyên.
+Do not increase the retry count indefinitely. Deadlocks are often a sign that transactions are updating overlapping resources in inconsistent orders; fix the data access design if the error occurs frequently.
 
-## 10. Chọn chiến lược theo loại cập nhật
+## 10. Choosing a Strategy by Update Type
 
-| Tình huống | Chiến lược phù hợp |
+| Scenario | Suitable Strategy |
 | --- | --- |
-| Cập nhật nhiều field của một node entity qua repository | Dùng `@Version` để phát hiện object cũ |
-| Cộng hoặc trừ bộ đếm trên node | Dùng `SET n.value = n.value + $delta` |
-| Cộng hoặc trừ property trên relationship | Dùng `SET r.value = r.value + $delta` |
-| Cập nhật có điều kiện dựa trên nhiều bước đọc/tính | Thiết kế transaction và khóa ghi tường minh hoặc dùng optimistic version phù hợp |
-| Relationship có trạng thái và vòng đời riêng | Cân nhắc chuyển thành node entity có `@Version` |
-| Hai transaction sửa nhiều node theo thứ tự khác nhau | Chuẩn hóa thứ tự khóa và cập nhật |
-| Gặp optimistic locking hoặc deadlock | Đọc lại dữ liệu và retry toàn bộ transaction mới trong giới hạn |
+| Updating multiple fields of a node entity via repository | Use `@Version` to detect stale objects |
+| Incrementing or decrementing a counter on a node | Use `SET n.value = n.value + $delta` |
+| Incrementing or decrementing a property on a relationship | Use `SET r.value = r.value + $delta` |
+| Conditional updates based on multiple read/compute steps | Design transactions and explicit write locks or appropriate optimistic versioning |
+| Relationship with its own state and lifecycle | Consider converting to a node entity with `@Version` |
+| Two transactions modifying multiple nodes in different orders | Standardize lock and update ordering |
+| Encountering optimistic locking or deadlock | Re-read data and retry a brand new transaction within limits |
 
-Không có một cơ chế duy nhất phù hợp với mọi loại cập nhật. `@Version` phù hợp với entity có trạng thái được đọc, sửa và lưu như một đơn vị. Biểu thức Cypher nguyên tử phù hợp với phép cập nhật cộng dồn. Khóa ghi tường minh dành cho các trường hợp cần đọc nhiều bước dưới sự bảo vệ của cùng một khóa.
+No single mechanism fits every type of update. `@Version` suits entities whose state is read, modified, and saved as a unit. Atomic Cypher expressions suit additive updates. Explicit write locks are for cases requiring multi-step reads under the protection of the same lock.
 
-## 11. Quy trình xử lý khi nghi ngờ mất cập nhật
+## 11. Troubleshooting Workflow When Suspecting Lost Updates
 
-Khi phát hiện số liệu hoặc relationship property không khớp với số request thành công, hãy kiểm tra theo trình tự:
+When metrics or relationship properties do not match the number of successful requests, inspect in the following order:
 
-1. Xác định các transaction nào cùng sửa một node hoặc relationship.
-2. Kiểm tra ứng dụng có đọc giá trị rồi tính giá trị mới ngoài Cypher hay không.
-3. Kiểm tra các câu `SET` có dependency trực tiếp vào property đang cập nhật hay không.
-4. Nếu dùng SDN `save()`, xác định entity đã có `@Version` và mọi luồng ghi có dùng cùng cơ chế version hay không.
-5. Kiểm tra custom Cypher có bỏ qua version hoặc ghi đè property do một luồng khác quản lý hay không.
-6. Đọc log để phân biệt `OptimisticLockingFailureException`, lock wait và deadlock.
-7. Kiểm tra transaction có được retry bằng dữ liệu mới và transaction mới hay không.
-8. Tạo test đồng thời với hai hoặc nhiều transaction cùng cập nhật một giá trị, sau đó xác nhận kết quả cuối cùng.
+1. Identify which transactions concurrently modify the same node or relationship.
+2. Check whether the application reads a value and computes the new value outside Cypher.
+3. Check whether `SET` clauses have a direct dependency on the property being updated.
+4. If using SDN `save()`, verify that the entity has `@Version` and that all write flows use the same version mechanism.
+5. Check whether custom Cypher bypasses the version or overwrites properties managed by another flow.
+6. Read logs to distinguish `OptimisticLockingFailureException`, lock wait, and deadlock.
+7. Check whether transactions are retried using fresh data and a new transaction.
+8. Create a concurrency test with two or more transactions updating the same value simultaneously, then verify the final result.
 
-Test concurrency cần tạo được tình huống các transaction đọc gần như cùng thời điểm. Test tuần tự từng request không chứng minh hệ thống đã xử lý đúng lost update.
+Concurrency tests must create situations where transactions read at nearly the same time. Running sequential requests one by one does not prove the system handles lost updates properly.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| Đọc property, tính trong Java rồi ghi giá trị cố định | Ghi đè cập nhật của transaction khác | Dùng `@Version` hoặc biểu thức Cypher nguyên tử |
-| Nghĩ `@Transactional` tự ngăn lost update | Transaction vẫn có thể đọc dữ liệu cũ theo read committed | Chọn optimistic locking hoặc atomic update |
-| Tự tăng field `@Version` | Làm sai cơ chế version do SDN quản lý | Để SDN tự tăng version |
-| Retry cùng object cũ sau optimistic lock failure | Version vẫn lỗi thời, xung đột tiếp tục | Tải lại entity trong transaction mới rồi áp dụng lại nghiệp vụ |
-| Nghĩ `@RelationshipId` là version | Không phát hiện được cập nhật relationship cũ | Phân biệt relationship identity với version |
-| Dùng node version như khóa cho toàn bộ graph | Không bảo vệ mọi relationship độc lập | Xác định aggregate và phạm vi version |
-| Dùng phép tính nhiều bước sau khi đọc property mà không khóa | Có thể mất cập nhật | Dùng atomic expression hoặc khóa ghi tường minh |
-| Giữ transaction lâu khi đang có write lock | Tăng lock contention và nguy cơ deadlock | Rút ngắn transaction |
-| Retry mọi loại lỗi | Lặp lại lỗi dữ liệu hoặc nghiệp vụ không thể phục hồi | Chỉ retry lỗi transient phù hợp và giới hạn số lần |
-| Cập nhật nhiều node theo thứ tự ngẫu nhiên | Tăng nguy cơ deadlock | Sắp xếp thứ tự cập nhật nhất quán |
+| Reading a property, computing in Java, then writing a fixed value | Overwrites another transaction's update | Use `@Version` or an atomic Cypher expression |
+| Assuming `@Transactional` automatically prevents lost updates | Transactions can still read stale data under read committed | Choose optimistic locking or atomic update |
+| Manually incrementing the `@Version` field | Breaks SDN-managed versioning | Let SDN increment the version automatically |
+| Retrying with the same old object after optimistic lock failure | Version remains stale, conflicts continue | Reload the entity in a new transaction and reapply business logic |
+| Thinking `@RelationshipId` is a version | Cannot detect stale relationship updates | Distinguish relationship identity from version |
+| Using a node's version as a lock for the entire graph | Does not protect every independent relationship | Define aggregate and version boundaries |
+| Using multi-step computations after reading a property without locking | Updates may be lost | Use an atomic expression or explicit write lock |
+| Holding transactions open for a long time with write locks | Increases lock contention and deadlock risk | Shorten transactions |
+| Retrying every kind of error | Repeats unrecoverable data or business errors | Only retry appropriate transient errors with a limit |
+| Updating multiple nodes in random order | Increases deadlock risk | Sort update order consistently |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Lost update xảy ra như thế nào khi hai transaction cùng giảm tồn kho?
-2. Vì sao write lock của Neo4j không tự sửa một giá trị đã được ứng dụng đọc và tính từ trước?
-3. Mức cô lập mặc định của Neo4j là gì?
-4. `@Version` giúp SDN phát hiện tình huống nào?
-5. Khi gặp `OptimisticLockingFailureException`, vì sao phải tải lại entity?
-6. Vì sao không nên tự tăng field version trong service?
-7. Điều gì làm cho `SET n.counter = n.counter + 1` an toàn hơn cách đọc rồi ghi giá trị tính ở Java?
-8. Neo4j lấy write lock ở đâu khi cập nhật property của relationship?
-9. `@RelationshipId` khác `@Version` như thế nào?
-10. Khi nào nên chuyển một relationship có trạng thái phức tạp thành node entity?
-11. Deadlock xảy ra khi nào và vì sao retry phải bắt đầu transaction mới?
-12. Vì sao test concurrency cần chạy các transaction thực sự đồng thời?
+1. How does a lost update occur when two transactions concurrently decrement inventory?
+2. Why doesn't Neo4j's write lock automatically fix a value already read and computed by the application beforehand?
+3. What is Neo4j's default isolation level?
+4. What scenario does `@Version` help SDN detect?
+5. When encountering `OptimisticLockingFailureException`, why must you reload the entity?
+6. Why shouldn't you manually increment the version field in a service?
+7. What makes `SET n.counter = n.counter + 1` safer than reading and then writing a value computed in Java?
+8. Where does Neo4j acquire a write lock when updating a relationship property?
+9. How does `@RelationshipId` differ from `@Version`?
+10. When should a relationship with complex state be converted into a node entity?
+11. When does a deadlock happen and why must a retry start a new transaction?
+12. Why do concurrency tests need to run transactions truly concurrently?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j 8.1 – Optimistic locking với @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html#mapping-annotations.optimistic-locking)
-- [Neo4j Operations Manual – Concurrent data access và lost updates](https://neo4j.com/docs/operations-manual/current/database-internals/concurrent-data-access/)
+- [Spring Data Neo4j 8.1 – Optimistic locking with @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html#mapping-annotations.optimistic-locking)
+- [Neo4j Operations Manual – Concurrent data access and lost updates](https://neo4j.com/docs/operations-manual/current/database-internals/concurrent-data-access/)
 - [Neo4j Operations Manual – Transaction management](https://neo4j.com/docs/operations-manual/current/database-internals/transaction-management/)
 
-## Kết luận
+## Conclusion
 
-Lost update thường xuất hiện khi nhiều transaction cùng đọc một trạng thái cũ rồi ghi lại giá trị được tính từ trạng thái đó. Neo4j có write lock để bảo vệ thao tác sửa node và relationship, nhưng mức cô lập read committed không tự ngăn mọi tình huống ghi đè từ dữ liệu đã đọc trước đó.
+Lost updates typically occur when multiple transactions read an old state and write back values computed from that state. Neo4j has write locks to protect modifications to nodes and relationships, but the read committed isolation level does not automatically prevent all overwrites caused by previously read data.
 
-Trong Spring Data Neo4j, dùng `@Version` để phát hiện entity được lưu bằng version cũ và đọc lại trước khi retry. Với phép cộng dồn đơn giản, dùng biểu thức Cypher có dependency trực tiếp như `SET n.value = n.value + $delta` để Neo4j khóa trước khi đọc giá trị cần cập nhật. Với relationship, áp dụng cùng nguyên tắc trên property của relationship; nếu cần kiểm soát trạng thái độc lập và phức tạp, cân nhắc mô hình hóa relationship thành node entity.
+In Spring Data Neo4j, use `@Version` to detect entities saved with a stale version and re-read before retrying. For simple additive operations, use Cypher expressions with a direct dependency such as `SET n.value = n.value + $delta` so Neo4j locks before reading the value to update. For relationships, apply the same principle to relationship properties; if independent and complex state control is needed, consider modeling the relationship as a node entity.
 
-Giữ transaction ngắn, cập nhật nhiều tài nguyên theo thứ tự nhất quán và retry có giới hạn trong transaction mới. Kết hợp đúng optimistic locking, atomic update và quản lý write lock sẽ giúp ứng dụng tránh mất cập nhật khi nhiều request cùng thay đổi dữ liệu đồ thị.
+Keep transactions short, update multiple resources in a consistent order, and perform bounded retries in a new transaction. Properly combining optimistic locking, atomic updates, and write lock management helps your application avoid lost updates when multiple requests modify graph data concurrently.

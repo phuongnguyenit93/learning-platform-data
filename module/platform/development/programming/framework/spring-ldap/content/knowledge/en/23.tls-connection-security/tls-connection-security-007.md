@@ -1,194 +1,194 @@
-# Không tắt kiểm tra certificate để sửa lỗi tạm thời
+# Never Disable Certificate Verification as a Temporary Fix
 
-## 1. Tình huống quen thuộc và mục tiêu bài học
+## 1. A Familiar Scenario and Lesson Objectives
 
-Một dịch vụ Java dùng **Spring LDAP** cần đọc thông tin nhân viên từ máy chủ LDAP. `LdapTemplate` gọi `search`, nhưng sau khi đội vận hành gia hạn chứng thư TLS của máy chủ, ứng dụng bắt đầu báo lỗi tương tự `SSLHandshakeException: PKIX path building failed`. Một đề xuất thường xuất hiện là “tạm thời cho Java tin mọi certificate để hệ thống hoạt động lại”.
+A Java service using **Spring LDAP** needs to read employee information from an LDAP server. `LdapTemplate` calls `search`, but after the operations team renews the server’s TLS certificate, the application starts reporting an error like `SSLHandshakeException: PKIX path building failed`. A common suggestion surfaces: “temporarily let Java trust all certificates so the system works again.”
 
-Đề xuất đó rất nguy hiểm. **TLS chỉ thực sự bảo vệ kết nối tới đúng máy chủ khi client kiểm tra chứng thư và danh tính endpoint**. Nếu bỏ kiểm tra để vượt qua lỗi, ứng dụng có thể tạo kênh mã hóa với **máy chủ giả mạo**, gửi tài khoản bind hoặc chấp nhận dữ liệu LDAP bị kẻ tấn công điều khiển. Chế độ “tạm thời” còn có xu hướng bị giữ nguyên qua lần triển khai tiếp theo.
+That suggestion is dangerous. **TLS only truly protects a connection to the right server when the client validates the certificate and endpoint identity.** Skipping verification to bypass the error lets the application establish an encrypted channel with an **impersonating server**, send bind credentials, or accept attacker-controlled LDAP data. “Temporary” workarounds also tend to stick around across subsequent deployments.
 
-Bài học thuộc chương **TLS và bảo mật kết nối** của **SPRING_LDAP** này làm rõ:
+This lesson in the **TLS and Connection Security** chapter of **SPRING_LDAP** clarifies:
 
-- Những kiểm tra nào phải được giữ lại trong LDAPS và StartTLS.
-- Vì sao “trust all certificates”, bỏ hostname verification hoặc fallback sang LDAP không mã hóa gây rủi ro.
-- Cách chẩn đoán đúng lỗi truststore, certificate chain, SAN/hostname, hiệu lực chứng thư và cấu hình Java.
-- Cách khôi phục dịch vụ an toàn và viết kiểm thử nhằm phát hiện hành vi bỏ qua certificate validation.
+- Which checks must be kept active in LDAPS and StartTLS.
+- Why “trust all certificates,” skipping hostname verification, or falling back to unencrypted LDAP creates risk.
+- How to properly diagnose truststore, certificate chain, SAN/hostname, certificate validity, and Java configuration errors.
+- How to restore service safely and write tests to catch disabled certificate validation.
 
-Nguyên tắc xuyên suốt: **khi không thể xác minh máy chủ, dừng kết nối trước khi LDAP bind hoặc truy vấn nhạy cảm** (*fail closed*). Khắc phục nguyên nhân chứng thư, thay vì hạ tiêu chuẩn bảo mật của client.
+Guiding principle: **when the server cannot be verified, abort the connection before any LDAP bind or sensitive query** (*fail closed*). Fix the certificate root cause rather than lowering client security standards.
 
-## 2. “Có TLS” và “tin đúng máy chủ” là hai điều kiện khác nhau
+## 2. “Having TLS” and “Trusting the Right Server” Are Two Different Conditions
 
-Spring LDAP thao tác với thư mục qua `ContextSource` (thường là `LdapContextSource`). Cơ chế bảo mật kết nối thường được thực hiện bởi **Java JNDI/JSSE**:
+Spring LDAP interacts with directories via `ContextSource` (typically `LdapContextSource`). Connection security is typically handled by **Java JNDI/JSSE**:
 
-- **LDAPS:** TLS bắt đầu ngay khi kết nối đến URL `ldaps://directory.example.org:636`.
-- **StartTLS:** ứng dụng kết nối `ldap://directory.example.org:389`, yêu cầu nâng cấp StartTLS, hoàn tất bắt tay TLS rồi mới thực hiện bind.
+- **LDAPS:** TLS begins immediately when connecting to an `ldaps://directory.example.org:636` URL.
+- **StartTLS:** the application connects to `ldap://directory.example.org:389`, requests a StartTLS upgrade, completes the TLS handshake, and only then binds.
 
-Một phiên TLS có thể mã hóa lưu lượng nhưng vẫn **không xác thực đúng máy chủ** nếu client chấp nhận mọi chứng thư hoặc bỏ qua tên endpoint. Mã hóa lúc đó bảo vệ đường truyền **tới đối tượng đang kết nối**, chứ không bảo đảm đối tượng đó là dịch vụ thư mục được phép.
+A TLS session can encrypt traffic and still **fail to authenticate the right server** if the client accepts any certificate or skips endpoint name checks. Encryption in that case protects traffic **to whichever entity answered**, without guaranteeing that entity is the authorized directory service.
 
-### 2.1. Hệ quả trong ứng dụng Spring LDAP
+### 2.1. Consequences in a Spring LDAP Application
 
-Giả sử tài khoản `cn=app-reader,ou=services,dc=example,dc=org` dùng simple bind rồi đọc `mail` và `memberOf`. Nếu kẻ tấn công điều khiển DNS, proxy hoặc một điểm chuyển tiếp mạng và client bỏ certificate validation, máy chủ giả có thể được chấp nhận trong quá trình TLS.
+Suppose account `cn=app-reader,ou=services,dc=example,dc=org` performs a simple bind and then reads `mail` and `memberOf`. If an attacker controls DNS, a proxy, or a network relay and the client skips certificate validation, a rogue server can be accepted during the TLS handshake.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng Spring LDAP
-    participant Fake as Máy chủ giả
-    participant Real as Máy chủ LDAP thật
-    Note over App: Client tắt kiểm tra certificate/hostname
-    App->>Fake: Kết nối tưởng là directory.example.org
-    Fake-->>App: Chứng thư TLS không đáng tin hoặc sai tên
-    Note over App,Fake: TLS vẫn có thể hình thành do client bỏ kiểm tra
-    App->>Fake: LDAP simple bind và search trong kênh TLS tới máy chủ giả
-    Fake-->>App: Dữ liệu LDAP do kẻ tấn công quyết định
-    Note over Real: Server thật không tham gia phiên này
+    participant App as Spring LDAP Application
+    participant Fake as Rogue Server
+    participant Real as Real LDAP Server
+    Note over App: Client disables certificate/hostname checks
+    App->>Fake: Connects believing it is directory.example.org
+    Fake-->>App: Untrusted or wrong-name TLS certificate
+    Note over App,Fake: TLS still succeeds because client skipped checks
+    App->>Fake: LDAP simple bind and search inside TLS to rogue server
+    Fake-->>App: Attacker-controlled LDAP data
+    Note over Real: Real server never participates in this session
 ~~~
 
-Rủi ro thực tế phụ thuộc khả năng kiểm soát đường truyền và loại LDAP bind, nhưng có thể bao gồm **lộ mật khẩu tài khoản dịch vụ**, **trả về danh sách nhóm sai**, **đọc thông tin nhạy cảm từ ứng dụng** hoặc **thao túng quyết định phân quyền**. Một tài khoản chỉ đọc vẫn có thể cung cấp dữ liệu giá trị cho kẻ tấn công nếu thông tin xác thực bị lộ.
+Actual risk depends on path control and LDAP bind type, but can include **service account password exposure**, **returning falsified group lists**, **reading sensitive application queries**, or **manipulating authorization decisions**. Even a read-only account provides valuable data to an attacker if credentials are exposed.
 
-TLS bảo vệ tính bí mật và toàn vẹn khi được triển khai đúng; kiểm tra chứng thư và hostname giúp bảo đảm những thuộc tính đó gắn với **đúng đối tác**.
+TLS protects confidentiality and integrity when deployed properly; certificate and hostname verification ensure those properties bind to **the right peer**.
 
-## 3. Những kiểm tra certificate không được bỏ qua
+## 3. Certificate Checks That Must Not Be Bypassed
 
-### 3.1. Xây và xác minh certificate chain
+### 3.1. Building and Verifying the Certificate Chain
 
-Máy chủ thường trình bày một chứng thư **leaf/server** và các chứng thư **intermediate CA** cần thiết. Client dùng **truststore** để xác định trust anchor được phép tin, thường là root CA hoặc một CA đã được tổ chức xác minh.
+The server typically presents a **leaf/server** certificate and required **intermediate CA** certificates. The client uses a **truststore** to determine allowed trust anchors, usually a root CA or an organization-verified CA.
 
 ~~~text
-Truststore của JVM
-  Example Root CA (trust anchor tin cậy)
+JVM Truststore
+  Example Root CA (trusted anchor)
         |
         +-- Example Issuing CA (intermediate)
                   |
                   +-- directory.example.org (server certificate)
 ~~~
 
-Quá trình xác minh đường dẫn chứng thư (certificate path/PKIX) gồm các kiểm tra phù hợp như chữ ký số, thời hạn hiệu lực, ràng buộc CA, `Key Usage`, `Extended Key Usage`, chính sách thuật toán và khả năng xây chuỗi tới trust anchor tin cậy.
+Certificate path validation (PKIX) includes applicable checks such as digital signatures, validity dates, CA constraints, `Key Usage`, `Extended Key Usage`, algorithm policies, and building a chain to a trusted anchor.
 
-**Thiếu intermediate** hoặc **truststore không có CA đúng** có thể gây lỗi `PKIX path building failed`. Cách xử lý là xác minh nguồn CA và sửa cấu hình chain/truststore, **không đổi trust manager sang loại chấp nhận mọi chứng thư**.
+**Missing intermediates** or **a truststore lacking the right CA** can cause `PKIX path building failed`. The remedy is verifying the CA source and fixing the chain/truststore configuration, **not switching to a trust manager that accepts all certificates**.
 
-### 3.2. Hostname verification
+### 3.2. Hostname Verification
 
-Khi ứng dụng dùng `ldaps://directory.example.org:636`, chứng thư server phải có danh tính phù hợp, thường là SAN `DNS:directory.example.org`. Một chứng thư hợp lệ do cùng CA cấp cho `other.example.org` không thể thay thế.
+When the application uses `ldaps://directory.example.org:636`, the server certificate must carry a matching identity, typically SAN `DNS:directory.example.org`. A valid certificate issued by the same CA for `other.example.org` cannot substitute.
 
-| Tên đích của ứng dụng | SAN server certificate | Kết quả dự kiến |
+| Application Target Name | Server Certificate SAN | Expected Result |
 | --- | --- | --- |
-| `directory.example.org` | `DNS:directory.example.org` | Khớp, nếu các kiểm tra khác cũng đạt |
-| `directory.example.org` | `DNS:ldap-node-01.example.org` | Không khớp |
-| `10.20.30.40` | `IP Address:10.20.30.40` | Có thể khớp nếu chính sách và chuỗi hợp lệ |
-| `10.20.30.40` | `DNS:directory.example.org` | Không đủ để xác thực đích là IP |
+| `directory.example.org` | `DNS:directory.example.org` | Match, provided other checks also pass |
+| `directory.example.org` | `DNS:ldap-node-01.example.org` | Mismatch |
+| `10.20.30.40` | `IP Address:10.20.30.40` | May match if policy and chain are valid |
+| `10.20.30.40` | `DNS:directory.example.org` | Insufficient to validate an IP target |
 
-Không dựa vào việc hai hostname cùng trỏ về một IP để bỏ so khớp SAN. Chứng thư có wildcard cũng phải tuân thủ quy tắc hostname matching; không dùng wildcard như cách chấp nhận bất kỳ tên nào.
+Do not skip SAN matching just because two hostnames resolve to the same IP. Wildcard certificates must also follow hostname matching rules; never use wildcards as a way to accept arbitrary names.
 
-Trong Java/JNDI, hành vi hostname verification phụ thuộc đường kết nối, phiên bản JDK và các tùy biến TLS. Vì thế, cần **kiểm thử âm tính**: dùng chứng thư có chain hợp lệ nhưng SAN không khớp và xác nhận chính tiến trình Java từ chối kết nối. Cần thử riêng cả LDAPS lẫn StartTLS nếu hệ thống sử dụng hai cơ chế.
+In Java/JNDI, hostname verification behavior depends on the connection path, JDK version, and TLS customizations. Therefore, run **negative tests**: present a certificate with a valid chain but a mismatched SAN and confirm the Java process itself rejects the connection. Test both LDAPS and StartTLS separately if the system uses both.
 
-### 3.3. Thời hạn, mục đích và trạng thái chứng thư
+### 3.3. Validity, Usage, and Certificate Status
 
-Một chứng thư có thể không được chấp nhận vì:
+A certificate may be rejected because:
 
-- Chưa tới ngày `Not Before` hoặc đã quá `Not After`.
-- Đồng hồ hệ thống sai khiến đánh giá thời gian bị lệch.
-- Chứng thư CA không có `BasicConstraints` thích hợp hoặc chain không thỏa các ràng buộc áp dụng.
-- Chứng thư server bị ràng buộc `Extended Key Usage` không phù hợp cho mục đích TLS server.
-- Thuật toán/chìa khóa không đáp ứng chính sách bảo mật của JVM.
-- Chứng thư bị thu hồi theo chính sách **nếu** kiểm tra revocation (CRL/OCSP) được bật và triển khai đúng.
+- Current time is before `Not Before` or past `Not After`.
+- System clock skew distorts validity evaluation.
+- A CA certificate lacks proper `BasicConstraints` or the chain violates applicable constraints.
+- The server certificate has an `Extended Key Usage` unsuitable for TLS server authentication.
+- Key size or signature algorithm fails JVM security policies.
+- The certificate is revoked per policy **if** revocation checking (CRL/OCSP) is enabled and properly deployed.
 
-Không mặc định mọi Java runtime luôn bật kiểm tra thu hồi chứng thư. Nếu tổ chức yêu cầu CRL/OCSP, phải cấu hình và kiểm thử đường kiểm tra đó. Không khắc phục sự cố bằng cách vô hiệu hóa mọi bước xác minh.
+Do not assume every Java runtime enables certificate revocation checking by default. If the organization requires CRL/OCSP, configure and test that checking path. Never troubleshoot by disabling all validation steps.
 
-### 3.4. Xác minh server khác với xác thực LDAP
+### 3.4. Server Verification Differs from LDAP Authentication
 
-**TLS handshake thất bại** thường xảy ra trước LDAP bind. Sau khi TLS hợp lệ, LDAP vẫn có thể trả `invalidCredentials` do sai DN/mật khẩu, hoặc từ chối `search` do ACL. Cần phân biệt lỗi để sửa đúng nguyên nhân:
+**TLS handshake failures** typically happen before LDAP bind. Once TLS succeeds, LDAP can still return `invalidCredentials` due to a bad DN/password, or deny `search` due to ACLs. Distinguish errors to fix the real root cause:
 
-| Giai đoạn | Ví dụ sự cố | Nhóm xử lý |
+| Stage | Example Issue | Remediation Area |
 | --- | --- | --- |
-| TLS handshake | CA không tin cậy, SAN sai, chứng thư hết hạn | Certificate chain, truststore, endpoint/TLS |
-| LDAP bind | `invalidCredentials` | DN, mật khẩu, phương thức xác thực và chính sách LDAP |
-| LDAP search/modify | Không đủ quyền hoặc base DN sai | ACL, DN, filter, schema |
+| TLS handshake | Untrusted CA, wrong SAN, expired cert | Certificate chain, truststore, endpoint/TLS |
+| LDAP bind | `invalidCredentials` | DN, password, auth method, and LDAP policy |
+| LDAP search/modify | Insufficient permissions or wrong base DN | ACLs, DN, filter, schema |
 
-Thay truststore không giải quyết được sai mật khẩu LDAP; ngược lại, sửa thông tin bind không giải quyết được chứng thư server không hợp lệ.
+Swapping truststores will not fix a wrong LDAP password; conversely, changing bind credentials will not fix an invalid server certificate.
 
-## 4. Những “sửa lỗi tạm thời” cần loại bỏ
+## 4. “Temporary Fixes” to Eliminate
 
-| Cách làm sai | Điều xảy ra | Hướng xử lý an toàn |
+| Wrong Approach | What Happens | Safe Remediation |
 | --- | --- | --- |
-| Dùng custom trust manager chấp nhận **mọi certificate** | Client mất kiểm tra chuỗi tin cậy; máy chủ giả dễ được chấp nhận | Khôi phục trust manager kiểm tra chuẩn, nhập đúng CA đã xác minh |
-| Dùng hostname verifier luôn chấp nhận mọi tên | Chứng thư hợp lệ cho máy chủ khác vẫn có thể được dùng | Cấp chứng thư có SAN đúng hoặc sử dụng hostname chính xác |
-| Vô hiệu hóa endpoint identification của JNDI/Java | Làm yếu hoặc bỏ kiểm tra hostname cho LDAPS | Khắc phục SAN/URL và bật lại kiểm tra danh tính |
-| Bỏ cấu hình StartTLS khi gặp lỗi | Simple bind có thể đi trên `ldap://` chưa được mã hóa | Dừng kết nối; sửa StartTLS và yêu cầu nâng cấp trước bind |
-| LDAPS lỗi thì tự thử lại bằng LDAP rõ | Từ chối TLS bị biến thành lộ dữ liệu trên mạng | Retry chỉ tới endpoint TLS hợp lệ; không hạ cấp |
-| Nhập tùy tiện leaf certificate lấy từ kết nối đang lỗi vào truststore | Có thể biến chứng thư của máy chủ giả thành đối tượng được tin | Xác minh CA/chuỗi bằng nguồn PKI đáng tin, quản lý trust anchor có kiểm soát |
-| Tắt kiểm tra chứng thư trong môi trường test rồi giữ nguyên khi phát hành | Đường không an toàn dễ lan sang staging/production | Thử nghiệm với CA lab tin cậy, thêm kiểm thử chặn cấu hình yếu |
+| Custom trust manager accepting **all certificates** | Client loses trust-chain verification; rogue servers accepted easily | Restore standard validating trust manager; import verified CA properly |
+| Hostname verifier always returning true | Valid certificate for another server can be accepted | Issue cert with matching SAN or use exact hostname |
+| Disabling JNDI/Java endpoint identification | Weakens or removes hostname checks for LDAPS | Fix SAN/URL and re-enable identity verification |
+| Removing StartTLS config on error | Simple bind may travel over unencrypted `ldap://` | Abort connection; fix StartTLS and require upgrade before bind |
+| Retrying failed LDAPS with cleartext LDAP | TLS rejection turns into cleartext network exposure | Retry only against valid TLS endpoints; never downgrade |
+| Arbitrarily importing leaf cert from a failing connection into truststore | Can turn a rogue server’s cert into a trusted anchor | Verify CA/chain via trusted PKI source; manage trust anchors under control |
+| Turning off cert checks in test and leaving them off in release | Insecure path easily leaks into staging/production | Test with a trusted lab CA; add tests blocking weak configs |
 
-Lưu ý: **certificate pinning** hoặc chủ động tin một chứng thư server sau khi xác minh ngoài băng có thể là một lựa chọn kiến trúc có kiểm soát trong trường hợp cụ thể. Tuy nhiên, nhập bừa chứng thư từ kết nối lỗi, bỏ hostname verification hoặc cố định chứng thư không có quy trình gia hạn **không phải cách sửa PKIX an toàn**. Với dịch vụ thư mục doanh nghiệp, quản lý CA và chuỗi chứng thư hợp lệ thường bền vững hơn.
+Note: **certificate pinning** or explicitly trusting a server certificate after out-of-band verification can be a controlled architectural choice in specific cases. However, blindly importing certificates from broken connections, skipping hostname verification, or pinning certs without a rotation process **is not a safe PKIX fix**. For enterprise directory services, managing CAs and valid certificate chains is usually more sustainable.
 
-### 4.1. Vì sao “chỉ vài phút” vẫn nguy hiểm?
+### 4.1. Why Is “Just a Few Minutes” Still Dangerous?
 
-Trong khoảng thời gian kiểm tra bị tắt, ứng dụng có thể thực hiện nhiều phiên bind và tìm kiếm. Các cờ cấu hình có thể bị sao chép sang môi trường khác, xuất hiện trong container image hoặc được quên trong cấu hình runtime. Kiểm thử chức năng thường chỉ xác nhận “truy vấn đã chạy”, không phát hiện được rằng client đã bỏ xác minh danh tính.
+During the window when checks are disabled, the application can execute many binds and searches. Config flags can be copied to other environments, baked into container images, or forgotten in runtime settings. Functional tests usually only verify “the query ran,” failing to notice the client dropped identity verification.
 
-Một quyết định khôi phục dịch vụ cần cân nhắc tính sẵn sàng, nhưng **không thể coi kết nối LDAP không được xác thực máy chủ là phương án an toàn chỉ vì được gắn nhãn tạm thời**. Nếu chưa có endpoint đáp ứng TLS, cần dừng hoặc giới hạn chức năng phụ thuộc LDAP theo phương án vận hành đã được phê duyệt.
+Service recovery decisions must weigh availability, yet **an unauthenticated LDAP connection cannot be considered safe merely because it is labeled temporary**. Until a compliant TLS endpoint is available, halt or degrade LDAP-dependent features according to approved operational procedures.
 
-## 5. Phân tích đúng nguyên nhân lỗi
+## 5. Diagnosing the True Root Cause
 
-Thay vì bắt đầu từ việc tắt kiểm tra certificate, hãy xác định chính xác **lỗi thuộc bước nào**.
+Instead of starting by disabling certificate checks, pinpoint **which step failed**.
 
-| Dấu hiệu thường thấy | Nguyên nhân có thể | Bằng chứng nên thu thập | Cách khắc phục phù hợp |
+| Common Symptom | Possible Cause | Evidence to Collect | Appropriate Fix |
 | --- | --- | --- | --- |
-| `PKIX path building failed` hoặc `unable to find valid certification path` | JVM không tin CA, thiếu intermediate, đang dùng truststore khác | Chain server, alias trong truststore, JVM và đường dẫn cấu hình | Cấp đủ intermediate từ server; thêm CA đã xác minh vào truststore đúng |
-| `No subject alternative DNS name matching` | URL không khớp SAN | Hostname URL thực tế và SAN của leaf certificate | Cấp lại chứng thư hoặc sửa URL sang đúng endpoint được phép |
-| `CertificateExpiredException` | Chứng thư hết hạn | `Not After`, thời gian hệ thống | Gia hạn/cấp lại và triển khai chain mới |
-| `CertificateNotYetValidException` | Chứng thư chưa có hiệu lực hoặc lệch đồng hồ | `Not Before` và thời gian đồng bộ NTP | Sửa thời gian hoặc triển khai chứng thư hợp lệ |
-| `Received fatal alert: certificate_unknown` | Phía peer từ chối chứng thư; có thể liên quan mTLS | Log JSSE và log máy chủ, client certificate, issuer | Kiểm tra đúng phía từ chối và chính sách CA/mTLS |
-| `handshake_failure` / `protocol_version` | Có thể do TLS version, cipher, thuật toán hoặc chứng thư | Phiên bản TLS, chính sách JDK và cấu hình server | Điều chỉnh cấu hình tương thích nhưng vẫn đạt chính sách bảo mật |
-| Kết nối TCP thành công nhưng LDAP bind lỗi | Có thể là lỗi xác thực LDAP sau TLS | Kết quả TLS và LDAP BindResponse | Kiểm tra bind DN/credential/quyền, giữ nguyên kiểm tra TLS |
-| OpenSSL hợp lệ nhưng Java lỗi | OpenSSL và JSSE dùng truststore/chính sách khác | Java runtime, JSSE debug, truststore JVM, custom socket factory | Sửa cấu hình của **chính JVM chạy ứng dụng** |
+| `PKIX path building failed` or `unable to find valid certification path` | JVM does not trust CA, missing intermediate, wrong truststore loaded | Server chain, truststore aliases, active JVM and config path | Serve complete intermediates from server; add verified CA to proper truststore |
+| `No subject alternative DNS name matching` | URL does not match SAN | Actual URL hostname and leaf certificate SAN | Reissue cert or fix URL to authorized endpoint |
+| `CertificateExpiredException` | Certificate expired | `Not After`, system clock | Renew/reissue and deploy new chain |
+| `CertificateNotYetValidException` | Certificate not yet active or clock skew | `Not Before` and NTP clock sync | Fix clock or deploy valid certificate |
+| `Received fatal alert: certificate_unknown` | Peer rejected certificate; may relate to mTLS | JSSE logs and server logs, client certificate, issuer | Check the rejecting side and CA/mTLS policy |
+| `handshake_failure` / `protocol_version` | TLS version, cipher, algorithm, or certificate issue | TLS version, JDK policy, and server config | Adjust compatible config while meeting security policy |
+| TCP connects but LDAP bind fails | Likely LDAP auth failure after TLS | TLS status and LDAP `BindResponse` | Check bind DN/credentials/permissions; keep TLS checks intact |
+| OpenSSL succeeds but Java fails | OpenSSL and JSSE use different truststores/policies | Java runtime, JSSE debug, JVM truststore, custom socket factory | Fix configuration of **the exact JVM running the app** |
 
-Các chuỗi lỗi chỉ là ví dụ, không phải ánh xạ một-một; Spring LDAP có thể bọc ngoại lệ JNDI trong exception riêng. Cần đọc **cause chain** của lỗi và thời điểm xảy ra thay vì suy đoán từ tên exception ngoài cùng.
+Error strings are illustrative only, not a one-to-one mapping; Spring LDAP may wrap JNDI exceptions in its own exceptions. Read the error **cause chain** and timing rather than guessing from the outermost exception name.
 
-### 5.1. Quy trình chẩn đoán từng bước
+### 5.1. Step-by-Step Diagnostic Process
 
-1. **Xác định đích thật:** ghi nhận hostname, cổng, URI `ldap://` hoặc `ldaps://`, node dự phòng, proxy và tên mà ứng dụng sử dụng.
-2. **Xác định loại TLS:** LDAPS bắt tay ngay; StartTLS phải được nâng cấp bắt buộc trước bind. Nếu server không hỗ trợ StartTLS, không được tự chuyển xuống kết nối rõ.
-3. **Kiểm tra chứng thư server:** subject, issuer, SAN, hạn dùng, intermediate, mục đích sử dụng và các ràng buộc PKI.
-4. **Kiểm tra truststore thật của Java:** đường dẫn cấu hình, JDK đang chạy, alias CA, các custom SSLContext/socket factory, và quyền truy cập file.
-5. **Kiểm tra hostname:** so SAN với hostname từ URL được ứng dụng gửi, kể cả tên service/load balancer.
-6. **Thử từ chính ứng dụng:** xác minh kết nối an toàn thành công và các trường hợp CA/SAN sai bị từ chối.
-7. **Khôi phục có kiểm soát:** chỉ mở lại đường LDAP sau khi cấu hình xác minh máy chủ hoạt động và không còn fallback không mã hóa.
+1. **Identify the real target:** record hostname, port, `ldap://` or `ldaps://` URI, backup nodes, proxies, and names used by the app.
+2. **Identify the TLS mode:** LDAPS handshakes immediately; StartTLS must perform a mandatory upgrade before bind. If the server does not support StartTLS, never fall back to cleartext.
+3. **Inspect the server certificate:** subject, issuer, SAN, expiration, intermediates, key usage, and PKI constraints.
+4. **Inspect Java’s actual truststore:** configured path, active JDK, CA aliases, custom SSLContext/socket factories, and file permissions.
+5. **Check hostname:** compare SAN against the hostname in the URL used by the app, including service/load balancer names.
+6. **Test from the application itself:** confirm valid connections succeed and wrong-CA/wrong-SAN cases are rejected.
+7. **Controlled recovery:** restore LDAP traffic only after server verification works and no unencrypted fallback remains.
 
-### Sơ đồ xử lý lỗi
+### Troubleshooting Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Spring LDAP báo lỗi kết nối"] --> B{"Có lỗi TLS handshake hoặc PKIX?"}
-    B -- "Không" --> C["Chẩn đoán mạng, LDAP bind, ACL và truy vấn"]
-    B -- "Có" --> D{"Certificate chain tới CA tin cậy hợp lệ?"}
-    D -- "Không" --> E["Sửa CA/truststore hoặc intermediate"]
-    D -- "Có" --> F{"SAN khớp hostname endpoint?"}
-    F -- "Không" --> G["Sửa hostname hoặc cấp lại certificate"]
-    F -- "Có" --> H["Kiểm tra hạn dùng, thuật toán, TLS policy, mTLS"]
-    E --> I["Thử lại TLS với kiểm tra đầy đủ"]
+    A["Spring LDAP reports connection error"] --> B{"TLS handshake or PKIX error?"}
+    B -- "No" --> C["Diagnose network, LDAP bind, ACLs, and query"]
+    B -- "Yes" --> D{"Certificate chain to trusted CA valid?"}
+    D -- "No" --> E["Fix CA/truststore or intermediates"]
+    D -- "Yes" --> F{"SAN matches endpoint hostname?"}
+    F -- "No" --> G["Fix hostname or reissue certificate"]
+    F -- "Yes" --> H["Check expiration, algorithms, TLS policy, mTLS"]
+    E --> I["Retry TLS with full verification"]
     G --> I
     H --> I
-    I --> J{"TLS được xác minh từ JVM thật?"}
-    J -- "Không" --> K["Giữ fail closed, tiếp tục điều tra"]
-    J -- "Có" --> L["Cho phép LDAP bind và các thao tác cần thiết"]
+    I --> J{"TLS verified from real JVM?"}
+    J -- "No" --> K["Keep fail closed, continue investigating"]
+    J -- "Yes" --> L["Allow LDAP bind and required operations"]
 ~~~
 
-## 6. Dùng công cụ để kiểm chứng chứng thư đúng cách
+## 6. Using Tools to Verify Certificates Properly
 
-Các ví dụ sử dụng tên miền giả định `directory.example.org`. Chỉ thử trên endpoint và môi trường được phép; không dùng dữ liệu LDAP thật hoặc bí mật sản xuất khi kiểm thử.
+Examples use the hypothetical domain `directory.example.org`. Test only against authorized endpoints and environments; never use real LDAP data or production secrets during testing.
 
-### 6.1. Kiểm tra certificate trong file
+### 6.1. Inspecting a Certificate File
 
 ~~~bash
-# Xem danh tính, issuer, thời hạn và Subject Alternative Name.
+# View identity, issuer, validity dates, and Subject Alternative Name.
 openssl x509 -in directory-server.pem \
   -noout -subject -issuer -dates -ext subjectAltName
 
-# Xem thông tin chứng thư CA do tổ chức cung cấp.
+# View organization-provided CA certificate details.
 keytool -printcert -v -file directory-root-ca.pem
 ~~~
 
-Một file chứng thư hợp lệ về cú pháp không chứng minh máy chủ đang sử dụng file đó. Phải kiểm tra **certificate chain thực tế được server gửi** ở cổng kết nối.
+A syntactically valid certificate file does not prove the server is actually serving that file. You must inspect **the actual certificate chain sent by the server** on the connection port.
 
-### 6.2. Xác minh endpoint LDAPS
+### 6.2. Verifying an LDAPS Endpoint
 
 ~~~bash
 openssl s_client \
@@ -200,18 +200,18 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Ý nghĩa các cờ:
+Flag meanings:
 
-- `-connect` chọn endpoint TLS cần thử.
-- `-servername` cung cấp SNI khi máy chủ/hạ tầng sử dụng SNI; không thay hostname verification.
-- `-showcerts` hiển thị các chứng thư mà server thực sự trình bày.
-- `-CAfile` chỉ định nguồn CA tin cậy **đã được xác minh trước** cho phép thử bằng OpenSSL.
-- `-verify_hostname` yêu cầu so khớp tên máy chủ.
-- `-verify_return_error` yêu cầu lỗi xác minh ảnh hưởng đến quá trình bắt tay thay vì chỉ in cảnh báo.
+- `-connect` selects the TLS endpoint to test.
+- `-servername` sends SNI when the server/infrastructure uses SNI; does not replace hostname verification.
+- `-showcerts` displays the certificates actually presented by the server.
+- `-CAfile` specifies the **pre-verified** trusted CA source for the OpenSSL check.
+- `-verify_hostname` enforces hostname matching.
+- `-verify_return_error` makes verification errors fail the handshake rather than just printing warnings.
 
-Không kết luận an toàn chỉ từ dòng `CONNECTED`. Cần xem trạng thái xác minh chứng thư và những cảnh báo có liên quan. OpenSSL không nhất thiết dùng cùng tập CA và cùng chính sách với JVM của ứng dụng.
+Do not conclude security solely from the `CONNECTED` line. Check the certificate verification status and any relevant warnings. OpenSSL does not necessarily use the same CA set or policies as the application’s JVM.
 
-### 6.3. Xác minh endpoint StartTLS
+### 6.3. Verifying a StartTLS Endpoint
 
 ~~~bash
 openssl s_client \
@@ -223,57 +223,57 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-`-starttls ldap` gửi yêu cầu nâng cấp trước bắt tay TLS. Phản hồi LDAP chấp nhận StartTLS **chưa đủ**; phải hoàn tất và xác minh TLS. Nếu máy chủ từ chối nâng cấp hoặc chứng thư không hợp lệ, ứng dụng không được gửi simple bind trên kết nối rõ.
+`-starttls ldap` sends the upgrade request before the TLS handshake. An LDAP response accepting StartTLS **is not enough**; TLS must still complete and be verified. If the server rejects the upgrade or the certificate is invalid, the application must never send simple bind over the cleartext connection.
 
-### 6.4. Kiểm tra Java truststore
+### 6.4. Inspecting the Java Truststore
 
-Giả sử nhóm PKI đã cung cấp và xác minh CA nội bộ `directory-root-ca.pem`. Có thể tạo truststore riêng cho ứng dụng:
+Suppose the PKI team has provided and verified the internal CA `directory-root-ca.pem`. You can create a dedicated truststore for the application:
 
 ~~~bash
-# keytool sẽ yêu cầu mật khẩu cho truststore khi cần.
+# keytool will prompt for a truststore password as needed.
 keytool -importcert \
   -alias directory-root \
   -file directory-root-ca.pem \
   -keystore ldap-truststore.p12 \
   -storetype PKCS12
 
-# Kiểm tra lại certificate đã nhập, gồm fingerprint.
+# Verify the imported certificate, including fingerprint.
 keytool -list -v \
   -alias directory-root \
   -keystore ldap-truststore.p12 \
   -storetype PKCS12
 ~~~
 
-Trước khi nhập, đối chiếu subject/fingerprint với hồ sơ CA từ kênh PKI đáng tin; không chấp nhận certificate mới một cách tự động chỉ vì nó xuất hiện trên endpoint đang lỗi.
+Before importing, match subject/fingerprint against CA records from a trusted PKI channel; never automatically accept a new certificate just because it appeared on a failing endpoint.
 
-Khi chạy ứng dụng có thể chỉ định truststore bằng thuộc tính JVM:
+When running the application, you can specify the truststore via JVM properties:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/etc/app/security/ldap-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Đây là đường dẫn minh họa. Nếu truststore có mật khẩu, cần cấp phát bí mật theo quy trình của môi trường, không đặt trực tiếp trong hướng dẫn hoặc log. Các thuộc tính JSSE mặc định có thể ảnh hưởng các tích hợp TLS **khác** trong cùng JVM. Trước khi thay truststore toàn tiến trình, hãy đánh giá nhu cầu tin cậy CA của HTTPS và các dịch vụ còn lại. Nếu dùng custom SSLContext/socket factory, xác nhận nó nạp trust anchors mong muốn.
+These paths are illustrative. If the truststore has a password, provision the secret using environment tooling rather than placing it directly in guides or logs. Default JSSE properties can affect **other** TLS integrations in the same JVM. Before changing the process-wide truststore, evaluate CA trust needs for HTTPS and remaining services. If using a custom `SSLContext`/socket factory, confirm it loads the expected trust anchors.
 
-### 6.5. Chẩn đoán từ JVM chạy Spring LDAP
+### 6.5. Diagnosing from the JVM Running Spring LDAP
 
-Trong môi trường thử nghiệm, có thể bật debug TLS của Java:
+In a test environment, Java TLS debugging can be enabled:
 
 ~~~text
 -Djavax.net.debug=ssl,handshake,trustmanager
 -Djava.security.debug=certpath
 ~~~
 
-Các log này giúp xác định certificate chain, trust anchor và lý do xác minh không thành công. Chỉ bật có kiểm soát và tắt sau khi điều tra; log có thể chứa metadata kết nối/chứng thư hoặc thông tin cần bảo vệ. Bản ghi TLS của OpenSSL **không thay thế** kết quả từ JVM và cách JNDI/Spring LDAP thiết lập kết nối thực tế.
+These logs help identify the certificate chain, trust anchors, and why validation failed. Enable in a controlled manner and turn off after investigation; logs may contain connection/certificate metadata or sensitive info. OpenSSL TLS output **does not replace** results from the JVM and how JNDI/Spring LDAP actually establishes connections.
 
-## 7. Cấu hình Spring LDAP an toàn khi khắc phục lỗi
+## 7. Secure Spring LDAP Configuration While Resolving Errors
 
-### 7.1. Giữ LDAPS và xác minh danh tính server
+### 7.1. Keep LDAPS and Server Identity Verification
 
-Với Spring Boot và auto-configuration Spring LDAP, dùng endpoint an toàn:
+With Spring Boot and Spring LDAP auto-configuration, use a secure endpoint:
 
 ~~~yaml
-# application.yml — tên miền và DN là giả định
+# application.yml — domain and DN are hypothetical
 spring:
   ldap:
     urls: ldaps://directory.example.org:636
@@ -282,13 +282,13 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Mật khẩu đến từ biến môi trường, tránh ghi cứng vào mã nguồn. Điều này giảm rủi ro lộ secret trong repository nhưng **không thay certificate validation**. JVM vẫn phải có trust anchors phù hợp và kiểm tra hostname của `directory.example.org`.
+The password comes from an environment variable, avoiding hardcoding in source code. This reduces secret-exposure risk in repositories but **does not replace certificate validation**. The JVM still needs proper trust anchors and hostname verification for `directory.example.org`.
 
-Nếu cùng ứng dụng còn dùng `LdapClient`, ODM, một `LdapContextSource` riêng hoặc kết nối JNDI trực tiếp, tất cả đường truy cập thư mục nhạy cảm đều phải duy trì chính sách TLS tương tự.
+If the same application also uses `LdapClient`, ODM, a separate `LdapContextSource`, or direct JNDI connections, every sensitive directory access path must uphold the same TLS policy.
 
-### 7.2. Với StartTLS, không tắt nâng cấp hoặc hostname validation
+### 7.2. With StartTLS, Do Not Disable Upgrade or Hostname Validation
 
-Nếu máy chủ cung cấp StartTLS, cách cấu hình source cho simple bind có thể là:
+If the server provides StartTLS, a source configuration for simple bind can look like:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -321,84 +321,84 @@ class DirectoryStartTlsConfiguration {
 }
 ~~~
 
-`ldap://` ở đây là **kết nối ban đầu để yêu cầu StartTLS**, không phải sự cho phép gửi simple bind trên kênh rõ. Phải kiểm chứng rằng chiến lược nâng cấp TLS thực sự được sử dụng cho từng context và xử lý lỗi bằng cách dừng trước bind. `setPooled(false)` giúp tránh native JNDI pooling với StartTLS; nếu có pooling wrapper riêng, phải thử hành vi tái sử dụng phiên TLS.
+`ldap://` here is **the initial connection for requesting StartTLS**, not permission to send simple bind over a cleartext channel. Verify that the TLS upgrade strategy is actually applied per context and handles errors by aborting before bind. `setPooled(false)` avoids native JNDI pooling with StartTLS; if a separate pooling wrapper is used, test TLS session reuse behavior.
 
-Trong các cấu hình có custom `HostnameVerifier`, trust manager hoặc `SSLSocketFactory`, cần rà soát để bảo đảm không có nhánh **bỏ qua xác minh**. Không cần viết một verifier cho phép tất cả tên: phải giữ kiểm tra SAN/hostname theo đúng yêu cầu của endpoint.
+In setups with a custom `HostnameVerifier`, trust manager, or `SSLSocketFactory`, audit to ensure no branch **skips verification**. Never write a verifier that allows all names: keep SAN/hostname validation aligned with endpoint requirements.
 
-### 7.3. Không thay thế cách xác thực để né lỗi TLS
+### 7.3. Do Not Swap Authentication Methods to Evade TLS Errors
 
-`ExternalTlsDirContextAuthenticationStrategy` dùng cho StartTLS kết hợp **SASL EXTERNAL**, thường liên quan chứng chỉ client ở tầng TLS. Nó có những yêu cầu khác với chiến lược StartTLS + simple bind. Đổi chiến lược xác thực tùy tiện không giải quyết được sự cố certificate chain của LDAP server, và có thể gây lỗi hoặc ánh xạ sai danh tính ứng dụng.
+`ExternalTlsDirContextAuthenticationStrategy` is used for StartTLS combined with **SASL EXTERNAL**, typically involving client certificates at the TLS layer. It has different requirements from StartTLS + simple bind. Arbitrarily changing the authentication strategy will not fix an LDAP server’s certificate chain problem, and may cause errors or mis-map application identity.
 
-Với cả LDAPS, StartTLS + simple bind và StartTLS + SASL EXTERNAL, **máy chủ vẫn phải được client xác minh**. Đừng xem việc một cơ chế xác thực LDAP trả thành công là bằng chứng hostname verification đã hoạt động nếu ứng dụng từng cấu hình bỏ qua nó.
+Across LDAPS, StartTLS + simple bind, and StartTLS + SASL EXTERNAL, **the server must still be verified by the client**. Never treat a successful LDAP authentication result as proof that hostname verification works if the application was configured to skip it.
 
-## 8. Phương án khôi phục dịch vụ không hạ tiêu chuẩn TLS
+## 8. Service Recovery Without Lowering TLS Standards
 
-Khi ứng dụng không kết nối được do certificate, có thể xử lý theo mức độ ưu tiên vận hành:
+When an application fails to connect due to certificate issues, handle it in operational priority order:
 
-1. **Cô lập đúng nguyên nhân:** thu thập lỗi và chain server từ endpoint thực; kiểm tra cấu hình JVM, SAN và thời gian hệ thống.
-2. **Dùng endpoint dự phòng đã được kiểm chứng** nếu có. Đảm bảo URL, certificate chain và hostname riêng của node dự phòng đều hợp lệ. Không trộn LDAP rõ làm phương án dự phòng.
-3. **Khắc phục chứng thư tại nguồn:** triển khai lại intermediate thiếu, gia hạn certificate, sửa SAN hoặc cập nhật truststore bằng CA được phê duyệt.
-4. **Kiểm tra lại từ ứng dụng thật:** kết nối hợp lệ phải thành công, còn CA/SAN sai vẫn bị từ chối.
-5. **Khôi phục chức năng LDAP** sau khi TLS hợp lệ; nếu chưa thể khôi phục endpoint an toàn, áp dụng chế độ suy giảm dịch vụ phù hợp nghiệp vụ (ví dụ tạm ngưng tác vụ phụ thuộc thư mục).
+1. **Isolate the true cause:** capture the error and server chain from the actual endpoint; check JVM config, SAN, and system time.
+2. **Use a verified backup endpoint** if available. Ensure the backup node’s URL, certificate chain, and hostname are all valid. Never mix cleartext LDAP in as a backup option.
+3. **Fix the certificate at the source:** deploy missing intermediates, renew the certificate, fix the SAN, or update the truststore with an approved CA.
+4. **Re-test from the real application:** valid connections must succeed, while wrong CA/SAN must still be rejected.
+5. **Restore LDAP functionality** once TLS is valid; if a secure endpoint cannot be restored yet, apply a business-appropriate degraded mode (such as pausing directory-dependent tasks).
 
-Trong môi trường phát triển, có thể thiết lập CA lab riêng được tin cậy có chủ đích, cấp certificate có SAN chính xác cho hostname lab rồi kiểm thử. Đó là cách tạo môi trường hoạt động mà **không cần** trust manager chấp nhận mọi chứng thư.
+In development environments, you can stand up a dedicated lab CA that is intentionally trusted, issue a certificate with the exact SAN for the lab hostname, and test. That gives you a working environment **without** needing a trust manager that accepts every certificate.
 
-### 8.1. Khi tổ chức đổi CA hoặc xoay vòng certificate
+### 8.1. When the Organization Rotates CAs or Certificates
 
-Một kịch bản thường gặp là máy chủ dùng certificate mới do `Root-New` ký trong khi truststore của ứng dụng chỉ có `Root-Old`. Ứng dụng báo PKIX error mặc dù hostname vẫn đúng.
+A common scenario is the server adopting a new certificate signed by `Root-New` while the application’s truststore only holds `Root-Old`. The application throws a PKIX error even though the hostname remains valid.
 
-Quy trình chuyển đổi phù hợp:
+Proper transition procedure:
 
-- Xác minh CA mới và chuỗi certificate mới qua nguồn PKI chính thức.
-- Cập nhật truststore để hỗ trợ thời gian chuyển tiếp nếu chính sách cho phép.
-- Thử kết nối từ cả endpoint chính/dự phòng và mọi container/JVM có liên quan.
-- Sau khi hoàn tất chuyển đổi, loại CA cũ khỏi tập tin cậy khi không còn được phép.
-- Giám sát ngày hết hạn, chuẩn bị rotation và kiểm tra việc kết nối mới thực sự dùng truststore/certificate đang có hiệu lực.
+- Verify the new CA and new certificate chain through official PKI channels.
+- Update the truststore to support an overlap period if policy permits.
+- Test connections against both primary/backup endpoints and all relevant containers/JVMs.
+- After transition completes, remove the old CA from the trust set once no longer authorized.
+- Monitor expiration dates, prepare for rotation, and verify new connections actually use the active truststore/certificate.
 
-Không mặc định thay file truststore trên đĩa sẽ làm mọi TLS context và connection pool đang mở tải lại ngay. Tùy thiết kế, có thể cần tái tạo SSLContext, khởi động lại tiến trình hoặc làm mới connection pool một cách có kiểm soát.
+Do not assume replacing a truststore file on disk causes all active TLS contexts and open connection pools to reload immediately. Depending on design, you may need to recreate `SSLContext`, restart processes, or refresh connection pools in a controlled manner.
 
-## 9. Kiểm thử để ngăn cấu hình “trust all” quay trở lại
+## 9. Testing to Prevent “Trust All” Configs from Returning
 
-**Kiểm thử có chứng thư hợp lệ chỉ chứng minh chương trình có thể kết nối.** Muốn biết máy chủ thực sự được xác minh, cần những trường hợp phải thất bại.
+**Testing with a valid certificate only proves the program can connect.** To know the server is genuinely verified, you need cases that must fail.
 
-### 9.1. Ma trận kiểm thử bắt buộc
+### 9.1. Mandatory Test Matrix
 
-| Kiểm thử | Thiết lập | Kết quả mong đợi |
+| Test | Setup | Expected Result |
 | --- | --- | --- |
-| Chứng thư đúng CA, đúng SAN | Máy chủ lab hợp lệ | TLS và thao tác LDAP thử nghiệm thành công |
-| Certificate do CA không tin ký | Truststore không chứa CA đó | Ứng dụng từ chối handshake, không bind |
-| Chain đúng CA nhưng sai SAN | URI `directory.example.org`, SAN `other.example.org` | Từ chối dù chain hợp lệ |
-| Certificate đã hết hạn | Leaf với `Not After` trong quá khứ | Từ chối TLS |
-| Thiếu intermediate | Server thiếu CA trung gian mà client không có | Từ chối do không xây được chain |
-| StartTLS bị từ chối | Server không hỗ trợ/mô phỏng lỗi nâng cấp | Không gửi simple bind trên kết nối rõ |
-| TLS handshake bị lỗi | Máy chủ test trả cấu hình TLS/chứng thư không hợp lệ | Không fallback sang LDAP rõ |
-| Node dự phòng có CA/SAN sai | Kết nối chuyển tới endpoint thứ hai | Từ chối node sai, không bỏ kiểm tra |
-| Referral tới server khác | Referral dẫn đến endpoint không đáp ứng chính sách TLS | Không tiếp tục trao đổi dữ liệu nhạy cảm |
-| Context lấy từ pool sau lỗi | Pool có kết nối lỗi hoặc thay certificate | Không mượn lại context không hợp lệ; tạo lại phiên an toàn |
+| Valid CA, valid SAN | Valid lab server | TLS and test LDAP operations succeed |
+| Certificate signed by untrusted CA | Truststore lacks that CA | Application rejects handshake, no bind |
+| Valid CA chain but wrong SAN | URI `directory.example.org`, SAN `other.example.org` | Rejected despite valid chain |
+| Expired certificate | Leaf with `Not After` in the past | TLS rejected |
+| Missing intermediate | Server omits intermediate CA and client lacks it | Rejected due to chain building failure |
+| StartTLS rejected | Server lacks support / simulates upgrade failure | No simple bind sent over cleartext connection |
+| TLS handshake error | Test server returns invalid TLS config/certificate | No fallback to cleartext LDAP |
+| Backup node has wrong CA/SAN | Connection fails over to second node | Rejects bad node without skipping checks |
+| Referral to another server | Referral points to endpoint failing TLS policy | Does not continue exchanging sensitive data |
+| Context acquired from pool after error | Pool holds errored connection or cert rotated | Does not loan invalid context; recreates secure session |
 
-Không dùng mật khẩu thật hoặc dữ liệu sản xuất cho các ca kiểm thử tiêu cực. Có thể dựng máy chủ và CA lab để tạo các tình huống sai và quan sát chính xác **có hay không LDAP bind** sau lỗi TLS.
+Never use real passwords or production data for negative tests. Stand up a lab server and CA to simulate failure scenarios and observe precisely **whether any LDAP bind occurs** after a TLS failure.
 
-### 9.2. Kiểm tra cấu hình và mã nguồn
+### 9.2. Code and Configuration Review
 
-Trong review, kiểm tra mọi vị trí tạo `SSLContext`, `TrustManager`, `HostnameVerifier`, `SSLSocketFactory`, `LdapContextSource` và các đoạn retry. Tìm những dấu hiệu hành vi chấp nhận mọi chứng thư, bỏ so khớp hostname, vô hiệu hóa endpoint identification hay chuyển từ `ldaps://`/StartTLS sang LDAP rõ khi lỗi.
+During review, inspect every place creating `SSLContext`, `TrustManager`, `HostnameVerifier`, `SSLSocketFactory`, `LdapContextSource`, and retry logic. Look for signs of accept-all behavior, skipped hostname matching, disabled endpoint identification, or switching from `ldaps://`/StartTLS to cleartext LDAP on error.
 
-Kiểm thử âm tính phải chạy trên **cấu hình thực sự được triển khai**. Một test tự tạo SSLContext an toàn nhưng code production lại dùng socket factory khác không chứng minh production an toàn.
+Negative tests must run against **the configuration actually deployed**. A unit test constructing a safe `SSLContext` while production code uses another socket factory proves nothing about production safety.
 
-### 9.3. Giữ bằng chứng kiểm tra
+### 9.3. Preserving Test Evidence
 
-Một báo cáo kiểm thử ngắn nên nêu:
+A concise test report should state:
 
-- Endpoint/hostname được kiểm tra và loại kết nối LDAPS hay StartTLS.
-- Phiên bản Java và nguồn truststore dùng trong ứng dụng.
-- Thông tin certificate không nhạy cảm: issuer, SAN, hạn dùng, fingerprint.
-- Kết quả kết nối hợp lệ và các ca CA/SAN sai.
-- Xác nhận **không có LDAP bind** khi TLS hoặc hostname verification thất bại.
+- Endpoint/hostname tested and connection type (LDAPS or StartTLS).
+- Java version and truststore source used by the application.
+- Non-sensitive certificate details: issuer, SAN, validity dates, fingerprint.
+- Results for valid connections and wrong-CA/wrong-SAN cases.
+- Confirmation that **no LDAP bind occurred** when TLS or hostname verification failed.
 
-Không đính kèm private key, mật khẩu bind, log chứa secret hoặc toàn bộ dữ liệu LDAP nhạy cảm vào báo cáo.
+Never attach private keys, bind passwords, logs containing secrets, or full sensitive LDAP data to reports.
 
-## 10. Bài tập tình huống: lỗi sau khi thay chứng thư
+## 10. Case Study Exercise: Failures After Certificate Replacement
 
-**Bối cảnh:** Dịch vụ phân quyền nội bộ dùng `LdapTemplate` để đọc thuộc tính `memberOf` từ LDAP:
+**Scenario:** An internal authorization service uses `LdapTemplate` to read the `memberOf` attribute from LDAP:
 
 ~~~yaml
 spring:
@@ -409,39 +409,39 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Sau khi đội PKI thay chứng thư server, ứng dụng xuất hiện `PKIX path building failed`. Một đồng nghiệp đề xuất cấu hình trust manager “trust all” rồi đánh dấu ticket đã xử lý. Quản trị viên cung cấp các dữ kiện:
+After the PKI team replaces the server certificate, the application logs `PKIX path building failed`. A colleague suggests configuring a “trust all” trust manager and marking the ticket resolved. The administrator supplies these facts:
 
 ~~~text
 Client URL: ldaps://directory.hr.example.org:636
 Leaf SAN: DNS:directory.hr.example.org
 Leaf issuer: HR Issuing CA New
 Intermediate: HR Issuing CA New
-Truststore ứng dụng: HR Root CA Old
-Trusted CA mới từ PKI nội bộ: HR Root CA New
+Application truststore: HR Root CA Old
+New trusted CA from internal PKI: HR Root CA New
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Với dữ kiện trên, nguyên nhân khả dĩ của lỗi PKIX là gì? Hostname verification có vẻ là nguồn lỗi chính không?
-2. Tại sao trust manager chấp nhận mọi certificate không phải một bản sửa hợp lệ?
-3. Những bước cần làm để cập nhật truststore và kiểm chứng CA mới một cách an toàn?
-4. Nếu endpoint dự phòng có certificate hợp lệ theo CA cũ, có thể sử dụng nó không? Cần kiểm tra những gì?
-5. Thiết kế hai kiểm thử âm tính giúp phát hiện việc vô tình bỏ kiểm tra certificate/hostname trong bản phát hành mới.
+1. Given these facts, what is the likely cause of the PKIX error? Is hostname verification likely the main issue?
+2. Why is a trust manager that accepts all certificates not a valid fix?
+3. What steps are needed to update the truststore and verify the new CA safely?
+4. If a backup endpoint has a valid certificate under the old CA, can it be used? What must be checked?
+5. Design two negative tests that detect accidental removal of certificate/hostname checks in a new release.
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. Truststore hiện chỉ tin `HR Root CA Old`, trong khi certificate mới đi theo `HR Root CA New`. Client có thể không xây được chain tới trust anchor đang tin. SAN đã khớp tên URL, dù vẫn phải kiểm chứng thực tế.
-2. Bỏ xác minh sẽ cho phép server giả mạo trình bày certificate bất kỳ; ứng dụng có thể gửi mật khẩu bind và chấp nhận kết quả nhóm do bên không đáng tin cung cấp.
-3. Xác minh thông tin `HR Root CA New` bằng kênh PKI đáng tin; kiểm tra fingerprint, nhập CA vào truststore thích hợp, kiểm tra chain/SAN và thử lại từ JVM thực tế. Chỉ mở lại kết nối khi mọi bước TLS thành công.
-4. Có thể sử dụng endpoint dự phòng **nếu** đó là endpoint được phép, có chứng thư và hostname hợp lệ theo chính sách hiện tại, và không làm thay đổi quyền truy cập/dữ liệu ngoài dự kiến. Không tự suy rằng chứng thư cũ luôn hợp lệ.
-5. Dùng server lab có (a) certificate từ CA không tin cậy và (b) chain từ CA tin cậy nhưng SAN không khớp. Cả hai phải bị từ chối **trước LDAP bind**.
+1. The truststore currently trusts only `HR Root CA Old`, while the new certificate chains to `HR Root CA New`. The client cannot build a chain to a trusted anchor. The SAN matches the URL name, though it must still be verified in practice.
+2. Disabling verification allows a rogue server to present any certificate; the application could send bind credentials and accept group results supplied by an untrusted party.
+3. Verify `HR Root CA New` details via a trusted PKI channel; check the fingerprint, import the CA into the proper truststore, validate chain/SAN, and re-test from the real JVM. Reopen connections only when all TLS steps succeed.
+4. You can use the backup endpoint **if** it is an authorized endpoint, has a valid certificate and hostname under current policy, and causes no unintended access/data changes. Never assume old certificates remain valid without checking.
+5. Use a lab server with (a) a certificate from an untrusted CA and (b) a chain from a trusted CA with a mismatched SAN. Both must be rejected **before LDAP bind**.
 
-## 11. Các nguyên tắc cần nhớ
+## 11. Principles to Remember
 
-- **Không tắt certificate chain validation hoặc hostname verification để vượt lỗi TLS.** Việc mã hóa với máy chủ không được xác minh không đạt mục tiêu bảo mật kết nối.
-- **Tìm nguyên nhân trước khi sửa:** sai CA/truststore, thiếu intermediate, sai SAN, chứng thư hết hạn, lệch đồng hồ, chính sách TLS hoặc khác biệt Java runtime.
-- **Sửa nơi đúng:** cập nhật CA qua kênh PKI đáng tin, cấp chứng thư đúng hostname, cấu hình đầy đủ chain trên server, kiểm tra JVM/JSSE và connection pool thực tế.
-- **Giữ chính sách fail closed:** LDAPS lỗi hoặc StartTLS không thành công thì dừng trước simple bind; retry chỉ trên endpoint có TLS hợp lệ.
-- **Kiểm thử âm tính:** buộc chương trình từ chối certificate không tin cậy và certificate sai SAN, kiểm tra mọi `ContextSource`, node dự phòng, referral và các đường truy cập bằng `LdapTemplate`, `LdapClient` hoặc ODM.
+- **Never disable certificate chain validation or hostname verification to get past TLS errors.** Encrypting traffic to an unverified server does not achieve connection security.
+- **Find the root cause before fixing:** wrong CA/truststore, missing intermediate, wrong SAN, expired certificate, clock skew, TLS policy, or Java runtime differences.
+- **Fix at the right place:** update CAs via trusted PKI channels, issue certificates for the right hostname, configure the complete chain on the server, and check the actual JVM/JSSE and connection pool.
+- **Maintain fail-closed behavior:** if LDAPS fails or StartTLS does not succeed, abort before simple bind; retry only against valid TLS endpoints.
+- **Negative testing:** force the program to reject untrusted certificates and wrong-SAN certificates, and inspect every `ContextSource`, backup node, referral, and access path using `LdapTemplate`, `LdapClient`, or ODM.
 
-**Bảo mật kết nối LDAP là thuộc tính của toàn bộ đường đi thực tế**, gồm endpoint, certificate, nguồn tin cậy, Java runtime, chiến lược xác thực và cách ứng dụng xử lý lỗi. Một bản sửa đúng phải vừa phục hồi chức năng, vừa giữ nguyên những kiểm tra chứng minh client đang kết nối với **đúng máy chủ thư mục**.
+**LDAP connection security is a property of the entire real path**, including endpoint, certificate, trust source, Java runtime, authentication strategy, and error handling. A proper fix restores functionality while preserving every check that proves the client is talking to **the right directory server**.

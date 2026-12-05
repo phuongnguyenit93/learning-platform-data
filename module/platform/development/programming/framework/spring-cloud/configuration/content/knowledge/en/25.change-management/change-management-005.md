@@ -1,33 +1,33 @@
-# Phát hành cấu hình bằng commit hoặc tag có thể truy vết
+# Releasing Configuration Using Traceable Commits or Tags
 
-Với Spring Cloud Config, một thay đổi cấu hình được phân phối qua Git có thể ảnh hưởng đến nhiều ứng dụng và nhiều instance cùng lúc. Để biết chính xác ứng dụng đã nhận cấu hình nào, mỗi lần phát hành cần gắn với một revision Git xác định: commit SHA đầy đủ hoặc tag phát hành được bảo vệ khỏi việc sửa/xóa. Branch như `main` hữu ích cho phát triển nhưng là một tham chiếu có thể di chuyển, vì vậy không đủ để tái hiện một lần triển khai trong tương lai.
+With Spring Cloud Config, a configuration change distributed through Git can affect multiple applications and multiple instances at the same time. To know exactly which configuration an application received, every release should be tied to a specific Git revision: a full commit SHA or a release tag protected from modification/deletion. A branch like `main` is useful for development but is a moving reference, so it is insufficient for reproducing a deployment in the future.
 
-Config Server nhận label trong request để chọn branch, tag hoặc commit tương ứng từ Git backend. Config Client cũng có thể chỉ định label qua `spring.cloud.config.label`. Khi phát hành, nhóm cần ghi lại application, profile, label và revision thực tế mà Config Server trả về; sau đó dùng cùng thông tin này để xác minh rollout, điều tra sự cố và rollback.
+Config Server accepts a label in the request to select the corresponding branch, tag, or commit from the Git backend. Config Client can also specify the label via `spring.cloud.config.label`. At release time, the team should record the application, profile, label, and actual revision returned by Config Server, then use this same information to verify rollouts, investigate incidents, and execute rollbacks.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt commit SHA, branch và tag trong quản trị phiên bản cấu hình.
-- Chọn label bất biến cho một lần phát hành Spring Cloud Config.
-- Cấu hình Config Client yêu cầu một label cụ thể.
-- Kiểm tra revision Config Server thực sự phục vụ qua Environment API.
-- Xây dựng quy trình review, kiểm tra và tạo tag cấu hình.
-- Phát hành cùng một revision qua nhiều môi trường và nhiều Config Server replica.
-- Ghi release manifest để truy vết cấu hình theo ứng dụng/profile.
-- Rollback bằng revision đã biết mà không viết lại lịch sử Git.
+- Distinguish commit SHAs, branches, and tags in configuration version management.
+- Select immutable labels for a Spring Cloud Config release.
+- Configure Config Client to request a specific label.
+- Verify the actual revision served by Config Server via the Environment API.
+- Build a review, validation, and configuration tagging workflow.
+- Release the same revision across multiple environments and multiple Config Server replicas.
+- Record a release manifest to trace configuration by application/profile.
+- Roll back using a known revision without rewriting Git history.
 
-## 1. Vì sao cấu hình cần revision có thể truy vết?
+## 1. Why does configuration need traceable revisions?
 
-Giả sử `catalog-service` gặp lỗi sau khi refresh. Nhóm vận hành cần trả lời nhanh:
+Suppose `catalog-service` encounters an error after a refresh. The operations team needs quick answers:
 
-- Instance đang dùng cấu hình từ repository nào?
-- Cấu hình thuộc application và profile nào?
-- Config Server đã phục vụ branch, tag hay commit nào?
-- Thay đổi nào đã được review và ai phê duyệt?
-- Có thể quay lại chính xác cấu hình trước đó không?
+- Which repository did the instance receive its configuration from?
+- Which application and profile does the configuration belong to?
+- Which branch, tag, or commit did Config Server serve?
+- Which changes were reviewed and who approved them?
+- Can we revert to the exact previous configuration?
 
-Nếu client chỉ yêu cầu label `main`, giá trị của `main` có thể đã thay đổi kể từ lần triển khai. Một request mới tới cùng URL không nhất thiết trả cùng nội dung. Nếu client yêu cầu tag bất biến hoặc commit SHA cụ thể, nhóm có thể tái hiện revision đã phát hành.
+If clients only request the `main` label, `main` may have moved since deployment. A new request to the same URL will not necessarily return the same content. If clients request an immutable tag or specific commit SHA, the team can reproduce the released revision.
 
 ```mermaid
 flowchart TD
@@ -44,35 +44,35 @@ flowchart TD
     J -->|No| L[Rollback to previous label/revision]
 ```
 
-Revision có thể truy vết là cơ sở cho kiểm toán, rollback và phân tích sai lệch giữa các instance.
+Traceable revisions form the foundation for auditing, rollbacks, and analyzing drift across instances.
 
-## 2. Commit SHA, branch và tag khác nhau thế nào?
+## 2. How do commit SHAs, branches, and tags differ?
 
-Git có nhiều loại reference, nhưng chúng không có cùng đặc tính:
+Git has several reference types, and they do not share the same properties:
 
-| Loại | Trỏ đến | Có thể di chuyển? | Dùng trong phát hành |
+| Type | Points to | Can it move? | Use in releases |
 |---|---|---|---|
-| Commit SHA | Một commit cụ thể trong lịch sử Git | Nội dung commit được định danh bằng hash; reference tới commit không tự di chuyển | Rất phù hợp để tái hiện chính xác revision. |
-| Branch | Commit đầu của một nhánh phát triển | Có; mỗi lần merge/push có thể cập nhật branch head | Phù hợp cho phát triển và môi trường tích hợp liên tục. |
-| Tag | Một commit được đặt tên | Có thể bị xóa hoặc di chuyển nếu quyền Git cho phép | Phù hợp cho release khi tag được bảo vệ và không tái sử dụng. |
+| Commit SHA | A specific commit in Git history | Commit content is identified by hash; a reference to a commit does not move on its own | Ideal for reproducing an exact revision. |
+| Branch | Tip commit of a development line | Yes; every merge/push can update the branch head | Suitable for development and continuous integration environments. |
+| Tag | A named commit | Can be deleted or moved if Git permissions allow | Suitable for releases when tags are protected and never reused. |
 
-Ví dụ:
+Example:
 
 ```text
 main                       -> commit 9ab...
 config-release-2026.11.27  -> commit 4f2...
-4f2c...                    -> commit cụ thể
+4f2c...                    -> specific commit
 ```
 
-`main` có thể trỏ sang commit mới sau lần triển khai. Tag release được tổ chức bảo vệ sẽ tiếp tục trỏ đến commit đã phát hành. Commit SHA đầy đủ là cách tham chiếu trực tiếp nhất khi cần xác định chính xác nội dung.
+`main` may advance to a new commit after deployment. An organizationally protected release tag continues pointing to the released commit. The full commit SHA is the most direct reference when exact content identification is needed.
 
-Tag không tự bất biến chỉ vì nó có tên release. Git cho phép người có quyền xóa hoặc force-update tag. Muốn tag có tính bất biến trong quy trình, cần dùng protected tags, giới hạn quyền tạo/xóa, audit và quy ước không tái sử dụng tên tag.
+A tag is not automatically immutable merely because it carries "release" in its name. Git permits users with sufficient permissions to delete or force-update tags. To make tags immutable in practice, use protected tags, restrict creation/deletion permissions, audit changes, and enforce a convention against reusing tag names.
 
-## 3. Tạo commit có nội dung rõ ràng
+## 3. Creating commits with clear contents
 
-Mỗi commit cấu hình nên thay đổi một nhóm mục đích có thể review. Message cần cho biết thay đổi áp dụng cho ứng dụng/profile nào và lý do thay đổi.
+Each configuration commit should modify a single reviewable logical group of changes. The commit message should state which application/profile the change applies to and why it is being made.
 
-Ví dụ:
+Example:
 
 ```bash
 git status --short
@@ -82,19 +82,19 @@ git add application/catalog-service-prod.yml
 git commit -m "config(catalog): reduce search timeout in prod"
 ```
 
-Trước khi commit, kiểm tra diff để chắc chắn không đưa nhầm secret dạng rõ, file tạm hoặc cấu hình của môi trường khác. `git diff --check` phát hiện whitespace error nhưng không thay thế kiểm tra schema, policy hoặc secret scanning.
+Before committing, inspect the diff to ensure no plaintext secrets, temporary files, or configurations for another environment are included by mistake. `git diff --check` detects whitespace errors but does not replace schema, policy, or secret scanning checks.
 
-Sau khi commit, lấy SHA đầy đủ:
+After committing, obtain the full SHA:
 
 ```bash
 git rev-parse HEAD
 ```
 
-Ghi SHA này vào thông tin phát hành. Không chỉ ghi bảy ký tự đầu nếu hệ thống audit cần nhận diện duy nhất và có thể đối chiếu sau nhiều năm.
+Record this SHA in release records. Do not record only the first seven characters if audit systems require unique identification that remains unambiguous years later.
 
-## 4. Tạo tag release có thể kiểm toán
+## 4. Creating auditable release tags
 
-Tag phát hành nên được tạo sau khi commit đã merge và các kiểm tra bắt buộc đã đạt. Có thể dùng annotated tag để lưu thông điệp phát hành, hoặc signed tag nếu tổ chức yêu cầu xác minh người tạo tag.
+Release tags should be created after the commit has been merged and required checks have passed. You can use annotated tags to store release messages, or signed tags if your organization requires creator verification.
 
 ```bash
 git tag -a config-release-2026.11.27 \
@@ -104,7 +104,7 @@ git show --no-patch --decorate config-release-2026.11.27
 git rev-parse config-release-2026.11.27^{commit}
 ```
 
-Nếu quy trình yêu cầu chữ ký GPG/SSH:
+If the process requires a GPG/SSH signature:
 
 ```bash
 git tag -s config-release-2026.11.27 \
@@ -113,49 +113,49 @@ git tag -s config-release-2026.11.27 \
 git verify-tag config-release-2026.11.27
 ```
 
-Đẩy branch và tag đã được phê duyệt:
+Push the approved branch and tag:
 
 ```bash
 git push origin main
 git push origin refs/tags/config-release-2026.11.27
 ```
 
-Không force-update tag đã phát hành. Nếu phát hiện lỗi, tạo tag mới trỏ đến commit sửa lỗi hoặc chuyển client về tag/commit trước đó. Giữ lại tag cũ để audit và rollback.
+Do not force-update an already-released tag. If a bug is discovered, create a new tag pointing to the fix commit or switch clients back to the previous tag/commit. Keep the old tag for auditing and rollback.
 
-Chữ ký tag chỉ có ý nghĩa khi pipeline hoặc hệ thống quản trị xác minh chữ ký với trust policy rõ ràng. Config Server không mặc định xác minh chữ ký tag thay cho Git hosting/CI; việc kiểm tra chữ ký cần nằm trong quy trình phát hành hoặc cơ chế bảo vệ repository.
+Tag signatures are meaningful only when pipelines or governance systems verify signatures against an explicit trust policy. Config Server does not verify tag signatures by default on behalf of Git hosting/CI; signature verification must live in the release pipeline or repository protection mechanisms.
 
-## 5. Dùng label để chọn revision trong Config Server
+## 5. Using labels to select revisions in Config Server
 
-Environment endpoint của Config Server có dạng:
+Config Server's Environment endpoint has the form:
 
 ```text
 /{application}/{profile}[/{label}]
 ```
 
-Ví dụ yêu cầu cấu hình production của Catalog tại tag release:
+Example request for Catalog's production configuration at a release tag:
 
 ```bash
 curl -H "Accept: application/json" \
   https://config.internal.example/catalog-service/prod/config-release-2026.11.27
 ```
 
-Git backend có thể phân giải label thành branch, tag hoặc commit ID. Khi không truyền label, Config Server sử dụng default label đã cấu hình; giá trị mặc định phụ thuộc phiên bản và cấu hình Git backend. Đối với release cần tái hiện, không nên phụ thuộc vào default label có thể trỏ đến branch đang phát triển.
+The Git backend can resolve a label to a branch, tag, or commit ID. When no label is passed, Config Server uses its configured default label; the default value depends on the Config Server version and Git backend configuration. For reproducible releases, do not rely on a default label that may point to an active development branch.
 
-Trong response, chú ý các trường:
+In the response, inspect these fields:
 
-| Trường | Ý nghĩa khi xác minh release |
+| Field | Meaning when verifying a release |
 |---|---|
-| `name` | Application được yêu cầu. |
-| `profiles` | Profile mà Config Server đã xử lý. |
-| `label` | Label request/label được phân giải theo API. |
-| `version` | Revision backend, thường là commit ID với Git. |
-| `propertySources` | Các nguồn cấu hình và khóa mà server tổng hợp. |
+| `name` | Requested application. |
+| `profiles` | Profiles processed by Config Server. |
+| `label` | Requested/resolved label per the API. |
+| `version` | Backend revision, typically the commit ID for Git. |
+| `propertySources` | Configuration sources and keys aggregated by the server. |
 
-`label` cho biết reference được yêu cầu; `version` giúp xác minh commit thực tế. Hai trường này bổ sung cho nhau. Nếu tag bị di chuyển, cùng một label có thể dẫn đến `version` khác ở hai thời điểm; đây là lý do cần bảo vệ tag và ghi revision.
+`label` shows the requested reference; `version` verifies the actual commit. These two fields complement each other. If a tag were moved, the same label could yield different `version` values at different times; this is why tags must be protected and revisions recorded.
 
-## 6. Ghim label ở Config Client
+## 6. Pinning the label on Config Client
 
-Config Client có thể yêu cầu label cụ thể bằng `spring.cloud.config.label`. Ví dụ với Config Data import:
+Config Client can request a specific label using `spring.cloud.config.label`. Example with Config Data import:
 
 ```yaml
 spring:
@@ -168,23 +168,23 @@ spring:
       label: config-release-2026.11.27
 ```
 
-Client sẽ yêu cầu cấu hình cho application `catalog-service`, profile đang hoạt động và label release đã chọn. Trong môi trường production, label nên được cấp từ deployment manifest hoặc release pipeline để mỗi lần triển khai có thể ghi nhận chính xác.
+The client requests configuration for application `catalog-service`, active profiles, and the selected release label. In production, the label should be supplied by deployment manifests or release pipelines so each deployment can record it accurately.
 
-Có thể dùng commit SHA đầy đủ làm label khi Git backend và phiên bản Config Server hỗ trợ phân giải commit ID. Điều này tránh phụ thuộc vào tên tag; tuy nhiên tag có ý nghĩa vận hành dễ đọc hơn và có thể mang metadata phát hành. Một lựa chọn thường dùng là client yêu cầu tag, còn release manifest ghi cả tag lẫn commit SHA đã xác minh.
+You can use a full commit SHA as the label when your Git backend and Config Server version support resolving commit IDs. This avoids relying on tag names; however, tags are more human-readable operationally and can carry release metadata. A common approach is having the client request a tag while the release manifest records both the tag and the verified commit SHA.
 
-Nếu dùng legacy bootstrap, thuộc tính label vẫn thuộc cấu hình Config Client nhưng vị trí nạp thuộc tính có thể khác với Config Data. Không trộn `bootstrap.yml` và `spring.config.import` nếu chưa xác định rõ cơ chế bootstrap của dự án.
+If using legacy bootstrap, the label property still belongs to Config Client configuration, though property loading timing may differ from Config Data. Do not mix `bootstrap.yml` and `spring.config.import` without clearly establishing the project's bootstrap mechanism.
 
-## 7. Branch cho phát triển, tag cho release
+## 7. Branches for development, tags for releases
 
-Một quy ước dễ vận hành là:
+An operationally clean convention is:
 
-- `main` nhận thay đổi đã review và dùng cho tích hợp liên tục.
-- Nhánh feature chỉ phục vụ pull request, không dùng làm label production.
-- Tag release được tạo từ commit đã merge và qua kiểm tra.
-- Production client dùng tag hoặc commit SHA đã được phê duyệt.
-- Tag cũ được giữ lại trong thời gian lưu trữ để điều tra và rollback.
+- `main` receives reviewed changes and is used for continuous integration.
+- Feature branches serve pull requests only and are never used as production labels.
+- Release tags are cut from commits that have been merged and passed checks.
+- Production clients use an approved tag or commit SHA.
+- Old tags are retained during the retention window for investigation and rollback.
 
-Ví dụ vòng đời:
+Example lifecycle:
 
 ```text
 feature/catalog-timeout
@@ -202,30 +202,30 @@ config-release-2026.11.27 -> commit A
   production rollout
 ```
 
-Không nên để production luôn theo dõi `main` nếu cần biết chính xác revision đang chạy. Nếu tổ chức chủ ý dùng continuous delivery theo branch, cần ghi lại commit SHA đã được resolve tại thời điểm triển khai và giữ cơ chế rollback độc lập.
+Avoid having production continuously track `main` if you need to know the exact running revision. If an organization intentionally uses branch-based continuous delivery, record the resolved commit SHA at deployment time and maintain an independent rollback mechanism.
 
-## 8. Quy trình review và kiểm tra trước khi tag
+## 8. Pre-tag review and validation workflow
 
-Pull request cấu hình nên được kiểm tra như thay đổi mã nguồn vì một property có thể ảnh hưởng nhiều instance hoặc service.
+Configuration pull requests should be validated just like source code changes because a single property can affect many instances or services.
 
-| Kiểm tra | Mục tiêu |
+| Check | Objective |
 |---|---|
-| Review diff | Xác nhận đúng application, profile, key và giá trị thay đổi. |
-| YAML/Properties parse | Phát hiện lỗi cú pháp, duplicate key và định dạng không hợp lệ. |
-| Schema/type validation | Kiểm tra duration, URI, số lượng, enum và ràng buộc giá trị. |
-| Secret scanning | Phát hiện password/token dạng rõ hoặc private key bị commit. |
-| Policy validation | Kiểm tra key nhạy cảm, cấu hình bắt buộc và giới hạn môi trường. |
-| Precedence review | Xác định nguồn nào ghi đè key và client nào bị ảnh hưởng. |
-| Integration test | Kiểm tra Config Server trả đúng application/profile/label. |
-| Approval | Ghi nhận chủ sở hữu ứng dụng và người phê duyệt thay đổi có rủi ro. |
+| Diff review | Confirm the right application, profile, keys, and modified values. |
+| YAML/Properties parse | Catch syntax errors, duplicate keys, and invalid formatting. |
+| Schema/type validation | Check durations, URIs, counts, enums, and value constraints. |
+| Secret scanning | Detect plaintext passwords/tokens or committed private keys. |
+| Policy validation | Check sensitive keys, required config, and environment limits. |
+| Precedence review | Identify which source overrides keys and which clients are affected. |
+| Integration test | Verify Config Server returns the right application/profile/label. |
+| Approval | Record application owners and approvers for risky changes. |
 
-CI nên chạy trên commit của pull request và trên commit cuối cùng được tag. Nếu nội dung thay đổi sau khi CI thành công, tag phải được tạo từ commit đã kiểm tra, không phải từ một commit khác.
+CI should run on pull request commits and on the final tagged commit. If content changes after CI succeeds, the tag must be created from the validated commit, not a different commit.
 
-## 9. Release manifest để ghi nhận cấu hình đã triển khai
+## 9. Release manifests for recording deployed configuration
 
-Khi một lần phát hành liên quan đến nhiều ứng dụng, nhiều profile hoặc nhiều Git repository, chỉ lưu một tag chung có thể chưa đủ. Release manifest ghi lại chính xác tập revision đã dùng.
+When a release spans multiple applications, multiple profiles, or multiple Git repositories, storing a single shared tag may not be enough. A release manifest records the exact set of revisions used.
 
-Ví dụ manifest minh họa:
+Illustrative manifest example:
 
 ```yaml
 release:
@@ -250,32 +250,32 @@ applications:
     commit: 4f2c9a7d8e6b1c0a1234567890abcdef12345678
 ```
 
-Đây là tài liệu kiểm toán do pipeline phát hành tạo, không phải thuộc tính Spring Cloud Config bắt buộc. Manifest cần được lưu ở nơi có quyền ghi hạn chế và có thể truy vấn theo release ID. Không đưa secret hoặc plaintext cấu hình vào manifest.
+This is an audit artifact generated by the release pipeline, not a required Spring Cloud Config property. The manifest should be stored in a write-restricted location queryable by release ID. Never put secrets or configuration plaintext into the manifest.
 
-Nếu composite repository dùng nhiều Git repo, ghi riêng URI/label/commit của từng repo. Một tag cùng tên ở hai repository không đảm bảo chúng trỏ đến cùng một thời điểm phát hành hoặc có quan hệ tương thích.
+If a composite repository uses multiple Git repos, record the URI/label/commit of each repo separately. Identical tag names across two repositories do not guarantee they point to the same release point or are mutually compatible.
 
-## 10. Phát hành cùng một revision qua nhiều môi trường
+## 10. Releasing the same revision across multiple environments
 
-Để giảm khác biệt giữa staging và production, hãy promote cùng commit/tag đã được kiểm thử thay vì copy file thủ công hoặc tạo lại commit cho mỗi môi trường.
+To minimize drift between staging and production, promote the same tested commit/tag rather than manually copying files or recreating commits per environment.
 
-Một mô hình phổ biến:
+A common pattern:
 
-1. Merge thay đổi cấu hình vào Git.
-2. Tạo tag release bất biến.
-3. Deploy tag vào staging và xác minh Environment response.
-4. Chạy kiểm thử tích hợp và kiểm tra hành vi ứng dụng.
-5. Phê duyệt promote cùng tag/commit sang production.
-6. Ghi revision được phục vụ và các instance đã nhận cấu hình.
+1. Merge configuration changes into Git.
+2. Create an immutable release tag.
+3. Deploy the tag to staging and verify the Environment response.
+4. Run integration tests and verify application behavior.
+5. Approve promoting the same tag/commit to production.
+6. Record the served revision and the instances that received the configuration.
 
-Nếu môi trường cần giá trị khác nhau, tổ chức các khác biệt bằng profile hoặc context riêng nhưng vẫn giữ cùng commit chứa toàn bộ bộ cấu hình. Ví dụ, `application-staging.yml` và `application-prod.yml` nằm trong cùng revision. Điều này cho phép biết chính xác cả hai profile đã được phát hành từ một commit nào.
+If environments require different values, organize differences using separate profiles or contexts while keeping the entire configuration set in the same commit. For example, `application-staging.yml` and `application-prod.yml` live in the same revision. This lets you trace both profiles to the exact commit from which they were released.
 
-Không tạo tag `prod` rồi di chuyển nó theo từng lần triển khai. Tên tag có ý nghĩa release nên duy nhất và bất biến. Nếu cần một alias như `production-current`, coi đó là pointer có thể di chuyển và vẫn phải ghi revision SHA thực tế mỗi lần cập nhật.
+Do not create a `prod` tag and move it with every deployment. Release-meaningful tag names should be unique and immutable. If an alias such as `production-current` is needed, treat it as a movable pointer and still record the actual revision SHA on every update.
 
-## 11. Xác minh revision từ từng Config Server replica
+## 11. Verifying revisions from every Config Server replica
 
-Trong môi trường HA, các Config Server có thể giữ local clone Git riêng hoặc fetch ở các thời điểm khác nhau. Một replica có thể đã thấy tag mới trong khi replica khác vẫn đang phục vụ revision cũ nếu backend chưa đồng bộ hoặc cấu hình refresh khác nhau.
+In HA environments, Config Server instances may maintain separate local Git clones or fetch at different times. One replica may already see a new tag while another still serves an older revision if the backend has not synced or refresh settings differ.
 
-Với mỗi replica, gọi Environment API bằng cùng application, profile và label:
+For each replica, call the Environment API with the same application, profile, and label:
 
 ```bash
 curl -H "Accept: application/json" \
@@ -285,36 +285,36 @@ curl -H "Accept: application/json" \
   https://config-b.internal:8888/catalog-service/prod/config-release-2026.11.27
 ```
 
-So sánh `version`, `label`, `profiles` và thứ tự `propertySources`. Với Git backend, `version` thường chứa commit ID đã được checkout. Hai server phục vụ cùng release cần trả cùng revision cho cùng label.
+Compare `version`, `label`, `profiles`, and `propertySources` order. With a Git backend, `version` normally contains the checked-out commit ID. Two servers serving the same release must return the same revision for the same label.
 
-Load balancer health check chỉ chứng minh server có thể trả lời theo tiêu chí health; nó không chứng minh server đã fetch đúng revision. Pipeline nên có bước kiểm tra parity giữa replica trước khi broadcast refresh đến toàn bộ client.
+A load balancer health check only proves the server answers health criteria; it does not prove the server has fetched the right revision. Pipelines should verify replica parity before broadcasting refreshes to all clients.
 
-## 12. Refresh client sau khi xác minh release
+## 12. Refreshing clients after verifying the release
 
-Sau khi Config Server đã phục vụ đúng revision, mới yêu cầu Config Client tải lại cấu hình. Có thể refresh từng instance bằng Actuator hoặc dùng Spring Cloud Bus để phát sự kiện đến nhóm client.
+Only after Config Server serves the expected revision should Config Clients be asked to reload configuration. You can refresh individual instances via Actuator or use Spring Cloud Bus to broadcast events to a group of clients.
 
-Quy trình:
+Workflow:
 
-1. Xác minh label và commit SHA từ Config Server.
-2. Refresh một instance canary.
-3. Kiểm tra giá trị cấu hình hiệu lực, health và metrics của ứng dụng.
-4. Nếu canary đạt, phát refresh đến các instance còn lại.
-5. Ghi nhận thời điểm và revision đã áp dụng.
+1. Verify label and commit SHA from Config Server.
+2. Refresh a canary instance.
+3. Check effective configuration values, application health, and metrics.
+4. If the canary passes, broadcast refresh to remaining instances.
+5. Record the timestamp and applied revision.
 
-Spring Cloud Bus phân phối sự kiện refresh; nó không tự chọn commit hoặc đảm bảo các Config Server replica đã đồng bộ. Nếu client theo branch mutable, hai lần refresh có thể nhận hai commit khác nhau. Ghim label release bất biến giúp mọi instance yêu cầu cùng một revision.
+Spring Cloud Bus distributes refresh events; it does not choose commits or ensure Config Server replicas are synchronized. If clients track a mutable branch, two refreshes could pick up two different commits. Pinning an immutable release label ensures every instance requests the same revision.
 
-## 13. Rollback bằng revision đã biết
+## 13. Rolling back using a known revision
 
-Rollback cấu hình nên là một thao tác phát hành mới trỏ về revision đã được xác minh, không phải viết lại lịch sử Git.
+Configuration rollback should be a new release operation pointing back to a verified revision, not rewriting Git history.
 
-Giả sử:
+Suppose:
 
 ```text
-config-release-2026.11.20 -> commit A (đã ổn định)
-config-release-2026.11.27 -> commit B (có lỗi)
+config-release-2026.11.20 -> commit A (verified stable)
+config-release-2026.11.27 -> commit B (faulty)
 ```
 
-Có thể chuyển Config Client về label trước:
+You can switch Config Client back to the previous label:
 
 ```yaml
 spring:
@@ -323,7 +323,7 @@ spring:
       label: config-release-2026.11.20
 ```
 
-Hoặc phát hành tag rollback mới trỏ đến commit A để ghi rõ thời điểm rollback:
+Or publish a new rollback tag pointing to commit A to explicitly record the rollback point:
 
 ```bash
 git tag -a config-rollback-2026.11.27 \
@@ -331,109 +331,109 @@ git tag -a config-rollback-2026.11.27 \
   -m "Rollback configuration to verified commit A"
 ```
 
-Sau đó xác minh Config Server trả đúng SHA của commit A và refresh client theo rollout đã kiểm thử. Không xóa tag lỗi; tag đó là bằng chứng của release đã xảy ra và hỗ trợ phân tích nguyên nhân.
+Then verify Config Server returns commit A's SHA and refresh clients according to a tested rollout. Do not delete the faulty tag; it serves as evidence of a release that occurred and supports root cause analysis.
 
-Rollback chỉ khôi phục cấu hình Git. Nếu thay đổi đã làm rotate password, revoke token hoặc thay đổi schema bên ngoài, phải xác minh secret và hệ thống đích còn tương thích với revision cũ trước khi quay lại.
+Rollback only restores Git configuration. If the change rotated passwords, revoked tokens, or altered external schemas, verify that secrets and target systems remain compatible with the old revision before reverting.
 
-## 14. Xử lý nhiều repository hoặc composite repository
+## 14. Handling multiple repositories or composite repositories
 
-Một Environment có thể được tổng hợp từ nhiều repository. Khi đó, một commit hoặc tag ở repository chính chưa mô tả đầy đủ cấu hình hiệu lực.
+An Environment can be aggregated from multiple repositories. In that case, a commit or tag in the primary repository does not fully describe the effective configuration.
 
-Ví dụ release gồm:
+Example release consisting of:
 
-| Repository | Nội dung | Revision cần ghi |
+| Repository | Contents | Revision to record |
 |---|---|---|
-| `platform-config` | Logging, tracing, timeout mặc định | Tag và commit SHA riêng. |
-| `catalog-config` | Cấu hình nghiệp vụ Catalog | Tag và commit SHA riêng. |
-| `security-config` | Policy hoặc cấu hình tích hợp bảo mật | Tag và commit SHA riêng. |
+| `platform-config` | Logging, tracing, default timeouts | Separate tag and commit SHA. |
+| `catalog-config` | Catalog business configuration | Separate tag and commit SHA. |
+| `security-config` | Security policies or integration settings | Separate tag and commit SHA. |
 
-Một release manifest nên ghi tất cả revision, thứ tự repository composite và label được Config Server yêu cầu. Nếu một repository chưa được cập nhật hoặc label không tồn tại ở một backend, request có thể thất bại hoặc trả bộ cấu hình không như dự kiến.
+A release manifest should record all revisions, composite repository order, and the label requested by Config Server. If one repository has not been updated or the label does not exist on one backend, requests may fail or return an unexpected configuration bundle.
 
-Với composite repository, thứ tự nguồn cũng ảnh hưởng giá trị trùng khóa. Thay đổi thứ tự repository là một thay đổi hành vi và cần được review, kiểm thử, gắn với release manifest như thay đổi nội dung file.
+With composite repositories, source order also affects duplicate keys. Changing repository order is a behavioral change and must be reviewed, tested, and recorded in the release manifest just like file content changes.
 
-## 15. Bảo vệ tính toàn vẹn và bí mật của release
+## 15. Protecting release integrity and confidentiality
 
-Khả năng truy vết không có ý nghĩa nếu người không được phép có thể sửa branch, tag hoặc commit cấu hình production.
+Traceability means little if unauthorized actors can modify production configuration branches, tags, or commits.
 
-- Bật branch protection và yêu cầu pull request review.
-- Giới hạn quyền tạo, xóa và cập nhật tag release.
-- Dùng signed commit/tag nếu quy trình yêu cầu xác thực nguồn gốc.
-- Ghi lại actor, thời điểm, pull request, commit SHA và tag trong audit log.
-- Dùng secret scanning và policy check trước khi merge.
-- Không commit secret dạng rõ; dùng `{cipher}` hoặc secret backend như Vault theo thiết kế bảo mật.
-- Bảo vệ key giải mã tách biệt khỏi repository và pipeline không cần quyền decrypt.
-- Giới hạn quyền ghi Git của Config Server; runtime server thường chỉ cần đọc repository.
+- Enable branch protection and require pull request reviews.
+- Restrict permissions to create, delete, and update release tags.
+- Use signed commits/tags if the process requires origin verification.
+- Record actor, timestamp, pull request, commit SHA, and tag in audit logs.
+- Run secret scanning and policy checks before merging.
+- Never commit plaintext secrets; use `{cipher}` or a secret backend such as Vault per security design.
+- Keep decryption keys isolated from repositories and pipelines that do not need decrypt permissions.
+- Restrict Git write access for Config Server; runtime servers usually need read-only repository access.
 
-Tag bất biến giúp xác định revision nhưng không mã hóa dữ liệu. Nếu repository chứa ciphertext, vẫn phải bảo vệ khóa giải mã và endpoint truy cập cấu hình. Nếu repository chứa secret dạng rõ, commit/tag có thể làm secret tồn tại vĩnh viễn trong lịch sử kể cả khi xóa file ở commit mới.
+Immutable tags identify revisions but do not encrypt data. If a repository contains ciphertexts, you must still protect decryption keys and configuration endpoints. If a repository contains plaintext secrets, commits/tags can preserve those secrets permanently in history even if deleted in a later commit.
 
-## 16. Các lỗi thường gặp khi phát hành bằng label
+## 16. Common pitfalls when releasing by label
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Cùng label nhưng hai server trả `version` khác nhau | Tag bị di chuyển, local clone lệch hoặc backend chưa fetch | Bảo vệ tag, kiểm tra SHA từng replica và đồng bộ backend. |
-| Client nhận cấu hình mới ngoài dự kiến | Client dùng branch mutable như `main` hoặc default label | Ghim tag/commit cụ thể và ghi revision triển khai. |
-| Label không tồn tại | Tag/branch chưa push hoặc sai tên | Kiểm tra `git ls-remote --tags` và label request. |
-| Config Server trả đúng label nhưng sai profile | Client gửi active profiles khác | Kiểm tra `spring.profiles.active` và Environment response. |
-| Rollback không khôi phục ứng dụng | Secret/database/schema đã thay đổi độc lập | Kiểm tra tương thích hệ thống đích và lập rollback plan đầy đủ. |
-| Một repository composite không có label | Tag chưa được tạo ở backend đó | Đồng bộ release manifest và kiểm tra từng repository. |
-| Không xác định được ai phát hành | Thiếu audit log hoặc tag message/manifest | Bổ sung pull request, signed tag và release manifest. |
+| Same label returns different `version` on two servers | Tag moved, local clones diverged, or backend has not fetched | Protect tags, inspect SHA per replica, and sync backends. |
+| Clients receive unexpected new configuration | Clients use a mutable branch like `main` or default label | Pin a specific tag/commit and record deployed revisions. |
+| Label does not exist | Tag/branch not pushed or misspelled | Check `git ls-remote --tags` and requested label. |
+| Config Server returns right label but wrong profile | Client sends different active profiles | Check `spring.profiles.active` and Environment response. |
+| Rollback fails to restore the app | Secrets/databases/schemas changed independently | Verify target system compatibility and build a full rollback plan. |
+| One composite repository lacks the label | Tag was not created in that backend | Synchronize release manifests and check each repository. |
+| Cannot identify who released the change | Missing audit logs or tag messages/manifests | Add pull requests, signed tags, and release manifests. |
 
-Khi điều tra, bắt đầu từ `label` và `version` trong Environment response, sau đó so sánh commit trong Git hosting và release manifest. Không chỉ dựa vào tên tag hiển thị trên dashboard.
+When investigating, start with `label` and `version` in the Environment response, then compare commits in Git hosting and the release manifest. Do not rely solely on tag names shown in a dashboard.
 
-## 17. Ví dụ quy trình phát hành hoàn chỉnh
+## 17. Example of a complete release pipeline
 
-Một pipeline cho `catalog-service` có thể thực hiện các bước sau:
+A pipeline for `catalog-service` can execute the following steps:
 
 ```text
 1. Pull request
-   - review file và owner
+   - review files and owners
    - parse YAML / validate schema
    - secret scan / policy check
 
 2. Merge
-   - merge commit đã được CI kiểm tra
-   - ghi full commit SHA
+   - merge CI-validated commit
+   - record full commit SHA
 
 3. Tag
-   - tạo annotated hoặc signed tag duy nhất
-   - protected tag, cấm force-update
+   - create unique annotated or signed tag
+   - protected tag, forbid force-update
 
 4. Verify Config Server
-   - gọi /catalog-service/prod/{label}
-   - kiểm tra label và version SHA trên từng replica
+   - call /catalog-service/prod/{label}
+   - verify label and version SHA on every replica
 
 5. Promote
-   - deploy cùng label ở staging rồi production
-   - ghi release manifest
+   - deploy same label to staging then production
+   - write release manifest
 
 6. Refresh
-   - canary trước
-   - kiểm tra health/config behavior
-   - broadcast phần còn lại
+   - canary first
+   - verify health/config behavior
+   - broadcast remaining instances
 
 7. Close release
-   - ghi revision thực tế và actor
-   - lưu kết quả kiểm tra
+   - record actual revision and actor
+   - archive check results
 ```
 
-Pipeline nên dừng trước bước refresh nếu các Config Server replica trả revision khác nhau hoặc không đúng SHA dự kiến. Việc phát sự kiện refresh khi backend chưa nhất quán có thể khiến các client cùng label nhưng nhận nội dung khác nhau.
+The pipeline should halt before the refresh step if Config Server replicas return different revisions or do not match the expected SHA. Broadcasting refresh events while the backend is inconsistent can leave clients on the same label receiving different contents.
 
-## 18. Những điểm cần ghi nhớ
+## 18. Key takeaways
 
-- Commit SHA xác định nội dung; branch là pointer có thể di chuyển; tag chỉ bất biến khi repository bảo vệ quyền sửa/xóa.
-- Config Server nhận label để chọn branch, tag hoặc commit trong Git backend.
-- Config Client có thể ghim label bằng `spring.cloud.config.label`.
-- Environment response có `label` và `version`; kiểm tra cả hai để biết revision thực tế.
-- Tạo tag sau khi commit đã review và CI đạt; không force-update tag release.
-- Promote cùng tag/commit qua staging và production để giảm khác biệt giữa môi trường.
-- Với nhiều repository, release manifest cần ghi revision và thứ tự từng nguồn.
-- Xác minh từng Config Server replica trước khi refresh client.
-- Rollback bằng label/revision đã biết; giữ lại lịch sử tag và commit để audit.
-- Bảo vệ Git, tag, key giải mã và secret độc lập; revision có thể truy vết không thay thế bảo mật.
+- A commit SHA identifies exact content; a branch is a movable pointer; a tag is immutable only when the repository protects modification/deletion rights.
+- Config Server uses labels to select branches, tags, or commits in the Git backend.
+- Config Client can pin a label via `spring.cloud.config.label`.
+- The Environment response includes `label` and `version`; check both to confirm the actual revision.
+- Create tags after commits are reviewed and CI passes; never force-update release tags.
+- Promote the same tag/commit through staging and production to minimize environment drift.
+- With multiple repositories, the release manifest must record the revision and order of each source.
+- Verify every Config Server replica before refreshing clients.
+- Roll back using a known label/revision; retain tag and commit history for auditing.
+- Protect Git, tags, decryption keys, and secrets independently; traceable revisions do not replace security controls.
 
-Phát hành cấu hình bằng commit hoặc tag có thể truy vết giúp mỗi lần refresh gắn với một bộ dữ liệu xác định. Khi kết hợp review, CI, tag protection, kiểm tra Environment version, release manifest và rollback có kiểm soát, nhóm có thể giải thích chính xác cấu hình nào đã chạy trên từng ứng dụng và khôi phục về một revision đã được xác minh.
+Releasing configuration via traceable commits or tags ties every refresh to a deterministic dataset. Combined with reviews, CI, tag protection, Environment version verification, release manifests, and controlled rollbacks, teams can explain exactly which configuration ran on each application and restore to a verified revision.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
 - [Spring Cloud Config – Client](https://docs.spring.io/spring-cloud-config/reference/client.html)

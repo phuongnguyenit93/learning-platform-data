@@ -1,33 +1,33 @@
-# Chọn metric tổng hợp cho domain event
+# Choosing Aggregate Metrics for Domain Events
 
-Trong một ứng dụng Spring Boot theo kiến trúc mô-đun, **domain event** giúp các application module trao đổi thông tin mà không cần gọi trực tiếp vào phần triển khai của nhau. Ví dụ, module `orders` phát `OrderPlaced`, module `inventory` giữ hàng, rồi module `notifications` gửi thông báo. Khi hệ thống chạy thật, câu hỏi vận hành không chỉ là “đã phát bao nhiêu sự kiện?” mà còn là “có bao nhiêu sự kiện xử lý thành công, mất bao lâu, bị thử lại mấy lần và còn tồn bao nhiêu?”.
+In a modular Spring Boot application, **domain events** allow application modules to exchange information without calling directly into each other's implementation details. For example, the `orders` module publishes `OrderPlaced`, the `inventory` module reserves stock, and the `notifications` module sends a notice. When the system runs in production, the operational questions are not just "how many events were published?" but also "how many events were processed successfully, how long did they take, how many times were they retried, and how many are still pending?".
 
-Bài **Chọn metric tổng hợp cho domain event** thuộc chương **Thiết kế thực tế** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Phạm vi là dùng Spring Modulith để xác minh ranh giới application module, sinh module graph và quan sát tương tác giữa các phần của ứng dụng Spring Boot bằng Actuator, event metrics, tracing và context propagation. Chúng ta thiết kế bộ chỉ số cho event theo nghiệp vụ, chọn chiều tổng hợp ít nhãn, viết ví dụ với Micrometer, xây dựng truy vấn dashboard và kiểm tra ý nghĩa của số liệu khi listener bất đồng bộ hoặc xử lý lại.
+The lesson **Choosing Aggregate Metrics for Domain Events** belongs to the **Practical Design** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. The scope covers using Spring Modulith to verify application module boundaries, generate the module graph, and observe interactions across parts of a Spring Boot application using Actuator, event metrics, tracing, and context propagation. We design a business-aligned set of event metrics, choose low-cardinality aggregation dimensions, write examples with Micrometer, build dashboard queries, and verify the meaning of the numbers when listeners are asynchronous or retried.
 
-> Các tên package, event, metric, biểu đồ và địa chỉ trong bài là ví dụ. Spring Modulith có thể cung cấp event publication metrics và observability riêng tùy phiên bản, dependency và registry. Mã minh họa tạo **custom metrics có tên do ứng dụng quản lý** để giải thích thiết kế; không khẳng định chúng đã có sẵn trong mọi phiên bản Spring Modulith.
+> Package, event, metric, chart, and address names in this lesson are illustrative examples. Spring Modulith may provide its own event publication metrics and observability depending on version, dependencies, and registry. The example code creates **custom metrics with application-managed names** to explain the design; do not assume those names exist out of the box in every Spring Modulith version.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả các giai đoạn của một domain event và xác định thời điểm đo ở mỗi giai đoạn.
-2. Phân biệt số lần **gọi publish**, số publication được ghi bền vững, số lần **thử xử lý**, số lần thành công và số event nghiệp vụ duy nhất hoàn tất.
-3. Chọn Counter, Timer, Gauge, histogram và các nhãn theo nhu cầu giám sát thực tế.
-4. Tránh làm tăng cardinality của metrics bằng cách gắn `orderId`, `eventId`, user ID hay trace ID thành tag.
-5. Tạo metric có thể tổng hợp theo `source_module`, `consumer_module`, `event_type` và `outcome` mà không làm mất ý nghĩa nghiệp vụ.
-6. Viết PromQL cho throughput, tỷ lệ lỗi theo lần thử, phân phối thời gian xử lý và backlog; tránh lỗi khi traffic thấp hoặc thiếu sample.
-7. Đối chiếu bộ metric với module graph, Actuator, trace và hành vi listener để biết dashboard phản ánh đúng hệ thống.
+1. Describe the stages of a domain event and identify what to measure at each stage.
+2. Distinguish **publish call** counts, durably recorded publications, **handling attempts**, successful executions, and unique completed business events.
+3. Choose Counters, Timers, Gauges, histograms, and labels based on real monitoring needs.
+4. Avoid metric cardinality explosion caused by attaching `orderId`, `eventId`, user IDs, or trace IDs as tags.
+5. Create metrics that aggregate cleanly by `source_module`, `consumer_module`, `event_type`, and `outcome` without losing business meaning.
+6. Write PromQL queries for throughput, attempt failure ratio, processing duration distribution, and backlog; avoid pitfalls under low traffic or missing samples.
+7. Cross-check metrics against the module graph, Actuator, traces, and listener behavior to confirm the dashboard accurately reflects the system.
 
-## 2. Mô hình nghiệp vụ dùng xuyên suốt
+## 2. Running Business Model
 
-Giả sử ứng dụng `com.example.shop` có các application module:
+Suppose the `com.example.shop` application has the following application modules:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── orders/
 │   ├── OrderPlaced.java                # public domain event
-│   ├── OrderOperations.java            # API công khai
+│   ├── OrderOperations.java            # public API
 │   └── internal/
 │       └── OrderService.java
 ├── inventory/
@@ -38,12 +38,12 @@ com.example.shop
 │   └── internal/
 │       └── OrderNotificationListener.java
 └── observability/
-    ├── DomainEventMetrics.java         # API quan sát dùng chung
+    ├── DomainEventMetrics.java         # shared observability API
     └── internal/
-        └── ...                         # nếu có triển khai bổ sung
+        └── ...                         # additional implementation if any
 ```
 
-Khi đặt hàng, `orders` phát `OrderPlaced`. Có hai listener độc lập: `inventory` giữ hàng và `notifications` gửi email. Sau này ứng dụng có thể bổ sung `PaymentCaptured` hoặc `ShipmentDispatched`.
+When an order is placed, `orders` publishes `OrderPlaced`. There are two independent listeners: `inventory` reserves stock and `notifications` sends an email. Later, the application might add `PaymentCaptured` or `ShipmentDispatched`.
 
 ```mermaid
 flowchart LR
@@ -54,158 +54,158 @@ flowchart LR
     I -. "attempt/outcome/duration" .-> M
     N -. "attempt/outcome/duration" .-> M
     M --> B["Metrics backend<br/>Prometheus / OTLP"]
-    B --> D["Dashboard và cảnh báo"]
+    B --> D["Dashboards and alerts"]
 ```
 
-**Câu hỏi thiết kế:** nếu một event `OrderPlaced` được gửi tới hai listener, inventory xử lý một lần thành công nhưng notifications lỗi một lần rồi retry thành công, hệ thống phải báo cáo gì?
+**Design question:** if a single `OrderPlaced` event is dispatched to two listeners, `inventory` succeeds on its first attempt, while `notifications` fails once and then succeeds on retry, what must the system report?
 
-- **Một lần gọi publish** từ `orders`.
-- **Hai consumer khác nhau** được dự kiến xử lý.
-- **Ba lần thử xử lý** nếu notifications thử hai lần và inventory một lần.
-- **Hai lượt xử lý thành công theo consumer** nếu cả hai hoàn tất.
-- **Một lần thử thất bại** ở notifications, dù nghiệp vụ cuối cùng thành công.
+- **One publish call** from `orders`.
+- **Two distinct consumers** expected to handle the event.
+- **Three handling attempts** if `notifications` tried twice and `inventory` tried once.
+- **Two successful per-consumer executions** once both finish.
+- **One failed attempt** in `notifications`, even though the business outcome ultimately succeeded.
 
-Không thể dùng một bộ đếm duy nhất để trả lời đồng thời năm điều trên. Các metric phải được định nghĩa gắn với **đơn vị đếm**, **điểm quan sát** và **chiều tổng hợp**.
+A single counter cannot answer all five questions at once. Metrics must be defined in terms of **counting unit**, **observation point**, and **aggregation dimensions**.
 
-## 3. Domain event đi qua những trạng thái nào?
+## 3. What States Does a Domain Event Pass Through?
 
-Một luồng event có thể gồm các giai đoạn sau:
+An event flow can pass through the following stages:
 
 ```mermaid
 flowchart TD
-    A["Nghiệp vụ tạo event"] --> B["Gọi publishEvent"]
-    B --> C{"Cơ chế publication<br/>được cấu hình"}
-    C --> D["Dispatch in-process"]
-    C --> E["Lưu publication để có thể replay<br/>nếu dùng Event Publication Registry"]
-    D --> F["Listener nhận một attempt"]
+    A["Business logic creates event"] --> B["Call publishEvent"]
+    B --> C{"Configured<br/>publication mechanism"}
+    C --> D["In-process dispatch"]
+    C --> E["Persist publication for replay<br/>if using Event Publication Registry"]
+    D --> F["Listener receives an attempt"]
     E --> F
-    F --> G{"Xử lý thành công?"}
-    G -- "Có" --> H["Consumer hoàn tất"]
-    G -- "Không" --> I["Ghi thất bại / retry hoặc xử lý thủ công"]
+    F --> G{"Succeeded?"}
+    G -- "Yes" --> H["Consumer completes"]
+    G -- "No" --> I["Record failure / retry or manual handling"]
     I --> F
 ```
 
-Không phải mọi ứng dụng Spring Modulith đều bật registry lưu publication; ví dụ luồng đồng bộ chỉ dùng Spring Application Events có thể không có dữ liệu “outstanding publications”. Khi dùng **Spring Modulith Event Publication Registry**, cần cài đặt và cấu hình cơ chế ghi nhận tương thích; chức năng này khác với việc publish vào một broker ngoài như Kafka hoặc RabbitMQ.
+Not every Spring Modulith application enables a durable publication registry; for example, synchronous flows using only standard Spring Application Events will not have "outstanding publications" data. When using the **Spring Modulith Event Publication Registry**, you must install and configure a compatible persistence mechanism; this capability is distinct from publishing to an external broker such as Kafka or RabbitMQ.
 
-Bảng phân biệt **đơn vị đếm**:
+Comparison table of **counting units**:
 
-| Cột mốc | Đơn vị nên đếm | Ý nghĩa chính xác |
+| Milestone | Unit to Count | Exact Meaning |
 |---|---|---|
-| Lời gọi publisher thành công ở API | *publish call* | Method publish trả về mà không ném lỗi; chưa mặc nhiên chứng minh transaction đã commit |
-| Publication được ghi bền vững | *durable publication* | Bản ghi publication tồn tại theo cơ chế lưu trữ đã chọn |
-| Một listener được gọi | *handling attempt* | Có một lần chạy handler, gồm cả retry |
-| Handler hoàn tất không lỗi | *successful attempt* | Một lần thử thành công, có thể là thử lại |
-| Handler ném lỗi | *failed attempt* | Một lần thử thất bại, chưa chắc là thất bại cuối cùng của event |
-| Publication hoàn tất theo consumer | *completed publication* | Theo trạng thái của registry/handler đã xác minh |
-| Publication chưa hoàn tất | *outstanding publication* | Công việc chưa được đánh dấu hoàn tất tại thời điểm đo |
-| Event nghiệp vụ duy nhất đã xử lý | *unique business event* | Chỉ đếm một lần cho mỗi event/consumer theo cơ chế idempotency hoặc dữ liệu nghiệp vụ |
+| Publisher call succeeds at the API | *publish call* | The publish method returned without throwing an exception; does not implicitly prove the transaction committed |
+| Publication persisted durably | *durable publication* | A publication record exists in the chosen persistence store |
+| A listener is invoked | *handling attempt* | One execution of the handler, including retries |
+| Handler finishes without error | *successful attempt* | One successful execution, possibly a retry |
+| Handler throws an error | *failed attempt* | One failed execution, not necessarily the final outcome of the event |
+| Publication completes per consumer | *completed publication* | According to the verified registry/handler state |
+| Publication not yet completed | *outstanding publication* | Work not yet marked completed at the moment of measurement |
+| Unique business event processed | *unique business event* | Counted only once per event/consumer via idempotency or business state |
 
-**Điểm cốt lõi:** **thành công của một attempt không nhất thiết bằng một event nghiệp vụ duy nhất hoàn tất**. Với retry, crash hoặc redelivery, cùng event có thể được xử lý nhiều lần. Nếu dashboard hiển thị “số đơn hàng đã xử lý”, phải lấy từ trạng thái nghiệp vụ hoặc logic deduplication đáng tin cậy, không cộng thô số callback listener.
+**Core insight:** **the success of an attempt does not necessarily equal one unique business event completed**. With retries, crashes, or redelivery, the same event can be processed multiple times. If a dashboard shows "number of orders processed," pull it from business state or reliable deduplication logic, not by summing raw listener callbacks.
 
-## 4. Chọn nhóm metric tổng hợp theo câu hỏi vận hành
+## 4. Select Aggregate Metric Groups by Operational Question
 
-Một bộ metric nhỏ, có ý nghĩa rõ thường hiệu quả hơn hàng chục meter không rõ đơn vị.
+A small set of metrics with clear semantics is far more effective than dozens of meters with ambiguous units.
 
-| Câu hỏi | Metric logic đề xuất | Loại | Chiều tổng hợp phù hợp |
+| Question | Proposed Logical Metric | Type | Appropriate Aggregation Dimensions |
 |---|---|---|---|
-| Ứng dụng gọi publisher bao nhiêu lần? | `business.domain.events.publish.calls` | Counter | `source_module`, `event_type` |
-| Listener thử xử lý bao nhiêu lần và ra sao? | `business.domain.events.handler.attempts` | Counter | `consumer_module`, `event_type`, `outcome` |
-| Mỗi lần handler mất bao lâu? | `business.domain.events.handler.duration` | Timer | `consumer_module`, `event_type`, có thể có `outcome` |
-| Còn bao nhiêu publication chưa hoàn tất? | `business.domain.events.outstanding` | Gauge | `consumer_module`, `event_type` nếu dữ liệu nguồn hỗ trợ |
-| Publication lâu nhất đã chờ bao lâu? | `business.domain.events.oldest.age` | Gauge (thời gian) | Module/consumer hoặc toàn ứng dụng |
-| Có bao nhiêu sự kiện nghiệp vụ đã hoàn tất thật? | Chỉ số nghiệp vụ từ nguồn trạng thái | Counter hoặc phép tính từ dữ liệu nghiệp vụ | Theo hợp đồng dữ liệu; phải deduplicate |
+| How often does the app call the publisher? | `business.domain.events.publish.calls` | Counter | `source_module`, `event_type` |
+| How many times do listeners attempt processing and with what result? | `business.domain.events.handler.attempts` | Counter | `consumer_module`, `event_type`, `outcome` |
+| How long does each handler attempt take? | `business.domain.events.handler.duration` | Timer | `consumer_module`, `event_type`, optionally `outcome` |
+| How many publications are still incomplete? | `business.domain.events.outstanding` | Gauge | `consumer_module`, `event_type` if the data source supports it |
+| How long has the oldest publication been waiting? | `business.domain.events.oldest.age` | Gauge (duration) | Module/consumer or whole application |
+| How many business events actually completed? | Business metric from state source | Counter or query over business data | Per data contract; must be deduplicated |
 
-Đây là **tên custom metric minh họa**. Nếu dự án đã dùng metric do Spring Modulith phát, nên kiểm tra tên/ý nghĩa/labels thực tế trước khi tự tạo một meter trùng semantics. Hai bộ đếm có tên khác nhau nhưng cùng đếm một lần publish dễ khiến dashboard cộng đôi.
+These are **illustrative custom metric names**. If your project already uses metrics emitted by Spring Modulith, inspect their actual names, meanings, and labels before creating a meter with overlapping semantics. Having two differently named counters both counting a single publish call easily causes dashboards to double-count.
 
-### 4.1. Các metric tối thiểu nên chọn
+### 4.1. Minimal Metrics to Start With
 
-Đối với một ứng dụng chưa có nhu cầu phân tích sâu, có thể bắt đầu với:
+For an application without deep analytics needs yet, you can start with:
 
-1. `handler.attempts` theo `outcome` để biết mức lỗi và tần suất retry.
-2. `handler.duration` để biết thời gian xử lý và độ trễ mỗi attempt.
-3. `outstanding` hoặc một chỉ số công việc tồn khác có nguồn dữ liệu tin cậy nếu sử dụng xử lý bền vững.
-4. `publish.calls` nếu cần đánh giá lượng phát hoặc phát hiện gián đoạn luồng sự kiện.
+1. `handler.attempts` by `outcome` to track error rates and retry frequency.
+2. `handler.duration` to track processing time and per-attempt latency.
+3. `outstanding` or another pending-work indicator backed by a reliable data source if using durable event handling.
+4. `publish.calls` if you need to measure emission volume or detect interruptions in the event stream.
 
-Khi không có publication registry, **đừng dựng gauge `outstanding` bằng dữ liệu giả hoặc lấy `published - successes`**: một event có nhiều consumer, retry và transaction khác nhau sẽ làm phép trừ này sai. Thay vào đó, ghi “không hỗ trợ đo tồn đọng theo publication” và thiết kế nguồn dữ liệu phù hợp trước.
+Without a publication registry, **do not fabricate an `outstanding` gauge using fake data or `published - successes`**: multiple consumers per event, retries, and separate transactions make that subtraction wrong. Instead, explicitly note "publication backlog measurement not supported" and design the backing data source first.
 
-### 4.2. Phân biệt Counter, Timer và Gauge
+### 4.2. Distinguish Counter, Timer, and Gauge
 
-**Counter** chỉ tăng theo thời gian. Nó thích hợp để tính rate/increase cho publish calls, handler attempts hoặc lỗi. Restart có thể làm giá trị counter reset; khi dùng Prometheus, `rate()` và `increase()` xử lý counter reset tốt hơn lấy hiệu hai điểm bằng tay.
+A **Counter** only increases monotonically over time. It is suited for computing rates/increases of publish calls, handler attempts, or errors. Restarts can reset counter values; in Prometheus, `rate()` and `increase()` handle counter resets better than manually subtracting two data points.
 
-**Timer** đo phân phối thời lượng của operation. Micrometer thường thu count và total time; histogram có thể được bật nếu cần P95/P99. Timer không cho biết số publication đang tồn.
+A **Timer** measures the duration distribution of an operation. Micrometer typically records count and total time; histograms can be enabled if P95/P99 is needed. A Timer does not report how many publications are currently pending.
 
-**Gauge** mô tả trạng thái tại một thời điểm, như số publication chưa hoàn tất hoặc tuổi của bản ghi lâu nhất. Gauge phải được cập nhật từ nguồn trạng thái thực và có thể thiếu nếu nguồn không sẵn sàng; không coi giá trị 0 trong mọi trường hợp là hệ thống khỏe.
+A **Gauge** reflects state at a point in time, such as the number of incomplete publications or the age of the oldest record. A Gauge must be backed by a real state source and may be absent if that source is unavailable; do not interpret `0` in all cases as a healthy system.
 
-**Long-task timer** có thể hữu ích cho tác vụ đang chạy lâu, nhưng cần thiết kế vòng đời bắt đầu/kết thúc rõ ràng. Nó không tự thay thế gauge của publication đang chờ trong registry.
+A **Long-task timer** can help for long-running tasks, but requires a clearly designed start/stop lifecycle. It does not automatically replace a gauge of queued publications in a registry.
 
-## 5. Quy định metric contract trước khi viết code
+## 5. Define the Metric Contract Before Writing Code
 
-Với mỗi metric, nên có một hợp đồng quan sát (*metric contract*) ngắn:
+Each metric should have a brief observability contract (*metric contract*):
 
-| Thuộc tính | Ví dụ cho handler attempts |
+| Property | Example for Handler Attempts |
 |---|---|
-| Tên logic | `business.domain.events.handler.attempts` |
-| Loại | Monotonic Counter |
-| Điểm tăng | Sau khi một lần thực thi handler trả về hoặc ném lỗi |
-| Đơn vị | Lần thử xử lý |
+| Logical name | `business.domain.events.handler.attempts` |
+| Type | Monotonic Counter |
+| Increment point | After a single handler execution returns or throws an error |
+| Unit | Handling attempts |
 | Tags | `consumer_module`, `event_type`, `outcome` |
-| Giá trị của outcome | Chỉ `success` hoặc `failure`; thống nhất từ điển |
-| Không bao gồm | Event ID, order ID, exception message, request ID |
-| Kiểu phép tính | `rate()` / `increase()`, tỷ lệ failure theo attempts |
-| Giới hạn | Có thể đếm nhiều lần cùng event khi retry |
-| Chủ sở hữu | Nhóm phụ trách observability và module consumer |
-| Kiểm chứng | Integration test có một success và một failure case |
+| Allowed `outcome` values | Only `success` or `failure`; standardized vocabulary |
+| Excluded | Event ID, order ID, exception message, request ID |
+| Calculation style | `rate()` / `increase()`, failure ratio over attempts |
+| Limitation | May count the same event multiple times on retry |
+| Owner | Observability team and consumer module team |
+| Verification | Integration test covering one success and one failure case |
 
-Hợp đồng phải giải thích **một đơn vị tăng tương ứng hành động nào**. Tên `events.successful` nếu không nói rõ “một callback chạy xong” hay “một event nghiệp vụ đã hoàn tất duy nhất” là mơ hồ. Tên metric và mô tả càng rõ, dashboard càng ít suy diễn sai.
+The contract must clarify **what action corresponds to an increment of one unit**. A metric named `events.successful` without stating whether it means "one callback finished" or "one unique business event completed" is ambiguous. Clearer metric names and descriptions reduce misinterpretation on dashboards.
 
-Đơn vị thời gian cũng cần khai báo, ví dụ Timer Micrometer thường được backend Prometheus thể hiện dưới đơn vị seconds. Đừng đặt tiêu đề panel “milliseconds” rồi vẽ một series seconds mà không chuyển đổi.
+Time units must also be stated; for example, Micrometer Timers are typically exposed by Prometheus backends in seconds. Never title a panel "milliseconds" and plot a seconds series without conversion.
 
-## 6. Chọn nhãn: chiều phân tích hữu ích và cardinality
+## 6. Choosing Labels: Useful Dimensions and Cardinality
 
-Các chiều thường có giá trị nhất cho domain event là:
+The most valuable dimensions for domain events are typically:
 
-| Tag | Ví dụ | Lý do dùng |
+| Tag | Example | Reason to Use |
 |---|---|---|
-| `source_module` | `orders` | Biết module phát sự kiện |
-| `consumer_module` | `inventory` | Biết module xử lý sự kiện |
-| `event_type` | `order_placed` | Phân biệt loại sự kiện hữu hạn |
-| `outcome` | `success` / `failure` | Tính tỷ lệ thất bại theo attempts |
-| `application` hoặc `service` | `shop-api` | Phân biệt ứng dụng hoặc tiến trình khi nhiều service cùng dùng backend |
-| `environment` | `prod` | Tách môi trường khi pipeline đã chuẩn hóa nhãn |
+| `source_module` | `orders` | Identifies the module publishing the event |
+| `consumer_module` | `inventory` | Identifies the module handling the event |
+| `event_type` | `order_placed` | Distinguishes bounded event types |
+| `outcome` | `success` / `failure` | Computes failure ratio over attempts |
+| `application` or `service` | `shop-api` | Distinguishes apps/processes sharing a backend |
+| `environment` | `prod` | Separates environments when labels are standardized in the pipeline |
 
-Không bắt buộc mọi metric đều có đủ các nhãn trên. Publisher không cần `consumer_module` vì một event có thể có nhiều consumer; handler attempt nên có `consumer_module` nhưng không mặc nhiên biết chính xác source module nếu cùng event type có nhiều nguồn.
+Not every metric needs all of these tags. The publisher does not need `consumer_module` because one event can have multiple consumers; a handler attempt should include `consumer_module` but does not automatically know the exact source module if multiple modules can emit the same event type.
 
-**Không dùng high-cardinality tags** cho metrics:
+**Never use high-cardinality tags** in metrics:
 
 - `eventId`, `orderId`, `customerId`, `userId`, `traceId`, `spanId`.
-- URL chứa ID cụ thể, email, số điện thoại, exception message hoặc stack trace.
-- Giá trị động lấy trực tiếp từ payload không có danh sách cho phép.
+- URLs containing specific IDs, emails, phone numbers, exception messages, or stack traces.
+- Dynamic values copied directly from payloads without an allowlist.
 
-Để tra cứu một event cụ thể, dùng log hoặc trace được bảo vệ có **correlation ID** phù hợp. Metric tổng hợp nhằm trả lời xu hướng; nó không phải kho lưu lịch sử từng giao dịch.
+To look up a specific event, use access-controlled logs or traces with an appropriate **correlation ID**. Aggregate metrics answer trend questions; they are not a per-transaction history store.
 
-### 6.1. Ước lượng cardinality
+### 6.1. Estimating Cardinality
 
-Giả sử có 4 consumer modules, 8 event types và 2 outcomes. Chỉ riêng tổ hợp nhãn có tối đa:
+Suppose there are 4 consumer modules, 8 event types, and 2 outcomes. That tag combination alone yields at most:
 
 \[
 4 \times 8 \times 2 = 64
 \]
 
-series cho một metric, nếu mọi tổ hợp đều xuất hiện. Khi thêm 3 môi trường và 10 instances, cận trên thành:
+series for a single metric if every combination occurs. Adding 3 environments and 10 instances raises the upper bound to:
 
 \[
 64 \times 3 \times 10 = 1\,920
 \]
 
-Nếu thêm `orderId` với hàng triệu giá trị, số series có thể tăng vượt khả năng lưu trữ. Cần rà soát cả nhãn do target/exporter thêm như `job`, `instance`, `pod`, `region`; việc chỉ xem tags khai báo trong code là chưa đủ.
+Adding `orderId` with millions of values can push series counts past storage limits. Also review tags added by targets/exporters such as `job`, `instance`, `pod`, and `region`; inspecting only tags declared in code is not enough.
 
-**Quy tắc:** giữ danh sách giá trị tag cố định hoặc có giới hạn biết trước, công bố chuẩn tên module/event/outcome và có budget cho số series. Tránh gộp các lỗi thành tag `exceptionMessage`; dùng outcome `failure`, còn nguyên nhân chi tiết nằm trong log/trace.
+**Rule:** keep tag value sets fixed or tightly bounded, publish naming standards for modules/events/outcomes, and maintain a series budget. Avoid turning errors into an `exceptionMessage` tag; use outcome `failure` and keep detailed causes in logs/traces.
 
-### 6.2. Đặt tên event type nhất quán
+### 6.2. Consistent Event Type Naming
 
-Có thể chuẩn hóa event type ở dạng hữu hạn như `order_placed`, `payment_captured`, `shipment_dispatched`. Đừng lấy trực tiếp `event.getClass().getName()` làm nhãn ở mọi môi trường nếu tên class/package có thể đổi liên tục do refactor. Nếu vẫn dùng tên class, quy định migration metric schema khi refactor.
+You can normalize event types into a bounded vocabulary such as `order_placed`, `payment_captured`, `shipment_dispatched`. Avoid using `event.getClass().getName()` directly as a tag across environments if refactoring frequently renames classes or packages. If class names are still used, define a metric schema migration plan for refactors.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.shop.observability;
@@ -226,13 +226,13 @@ public enum EventKind {
 }
 ```
 
-Một enum quản lý tập nhãn giúp kiểm soát cardinality, nhưng không thay thế review contract khi có event type mới.
+An enum managing the tag set helps control cardinality, though it does not replace contract reviews when introducing new event types.
 
-## 7. Cài đặt metric wrapper bằng Micrometer
+## 7. Implementing a Metric Wrapper with Micrometer
 
-Ta dùng Micrometer để tạo **custom metrics** có thể đo độc lập với các meter mà Spring Modulith phát sinh tự động. Các ví dụ Java sau đặt trong ứng dụng Spring Boot có dependency Micrometer tương thích.
+We use Micrometer to build **custom metrics** that can be measured independently of meters automatically emitted by Spring Modulith. The following Java examples belong in a Spring Boot application with a compatible Micrometer dependency.
 
-### 7.1. API ghi nhận publish call và handler attempt
+### 7.1. API for Recording Publish Calls and Handler Attempts
 
 ```java
 package com.example.shop.observability;
@@ -252,8 +252,8 @@ public class DomainEventMetrics {
     }
 
     /**
-     * Đếm lời gọi publishEvent đã trả về không lỗi.
-     * KHÔNG khẳng định transaction đã commit.
+     * Counts publishEvent calls that returned without error.
+     * Does NOT guarantee the transaction has committed.
      */
     public void publishCall(String sourceModule, EventKind kind) {
         Counter.builder("business.domain.events.publish.calls")
@@ -265,8 +265,8 @@ public class DomainEventMetrics {
     }
 
     /**
-     * Đo đúng một handling attempt. Nếu handler thất bại,
-     * ném lại exception để cơ chế retry/registry xử lý.
+     * Measures exactly one handling attempt. If the handler fails,
+     * rethrows the exception so retry/registry mechanisms can handle it.
      */
     public void observeHandling(
             String consumerModule,
@@ -303,13 +303,13 @@ public class DomainEventMetrics {
 }
 ```
 
-**Ý nghĩa:** mỗi lần `observeHandling(…)` được gọi sẽ tạo đúng một điểm ghi nhận attempts và duration. Nếu `handler.run()` thất bại, exception vẫn lan ra ngoài, giúp hệ thống transaction/retry nhận được lỗi. Nếu có retry, số attempts tăng tương ứng số lần listener chạy, đây là hành vi có chủ đích của metric.
+**Meaning:** each call to `observeHandling(…)` records exactly one attempt count and duration. If `handler.run()` fails, the exception still propagates outward so transaction/retry mechanisms receive the failure. On retry, attempt counts increase with each listener execution—this is the intended behavior of the metric.
 
-Code minh họa chủ động **không** ghi event ID vào tags. Trong ứng dụng thực tế, cần tránh instrument cùng một handler ở nhiều tầng hoặc vừa dùng custom counter vừa cộng counter tự động Spring Modulith như thể đó là một metric duy nhất. Nên có một nơi chịu trách nhiệm chuẩn hóa tên metric và ý nghĩa.
+The example intentionally **does not** attach event IDs to tags. In a real application, avoid instrumenting the same handler at multiple layers or summing custom counters together with Spring Modulith's automatic counters as if they were one metric. Designate a single owner responsible for standardizing metric names and semantics.
 
-### 7.2. Dùng ở module phát sự kiện
+### 7.2. Using It in the Publishing Module
 
-Đặt event type trong API của `orders` để những module khác được phép tham chiếu:
+Place the event type in the `orders` API so other modules are permitted to reference it:
 
 ```java
 // File: com/example/shop/orders/OrderPlaced.java
@@ -321,7 +321,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, Instant occurredAt) {}
 ```
 
-Service phát event:
+Event-publishing service:
 
 ```java
 // File: com/example/shop/orders/internal/OrderService.java
@@ -352,7 +352,7 @@ public class OrderService {
     @Transactional
     public UUID placeOrder() {
         UUID id = UUID.randomUUID();
-        // Minh họa: thực tế phải validate và lưu đơn hàng.
+        // Illustrative: real code must validate and persist the order.
         publisher.publishEvent(new OrderPlaced(id, Instant.now()));
         metrics.publishCall("orders", EventKind.ORDER_PLACED);
         return id;
@@ -360,13 +360,13 @@ public class OrderService {
 }
 ```
 
-**Ranh giới phép đo:** khi `publishEvent(…)` trả về, counter tăng; transaction chứa `placeOrder()` vẫn có thể rollback sau đó. Do đó tên metric là **publish calls**, không phải “committed events” hoặc “successfully delivered events”.
+**Measurement boundary:** when `publishEvent(…)` returns, the counter increments; the transaction enclosing `placeOrder()` can still roll back afterward. Therefore, the metric is named **publish calls**, not "committed events" or "successfully delivered events."
 
-Nếu cần đếm số event đã được commit/ghi publication bền vững, hãy lấy dữ liệu từ **transaction boundary hoặc publication repository** với ngữ nghĩa được kiểm chứng. Chuyển thời điểm increment counter bằng cảm tính không bảo đảm tính atomic giữa database và metrics registry.
+If you need to count committed events or durably stored publications, derive the data from **transaction completion boundaries or a publication repository** with verified semantics. Guessing when to increment a counter does not make an in-memory registry atomic with a database transaction.
 
-### 7.3. Dùng ở module consumer
+### 7.3. Using It in a Consumer Module
 
-Ví dụ listener ở module `notifications`:
+Example listener in the `notifications` module:
 
 ```java
 // File: com/example/shop/notifications/internal/OrderNotificationListener.java
@@ -402,19 +402,19 @@ class OrderNotificationListener {
 }
 ```
 
-`NotificationService` là application service minh họa mà người học tự triển khai. Annotation `@ApplicationModuleListener` của Spring Modulith dành cho listener kiểu transactional event, thường được xử lý bất đồng bộ theo cấu hình framework; hãy đối chiếu dependency, cơ chế dispatch và transaction thực tế của phiên bản đang dùng. Khi bật **Event Publication Registry**, việc ghi nhận và resubmit publication cần tích hợp registry hỗ trợ; annotation riêng lẻ không thay thế thiết lập lưu trữ/recovery.
+`NotificationService` is an illustrative application service implemented by the developer. Spring Modulith's `@ApplicationModuleListener` annotation targets transactional event listeners, typically executed asynchronously depending on framework configuration; verify dependencies, dispatch behavior, and transactions in your exact version. When enabling the **Event Publication Registry**, persistence and publication resubmission require supporting registry integration; the annotation alone does not configure storage/recovery.
 
-**Một lần xử lý thành công** ở ví dụ chỉ có nghĩa `notificationService.sendForOrder(…)` trả về không ném lỗi. Nếu service gửi mail qua API ngoài, cần quyết định rõ “thành công” là **đã chấp nhận request**, **đã gửi cho nhà cung cấp**, hay **người nhận đã nhận thư**. Metric không thể tự biết kết quả cuối cùng của bên thứ ba.
+**One successful execution** in the example only means `notificationService.sendForOrder(…)` returned without throwing an exception. If the service sends mail via an external API, decide explicitly whether "success" means **request accepted**, **handed off to provider**, or **delivered to recipient**. A metric cannot infer third-party final outcomes on its own.
 
-### 7.4. Đặt metric wrapper ở module riêng có phù hợp không?
+### 7.4. Is Putting the Metric Wrapper in Its Own Module Appropriate?
 
-Trong ví dụ, `DomainEventMetrics` nằm ở base package `com.example.shop.observability`, được các module khác gọi qua API công khai. `ApplicationModules.verify()` nên được chạy để bảo đảm mọi phụ thuộc đều hợp lệ.
+In the example, `DomainEventMetrics` sits in the base package `com.example.shop.observability` and is called by other modules through its public API. Run `ApplicationModules.verify()` to confirm all dependencies are valid.
 
-Nếu tổ chức không muốn có application module quan sát dùng chung, có thể dùng Micrometer trực tiếp trong từng module và chuẩn hóa metrics bằng thư viện hoặc convention thống nhất. Dù chọn cách nào, cần tránh tạo vòng dependency `orders → observability → orders`: lớp instrumentation nên biết **tên event/module**, không phụ thuộc vào logic nghiệp vụ của các module phát sự kiện.
+If your organization prefers not to have a shared observability application module, each module can use Micrometer directly while standardizing metrics via a library or shared conventions. Either way, avoid creating a cyclic dependency `orders → observability → orders`: the instrumentation layer should know **event/module names**, not depend on the business logic of event-publishing modules.
 
-## 8. Kiểm tra ranh giới module và tài liệu bằng Spring Modulith
+## 8. Verify Module Boundaries and Documentation with Spring Modulith
 
-Metric theo module chỉ có ý nghĩa nếu tên và ranh giới module nhất quán giữa code, cấu hình và runtime. Kiểm tra trong test:
+Per-module metrics are only meaningful if module names and boundaries stay consistent across code, configuration, and runtime. Verify in tests:
 
 ```java
 package com.example.shop;
@@ -431,7 +431,7 @@ class ArchitectureTests {
 }
 ```
 
-Dùng `Documenter` để sinh module graph/canvas:
+Use `Documenter` to generate the module graph and canvases:
 
 ```java
 package com.example.shop;
@@ -457,34 +457,34 @@ class DocumentationTests {
 }
 ```
 
-Sau khi sinh tài liệu, kiểm xem `orders` công bố loại event nào, `notifications`/`inventory` phụ thuộc API nào và module nào đang chịu trách nhiệm listener. Module graph là đồ thị **phụ thuộc tĩnh**, không phải bản đồ số event đã xử lý trong một phút. Sự kiện được công bố trong code nhưng chưa phát khi chạy thì metric throughput có thể bằng không.
+After generating the documentation, check which event types `orders` publishes, which APIs `notifications`/`inventory` depend on, and which modules own which listeners. The module graph is a **static dependency graph**, not a map of events processed per minute. An event declared in code that is never emitted at runtime will naturally have zero throughput.
 
-Ở runtime, Spring Modulith Actuator có thể cung cấp `/actuator/modulith` khi có dependency và exposure tương ứng. Endpoint này giúp đối chiếu tên/base package của module với convention metric, nhưng **không** tự xác nhận số event đã xử lý:
+At runtime, Spring Modulith Actuator can expose `/actuator/modulith` when the corresponding dependency and exposure config are present. This endpoint helps cross-check module names/base packages against metric conventions, though it does **not** confirm how many events were handled:
 
 ```bash
-# Chỉ từ môi trường đã được cấp quyền:
+# Only from an authorized environment:
 curl --fail --silent http://127.0.0.1:8080/actuator/modulith
 ```
 
-Nếu module identifiers hoặc tên event đổi khi refactor, phải cập nhật **metric contract, dashboard variables và alert selectors** có liên quan. Không đổi nhãn tùy tiện khiến số liệu trước/sau nâng cấp bị trộn với nhau.
+If module identifiers or event names change during refactoring, update the **metric contract, dashboard variables, and alert selectors** together. Avoid silent tag renames that mix pre-upgrade and post-upgrade data.
 
-## 9. Metric có sẵn của Spring Modulith: dùng hay tạo mới?
+## 9. Spring Modulith's Built-In Metrics: Use or Build New?
 
-Spring Modulith có các tính năng observability cho module interaction và event publication, thường dựa trên Micrometer. Tùy phiên bản và thư viện kích hoạt, có thể gặp các meter về event publication với tên logic như `module.events.published` hoặc các biến thể có thông tin module/loại event.
+Spring Modulith provides observability features for module interactions and event publications, typically built on Micrometer. Depending on version and active libraries, you may see event publication meters with logical names like `module.events.published` or variants containing module/event-type details.
 
-**Quy trình lựa chọn:**
+**Selection workflow:**
 
-1. Kiểm dependency observability đang sử dụng và metric names thực sự được đăng ký trong `MeterRegistry`.
-2. Xem cách framework định nghĩa một “publication”: lời gọi publisher, event được gửi vào listener hay publication registry; đọc tài liệu của **phiên bản đang dùng**.
-3. Kiểm nhãn hiện có (module identifier, event type, outcome nếu được hỗ trợ), khả năng tổng hợp và giới hạn cardinality.
-4. Nếu metric tích hợp đã trả lời chính xác câu hỏi, ưu tiên dùng metric đó và xây dashboard trên hợp đồng được xác minh.
-5. Nếu thiếu nghiệp vụ như “notification attempts failed” hoặc “oldest unfinished publication”, bổ sung custom metrics **đúng phần thiếu**, với tên không gây nhầm nghĩa.
+1. Inspect active observability dependencies and the exact metric names registered in `MeterRegistry`.
+2. Check how your framework version defines a "publication": publisher call, listener invocation, or publication registry; read the docs for your **exact version**.
+3. Inspect available tags (module identifier, event type, outcome if supported), aggregation capabilities, and cardinality limits.
+4. If a built-in metric already answers the question accurately, prefer using it and build dashboards on the verified contract.
+5. If business signals are missing—such as "failed notification attempts" or "oldest unfinished publication"—add custom metrics **only for the missing piece**, using unambiguous names.
 
-Một số tên metric do Micrometer xuất sang Prometheus có thể được chuẩn hóa từ dấu chấm sang gạch dưới và thêm hậu tố theo loại meter. Không hard-code việc `business.domain.events.handler.attempts` nhất định xuất ra tên nào mà chưa đọc scrape/backend. Ví dụ truy vấn ở phần sau sử dụng tên đã **giả định được xác nhận** trong một pipeline Prometheus mẫu.
+Metric names exported by Micrometer to Prometheus may be normalized from dots to underscores and given meter-type suffixes. Do not hardcode what `business.domain.events.handler.attempts` exports as without inspecting actual scrape/backend output. Queries in later sections use names **assumed to be verified** in a sample Prometheus pipeline.
 
-## 10. Cấu hình xuất và đọc metrics
+## 10. Configure Metric Export and Inspection
 
-Một ứng dụng Spring Boot có thể dùng Spring Boot Actuator và Prometheus registry để trình bày metrics qua HTTP, với cấu hình lab:
+A Spring Boot application can use Spring Boot Actuator and the Prometheus registry to expose metrics over HTTP with a lab configuration:
 
 ```yaml
 spring:
@@ -498,22 +498,22 @@ management:
         include: health,info,metrics,prometheus,modulith
 ```
 
-Cấu hình exposure không tự cài Actuator, Prometheus registry hay Spring Modulith Actuator. Cần dependency đúng với Spring Boot/Spring Modulith trong dự án. Endpoint `modulith` và `prometheus` chỉ khả dụng khi tính năng tương ứng hiện diện và được phép expose.
+Exposure settings alone do not install Actuator, the Prometheus registry, or Spring Modulith Actuator. Include the matching Spring Boot/Spring Modulith dependencies in your project. The `modulith` and `prometheus` endpoints are only available when their underlying modules are present and permitted for exposure.
 
-Kiểm meter đang có:
+Inspect available meters:
 
 ```bash
 curl --fail --silent http://127.0.0.1:8080/actuator/metrics
 
-# Sau khi có thao tác nghiệp vụ tạo metric:
+# After triggering a business action that emits metrics:
 curl --fail --silent http://127.0.0.1:8080/actuator/prometheus
 ```
 
-Môi trường production cần quản lý authentication, network access và quyền của endpoint; ví dụ dùng `127.0.0.1` dành cho kiểm tra tại máy/container được phép. Khi sử dụng OTLP/collector, đường metrics có thể khác với Prometheus scrape, nhưng **ngữ nghĩa của metric và labels phải được giữ nhất quán** trong backend đích.
+Production environments must enforce authentication, network access controls, and endpoint permissions; the `127.0.0.1` example is intended for authorized local/container verification. When using OTLP/collector pipelines, the transport differs from Prometheus scraping, but **metric and label semantics must remain consistent** in the target backend.
 
-### 10.1. Tên biểu diễn trong Prometheus
+### 10.1. Prometheus Representation Names
 
-Giả sử backend đã xác nhận những metric names và nhãn ví dụ:
+Suppose the backend confirms the following example metric names and labels:
 
 ```text
 business_domain_events_publish_calls_total{
@@ -533,15 +533,15 @@ business_domain_events_handler_duration_seconds_count{...}
 business_domain_events_handler_duration_seconds_sum{...}
 ```
 
-Chúng thể hiện cách Prometheus thường đặt tên cho Micrometer Counter/Timer. Tên và labels cụ thể phải được kiểm trong output thực tế; nhãn `application` chẳng hạn **không tự xuất hiện** nếu chưa được cấu hình thêm ở registry, exporter hoặc pipeline.
+These illustrate how Prometheus typically names Micrometer Counters/Timers. Exact names and labels must be verified against actual output; for instance, an `application` label **does not appear automatically** unless added via registry common tags, exporter, or pipeline configuration.
 
-Với Timer đã bật histogram phù hợp, backend có thể có thêm series `business_domain_events_handler_duration_seconds_bucket`. Nếu không bật histogram, không thể yêu cầu P95 đáng tin cậy từ bucket không tồn tại.
+For Timers with histograms enabled, the backend can also include `business_domain_events_handler_duration_seconds_bucket` series. Without histograms enabled, you cannot compute reliable P95 values from nonexistent buckets.
 
-## 11. Thiết kế PromQL từ metric contract
+## 11. Design PromQL Queries from the Metric Contract
 
-Các truy vấn dưới đây **giả định** backend Prometheus có tên metric trong phần 10. Không nên áp dụng nguyên xi khi metric backend dùng schema khác.
+The queries below **assume** the Prometheus backend uses the metric names from Section 10. Do not apply them verbatim if your backend uses a different schema.
 
-### 11.1. Throughput gọi publish theo module nguồn
+### 11.1. Publish-Call Throughput by Source Module
 
 ```promql
 sum by (source_module, event_type) (
@@ -549,9 +549,9 @@ sum by (source_module, event_type) (
 )
 ```
 
-Đơn vị là **lời gọi publish trên giây**. Nó không chứng minh những event tương ứng đã được commit, tới từng consumer hay xử lý thành công.
+The unit is **publish calls per second**. It does not prove those events committed, reached every consumer, or processed successfully.
 
-Nếu muốn tổng số publish calls trong một giờ:
+To estimate total publish calls over one hour:
 
 ```promql
 sum by (source_module, event_type) (
@@ -559,9 +559,9 @@ sum by (source_module, event_type) (
 )
 ```
 
-Khi traffic thưa, `increase()` là phép ước tính từ các sample trong range chứ không phải con số kiểm toán chính xác tuyệt đối. Có thể hiển thị số thực do nội suy/ngoại suy. Đối soát số event chính xác theo transaction nên dùng nguồn dữ liệu nghiệp vụ/registry phù hợp.
+Under sparse traffic, `increase()` estimates from samples within the range rather than providing an exact audit count; it can return fractional values due to interpolation/extrapolation. For exact transaction-level event reconciliation, query the appropriate business data source or registry.
 
-### 11.2. Handling attempts theo kết quả
+### 11.2. Handling Attempts by Outcome
 
 ```promql
 sum by (consumer_module, event_type, outcome) (
@@ -569,9 +569,9 @@ sum by (consumer_module, event_type, outcome) (
 )
 ```
 
-Một biểu đồ stacked với `outcome="success"` và `outcome="failure"` cho thấy mức độ thất bại theo lần thử. Nếu event được retry, cả hai nhóm có thể tăng cho cùng một event.
+A stacked chart splitting `outcome="success"` and `outcome="failure"` reveals failure levels per attempt. If an event is retried, both series can increment for the same event.
 
-### 11.3. Tỷ lệ thất bại theo handling attempt
+### 11.3. Failure Ratio per Handling Attempt
 
 ```promql
 100 *
@@ -587,13 +587,13 @@ sum by (consumer_module, event_type) (
 )
 ```
 
-Đây là **failure-attempt ratio**, không phải tỷ lệ “đơn hàng thất bại vĩnh viễn”. Với retry, một event cuối cùng thành công vẫn đã tạo failure attempt. Khi mẫu ít hoặc không có traffic, mẫu số có thể bằng 0/không tồn tại khiến kết quả rỗng hoặc không xác định; dashboard phải hiển thị **No traffic/Insufficient data** thay vì tự biến thành 0% thành công tuyệt đối.
+This is the **failure-attempt ratio**, not the "permanently failed orders" rate. With retries, an event that ultimately succeeds still contributed a failed attempt. When samples are sparse or traffic is zero, the denominator may be 0 or absent, yielding empty or undefined results; dashboards should display **No traffic / Insufficient data** rather than turning it into an absolute 0% failure or 100% success indicator.
 
-Khi vẽ chart, dùng phần trăm và chỉ tính ratio khi đủ lượng attempts để tránh cảnh báo giả.
+When charting, display percentages and compute the ratio only when attempt volume is sufficient to avoid false alarms.
 
-### 11.4. Thời gian xử lý trung bình theo consumer
+### 11.4. Average Handling Duration by Consumer
 
-Với Timer xuất ra count và sum:
+With a Timer exporting count and sum:
 
 ```promql
 sum by (consumer_module, event_type) (
@@ -606,11 +606,11 @@ sum by (consumer_module, event_type) (
 )
 ```
 
-Đơn vị là **seconds/attempt**. Không nhầm với thời gian **từ khi event phát cho tới khi mọi consumer hoàn tất**. Để đo end-to-end latency cần timestamp/event lifecycle phù hợp, có thể qua registry hoặc trạng thái nghiệp vụ đã xác minh, đặc biệt khi có queue/retry.
+The unit is **seconds per attempt**. Do not confuse this with the duration **from when the event was published until all consumers finished**. Measuring end-to-end latency requires appropriate timestamps/event lifecycle tracking, such as via a verified registry or business state, especially when queues or retries exist.
 
-### 11.5. P95 thời gian attempt
+### 11.5. P95 Attempt Duration
 
-Chỉ dùng khi đã bật và kiểm được histogram buckets:
+Use only after enabling and verifying histogram buckets:
 
 ```promql
 histogram_quantile(
@@ -621,11 +621,11 @@ histogram_quantile(
 )
 ```
 
-Nếu không có buckets hoặc backend không hỗ trợ kiểu histogram phù hợp, dùng latency trung bình và count; không giả định bất kỳ Timer nào cũng tự có P95. Để báo cáo P95 cộng gộp trên nhiều instances, cần **histogram có buckets nhất quán**. Không cộng trực tiếp các percentile đã tính riêng ở từng instance.
+If buckets are missing or the backend does not support the required histogram type, rely on average latency and count; never assume every Timer automatically exposes P95. To compute aggregated P95 across multiple instances, you need **histograms with consistent bucket boundaries**. Never sum or average pre-computed per-instance percentiles.
 
-### 11.6. Backlog và tuổi bản ghi tồn đọng
+### 11.6. Backlog and Age of Outstanding Records
 
-Nếu hệ thống có gauge được ghi từ publication registry/repository với tên đã thỏa thuận:
+If the system exposes gauges populated from a publication registry/repository with agreed names:
 
 ```promql
 sum by (consumer_module) (
@@ -633,9 +633,9 @@ sum by (consumer_module) (
 )
 ```
 
-Đơn vị là **publication chưa hoàn tất tại thời điểm đo**. Nếu một publication được gắn cho nhiều consumer thì hệ thống có thể lưu nhiều bản ghi; tổng này đếm công việc theo consumer, không phải số domain event duy nhất.
+The unit is **incomplete publications at measurement time**. If one publication targets multiple consumers, the system may store multiple records; this sum counts per-consumer work items, not unique domain events.
 
-Để quan sát sự kiện lâu nhất đang tồn (giả định gauge có đơn vị seconds):
+To inspect the oldest waiting event (assuming the gauge is in seconds):
 
 ```promql
 max by (consumer_module) (
@@ -643,29 +643,29 @@ max by (consumer_module) (
 )
 ```
 
-Không suy backlog bằng `publish_calls - success_attempts` vì hai bộ đếm khác đơn vị. Nếu cần backlog thật, xác định trạng thái chưa hoàn tất từ registry/broker hoặc hàng đợi. Cấu hình và API cụ thể phụ thuộc loại persistence hoặc event infrastructure.
+Do not infer backlog using `publish_calls - success_attempts`, because the two counters have different units. For real backlog visibility, measure incomplete state directly from the registry, broker, or queue. Exact configuration and APIs depend on the persistence or event infrastructure used.
 
-## 12. Histogram, SLA và cảnh báo
+## 12. Histograms, SLAs, and Alerting
 
-### 12.1. Đo độ trễ theo đúng định nghĩa
+### 12.1. Measure Latency According to the Right Definition
 
-Có ít nhất ba kiểu latency khác nhau:
+There are at least three distinct latency types:
 
-| Metric latency | Bắt đầu | Kết thúc | Dùng để quyết định |
+| Latency Metric | Start | End | Decision Supported |
 |---|---|---|---|
-| Handler execution | Khi attempt bắt đầu | Khi attempt trả về/ném lỗi | Handler chạy nhanh hay chậm |
-| Publication-to-first-attempt | Khi event sẵn sàng xử lý | Khi consumer bắt đầu | Có queueing/delay không |
-| Publication-to-completion | Khi publication hợp lệ được tạo | Khi consumer thực sự hoàn tất | Thỏa SLA end-to-end không |
+| Handler execution | When attempt begins | When attempt returns/throws | Whether the handler itself is fast or slow |
+| Publication-to-first-attempt | When event is ready for processing | When consumer begins | Whether queueing/dispatch delay exists |
+| Publication-to-completion | When valid publication is created | When consumer actually finishes | Whether end-to-end SLA is met |
 
-Handler duration có thể rất thấp nhưng event phải chờ 20 phút mới được xử lý, khiến khách hàng vẫn thấy chậm. Chỉ nhìn P95 duration của handler sẽ bỏ sót backlog/queueing.
+Handler duration can be very low while an event sits queued for 20 minutes before running, leaving customers waiting. Looking only at handler P95 duration misses backlog and queueing delays.
 
-Nếu đo end-to-end từ `Instant occurredAt` trong payload, đồng hồ giữa các tiến trình và thời điểm phát sự kiện phải được chuẩn hóa; cần xác định đó là “thời điểm nghiệp vụ xảy ra”, “thời điểm commit” hay “thời điểm gửi”. Tùy hệ thống, các mốc này cách nhau đáng kể.
+If measuring end-to-end latency from `Instant occurredAt` in the payload, clocks across processes and event-creation timing must be aligned; clarify whether the timestamp marks "when the business action occurred," "commit time," or "dispatch time." Depending on the system, those instants can differ significantly.
 
-### 12.2. Khi nào bật histogram?
+### 12.2. When to Enable Histograms?
 
-Bật histogram khi cần phân tích P95/P99 hoặc bucket-based SLO và backend có thể xử lý số series tăng lên. Không bật histogram cho mọi nhãn một cách mặc định: số bucket nhân với tổ hợp labels, có thể làm chi phí lưu trữ tăng mạnh.
+Enable histograms when you need P95/P99 analysis or bucket-based SLOs and your backend can absorb the extra series count. Do not turn on histograms across every label combination by default: bucket counts multiply across label combinations and can sharply inflate storage costs.
 
-Trong mã Micrometer, có thể khai báo histogram cho Timer đo một attempt:
+In Micrometer code, you can configure a histogram on the attempt Timer:
 
 ```java
 Timer.builder("business.domain.events.handler.duration")
@@ -676,23 +676,23 @@ Timer.builder("business.domain.events.handler.duration")
     .register(registry);
 ```
 
-Đây là đoạn rút gọn thể hiện cấu hình meter; dự án thật phải đặt nhất quán với đoạn `Timer.Sample.stop(…)` và kiểm format histogram sau export. Nếu có nhiều consumer/event types, nên thử nghiệm chi phí cardinality trước khi bật rộng.
+This is a condensed snippet showing meter configuration; in a real project, keep it consistent with `Timer.Sample.stop(…)` and inspect the exported histogram format. If you have many consumers/event types, benchmark cardinality cost before rolling histograms out broadly.
 
-### 12.3. Cảnh báo theo tác động nghiệp vụ
+### 12.3. Alerting on Business Impact
 
-Một tập cảnh báo ví dụ:
+An example alert set:
 
-- **Attempt failure cao** liên tục, đồng thời có đủ lưu lượng: điều tra consumer, dependency ngoài hoặc lỗi payload.
-- **Backlog hoặc tuổi tồn đọng tăng** qua nhiều kỳ: nguy cơ không đạt thời gian hoàn tất sự kiện.
-- **Không có event trong thời gian đáng lẽ có lưu lượng**: có thể publisher ngừng chạy hoặc mất telemetry; so với tín hiệu request/đơn hàng.
-- **Handler duration P95 vượt ngưỡng** trong khoảng đủ mẫu: kiểm database, network, thread pool hoặc downstream.
-- **Telemetry mất tín hiệu**: có dấu hiệu request/transaction nhưng metric instruments không được export, scrape target down hoặc collector lỗi.
+- **Sustained high attempt failures** with sufficient traffic: investigate the consumer, external dependencies, or payload errors.
+- **Growing backlog or oldest pending age** over multiple intervals: risk of missing event completion SLAs.
+- **Zero events during periods when traffic is expected**: the publisher may have stalled or telemetry may be lost; cross-check against request/order signals.
+- **Handler P95 duration exceeds threshold** with sufficient samples: check database, network, thread pools, or downstream services.
+- **Missing telemetry signal**: request/transaction activity exists, yet metric instruments are not being exported, scrape targets are down, or the collector is failing.
 
-Không đặt một ngưỡng toàn cục cho mọi event type. `OrderPlaced` được xử lý gần tức thì có SLA khác `MonthlyInvoiceGenerated` chạy theo lịch. Ngưỡng và cửa sổ đánh giá phải dựa vào hành vi nghiệp vụ, tần suất và dung lượng của từng luồng.
+Do not set a single global threshold for all event types. `OrderPlaced` processed near real time has a different SLA than `MonthlyInvoiceGenerated` running on a schedule. Thresholds and evaluation windows must reflect each flow's business behavior, frequency, and volume.
 
-## 13. Metric và tracing bổ sung cho nhau thế nào?
+## 13. How Do Metrics and Tracing Complement Each Other?
 
-**Metrics trả lời “bao nhiêu, nhanh hay chậm, lỗi ở mức nào?”; tracing trả lời “một yêu cầu hoặc publication cụ thể đi qua những bước nào?”** Cả hai đều quan trọng khi kiểm chứng kiến trúc mô-đun vận hành thật.
+**Metrics answer "how many, how fast or slow, and at what error rate?"; tracing answers "which steps did a specific request or publication go through?"** Both are essential when validating a modular architecture in production.
 
 ```mermaid
 sequenceDiagram
@@ -711,11 +711,11 @@ sequenceDiagram
     N-->>B: span / correlation info
 ```
 
-Khi xem dashboard có tỷ lệ lỗi tăng, dùng trace/log để xác định consumer nào, dependency nào hoặc retry nào có vấn đề. Ngược lại, một trace đơn lẻ không cho thấy tình trạng toàn bộ hệ thống nếu sampling thấp.
+When a dashboard shows rising error rates, use traces and logs to pinpoint which consumer, dependency, or retry is failing. Conversely, a single trace cannot show whole-system health when sampling is low.
 
-### 13.1. Context propagation cho event bất đồng bộ
+### 13.1. Context Propagation for Asynchronous Events
 
-Nếu listener chuyển sang thread khác, trace context có thể không được tiếp nối khi executor không có cơ chế propagation phù hợp. Spring Framework có `ContextPropagatingTaskDecorator` ở các phiên bản hỗ trợ, ví dụ:
+If a listener switches to another thread, trace context may break unless the executor uses a compatible propagation mechanism. Spring Framework provides `ContextPropagatingTaskDecorator` in supported versions, for example:
 
 ```java
 package com.example.shop.config;
@@ -742,23 +742,23 @@ class AsyncExecutionConfiguration {
 }
 ```
 
-Đoạn trên **chỉ khai báo executor**. Cần bảo đảm listener/dispatcher thực sự dùng executor này, có Micrometer Context Propagation/Tracing và exporter cần thiết. Với Spring Modulith event publication/replay hoặc broker ngoài tiến trình, phải kiểm cách truyền context trên từng chặng; chỉ dùng TaskDecorator trong một JVM không thể tự truyền trace context qua broker.
+The snippet above **only declares the executor**. Ensure the listener/dispatcher actually uses this executor, and that Micrometer Context Propagation/Tracing and the required exporter are present. For Spring Modulith event publication/replay or external out-of-process brokers, verify context propagation across each hop; a `TaskDecorator` inside one JVM cannot carry trace context across an external broker on its own.
 
-Metric Counter không cần mang trace ID thành label. Có thể đưa correlation ID vào log/trace theo chính sách bảo mật, còn metrics giữ nhãn hữu hạn. Nếu dùng exemplar liên kết metric tới trace, cấu hình exemplar phải do registry/backend hỗ trợ; không tự tạo tag `traceId` để mô phỏng exemplar.
+Counter metrics must not carry trace IDs as labels. You can place correlation IDs in logs/traces under security policies while keeping metric labels bounded. If using exemplars to link metrics to traces, exemplar support must be provided by your registry/backend; never invent a `traceId` tag to fake exemplars.
 
-### 13.2. Dùng Actuator để phân biệt lỗi metric và lỗi module
+### 13.2. Using Actuator to Separate Metric Bugs from Module Bugs
 
-- `/actuator/modulith`: xác minh mô hình module hiện được phát hiện.
-- `/actuator/metrics`: kiểm tên meter đã đăng ký và số liệu cục bộ.
-- `/actuator/prometheus`: kiểm metrics được xuất ở dạng scrape khi registry phù hợp.
-- Backend metrics query: xác nhận scrape/exporter đã đưa dữ liệu tới nơi lưu.
-- Trace backend: xác nhận spans, module attributes và context propagation.
+- `/actuator/modulith`: verify the currently discovered module model.
+- `/actuator/metrics`: inspect registered meter names and local values.
+- `/actuator/prometheus`: verify scraped metric output when using the Prometheus registry.
+- Backend metrics query: confirm scraping/export delivered data to storage.
+- Trace backend: verify spans, module attributes, and context propagation.
 
-Nếu module có mặt trong Actuator nhưng không có event metrics, hãy hỏi event có phát thật không và instrumentation đã được bật chưa. Nếu metric hiện ở JVM nhưng không có trên dashboard, điều tra export, data source, labels, time range trước khi sửa module graph.
+If a module appears in Actuator but has no event metrics, ask whether events were actually published and whether instrumentation is enabled. If metrics appear in the JVM but are missing on dashboards, check export, data source, labels, and time range before modifying the module graph.
 
-## 14. Kiểm thử metric bằng case có kết quả đã biết
+## 14. Testing Metrics with Known Outcomes
 
-Một kiểm thử đơn vị cho wrapper có thể dùng `SimpleMeterRegistry` của Micrometer để minh họa ý nghĩa của attempts:
+A unit test for the wrapper can use Micrometer's `SimpleMeterRegistry` to verify attempt semantics:
 
 ```java
 package com.example.shop.observability;
@@ -782,7 +782,7 @@ class DomainEventMetricsTests {
                         "notifications", EventKind.ORDER_PLACED,
                         () -> { throw new IllegalStateException("failed"); });
             } catch (IllegalStateException expected) {
-                // Một failure attempt vẫn phải được ghi nhận.
+                // A failed attempt must still be recorded.
             }
 
             double success = registry
@@ -808,172 +808,172 @@ class DomainEventMetricsTests {
 }
 ```
 
-Test này xác minh semantics của custom counter trong Java. Nó **không thay thế** integration test của Spring Modulith event listener, transaction boundary hoặc pipeline xuất metrics. Với deployment thực, nên kiểm một luồng event thành công và một luồng lỗi/retry, rồi đọc meter sau lần chạy.
+This test verifies the custom counter's Java semantics. It **does not replace** integration tests for Spring Modulith event listeners, transaction boundaries, or the metrics export pipeline. In a real deployment, test at least one successful event flow and one failure/retry flow, then inspect the meters after execution.
 
-### 14.1. Bộ kiểm thử tích hợp nên có
+### 14.1. Recommended Integration Test Suite
 
-| Test | Kết quả mong đợi | Điều chưa chứng minh |
+| Test | Expected Result | What It Does Not Yet Prove |
 |---|---|---|
-| Publish một event, một consumer thành công | Publish calls +1, success attempts +1 | Transaction đã commit nếu chỉ đo lời gọi |
-| Consumer ném exception | Failure attempts +1, exception vẫn được lan truyền | Publication cuối cùng đã thất bại |
-| Retry một lần rồi thành công | Failure attempts +1, success attempts +1 | Event nghiệp vụ chỉ tác động một lần nếu chưa có idempotency |
-| Hai consumers cho một event | Mỗi consumer có metric attempts riêng | Tổng attempts bằng số unique events |
-| Listener chạy async | Span/correlation theo cơ chế tracing được cấu hình | Counter tự tạo liên kết trace context |
-| Publication chưa hoàn tất | Gauge backlog phản ánh trạng thái registry | Có thể khôi phục nếu chưa kiểm recovery |
-| Scrape/export | Backend có tên metric và labels đã định nghĩa | Dashboard tự động đúng query |
-| Dashboard | Panel hiện với data source/time range/labels đúng | Tất cả event nghiệp vụ đã được xử lý thành công |
+| Publish one event, one consumer succeeds | Publish calls +1, success attempts +1 | That the transaction committed if only measuring the call |
+| Consumer throws exception | Failure attempts +1, exception still propagates | That the publication permanently failed |
+| Retry once then succeed | Failure attempts +1, success attempts +1 | That the business event took effect only once if idempotency is absent |
+| Two consumers for one event | Each consumer has its own attempt metrics | That total attempts equal unique event count |
+| Listener runs async | Spans/correlation follow configured tracing setup | That a counter creates trace context links |
+| Incomplete publication | Backlog gauge reflects registry state | That recovery works if recovery wasn't tested |
+| Scrape/export | Backend contains defined metric names and labels | That dashboards automatically query them correctly |
+| Dashboard | Panels render with right data source/time range/labels | That all business events succeeded |
 
-Nếu test tích hợp có Event Publication Registry, phải thiết lập cơ chế persistence phù hợp với môi trường test và kiểm trạng thái của publication **qua API/repository thực**. Không dùng bảng cứng hay tên field đoán từ phiên bản khác.
+If integration tests involve the Event Publication Registry, configure test-appropriate persistence and assert publication status **through real APIs/repositories**. Do not hardcode table names or field names guessed from another version.
 
-## 15. Trường hợp thực tế: một event, nhiều listener và retry
+## 15. Worked Case: One Event, Multiple Listeners, and Retries
 
-Xét tình huống trong 15 phút:
+Consider a 15-minute window:
 
-- `orders` gọi publish `OrderPlaced` **100 lần**.
-- `inventory` xử lý 100 attempts và đều thành công.
-- `notifications` nhận 100 event: 90 thành công ở lần đầu, 10 thất bại ở lần đầu; sau đó 8 trong số 10 được retry thành công, 2 vẫn đang chờ.
-- Giả sử mỗi lần retry được ghi là một handling attempt mới và không có sự kiện phát lại nào khác.
+- `orders` calls publish `OrderPlaced` **100 times**.
+- `inventory` processes 100 attempts and all succeed.
+- `notifications` receives 100 events: 90 succeed on the first attempt, 10 fail on the first attempt; later, 8 of those 10 succeed on retry, and 2 remain pending.
+- Assume each retry is recorded as a new handling attempt and no other events are re-emitted.
 
-Từ các giả thiết đó, tính được:
+From these assumptions, we get:
 
 | Metric | inventory | notifications |
 |---|---:|---:|
 | Handler attempts | 100 | 108 |
 | Success attempts | 100 | 98 |
 | Failure attempts | 0 | 10 |
-| Failure-attempt ratio | 0% | Khoảng 9,26% |
-| Publication chưa hoàn tất theo consumer (giả định có registry) | 0 | 2 |
+| Failure-attempt ratio | 0% | ~9.26% |
+| Incomplete publications per consumer (assuming registry) | 0 | 2 |
 
-Cách tính notifications: 90 successful first attempts + 10 failed first attempts + 8 successful retries = **108 attempts**. Success attempts = 90 + 8 = **98**. Failure ratio = 10 / 108 ≈ **9,26%**.
+Calculation for `notifications`: 90 successful first attempts + 10 failed first attempts + 8 successful retries = **108 attempts**. Success attempts = 90 + 8 = **98**. Failure ratio = 10 / 108 ≈ **9.26%**.
 
-Cũng phải hiểu:
+Also note:
 
-- Publish calls chỉ là **100**, không phải 208 hay 108.
-- Tổng attempts của cả hai consumers là **208**, lớn hơn số event.
-- Notifications có **98 event đã xử lý thành công** trong giả thiết retry/idempotency đơn giản này, nhưng không phải lúc nào cộng số success attempts cũng cho số unique business events. Nếu một event được xử lý lại thành công lần hai, metric attempts sẽ đếm thêm.
-- Hai publication còn tồn không thể suy chính xác bằng phép trừ từ publish calls/attempts trong tình huống tổng quát. Bảng chỉ dùng số tồn đọng vì giả thiết registry đang lưu theo consumer.
+- Publish calls total **100**, not 208 or 108.
+- Total attempts across both consumers is **208**, exceeding the event count.
+- `notifications` has **98 successfully handled events** under this simple retry/idempotency assumption, but summing success attempts does not always equal unique business events. If an event is re-processed successfully a second time, attempt metrics count it again.
+- The 2 remaining pending publications cannot be accurately derived by subtracting publish calls/attempts in general. The table lists pending counts only because the scenario assumes a per-consumer registry.
 
-**Chọn dashboard hợp lý:** biểu đồ attempts và outcome để đánh giá chất lượng xử lý; panel backlog/oldest pending để biết công việc còn tồn; biểu đồ duration để biết hiệu năng handler. Nếu ban quản lý muốn “bao nhiêu đơn hàng đã được giao”, phải dùng nguồn trạng thái giao hàng thay vì một attempt counter.
+**Choose sensible dashboard panels:** attempt and outcome charts to assess processing quality; backlog/oldest-pending panels to see remaining work; duration charts to track handler performance. If management asks "how many orders were delivered," read delivery state rather than an attempt counter.
 
-## 16. Thiết kế dashboard thực dụng
+## 16. Pragmatic Dashboard Design
 
-Một dashboard cho domain event có thể chia thành các vùng, nhưng luôn giữ một **cách lọc nhất quán** theo application, environment, module và event type nếu backend có các labels tương ứng.
+A domain event dashboard can be organized into zones while maintaining **consistent filtering** by application, environment, module, and event type if the backend carries those labels.
 
-| Vùng dashboard | Chỉ số | Câu hỏi hỗ trợ |
+| Dashboard Zone | Signals | Question Supported |
 |---|---|---|
-| Tổng quan | Publish-call throughput, handling-attempt throughput | Có lưu lượng event và consumer đang chạy không? |
-| Chất lượng xử lý | Failure-attempt ratio theo consumer và event type | Consumer nào lỗi nhiều, lỗi có đang tăng không? |
-| Hiệu năng | Handler duration P50/P95 khi có histogram, throughput | Nơi nào chậm và chậm theo tải hay bản thân handler? |
-| Tồn đọng | Outstanding publications, oldest pending age (nếu có nguồn) | Event có bị kẹt, có nguy cơ trễ SLA không? |
-| Điều tra | Liên kết trace/log theo consumer/module | Tại sao một nhóm attempts thất bại? |
-| Sức khỏe telemetry | Scrape/OTLP exporter/collector errors, series count | Có phải mất quan sát thay vì mất nghiệp vụ không? |
+| Overview | Publish-call throughput, handling-attempt throughput | Is there event traffic and are consumers running? |
+| Processing quality | Failure-attempt ratio by consumer and event type | Which consumer is failing most, and are errors rising? |
+| Performance | Handler duration P50/P95 (if histogram enabled), throughput | Where is latency occurring, and is it load-driven or handler-driven? |
+| Backlog | Outstanding publications, oldest pending age (if backed by source) | Are events stuck or risking SLA breaches? |
+| Investigation | Links to traces/logs filtered by consumer/module | Why did a group of attempts fail? |
+| Telemetry health | Scrape/OTLP exporter/collector errors, series count | Are we losing visibility rather than business traffic? |
 
-### 16.1. Kiểm tra No data và traffic thấp
+### 16.1. Checking "No Data" and Low Traffic
 
-Một panel trống có thể do nhiều lý do:
+An empty panel can have several causes:
 
-1. Không có event nào phát trong cửa sổ đang xem.
-2. Counter mới xuất hiện có quá ít sample để `rate()` tính.
-3. Tên metric sau xuất khác tên logic Micrometer.
-4. Selector dùng `module="orders"` trong khi backend chỉ có `source_module="orders"`.
-5. Data source, tenant hoặc environment không đúng.
-6. Collector/registry không xuất signal đó.
-7. Query histogram dùng `_bucket` nhưng chưa bật histogram.
+1. No events were published in the selected time window.
+2. A newly created counter has too few samples for `rate()` to compute.
+3. The exported metric name differs from the Micrometer logical name.
+4. The selector filters `module="orders"` while the backend uses `source_module="orders"`.
+5. Wrong data source, tenant, or environment.
+6. The collector/registry is not exporting that signal.
+7. A histogram query references `_bucket`, but histograms are not enabled.
 
-Vì vậy, khi panel rỗng, bắt đầu bằng **query thô không có selector tùy chọn** trong đúng backend, kiểm thời gian và nhãn thật, rồi thêm từng điều kiện. Đừng mặc định No data nghĩa là mọi nghiệp vụ đều thành công và không còn sự kiện.
+Therefore, when a panel is empty, start with a **raw query without optional label selectors** in the right backend, verify the time range and actual labels, then add filters incrementally. Never assume "No data" means every business flow succeeded with zero pending events.
 
-### 16.2. Quy định tên và nhãn theo phiên bản
+### 16.2. Versioning Names and Labels
 
-Khi đổi package module, tên event, framework hoặc exporter, cần so:
+When renaming module packages, event names, framework versions, or exporters, compare:
 
-- Module IDs trong `ApplicationModules`/Actuator và module graph.
-- Tên metric logic ở `MeterRegistry`.
-- Tên metric/nhãn đã được xuất ở backend.
-- Query, variables và alerts đang dùng những tên đó.
-- Contract về đơn vị, outcome và event type.
+- Module IDs in `ApplicationModules`/Actuator and the module graph.
+- Logical metric names in `MeterRegistry`.
+- Exported metric names/labels in the backend.
+- Queries, dashboard variables, and alerts referencing those names.
+- Contracts for units, outcomes, and event types.
 
-Nếu một metric schema phải đổi, lựa chọn chiến lược migration: panel chấp nhận cả hai schema trong cửa sổ chuyển đổi, hoặc version hóa tên metric và triển khai dashboard mới có kiểm soát. Tránh rename ngầm khiến lịch sử bị đứt khó phát hiện.
+If a metric schema must change, choose a migration strategy: let panels accept both schemas during a transition window, or version the metric name and roll out updated dashboards deliberately. Avoid silent renames that break historical continuity unnoticed.
 
-## 17. Event semantics, transaction và tính đúng của số liệu
+## 17. Event Semantics, Transactions, and Metric Accuracy
 
-### 17.1. Transaction commit
+### 17.1. Transaction Commit
 
-Trong đoạn `OrderService`, publish xảy ra bên trong `@Transactional`. Spring transaction có thể commit sau khi method hoàn tất. Nếu metric tăng trước commit mà transaction rollback, metric vẫn tăng. Đây không nhất thiết là bug nếu metric được đặt tên “publish calls”; nó trở thành bug khi dashboard diễn giải thành “đơn hàng được lưu thành công”.
+In `OrderService`, publishing occurs inside `@Transactional`. A Spring transaction may commit after the method returns. If a counter increments before commit and the transaction rolls back, the metric still increments. This is not necessarily a bug if the metric is named "publish calls"; it becomes a bug when a dashboard interprets it as "orders successfully saved."
 
-Để có một chỉ số sau commit với ý nghĩa nghiêm ngặt, có thể thiết kế theo các cơ chế nhận biết transaction completion hoặc lấy dữ liệu từ trạng thái đã commit. Không có cơ chế biến một Micrometer counter trong bộ nhớ thành thao tác atomic với database transaction.
+For a strict post-commit metric, design around transaction-completion hooks or read from committed state. There is no mechanism that makes an in-memory Micrometer counter atomic with a database transaction.
 
-### 17.2. Retry, idempotency và mất event
+### 17.2. Retries, Idempotency, and Lost Events
 
-Khi retry, cùng event có thể được xử lý nhiều lần. Cần bảo đảm consumer xử lý idempotent hoặc có cơ chế deduplication thích hợp theo nghiệp vụ. Mức metric tổng hợp nên tách:
+During retries, the same event may run multiple times. Ensure consumers are idempotent or implement business-appropriate deduplication. At the aggregate metric level, keep these separate:
 
-- **Attempts**: đo hoạt động và độ khó xử lý.
-- **Completed publications**: trạng thái xử lý ở cơ chế event publication registry nếu có.
-- **Unique business outcomes**: trạng thái nghiệp vụ xác nhận, thường không thể suy trực tiếp từ attempts.
+- **Attempts**: measures activity and processing friction.
+- **Completed publications**: processing status in the event publication registry if present.
+- **Unique business outcomes**: confirmed business state, usually not derivable directly from attempt counts.
 
-Nếu có broker, queue hoặc outbox, “pending” phải được định nghĩa theo nơi chứa dữ liệu. Một message được ack tại broker nhưng business transaction chưa commit có thể làm con số broker và nghiệp vụ khác nhau.
+If a broker, queue, or outbox is involved, "pending" must be defined relative to where records live. A message acknowledged at the broker before a business transaction commits can cause broker counts and business counts to diverge.
 
-### 17.3. Restart và bộ nhớ
+### 17.3. Restarts and In-Memory State
 
-Micrometer Counter tồn tại trong tiến trình và có thể reset khi ứng dụng restart. Một gauge đọc từ dữ liệu registry có thể phục hồi số pending sau restart, còn Counter cần backend time-series xử lý reset. Không dùng số counter cục bộ làm sổ cái nghiệp vụ; muốn đếm số event duy nhất có tính kiểm toán, lưu dữ liệu nghiệp vụ hoặc publication log bền vững.
+Micrometer Counters live in process memory and reset on application restart. A gauge reading from registry persistence can recover pending counts after restart, whereas Counters rely on the time-series backend to handle resets. Never treat in-process counter totals as a business ledger; for auditable unique event counts, persist business state or durable publication logs.
 
-### 17.4. Quyền riêng tư và an toàn dữ liệu
+### 17.4. Privacy and Data Safety
 
-Domain events có thể chứa nội dung nhạy cảm. Khi instrument, hãy đo loại event và trạng thái xử lý, tránh log toàn bộ payload hoặc gắn tên cá nhân/thông tin giao dịch làm tags. Nếu cần tra cứu sự cố theo ID, sử dụng log/trace được kiểm soát quyền truy cập và retention, tách khỏi metric có phạm vi chia sẻ rộng hơn.
+Domain events can contain sensitive data. When instrumenting, record event types and processing states; avoid logging full payloads or putting personal names/transaction details into tags. If incident investigation requires lookup by ID, use access-controlled logs/traces with defined retention, separated from broadly shared metrics.
 
-## 18. Quy trình triển khai theo từng bước
+## 18. Step-by-Step Implementation Workflow
 
-1. **Liệt kê domain events và consumers:** ghi `event_type`, module nguồn, từng module xử lý, yêu cầu SLA và điều kiện retry.
-2. **Chọn câu hỏi cần trả lời:** throughput, attempts/outcomes, latency, backlog và unique business outcomes; đánh dấu câu hỏi nào không thể đo từ hạ tầng hiện tại.
-3. **Viết metric contract:** tên logic, loại meter, thời điểm đo, đơn vị, tags và giới hạn. Ghi rõ attempts khác với unique events.
-4. **Đối chiếu metric có sẵn:** xem MeterRegistry và observability của Spring Modulith; chỉ bổ sung custom metrics khi có khoảng trống.
-5. **Instrument đúng lớp:** tránh đếm trùng giữa publisher, event dispatch và handler. Đảm bảo handler không nuốt exception.
-6. **Kiểm kiến trúc:** chạy `ApplicationModules.verify()` và sinh module graph/canvas; xác nhận ranh giới event API.
-7. **Kiểm luồng thực:** chạy success, failure, retry, nhiều consumers và kiểm meter/transaction/event state.
-8. **Kiểm đường xuất:** Actuator metrics/Prometheus hoặc OTLP/collector/backend; lấy tên metric và nhãn thực tế.
-9. **Thiết kế dashboard:** viết query từ metric contract, kiểm cửa sổ rate, đơn vị, label filters, data source và histogram.
-10. **Đặt cảnh báo có traffic guard:** dùng SLO/SLI phù hợp với mỗi event; tránh cảnh báo do mẫu số 0 hoặc xử lý thưa.
-11. **Giám sát sau triển khai:** kiểm throughput, latency, backlog, trace context và số series; đo độ trễ ingest khi cần.
-12. **Quản lý thay đổi schema:** khi module/event/exporter đổi tên, cập nhật test, tài liệu và dashboard theo cùng release.
+1. **Inventory domain events and consumers:** document `event_type`, source module, each consumer module, SLA requirements, and retry conditions.
+2. **Select questions to answer:** throughput, attempts/outcomes, latency, backlog, and unique business outcomes; flag any question unmeasurable with current infrastructure.
+3. **Write the metric contract:** logical name, meter type, observation point, unit, tags, and limitations. Explicitly separate attempts from unique events.
+4. **Audit built-in metrics:** inspect `MeterRegistry` and Spring Modulith observability; add custom metrics only for genuine gaps.
+5. **Instrument the right layer:** avoid double-counting across publisher, dispatcher, and handler. Ensure handlers do not swallow exceptions.
+6. **Verify architecture:** run `ApplicationModules.verify()` and generate the module graph/canvas; confirm event API boundaries.
+7. **Test real flows:** run success, failure, retry, multi-consumer, and inspect meters/transactions/event state.
+8. **Verify export path:** Actuator metrics/Prometheus or OTLP/collector/backend; capture actual metric names and labels.
+9. **Design dashboards:** write queries from the metric contract, validating rate windows, units, label filters, data sources, and histograms.
+10. **Set traffic-guarded alerts:** align SLIs/SLOs per event; avoid alerts caused by zero denominators or sparse traffic.
+11. **Monitor post-deploy:** check throughput, latency, backlog, trace context, and series count; measure ingest lag if needed.
+12. **Manage schema changes:** when modules/events/exporters are renamed, update tests, documentation, and dashboards in the same release.
 
-## 19. Bài tập và câu hỏi vận dụng
+## 19. Exercises and Applied Questions
 
-**Bài 1 — Chọn meter:** Ứng dụng gửi sự kiện `PaymentCaptured` tới hai consumer. Một consumer có thể retry 5 lần. Đề xuất một Counter, một Timer và một Gauge (nếu có nguồn trạng thái), ghi rõ đơn vị và điểm tăng/đọc.
+**Exercise 1 — Choosing Meters:** An application sends `PaymentCaptured` to two consumers. One consumer can retry up to 5 times. Propose one Counter, one Timer, and one Gauge (if a state source exists), specifying units and increment/read points.
 
-**Bài 2 — Cardinality:** Nhóm dự định thêm nhãn `customerId` cho 200.000 khách hàng. Hãy giải thích vì sao điều này gây rủi ro cho TSDB và đề xuất cách tra một đơn cụ thể mà không tăng metric series.
+**Exercise 2 — Cardinality:** A team plans to add a `customerId` label for 200,000 customers. Explain why this threatens the TSDB and propose how to look up a specific order without inflating metric series.
 
-**Bài 3 — Chọn SLI:** Tỷ lệ failure attempts của notifications là 12%, nhưng mọi event đều được retry thành công trong 30 giây. KPI “xử lý thành công trong 1 phút” có nhất thiết là 88% không? Giải thích chênh lệch giữa chất lượng attempt và kết quả end-to-end.
+**Exercise 3 — Choosing SLIs:** The `notifications` failure-attempt ratio is 12%, yet every event succeeds on retry within 30 seconds. Is the KPI "processed successfully within 1 minute" necessarily 88%? Explain the difference between attempt quality and end-to-end outcome.
 
-**Bài 4 — Truy vấn:** Một Counter có 1 sample duy nhất trong 5 phút. Panel `rate(metric[5m])` rỗng. Hãy giải thích vì sao và đề xuất kiểm tra metric thô/đổi cửa sổ phù hợp với scrape interval.
+**Exercise 4 — Querying:** A Counter has only 1 sample in 5 minutes. A `rate(metric[5m])` panel is empty. Explain why and propose inspecting the raw metric or adjusting the window relative to the scrape interval.
 
-**Bài 5 — Thiết kế module:** `orders` trực tiếp import `notifications.internal.NotificationService` để đo thời gian gửi mail. Hãy xác định vi phạm ranh giới và đề xuất cách instrument tại module notifications, sau đó kiểm bằng `ApplicationModules.verify()`.
+**Exercise 5 — Module Design:** `orders` directly imports `notifications.internal.NotificationService` to time email sending. Identify the boundary violation, propose how to instrument inside `notifications`, and verify with `ApplicationModules.verify()`.
 
-**Bài 6 — Khôi phục sau lỗi:** Một listener thất bại, publication registry lưu trạng thái chưa hoàn tất. Khi retry thành công, những metric nào phải đổi? Loại dữ liệu nào xác nhận số công việc còn tồn giảm?
+**Exercise 6 — Recovery After Failure:** A listener fails and the publication registry records an incomplete state. When a retry succeeds, which metrics must change? Which data confirms that outstanding work decreased?
 
-## 20. Checklist bàn giao
+## 20. Handoff Checklist
 
-- [ ] Đã xác định từng loại domain event và danh sách consumer.
-- [ ] Metric contract ghi rõ **đơn vị**, điểm tăng/đọc và ý nghĩa của kết quả.
-- [ ] Đã phân biệt publish calls, handling attempts, completed publications và unique business outcomes.
-- [ ] Tags chỉ dùng các chiều có giới hạn, không chứa ID cá nhân/giao dịch/trace ID.
-- [ ] Không đếm trùng metric tích hợp Spring Modulith và custom metrics.
-- [ ] Có Counter cho attempts/outcomes, Timer cho handler duration; Gauge backlog chỉ khi có nguồn dữ liệu tin cậy.
-- [ ] Đã tính chi phí cardinality và kiểm nhu cầu histogram/P95.
-- [ ] `ApplicationModules.verify()` thành công, domain event type nằm ở API module được phép truy cập.
-- [ ] Đã test success, failure, retry, nhiều consumers, transaction rollback và khôi phục theo phạm vi ứng dụng.
-- [ ] Actuator/backend thực sự có tên metric và nhãn như dashboard sử dụng.
-- [ ] PromQL xử lý đúng counter reset, traffic thấp, đơn vị thời gian và histogram buckets.
-- [ ] Đã kiểm tracing, context propagation khi listener chạy bất đồng bộ.
-- [ ] Có cảnh báo dựa trên SLA, backlog/oldest pending và chất lượng telemetry.
-- [ ] Có quy trình đổi tên metric/tag/module khi nâng cấp hoặc refactor.
+- [ ] Every domain event type and consumer list is identified.
+- [ ] The metric contract clearly specifies **units**, increment/read points, and outcome semantics.
+- [ ] Publish calls, handling attempts, completed publications, and unique business outcomes are distinguished.
+- [ ] Tags use only bounded dimensions and contain no personal/transaction/trace IDs.
+- [ ] Built-in Spring Modulith metrics and custom metrics are not double-counted.
+- [ ] Counters cover attempts/outcomes, Timers cover handler duration, and backlog Gauges exist only with a reliable backing source.
+- [ ] Cardinality cost and histogram/P95 needs have been evaluated.
+- [ ] `ApplicationModules.verify()` passes, and domain event types reside in accessible module APIs.
+- [ ] Success, failure, retry, multi-consumer, transaction rollback, and recovery flows are tested per app scope.
+- [ ] Actuator/backend actually contains the metric names and labels used by dashboards.
+- [ ] PromQL handles counter resets, low traffic, time units, and histogram buckets properly.
+- [ ] Tracing and context propagation are verified for asynchronous listeners.
+- [ ] Alerts are configured around SLAs, backlog/oldest pending, and telemetry health.
+- [ ] A rename/migration process exists for metrics/tags/modules during upgrades or refactors.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): quan sát module và event publication.
-- [Spring Modulith — Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html): quản lý publication, listener và cơ chế hoàn tất/khôi phục khi được cấu hình.
-- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm tra phụ thuộc giữa application modules.
-- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): module graph, module canvas và tài liệu kiến trúc.
-- [Micrometer — Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): Counter, Timer, Gauge và naming conventions.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistry, Actuator và registry export.
-- [Prometheus — Querying Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate, increase và histogram_quantile.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability and event publication metrics.
+- [Spring Modulith — Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html): publication management, listeners, and completion/recovery mechanisms when configured.
+- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): verifying dependencies between application modules.
+- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): module graph, module canvases, and architectural documentation.
+- [Micrometer — Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): Counter, Timer, Gauge, and naming conventions.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `MeterRegistry`, Actuator, and registry export.
+- [Prometheus — Querying Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, and `histogram_quantile`.
 
-**Ghi nhớ:** metric tổng hợp tốt phải trả lời được một câu hỏi cụ thể với đơn vị rõ ràng. Với domain event trong Spring Modulith, **publish calls**, **handling attempts**, **độ trễ**, **publication còn tồn** và **kết quả nghiệp vụ duy nhất** là những sự thật khác nhau. Hãy đo đúng điểm trong vòng đời event, chọn tags ít cardinality, đối chiếu module graph và runtime, rồi kiểm truy vấn dashboard trên dữ liệu đã xuất thật. 
+**Remember:** a good aggregate metric must answer a specific question with an unambiguous unit. For domain events in Spring Modulith, **publish calls**, **handling attempts**, **latency**, **outstanding publications**, and **unique business outcomes** are distinct facts. Measure at the right point in the event lifecycle, keep tags low-cardinality, reconcile the module graph with runtime behavior, and validate dashboard queries against real exported data.

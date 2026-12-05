@@ -1,39 +1,39 @@
-# Mô hình pagination
+# Pagination Models
 
-Một API quản lý đơn hàng có thể chứa hàng triệu bản ghi. Nếu mỗi request trả toàn bộ danh sách, response sẽ lớn, tốn bộ nhớ, làm tăng thời gian truyền tải và gây áp lực lên database. Pagination chia kết quả thành những phần nhỏ để client đọc dần, đồng thời cung cấp thông tin giúp client tiếp tục từ vị trí phù hợp.
+An order management API may contain millions of records. If every request returned the entire list, the response would be huge, consume excessive memory, increase transfer time, and put heavy pressure on the database. Pagination splits results into smaller chunks so clients can read them incrementally while providing information to help clients continue from the right position.
 
-Trong Spring, pagination thường đi qua nhiều lớp: controller nhận `Pageable`, service chuyển yêu cầu truy vấn xuống repository, repository trả về `Page`, `Slice` hoặc một cửa sổ kết quả, rồi tầng web chuyển dữ liệu thành representation. Với Spring HATEOAS, `PagedModel` kết hợp nội dung trang, metadata và các link điều hướng để client khám phá trang tiếp theo mà không phải tự ghép URL.
+In Spring, pagination typically spans multiple layers: the controller receives a `Pageable`, the service passes the query request down to the repository, the repository returns a `Page`, `Slice`, or a window of results, and the web layer transforms the data into a representation. With Spring HATEOAS, `PagedModel` combines page content, metadata, and navigation links so clients can discover the next page without manually assembling URLs.
 
-## Pagination giải quyết vấn đề gì?
+## What Problem Does Pagination Solve?
 
-Pagination giới hạn lượng dữ liệu được trả về trong một response. Thay vì lấy toàn bộ 50.000 đơn hàng, API có thể trả 20 đơn hàng mỗi lần. Client xem trang hiện tại, rồi theo link `next` để lấy phần tiếp theo.
+Pagination limits the amount of data returned in a single response. Instead of fetching all 50,000 orders, an API can return 20 orders at a time. The client views the current page and then follows the `next` link to retrieve the next portion.
 
-Một mô hình pagination cần xác định:
+A pagination model needs to define:
 
-- **Tập kết quả:** điều kiện lọc nào xác định các bản ghi thuộc collection.
-- **Thứ tự:** bản ghi được sắp xếp theo tiêu chí nào.
-- **Kích thước phần:** mỗi response trả tối đa bao nhiêu phần tử.
-- **Vị trí tiếp tục:** client đang ở trang nào hoặc có cursor nào.
-- **Metadata:** có cần tổng số phần tử, tổng số trang hoặc chỉ cần biết còn dữ liệu hay không.
-- **Điều hướng:** client tiếp tục, quay lại hoặc bắt đầu từ đâu.
+- **Result set:** which filter conditions determine the records belonging to the collection.
+- **Ordering:** by what criteria records are sorted.
+- **Chunk size:** the maximum number of elements each response returns.
+- **Continuation position:** which page the client is on or which cursor it holds.
+- **Metadata:** whether the total number of elements, total pages, or only whether more data exists is needed.
+- **Navigation:** where the client continues, goes back, or starts from.
 
-Pagination không chỉ là cắt một danh sách trong bộ nhớ. Cách truy vấn, thứ tự sắp xếp, tính ổn định giữa các request và hợp đồng hypermedia đều ảnh hưởng đến tính đúng đắn của kết quả.
+Pagination is not merely slicing an in-memory list. Query execution, sort order, stability across requests, and the hypermedia contract all affect the correctness of the results.
 
-## Các mô hình pagination phổ biến
+## Common Pagination Models
 
-Ba nhóm thường gặp là offset/page-based, cursor/keyset và scrolling/window. Chúng giải quyết các nhu cầu khác nhau:
+Three common groups are offset/page-based, cursor/keyset, and scrolling/window. They address different needs:
 
-| Mô hình | Vị trí được gửi | Ưu điểm | Giới hạn chính |
+| Model | Position Sent | Advantages | Key Limitations |
 | --- | --- | --- | --- |
-| Offset/page-based | Số trang và kích thước, hoặc offset và limit | Dễ hiểu, dễ nhảy đến trang cụ thể, có thể cung cấp tổng số trang. | Trang sâu có thể tốn chi phí; dữ liệu thay đổi có thể làm dịch chuyển item giữa các trang. |
-| Cursor/keyset | Cursor hoặc giá trị khóa của vị trí cuối | Phù hợp duyệt tập dữ liệu lớn, tránh bỏ qua nhiều dòng ở offset sâu. | Khó nhảy đến trang tùy ý; cần thứ tự ổn định và cursor được quản lý đúng. |
-| Window/scroll | Vị trí cuộn và giới hạn phần tử | Hỗ trợ đọc tuần tự theo từng cửa sổ, có thể dùng offset hoặc keyset. | Phụ thuộc khả năng scrolling của Spring Data store/repository. |
+| Offset/page-based | Page number and size, or offset and limit | Easy to understand, easy to jump to a specific page, can provide total pages. | Deep pages can be costly; changing data can cause items to shift between pages. |
+| Cursor/keyset | Cursor or key values of the last position | Suitable for traversing large datasets, avoids skipping many rows at deep offsets. | Difficult to jump to arbitrary pages; requires stable ordering and properly managed cursors. |
+| Window/scroll | Scroll position and element limit | Supports sequential reading by window, can use offset or keyset. | Depends on the scrolling capabilities of the Spring Data store/repository. |
 
-Không có một mô hình phù hợp cho mọi endpoint. Danh sách quản trị cần nhảy đến trang 12 có thể hợp với page-based; luồng sự kiện lớn hoặc duyệt lịch sử theo thời gian thường hợp với cursor/keyset.
+No single model fits every endpoint. An admin list that needs to jump to page 12 may suit page-based pagination; large event streams or chronological history traversal typically suit cursor/keyset.
 
-## Offset pagination
+## Offset Pagination
 
-Offset pagination chọn một đoạn của kết quả bằng vị trí bắt đầu và số lượng phần tử. Trong SQL, cách triển khai thường tương đương `LIMIT` và `OFFSET`:
+Offset pagination selects a slice of results using a starting position and an element count. In SQL, the implementation is typically equivalent to `LIMIT` and `OFFSET`:
 
 ```sql
 SELECT id, status, created_at
@@ -43,38 +43,38 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 40;
 ```
 
-Query trên bỏ qua 40 bản ghi đầu tiên rồi trả tối đa 20 bản ghi tiếp theo. Nếu page index bắt đầu từ `0`, page `2` với size `20` có offset `40`.
+The query above skips the first 40 records and returns at most the next 20 records. If the page index starts at `0`, page `2` with size `20` has offset `40`.
 
-Với page-based API, công thức cơ bản là:
+For a page-based API, the basic formula is:
 
 \[
 \text{offset} = \text{pageNumber} \times \text{pageSize}
 \]
 
-Ví dụ:
+For example:
 
-| `page` | `size` | `offset` | Khoảng vị trí theo cách đếm từ 1 |
+| `page` | `size` | `offset` | 1-based position range |
 | ---: | ---: | ---: | --- |
 | 0 | 20 | 0 | 1–20 |
 | 1 | 20 | 20 | 21–40 |
 | 2 | 20 | 40 | 41–60 |
 | 3 | 20 | 60 | 61–80 |
 
-Spring Data thường dùng page index bắt đầu từ `0`. Một số API có thể cấu hình nhận page index bắt đầu từ `1`; khi đó cần giữ quy ước nhất quán giữa request, metadata và link được sinh ra.
+Spring Data typically uses a `0`-based page index. Some APIs can be configured to accept a `1`-based page index; in that case, consistency must be maintained across requests, metadata, and generated links.
 
-### Ưu điểm và giới hạn của offset
+### Advantages and Limitations of Offset
 
-Offset dễ dùng vì client có thể yêu cầu một trang cụ thể. Nó cũng thuận tiện khi giao diện hiển thị số trang và tổng số trang.
+Offset is easy to use because clients can request a specific page. It is also convenient when the UI displays page numbers and total page counts.
 
-Tuy nhiên, offset lớn có thể làm database phải đọc hoặc materialize nhiều dòng trước khi trả phần dữ liệu cần thiết. Khi dữ liệu được thêm hoặc xóa giữa hai request, vị trí của bản ghi có thể dịch chuyển. Client có thể thấy một item lặp lại hoặc bỏ sót nếu duyệt trang theo thứ tự không ổn định.
+However, large offsets can force the database to read or materialize many rows before returning the needed slice. When data is inserted or deleted between two requests, record positions can shift. Clients may see duplicate or missing items if paging with an unstable sort order.
 
-Vì vậy, offset pagination phù hợp với collection vừa phải, nhu cầu nhảy trang và truy vấn có index phù hợp. Cần giới hạn `pageSize` để tránh request trả payload quá lớn.
+Therefore, offset pagination is suitable for moderate-sized collections, page-jumping requirements, and queries with appropriate indexes. You should cap `pageSize` to prevent requests from returning overly large payloads.
 
-## Thứ tự sắp xếp phải ổn định
+## Sort Order Must Be Stable
 
-Pagination chỉ có ý nghĩa khi thứ tự bản ghi được xác định. Nếu chỉ sort theo `createdAt` và nhiều đơn hàng có cùng timestamp, database có thể trả chúng theo thứ tự khác nhau giữa các lần truy vấn.
+Pagination is only meaningful when record ordering is deterministic. If you only sort by `createdAt` and multiple orders share the same timestamp, the database may return them in different orders across queries.
 
-Hãy thêm một khóa phân biệt duy nhất làm tie-breaker:
+Add a unique discriminating key as a tie-breaker:
 
 ```java
 PageRequest request = PageRequest.of(
@@ -87,22 +87,22 @@ PageRequest request = PageRequest.of(
 );
 ```
 
-Thứ tự `createdAt DESC, id DESC` tạo ra thứ tự xác định hơn khi nhiều bản ghi có cùng thời điểm tạo. Với cursor/keyset, sort fields còn là cơ sở để server xác định vị trí tiếp tục.
+The ordering `createdAt DESC, id DESC` produces a more deterministic order when multiple records share the same creation time. With cursor/keyset, sort fields also serve as the basis for the server to determine the continuation position.
 
-Chỉ cho phép sort theo các thuộc tính API công bố. Không chuyển nguyên văn tên cột tùy ý từ client xuống SQL. Hãy whitelist thuộc tính được phép sort và kiểm tra hướng tăng/giảm.
+Only allow sorting by properties exposed by the API. Never pass arbitrary column names verbatim from the client down to SQL. Whitelist allowed sort properties and validate sort directions.
 
-## Spring Data: Pageable, Page và PageRequest
+## Spring Data: Pageable, Page, and PageRequest
 
-Spring Data cung cấp abstraction để truyền yêu cầu pagination từ web đến repository.
+Spring Data provides abstractions for passing pagination requests from the web layer to the repository.
 
-| Kiểu | Vai trò |
+| Type | Role |
 | --- | --- |
-| `Pageable` | Mô tả page index, page size và sort order. |
-| `PageRequest` | Implementation phổ biến để tạo `Pageable` bằng code. |
-| `Page<T>` | Nội dung trang cùng metadata về tổng số phần tử và tổng số trang. |
-| `Pageable` argument resolver | Chuyển query parameters của HTTP request thành `Pageable`. |
+| `Pageable` | Describes page index, page size, and sort order. |
+| `PageRequest` | Common implementation for creating a `Pageable` programmatically. |
+| `Page<T>` | Page content along with metadata about total elements and total pages. |
+| `Pageable` argument resolver | Converts HTTP request query parameters into a `Pageable`. |
 
-Tạo một `PageRequest` trong service hoặc test:
+Creating a `PageRequest` in a service or test:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -115,17 +115,17 @@ Pageable pageable = PageRequest.of(
 Page<Order> page = orderRepository.findAll(pageable);
 ```
 
-`PageRequest.of(1, 20, ...)` yêu cầu trang thứ hai nếu index bắt đầu từ `0`. `Page<T>` cung cấp `getContent()`, `getNumber()`, `getSize()`, `getTotalElements()` và `getTotalPages()` cùng các thông tin điều hướng như `hasNext()` hoặc `hasPrevious()`.
+`PageRequest.of(1, 20, ...)` requests the second page when indexing starts at `0`. `Page<T>` provides `getContent()`, `getNumber()`, `getSize()`, `getTotalElements()`, and `getTotalPages()` along with navigation helpers like `hasNext()` or `hasPrevious()`.
 
-### Nhận Pageable từ HTTP request
+### Receiving Pageable from an HTTP Request
 
-Spring Data Web có thể chuyển query parameters thành `Pageable` cho controller:
+Spring Data Web can convert query parameters into a `Pageable` for a controller:
 
 ```http
 GET /api/orders?page=1&size=20&sort=createdAt,desc&sort=id,desc
 ```
 
-Ví dụ controller:
+Controller example:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -153,38 +153,38 @@ class OrderController {
 }
 ```
 
-`@PageableDefault` đặt kích thước và sort mặc định khi client không gửi giá trị tương ứng. Trong ứng dụng thực tế, controller thường trả representation DTO/HATEOAS thay vì domain entity như ví dụ tối giản.
+`@PageableDefault` sets the default size and sort when the client omits the corresponding values. In real-world applications, controllers typically return representation DTOs/HATEOAS models rather than domain entities as in this minimal example.
 
-Các tên parameter mặc định thường là `page`, `size` và `sort`. Có thể cấu hình resolver để đổi tên, page index hoặc giới hạn kích thước. Khi cấu hình thay đổi, link pagination cần dùng cùng resolver để client theo link vẫn tạo được request hợp lệ.
+The default parameter names are usually `page`, `size`, and `sort`. The resolver can be configured to change parameter names, page indexing, or size limits. When configuration changes, pagination links must use the same resolver so clients following links still form valid requests.
 
-## Page và Slice khác nhau thế nào?
+## How Do Page and Slice Differ?
 
-`Page<T>` chứa thông tin tổng số phần tử và tổng số trang. Để tính `totalElements`, repository thường cần một count query bổ sung ngoài query lấy nội dung trang.
+`Page<T>` contains information about the total number of elements and total pages. To compute `totalElements`, the repository typically requires an additional count query alongside the query fetching the page content.
 
-`Slice<T>` chỉ cần biết trang hiện tại và liệu còn phần tử tiếp theo hay không. Nó không yêu cầu tổng số phần tử hoặc tổng số trang. Vì vậy, `Slice` có thể giảm chi phí khi client chỉ cần nút “Xem thêm” hoặc “Tiếp theo”.
+`Slice<T>` only needs to know the current page and whether more elements exist. It does not require the total element count or total page count. As a result, `Slice` can reduce cost when the client only needs a "Load more" or "Next" button.
 
-| Tiêu chí | `Page<T>` | `Slice<T>` |
+| Criterion | `Page<T>` | `Slice<T>` |
 | --- | --- | --- |
-| Nội dung hiện tại | Có | Có |
-| `hasNext()` / `hasPrevious()` | Có | Có |
-| Tổng số phần tử | Có | Không yêu cầu |
-| Tổng số trang | Có | Không yêu cầu |
-| Count query | Thường cần để tính tổng | Thường không cần count toàn bộ |
-| Phù hợp | Giao diện cần tổng số và nhảy trang | Duyệt tiếp theo, không cần tổng số |
+| Current content | Yes | Yes |
+| `hasNext()` / `hasPrevious()` | Yes | Yes |
+| Total elements | Yes | Not required |
+| Total pages | Yes | Not required |
+| Count query | Typically needed to compute totals | Typically does not need a full count |
+| Best suited for | UIs needing total counts and page jumping | Sequential "next" traversal without totals |
 
-Chọn `Page` khi sản phẩm thực sự cần hiển thị tổng số kết quả hoặc số trang. Chọn `Slice` khi chỉ cần biết có phần tiếp theo để tránh chi phí count không cần thiết.
+Choose `Page` when the product genuinely needs to display total result counts or page numbers. Choose `Slice` when you only need to know if there is a next portion to avoid unnecessary count query overhead.
 
-## Scrolling và Window trong Spring Data
+## Scrolling and Window in Spring Data
 
-Với tập kết quả lớn, Spring Data có mô hình scrolling để đọc dữ liệu theo từng cửa sổ. Một truy vấn scroll kết hợp ba thành phần:
+For large result sets, Spring Data offers a scrolling model to read data window by window. A scroll query combines three components:
 
-1. Thứ tự sắp xếp ổn định.
-2. Loại vị trí scroll: offset-based hoặc keyset-based.
-3. Giới hạn số phần tử trong mỗi cửa sổ.
+1. A stable sort order.
+2. A scroll position type: offset-based or keyset-based.
+3. A limit on the number of elements per window.
 
-Kết quả là `Window<T>`. Từ window hiện tại, ứng dụng lấy `ScrollPosition` để yêu cầu window tiếp theo. Cách này phù hợp cho xử lý tuần tự, export hoặc API cursor khi repository/store hỗ trợ.
+The result is a `Window<T>`. From the current window, the application obtains a `ScrollPosition` to request the next window. This approach suits sequential processing, exports, or cursor APIs when the repository/store supports it.
 
-Ví dụ minh họa một repository method dùng keyset position:
+Illustrative example of a repository method using a keyset position:
 
 ```java
 import org.springframework.data.domain.KeysetScrollPosition;
@@ -201,7 +201,7 @@ interface OrderRepository extends Repository<Order, UUID> {
 }
 ```
 
-Gọi truy vấn từ đầu:
+Calling the query from the beginning:
 
 ```java
 Window<Order> window = orderRepository
@@ -211,21 +211,21 @@ Window<Order> window = orderRepository
     );
 ```
 
-Ví dụ phụ thuộc khả năng scrolling của Spring Data module/store và phiên bản đang dùng. Với các lần đọc tiếp theo, ứng dụng lấy vị trí từ phần tử cuối của window rồi truyền vào truy vấn tiếp theo. API có thể mã hóa vị trí đó thành cursor opaque cho client.
+This example depends on the scrolling capabilities of the Spring Data module/store and version in use. For subsequent reads, the application retrieves the position from the last element of the window and passes it to the next query. The API can encode that position as an opaque cursor for the client.
 
-### Offset scrolling và keyset scrolling
+### Offset Scrolling and Keyset Scrolling
 
-Offset scrolling lưu vị trí bằng số lượng phần tử đã bỏ qua. Nó đơn giản nhưng vẫn có nhược điểm của offset sâu.
+Offset scrolling tracks position using the number of skipped elements. It is simple but retains the drawbacks of deep offsets.
 
-Keyset scrolling lưu các giá trị khóa sắp xếp của phần tử cuối cùng. Truy vấn tiếp theo dùng những giá trị này để tìm phần tử đứng sau theo thứ tự đã định. Database có thể tận dụng index phù hợp để tránh phải bỏ qua một lượng lớn bản ghi.
+Keyset scrolling stores the sort key values of the last element. The next query uses these values to locate elements that follow according to the defined order. The database can leverage an appropriate index to avoid skipping a large number of rows.
 
-Keyset yêu cầu sort ổn định. Các thuộc tính dùng làm keyset thường cần không null, phải được đưa vào projection trả về và nên có index phù hợp. Cơ chế này có giới hạn khi cần nhảy đến một trang bất kỳ vì cursor đại diện cho vị trí tiếp nối, không phải số trang tuyệt đối.
+Keyset requires a stable sort. Properties used as keyset keys generally need to be non-null, must be included in the returned projection, and should have a suitable index. This mechanism has limitations when jumping to an arbitrary page because a cursor represents a continuation position rather than an absolute page number.
 
-## Cursor pagination ở tầng API
+## Cursor Pagination at the API Layer
 
-Cursor pagination công bố vị trí tiếp tục dưới dạng token opaque. Client không cần biết token chứa ID, timestamp hay các sort key nào.
+Cursor pagination exposes the continuation position as an opaque token. Clients do not need to know which ID, timestamp, or sort keys the token contains.
 
-Ví dụ request/response ở mức khái niệm:
+Conceptual request/response example:
 
 ```http
 GET /api/orders?limit=50&after=eyJjcmVhdGVkQXQiOiIyMDI2LTExLTI2In0
@@ -241,7 +241,7 @@ GET /api/orders?limit=50&after=eyJjcmVhdGVkQXQiOiIyMDI2LTExLTI2In0
 }
 ```
 
-Trong API hypermedia, thay vì yêu cầu client đọc `nextCursor` rồi tự ghép URL, server có thể công bố link `next` chứa cursor:
+In a hypermedia API, instead of requiring the client to read `nextCursor` and build the URL itself, the server can expose a `next` link containing the cursor:
 
 ```json
 {
@@ -252,34 +252,34 @@ Trong API hypermedia, thay vì yêu cầu client đọc `nextCursor` rồi tự 
 }
 ```
 
-Cursor nên được mã hóa hoặc ký để client không thể sửa vị trí, filter hay tenant context tùy ý. Server cần kiểm tra cursor có hợp lệ, còn hạn và phù hợp với truy vấn hiện tại hay không. Cursor không phải cơ chế phân quyền; mọi request tiếp theo vẫn phải xác thực và áp dụng authorization.
+Cursors should be encoded or signed so clients cannot arbitrarily tamper with the position, filters, or tenant context. The server must validate whether the cursor is valid, unexpired, and matches the current query. A cursor is not an authorization mechanism; every subsequent request must still authenticate and enforce authorization.
 
-## Chọn mô hình nào cho endpoint?
+## Which Model Should You Choose for an Endpoint?
 
-| Nhu cầu | Gợi ý |
+| Requirement | Recommendation |
 | --- | --- |
-| Bảng quản trị có số trang và tổng số kết quả | `Page<T>` + `PagedModel` |
-| Danh sách chỉ cần nút “Xem thêm” | `Slice<T>` hoặc cursor |
-| Dữ liệu rất lớn, duyệt tuần tự theo thời gian/ID | Keyset scrolling hoặc cursor pagination |
-| Client cần nhảy đến trang tùy ý | Offset/page-based |
-| Database/store hỗ trợ scroll query và ứng dụng xử lý theo batch | `Window<T>` |
-| API cần điều hướng theo hypermedia | Bọc kết quả vào `PagedModel`/`SlicedModel` hoặc custom model có link tương ứng |
+| Admin table with page numbers and total results | `Page<T>` + `PagedModel` |
+| List needing only a "Load more" button | `Slice<T>` or cursor |
+| Very large dataset, sequential traversal by time/ID | Keyset scrolling or cursor pagination |
+| Client needs to jump to an arbitrary page | Offset/page-based |
+| Database/store supports scroll queries and app processes in batches | `Window<T>` |
+| API needs hypermedia navigation | Wrap results in `PagedModel`/`SlicedModel` or a custom model with corresponding links |
 
-Không chọn cursor chỉ vì nó mới hơn. Nếu client cần nhảy đến trang 40 hoặc hiển thị tổng số trang, cursor có thể làm trải nghiệm phức tạp hơn. Ngược lại, không dùng offset sâu cho luồng dữ liệu lớn chỉ vì `Pageable` dễ tích hợp.
+Do not choose cursors just because they seem newer. If clients need to jump to page 40 or display total page counts, cursors can complicate the experience. Conversely, do not use deep offsets for large data streams just because `Pageable` is easy to integrate.
 
-## Mô hình pagination trong Spring HATEOAS
+## Pagination Models in Spring HATEOAS
 
-Spring HATEOAS cung cấp `PagedModel<T>` để biểu diễn một trang cùng metadata và link. Spring Data cung cấp `PagedResourcesAssembler<T>` để chuyển `Page<T>` thành `PagedModel`.
+Spring HATEOAS provides `PagedModel<T>` to represent a page along with metadata and links. Spring Data provides `PagedResourcesAssembler<T>` to convert a `Page<T>` into a `PagedModel`.
 
-Lưu ý có hai lớp cùng tên `PagedModel` trong hệ sinh thái Spring: `org.springframework.hateoas.PagedModel` là representation model có thể mang hypermedia links; `org.springframework.data.web.PagedModel` là wrapper đơn giản cho page metadata, không cung cấp cùng mô hình navigation links. Khi xây REST API hypermedia, cần chọn đúng kiểu của Spring HATEOAS.
+Note that there are two classes named `PagedModel` in the Spring ecosystem: `org.springframework.hateoas.PagedModel` is a representation model that can carry hypermedia links; `org.springframework.data.web.PagedModel` is a simple wrapper for page metadata and does not provide the same navigation link model. When building hypermedia REST APIs, make sure to choose the Spring HATEOAS type.
 
-Một response paged hypermedia thường gồm:
+A paged hypermedia response typically includes:
 
-- Các item đã được chuyển thành representation model.
-- Page metadata như size, totalElements, totalPages và number.
-- Các link điều hướng như `self`, `first`, `prev`, `next`, `last` tùy trạng thái trang và cấu hình.
+- Items already converted into representation models.
+- Page metadata such as `size`, `totalElements`, `totalPages`, and `number`.
+- Navigation links such as `self`, `first`, `prev`, `next`, and `last` depending on page state and configuration.
 
-Controller có thể nhận `PagedResourcesAssembler` và truyền item assembler:
+A controller can accept `PagedResourcesAssembler` and pass an item assembler:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -312,71 +312,71 @@ class OrderResourceController {
 }
 ```
 
-`OrderModelAssembler` cần triển khai `RepresentationModelAssembler<Order, EntityModel<OrderView>>`. `PagedResourcesAssembler.toModel(page, assembler)` chuyển từng item qua assembler và tạo page metadata cùng navigation links. Link được xây theo cấu hình pageable resolver và request hiện tại.
+`OrderModelAssembler` needs to implement `RepresentationModelAssembler<Order, EntityModel<OrderView>>`. `PagedResourcesAssembler.toModel(page, assembler)` converts each item through the assembler and generates page metadata along with navigation links. Links are built according to the pageable resolver configuration and the current request.
 
-Nếu cần tạo link pagination dựa trên URI riêng, `PagedResourcesAssembler` có overload nhận self link. Dùng overload này khi endpoint cần một base URI khác với mapping mặc định, nhưng phải giữ filter và query parameters đúng với kết quả đang trả về.
+If pagination links need to be built from a custom URI, `PagedResourcesAssembler` has an overload accepting a self link. Use this overload when the endpoint needs a different base URI than the default mapping, while keeping filters and query parameters accurate for the returned results.
 
-### PagedModel và SlicedModel
+### PagedModel and SlicedModel
 
-`PagedModel<T>` phù hợp với `Page<T>` khi có metadata tổng số. Với `Slice<T>`, Spring HATEOAS/Spring Data cung cấp mô hình `SlicedModel<T>` và `SlicedResourcesAssembler` trong các phiên bản hỗ trợ. Mô hình slice tập trung vào việc có trang tiếp theo hay không, không công bố tổng số phần tử và tổng số trang như `PagedModel`.
+`PagedModel<T>` pairs with `Page<T>` when total count metadata is available. For `Slice<T>`, Spring HATEOAS/Spring Data provides `SlicedModel<T>` and `SlicedResourcesAssembler` in supported versions. The slice model focuses on whether there is a next page without exposing total elements and total pages like `PagedModel`.
 
-Tên API và khả năng hỗ trợ phụ thuộc phiên bản Spring Data/Spring HATEOAS. Kiểm tra dependency thực tế trước khi dùng `SlicedResourcesAssembler`; nếu không có, có thể tạo custom `CollectionModel` và link `next` theo `Slice.hasNext()`.
+Exact API names and support depend on the Spring Data/Spring HATEOAS version. Check your actual dependencies before using `SlicedResourcesAssembler`; if unavailable, you can build a custom `CollectionModel` and add a `next` link based on `Slice.hasNext()`.
 
-## Pagination và các filter
+## Pagination and Filters
 
-Một page là một phần của một tập kết quả xác định bởi filter và sort. Ví dụ:
+A page is a slice of a result set defined by filters and sorting. For example:
 
 ```http
 GET /api/orders?status=PENDING&customerId=cus-73&page=1&size=20&sort=createdAt,desc
 ```
 
-Khi client theo link `next`, server cần giữ các điều kiện `status`, `customerId` và `sort`. Nếu mất một filter, page tiếp theo sẽ thuộc một tập kết quả khác.
+When the client follows the `next` link, the server must preserve `status`, `customerId`, and `sort`. If a filter is dropped, the next page will belong to a different result set.
 
-`PagedResourcesAssembler` sử dụng request và pageable resolver để tạo page links phù hợp với cấu hình. Hãy kiểm thử các filter bổ sung được giữ lại. Với custom query parameter, alias hoặc controller method có nhiều tham số, cần bảo đảm base link và resolver hiểu đúng toàn bộ ngữ cảnh.
+`PagedResourcesAssembler` uses the request and pageable resolver to generate page links matching the configuration. Always test that additional filters are preserved. With custom query parameters, aliases, or controller methods having multiple parameters, ensure the base link and resolver capture the full context accurately.
 
-Filter và cursor cần được ràng buộc với nhau. Nếu cursor được tạo cho `status=PENDING`, không nên cho client dùng lại cursor đó với `status=SHIPPED` nếu hai tập kết quả khác nhau. Có thể đưa fingerprint của query/filter vào cursor đã ký.
+Filters and cursors must be bound together. If a cursor was created for `status=PENDING`, the client should not be allowed to reuse that cursor with `status=SHIPPED` if the two result sets differ. You can embed a fingerprint of the query/filters into a signed cursor.
 
-## Collection rỗng và trang ngoài phạm vi
+## Empty Collections and Out-of-Range Pages
 
-Một truy vấn có thể trả collection rỗng. Với `Page<T>`, metadata vẫn có thể mô tả kích thước, tổng số phần tử bằng `0` và tổng số trang bằng `0`. Representation vẫn nên giữ self link để client biết resource/query đã được thực hiện.
+A query can return an empty collection. With `Page<T>`, metadata can still describe size, `0` total elements, and `0` total pages. The representation should still retain the `self` link so the client knows the resource/query was executed.
 
-Nếu client yêu cầu page index vượt quá phạm vi, API cần quy định hành vi nhất quán: trả page rỗng cùng metadata hoặc trả lỗi theo hợp đồng. Không để hành vi thay đổi tùy repository hoặc controller.
+If a client requests an out-of-range page index, the API must define consistent behavior: either return an empty page with metadata or return an error per contract. Do not let behavior vary across repositories or controllers.
 
-Khi serialize collection rỗng, framework có thể không suy ra kiểu phần tử từ nội dung. Với HAL embedded collection hoặc processor phụ thuộc generic type, cần cung cấp fallback type theo API của Spring HATEOAS phù hợp.
+When serializing an empty collection, the framework may not be able to infer the element type from the content. For HAL embedded collections or processors that depend on generic types, provide a fallback type using the appropriate Spring HATEOAS API.
 
-## Hiệu năng và giới hạn tài nguyên
+## Performance and Resource Limits
 
-Pagination giảm kích thước response nhưng không tự động làm query nhanh. Cần xem xét:
+Pagination reduces response size, but it does not automatically make queries fast. Consider:
 
-- **Index:** index cần hỗ trợ điều kiện filter và sort phổ biến.
-- **Page size:** đặt default và maximum; không cho client yêu cầu kích thước không giới hạn.
-- **Count query:** `Page` có thể phát sinh count query; dùng `Slice` nếu không cần tổng số.
-- **Stable sort:** thêm unique tie-breaker để giảm dịch chuyển item.
-- **Projection:** chỉ lấy các field cần cho response, tránh tải entity graph lớn.
-- **N+1:** assembler không nên truy cập association lazy gây một query cho mỗi item.
-- **Authorization:** áp dụng quyền truy cập ngay trong truy vấn/tập kết quả; không phân trang trước rồi mới loại bỏ item trái quyền.
-- **Timeout và rate limit:** giới hạn chi phí của các truy vấn đắt hoặc page sâu.
+- **Indexes:** indexes should support common filter and sort conditions.
+- **Page size:** set a default and a maximum; never let clients request an unbounded size.
+- **Count query:** `Page` can trigger a count query; use `Slice` if totals are not needed.
+- **Stable sort:** add a unique tie-breaker to reduce item shifting.
+- **Projection:** fetch only the fields needed for the response, avoiding loading large entity graphs.
+- **N+1:** the assembler should not access lazy associations that trigger one query per item.
+- **Authorization:** apply access controls directly within the query/result set; do not paginate first and filter out unauthorized items afterward.
+- **Timeouts and rate limits:** cap the cost of expensive queries or deep pages.
 
-Đặc biệt, không nên lấy toàn bộ danh sách vào memory rồi mới gọi `subList()` để phân trang. Repository cần thực hiện pagination ở tầng dữ liệu.
+In particular, never load the entire list into memory and call `subList()` to paginate. The repository must perform pagination at the data layer.
 
-## Pagination và dữ liệu thay đổi giữa các request
+## Pagination and Data Changing Between Requests
 
-Offset pagination không tạo snapshot nhất quán xuyên nhiều HTTP request. Ví dụ client lấy trang 0, sau đó có bản ghi mới được thêm lên đầu danh sách trước khi client lấy trang 1. Một số item có thể bị dịch chuyển qua ranh giới trang.
+Offset pagination does not create a consistent snapshot across multiple HTTP requests. For example, a client fetches page 0, and then a new record is inserted at the top of the list before the client fetches page 1. Some items may shift across page boundaries.
 
-Các cách giảm ảnh hưởng:
+Ways to mitigate the impact:
 
-- Dùng sort ổn định với khóa phân biệt duy nhất.
-- Với luồng dữ liệu lớn, dùng cursor/keyset dựa trên sort key.
-- Nếu nghiệp vụ cần snapshot nhất quán, xác định snapshot/version hoặc khoảng thời gian truy vấn.
-- Tránh giả định `totalElements` không đổi trong suốt phiên duyệt collection.
+- Use a stable sort with a unique discriminating key.
+- For large data streams, use cursor/keyset based on sort keys.
+- If the business domain requires a consistent snapshot, define a snapshot/version or a query time window.
+- Avoid assuming `totalElements` remains unchanged throughout a collection traversal session.
 
-Cursor/keyset cũng không tự bảo đảm snapshot nếu các sort key có thể thay đổi. Hãy chọn khóa tiếp tục ít thay đổi, ví dụ thời điểm tạo và ID bất biến.
+Cursor/keyset does not automatically guarantee a snapshot either if sort keys are mutable. Choose continuation keys that rarely change, such as creation timestamp and an immutable ID.
 
-## Kiểm thử mô hình pagination
+## Testing Pagination Models
 
-Nên kiểm thử từ request đến repository/result model và response hypermedia.
+You should test from the request through the repository/result model to the hypermedia response.
 
-### Kiểm tra Pageable và Page
+### Checking Pageable and Page
 
 ```java
 mockMvc.perform(get("/api/orders?page=1&size=20")
@@ -388,18 +388,18 @@ mockMvc.perform(get("/api/orders?page=1&size=20")
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Ví dụ giả định response dùng HAL và được serialize từ `PagedModel`. Cấu trúc JSON cụ thể phụ thuộc media type và cấu hình; điều quan trọng là kiểm tra hợp đồng mà client sử dụng.
+This example assumes the response uses HAL and is serialized from `PagedModel`. The exact JSON structure depends on the media type and configuration; what matters is verifying the contract clients rely on.
 
-### Kiểm tra giới hạn page size
+### Checking Page Size Limits
 
 ```java
 mockMvc.perform(get("/api/orders?page=0&size=100000"))
     .andExpect(status().isOk());
 ```
 
-Test trên chỉ minh họa request có kích thước lớn; test thực tế cần xác nhận resolver đã clamp về maximum được cấu hình hoặc trả lỗi theo chính sách API. Không để mặc định một request lớn được thực hiện không giới hạn.
+The test above only illustrates a large-size request; an actual test should verify that the resolver clamped the size to the configured maximum or returned an error according to API policy. Never leave large requests unrestricted by default.
 
-### Kiểm tra filter và sort
+### Checking Filters and Sorting
 
 ```java
 mockMvc.perform(get(
@@ -412,35 +412,35 @@ mockMvc.perform(get(
         .value(org.hamcrest.Matchers.containsString("sort=createdAt")));
 ```
 
-Ngoài ra, nên có test cho trang đầu, trang giữa, trang cuối, collection rỗng, page ngoài phạm vi, sort không hợp lệ, quyền truy cập và cursor hết hạn/sai chữ ký nếu API hỗ trợ cursor.
+In addition, write tests for the first page, middle pages, last page, empty collections, out-of-range pages, invalid sort parameters, access permissions, and expired/invalid-signature cursors if the API supports cursors.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không có sort hoặc sort không ổn định | Item có thể lặp hoặc bị bỏ sót giữa các trang. | Dùng sort xác định và thêm unique tie-breaker. |
-| Cho phép page size tùy ý | Response lớn và query tiêu tốn tài nguyên. | Đặt default và maximum page size. |
-| Dùng `Page` dù không cần tổng số | Count query tăng chi phí không cần thiết. | Cân nhắc `Slice` hoặc cursor. |
-| Dùng offset cho trang rất sâu | Database phải bỏ qua nhiều dòng. | Cân nhắc keyset/scrolling. |
-| Phân trang trong bộ nhớ | Tải toàn bộ dữ liệu trước khi cắt danh sách. | Đẩy pagination xuống repository/database. |
-| Mất filter khi tạo link tiếp theo | Trang sau không còn thuộc tập kết quả ban đầu. | Giữ query context trong page links. |
-| Dùng cursor không ràng buộc query | Cursor có thể được tái sử dụng sai filter hoặc tenant. | Ký cursor và gắn nó với filter/sort context. |
-| Phân trang trước khi áp dụng quyền | Có thể lộ số lượng hoặc tạo trang thiếu item sau lọc. | Áp dụng authorization trong query/tập kết quả trước pagination. |
-| Dùng `CollectionModel` cho kết quả cần page metadata | Client không biết tổng số và trạng thái trang. | Dùng `PagedModel` hoặc mô hình slice tương ứng. |
+| Missing sort or unstable sort | Items may repeat or be skipped between pages. | Use deterministic sorting and add a unique tie-breaker. |
+| Allowing arbitrary page sizes | Large responses and resource-intensive queries. | Set default and maximum page sizes. |
+| Using `Page` when totals are unnecessary | Count query adds unnecessary overhead. | Consider `Slice` or cursor pagination. |
+| Using offset for very deep pages | Database must skip a large number of rows. | Consider keyset/scrolling. |
+| Paginating in memory | Loads all data before slicing the list. | Push pagination down to the repository/database. |
+| Losing filters when generating the next link | Next page no longer belongs to the initial result set. | Preserve query context in page links. |
+| Using cursors unbound to the query | Cursors can be reused with the wrong filter or tenant. | Sign cursors and bind them to the filter/sort context. |
+| Paginating before applying authorization | May leak counts or produce underfilled pages after filtering. | Apply authorization in the query/result set before pagination. |
+| Using `CollectionModel` for results needing page metadata | Clients cannot tell totals or page state. | Use `PagedModel` or the corresponding slice model. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Pagination chia collection thành các phần nhỏ và cần xác định tập kết quả, sort, page size, vị trí tiếp tục và metadata.
-- Offset/page-based dễ nhảy trang nhưng trang sâu và dữ liệu thay đổi có thể gây chi phí hoặc dịch chuyển item.
-- Sort phải ổn định; thêm unique tie-breaker như ID.
-- `Page<T>` có tổng số phần tử/trang; `Slice<T>` chỉ cần biết có phần tiếp theo.
-- `Window<T>` và `ScrollPosition` hỗ trợ scrolling offset/keyset khi Spring Data store tương ứng có hỗ trợ.
-- Cursor/keyset phù hợp duyệt dữ liệu lớn nhưng không thuận tiện để nhảy đến trang tùy ý.
-- Spring HATEOAS dùng `PagedModel`; `PagedResourcesAssembler` chuyển `Page<T>` và item assembler thành paged representation.
-- Giữ filter/sort trong link; giới hạn page size, tối ưu index và tránh count query khi không cần.
-- Kiểm thử trang đầu/giữa/cuối, collection rỗng, query context, giới hạn tài nguyên và quyền truy cập.
+- Pagination breaks collections into smaller chunks and requires defining the result set, sort order, page size, continuation position, and metadata.
+- Offset/page-based pagination makes jumping to pages easy, but deep pages and changing data can cause performance costs or item shifting.
+- Sorting must be stable; add a unique tie-breaker such as an ID.
+- `Page<T>` includes total elements/pages; `Slice<T>` only needs to know whether a next portion exists.
+- `Window<T>` and `ScrollPosition` support offset/keyset scrolling when supported by the corresponding Spring Data store.
+- Cursor/keyset works well for traversing large datasets but is inconvenient for jumping to arbitrary pages.
+- Spring HATEOAS uses `PagedModel`; `PagedResourcesAssembler` converts a `Page<T>` and item assembler into a paged representation.
+- Preserve filters/sorting in links; cap page sizes, optimize indexes, and avoid count queries when unneeded.
+- Test first/middle/last pages, empty collections, query context, resource limits, and access permissions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons – Paging and Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html)
 - [Spring Data Commons – Scrolling](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html)

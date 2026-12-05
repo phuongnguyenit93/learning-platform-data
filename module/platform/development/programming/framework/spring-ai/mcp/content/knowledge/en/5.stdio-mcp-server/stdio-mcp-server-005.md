@@ -1,59 +1,59 @@
-# Cấu hình command, arguments, biến môi trường và thư mục làm việc
+# Configuring Command, Arguments, Environment Variables, and Working Directory
 
-## 1. Mục tiêu: để Host khởi chạy đúng MCP Server qua STDIO
+## 1. Objective: Letting the Host Launch the MCP Server Properly over STDIO
 
-Trong phần **Xây dựng MCP Server đầu tiên qua STDIO** của module **SPRING_AI_MCP**, chúng ta cần cấu hình để một ứng dụng AI có thể khởi chạy một MCP Server cục bộ, khám phá công cụ, tài nguyên và prompt mà Server công bố, rồi sử dụng chúng qua giao thức thống nhất **Model Context Protocol (MCP)**. Spring AI hỗ trợ cả hai phía: xây dựng MCP Server cung cấp khả năng và tích hợp MCP Client vào Host, bao gồm tích hợp tool với `ChatClient`.
+In the **Building Your First MCP Server over STDIO** section of the **SPRING_AI_MCP** module, we need to configure an AI application so it can launch a local MCP Server, discover the tools, resources, and prompts exposed by the Server, and use them through the unified **Model Context Protocol (MCP)**. Spring AI supports both sides: building an MCP Server that provides capabilities and integrating an MCP Client into a Host, including wiring tools into `ChatClient`.
 
-Với transport **STDIO**, MCP Client trong Host khởi chạy hoặc quản lý một tiến trình Server và giao tiếp với nó qua **standard input** (`stdin`) và **standard output** (`stdout`). Một kết nối tốt đòi hỏi bốn thông tin khởi chạy được xác định chính xác:
+With the **STDIO** transport, the MCP Client inside the Host launches or manages a Server process and communicates with it over **standard input** (`stdin`) and **standard output** (`stdout`). A solid connection requires specifying four launch parameters accurately:
 
-- **`command`**: chương trình thực thi, ví dụ `java`, `node` hoặc một wrapper script.
-- **`arguments` / `args`**: danh sách đối số truyền riêng lẻ cho chương trình, ví dụ `-jar` và đường dẫn tệp JAR.
-- **`env`**: các biến môi trường mà tiến trình Server nhận được, ví dụ endpoint dịch vụ và thông tin xác thực.
-- **Thư mục làm việc (working directory, CWD)**: thư mục mà tiến trình dùng để giải quyết đường dẫn tương đối, ví dụ `./config/application.yml`.
+- **`command`**: the executable program, such as `java`, `node`, or a wrapper script.
+- **`arguments` / `args`**: the list of individual arguments passed to the program, such as `-jar` and the JAR file path.
+- **`env`**: environment variables received by the Server process, such as service endpoints and credentials.
+- **Working directory (CWD)**: the directory the process uses to resolve relative paths, such as `./config/application.yml`.
 
-Tên thuộc tính `args`, `env`, `cwd` hoặc `workingDirectory` trong một công cụ cấu hình **không nhất thiết giống nhau**. Khi sử dụng starter Spring AI, cần xem schema cấu hình của đúng phiên bản Spring AI và MCP Java SDK. Bài này giải thích ý nghĩa chung và chỉ ra những ví dụ có thể điều chỉnh phù hợp với môi trường cụ thể.
+Property names like `args`, `env`, `cwd`, or `workingDirectory` are **not guaranteed to be identical across tools**. When using a Spring AI starter, check the configuration schema for your exact Spring AI and MCP Java SDK versions. This lesson explains the general concepts and provides examples you can adapt to your target environment.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Sau bài học, bạn có thể tạo và chạy một MCP Server qua STDIO, cấu hình phía Host gọi đúng executable và tham số, truyền môi trường an toàn, điều khiển thư mục làm việc khi cần và kiểm thử lỗi thường gặp như sai đường dẫn, thiếu biến môi trường hay thông điệp giao thức bị lẫn log.
+After this lesson, you will be able to build and run an MCP Server over STDIO, configure the Host to invoke the right executable and arguments, pass environment variables safely, control the working directory when needed, and test common failures such as wrong paths, missing env vars, or protocol messages polluted by logs.
 
-## 2. Ranh giới trách nhiệm trong một phiên STDIO
+## 2. Responsibility Boundaries in a STDIO Session
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as Host / Spring AI ChatClient
-    participant C as MCP Client trong Host
-    participant OS as Hệ điều hành
-    participant S as MCP Server (tiến trình con)
-    participant B as Dịch vụ nghiệp vụ
-    U->>H: Hỏi thông tin đơn hàng
-    H->>C: Yêu cầu dùng công cụ đơn hàng
+    participant C as MCP Client in Host
+    participant OS as Operating System
+    participant S as MCP Server (child process)
+    participant B as Business Service
+    U->>H: Ask for order details
+    H->>C: Request order tool execution
     C->>OS: Spawn(command, args, env, cwd)
-    OS-->>C: stdin/stdout và tiến trình Server
-    C->>S: initialize qua stdin
-    S-->>C: protocolVersion và capabilities qua stdout
+    OS-->>C: stdin/stdout and Server process
+    C->>S: initialize via stdin
+    S-->>C: protocolVersion and capabilities via stdout
     C->>S: notifications/initialized
     C->>S: tools/list
-    S-->>C: Danh sách tools
+    S-->>C: Tool list
     C->>S: tools/call
-    S->>B: Xác thực và truy vấn
-    B-->>S: Kết quả
-    S-->>C: Kết quả MCP
-    C-->>H: Kết quả ToolCallback
-    H-->>U: Câu trả lời
+    S->>B: Authorize and query
+    B-->>S: Result
+    S-->>C: MCP result
+    C-->>H: ToolCallback result
+    H-->>U: Answer
 ```
 
-Trong thiết kế này, **Host quyết định có kết nối và công bố công cụ cho model hay không**; **MCP Client** chịu trách nhiệm khởi chạy tiến trình, giao tiếp và vòng đời kết nối; **MCP Server** đăng ký công cụ, kiểm tra tham số và quyền truy cập, thực thi nghiệp vụ.
+In this design, **the Host decides whether to connect and expose tools to the model**; **the MCP Client** handles spawning the process, protocol communication, and connection lifecycle; **the MCP Server** registers tools, validates parameters and access rights, and executes business logic.
 
-Lưu ý quan trọng: trong STDIO, **`stdout` của Server là kênh giao thức**. Dòng log ứng dụng, banner khởi động hoặc `System.out.println` có thể làm Client không phân tích được JSON-RPC. Hãy sử dụng `stderr` cho log/diagnostic hoặc cấu hình logging phù hợp.
+Important note: in STDIO, **the Server's `stdout` is the protocol channel**. Application log lines, startup banners, or `System.out.println` can prevent the Client from parsing JSON-RPC. Always route logs/diagnostics to `stderr` or configure logging accordingly.
 
-## 3. Chuẩn bị MCP Server Spring Boot tối thiểu
+## 3. Preparing a Minimal Spring Boot MCP Server
 
-### 3.1. Dependency
+### 3.1. Dependencies
 
-Khi tạo MCP Server qua STDIO, với các release Spring AI 1.x hỗ trợ starter tương ứng, dependency Maven thường có dạng:
+When creating an MCP Server over STDIO with Spring AI 1.x releases supporting the corresponding starter, the Maven dependency typically looks like:
 
 ```xml
 <dependency>
@@ -62,13 +62,13 @@ Khi tạo MCP Server qua STDIO, với các release Spring AI 1.x hỗ trợ star
 </dependency>
 ```
 
-Quản lý phiên bản Spring AI bằng BOM tương thích với Spring Boot của dự án. Tên dependency, property và các tính năng MCP có thể thay đổi theo release; hãy đối chiếu tài liệu **đúng phiên bản** trước khi dùng trong dự án thực tế.
+Manage the Spring AI version with a BOM compatible with your project's Spring Boot version. Dependency names, properties, and MCP features can change across releases; verify documentation for your **exact version** before using it in a real project.
 
-Server này chỉ cung cấp khả năng MCP; **không cần tích hợp model LLM vào phía Server** nếu Server chỉ xuất các tools/resources/prompts. Mô hình AI thường nằm ở Host phía Client.
+This Server only provides MCP capabilities; **you do not need to integrate an LLM model on the Server side** if the Server only exposes tools, resources, and prompts. The AI model typically lives on the Client/Host side.
 
-### 3.2. Một công cụ ví dụ
+### 3.2. Example Tool
 
-Giả sử Server cần công bố `orders.lookup` để truy vấn trạng thái đơn hàng. Với Spring AI, công cụ có thể được đăng ký qua `@Tool` và `MethodToolCallbackProvider`.
+Suppose the Server needs to expose `orders.lookup` to query order status. With Spring AI, the tool can be registered using `@Tool` and `MethodToolCallbackProvider`.
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -99,7 +99,7 @@ public class OrdersMcpToolsConfiguration {
             this.orderService = orderService;
         }
 
-        @Tool(description = "Tra cứu đơn hàng mà người gọi được phép xem")
+        @Tool(description = "Look up an order that the caller is permitted to view")
         public OrderStatus lookup(String orderId) {
             return orderService.findVisibleOrderForCurrentUser(orderId);
         }
@@ -107,13 +107,13 @@ public class OrdersMcpToolsConfiguration {
 }
 ```
 
-Đây là mã minh họa cơ chế công bố tool. `OrderService`, `OrderStatus` và logic nhận diện caller là những thành phần ứng dụng cần triển khai. Tên công cụ thực tế do Spring AI sinh hoặc được cấu hình có thể khác `orders.lookup`; hãy xác minh bằng `tools/list`. Không mặc nhiên tin rằng tên hiển thị ở lời mô tả sẽ là tên giao thức.
+This code illustrates the tool exposure mechanism. `OrderService`, `OrderStatus`, and caller-identification logic are application components you need to implement. The actual tool name generated or configured by Spring AI may differ from `orders.lookup`; verify it via `tools/list`. Do not assume a name mentioned in prose will be the protocol name.
 
-Với hệ thống thực, cần **xác thực và phân quyền tại service**. Chỉ truyền một `orderId` hợp lệ theo JSON Schema không chứng minh người dùng được phép xem đơn hàng đó.
+In real systems, **authentication and authorization must run inside the service**. Passing an `orderId` that satisfies JSON Schema does not prove the user is allowed to view that order.
 
-### 3.3. Cấu hình phía Server
+### 3.3. Server-Side Configuration
 
-Ví dụ `application.yml` của tiến trình MCP Server:
+Example `application.yml` for the MCP Server process:
 
 ```yaml
 spring:
@@ -128,47 +128,47 @@ spring:
         stdio: true
 ```
 
-Cấu hình này thể hiện chủ đích chạy **không mở HTTP server** và dùng STDIO. Các thuộc tính MCP cần được đối chiếu với phiên bản starter đã chọn.
+This configuration expresses the intent to run **without opening an HTTP server** and to use STDIO. Check MCP properties against your chosen starter version.
 
-Cần kiểm soát logging độc lập: `banner-mode: "off"` chỉ tắt banner Spring Boot, **không bảo đảm** tất cả logger ghi sang `stderr`. Một Server STDIO đúng phải giữ `stdout` dành riêng cho thông điệp MCP từ thời điểm khởi động tới khi đóng. Nếu chưa cấu hình logger đẩy sang `stderr`, có thể vô hiệu hóa console logging cho bài thử và thay bằng logger/appender phù hợp khi triển khai. Không dùng `System.out.println` trong `@PostConstruct`, tool hoặc exception handler.
+Logging must be controlled independently: `banner-mode: "off"` only disables the Spring Boot banner and **does not guarantee** all loggers write to `stderr`. A compliant STDIO Server must keep `stdout` strictly reserved for MCP messages from startup through shutdown. If you have not yet configured a logger writing to `stderr`, you can disable console logging for lab exercises and replace it with a proper logger/appender for deployment. Never use `System.out.println` in `@PostConstruct`, tools, or exception handlers.
 
-## 4. `command`: chọn đúng chương trình thực thi
+## 4. `command`: Choosing the Right Executable
 
-### 4.1. `command` là executable, không phải câu lệnh shell tùy ý
+### 4.1. `command` Is an Executable, Not an Arbitrary Shell Command Line
 
-Trong cấu hình MCP Client, `command` thường là tên executable trên `PATH` hoặc đường dẫn tuyệt đối đến một chương trình. Ví dụ:
+In MCP Client configuration, `command` is usually an executable name on `PATH` or an absolute path to a program. Examples:
 
-| `command` | Ý nghĩa | Điều kiện |
+| `command` | Meaning | Prerequisite |
 | --- | --- | --- |
-| `java` | Tìm Java runtime trong `PATH` của **tiến trình Host**. | Đã cài JRE/JDK phù hợp và Host thấy được `PATH`. |
-| `/usr/bin/java` | Dùng Java tại vị trí tuyệt đối trên Linux. | Tệp tồn tại và có quyền thực thi. |
-| `C:\Program Files\Java\jdk-21\bin\java.exe` | Dùng runtime Java cụ thể trên Windows. | Đường dẫn đúng với máy đang chạy Host. |
-| `node` | Khởi động Server viết bằng Node.js. | Node đã cài và nằm trên `PATH`. |
-| `/opt/mcp/bin/start-orders-mcp.sh` | Chạy wrapper chuẩn bị CWD/môi trường rồi khởi động Server. | Script tồn tại, executable hoặc được gọi qua interpreter. |
+| `java` | Finds the Java runtime on the **Host process's** `PATH`. | Compatible JRE/JDK installed and visible on the Host's `PATH`. |
+| `/usr/bin/java` | Uses Java at an absolute path on Linux. | File exists and is executable. |
+| `C:\Program Files\Java\jdk-21\bin\java.exe` | Uses a specific Java runtime on Windows. | Path matches the Host machine. |
+| `node` | Launches a Node.js-based Server. | Node installed and on `PATH`. |
+| `/opt/mcp/bin/start-orders-mcp.sh` | Runs a wrapper that sets CWD/env then starts the Server. | Script exists, is executable, or is invoked through an interpreter. |
 
-Đây là mẫu triển khai theo hệ điều hành; không phải mọi đường dẫn ví dụ đều tồn tại sẵn trên máy học viên.
+These are OS-specific deployment patterns; not every example path exists out of the box on every learner's machine.
 
-Cấu hình **không mặc nhiên chạy qua shell**. Vì vậy chuỗi như:
+The configuration **does not run through a shell by default**. Therefore, a string such as:
 
 ```text
 java -jar /opt/mcp/orders-server.jar
 ```
 
-thường **không** phải giá trị đúng của riêng trường `command`. Nó bao gồm cả chương trình và đối số. Hãy đặt chương trình trong `command`, còn từng đối số trong `args`.
+is usually **not** a valid value for `command` alone. It combines both the program and its arguments. Put the program in `command`, and each argument separately in `args`.
 
-### 4.2. Ưu tiên đường dẫn tuyệt đối ở môi trường ổn định
+### 4.2. Prefer Absolute Paths in Stable Environments
 
-Dùng `command: java` tiện khi phát triển vì không gắn cứng đường dẫn JDK. Tuy nhiên, khi Host chạy dưới IDE, container, dịch vụ Windows hoặc tiến trình do hệ thống quản lý, `PATH` có thể khác shell tương tác. Do đó:
+Using `command: java` is convenient during development because it avoids hardcoding a JDK path. However, when the Host runs under an IDE, container, Windows service, or system-managed daemon, `PATH` may differ from your interactive shell. Therefore:
 
-- Khi phát triển, kiểm tra Host thực sự nhìn thấy `java` và có phiên bản runtime phù hợp.
-- Khi triển khai, cân nhắc executable path rõ ràng hoặc runtime đóng gói.
-- Tránh nhận giá trị `command` từ nội dung model, input người dùng hoặc kết quả tool không đáng tin; đây là quyền thực thi tiến trình trên máy Host.
+- In development, verify that the Host actually sees `java` and uses a compatible runtime version.
+- In deployment, consider an explicit executable path or bundled runtime.
+- Never accept `command` values from model output, user input, or untrusted tool results; this controls process execution on the Host machine.
 
-**STDIO chỉ nên kết nối những Server được phép chạy**. Một lệnh MCP Server có quyền của tiến trình hệ điều hành, không tự được sandbox chỉ vì dùng MCP.
+**STDIO should only connect to Servers authorized to run.** An MCP Server command runs with OS process privileges; using MCP does not automatically sandbox it.
 
-## 5. `args`: truyền đúng từng đối số
+## 5. `args`: Passing Each Argument Properly
 
-Ví dụ cấu hình Client STDIO trong `application.yml` của Host, theo nhóm property phổ biến của Spring AI:
+Example Host STDIO Client configuration in `application.yml`, using common Spring AI property names:
 
 ```yaml
 spring:
@@ -184,7 +184,7 @@ spring:
                 - "/opt/mcp/orders-server.jar"
 ```
 
-`args` là **mảng các chuỗi**, không phải một dòng lệnh đã ghép. Với Java, ba phần chính là:
+`args` is an **array of strings**, not a concatenated command line. For Java, the three primary parts are:
 
 ```text
 executable: java
@@ -192,11 +192,11 @@ args[0]:    -jar
 args[1]:    /opt/mcp/orders-server.jar
 ```
 
-Hệ điều hành hoặc ProcessBuilder do Client SDK dùng sẽ tạo tiến trình tương ứng. Đừng tự thêm dấu nháy bao quanh **nội dung** từng phần tử `args` chỉ để “giữ khoảng trắng”; dấu nháy là cú pháp của shell khi nhập lệnh, còn một phần tử mảng đã là một đối số hoàn chỉnh.
+The OS or `ProcessBuilder` used by the Client SDK spawns the process accordingly. Do not wrap the **contents** of an `args` item in extra quotes just to "preserve spaces"; quoting is shell input syntax, whereas an array element is already a discrete argument.
 
-### 5.1. Đối số JVM khác đối số Spring Boot
+### 5.1. JVM Arguments Differ from Spring Boot Arguments
 
-Vị trí của đối số có ý nghĩa:
+Argument order matters:
 
 ```yaml
 args:
@@ -208,21 +208,21 @@ args:
   - "--spring.profiles.active=local"
 ```
 
-- `-Xmx512m`, `-D...` là tùy chọn JVM, đặt **trước** `-jar`.
-- Tên file JAR đứng **sau** `-jar`.
-- `--spring.profiles.active=local` là application argument do Spring Boot xử lý, đặt **sau** đường dẫn JAR.
+- `-Xmx512m`, `-D...` are JVM options placed **before** `-jar`.
+- The JAR filename comes **after** `-jar`.
+- `--spring.profiles.active=local` is an application argument handled by Spring Boot, placed **after** the JAR path.
 
-Nếu đặt `-Dfile.encoding=UTF-8` sau tệp JAR, nó có thể trở thành argument của ứng dụng thay vì JVM property. Nếu cấu hình profile Spring ở vị trí sai, ứng dụng có thể không tải nguồn cấu hình như kỳ vọng.
+If you place `-Dfile.encoding=UTF-8` after the JAR file, it can become an application argument instead of a JVM property. If the Spring profile flag is misplaced, the application may not load the expected configuration sources.
 
-### 5.2. Đường dẫn có khoảng trắng
+### 5.2. Paths Containing Spaces
 
-Trên Windows, nếu JAR nằm tại:
+On Windows, if the JAR lives at:
 
 ```text
 C:\MCP Servers\orders-server.jar
 ```
 
-thì một phần tử `args` phải chứa **nguyên đường dẫn đó**:
+then one element of `args` must hold **that entire path**:
 
 ```yaml
 command: 'C:\Program Files\Java\jdk-21\bin\java.exe'
@@ -231,26 +231,26 @@ args:
   - 'C:\MCP Servers\orders-server.jar'
 ```
 
-Dấu nháy đơn ở đây là cú pháp **YAML** để biểu diễn chuỗi chứa `:` và dấu gạch chéo ngược; dấu nháy không trở thành một phần của đường dẫn. Nếu dùng chuỗi YAML có dấu nháy kép, các dấu `\\` cần được escape theo đúng quy tắc YAML.
+Single quotes here are **YAML syntax** for a string containing `:` and backslashes; the quotes do not become part of the path. If using double-quoted YAML strings, backslashes `\\` must be escaped according to YAML rules.
 
-### 5.3. Khi nào mới cần shell?
+### 5.3. When Is a Shell Needed?
 
-Đôi khi cần đổi CWD hoặc thiết lập biến trước khi chạy Server. Khi đó có thể dùng **wrapper script**. Chỉ dùng `sh -c`, `cmd /c` hoặc `powershell -Command` nếu thực sự cần thiết, vì nó đưa vào thêm một lớp parsing/quoting và có thể tạo rủi ro command injection. Với giá trị do người dùng hoặc model kiểm soát, không ghép chuỗi đưa vào shell.
+Sometimes you need to change CWD or set up variables before starting the Server. In those cases, use a **wrapper script**. Only invoke `sh -c`, `cmd /c`, or `powershell -Command` when truly necessary, as they introduce an extra layer of parsing/quoting and can introduce command injection risks. Never concatenate user- or model-controlled values into a shell command.
 
-## 6. Biến môi trường: truyền cấu hình cho tiến trình con
+## 6. Environment Variables: Passing Configuration to the Child Process
 
-### 6.1. Phân biệt môi trường Host và Server
+### 6.1. Distinguishing Host and Server Environments
 
-`env` trong cấu hình khởi chạy cho phép đặt hoặc bổ sung các biến môi trường của tiến trình MCP Server. Ví dụ Server muốn gọi dịch vụ kho bên ngoài:
+`env` in the launch configuration sets or augments environment variables for the MCP Server process. For example, if the Server calls an external inventory service:
 
-| Biến | Mục đích | Ví dụ giá trị |
+| Variable | Purpose | Example value |
 | --- | --- | --- |
-| `ORDERS_API_BASE_URL` | Địa chỉ dịch vụ đơn hàng. | `https://orders.internal.example` |
-| `ORDERS_REGION` | Vùng nghiệp vụ. | `ap-southeast` |
-| `ORDERS_API_TOKEN` | Credential truy cập API. | Giá trị bí mật từ secret manager. |
-| `JAVA_TOOL_OPTIONS` | Tùy chọn JVM được runtime nhận từ environment. | Chỉ dùng khi có kiểm soát, vì có thể ảnh hưởng mọi tiến trình Java con. |
+| `ORDERS_API_BASE_URL` | Order service address. | `https://orders.internal.example` |
+| `ORDERS_REGION` | Business region. | `ap-southeast` |
+| `ORDERS_API_TOKEN` | API access credential. | Secret value from a secret manager. |
+| `JAVA_TOOL_OPTIONS` | JVM options picked up by the runtime from env. | Use only under tight control, as it affects every child Java process. |
 
-Không đặt API token thật trong tài liệu hoặc trong file cấu hình đã commit. Với cấu hình Spring AI/MCP SDK có hỗ trợ ánh xạ `env`, một ví dụ đơn giản, **không chứa secret**, là:
+Never place real API tokens in documentation or committed config files. For Spring AI / MCP SDK configurations that support `env` mapping, a simple, **secret-free** example is:
 
 ```yaml
 spring:
@@ -269,60 +269,60 @@ spring:
                 ORDERS_REGION: "ap-southeast"
 ```
 
-**Lưu ý về nguồn secret:** nếu cần `ORDERS_API_TOKEN`, hãy cấp giá trị bằng nguồn bí mật được quản lý bởi môi trường triển khai của Host, rồi xác minh cách starter/SDK chuyển biến đó cho tiến trình con. Mỗi release có thể có quy tắc khác về việc **kế thừa môi trường** hoặc **chỉ nhận các biến được khai báo**. Không mặc định rằng mọi biến Host nhìn thấy đều được Server kế thừa, và cũng không mặc định rằng mọi biến đều bị chặn.
+**Note on secret sources:** if `ORDERS_API_TOKEN` is needed, inject it from a secret store managed by the Host's deployment environment, then verify how the starter/SDK forwards that variable to the child process. Different releases have different rules on **environment inheritance** vs. **forwarding only declared variables**. Never assume all variables visible to the Host are inherited by the Server, nor assume all variables are blocked.
 
-Nếu dùng cú pháp placeholder để đọc môi trường trong Spring `application.yml`, ví dụ Spring property placeholder, hãy kiểm tra cách resolve ở runtime và tránh in ra giá trị đã resolve qua debug/log. Không dùng ví dụ placeholder làm bằng chứng rằng secret đã được truyền thành công.
+If using placeholder syntax to read env vars in Spring `application.yml` (e.g., Spring property placeholders), verify runtime resolution and avoid printing resolved values in debug/logs. Never treat placeholder syntax as proof that a secret was actually passed.
 
-### 6.2. Vòng đời và độ ưu tiên của cấu hình
+### 6.2. Configuration Lifecycle and Precedence
 
-Khi Host tạo process, môi trường được xác định **tại thời điểm spawn**. Đổi biến môi trường của shell sau khi Server đã chạy thường không cập nhật tiến trình đang tồn tại. Nếu cần đổi endpoint hoặc credential, phải xác định cơ chế reload của ứng dụng hoặc khởi tạo tiến trình mới có kiểm soát.
+When the Host spawns the process, its environment is captured **at spawn time**. Changing shell env vars after the Server is already running typically does not update the existing process. To change endpoints or credentials, use the application's reload mechanism or perform a controlled process restart.
 
-Trong Server Spring Boot, biến môi trường có thể được Spring ánh xạ thành configuration property theo quy tắc relaxed binding. Tuy nhiên, độ ưu tiên giữa argument CLI, system property và environment phụ thuộc cơ chế cấu hình Spring. Không sửa logic tool để tự đọc tràn lan các biến môi trường ngoài những biến thật sự cần thiết.
+Inside a Spring Boot Server, environment variables can be bound to configuration properties via Spring's relaxed binding rules. However, precedence across CLI arguments, system properties, and environment variables follows Spring's property source hierarchy. Do not modify tool logic to read arbitrary env vars beyond what is strictly needed.
 
-### 6.3. Kiểm tra thiếu biến theo cách an toàn
+### 6.3. Validating Missing Variables Safely
 
-Ví dụ một service cấu hình có thể yêu cầu `ORDERS_API_BASE_URL` tồn tại trước khi cung cấp tool. Khi thiếu biến, ứng dụng nên lỗi rõ ràng ở giai đoạn khởi tạo hoặc trả lỗi có kiểm soát; không tiếp tục gửi request đến URL rỗng hay mặc định sang một hệ thống ngoài ý muốn.
+For example, a configuration service might require `ORDERS_API_BASE_URL` before exposing tools. When missing, the application should fail clearly at startup or return a controlled error; never continue sending requests to an empty URL or fall back to an unintended host.
 
-Trong log, chỉ cần ghi **tên biến bị thiếu**, ví dụ `Missing required environment variable: ORDERS_API_TOKEN`; không ghi nội dung credential. Nếu gửi thông tin lỗi qua MCP, hãy giảm chi tiết để không lộ secret hoặc đường dẫn nội bộ không cần thiết.
+In logs, record only **the missing variable's name**, e.g., `Missing required environment variable: ORDERS_API_TOKEN`; never log credential contents. If returning error info over MCP, keep details minimal so secrets or internal paths are not leaked.
 
-## 7. Working directory: nguồn gốc của lỗi “chạy bằng tay được nhưng Client không chạy”
+## 7. Working Directory: Why "Works Manually, Fails from Client" Happens
 
-### 7.1. CWD khác vị trí của file JAR
+### 7.1. CWD Differs from the JAR File Location
 
-Giả sử Client khởi chạy:
+Suppose the Client launches:
 
 ```text
 java -jar /opt/mcp/orders/orders-server.jar
 ```
 
-Việc dùng đường dẫn tuyệt đối đến JAR **không tự đặt** CWD thành `/opt/mcp/orders`. Nếu Server đọc `./config/catalog.json`, đường dẫn đó sẽ được giải quyết theo **CWD thực tế của tiến trình**. CWD có thể là thư mục làm việc của Host, IDE, service hoặc giá trị mà API khởi chạy tiến trình quy định.
+Passing an absolute path to the JAR **does not automatically set** CWD to `/opt/mcp/orders`. If the Server reads `./config/catalog.json`, that path resolves relative to the **process's actual CWD**. CWD could be the Host's working directory, the IDE's directory, a service's directory, or whatever the process-spawning API specifies.
 
-Các đường dẫn cần phân biệt:
+Distinguish these paths:
 
-| Khái niệm | Ví dụ | Hệ quả |
+| Concept | Example | Effect |
 | --- | --- | --- |
-| Executable path | `/usr/bin/java` | Chọn Java runtime. |
-| JAR path | `/opt/mcp/orders/orders-server.jar` | Chọn bytecode ứng dụng. |
-| Working directory | `/opt/mcp/orders` | Quyết định `./config/catalog.json` trỏ tới đâu. |
-| Resource trong JAR | `classpath:application.yml` | Được nạp từ classpath; không đồng nghĩa tệp nằm trên filesystem cạnh JAR. |
-| Đường dẫn tuyệt đối dữ liệu | `/opt/mcp/orders/config/catalog.json` | Ít phụ thuộc CWD nhưng cần bảo đảm môi trường triển khai có đúng đường dẫn. |
+| Executable path | `/usr/bin/java` | Selects the Java runtime. |
+| JAR path | `/opt/mcp/orders/orders-server.jar` | Selects the application bytecode. |
+| Working directory | `/opt/mcp/orders` | Determines where `./config/catalog.json` points. |
+| Resource inside JAR | `classpath:application.yml` | Loaded from the classpath; does not imply a file sitting next to the JAR on disk. |
+| Absolute data path | `/opt/mcp/orders/config/catalog.json` | Less sensitive to CWD, but the deployment environment must have that exact path. |
 
-Đối với file dữ liệu thực sự cần tồn tại ngoài JAR, hai cách ổn định là dùng **đường dẫn tuyệt đối được cấu hình** hoặc **đặt CWD có chủ đích**.
+For data files that truly must reside outside the JAR, two reliable options are using a **configured absolute path** or **setting CWD intentionally**.
 
-### 7.2. Làm thế nào đặt CWD?
+### 7.2. How to Set CWD
 
-Trong Java, API tạo tiến trình có thể cung cấp một thuộc tính thư mục làm việc, chẳng hạn `ProcessBuilder.directory(...)`. Nhưng **không nên suy ra** rằng tất cả starter Spring AI đều có property `working-directory` trong YAML.
+In Java, process-spawning APIs may offer a working directory setting such as `ProcessBuilder.directory(...)`. However, **do not assume** every Spring AI starter exposes a `working-directory` YAML property.
 
-Cách thực hiện theo thứ tự ưu tiên:
+Recommended order of preference:
 
-1. Kiểm tra tài liệu phiên bản Spring AI/MCP SDK để xem cấu hình STDIO Client có hỗ trợ `workingDirectory`, `cwd` hoặc cơ chế tương đương không; sử dụng **chính xác tên property được tài liệu công bố**.
-2. Nếu không có, cân nhắc dùng **đường dẫn tuyệt đối** cho tệp cấu hình và dữ liệu, tránh phụ thuộc CWD.
-3. Nếu bắt buộc chạy trong một thư mục nhất định, dùng wrapper script đã được quản trị cho phép; script chuyển thư mục rồi `exec` hoặc khởi chạy Server.
-4. Nếu tự tích hợp SDK ở mức thấp, cấu hình thư mục qua API tạo tiến trình thực tế do transport sử dụng; đây là phần tùy chỉnh, không phải một property mặc định đã được bảo đảm.
+1. Check your Spring AI / MCP SDK version's docs to see if the STDIO Client configuration supports `workingDirectory`, `cwd`, or an equivalent; use **the exact documented property name**.
+2. If unavailable, consider **absolute paths** for config and data files to avoid CWD dependence.
+3. If running inside a specific directory is mandatory, use an administrator-approved wrapper script that changes directory and then calls `exec` or launches the Server.
+4. If integrating the SDK at a lower level, set the directory through the process-creation API used by the transport; treat that as custom wiring rather than a guaranteed default property.
 
-### 7.3. Ví dụ wrapper trên Linux/macOS
+### 7.3. Wrapper Example on Linux/macOS
 
-Tạo script ở vị trí do người vận hành quản lý, chẳng hạn `/opt/mcp/bin/start-orders-mcp.sh`:
+Create the script in an operator-managed location, such as `/opt/mcp/bin/start-orders-mcp.sh`:
 
 ```sh
 #!/usr/bin/env sh
@@ -332,7 +332,7 @@ cd /opt/mcp/orders
 exec /usr/bin/java -jar ./orders-server.jar
 ```
 
-Sau khi cho phép thực thi file, Host có thể sử dụng:
+After making the file executable, the Host can configure:
 
 ```yaml
 spring:
@@ -346,13 +346,13 @@ spring:
               args: []
 ```
 
-Lợi ích của `exec` là thay tiến trình shell bằng Java, giúp tín hiệu dừng và exit code dễ quản lý hơn. Không nên in thông báo “Starting...” ra stdout từ script. Nếu cần chẩn đoán, gửi log ra **stderr**.
+The benefit of `exec` is replacing the shell process with Java, making stop signals and exit codes cleaner to manage. Never print "Starting..." messages to stdout from the script. For diagnostics, write logs to **stderr**.
 
-Script ở đây chỉ là **mẫu trong bài học**, người triển khai phải tạo ở môi trường được phép, cấp quyền thực thi và kiểm tra đường dẫn trước khi chạy.
+This script is a **lesson template only**; operators must place it in an authorized location, set execute permissions, and verify paths before running.
 
-### 7.4. Ví dụ wrapper trên Windows
+### 7.4. Wrapper Example on Windows
 
-Khi Host chạy Windows, có thể dùng một script `start-orders-mcp.ps1` tại đường dẫn do người quản trị đặt:
+When the Host runs on Windows, you can use a `start-orders-mcp.ps1` script placed at an administrator-managed path:
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -362,7 +362,7 @@ Set-Location -LiteralPath 'C:\MCP\Orders'
 exit $LASTEXITCODE
 ```
 
-Trong Host, cấu hình ví dụ:
+On the Host, an example configuration:
 
 ```yaml
 spring:
@@ -380,24 +380,24 @@ spring:
                 - 'C:\MCP\start-orders-mcp.ps1'
 ```
 
-Cách làm này minh họa **quy trình đổi CWD trước khi chạy Java**. Chính sách thực thi PowerShell, quyền truy cập file, khả năng tìm thấy `powershell.exe` và đường dẫn JDK phải được xác minh trong môi trường Host. Không dùng `Write-Host` hay in log ra stdout trong script.
+This illustrates **changing CWD before launching Java**. PowerShell execution policy, file permissions, resolving `powershell.exe`, and the JDK path must all be verified in the Host environment. Never use `Write-Host` or print logs to stdout in the script.
 
-## 8. Kết nối các lựa chọn thành cấu hình đầy đủ
+## 8. Combining Choices into a Complete Configuration
 
-Giả sử Host Spring Boot dùng Spring AI `ChatClient` và cần một MCP Server STDIO truy vấn đơn hàng. Bảng quyết định thực tế có thể là:
+Suppose a Spring Boot Host uses Spring AI `ChatClient` and needs a STDIO MCP Server to look up orders. A practical decision table might look like:
 
-| Quyết định | Giá trị gợi ý | Lý do |
+| Decision | Recommended value | Rationale |
 | --- | --- | --- |
-| Server transport | STDIO | Server local, do Host quản lý, không cần mở cổng HTTP. |
-| Client starter | `spring-ai-starter-mcp-client` ở release hỗ trợ STDIO | Kết nối và thực thi MCP tools. |
-| `command` | `java` hoặc executable tuyệt đối | Chọn runtime chính xác. |
-| `args` | `["-jar", "/opt/mcp/orders-server.jar"]` | Truyền hai đối số riêng. |
-| `env` | URL dịch vụ, vùng, credential được cấp an toàn | Cấu hình tích hợp backend. |
-| CWD | Đường dẫn nhất quán hoặc không phụ thuộc CWD | Tránh lỗi file tương đối. |
-| Log của Server | `stderr` | Giữ `stdout` đúng giao thức MCP. |
-| Quyền thực thi | Tài khoản OS tối thiểu cần thiết | Giảm phạm vi truy cập file/network. |
+| Server transport | STDIO | Local server managed by the Host, no HTTP port required. |
+| Client starter | `spring-ai-starter-mcp-client` on a STDIO-capable release | Connects to and executes MCP tools. |
+| `command` | `java` or absolute executable | Selects the exact runtime. |
+| `args` | `["-jar", "/opt/mcp/orders-server.jar"]` | Passes two separate arguments. |
+| `env` | Service URL, region, securely supplied credentials | Configures backend integration. |
+| CWD | Consistent path or CWD-independent paths | Prevents relative-file errors. |
+| Server logs | `stderr` | Keeps `stdout` compliant with MCP. |
+| Execution privileges | Least-privilege OS account | Limits filesystem and network exposure. |
 
-Một cấu hình Host **mang tính minh họa**:
+An **illustrative** Host configuration:
 
 ```yaml
 spring:
@@ -418,50 +418,50 @@ spring:
                 ORDERS_REGION: "ap-southeast"
 ```
 
-Để sử dụng tool từ MCP Server trong `ChatClient`, Host cần cầu nối đưa MCP tools được khám phá thành `ToolCallback`. Tùy phiên bản starter và cách cấu hình Spring AI, việc này có thể được autoconfigure hoặc phải đăng ký provider cho `ChatClient` rõ ràng. **`ChatClient` không phải là MCP Client**: `ChatClient` làm việc với model; MCP Client nói giao thức với Server.
+To use tools from the MCP Server in `ChatClient`, the Host needs a bridge turning discovered MCP tools into `ToolCallback` instances. Depending on the starter version and Spring AI config, this may be autoconfigured or require explicitly registering a provider with `ChatClient`. **`ChatClient` is not the MCP Client**: `ChatClient` talks to the model; the MCP Client speaks the protocol with the Server.
 
-Với `ChatClient`, một tool gọi thành công không đồng nghĩa Host được phép tin mọi dữ liệu trả về; luôn kiểm tra quyền và xem kết quả tool là dữ liệu đầu vào có thể chứa nội dung không đáng tin.
+With `ChatClient`, a successful tool call does not mean the Host should trust all returned data; always enforce authorization and treat tool output as input that may contain untrusted content.
 
-## 9. Vòng đời tiến trình: khởi động, giám sát và đóng
+## 9. Process Lifecycle: Starting, Monitoring, and Stopping
 
-Một cấu hình `command`/`args`/`env`/`cwd` đúng vẫn có thể gặp sự cố khi Server khởi động hoặc tắt. Cần hiểu các trạng thái:
+Even a valid `command`/`args`/`env`/`cwd` setup can hit issues when the Server starts or stops. Know the lifecycle states:
 
 ```mermaid
 flowchart TD
-    A[Host tạo MCP Client] --> B[Spawn command + args + env + cwd]
-    B --> C{Tiến trình chạy được?}
-    C -->|Không| X[Báo lỗi spawn: command / path / quyền]
-    C -->|Có| D[initialize qua stdin]
-    D --> E{Phản hồi MCP hợp lệ?}
-    E -->|Không| Y[Kiểm tra stdout, crash, version và timeout]
-    E -->|Có| F[Đọc capabilities / tools/list]
-    F --> G[Chạy tools/call]
-    G --> H{Host đóng hoặc process lỗi?}
-    H -->|Tiếp tục| G
-    H -->|Kết thúc| I[Đóng streams và dừng process theo SDK]
+    A[Host creates MCP Client] --> B[Spawn command + args + env + cwd]
+    B --> C{Process launches?}
+    C -->|No| X[Report spawn error: command / path / permissions]
+    C -->|Yes| D[initialize via stdin]
+    D --> E{Valid MCP response?}
+    E -->|No| Y[Check stdout, crash, version, and timeout]
+    E -->|Yes| F[Read capabilities / tools/list]
+    F --> G[Execute tools/call]
+    G --> H{Host closing or process failed?}
+    H -->|Continue| G
+    H -->|Terminate| I[Close streams and stop process via SDK]
 ```
 
-Trong trạng thái bình thường, MCP Client có thể tái sử dụng một tiến trình Server cho nhiều lời gọi tool tùy vòng đời cấu hình. Không nên tự khởi chạy một process mới cho **mỗi token** hoặc mỗi lần model suy luận nếu ứng dụng không có lý do rõ ràng.
+During normal operation, the MCP Client can reuse one Server process across many tool calls depending on lifecycle config. Do not spawn a new process for **every token** or every reasoning step without a compelling reason.
 
-Khi Host tắt, ứng dụng cần đóng MCP Client và để SDK quản lý việc đóng stdin/stdout và dừng tiến trình; nếu tích hợp tự viết, phải có timeout và cơ chế dọn tiến trình con. Khi Server thoát bất ngờ, Client cần báo lỗi kết nối thay vì cố gắng dựng ra kết quả tool.
+When the Host shuts down, the application must close the MCP Client and let the SDK close stdin/stdout and stop the process; for custom integrations, enforce timeouts and child-process cleanup. If the Server exits unexpectedly, the Client must surface a connection error instead of trying to fabricate tool output.
 
-Với hành động có tác dụng phụ, việc mất phản hồi không chứng minh thao tác chưa xảy ra. Không retry mù một `tools/call` tạo hoặc xóa dữ liệu; cần thiết kế idempotency và cơ chế kiểm tra trạng thái.
+For actions with side effects, losing a response does not prove the action did not occur. Never blindly retry a `tools/call` that creates or deletes data; design idempotency and status checks.
 
-## 10. Kiểm tra bằng MCP Client và JSON-RPC
+## 10. Testing with an MCP Client and JSON-RPC
 
-### 10.1. Luồng kiểm tra tối thiểu
+### 10.1. Minimal Verification Flow
 
-Trước khi kết nối model, hãy dùng một MCP Client hoặc công cụ kiểm thử MCP hỗ trợ **STDIO** và phiên bản giao thức phù hợp:
+Before connecting a model, use an MCP Client or MCP testing tool supporting **STDIO** and the matching protocol version:
 
-1. Cấp cùng `command`, `args`, môi trường và CWD mà Host thực sẽ sử dụng.
-2. Xác nhận tiến trình Server khởi động, không có banner/log tự do trên stdout.
-3. Gửi `initialize`; kiểm tra `protocolVersion` và `capabilities` của Server.
-4. Gửi `notifications/initialized` theo giao thức, rồi `tools/list` nếu Server công bố `tools`.
-5. Kiểm tra tên, mô tả và schema của `lookup` hoặc tool thực tế Server công bố.
-6. Gọi `tools/call` với tham số hợp lệ, sau đó thử tham số thiếu hoặc sai kiểu.
-7. Thử biến môi trường bị thiếu, JAR không tồn tại và CWD sai; quan sát chẩn đoán và khả năng dọn tiến trình.
+1. Provide the exact `command`, `args`, environment, and CWD the real Host will use.
+2. Confirm the Server process starts with no stray banners/logs on stdout.
+3. Send `initialize`; verify the Server's `protocolVersion` and `capabilities`.
+4. Send `notifications/initialized` per the protocol, then `tools/list` if the Server advertises `tools`.
+5. Inspect the name, description, and schema of `lookup` or the actual tool exposed by the Server.
+6. Call `tools/call` with valid parameters, then test missing or wrongly typed parameters.
+7. Test a missing env var, missing JAR, and wrong CWD; observe diagnostics and process cleanup.
 
-Một yêu cầu khởi tạo JSON-RPC minh họa:
+An illustrative JSON-RPC initialize request:
 
 ```json
 {
@@ -479,9 +479,9 @@ Một yêu cầu khởi tạo JSON-RPC minh họa:
 }
 ```
 
-`2025-03-26` là ví dụ về phiên bản giao thức, **không phải khẳng định đó là phiên bản mới nhất**. Client và Server phải thương lượng phiên bản được cả hai phía hỗ trợ trước khi sử dụng.
+`2025-03-26` is an example protocol version, **not a claim that it is the latest**. Client and Server must negotiate a mutually supported version before proceeding.
 
-Ví dụ lời gọi tool sau khi đã khởi tạo thành công (dùng tên tool **thực tế** lấy từ `tools/list`):
+Example tool call after successful initialization (using the **actual** tool name retrieved from `tools/list`):
 
 ```json
 {
@@ -497,57 +497,57 @@ Ví dụ lời gọi tool sau khi đã khởi tạo thành công (dùng tên too
 }
 ```
 
-Không nên tự đoán tên `orders.lookup` hay `lookup` nếu chưa đọc metadata của Server. Tool name do cơ chế đăng ký tool cung cấp, có thể có tên được tùy chỉnh theo release.
+Never guess `orders.lookup` or `lookup` without reading the Server's metadata. The tool name comes from the tool registration mechanism and may be customized per release.
 
-### 10.2. Tách lỗi giao thức và lỗi nghiệp vụ
+### 10.2. Separating Protocol Errors from Business Errors
 
-- Nếu Client không đọc được JSON-RPC: kiểm tra stdout có log/banner, byte lạ hoặc encoding không đúng.
-- Nếu `initialize` thất bại: kiểm tra phiên bản MCP, kết nối bị đóng, cấu hình transport hoặc tiến trình đã crash.
-- Nếu `tools/list` rỗng: kiểm tra tool đã đăng ký qua `ToolCallbackProvider` và starter có nhận bean đó không.
-- Nếu `tools/call` trả `isError: true`: đây có thể là lỗi thực thi tool, ví dụ thiếu quyền hoặc backend từ chối; xử lý khác lỗi process không khởi động.
-- Nếu công cụ ghi dữ liệu timeout: cần kiểm tra trạng thái nghiệp vụ trước khi retry.
+- If the Client fails to parse JSON-RPC: inspect stdout for logs/banners, stray bytes, or bad encoding.
+- If `initialize` fails: check MCP version, closed connection, transport config, or process crash.
+- If `tools/list` is empty: verify the tool is registered via `ToolCallbackProvider` and picked up by the starter.
+- If `tools/call` returns `isError: true`: this may be a tool execution error, such as missing permissions or backend rejection; handle it differently from a process startup failure.
+- If a write tool times out: inspect business state before retrying.
 
-## 11. Bảng xử lý lỗi cấu hình thường gặp
+## 11. Troubleshooting Common Configuration Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra / khắc phục |
+| Symptom | Possible cause | How to inspect / fix |
 | --- | --- | --- |
-| `Cannot run program "java"` hoặc tương tự | Host không tìm thấy executable trên PATH. | Xem môi trường **của tiến trình Host**; dùng đường dẫn Java chính xác hoặc chỉnh PATH. |
-| `Unable to access jarfile` | JAR sai đường dẫn, không tồn tại hoặc không có quyền đọc. | Dùng absolute path; kiểm tra quyền và mount trên máy Host. |
-| `UnsupportedClassVersionError` | JAR biên dịch bằng JDK mới hơn runtime. | Chọn phiên bản Java tương thích; kiểm tra `command` thực sự chạy Java nào. |
-| Process chạy nhưng MCP Client báo parse error | Log, banner hoặc `println` trộn vào stdout. | Tắt banner, cấu hình log tới stderr và kiểm tra output của startup/tool. |
-| Chạy bằng tay được nhưng khi Host spawn lại lỗi | Khác PATH, CWD, user account, profile hoặc environment. | So sánh chính xác `command`, `args`, `env`, CWD giữa hai cách chạy. |
-| `FileNotFoundException: ./config/... ` | Đường dẫn tương đối được giải quyết từ CWD sai. | Đặt CWD đúng bằng SDK/wrapper hoặc dùng absolute path. |
-| Server báo thiếu `ORDERS_API_TOKEN` | Không cấp env hoặc không được kế thừa theo cấu hình Client. | Kiểm tra cách truyền env của SDK; cấp secret qua cơ chế quản trị. |
-| Server chết ngay khi khởi tạo | JVM option sai, thiếu config, lỗi bean, thiếu kết nối backend. | Xem stderr/exit code; sửa lỗi khởi tạo trước khi gọi tool. |
-| `tools/list` không có tool mong muốn | Tool chưa đăng ký, tên khác hoặc thiếu callback bean. | Kiểm tra `@Tool`, `ToolCallbackProvider` và danh sách thực tế. |
-| Host thấy tool nhưng gọi bị từ chối | Schema, quyền, credentials hoặc backend có vấn đề. | Phân tích lỗi `tools/call`; kiểm tra đầu vào và phân quyền. |
-| Client hết thời gian chờ | Server treo, đường truyền stdin/stdout bị block hoặc backend chậm. | Giới hạn timeout, kiểm tra luồng I/O và thời gian xử lý tool. |
-| Script trên Windows không chạy | Chính sách thực thi, quyền file, đường dẫn PowerShell/Java. | Xác minh chính sách do tổ chức quản lý và đường dẫn thực tế. |
+| `Cannot run program "java"` or similar | Host cannot find the executable on PATH. | Check the **Host process's** environment; use an exact Java path or adjust PATH. |
+| `Unable to access jarfile` | Wrong JAR path, missing file, or no read permission. | Use an absolute path; check permissions and mounts on the Host machine. |
+| `UnsupportedClassVersionError` | JAR compiled with a newer JDK than the runtime. | Pick a compatible Java version; verify which Java binary `command` actually runs. |
+| Process runs but MCP Client reports parse error | Logs, banner, or `println` mixed into stdout. | Turn off the banner, route logs to stderr, and inspect startup/tool output. |
+| Works manually, fails when spawned by Host | Different PATH, CWD, user account, profile, or environment. | Compare `command`, `args`, `env`, and CWD verbatim between both runs. |
+| `FileNotFoundException: ./config/... ` | Relative path resolved from the wrong CWD. | Set the right CWD via SDK/wrapper or use an absolute path. |
+| Server reports missing `ORDERS_API_TOKEN` | Env var not supplied or not inherited per Client config. | Check SDK env forwarding; inject the secret through a managed mechanism. |
+| Server dies immediately at startup | Invalid JVM option, missing config, bean error, missing backend connection. | Check stderr and exit code; fix startup errors before calling tools. |
+| `tools/list` missing expected tool | Tool not registered, different name, or missing callback bean. | Inspect `@Tool`, `ToolCallbackProvider`, and the actual returned list. |
+| Host sees tool, but calls fail | Schema, permissions, credentials, or backend issue. | Analyze the `tools/call` error; verify input and authorization. |
+| Client times out | Server hung, stdin/stdout pipe blocked, or slow backend. | Enforce timeouts and inspect I/O streams and tool latency. |
+| Windows script refuses to run | Execution policy, file permissions, PowerShell/Java paths. | Verify organization execution policy and real filesystem paths. |
 
-Đừng “sửa” lỗi STDIO bằng cách thêm một HTTP endpoint tùy ý: nếu Client được cấu hình STDIO, giao thức vẫn phải đi qua stdin/stdout. Muốn đổi sang HTTP cần chọn transport và starter tương thích **ở cả hai phía**.
+Never "fix" a STDIO bug by adding an arbitrary HTTP endpoint: if the Client is configured for STDIO, protocol traffic must still flow over stdin/stdout. Switching to HTTP requires compatible transports and starters **on both sides**.
 
-## 12. Bảo mật khi Host khởi chạy MCP Server
+## 12. Security When the Host Launches an MCP Server
 
-Cấu hình tiến trình là một **ranh giới thực thi mã**. Khi Host khởi chạy một MCP Server, tiến trình con có thể truy cập tài nguyên tương ứng với quyền của tài khoản hệ điều hành và credential được cấp.
+Process configuration defines an **execution boundary**. When the Host launches an MCP Server, the child process can access resources matching its OS account permissions and supplied credentials.
 
-Các nguyên tắc vận hành thiết yếu:
+Essential operational principles:
 
-1. **Chỉ cho phép command được tin cậy.** Không đưa chuỗi do model hoặc tài liệu bên ngoài tạo ra vào `command` hay `args` để thực thi.
-2. **Giới hạn quyền của tiến trình.** Chạy bằng tài khoản phù hợp, hạn chế filesystem, network và secret; sử dụng sandbox/container khi yêu cầu triển khai cần điều đó.
-3. **Bảo vệ env và secret.** Tránh ghi token trong YAML version control hoặc log. Chỉ chuyển những biến cần thiết cho Server.
-4. **Không để output của tool nâng quyền chỉ thị.** Host nên coi nội dung tool/resource là dữ liệu không đáng tin, đề phòng prompt injection.
-5. **Kiểm tra schema và quyền tại Server.** Một tool hợp lệ vẫn phải chặn caller xem hoặc sửa dữ liệu không được phép.
-6. **Giảm phụ thuộc vào CWD mơ hồ.** Dùng đường dẫn ổn định; chống đọc/ghi file ngoài phạm vi được phép.
-7. **Quản lý tiến trình và giới hạn tài nguyên.** Timeout, giới hạn bộ nhớ/JVM, giám sát lỗi và dọn process khi Host kết thúc.
-8. **Bảo vệ chẩn đoán.** Ghi log qua stderr hoặc sink được kiểm soát, che secret và dữ liệu cá nhân.
+1. **Allow only trusted commands.** Never pass model-generated or externally sourced strings into `command` or `args` for execution.
+2. **Restrict process privileges.** Run under an appropriate account with restricted filesystem, network, and secret access; use sandboxes/containers where deployment policies require them.
+3. **Protect env vars and secrets.** Avoid committing tokens in YAML or writing them to logs. Pass only the variables the Server truly needs.
+4. **Never let tool output escalate privileges.** The Host should treat tool/resource payloads as untrusted data to guard against prompt injection.
+5. **Validate schemas and enforce permissions on the Server.** A valid tool call must still block callers from viewing or modifying unauthorized data.
+6. **Avoid relying on ambiguous CWDs.** Use stable paths and guard against reading/writing files outside allowed boundaries.
+7. **Manage process limits and resources.** Enforce timeouts, JVM/memory limits, error monitoring, and cleanup when the Host exits.
+8. **Protect diagnostics.** Write logs to stderr or controlled sinks while masking secrets and personal data.
 
-STDIO là transport cục bộ, **không phải** cơ chế phân quyền tự động. Việc Server dùng Java, Node hay bất kỳ runtime nào không thay đổi nguyên tắc này.
+STDIO is a local transport, **not** an automatic authorization mechanism. Whether the Server runs on Java, Node, or any other runtime does not change this rule.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài 1: sửa cấu hình khởi chạy sai
+### Exercise 1: Fixing an Invalid Launch Config
 
-Cho cấu hình Client sau:
+Given the following Client configuration:
 
 ```yaml
 connections:
@@ -556,36 +556,36 @@ connections:
     args: []
 ```
 
-Hãy sửa để `command` chỉ là executable, còn `args` chứa đúng hai phần tử. Sau đó giải thích tại sao có thể hoạt động khi gõ trong shell nhưng thất bại khi một SDK trực tiếp tạo tiến trình.
+Fix it so `command` is solely the executable and `args` has exactly two elements. Then explain why the original might work in a shell yet fail when an SDK spawns the process directly.
 
-**Gợi ý:** `command: java`, `args: ["-jar", "/opt/mcp/orders-server.jar"]`.
+**Hint:** `command: java`, `args: ["-jar", "/opt/mcp/orders-server.jar"]`.
 
-### Bài 2: phân biệt đường dẫn JAR và CWD
+### Exercise 2: Distinguishing JAR Path from CWD
 
-Host khởi động `/opt/mcp/orders-server.jar` nhưng Server cố đọc `./config/orders.json`; tệp thực nằm ở `/opt/mcp/config/orders.json`.
+The Host launches `/opt/mcp/orders-server.jar`, yet the Server tries to read `./config/orders.json`; the actual file lives at `/opt/mcp/config/orders.json`.
 
-Hãy giải thích vì sao JAR tồn tại mà tệp vẫn có thể không được tìm thấy. Đưa ra hai phương án: thay sang absolute path hoặc đặt working directory đúng bằng tính năng SDK/wrapper.
+Explain why the file can still be missing even though the JAR exists. Propose two fixes: switching to an absolute path or setting the right working directory via an SDK setting or wrapper.
 
-**Gợi ý:** vị trí JAR và CWD là hai khái niệm độc lập.
+**Hint:** JAR location and CWD are two independent concepts.
 
-### Bài 3: xử lý credential bị thiếu
+### Exercise 3: Debugging Missing Credentials
 
-Server dùng biến `ORDERS_API_TOKEN` để gọi API nhưng khi chạy bằng Host thì trả 401, trong khi chạy từ terminal cá nhân lại thành công.
+The Server uses `ORDERS_API_TOKEN` to call an API, returning 401 when launched by the Host while succeeding from your personal terminal.
 
-Hãy chỉ ra những yếu tố cần so sánh giữa hai môi trường: PATH, process account, `env`, cơ chế kế thừa environment, profile Spring, CWD và thời điểm tiến trình được tạo. Không in token ra log để chẩn đoán.
+List the factors to compare across both environments: PATH, process account, `env`, environment inheritance rules, Spring profile, CWD, and process spawn timing. Never log the token to diagnose it.
 
-### Bài 4: tìm nguyên nhân lỗi JSON-RPC
+### Exercise 4: Finding the Root Cause of a JSON-RPC Failure
 
-Server xuất dòng `Started Application in 2.1 seconds` lên stdout trước response `initialize`. Client báo lỗi phân tích thông điệp. Bạn sẽ thay đổi phần nào ở Server?
+The Server prints `Started Application in 2.1 seconds` to stdout before the `initialize` response. The Client reports a message parsing error. What should you change on the Server?
 
-**Gợi ý:** giữ stdout chỉ cho MCP, chuyển logging và thông báo chẩn đoán sang stderr hoặc cấu hình logging không xuất console; tắt banner. Không sửa JSON-RPC thủ công để “bỏ qua” log.
+**Hint:** keep stdout strictly for MCP, route logging and diagnostics to stderr or disable console output, and turn off the banner. Never hack JSON-RPC parsing to "ignore" logs.
 
-### Bài 5: tổ chức kiểm thử hoàn chỉnh
+### Exercise 5: Designing a Complete Test Sequence
 
-Thiết kế chuỗi kiểm thử từ cấu hình Host đến kết quả tool: spawn tiến trình, handshake `initialize`, `tools/list`, gọi một tool với input hợp lệ, gọi với input thiếu, kiểm tra tình huống JAR bị thiếu, rồi đóng tiến trình. Với mỗi bước, nêu rõ lỗi thuộc tầng **khởi chạy**, **giao thức** hay **nghiệp vụ**.
+Design a test sequence from Host config to tool output: spawning the process, `initialize` handshake, `tools/list`, calling a tool with valid input, calling with missing input, testing a missing JAR, and shutting down the process. For each step, state whether a failure belongs to the **launch**, **protocol**, or **business** layer.
 
-## 14. Tóm tắt kiến thức cần nhớ
+## 14. Summary of Key Concepts
 
-Trong MCP STDIO, **`command` chọn executable; `args` truyền từng đối số; `env` cấp môi trường cho tiến trình; CWD quyết định đường dẫn tương đối**. Đây là bốn yếu tố độc lập, phải được cấu hình theo đúng runtime mà Host dùng để khởi chạy Server. Ở phía Spring AI, MCP Server xuất khả năng qua hợp đồng MCP; MCP Client xử lý tiến trình và giao thức; `ChatClient` dùng kết quả thông qua cầu nối tool callback.
+In MCP STDIO, **`command` selects the executable; `args` passes individual arguments; `env` supplies process environment variables; CWD governs relative paths**. These are four independent settings that must match the exact runtime environment used by the Host to launch the Server. On the Spring AI side, the MCP Server exposes capabilities over the MCP contract; the MCP Client handles processes and protocol; `ChatClient` consumes results through tool callbacks.
 
-Một cấu hình đáng tin cậy cần: executable và JAR tồn tại, option đúng vị trí, biến môi trường được cấp an toàn, working directory có chủ đích, **stdout sạch**, handshake thành công và tool được xác thực/phân quyền. Sau khi cấu hình, luôn kiểm chứng bằng một MCP Client tương thích trước khi đưa model và hội thoại phức tạp vào quá trình gỡ lỗi.
+A reliable configuration requires: existing executable and JAR, options in the right order, securely supplied env vars, intentional working directory, **clean stdout**, successful handshake, and authenticated/authorized tools. After configuring, always verify with a compatible MCP Client before introducing models and complex conversations into debugging.

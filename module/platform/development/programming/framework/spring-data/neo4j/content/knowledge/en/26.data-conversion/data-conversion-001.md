@@ -1,58 +1,58 @@
-# Khi nào cần converter thay vì node hoặc relationship mới?
+# When Do You Need a Converter Instead of a New Node or Relationship?
 
-Trong Spring Data Neo4j (SDN), một kiểu Java tùy chỉnh không nhất thiết phải trở thành node hoặc relationship riêng trong graph. Nếu kiểu đó chỉ biểu diễn một giá trị thuộc về entity, chẳng hạn tiền tệ, mã định danh theo định dạng riêng hoặc một value object nhỏ, ta có thể dùng converter để chuyển nó thành kiểu property mà Neo4j hỗ trợ. Ngược lại, nếu đối tượng có danh tính riêng, được nhiều node tham chiếu, cần truy vấn độc lập hoặc tham gia traversal, nó thường nên được mô hình hóa thành node. Nếu thông tin mô tả chính mối liên kết giữa hai node, hãy dùng relationship hoặc `@RelationshipProperties`.
+In Spring Data Neo4j (SDN), a custom Java type does not necessarily have to become a separate node or relationship in the graph. If that type simply represents a value belonging to an entity, such as currency, a custom-formatted identifier, or a small value object, you can use a converter to transform it into a property type supported by Neo4j. Conversely, if the object has its own identity, is referenced by multiple nodes, needs to be queried independently, or participates in traversals, it should usually be modeled as a node. If the information describes the link itself between two nodes, use a relationship or `@RelationshipProperties`.
 
-Chọn đúng cách biểu diễn giúp graph phản ánh đúng miền nghiệp vụ. Converter giữ một giá trị trong property; node biểu diễn một thực thể; relationship biểu diễn liên kết giữa các thực thể. Ba cách này giải quyết những nhu cầu khác nhau.
+Choosing the right representation helps the graph accurately reflect the business domain. A converter keeps a value inside a property; a node represents an entity; a relationship represents a link between entities. These three approaches solve different needs.
 
-## 1. Phân biệt giá trị, thực thể và liên kết
+## 1. Distinguishing Values, Entities, and Relationships
 
-Trước khi viết converter, hãy xác định kiểu dữ liệu Java đang đại diện cho điều gì.
+Before writing a converter, determine what the Java data type represents.
 
-| Bản chất dữ liệu | Cách biểu diễn phù hợp | Dấu hiệu nhận biết |
+| Nature of Data | Appropriate Representation | Identifying Signs |
 |---|---|---|
-| Giá trị thuộc về một entity | Property với converter hoặc các property đơn giản | Không có danh tính độc lập; vòng đời phụ thuộc entity sở hữu |
-| Thực thể trong miền nghiệp vụ | Node với `@Node` | Có định danh riêng, được tham chiếu từ nhiều nơi hoặc cần truy vấn/traversal độc lập |
-| Mối liên kết giữa hai thực thể | Relationship với `@Relationship` | Thể hiện quan hệ và hướng giữa hai node |
-| Liên kết có dữ liệu riêng | `@RelationshipProperties` và `@TargetNode` | Có thuộc tính như vai trò, thời điểm bắt đầu, số lượng hoặc trạng thái của chính liên kết |
+| A value belonging to an entity | Property with a converter or simple properties | Has no independent identity; lifecycle depends on the owning entity |
+| An entity in the business domain | Node with `@Node` | Has its own identifier, is referenced from multiple places, or needs independent querying/traversal |
+| A link between two entities | Relationship with `@Relationship` | Expresses a relation and direction between two nodes |
+| A link with its own data | `@RelationshipProperties` and `@TargetNode` | Has attributes such as role, start time, quantity, or state of the link itself |
 
-Ví dụ trong hệ thống bán hàng:
+Example in a sales system:
 
-- `Money` mô tả giá trị tiền của sản phẩm. Nếu chỉ cần lưu và đọc như một giá trị, có thể dùng converter.
-- `Product` có SKU, tên và vòng đời riêng nên là node.
-- `Category` có thể được nhiều sản phẩm tham chiếu nên cũng là node.
-- `IN_CATEGORY` nối sản phẩm với danh mục nên là relationship.
-- `OrderLine` có số lượng và đơn giá tại thời điểm mua nên là relationship properties hoặc một node riêng nếu dòng hàng có vòng đời và quan hệ độc lập phức tạp hơn.
+- `Money` describes the monetary value of a product. If it only needs to be stored and read as a value, a converter can be used.
+- `Product` has a SKU, name, and its own lifecycle, so it is a node.
+- `Category` can be referenced by many products, so it is also a node.
+- `IN_CATEGORY` connects a product to a category, so it is a relationship.
+- `OrderLine` has a quantity and unit price at the time of purchase, so it is relationship properties, or a separate node if the order line has a more complex independent lifecycle and relationships.
 
-Không nên tạo node chỉ vì một class Java có nhiều field. Cũng không nên dùng converter cho một đối tượng cần được truy vấn như một thực thể trong graph.
+You should not create a node just because a Java class has multiple fields. Nor should you use a converter for an object that needs to be queried like an entity in the graph.
 
-## 2. Converter làm gì trong Spring Data Neo4j?
+## 2. What Does a Converter Do in Spring Data Neo4j?
 
-Neo4j lưu property theo các kiểu dữ liệu được database hỗ trợ, chẳng hạn chuỗi, số, boolean, giá trị temporal, point và một số dạng danh sách tương ứng. Một kiểu Java tùy chỉnh như `Money`, `ColorCode` hoặc `ExternalReference` cần được chuyển đổi trước khi SDN ghi xuống database và chuyển ngược khi đọc lên.
+Neo4j stores properties using data types supported by the database, such as strings, numbers, booleans, temporal values, points, and some corresponding list types. A custom Java type like `Money`, `ColorCode`, or `ExternalReference` needs to be converted before SDN writes it to the database and converted back when reading it.
 
-Spring Data cung cấp cơ chế conversion. Trong SDN, ta có thể đăng ký converter đọc và ghi thông qua `Neo4jConversions`. Converter không tạo node hoặc relationship mới; nó chuyển một giá trị Java thành một kiểu property Neo4j có thể lưu.
+Spring Data provides a conversion mechanism. In SDN, you can register reading and writing converters through `Neo4jConversions`. A converter does not create a new node or relationship; it converts a Java value into a Neo4j property type that can be stored.
 
-Luồng ghi và đọc có thể hình dung như sau:
+The write and read flow can be visualized as follows:
 
 ```mermaid
 flowchart LR
     A[Java value object] -->|Write conversion| B[Neo4j property value]
-    B --> C[(Node hoặc relationship property)]
+    B --> C[(Node or relationship property)]
     C --> D[Neo4j property value]
     D -->|Read conversion| E[Java value object]
 ```
 
-Một converter cần có chiều chuyển đổi rõ ràng:
+A converter needs a clear conversion direction:
 
-- **Writing converter:** chuyển kiểu miền nghiệp vụ sang kiểu property được Neo4j hỗ trợ.
-- **Reading converter:** chuyển giá trị property đọc từ Neo4j về kiểu miền nghiệp vụ.
+- **Writing converter:** converts the domain type to a property type supported by Neo4j.
+- **Reading converter:** converts the property value read from Neo4j back to the domain type.
 
-Với converter hai chiều, cần bảo đảm hai chiều nhất quán để dữ liệu sau khi ghi có thể đọc lại mà không mất ý nghĩa.
+For a bidirectional converter, you must ensure both directions are consistent so that data written can be read back without losing meaning.
 
-Trước khi viết converter, hãy kiểm tra kiểu đó có được SDN hỗ trợ sẵn hay không. Các kiểu như `String`, `Long`, `Boolean`, `LocalDate`, `LocalDateTime`, `UUID`, `URI`, enum và các kiểu point phổ biến đã có mapping tích hợp trong các phiên bản SDN hiện hành. Converter tùy chỉnh dành cho kiểu miền nghiệp vụ mà mapping mặc định chưa xử lý theo cách ứng dụng cần.
+Before writing a converter, check whether the type is already supported out of the box by SDN. Types such as `String`, `Long`, `Boolean`, `LocalDate`, `LocalDateTime`, `UUID`, `URI`, enums, and common point types already have built-in mappings in current SDN versions. Custom converters are meant for domain types that the default mapping does not handle in the way the application requires.
 
-## 3. Ví dụ value object Money được lưu thành một property
+## 3. Example: Value Object `Money` Stored as a Single Property
 
-Giả sử ứng dụng có value object `Money` chứa mã tiền tệ và số tiền theo đơn vị nhỏ nhất. Đối tượng này không có ID riêng, không được các node khác tham chiếu và chỉ là một phần của giá sản phẩm.
+Suppose the application has a value object `Money` containing a currency code and an amount in the minor unit. This object has no separate ID, is not referenced by other nodes, and is simply a part of the product's price.
 
 ```java
 public record Money(String currency, long amountMinor) {
@@ -76,9 +76,9 @@ public record Money(String currency, long amountMinor) {
 }
 ```
 
-Ta chọn biểu diễn property dạng chuỗi có cấu trúc `CURRENCY:AMOUNT_MINOR`, ví dụ `VND:125000`. Đây là định dạng lưu trữ do ứng dụng quy ước; với hệ thống thực tế, cần cố định quy tắc mã tiền tệ, đơn vị và cách xử lý dữ liệu cũ.
+We choose a structured string property representation `CURRENCY:AMOUNT_MINOR`, for example `VND:125000`. This is a storage format defined by the application's convention; for a real-world system, you need to standardize currency code rules, units, and how legacy data is handled.
 
-Với property entity của SDN, custom converter toàn cục cần chuyển kiểu miền nghiệp vụ sang Neo4j Driver `Value` và chuyển `Value` ngược về kiểu miền nghiệp vụ. Có thể triển khai hai chiều trong một `GenericConverter`:
+For SDN entity properties, a global custom converter needs to convert the domain type to a Neo4j Driver `Value` and convert `Value` back to the domain type. Both directions can be implemented in a single `GenericConverter`:
 
 ```java
 import java.util.Set;
@@ -112,11 +112,11 @@ public class MoneyValueConverter implements GenericConverter {
 }
 ```
 
-`getConvertibleTypes()` khai báo cả hai chiều `Money` ↔ `Value`. Nhánh ghi dùng `Values.value(...)` để tạo giá trị Driver; nhánh đọc lấy chuỗi từ `Value` rồi khôi phục `Money`. Ví dụ tập trung vào giá trị không null; SDN xử lý property null theo quy tắc mapping của nó. Converter kiểm tra định dạng thông qua `Money.parse`, vì vậy dữ liệu cũ sai định dạng sẽ được báo lỗi thay vì âm thầm biến thành giá trị khác.
+`getConvertibleTypes()` declares both directions `Money` ↔ `Value`. The write branch uses `Values.value(...)` to create the Driver value; the read branch extracts the string from `Value` and reconstructs `Money`. The example focuses on non-null values; SDN handles null properties according to its mapping rules. The converter validates the format via `Money.parse`, so malformed legacy data triggers an error instead of silently turning into a different value.
 
-## 4. Đăng ký converter với Neo4jConversions
+## 4. Registering the Converter with Neo4jConversions
 
-Đăng ký `GenericConverter` trong một bean `Neo4jConversions`:
+Register the `GenericConverter` in a `Neo4jConversions` bean:
 
 ```java
 import java.util.Set;
@@ -138,11 +138,11 @@ public class Neo4jConversionConfiguration {
 }
 ```
 
-Spring Data Neo4j sử dụng các converter đã đăng ký trong quá trình mapping. Nếu ứng dụng đã có bean `Neo4jConversions`, hãy bổ sung converter vào cấu hình hiện tại thay vì khai báo nhiều bean cạnh tranh. Với Spring Boot, kiểm tra cách cấu hình bean conversion của phiên bản SDN đang dùng và bảo đảm converter được đăng ký trong application context.
+Spring Data Neo4j uses the registered converters during mapping. If the application already has a `Neo4jConversions` bean, add the converter to the existing configuration rather than declaring multiple competing beans. With Spring Boot, check how the conversion bean is configured in the SDN version you are using and ensure the converter is registered in the application context.
 
-### Chỉ chuyển đổi một thuộc tính bằng @ConvertWith
+### Converting Only a Single Property with @ConvertWith
 
-Nếu `Money` chỉ cần conversion ở một field cụ thể, SDN còn hỗ trợ `@ConvertWith` và `Neo4jPersistentPropertyConverter`. Converter theo thuộc tính nhận và trả trực tiếp Driver `Value`:
+If `Money` only needs conversion on a specific field, SDN also supports `@ConvertWith` and `Neo4jPersistentPropertyConverter`. A property-level converter accepts and returns a Driver `Value` directly:
 
 ```java
 import org.neo4j.driver.Value;
@@ -168,7 +168,7 @@ public class MoneyPropertyConverter
 }
 ```
 
-Gắn converter vào đúng field:
+Attach the converter to the specific field:
 
 ```java
 import org.springframework.data.neo4j.core.convert.ConvertWith;
@@ -177,11 +177,11 @@ import org.springframework.data.neo4j.core.convert.ConvertWith;
 private Money price;
 ```
 
-`@ConvertWith` thích hợp khi một field cần cách biểu diễn riêng, hoặc cùng kiểu Java được lưu khác nhau ở các thuộc tính khác nhau. Nếu mọi thuộc tính `Money` trong ứng dụng đều cần cùng định dạng, converter toàn cục đăng ký trong `Neo4jConversions` thường dễ quản lý hơn. Với converter chỉ định theo field, không cần đăng ký lại converter đó trong `Neo4jConversions`.
+`@ConvertWith` is suitable when a single field requires its own representation, or when the same Java type is stored differently across different properties. If all `Money` properties in the application need the same format, a global converter registered in `Neo4jConversions` is usually easier to manage. For a field-specific converter, you do not need to register it again in `Neo4jConversions`.
 
-## 5. Dùng value object trong entity
+## 5. Using the Value Object in an Entity
 
-Sau khi đăng ký converter, có thể dùng `Money` như một thuộc tính của node `Product`:
+After registering the converter, you can use `Money` as a property of the `Product` node:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -208,7 +208,7 @@ public class Product {
 }
 ```
 
-Khi SDN lưu `Product`, converter chuyển `price` thành property chuỗi. Dữ liệu graph có thể có dạng:
+When SDN saves `Product`, the converter transforms `price` into a string property. The graph data might look like:
 
 ```cypher
 (:Product {
@@ -218,23 +218,23 @@ Khi SDN lưu `Product`, converter chuyển `price` thành property chuỗi. Dữ
 })
 ```
 
-Khi đọc node, converter ngược tạo lại `Money("VND", 125000)`. `Money` không trở thành node riêng và cũng không tạo relationship.
+When reading the node, the reverse converter recreates `Money("VND", 125000)`. `Money` does not become a separate node and does not create a relationship.
 
-Lưu ý: cách mã hóa một value object thành một chuỗi giúp lưu và đọc gọn, nhưng Cypher không thể truy vấn riêng `currency` hoặc `amountMinor` như hai property độc lập. Nếu nghiệp vụ cần lọc theo khoảng giá, sắp xếp theo số tiền hoặc lập index cho mã tiền tệ, hãy lưu các thành phần thành property riêng có kiểu phù hợp, hoặc chọn mô hình dữ liệu khác. Không chọn chuỗi mã hóa chỉ vì converter viết nhanh hơn.
+Note: encoding a value object into a single string keeps storage and retrieval compact, but Cypher cannot query `currency` or `amountMinor` separately as two independent properties. If the business logic needs to filter by price range, sort by amount, or index the currency code, store the components as separate properties with appropriate types, or choose a different data model. Do not choose an encoded string simply because a converter is faster to write.
 
-## 6. Khi nào nên tạo node thay vì converter?
+## 6. When Should You Create a Node Instead of a Converter?
 
-Một kiểu Java nên được mô hình hóa thành node khi nó có danh tính và vai trò độc lập trong graph. Các dấu hiệu thường gặp:
+A Java type should be modeled as a node when it has an independent identity and role in the graph. Common signs include:
 
-1. Có định danh riêng như `customerId`, `warehouseId` hoặc `categoryCode`.
-2. Nhiều node khác cùng tham chiếu đến nó.
-3. Cần truy vấn hoặc cập nhật độc lập với entity sở hữu.
-4. Có relationship riêng cần traversal hoặc phân tích.
-5. Có vòng đời nghiệp vụ riêng, chẳng hạn tạo, kích hoạt, lưu trữ và xóa.
+1. Having its own identifier such as `customerId`, `warehouseId`, or `categoryCode`.
+2. Being referenced by multiple other nodes.
+3. Needing to be queried or updated independently of the owning entity.
+4. Having its own relationships that require traversal or analysis.
+5. Having its own business lifecycle, such as creation, activation, archiving, and deletion.
 
-Ví dụ, `Address` có thể là value object nếu chỉ là địa chỉ giao hàng được snapshot trong một đơn hàng. Nhưng nếu địa chỉ được quản lý như một địa điểm độc lập, được nhiều khách hàng hoặc điểm giao nhận tham chiếu, cần xác thực và truy vấn riêng, nó có thể phù hợp với node `Address`.
+For example, `Address` can be a value object if it is merely a shipping address snapshotted inside an order. However, if the address is managed as an independent location, referenced by multiple customers or delivery hubs, and needs validation and separate querying, it may be suitable as an `Address` node.
 
-Khi là node, ánh xạ bằng `@Node` và tham chiếu qua relationship:
+When it is a node, map it with `@Node` and reference it through a relationship:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -269,11 +269,11 @@ public class Product {
 }
 ```
 
-Ở đây `Warehouse` có danh tính riêng và có thể được nhiều sản phẩm tham chiếu. Converter không phù hợp vì nó không tạo node để graph có thể traversal đến kho hàng.
+Here `Warehouse` has its own identity and can be referenced by multiple products. A converter is not suitable because it does not create a node for the graph to traverse to the warehouse.
 
-## 7. Khi nào nên tạo relationship properties?
+## 7. When Should You Create Relationship Properties?
 
-Nếu dữ liệu mô tả chính mối liên kết giữa hai node, hãy đặt nó trên relationship. Ví dụ một sản phẩm được lưu tại một kho với số lượng tồn và thời điểm kiểm kê:
+If the data describes the link itself between two nodes, place it on the relationship. For example, a product stored at a warehouse with stock quantity and last count date:
 
 ```java
 import java.time.LocalDate;
@@ -296,7 +296,7 @@ public class StockAtWarehouse {
 }
 ```
 
-Trong entity `Product`, có thể thay thuộc tính `List<Warehouse>` trực tiếp bằng collection relationship properties:
+In the `Product` entity, you can replace the direct `List<Warehouse>` property with a collection of relationship properties:
 
 ```java
 import java.util.List;
@@ -317,13 +317,13 @@ public class Product {
 }
 ```
 
-`quantity` và `lastCountedOn` phụ thuộc vào cặp sản phẩm-kho, nên thuộc relationship. Nếu `StockAtWarehouse` chỉ là thông tin của liên kết, không cần tạo node riêng. Nếu sau này bản ghi kiểm kê có ID, người thực hiện, nhiều lần kiểm kê và các quan hệ riêng, có thể mô hình hóa mỗi lần kiểm kê thành node `StockCount`.
+`quantity` and `lastCountedOn` depend on the product-warehouse pair, so they belong on the relationship. If `StockAtWarehouse` is only information about the link, there is no need to create a separate node. If later the inventory count record gets an ID, an operator, multiple counts, and its own relationships, each inventory count can be modeled as a `StockCount` node.
 
-## 8. Converter không thay thế mô hình hóa dữ liệu có thể truy vấn
+## 8. Converters Do Not Replace Queryable Data Modeling
 
-Một converter có thể làm cho một kiểu Java phức tạp được lưu thành một property, nhưng việc mã hóa có thể làm mất khả năng truy vấn theo từng thành phần.
+A converter allows a complex Java type to be stored as a single property, but encoding it can cause you to lose the ability to query by individual components.
 
-Ví dụ, nếu lưu `Money` thành chuỗi `VND:125000`, truy vấn sau chỉ có thể so khớp chuỗi hoàn chỉnh:
+For example, if `Money` is stored as the string `VND:125000`, the following query can only match the entire string:
 
 ```cypher
 MATCH (p:Product)
@@ -331,7 +331,7 @@ WHERE p.price = 'VND:125000'
 RETURN p;
 ```
 
-Truy vấn theo khoảng số tiền không thể so sánh `amountMinor` một cách tự nhiên vì nó không phải property riêng. Nếu cần tìm sản phẩm từ 100.000 đến 200.000 đồng, hãy lưu dữ liệu theo dạng có thể truy vấn:
+Querying by an amount range cannot naturally compare `amountMinor` because it is not a separate property. If you need to find products between 100,000 and 200,000 VND, store the data in a queryable form:
 
 ```cypher
 (:Product {
@@ -341,7 +341,7 @@ Truy vấn theo khoảng số tiền không thể so sánh `amountMinor` một c
 })
 ```
 
-Khi đó Cypher có thể lọc và sắp xếp theo số tiền:
+Then Cypher can filter and sort by the amount:
 
 ```cypher
 MATCH (p:Product)
@@ -352,22 +352,22 @@ RETURN p
 ORDER BY p.priceMinor;
 ```
 
-Nếu vẫn muốn giữ API miền nghiệp vụ `Money`, có thể dùng một mô hình persistence riêng hoặc các thuộc tính đơn giản trong entity rồi tạo value object ở tầng domain. Mục tiêu là giữ được cả tính rõ ràng của mô hình Java lẫn khả năng truy vấn của graph.
+If you still want to keep the `Money` domain API, you can use a separate persistence model or simple properties in the entity and construct the value object at the domain layer. The goal is to preserve both the clarity of the Java model and the queryability of the graph.
 
-Nếu value object có nhiều thành phần cần lưu thành các property riêng trên cùng node hoặc relationship, nhưng không cần danh tính độc lập, hãy cân nhắc `@CompositeProperty`. SDN hỗ trợ ánh xạ `Map<String, Object>` thành nhiều property có chung prefix; với kiểu miền nghiệp vụ khác, có thể cung cấp `Neo4jPersistentPropertyToMapConverter` để tách và ghép object từ map. Đây vẫn là các property của node/relationship sở hữu, không tạo thêm node. Map lồng nhau không được hỗ trợ trong composite property mặc định.
+If a value object has multiple components that need to be stored as separate properties on the same node or relationship, without needing an independent identity, consider `@CompositeProperty`. SDN supports mapping `Map<String, Object>` to multiple properties sharing a common prefix; for other domain types, you can provide a `Neo4jPersistentPropertyToMapConverter` to decompose and reassemble the object from a map. These remain properties of the owning node/relationship without creating extra nodes. Nested maps are not supported in default composite properties.
 
-## 9. Converter và relationship properties có thể kết hợp
+## 9. Converters and Relationship Properties Can Be Combined
 
-Converter áp dụng cho giá trị property, nên một field kiểu tùy chỉnh trong lớp `@RelationshipProperties` cũng có thể cần conversion nếu kiểu đó không được SDN hỗ trợ trực tiếp.
+Converters apply to property values, so a custom-typed field in a `@RelationshipProperties` class may also need conversion if that type is not directly supported by SDN.
 
-Ví dụ, relationship `MEMBER_OF` có thể lưu `membershipFee` dưới dạng value object `Money`:
+For example, a `MEMBER_OF` relationship can store `membershipFee` as a `Money` value object:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
 import org.springframework.data.neo4j.core.schema.RelationshipProperties;
 import org.springframework.data.neo4j.core.schema.TargetNode;
 
-// Giả sử Group là một entity @Node đã được khai báo trong domain.
+// Assume Group is a @Node entity already declared in the domain.
 @RelationshipProperties
 public class Membership {
 
@@ -381,25 +381,25 @@ public class Membership {
 }
 ```
 
-Converter chuyển `membershipFee` thành một giá trị property trên relationship. Nó không biến relationship thành node và không thay thế `@RelationshipProperties`. Nếu cần truy vấn theo số tiền hoặc tiền tệ, cân nhắc lưu thành nhiều property riêng như `feeCurrency` và `feeMinor`.
+The converter transforms `membershipFee` into a property value on the relationship. It does not turn the relationship into a node and does not replace `@RelationshipProperties`. If you need to query by amount or currency, consider storing them as separate properties such as `feeCurrency` and `feeMinor`.
 
-## 10. Thiết kế converter an toàn và có thể bảo trì
+## 10. Designing Safe and Maintainable Converters
 
-Khi tạo converter, cần xem xét các điểm sau:
+When creating a converter, consider the following points:
 
-1. **Định dạng ổn định:** xác định chính xác cách serialize và parse, tránh phụ thuộc vào `toString()` mặc định của class.
-2. **Hai chiều nhất quán:** giá trị ghi xuống phải đọc lại được thành cùng ý nghĩa miền nghiệp vụ.
-3. **Null:** xác định rõ cách SDN xử lý property null; Neo4j không lưu property có giá trị null, và converter không nên tự tạo chuỗi biểu diễn null nếu không có yêu cầu rõ ràng.
-4. **Dữ liệu cũ:** khi đổi định dạng property, cần migration hoặc converter tương thích ngược trong giai đoạn chuyển đổi.
-5. **Kiểu đích được hỗ trợ:** giá trị converter trả về phải là kiểu property Neo4j có thể lưu.
-6. **Validation:** từ chối dữ liệu sai định dạng với lỗi có thể chẩn đoán, không âm thầm tạo giá trị mặc định làm sai nghiệp vụ.
-7. **Khả năng truy vấn:** không serialize thành một chuỗi khó truy vấn nếu các thành phần cần được lọc, sắp xếp hoặc lập index.
+1. **Stable format:** define the exact serialization and parsing logic, avoiding reliance on the class's default `toString()`.
+2. **Consistent round-trip:** the written value must be readable back into the same domain meaning.
+3. **Null handling:** clearly understand how SDN handles null properties; Neo4j does not store properties with null values, and a converter should not invent a string representation for null unless explicitly required.
+4. **Legacy data:** when changing a property format, plan for data migration or backward-compatible converters during the transition period.
+5. **Supported target types:** the value returned by the converter must be a Neo4j-storable property type.
+6. **Validation:** reject malformed data with diagnosable errors rather than silently producing a default value that corrupts business logic.
+7. **Queryability:** do not serialize into a hard-to-query string if the components need to be filtered, sorted, or indexed.
 
-Converter nên là thành phần chuyển đổi thuần, không gọi repository, không thực hiện truy vấn Neo4j và không chứa logic nghiệp vụ cần transaction. Điều này giúp converter dễ kiểm thử và tránh phát sinh truy vấn phụ trong quá trình mapping.
+A converter should be a pure transformation component—do not call repositories, execute Neo4j queries, or include business logic requiring transactions. This keeps converters easy to test and avoids triggering extra queries during mapping.
 
-## 11. Kiểm thử converter và mapping
+## 11. Testing Converters and Mapping
 
-Trước tiên, kiểm thử riêng hai chiều chuyển đổi:
+First, test both conversion directions in isolation:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -431,49 +431,49 @@ class MoneyConverterTest {
 }
 ```
 
-Sau unit test, viết integration test với Neo4j để xác nhận converter được đăng ký và được SDN sử dụng khi lưu, tải entity:
+After unit tests, write integration tests with Neo4j to verify the converter is registered and used by SDN when saving and loading entities:
 
-1. Lưu `Product` với `Money("VND", 125000)`.
-2. Đọc property `price` trực tiếp bằng Cypher và xác nhận giá trị được mã hóa đúng.
-3. Tải lại `Product` bằng repository.
-4. Xác nhận `price` được chuyển về đúng `Money`.
-5. Kiểm tra property cũ sai định dạng và xác nhận ứng dụng xử lý theo chính sách đã chọn.
+1. Save `Product` with `Money("VND", 125000)`.
+2. Read the `price` property directly with Cypher and verify the encoded value is stored properly.
+3. Reload `Product` via the repository.
+4. Verify `price` is converted back to the exact `Money`.
+5. Test malformed legacy properties and verify the application handles them according to the chosen policy.
 
-Unit test xác nhận logic converter; integration test xác nhận converter được wiring vào mapping context và tương thích với database thực tế.
+Unit tests verify the converter logic; integration tests verify the converter is wired into the mapping context and compatible with the real database.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Tạo converter cho đối tượng có danh tính riêng | Không thể traversal hoặc tham chiếu đối tượng như node | Mô hình hóa bằng `@Node` |
-| Dùng converter cho dữ liệu mô tả liên kết | Mất cấu trúc relationship và hướng graph | Dùng `@Relationship` hoặc `@RelationshipProperties` |
-| Serialize nhiều field thành một chuỗi dù cần truy vấn từng field | Khó lọc, sắp xếp và lập index | Lưu các thành phần thành property riêng hoặc chọn mô hình graph phù hợp |
-| Chỉ khai báo chiều `Money -> Value` trong `GenericConverter` | Ghi được nhưng SDN không biết cách khôi phục `Money` khi đọc | Đăng ký cả hai `ConvertiblePair`: `Money -> Value` và `Value -> Money` |
-| Dùng converter toàn cục dù chỉ một field cần định dạng riêng | Các thuộc tính cùng kiểu có thể bị chuyển đổi ngoài ý muốn | Dùng `@ConvertWith` cho đúng thuộc tính |
-| Dùng `toString()` làm định dạng lưu trữ | Định dạng có thể thay đổi theo implementation | Định nghĩa format ổn định và có parser rõ ràng |
-| Đổi format mà không xử lý dữ liệu cũ | Entity cũ có thể không đọc được | Migration dữ liệu hoặc hỗ trợ tương thích ngược |
-| Converter gọi repository hoặc truy vấn database | Mapping phát sinh truy vấn phụ và phụ thuộc transaction | Giữ converter thuần chuyển đổi giá trị |
+| Creating a converter for an object with its own identity | Cannot traverse or reference the object as a node | Model it with `@Node` |
+| Using a converter for data describing a link | Loses relationship structure and graph direction | Use `@Relationship` or `@RelationshipProperties` |
+| Serializing multiple fields into one string even when querying individual fields is needed | Difficult to filter, sort, and index | Store components as separate properties or choose an appropriate graph model |
+| Only declaring the `Money -> Value` direction in `GenericConverter` | Writes succeed, but SDN does not know how to restore `Money` on read | Register both `ConvertiblePair` entries: `Money -> Value` and `Value -> Money` |
+| Using a global converter when only one field needs a custom format | Other properties of the same type may be converted unintentionally | Use `@ConvertWith` on that specific property |
+| Using `toString()` as the storage format | Format may change depending on implementation | Define a stable format and an explicit parser |
+| Changing format without handling legacy data | Old entities may fail to load | Migrate data or support backward compatibility |
+| Calling repositories or querying the database inside a converter | Mapping triggers extra queries and depends on transactions | Keep converters as pure value transformations |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Xây dựng mô hình sản phẩm có giá trị tiền tệ:
+Build a product model with a monetary value:
 
-1. Tạo value object `Money` gồm `currency` và `amountMinor`.
-2. Viết `MoneyValueConverter` triển khai `GenericConverter`, hỗ trợ cả `Money -> Value` và `Value -> Money`.
-3. Đăng ký converter trong `Neo4jConversions`.
-4. Dùng `Money` làm property của node `Product` và lưu một sản phẩm thử nghiệm.
-5. Dùng Cypher kiểm tra giá trị property đã được chuyển đổi.
-6. Tải lại entity qua repository và xác nhận `Money` được khôi phục.
-7. Thảo luận vì sao cách mã hóa thành chuỗi không phù hợp nếu cần tìm sản phẩm theo khoảng giá.
-8. Mở rộng mô hình với `Warehouse` là node và `StockAtWarehouse` là relationship properties; giải thích vì sao quantity thuộc liên kết thay vì converter thành một chuỗi.
+1. Create a `Money` value object containing `currency` and `amountMinor`.
+2. Write `MoneyValueConverter` implementing `GenericConverter`, supporting both `Money -> Value` and `Value -> Money`.
+3. Register the converter in `Neo4jConversions`.
+4. Use `Money` as a property of the `Product` node and save a test product.
+5. Use Cypher to inspect the converted property value.
+6. Reload the entity via the repository and verify `Money` is restored.
+7. Discuss why string encoding is unsuitable if products need to be searched by price range.
+8. Extend the model with `Warehouse` as a node and `StockAtWarehouse` as relationship properties; explain why `quantity` belongs to the link rather than being converted into a string.
 
-Sau bài tập, hãy giải thích được khi nào một kiểu Java là value object, khi nào nó cần node riêng, khi nào dữ liệu thuộc relationship và vì sao khả năng truy vấn phải ảnh hưởng đến lựa chọn converter.
+After this exercise, you should be able to explain when a Java type is a value object, when it needs a separate node, when data belongs on a relationship, and why queryability must influence converter choices.
 
-## Kết luận
+## Conclusion
 
-Converter phù hợp khi một kiểu Java là giá trị thuộc về entity hoặc relationship và có thể chuyển thành kiểu property Neo4j hỗ trợ. Với conversion toàn cục cho entity property, dùng `GenericConverter` để khai báo hai chiều giữa kiểu miền nghiệp vụ và Driver `Value`, rồi đăng ký trong `Neo4jConversions`; với một field riêng, cân nhắc `@ConvertWith`. Bảo đảm định dạng hai chiều ổn định và kiểm thử cả conversion lẫn mapping thực tế. Nếu đối tượng có danh tính, vòng đời hoặc cần traversal độc lập, hãy mô hình hóa thành node. Nếu dữ liệu mô tả chính mối liên kết, dùng relationship properties. Đừng để sự tiện lợi của converter làm mất khả năng truy vấn và ý nghĩa graph của miền nghiệp vụ.
+Converters are appropriate when a Java type is a value belonging to an entity or relationship and can be converted into a Neo4j-supported property type. For global conversion on entity properties, use `GenericConverter` to declare both directions between the domain type and Driver `Value`, then register it in `Neo4jConversions`; for a single specific field, consider `@ConvertWith`. Ensure a stable bidirectional format and test both conversion and actual mapping. If the object has its own identity, lifecycle, or needs independent traversal, model it as a node. If the data describes the link itself, use relationship properties. Do not let the convenience of a converter compromise queryability and the graph meaning of your domain.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Conversions](https://docs.spring.io/spring-data/neo4j/reference/appendix/conversions.html)
 - [Neo4jConversions API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/convert/Neo4jConversions.html)

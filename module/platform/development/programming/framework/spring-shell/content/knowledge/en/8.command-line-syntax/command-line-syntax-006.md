@@ -1,12 +1,12 @@
-# Thứ tự giữa tên lệnh, lệnh con, tùy chọn và đối số
+# Ordering Between Command Name, Subcommands, Options, and Arguments
 
-Một dòng lệnh Spring Shell gồm hai phần dễ nhận biết: phần đầu xác định command cần chạy, phần còn lại cung cấp dữ liệu cho command đó. Phần xác định command có thể gồm tên lệnh và nhiều cấp tên lệnh con. Sau phần này, người dùng truyền option có tên hoặc argument theo vị trí.
+A Spring Shell command line consists of two recognizable parts: the first part identifies the command to run, and the remaining part supplies data for that command. The command-identification part can consist of a command name and multiple levels of subcommand names. After that part, users pass named options or positional arguments.
 
-Hiểu đúng thứ tự giúp tránh nhầm một từ đáng lẽ là tên lệnh con thành dữ liệu đầu vào, đồng thời giúp thiết kế command dễ đọc trong terminal và script. Bài viết sử dụng cú pháp mặc định của Spring Shell 4.0.3; nếu ứng dụng đăng ký `CommandParser` tùy chỉnh, quy tắc thực tế có thể khác.
+Understanding the proper ordering prevents words meant to be subcommand names from being mistaken for input data, while helping you design commands that are easy to read in terminals and scripts. This article uses the default syntax of Spring Shell 4.0.3; if an application registers a custom `CommandParser`, the actual rules may differ.
 
-## Cấu trúc tổng quát của một dòng lệnh
+## General structure of a command line
 
-Spring Shell 4 phân tích dòng lệnh theo cấu trúc khái quát:
+Spring Shell 4 parses a command line according to the general structure:
 
 ```text
 CommandSyntax  ::= CommandName [SubCommandName]* [Option | Argument]*
@@ -18,82 +18,82 @@ LongOption     ::= '--' String ['='|' ']? String
 Argument       ::= String
 ```
 
-Có thể đọc cấu trúc này theo ba bước:
+You can read this structure in three steps:
 
-1. Bắt đầu bằng tên command đã đăng ký.
-2. Tiếp theo là không hoặc nhiều từ xác định các cấp command con.
-3. Sau khi tên command hoàn tất, cung cấp các option và argument theo yêu cầu của command.
+1. Start with the registered command name.
+2. Follow with zero or more words specifying subcommand levels.
+3. Once the command name is complete, supply the options and arguments required by the command.
 
-Ví dụ, nếu ứng dụng có command `customer order show`, dòng lệnh:
+For example, if an application has the command `customer order show`, the command line:
 
 ```text
 customer order show --details true ORD-2026-001
 ```
 
-được hiểu như sau:
+is interpreted as follows:
 
-| Phần | Giá trị | Ý nghĩa |
+| Part | Value | Meaning |
 | --- | --- | --- |
-| Command name | `customer` | Từ đầu của tên command |
-| Subcommand | `order show` | Các từ tiếp theo hoàn thành tên command đã đăng ký |
-| Option | `--details true` | Tùy chọn có tên `details`, giá trị `true` |
-| Argument | `ORD-2026-001` | Đối số vị trí của command |
+| Command name | `customer` | First word of the command name |
+| Subcommand | `order show` | Subsequent words completing the registered command name |
+| Option | `--details true` | Option named `details` with value `true` |
+| Argument | `ORD-2026-001` | Positional argument of the command |
 
-Tên command và các từ con phải xuất hiện ở đầu dòng lệnh, trước phần dữ liệu. Sau khi parser đã xác định được command, các token tiếp theo được phân loại thành option hoặc argument. Một từ xuất hiện sau phần option/argument không tự quay lại trở thành cấp command con.
+The command name and subcommand words must appear at the beginning of the command line, before the data section. Once the parser has identified the command, subsequent tokens are classified as options or arguments. A word appearing after options/arguments does not loop back to become a subcommand level.
 
-## Tên command và tên command con
+## Command names and subcommand names
 
-Trong Spring Shell, một command có thể có tên gồm nhiều từ. Các từ đó tạo thành một đường dẫn command mà người dùng nhập theo đúng thứ tự đã đăng ký.
+In Spring Shell, a command can have a multi-word name. Those words form a command path that users enter in the exact registered order.
 
-Ví dụ, ứng dụng đăng ký các command:
+For example, an application registers the commands:
 
 ```java
 @Component
 public class CustomerCommands {
 
-    @Command(name = "customer list", description = "Liệt kê khách hàng")
+    @Command(name = "customer list", description = "List customers")
     public String list() {
         return customerService.listSummary();
     }
 
-    @Command(name = "customer show", description = "Xem khách hàng")
+    @Command(name = "customer show", description = "Show customer")
     public String show(@Argument(index = 0) String code) {
         return customerService.describe(code);
     }
 }
 ```
 
-Người dùng gọi:
+Users invoke:
 
 ```text
 customer list
 customer show CUS-123456
 ```
 
-`customer` là từ đầu trong tên command; `list` hoặc `show` là từ tiếp theo để xác định command cụ thể. Khi ứng dụng có các cấp sâu hơn, ví dụ `customer order show`, các từ `customer order show` đều thuộc phần tên command.
+`customer` is the first word in the command name; `list` or `show` is the next word identifying the specific command. When an application has deeper levels, such as `customer order show`, all the words `customer order show` belong to the command name portion.
 
-Không đặt option hoặc argument xen vào giữa các từ cấu thành tên command. Ví dụ, nếu tên command đã đăng ký là `customer order show`, hãy gọi:
+Do not place options or arguments between the words forming the command name. For example, if the registered command name is `customer order show`, invoke:
 
 ```text
 customer order show --details true ORD-2026-001
 ```
 
-Không viết:
+Do not write:
 
 ```text
 customer --details true order show ORD-2026-001
 ```
 
-Trong dòng thứ hai, parser gặp option trước khi hoàn tất phần tên command. Vì vậy, `order show` không còn được đọc như các từ con theo cấu trúc tên command đã đăng ký.
+In the second line, the parser encounters an option before completing the command name portion. Therefore, `order show` is no longer read as subcommand words matching the registered command-name structure.
 
-## Option có tên và argument theo vị trí
+## Named options and positional arguments
 
-Sau phần tên command, Spring Shell phân biệt hai loại dữ liệu:
+After the command name portion, Spring Shell distinguishes two types of data:
 
-- **Option** có tên, thường bắt đầu bằng `--` hoặc `-`. Tên giúp người dùng biết giá trị đang mô tả điều gì.
-- **Argument** không có tên option, được gán theo vị trí trong số các argument của command.
+- **Options** have names, usually starting with `--` or `-`. The name tells users what the value describes.
+- **Arguments** have no option name and are assigned by position among the command's arguments.
 
-Ví dụ một command tìm kiếm đơn hàng:
+Example of an order search command:
 
 ```java
 @Component
@@ -105,41 +105,41 @@ public class OrderCommands {
         this.orderService = orderService;
     }
 
-    @Command(name = "order search", description = "Tìm kiếm đơn hàng")
+    @Command(name = "order search", description = "Search orders")
     public String search(
-            @Argument(index = 0, description = "Từ khóa tìm kiếm") String keyword,
-            @Option(longName = "status", description = "Trạng thái đơn hàng") String status,
+            @Argument(index = 0, description = "Search keyword") String keyword,
+            @Option(longName = "status", description = "Order status") String status,
             @Option(longName = "limit", defaultValue = "20",
-                    description = "Số kết quả tối đa") int limit) {
+                    description = "Maximum number of results") int limit) {
 
         return orderService.search(keyword, status, limit);
     }
 }
 ```
 
-Hai cách gọi sau đều có thể biểu diễn cùng dữ liệu:
+Both of the following invocations represent the same data:
 
 ```text
 order search ORD-2026-001 --status PAID --limit 20
 order search --limit=20 --status=PAID ORD-2026-001
 ```
 
-Argument `keyword` vẫn là argument vị trí đầu tiên. Hai option `status` và `limit` được nhận diện theo tên, vì vậy có thể xuất hiện theo thứ tự khác nhau và có thể đứng trước hoặc sau argument. Chỉ số của `@Argument` là chỉ số 0-based trong nhóm argument, không phải vị trí token tuyệt đối tính từ đầu dòng và cũng không tính các option.
+The `keyword` argument remains the first positional argument. The two options `status` and `limit` are identified by name, so they can appear in different orders and can precede or follow the argument. The `@Argument` index is a 0-based index within the argument group, not the absolute token position from the start of the line and not counting options.
 
-Nên ưu tiên option có tên khi command có nhiều tham số hoặc có subcommand. Tên option giúp người dùng đọc được ý nghĩa của dữ liệu mà không cần nhớ thứ tự tham số trong chữ ký phương thức. Dùng argument vị trí cho dữ liệu chính, ngắn gọn và dễ nhận biết như mã đơn hàng hoặc đường dẫn file.
+Prefer named options when a command has many parameters or subcommands. Option names let users read the meaning of the data without having to memorize parameter order in the method signature. Use positional arguments for primary, concise, and easily recognizable data such as an order code or file path.
 
-## Hai cách viết option
+## Two ways to write options
 
-Spring Shell hỗ trợ dạng dài và dạng ngắn. Cả hai dạng đều có thể gắn giá trị bằng dấu `=` hoặc bằng khoảng trắng.
+Spring Shell supports both long and short forms. Both forms can attach values with `=` or with whitespace.
 
-| Kiểu | Dạng viết | Ví dụ |
+| Type | Syntax form | Example |
 | --- | --- | --- |
-| Option dài | `--key=value` | `--status=PAID` |
-| Option dài | `--key value` | `--status PAID` |
-| Option ngắn | `-k=value` | `-s=PAID` |
-| Option ngắn | `-k value` | `-s PAID` |
+| Long option | `--key=value` | `--status=PAID` |
+| Long option | `--key value` | `--status PAID` |
+| Short option | `-k=value` | `-s=PAID` |
+| Short option | `-k value` | `-s PAID` |
 
-Ví dụ:
+Examples:
 
 ```text
 order search ORD-2026-001 --status=PAID --limit=20
@@ -148,58 +148,58 @@ order search ORD-2026-001 -s=PAID -l=20
 order search ORD-2026-001 -s PAID -l 20
 ```
 
-Tên dài có thể dễ đọc hơn trong script; tên ngắn tiện khi nhập lệnh thủ công. Khi khai báo cả hai tên cho một option, hãy mô tả chúng trong trợ giúp để người dùng biết chúng tương đương.
+Long names can be easier to read in scripts; short names are convenient for manual entry. When declaring both names for an option, describe them in help so users know they are equivalent.
 
-### Option boolean vẫn cần giá trị
+### Boolean options still require a value
 
-Trong parser mặc định của Spring Shell 4, mọi option khi xuất hiện đều phải có giá trị, kể cả option có kiểu `boolean` hoặc `Boolean`. Quy tắc này giúp parser phân biệt giá trị option với argument kế tiếp.
+In Spring Shell 4's default parser, every option when present must have a value, including options of type `boolean` or `Boolean`. This rule helps the parser distinguish an option value from the next argument.
 
-Ví dụ:
+Examples:
 
 ```text
 customer show CUS-123456 --details true
 customer show CUS-123456 --details=false
 ```
 
-Không dùng dạng chỉ có tên option như:
+Do not use a bare option-name-only form like:
 
 ```text
 customer show CUS-123456 --details
 ```
 
-Nếu muốn giá trị mặc định là `false`, khai báo `defaultValue = "false"` trên `@Option` hoặc `.defaultValue("false")` trong `CommandRegistration`. Khi người dùng không truyền option, command nhận giá trị mặc định; nếu có truyền, người dùng cần ghi rõ `true` hoặc `false`.
+If you want a default value of `false`, declare `defaultValue = "false"` on `@Option` or `.defaultValue("false")` in `CommandRegistration`. When the user omits the option, the command receives the default value; when passing it, the user must explicitly specify `true` or `false`.
 
-### Không gộp nhiều option ngắn thành một token
+### Do not bundle multiple short options into one token
 
-Parser mặc định không hỗ trợ gộp các tên option ngắn thành một chuỗi như `-abc`. Mỗi option ngắn phải được viết riêng và đi kèm giá trị của nó:
+The default parser does not support bundling short option names into a single string such as `-abc`. Each short option must be written separately along with its value:
 
 ```text
 tool run -a true -b 10 -c fast
 ```
 
-Không viết:
+Do not write:
 
 ```text
 tool run -abc
 ```
 
-Quy tắc này khác một số CLI phổ biến có thể gộp các flag boolean. Với Spring Shell, hãy giữ mỗi option ngắn thành một cặp tên và giá trị rõ ràng.
+This rule differs from some common CLIs that can bundle boolean flags. With Spring Shell, keep each short option as a clear name-and-value pair.
 
-## Kết hợp option và argument theo nhiều thứ tự
+## Combining options and arguments in different orders
 
-Sau khi tên command đã hoàn tất, parser cho phép trộn option và argument. Ví dụ, với command nhận hai argument là `source` và `destination`, cùng option `--overwrite`:
+Once the command name is complete, the parser allows mixing options and arguments. For example, with a command taking two arguments `source` and `destination`, plus the `--overwrite` option:
 
 ```java
-@Command(name = "file copy", description = "Sao chép file")
+@Command(name = "file copy", description = "Copy file")
 public String copy(
-        @Argument(index = 0, description = "File nguồn") String source,
-        @Argument(index = 1, description = "Đường dẫn đích") String destination,
+        @Argument(index = 0, description = "Source file") String source,
+        @Argument(index = 1, description = "Destination path") String destination,
         @Option(longName = "overwrite", defaultValue = "false") boolean overwrite) {
     return fileService.copy(source, destination, overwrite);
 }
 ```
 
-Các cách gọi sau đều hợp lệ về thứ tự:
+The following invocations are all valid in terms of ordering:
 
 ```text
 file copy source.txt backup/source.txt --overwrite true
@@ -207,36 +207,36 @@ file copy --overwrite true source.txt backup/source.txt
 file copy source.txt --overwrite=true backup/source.txt
 ```
 
-Các argument được gán theo thứ tự xuất hiện trong nhóm argument, bất kể option có xen giữa. Trong ví dụ, `source.txt` là argument thứ nhất và `backup/source.txt` là argument thứ hai.
+Arguments are assigned in order of appearance within the argument group, regardless of interleaved options. In the example, `source.txt` is the first argument and `backup/source.txt` is the second argument.
 
-Điều này không có nghĩa mọi chuỗi đều có thể được đặt tùy ý. Giá trị của option phải nằm cạnh option theo một trong hai cú pháp `--key=value` hoặc `--key value`. Nếu dùng dạng có khoảng trắng, token ngay sau tên option được xem là giá trị của option. Hãy viết option rõ ràng để không vô tình tiêu thụ một từ mà bạn định dùng làm argument.
+This does not mean every string can be placed arbitrarily. An option's value must sit adjacent to the option using either `--key=value` or `--key value`. When using the space-separated form, the token immediately following the option name is treated as that option's value. Write options clearly so you do not accidentally consume a word intended as an argument.
 
-## Thu thập nhiều argument với `@Arguments`
+## Collecting multiple arguments with `@Arguments`
 
-Khi command nhận số lượng argument thay đổi, dùng `@Arguments` trên tham số kiểu mảng hoặc collection. Theo mặc định, annotation này thu thập tất cả token còn lại dành cho argument:
+When a command accepts a variable number of arguments, use `@Arguments` on an array or collection parameter. By default, this annotation collects all remaining tokens intended as arguments:
 
 ```java
-@Command(name = "label add", description = "Thêm nhiều nhãn cho một đối tượng")
+@Command(name = "label add", description = "Add multiple labels to an item")
 public String addLabels(
-        @Argument(index = 0, description = "Mã đối tượng") String code,
+        @Argument(index = 0, description = "Item code") String code,
         @Arguments List<String> labels) {
 
     return labelService.add(code, labels);
 }
 ```
 
-Người dùng gọi:
+Users invoke:
 
 ```text
 label add ITEM-42 urgent review customer-visible
 ```
 
-`ITEM-42` được gán cho `code`; các argument còn lại được gom vào `labels`. Option có tên vẫn có thể xuất hiện cùng command, nhưng cần thiết kế arity rõ ràng nếu muốn phân định ranh giới giữa các nhóm token.
+`ITEM-42` is assigned to `code`; the remaining arguments are collected into `labels`. Named options can still appear alongside the command, but design explicit arity if you need to mark boundaries between token groups.
 
-`@Arguments(arity = n)` giới hạn số token được gom vào tham số đó. Ví dụ:
+`@Arguments(arity = n)` limits the number of tokens collected into that parameter. For example:
 
 ```java
-@Command(name = "math complex real-part", description = "Tính phần thực của tích hai số phức")
+@Command(name = "math complex real-part", description = "Compute real part of the product of two complex numbers")
 public double realPart(
         @Arguments(arity = 2) double[] realParts,
         @Arguments(arity = 2) double[] imaginaryParts) {
@@ -245,17 +245,17 @@ public double realPart(
 }
 ```
 
-Lệnh:
+Command:
 
 ```text
 math complex real-part 1 2 3 4
 ```
 
-Hai argument đầu được gom vào `realParts`, hai argument tiếp theo vào `imaginaryParts`. Khi dùng nhiều tham số `@Arguments`, cần khai báo `arity` để parser biết số token mỗi tham số nhận. Nếu không giới hạn, tham số có thể tiêu thụ tất cả argument còn lại và làm các tham số sau không nhận được dữ liệu.
+The first two arguments are collected into `realParts`, and the next two into `imaginaryParts`. When using multiple `@Arguments` parameters, declare `arity` so the parser knows how many tokens each parameter receives. Without a limit, a parameter can consume all remaining arguments and leave subsequent parameters without data.
 
-## Chuỗi có khoảng trắng: dùng dấu nháy
+## Strings containing spaces: use quotes
 
-Parser tách dòng lệnh thành các từ dựa trên khoảng trắng. Nếu giá trị option hoặc argument chứa khoảng trắng, hãy đặt toàn bộ giá trị trong dấu nháy đơn hoặc nháy kép.
+The parser splits the command line into words based on whitespace. If an option value or argument contains spaces, wrap the entire value in single or double quotes.
 
 ```text
 message send --text="Hello Spring Shell"
@@ -263,14 +263,14 @@ message send --text 'Hello Spring Shell'
 file search "monthly sales report.csv"
 ```
 
-Trong các ví dụ trên, giá trị nhận được không chứa dấu nháy bao quanh. Cả hai kiểu dấu nháy đều được hỗ trợ; có thể dùng kiểu nháy còn lại bên trong giá trị:
+In the examples above, the received value does not contain the enclosing quotes. Both quote types are supported; the other quote type can be used inside the value:
 
 ```text
 message send --text="I'm here!"
 message send --text='He said "Hi!"'
 ```
 
-Nếu cần đưa chính dấu nháy đang dùng để bao quanh vào giá trị, hãy escape nó bằng dấu gạch chéo ngược (`\`). Có thể escape dấu gạch chéo ngược trong giá trị được quote bằng cách viết `\\`:
+If you need to include the same quote character used to enclose the value, escape it with a backslash (`\`). You can escape a backslash inside a quoted value by writing `\\`:
 
 ```text
 message send --text="He said \"Hi!\""
@@ -278,66 +278,66 @@ message send --text='I\'m here!'
 file open --path="C:\\reports\\2026"
 ```
 
-Chỉ khi toàn bộ giá trị được bao bởi dấu nháy thì dấu nháy bao ngoài mới được loại bỏ. Dấu nháy nằm giữa một token không được xem là dấu bao giá trị; ví dụ `value1"inside"value2` vẫn giữ các ký tự nháy ở giữa. Escape sequence chỉ được xử lý bên trong giá trị đã quote. Dòng lệnh có dấu nháy không cân bằng sẽ bị từ chối.
+Outer quotes are only stripped when the entire value is enclosed by quotes. Quotes appearing in the middle of a token are not treated as value delimiters; for example, `value1"inside"value2` retains the inner quote characters. Escape sequences are only processed inside quoted values. Command lines with unbalanced quotes are rejected.
 
-## Tách cú pháp khỏi chuyển đổi và validation
+## Separating syntax from conversion and validation
 
-Parser quyết định token nào là tên command, option hoặc argument. Sau đó, Spring Shell chuyển giá trị văn bản sang kiểu Java đã khai báo. Hai giai đoạn này không nên bị nhầm với validation nghiệp vụ.
+The parser decides which tokens are the command name, options, or arguments. Next, Spring Shell converts text values to the declared Java types. These two phases should not be confused with business validation.
 
-Ví dụ command:
+Command example:
 
 ```java
 import jakarta.validation.constraints.Min;
 
-@Command(name = "report export", description = "Xuất báo cáo")
+@Command(name = "report export", description = "Export report")
 public String export(
-        @Argument(index = 0, description = "Năm báo cáo") @Min(2000) int year,
+        @Argument(index = 0, description = "Report year") @Min(2000) int year,
         @Option(longName = "format", defaultValue = "CSV") ReportFormat format) {
     return reportService.export(year, format);
 }
 ```
 
-Khi gọi:
+When invoked:
 
 ```text
 report export 2026 --format JSON
 ```
 
-parser nhận `report export` là tên command, `2026` là argument và `--format JSON` là option. Sau đó `2026` được chuyển thành `int`, `JSON` được chuyển thành `ReportFormat.JSON`. Constraint `@Min(2000)` kiểm tra giá trị năm theo cơ chế Bean Validation nếu provider validation đã được cấu hình.
+the parser recognizes `report export` as the command name, `2026` as the argument, and `--format JSON` as the option. Then `2026` is converted to `int`, and `JSON` is converted to `ReportFormat.JSON`. The `@Min(2000)` constraint checks the year value via Bean Validation if a validation provider is configured.
 
-Các lỗi có thể xảy ra ở những thời điểm khác nhau:
+Errors can occur at different stages:
 
-| Lỗi | Ví dụ | Giai đoạn phát hiện |
+| Error | Example | Detection stage |
 | --- | --- | --- |
-| Không tìm thấy command | `customer unknown` | Tra cứu tên command đã đăng ký |
-| Sai cấu trúc option | `--status` nhưng không có giá trị | Phân tích cú pháp |
-| Sai kiểu dữ liệu | `--limit many` khi yêu cầu số nguyên | Chuyển đổi kiểu |
-| Vi phạm constraint | Năm nhỏ hơn giới hạn `@Min` | Validation |
-| Không thỏa quy tắc nghiệp vụ | Không thể xuất báo cáo do kỳ báo cáo đã khóa | Application service/domain |
+| Command not found | `customer unknown` | Registered command name lookup |
+| Invalid option structure | `--status` with no value | Syntax parsing |
+| Wrong data type | `--limit many` when an integer is expected | Type conversion |
+| Constraint violation | Year below `@Min` limit | Validation |
+| Business rule failure | Cannot export report because reporting period is locked | Application service/domain |
 
-Thông báo lỗi nên chỉ rõ phần cú pháp hoặc giá trị gây lỗi. Với script, hãy bảo đảm lỗi command được ánh xạ sang mã thoát phù hợp để tiến trình gọi biết thao tác thất bại.
+Error messages should pinpoint the offending syntax or value. For scripts, make sure command errors map to appropriate exit codes so the calling process knows the operation failed.
 
-## Khi cú pháp mặc định không phù hợp
+## When the default syntax does not fit
 
-Spring Shell 4 cung cấp interface `CommandParser` để thay thế quy tắc phân tích mặc định. Nếu ứng dụng cần một cú pháp riêng, có thể triển khai `CommandParser`, đăng ký implementation đó thành bean trong Spring ApplicationContext để Spring Shell sử dụng.
+Spring Shell 4 provides the `CommandParser` interface to replace the default parsing rules. If an application needs custom syntax, you can implement `CommandParser` and register that implementation as a bean in the Spring `ApplicationContext` for Spring Shell to use.
 
-Không nên tùy chỉnh parser chỉ để đổi vị trí một vài option. Cú pháp mặc định đã cho phép option và argument xuất hiện theo nhiều thứ tự sau phần tên command. Parser tùy chỉnh làm thay đổi hợp đồng giao tiếp của toàn bộ CLI; trước khi áp dụng, hãy xác định rõ grammar mới và kiểm thử các trường hợp tên command, option, argument, quote, escape và lỗi cú pháp.
+Do not customize the parser merely to reorder a few options. The default syntax already allows options and arguments to appear in different orders after the command name. A custom parser changes the communication contract of the entire CLI; before adopting one, define the new grammar clearly and test command names, options, arguments, quotes, escapes, and syntax errors.
 
-## Ví dụ tổng hợp
+## Comprehensive example
 
-Giả sử CLI có command `customer order search` với các đầu vào:
+Suppose a CLI has a `customer order search` command with the following inputs:
 
-- Argument thứ nhất: từ khóa tìm kiếm.
-- Option `--status` hoặc `-s`: trạng thái đơn hàng.
-- Option `--limit` hoặc `-l`: số kết quả tối đa, mặc định là `20`.
-- Option `--include-items`: giá trị boolean, mặc định `false`.
+- First argument: search keyword.
+- Option `--status` or `-s`: order status.
+- Option `--limit` or `-l`: maximum number of results, defaulting to `20`.
+- Option `--include-items`: boolean value, defaulting to `false`.
 
-Khai báo:
+Declaration:
 
 ```java
-@Command(name = "customer order search", description = "Tìm kiếm đơn hàng của khách hàng")
+@Command(name = "customer order search", description = "Search customer orders")
 public String search(
-        @Argument(index = 0, description = "Từ khóa tìm kiếm") String keyword,
+        @Argument(index = 0, description = "Search keyword") String keyword,
         @Option(shortName = 's', longName = "status") String status,
         @Option(shortName = 'l', longName = "limit", defaultValue = "20") int limit,
         @Option(longName = "include-items", defaultValue = "false") boolean includeItems) {
@@ -346,7 +346,7 @@ public String search(
 }
 ```
 
-Các lệnh sau đều giữ nguyên phần tên command ở đầu và cung cấp dữ liệu theo cú pháp hợp lệ:
+All of the following commands keep the command name at the start and supply data in valid syntax:
 
 ```text
 customer order search ORD-2026 --status PAID --limit 10 --include-items true
@@ -354,35 +354,35 @@ customer order search --limit=10 ORD-2026 --status=PAID --include-items=false
 customer order search -s=PAID -l 10 ORD-2026 --include-items true
 ```
 
-Để dễ đọc trong script, nên dùng tên option dài và cú pháp `--key=value` hoặc `--key value`. Khi nhập thủ công, có thể dùng tên ngắn. Nếu giá trị chứa khoảng trắng, đặt giá trị trong dấu nháy. Với option boolean, luôn truyền rõ `true` hoặc `false` khi option xuất hiện.
+For readability in scripts, use long option names with `--key=value` or `--key value` syntax. When typing manually, you can use short names. If a value contains spaces, enclose the value in quotes. For boolean options, always pass `true` or `false` explicitly whenever the option appears.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Vì sao sai | Cách viết đúng |
+| Mistake | Why it is wrong | Correct way to write it |
 | --- | --- | --- |
-| Đặt option giữa các từ của tên command | Parser cần xác định command/subcommand trước phần dữ liệu | Viết toàn bộ tên command trước option và argument |
-| Cho rằng option phải đứng trước argument | Parser cho phép trộn option và argument sau tên command | Chọn thứ tự dễ đọc, giữ đúng giá trị option |
-| Dùng argument như thể có tên | Argument được gán theo vị trí | Dùng `@Option` nếu cần gọi theo tên |
-| Bỏ giá trị của option boolean | Parser cần giá trị để phân biệt option và argument | Viết `--details true` hoặc `--details false` |
-| Gộp `-a -b -c` thành `-abc` | Short options không hỗ trợ nhóm | Viết từng option riêng |
-| Không quote giá trị có khoảng trắng | Parser tách thành nhiều token | Dùng nháy đơn hoặc nháy kép quanh toàn bộ giá trị |
-| Dùng nhiều `@Arguments` không có arity | Parser không biết ranh giới token giữa các tham số | Khai báo `arity` cho từng tham số |
-| Nhầm sai kiểu với lỗi nghiệp vụ | Lỗi xảy ra ở các giai đoạn khác nhau | Phân biệt parse, conversion, validation và domain error |
+| Placing an option between words of the command name | Parser must resolve command/subcommand before data | Write the entire command name before options and arguments |
+| Assuming options must precede arguments | Parser allows mixing options and arguments after the command name | Choose a readable order while keeping option values intact |
+| Using arguments as if they were named | Arguments are assigned by position | Use `@Option` when invocation by name is needed |
+| Omitting a boolean option's value | Parser requires a value to distinguish options from arguments | Write `--details true` or `--details false` |
+| Combining `-a -b -c` into `-abc` | Short options do not support bundling | Write each option separately |
+| Not quoting values containing spaces | Parser splits into multiple tokens | Use single or double quotes around the entire value |
+| Using multiple `@Arguments` without arity | Parser does not know token boundaries between parameters | Declare `arity` for each parameter |
+| Confusing type errors with business errors | Errors happen at different stages | Distinguish parse, conversion, validation, and domain errors |
 
-## Checklist khi thiết kế cú pháp command
+## Checklist when designing command syntax
 
-1. Chọn tên command và các từ con ngắn, nhất quán, phản ánh đúng chức năng.
-2. Đặt toàn bộ tên command/subcommand ở đầu dòng trước dữ liệu đầu vào.
-3. Dùng option có tên cho dữ liệu tùy chọn hoặc khi command có nhiều tham số.
-4. Dùng argument vị trí cho dữ liệu chính, ngắn gọn và dễ đoán.
-5. Kiểm tra kiểu option, giá trị mặc định và quy tắc option boolean phải có giá trị.
-6. Quote toàn bộ giá trị có khoảng trắng và escape dấu nháy khi cần.
-7. Đặt `arity` khi thu thập nhiều argument hoặc nhiều nhóm argument.
-8. Kiểm thử các cách sắp xếp option/argument, đầu vào sai và mã thoát khi chạy từ script.
+1. Choose short, consistent command and subcommand names that accurately reflect functionality.
+2. Place the entire command/subcommand name at the start of the line before input data.
+3. Use named options for optional data or when a command has many parameters.
+4. Use positional arguments for primary, concise, and predictable data.
+5. Check option types, default values, and the rule that boolean options require a value.
+6. Quote all values containing spaces and escape quotes when needed.
+7. Set `arity` when collecting multiple arguments or multiple argument groups.
+8. Test different option/argument orderings, invalid inputs, and exit codes when running from scripts.
 
-Khi tuân theo cấu trúc này, người dùng có thể nhận ra command ngay từ đầu dòng, truyền option theo tên và argument theo vị trí mà không phải ghi nhớ một thứ tự cứng nhắc giữa các dữ liệu đầu vào. Cú pháp nhất quán cũng giúp trợ giúp, kiểm thử và script vận hành đáng tin cậy hơn.
+By following this structure, users can recognize the command right from the start of the line, pass options by name and arguments by position without memorizing a rigid order across input fields. Consistent syntax also makes help output, testing, and scripts operate more reliably.
 
-## Tài liệu tham khảo
+## References
 
 - [Command Syntax – Spring Shell 4.0.3](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [CommandParser API – Spring Shell 4.0.3](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html)

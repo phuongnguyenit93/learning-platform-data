@@ -1,88 +1,88 @@
-# Quan sát phiên trong bảng mà không công bố thông tin truy cập
+# Observing Sessions in Tables Without Exposing Access Information
 
-Spring Session JDBC lưu trạng thái phiên trong các bảng cơ sở dữ liệu, thường là SPRING_SESSION và SPRING_SESSION_ATTRIBUTES. Những bảng này hữu ích khi điều tra số lượng phiên, thời hạn, hoạt động cleanup hoặc lỗi lưu trữ. Tuy nhiên, dữ liệu bên trong có thể chứa session ID, tên principal, thông tin xác thực và các thuộc tính ứng dụng. Session ID thường hoạt động như bearer credential: người có được giá trị đó có thể giả mạo client cho đến khi phiên bị thu hồi hoặc hết hạn.
+Spring Session JDBC stores session state in database tables, typically `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`. These tables are useful when investigating session counts, expiration times, cleanup activity, or storage errors. However, the data inside can contain session IDs, principal names, authentication details, and application attributes. A session ID usually acts as a bearer credential: anyone holding that value can impersonate the client until the session is revoked or expires.
 
-Quan sát vận hành vì thế phải tuân theo nguyên tắc tối thiểu dữ liệu: thu thập đủ thông tin để biết hệ thống đang khỏe hay gặp sự cố, nhưng không đưa cookie, session ID, SecurityContext, token hoặc dữ liệu cá nhân lên dashboard, log, ticket hỗ trợ hay báo cáo. Bài học này trình bày cách quan sát Spring Session JDBC an toàn, từ truy vấn tổng hợp đến phân quyền database và quy trình hỗ trợ.
+Operational observability must therefore follow data minimization: collect enough information to know whether the system is healthy or experiencing an incident, without exposing cookies, session IDs, `SecurityContext`, tokens, or personal data in dashboards, logs, support tickets, or reports. This lesson covers how to observe Spring Session JDBC safely, from aggregate queries to database permissions and support workflows.
 
-## 1. Những dữ liệu nhạy cảm trong hai bảng JDBC
+## 1. Sensitive Data in the Two JDBC Tables
 
-Schema tiêu chuẩn của Spring Session tách metadata phiên và các thuộc tính của phiên:
+Spring Session's standard schema separates session metadata from session attributes:
 
-| Bảng/cột | Nội dung | Mức độ cần bảo vệ |
+| Table/column | Contents | Protection level needed |
 |---|---|---|
-| SPRING_SESSION.SESSION_ID | Định danh được client gửi qua cookie hoặc header | Rất nhạy cảm; xử lý như credential |
-| SPRING_SESSION.PRIMARY_ID | Khóa nội bộ liên kết metadata với attributes | Không công khai; chỉ dùng trong truy vấn nội bộ |
-| SPRING_SESSION.PRINCIPAL_NAME | Tên người dùng hoặc principal | Dữ liệu định danh cá nhân |
-| SPRING_SESSION.CREATION_TIME | Thời điểm tạo phiên | Metadata có thể liên kết với hành vi người dùng |
-| SPRING_SESSION.LAST_ACCESS_TIME | Lần truy cập gần nhất | Metadata hoạt động; hạn chế truy cập |
-| SPRING_SESSION.EXPIRY_TIME | Mốc hết hạn | Metadata vận hành; chỉ hiển thị ở mức cần thiết |
-| SPRING_SESSION_ATTRIBUTES.ATTRIBUTE_NAME | Tên thuộc tính, có thể tiết lộ loại dữ liệu | Hạn chế hiển thị |
-| SPRING_SESSION_ATTRIBUTES.ATTRIBUTE_BYTES | Giá trị đã serialize, có thể chứa SecurityContext hoặc dữ liệu cá nhân | Không đưa vào dashboard |
+| SPRING_SESSION.SESSION_ID | Identifier sent by client via cookie or header | Highly sensitive; treat as a credential |
+| SPRING_SESSION.PRIMARY_ID | Internal key linking metadata to attributes | Do not expose; use only in internal queries |
+| SPRING_SESSION.PRINCIPAL_NAME | Username or principal | Personally identifiable data |
+| SPRING_SESSION.CREATION_TIME | Session creation timestamp | Metadata potentially linked to user behavior |
+| SPRING_SESSION.LAST_ACCESS_TIME | Most recent access timestamp | Activity metadata; restrict access |
+| SPRING_SESSION.EXPIRY_TIME | Expiration timestamp | Operational metadata; display only as needed |
+| SPRING_SESSION_ATTRIBUTES.ATTRIBUTE_NAME | Attribute name, which may reveal data types | Limit visibility |
+| SPRING_SESSION_ATTRIBUTES.ATTRIBUTE_BYTES | Serialized value, potentially containing `SecurityContext` or personal data | Never display in dashboards |
 
-Không phải mọi thuộc tính đều là bí mật, nhưng bảng attributes không phân biệt sẵn trường nào an toàn để công bố. Một thuộc tính có thể chứa đối tượng xác thực, thông tin người dùng, mã giỏ hàng, trạng thái quy trình hoặc dữ liệu do ứng dụng tự định nghĩa. Vì vậy, không nên truy vấn hoặc xuất toàn bộ bảng để xem session đang có gì.
+Not every attribute is secret, yet the attributes table does not pre-classify which fields are safe to disclose. An attribute may hold authentication objects, user details, cart IDs, workflow states, or application-defined data. Therefore, do not query or export the entire table just to see what a session contains.
 
-### 1.1. Session ID là credential
+### 1.1. A Session ID Is a Credential
 
-Cookie session thường mang một giá trị định danh. Khi máy chủ nhận giá trị hợp lệ, nó có thể khôi phục session và trạng thái xác thực gắn với session đó. Do vậy:
+A session cookie typically carries an identifier value. When the server receives a valid value, it can restore the session and the authentication state attached to that session. Accordingly:
 
-- Không chụp màn hình cookie/session ID gửi vào ticket.
-- Không ghi header Cookie hoặc Set-Cookie trong access log.
-- Không đưa session ID vào URL, query string, trace attribute hay metric label.
-- Không gửi session ID qua chat hoặc email không được bảo vệ.
-- Không hiển thị giá trị ID đầy đủ trong công cụ quản trị.
+- Do not capture screenshots of cookies/session IDs to attach to tickets.
+- Do not log `Cookie` or `Set-Cookie` headers in access logs.
+- Do not place session IDs in URLs, query strings, trace attributes, or metric labels.
+- Do not send session IDs over unprotected chat or email.
+- Do not display full ID values in administrative tools.
 
-Việc một ID không phải mật khẩu không làm nó trở nên công khai. Nếu có thể dùng nó để tiếp tục phiên đã xác thực, hãy bảo vệ nó như một thông tin truy cập.
+The fact that an ID is not a password does not make it public. If it can be used to continue an authenticated session, protect it as an access credential.
 
-## 2. Quan sát vận hành khác với đọc nội dung phiên
+## 2. Operational Observability Differs from Reading Session Contents
 
-Đa số câu hỏi vận hành có thể trả lời bằng metadata tổng hợp:
+Most operational questions can be answered using aggregate metadata:
 
-- Có bao nhiêu session chưa hết hạn?
-- Có bao nhiêu dòng đã quá hạn nhưng chưa được cleanup?
-- Số session tăng đột biến hay giảm bất thường?
-- Cleanup có chạy và có loại bỏ dữ liệu không?
-- Số dòng attributes và dung lượng lưu trữ có tăng bất thường không?
-- Truy vấn repository có chậm hoặc lỗi kết nối không?
+- How many sessions have not expired?
+- How many rows have expired but await cleanup?
+- Are session counts spiking or dropping abnormally?
+- Is cleanup running and removing data?
+- Are attribute row counts and storage usage growing abnormally?
+- Are repository queries slow or encountering connection errors?
 
-Những câu hỏi này không cần biết session ID, principal name hay nội dung thuộc tính. Một dashboard tốt hiển thị số lượng theo môi trường, ứng dụng, khoảng thời gian hoặc nhóm trạng thái; không hiển thị từng người dùng hoặc từng session.
+These questions do not require knowing session IDs, principal names, or attribute contents. A good dashboard shows counts by environment, application, time window, or status bucket; it does not display individual users or individual sessions.
 
-| Nhu cầu | Dữ liệu nên hiển thị | Dữ liệu không cần hiển thị |
+| Need | Data to display | Data to omit |
 |---|---|---|
-| Theo dõi tổng phiên | Số lượng session | Session ID |
-| Theo dõi timeout | Số phiên theo nhóm thời hạn | Cookie hoặc token |
-| Theo dõi cleanup | Số dòng quá hạn, số dòng đã dọn | Principal của từng phiên |
-| Theo dõi kích thước | Tổng số attribute, dung lượng bảng | ATTRIBUTE_BYTES |
-| Điều tra một mã hỗ trợ | Kết quả tồn tại/hết hạn và thời điểm tương đối nếu được phép | Giá trị ID hoặc toàn bộ SecurityContext |
+| Track total sessions | Session count | Session ID |
+| Track timeouts | Session counts by expiration bucket | Cookies or tokens |
+| Track cleanup | Expired row count, cleaned row count | Principal of each session |
+| Track size | Total attributes, table storage size | `ATTRIBUTE_BYTES` |
+| Investigate a support ticket | Existence/expiration status and relative timestamps if permitted | Raw ID value or full `SecurityContext` |
 
-Không dùng truy vấn SELECT * trên bảng session hoặc bảng attributes trong công cụ quan sát. Câu lệnh này có thể kéo dữ liệu nhạy cảm vào terminal history, query log, clipboard, ảnh chụp màn hình hoặc hệ thống APM.
+Never run `SELECT *` queries against the session table or attributes table in observability tools. Such statements can pull sensitive data into terminal histories, query logs, clipboards, screenshots, or APM systems.
 
-## 3. Hiểu metadata trước khi viết truy vấn
+## 3. Understand Metadata Before Writing Queries
 
-Các cột thời gian của Spring Session JDBC thường được lưu dưới dạng epoch milliseconds:
+Spring Session JDBC timestamp columns are typically stored as epoch milliseconds:
 
-- CREATION_TIME: thời điểm tạo phiên.
-- LAST_ACCESS_TIME: thời điểm truy cập gần nhất.
-- MAX_INACTIVE_INTERVAL: thời gian không hoạt động tối đa, đơn vị giây.
-- EXPIRY_TIME: mốc hết hạn tính theo epoch milliseconds.
+- `CREATION_TIME`: session creation timestamp.
+- `LAST_ACCESS_TIME`: most recent access timestamp.
+- `MAX_INACTIVE_INTERVAL`: maximum inactivity duration, in seconds.
+- `EXPIRY_TIME`: expiration timestamp in epoch milliseconds.
 
-Với timeout dương, EXPIRY_TIME thường được tính từ lần truy cập cuối cộng khoảng không hoạt động tối đa. Cần dùng cùng đơn vị khi so sánh. Không so sánh trực tiếp epoch milliseconds với CURRENT_TIMESTAMP hoặc giá trị epoch seconds.
+For positive timeouts, `EXPIRY_TIME` is typically calculated from the last access time plus the maximum inactivity interval. Use matching units when comparing. Never compare epoch milliseconds directly against `CURRENT_TIMESTAMP` or epoch seconds values.
 
-Một dòng còn tồn tại trong bảng không nhất thiết có nghĩa session còn được chấp nhận. Phiên có thể đã quá hạn nhưng job cleanup chưa xóa vật lý. Repository phải áp dụng logic hết hạn khi tìm phiên; cleanup chịu trách nhiệm dọn dữ liệu cũ theo lịch.
+A row still existing in the table does not necessarily mean the session is still accepted. The session may already be expired while the cleanup job has not yet physically deleted it. The repository must enforce expiration logic when looking up sessions; cleanup is responsible for purging old data on schedule.
 
-Vì vậy, số lượng dòng trong SPRING_SESSION là chỉ số lưu trữ, không phải phép đo chính xác số người đang đăng nhập hoặc số người đang hoạt động ngay lúc xem.
+Therefore, the row count in `SPRING_SESSION` is a storage metric, not an exact count of currently logged-in or actively interacting users at the moment of inspection.
 
-## 4. Truy vấn tổng hợp số session
+## 4. Aggregate Session Count Queries
 
-Truy vấn sau chỉ trả về một số tổng hợp, không trả session ID hoặc principal:
+The following query returns only an aggregate count, without returning session IDs or principals:
 
 ~~~sql
 SELECT COUNT(*) AS SESSION_ROWS
 FROM SPRING_SESSION;
 ~~~
 
-Đây là tổng số dòng vật lý hiện có. Nó có thể bao gồm session đã hết hạn nhưng chưa cleanup. Không diễn giải con số này thành số người dùng đang đăng nhập.
+This is the total physical rows currently present. It may include expired sessions awaiting cleanup. Do not interpret this figure as active logged-in users.
 
-Để đếm các dòng có mốc hết hạn còn ở tương lai, truyền thời điểm hiện tại dưới dạng epoch milliseconds:
+To count rows whose expiration timestamp is still in the future, pass the current time in epoch milliseconds:
 
 ~~~sql
 SELECT COUNT(*) AS NOT_EXPIRED_ROWS
@@ -90,9 +90,9 @@ FROM SPRING_SESSION
 WHERE EXPIRY_TIME > ?;
 ~~~
 
-Tham số là nowEpochMillis. Tên NOT_EXPIRED_ROWS có chủ ý: đây là số dòng chưa qua mốc hết hạn theo metadata, không chứng minh người dùng đang tương tác hoặc còn đủ quyền truy cập.
+The parameter is `nowEpochMillis`. The name `NOT_EXPIRED_ROWS` is intentional: this is the count of rows not yet past their expiration timestamp in metadata, which does not prove users are actively interacting or still hold valid permissions.
 
-Đếm riêng các dòng đã quá hạn nhưng vẫn còn trong bảng:
+Separately count rows that have expired yet remain in the table:
 
 ~~~sql
 SELECT COUNT(*) AS EXPIRED_ROWS_PENDING_CLEANUP
@@ -100,11 +100,11 @@ FROM SPRING_SESSION
 WHERE EXPIRY_TIME <= ?;
 ~~~
 
-Tham số cũng là epoch milliseconds. Nếu con số tăng liên tục, hãy kiểm tra lịch cleanup, lỗi database, thời gian chạy job và index trên EXPIRY_TIME. Không xóa thủ công toàn bộ kết quả trong production chỉ dựa trên một dashboard.
+The parameter is also epoch milliseconds. If this count grows continuously, check the cleanup schedule, database errors, job runtime, and the index on `EXPIRY_TIME`. Never manually delete all matching rows in production solely based on a dashboard reading.
 
-### 4.1. Phân nhóm theo trạng thái thời hạn
+### 4.1. Grouping by Expiration Status
 
-Có thể tạo báo cáo theo nhóm để biết số phiên đã hết hạn, sắp hết hạn và còn thời gian:
+You can build a bucketed report to see how many sessions are expired, expiring soon, and remaining active:
 
 ~~~sql
 SELECT
@@ -123,26 +123,26 @@ GROUP BY
     END;
 ~~~
 
-Tham số được bind theo thứ tự xuất hiện: nowEpochMillis, soonEpochMillis, rồi lặp lại hai giá trị đó cho biểu thức GROUP BY. soonEpochMillis là mốc hiện tại cộng khoảng thời gian cảnh báo do vận hành chọn.
+Parameters are bound in order of appearance: `nowEpochMillis`, `soonEpochMillis`, then repeating those two values for the `GROUP BY` expression. `soonEpochMillis` is the current timestamp plus an operational warning window.
 
-Tên bucket chỉ mô tả metadata. Không hiển thị chi tiết từng phiên trong bảng tổng hợp. Nếu số lượng nhóm nhỏ có thể làm lộ hoạt động của một người hoặc một nhóm rất nhỏ, hãy gộp nhóm hoặc ẩn số lượng dưới ngưỡng công bố nội bộ.
+Bucket names describe metadata only. Do not display per-session details in summary tables. If small bucket counts could reveal activity of a single individual or tiny group, merge buckets or suppress counts below an internal disclosure threshold.
 
-## 5. Theo dõi bảng attributes mà không đọc payload
+## 5. Monitoring the Attributes Table Without Reading Payloads
 
-Để phát hiện bảng thuộc tính tăng nhanh, chỉ cần đếm số dòng:
+To detect rapid growth in the attributes table, counting rows is enough:
 
 ~~~sql
 SELECT COUNT(*) AS ATTRIBUTE_ROWS
 FROM SPRING_SESSION_ATTRIBUTES;
 ~~~
 
-Có thể so sánh xu hướng theo thời gian bằng metric hoặc snapshot định kỳ. Tránh chọn ATTRIBUTE_BYTES để tính hoặc xuất nội dung. Nếu cần đo kích thước lưu trữ, dùng thống kê dung lượng bảng/index từ hệ quản trị hoặc công cụ quản trị database; không tải toàn bộ bytes về máy trạm.
+Trends over time can be compared using metrics or periodic snapshots. Avoid selecting `ATTRIBUTE_BYTES` to compute sizes or export contents. When storage size measurements are needed, use table/index storage statistics from the DBMS or database admin tools; do not pull full byte payloads to a workstation.
 
-Không cần nhóm theo ATTRIBUTE_NAME trong dashboard công khai. Tên thuộc tính đôi khi tiết lộ loại nghiệp vụ, chẳng hạn một thuộc tính có thể cho biết người dùng đang ở quy trình thanh toán hoặc xác thực. Nếu cần phát hiện thuộc tính bất thường, hãy dùng danh sách tên đã được duyệt và chỉ trả về tổng số theo nhóm rộng.
+There is no need to group by `ATTRIBUTE_NAME` in public dashboards. Attribute names can sometimes reveal business workflows—for instance, an attribute might indicate a user is in a checkout or authentication flow. If detecting unusual attributes is needed, match against an approved list of names and return only totals across broad groups.
 
-## 6. Kiểm tra một session mà không tiết lộ ID
+## 6. Checking a Single Session Without Exposing Its ID
 
-Trong một sự cố cụ thể, đội hỗ trợ có thể cần xác nhận một session còn tồn tại hay đã hết hạn. Nếu quy trình cho phép tra cứu theo ID, chỉ dùng giá trị đó làm tham số bind và chỉ trả về kết quả tối thiểu:
+During a specific incident, support staff may need to confirm whether a session still exists or has expired. If procedures allow ID-based lookup, use that value strictly as a bound parameter and return only minimal output:
 
 ~~~sql
 SELECT CASE
@@ -154,23 +154,23 @@ WHERE SESSION_ID = ?
   AND EXPIRY_TIME > ?;
 ~~~
 
-Hai tham số lần lượt là session ID lấy từ kênh hỗ trợ được bảo vệ và epoch milliseconds hiện tại. Kết quả chỉ là 0 hoặc 1; không trả lại ID, principal, cookie hay attributes.
+The two parameters are the session ID obtained via a protected support channel and the current epoch milliseconds. The output is strictly `0` or `1`; never return the ID, principal, cookie, or attributes.
 
-Truy vấn này vẫn phải được kiểm soát chặt:
+This query must still be tightly controlled:
 
-- Không ghi giá trị bind vào application log hoặc SQL bind-value log.
-- Không lưu câu truy vấn kèm tham số trong ticket.
-- Chỉ nhân sự được phân quyền mới được thực hiện.
-- Không cho phép người dùng cuối tra cứu ID tùy ý qua endpoint công khai.
-- Xóa dữ liệu tạm khỏi clipboard, shell history và file xuất sau khi hoàn tất.
+- Do not record bound values in application logs or SQL bind-value logs.
+- Do not save queries with embedded parameters in tickets.
+- Restrict execution strictly to authorized personnel.
+- Never allow end users to query arbitrary IDs via a public endpoint.
+- Clear temporary data from clipboards, shell histories, and export files once done.
 
-Kết quả 1 chỉ có nghĩa có dòng session với thời hạn tương lai. Nó không chứng minh người giữ ID hiện tại là đúng chủ thể, cũng không chứng minh mọi quyền nghiệp vụ còn hợp lệ.
+A result of `1` only means a session row exists with a future expiration timestamp. It does not prove the current holder of the ID is the rightful owner, nor that all business permissions remain valid.
 
-## 7. Tạo lớp quan sát chỉ đọc
+## 7. Creating a Read-Only Observability Layer
 
-Không cấp quyền đọc toàn bộ hai bảng cho mọi người cần xem dashboard. Một cách làm an toàn là tạo view chỉ trả dữ liệu tổng hợp rồi cấp quyền đọc view cho tài khoản monitoring.
+Do not grant read access on the full underlying tables to everyone viewing dashboards. A safer pattern is creating views that return only aggregate data and granting view read access to the monitoring account.
 
-Ví dụ view tổng số dòng:
+Example summary row-count view:
 
 ~~~sql
 CREATE VIEW SESSION_OBSERVABILITY_SUMMARY AS
@@ -178,39 +178,39 @@ SELECT COUNT(*) AS SESSION_ROW_COUNT
 FROM SPRING_SESSION;
 ~~~
 
-Sau đó, DBA cấp quyền SELECT trên view cho role quan sát và không cấp SELECT trên bảng gốc. Cú pháp GRANT và cách thu hồi quyền khác nhau giữa PostgreSQL, MySQL, SQL Server và Oracle; hãy áp dụng đúng hệ quản trị đang dùng.
+Then a DBA grants `SELECT` on the view to the monitoring role without granting `SELECT` on the base tables. `GRANT` syntax and permission revocation differ across PostgreSQL, MySQL, SQL Server, and Oracle; apply the syntax appropriate for your DBMS.
 
-Với báo cáo theo thời hạn động, có thể dùng stored procedure hoặc một dịch vụ nội bộ chỉ chạy các truy vấn tổng hợp đã duyệt, nhận thời gian qua tham số và trả số liệu đã lọc. Không tạo view chứa một dòng cho mỗi session rồi coi việc ẩn cột ID là đủ an toàn: tổ hợp thời gian và metadata vẫn có thể giúp nhận diện một cá nhân.
+For dynamic time-window reports, use a stored procedure or an internal service running only approved aggregate queries, accepting timestamps as parameters and returning filtered numbers. Do not create a view containing one row per session and assume hiding the ID column is safe enough: combinations of timestamps and metadata can still identify an individual.
 
-### 7.1. Tách tài khoản ứng dụng và tài khoản quan sát
+### 7.1. Separating Application and Monitoring Accounts
 
-Nên có ít nhất hai nhóm quyền:
+Maintain at least two permission tiers:
 
-| Tài khoản/role | Quyền cần thiết |
+| Account/role | Required permissions |
 |---|---|
-| Spring Session application role | Các thao tác SELECT/INSERT/UPDATE/DELETE cần cho repository và cleanup |
-| Monitoring role | Chỉ đọc view hoặc thủ tục trả số liệu tổng hợp |
-| DBA/break-glass role | Quyền quản trị có kiểm soát, chỉ dùng khi có phê duyệt và audit |
+| Spring Session application role | `SELECT`/`INSERT`/`UPDATE`/`DELETE` operations needed by repository and cleanup |
+| Monitoring role | Read-only access to views or procedures returning aggregate metrics |
+| DBA/break-glass role | Controlled administrative access, used strictly with approval and audit |
 
-Không dùng thông tin đăng nhập database của ứng dụng trong dashboard hoặc công cụ BI. Tài khoản ứng dụng có thể cần đọc cả ATTRIBUTE_BYTES; tài khoản quan sát thông thường không cần quyền đó.
+Never use application database credentials inside dashboards or BI tools. The application account may need to read `ATTRIBUTE_BYTES`; a routine monitoring account does not need that privilege.
 
-## 8. Không đưa thông tin session vào log, trace và metric
+## 8. Keeping Session Information Out of Logs, Traces, and Metrics
 
-Rò rỉ thường xảy ra ngoài database. Các nguồn cần rà soát:
+Leaks often happen outside the database. Sources to audit:
 
-- Access log của reverse proxy và web server.
-- Log request/response khi bật debug.
-- APM agent thu thập HTTP headers.
-- Distributed tracing và baggage.
-- Error report có serialize request hoặc session.
-- Dashboard có label theo username hoặc session ID.
-- Ticket hỗ trợ chứa cookie copy từ trình duyệt.
+- Reverse proxy and web server access logs.
+- Request/response logs when debug logging is enabled.
+- APM agents capturing HTTP headers.
+- Distributed tracing and baggage.
+- Error reports serializing requests or sessions.
+- Dashboards with labels by username or session ID.
+- Support tickets containing cookies copied from browsers.
 
-Không ghi Cookie, Set-Cookie, Authorization header, session ID hoặc toàn bộ SecurityContext. Nếu cần liên kết sự kiện của cùng một session để điều tra, dùng một fingerprint giả danh có kiểm soát thay cho ID gốc.
+Never log `Cookie`, `Set-Cookie`, `Authorization` headers, session IDs, or full `SecurityContext` objects. When correlating events belonging to the same session during investigation, use a controlled pseudonymous fingerprint instead of the raw ID.
 
-### 8.1. Dùng HMAC khi cần tương quan sự kiện
+### 8.1. Using HMAC When Event Correlation Is Needed
 
-Nếu cần biết hai log thuộc cùng một session mà không công bố session ID, có thể tạo fingerprint bằng HMAC-SHA-256 với secret chỉ hệ thống quan sát được phép sử dụng:
+If you need to know whether two log entries belong to the same session without exposing the session ID, compute a fingerprint with HMAC-SHA-256 using a secret accessible only to the observability system:
 
 ~~~java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -219,59 +219,59 @@ byte[] digest = mac.doFinal(sessionId.getBytes(StandardCharsets.UTF_8));
 String fingerprint = HexFormat.of().formatHex(digest);
 ~~~
 
-Ví dụ chỉ minh họa phép tính. hmacKey phải được lấy từ secret manager/KMS, không hard-code hoặc ghi log. Fingerprint vẫn là dữ liệu giả danh có thể liên kết hoạt động theo thời gian; giới hạn quyền truy cập, thời gian lưu và phạm vi sử dụng.
+This example illustrates the computation only. `hmacKey` must be retrieved from a secret manager/KMS, never hardcoded or logged. A fingerprint remains pseudonymous data capable of linking activity over time; limit access permissions, retention, and scope of use.
 
-Không dùng hash không khóa như SHA-256(sessionId) nếu cần chống đối chiếu ngoài ý muốn. HMAC có secret giúp người không có khóa khó tự tạo bảng đối chiếu. Khi xoay khóa, cần cân nhắc việc fingerprint cũ và mới không còn khớp nhau.
+Avoid unkeyed hashes such as `SHA-256(sessionId)` if preventing unauthorized cross-referencing is important. HMAC with a secret prevents parties without the key from building lookup tables. When rotating keys, account for old and new fingerprints no longer matching.
 
-## 9. Metric và dashboard an toàn
+## 9. Safe Metrics and Dashboards
 
-Có thể thu thập các metric vận hành với nhãn ít biến thiên:
+Operational metrics can be collected using low-cardinality labels:
 
-| Metric gợi ý | Ý nghĩa | Nhãn an toàn |
+| Suggested metric | Meaning | Safe labels |
 |---|---|---|
-| Số session chưa hết hạn | Xu hướng quy mô kho session | môi trường, ứng dụng |
-| Số session quá hạn chờ cleanup | Theo dõi backlog cleanup | môi trường, store |
-| Số dòng attributes | Theo dõi tăng trưởng dữ liệu | môi trường, ứng dụng |
-| Thời gian truy vấn repository | Phát hiện database chậm | operation, database |
-| Tỷ lệ lỗi repository | Phát hiện lỗi kết nối/SQL | error class đã chuẩn hóa |
-| Số lần deserialize thất bại | Phát hiện dữ liệu hoặc phiên bản không tương thích | serializer version, app version |
-| Thời gian cleanup | Theo dõi tác vụ nền | môi trường, store |
+| Unexpired session count | Session store scale trend | environment, application |
+| Expired sessions awaiting cleanup | Cleanup backlog tracking | environment, store |
+| Attribute row count | Data growth tracking | environment, application |
+| Repository query duration | Detect database slowness | operation, database |
+| Repository error rate | Detect connection/SQL failures | normalized error class |
+| Deserialization failure count | Detect incompatible data or versions | serializer version, app version |
+| Cleanup duration | Track background job performance | environment, store |
 
-Không dùng session ID, username, email, IP đầy đủ hoặc principal name làm metric label. Những giá trị này tạo cardinality cao và có thể tiết lộ hành vi cá nhân. Nếu cần điều tra một tài khoản, thực hiện qua quy trình hỗ trợ có kiểm soát thay vì dashboard tổng quan.
+Never use session ID, username, email, full IP, or principal name as metric labels. Those values create high cardinality and can expose individual behavior. If investigating a specific account is necessary, use a controlled support workflow instead of general dashboards.
 
-Thu thập metric theo chu kỳ phù hợp, tránh chạy truy vấn đếm toàn bảng trên mỗi request. Trên bảng lớn, truy vấn tổng hợp vẫn tiêu tốn I/O và CPU. Dùng index phù hợp, thống kê database, snapshot định kỳ hoặc view/materialized view nếu yêu cầu độ mới cho phép.
+Collect metrics at appropriate intervals rather than running full-table count queries on every request. On large tables, aggregate queries still consume I/O and CPU. Use proper indexes, database statistics, periodic snapshots, or views/materialized views when freshness requirements allow.
 
-## 10. Quy trình hỗ trợ khi người dùng báo mất session
+## 10. Support Workflow When Users Report Lost Sessions
 
-Khi tiếp nhận sự cố, không yêu cầu người dùng gửi cookie hoặc session ID qua kênh thông thường. Thu thập thông tin không nhạy cảm trước:
+When handling an incident, do not ask users to send cookies or session IDs over ordinary channels. Collect non-sensitive details first:
 
-1. Mã yêu cầu hỗ trợ và thời điểm xảy ra sự cố.
-2. Môi trường, ứng dụng và khu vực triển khai.
-3. Loại thao tác người dùng thực hiện trước khi mất session.
-4. Mã correlation ID đã được hệ thống tạo, nếu có.
-5. Phiên bản ứng dụng và node xử lý, nếu log đã ghi an toàn.
+1. Support ticket ID and timestamp of the incident.
+2. Environment, application, and deployment region.
+3. Type of action the user performed before losing the session.
+4. System-generated correlation ID, if available.
+5. Application version and handling node, if safely logged.
 
-Đội vận hành kiểm tra xu hướng lỗi repository, Redis/JDBC connectivity, expiration, cleanup và deployment. Nếu phải kiểm tra một session cụ thể, dùng công cụ nội bộ được phân quyền, không hiển thị ID và chỉ trả kết quả tối thiểu như tồn tại, hết hạn hoặc không tìm thấy.
+Operations teams check repository error trends, Redis/JDBC connectivity, expiration, cleanup, and deployments. If a specific session must be checked, use an authorized internal tool that hides the ID and returns only minimal status such as exists, expired, or not found.
 
-Nếu người dùng vô tình gửi cookie hoặc session ID, coi giá trị đó đã bị lộ: không trích lại vào ticket, xóa khỏi bản ghi hỗ trợ theo quy trình, và cân nhắc thu hồi session tương ứng. Không dùng ID đã gửi qua kênh không bảo vệ để tiếp tục đăng nhập thử.
+If a user accidentally sends a cookie or session ID, treat that value as compromised: do not quote it back into the ticket, redact it from support records per policy, and consider revoking the corresponding session. Never reuse an ID sent over an unprotected channel to test login.
 
-## 11. Audit truy cập và bảo vệ dữ liệu quan sát
+## 11. Auditing Access and Protecting Observability Data
 
-Quyền đọc bảng session là quyền có thể dẫn đến truy cập dữ liệu xác thực. Cần audit:
+Read access on session tables is a privilege that can reach authentication data. Audit:
 
-- Ai truy vấn bảng gốc hoặc gọi công cụ tra cứu session?
-- Thời điểm và mục đích nghiệp vụ là gì?
-- Truy vấn nào được chạy và số dòng trả về?
-- Có export dữ liệu, tải file hoặc copy kết quả không?
-- Có thay đổi session hoặc xóa dữ liệu không?
+- Who queried base tables or invoked session lookup tools?
+- What was the timestamp and business justification?
+- Which query ran and how many rows were returned?
+- Was any data exported, downloaded, or copied?
+- Were any sessions modified or deleted?
 
-Audit log cũng phải tránh lưu giá trị session ID, cookie, principal nhạy cảm hoặc payload. Có thể ghi tên truy vấn đã chuẩn hóa, tài khoản DB, mã yêu cầu, số dòng trả về và thời gian thực thi.
+Audit logs must also avoid storing session IDs, cookies, sensitive principals, or payloads. Log normalized query names, database account, ticket ID, returned row counts, and execution duration.
 
-Tách quyền đọc và quyền sửa. Monitoring role không được UPDATE hoặc DELETE. Công cụ quan sát không nên có nút xóa session trừ khi đó là công cụ quản trị riêng có xác nhận, audit và phạm vi thu hồi được giới hạn.
+Separate read permissions from write permissions. Monitoring roles must not `UPDATE` or `DELETE`. Observability tools should not include a delete-session button unless it is a dedicated administrative tool with confirmation, auditing, and bounded revocation scope.
 
-## 12. Bảo vệ truy vấn và dữ liệu đầu ra
+## 12. Protecting Queries and Output Data
 
-Mọi giá trị truy vấn như session ID hoặc mốc thời gian phải được bind bằng PreparedStatement hoặc Spring JDBC. Không nối chuỗi đầu vào vào SQL:
+All query parameters such as session IDs or timestamps must be bound via `PreparedStatement` or Spring JDBC. Never concatenate input strings into SQL:
 
 ~~~java
 String sql = """
@@ -289,87 +289,87 @@ Integer active = jdbcTemplate.queryForObject(
 );
 ~~~
 
-Ví dụ trả về số lượng, không trả session ID. suppliedSessionId phải đến từ quy trình nội bộ đã xác thực và không được ghi vào log. Nếu dùng NamedParameterJdbcTemplate, vẫn phải bind tham số; named parameter không thay thế việc kiểm soát quyền truy cập.
+This example returns a count, not the session ID. `suppliedSessionId` must come from an authenticated internal workflow and must not be logged. When using `NamedParameterJdbcTemplate`, bind parameters as well; named parameters do not replace access control checks.
 
-Không trả lỗi SQL nguyên bản cho người dùng hoặc dashboard. Thông báo database có thể chứa tên schema, bảng, câu lệnh hoặc giá trị tham số. Ghi lỗi đã chuẩn hóa và correlation ID; chi tiết chỉ dành cho nhóm vận hành được phân quyền.
+Never return raw SQL errors to end users or dashboards. Database messages can reveal schema names, table names, statements, or parameter values. Log normalized errors with correlation IDs; keep details restricted to authorized operations personnel.
 
-## 13. Theo dõi cleanup mà không đọc nội dung phiên
+## 13. Monitoring Cleanup Without Reading Session Contents
 
-Spring Session JDBC có thể dọn session quá hạn theo lịch. Để đánh giá cleanup:
+Spring Session JDBC can clean up expired sessions on a schedule. To evaluate cleanup:
 
-- Theo dõi số dòng quá hạn trước và sau mỗi chu kỳ.
-- Theo dõi thời gian chạy và số lần job thất bại.
-- Kiểm tra index trên EXPIRY_TIME và execution plan.
-- Theo dõi lock wait, deadlock, connection pool và transaction duration.
-- So sánh số dòng attributes và session để phát hiện tăng trưởng bất thường.
+- Monitor expired row counts before and after each cycle.
+- Monitor runtime duration and job failure counts.
+- Verify the index on `EXPIRY_TIME` and its execution plan.
+- Monitor lock waits, deadlocks, connection pools, and transaction duration.
+- Compare attribute row counts and session counts to detect abnormal growth.
 
-Ví dụ so sánh hai snapshot:
+Example comparing two snapshots:
 
-| Thời điểm | Session rows | Expired rows pending cleanup |
+| Time | Session rows | Expired rows pending cleanup |
 |---|---:|---:|
-| Trước cleanup | 120.000 | 8.500 |
-| Sau cleanup | 111.700 | 120 |
+| Before cleanup | 120,000 | 8,500 |
+| After cleanup | 111,700 | 120 |
 
-Các số liệu chỉ là ví dụ. Nếu backlog không giảm sau nhiều chu kỳ, kiểm tra scheduler và quyền xóa của tài khoản ứng dụng. Không truy vấn hoặc xuất nội dung attributes để xác định người dùng nào còn session.
+These figures are examples only. If backlog does not decrease after several cycles, check the scheduler and delete privileges of the application account. Never query or export attribute contents to figure out which users still hold sessions.
 
-## 14. Lưu giữ và xóa dữ liệu quan sát
+## 14. Retaining and Deleting Observability Data
 
-Dữ liệu tổng hợp thường ít nhạy cảm hơn dữ liệu phiên, nhưng vẫn có thể tiết lộ quy mô hoạt động hoặc thời điểm sử dụng dịch vụ. Đặt thời gian lưu phù hợp:
+Aggregate data is generally less sensitive than session data, yet can still reveal activity scale or service usage windows. Set appropriate retention periods:
 
-- Metric chi tiết có thể giữ ngắn hơn dữ liệu tổng hợp theo ngày.
-- Log hỗ trợ chỉ giữ theo chính sách vận hành và pháp lý của tổ chức.
-- Fingerprint HMAC cần có thời hạn, mục đích và quyền truy cập rõ ràng.
-- File export tạm phải được xóa sau khi điều tra.
-- Không sao chép payload session sang data warehouse để phân tích chung.
+- Detailed metrics can be retained shorter than daily summaries.
+- Support logs should be retained strictly per organizational operational and legal policy.
+- HMAC fingerprints need explicit expiration, purpose, and access restrictions.
+- Temporary export files must be deleted after investigation.
+- Never replicate session payloads into data warehouses for general analytics.
 
-Khi session bị invalidate hoặc hết hạn, repository và cleanup phải loại dữ liệu theo thiết kế. Bản sao trong log, trace, backup, export hoặc ticket không tự biến mất theo TTL của Redis/JDBC; chúng cần chính sách lưu giữ riêng.
+When a session is invalidated or expires, the repository and cleanup must remove data as designed. Copies in logs, traces, backups, exports, or tickets do not vanish automatically with Redis/JDBC TTLs; they require their own retention policies.
 
-## 15. Kiểm thử quan sát an toàn
+## 15. Testing Safe Observability
 
-Trước khi đưa dashboard hoặc công cụ hỗ trợ vào production, hãy kiểm tra cả dữ liệu trả về và quyền database:
+Before releasing dashboards or support tools to production, test both returned data and database permissions:
 
-| Kịch bản | Cách kiểm thử | Kết quả mong đợi |
+| Scenario | How to test | Expected result |
 |---|---|---|
-| Dashboard tổng số phiên | Chạy truy vấn tổng hợp | Chỉ có count và bucket |
-| Tài khoản monitoring | Thử đọc view tổng hợp | Thành công |
-| Tài khoản monitoring đọc bảng gốc | Thử SELECT SESSION_ID hoặc ATTRIBUTE_BYTES | Bị từ chối |
-| Log HTTP | Gửi request có cookie | Cookie không xuất hiện trong log |
-| APM/tracing | Kiểm tra captured headers và attributes | Không có session ID hoặc Authorization |
-| Hỗ trợ tra session | Tra qua công cụ nội bộ | Chỉ trả trạng thái tối thiểu |
-| Bind parameter | Gửi dữ liệu có ký tự SQL đặc biệt | Giá trị được bind, không thay đổi câu SQL |
-| Metric cardinality | Tạo nhiều session/principal | Không sinh label theo từng session hoặc người dùng |
-| Cleanup | Tạo session hết hạn trong môi trường test | Backlog giảm sau cleanup |
-| Export dữ liệu | Tải báo cáo | Không có cookie, principal hoặc payload |
+| Total sessions dashboard | Run aggregate query | Only counts and buckets |
+| Monitoring account | Attempt to read summary view | Succeeds |
+| Monitoring account reads base table | Attempt `SELECT SESSION_ID` or `ATTRIBUTE_BYTES` | Denied |
+| HTTP logs | Send request with cookie | Cookie does not appear in logs |
+| APM/tracing | Inspect captured headers and attributes | No session ID or `Authorization` |
+| Support session check | Query via internal tool | Returns minimal status only |
+| Bind parameters | Submit input with special SQL characters | Value is bound, SQL structure unaltered |
+| Metric cardinality | Create multiple sessions/principals | No labels generated per session or user |
+| Cleanup | Create expired sessions in test environment | Backlog shrinks after cleanup |
+| Data export | Download report | No cookies, principals, or payloads |
 
-Nên dùng database cùng hệ quản trị với production để kiểm tra view, role, grant, query plan và hành vi audit. H2 có thể hỗ trợ unit test, nhưng không chứng minh quyền và cú pháp SQL trên PostgreSQL, MySQL, SQL Server hoặc Oracle.
+Use the same DBMS engine as production to test views, roles, grants, query plans, and audit behavior. H2 can support unit tests, yet does not verify permissions and SQL syntax on PostgreSQL, MySQL, SQL Server, or Oracle.
 
-## 16. Các lỗi thường gặp
+## 16. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Dashboard hiển thị cookie hoặc session ID | Dùng SELECT * hoặc log toàn bộ HTTP header | Chỉ truy vấn aggregate; redact header nhạy cảm |
-| Người vận hành thấy username trong báo cáo | Nhóm theo PRINCIPAL_NAME | Dùng số liệu tổng hợp; chỉ pseudonymize khi có nhu cầu được duyệt |
-| Tài khoản BI đọc được ATTRIBUTE_BYTES | Cấp SELECT trên bảng gốc | Thu hồi quyền và cấp quyền trên view tổng hợp |
-| Số session lớn hơn số người đăng nhập | Đếm dòng vật lý, gồm phiên hết hạn chờ cleanup | Đặt tên metric chính xác và phân biệt trạng thái logic/vật lý |
-| Query monitoring làm database chậm | Quét toàn bảng quá thường xuyên | Dùng index, snapshot, lịch lấy mẫu và execution plan |
-| Ticket chứa session ID | Yêu cầu người dùng gửi cookie để hỗ trợ | Thay bằng correlation ID; xử lý/thu hồi giá trị đã lộ |
-| HMAC fingerprint có thể liên kết quá lâu | Không xoay khóa hoặc không có retention | Giới hạn thời gian, scope và quyền; quản lý khóa qua KMS |
-| Query log ghi bind value | Bật chế độ log tham số ở môi trường thật | Tắt/redact bind-value logging và kiểm tra APM |
-| Monitoring role có thể sửa dữ liệu | Cấp quyền quá rộng | Tách role chỉ đọc khỏi role ứng dụng/DBA |
+| Dashboard displays cookies or session IDs | Used `SELECT *` or logged full HTTP headers | Query aggregates only; redact sensitive headers |
+| Operators see usernames in reports | Grouped by `PRINCIPAL_NAME` | Use aggregate figures; pseudonymize only with approved need |
+| BI account can read `ATTRIBUTE_BYTES` | Granted `SELECT` on base tables | Revoke privileges and grant on summary views |
+| Session count exceeds logged-in users | Counting physical rows, including expired rows awaiting cleanup | Name metrics accurately and distinguish logical/physical state |
+| Monitoring queries slow down database | Full-table scans run too often | Use indexes, snapshots, sampling schedules, and execution plans |
+| Tickets contain session IDs | Asking users to send cookies for support | Replace with correlation IDs; handle/revoke exposed values |
+| HMAC fingerprints correlate for too long | Key never rotated or no retention limit | Cap duration, scope, and access; manage keys via KMS |
+| Query logs record bind values | Parameter logging enabled in live environment | Disable/redact bind-value logging and inspect APM |
+| Monitoring role can modify data | Overly broad permissions granted | Separate read-only roles from application/DBA roles |
 
-## 17. Nguyên tắc triển khai
+## 17. Deployment Principles
 
-- Xem SESSION_ID như bearer credential; không công bố, ghi log hoặc đưa vào dashboard.
-- Không dùng SELECT * trên bảng session và bảng attributes trong hoạt động quan sát.
-- Dùng truy vấn tổng hợp chỉ trả số lượng, bucket hoặc trạng thái tối thiểu.
-- Phân biệt số dòng vật lý, session chưa qua EXPIRY_TIME và người dùng đang hoạt động.
-- Không đọc hoặc xuất ATTRIBUTE_BYTES; dữ liệu này có thể chứa SecurityContext và thông tin cá nhân.
-- Hạn chế quyền monitoring vào view/procedure chỉ đọc; không cấp quyền bảng gốc nếu không cần.
-- Bind mọi tham số bằng JDBC; không ghi giá trị session ID trong SQL log hoặc ticket.
-- Redact Cookie, Set-Cookie, Authorization và các header nhạy cảm trong proxy, application log và APM.
-- Nếu cần tương quan sự kiện, dùng fingerprint HMAC có khóa, giới hạn retention và quyền truy cập.
-- Theo dõi cleanup, query latency, connection error và deserialize failure bằng metric ít cardinality.
-- Audit thao tác tra cứu và export; tách quyền quan sát khỏi quyền xóa hoặc sửa session.
-- Kiểm thử quyền database, log redaction, dashboard và quy trình hỗ trợ trước khi triển khai.
+- Treat `SESSION_ID` as a bearer credential; never expose, log, or display it in dashboards.
+- Never use `SELECT *` on session and attribute tables in observability workflows.
+- Use aggregate queries returning only counts, buckets, or minimal status.
+- Distinguish physical row counts, sessions not yet past `EXPIRY_TIME`, and active users.
+- Never read or export `ATTRIBUTE_BYTES`; this data may contain `SecurityContext` and personal details.
+- Restrict monitoring permissions to read-only views/procedures; do not grant base table access unnecessarily.
+- Bind all parameters via JDBC; never record session ID values in SQL logs or tickets.
+- Redact `Cookie`, `Set-Cookie`, `Authorization`, and sensitive headers in proxies, application logs, and APM.
+- If event correlation is needed, use keyed HMAC fingerprints with bounded retention and access control.
+- Monitor cleanup, query latency, connection errors, and deserialization failures using low-cardinality metrics.
+- Audit lookup and export actions; separate observation permissions from session deletion or modification permissions.
+- Test database permissions, log redaction, dashboards, and support workflows before deployment.
 
-Quan sát Spring Session JDBC an toàn bắt đầu từ việc chỉ thu thập dữ liệu cần thiết. Metadata tổng hợp đủ để theo dõi quy mô, timeout và cleanup; nội dung thuộc tính và session ID phải được bảo vệ như dữ liệu truy cập. Khi kết hợp truy vấn aggregate, database role chỉ đọc, log redaction và quy trình hỗ trợ có audit, đội vận hành có thể chẩn đoán session mà không biến công cụ quan sát thành một kênh rò rỉ thông tin xác thực.
+Safe observability for Spring Session JDBC starts with collecting only the data you actually need. Aggregate metadata suffices to track scale, timeouts, and cleanup; attribute contents and session IDs must be protected like access credentials. By combining aggregate queries, read-only database roles, log redaction, and audited support workflows, operations teams can diagnose session issues without turning observability tools into an authentication leak channel.

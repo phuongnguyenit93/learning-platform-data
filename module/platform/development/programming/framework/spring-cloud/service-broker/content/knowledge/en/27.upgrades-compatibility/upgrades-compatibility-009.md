@@ -1,115 +1,115 @@
-# Ngừng cung cấp broker và bàn giao tài nguyên đang được sử dụng
+# Decommissioning a Broker and Handing Over Active Resources
 
-Một service broker có thể ngừng phát triển hoặc ngừng vận hành trong khi các service instance do broker tạo ra vẫn đang phục vụ ứng dụng production. Xóa deployment hoặc gỡ đăng ký broker quá sớm có thể làm mất khả năng update, bind, unbind, deprovision, đọc trạng thái operation hoặc thu hồi credential. Backend resource vẫn tồn tại nhưng không còn thành phần biết cách quản lý nó; đó là tình trạng orphaned resource và có thể dẫn đến chi phí, rủi ro bảo mật hoặc mất dữ liệu.
+A service broker may stop being developed or operated while service instances it provisioned are still serving production applications. Deleting the deployment or deregistering the broker too early can destroy the ability to update, bind, unbind, deprovision, read operation status, or revoke credentials. Backend resources continue existing with no component knowing how to manage them; that is an orphaned resource state, which can cause ongoing costs, security risks, or data loss.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, việc retirement cần được xem như một migration có kiểm soát. Đội vận hành phải kiểm kê instance và binding, dừng tiếp nhận workload mới theo kế hoạch, hoàn tất hoặc đối soát operation đang chạy, chuyển quyền sở hữu state và provider resource sang broker thay thế, duy trì tương thích platform trong giai đoạn chuyển tiếp, rồi mới gỡ broker cũ. Mục tiêu là giữ tài nguyên đang sử dụng có chủ quản rõ ràng trong toàn bộ quá trình.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, retirement must be treated as a controlled migration. Operations teams must inventory instances and bindings, stop accepting new workloads per plan, finish or reconcile in-flight operations, transfer ownership of state and provider resources to a replacement broker, maintain platform compatibility during the transition period, and only then remove the old broker. The goal is to ensure active resources always have a clear owner throughout the entire process.
 
-## 1. Phân biệt ngừng broker, ngừng service và ngừng plan
+## 1. Distinguishing Broker Retirement, Service Retirement, and Plan Retirement
 
-Có nhiều phạm vi retirement khác nhau. Nếu không xác định đúng phạm vi, thao tác dọn dẹp có thể ảnh hưởng cả những service không nằm trong kế hoạch.
+Different retirement scopes exist. Without scoping precisely, cleanup actions can impact services outside the planned retirement.
 
-| Phạm vi | Ý nghĩa | Điều cần giữ |
+| Scope | Meaning | What must be preserved |
 |---|---|---|
-| Ngừng một plan | Không cho tạo instance mới theo plan đó | Existing instance vẫn cần retrieve, update theo policy, bind/unbind và deprovision |
-| Ngừng một service offering | Không nhận provision mới cho service | Các instance và binding hiện hữu cần được quản lý đến khi chuyển hoặc thu hồi |
-| Ngừng một provider/backend | Không còn tạo tài nguyên mới trên provider cũ | Có thể phải migrate dữ liệu/resource hoặc duy trì adapter cũ để cleanup |
-| Thay broker implementation | Chuyển API và logic từ broker cũ sang broker mới | Mapping ID, state, operation và ownership phải được bàn giao |
-| Gỡ broker khỏi platform | Xóa registration hoặc endpoint broker khỏi platform | Phải xác minh platform còn cần gọi broker cho instance hiện hữu hay không |
-| Ngừng toàn bộ sản phẩm | Kết thúc dịch vụ và hợp đồng | Cần thông báo, export dữ liệu, deprovision, thu hồi credential và retention |
+| Retiring a plan | Disallow new instances on that plan | Existing instances still need retrieve, policy-permitted updates, bind/unbind, and deprovision |
+| Retiring a service offering | Accept no new provisions for the service | Existing instances and bindings must be managed until migrated or reclaimed |
+| Retiring a provider/backend | Stop provisioning new resources on the old provider | May require migrating data/resources or keeping the old adapter for cleanup |
+| Replacing broker implementation | Move API and logic from old broker to new broker | ID mappings, state, operations, and ownership must be handed over |
+| Removing broker from platform | Delete broker registration or endpoint from platform | Must verify whether the platform still needs to call the broker for existing instances |
+| Retiring the entire product | End service and contract | Requires notice, data exports, deprovisioning, credential revocation, and retention |
 
-Ngừng công bố plan trong catalog không giống deprovision instance. Gỡ đăng ký broker khỏi platform cũng không tự động chứng minh provider resource đã bị xóa. Đây là các hành động có vòng đời và tác động khác nhau.
+Stopping catalog publication of a plan is not the same as deprovisioning instances. Deregistering a broker from the platform also does not prove provider resources were deleted. These actions have distinct lifecycles and impacts.
 
-### OSB API không định nghĩa một endpoint handover broker chung
+### The OSB API Does Not Define a Universal Broker Handover Endpoint
 
-Open Service Broker API định nghĩa contract cho catalog, provision, update, bind, unbind, deprovision và last operation. Contract này không cung cấp một thao tác portable để chuyển ownership của mọi instance từ broker A sang broker B hoặc để platform tự động nhập state từ broker mới.
+The Open Service Broker API defines contracts for catalog, provision, update, bind, unbind, deprovision, and last operation. This contract does not provide a portable operation to transfer ownership of all instances from broker A to broker B or for a platform to automatically import state from a new broker.
 
-Vì vậy, quy trình retirement phải phối hợp với khả năng của platform, broker implementation, provider API và công cụ vận hành. Cloud Foundry, Kubernetes integration hoặc một platform nội bộ có thể có quy tắc riêng về deregistration và service instance migration. Hãy xác minh hành vi theo phiên bản đang chạy trước khi thay đổi registration.
+Therefore, retirement workflows must coordinate platform capabilities, broker implementations, provider APIs, and operational tooling. Cloud Foundry, Kubernetes integrations, or internal platforms may have specific rules for deregistration and service instance migration. Verify behavior on the exact running version before changing registrations.
 
-## 2. Những nguyên tắc không được phá vỡ
+## 2. Invariants That Must Never Be Broken
 
-Trong suốt quá trình bàn giao, cần duy trì các invariant sau:
+Throughout handover, maintain the following invariants:
 
-1. Mỗi service instance đang tồn tại phải có một broker hoặc đội vận hành chịu trách nhiệm rõ ràng.
-2. Mỗi binding còn hiệu lực phải có đường thu hồi credential và cập nhật consumer.
-3. Mỗi operation đã được chấp nhận phải có kết quả cuối cùng hoặc trạng thái reconciliation có người theo dõi.
-4. Không có hai broker cùng ghi lifecycle state cho một instance nếu chưa có cơ chế fencing/ownership.
-5. Không xóa provider resource chỉ vì broker registration đã bị gỡ.
-6. Không xóa state store hoặc secret reference trước khi xác nhận bàn giao/retention.
-7. Không làm mất khả năng deprovision và xử lý security incident trong thời gian chuyển tiếp.
-8. Mọi quyết định giữ, chuyển, export hoặc xóa dữ liệu phải có audit và owner.
+1. Every existing service instance must have a clearly accountable broker or operations team.
+2. Every active binding must have a path to revoke credentials and update consumers.
+3. Every accepted operation must reach a terminal outcome or a tracked reconciliation state.
+4. Two brokers must never write lifecycle state for the same instance concurrently without fencing/ownership mechanisms.
+5. Never delete provider resources solely because broker registration was removed.
+6. Never delete state stores or secret references before confirming handover/retention.
+7. Never lose the ability to deprovision or respond to security incidents during the transition period.
+8. Every decision to retain, move, export, or delete data must have an audit trail and an owner.
 
-Có thể dùng một câu hỏi kiểm soát cho từng instance: **nếu platform gửi DELETE hoặc người dùng cần revoke một binding ngay bây giờ, hệ thống nào sẽ xử lý và tìm được provider resource nào?** Nếu chưa có câu trả lời cụ thể, chưa thể coi instance đó đã được bàn giao.
+Use one control question per instance: **if the platform sends DELETE or a user needs to revoke a binding right now, which system will handle it and which provider resource will it locate?** Without a concrete answer, that instance has not yet been handed over.
 
-## 3. Chọn chiến lược bàn giao phù hợp
+## 3. Choosing the Right Handover Strategy
 
-Không phải mọi broker đều cần di chuyển backend resource. Có thể giữ nguyên resource và chỉ chuyển quyền quản lý, hoặc chuyển cả dữ liệu lẫn resource sang provider khác.
+Not every broker retirement requires moving backend resources. You can keep resources in place and transfer only management ownership, or migrate both data and resources to another provider.
 
-| Chiến lược | Cách làm | Khi phù hợp | Rủi ro chính |
+| Strategy | Approach | Suitable when | Main risks |
 |---|---|---|---|
-| In-place ownership transfer | Broker mới tiếp quản cùng provider resource và state | Provider resource giữ nguyên, API tương thích | Mapping/state thiếu hoặc hai broker cùng thao tác |
-| Shared state cutover | Broker mới dùng cùng state store sau khi có fencing | Cùng schema hoặc đã có migration an toàn | Schema compatibility và dual writer |
-| Export/import state | Snapshot metadata và import vào store mới | Hệ thống tách database hoặc thay nền tảng | Snapshot không nhất quán, thiếu binding/operation |
-| Blue-green broker | Broker mới chạy song song, chuyển traffic theo từng scope | Cần giảm downtime và rollback | Hai broker cùng nhận request hoặc dùng secret khác nhau |
-| Backend resource migration | Tạo resource mới, migrate data, chuyển consumer | Thay provider/region/engine | Downtime, data consistency, credential rotation |
-| Customer-managed handover | Export dữ liệu và hướng dẫn khách hàng tự chuyển | Không thể giữ tương thích hoặc dịch vụ kết thúc | Khách hàng phải phối hợp nhiều bước |
+| In-place ownership transfer | New broker takes over existing provider resources and state | Provider resources stay unchanged; APIs are compatible | Missing mappings/state or both brokers acting concurrently |
+| Shared state cutover | New broker uses the same state store after fencing | Same schema or safe migration already exists | Schema compatibility and dual writers |
+| Export/import state | Snapshot metadata and import into new store | Separate databases or platform switches | Inconsistent snapshots; missing bindings/operations |
+| Blue-green broker | New broker runs alongside; traffic shifts per scope | Need low downtime and rollback | Both brokers receiving requests or using different secrets |
+| Backend resource migration | Create new resources, migrate data, switch consumers | Changing provider/region/engine | Downtime, data consistency, credential rotation |
+| Customer-managed handover | Export data and guide customers to migrate themselves | Compatibility cannot be maintained or service is ending | Customers must coordinate multiple steps |
 
-### In-place handover
+### In-Place Handover
 
-Broker mới tiếp quản resource ID hiện tại, giữ instance ID/plan mapping cần thiết và tiếp tục phục vụ API. Đây thường là lựa chọn ít ảnh hưởng nhất nếu provider API và mô hình dữ liệu tương thích.
+The new broker takes over existing resource IDs, keeps required instance ID/plan mappings, and continues serving the API. This is typically the lowest-impact option when provider APIs and data models remain compatible.
 
-### Backend migration
+### Backend Migration
 
-Broker mới provision resource mới, chuyển dữ liệu và binding rồi mới ngừng resource cũ. Cần có chiến lược consistency như replication, change data capture, freeze writes hoặc maintenance window. Không coi việc import metadata broker là đã chuyển dữ liệu backend.
+The new broker provisions new resources, migrates data and bindings, and only then retires old resources. A consistency strategy such as replication, change data capture, write freezes, or maintenance windows is required. Never treat importing broker metadata as having migrated backend data.
 
-### Customer handover
+### Customer Handover
 
-Nếu khách hàng phải tự chuyển sang dịch vụ khác, cần cung cấp export, lịch kết thúc, hướng dẫn connection string mới, thời gian song song, cách kiểm tra dữ liệu và ngày thu hồi resource cũ. Không giữ credential cũ vô thời hạn chỉ để khách hàng có thể quay lại.
+If customers must migrate themselves to another service, provide exports, end-of-life schedules, new connection string instructions, overlap windows, data verification steps, and old resource teardown dates. Never keep old credentials active indefinitely just so customers can fall back.
 
-## 4. Kiểm kê đầy đủ trước khi thông báo retirement
+## 4. Complete Inventory Before Announcing Retirement
 
-Bắt đầu bằng inventory có thể truy vết, lấy từ state store, provider inventory và platform records. Không chỉ đếm service instance.
+Start with a traceable inventory pulled from the state store, provider inventory, and platform records. Do not merely count service instances.
 
-### Dữ liệu cần kiểm kê
+### Data to Inventory
 
-| Nhóm | Dữ liệu |
+| Group | Data |
 |---|---|
-| Catalog | Service ID, plan ID, bindable, schemas, capabilities, dashboard URL/client và phiên bản contract |
+| Catalog | Service IDs, plan IDs, bindable, schemas, capabilities, dashboard URL/client, and contract versions |
 | Instance | External instance ID, internal ID, service/plan ID, tenant, platform registration, region, lifecycle state |
 | Binding | Binding ID, parent instance, consumer identity, credential reference, binding state |
-| Operation | Operation ID, type, state, retry count, provider operation ID, thời điểm tạo/cập nhật |
-| Provider resource | Resource ID, account/project, region, network, encryption key, tags và dependencies |
-| Credential | Secret reference/version, expiry, rotation state, scope và consumer cần cập nhật |
-| Quota | Used, reserved, limit, reservation owner và quota cần giữ cho cleanup |
-| Data | Backup, retention, encryption, replication, export format và data owner |
-| Platform | Broker registration, endpoint, authentication, platform ID, service access và visibility |
-| Contract | SLA, support contact, migration notice, legal hold và thời hạn kết thúc |
+| Operation | Operation ID, type, state, retry count, provider operation ID, created/updated timestamps |
+| Provider resource | Resource ID, account/project, region, network, encryption keys, tags, and dependencies |
+| Credential | Secret reference/version, expiry, rotation state, scope, and consumers requiring updates |
+| Quota | Used, reserved, limit, reservation owner, and quota needed for cleanup |
+| Data | Backups, retention, encryption, replication, export formats, and data owner |
+| Platform | Broker registrations, endpoints, authentication, platform ID, service access, and visibility |
+| Contract | SLAs, support contacts, migration notices, legal holds, and termination deadlines |
 
-Cần đối chiếu ba nguồn:
+Reconcile three sources:
 
-- State store của broker: instance, binding, operation và ownership.
-- Provider inventory: tài nguyên thực sự tồn tại, kể cả tài nguyên broker không còn record.
-- Platform inventory: service instance/binding mà platform cho rằng đang được cung cấp.
+- Broker state store: instances, bindings, operations, and ownership.
+- Provider inventory: resources that actually exist, including resources without broker records.
+- Platform inventory: service instances/bindings the platform believes are provisioned.
 
-Chênh lệch giữa các nguồn là việc cần xử lý trước cutover. Ví dụ provider có database nhưng broker không có instance record có thể là orphan; broker có instance ACTIVE nhưng provider resource không tồn tại có thể là state drift. Không tự động xóa hoặc bỏ qua các record lệch nhau.
+Discrepancies across sources must be resolved before cutover. For instance, a database on the provider with no broker instance record may be an orphan; an ACTIVE broker instance with no provider resource may be state drift. Never automatically delete or ignore mismatched records.
 
-### Phân nhóm tài nguyên
+### Resource Grouping
 
-Mỗi instance nên được xếp vào một nhóm:
+Every instance should be classified into a bucket:
 
-- ACTIVE_AND_IN_USE: đang phục vụ consumer.
-- IDLE_OR_UNUSED: không có consumer hoạt động nhưng vẫn được khách hàng giữ.
-- PROVISIONING_OR_UPDATING: có operation chưa terminal.
-- DEPROVISIONING: đang thu hồi.
-- FAILED_OR_UNKNOWN: kết quả provider chưa xác định.
-- MIGRATION_REQUIRED: cần chuyển resource/data.
-- HANDOVER_READY: đã đủ điều kiện để broker mới nhận ownership.
-- RETIREMENT_BLOCKED: có legal hold, lỗi provider, thiếu mapping hoặc owner chưa xác nhận.
+- ACTIVE_AND_IN_USE: actively serving consumers.
+- IDLE_OR_UNUSED: no active consumer, yet still retained by customers.
+- PROVISIONING_OR_UPDATING: has non-terminal operations.
+- DEPROVISIONING: teardown in progress.
+- FAILED_OR_UNKNOWN: provider outcome undetermined.
+- MIGRATION_REQUIRED: requires moving resources/data.
+- HANDOVER_READY: meets all conditions for the new broker to take ownership.
+- RETIREMENT_BLOCKED: subject to legal hold, provider errors, missing mappings, or unconfirmed owner.
 
-Nhóm này giúp lập kế hoạch theo rủi ro thay vì xử lý tất cả instance theo một lệnh bulk.
+These buckets support risk-based planning rather than handling all instances with one bulk command.
 
-## 5. Thiết kế trạng thái retirement
+## 5. Designing Retirement States
 
-Nên quản lý trạng thái ngừng broker bằng một workflow có persistence và audit. Ví dụ:
+Manage broker retirement via a persisted, audited workflow. Example:
 
 ~~~mermaid
 stateDiagram-v2
@@ -130,56 +130,56 @@ stateDiagram-v2
     PROVISION_FROZEN --> ACTIVE: rollback before cutover
 ~~~
 
-| Trạng thái | Ý nghĩa | Hành vi chính |
+| State | Meaning | Key behavior |
 |---|---|---|
-| ACTIVE | Broker hoạt động bình thường | Catalog và lifecycle operations theo policy |
-| ANNOUNCED | Đã công bố lịch kết thúc | Thông báo, inventory và migration support |
-| PROVISION_FROZEN | Không nhận provision mới cho scope được retire | Existing instance vẫn được phục vụ |
-| DRAINING | Chờ operation hoàn tất và xử lý retry | Không nhận workload mới; tiếp tục cleanup |
-| HANDOVER_READY | Snapshot, mapping và owner đã được xác minh | Có thể chuyển quyền |
-| CUTOVER | Broker mới nhận quyền ghi | Broker cũ bị fence |
-| READ_ONLY | Broker cũ chỉ phục vụ tra cứu/đối soát theo kế hoạch | Không tạo thay đổi mới |
-| DEREGISTERED | Đã gỡ registration khỏi platform | Giữ dữ liệu phục vụ retention và incident |
-| CLEANED | Đã kết thúc retention và xóa phần được phép | Chỉ sau khi xác nhận resource/credential |
+| ACTIVE | Broker operates normally | Catalog and lifecycle operations per policy |
+| ANNOUNCED | Retirement schedule published | Notifications, inventory, and migration support |
+| PROVISION_FROZEN | No new provisions accepted for retired scope | Existing instances continue being served |
+| DRAINING | Waiting for operations to finish and handling retries | No new workloads accepted; cleanup continues |
+| HANDOVER_READY | Snapshots, mappings, and owners verified | Ready to transfer authority |
+| CUTOVER | New broker assumes write authority | Old broker is fenced |
+| READ_ONLY | Old broker serves lookup/reconciliation per plan | No new mutations created |
+| DEREGISTERED | Registration removed from platform | Data retained for retention and incident handling |
+| CLEANED | Retention ended and permitted artifacts deleted | Only after confirming resources/credentials |
 
-Đây là state machine nội bộ, không phải các trạng thái OSB API bắt buộc. Cần lưu thời điểm chuyển, actor, lý do, phạm vi service/plan/platform và kết quả kiểm tra. Nếu retirement bị hủy trước cutover, có thể quay về ACTIVE sau khi xác minh catalog và request routing. Sau cutover, rollback phải có ownership transfer ngược rõ ràng.
+This is an internal state machine, not mandatory OSB API states. Record transition timestamps, actors, reasons, service/plan/platform scope, and check results. If retirement is canceled before cutover, you can revert to ACTIVE after verifying catalog and request routing. After cutover, rollback requires an explicit reverse ownership transfer.
 
-## 6. Lập lịch và thông báo cho người sử dụng
+## 6. Scheduling and Communicating with Users
 
-Retirement ảnh hưởng đến platform operator, tenant administrator, application team, support và provider team. Thông báo nên có:
+Retirement impacts platform operators, tenant administrators, application teams, support, and provider teams. Notices should include:
 
-- Service/plan/platform bị ảnh hưởng.
-- Thời điểm ngừng provision mới.
-- Thời điểm ngừng update hoặc thay đổi cấu hình nếu có.
-- Thời điểm cutover và thời gian có thể gián đoạn.
-- Ngày cuối cùng có thể bind/unbind hoặc deprovision qua broker cũ.
-- Phương án thay thế và điều kiện tương thích.
-- Cách export dữ liệu, backup và kiểm tra restore.
-- Cách chuyển connection credentials và consumer configuration.
-- Support contact, escalation và incident channel.
-- Ngày xóa tài nguyên/credential nếu khách hàng không thực hiện hành động.
+- Affected services/plans/platforms.
+- Cutoff date for new provisions.
+- Cutoff date for updates or configuration changes if applicable.
+- Cutover window and potential disruption duration.
+- Final date for bind/unbind or deprovision via the old broker.
+- Replacement options and compatibility conditions.
+- How to export data, back up, and verify restores.
+- How to switch connection credentials and consumer configurations.
+- Support contacts, escalation paths, and incident channels.
+- Deletion date for resources/credentials if customers take no action.
 
-Thông báo phải phân biệt ngày ngừng bán plan với ngày kết thúc hỗ trợ instance đang hoạt động. Nếu khách hàng không cần migration vì broker mới tiếp quản nguyên trạng, hãy nói rõ điều đó và nêu những thay đổi mà consumer vẫn phải thực hiện, nếu có.
+Notices must distinguish the plan end-of-sale date from the end-of-support date for active instances. If customers do not need to migrate because the new broker takes over in place, state that clearly and specify any changes consumers must still make, if any.
 
-Không cam kết thời gian migration trước khi thử nghiệm với dữ liệu và provider resource đại diện. Với service stateful, cần xác định downtime, RPO, RTO và cách xử lý write traffic trong cutover.
+Never commit to migration durations before testing against representative data and provider resources. For stateful services, define downtime, RPO, RTO, and how write traffic is handled during cutover.
 
-## 7. Ngừng nhận provision mới nhưng vẫn phục vụ instance cũ
+## 7. Freezing New Provisions While Still Serving Old Instances
 
-Đây là giai đoạn dễ bị triển khai sai. Khi đã freeze provision, broker vẫn có thể cần xử lý:
+This phase is frequently implemented incorrectly. Once provisioning is frozen, the broker may still need to handle:
 
-- GET catalog hoặc catalog filtering theo chính sách platform.
-- Retrieve instance nếu broker hỗ trợ.
-- Last operation cho operation đang chạy.
-- Bind/unbind theo thời gian chuyển tiếp đã công bố.
-- Update nếu policy cho phép và operation không xung đột.
-- Deprovision để khách hàng có thể kết thúc resource.
-- Retry/reconciliation của operation đã được chấp nhận.
+- GET catalog or catalog filtering per platform policy.
+- Retrieve instance if supported by the broker.
+- Last operation for in-flight operations.
+- Bind/unbind during the announced transition window.
+- Updates if permitted by policy and non-conflicting.
+- Deprovision so customers can terminate resources.
+- Retries/reconciliation for already-accepted operations.
 
-Không nhất thiết giữ mọi capability mở đến ngày cuối; quyết định phải theo kế hoạch và platform contract. Tuy nhiên, nếu tắt toàn bộ endpoint ngay sau khi ngừng provision, platform có thể không thể unbind/deprovision hoặc nhận kết quả operation.
+You do not necessarily have to keep every capability open until the final day; decisions must follow the plan and platform contract. However, shutting down all endpoints immediately after freezing provisions can leave the platform unable to unbind/deprovision or poll operation results.
 
-### Broker lifecycle gate
+### Broker Lifecycle Gate
 
-Có thể thêm policy state ở application service:
+A policy state can be added in the application service:
 
 ~~~java
 public Mono<Void> assertProvisionAllowed(
@@ -200,62 +200,62 @@ public Mono<Void> assertProvisionAllowed(
 }
 ~~~
 
-Ví dụ chỉ minh họa policy nội bộ. Cần quyết định rõ ANNOUNCED còn cho phép provision hay không. Khi PROVISION_FROZEN, chặn request provision mới trước khi reserve quota hoặc gọi provider. Không để catalog vẫn công bố plan có thể provision trong khi backend từ chối không có thông báo hoặc error mapping nhất quán.
+This example illustrates internal policy only. Explicitly decide whether ANNOUNCED still permits provisioning. Under PROVISION_FROZEN, reject new provision requests before reserving quotas or calling the provider. Do not leave the catalog advertising a plan as provisionable while the backend rejects requests without consistent notices or error mapping.
 
-Đối với deprovision, không áp dụng cùng gate với provision. Quyền thu hồi resource thường phải tiếp tục được duy trì trong giai đoạn retirement, trừ khi có quy trình cleanup thay thế đã được xác minh.
+For deprovision, do not apply the same gate as provision. Resource reclamation rights should generally remain open throughout retirement unless an alternative verified cleanup workflow exists.
 
-## 8. Drain operation đang chạy
+## 8. Draining In-Flight Operations
 
-Trước khi chuyển ownership, phải biết operation nào đang chạy và có thể kết thúc an toàn.
+Before transferring ownership, identify all in-flight operations and bring them to a safe conclusion.
 
-1. Chặn tạo operation mới trong scope đã freeze.
-2. Liệt kê operation ACCEPTED, QUEUED, IN_PROGRESS và RETRY_WAIT.
-3. Xác định worker owner, lease, retry schedule và provider operation ID.
-4. Đợi operation bình thường hoàn tất trong time budget.
-5. Với operation quá hạn, kiểm tra provider state trước khi retry.
-6. Đưa unknown outcome vào reconciliation queue.
-7. Xác nhận không còn worker nào giữ lease hoặc đang ghi state cho instance sẽ chuyển.
-8. Lưu trạng thái cuối cùng và operation history vào handover snapshot.
+1. Block creation of new operations within the frozen scope.
+2. List ACCEPTED, QUEUED, IN_PROGRESS, and RETRY_WAIT operations.
+3. Identify worker owners, leases, retry schedules, and provider operation IDs.
+4. Wait for normal operations to finish within the time budget.
+5. For overdue operations, check provider state before retrying.
+6. Route unknown outcomes to the reconciliation queue.
+7. Confirm no worker still holds a lease or writes state for instances being transferred.
+8. Record final states and operation history into the handover snapshot.
 
-Không xóa job queue hoặc reset operation thành FAILED chỉ để làm inventory trống. Một create timeout có thể đã tạo resource thành công ở provider; nếu broker mới không biết provider operation ID hoặc idempotency key, retry có thể tạo resource trùng.
+Never purge job queues or reset operations to FAILED just to clear the inventory. A timed-out create may have already succeeded on the provider; if the new broker lacks the provider operation ID or idempotency key, retries can provision duplicate resources.
 
-### Điều kiện hoàn tất drain
+### Drain Completion Criteria
 
-Một scope chỉ nên chuyển HANDOVER_READY khi:
+A scope should transition to HANDOVER_READY only when:
 
-- Không còn operation đang chạy hoặc mọi operation còn lại đã có owner tiếp nhận.
-- Không có message bị bỏ sót trong retry/DLQ.
-- Worker lease được release hoặc fencing token đã vô hiệu hóa.
-- Unknown provider outcomes được reconcile hoặc có kế hoạch xử lý.
-- State store và provider inventory đã được đối chiếu.
-- Binding và credential có trạng thái rõ ràng.
-- Snapshot có version, checksum và thời điểm tạo.
+- No operations remain in flight, or all remaining operations have an assigned takeover owner.
+- No messages remain stranded in retry queues/DLQs.
+- Worker leases are released or fencing tokens invalidated.
+- Unknown provider outcomes are reconciled or have a handling plan.
+- The state store and provider inventory are reconciled.
+- Bindings and credentials have clear states.
+- The snapshot carries a version, checksum, and creation timestamp.
 
-Nếu không thể drain một operation, phải chuyển thành blocker có owner và deadline, không âm thầm bỏ qua.
+If an operation cannot drain, convert it into a tracked blocker with an owner and deadline—never silently ignore it.
 
-## 9. Bàn giao state store và mapping
+## 9. Handing Over the State Store and Mappings
 
-State store là bản đồ cho biết broker quản lý resource nào và cần gọi provider bằng thông tin gì. Bàn giao thiếu một bảng phụ cũng có thể làm mất khả năng deprovision hoặc revoke credential.
+The state store is the map showing which resources the broker manages and how to call providers. Missing even one auxiliary table during handover can break deprovisioning or credential revocation.
 
-### Những dữ liệu phải chuyển
+### Data That Must Be Transferred
 
-- Instance identity và external ID.
-- Internal ID và tenant/platform ownership.
-- Service ID, plan ID và catalog version.
-- Provider resource ID và provider account/region.
-- Provision parameters đã được chuẩn hóa, loại bỏ secret.
-- Binding records và secret references.
-- Operation history, last operation state và provider operation ID.
-- Idempotency keys/fingerprints và kết quả request trước đó.
-- Quota reservation và cleanup responsibility.
-- Dashboard references, metadata và audit correlation.
-- Retirement/handover status và ownership version.
+- Instance identities and external IDs.
+- Internal IDs and tenant/platform ownership.
+- Service IDs, plan IDs, and catalog versions.
+- Provider resource IDs and provider accounts/regions.
+- Normalized provision parameters, excluding secrets.
+- Binding records and secret references.
+- Operation history, last operation states, and provider operation IDs.
+- Idempotency keys/fingerprints and prior request outcomes.
+- Quota reservations and cleanup responsibilities.
+- Dashboard references, metadata, and audit correlations.
+- Retirement/handover status and ownership versions.
 
-Không export secret value vào file CSV hoặc artifact thông thường. Chuyển secret qua secret manager replication, vault export được mã hóa hoặc quy trình credential rotation có kiểm soát. Snapshot chứa thông tin nhạy cảm cần mã hóa, giới hạn quyền đọc và ghi nhận người nhận.
+Never export secret values into CSV files or regular artifacts. Transfer secrets via secret manager replication, encrypted vault exports, or controlled credential rotation workflows. Snapshots containing sensitive data must be encrypted, access-restricted, and logged by recipient.
 
-### Version hóa snapshot
+### Versioning Snapshots
 
-Ví dụ manifest snapshot:
+Example snapshot manifest:
 
 ~~~json
 {
@@ -274,25 +274,25 @@ Ví dụ manifest snapshot:
 }
 ~~~
 
-Manifest chỉ là ví dụ. Snapshot cần có schema version, source/target identity, scope, record counts, checksum, encryption metadata và trạng thái validation. Không đưa credential value vào manifest.
+This manifest is illustrative. Snapshots require a schema version, source/target identities, scope, record counts, checksums, encryption metadata, and validation status. Never put credential values inside manifests.
 
-Broker mới phải kiểm tra snapshot trước import: version được hỗ trợ, checksum hợp lệ, duplicate key, foreign key, reference tới provider account và dữ liệu bắt buộc. Import nên idempotent để có thể chạy lại sau lỗi mà không nhân đôi record.
+The new broker must validate the snapshot before importing: supported version, valid checksum, duplicate keys, foreign keys, provider account references, and required fields. Imports should be idempotent so re-runs after errors do not duplicate records.
 
-## 10. Ngăn hai broker cùng quản lý một resource
+## 10. Preventing Two Brokers from Managing the Same Resource
 
-Blue-green deployment có thể khiến broker cũ và broker mới cùng chạy. Nếu cả hai cùng nhận request hoặc cùng chạy worker, có thể tạo hai operation cạnh tranh, xóa resource đang được cập nhật hoặc ghi đè state.
+Blue-green deployments can leave both old and new brokers running simultaneously. If both accept requests or run workers, they can trigger competing operations, delete resources being updated, or overwrite state.
 
-Cần cơ chế ownership/fencing:
+Ownership/fencing mechanisms are required:
 
-- Mỗi instance có owner broker ID.
-- Mỗi lần chuyển ownership tăng ownership epoch/version.
-- Worker chỉ thực hiện operation nếu epoch của job còn khớp epoch hiện tại.
-- Database update dùng compare-and-set hoặc optimistic locking.
-- Lease có expiry và fencing token; chỉ lease holder mới có quyền ghi.
-- Broker cũ bị chặn ghi sau khi cutover.
-- Provider call có idempotency key nếu provider hỗ trợ.
+- Each instance has an owner broker ID.
+- Each ownership transfer increments an ownership epoch/version.
+- Workers execute an operation only if the job's epoch still matches the current epoch.
+- Database updates use compare-and-set or optimistic locking.
+- Leases carry expiries and fencing tokens; only the lease holder may write.
+- The old broker is blocked from writing after cutover.
+- Provider calls carry idempotency keys where supported by the provider.
 
-Ví dụ record:
+Record example:
 
 ~~~java
 public record ResourceOwnership(
@@ -303,288 +303,288 @@ public record ResourceOwnership(
 ) {}
 ~~~
 
-Khi broker mới tiếp quản, transaction cập nhật ownerBrokerId và tăng ownershipEpoch. Worker cũ có epoch thấp hơn phải dừng trước khi thay đổi state. Chỉ kiểm tra process đang chạy hay không là chưa đủ; worker cũ có thể tiếp tục sau network partition hoặc pause dài.
+When the new broker takes over, a transaction updates `ownerBrokerId` and increments `ownershipEpoch`. Old workers holding a lower epoch must abort before mutating state. Checking only whether an old process is running is insufficient; an old worker can resume after a network partition or long GC pause.
 
-Nếu broker cũ và mới dùng hai state store khác nhau, cần có thời điểm cutover có fencing rõ ràng. Không cho cả hai ghi độc lập rồi hy vọng eventual consistency tự giải quyết conflict.
+If old and new brokers use separate state stores, enforce a cutover point with explicit fencing. Never let both write independently hoping eventual consistency will resolve conflicts.
 
-## 11. Giữ tương thích ID và contract OSB
+## 11. Preserving ID and OSB Contract Compatibility
 
-Platform và consumer có thể lưu service instance ID, binding ID, service ID và plan ID. Đổi các giá trị này tùy tiện có thể làm platform không tìm được resource hoặc gửi request đến sai broker.
+Platforms and consumers may store service instance IDs, binding IDs, service IDs, and plan IDs. Changing these values arbitrarily can leave platforms unable to locate resources or route requests to the wrong broker.
 
-### Giữ ID khi có thể
+### Preserve IDs When Possible
 
-Nếu service semantics không đổi, ưu tiên giữ ổn định:
+When service semantics stay unchanged, prioritize keeping these stable:
 
 - Service ID.
 - Plan ID.
 - External instance ID.
 - Binding ID.
-- Operation identity hoặc mapping sang operation mới.
-- Dashboard URL/reference nếu người dùng đã lưu.
+- Operation identity or mapping to a new operation.
+- Dashboard URL/reference if users bookmarked it.
 
-ID ổn định giúp giảm thay đổi platform-side. Tuy nhiên, giữ ID không có nghĩa service/plan implementation hoàn toàn tương thích. Broker mới phải hiểu metadata và parameters đã được broker cũ tạo ra.
+Stable IDs minimize platform-side changes. However, keeping IDs does not guarantee full service/plan implementation compatibility. The new broker must understand metadata and parameters created by the old broker.
 
-### Khi cần đổi ID
+### When IDs Must Change
 
-Nếu service hoặc plan thay đổi semantics, hãy tạo mapping tường minh:
+If a service or plan changes semantics, create explicit mappings:
 
-| ID cũ | ID mới | Quy tắc |
+| Old ID | New ID | Rule |
 |---|---|---|
-| svc-postgresql-v1 | svc-postgresql-v2 | Chỉ map nếu resource và API contract tương thích |
-| plan-standard-v1 | plan-standard-v2 | Kiểm tra capacity, pricing, backup và SLA |
-| old-instance-id | internal-instance-id | Giữ external ID hoặc mapping không mất tính duy nhất |
-| old-binding-id | new-binding-id | Duy trì consumer reference và revoke path |
+| svc-postgresql-v1 | svc-postgresql-v2 | Map only if resources and API contracts are compatible |
+| plan-standard-v1 | plan-standard-v2 | Check capacity, pricing, backups, and SLAs |
+| old-instance-id | internal-instance-id | Keep external ID or map without losing uniqueness |
+| old-binding-id | new-binding-id | Maintain consumer references and revocation paths |
 
-OSB API không cung cấp thao tác chung để platform tự thay service ID/plan ID của instance. Nếu cần thay đổi ID mà platform lưu, phải dùng migration workflow của platform hoặc yêu cầu tạo service instance mới và chuyển consumer theo quy trình được hỗ trợ.
+The OSB API provides no generic operation for platforms to swap an instance's service ID/plan ID on their own. If platform-stored IDs must change, use the platform's migration workflow or require provisioning a new service instance and moving consumers via a supported process.
 
-Không trả một service ID mới cho instance cũ trong response chỉ để che việc mapping chưa hoàn tất.
+Never return a new service ID for an old instance in responses just to hide an incomplete mapping.
 
-## 12. Bàn giao provider resource mà không tạo resource trùng
+## 12. Handing Over Provider Resources Without Creating Duplicates
 
-Nếu provider resource vẫn tồn tại, broker mới nên tiếp quản bằng provider resource ID hiện có thay vì provision thêm một resource mới.
+If provider resources still exist, the new broker should adopt them by their existing provider resource IDs rather than provisioning new ones.
 
-Bàn giao cần xác minh:
+Handover must verify:
 
-- Resource ID thực tế tồn tại.
-- Resource nằm trong đúng account/project/region.
-- Resource thuộc tenant/platform scope dự kiến.
-- Tags/labels owner được cập nhật theo policy.
-- Network, encryption key và IAM permission còn hiệu lực.
-- Provider API version được broker mới hỗ trợ.
-- Broker mới có credential đủ quyền quản lý và cleanup.
-- Resource state phù hợp với state store.
-- Quota reservation và billing ownership đã được chuyển.
+- The resource ID actually exists.
+- The resource sits in the right account/project/region.
+- The resource belongs to the expected tenant/platform scope.
+- Owner tags/labels are updated per policy.
+- Networking, encryption keys, and IAM permissions remain valid.
+- The provider API version is supported by the new broker.
+- The new broker holds credentials with sufficient permissions to manage and clean up.
+- Resource state matches the state store.
+- Quota reservations and billing ownership have transferred.
 
-Một adapter import/attach có thể dùng provider API để đọc resource và tạo record mapping. Không dùng thao tác create thay cho attach nếu provider resource đã có; điều này tránh tạo database, cluster hoặc bucket thứ hai.
+An import/attach adapter can use provider APIs to read the resource and create mapping records. Never use a create operation in place of attach when the provider resource already exists; this prevents creating a second database, cluster, or bucket.
 
-Nếu provider không hỗ trợ transfer ownership, có thể cần chia sẻ account, tạo role mới hoặc thực hiện migration resource. Đó là quyết định provider-specific và phải được thử nghiệm trước.
+If the provider does not support ownership transfer, you may need account sharing, new IAM roles, or resource migration. That is a provider-specific decision and must be tested beforehand.
 
-## 13. Bàn giao binding và credential đang được consumer sử dụng
+## 13. Handing Over Active Consumer Bindings and Credentials
 
-Binding thường chứa credential hoặc thông tin kết nối mà ứng dụng đang dùng. Đây là phần dễ gây outage nhất nếu rotate hoặc revoke không đúng thời điểm.
+Bindings typically contain credentials or connection details currently used by applications. This is the highest-risk area for outages if rotated or revoked at the wrong moment.
 
-### Các phương án
+### Options
 
-1. **Giữ nguyên credential:** broker mới tiếp quản secret reference và quyền quản lý credential hiện tại.
-2. **Credential overlap:** tạo credential mới, cho phép cũ và mới cùng hoạt động trong thời gian ngắn, cập nhật consumer rồi revoke cũ.
-3. **Rebind/recreate binding:** tạo binding mới qua platform workflow, cập nhật application, sau đó unbind binding cũ.
-4. **Customer-managed migration:** cung cấp thông tin và lịch để ứng dụng tự cập nhật secret/connection.
+1. **Keep credentials unchanged:** the new broker takes over secret references and management authority for existing credentials.
+2. **Credential overlap:** create new credentials, keep old and new valid briefly, update consumers, and then revoke old ones.
+3. **Rebind/recreate bindings:** create new bindings via platform workflows, update applications, and then unbind old bindings.
+4. **Customer-managed migration:** supply details and schedules so applications update secrets/connections themselves.
 
-Không ghi credential vào snapshot dạng plaintext. Cần chuyển secret reference hoặc sử dụng secret manager replication. Broker mới phải chứng minh có thể đọc/rotate/revoke credential trước khi nhận ownership binding.
+Never put plaintext credentials inside snapshots. Transfer secret references or use secret manager replication. The new broker must prove it can read/rotate/revoke credentials before assuming binding ownership.
 
-### Trình tự rotation an toàn
+### Safe Rotation Sequence
 
 ~~~mermaid
 sequenceDiagram
-    participant Old as Broker cũ
-    participant New as Broker mới
+    participant Old as Old Broker
+    participant New as New Broker
     participant SM as Secret Manager
     participant App as Consumer
     participant DB as Provider
 
-    Old->>New: Bàn giao binding metadata và secret reference
-    New->>SM: Kiểm tra quyền đọc version hiện tại
-    New->>DB: Xác minh credential hiện tại
-    New->>DB: Tạo credential mới nếu cần
-    New->>SM: Lưu version mới
-    New-->>App: Phát hành thông tin cập nhật theo platform workflow
-    App->>DB: Kết nối bằng credential mới
-    New->>DB: Xác minh hoạt động mới
-    New->>DB: Revoke credential cũ
+    Old->>New: Hand over binding metadata and secret reference
+    New->>SM: Verify read access to current version
+    New->>DB: Verify current credential
+    New->>DB: Create new credential if needed
+    New->>SM: Store new version
+    New-->>App: Deliver updated details via platform workflow
+    App->>DB: Connect using new credential
+    New->>DB: Verify new activity
+    New->>DB: Revoke old credential
 ~~~
 
-Không revoke credential cũ ngay sau khi tạo credential mới. Phải xác nhận consumer đã chuyển và có thể kết nối. Nếu platform quản lý việc phân phối binding credentials, thực hiện rotation qua workflow của platform để app nhận cập nhật đúng cách.
+Never revoke the old credential immediately after creating a new one. Confirm consumers have switched over and can connect. If the platform manages binding credential distribution, perform rotation through the platform's workflow so apps receive updates properly.
 
-Khi service ngừng hoàn toàn, phải thu hồi credential và certificate còn hiệu lực, xóa token tạm, cập nhật firewall/IAM và xác nhận không còn consumer dùng endpoint cũ.
+When a service retires completely, revoke active credentials and certificates, remove temporary tokens, update firewalls/IAM, and confirm no consumers still use old endpoints.
 
-## 14. Bảo vệ dữ liệu và backup trong quá trình chuyển
+## 14. Protecting Data and Backups During Migration
 
-Với database, object storage hoặc message broker stateful, migration metadata và migration data là hai công việc riêng.
+For stateful databases, object storage, or message brokers, metadata migration and data migration are two separate workstreams.
 
-### Kế hoạch dữ liệu
+### Data Plan
 
-- Xác định data owner, data classification và retention.
-- Chọn full backup, snapshot, replication hoặc change data capture.
-- Xác định RPO/RTO và downtime cho từng plan.
-- Mã hóa dữ liệu khi truyền và lưu.
-- Kiểm tra encryption key có thể được broker mới/provider mới sử dụng.
-- Chạy checksum hoặc validation record count.
-- Thử restore vào môi trường cô lập.
-- Có cutover window và freeze write nếu cần.
-- Có rollback hoặc forward-fix plan.
-- Xác định khi nào được xóa bản cũ.
+- Identify data owner, data classification, and retention.
+- Choose full backup, snapshot, replication, or change data capture.
+- Define RPO/RTO and downtime per plan.
+- Encrypt data in transit and at rest.
+- Verify encryption keys are usable by the new broker/provider.
+- Run checksums or record-count validation.
+- Test restoring into an isolated environment.
+- Schedule a cutover window and freeze writes if needed.
+- Prepare a rollback or forward-fix plan.
+- Define when the old copy may be deleted.
 
-Nếu dùng replication, phải đo replication lag trước khi chuyển write traffic. Khi freeze writes, xác nhận consumer không còn ghi vào source hoặc có cơ chế dual-write/CDC đã kiểm chứng. Không chỉ so sánh số lượng file; cần xác minh schema, index, transaction log và dữ liệu nghiệp vụ quan trọng.
+When using replication, measure replication lag before shifting write traffic. When freezing writes, confirm consumers stop writing to the source or use a verified dual-write/CDC mechanism. Do not compare file counts alone; verify schemas, indexes, transaction logs, and critical business data.
 
-### Không xóa bản nguồn quá sớm
+### Do Not Delete the Source Copy Too Soon
 
-Giữ backup/snapshot nguồn trong retention đã thống nhất. Chỉ xóa sau khi owner xác nhận dữ liệu đích đủ, ứng dụng hoạt động, thời hạn rollback hết và legal hold cho phép. Broker retirement không phải căn cứ để bỏ qua chính sách lưu trữ dữ liệu.
+Keep source backups/snapshots through the agreed retention window. Delete only after owners confirm target data completeness, applications work, the rollback window has expired, and legal holds allow it. Broker retirement is not grounds for bypassing data retention policies.
 
-## 15. Tích hợp Cloud Foundry khi retire broker
+## 15. Cloud Foundry Integration When Retiring a Broker
 
-Cloud Foundry quản lý service broker registration và các service/plan mà broker công bố. Cách xử lý broker deregistration, visibility, instance dependencies và service lifecycle có thể phụ thuộc phiên bản Cloud Controller/CAPI và cách operator quản lý foundation.
+Cloud Foundry manages service broker registrations and their advertised services/plans. Behavior around broker deregistration, visibility, instance dependencies, and service lifecycles can depend on the Cloud Controller/CAPI version and how operators run the foundation.
 
-Một quy trình an toàn:
+A safe process:
 
-1. Liệt kê broker registration và service offerings trên foundation.
-2. Xác định service instances, bindings và async operations còn tồn tại.
-3. Kiểm tra behavior của phiên bản Cloud Controller khi service broker bị xóa hoặc service/plan bị thay đổi.
-4. Freeze provision mới theo kế hoạch và xác minh Apps Manager/CLI không còn quảng bá offering đã ngừng.
-5. Duy trì broker endpoint và authentication trong khi platform còn cần gọi lifecycle API.
-6. Nếu thay broker, cập nhật registration hoặc routing theo kế hoạch có kiểm soát; xác minh instance cũ được route đến implementation có state tương ứng.
-7. Kiểm tra binding credentials và app environment sau cutover.
-8. Chỉ deregister broker cũ khi không còn instance cần broker đó hoặc đã có cơ chế platform-supported để chuyển quyền.
-9. Giữ audit và export record theo retention.
+1. List broker registrations and service offerings on the foundation.
+2. Identify remaining service instances, bindings, and async operations.
+3. Verify how the running Cloud Controller version behaves when a service broker is deleted or services/plans change.
+4. Freeze new provisions per plan and verify Apps Manager/CLI stop advertising retired offerings.
+5. Keep broker endpoints and authentication active while the platform still needs to invoke lifecycle APIs.
+6. When replacing a broker, update registrations or routing in a controlled way; verify existing instances route to an implementation holding their state.
+7. Verify binding credentials and app environments after cutover.
+8. Deregister the old broker only when no instances still require it or a platform-supported transfer mechanism has completed.
+9. Retain audit logs and exported records per retention policy.
 
-Không giả định rằng xóa broker registration sẽ tự động xóa provider resource, chuyển instance sang broker mới hoặc giữ nguyên khả năng deprovision. Trước khi chạy lệnh deregister/delete trên production, thử nghiệm hành vi trên foundation cùng phiên bản và đọc kết quả inventory.
+Never assume deleting a broker registration automatically deletes provider resources, transfers instances to a new broker, or preserves deprovision capabilities. Before running deregister/delete commands in production, test behavior on a foundation running the same version and inspect inventory results.
 
-### Dashboard và service access
+### Dashboard and Service Access
 
-Nếu broker cung cấp dashboard URL hoặc Dashboard SSO, cần bàn giao:
+If the broker provides a dashboard URL or Dashboard SSO, hand over:
 
-- Dashboard hostname và TLS certificate.
+- Dashboard hostname and TLS certificate.
 - UAA/dashboard client registration.
-- Redirect URI và secret rotation.
-- Instance reference mapping.
-- Permission check và ownership scope.
-- Audit, session và access policy.
+- Redirect URIs and secret rotation.
+- Instance reference mappings.
+- Permission checks and ownership scopes.
+- Audit, session, and access policies.
 
-Không để dashboard cũ hiển thị quyền manage sau khi ownership đã chuyển sang broker mới. Dashboard phải tra cứu owner hiện tại hoặc redirect sang giao diện mới theo mapping được xác minh.
+Never let the old dashboard display management access after ownership moves to the new broker. The dashboard must look up the current owner or redirect to the new UI using verified mappings.
 
-## 16. Tích hợp Kubernetes và operator-based platform
+## 16. Kubernetes and Operator-Based Platform Integration
 
-Nếu broker được gọi qua controller/operator trong Kubernetes, việc gỡ deployment quá sớm có thể làm các resource finalizer bị kẹt hoặc không thể cleanup.
+If the broker is invoked via a Kubernetes controller/operator, removing the deployment too early can leave resource finalizers stuck or prevent cleanup.
 
-Kiểm tra:
+Check:
 
-- Custom Resource instances còn tồn tại.
-- ServiceBinding hoặc Secret liên quan.
-- Finalizers cần controller xử lý.
-- CRD versions và conversion webhook.
-- Admission webhook và service endpoint.
-- RBAC/service account của controller cũ và mới.
-- Namespace, cluster scope và owner references.
-- Queue/job đang reconcile.
-- Secret references và provider credentials.
-- Helm release/operator subscription và uninstall order.
+- Remaining Custom Resource instances.
+- Related ServiceBindings or Secrets.
+- Finalizers requiring controller handling.
+- CRD versions and conversion webhooks.
+- Admission webhooks and service endpoints.
+- RBAC/service accounts of old and new controllers.
+- Namespaces, cluster scope, and owner references.
+- Reconciling queues/jobs.
+- Secret references and provider credentials.
+- Helm release/operator subscriptions and uninstall order.
 
-### Finalizer
+### Finalizers
 
-Một finalizer thường giữ resource ở trạng thái deletion pending cho đến khi controller hoàn tất cleanup. Nếu xóa controller trước, resource có thể ở Terminating vô hạn. Trước khi uninstall:
+A finalizer typically holds a resource in deletion-pending state until the controller completes cleanup. Deleting the controller first can leave resources stuck in Terminating indefinitely. Before uninstalling:
 
-1. Dừng tạo Custom Resource mới theo policy.
-2. Để controller xử lý hoặc chuyển finalizer responsibility sang controller mới.
-3. Xác minh provider resource đã được chuyển hoặc thu hồi.
-4. Kiểm tra không còn finalizer do controller cũ sở hữu.
-5. Chỉ xóa CRD/webhook sau khi không còn custom resource cần chúng.
+1. Stop creating new Custom Resources per policy.
+2. Let the controller process them or transfer finalizer responsibility to the new controller.
+3. Verify provider resources were transferred or reclaimed.
+4. Confirm no finalizers remain owned by the old controller.
+5. Delete CRDs/webhooks only after no custom resources still need them.
 
-Không xóa finalizer hàng loạt chỉ để namespace hoặc Helm release kết thúc. Nếu bỏ finalizer mà không cleanup provider, backend resource có thể bị orphan.
+Never strip finalizers in bulk just to let a namespace or Helm release terminate. Removing finalizers without cleaning up the provider leaves backend resources orphaned.
 
-### CRD version handover
+### CRD Version Handover
 
-Nếu broker/operator mới dùng CRD schema khác, cần version conversion hoặc migration dữ liệu. Xác minh mọi stored object được đọc/ghi bởi version mới; kiểm tra webhook còn sẵn sàng trong toàn bộ migration. Không xóa CRD version cũ trước khi mọi object đã được chuyển và clients không còn sử dụng version đó.
+If the new broker/operator uses a different CRD schema, version conversion or data migration is required. Verify all stored objects are read/written by the new version; verify webhooks remain available throughout migration. Never remove an old CRD version until all objects are converted and clients no longer use that version.
 
-## 17. Thiết kế cutover blue-green
+## 17. Designing a Blue-Green Cutover
 
-Một cutover có thể chia thành các bước:
+A cutover can be broken into steps:
 
 ~~~mermaid
 flowchart TD
-    A["Inventory and baseline"] --> B["Deploy broker mới ở chế độ shadow"]
-    B --> C["Import snapshot và validate"]
-    C --> D["Kiểm tra provider access và permissions"]
-    D --> E["Freeze writes từ broker cũ"]
-    E --> F["Drain operations và release leases"]
-    F --> G["Chuyển ownership epoch"]
-    G --> H["Route requests sang broker mới"]
-    H --> I["Smoke test lifecycle và polling"]
-    I --> J["Giữ broker cũ read-only trong retention window"]
-    J --> K["Deregister và cleanup theo phê duyệt"]
+    A["Inventory and baseline"] --> B["Deploy new broker in shadow mode"]
+    B --> C["Import snapshot and validate"]
+    C --> D["Verify provider access and permissions"]
+    D --> E["Freeze writes on old broker"]
+    E --> F["Drain operations and release leases"]
+    F --> G["Transfer ownership epoch"]
+    G --> H["Route requests to new broker"]
+    H --> I["Smoke test lifecycle and polling"]
+    I --> J["Keep old broker read-only during retention window"]
+    J --> K["Deregister and clean up upon approval"]
 ~~~
 
-### Shadow phase
+### Shadow Phase
 
-Broker mới đọc snapshot hoặc provider inventory nhưng chưa ghi resource. So sánh kết quả retrieve, plan mapping, binding metadata và operation state với broker cũ. Không để shadow broker gọi create/delete thật.
+The new broker reads snapshots or provider inventory without writing resources. Compare retrieve results, plan mappings, binding metadata, and operation states against the old broker. Never allow a shadow broker to call real creates/deletes.
 
-### Freeze and fencing
+### Freeze and Fencing
 
-Tại thời điểm cutover:
+At cutover time:
 
-- Tắt nhận request mutation mới ở broker cũ theo scope.
-- Drain operation.
-- Dừng/release worker lease.
-- Tăng ownership epoch trong transaction.
-- Chuyển routing.
-- Broker mới xác minh epoch trước mỗi write.
-- Broker cũ từ chối mutation nếu epoch không còn thuộc nó.
+- Disable new mutating requests on the old broker by scope.
+- Drain operations.
+- Stop/release worker leases.
+- Increment the ownership epoch in a transaction.
+- Switch routing.
+- The new broker verifies the epoch before every write.
+- The old broker rejects mutations if it no longer owns the epoch.
 
-### Smoke test
+### Smoke Tests
 
-Thực hiện trên instance canary hoặc tenant thử nghiệm:
+Run on a canary instance or test tenant:
 
 - Retrieve instance.
 - Read last operation.
-- Bind/unbind nếu workflow cho phép.
-- Update một thuộc tính không phá hủy nếu có.
-- Kiểm tra provider identity và quota.
-- Deprovision một resource thử nghiệm riêng.
-- Xác nhận audit và metrics ghi nhận broker mới.
+- Bind/unbind if the workflow permits.
+- Update a non-destructive attribute if available.
+- Verify provider identity and quotas.
+- Deprovision a dedicated test resource.
+- Confirm audits and metrics record the new broker.
 
-Không dùng production resource đang phục vụ ứng dụng để thử deprovision.
+Never use a production resource serving live applications to test deprovisioning.
 
-## 18. Rollback và forward recovery
+## 18. Rollback and Forward Recovery
 
-Rollback phải được thiết kế trước cutover. Sau khi broker mới nhận write, broker cũ không thể đơn giản bật lại vì state và provider resource có thể đã thay đổi.
+Rollback must be designed before cutover. Once the new broker accepts writes, the old broker cannot simply be switched back on because state and provider resources may have changed.
 
-### Điều kiện rollback
+### Rollback Conditions
 
-- Broker mới chưa tạo thay đổi không thể đảo ngược hoặc đã có cách reconcile.
-- Snapshot/CDC đủ để broker cũ đọc trạng thái mới.
-- Ownership epoch có thể chuyển ngược an toàn.
-- Provider credential cũ còn hiệu lực hoặc có thể cấp lại.
-- Routing có thể quay về.
-- Không có operation đang chạy bị mất owner.
+- The new broker has not made irreversible changes or a reconciliation path exists.
+- Snapshots/CDC are sufficient for the old broker to read the new state.
+- Ownership epochs can be transferred back safely.
+- Old provider credentials remain valid or can be reissued.
+- Routing can revert.
+- No in-flight operation loses its owner.
 
-### Quy trình rollback
+### Rollback Procedure
 
-1. Freeze mutation ở broker mới.
-2. Drain/reconcile operation mới phát sinh.
-3. Export delta state và provider mapping từ broker mới.
-4. Import delta vào broker cũ hoặc chuẩn bị một broker phục hồi.
-5. Chuyển ownership epoch về owner mới được chỉ định.
-6. Cập nhật routing và xác minh read/operation.
-7. Mở lại mutation theo từng scope.
-8. Thông báo incident và theo dõi reconciliation.
+1. Freeze mutations on the new broker.
+2. Drain/reconcile newly created operations.
+3. Export delta state and provider mappings from the new broker.
+4. Import deltas into the old broker or prepare a recovery broker.
+5. Transfer the ownership epoch back to the designated owner.
+6. Update routing and verify reads/operations.
+7. Reopen mutations by scope.
+8. Declare an incident and monitor reconciliation.
 
-Nếu resource đã được thay đổi bởi broker mới, có thể an toàn hơn khi forward-fix trên broker mới thay vì rollback. Không chuyển quyền về broker cũ nếu nó không hiểu schema hoặc provider state mới.
+If resources were already altered by the new broker, fixing forward on the new broker may be safer than rolling back. Never transfer authority back to an old broker that cannot understand the new schema or provider state.
 
-## 19. Gỡ broker và cleanup cuối cùng
+## 19. Broker Removal and Final Cleanup
 
-Chỉ thực hiện deregistration và cleanup sau khi có bằng chứng:
+Execute deregistration and cleanup only after proving:
 
-- Không còn instance cần broker cũ xử lý, hoặc platform đã chuyển routing/ownership theo cơ chế được hỗ trợ.
-- Không còn binding cần credential cleanup.
-- Không còn operation đang chạy hoặc operation còn lại có owner mới.
-- Provider inventory đã đối chiếu với state store.
-- Quota reservation và billing responsibility đã chuyển.
-- Backup/export đã được xác minh.
-- Platform operator và service owner chấp thuận.
-- Monitoring không còn alert về instance/worker thuộc broker cũ.
-- Retention/legal hold cho phép xóa dữ liệu.
+- No instances still require the old broker, or the platform moved routing/ownership via a supported mechanism.
+- No bindings still require credential cleanup.
+- No operations remain in flight, or remaining ones have a new owner.
+- Provider inventory is reconciled with the state store.
+- Quota reservations and billing responsibilities have transferred.
+- Backups/exports are verified.
+- Platform operators and service owners approve.
+- Monitoring shows no alerts for instances/workers belonging to the old broker.
+- Retention/legal holds allow data deletion.
 
-Sau deregistration, giữ lại package/config cần thiết để khôi phục hoặc điều tra theo retention. Thu hồi broker API credentials, provider service accounts, certificates, dashboard clients, webhook secrets và network allowlist theo từng giai đoạn. Trước khi revoke, xác minh không còn workload khác dùng chung credential.
+After deregistration, retain packages/configs needed for recovery or investigation per retention policy. Revoke broker API credentials, provider service accounts, certificates, dashboard clients, webhook secrets, and network allowlists in stages. Before revoking, verify no other workload shares those credentials.
 
-Không xóa secret store namespace hoặc database schema chỉ vì deployment đã scale về zero. Cleanup phải dựa trên inventory và owner sign-off.
+Never delete a secret store namespace or database schema just because a deployment scaled to zero. Cleanup must be driven by inventory and owner sign-off.
 
-## 20. Bảng phân công trách nhiệm
+## 20. Responsibility Assignment Table
 
-Retirement thường liên quan nhiều nhóm. RACI đơn giản giúp tránh khoảng trống ownership:
+Retirement typically spans multiple teams. A simple RACI prevents ownership gaps:
 
-| Công việc | Broker team | Platform team | Provider team | Service owner |
+| Task | Broker team | Platform team | Provider team | Service owner |
 |---|---|---|---|---|
-| Inventory instance/binding | R | C | C | A |
-| Freeze provision | R | A/C | C | I |
-| Drain operation | R/A | I | C | I |
+| Inventory instances/bindings | R | C | C | A |
+| Freeze provisions | R | A/C | C | I |
+| Drain operations | R/A | I | C | I |
 | Export/import broker state | R/A | C | C | I |
 | Provider resource transfer | C | I | R/A | C |
 | Consumer credential migration | R | C | C | A |
@@ -593,11 +593,11 @@ Retirement thường liên quan nhiều nhóm. RACI đơn giản giúp tránh kh
 | Final cleanup | R | C | R | A |
 | Audit/retention sign-off | R | C | C | A |
 
-R = Responsible, A = Accountable, C = Consulted, I = Informed. Điều chỉnh theo tổ chức. Mỗi resource/tenant cần một owner cụ thể; không để việc bàn giao chỉ được xác nhận ở cấp dự án mà thiếu người chịu trách nhiệm từng instance.
+R = Responsible, A = Accountable, C = Consulted, I = Informed. Adapt to your organization. Every resource/tenant needs a concrete owner; never sign off handover solely at the project level without per-instance accountability.
 
-## 21. Ví dụ retirement registry trong broker
+## 21. Example Retirement Registry in the Broker
 
-Có thể quản lý trạng thái retirement ở database:
+Retirement state can be managed in the database:
 
 ~~~java
 public enum RetirementState {
@@ -624,7 +624,7 @@ public record BrokerRetirementScope(
 ) {}
 ~~~
 
-Service dùng registry để kiểm tra action:
+Services use the registry to check allowed actions:
 
 ~~~java
 public Mono<Void> assertActionAllowed(
@@ -650,113 +650,112 @@ public Mono<Void> assertActionAllowed(
 }
 ~~~
 
-Đây là pseudocode chính sách. Thực tế cần phân biệt update/retrieve/bind theo thời gian chuyển tiếp và platform behavior. Deprovision/unbind thường phải tiếp tục được hỗ trợ để cleanup, nhưng chỉ mở nếu broker còn đủ state/provider access và có authorization hợp lệ.
+This is policy pseudocode. In practice, distinguish update/retrieve/bind according to transition windows and platform behavior. Deprovision/unbind generally must remain supported for cleanup, yet stay open only when the broker retains sufficient state/provider access and valid authorization.
 
-Retirement registry cần lưu actor, timestamp, reason, target broker, scope và policy version. Mọi thay đổi trạng thái nên là transition có điều kiện, tránh hai operator cùng chuyển trạng thái theo thứ tự không mong muốn.
+The retirement registry should store actor, timestamp, reason, target broker, scope, and policy version. All state transitions should be conditional so two operators cannot advance states in unintended orders.
 
-## 22. Kiểm thử kế hoạch handover
+## 22. Testing the Handover Plan
 
-Không nên chỉ test rằng broker mới khởi động thành công. Cần test toàn bộ đường chuyển quyền và tình huống lỗi.
+Do not test only that the new broker boots successfully. Test the entire ownership transfer path and failure modes.
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test case | How to execute | Expected outcome |
 |---|---|---|
-| Inventory completeness | So sánh broker DB, platform và provider inventory | Chênh lệch được liệt kê, có owner |
-| Provision freeze | Gửi provision sau cutoff | Bị từ chối đúng contract, không gọi provider |
-| Existing deprovision | Gửi DELETE instance cũ | Broker có owner hợp lệ xử lý cleanup |
-| In-flight operation | Cutover khi operation đang chạy | Drain hoặc chuyển owner không mất job |
-| Unknown provider outcome | Giả lập timeout sau create | Reconcile trước retry, không tạo resource trùng |
-| Snapshot checksum | Sửa một byte snapshot | Import bị từ chối |
-| Snapshot schema version | Import version không hỗ trợ | Dừng trước khi ghi state |
-| Duplicate import | Import cùng snapshot hai lần | Idempotent, không nhân bản record |
-| Ownership fencing | Worker cũ chạy sau cutover | Epoch cũ bị từ chối |
-| Dual writer | Cả hai broker gửi mutation | Chỉ owner hiện tại được ghi |
-| Binding credential | Chuyển secret reference | Broker mới đọc và xác minh được |
-| Credential rotation | Candidate lỗi hoặc consumer chưa đổi | Không revoke credential cũ quá sớm |
-| Provider attach | Import resource đã tồn tại | Không tạo resource mới |
-| Cloud Foundry deregistration | Thử trên foundation cùng version | Behavior và dependency được xác minh |
-| Kubernetes finalizer | Controller cũ dừng trong khi delete | Finalizer được controller có owner xử lý |
-| CRD conversion | Upgrade stored object version | Không mất field hoặc reference |
-| Rollback | Lỗi sau cutover canary | Ownership/routing trở về trạng thái có kiểm soát |
-| Final cleanup | Inventory không còn owner cũ | Chỉ xóa thành phần đủ điều kiện |
-| Security audit | Thực hiện transfer/revoke | Có actor, target, reason và correlation |
-| Recovery drill | Restore snapshot và provider mapping | Có thể khôi phục trong RTO đã định |
+| Inventory completeness | Compare broker DB, platform, and provider inventory | Discrepancies listed with assigned owners |
+| Provision freeze | Send provision after cutoff | Rejected per contract without calling provider |
+| Existing deprovision | Send DELETE for an old instance | Valid owning broker executes cleanup |
+| In-flight operation | Cut over while operation is running | Drains or transfers owner without losing the job |
+| Unknown provider outcome | Simulate timeout after create | Reconciles before retry; no duplicate resources |
+| Snapshot checksum | Flip one byte in snapshot | Import is rejected |
+| Snapshot schema version | Import unsupported version | Halts before writing state |
+| Duplicate import | Import the same snapshot twice | Idempotent; no duplicate records |
+| Ownership fencing | Old worker runs after cutover | Stale epoch is rejected |
+| Dual writer | Both brokers send mutations | Only current owner can write |
+| Binding credentials | Transfer secret reference | New broker reads and verifies it |
+| Credential rotation | Candidate fails or consumer not yet switched | Old credential is not revoked prematurely |
+| Provider attach | Import existing resource | No new resource created |
+| Cloud Foundry deregistration | Test on same-version foundation | Behavior and dependencies verified |
+| Kubernetes finalizers | Old controller stops during delete | Finalizer handled by owning controller |
+| CRD conversion | Upgrade stored object version | No fields or references lost |
+| Rollback | Error after canary cutover | Ownership/routing reverts cleanly |
+| Final cleanup | Inventory shows no old owners | Only eligible artifacts deleted |
+| Security audit | Perform transfer/revoke | Actor, target, reason, and correlation logged |
+| Recovery drill | Restore snapshot and provider mappings | Recovers within defined RTO |
 
-Test nên dùng provider fake hoặc sandbox và resource riêng. Không dùng production resource đang phục vụ ứng dụng làm fixture cho test deprovision.
+Tests should use fake providers or sandboxes with dedicated resources. Never use production resources serving live applications as fixtures for deprovision tests.
 
-## 23. Checklist trước, trong và sau cutover
+## 23. Pre-, During-, and Post-Cutover Checklist
 
-### Trước cutover
+### Before Cutover
 
-- [ ] Phạm vi retirement và ngày cutoff được phê duyệt.
-- [ ] Platform/provider behavior đã được xác minh theo version.
-- [ ] Inventory instance, binding, operation và resource hoàn chỉnh.
-- [ ] Owner từng resource/tenant được xác định.
-- [ ] Broker mới có catalog/plan compatibility và provider access.
-- [ ] Snapshot/export đã kiểm checksum và thử import.
-- [ ] Credential và secret references đã được bàn giao an toàn.
-- [ ] Backup, RPO/RTO, rollback và support window đã được xác định.
-- [ ] Alert và dashboard có thể phân biệt broker cũ/mới.
+- [ ] Retirement scope and cutoff dates approved.
+- [ ] Platform/provider behavior verified for exact versions.
+- [ ] Instance, binding, operation, and resource inventory complete.
+- [ ] Every resource/tenant has an assigned owner.
+- [ ] New broker has catalog/plan compatibility and provider access.
+- [ ] Snapshots/exports checksum-verified and test-imported.
+- [ ] Credentials and secret references handed over securely.
+- [ ] Backups, RPO/RTO, rollback, and support windows defined.
+- [ ] Alerts and dashboards distinguish old vs. new brokers.
 
-### Trong cutover
+### During Cutover
 
-- [ ] Provision mới đã freeze đúng scope.
-- [ ] Operation được drain hoặc có owner chuyển tiếp.
-- [ ] Worker lease và fencing token được kiểm tra.
-- [ ] State import và provider resource mapping được xác minh.
-- [ ] Ownership epoch được chuyển nguyên tử.
-- [ ] Routing sang broker mới hoạt động.
-- [ ] Smoke test retrieve, bind/unbind, polling và cleanup đã đạt.
-- [ ] Consumer credential hoạt động sau chuyển đổi.
+- [ ] New provisions frozen for the target scope.
+- [ ] Operations drained or handed off to a new owner.
+- [ ] Worker leases and fencing tokens verified.
+- [ ] State imports and provider resource mappings verified.
+- [ ] Ownership epoch transferred atomically.
+- [ ] Routing to the new broker verified.
+- [ ] Smoke tests for retrieve, bind/unbind, polling, and cleanup passed.
+- [ ] Consumer credentials work after cutover.
 
-### Sau cutover
+### After Cutover
 
-- [ ] Broker mới là owner duy nhất cho mỗi resource.
-- [ ] Không có operation hoặc queue message bị bỏ lại.
-- [ ] Quota, billing, audit và monitoring đã chuyển.
-- [ ] Broker cũ ở trạng thái read-only/fenced.
-- [ ] Platform registration cũ chỉ được gỡ sau khi dependency đã hết.
-- [ ] Provider credential, certificate và dashboard client cũ được thu hồi đúng thời điểm.
-- [ ] Backup/retention được giữ theo policy.
-- [ ] Owner xác nhận dịch vụ hoạt động và incident window kết thúc.
+- [ ] New broker is the sole owner of each resource.
+- [ ] No operations or queue messages left stranded.
+- [ ] Quotas, billing, auditing, and monitoring transferred.
+- [ ] Old broker is read-only/fenced.
+- [ ] Old platform registration removed only after dependencies end.
+- [ ] Old provider credentials, certificates, and dashboard clients revoked on schedule.
+- [ ] Backups/retention preserved per policy.
+- [ ] Owners confirm service health and close the incident window.
 
-## 24. Những lỗi thường gặp khi ngừng broker
+## 24. Common Mistakes When Retiring a Broker
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Xóa deployment trước khi inventory | Không còn nơi biết resource ID và credential reference | Inventory và export trước |
-| Nghĩ deregister broker sẽ cleanup resource | Provider resource có thể bị orphan | Xác minh platform/provider và cleanup riêng |
-| Gỡ catalog rồi tắt mọi endpoint | Instance cũ không thể unbind/deprovision | Duy trì lifecycle path đến cutoff |
-| Chuyển state nhưng quên operation | Last operation và retry mất tính nhất quán | Bàn giao operation history/queue |
-| Hai broker cùng ghi resource | State race và thao tác phá hủy | Ownership epoch và fencing |
-| Import thiếu binding | Consumer vẫn dùng credential nhưng broker không thể revoke | Đối chiếu binding inventory |
-| Revoke secret cũ quá sớm | Ứng dụng mất kết nối | Credential overlap và consumer verification |
-| Chỉ chuyển metadata, không chuyển data | Ứng dụng mới nhìn thấy resource nhưng dữ liệu thiếu | Data migration/validation riêng |
-| Xóa controller trước finalizer | Kubernetes resource bị Terminating vô hạn | Chuyển finalizer responsibility trước |
-| Xóa CRD quá sớm | Mất khả năng đọc/migrate object | Convert và xác minh object trước |
-| Giữ broker cũ chạy song song không fencing | Dual writer và duplicate provider calls | Shadow read, freeze, epoch cutover |
-| Không có rollback | Một lỗi cutover kéo dài outage | Diễn tập rollback hoặc forward recovery |
-| Xóa backup/secret store ngay | Mất khả năng khôi phục hoặc xử lý incident | Retention và sign-off |
-| Không chỉ định owner sau bàn giao | Resource không ai chịu trách nhiệm | Gắn owner và SLA cho từng scope |
+| Deleting deployment before inventorying | Nowhere left to find resource IDs and credential references | Inventory and export first |
+| Assuming deregistering broker cleans up resources | Provider resources become orphaned | Verify platform/provider behavior and clean up separately |
+| Removing catalog and shutting down all endpoints | Old instances cannot unbind/deprovision | Maintain lifecycle paths until cutoff |
+| Moving state while forgetting operations | Last operation and retries lose consistency | Hand over operation history/queues |
+| Two brokers writing the same resource | State races and destructive actions | Ownership epochs and fencing |
+| Importing without bindings | Consumers still hold credentials broker cannot revoke | Reconcile binding inventory |
+| Revoking old secrets too early | Applications lose connectivity | Credential overlap and consumer verification |
+| Moving metadata without moving data | Apps see resource yet data is missing | Separate data migration/validation |
+| Deleting controller before finalizers | Kubernetes resources stuck Terminating forever | Transfer finalizer responsibility first |
+| Deleting CRDs too early | Lose ability to read/migrate objects | Convert and verify objects first |
+| Running old broker concurrently without fencing | Dual writers and duplicate provider calls | Shadow reads, freeze, epoch cutover |
+| Having no rollback | Single cutover error prolongs outage | Rehearse rollback or forward recovery |
+| Deleting backups/secret stores immediately | Lose recovery or incident response capability | Enforce retention and sign-off |
+| Leaving no owner after handover | Resources lack anyone accountable | Assign owners and SLAs per scope |
 
-## 25. Nguyên tắc cần ghi nhớ
+## 25. Principles to Remember
 
-Ngừng service broker là quá trình chuyển trách nhiệm vận hành, không chỉ là tắt một ứng dụng. Các service instance và binding có thể tiếp tục được sử dụng lâu sau khi broker ngừng nhận provision mới. Vì vậy, cần bảo đảm mỗi resource vẫn có owner, state, provider mapping, credential path và khả năng cleanup.
+Retiring a service broker is a transfer of operational responsibility, not just shutting down an application. Service instances and bindings may continue operating long after the broker stops accepting new provisions. Ensure every resource retains an owner, state, provider mapping, credential path, and cleanup capability.
 
-Khi triển khai **SPRING_CLOUD_SERVICE_BROKER**, hãy giữ các nguyên tắc:
+When operating **SPRING_CLOUD_SERVICE_BROKER**, uphold these principles:
 
-- Phân biệt retire plan, service offering, backend provider và broker registration.
-- Không giả định OSB API có endpoint handover broker portable.
-- Inventory và đối chiếu broker state, platform records và provider resources.
-- Freeze provision mới theo scope, nhưng duy trì lifecycle operations cần cho instance cũ.
-- Drain/reconcile operation trước khi cutover.
-- Chuyển state, binding, operation, idempotency mapping và provider resource identity.
-- Dùng ownership epoch/fencing để ngăn dual writer.
-- Giữ service/plan/instance/binding IDs khi semantics cho phép.
-- Bàn giao credential qua secret manager và chỉ revoke sau khi consumer/provider được xác minh.
-- Tách metadata migration khỏi data migration.
-- Xác minh Cloud Foundry registration behavior và Kubernetes finalizer/CRD lifecycle theo phiên bản thực tế.
-- Có rollback hoặc forward-recovery, runbook, audit và owner sign-off.
-- Chỉ deregister, thu hồi credential và xóa state khi mọi dependency đã được giải quyết.
+- Distinguish retiring a plan, service offering, backend provider, and broker registration.
+- Do not assume the OSB API has a portable broker handover endpoint.
+- Inventory and reconcile broker state, platform records, and provider resources.
+- Freeze new provisions by scope while maintaining lifecycle operations needed by existing instances.
+- Drain/reconcile operations before cutover.
+- Transfer state, bindings, operations, idempotency mappings, and provider resource identities.
+- Use ownership epochs/fencing to prevent dual writers.
+- Keep service/plan/instance/binding IDs stable when semantics allow.
+- Hand over credentials through secret managers and revoke only after verifying consumers/providers.
+- Separate metadata migration from data migration.
+- Verify Cloud Foundry registration behavior and Kubernetes finalizer/CRD lifecycles on real versions.
+- Maintain rollback or forward-recovery plans, runbooks, audits, and owner sign-off.
+- Deregister, revoke credentials, and delete state only once all dependencies are resolved.
 
-Một kế hoạch retirement có kiểm soát giúp broker cũ kết thúc an toàn trong khi dịch vụ của khách hàng tiếp tục hoạt động, quyền truy cập vẫn được quản lý và không để lại tài nguyên hoặc credential không có người chịu trách nhiệm.
-
+A controlled retirement plan brings the old broker down safely while customer services keep running, access remains governed, and no orphaned resources or unmanaged credentials are left behind.

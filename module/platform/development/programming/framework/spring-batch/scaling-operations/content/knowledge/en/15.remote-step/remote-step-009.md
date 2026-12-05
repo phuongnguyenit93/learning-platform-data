@@ -1,57 +1,57 @@
-# Xử lý response của remote worker trong Spring Batch
+# Handling Remote Worker Responses in Spring Batch
 
-## 1. Khi worker báo “xong”, manager thực sự biết điều gì?
+## 1. When a Worker Reports "Done", What Does the Manager Actually Know?
 
-Giả sử một job cuối ngày có bước `renderStatementWorker` được chuyển sang một worker service. Manager đã gửi yêu cầu chạy bước đó qua message broker. Worker tạo xong tệp báo cáo và cập nhật metadata. Nhưng ngay sau đó kết nối broker bị đứt, nên manager không nhìn thấy phản hồi nào từ hàng đợi reply.
+Suppose an end-of-day job has a `renderStatementWorker` step offloaded to a worker service. The manager sent the execution request over a message broker. The worker generated the report file and updated metadata. Immediately afterward, however, the broker connection dropped, so the manager saw no response on the reply queue.
 
-Tình huống này đặt ra ba câu hỏi rất khác nhau:
+This situation raises three very different questions:
 
-1. **Worker đã làm xong việc nghiệp vụ chưa?**
-2. **Spring Batch đã lưu trạng thái `StepExecution` tương ứng chưa?**
-3. **Có một response/reply message đi tới manager hay chưa?**
+1. **Did the worker finish the business work?**
+2. **Did Spring Batch persist the corresponding `StepExecution` status?**
+3. **Did a response/reply message reach the manager?**
 
-Ba câu trả lời không nhất thiết giống nhau. Một message `ACK` từ broker chỉ xác nhận việc giao nhận theo hợp đồng transport; một Java object `StepExecution` được handler trả về chưa chắc đã được gửi qua mạng; một tệp đầu ra tồn tại cũng chưa chắc metadata batch đã ghi nhận `COMPLETED`.
+The three answers do not necessarily match. A broker `ACK` only confirms delivery per the transport contract; a `StepExecution` Java object returned by the handler may not have been sent across the network; an existing output file does not prove batch metadata recorded `COMPLETED`.
 
-Bài **“Xử lý response của remote worker”** thuộc chương **Remote Step** của module `SPRING_BATCH_SCALING_OPERATIONS`. Module nhằm mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán; do đó xử lý kết quả từ xa phải đi kèm thread safety, retry/restart, đo nút thắt và vận hành job theo tài nguyên thực tế.
+This lesson **"Handling Remote Worker Responses"** belongs to the **Remote Step** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The module aims to scale Spring Batch for large data workloads with multi-threaded steps, parallel steps, partitioning, and distributed patterns; therefore, handling remote results must pair with thread safety, retry/restart, bottleneck measurement, and resource-aware job operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **return value của handler**, **reply message**, **metadata `StepExecution`** và **broker acknowledgment**.
-- Hiểu vì sao `RemoteStep` của **Spring Batch 6.x** theo dõi hoàn thành bằng **polling `JobRepository`**, còn remote partitioning có thể dùng reply aggregation.
-- Đọc `BatchStatus` và `ExitStatus` mà không nhầm trạng thái kỹ thuật với kết quả nghiệp vụ.
-- Thiết kế correlation, timeout, duplicate handling, late reply, dead-letter và đối soát trước restart.
-- Xác định hành động đúng khi worker chết, message thất lạc hoặc manager bị khởi động lại.
-- Đặt metric/runbook để scale worker nhưng vẫn bảo toàn kết quả.
+- Distinguish **handler return values**, **reply messages**, **`StepExecution` metadata**, and **broker acknowledgments**.
+- Explain why **`RemoteStep` in Spring Batch 6.x** detects completion by **polling `JobRepository`**, whereas remote partitioning may use reply aggregation.
+- Read `BatchStatus` and `ExitStatus` without confusing technical status with business outcomes.
+- Design correlation, timeouts, duplicate handling, late replies, dead-lettering, and reconciliation before restarts.
+- Determine the right actions when a worker dies, messages are lost, or the manager restarts.
+- Define metrics/runbooks to scale workers while preserving result integrity.
 
-**Phạm vi phiên bản:** `RemoteStep` xuất hiện từ **Spring Batch 6.0**. `StepExecutionRequestHandler` cũng được dùng trong remote partitioning của các phiên bản trước, nhưng API request/handler giữa 5.x và 6.x khác nhau. Các đoạn mã tích hợp bên dưới ghi rõ mục đích; cấu hình broker thật phải tuân theo phiên bản Spring Batch/Spring Integration đã khóa trong dự án.
+**Version Scope:** `RemoteStep` was introduced in **Spring Batch 6.0**. `StepExecutionRequestHandler` is also used in remote partitioning in prior versions, though request/handler APIs differ between 5.x and 6.x. The integration snippets below state their intent clearly; real broker configurations must match the Spring Batch/Spring Integration versions locked in your project.
 
-## 2. Bốn tầng “kết quả” cần tách biệt
+## 2. Four Layers of "Result" to Keep Separate
 
-| Tầng | Dữ liệu biểu diễn | Ai cung cấp? | Có đủ để manager kết luận job thành công? |
+| Layer | Data Represented | Who Provides It? | Sufficient for Manager to Conclude Job Success? |
 |---|---|---|---|
-| **Kết quả nghiệp vụ** | Bản ghi đã ghi, file đã xuất, sự kiện đã công bố | Worker logic và hệ thống đích | **Chưa**: có thể chưa commit metadata hoặc side effect chưa nhất quán |
-| **`StepExecution` trong repository** | `BatchStatus`, `ExitStatus`, read/write count, checkpoint, thời điểm bắt đầu/kết thúc | Spring Batch worker lifecycle | **Nguồn sự thật về execution**, nhưng vẫn cần đối soát nghiệp vụ khi có side effect ngoài transaction |
-| **Return từ handler** | `StepExecution` do `StepExecutionRequestHandler.handle(...)` trả về | Worker message endpoint | **Chưa**: chỉ là return của method trong process, không tự bảo đảm đã được deliver |
-| **Reply/ACK từ transport** | Response event, AMQP/JMS ACK, correlation/message ID | Message broker và integration adapter | **Chưa**: ACK có thể chỉ xác nhận giao/nhận message; reply có thể trễ, trùng hoặc mất |
+| **Business result** | Records written, files exported, events published | Worker logic and target systems | **Not yet**: metadata may remain uncommitted or side effects inconsistent |
+| **`StepExecution` in repository** | `BatchStatus`, `ExitStatus`, read/write counts, checkpoints, start/end timestamps | Spring Batch worker lifecycle | **Source of truth for execution**, though business reconciliation is still needed for non-transactional side effects |
+| **Handler return value** | `StepExecution` returned by `StepExecutionRequestHandler.handle(...)` | Worker message endpoint | **Not yet**: merely an in-process method return, not guaranteed delivered |
+| **Transport reply/ACK** | Response event, AMQP/JMS ACK, correlation/message ID | Message broker and integration adapters | **Not yet**: ACK may only confirm delivery/receipt; replies can be delayed, duplicated, or lost |
 
-Đây là nguyên tắc chủ đạo: **không nâng trạng thái job thành công chỉ vì một message “success” đến trước khi kiểm tra execution và tác động nghiệp vụ cần thiết**. Với `RemoteStep` 6.x, framework không yêu cầu manager lấy trạng thái hoàn thành từ một reply queue riêng; nó dùng metadata repository để theo dõi worker.
+This is the guiding principle: **never promote a job to succeeded simply because a "success" message arrived before inspecting execution metadata and required business side effects**. With `RemoteStep` 6.x, the framework does not require the manager to pull completion status from a separate reply queue; it uses the metadata repository to track workers.
 
-### Những khái niệm thường bị gọi chung là “response”
+### Concepts Often Lumped Together as "Response"
 
 ~~~text
-Request:        StepExecutionRequest(stepName, stepExecutionId)
-Handler return: StepExecution
-Repository:     BATCH_STEP_EXECUTION + ExecutionContext
-Transport ACK:  Message đã được consumer/broker xử lý theo cơ chế transport
-Optional reply: Message được worker publish lại để manager/aggregator nhận
-Business result: File/DB/API đã thay đổi
+Request:         StepExecutionRequest(stepName, stepExecutionId)
+Handler return:  StepExecution
+Repository:      BATCH_STEP_EXECUTION + ExecutionContext
+Transport ACK:   Message handled by consumer/broker per transport contract
+Optional reply:  Message republished by worker for manager/aggregator
+Business result: File/DB/API changes
 ~~~
 
-Tùy kiến trúc, **optional reply** có thể không tồn tại. Khi debug, phải hỏi người vận hành đang đề cập tầng nào thay vì dùng từ “response” không có định danh.
+Depending on architecture, the **optional reply** may not exist at all. When debugging, ask operators which layer they mean rather than using an unqualified "response".
 
-## 3. RemoteStep 6.x: manager theo dõi bằng JobRepository
+## 3. `RemoteStep` 6.x: Manager Monitors via `JobRepository`
 
-Trong Spring Batch 6.x, manager đưa một `RemoteStep` vào flow của `Job`. Bước này gửi `StepExecutionRequest` tới worker qua Spring Integration, rồi theo dõi trạng thái execution trong `JobRepository` bằng cơ chế **polling**. Worker dùng `StepExecutionRequestHandler` để tìm bean `Step`, chạy và lưu trạng thái.
+In Spring Batch 6.x, the manager puts a `RemoteStep` in the `Job` flow. This step sends `StepExecutionRequest` to a worker via Spring Integration, then tracks execution status in `JobRepository` via **polling**. The worker uses `StepExecutionRequestHandler` to locate the `Step` bean, execute it, and persist status.
 
 ~~~mermaid
 sequenceDiagram
@@ -60,43 +60,43 @@ sequenceDiagram
     participant Q as Request broker
     participant H as Worker Handler
     participant W as Worker Step
-    M->>R: Tạo/lưu StepExecution
+    M->>R: Create/save StepExecution
     M->>Q: StepExecutionRequest
     Q->>H: Deliver request
-    H->>R: Tra StepExecution và ExecutionContext
+    H->>R: Look up StepExecution and ExecutionContext
     H->>W: Step.execute(stepExecution)
-    W->>W: Reader/processor/writer, transaction
-    W->>R: Commit trạng thái/checkpoint
-    W-->>H: StepExecution sau thực thi
-    H-->>Q: Return tại endpoint (reply tùy flow)
-    loop Polling cho đến trạng thái kết thúc hoặc timeout
-        M->>R: Đọc trạng thái StepExecution
+    W->>W: Reader/processor/writer, transactions
+    W->>R: Commit status/checkpoint
+    W-->>H: Post-execution StepExecution
+    H-->>Q: Endpoint return (reply depends on flow)
+    loop Poll until terminal status or timeout
+        M->>R: Read StepExecution status
         R-->>M: STARTED/COMPLETED/FAILED/...
     end
-    M->>M: Tiếp tục flow hoặc xử lý lỗi
+    M->>M: Continue flow or handle failure
 ~~~
 
-Điều quan trọng của sơ đồ:
+Key takeaways from the diagram:
 
-- Mũi tên từ `H` về `Q` **không** có nghĩa một reply queue được tự động tạo. Kết quả return từ `handle` có thể được flow sử dụng, bỏ qua có chủ đích hoặc định tuyến ra một channel tùy cấu hình.
-- Manager `RemoteStep` có thể biết worker đã `COMPLETED` **dù không có reply message riêng**, miễn metadata được lưu và manager truy cập được repository.
-- Nếu worker tạo file thành công nhưng metadata vẫn `STARTED` do sự cố, manager **chưa có căn cứ kỹ thuật để coi step đã hoàn tất**.
-- Không dùng `RemoteStep` như tên gọi khác của remote partitioning: một remote step không tự tạo N execution để chia dữ liệu.
+- The arrow from `H` to `Q` does **not** mean a reply queue is created automatically. The return value from `handle` can be used by the flow, intentionally discarded, or routed to a configured channel.
+- A manager `RemoteStep` can observe `COMPLETED` **even without a dedicated reply message**, as long as metadata is saved and the manager can reach the repository.
+- If a worker writes a file successfully while metadata remains `STARTED` due to a crash, the manager **has no technical basis to treat the step as complete**.
+- Do not use `RemoteStep` as another name for remote partitioning: one remote step does not create N executions to split data.
 
-### Điều kiện tối thiểu để polling có ý nghĩa
+### Minimal Conditions for Meaningful Polling
 
-1. Manager và worker dùng cùng **metadata database/schema** Spring Batch tương thích.
-2. `StepExecutionRequest` trỏ đúng `stepExecutionId` đã được lưu.
-3. Worker đăng ký đúng `stepName` mà `StepLocator` tìm được.
-4. Worker thực thi qua lifecycle Spring Batch để trạng thái và checkpoint được cập nhật.
-5. Manager có cấu hình polling interval, timeout và cách xử lý lỗi phù hợp với SLA.
-6. Không tồn tại hai manager tự ý dispatch cùng một execution mà không có chiến lược chống duplicate.
+1. Manager and worker use the same compatible Spring Batch **metadata database/schema**.
+2. `StepExecutionRequest` points to a valid persisted `stepExecutionId`.
+3. The worker registers the exact `stepName` discoverable by `StepLocator`.
+4. The worker executes through the Spring Batch lifecycle so statuses and checkpoints update.
+5. Manager polling interval, timeout, and error handling fit the SLA.
+6. Two managers cannot independently dispatch the same execution without duplicate protection.
 
-Nếu chỉ gửi/nhận message qua broker mà mỗi ứng dụng trỏ tới một `JobRepository` riêng, manager có thể chờ mãi mặc dù worker xử lý dữ liệu nghiệp vụ; đây là lỗi **chia tách metadata**, không phải lỗi reply queue.
+If messages flow through a broker while each app points to its own separate `JobRepository`, the manager can wait forever even as the worker processes business data; this is a **metadata split** error, not a reply-queue bug.
 
-## 4. Remote partitioning: response có thể được tổng hợp từ nhiều worker
+## 4. Remote Partitioning: Responses Can Be Aggregated Across Workers
 
-Remote partitioning có **hợp đồng khác**. Manager `Partitioner` tạo nhiều `StepExecution` con, gửi các request riêng và cần tổng hợp kết quả của **tất cả partition liên quan** trước khi manager step kết thúc.
+Remote partitioning has a **different contract**. The manager `Partitioner` creates multiple child `StepExecution`s, dispatches separate requests, and must aggregate results across **all participating partitions** before the manager step completes.
 
 ~~~mermaid
 flowchart LR
@@ -105,7 +105,7 @@ flowchart LR
     Q --> W1[Worker 1]
     Q --> W2[Worker 2]
     Q --> W3[Worker 3]
-    W1 -->|StepExecution result| RE[(Reply channel nếu cấu hình)]
+    W1 -->|StepExecution result| RE[(Reply channel if configured)]
     W2 -->|StepExecution result| RE
     W3 -->|StepExecution result| RE
     RE --> A[Aggregation / correlation]
@@ -113,41 +113,41 @@ flowchart LR
     W1 --> JR[(JobRepository)]
     W2 --> JR
     W3 --> JR
-    M <-->|Đối soát trạng thái| JR
+    M <-->|Reconcile status| JR
 ~~~
 
-Một số cấu hình Spring Batch Integration sử dụng **request/reply channels** để gửi các `StepExecution` trở về manager; một số có thể dùng cách theo dõi từ `JobRepository`. Cần biết chính xác **cơ chế manager step đã chọn**, không ghép đoạn code remote step polling với một aggregator reply không được tiêu thụ.
+Some Spring Batch Integration setups use **request/reply channels** to return `StepExecution`s to the manager; others track results via `JobRepository`. Know the exact **mechanism chosen by your manager step**—do not mix polling remote-step code with an unconsumed reply aggregator.
 
-| Tiêu chí | `RemoteStep` (Spring Batch 6.x) | Remote partitioning |
+| Criterion | `RemoteStep` (Spring Batch 6.x) | Remote partitioning |
 |---|---|---|
-| Số việc của một logical step | Một worker execution được giao xa | Nhiều worker `StepExecution`, một cho mỗi partition |
-| Manager biết kết quả | **Poll `JobRepository`** | Reply aggregation hoặc cách theo dõi metadata được cấu hình |
-| Handler worker có thể return | `StepExecution` | `StepExecution` |
-| Có cần reply queue riêng? | **Không bắt buộc** | Có nếu chọn mô hình reply aggregation |
-| Correlation quan trọng | Exact `stepExecutionId` và job/execution identity | Exact execution/partition và tập partition kỳ vọng |
-| Sự cố response trễ/trùng | Xử lý qua metadata và dispatch/recovery policy | Aggregator phải xử lý trùng, thiếu và reply của lần chạy cũ |
+| Work items per logical step | One remotely delegated worker execution | Multiple worker `StepExecution`s, one per partition |
+| How manager learns outcome | **Polls `JobRepository`** | Reply aggregation or configured metadata tracking |
+| Worker handler may return | `StepExecution` | `StepExecution` |
+| Dedicated reply queue needed? | **Not required** | Yes if using reply aggregation |
+| Critical correlation | Exact `stepExecutionId` and job/execution identity | Exact execution/partition and expected partition set |
+| Late/duplicate response issues | Handled via metadata and dispatch/recovery policies | Aggregator must handle duplicates, missing items, and prior-run replies |
 
-**Không coi ba reply “COMPLETED” là đủ nếu manager đã tạo bốn partition.** Tập reply hợp lệ phải được đối chiếu với **tập `StepExecution` được tạo cho lần chạy đó**, không chỉ đếm số message.
+**Never treat three "COMPLETED" replies as enough if the manager created four partitions.** Valid replies must be reconciled against **the set of `StepExecution`s created for that run**, not merely counted.
 
-## 5. Handler worker trả về gì?
+## 5. What Does the Worker Handler Return?
 
-Ở worker, `StepExecutionRequestHandler` là cầu nối giữa message adapter và lifecycle Spring Batch. Trong 6.x, nó có thể cấu hình với `JobRepository` và `StepLocator`, rồi gọi:
+On the worker, `StepExecutionRequestHandler` bridges the message adapter and the Spring Batch lifecycle. In 6.x, it can be configured with `JobRepository` and `StepLocator`, then invoked via:
 
 ~~~java
 StepExecution handle(StepExecutionRequest request);
 ~~~
 
-Ý nghĩa logic:
+Logical semantics:
 
-1. **Nhận** request chứa tên step và định danh execution.
-2. **Tìm** metadata `StepExecution` đã tồn tại trong repository.
-3. **Định vị** bean `Step` theo tên, không tạo một JobInstance mới.
-4. **Thực thi** step với context, transaction và checkpoint phù hợp.
-5. **Trả về** `StepExecution` cho messaging flow sau khi lời gọi thực thi hoàn tất theo hợp đồng handler.
+1. **Receive** a request containing step name and execution identifier.
+2. **Look up** the existing `StepExecution` metadata in the repository.
+3. **Locate** the `Step` bean by name, without creating a new `JobInstance`.
+4. **Execute** the step with proper context, transactions, and checkpoints.
+5. **Return** the `StepExecution` to the messaging flow once execution completes per handler contract.
 
-Một return object là thông tin **ở trong worker process**. Nếu muốn publish ra broker, cần khai báo **output channel/outbound adapter**, message converter, destination và error handling. Không có bước nào mặc nhiên khiến manager bên ngoài nhận được một Java return value chỉ vì nó được trả về từ method.
+A returned object exists **inside the worker process**. To publish it to a broker, you must configure an **output channel/outbound adapter**, message converter, destination, and error handling. Nothing automatically sends a Java return value back to an external manager merely because a method returned it.
 
-### Ví dụ handler ở worker — Spring Batch 6.x
+### Worker Handler Example — Spring Batch 6.x
 
 ~~~java
 import org.springframework.batch.core.repository.JobRepository;
@@ -181,11 +181,11 @@ public class WorkerHandlerConfiguration {
 }
 ~~~
 
-Trong Spring Batch **5.x**, một biến thể handler sử dụng `setJobExplorer(...)` và request thường chứa thêm `jobExecutionId`. Đừng ghép wire-serialized `StepExecutionRequest` của manager 5.x với handler 6.x khi chưa có chiến lược tương thích và kiểm thử.
+In Spring Batch **5.x**, a handler variant uses `setJobExplorer(...)` and requests usually include `jobExecutionId`. Never pair wire-serialized `StepExecutionRequest` payloads from a 5.x manager with a 6.x handler without a tested compatibility strategy.
 
-### Inbound flow: không bắt buộc gửi kết quả ra broker
+### Inbound Flow: Publishing Results to the Broker Is Optional
 
-Giả sử manager đang sử dụng `RemoteStep` 6.x và polling metadata. Worker chỉ cần inbound adapter đưa request tới handler:
+Suppose the manager uses `RemoteStep` 6.x with metadata polling. The worker only needs an inbound adapter feeding requests to the handler:
 
 ~~~java
 import jakarta.jms.ConnectionFactory;
@@ -194,7 +194,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.integration.dsl.IntegrationFlow;
 import org.springframework.integration.jms.dsl.Jms;
 
-// Trong cấu hình Spring Integration của worker:
+// In the worker's Spring Integration configuration:
 @Bean
 public IntegrationFlow remoteStepInbound(
         ConnectionFactory jmsConnectionFactory,
@@ -208,11 +208,11 @@ public IntegrationFlow remoteStepInbound(
 }
 ~~~
 
-Ví dụ chỉ minh họa **đường inbound** và cần adapter/converter/credentials/broker configuration đầy đủ. Framework xử lý return của `handle` tùy topology channel; nếu không có nhu cầu reply, đừng tạo một “reply queue” rồi chờ manager `RemoteStep` sử dụng nó mà không có code tương ứng. Phải kiểm thử với Spring Integration version và loại inbound adapter thực tế để xác định behavior khi handler trả response nhưng flow không có consumer kế tiếp.
+This snippet shows only **the inbound path** and needs full adapter/converter/credentials/broker setup. How the framework handles the return value of `handle` depends on channel topology; if no reply is needed, do not create a "reply queue" expecting `RemoteStep` to read it without corresponding code. Test against your exact Spring Integration version and inbound adapter type to confirm behavior when the handler returns a value with no downstream consumer.
 
-### Khi thật sự cần reply channel
+### When a Reply Channel Is Genuinely Needed
 
-Nếu ứng dụng dùng remote partitioning request/reply, cấu hình flow nên có đường đi rõ ràng:
+If an application uses request/reply remote partitioning, the flow configuration should trace a clear path:
 
 ~~~text
 request queue
@@ -223,69 +223,69 @@ request queue
   -> outbound adapter
   -> reply queue
   -> manager inbound reply adapter
-  -> aggregator của partition manager
+  -> partition manager aggregator
 ~~~
 
-Đây là **sơ đồ wiring**, không phải lời khuyên tự serialize `StepExecution` thành JSON tùy ý rồi gửi cho manager. Spring Batch Integration có các builder và hợp đồng messaging theo phiên bản; khi tự định nghĩa serializer, phải giữ đủ thông tin mà aggregator cần, bảo đảm tin cậy của correlation và kiểm thử compatibility.
+This is a **wiring diagram**, not advice to serialize `StepExecution` into ad-hoc JSON and ship it to the manager. Spring Batch Integration provides versioned builders and messaging contracts; if writing custom serializers, preserve all info required by the aggregator, ensure reliable correlation, and test compatibility.
 
-## 6. BatchStatus và ExitStatus: hai trục kết quả
+## 6. `BatchStatus` and `ExitStatus`: Two Outcome Axes
 
-`StepExecution` có cả **`BatchStatus`** và **`ExitStatus`**.
+`StepExecution` holds both **`BatchStatus`** and **`ExitStatus`**.
 
-- **`BatchStatus`** phản ánh **lifecycle vận hành** của execution: đang bắt đầu, đang chạy, đã hoàn tất, thất bại, dừng, v.v.
-- **`ExitStatus`** là kết quả dùng cho **flow decision** và diễn giải outcome. Nó có thể có exit code/description được custom hóa, không phải chỉ là bản sao của `BatchStatus`.
+- **`BatchStatus`** reflects the **operational lifecycle** of the execution: starting, started, completed, failed, stopped, etc.
+- **`ExitStatus`** is the outcome used for **flow decisions** and semantic interpretation. It can carry custom exit codes/descriptions rather than merely mirroring `BatchStatus`.
 
-| `BatchStatus` | Cách hiểu cơ bản | Hành động của manager/operator |
+| `BatchStatus` | Basic Meaning | Manager/Operator Action |
 |---|---|---|
-| `STARTING` / `STARTED` | Execution đang được khởi tạo hoặc chạy | Tiếp tục theo dõi, kiểm tra progress nếu quá lâu |
-| `STOPPING` | Đã yêu cầu dừng nhưng chưa kết thúc | Chờ trạng thái terminal hoặc điều tra worker |
-| `COMPLETED` | Step đã hoàn tất theo lifecycle Spring Batch | Kiểm tra `ExitStatus` và điều kiện business trước khi công bố thành công ngoài hệ thống |
-| `FAILED` | Step thất bại | Ghi nhận nguyên nhân, phân loại transient/permanent, xử lý restart theo chính sách |
-| `STOPPED` | Step kết thúc ở trạng thái dừng | Chỉ resume khi đã bảo đảm worker cũ dừng và checkpoint hợp lệ |
-| `ABANDONED` | Execution không nên restart theo quy ước batch | Điều tra trước khi tạo job mới hoặc thao tác phục hồi |
-| `UNKNOWN` | Trạng thái không xác định | Không coi là success; đối soát metadata/side effect thủ công |
+| `STARTING` / `STARTED` | Execution is initializing or running | Keep monitoring; inspect progress if taking too long |
+| `STOPPING` | Stop requested, not yet terminated | Wait for terminal status or inspect worker |
+| `COMPLETED` | Step finished per Spring Batch lifecycle | Inspect `ExitStatus` and business checks before announcing external success |
+| `FAILED` | Step failed | Record root cause, classify transient/permanent, restart per policy |
+| `STOPPED` | Step ended in stopped state | Resume only after verifying old worker stopped and checkpoints are valid |
+| `ABANDONED` | Execution must not restart under batch conventions | Investigate before launching a new job or performing recovery |
+| `UNKNOWN` | Indeterminate status | Never treat as success; manually reconcile metadata and side effects |
 
-**Không đồng nhất `ExitStatus=COMPLETED` với mọi điều kiện business đã đạt**, và cũng không kiểm tra chỉ `BatchStatus` rồi bỏ qua exit code tùy chỉnh dùng để điều hướng flow. Ví dụ step kết thúc kỹ thuật với `BatchStatus.COMPLETED` nhưng `ExitStatus` có mã `COMPLETED_WITH_WARNINGS`: manager phải quyết định đó là success chấp nhận được hay yêu cầu bước rà soát.
+**Never equate `ExitStatus=COMPLETED` with all business conditions met**, nor inspect only `BatchStatus` while ignoring custom exit codes used for flow routing. For instance, a step might technically finish with `BatchStatus.COMPLETED` while `ExitStatus` has code `COMPLETED_WITH_WARNINGS`: the manager must decide whether that counts as acceptable success or triggers a review step.
 
-### Tình huống output tồn tại nhưng execution FAILED
+### Scenario Where Output Exists Despite `FAILED` Execution
 
-Worker có thể đã upload một báo cáo lên object storage, sau đó lỗi khi ghi một bước hậu xử lý. `BatchStatus` vẫn có thể là `FAILED`, nhưng output đã xuất hiện. Nếu manager gửi lại request mà không kiểm tra `reportKey` và checksum/version, hệ thống có thể tạo **bản báo cáo trùng** hoặc phát event hai lần.
+A worker might upload a report to object storage, then fail during a post-processing record write. `BatchStatus` can still end up `FAILED` even though the output exists. If the manager resends the request without checking `reportKey` and checksum/version, the system can create **duplicate reports** or emit events twice.
 
-Vì vậy, response handling có hai lớp quyết định:
+Therefore, response handling has two decision layers:
 
-1. **Lớp Spring Batch:** dùng status/exit status, metadata, checkpoint và lifecycle hợp lệ.
-2. **Lớp nghiệp vụ:** dùng key bất biến, unique constraint, checksum, outbox và đối soát downstream.
+1. **Spring Batch layer:** status/exit status, metadata, checkpoints, and valid lifecycle transitions.
+2. **Business layer:** immutable keys, unique constraints, checksums, outboxes, and downstream reconciliation.
 
-## 7. Xử lý state transition mà không kết luận sớm
+## 7. Handling State Transitions Without Concluding Too Early
 
-Không nên suy luận `STEP_FINISHED` chỉ từ “đã nhận một response” không định danh. Một bộ quan sát có thể phân loại status như sau (đây là **pseudocode**, không phải API polling của Spring Batch):
+Never infer `STEP_FINISHED` just from receiving an unverified "response". An observer might classify statuses like this (**pseudocode**, not Spring Batch's polling API):
 
 ~~~java
-// Pseudocode cho observer/dashboard ngoài batch framework.
-// exactExecution là StepExecution vừa đọc từ JobRepository.
+// Pseudocode for an external observer/dashboard outside the batch framework.
+// exactExecution is the StepExecution just read from JobRepository.
 switch (exactExecution.getStatus()) {
     case COMPLETED -> {
-        // Kiểm tra ExitStatus và điều kiện nghiệp vụ trước khi publish.
+        // Check ExitStatus and business conditions before publishing.
     }
     case FAILED, STOPPED, ABANDONED, UNKNOWN -> {
-        // Ghi nhận nguyên nhân; dùng runbook/restart policy phù hợp.
+        // Record root cause; apply appropriate runbook/restart policy.
     }
     case STARTING, STARTED, STOPPING -> {
-        // Tiếp tục theo dõi với timeout, không tự coi là thất bại ngay.
+        // Keep monitoring with timeout; do not immediately assume failure.
     }
     default -> {
-        // Không suy đoán; xác minh trạng thái mới/khác.
+        // Do not guess; verify any new/unexpected status.
     }
 }
 ~~~
 
-Đây chỉ là mô hình phân loại để giải thích tư duy. **Không tự viết một polling loop và trực tiếp sửa trạng thái `StepExecution` trong DB** nếu đã dùng `RemoteStep` của Spring Batch: framework chịu trách nhiệm flow/lifecycle, còn custom observer chỉ giám sát, cảnh báo và hỗ trợ điều hành.
+This is only a classification model to illustrate the thinking. **Never write your own polling loop and directly mutate `StepExecution` statuses in the DB** when using Spring Batch's `RemoteStep`: the framework owns flow/lifecycle, while custom observers only monitor, alert, and assist operations.
 
-### Phải kiểm tra cả thời điểm và danh tính execution
+### Verify Both Timing and Execution Identity
 
-Trong môi trường restart, một `JobInstance` có thể có nhiều `JobExecution`, và các `StepExecution` tương ứng không được giả định có cùng ID qua mọi lần thử. Nếu có một reply muộn từ execution cũ, **không được gán nó cho execution mới chỉ vì tên step giống nhau**.
+In restart environments, a `JobInstance` can have multiple `JobExecution`s, and corresponding `StepExecution`s must not be assumed to keep the same ID across attempts. If a late reply arrives from an old execution, **never attach it to a new execution just because the step name matches**.
 
-Các trường correlation tối thiểu nên xem xét:
+Minimum correlation fields to consider:
 
 ~~~text
 jobName
@@ -293,32 +293,32 @@ jobInstanceId
 jobExecutionId
 stepExecutionId
 stepName
-partitionName (nếu remote partitioning)
-attempt/restart identity (nếu dùng envelope tùy chỉnh)
-requestMessageId hoặc correlationId do transport cung cấp
-workerInstanceId (để log, không thay cho execution ID)
+partitionName (if remote partitioning)
+attempt/restart identity (if using a custom envelope)
+requestMessageId or transport-provided correlationId
+workerInstanceId (for logging, not as a substitute for execution ID)
 ~~~
 
-Với `RemoteStep` 6.x, `stepExecutionId` là định danh chính trong `StepExecutionRequest`. Các trường khác có thể tra trong repository và thêm vào log. **Không được dùng worker pod name làm khóa chính để map response**: pod có thể restart, bị thay thế hoặc nhận nhiều execution khác nhau.
+With `RemoteStep` 6.x, `stepExecutionId` is the primary identifier inside `StepExecutionRequest`. Other fields can be fetched from the repository and added to logs. **Never use worker pod name as the primary key to map responses**: pods can restart, be replaced, or process many different executions.
 
-## 8. Reply trễ, trùng, thất lạc hoặc sai correlation
+## 8. Late, Duplicate, Lost, or Miscorrelated Replies
 
-| Hiện tượng | Nguyên nhân điển hình | Cách xử lý đúng |
+| Symptom | Typical Cause | Correct Handling |
 |---|---|---|
-| Không nhận reply | Manager không cấu hình reply queue, adapter lỗi, broker mất message | Với `RemoteStep`: kiểm tra `JobRepository` polling; với request/reply: kiểm tra toàn bộ reply flow |
-| Reply đến sau timeout | Worker chạy lâu, queue lag, manager ngắt kết nối | Đối chiếu **exact StepExecution** và job attempt; không gán status của attempt cũ cho attempt mới |
-| Hai reply cùng một execution | Broker redelivery, publish retry, consumer trả lại | Dedupe theo execution identity; không tính hai reply là hai partition hoàn tất |
-| Reply của step khác | Correlation routing sai hoặc queue dùng chung không cô lập | Reject/quarantine; kiểm tra stepName, job execution và authorization |
-| Reply báo success nhưng DB báo `STARTED` | Message được tạo quá sớm, repository lag, transaction chưa commit | Không mark success từ message; đọc lại repository theo policy và điều tra |
-| DB `COMPLETED` nhưng không có reply | Reply publish lỗi sau khi step commit | Với polling: có thể hoàn tất; với aggregator: cần reconciliation và recovery policy |
-| Reply deserialize lỗi | Khác version/schema, object serialization không tương thích | DLQ có cảnh báo; sửa converter/contract, không retry vô hạn |
-| Worker cũ vẫn chạy khi request bị phát lại | Mất ACK/connection; broker giao message cho consumer mới | Ngăn side effect trùng bằng idempotency, lease/fencing nếu cần, đối soát trạng thái |
+| No reply received | Manager did not configure reply queue, adapter failed, broker lost message | For `RemoteStep`: check `JobRepository` polling; for request/reply: inspect full reply flow |
+| Reply arrives after timeout | Slow worker, queue lag, manager disconnected | Match against **exact `StepExecution`** and job attempt; never apply old attempt status to a new attempt |
+| Two replies for one execution | Broker redelivery, publish retry, consumer requeue | Deduplicate by execution identity; never count two replies as two completed partitions |
+| Reply from another step | Misconfigured correlation routing or unisolated shared queue | Reject/quarantine; verify `stepName`, job execution, and authorization |
+| Reply says success while DB says `STARTED` | Message emitted prematurely, repository lag, uncommitted transaction | Never mark success from the message; re-read repository per policy and investigate |
+| DB says `COMPLETED` but no reply arrived | Reply publish failed after step commit | With polling: may complete cleanly; with aggregator: requires reconciliation and recovery policy |
+| Reply deserialization error | Version/schema drift, incompatible object serialization | Send to alerted DLQ; fix converter/contract rather than retrying infinitely |
+| Old worker still running when request redelivered | Lost ACK/connection; broker delivered message to new consumer | Prevent duplicate side effects via idempotency, lease/fencing if needed, and state reconciliation |
 
-**Dedupe message không đồng nghĩa ngăn chạy trùng hoàn toàn.** Nếu hai worker đang thực sự xử lý cùng một execution hoặc cùng khóa nghiệp vụ, việc bỏ reply trùng ở manager chỉ xử lý **triệu chứng giao nhận**, không sửa được tác động kép ở dữ liệu đích.
+**Message deduplication does not completely prevent duplicate execution.** If two workers are actively processing the same execution or business key, dropping a duplicate reply on the manager only treats **the delivery symptom**, not double writes in target data.
 
-### Ví dụ reply envelope tùy chỉnh — chỉ dùng để quan sát
+### Custom Reply Envelope Example — For Observability Only
 
-Ứng dụng có thể gửi thêm event vận hành để dashboard hoặc incident system theo dõi:
+Applications can emit operational events for dashboards or incident tooling:
 
 ~~~json
 {
@@ -334,130 +334,130 @@ Với `RemoteStep` 6.x, `stepExecutionId` là định danh chính trong `StepExe
 }
 ~~~
 
-Đây là **format minh họa của ứng dụng**, **không phải JSON wire protocol mặc định của Spring Batch** và không thay thế payload `StepExecution` mà remote partitioning aggregator yêu cầu. Message cần được xác thực, dùng schema/version ổn định và không chứa secret hoặc dữ liệu khách hàng nhạy cảm.
+This is an **illustrative application format**, **not Spring Batch's default JSON wire protocol**, and does not replace the `StepExecution` payload required by a remote partitioning aggregator. Messages must be authenticated, use stable schemas/versions, and omit secrets or sensitive customer data.
 
-Nếu phải tiếp nhận event dạng này:
+If consuming such events:
 
-1. Verify schema/version và nguồn gửi.
-2. Resolve `jobExecutionId`/`stepExecutionId` trong repository.
-3. Bỏ event sai môi trường, sai job, sai step hoặc thuộc attempt cũ.
-4. So sánh trạng thái trong repository; event là **gợi ý quan sát**, không được tùy ý overwrite metadata.
-5. Ghi nhận duplicate theo key ổn định và TTL/retention phù hợp.
-6. Chỉ publish kết quả nghiệp vụ khi mọi điều kiện nhất quán đã được xác minh.
+1. Verify schema/version and sender identity.
+2. Resolve `jobExecutionId`/`stepExecutionId` in the repository.
+3. Discard events from the wrong environment, job, step, or stale attempt.
+4. Compare with repository status; events are **observability hints**, never grounds to arbitrarily overwrite metadata.
+5. Record duplicates by stable key with appropriate TTL/retention.
+6. Only publish business results once all consistency checks pass.
 
-## 9. Timeout: hết giờ chờ không đồng nghĩa worker đã thất bại
+## 9. Timeouts: Expiring Wait Time Does Not Mean the Worker Failed
 
-Trong một hệ thống phân tán, có ít nhất **bốn loại timeout**:
+In a distributed system, there are at least **four types of timeouts**:
 
-| Timeout | Nơi cấu hình | Nó cho biết điều gì? |
+| Timeout | Where Configured | What Does It Indicate? |
 |---|---|---|
-| **Send timeout** | Manager messaging template/outbound adapter | Gửi yêu cầu không hoàn tất trong khoảng chờ; chưa chắc worker chưa nhận |
-| **Broker/consumer timeout hoặc lease** | Middleware/container/adapter | Hết thời gian giao nhận/ACK theo transport; có thể phát lại |
-| **Remote step polling/overall timeout** | Manager `RemoteStep` | Manager không quan sát được hoàn tất đúng hạn; worker **có thể vẫn chạy** |
-| **Transaction/API/DB timeout** | Worker step và dependency | Một thao tác nghiệp vụ hết thời gian, có thể rollback hoặc để lại side effect |
+| **Send timeout** | Manager messaging template/outbound adapter | Sending the request did not finish within the wait window; does not prove the worker missed it |
+| **Broker/consumer timeout or lease** | Middleware/container/adapter | Transport delivery/ACK window expired; redelivery may occur |
+| **Remote step polling/overall timeout** | Manager `RemoteStep` | Manager did not observe completion in time; worker **may still be running** |
+| **Transaction/API/DB timeout** | Worker step and dependencies | A business operation timed out; may roll back or leave partial side effects |
 
-Đừng đặt tất cả timeout bằng một con số giống nhau. Một tasklet tạo báo cáo mất 20 phút có thể có send timeout tính bằng giây, worker deadline tính bằng hàng chục phút, polling interval vài giây và API call timeout ngắn hơn. Các con số là **ví dụ về lớp**, không phải giá trị mặc định phải dùng.
+Never set every timeout to the exact same number. A report-building tasklet taking 20 minutes might have a send timeout in seconds, a worker deadline in tens of minutes, a polling interval of a few seconds, and shorter API call timeouts. These numbers illustrate **tiers**, not mandatory defaults.
 
-### Chọn polling interval
+### Choosing a Polling Interval
 
-Polling quá dày làm tăng query tới metadata DB; polling quá thưa làm manager nhận biết hoàn tất chậm. Với `K` remote steps đang hoạt động và interval `I` giây, mức truy vấn lý thuyết của riêng thao tác poll xấp xỉ:
+Polling too frequently increases queries against the metadata DB; polling too rarely delays completion detection. With `K` active remote steps and interval `I` seconds, the theoretical query rate of polling alone is roughly:
 
 \[
 R_{\mathrm{poll}} \approx \frac{K}{I}
 \]
 
-Nếu có `K=600` execution được poll mỗi `I=5` giây, có thể phát sinh khoảng **120 lượt kiểm tra trạng thái/giây**, chưa tính các query bổ sung, transaction và ứng dụng khác. Đây là ước lượng sơ bộ, không phải phép đo query count thực tế của framework.
+With `K=600` executions polled every `I=5` seconds, roughly **120 status checks/second** can be generated, excluding extra queries, transactions, and other applications. This is a rough estimate, not an exact framework query-count measurement.
 
-Khi DB metadata đã nghẽn, cần xem `active/pending JDBC connections`, query latency, lock wait và số job đang chạy trước khi giảm interval hoặc tăng worker. Tăng replica worker không giải quyết bottleneck polling tại manager.
+When the metadata DB is already bottlenecked, check `active/pending JDBC connections`, query latency, lock wait, and running job counts before shrinking the interval or adding workers. Adding worker replicas does not fix manager polling bottlenecks.
 
-### Timeout escalation an toàn
+### Safe Timeout Escalation
 
-Thay vì ngay lập tức gửi request mới, ưu tiên:
+Instead of immediately sending a new request, prioritize:
 
-1. Lấy **exact `stepExecutionId`** và `jobExecutionId` mà manager đang đợi.
-2. Đọc trạng thái, checkpoint và thời gian cập nhật metadata.
-3. Đối chiếu queue pending/unacked/redelivery với worker log và output nghiệp vụ.
-4. Nếu worker vẫn còn hoạt động, chưa re-dispatch cùng execution.
-5. Nếu worker không còn hoạt động, xác định side effect đã commit và điều kiện restart.
-6. Áp dụng chính sách restart/stop rõ ràng, có backoff và idempotency.
+1. Obtain the **exact `stepExecutionId`** and `jobExecutionId` the manager was waiting on.
+2. Read status, checkpoints, and metadata update timestamps.
+3. Cross-check pending/unacked/redelivered queues with worker logs and business outputs.
+4. If the worker is still active, do not re-dispatch the same execution.
+5. If the worker is no longer active, determine committed side effects and restart conditions.
+6. Apply an explicit restart/stop policy with backoff and idempotency.
 
-## 10. ACK và reply không có một transaction chung với business output
+## 10. ACKs and Replies Do Not Share One Transaction with Business Output
 
-Giả sử worker xử lý một request, viết file rồi trả kết quả:
-
-~~~text
-T1: Broker giao request cho worker A
-T2: Worker A ghi file vào object storage
-T3: Worker A cập nhật StepExecution = COMPLETED
-T4: Worker A mất kết nối trước khi ACK
-T5: Broker redeliver request cho worker B
-~~~
-
-Ở `T5`, việc broker giao lại **không** có nghĩa file chưa tồn tại. Nếu `worker B` không kiểm tra metadata/tác động nghiệp vụ mà chạy lại, có thể ghi đè file hoặc phát event hai lần. Ngay cả khi handler tra `StepExecution`, vẫn có tình huống race nếu worker A thực sự còn chạy nhưng broker nghĩ nó đã chết.
-
-Một trường hợp khác:
+Suppose a worker processes a request, writes a file, and returns a result:
 
 ~~~text
-T1: Worker A ghi business DB
-T2: Worker A mất điện trước metadata checkpoint
-T3: StepExecution chưa phản ánh đầy đủ side effect
-T4: Job được restart và item được đọc lại
+T1: Broker delivers request to worker A
+T2: Worker A writes file to object storage
+T3: Worker A updates StepExecution = COMPLETED
+T4: Worker A loses connection before ACK
+T5: Broker redelivers request to worker B
 ~~~
 
-Không thể suy ra exactly-once chỉ từ `StepExecution` hay ACK. Cần dùng:
+At `T5`, broker redelivery does **not** mean the file is absent. If `worker B` skips metadata/business checks and re-runs, it can overwrite the file or emit events twice. Even when the handler checks `StepExecution`, races still occur if worker A is actually still running while the broker assumed it died.
 
-- **Khóa nghiệp vụ/idempotency key:** cùng `reportKey` hoặc transaction key dẫn tới một kết quả cuối.
-- **Unique constraint/upsert/compare-and-set:** database từ chối hoặc xử lý an toàn bản ghi trùng.
-- **Transactional outbox** nếu cần publish event sau khi dữ liệu DB commit.
-- **Fencing token/lease** khi có nguy cơ hai worker thực hiện cùng tác vụ dài trên một tài nguyên.
-- **Đối soát** giữa metadata, dữ liệu đích và trạng thái downstream khi có sự cố.
+Another case:
 
-Đây là phần của thiết kế retry/restart, không phải một bước “bổ sung tùy chọn” sau khi scale lên nhiều worker.
+~~~text
+T1: Worker A writes to business DB
+T2: Worker A loses power before metadata checkpoint
+T3: StepExecution does not yet reflect all side effects
+T4: Job restarts and re-reads items
+~~~
 
-## 11. Recovery theo từng trạng thái thực tế
+Exactly-once cannot be inferred from `StepExecution` or ACKs alone. Use:
 
-| Metadata và bằng chứng | Việc nên làm trước tiên | Việc không nên làm |
+- **Business/idempotency keys:** the same `reportKey` or transaction key leads to one final result.
+- **Unique constraints/upserts/compare-and-set:** the database rejects or safely handles duplicate records.
+- **Transactional outbox** if events must be published after DB commits.
+- **Fencing tokens/leases** when two workers could perform the same long-running operation on one resource.
+- **Reconciliation** across metadata, target data, and downstream state during incidents.
+
+This is part of retry/restart design, not an "optional add-on" after scaling to multiple workers.
+
+## 11. Recovery by Actual Observed State
+
+| Metadata and Evidence | What to Do First | What Not to Do |
 |---|---|---|
-| `COMPLETED`, output hợp lệ, không reply | Cho manager/cơ chế polling đối soát; với reply aggregator, điều tra đường reply và recovery | Gửi lại worker chỉ để có thêm một reply |
-| `STARTED`, worker còn hoạt động | Theo dõi tiến độ, kiểm tra timeout/DB wait | Đánh dấu `FAILED` thủ công rồi dispatch song song |
-| `STARTED`, pod đã chết | Kiểm tra transaction, checkpoint, output và quy trình restart hợp lệ | Giả định mọi side effect đã rollback |
-| `FAILED`, lỗi transient rõ ràng | Phân loại retry/skip; restart cùng job instance khi an toàn | Tạo `run.id` mới để né trạng thái lỗi |
-| `STOPPING` hoặc `STOPPED` | Xác minh drain/stop hoàn tất, cân nhắc resume theo lifecycle | Khởi chạy bản sao trong khi bản cũ có thể còn ghi |
-| `UNKNOWN` hoặc metadata mâu thuẫn | Incident/reconciliation, kiểm tra DB/broker/business result | Tự overwrite status bằng SQL hoặc coi là success |
-| Reply `COMPLETED` của attempt cũ | Bỏ/quarantine reply cũ, dựa vào metadata attempt hiện tại | Gán nó cho execution mới cùng `stepName` |
+| `COMPLETED`, valid output, no reply | Let manager/polling reconcile; with reply aggregator, trace reply path and run recovery | Resend to worker just to get another reply |
+| `STARTED`, worker still active | Monitor progress, check timeouts/DB wait | Manually mark `FAILED` and dispatch in parallel |
+| `STARTED`, pod died | Inspect transactions, checkpoints, outputs, and valid restart procedures | Assume all side effects rolled back |
+| `FAILED`, clear transient error | Classify retry/skip; restart same job instance when safe | Mint a new `run.id` to bypass failed state |
+| `STOPPING` or `STOPPED` | Confirm drain/stop completed, consider lifecycle-compliant resume | Launch a duplicate run while the old one might still write |
+| `UNKNOWN` or conflicting metadata | Incident/reconciliation; inspect DB/broker/business results | Overwrite status via SQL or assume success |
+| `COMPLETED` reply from old attempt | Discard/quarantine stale reply; rely on current attempt metadata | Attach it to a new execution with the same `stepName` |
 
-### Tại sao không sửa metadata trực tiếp?
+### Why Not Edit Metadata Directly?
 
-`JobRepository` quản lý trạng thái và optimistic concurrency theo lifecycle Spring Batch. Thay `STATUS` hoặc `EXIT_CODE` trực tiếp trong bảng metadata để “tháo kẹt” có thể khiến framework nghĩ execution đã kết thúc trong khi worker còn chạy. Nếu phải can thiệp đặc biệt, cần runbook, backup, kiểm tra process đang active và quy trình vận hành được kiểm soát. **Mặc định không dùng SQL UPDATE metadata làm thao tác recovery.**
+`JobRepository` manages state and optimistic concurrency per the Spring Batch lifecycle. Directly altering `STATUS` or `EXIT_CODE` in metadata tables to "unstick" a job can make the framework believe an execution finished while a worker is still running. If emergency intervention is unavoidable, use a runbook, backups, active-process verification, and controlled operational procedures. **Never use SQL `UPDATE` on metadata as a default recovery step.**
 
-### Restart và identifying parameters
+### Restarts and Identifying Parameters
 
-Một `JobInstance` được nhận diện bằng **job name + identifying `JobParameters`**. Restart sau lỗi nên dùng cùng identifying values theo API vận hành chính thức của Spring Batch; tự sinh `run.id` mới có thể tạo `JobInstance` khác và xử lý lại từ đầu.
+A `JobInstance` is identified by **job name + identifying `JobParameters`**. Restarts after failures should use the same identifying values via Spring Batch's official operational API; generating a new `run.id` can create a different `JobInstance` and reprocess from the start.
 
-Không giả định `stepExecutionId` của lần thử trước bằng với lần thử sau. Reply cũ phải gắn với chính execution đã sinh ra nó. Nếu đã có output nghiệp vụ từ lần thử cũ, worker mới cần kiểm tra idempotency trước khi ghi lại.
+Never assume a prior attempt's `stepExecutionId` equals the next attempt's ID. Old replies must bind strictly to the execution that produced them. If business output already exists from a prior attempt, the new worker must check idempotency before writing again.
 
-## 12. Điểm khác biệt giữa “response success” và hoàn tất cả job
+## 12. Difference Between "Response Success" and Whole-Job Completion
 
-Một job có thể có flow:
+A job might have the flow:
 
 ~~~mermaid
 flowchart TD
     A[validateInput] --> B[renderRemoteStep]
     B --> C{BatchStatus / ExitStatus}
-    C -->|Phù hợp| D[publishReport]
-    C -->|Thất bại| E[Handle failure / incident]
-    D --> F{Publish có idempotent?}
-    F -->|Có| G[Job hoàn tất]
-    F -->|Không| H[Nguy cơ publish hai lần khi restart]
+    C -->|Matches| D[publishReport]
+    C -->|Failed| E[Handle failure / incident]
+    D --> F{Is publish idempotent?}
+    F -->|Yes| G[Job complete]
+    F -->|No| H[Risk of publishing twice on restart]
 ~~~
 
-`renderRemoteStep` báo `COMPLETED` chỉ là kết quả của một bước. `publishReport` vẫn có thể thất bại sau đó, khiến **JobExecution** không `COMPLETED`. Nếu job được restart, Spring Batch có thể bỏ qua step đã hoàn tất theo chính sách step nhưng cần chạy bước publish còn lỗi. Không đồng nhất **worker step success** với **job success**, cũng không đồng nhất **job success** với việc downstream đã nhận đủ side effect nếu không có bằng chứng nghiệp vụ.
+`renderRemoteStep` reporting `COMPLETED` is only one step's outcome. `publishReport` can still fail afterward, leaving the **`JobExecution`** non-`COMPLETED`. On job restart, Spring Batch can skip completed steps per step policy while executing the failed publish step. Never equate **worker step success** with **job success**, nor **job success** with downstream receipt of side effects without business evidence.
 
-### ExitStatus tùy chỉnh và flow transition
+### Custom `ExitStatus` and Flow Transitions
 
-Một worker có thể kết thúc với exit code `COMPLETED_WITH_WARNINGS` hoặc `NO_DATA` theo quy ước ứng dụng. Manager flow phải có transition phù hợp nếu cần rẽ nhánh. Khi dùng `RemoteStep`, **không phát minh một cơ chế custom reply event rồi bỏ qua exit status đã lưu trong repository**.
+A worker can finish with custom exit codes like `COMPLETED_WITH_WARNINGS` or `NO_DATA` per application conventions. The manager flow needs matching transitions for branching. When using `RemoteStep`, **do not invent a custom reply event mechanism and ignore the exit status stored in the repository**.
 
-Ví dụ logic thiết kế, không phải cú pháp cấu hình đầy đủ:
+Logical design example, not full configuration syntax:
 
 ~~~text
 Remote worker executes:
@@ -465,71 +465,71 @@ Remote worker executes:
   ExitStatus  = NO_DATA
 
 Manager job policy:
-  NO_DATA -> skip publish, record audit
+  NO_DATA   -> skip publish, record audit
   COMPLETED -> publish report
-  FAILED -> stop and investigate/restart
+  FAILED    -> stop and investigate/restart
 ~~~
 
-Không tự động dùng một `ExitStatus` “tự đặt tên” nếu job flow/mapper không biết cách xử lý nó.
+Never rely on a custom-named `ExitStatus` if the job flow/mapper does not know how to handle it.
 
-## 13. Thread safety, concurrency và số lượng response
+## 13. Thread Safety, Concurrency, and Response Counts
 
-Giả sử manager có 1 `RemoteStep` đang chạy, broker có 8 worker pod. Mặc dù 8 pod có thể nhận message từ một queue, một step execution **không tự phân thành 8 phần**. Một request được một consumer xử lý theo delivery semantics của broker; số reply hợp lệ cho execution đó không được kỳ vọng bằng 8.
+Suppose the manager has 1 running `RemoteStep`, and the broker has 8 worker pods. Even though 8 pods can listen on one queue, a single step execution **does not split itself into 8 parts**. One request is handled by one consumer per broker delivery semantics; you should not expect 8 valid replies for that execution.
 
-Ngược lại, với remote partitioning có `P=32` partition và 4 worker pod mỗi pod xử lý an toàn 2 execution, trần scheduling là:
+Conversely, with remote partitioning where `P=32` partitions and 4 worker pods safely handle 2 concurrent executions each, the scheduling ceiling is:
 
 \[
 C_{\mathrm{active}} \le \min(P, N\times L)
 =\min(32,4\times 2)=8
 \]
 
-Manager cần **32 kết quả partition hợp lệ** (hoặc cơ chế đối soát tương ứng), không chỉ 8 response đang active cùng lúc.
+The manager needs **32 valid partition outcomes** (or equivalent reconciliation), not just 8 concurrently active responses.
 
-### Lưu ý về Step và bean scope
+### Notes on `Step` and Bean Scopes
 
-- Một instance `Step` có lifecycle và không mặc nhiên an toàn khi nhiều `StepExecution` gọi đồng thời. Nếu muốn mỗi worker process nhận nhiều execution, cần cách ly instance/đánh giá contract theo phiên bản và test thực tế.
-- Reader có cursor dùng `@StepScope` để tạo target theo `StepExecution` trong partitioning; scope không tự biến reader thành thread-safe khi một execution được nhiều thread chia sẻ.
-- Stateless processor/writer có thể dùng singleton nếu các dependency của chúng cũng an toàn.
-- `JobRepository` và connection pool được dùng chung giữa execution nhưng phải đo lock/connection wait; không tăng concurrency chỉ vì queue có nhiều message.
+- A `Step` instance has lifecycle state and is not inherently safe when invoked concurrently by multiple `StepExecution`s. To let one worker process run multiple concurrent executions, isolate instances/audit version contracts and verify with real tests.
+- Cursor-based readers use `@StepScope` to bind targets per `StepExecution` in partitioning; scope alone does not make a reader thread-safe if multiple threads share one execution.
+- Stateless processors/writers can be singletons if their dependencies are also thread-safe.
+- `JobRepository` and connection pools are shared across executions; measure lock/connection wait rather than raising concurrency just because queue depth grows.
 
-### Backpressure và queue lag
+### Backpressure and Queue Lag
 
-Worker càng nhiều, tốc độ trả response có thể tăng; nhưng metadata DB có thể trở thành nút thắt vì mỗi worker ghi `StepExecution`/checkpoint và manager polling. Theo dõi queue depth, unacked, worker active, DB pool pending, transaction latency và độ trễ tổng hợp.
+More workers can increase response rates, yet the metadata DB can become the bottleneck as every worker writes `StepExecution`/checkpoints while the manager polls. Monitor queue depth, unacked counts, active workers, DB pool pending counts, transaction latency, and aggregation delay.
 
-Nếu worker xử lý nhanh nhưng reply queue tích tụ, lỗi có thể nằm ở **aggregator/manager consumer** chứ không phải logic worker. Nếu `RemoteStep` polling repository, reply queue không dùng đến có thể chỉ là cấu hình thừa gây khó hiểu. Cần biết chính xác kiến trúc để đo đúng chỗ.
+If workers finish fast while the reply queue backs up, the bottleneck may be **the aggregator/manager consumer**, not worker logic. If `RemoteStep` polls the repository, an unused reply queue may simply be leftover configuration causing confusion. Know your exact architecture so you measure the right place.
 
-## 14. Observability: response nào thuộc execution nào?
+## 14. Observability: Which Response Belongs to Which Execution?
 
-Không thể vận hành remote worker chỉ với log “done successfully”. Ít nhất mỗi log/span/metric liên quan nên có:
+You cannot operate remote workers with logs that merely say "done successfully". At minimum, every related log/span/metric should carry:
 
 ~~~text
 jobName
 jobExecutionId
 stepExecutionId
 stepName
-partitionName (nếu có)
+partitionName (if applicable)
 workerInstanceId
-requestMessageId / correlationId (nếu broker cung cấp)
+requestMessageId / correlationId (if provided by broker)
 attempt / restart identity
 batchStatus, exitCode
 elapsedMs
-businessResultKey đã ẩn thông tin nhạy cảm
+businessResultKey with sensitive info masked
 ~~~
 
-| Lớp quan sát | Metrics/log quan trọng | Gợi ý chẩn đoán |
+| Observability Layer | Key Metrics/Logs | Diagnostic Hint |
 |---|---|---|
-| Manager `RemoteStep` | Poll count, poll latency, timeout, elapsed time | DB metadata chậm hay worker chưa xong? |
-| Worker handler | Request received, step lookup errors, handle duration | Sai stepName hoặc execution ID? |
-| Worker step | `readCount`, `writeCount`, commit/rollback, exit code, checkpoint | Worker đã xử lý đúng chưa? |
-| Request broker | Pending/unacked, redelivery, DLQ, oldest age | Request chưa tới worker hay bị giao lại? |
-| Reply broker (nếu dùng) | Pending, duplicate, reply age, consumer count | Manager/aggregator có nhận và đối soát đủ reply? |
+| Manager `RemoteStep` | Poll count, poll latency, timeouts, elapsed time | Is metadata DB slow or worker still running? |
+| Worker handler | Requests received, step lookup errors, handle duration | Wrong `stepName` or execution ID? |
+| Worker step | `readCount`, `writeCount`, commits/rollbacks, exit code, checkpoints | Did the worker process accurately? |
+| Request broker | Pending/unacked, redeliveries, DLQ, oldest age | Request stuck in queue or redelivered? |
+| Reply broker (if used) | Pending, duplicates, reply age, consumer count | Is manager/aggregator receiving and reconciling all replies? |
 | Metadata DB | JDBC pool pending, query/commit latency, lock wait | Polling/metadata contention? |
-| Nghiệp vụ | Số file/row kỳ vọng, key trùng/thiếu, checksum, publish status | Job success có tương ứng dữ liệu đúng? |
-| Container/JVM | CPU/GC, heap, pod restarts, readiness, graceful shutdown | Worker bị kill hoặc nghẽn tài nguyên? |
+| Business | Expected file/row counts, duplicate/missing keys, checksums, publish status | Does job success match accurate data? |
+| Container/JVM | CPU/GC, heap, pod restarts, readiness, graceful shutdown | Worker killed or resource-constrained? |
 
-### Query chẩn đoán chỉ đọc
+### Read-Only Diagnostic Query
 
-Với metadata schema JDBC phổ biến, có thể tìm execution trong bảng tương ứng (tên và cột tùy phiên bản/table prefix):
+With standard JDBC metadata schemas (table/column names depend on version/table prefix), look up executions with:
 
 ~~~sql
 SELECT STEP_EXECUTION_ID,
@@ -545,115 +545,115 @@ FROM BATCH_STEP_EXECUTION
 WHERE STEP_EXECUTION_ID = :stepExecutionId;
 ~~~
 
-Đây chỉ là query **đọc phục vụ vận hành**, không nên trở thành API quản lý lifecycle chính. Ứng dụng nên dùng `JobRepository`/`JobExplorer`/`JobOperator` tương ứng với phiên bản để thao tác batch. Không dùng SQL `UPDATE BATCH_STEP_EXECUTION` trong flow nhận reply.
+This is strictly a **read-only operational query**, never a primary lifecycle management API. Applications should use `JobRepository`/`JobExplorer`/`JobOperator` for their version to manipulate batch state. Never run SQL `UPDATE BATCH_STEP_EXECUTION` inside a reply-handling flow.
 
-## 15. Mô hình xử lý sự cố: một runbook thống nhất
+## 15. Incident Handling Model: One Unified Runbook
 
-### Kịch bản A — Worker hoàn tất, manager không có reply
+### Scenario A — Worker Finishes, Manager Sees No Reply
 
-1. Xác định hệ thống đang dùng **`RemoteStep` polling** hay **remote partitioning reply aggregation**.
-2. Tra `stepExecutionId` trong metadata DB. Nếu đã `COMPLETED`, kiểm tra exit status và output nghiệp vụ.
-3. Nếu là `RemoteStep` polling, xem manager còn sống, đang trỏ đúng DB và đang poll đúng execution hay không; **không bắt buộc phải có reply**.
-4. Nếu là reply aggregation, kiểm tra outbound adapter worker, reply queue, inbound adapter manager và correlation.
-5. Không gửi lại cùng việc chỉ để có một reply mới trước khi bảo đảm không gây side effect trùng.
+1. Determine whether the system uses **`RemoteStep` polling** or **remote partitioning reply aggregation**.
+2. Look up `stepExecutionId` in the metadata DB. If `COMPLETED`, check exit status and business outputs.
+3. If using `RemoteStep` polling, check whether the manager is alive, pointing to the right DB, and polling the right execution; **a reply is not required**.
+4. If using reply aggregation, inspect the worker outbound adapter, reply queue, manager inbound adapter, and correlation.
+5. Never re-send the same work just to obtain a fresh reply before ensuring no duplicate side effects can occur.
 
-### Kịch bản B — Manager timeout, worker vẫn đang chạy
+### Scenario B — Manager Times Out While Worker Still Runs
 
-1. Xác minh worker instance còn sống và đang xử lý `stepExecutionId` đó.
-2. Xem long-running SQL, API, file I/O và checkpoint latency.
-3. Nếu có giới hạn deadline, stop/drain theo policy; không tạo manager mới điều phối cùng execution trong lúc worker cũ chưa dừng.
-4. Sau khi biết trạng thái cuối, quyết định retry/restart; đối soát các output đã ghi.
+1. Confirm the worker instance is alive and actively processing that `stepExecutionId`.
+2. Inspect long-running SQL, APIs, file I/O, and checkpoint latency.
+3. If a hard deadline applies, stop/drain per policy; never start a new manager coordinating the same execution while the old worker is still running.
+4. Once final state is known, decide on retry/restart and reconcile already-written outputs.
 
-### Kịch bản C — Hai reply cùng `stepExecutionId`
+### Scenario C — Two Replies for the Same `stepExecutionId`
 
-1. Kiểm tra redelivery/retry trong broker, so sánh request/reply message IDs.
-2. Dedupe response theo **execution identity**, không theo worker pod hay timestamp.
-3. Nếu metadata và output hợp lệ, duplicate reply có thể được bỏ qua ở tầng observation/aggregation phù hợp.
-4. Nếu phát hiện hai worker đã cùng chạy một execution, đây là sự cố **concurrent duplicate processing**, phải đối soát business data và bổ sung fencing/idempotency.
+1. Check broker redeliveries/retries and compare request/reply message IDs.
+2. Deduplicate responses by **execution identity**, not worker pod or timestamp.
+3. If metadata and outputs are valid, duplicate replies can be ignored at the appropriate observation/aggregation layer.
+4. If two workers actually ran the same execution, treat it as a **concurrent duplicate processing** incident: reconcile business data and add fencing/idempotency.
 
-### Kịch bản D — Reply của lần chạy cũ đến sau restart
+### Scenario D — Reply from an Old Run Arrives After Restart
 
-1. So sánh `jobExecutionId`/`stepExecutionId` của reply với execution hiện tại.
-2. Bỏ hoặc quarantine stale reply, không cộng vào tập kết quả mới.
-3. Đối soát output của attempt cũ trước khi worker mới xử lý, đặc biệt với side effect ngoài transaction.
-4. Kiểm tra chính sách giữ message cũ trong queue, correlation và cleanup group của aggregator.
+1. Compare the reply's `jobExecutionId`/`stepExecutionId` against the active execution.
+2. Drop or quarantine the stale reply; never add it to the new run's results.
+3. Reconcile outputs from the old attempt before the new worker writes, especially for non-transactional side effects.
+4. Check queue message retention, correlation, and aggregator group cleanup.
 
-### Kịch bản E — Worker báo FAILED nhưng đã ghi một phần dữ liệu
+### Scenario E — Worker Reports `FAILED` After Writing Partial Data
 
-1. Xác định chunk nào đã commit và side effect ngoài transaction nào đã xảy ra.
-2. Đối chiếu `ExecutionContext`, checkpoint và dữ liệu đích.
-3. Khắc phục lỗi gốc (input, DB, quota, network).
-4. Restart đúng `JobInstance` với input/cutoff bất biến, writer idempotent.
-5. Đối soát tập khóa nghiệp vụ sau phục hồi, không chỉ tổng read/write count.
+1. Identify which chunks committed and which external side effects occurred.
+2. Cross-check `ExecutionContext`, checkpoints, and target data.
+3. Fix the root cause (input, DB, quota, network).
+4. Restart the exact `JobInstance` with immutable input/cutoff and idempotent writer.
+5. Reconcile business key sets after recovery, not just total read/write counts.
 
-## 16. Kiểm thử response handling theo fault injection
+## 16. Testing Response Handling with Fault Injection
 
-| Test | Cách gây lỗi | Điều kiện đạt |
+| Test | Fault Injected | Pass Criteria |
 |---|---|---|
-| **Happy path** | Gửi một request hợp lệ, worker hoàn tất | Metadata đúng status/exit, manager tiếp tục flow |
-| **Không có reply queue** | Chạy `RemoteStep` với polling và worker inbound | Manager vẫn hoàn tất khi metadata chính xác |
-| **Worker crash trước commit** | Kill process trong chunk | Transaction rollback/checkpoint phù hợp, restart an toàn |
-| **Worker crash sau commit trước ACK** | Kill trước ACK | Broker redelivery không gây tác động nghiệp vụ trùng |
-| **Reply thất lạc** | Chặn outbound reply với mô hình request/reply | Manager phát hiện thiếu và có quy trình đối soát |
-| **Reply trễ** | Delay reply sau restart/timeout | Không gán reply cũ cho execution mới |
-| **Reply trùng** | Publish hai response cho cùng execution | Aggregator không đếm đôi; dữ liệu vẫn đúng |
-| **Sai correlation** | Đổi stepExecutionId/jobExecutionId | Reply bị từ chối/quarantine |
-| **Metadata DB tạm lỗi** | Ngắt kết nối manager/worker | Timeout/recovery rõ; không tự kết luận thành công |
-| **Worker chạy rất lâu** | Cố ý sleep/call slow API | Có progress metric, timeout và runbook đúng |
-| **Custom ExitStatus** | Worker trả `NO_DATA` hoặc warning | Job flow quyết định đúng theo mapping |
-| **Nhiều partition** | Tạo N partition, một partition FAILED | Manager tổng hợp đúng N execution, không chỉ đếm số message |
-| **Mất manager** | Kill manager khi worker vẫn hoạt động | Không có hai manager cùng dispatch execution; khôi phục/đối soát |
+| **Happy path** | Send valid request, worker completes | Metadata has right status/exit, manager continues flow |
+| **No reply queue** | Run `RemoteStep` with polling and worker inbound only | Manager completes cleanly when metadata updates properly |
+| **Worker crash before commit** | Kill process mid-chunk | Proper transaction rollback/checkpoint, safe restart |
+| **Worker crash after commit before ACK** | Kill right before ACK | Broker redelivery causes no duplicate business side effects |
+| **Lost reply** | Block outbound reply in request/reply model | Manager detects missing outcome and triggers reconciliation |
+| **Late reply** | Delay reply past restart/timeout | Old reply never attached to new execution |
+| **Duplicate reply** | Publish two responses for same execution | Aggregator does not double-count; data stays accurate |
+| **Wrong correlation** | Mutate `stepExecutionId`/`jobExecutionId` | Reply rejected/quarantined |
+| **Transient metadata DB failure** | Disconnect manager/worker briefly | Clear timeout/recovery; never falsely assumes success |
+| **Very slow worker** | Intentionally sleep or call slow API | Progress metrics, timeouts, and runbook behave properly |
+| **Custom `ExitStatus`** | Worker returns `NO_DATA` or warning | Job flow branches accurately per mapping |
+| **Multiple partitions** | Create N partitions, fail one | Manager aggregates all N executions accurately, not just message count |
+| **Manager loss** | Kill manager while worker continues | Two managers never dispatch same execution simultaneously; clean recovery/reconciliation |
 
-Nên chạy integration test bằng **hai process/container thực**, broker và metadata DB riêng biệt khỏi dữ liệu nghiệp vụ. Unit test gọi trực tiếp `handler.handle(request)` không mô phỏng được mất ACK, redelivery hoặc manager polling timeout.
+Run integration tests with **two real processes/containers**, a real broker, and a metadata DB separated from business data. Unit tests calling `handler.handle(request)` directly cannot simulate lost ACKs, redeliveries, or manager polling timeouts.
 
-## 17. Checklist trước production
+## 17. Pre-Production Checklist
 
-- [ ] Đã xác định đang dùng `RemoteStep` 6.x **polling** hay remote partitioning **reply aggregation**.
-- [ ] `StepExecutionRequestHandler` và message converter tương thích Spring Batch/Spring Integration version.
-- [ ] Manager/worker trỏ tới **cùng metadata DB/schema**.
-- [ ] Worker `StepLocator` tìm đúng `stepName` từ request.
-- [ ] `StepExecution` status và exit status được đánh giá độc lập; có mapping business outcome rõ.
-- [ ] Không dùng ACK hoặc reply message như bằng chứng duy nhất để đánh dấu job thành công.
-- [ ] Reply (nếu có) được correlated theo **exact execution identity**, không dùng tên pod.
-- [ ] Reply trùng/trễ/cũ không được đếm hoặc gán sai sau restart.
-- [ ] Timeout từng lớp được cấu hình và có runbook đối soát trước re-dispatch.
-- [ ] Writer/side effect idempotent; khi cần có outbox, deduplication, lease/fencing.
-- [ ] Reader restartable, checkpoint và input/snapshot ổn định cho cùng job instance.
-- [ ] Không có mutable singleton state không an toàn khi tăng concurrency.
-- [ ] Đã đo queue lag, DB pool pending, polling latency, rollback và partition skew.
-- [ ] Có log/metric/cảnh báo theo jobExecutionId/stepExecutionId, không rò secret.
-- [ ] Đã thử worker crash, manager crash, DB outage và duplicate response.
+- [ ] Confirmed whether using `RemoteStep` 6.x **polling** or remote partitioning **reply aggregation**.
+- [ ] `StepExecutionRequestHandler` and message converters match Spring Batch/Spring Integration versions.
+- [ ] Manager/workers point to **the same metadata DB/schema**.
+- [ ] Worker `StepLocator` resolves the exact `stepName` from requests.
+- [ ] `StepExecution` status and exit status are evaluated independently with clear business-outcome mappings.
+- [ ] ACK or reply messages are never used as sole proof to mark a job successful.
+- [ ] Replies (if used) correlate by **exact execution identity**, never by pod name.
+- [ ] Duplicate/late/stale replies are never miscounted or misassigned after restarts.
+- [ ] Per-layer timeouts are configured with a reconciliation runbook before re-dispatching.
+- [ ] Writers/side effects are idempotent; outbox, deduplication, or leases/fencing exist where needed.
+- [ ] Readers are restartable, with stable checkpoints and inputs/snapshots for the same job instance.
+- [ ] No unsafe mutable singleton state when raising concurrency.
+- [ ] Measured queue lag, DB pool pending, polling latency, rollbacks, and partition skew.
+- [ ] Logs/metrics/alerts include `jobExecutionId`/`stepExecutionId` without leaking secrets.
+- [ ] Tested worker crashes, manager crashes, DB outages, and duplicate responses.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài 1 — Vẽ luồng không reply
+### Exercise 1 — Diagramming a No-Reply Flow
 
-Dựng sơ đồ `RemoteStep` manager và worker với `StepExecutionRequestHandler`. Đánh dấu đường request qua broker, đường worker ghi trạng thái vào `JobRepository` và đường manager polling. Giải thích vì sao return từ `handle(...)` chưa phải một reply đã giao qua mạng.
+Draw a `RemoteStep` manager and worker diagram with `StepExecutionRequestHandler`. Trace the request path through the broker, the worker status update into `JobRepository`, and manager polling. Explain why returning from `handle(...)` is not a reply delivered across the network.
 
-### Bài 2 — Phân loại ba kết quả khác nhau
+### Exercise 2 — Classifying Three Distinct Outcomes
 
-Giả sử worker tạo PDF thành công, metadata còn `STARTED` và broker đã ACK message. Kết luận nào manager có thể đưa ra ngay? Đề xuất bước điều tra tiếp theo và cơ chế idempotency để xử lý khi metadata không được cập nhật.
+Suppose a worker generates a PDF successfully, metadata still says `STARTED`, and the broker ACKed the message. What conclusion can the manager draw immediately? Propose the next investigation steps and an idempotency mechanism for when metadata was not updated.
 
-### Bài 3 — Ứng dụng với reply aggregation
+### Exercise 3 — Working with Reply Aggregation
 
-Manager tạo 12 partition; sau một đợt xử lý nhận 11 reply `COMPLETED`, một reply bị trễ và một trong 11 reply bị gửi lặp. Thiết kế cách đối chiếu reply với **12 `StepExecution` kỳ vọng**, không nhầm số message với số partition. Thêm kịch bản reply cũ đến sau restart.
+The manager creates 12 partitions; after one run it receives 11 `COMPLETED` replies—one reply is delayed and one of the 11 arrived twice. Design how to reconcile replies against **the 12 expected `StepExecution`s** without confusing message count with partition count. Add the case where a stale reply arrives after restart.
 
-### Bài 4 — Tính tải polling
+### Exercise 4 — Calculating Polling Load
 
-Có 240 `RemoteStep` đang được manager theo dõi, poll mỗi 3 giây. Ước lượng số lượt poll/giây, sau đó xem điều gì xảy ra khi giảm interval còn 1 giây. Mô tả metric DB phải đo trước khi thay đổi.
+A manager monitors 240 active `RemoteStep`s, polling every 3 seconds. Estimate polls/second, then examine what happens when shrinking the interval to 1 second. Describe which DB metrics to measure before changing it.
 
-### Bài 5 — Fault injection sau commit
+### Exercise 5 — Fault Injection After Commit
 
-Cho worker ghi một bản ghi nghiệp vụ với business key cố định, cập nhật metadata, rồi mất ACK. Broker giao lại request; thiết kế idempotency ở DB và chính sách phân biệt duplicate delivery với execution mới. Kiểm tra cả trường hợp worker cũ chưa thực sự dừng.
+Have a worker write a business record with a fixed business key, update metadata, and drop its ACK. The broker redelivers the request; design DB idempotency and a policy distinguishing duplicate delivery from a new execution. Test the case where the old worker has not fully stopped.
 
-### Bài 6 — Lập runbook theo trạng thái
+### Exercise 6 — Status-Driven Runbook
 
-Viết quy trình xử lý cho bốn trường hợp: `COMPLETED` nhưng không có reply; `STARTED` và worker còn sống; `FAILED` sau vài chunk commit; `UNKNOWN` vì metadata DB mất kết nối. Mỗi trường hợp nêu rõ dữ liệu cần kiểm tra và hành động nguy hiểm cần tránh.
+Write handling procedures for four cases: `COMPLETED` with no reply; `STARTED` with worker still alive; `FAILED` after committing several chunks; `UNKNOWN` due to metadata DB disconnect. Specify exact data to inspect and dangerous actions to avoid in each case.
 
-**Câu hỏi tự kiểm tra:** Vì sao `RemoteStep` không bắt buộc reply queue? `StepExecutionRequestHandler.handle` trả gì và điều đó có phải một broker message không? `BatchStatus` khác `ExitStatus` thế nào? Tại sao reply `COMPLETED` của attempt trước không thể dùng cho execution mới? Vì sao ACK rồi mà output vẫn có thể chưa nhất quán? Khi nào phải chuyển từ kiểm tra status sang đối soát nghiệp vụ?
+**Self-check questions:** Why does `RemoteStep` not mandate a reply queue? What does `StepExecutionRequestHandler.handle` return, and is that automatically a broker message? How does `BatchStatus` differ from `ExitStatus`? Why can't a `COMPLETED` reply from a previous attempt be applied to a new execution? Why can output still be inconsistent even after an ACK? When must you move from checking status to business reconciliation?
 
-## 19. Tổng kết
+## 19. Summary
 
-Xử lý **response của remote worker** trong Spring Batch không phải chỉ là nhận một message có chữ “success”. Cần phân biệt **return của `StepExecutionRequestHandler`, reply/ACK ở middleware, metadata `StepExecution` và tác động nghiệp vụ**. Trong **`RemoteStep` của Spring Batch 6.x**, manager có thể xác định kết quả bằng **polling `JobRepository`** mà không cần reply queue riêng; còn remote partitioning có thể dùng **reply aggregation** để tổng hợp nhiều partition execution.
+Handling **remote worker responses** in Spring Batch is not merely receiving a message containing the word "success". Distinguish **`StepExecutionRequestHandler` return values, middleware replies/ACKs, `StepExecution` metadata, and business side effects**. In **`RemoteStep` in Spring Batch 6.x**, the manager can determine results by **polling `JobRepository`** without a dedicated reply queue; remote partitioning can use **reply aggregation** to combine multiple partition executions.
 
-Thiết kế vận hành bền vững phải gắn kết **correlation chính xác, xử lý reply trễ/trùng/thất lạc, timeout có giới hạn, restart cùng job instance, idempotency và quan sát tài nguyên thực tế**. Chỉ khi metadata, workflow và dữ liệu nghiệp vụ nhất quán, hệ thống mới có căn cứ chắc chắn để công bố một remote step đã thành công.
+Resilient operations must tie together **accurate correlation, handling late/duplicate/lost replies, bounded timeouts, same-instance restarts, idempotency, and real resource observability**. Only when metadata, workflow, and business data align does the system have solid grounds to declare a remote step successful.

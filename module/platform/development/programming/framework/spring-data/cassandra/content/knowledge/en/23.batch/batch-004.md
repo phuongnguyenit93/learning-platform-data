@@ -1,99 +1,99 @@
-# Tính nguyên tử của việc ghi và phạm vi cô lập quan sát
+# Write Atomicity and Isolation of Visibility
 
-Khi một ứng dụng **Spring Data Cassandra** phải sửa nhiều giá trị cùng lúc, ta dễ nghĩ: “Đưa tất cả `INSERT`, `UPDATE` và `DELETE` vào một `BATCH` là đã có transaction”. Cách hiểu này nguy hiểm, đặc biệt trong hệ thống phân tán lưu dữ liệu ở nhiều **partition**, trên nhiều **replica**, với các lượt đọc có **consistency level** khác nhau.
+When a **Spring Data Cassandra** application has to modify multiple values at once, it is tempting to think: "Putting all `INSERT`, `UPDATE`, and `DELETE` statements into a `BATCH` gives me a transaction." That assumption is dangerous, especially in a distributed system storing data across multiple **partitions**, on multiple **replicas**, with reads using varying **consistency levels**.
 
-Cassandra có hai khái niệm cần tách bạch:
+Cassandra separates two distinct concepts:
 
-- **Tính nguyên tử khi ghi (atomicity)**: một nhóm mutation được thực hiện theo một đơn vị bảo đảm phù hợp với loại batch; với **LOGGED batch** trải nhiều partition, trọng tâm là **cuối cùng các mutation sẽ được hoàn tất nhờ batchlog**, không phải mọi nơi cùng nhìn thấy chúng ngay một thời điểm.
-- **Phạm vi cô lập quan sát (isolation/visibility)**: một lần đọc có thể nhìn thấy **một phần** của batch hay không. Cassandra bảo đảm cô lập các mutation trong batch **thuộc cùng một partition**; không cung cấp snapshot cô lập **xuyên nhiều partition** chỉ vì có `BEGIN BATCH`.
+- **Write atomicity**: a group of mutations is executed under a guarantee unit matching the batch type; for a **LOGGED batch** spanning multiple partitions, the focus is that **mutations will eventually be completed via the batchlog**, not that everyone observes them simultaneously at one instant.
+- **Isolation of visibility**: whether a read can see **part** of a batch. Cassandra guarantees isolation for batch mutations **belonging to the same partition**; it does **not** provide snapshot isolation **across multiple partitions** merely because `BEGIN BATCH` is used.
 
-Đây là nội dung của chương **Batch** trong module **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra qua entity mapping, repository, `CassandraTemplate`, CQL; thiết kế bảng theo truy vấn, hiểu partition key, consistency và paging để làm việc đúng với mô hình phân tán.
+This is part of the **Batch** chapter in the **SPRING_DATA_CASSANDRA** module: accessing Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL; designing tables around queries, and understanding partition keys, consistency, and paging to work properly with a distributed model.
 
-Bài sẽ dùng cùng một bộ dữ liệu đơn hàng để chứng minh **một partition khác với hai partition**, đối chiếu `LOGGED`/`UNLOGGED`, rồi viết code Spring Data Cassandra và Java driver. Các API Java lấy **Spring Data Cassandra 4.5.x**, **Java driver 4.19** và Java 17 làm mốc. Semantics CQL tập trung vào Cassandra 4.x/5.0; các tính năng transaction mới hoặc extension của nhà cung cấp không được tự suy ra là thuộc `BATCH` thông thường.
+This lesson uses the same order dataset to prove **one partition differs from two partitions**, contrasts `LOGGED`/`UNLOGGED`, and walks through Spring Data Cassandra and Java Driver code. Java APIs target **Spring Data Cassandra 4.5.x**, **Java driver 4.19**, and Java 17 as baselines. CQL semantics focus on Cassandra 4.x/5.0; newer transaction features or vendor extensions must not be assumed to belong to standard `BATCH`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng **atomicity**, **isolation**, **consistency** và **durability** — bốn khái niệm liên quan nhưng không đồng nhất.
-2. Phân biệt **single-partition batch** và **multi-partition batch** dựa trên **primary key thực của từng bảng**.
-3. Dự đoán điều một reader có thể thấy khi **LOGGED batch trải hai partition đang được áp dụng**.
-4. Mô tả lý do Cassandra dùng **batchlog** và vì sao batchlog không tạo **isolation đa partition**.
-5. Giải thích khi nào **UNLOGGED batch** vẫn phù hợp và khi nào nó có nguy cơ **chỉ áp dụng một phần**.
-6. Dùng CQL `BEGIN BATCH ... APPLY BATCH` để xây dựng ví dụ đúng partition.
-7. Gửi batch qua `CassandraTemplate.batchOps()` và `BatchStatement` của Java driver; không nhầm `execute()` với thao tác thêm mutation.
-8. Nhận biết giới hạn của **`@Version`**, **LWT**, **write timestamp**, **TTL** và **retry** đối với batch.
-9. Thiết kế bài kiểm thử cho **trạng thái cuối** và **phạm vi quan sát**, biết giới hạn của stress test.
-10. Chọn một read model hoặc transaction/workflow khác khi nghiệp vụ cần **đọc nhất quán xuyên nhiều partition**.
+1. Accurately explain **atomicity**, **isolation**, **consistency**, and **durability** — four related yet non-identical concepts.
+2. Distinguish a **single-partition batch** from a **multi-partition batch** based on each table's **actual primary key**.
+3. Predict what a reader can observe while a **LOGGED batch spanning two partitions is being applied**.
+4. Describe why Cassandra uses a **batchlog** and why the batchlog does not create **multi-partition isolation**.
+5. Explain when an **UNLOGGED batch** is still appropriate and when it risks **partial application**.
+6. Use CQL `BEGIN BATCH ... APPLY BATCH` to construct partition-accurate examples.
+7. Send batches via `CassandraTemplate.batchOps()` and Java Driver's `BatchStatement`, without confusing `execute()` with adding mutations.
+8. Recognize the limits of **`@Version`**, **LWT**, **write timestamps**, **TTL**, and **retries** with batches.
+9. Design tests for **final state** and **visibility scope**, understanding the limits of stress tests.
+10. Choose an alternative read model or transaction/workflow when business logic requires **consistent reads across multiple partitions**.
 
-## 2. Bốn khái niệm thường bị đánh đồng
+## 2. Four Concepts Commonly Conflated
 
-| Khái niệm | Câu hỏi mà nó trả lời | Với Cassandra BATCH |
+| Concept | Question It Answers | With Cassandra BATCH |
 |---|---|---|
-| **Atomicity** | Một nhóm mutation có được hoàn tất cùng nhau theo loại bảo đảm nào? | Trong một partition có bảo đảm atomic; LOGGED nhiều partition dùng batchlog để thúc đẩy hoàn tất toàn bộ về sau |
-| **Isolation** | Reader có thấy kết quả **một phần** của nhóm ghi không? | Có cô lập **trong cùng partition**; không có snapshot cô lập xuyên partition |
-| **Consistency level** | Bao nhiêu replica phải phản hồi hoặc tham gia để đạt một mức consistency? | `ONE`, `LOCAL_QUORUM`... không đổi phạm vi isolation của `BATCH` |
-| **Durability** | Dữ liệu được ghi/ghi nhận và phục hồi theo cơ chế lưu trữ ra sao? | Liên quan commit log, replica, batchlog, failure recovery; không đồng nghĩa “reader ở mọi nơi lập tức thấy dữ liệu” |
+| **Atomicity** | Under what guarantee unit are a group of mutations completed together? | Within one partition there is an atomic guarantee; multi-partition LOGGED uses the batchlog to drive eventual completion |
+| **Isolation** | Can a reader see a **partial** result of the write group? | Isolated **within the same partition**; no cross-partition snapshot isolation |
+| **Consistency level** | How many replicas must respond or participate to achieve a consistency level? | `ONE`, `LOCAL_QUORUM`, etc. do not expand `BATCH` isolation scope |
+| **Durability** | How is data written/recorded and recovered by storage? | Involves commit log, replicas, batchlog, failure recovery; does not mean "readers everywhere immediately see the data" |
 
-### 2.1. “Atomic” có hai cách dùng dễ nhầm
+### 2.1. "Atomic" Has Two Easily Confused Meanings
 
-Trong tài liệu Cassandra, một **LOGGED multi-partition batch** thường được gọi là **atomic** theo nghĩa:
+In Cassandra documentation, a **LOGGED multi-partition batch** is often described as **atomic** in the sense that:
 
-> Nếu một phần mutation của logged batch được thực hiện, cơ chế batchlog giúp các phần còn lại cuối cùng cũng được thực hiện.
+> If part of a logged batch's mutations are executed, the batchlog mechanism ensures the remaining parts are eventually executed as well.
 
-Đây là bảo đảm **eventual completion** dưới giả định cluster có thể phục hồi/tiếp tục xử lý. Nó **không** đồng nghĩa việc tất cả partition đổi trạng thái **đúng một thời điểm chung** như một snapshot ACID duy nhất mà reader có thể đọc trên mọi bảng.
+This is an **eventual completion** guarantee assuming the cluster can recover/continue processing. It does **not** mean all partitions change state at **one exact shared instant** like a single ACID snapshot that readers can observe across all tables.
 
-Vì vậy, khi trao đổi về thiết kế, hãy nói rõ:
+Therefore, in design discussions, state clearly:
 
-- **Atomic trong một partition**: reader truy vấn partition đó không thấy một nửa của cùng batch.
-- **Atomic completion của LOGGED batch đa partition**: server có cơ chế hoàn tất những mutation còn thiếu.
-- **Không có cross-partition isolation**: một reader đọc từng partition có thể quan sát trạng thái chưa đồng bộ ở giữa.
+- **Atomic within one partition**: a reader querying that partition does not see half of the same batch.
+- **Atomic completion of a multi-partition LOGGED batch**: the server has a mechanism to complete missing mutations.
+- **No cross-partition isolation**: a reader querying partitions individually can observe an out-of-sync intermediate state.
 
-Sự phân biệt này phù hợp cả tài liệu CQL của Apache Cassandra và JavaDoc `CassandraBatchOperations` của Spring Data. Không nên dùng một câu ngắn “batch luôn all-or-nothing” để kết luận mọi tính chất giao dịch.
+This distinction aligns with both Apache Cassandra's CQL documentation and Spring Data's `CassandraBatchOperations` Javadoc. Never use a blanket phrase like "batches are always all-or-nothing" to summarize all transactional properties.
 
-### 2.2. “Isolation” cũng có phạm vi
+### 2.2. "Isolation" Also Has a Scope
 
-Giả sử bảng có partition `order_id = X`, gồm ba dòng hàng. Một batch sửa cả ba dòng. **Một query đọc partition X** được bảo vệ khỏi việc nhìn một tổ hợp trung gian do chính batch đó tạo ra.
+Suppose a table has partition `order_id = X` containing three order lines. A batch modifies all three lines. **A single query reading partition X** is protected from seeing a partial intermediate combination produced by that batch.
 
-Nhưng nếu ứng dụng thực hiện:
+However, if the application executes:
 
 ```text
-SELECT line A ... ;    // Lượt đọc thứ nhất
-... batch được áp dụng ở giữa ...
-SELECT line B ... ;    // Lượt đọc thứ hai
+SELECT line A ... ;    // First read
+... batch is applied in between ...
+SELECT line B ... ;    // Second read
 ```
 
-hai lượt đọc **không hình thành một read transaction** và có thể thấy dữ liệu ở hai thời điểm khác nhau. Cô lập ở đây **không** bao gồm mọi chuỗi nhiều `SELECT` trong ứng dụng.
+the two reads **do not form a read transaction** and can observe data from two different points in time. Isolation here does **not** span a sequence of multiple `SELECT` statements in the application.
 
-### 2.3. Sơ đồ phạm vi
+### 2.3. Scope Diagram
 
 ```mermaid
 flowchart TD
-    B["BATCH có ba mutation"] --> P{"Chúng có cùng table-partition?"}
-    P -->|"Có"| S["Single partition"]
-    S --> V["Atomicity + isolation trong partition"]
-    P -->|"Không"| M["Nhiều table-partition"]
-    M --> T{"Loại batch?"}
-    T -->|"LOGGED"| L["Batchlog hỗ trợ eventual completion"]
-    T -->|"UNLOGGED"| U["Không batchlog; có thể chỉ áp dụng một phần khi lỗi"]
-    L --> N["Không isolation xuyên partition"]
+    B["BATCH with three mutations"] --> P{"Same table-partition?"}
+    P -->|"Yes"| S["Single partition"]
+    S --> V["Atomicity + isolation within partition"]
+    P -->|"No"| M["Multiple table-partitions"]
+    M --> T{"Batch type?"}
+    T -->|"LOGGED"| L["Batchlog aids eventual completion"]
+    T -->|"UNLOGGED"| U["No batchlog; may apply partially on failure"]
+    L --> N["No cross-partition isolation"]
     U --> N
 ```
 
-**Table-partition** nghĩa là một partition **trong một bảng cụ thể**. Hai bảng có cùng giá trị `order_id` không thể mặc định là cùng một partition chỉ vì UUID giống nhau.
+**Table-partition** means a partition **within one specific table**. Two tables sharing the same `order_id` value cannot be assumed to be the same partition just because the UUID matches.
 
-## 3. Partition key quyết định ranh giới cô lập
+## 3. The Partition Key Defines the Isolation Boundary
 
-Cassandra tổ chức dữ liệu theo:
+Cassandra organizes data by:
 
-- **Partition key**: xác định partition logic và token placement.
-- **Clustering columns**: sắp xếp, định danh row **bên trong partition**.
-- **Regular columns**: giá trị của row, không tự làm thay đổi partition.
-- **Replication**: một partition có thể có bản sao trên nhiều node; đó là **nhiều replica của cùng partition**, không phải nhiều partition khác nhau.
+- **Partition key**: determines logical partition and token placement.
+- **Clustering columns**: sort and identify rows **inside the partition**.
+- **Regular columns**: row values; they do not alter the partition.
+- **Replication**: one partition may have copies on multiple nodes; those are **multiple replicas of the same partition**, not different partitions.
 
-### 3.1. Một partition với nhiều row
+### 3.1. One Partition with Multiple Rows
 
-Ví dụ bảng:
+Example table:
 
 ```sql
 CREATE TABLE order_lines_by_order (
@@ -106,22 +106,22 @@ CREATE TABLE order_lines_by_order (
 );
 ```
 
-Ở đây:
+Here:
 
-- `order_id` là partition key.
-- `line_id` là clustering column.
-- Ba dòng có cùng `order_id` nhưng khác `line_id` vẫn nằm trong **một partition**.
-- Một `BATCH` sửa ba dòng này có phạm vi cô lập **trong partition order đó**.
+- `order_id` is the partition key.
+- `line_id` is the clustering column.
+- Three rows with the same `order_id` and different `line_id` values still reside in **one partition**.
+- A `BATCH` modifying these three rows is isolated **within that order's partition**.
 
-### 3.2. Hai partition trong cùng bảng
+### 3.2. Two Partitions in the Same Table
 
-Nếu hai row có `order_id = X` và `order_id = Y`, chúng là **hai partition** khác nhau, dù cùng bảng `order_lines_by_order`.
+If two rows have `order_id = X` and `order_id = Y`, they are **two different partitions**, even in the same `order_lines_by_order` table.
 
-Một batch sửa X và Y không được gọi là single-partition batch. Phạm vi bảo đảm phải được đánh giá theo loại `LOGGED` hoặc `UNLOGGED` và không có cross-partition isolation.
+A batch modifying X and Y must not be called a single-partition batch. Guarantees must be evaluated by `LOGGED` or `UNLOGGED` type, with no cross-partition isolation.
 
-### 3.3. Hai bảng cũng không tự thành một partition
+### 3.3. Two Tables Do Not Form One Partition Either
 
-Giả sử:
+Suppose:
 
 ```text
 orders_by_id:
@@ -131,17 +131,17 @@ orders_by_customer_month:
   PRIMARY KEY ((customer_id, order_month), created_at, order_id)
 ```
 
-Một thao tác cập nhật `orders_by_id` và một thao tác cập nhật `orders_by_customer_month` là mutation ở **hai table-partition riêng**, dù cả hai mô tả **cùng một đơn hàng**. Đây là tình huống rất phổ biến trong Cassandra vì hệ thống thường **phi chuẩn hóa thành nhiều bảng đọc** theo access pattern.
+An operation updating `orders_by_id` and an operation updating `orders_by_customer_month` mutate **two separate table-partitions**, even though both describe the **same order**. This is very common in Cassandra because systems typically **denormalize into multiple read tables** per access pattern.
 
-### 3.4. Consistency không phải partition key
+### 3.4. Consistency Is Not a Partition Key
 
-Một client có thể đọc `LOCAL_QUORUM` trên partition X, rồi đọc `LOCAL_QUORUM` trên partition Y. **Hai câu SELECT vẫn không có snapshot chung.** Chọn consistency cao hơn có thể giúp từng lần đọc đáp ứng yêu cầu replica, nhưng không tự tạo transaction xuyên hai partition.
+A client can read at `LOCAL_QUORUM` on partition X, then read at `LOCAL_QUORUM` on partition Y. **The two SELECT statements still do not share a snapshot.** Choosing a higher consistency helps each individual read meet replica requirements, but does not create a transaction across two partitions.
 
-## 4. Chuẩn bị keyspace và dữ liệu thực hành
+## 4. Preparing Keyspace and Practice Data
 
-Chúng ta dùng một keyspace/bảng dành riêng cho ví dụ. Hãy chạy ở `cqlsh` của **Cassandra test cluster**, không sử dụng môi trường production.
+We will use a dedicated keyspace/table for examples. Run these in `cqlsh` on a **Cassandra test cluster**, never in production.
 
-### 4.1. Keyspace cho một node lab
+### 4.1. Keyspace for a Single-Node Lab
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS sdc_batch_visibility_lab
@@ -160,9 +160,9 @@ CREATE TABLE IF NOT EXISTS sdc_batch_visibility_lab.order_lines_by_order (
 );
 ```
 
-`SimpleStrategy` với replication factor 1 chỉ để đơn giản hóa lab. Một cluster production thường sử dụng `NetworkTopologyStrategy`, RF và consistency theo topology; **bảo đảm isolation của batch không đồng nghĩa RF=1 là an toàn**.
+`SimpleStrategy` with replication factor 1 is only to simplify the lab. A production cluster normally uses `NetworkTopologyStrategy`, topology-appropriate RF, and consistency; **batch isolation guarantees do not mean RF=1 is safe**.
 
-### 4.2. Nạp ba dòng cho cùng một đơn
+### 4.2. Seed Three Rows for the Same Order
 
 ```sql
 INSERT INTO sdc_batch_visibility_lab.order_lines_by_order
@@ -190,7 +190,7 @@ VALUES (
 );
 ```
 
-Kiểm tra:
+Verify:
 
 ```sql
 SELECT order_id, line_id, sku, quantity, line_status
@@ -198,17 +198,17 @@ FROM sdc_batch_visibility_lab.order_lines_by_order
 WHERE order_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Giả định không có mutation khác trên cùng UUID, query này trả **ba row PENDING**, lần lượt có quantity 1, 2, 3. Cassandra sắp xếp theo clustering `line_id`, không theo thứ tự các câu INSERT thực thi.
+Assuming no other mutations on the same UUIDs, this query returns **three PENDING rows** with quantities 1, 2, and 3 respectively. Cassandra orders by clustering column `line_id`, not by the execution order of INSERTs.
 
-### 4.3. Không thay đổi partition key trong bài
+### 4.3. Keep the Partition Key Constant in This Exercise
 
-Các ví dụ bên dưới luôn ghi cùng `order_id` và dùng `line_id` khác nhau. Nếu bạn thay `order_id` ở **một** câu UPDATE/DELETE, ví dụ sẽ lập tức trở thành **multi-partition batch**; không thể giữ kết luận về single-partition isolation.
+The examples below always use the same `order_id` and vary `line_id`. If you change `order_id` in **one** UPDATE/DELETE statement, the example immediately becomes a **multi-partition batch**; single-partition isolation conclusions no longer hold.
 
-## 5. CQL: single-partition batch và điều một reader quan sát
+## 5. CQL: Single-Partition Batch and What a Reader Observes
 
-### 5.1. Cập nhật ba dòng bằng một batch
+### 5.1. Updating Three Rows in One Batch
 
-Giả sử cần chuyển tất cả dòng của đơn sang `RESERVED` và cập nhật số lượng:
+Suppose all lines of the order must move to `RESERVED` with updated quantities:
 
 ```sql
 BEGIN UNLOGGED BATCH
@@ -234,9 +234,9 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ```
 
-Đây là **một batch chỉ tác động một table-partition**. `UNLOGGED` được chọn có chủ đích: không cần distributed batchlog khi các mutation chỉ thuộc cùng partition, và vẫn có tính chất atomic/isolation ở phạm vi đó.
+This is **a batch affecting only one table-partition**. `UNLOGGED` is chosen deliberately: no distributed batchlog is needed when mutations belong to the same partition, and partition-level atomicity/isolation still applies.
 
-### 5.2. Một truy vấn đọc toàn partition
+### 5.2. One Query Reading the Entire Partition
 
 ```sql
 SELECT line_id, sku, quantity, line_status
@@ -244,7 +244,7 @@ FROM sdc_batch_visibility_lab.order_lines_by_order
 WHERE order_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Nếu có một reader chạy **một lần SELECT trên cùng partition** trong lúc batch được áp dụng, bảo đảm single-partition isolation có nghĩa reader không được nhìn một **tổ hợp chỉ do batch đang áp dụng dở** như:
+If a reader runs **one SELECT on the same partition** while the batch is being applied, single-partition isolation means the reader must not see a **partial combination caused purely by this batch being halfway applied**, such as:
 
 ```text
 SKU-A: RESERVED, quantity=4
@@ -252,67 +252,67 @@ SKU-B: PENDING,  quantity=2
 SKU-C: PENDING,  quantity=3
 ```
 
-Reader có thể nhìn **phiên bản trước** hoặc **phiên bản sau** của nhóm mutation, tùy thời điểm đọc và trạng thái replica phù hợp với consistency của truy vấn. Đó là phạm vi cam kết; không phải mọi lượt đọc ở mọi node đều tức thời thấy phiên bản mới.
+The reader may observe either the **before** version or the **after** version of the mutation group, depending on read timing and replica state per the query's consistency. That is the scope of the guarantee; not every read on every node sees the new version instantaneously.
 
-**Cần nói chính xác:** ta đang xét một query đọc **cùng partition** và giả định không có writer khác đụng vào các cell đó. Nếu có mutation độc lập cạnh tranh, TTL hết hạn hoặc giá trị bị LWW che khuất, trạng thái nhìn thấy có thể khác hai bảng “trước/sau” lý tưởng; không được gán mọi khác biệt cho isolation failure.
+**To be precise:** we are considering a query reading the **same partition** and assuming no other concurrent writer touches those cells. If there are competing independent mutations, expiring TTLs, or values shadowed by LWW, observed states may differ from the idealized before/after table; do not blame every difference on an isolation failure.
 
-### 5.3. Minh họa hai trạng thái được phép trong ví dụ không cạnh tranh
+### 5.3. Two Allowed States in an Uncontended Example
 
-| Trước khi batch được áp dụng | Sau khi batch được áp dụng |
+| Before Batch Applied | After Batch Applied |
 |---|---|
 | `SKU-A: PENDING, 1` | `SKU-A: RESERVED, 4` |
 | `SKU-B: PENDING, 2` | `SKU-B: RESERVED, 5` |
 | `SKU-C: PENDING, 3` | `SKU-C: RESERVED, 6` |
 
-Bảo đảm không có “trạng thái trung gian của chính batch” cho một lần đọc partition phù hợp. Điều này **khác** chuyện ứng dụng đọc nhiều lần qua nhiều request.
+There is no "intermediate state of the batch itself" for a single conforming partition read. This is **different** from an application performing multiple reads across requests.
 
-### 5.4. Hai SELECT tách rời vẫn có thể thấy hai thời điểm
+### 5.4. Two Separate SELECTs Can Still Observe Two Points in Time
 
-Ví dụ:
+Example:
 
 ```text
-T1: SELECT dòng A -> PENDING
-T2: Writer thực thi batch và hoàn tất
-T3: SELECT dòng B -> RESERVED
+T1: SELECT line A -> PENDING
+T2: Writer executes batch and completes
+T3: SELECT line B -> RESERVED
 ```
 
-Đây **không phải vi phạm** single-partition isolation vì T1 và T3 là **hai lần đọc riêng**, ở hai thời điểm khác nhau. Cassandra không biến chúng thành một snapshot transaction chỉ vì cùng một HTTP request.
+This is **not a violation** of single-partition isolation because T1 and T3 are **two separate reads** at two different moments. Cassandra does not merge them into one snapshot transaction merely because they run in the same HTTP request.
 
-Nếu nghiệp vụ cần hiển thị một danh sách dòng hàng nhất quán tại **một thời điểm quan sát logic**, ưu tiên đọc **cả partition bằng một query phù hợp**, thay vì N lần `findById(lineId)` rồi ghép trong Java.
+If the business needs to display a consistent list of order lines at **one logical observation point**, prefer reading the **whole partition with a single appropriate query**, rather than N calls to `findById(lineId)` stitched together in Java.
 
-### 5.5. Đọc một partition khác không nằm trong bảo đảm này
+### 5.5. Reading Another Partition Is Outside This Guarantee
 
-Khi batch sửa `order_id = X`, reader của `order_id = Y` là một partition khác. Cô lập của X không ngụ ý có quan hệ thời gian/snapshot giữa X và Y, dù `ORDER BY` hoặc thứ tự các CQL statement có trông liên tiếp.
+When a batch updates `order_id = X`, a reader of `order_id = Y` reads a different partition. Isolation on X implies no temporal/snapshot relationship between X and Y, even if `ORDER BY` or CQL statement order makes them look consecutive.
 
-## 6. LOGGED so với UNLOGGED: điều gì thực sự thay đổi?
+## 6. LOGGED vs. UNLOGGED: What Actually Changes?
 
-| Loại | Cùng một table-partition | Nhiều table-partition | Về quan sát |
+| Type | Single Table-Partition | Multiple Table-Partitions | Visibility |
 |---|---|---|---|
-| **LOGGED** | Có atomicity và isolation; Cassandra có thể tối ưu thành unlogged internally | **Batchlog** giúp eventual completion những mutation chưa áp dụng | Không có isolation đa partition |
-| **UNLOGGED** | Có atomicity/isolation trong partition | **Không** có batchlog; khi lỗi có thể chỉ áp dụng một phần | Không có isolation đa partition |
-| **COUNTER** | Dành riêng mutation counter, semantics đặc biệt | Có ràng buộc và nguy cơ retry/overcount riêng | Không dùng như batch regular hay transaction toàn hệ thống |
+| **LOGGED** | Has atomicity and isolation; Cassandra may optimize internally to unlogged | **Batchlog** aids eventual completion of unapplied mutations | No multi-partition isolation |
+| **UNLOGGED** | Has partition-scoped atomicity/isolation | **No** batchlog; on error may apply only partially | No multi-partition isolation |
+| **COUNTER** | Dedicated to counter mutations, special semantics | Has specific constraints and retry/overcount risks | Do not use like a regular batch or cluster-wide transaction |
 
-### 6.1. LOGGED batch làm gì?
+### 6.1. What Does a LOGGED Batch Do?
 
-Cassandra ghi thông tin cần thiết vào **distributed batchlog**, rồi gửi mutation tới các replica tương ứng. Khi có sự cố giữa chừng, batchlog hỗ trợ replay các mutation còn thiếu. Vì vậy LOGGED batch được dùng khi **một số ít write trên nhiều table-partition** thực sự cần bảo đảm eventual completion cùng nhóm.
+Cassandra writes required metadata to the **distributed batchlog**, then dispatches mutations to the respective replicas. If a failure occurs midway, the batchlog helps replay missing mutations. Thus LOGGED batches are used when **a small number of writes across multiple table-partitions** genuinely need group eventual-completion guarantees.
 
-Nhưng batchlog không:
+However, the batchlog does not:
 
-- Đặt tất cả row của nhiều bảng vào cùng một partition.
-- Tạo một **điểm commit/snapshot chung** cho mọi reader.
-- Cho phép ứng dụng **ROLLBACK** một batch đã hoàn thành.
-- Đảm bảo một request đã timeout chắc chắn chưa được áp dụng.
-- Chuyển các thao tác read-before-write thành transaction ACID.
+- Place rows from multiple tables into the same partition.
+- Create a **shared commit/snapshot point** for all readers.
+- Allow the application to **ROLLBACK** a completed batch.
+- Guarantee that a timed-out request has definitely not been applied.
+- Turn read-before-write operations into ACID transactions.
 
-### 6.2. Single-partition LOGGED được tối ưu
+### 6.2. Single-Partition LOGGED Is Optimized
 
-Tài liệu CQL mô tả LOGGED batch chỉ tác động một partition có thể được server chuyển thành **UNLOGGED** nội bộ. Mục đích là tránh batchlog không cần thiết trong trường hợp partition đã cung cấp atomicity/isolation.
+CQL documentation notes that a LOGGED batch touching only one partition can be converted internally by the server to **UNLOGGED**. The goal is avoiding unnecessary batchlog overhead when the partition itself already provides atomicity/isolation.
 
-Điều đó **không** có nghĩa `UNLOGGED` trên **nhiều partition** được bảo đảm như single-partition. Điểm phân biệt vẫn là **tập partition thực tế** mà batch chạm tới.
+That does **not** mean `UNLOGGED` across **multiple partitions** gets single-partition guarantees. The dividing line remains the **actual set of partitions** touched by the batch.
 
-### 6.3. UNLOGGED nhiều partition có thể áp dụng dở
+### 6.3. Multi-Partition UNLOGGED Can Partially Apply
 
-Giả sử một UNLOGGED batch chứa:
+Suppose an UNLOGGED batch contains:
 
 ```text
 Mutation A -> partition X
@@ -320,24 +320,24 @@ Mutation B -> partition Y
 Mutation C -> partition Z
 ```
 
-Coordinator gửi được A và B, nhưng xảy ra lỗi trước khi C được ghi. Vì **không có batchlog**, Cassandra không cung cấp bảo đảm cùng hoàn tất như LOGGED batch nhiều partition. Kết quả có thể là **A và B mới, C cũ** sau lỗi.
+The coordinator dispatches A and B, then hits an error before C is written. Because there is **no batchlog**, Cassandra provides no group-completion guarantee like a multi-partition LOGGED batch. The outcome after failure can be **new A and B, stale C**.
 
-**Không xem UNLOGGED như tùy chọn “LOGGED nhưng nhanh hơn, bảo đảm giống hệt”**. Nó phù hợp khi cùng partition hoặc khi ứng dụng tự chấp nhận/giải quyết một phần thất bại của các mutation độc lập.
+**Do not treat UNLOGGED as "LOGGED but faster with identical guarantees".** It fits same-partition batches or cases where the application tolerates/handles partial failure of independent mutations.
 
-### 6.4. Atomicity khác “người dùng nhận HTTP 200”
+### 6.4. Atomicity Differs From "User Receives HTTP 200"
 
-Một LOGGED batch có thể được coordinator tiếp nhận, rồi response bị mất và client thấy timeout. Mutation có thể đang tiếp tục được áp dụng nhờ batchlog. “Có HTTP response” là một mốc quan sát **trên đường client**, không phải định nghĩa atomicity của storage.
+A LOGGED batch may be accepted by the coordinator, then the response is lost and the client times out. Mutations may still be applied via the batchlog. "Receiving an HTTP response" is a **client-side observation milestone**, not the definition of storage atomicity.
 
-## 7. Tình huống multi-partition: hai bảng đọc của cùng một đơn
+## 7. Multi-Partition Scenario: Two Read Tables for the Same Order
 
-Trong Cassandra, một đơn hàng có thể được ghi vào:
+In Cassandra, an order might be written to:
 
-1. `orders_by_id` — tra cứu theo ID.
-2. `orders_by_customer_month` — hiển thị lịch sử khách hàng theo tháng.
+1. `orders_by_id` — lookup by ID.
+2. `orders_by_customer_month` — customer order history by month.
 
-Hai bảng có **partition key khác nhau**, nên một logged batch cập nhật cả hai **không có isolation xuyên bảng**.
+The two tables have **different partition keys**, so a logged batch updating both **has no cross-table isolation**.
 
-### 7.1. Tạo hai bảng
+### 7.1. Creating Both Tables
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_batch_visibility_lab.orders_by_id (
@@ -360,7 +360,7 @@ CREATE TABLE IF NOT EXISTS sdc_batch_visibility_lab.orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Lược đồ thứ hai hướng tới query:
+The second schema targets the query:
 
 ```sql
 SELECT created_at, order_id, status
@@ -369,9 +369,9 @@ WHERE customer_id = 22222222-2222-2222-2222-222222222222
   AND order_month = '2026-11';
 ```
 
-Đường đọc này biết đủ composite partition key; không cần `ALLOW FILTERING`.
+This read path specifies the full composite partition key; `ALLOW FILTERING` is not needed.
 
-### 7.2. Seed trạng thái CREATED ở hai bảng
+### 7.2. Seed CREATED State in Both Tables
 
 ```sql
 INSERT INTO sdc_batch_visibility_lab.orders_by_id
@@ -393,9 +393,9 @@ VALUES (
 );
 ```
 
-Ta có một order có **hai bản sao để đọc theo hai access pattern**. Trách nhiệm giữ các read model đồng bộ thuộc ứng dụng.
+We now have one order with **two copies for reading via two access patterns**. Keeping the read models in sync is the application's responsibility.
 
-### 7.3. LOGGED batch cập nhật cả hai
+### 7.3. LOGGED Batch Updating Both
 
 ```sql
 BEGIN BATCH
@@ -414,21 +414,21 @@ BEGIN BATCH
 APPLY BATCH;
 ```
 
-Hai mutation có thể được batchlog hỗ trợ để cuối cùng đều được áp dụng, nhưng reader có thể quan sát trạng thái **khác nhau** ở hai bảng trong quá trình xử lý hoặc replica propagation.
+Both mutations can be backed by the batchlog so they eventually both apply, yet a reader can observe **different** statuses across the two tables during processing or replica propagation.
 
-### 7.4. Quan sát nào có thể xảy ra?
+### 7.4. What Observations Can Occur?
 
-| Thời điểm minh họa | `orders_by_id` | `orders_by_customer_month` |
+| Illustrative Moment | `orders_by_id` | `orders_by_customer_month` |
 |---|---|---|
-| Trước khi batch tiến triển | `CREATED` | `CREATED` |
-| Đang áp dụng/đang hội tụ | **`PAID`** | **`CREATED`** |
-| Sau khi các mutation đã hoàn tất và replica liên quan hội tụ | `PAID` | `PAID` |
+| Before batch progresses | `CREATED` | `CREATED` |
+| Applying / converging | **`PAID`** | **`CREATED`** |
+| After mutations complete and relevant replicas converge | `PAID` | `PAID` |
 
-Có thể ngược lại — bảng lịch sử hiển thị `PAID` trước bảng ID — vì thứ tự đến replica và giao thức không tạo một snapshot toàn cluster.
+The reverse can also happen — the history table showing `PAID` before the ID table — because replica arrival order and protocol do not create a cluster-wide snapshot.
 
-Đây là **bảo đảm và giới hạn** cần hiểu: logged batch giúp **hoàn tất** mutation, **không cô lập đồng thời** các thay đổi ở hai bảng cho mọi reader.
+This is the **guarantee and limit** to understand: a logged batch helps **complete** mutations; it **does not simultaneously isolate** changes across two tables for every reader.
 
-### 7.5. Minh họa trình tự
+### 7.5. Sequence Illustration
 
 ```mermaid
 sequenceDiagram
@@ -438,83 +438,83 @@ sequenceDiagram
     participant H as Partition orders_by_customer_month
     participant R as Reader
     W->>C: LOGGED BATCH(update P, update H)
-    C->>P: Gửi mutation PAID
+    C->>P: Send PAID mutation
     P-->>C: Ack P
-    R->>P: SELECT theo order_id
+    R->>P: SELECT by order_id
     P-->>R: PAID
-    R->>H: SELECT theo customer/month
-    H-->>R: CREATED (mutation H chưa đến)
-    C->>H: Gửi/replay mutation PAID
+    R->>H: SELECT by customer/month
+    H-->>R: CREATED (H mutation not arrived yet)
+    C->>H: Send/replay PAID mutation
     H-->>C: Ack H
-    C-->>W: Batch hoàn tất theo consistency yêu cầu
-    Note over R: Hai lần SELECT không có snapshot đa partition
+    C-->>W: Batch completes per required consistency
+    Note over R: Two SELECTs have no multi-partition snapshot
 ```
 
-Thứ tự trên chỉ để thể hiện **một khả năng**, không phải khẳng định Cassandra luôn gửi P trước H. Tùy consistency và replica, thời điểm ACK có thể khác. Sau khi batch đã báo thành công, những lần đọc ở consistency yếu hoặc từ replica chưa cập nhật vẫn cần được xem theo semantics consistency.
+The order above only shows **one possibility**, not an assertion that Cassandra always sends P before H. Depending on consistency and replicas, ACK timings vary. Even after a batch reports success, reads at weak consistency or hitting unsynchronized replicas must still be interpreted under consistency semantics.
 
-### 7.6. Hai SELECT không có tính nguyên tử chung
+### 7.6. Two SELECTs Share No Joint Atomicity
 
-Giả sử frontend thực hiện:
+Suppose the frontend issues:
 
 ```text
-GET /orders/{id}              -> đọc orders_by_id
-GET /customers/{id}/orders    -> đọc orders_by_customer_month
+GET /orders/{id}              -> reads orders_by_id
+GET /customers/{id}/orders    -> reads orders_by_customer_month
 ```
 
-Không thể dựa vào `BEGIN BATCH` để cam kết hai endpoint trả cùng version/status ở mọi thời điểm. Nếu nghiệp vụ yêu cầu điều đó, phải có **cơ chế ứng dụng hoặc transactional model** phù hợp, chứ không giải quyết bằng cách chỉ thêm `LOGGED` vào batch.
+You cannot rely on `BEGIN BATCH` to promise both endpoints return the same version/status at every instant. If business logic demands that, you need an appropriate **application mechanism or transactional model**, not simply adding `LOGGED` to the batch.
 
-## 8. Phân biệt đọc trong một partition và đọc nhiều partition
+## 8. Distinguishing Single-Partition Reads from Multi-Partition Reads
 
-### 8.1. Một query không phải mọi query
+### 8.1. One Query Is Not All Queries
 
-Một `SELECT` đọc tất cả order lines của `order_id=X` có thể quan sát một trạng thái partition đã được apply theo isolation của single-partition batch.
+A single `SELECT` reading all order lines for `order_id=X` can observe a partition state applied under single-partition batch isolation.
 
-Nhưng hai query nối tiếp (`SELECT line A` rồi `SELECT line B`), kể cả cùng partition, có thể nằm trước và sau batch. Chúng **không** là cùng một snapshot chỉ vì được thực hiện trong một service method.
+However, two consecutive queries (`SELECT line A` then `SELECT line B`), even on the same partition, can fall before and after a batch. They do **not** share a snapshot simply because they execute in the same service method.
 
-### 8.2. Một entity mapping không tạo snapshot
+### 8.2. Entity Mapping Does Not Create a Snapshot
 
-Spring Data Cassandra ánh xạ kết quả thành Java object. `CassandraRepository.findById` hoặc `CassandraTemplate.select` không “mở transaction” trên Cassandra theo kiểu RDBMS chỉ vì phương thức Spring có tên repository.
+Spring Data Cassandra maps results into Java objects. `CassandraRepository.findById` or `CassandraTemplate.select` does not "open a transaction" on Cassandra like an RDBMS merely because a Spring method sits in a repository.
 
-Ví dụ:
+Example:
 
 ```java
 OrderLine a = repository.findById(keyA).orElseThrow();
 OrderLine b = repository.findById(keyB).orElseThrow();
 ```
 
-Hai lần gọi là hai operation. Nếu batch khác hoàn tất **giữa chúng**, Java code có thể giữ hai entity đến từ hai thời điểm quan sát.
+Two calls are two operations. If another batch completes **between them**, Java code can hold two entities from two different observation points.
 
-Nếu cần trạng thái các dòng hàng tại cùng một lần quan sát partition, query toàn partition bằng một `SELECT` theo `order_id` là mô hình phù hợp hơn. Tuy nhiên đây **không** phải snapshot bất biến cho mọi lượt đọc sau này.
+If you need the state of order lines at a single partition observation, querying the whole partition via one `SELECT` by `order_id` is a better fit. Even then, this is **not** an immutable snapshot for subsequent reads.
 
-### 8.3. Paging không tạo snapshot dài hạn
+### 8.3. Paging Does Not Create a Long-Lived Snapshot
 
-Một query phân trang qua `Slice`/`CassandraPageRequest` hoặc driver paging state có thể trải qua nhiều request mạng và nhiều thời điểm. Cassandra paging state chủ yếu là vị trí tiếp tục truy vấn, **không phải transaction snapshot giữ nguyên dữ liệu**.
+A paginated query via `Slice`/`CassandraPageRequest` or driver paging state can span multiple network requests and points in time. Cassandra's paging state is essentially a continuation cursor, **not a transaction snapshot freezing data**.
 
-Nếu mutation xảy ra giữa page 1 và page 2, nội dung các trang có thể thay đổi hoặc lặp/thiếu theo kiểu dữ liệu và query. Single-partition batch isolation cho một thao tác đọc partition **không** nên được suy rộng thành “toàn bộ chuỗi nhiều trang là snapshot ACID”.
+If mutations occur between page 1 and page 2, page contents can shift, duplicate, or miss rows depending on the data and query. Single-partition batch isolation for one partition read **must not** be extrapolated into "an entire multi-page sequence is an ACID snapshot".
 
-### 8.4. Replica nhất quán không phải instant consistency ở mọi nơi
+### 8.4. Consistent Replicas Are Not Instant Cluster-Wide Consistency
 
-Cassandra dùng replica và consistency levels. Với các mức đọc yếu, ngay cả sau một write được xác nhận theo consistency tương ứng, reader trên replica khác có thể chưa thấy dữ liệu mới; đây là vấn đề **replica visibility** khác với việc một batch được áp dụng dở trên **cùng partition**.
+Cassandra uses replicas and consistency levels. With weak read consistency, even after a write is acknowledged at its write consistency, a reader hitting another replica may not see the new data yet; this is a **replica visibility** issue distinct from a batch being partially applied on the **same partition**.
 
-Vì vậy khi debug, hãy tách:
+When debugging, therefore, separate:
 
-1. Query có đang đọc **cùng partition** không?
-2. Ghi có phải **cùng một batch** không?
-3. Đọc có phải **một SELECT** hay nhiều SELECT/paging requests?
-4. Consistency level của từng read/write là gì?
-5. Có writer cạnh tranh hoặc TTL/tombstone nào khác tác động không?
+1. Is the query reading the **same partition**?
+2. Were the writes in the **same batch**?
+3. Was the read **one SELECT** or multiple SELECT/paging requests?
+4. What is the consistency level of each read and write?
+5. Are competing writers or TTL/tombstones affecting the result?
 
-## 9. Cùng một partition: tác động của INSERT, UPDATE, DELETE
+## 9. Within One Partition: Effects of INSERT, UPDATE, DELETE
 
-Bảo đảm isolation không chỉ áp dụng cho ba `UPDATE`. Một batch có thể:
+Isolation guarantees do not apply solely to three `UPDATE`s. One batch can:
 
-- **INSERT** thêm dòng mới.
-- **UPDATE** dòng đã có.
-- **DELETE** một dòng khác.
+- **INSERT** a new line.
+- **UPDATE** an existing line.
+- **DELETE** another line.
 
-### 9.1. Batch ba mutation trên cùng partition
+### 9.1. Three-Mutation Batch on the Same Partition
 
-Giả sử bạn có các dòng `SKU-A`, `SKU-B`, `SKU-C` trong `order_id=1111...`. Ta thực hiện:
+Suppose you have lines `SKU-A`, `SKU-B`, `SKU-C` in `order_id=1111...`. We run:
 
 ```sql
 BEGIN UNLOGGED BATCH
@@ -539,28 +539,28 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ```
 
-Sau batch thành công, trong partition:
+After the batch succeeds, in the partition:
 
-- Dòng D xuất hiện.
-- Dòng A có quantity 8 nếu mutation thắng những write cạnh tranh.
-- Dòng C không còn là row sống.
-- Dòng B vẫn không đổi.
+- Line D appears.
+- Line A has quantity 8 if this mutation wins competing writes.
+- Line C is no longer a live row.
+- Line B remains unchanged.
 
-**Phạm vi bảo đảm:** các mutation của batch trong partition không bị lộ dưới dạng nửa đã áp dụng qua một lần đọc partition. Nó không biến chúng thành một **workflow có kiểm tra điều kiện**: nếu SKU-A đã đổi quantity từ service khác, batch thường vẫn sử dụng quy tắc write timestamp.
+**Guarantee scope:** mutations of the batch in the partition are not exposed half-applied to a single partition read. It does not turn them into a **conditional workflow**: if SKU-A already had its quantity changed by another service, a regular batch still follows write timestamp rules.
 
-### 9.2. DELETE tạo tombstone
+### 9.2. DELETE Creates a Tombstone
 
-`DELETE` không xóa vật lý ngay một cách bảo đảm. Nó tạo **tombstone** và dữ liệu được dọn an toàn theo compaction/repair. Single-partition isolation liên quan **giá trị logic quan sát**, không có nghĩa sau khi batch thành công disk lập tức giảm.
+`DELETE` does not guarantee immediate physical removal. It writes a **tombstone**, and data is safely reclaimed via compaction/repair. Single-partition isolation concerns **logically observed values**; it does not mean disk usage drops right after the batch succeeds.
 
-### 9.3. INSERT thường là upsert
+### 9.3. INSERT Is Usually an Upsert
 
-`INSERT` vào một primary key đã tồn tại có thể viết lại regular columns thay vì báo lỗi “duplicate key” như RDBMS. Batch atomicity **không** bổ sung `IF NOT EXISTS`. Nếu cần ngăn tạo trùng hoặc cập nhật sai trạng thái, phải dùng conditional mutation/LWT hoặc idempotency theo nghiệp vụ.
+An `INSERT` on an existing primary key can overwrite regular columns instead of throwing a "duplicate key" error like an RDBMS. Batch atomicity **does not** imply `IF NOT EXISTS`. If you need to prevent duplicates or invalid state updates, use conditional mutations/LWT or business-level idempotency.
 
-## 10. Ví dụ Java Spring Data: batch và ranh giới quan sát
+## 10. Spring Data Java Example: Batch and Visibility Boundaries
 
-Trong Spring Data Cassandra 4.5, `CassandraTemplate.batchOps()` trả `CassandraBatchOperations`. Phương thức `insert`/`update`/`delete` **thêm statement**, còn **`execute()` mới thực thi**.
+In Spring Data Cassandra 4.5, `CassandraTemplate.batchOps()` returns `CassandraBatchOperations`. Methods `insert`/`update`/`delete` **enqueue statements**, while **`execute()` executes the batch**.
 
-### 10.1. Ánh xạ composite primary key
+### 10.1. Mapping a Composite Primary Key
 
 `OrderLineKey.java`:
 
@@ -618,9 +618,9 @@ public class OrderLineKey implements Serializable {
 }
 ```
 
-Với `PRIMARY KEY ((order_id), line_id)`, `orderId` là **partition key**, `lineId` là **clustering key**. Không nhầm `lineId` là một partition key thứ hai.
+With `PRIMARY KEY ((order_id), line_id)`, `orderId` is the **partition key** and `lineId` is the **clustering key**. Do not mistake `lineId` for a second partition key.
 
-### 10.2. Entity OrderLine.java
+### 10.2. OrderLine.java Entity
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -670,9 +670,9 @@ public class OrderLine {
 }
 ```
 
-Giả định Spring Boot/`CqlSession` đã đặt keyspace mặc định `sdc_batch_visibility_lab`. `@Table` chỉ chỉ định tên bảng, không tự tạo keyspace hay đảm bảo schema đã được migrate.
+Assume Spring Boot/`CqlSession` already configures the default keyspace `sdc_batch_visibility_lab`. `@Table` only specifies the table name; it does not create the keyspace or guarantee schema migration.
 
-### 10.3. Service tạo một batch cho một partition
+### 10.3. Service Creating a Single-Partition Batch
 
 ```java
 import java.util.UUID;
@@ -697,10 +697,10 @@ public class OrderLineCommandService {
     ) {
         if (orderId == null || newLineId == null ||
             updateLineId == null || deleteLineId == null) {
-            throw new IllegalArgumentException("Primary key khong hop le");
+            throw new IllegalArgumentException("Invalid primary key");
         }
 
-        // Tất cả entity mang cùng orderId.
+        // All entities carry the same orderId.
         OrderLine created = new OrderLine(
             new OrderLineKey(orderId, newLineId),
             "SKU-NEW", 1, "RESERVED"
@@ -726,20 +726,20 @@ public class OrderLineCommandService {
 }
 ```
 
-**Giải thích contract:**
+**Contract explanation:**
 
-1. Code chủ động dùng **cùng `orderId`** cho ba entity. Đây là điều kiện để bài tập thuộc một partition.
-2. `template.batchOps(DefaultBatchType.UNLOGGED)` phù hợp **vì** cả ba mutation là cùng partition — không phải vì UNLOGGED luôn nhanh/atomic trên mọi dữ liệu.
-3. Các lời gọi `insert`/`update`/`delete` chỉ **tích lũy** statement cho một batch.
-4. `execute()` thực thi batch. `CassandraBatchOperations` chỉ được **execute một lần**.
-5. `WriteResult` phản ánh kết quả statement; `wasApplied()` của **batch không điều kiện** thường là true, **không** chứng minh các row là mới hoặc không có write cạnh tranh.
-6. Entity update có thể ghi **nhiều field** theo mapping, không chỉ field vừa thay đổi. Nếu cần UPDATE có mục tiêu một cột, dùng prepared CQL `SET quantity = ?` như mục tiếp theo.
+1. The code intentionally uses the **same `orderId`** across all three entities. That is the requirement placing the exercise within one partition.
+2. `template.batchOps(DefaultBatchType.UNLOGGED)` is appropriate **because** all three mutations share a partition — not because UNLOGGED is always fast/atomic on all data.
+3. The `insert`/`update`/`delete` calls only **accumulate** statements into one batch.
+4. `execute()` runs the batch. A `CassandraBatchOperations` instance may only be **executed once**.
+5. `WriteResult` reflects statement outcome; `wasApplied()` on an **unconditional batch** is typically true and does **not** prove rows were new or uncontended.
+6. An entity update may write **multiple mapped fields**, not just the one field you changed. If you need a targeted single-column UPDATE, use prepared CQL `SET quantity = ?` as shown next.
 
-**Không chia sẻ một `CassandraBatchOperations` giữa nhiều request.** Hãy tạo batch mới cho mỗi lần gọi method.
+**Never share a `CassandraBatchOperations` instance across requests.** Create a fresh batch per method invocation.
 
-### 10.4. Java reader đọc đúng một partition
+### 10.4. Java Reader Querying One Partition
 
-Một query template theo `order_id`:
+A template query by `order_id`:
 
 ```java
 import java.util.List;
@@ -766,15 +766,15 @@ public class OrderLineReader {
 }
 ```
 
-Phương thức này tạo **một CQL SELECT theo partition key** rồi ánh xạ các row. Khi muốn kiểm thử isolation của một batch trong partition, đây là hình thức đọc phù hợp hơn ba lần `findById` riêng.
+This method generates **one CQL SELECT by partition key** and maps the rows. When testing same-partition batch isolation, this read shape is better than three separate `findById` calls.
 
-**Nhưng:** nếu partition rất lớn, `template.select` trả `List` có thể materialize nhiều row; paging, clustering range và giới hạn response vẫn quan trọng. Nhiều trang mạng/queries không tạo snapshot bất biến dài hạn.
+**However:** if a partition is very large, `template.select` returning a `List` can materialize many rows; paging, clustering ranges, and response limits still matter. Multiple network pages/queries do not create a long-lived immutable snapshot.
 
-## 11. Java driver BatchStatement và cách giữ cùng partition
+## 11. Java Driver BatchStatement and Keeping the Same Partition
 
-`BatchStatement` của Java driver 4.x cho phép gom các `BoundStatement`. Có thể sử dụng nó bên dưới Spring Data nếu cần CQL riêng.
+Java Driver 4.x `BatchStatement` lets you group `BoundStatement`s. You can use it beneath Spring Data when custom CQL is needed.
 
-### 11.1. Chuẩn bị statement
+### 11.1. Preparing Statements
 
 ```java
 import java.util.UUID;
@@ -843,11 +843,11 @@ public class OrderLineDriverBatch {
 }
 ```
 
-Cả ba statement được bind bằng **một `orderId`**. Đây là cách kiểm soát partitioning dễ kiểm tra nhất ở tầng driver. Java driver **không suy ra** business invariant rằng mọi UUID phải giống nhau; trách nhiệm thuộc code tạo batch.
+All three statements are bound with **one `orderId`**. This is the easiest partitioning control to audit at the driver layer. Java Driver **does not enforce** a business invariant that every UUID must match; that responsibility belongs to the batch-building code.
 
-### 11.2. LOGGED batch ở driver
+### 11.2. LOGGED Batch in the Driver
 
-Để tạo logged batch:
+To create a logged batch:
 
 ```java
 BatchStatement logged = BatchStatement.builder(DefaultBatchType.LOGGED)
@@ -856,41 +856,41 @@ BatchStatement logged = BatchStatement.builder(DefaultBatchType.LOGGED)
     .build();
 ```
 
-`insertBound`/`updateBound` ở ví dụ này là những `BoundStatement` đã chuẩn bị trong cùng method/khối code. Batch type chỉ đổi semantics logging; nếu chúng cùng partition, Cassandra có thể tối ưu LOGGED thành UNLOGGED. Nếu khác partition, batchlog được dùng theo thiết kế.
+`insertBound`/`updateBound` in this example are `BoundStatement`s prepared in the same method/block. The batch type only changes logging semantics; if they share a partition, Cassandra can optimize LOGGED to UNLOGGED. If they target different partitions, the batchlog is used as designed.
 
-### 11.3. Immutable batch statement
+### 11.3. Immutable Batch Statement
 
-Java driver `BatchStatement` built-in là **immutable**. Các setter trả **object mới**:
+Java Driver's built-in `BatchStatement` is **immutable**. Setters return a **new object**:
 
 ```java
 BatchStatement batch = BatchStatement.newInstance(
     DefaultBatchType.UNLOGGED, insertBound, updateBound
 );
 
-// ĐÚNG: giữ statement mới.
+// CORRECT: keep the new statement.
 batch = batch.setIdempotent(true);
 ```
 
-Không bỏ qua giá trị trả về, và **không** đánh dấu idempotent nếu thao tác thật không idempotent (đặc biệt counter/side effect ngoài Cassandra). Batch builder là mutable trong quá trình xây dựng; không chia sẻ builder giữa threads.
+Do not discard the return value, and **never** mark idempotent if the underlying operations are non-idempotent (especially counters or external side effects). The batch builder is mutable during construction; do not share builders across threads.
 
-### 11.4. Batch statement không tạo transaction cho nhiều SELECT
+### 11.4. Batch Statement Does Not Create a Transaction for Multiple SELECTs
 
-`session.execute(batch)` gửi một **write batch**. Ngay sau đó, nếu gọi hai `session.execute(selectA)`/`session.execute(selectB)` thì đây vẫn là **hai lần đọc độc lập**. Driver không có một “transaction context” tự mở để giữ snapshot của tất cả bảng.
+`session.execute(batch)` sends a **write batch**. Calling `session.execute(selectA)` and `session.execute(selectB)` right afterward still performs **two independent reads**. The driver has no open "transaction context" holding a snapshot across all tables.
 
-## 12. Consistency level không mở rộng isolation của batch
+## 12. Consistency Level Does Not Expand Batch Isolation
 
-Một quan niệm sai là “cứ đặt `LOCAL_QUORUM` cho cả batch và hai SELECT thì chắc chắn có transaction đa bảng”. Không đúng.
+A common misconception is "if I set `LOCAL_QUORUM` on both the batch and the two SELECTs, I definitely get a multi-table transaction." That is false.
 
-### 12.1. Hai chiều độc lập
+### 12.1. Two Independent Dimensions
 
-- **Write consistency**: coordinator cần điều kiện phản hồi replica nào để xác nhận write.
-- **Read consistency**: reader cần bao nhiêu phản hồi replica để hoàn thành read.
-- **Batch isolation**: phạm vi read có thể thấy atomic mutation **bên trong partition**.
-- **Batchlog**: cơ chế hỗ trợ eventual completion cho LOGGED multi-partition batch.
+- **Write consistency**: which replica acknowledgment condition the coordinator needs to confirm a write.
+- **Read consistency**: how many replica responses a reader needs to complete a read.
+- **Batch isolation**: scope within which a read observes atomic mutations **inside a partition**.
+- **Batchlog**: mechanism aiding eventual completion for LOGGED multi-partition batches.
 
-Thay đổi consistency level **không tạo một snapshot commit chung** cho hai partition.
+Changing the consistency level **does not create a shared commit snapshot** across two partitions.
 
-### 12.2. Cấu hình ở Java driver
+### 12.2. Configuring in Java Driver
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -902,25 +902,25 @@ BatchStatement withConsistency = batch
 session.execute(withConsistency);
 ```
 
-Ví dụ giả định `batch` và `session` đã được tạo, đồng thời cluster có topology/replication factor phù hợp. Với RF=1 trong lab, đoạn code chỉ minh họa API, **không** phải khuyến nghị vận hành production.
+This example assumes `batch` and `session` already exist and the cluster has an appropriate topology/replication factor. With RF=1 in the lab, this snippet only demonstrates the API, **not** a production operations recommendation.
 
-### 12.3. Read-after-write còn phụ thuộc replica
+### 12.3. Read-After-Write Still Depends on Replicas
 
-Một batch hoàn tất theo consistency của write vẫn không đồng nghĩa mọi replica trên cluster ngay lập tức trả giá trị mới. Read ở mức consistency yếu có thể gặp replica chưa đồng bộ. Cần thiết kế consistency strategy theo yêu cầu nghiệp vụ.
+A batch completing at write consistency still does not mean every replica in the cluster immediately returns the new value. Reads at weak consistency can hit an unsynchronized replica. Design a consistency strategy aligned with business requirements.
 
-**Tuy nhiên:** dù chỉnh consistency thế nào, **multi-partition isolation vẫn không xuất hiện**. Đừng trộn hai vấn đề khi phân tích incident.
+**Still:** regardless of consistency tuning, **multi-partition isolation never emerges**. Do not conflate the two when analyzing incidents.
 
-## 13. LWT và @Version: khác batch atomicity
+## 13. LWT and @Version: Different From Batch Atomicity
 
-### 13.1. Batch thông thường không kiểm tra điều kiện nghiệp vụ
+### 13.1. Regular Batches Do Not Enforce Business Conditions
 
-Hai service cùng đọc trạng thái `CREATED`, rồi gửi mutation `status=PAID` và `status=CANCELLED`:
+Two services both read status `CREATED`, then send mutations `status=PAID` and `status=CANCELLED`:
 
-- `BEGIN BATCH` thông thường không tự kiểm tra `status` hiện tại.
-- Cả hai write có thể được nhận.
-- Cassandra giải quyết những giá trị cạnh tranh theo **write timestamp**, không theo quy tắc “không hủy sau thanh toán”.
+- A regular `BEGIN BATCH` does not check the current `status`.
+- Both writes can be accepted.
+- Cassandra resolves competing values by **write timestamp**, not by a rule like "do not cancel after payment".
 
-Nếu phải từ chối một request đã stale, cần **compare-and-set**:
+If a stale request must be rejected, you need **compare-and-set**:
 
 ```sql
 UPDATE sdc_batch_visibility_lab.orders_by_id
@@ -929,41 +929,41 @@ WHERE order_id = 99999999-9999-9999-9999-999999999999
 IF status = 'CREATED';
 ```
 
-Đây là **LWT** dùng `IF`. Nó khác LOGGED batch: **batchlog phục vụ eventual completion**, còn **LWT phục vụ kiểm tra điều kiện tại write**.
+This is an **LWT** using `IF`. It differs from a LOGGED batch: **batchlog serves eventual completion**, whereas **LWT enforces a condition at write time**.
 
-### 13.2. Conditional batches có ràng buộc
+### 13.2. Conditional Batches Have Constraints
 
-Cassandra hỗ trợ conditional mutation/batch bằng LWT trong phạm vi ràng buộc của CQL. Không được suy diễn có thể gắn `IF` tùy ý lên mọi statement trải nhiều bảng/partition rồi có transaction phân tán.
+Cassandra supports conditional mutations/batches using LWT within CQL constraints. Do not assume you can attach `IF` arbitrarily to statements across multiple tables/partitions to get a distributed transaction.
 
-Với các dạng conditional batch được hỗ trợ, điều kiện thường phải thuộc **cùng partition, cùng bảng** theo quy tắc server. Cần xác nhận schema/CQL version và viết integration test thật trước khi dựa vào tính chất CAS đó.
+For supported conditional batch forms, conditions normally must target the **same partition, same table** per server rules. Verify your schema/CQL version and write real integration tests before relying on that CAS behavior.
 
-### 13.3. @Version của Spring Data không hỗ trợ batch
+### 13.3. Spring Data @Version Does Not Support Batches
 
-Theo tài liệu Spring Data Cassandra, optimistic locking dựa trên **`@Version`** chỉ hỗ trợ **single-entity operations**, **không hỗ trợ batch operations**.
+According to Spring Data Cassandra documentation, optimistic locking via **`@Version`** is supported only for **single-entity operations**, **not batch operations**.
 
-Vì thế:
+Therefore:
 
 ```java
-// KHÔNG suy ra framework tự thực hiện CAS riêng cho mỗi entity:
+// DO NOT assume the framework automatically performs per-entity CAS:
 template.batchOps()
     .update(versionedEntityA)
     .update(versionedEntityB)
     .execute();
 ```
 
-không thay thế được `repository.save(versionedEntity)` có phiên bản/CAS theo contract phù hợp.
+cannot replace `repository.save(versionedEntity)` with versioning/CAS under the appropriate contract.
 
-Nếu invariant chỉ liên quan **một order aggregate**, cân nhắc CAS trên một row/version rồi ghi các read model khác theo luồng có idempotency/reconciliation. Đừng xem batch thường như optimistic locking.
+If an invariant concerns **one order aggregate**, consider CAS on a single row/version and update other read models via an idempotent/reconcilable flow. Do not treat regular batches as optimistic locking.
 
-### 13.4. Custom write timestamp không được dùng tùy tiện với LWT
+### 13.4. Do Not Arbitrarily Use Custom Write Timestamps With LWT
 
-Cassandra không cho client đặt `USING TIMESTAMP` tùy ý cho conditional mutation. Nếu ứng dụng dùng custom timestamp với batch thường, **không sao chép y nguyên cơ chế ấy sang LWT**; dùng timestamp semantics của conditional protocol.
+Cassandra does not let clients set arbitrary `USING TIMESTAMP` on conditional mutations. If an application uses custom timestamps with regular batches, **do not copy that exact mechanism to LWT**; follow the conditional protocol's timestamp semantics.
 
-## 14. Timestamp và thứ tự statement không phải isolation
+## 14. Timestamps and Statement Order Are Not Isolation
 
-### 14.1. BATCH không bảo đảm thực thi lệnh theo thứ tự viết
+### 14.1. BATCH Does Not Guarantee Textual Execution Order
 
-Ví dụ:
+Example:
 
 ```sql
 BEGIN BATCH
@@ -981,163 +981,163 @@ BEGIN BATCH
 APPLY BATCH;
 ```
 
-Không thể tuyên bố `PAID` thắng chỉ vì câu thứ hai đứng sau. Cassandra có thể áp một **write timestamp chung** cho các mutation trong batch. Khi hai mutation ghi **cùng cell và cùng timestamp**, quy tắc tie-break, tombstone và bytes quyết định giá trị sau hòa giải.
+You cannot claim `PAID` wins simply because the second statement appears later. Cassandra may apply a **shared write timestamp** to mutations in the batch. When two mutations write **the same cell with the same timestamp**, tie-breaking, tombstone, and byte comparison rules decide the resolved value.
 
-Nếu muốn `line_status=PAID` là giá trị cuối, **gửi một UPDATE rõ ràng**. Nếu muốn chuyển trạng thái theo điều kiện, dùng **LWT/version check** thay vì dựa vào thứ tự statement.
+If you want `line_status=PAID` as the final value, **send one clear UPDATE**. If you want conditional state transitions, use **LWT/version checks** instead of relying on statement ordering.
 
-### 14.2. Write timestamp khác timestamp column
+### 14.2. Write Timestamp Differs From Timestamp Column
 
-- `USING TIMESTAMP 1700000000000100`: write timestamp **microsecond** từ Unix epoch.
-- Cột `created_at timestamp`: giá trị thời điểm nghiệp vụ, biểu diễn ở mức **millisecond** từ epoch.
-- `TTL 60`: số giây sống của một giá trị được ghi.
+- `USING TIMESTAMP 1700000000000100`: write timestamp in **microseconds** since Unix epoch.
+- Column `created_at timestamp`: business timestamp value, represented in **milliseconds** since epoch.
+- `TTL 60`: time-to-live in seconds for a written value.
 
-Thứ tự statement trong batch không phải thứ tự `created_at`, không phải thứ tự nhận HTTP và không phải một event sequence đáng tin cậy.
+Statement order in a batch is not `created_at` order, not HTTP arrival order, and not a reliable event sequence.
 
-### 14.3. TTL và tombstone không thay bảo đảm quan sát
+### 14.3. TTL and Tombstones Do Not Change Visibility Guarantees
 
-Một batch có `DELETE` tạo tombstone. Một mutation khác cùng row với timestamp lớn hơn có thể thắng; TTL hết hạn cũng có thể làm cột biến mất sau này. Nếu đọc thấy dữ liệu khác dự kiến, hãy kiểm tra **timestamp, TTL, delete marker và cạnh tranh**, không kết luận ngay batch đã vi phạm isolation.
+A batch with `DELETE` creates a tombstone. Another mutation on the same row with a higher timestamp can win; expiring TTLs can also make columns vanish later. If reads show unexpected data, inspect **timestamps, TTL, delete markers, and contention** before concluding the batch broke isolation.
 
-## 15. Timeout, failure recovery và “kết quả không xác định”
+## 15. Timeouts, Failure Recovery, and "Unknown Outcome"
 
-### 15.1. Các tình huống phải phân biệt
+### 15.1. Scenarios to Distinguish
 
-| Tình huống | Điều có thể khẳng định | Điều không được suy ra |
+| Scenario | What Can Be Asserted | What Must Not Be Inferred |
 |---|---|---|
-| Batch CQL bị từ chối vì syntax/schema trước khi thực thi | Có lỗi request cần sửa | Không được tự đổi retry chính sách mà không sửa lỗi |
-| Single-partition batch hoàn tất | Áp dụng theo atomicity/isolation trong partition | Không bảo đảm không có writer khác hoặc mọi replica tức thời thấy mới |
-| LOGGED multi-partition batch được nhận rồi client timeout | Có thể vẫn đang được áp dụng/replay | **Không** coi tất cả mutation chắc chắn chưa xảy ra |
-| UNLOGGED multi-partition batch lỗi giữa chừng | Có thể chỉ một số mutation được ghi | Không suy ra all-or-nothing |
-| Batch không có `IF` và `wasApplied() == true` | Statement đã được chấp nhận theo semantics không điều kiện | Không chứng minh từng row trước đó tồn tại hoặc mỗi giá trị đã thắng LWW |
-| LWT/conditional mutation trả `[applied]=false` | Điều kiện không thỏa cho thao tác đó | Không đánh đồng với timeout chưa rõ kết quả |
+| CQL batch rejected for syntax/schema before execution | Request has an error to fix | Do not simply tweak retry policy without fixing the bug |
+| Single-partition batch completes | Applied under partition atomicity/isolation | Does not guarantee no other writer ran or all replicas immediately show new state |
+| LOGGED multi-partition batch accepted then client times out | May still be applying/replaying | **Do not** assume all mutations definitely did not happen |
+| UNLOGGED multi-partition batch fails midway | Only some mutations may have been written | Do not assume all-or-nothing |
+| Unconditional batch has `wasApplied() == true` | Statements accepted under unconditional semantics | Does not prove each row existed beforehand or each value won LWW |
+| LWT/conditional mutation returns `[applied]=false` | Condition not met for that operation | Do not confuse with an ambiguous timeout |
 
-### 15.2. Tại sao timeout không đồng nghĩa rollback?
+### 15.2. Why Does Timeout Not Equal Rollback?
 
-Client có thể bị timeout sau khi coordinator đã xử lý mutation hoặc lưu batchlog. Khi mạng phục hồi, logged batch có thể được replay và hoàn tất. Vì vậy, code sau không an toàn:
+The client can time out after the coordinator already processed mutations or stored the batchlog. When the network recovers, a logged batch can replay and complete. Hence the following code is unsafe:
 
 ```java
 try {
     session.execute(batch);
 } catch (Exception ex) {
-    // SAI: không thể tuyên bố toàn bộ mutation chưa xảy ra.
+    // WRONG: cannot claim none of the mutations occurred.
     retryForever(batch);
 }
 ```
 
-Đây là **anti-pattern minh họa**, không phải đoạn Java hoàn chỉnh. Cách xử lý production cần phân loại lỗi, **operation ID**, kiểm tra idempotency và đối soát theo primary key.
+This is an **illustrative anti-pattern**, not complete Java. Production handling needs error classification, **operation IDs**, idempotency checks, and reconciliation by primary key.
 
-### 15.3. Retry có thể gây tác dụng ngoài ý muốn
+### 15.3. Retries Can Cause Unintended Side Effects
 
-Mutation như `SET status = 'PAID'` có thể được thiết kế idempotent ở mức giá trị, nhưng:
+A mutation like `SET status = 'PAID'` can be designed to be value-idempotent, yet:
 
-- Retry với timestamp mới có thể thay đổi kết quả LWW khi có writer cạnh tranh.
-- Retry `INSERT/UPDATE USING TTL` có thể làm thời hạn mới trôi đi.
-- `DELETE` và `INSERT` cùng key có thể tạo race với tombstone/write timestamp.
-- **Counter increment** không phải idempotent: retry có thể tăng hai lần.
-- Email, payment, Kafka message bên ngoài Cassandra **không** được bao trong Cassandra batch.
+- Retrying with a fresh timestamp can alter LWW results under competing writers.
+- Retrying `INSERT/UPDATE USING TTL` can shift expiration deadlines.
+- `DELETE` and `INSERT` on the same key can race on tombstones/write timestamps.
+- **Counter increments** are not idempotent: retries can double-increment.
+- Emails, payments, and Kafka messages outside Cassandra are **not** included in the Cassandra batch.
 
-Do đó, idempotency phải được đánh giá cho **toàn command nghiệp vụ**, không chỉ cho một `BatchStatement`.
+Therefore, idempotency must be evaluated for the **entire business command**, not just a `BatchStatement`.
 
-### 15.4. LOGGED batch không cung cấp rollback ứng dụng
+### 15.4. LOGGED Batch Provides No Application Rollback
 
-Một khi batch được áp dụng, không có API `rollback()` chung để phục hồi đồng thời mọi partition như SQL transaction. Cần **compensating mutation**, reconciliation hoặc một transactional workflow khác; những mutation bù trừ này cũng có thể gặp cạnh tranh và lỗi.
+Once a batch is applied, there is no global `rollback()` API to simultaneously revert all partitions like a SQL transaction. You need **compensating mutations**, reconciliation, or another transactional workflow; compensating mutations themselves can encounter contention and failures.
 
-## 16. Thiết kế theo mức nhất quán cần quan sát
+## 16. Designing Around Required Visibility Consistency
 
-Không phải mọi API đều cần cross-partition isolation. Hãy xác định rõ **invariant**.
+Not every API needs cross-partition isolation. Define the **invariant** clearly.
 
-### 16.1. Tình huống A — Giỏ hàng: nhiều dòng trong một order partition
+### 16.1. Scenario A — Shopping Cart: Multiple Lines in One Order Partition
 
-Yêu cầu: “Một lần đọc giỏ hàng của order X không được nhìn một nửa việc đổi ba dòng”.
+Requirement: "A read of order X's cart must not show half of a three-line update."
 
-Cách tiếp cận phù hợp:
+Suitable approach:
 
-- Đặt các dòng cùng `order_id` trong một partition.
-- Dùng một single-partition batch cho nhiều row cần cập nhật cùng nhóm.
-- Đọc bằng một `SELECT ... WHERE order_id = ?`.
-- Dùng LWT riêng nếu còn yêu cầu “chỉ cập nhật khi version chưa đổi”.
+- Place lines with the same `order_id` in one partition.
+- Use a single-partition batch for multiple rows updated as one unit.
+- Read with a single `SELECT ... WHERE order_id = ?`.
+- Use separate LWT if there is also a requirement to "update only if version hasn't changed".
 
-Đây là ứng dụng của **single-partition isolation**.
+This is the textbook use of **single-partition isolation**.
 
-### 16.2. Tình huống B — Hai read model hiển thị có thể lệch ngắn
+### 16.2. Scenario B — Two Read Models Tolerating Brief Skew
 
-Yêu cầu: “`orders_by_id` và `orders_by_customer_month` cuối cùng phải cùng trạng thái; chấp nhận hiển thị lệch ngắn”.
+Requirement: "`orders_by_id` and `orders_by_customer_month` must eventually match in status; brief display skew is acceptable."
 
-Có thể cân nhắc **LOGGED batch nhỏ** khi thật sự cần eventual completion nhóm mutation, hoặc ghi read model bằng workflow idempotent có reconciliation. Phải đo chi phí, chuẩn bị retry và chấp nhận **không có isolation đa bảng**.
+You can consider a **small LOGGED batch** when group eventual completion is truly needed, or update read models via an idempotent workflow with reconciliation. Measure costs, prepare retries, and accept **no cross-table isolation**.
 
-### 16.3. Tình huống C — Hai tài khoản phải chuyển tiền nhất quán tức thời
+### 16.3. Scenario C — Two Accounts Requiring Instant Consistent Transfer
 
-Yêu cầu: “Không bao giờ được nhìn số dư tài khoản A đã trừ mà B chưa cộng; phải kiểm tra đủ tiền và bảo toàn tổng”.
+Requirement: "Never observe account A debited without B credited; must check sufficient funds and preserve total balance."
 
-**Cassandra `BEGIN BATCH` thông thường không đáp ứng đầy đủ**:
+**Regular Cassandra `BEGIN BATCH` does not fully satisfy this**:
 
-- Hai tài khoản thường là hai partition.
-- LOGGED batch có thể hoàn tất cuối cùng, nhưng reader có thể thấy một phía đổi trước.
-- Batch không có read-before-write/constraint checking kiểu transaction SQL.
-- Chỉ tăng `LOCAL_QUORUM` không giải quyết cả hai điểm trên.
+- Two accounts are typically two partitions.
+- A LOGGED batch can eventually complete, yet readers can see one side change first.
+- Batches lack SQL-transaction read-before-write/constraint checking.
+- Raising to `LOCAL_QUORUM` does not solve either issue.
 
-Với hệ thống tài chính, chọn transaction ledger/transactional database hoặc công nghệ giao dịch phù hợp, có kiểm thử invariant và kiến trúc vận hành rõ ràng. Không dùng batch thường như chuyển tiền ACID.
+For financial ledgers, choose a transactional ledger/transactional database or appropriate transaction technology, with explicit invariant tests and operational architecture. Never use regular batches as ACID money transfers.
 
-### 16.4. Tình huống D — Event streaming, log bất biến
+### 16.4. Scenario D — Event Streaming, Immutable Logs
 
-Nếu mỗi event có ID riêng và được ghi độc lập vào các partition theo bucket, nhiều mutation **không cần atomicity chung**. Thường nên dùng **prepared async writes** với concurrency được giới hạn thay vì LOGGED batch rất lớn.
+If each event has its own ID and is written independently into bucketed partitions, mutations **do not need shared atomicity**. Prefer **bounded async prepared writes** over giant LOGGED batches.
 
-### 16.5. Ma trận lựa chọn
+### 16.5. Selection Matrix
 
-| Nhu cầu quan sát | Hướng phù hợp để bắt đầu |
+| Visibility Requirement | Good Starting Approach |
 |---|---|
-| Nhiều mutation cùng partition, reader cần không thấy trạng thái trung gian | Single-partition batch, đọc theo partition |
-| Cập nhật một row có nhiều cột | Một `INSERT/UPDATE` thường có thể đủ |
-| Vài mutation đa partition phải hoàn tất cuối cùng, không cần snapshot chung | LOGGED batch nhỏ hoặc workflow idempotent |
-| Nhiều partition độc lập, ưu tiên throughput | Async/prepared writes riêng có kiểm soát concurrency |
-| Chặn writer cũ khi entity thay đổi | LWT/`@Version` trên single entity, không trông chờ batch thường |
-| Cross-partition snapshot/transaction với invariant tài chính | Transaction model/store phù hợp; không chỉ `BATCH` |
-| Dashboard số liệu cuối cùng nhất quán | Read model, version marker hoặc reconciliation có thiết kế |
+| Multiple mutations in same partition; reader must not see intermediate state | Single-partition batch, read by partition |
+| Updating multiple columns in a single row | A single `INSERT/UPDATE` usually suffices |
+| Few multi-partition mutations needing eventual completion, no shared snapshot | Small LOGGED batch or idempotent workflow |
+| Many independent partitions, throughput priority | Separate async/prepared writes with controlled concurrency |
+| Blocking stale writers when entity changed | LWT/`@Version` on single entity, not regular batches |
+| Cross-partition snapshot/transaction with financial invariants | Appropriate transaction model/store; not `BATCH` alone |
+| Eventually consistent analytics dashboards | Read models, version markers, or designed reconciliation |
 
-## 17. Hiệu năng và guardrails: atomicity không miễn phí
+## 17. Performance and Guardrails: Atomicity Is Not Free
 
-### 17.1. Tại sao multi-partition LOGGED batch đắt?
+### 17.1. Why Are Multi-Partition LOGGED Batches Expensive?
 
-Cassandra phải ghi batchlog và gửi mutation tới nhiều vùng token/replica. Thêm một layer để bảo đảm eventual completion làm tăng latency, network I/O, disk/memory và công xử lý failure.
+Cassandra must write the batchlog and dispatch mutations to multiple token ranges/replicas. Adding a layer for eventual completion increases latency, network I/O, disk/memory usage, and failure-handling overhead.
 
-Dù mỗi mutation chỉ có vài dòng Java, một batch đi qua **nhiều partition** có thể gây fan-out lớn. Một batch LOGGED chứa hàng nghìn write độc lập thường tệ hơn các prepared statements riêng chạy bất đồng bộ đúng tải.
+Even when each mutation is only a few lines of Java, a batch touching **many partitions** causes heavy fan-out. A LOGGED batch of thousands of independent writes usually performs worse than separate prepared statements executed asynchronously under proper load limits.
 
-### 17.2. Kích thước batch không chỉ là số statement
+### 17.2. Batch Size Is Not Just Statement Count
 
-Khi đánh giá một batch, cần đo:
+When evaluating a batch, measure:
 
-- **Distinct table-partitions** mà batch tác động.
-- **Serialized bytes** của mutation.
-- **Số lượng statement** và kích thước mỗi row/collection.
-- Số replica/datacenter liên quan.
-- Batch type `LOGGED` hay `UNLOGGED`.
-- P95/P99 write latency, timeout/retry, batchlog replay.
-- Mức contention khi nhiều batch sửa **cùng partition**.
+- **Distinct table-partitions** touched by the batch.
+- **Serialized bytes** of mutations.
+- **Statement count** and size of each row/collection.
+- Number of replicas/datacenters involved.
+- Batch type `LOGGED` vs `UNLOGGED`.
+- P95/P99 write latency, timeouts/retries, batchlog replay.
+- Contention when many batches modify the **same partition**.
 
-Các cấu hình guardrail như `batch_size_warn_threshold`, `batch_size_fail_threshold` và `unlogged_batch_across_partitions_warn_threshold` có thể cảnh báo/giới hạn batch rộng. **Không tăng threshold chỉ để dập cảnh báo** nếu vấn đề là thiết kế nhiều partition.
+Guardrail settings like `batch_size_warn_threshold`, `batch_size_fail_threshold`, and `unlogged_batch_across_partitions_warn_threshold` can warn/reject wide batches. **Never raise thresholds solely to silence warnings** if the underlying issue is multi-partition design.
 
-### 17.3. Đừng tự gom mọi save vào một batch
+### 17.3. Do Not Blindly Bundle Every Save Into a Batch
 
-`repository.saveAll(entities)` không phải lời cam kết “tất cả entity dùng một Cassandra BATCH” chỉ vì API nhận một collection. Nếu cần semantics CQL batch, dùng API `CassandraBatchOperations` hoặc `BatchStatement` và kiểm tra số partition/batch type.
+`repository.saveAll(entities)` is not a guarantee that "all entities run in one Cassandra BATCH" just because the API accepts a collection. If you need CQL batch semantics, use `CassandraBatchOperations` or `BatchStatement` and verify partition count and batch type.
 
-Ngược lại, không đổi mọi save độc lập thành một logged batch khi không cần atomicity chung.
+Conversely, do not turn independent saves into a logged batch when shared atomicity is not needed.
 
-## 18. Kiểm chứng trong ứng dụng: loại test nào chứng minh điều gì?
+## 18. Verification in the Application: What Kind of Test Proves What?
 
-### 18.1. Test trạng thái cuối trên Cassandra thật
+### 18.1. Final-State Test on Real Cassandra
 
-Một test đơn giản:
+A simple test:
 
-1. Seed ba `OrderLine` trong cùng `order_id`.
-2. Gọi `OrderLineCommandService.applyLineChanges(...)`.
-3. Đọc bằng một query theo `order_id`.
-4. Assert dòng được insert/update/delete đúng.
-5. Kiểm tra không có mutation ngoài partition mục tiêu.
+1. Seed three `OrderLine`s under the same `order_id`.
+2. Call `OrderLineCommandService.applyLineChanges(...)`.
+3. Read with one query by `order_id`.
+4. Assert inserted/updated/deleted lines match expectations.
+5. Verify no mutations occurred outside the target partition.
 
-Test này xác minh **mapping, CQL batch, dữ liệu cuối**. Nó **không tự chứng minh** cơ chế isolation dưới crash/retry/concurrent reader.
+This test verifies **mapping, CQL batch execution, and final data**. It **does not automatically prove** isolation under crashes, retries, or concurrent readers.
 
-### 18.2. Integration test JUnit 5 minh họa
+### 18.2. Illustrative JUnit 5 Integration Test
 
-Giả sử đã có Spring Boot, Cassandra test instance và schema ở mục 4:
+Assuming Spring Boot, a test Cassandra instance, and the schema from Section 4 exist:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1208,197 +1208,197 @@ class OrderLineBatchVisibilityIT {
 }
 ```
 
-**Điều kiện:** Test chỉ chạy khi `sdc_batch_visibility_lab` và bảng đã được tạo, Spring Boot trỏ đúng keyspace và không có writer khác cùng `orderId`. `@SpringBootTest` tự nó **không khởi động Cassandra server**; dùng Testcontainers hoặc cluster test riêng khi cần.
+**Preconditions:** This test runs only when `sdc_batch_visibility_lab` and its table are created, Spring Boot points to the right keyspace, and no other writer shares `orderId`. `@SpringBootTest` itself **does not start a Cassandra server**; use Testcontainers or a dedicated test cluster when needed.
 
-### 18.3. Test quan sát đồng thời cần kiểm tra phạm vi đọc
+### 18.3. Concurrent Visibility Tests Must Check Read Scope
 
-Một thí nghiệm có thể chạy writer batch **cùng một partition** và reader liên tục thực hiện **một query đọc toàn partition**. Mỗi kết quả đọc được phân loại theo:
+An experiment can run a writer batch on **one partition** while a reader continuously executes **one query reading the whole partition**. Each read result is classified as:
 
-- **Trước batch**: tất cả field ở trạng thái cũ.
-- **Sau batch**: tất cả field của batch ở trạng thái mới.
-- **Lẫn trạng thái**: cần điều tra dữ liệu, writer khác, query/paging và giới hạn bài test.
+- **Before batch**: all fields in old state.
+- **After batch**: all fields touched by batch in new state.
+- **Mixed state**: requires investigating data, other writers, queries/paging, and test harness limits.
 
-Với **single-partition isolation**, thí nghiệm được thiết kế để kiểm tra không xuất hiện “lẫn” chỉ do batch. Nhưng test kiểu concurrency **không thể tự chứng minh hoàn toàn** một bảo đảm phân tán, vì timing có thể bỏ qua giai đoạn tranh chấp. Lấy contract từ tài liệu server làm chuẩn, test để phát hiện regression/triển khai sai.
+With **single-partition isolation**, the experiment checks that no "mixed" state arises solely from the batch. Still, concurrency tests **cannot exhaustively prove** a distributed guarantee, as timing may miss contention windows. Treat the server contract as authoritative and test to catch regressions or implementation bugs.
 
-### 18.4. Test multi-partition visibility không nên đòi luôn nhìn thấy lệch
+### 18.4. Multi-Partition Visibility Tests Should Not Expect Guaranteed Skew Every Run
 
-Nếu chạy logged batch trên hai bảng và reader cố tìm trạng thái `PAID/CREATED`, test **có thể không bao giờ bắt được thời điểm lệch** trên một máy/lab nhỏ. Điều đó **không chứng minh cross-partition isolation**; chỉ là chưa quan sát được khoảng trung gian.
+If you run a logged batch across two tables and a reader tries to catch `PAID/CREATED`, the test **may never hit the skew window** on a small machine/lab. That **does not prove cross-partition isolation**; it only means the intermediate window was not observed.
 
-Muốn nghiên cứu lỗi/timeout, cần fault injection hoặc mô phỏng network/node failure trong cluster test có kiểm soát. Không dừng node production để “chứng minh batchlog”.
+To study failures/timeouts, use fault injection or simulate network/node failures in a controlled test cluster. Never stop production nodes just to "prove batchlog behavior".
 
-### 18.5. Test nhiều SELECT không phải một snapshot
+### 18.5. Multiple SELECTs Are Not One Snapshot
 
-Một test đọc dòng A, tạm dừng, thực thi batch, rồi đọc dòng B có thể cố ý quan sát hai version khác nhau. Điều này **không** phản bác single-partition isolation, vì hai lần đọc nằm ở hai thời điểm.
+A test reading line A, pausing, executing the batch, and reading line B can intentionally observe two different versions. This **does not** refute single-partition isolation, because the two reads occurred at different times.
 
-Khi thiết kế assertions, phải ghi rõ: “**một SELECT theo partition**” hay “**chuỗi SELECT trên nhiều request**”.
+When writing assertions, specify clearly: "**one partition SELECT**" vs "**a sequence of SELECTs across requests**".
 
-## 19. Checklist chẩn đoán khi người dùng nói “batch bị ghi dở”
+## 19. Diagnostic Checklist When Users Report "Batch Partially Written"
 
-| Triệu chứng | Giải thích cần kiểm tra | Cách xử lý ban đầu |
+| Symptom | Explanation to Check | Initial Action |
 |---|---|---|
-| Hai bảng có trạng thái khác nhau trong lúc LOGGED batch | **Không isolation đa partition** | Xác định SLA đọc và read-model synchronization |
-| UNLOGGED batch nhiều partition chỉ ghi vài row sau lỗi | **Không batchlog** cho eventual completion | Chỉ dùng unlogged cùng partition hoặc chấp nhận repair nghiệp vụ |
-| Reader đọc dòng A cũ, dòng B mới | Có thể là **hai SELECT** khác thời điểm | Đọc toàn partition bằng một query nếu cần snapshot trong phạm vi đó |
-| `LOCAL_QUORUM` nhưng vẫn có lệch giữa hai bảng | Consistency không tạo snapshot đa partition | Sửa data modeling/workflow, không chỉ tăng CL |
-| Batch báo success nhưng một cell không đổi | LWW/timestamp hoặc mutation không đúng key | Xem CQL, `WRITETIME` và cạnh tranh |
-| Cùng cell được update hai lần trong batch | Timestamp tie, không phải thứ tự dòng | Chỉ gửi một mutation hoặc CAS phù hợp |
-| DELETE rồi SELECT không thấy row nhưng disk chưa giảm | Tombstone/compaction | Kiểm tra TTL, gc grace và SSTable |
-| Client timeout; đọc lại thấy mutation đã có | Server tiếp tục áp dụng/replay | Idempotency và đối soát, không kết luận rollback |
-| Đặt `@Version` nhưng batch không chặn stale write | Optimistic locking không hỗ trợ batch | Dùng single-entity CAS hoặc conditional CQL đúng phạm vi |
-| Batch lớn chậm và có warnings | Nhiều partition/bytes, coordinator/batchlog quá tải | Chia nhỏ theo truy vấn, async writes có điều tiết |
-| Một batch ở hai bảng “cùng order_id” vẫn thiếu isolation | Đó là hai table-partitions | Phân biệt PK mỗi bảng thay vì so UUID |
-| Partial entity update tạo null/tombstone | Mapper ghi cột ngoài dự kiến | Dùng prepared UPDATE có mục tiêu và test |
+| Two tables show different statuses during LOGGED batch | **No multi-partition isolation** | Define read SLA and read-model synchronization |
+| Multi-partition UNLOGGED batch writes only some rows on failure | **No batchlog** for eventual completion | Use unlogged only for same-partition or accept business repair |
+| Reader sees old line A, new line B | Possibly **two SELECTs** at different moments | Read full partition in one query if scope snapshot is needed |
+| `LOCAL_QUORUM` still shows mismatch across two tables | Consistency does not create multi-partition snapshot | Fix data modeling/workflow, not just raise CL |
+| Batch reports success yet one cell did not change | LWW/timestamp or wrong key in mutation | Check CQL, `WRITETIME`, and contention |
+| Same cell updated twice in a batch | Timestamp tie, not line order | Send one mutation or appropriate CAS |
+| DELETE followed by SELECT hides row yet disk usage stays high | Tombstones/compaction | Check TTL, gc grace, and SSTables |
+| Client timed out; re-reading shows mutation applied | Server continued applying/replaying | Idempotency and reconciliation; do not assume rollback |
+| Added `@Version` yet batch did not block stale write | Optimistic locking does not support batches | Use single-entity CAS or properly scoped conditional CQL |
+| Large batch is slow and logs warnings | Too many partitions/bytes, overloaded coordinator/batchlog | Split by query, bounded async writes |
+| Batch across two tables with "same order_id" lacks isolation | They are two table-partitions | Check each table's PK instead of comparing UUIDs |
+| Partial entity update produces nulls/tombstones | Mapper wrote unintended columns | Use targeted prepared UPDATEs and test |
 
-### 19.1. Quy trình điều tra
+### 19.1. Investigation Workflow
 
-1. Ghi lại **CQL thực** hoặc entity/statement được thêm vào batch.
-2. Từ **schema thật**, tính **số table-partitions** mà batch chạm tới.
-3. Xác định batch type `LOGGED`/`UNLOGGED`/`COUNTER`.
-4. Kiểm tra query đọc có **một SELECT** hay nhiều SELECT/HTTP requests.
-5. Đối chiếu read/write consistency và replica status.
-6. Phân loại lỗi: invalid query, timeout, unavailable, LWT not applied.
-7. Kiểm tra write timestamp, TTL, tombstone và writer cạnh tranh.
-8. Đánh giá batchlog/compaction/repair và những node có vấn đề.
-9. Nếu nghiệp vụ đòi snapshot đa partition, thay đổi **thiết kế**, không chỉ sửa configuration.
+1. Capture the **actual CQL** or entities/statements added to the batch.
+2. From the **actual schema**, count the **table-partitions** touched by the batch.
+3. Identify batch type `LOGGED`/`UNLOGGED`/`COUNTER`.
+4. Check whether the read path uses **one SELECT** or multiple SELECT/HTTP requests.
+5. Compare read/write consistency and replica status.
+6. Classify the error: invalid query, timeout, unavailable, LWT not applied.
+7. Inspect write timestamps, TTL, tombstones, and concurrent writers.
+8. Check batchlog/compaction/repair and unhealthy nodes.
+9. If business logic demands multi-partition snapshots, change the **design**, not just configuration.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài 1 — Xác định phạm vi partition
+### Exercise 1 — Identifying Partition Scope
 
-Với schema:
+Given schema:
 
 ```sql
 PRIMARY KEY ((order_id), line_id)
 ```
 
-Batch A cập nhật dòng 1, 2, 3 của cùng `order_id`; batch B cập nhật dòng 1 của `order_id=X` và dòng 2 của `order_id=Y`.
+Batch A updates lines 1, 2, 3 of the same `order_id`; Batch B updates line 1 of `order_id=X` and line 2 of `order_id=Y`.
 
-**Câu hỏi:** Batch nào thuộc một partition?
+**Question:** Which batch belongs to a single partition?
 
-**Đáp án:** A một partition; B hai partition. `line_id` chỉ là clustering key.
+**Answer:** A is single-partition; B is two partitions. `line_id` is only a clustering key.
 
-### Bài 2 — Đọc một lần và đọc hai lần
+### Exercise 2 — Reading Once vs. Reading Twice
 
-Writer cập nhật ba row cùng partition trong một batch. Reader R1 gọi **một SELECT** đọc toàn partition; reader R2 gọi `SELECT` dòng A, rồi sau một khoảng trễ gọi `SELECT` dòng B.
+A writer updates three rows in the same partition inside one batch. Reader R1 runs **one SELECT** reading the whole partition; Reader R2 runs `SELECT` for line A, pauses briefly, then runs `SELECT` for line B.
 
-**Câu hỏi:** Reader nào nằm trong phạm vi bảo đảm cô lập của **một lần quan sát partition**?
+**Question:** Which reader falls under the isolation guarantee of **one partition observation**?
 
-**Đáp án:** R1. R2 có hai lượt đọc ở hai thời điểm và có thể giữ hai trạng thái khác nhau mà không vi phạm single-partition isolation.
+**Answer:** R1. R2 performs two reads at two points in time and can hold two different states without violating single-partition isolation.
 
-### Bài 3 — Dự đoán LOGGED multi-partition
+### Exercise 3 — Predicting Multi-Partition LOGGED Behavior
 
-Một logged batch cập nhật `orders_by_id` và `orders_by_customer_month` từ `CREATED` sang `PAID`.
+A logged batch updates `orders_by_id` and `orders_by_customer_month` from `CREATED` to `PAID`.
 
-**Hỏi:** Trong lúc batch diễn ra, một reader có thể đọc bảng 1 là `PAID` nhưng bảng 2 là `CREATED` không?
+**Question:** While the batch is in flight, can a reader read table 1 as `PAID` while table 2 is `CREATED`?
 
-**Đáp án:** Có. Batchlog hỗ trợ eventual completion, không bảo đảm snapshot đồng thời đa partition.
+**Answer:** Yes. The batchlog assists eventual completion; it does not guarantee a simultaneous multi-partition snapshot.
 
-### Bài 4 — UNLOGGED với lỗi giữa chừng
+### Exercise 4 — UNLOGGED With Mid-Flight Failure
 
-Một unlogged batch ghi vào 10 partition. Coordinator mất kết nối khi chỉ một số mutation được gửi/ghi.
+An unlogged batch writes to 10 partitions. The coordinator loses connectivity when only some mutations have been sent/written.
 
-**Hỏi:** Có thể chỉ một phần xuất hiện không?
+**Question:** Can only a subset appear?
 
-**Đáp án:** Có. Không có batchlog bảo đảm mọi phần còn lại sẽ hoàn tất.
+**Answer:** Yes. There is no batchlog ensuring all remaining mutations complete.
 
-### Bài 5 — Consistency có mở rộng isolation?
+### Exercise 5 — Does Consistency Expand Isolation?
 
-Ứng dụng đặt read/write `LOCAL_QUORUM`, nhưng vẫn dùng hai table-partitions. Có thể coi hai SELECT đã được cô lập như transaction không?
+An application sets read/write `LOCAL_QUORUM`, still using two table-partitions. Can two SELECTs be considered isolated like a transaction?
 
-**Đáp án:** Không. Consistency và batch isolation là hai khía cạnh khác nhau.
+**Answer:** No. Consistency and batch isolation are two separate dimensions.
 
-### Bài 6 — LWT và version
+### Exercise 6 — LWT and Versions
 
-Một row đang `status='CREATED'`, hai request cùng muốn cập nhật theo điều kiện trạng thái.
+A row currently has `status='CREATED'`, and two requests both want to update conditionally on status.
 
-**Yêu cầu:** Viết câu `UPDATE ... IF status='CREATED'`. Giải thích vì sao batch thường không chặn được stale writer và Spring Data `@Version` chỉ hỗ trợ đường single-entity phù hợp.
+**Task:** Write `UPDATE ... IF status='CREATED'`. Explain why a regular batch cannot block stale writers and why Spring Data `@Version` only supports the appropriate single-entity path.
 
-### Bài 7 — Timestamp bằng nhau
+### Exercise 7 — Equal Timestamps
 
-Một batch có hai `UPDATE` cùng cell, cùng timestamp, giá trị `alpha` và `zulu`.
+A batch has two `UPDATE`s to the same cell, with equal timestamps, values `alpha` and `zulu`.
 
-**Hỏi:** Có thể coi câu viết sau là câu thắng không?
+**Question:** Can we assume the second statement written wins?
 
-**Đáp án:** Không. Cassandra dùng tie-break và LWW, không phải thứ tự dòng CQL.
+**Answer:** No. Cassandra uses tie-breaking and LWW, not CQL line order.
 
-### Bài 8 — Timeout và retry
+### Exercise 8 — Timeouts and Retries
 
-Client gửi LOGGED batch hai partition, gặp timeout nhưng server vẫn có thể hoàn tất qua batchlog.
+A client sends a two-partition LOGGED batch and times out, while the server may still complete it via the batchlog.
 
-**Yêu cầu:** Đề xuất contract retry có `operationId`/idempotency và cách đối soát theo primary keys. Giải thích vì sao không thể trả “rollback thành công” chỉ từ timeout.
+**Task:** Propose a retry contract with `operationId`/idempotency and primary-key reconciliation. Explain why you cannot return "rollback succeeded" solely from a timeout.
 
-### Bài 9 — Đơn hàng và hai bảng đọc
+### Exercise 9 — Orders and Two Read Tables
 
-Đề xuất mô hình bảng để giao diện luôn lấy cả trạng thái và dòng hàng bằng **một partition query** nếu invariant cho phép. Nếu vẫn cần `orders_by_id` và `orders_by_customer_month`, nêu cách chấp nhận read-model lag, gửi version marker hoặc reconciliation.
+Propose a table model so the UI always fetches both status and order lines via **one partition query** if invariants allow. If `orders_by_id` and `orders_by_customer_month` are still required, explain how to handle read-model lag, version markers, or reconciliation.
 
-### Bài 10 — Thử nghiệm đồng thời
+### Exercise 10 — Concurrency Experiment
 
-Viết một test với writer chạy batch 3 mutation và reader liên tục đọc một partition. Vì sao thiếu quan sát trạng thái trung gian trong test **không chứng minh** isolation toàn hệ thống? Điều gì thay đổi nếu reader dùng **hai SELECT**?
+Write a test with a writer running a 3-mutation batch and a reader continuously reading one partition. Why does observing no intermediate state in the test **not prove** system-wide isolation? What changes if the reader uses **two SELECTs**?
 
-### Bài 11 — Chọn phương án ghi
+### Exercise 11 — Choosing a Write Strategy
 
-Một job import 100.000 event ở các partition độc lập. Có nên dùng một logged batch lớn để “đảm bảo tất cả cùng thành công”?
+A job imports 100,000 events into independent partitions. Should it use one giant logged batch to "make sure all succeed together"?
 
-**Đáp án:** Thường không. Cân nhắc prepared async writes với concurrency có giới hạn, idempotency và retry theo event, thay vì logged batch đa partition quá lớn.
+**Answer:** Usually no. Consider bounded async prepared writes with per-event idempotency and retries instead of an oversized multi-partition logged batch.
 
-### Bài 12 — Kiểm chứng cùng partition trong Java
+### Exercise 12 — Verifying Same Partition in Java
 
-Trong `OrderLineCommandService`, một refactor vô tình gán `newLine.key.orderId = otherOrderId`.
+In `OrderLineCommandService`, a refactor accidentally assigns `newLine.key.orderId = otherOrderId`.
 
-**Hỏi:** Điều gì thay đổi?
+**Question:** What changes?
 
-**Đáp án:** Batch trở thành multi-partition. `UNLOGGED` không còn bảo đảm eventual completion tất cả mutation khi xảy ra lỗi; cũng không có isolation xuyên hai partition.
+**Answer:** The batch becomes multi-partition. `UNLOGGED` no longer ensures eventual completion of all mutations on failure, and there is no isolation across the two partitions.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **Atomicity và isolation có cùng ý nghĩa không?** Không. Một khái niệm về hoàn tất mutation, một khái niệm về điều reader nhìn thấy.
-2. **Đơn vị phạm vi isolation của CQL batch là gì?** Các mutation **thuộc cùng một partition**.
-3. **Single-partition batch có thể chứa nhiều clustering rows không?** Có.
-4. **Hai bảng cùng order ID có tự là cùng một partition không?** Không.
-5. **LOGGED batch nhiều partition bảo đảm gì?** Batchlog giúp eventual completion nhóm mutation, không snapshot cô lập đa partition.
-6. **LOGGED batch nhiều partition có cung cấp SQL ACID isolation không?** Không.
-7. **UNLOGGED batch nhiều partition có thể chỉ áp dụng một phần khi lỗi không?** Có.
-8. **UNLOGGED batch một partition có thể có atomicity/isolation không?** Có, theo bảo đảm trong partition.
-9. **Single-partition LOGGED batch có thể được tối ưu như UNLOGGED không?** Có.
-10. **Hai SELECT liên tiếp trên cùng partition có tự cùng snapshot không?** Không.
-11. **Paging state có cố định snapshot xuyên nhiều page không?** Không.
-12. **`LOCAL_QUORUM` có tự thêm isolation đa partition không?** Không.
-13. **Cassandra BATCH có thể chứa SELECT không?** Không.
-14. **`@Version` optimistic locking có được hỗ trợ tự động cho Spring Data batch không?** Không.
-15. **LWT khác LOGGED batch ở đâu?** LWT kiểm tra điều kiện CAS; LOGGED batch dùng batchlog cho eventual completion.
-16. **Thứ tự câu UPDATE trong batch quyết định giá trị thắng khi timestamp bằng nhau không?** Không.
-17. **`WriteResult.wasApplied()` của nonconditional batch có xác nhận từng row mới/sửa không?** Không.
-18. **Timeout có chắc nghĩa batch chưa áp dụng không?** Không.
-19. **Tại sao multi-partition logged batch thường đắt?** Batchlog và fan-out giữa các token range/replica.
-20. **Một SELECT theo partition có thể đảm bảo toàn bộ chuỗi HTTP requests cùng snapshot không?** Không.
-21. **Một nhóm ghi qua Cassandra và Kafka có được bảo vệ bởi Cassandra BATCH không?** Không.
-22. **Khi nào ưu tiên prepared async writes?** Khi nhiều mutation độc lập ở các partition khác nhau.
-23. **Tại sao phải đo số table-partitions?** Vì partition là ranh giới isolation và ảnh hưởng fan-out/cost.
-24. **Nếu phải bảo toàn bất biến giữa hai tài khoản tài chính, chỉ dùng BATCH có đủ không?** Không; cần transaction/workflow phù hợp.
-25. **Bài test tốt cần phân biệt điều gì?** Trạng thái cuối, quan sát một partition, nhiều SELECT, multi-partition và failure/timeout.
+1. **Do atomicity and isolation mean the same thing?** No. One concerns mutation completion, the other what readers observe.
+2. **What is the isolation scope unit of a CQL batch?** Mutations **belonging to the same partition**.
+3. **Can a single-partition batch contain multiple clustering rows?** Yes.
+4. **Do two tables with the same order ID automatically share one partition?** No.
+5. **What does a multi-partition LOGGED batch guarantee?** The batchlog helps eventual completion of the mutation group, not a multi-partition isolated snapshot.
+6. **Does a multi-partition LOGGED batch provide SQL ACID isolation?** No.
+7. **Can a multi-partition UNLOGGED batch apply only partially on error?** Yes.
+8. **Can a single-partition UNLOGGED batch have atomicity/isolation?** Yes, under partition-scoped guarantees.
+9. **Can a single-partition LOGGED batch be optimized like UNLOGGED?** Yes.
+10. **Do two consecutive SELECTs on the same partition automatically share a snapshot?** No.
+11. **Does paging state freeze a snapshot across multiple pages?** No.
+12. **Does `LOCAL_QUORUM` automatically add multi-partition isolation?** No.
+13. **Can a Cassandra BATCH contain a SELECT?** No.
+14. **Is `@Version` optimistic locking automatically supported for Spring Data batches?** No.
+15. **How does LWT differ from LOGGED batch?** LWT checks a CAS condition; LOGGED batch uses the batchlog for eventual completion.
+16. **Does UPDATE statement order inside a batch decide the winner when timestamps match?** No.
+17. **Does `WriteResult.wasApplied()` on a nonconditional batch confirm each row was newly inserted/modified?** No.
+18. **Does a timeout definitely mean the batch was not applied?** No.
+19. **Why are multi-partition logged batches usually expensive?** Batchlog overhead and fan-out across token ranges/replicas.
+20. **Can one partition SELECT guarantee an entire sequence of HTTP requests shares one snapshot?** No.
+21. **Is a write group spanning Cassandra and Kafka protected by a Cassandra BATCH?** No.
+22. **When should you prefer async prepared writes?** When many independent mutations target different partitions.
+23. **Why must you count distinct table-partitions?** Because partitions define isolation boundaries and drive fan-out/cost.
+24. **If you must preserve an invariant between two financial accounts, is BATCH alone enough?** No; an appropriate transaction/workflow is required.
+25. **What should a good test suite distinguish?** Final state, single-partition reads, multiple SELECTs, multi-partition writes, and failure/timeout cases.
 
-## 22. Tổng kết
+## 22. Summary
 
-- **Batch atomicity không đồng nghĩa cross-partition isolation.** Cassandra bảo đảm isolation cho mutation của batch **bên trong một partition**, không cung cấp snapshot đồng thời của mọi partition.
-- **Single-partition batch** là trường hợp phù hợp để nhóm nhiều mutation của cùng một đơn/aggregate và đọc lại qua một SELECT theo partition.
-- **LOGGED multi-partition batch** dùng batchlog giúp các mutation **cuối cùng hoàn tất**, nhưng reader có thể thấy partition A mới, partition B cũ trong giai đoạn áp dụng/hội tụ.
-- **UNLOGGED multi-partition batch** không có batchlog, nên khi lỗi có thể **chỉ ghi được một phần**. Đừng chọn UNLOGGED chỉ vì trông nhanh hơn.
-- **Hai lần SELECT, nhiều HTTP requests hoặc nhiều page** không được hợp nhất thành một snapshot transaction do batch.
-- **Consistency level** điều chỉnh yêu cầu replica, **không** thay đổi phạm vi cô lập. **LWT/`@Version`** phục vụ kiểm tra phiên bản/điều kiện, không thay thế bằng LOGGED batch thường.
-- **Thứ tự statement không quyết định business ordering** khi nhiều mutation chạm cùng cell/timestamp; cần hiểu LWW/tombstone/TTL.
-- **Timeout không chứng minh rollback**. Dùng idempotency, operation ID, reconciliation và thiết kế retry phù hợp.
-- Khi nghiệp vụ cần **transaction đa partition có snapshot và invariant mạnh**, hãy đổi mô hình dữ liệu/transaction layer thay vì chỉ gom nhiều CQL mutation thành một batch.
+- **Batch atomicity does not equal cross-partition isolation.** Cassandra guarantees isolation for batch mutations **within one partition**, and does not provide a simultaneous snapshot across all partitions.
+- **Single-partition batches** are well suited for grouping multiple mutations of the same order/aggregate and reading back via a single partition SELECT.
+- **Multi-partition LOGGED batches** use the batchlog so mutations **eventually complete**, yet readers can see partition A updated while partition B is stale during application/convergence.
+- **Multi-partition UNLOGGED batches** lack a batchlog, so on error they may **write only partially**. Do not choose UNLOGGED merely because it looks faster.
+- **Two SELECTs, multiple HTTP requests, or multiple pages** are not combined into a snapshot transaction by a batch.
+- **Consistency level** tunes replica requirements; it **does not** alter isolation scope. **LWT/`@Version`** handle version/condition checks and cannot be replaced by a regular LOGGED batch.
+- **Statement order does not establish business ordering** when mutations touch the same cell/timestamp; understand LWW, tombstones, and TTL.
+- **Timeouts do not prove rollback.** Use idempotency, operation IDs, reconciliation, and proper retry design.
+- When the business requires **multi-partition transactions with snapshots and strong invariants**, change the data model/transaction layer rather than just wrapping CQL mutations in a batch.
 
-## Tài liệu tham khảo
+## References
 
-1. [Apache Cassandra — CQL Data Manipulation: BATCH](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): isolation trong partition, LOGGED/UNLOGGED/COUNTER, timestamp và giới hạn so với SQL transactions.
-2. [Apache Cassandra — CQL Single File Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): cú pháp `BEGIN BATCH`, `APPLY BATCH`, eventual completion và timestamp tie.
-3. [Spring Data Cassandra 4.5 — CassandraBatchOperations JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/CassandraBatchOperations.html): định nghĩa atomicity, isolation, batch one-shot, `execute`, `insert`/`update`/`delete`.
+1. [Apache Cassandra — CQL Data Manipulation: BATCH](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): partition isolation, LOGGED/UNLOGGED/COUNTER, timestamps, and limits compared to SQL transactions.
+2. [Apache Cassandra — CQL Single File Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): `BEGIN BATCH`, `APPLY BATCH` syntax, eventual completion, and timestamp ties.
+3. [Spring Data Cassandra 4.5 — CassandraBatchOperations JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/CassandraBatchOperations.html): definitions of atomicity, isolation, one-shot batches, `execute`, `insert`/`update`/`delete`.
 4. [Spring Data Cassandra 4.5 — CassandraOperations JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/CassandraOperations.html): `batchOps()`, `batchOps(BatchType)`.
-5. [Spring Data Cassandra — Persisting Entities](https://docs.spring.io/spring-data/cassandra/reference/4.5/cassandra/template.html): batch operations, optimistic locking chỉ hỗ trợ single entity.
-6. [Apache Cassandra Java Driver 4.19 — Batch Statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/batch/): `BatchStatement`, `DefaultBatchType`, immutable statements và prepared batch.
-7. [Apache Cassandra Java Driver 4.19 — WriteType](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/servererrors/DefaultWriteType.html): `SIMPLE`/`BATCH`/`UNLOGGED_BATCH`/`BATCH_LOG` và phân biệt atomicity.
-8. [Apache Cassandra Java Driver 4.19 — Consistency](https://apache.github.io/cassandra-java-driver/4.19.0/core/consistency/): read/write consistency vs serial consistency.
-9. [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): partition key, clustering columns và bảng theo access patterns.
-10. [Apache Cassandra — Configuration](https://cassandra.apache.org/doc/stable/cassandra/managing/configuration/cass_yaml_file.html): các batch size thresholds/guardrails.
-11. [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): repository CRUD, mapping và giới hạn phân trang/quan sát.
+5. [Spring Data Cassandra — Persisting Entities](https://docs.spring.io/spring-data/cassandra/reference/4.5/cassandra/template.html): batch operations, optimistic locking supported only for single entities.
+6. [Apache Cassandra Java Driver 4.19 — Batch Statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/batch/): `BatchStatement`, `DefaultBatchType`, immutable statements, and prepared batches.
+7. [Apache Cassandra Java Driver 4.19 — WriteType](https://apache.github.io/cassandra-java-driver/4.19.0/api/com/datastax/oss/driver/api/core/servererrors/DefaultWriteType.html): `SIMPLE`/`BATCH`/`UNLOGGED_BATCH`/`BATCH_LOG` and atomicity distinctions.
+8. [Apache Cassandra Java Driver 4.19 — Consistency](https://apache.github.io/cassandra-java-driver/4.19.0/core/consistency/): read/write consistency vs. serial consistency.
+9. [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): partition keys, clustering columns, and access-pattern-driven tables.
+10. [Apache Cassandra — Configuration](https://cassandra.apache.org/doc/stable/cassandra/managing/configuration/cass_yaml_file.html): batch size thresholds/guardrails.
+11. [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): repository CRUD, mapping, and paging/visibility limits.

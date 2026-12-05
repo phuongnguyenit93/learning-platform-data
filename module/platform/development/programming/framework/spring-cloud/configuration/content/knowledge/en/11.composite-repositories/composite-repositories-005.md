@@ -1,30 +1,30 @@
-# Phạm vi áp dụng application, profile và label ở từng backend
+# Scope of Application, Profile, and Label Across Backends
 
-Composite repository cho phép một Spring Cloud Config Server đọc cấu hình từ nhiều backend rồi kết hợp kết quả thành một `Environment` trả về cho client. Một yêu cầu cấu hình vẫn được xác định bằng ba thông tin: **application**, **profile** và **label**. Khi dùng composite, ba thông tin này được chuyển đến từng `EnvironmentRepository` thành phần; mỗi backend dùng chúng theo cách phù hợp với kiểu lưu trữ của mình.
+A composite repository allows a single Spring Cloud Config Server to read configuration from multiple backends and merge the results into one `Environment` returned to the client. A configuration request is still identified by three selectors: **application**, **profile**, and **label**. When using composite, these three values are forwarded to each member `EnvironmentRepository`; each backend uses them in the manner appropriate for its storage type.
 
-Điều cần nắm vững là composite không tự tạo ra một bộ application/profile/label độc lập cho từng backend. Trong cấu hình composite thông thường, một yêu cầu từ client được phân phối đến các repository thành phần với cùng bộ selector. Backend có thể ánh xạ selector đó vào tên file, thư mục, nhánh Git hoặc phiên bản tài nguyên theo quy tắc riêng. Nếu các backend diễn giải selector không thống nhất, kết quả có thể thiếu nguồn, lỗi khi truy xuất hoặc tạo ra các giá trị khó dự đoán.
+The key principle to grasp is that composite does not automatically create an independent application/profile/label set for each backend. In a standard composite setup, a single client request is dispatched to member repositories with the same selector tuple. Backends may map those selectors to filenames, directories, Git branches, or resource versions according to their own rules. If backends interpret selectors inconsistently, results may miss sources, fail during retrieval, or yield unpredictable values.
 
-## 1. Composite repository nhận một yêu cầu và gọi nhiều backend
+## 1. Composite Repository Receives One Request and Calls Multiple Backends
 
-Client gọi Config Server bằng endpoint có dạng:
+Clients call Config Server using an endpoint of the form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+Example:
 
 ```text
 http://localhost:8888/orders-service/prod/release-2026.11
 ```
 
-Yêu cầu này mang ba selector:
+This request carries three selectors:
 
 - `application = orders-service`
 - `profile = prod`
 - `label = release-2026.11`
 
-Composite repository chuyển các selector đó tới từng repository thành phần. Mỗi repository tìm dữ liệu phù hợp rồi trả về một `Environment` hoặc các property source để composite tổng hợp. Config Server kết hợp các nguồn theo thứ tự ưu tiên được cấu hình và trả một phản hồi chung.
+The composite repository passes these selectors to each member repository. Each repository looks up matching data and returns an `Environment` or property sources for composite to aggregate. Config Server combines the sources according to the configured precedence order and returns a unified response.
 
 ```mermaid
 flowchart TD
@@ -40,21 +40,21 @@ flowchart TD
     E --> C
 ```
 
-Từng backend nhận cùng application, profile và label, nhưng cách backend tìm dữ liệu phụ thuộc implementation và cấu hình riêng của backend đó.
+Each backend receives the same application, profile, and label, while how each backend locates data depends on its implementation and individual configuration.
 
-## 2. Phạm vi của application
+## 2. Scope of Application
 
-`application` định danh ứng dụng mà client cần cấu hình. Giá trị thường lấy từ `spring.application.name`, ví dụ `orders-service`, `inventory-service` hoặc `billing-api`.
+`application` identifies the application the client needs configuration for. The value typically comes from `spring.application.name`, such as `orders-service`, `inventory-service`, or `billing-api`.
 
-Trong composite, cùng một application được chuyển tới tất cả repository thành phần. Mỗi backend có thể sử dụng tên đó theo cách khác nhau:
+In composite, the same application is passed to all member repositories. Each backend can use that name differently:
 
-| Backend | Cách application thường được ánh xạ |
+| Backend | How Application Is Typically Mapped |
 |---|---|
-| Git | Tên file như `orders-service.yml`, `orders-service-prod.yml`; có thể kết hợp với `search-paths` và `{application}`. |
-| Native | Tên file trong filesystem/classpath hoặc placeholder `{application}` trong `search-locations`. |
-| Backend theo đường dẫn như Vault | Thành phần tên ứng dụng có thể tham gia tạo path hoặc key theo quy ước của backend. |
+| Git | Filenames such as `orders-service.yml`, `orders-service-prod.yml`; can be combined with `search-paths` and `{application}`. |
+| Native | Filenames on the filesystem/classpath or the `{application}` placeholder in `search-locations`. |
+| Path-based backends such as Vault | The application name segment can participate in building paths or keys per backend convention. |
 
-Ví dụ, hai Git repository có thể cùng chứa cấu hình cho `orders-service`, nhưng phục vụ hai phạm vi khác nhau:
+For example, two Git repositories can both hold configuration for `orders-service`, while serving two different scopes:
 
 ```text
 shared-config/
@@ -64,21 +64,21 @@ team-config/
 └── orders-service.yml
 ```
 
-Repository `shared-config` có thể chứa thuộc tính dùng chung do nền tảng quản lý; `team-config` chứa phần cấu hình do nhóm orders quản lý. Cả hai vẫn nhận application `orders-service`. Việc chúng có cùng tên file không gây xung đột ở cấp file vì chúng nằm ở hai repository khác nhau; xung đột khóa được giải quyết theo thứ tự property source khi composite tổng hợp.
+The `shared-config` repository can contain shared properties managed by the platform; `team-config` holds configuration managed by the orders team. Both still receive application `orders-service`. Having the same filename causes no file-level conflict because they live in two separate repositories; key collisions are resolved by property source order when composite merges them.
 
-Nếu một backend dùng tên ứng dụng khác với tên client, cần có quy ước ánh xạ rõ ràng hoặc một implementation tùy chỉnh. Composite thông thường không tự suy ra rằng `orders-service` ở repository A phải tương ứng với `order-api` ở repository B.
+If a backend uses a different application name than the client, an explicit mapping convention or a custom implementation is required. Standard composite does not infer that `orders-service` in repository A corresponds to `order-api` in repository B.
 
-## 3. Phạm vi của profile
+## 3. Scope of Profile
 
-`profile` mô tả nhóm cấu hình mà client đang yêu cầu, thường là môi trường `dev`, `test`, `staging` hoặc `prod`. Composite chuyển cùng profile hoặc danh sách profile được yêu cầu đến các backend thành phần.
+`profile` describes the configuration group the client is requesting, usually environments such as `dev`, `test`, `staging`, or `prod`. Composite passes the same profile or list of requested profiles to the member backends.
 
-Mỗi backend tự diễn giải profile theo cơ chế lưu trữ của mình:
+Each backend interprets profiles according to its storage mechanism:
 
-- Git tìm các file có hậu tố profile, ví dụ `application-prod.yml` và `orders-service-prod.yml`.
-- Native tìm tài liệu theo tên file hoặc thư mục được tạo từ placeholder `{profile}` trong `search-locations`.
-- Backend dựa trên path có thể đưa profile vào đường dẫn hoặc tên secret theo quy tắc riêng.
+- Git looks for profile-suffixed files, such as `application-prod.yml` and `orders-service-prod.yml`.
+- Native looks up resources by filename or directories built from the `{profile}` placeholder in `search-locations`.
+- Path-based backends can incorporate the profile into secret paths or names according to their own rules.
 
-Ví dụ một Git repository:
+Example of a Git repository:
 
 ```text
 shared-config/
@@ -86,7 +86,7 @@ shared-config/
 └── application-prod.yml
 ```
 
-Và một Native repository:
+And a Native repository:
 
 ```text
 /etc/config-server/team-config/
@@ -95,27 +95,27 @@ Và một Native repository:
     └── orders-service-prod.yml
 ```
 
-Khi client yêu cầu `orders-service/prod`, Git backend có thể lấy cấu hình chung theo profile `prod`, còn Native backend lấy file riêng của ứng dụng ở profile `prod`. Hai backend cùng xử lý một profile nhưng không cần có cấu trúc thư mục giống nhau.
+When a client requests `orders-service/prod`, the Git backend can pull shared configuration for profile `prod`, while the Native backend pulls the application's dedicated file for profile `prod`. Both backends handle the same profile without needing identical directory layouts.
 
-### Nhiều profile
+### Multiple Profiles
 
-Nếu client yêu cầu nhiều profile, chẳng hạn `prod,region-apac`, composite chuyển danh sách profile đó tới từng backend. Mỗi backend cần có khả năng tìm và kết hợp tài liệu tương ứng. Thứ tự profile có thể ảnh hưởng kết quả, vì vậy nên thống nhất cách sử dụng nhiều profile và xác minh trường `profiles` cùng danh sách `propertySources` trong phản hồi.
+If a client requests multiple profiles, such as `prod,region-apac`, composite passes that profile list to each backend. Each backend must be able to locate and combine the corresponding documents. Profile order can affect the result, so standardize how multiple profiles are used and verify the `profiles` field alongside the `propertySources` list in the response.
 
-Không nên giả định backend nào cũng hỗ trợ nhiều profile giống nhau. Với backend có quy tắc đặt tên hoặc path riêng, hãy kiểm tra cách implementation xử lý danh sách profile và separator đang dùng.
+Do not assume every backend supports multiple profiles identically. For backends with custom naming or path rules, inspect how the implementation handles profile lists and the active separator.
 
-## 4. Phạm vi của label
+## 4. Scope of Label
 
-`label` chọn phiên bản hoặc phạm vi tài nguyên trong backend. Composite chuyển label được client yêu cầu tới các repository thành phần; ý nghĩa của label phụ thuộc loại backend:
+`label` selects a version or resource scope in the backend. Composite forwards the client-requested label to member repositories; the meaning of `label` depends on the backend type:
 
-| Backend | Ý nghĩa thường gặp của label |
+| Backend | Common Meaning of Label |
 |---|---|
-| Git | Branch, tag hoặc commit được dùng để đọc repository. |
-| Native | Có thể dùng `{label}` trong `search-locations` để chọn thư mục/tài nguyên; label không tự tạo lịch sử version. |
-| Backend khác | Có thể ánh xạ sang phiên bản, path hoặc không có ý nghĩa tương đương Git; cần kiểm tra tài liệu của implementation cụ thể. |
+| Git | Branch, tag, or commit used to read the repository. |
+| Native | Can use `{label}` in `search-locations` to pick a directory/resource; labels do not create version history automatically. |
+| Other backends | May map to a version, a path, or have no Git equivalent; consult the specific implementation's documentation. |
 
-Ví dụ, với hai Git repository trong cùng composite, nếu client gửi label `release-2026.11`, cả hai repository cần có thể phục vụ label đó theo cấu hình của chúng. Nếu một repository chỉ có branch `main` mà không có tag/branch tương ứng, yêu cầu có thể thất bại hoặc không trả đủ nguồn theo hành vi backend.
+For example, with two Git repositories in the same composite, if a client sends label `release-2026.11`, both repositories must be able to serve that label per their configuration. If one repository only has branch `main` and lacks a matching tag/branch, the request may fail or omit sources depending on backend behavior.
 
-Với Native backend, có thể dùng label trong đường dẫn:
+With the Native backend, you can use the label in the path:
 
 ```yaml
 spring:
@@ -127,17 +127,17 @@ spring:
             - file:/etc/config-repo/{application}/{profile}/{label}
 ```
 
-Khi đó, request `orders-service/prod/release-2026.11` được ánh xạ tới thư mục tương ứng. Tuy nhiên, đây chỉ là quy ước đường dẫn do cấu hình tạo ra; hệ thống file không tự bảo đảm thư mục đó là một phiên bản bất biến hoặc có thể rollback.
+Then the request `orders-service/prod/release-2026.11` maps to the corresponding directory. However, this is purely a path convention created by configuration; the filesystem does not guarantee that the directory is an immutable or rollback-safe version.
 
-### Quy tắc label trong composite
+### Label Rules in Composite
 
-Trong cấu hình composite thông thường, client gửi một label cho toàn bộ yêu cầu. Không nên giả định mỗi repository có thể nhận một label độc lập chỉ bằng cách khai báo nhiều backend. Cách an toàn là thống nhất tên branch/tag giữa các Git repository hoặc chọn một label phát hành có mặt ở tất cả nguồn cần thiết.
+In a standard composite setup, the client sends one label for the entire request. Do not assume each repository can receive an independent label simply by declaring multiple backends. The safe approach is standardizing branch/tag names across Git repositories or choosing a release label present in all required sources.
 
-Nếu các backend cần chu kỳ phát hành hoặc tên nhánh hoàn toàn khác nhau, hãy thiết kế một quy ước ánh xạ rõ ràng, sử dụng repository adapter tùy chỉnh hoặc tách thành các endpoint/Config Server phù hợp. Tránh dựa vào các default label khác nhau mà không kiểm tra hành vi của phiên bản Spring Cloud Config đang dùng.
+If backends require completely different release cadences or branch names, design an explicit mapping convention, use a custom repository adapter, or split into appropriate endpoints/Config Servers. Avoid relying on differing default labels without verifying the behavior of your Spring Cloud Config version.
 
-## 5. Ví dụ composite gồm hai Git backend
+## 5. Composite Example with Two Git Backends
 
-Giả sử tổ chức muốn tách cấu hình nền tảng và cấu hình nhóm dịch vụ thành hai repository:
+Suppose an organization wants to split platform configuration and service-team configuration into two repositories:
 
 ```text
 shared-config/
@@ -150,7 +150,7 @@ team-orders-config/
 └── orders-service-prod.yml
 ```
 
-Khai báo composite trong Config Server:
+Declaring composite in Config Server:
 
 ```yaml
 spring:
@@ -170,21 +170,21 @@ spring:
               - .
 ```
 
-Với client yêu cầu:
+With a client requesting:
 
 ```text
 /orders-service/prod/main
 ```
 
-cả hai Git backend đều được hỏi về application `orders-service`, profile `prod` và label `main`. Backend thứ nhất cung cấp cấu hình nền tảng, backend thứ hai cung cấp cấu hình nhóm orders.
+both Git backends are queried for application `orders-service`, profile `prod`, and label `main`. The first backend supplies platform configuration; the second supplies orders-team configuration.
 
-Thứ tự trong danh sách composite có ý nghĩa đối với độ ưu tiên. Repository đứng trước có độ ưu tiên cao hơn repository đứng sau khi có khóa trùng nhau. Vì vậy, nếu chính sách của tổ chức muốn nhóm dịch vụ được quyền ghi đè cấu hình nền tảng, cần sắp xếp thứ tự hoặc tổ chức property source theo đúng mục tiêu và kiểm tra kết quả thực tế. Không nên dựa vào tên repository để suy ra thứ tự ưu tiên.
+Order in the composite list matters for precedence. A repository listed earlier has higher precedence than one listed later when keys overlap. Therefore, if organizational policy allows service teams to override platform configuration, arrange the order or structure property sources to match that goal and verify actual output. Do not infer precedence order from repository names.
 
-Các Git backend nên có label chung như `main` hoặc các tag phát hành đồng bộ. Nếu một backend cần branch riêng, cần xác minh cách yêu cầu label chung được giải quyết trước khi triển khai.
+Git backends should share common labels like `main` or synchronized release tags. If a backend requires a dedicated branch, verify how a shared label request resolves before deploying.
 
-## 6. Ví dụ composite kết hợp Git và Native
+## 6. Composite Example Combining Git and Native
 
-Một mô hình khác là lấy cấu hình chuẩn từ Git, đồng thời bổ sung cấu hình theo môi trường từ filesystem:
+Another model is pulling standard configuration from Git while supplementing environment-specific configuration from the filesystem:
 
 ```yaml
 spring:
@@ -200,84 +200,84 @@ spring:
               - file:/etc/config-server/{application}/{profile}
 ```
 
-Với request `orders-service/prod/main`:
+For request `orders-service/prod/main`:
 
-- Git backend nhận `orders-service`, `prod`, `main` và đọc cấu hình dùng chung theo file/profile trên label Git.
-- Native backend nhận cùng application, profile và label; `search-locations` ánh xạ application/profile thành thư mục filesystem. Trong ví dụ này label không xuất hiện trong đường dẫn nên không chọn một phiên bản Native riêng.
+- The Git backend receives `orders-service`, `prod`, `main` and reads shared configuration by file/profile on that Git label.
+- The Native backend receives the same application, profile, and label; `search-locations` maps application/profile to a filesystem directory. In this example, `label` does not appear in the path, so it does not select a distinct Native version.
 
-Điều đó có nghĩa Git backend có thể được pin theo branch/tag, còn Native backend đọc nội dung tại thư mục được mount hiện tại. Hai nguồn cùng tham gia một Environment, nhưng mức độ versioning và khả năng rollback khác nhau. Nếu cần một lần triển khai tái lập hoàn toàn, hãy version hóa snapshot Native hoặc đưa cấu hình đó vào backend có lịch sử phiên bản.
+That means the Git backend can be pinned by branch/tag, while the Native backend reads whatever is currently mounted in the directory. Both sources participate in one Environment, yet their versioning guarantees and rollback capabilities differ. If you need a fully reproducible deployment, version Native snapshots or move that configuration into a versioned backend.
 
-Khi cùng một khóa xuất hiện trong Git và Native, thứ tự composite quyết định nguồn nào có ưu tiên cao hơn. Hãy kiểm tra phản hồi Environment để xác minh thứ tự `propertySources` và giá trị được chọn.
+When the same key appears in both Git and Native, composite order determines which source has higher precedence. Inspect the Environment response to verify `propertySources` order and the selected value.
 
-## 7. Bảng ma trận selector theo backend
+## 7. Selector Matrix by Backend
 
-Bảng sau tóm tắt cách cùng một request được ánh xạ ở các loại backend phổ biến:
+The following table summarizes how the same request maps across common backend types:
 
-| Selector | Git backend | Native backend | Lưu ý trong composite |
+| Selector | Git Backend | Native Backend | Notes in Composite |
 |---|---|---|---|
-| Application | Tên file và search path | Tên file, thư mục hoặc `{application}` | Cùng application được chuyển tới từng backend. |
-| Profile | Hậu tố file như `-prod` | Hậu tố file hoặc `{profile}` trong path | Cùng profile/danh sách profile; mỗi backend có cách tìm riêng. |
-| Label | Branch, tag, commit | `{label}` trong path nếu được cấu hình | Một label request chung; không mặc định có label riêng cho từng backend. |
-| Thứ tự ưu tiên | Property source do Git repository tạo | Property source từ resource tìm thấy | Thứ tự backend trong composite ảnh hưởng mức ưu tiên khi trùng khóa. |
-| Version metadata | Có thể phản ánh commit Git | Không tự có commit ID | Metadata và rollback phụ thuộc backend. |
+| Application | Filenames and search paths | Filenames, directories, or `{application}` | Same application is passed to every backend. |
+| Profile | File suffixes like `-prod` | File suffixes or `{profile}` in path | Same profile/profile list; each backend has its own lookup rules. |
+| Label | Branch, tag, commit | `{label}` in path if configured | Single shared request label; no per-backend label by default. |
+| Precedence order | Property sources created by Git repository | Property sources from discovered resources | Backend order in composite affects precedence on overlapping keys. |
+| Version metadata | Can reflect Git commit | No built-in commit ID | Metadata and rollback depend on the backend. |
 
-Đối với backend khác như Vault hoặc các repository tùy chỉnh, cần xác định rõ cách implementation ánh xạ application/profile/label. Không nên suy luận rằng label luôn là branch Git hoặc rằng mọi backend đều có cùng khả năng chọn phiên bản.
+For other backends such as Vault or custom repositories, determine clearly how the implementation maps application/profile/label. Do not assume a label is always a Git branch or that every backend shares the same version selection capabilities.
 
-## 8. Khi selector không tương thích giữa các backend
+## 8. When Selectors Are Incompatible Across Backends
 
-Các lỗi thường xuất hiện khi một backend không thể xử lý cùng selector với các backend còn lại:
+Common failures arise when one backend cannot handle the same selectors as the rest:
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Composite request lỗi khi dùng label phát hành | Một Git repository không có branch/tag/commit tương ứng. | Đồng bộ label giữa các repository hoặc dùng quy ước phát hành chung. |
-| Thiếu cấu hình riêng của ứng dụng | Một backend đặt file theo tên khác hoặc thiếu `{application}` trong search path. | Kiểm tra tên application và layout của từng backend. |
-| Chỉ thiếu cấu hình production | Backend không có file hậu tố profile hoặc path profile không khớp. | Kiểm tra profile client gửi và tên file/path tương ứng. |
-| Native trả cấu hình từ thư mục không mong muốn | `{label}` hoặc `{profile}` được ánh xạ sai, đường dẫn tương đối thay đổi. | Dùng đường dẫn rõ ràng và kiểm tra path sau khi thay placeholder. |
-| Giá trị bị backend khác ghi đè | Khóa trùng nhau và thứ tự composite không như mong đợi. | Kiểm tra thứ tự repository và `propertySources`. |
-| Một nguồn thay đổi nhưng nguồn kia không đổi | Các backend có vòng đời cập nhật/versioning khác nhau. | Ghi nhận phiên bản từng nguồn và quản lý release đồng bộ. |
+| Composite request errors when using a release label | One Git repository lacks the matching branch/tag/commit. | Synchronize labels across repositories or use a shared release convention. |
+| Application-specific config is missing | One backend uses a different naming convention or omits `{application}` in search paths. | Check application names and layout for each backend. |
+| Only production config is missing | Backend lacks a profile-suffixed file or profile path does not match. | Check the profile sent by the client and matching filenames/paths. |
+| Native returns config from an unintended directory | `{label}` or `{profile}` mapped incorrectly, or relative path changed. | Use explicit paths and verify resolved paths after placeholder substitution. |
+| Value overridden by another backend | Overlapping keys and unexpected composite order. | Check repository order and `propertySources`. |
+| One source updates while the other does not | Backends have different update/versioning lifecycles. | Record per-source versions and manage releases synchronously. |
 
-Khi lỗi xảy ra, hãy kiểm tra cùng một bộ selector ở từng backend nếu có thể. Đối chiếu application, profile, label, phiên bản và tài liệu được tìm thấy sẽ giúp xác định backend nào không tương thích.
+When errors occur, test the same selector tuple against each backend individually if possible. Comparing application, profile, label, version, and discovered documents helps pinpoint which backend is incompatible.
 
-## 9. Kiểm tra Environment trả về
+## 9. Inspecting the Returned Environment
 
-Gọi Environment API của Config Server với đúng selector client đang dùng:
+Call Config Server's Environment API with the exact selectors the client uses:
 
 ```bash
 curl -i http://localhost:8888/orders-service/prod/main
 ```
 
-Trong phản hồi JSON, kiểm tra:
+In the JSON response, inspect:
 
-- `name`: application mà server đã xử lý.
-- `profiles`: profile hoặc danh sách profile đã được áp dụng.
-- `label`: label mà request đã chọn.
-- `version` và `state`: metadata phiên bản/trạng thái nếu backend cung cấp.
-- `propertySources`: tên từng nguồn và thứ tự của chúng.
+- `name`: the application processed by the server.
+- `profiles`: the profile or profile list applied.
+- `label`: the label selected by the request.
+- `version` and `state`: version/state metadata if supplied by the backend.
+- `propertySources`: the name of each source and their order.
 
-Để kiểm tra khóa bị ghi đè, tìm khóa đó trong tất cả property source và ghi lại backend hoặc file nguồn. Tên property source thường chứa đường dẫn hoặc định danh repository giúp truy ra nguồn gốc.
+To investigate an overridden key, search for that key across all property sources and record the backend or source file. Property source names usually contain the path or repository identifier to trace origin.
 
-Nếu cần biết một backend cụ thể có được gọi hay không, kết hợp Environment response với log của Config Server. Một phản hồi thiếu property source có thể do file không tồn tại, selector không khớp, backend không truy cập được hoặc cách repository xử lý dữ liệu; cần xem exception gốc trước khi kết luận.
+If you need to know whether a specific backend was queried, combine the Environment response with Config Server logs. A response missing a property source can stem from a missing file, unmatched selectors, an unreachable backend, or how the repository processes data; inspect the root exception before drawing conclusions.
 
-## 10. Nguyên tắc thiết kế selector trong composite
+## 10. Selector Design Principles in Composite
 
-Để composite dễ dự đoán và dễ vận hành:
+To keep composite predictable and operable:
 
-1. **Thống nhất application name:** dùng cùng tên dịch vụ trong client, file cấu hình và path của các backend.
-2. **Chuẩn hóa profile:** thống nhất `dev`, `test`, `staging`, `prod`; tránh để mỗi repository dùng tên khác nhau cho cùng môi trường.
-3. **Chuẩn hóa label:** với nhiều Git repository, tạo branch/tag tương ứng hoặc quy ước release chung. Đối với backend không có label tự nhiên, ghi rõ cách ánh xạ hoặc giới hạn của nó.
-4. **Giữ layout dễ nhận diện:** đặt file và thư mục theo application/profile nhất quán, dùng search path có chủ đích.
-5. **Thiết kế thứ tự ưu tiên:** xác định backend nào có quyền ghi đè khi trùng khóa, rồi xác minh bằng phản hồi Environment.
-6. **Quản lý phiên bản từng nguồn:** composite không làm các backend tự động có cùng lịch sử commit. Ghi lại version của từng nguồn khi phát hành.
-7. **Kiểm tra khả năng tương thích:** thử request đại diện cho từng application/profile/label quan trọng trước khi đưa thay đổi vào production.
+1. **Standardize application names:** use the same service name in clients, config files, and backend paths.
+2. **Standardize profiles:** align on `dev`, `test`, `staging`, `prod`; avoid using different names for the same environment across repositories.
+3. **Standardize labels:** across multiple Git repositories, create matching branches/tags or a shared release convention. For backends without native labels, document their mapping or limitations clearly.
+4. **Keep layouts recognizable:** organize files and directories consistently by application/profile, and use deliberate search paths.
+5. **Design precedence order:** decide which backend owns overrides on key collisions, then verify via the Environment response.
+6. **Track versions per source:** composite does not automatically give backends a shared commit history. Record each source's version at release time.
+7. **Test compatibility:** run representative requests for every critical application/profile/label combination before pushing changes to production.
 
-Nếu mỗi backend cần bộ selector hoàn toàn khác nhau, hãy xem lại ranh giới của composite. Có thể tách Config Server theo miền cấu hình hoặc triển khai adapter tùy chỉnh để ánh xạ yêu cầu theo quy tắc được kiểm soát. Cách ánh xạ cần được kiểm thử và ghi tài liệu để tránh kết quả không nhất quán.
+If each backend needs a completely different set of selectors, revisit composite boundaries. You can split Config Servers by configuration domain or build a custom adapter to map requests under controlled rules. Mapping behavior should be tested and documented to prevent inconsistent results.
 
-## 11. Tổng kết
+## 11. Summary
 
-- Composite repository nhận một yêu cầu application/profile/label và chuyển cùng bộ selector đến từng backend thành phần.
-- Application xác định dịch vụ; profile xác định nhóm cấu hình; label chọn phiên bản hoặc tài nguyên theo khả năng của backend.
-- Git thường diễn giải label là branch/tag/commit; Native chỉ dùng label khi search location được cấu hình để ánh xạ nó vào tài nguyên.
-- Các backend có thể dùng layout file, path và quy tắc tìm kiếm khác nhau dù nhận cùng selector.
-- Một yêu cầu composite thông thường không cấp một label độc lập cho từng backend; cần chuẩn hóa label hoặc thiết kế ánh xạ tùy chỉnh.
-- Thứ tự repository trong composite ảnh hưởng độ ưu tiên khi khóa trùng nhau; kiểm tra `propertySources` để xác nhận.
-- Ghi nhận phiên bản từng backend và kiểm tra các tổ hợp application/profile/label trọng yếu để cấu hình có thể truy vết và tái lập.
+- A composite repository receives one application/profile/label request and passes the same selectors to each member backend.
+- Application identifies the service; profile identifies the configuration group; label selects the version or resource according to backend capability.
+- Git typically interprets label as a branch/tag/commit; Native only uses label when search locations are configured to map it to resources.
+- Backends may use different file layouts, paths, and lookup rules despite receiving identical selectors.
+- A standard composite request does not pass an independent label to each backend; standardize labels or design custom mapping.
+- Repository order in composite governs precedence when keys overlap; inspect `propertySources` to confirm.
+- Record versions per backend and verify critical application/profile/label combinations so configuration remains traceable and reproducible.

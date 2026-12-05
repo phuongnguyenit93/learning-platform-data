@@ -1,42 +1,42 @@
-# Tra cứu, hiển thị và thu hồi một phiên cụ thể của người dùng
+# Querying, Displaying, and Revoking a Specific User Session
 
-Trong ứng dụng Spring Session, một người dùng có thể đăng nhập trên nhiều trình duyệt hoặc thiết bị. Mỗi lần đăng nhập thường tương ứng với một session ID riêng. Khi cần hiển thị danh sách phiên đang hoạt động và cho phép người dùng thu hồi một phiên cụ thể, ứng dụng phải tìm đúng các session thuộc principal đã xác thực, chỉ hiển thị metadata cần thiết và xóa đúng session được chọn.
+In a Spring Session application, a user can be logged in across multiple browsers or devices. Each login typically corresponds to its own session ID. When needing to display the list of active sessions and allow the user to revoke a specific session, the application must find the sessions belonging to the authenticated principal, display only necessary metadata, and delete the exact selected session.
 
-Spring Session cung cấp `FindByIndexNameSessionRepository` để tìm các session theo principal name. Sau khi có danh sách session của người dùng, ứng dụng có thể chọn một session ID và gọi `deleteById`. Điểm bảo mật quan trọng là phải xác minh session mục tiêu thực sự thuộc người dùng hiện tại trước khi xóa. Session ID là bearer credential; không nên đưa giá trị thô này vào giao diện, URL hoặc log chỉ để làm nút “đăng xuất thiết bị”.
+Spring Session provides `FindByIndexNameSessionRepository` to find sessions by principal name. Once the user's session list is retrieved, the application can select a session ID and call `deleteById`. The critical security point is verifying that the target session genuinely belongs to the current user before deleting it. A session ID is a bearer credential; this raw value should never be exposed in the UI, URLs, or logs merely to power a "log out device" button.
 
-## 1. Hai thao tác khác nhau: tìm theo người dùng và tìm theo session ID
+## 1. Two distinct operations: lookup by user vs. lookup by session ID
 
-Hợp đồng `SessionRepository` cung cấp thao tác theo ID:
+The `SessionRepository` contract provides ID-based operations:
 
 ```java
 S findById(String id);
 void deleteById(String id);
 ```
 
-`findById` hữu ích khi đã biết ID và muốn khôi phục một session cụ thể. `deleteById` xóa session theo ID. Tuy nhiên, chỉ biết một ID không chứng minh caller có quyền xem hoặc xóa session đó.
+`findById` is useful when the ID is already known and you want to restore a specific session. `deleteById` deletes a session by ID. However, merely knowing an ID does not prove the caller has permission to view or delete that session.
 
-`FindByIndexNameSessionRepository` mở rộng repository cơ bản bằng API tìm session theo index:
+`FindByIndexNameSessionRepository` extends the basic repository with an API to find sessions by index:
 
 ```java
 Map<String, S> findByIndexNameAndIndexValue(
         String indexName, String indexValue);
 ```
 
-Index được dùng phổ biến nhất là principal name:
+The most commonly used index is principal name:
 
 ```java
 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME
 ```
 
-Repository cũng cung cấp shortcut `findByPrincipalName(principalName)` trên các phiên bản API tương ứng. Kết quả là map trong đó key là session ID và value là session. Có thể dùng map này để liệt kê các phiên thuộc một người dùng và xác minh một session ID có nằm trong tập đó hay không.
+The repository also provides the `findByPrincipalName(principalName)` shortcut in corresponding API versions. The result is a map where the key is the session ID and the value is the session. This map can be used to list sessions belonging to a user and verify whether a session ID is in that set.
 
-Các implementation indexed phổ biến gồm `RedisIndexedSessionRepository` và `JdbcIndexedSessionRepository`. Repository Redis cơ bản không có index principal tích hợp; nếu cần chức năng này, phải dùng implementation indexed hoặc một cơ chế index riêng được quản lý nhất quán.
+Common indexed implementations include `RedisIndexedSessionRepository` and `JdbcIndexedSessionRepository`. The basic Redis repository does not have a built-in principal index; if this feature is needed, an indexed implementation or a consistently managed custom index mechanism must be used.
 
-## 2. Principal index được tạo từ đâu?
+## 2. Where does the principal index come from?
 
-Để tìm session theo principal, repository cần biết tên principal gắn với session. Với tích hợp Spring Security, Spring Session có thể dùng `PrincipalNameIndexResolver` để lấy principal name từ `SecurityContext` được lưu trong session.
+To look up sessions by principal, the repository needs to know the principal name attached to the session. With Spring Security integration, Spring Session can use `PrincipalNameIndexResolver` to extract the principal name from the `SecurityContext` stored in the session.
 
-Với cơ chế xác thực tùy chỉnh, ứng dụng phải cung cấp giá trị index bằng attribute có tên `PRINCIPAL_NAME_INDEX_NAME`:
+With custom authentication mechanisms, the application must supply the index value via the attribute named `PRINCIPAL_NAME_INDEX_NAME`:
 
 ```java
 session.setAttribute(
@@ -44,13 +44,13 @@ session.setAttribute(
         principalName);
 ```
 
-Chỉ đặt giá trị này sau khi danh tính đã được xác thực ở phía server. Không lấy `username`, `email` hoặc `userId` do client gửi lên làm principal đã xác thực. Nếu index được tạo từ dữ liệu không đáng tin, một session có thể bị gắn nhầm vào người dùng khác hoặc bị bỏ khỏi kết quả tra cứu.
+Only set this value after the identity has been authenticated server-side. Never take a client-supplied `username`, `email`, or `userId` as an authenticated principal. If the index is built from untrusted data, a session can be bound to another user or omitted from lookup results.
 
-Principal name phải ổn định và nhất quán giữa các instance. Nếu hệ thống có nhiều tenant, cân nhắc dùng định danh duy nhất có namespace tenant, ví dụ `tenantId:subjectId`, thay vì username có thể trùng giữa các tenant. Cách chuẩn hóa principal phải giống nhau ở login, lookup và revoke.
+The principal name must be stable and consistent across instances. If the system has multiple tenants, consider using a unique tenant-namespaced identifier, such as `tenantId:subjectId`, instead of a username that can collide across tenants. Principal normalization must be identical across login, lookup, and revocation.
 
-## 3. Truy vấn các phiên của người dùng hiện tại
+## 3. Querying the current user's sessions
 
-Trong endpoint tự quản lý phiên của người dùng đang đăng nhập, lấy principal từ `Authentication` do Spring Security cung cấp:
+In an endpoint for self-managing the logged-in user's sessions, obtain the principal from the `Authentication` provided by Spring Security:
 
 ```java
 @RestController
@@ -70,9 +70,9 @@ class MySessionsController {
 }
 ```
 
-Ví dụ này dành cho ứng dụng Servlet dùng Spring MVC. Với WebFlux, lấy principal qua `Mono<Authentication>` hoặc `ReactiveSecurityContextHolder` và trả về `Mono`/`Flux`; không dùng chữ ký controller đồng bộ như trên.
+This example is for Servlet applications using Spring MVC. With WebFlux, obtain the principal via `Mono<Authentication>` or `ReactiveSecurityContextHolder` and return `Mono`/`Flux`; do not use a synchronous controller signature like above.
 
-Service dùng repository indexed:
+Service using the indexed repository:
 
 ```java
 @Service
@@ -91,11 +91,11 @@ class UserSessionService {
 }
 ```
 
-Kiểu generic cụ thể có thể cần điều chỉnh theo bean và phiên bản Spring Session đang dùng. Điều quan trọng là repository phải thực sự triển khai `FindByIndexNameSessionRepository`; ép kiểu một repository không hỗ trợ index sẽ không tạo ra khả năng tra cứu.
+The exact generic type may need adjustment per the bean and Spring Session version in use. What matters is that the repository genuinely implements `FindByIndexNameSessionRepository`; casting a repository that does not support indexing will not create lookup capability.
 
-## 4. Chỉ hiển thị metadata cần thiết
+## 4. Displaying only necessary metadata
 
-Không trả toàn bộ session attributes cho giao diện. Session có thể chứa `SecurityContext`, thông tin xác thực, CSRF state, dữ liệu nghiệp vụ hoặc các giá trị nội bộ khác. Endpoint quản lý phiên nên ánh xạ session thành một DTO an toàn, ví dụ:
+Never return all session attributes to the UI. A session may contain `SecurityContext`, authentication details, CSRF state, business data, or other internal values. Session management endpoints should map sessions to a safe DTO, for example:
 
 ```java
 public record SessionSummary(
@@ -108,11 +108,11 @@ public record SessionSummary(
 }
 ```
 
-Các phương thức của `Session` cung cấp metadata như `getCreationTime()`, `getLastAccessedTime()`, `getMaxInactiveInterval()` và `getAttributeNames()`. Ứng dụng có thể lưu thêm metadata thiết bị do chính server ghi nhận lúc đăng nhập, chẳng hạn nhãn thiết bị hoặc loại client.
+`Session` methods provide metadata such as `getCreationTime()`, `getLastAccessedTime()`, `getMaxInactiveInterval()`, and `getAttributeNames()`. Applications can additionally store device metadata recorded by the server at login time, such as a device label or client type.
 
-Thông tin như địa chỉ IP và User-Agent không tự động trở thành metadata đáng tin của Spring Session. Nếu cần hiển thị, hãy chủ động lưu một bản đã chuẩn hóa ở thời điểm đăng nhập. User-Agent có thể bị giả mạo; IP có thể thay đổi do mạng di động, VPN hoặc proxy. Không dùng hai giá trị này làm yếu tố duy nhất để quyết định quyền truy cập.
+Details like IP address and User-Agent do not automatically become trusted Spring Session metadata. If display is needed, proactively store a normalized snapshot at login time. User-Agent can be spoofed; IP can change due to mobile networks, VPNs, or proxies. Never use these two values as the sole factor in access control decisions.
 
-Ví dụ tạo DTO từ session:
+Example creating DTOs from sessions:
 
 ```java
 List<SessionSummary> listFor(String principalName, String currentSessionId) {
@@ -132,43 +132,43 @@ List<SessionSummary> listFor(String principalName, String currentSessionId) {
 }
 ```
 
-Đoạn mã minh họa, cần điều chỉnh theo phiên bản Java và Spring Session. `referenceService` tạo tham chiếu quản lý riêng; không trả trực tiếp session ID. `safeDeviceLabel` chỉ đọc attribute do ứng dụng tự lưu và phải xử lý trường hợp thiếu hoặc sai kiểu. Nếu API phiên bản đang dùng không cung cấp `isExpired()` trên interface được inject, dựa vào kết quả repository và kiểm tra timeout theo API tương ứng.
+This snippet is illustrative and should be adapted for your Java and Spring Session versions. `referenceService` generates a separate management reference; it does not return the session ID directly. `safeDeviceLabel` reads only application-stored attributes and must handle missing or mistyped values. If your API version does not expose `isExpired()` on the injected interface, rely on repository results and check timeouts via the appropriate API.
 
-## 5. Không để lộ session ID trong giao diện
+## 5. Do not expose session IDs in the UI
 
-Session ID là bearer credential: người có ID còn hiệu lực có thể thử dùng nó để khôi phục phiên. Nếu endpoint danh sách phiên trả session ID thô cho JavaScript, ứng dụng đã làm lộ một credential mà cookie có thể đang được bảo vệ bằng `HttpOnly`.
+A session ID is a bearer credential: anyone holding a valid ID can try using it to restore the session. If the session list endpoint returns raw session IDs to JavaScript, the application exposes a credential whose cookie may otherwise be protected by `HttpOnly`.
 
-Nên dùng một `reference` riêng cho giao diện quản lý phiên. Có hai cách thường gặp:
+Use a separate `reference` for the session management UI. Two common approaches:
 
-1. Tạo một mã ngẫu nhiên độc lập, lưu ánh xạ `principal + reference -> sessionId` ở server với TTL phù hợp.
-2. Tạo tham chiếu không thể đảo ngược bằng HMAC của `principal + sessionId`, dùng khóa bí mật được quản lý ngoài source code. Khi revoke, tra các session thuộc principal và so sánh tham chiếu được tính lại.
+1. Generate an independent random code and store a `principal + reference -> sessionId` mapping on the server with an appropriate TTL.
+2. Generate an irreversible reference using an HMAC of `principal + sessionId`, using a secret key managed outside source code. On revocation, look up the principal's sessions and compare recomputed references.
 
-Tham chiếu quản lý vẫn cần được kiểm tra quyền và ràng buộc với principal. Không dùng nó thay cho session ID để xác thực request thông thường. Nếu reference được ký hoặc có thời hạn, cần hỗ trợ xoay khóa và từ chối reference hết hạn.
+Management references still require permission checks and binding to the principal. Never use them in place of session IDs to authenticate regular requests. If references are signed or time-bounded, support key rotation and reject expired references.
 
-Tránh đặt session ID trong URL path hoặc query string vì URL có thể xuất hiện trong access log, browser history, Referer header, analytics và hệ thống tracing. Không log cookie, `Set-Cookie`, reference nhạy cảm hoặc payload session nguyên vẹn.
+Avoid placing session IDs in URL paths or query strings because URLs can appear in access logs, browser history, Referer headers, analytics, and tracing systems. Never log cookies, `Set-Cookie`, sensitive references, or raw session payloads.
 
-## 6. Xác minh quyền sở hữu trước khi thu hồi
+## 6. Verifying ownership before revocation
 
-Giả sử client gửi một reference để thu hồi phiên. Server phải:
+Suppose a client submits a reference to revoke a session. The server must:
 
-1. Lấy principal hiện tại từ SecurityContext đã xác thực.
-2. Tra các session được index cho principal đó.
-3. Tìm session ID tương ứng với reference trong tập session vừa tra.
-4. Chỉ xóa session nếu tìm thấy nó trong tập của principal hiện tại.
-5. Nếu không tìm thấy, trả kết quả không tiết lộ liệu session ID đó có tồn tại thuộc người khác hay không.
+1. Obtain the current principal from the authenticated SecurityContext.
+2. Look up the sessions indexed for that principal.
+3. Locate the session ID matching the reference within the retrieved session set.
+4. Delete the session only if found within the current principal's set.
+5. If not found, return a response that does not reveal whether that session ID exists under another user.
 
-Không làm như sau:
+Do not do the following:
 
 ```java
-// Không an toàn nếu sessionId do client gửi mà không kiểm tra quyền sở hữu
+// Unsafe if sessionId is client-supplied without ownership verification
 repository.deleteById(request.sessionId());
 ```
 
-Việc gọi `deleteById` trực tiếp dựa trên ID do client cung cấp có thể cho phép người dùng xóa session của người khác nếu đoán hoặc lấy được ID. Ngay cả khi ID đủ ngẫu nhiên, endpoint vẫn phải thực hiện authorization ở server.
+Calling `deleteById` directly using a client-supplied ID can let a user delete another user's session if they guess or obtain the ID. Even if IDs are sufficiently random, the endpoint must still enforce server-side authorization.
 
-## 7. Thu hồi một session cụ thể bằng deleteById
+## 7. Revoking a specific session with deleteById
 
-Với repository indexed, có thể tra tập session của principal rồi xóa đúng ID đã được xác minh:
+With an indexed repository, look up the principal's session set and then delete the exact verified ID:
 
 ```java
 boolean revoke(String principalName, String sessionId) {
@@ -184,13 +184,13 @@ boolean revoke(String principalName, String sessionId) {
 }
 ```
 
-Đây là ví dụ ở tầng service. Controller không nên nhận raw session ID từ UI; thay vào đó, giải mã hoặc tra reference quản lý để xác định ID mục tiêu, sau đó gọi service với principal hiện tại. Nếu không muốn trả thông tin về session thuộc người khác, dùng cùng một phản hồi cho reference không tồn tại và reference không thuộc caller.
+This is a service-layer example. Controllers should not accept raw session IDs from the UI; instead, decode or look up the management reference to determine the target ID, then invoke the service with the current principal. To avoid leaking information about other users' sessions, return the same response for both non-existent references and references not owned by the caller.
 
-Khi dùng Spring Session Servlet, `HttpSession.invalidate()` là cách phù hợp để kết thúc session hiện tại trong request đang xử lý. `deleteById` hữu ích khi thu hồi một session từ xa, tức phiên khác với phiên hiện tại. Đối với phiên hiện tại, nên đi qua logout flow/Spring Security hoặc invalidate session được request filter quản lý, tránh xóa repository trực tiếp rồi để filter cuối request lưu lại một bản session đã tải trước đó.
+With Spring Session Servlet, `HttpSession.invalidate()` is the appropriate way to end the current session within the active request. `deleteById` is useful when revoking a remote session, i.e., a session other than the current one. For the current session, go through the Spring Security logout flow or invalidate the session managed by the request filter, avoiding deleting directly from the repository and then having the end-of-request filter overwrite/re-save a previously loaded session.
 
-## 8. Endpoint thu hồi với reference riêng
+## 8. Revocation endpoint with a dedicated reference
 
-Một controller có thể cung cấp endpoint POST:
+A controller can expose a POST endpoint:
 
 ```java
 @PostMapping("/{reference}/revoke")
@@ -208,27 +208,27 @@ ResponseEntity<Void> revoke(
 }
 ```
 
-Ví dụ giả định service `revokeByReference` kiểm tra reference trong phạm vi principal hiện tại trước khi xóa session. Có thể chọn `404` cho cả reference không tồn tại và không thuộc caller để giảm khả năng dò thông tin; hoặc trả `204` cho thao tác idempotent theo hợp đồng API. Không trả thông báo phân biệt “ID thuộc người khác” với “ID không tồn tại”.
+This example assumes the `revokeByReference` service checks the reference within the current principal's scope before deleting the session. You can return `404` for both non-existent references and non-owned references to reduce information probing, or return `204` for idempotent operations per your API contract. Never return messages distinguishing "ID belongs to someone else" from "ID does not exist".
 
-Với xác thực dựa trên cookie, endpoint POST cần CSRF protection. Không dùng GET để xóa session. Cần rate limit thao tác quản lý phiên nếu endpoint có thể bị lạm dụng để tạo tải lên repository.
+With cookie-based authentication, the POST endpoint requires CSRF protection. Never use GET to delete sessions. Rate-limit session management operations if the endpoint could be abused to load the repository.
 
-## 9. Phân biệt thu hồi phiên hiện tại và phiên từ xa
+## 9. Distinguishing revoking the current session vs. a remote session
 
-| Trường hợp | Cách xử lý phù hợp |
+| Case | Appropriate handling |
 |---|---|
-| Người dùng đăng xuất khỏi trình duyệt hiện tại | Dùng Spring Security logout handler và invalidate `HttpSession` hiện tại |
-| Người dùng chọn đăng xuất một thiết bị khác | Xác minh session thuộc principal rồi gọi `SessionRepository.deleteById(sessionId)` |
-| Quản trị viên thu hồi phiên của người dùng khác | Kiểm tra quyền quản trị, tenant và audit trước khi xóa |
-| Người dùng đăng xuất khỏi mọi thiết bị | Tra principal index rồi thu hồi từng session; xử lý kết quả một phần |
-| Session đã hết hạn hoặc không còn tồn tại | Không khôi phục phiên; trả kết quả idempotent theo hợp đồng API |
+| User logs out from current browser | Use Spring Security logout handler and invalidate the current `HttpSession` |
+| User chooses to log out another device | Verify session belongs to principal, then call `SessionRepository.deleteById(sessionId)` |
+| Administrator revokes another user's session | Check admin permissions, tenant, and audit before deleting |
+| User logs out of all devices | Query principal index then revoke each session; handle partial outcomes |
+| Session already expired or no longer exists | Do not restore session; return idempotent result per API contract |
 
-Khi xóa session từ xa, browser của thiết bị đó có thể vẫn giữ cookie. Server không thể xóa cookie trên thiết bị không nhận response. Tuy nhiên, khi thiết bị gửi lại cookie cũ, repository không được khôi phục session đã bị thu hồi. Ở request tiếp theo, client có thể nhận cookie mới nếu ứng dụng tạo session mới.
+When deleting a session remotely, that device's browser may still retain the cookie. The server cannot delete a cookie on a device that does not receive the response. However, when that device sends the old cookie again, the repository must not restore the revoked session. On a subsequent request, the client may receive a new cookie if the application creates a new session.
 
-## 10. Dữ liệu hiển thị về thiết bị cần được ứng dụng ghi nhận
+## 10. Device display data must be recorded by the application
 
-Spring Session lưu metadata vòng đời như thời điểm tạo, lần truy cập cuối và timeout. Nó không tự xác định một nhãn thiết bị đáng tin cậy. Nếu muốn hiển thị “Chrome trên Windows”, “iPhone” hoặc “Máy tính bảng”, ứng dụng cần trích xuất thông tin phù hợp khi đăng nhập và lưu một snapshot nhỏ vào session.
+Spring Session stores lifecycle metadata such as creation time, last access time, and timeout. It does not automatically establish a trusted device label. To display "Chrome on Windows", "iPhone", or "Tablet", the application must extract relevant details at login and save a small snapshot in the session.
 
-Ví dụ:
+Example:
 
 ```java
 session.setAttribute("login.deviceLabel", normalizedDeviceLabel);
@@ -236,122 +236,122 @@ session.setAttribute("login.userAgentFamily", userAgentFamily);
 session.setAttribute("login.ipPrefix", maskedIpPrefix);
 ```
 
-Các giá trị trên chỉ là metadata phục vụ hiển thị và điều tra. User-Agent có thể giả mạo; IP prefix có thể thay đổi. Hạn chế lưu dữ liệu định danh cá nhân, không lưu toàn bộ header request và đặt thời gian lưu phù hợp. Khi thu hồi session, các metadata này sẽ biến mất cùng session nếu không có bản ghi quản lý thiết bị riêng.
+These values are purely metadata for display and investigation. User-Agent can be spoofed; IP prefixes can change. Minimize storing personal identifying data, never store full request headers, and enforce appropriate retention periods. When the session is revoked, this metadata vanishes with the session unless a separate device management record exists.
 
-Nếu cần lịch sử đăng nhập sau khi session đã bị xóa, hãy lưu audit record riêng trong database nghiệp vụ. Session repository là kho trạng thái đang hoạt động, không phải kho lịch sử kiểm toán.
+If login history is needed after a session has been deleted, store separate audit records in the business database. The session repository is an active state store, not an audit history store.
 
-## 11. Principal index và Spring Security SessionRegistry
+## 11. Principal index and Spring Security SessionRegistry
 
-Spring Security có `SessionRegistry` để theo dõi các phiên đăng nhập, đặc biệt trong chức năng kiểm soát số phiên đồng thời. Với Spring Session Servlet, `SpringSessionBackedSessionRegistry` là adapter kết nối `SessionRegistry` với `FindByIndexNameSessionRepository`.
+Spring Security has `SessionRegistry` to track login sessions, especially for concurrent session count control. With Spring Session Servlet, `SpringSessionBackedSessionRegistry` is the adapter connecting `SessionRegistry` to `FindByIndexNameSessionRepository`.
 
-Hai hướng API phục vụ các nhu cầu gần nhau nhưng không hoàn toàn giống nhau:
+The two API paths serve closely related but not identical needs:
 
-- `FindByIndexNameSessionRepository` tìm session trực tiếp theo principal index và cung cấp session ID cùng dữ liệu `Session`.
-- `SessionRegistry` cung cấp mô hình `SessionInformation` mà Spring Security dùng cho concurrent session control, ví dụ xem session và đánh dấu session hết hạn.
+- `FindByIndexNameSessionRepository` searches sessions directly by principal index and provides session IDs and `Session` data.
+- `SessionRegistry` provides the `SessionInformation` model that Spring Security uses for concurrent session control, such as inspecting sessions and marking sessions expired.
 
-Nếu ứng dụng đã dùng Spring Security `maximumSessions(...)`, hãy cân nhắc `SpringSessionBackedSessionRegistry` để SessionRegistry làm việc với Spring Session thay vì bộ nhớ cục bộ. Nếu tự xây trang quản lý phiên, repository indexed thường cung cấp metadata trực tiếp hơn. Tránh duy trì hai registry độc lập không đồng bộ vì có thể hiển thị phiên đã bị thu hồi hoặc bỏ sót phiên được tạo trên node khác.
+If the application already uses Spring Security `maximumSessions(...)`, consider `SpringSessionBackedSessionRegistry` so SessionRegistry works with Spring Session instead of local memory. If building a custom session management page, the indexed repository typically provides metadata more directly. Avoid maintaining two independent, unsynchronized registries that could display revoked sessions or miss sessions created on other nodes.
 
-## 12. Hành vi khi nhiều instance cùng quản lý session
+## 12. Behavior when multiple instances manage sessions together
 
-Trong triển khai nhiều node, một session có thể được tạo ở instance A, hiển thị ở B và thu hồi ở C. Để kết quả nhất quán:
+In a multi-node deployment, a session can be created on instance A, displayed on B, and revoked on C. For consistent results:
 
-- Tất cả instance phải dùng cùng Redis/database và namespace/table.
-- Principal index phải được cập nhật trên cùng kho dữ liệu.
-- Serializer và class principal phải tương thích giữa các phiên bản đang chạy.
-- Các instance không giữ cache session cục bộ mà không có invalidation.
-- Endpoint revoke phải xóa session từ kho dùng chung và kiểm tra lại qua node khác.
+- All instances must use the same Redis/database and namespace/table.
+- The principal index must be updated in the same datastore.
+- Serializers and principal classes must be compatible across running versions.
+- Instances must not keep local session caches without invalidation.
+- Revoke endpoints must delete the session from the shared store and re-verify via another node.
 
-Nếu dùng Redis indexed repository, index principal được lưu trong Redis. Với JDBC indexed repository, cột `PRINCIPAL_NAME` và index database phục vụ truy vấn. Cấu trúc vật lý khác nhau nhưng API tra cứu theo principal tương tự.
+With the Redis indexed repository, the principal index is stored in Redis. With the JDBC indexed repository, the `PRINCIPAL_NAME` column and database index serve queries. Physical structures differ while the principal lookup API remains similar.
 
-Không dựa vào sticky session để bảo đảm revoke toàn cụm. Sticky session chỉ ảnh hưởng định tuyến; request có thể chuyển node sau restart hoặc failover. Kiểm thử cần chủ động thực hiện revoke ở node A và xác minh ID cũ ở node B.
+Do not rely on sticky sessions to guarantee cluster-wide revocation. Sticky sessions only affect routing; requests can switch nodes after restarts or failover. Tests should actively revoke on node A and verify the old ID on node B.
 
-## 13. Race condition giữa thu hồi và request đang chạy
+## 13. Race conditions between revocation and in-flight requests
 
-Một request có thể đã tải session và SecurityContext trước khi một request khác thu hồi session. Khi đó, request đang chạy vẫn có thể giữ bản context trong bộ nhớ đến khi hoàn tất. Xóa session khỏi repository ngăn request mới khôi phục ID cũ, nhưng không tự động hủy mọi request đã bắt đầu.
+An in-flight request may have already loaded the session and SecurityContext before another request revokes the session. In that case, the running request can still hold the context copy in memory until it finishes. Deleting the session from the repository prevents new requests from restoring the old ID, but does not automatically abort every already-started request.
 
-Một tình huống khác là request đang chạy có thể lưu session ở cuối request sau khi thao tác revoke đã xóa nó. Hành vi cụ thể phụ thuộc repository, flush mode và thời điểm lưu. Vì vậy, cần kiểm thử race này với đúng implementation đang dùng.
+Another scenario is that an in-flight request might save the session at the end of the request after a revoke operation has deleted it. Exact behavior depends on the repository, flush mode, and save timing. Therefore, test this race condition with the exact implementation in use.
 
-Với thao tác nhạy cảm, có thể bổ sung:
+For sensitive operations, you can add:
 
-- Kiểm tra trạng thái/revocation version ngay trước khi commit nghiệp vụ.
-- Dùng version hoặc generation của người dùng để từ chối request đã dùng context cũ.
-- Đồng bộ thao tác revoke và ghi nghiệp vụ bằng transaction/locking phù hợp.
-- Tránh chạy tác vụ nền dài với SecurityContext đã sao chép mà không kiểm tra lại quyền.
+- Checking revocation status/version right before committing business changes.
+- Using a user-level version or generation to reject requests holding stale contexts.
+- Synchronizing revocation and business writes with appropriate transactions/locking.
+- Avoiding long-running background tasks with a copied SecurityContext without re-checking permissions.
 
-Không nên hứa rằng xóa session lập tức hủy mọi công việc đang chạy. Hãy xác định rõ chính sách: revoke ngăn request mới, đóng kết nối kéo dài, hay cả thao tác đã được xác thực trước đó.
+Do not promise that deleting a session immediately cancels all in-progress work. Define the policy clearly: whether revocation blocks new requests, closes long-lived connections, or also blocks previously authenticated operations.
 
-## 14. Sự kiện vòng đời và dọn tài nguyên phụ trợ
+## 14. Lifecycle events and cleaning up secondary resources
 
-Spring Session có thể phát các sự kiện như `SessionDeletedEvent` và `SessionExpiredEvent` khi repository hỗ trợ event. Ứng dụng có thể dùng chúng để đóng WebSocket, xóa dữ liệu phụ trợ hoặc ghi metric. Tuy nhiên, event delivery phụ thuộc implementation và cấu hình; Redis Pub/Sub/keyspace notifications không phải hàng đợi bền vững và listener có thể bỏ lỡ sự kiện khi mất kết nối.
+Spring Session can emit events such as `SessionDeletedEvent` and `SessionExpiredEvent` when the repository supports events. Applications can use them to close WebSockets, clean up secondary data, or record metrics. However, event delivery depends on implementation and configuration; Redis Pub/Sub/keyspace notifications are not durable queues, and listeners can miss events on disconnects.
 
-Vì vậy, nguồn quyết định session còn hợp lệ phải là repository, không phải trạng thái listener. Sau khi revoke, request mới phải bị từ chối ngay cả khi một node chưa xử lý xong event đóng WebSocket. Với kết nối kéo dài, cần gắn connection với session ID và có cơ chế broadcast đến node sở hữu connection; một node không thể trực tiếp đóng object socket chỉ tồn tại trong bộ nhớ của node khác.
+Therefore, the source of truth for whether a session remains valid must be the repository, not listener state. After revocation, new requests must be rejected even if a node has not finished handling a WebSocket-closing event. For long-lived connections, bind connections to the session ID and broadcast to the node owning the connection; one node cannot directly close socket objects existing only in another node's memory.
 
-Listener nên idempotent để event lặp không gây lỗi. Với tác vụ quan trọng cần bảo đảm, dùng outbox hoặc message broker có cơ chế xác nhận và retry phù hợp.
+Listeners should be idempotent so duplicate events do not cause errors. For critical tasks requiring delivery guarantees, use an outbox or message broker with proper acknowledgments and retries.
 
-## 15. Bảo vệ endpoint quản lý phiên
+## 15. Protecting session management endpoints
 
-Endpoint tra cứu và thu hồi session là endpoint bảo mật cao vì có thể tiết lộ trạng thái đăng nhập hoặc buộc người dùng đăng xuất. Cần:
+Session lookup and revocation endpoints are high-security endpoints because they can reveal login state or force users to log out. Requirements:
 
-- Chỉ cho người dùng xem các session của principal hiện tại, trừ endpoint quản trị có quyền riêng.
-- Lấy principal từ `Authentication` đã xác thực; không tin principal gửi từ client.
-- Kiểm tra session/reference thuộc principal trước khi revoke.
-- Dùng POST/DELETE với CSRF protection khi credential được gửi tự động qua cookie.
-- Không trả session ID, SecurityContext, credentials hoặc toàn bộ attributes.
-- Không đặt session ID trong URL, log, analytics hoặc Referer.
-- Che dữ liệu IP/User-Agent và chỉ lưu metadata thật sự cần thiết.
-- Audit ai đã thu hồi session nào, lúc nào và từ luồng nào, nhưng không ghi credential thô.
-- Rate limit và giám sát các lần tra cứu/xóa bất thường.
+- Only allow users to view the current principal's sessions, except on dedicated authorized admin endpoints.
+- Obtain the principal from the authenticated `Authentication`; never trust client-supplied principals.
+- Verify the session/reference belongs to the principal before revoking.
+- Use POST/DELETE with CSRF protection when credentials are automatically sent via cookies.
+- Never return session IDs, SecurityContext, credentials, or raw attributes.
+- Never place session IDs in URLs, logs, analytics, or Referer headers.
+- Mask IP/User-Agent data and store only strictly necessary metadata.
+- Audit who revoked which session, when, and from which flow, without logging raw credentials.
+- Rate-limit and monitor abnormal lookup/deletion attempts.
 
-Với quản trị viên có quyền thu hồi session của người khác, kiểm tra tenant boundary, quyền hỗ trợ và lý do thao tác. Ghi audit event riêng để điều tra sau này.
+For administrators authorized to revoke others' sessions, verify tenant boundaries, support roles, and operation reasons. Record separate audit events for later investigation.
 
-## 16. Kiểm thử tra cứu, hiển thị và thu hồi một phiên
+## 16. Testing querying, displaying, and revoking a specific session
 
-Một bộ integration test nên bao phủ cả quyền sở hữu và hành vi repository:
+An integration test suite should cover both ownership checks and repository behavior:
 
-1. Tạo hai session cho principal `alice` và một session cho `bob`.
-2. Xác nhận `findByPrincipalName("alice")` chỉ trả hai session của Alice.
-3. Tạo DTO hiển thị và xác nhận không có session ID thô, SecurityContext hoặc credentials.
-4. Chọn reference của một session Alice và thu hồi; xác nhận service gọi `deleteById` đúng ID đã xác minh.
-5. Tra lại index của Alice và xác nhận session mục tiêu không còn, session còn lại vẫn tồn tại.
-6. Thử dùng reference của Bob trong request đã xác thực là Alice; xác nhận không xóa session của Bob và phản hồi không tiết lộ sự tồn tại của session đó.
-7. Gửi request với cookie cũ tới endpoint được bảo vệ; xác nhận không khôi phục được phiên đã thu hồi.
-8. Kiểm thử thu hồi session hiện tại qua logout/invalidate để filter không lưu lại session đã xóa.
-9. Chạy revoke trên instance A và xác minh session ID cũ trên instance B.
-10. Tạo race giữa request đang chạy và revoke; xác nhận hành vi phù hợp chính sách nghiệp vụ.
-11. Kiểm tra event listener và WebSocket/SSE cleanup nếu ứng dụng sử dụng kết nối kéo dài.
-12. Kiểm tra audit/log không chứa cookie, session ID hoặc token dạng rõ.
+1. Create two sessions for principal `alice` and one session for `bob`.
+2. Confirm `findByPrincipalName("alice")` returns only Alice's two sessions.
+3. Build display DTOs and confirm no raw session IDs, SecurityContext, or credentials are present.
+4. Select the reference of one Alice session and revoke it; confirm the service calls `deleteById` with the verified ID.
+5. Re-query Alice's index and confirm the target session is gone while the remaining session still exists.
+6. Attempt to use Bob's reference in a request authenticated as Alice; confirm Bob's session is not deleted and the response does not leak its existence.
+7. Send a request with the old cookie to a protected endpoint; confirm the revoked session cannot be restored.
+8. Test revoking the current session via logout/invalidation so the filter does not re-save the deleted session.
+9. Run revocation on instance A and verify the old session ID on instance B.
+10. Create a race between an in-flight request and revocation; verify behavior aligns with business policy.
+11. Test event listeners and WebSocket/SSE cleanup if the application uses long-lived connections.
+12. Verify audits/logs contain no plaintext cookies, session IDs, or tokens.
 
-Nên dùng Redis hoặc database cùng loại với production trong integration test. Mock repository chỉ kiểm tra logic service; nó không chứng minh index, TTL, serialization và chia sẻ trạng thái giữa nhiều node hoạt động đúng.
+Use Redis or the same database type as production in integration tests. Mocked repositories only test service logic; they do not prove that indexing, TTL, serialization, and multi-node state sharing work properly.
 
-## 17. Chẩn đoán lỗi thường gặp
+## 17. Diagnosing common errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Danh sách session rỗng dù người dùng đang đăng nhập | Repository không hỗ trợ index hoặc principal index chưa được tạo | Kiểm tra implementation indexed và `PRINCIPAL_NAME_INDEX_NAME` |
-| Không tìm thấy session trên node khác | Namespace, DataSource hoặc Redis/database khác nhau | So sánh cấu hình repository giữa các instance |
-| Người dùng có thể revoke session của người khác | Endpoint tin ID do client gửi mà không xác minh ownership | Tra principal index trước khi delete |
-| Revoke xong cookie vẫn còn trong browser khác | Server không thể xóa cookie trên thiết bị không nhận response | Xác minh ID cũ bị từ chối ở request kế tiếp |
-| Session bị tạo lại sau khi revoke | Request đang chạy lưu bản session đã tải trước đó | Kiểm thử race, dùng invalidate cho current session và cơ chế revocation/version khi cần |
-| DTO chứa dữ liệu nhạy cảm | Endpoint trả toàn bộ attributes hoặc dùng session object trực tiếp | Dùng DTO allowlist metadata |
-| Thiết bị hiển thị sai | User-Agent/IP được xem như dữ liệu xác thực | Chuẩn hóa metadata và chỉ dùng để tham khảo |
-| Event đóng socket không tới node khác | Application event chỉ local hoặc Pub/Sub bị mất | Dùng broadcast phù hợp, idempotency và reconciliation |
-| SessionRegistry không đồng bộ | Dùng registry bộ nhớ cục bộ với Spring Session phân tán | Dùng `SpringSessionBackedSessionRegistry` khi cần tích hợp concurrency control |
+| Session list is empty despite user being logged in | Repository lacks index support or principal index not created | Check indexed implementation and `PRINCIPAL_NAME_INDEX_NAME` |
+| Session not found on another node | Different namespace, DataSource, or Redis/database | Compare repository configuration across instances |
+| User can revoke another user's session | Endpoint trusts client-sent ID without verifying ownership | Query principal index before deleting |
+| Cookie remains in other browser after revoke | Server cannot clear cookie on device not receiving response | Verify old ID is rejected on next request |
+| Session reappears after revocation | In-flight request saves previously loaded session | Test races, use invalidate for current session, and revocation/version checks if needed |
+| DTO contains sensitive data | Endpoint returns all attributes or uses session object directly | Use a metadata allowlist DTO |
+| Wrong device displayed | User-Agent/IP treated as authentication data | Normalize metadata and use for reference only |
+| Socket-closing event fails to reach other nodes | Application event is local-only or Pub/Sub was lost | Use appropriate broadcast, idempotency, and reconciliation |
+| SessionRegistry out of sync | Using local in-memory registry with distributed Spring Session | Use `SpringSessionBackedSessionRegistry` when integrating concurrency control |
 
-## 18. Quy trình triển khai
+## 18. Implementation workflow
 
-1. Chọn repository hỗ trợ `FindByIndexNameSessionRepository`.
-2. Bảo đảm principal name được lưu/index từ SecurityContext đã xác thực.
-3. Tạo service chỉ truy vấn theo principal hiện tại hoặc principal đã được phân quyền.
-4. Chuyển session thành DTO metadata tối thiểu.
-5. Tạo reference quản lý riêng để UI không phải nhận session ID thô.
-6. Khi revoke, tra lại các session của principal, xác minh reference/ID thuộc tập đó rồi gọi `deleteById`.
-7. Dùng `HttpSession.invalidate()` hoặc Spring Security logout cho session hiện tại.
-8. Kiểm tra remember-me và các kết nối kéo dài nếu ứng dụng có sử dụng.
-9. Kiểm thử quyền sở hữu, nhiều node, request đồng thời và lỗi repository.
-10. Audit thao tác và giám sát số session theo principal, lỗi lookup/revoke và session bị tạo lại ngoài dự kiến.
+1. Choose a repository supporting `FindByIndexNameSessionRepository`.
+2. Ensure principal names are stored/indexed from the authenticated SecurityContext.
+3. Create a service that queries only for the current principal or an authorized principal.
+4. Map sessions into minimal metadata DTOs.
+5. Generate separate management references so the UI never receives raw session IDs.
+6. On revocation, re-query the principal's sessions, verify the reference/ID belongs to that set, and then call `deleteById`.
+7. Use `HttpSession.invalidate()` or Spring Security logout for the current session.
+8. Check remember-me and long-lived connections if used by the application.
+9. Test ownership checks, multiple nodes, concurrent requests, and repository failures.
+10. Audit operations and monitor session counts per principal, lookup/revocation errors, and unexpected session recreations.
 
-## 19. Kết luận kỹ thuật
+## 19. Technical conclusion
 
-Để quản lý một phiên cụ thể, hãy dùng principal index để xác định tập session thuộc người dùng, sau đó chọn đúng session ID trong tập đó và thu hồi qua repository. `FindByIndexNameSessionRepository` hỗ trợ truy vấn theo principal; `findById` và `deleteById` phục vụ thao tác theo ID. Với session hiện tại, dùng logout flow hoặc `HttpSession.invalidate()` để phối hợp đúng với filter lifecycle.
+To manage a specific session, use the principal index to locate the set of sessions belonging to a user, select the target session ID within that set, and revoke it via the repository. `FindByIndexNameSessionRepository` supports lookups by principal; `findById` and `deleteById` serve ID-based operations. For the current session, use the logout flow or `HttpSession.invalidate()` to coordinate properly with the filter lifecycle.
 
-Giao diện chỉ nên nhận metadata và một reference quản lý riêng, không nhận session ID bearer. Server luôn lấy principal từ SecurityContext, kiểm tra quyền sở hữu trước khi xóa và xác minh request tiếp theo trên một instance khác không còn khôi phục được session cũ. Kết hợp repository dùng chung, kiểm soát quyền, xử lý race và integration test giúp chức năng tra cứu/thu hồi phiên hoạt động an toàn trong hệ thống Spring Session nhiều instance.
+The UI should only receive metadata and a dedicated management reference, never bearer session IDs. The server always obtains the principal from SecurityContext, verifies ownership before deleting, and confirms subsequent requests on another instance can no longer restore the old session. Combining a shared repository, authorization controls, race handling, and integration tests keeps session lookup and revocation safe in multi-instance Spring Session systems.

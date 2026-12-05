@@ -1,8 +1,8 @@
-# Queue depth, ready, unacked và tốc độ publish/deliver/ack trong RabbitMQ
+# Queue Depth, Ready, Unacked, and Publish/Deliver/Ack Rates in RabbitMQ
 
-## 1. Vì sao cần quan sát từng giai đoạn của luồng message?
+## 1. Why Observe Each Stage of the Message Flow?
 
-Trong module **SPRING_AMQP**, ứng dụng thường dùng `RabbitTemplate` publish message lên exchange; routing key và binding quyết định queue nhận; `@RabbitListener` lấy message, cập nhật dữ liệu và xác nhận hoàn tất. Hệ thống có thể kết hợp retry, dead-letter exchange (DLX), transaction và phục hồi kết nối. Khi độ trễ tăng, một log “đã gửi” hay “đã nhận” **không đủ** để biết hệ thống đang nghẽn ở đâu.
+In the **SPRING_AMQP** module, applications typically use `RabbitTemplate` to publish messages to an exchange; routing keys and bindings determine the receiving queue; `@RabbitListener` consumes messages, updates data, and confirms completion. The system may combine retries, dead-letter exchanges (DLX), transactions, and connection recovery. When latency rises, a "sent" or "received" log is **not enough** to tell where the system is bottlenecked.
 
 ```mermaid
 flowchart LR
@@ -11,32 +11,32 @@ flowchart LR
     Q -->|"deliver"| C["@RabbitListener"]
     C -->|"DB commit"| DB[("Orders DB")]
     C -->|"ack / nack / reject"| Q
-    Q -->|"dead-letter nếu cấu hình"| DLQ["orders.dead"]
+    Q -->|"dead-letter if configured"| DLQ["orders.dead"]
 ```
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-- Bao nhiêu message **đang chờ giao** và bao nhiêu message **đã giao nhưng chưa được ack**?
-- Publish nhanh hơn tốc độ xử lý bao nhiêu? Backlog tăng có kéo dài?
-- Consumer thật sự không hoạt động, bị kẹt sau khi nhận, hay chỉ đang xử lý batch dài?
-- Tốc độ deliver rất cao là tín hiệu tốt, hay là vòng requeue/redelivery?
-- Metric broker kết hợp với latency, exception và transaction của Spring AMQP như thế nào?
+- How many messages are **waiting to be delivered** and how many are **delivered but not yet acked**?
+- How much faster is publishing than processing? Is backlog growth sustained?
+- Are consumers truly inactive, stuck after receiving, or simply processing long batches?
+- Is a very high deliver rate a good sign, or a requeue/redelivery loop?
+- How do broker metrics combine with Spring AMQP latency, exceptions, and transactions?
 
-Bài học giải thích chính xác **queue depth, ready, unacked** cùng **publish, deliver, ack, redeliver rates**; thực hành bằng RabbitMQ CLI, Management HTTP API, Prometheus/Grafana và Spring Micrometer Observation. Trọng tâm là **classic/quorum queue trên AMQP 0-9-1**. RabbitMQ Streams có log retention và offset/consumer lag riêng, không nên dùng nguyên cách diễn giải queue này cho stream.
+This lesson explains **queue depth, ready, unacked** along with **publish, deliver, ack, and redeliver rates** accurately; practiced with RabbitMQ CLI, the Management HTTP API, Prometheus/Grafana, and Spring Micrometer Observation. The focus is on **classic/quorum queues over AMQP 0-9-1**. RabbitMQ Streams have separate log retention and offset/consumer lag semantics, so these queue interpretations should not be applied directly to streams.
 
-## 2. Phân biệt queue depth, ready và unacked
+## 2. Distinguishing Queue Depth, Ready, and Unacked
 
-| Trường RabbitMQ | Tên gọi | Ý nghĩa |
+| RabbitMQ field | Name | Meaning |
 | --- | --- | --- |
-| `messages_ready` | Ready | Message ở queue **có thể giao** cho consumer nhưng chưa giao. |
-| `messages_unacknowledged` | Unacked | Message **đã giao** nhưng broker còn chờ consumer acknowledgment. |
-| `messages` | Queue depth / Total | Tổng message còn ở queue theo hai trạng thái trên. |
+| `messages_ready` | Ready | Messages in the queue **eligible for delivery** to consumers but not yet delivered. |
+| `messages_unacknowledged` | Unacked | Messages **delivered** while the broker still awaits consumer acknowledgment. |
+| `messages` | Queue depth / Total | Total messages remaining in the queue across both states above. |
 
 \[
 \boxed{\text{Queue depth}=\text{Ready}+\text{Unacked}}
 \]
 
-Ví dụ một queue có:
+For example, a queue has:
 
 ```text
 Queue: orders.work
@@ -46,44 +46,44 @@ Total:       800
 Consumers:     2
 ```
 
-**Cách đọc:** có 760 message đang chờ được giao và 40 message đã giao nhưng chưa nhận ack. Không thể suy rằng “40 message đang thực thi SQL” vì chúng có thể đang chờ trong client prefetch buffer, đang ở mạng, bị chặn trong thread pool hoặc đang chạy handler.
+**How to read it:** 760 messages are waiting to be delivered and 40 messages have been delivered without an ack yet. You cannot infer that "40 messages are currently executing SQL" because they might be sitting in the client prefetch buffer, in transit over the network, blocked in a thread pool, or running inside the handler.
 
-### 2.1. Vòng đời message trong queue
+### 2.1. Message Lifecycle in a Queue
 
 ```mermaid
 flowchart TD
-    P["Message route vào queue"] --> R["READY"]
-    R -->|"deliver / get có ack"| U["UNACKED"]
-    U -->|"basic.ack"| A["Đã xác nhận,<br/>không còn ở queue"]
+    P["Message routed into queue"] --> R["READY"]
+    R -->|"deliver / get with ack"| U["UNACKED"]
+    U -->|"basic.ack"| A["Confirmed,<br/>no longer in queue"]
     U -->|"basic.nack / reject<br/>requeue=true"| R
-    U -->|"basic.nack / reject<br/>requeue=false"| X["DLX nếu có route,<br/>hoặc discard"]
-    U -->|"connection/channel mất<br/>trước ack"| R
-    R -->|"TTL / max-length / policy"| T["Hết hạn, drop hoặc DLX"]
+    U -->|"basic.nack / reject<br/>requeue=false"| X["DLX if routed,<br/>or discard"]
+    U -->|"connection/channel lost<br/>before ack"| R
+    R -->|"TTL / max-length / policy"| T["Expired, dropped, or DLX"]
 ```
 
-Với **no-ack delivery**, message được broker coi là đã giao ngay, nên không đi vào unacked như cơ chế manual acknowledgments. Khi dùng Spring AMQP `AcknowledgeMode.AUTO`, container **tự phát ack sau khi listener thành công**; nó **không tương đương** RabbitMQ no-ack. Spring `AcknowledgeMode.NONE` mới tương ứng broker auto-ack.
+With **no-ack delivery**, the broker considers the message settled immediately on delivery, so it does not enter unacked as in manual acknowledgments. When using Spring AMQP `AcknowledgeMode.AUTO`, the container **sends ack automatically after the listener succeeds**; it is **not equivalent** to RabbitMQ no-ack. Spring `AcknowledgeMode.NONE` is what corresponds to broker auto-ack.
 
-### 2.2. Cách tránh đọc sai các gauge
+### 2.2. How to Avoid Misreading the Gauges
 
-- **Ready = 0** không đồng nghĩa đã xử lý hết: có thể còn nhiều unacked.
-- **Unacked lớn** không tự chứng minh worker treo: prefetch lớn hoặc xử lý chậm có thể là bình thường trong một thời gian ngắn.
-- **Depth = 0** không chứng minh producer gửi đúng queue: message có thể không route, bị TTL/drop hoặc đang ở DLQ khác.
-- **Depth đếm message chứ không phải byte**: cần xem message bytes, RAM, disk và tài nguyên broker riêng.
-- **Ack không bảo đảm toàn bộ nghiệp vụ đã commit** nếu ứng dụng ack quá sớm hoặc chạy công việc bất đồng bộ sau khi listener trả về.
+- **Ready = 0** does not mean everything has been processed: there may still be many unacked messages.
+- **High unacked** does not by itself prove workers are hung: a large prefetch or slow processing can be normal for a short period.
+- **Depth = 0** does not prove producers sent to the right queue: messages might be unroutable, expired by TTL/dropped, or sitting in a different DLQ.
+- **Depth counts messages, not bytes**: inspect message bytes, RAM, disk, and broker resources separately.
+- **Ack does not guarantee full business commit** if the application acks too early or executes asynchronous work after the listener returns.
 
-## 3. Publish, deliver, ack và redeliver: bốn tốc độ khác nhau
+## 3. Publish, Deliver, Ack, and Redeliver: Four Distinct Rates
 
-Rate là số message/s (hoặc sự kiện giao thức/s) trong một khoảng lấy mẫu. Các metric có cùng đơn vị nhưng **không đo cùng giai đoạn**.
+A rate is messages/s (or protocol events/s) over a sampling interval. These metrics share the same unit yet **do not measure the same stage**.
 
-| Metric | Đang đếm điều gì? | Điểm cần chú ý |
+| Metric | What is it counting? | What to watch out for |
 | --- | --- | --- |
-| **Publish rate** | Lần publish vào exchange; ở cấp queue có thể là số message ingress vào queue. | Publish lên exchange không đồng nghĩa được route tới queue mong muốn. |
-| **Deliver rate** | Lần broker giao message cho consumer hoặc `basic.get` tùy metric. | Redelivery khiến một message được giao nhiều lần. |
-| **Ack rate** | Message được broker xác nhận bởi consumer acknowledgments. | Khác hoàn toàn với publisher confirm. |
-| **Redeliver rate** | Lần giao lại message đã từng được giao. | Có thể do reconnect, requeue hoặc retry. |
-| **Nack/reject rate** | Lần consumer từ chối hoặc negative-ack. | Có thể requeue, dead-letter hay discard tùy cấu hình. |
+| **Publish rate** | Publishes into an exchange; at the queue level this may represent ingress into the queue. | Publishing to an exchange does not mean it routed to the desired queue. |
+| **Deliver rate** | Broker deliveries to consumers or `basic.get` depending on the metric. | Redeliveries cause a single message to be delivered multiple times. |
+| **Ack rate** | Messages settled by consumer acknowledgments at the broker. | Completely different from publisher confirms. |
+| **Redeliver rate** | Repeated deliveries of messages that were previously delivered. | Can result from reconnects, requeues, or retries. |
+| **Nack/reject rate** | Consumer rejections or negative acknowledgments. | May requeue, dead-letter, or discard depending on configuration. |
 
-### 3.1. Exchange publish và queue ingress không nhất thiết bằng nhau
+### 3.1. Exchange Publish and Queue Ingress Are Not Necessarily Equal
 
 ```text
 RabbitTemplate --1 publish--> orders.events
@@ -94,102 +94,102 @@ RabbitTemplate --1 publish--> orders.events
                  1 copy                      1 copy
 ```
 
-Một publish tới exchange có thể:
+A single publish to an exchange can:
 
-1. **Không route tới queue nào** vì routing key/binding không khớp.
-2. Route tới **một queue**.
-3. Route tới **nhiều queue** khi có các binding phù hợp.
+1. **Route to no queues** because no routing key/binding matches.
+2. Route to **one queue**.
+3. Route to **multiple queues** when multiple bindings match.
 
-Vì thế, publish rate của exchange **không luôn bằng** tổng số message vào tất cả queue. Nếu cần biết queue `orders.work` có thực sự nhận traffic, quan sát queue ingress và queue depth; để phát hiện publish unroutable, dùng `mandatory`, publisher returns và kiểm tra routing topology.
+Therefore, an exchange's publish rate **does not always equal** the sum of messages entering all queues. To know whether `orders.work` actually receives traffic, inspect queue ingress and queue depth; to detect unroutable publishes, use `mandatory`, publisher returns, and verify routing topology.
 
-### 3.2. Deliver cao không có nghĩa xử lý nhanh
+### 3.2. High Deliver Does Not Mean Fast Processing
 
-Với `prefetch=20`, một consumer có thể được giao trước 20 message và giữ chúng ở trạng thái unacked trong khi xử lý từng message. `Deliver` tăng nhanh ở đầu đợt nhưng `ack` chỉ tăng theo tiến độ handler.
+With `prefetch=20`, a consumer can be delivered 20 messages upfront and hold them unacked while processing one by one. `Deliver` spikes at the start of a burst, whereas `ack` rises only as fast as the handler completes.
 
-Khi consumer reject rồi requeue, cùng một message có thể được deliver nhiều lần. Bởi vậy **deliver > ack** không đủ để khẳng định queue tăng backlog; cần nhìn thêm ready, unacked, redelivery và thời gian lấy mẫu.
+When a consumer rejects and requeues, the same message can be delivered multiple times. Hence **deliver > ack** alone is not enough to conclude queue backlog is growing; check ready, unacked, redeliveries, and the sampling window too.
 
-### 3.3. Ack của consumer khác confirm của publisher
+### 3.3. Consumer Ack Differs from Publisher Confirm
 
-- **Publisher confirm** cho producer biết broker đã xử lý lần publish theo cơ chế confirm; không chứng minh consumer đã chạy xong.
-- **Consumer ack** xác nhận việc giao message ở broker; không chứng minh mọi side effect bên ngoài hệ thống đều hoàn tất nếu ứng dụng thiết kế sai thứ tự.
+- **Publisher confirm** tells the producer that the broker handled the publish under confirm semantics; it does not prove a consumer finished processing.
+- **Consumer ack** settles delivery at the broker; it does not prove external side effects succeeded if the application orders operations improperly.
 
-Spring AMQP `RabbitTemplate.convertAndSend(...)` có thể trả về trước khi application biết broker confirm. Ngược lại, listener được container ack sau khi handler hoàn tất ở `AcknowledgeMode.AUTO`. Hai số liệu phải được theo dõi độc lập.
+Spring AMQP `RabbitTemplate.convertAndSend(...)` can return before the application learns whether the broker confirmed. Conversely, a listener is acked by the container after the handler finishes under `AcknowledgeMode.AUTO`. Both metrics must be tracked independently.
 
-### 3.4. Trường Management API thường gặp
+### 3.4. Common Management API Fields
 
 ```text
-message_stats.publish_details.rate       # publish / giây
-message_stats.deliver_get_details.rate   # deliver + get / giây
-message_stats.ack_details.rate           # ack / giây
-message_stats.redeliver_details.rate     # redeliver / giây
+message_stats.publish_details.rate       # publishes / second
+message_stats.deliver_get_details.rate   # deliver + get / second
+message_stats.ack_details.rate           # acks / second
+message_stats.redeliver_details.rate     # redeliveries / second
 ```
 
-Phạm vi thống kê phụ thuộc endpoint (cluster overview, exchange, queue). `deliver_get` bao gồm delivery và thao tác `basic.get`; nếu workload dùng polling, cần phân biệt `deliver`, `get`, `get_no_ack` để diễn giải. `...details.rate` là tốc độ trong cửa sổ thống kê gần đây, không phải bộ đếm tích lũy; một số field có thể không xuất hiện khi chưa có dữ liệu.
+Statistic scope depends on the endpoint (cluster overview, exchange, queue). `deliver_get` combines deliveries and `basic.get` operations; if a workload polls, separate `deliver`, `get`, and `get_no_ack` when interpreting. `...details.rate` is a rate over a recent statistics window, not a cumulative counter; some fields may be omitted when no data exists yet.
 
-## 4. Backlog tăng và giảm như thế nào?
+## 4. How Does a Backlog Grow and Shrink?
 
-Giả sử **một queue**, mọi message ingress đều được xử lý thành công bằng ack, **không có TTL, purge, dead-letter, drop, no-ack delivery hoặc cơ chế loại bỏ khác**:
+Assume **a single queue** where every enqueued message is eventually settled by ack, **with no TTL, purge, dead-lettering, drop, no-ack delivery, or other removal mechanism**:
 
 \[
 \Delta\text{Depth}\approx \text{Enqueued}-\text{Acked}
 \]
 
-Với rate trung bình:
+Using average rates:
 
 \[
 \frac{\Delta\text{Depth}}{\Delta t}
 \approx \lambda_{\text{queue ingress}}-\mu_{\text{ack}}
 \]
 
-Ở đây `λ` là **message vào queue mỗi giây**, không nhất thiết là publish rate của exchange; `μ` là message được ack mỗi giây. Công thức dùng để ước lượng xu hướng, **không phải định luật chính xác** trong pipeline có retry/requeue, DLX, TTL, drop, queue deletion hay consumers no-ack.
+Here `λ` is **messages entering the queue per second**, not necessarily the exchange publish rate; `μ` is messages acked per second. This formula estimates trends and is **not an exact law** in pipelines with retry/requeue, DLX, TTL, drops, queue deletion, or no-ack consumers.
 
-### 4.1. Ví dụ backlog tăng
+### 4.1. Example of Backlog Growth
 
 ```text
-Thời điểm bắt đầu:
+Start time:
   ready=1.000, unacked=40, depth=1.040
 
-Trong 5 phút:
-  queue ingress = 100 message/giây
-  ack rate      =  60 message/giây
+Over 5 minutes:
+  queue ingress = 100 messages/second
+  ack rate      =  60 messages/second
 
-Mức tăng depth xấp xỉ:
-  (100 - 60) * 300 = 12.000 message
+Approximate depth increase:
+  (100 - 60) * 300 = 12.000 messages
 
-Depth dự kiến cuối kỳ:
-  1.040 + 12.000 = 13.040 message
+Expected end-of-period depth:
+  1.040 + 12.000 = 13.040 messages
 ```
 
-Consumer vẫn hoạt động và ack nhiều message mỗi giây, nhưng **hệ thống không theo kịp** lượng ingress.
+Consumers are still active and acking many messages every second, yet **the system cannot keep up** with ingress.
 
-### 4.2. Thời gian drain (ước lượng)
+### 4.2. Drain Time (Estimate)
 
-Nếu producer dừng hoàn toàn và consumer duy trì `60 ack/s`, backlog `12.000` message có thể cần xấp xỉ:
+If producers stop completely and consumers sustain `60 ack/s`, a backlog of `12.000` messages would need roughly:
 
 \[
-12{,}000 / 60 = 200\ \text{giây}
+12{,}000 / 60 = 200\ \text{seconds}
 \]
 
-Nếu vẫn có `40 ingress/s`, tốc độ giảm ròng còn `60 - 40 = 20` message/s, cần khoảng `600` giây. Đó chỉ là phép tính lý tưởng: tốc độ xử lý thực tế có thể thay đổi bởi DB, network, retry, batch và tài nguyên broker.
+If `40 ingress/s` continue arriving, net drain speed drops to `60 - 40 = 20` messages/s, taking around `600` seconds. That is only an idealized calculation: real throughput can vary with DB load, network, retries, batching, and broker resources.
 
-**Không dùng publish - deliver để ước lượng công việc hoàn tất**. Deliver có thể chỉ chuyển message từ `ready` sang `unacked`; khi chưa ack, depth không giảm.
+**Do not use publish - deliver to estimate remaining work.** Deliver may merely move messages from `ready` to `unacked`; until acked, depth does not decrease.
 
-## 5. Ma trận chẩn đoán ready, unacked và các rate
+## 5. Diagnostic Matrix for Ready, Unacked, and Rates
 
-| Tổ hợp tín hiệu | Nguyên nhân có thể | Kiểm tra tiếp |
+| Signal combination | Likely cause | Check next |
 | --- | --- | --- |
-| Ready tăng, unacked ≈ 0, consumers = 0 | Không có consumer, listener chưa start hoặc sai queue/vhost. | Spring listener startup, connection/auth, queue name và consumer count. |
-| Ready tăng, unacked gần giới hạn prefetch, ack thấp | Consumer đầy in-flight và xử lý không kịp. | Latency handler, DB lock, connection pool, timeout, concurrency. |
-| Ready ≈ 0, unacked cao, ack gần 0 kéo dài | Consumer nhận rồi bị treo hoặc quên manual ack. | Thread dump, DB/HTTP timeout, channel, manual ack code. |
-| Queue ingress > ack lâu dài | Năng lực xử lý thấp hơn lượng vào. | Tối ưu nghiệp vụ hoặc scale sau khi xác định bottleneck. |
-| Deliver cao, redeliver cao, ack thấp | Vòng requeue/retry, consumer crash hoặc poison message. | Exception logs, retry budget, DLX/DLQ, recovery. |
-| Exchange publish cao nhưng queue không có traffic | Không route, queue khác nhận hoặc policy loại bỏ. | Routing key, bindings, publisher returns, queue ingress. |
-| Ack tăng nhưng DB dữ liệu sai | Ack trước commit, fire-and-forget hoặc thiếu idempotency. | Ranh giới transaction, listener code, event ID. |
-| DLQ tăng dù main queue ít ready | Message bị reject/expire/drop. | `x-death`, retry strategy và policy DLX. |
+| Ready rising, unacked ≈ 0, consumers = 0 | No consumers, listener not started, or wrong queue/vhost. | Spring listener startup, connection/auth, queue name, and consumer count. |
+| Ready rising, unacked near prefetch limit, ack low | Consumers full of in-flight messages and unable to keep up. | Handler latency, DB locks, connection pool, timeouts, concurrency. |
+| Ready ≈ 0, unacked high, ack ≈ 0 for a long time | Consumers received messages then hung, or forgot manual ack. | Thread dump, DB/HTTP timeouts, channels, manual ack code. |
+| Queue ingress > ack sustained | Processing capacity lower than incoming rate. | Optimize business logic or scale after locating bottleneck. |
+| Deliver high, redeliver high, ack low | Requeue/retry loop, consumer crashes, or poison messages. | Exception logs, retry budget, DLX/DLQ, recovery. |
+| Exchange publish high, queue has no traffic | Unrouted, routed to another queue, or dropped by policy. | Routing keys, bindings, publisher returns, queue ingress. |
+| Ack rising but DB data wrong | Acked before commit, fire-and-forget, or missing idempotency. | Transaction boundaries, listener code, event IDs. |
+| DLQ growing even though main queue has low ready | Messages rejected/expired/dropped. | `x-death`, retry strategy, and DLX policy. |
 
-### 5.1. Prefetch và số consumer
+### 5.1. Prefetch and Consumer Count
 
-Ví dụ một `SimpleRabbitListenerContainerFactory` có **2 consumer**, mỗi consumer đặt `prefetch=20`. Trong điều kiện đơn giản, unacked có thể gần **40 message** nếu đủ nguồn và consumer vẫn đang giữ credit. Đây **không phải lúc nào cũng là lỗi**.
+Suppose a `SimpleRabbitListenerContainerFactory` has **2 consumers**, each with `prefetch=20`. Under simple conditions, unacked can stay near **40 messages** if there is backlog and consumers keep pulling credit. This is **not always an error**.
 
 ```text
 Ready = 900
@@ -198,26 +198,26 @@ Consumers = 2
 Prefetch = 20 / consumer
 ```
 
-Nếu ack rate ổn định và processing latency thấp, unacked cao có thể là biểu hiện bình thường của prefetch. Nếu ack rate bằng 0 trong nhiều phút, đó là tín hiệu điều tra. Tăng prefetch không tự bảo đảm throughput tốt hơn; message có thể bị giữ trong client buffer, làm phân phối tải kém và tăng khối lượng redelivery khi connection mất.
+If ack rate is steady and processing latency is low, high unacked can be a normal effect of prefetch. If ack rate is 0 for several minutes, that is a signal to investigate. Raising prefetch does not automatically improve throughput; messages can sit in client buffers, skewing load distribution and increasing redelivery volume on connection loss.
 
-### 5.2. Ack và transaction
+### 5.2. Ack and Transactions
 
-Luồng lý tưởng với service `@Transactional` được listener gọi đồng bộ:
+Ideal flow with a `@Transactional` service called synchronously by a listener:
 
 ```text
 Broker deliver
  -> Spring @RabbitListener
- -> service lưu dữ liệu DB
+ -> service persists DB data
  -> DB commit
- -> listener trả về thành công
- -> container gửi ack
+ -> listener returns successfully
+ -> container sends ack
 ```
 
-Nếu process chết sau DB commit nhưng trước ack, RabbitMQ có thể giao lại message. Vì thế **ack rate chỉ phản ánh trạng thái acknowledgement ở broker**; consumer vẫn cần unique event ID, idempotency và transaction phù hợp. Với `AcknowledgeMode.MANUAL`, quên `basicAck` làm message giữ unacked; với `AcknowledgeMode.NONE`, so ack rate với deliver theo cách manual acknowledgments là sai.
+If the process crashes after DB commit but before ack, RabbitMQ may redeliver the message. Therefore **ack rate only reflects acknowledgment state at the broker**; consumers still need unique event IDs, idempotency, and proper transactions. With `AcknowledgeMode.MANUAL`, forgetting `basicAck` leaves messages unacked; with `AcknowledgeMode.NONE`, comparing ack rate to deliver rate as if manual acks were used is invalid.
 
-## 6. Một pipeline Spring Boot để tái hiện các biểu đồ
+## 6. A Spring Boot Pipeline to Reproduce the Charts
 
-Ví dụ sử dụng Spring Boot với `spring-boot-starter-amqp`, actuator và Micrometer:
+Example using Spring Boot with `spring-boot-starter-amqp`, Actuator, and Micrometer:
 
 ```xml
 <dependency>
@@ -235,9 +235,9 @@ Ví dụ sử dụng Spring Boot với `spring-boot-starter-amqp`, actuator và 
 </dependency>
 ```
 
-Các version lấy từ Spring Boot BOM tương thích.
+Versions come from the compatible Spring Boot BOM.
 
-### 6.1. Cấu hình kết nối và listener
+### 6.1. Connection and Listener Configuration
 
 ```yaml
 spring:
@@ -266,9 +266,9 @@ management:
         include: health,info,prometheus,metrics
 ```
 
-`default-requeue-rejected=false` chỉ dành cho demo để lỗi không tạo vòng requeue nóng; nếu DLX được định tuyến đúng, message bị reject không requeue có thể chuyển DLQ. Trong production, phân loại lỗi tạm thời để retry có giới hạn/backoff, và không mở Actuator endpoints ra Internet không được bảo vệ.
+`default-requeue-rejected=false` here is only for the demo so errors do not create a hot requeue loop; if DLX is routed properly, rejected non-requeued messages go to the DLQ. In production, classify transient failures for bounded retry with backoff, and never expose Actuator endpoints to the unprotected Internet.
 
-### 6.2. Exchange, queue, binding, DLQ
+### 6.2. Exchange, Queue, Binding, DLQ
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -298,7 +298,7 @@ public class OrdersTopology {
 }
 ```
 
-Nếu topology đã được IaC/`RabbitAdmin` riêng provision thì runtime chỉ sử dụng các tài nguyên có sẵn; không khai báo lại queue với arguments khác vì có thể gặp `PRECONDITION_FAILED`.
+If topology is provisioned separately via IaC/`RabbitAdmin`, runtime uses existing resources; do not redeclare queues with different arguments or you may hit `PRECONDITION_FAILED`.
 
 ### 6.3. Producer
 
@@ -320,9 +320,9 @@ public class OrdersPublisher {
 }
 ```
 
-Khi gửi đều đặn, exchange publish rate tăng; nếu routing key đúng, queue `orders.work` nhận ingress. Producer cần quan sát publisher confirms và returns để phân biệt broker nhận publish với trường hợp unroutable.
+When sending steadily, exchange publish rate increases; if the routing key matches, `orders.work` receives ingress. Producers should monitor publisher confirms and returns to distinguish broker-accepted publishes from unroutable ones.
 
-### 6.4. Listener chậm xử lý (chỉ để mô phỏng)
+### 6.4. Slow Listener (Simulation Only)
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -333,25 +333,25 @@ public class SlowOrdersListener {
 
     @RabbitListener(queues = "orders.work")
     public void onMessage(String eventId) throws InterruptedException {
-        // CHỈ DÙNG ĐỂ THỬ NGHIỆM, không sleep trong production handler.
+        // FOR TESTING ONLY, do not sleep in a production handler.
         Thread.sleep(300);
         System.out.println("Processed event=" + eventId);
     }
 }
 ```
 
-Với hai consumer, mỗi message mất khoảng 300 ms, throughput lý tưởng khoảng `2 / 0.3 ≈ 6,7 message/s` nếu không có overhead. Nếu producer gửi 30/s và không có tình huống đặc biệt, ready sẽ tăng. Ví dụ này chưa triển khai idempotency/transaction; handler production cần xử lý an toàn trước khi trả về để ack.
+With two consumers, each taking around 300 ms per message, ideal throughput is roughly `2 / 0.3 ≈ 6,7 messages/s` assuming zero overhead. If the producer sends 30/s under normal conditions, `ready` will climb. This example omits idempotency/transactions; production handlers must complete safely before returning for ack.
 
-## 7. RabbitMQ CLI và Management API
+## 7. RabbitMQ CLI and Management API
 
-### 7.1. Xem snapshot bằng `rabbitmqctl`
+### 7.1. Taking a Snapshot with `rabbitmqctl`
 
 ```bash
 rabbitmqctl list_queues -p /orders \
   name messages messages_ready messages_unacknowledged consumers
 ```
 
-Ví dụ:
+Example:
 
 ```text
 name         messages  messages_ready  messages_unacknowledged  consumers
@@ -359,7 +359,7 @@ orders.work  800       760             40                       2
 orders.dead  12        12              0                        0
 ```
 
-CLI hữu ích để xác định ngay queue nào tăng. Nhưng `list_queues` chỉ trả số tại một thời điểm; không có lịch sử rate, nên không dùng vòng lặp CLI tần suất cao thay hệ thống monitoring.
+The CLI is useful to spot immediately which queue is growing. However, `list_queues` only returns a point-in-time snapshot; it has no rate history, so do not poll the CLI in a tight loop instead of using a monitoring system.
 
 ### 7.2. Management UI
 
@@ -367,20 +367,20 @@ CLI hữu ích để xác định ngay queue nào tăng. Nhưng `list_queues` ch
 rabbitmq-plugins enable rabbitmq_management
 ```
 
-Vào Management UI (port **15672** mặc định) và chọn vhost `/orders`, queue `orders.work`. Xem **Ready / Unacked / Total / Consumers**, cùng message rates gồm publish, deliver/get, ack, redeliver khi có số liệu.
+Open the Management UI (default port **15672**) and select vhost `/orders`, queue `orders.work`. Inspect **Ready / Unacked / Total / Consumers**, along with message rates including publish, deliver/get, ack, and redeliver when data is available.
 
-Thao tác “Get messages” trong Management UI là một hành động tiêu thụ message và có thể ảnh hưởng trạng thái tùy chế độ ack/requeue; chỉ làm khi được phép. Quản lý quyền truy cập Management UI độc lập với user app có least privilege.
+The "Get messages" action in the Management UI is a message-consumption operation and can alter queue state depending on ack/requeue mode; perform it only when authorized. Manage Management UI access separately from least-privilege application users.
 
-### 7.3. Lấy số liệu queue bằng HTTP API
+### 7.3. Fetching Queue Metrics via HTTP API
 
 ```text
 GET /api/queues/{vhost}/{queue-name}
 ```
 
-Vhost `/orders` cần encode dấu `/` đầu tiên thành `%2F` trong URL. Ví dụ:
+For vhost `/orders`, the leading `/` must be encoded as `%2F` in the URL. Example:
 
 ```bash
-# curl có thể hỏi mật khẩu observer nếu chưa có cấu hình credential.
+# curl may prompt for the observer password if credentials are not configured.
 curl -sS -u observer \
   'http://localhost:15672/api/queues/%2Forders/orders.work' |
   jq '{
@@ -395,7 +395,7 @@ curl -sS -u observer \
   }'
 ```
 
-Kết quả **giả định**:
+**Hypothetical** output:
 
 ```json
 {
@@ -410,44 +410,44 @@ Kết quả **giả định**:
 }
 ```
 
-`message_stats` có thể vắng mặt/null nếu chưa có dữ liệu hoặc thu thập thống kê không hoạt động. Biểu thức `// 0` trong jq chỉ làm đẹp output, **không chứng minh rate thực sự bằng 0 khi metric không tồn tại**. Trong báo cáo vận hành, phân biệt “no data” với “zero”.
+`message_stats` may be absent/null if no data exists yet or statistics collection is inactive. `// 0` in jq only tidies output; **it does not prove the real rate is 0 when the metric is missing**. In operational reporting, distinguish "no data" from "zero".
 
-`GET /api/overview` trả thống kê tổng quan cluster; không lấy publish rate cluster-wide gán cho một queue. Xác định rõ dashboard đo **queue/exchange/vhost/node/cluster**.
+`GET /api/overview` returns cluster-wide summary statistics; do not attribute cluster-wide publish rates to a single queue. Clearly label whether a dashboard measures **queue/exchange/vhost/node/cluster**.
 
-## 8. Prometheus/Grafana: quan sát dài hạn và alert
+## 8. Prometheus/Grafana: Long-Term Observability and Alerting
 
-RabbitMQ khuyến nghị plugin `rabbitmq_prometheus` cùng Prometheus/Grafana cho production. Management plugin phù hợp khám phá/debug nhưng có overhead và chỉ giữ dữ liệu ngắn hạn.
+RabbitMQ recommends the `rabbitmq_prometheus` plugin together with Prometheus/Grafana for production. The Management plugin is suitable for exploration/debugging but carries overhead and retains only short-term data.
 
-### 8.1. Bật plugin và chọn endpoint
+### 8.1. Enabling the Plugin and Choosing Endpoints
 
 ```bash
 rabbitmq-plugins enable rabbitmq_prometheus
 
-# Aggregated metrics, mặc định không có breakdown theo queue.
+# Aggregated metrics, no per-queue breakdown by default.
 curl -sS 'http://localhost:15692/metrics'
 
-# Detailed metrics: chỉ lấy các family cần thiết.
+# Detailed metrics: fetch only the required families.
 curl -sS 'http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&family=queue_delivery_metrics&family=exchange_metrics'
 ```
 
-Port Prometheus plugin thường là **15692**. Endpoint `/metrics` mặc định tổng hợp nhiều đối tượng để giảm overhead; `/metrics/per-object` cho nhiều metrics từng đối tượng nhưng có thể lớn và tốn CPU. `/metrics/detailed` cho phép chỉ định `family` và lọc `vhost`/`queue` nên phù hợp khi chỉ quan tâm những queue cụ thể.
+The Prometheus plugin port is typically **15692**. `/metrics` aggregates across objects by default to reduce overhead; `/metrics/per-object` exposes many per-object metrics but can be large and CPU-intensive. `/metrics/detailed` lets you specify `family` and filter by `vhost`/`queue`, making it well suited when you only care about specific queues.
 
-### 8.2. Tên metric quan trọng tại `/metrics/detailed`
+### 8.2. Key Metric Names on `/metrics/detailed`
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| `rabbitmq_detailed_queue_messages_ready` | Gauge | Ready hiện tại. |
-| `rabbitmq_detailed_queue_messages_unacked` | Gauge | Unacked hiện tại. |
+| `rabbitmq_detailed_queue_messages_ready` | Gauge | Current ready count. |
+| `rabbitmq_detailed_queue_messages_unacked` | Gauge | Current unacked count. |
 | `rabbitmq_detailed_queue_messages` | Gauge | Ready + unacked. |
-| `rabbitmq_detailed_queue_consumers` | Gauge | Số consumer hiện tại. |
-| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Counter | Delivery cần ack tới consumer. |
-| `rabbitmq_detailed_queue_messages_acked_total` | Counter | Số message được ack. |
-| `rabbitmq_detailed_queue_messages_redelivered_total` | Counter | Số message được redeliver. |
-| `rabbitmq_detailed_exchange_messages_published_total` | Counter | Publish tới exchange. |
+| `rabbitmq_detailed_queue_consumers` | Gauge | Current consumer count. |
+| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Counter | Deliveries requiring ack to consumers. |
+| `rabbitmq_detailed_queue_messages_acked_total` | Counter | Number of messages acked. |
+| `rabbitmq_detailed_queue_messages_redelivered_total` | Counter | Number of messages redelivered. |
+| `rabbitmq_detailed_exchange_messages_published_total` | Counter | Publishes to the exchange. |
 
-`queue_coarse_metrics` cung cấp ready/unacked/depth; `queue_delivery_metrics` cung cấp deliver/ack/redeliver; `queue_consumer_count` cung cấp consumer count; `exchange_metrics` cung cấp publish theo exchange.
+`queue_coarse_metrics` provides ready/unacked/depth; `queue_delivery_metrics` provides deliver/ack/redeliver; `queue_consumer_count` provides consumer count; `exchange_metrics` provides per-exchange publishes.
 
-Ví dụ `prometheus.yml` tối giản:
+Minimal `prometheus.yml` example:
 
 ```yaml
 scrape_configs:
@@ -464,11 +464,11 @@ scrape_configs:
       - targets: ['rabbitmq.internal:15692']
 ```
 
-Với RabbitMQ cluster, scrape các node phù hợp và **kiểm tra label/node/cluster trước khi cộng hoặc tổng hợp**. Metrics chi tiết theo queue có thể phụ thuộc node đang host queue; metric cluster-wide không nên cộng lại từ mọi node.
+In a RabbitMQ cluster, scrape the appropriate nodes and **verify label/node/cluster dimensions before summing or aggregating**. Detailed per-queue metrics may depend on the node hosting the queue; cluster-wide metrics must not be summed across every node.
 
-### 8.3. PromQL cho queue `orders.work`
+### 8.3. PromQL for Queue `orders.work`
 
-Giả sử metric thật có labels `vhost="/orders"`, `queue="orders.work"` (luôn kiểm tra labels trong Prometheus):
+Assuming real metrics have labels `vhost="/orders"`, `queue="orders.work"` (always verify labels in Prometheus):
 
 **Ready:**
 
@@ -486,7 +486,7 @@ rabbitmq_detailed_queue_messages_unacked{
 }
 ```
 
-**Ack rate trung bình 5 phút:**
+**5-minute average ack rate:**
 
 ```promql
 rate(rabbitmq_detailed_queue_messages_acked_total{
@@ -494,7 +494,7 @@ rate(rabbitmq_detailed_queue_messages_acked_total{
 }[5m])
 ```
 
-**Deliver rate cần ack:**
+**Deliver rate requiring ack:**
 
 ```promql
 rate(rabbitmq_detailed_queue_messages_delivered_ack_total{
@@ -510,7 +510,7 @@ rate(rabbitmq_detailed_queue_messages_redelivered_total{
 }[5m])
 ```
 
-**Publish rate ở exchange `orders.events`:**
+**Publish rate on exchange `orders.events`:**
 
 ```promql
 rate(rabbitmq_detailed_exchange_messages_published_total{
@@ -518,7 +518,7 @@ rate(rabbitmq_detailed_exchange_messages_published_total{
 }[5m])
 ```
 
-**Xu hướng ready (đơn vị message/s, xấp xỉ hồi quy):**
+**Ready trend (messages/s, regression approximation):**
 
 ```promql
 deriv(rabbitmq_detailed_queue_messages_ready{
@@ -526,13 +526,13 @@ deriv(rabbitmq_detailed_queue_messages_ready{
 }[10m])
 ```
 
-**Chỉ dùng `rate`/`increase` cho counter** như `..._total`; ready và unacked là **gauge**, dùng độ chênh theo thời gian hoặc `deriv` khi xem xu hướng. Với queue trùng tên ở nhiều vhost, nhớ lọc `vhost`. Trước khi tạo alert, kiểm tra metric series có hiện đầy đủ, scrape không lỗi và tránh cộng trùng node.
+**Only use `rate`/`increase` on counters** such as `..._total`; ready and unacked are **gauges**, so use differences over time or `deriv` when checking trends. If queues share the same name across multiple vhosts, be sure to filter `vhost`. Before creating alerts, verify metric series are complete, scrapes are clean, and avoid double-counting nodes.
 
-## 9. Micrometer Observation ở Spring AMQP trả lời câu hỏi nào?
+## 9. What Questions Does Spring AMQP Micrometer Observation Answer?
 
-**Broker metrics** trả lời queue còn bao nhiêu message; **Spring application metrics** giúp tìm thời gian xử lý, lỗi và downstream bottleneck. Từ Spring AMQP 3.0, `RabbitTemplate` và listener container hỗ trợ **Micrometer Observation**.
+**Broker metrics** answer how many messages remain in the queue; **Spring application metrics** help locate processing time, errors, and downstream bottlenecks. Since Spring AMQP 3.0, `RabbitTemplate` and listener containers support **Micrometer Observation**.
 
-### 9.1. Bật Observation
+### 9.1. Enabling Observation
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -564,13 +564,13 @@ public class RabbitObservationConfig {
 }
 ```
 
-Để sử dụng: inject bean `observedRabbitTemplate` với `@Qualifier` vào producer, hoặc đặt `@RabbitListener(containerFactory = "observedListenerFactory")`. Đây là cấu hình **thay thế** cho factory listener mặc định khi muốn observation; không dùng hai factory cùng tiêu thụ một queue chỉ vì cần monitoring.
+To use them: inject `observedRabbitTemplate` with `@Qualifier` into your producer, or set `@RabbitListener(containerFactory = "observedListenerFactory")`. This **replaces** the default listener factory when observation is desired; do not run two factories consuming the same queue solely for monitoring.
 
-Những observation thường có tên `spring.rabbit.template` và `spring.rabbit.listener`. Khi bật `observationEnabled`, Micrometer timers cũ trên component đó bị thay bằng timer từ observation; không cộng cả hai như thể chúng là hai nguồn độc lập. Với tracing, hãy cấu hình Micrometer Tracing/propagation phù hợp và kiểm tra phiên bản thư viện.
+These observations typically use names `spring.rabbit.template` and `spring.rabbit.listener`. When `observationEnabled` is on, legacy Micrometer timers on those components are replaced by observation-backed timers; do not sum both as if they were independent sources. For tracing, configure Micrometer Tracing/propagation appropriately and verify library versions.
 
-### 9.2. Thời gian xử lý nghiệp vụ
+### 9.2. Business Processing Duration
 
-Nếu cần phân biệt thời gian DB/handler với thời gian ở queue, có thể dùng Micrometer `Timer` cho service:
+If you need to separate DB/handler time from queue wait time, wrap the service with a Micrometer `Timer`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -605,97 +605,97 @@ public class OrderProcessor {
 }
 ```
 
-`OrderBusinessService` là service nghiệp vụ giả định đã được triển khai, với transaction/idempotency phù hợp. Tag nên giới hạn ở các giá trị ít biến động như `outcome` và `operation`. **Không dùng `eventId`/`orderId`/payload làm metric label**, vì cardinality có thể tăng mạnh; các ID đó phù hợp với log/trace đã được kiểm soát và ẩn dữ liệu nhạy cảm.
+`OrderBusinessService` is a hypothetical business service already implemented with appropriate transactions/idempotency. Restrict tags to low-cardinality values such as `outcome` and `operation`. **Never use `eventId`/`orderId`/payload as metric labels**, as cardinality can explode; those IDs belong in controlled logs/traces with sensitive data masked.
 
-## 10. Dashboard và cảnh báo có ý nghĩa
+## 10. Meaningful Dashboards and Alerts
 
-Một dashboard tối thiểu nên hiển thị trên **cùng khoảng thời gian**:
+A minimal dashboard should display on the **same time axis**:
 
-1. **Ready, unacked, depth** theo queue.
-2. **Queue ingress, deliver/get, ack, redeliver** dưới dạng message/s.
-3. **Consumers, prefetch, concurrency** để nhìn công suất thực tế.
-4. **Latency listener** (trung bình/p95/p99 nếu bật histogram), error rate, DB connection pool và HTTP dependency latency.
-5. **DLQ depth và retry count** để biết có đang chuyển vấn đề sang một queue khác.
-6. **Publisher confirms/returns, connection recovery, memory/disk alarms** để phát hiện producer/broker nghẽn.
+1. **Ready, unacked, depth** per queue.
+2. **Queue ingress, deliver/get, ack, redeliver** as messages/s.
+3. **Consumers, prefetch, concurrency** to show actual capacity.
+4. **Listener latency** (mean/p95/p99 if histograms are enabled), error rate, DB connection pool, and HTTP dependency latency.
+5. **DLQ depth and retry count** to tell whether problems are simply moving to another queue.
+6. **Publisher confirms/returns, connection recovery, memory/disk alarms** to catch producer/broker bottlenecks.
 
-Ví dụ alert, **ngưỡng cần điều chỉnh theo SLO**:
+Example alerts; **thresholds must be tuned to your SLOs**:
 
-| Cảnh báo | Điều kiện gợi ý | Cần kiểm tra |
+| Alert | Suggested condition | What to check |
 | --- | --- | --- |
-| Consumer mất | `ready > 0` và `consumers == 0` trên 2–5 phút. | Queue có chủ ý chạy theo lịch hay phải luôn có consumer? |
-| Backlog tăng bền vững | `ready > 1.000` và `deriv(ready[10m]) > 0` kéo dài. | SLO latency, peak traffic và tốc độ xử lý bình thường. |
-| Unacked không tiến triển | `unacked > 0`, `ack rate ≈ 0` nhiều phút. | Batch dài hay worker bị treo, timeout và DB locks. |
-| Redelivery bất thường | Redeliver rate/Deliver rate tăng trên baseline. | Restart, lỗi mạng, poison message, requeue loop. |
-| DLQ tăng | Queue DLQ depth tăng đều. | Lỗi schema, nghiệp vụ, retry budget và DLX route. |
-| Publish không thành ingress | Publish/confirm tăng nhưng queue đích không nhận, returns tăng. | Exchange, binding, routing key, vhost. |
+| Consumers missing | `ready > 0` and `consumers == 0` for 2–5 minutes. | Is the queue intentionally scheduled, or must consumers always run? |
+| Sustained backlog growth | `ready > 1.000` and `deriv(ready[10m]) > 0` sustained. | Latency SLO, traffic peaks, and normal processing throughput. |
+| Unacked making no progress | `unacked > 0`, `ack rate ≈ 0` for several minutes. | Long batch or hung worker, timeouts, and DB locks. |
+| Abnormal redeliveries | Redeliver rate / Deliver rate elevated above baseline. | Restarts, network glitches, poison messages, requeue loops. |
+| DLQ growing | DLQ depth climbing steadily. | Schema errors, business errors, retry budget, and DLX route. |
+| Publishes not entering queue | Publish/confirm rising while target queue receives nothing; returns rising. | Exchange, binding, routing key, vhost. |
 
-`1.000 message` có thể là lượng rất nhỏ với queue xử lý 10.000/s nhưng là nhiều phút chờ với queue xử lý 1/s. Hãy thiết kế alert xoay quanh **SLO thời gian chờ và xử lý**, không chỉ số tuyệt đối.
+`1.000 messages` may be tiny for a queue processing 10.000/s yet minutes of delay for a queue processing 1/s. Design alerts around **wait-time and processing-time SLOs**, not raw absolute counts alone.
 
-Ước lượng đơn giản về thời gian chờ khi consumer chạy ổn định:
+Simple wait-time estimate when consumers run steadily:
 
 \[
 \text{Backlog delay (s)}\approx\frac{\text{Ready}}{\text{Ack rate}}
 \]
 
-Chỉ tính khi ack rate dương, tương đối ổn định và các giả định xử lý phù hợp. Nếu rate = 0, dashboard nên hiển thị “không ước lượng được”. Đây không phải cách tính latency chính xác của từng message hay SLA tuyệt đối, đặc biệt khi có prefetch, retry, DLX và lưu lượng đầu vào thay đổi.
+Compute this only when ack rate is positive, fairly steady, and processing assumptions hold. If rate = 0, the dashboard should display "cannot estimate". This is not exact per-message latency or a hard SLA, especially with prefetch, retries, DLX, and shifting ingress rates.
 
-## 11. Runbook chẩn đoán thực tế
+## 11. Practical Diagnostic Runbook
 
-### Trường hợp A: Ready tăng
+### Case A: Ready Rising
 
-1. Kiểm tra **consumer count**. Nếu 0, xem Spring listener đã start, connection/vhost/queue name có đúng và user có quyền read không.
-2. Nếu consumer > 0, xem `unacked` có tiệm cận trần prefetch không.
-3. So queue ingress với ack rate trong **cùng cửa sổ thời gian**.
-4. Xem listener latency, DB locks/connection pool, HTTP timeouts, retry/error rate và CPU.
-5. Chỉ scale consumer sau khi xác định bottleneck ở worker, tránh đẩy nghẽn xuống DB.
+1. Check **consumer count**. If 0, verify Spring listener started, connection/vhost/queue name are correct, and the user has read permissions.
+2. If consumers > 0, check whether `unacked` is near the prefetch ceiling.
+3. Compare queue ingress against ack rate over the **same time window**.
+4. Inspect listener latency, DB locks/connection pool, HTTP timeouts, retry/error rates, and CPU.
+5. Scale consumers only after confirming the worker is the bottleneck, to avoid pushing congestion onto the DB.
 
-### Trường hợp B: Unacked cao, ack thấp
+### Case B: High Unacked, Low Ack
 
-1. Nếu `AcknowledgeMode.MANUAL`, tìm thiếu `basicAck` hoặc nhầm channel/delivery tag.
-2. Đọc thread dump, latency trace, lock, timeout, GC pause.
-3. Kiểm tra consumer có đang giữ message trong buffer do prefetch lớn.
-4. Đưa ra timeout và retry/DLQ hợp lý; **không purge/delete queue** để “xóa cảnh báo”.
+1. With `AcknowledgeMode.MANUAL`, look for missing `basicAck` or mismatched channel/delivery tag.
+2. Inspect thread dumps, latency traces, locks, timeouts, and GC pauses.
+3. Check whether consumers are buffering messages due to a large prefetch.
+4. Set proper timeouts and retry/DLQ; **never purge/delete the queue** just to "clear the alert".
 
-### Trường hợp C: Deliver rất cao, redelivery tăng
+### Case C: Very High Deliver, Rising Redelivery
 
-1. Kiểm tra vòng lặp `reject/requeue=true`, đặc biệt poison message.
-2. Xem retry interceptor, delayed retry queue, `x-death`, DLX binding.
-3. Phân loại lỗi tạm thời và vĩnh viễn; giới hạn retry/backoff.
-4. Bảo đảm consumer idempotent khi DB commit nhưng broker chưa nhận ack.
+1. Check for `reject/requeue=true` loops, especially poison messages.
+2. Inspect retry interceptors, delayed retry queues, `x-death`, and DLX bindings.
+3. Separate transient errors from permanent ones; bound retries and backoff.
+4. Ensure consumers are idempotent when the DB commits but the broker never receives the ack.
 
-### Trường hợp D: Publish cao, queue đích không nhận
+### Case D: High Publish, Target Queue Receives Nothing
 
-1. Kiểm tra exchange/routing key/binding, quyền publish và vhost.
-2. Kiểm tra publisher confirms và returns khi `mandatory=true`.
-3. Phân biệt publish ở **exchange** với ingress theo **queue**.
-4. Kiểm tra TTL/max-length/DLX, queue khác hoặc broker khác có nhận không.
-5. Truy vết theo correlation ID/event ID trong logs/traces, không chỉ dựa vào rate tổng.
+1. Check exchange/routing key/bindings, publish permissions, and vhost.
+2. Inspect publisher confirms and returns when `mandatory=true`.
+3. Distinguish **exchange** publish from per-**queue** ingress.
+4. Check TTL/max-length/DLX and whether another queue or broker is receiving them.
+5. Trace by correlation ID/event ID in logs/traces rather than relying only on aggregate rates.
 
-## 12. Bài thực hành kiểm chứng từng chỉ số
+## 12. Hands-On Verification Exercises for Each Metric
 
-Thực hiện trên **broker thử nghiệm**, không purge/delete dữ liệu production:
+Run on a **test broker**; never purge/delete production data:
 
-### Bài thử 1: Không có consumer
+### Test 1: No Consumers
 
-Tạm dừng listener, publish 100 message qua exchange vào `orders.work`. Nếu không TTL/drop và queue trước đó trống: **ready≈100, unacked=0, consumers=0**.
+Pause the listener and publish 100 messages through the exchange into `orders.work`. With no TTL/drop and an initially empty queue: **ready≈100, unacked=0, consumers=0**.
 
-### Bài thử 2: Consumer chậm
+### Test 2: Slow Consumers
 
-Start hai consumer với `prefetch=20`, handler mô phỏng 300 ms. Publish nhanh hơn `6–7 message/s`. Dự kiến `unacked` có thể tiến gần 40, `ready` tăng; ack rate phản ánh công suất handler. Thử giảm latency xử lý để quan sát xu hướng backlog đổi chiều.
+Start two consumers with `prefetch=20` and a simulated 300 ms handler. Publish faster than `6–7 messages/s`. Expect `unacked` to approach 40 and `ready` to climb; ack rate reflects handler capacity. Lower handler latency and observe the backlog trend reverse.
 
-### Bài thử 3: Redelivery sau mất ack
+### Test 3: Redelivery After Lost Ack
 
-Cho service commit DB rồi dùng fault injection khiến connection/channel mất trước khi broker nhận ack. Message có thể redeliver; kiểm tra `redeliver rate` tăng và logic idempotent không áp dụng nghiệp vụ hai lần.
+Have the service commit to the DB, then inject a fault that drops the connection/channel before the broker receives the ack. Messages may redeliver; verify `redeliver rate` rises and idempotency prevents applying business effects twice.
 
-### Bài thử 4: Poison message vào DLQ
+### Test 4: Poison Message to DLQ
 
-Gửi payload sai schema; listener ném `AmqpRejectAndDontRequeueException`. Nếu DLX/binding đúng, depth `orders.work` giảm và `orders.dead` tăng. Đừng coi dead-letter là ack thành công; đối chiếu lỗi handler và `x-death`.
+Send a malformed payload; the listener throws `AmqpRejectAndDontRequeueException`. With proper DLX/binding, `orders.work` depth decreases and `orders.dead` increases. Do not treat dead-lettering as a successful ack; correlate handler errors and `x-death`.
 
-### Bài thử 5: Sai routing key
+### Test 5: Wrong Routing Key
 
-Publish vào `orders.events` với routing key không có binding. Exchange publish rate có thể tăng nhưng queue `orders.work` không nhận. Kiểm tra publisher returns khi `mandatory=true`.
+Publish to `orders.events` with an unbound routing key. Exchange publish rate may rise while `orders.work` receives nothing. Verify publisher returns when `mandatory=true`.
 
-Sau mỗi bài thử, ghi số liệu **trước/sau** bằng:
+After each test, record **before/after** numbers with:
 
 ```bash
 rabbitmqctl list_queues -p /orders \
@@ -704,36 +704,36 @@ rabbitmqctl list_queues -p /orders \
 curl -sS 'http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&family=queue_delivery_metrics'
 ```
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Queue có `ready=900` và `unacked=100`. Depth bằng bao nhiêu? Có thể khẳng định 100 message đã hoàn tất nghiệp vụ không?
-2. `ready=0`, `unacked=40` và `ack rate=0` trong 10 phút nói lên điều gì?
-3. Một publish vào exchange có thể làm tăng message count của hai queue không? Vì sao?
-4. Vì sao deliver rate có thể cao khi throughput nghiệp vụ gần như bằng 0?
-5. `AcknowledgeMode.AUTO` của Spring AMQP có tương đương no-ack ở broker không?
-6. Với 2 consumer và prefetch=20, `unacked≈40` có chứng minh worker treo không?
-7. Vì sao không dùng `rate(rabbitmq_detailed_queue_messages_ready[5m])` như counter?
-8. Micrometer Observation ở Spring AMQP trả lời câu hỏi nào mà broker queue depth không trả lời?
-9. Vì sao redelivery vẫn xảy ra dù DB transaction đã commit?
-10. Publish rate tăng nhưng queue không nhận message: nên kiểm tra gì trước khi tăng số consumer?
+1. A queue has `ready=900` and `unacked=100`. What is its depth? Can you confirm those 100 messages have completed business processing?
+2. What do `ready=0`, `unacked=40`, and `ack rate=0` for 10 minutes indicate?
+3. Can a single publish to an exchange increase the message count of two queues? Why?
+4. Why can deliver rate be high while business throughput is nearly 0?
+5. Is Spring AMQP's `AcknowledgeMode.AUTO` equivalent to broker no-ack?
+6. With 2 consumers and prefetch=20, does `unacked≈40` prove workers are hung?
+7. Why shouldn't you use `rate(rabbitmq_detailed_queue_messages_ready[5m])` as if it were a counter?
+8. Which questions does Spring AMQP Micrometer Observation answer that broker queue depth cannot?
+9. Why can redeliveries still happen even after the DB transaction committed?
+10. Publish rate is rising, yet the queue receives no messages: what should you check before adding more consumers?
 
-**Gợi ý đáp án:** (1) 1.000, chưa; (2) in-flight chưa được ack và có thể kẹt; (3) có, một exchange route tới nhiều queue; (4) requeue/redelivery hoặc prefetch, không có ack; (5) không, container ack sau xử lý; (6) không, xem latency/ack; (7) ready là gauge, dùng `deriv`/chênh lệch; (8) độ trễ handler, exception và trace; (9) ack có thể chưa tới broker khi kết nối mất; (10) binding, routing key, returns, vhost và queue ingress.
+**Answer hints:** (1) 1.000, no; (2) in-flight messages unacked and possibly stuck; (3) yes, one exchange can route to multiple queues; (4) requeue/redelivery loops or prefetch without acks; (5) no, the container acks after processing; (6) no, check latency/ack rate; (7) ready is a gauge—use `deriv`/delta; (8) handler latency, exceptions, and traces; (9) ack may not reach the broker before connection loss; (10) bindings, routing keys, returns, vhost, and queue ingress.
 
-## 14. Tổng kết
+## 14. Summary
 
-- **Depth = Ready + Unacked**. Ready là chờ giao; unacked là đã giao nhưng chưa được broker nhận xác nhận.
-- **Publish/queue ingress rate** cho biết lưu lượng vào; **deliver/get** cho biết lượt giao; **ack rate** phản ánh tiến độ xác nhận; **redeliver rate** phản ánh giao lại.
-- **Ready tăng** gợi ý thiếu công suất xử lý hoặc consumer mất. **Unacked cao** cần kết hợp prefetch, latency và ack rate. **Deliver cao nhưng ack thấp** có thể là requeue loop hoặc consumer kẹt.
-- **RabbitMQ broker metrics + Spring AMQP Micrometer/Observation + DB/HTTP metrics + logs/traces** mới đủ để quan sát chuỗi xử lý bất đồng bộ từ đầu tới cuối.
+- **Depth = Ready + Unacked**. Ready means waiting for delivery; unacked means delivered but not yet acknowledged at the broker.
+- **Publish/queue ingress rate** shows incoming flow; **deliver/get** shows deliveries; **ack rate** reflects completion progress; **redeliver rate** reflects repeated deliveries.
+- **Rising ready** points to insufficient processing capacity or missing consumers. **High unacked** needs prefetch, latency, and ack rate together. **High deliver with low ack** may be a requeue loop or stalled consumers.
+- **RabbitMQ broker metrics + Spring AMQP Micrometer/Observation + DB/HTTP metrics + logs/traces** are all needed to observe an asynchronous pipeline end to end.
 
-Mục tiêu không chỉ là queue có ít message, mà là **message được xử lý chính xác, có thể phục hồi và đạt SLO độ trễ**, kể cả khi retry, DLX, transaction và connection recovery xảy ra.
+The goal is not merely an empty queue, but **messages processed accurately, recoverably, and within latency SLOs**, even when retries, DLX, transactions, and connection recovery occur.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): định nghĩa `messages`, `messages_ready`, `messages_unacknowledged`, Management API và rates.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `/metrics`, `/metrics/detailed`, gauge/counter theo queue và dashboard.
-- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues` và tên metric.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ack, redelivery và publisher confirms.
-- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): `observationEnabled` trên template/listener.
-- [Spring AMQP — Micrometer Observation Documentation](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): `spring.rabbit.listener`, `spring.rabbit.template` và conventions/tags.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): ack mode, prefetch, concurrency và requeue policy.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): definitions of `messages`, `messages_ready`, `messages_unacknowledged`, Management API, and rates.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `/metrics`, `/metrics/detailed`, per-queue gauges/counters, and dashboards.
+- [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_queues` and metric names.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): acks, redeliveries, and publisher confirms.
+- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): `observationEnabled` on templates/listeners.
+- [Spring AMQP — Micrometer Observation Documentation](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): `spring.rabbit.listener`, `spring.rabbit.template`, and conventions/tags.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): ack mode, prefetch, concurrency, and requeue policy.

@@ -1,28 +1,28 @@
-# Tạo vector từ chuỗi, Document và danh sách văn bản
+# Generating Vectors from Strings, Documents, and Text Lists
 
-Trong Spring AI, `EmbeddingModel` cung cấp các phương thức để chuyển văn bản thành vector embedding. Bạn có thể truyền một chuỗi khi cần xử lý một nội dung đơn lẻ, truyền một `Document` khi nội dung đi kèm metadata, hoặc truyền danh sách chuỗi để tạo nhiều vector trong một lần gọi API. Kết quả thường là `float[]`, trong đó mỗi phần tử là một tọa độ của vector trong không gian embedding.
+In Spring AI, `EmbeddingModel` provides methods to convert text into embedding vectors. You can pass a single string when processing one piece of content, pass a `Document` when content is accompanied by metadata, or pass a list of strings to generate multiple vectors in a single API call. The result is typically `float[]`, where each element is a coordinate of the vector in the embedding space.
 
-Module `SPRING_AI_EMBEDDINGS_VECTOR_STORE` sử dụng embedding làm đầu vào cho tìm kiếm ngữ nghĩa. Khi nạp tài liệu, ứng dụng tạo vector cho các đoạn nội dung; khi tìm kiếm, ứng dụng tạo vector cho câu hỏi bằng mô hình tương thích rồi so sánh với vector đã lưu. `EmbeddingModel` phụ trách tạo vector. `VectorStore` thường kết hợp bước embedding với lưu trữ và tìm kiếm, vì vậy cần phân biệt lúc nào bạn cần gọi model trực tiếp và lúc nào nên giao việc đó cho vector store.
+The `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module uses embeddings as input for semantic search. During document ingestion, the application generates vectors for content segments; during search, the application generates a vector for the query using a compatible model and compares it against stored vectors. `EmbeddingModel` handles vector generation. `VectorStore` often combines the embedding step with storage and search, so you need to distinguish when to call the model directly and when to delegate that work to the vector store.
 
-## 1. EmbeddingModel nhận gì và trả về gì?
+## 1. What Does EmbeddingModel Accept and Return?
 
-`EmbeddingModel` là abstraction của Spring AI dành cho các mô hình embedding. Ứng dụng làm việc với giao diện này thay vì phụ thuộc trực tiếp vào SDK riêng của từng nhà cung cấp. Nhờ đó, phần nghiệp vụ có thể giữ cách gọi tương tự khi thay đổi nhà cung cấp, dù cấu hình, giới hạn và một số tùy chọn vẫn phụ thuộc implementation.
+`EmbeddingModel` is Spring AI's abstraction for embedding models. Applications work with this interface rather than depending directly on each provider's proprietary SDK. As a result, business code can keep a similar invocation pattern when switching providers, although configuration, limits, and certain options still depend on the implementation.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Đầu vào | Kết quả | Khi sử dụng |
+| Method | Input | Result | When to Use |
 |---|---|---|---|
-| `embed(String text)` | Một chuỗi văn bản. | Một `float[]`. | Tạo vector cho một câu hỏi hoặc một đoạn nội dung. |
-| `embed(Document document)` | Một `Document` của Spring AI. | Một `float[]`. | Tạo vector từ nội dung tài liệu, khi muốn giữ dữ liệu ở dạng Document trong luồng xử lý. |
-| `embed(List<String> texts)` | Danh sách chuỗi. | Một `List<float[]>`. | Tạo vector cho nhiều câu hoặc chunk. |
-| `embedForResponse(List<String> texts)` | Danh sách chuỗi. | Một `EmbeddingResponse`. | Khi cần cả danh sách vector và metadata phản hồi do model/provider trả về. |
-| `call(EmbeddingRequest request)` | Request embedding gồm danh sách input và options. | Một `EmbeddingResponse`. | Khi cần kiểm soát request/options ở mức API model. |
+| `embed(String text)` | A text string. | A `float[]`. | Generate a vector for a question or a content segment. |
+| `embed(Document document)` | A Spring AI `Document`. | A `float[]`. | Generate a vector from document content when keeping data in Document form across the pipeline. |
+| `embed(List<String> texts)` | A list of strings. | A `List<float[]>`. | Generate vectors for multiple sentences or chunks. |
+| `embedForResponse(List<String> texts)` | A list of strings. | An `EmbeddingResponse`. | When you need both the list of vectors and response metadata returned by the model/provider. |
+| `call(EmbeddingRequest request)` | An embedding request containing inputs and options. | An `EmbeddingResponse`. | When you need request/options control at the model API level. |
 
-Một vector có số chiều cố định theo model và cấu hình embedding đang sử dụng. Nếu model trả về vector có 1.536 chiều, chẳng hạn, thì mỗi kết quả của cùng cấu hình đó phải có đúng 1.536 phần tử. Con số cụ thể phụ thuộc model và có thể thay đổi khi đổi model hoặc cấu hình đầu ra.
+A vector has a fixed dimensionality determined by the model and embedding configuration in use. For instance, if a model returns vectors with 1,536 dimensions, then every output under that same configuration must have exactly 1,536 elements. The exact count depends on the model and can change when switching models or output configuration.
 
-## 2. Chuẩn bị EmbeddingModel trong Spring service
+## 2. Preparing EmbeddingModel in a Spring Service
 
-Thông thường, Spring AI auto-configure một bean `EmbeddingModel` khi ứng dụng có starter và cấu hình provider phù hợp. Service nghiệp vụ chỉ cần inject abstraction này bằng constructor injection.
+Typically, Spring AI auto-configures an `EmbeddingModel` bean when the application includes the appropriate starter and provider configuration. The business service only needs to inject this abstraction via constructor injection.
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -39,11 +39,11 @@ public class TextEmbeddingService {
 }
 ```
 
-Ví dụ tập trung vào cách gọi API. Bean thực tế được tạo bởi cấu hình Spring AI của provider mà ứng dụng chọn; tên properties, model id, thông tin xác thực và dependency starter thay đổi theo provider và phiên bản Spring AI.
+This example focuses on how to invoke the API. The actual bean is created by the Spring AI configuration for the provider chosen by the application; property names, model IDs, credentials, and starter dependencies vary by provider and Spring AI version.
 
-## 3. Tạo vector từ một chuỗi
+## 3. Generating a Vector from a String
 
-Khi đầu vào chỉ là một câu hoặc đoạn văn bản, gọi `embed(String)`:
+When the input is just a single sentence or paragraph, call `embed(String)`:
 
 ```java
 public float[] embedText(String text) {
@@ -55,29 +55,29 @@ public float[] embedText(String text) {
 }
 ```
 
-Kết quả là một mảng số thực. Ví dụ minh họa rút gọn:
+The result is an array of floating-point numbers. A simplified illustrative example:
 
 ```text
-Input:  "Spring AI hỗ trợ tạo embedding cho văn bản."
+Input:  "Spring AI supports generating embeddings for text."
 
 Output: [0.0182, -0.2041, 0.7315, ..., 0.0927]
          |       |        |             |
-         +-------+--------+-------------+-- các chiều của vector
+         +-------+--------+-------------+-- vector dimensions
 ```
 
-Các số trên chỉ minh họa hình dạng dữ liệu; vector thực tế do model trả về và không nên tự tạo hoặc chỉnh sửa bằng cách thay các phần tử tùy ý.
+The numbers above only illustrate the shape of the data; actual vectors are returned by the model and should not be manually constructed or modified by arbitrarily changing elements.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- `embed(String)` trả vector, không trả chuỗi đã được tóm tắt hay nhãn phân loại.
-- Không thể đọc trực tiếp một chiều riêng lẻ để suy ra từ hoặc chủ đề cụ thể. Ý nghĩa được thể hiện qua quan hệ giữa các vector theo metric phù hợp.
-- Chuỗi rỗng hoặc chỉ có khoảng trắng không có giá trị nghiệp vụ để embedding; nên kiểm tra đầu vào trước khi gọi provider.
-- Văn bản quá dài có thể vượt giới hạn token của model. Cần chia tài liệu thành chunk trước khi tạo embedding.
-- Mỗi lần gọi có thể phát sinh độ trễ, giới hạn tốc độ và chi phí từ provider. Tránh gọi lặp lại cho cùng nội dung nếu có thể tái sử dụng vector hợp lệ.
+- `embed(String)` returns a vector, not a summarized string or classification label.
+- You cannot directly read an individual dimension to infer a specific word or topic. Meaning is expressed through relationships between vectors under an appropriate distance metric.
+- Empty or whitespace-only strings carry no business value for embedding; validate inputs before calling the provider.
+- Overly long text may exceed the model's token limit. Documents must be split into chunks before generating embeddings.
+- Each call can incur latency, rate-limit consumption, and provider cost. Avoid repeated calls for the same content when valid vectors can be reused.
 
-## 4. Tạo vector từ Document
+## 4. Generating a Vector from a Document
 
-`Document` là kiểu dữ liệu của Spring AI để biểu diễn nội dung cùng metadata. Ví dụ, một chunk có thể chứa nội dung văn bản và metadata xác định tài liệu nguồn, trang, mục hoặc tenant.
+`Document` is Spring AI's data type for representing content alongside metadata. For example, a chunk may contain text content and metadata identifying the source document, page, section, or tenant.
 
 ```java
 import java.util.Map;
@@ -86,7 +86,7 @@ import org.springframework.ai.document.Document;
 
 public float[] embedDocument() {
     Document document = new Document(
-        "PGvector mở rộng PostgreSQL để lưu trữ và tìm kiếm vector.",
+        "PGvector extends PostgreSQL for storing and searching vectors.",
         Map.of(
             "sourceId", "postgres-guide",
             "page", 12,
@@ -98,18 +98,18 @@ public float[] embedDocument() {
 }
 ```
 
-Về mặt nghiệp vụ, `Document` giúp bạn giữ nội dung và thông tin nguồn trong cùng một đối tượng. Tuy nhiên, metadata không mặc nhiên trở thành một phần của văn bản embedding trong mọi implementation. Theo API mặc định, nội dung embedding được lấy từ `Document.getText()`. Một số implementation hỗ trợ `MetadataMode` có thể định dạng metadata vào nội dung gửi đến model theo cấu hình tương ứng. Vì vậy, hãy xác minh hành vi của provider và chế độ metadata đang dùng.
+From a business perspective, `Document` helps keep content and source information in the same object. However, metadata does not automatically become part of the embedded text in every implementation. By default in the API, the text to embed is retrieved via `Document.getText()`. Some implementations support `MetadataMode`, which can format metadata into the content sent to the model according to its configuration. Therefore, verify the behavior of the provider and metadata mode in use.
 
-Điều này tạo ra một phân biệt quan trọng:
+This establishes an important distinction:
 
-- **Nội dung được embedding:** phần văn bản mà model thực sự nhận để chuyển thành vector.
-- **Metadata dùng để quản lý:** thuộc tính phục vụ lọc, phân quyền, truy vết và hiển thị nguồn.
+- **Embedded content:** the text portion the model actually receives to convert into a vector.
+- **Management metadata:** attributes used for filtering, access control, traceability, and source display.
 
-Ví dụ, `tenantId`, `sourceId` hoặc `page` thường được lưu để lọc và truy ngược nguồn. Không nên nối tất cả metadata vào văn bản embedding một cách tùy tiện. Nếu cần model hiểu một thuộc tính ngữ cảnh, hãy chủ động thiết kế định dạng nội dung đầu vào và đánh giá ảnh hưởng của nó đến chất lượng vector.
+For example, `tenantId`, `sourceId`, or `page` are usually stored for filtering and source attribution. Do not arbitrarily concatenate all metadata into the embedded text. If the model needs to understand a contextual attribute, deliberately design the input formatting and evaluate its impact on vector quality.
 
-## 5. Tạo vector từ danh sách văn bản
+## 5. Generating Vectors from a List of Texts
 
-Khi có nhiều câu hoặc chunk, dùng `embed(List<String>)` thay vì viết vòng lặp gọi `embed(String)` cho từng phần tử:
+When you have multiple sentences or chunks, use `embed(List<String>)` instead of writing a loop calling `embed(String)` for each item:
 
 ```java
 import java.util.List;
@@ -127,37 +127,37 @@ public List<float[]> embedTexts(List<String> texts) {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<String> chunks = List.of(
-    "Embedding chuyển văn bản thành vector số.",
-    "VectorStore lưu vector cùng nội dung và metadata.",
-    "PGvector hỗ trợ truy vấn láng giềng gần nhất trong PostgreSQL."
+    "Embeddings convert text into numeric vectors.",
+    "VectorStore stores vectors alongside content and metadata.",
+    "PGvector supports nearest-neighbor queries in PostgreSQL."
 );
 
 List<float[]> vectors = embeddingModel.embed(chunks);
 
-System.out.println("Số văn bản: " + chunks.size());
-System.out.println("Số vector: " + vectors.size());
-System.out.println("Số chiều vector đầu tiên: " + vectors.get(0).length);
+System.out.println("Number of texts: " + chunks.size());
+System.out.println("Number of vectors: " + vectors.size());
+System.out.println("First vector dimensions: " + vectors.get(0).length);
 ```
 
-Với một request hợp lệ, số vector trả về cần tương ứng với số input. Mỗi vector trong danh sách được ghép với văn bản đầu vào tương ứng theo thứ tự của batch. Nếu ứng dụng tự xử lý `EmbeddingResponse`, có thể kiểm tra `Embedding` result và index của từng phần tử khi cần đối chiếu chi tiết.
+For a valid request, the number of returned vectors must match the number of inputs. Each vector in the list is paired with its corresponding input text in batch order. If the application handles `EmbeddingResponse` directly, it can inspect each `Embedding` result and its index for detailed reconciliation.
 
-Batch giúp giảm overhead so với việc gọi provider riêng cho từng văn bản, nhưng không có nghĩa provider nhận được số lượng văn bản không giới hạn trong một request. Nhà cung cấp thường đặt giới hạn về số input, token mỗi input, tổng token, kích thước request hoặc thời gian xử lý.
+Batching reduces overhead compared to calling the provider separately for every text, but it does not mean the provider accepts unlimited texts in a single request. Providers commonly enforce limits on input count, tokens per input, total tokens, request size, or processing time.
 
-### 5.1. Giữ quan hệ giữa văn bản và vector
+### 5.1. Preserving the Relationship Between Text and Vector
 
-Không nên chỉ lưu danh sách vector rồi đánh mất quan hệ với văn bản nguồn. Hãy giữ cấu trúc ghép cặp rõ ràng, ví dụ:
+Do not store a raw list of vectors and lose the link to their source texts. Maintain a clear pairing structure, for example:
 
 ```java
 record EmbeddedChunk(String text, float[] vector, int position) {}
 
 List<String> chunks = List.of(
-    "Chunk thứ nhất",
-    "Chunk thứ hai",
-    "Chunk thứ ba"
+    "First chunk",
+    "Second chunk",
+    "Third chunk"
 );
 
 List<float[]> vectors = embeddingModel.embed(chunks);
@@ -172,11 +172,11 @@ List<EmbeddedChunk> embeddedChunks = java.util.stream.IntStream
     .toList();
 ```
 
-Trong ví dụ, `position` giữ vị trí của chunk trong batch. Hệ thống thực tế thường cần thêm `documentId`, `chunkId`, phiên bản nguồn và metadata để có thể cập nhật, xóa hoặc truy vết dữ liệu.
+In this example, `position` preserves the chunk's position in the batch. Production systems typically also need `documentId`, `chunkId`, source version, and metadata to support updates, deletions, or data traceability.
 
-### 5.2. Xử lý batch lớn
+### 5.2. Processing Large Batches
 
-Nếu danh sách có hàng chục nghìn chunk, không nên gửi tất cả trong một request duy nhất. Hãy chia thành batch phù hợp với giới hạn provider và theo dõi tổng token, độ trễ, retry và rate limit.
+If the list contains tens of thousands of chunks, do not send them all in a single request. Split them into batches sized within provider limits and monitor total tokens, latency, retries, and rate limits.
 
 ```java
 import java.util.ArrayList;
@@ -202,13 +202,13 @@ public List<float[]> embedInBatches(List<String> texts, int batchSize) {
 }
 ```
 
-`batchSize` trong ví dụ là tham số minh họa. Trong production, nên chọn batch theo cả số lượng input và giới hạn token của provider. Nếu một batch thất bại, cần xác định có thể retry toàn batch hay chỉ những input lỗi; dùng retry có backoff và giới hạn số lần thử để tránh gửi request liên tục khi provider đang quá tải.
+`batchSize` in the example is an illustrative parameter. In production, choose batch sizes based on both input count and the provider's token limits. If a batch fails, determine whether to retry the entire batch or only the failing inputs; use retries with backoff and a maximum retry count to avoid hammering an overloaded provider.
 
-Khi chạy nhiều batch song song, hãy giới hạn concurrency. Gửi quá nhiều request cùng lúc có thể vượt rate limit, làm tăng timeout hoặc khiến hệ thống phải retry nhiều hơn. Cũng cần lưu checkpoint hoặc trạng thái ingestion để có thể tiếp tục sau lỗi mà không tạo bản ghi trùng lặp.
+When running multiple batches concurrently, limit concurrency. Sending too many requests simultaneously can exceed rate limits, increase timeouts, or trigger excessive retries. Also persist checkpoints or ingestion state so processing can resume after failures without creating duplicate records.
 
-## 6. Khi cần EmbeddingResponse thay vì chỉ lấy vector
+## 6. When You Need EmbeddingResponse Instead of Only Vectors
 
-Các phương thức `embed(String)`, `embed(Document)` và `embed(List<String>)` thuận tiện khi phần nghiệp vụ chỉ cần vector. Nếu cần thông tin bổ sung từ lần gọi model, dùng `embedForResponse(List<String>)` hoặc gọi trực tiếp `call(EmbeddingRequest)`.
+The `embed(String)`, `embed(Document)`, and `embed(List<String>)` methods are convenient when business logic only needs vectors. If you need additional information from the model call, use `embedForResponse(List<String>)` or invoke `call(EmbeddingRequest)` directly.
 
 ```java
 import java.util.List;
@@ -234,18 +234,18 @@ public EmbeddingResponse embedWithResponse(List<String> texts) {
 }
 ```
 
-`EmbeddingResponse` bao gồm các kết quả embedding và metadata ở cấp response. Mỗi `Embedding` đại diện cho một vector và có thể mang index cùng metadata kết quả. Thông tin usage hoặc model-specific metadata phụ thuộc provider; không nên giả định mọi provider trả cùng trường hoặc cùng mức chi tiết.
+`EmbeddingResponse` contains the embedding results and response-level metadata. Each `Embedding` represents one vector and may carry an index and result metadata. Usage information or model-specific metadata depends on the provider; do not assume every provider returns the same fields or level of detail.
 
-Chọn API theo nhu cầu:
+Choose the API based on your needs:
 
-- Chỉ cần một vector: `embed(String)` hoặc `embed(Document)`.
-- Cần nhiều vector: `embed(List<String>)`.
-- Cần metadata của response hoặc index kết quả: `embedForResponse(List<String>)`.
-- Cần tùy chỉnh request/options ở mức thấp: `call(EmbeddingRequest)` với `EmbeddingOptions` tương ứng phiên bản và provider.
+- Need only one vector: `embed(String)` or `embed(Document)`.
+- Need multiple vectors: `embed(List<String>)`.
+- Need response metadata or result indices: `embedForResponse(List<String>)`.
+- Need low-level customization of requests/options: `call(EmbeddingRequest)` with version- and provider-appropriate `EmbeddingOptions`.
 
-## 7. Kiểm tra vector sau khi tạo
+## 7. Validating Vectors After Generation
 
-Sau khi gọi model, ứng dụng nên kiểm tra những thuộc tính cơ bản trước khi lưu hoặc sử dụng vector.
+After calling the model, the application should validate basic properties before storing or using the vectors.
 
 ```java
 public void validateVector(float[] vector, int expectedDimensions) {
@@ -267,38 +267,38 @@ public void validateVector(float[] vector, int expectedDimensions) {
 }
 ```
 
-`expectedDimensions` phải lấy từ cấu hình model hoặc schema vector đã thống nhất. Nếu dùng `EmbeddingModel.dimensions()`, hãy kiểm tra cách implementation cung cấp giá trị; ở một số implementation mặc định, việc xác định dimension có thể cần gọi model. Không nên gọi phương thức này lặp lại cho từng văn bản.
+`expectedDimensions` should come from the agreed-upon model configuration or vector schema. If using `EmbeddingModel.dimensions()`, check how the implementation obtains that value; in some default implementations, determining dimensions may require calling the model. Avoid calling this method repeatedly for every text.
 
-Ngoài dimension, cần kiểm tra:
+Beyond dimensions, verify:
 
-- Số vector trả về có khớp số input không.
-- Thứ tự vector có còn tương ứng với thứ tự văn bản không.
-- Văn bản đầu vào đã được chuẩn hóa và chia chunk đúng chưa.
-- Model, phiên bản, cấu hình và preprocessing có thống nhất giữa lúc nạp và lúc truy vấn không.
-- Schema và kiểu vector ở database có cùng số chiều với kết quả model không.
+- Whether the number of returned vectors matches the input count.
+- Whether vector ordering still corresponds to text ordering.
+- Whether input texts were properly normalized and chunked.
+- Whether the model, version, configuration, and preprocessing are consistent between ingestion and querying.
+- Whether the database schema and vector type share the same dimensionality as the model's output.
 
-## 8. Gọi EmbeddingModel trực tiếp hay dùng VectorStore?
+## 8. Calling EmbeddingModel Directly vs. Using VectorStore
 
-Hai abstraction phục vụ hai mức trách nhiệm khác nhau.
+These two abstractions serve different levels of responsibility.
 
-| Nhu cầu | Cách dùng phù hợp | Giải thích |
+| Need | Suitable Approach | Explanation |
 |---|---|---|
-| Muốn kiểm tra vector của một chuỗi | `EmbeddingModel.embed(text)` | Nhận trực tiếp vector để kiểm tra, tính toán hoặc dùng trong luồng riêng. |
-| Muốn tạo vector từ một `Document` | `EmbeddingModel.embed(document)` | Giữ nội dung trong kiểu Document của Spring AI. |
-| Muốn tự quản lý việc lưu vector | `EmbeddingModel` kết hợp persistence phù hợp | Ứng dụng chịu trách nhiệm giữ vector, nội dung, metadata và vòng đời bản ghi. |
-| Muốn nạp tài liệu vào kho vector | `VectorStore.add(documents)` | Vector store thường gọi embedding model đã cấu hình rồi lưu vector cùng Document. |
-| Muốn tìm theo câu hỏi tự nhiên | `VectorStore.similaritySearch(request)` | Vector store nhận truy vấn và thực hiện embedding/tìm kiếm theo backend đã cấu hình. |
+| Inspect the vector of a single string | `EmbeddingModel.embed(text)` | Directly returns the vector for inspection, calculation, or custom flows. |
+| Generate a vector from a `Document` | `EmbeddingModel.embed(document)` | Keeps content in Spring AI's Document type. |
+| Manage vector storage manually | `EmbeddingModel` paired with custom persistence | The application is responsible for storing vectors, content, metadata, and record lifecycle. |
+| Ingest documents into a vector store | `VectorStore.add(documents)` | The vector store typically calls its configured embedding model and stores vectors alongside Documents. |
+| Search by natural-language query | `VectorStore.similaritySearch(request)` | The vector store accepts the query and performs embedding/search using its configured backend. |
 
-Ví dụ nạp tài liệu qua `VectorStore`:
+Example of ingesting documents through `VectorStore`:
 
 ```java
 List<Document> documents = List.of(
     new Document(
-        "Embedding biểu diễn văn bản thành vector.",
+        "Embeddings represent text as vectors.",
         Map.of("sourceId", "guide-01", "section", "embedding")
     ),
     new Document(
-        "PGvector lưu vector trong PostgreSQL.",
+        "PGvector stores vectors in PostgreSQL.",
         Map.of("sourceId", "guide-02", "section", "database")
     )
 );
@@ -306,34 +306,34 @@ List<Document> documents = List.of(
 vectorStore.add(documents);
 ```
 
-Trong luồng này, bạn thường không cần gọi `embeddingModel.embed` trước rồi lại truyền các Document đó vào `vectorStore.add`. Vector store sẽ tạo embedding theo cấu hình của nó. Gọi embedding trước chỉ hợp lý khi ứng dụng thực sự cần sử dụng vector riêng, hoặc đang tự triển khai quy trình lưu trữ có kiểm soát.
+In this flow, you normally do not need to call `embeddingModel.embed` beforehand and then pass those Documents to `vectorStore.add`. The vector store generates embeddings according to its configuration. Generating embeddings beforehand only makes sense when the application genuinely needs the vectors separately or is implementing a custom controlled storage workflow.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-- **Gọi model cho từng phần tử trong vòng lặp:** tạo quá nhiều request nhỏ, tăng overhead và nguy cơ vượt rate limit. Dùng `embed(List<String>)` hoặc batch có giới hạn.
-- **Gửi batch quá lớn:** provider từ chối do giới hạn input/token hoặc request timeout. Chia batch theo giới hạn thực tế và theo dõi kích thước token.
-- **Không kiểm tra nội dung rỗng:** request không có giá trị hoặc bị provider từ chối. Xác thực dữ liệu trước khi gọi.
-- **Cho rằng metadata luôn được embedding:** metadata có thể chỉ được lưu cùng Document. Kiểm tra `getEmbeddingContent` và `MetadataMode` của implementation đang dùng.
-- **Mất ánh xạ giữa input và output:** vector không còn gắn với đúng chunk nguồn. Giữ thứ tự batch, ID và index kết quả.
-- **Dùng model khác khi truy vấn:** vector query và vector dữ liệu nằm trong các không gian embedding không tương thích. Dùng cùng model/cấu hình hoặc re-embed dữ liệu khi thay đổi.
-- **Lưu vector sai dimension:** schema database không khớp số chiều model. Kiểm tra dimension trước khi ghi và trong migration.
-- **Embedding lại nội dung không đổi:** làm tăng chi phí và thời gian ingestion. Cân nhắc cache theo nội dung chuẩn hóa cùng model/version/config.
-- **Tạo embedding trước khi gọi VectorStore.add:** vô tình gọi model hai lần. Chọn một nơi chịu trách nhiệm tạo embedding trong luồng ingestion.
+- **Calling the model per item in a loop:** creates too many small requests, increasing overhead and rate-limit risk. Use `embed(List<String>)` or bounded batches.
+- **Sending overly large batches:** the provider rejects requests due to input/token limits or timeouts. Partition batches within practical limits and monitor token sizes.
+- **Not validating empty content:** requests carry no value or are rejected by the provider. Validate inputs before calling.
+- **Assuming metadata is always embedded:** metadata may only be stored alongside the Document. Check `getEmbeddingContent` and `MetadataMode` of the implementation in use.
+- **Losing the mapping between inputs and outputs:** vectors become detached from their source chunks. Preserve batch order, IDs, and result indices.
+- **Using a different model at query time:** query vectors and stored data vectors reside in incompatible embedding spaces. Use the same model/configuration or re-embed data when changing models.
+- **Storing vectors with mismatched dimensions:** database schema mismatches model dimensionality. Verify dimensions before writing and during migrations.
+- **Re-embedding unchanged content:** increases cost and ingestion time. Consider caching keyed by normalized content plus model/version/config.
+- **Generating embeddings before calling VectorStore.add:** accidentally invokes the model twice. Designate a single place responsible for generating embeddings in the ingestion flow.
 
-## 10. Checklist tự đánh giá
+## 10. Self-Assessment Checklist
 
-- [ ] Giải thích được vai trò của `EmbeddingModel` trong Spring AI.
-- [ ] Gọi được `embed(String)` và giải thích kiểu dữ liệu `float[]`.
-- [ ] Tạo được vector từ `Document` và phân biệt nội dung với metadata.
-- [ ] Gọi được `embed(List<String>)` để xử lý nhiều văn bản.
-- [ ] Giữ được ánh xạ giữa từng input, vector và metadata nguồn.
-- [ ] Biết khi nào cần `EmbeddingResponse` và `embedForResponse`.
-- [ ] Chia batch theo giới hạn provider, xử lý retry và giới hạn concurrency.
-- [ ] Kiểm tra số chiều, giá trị vector và số kết quả trước khi lưu.
-- [ ] Phân biệt gọi `EmbeddingModel` trực tiếp với nạp tài liệu qua `VectorStore.add`.
-- [ ] Bảo đảm model và cấu hình embedding tương thích giữa ingestion và retrieval.
+- [ ] Can explain the role of `EmbeddingModel` in Spring AI.
+- [ ] Can call `embed(String)` and explain the `float[]` data type.
+- [ ] Can generate vectors from a `Document` and distinguish content from metadata.
+- [ ] Can call `embed(List<String>)` to process multiple texts.
+- [ ] Can preserve the mapping between each input, vector, and source metadata.
+- [ ] Know when `EmbeddingResponse` and `embedForResponse` are needed.
+- [ ] Can split batches within provider limits, handle retries, and bound concurrency.
+- [ ] Validate dimensionality, vector values, and result count before persisting.
+- [ ] Distinguish calling `EmbeddingModel` directly from ingesting documents via `VectorStore.add`.
+- [ ] Ensure model and embedding configuration compatibility between ingestion and retrieval.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference: Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html)
 - [Spring AI API: EmbeddingModel](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/embedding/EmbeddingModel.html)

@@ -1,10 +1,10 @@
-# Cập nhật đồng thời giữa Repository, Template và mã SDK trong Spring Data Couchbase
+# Concurrent Updates Across Repository, Template, and Direct SDK Code in Spring Data Couchbase
 
-## 1. Bài toán: ba đường ghi cùng chạm một document
+## 1. The Problem: Three Write Paths Touching the Same Document
 
-Một ứng dụng Spring Data Couchbase thường có nhiều đường truy cập dữ liệu. REST service gọi `CouchbaseRepository`; một job nội bộ dùng `CouchbaseTemplate`; trong khi worker hiệu năng cao sử dụng Couchbase Java SDK trực tiếp. Nếu tất cả cùng cập nhật một document, chúng có thể tranh cùng một phiên bản dữ liệu.
+A Spring Data Couchbase application often has multiple data-access paths. REST services call `CouchbaseRepository`; an internal job uses `CouchbaseTemplate`; meanwhile, a high-throughput worker calls the Couchbase Java SDK directly. When all of them update the same document, they contend over the same document version.
 
-Ví dụ document sức chứa khóa học:
+Consider a course capacity document:
 
 ```text
 Bucket:      learning
@@ -13,51 +13,51 @@ Collection:  capacity
 Document ID: capacity::acme::java-101
 ```
 
-Nội dung ban đầu:
+Initial content:
 
 ```json
 {
   "tenantId": "acme",
   "courseCode": "java-101",
-  "title": "Java căn bản",
+  "title": "Java Fundamentals",
   "status": "OPEN",
   "remainingSeats": 2,
   "updatedBy": "system"
 }
 ```
 
-Ba công việc đồng thời:
+Three concurrent tasks:
 
-- **A — Repository:** trừ một chỗ khi học viên đăng ký.
-- **B — Template:** đóng đăng ký của khóa học.
-- **C — SDK:** thay tiêu đề khóa học.
+- **A — Repository:** deducts one seat when a learner enrolls.
+- **B — Template:** closes registration for the course.
+- **C — SDK:** updates the course title.
 
-Nếu mỗi worker đọc phiên bản cũ, sửa một thuộc tính và ghi **toàn bộ JSON**, người ghi sau có thể kéo các thuộc tính mà người khác vừa sửa trở lại giá trị cũ. Đó là **lost update**.
+If each worker reads an older version, modifies one property, and writes **the full JSON**, a later writer can revert fields modified earlier by another worker. That is a **lost update**.
 
-Điểm mấu chốt:
+Key takeaway:
 
-> CAS là token phiên bản chung do Couchbase quản lý. Spring Data dùng `@Version` để ánh xạ CAS vào entity, nhưng **mã SDK không tự đọc annotation đó**. Chính mỗi đường ghi phải chọn có áp dụng điều kiện CAS hay không.
+> CAS is a shared version token managed by Couchbase. Spring Data uses `@Version` to map CAS onto entities, yet **SDK code does not automatically read that annotation**. Every write path must explicitly choose whether to enforce a CAS condition.
 
-Một Repository có `@Version` không thể ngăn một SDK writer dùng `upsert` không điều kiện ghi đè sau đó. Ngược lại, Repository vẫn có thể phát hiện dữ liệu đã thay đổi bởi SDK khi cố lưu một entity stale.
+A Repository with `@Version` cannot prevent an SDK writer using unconditional `upsert` from overwriting later. Conversely, the Repository can still detect that data was modified by the SDK when it attempts to save a stale entity.
 
-### Sau bài học, người học có thể
+### After This Lesson, You Will Be Able To
 
-1. Mô tả tác động qua lại của Repository, Template, SDK và SQL++.
-2. Dùng CAS cho một document qua Spring Data và Couchbase Java SDK.
-3. Phân biệt `replace` có CAS, `replace` không CAS và `upsert`.
-4. Tránh làm mất các field/metadata khi SDK thay toàn bộ JSON.
-5. Kiểm tra cùng bucket/scope/collection, ánh xạ entity, TTL và lỗi.
-6. Thiết kế retry, reactive, transaction, idempotency và integration test cho các writer hỗn hợp.
+1. Describe how Repository, Template, SDK, and SQL++ interact on shared documents.
+2. Enforce CAS on a single document across Spring Data and the Couchbase Java SDK.
+3. Distinguish CAS-checked `replace`, unguarded `replace`, and `upsert`.
+4. Avoid stripping fields and metadata when the SDK replaces full JSON bodies.
+5. Verify matching bucket/scope/collection, entity mapping, TTL, and error types.
+6. Design retries, reactive flows, transactions, idempotency, and integration tests for mixed writers.
 
-## 2. Trước hết phải xác định đúng document vật lý
+## 2. First Confirm You Are Targeting the Exact Same Physical Document
 
-Cùng một chuỗi ID ở hai collection không phải là cùng document. Về mặt định danh, cần xét:
+The same ID string across two collections does not refer to the same document. Identity spans:
 
 ```text
 cluster + bucket + scope + collection + document ID
 ```
 
-Ví dụ SDK mở collection:
+SDK example opening a collection:
 
 ```java
 import com.couchbase.client.java.Bucket;
@@ -80,42 +80,42 @@ public final class CapacityCollectionProvider {
 }
 ```
 
-Repository có thể dùng cấu hình mặc định hoặc annotation/chỉ định collection; Template cũng có lựa chọn keyspace theo API và cấu hình. Vì vậy phải kiểm tra:
+Repositories may rely on defaults or collection annotations/configuration; Templates also select keyspaces per API and configuration. Always verify:
 
-| Reader/Writer | Keyspace | Có cùng document K? |
+| Reader/Writer | Keyspace | Same Document `K`? |
 | --- | --- | --- |
-| Repository | `learning.training.capacity` | Có nếu ID=K |
-| Template | `learning.training.capacity` | Có nếu ID=K |
-| SDK | `learning.training.capacity` | Có nếu ID=K |
-| SDK | `learning.training.audit` | Không, khác collection |
-| SDK | `learning._default._default` | Không, khác scope/collection |
-| SQL++ | Trỏ nhầm bucket khác | Không, dù ID giống nhau |
+| Repository | `learning.training.capacity` | Yes if `ID=K` |
+| Template | `learning.training.capacity` | Yes if `ID=K` |
+| SDK | `learning.training.capacity` | Yes if `ID=K` |
+| SDK | `learning.training.audit` | No, different collection |
+| SDK | `learning._default._default` | No, different scope/collection |
+| SQL++ | Pointing to wrong bucket | No, even with identical ID |
 
-Tên keyspace trong ví dụ là cố định theo cấu hình, không lấy trực tiếp từ chuỗi client cung cấp. Việc cùng tenant cũng cần kiểm tra độc lập với ID.
+Keyspace names in examples come from static configuration, never raw client input. Tenant isolation must also be verified independently of the ID.
 
-### 2.1. CAS không phải khóa toàn cục
+### 2.1. CAS Is Not a Global Lock
 
-Couchbase quản lý CAS cho **mỗi phiên bản document ở collection đích**. Token CAS không phải transaction ID toàn cluster hay giá trị có thể dùng thay thế giữa hai key khác nhau.
+Couchbase manages CAS per **document version inside the target collection**. A CAS token is not a cluster-wide transaction ID or interchangeable between two keys.
 
-Không dùng CAS của document A để cập nhật B, không tự cộng CAS và không suy ra thời gian hoặc số lượng mutation từ giá trị số CAS.
+Never use document A's CAS to update B, increment CAS manually, or derive timestamps or mutation counts from CAS values.
 
-## 3. Bản chất CAS và `@Version`
+## 3. Core Mechanics of CAS and `@Version`
 
-Khi GET một document:
-
-```text
-GET K -> JSON body phiên bản v0 + CAS c0
-```
-
-Một mutation có điều kiện:
+On `GET`:
 
 ```text
-REPLACE K, body mới, CAS=c0
-     ├─ server vẫn giữ c0 -> thành công, cấp CAS c1
-     └─ server đã đổi CAS -> từ chối, không ghi đè bản mới
+GET K -> JSON body version v0 + CAS c0
 ```
 
-Trong entity Spring Data:
+A conditional mutation:
+
+```text
+REPLACE K, new body, CAS=c0
+     ├─ server still holds c0 -> success, assigns CAS c1
+     └─ server changed CAS  -> rejected, newer version not overwritten
+```
+
+In a Spring Data entity:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -124,31 +124,31 @@ import org.springframework.data.annotation.Version;
 private Long version;
 ```
 
-Framework đọc CAS metadata và ánh xạ vào trường version qua đường hỗ trợ. Khi lưu entity đã có version, optimistic locking có thể dùng token đó làm điều kiện ghi.
+The framework reads CAS metadata and maps it into `version` on supported paths. When saving a versioned entity, optimistic locking uses that token as the write condition.
 
-Trong SDK trực tiếp:
+In the direct SDK:
 
 ```java
 GetResult observed = collection.get(key);
 long observedCas = observed.cas();
 ```
 
-SDK chỉ có token khi code chủ động lấy nó. Để dùng token, cần truyền CAS vào option của mutation, ví dụ `replaceOptions().cas(observedCas)`.
+The SDK has the token only because your code extracts it. To enforce it, pass CAS into mutation options such as `replaceOptions().cas(observedCas)`.
 
-| Đường ghi | CAS đến từ đâu? | Tự bảo vệ stale write? |
+| Write Path | Where Does CAS Come From? | Guards Against Stale Writes Automatically? |
 | --- | --- | --- |
-| Repository save entity có `@Version` | Metadata đã map vào entity | Có theo đường mapping hỗ trợ |
-| Template entity save có `@Version` | Metadata entity nếu mapping áp dụng | Phải xác minh overload/version thực tế |
-| SDK replace với `cas(...)` | `GetResult.cas()` | Có cho document đó |
-| SDK replace không CAS | Không gửi CAS | Không |
-| SDK upsert | Không gửi CAS | Không |
-| SQL++ UPDATE tự viết | Điều kiện query | Không tự kế thừa `@Version` Java |
+| Repository `save` on `@Version` entity | Metadata mapped into entity | Yes along supported mapping paths |
+| Template entity `save` with `@Version` | Entity metadata if mapping applies | Must verify exact overload/version |
+| SDK `replace` with `cas(...)` | `GetResult.cas()` | Yes for that document |
+| SDK `replace` without CAS | No CAS sent | No |
+| SDK `upsert` | No CAS sent | No |
+| Hand-written SQL++ `UPDATE` | Query predicates | Does not inherit Java `@Version` |
 
-**Một writer dùng CAS chỉ bảo vệ mutation của chính mình.** Nó không bắt các writer khác phải tuân theo cùng quy tắc.
+**One CAS-enforcing writer only guards its own mutation.** It does not force other writers to follow the same rule.
 
-## 4. Entity Spring Data có phiên bản
+## 4. Versioned Spring Data Entity
 
-Ví dụ entity hoàn chỉnh cho các luồng cập nhật:
+Complete entity example for all update flows:
 
 ```java
 import java.time.Instant;
@@ -173,14 +173,14 @@ public class CourseCapacityDocument {
     private Instant updatedAt;
 
     protected CourseCapacityDocument() {
-        // Dành cho cơ chế mapping.
+        // For the mapping mechanism.
     }
 
     public CourseCapacityDocument(
             String id, String tenantId, String courseCode,
             String title, int initialSeats) {
         if (initialSeats < 0) {
-            throw new IllegalArgumentException("initialSeats phải >= 0");
+            throw new IllegalArgumentException("initialSeats must be >= 0");
         }
 
         this.id = id;
@@ -202,7 +202,7 @@ public class CourseCapacityDocument {
 
     public void rename(String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Title không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = title;
         this.updatedAt = Instant.now();
@@ -215,13 +215,13 @@ public class CourseCapacityDocument {
 
     public void reserve(int units) {
         if (units <= 0) {
-            throw new IllegalArgumentException("units phải dương");
+            throw new IllegalArgumentException("units must be positive");
         }
         if (!"OPEN".equals(status)) {
-            throw new IllegalStateException("Đã đóng đăng ký");
+            throw new IllegalStateException("Registration is closed");
         }
         if (remainingSeats < units) {
-            throw new IllegalStateException("Không đủ chỗ");
+            throw new IllegalStateException("Not enough seats");
         }
 
         remainingSeats -= units;
@@ -230,27 +230,27 @@ public class CourseCapacityDocument {
 }
 ```
 
-Các trường `@Id` và `@Version` được import từ Spring Data Commons. `@Document` được import từ Spring Data Couchbase. Không dùng `@jakarta.persistence.Version` khi muốn mapping CAS của Couchbase.
+`@Id` and `@Version` are imported from Spring Data Commons; `@Document` comes from Spring Data Couchbase. Do not use `@jakarta.persistence.Version` when mapping Couchbase CAS.
 
-Domain method bảo vệ điều kiện nghiệp vụ; CAS bảo vệ **phiên bản được dùng để kiểm tra**. Hai cơ chế bổ sung cho nhau.
+Domain methods enforce business preconditions; CAS protects **the version on which those preconditions were checked**. Both complement each other.
 
-### 4.1. CAS nằm ở metadata, không phải field body
+### 4.1. CAS Lives in Metadata, Not in a Body Field
 
-Không thêm field JSON:
+Do not add a JSON field:
 
 ```json
 {"version": 12}
 ```
 
-rồi cho rằng SDK `upsert` sẽ tự kiểm tra version ấy. Couchbase quản lý CAS ở metadata. Spring Data có cơ chế ánh xạ metadata vào entity, khác với một trường nghiệp vụ trong JSON.
+and expect SDK `upsert` to check that version. Couchbase stores CAS in document metadata. Spring Data maps that metadata into the entity, which differs from a business field in JSON.
 
-### 4.2. Entity mới với version rỗng
+### 4.2. New Entities with Empty Versions
 
-Theo hợp đồng của đường save entity versioned trong Spring Data Couchbase, version `null` hoặc `0` là trạng thái dùng cho nhánh insert, còn entity đã có token phiên bản đi theo nhánh replace. Vì vậy một entity mới dựng từ HTTP body, có ID đúng nhưng thiếu CAS **không phải** snapshot an toàn để update.
+Under Spring Data Couchbase's versioned save contract, `null` or `0` selects the `insert` branch, whereas an existing version token takes `replace`. Thus, a newly instantiated entity built from an HTTP body carrying the right ID yet missing CAS **is not** a safe snapshot for updating.
 
-Không giải quyết conflict bằng cách gán version null rồi save lại.
+Never "resolve" a conflict by setting `version` to `null` and resaving.
 
-## 5. Repository: đọc–sửa–ghi theo `@Version`
+## 5. Repository: Read–Modify–Write with `@Version`
 
 Repository:
 
@@ -262,7 +262,7 @@ public interface CourseCapacityRepository
 }
 ```
 
-Ví dụ method service:
+Sample service method:
 
 ```java
 public CourseCapacityDocument reserveOnce(
@@ -275,37 +275,37 @@ public CourseCapacityDocument reserveOnce(
 }
 ```
 
-Code giả định `repository` đã được inject, caller được authorize đối với tenant và đường mapping trỏ đúng collection. Trong một lần save versioned, nếu document đã thay đổi từ khi GET, Spring Data có thể báo `org.springframework.dao.OptimisticLockingFailureException`.
+This assumes `repository` is injected, the caller is authorized for the tenant, and mapping targets the right collection. During a versioned save, if the document changed since `GET`, Spring Data can throw `org.springframework.dao.OptimisticLockingFailureException`.
 
-### 5.1. Không dựng lại persistence entity từ DTO
+### 5.1. Do Not Reconstruct Persistence Entities from DTOs
 
 ```java
-// Anti-pattern: đây là object mới, chưa mang CAS đã lưu.
+// Anti-pattern: this is a new object carrying no saved CAS.
 CourseCapacityDocument detached = new CourseCapacityDocument(
-    id, "acme", "java-101", "Java nâng cao", 2);
+    id, "acme", "java-101", "Java Advanced", 2);
 
 repository.save(detached);
 ```
 
-Dù `id` trùng document đang tồn tại, `version` vẫn null. Không coi save detached như cập nhật theo phiên bản cũ.
+Even though `id` matches an existing document, `version` is `null`. Never treat saving a detached entity as updating from an observed version.
 
-### 5.2. Dùng entity kết quả sau save
+### 5.2. Use the Returned Entity After `save`
 
 ```java
 CourseCapacityDocument before =
     repository.findById(id).orElseThrow();
 
-before.rename("Java cơ bản");
+before.rename("Java Basics");
 
 CourseCapacityDocument saved = repository.save(before);
 Long currentVersion = saved.getVersion();
 ```
 
-Đừng giả định mọi loại entity immutable đều được mutate trực tiếp tại chỗ; hãy dùng kết quả lưu hoặc GET lại để có token mới.
+Do not assume immutable entities are mutated in place; use the returned entity or re-`GET` to obtain the fresh token.
 
-## 6. Template: cùng mapping nhưng phải kiểm chứng đường operation
+## 6. Template: Shared Mapping, Yet You Must Verify the Operation Path
 
-`CouchbaseTemplate` và `CouchbaseOperations` cho phép thao tác qua entity mapping. Ví dụ:
+`CouchbaseTemplate` and `CouchbaseOperations` support entity-mapped operations. Example:
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -321,7 +321,7 @@ public final class TemplateCourseWriter {
             CourseCapacityDocument loaded) {
         if (loaded.getVersion() == null) {
             throw new IllegalArgumentException(
-                "Entity đã lưu phải có token CAS");
+                "Saved entity must carry a CAS token");
         }
 
         loaded.closeRegistration();
@@ -330,11 +330,11 @@ public final class TemplateCourseWriter {
 }
 ```
 
-Khi Template đi qua đường entity save có optimistic locking, metadata `@Version` có thể được dùng để bảo vệ bản đã đọc. **Nhưng Template có nhiều overload và đường fluent**, không được mặc định tất cả đều kiểm tra CAS.
+When Template goes through an optimistic-locking-enabled entity save, `@Version` metadata guards the read snapshot. **However, Template exposes many overloads and fluent chains**; never assume every one of them checks CAS.
 
-Một phép query/update tùy biến, partial mutation hoặc đường upsert của template có thể có semantics khác save entity. Cần kiểm tra Javadoc của overload và dependency thực tế, rồi chứng minh bằng integration test.
+A custom query/update, partial mutation, or Template `upsert` path can have different semantics from entity `save`. Check the Javadoc for your exact overload and dependency version, and prove it with integration tests.
 
-### 6.1. Repository GET rồi Template SAVE có được không?
+### 6.1. Can Repository `GET` + Template `SAVE` Work Together?
 
 ```java
 CourseCapacityDocument loaded =
@@ -345,32 +345,32 @@ loaded.closeRegistration();
 CourseCapacityDocument saved = template.save(loaded);
 ```
 
-Về ý tưởng, hai API có thể làm việc với cùng entity/cùng CAS nếu cùng mapping và collection. Nhưng cần kiểm chứng:
+Conceptually, both APIs can share the same entity and CAS if configured with the same mapping and collection. Verify this explicitly:
 
-1. Repository tải ID và CAS đúng.
-2. SDK writer khác đổi document và cấp CAS mới.
-3. Template save entity stale.
-4. Kỳ vọng không ghi đè thay đổi mới.
-5. Kiểm tra ngoại lệ thật và body cuối.
+1. Repository loads the right ID and CAS.
+2. Another SDK writer modifies the document and produces a new CAS.
+3. Template saves the stale entity.
+4. Confirm the newer update is not overwritten.
+5. Inspect the actual exception and final body.
 
-Nếu test thất bại, xem lại overload, converter, version type, template config, scope/collection và entity materialization.
+If the test fails, inspect the overload, converter, version type, template configuration, scope/collection, and entity materialization.
 
-### 6.2. Không suy luận mọi thao tác Template đều giống save
+### 6.2. Do Not Assume Every Template Operation Matches `save`
 
-| Đường Template | Điều phải hỏi |
+| Template Path | Questions to Ask |
 | --- | --- |
-| `save(entity)` | Có áp dụng `@Version` và đúng nhánh insert/replace không? |
-| Fluent insert/upsert/replace | Có nhận CAS? Điều kiện tồn tại thế nào? |
-| Query update | Query có điều kiện phiên bản không? |
-| Sub-document operation | Path và CAS được bảo vệ ra sao? |
-| Batch write | Partial failure hay atomic transaction? |
-| Remove/delete | Xóa theo ID hay đúng phiên bản đã quan sát? |
+| `save(entity)` | Does it enforce `@Version` and pick the right `insert`/`replace` branch? |
+| Fluent insert/upsert/replace | Does it accept CAS? How does it handle existence conditions? |
+| Query update | Does the query carry a version predicate? |
+| Sub-document operation | How are paths and CAS protected? |
+| Batch write | Partial failure or atomic transaction? |
+| Remove/delete | Deletes by ID or exact observed version? |
 
-Tên phương thức không thay thế một hợp đồng đã được kiểm chứng.
+A method name never substitutes for a verified contract.
 
-## 7. SDK: truyền CAS trực tiếp vào replace
+## 7. SDK: Passing CAS Directly into `replace`
 
-Couchbase Java SDK không biết class Spring Data có annotation gì. Mã SDK muốn optimistic locking phải dùng CAS tường minh:
+The Couchbase Java SDK has no awareness of Spring Data annotations. SDK code needing optimistic locking must pass CAS explicitly:
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -390,7 +390,7 @@ public final class SdkCourseWriter {
 
     public long renameOnce(String key, String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Title không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
 
         GetResult observed = collection.get(key);
@@ -405,60 +405,60 @@ public final class SdkCourseWriter {
             return result.cas();
         } catch (CasMismatchException conflict) {
             throw new IllegalStateException(
-                "Course đã thay đổi trong khi cập nhật",
+                "Course changed during update",
                 conflict);
         }
     }
 }
 ```
 
-Ở đây `GetResult.cas()` và body được lấy từ **cùng một phiên bản**. Khi một writer Repository/Template cập nhật sau GET nhưng trước replace, CAS không khớp và SDK không ghi đè.
+Here `GetResult.cas()` and the body come from **the same version**. If a Repository or Template writer updates between `GET` and `replace`, CAS mismatches and the SDK refuses to overwrite.
 
-### 7.1. `upsert` không điều kiện là một contract khác
+### 7.1. Unconditional `upsert` Is a Different Contract
 
 ```java
 GetResult stale = collection.get(key);
 JsonObject body = stale.contentAsObject();
 
-// Worker khác có thể ghi tại đây.
-body.put("title", "Java nâng cao");
+// Another worker may write here.
+body.put("title", "Java Advanced");
 
-// Không gửi observed CAS:
+// Not passing observed CAS:
 collection.upsert(key, body);
 ```
 
-Lệnh này có thể thay body hiện tại mà không quan tâm snapshot đã cũ. Nó không tự áp dụng `@Version` của Spring Data.
+This command overwrites whatever is currently stored, ignoring the stale snapshot. It does not enforce Spring Data's `@Version`.
 
-Tương tự:
+Similarly:
 
 ```java
 collection.replace(key, body);
 ```
 
-thay thế document đang tồn tại **không có CAS check**. Điều kiện “document tồn tại” khác điều kiện “version không thay đổi”.
+replaces an existing document **without checking CAS**. The condition "document exists" differs from "version has not changed".
 
-### 7.2. Sai lầm: body cũ với CAS mới
+### 7.2. Mistake: Old Body with New CAS
 
 ```java
 GetResult first = collection.get(key);
 JsonObject bodyOld = first.contentAsObject();
 
-// Trong khi đó có writer khác cập nhật document.
+// Meanwhile another writer updates the document.
 GetResult latest = collection.get(key);
 
-// Sai: CAS mới không biến body cũ thành bản hiện hành.
+// Wrong: new CAS does not make old body current.
 collection.replace(
     key, bodyOld,
     replaceOptions().cas(latest.cas()));
 ```
 
-Dù CAS mới hợp lệ, nó đang bảo vệ **một body không được kiểm tra theo phiên bản mới**. Khi server chấp nhận, thay đổi của writer kia có thể bị mất.
+Even though the new CAS is valid, it guards **a body never validated against the newer version**. When the server accepts it, the other writer's changes are lost.
 
-**Quy tắc:** body đã đọc, business validation và CAS ở mutation phải tương ứng cùng một snapshot.
+**Rule:** the read body, business validation, and mutation CAS must all come from the exact same snapshot.
 
-## 8. Ba lịch trình quan trọng giữa các writer
+## 8. Three Critical Interleavings Across Writers
 
-### 8.1. SDK upsert trước, Repository save sau
+### 8.1. SDK `upsert` First, Repository `save` Second
 
 ```mermaid
 sequenceDiagram
@@ -467,16 +467,16 @@ sequenceDiagram
     participant C as Couchbase
     R->>C: GET K
     C-->>R: body v0, CAS c0
-    S->>C: UPSERT K (title=V1, không CAS)
-    C-->>S: Thành công, CAS c1
-    R->>C: SAVE body từ v0, @Version c0
+    S->>C: UPSERT K (title=V1, no CAS)
+    C-->>S: Success, CAS c1
+    R->>C: SAVE body from v0, @Version c0
     C-->>R: CAS mismatch
-    Note over R,C: Repository nhận biết snapshot stale
+    Note over R,C: Repository detects stale snapshot
 ```
 
-Repository có thể bị từ chối và giữ lại bản cập nhật của SDK. Tuy vậy, điều này **không chứng minh SDK đã được bảo vệ**. Nó chỉ cho thấy Repository dùng CAS.
+The Repository is rejected and the SDK's update is preserved. Yet this **does not prove the SDK is protected** — only that the Repository used CAS.
 
-### 8.2. Repository save trước, SDK replace không CAS sau
+### 8.2. Repository `save` First, Unguarded SDK `replace` Second
 
 ```mermaid
 sequenceDiagram
@@ -488,153 +488,153 @@ sequenceDiagram
     R->>C: GET K
     C-->>R: title=V0, seats=2, CAS c0
     R->>C: SAVE seats=1, CAS c0
-    C-->>R: Thành công, CAS c1
-    S->>C: REPLACE title=V1, seats=2, không CAS
-    C-->>S: Thành công, CAS c2
-    Note over R,C: seats bị kéo về 2, mất cập nhật của Repository
+    C-->>R: Success, CAS c1
+    S->>C: REPLACE title=V1, seats=2, no CAS
+    C-->>S: Success, CAS c2
+    Note over R,C: seats reverts to 2, losing Repository's update
 ```
 
-**Đây là kịch bản nguy hiểm nhất:** Repository đã làm đúng, nhưng writer SDK vẫn có thể làm mất cập nhật vì không áp CAS.
+**This is the most dangerous scenario:** the Repository behaved properly, yet the SDK writer still caused a lost update because it omitted CAS.
 
-Nếu SDK replace có CAS c0, mutation cuối phải thất bại sau khi Repository tạo c1. SDK sẽ đọc lại và tính lại theo business intent.
+Had the SDK passed `CAS c0`, the final mutation would have failed after the Repository produced `c1`. The SDK would then re-read and recompute per business intent.
 
-### 8.3. Repository đọc, SDK chen giữa, Template ghi
+### 8.3. Repository Reads, SDK Intervenes, Template Writes
 
 ```text
 T0  Repository findById(K)        -> entity version=c0
-T1  SDK replace(K, cas=c0)       -> thành công, CAS=c1
-T2  Template save(entity c0)     -> cần bị từ chối nếu operation dùng CAS
+T1  SDK replace(K, cas=c0)       -> succeeds, CAS=c1
+T2  Template save(entity c0)     -> must be rejected if operation uses CAS
 ```
 
-Đây là test tối thiểu để chứng minh Template và Repository dùng chung optimistic locking contract. Nếu Template ghi đè được bản SDK mới, phải điều tra đường operation và cấu hình.
+This is the minimal test proving Template and Repository share the same optimistic locking contract. If Template overwrites the SDK's newer version, investigate the operation path and configuration.
 
-## 9. Ghi whole-document JSON có thể làm mất field và metadata
+## 9. Writing Whole-Document JSON Can Drop Fields and Metadata
 
-Một Spring Data entity thường có nhiều field và có thể dùng metadata kiểu entity trong JSON body tùy mapping. Nếu SDK chỉ dựng JSON mới:
+A Spring Data entity often has many fields and may include entity-type metadata in the JSON body depending on mapping. If the SDK constructs a brand-new JSON object:
 
 ```java
 JsonObject replacement = JsonObject.create()
-    .put("title", "Java cơ bản")
+    .put("title", "Java Basics")
     .put("remainingSeats", 1);
 
 collection.replace(key, replacement);
 ```
 
-các field `tenantId`, `courseCode`, `status`, `updatedAt` hoặc type discriminator có thể biến mất. **Ngay cả khi có CAS hợp lệ**, payload thiếu field vẫn có thể làm hỏng dữ liệu.
+fields like `tenantId`, `courseCode`, `status`, `updatedAt`, or the type discriminator can vanish. **Even with a valid CAS**, an incomplete payload still corrupts data.
 
-### 9.1. SDK lấy body thật rồi chỉ sửa field cần thiết
+### 9.1. Have the SDK Read the Real Body and Modify Only Needed Fields
 
 ```java
 GetResult observed = collection.get(key);
 JsonObject fullBody = observed.contentAsObject();
 
-fullBody.put("title", "Java nâng cao");
+fullBody.put("title", "Java Advanced");
 
 collection.replace(
     key, fullBody,
     replaceOptions().cas(observed.cas()));
 ```
 
-Mẫu này giữ các field có sẵn tốt hơn việc dựng một JSON object mới. Tuy nhiên, phải kiểm tra quyền, domain invariant, expiry và những field mà SDK không được phép sửa.
+This preserves existing fields far better than building a new JSON object from scratch. Still verify permissions, domain invariants, expiry, and which fields the SDK is permitted to touch.
 
-### 9.2. Query projection cũng có nguy cơ tương tự
+### 9.2. Query Projections Carry the Same Risk
 
-Nếu một custom SQL++/Repository query chỉ SELECT một vài trường, kết quả đó không phải snapshot đầy đủ để whole-document save. Giữ CAS thôi vẫn **không bảo đảm body đủ field**.
+If a custom SQL++/Repository query selects only a few fields, that result is not a complete snapshot for a whole-document `save`. Keeping CAS alone **does not guarantee the body is complete**.
 
-Với entity query Spring Data, có thể dùng cơ chế SELECT dành cho mapping như `#{#n1ql.selectEntity}` theo version đang dùng và test `@Id`/`@Version`. Nếu query chỉ phục vụ tìm ứng viên, cách rõ hơn là query ID → KV GET body/CAS mới → revalidate → mutation.
+For Spring Data entity queries, use a mapping-supported selection such as `#{#n1ql.selectEntity}` per your version and test `@Id`/`@Version`. When a query only finds candidates, a cleaner flow is query IDs → KV `GET` fresh body/CAS → revalidate → mutate.
 
-## 10. Quy tắc nghiệp vụ phải được áp dụng đồng nhất
+## 10. Business Rules Must Be Enforced Uniformly
 
-CAS trả lời câu hỏi **phiên bản đã đọc có còn hiện hành khi ghi không?** Nó không biết việc giảm số chỗ xuống âm hoặc mở lại lớp đã đóng là sai.
+CAS answers **is the read version still current at write time?**. It does not know that dropping seats below zero or reopening a closed class is illegal.
 
-Ví dụ Repository dùng `current.reserve(1)` kiểm tra:
+For example, Repository uses `current.reserve(1)` checking:
 
 ```java
 if (!"OPEN".equals(status)) {
-    throw new IllegalStateException("Đã đóng đăng ký");
+    throw new IllegalStateException("Registration is closed");
 }
 if (remainingSeats < units) {
-    throw new IllegalStateException("Không đủ chỗ");
+    throw new IllegalStateException("Not enough seats");
 }
 ```
 
-SDK writer không thể bỏ qua hai điều kiện này chỉ vì dùng CAS đúng. Nếu SDK chỉ trừ field số mà không kiểm tra `status`, nó có thể thực hiện lệnh sai nghiệp vụ trên một snapshot hoàn toàn hiện hành.
+An SDK writer cannot skip those two checks simply because it passes CAS properly. If the SDK decrements the numeric field without checking `status`, it executes an invalid business mutation on a completely valid snapshot.
 
 | Rule | Repository | Template | SDK |
 | --- | --- | --- | --- |
-| Chỉ đặt chỗ khi OPEN | Domain method | Phải dùng domain rule tương đương | Phải kiểm tra tương đương |
-| Không âm số chỗ | Trong entity | Tùy path | Trong KV handler |
-| Check tenant | Service/security | Service/security | Service/security |
-| Bảo vệ CAS | `@Version` khi mapping áp dụng | Phụ thuộc operation | `cas(...)` rõ ràng |
-| Chống request lặp | Cần idempotency riêng | Cần idempotency riêng | Cần idempotency riêng |
+| Reserve only when `OPEN` | Domain method | Must run equivalent domain rule | Must run equivalent check |
+| Non-negative seats | Inside entity | Depends on path | Inside KV handler |
+| Tenant check | Service/security | Service/security | Service/security |
+| CAS protection | `@Version` where mapping applies | Depends on operation | Explicit `cas(...)` |
+| Duplicate request guard | Separate idempotency | Separate idempotency | Separate idempotency |
 
-Các writer nên dùng chung application/domain policy hoặc một contract có thể test, thay vì mỗi service tự suy diễn điều kiện.
+Writers should share application/domain policies or a testable contract rather than letting each service reinvent checks.
 
-## 11. Hợp đồng mutation cần phân loại rõ
+## 11. Classify Mutation Contracts Clearly
 
-Một hệ thống hỗn hợp nên phân biệt:
+A mixed system should distinguish:
 
-1. **Create-if-absent:** chỉ tạo nếu key chưa tồn tại; dùng insert thích hợp, xử lý duplicate.
-2. **Update-if-version-matches:** cập nhật snapshot đã đọc; dùng CAS ở mutation.
-3. **Apply-on-latest:** đọc mới, đánh giá lại, ghi CAS; có thể retry toàn chu trình khi nghiệp vụ cho phép.
-4. **Unconditional overwrite:** last-write-wins có chủ đích; chỉ dùng nơi tác động đã được chấp nhận và audit.
+1. **Create-if-absent:** create only if the key does not exist; use appropriate `insert` and handle duplicates.
+2. **Update-if-version-matches:** update the read snapshot; pass CAS on mutation.
+3. **Apply-on-latest:** read fresh, revalidate, write with CAS; may retry full cycle if domain allows.
+4. **Unconditional overwrite:** intentional last-write-wins; use only where overwrites are acceptable and audited.
 
-Không dùng một phương thức `upsert` chung cho mọi loại command. Không sử dụng detached entity có version null để giả làm bản cập nhật.
+Never use one generic `upsert` for every command. Never use a detached entity with a null version to masquerade as a conditional update.
 
-### 11.1. Các câu hỏi khi thêm writer mới
+### 11.1. Questions When Adding a New Writer
 
-- Có đúng keyspace và key không?
-- Đây là insert, replace có điều kiện hay overwrite?
-- Caller dựa trên snapshot nào?
-- CAS được đọc và kiểm tra ở đâu?
-- Body có giữ các field/metadata mà writer khác cần không?
-- Mutation có ảnh hưởng TTL không?
-- Lỗi conflict, duplicate, not-found, timeout được xử lý khác nhau thế nào?
-- Retry có giữ logical operation ID không?
-- Có nhiều document hoặc side effect ngoài Couchbase không?
+- Are the keyspace, key, and tenant right?
+- Is this an `insert`, conditional `replace`, or intentional overwrite?
+- Which snapshot is the caller relying on?
+- Where is CAS read and enforced?
+- Does the body preserve fields and metadata needed by other writers?
+- Does the mutation alter TTL?
+- How are conflicts, duplicates, not-found, and timeouts handled distinctly?
+- Do retries preserve a logical operation ID?
+- Are multiple documents or external side effects involved?
 
-## 12. Tóm tắt chính sách chung
+## 12. Shared Policy Summary
 
 ```mermaid
 flowchart TD
-    A["Nhận lệnh từ một writer bất kỳ"] --> B{"Loại mutation?"}
-    B -->|Create mới| C["INSERT nếu key chưa tồn tại"]
-    B -->|Update theo snapshot| D["GET body + CAS cùng phiên bản"]
-    B -->|Overwrite chủ đích| E["Chính sách quyền/audit riêng"]
-    D --> F["Kiểm tra tenant + domain invariant"]
-    F --> G["Tính body mới"]
-    G --> H["Replace/save có điều kiện CAS"]
-    H -->|Success| I["CAS mới + kết quả"]
-    H -->|Conflict| J{"Có được áp dụng lại ý định?"}
-    J -->|Có| K["Đọc lại, validate lại, retry có giới hạn"]
-    J -->|Không| L["Trả 409/412 theo hợp đồng"]
+    A["Receive command from any writer"] --> B{"Mutation type?"}
+    B -->|Create new| C["INSERT if key does not exist"]
+    B -->|Snapshot update| D["GET body + CAS of same version"]
+    B -->|Intentional overwrite| E["Dedicated auth/audit policy"]
+    D --> F["Verify tenant + domain invariants"]
+    F --> G["Compute new body"]
+    G --> H["Conditional replace/save with CAS"]
+    H -->|Success| I["New CAS + result"]
+    H -->|Conflict| J{"May reapply intent?"}
+    J -->|Yes| K["Re-read, revalidate, bounded retry"]
+    J -->|No| L["Return 409/412 per contract"]
     K --> D
 ```
 
-Trên thực tế, mỗi adapter có cách biểu diễn API khác nhau. Cần **giữ nguyên semantics** giữa các adapter, không nhất thiết viết chúng bằng cùng một công nghệ.
+In practice, each adapter expresses API calls differently. **Keep semantics consistent** across adapters even when their implementations differ.
 
-## 13. Phân loại lỗi ở ranh giới các adapter
+## 13. Classifying Errors at Adapter Boundaries
 
-Một optimistic conflict có thể xuất hiện dưới nhiều class ngoại lệ tùy API:
+An optimistic conflict appears under different exception classes depending on the API:
 
-| Đường gọi | Lỗi tiêu biểu | Ý nghĩa thường gặp | Hướng xử lý |
+| Call Path | Typical Error | Common Meaning | Handling |
 | --- | --- | --- | --- |
-| Repository save entity versioned | `OptimisticLockingFailureException` hoặc subtype | Entity đã đọc từ phiên bản cũ | Đọc lại/merge hoặc trả conflict |
-| Template entity save có optimistic locking | Spring DAO exception theo đường translation | Phiên bản không còn khớp | Xác minh exception cụ thể và giữ nguyên dữ liệu mới |
-| SDK replace dùng CAS | `CasMismatchException` | CAS gửi không còn khớp | Tái đánh giá trên bản mới hoặc trả conflict |
-| SDK insert trùng key | `DocumentExistsException` | Tranh chấp tạo mới | Kiểm tra identity/idempotency |
-| SDK replace khi key biến mất | `DocumentNotFoundException` | Document bị xóa, hết TTL hoặc sai keyspace | Policy not-found/expiry |
-| SDK mutation timeout | Timeout có thể không rõ đã commit | Không thể suy ra thao tác chưa ghi | Reconciliation |
-| SQL++ query/update lỗi | Query-specific exception | Có thể là cú pháp, index, quyền, timeout | Không coi mọi lỗi là CAS conflict |
-| Business rule không hợp lệ | Domain exception | Lệnh không được phép trên trạng thái hiện hành | Không retry như optimistic conflict |
+| Repository `save` versioned entity | `OptimisticLockingFailureException` or subtype | Entity read from stale version | Re-read/merge or return conflict |
+| Template entity `save` with optimistic locking | Spring DAO exception per translation | Version no longer matches | Check exact exception and preserve newer data |
+| SDK `replace` with CAS | `CasMismatchException` | Supplied CAS no longer matches | Re-evaluate on newer version or return conflict |
+| SDK `insert` key collision | `DocumentExistsException` | Creation contention | Check identity/idempotency |
+| SDK `replace` on missing key | `DocumentNotFoundException` | Deleted, TTL expired, or wrong keyspace | Not-found/expiry policy |
+| SDK mutation timeout | Timeout possibly with unknown commit | Cannot assume uncommitted | Reconciliation |
+| SQL++ query/update failure | Query-specific exception | May be syntax, index, auth, or timeout | Never treat all errors as CAS conflicts |
+| Invalid business rule | Domain exception | Command disallowed in current state | Do not retry as optimistic conflict |
 
-Import Spring:
+Spring import:
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
 ```
 
-Import SDK:
+SDK imports:
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -642,50 +642,50 @@ import com.couchbase.client.core.error.DocumentExistsException;
 import com.couchbase.client.core.error.DocumentNotFoundException;
 ```
 
-Không bắt `Exception` rồi tự retry hoặc chuyển thành upsert. Một lỗi timeout, lỗi quyền hoặc lỗi nghiệp vụ không được xử lý giống stale CAS.
+Never catch `Exception` and blindly retry or switch to `upsert`. Timeouts, permission denials, and domain errors must not be handled like stale CAS.
 
-### 13.1. Chuẩn hóa lỗi ở tầng application
+### 13.1. Normalizing Errors in the Application Layer
 
-Một ứng dụng có thể tạo lỗi miền chung:
+An application can define a shared domain error:
 
 ```java
 public final class ConcurrentDocumentChange
         extends RuntimeException {
     public ConcurrentDocumentChange(String operation, Throwable cause) {
-        super("Document bị thay đổi trong lúc " + operation, cause);
+        super("Document changed during " + operation, cause);
     }
 }
 ```
 
-Các adapter riêng có thể chuyển `OptimisticLockingFailureException` hoặc `CasMismatchException` sang lỗi này, nhưng đừng làm mất nguyên nhân hoặc gộp sai `DocumentNotFoundException`.
+Individual adapters can translate `OptimisticLockingFailureException` or `CasMismatchException` into this error while keeping the root cause and never misclassifying `DocumentNotFoundException`.
 
-### 13.2. Có nên báo 409 hay 412?
+### 13.2. Return `409` or `412`?
 
-Phụ thuộc hợp đồng của người gọi:
+Depends on the caller's contract:
 
-- **409 Conflict:** command thông thường bị từ chối do trạng thái bị thay đổi, hoặc hết retry hợp lệ.
-- **412 Precondition Failed:** client gửi `If-Match` cũ cho một conditional update.
-- **428 Precondition Required:** endpoint bắt buộc `If-Match` nhưng client không gửi.
-- **404 Not Found:** document không còn tồn tại theo contract API.
-- **403 Forbidden** hoặc chính sách che giấu phù hợp: không có quyền tenant.
+- **`409 Conflict`:** normal command rejected because state changed, or valid retries exhausted.
+- **`412 Precondition Failed`:** client supplied a stale `If-Match` for a conditional update.
+- **`428 Precondition Required`:** endpoint requires `If-Match` and client omitted it.
+- **`404 Not Found`:** document no longer exists per API contract.
+- **`403 Forbidden`** or appropriate masking policy: missing tenant permission.
 
-Spring Data hoặc Couchbase SDK không tự đưa ra HTTP status; controller/application phải dịch lỗi theo ngữ nghĩa request.
+Neither Spring Data nor the Couchbase SDK picks HTTP status codes; the controller/application translates errors according to request semantics.
 
-## 14. Retry phải làm lại toàn bộ read–validate–modify–write
+## 14. Retries Must Repeat the Entire Read–Validate–Modify–Write Cycle
 
-Khi Repository hoặc SDK nhận CAS conflict, việc lặp lại **chỉ câu lệnh ghi với entity cũ** thường không giải quyết được. Đúng hơn là:
+When Repository or SDK hits a CAS conflict, repeating **only the write with the old entity** fails to fix anything. Instead:
 
 ```text
-read mới (body + CAS)
-  -> kiểm tra quyền + domain invariant
-  -> tính thay đổi từ body mới
-  -> ghi có CAS vừa đọc
+fresh read (body + CAS)
+  -> check permissions + domain invariants
+  -> compute changes from fresh body
+  -> write with newly read CAS
   -> conflict?
-       |-- còn budget và command có thể tái áp dụng -> quay lại read
-       |-- không -> trả lỗi/điều phối
+       |-- budget remains and command can reapply -> return to read
+       |-- no -> return error / escalate
 ```
 
-Ví dụ blocking repository (đặt trong service có trường `repository`):
+Blocking repository example (inside a service with a `repository` field):
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -699,7 +699,7 @@ public CourseCapacityDocument reserveWithRetry(
         CourseCapacityDocument current =
             repository.findById(authorizedId).orElseThrow();
 
-        // Rule được kiểm tra lại ở MỖI lượt.
+        // Rules are rechecked on EVERY attempt.
         current.reserve(units);
 
         try {
@@ -708,48 +708,48 @@ public CourseCapacityDocument reserveWithRetry(
             if (attempt == maxAttempts) {
                 throw conflict;
             }
-            // Production: backoff/jitter và giới hạn tổng deadline.
+            // Production: backoff/jitter and overall deadline.
         }
     }
 
-    throw new IllegalStateException("Không thể tới nhánh này");
+    throw new IllegalStateException("Unreachable branch");
 }
 ```
 
-SDK tương ứng phải GET lại và tính lại nội dung với CAS mới. Không áp CAS mới vào body cũ chỉ để làm lệnh ghi thành công.
+The SDK counterpart must re-`GET` and recompute content with the fresh CAS. Never attach a new CAS onto an old body just to make a write pass.
 
-### 14.1. Trường hợp không nên tự retry
+### 14.1. Cases Where Auto-Retry Must Not Be Used
 
-Ví dụ hai quản trị viên sửa cùng mức giá hoặc tiêu đề từ một form đã mở trước. Nếu server tự đọc CAS mới rồi ghi payload từ form cũ, nó có thể ghi đè thay đổi mà user chưa hề thấy.
+For example, two administrators editing the same price or title from an open form. If the server grabs the new CAS and writes the old form's payload, it overwrites changes the user never saw.
 
-Với command **“chỉ sửa phiên bản tôi đã xem”**, nên từ chối và yêu cầu caller đối chiếu. Với command **“áp dụng thay đổi trên trạng thái mới nhất”**, có thể retry khi domain invariant cho phép.
+For **"edit only the version I viewed"** commands, reject and ask the caller to reconcile. For **"apply onto the latest state"** commands, retry when domain invariants allow.
 
-### 14.2. Retry budget
+### 14.2. Retry Budgets
 
-Một document nóng có thể khiến hàng trăm worker liên tục tranh CAS:
+A hot document can cause hundreds of workers to fight over CAS continuously:
 
-- Giới hạn số lượt thử (bao gồm lần đầu).
-- Có tổng deadline theo SLA.
-- Backoff/jitter để tránh retry storm.
-- Dừng khi business rule không còn hợp lệ.
-- Theo dõi tỷ lệ optimistic conflict và số lần hết budget.
+- Cap total attempts (including the initial attempt).
+- Enforce an overall deadline per SLA.
+- Use backoff/jitter to avoid retry storms.
+- Stop when business rules no longer hold.
+- Track optimistic conflict rates and budget exhaustion.
 
-Không biến conflict thành vòng `while(true)` hoặc tăng retry vô hạn. Có thể phải tách aggregate, điều phối theo key hoặc dùng thao tác atomic chuyên biệt nếu workload phù hợp.
+Never turn conflicts into `while(true)` loops or infinite retries. Under heavy load, split aggregates, serialize by key, or use dedicated atomic operations where domain rules fit.
 
-## 15. HTTP ETag/If-Match: phải giữ phiên bản mà client đã thấy
+## 15. HTTP `ETag`/`If-Match`: Preserve the Version the Client Saw
 
-Ngay cả khi Repository đọc và save đúng CAS trong **một HTTP request**, nó vẫn có thể ghi đè ý định của người dùng nếu bỏ qua version client đã xem từ trước.
+Even when a Repository reads and saves with CAS within **a single HTTP request**, it can still overwrite a user's expectations if it ignores the version the client viewed earlier:
 
 ```text
-09:00 Client GET Course -> phiên bản c0
-09:05 SDK worker đổi Course -> phiên bản c1
-09:10 Client PUT payload từ c0
-09:10 Server đọc Course c1 rồi save với c1 -> có thể thành công
+09:00 Client GET Course -> version c0
+09:05 SDK worker updates Course -> version c1
+09:10 Client PUTs payload from c0
+09:10 Server reads Course c1 then saves with c1 -> may succeed
 ```
 
-Lệnh cuối an toàn với race **trong request**, nhưng không an toàn với hợp đồng **“không thay bản đã sửa sau khi user mở form”**.
+That final save is safe against races **inside the 09:10 request**, yet violates **"do not overwrite edits made after the user opened the form"**.
 
-API nên trả strong ETag khi GET:
+The API should return a strong ETag on `GET`:
 
 ```http
 GET /api/courses/java-101
@@ -757,36 +757,36 @@ HTTP/1.1 200 OK
 ETag: "opaque-cas-token"
 Content-Type: application/json
 
-{"courseCode":"java-101","title":"Java căn bản"}
+{"courseCode":"java-101","title":"Java Fundamentals"}
 ```
 
-Và yêu cầu client gửi:
+And require the client to send:
 
 ```http
 PATCH /api/courses/java-101
 If-Match: "opaque-cas-token"
 Content-Type: application/json
 
-{"title":"Java nâng cao"}
+{"title":"Java Advanced"}
 ```
 
-ETag trong ví dụ là placeholder. API cần mã hóa CAS 64 bit thành chuỗi opaque, không ép qua JSON number hoặc JavaScript Number có thể mất độ chính xác.
+The ETag here is a placeholder. Encode 64-bit CAS into an opaque string rather than a JSON number or JavaScript Number that can lose precision.
 
-Quy trình:
+Workflow:
 
-1. Xác thực và kiểm tra quyền tenant.
-2. Kiểm tra token từ `If-Match`.
-3. Đọc entity hiện hành kèm CAS.
-4. So phiên bản hiện hành với token client đã xem.
-5. Không khớp: trả 412, **không tự lấy CAS mới để ghi đè**.
-6. Khớp: áp dụng domain command, save có CAS.
-7. Nếu writer chen vào giữa so version và save, cũng trả stale precondition theo contract.
+1. Authenticate and verify tenant authorization.
+2. Validate the `If-Match` token.
+3. Read the current entity with its CAS.
+4. Compare current version against the client's viewed token.
+5. On mismatch: return `412`; **never silently grab the new CAS to overwrite**.
+6. On match: apply domain command and save with CAS.
+7. If a writer intervenes between comparison and save, return the stale precondition error per contract too.
 
-CAS/ETag không phải credential. Caller biết token vẫn phải được authorize.
+CAS/ETag is not an auth credential. Callers holding a token must still be authorized.
 
-## 16. Reactive Repository và Reactive SDK
+## 16. Reactive Repository and Reactive SDK
 
-Trong Reactive API, race vẫn tồn tại; khác biệt là publisher biểu diễn thao tác bất đồng bộ và lỗi xuất hiện dưới dạng error signal.
+In the Reactive API, races still exist; the difference is that publishers express async execution and errors travel as error signals.
 
 ### 16.1. Reactive Repository
 
@@ -808,7 +808,7 @@ public final class ReactiveCapacityService {
     public Mono<CourseCapacityDocument> reserveOnce(String id, int units) {
         return repository.findById(id)
             .switchIfEmpty(Mono.error(
-                new IllegalStateException("Document không tồn tại")))
+                new IllegalStateException("Document does not exist")))
             .flatMap(current -> {
                 current.reserve(units);
                 return repository.save(current);
@@ -817,9 +817,9 @@ public final class ReactiveCapacityService {
 }
 ```
 
-Nếu mapping/operation hỗ trợ `@Version`, publisher save có thể báo optimistic conflict khi CAS stale.
+When mapping and the operation support `@Version`, the save publisher emits an optimistic conflict signal on stale CAS.
 
-### 16.2. Reactive SDK KV có CAS
+### 16.2. Reactive KV SDK with CAS
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -850,11 +850,11 @@ public final class ReactiveSdkRenameService {
 }
 ```
 
-Đường SDK reactive không biết `@Version`; việc truyền CAS vào option vẫn là trách nhiệm của code.
+The reactive SDK path knows nothing about `@Version`; passing CAS in options remains your code's responsibility.
 
-### 16.3. Retry phải resubscribe cả GET–CHECK–SAVE
+### 16.3. Retries Must Resubscribe the Full `GET–CHECK–SAVE` Sequence
 
-Ví dụ minh họa trong `ReactiveCapacityService`:
+Illustrative method inside `ReactiveCapacityService`:
 
 ```java
 import java.time.Duration;
@@ -874,15 +874,15 @@ public Mono<CourseCapacityDocument> reserveWithRetry(
 }
 ```
 
-Trong ví dụ, hai retry bổ sung cho tối đa ba subscription. Retry toàn luồng giúp đọc lại snapshot. **Không** chỉ retry `repository.save(staleEntity)`.
+Here, two extra retries allow up to three total subscriptions. Retrying the entire flow fetches a fresh snapshot. **Never** retry only `repository.save(staleEntity)`.
 
-Với SDK reactive, filter `CasMismatchException` thay vì Spring DAO exception; hoặc để adapter chuẩn hóa lỗi rồi orchestration dùng contract chung.
+With the reactive SDK, filter `CasMismatchException` instead of Spring DAO exceptions, or normalize errors in adapters so orchestration shares one contract.
 
-Không đặt gửi email, tạo ID nghiệp vụ mới hoặc charge payment trong một publisher có thể bị subscribe lại nếu không có idempotency.
+Never send emails, generate new business IDs, or charge payments inside a resubscribable publisher without idempotency.
 
-## 17. SQL++ UPDATE và index: writer thứ tư không tự kế thừa `@Version`
+## 17. SQL++ `UPDATE` and Indexes: A Fourth Writer That Does Not Inherit `@Version`
 
-Một batch job có thể ghi qua SQL++:
+A batch job may write via SQL++:
 
 ```sql
 UPDATE `learning`.`training`.`capacity` AS c
@@ -891,47 +891,47 @@ WHERE c.tenantId = $tenantId
   AND c.courseCode = $courseCode;
 ```
 
-Đây là một **đường mutation riêng**. Annotation `@Version` trong class Java không tự động chèn điều kiện CAS vào mọi SQL++ UPDATE.
+This is a **separate mutation path**. A `@Version` annotation on a Java class never injects CAS predicates into arbitrary SQL++ `UPDATE` statements.
 
-Nếu query cập nhật document giữa lúc Repository GET và SAVE, CAS mà Repository giữ có thể bị stale. Nhưng SQL++ writer cần kiểm tra riêng:
+If a query updates the document between a Repository `GET` and `SAVE`, the Repository's CAS becomes stale. Meanwhile, verify the SQL++ writer separately:
 
-- Có áp dụng predicate business đủ chặt không?
-- Đang tác động bao nhiêu document?
-- Có cần điều kiện version-specific hoặc transaction không?
-- Có idempotent khi request/job retry không?
-- Có cùng keyspace với Repository/Template không?
+- Does it apply tight enough business predicates?
+- How many documents does it affect?
+- Does it need version-specific predicates or transactions?
+- Is it idempotent if the request/job retries?
+- Does it target the exact same keyspace as Repository/Template?
 
-### 17.1. Query consistency không phải khóa
+### 17.1. Query Consistency Is Not a Lock
 
-SQL++ query sử dụng chỉ mục và có lựa chọn scan consistency. Ngay cả khi dùng chế độ giúp query nhìn thấy các mutation trước đó, writer khác vẫn có thể thay document **sau khi query trả kết quả**.
+SQL++ queries use indexes and scan consistency options. Even with a mode ensuring the query sees prior mutations, another writer can still alter the document **after the query returns**.
 
-Không coi `SELECT rồi UPDATE` hoặc `REQUEST_PLUS` là cơ chế thay thế CAS. Nếu biết ID và cần optimistic locking một document, đường KV GET + replace(cas) thường rõ hơn.
+Never treat `SELECT` then `UPDATE` or `REQUEST_PLUS` as a replacement for CAS. When you know the ID and need single-document optimistic locking, KV `GET` + `replace(cas)` is usually clearer.
 
-### 17.2. Projection thiếu CAS hoặc field
+### 17.2. Projections Missing CAS or Fields
 
-Custom query chỉ SELECT một vài thuộc tính thích hợp để hiển thị DTO, nhưng không nên coi kết quả là entity persistence đầy đủ để whole-document save. Khi dùng repository `@Query` trả entity, cần đảm bảo ID/CAS được map qua convention như `#{#n1ql.selectEntity}` theo version đang chạy, và xác minh bằng integration test.
+A custom query selecting a few properties works well for display DTOs, yet must not be treated as a full persistence entity for whole-document saves. When using repository `@Query` returning entities, ensure ID/CAS map via a convention like `#{#n1ql.selectEntity}` for your version, and confirm with integration tests.
 
-Một body partial được save thành whole document có thể làm mất field **dù CAS khớp**.
+Saving a partial body as a whole document wipes out fields **even when CAS matches**.
 
-## 18. TTL, expiry và durability khi trộn đường ghi
+## 18. TTL, Expiry, and Durability When Mixing Write Paths
 
-Một document có TTL có thể hết hạn giữa GET và SAVE:
+A document with a TTL can expire between `GET` and `SAVE`:
 
 ```text
 T0 Repository GET K -> CAS c0
-T1 K hết hạn TTL
-T2 SDK/Template/Repository REPLACE K -> not found hoặc lỗi phù hợp
+T1 K expires via TTL
+T2 SDK/Template/Repository REPLACE K -> not found or appropriate error
 ```
 
-Không sửa `version=null` rồi save để tự tạo lại khi command là update-only. Document bị xóa rồi tạo lại cùng ID có thể là một vòng đời nghiệp vụ khác.
+Do not set `version=null` and call `save` to recreate it when the command is update-only. A document deleted and recreated under the same ID starts a new business lifecycle.
 
-CAS chỉ giải quyết **phiên bản**, không tự giữ expiry. Tùy method/options, SDK replacement có thể thay đổi hoặc đặt lại TTL; khi cần giữ nguyên hãy kiểm tra tính năng **preserve expiry** theo API và phiên bản. Đường Spring Data cần được kiểm thử riêng.
+CAS protects only the **version**; it does not preserve expiry. Depending on the method and options, SDK replacements can alter or reset TTL; check **preserve expiry** options per API and version when needed, and test Spring Data's behavior separately.
 
-Durability cũng độc lập với CAS. Một CAS match không tự đảm bảo mức nhân bản/độ bền đã chọn, và không tạo transaction đa document.
+Durability is also independent of CAS. A CAS match does not guarantee replication/durability levels or multi-document transactions.
 
-## 19. Transaction: nhiều document không được bảo vệ bởi một CAS
+## 19. Transactions: Multiple Documents Are Not Protected by One CAS
 
-Một lần đăng ký có thể cần:
+A registration may require:
 
 ```text
 capacity::acme::java-101.remainingSeats -= 1
@@ -939,27 +939,27 @@ enrollment::acme::reg-101 = CREATED
 outbox::acme::reg-101 = PENDING
 ```
 
-Nếu Repository save capacity thành công nhưng SDK insert enrollment thất bại, trạng thái có thể nửa chừng. Dù mỗi document có CAS, **hai hoặc ba mutation độc lập không tự atomic**.
+If Repository saves `capacity` while SDK `insert` of `enrollment` fails, state becomes inconsistent. Even if every document has CAS, **two or three separate mutations are not automatically atomic**.
 
-Khi cần commit đồng thời, cân nhắc Couchbase distributed ACID transactions với API/collection được hỗ trợ. Đừng giả định mọi lệnh SDK tự tham gia transaction chỉ vì được gọi trong cùng method có `@Transactional`.
+When simultaneous commit is needed, consider Couchbase distributed ACID transactions with supported APIs and collections. Never assume every SDK call joins a transaction just because it sits inside a `@Transactional` method.
 
-Nếu nghiệp vụ đi qua payment/email/object storage ngoài Couchbase, dùng workflow state machine, outbox, compensation và downstream idempotency. CAS một document không thể bảo vệ write skew hoặc bất biến đọc từ nhiều document khác nhau.
+When workflows cross external payment, email, or object storage systems, use stateful workflows/state machines, outboxes, compensation, and downstream idempotency. Single-document CAS cannot stop write skew or invariants spanning multiple documents.
 
-## 20. Timeout không rõ commit: retry có thể gây tác dụng kép
+## 20. Ambiguous-Commit Timeouts: Retries Can Cause Double Effects
 
-Giả sử một SDK writer trừ một chỗ bằng CAS và server ghi thành công, nhưng phản hồi bị mất:
+Suppose an SDK writer deducts a seat with CAS and the server commits, yet the response is lost:
 
 ```text
 T0 SDK GET K -> seats=2, CAS c0
 T1 SDK REPLACE seats=1, CAS c0
-T2 Server có thể commit, cấp CAS c1
-T3 Response bị mất, SDK thấy timeout
-T4 SDK đọc lại K và trừ thêm 1 -> có thể trừ hai lần
+T2 Server may commit, assigning CAS c1
+T3 Response lost, SDK sees timeout
+T4 SDK re-reads K and deducts 1 again -> may deduct twice
 ```
 
-Khác với CAS mismatch đã được xác định, **timeout không chứng minh thao tác chưa commit**. Một CAS mismatch khi retry với c0 cũng không chứng minh chính writer này đã thành công, vì writer khác có thể đã sửa.
+Unlike a confirmed CAS mismatch, **a timeout does not prove the mutation failed to commit**. Nor does hitting a CAS mismatch on retrying `c0` prove this writer succeeded, since another writer could have updated the document.
 
-Cần identity bền vững của logical operation, ví dụ:
+Maintain a durable logical operation identity, such as:
 
 ```text
 reservationId = reg-2026-00091
@@ -967,15 +967,15 @@ capacityId    = capacity::acme::java-101
 enrollmentId  = enrollment::acme::reg-2026-00091
 ```
 
-Ứng dụng phải tra cứu kết quả theo reservation ID/idempotency record, đối soát rồi mới quyết định thực hiện tiếp. Không tạo một UUID mới mỗi lần retry HTTP cho cùng ý định.
+Look up the outcome by reservation ID / idempotency record and reconcile before proceeding. Never generate a fresh UUID on every HTTP retry for the same intent.
 
-**CAS giải quyết stale document version; idempotency giải quyết request lặp; transaction giải quyết commit liên document.** Không cơ chế nào tự thay thế hai cơ chế còn lại.
+**CAS solves stale document versions; idempotency solves duplicate requests; transactions solve multi-document commits.** None of the three replaces the other two.
 
-## 21. Integration test: ba đường ghi phải chứng minh cùng contract
+## 21. Integration Tests: All Three Write Paths Must Prove One Shared Contract
 
-Mock unit test giúp kiểm tra logic Java, nhưng không chứng minh Couchbase đã nhận CAS hoặc Template mapping đúng. Cần integration test thật trên cluster/collection thử nghiệm tương thích dependency production.
+Mocked unit tests verify Java logic, yet cannot prove Couchbase enforced CAS or Template mapped versions properly. Write real integration tests against a test cluster/collection matching production dependencies.
 
-### 21.1. Test A — Repository ghi trước, SDK CAS cũ phải bị từ chối
+### 21.1. Test A — Repository Writes First; Stale SDK CAS Must Be Rejected
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -989,7 +989,7 @@ import org.junit.jupiter.api.Test;
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
 
 class RepositoryAndSdkContractTest {
-    // Fixture thực tế phải inject repository, SDK Collection và cleanup.
+    // Real fixture must inject repository, SDK Collection, and handle cleanup.
     private CourseCapacityRepository repository;
     private Collection sdkCollection;
 
@@ -1022,9 +1022,9 @@ class RepositoryAndSdkContractTest {
 }
 ```
 
-Đây là **khung integration test**, không chạy độc lập: cần fixture Spring/Couchbase, cleanup và ID sạch. Điểm chính là SDK giữ CAS cũ, Repository ghi trước, SDK không được ghi đè body mới.
+This is an **integration test skeleton**, not standalone runnable: it needs Spring/Couchbase fixtures, cleanup, and isolated IDs. The core point: SDK reads old CAS, Repository writes first, SDK cannot overwrite the newer body.
 
-### 21.2. Test B — SDK ghi trước, Repository stale phải bị từ chối
+### 21.2. Test B — SDK Writes First; Stale Repository Save Must Be Rejected
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1066,20 +1066,20 @@ class SdkThenRepositoryContractTest {
 }
 ```
 
-Khi Spring Data thực sự áp dụng CAS, Repository nhận optimistic conflict và body từ SDK được giữ. Exception có thể được chuyển thành subtype cụ thể; kiểm tra trên dependency thực tế.
+When Spring Data enforces CAS properly, the Repository hits an optimistic conflict and the SDK's body is preserved. The exception may be a specific subtype; verify against your actual dependency.
 
-### 21.3. Test C — Repository read, SDK update, Template stale save
+### 21.3. Test C — Repository Read, SDK Update, Template Stale Save
 
-Một fixture thứ ba cần:
+A third fixture should:
 
-1. Tạo K.
-2. Repository GET entity version c0.
-3. SDK GET và replace K có CAS c0, thành công c1.
+1. Create `K`.
+2. Repository `GET` entity at version `c0`.
+3. SDK `GET` and `replace` `K` with CAS `c0`, advancing to `c1`.
 4. Template `save(entity c0)`.
-5. Khi operation Template có optimistic locking, stale write phải bị từ chối.
-6. GET K lại, xác minh body c1 giữ nguyên.
+5. Confirm that when the Template operation supports optimistic locking, the stale write is rejected.
+6. Re-`GET` `K` and verify body `c1` remains intact.
 
-Assertion minh họa:
+Illustrative assertion:
 
 ```java
 assertThrows(
@@ -1087,55 +1087,55 @@ assertThrows(
     () -> template.save(staleEntity));
 ```
 
-Hai biến trên phải được chuẩn bị trong fixture. Nếu test không cho ra kết quả mong đợi, **đừng lập tức bỏ assertion**; điều tra Template overload, version mapping, keyspace, converter và exception translation.
+Prepare both variables in the fixture. If the test fails to match expectations, **do not simply delete the assertion**; inspect the Template overload, version mapping, keyspace, converter, and exception translation.
 
-### 21.4. Test D — SDK không CAS thực sự có thể ghi đè
+### 21.4. Test D — Control Test Showing Unguarded SDK Overwrites
 
-Chỉ trên **collection thử nghiệm**, cố ý tạo đối chứng:
+Strictly on a **test collection**, create a control test:
 
-1. SDK GET K -> body v0.
-2. Repository GET K -> entity v0.
-3. Repository update và save thành v1.
-4. SDK dùng `replace(key, bodyV0)` không CAS.
-5. GET K và quan sát các field có thể bị kéo về v0.
+1. SDK `GET` `K` -> body `v0`.
+2. Repository `GET` `K` -> entity `v0`.
+3. Repository updates and saves `v1`.
+4. SDK calls `replace(key, bodyV0)` without CAS.
+5. `GET` `K` and observe fields reverted back to `v0`.
 
-Mục tiêu test này là chứng minh một writer không CAS phá hợp đồng chung, **không phải** mẫu mã nên dùng production.
+This proves an unguarded writer breaks the shared contract — **not** code to copy into production.
 
-### 21.5. Ma trận regression test
+### 21.5. Regression Test Matrix
 
-| Reader | Writer chen vào | Writer cuối | Điều cần kiểm chứng |
+| Reader | Intervening Writer | Final Writer | What to Verify |
 | --- | --- | --- | --- |
-| Repository c0 | SDK có CAS → c1 | Repository save c0 | Stale bị chặn |
-| SDK c0 | Repository → c1 | SDK replace(cas c0) | SDK mismatch |
-| Repository c0 | SDK → c1 | Template save entity c0 | Template stale bị chặn nếu operation hỗ trợ |
-| Template entity c0 | Repository → c1 | Template save c0 | Không ghi đè |
-| SDK c0 | Repository → c1 | SDK replace không CAS | Test đối chứng lost update |
-| Repository c0 | SQL++ UPDATE | Repository save c0 | Version stale bị chặn |
-| Query projection DTO | SDK update | DTO dựng thành entity | Không được whole-document save |
-| SDK c0 | TTL hết hạn | SDK replace CAS | Not-found/policy expiry |
-| Same ID, different collection | Writer ở A | Reader ở B | Không coi là cùng document |
-| Reactive Repository c0 | SDK update c1 | Reactive save c0 | Error signal |
-| HTTP timeout sau mutation | Có thể đã commit | Client retry | Không lặp business effect |
-| Nhiều document | Một bước thất bại | Bước khác thành công | Có transaction/reconciliation |
+| Repository `c0` | SDK with CAS → `c1` | Repository `save` `c0` | Stale write blocked |
+| SDK `c0` | Repository → `c1` | SDK `replace(cas c0)` | SDK CAS mismatch |
+| Repository `c0` | SDK → `c1` | Template `save` entity `c0` | Template stale write blocked if operation supports it |
+| Template entity `c0` | Repository → `c1` | Template `save` `c0` | No overwrite |
+| SDK `c0` | Repository → `c1` | SDK `replace` without CAS | Control test showing lost update |
+| Repository `c0` | SQL++ `UPDATE` | Repository `save` `c0` | Stale version blocked |
+| DTO query projection | SDK update | DTO turned into entity | No whole-document save from DTO |
+| SDK `c0` | TTL expired | SDK CAS `replace` | Not-found / expiry policy |
+| Same ID, different collection | Writer in A | Reader in B | Not treated as the same document |
+| Reactive Repository `c0` | SDK update `c1` | Reactive `save` `c0` | Error signal emitted |
+| HTTP timeout after mutation | May have committed | Client retry | No duplicate business effect |
+| Multiple documents | One step fails | Another step succeeds | Transaction/reconciliation verified |
 
-**Không chỉ assert exception.** Phải đọc document cuối để chắc chắn các field của writer mới hơn không bị mất.
+**Never assert exceptions alone.** Always re-read the final document to confirm newer writer fields survived.
 
-## 22. Quan sát và vận hành
+## 22. Observability and Operations
 
-Theo dõi cả hành vi ghi và tác động nghiệp vụ:
+Monitor both write mechanics and business outcomes:
 
-- Số `OptimisticLockingFailureException` theo Repository/Template operation.
-- Số `CasMismatchException` theo SDK writer.
-- Số writer dùng upsert/replace không CAS trên collection nhạy cảm.
-- Read-to-write latency và số hot document key.
-- Retry count, retry exhaustion, backoff duration và timeout.
-- Số lỗi thiếu metadata phiên bản khi dùng custom query/entity mapping.
-- Số document sai collection/tenant hoặc mất field sau SDK replace.
-- Lỗi TTL, expiry, not-found và ambiguous outcome.
-- Tỷ lệ idempotency hit và duplicate logical operations.
-- Business invariant: số chỗ không âm, không ghi lùi trạng thái, không mất enrollment.
+- `OptimisticLockingFailureException` counts per Repository/Template operation.
+- `CasMismatchException` counts per SDK writer.
+- Counts of writers using unguarded `upsert`/`replace` on sensitive collections.
+- Read-to-write latency and hot document keys.
+- Retry counts, retry exhaustion, backoff durations, and timeouts.
+- Errors caused by missing version metadata in custom queries or entity mapping.
+- Wrong collection/tenant accesses or dropped fields after SDK `replace`.
+- TTL, expiry, not-found, and ambiguous-outcome counts.
+- Idempotency hit rates and duplicate logical operations.
+- Business invariants: non-negative seats, zero backward transitions, zero lost enrollments.
 
-Ví dụ log nội bộ:
+Example internal log:
 
 ```text
 event=optimistic_conflict
@@ -1147,82 +1147,82 @@ attempt=2
 requestId=<correlation-id>
 ```
 
-Không log raw body chứa PII/credential; không dùng số CAS như số lượng mutation hay timestamp.
+Never log raw bodies with PII/credentials; never treat numeric CAS values as mutation counts or timestamps.
 
-Nếu conflict tăng mạnh, trước hết kiểm tra SDK writer có upsert không CAS, job batch có replace toàn body từ snapshot cũ, hoặc vòng read–write quá dài. Khi contention cao, cân nhắc rút ngắn cửa sổ, giảm concurrency, tách aggregate hoặc dùng cơ chế atomic chuyên biệt đúng nghiệp vụ.
+If conflicts spike, check first whether an SDK writer is upserting without CAS, a batch job is replacing whole bodies from stale snapshots, or read–write windows are too long. Under high contention, shorten the window, throttle concurrency, split aggregates, or adopt domain-appropriate atomic operations.
 
-## 23. Bài tập tình huống: Repository, Template và SDK cùng thay Course
+## 23. Case Study Exercise: Repository, Template, and SDK Updating a Course Together
 
-Document ban đầu:
+Initial document:
 
 ```text
 ID:             capacity::acme::java-101
-title:          Java căn bản
+title:          Java Fundamentals
 status:         OPEN
 remainingSeats: 2
 CAS:            c0
 ```
 
-Ba công việc:
+Three tasks:
 
-- A: Repository giữ entity c0 rồi reserve một chỗ.
-- B: Template giữ entity c0 rồi đóng đăng ký.
-- C: SDK giữ JSON body c0 rồi sửa title.
+- A: Repository holds entity `c0` and reserves one seat.
+- B: Template holds entity `c0` and closes registration.
+- C: SDK holds JSON body `c0` and updates the title.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nếu A lưu thành công trước, B save với version c0 cần có kết quả gì khi Template hỗ trợ CAS?
-2. Nếu C dùng `upsert` không điều kiện sau A, chỗ còn lại có nguy cơ sai thế nào?
-3. Nếu C chuyển sang `replace(cas=c0)`, nó có thể ngăn ghi đè A không?
-4. Có được lấy CAS c1 từ lần đọc mới rồi dùng JSON body c0 của C không?
-5. Nếu C dựng JSON mới chỉ có `title`, điều gì có thể xảy ra với `status` và Spring Data metadata?
-6. Cùng document ID nhưng khác collection có cùng CAS không?
-7. Nếu request reserve A timeout sau khi commit, retry có thể làm gì sai?
-8. Nếu giảm capacity và tạo enrollment là hai document, CAS một document có đủ không?
-9. Nếu PUT từ form cũ dùng If-Match c0, server có được tự đổi sang c1 để ghi không?
-10. Cần những integration test nào để khóa contract giữa cả ba writer?
+1. If A saves first, what must happen when B saves `c0` assuming Template supports CAS?
+2. If C executes an unconditional `upsert` after A, how can `remainingSeats` go wrong?
+3. If C switches to `replace(cas=c0)`, does it prevent overwriting A?
+4. May C fetch `c1` from a fresh read and pair it with C's old JSON body `c0`?
+5. If C constructs a brand-new JSON holding only `title`, what happens to `status` and Spring Data metadata?
+6. Does the same document ID in a different collection share the same CAS?
+7. If A's reservation request times out after committing, what can go wrong on retry?
+8. If deducting capacity and creating an enrollment live in two documents, is single-document CAS enough?
+9. If an HTTP PUT from a stale form sends `If-Match=c0`, may the server swap to `c1` to save?
+10. Which integration tests lock down the contract across all three writers?
 
-**Gợi ý:** Template save entity c0 phải không ghi đè khi CAS đã thành c1 nếu đường operation có optimistic locking. SDK upsert không CAS có thể kéo remainingSeats về 2, làm mất cập nhật A. SDK replace với CAS c0 sẽ bị từ chối. Body cũ với CAS mới vẫn nguy hiểm. SDK raw replace cần bảo toàn field/type metadata. Timeout cần idempotency, còn workflow capacity–enrollment cần transaction hoặc điều phối nhất quán.
+**Hints:** Template saving `c0` must not overwrite once CAS moved to `c1` if the operation supports optimistic locking. Unguarded SDK `upsert` can revert `remainingSeats` to `2`, wiping out A's update. SDK `replace` with `c0` is rejected. Pairing a stale body with a fresh CAS remains dangerous. Raw SDK `replace` must preserve fields and type metadata. Timeouts need idempotency, and capacity–enrollment workflows need transactions or consistent coordination.
 
-## 24. Checklist production
+## 24. Production Checklist
 
-1. Đã liệt kê đầy đủ Repository, Template, SDK, SQL++ và worker reactive ghi vào collection?
-2. Các writer trỏ đúng bucket/scope/collection/ID và tenant?
-3. Entity có `@Version` đúng package, không tự cộng CAS?
-4. Repository query/load giữ được ID và CAS trước save?
-5. Template save/version đã được chứng minh bằng integration test?
-6. Đã phân biệt Template entity save với fluent upsert/replace/query?
-7. SDK GET và replace có truyền `replaceOptions().cas(observed.cas())`?
-8. Không còn SDK upsert/replace không CAS ngoài các overwrite có chủ đích?
-9. Body và CAS đến từ cùng snapshot đã kiểm tra?
-10. SDK writer có giữ các field và type metadata cần cho Spring Data?
-11. Domain rule/authorization được áp dụng thống nhất?
-12. Có phân loại create-if-absent, update-if-version và overwrite?
-13. Có phân biệt Spring optimistic failure và SDK CAS mismatch?
-14. Có tách duplicate, not-found, TTL, permission, business error và timeout?
-15. Retry có đọc lại toàn chu trình và kiểm tra lại bất biến?
-16. Retry có budget, deadline, backoff và jitter?
-17. API từ form cũ có If-Match và không vượt stale client version?
-18. Logical operation có idempotency key ổn định qua retry?
-19. Side effect không bị lặp trong reactive/transaction retry?
-20. Có chính sách expiry và durability riêng cho mỗi đường ghi?
-21. Nhiều document cần transaction/workflow nhất quán?
-22. SQL++ UPDATE writer có concurrency predicate và affected-row checks phù hợp?
-23. Có integration test các lịch trình R→SDK, SDK→R và R→Template?
-24. Có test cho SDK JSON partial, wrong collection, TTL và ambiguous timeout?
-25. Có dashboard conflict, hot key, retry và business invariant?
-26. Có tài liệu mutation contract để writer mới không phá writer cũ?
+1. Have you inventoried every Repository, Template, SDK, SQL++, and reactive writer hitting the collection?
+2. Do all writers target the exact same bucket/scope/collection/ID and tenant?
+3. Does the entity use `@Version` from the right package without manual CAS increments?
+4. Do Repository queries and loads preserve ID and CAS before `save`?
+5. Has Template `save`/versioning been proven via integration tests?
+6. Have you distinguished Template entity `save` from fluent `upsert`/`replace`/query operations?
+7. Do SDK reads and replaces pass `replaceOptions().cas(observed.cas())`?
+8. Have all unguarded SDK `upsert`/`replace` calls been eliminated outside intentional overwrites?
+9. Do body and CAS come from the exact same validated snapshot?
+10. Do SDK writers preserve fields and type metadata needed by Spring Data?
+11. Are domain rules and authorization enforced uniformly across writers?
+12. Are create-if-absent, update-if-version, and overwrite contracts clearly separated?
+13. Are Spring optimistic failures and SDK CAS mismatches distinguished?
+14. Are duplicates, not-found, TTL, permissions, business errors, and timeouts separated?
+15. Do retries re-read the full cycle and recheck invariants?
+16. Do retries enforce attempt budgets, deadlines, backoff, and jitter?
+17. Do stale-form APIs enforce `If-Match` without overriding stale client versions?
+18. Do logical operations carry a stable idempotency key across retries?
+19. Are side effects prevented from repeating in reactive/transaction retries?
+20. Are expiry and durability policies explicitly set per write path?
+21. Do multi-document workflows use transactions or consistent coordination?
+22. Do SQL++ `UPDATE` writers enforce concurrency predicates and affected-row checks?
+23. Are there integration tests for `R→SDK`, `SDK→R`, and `R→Template` interleavings?
+24. Are partial SDK JSONs, wrong collections, TTL, and ambiguous timeouts tested?
+25. Are dashboards tracking conflicts, hot keys, retries, and business invariants?
+26. Are mutation contracts documented so future writers do not break existing ones?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): entity mapping, repository, template, optimistic locking và reactive.
-- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity operations và các đường Template.
-- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): custom queries, mapping và projections.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): GetResult.cas(), replace có CAS, upsert, exception và expiry.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): partial mutation và các lựa chọn điều kiện.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): tính nguyên tử liên document.
-- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): SELECT/UPDATE, query predicates và keyspace.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): entity mapping, repositories, templates, optimistic locking, and reactive support.
+- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity operations and Template paths.
+- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): custom queries, mapping, and projections.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `GetResult.cas()`, CAS `replace`, `upsert`, exceptions, and expiry.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): partial mutations and conditional options.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): cross-document atomicity.
+- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `SELECT`/`UPDATE`, query predicates, and keyspaces.
 
-## Kết luận
+## Conclusion
 
-**CAS là metadata phiên bản chung của Couchbase; `@Version` là cách Spring Data ánh xạ token đó vào entity.** Khi Repository, `CouchbaseTemplate` và SDK cùng cập nhật một document, hệ thống chỉ bảo vệ lost update thực sự khi **mọi đường ghi quan trọng đều tôn trọng cùng hợp đồng cập nhật có điều kiện**. Repository có thể phát hiện SDK đã thay phiên bản, nhưng SDK không CAS vẫn có thể ghi đè Repository nếu chạy sau. Hãy thống nhất keyspace, business invariant, body/CAS cùng snapshot, optimistic locking tại mutation cuối, phân loại lỗi và policy retry. Đồng thời thiết kế idempotency, TTL, transaction, reactive và bảo toàn metadata riêng theo từng đường API. **Integration test các lịch trình cạnh tranh giữa cả ba writer là bằng chứng thực tế quan trọng nhất rằng hợp đồng đồng thời đang được thực thi đúng.**
+**CAS is Couchbase's shared version metadata; `@Version` is how Spring Data maps that token onto entities.** When Repository, `CouchbaseTemplate`, and the SDK update the same document, lost updates are prevented only when **every critical write path honors the same conditional update contract**. A Repository can detect when the SDK changed a version, yet an unguarded SDK writer running afterward can still overwrite the Repository. Standardize keyspaces, business invariants, paired body/CAS snapshots, final-mutation optimistic locking, error classification, and retry policies — and design idempotency, TTL, transactions, reactive flows, and metadata preservation per API path. **Integration tests covering concurrent interleavings across all three writers are your strongest real-world proof that the concurrency contract holds.**

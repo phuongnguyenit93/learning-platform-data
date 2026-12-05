@@ -1,72 +1,72 @@
-# Kiểm thử kết nối TLS trên môi trường gần production với Spring LDAP
+# Testing TLS Connections in a Production-Like Environment with Spring LDAP
 
-Ứng dụng có thể truy vấn LDAP thành công ở máy phát triển nhưng thất bại ngay sau khi triển khai vì Java không tin cậy chứng chỉ, tên máy chủ không khớp Subject Alternative Name (SAN), load balancer chuyển đến một nút dùng chuỗi chứng chỉ khác, hoặc client gửi mật khẩu trước khi bật StartTLS. Vì vậy, chỉ nhìn thấy thông báo “LDAP connected” chưa đủ để kết luận kênh kết nối an toàn.
+An application can query LDAP successfully on a developer machine yet fail immediately upon deployment because Java does not trust the certificate, the hostname mismatches the Subject Alternative Name (SAN), a load balancer routes to a node serving a different certificate chain, or the client sends a password before enabling StartTLS. Therefore, merely seeing an “LDAP connected” message is not enough to conclude the connection channel is secure.
 
-Bài này hướng dẫn **kiểm thử kết nối TLS tới LDAP trên môi trường gần production** (staging hoặc pre-production) bằng OpenSSL, công cụ OpenLDAP và ứng dụng **Spring LDAP**. Mục tiêu là chứng minh backend thiết lập được kênh mã hóa **có xác thực đúng máy chủ**, thực hiện bind/search qua kênh đó, và **từ chối an toàn** khi TLS bị cấu hình sai.
+This lesson walks through **testing TLS connections to LDAP in a production-like environment** (staging or pre-production) using OpenSSL, OpenLDAP tools, and a **Spring LDAP** application. The goal is to prove the backend establishes an encrypted channel **that authenticates the right server**, performs bind/search over that channel, and **fails safely** when TLS is misconfigured.
 
-Phạm vi bao gồm cả **LDAPS** (TLS được thiết lập ngay khi kết nối) và **StartTLS** (nâng cấp kết nối LDAP sang TLS *trước khi bind*), cấu hình `ContextSource`/`LdapTemplate`, chứng chỉ/`truststore`, lỗi xác minh, pooling, chuyển đổi chứng chỉ và quy trình nghiệm thu. Các ví dụ sử dụng tên miền, DN, tài khoản và chứng chỉ **giả định**; chỉ thực hiện trên môi trường được ủy quyền.
+The scope covers both **LDAPS** (TLS established immediately on connect) and **StartTLS** (upgrading an LDAP connection to TLS *before binding*), `ContextSource`/`LdapTemplate` configuration, certificates/`truststore`, verification failures, pooling, certificate rotation, and acceptance procedures. Examples use **hypothetical** domains, DNs, accounts, and certificates; execute only in authorized environments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định những điểm môi trường gần production phải tương đồng với production để kiểm thử TLS có ý nghĩa.
-2. Phân biệt bắt tay TLS, xác minh certificate chain, kiểm tra hostname/SAN và thành công của LDAP bind/search.
-3. Thực hiện smoke test **LDAPS cổng 636** và **StartTLS trên LDAP cổng 389** bằng lệnh có kiểm tra chứng chỉ.
-4. Cấu hình Spring Boot/Spring LDAP dùng kết nối LDAPS cùng truststore của JVM.
-5. Tổ chức kiểm thử thành công và kiểm thử thất bại: CA không tin cậy, hostname sai, chứng chỉ hết hạn, StartTLS bị từ chối và node lỗi.
-6. Phân tích lỗi thực tế mà không nhầm lỗi TLS, lỗi mạng, lỗi quyền search và `invalidCredentials`.
-7. Xây checklist nghiệm thu trước khi bật TLS cho hệ thống LDAP đang phục vụ người dùng.
+1. Identify which aspects of a production-like environment must match production so TLS testing is meaningful.
+2. Distinguish between TLS handshake, certificate chain verification, hostname/SAN checking, and LDAP bind/search success.
+3. Run smoke tests for **LDAPS port 636** and **StartTLS over LDAP port 389** using commands that verify certificates.
+4. Configure Spring Boot/Spring LDAP to use an LDAPS connection together with the JVM truststore.
+5. Structure positive and negative tests: untrusted CA, wrong hostname, expired certificate, StartTLS rejection, and faulty nodes.
+6. Analyze real errors without confusing TLS errors, network errors, search permission errors, and `invalidCredentials`.
+7. Build an acceptance checklist before enabling TLS for a user-facing LDAP system.
 
-## 2. “Môi trường gần production” nghĩa là gì?
+## 2. What Does “Production-Like Environment” Mean?
 
-Staging không nhất thiết có cùng dữ liệu cá nhân hoặc cùng bí mật với production. Tuy nhiên, **đường đi của kết nối, cách xác minh danh tính máy chủ và cơ chế vận hành** phải đủ giống để kiểm thử bắt được các lỗi sẽ xảy ra khi triển khai thật.
+Staging does not need the same personal data or secrets as production. However, **the connection path, server identity verification, and operational mechanisms** must be similar enough for tests to catch failures that would occur in real deployment.
 
-| Thành phần | Cần tương đồng với production | Dữ liệu/giá trị nên tách biệt |
+| Component | Must Resemble Production | Data/Values That Should Stay Separate |
 |---|---|---|
-| Java và Spring LDAP | Phiên bản JDK, Spring Boot, Spring LDAP, JNDI và chính sách TLS | Cấu hình URL theo staging |
-| DNS và mạng | Kiểu phân giải DNS, firewall, proxy, load balancer, đường đi giữa các subnet | Hostname staging riêng |
-| LDAP endpoint | LDAPS/StartTLS, server type, các nút dự phòng, certificate chain | Server và directory test riêng |
-| PKI/trust | Mô hình CA/intermediate, SAN, độ dài chuỗi và cách cấp phát truststore | CA và chứng chỉ staging được quản lý |
-| Danh tính kết nối | Cách service bind, search base, ACL và timeout hoạt động | Tài khoản kỹ thuật và mật khẩu test riêng |
-| Connection handling | Pooling, reconnect, idle timeout, health check và failover | Kích thước tải phù hợp staging |
-| Quan sát | Log, metrics, cảnh báo, correlation ID và quy trình rollback | Không xuất credential hoặc dữ liệu thật |
+| Java and Spring LDAP | JDK version, Spring Boot, Spring LDAP, JNDI, and TLS policy | Staging-specific URL settings |
+| DNS and network | DNS resolution style, firewalls, proxies, load balancers, cross-subnet paths | Dedicated staging hostnames |
+| LDAP endpoints | LDAPS/StartTLS, server type, backup nodes, certificate chains | Dedicated test servers and directory |
+| PKI/trust | CA/intermediate model, SANs, chain depth, and truststore provisioning | Managed staging CAs and certificates |
+| Connection identity | How service bind, search base, ACLs, and timeouts behave | Dedicated technical accounts and test passwords |
+| Connection handling | Pooling, reconnect, idle timeout, health checks, and failover | Staging-appropriate load sizing |
+| Observability | Logs, metrics, alerts, correlation IDs, and rollback process | Never emit real credentials or real user data |
 
-Để tránh rò rỉ dữ liệu, **không sao chép mật khẩu hay dữ liệu người dùng từ production** sang staging. Nên tạo entry thử nghiệm như `uid=ldap-tls-test,ou=people,dc=example,dc=org` và một tài khoản dịch vụ chỉ có quyền search các OU cần thiết. Đường truyền nên sử dụng PKI đại diện cho production nhưng có chứng chỉ và bí mật dành riêng cho staging.
+To prevent data leaks, **never copy passwords or user data from production** into staging. Create test entries like `uid=ldap-tls-test,ou=people,dc=example,dc=org` and a service account with search permissions limited to necessary OUs. The transport should use a PKI representative of production but with staging-specific certificates and secrets.
 
-### 2.1. Sơ đồ kết nối cần kiểm thử
+### 2.1. Connection Diagram to Test
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Spring<br/>JDK + truststore"] -->|"LDAPS 636 hoặc<br/>StartTLS 389"| LB["DNS / LB / Proxy"]
-    LB --> N1["LDAP node A<br/>chứng chỉ server"]
-    LB --> N2["LDAP node B<br/>chứng chỉ server"]
-    A -.->|"Xác minh CA, hostname, thời hạn"| LB
-    N1 --> D["Directory test<br/>DN, schema, ACL"]
+    A["Spring Application<br/>JDK + truststore"] -->|"LDAPS 636 or<br/>StartTLS 389"| LB["DNS / LB / Proxy"]
+    LB --> N1["LDAP node A<br/>server certificate"]
+    LB --> N2["LDAP node B<br/>server certificate"]
+    A -.->|"Verify CA, hostname, validity"| LB
+    N1 --> D["Test directory<br/>DNs, schema, ACLs"]
     N2 --> D
 ~~~
 
-**Điểm phải kiểm tra:** một endpoint đi qua load balancer có thể phát sinh handshake với **nhiều node** hoặc lớp TLS termination khác nhau. Thành công trên một node chưa chứng minh mọi đường kết nối đều hoạt động. Nếu TLS kết thúc ở proxy/LB, phải xác định và bảo vệ rõ ràng **chặng từ proxy/LB tới LDAP server** theo chính sách bảo mật; không được giả định tự động có mã hóa end-to-end.
+**Key check:** an endpoint behind a load balancer can trigger handshakes with **multiple nodes** or different TLS termination layers. Succeeding against one node does not prove every connection path works. If TLS terminates at a proxy/LB, explicitly identify and secure **the hop from proxy/LB to the LDAP server** per security policy; never assume automatic end-to-end encryption.
 
-## 3. Nắm rõ hai kiểu kết nối TLS trước khi test
+## 3. Know Both TLS Connection Modes Before Testing
 
-| Tiêu chí | LDAPS | LDAP + StartTLS |
+| Criterion | LDAPS | LDAP + StartTLS |
 |---|---|---|
-| URL thường gặp | `ldaps://ldap.stage.example.org:636` | `ldap://ldap.stage.example.org:389` |
-| Khi nào TLS bắt đầu? | Ngay khi client mở kết nối | Sau khi client gửi yêu cầu StartTLS và server chấp nhận nâng cấp |
-| Thời điểm được phép gửi password | Sau handshake TLS và xác minh server thành công | **Chỉ sau khi StartTLS hoàn tất và xác minh server thành công** |
-| Kiểm thử CLI | `openssl s_client -connect ...`, `ldapwhoami -H ldaps://...` | `openssl s_client -starttls ldap ...`, `ldapwhoami -ZZ -H ldap://...` |
-| Lỗi cấu hình điển hình | Trust chain, SAN hoặc sai cổng | Server không hỗ trợ StartTLS, client không bắt buộc nâng cấp, pooling sai |
+| Typical URL | `ldaps://ldap.stage.example.org:636` | `ldap://ldap.stage.example.org:389` |
+| When does TLS begin? | Immediately when the client opens the connection | After the client sends a StartTLS request and the server accepts the upgrade |
+| When may passwords be sent? | After TLS handshake and server verification succeed | **Only after StartTLS completes and server verification succeeds** |
+| CLI testing | `openssl s_client -connect ...`, `ldapwhoami -H ldaps://...` | `openssl s_client -starttls ldap ...`, `ldapwhoami -ZZ -H ldap://...` |
+| Typical misconfigurations | Trust chain, SAN, or wrong port | Server lacks StartTLS support, client does not require upgrade, bad pooling |
 
-**LDAPS và StartTLS đều có thể đáp ứng yêu cầu mã hóa kết nối** nếu được cấu hình và xác minh đúng. Sự khác biệt là vị trí bước nâng cấp TLS trong giao thức. Không có cơ sở coi `ldap://...:389` là kết nối bảo mật nếu client chưa yêu cầu và hoàn tất StartTLS.
+**Both LDAPS and StartTLS can satisfy connection encryption requirements** when properly configured and verified. The difference lies in where the TLS upgrade occurs in the protocol. There is no basis to consider `ldap://...:389` a secure connection if the client has not requested and completed StartTLS.
 
-Trong phạm vi bài, chọn **một phương án chính** giống production rồi kiểm thử kỹ phương án đó; nếu ứng dụng hỗ trợ cả hai, chạy bộ ca kiểm thử tương ứng cho từng phương án.
+Within this lesson, pick **one primary approach** matching production and test it thoroughly; if the application supports both, run the corresponding test suite for each.
 
-## 4. Chuẩn bị trước khi chạy lệnh
+## 4. Preparation Before Running Commands
 
-### 4.1. Thông số thử nghiệm
+### 4.1. Test Parameters
 
-Giả sử hệ thống staging dùng:
+Suppose the staging environment uses:
 
 ~~~text
 LDAP_HOST:      ldap.stage.example.org
@@ -79,23 +79,23 @@ TEST_USER:      uid=ldap-tls-test,ou=people,dc=example,dc=org
 TRUSTED_CA:     ./certs/staging-ca.pem
 ~~~
 
-Tệp `staging-ca.pem` cần chứa CA tin cậy để xác minh certificate chain phục vụ LDAP staging. CA này phải được người quản trị PKI phê duyệt và phân phối qua kênh tin cậy, **không lấy một certificate bất kỳ từ kết nối chưa xác minh rồi lập tức tin cậy nó**.
+The file `staging-ca.pem` should contain the trusted CA used to verify the staging LDAP certificate chain. This CA must be approved by PKI administrators and distributed through a trusted channel—**never grab an arbitrary certificate from an unverified connection and immediately trust it**.
 
-Chuẩn bị thêm: OpenSSL, công cụ OpenLDAP (ví dụ `ldapwhoami`, `ldapsearch`), `keytool` của JDK và quyền xem log server/proxy ở staging. Lệnh bên dưới dùng cú pháp shell POSIX; trên Windows có thể chạy trong môi trường Linux container/WSL hoặc điều chỉnh đúng cú pháp terminal, công cụ và đường dẫn.
+Additional prerequisites: OpenSSL, OpenLDAP tools (e.g., `ldapwhoami`, `ldapsearch`), JDK `keytool`, and permission to view staging server/proxy logs. Commands below use POSIX shell syntax; on Windows, run inside a Linux container/WSL or adapt terminal syntax, tools, and paths accordingly.
 
-### 4.2. Điều kiện bắt buộc để test có giá trị
+### 4.2. Mandatory Conditions for Meaningful Tests
 
-- Dùng **hostname mà ứng dụng sẽ kết nối**, không thay bằng IP trừ khi chứng chỉ có IP SAN và ứng dụng thực sự dùng IP.
-- Client có đường mạng thực tế tới các LDAP endpoint và các lớp firewall/proxy tương đương production.
-- Đồng hồ của client và server được đồng bộ; sai lệch thời gian có thể làm chứng chỉ “chưa hiệu lực” hoặc “hết hạn”.
-- Tài khoản test có secret riêng được quản lý trong vault/secret manager; không ghi mật khẩu vào command line, repository, log hoặc URL.
-- Có kết quả kỳ vọng cho từng ca và quyền quan sát server để phân biệt lỗi TLS với lỗi LDAP bind/ACL.
+- Use **the hostname the application will connect to**, never substitute an IP unless the certificate has an IP SAN and the application actually uses the IP.
+- The client has real network reachability to the LDAP endpoints and firewall/proxy layers mirroring production.
+- Client and server clocks are synchronized; clock skew can make certificates appear “not yet valid” or “expired.”
+- The test account has its own secret managed in a vault/secret manager; never put passwords on command lines, in repositories, logs, or URLs.
+- Expected outcomes are defined for every case, with server observability available to distinguish TLS errors from LDAP bind/ACL errors.
 
-## 5. Kiểm thử handshake và certificate bằng OpenSSL
+## 5. Testing Handshake and Certificates with OpenSSL
 
-### 5.1. LDAPS: xác minh CA và hostname
+### 5.1. LDAPS: Verifying CA and Hostname
 
-Trên máy test có OpenSSL, chạy:
+On a test machine with OpenSSL, run:
 
 ~~~bash
 openssl s_client \
@@ -107,24 +107,24 @@ openssl s_client \
   -showcerts < /dev/null
 ~~~
 
-Các tùy chọn có ý nghĩa:
+Option meanings:
 
-| Tùy chọn | Kiểm tra điều gì? |
+| Option | What It Checks |
 |---|---|
-| `-connect` | Mở kết nối tới hostname/cổng LDAP staging |
-| `-servername` | Gửi SNI (nếu endpoint hỗ trợ hoặc yêu cầu) |
-| `-CAfile` | Dùng CA tin cậy do đội PKI cung cấp |
-| `-verify_hostname` | Kiểm tra danh tính tên máy chủ trong chứng chỉ |
-| `-verify_return_error` | Kết thúc thất bại nếu quá trình xác minh chứng chỉ có lỗi |
-| `-showcerts` | Hiển thị certificate chain để chẩn đoán |
+| `-connect` | Opens connection to the staging LDAP hostname/port |
+| `-servername` | Sends SNI (if supported or required by endpoint) |
+| `-CAfile` | Uses the trusted CA supplied by the PKI team |
+| `-verify_hostname` | Checks hostname identity inside the certificate |
+| `-verify_return_error` | Fails with an error if certificate verification fails |
+| `-showcerts` | Prints the certificate chain for diagnostics |
 
-**Kết quả mong đợi:** bắt tay thành công với thuật toán và phiên bản TLS được chính sách cho phép; chứng chỉ còn hiệu lực; chuỗi ký được xác minh bằng CA đã định; tên `ldap.stage.example.org` khớp SAN; đầu ra có chỉ báo xác minh thành công (chẳng hạn `Verify return code: 0 (ok)`). Không chỉ dựa vào việc có socket TCP mở hoặc OpenSSL in ra một certificate.
+**Expected outcome:** handshake succeeds with a policy-approved cipher and TLS version; certificate is within validity dates; signature chain verifies against the specified CA; `ldap.stage.example.org` matches the SAN; output includes a verification success indicator (such as `Verify return code: 0 (ok)`). Never rely merely on a TCP socket opening or OpenSSL printing a certificate.
 
-Nếu TLS đi qua load balancer, cần kiểm tra cả đường đi trực tiếp đến từng node theo thiết kế và tên máy chủ mà client thực sự dùng. Không bỏ qua kiểm tra hostname chỉ để có kết quả “pass”.
+If TLS goes through a load balancer, also test direct paths to individual nodes per design as well as the hostname the client actually uses. Never skip hostname verification just to get a “pass.”
 
-### 5.2. StartTLS: kiểm tra nâng cấp giao thức
+### 5.2. StartTLS: Testing the Protocol Upgrade
 
-Với endpoint cho phép StartTLS:
+For an endpoint allowing StartTLS:
 
 ~~~bash
 openssl s_client \
@@ -137,28 +137,28 @@ openssl s_client \
   -showcerts < /dev/null
 ~~~
 
-Tùy chọn `-starttls ldap` yêu cầu OpenSSL thực hiện phần trao đổi StartTLS của LDAP trước khi bắt tay TLS. Kết quả thành công chứng tỏ endpoint **hỗ trợ nâng cấp** và certificate đã được xác minh theo các tùy chọn trên.
+`-starttls ldap` instructs OpenSSL to perform the LDAP StartTLS exchange before the TLS handshake. Success demonstrates that the endpoint **supports the upgrade** and the certificate passed verification under the options above.
 
-Tuy nhiên, một kiểm tra OpenSSL thành công **chưa xác minh Spring LDAP thực sự yêu cầu StartTLS**. Cần kiểm thử trong chính ứng dụng Java với `ContextSource`/JNDI và chiến lược StartTLS được cấu hình; không suy từ URL `ldap://` rằng mọi bind phía ứng dụng đã dùng TLS.
+However, a passing OpenSSL check **does not verify that Spring LDAP actually requires StartTLS**. Test inside the Java application itself with the configured `ContextSource`/JNDI and StartTLS strategy; never infer from an `ldap://` URL that application binds use TLS.
 
-### 5.3. Kiểm tra chứng chỉ và phiên bản TLS
+### 5.3. Checking Certificate and TLS Version
 
-Khi gặp lỗi, xác minh:
+When encountering errors, verify:
 
-1. **SAN/hostname:** giá trị DNS hoặc IP thực tế mà client dùng có trong SAN hợp lệ hay không.
-2. **Certificate chain:** server/proxy có gửi đủ intermediate certificates cần thiết hay không và CA root có trong truststore của client.
-3. **Validity:** `Not Before` và `Not After` có phù hợp thời điểm kiểm thử.
-4. **Key usage/EKU:** chứng chỉ được cấp đúng mục đích cho TLS server.
-5. **TLS protocol/cipher:** phiên bản được đàm phán nằm trong danh sách được policy cho phép (thông thường ưu tiên TLS 1.2/1.3 theo chính sách tổ chức và khả năng server/client).
-6. **TLS ở mọi node:** những node cùng DNS/LB có cùng chính sách xác minh và chuỗi chứng chỉ hợp lệ.
+1. **SAN/hostname:** whether the actual DNS name or IP used by the client appears in a valid SAN.
+2. **Certificate chain:** whether the server/proxy sends all required intermediate certificates and the root CA is in the client’s truststore.
+3. **Validity:** whether `Not Before` and `Not After` match the test timestamp.
+4. **Key usage/EKU:** whether the certificate was issued with proper TLS server purpose.
+5. **TLS protocol/cipher:** whether the negotiated version is in the policy-approved list (typically preferring TLS 1.2/1.3 per organizational policy and server/client support).
+6. **TLS across all nodes:** whether nodes behind the same DNS/LB share the same verification policy and valid certificate chains.
 
-Không sửa một lỗi handshake bằng cách tắt xác minh CA, tắt hostname verification hoặc cho phép cipher/protocol đã bị cấm. Khi thử nghiệm failover, chỉ dùng những nút/địa chỉ mà đội vận hành đã cấp quyền kiểm tra.
+Never fix a handshake error by disabling CA verification, disabling hostname verification, or enabling prohibited ciphers/protocols. When testing failover, only use nodes/addresses authorized for testing by operations.
 
-## 6. Kiểm thử bind và search **sau** khi TLS thành công
+## 6. Testing Bind and Search **After** TLS Succeeds
 
-OpenSSL kiểm tra kết nối TLS, nhưng ứng dụng cần thêm bằng chứng rằng **LDAP bind và search** hoạt động đúng trên kênh đã bảo vệ.
+OpenSSL verifies the TLS connection, but the application also needs proof that **LDAP bind and search** function properly over the protected channel.
 
-### 6.1. LDAPS với `ldapwhoami`
+### 6.1. LDAPS with `ldapwhoami`
 
 ~~~bash
 LDAPTLS_CACERT=./certs/staging-ca.pem \
@@ -168,15 +168,15 @@ ldapwhoami -x \
   -W
 ~~~
 
-Ý nghĩa: `-x` dùng simple bind, `-H` chỉ endpoint LDAPS, `-D` là DN tài khoản dịch vụ và `-W` **nhập mật khẩu tương tác** thay vì để trên dòng lệnh. Với cấu hình CA hợp lệ, thành công thường trả về danh tính đã bind:
+Meaning: `-x` uses simple bind, `-H` targets the LDAPS endpoint, `-D` is the service account DN, and `-W` **prompts interactively for the password** instead of exposing it on the command line. With a valid CA config, success typically returns the bound identity:
 
 ~~~text
 dn:cn=svc-ldap-test,ou=system,dc=example,dc=org
 ~~~
 
-Biến `LDAPTLS_CACERT` là cấu hình dành cho **OpenLDAP command-line client**; nó không tự trở thành truststore của Java. Các client LDAP khác có thể dùng cách cấu hình trust riêng.
+`LDAPTLS_CACERT` is a setting for **OpenLDAP command-line clients**; it does not automatically become Java’s truststore. Other LDAP clients may use their own trust configurations.
 
-### 6.2. StartTLS bắt buộc với `-ZZ`
+### 6.2. Mandatory StartTLS with `-ZZ`
 
 ~~~bash
 LDAPTLS_CACERT=./certs/staging-ca.pem \
@@ -186,11 +186,11 @@ ldapwhoami -x -ZZ \
   -W
 ~~~
 
-`-ZZ` trong bộ công cụ OpenLDAP **yêu cầu StartTLS thành công** trước các thao tác tiếp theo; nếu server không hỗ trợ hoặc đàm phán TLS thất bại, lệnh phải thất bại. Tránh dùng tùy chọn StartTLS không bắt buộc rồi cho phép tiếp tục đăng nhập không mã hóa.
+`-ZZ` in OpenLDAP tools **requires StartTLS to succeed** before subsequent operations; if the server lacks support or TLS negotiation fails, the command must fail. Avoid optional StartTLS flags that permit continuing with an unencrypted login.
 
-**Tiêu chí đạt:** LDAP không nhận credential từ ứng dụng qua kênh plaintext. Nếu StartTLS không thể kích hoạt, luồng phải **fail closed** và không tiếp tục simple bind trên kết nối không được bảo vệ.
+**Pass criterion:** LDAP never receives credentials from the application over a plaintext channel. If StartTLS cannot be activated, the flow must **fail closed** and never continue with simple bind over an unprotected connection.
 
-### 6.3. Kiểm tra quyền search
+### 6.3. Checking Search Permissions
 
 ~~~bash
 LDAPTLS_CACERT=./certs/staging-ca.pem \
@@ -204,7 +204,7 @@ ldapsearch -x \
   uid cn
 ~~~
 
-Trong directory staging giả định, kết quả dự kiến:
+In the hypothetical staging directory, expected output:
 
 ~~~ldif
 dn: uid=ldap-tls-test,ou=people,dc=example,dc=org
@@ -212,15 +212,15 @@ uid: ldap-tls-test
 cn: LDAP TLS Test
 ~~~
 
-Kết quả này cho biết **tài khoản dịch vụ** có thể tìm/đọc entry test sau khi kết nối LDAPS thành công. Nó không chứng minh mật khẩu của người dùng cuối hợp lệ; muốn kiểm thử authentication cần thêm **user bind** bằng tài khoản test, trên kênh TLS và với mật khẩu được cấp riêng.
+This result shows **the service account** can find/read the test entry after LDAPS succeeds. It does not prove an end user’s password is valid; testing user authentication requires an additional **user bind** using a test account, over TLS, with a separately provisioned password.
 
-Nếu bind thành công nhưng search trả rỗng hoặc lỗi, cần phân biệt search base/scope/filter, schema, ACL và dữ liệu thực. Đừng coi tất cả lỗi là “TLS lỗi”. Với username từ request, dùng `LdapQueryBuilder` hoặc filter builder an toàn trong Spring LDAP; các filter literal trong ví dụ CLI chỉ dành cho dữ liệu thử nghiệm cố định.
+If bind succeeds yet search returns empty or errors, distinguish among search base/scope/filter, schema, ACLs, and actual data. Never treat every failure as a “TLS error.” For request-supplied usernames, use `LdapQueryBuilder` or a safe filter builder in Spring LDAP; literal filters in CLI examples are only for fixed test data.
 
-## 7. Cấu hình Spring Boot/Spring LDAP cho kiểm thử LDAPS
+## 7. Configuring Spring Boot/Spring LDAP for LDAPS Testing
 
-### 7.1. Sử dụng `spring.ldap`
+### 7.1. Using `spring.ldap`
 
-Với ứng dụng Spring Boot đã cài Spring LDAP, một ví dụ `application-staging.yml`:
+For a Spring Boot application with Spring LDAP installed, an example `application-staging.yml`:
 
 ~~~yaml
 spring:
@@ -231,9 +231,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các giá trị được lấy từ **biến môi trường hoặc secret manager**. Ví dụ `LDAP_URL=ldaps://ldap.stage.example.org:636` và bind DN là `cn=svc-ldap-test,ou=system,dc=example,dc=org`. Spring LDAP dùng `ContextSource` để tạo kết nối; `LdapTemplate` sử dụng context đó để search/lookup.
+Values are pulled from **environment variables or a secret manager**. For example, `LDAP_URL=ldaps://ldap.stage.example.org:636` and bind DN `cn=svc-ldap-test,ou=system,dc=example,dc=org`. Spring LDAP uses `ContextSource` to create connections; `LdapTemplate` uses that context for searches/lookups.
 
-Với **LDAPS**, JVM dùng cấu hình tin cậy TLS của JSSE, chẳng hạn truststore được chỉ định bằng system property khi chạy ứng dụng:
+With **LDAPS**, the JVM uses JSSE TLS trust settings, such as a truststore specified via system property when launching the app:
 
 ~~~bash
 java \
@@ -242,11 +242,11 @@ java \
   -jar app.jar
 ~~~
 
-Mật khẩu của truststore (nếu cần) phải được cấp bằng cơ chế secret/runtime an toàn và không hardcode trong tài liệu hoặc script dùng chung. Truststore cần được chuẩn bị và quản lý qua quy trình PKI. Không đặt `javax.net.ssl.trustStore` trỏ thẳng đến certificate chain tải từ một host chưa xác minh chỉ để vượt qua handshake.
+The truststore password (if needed) must be supplied via a secure secret/runtime mechanism and never hardcoded in docs or shared scripts. Truststores should be prepared and managed through PKI processes. Never point `javax.net.ssl.trustStore` directly at a certificate chain downloaded from an unverified host just to get past the handshake.
 
-### 7.2. Import CA vào truststore có kiểm soát
+### 7.2. Importing the CA into a Controlled Truststore
 
-Trong quy trình thiết lập được đội PKI phê duyệt, có thể tạo hoặc cập nhật truststore test bằng JDK `keytool`:
+Within a PKI-approved setup procedure, create or update a test truststore using JDK `keytool`:
 
 ~~~bash
 keytool -importcert \
@@ -256,7 +256,7 @@ keytool -importcert \
   -storetype PKCS12
 ~~~
 
-Lệnh có thể hỏi mật khẩu truststore qua prompt. Sau khi import, kiểm tra alias, subject, issuer và fingerprint với dữ liệu CA đáng tin đã nhận **qua kênh quản trị PKI**:
+The command may prompt for the truststore password. After importing, verify alias, subject, issuer, and fingerprint against the trusted CA info received **through the PKI administrative channel**:
 
 ~~~bash
 keytool -list -v \
@@ -265,13 +265,13 @@ keytool -list -v \
   -alias ldap-staging-ca
 ~~~
 
-Nên tin cậy CA thích hợp thay vì tùy tiện thêm từng chứng chỉ server rồi bỏ quên quy trình đổi chứng chỉ. Tùy chính sách, tổ chức có thể quản lý trust anchor qua JVM truststore, container image, runtime secret, SSL bundle hoặc cơ chế triển khai riêng.
+Trust the appropriate CA rather than arbitrarily adding individual server certificates and neglecting certificate rotation procedures. Depending on policy, organizations may manage trust anchors via JVM truststores, container images, runtime secrets, SSL bundles, or dedicated deployment mechanisms.
 
-**Quan trọng:** thành công ở `ldapwhoami` không bảo đảm thành công ở Java, vì bộ công cụ OpenLDAP và JVM có thể dùng **hai kho CA khác nhau**. Ngược lại, Java tin CA cũng không chứng minh ứng dụng đang gọi đúng hostname. Phải chạy kiểm thử ở cả lớp CLI và chính ứng dụng.
+**Important:** success in `ldapwhoami` does not guarantee success in Java, because OpenLDAP tools and the JVM can use **two different CA stores**. Conversely, Java trusting the CA does not prove the application calls the right hostname. Run tests at both the CLI layer and inside the application itself.
 
-### 7.3. Kiểm thử truy vấn qua `LdapTemplate`
+### 7.3. Testing Queries via `LdapTemplate`
 
-Đoạn service sau cho phép chạy smoke test tìm entry dự kiến; nó không xử lý đăng nhập hay cấp quyền HTTP:
+The service snippet below runs a smoke test searching for the expected entry; it does not handle login or HTTP authorization:
 
 ~~~java
 import java.util.List;
@@ -308,11 +308,11 @@ public class LdapTlsProbe {
 }
 ~~~
 
-Khi `spring.ldap.base=dc=example,dc=org`, `base("ou=people")` tìm dưới `ou=people,dc=example,dc=org`. Kết quả mong đợi là **đúng một** `uid=ldap-tls-test` trong dữ liệu staging. Query phải thất bại về kết nối hoặc ném lỗi tương ứng nếu TLS bị từ chối; không nên dùng một handler “bắt mọi lỗi rồi trả danh sách rỗng” để che mất `SSLHandshakeException`.
+When `spring.ldap.base=dc=example,dc=org`, `base("ou=people")` searches under `ou=people,dc=example,dc=org`. Expected result is **exactly one** `uid=ldap-tls-test` in staging data. The query must fail with a connection error or throw the corresponding exception if TLS is rejected; never use a “catch all errors and return an empty list” handler that hides `SSLHandshakeException`.
 
-### 7.4. Kiểm thử tích hợp bằng JUnit
+### 7.4. Integration Testing with JUnit
 
-Một integration test với JUnit 5 có thể chạy khi pipeline cung cấp endpoint và chứng chỉ staging đã phê duyệt:
+A JUnit 5 integration test can run when the pipeline provides the approved staging endpoint and certificate:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -341,101 +341,101 @@ class LdapTlsIntegrationTest {
 }
 ~~~
 
-**Phạm vi khẳng định:** test này xác minh Spring LDAP có thể dùng connection đã cấu hình để search và nhận đúng dữ liệu. Nó **không tự xác minh** toàn bộ tính an toàn nếu môi trường đã vô tình tắt kiểm tra certificate/hostname; vì vậy cần thêm các **negative tests** và kiểm tra cấu hình. Nếu dùng StartTLS, thiết lập `ContextSource`/JNDI với chiến lược StartTLS tương ứng và chạy lại cùng kiểu test qua đường kết nối đó.
+**Scope of assertion:** this test verifies Spring LDAP can use the configured connection to search and retrieve expected data. It **does not automatically verify** complete security if the environment accidentally disabled certificate/hostname checks; therefore, add **negative tests** and configuration inspections. If using StartTLS, configure `ContextSource`/JNDI with the corresponding StartTLS strategy and run the same style of test over that connection path.
 
-Không để test gọi LDAP production, không commit secret hoặc CA private key. Chạy bài kiểm thử mạng trên staging có phép; unit test không cần LDAP thật vẫn dùng để kiểm tra logic xây filter và xử lý kết quả.
+Never point tests at production LDAP, and never commit secrets or CA private keys. Run network tests on authorized staging environments; unit tests without real LDAP remain useful for verifying filter construction and result-handling logic.
 
-## 8. Ma trận kiểm thử tích cực và kiểm thử thất bại
+## 8. Positive and Negative Test Matrix
 
-Bộ ca kiểm thử nên ghi rõ **điều kiện**, **hành vi kỳ vọng**, **lớp cần quan sát** và **kết quả thực tế**. Những ca tạo lỗi TLS cần thực hiện trên endpoint/giả lập có quyền kiểm soát; không chủ ý làm hỏng chứng chỉ hoặc cổng của production.
+The test suite should clearly state **conditions**, **expected behavior**, **layer to observe**, and **actual result**. Cases generating TLS errors should run against controlled endpoints/simulators; never intentionally break production certificates or ports.
 
-| Kịch bản | Kết quả cần thấy | Chú ý |
+| Scenario | Expected Outcome | Notes |
 |---|---|---|
-| CA đúng, hostname khớp SAN, cert hợp lệ | Handshake pass; service bind/search pass | Positive baseline |
-| Client không tin CA của server | Handshake thất bại; không gửi bind password | Kiểm tra JVM và CLI riêng |
-| Dùng hostname không có trong SAN | Hostname verification thất bại | Không tắt verify để “pass” |
-| Server gửi thiếu intermediate cần thiết | Chain verification thất bại nếu client không xây được đường tin cậy | Đánh giá chain server/LB |
-| Chứng chỉ hết hạn hoặc chưa hiệu lực | TLS bị từ chối theo chính sách xác minh | Dùng cert test được cấp cho ca âm |
-| Server/proxy không hỗ trợ StartTLS | Lệnh `-ZZ` và Java StartTLS path thất bại | Không fallback sang simple bind plaintext |
-| Cổng LDAPS không mở | TCP connection fail/timeout; không được ghi là sai mật khẩu | Kiểm tra DNS/firewall/LB |
-| Protocol/cipher không giao nhau | Handshake fail, có lỗi negotiation | Không hạ chuẩn bảo mật ngoài chính sách |
-| User bind với mật khẩu sai sau TLS hợp lệ | TLS pass; LDAP báo lỗi xác thực | Không nhầm với lỗi SSL |
-| Service account thiếu quyền search | TLS và service bind có thể pass; search lỗi/không thấy entry | Phân biệt ACL/schema/base |
-| Một node trong cụm có chứng chỉ sai | Đường qua node đó phải fail; phát hiện node không đồng nhất | Kiểm tra từng đường failover |
-| Cert được thay/CA rotation có kiểm soát | Các node/client tin chuỗi mới theo kế hoạch; không mất kết nối ngoài mục tiêu | Kết nối cũ/pool cần được quan sát |
-| Server bật yêu cầu client certificate (nếu dùng mTLS) | Chỉ client có identity hợp lệ mới kết nối | Cần keystore client riêng truststore |
+| Valid CA, hostname matches SAN, valid cert | Handshake passes; service bind/search pass | Positive baseline |
+| Client does not trust server CA | Handshake fails; no bind password sent | Test JVM and CLI separately |
+| Hostname used is absent from SAN | Hostname verification fails | Never disable verify to “pass” |
+| Server omits required intermediate | Chain validation fails if client cannot build trust path | Evaluate server/LB chain |
+| Certificate expired or not yet valid | TLS rejected per validation policy | Use test cert issued for negative case |
+| Server/proxy lacks StartTLS support | `-ZZ` command and Java StartTLS path fail | No fallback to plaintext simple bind |
+| LDAPS port closed | TCP connection fails/times out; must not report wrong password | Check DNS/firewall/LB |
+| No protocol/cipher overlap | Handshake fails with negotiation error | Never weaken security below policy |
+| User bind with wrong password after valid TLS | TLS passes; LDAP reports authentication error | Do not confuse with SSL error |
+| Service account lacks search permission | TLS and service bind may pass; search errors/sees no entry | Distinguish ACL/schema/base |
+| One node in cluster has bad cert | Path via that node must fail; detects inconsistent node | Test each failover path |
+| Controlled cert replacement / CA rotation | Nodes/clients trust new chain per plan; no unintended outage | Monitor existing connections/pools |
+| Server requires client certificate (if mTLS) | Only clients with valid identity connect | Requires client keystore separate from truststore |
 
-### 8.1. Thực hiện negative tests đúng cách
+### 8.1. Running Negative Tests Properly
 
-Với các trường hợp như CA không tin, SAN sai, cert hết hạn, hãy dùng một **LDAP test endpoint hoặc TLS proxy** được dựng riêng trong staging để mô phỏng. Các bước:
+For cases like untrusted CA, wrong SAN, or expired cert, use a dedicated **LDAP test endpoint or TLS proxy** stood up in staging to simulate them. Steps:
 
-1. Chạy test positive với endpoint hợp lệ để có baseline.
-2. Thay **một yếu tố** của endpoint/CA ở môi trường cô lập: certificate hoặc hostname được thiết kế cố ý không hợp lệ.
-3. Khởi động **JVM mới** với truststore và cấu hình tương ứng để tránh hiệu ứng cache `SSLContext`/connection pool từ lần trước.
-4. Xác minh handshake thất bại trước LDAP bind, log nêu loại lỗi TLS và **không phát sinh phiên LDAP được xác thực**.
-5. Khôi phục cấu hình positive và chạy lại smoke test.
+1. Run the positive test against a valid endpoint to establish a baseline.
+2. Change **one factor** of the endpoint/CA in an isolated environment: an intentionally invalid certificate or hostname.
+3. Launch a **fresh JVM** with the corresponding truststore and configuration to avoid cached `SSLContext`/connection pool effects from previous runs.
+4. Confirm the handshake fails before LDAP bind, logs state the TLS error type, and **no authenticated LDAP session is created**.
+5. Restore the positive configuration and re-run the smoke test.
 
-Nếu server gửi cert không hợp lệ mà ứng dụng vẫn kết nối/bind được, đó là dấu hiệu **kiểm tra certificate hoặc hostname đang bị vô hiệu hóa**; cần chặn triển khai và điều tra.
+If the server sends an invalid cert yet the application still connects/binds, that signals **certificate or hostname checks are disabled**; block deployment and investigate.
 
-### 8.2. Kiểm thử không hạ cấp sang plaintext
+### 8.2. Testing No Downgrade to Plaintext
 
-Với StartTLS, thiết kế phải yêu cầu TLS rõ ràng. Khi endpoint không chấp nhận StartTLS:
+With StartTLS, the design must explicitly require TLS. When the endpoint rejects StartTLS:
 
-- Không tự chuyển qua `ldap://` và tiếp tục simple bind bằng mật khẩu.
-- Không bỏ qua lỗi StartTLS để thử LDAP bind tiếp trên kết nối cũ.
-- Không sử dụng `LDAPTLS_REQCERT=never` trong OpenLDAP hoặc trust manager “accept all” trong Java để buộc test thành công.
-- Xác minh ứng dụng ghi lại lỗi kết nối bảo mật (đủ chi tiết để vận hành) và trả phản hồi ngoài không lộ credential.
+- Never switch to `ldap://` and continue simple bind with a password.
+- Never ignore StartTLS errors to attempt LDAP bind on the plain connection.
+- Never use `LDAPTLS_REQCERT=never` in OpenLDAP or an “accept all” trust manager in Java to force tests to pass.
+- Verify the application logs the secure connection error (with enough detail for operations) and returns an external response without exposing credentials.
 
-Với LDAPS, khi cổng 636 lỗi không nên âm thầm thử cổng 389 không mã hóa. Nếu tồn tại cấu hình failover, mọi endpoint hợp lệ phải đáp ứng cùng yêu cầu TLS.
+With LDAPS, when port 636 fails, never silently retry unencrypted port 389. If failover configuration exists, every valid endpoint must satisfy the same TLS requirements.
 
-## 9. Pooling, failover và thay chứng chỉ
+## 9. Pooling, Failover, and Certificate Rotation
 
-### 9.1. Pooling có thể che lỗi
+### 9.1. Pooling Can Mask Errors
 
-Khi ứng dụng dùng JNDI/Spring LDAP pooling, một số request có thể tái sử dụng kết nối đã bắt tay TLS trước đó; đổi chứng chỉ ở server không nhất thiết gây handshake ngay cho kết nối cũ. Vì vậy:
+When an application uses JNDI/Spring LDAP pooling, some requests may reuse connections that completed their TLS handshake earlier; rotating a server certificate does not immediately trigger a handshake on existing connections. Therefore:
 
-- Kiểm thử **kết nối mới** sau khi đổi certificate hoặc CA.
-- Kiểm thử kết nối **tái sử dụng**, reconnect sau idle timeout và khi pool bị đóng.
-- Cấu hình pool tôn trọng danh tính của service account/user bind; không trộn context đã bind bằng người dùng vào pool tài khoản dịch vụ.
-- Nếu dùng StartTLS, xác nhận cơ chế pooling hỗ trợ đúng chiến lược nâng cấp; không suy rằng mọi kiểu JNDI pooling đều tương thích.
+- Test **fresh connections** after rotating certificates or CAs.
+- Test **reused** connections, reconnects after idle timeout, and behavior when pools close.
+- Configure pools to respect service account / user bind identity; never mix user-bound contexts into a service account pool.
+- When using StartTLS, confirm the pooling mechanism properly supports the upgrade strategy; never assume all JNDI pooling modes are compatible.
 
-### 9.2. Failover nhiều node
+### 9.2. Multi-Node Failover
 
-Ở hệ thống nhiều nút, từng node cần:
+In a multi-node setup, each node must:
 
-1. Trình certificate chain hợp lệ với hostname thực tế hoặc hostname mà client kết nối qua LB.
-2. Hỗ trợ các TLS version/cipher được yêu cầu.
-3. Có cấu hình LDAP bind/search/ACL đủ nhất quán để request không thất bại bất thường khi đổi node.
-4. Được giám sát khi handshake lỗi sau rollout chứng chỉ.
+1. Present a valid certificate chain for its actual hostname or the hostname clients connect to through the LB.
+2. Support all required TLS versions/ciphers.
+3. Have consistent LDAP bind/search/ACL configurations so requests do not fail unexpectedly upon node failover.
+4. Be monitored for handshake failures after certificate rollouts.
 
-Một vòng kiểm thử nên bao gồm **khởi tạo kết nối mới lần lượt tới từng endpoint được duyệt**, thử mất một node và quan sát failover theo cấu hình. Nếu không thể ép test đi qua từng node do LB, cần phối hợp với đội vận hành hoặc dựa vào log/telemetry trên các node để xác minh, không tự suy từ một request thành công.
+A test pass should include **initiating fresh connections sequentially to each approved endpoint**, simulating loss of one node, and observing failover per configuration. If the LB prevents forcing traffic to individual nodes, coordinate with operations or inspect node logs/telemetry to verify rather than inferring from a single successful request.
 
-### 9.3. Rotation certificate
+### 9.3. Certificate Rotation
 
-Quy trình đổi chứng chỉ nên có giai đoạn chuẩn bị trust anchor mới, triển khai cert server, kiểm tra mọi node, refresh/khởi động lại kết nối mới khi cần và chỉ loại bỏ CA cũ khi toàn bộ client đã chuyển đổi. Phải thử cả **kết nối mới sau rotation** lẫn **kết nối đang tồn tại** theo yêu cầu thời gian gián đoạn.
+A certificate rotation process should include a phase for preparing the new trust anchor, deploying server certificates, testing every node, refreshing/restarting connections as needed, and removing the old CA only after all clients have migrated. Test both **fresh post-rotation connections** and **existing connections** against downtime tolerances.
 
-Thời gian còn lại đến khi hết hạn chứng chỉ, cảnh báo sắp hết hạn và quy trình rollback nên được thống nhất trước rollout. Không coi “TLS handshake từng thành công tháng trước” là bằng chứng sau khi CA hoặc server certificate đã thay đổi.
+Remaining time until expiration, upcoming expiration alerts, and rollback procedures should be agreed upon before rollout. Never treat “the TLS handshake passed last month” as evidence after a CA or server certificate has changed.
 
-## 10. Chẩn đoán sự cố theo từng lớp
+## 10. Layer-by-Layer Troubleshooting
 
-| Dấu hiệu | Lớp có khả năng lỗi | Cần kiểm tra |
+| Symptom | Likely Failing Layer | What to Check |
 |---|---|---|
-| `UnknownHostException` hoặc DNS không phân giải | DNS | Tên miền, bản ghi, môi trường DNS |
-| `Connection refused`, `Connect timed out` | Mạng / cổng / LB | Firewall, route, port, backend node |
-| `PKIX path building failed` | Trust/certificate chain Java | JVM truststore, CA, intermediate cert |
-| `No subject alternative DNS name matching ...` | Hostname verification | SAN và hostname trong URL |
-| `certificate expired` / `not yet valid` | Thời hạn chứng chỉ hoặc clock | NotBefore/NotAfter, NTP |
-| `SSLHandshakeException` do protocol/cipher | TLS negotiation | Phiên bản TLS, cipher, JDK/server policy |
-| StartTLS extension bị từ chối | LDAP protocol / StartTLS | Server có hỗ trợ, ACL, proxy và cách cấu hình client |
-| `invalidCredentials (49)` sau handshake pass | LDAP authentication | Service DN/password hoặc user credential theo ngữ cảnh |
-| `insufficientAccessRights (50)` | LDAP ACL | Quyền search/read theo bind DN |
-| `noSuchObject (32)` | LDAP directory/search | Base DN và vị trí entry |
+| `UnknownHostException` or DNS resolution failure | DNS | Domain name, records, DNS environment |
+| `Connection refused`, `Connect timed out` | Network / port / LB | Firewall, routes, port, backend nodes |
+| `PKIX path building failed` | Java trust/certificate chain | JVM truststore, CA, intermediate certs |
+| `No subject alternative DNS name matching ...` | Hostname verification | SAN and hostname in URL |
+| `certificate expired` / `not yet valid` | Certificate validity or clock | NotBefore/NotAfter, NTP |
+| `SSLHandshakeException` due to protocol/cipher | TLS negotiation | TLS version, ciphers, JDK/server policy |
+| StartTLS extension rejected | LDAP protocol / StartTLS | Server support, ACLs, proxies, and client config |
+| `invalidCredentials (49)` after handshake passes | LDAP authentication | Service DN/password or user credentials per context |
+| `insufficientAccessRights (50)` | LDAP ACLs | Search/read rights for bind DN |
+| `noSuchObject (32)` | LDAP directory/search | Base DN and entry location |
 
-**Không đồng nhất “TLS OK” với “LDAP login OK”.** Một kết nối có thể bắt tay TLS thành công rồi thất bại vì sai mật khẩu hoặc thiếu quyền. Ngược lại, nếu xuất hiện lỗi certificate, đừng thông báo nguyên nhân kỹ thuật đó ra giao diện đăng nhập như một cách tiết lộ cấu trúc hạ tầng.
+**Do not equate “TLS OK” with “LDAP login OK.”** A connection can complete the TLS handshake and still fail due to a wrong password or missing permissions. Conversely, if a certificate error occurs, never expose that technical cause on a login UI in a way that leaks infrastructure details.
 
-### 10.1. Debug TLS trong JVM có kiểm soát
+### 10.1. Controlled TLS Debugging in the JVM
 
-Trong môi trường kiểm thử cô lập, có thể bật JSSE debug cho một lần chạy:
+In an isolated test environment, JSSE debug can be enabled for a single run:
 
 ~~~bash
 java \
@@ -445,94 +445,94 @@ java \
   -jar app.jar
 ~~~
 
-Nhật ký có thể cho thấy bước chọn protocol/cipher, certificate chain và lỗi verification. **Chỉ bật trong thời gian chẩn đoán cần thiết**, kiểm soát quyền xem log và tắt sau test. Không dump mật khẩu LDAP, secret của service account, token hoặc nội dung entry nhạy cảm.
+Logs can reveal protocol/cipher selection, the certificate chain, and verification errors. **Enable only during necessary diagnostics**, restrict log viewing permissions, and turn off after testing. Never dump LDAP passwords, service account secrets, tokens, or sensitive entry contents.
 
-Spring LDAP/JNDI có thể bọc lỗi bắt tay TLS trong ngoại lệ kết nối/`NamingException` hoặc ngoại lệ LDAP của Spring; khi xử lý log hãy xem **root cause** thay vì chỉ dựa vào thông báo “LDAP operation failed”.
+Spring LDAP/JNDI may wrap TLS handshake errors inside connection exceptions/`NamingException` or Spring LDAP exceptions; when analyzing logs, inspect the **root cause** rather than relying solely on a generic “LDAP operation failed” message.
 
-### 10.2. Những sai lầm thường gặp
+### 10.2. Common Mistakes
 
-1. Chỉ test `openssl s_client` rồi kết luận ứng dụng Java tin CA: **CLI và JVM có truststore khác nhau**.
-2. Kết nối TCP tới cổng 636 thành công rồi coi TLS đã pass: **chưa xác minh chứng chỉ hoặc LDAP bind**.
-3. Sử dụng IP thay hostname để “cho kết nối”, trong khi certificate chỉ có DNS SAN.
-4. Cấp trust cho certificate bất kỳ tải từ server chưa xác minh nguồn.
-5. Tắt hostname verification hoặc trust manager kiểm tra tất cả chứng chỉ là hợp lệ.
-6. Dùng `ldap://` và tin rằng vì server có cổng 636 nên kết nối cổng 389 của ứng dụng tự được bảo vệ.
-7. Chỉ test một node sau LB, bỏ qua khả năng node khác dùng certificate chain cũ.
-8. Chỉ test kết nối đang nằm trong pool, không ép tạo kết nối mới sau rotation.
-9. Thử simple bind với password trên shell command line, vô tình để lộ trong lịch sử lệnh và process list.
-10. Bắt mọi exception thành `false`, khiến lỗi TLS bị hiểu nhầm là mật khẩu sai.
+1. Testing only `openssl s_client` and concluding Java trusts the CA: **CLI and JVM have different truststores**.
+2. Seeing TCP connect to port 636 succeed and assuming TLS passed: **neither certificate nor LDAP bind has been verified**.
+3. Using an IP instead of a hostname to “make it connect” when the certificate only has a DNS SAN.
+4. Trusting an arbitrary certificate downloaded from an unverified server.
+5. Disabling hostname verification or installing a trust manager that treats all certificates as valid.
+6. Using `ldap://` and believing that because the server also listens on 636, the app’s port 389 connection is automatically protected.
+7. Testing only one node behind an LB, missing another node serving an old certificate chain.
+8. Testing only an existing pooled connection instead of forcing a fresh connection after rotation.
+9. Testing simple bind with a password on the shell command line, accidentally exposing it in shell history and process lists.
+10. Catching all exceptions and returning `false`, causing TLS errors to be mistaken for wrong passwords.
 
-## 11. Checklist nghiệm thu và báo cáo kết quả
+## 11. Acceptance Checklist and Test Report
 
-Đây là checklist có thể áp dụng cho một lần kiểm thử staging/pre-production:
+Here is a checklist applicable to a staging/pre-production test run:
 
-| Hạng mục | Bằng chứng cần lưu | Tiêu chí PASS |
+| Item | Evidence to Record | PASS Criterion |
 |---|---|---|
-| Endpoint và mạng | Hostname, port, tuyến DNS/LB đã kiểm tra | Mọi đường kết nối trong phạm vi hoạt động |
-| Certificate và chain | Subject/SAN, issuer, fingerprint, validity, chain | Khớp hostname, không hết hạn, CA đáng tin |
-| Protocol/cipher | TLS version/cipher đã negotiate | Thuộc chính sách được phê duyệt |
-| OpenSSL LDAPS/StartTLS | Kết quả lệnh có certificate verification | Handshake hợp lệ theo kiểu kết nối được dùng |
-| LDAP bind | `ldapwhoami` với tài khoản test | Bind sau TLS pass; sai mật khẩu bị từ chối |
-| LDAP search | `ldapsearch` hoặc `LdapTemplate` | Trả entry test đúng vùng và ACL |
-| Java truststore | Cấu hình JVM và integration test | Spring LDAP thực sự kết nối và search thành công |
-| Negative tests | Ca CA/SAN/expiry/StartTLS fail | Không bind plaintext, không tắt verify |
-| Failover/pooling | Log các node, reconnect/new handshake | Không bỏ qua node lỗi; hoạt động theo chính sách |
-| Secret/log | Log đã rà soát, cấu hình secret | Không ghi credential/hash, log có mã lỗi phù hợp |
-| Rollback/rotation | Kịch bản và kết quả diễn tập | Có thể đổi/khôi phục cert an toàn |
+| Endpoint and network | Hostname, port, DNS/LB routes tested | All in-scope connection paths work |
+| Certificate and chain | Subject/SAN, issuer, fingerprint, validity, chain | Matches hostname, not expired, trusted CA |
+| Protocol/cipher | Negotiated TLS version/cipher | Complies with approved policy |
+| OpenSSL LDAPS/StartTLS | Command output with certificate verification | Valid handshake for the connection mode used |
+| LDAP bind | `ldapwhoami` with test account | Bind passes after TLS; wrong password rejected |
+| LDAP search | `ldapsearch` or `LdapTemplate` | Returns test entry in expected scope and ACLs |
+| Java truststore | JVM config and integration test | Spring LDAP genuinely connects and searches |
+| Negative tests | CA/SAN/expiry/StartTLS fail cases | No plaintext bind, no disabled verification |
+| Failover/pooling | Node logs, reconnect/fresh handshake | No bypassing faulty nodes; aligns with policy |
+| Secrets/logs | Reviewed logs, secret config | No credentials/hashes logged; appropriate error codes |
+| Rollback/rotation | Runbook scenario and drill results | Can safely rotate/restore certificates |
 
-Nhóm vận hành có thể lưu báo cáo ngắn theo mẫu sau. Chỉ ghi thông tin đủ để truy vết; không đưa mật khẩu hoặc nội dung entry thật vào tài liệu:
+Operations teams can store a short report using the template below. Record only enough info for traceability; never put passwords or real entry contents into the document:
 
 ~~~text
-Môi trường:          staging
-Ứng dụng/JDK:        <version>
+Environment:         staging
+App/JDK:             <version>
 Spring Boot/LDAP:    <version>
-Endpoint/kiểu TLS:   <hostname:port> / LDAPS hoặc StartTLS
-Truststore alias:    <alias được duyệt>
-Certificate issuer:  <CA được duyệt>
-Certificate SAN:     <hostname được xác minh>
-TLS phiên bản:       <version đã negotiate>
+Endpoint/TLS mode:   <hostname:port> / LDAPS or StartTLS
+Truststore alias:    <approved alias>
+Certificate issuer:  <approved CA>
+Certificate SAN:     <verified hostname>
+TLS version:         <negotiated version>
 Service bind:        PASS/FAIL
 Search test entry:   PASS/FAIL
-Negative tests:      PASS/FAIL theo từng ca
-Failover/rotation:   PASS/FAIL hoặc NOT_APPLICABLE có lý do
-Thời điểm và log ID: <timestamp, correlation ID>
-Người phê duyệt:     <đội chịu trách nhiệm>
+Negative tests:      PASS/FAIL per case
+Failover/rotation:   PASS/FAIL or NOT_APPLICABLE with reason
+Timestamp & log ID:  <timestamp, correlation ID>
+Approver:            <responsible team>
 ~~~
 
-Không có “PASS chung” nếu một ca âm quan trọng chứng minh ứng dụng vẫn chấp nhận chứng chỉ sai hoặc fallback sang plaintext. Việc chấp nhận giới hạn test phải được ghi rõ để người chịu trách nhiệm bảo mật quyết định trước khi triển khai.
+There is no “overall PASS” if a critical negative test shows the application still accepts an invalid certificate or falls back to plaintext. Any accepted test limitations must be explicitly documented for security sign-off before deployment.
 
-## 12. Bài tập và câu hỏi tự kiểm tra
+## 12. Exercises and Self-Check Questions
 
-### Bài tập thực hành
+### Hands-on Exercise
 
-Trong staging có hai node LDAP và một DNS `ldap.stage.example.org`, hãy:
+In staging with two LDAP nodes and DNS `ldap.stage.example.org`:
 
-1. Dùng OpenSSL xác minh certificate chain/SAN cho LDAPS và kiểm tra cả hai node theo phương án được cho phép.
-2. Bind tài khoản dịch vụ bằng `ldapwhoami`, sau đó tìm `uid=ldap-tls-test` bằng `ldapsearch`.
-3. Chạy integration test Spring Boot dùng chính truststore JVM của ứng dụng.
-4. Dựng một endpoint test cố ý dùng CA không tin cậy, xác minh JVM **từ chối** và không gửi bind password.
-5. Nếu có StartTLS, kiểm thử `ldapwhoami -ZZ` và chặn mọi đường fallback plaintext.
-6. Mô phỏng rotation trên staging rồi kiểm thử kết nối mới và kết nối pool.
+1. Use OpenSSL to verify the certificate chain/SAN for LDAPS and check both nodes via an authorized method.
+2. Bind the service account using `ldapwhoami`, then search `uid=ldap-tls-test` with `ldapsearch`.
+3. Run the Spring Boot integration test using the application’s own JVM truststore.
+4. Stand up a test endpoint intentionally using an untrusted CA, verify the JVM **rejects** it and sends no bind password.
+5. If StartTLS is present, test `ldapwhoami -ZZ` and block any plaintext fallback paths.
+6. Simulate rotation in staging and test both fresh connections and pooled connections.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao `openssl s_client` báo certificate hợp lệ nhưng Spring LDAP vẫn gặp lỗi `PKIX path building failed`?
-2. Trong StartTLS, thao tác nào **phải hoàn tất trước** simple bind chứa mật khẩu?
-3. Một kết nối LDAPS bắt tay thành công nhưng `ldapsearch` không tìm thấy entry. Có thể có những nguyên nhân nào?
-4. Vì sao chỉ một request thành công qua load balancer chưa đủ để xác nhận toàn bộ LDAP cluster?
-5. Sau khi server thay chứng chỉ, tại sao phải ép tạo thêm kết nối mới thay vì chỉ gọi request trên pool cũ?
-6. Khi người dùng nhập sai password nhưng TLS hợp lệ, log và phản hồi nên phân loại sự kiện thế nào?
-7. Nếu server chứng chỉ sai SAN mà ứng dụng vẫn bind thành công, cần điều tra điều gì?
+1. Why can `openssl s_client` report a valid certificate while Spring LDAP still fails with `PKIX path building failed`?
+2. In StartTLS, which step **must complete before** a simple bind containing a password?
+3. An LDAPS connection completes its handshake yet `ldapsearch` finds no entry. What are possible causes?
+4. Why is one successful request through a load balancer insufficient to validate the entire LDAP cluster?
+5. After a server certificate change, why must you force creating fresh connections rather than just issuing requests over the existing pool?
+6. When a user enters a wrong password over valid TLS, how should logs and responses classify the event?
+7. If a server certificate has the wrong SAN yet the application still binds successfully, what should be investigated?
 
-**Gợi ý trả lời:** (1) CLI và JVM dùng truststore/chính sách khác nhau. (2) Nâng cấp StartTLS cùng xác minh certificate/hostname. (3) Base, scope, filter, ACL, schema hoặc entry không tồn tại. (4) Có thể một node dùng cert/CA sai. (5) Kết nối cũ có thể đã handshake trước rotation. (6) Lỗi xác thực LDAP, không phải lỗi TLS; bên ngoài tránh tiết lộ tài khoản. (7) Khả năng hostname verification hoặc xác minh certificate đã bị tắt/bỏ qua.
+**Suggested Answers:** (1) CLI and JVM use different truststores/policies. (2) StartTLS upgrade along with certificate/hostname verification. (3) Base, scope, filter, ACLs, schema, or missing entry. (4) One node may serve the wrong cert/CA. (5) Old connections may have handshaken prior to rotation. (6) LDAP authentication error, not a TLS error; externally avoid disclosing account existence. (7) Hostname verification or certificate validation may have been disabled/bypassed.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, kết nối và thao tác LDAP.
-- [Spring Boot LDAP Configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap): thuộc tính `spring.ldap` và cách cấu hình kết nối trong Spring Boot.
-- [OpenLDAP Admin Guide — TLS](https://openldap.org/doc/admin24/tls.html): CA, certificate và yêu cầu TLS cho OpenLDAP.
-- [Java JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): truststore, TLS handshake và cấu hình JSSE.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, connections, and LDAP operations.
+- [Spring Boot LDAP Configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap): `spring.ldap` properties and configuring connections in Spring Boot.
+- [OpenLDAP Admin Guide — TLS](https://openldap.org/doc/admin24/tls.html): CAs, certificates, and TLS requirements for OpenLDAP.
+- [Java JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): truststores, TLS handshakes, and JSSE configuration.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử TLS cho Spring LDAP trên môi trường gần production phải xác nhận **đúng toàn bộ chuỗi**: đường mạng và endpoint → handshake TLS → CA/certificate chain → hostname/SAN → service bind → LDAP search hoặc user bind → kiểm tra lỗi và phân quyền phù hợp. Hãy kết hợp OpenSSL, công cụ OpenLDAP và integration test dùng **truststore Java thật**, bổ sung các ca âm để chứng minh ứng dụng từ chối chứng chỉ không tin cậy và không truyền password trên kết nối plaintext. Cuối cùng, kiểm tra cả failover, connection pooling và certificate rotation trước khi phê duyệt triển khai production.
+Testing TLS for Spring LDAP in a production-like environment must validate **the entire chain**: network path and endpoint → TLS handshake → CA/certificate chain → hostname/SAN → service bind → LDAP search or user bind → error handling and proper authorization. Combine OpenSSL, OpenLDAP tools, and integration tests using **the real Java truststore**, adding negative cases to prove the application rejects untrusted certificates and never sends passwords over plaintext connections. Finally, verify failover, connection pooling, and certificate rotation before approving production deployment.

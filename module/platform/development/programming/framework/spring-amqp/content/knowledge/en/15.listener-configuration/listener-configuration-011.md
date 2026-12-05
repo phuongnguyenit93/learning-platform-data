@@ -1,14 +1,14 @@
-# RabbitListenerEndpointRegistry và quản lý start/stop theo id
+# RabbitListenerEndpointRegistry and Start/Stop Management by ID
 
-Trong một hệ thống xử lý bất đồng bộ, đôi khi ta cần **tạm dừng riêng một nhóm consumer** nhưng vẫn để ứng dụng Spring Boot tiếp tục hoạt động. Ví dụ, dịch vụ tạo hóa đơn đang gặp lỗi ở cơ sở dữ liệu: đội vận hành muốn ngừng nhận thêm message từ queue hóa đơn, sửa sự cố, rồi cho consumer tiếp tục xử lý backlog. Việc dừng toàn bộ JVM sẽ ảnh hưởng những listener khác vốn vẫn hoạt động bình thường.
+In an asynchronous processing system, you sometimes need to **temporarily pause one specific group of consumers** while keeping the rest of the Spring Boot application running. For example, if the invoicing service encounters a database outage, operations may want to stop consuming new messages from the billing queue, resolve the issue, and then resume processing the backlog. Shutting down the entire JVM would disrupt other listeners that are still working normally.
 
-Với **Spring AMQP**, các phương thức `@RabbitListener` được framework đưa vào những **listener container**. `RabbitListenerEndpointRegistry` cho phép tìm các container đó bằng **`id` đã khai báo trên annotation**, quan sát trạng thái vòng đời và gọi `start()`/`stop()` cho từng container.
+With **Spring AMQP**, `@RabbitListener` methods are wrapped by the framework into **listener containers**. `RabbitListenerEndpointRegistry` lets you look up those containers by the **`id` declared on the annotation**, inspect their lifecycle state, and invoke `start()`/`stop()` per container.
 
-Bài học nằm trong chương **Listener khai báo** của module **SPRING_AMQP**, kết hợp ví dụ `RabbitTemplate`, exchange, queue, binding, `@RabbitListener` và tình huống vận hành thực tế. Đồng thời, ta sẽ phân biệt việc dừng container với consumer acknowledgement, retry, dead-letter, giao dịch và quan sát RabbitMQ để tránh nhầm “đã dừng” với “đã xử lý xong mọi message”.
+This lesson sits in the **Declarative Listeners** chapter of the **SPRING_AMQP** module, bringing together `RabbitTemplate`, exchanges, queues, bindings, `@RabbitListener`, and real operational scenarios. At the same time, we will distinguish stopping a container from consumer acknowledgements, retries, dead-lettering, transactions, and RabbitMQ monitoring so you never confuse "stopped" with "finished processing every message."
 
-## 1. Vì sao cần điều khiển listener riêng theo id?
+## 1. Why Control Individual Listeners by ID?
 
-Giả sử cùng một ứng dụng có hai nhiệm vụ: xử lý đơn hàng cho bộ phận hóa đơn và gửi thông báo.
+Suppose a single application handles two responsibilities: processing orders for billing and sending notifications.
 
 ```mermaid
 flowchart LR
@@ -23,29 +23,29 @@ flowchart LR
     R -. "start notificationListener" .-> NC
 ```
 
-Khi tạm dừng `billingListener`, Spring không còn chủ động tiêu thụ thêm delivery mới cho listener này sau khi quá trình dừng hoàn tất. Queue `orders.billing.jobs` **vẫn tồn tại**, exchange/binding **không tự biến mất**, producer **vẫn có thể publish** vào queue và các listener khác **không bắt buộc bị dừng theo**.
+When you pause `billingListener`, Spring stops actively consuming new deliveries for that listener once shutdown completes. The `orders.billing.jobs` queue **still exists**, exchanges/bindings **do not disappear**, producers **can still publish** to the queue, and other listeners **do not have to stop**.
 
-| Nhu cầu | Điều khiển phù hợp | Điều không nên làm |
+| Requirement | Appropriate Control | What Not to Do |
 | --- | --- | --- |
-| Bảo trì bộ phận hóa đơn | `stop()` container `billingListener` | Dừng cả RabbitMQ hoặc JVM nếu chỉ một nhóm gặp lỗi |
-| Tạm giữ backlog để kiểm tra payload | Dừng consumer rồi quan sát `Ready`, `Unacked` | Xóa queue hoặc binding để “tạm dừng” |
-| Sau khi sửa sự cố, tiếp tục tiêu thụ | `start()` đúng container | Tạo thêm container không kiểm soát trên cùng queue |
-| Chỉ một môi trường được tự chạy listener | `autoStartup=false` hoặc cấu hình lifecycle tương ứng | Phụ thuộc vào thời điểm kết nối để “hy vọng” listener chưa chạy |
-| Triển khai nhiều instance | Điều phối trạng thái **trên từng instance** và cấp deployment | Giả định registry của một JVM có thể dừng consumer ở tất cả JVM |
+| Billing maintenance | `stop()` the `billingListener` container | Stop all of RabbitMQ or the JVM when only one group has an error |
+| Hold backlog briefly to inspect payloads | Stop the consumer and inspect `Ready` and `Unacked` | Delete the queue or binding to "pause" |
+| Resume consumption after fixing the issue | `start()` the exact container | Spin up extra uncontrolled containers on the same queue |
+| Only one environment auto-starts the listener | `autoStartup=false` or matching lifecycle config | Rely on connection timing and "hope" the listener hasn't started |
+| Multi-instance deployment | Coordinate state **per instance** and at deployment level | Assume one JVM's registry stops consumers across all JVMs |
 
-**Registry điều khiển listener container, không điều khiển trực tiếp queue của broker.** Nó cũng không phải một công cụ để xóa, purge hay chuyển message sang DLQ.
+**The registry controls listener containers, not broker queues directly.** Nor is it a tool to delete, purge, or move messages to a DLQ.
 
-## 2. RabbitListenerEndpointRegistry quản lý những gì?
+## 2. What Does `RabbitListenerEndpointRegistry` Manage?
 
-Khi annotation processing cho `@RabbitListener` được bật, Spring tạo và đăng ký các endpoint listener, thường thông qua `RabbitListenerAnnotationBeanPostProcessor` và `RabbitListenerEndpointRegistrar`. Các endpoint tạo ra **message listener container** theo `RabbitListenerContainerFactory` phù hợp. `RabbitListenerEndpointRegistry` là nơi quản lý vòng đời các container được đăng ký qua cơ chế này.
+When annotation processing for `@RabbitListener` is enabled, Spring creates and registers listener endpoints, typically through `RabbitListenerAnnotationBeanPostProcessor` and `RabbitListenerEndpointRegistrar`. Those endpoints produce **message listener containers** via an appropriate `RabbitListenerContainerFactory`. `RabbitListenerEndpointRegistry` manages the lifecycle of containers registered through this mechanism.
 
-Những API quan trọng:
+Key APIs:
 
 ```java
 import org.springframework.amqp.rabbit.listener.MessageListenerContainer;
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 
-// registry được inject từ Spring context
+// registry injected from Spring context
 MessageListenerContainer container =
         registry.getListenerContainer("billingListener");
 
@@ -54,26 +54,26 @@ if (container != null) {
     if (!running) {
         container.start();
     }
-    // Khi cần:
+    // When needed:
     container.stop();
 }
 ```
 
-Đoạn trên là mảnh mã minh họa; trong ứng dụng thật cần xử lý `null`, quyền điều khiển, trạng thái chuyển tiếp và lỗi khi khởi động.
+This snippet is illustrative; in real applications, handle `null`, authorization, transitional states, and startup failures.
 
-### Những ranh giới quan trọng
+### Important Boundaries
 
-- **`id` của `@RabbitListener`** là khóa tra cứu container. Nó không phải routing key, queue name, consumer tag hay ID message.
-- Registry thường quản lý **container được tạo cho annotated endpoints**. Một `SimpleMessageListenerContainer` do bạn tự tạo dưới dạng `@Bean` không mặc nhiên xuất hiện trong tập container này theo cùng cơ chế; muốn điều khiển nó có thể inject bean trực tiếp.
-- Registry là một bean trong **ApplicationContext hiện tại**, không phải kho trạng thái phân tán. Hai replica của cùng service sẽ có **hai registry khác nhau**.
-- `container.isRunning()` phản ánh **trạng thái lifecycle ở phía Spring**. Nó không khẳng định consumer đã thực sự kết nối thành công, đang được broker cấp delivery hay backlog đã cạn.
-- `start()`/`stop()` quản lý hoạt động container; **không sửa cấu hình exchange, queue và binding** và không thay các quy tắc retry, acknowledgement hay DLX.
+- **`@RabbitListener`'s `id`** is a container lookup key. It is not a routing key, queue name, consumer tag, or message ID.
+- The registry primarily manages **containers created for annotated endpoints**. A `SimpleMessageListenerContainer` you define manually as a `@Bean` does not automatically appear in this registry via the same mechanism; to control it, inject that bean directly.
+- The registry is a bean inside the **current `ApplicationContext`**, not a distributed state store. Two replicas of the same service have **two separate registries**.
+- `container.isRunning()` reflects **Spring-side lifecycle state**. It does not guarantee the consumer is actually connected, receiving broker deliveries, or that the backlog is empty.
+- `start()`/`stop()` control container activity; they **do not alter exchange, queue, or binding definitions** and do not change retry, acknowledgement, or DLX rules.
 
-Một số phiên bản Spring AMQP có các API như `getListenerContainerIds()`, `getListenerContainers()` và `getAllListenerContainers()`. Khi cần liệt kê trạng thái hãy kiểm tra API **đúng phiên bản** dự án; đặc biệt, tập container do endpoint registry quản lý có thể khác các container bean khai báo trực tiếp trong context.
+Some Spring AMQP versions expose APIs like `getListenerContainerIds()`, `getListenerContainers()`, and `getAllListenerContainers()`. When listing container states, check the API for your **exact project version**; notably, containers managed by the endpoint registry can differ from container beans declared directly in the context.
 
-## 3. Khai báo id tường minh và autoStartup
+## 3. Declaring Explicit `id` and `autoStartup`
 
-Một listener cơ bản:
+A basic listener:
 
 ```java
 @RabbitListener(
@@ -82,29 +82,29 @@ Một listener cơ bản:
     autoStartup = "false"
 )
 public void handleBilling(String payload) {
-    // Xử lý hóa đơn.
+    // Process billing.
 }
 ```
 
-Các thuộc tính có ý nghĩa khác nhau:
+Each attribute plays a distinct role:
 
-| Thuộc tính | Vai trò | Hệ quả vận hành |
+| Attribute | Role | Operational Impact |
 | --- | --- | --- |
-| `id` | ID định danh listener container trong registry của context | Dùng với `getListenerContainer("billingListener")` |
-| `queues` | Queue mà container tiêu thụ | Không dùng làm ID container nếu có `id` riêng |
-| `autoStartup` | Quyết định container có tự khởi động cùng context không | `"false"` giúp chờ thao tác start chủ động |
-| `containerFactory` | Chọn cấu hình container cho listener | Ảnh hưởng concurrency, prefetch, acknowledgement, error handler |
-| `concurrency` | Điều chỉnh số consumer/container concurrency theo factory | Không thay đổi số replica của ứng dụng |
+| `id` | Identifier of the listener container in the context's registry | Used with `getListenerContainer("billingListener")` |
+| `queues` | Queues consumed by the container | Do not use as the container ID when a separate `id` is set |
+| `autoStartup` | Whether the container starts automatically with the context | `"false"` lets you wait for an explicit `start()` |
+| `containerFactory` | Selects container configuration for the listener | Affects concurrency, prefetch, acknowledgement, and error handler |
+| `concurrency` | Tunes consumer/container concurrency per factory | Does not change application replica count |
 
-Đặt **ID tường minh, ổn định, duy nhất trong ApplicationContext**; ví dụ `billingListener`, `notificationListener`, `invoiceRetryListener`. Nếu không cung cấp `id`, framework có thể sinh tên, nhưng tên tự sinh không nên dùng làm hợp đồng điều khiển vận hành.
+Pick an **explicit, stable `id` unique within the `ApplicationContext`**; for example `billingListener`, `notificationListener`, or `invoiceRetryListener`. If omitted, the framework generates a name, which should never be relied on as an operational control contract.
 
-`autoStartup="false"` có nghĩa listener **không tự được khởi động theo vòng đời context như thông thường**; sau đó ứng dụng có thể gọi `start()` khi đúng thời điểm. Tình huống tốt để dùng: đợi một bước kiểm tra readiness, bảo trì có chủ đích hoặc xử lý dữ liệu sau migration. Tuy vậy, nếu toàn bộ ứng dụng restart, trạng thái tạm dừng bằng lời gọi `stop()` trước đó **không tự được lưu bền**. Muốn giữ listener ngừng chạy sau restart, phải có cấu hình hoặc state điều phối bên ngoài được áp dụng khi boot.
+`autoStartup="false"` means the listener **does not start automatically during standard context startup**; the application can later call `start()` at the right moment. Good use cases include waiting for a readiness check, planned maintenance, or post-migration processing. However, if the entire application restarts, a previous `stop()` state **is not automatically persisted**. To keep a listener stopped across restarts, store external coordination config/state and apply it on boot.
 
-**Không dùng cùng một `id` cho hai annotated listeners** trong cùng registry. Việc trùng ID có thể khiến đăng ký endpoint thất bại hoặc khó xác định container nào thực sự được điều khiển.
+**Never assign the same `id` to two annotated listeners** in the same registry. Duplicate IDs can cause endpoint registration to fail or make it unclear which container is actually controlled.
 
-## 4. Project mẫu: exchange, hai queue và hai listener
+## 4. Sample Project: One Exchange, Two Queues, and Two Listeners
 
-Giả sử dự án Spring Boot đã có parent/BOM quản lý các phiên bản phụ thuộc:
+Assume a Spring Boot project whose parent/BOM manages dependency versions:
 
 ```xml
 <!-- pom.xml -->
@@ -114,7 +114,7 @@ Giả sử dự án Spring Boot đã có parent/BOM quản lý các phiên bản
 </dependency>
 ```
 
-Ví dụ local, dùng broker đã tạo user `app_local` và virtual host `orders_local`:
+For local use, against a broker with user `app_local` and virtual host `orders_local`:
 
 ```yaml
 # application-local.yml
@@ -127,9 +127,9 @@ spring:
     virtual-host: orders_local
 ```
 
-Đây chỉ là thông tin cho môi trường **thực hành**, không phải secrets production. Trong container/kubernetes, `localhost` không tự trỏ đến một RabbitMQ nằm ở container khác. Production nên dùng cấu hình riêng, credentials an toàn và TLS khi phù hợp.
+These are **practice-only** settings, not production secrets. In containers/Kubernetes, `localhost` does not point to a RabbitMQ instance in another container. Production should use dedicated configuration, secure credentials, and TLS where appropriate.
 
-### 4.1. Khai báo topology
+### 4.1. Declaring Topology
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -182,9 +182,9 @@ public class ListenerLifecycleTopology {
 }
 ```
 
-Spring Boot thường auto-configure `RabbitAdmin` với `spring-boot-starter-amqp` trong điều kiện phù hợp; khi tạo kết nối, các bean topology có thể được khai báo lên RabbitMQ. **Bean được tạo trong Spring không đồng nghĩa broker đã khai báo thành công.** Hãy kiểm tra tên exchange, queue, binding, quyền user và đúng virtual host qua RabbitMQ Management UI.
+Spring Boot normally auto-configures `RabbitAdmin` with `spring-boot-starter-amqp` when conditions match; once connected, topology beans can be declared on RabbitMQ. **Creating beans in Spring does not guarantee the broker declared them successfully.** Verify exchange, queue, binding names, user permissions, and virtual host in the RabbitMQ Management UI.
 
-### 4.2. Hai listener có lifecycle khác nhau
+### 4.2. Two Listeners with Different Lifecycles
 
 ```java
 import org.slf4j.Logger;
@@ -204,7 +204,7 @@ public class OrderLifecycleConsumers {
     )
     public void onBilling(String text) {
         log.info("Billing event received: {}", text);
-        // Validate, xử lý nghiệp vụ, ghi nhận eventId/idempotency.
+        // Validate, process business logic, record eventId/idempotency.
     }
 
     @RabbitListener(
@@ -213,14 +213,14 @@ public class OrderLifecycleConsumers {
     )
     public void onNotification(String text) {
         log.info("Notification event received: {}", text);
-        // Gửi thông báo và xử lý lỗi độc lập với billing.
+        // Send notifications and handle errors independently from billing.
     }
 }
 ```
 
-Điểm cần kiểm chứng sau khi boot: `billingListener` được đăng ký trong registry nhưng **không tự chạy** do `autoStartup=false`; `notificationListener` có thể tự chạy bình thường. Hai phương thức nhận `String` vì demo gửi text qua converter thích hợp. Nếu đổi sang DTO JSON, producer/consumer phải cùng cấu hình `MessageConverter` và schema.
+What to verify after boot: `billingListener` is registered in the registry yet **does not start automatically** due to `autoStartup=false`; `notificationListener` starts normally. Both methods accept `String` because the demo sends text through a suitable converter. When switching to JSON DTOs, align `MessageConverter` and schemas across producer and consumer.
 
-### 4.3. Gửi message bằng RabbitTemplate
+### 4.3. Sending Messages with `RabbitTemplate`
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -248,11 +248,11 @@ public class OrderLifecyclePublisher {
 }
 ```
 
-Producer vẫn publish theo **exchange và routing key** ngay cả khi billing listener đã dừng. Nếu queue đang tồn tại và message được route đúng, message có thể được lưu chờ consumer quay lại; điều này phụ thuộc TTL, queue length, delivery mode, queue type, tình trạng broker và các chính sách liên quan. Không suy ra “mọi message chắc chắn được giữ vĩnh viễn” chỉ từ việc `stop()` container.
+The producer keeps publishing to the **exchange and routing key** even when the billing listener is stopped. As long as the queue exists and routing succeeds, messages can wait for the consumer to return—subject to TTL, queue length limits, delivery mode, queue type, broker health, and policies. Never assume "every message is guaranteed to stay forever" simply because you called `stop()` on the container.
 
-## 5. Service điều khiển start/stop an toàn theo id
+## 5. Safe Start/Stop Control Service by ID
 
-Inject `RabbitListenerEndpointRegistry` vào service vận hành. Dùng **allowlist ID đã biết**, thay vì nhận bất kỳ tên nào từ yêu cầu không tin cậy:
+Inject `RabbitListenerEndpointRegistry` into an operational service. Use an **allowlist of known IDs** instead of accepting arbitrary names from untrusted requests:
 
 ```java
 import java.util.Set;
@@ -303,34 +303,34 @@ public class ListenerLifecycleManager {
 }
 ```
 
-Ở đây `MessageListenerContainer` là interface trong `org.springframework.amqp.rabbit.listener`; container do `@RabbitListener` tạo thường triển khai lifecycle của Spring và cho phép gọi `start()`, `stop()`, `isRunning()`.
+Here `MessageListenerContainer` is the interface in `org.springframework.amqp.rabbit.listener`; containers created for `@RabbitListener` implement Spring's lifecycle, exposing `start()`, `stop()`, and `isRunning()`.
 
-**Vì sao kiểm tra `isRunning()`?** Để tránh ra lệnh chuyển trạng thái không cần thiết và làm code dễ đọc. Đây **không phải khóa đồng bộ**: hai thread điều khiển cùng container cùng lúc có thể đọc trạng thái cũ. Với hệ thống thật, cần một nơi điều phối/serialization cho thao tác vận hành và cơ chế chống thao tác trùng khi nhiều quản trị viên cùng gửi lệnh.
+**Why check `isRunning()`?** To avoid redundant state-transition calls and keep code readable. It is **not a synchronization lock**: two threads controlling the same container concurrently can read stale state. In real systems, serialize operational commands and guard against concurrent duplicate commands from multiple administrators.
 
-**Không tự mở REST endpoint công khai** để gọi `start/stop`. Nếu muốn cung cấp endpoint vận hành, bắt buộc áp dụng xác thực, phân quyền quản trị, audit log và kiểm tra môi trường/instance; cân nhắc dùng công cụ điều phối deployment hoặc runbook có kiểm soát.
+**Never expose an unauthenticated public REST endpoint** for `start/stop`. If you provide an operational endpoint, enforce authentication, admin authorization, audit logging, and environment/instance checks; consider controlled deployment orchestration or runbooks.
 
-### 5.1. Lệnh stop có cần đợi hoàn tất không?
+### 5.1. Does `stop` Wait for Completion?
 
-`stop()` khởi động quá trình dừng theo lifecycle của container; với các loại container/cấu hình, thao tác có thể đợi hoặc có phần dừng bất đồng bộ. Nếu cần thông báo **khi quá trình stop thực sự hoàn tất**, Spring `SmartLifecycle` hỗ trợ callback:
+`stop()` initiates shutdown per the container's lifecycle; depending on container type and config, it may block or perform parts of shutdown asynchronously. If you need notification **when stop truly completes**, Spring's `SmartLifecycle` supports a callback:
 
 ```java
 MessageListenerContainer container =
         registry.getListenerContainer("billingListener");
 if (container != null) {
     container.stop(() -> {
-        // Được gọi khi container báo hoàn thành stop.
-        // Chỉ ghi nhận trạng thái; tránh xử lý blocking tại callback.
+        // Called when the container reports stop completion.
+        // Record status only; avoid blocking work inside the callback.
     });
 }
 ```
 
-Không xem callback này là “tất cả tác vụ nghiệp vụ đã commit thành công”. Nếu listener đang xử lý message dài, cơ chế stop, shutdown timeout, outstanding deliveries và kết quả ack cần được kiểm tra riêng. Không chạy database transaction dài hoặc publish lại hàng loạt ngay trong callback lifecycle.
+Never treat this callback as "every business task committed cleanly." If the listener was processing a long-running message, verify stop mechanics, shutdown timeouts, outstanding deliveries, and ack outcomes independently. Do not run long database transactions or bulk republishes inside lifecycle callbacks.
 
-## 6. Điều khiển khởi động theo tình huống thực tế
+## 6. Controlling Startup in Practical Scenarios
 
-### 6.1. Bắt đầu theo điều kiện readiness
+### 6.1. Starting Based on Readiness
 
-Một cách đơn giản là để `billingListener` có `autoStartup=false`, sau đó gọi `start` **chỉ sau khi** ứng dụng đã xác minh dịch vụ phụ thuộc sẵn sàng. Ví dụ tạo runner **chỉ trong profile local**, không áp dụng nguyên mẫu cho production:
+A simple pattern is leaving `billingListener` with `autoStartup=false`, then calling `start` **only after** the application verifies downstream dependencies are ready. Example creating a runner **only in the `local` profile**—do not copy verbatim to production:
 
 ```java
 import org.springframework.boot.ApplicationArguments;
@@ -347,82 +347,82 @@ public class ListenerLifecycleDemo {
             OrderLifecyclePublisher publisher,
             ListenerLifecycleManager manager) {
         return args -> {
-            // Billing chưa auto-start nên có thể tích lũy message thử.
+            // Billing is not auto-started, so sample messages can accumulate.
             publisher.publishBilling("bill:ORD-1001");
             publisher.publishNotification("notify:ORD-1001");
 
-            // Trong demo, cho billing chạy sau thao tác publish.
+            // In this demo, start billing after publishing.
             manager.start("billingListener");
         };
     }
 }
 ```
 
-**Cần phân biệt tính tương đối của thời điểm:** runner chạy sau bước khởi tạo context, nhưng notification listener có thể đã kết nối và nhận message trước đó. Nếu broker chưa sẵn sàng, thao tác publish/start có thể lỗi; production phải có chính sách readiness và recovery phù hợp, không xem runner là bộ bảo đảm delivery.
+**Keep relative timing in mind:** the runner runs after context initialization, yet `notificationListener` may already have connected and started receiving messages earlier. If the broker is not ready yet, publishing or starting can fail; production needs proper readiness and recovery policies rather than treating a runner as a delivery guarantee.
 
-### 6.2. Dừng để bảo trì rồi tiếp tục
+### 6.2. Stopping for Maintenance, Then Resuming
 
-Runbook vận hành theo thứ tự:
+Operational runbook order:
 
-1. Xác định listener ID và **instance** sẽ được dừng; ghi nhận lý do, người thao tác và thời điểm.
-2. Gọi `manager.stop("billingListener")` qua đường điều khiển đã phân quyền.
-3. Xác minh trên RabbitMQ Management UI: số consumer của queue do instance đó tạo giảm; nếu không còn instance khác, số consumer của queue có thể về 0.
-4. Quan sát các delivery đã nhận trước đó, `Unacked`, backlog `Ready` và lỗi; đợi điều kiện xử lý/dừng phù hợp.
-5. Sửa service phụ thuộc hoặc cấu hình, kiểm tra readiness và tài nguyên broker.
-6. Gọi `manager.start("billingListener")`, quan sát consumer mới xuất hiện và backlog được xử lý.
-7. Theo dõi tốc độ redelivery, retry, DLQ, lỗi nghiệp vụ và giới hạn tải khi catch up.
+1. Identify the listener ID and **instance** to stop; record the reason, operator, and timestamp.
+2. Call `manager.stop("billingListener")` via an authorized control path.
+3. Verify in RabbitMQ Management UI: the queue's consumer count from that instance drops; if no other instances remain, the consumer count drops to 0.
+4. Inspect any in-flight deliveries, `Unacked`, `Ready` backlog, and errors; wait for safe drain/stop conditions.
+5. Fix the downstream service or configuration, and verify readiness and broker health.
+6. Call `manager.start("billingListener")`, verify the new consumer appears, and watch the backlog drain.
+7. Monitor redelivery rates, retries, DLQs, business errors, and load limits during catch-up.
 
-Nếu việc bảo trì cần **không có delivery mới tới mọi instance**, phải dừng đúng listener trên **tất cả replica** hoặc dùng phương án điều phối tập trung. Gọi stop ở một pod không dừng consumer đang chạy ở những pod còn lại.
+If maintenance requires **zero new deliveries across all instances**, stop that listener on **every replica** or use centralized orchestration. Calling stop on one pod does not stop consumers running on other pods.
 
-### 6.3. Khởi động tất cả container không phải lúc nào cũng đúng
+### 6.3. Starting All Containers Is Not Always Right
 
-Registry là một `SmartLifecycle` component có thể quản lý vòng đời nhiều container. Tuy nhiên, khi nghiệp vụ cần tắt **riêng billing** và giữ notification hoạt động, **đừng dùng** `registry.stop()`/ `registry.start()` như thao tác quản trị per-listener. Hãy lấy đúng container qua ID.
+The registry is a `SmartLifecycle` component that manages the lifecycle of multiple containers. However, when business needs require stopping **only billing** while keeping notifications active, **do not use** `registry.stop()`/`registry.start()` as a per-listener admin tool. Fetch the exact container by ID instead.
 
-Đặc biệt, khi có listener `autoStartup=false`, một lần khởi động hàng loạt không nên được coi là cách chắc chắn chọn đúng policy khởi động riêng cho từng endpoint trên mọi phiên bản Spring AMQP. Quy trình vận hành rõ nhất là điều khiển từng container cần thay trạng thái.
+Especially when some listeners have `autoStartup=false`, a bulk start should not be relied upon to respect per-endpoint startup policies identically across every Spring AMQP version. The clearest operational flow is controlling the specific containers whose state needs to change.
 
-## 7. Stop listener ảnh hưởng đến message và ack như thế nào?
+## 7. How Stopping a Listener Affects Messages and ACKs
 
-Quá trình dừng không sửa kết quả publish. **Producer vẫn có thể publish tới queue**, còn broker chỉ giao message cho các consumer đang đăng ký và có khả năng nhận.
+Stopping does not undo publish outcomes. **Producers can still publish to the queue**, while the broker only dispatches messages to registered, ready consumers.
 
 ```text
 RabbitTemplate --> exchange --> queue (durable)
                                   |
                   billingListener STOPPED
                                   |
-                 Ready có thể tăng theo publish rate
+                 Ready may grow with publish rate
 
-billingListener STARTED --> broker cấp delivery --> xử lý --> ack/nack
+billingListener STARTED --> broker dispatches delivery --> process --> ack/nack
 ```
 
-Những trường hợp cần đánh giá:
+Scenarios to evaluate:
 
-| Trạng thái khi stop | Điều có thể xảy ra | Cần quan sát |
+| State When Stopping | What Can Happen | What to Observe |
 | --- | --- | --- |
-| Message còn **Ready** trong queue | Vẫn chờ consumer, trừ khi hết TTL, bị giới hạn độ dài hoặc broker áp policy khác | `messages_ready`, TTL, queue policies |
-| Message đã được giao và **Unacked** | Container có thể đợi xử lý/ack hoàn tất, hoặc channel/connection đóng khiến broker giao lại | `messages_unacknowledged`, shutdown timeout, redelivery |
-| Listener sử dụng **AUTO ack** của Spring | Container thường ack sau xử lý thành công; lỗi đi vào error handler/requeue theo cấu hình | Consumer exception, retry, reject/DLQ |
-| Listener dùng **MANUAL ack** | Code nghiệp vụ phải tự ack/nack hợp lệ trên channel | Delivery tags, unacked tồn đọng, stop timeout |
-| Nhiều consumer khác cùng đọc queue | Các consumer **còn sống** vẫn tiếp tục nhận message | Consumer count theo queue và từng instance |
-| Queue có TTL, length limit, overflow policy | Backlog có thể bị loại/reject/dead-letter tùy chính sách | Effective policy, DLQ và broker metrics |
+| Messages still **Ready** in queue | Wait for a consumer, unless TTL expires, length limit hits, or another broker policy applies | `messages_ready`, TTL, queue policies |
+| Messages already delivered and **Unacked** | Container may wait for processing/ack to finish, or closing channel/connection causes broker redelivery | `messages_unacknowledged`, shutdown timeout, redelivery |
+| Listener uses Spring **AUTO ack** | Container normally acks after successful execution; errors route to error handler/requeue per config | Consumer exceptions, retries, reject/DLQ |
+| Listener uses **MANUAL ack** | Business code must issue valid ack/nack on the channel | Delivery tags, lingering unacked messages, stop timeout |
+| Other consumers also read the queue | **Remaining live** consumers keep receiving messages | Consumer count per queue and per instance |
+| Queue has TTL, length limit, overflow policy | Backlog may be dropped/rejected/dead-lettered per policy | Effective policy, DLQ, and broker metrics |
 
-**AUTO ack của Spring AMQP** khác RabbitMQ `autoAck=true` (no-ack). `AcknowledgeMode.AUTO` thường để listener container ack khi method xử lý thành công; trong khi `AcknowledgeMode.NONE` thường tương ứng giao message không cần consumer ack. Không nhầm trạng thái start/stop với ack.
+**Spring AMQP `AUTO` ack** differs from RabbitMQ `autoAck=true` (no-ack). `AcknowledgeMode.AUTO` has the listener container ack when the method succeeds; `AcknowledgeMode.NONE` corresponds to delivering without consumer acks. Never confuse start/stop state with ack mode.
 
-### Rủi ro với xử lý lâu và restart
+### Risks with Long Processing and Restarts
 
-Giả sử `billingListener` ghi hóa đơn vào DB, nhưng JVM chết trước khi consumer ack. Sau khi listener hoặc instance khác chạy lại, RabbitMQ có thể **giao lại cùng message**. Do đó:
+Suppose `billingListener` writes an invoice to the DB, and the JVM dies before the consumer acks. Once the listener or another instance restarts, RabbitMQ can **redeliver the same message**. Therefore:
 
-- Dùng `eventId` hoặc khóa nghiệp vụ với database unique constraint/giao dịch để xử lý idempotent.
-- Đảm bảo logic khôi phục chịu được message bị xử lý một phần.
-- Giữ thời gian xử lý trong giới hạn hợp lý, cấu hình prefetch và concurrency phù hợp.
-- Không mặc định rằng `stop()` là một “transaction” bảo đảm mọi in-flight work đã hoàn tất.
+- Use `eventId` or a business key with a database unique constraint/transaction for idempotent processing.
+- Ensure recovery logic tolerates partially processed messages.
+- Keep processing times bounded and tune prefetch and concurrency appropriately.
+- Never assume `stop()` acts as a "transaction" guaranteeing all in-flight work completed.
 
-Nếu consumer liên tục lỗi, cân nhắc retry có giới hạn/backoff và DLX/DLQ. Việc stop consumer chỉ **ngăn nhận thêm delivery**, không tự đưa message lỗi vào DLQ hay chữa nguyên nhân lỗi. Khi dùng quorum queue, còn phải hiểu delivery limit và cách các phiên bản RabbitMQ xử lý failed delivery.
+If a consumer fails repeatedly, configure bounded retries with backoff and DLX/DLQ. Stopping the consumer only **stops new deliveries**; it does not send failed messages to a DLQ or fix the root cause. With quorum queues, also account for delivery limits and how your RabbitMQ version handles failed deliveries.
 
-## 8. Registry và cấu hình listener container factory
+## 8. Registry and Listener Container Factory Configuration
 
-Registry điều khiển **vòng đời**, còn `RabbitListenerContainerFactory` quyết định **cách container hoạt động**.
+The registry controls **lifecycle**, while `RabbitListenerContainerFactory` defines **how the container operates**.
 
-Ví dụ cấu hình riêng cho billing nếu cần kiểm soát prefetch/concurrency (Spring Boot thường cung cấp factory mặc định; đây chỉ là ví dụ custom):
+Example custom billing configuration when prefetch/concurrency control is needed (Spring Boot usually provides a default factory; this is only a custom example):
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -446,7 +446,7 @@ public class BillingListenerFactoryConfig {
 }
 ```
 
-Khi dùng custom factory, trỏ annotation:
+When using a custom factory, point the annotation to it:
 
 ```java
 @RabbitListener(
@@ -456,38 +456,38 @@ Khi dùng custom factory, trỏ annotation:
     containerFactory = "billingContainerFactory"
 )
 public void onBilling(String text) {
-    // Xử lý event.
+    // Handle event.
 }
 ```
 
-Đây là **minh họa phương thức thay thế** cho `onBilling` ở mục 4, không phải yêu cầu khai báo **hai** phương thức `@RabbitListener` trùng ID cùng lúc. Trong một ứng dụng thực hành, chọn **một** cách khai báo billing listener.
+This is an **alternative method illustration** replacing `onBilling` in Section 4—do not declare **two** `@RabbitListener` methods with the same ID simultaneously. In a practice app, pick **one** declaration for the billing listener.
 
-Khi ghi đè factory mặc định của Spring Boot, bạn phải tự kiểm tra các cấu hình khác như acknowledgement, retry/error handler, message converter, observation, transaction và executor. Tự tạo factory không mặc nhiên kế thừa toàn bộ property được cấu hình cho default factory. Với bài tập chỉ cần start/stop theo id, **không bắt buộc** phải tự tạo factory.
+When overriding Spring Boot's default factory, you must check all other settings yourself—acknowledgement, retry/error handler, message converter, observation, transactions, and executor. Constructing a factory manually does not automatically inherit every property set for the default factory. If an exercise only needs start/stop by ID, creating a custom factory is **optional**.
 
-### Thay concurrency khác với dừng container
+### Changing Concurrency Differs from Stopping a Container
 
-Với một số loại listener container, Spring AMQP cho phép điều chỉnh concurrency theo cơ chế container. Việc tăng giảm consumer ảnh hưởng throughput/prefetch nhưng **không có cùng ý nghĩa** với `stop()`. Nếu hệ thống đang quá tải, cần xác định nguyên nhân ở consumer, broker, database hay downstream trước khi tăng concurrency. Tăng số consumer có thể khiến lỗi DB hoặc API downstream trầm trọng hơn.
+For some container types, Spring AMQP lets you adjust concurrency via container APIs. Scaling consumers up or down affects throughput/prefetch, which **does not mean the same thing** as `stop()`. If a system is overloaded, pinpoint whether the bottleneck is the consumer, broker, database, or downstream before raising concurrency. Adding consumers can make DB or downstream API failures worse.
 
-## 9. Quan sát trạng thái và xây dashboard vận hành
+## 9. Observing State and Building Operational Dashboards
 
-Nên kết hợp **trạng thái cục bộ của registry** với **thực tế ở RabbitMQ broker**:
+Combine **local registry state** with **actual RabbitMQ broker state**:
 
-| Tín hiệu | Nguồn | Câu hỏi trả lời |
+| Signal | Source | Question Answered |
 | --- | --- | --- |
-| `registry.getListenerContainer(id) == null` | Spring app | ID có được đăng ký trong instance này không? |
-| `container.isRunning()` | Spring app | Container có đang ở trạng thái lifecycle running không? |
-| Active consumer count | RabbitMQ Management | Broker đang thấy bao nhiêu consumer trên queue? |
-| `messages_ready` | Broker queue | Có bao nhiêu message đang chờ được giao? |
-| `messages_unacknowledged` | Broker queue | Có bao nhiêu delivery đang chờ ack? |
-| Delivery/ack/redelivery rate | RabbitMQ / metrics | Listener có thực sự xử lý và hoàn tất message không? |
-| Listener error count, retry, DLQ | Application + RabbitMQ | Message nào bị lỗi và đã được cách ly chưa? |
-| Connection health / resource alarms | Broker + Actuator | Broker còn khả dụng và có bị chặn vì tài nguyên không? |
+| `registry.getListenerContainer(id) == null` | Spring app | Is the ID registered in this instance? |
+| `container.isRunning()` | Spring app | Is the container in the `running` lifecycle state? |
+| Active consumer count | RabbitMQ Management | How many consumers does the broker see on the queue? |
+| `messages_ready` | Broker queue | How many messages are waiting for delivery? |
+| `messages_unacknowledged` | Broker queue | How many deliveries are awaiting ack? |
+| Delivery/ack/redelivery rate | RabbitMQ / metrics | Is the listener actually processing and settling messages? |
+| Listener error count, retries, DLQ | Application + RabbitMQ | Which messages failed and were they quarantined? |
+| Connection health / resource alarms | Broker + Actuator | Is the broker available or under resource alarms? |
 
-**`isRunning=true` không đủ làm readiness check cho consumer.** Container có thể đang cố khôi phục kết nối, queue chưa tồn tại hoặc quyền consumer bị từ chối. Ngược lại, `isRunning=false` có thể là trạng thái bảo trì được yêu cầu chứ không phải sự cố.
+**`isRunning=true` is not sufficient as a consumer readiness check.** A container might be stuck recovering connections, missing a queue, or failing authorization. Conversely, `isRunning=false` may be an intentional maintenance pause rather than an outage.
 
-### Ghi lại sự kiện điều khiển
+### Recording Control Events
 
-Khi thao tác qua service vận hành, ghi audit phù hợp:
+When operating via a management service, log an appropriate audit record:
 
 ```text
 timestamp=2026-11-26T02:30:00Z
@@ -500,39 +500,39 @@ beforeRunning=true
 afterRunning=false
 ```
 
-Đây là **ví dụ nội dung audit**, không phải bằng chứng mọi in-flight delivery đã kết thúc. Tránh log payload, password hoặc thông tin cá nhân. Nếu cần chứng minh đã drain hết công việc, phải theo dõi hoạt động thực tế, `Unacked` và trạng thái xử lý nghiệp vụ.
+This is an **example audit entry**, not proof that all in-flight deliveries have finished. Never log payloads, passwords, or personal data. To prove work has fully drained, track real activity, `Unacked` count, and business state.
 
-Khi dùng Spring Boot Actuator/Micrometer, có thể cung cấp metric hoặc health contribution tùy chỉnh cho listener quan trọng. Tuy nhiên, không nên đánh dấu **toàn ứng dụng DOWN** chỉ vì một listener được chủ động tạm dừng để bảo trì mà không xét chính sách service readiness.
+With Spring Boot Actuator/Micrometer, you can expose custom metrics or health contributions for critical listeners. However, avoid marking the **entire application DOWN** solely because one listener was intentionally paused for maintenance without considering service readiness policy.
 
-## 10. Sai lầm phổ biến và cách xử lý
+## 10. Common Mistakes and Resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `getListenerContainer("billingListener")` trả `null` | Sai ID, bean listener không được tạo, annotation processor chưa bật, profile/conditional vô hiệu | Kiểm tra `@EnableRabbit`, `@RabbitListener(id=...)`, context và ID thực tế |
-| Gọi `start()` nhưng không nhận message | Queue trống, routing key sai, broker kết nối lỗi, quyền/queue sai | Kiểm tra Management UI, connection, consumer count, exchange/binding |
-| Gọi `stop()` nhưng queue vẫn có người tiêu thụ | Instance khác hoặc container khác cùng đọc queue | Kiểm tra consumer tags, connection/instance, registry của mỗi replica |
-| `stop()` xong vẫn thấy một vài delivery hoàn tất | Delivery đã nhận trước khi stop, shutdown đang hoàn thành | Theo dõi `Unacked` và callback stop, không suy luận là stop không hoạt động |
-| Listener tự chạy lại sau restart | `autoStartup=true` hoặc cấu hình tạm dừng chỉ nằm trong RAM | `autoStartup=false`, áp policy điều phối khi boot |
-| Hai listener dùng cùng ID | Trùng khóa endpoint/registry | Dùng ID duy nhất trong một ApplicationContext |
-| Thêm custom factory rồi mất converter/retry | Factory mới không kế thừa cấu hình mặc định theo cách mong đợi | Cấu hình tường minh hoặc dùng Boot-provided configurer |
-| Listener lỗi và backlog tăng mãi | Retry/requeue vô hạn, downstream chưa phục hồi | Phân loại lỗi, backoff, DLQ và cảnh báo |
-| Pause consumer làm message “biến mất” | TTL, overflow, queue bị xóa, consumer khác vẫn chạy | Kiểm tra queue policy, DLX/DLQ, active consumers |
-| Một pod stop, pod khác vẫn xử lý | Registry chỉ có phạm vi JVM | Điều phối nhiều replica khi cần dừng toàn cục |
-| `isRunning=true` nhưng không thấy consumer ở broker | Container đang recovery hoặc bị lỗi kết nối/queue | Xem logs, consumer count, network/TLS, RabbitMQ health |
+| `getListenerContainer("billingListener")` returns `null` | Wrong ID, listener bean not created, annotation processor disabled, disabled by profile/conditional | Check `@EnableRabbit`, `@RabbitListener(id=...)`, context, and actual ID |
+| Called `start()`, yet no messages received | Queue empty, wrong routing key, broker connection error, wrong permissions/queue | Inspect Management UI, connections, consumer count, and exchanges/bindings |
+| Called `stop()`, yet queue still drains | Another instance or another container reads the same queue | Check consumer tags, connections/instances, and each replica's registry |
+| A few deliveries still finish after `stop()` | Deliveries arrived before stop; shutdown is draining | Watch `Unacked` and stop callback instead of assuming stop failed |
+| Listener restarts automatically after app reboot | `autoStartup=true` or pause state existed only in RAM | Set `autoStartup=false` and apply coordination policy on boot |
+| Two listeners share the same ID | Duplicate endpoint/registry key | Keep IDs unique within an `ApplicationContext` |
+| Added custom factory, lost converter/retry | New factory did not inherit default settings as expected | Configure explicitly or use Boot's configurer |
+| Listener fails and backlog grows endlessly | Infinite retry/requeue; downstream still down | Classify errors, add backoff, DLQ, and alerting |
+| Pausing consumer made messages "disappear" | TTL, overflow limit, queue deleted, or another consumer still active | Check queue policies, DLX/DLQ, and active consumers |
+| One pod stopped, other pods keep processing | Registry is JVM-scoped | Coordinate across all replicas for global pauses |
+| `isRunning=true` but broker shows no consumer | Container recovering or hitting connection/queue errors | Inspect logs, consumer count, network/TLS, and RabbitMQ health |
 
-## 11. Thực hành: start/stop theo id và kiểm chứng backlog
+## 11. Practice: Start/Stop by ID and Verifying Backlogs
 
-### 11.1. Trước khi chạy
+### 11.1. Before Running
 
-1. Chuẩn bị broker RabbitMQ test, user và vhost `orders_local` với quyền phù hợp.
-2. Tạo các class topology, publisher, listeners và manager ở mục 4–5.
-3. Chạy Spring Boot với profile `local`; để `billingListener` có `autoStartup=false`, còn `notificationListener` khởi động bình thường.
-4. Xác nhận Registry có cả hai ID; billing có `isRunning=false`.
-5. Kiểm tra qua Management UI exchange `orders.lifecycle.exchange`, hai queue và binding tương ứng.
+1. Prepare a test RabbitMQ broker, user, and `orders_local` vhost with proper permissions.
+2. Create the topology, publisher, listeners, and manager classes from Sections 4–5.
+3. Run Spring Boot with the `local` profile; keep `billingListener` at `autoStartup=false` while `notificationListener` starts normally.
+4. Confirm the registry holds both IDs and billing reports `isRunning=false`.
+5. Inspect `orders.lifecycle.exchange`, both queues, and their bindings in the Management UI.
 
-### 11.2. Gửi trong khi listener chưa chạy
+### 11.2. Publishing While the Listener Is Stopped
 
-Gửi:
+Send:
 
 ```java
 publisher.publishBilling("bill:ORD-1001");
@@ -540,70 +540,70 @@ publisher.publishBilling("bill:ORD-1002");
 publisher.publishNotification("notify:ORD-1001");
 ```
 
-Khi chỉ có một instance và không có consumer nào khác trên billing queue, `orders.billing.jobs` sẽ có hai message chờ xử lý (nếu chưa hết TTL/overflow và broker đã nhận đúng). Trong khi đó, notification vẫn có thể tiêu thụ message của mình. Không dùng đúng số `Ready=2` làm kết luận nếu trên broker có nhiều consumer hoặc dữ liệu thử nghiệm từ lần trước.
+With one instance and no other consumers on the billing queue, `orders.billing.jobs` will hold two waiting messages (assuming no TTL/overflow and successful routing). Meanwhile, notifications continue processing normally. Do not rely on exact `Ready=2` if multiple consumers or leftover test data exist on the broker.
 
-### 11.3. Start billing và quan sát
+### 11.3. Starting Billing and Observing
 
-Từ một test harness hoặc đường điều khiển nội bộ đã phân quyền:
+From a test harness or authorized internal control path:
 
 ```java
 manager.start("billingListener");
 boolean running = manager.isRunning("billingListener");
 ```
 
-Xác nhận Management UI có consumer billing, log phương thức `onBilling` nhận message, queue `Ready` giảm và `Unacked` được ack/giải phóng sau xử lý. Nếu thấy `isRunning=true` nhưng broker không có consumer, xem logs recovery, lỗi `NOT_FOUND`, permissions và trạng thái connection.
+Verify a billing consumer appears in Management UI, `onBilling` logs received messages, `Ready` drops, and `Unacked` clears as processing completes. If `isRunning=true` yet the broker shows no consumer, inspect recovery logs, `NOT_FOUND` errors, permissions, and connection status.
 
-### 11.4. Stop billing rồi thử publish thêm
+### 11.4. Stopping Billing and Publishing Again
 
 ```java
 manager.stop("billingListener");
 publisher.publishBilling("bill:ORD-1003");
 ```
 
-Quan sát khi stop đã hoàn tất: consumer billing của instance này ngừng nhận message mới, nhưng producer vẫn gửi. Trong hệ thống chỉ có một consumer, message mới thường chờ ở queue. Sau đó gọi `manager.start("billingListener")` và quan sát backlog được tiêu thụ.
+Observe that once stop completes, this instance's billing consumer stops receiving new messages while the producer continues sending. With a single consumer, new messages accumulate in the queue. Next, call `manager.start("billingListener")` and watch the backlog drain.
 
-### 11.5. Thử tình huống lỗi và retry
+### 11.5. Testing Failures and Retries
 
-Cho riêng `onBilling` ném exception sau khi nhận một message test. Quan sát listener container xử lý exception theo chế độ ack và error handler thực tế:
+Make `onBilling` throw an exception upon receiving a test message. Observe how the listener container handles the exception per its ack mode and error handler:
 
-- Nếu requeue, message có thể được giao lại, cần giới hạn retry/backoff.
-- Nếu reject không requeue và queue có DLX/binding hợp lệ, message có thể vào DLQ.
-- Nếu stop giữa lúc message đang xử lý, việc ack/redelivery phụ thuộc thời điểm, shutdown timeout và tình trạng connection.
+- If requeued, the message is redelivered; cap retries and add backoff.
+- If rejected without requeue and the queue has a valid DLX/binding, it enters the DLQ.
+- If stopped mid-processing, ack/redelivery depends on timing, shutdown timeout, and connection state.
 
-**Không dùng stop/start như một bộ đếm retry.** Stop quản lý consumer availability, còn retry/dead-letter là chính sách xử lý lỗi message. Test tình huống lỗi trên queue riêng, có cơ chế dừng vòng lặp và không làm ảnh hưởng production.
+**Never use stop/start as a retry counter.** Stop manages consumer availability, whereas retry/dead-lettering are message error-handling policies. Test error scenarios on isolated queues with loop safeguards so production is unaffected.
 
-## 12. Checklist và câu hỏi tự kiểm tra
+## 12. Checklist and Self-Check Questions
 
-Sau bài này, bạn nên tự xác minh:
+After this lesson, verify you can:
 
-- [ ] Khai báo `@RabbitListener(id="...")` tường minh và không trùng trong cùng ApplicationContext.
-- [ ] Hiểu `autoStartup="false"` khác với gọi `stop()` sau khi listener đã chạy.
-- [ ] Inject `RabbitListenerEndpointRegistry` và dùng đúng `getListenerContainer(id)`.
-- [ ] Xử lý trường hợp ID không tồn tại (`null`) và không cho phép tên ID không được cấp quyền.
-- [ ] Dùng `isRunning()` như trạng thái lifecycle, không nhầm với consumer health hay xác nhận message.
-- [ ] Biết cách gọi `start()`, `stop()` và cân nhắc callback hoàn tất stop.
-- [ ] Phân biệt registry trong từng JVM với việc điều phối tất cả replica/pod.
-- [ ] Kiểm chứng exchange, queue, binding và consumer count trên broker sau mỗi thao tác.
-- [ ] Có kế hoạch xử lý backlog, prefetch, unacked deliveries và idempotency khi stop/restart.
-- [ ] Theo dõi retry, DLQ và producer confirms độc lập với thao tác lifecycle.
-- [ ] Không cung cấp API start/stop công khai, không ghi secrets hoặc payload nhạy cảm vào audit.
+- [ ] Declare explicit `@RabbitListener(id="...")` values with no duplicates inside one `ApplicationContext`.
+- [ ] Explain how `autoStartup="false"` differs from calling `stop()` after a listener has started.
+- [ ] Inject `RabbitListenerEndpointRegistry` and call `getListenerContainer(id)` properly.
+- [ ] Handle missing IDs (`null`) and reject unauthorized IDs.
+- [ ] Treat `isRunning()` as lifecycle state, not consumer health or message settlement.
+- [ ] Call `start()`, `stop()`, and consider stop-completion callbacks.
+- [ ] Distinguish a single JVM's registry from coordinating across all replicas/pods.
+- [ ] Verify exchange, queue, binding, and consumer count on the broker after each action.
+- [ ] Plan for backlogs, prefetch, unacked deliveries, and idempotency around stop/restart.
+- [ ] Monitor retries, DLQs, and producer confirms independently of lifecycle actions.
+- [ ] Never expose public start/stop APIs or log secrets/sensitive payloads in audits.
 
-Tự kiểm tra:
+Self-check:
 
-1. Vì sao `@RabbitListener(id="billingListener")` không nhất thiết liên quan đến tên queue `orders.billing.jobs`?
-2. Khi `autoStartup=false`, tại sao registry vẫn có thể tìm thấy container ngay sau khi ứng dụng khởi tạo?
-3. Nếu gọi `stop()` ở một replica nhưng RabbitMQ vẫn có consumer billing, nên kiểm tra điều gì?
-4. Khi listener dừng, producer có còn publish vào queue không? Những chính sách nào có thể khiến backlog không được giữ nguyên?
-5. Vì sao `isRunning()` không đủ chứng minh listener đã xử lý hết message?
-6. Nếu DB commit thành công nhưng consumer chết trước ack, `start()` lại có thể tạo tác dụng phụ nào? Cần cơ chế gì để phòng tránh?
-7. Khi muốn điều chỉnh prefetch/concurrency và khi muốn pause listener, API và trách nhiệm có khác nhau như thế nào?
+1. Why doesn't `@RabbitListener(id="billingListener")` necessarily match the queue name `orders.billing.jobs`?
+2. When `autoStartup=false`, why can the registry still find the container right after startup?
+3. If `stop()` is called on one replica yet RabbitMQ still shows a billing consumer, what should you check?
+4. When a listener is stopped, can producers still publish to the queue? What policies might prevent the backlog from being retained?
+5. Why is `isRunning()` insufficient proof that a listener has finished processing all messages?
+6. If a DB commit succeeds and the consumer dies before acking, what side effect can `start()` trigger? What mechanism prevents it?
+7. How do APIs and responsibilities differ between tuning prefetch/concurrency and pausing a listener?
 
-## 13. Tài liệu tra cứu
+## 13. References
 
-- [Spring AMQP – Annotated Listener Endpoint](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, ID, lifecycle và container được quản lý.
-- [Spring AMQP – Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/containerAttributes.html): `autoStartup`, acknowledgement, concurrency, prefetch và shutdown.
-- [Spring AMQP API – RabbitListenerEndpointRegistry](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/listener/RabbitListenerEndpointRegistry.html): các phương thức tìm và điều khiển container.
+- [Spring AMQP – Annotated Listener Endpoint](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, IDs, lifecycle, and managed containers.
+- [Spring AMQP – Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/containerAttributes.html): `autoStartup`, acknowledgements, concurrency, prefetch, and shutdown.
+- [Spring AMQP API – RabbitListenerEndpointRegistry](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/listener/RabbitListenerEndpointRegistry.html): methods to look up and control containers.
 - [Spring AMQP API – RabbitListener](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/rabbit/annotation/RabbitListener.html): `id`, `queues`, `autoStartup`, `containerFactory`.
-- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ack và khác biệt với publisher confirms.
+- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer acks and how they differ from publisher confirms.
 
-**Ghi nhớ:** `RabbitListenerEndpointRegistry` cung cấp cách **lấy listener container theo `@RabbitListener(id=...)`** để chủ động `start()` và `stop()` từng consumer trong **một Spring ApplicationContext**. `autoStartup=false` hữu ích khi cần chủ động thời điểm bắt đầu tiêu thụ. Nhưng stop listener **không xóa queue, không ngừng producer và không đồng nghĩa message đã được ack**. Hãy điều phối các replica, theo dõi `Ready`/`Unacked`, retry/DLQ, publisher confirms và idempotency để thực sự vận hành luồng Spring AMQP an toàn.
+**Key takeaway:** `RabbitListenerEndpointRegistry` lets you **retrieve listener containers by `@RabbitListener(id=...)`** to explicitly `start()` and `stop()` individual consumers within **one Spring `ApplicationContext`**. `autoStartup=false` helps control when consumption begins. Still, stopping a listener **does not delete the queue, stop producers, or mean messages were acked**. Coordinate across replicas, watch `Ready`/`Unacked`, and combine retries/DLQs, publisher confirms, and idempotency to operate Spring AMQP flows safely.

@@ -1,10 +1,10 @@
-# Đọc tương thích khi thêm, đổi tên hoặc thay kiểu trường trong Spring Data Couchbase
+# Compatible Reads When Adding, Renaming, or Changing Field Types in Spring Data Couchbase
 
-## 1. Bối cảnh: JSON không có lược đồ cứng, nhưng reader vẫn có hợp đồng dữ liệu
+## 1. Context: JSON Has No Rigid Schema, Yet Readers Still Have a Data Contract
 
-Một hệ thống đào tạo dùng **Spring Data Couchbase** lưu hàng triệu learner document. Sau nhiều lần phát hành, các document có thể mang cấu trúc khác nhau trong cùng bucket/scope/collection:
+A training platform using **Spring Data Couchbase** stores millions of learner documents. Across multiple releases, documents in the same bucket/scope/collection can carry different structures:
 
-**Dạng legacy (v1)** — tên và tiến độ ở dạng cũ:
+**Legacy shape (v1)** — name and progress in the old format:
 
 ```json
 {
@@ -17,7 +17,7 @@ Một hệ thống đào tạo dùng **Spring Data Couchbase** lưu hàng triệ
 }
 ```
 
-**Dạng mới (v2)** — đổi tên trường, đổi kiểu và thêm lựa chọn:
+**New shape (v2)** — renamed field, changed type, and added preference:
 
 ```json
 {
@@ -36,75 +36,75 @@ Một hệ thống đào tạo dùng **Spring Data Couchbase** lưu hàng triệ
 }
 ```
 
-Ba thay đổi cùng xảy ra:
+Three changes happen simultaneously:
 
-1. **Thêm trường:** `preferences.emailUpdates` có thể chưa có ở các document cũ.
-2. **Đổi tên/vị trí:** `name` trở thành `profile.displayName`.
-3. **Đổi kiểu:** `progressPercent` từ chuỗi số `"75"` sang số nguyên JSON `75`.
+1. **Adding a field:** `preferences.emailUpdates` may be absent from older documents.
+2. **Renaming/relocating:** `name` becomes `profile.displayName`.
+3. **Changing type:** `progressPercent` changes from numeric string `"75"` to JSON integer `75`.
 
-Couchbase không buộc mọi JSON document trong collection phải đổi dạng cùng lúc. Chính vì thế ứng dụng phải biết **đọc đúng cả dữ liệu cũ lẫn dữ liệu mới** trong giai đoạn nâng cấp. Nếu chỉ đổi class Java rồi triển khai, các lỗi thường xảy ra:
+Couchbase does not force every JSON document in a collection to change shape at the same time. That is why the application must know how to **correctly read both old and new data** during upgrades. If you simply edit the Java class and deploy, typical failures occur:
 
-- Reader mới hiển thị tên trống vì document cũ chưa có `profile`.
-- Converter đọc `progressPercent` là `Integer` nhưng dữ liệu cũ còn là `String`.
-- Một `boolean` primitive mặc định `false` khiến code không phân biệt field thật sự bằng false với field chưa có.
-- Reader fallback sang `name` ngay cả khi document v2 đã chủ ý xóa `displayName`.
-- API đọc được dữ liệu nhờ fallback, nhưng khi save lại toàn entity đã làm mất các field chưa được map.
-- Writer cũ ghi lại cấu trúc v1 lên document v2 trong rolling deployment.
+- New readers display an empty name because older documents lack `profile`.
+- Converters expect `progressPercent` as `Integer`, while old data still stores a `String`.
+- A primitive `boolean` defaults to `false`, preventing code from distinguishing an explicit false from an absent field.
+- Readers fall back to `name` even when a v2 document intentionally cleared `displayName`.
+- An API succeeds in reading via fallback, yet saving the entity back drops unmapped fields.
+- Older writers write the v1 structure back onto v2 documents during a rolling deployment.
 
-**Đọc tương thích (compatible read)** là việc xác định format của dữ liệu đầu vào, chuyển các dạng được phép sang một **mô hình đọc chuẩn**, bảo toàn ý nghĩa nghiệp vụ và từ chối dữ liệu không thể diễn giải an toàn.
+**Compatible reading** means identifying the format of incoming data, transforming permitted shapes into a **canonical read model**, preserving business meaning, and rejecting data that cannot be safely interpreted.
 
-> **Mấu chốt:** tolerant reader không phải reader “đoán cho ra một giá trị”. Khi cấu trúc thiếu, mâu thuẫn hoặc sai kiểu, phải có policy minh bạch: mặc định hợp lệ, fallback có điều kiện, báo lỗi hoặc cách ly dữ liệu.
+> **Key takeaway:** a tolerant reader is not a reader that “guesses some value.” When structure is missing, conflicting, or mistyped, you must have a transparent policy: valid defaults, conditional fallbacks, explicit errors, or data quarantine.
 
-Bài nằm trong chương **Tiến hóa và di trú** của module `SPRING_DATA_COUCHBASE`: xây dựng tầng truy cập Couchbase với document mapping, repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, chỉ mục, TTL, CAS, transaction và Reactive API.
+This lesson belongs to the **Evolution and Migration** chapter of the `SPRING_DATA_COUCHBASE` module: building Couchbase access layers with document mapping, repositories, `CouchbaseTemplate`, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, and Reactive APIs.
 
-### Mục tiêu
+### Objectives
 
-Sau bài, bạn có thể thiết kế reader hỗ trợ v1/v2, phân biệt MISSING/NULL, thêm field an toàn, giải quyết rename và dual-field drift, chuẩn hóa dữ liệu đổi kiểu không mất thông tin; chọn SDK JSON adapter, Spring Data converter/projection và SQL++ cho từng mục đích; lên kế hoạch rolling rollout, kiểm thử contract và bảo vệ các đường ghi bằng CAS.
+After this lesson, you will be able to design readers supporting v1/v2, distinguish MISSING from NULL, add fields safely, resolve renames and dual-field drift, normalize type-changed data without losing meaning; choose between SDK JSON adapters, Spring Data converters/projections, and SQL++ for each purpose; plan rolling rollouts, write contract tests, and protect write paths with CAS.
 
-## 2. Đọc tương thích khác migration ghi lại document như thế nào?
+## 2. How Compatible Reads Differ From Rewriting Documents via Migration
 
-Cần phân biệt hai hành động:
+You must distinguish two actions:
 
 **Read-time normalization (upcast):**
 
 ```text
-JSON v1 hoặc v2 trong Couchbase
+v1 or v2 JSON in Couchbase
            |
            v
   Compatibility reader
            |
            v
-  LearnerReadModel chuẩn v2
+  Canonical v2 LearnerReadModel
            |
            v
-   API / domain read-only
+   API / read-only domain
 ```
 
-Bước này **chỉ chuyển đổi trong bộ nhớ**. Document ở Couchbase vẫn có thể là v1; CAS, expiry và nội dung lưu không bị đổi do một lần đọc.
+This step **only transforms in memory**. The document in Couchbase may remain v1; CAS, expiry, and stored content are not altered by a read.
 
 **Persistent migration:**
 
 ```text
-GET JSON + CAS -> chuyển sang v2 -> REPLACE với CAS -> lưu JSON v2
+GET JSON + CAS -> convert to v2 -> REPLACE with CAS -> store v2 JSON
 ```
 
-Bước này là mutation thực sự, có thể gặp conflict, ảnh hưởng TTL và phải được điều phối. Compatible reader giúp ứng dụng hoạt động **trước và trong lúc** migration; nó không tự động thay thế công việc backfill.
+This step is an actual mutation, can encounter conflicts, affects TTL, and must be coordinated. A compatible reader keeps the application working **before and during** migration; it does not automatically replace backfill work.
 
-| Thuộc tính | Reader tương thích | Migration bền vững |
+| Property | Compatible reader | Persistent migration |
 | --- | --- | --- |
-| Thay JSON trong Couchbase? | Không | Có |
-| Thay CAS? | Không chỉ do đọc | Có khi mutation thành công |
-| Cần xử lý conflict khi ghi? | Không ở bước chỉ đọc | Có |
-| Cần policy TTL/preserve expiry? | Không ở bước chỉ đọc | Có |
-| Có thể chấp nhận nhiều version song song? | Có | Tùy giai đoạn |
-| Có giải quyết future document sai kiểu? | Phải nhận diện/từ chối có chủ đích | Không được hạ cấp mù |
-| Có loại bỏ toàn bộ legacy docs? | Không | Có thể, nếu backfill đủ |
+| Modifies JSON in Couchbase? | No | Yes |
+| Changes CAS? | Not just from reading | Yes when mutation succeeds |
+| Needs write conflict handling? | No in read-only step | Yes |
+| Needs TTL/preserve-expiry policy? | No in read-only step | Yes |
+| Can accept multiple versions in parallel? | Yes | Depends on phase |
+| Handles mistyped future documents? | Must detect/reject intentionally | Must never blindly downgrade |
+| Eliminates all legacy docs? | No | Can, with sufficient backfill |
 
-Việc **GET rồi tự động save trong converter** là một anti-pattern: thao tác đọc bất ngờ trở thành mutation, tăng latency, đổi CAS và có thể gây retry storm.
+Doing **GET followed by automatic save inside a converter** is an anti-pattern: read operations unexpectedly become mutations, increasing latency, changing CAS, and risking retry storms.
 
-## 3. Phân biệt `schemaVersion` với CAS, `@Version` và API version
+## 3. Distinguishing `schemaVersion` From CAS, `@Version`, and API Version
 
-Một document có thể chứa:
+A document may contain:
 
 ```json
 {
@@ -113,9 +113,9 @@ Một document có thể chứa:
 }
 ```
 
-Trường `schemaVersion` thuộc **hợp đồng JSON của ứng dụng**: nó cho biết phải diễn giải field theo cấu trúc nào.
+The `schemaVersion` field belongs to the **application's JSON contract**: it indicates which structural layout should be used to interpret fields.
 
-Couchbase đồng thời có CAS metadata; trong Spring Data:
+Couchbase also maintains CAS metadata; in Spring Data:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -124,37 +124,37 @@ import org.springframework.data.annotation.Version;
 private Long casVersion;
 ```
 
-CAS dùng để kiểm tra document có bị thay đổi giữa đọc và ghi không. Nó không tăng đều theo số phiên bản schema và không phải timestamp.
+CAS checks whether the document changed between read and write. It does not increment sequentially by schema version number, and it is not a timestamp.
 
-| Phiên bản | Quản lý bởi | Dùng để |
+| Version | Managed by | Used for |
 | --- | --- | --- |
-| `schemaVersion` | Ứng dụng/migration | Chọn reader/transformer v1, v2... |
-| CAS, ánh xạ `@Version` | Couchbase/Spring Data | Chặn stale write |
-| API version | Hợp đồng HTTP/client | Xác định payload trả về/nhận vào |
-| Application release | Quy trình deploy | Cho biết binary hỗ trợ những schema nào |
-| Domain revision | Nghiệp vụ | Theo dõi lần phê duyệt chính sách nếu cần |
+| `schemaVersion` | Application/migration | Selecting v1, v2... readers/transformers |
+| CAS, mapped via `@Version` | Couchbase/Spring Data | Preventing stale writes |
+| API version | HTTP/client contract | Defining request/response payloads |
+| Application release | Deployment process | Indicating which schemas a binary supports |
+| Domain revision | Business logic | Tracking policy approval revisions if needed |
 
-Một document v1 có thể được update hàng trăm lần nhưng vẫn là v1. Ngược lại, migration v1 → v2 có thể đổi CAS nhưng không thể suy schemaVersion từ giá trị CAS.
+A v1 document can be updated hundreds of times and remain v1. Conversely, a v1 → v2 migration changes CAS, yet you cannot infer `schemaVersion` from a CAS value.
 
-**Không viết:**
+**Do not write:**
 
 ```java
 @Version
-private Long schemaVersion; // Sai: bị dùng làm metadata phiên bản CAS.
+private Long schemaVersion; // Wrong: treated as CAS version metadata.
 ```
 
-Nên đặt hai field riêng nếu cần vừa ghi vừa đọc nhiều schema.
+Define two separate fields if you need to both write and read across multiple schemas.
 
-## 4. MISSING, NULL, sai kiểu và giá trị mặc định: bốn tình huống khác nhau
+## 4. MISSING, NULL, Wrong Type, and Defaults: Four Different Situations
 
-Trong Couchbase JSON/SQL++, một field có thể:
+In Couchbase JSON/SQL++, a field can be:
 
-- **MISSING:** field không có trong JSON.
-- **NULL:** field có mặt nhưng giá trị JSON là `null`.
-- **Đúng kiểu, đúng giá trị:** ví dụ `false`, `0`, `""` hoặc object.
-- **Sai kiểu/giá trị không hợp lệ:** ví dụ `"yes"` khi cần boolean, `150` khi tỷ lệ tiến độ phải từ 0–100.
+- **MISSING:** the field is absent from the JSON.
+- **NULL:** the field is present with JSON value `null`.
+- **Correct type, valid value:** e.g., `false`, `0`, `""`, or an object.
+- **Wrong type/invalid value:** e.g., `"yes"` when a boolean is expected, `150` when progress percentage must be 0–100.
 
-Ví dụ:
+Examples:
 
 ```json
 {"documentType":"learner"}
@@ -172,25 +172,25 @@ Ví dụ:
 {"documentType":"learner","preferences":{"emailUpdates":"false"}}
 ```
 
-Không nên biến cả bốn thành cùng một kết quả mà không cân nhắc business meaning.
+Never collapse all four into the same outcome without considering business meaning.
 
-### 4.1. Bảng policy cho từng trường
+### 4.1. Per-Field Policy Table
 
-| Trường | MISSING | NULL | Sai kiểu | Giá trị hợp lệ |
+| Field | MISSING | NULL | Wrong type | Valid value |
 | --- | --- | --- | --- | --- |
-| `name` trên v1 | Reject/quarantine nếu bắt buộc | Reject | Reject | Chuỗi không rỗng |
-| `profile.displayName` trên v2 | Reject nếu bắt buộc | Reject | Reject | Chuỗi không rỗng |
-| `progressPercent` | Có thể coi là *unknown*, không phải 0 | *Unknown* theo policy | Reject | Số nguyên 0–100 |
-| `preferences.emailUpdates` | Mặc định `false` **nếu policy đã phê duyệt** | Reject hoặc policy riêng | Reject | Boolean |
-| `schemaVersion` | Có thể legacy v1 **nếu đã chứng minh** | Không tự đồng nhất với MISSING | Reject | Version được hỗ trợ |
+| `name` on v1 | Reject/quarantine if required | Reject | Reject | Non-empty string |
+| `profile.displayName` on v2 | Reject if required | Reject | Reject | Non-empty string |
+| `progressPercent` | Can be treated as *unknown*, not 0 | *Unknown* per policy | Reject | Integer 0–100 |
+| `preferences.emailUpdates` | Default `false` **if policy approved** | Reject or separate policy | Reject | Boolean |
+| `schemaVersion` | Possibly legacy v1 **if proven** | Do not equate with MISSING | Reject | Supported version |
 
-Giá trị `progressPercent=0` nghĩa là học viên chưa hoàn thành bài nào; không có field `progressPercent` có thể nghĩa là hệ thống cũ chưa theo dõi. Dùng `Integer` nullable trong read model sẽ giữ được sự khác biệt.
+A value `progressPercent=0` means the learner has completed no lessons; an absent `progressPercent` may mean the old system did not track it yet. Using a nullable `Integer` in the read model preserves that distinction.
 
-Với trường quyền riêng tư/tiếp thị, **không tự mặc định opt-in thành true**. `false` trong bài là một chính sách minh họa đã được chọn nhằm tránh tự cấp quyền nhận marketing; hệ thống thật vẫn phải tuân thủ dữ liệu đồng ý hợp lệ và quy định liên quan.
+For privacy/marketing fields, **never default opt-in to true**. Using `false` in this lesson is an illustrative policy chosen to avoid silently granting marketing consent; real systems must still comply with valid consent records and applicable regulations.
 
-### 4.2. SQL++ chỉ hỗ trợ diễn giải, không sửa dữ liệu
+### 4.2. SQL++ Only Aids Interpretation; It Does Not Repair Data
 
-Ví dụ minh họa đọc value thay thế khi field MISSING:
+Example showing fallback values when a field is MISSING:
 
 ```sql
 SELECT l.learnerId,
@@ -199,13 +199,13 @@ FROM `learning`.`training`.`learners` AS l
 WHERE l.documentType = "learner";
 ```
 
-`IFMISSING` chỉ dùng fallback nếu biểu thức là MISSING; không tự xử lý NULL như MISSING. Nếu business coi cả hai như chưa có, có thể xét `IFMISSINGORNULL` nhưng đó là **quyết định hợp đồng**, không phải cách “sửa lỗi dữ liệu” mặc định.
+`IFMISSING` applies the fallback only when the expression is MISSING; it does not treat NULL as MISSING. If business rules treat both as absent, consider `IFMISSINGORNULL`, recognizing that it is a **contract decision**, not a default “data repair” mechanism.
 
-**Các hàm SQL++ phía trên chỉ tạo projection đọc, không backfill document hay thay đổi CAS.** SQL++ query còn phải xử lý các document sai kiểu/nested path hoặc future version theo yêu cầu thật.
+**The SQL++ functions above only produce a read projection; they do not backfill documents or change CAS.** SQL++ queries must also account for mistyped fields, nested paths, or future versions according to real requirements.
 
-## 5. Thêm trường: mở rộng trước, siết chặt sau
+## 5. Adding a Field: Expand First, Tighten Later
 
-Ví dụ muốn bổ sung:
+Suppose you want to add:
 
 ```json
 "preferences": {
@@ -213,162 +213,162 @@ Ví dụ muốn bổ sung:
 }
 ```
 
-Đừng ngay lập tức bắt tất cả document phải có `preferences.emailUpdates` trong code mới. Hãy:
+Do not immediately require every document to contain `preferences.emailUpdates` in new code. Instead:
 
-1. Định nghĩa chính xác ý nghĩa giá trị khi MISSING, NULL và sai kiểu.
-2. Deploy reader chấp nhận document cũ và áp dụng fallback được cho phép.
-3. Chuyển writer mới sang ghi field rõ ràng.
-4. Đo số document chưa có field.
-5. Backfill có điều kiện nếu query/index hoặc quy tắc mới yêu cầu field tồn tại.
-6. Chỉ sau đó mới biến field thành bắt buộc ở nơi lưu/validation.
+1. Define exact value semantics for MISSING, NULL, and wrong types.
+2. Deploy readers that accept old documents and apply allowed fallbacks.
+3. Switch new writers to emit the field explicitly.
+4. Measure how many documents still lack the field.
+5. Perform a conditional backfill if queries/indexes or new rules require the field to be present.
+6. Only afterward enforce the field as required in storage/validation.
 
-### 5.1. Java wrapper tránh nhầm MISSING với false
+### 5.1. Java Wrappers Prevent Confusing MISSING With false
 
-Nếu model Spring Data dùng:
+If a Spring Data model uses:
 
 ```java
 private boolean emailUpdates;
 ```
 
-thì object có thể nhận `false` vì giá trị mặc định của Java ngay cả khi JSON không có field. Nếu cần phân biệt nguồn gốc dữ liệu, có thể dùng:
+then the object receives `false` via Java's default value even when the JSON omits the field. When you need to distinguish data origin, use:
 
 ```java
 private Boolean emailUpdates;
 ```
 
-và thực hiện normalization ở **adapter/domain boundary**, thay vì dàn mặc định trên mọi setter/getter.
+and perform normalization at the **adapter/domain boundary**, instead of scattering defaults across every getter and setter.
 
-Nếu bạn chỉ cần giá trị hiệu lực để hiển thị và policy cho phép MISSING→false, một `boolean` trong *read model* đã normalized là phù hợp. Nhưng nó không nên được dùng để chứng minh trong database đã có field.
+If you only need the effective value for display and policy permits MISSING→false, a primitive `boolean` in a normalized *read model* is fine. However, it must not be used to claim the field exists in the database.
 
-### 5.2. Không để default read trở thành default write
+### 5.2. Never Let a Read Default Become a Write Default
 
-Ví dụ document v1 không có `emailUpdates`, reader trả `false` cho API. Nếu controller cập nhật tên và save lại một entity mới được dựng từ read model, dữ liệu có thể bị ghi thêm `emailUpdates=false` và mất các field khác ngoài ý muốn.
+Suppose a v1 document omits `emailUpdates`, and the reader returns `false` to the API. If a controller updates the name and saves back a new entity constructed from the read model, the database may silently gain `emailUpdates=false` while losing other unmapped fields.
 
-Một **view giá trị hiệu lực** không phải **persistence snapshot đầy đủ**. Để ghi, tải document đầy đủ + CAS và áp dụng command có chủ đích, hoặc dùng một workflow migration riêng.
+An **effective-value view** is not a **full persistence snapshot**. To write, load the full document + CAS and apply an explicit command, or run a dedicated migration workflow.
 
-## 6. Đổi tên hoặc di chuyển field: cần quy tắc ưu tiên nguồn
+## 6. Renaming or Moving a Field: Source Precedence Rules Are Required
 
-Một thay đổi dễ hiểu về mặt Java có thể phá dữ liệu:
+A change that looks straightforward in Java can corrupt data:
 
 ```text
 v1: name = "Minh Anh"
 v2: profile.displayName = "Minh Anh"
 ```
 
-Không nên chỉ dùng:
+Do not simply write:
 
 ```java
 return profile != null ? profile.getDisplayName() : name;
 ```
 
-vì:
+because:
 
-- `profile` có thể tồn tại nhưng `displayName` MISSING hoặc NULL.
-- Trong giai đoạn dual-write, cả `name` và `profile.displayName` có thể cùng tồn tại nhưng khác giá trị.
-- Một writer v1 có thể cập nhật `name` sau khi writer v2 cập nhật `profile.displayName`.
-- Một v2 cố ý xóa `displayName` không được tự phục hồi bằng `name` stale.
-- Future version v3 có thể dùng trường khác và không được reader v2 diễn giải tùy tiện.
+- `profile` may exist while `displayName` is MISSING or NULL.
+- During dual-write, both `name` and `profile.displayName` can coexist with different values.
+- A v1 writer might update `name` after a v2 writer updated `profile.displayName`.
+- A v2 document that intentionally cleared `displayName` must not silently recover a stale `name`.
+- A future v3 version might use a different field and must not be arbitrarily interpreted by a v2 reader.
 
-### 6.1. Source of truth theo version
+### 6.1. Source of Truth by Version
 
-Một chính sách có thể kiểm thử:
+A testable policy:
 
-| Version | Field authoritative | Field còn lại nếu có | Khi hai field mâu thuẫn |
+| Version | Authoritative field | Other field if present | When the two fields conflict |
 | --- | --- | --- | --- |
-| v1/legacy | `name` | `profile.displayName` là bản tương thích | Báo drift/quarantine hoặc reconcile theo rule |
-| v2 | `profile.displayName` | `name` chỉ là legacy mirror nếu có | Báo drift hoặc dùng nguồn v2 và phát cảnh báo theo policy |
-| v3 chưa biết | Không suy đoán | Không đọc/ghi mù | Từ chối hoặc read-only theo contract |
+| v1/legacy | `name` | `profile.displayName` is a compatibility copy | Report drift/quarantine or reconcile per rule |
+| v2 | `profile.displayName` | `name` is only a legacy mirror if present | Report drift, or use v2 source and alert per policy |
+| Unknown v3 | Do not guess | Do not read/write blindly | Reject or read-only per contract |
 
-Đối với dữ liệu có giá trị cao, nên **báo drift thay vì im lặng chọn một field**. Nếu thật sự cần ưu tiên để đảm bảo availability, phải ghi rõ logic, đo số lần fallback và biết khi nào bỏ fallback.
+For high-value data, **report drift instead of silently picking one field**. If availability demands prioritizing one, document the rule clearly, measure fallback counts, and define when the fallback will be retired.
 
-### 6.2. Dual-read khác dual-write
+### 6.2. Dual-Read vs. Dual-Write
 
-**Dual-read:** reader chấp nhận cả name và profile.displayName theo contract.
+**Dual-read:** the reader accepts both `name` and `profile.displayName` per contract.
 
-**Dual-write:** writer cập nhật cả hai field để phục vụ các ứng dụng cũ và mới. Dual-write trong **một document** có thể được thực hiện bằng một mutation nguyên tử; dual-write sang **hai document/collection** cần transaction hoặc cơ chế đối soát riêng.
+**Dual-write:** the writer updates both fields to serve both old and new applications. Dual-write within **a single document** can be performed in one atomic mutation; dual-write across **two documents/collections** requires transactions or separate reconciliation.
 
-**Dual-write chỉ là chiến lược chuyển tiếp.** Nó có thể tạo drift nếu writer cũ sửa name mà không cập nhật profile. Phải thống nhất writer authoritative và thời điểm cutover.
+**Dual-write is strictly a transitional strategy.** It can create drift if an older writer updates `name` without updating `profile`. Establish an authoritative writer and a clear cutover time.
 
-### 6.3. Khi nào phải bỏ field cũ?
+### 6.3. When Can the Old Field Be Removed?
 
-Chỉ khi mọi reader/writer còn hoạt động, kể cả batch job, consumer, client offline và kế hoạch rollback, đều không phụ thuộc legacy `name`. Việc một API mới đã hiển thị profile thành công không có nghĩa có thể xóa field cũ ngay.
+Only when every active reader and writer—including batch jobs, consumers, offline clients, and rollback targets—no longer depends on legacy `name`. A new API displaying `profile` successfully does not mean you can delete the old field immediately.
 
-## 7. Thay kiểu: chuyển đổi phải không mất nghĩa
+## 7. Changing Types: Conversions Must Preserve Meaning
 
-Chuyển `progressPercent` từ chuỗi số `"75"` sang số JSON `75` có vẻ đơn giản, nhưng phải xử lý:
+Converting `progressPercent` from string `"75"` to JSON number `75` looks trivial, yet you must handle:
 
 ```text
-"75"    -> 75     (hợp lệ theo v1)
-"075"   -> ?      (chuẩn hóa có chấp nhận zero đầu?)
-"75.5"  -> ?      (có được làm tròn?)
-"75%"   -> ?      (có hỗ trợ dấu %?)
-""      -> ?      (missing hay invalid?)
-" 75 "  -> ?      (có được trim?)
--1      -> ?      (sai phạm vi)
-101     -> ?      (sai phạm vi)
-null    -> ?      (unknown hay invalid?)
+"75"    -> 75     (valid under v1)
+"075"   -> ?      (should normalization allow leading zeros?)
+"75.5"  -> ?      (should it round?)
+"75%"   -> ?      (is the % sign supported?)
+""      -> ?      (missing or invalid?)
+" 75 "  -> ?      (should whitespace be trimmed?)
+-1      -> ?      (out of range)
+101     -> ?      (out of range)
+null    -> ?      (unknown or invalid?)
 ```
 
-Một policy chặt:
+A strict policy:
 
-- v1: chấp nhận **chuỗi thập phân nguyên chính tắc** từ `"0"` tới `"100"`, không có dấu %, khoảng trắng, số 0 vô nghĩa ở đầu hoặc phần thập phân.
-- v2: chấp nhận **JSON number biểu diễn số nguyên** 0–100, không chấp nhận chuỗi.
-- MISSING/NULL: trả `null` trong read model nếu nghiệp vụ phân biệt *unknown* với 0.
-- Sai kiểu/sai phạm vi: trả lỗi có mã riêng, không âm thầm ép kiểu hay clamp.
+- v1: accept **canonical integer decimal strings** from `"0"` to `"100"`, with no `%` sign, whitespace, leading zeros, or decimal fraction.
+- v2: accept **JSON numbers representing integers** 0–100; reject strings.
+- MISSING/NULL: return `null` in the read model if business logic distinguishes *unknown* from 0.
+- Wrong type/out of range: return a typed/coded error; never silently coerce or clamp.
 
-Policy này là **ví dụ thiết kế**; một tập dữ liệu legacy thực tế có thể cần hỗ trợ thêm các dạng từng được hệ thống cho phép. Cần khảo sát dữ liệu trước khi quyết định quy tắc parse.
+This policy is an **illustrative design example**; a real legacy dataset might require supporting additional forms previously allowed by the system. Profile your data before finalizing parsing rules.
 
-### 7.1. Tránh phép chuyển đổi có thể mất thông tin
+### 7.1. Avoid Lossy Conversions
 
-- Không dùng `Integer.parseInt` rồi clamp 101 về 100 nếu không có quy tắc nghiệp vụ.
-- Không lấy `double` rồi làm tròn `75.5` thành 76 một cách im lặng.
-- Không dùng `toString()` để chấp nhận boolean/object như tiến độ số.
-- Với tiền tệ, không dùng `double` để chuyển amount; phải xác định đơn vị (đồng, cent...) và dùng integer minor units hoặc `BigDecimal` có scale rõ.
-- Với timestamp, phải biết timezone/đơn vị milliseconds–seconds trước khi đổi kiểu.
-- Với ID, không đổi sang number nếu có thể mất số 0 đầu hoặc precision.
+- Do not call `Integer.parseInt` and clamp 101 down to 100 without a business rule.
+- Do not take a `double` and silently round `75.5` to 76.
+- Do not call `toString()` to accept booleans or objects as numeric progress.
+- For money, never use `double` to convert amounts; specify currency units (VND, cents, etc.) and use integer minor units or `BigDecimal` with an explicit scale.
+- For timestamps, confirm timezone and unit (milliseconds vs. seconds) before converting types.
+- For IDs, never convert to numbers if leading zeros or precision could be lost.
 
-Chuyển đổi kiểu là **thay đổi ngữ nghĩa dữ liệu**, không chỉ là đổi type annotation Java.
+Changing a type is **changing data semantics**, not merely changing a Java type annotation.
 
-## 8. Thiết kế một canonical read model bất biến
+## 8. Designing an Immutable Canonical Read Model
 
-Để tránh lan tràn các nhánh `if (schemaVersion == 1)` trong domain logic, có thể tạo read model dùng chung:
+To avoid scattering `if (schemaVersion == 1)` branches across domain logic, define a shared read model:
 
 ```java
 public record LearnerReadModel(
         String tenantId,
         String learnerId,
         String displayName,
-        Integer progressPercent,  // null biểu thị unknown theo policy.
+        Integer progressPercent,  // null denotes unknown per policy.
         boolean emailUpdates,     // normalized effective value.
         boolean active,
         int sourceSchemaVersion
 ) {}
 ```
 
-Mô hình này **không phải entity dùng để `repository.save`**. Nó biểu diễn dữ liệu để đọc, không nhất thiết chứa toàn bộ field gốc, CAS, type discriminator, unknown fields và expiry.
+This model **is not an entity for `repository.save`**. It represents data for reading and does not necessarily carry all original fields, CAS, type discriminator, unknown fields, or expiry.
 
-Một adapter riêng đảm nhận:
+A dedicated adapter handles:
 
 ```mermaid
 flowchart TD
-    A["KV GET / repository / query"] --> B["Kiểm tra documentType + schemaVersion"]
-    B --> C{"Version hỗ trợ?"}
-    C -->|v1| D["Đọc name, chuỗi progress"]
-    C -->|v2| E["Đọc profile.displayName, số progress"]
-    C -->|Không| F["Unsupported schema; không hạ cấp"]
-    D --> G["Validate và normalize"]
+    A["KV GET / repository / query"] --> B["Check documentType + schemaVersion"]
+    B --> C{"Supported version?"}
+    C -->|v1| D["Read name, progress string"]
+    C -->|v2| E["Read profile.displayName, progress number"]
+    C -->|No| F["Unsupported schema; do not downgrade"]
+    D --> G["Validate and normalize"]
     E --> G
-    G --> H["LearnerReadModel chuẩn"]
-    G -->|Sai kiểu/drift| I["Lỗi có cấu trúc / quarantine"]
+    G --> H["Canonical LearnerReadModel"]
+    G -->|Wrong type/drift| I["Structured error / quarantine"]
 ```
 
-**Đặt compatibility logic ở một ranh giới ổn định** sẽ dễ test hơn việc mỗi controller/query/template có một kiểu fallback riêng.
+**Placing compatibility logic at one stable boundary** is far easier to test than giving every controller, query, or template its own fallback behavior.
 
-## 9. Java SDK `JsonObject`: đọc dữ liệu hỗn hợp có kiểm soát
+## 9. Java SDK `JsonObject`: Controlled Reading of Mixed Data
 
-Couchbase Java SDK cho phép đọc JSON object trực tiếp. Ví dụ sau dùng **type inspection trên giá trị JSON**, tránh kỳ vọng converter Java tự xử lý mọi format.
+The Couchbase Java SDK lets you inspect JSON objects directly. The example below uses **type inspection on JSON values** instead of expecting a Java mapper to handle every format automatically.
 
-### 9.1. Error type dùng cho dữ liệu không phù hợp
+### 9.1. Error Type for Incompatible Data
 
 ```java
 public final class IncompatibleLearnerDocument
@@ -380,9 +380,9 @@ public final class IncompatibleLearnerDocument
 }
 ```
 
-Trong production có thể thêm code lỗi và correlation ID; không trả raw document chứa PII trong exception/HTTP response.
+In production, attach error codes and correlation IDs; never include raw documents containing PII in exceptions or HTTP responses.
 
-### 9.2. Tách policy parse thành các hàm rõ ràng
+### 9.2. Separating Parsing Policies Into Clear Functions
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -393,7 +393,7 @@ public final class LearnerCompatibilityReader {
     public static LearnerReadModel normalize(JsonObject doc) {
         if (!"learner".equals(doc.get("documentType"))) {
             throw new IncompatibleLearnerDocument(
-                "Document không phải learner");
+                "Document is not a learner");
         }
 
         int version = readVersion(doc);
@@ -414,19 +414,19 @@ public final class LearnerCompatibilityReader {
 
     private static int readVersion(JsonObject doc) {
         if (!doc.containsKey("schemaVersion")) {
-            // Chỉ hợp lệ nếu collection/type này quy định MISSING = v1.
+            // Valid only if this collection/type defines MISSING = v1.
             return 1;
         }
 
         Object raw = doc.get("schemaVersion");
-        // Chỉ chấp nhận 1/2 dưới dạng JSON number; không ép String.
+        // Accept only 1 or 2 as a JSON number; do not coerce Strings.
         if (raw instanceof Number n) {
             if (n.doubleValue() == 1d) return 1;
             if (n.doubleValue() == 2d) return 2;
         }
 
         throw new IncompatibleLearnerDocument(
-            "schemaVersion không được hỗ trợ hoặc sai kiểu");
+            "Unsupported or mistyped schemaVersion");
     }
 
     private static String readName(JsonObject doc, int version) {
@@ -442,13 +442,13 @@ public final class LearnerCompatibilityReader {
 
         if (authoritative == null || authoritative.isBlank()) {
             throw new IncompatibleLearnerDocument(
-                "Thiếu tên bắt buộc trong schema v" + version);
+                "Missing required name in schema v" + version);
         }
 
         if (other != null && !other.equals(authoritative)) {
-            // Trong rollout có thể chọn cách reconcile có kiểm soát.
+            // During rollout, controlled reconciliation may be chosen.
             throw new IncompatibleLearnerDocument(
-                "Drift giữa tên legacy và tên mới");
+                "Drift between legacy name and new name");
         }
 
         return authoritative;
@@ -457,7 +457,7 @@ public final class LearnerCompatibilityReader {
     private static Integer readProgress(JsonObject doc, int version) {
         if (!doc.containsKey("progressPercent") ||
             doc.get("progressPercent") == null) {
-            return null; // Unknown; không tự thay bằng 0.
+            return null; // Unknown; do not silently default to 0.
         }
 
         Object raw = doc.get("progressPercent");
@@ -466,21 +466,21 @@ public final class LearnerCompatibilityReader {
             if (!(raw instanceof String s) ||
                 !s.matches("0|[1-9][0-9]?|100")) {
                 throw new IncompatibleLearnerDocument(
-                    "v1 progressPercent phải là chuỗi nguyên 0-100");
+                    "v1 progressPercent must be an integer string 0-100");
             }
             return Integer.parseInt(s);
         }
 
         if (!(raw instanceof Number n)) {
             throw new IncompatibleLearnerDocument(
-                "v2 progressPercent phải là JSON number");
+                "v2 progressPercent must be a JSON number");
         }
 
         double value = n.doubleValue();
         if (!Double.isFinite(value) ||
             value < 0 || value > 100 || value != Math.rint(value)) {
             throw new IncompatibleLearnerDocument(
-                "v2 progressPercent phải là số nguyên 0-100");
+                "v2 progressPercent must be an integer 0-100");
         }
 
         return (int) value;
@@ -488,7 +488,7 @@ public final class LearnerCompatibilityReader {
 
     private static boolean readEmailPreference(JsonObject doc) {
         if (!doc.containsKey("preferences")) {
-            return false; // Default vắng mặt theo policy minh họa.
+            return false; // Absent default per illustrative policy.
         }
 
         JsonObject preferences = requireObject(doc, "preferences");
@@ -500,7 +500,7 @@ public final class LearnerCompatibilityReader {
         Object raw = preferences.get("emailUpdates");
         if (!(raw instanceof Boolean value)) {
             throw new IncompatibleLearnerDocument(
-                "emailUpdates phải là boolean, không chấp nhận null");
+                "emailUpdates must be a boolean; null is not accepted");
         }
 
         return value;
@@ -511,7 +511,7 @@ public final class LearnerCompatibilityReader {
         if (raw instanceof Boolean value) return value;
 
         throw new IncompatibleLearnerDocument(
-            "Thiếu hoặc sai kiểu boolean: " + field);
+            "Missing or mistyped boolean: " + field);
     }
 
     private static String requireString(JsonObject doc, String field) {
@@ -519,7 +519,7 @@ public final class LearnerCompatibilityReader {
         if (raw instanceof String s && !s.isBlank()) return s;
 
         throw new IncompatibleLearnerDocument(
-            "Thiếu hoặc sai kiểu chuỗi: " + field);
+            "Missing or mistyped string: " + field);
     }
 
     private static String optionalString(JsonObject doc, String field) {
@@ -530,7 +530,7 @@ public final class LearnerCompatibilityReader {
         if (raw instanceof String s) return s;
 
         throw new IncompatibleLearnerDocument(
-            "Sai kiểu chuỗi: " + field);
+            "Mistyped string: " + field);
     }
 
     private static JsonObject optionalObject(JsonObject doc, String field) {
@@ -541,7 +541,7 @@ public final class LearnerCompatibilityReader {
         if (raw instanceof JsonObject object) return object;
 
         throw new IncompatibleLearnerDocument(
-            "Sai kiểu object: " + field);
+            "Mistyped object: " + field);
     }
 
     private static JsonObject requireObject(JsonObject doc, String field) {
@@ -549,39 +549,39 @@ public final class LearnerCompatibilityReader {
         if (result != null) return result;
 
         throw new IncompatibleLearnerDocument(
-            "Thiếu object bắt buộc: " + field);
+            "Missing required object: " + field);
     }
 }
 ```
 
-Đoạn code minh họa cho **Java 17+** (record, pattern matching `instanceof`), dùng Couchbase SDK JsonObject và policy dữ liệu cố định trong bài. Nó được viết để **fail fast** với schema tương lai, drift tên hoặc kiểu không hợp lệ.
+This snippet targets **Java 17+** (records, pattern matching for `instanceof`), using Couchbase SDK `JsonObject` and the fixed data policy defined in this lesson. It is written to **fail fast** on future schemas, name drift, or invalid types.
 
-### 9.3. Đọc kỹ các quyết định trong code
+### 9.3. Reviewing the Decisions in the Code
 
-- `schemaVersion` **MISSING** được xem là v1 **chỉ vì contract ví dụ quy định điều đó**. `schemaVersion: null` bị từ chối, không ngầm thành v1.
-- `v1.progressPercent` chỉ nhận string chuẩn; `v2.progressPercent` chỉ nhận number nguyên. Đây là cách phát hiện writer dùng sai format.
-- `profile.displayName` của v2 là authoritative; legacy `name` tồn tại thì phải khớp hoặc được đưa vào quy trình drift handling.
-- `emailUpdates` MISSING được diễn giải `false`; explicit NULL hoặc `"false"` bị từ chối.
-- `progressPercent` MISSING hoặc NULL được diễn giải là **unknown**, không tự đặt 0.
-- Phép chuẩn hóa chỉ trả read model; **không ghi Couchbase, không thay CAS hoặc expiry**.
-- Nếu dataset cũ có format tiến độ khác, phải thay policy qua khảo sát và test; không mở rộng parser kiểu “chấp nhận mọi thứ” mà không kiểm soát.
+- `schemaVersion` **MISSING** is treated as v1 **only because the example contract specifies it**. `schemaVersion: null` is rejected rather than silently treated as v1.
+- `v1.progressPercent` accepts only canonical strings; `v2.progressPercent` accepts only integer numbers. This catches writers using the wrong format.
+- v2 `profile.displayName` is authoritative; if legacy `name` is present, it must match or enter drift handling.
+- MISSING `emailUpdates` evaluates to `false`; explicit NULL or `"false"` is rejected.
+- MISSING or NULL `progressPercent` evaluates to **unknown**, never defaulting to 0.
+- Normalization returns only a read model; it **does not write to Couchbase, nor alter CAS or expiry**.
+- If the legacy dataset uses other progress formats, update the policy via data profiling and testing; never make the parser blindly permissive.
 
-## 10. Khi dùng Spring Data mapping thì chọn cách nào?
+## 10. Which Approach Should You Choose With Spring Data Mapping?
 
-Spring Data Couchbase có document mapping và Repository, nhưng một field Java kiểu `Integer` không tự biến mọi legacy JSON string thành integer theo một contract nghiệp vụ phức tạp. Có thể chọn ba hướng, tùy nhu cầu:
+Spring Data Couchbase provides document mapping and Repositories, yet a Java `Integer` field does not automatically convert arbitrary legacy JSON strings into integers according to complex business rules. You can choose among these approaches depending on needs:
 
-| Hướng | Phù hợp khi | Điều phải lưu ý |
+| Approach | Best suited when | Watch out for |
 | --- | --- | --- |
-| Repository entity đúng một schema | Dữ liệu đã đồng nhất hoặc thay đổi additive đơn giản | Reader có thể lỗi với rename/type cũ |
-| Custom reading converter ở mapping boundary | Muốn trả entity/domain thống nhất từ JSON cũ/mới | Phải xác minh ID, CAS, discriminator, unknown fields và write converter |
-| SDK KV đọc JsonObject → compatibility reader → view | Cần kiểm soát các trường hợp malformed, rename, type conversion phức tạp | Không đem view partial đi `repository.save` |
-| SQL++ projection cho read-only search/report | Chỉ cần một vài trường để hiển thị | Query không thay thế converter cho write |
+| Single-schema repository entity | Data is uniform or changes are purely additive | Readers may fail on old renames/types |
+| Custom reading converter at the mapping boundary | You want one entity/domain type from old/new JSON | Verify ID, CAS, discriminator, unknown fields, and write converters |
+| SDK KV reading `JsonObject` → compatibility reader → view | You need strict control over malformed data, renames, complex type conversion | Do not pass partial views to `repository.save` |
+| SQL++ projection for read-only search/reports | Only a few display fields are needed | Queries do not replace write converters |
 
-Nếu cần vừa đọc mixed schema vừa update, một mô hình an toàn là **lấy document đầy đủ + CAS bằng KV**, chuẩn hóa thành domain/read model, nhưng giữ **raw body** cho mutation có điều kiện; không serialize read model ngược thành whole document khi nó thiếu field.
+When you need both mixed-schema reads and updates, a safe pattern is **fetching the full document + CAS via KV**, normalizing into a domain/read model, while retaining the **raw body** for conditional mutations; never serialize a partial read model back as the whole document.
 
-### 10.1. Entity versioned cho dữ liệu đã chuẩn hóa
+### 10.1. Versioned Entity for Normalized Data
 
-Ví dụ một entity v2 khi backfill gần hoàn tất:
+Example of a v2 entity once backfill nears completion:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -615,23 +615,23 @@ public class LearnerDocument {
 }
 ```
 
-Đây là model ánh xạ format v2; nếu một document v1 chỉ có `name` và chuỗi tiến độ, **không tự giả định** mapping từ JSON sang class trên sẽ tự đổi field hoặc type đúng.
+This model maps the v2 format; if a v1 document only has `name` and a string progress value, **do not assume** default JSON-to-class mapping will automatically relocate fields or convert types properly.
 
-Trường `casVersion` là metadata CAS khi mapping hỗ trợ. Trường `schemaVersion` là JSON data riêng. Một converter cài đặt sai có thể trả entity đủ field nhưng mất CAS hoặc ID, khiến update không còn optimistic locking.
+`casVersion` holds CAS metadata when mapping supports it. `schemaVersion` is separate JSON data. A misconfigured converter can return an entity with all business fields populated while dropping CAS or ID, silently disabling optimistic locking on updates.
 
-### 10.2. Query entity khác projection DTO
+### 10.2. Entity Queries Differ From Projection DTOs
 
-Một custom `@Query` có thể chỉ chọn các field cần hiển thị; kết quả đó là projection phù hợp cho màn hình, nhưng không nên được dùng làm full entity để save.
+A custom `@Query` may select only fields needed for display; that result works as a screen projection, but must not be treated as a full entity to save.
 
-Nếu query trả entity cho mục đích update, cần đảm bảo Spring Data ánh xạ đúng metadata như ID/CAS theo cơ chế của dependency cụ thể, ví dụ cơ chế entity selection `#{#n1ql.selectEntity}` được hỗ trợ; test xem `@Id`/`@Version` được nạp.
+If a query returns an entity intended for updates, ensure Spring Data populates ID/CAS metadata per your exact dependency mechanism—for instance, supported entity selection such as `#{#n1ql.selectEntity}`—and verify in tests that `@Id`/`@Version` are loaded.
 
-**Đừng lấy CAS mới rồi gắn vào entity sinh từ partial projection**: phép ghi có thể được server chấp nhận nhưng vẫn xóa field mà projection không chứa.
+**Never attach a fresh CAS onto an entity built from a partial projection**: the server may accept the write while wiping out every field omitted by the projection.
 
-## 11. SDK adapter: giữ ID, CAS riêng với read model
+## 11. SDK Adapter: Keep ID and CAS Separate From the Read Model
 
-Một reader trả `LearnerReadModel` đã chuẩn hóa, nhưng model này **không đủ để cập nhật toàn document**: nó thiếu các field chưa biết, type metadata, expiry và thông tin phiên bản ghi.
+A reader returns a normalized `LearnerReadModel`, yet this model **is insufficient to update the full document**: it lacks unknown fields, type metadata, expiry, and write-version details.
 
-Nếu service có nhu cầu update, hãy giữ riêng snapshot metadata mà không biến read model thành persistence entity.
+If the service needs to perform updates, hold snapshot metadata separately without turning the read model into a persistence entity.
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -661,7 +661,7 @@ public final class LearnerReadService {
 
         if (!trustedTenantId.equals(view.tenantId())) {
             throw new SecurityException(
-                "Không có quyền xem document của tenant khác");
+                "Not authorized to view another tenant's document");
         }
 
         return new LearnerSnapshot(
@@ -672,31 +672,31 @@ public final class LearnerReadService {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- Document ID phải được xây dựng hoặc kiểm tra với tenant được xác thực. Một caller không có quyền không thể chỉ cần đoán ID để đọc dữ liệu.
-- CAS là metadata của document khi GET, không phải `schemaVersion`.
-- `LearnerReadModel` dùng cho đọc; không giữ được tất cả unknown fields.
-- Nếu cần cập nhật, phải GET raw body/CAS hiện hành hoặc dùng một write adapter đã bảo toàn đầy đủ dữ liệu và version.
-- CAS 64 bit truyền qua HTTP nên dùng **token dạng chuỗi opaque**, không ép qua JavaScript number.
+- The document ID must be constructed from or validated against an authenticated tenant. An unauthorized caller must not be able to read data simply by guessing an ID.
+- CAS is document metadata at GET time, not `schemaVersion`.
+- `LearnerReadModel` is for reading; it does not preserve all unknown fields.
+- To update, fetch the current raw body/CAS or use a write adapter that preserves full data and versioning.
+- Pass 64-bit CAS values over HTTP as **opaque string tokens**, not JavaScript numbers.
 
-### 11.1. Anti-pattern: save view như entity hoàn chỉnh
+### 11.1. Anti-Pattern: Saving a View as a Complete Entity
 
 ```java
 LearnerSnapshot snapshot = readService.findById(id, tenant);
 
-// Pseudocode sai: DTO là bản hiển thị thiếu nhiều metadata và field.
+// Bad pseudocode: the DTO is a display view missing metadata and fields.
 LearnerDocument reconstructed =
     mapViewToPersistenceEntity(snapshot.view());
 
 repository.save(reconstructed);
 ```
 
-Hàm `mapViewToPersistenceEntity` ở đây chưa được định nghĩa, chỉ minh họa lỗi thiết kế. Entity mới có thể thiếu CAS và làm mất field mà view không chứa. Cố gắn CAS mới nhất vào body partial cũng **không làm body trở thành snapshot đầy đủ**.
+`mapViewToPersistenceEntity` is undefined here and only illustrates a design flaw. The reconstructed entity may lack CAS and drop fields absent from the view. Attaching the latest CAS onto a partial body still **does not turn a partial body into a full snapshot**.
 
-## 12. SQL++ projection tương thích cho danh sách hoặc báo cáo
+## 12. Compatible SQL++ Projections for Lists or Reports
 
-Một truy vấn có thể hiển thị tên theo cả hai format:
+A query can project display names across both formats:
 
 ```sql
 SELECT
@@ -716,11 +716,11 @@ WHERE l.tenantId = $tenantId
   );
 ```
 
-**Phạm vi:** query **read-only projection** cho tập dữ liệu đã kiểm kê. Nhánh ELSE chỉ dùng với legacy/v1 do WHERE đã giới hạn version. Query không kiểm tra drift hai tên, kiểu của progress hoặc explicit NULL của emailUpdates như Java adapter. Không lấy row này làm whole persistence entity để save.
+**Scope:** this query is a **read-only projection** over an inventoried dataset. The ELSE branch applies only to legacy/v1 because the WHERE clause constrains versions. This query does not check dual-name drift, progress types, or explicit NULL `emailUpdates` the way the Java adapter does. Never treat these rows as full persistence entities to save.
 
-Giá trị `$tenantId` phải được bind dưới dạng parameter từ tenant được ủy quyền. Keyspace phải thuộc cấu hình/allowlist; không nối trực tiếp tên bucket/scope/collection từ input client.
+`$tenantId` must be bound as a query parameter from an authorized tenant. Keyspaces must come from configuration/allowlists; never concatenate client-supplied bucket/scope/collection names directly.
 
-### 12.1. Vì sao `COALESCE`/`IFMISSINGORNULL` vô điều kiện có thể nguy hiểm?
+### 12.1. Why Can Unconditional `COALESCE`/`IFMISSINGORNULL` Be Dangerous?
 
 ```sql
 SELECT IFMISSINGORNULL(l.profile.displayName, l.name)
@@ -728,45 +728,45 @@ SELECT IFMISSINGORNULL(l.profile.displayName, l.name)
 FROM `learning`.`training`.`learners` AS l;
 ```
 
-Biểu thức này thuận tiện cho UI, nhưng:
+This expression is convenient for UI, yet it:
 
-1. Không nhận ra nguồn authoritative là v1 hay v2.
-2. Có thể giấu document v2 sai format bằng cách lấy tên cũ.
-3. Không phát hiện hai field khác nhau.
-4. Không chặn schemaVersion tương lai.
-5. Trộn NULL với MISSING dù business có thể phân biệt.
+1. Cannot tell whether the authoritative source is v1 or v2.
+2. Can mask malformed v2 documents by falling back to the old name.
+3. Does not detect when the two fields disagree.
+4. Does not block future schemaVersions.
+5. Conflates NULL with MISSING even when business logic distinguishes them.
 
-Nếu chọn fallback kiểu này nhằm ưu tiên availability, phải ghi rõ đây là **temporary compatibility behavior**, theo dõi fallback/drift và có kế hoạch chấm dứt.
+If you adopt such a fallback to prioritize availability, document it explicitly as **temporary compatibility behavior**, track fallback/drift metrics, and set a retirement plan.
 
-### 12.2. Query không khóa document cho update
+### 12.2. Queries Do Not Lock Documents for Updates
 
-Kết quả SQL++ chỉ là **snapshot quan sát**. Writer khác có thể thay body sau SELECT. Khi update:
+SQL++ results are only an **observed snapshot**. Another writer can modify the body right after SELECT. When updating:
 
 ```text
-SQL++ tìm candidate IDs
+SQL++ finds candidate IDs
     -> KV GET full body + CAS
-    -> compatibility reader + validate nghiệp vụ
-    -> mutation có CAS nếu cần ghi
+    -> compatibility reader + business validation
+    -> CAS mutation if writing is needed
 ```
 
-Scan consistency như `REQUEST_PLUS` giúp đáp ứng một số nhu cầu index visibility nhưng **không khóa document sau SELECT**, không ngăn stale write và không thay transaction.
+Scan consistency options such as `REQUEST_PLUS` satisfy specific index-visibility needs, but **do not lock documents after SELECT**, do not prevent stale writes, and do not replace transactions.
 
-### 12.3. Index cho field cũ và mới
+### 12.3. Indexes for Old and New Fields
 
-Khi query chuyển từ `name` sang `profile.displayName`:
+When queries move from `name` to `profile.displayName`:
 
-- Query cũ đang sử dụng index nào?
-- Index mới có bao phủ nested field và điều kiện v2 không?
-- Các document MISSING field có bị bỏ qua bởi lựa chọn index không?
-- Có cần hai index/nhánh query trong giai đoạn chuyển tiếp?
-- Index mới đã build xong trước khi bật query mới?
-- `EXPLAIN` và latency trên bộ dữ liệu mixed schema ra sao?
+- Which index does the old query use?
+- Does the new index cover nested fields and v2 predicates?
+- Are documents with MISSING fields excluded by index selection?
+- Are two indexes or query branches needed during transition?
+- Has the new index finished building before enabling the new query?
+- What do `EXPLAIN` and latency look like on a mixed-schema dataset?
 
-Không xóa index legacy chỉ vì màn hình mới đã hoạt động; reporting và batch job cũ có thể vẫn cần nó.
+Do not drop legacy indexes just because the new UI works; reporting pipelines and legacy batch jobs may still rely on them.
 
-## 13. Spring Data Repository và `CouchbaseTemplate` khi mixed schema
+## 13. Spring Data Repository and `CouchbaseTemplate` With Mixed Schemas
 
-Repository entity v2 đơn giản khi dữ liệu đã đồng nhất:
+A v2 repository entity is straightforward once data is uniform:
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -776,68 +776,68 @@ public interface LearnerRepository
 }
 ```
 
-Nhưng v1/v2 hỗn hợp đòi hỏi ba điều kiện:
+However, mixed v1/v2 data imposes three requirements:
 
-1. **Mapping:** field cũ/mới được chuyển thành domain/view đúng chưa?
-2. **Metadata:** entity đọc để update có ID/CAS thực sự chưa?
-3. **Preservation:** thao tác save có giữ field không hiện diện trong converter/projection không?
+1. **Mapping:** are old/new fields properly mapped to the domain/view?
+2. **Metadata:** do entities read for update carry the real ID and CAS?
+3. **Preservation:** does saving preserve fields absent from converters or projections?
 
-Không nên nghĩ thêm một annotation `@Field` vào property mới sẽ tự chuyển mọi legacy document hoặc đổi kiểu theo business rule.
+Do not assume adding `@Field` to a new property automatically migrates legacy documents or converts types per business rules.
 
-### 13.1. Annotation mapping không thay version-aware reader
+### 13.1. Mapping Annotations Do Not Replace a Version-Aware Reader
 
-Một annotation ánh xạ tên JSON sang Java có thể không đủ để mô tả:
+An annotation mapping a JSON name to a Java property cannot express:
 
 ```text
-v1 -> name, progress string
-v2 -> profile.displayName, progress number
-có cả name và profile nhưng khác nhau -> drift
-missing preference -> false theo policy
-future schema -> từ chối
+v1 -> name, string progress
+v2 -> profile.displayName, numeric progress
+both name and profile present but differing -> drift
+missing preference -> false per policy
+future schema -> reject
 ```
 
-Có thể dùng custom reading converter theo API Spring Data Couchbase, nhưng phải kiểm chứng đúng signature, conversion context, metadata ID/CAS, type discriminator và cách ghi trở lại trong phiên bản dependency thực tế.
+You can implement custom reading converters using Spring Data Couchbase APIs, provided you verify the exact signatures, conversion context, ID/CAS metadata, type discriminator, and write-back behavior on your actual dependency version.
 
-### 13.2. Template là tầng mapping, không phải mọi API đều như nhau
+### 13.2. Template Is a Mapping Layer, Yet Not All APIs Behave Identically
 
-Một thao tác Template đọc entity có thể đi qua converter, trong khi custom query/projection do ứng dụng viết chỉ trả một vài field. Một đường Template save entity versioned có thể áp dụng `@Version`; một fluent upsert hoặc SQL++ UPDATE riêng không tự kế thừa điều kiện CAS từ class.
+A Template operation reading an entity may pass through converters, whereas an application-written custom query/projection returns only selected fields. A Template entity save on a versioned entity may enforce `@Version`, whereas fluent upserts or custom SQL++ UPDATEs do not automatically inherit class-level CAS checks.
 
-| Đường đọc | Dùng cho compatible read? | Điều phải kiểm tra |
+| Read path | Usable for compatible reads? | What to verify |
 | --- | --- | --- |
-| Repository `findById` | Có với converter hỗ trợ | ID/CAS và schema/type đúng |
-| Template entity read | Có với converter hỗ trợ | Scope, collection, mapping |
-| Repository custom `@Query` trả entity | Có điều kiện | SELECT đủ body + metadata |
-| SQL++ projection DTO | Có, read-only | Không whole-document save |
-| SDK KV GET + compatibility reader | Có | Giữ raw body/CAS riêng khi ghi |
-| Reactive SDK GET | Có | Không tự tạo mutation lúc đọc |
+| Repository `findById` | Yes with supporting converter | Correct ID/CAS and schema/type |
+| Template entity read | Yes with supporting converter | Scope, collection, mapping |
+| Repository custom `@Query` returning entity | Conditionally | SELECT includes full body + metadata |
+| SQL++ projection DTO | Yes, read-only | No whole-document save |
+| SDK KV GET + compatibility reader | Yes | Keep raw body/CAS separate for writes |
+| Reactive SDK GET | Yes | Do not trigger mutations on read |
 
-### 13.3. Query entity khác query projection
+### 13.3. Entity Queries vs. Projection Queries
 
-Spring Data Couchbase có cơ chế tạo phần SELECT entity như `#{#n1ql.selectEntity}` ở các phiên bản tương ứng. Với custom query trả entity cho update, hãy test:
+Spring Data Couchbase provides entity-selection constructs such as `#{#n1ql.selectEntity}` in supporting versions. For custom queries returning entities to update, test that:
 
-- `@Id` là document key đúng.
-- `@Version` chứa CAS, không null.
-- Body và type mapping đầy đủ.
-- Query không chỉ SELECT partial fields.
-- Stale entity bị từ chối sau khi writer khác ghi.
+- `@Id` holds the exact document key.
+- `@Version` holds CAS and is non-null.
+- Full body and type mapping are complete.
+- The query does not SELECT only partial fields.
+- A stale entity is rejected after another writer modifies the document.
 
-**Query chạy không lỗi không chứng minh save sau đó sẽ bảo vệ optimistic locking.**
+**A query executing without errors does not prove subsequent saves enforce optimistic locking.**
 
-## 14. Ghi sau khi đọc: đừng hạ cấp hoặc xóa field mới
+## 14. Writing After Reading: Never Downgrade or Drop New Fields
 
-Một ví dụ race:
+A race condition example:
 
 ```text
-T0 A GET learner v1, normalize name -> view.profile.displayName
-T1 B thay name/progress trong document v1
-T2 A save whole body dựng từ view
+T0 A GETs learner v1, normalizes name -> view.profile.displayName
+T1 B updates name/progress in the v1 document
+T2 A saves a whole body reconstructed from the view
 ```
 
-Nếu A dùng `upsert` không CAS, nó có thể ghi đè B. Nếu dùng CAS cũ, server từ chối, nhưng CAS khớp vẫn **không chứng minh body dựng từ view đủ mọi field**.
+If A uses an unguarded `upsert` without CAS, it can overwrite B. If it passes the old CAS, the server rejects it—yet even a matching CAS **does not prove a body built from a view contains every field**.
 
-### 14.1. Mẫu writer v2, chỉ sửa field được phép
+### 14.1. v2 Writer Pattern: Modifying Only Permitted Fields
 
-Ví dụ dưới đây cố ý yêu cầu document **đã là v2**, không âm thầm migrate v1 khi người dùng đổi tên.
+The example below intentionally requires the document to **already be v2**, rather than silently migrating v1 when a user renames themselves.
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -859,7 +859,7 @@ public final class LearnerNameWriter {
             String nextName) {
 
         if (nextName == null || nextName.isBlank()) {
-            throw new IllegalArgumentException("Tên mới không hợp lệ");
+            throw new IllegalArgumentException("Invalid new name");
         }
 
         GetResult observed = learners.get(documentId);
@@ -869,17 +869,17 @@ public final class LearnerNameWriter {
             LearnerCompatibilityReader.normalize(body);
 
         if (!trustedTenantId.equals(current.tenantId())) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Wrong tenant");
         }
         if (current.sourceSchemaVersion() != 2) {
             throw new IllegalStateException(
-                "Writer v2 yêu cầu document đã được migrate");
+                "v2 writer requires an already-migrated document");
         }
 
         JsonObject profile = body.getObject("profile");
         profile.put("displayName", nextName);
 
-        // Chỉ giữ legacy mirror khi contract rollout yêu cầu.
+        // Keep legacy mirror only while rollout contract requires it.
         if (body.containsKey("name")) {
             body.put("name", nextName);
         }
@@ -895,49 +895,49 @@ public final class LearnerNameWriter {
 }
 ```
 
-Điểm quan trọng: tải body/CAS cùng snapshot, dùng reader để validate, sửa raw body chứ không save DTO, và kiểm tra CAS tại mutation cuối. Giữ TTL khi đó là policy, và vẫn phải tôn trọng `If-Match` nếu user chỉnh form cũ.
+Key takeaways: load body and CAS from the same snapshot, validate through the reader, mutate the raw body rather than saving a DTO, and enforce CAS on the final mutation. Preserve TTL when required by policy, and still honor `If-Match` if users submit stale forms.
 
-### 14.2. Nếu document còn v1?
+### 14.2. What If the Document Is Still v1?
 
-- **Ghi theo v1:** phù hợp giai đoạn bridge khi writer vẫn ở format cũ.
-- **Migrate có CAS rồi ghi:** tách rõ workflow nâng version, đọc lại và áp dụng command.
-- **Từ chối/đưa queue:** phù hợp khi migration cần dữ liệu bổ sung hoặc được vận hành giám sát.
+- **Write as v1:** suits the bridge phase while writers still emit the old format.
+- **Migrate with CAS then write:** clearly separate the version-upgrade workflow, re-read, and apply the command.
+- **Reject/enqueue:** suits cases where migration needs extra data or operator supervision.
 
-Không biến mọi GET thành một migration write bất ngờ. Một read-time normalization là operation chỉ đọc.
+Never turn every GET into a surprise migration write. Read-time normalization is a read-only operation.
 
-## 15. Rolling deployment: reader đi trước writer
+## 15. Rolling Deployment: Readers Before Writers
 
-Một kế hoạch triển khai có thể gồm:
+A rollout plan can include:
 
-1. Deploy **bridge reader** hỗ trợ v1/v2, lỗi rõ với malformed/future docs.
-2. Kiểm kê toàn bộ API, batch, job, consumer và client còn phụ thuộc field cũ.
-3. Cập nhật writer để không hạ cấp schema hoặc upsert stale body.
-4. Bật write-v2 bằng feature flag khi không còn reader v1-only bị ảnh hưởng.
-5. Backfill dần document legacy bằng CAS/checkpoint.
-6. Đo version distribution, fallback, drift và invalid cases.
-7. Contract: dừng ghi field cũ, bỏ reader v1 chỉ sau khi hết dependency.
+1. Deploy the **bridge reader** supporting v1/v2, failing clearly on malformed/future docs.
+2. Inventory all APIs, batches, jobs, consumers, and clients still depending on old fields.
+3. Update writers so they never downgrade schemas or upsert stale bodies.
+4. Enable write-v2 via a feature flag once no affected v1-only readers remain.
+5. Incrementally backfill legacy documents with CAS and checkpoints.
+6. Monitor version distribution, fallback hits, drift, and invalid cases.
+7. Contract: stop writing old fields and remove v1 readers only after zero dependencies remain.
 
-### 15.1. Ma trận tương thích
+### 15.1. Compatibility Matrix
 
-| Binary | Đọc v1 | Đọc v2 | Ghi v1 | Ghi v2 |
+| Binary | Read v1 | Read v2 | Write v1 | Write v2 |
 | --- | --- | --- | --- | --- |
-| A1 legacy | Có | Không bảo đảm | Có | Không |
-| A2 bridge | Có | Có | Có điều kiện theo rollout | Có |
-| A3 v2-only | Không | Có | Không | Có |
+| A1 legacy | Yes | Not guaranteed | Yes | No |
+| A2 bridge | Yes | Yes | Conditionally per rollout | Yes |
+| A3 v2-only | No | Yes | No | Yes |
 
-Không bật A3 khi còn document v1; không bật writer v2 nếu A1 vẫn có thể đọc v2 sai và ghi lại body v1.
+Never deploy A3 while v1 documents remain; never enable the v2 writer if A1 can misread v2 and overwrite it with a v1 body.
 
-**Đọc tương thích không tự bảo đảm ghi tương thích.** Cần kiểm kê read contract **và** write contract riêng.
+**Compatible reads do not guarantee compatible writes.** Audit both the read contract **and** the write contract separately.
 
-### 15.2. Giữ khả năng rollback
+### 15.2. Preserving Rollback Capability
 
-Sau khi v2 đã xuất hiện, rollback về A1 chỉ hiểu v1 có thể khiến hệ thống ngừng đọc. Chọn một phiên bản **bridge** có khả năng đọc v2 làm điểm rollback, hoặc duy trì compatibility mirror đã chứng minh an toàn.
+Once v2 documents exist, rolling back to A1 (which only understands v1) can break reads across the system. Keep a **bridge** version capable of reading v2 as your rollback target, or maintain a proven-safe compatibility mirror.
 
-Rollback code không tự rollback dữ liệu. Phép chuyển đổi ngược có thể mất thông tin.
+Rolling back code does not roll back data. Reverse transformations can lose information.
 
-## 16. Dual-field drift: phát hiện trước khi chọn nguồn
+## 16. Dual-Field Drift: Detect Before Picking a Source
 
-Ví dụ dữ liệu:
+Example data:
 
 ```json
 {
@@ -949,15 +949,15 @@ Ví dụ dữ liệu:
 }
 ```
 
-Ba hướng xử lý:
+Three ways to handle it:
 
-- **Quarantine/fail closed:** không trả giá trị khi không rõ authoritative source.
-- **Ưu tiên trường v2 và ghi metric drift:** chỉ khi nghiệp vụ cho phép read partial availability.
-- **Reconcile:** xác định nguồn sự thật và đồng bộ legacy mirror bằng mutation CAS.
+- **Quarantine/fail closed:** refuse to return a value when the authoritative source is ambiguous.
+- **Prefer the v2 field and emit a drift metric:** only when business rules prioritize partial read availability.
+- **Reconcile:** determine the source of truth and synchronize the legacy mirror using a CAS mutation.
 
-Không chọn “cái nào khác null thì lấy” vô điều kiện.
+Never unconditionally pick “whichever field is non-null.”
 
-Một query hỗ trợ tìm document có lệch tên:
+A query to help locate documents with mismatched names:
 
 ```sql
 SELECT META(l).id AS documentId,
@@ -971,11 +971,11 @@ WHERE l.documentType = "learner"
   AND l.name != l.profile.displayName;
 ```
 
-Query chỉ là tín hiệu; NULL, whitespace, Unicode normalization và sai kiểu cần được kiểm tra riêng. Không log raw tên người học ở dashboard công khai.
+The query is only a signal; NULLs, whitespace, Unicode normalization, and type mismatches must be checked separately. Never log raw learner names onto public dashboards.
 
-## 17. Reactive reader: chuẩn hóa trong publisher, không tự mutate
+## 17. Reactive Readers: Normalize Inside the Publisher, Never Auto-Mutate
 
-Reactive API không thay đổi hợp đồng schema. Ví dụ Reactive Couchbase Java SDK:
+Reactive APIs do not change the schema contract. Reactive Couchbase Java SDK example:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -999,7 +999,7 @@ public final class ReactiveLearnerReadService {
                         observed.contentAsObject());
 
                 if (!trustedTenantId.equals(view.tenantId())) {
-                    throw new SecurityException("Sai tenant");
+                    throw new SecurityException("Wrong tenant");
                 }
 
                 return new LearnerSnapshot(
@@ -1009,62 +1009,62 @@ public final class ReactiveLearnerReadService {
 }
 ```
 
-Publisher có thể phát lỗi không nên gộp:
+The publisher can emit distinct error signals that must not be lumped together:
 
-- `DocumentNotFoundException`: document không còn tồn tại hoặc hết TTL.
-- `IncompatibleLearnerDocument`: schema không thể diễn giải an toàn.
-- Lỗi quyền truy cập: caller không được đọc learner.
-- Lỗi hạ tầng/timeout: chưa khẳng định document sai format.
+- `DocumentNotFoundException`: the document no longer exists or expired via TTL.
+- `IncompatibleLearnerDocument`: the schema cannot be safely interpreted.
+- Authorization errors: the caller is not allowed to read this learner.
+- Infrastructure/timeout errors: do not yet establish that the document is malformed.
 
-Không dùng `onErrorResume` bắt mọi lỗi rồi trả một `LearnerReadModel` giả: một learner sai kiểu hoặc thiếu tên không nên được coi như hồ sơ hợp lệ.
+Never use `onErrorResume` to swallow all errors and return a fake `LearnerReadModel`: a mistyped or nameless learner must not appear as a valid profile.
 
-### 17.1. Retry GET không sửa được JSON malformed
+### 17.1. Retrying GET Does Not Fix Malformed JSON
 
-Một GET tạm thất bại có thể được retry theo resilience policy. Nhưng `schemaVersion=99` hoặc `progressPercent="seventy-five"` là lỗi **dữ liệu/contract**, không tự biến mất nhờ retry liên tục.
+A transient GET failure can be retried per resilience policy. However, `schemaVersion=99` or `progressPercent="seventy-five"` is a **data/contract error** that will not vanish on repeated retries.
 
-Nếu muốn lazy migration trong Reactive pipeline, đó là **một mutation khác**: phải có CAS, TTL policy và retry toàn chu trình theo ngữ nghĩa, không ngầm thực hiện trong mapper của GET.
+If you want lazy migration in a Reactive pipeline, that is **a separate mutation**: it requires CAS, a TTL policy, and semantically sound full-cycle retries—never hide it inside a GET mapper.
 
-### 17.2. Không tạo side effect trong luồng có thể resubscribe
+### 17.2. Avoid Side Effects in Streams That May Resubscribe
 
-Một reactive publisher có thể được subscribe nhiều lần. Nếu một `map` của GET đồng thời gửi email, tạo audit record hoặc ghi lại document, tác dụng có thể lặp. Compatibility reader nên là **hàm thuần** để dễ resubscribe/test.
+A reactive publisher can be subscribed to multiple times. If a GET `map` step also sends emails, creates audit records, or rewrites the document, side effects can repeat. Keep the compatibility reader a **pure function** so it is safe to resubscribe and easy to test.
 
-## 18. Đổi kiểu với dữ liệu thực tế: tiền tệ, timestamp và ID
+## 18. Type Changes With Real-World Data: Money, Timestamps, and IDs
 
-Ví dụ chuyển progress đơn giản vì số 0–100 có miền giá trị rõ. Các kiểu khác rủi ro hơn:
+Converting progress is straightforward because integers 0–100 have a well-defined domain. Other types are riskier:
 
-| Chuyển đổi | Câu hỏi phải trả lời | Nguy cơ |
+| Conversion | Questions to answer | Risk |
 | --- | --- | --- |
-| `"125000"` → số tiền | Đơn vị đồng, cent hay minor unit nào? | Sai giá trị giao dịch |
-| `"2026-11-25"` → timestamp | Timezone và thời điểm đầu/cuối ngày? | Sai hạn đăng ký |
-| Epoch seconds → millis | Có xác định unit v1 chính xác? | Lệch 1.000 lần |
-| `"0017"` → số 17 | Số 0 đầu có thuộc identity? | Đổi ID |
-| Array tags → Set | Trật tự và duplicate có nghĩa không? | Mất thứ tự |
-| String enum → Java enum | Unknown enum trong future version? | Reader cũ lỗi |
-| `0/1` → boolean | Có contract cũ cho 0/1 không? | Sai ý nghĩa trạng thái |
-| String score `"75.5"` → integer | Có làm tròn không? | Mất độ chính xác |
+| `"125000"` → monetary amount | VND, cents, or which minor unit? | Wrong transaction value |
+| `"2026-11-25"` → timestamp | Timezone and start-of-day vs. end-of-day? | Wrong registration deadline |
+| Epoch seconds → millis | Was the v1 unit verified accurately? | Off by 1,000x |
+| `"0017"` → number `17` | Are leading zeros part of identity? | Altered ID |
+| Array tags → Set | Do ordering and duplicates carry meaning? | Lost order |
+| String enum → Java enum | Unknown enum values in future versions? | Old readers crash |
+| `0/1` → boolean | Was there an old contract for 0/1? | Wrong state semantics |
+| String score `"75.5"` → integer | Is rounding permitted? | Lost precision |
 
-Không xây một converter tổng quát sử dụng `String.valueOf`, `Double.parseDouble` rồi tự suy ngữ nghĩa. Với tiền, nên dùng integer minor units hoặc `BigDecimal` có scale/rounding policy; với timestamp cần format và timezone; với ID nên giữ chuỗi nếu có leading zeros.
+Never build a generic converter using `String.valueOf` or `Double.parseDouble` and guess semantics. For money, use integer minor units or `BigDecimal` with explicit scale/rounding policy; for timestamps, establish format and timezone; for IDs, keep strings if leading zeros matter.
 
-### 18.1. Numeric JSON và giá trị nguyên
+### 18.1. JSON Numbers and Integer Values
 
-Hàm `readProgress` minh họa chấp nhận v2 JSON number **có giá trị toán học nguyên** 0–100 (ví dụ `75` hoặc `75.0` sau khi parser biểu diễn thành number). Nếu contract đòi phân biệt **văn bản nguyên gốc** `75` với `75.0`, JSON number đã được parser chuẩn hóa có thể không giữ đủ thông tin; phải thiết kế thêm validation ở ranh giới phù hợp thay vì chỉ nhìn `Number.doubleValue()`.
+The illustrative `readProgress` function accepts v2 JSON numbers with **mathematically integer values** 0–100 (such as `75` or `75.0` once parsed into a number). If the contract requires distinguishing **raw text** `75` from `75.0`, parsed JSON numbers may already lose that distinction; add validation at the appropriate boundary instead of relying solely on `Number.doubleValue()`.
 
-Giới hạn miền 0–100 giúp minh họa an toàn với `double` ở bước so nguyên. Không áp lại kỹ thuật này cho số tiền 64 bit hoặc ID lớn có thể mất precision.
+Bounding the domain to 0–100 makes `double` integer checking safe in this example. Do not reuse that technique for 64-bit monetary values or large IDs where precision loss occurs.
 
-## 19. Backfill và write path không thay thế compatibility read
+## 19. Backfill and Write Paths Do Not Replace Compatible Reads
 
-Một migration v1 → v2 có thể:
+A v1 → v2 migration can:
 
-1. Query tìm candidate IDs có `schemaVersion` MISSING/v1.
-2. KV GET body + CAS gần thời điểm ghi.
-3. Validate, chuyển đổi JSON theo quy tắc đã kiểm thử.
-4. Replace với CAS và chính sách expiry.
-5. Retry CAS conflict bằng **fresh GET**, không retry body stale.
-6. Ghi checkpoint/quarantine và chạy lại cho đến khi đủ điều kiện contract.
+1. Query candidate IDs with `schemaVersion` MISSING/v1.
+2. KV GET body + CAS close to the write time.
+3. Validate and transform JSON using tested rules.
+4. Replace with CAS and the expiry policy.
+5. Retry CAS conflicts using a **fresh GET**, never retrying a stale body.
+6. Record checkpoints/quarantines and rerun until contract criteria are satisfied.
 
-Trong thời gian migration còn chạy, compatible reader vẫn phải hiểu **cả hai format**. Một batch backfill thành công 80% không cho phép loại bỏ nhánh v1.
+While migration is still running, compatible readers must still understand **both formats**. An 80%-complete backfill does not allow removing the v1 branch.
 
-### 19.1. Không dùng `UPDATE SET schemaVersion=2` một mình
+### 19.1. Never Run `UPDATE SET schemaVersion=2` Alone
 
 ```sql
 UPDATE `learning`.`training`.`learners` AS l
@@ -1073,11 +1073,11 @@ WHERE l.documentType = "learner"
   AND l.schemaVersion = 1;
 ```
 
-Đối với ví dụ đổi `name` → `profile.displayName` và string → number, câu trên **sai về mặt dữ liệu**: nó đổi nhãn version mà chưa chuyển body. Reader v2 sau đó sẽ nhìn field mới MISSING hoặc sai kiểu.
+For the `name` → `profile.displayName` and string → number evolution, this statement is **data-corrupting**: it flips the version label without transforming the body. v2 readers will then encounter MISSING or mistyped fields.
 
-Việc đổi version phải diễn ra cùng bước chuyển đổi nội dung hợp lệ. SQL++ UPDATE tự viết còn không tự kế thừa Spring Data `@Version`/CAS, nên cần concurrency policy riêng.
+Updating the version must happen atomically alongside transforming the body. Application-written SQL++ UPDATEs also do not automatically inherit Spring Data `@Version`/CAS, requiring an explicit concurrency policy.
 
-### 19.2. Migration không được làm mất update của writer khác
+### 19.2. Migration Must Never Drop Concurrent Updates From Other Writers
 
 ```mermaid
 sequenceDiagram
@@ -1086,26 +1086,26 @@ sequenceDiagram
     participant C as Couchbase
     M->>C: GET K v1 CAS c0
     C-->>M: name=Minh Anh, progress="75", c0
-    A->>C: Update name bằng CAS c0
+    A->>C: Update name using CAS c0
     C-->>A: OK, CAS c1
-    M->>C: replace(v2 từ body c0, CAS c0)
+    M->>C: replace(v2 from c0 body, CAS c0)
     C-->>M: CAS mismatch
-    M->>C: GET K mới
-    C-->>M: name đã đổi, CAS c1
-    M->>M: normalize/convert lại trên body mới
+    M->>C: GET latest K
+    C-->>M: updated name, CAS c1
+    M->>M: re-normalize/re-convert on new body
 ```
 
-Một writer SDK dùng `upsert` không CAS có thể phá an toàn này sau khi migration hoàn tất. Vì vậy phải kiểm soát **tất cả writer** trong giai đoạn chuyển schema, không chỉ job migration.
+An SDK writer calling `upsert` without CAS can break this safety even after migration finishes. Therefore, govern **all writers** during schema transitions—not just the migration job.
 
-### 19.3. TTL và document đã bị xóa
+### 19.3. TTL and Deleted Documents
 
-Đọc không đổi TTL; migration có thể đổi expiry tùy thao tác/options. Khi dùng SDK `replace` và cần giữ expiry, kiểm tra `preserveExpiry(true)` trong SDK/version thực tế và test với document có TTL.
+Reading does not change TTL; migration can alter expiry depending on operation and options. When using SDK `replace` and needing to preserve expiry, verify `preserveExpiry(true)` on your actual SDK/version and test with documents carrying TTLs.
 
-Nếu document hết hạn/xóa giữa GET và mutation, không reset version rồi insert mù. Nếu key được tái sử dụng cho một vòng đời khác, request migration đến muộn không được ghi đè vòng đời mới.
+If a document expires or is deleted between GET and mutation, never clear the version and blindly insert. If the key is later reused for a new lifecycle, a delayed migration request must never overwrite the new lifecycle.
 
-## 20. Compatibility reader trong workflow nhiều document
+## 20. Compatible Readers in Multi-Document Workflows
 
-Một learner có thể được tách:
+A learner could be split into:
 
 ```text
 learner::acme::learner-17
@@ -1114,21 +1114,21 @@ learner::acme::learner-17
     +-- learner-preferences::acme::learner-17
 ```
 
-Đây không còn là đổi tên field trong một JSON body. Reader tương thích có thể cần dual-read từ một hoặc nhiều collection, chọn nguồn authoritative và đối chiếu thông tin.
+This is no longer a field rename inside one JSON body. A compatible reader may need to dual-read across one or more collections, pick an authoritative source, and reconcile fields.
 
-Nhưng một thao tác ghi phải đồng thời tạo profile + preferences và cập nhật trạng thái learner thì **CAS một document không bảo vệ toàn bộ workflow**. Cân nhắc Couchbase distributed ACID transactions, state machine hoặc saga/reconciliation theo yêu cầu atomicity.
+However, an operation that must simultaneously create profile + preferences and update learner status **cannot protect the whole workflow with single-document CAS**. Evaluate Couchbase distributed ACID transactions, state machines, or sagas/reconciliation based on atomicity needs.
 
-### 20.1. Transaction callback và side effect
+### 20.1. Transaction Callbacks and Side Effects
 
-Một callback transaction có thể bị chạy lại khi SDK retry conflict theo contract. Không gửi email, gọi payment hoặc sinh operation ID mới trong mỗi attempt. Các mutation cần atomic phải thật sự tham gia transaction-aware context; một lệnh KV ngoài transaction không tự thuộc cùng commit chỉ vì cùng Java method.
+A transaction callback may be re-executed when the SDK retries conflicts per contract. Never send emails, invoke payment gateways, or generate new operation IDs per attempt. Mutations requiring atomicity must genuinely use the transaction-aware context; an external KV call does not join the commit simply by sitting inside the same Java method.
 
-### 20.2. Không “đọc tương thích” bằng cách trộn trạng thái không đồng bộ
+### 20.2. Never “Read Compatibly” by Mixing Out-of-Sync State
 
-Nếu reader dual-read lấy profile ở phiên bản mới nhưng preferences cũ từ một snapshot khác, domain view có thể không đại diện trạng thái nhất quán theo nghiệp vụ. Khi invariant liên nhiều document, cần chọn transaction/điều phối hoặc diễn giải rõ mức nhất quán của read model.
+If a dual-reading reader fetches the profile from a newer state and preferences from an older snapshot, the resulting domain view may not represent a consistent business state. For cross-document invariants, use transactions/coordination or explicitly document the consistency guarantees of the read model.
 
-## 21. Unit test compatibility contract với JUnit 5
+## 21. Unit Testing the Compatibility Contract With JUnit 5
 
-Một reader có các nhánh v1/v2 cần được test như một **bảng dữ liệu đầu vào**, không chỉ một happy path.
+A reader with v1/v2 branches should be tested like an **input truth table**, not just a single happy path.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1231,97 +1231,97 @@ class LearnerCompatibilityReaderTest {
 }
 ```
 
-Ví dụ giả định JUnit 5 và các class reader ở phần trước đã có trong project; đây là **khung test**, không chạy Gradle theo giới hạn bước viết bài.
+This example assumes JUnit 5 and the reader classes from earlier sections exist in your project; this is a **test skeleton** and Gradle execution is not part of authoring this lesson.
 
-### 21.1. Bảng edge cases tối thiểu
+### 21.1. Minimum Edge-Case Matrix
 
-| Dữ liệu | Kỳ vọng |
+| Input | Expected behavior |
 | --- | --- |
-| `schemaVersion` MISSING, `name` hợp lệ | V1 nếu contract legacy xác nhận |
-| `schemaVersion:null` | Reject theo policy hiện tại |
-| `schemaVersion:"2"` | Reject, không ép string thành number |
-| `schemaVersion:3` | Unsupported future, không downgrade |
-| v2 thiếu `profile` | Reject |
-| v2 profile có `displayName:null` | Reject |
-| v2 có cả name và displayName giống nhau | Accept khi dual-write hợp lệ |
-| v2 name/displayName khác | Drift, reject/quarantine |
+| `schemaVersion` MISSING, valid `name` | v1 if confirmed by legacy contract |
+| `schemaVersion:null` | Reject per current policy |
+| `schemaVersion:"2"` | Reject; do not coerce string to number |
+| `schemaVersion:3` | Unsupported future; do not downgrade |
+| v2 missing `profile` | Reject |
+| v2 profile has `displayName:null` | Reject |
+| v2 has matching name and displayName | Accept during valid dual-write |
+| v2 name/displayName differ | Drift; reject/quarantine |
 | v1 `progressPercent:"0"` | 0 |
-| v1 `progressPercent:"075"` | Reject theo policy chuỗi chính tắc |
+| v1 `progressPercent:"075"` | Reject per canonical string policy |
 | v1 `progressPercent:"75%"` | Reject |
 | v2 `progressPercent:75` | 75 |
 | v2 `progressPercent:75.5` | Reject |
 | v2 `progressPercent:101` | Reject |
-| progress MISSING | Unknown/null, không tự 0 |
-| preferences MISSING | False theo policy minh họa |
-| preferences NULL hoặc emailUpdates string | Reject |
-| documentType khác learner | Không đọc như learner |
-| tenantId hoặc learnerId sai kiểu | Reject |
-| Dữ liệu Unicode trong tên | Giữ nguyên, không tự normalize mất thông tin |
+| progress MISSING | Unknown/null, never default to 0 |
+| preferences MISSING | False per illustrative policy |
+| preferences NULL or string emailUpdates | Reject |
+| documentType other than learner | Do not read as learner |
+| mistyped tenantId or learnerId | Reject |
+| Unicode data in name | Preserve as-is; do not lossily normalize |
 
-### 21.2. Test phải độc lập với order và mutable object
+### 21.2. Tests Must Be Order-Independent and Avoid Mutating Source Objects
 
-Test pure reader không nên mutate JSON nguồn. Có thể serialize source trước/sau hoặc kiểm tra các trường gốc để chứng minh read normalization không rewrite source.
+Testing a pure reader should not mutate the source JSON. Serialize the source before/after or assert original fields to prove read normalization does not rewrite inputs.
 
-Nếu converter dùng cache, phải test các document version khác nhau lần lượt để chắc chắn trạng thái fallback của lần trước không bị giữ trong object dùng lại.
+If a converter uses caching, test documents of alternating versions sequentially to verify fallback state from one call does not leak through reused objects.
 
-## 22. Integration test với Spring Data/SDK và concurrency
+## 22. Integration Testing With Spring Data/SDK and Concurrency
 
-Unit test chỉ chứng minh hàm normalization. Test tích hợp cần bảo đảm **đúng bucket/scope/collection, converter, query, CAS và TTL**.
+Unit tests only verify the normalization function. Integration tests must ensure **correct bucket/scope/collection, converters, queries, CAS, and TTL**.
 
-Các ca:
+Test cases:
 
-1. Tạo document v1 không schemaVersion bằng SDK; GET qua compatibility adapter phải trả read model đúng.
-2. Tạo document v2; GET trả cùng read model đúng, không cần migrate.
-3. Đọc v1 qua đường Spring Data đã cấu hình: kiểm tra mapper/converter không mất ID/CAS nếu entity dùng để update.
-4. SQL++ read-only query có trả đúng displayName cho cả v1/v2 không; kiểm tra index MISSING/query plan.
-5. Writer khác đổi body giữa GET và CAS replace; stale write phải bị từ chối, dữ liệu mới còn nguyên.
-6. Document hết TTL giữa GET và write; update-only không hồi sinh document.
-7. Writer legacy cố ghi vào v2; guard không cho downgrade/làm mất unknown field.
-8. GET của các instance bridge trong rolling deployment không tự gây mutation hoặc đổi expiry.
-9. Nếu HTTP GET phát ETag, token phải phù hợp với version representation và client `If-Match` không bị bỏ qua khi sửa form cũ.
-10. Hệ thống reactive trả error signal đúng cho malformed/unsupported version, không âm thầm default toàn object.
+1. Insert a v1 document without `schemaVersion` using the SDK; GET via the compatibility adapter must return the right read model.
+2. Insert a v2 document; GET returns the same accurate read model without migrating.
+3. Read v1 via configured Spring Data path: verify mappers/converters preserve ID/CAS if the entity is used for updates.
+4. Check whether SQL++ read-only queries return the right `displayName` for both v1 and v2; verify MISSING index behavior and query plans.
+5. Another writer modifies the body between GET and CAS replace; the stale write must be rejected while newer data remains intact.
+6. Document TTL expires between GET and write; update-only paths must not resurrect the document.
+7. A legacy writer attempts to overwrite v2; guards prevent downgrading or dropping unknown fields.
+8. GET calls on bridge instances during rolling deployment never trigger mutations or alter expiry.
+9. If HTTP GET emits an ETag, the token must align with the versioned representation, and client `If-Match` headers must not be ignored on stale form edits.
+10. Reactive pipelines emit proper error signals for malformed/unsupported versions rather than defaulting the whole object silently.
 
-### 22.1. Kiểm thử GET phải là read-only thực sự
+### 22.1. Verifying GET Is Truly Read-Only
 
-Một test mạnh có thể:
+A strong test can check:
 
 ```text
 SDK GET K -> CAS c0
-Call compatible reader nhiều lần
+Call compatible reader multiple times
 SDK GET K -> CAS c1
-Assert c1 == c0, nếu không có writer khác
+Assert c1 == c0, assuming no other writers
 ```
 
-CAS không nên đổi chỉ vì đọc và normalize trong bộ nhớ. Cần kiểm soát môi trường test không có mutation chen giữa, và không so CAS như counter tăng đều.
+CAS must not change solely from in-memory reading and normalization. Ensure no concurrent test mutations occur, and never compare CAS as a monotonic counter.
 
-### 22.2. Không chỉ assert response JSON
+### 22.2. Do Not Assert Only the Response JSON
 
-Nếu view trả đúng displayName nhưng writer sau đó save làm mất field v2, toàn hệ thống vẫn sai. Regression suite phải kiểm tra:
+If the view returns the right `displayName` yet a subsequent writer save drops v2 fields, the system is still broken. Regression suites must verify:
 
-- JSON stored body sau write.
-- Unknown fields còn được giữ theo policy.
-- ID/CAS được ánh xạ đúng.
-- Không update document sai tenant.
-- TTL và expiry không bị đổi ngoài policy.
-- Lỗi unknown version không bị lờ đi.
+- Stored JSON body after write.
+- Unknown fields retained per policy.
+- ID/CAS mapped accurately.
+- No updates on wrong-tenant documents.
+- TTL and expiry unaltered outside policy.
+- Unknown version errors never ignored.
 
-## 23. Quan sát: biết khi nào có thể bỏ compatibility branch
+## 23. Observability: Knowing When the Compatibility Branch Can Be Removed
 
-Duy trì reader hỗ trợ nhiều schema là một khoản nợ kỹ thuật có chủ đích. Cần metrics để biết khi nào hết nợ:
+Maintaining a multi-schema reader is deliberate technical debt. Metrics tell you when that debt is paid off:
 
 - `learner_read_by_schema_version`: v1, v2, unknown.
-- `missing_schema_version_count` và `null_schema_version_count`.
-- `compatibility_fallback_hits` theo field/call path.
-- `legacy_name_drift_count`: tên v1/v2 không khớp.
-- `invalid_progress_type_count`: lỗi kiểu/giá trị.
+- `missing_schema_version_count` and `null_schema_version_count`.
+- `compatibility_fallback_hits` by field/call path.
+- `legacy_name_drift_count`: mismatched v1/v2 names.
+- `invalid_progress_type_count`: type/range errors.
 - `unsupported_future_schema_count`.
-- `legacy_writer_activity` sau cutover.
-- `reader_validation_failures` và tỷ lệ request bị ảnh hưởng.
-- `migration_backfill_progress` và số document chưa chuyển.
-- `stale_write_conflicts`, timeout reconciliation, TTL side effects.
-- Index/query latency của mixed-schema projection.
+- `legacy_writer_activity` after cutover.
+- `reader_validation_failures` and percentage of affected requests.
+- `migration_backfill_progress` and unmigrated document count.
+- `stale_write_conflicts`, timeout reconciliations, TTL side effects.
+- Index/query latency for mixed-schema projections.
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ```text
 event=compatible_read_validation_failed
@@ -1332,88 +1332,88 @@ reason=LEGACY_MODERN_DRIFT
 requestId=<correlation-id>
 ```
 
-Không log tên, số điện thoại, token hoặc JSON thô có PII. Document ID cũng có thể chứa dữ liệu nhận dạng; dùng correlation ID hoặc token được xử lý theo chính sách.
+Never log names, phone numbers, tokens, or raw JSON containing PII. Document IDs may also embed identifying data; use correlation IDs or policy-approved tokenized IDs.
 
-### 23.1. Tiêu chí gỡ nhánh legacy
+### 23.1. Criteria for Removing Legacy Branches
 
-Không bỏ v1 support chỉ vì trong một ngày không thấy lỗi. Cần xác nhận:
+Do not drop v1 support simply because no errors appeared for one day. Confirm that:
 
-- Dữ liệu v1 còn lại đã migrate hoặc được xử lý theo policy.
-- Không còn binary A1/legacy writer tạo v1.
-- Các client offline/consumer trễ không thể ghi format cũ.
-- Query/index/DTO của hệ thống phụ trợ đã chuyển.
-- Rollback target có thể đọc v2.
-- Có regression test v2-only và runbook cho unexpected legacy doc.
+- Remaining v1 data has been migrated or handled per policy.
+- No A1 binaries/legacy writers remain producing v1.
+- Offline clients or delayed consumers cannot write the old format.
+- Queries/indexes/DTOs in downstream systems have transitioned.
+- The rollback target can read v2.
+- v2-only regression tests and a runbook for unexpected legacy docs exist.
 
-Nếu không có số liệu về dữ liệu tồn dư hoặc writer cũ, vẫn phải xem compatibility branch là **cần thiết**.
+Without measurements on remaining data and old writers, keep the compatibility branch **active**.
 
-## 24. Bài tập: ba thay đổi diễn ra đồng thời
+## 24. Exercise: Three Concurrent Changes
 
-Giả sử hệ thống có 5 triệu learner document. Một nửa không có schemaVersion. Các instance A1 chỉ hiểu `name` và string `progressPercent`; A2 hiểu v1/v2; writer mới ghi v2. Trong collection còn các hồ sơ v1 thiếu progress, v2 chứa progress sai kiểu, và vài document có name/profile mâu thuẫn.
+Suppose a system holds 5 million learner documents. Half lack `schemaVersion`. A1 instances understand only `name` and string `progressPercent`; A2 understands v1/v2; new writers emit v2. The collection still holds v1 profiles missing progress, v2 documents with mistyped progress, and a few documents with conflicting `name` and `profile`.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Đề xuất contract cho `schemaVersion` MISSING, NULL, version tương lai.
-2. Định nghĩa giá trị hiệu lực của `preferences.emailUpdates` khi field thiếu và khi NULL.
-3. Viết logic đọc `name`/`profile.displayName`; không chọn ngầm field trong trường hợp drift.
-4. Chuẩn hóa `"0"`, `"75"`, `"075"`, `"75%"`, `75.5` và `101` theo từng version.
-5. Vì sao không được dùng `Integer.parseInt(String.valueOf(raw))` cho mọi format?
-6. Tại sao read model không được dùng làm entity save?
-7. Viết một SQL++ projection để hiển thị displayName cho cả v1 và v2, kèm filter version hợp lệ.
-8. Vì sao `IFMISSINGORNULL` có thể giấu document v2 sai format?
-9. Sắp xếp deploy reader bridge, bật writer v2, backfill và bỏ field cũ.
-10. Nêu cách đảm bảo CAS và TTL khi backfill song song với traffic.
-11. Nếu old writer vẫn upsert JSON v1 sau khi v2 đã được ghi, chuyện gì xảy ra?
-12. Nếu rollback về binary A1, vì sao không bảo đảm an toàn?
-13. Đề xuất các unit/integration tests và metrics cần theo dõi.
-14. Nếu future schema v3 xuất hiện, reader v2 nên phản hồi ra sao?
+1. Propose a contract for `schemaVersion` MISSING, NULL, and future versions.
+2. Define the effective value of `preferences.emailUpdates` when missing vs. when NULL.
+3. Write the read logic for `name`/`profile.displayName`; never silently pick one on drift.
+4. Normalize `"0"`, `"75"`, `"075"`, `"75%"`, `75.5`, and `101` per version.
+5. Why shouldn't `Integer.parseInt(String.valueOf(raw))` be used across all formats?
+6. Why must the read model never be used as the save entity?
+7. Write a SQL++ projection displaying `displayName` for both v1 and v2, filtered to valid versions.
+8. Why can `IFMISSINGORNULL` mask a malformed v2 document?
+9. Order deploying bridge readers, enabling v2 writers, backfilling, and removing old fields.
+10. Explain how to guarantee CAS and TTL safety while backfilling alongside live traffic.
+11. If an old writer still upserts v1 JSON after v2 writes begin, what happens?
+12. Why is rolling back to binary A1 unsafe?
+13. Propose unit/integration tests and metrics to monitor.
+14. If a future schema v3 appears, how should a v2 reader respond?
 
-**Gợi ý:** source schema phải được xác định theo loại document, không đoán từ timestamp; MISSING khác NULL; rename cần authoritative field; đổi kiểu cần validate miền và unit. Bridge reader là bước đầu, nhưng writer phải được bảo vệ khỏi downgrade và lost update. Projection chỉ phục vụ đọc; khi ghi phải có raw body/CAS và điều kiện nghiệp vụ.
+**Hints:** source schema must be determined by document type, never guessed from timestamps; MISSING differs from NULL; renames need an authoritative field; type changes require domain and unit validation. Bridge readers come first, yet writers must be guarded against downgrades and lost updates. Projections are read-only; writes need raw body/CAS and business checks.
 
-## 25. Checklist triển khai compatible read
+## 25. Checklist for Implementing Compatible Reads
 
-1. Document type và schemaVersion đã có quy ước rõ ràng chưa?
-2. Có phân biệt schemaVersion với CAS/`@Version` và API release?
-3. Có policy cho MISSING, NULL, sai kiểu và future version?
-4. Các trường thêm mới có default **được nghiệp vụ phê duyệt**?
-5. Giá trị missing progress có được phân biệt với progress=0?
-6. Reader có xác định field authoritative theo version khi rename?
-7. Có phát hiện name/profile drift và đường xử lý riêng?
-8. Có giải thích khi nào dùng `IFMISSING` thay `IFMISSINGORNULL`?
-9. Type coercion có validate unit, range, format, overflow và precision?
-10. Có chặn việc ép kiểu string/number/boolean tùy tiện?
-11. Có mô hình đọc chuẩn tách khỏi persistence entity?
-12. Compatibility reader có pure/read-only, không tự save?
-13. Custom Spring Data converter có giữ ID/CAS/discriminator khi cần write?
-14. Custom `@Query` entity có đủ body và metadata?
-15. SQL++ projection có giới hạn version và chỉ dành cho đọc?
-16. Query/index có test với document MISSING nested field?
-17. Repository/Template/SDK dùng đúng bucket/scope/collection?
-18. Mọi writer sửa từ snapshot có CAS ở mutation cuối?
-19. Không gắn CAS mới lên body partial hoặc body stale?
-20. Writer legacy có được chặn trước khi v2 được ghi rộng rãi?
-21. Có ma trận reader/writer A1–A2–A3 và feature flags?
-22. Có rollback target vẫn hiểu v2?
-23. Backfill có checkpoint, retry bounded và TTL preserve policy?
-24. Reactive GET có xử lý lỗi schema riêng và không tạo side effect?
-25. Có test wrong tenant, malformed JSON, null, drift, unknown version?
-26. Có test GET không làm thay CAS/TTL?
-27. Có test concurrent write và retained unknown fields?
-28. Có dashboard v1/v2 distribution, fallback, drift và future schema?
-29. Có điều kiện rõ ràng để bỏ legacy branch/index?
-30. Có bảo vệ PII trong log, test fixtures và export?
+1. Are the document type and schemaVersion conventions clearly defined?
+2. Is schemaVersion kept distinct from CAS/`@Version` and API releases?
+3. Are policies defined for MISSING, NULL, wrong types, and future versions?
+4. Do newly added fields have **business-approved** defaults?
+5. Is missing progress distinguished from progress=0?
+6. Does the reader determine the authoritative field per version on renames?
+7. Are name/profile drift detection and handling implemented?
+8. Is it clear when to use `IFMISSING` instead of `IFMISSINGORNULL`?
+9. Does type conversion validate units, range, format, overflow, and precision?
+10. Is arbitrary coercion across strings/numbers/booleans blocked?
+11. Is a canonical read model separated from persistence entities?
+12. Is the compatibility reader pure/read-only without auto-saving?
+13. Do custom Spring Data converters preserve ID/CAS/discriminator when writing is needed?
+14. Do custom `@Query` entity queries return complete body and metadata?
+15. Are SQL++ projections version-bounded and strictly read-only?
+16. Are queries/indexes tested against documents MISSING nested fields?
+17. Do Repository/Template/SDK paths target the right bucket/scope/collection?
+18. Do all snapshot-based writers enforce CAS on the final mutation?
+19. Is attaching a fresh CAS to a partial or stale body prohibited?
+20. Are legacy writers blocked before v2 writes are enabled broadly?
+21. Are an A1–A2–A3 reader/writer matrix and feature flags in place?
+22. Does the rollback target understand v2?
+23. Does backfill include checkpoints, bounded retries, and TTL preservation?
+24. Do reactive GET paths handle schema errors distinctly without side effects?
+25. Are tests covering wrong tenant, malformed JSON, null, drift, and unknown versions?
+26. Do tests confirm GET never alters CAS or TTL?
+27. Do tests verify concurrent writes and preservation of unknown fields?
+28. Are dashboards tracking v1/v2 distribution, fallbacks, drift, and future schemas?
+29. Are explicit exit criteria defined for dropping legacy branches/indexes?
+30. Is PII protected across logs, test fixtures, and exports?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): document mapping, repository, converter, template và reactive.
-- [Spring Data Couchbase — Object Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity-mapping.html): ánh xạ entity và dữ liệu JSON.
-- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): truy vấn entity/projection và metadata.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): document mapping, repositories, converters, templates, and reactive support.
+- [Spring Data Couchbase — Object Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity-mapping.html): entity mapping and JSON data.
+- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): entity/projection queries and metadata.
 - [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, CAS, replace, expiry.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): query parameters, kết quả và scan consistency.
-- [Couchbase SQL++ Language Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `MISSING`, `NULL`, `CASE`, `IFMISSING`, predicates và metadata.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction khi đổi schema liên document.
-- [Project Reactor Reference](https://projectreactor.io/docs/core/release/reference/): xử lý error signals và publisher resubscription.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): query parameters, results, and scan consistency.
+- [Couchbase SQL++ Language Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `MISSING`, `NULL`, `CASE`, `IFMISSING`, predicates, and metadata.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transactions for cross-document schema changes.
+- [Project Reactor Reference](https://projectreactor.io/docs/core/release/reference/): handling error signals and publisher resubscription.
 
-## Kết luận
+## Conclusion
 
-**Đọc tương thích khi thêm, đổi tên hoặc thay kiểu trường là một hợp đồng diễn giải dữ liệu, không phải thao tác fallback tùy tiện.** Với Spring Data Couchbase, hãy xác định schemaVersion và quy tắc MISSING/NULL, đọc tên theo field authoritative của từng version, chuyển kiểu bằng validation có miền giá trị/đơn vị rõ ràng và đưa mọi format được hỗ trợ về một read model chuẩn. Phân biệt read normalization với persistent migration: một GET không nên tự ghi lại JSON. SQL++ projection phù hợp để hiển thị; nếu cần update, phải giữ full body và CAS của cùng snapshot, không save DTO partial hoặc dùng CAS mới cho body cũ. Trong rollout, triển khai bridge reader trước writer v2, bảo vệ khỏi downgrade, đo drift/fallback và chỉ loại bỏ legacy branch sau khi có bằng chứng. **Một compatibility reader tốt vừa giúp ứng dụng phục vụ dữ liệu cũ, vừa không che giấu lỗi schema hay làm mất dữ liệu mới.**
+**Compatible reading when adding, renaming, or changing field types is a data interpretation contract, not ad-hoc fallback handling.** With Spring Data Couchbase, define `schemaVersion` and MISSING/NULL rules, read names from each version's authoritative field, convert types with explicit range/unit validation, and normalize all supported formats into one canonical read model. Separate read normalization from persistent migration: a GET should never rewrite JSON behind the scenes. SQL++ projections work well for display; when updates are needed, keep the full body and CAS from the same snapshot rather than saving partial DTOs or attaching fresh CAS onto stale bodies. During rollouts, deploy bridge readers before v2 writers, guard against downgrades, track drift and fallback metrics, and remove legacy branches only with evidence. **A solid compatibility reader lets your application serve legacy data without masking schema errors or losing new data.**

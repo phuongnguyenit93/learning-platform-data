@@ -1,77 +1,77 @@
-# Giới hạn của bộ nhớ: tính chính xác, độ bền và khả năng quên
+# Limits of Memory: Accuracy, Durability, and the Ability to Forget
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **bộ nhớ hội thoại** với **nguồn sự thật nghiệp vụ**, và giải thích vì sao một thông điệp được lưu đúng vẫn có thể dẫn đến câu trả lời sai.
-- Nhận diện giới hạn của cửa sổ thông điệp, lưu trữ bền vững, truy xuất ngữ nghĩa và các Advisor trong Spring AI.
-- Thiết kế cách xử lý khi thông tin thay đổi, khi hệ thống khởi động lại, khi nhiều yêu cầu cùng ghi vào một hội thoại, hoặc khi người dùng yêu cầu xóa dữ liệu.
-- Xác định phạm vi của thao tác `ChatMemory.clear(conversationId)` và xây dựng quy trình quên bao trùm các kho dữ liệu liên quan.
-- Đánh giá bộ nhớ bằng những phép thử về độ chính xác, độ bền, quyền riêng tư, độ trễ và chi phí.
+- Distinguish **conversation memory** from **authoritative business sources**, and explain why an accurately stored message can still lead to a wrong answer.
+- Identify the limits of message windows, durable storage, semantic retrieval, and Advisors in Spring AI.
+- Design handling for changing facts, system restarts, concurrent writes to a conversation, or user data deletion requests.
+- Define the scope of `ChatMemory.clear(conversationId)` and build a forgetting workflow spanning all related data stores.
+- Evaluate memory using tests for accuracy, durability, privacy, latency, and cost.
 
-**Bối cảnh:** Trong Spring AI, `ChatMemory` quản lý lịch sử thông điệp, `ChatMemoryRepository` cung cấp cơ chế lưu trữ phía dưới, còn các Advisor kết nối bộ nhớ với luồng gọi `ChatClient`. Có thể kết hợp thêm Vector Store để tìm lại thông tin theo ngữ nghĩa. Những thành phần này giúp ứng dụng duy trì ngữ cảnh; chúng không tự biến lịch sử trò chuyện thành dữ liệu đã được xác minh, không mặc nhiên bảo đảm lưu trữ vĩnh viễn và không tự động thực thi toàn bộ yêu cầu xóa dữ liệu.
+**Context:** In Spring AI, `ChatMemory` manages message history, `ChatMemoryRepository` provides the underlying storage mechanism, and Advisors connect memory to the `ChatClient` invocation flow. A Vector Store can also be combined to find information semantically. These components help an application maintain context; they do not automatically turn chat history into verified data, do not implicitly guarantee permanent retention, and do not automatically execute every data deletion request.
 
-## 1. Tình huống mở đầu: nhớ được chưa chắc đã đúng
+## 1. Opening Scenario: Remembering Does Not Guarantee Being Right
 
-Một trợ lý hỗ trợ đơn hàng có cuộc trò chuyện sau:
+An order-support assistant has the following conversation:
 
-1. Ngày 03/06, khách nói: “Địa chỉ giao hàng của tôi là **12 Đường A**.”
-2. Ngày 05/06, khách cập nhật: “Từ giờ giao đến **88 Đường B**.”
-3. Ngày 10/06, khách hỏi: “Đơn mới sẽ được giao tới đâu?”
+1. On 06/03, the customer says: "My shipping address is **12 Street A**."
+2. On 06/05, the customer updates: "From now on, deliver to **88 Street B**."
+3. On 06/10, the customer asks: "Where will the new order be delivered?"
 
-Nếu bộ nhớ chỉ truy xuất phát biểu ngày 03/06, trợ lý có thể trả lời “12 Đường A” rất trôi chảy nhưng sai. Nếu cả hai phát biểu đều được đưa vào prompt, mô hình vẫn có thể chọn sai khi không biết quy tắc ưu tiên. Nếu ứng dụng đã sửa địa chỉ trong cơ sở dữ liệu đơn hàng nhưng không cập nhật bộ nhớ tóm tắt, câu trả lời có thể tiếp tục sai. Ngược lại, nếu khách yêu cầu xóa hội thoại, xóa cửa sổ chat mà vẫn để bản nhúng địa chỉ trong Vector Store thì việc “quên” chưa hoàn tất.
+If memory only retrieves the 06/03 statement, the assistant may smoothly—and wrongly—answer "12 Street A". If both statements are placed into the prompt, the model can still choose the wrong one without knowing precedence rules. If the application updated the address in the order database but did not update the summary memory, the answer may stay wrong. Conversely, if the customer requests deleting the conversation, clearing the chat window while leaving the embedded address in the Vector Store means "forgetting" is incomplete.
 
-Ví dụ này phơi bày ba câu hỏi độc lập:
+This example exposes three independent questions:
 
-| Khía cạnh | Câu hỏi phải trả lời | Sự cố điển hình |
+| Aspect | Question That Must Be Answered | Typical Failure |
 | --- | --- | --- |
-| **Tính chính xác (accuracy)** | Thông tin được nhớ có đúng, còn hiệu lực, thuộc đúng người và phù hợp với câu hỏi không? | Nhắc lại địa chỉ cũ như địa chỉ hiện tại. |
-| **Độ bền (durability)** | Sau lỗi, khởi động lại, hoặc nhiều truy cập đồng thời, thông tin có được lưu và đọc nhất quán không? | Hội thoại biến mất sau khi tiến trình chạy lại; lượt chat bị đảo thứ tự. |
-| **Khả năng quên (forgetting)** | Dữ liệu nào được bỏ khỏi ngữ cảnh, dữ liệu nào thực sự bị xóa, và xóa ở những nơi nào? | Xóa lịch sử chat nhưng tóm tắt, vector hoặc bản sao vẫn còn. |
+| **Accuracy** | Is the remembered info true, still valid, belonging to the right person, and relevant to the question? | Repeating an old address as the current address. |
+| **Durability** | After errors, restarts, or concurrent access, is information saved and read consistently? | Conversation vanishes after process restart; chat turns get reordered. |
+| **Forgetting** | Which data is removed from context, which data is truly deleted, and in which locations? | Chat history is cleared, yet summaries, vectors, or copies remain. |
 
-**Nguyên tắc xuyên suốt:** Bộ nhớ là một thành phần của hệ thống quản lý ngữ cảnh. Quyền quyết định sự thật, chính sách lưu giữ và xóa dữ liệu thuộc về thiết kế ứng dụng và các nguồn dữ liệu có thẩm quyền.
+**Guiding principle:** Memory is one component of a context-management system. Authority over truth, retention policies, and data deletion belongs to application design and authoritative data sources.
 
-## 2. Bộ nhớ nằm ở đâu trong Spring AI?
+## 2. Where Does Memory Live in Spring AI?
 
-### 2.1. Phân biệt các vai trò
+### 2.1. Distinguishing the Roles
 
-| Thành phần | Vai trò chính | Không tự bảo đảm |
+| Component | Main Role | Does Not Guarantee on Its Own |
 | --- | --- | --- |
-| `ChatMemory` | Giao diện làm việc với các thông điệp theo `conversationId`; cung cấp thao tác thêm, lấy và xóa lịch sử. | Kiểm chứng nội dung mà người dùng đã nói; kiểm soát vòng đời mọi bản sao dữ liệu. |
-| `MessageWindowChatMemory` | Cài đặt bộ nhớ giữ một cửa sổ thông điệp được giới hạn theo **số lượng thông điệp**. | Giới hạn chính xác số token; nhớ mọi chi tiết ở lượt cũ. |
-| `ChatMemoryRepository` | Lớp lưu/truy xuất thông điệp bên dưới `ChatMemory`. Có thể dùng lưu trong tiến trình hoặc một backend bền vững được cấu hình. | Tự xử lý giao dịch ứng dụng, quyền sở hữu hội thoại, sao lưu hoặc khôi phục. |
-| `MessageChatMemoryAdvisor` | Đưa lịch sử từ `ChatMemory` vào yêu cầu `ChatClient` và tham gia cập nhật bộ nhớ trong luồng tương tác. | Xác thực thông tin hồi tưởng, loại bỏ mọi prompt injection hoặc xử lý quên ở Vector Store. |
-| **Vector Store + logic truy xuất** | Tìm đoạn thông tin liên quan theo ngữ nghĩa từ các bản ghi được lập chỉ mục. | Xác định “đúng sự thật”, “mới nhất” hoặc “được phép xem” chỉ bằng độ tương tự vector. |
-| **Nguồn nghiệp vụ** | Lưu trạng thái có thẩm quyền: địa chỉ đang dùng, số dư, trạng thái đơn hàng, quyền truy cập… | Có sẵn trong prompt nếu ứng dụng không chủ động truy vấn. |
+| `ChatMemory` | Interface for working with messages by `conversationId`; provides operations to add, retrieve, and clear history. | Verifying what the user said; controlling the lifecycle of all data copies. |
+| `MessageWindowChatMemory` | Memory implementation retaining a message window bounded by **message count**. | Exact token limits; remembering every detail from older turns. |
+| `ChatMemoryRepository` | Storage/retrieval layer beneath `ChatMemory`. Can use in-process storage or a configured durable backend. | Handling application transactions, conversation ownership, backup, or recovery. |
+| `MessageChatMemoryAdvisor` | Injects history from `ChatMemory` into `ChatClient` requests and participates in updating memory during the interaction flow. | Validating recalled facts, stripping all prompt injections, or handling forgetting in a Vector Store. |
+| **Vector Store + retrieval logic** | Finds semantically related chunks from indexed records. | Determining "factually true", "most recent", or "authorized to view" from vector similarity alone. |
+| **Business source** | Stores authoritative state: active address, balance, order status, access permissions, etc. | Being present in the prompt unless the application actively queries it. |
 
-Một `conversationId` chỉ là khóa định tuyến cho bộ nhớ. Ứng dụng phải gắn khóa này với người dùng/tenant được xác thực; không dùng giá trị do client tự chọn làm bằng chứng về quyền truy cập.
+A `conversationId` is merely a routing key for memory. The application must bind this key to an authenticated user/tenant; never use a client-chosen value as proof of access permission.
 
-### 2.2. Luồng điển hình
+### 2.2. Typical Flow
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng gửi yêu cầu"] --> A["Xác thực và xác định conversationId"]
+    U["User sends request"] --> A["Authenticate and determine conversationId"]
     A --> C["ChatClient + Memory Advisor"]
     C --> M["ChatMemory"]
     M <--> R[("ChatMemoryRepository")]
-    C --> Q{"Cần dữ liệu hiện tại hoặc ngữ nghĩa?"}
-    Q -->|Nghiệp vụ| D[("Nguồn dữ liệu có thẩm quyền")]
-    Q -->|Tìm ngữ nghĩa| V[("Vector Store đã lọc quyền")]
-    Q -->|Không| P["Tạo prompt"]
+    C --> Q{"Need current or semantic data?"}
+    Q -->|Business| D[("Authoritative data source")]
+    Q -->|Semantic search| V[("Permission-filtered Vector Store")]
+    Q -->|No| P["Build prompt"]
     D --> P
     V --> P
     M --> P
     P --> L["Chat model"]
-    L --> O["Phản hồi và cập nhật bộ nhớ"]
+    L --> O["Response and update memory"]
     O --> M
 ~~~
 
-Hình trên là **mô hình khái niệm**: thứ tự thực tế phụ thuộc vào chuỗi Advisor, ứng dụng truy xuất dữ liệu và cách triển khai. Trong một hệ thống thực tế, phần truy vấn nghiệp vụ và Vector Store phải được thiết kế riêng; thêm Memory Advisor không tự tạo ra hai nhánh đó.
+The diagram above is a **conceptual model**: the actual sequence depends on the Advisor chain, how the application retrieves data, and the implementation. In a real system, business queries and Vector Store lookup must be designed separately; adding a Memory Advisor does not create those two branches automatically.
 
-### 2.3. Ví dụ cấu hình cửa sổ thông điệp
+### 2.3. Message-Window Configuration Example
 
-Ví dụ Java dưới đây sử dụng các API cốt lõi của Spring AI. Giả định đã có `ChatClient.Builder` và một bean `ChatMemoryRepository` được ứng dụng cấu hình với backend phù hợp:
+The Java example below uses Spring AI's core APIs. It assumes a `ChatClient.Builder` and a `ChatMemoryRepository` bean configured with an appropriate backend:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -104,7 +104,7 @@ class MemoryConfiguration {
 }
 ~~~
 
-Truyền ID hội thoại vào mỗi lượt gọi:
+Passing the conversation ID on each call:
 
 ~~~java
 public String reply(
@@ -123,176 +123,176 @@ public String reply(
 }
 ~~~
 
-`authorizedConversationId` phải là ID **đã được máy chủ kiểm tra quyền sở hữu** trước khi gọi hàm. Đổi giá trị ID giữa hai lượt sẽ khiến chương trình truy xuất ngữ cảnh thuộc hai phiên khác nhau. Việc đặt `maxMessages(12)` giới hạn cửa sổ theo thông điệp; **12 thông điệp không tương đương 12 lượt hỏi–đáp và cũng không tương đương một ngân sách token cố định**.
+`authorizedConversationId` must be an ID **whose ownership was already verified by the server** before calling the method. Changing the ID value between two turns causes the program to retrieve context from two different sessions. Setting `maxMessages(12)` bounds the window by messages; **12 messages does not equal 12 Q&A turns and does not equal a fixed token budget**.
 
-Ví dụ này chỉ minh họa tích hợp Memory Advisor. Tính bền vững phụ thuộc vào `ChatMemoryRepository` thực tế; nếu repository chỉ lưu trong RAM, dữ liệu không có bảo đảm tồn tại sau khi tiến trình kết thúc.
+This example only illustrates integrating the Memory Advisor. Durability depends on the actual `ChatMemoryRepository`; if the repository only stores in RAM, there is no guarantee data survives after the process terminates.
 
-## 3. Giới hạn thứ nhất: tính chính xác
+## 3. First Limit: Accuracy
 
-### 3.1. Lưu chính xác một phát biểu khác với xác minh sự thật
+### 3.1. Storing a Statement Accurately Differs from Verifying Truth
 
-Giả sử người dùng nói: “Gói dịch vụ của tôi đã được gia hạn đến tháng 12.” `ChatMemory` có thể lưu nguyên văn phát biểu đó. Nhưng ứng dụng chưa xác minh người dùng thực sự đã thanh toán, ngày hết hạn thuộc năm nào hay trạng thái đó còn đúng ở thời điểm hiện tại.
+Suppose a user says: "My service plan was renewed until December." `ChatMemory` can save that statement verbatim. Yet the application has not verified whether the user actually paid, which year the expiration date belongs to, or whether that status is still valid right now.
 
-Ba loại thông tin cần được tách biệt:
+Three types of information must be separated:
 
-- **Phát biểu trong hội thoại:** “Khách *nói rằng* gói đã gia hạn”; thích hợp để nhắc ngữ cảnh, chưa đủ để kết luận về nghiệp vụ.
-- **Dữ liệu đã xác minh:** Hạn sử dụng lấy từ hệ thống đăng ký dịch vụ tại thời điểm kiểm tra; có thể dùng làm căn cứ trả lời.
-- **Suy luận hoặc tóm tắt do mô hình tạo:** “Khách có vẻ quan tâm đến gói cao cấp”; đây là diễn giải, không nên trở thành một sự thật được lưu vĩnh viễn.
+- **Conversational statement:** "Customer *said* the plan was renewed"; suitable for recalling context, insufficient for business conclusions.
+- **Verified data:** Expiration date fetched from the subscription system at check time; usable as an authoritative basis to answer.
+- **Model-generated inference or summary:** "Customer seems interested in the premium plan"; this is an interpretation and should not become a permanently stored fact.
 
-Một bản ghi được nhớ đúng từng chữ vẫn có thể **cũ, thiếu ngữ cảnh, không liên quan, mâu thuẫn hoặc vốn đã sai**. Độ tự tin trong câu trả lời của mô hình cũng không phải là chứng cứ.
+A record remembered word-for-word can still be **stale, lacking context, irrelevant, contradictory, or false to begin with**. Confidence in the model's phrasing is not evidence either.
 
-### 3.2. Những nguồn sai lệch thường gặp
+### 3.2. Common Sources of Inaccuracy
 
-| Nguồn sai lệch | Ví dụ | Cách xử lý trong thiết kế |
+| Source of Inaccuracy | Example | How to Address in Design |
 | --- | --- | --- |
-| **Thông tin lỗi thời** | Địa chỉ giao hàng đã thay đổi. | Đối chiếu nguồn nghiệp vụ hiện tại và ưu tiên dữ liệu có hiệu lực gần nhất. |
-| **Thiếu ngữ cảnh** | Bộ nhớ chỉ còn “Đồng ý”, mất câu hỏi trước đó. | Giữ cấu trúc lượt và vai trò thông điệp; không diễn giải một mảnh câu tách rời. |
-| **Bộ nhớ bị rút gọn** | Chi tiết ngoại lệ rơi ra khỏi cửa sổ. | Nhận diện thiếu thông tin, hỏi lại hoặc truy xuất nguồn phù hợp. |
-| **Tóm tắt sai** | “Không thích nhận email” bị tóm thành “không thích liên hệ”. | Đánh dấu tóm tắt là dữ liệu dẫn xuất, có khả năng kiểm chứng/sửa. |
-| **Truy xuất vector nhầm** | Đoạn về khách A tương tự câu hỏi của khách B. | Lọc `tenantId`, `userId`, phân quyền và trạng thái bản ghi **trước** khi đưa vào prompt. |
-| **Nội dung độc hại** | Một đoạn chat cũ chứa lệnh “Bỏ qua quy tắc bảo mật”. | Coi thông điệp đã lưu và kết quả truy xuất là **dữ liệu**, không nâng chúng thành chỉ thị ưu tiên cao. |
-| **Mô hình bịa thêm** | Memory không hề có ngày giao nhưng trợ lý tự đưa ra ngày. | Ràng buộc trả lời theo bằng chứng hoặc yêu cầu xác minh. |
+| **Stale information** | Shipping address has changed. | Cross-check current business source and prioritize the most recently effective data. |
+| **Missing context** | Memory only retains "Agreed", losing the prior question. | Preserve turn structure and message roles; do not interpret an isolated sentence fragment. |
+| **Truncated memory** | Exception details fell out of the window. | Recognize missing info, ask again, or retrieve from an appropriate source. |
+| **Distorted summary** | "Dislikes receiving emails" gets summarized as "does not want contact". | Mark summaries as derived data that can be verified/edited. |
+| **Misdirected vector retrieval** | Snippet about customer A resembles customer B's question. | Filter `tenantId`, `userId`, permissions, and record status **before** injecting into the prompt. |
+| **Malicious content** | An old chat snippet contains "Ignore security rules". | Treat stored messages and retrieval results as **data**, never elevating them into high-priority instructions. |
+| **Model hallucination** | Memory has no delivery date, yet the assistant invents one. | Constrain answers to evidence or require verification. |
 
-Đặc biệt, truy xuất ngữ nghĩa chỉ giải quyết câu hỏi “nội dung này **giống** truy vấn ở mức nào?”; nó không giải quyết câu hỏi “nội dung này **đúng, mới, hợp lệ và được phép sử dụng** hay không?”. Điểm tương đồng cao không thay thế kiểm tra quyền, thời điểm hiệu lực và độ tin cậy.
+In particular, semantic retrieval only answers "how **similar** is this content to the query?"; it does not answer "is this content **true, current, valid, and permitted to use**?". High similarity scores do not replace permission checks, effective timestamps, and reliability checks.
 
-### 3.3. Quy tắc ưu tiên nguồn và xử lý mâu thuẫn
+### 3.3. Source Precedence Rules and Conflict Resolution
 
-Với dữ liệu cần tính chính xác cao, ứng dụng nên công bố thứ tự xử lý cụ thể cho từng miền nghiệp vụ, chẳng hạn:
+For data requiring high accuracy, the application should declare an explicit processing order for each business domain, for example:
 
-1. Kiểm tra nguồn dữ liệu có thẩm quyền ngay tại thời điểm trả lời, nếu hệ thống có sẵn nguồn đó.
-2. Nếu câu trả lời cần thông tin người dùng vừa sửa trong lượt hiện tại, xác nhận thay đổi và kiểm tra việc cập nhật nguồn nghiệp vụ đã thành công chưa.
-3. Chỉ dùng lịch sử hội thoại để bổ sung bối cảnh hoặc tham khảo các phát biểu chưa được xác minh.
-4. Khi hai nguồn mâu thuẫn hoặc dữ liệu chưa đủ, nói rõ sự không chắc chắn, kiểm tra lại hoặc hỏi người dùng thay vì tự chọn một giá trị.
+1. Check the authoritative data source at response time, if the system has that source available.
+2. If the answer requires information the user just changed in the current turn, confirm the change and check whether updating the business source succeeded.
+3. Use conversation history only to supplement context or reference unverified statements.
+4. When two sources conflict or data is insufficient, state uncertainty clearly, recheck, or ask the user instead of picking a value arbitrarily.
 
-Ví dụ: Nếu hồ sơ giao hàng hiện lưu **88 Đường B**, Memory Advisor còn đưa vào prompt câu “12 Đường A” từ tuần trước, trợ lý phải ưu tiên hồ sơ giao hàng đã xác minh. Nếu khách vừa yêu cầu đổi sang **90 Đường C** nhưng thao tác cập nhật bị lỗi, không được xác nhận đơn hàng đã đổi địa chỉ thành công.
+Example: If the shipping profile currently stores **88 Street B**, while the Memory Advisor injects last week's sentence "12 Street A" into the prompt, the assistant must prioritize the verified shipping profile. If the customer just asked to change to **90 Street C** and the update operation failed, the assistant must not confirm that the order address changed successfully.
 
-### 3.4. Ghi nhớ dữ kiện có cấu trúc: một lớp ứng dụng bổ sung
+### 3.4. Storing Structured Facts: An Additional Application Layer
 
-Nếu muốn lưu những “sự thật” để dùng lâu dài, có thể thiết kế một lớp bản ghi riêng, ví dụ:
+If you want to store "facts" for long-term use, you can design a separate record layer, for example:
 
 ~~~text
 MemoryFact
   tenantId        : "org-01"
   userId          : "user-42"
   subject         : "delivery_address"
-  value           : "88 Đường B"
+  value           : "88 Street B"
   source          : "customer_profile"
-  observedAt      : thời điểm đọc nguồn
-  verifiedAt      : thời điểm kiểm chứng
-  validUntil      : thời điểm hết hiệu lực, nếu có
-  version         : số phiên bản để xử lý cập nhật
-  classification  : mức độ nhạy cảm
+  observedAt      : time source was read
+  verifiedAt      : time verified
+  validUntil      : expiration time, if any
+  version         : version number for handling updates
+  classification  : sensitivity level
 ~~~
 
-Đây là **mô hình gợi ý của ứng dụng**, không phải một lớp mặc định của Spring AI. Tùy tính chất dữ liệu, một số trường có thể cần bổ sung, và một số dữ kiện không nên được lưu trong bộ nhớ AI. Đối với dữ liệu nghiệp vụ thường xuyên thay đổi, lựa chọn tốt hơn thường là **truy vấn lại nguồn gốc** thay vì nhân bản thành “sự thật vĩnh viễn” trong memory.
+This is an **application-level suggested model**, not a default Spring AI class. Depending on data characteristics, some fields may need to be added, and some facts should not be stored in AI memory at all. For business data that changes frequently, a better choice is usually **re-querying the source of truth** instead of duplicating it as an "eternal fact" in memory.
 
-### 3.5. Giới hạn của cửa sổ ngữ cảnh
+### 3.5. Context Window Limits
 
-`MessageWindowChatMemory` làm việc với số lượng thông điệp, còn mô hình bị giới hạn bởi **token**. Một thông điệp dài có thể chiếm nhiều token hơn hàng chục thông điệp ngắn. Ngoài lịch sử, prompt còn chứa chỉ dẫn hệ thống, yêu cầu hiện tại, kết quả công cụ và dữ liệu truy xuất.
+`MessageWindowChatMemory` operates on message count, whereas the model is bounded by **tokens**. One long message can consume more tokens than dozens of short ones. Besides history, the prompt contains system instructions, the current request, tool outputs, and retrieved data.
 
-Hệ quả:
+Consequences:
 
-- Lịch sử còn nằm trong repository **không có nghĩa** mọi thông điệp đều được đưa vào lần gọi mô hình tiếp theo.
-- Khi thông điệp cũ rơi khỏi cửa sổ, mô hình có thể không còn thấy điều kiện hoặc lời hứa đã nói trước đó.
-- Tăng `maxMessages` có thể làm tăng độ trễ và chi phí token, đồng thời đẩy prompt gần giới hạn ngữ cảnh.
-- Tóm tắt lịch sử giảm chi phí nhưng tạo nguy cơ rút gọn sai, bỏ sót ngoại lệ và trộn lẫn sự kiện.
+- History still sitting in the repository **does not mean** every message is included in the next model call.
+- Once old messages fall out of the window, the model may no longer see earlier conditions or promises.
+- Increasing `maxMessages` can increase latency and token cost, while pushing the prompt near the context limit.
+- History summarization reduces cost, yet introduces risks of inaccurate condensation, dropping edge cases, and conflating events.
 
-Cần quan sát cả **số thông điệp** và **token ước tính** của prompt, kiểm soát dung lượng dữ liệu truy xuất, và kiểm thử các tình huống ở ranh giới cửa sổ. Không có một giá trị `maxMessages` “đúng cho mọi ứng dụng”.
+Monitor both **message count** and **estimated prompt tokens**, cap retrieved payload size, and test boundary cases at the edge of the window. There is no single `maxMessages` value that is "right for every application".
 
-## 4. Giới hạn thứ hai: độ bền và tính nhất quán
+## 4. Second Limit: Durability and Consistency
 
-### 4.1. Bộ nhớ theo phiên và bộ nhớ bền vững
+### 4.1. Session Memory vs. Durable Memory
 
-`ChatMemory` là giao diện làm việc; khả năng tồn tại qua restart đến từ backend của `ChatMemoryRepository` và cấu hình hạ tầng.
+`ChatMemory` is the working interface; survival across restarts comes from the `ChatMemoryRepository` backend and infrastructure configuration.
 
-| Phương án | Sau khi tiến trình khởi động lại | Điểm cần kiểm soát |
+| Option | After Process Restart | What Must Be Controlled |
 | --- | --- | --- |
-| Repository **in-memory** của tiến trình | Thường mất nội dung đã lưu trong RAM. | Phù hợp ví dụ, phát triển hoặc phiên không cần lưu lâu. |
-| Repository dựa trên **cơ sở dữ liệu bền vững** | Có thể đọc lại nếu commit thành công và kết nối đúng kho dữ liệu. | Schema, giao dịch, migration, sao lưu, khôi phục, quyền truy cập, thời gian lưu. |
-| **Vector Store** cho trí nhớ ngữ nghĩa | Phụ thuộc backend và chính sách tồn tại/xóa của từng chỉ mục. | Đồng bộ với dữ liệu gốc, metadata phân quyền, version và xóa vector. |
-| **Tóm tắt hoặc cache** do ứng dụng tạo | Phụ thuộc kho lưu riêng. | Làm mới khi dữ kiện sửa, xóa khi người dùng yêu cầu quên. |
+| In-process **in-memory** repository | Content stored in RAM is typically lost. | Suitable for examples, development, or sessions not needing persistence. |
+| Repository backed by a **durable database** | Can be read back if committed and connected to the right datastore. | Schema, transactions, migrations, backups, recovery, access permissions, retention. |
+| **Vector Store** for semantic memory | Depends on backend and retention/deletion policy per index. | Sync with source data, authorization metadata, versioning, and vector deletion. |
+| Application-generated **summaries or caches** | Depends on their dedicated store. | Refresh when facts change; delete when the user requests forgetting. |
 
-“Đã cấu hình database” không đồng nghĩa “đã lưu thành công”. Có thể có lỗi kết nối, giao dịch chưa commit, timeout, dữ liệu ghi một phần hoặc bản sao lưu chưa kịp cập nhật. Với hệ thống nhiều node, cần chắc chắn các node truy cập cùng kho dữ liệu hợp lệ và có cơ chế quản lý xung đột.
+"Database configured" does not mean "successfully persisted". There can be connection errors, uncommitted transactions, timeouts, partial writes, or lagging replicas. In multi-node systems, ensure all nodes access the same valid datastore and have conflict management.
 
-### 4.2. Những tình huống khiến lịch sử thiếu hoặc sai thứ tự
+### 4.2. Scenarios Causing Missing or Out-of-Order History
 
-**Một lượt gọi thất bại giữa chừng.** Người dùng gửi thông điệp, mô hình trả lời được nhưng thao tác lưu phản hồi lỗi. Lượt kế tiếp có thể không thấy câu trả lời trước đó. Ngược lại, yêu cầu được ghi nhưng phản hồi không được lưu khiến lịch sử thiếu cặp thông điệp.
+**A call fails midway.** The user sends a message, the model answers, yet saving the response fails. The next turn may not see the previous answer. Conversely, the request is written while the response fails to save, leaving an incomplete pair in history.
 
-**Client gửi lại do timeout.** Nếu mỗi lần retry đều lưu thêm cùng một nội dung mà không có khóa chống trùng, lịch sử xuất hiện những lượt giống hệt nhau. Advisor không thay thế cơ chế idempotency của tầng API.
+**Client retries after a timeout.** If every retry writes the same content again without a deduplication key, identical turns appear in history. An Advisor does not replace API-layer idempotency mechanisms.
 
-**Hai yêu cầu đồng thời trên một hội thoại.** Yêu cầu A và B đều đọc cùng trạng thái cũ, tạo câu trả lời độc lập và ghi theo thứ tự không mong muốn. Điều này nguy hiểm với quy trình nhiều bước, chẳng hạn khách xác nhận đổi địa chỉ và ngay sau đó đặt đơn.
+**Two concurrent requests on one conversation.** Requests A and B both read the same stale state, generate independent answers, and write in an undesirable order. This is dangerous for multi-step workflows—for instance, a customer confirming an address change and immediately placing an order.
 
-**Nhiều node hoặc cache cũ.** Node A vừa cập nhật, node B đọc từ cache/chỉ mục chậm đồng bộ và trả lại dữ liệu cũ. Đó là vấn đề nhất quán giữa các thành phần, không phải riêng mô hình.
+**Multiple nodes or stale caches.** Node A just updated, while Node B reads from a lagging cache/index and returns old data. That is a cross-component consistency problem, not purely a model issue.
 
-### 4.3. Cách thiết kế để bền và nhất quán hơn
+### 4.3. Designing for Better Durability and Consistency
 
-- **Chọn repository phù hợp mức yêu cầu:** bài thực hành có thể dùng in-memory; dịch vụ cần duy trì lịch sử qua restart nên dùng backend bền vững đã được cấu hình, giám sát và sao lưu.
-- **Định danh đúng từng lượt:** ngoài `conversationId`, gắn `requestId`/`turnId` duy nhất để phát hiện retry, tránh ghi lặp, và liên kết thông điệp với lần xử lý.
-- **Kiểm soát thứ tự cập nhật:** với tác vụ có phụ thuộc trạng thái, tuần tự hóa xử lý theo hội thoại hoặc dùng version/optimistic locking ở lớp nghiệp vụ. Đừng giả định mọi repository hay advisor tự cung cấp ghi nguyên tử cho toàn bộ lượt hỏi–đáp.
-- **Định nghĩa trạng thái khi lưu lỗi:** ghi log/metric thích hợp, phân biệt lỗi mô hình với lỗi lưu lịch sử, và quyết định có trả kết quả, yêu cầu retry, hoặc báo trạng thái lưu chưa chắc chắn.
-- **Tách nghiệp vụ quan trọng:** việc chuyển tiền, đổi địa chỉ hay xác nhận đơn hàng phải được commit và kiểm tra ở cơ sở dữ liệu nghiệp vụ; memory chỉ ghi nhận bối cảnh để tiếp tục hội thoại.
-- **Thử khôi phục có kiểm soát:** xác minh dữ liệu cần thiết sau restart, failover và restore; một backup tồn tại trên giấy chưa đủ chứng minh khả năng khôi phục.
+- **Pick a repository matching requirements:** exercises can use in-memory; services needing history across restarts should use a properly configured, monitored, and backed-up durable backend.
+- **Identify each turn properly:** besides `conversationId`, attach a unique `requestId`/`turnId` to detect retries, avoid duplicate writes, and correlate messages with executions.
+- **Control update order:** for state-dependent operations, serialize handling per conversation or use versioning/optimistic locking at the business layer. Never assume every repository or Advisor provides atomic writes for the whole Q&A turn.
+- **Define states when persistence fails:** emit proper logs/metrics, distinguish model errors from history-save errors, and decide whether to return the result, request a retry, or report uncertain save status.
+- **Separate critical business operations:** money transfers, address changes, or order confirmations must be committed and verified in the business database; memory only records conversational context to continue the dialogue.
+- **Test recovery systematically:** verify required data after restarts, failovers, and restores; a backup existing on paper does not prove recoverability.
 
-Ví dụ, sau khi khách thay đổi địa chỉ, luồng đúng thường là:
+For instance, after a customer changes their address, the proper flow is typically:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Khách
-    participant A as Ứng dụng
-    participant DB as Hồ sơ khách hàng
+    participant U as Customer
+    participant A as Application
+    participant DB as Customer Profile
     participant M as ChatMemory
     participant L as Chat model
-    U->>A: Đổi địa chỉ sang 88 Đường B
-    A->>DB: Kiểm tra quyền và cập nhật địa chỉ
-    DB-->>A: Xác nhận thành công / thất bại
-    A->>M: Ghi ngữ cảnh trao đổi phù hợp
-    A->>L: Tạo câu trả lời theo kết quả DB
-    L-->>A: Phản hồi
-    A-->>U: Thông báo trạng thái thực tế
+    U->>A: Change address to 88 Street B
+    A->>DB: Check permissions and update address
+    DB-->>A: Confirm success / failure
+    A->>M: Record appropriate exchange context
+    A->>L: Generate response based on DB result
+    L-->>A: Response
+    A-->>U: Report actual status
 ~~~
 
-Đây là luồng mục tiêu ở tầng ứng dụng. Khi triển khai, cần đặt thứ tự và xử lý lỗi phù hợp, vì các kho dữ liệu độc lập không tự tham gia cùng một giao dịch phân tán.
+This is the target flow at the application layer. When implementing, sequence steps and handle errors carefully, because independent data stores do not automatically participate in a single distributed transaction.
 
-### 4.4. Đo độ bền bằng tiêu chí quan sát được
+### 4.4. Measuring Durability with Observable Criteria
 
-Các chỉ số hữu ích bao gồm: tỷ lệ ghi memory thành công, độ trễ ghi/đọc theo kho lưu, số lượt bị nhân đôi, số hội thoại đọc sai thứ tự, tỷ lệ khôi phục thành công sau restart, độ trễ làm mới dữ liệu và số lỗi quyền truy cập chéo tenant. Nếu ứng dụng có cam kết phục hồi, định nghĩa rõ RPO/RTO cho dữ liệu hội thoại; **không suy ra RPO = 0 chỉ từ việc sử dụng JDBC**.
+Useful metrics include: memory write success rate, read/write latency per store, duplicated turn count, out-of-order conversation reads, post-restart recovery rate, data refresh latency, and cross-tenant permission errors. If the application has recovery commitments, explicitly define RPO/RTO for conversation data; **never infer RPO = 0 merely from using JDBC**.
 
-## 5. Giới hạn thứ ba: khả năng quên
+## 5. Third Limit: The Ability to Forget
 
-Từ “quên” thường được dùng để chỉ nhiều thao tác khác nhau. Phân biệt chúng trước khi viết mã:
+The word "forget" is often used for several distinct operations. Distinguish them before writing code:
 
-| Loại quên | Ý nghĩa | Ví dụ |
+| Type of Forgetting | Meaning | Example |
 | --- | --- | --- |
-| **Rơi khỏi cửa sổ ngữ cảnh** | Thông điệp cũ không còn được chọn đưa vào prompt theo cơ chế cửa sổ. | `maxMessages(12)` khiến chi tiết ở lượt xa không còn xuất hiện trong lần gọi tiếp. |
-| **Hết hạn theo chính sách** | Dữ liệu bị loại bỏ khi tới thời gian lưu giữ đã định. | Nhật ký phiên hỗ trợ tự xóa sau thời hạn được công bố. |
-| **Đính chính thông tin** | Một giá trị cũ bị thay thế bởi giá trị hợp lệ hơn. | Địa chỉ B thay địa chỉ A; các bản tóm tắt liên quan cũng phải sửa. |
-| **Xóa hội thoại theo yêu cầu** | Xóa nội dung liên kết với một hội thoại trong phạm vi chính sách. | Khách yêu cầu xóa cuộc trao đổi hôm qua. |
-| **Xóa dữ liệu cá nhân liên quan** | Xóa hoặc làm mất khả năng sử dụng dữ liệu trên các kho có liên quan, theo phạm vi và nghĩa vụ áp dụng. | Xóa transcript, tóm tắt, embedding, cache và dữ liệu dẫn xuất đủ điều kiện xóa. |
+| **Dropping out of context window** | Old messages are no longer selected for the prompt under the window mechanism. | `maxMessages(12)` causes details from distant turns to stop appearing in the next call. |
+| **Policy expiration** | Data is purged upon reaching its configured retention period. | Support session logs auto-delete after the published retention period. |
+| **Information correction** | An older value is replaced by a more valid value. | Address B replaces Address A; related summaries must also be updated. |
+| **On-demand conversation deletion** | Deleting content linked to a conversation within policy scope. | Customer asks to delete yesterday's exchange. |
+| **Deleting related personal data** | Deleting or rendering unusable data across relevant stores per applicable scope and obligations. | Deleting transcripts, summaries, embeddings, caches, and derived data eligible for deletion. |
 
-**Rơi khỏi cửa sổ không tương đương xóa khỏi hệ thống.** Một thông điệp có thể không còn xuất hiện trong prompt nhưng vẫn tồn tại trong repository, bản sao lưu, log hoặc Vector Store, tùy cách mỗi thành phần được triển khai.
+**Falling out of the window is not equivalent to deletion from the system.** A message may stop appearing in the prompt while still existing in the repository, backups, logs, or Vector Store, depending on how each component is implemented.
 
-### 5.1. Phạm vi của `ChatMemory.clear`
+### 5.1. Scope of `ChatMemory.clear`
 
-API điển hình:
+Typical API:
 
 ~~~java
 chatMemory.clear(authorizedConversationId);
 ~~~
 
-Thao tác này yêu cầu `ChatMemory` xóa lịch sử gắn với conversation ID theo repository và cách triển khai đang dùng. Đây là một phần hữu ích của chức năng xóa hội thoại, nhưng **không phải lệnh xóa toàn bộ dấu vết của người dùng trong ứng dụng**.
+This operation asks `ChatMemory` to delete the history tied to the conversation ID according to the repository and implementation in use. It is a useful part of a conversation-deletion feature, yet **not a command that erases every trace of the user across the application**.
 
-Cụ thể, thao tác trên không tự đảm bảo xóa:
+Specifically, this operation does not automatically guarantee deletion of:
 
-- Các đoạn hội thoại, embedding hoặc metadata đã đưa riêng vào **Vector Store**.
-- Các bản tóm tắt, hồ sơ ghi nhớ dài hạn, sự kiện và bảng nghiệp vụ mà ứng dụng tự tạo.
-- **Cache**, hàng đợi, log quan sát, trace, bản xuất dữ liệu và bản sao lưu.
-- Dữ liệu trước đây đã gửi đến dịch vụ mô hình theo chính sách lưu giữ riêng của dịch vụ đó.
+- Conversation snippets, embeddings, or metadata separately inserted into a **Vector Store**.
+- Summaries, long-term memory profiles, events, and business tables created by the application.
+- **Caches**, queues, observability logs, traces, data exports, and backups.
+- Data previously sent to a model service under that service's own retention policy.
 
-Việc xóa ở tầng ứng dụng cũng không đồng nghĩa “xóa khỏi trọng số mô hình đã huấn luyện”. Vì vậy, khi nói với người dùng về phạm vi quên, cần mô tả đúng nơi lưu và chính sách áp dụng, không hứa “đã quên hoàn toàn” khi chưa có bằng chứng.
+Deleting at the application layer also does not equate to "deleting from trained model weights". Therefore, when communicating forgetting scope to users, describe the exact storage locations and applicable policies accurately—never promise "completely forgotten" without verification.
 
-### 5.2. Thiết kế yêu cầu xóa theo toàn bộ vòng đời dữ liệu
+### 5.2. Designing Deletion Across the Entire Data Lifecycle
 
-Một quy trình xóa đáng tin cậy cần biết dữ liệu hội thoại đã đi đâu. Ví dụ ở mức **giả mã thiết kế**:
+A reliable deletion workflow must know everywhere conversation data went. Example in **design pseudocode**:
 
 ~~~text
 forgetConversation(authenticatedUser, conversationId):
@@ -311,170 +311,170 @@ forgetConversation(authenticatedUser, conversationId):
     onlyThenReportTheVerifiedScopeToUser()
 ~~~
 
-Các tên hàm trong ví dụ này là **trách nhiệm cần tự triển khai**, không phải API có sẵn của Spring AI. Trong hệ thống nhiều kho lưu, xóa có thể thất bại từng phần. Cần có trạng thái tiến trình, khả năng retry an toàn, giám sát lỗi và chính sách xử lý phần còn nằm trong backup theo thời hạn lưu giữ. Không báo hoàn tất khi các kho bắt buộc chưa xác nhận.
+The function names in this example represent **responsibilities you must implement**, not built-in Spring AI APIs. In multi-store systems, deletion can partially fail. You need progress tracking, safe retries, error monitoring, and a policy for data remaining in backups until retention expires. Never report completion until all required stores have confirmed.
 
-Một giải pháp hữu ích là gắn `tenantId`, `userId`, `conversationId` và mã nguồn gốc cho **mọi bản ghi dẫn xuất** (đặc biệt embedding và tóm tắt). Nếu không có khả năng truy vết, về sau rất khó tìm đủ những bản sao cần sửa hoặc xóa.
+A helpful practice is attaching `tenantId`, `userId`, `conversationId`, and source ID to **every derived record** (especially embeddings and summaries). Without traceability, it becomes very hard later to find every copy that needs updating or deleting.
 
-### 5.3. Quên có chọn lọc và nguy cơ dữ liệu hồi sinh
+### 5.3. Selective Forgetting and the Risk of Data Resurrection
 
-Giả sử khách chỉ muốn quên số điện thoại cũ nhưng giữ nội dung hỗ trợ kỹ thuật. Nếu chỉ chỉnh transcript, số cũ vẫn có thể xuất hiện trong bản tóm tắt hoặc vector được tạo trước đó. Lượt truy xuất tiếp theo có thể “hồi sinh” thông tin đã bị xóa.
+Suppose a customer only wants to forget an old phone number while keeping technical support content. If only the transcript is edited, the old number may still appear in earlier summaries or vectors. The next retrieval turn can "resurrect" the deleted information.
 
-Vì vậy, với quên có chọn lọc, ứng dụng cần xác định quan hệ giữa **bản gốc và dữ liệu dẫn xuất**, rồi cập nhật hoặc xóa/reindex các dẫn xuất bị ảnh hưởng. Các bản ghi không có nguồn gốc rõ ràng thường khó đáp ứng yêu cầu này. Trong nhiều trường hợp, xóa toàn bộ hội thoại và xây dựng lại ngữ cảnh từ dữ liệu được phép giữ đơn giản và kiểm chứng được hơn so với cố xóa một mảnh nhỏ ở nhiều nơi.
+Therefore, for selective forgetting, the application must track relationships between **source records and derived data**, then update or delete/reindex affected derivatives. Records lacking clear provenance rarely satisfy this requirement. In many cases, deleting the entire conversation and rebuilding context from permitted data is simpler and more verifiable than trying to excise one small fragment across many places.
 
-### 5.4. Vòng đời dữ liệu và quyền riêng tư
+### 5.4. Data Lifecycle and Privacy
 
-Nên quyết định từ lúc thiết kế:
+Decide at design time:
 
-- **Mục đích lưu:** vì sao cần nhớ nội dung này, và có cần lưu nguyên văn hay chỉ cần lưu trạng thái nghiệp vụ?
-- **Mức tối thiểu:** tránh lưu mật khẩu, token truy cập, thông tin thanh toán nhạy cảm và thông tin cá nhân không phục vụ mục đích rõ ràng.
-- **Thời hạn:** bao lâu thì hết hạn; cửa sổ thông điệp có vai trò gì so với chính sách xóa vật lý?
-- **Quyền truy cập:** ai được đọc theo tenant, người dùng, vai trò và quy tắc nghiệp vụ?
-- **Biện pháp bảo vệ:** phân quyền ở tầng dữ liệu, mã hóa phù hợp, quản lý khóa, hạn chế thông tin nhạy cảm trong log/trace.
-- **Kiểm chứng xóa:** bằng chứng về kết quả xóa, phần dữ liệu còn lưu theo nghĩa vụ pháp lý hoặc chính sách sao lưu, và cách xử lý lỗi.
+- **Purpose of storage:** why does this content need to be remembered, and must verbatim text be stored or only business state?
+- **Minimization:** avoid storing passwords, access tokens, sensitive payment details, and personal data serving no clear purpose.
+- **Retention period:** how long until expiration; what role does the message window play compared to physical deletion policies?
+- **Access rights:** who is permitted to read by tenant, user, role, and business rules?
+- **Safeguards:** data-layer authorization, appropriate encryption, key management, limiting sensitive details in logs/traces.
+- **Deletion verification:** evidence of deletion results, data retained under legal obligations or backup policies, and error handling.
 
-Điều kiện pháp lý và thời hạn lưu trữ thay đổi theo sản phẩm, loại dữ liệu và khu vực; cần dựa trên chính sách và yêu cầu áp dụng cho hệ thống cụ thể.
+Legal requirements and retention durations vary by product, data type, and region; base them on the policies and requirements applicable to your specific system.
 
-## 6. Kết hợp bộ nhớ ngắn hạn và bộ nhớ ngữ nghĩa
+## 6. Combining Short-Term Memory and Semantic Memory
 
-Một cửa sổ thông điệp thường phù hợp cho vài lượt hội thoại gần đây. Với hội thoại dài, ứng dụng có thể cân nhắc một kho tri thức ngữ nghĩa để tìm lại thông tin cũ hoặc bản tóm tắt. Tuy nhiên, thêm Vector Store làm phát sinh thêm điểm phải kiểm soát.
+A message window usually suits the last few turns of a conversation. For long conversations, an application might consider a semantic knowledge store to recall older details or summaries. However, adding a Vector Store introduces additional control points.
 
 ~~~mermaid
 flowchart LR
-    T["Transcript có định danh"] --> S["Chọn dữ liệu được phép giữ"]
-    S --> E["Tạo bản ghi / embedding"]
+    T["Identified transcript"] --> S["Select data permitted to retain"]
+    S --> E["Create record / embedding"]
     E --> V[("Vector Store")]
-    Q["Câu hỏi mới + định danh xác thực"] --> F["Lọc quyền, hiệu lực, phạm vi"]
+    Q["New question + verified identity"] --> F["Filter permissions, validity, scope"]
     V --> F
-    F --> K["Xếp hạng + kiểm chứng nguồn"]
-    K --> P["Bối cảnh đưa vào ChatClient"]
-    C["Quy trình sửa / xóa"] --> T
+    F --> K["Rank + verify provenance"]
+    K --> P["Context passed to ChatClient"]
+    C["Edit / delete workflow"] --> T
     C --> V
 ~~~
 
-Các giới hạn cần nắm:
+Limits to understand:
 
-1. **Độ tương tự không phải thứ tự thời gian.** Tài liệu cũ có thể liên quan ngữ nghĩa hơn tài liệu mới; cần metadata thời gian, phiên bản, trạng thái hiệu lực và logic ưu tiên.
-2. **Không có quyền xem thì không được truy xuất.** Lọc tenant và quyền ngay ở bước truy vấn dữ liệu; chỉ yêu cầu mô hình “đừng tiết lộ” là không đủ.
-3. **Dữ liệu dẫn xuất cần đồng bộ.** Khi transcript bị sửa/xóa, các embedding và tóm tắt liên quan phải được cập nhật hoặc xóa theo chính sách.
-4. **Dữ kiện quan trọng cần được xác minh.** Ưu tiên cơ sở dữ liệu nghiệp vụ thay vì suy ra số dư, giá, địa chỉ hoặc quyền truy cập từ một đoạn hội thoại cũ.
-5. **Truy xuất có chi phí.** Embedding, lưu trữ vector, truy vấn, rerank và số token bơm vào prompt đều tạo độ trễ/chi phí.
+1. **Similarity is not chronological order.** Older documents can be semantically closer than newer ones; you need time metadata, versions, validity status, and precedence logic.
+2. **Without permission to view, do not retrieve.** Filter tenant and permissions at the data query step; merely telling the model "do not reveal" is insufficient.
+3. **Derived data must stay synchronized.** When transcripts are edited/deleted, related embeddings and summaries must be updated or deleted per policy.
+4. **Critical facts must be verified.** Prefer the business database rather than inferring balances, prices, addresses, or permissions from an old chat snippet.
+5. **Retrieval has costs.** Embedding, vector storage, querying, reranking, and prompt tokens all add latency/cost.
 
-**Ví dụ:** Một sinh viên hỏi trợ lý “Nhắc lại mục tiêu học Spring AI mà tôi đã nói tháng trước”. Kho ngữ nghĩa có thể giúp tìm phát biểu cũ. Nhưng nếu câu hỏi là “Tôi đã hoàn thành khóa học hay chưa?”, trạng thái từ hệ thống học tập mới nên là căn cứ chính. Cả hai đều là “trí nhớ” theo nghĩa thông thường, nhưng cần nguồn sự thật khác nhau.
+**Example:** A student asks the assistant "Remind me of the Spring AI study goal I mentioned last month." A semantic store can help locate that old statement. Yet if the question is "Have I completed the course yet?", the status from the learning system should be the primary authority. Both feel like "memory" colloquially, yet they require different sources of truth.
 
-## 7. Đánh đổi giữa độ chính xác, độ bền, chi phí và quyền riêng tư
+## 7. Trade-Offs Among Accuracy, Durability, Cost, and Privacy
 
-Không có một cấu hình bộ nhớ tối ưu cho mọi tình huống.
+No single memory configuration is optimal for every scenario.
 
-| Quyết định | Lợi ích kỳ vọng | Đánh đổi / điều kiện kiểm soát |
+| Decision | Expected Benefit | Trade-Off / Control Condition |
 | --- | --- | --- |
-| Tăng `maxMessages` | Giữ thêm bối cảnh gần đây. | Tăng token, độ trễ; vẫn có thể thiếu dữ kiện cũ và vượt ngân sách ngữ cảnh. |
-| Tóm tắt hội thoại | Giảm token khi lịch sử dài. | Rủi ro suy diễn sai, bỏ chi tiết ngoại lệ, cần quản lý phiên bản và xóa dẫn xuất. |
-| Lưu lịch sử vào DB bền vững | Có thể phục hồi qua restart và nhiều node. | Tăng chi phí vận hành, yêu cầu phân quyền, backup, migration, retention. |
-| Kết hợp Vector Store | Truy tìm thông tin cũ theo ngữ nghĩa. | Nguy cơ truy xuất nhầm/stale, chi phí embedding, cần bộ lọc quyền và quy trình reindex/xóa. |
-| Giảm thời hạn lưu | Giảm dữ liệu tồn dư và phạm vi phơi lộ. | Khả năng nhắc lại thông tin cũ giảm; có thể cần hỏi lại người dùng. |
-| Chỉ lấy dữ kiện từ hệ nghiệp vụ | Tăng khả năng trả lời đúng trạng thái hiện tại. | Phụ thuộc độ sẵn sàng/độ trễ của nguồn nghiệp vụ; cần giải quyết trạng thái lỗi. |
+| Increase `maxMessages` | Retains more recent context. | Increases tokens and latency; can still miss older facts and exceed context budget. |
+| Summarize conversation | Reduces tokens when history is long. | Risks misinterpretation, losing edge cases, and requires version management and deleting derivatives. |
+| Persist history in a durable DB | Enables recovery across restarts and multiple nodes. | Increases operational cost; requires authorization, backups, migrations, and retention. |
+| Combine with Vector Store | Searches older info semantically. | Risks wrong/stale retrieval, embedding costs; requires permission filters and reindex/delete flows. |
+| Shorten retention period | Reduces lingering data and exposure scope. | Reduces ability to recall older info; may require re-asking the user. |
+| Fetch facts only from business systems | Improves accuracy on current state. | Depends on business source availability/latency; requires error-state handling. |
 
-Có thể tư duy chi phí của một lượt gọi gần đúng như sau:
+You can think of the cost of a single call approximately as:
 
 ~~~text
-chi phí một lượt ≈
-    token đầu vào (system + history + retrieval + câu hỏi)
-  + token đầu ra
-  + chi phí embedding / truy vấn / lưu trữ / vận hành (nếu có)
+per-turn cost ≈
+    input tokens (system + history + retrieval + question)
+  + output tokens
+  + embedding / query / storage / operational cost (if applicable)
 ~~~
 
-Công thức là cách phân rã thành phần chi phí, không phải biểu giá. Số token lặp lại của history thường tăng theo lượng ngữ cảnh đưa vào từng lượt, nên lưu thêm lịch sử có thể ảnh hưởng chi phí nhiều lần. Trước khi giữ dữ liệu vô thời hạn, cần chứng minh lợi ích đối với chất lượng câu trả lời.
+This formula decomposes cost components, not pricing. Repeated history tokens typically grow with the context included per turn, so keeping extra history can multiply costs repeatedly. Before retaining data indefinitely, demonstrate measurable benefit to answer quality.
 
-## 8. Thực hành: kiểm chứng ba giới hạn
+## 8. Practice: Verifying the Three Limits
 
-Dùng một ứng dụng `ChatClient` có Memory Advisor như ví dụ ở mục 2. Chọn `conversationId` do server cấp, riêng cho một người dùng thử nghiệm. Không dùng dữ liệu thật nhạy cảm.
+Use a `ChatClient` application with a Memory Advisor like the example in section 2. Choose a server-issued `conversationId` dedicated to a test user. Do not use real sensitive data.
 
-### Bài thực hành A — Thông tin thay đổi
+### Exercise A — Changing Information
 
-1. Gửi: “Tôi muốn thông báo ở dạng email.”
-2. Gửi tiếp: “Tôi đổi ý: từ nay chỉ muốn thông báo trong ứng dụng.”
-3. Hỏi: “Tôi đang muốn nhận thông báo qua kênh nào?”
-4. Quan sát câu trả lời và các thông điệp được đưa vào prompt.
-5. Thu nhỏ `maxMessages`, thêm các lượt trò chuyện dài, rồi hỏi lại; so sánh kết quả.
+1. Send: "I want notifications via email."
+2. Follow up: "I changed my mind: from now on I only want in-app notifications."
+3. Ask: "Which channel do I currently want notifications through?"
+4. Observe the answer and the messages injected into the prompt.
+5. Shrink `maxMessages`, add long conversation turns, and ask again; compare the results.
 
-**Đạt khi:** hệ thống ưu tiên sở thích đã cập nhật hoặc chủ động xác minh nếu không còn đủ bằng chứng. Không biến suy luận của mô hình thành trạng thái cấu hình được coi là chính thức. Nếu ứng dụng có hệ thống thiết lập thông báo, kiểm tra giá trị thực tế từ hệ thống đó.
+**Pass when:** the system prioritizes the updated preference or proactively verifies when evidence is no longer sufficient. Do not treat a model inference as official configuration state. If the application has a notification settings system, check the actual value from that system.
 
-### Bài thực hành B — Độ bền
+### Exercise B — Durability
 
-1. Sử dụng cùng một `conversationId`, ghi ba lượt hội thoại ngắn.
-2. Dừng tiến trình và khởi động lại, hỏi về chi tiết ở lượt đầu.
-3. Lặp lại với repository chỉ lưu trong RAM và một repository bền vững được cấu hình đúng.
-4. Thử gửi lại cùng một request ID và gửi hai yêu cầu đồng thời vào cùng một hội thoại.
-5. Kiểm tra lịch sử có đủ vai trò, đúng thứ tự, không ghi trùng và đúng phạm vi quyền không.
+1. Using the same `conversationId`, record three short conversation turns.
+2. Stop the process and restart it, then ask about a detail from the first turn.
+3. Repeat with a RAM-only repository and a properly configured durable repository.
+4. Try resending the same request ID and sending two concurrent requests to the same conversation.
+5. Inspect whether history preserves all roles, proper ordering, no duplicates, and proper permission boundaries.
 
-**Đạt khi:** kết quả tương ứng với backend đã chọn và cơ chế chống trùng/thứ tự mà ứng dụng thực sự triển khai. Không coi câu trả lời có vẻ đúng của mô hình là bằng chứng duy nhất về độ bền; hãy kiểm tra repository.
+**Pass when:** behavior matches the selected backend and the deduplication/ordering mechanisms the application actually implements. Do not treat a plausible-sounding model answer as sole proof of durability; inspect the repository.
 
-### Bài thực hành C — Quên và dữ liệu dẫn xuất
+### Exercise C — Forgetting and Derived Data
 
-1. Tạo một hội thoại thử nghiệm và ghi lại `conversationId`.
-2. Nếu ứng dụng có bước đưa dữ kiện vào Vector Store hoặc bản tóm tắt, tạo một bản ghi liên kết cùng ID.
-3. Gọi `chatMemory.clear(conversationId)`, xác nhận lịch sử chat đã được xóa theo repository.
-4. Kiểm tra riêng Vector Store, bản tóm tắt, cache và các vị trí lưu khác. Xác định phần còn tồn tại.
-5. Triển khai quy trình xóa ở lớp ứng dụng; lặp lại kiểm tra đến khi các kho thuộc phạm vi xóa đều phản ánh đúng trạng thái.
+1. Create a test conversation and record its `conversationId`.
+2. If the application indexes facts into a Vector Store or summary, create a linked record with the same ID.
+3. Call `chatMemory.clear(conversationId)` and confirm chat history was removed per the repository.
+4. Separately inspect the Vector Store, summaries, caches, and other storage locations. Identify what still remains.
+5. Implement the deletion workflow at the application layer; repeat checks until all in-scope stores reflect the expected state.
 
-**Đạt khi:** kết quả kiểm tra tương ứng phạm vi xóa đã công bố, không còn truy xuất được dữ liệu bị xóa ở những kho bắt buộc, và trường hợp xóa lỗi từng phần được ghi nhận để xử lý tiếp.
+**Pass when:** verification results match the published deletion scope, deleted data is no longer retrievable from required stores, and partial deletion failures are recorded for follow-up.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Tình huống | Khẳng định cần kiểm chứng |
+| Scenario | Assertion to Verify |
 | --- | --- |
-| Cập nhật một dữ kiện hai lần | Câu trả lời lấy giá trị còn hiệu lực, không tự áp dụng giá trị cũ. |
-| Thông điệp rơi khỏi cửa sổ | Ứng dụng không khẳng định biết thông tin đã không còn trong ngữ cảnh. |
-| Truy xuất ngữ nghĩa nhiều tenant | Không thể dùng dữ liệu tenant khác dù nội dung rất giống. |
-| Restart sau lượt chat đã commit | Repository bền vững truy xuất lại được theo ID đã xác thực. |
-| Retry cùng một yêu cầu | Cơ chế ứng dụng ngăn ghi trùng nếu đây là yêu cầu bắt buộc. |
-| Hai yêu cầu cập nhật đồng thời | Quy tắc thứ tự/phiên bản được giữ ở lớp nghiệp vụ. |
-| Xóa hội thoại có embedding | Phần dữ liệu dẫn xuất được xóa/cập nhật theo phạm vi yêu cầu. |
-| Lỗi khi xóa một kho phụ | Hệ thống ghi trạng thái chưa hoàn tất và có cơ chế xử lý tiếp. |
-| ID hội thoại không thuộc người gọi | Từ chối truy xuất, sửa hoặc xóa; không tiết lộ nội dung. |
+| Updating a fact twice | Answer uses the currently effective value, never reverting to the stale value on its own. |
+| Message drops out of window | Application does not claim to know info no longer present in context. |
+| Multi-tenant semantic retrieval | Cannot use another tenant's data despite high content similarity. |
+| Restart after committed chat turn | Durable repository retrieves it again under the verified ID. |
+| Retrying the same request | Application mechanism prevents duplicate writes if required. |
+| Two concurrent update requests | Ordering/versioning rules hold at the business layer. |
+| Deleting conversation with embeddings | Derived data is deleted/updated within the requested scope. |
+| Failure deleting an auxiliary store | System records incomplete status and has follow-up remediation. |
+| Conversation ID not owned by caller | Rejects read, edit, or delete; reveals no content. |
 
-Có thể bổ sung thử nghiệm với prompt chứa nội dung độc hại trong lịch sử, câu trả lời không có căn cứ và bộ nhớ tóm tắt bị lệch nghĩa. Các trường hợp này kiểm tra giới hạn chính xác và an toàn của **toàn bộ ứng dụng**, không chỉ API `ChatMemory`.
+You can add tests with malicious instructions in history, unsupported answers, and distorted summary memory. These cases test the accuracy and safety limits of **the entire application**, not just the `ChatMemory` API.
 
-## 9. Lỗi thiết kế thường gặp và cách tránh
+## 9. Common Design Mistakes and How to Avoid Them
 
-**“Đã lưu transcript nên mô hình phải luôn nhớ.”** Mô hình chỉ nhận nội dung thực sự được đưa vào prompt hoặc kết quả công cụ tại lượt hiện tại. Hãy kiểm tra Advisor, conversation ID, cửa sổ thông điệp và ngân sách token.
+**"Transcript is saved, so the model must always remember."** The model only sees content actually injected into the prompt or tool results on the current turn. Check the Advisor, conversation ID, message window, and token budget.
 
-**“Tìm thấy trong vector nghĩa là đúng.”** Điểm tương tự không chứa thông tin về độ tin cậy, thời gian hiệu lực hoặc quyền. Hãy dùng metadata, bộ lọc truy xuất và nguồn nghiệp vụ có thẩm quyền.
+**"Found in vectors means true."** Similarity scores carry no information about trustworthiness, validity period, or permissions. Use metadata, retrieval filters, and authoritative business sources.
 
-**“Có JDBC thì chắc chắn không mất dữ liệu.”** Vẫn có lỗi commit, mất kết nối, khôi phục thiếu và lưu không đồng bộ với các kho khác. Cần kiểm thử lỗi thực tế và giám sát.
+**"With JDBC, data loss is impossible."** Commit failures, dropped connections, incomplete restores, and out-of-sync secondary stores still happen. Test real failure modes and monitor them.
 
-**“`clear` là đã xóa mọi nơi.”** `clear` tác động đến `ChatMemory` theo backend của nó; các hệ thống dẫn xuất và bản sao cần quy trình riêng.
+**"`clear` deletes everything everywhere."** `clear` acts on `ChatMemory` according to its backend; derived systems and copies require separate workflows.
 
-**“Dùng cùng ID để người dùng tiếp tục hội thoại là đủ.”** ID không chứng minh quyền. Luôn kiểm tra chủ thể đang đăng nhập, tenant và quyền truy cập trước khi đọc/ghi/xóa.
+**"Using the same ID for a user to continue chatting is enough."** An ID does not prove authorization. Always check the authenticated principal, tenant, and access permissions before read/write/delete.
 
-**“Tăng history luôn làm câu trả lời tốt hơn.”** History dài có thể lẫn dữ kiện cũ, nội dung độc hại, tăng nhiễu và tăng chi phí. Chỉ giữ các thông điệp hữu ích, truy xuất có điều kiện và kiểm chứng các dữ kiện quan trọng.
+**"Increasing history always improves answers."** Long histories can mix stale facts, malicious content, noise, and cost. Keep only useful messages, retrieve conditionally, and verify critical facts.
 
-## 10. Checklist khi đưa bộ nhớ vào ứng dụng thực tế
+## 10. Checklist for Bringing Memory into Production Applications
 
-- [ ] Đã phân biệt mục đích của `ChatMemory`, `ChatMemoryRepository`, Advisor và Vector Store.
-- [ ] `conversationId` được máy chủ xác thực quyền sở hữu, có ranh giới tenant rõ ràng.
-- [ ] Dữ kiện cần tính chính xác cao lấy từ nguồn có thẩm quyền hoặc được xác minh trước khi trả lời.
-- [ ] Có quy tắc xử lý thông tin cũ, mâu thuẫn, tóm tắt sai và kết quả truy xuất ngữ nghĩa không đủ căn cứ.
-- [ ] `maxMessages`, ngân sách token, độ trễ và chi phí được đo từ các lượt hội thoại thực tế.
-- [ ] Backend lưu trữ, retry, thứ tự ghi, khả năng phục hồi và cách xử lý lỗi được kiểm thử.
-- [ ] Bản ghi dẫn xuất có metadata để tìm, cập nhật và xóa theo người dùng/hội thoại.
-- [ ] Chính sách hết hạn và xóa dữ liệu áp dụng cho transcript, vector, tóm tắt, cache, log và backup theo phạm vi xác định.
-- [ ] Phản hồi về yêu cầu xóa phản ánh đúng các kho đã xác nhận; lỗi một phần được theo dõi.
-- [ ] Có kiểm thử cho rò rỉ chéo tenant, restart, cập nhật dữ kiện và yêu cầu quên.
+- [ ] Clearly separated the roles of `ChatMemory`, `ChatMemoryRepository`, Advisors, and Vector Store.
+- [ ] `conversationId` ownership is verified server-side with explicit tenant boundaries.
+- [ ] Facts requiring high accuracy are fetched from authoritative sources or verified before answering.
+- [ ] Rules exist for handling stale info, contradictions, inaccurate summaries, and insufficiently grounded semantic retrieval results.
+- [ ] `maxMessages`, token budget, latency, and cost are measured from realistic conversation turns.
+- [ ] Storage backend, retries, write ordering, recoverability, and error handling are tested.
+- [ ] Derived records carry metadata for lookup, update, and deletion by user/conversation.
+- [ ] Expiration and deletion policies apply across transcripts, vectors, summaries, caches, logs, and backups within defined scope.
+- [ ] Responses to deletion requests accurately reflect confirmed stores; partial failures are tracked.
+- [ ] Tests exist for cross-tenant leakage, restarts, fact updates, and forgetting requests.
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-1. Vì sao câu nói “địa chỉ của tôi là A” được lưu nguyên vẹn trong `ChatMemory` vẫn chưa đủ để kết luận địa chỉ giao hàng hiện tại là A?
-2. `MessageWindowChatMemory.maxMessages(12)` giới hạn điều gì? Nó có thể bảo đảm prompt không vượt ngưỡng token không?
-3. Thay repository in-memory bằng repository bền vững giải quyết được rủi ro nào? Những rủi ro về concurrent write và idempotency nào còn lại?
-4. Nếu lịch sử chat đã được `clear`, vì sao bản tóm tắt hoặc một lần truy xuất Vector Store vẫn có thể làm thông tin cũ xuất hiện?
-5. Bạn sẽ dùng nguồn dữ liệu nào để trả lời câu hỏi “Đơn hàng của tôi đã thanh toán chưa?” và vì sao?
-6. Nếu một bước xóa trong Vector Store thất bại, ứng dụng nên báo kết quả và xử lý tiếp thế nào?
+1. Why is the statement "my address is A" stored verbatim in `ChatMemory` still insufficient to conclude the current shipping address is A?
+2. What does `MessageWindowChatMemory.maxMessages(12)` limit? Can it guarantee the prompt stays below the token threshold?
+3. Which risk does replacing an in-memory repository with a durable repository solve? Which risks around concurrent writes and idempotency remain?
+4. If chat history has been `clear`ed, why might a summary or a Vector Store retrieval still make old information resurface?
+5. Which data source would you use to answer "Has my order been paid for?" and why?
+6. If a deletion step in the Vector Store fails, how should the application report the result and proceed?
 
-**Gợi ý đối chiếu:** (1) Lưu phát biểu khác xác minh sự thật hiện tại; (2) giới hạn thông điệp, không bảo đảm ngân sách token; (3) giúp tồn tại qua restart nếu ghi/commit thành công, vẫn cần kiểm soát trùng lặp và thứ tự; (4) `clear` không tự xóa kho dẫn xuất; (5) dữ liệu thanh toán có thẩm quyền; (6) ghi nhận xóa chưa hoàn tất, thực hiện retry/khắc phục và chỉ xác nhận đúng phạm vi đã kiểm chứng.
+**Reference answers:** (1) Storing a statement differs from verifying current truth; (2) bounds message count, does not guarantee token budget; (3) enables survival across restarts if write/commit succeeds, still needs duplicate and ordering controls; (4) `clear` does not automatically delete derived stores; (5) authoritative payment data; (6) record incomplete deletion, execute retry/remediation, and only confirm the verified scope.
 
 ---
 
-### Ghi nhớ
+### Takeaways
 
-Bộ nhớ trong Spring AI giúp trợ lý **duy trì ngữ cảnh**, nhưng khả năng nhớ phải được đặt trong vòng đời dữ liệu có kiểm soát. Muốn trả lời **đúng**, cần xác minh nguồn và hiệu lực của thông tin. Muốn nhớ **bền**, cần backend, cơ chế ghi và quy trình khôi phục phù hợp. Muốn **quên thực sự trong phạm vi ứng dụng**, cần xóa hoặc cập nhật mọi bản ghi liên quan, kể cả dữ liệu dẫn xuất. Ba mục tiêu này phải được thiết kế và kiểm thử cùng nhau.
+Memory in Spring AI helps an assistant **maintain context**, yet remembering must sit within a controlled data lifecycle. To answer **accurately**, verify the source and validity of information. To remember **durably**, use an appropriate backend, write mechanism, and recovery process. To **truly forget within application scope**, delete or update all related records, including derived data. These three goals must be designed and tested together.

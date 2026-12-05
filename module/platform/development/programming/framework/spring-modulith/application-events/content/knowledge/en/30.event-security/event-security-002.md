@@ -1,60 +1,60 @@
-# Ẩn thông tin cá nhân trong application event
+# Hiding Personal Information in Application Events
 
-Application event giúp các module trao đổi thông tin mà không cần gọi trực tiếp service của nhau. Tuy nhiên, event có thể được nhiều listener nhận, được serialize vào Event Publication Registry, chuyển tới message broker, lưu trong queue, ghi vào dead-letter queue hoặc xuất hiện trong log và trace. Nếu payload chứa email, số điện thoại, địa chỉ hay thông tin định danh, dữ liệu đó có thể lan tới nhiều hệ thống và tồn tại lâu hơn dự kiến.
+Application events help modules exchange information without directly calling each other's services. However, an event can be received by multiple listeners, serialized into the Event Publication Registry, forwarded to a message broker, stored in queues, written to dead-letter queues, or appear in logs and traces. If the payload contains an email, phone number, address, or identifying information, that data can spread across many systems and persist longer than expected.
 
-**Ẩn thông tin cá nhân** trong luồng event bắt đầu từ việc chỉ công bố dữ liệu thật sự cần thiết cho mục đích xử lý. Khi consumer cần nhận diện một khách hàng, event có thể mang một tham chiếu giả danh được giới hạn theo từng tích hợp. Khi consumer cần dữ liệu liên hệ, nó có thể truy xuất qua API được phân quyền thay vì nhận bản sao dữ liệu cá nhân trong mọi message. Trong Spring Modulith, cần áp dụng nguyên tắc này ngay khi thiết kế event, trước khi event được serialize hoặc externalize.
+**Hiding personal information** in event flows starts with publishing only the data genuinely needed for processing. When a consumer needs to identify a customer, the event can carry a pseudonymous reference scoped to each integration. When a consumer needs contact data, it can retrieve it via an authorized API instead of receiving copies of personal data in every message. In Spring Modulith, apply this principle right when designing events, before they are serialized or externalized.
 
-## 1. Vì sao application event có thể làm lộ thông tin cá nhân?
+## 1. Why Can Application Events Expose Personal Information?
 
-Một event được phát một lần có thể đi qua nhiều nơi:
+An event published once can travel through many places:
 
-1. Publisher tạo event trong transaction nghiệp vụ.
-2. Spring Modulith ghi nhận publication cho listener; persistent Event Publication Registry có thể lưu payload đã serialize.
-3. Listener nội bộ nhận event và có thể ghi log hoặc tạo event khác.
-4. Event được đánh dấu externalize có thể được gửi tới Kafka, RabbitMQ hoặc hệ thống tích hợp.
-5. Broker lưu message trong queue/topic, bản sao dự phòng, dead-letter queue hoặc backup.
-6. Consumer có thể ghi message vào log, trace, kho phân tích hoặc một hệ thống khác.
+1. The publisher creates the event in a business transaction.
+2. Spring Modulith records the publication for listeners; a persistent Event Publication Registry may store the serialized payload.
+3. Internal listeners receive the event and may log it or emit other events.
+4. Events marked for externalization may be sent to Kafka, RabbitMQ, or integration systems.
+5. The broker stores messages in queues/topics, replicas, dead-letter queues, or backups.
+6. Consumers may write messages to logs, traces, analytics stores, or other systems.
 
-Nếu event chứa `fullName`, `email`, `phoneNumber` và `address`, mọi thành phần có quyền đọc payload đều có thể tiếp cận các trường đó. Việc chỉ bảo vệ API hoặc database gốc không đủ nếu dữ liệu đã được sao chép sang publication registry, broker, log và hệ thống downstream.
+If an event contains `fullName`, `email`, `phoneNumber`, and `address`, every component authorized to read the payload can access those fields. Protecting only the source API or database is insufficient if the data has already been copied to the publication registry, broker, logs, and downstream systems.
 
 ```mermaid
 flowchart TD
-    A[Module nghiệp vụ] --> B[Application event]
+    A[Business module] --> B[Application event]
     B --> C[Event Publication Registry]
-    B --> D[Listener nội bộ]
+    B --> D[Internal listener]
     B --> E[Externalization adapter]
     E --> F[Broker / queue / dead-letter]
-    F --> G[Consumer bên ngoài]
-    C --> H[Database lưu publication]
+    F --> G[External consumer]
+    C --> H[Publication storage database]
     D --> I[Log / trace]
     G --> J[Read model / log / backup]
 ```
 
-Mỗi nhánh có chính sách quyền truy cập, retention và xóa dữ liệu riêng. Vì vậy, cách hiệu quả nhất là giảm thông tin cá nhân ngay trong hợp đồng event; các lớp bảo vệ phía sau sẽ có ít dữ liệu nhạy cảm hơn để quản lý.
+Each branch has its own access control, retention, and data deletion policies. Therefore, the most effective approach is to reduce personal information directly in the event contract; downstream protection layers will then have less sensitive data to manage.
 
-## 2. Nhận diện dữ liệu cá nhân trong event
+## 2. Identifying Personal Data in Events
 
-Thông tin cá nhân không chỉ là tên hoặc số định danh. Một trường dữ liệu có thể nhận diện trực tiếp hoặc trở thành dữ liệu nhận diện khi kết hợp với trường khác.
+Personal information is not limited to names or ID numbers. A data field can identify someone directly or become identifying data when combined with other fields.
 
-| Nhóm dữ liệu | Ví dụ | Cách xem xét |
+| Data Category | Examples | How to Evaluate |
 | --- | --- | --- |
-| Định danh trực tiếp | Họ tên, email, số điện thoại, số giấy tờ | Tránh đưa vào event nếu consumer không cần giá trị gốc |
-| Địa chỉ và vị trí | Địa chỉ nhà, tọa độ chính xác, nơi làm việc | Chỉ chia sẻ mức độ chi tiết cần cho mục đích xử lý |
-| Định danh tài khoản | Username, customer number, account ID | Có thể liên kết với cá nhân; cần phân quyền và scope |
-| Dữ liệu tài chính | Số tài khoản, thông tin thẻ, giao dịch | Không phát thông tin xác thực hoặc dữ liệu thanh toán đầy đủ |
-| Dữ liệu nhạy cảm theo ngữ cảnh | Sức khỏe, sinh trắc học, thông tin gia đình hoặc dữ liệu riêng tư khác | Chỉ xử lý khi có mục đích và quyền truy cập rõ ràng |
-| Dữ liệu kết hợp | Ngày sinh, khu vực nhỏ, chức danh, thời điểm giao dịch | Nhiều trường ít nhạy cảm có thể kết hợp để nhận diện một người |
-| Nội dung tự do | Ghi chú khách hàng, nội dung hỗ trợ, mô tả sự cố | Có thể chứa thông tin cá nhân ngoài dự kiến; không đưa nguyên văn vào event chung |
+| Direct identifiers | Full name, email, phone number, government ID | Avoid placing in events if consumers do not need the raw value |
+| Address and location | Home address, exact coordinates, workplace | Share only the level of granularity required for processing |
+| Account identifiers | Username, customer number, account ID | Can be linked to an individual; requires authorization and scoping |
+| Financial data | Account number, card details, transactions | Never emit credentials or full payment details |
+| Context-sensitive data | Health, biometrics, family details, or other private data | Process only with a clear purpose and explicit access control |
+| Combinable data | Date of birth, small geographic area, job title, transaction timestamp | Multiple low-sensitivity fields can combine to identify a person |
+| Free-form text | Customer notes, support content, incident descriptions | May contain unexpected personal data; do not put verbatim in shared events |
 
-Một `customerId` dạng UUID không nhất thiết là dữ liệu ẩn danh. Nếu hệ thống có thể tra cứu UUID đó về một khách hàng, nó vẫn là định danh giả danh có khả năng liên kết. Cần phân loại theo khả năng liên kết thực tế và quyền truy cập, không chỉ dựa trên việc giá trị có dễ đọc hay không.
+A UUID `customerId` is not necessarily anonymous data. If the system can look up that UUID to resolve a customer, it remains a linkable pseudonymous identifier. Classify fields by actual linkability and access rights, not merely by whether the value looks human-readable.
 
-## 3. Bắt đầu bằng data minimization
+## 3. Start with Data Minimization
 
-Trước khi chọn kỹ thuật che hoặc mã hóa, hãy hỏi consumer cần biết điều gì để hoàn thành trách nhiệm của nó. Event nên mang thông tin về sự kiện nghiệp vụ đã xảy ra, không mang toàn bộ hồ sơ của đối tượng.
+Before choosing masking or encryption techniques, ask what the consumer needs to know to fulfill its responsibility. An event should carry information about the business occurrence that happened, not the subject's entire profile.
 
-Ví dụ, consumer phân tích chỉ cần biết hồ sơ khách hàng đã thay đổi và nhóm thuộc tính nào thay đổi. Nó thường không cần email, số điện thoại, địa chỉ hoặc ngày sinh của khách hàng.
+For example, an analytics consumer may only need to know that a customer profile changed and which attribute group changed. It typically does not need the customer's email, phone number, address, or date of birth.
 
-**Payload không nên dùng:**
+**Payload to avoid:**
 
 ```json
 {
@@ -69,7 +69,7 @@ Ví dụ, consumer phân tích chỉ cần biết hồ sơ khách hàng đã tha
 }
 ```
 
-**Payload tối giản hơn:**
+**More minimal payload:**
 
 ```json
 {
@@ -82,54 +82,54 @@ Ví dụ, consumer phân tích chỉ cần biết hồ sơ khách hàng đã tha
 }
 ```
 
-Ví dụ thứ hai không chứa email mới. Consumer biết thuộc tính email đã thay đổi và có thể thực hiện bước tiếp theo qua một API được kiểm soát nếu thật sự cần giá trị mới. `customerReference` vẫn có thể là dữ liệu cá nhân giả danh nếu có hệ thống ánh xạ; cần bảo vệ nó như một định danh có thể liên kết.
+The second example does not contain the new email. The consumer knows the email attribute changed and can take the next step via a controlled API if it genuinely needs the new value. `customerReference` may still be pseudonymous personal data if a mapping system exists; protect it as a linkable identifier.
 
-### Xác định mục đích và người nhận
+### Define Purpose and Recipients
 
-Với mỗi trường trong event, hãy ghi rõ:
+For each field in an event, document:
 
-- Consumer nào cần trường này?
-- Consumer dùng trường đó để thực hiện hành động nào?
-- Có thể thay trường bằng trạng thái, nhóm, cờ hoặc tham chiếu hay không?
-- Trường có được gửi tới tất cả consumer của exchange/topic hay chỉ một consumer cụ thể?
-- Dữ liệu cần tồn tại trong bao lâu ở registry, broker, log và backup?
+- Which consumer needs this field?
+- What action does the consumer perform with this field?
+- Can the field be replaced by a status, category, flag, or reference?
+- Is the field sent to all consumers on the exchange/topic or only a specific consumer?
+- How long must the data persist in the registry, broker, logs, and backups?
 
-Nếu không xác định được consumer và mục đích cụ thể, không đưa trường đó vào hợp đồng event dùng chung.
+If no specific consumer and purpose can be identified, do not include that field in a shared event contract.
 
-## 4. Phân biệt event nội bộ và integration event
+## 4. Distinguish Internal Events from Integration Events
 
-Event nội bộ và event công bố ra hệ thống ngoài có phạm vi người nhận khác nhau. Một module có thể cần xử lý dữ liệu liên hệ để hoàn thành nghiệp vụ, nhưng các consumer phân tích hoặc đối tác bên ngoài không cần nhận dữ liệu đó.
+Internal events and events published to external systems have different recipient scopes. A module may need to process contact data to complete a business workflow, while analytics consumers or external partners do not need to receive that data.
 
-| Loại event | Dữ liệu nên mang | Phạm vi |
+| Event Type | Data to Carry | Scope |
 | --- | --- | --- |
-| Event nội bộ | Các trường tối thiểu cần cho listener nội bộ có trách nhiệm xử lý | Trong application context/module boundary được thiết kế |
-| Integration event | Hợp đồng công khai đã giảm thiểu dữ liệu và có schema ổn định | Broker hoặc hệ thống bên ngoài |
-| Event phục vụ thông báo | Tham chiếu tới người nhận và loại thông báo; dữ liệu liên hệ được truy xuất có kiểm soát khi cần | Notification service được phân quyền |
+| Internal event | Minimal fields needed by internal listeners responsible for handling it | Within the designed application context/module boundaries |
+| Integration event | Public contract with minimized data and a stable schema | Broker or external systems |
+| Notification event | Reference to recipient and notification type; contact data retrieved with access controls when needed | Authorized notification service |
 
-Không xem ranh giới module là ranh giới bảo mật tuyệt đối. Listener trong cùng ứng dụng vẫn có thể ghi log, lưu dữ liệu hoặc chuyển tiếp event. Nếu một event nội bộ chứa dữ liệu cá nhân, cần giới hạn listener, tránh externalize trực tiếp và kiểm soát mọi nhánh xử lý tiếp theo.
+Do not treat module boundaries as absolute security boundaries. Listeners within the same application can still log, store, or forward events. If an internal event contains personal data, restrict listeners, avoid direct externalization, and govern every downstream processing branch.
 
-Một cách thiết kế là dùng event nội bộ tối giản để báo thay đổi, sau đó tạo integration event riêng cho consumer bên ngoài. Không tái sử dụng một DTO chứa đầy đủ thông tin cá nhân cho mọi loại listener chỉ vì nó đã có sẵn.
+One design pattern is using a minimal internal event to signal changes, then producing a separate integration event for external consumers. Do not reuse a DTO packed with full personal information for every kind of listener merely because it already exists.
 
-## 5. Chọn kỹ thuật ẩn phù hợp
+## 5. Choosing the Appropriate Hiding Technique
 
-Không có một kỹ thuật duy nhất phù hợp cho mọi trường hợp. Hãy chọn theo việc consumer có cần biết giá trị gốc, cần so khớp ổn định hay chỉ cần phân biệt đối tượng.
+No single technique fits every situation. Choose based on whether the consumer needs the original value, needs deterministic matching, or only needs to distinguish entities.
 
-| Kỹ thuật | Consumer nhìn thấy | Phù hợp khi | Giới hạn |
+| Technique | What the Consumer Sees | Suitable When | Limitations |
 | --- | --- | --- | --- |
-| Loại bỏ trường | Không nhận dữ liệu đó | Consumer không cần giá trị | Cách bảo vệ tốt nhất khi trường không có mục đích sử dụng |
-| Tham chiếu giả danh | Mã thay thế như `customerReference` | Cần liên kết các event của cùng một đối tượng trong phạm vi cho phép | Vẫn có thể liên kết về cá nhân nếu tồn tại bảng ánh xạ |
-| Tokenization | Token thay cho giá trị gốc | Một dịch vụ được cấp quyền có thể đổi token về dữ liệu gốc | Cần bảo vệ kho token và giới hạn quyền detokenize |
-| Masking | Một phần giá trị, ví dụ `***@example.com` | Giao diện vận hành cần nhận diện hạn chế | Không phù hợp làm biện pháp bảo vệ payload nếu consumer vẫn có thể cần giá trị gốc |
-| HMAC/pseudonymous digest | Giá trị ổn định không đọc ngược trực tiếp | Cần so khớp cùng một giá trị qua nhiều event mà không phát giá trị gốc | Có thể liên kết các lần xuất hiện; bí mật HMAC phải được bảo vệ |
-| Encryption | Ciphertext có thể giải mã bằng khóa | Một consumer được cấp quyền cần khôi phục giá trị gốc | Người giữ khóa vẫn đọc được; mã hóa không thay thế data minimization |
+| Field removal | Does not receive that data | Consumer does not need the value | Best protection when the field has no purpose |
+| Pseudonymous reference | Substitute code such as `customerReference` | Need to correlate events for the same subject within an allowed scope | Still linkable back to an individual if a mapping table exists |
+| Tokenization | Token replacing the original value | An authorized service can exchange the token for the original data | Requires protecting the token vault and restricting detokenize permissions |
+| Masking | Partial value, e.g., `***@example.com` | Operational UI needs limited recognition | Unsuitable as payload protection if consumers might still need the original value |
+| HMAC/pseudonymous digest | Deterministic value not directly reversible | Need to match the same value across events without publishing the original | Enables correlation across occurrences; HMAC secret must be protected |
+| Encryption | Ciphertext decryptable with a key | An authorized consumer must recover the original value | Key holders can still read it; encryption does not replace data minimization |
 
-Ưu tiên loại bỏ trường hoặc thay bằng trạng thái/tham chiếu. Chỉ dùng kỹ thuật biến đổi khi có nhu cầu nghiệp vụ cụ thể.
+Prefer removing fields or replacing them with statuses/references. Use transformation techniques only when there is a specific business requirement.
 
-## 6. Tham chiếu giả danh và tokenization
+## 6. Pseudonymous References and Tokenization
 
-Thay vì đưa email hoặc số điện thoại vào event, publisher có thể đưa một tham chiếu ngẫu nhiên được quản lý bởi dịch vụ sở hữu dữ liệu khách hàng. Ví dụ `customerReference` có thể là token chỉ có ý nghĩa trong một tích hợp nhất định.
+Instead of putting an email or phone number into an event, the publisher can provide a random reference managed by the service that owns customer data. For example, `customerReference` can be a token meaningful only within a specific integration.
 
-Một bảng ánh xạ token có thể có dạng:
+A token mapping table might look like:
 
 ```text
 integration_name | customer_reference | customer_id
@@ -138,17 +138,17 @@ shipping         | ship-7Q4M          | 9d...
 analytics        | ana-3P8X           | 9d...
 ```
 
-Token riêng theo từng consumer giúp giảm khả năng hai hệ thống ghép dữ liệu của cùng một người nếu không có quyền phù hợp. Dịch vụ sở hữu dữ liệu giữ bảng ánh xạ và chỉ cho phép detokenize qua API có xác thực, phân quyền và audit.
+Per-consumer tokens reduce the ability of two systems to correlate data about the same person without proper authorization. The data-owning service holds the mapping table and only permits detokenization through an authenticated, authorized, and audited API.
 
-Không đưa bảng ánh xạ vào broker hoặc chia sẻ nó cùng event. Không để consumer có quyền tra cứu token tùy ý nếu nó chỉ cần đếm, phân nhóm hoặc cập nhật projection. Nếu consumer chỉ cần phân biệt event của một khách hàng trong chính hệ thống của nó, có thể cấp một mã tham chiếu riêng thay vì ID nội bộ dùng xuyên toàn tổ chức.
+Do not place the mapping table on the broker or share it alongside events. Do not grant consumers arbitrary token-lookup permissions if they only need to count, group, or update projections. If a consumer only needs to distinguish events for a customer within its own system, issue a dedicated reference rather than an organization-wide internal ID.
 
-Token ngẫu nhiên không tự động làm dữ liệu thành ẩn danh. Khi dịch vụ hoặc người có quyền có thể liên kết token với hồ sơ khách hàng, dữ liệu vẫn có tính giả danh và cần được bảo vệ theo chính sách tương ứng.
+A random token does not automatically render data anonymous. Whenever a service or authorized party can link the token back to a customer profile, the data remains pseudonymous and must be protected under the corresponding policy.
 
-## 7. Hash, HMAC và nguy cơ suy đoán
+## 7. Hashing, HMAC, and Guessing Risks
 
-Không nên dùng `SHA-256(email)` hoặc `SHA-256(phoneNumber)` như một cách ẩn danh mặc định. Email và số điện thoại có không gian giá trị tương đối dễ đoán. Người có bản danh sách ứng viên có thể tính hash hàng loạt rồi so sánh để suy ra giá trị gốc.
+Do not use `SHA-256(email)` or `SHA-256(phoneNumber)` as a default anonymization technique. Emails and phone numbers have relatively predictable value spaces. Someone with a candidate list can compute hashes in bulk and compare them to deduce original values.
 
-Nếu cần tạo mã ổn định để so khớp mà không công bố dữ liệu gốc, có thể cân nhắc HMAC với khóa bí mật:
+If you need a deterministic code for matching without publishing the raw data, consider HMAC with a secret key:
 
 ```java
 byte[] digest = hmacSha256(
@@ -160,42 +160,42 @@ String reference = Base64.getUrlEncoder()
         .encodeToString(digest);
 ```
 
-Đây là pseudocode minh họa; `hmacSha256`, quản lý khóa và chuẩn hóa email cần được triển khai bằng thư viện mật mã phù hợp. Khóa bí mật phải nằm trong secret manager hoặc KMS, không nằm trong source code hay payload.
+This is illustrative pseudocode; `hmacSha256`, key management, and email normalization must be implemented using proper cryptographic libraries. The secret key must reside in a secret manager or KMS, never in source code or payloads.
 
-HMAC vẫn tạo một giá trị ổn định: hai event có cùng email sau chuẩn hóa sẽ có cùng digest trong cùng phạm vi khóa. Vì vậy, nó cho phép liên kết các event. Hãy dùng khóa riêng theo tích hợp hoặc mục đích khi cần giảm khả năng liên kết chéo. Việc xoay khóa cũng cần kế hoạch vì digest mới sẽ khác digest cũ.
+HMAC still produces a deterministic value: two events with the same normalized email will produce the same digest under the same key scope. Thus, it allows event correlation. Use separate keys per integration or purpose when cross-correlation must be reduced. Key rotation also requires planning because new digests will differ from old ones.
 
-Không dùng HMAC thay cho tokenization khi hệ thống cần khôi phục email hoặc số điện thoại. HMAC là hàm một chiều; nếu cần lấy lại dữ liệu gốc, dùng kho token có kiểm soát hoặc mã hóa.
+Do not use HMAC in place of tokenization when the system needs to recover the email or phone number. HMAC is a one-way function; if original data must be retrieved, use a controlled token vault or encryption.
 
-## 8. Masking chỉ là lớp trình bày
+## 8. Masking Is Only a Presentation Layer
 
-Masking thường che một phần giá trị để người vận hành có thể nhận diện hạn chế, ví dụ `n***@example.com` hoặc `******4567`. Cần phân biệt masking trên giao diện với việc giảm dữ liệu trong event.
+Masking typically obscures part of a value so operators have limited recognition, such as `n***@example.com` or `******4567`. Distinguish UI masking from reducing data inside events.
 
-Nếu message chứa email đầy đủ nhưng dashboard chỉ hiển thị email đã che, payload vẫn chứa dữ liệu gốc. Consumer, broker administrator hoặc người có quyền truy cập database publication vẫn có thể đọc email đầy đủ.
+If a message carries the full email while the dashboard displays only the masked email, the payload still contains the original data. Consumers, broker administrators, or anyone with access to the publication database can still read the full email.
 
-Chỉ tạo masked value khi có mục đích vận hành rõ ràng. Nếu không cần dữ liệu liên hệ, bỏ hẳn trường đó. Nếu cần hiển thị một phần, hãy tạo giá trị đã mask trước khi ghi vào log hoặc view và bảo đảm bản gốc không bị đưa vào metadata khác.
+Generate masked values only when there is a clear operational purpose. If contact data is not needed, drop the field entirely. If partial display is needed, generate the masked value before writing to logs or views and ensure the original is not placed into other metadata.
 
-Không dùng chuỗi masking như `***` làm khóa định danh hoặc để thực hiện so khớp. Nhiều giá trị gốc có thể tạo ra cùng một chuỗi đã che.
+Do not use masked strings like `***` as identifier keys or for matching. Many original values can produce the same masked string.
 
-## 9. Mã hóa trường nhạy cảm khi thật sự cần
+## 9. Encrypting Sensitive Fields When Truly Required
 
-Trong một số luồng, consumer được phép xử lý giá trị gốc nhưng chỉ một nhóm dịch vụ cụ thể có quyền giải mã. Có thể dùng mã hóa ở cấp trường hoặc envelope encryption để giới hạn khả năng đọc dữ liệu.
+In some flows, consumers are permitted to handle raw values, yet only a specific set of services should have decryption rights. Field-level encryption or envelope encryption can be used to restrict who can read the data.
 
-Các nguyên tắc cơ bản:
+Core principles:
 
-- Dùng thuật toán mã hóa xác thực hiện đại như AES-GCM hoặc cơ chế được nền tảng KMS cung cấp.
-- Dùng nonce/IV duy nhất theo yêu cầu của thuật toán; không tự tái sử dụng nonce với cùng khóa.
-- Lưu ciphertext cùng metadata cần thiết như key ID và phiên bản định dạng, không lưu khóa bí mật trong event.
-- Quản lý khóa trong KMS/secret manager, phân quyền giải mã riêng và audit thao tác sử dụng khóa.
-- Có kế hoạch xoay khóa, thu hồi khóa và xử lý payload cũ.
-- Tránh giải mã ở những consumer chỉ cần tham chiếu hoặc trạng thái.
+- Use modern authenticated encryption algorithms such as AES-GCM or mechanisms provided by a KMS platform.
+- Use a unique nonce/IV as required by the algorithm; never reuse a nonce with the same key.
+- Store ciphertext alongside necessary metadata such as key ID and format version, never the secret key in the event.
+- Manage keys in a KMS/secret manager, separate decryption permissions, and audit key usage operations.
+- Plan for key rotation, revocation, and handling legacy payloads.
+- Avoid decrypting in consumers that only need references or statuses.
 
-Mã hóa không làm payload nhỏ đi và không xóa dữ liệu cá nhân khỏi hệ thống. Ciphertext vẫn có thể được xem là dữ liệu cần bảo vệ, đặc biệt khi tổ chức còn giữ khóa giải mã. Khi mọi consumer đều được cấp cùng một khóa, lợi ích phân quyền ở cấp trường bị giảm đáng kể.
+Encryption does not shrink payloads and does not remove personal data from the system. Ciphertext may still be considered data requiring protection, especially while the organization retains the decryption key. If every consumer is granted the same key, the benefit of field-level authorization diminishes significantly.
 
-Không tự thiết kế thuật toán mật mã hoặc dùng Base64 như mã hóa. Nếu cần bảo vệ payload ở tầng broker, kết hợp TLS cho đường truyền và encryption-at-rest theo khả năng của broker; nếu cần giới hạn consumer đọc một trường cụ thể, cân nhắc mã hóa trường với khóa được quản lý riêng.
+Do not invent cryptographic algorithms or treat Base64 as encryption. If payloads need protection at the broker layer, combine TLS in transit with encryption-at-rest as supported by the broker; if specific fields must be restricted to certain consumers, consider field-level encryption with separately managed keys.
 
-## 10. Thiết kế integration event không chứa PII
+## 10. Designing Integration Events Without PII
 
-Một integration event có thể dùng định danh tham chiếu, danh sách thuộc tính thay đổi và metadata kỹ thuật không chứa thông tin liên hệ trực tiếp.
+An integration event can use reference identifiers, a list of changed attributes, and technical metadata without direct contact information.
 
 ```java
 import java.time.Instant;
@@ -220,9 +220,9 @@ enum CustomerAttribute {
 }
 ```
 
-Event này thông báo rằng một số thuộc tính đã thay đổi, không chứa giá trị email hoặc số điện thoại mới. `customerReference` được cấp cho tích hợp tương ứng. `eventId` giúp nhận diện lần phát event; `schemaVersion` giúp consumer quản lý thay đổi hợp đồng.
+This event notifies that certain attributes changed without carrying the new email or phone number value. `customerReference` is issued for the corresponding integration. `eventId` identifies the event publication; `schemaVersion` helps consumers manage contract evolution.
 
-Publisher phát event trong transaction nghiệp vụ:
+The publisher emits the event within the business transaction:
 
 ```java
 @Transactional
@@ -239,25 +239,25 @@ public void updateContact(UUID customerId, ContactChange change) {
 }
 ```
 
-Các service `customerProfile`, `customerReferences` và `events` được lược giản để tập trung vào hợp đồng event. Trong triển khai thật, chỉ tạo tham chiếu cho consumer có nhu cầu; không cấp một token dùng chung cho mọi hệ thống nếu điều đó tạo khả năng liên kết chéo ngoài mục đích.
+The `customerProfile`, `customerReferences`, and `events` services are simplified to focus on the event contract. In real implementations, create references only for consumers that need them; do not issue a single shared token across all systems if doing so enables unintended cross-system correlation.
 
-Consumer phân tích có thể cập nhật projection bằng `customerReference` và `changedAttributes`. Nếu một dịch vụ thông báo cần email mới, nó gọi API hồ sơ khách hàng bằng danh tính dịch vụ đã được cấp quyền và chỉ lấy trường cần dùng. Việc truy xuất đó phải được audit và có thể bị giới hạn theo mục đích.
+The analytics consumer can update its projection using `customerReference` and `changedAttributes`. If a notification service needs the new email, it calls the customer profile API using an authorized service identity and retrieves only the required field. That retrieval must be audited and may be restricted by purpose.
 
-## 11. Không để PII rò rỉ qua metadata và log
+## 11. Preventing PII Leakage via Metadata and Logs
 
-Ngay cả khi JSON body đã được tối giản, thông tin cá nhân vẫn có thể xuất hiện ở nơi khác:
+Even when the JSON body is minimized, personal information can still surface elsewhere:
 
-- Routing key hoặc tên queue được ghép từ email, số điện thoại hay tên khách hàng.
-- Message headers chứa `customer-email`, `phone` hoặc địa chỉ.
-- `correlationId` được tạo từ số điện thoại hoặc customer identifier có thể tra cứu.
-- Log ghi `event.toString()` và in toàn bộ record.
-- Exception message chứa payload hoặc dữ liệu request.
-- Trace span attribute, baggage hoặc metric label chứa PII.
-- Dashboard, dead-letter viewer và công cụ debug lưu bản sao message.
+- Routing keys or queue names constructed from emails, phone numbers, or customer names.
+- Message headers containing `customer-email`, `phone`, or addresses.
+- `correlationId` derived from phone numbers or lookable customer identifiers.
+- Logs calling `event.toString()` and printing the entire record.
+- Exception messages containing payloads or request data.
+- Trace span attributes, baggage, or metric labels containing PII.
+- Dashboards, dead-letter viewers, and debugging tools storing message copies.
 
-Hãy dùng ID kỹ thuật ngẫu nhiên cho `eventId` và `correlationId`. Routing key nên mô tả loại sự kiện hoặc bounded context, ví dụ `customer.profile-changed`, không chứa dữ liệu của cá nhân. Headers chỉ nên chứa metadata phục vụ định tuyến, version hoặc tracing đã được kiểm soát.
+Use random technical IDs for `eventId` and `correlationId`. Routing keys should describe the event type or bounded context, such as `customer.profile-changed`, rather than containing personal data. Headers should only carry controlled metadata for routing, versioning, or tracing.
 
-Ví dụ log phù hợp:
+Appropriate logging example:
 
 ```java
 log.info(
@@ -268,74 +268,74 @@ log.info(
 );
 ```
 
-Không log email, số điện thoại, địa chỉ hoặc toàn bộ payload. Cần kiểm tra cả log của serializer, message converter và exception handler vì thư viện có thể ghi nội dung message khi deserialize hoặc publish thất bại.
+Do not log emails, phone numbers, addresses, or full payloads. Also inspect logs from serializers, message converters, and exception handlers, since libraries may print message contents when deserialization or publishing fails.
 
-## 12. Event Publication Registry, broker và dead-letter queue
+## 12. Event Publication Registry, Brokers, and Dead-Letter Queues
 
-Khi sử dụng persistent Event Publication Registry, payload event có thể được serialize và lưu trong database để phục hồi publication chưa hoàn tất. Vì vậy, nếu event có dữ liệu cá nhân, registry cũng là một nơi lưu trữ cần được bảo vệ và áp dụng retention.
+When using a persistent Event Publication Registry, event payloads can be serialized and stored in the database to recover incomplete publications. Therefore, if an event contains personal data, the registry is also a storage location that requires protection and retention policies.
 
-Khi externalize qua broker, message có thể tồn tại trong:
+When externalized via a broker, messages may exist in:
 
-- Queue/topic đang chờ consumer.
-- Retry queue hoặc delayed queue.
-- Dead-letter queue khi consumer từ chối hoặc message hết TTL.
-- Broker replication, snapshot và backup.
-- Consumer inbox, outbox hoặc read model.
-- Log và trace của producer/consumer.
+- Queues/topics awaiting consumers.
+- Retry queues or delayed queues.
+- Dead-letter queues when consumers reject messages or TTL expires.
+- Broker replication, snapshots, and backups.
+- Consumer inboxes, outboxes, or read models.
+- Producer/consumer logs and traces.
 
-Không nên cho rằng message đã biến mất khỏi queue chính là dữ liệu đã bị xóa hoàn toàn. Cần xác định chính sách retention cho từng nơi, bao gồm bản sao và backup. Dead-letter queue thường được giữ lâu để điều tra; nếu payload có PII, quyền truy cập DLQ và thời gian lưu phải được kiểm soát chặt.
+Do not assume that once a message leaves the main queue, the data has been completely deleted. Define retention policies for each location, including replicas and backups. Dead-letter queues are often kept longer for investigation; if payloads contain PII, DLQ access rights and retention periods must be tightly controlled.
 
-Event Publication Registry giúp theo dõi việc giao event, không phải kho lưu hồ sơ khách hàng. Chỉ lưu những trường cần thiết để retry listener. Nếu một listener thực sự cần giá trị cá nhân để hoàn tất nghiệp vụ, hãy đánh giá riêng phạm vi truy cập và thời gian giữ publication đó.
+The Event Publication Registry tracks event delivery, not customer profile archives. Store only the fields needed to retry listeners. If a listener genuinely needs personal values to complete business logic, separately evaluate access scope and retention duration for that publication.
 
-## 13. Retention, replay và yêu cầu xóa dữ liệu
+## 13. Retention, Replay, and Data Deletion Requests
 
-Event có thể được lưu lâu hơn hồ sơ gốc do retention của broker, event store hoặc hệ thống audit. Nếu event chứa email hoặc địa chỉ trực tiếp, việc xóa hồ sơ khách hàng ở database chính không tự động xóa các bản sao trong registry, broker, DLQ, log và backup.
+Events may be retained longer than source records due to broker, event store, or audit system retention. If an event directly carries an email or address, deleting the customer profile in the primary database does not automatically purge copies in the registry, broker, DLQ, logs, and backups.
 
-Một thiết kế giảm thiểu dữ liệu giúp xử lý vòng đời tốt hơn:
+A data-minimized design handles lifecycle requirements much better:
 
-1. Event lưu định danh giả danh và thông tin nghiệp vụ tối thiểu.
-2. Hồ sơ chứa dữ liệu liên hệ được giữ trong dịch vụ sở hữu dữ liệu.
-3. Consumer truy xuất dữ liệu gốc qua API có phân quyền khi cần.
-4. Khi dữ liệu gốc hết mục đích lưu giữ hoặc cần xóa theo chính sách, dịch vụ sở hữu xử lý hồ sơ và bảng ánh xạ token.
-5. Các event cũ còn lại không chứa bản sao email/địa chỉ; tuy nhiên tham chiếu giả danh vẫn cần được đánh giá khả năng liên kết.
+1. Events store pseudonymous identifiers and minimal business details.
+2. Profiles holding contact details remain in the data-owning service.
+3. Consumers fetch raw data via authorized APIs when needed.
+4. When source data reaches end of retention or must be deleted under policy, the owning service handles the profile and token mapping table.
+5. Remaining historical events contain no copies of email/address; however, pseudonymous references still need linkability evaluation.
 
-Nếu payload phải chứa dữ liệu cá nhân, cần có quy trình xóa hoặc làm mất khả năng giải mã ở mọi nơi được áp dụng, theo chính sách retention và khả năng kỹ thuật của từng hệ thống. Crypto-shredding có thể được cân nhắc khi dữ liệu được mã hóa bằng khóa riêng có thể thu hồi, nhưng cần đánh giá backup, bản sao khóa và metadata còn lại. Không thể khẳng định dữ liệu đã ẩn danh chỉ vì đã xóa một bảng ánh xạ nếu vẫn còn cách liên kết khác.
+If payloads must contain personal data, establish procedures to delete or render it unrecoverable across all applicable locations according to retention policies and each system's technical capabilities. Crypto-shredding can be considered when data is encrypted with revocable dedicated keys, but backups, key copies, and remaining metadata must be assessed. You cannot claim data is anonymous solely because one mapping table was deleted if other linkage paths remain.
 
-Với event sourcing hoặc hệ thống yêu cầu lịch sử bất biến, hãy tách dữ liệu nhận diện khỏi event bất biến ngay từ đầu. Event lưu ID tham chiếu và sự kiện nghiệp vụ; hồ sơ cá nhân được quản lý trong một kho riêng có thể cập nhật hoặc xóa theo chính sách. Các yêu cầu pháp lý cụ thể phụ thuộc khu vực và loại dữ liệu, vì vậy cần phối hợp với bộ phận phụ trách quyền riêng tư/pháp chế để xác định retention và xử lý yêu cầu xóa.
+For event sourcing or systems requiring immutable histories, separate identifying data from immutable events from the start. Events store reference IDs and business facts; personal profiles are managed in a separate store that can be updated or deleted per policy. Specific legal requirements depend on jurisdiction and data categories, so coordinate with privacy/legal teams to establish retention and deletion handling.
 
-## 14. Quyền truy cập theo nguyên tắc tối thiểu
+## 14. Least-Privilege Access Control
 
-Ẩn dữ liệu trong payload cần đi cùng kiểm soát ai có thể đọc và xử lý message.
+Hiding data in payloads must go hand-in-hand with controlling who can read and process messages.
 
-- Tạo tài khoản broker riêng cho producer và từng nhóm consumer.
-- Chỉ cấp quyền publish vào exchange/topic cần thiết.
-- Chỉ cấp quyền consume từ queue/topic mà service cần.
-- Phân tách quyền đọc DLQ, backup và message browser khỏi quyền chạy consumer thông thường.
-- Dùng TLS cho kết nối và xác thực service identity.
-- Bảo vệ database của Event Publication Registry và bảng token mapping.
-- Audit thao tác đọc dữ liệu gốc, detokenize và giải mã.
-- Không chia sẻ credential giữa các môi trường hoặc nhiều ứng dụng không liên quan.
+- Create dedicated broker accounts for producers and each consumer group.
+- Grant publish permissions only to necessary exchanges/topics.
+- Grant consume permissions only from queues/topics the service needs.
+- Separate DLQ, backup, and message browser read permissions from normal consumer execution permissions.
+- Use TLS for connections and authenticate service identities.
+- Protect the Event Publication Registry database and token mapping tables.
+- Audit raw data reads, detokenization, and decryption operations.
+- Do not share credentials across environments or unrelated applications.
 
-Nếu một consumer chỉ cần biết `customerReference` và thuộc tính đã thay đổi, nó không cần quyền truy cập API trả về toàn bộ hồ sơ khách hàng. Hãy thiết kế API hẹp theo mục đích, ví dụ chỉ trả về ngôn ngữ thông báo hoặc địa chỉ giao hàng đang có hiệu lực cho một đơn hàng cụ thể.
+If a consumer only needs `customerReference` and changed attributes, it does not need access to an API returning the entire customer profile. Design narrow, purpose-built APIs—for instance, returning only notification language or the active shipping address for a specific order.
 
-## 15. Kiểm thử hợp đồng không chứa thông tin cá nhân
+## 15. Testing Contracts for Absence of Personal Information
 
-Kiểm thử bảo mật cần xác nhận dữ liệu không xuất hiện trong payload, metadata và log ngoài dự kiến. Có thể xây dựng kiểm thử ở nhiều lớp:
+Security testing must verify that data does not appear unexpectedly in payloads, metadata, and logs. Tests can be structured across multiple layers:
 
-| Kiểm thử | Điều cần xác nhận |
+| Test | What to Verify |
 | --- | --- |
-| Contract test | Integration event chỉ có trường đã được phê duyệt |
-| Serialization test | JSON/byte payload không chứa email, phone, address hoặc trường bị cấm |
-| Mapping test | Publisher không sao chép toàn bộ entity/DTO cá nhân sang event |
-| Header/routing test | Routing key và header không chứa dữ liệu nhận diện |
-| Logging test | Log và exception không in payload hoặc giá trị cá nhân |
-| Authorization test | Consumer chỉ có quyền đọc destination và API cần thiết |
-| Registry/broker test | Payload được lưu trong registry, queue và DLQ tuân thủ chính sách dữ liệu |
-| Retention test | Publication/message hết hạn được dọn theo cấu hình đã xác định |
-| Replay test | Event cũ có thể được xử lý mà không cần khôi phục PII đã loại bỏ |
-| Token test | Consumer không có quyền không thể tra ngược token về hồ sơ gốc |
+| Contract test | Integration events contain only approved fields |
+| Serialization test | JSON/byte payloads contain no email, phone, address, or prohibited fields |
+| Mapping test | Publishers do not copy entire personal entities/DTOs into events |
+| Header/routing test | Routing keys and headers contain no identifying data |
+| Logging test | Logs and exceptions do not print payloads or personal values |
+| Authorization test | Consumers only have permissions for required destinations and APIs |
+| Registry/broker test | Payloads persisted in the registry, queues, and DLQs comply with data policies |
+| Retention test | Expired publications/messages are cleaned up per configuration |
+| Replay test | Older events can be processed without restoring removed PII |
+| Token test | Unauthorized consumers cannot reverse tokens to original profiles |
 
-Một contract test có thể serialize event rồi kiểm tra các trường nhạy cảm không xuất hiện:
+A contract test can serialize an event and assert that sensitive fields do not appear:
 
 ```java
 @Test
@@ -357,37 +357,37 @@ void integrationEventDoesNotExposeContactDetails() throws Exception {
 }
 ```
 
-Đây là ví dụ minh họa. Kiểm thử thực tế nên dùng danh sách trường cấm theo phân loại dữ liệu và kiểm tra schema đã công bố. Việc kiểm tra một vài chuỗi không chứng minh payload hoàn toàn không có dữ liệu cá nhân; cần review hợp đồng và mapping cùng với kiểm thử tự động.
+This is an illustrative example. Real tests should check against a forbidden-field list derived from data classification and validate published schemas. Checking a few strings does not prove a payload is completely free of personal data; combine contract and mapping reviews with automated tests.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gửi toàn bộ entity khách hàng trong event | Mọi listener và broker có thể nhận nhiều dữ liệu hơn cần thiết | Tạo integration DTO tối giản |
-| Chỉ mask trên dashboard | Payload gốc vẫn tồn tại trong registry, broker và log | Loại bỏ hoặc biến đổi dữ liệu trước serialization |
-| Dùng SHA-256(email) làm mã ẩn danh | Có thể bị dò bằng danh sách email phổ biến | Dùng token ngẫu nhiên hoặc HMAC với khóa được bảo vệ khi cần so khớp |
-| Dùng chung customer ID cho mọi đối tác | Tạo khả năng liên kết dữ liệu chéo hệ thống | Cấp token riêng theo integration hoặc purpose |
-| Cho mọi consumer truy cập API hồ sơ | Mở rộng quyền đọc PII ngoài nhu cầu | API hẹp và authorization theo mục đích |
-| Đặt email trong routing key/header | Lộ dữ liệu qua broker management và log | Dùng routing key theo loại event, metadata kỹ thuật |
-| Ghi `event.toString()` vào log | Record có thể in toàn bộ trường cá nhân | Log allowlist các trường an toàn |
-| Chỉ bảo vệ database gốc | PII còn trong registry, DLQ, backup và trace | Lập bản đồ mọi bản sao và retention |
-| Mã hóa nhưng phát khóa cho mọi consumer | Mọi consumer vẫn có thể đọc dữ liệu gốc | Phân quyền khóa và chỉ giải mã tại service cần thiết |
-| Xem token là dữ liệu ẩn danh | Token vẫn có thể liên kết về cá nhân | Phân loại là dữ liệu giả danh và bảo vệ tương ứng |
-| Xóa hồ sơ nhưng giữ event chứa PII vô thời hạn | Bản sao cá nhân còn trong lịch sử event | Tách hồ sơ khỏi event và có quy trình retention/xóa |
+| Sending the full customer entity in an event | All listeners and brokers can receive more data than necessary | Create minimal integration DTOs |
+| Masking only on the dashboard | Original payload remains in the registry, broker, and logs | Remove or transform data before serialization |
+| Using SHA-256(email) as an anonymous code | Can be brute-forced using common email lists | Use random tokens or HMAC with a protected key when matching is needed |
+| Sharing one customer ID across all partners | Enables cross-system data linkage | Issue per-integration or per-purpose tokens |
+| Letting every consumer access the profile API | Expands PII read access beyond necessity | Narrow APIs and purpose-based authorization |
+| Putting emails in routing keys/headers | Exposes data via broker management UIs and logs | Use event-type routing keys and technical metadata |
+| Writing `event.toString()` to logs | Records can print all personal fields | Log an allowlist of safe fields |
+| Protecting only the source database | PII remains in the registry, DLQs, backups, and traces | Map all copies and enforce retention |
+| Encrypting while distributing keys to all consumers | Every consumer can still read the original data | Scope key permissions and decrypt only in required services |
+| Treating tokens as anonymous data | Tokens can still be linked back to individuals | Classify as pseudonymous data and protect accordingly |
+| Deleting profiles while keeping PII events indefinitely | Personal copies remain in event history | Separate profiles from events and establish retention/deletion workflows |
 
-## 17. Quy trình áp dụng trong một module
+## 17. Module Implementation Workflow
 
-Khi thiết kế event có khả năng chứa thông tin cá nhân, hãy thực hiện theo thứ tự:
+When designing events that may involve personal information, follow this order:
 
-1. Liệt kê trường dữ liệu và phân loại dữ liệu cá nhân, dữ liệu nhạy cảm, định danh có thể liên kết.
-2. Xác định mục đích, consumer và trường thật sự cần cho từng consumer.
-3. Loại bỏ trường không cần; ưu tiên trạng thái, nhóm thuộc tính hoặc tham chiếu thay cho giá trị gốc.
-4. Tách event nội bộ khỏi integration event nếu hai nhóm consumer cần dữ liệu khác nhau.
-5. Nếu cần liên kết đối tượng, cấp token/tham chiếu theo phạm vi tích hợp và bảo vệ bảng ánh xạ.
-6. Chỉ dùng masking, HMAC hoặc encryption khi có yêu cầu cụ thể và hiểu rõ giới hạn.
-7. Kiểm tra payload, serializer, headers, routing key, log, trace và exception trước khi externalize.
-8. Bảo vệ Event Publication Registry, broker, queue, DLQ, backup và API truy xuất dữ liệu gốc.
-9. Xác định retention, replay và quy trình xử lý yêu cầu xóa dữ liệu ở mọi bản sao.
-10. Viết contract test, serialization test, logging test và authorization test cho luồng event.
+1. List data fields and classify personal data, sensitive data, and linkable identifiers.
+2. Identify the purpose, consumers, and fields genuinely required by each consumer.
+3. Remove unneeded fields; prefer statuses, attribute groups, or references over raw values.
+4. Separate internal events from integration events if the two consumer groups need different data.
+5. If object correlation is needed, issue integration-scoped tokens/references and protect the mapping table.
+6. Use masking, HMAC, or encryption only when specifically required and with full awareness of their limitations.
+7. Inspect payloads, serializers, headers, routing keys, logs, traces, and exceptions before externalizing.
+8. Protect the Event Publication Registry, brokers, queues, DLQs, backups, and APIs serving original data.
+9. Define retention, replay, and deletion-request workflows across all copies.
+10. Write contract tests, serialization tests, logging tests, and authorization tests for the event flow.
 
-Ẩn thông tin cá nhân trong application event hiệu quả nhất khi dữ liệu không cần thiết chưa từng được đưa vào payload. Khi event chỉ chứa thông tin nghiệp vụ tối thiểu, tham chiếu giả danh được kiểm soát và consumer truy xuất dữ liệu gốc qua API có phân quyền khi thật sự cần, Spring Modulith có thể duy trì giao tiếp bất đồng bộ mà giảm đáng kể nguy cơ lan truyền dữ liệu cá nhân qua listener, publication registry, broker và hệ thống downstream.
+Hiding personal information in application events works best when unnecessary data is never placed into the payload in the first place. When events carry only minimal business information, controlled pseudonymous references, and consumers fetch original data via authorized APIs when truly necessary, Spring Modulith can maintain asynchronous communication while significantly reducing the risk of personal data spreading across listeners, the publication registry, brokers, and downstream systems.

@@ -1,37 +1,37 @@
-# Chọn starter và môđun terminal theo nhu cầu thực tế
+# Choosing Starters and Terminal Modules Based on Real Needs
 
-Spring Shell cung cấp các môđun và starter để xây dựng ứng dụng dòng lệnh theo mô hình Spring. Starter giúp thêm nhanh những thành phần thường dùng; các môđun riêng cho phép chọn cách tích hợp Spring Boot, cách đọc lệnh từ terminal và các tính năng tương tác. Chọn đúng dependency ngay từ đầu giúp ứng dụng có đủ chức năng cần thiết mà không kéo theo các thư viện native hoặc thành phần terminal không dùng đến.
+Spring Shell provides modules and starters to build command-line applications following the Spring model. Starters help you quickly add commonly used components; individual modules let you choose how to integrate Spring Boot, how to read commands from the terminal, and which interactive features to include. Selecting the right dependencies from the start gives the application everything it needs without pulling in unused native libraries or terminal components.
 
-Một ứng dụng CLI có thể chỉ cần nhận một lệnh, xử lý dữ liệu rồi trả mã thoát để script gọi tiếp. Ứng dụng khác cần prompt tương tác, lịch sử lệnh, tự hoàn thành khi nhấn Tab, màu sắc, bảng và giao diện terminal. Hai trường hợp này có yêu cầu runtime khác nhau. Vì vậy, khi chọn starter, trước hết hãy xác định ứng dụng chạy trong môi trường nào và người dùng tương tác với nó ra sao.
+A CLI application might only need to accept a single command, process data, and return an exit code for a calling script. Another application might require an interactive prompt, command history, Tab auto-completion, colors, tables, and a terminal UI. These two scenarios have different runtime requirements. Therefore, when choosing a starter, first determine what environment the application runs in and how users interact with it.
 
-## 1. Phân biệt starter, môđun và terminal provider
+## 1. Distinguishing Starters, Modules, and Terminal Providers
 
-Ba khái niệm này liên quan với nhau nhưng giải quyết các vấn đề khác nhau:
+These three concepts are related, yet they solve different problems:
 
-- **Starter** là dependency tập hợp các môđun và cấu hình thường dùng để bắt đầu nhanh một kiểu ứng dụng. Trong dự án Spring Boot, starter còn đưa vào phần tích hợp tự động.
-- **Môđun** chứa một nhóm API hoặc chức năng cụ thể. Có thể thêm trực tiếp môđun khi cần tự cấu hình hoặc không dùng Spring Boot.
-- **Terminal provider** là phần triển khai mà JLine sử dụng để giao tiếp với terminal của hệ điều hành. Provider ảnh hưởng đến cách truy cập terminal và thư viện native cần có ở runtime.
+- **Starter** is a dependency that aggregates commonly used modules and configurations to quickly start a specific type of application. In a Spring Boot project, a starter also brings in auto-configuration integration.
+- **Module** contains a specific group of APIs or functionality. You can add modules directly when you need custom configuration or are not using Spring Boot.
+- **Terminal provider** is the implementation JLine uses to communicate with the operating system terminal. The provider affects how the terminal is accessed and which native libraries are required at runtime.
 
-Starter không phải là một loại terminal. Ví dụ, `spring-shell-starter-jansi` vừa đưa vào starter Spring Shell cơ bản, vừa bổ sung tích hợp JLine và provider Jansi. Khi chọn dependency, hãy xem cả chức năng mà starter cung cấp lẫn những thư viện nó kéo theo.
+A starter is not a type of terminal. For example, `spring-shell-starter-jansi` both pulls in the basic Spring Shell starter and adds JLine integration along with the Jansi provider. When selecting dependencies, examine both the functionality a starter provides and the libraries it brings in.
 
-## 2. Các starter Spring Shell
+## 2. Spring Shell Starters
 
-Reference Documentation của Spring Shell liệt kê các starter sau:
+The Spring Shell Reference Documentation lists the following starters:
 
-| Artifact | Vai trò | Khi nên chọn |
+| Artifact | Role | When to Choose |
 |---|---|---|
-| `spring-shell-starter` | Các môđun Spring Shell cơ bản | Ứng dụng Spring Boot cần command và shell cơ bản, dùng console chuẩn của JDK |
-| `spring-shell-starter-jansi` | Starter cơ bản cùng JLine Jansi provider | Cần shell dựa trên JLine và provider Jansi |
-| `spring-shell-starter-jni` | Starter cơ bản cùng JLine JNI provider | Môi trường triển khai đã chọn provider JNI và đáp ứng yêu cầu native của nó |
-| `spring-shell-starter-jna` | Starter cơ bản cùng JLine JNA provider | Môi trường triển khai đã chọn provider JNA |
-| `spring-shell-starter-ffm` | Starter cơ bản cùng JLine FFM provider | Muốn dùng Foreign Function and Memory API và có JDK 22 trở lên |
-| `spring-shell-starter-test` | Hỗ trợ kiểm thử ứng dụng Spring Shell | Dùng trong phạm vi test để kiểm thử command và tương tác shell |
+| `spring-shell-starter` | Core Spring Shell modules | Spring Boot application needing basic commands and shell using the standard JDK console |
+| `spring-shell-starter-jansi` | Basic starter with JLine Jansi provider | Need a JLine-based shell and the Jansi provider |
+| `spring-shell-starter-jni` | Basic starter with JLine JNI provider | Deployment environment has chosen the JNI provider and meets its native requirements |
+| `spring-shell-starter-jna` | Basic starter with JLine JNA provider | Deployment environment has chosen the JNA provider |
+| `spring-shell-starter-ffm` | Basic starter with JLine FFM provider | Want to use the Foreign Function and Memory API and have JDK 22 or later |
+| `spring-shell-starter-test` | Testing support for Spring Shell applications | Used in test scope to test commands and shell interactions |
 
-Các starter Spring Shell tích hợp `spring-boot-starter`; khi đã dùng một starter Spring Shell thì không cần khai báo thêm `spring-boot-starter` chỉ để có nền tảng Spring Boot cơ bản. Hãy kiểm tra dependency tree để biết starter đang đưa vào những artifact nào.
+Spring Shell starters include `spring-boot-starter`; once you use a Spring Shell starter, you do not need to declare `spring-boot-starter` separately just for the core Spring Boot foundation. Inspect the dependency tree to see which artifacts a starter brings in.
 
-### Starter cơ bản
+### Basic Starter
 
-Với một ứng dụng Spring Boot chỉ cần nhận command và xử lý nghiệp vụ, có thể bắt đầu bằng `spring-shell-starter`:
+For a Spring Boot application that only needs to receive commands and execute business logic, you can start with `spring-shell-starter`:
 
 ```xml
 <dependency>
@@ -40,13 +40,13 @@ Với một ứng dụng Spring Boot chỉ cần nhận command và xử lý ngh
 </dependency>
 ```
 
-Trong Spring Shell 4, môđun core không còn phụ thuộc Spring Boot hoặc JLine. Core cung cấp API và runtime của Spring Shell; `spring-shell-core-autoconfigure` đảm nhiệm tích hợp tự động với Spring Boot. Starter cơ bản đưa các phần cần thiết cho ứng dụng Boot vào classpath.
+In Spring Shell 4, the core module no longer depends on Spring Boot or JLine. Core provides the Spring Shell API and runtime; `spring-shell-core-autoconfigure` handles auto-configuration with Spring Boot. The basic starter places the components needed for a Boot application on the classpath.
 
-Nếu shell chỉ cần nhập lệnh, nhận kết quả văn bản và không cần lịch sử lệnh, completion hay định dạng rich text, console chuẩn của JDK có thể đã đủ. Cách này cũng giảm số dependency liên quan đến terminal native.
+If the shell only needs to read commands, output text, and does not need command history, completion, or rich text formatting, the standard JDK console may be sufficient. This approach also reduces the number of dependencies related to native terminals.
 
-### Starter có JLine
+### Starters with JLine
 
-Khi ứng dụng cần trải nghiệm tương tác phong phú hơn, hãy chọn một starter gắn với provider JLine, ví dụ:
+When an application needs a richer interactive experience, choose a starter paired with a JLine provider, for example:
 
 ```xml
 <dependency>
@@ -55,13 +55,13 @@ Khi ứng dụng cần trải nghiệm tương tác phong phú hơn, hãy chọn
 </dependency>
 ```
 
-Các starter `jansi`, `jni`, `jna` và `ffm` bổ sung provider tương ứng cho JLine. Chọn một provider phù hợp với JDK, hệ điều hành và cách đóng gói ứng dụng. Không thêm nhiều starter provider cùng lúc nếu không có chủ đích rõ ràng; JLine phát hiện các provider có trên classpath và chọn cách triển khai terminal để sử dụng.
+The `jansi`, `jni`, `jna`, and `ffm` starters add their respective providers for JLine. Choose one provider suited to your JDK, operating system, and application packaging method. Do not add multiple provider starters simultaneously without an explicit reason; JLine detects providers on the classpath and selects the terminal implementation to use.
 
-JLine hữu ích khi CLI cần lịch sử lệnh, tự hoàn thành, điều khiển con trỏ, màu sắc, hiển thị bảng hoặc các thành phần terminal tương tác. Nếu cần giao diện terminal nâng cao, hãy kiểm tra cả môđun `spring-shell-jline` và các API TUI mà phiên bản Spring Shell đang dùng cung cấp.
+JLine is useful when the CLI needs command history, auto-completion, cursor control, colors, table rendering, or interactive terminal components. If you need an advanced terminal UI, also check the `spring-shell-jline` module and the TUI APIs offered by the Spring Shell version you are using.
 
-### Starter kiểm thử
+### Test Starter
 
-Thêm `spring-shell-starter-test` trong phạm vi test để có các thành phần hỗ trợ kiểm thử Spring Shell:
+Add `spring-shell-starter-test` in test scope to get Spring Shell testing utilities:
 
 ```xml
 <dependency>
@@ -71,27 +71,27 @@ Thêm `spring-shell-starter-test` trong phạm vi test để có các thành ph�
 </dependency>
 ```
 
-Dependency này phục vụ kiểm thử, không phải terminal provider cho ứng dụng production. Dùng nó để kiểm tra command, đầu vào, kết quả và các tương tác cần thiết trong test tự động.
+This dependency is for testing, not a terminal provider for production applications. Use it to verify commands, inputs, outputs, and required interactions in automated tests.
 
-## 3. Hiểu các môđun chính
+## 3. Understanding the Core Modules
 
-Khi dùng starter, Maven hoặc Gradle tự kéo các môđun liên quan. Khi không dùng Spring Boot hoặc cần kiểm soát dependency chi tiết, có thể khai báo môđun trực tiếp.
+When using a starter, Maven or Gradle pulls in the related modules automatically. When not using Spring Boot or when fine-grained dependency control is needed, you can declare modules directly.
 
-| Môđun | Trách nhiệm chính | Lưu ý khi chọn |
+| Module | Primary Responsibility | Selection Notes |
 |---|---|---|
-| `spring-shell-core` | API lõi, command model và runtime shell | Không tự mang theo Spring Boot hoặc JLine trong dòng 4 |
-| `spring-shell-core-autoconfigure` | Cấu hình tự động để tích hợp Spring Shell với Spring Boot | Cần cho ứng dụng Boot khi tự ghép môđun thay vì dùng starter |
-| `spring-shell-jline` | Tích hợp JLine, runner dựa trên JLine và các thành phần terminal liên quan | Thêm khi cần trải nghiệm JLine; không cần chỉ vì ứng dụng có command |
-| `spring-shell-test` và các môđun test liên quan | Hỗ trợ kiểm thử command và ứng dụng shell | Chỉ dùng ở test classpath khi có nhu cầu kiểm thử tương ứng |
+| `spring-shell-core` | Core APIs, command model, and shell runtime | Does not automatically bring in Spring Boot or JLine in the 4.x line |
+| `spring-shell-core-autoconfigure` | Auto-configuration to integrate Spring Shell with Spring Boot | Needed for Boot applications assembling modules manually instead of using a starter |
+| `spring-shell-jline` | JLine integration, JLine-based runner, and related terminal components | Add when JLine features are needed; not required just because the app has commands |
+| `spring-shell-test` and related test modules | Support for testing commands and shell applications | Use only on the test classpath when corresponding testing capabilities are needed |
 
-Sơ đồ khái quát cho một ứng dụng Spring Boot:
+High-level diagram for a Spring Boot application:
 
 ```text
-                    Ứng dụng Spring Boot
+                    Spring Boot Application
                              |
                +-------------+-------------+
                |                           |
-      spring-shell-starter       starter JLine provider
+      spring-shell-starter       JLine provider starter
                |                           |
        core-autoconfigure        spring-shell-starter
                |                           |
@@ -100,77 +100,77 @@ Sơ đồ khái quát cho một ứng dụng Spring Boot:
                                  JLine terminal provider
 ```
 
-Sơ đồ mô tả quan hệ chức năng; dependency tree của từng phiên bản mới là căn cứ để xác định chính xác các artifact được resolve.
+The diagram illustrates functional relationships; the dependency tree of each specific version is the authoritative reference for determining the exact resolved artifacts.
 
-### Thay đổi cấu trúc môđun ở Spring Shell 4
+### Module Structure Changes in Spring Shell 4
 
-Khi nâng từ Spring Shell 3 lên 4, không nên sao chép nguyên danh sách môđun cũ. Migration Guide mô tả các thay đổi sau:
+When upgrading from Spring Shell 3 to 4, do not copy the old module list as-is. The Migration Guide describes the following changes:
 
-| Cấu trúc ở dòng 3 | Cấu trúc ở dòng 4 |
+| Structure in 3.x | Structure in 4.x |
 |---|---|
-| `spring-shell-autoconfigure` | Đổi tên thành `spring-shell-core-autoconfigure` |
-| `spring-shell-standard` và `spring-shell-standard-commands` | Đã nhập vào `spring-shell-core` |
-| `spring-shell-table` | Đã nhập vào `spring-shell-jline` |
-| `spring-shell-core` phụ thuộc JLine | Core không còn phụ thuộc JLine; thêm `spring-shell-jline` nếu cần JLine |
+| `spring-shell-autoconfigure` | Renamed to `spring-shell-core-autoconfigure` |
+| `spring-shell-standard` and `spring-shell-standard-commands` | Merged into `spring-shell-core` |
+| `spring-shell-table` | Merged into `spring-shell-jline` |
+| `spring-shell-core` depends on JLine | Core no longer depends on JLine; add `spring-shell-jline` if JLine is needed |
 
-Spring Shell 4 dựa trên Spring Framework 7; hỗ trợ Spring Boot yêu cầu Spring Boot 4 trở lên. Hãy kiểm tra tương thích của Spring Boot, Spring Framework và JDK trước khi nâng cấp. Nếu ứng dụng còn ở Spring Shell 3, hãy dùng tài liệu và BOM của đúng nhánh 3 thay vì áp dụng trực tiếp cấu trúc dependency của dòng 4.
+Spring Shell 4 is based on Spring Framework 7; Spring Boot support requires Spring Boot 4 or higher. Check Spring Boot, Spring Framework, and JDK compatibility before upgrading. If the application is still on Spring Shell 3, follow the documentation and BOM for the 3.x branch instead of directly applying the 4.x dependency structure.
 
-## 4. Chọn terminal runner trước khi chọn provider
+## 4. Choosing a Terminal Runner Before Choosing a Provider
 
-Terminal provider và shell runner là hai lớp khác nhau. Runner quyết định cách Spring Shell đọc và thực thi phiên làm việc; provider là phần JLine dùng để giao tiếp với terminal.
+Terminal providers and shell runners are two separate layers. The runner determines how Spring Shell reads and executes a session; the provider is what JLine uses to communicate with the terminal.
 
-Spring Shell 4 có ba runner chính:
+Spring Shell 4 has three main runners:
 
-| Runner | Cách hoạt động | Trường hợp sử dụng |
+| Runner | How It Works | Use Case |
 |---|---|---|
-| `SystemShellRunner` | Shell tương tác dựa trên `java.io.Console` của JDK | CLI đơn giản, không cần tính năng nâng cao của JLine |
-| `JLineShellRunner` | Shell tương tác dựa trên JLine | Cần history, completion, rich text hoặc UI terminal |
-| `NonInteractiveShellRunner` | Chạy command rồi kết thúc, không mở phiên nhập lệnh tương tác | Script, automation, pipeline và tác vụ chạy theo lịch |
+| `SystemShellRunner` | Interactive shell based on the JDK's `java.io.Console` | Simple CLI without needing advanced JLine features |
+| `JLineShellRunner` | Interactive shell based on JLine | Needs history, completion, rich text, or terminal UI |
+| `NonInteractiveShellRunner` | Runs a command and exits without opening an interactive prompt | Scripts, automation, pipelines, and scheduled jobs |
 
-`SystemShellRunner` có thể chạy mà không cần dependency terminal bổ sung, nhưng không cung cấp các tính năng nâng cao như lịch sử lệnh, tự hoàn thành bằng Tab và rich text formatting. `JLineShellRunner` cần `spring-shell-jline`. Với Spring Boot, starter JLine provider phù hợp có thể cấu hình runner cho ứng dụng. Nếu tự dựng application context hoặc không dùng Boot, bạn cần cấu hình runner tương ứng.
+`SystemShellRunner` can run without additional terminal dependencies, though it does not provide advanced features such as command history, Tab completion, and rich text formatting. `JLineShellRunner` requires `spring-shell-jline`. With Spring Boot, an appropriate JLine provider starter can configure the runner for the application. If building an application context manually or without Boot, you must configure the corresponding runner yourself.
 
-Spring Shell 4 mặc định chạy ở chế độ interactive. Để chuyển sang chế độ không tương tác, có thể đặt:
+Spring Shell 4 runs in interactive mode by default. To switch to non-interactive mode, you can set:
 
 ```properties
 spring.shell.interactive.enabled=false
 ```
 
-Trong chế độ này, ứng dụng thực thi command được truyền vào khi khởi động rồi thoát. Hãy thiết kế command cho script theo nguyên tắc nhận đủ dữ liệu qua argument/option, ghi output có cấu trúc nếu cần và trả exit code phù hợp. Không nên yêu cầu người gọi nhập thêm dữ liệu qua prompt trong một tác vụ tự động.
+In this mode, the application executes the command passed at startup and exits. Design commands for scripts following the principles of receiving all required data via arguments/options, writing structured output if needed, and returning appropriate exit codes. Do not require the caller to enter additional input via prompts in an automated job.
 
-## 5. Chọn JLine terminal provider
+## 5. Choosing a JLine Terminal Provider
 
-JLine có thể dùng mã native để truy cập và hiểu môi trường terminal đang chạy. Các provider truyền thống `jansi`, `jni` và `jna` hướng tới cùng nhóm chức năng terminal; starter của Spring Shell cho phép chọn provider cụ thể.
+JLine can use native code to access and understand the active terminal environment. The traditional `jansi`, `jni`, and `jna` providers target the same group of terminal capabilities; Spring Shell starters let you pick a specific provider.
 
-| Provider | Starter | Điều cần cân nhắc |
+| Provider | Starter | Considerations |
 |---|---|---|
-| Jansi | `spring-shell-starter-jansi` | Một lựa chọn provider JLine được Spring Shell hỗ trợ; xác minh hành vi trên terminal và hệ điều hành mục tiêu |
-| JNI | `spring-shell-starter-jni` | Cần kiểm tra thư viện native và khả năng nạp thư viện trong môi trường triển khai |
-| JNA | `spring-shell-starter-jna` | Cần kiểm tra thư viện native và cách đóng gói trên hệ điều hành mục tiêu |
-| FFM | `spring-shell-starter-ffm` | Yêu cầu JDK 22 trở lên và cấu hình quyền truy cập native |
+| Jansi | `spring-shell-starter-jansi` | A JLine provider option supported by Spring Shell; verify behavior on the target terminal and OS |
+| JNI | `spring-shell-starter-jni` | Need to verify native libraries and library loading in the deployment environment |
+| JNA | `spring-shell-starter-jna` | Need to verify native libraries and packaging behavior on the target OS |
+| FFM | `spring-shell-starter-ffm` | Requires JDK 22 or later and native access configuration |
 
-Không có một provider tối ưu cho mọi hệ điều hành và mọi kiểu đóng gói. Hãy quyết định dựa trên JDK ở production, hệ điều hành đích, cách phân phối artifact, yêu cầu bảo mật của runtime và kết quả thử trên terminal thật. Những thư viện native có thể hoạt động khác nhau giữa máy phát triển và máy triển khai.
+No single provider is optimal for every operating system and packaging model. Decide based on the production JDK, target OS, artifact distribution format, runtime security constraints, and real terminal testing results. Native libraries can behave differently between a developer workstation and a deployment target.
 
-### Lưu ý riêng với FFM
+### Special Note on FFM
 
-Foreign Function and Memory API (FFM) là API của JDK cho phép tương tác với mã native. Spring Shell cung cấp starter `spring-shell-starter-ffm`, nhưng provider này yêu cầu JDK 22 trở lên. Khi chạy, JLine có thể yêu cầu bật native access:
+The Foreign Function and Memory API (FFM) is a JDK API for interacting with native code. Spring Shell provides the `spring-shell-starter-ffm` starter, but this provider requires JDK 22 or higher. At runtime, JLine may require enabling native access:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -jar target/cli-app.jar
 ```
 
-Có thể đặt thuộc tính tương ứng trong manifest của executable JAR:
+You can set the corresponding attribute in the executable JAR's manifest:
 
 ```text
 Enable-Native-Access: ALL-UNNAMED
 ```
 
-Đừng chọn FFM chỉ vì tên gọi mới hơn. Hãy kiểm tra phiên bản JDK trên tất cả máy chạy ứng dụng, chính sách native access, cảnh báo JVM và cách đóng gói. Nếu môi trường vẫn dùng JDK thấp hơn 22, starter FFM không phù hợp.
+Do not pick FFM just because its name sounds newer. Check the JDK version on every machine running the application, native access policies, JVM warnings, and packaging setup. If the environment still runs a JDK older than 22, the FFM starter is unsuitable.
 
-## 6. Ví dụ cấu hình theo nhu cầu
+## 6. Configuration Examples by Requirement
 
-### Ứng dụng Spring Boot với shell cơ bản
+### Spring Boot Application with Basic Shell
 
-Khai báo starter cơ bản khi ứng dụng chỉ cần command và console chuẩn:
+Declare the basic starter when the application only needs commands and standard console:
 
 ```xml
 <dependency>
@@ -179,9 +179,9 @@ Khai báo starter cơ bản khi ứng dụng chỉ cần command và console chu
 </dependency>
 ```
 
-### Ứng dụng tương tác có JLine
+### Interactive Application with JLine
 
-Thay starter cơ bản bằng một starter provider. Ví dụ sau dùng Jansi:
+Replace the basic starter with a provider starter. The following example uses Jansi:
 
 ```xml
 <dependency>
@@ -190,15 +190,15 @@ Thay starter cơ bản bằng một starter provider. Ví dụ sau dùng Jansi:
 </dependency>
 ```
 
-Nếu chuyển sang JNI, JNA hoặc FFM, thay artifact starter bằng provider tương ứng và kiểm tra điều kiện runtime của provider đó. Không khai báo đồng thời cả starter cơ bản lẫn starter provider chỉ để lấy hai bản của cùng dependency; starter provider đã bao gồm starter cơ bản.
+If switching to JNI, JNA, or FFM, replace the starter artifact with the corresponding provider and check that provider's runtime requirements. Do not declare both the basic starter and a provider starter at the same time just to get two entries for the same dependency; the provider starter already includes the basic starter.
 
-### Ứng dụng không dùng Spring Boot
+### Non-Spring Boot Application
 
-Với ứng dụng tự tạo Spring context, có thể khai báo `spring-shell-core` và cấu hình command discovery bằng `@EnableCommand`. Nếu cần runner dựa trên JLine, thêm `spring-shell-jline` cùng provider JLine phù hợp rồi cấu hình `JLineShellRunner`. Cách ghép môđun này đòi hỏi bạn tự chịu trách nhiệm wiring các bean và phiên bản tương thích.
+For an application creating its own Spring context, you can declare `spring-shell-core` and configure command discovery using `@EnableCommand`. If a JLine-based runner is needed, add `spring-shell-jline` along with a suitable JLine provider and configure `JLineShellRunner`. Assembling modules this way requires you to take responsibility for wiring beans and compatible versions.
 
-### Dự án Maven dùng BOM
+### Maven Project Using BOM
 
-Nên quản lý đồng bộ phiên bản các môđun Spring Shell bằng BOM. Ví dụ dưới đây dùng phiên bản `4.0.4` đã phát hành tại thời điểm biên soạn; hãy cập nhật theo bản ổn định và ma trận tương thích mà dự án lựa chọn:
+It is best practice to manage Spring Shell module versions consistently with the BOM. The example below uses version `4.0.4`, which was released at the time of writing; update it to the stable release and compatibility matrix selected by your project:
 
 ```xml
 <properties>
@@ -231,9 +231,9 @@ Nên quản lý đồng bộ phiên bản các môđun Spring Shell bằng BOM. 
 </dependencies>
 ```
 
-Ví dụ này giả định dự án đã quản lý phiên bản Spring Boot tương thích qua parent hoặc BOM của Spring Boot. Các starter Spring Shell đã import `spring-boot-starter`, vì vậy không cần thêm dependency đó lần nữa chỉ để có auto-configuration cơ bản.
+This example assumes the project already manages a compatible Spring Boot version via a parent or Spring Boot BOM. Spring Shell starters already import `spring-boot-starter`, so there is no need to add that dependency again solely for basic auto-configuration.
 
-### Dự án Gradle dùng BOM
+### Gradle Project Using BOM
 
 ```groovy
 dependencies {
@@ -244,105 +244,105 @@ dependencies {
 }
 ```
 
-Nếu dùng Spring Dependency Management plugin hoặc Spring Boot plugin để quản lý BOM, hãy bảo đảm chỉ có một nguồn quản lý phiên bản rõ ràng. Tránh khai báo version riêng cho từng môđun Spring Shell vì có thể tạo ra một classpath gồm các artifact khác phiên bản.
+If using the Spring Dependency Management plugin or Spring Boot plugin to manage BOMs, make sure there is only one clear source of version management. Avoid declaring individual versions on specific Spring Shell modules, as doing so can create a classpath with mismatched artifact versions.
 
-## 7. Kiểm tra dependency đã được chọn
+## 7. Verifying Selected Dependencies
 
-File build thể hiện dependency được yêu cầu; cây dependency cho biết những artifact và phiên bản thực tế có trên classpath. Sau khi thêm starter, kiểm tra cả Spring Shell lẫn JLine.
+The build file shows the requested dependencies; the dependency tree shows the actual artifacts and versions present on the classpath. After adding a starter, inspect both Spring Shell and JLine.
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework.shell,org.jline
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-shell-jline --configuration runtimeClasspath
 ```
 
-Đối chiếu kết quả với nhu cầu:
+Compare the output against your requirements:
 
-- Dùng `spring-shell-starter` và không cần JLine: kiểm tra không có JLine provider bị thêm ngoài dự kiến.
-- Dùng starter `jansi`, `jni`, `jna` hoặc `ffm`: xác nhận `spring-shell-jline` và provider tương ứng có trong runtime classpath.
-- Dùng `spring-shell-starter-test`: xác nhận dependency test không bị đưa vào artifact production.
-- Dùng nhiều starter: tìm dependency trùng hoặc xung đột và chỉ giữ lựa chọn có chủ đích.
+- Using `spring-shell-starter` without needing JLine: verify that no JLine provider was pulled in unexpectedly.
+- Using `jansi`, `jni`, `jna`, or `ffm` starter: confirm that `spring-shell-jline` and the corresponding provider appear on the runtime classpath.
+- Using `spring-shell-starter-test`: confirm that test dependencies are not packaged into the production artifact.
+- Using multiple starters: locate duplicate or conflicting dependencies and keep only intentional choices.
 
-## 8. Kiểm thử trong môi trường gần production
+## 8. Testing in a Production-Like Environment
 
-Một ứng dụng CLI có thể hoạt động khác khi chạy trong IDE, terminal thật, container hoặc pipeline. Sau khi build thành công, hãy kiểm tra các tình huống sau:
+A CLI application can behave differently when executed in an IDE, a real terminal, a container, or a pipeline. After a successful build, test the following scenarios:
 
-1. **Khởi động tương tác:** chạy JAR trong terminal đích, nhập command, kiểm tra prompt và khả năng thoát.
-2. **Lịch sử và completion:** nếu dùng JLine, chạy nhiều lệnh, nhấn phím mũi tên và Tab để xác minh history/completion.
-3. **Output terminal:** kiểm tra màu sắc, bảng, ký tự Unicode và căn chỉnh cột trong terminal mục tiêu.
-4. **Chế độ script:** tắt interactive mode, truyền command qua tham số khởi động và xác nhận chương trình kết thúc đúng lúc.
-5. **Exit code:** chạy command thành công và command lỗi từ shell script hoặc CI để xác nhận mã thoát mà tiến trình trả về.
-6. **Đóng gói:** kiểm tra JAR hoặc image thực tế có provider và thư viện native cần thiết; không chỉ kiểm tra classpath của IDE.
-7. **Kiểm thử tự động:** dùng `spring-shell-starter-test` để xác minh hành vi command mà không phụ thuộc vào thao tác bàn phím thủ công.
+1. **Interactive startup:** run the JAR in the target terminal, enter commands, and check the prompt and exit behavior.
+2. **History and completion:** if using JLine, run multiple commands, press arrow keys and Tab to verify history and completion.
+3. **Terminal output:** check colors, tables, Unicode characters, and column alignment in the target terminal.
+4. **Script mode:** disable interactive mode, pass a command via startup arguments, and confirm the program exits promptly.
+5. **Exit code:** run a succeeding command and a failing command from a shell script or CI to verify the exit code returned by the process.
+6. **Packaging:** check that the actual JAR or image contains the required provider and native libraries; do not verify only against the IDE classpath.
+7. **Automated testing:** use `spring-shell-starter-test` to verify command behavior without relying on manual keyboard input.
 
-Đặc biệt, nếu dùng provider native, cần thử trên hệ điều hành và kiến trúc CPU mà ứng dụng sẽ được phân phối tới. Kiểm thử thành công trên máy phát triển không đảm bảo thư viện native có thể nạp ở container hoặc máy người dùng cuối.
+In particular, when using a native provider, test on the operating system and CPU architecture to which the application will be distributed. Successful testing on a developer machine does not guarantee native libraries can load in a container or on end-user machines.
 
-## 9. Quy trình lựa chọn nhanh
+## 9. Quick Selection Flow
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Spring Shell] --> B{Có dùng Spring Boot?}
-    B -->|Không| C[Chọn spring-shell-core]
-    C --> D{Cần JLine?}
-    D -->|Không| E[Dùng runner dựa trên JDK Console]
-    D -->|Có| F[Thêm spring-shell-jline và provider]
-    B -->|Có| G{Cần tính năng tương tác nâng cao?}
-    G -->|Không| H[spring-shell-starter]
-    G -->|Có| I{JDK 22 trở lên?}
-    I -->|Có và cần FFM| J[spring-shell-starter-ffm]
-    I -->|Không hoặc không cần FFM| K[Chọn một starter jansi / jni / jna]
-    H --> L[Kiểm tra dependency tree và chạy thử]
+    A[Spring Shell Application] --> B{Using Spring Boot?}
+    B -->|No| C[Choose spring-shell-core]
+    C --> D{Need JLine?}
+    D -->|No| E[Use JDK Console-based runner]
+    D -->|Yes| F[Add spring-shell-jline and provider]
+    B -->|Yes| G{Need advanced interactive features?}
+    G -->|No| H[spring-shell-starter]
+    G -->|Yes| I{JDK 22 or higher?}
+    I -->|Yes and need FFM| J[spring-shell-starter-ffm]
+    I -->|No or FFM not needed| K[Choose one starter: jansi / jni / jna]
+    H --> L[Inspect dependency tree and test run]
     E --> L
     F --> L
     J --> L
     K --> L
-    L --> M[Thêm spring-shell-starter-test trong test nếu cần]
+    L --> M[Add spring-shell-starter-test in test if needed]
 ```
 
-Quy trình này là điểm bắt đầu. Nếu ứng dụng cần chạy cả tương tác lẫn tự động hóa, hãy chọn chế độ tại thời điểm khởi động và thiết kế command để hoạt động đúng trong chế độ tương ứng. Không cần JLine chỉ vì ứng dụng hỗ trợ chạy script.
+This flow is a starting point. If the application must run both interactively and in automation, select the mode at launch time and design commands to work properly in each mode. JLine is not required simply because an application supports script execution.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercise
 
-Bạn cần xây dựng hai ứng dụng dựa trên Spring Shell 4:
+You need to build two applications based on Spring Shell 4:
 
-- **Ứng dụng A:** công cụ nội bộ chạy trong terminal của nhân viên. Người dùng nhập nhiều lệnh, cần lịch sử, completion bằng Tab, màu sắc và bảng kết quả.
-- **Ứng dụng B:** CLI chạy trong CI. Pipeline truyền command và tham số khi khởi động, đọc output, kiểm tra exit code rồi tiếp tục bước kế tiếp. Môi trường CI dùng JDK 17.
+- **Application A:** an internal tool running in employees' terminals. Users enter multiple commands and need history, Tab completion, colors, and result tables.
+- **Application B:** a CLI running in CI. The pipeline passes a command and arguments at startup, reads output, checks the exit code, and proceeds to the next step. The CI environment uses JDK 17.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Chọn starter và môđun cho ứng dụng A. Giải thích vì sao console chuẩn của JDK chưa đáp ứng đầy đủ yêu cầu.
-2. Chọn starter và runner cho ứng dụng B. Xác định cách tắt chế độ interactive và cách truyền command.
-3. Nêu lý do không chọn `spring-shell-starter-ffm` cho ứng dụng B với JDK 17.
-4. Thêm `spring-shell-starter-test` vào test classpath của cả hai ứng dụng và viết một kiểm thử command thành công cùng một kiểm thử command thất bại.
-5. Chạy dependency tree, lưu lại các artifact Spring Shell và JLine đã resolve.
-6. Chạy thử JAR của ứng dụng A trong terminal mục tiêu; chạy ứng dụng B trong một script và xác nhận exit code.
+1. Select the starter and modules for Application A. Explain why the standard JDK console does not fully meet the requirements.
+2. Select the starter and runner for Application B. Specify how to disable interactive mode and how to pass commands.
+3. State why `spring-shell-starter-ffm` is not chosen for Application B on JDK 17.
+4. Add `spring-shell-starter-test` to the test classpath of both applications and write one passing command test and one failing command test.
+5. Run the dependency tree and record the resolved Spring Shell and JLine artifacts.
+6. Test running Application A's JAR in the target terminal; run Application B in a script and verify the exit code.
 
-**Kết quả cần nộp:** bảng quyết định dependency cho hai ứng dụng, file build đã cấu hình, cây dependency, kết quả kiểm thử và giải thích những giới hạn runtime đã cân nhắc.
+**Deliverables:** a dependency decision table for both applications, configured build files, dependency trees, test results, and an explanation of the runtime constraints considered.
 
-## 11. Checklist trước khi đóng gói
+## 11. Pre-Packaging Checklist
 
-- [ ] Đã xác định ứng dụng có dùng Spring Boot hay tự tạo Spring context.
-- [ ] Đã chọn runner theo nhu cầu: console chuẩn, JLine hay non-interactive.
-- [ ] Nếu dùng JLine, đã chọn một provider phù hợp với JDK và hệ điều hành mục tiêu.
-- [ ] Nếu dùng FFM, runtime là JDK 22+ và đã cấu hình native access.
-- [ ] Đã kiểm tra cấu trúc môđun đúng với phiên bản Spring Shell đang dùng.
-- [ ] Các artifact Spring Shell được quản lý phiên bản đồng bộ qua BOM hoặc dependency management.
-- [ ] `spring-shell-starter-test` chỉ nằm trong test classpath.
-- [ ] Dependency tree không có provider hoặc môđun ngoài dự kiến.
-- [ ] Đã thử interactive, script, output, completion và exit code theo yêu cầu sản phẩm.
-- [ ] Đã kiểm tra JAR/container trên môi trường gần production.
+- [ ] Determined whether the application uses Spring Boot or creates its own Spring context.
+- [ ] Selected the runner based on requirements: standard console, JLine, or non-interactive.
+- [ ] If using JLine, selected one provider suited to the target JDK and operating system.
+- [ ] If using FFM, runtime is JDK 22+ and native access is configured.
+- [ ] Verified module structure matches the Spring Shell version in use.
+- [ ] Spring Shell artifacts have versions managed consistently via a BOM or dependency management.
+- [ ] `spring-shell-starter-test` is only on the test classpath.
+- [ ] Dependency tree contains no unexpected providers or modules.
+- [ ] Tested interactive mode, script mode, output, completion, and exit codes per product requirements.
+- [ ] Verified the JAR/container in a production-like environment.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference Documentation — Building](https://docs.spring.io/spring-shell/reference/building.html)
 - [Spring Shell Reference Documentation — Getting Started](https://docs.spring.io/spring-shell/reference/getting-started.html)
 - [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)
 - [Spring Shell Releases](https://github.com/spring-projects/spring-shell/releases)
-- [Spring Shell trên Maven Central](https://central.sonatype.com/namespace/org.springframework.shell)
+- [Spring Shell on Maven Central](https://central.sonatype.com/namespace/org.springframework.shell)

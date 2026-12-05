@@ -1,84 +1,84 @@
-# URI tuyệt đối
+# Absolute URIs
 
-Một **URI tuyệt đối** (*absolute URI*) là URI có scheme xác định cách định danh hoặc truy cập tài nguyên, ví dụ `https://api.example.test/orders/42`. Trong REST API, URI tuyệt đối thường được dùng khi server công bố liên kết hypermedia cần hoạt động độc lập với địa chỉ trang hoặc tài nguyên mà client đang đứng.
+An **absolute URI** is a URI with a scheme that specifies how to identify or access a resource, such as `https://api.example.test/orders/42`. In REST APIs, absolute URIs are commonly used when the server publishes hypermedia links that need to work independently of the address of the page or resource the client is currently on.
 
-Spring HATEOAS có thể tạo liên kết từ mapping của controller hoặc từ một URI được xây dựng rõ ràng. Hiểu cấu trúc URI tuyệt đối giúp ứng dụng tạo link đúng host, scheme, port, path và query; đồng thời tránh các lỗi thường gặp khi chạy sau reverse proxy, gateway hoặc trong nhiều môi trường triển khai.
+Spring HATEOAS can generate links from controller mappings or from an explicitly constructed URI. Understanding absolute URI structure helps an application generate links with the right host, scheme, port, path, and query, while avoiding common mistakes when running behind a reverse proxy, gateway, or across multiple deployment environments.
 
-## 1. URI tuyệt đối là gì?
+## 1. What Is an Absolute URI?
 
-URI (*Uniform Resource Identifier*) là chuỗi định danh một tài nguyên. Theo cú pháp URI, một URI tuyệt đối bắt đầu bằng một scheme và dấu hai chấm. Với HTTP API, dạng thường gặp là:
+A URI (*Uniform Resource Identifier*) is a string that identifies a resource. According to URI syntax, an absolute URI begins with a scheme and a colon. For HTTP APIs, the common form is:
 
 ```text
 https://api.example.test:8443/v1/orders/42?view=summary#details
 ```
 
-URI này có thể được phân tích thành các thành phần:
+This URI can be broken down into components:
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example Value | Role |
 | --- | --- | --- |
-| Scheme | `https` | Chỉ định cơ chế truy cập; API web thường dùng `http` hoặc `https` |
-| Authority | `api.example.test:8443` | Xác định máy chủ và cổng |
-| Host | `api.example.test` | Tên máy chủ đích |
-| Port | `8443` | Cổng kết nối; có thể được lược bỏ khi dùng cổng mặc định |
-| Path | `/v1/orders/42` | Đường dẫn định danh tài nguyên trên máy chủ |
-| Query | `view=summary` | Tham số bổ sung cho việc chọn hoặc lọc representation |
-| Fragment | `details` | Phần định danh vị trí hoặc thành phần ở phía client |
+| Scheme | `https` | Specifies the access mechanism; web APIs commonly use `http` or `https` |
+| Authority | `api.example.test:8443` | Identifies the host and port |
+| Host | `api.example.test` | Target hostname |
+| Port | `8443` | Connection port; can be omitted when using the default port |
+| Path | `/v1/orders/42` | Path identifying the resource on the server |
+| Query | `view=summary` | Additional parameters for selecting or filtering the representation |
+| Fragment | `details` | Client-side location or component identifier |
 
-Trong URI HTTP, authority thường chứa host và có thể có port. Cú pháp tổng quát của URI cho phép nhiều dạng khác nhau; không phải mọi URI tuyệt đối đều là HTTP URL. Ví dụ `mailto:team@example.test` và `urn:isbn:...` cũng là URI tuyệt đối nhưng không có authority theo dạng host và port.
+In an HTTP URI, the authority typically contains the host and optionally a port. General URI syntax allows many different forms; not every absolute URI is an HTTP URL. For example, `mailto:team@example.test` and `urn:isbn:...` are also absolute URIs, even though they do not have a host-and-port authority.
 
-Với REST API, ta thường cần một URI tuyệt đối dạng HTTP(S), có scheme và host hợp lệ để client có thể gửi request đến máy chủ.
+For REST APIs, we usually need an absolute HTTP(S) URI with a valid scheme and host so the client can send requests to the server.
 
-## 2. Phân biệt URI tuyệt đối và URI tương đối
+## 2. Distinguishing Between Absolute URIs and Relative URIs
 
-URI tuyệt đối có scheme, còn URI tương đối được diễn giải dựa trên một URI cơ sở (*base URI*). Ví dụ:
+An absolute URI has a scheme, whereas a relative URI is interpreted relative to a *base URI*. For example:
 
-| Dạng | Ví dụ | Đặc điểm |
+| Form | Example | Characteristics |
 | --- | --- | --- |
-| Tuyệt đối | `https://api.example.test/orders/42` | Có scheme và xác định máy chủ |
-| Tương đối theo path | `/orders/42` | Cần biết origin để xác định địa chỉ đầy đủ |
-| Tương đối theo thư mục | `orders/42` | Phụ thuộc cả path của URI cơ sở |
-| Chỉ query | `?page=2` | Giữ path cơ sở, thay query |
-| Chỉ fragment | `#details` | Tham chiếu phần trong tài nguyên hiện tại |
+| Absolute | `https://api.example.test/orders/42` | Has a scheme and identifies the server |
+| Path-relative (from root) | `/orders/42` | Requires knowing the origin to determine the full address |
+| Directory-relative | `orders/42` | Depends on the path of the base URI as well |
+| Query-only | `?page=2` | Keeps the base path, replaces the query |
+| Fragment-only | `#details` | References a section within the current resource |
 
-Trong response hypermedia, link tuyệt đối hữu ích khi client ở một origin khác, lưu link để sử dụng về sau hoặc cần mở tài nguyên mà không phải tự suy luận host. Link tương đối cũng hợp lệ trong nhiều hợp đồng web và có thể thuận tiện khi ứng dụng chạy qua nhiều domain hoặc prefix. Việc chọn dạng nào cần nhất quán với cách client phân giải URI và cách API được triển khai.
+In hypermedia responses, absolute links are useful when the client is on a different origin, stores links for later use, or needs to open a resource without inferring the host. Relative links are also valid in many web contracts and can be convenient when an application runs across multiple domains or prefixes. Which form to choose should be consistent with how clients resolve URIs and how the API is deployed.
 
-Ví dụ, nếu response có link tương đối `/orders/42`, client cần một URI cơ sở như `https://api.example.test` để tạo địa chỉ đầy đủ. Nếu response có link tuyệt đối `https://api.example.test/orders/42`, host và scheme đã được chỉ rõ.
+For example, if a response contains a relative link `/orders/42`, the client needs a base URI such as `https://api.example.test` to form the full address. If the response contains an absolute link `https://api.example.test/orders/42`, the host and scheme are already explicit.
 
-## 3. URI khác URL như thế nào?
+## 3. How Does a URI Differ from a URL?
 
-URI là khái niệm định danh tổng quát. URL (*Uniform Resource Locator*) là dạng URI cung cấp vị trí hoặc cách truy cập tài nguyên. Trong phát triển web, nhiều người dùng hai từ này thay thế nhau vì URI HTTP thường cũng là URL.
+URI is the general identification concept. A URL (*Uniform Resource Locator*) is a type of URI that provides the location or mechanism to access a resource. In web development, many people use the two terms interchangeably because HTTP URIs are usually also URLs.
 
-Khi làm việc với Spring HATEOAS, `Link` chứa một `href` có giá trị là URI. Giá trị đó có thể là URI tuyệt đối hoặc tương đối. Vì vậy, không nên mặc định mọi link do API trả về đều là URI tuyệt đối; hãy kiểm tra hợp đồng và response thực tế.
+When working with Spring HATEOAS, `Link` holds an `href` whose value is a URI. That value can be either an absolute or relative URI. Therefore, you should not assume that every link returned by an API is an absolute URI; inspect the contract and actual responses.
 
-Một URI tuyệt đối không tự bảo đảm tài nguyên tồn tại hoặc người gọi có quyền truy cập. Nó chỉ cung cấp định danh đầy đủ theo cú pháp URI. Server vẫn phải xử lý xác thực, phân quyền, định tuyến và phản hồi HTTP như bình thường.
+An absolute URI does not by itself guarantee that the resource exists or that the caller has permission to access it. It only provides a complete identifier according to URI syntax. The server must still handle authentication, authorization, routing, and HTTP responses as usual.
 
-## 4. Cấu trúc và cách diễn giải URI HTTP(S)
+## 4. Structure and Interpretation of HTTP(S) URIs
 
-Một URI HTTP(S) thường có dạng:
+An HTTP(S) URI typically has the form:
 
 ```text
 scheme://authority/path?query#fragment
 ```
 
-Trong đó:
+Where:
 
-- `scheme` thường là `http` hoặc `https`.
-- `authority` có thể gồm user information, host và port. Không nên đưa username, password hoặc token vào URI.
-- `path` thường chứa các segment phân cấp, ví dụ `/v1/orders/42`.
-- `query` chứa các cặp tham số, ví dụ `?status=PENDING&page=0`.
-- `fragment` được xử lý phía client và không được gửi trong HTTP request đến server.
+- `scheme` is usually `http` or `https`.
+- `authority` may include user information, host, and port. You should not put usernames, passwords, or tokens in a URI.
+- `path` usually contains hierarchical segments, such as `/v1/orders/42`.
+- `query` contains parameter pairs, such as `?status=PENDING&page=0`.
+- `fragment` is processed on the client side and is not sent in the HTTP request to the server.
 
-Ví dụ:
+Example:
 
 ```text
 https://api.example.test/v1/orders/42?status=PENDING&page=0
 ```
 
-Client kết nối qua HTTPS đến host `api.example.test`, truy cập path `/v1/orders/42` và gửi query gồm `status=PENDING` cùng `page=0`. Fragment nếu có sẽ không tham gia vào request HTTP như path hoặc query.
+The client connects over HTTPS to host `api.example.test`, accesses path `/v1/orders/42`, and sends a query containing `status=PENDING` and `page=0`. Any fragment, if present, is not included in the HTTP request like the path or query.
 
-## 5. Tạo URI tuyệt đối bằng Java
+## 5. Creating Absolute URIs in Java
 
-Java cung cấp `java.net.URI` để biểu diễn, phân tích và kiểm tra URI. Có thể tạo URI từ chuỗi:
+Java provides `java.net.URI` to represent, parse, and validate URIs. A URI can be created from a string:
 
 ```java
 import java.net.URI;
@@ -93,9 +93,9 @@ System.out.println(orderUri.getPath());   // /v1/orders/42
 System.out.println(orderUri.getQuery());  // view=summary
 ```
 
-`isAbsolute()` kiểm tra URI có scheme hay không. Nếu cần xác nhận một địa chỉ HTTP(S) dùng được cho API, chỉ kiểm tra `isAbsolute()` là chưa đủ: cần kiểm tra scheme được chấp nhận và host có giá trị.
+`isAbsolute()` checks whether the URI has a scheme. If you need to verify an HTTP(S) address usable for an API, checking `isAbsolute()` alone is not enough: you must check that the scheme is acceptable and that the host is non-null.
 
-Một hàm kiểm tra đơn giản có thể như sau:
+A simple validation helper might look like this:
 
 ```java
 import java.net.URI;
@@ -117,11 +117,11 @@ static URI requireAbsoluteHttpUri(String value) {
 }
 ```
 
-Hàm này kiểm tra dạng cơ bản của URI API. Ứng dụng thực tế có thể cần thêm chính sách về HTTPS bắt buộc, port, domain được phép hoặc địa chỉ nội bộ. Không nên dùng một phép kiểm tra cú pháp làm cơ chế bảo vệ khỏi SSRF hay truy cập host không đáng tin cậy; các kiểm soát đó cần được thiết kế riêng theo ngữ cảnh sử dụng URI.
+This function checks the basic shape of an API URI. A real-world application may also need policies for mandatory HTTPS, ports, allowed domains, or internal addresses. You should not rely on a syntax check as protection against SSRF or untrusted host access; those controls must be designed specifically for the context in which the URI is used.
 
-## 6. Xây URI có tham số bằng UriComponentsBuilder
+## 6. Building Parameterized URIs with UriComponentsBuilder
 
-Trong Spring, `UriComponentsBuilder` giúp xây dựng URI theo từng thành phần. Cách này an toàn và dễ bảo trì hơn việc nối chuỗi, đặc biệt khi path segment hoặc query parameter chứa ký tự cần encode.
+In Spring, `UriComponentsBuilder` helps build URIs component by component. This approach is safer and more maintainable than string concatenation, especially when path segments or query parameters contain characters that require encoding.
 
 ```java
 import java.net.URI;
@@ -137,26 +137,26 @@ URI uri = UriComponentsBuilder
         .toUri();
 ```
 
-Nếu `orderId` là `42`, URI kết quả có dạng:
+If `orderId` is `42`, the resulting URI is:
 
 ```text
 https://api.example.test/v1/orders/42?view=full
 ```
 
-Các phương thức có vai trò khác nhau:
+Each method has a distinct role:
 
-- `fromUriString(...)` thiết lập URI cơ sở.
-- `pathSegment(...)` thêm từng segment của path; builder xử lý ranh giới segment.
-- `queryParam(...)` thêm tham số query.
-- `encode()` yêu cầu encode các giá trị theo quy tắc URI.
-- `buildAndExpand(...)` thay các biến URI bằng giá trị thực.
-- `toUri()` chuyển kết quả thành `java.net.URI`.
+- `fromUriString(...)` sets the base URI.
+- `pathSegment(...)` adds individual path segments; the builder handles segment boundaries.
+- `queryParam(...)` adds query parameters.
+- `encode()` instructs the builder to encode values according to URI rules.
+- `buildAndExpand(...)` substitutes URI variables with actual values.
+- `toUri()` converts the result into a `java.net.URI`.
 
-Nên encode theo từng thành phần thay vì encode toàn bộ chuỗi URI. Các ký tự như `/`, `?`, `&`, `#` có ý nghĩa cấu trúc; nếu dữ liệu đầu vào chứa chúng, builder cần đặt chúng vào đúng path segment hoặc query value và encode phù hợp.
+You should encode per component rather than encoding the entire URI string. Characters such as `/`, `?`, `&`, and `#` have structural meaning; if input data contains them, the builder needs to place them in the appropriate path segment or query value and encode them properly.
 
-## 7. Công bố URI tuyệt đối trong Spring HATEOAS
+## 7. Publishing Absolute URIs in Spring HATEOAS
 
-Spring HATEOAS dùng `Link` để biểu diễn quan hệ giữa tài nguyên. Có thể tạo link từ một URI đã có:
+Spring HATEOAS uses `Link` to represent relationships between resources. You can create a link from an existing URI:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -171,9 +171,9 @@ EntityModel<OrderRepresentation> model = EntityModel.of(
         self);
 ```
 
-`Link.of(...)` nhận URI dưới dạng chuỗi và `withSelfRel()` gắn relation `self`. Trong ứng dụng thực tế, URI thường được tạo từ mapping controller hoặc `UriComponentsBuilder` thay vì viết cố định như ví dụ.
+`Link.of(...)` accepts a URI string, and `withSelfRel()` attaches the `self` relation. In real applications, URIs are usually generated from controller mappings or `UriComponentsBuilder` rather than hardcoded as in the example.
 
-Với Spring MVC, `WebMvcLinkBuilder` tạo link dựa trên mapping của controller:
+With Spring MVC, `WebMvcLinkBuilder` creates links based on controller mappings:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -189,21 +189,21 @@ EntityModel<OrderRepresentation> toModel(Order order) {
 }
 ```
 
-Khi được gọi trong ngữ cảnh request Spring MVC, `linkTo(methodOn(...))` có thể dùng thông tin request hiện tại để tạo link với scheme, host, port và context path phù hợp. Điều này giúp link phản ánh địa chỉ mà ứng dụng đang được truy cập, bao gồm mapping của controller.
+When invoked within a Spring MVC request context, `linkTo(methodOn(...))` can use the current request information to create a link with the appropriate scheme, host, port, and context path. This ensures links reflect the address through which the application is being accessed, including the controller mapping.
 
-Các link được tạo theo request context cần được kiểm tra khi ứng dụng chạy sau reverse proxy hoặc API gateway. Nếu proxy kết thúc TLS hoặc thay đổi host/prefix bên ngoài, server nội bộ có thể nhìn thấy scheme, host hoặc port khác với địa chỉ công khai. Hãy cấu hình xử lý forwarded headers chỉ từ proxy đáng tin cậy để Spring nhận diện đúng địa chỉ bên ngoài. Nếu không có request context, chẳng hạn tạo link trong tác vụ nền, hãy dùng base URI công khai lấy từ cấu hình ứng dụng.
+Links generated from the request context must be verified when the application runs behind a reverse proxy or API gateway. If the proxy terminates TLS or rewrites the external host/prefix, the internal server may observe a different scheme, host, or port than the public address. Configure forwarded header handling only from trusted proxies so Spring detects the correct external address. When there is no request context—such as generating links in a background job—use a public base URI taken from application configuration.
 
-## 8. URI tuyệt đối và địa chỉ triển khai
+## 8. Absolute URIs and Deployment Addresses
 
-Không nên rải domain cố định như `https://api.example.test` trong nhiều assembler. Dev, staging và production có thể dùng host khác nhau; một API cũng có thể được đặt sau gateway với prefix riêng.
+Do not scatter hardcoded domains like `https://api.example.test` across multiple assemblers. Dev, staging, and production may use different hosts; an API can also sit behind a gateway with its own prefix.
 
-Có thể cấu hình base URI theo môi trường:
+You can configure a base URI per environment:
 
 ```properties
 api.public-base-uri=https://api.example.test
 ```
 
-Sau đó inject giá trị cấu hình vào thành phần tạo link và dùng `UriComponentsBuilder` để tạo URI. Ví dụ:
+Then inject the configured value into the link-building component and use `UriComponentsBuilder` to build the URI. For example:
 
 ```java
 import java.net.URI;
@@ -218,39 +218,39 @@ URI orderUri = UriComponentsBuilder
         .toUri();
 ```
 
-Trong ví dụ, `publicBaseUri` đến từ cấu hình ứng dụng. Việc tách base URI giúp triển khai cùng một mã nguồn ở nhiều môi trường mà không phải sửa assembler. Với link phụ thuộc vào request hiện tại, ưu tiên cơ chế tạo link từ controller mapping và cấu hình forwarded headers phù hợp.
+In this example, `publicBaseUri` comes from application configuration. Separating the base URI lets you deploy the same codebase across multiple environments without modifying assemblers. For links that depend on the current request, prefer building links from controller mappings with appropriate forwarded headers configuration.
 
-Không lấy host từ một header tùy ý do client gửi lên để tạo link tuyệt đối. Nếu ứng dụng tin cậy header `Host` hoặc `Forwarded` mà không giới hạn nguồn gửi, client có thể tác động đến URI server phát ra. Chỉ chấp nhận forwarded headers từ reverse proxy được quản lý và cấu hình đúng chuỗi proxy.
+Do not take the host from an arbitrary client-sent header to build absolute links. If an application trusts the `Host` or `Forwarded` header without restricting the source, a client can manipulate the URIs emitted by the server. Only accept forwarded headers from managed reverse proxies with a properly configured proxy chain.
 
-## 9. URI tuyệt đối và URI template
+## 9. Absolute URIs and URI Templates
 
-URI tuyệt đối là một địa chỉ cụ thể có scheme, ví dụ `https://api.example.test/orders/42`. URI template chứa biến hoặc biểu thức cần được thay thế, ví dụ:
+An absolute URI is a concrete address with a scheme, such as `https://api.example.test/orders/42`. A URI template contains variables or expressions that need to be substituted, for example:
 
 ```text
 https://api.example.test/orders/{id}
 ```
 
-Template giúp mô tả một mẫu địa chỉ có thể tạo ra nhiều URI cụ thể. Khi cần gửi request đến một resource, client phải có giá trị cho biến và mở rộng template theo quy tắc tương ứng. Spring HATEOAS có hỗ trợ link template cho các trường hợp API muốn công bố tham số chưa được xác định, chẳng hạn biểu thức query cho tìm kiếm. Không nên nhầm một template chưa mở rộng với URI tuyệt đối cụ thể đã sẵn sàng để gọi.
+Templates describe an address pattern that can produce many concrete URIs. When sending a request to a resource, the client must supply values for the variables and expand the template according to the corresponding rules. Spring HATEOAS supports template links for cases where an API wants to advertise undetermined parameters, such as query expressions for search. Do not confuse an unexpanded template with a concrete absolute URI ready to be called.
 
-Ví dụ, URI template `https://api.example.test/orders/{id}` sau khi thay `id` bằng `42` trở thành URI tuyệt đối `https://api.example.test/orders/42`.
+For example, after substituting `id` with `42`, the URI template `https://api.example.test/orders/{id}` becomes the absolute URI `https://api.example.test/orders/42`.
 
-## 10. Encoding và chuẩn hóa URI
+## 10. URI Encoding and Normalization
 
-URI chỉ cho phép một tập ký tự nhất định ở dạng trực tiếp. Các ký tự ngoài tập cho phép hoặc ký tự có ý nghĩa cấu trúc trong một thành phần cần được percent-encode. Ví dụ, khoảng trắng trong query value thường được encode thành `%20`; ký tự `&` trong query có ý nghĩa phân tách tham số nên cần được encode nếu nó là một phần của giá trị.
+URIs allow only a specific set of characters in literal form. Characters outside the allowed set or characters with structural meaning in a component must be percent-encoded. For example, a space in a query value is typically encoded as `%20`; `&` in a query acts as a parameter delimiter, so it must be encoded if it is part of a value.
 
-Một số nguyên tắc thực hành:
+Some practical guidelines:
 
-- Dùng `pathSegment(...)` để thêm từng segment thay vì nối dữ liệu vào path bằng chuỗi.
-- Dùng `queryParam(...)` để thêm query parameter và để builder encode giá trị.
-- Không encode toàn bộ URI sau khi đã tạo vì có thể biến dấu phân cách cấu trúc thành dữ liệu.
-- Không tự decode rồi encode nhiều lần; điều đó có thể tạo double encoding như `%252F` thay vì `%2F`.
-- Dùng `URI.normalize()` nếu cần loại bỏ các segment tương đối `.` hoặc `..` theo quy tắc URI, nhưng không xem thao tác này là kiểm tra quyền truy cập.
+- Use `pathSegment(...)` to add individual segments instead of concatenating data into the path with strings.
+- Use `queryParam(...)` to add query parameters and let the builder encode the values.
+- Do not encode an entire URI after it has already been constructed, as that can turn structural delimiters into literal data.
+- Do not manually decode and encode multiple times; this can produce double encoding such as `%252F` instead of `%2F`.
+- Use `URI.normalize()` if you need to remove relative segments like `.` or `..` per URI rules, but do not treat this operation as an access-control check.
 
-Ví dụ, nếu mã đơn hàng có ký tự đặc biệt, hãy truyền nó như một path variable hoặc path segment để builder encode đúng vị trí. Tránh tự ghép `"/orders/" + id` khi `id` có thể chứa ký tự phân cách.
+For example, if an order ID contains special characters, pass it as a path variable or path segment so the builder encodes it in the right place. Avoid assembling `"/orders/" + id` manually when `id` may contain delimiter characters.
 
-## 11. Kiểm thử URI tuyệt đối và link HATEOAS
+## 11. Testing Absolute URIs and HATEOAS Links
 
-Kiểm thử nên xác nhận URI được tạo có scheme và host đúng, path/query được encode đúng, và link được công bố trong response có quan hệ phù hợp. Với Java, có thể kiểm tra trực tiếp `URI`:
+Tests should verify that the generated URI has the right scheme and host, that path/query are properly encoded, and that links published in the response have the appropriate relations. In Java, you can assert directly against `URI`:
 
 ```java
 URI uri = buildOrderUri("42");
@@ -261,7 +261,7 @@ assertThat(uri.getHost()).isEqualTo("api.example.test");
 assertThat(uri.getPath()).isEqualTo("/v1/orders/42");
 ```
 
-Trong kiểm thử controller với `MockMvc`, hãy xác nhận link `self` được serialize đúng:
+In controller tests with `MockMvc`, verify that the `self` link is serialized correctly:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -271,32 +271,32 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value("https://api.example.test/orders/42"));
 ```
 
-Giá trị mong đợi phụ thuộc host, context path và cấu hình test. Nếu ứng dụng tạo link từ request context, hãy thiết lập host/proxy headers trong test theo cách triển khai thực tế. Ngoài ra, nên có kiểm thử khi ứng dụng đặt dưới context path hoặc chạy sau gateway để phát hiện link sai origin hoặc thiếu prefix.
+Expected values depend on host, context path, and test configuration. If the application generates links from the request context, set host/proxy headers in your tests to match real deployment conditions. Additionally, include tests for when the application is mounted under a context path or runs behind a gateway to catch links with the wrong origin or missing prefix.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-**Nghĩ rằng `isAbsolute()` bảo đảm URI là HTTP URL hợp lệ:** URI như `mailto:team@example.test` cũng tuyệt đối. Với REST API, cần kiểm tra scheme HTTP(S) và host theo chính sách.
+**Assuming `isAbsolute()` guarantees a valid HTTP URL:** URIs like `mailto:team@example.test` are also absolute. For REST APIs, verify both the HTTP(S) scheme and the host according to your policy.
 
-**Hard-code host trong assembler:** domain có thể thay đổi giữa môi trường. Hãy dùng request context hoặc base URI từ cấu hình.
+**Hardcoding the host in assemblers:** Domains can differ between environments. Use the request context or a base URI from configuration.
 
-**Tạo link sai khi chạy sau proxy:** server có thể nhìn thấy host nội bộ hoặc scheme HTTP dù bên ngoài là HTTPS. Cấu hình forwarded headers từ proxy đáng tin cậy và kiểm thử URI được sinh ra.
+**Generating wrong links behind a proxy:** The server may see an internal host or HTTP scheme even though the external connection is HTTPS. Configure forwarded headers from trusted proxies and test the generated URIs.
 
-**Nối chuỗi để tạo path và query:** dữ liệu có ký tự đặc biệt có thể làm sai cấu trúc URI. Dùng `UriComponentsBuilder` và encode theo thành phần.
+**Concatenating strings to build paths and queries:** Input containing special characters can corrupt URI structure. Use `UriComponentsBuilder` and encode per component.
 
-**Nhầm fragment với query:** fragment không được gửi trong HTTP request đến server. Dùng query cho tham số API cần server xử lý.
+**Confusing fragments with queries:** Fragments are not sent in HTTP requests to the server. Use queries for API parameters that the server needs to process.
 
-**Nhầm URI template với URI hoàn chỉnh:** template còn biến cần mở rộng trước khi gọi như một địa chỉ cụ thể, trừ khi API cố ý công bố link template để client điền tham số.
+**Confusing a URI template with a complete URI:** Templates still contain variables that must be expanded before calling them as a concrete address, unless the API intentionally publishes a template link for clients to populate parameters.
 
-## 13. Checklist tạo URI tuyệt đối
+## 13. Checklist for Creating Absolute URIs
 
-- URI có scheme và host hợp lệ khi hợp đồng yêu cầu HTTP(S) tuyệt đối.
-- Scheme phù hợp với môi trường, ưu tiên HTTPS cho API công khai.
-- Authority không chứa thông tin xác thực nhạy cảm.
-- Path segment và query parameter được xây dựng bằng API phù hợp, không nối chuỗi tùy tiện.
-- Giá trị động được encode đúng thành phần và không bị double encoding.
-- Base URI lấy từ request context đáng tin cậy hoặc cấu hình môi trường.
-- Forwarded headers chỉ được tin cậy khi đến từ proxy được quản lý.
-- Link trong `RepresentationModel` hoặc `EntityModel` có relation đúng và `href` có thể phân giải.
-- Kiểm thử host, scheme, context path, query và trường hợp chạy sau gateway.
+- The URI has a valid scheme and host when the contract requires an absolute HTTP(S) URI.
+- The scheme matches the environment, preferring HTTPS for public APIs.
+- The authority does not contain sensitive credentials.
+- Path segments and query parameters are built with the proper APIs, without arbitrary string concatenation.
+- Dynamic values are encoded per component without double encoding.
+- The base URI comes from a trusted request context or environment configuration.
+- Forwarded headers are trusted only when coming from managed proxies.
+- Links in `RepresentationModel` or `EntityModel` have the right relation and a resolvable `href`.
+- Tests cover host, scheme, context path, query, and running behind a gateway.
 
-URI tuyệt đối cung cấp địa chỉ đầy đủ cho tài nguyên, còn Spring HATEOAS giúp công bố địa chỉ đó dưới dạng liên kết có ý nghĩa. Khi xây URI theo từng thành phần, chọn đúng nguồn base URI và kiểm thử trong môi trường triển khai thực tế, API có thể phát ra các hypermedia link đáng tin cậy cho client.
+Absolute URIs provide complete addresses for resources, while Spring HATEOAS helps publish those addresses as meaningful links. By building URIs component by component, choosing the right base URI source, and testing in realistic deployment conditions, an API can emit reliable hypermedia links for clients.

@@ -1,93 +1,93 @@
-# Kiểm tra state cuối cùng và invariant liên quan trong Spring Modulith
+# Verifying Final State and Related Invariants in Spring Modulith
 
-## 1. Vì sao đạt một trạng thái enum vẫn có thể chưa đủ?
+## 1. Why Reaching an Enum Status May Still Not Be Enough
 
-Trong một hệ thống Spring Modulith, module `payments` phát sự kiện `PaymentCaptured`, còn module `orders` xử lý và chuyển đơn hàng từ `AWAITING_PAYMENT` sang `PAID`. Một bài test có thể xác minh:
+In a Spring Modulith system, the `payments` module publishes a `PaymentCaptured` event, while the `orders` module handles it and moves the order from `AWAITING_PAYMENT` to `PAID`. A test might verify:
 
 ```java
 assertThat(orderQueries.statusOf(orderId)).contains(OrderStatus.PAID);
 ```
 
-Nhưng liệu đơn hàng đã thực sự được thanh toán đúng? Có thể field trạng thái là `PAID` trong khi **số tiền đã ghi nhận nhỏ hơn tổng tiền**, mã giao dịch trống hoặc thời điểm thanh toán chưa được lưu. Nếu test chỉ so sánh một enum, các lỗi ấy có thể lọt qua CI.
+Yet was the order actually paid properly? The status field might be `PAID` while **the recorded amount is less than the total**, the transaction reference is blank, or the payment timestamp was never persisted. If tests only compare an enum, such bugs can slip right past CI.
 
-Vì vậy, khi kiểm thử *State change*, cần phân biệt:
+Therefore, when testing *State change*, distinguish:
 
-- **State cuối cùng (final/terminal state trong một quy trình):** trạng thái biểu thị một bước nghiệp vụ đã hoàn tất, chẳng hạn `PAID` hoặc `PAYMENT_FAILED`.
-- **Invariant (bất biến nghiệp vụ):** quy tắc phải luôn đúng trong một trạng thái hợp lệ; ví dụ “nếu đơn hàng được đánh dấu đã thanh toán, số tiền ghi nhận phải bằng tổng tiền, đồng thời có tham chiếu và thời điểm xác nhận”.
-- **Tính quan sát được:** API đọc sau khi listener commit trả dữ liệu phản ánh state và invariant ấy.
+- **Final state (final/terminal state in a workflow):** a status indicating a business step completed, such as `PAID` or `PAYMENT_FAILED`.
+- **Invariant:** a rule that must always hold in a valid state; for example, "if an order is marked paid, the captured amount must equal the total amount, with a non-blank reference and confirmation timestamp."
+- **Observability:** the read API after listener commit returns data reflecting both that state and its invariants.
 
-Bài thuộc chương *State change* của `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của học phần là kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, kiểm thử module bằng `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp, rồi đưa các bằng chứng đó vào CI quality gate để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the *State change* chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The module's goal is verifying architectural boundaries with `ApplicationModules`, testing modules with `@ApplicationModuleTest`, testing events, databases, and integration, and placing that evidence in CI quality gates to prevent invalid dependencies and regressions.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Viết tiêu chí hoàn tất nghiệp vụ gồm **state đích và các invariant liên quan**.
-2. Lựa chọn aggregate, projection hoặc public query API để đọc một snapshot nhất quán.
-3. Dùng `Scenario.andWaitForStateChange(...)` hoặc `andWaitAtMost(...).forStateChange(...)` với predicate phù hợp.
-4. Phân biệt điều kiện **dừng chờ** và assertion **xác nhận kết quả cuối**.
-5. Phát hiện thiếu dữ liệu, sai số tiền, trạng thái lỗi, event trùng và hồi quy sau refactor.
-6. Tránh phụ thuộc vào repository/field nội bộ của module khác, đồng thời tích hợp test kiến trúc trong CI.
+1. Express business completion criteria combining **target state and related invariants**.
+2. Choose an aggregate, projection, or public query API to read a consistent snapshot.
+3. Use `Scenario.andWaitForStateChange(...)` or `andWaitAtMost(...).forStateChange(...)` with an accurate predicate.
+4. Distinguish the **stop-waiting** condition from the **final-outcome** assertion.
+5. Catch missing fields, amount mismatches, failure states, duplicate events, and post-refactor regressions.
+6. Avoid depending on another module's internal repositories/fields, while integrating architecture tests into CI.
 
-## 2. Định nghĩa state cuối cùng theo hợp đồng nghiệp vụ
+## 2. Defining Final State According to the Business Contract
 
-Từ “cuối cùng” không có nghĩa một entity **không bao giờ đổi nữa**. Trong quy trình *thu tiền*, `PAID` có thể là trạng thái kết thúc của bước capture; sau đó một luồng hoàn tiền hợp lệ vẫn có thể chuyển sang `REFUNDED`. Trạng thái terminal phải được hiểu **trong phạm vi workflow đang kiểm thử**.
+The word "final" does not mean an entity **can never change again**. In a *payment capture* workflow, `PAID` can be the terminal state of the capture step; later, a valid refund flow may still transition it to `REFUNDED`. Terminal states must be understood **within the scope of the workflow under test**.
 
-Ví dụ quy trình thanh toán đơn hàng:
+Example order payment workflow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> AWAITING_PAYMENT
-    AWAITING_PAYMENT --> CAPTURE_PROCESSING: Bắt đầu capture
-    CAPTURE_PROCESSING --> PAID: Capture thành công, dữ liệu hợp lệ
-    CAPTURE_PROCESSING --> PAYMENT_FAILED: Capture bị từ chối
-    PAYMENT_FAILED --> CAPTURE_PROCESSING: Retry nếu nghiệp vụ cho phép
-    PAID --> REFUNDED: Quy trình hoàn tiền riêng
+    AWAITING_PAYMENT --> CAPTURE_PROCESSING: Start capture
+    CAPTURE_PROCESSING --> PAID: Capture succeeds, valid data
+    CAPTURE_PROCESSING --> PAYMENT_FAILED: Capture rejected
+    PAYMENT_FAILED --> CAPTURE_PROCESSING: Retry if domain allows
+    PAID --> REFUNDED: Separate refund workflow
 ```
 
-Không phải mọi trạng thái trong sơ đồ đều bắt buộc có trong mọi hệ thống; đây là ví dụ để làm rõ **phạm vi của khẳng định**.
+Not every state in the diagram is mandatory in every system; this example clarifies **the scope of an assertion**.
 
-| Câu hỏi | Trả lời phù hợp khi viết test |
+| Question | Appropriate answer when writing tests |
 | --- | --- |
-| Trạng thái nào chứng minh bước capture đã xong? | `PAID` với kết quả thành công; `PAYMENT_FAILED` nếu thất bại terminal. |
-| Đã tồn tại một `Order` có đủ chứng minh hoàn tất? | Chưa. Bản ghi có thể tồn tại từ `AWAITING_PAYMENT`. |
-| Đã nhận event `PaymentCaptured` có đủ không? | Chưa. Listener có thể chưa commit hoặc đã rollback. |
-| `status == PAID` có đủ không? | Chỉ đủ nếu đó là **toàn bộ** hợp đồng; thường cần số tiền, mã giao dịch và thời điểm. |
-| Predicate thấy `PAID` một lần có chứng minh bền vững mãi mãi? | Không. Nó xác nhận một **lần quan sát**; không chứng minh không có chuyển trạng thái về sau. |
+| Which state proves the capture step finished? | `PAID` on success; `PAYMENT_FAILED` if failure is terminal. |
+| Does an existing `Order` prove completion? | No. The record may exist since `AWAITING_PAYMENT`. |
+| Does receiving `PaymentCaptured` suffice? | No. The listener may not have committed or may have rolled back. |
+| Is `status == PAID` enough? | Only if that is the **entire** contract; amount, transaction ID, and timestamp are usually needed too. |
+| Does seeing `PAID` once in a predicate prove it stays forever? | No. It confirms one **observation**; it does not prove no later transition occurs. |
 
-Hãy bắt đầu từ câu nghiệp vụ đầy đủ, ví dụ:
+Start from a complete business statement, for example:
 
-> “Với đơn hàng X có tổng tiền 125.000 VND, sau khi capture thành công, state phải là PAID, số tiền capture đúng 125.000 VND, mã giao dịch không trống và thời điểm xác nhận phải được ghi.”
+> "For order X with a total of 125,000 VND, after a successful capture, status must be PAID, captured amount must be exactly 125,000 VND, transaction reference must be non-blank, and confirmation timestamp must be recorded."
 
-Trong hệ thống thực, còn có thể cần invariant về currency, thuế, unique transaction ID, ledger, số dư hoặc lịch sử chuyển trạng thái.
+In real systems, invariants may also cover currency, tax, unique transaction IDs, ledgers, balances, or state transition history.
 
-## 3. Viết invariant thành điều kiện có thể kiểm chứng
+## 3. Turning Invariants into Verifiable Conditions
 
-Giả sử aggregate đơn hàng có:
+Suppose the order aggregate contains:
 
-- `orderId`: định danh nghiệp vụ, phải tương ứng event.
-- `totalAmount`: tổng tiền phải thu.
-- `capturedAmount`: số tiền đã ghi nhận từ capture.
-- `currency`: mã tiền tệ, không được thiếu.
-- `transactionReference`: tham chiếu từ hệ thống thanh toán.
-- `paidAt`: thời điểm giao dịch được xác nhận.
-- `status`: trạng thái của bước thanh toán.
+- `orderId`: business identifier, must match the event.
+- `totalAmount`: total amount due.
+- `capturedAmount`: amount recorded from capture.
+- `currency`: currency code, must not be missing.
+- `transactionReference`: reference from the payment provider.
+- `paidAt`: timestamp when the transaction was confirmed.
+- `status`: state of the payment step.
 
-Với snapshot được lấy sau khi commit, điều kiện hoàn tất có thể định nghĩa:
+Against a post-commit snapshot, the completion condition can be defined as:
 
 ```text
 PAID_AND_VALID =
     status == PAID
     AND totalAmount > 0
     AND capturedAmount == totalAmount
-    AND currency có giá trị
-    AND transactionReference có giá trị
+    AND currency is present
+    AND transactionReference is present
     AND paidAt != null
 ```
 
-Một phép kiểm tra đơn thuần `status == PAID` sẽ không phát hiện nếu `capturedAmount` nhỏ hơn `totalAmount`.
+A simple `status == PAID` check would miss `capturedAmount` being smaller than `totalAmount`.
 
-### 3.1. DTO công khai biểu diễn trạng thái và invariant
+### 3.1. Public DTO Expressing State and Invariants
 
-Khi kiểm thử qua ranh giới module, nên dùng public query API trả DTO bất biến. Các kiểu sau là **kiểu nghiệp vụ minh họa**, không phải class Spring Modulith tự sinh; mỗi khai báo `public` nằm trong file Java riêng.
+When testing across module boundaries, use a public query API returning an immutable DTO. The following types are **illustrative domain types**, not Spring Modulith-generated classes; each `public` declaration belongs in its own Java file.
 
 ```java
 // File: com/example/shop/orders/OrderStatus.java
@@ -146,22 +146,22 @@ public interface OrderQueries {
 }
 ```
 
-Với `BigDecimal`, `compareTo(...) == 0` so sánh **giá trị số** mà không coi khác biệt scale như `125.0` và `125.00` là lỗi. Đừng dùng `double` cho invariant tiền tệ. Mã tiền tệ còn phải được so với **currency kỳ vọng của giao dịch**, chứ chỉ kiểm tra khác rỗng chưa đủ bảo đảm đúng loại tiền.
+With `BigDecimal`, `compareTo(...) == 0` compares **numeric value** without treating scale differences like `125.0` and `125.00` as errors. Never use `double` for monetary invariants. Currency codes must also be checked against the **expected transaction currency**, as merely checking non-blank does not guarantee the right currency.
 
-`paidAndConsistent()` là quy tắc tại **bản ghi được quan sát**. Trong domain implementation, invariant tương ứng cũng cần được bảo vệ bằng phương thức chuyển trạng thái hợp lệ, validation và transaction, không chỉ đặt ở DTO test.
+`paidAndConsistent()` is a rule on the **observed record**. In the domain implementation, the corresponding invariant must also be enforced by valid state-transition methods, validation, and transactions—not placed solely in a test DTO.
 
-### 3.2. Invariant theo trạng thái là một mệnh đề điều kiện
+### 3.2. State Invariants as Conditional Clauses
 
-Cần phân biệt:
+Distinguish between:
 
-- “Tại thời điểm test kỳ vọng `PAID`, tất cả trường phải hợp lệ.”
-- “**Bất cứ** khi nào aggregate ở trạng thái `PAID`, các field liên quan đều phải hợp lệ.”
+- "At the time the test expects `PAID`, all fields must be valid."
+- "**Whenever** the aggregate is in `PAID`, all related fields must be valid."
 
-Điều thứ hai là invariant domain mạnh hơn. Nó nên được thực thi bởi aggregate/service khi chuyển trạng thái, còn test kiểm tra nó bằng nhiều kịch bản: capture thành công, retry, duplicate event, rollback và các chuyển trạng thái khác. Chỉ có một happy-path test chưa chứng minh mọi đường cập nhật bảo toàn invariant.
+The second is a stronger domain invariant. It should be enforced by the aggregate/service during transitions, while tests verify it across multiple scenarios: successful capture, retries, duplicate events, rollbacks, and other transitions. A single happy-path test does not prove every update path preserves the invariant.
 
-## 4. Kiểm thử từ event đến state và invariant
+## 4. Testing From Event to State and Invariants
 
-Ví dụ module `payments` công bố `PaymentCaptured`, module `orders` nhận event và cập nhật aggregate trong transaction. Kiểu event giả định:
+For example, the `payments` module publishes `PaymentCaptured`, and the `orders` module receives the event and updates the aggregate in a transaction. Hypothetical event type:
 
 ```java
 // File: com/example/shop/payments/events/PaymentCaptured.java
@@ -177,7 +177,7 @@ public record PaymentCaptured(
         String currency) {}
 ```
 
-Fixture phải tạo đơn hàng ở `AWAITING_PAYMENT`, commit trạng thái ban đầu và trả về `orderId`. Test sẽ dùng `Scenario` của Spring Modulith để kích hoạt xử lý.
+The fixture must create an order in `AWAITING_PAYMENT`, commit the initial state, and return `orderId`. The test uses Spring Modulith's `Scenario` to trigger processing.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -234,22 +234,22 @@ class OrderPaymentInvariantTests {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `OrderFixture` là helper **do dự án tự triển khai**, không thuộc Spring Modulith. Tên `awaitingPaymentAndCommit(...)` chỉ đúng khi fixture **thực sự commit** trước khi listener ở transaction khác cần đọc.
-2. `Scenario.publish(...)` tạo stimulus là sự kiện. Cấu hình test context phải có listener, query adapter và hạ tầng database liên quan.
-3. `Supplier` đọc `Optional<OrderPaymentView>` theo đúng `orderId` mỗi lượt poll.
-4. Predicate `paidAndConsistent()` **không** trả `true` nếu chỉ có status `PAID` nhưng thiếu tiền, reference hoặc thời điểm.
-5. Khi trạng thái đủ điều kiện, `andVerify(...)` xác minh thêm **đúng ID, đúng số tiền, đúng tiền tệ và đúng transaction reference** của event hiện tại.
-6. Hết thời hạn mà không thấy một snapshot hợp lệ thì test timeout. Con số 5 giây chỉ minh họa; giới hạn thực tế cần theo độ trễ hợp lệ của hệ thống và CI.
+1. `OrderFixture` is a **project-implemented helper**, not part of Spring Modulith. The name `awaitingPaymentAndCommit(...)` is accurate only when the fixture **actually commits** before a listener in another transaction needs to read it.
+2. `Scenario.publish(...)` produces the event stimulus. The test context configuration must include the listener, query adapter, and relevant database infrastructure.
+3. `Supplier` reads `Optional<OrderPaymentView>` for the exact `orderId` on each poll.
+4. Predicate `paidAndConsistent()` **does not** return `true` if `PAID` is set while amount, reference, or timestamp is missing.
+5. Once the state satisfies the condition, `andVerify(...)` additionally verifies the **exact ID, exact amount, exact currency, and exact transaction reference** of the current event.
+6. If the deadline expires without seeing a valid snapshot, the test times out. 5 seconds is illustrative; actual limits should match valid system and CI latency.
 
-Lưu ý: `@ApplicationModuleTest` không mặc định bootstrap mọi module. Bài test của `orders` cần có listener xử lý `PaymentCaptured` thuộc phạm vi test, và kiểu event công khai phải được phép phụ thuộc. Nếu muốn kiểm thử toàn bộ producer lẫn consumer, cần cấu hình phạm vi tích hợp phù hợp hoặc dùng test rộng hơn.
+Note: `@ApplicationModuleTest` does not bootstrap every module by default. An `orders` test needs the `PaymentCaptured` listener within test scope, and the public event type must be an allowed dependency. To test both producer and consumer together, configure an appropriate integration scope or use a broader test.
 
-## 5. Chọn chiến lược chờ: đợi invariant hay đợi terminal state?
+## 5. Choosing a Waiting Strategy: Wait for Invariants or Wait for Terminal State?
 
-Đây là quyết định quan trọng vì nó ảnh hưởng **ý nghĩa lỗi** khi test thất bại.
+This is an important decision because it affects **failure semantics** when a test fails.
 
-### 5.1. Chiến lược A: chờ đủ state và invariant
+### 5.1. Strategy A: Wait for Full State and Invariants
 
 ```java
 scenario.publish(event)
@@ -260,13 +260,13 @@ scenario.publish(event)
         .andVerify(value -> assertThat(value).isPresent());
 ```
 
-**Ưu điểm:** không dừng sớm nếu hệ thống tạm trả `PAID` nhưng các trường cần thiết chưa có. Phù hợp khi API read model cập nhật từng bước, và hợp đồng cuối cùng chỉ được coi hoàn tất khi mọi dữ liệu đã xuất hiện.
+**Pros:** does not stop early if the system temporarily exposes `PAID` before required fields are populated. Suitable when a read-model API updates incrementally and the final contract is only complete once all data appears.
 
-**Giới hạn:** nếu ứng dụng bị lỗi và ghi `PAID` thiếu reference mãi mãi, bài test chỉ timeout; thông báo lỗi có thể không chỉ ngay tới invariant bị vi phạm. Vì vậy, nên bổ sung quan sát state cuối cùng và log giá trị snapshot khi fail, không dùng retry vô hạn.
+**Limitations:** if the application has a bug writing `PAID` without a reference forever, the test merely times out; the failure message may not immediately point to the violated invariant. Therefore, capture the final state and log snapshot values on failure instead of using unbounded retries.
 
-### 5.2. Chiến lược B: chờ trạng thái terminal, assert invariant ngay
+### 5.2. Strategy B: Wait for Terminal State, Assert Invariants Immediately
 
-Nếu quy tắc domain bảo đảm **trạng thái terminal chỉ được commit cùng toàn bộ dữ liệu liên quan** (một atomic transition), có thể chờ terminal state rồi kiểm tra invariant trong `andVerify`:
+If domain rules guarantee **terminal status is committed atomically with all related data**, you can wait for the terminal state and assert invariants in `andVerify`:
 
 ```java
 scenario.publish(event)
@@ -284,22 +284,22 @@ scenario.publish(event)
         });
 ```
 
-**Ưu điểm:** nếu trạng thái terminal là `PAYMENT_FAILED`, assertion báo thất bại nghiệp vụ ngay; nếu `PAID` thiếu trường, assertion thất bại ngay thay vì chờ hết timeout.
+**Pros:** if the terminal state is `PAYMENT_FAILED`, the assertion reports a business failure immediately; if `PAID` is missing fields, the assertion fails immediately instead of waiting until timeout.
 
-**Điều kiện:** không nên dùng chiến lược B nếu read model có thể trả `PAID` tạm thời **trước** khi các field khác cập nhật hợp lệ. Nếu đó là hành vi hợp lệ, chiến lược này tạo false negative. Cần hoặc chờ invariant đầy đủ như A, hoặc thiết kế read model chỉ công bố trạng thái hoàn tất khi các trường nhất quán.
+**Condition:** do not use Strategy B if a read model can expose `PAID` temporarily **before** other fields finish updating validly. When that is valid intermediate behavior, this strategy causes false negatives. Either wait for the full invariant as in A, or design the read model to publish completion only once fields are consistent.
 
-| Hợp đồng hệ thống | Chiến lược ưu tiên | Lý do |
+| System contract | Preferred strategy | Reason |
 | --- | --- | --- |
-| `PAID` chỉ được commit cùng tất cả field liên quan. | B: chờ terminal rồi assert invariant. | Phát hiện lỗi sai invariant sớm, thông báo rõ. |
-| `PAID` được cập nhật trước khi read model có đủ field. | A: chờ trạng thái và invariant. | Tránh assert khi dữ liệu đang hội tụ hợp lệ. |
-| `PAYMENT_FAILED` là trạng thái terminal không thể retry. | Có thể dừng ở cả `PAID` và `PAYMENT_FAILED`, rồi assert thành công. | Phân biệt thất bại nghiệp vụ với timeout. |
-| `PAYMENT_FAILED` có thể retry rồi thành `PAID`. | Chờ condition hoàn tất của toàn workflow retry. | Không dừng quá sớm tại lỗi tạm thời. |
+| `PAID` commits atomically with all related fields. | B: wait for terminal, then assert invariants. | Catches invariant bugs early with clear diagnostics. |
+| `PAID` updates before the read model has all fields. | A: wait for state and invariants. | Avoids asserting while data is still legitimately converging. |
+| `PAYMENT_FAILED` is a non-retryable terminal state. | Stop on either `PAID` or `PAYMENT_FAILED`, then assert success. | Distinguishes business failure from timeout. |
+| `PAYMENT_FAILED` can retry to `PAID`. | Wait for completion condition of the entire retry workflow. | Avoids stopping prematurely on transient errors. |
 
-**Nguyên tắc:** `Predicate` trả lời “khi nào đủ điều kiện ngừng chờ?”; `andVerify` trả lời “kết quả đó có thỏa toàn bộ kỳ vọng?” Hai bước không thay thế nhau.
+**Principle:** `Predicate` answers "when is it ready to stop waiting?"; `andVerify` answers "does that outcome satisfy all expectations?" The two steps do not substitute for one another.
 
-## 6. Đọc state và invariant trong cùng một snapshot
+## 6. Reading State and Invariants in the Same Snapshot
 
-Giả sử test thực hiện ba truy vấn độc lập:
+Suppose a test executes three independent queries:
 
 ```java
 OrderStatus status = queries.statusOf(orderId);
@@ -307,38 +307,38 @@ BigDecimal amount = queries.capturedAmountOf(orderId);
 String reference = queries.transactionReferenceOf(orderId);
 ```
 
-Nếu listener xử lý hoặc read model được cập nhật giữa các lời gọi, ba giá trị này có thể đến từ **những thời điểm khác nhau**. Test có thể ghép status của giao dịch mới với reference của giao dịch cũ.
+If a listener processes or a read model updates between calls, these three values can come from **different points in time**. The test could mix the status from a new transaction with the reference from an old one.
 
-Với invariant trên một aggregate, nên đọc một DTO/projection **cùng lần quan sát**:
+For invariants on a single aggregate, read one DTO/projection **in a single observation**:
 
 ```java
 Optional<OrderPaymentView> snapshot = queries.paymentOf(orderId);
 ```
 
-Một snapshot hợp lý cần:
+A sound snapshot should:
 
-- Gắn với cùng `orderId` và, nếu cần, cùng `transactionReference`/version.
-- Có các trường cần thiết để kiểm tra invariant ở cùng ranh giới đọc nhất quán.
-- Được dựng từ transaction/nguồn dữ liệu phù hợp với hợp đồng.
-- Không dùng JPA entity đã bị giữ lại trước khi listener chạy.
-- Không làm side effect trong thao tác đọc.
+- Correspond to the same `orderId` and, if needed, the same `transactionReference`/version.
+- Contain every field required to check invariants within the same consistent read boundary.
+- Be built from a transaction/data source matching the contract.
+- Never use a JPA entity retained from before the listener ran.
+- Perform zero side effects during the read operation.
 
-**Không đánh đồng một DTO với snapshot transaction mạnh.** Nếu adapter tự ghép nhiều câu query ngoài một transaction nhất quán, nó vẫn có thể trộn các phiên bản dữ liệu. Nếu invariant trải trên nhiều bảng/nguồn, hãy kiểm tra transaction isolation, mô hình đọc và version/correlation ID.
+**Do not equate a DTO with a strong transactional snapshot.** If the adapter stitches together multiple separate queries outside a consistent transaction, it can still mix data versions. When invariants span multiple tables or sources, inspect transaction isolation, the read model, and versions/correlation IDs.
 
-### 6.1. Aggregate hay query projection?
+### 6.1. Aggregate or Query Projection?
 
-| Nguồn quan sát | Khi phù hợp | Lưu ý |
+| Observation source | When appropriate | Notes |
 | --- | --- | --- |
-| Tải aggregate của **chính module sở hữu** | Test domain/integration nội bộ cần kiểm tra nhiều invariant. | Tải lại qua transaction phù hợp, tránh persistence context cũ và lazy loading. |
-| Repository projection | Test cần một tập trường nhỏ trong một nguồn dữ liệu. | Query phải đủ field và giữ ngữ nghĩa đọc nhất quán. |
-| Public query API trả snapshot DTO | Contract test xuyên module, consumer-visible state. | Tránh import repository/entity `internal` từ module khác. |
-| Read model cập nhật bất đồng bộ | Hợp đồng yêu cầu consumer nhìn thấy kết quả hội tụ. | Chờ invariant đầy đủ theo đường đọc thực; timeout phụ thuộc độ trễ hợp lệ. |
+| Load aggregate of **the owning module itself** | Internal domain/integration tests needing multiple invariants. | Reload via proper transaction; avoid old persistence contexts and lazy loading. |
+| Repository projection | Tests needing a small set of fields from one data source. | Query must include needed fields and preserve consistent read semantics. |
+| Public query API returning snapshot DTO | Cross-module contract tests, consumer-visible state. | Avoid importing `internal` repositories/entities from another module. |
+| Asynchronously updated read model | Contract requires consumers see converged outcomes. | Wait for full invariant along actual read path; timeout reflects valid latency. |
 
-Nếu hợp đồng bên ngoài module chỉ cho phép API trả enum `PAID` mà cần kiểm tra invariant nội bộ phức tạp, có thể tách: **test domain nội bộ** bảo vệ invariant, **test module/consumer** bảo vệ trạng thái công khai. Không mở toàn bộ field private chỉ để một bài test ngoài module biết mọi chi tiết persistence.
+If the external module contract only exposes an enum `PAID` while complex internal invariants must be checked, split them: **internal domain tests** protect invariants, and **module/consumer tests** protect public state. Never expose every private field just so an external test can inspect persistence details.
 
-## 7. Bảo vệ invariant ngay tại transition trong domain
+## 7. Protecting Invariants Right at Domain Transitions
 
-Một bài test chỉ phát hiện vi phạm; implementation cần **ngăn trạng thái không hợp lệ được commit** khi có thể. Ví dụ aggregate minh họa:
+A test only detects violations; the implementation must **prevent invalid state from committing** whenever possible. Illustrative aggregate example:
 
 ```java
 import java.math.BigDecimal;
@@ -381,20 +381,20 @@ public class Order {
 }
 ```
 
-Đoạn code giả định các field `totalAmount`, `currency` và trạng thái ban đầu đã được khởi tạo hợp lệ. Đây là **phần minh họa domain logic**, chưa bao gồm JPA mapping, chính sách retry, concurrency, hoàn tiền, idempotency hay xử lý giao dịch bên ngoài. Có thể dùng aggregate immutable hoặc phương thức transition khác tùy thiết kế.
+The snippet assumes `totalAmount`, `currency`, and initial state were initialized validly. This is **illustrative domain logic**, omitting JPA mappings, retry policies, concurrency, refunds, idempotency, or external gateway handling. Immutable aggregates or other transition methods can be used depending on design.
 
-Điểm quan trọng: cập nhật dữ liệu cần thiết **cùng một transaction** và đặt quy tắc trong phương thức domain thay vì để listener gọi các setter độc lập:
+Key point: update all required fields **in the same transaction** and keep rules inside domain methods instead of letting listeners call independent setters:
 
 ```java
-// Dễ để lại state không hợp lệ nếu một bước bị bỏ sót:
+// Easy to leave invalid state if one step is missed:
 order.setStatus(OrderStatus.PAID);
 order.setCapturedAmount(amount);
-// Quên set transactionReference hoặc paidAt.
+// Forgot to set transactionReference or paidAt.
 ```
 
-Nếu entity được commit giữa các setter hoặc các trường được ghi ở nhiều service khác nhau, consumer có thể đọc một trạng thái `PAID` thiếu invariant. Domain method như `markPaid(...)` giúp gom điều kiện và hành động chuyển trạng thái thành một operation có ý nghĩa.
+If the entity commits between setters or fields are written by separate services, consumers may read a `PAID` state violating invariants. A domain method like `markPaid(...)` bundles guards and state updates into one meaningful operation.
 
-### 7.1. Unit test cho invariant của aggregate
+### 7.1. Unit Tests for Aggregate Invariants
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -422,35 +422,35 @@ class OrderDomainTests {
 }
 ```
 
-`OrderFixtures.awaitingPayment(...)` và `Order.isPaid()` ở đây là API kiểm thử/domain **giả định**. Bài test nhấn mạnh quy tắc “từ chối chuyển `PAID` nếu số tiền capture thiếu”; cần bổ sung test cho reference trống, currency không khớp, trạng thái đã kết thúc và transition không hợp lệ.
+`OrderFixtures.awaitingPayment(...)` and `Order.isPaid()` are **hypothetical** test/domain APIs. This test emphasizes the rule "reject transitioning to `PAID` if captured amount is short"; add tests for blank references, mismatched currencies, already-terminal states, and invalid transitions.
 
-Unit test cho aggregate và `@ApplicationModuleTest` là hai tầng bổ trợ: tầng đầu bảo vệ logic domain ngay tại transition; tầng sau bảo vệ đường event → transaction → dữ liệu quan sát.
+Aggregate unit tests and `@ApplicationModuleTest` are two complementary layers: the first protects domain logic at transition time; the second protects the path event → transaction → observable data.
 
-## 8. Những invariant khác cần kiểm tra theo yêu cầu nghiệp vụ
+## 8. Other Invariants to Verify by Business Requirement
 
-Không phải invariant nào cũng nằm trong một snapshot duy nhất. Hãy phân loại:
+Not every invariant fits inside a single snapshot. Classify them:
 
-| Loại invariant | Ví dụ | Kiểm thử thích hợp |
+| Invariant category | Example | Appropriate testing |
 | --- | --- | --- |
-| **Nội bộ aggregate** | `PAID` phải có `capturedAmount == totalAmount` và reference. | Unit test aggregate + module integration test. |
-| **Trong cùng transaction/DB** | Tạo một bản ghi receipt cùng lúc ghi `PAID`. | Integration test trong module sở hữu với transaction thật. |
-| **Tính duy nhất** | Mỗi `transactionReference` chỉ liên kết tới một capture hợp lệ. | DB unique constraint + test duplicate/concurrency. |
-| **Xuyên module** | Sau `PAID`, module fulfillment cuối cùng trở thành `READY_TO_SHIP`. | Integration test hội tụ, quan sát qua public APIs. |
-| **Bất biến âm** | Thanh toán bị từ chối không được tạo receipt thành công. | Test error path + kiểm tra không có side effect trong ranh giới phù hợp. |
-| **Theo thời gian** | Không được ghi nhận capture hai lần khi event bị gửi lại. | Test retry/duplicate và trạng thái/ledger tổng hợp, không chỉ enum. |
+| **Aggregate-internal** | `PAID` must have `capturedAmount == totalAmount` and a reference. | Aggregate unit test + module integration test. |
+| **Same transaction/DB** | Create a receipt record at the same time `PAID` is persisted. | Integration test inside owning module with real transaction. |
+| **Uniqueness** | Each `transactionReference` links to only one valid capture. | DB unique constraint + duplicate/concurrency tests. |
+| **Cross-module** | After `PAID`, fulfillment module eventually becomes `READY_TO_SHIP`. | Convergent integration test observing via public APIs. |
+| **Negative invariant** | Rejected payment must not create a successful receipt. | Error-path test + verifying absence of side effects within proper scope. |
+| **Temporal / idempotency** | Capture must not be recorded twice when an event is redelivered. | Retry/duplicate test checking ledger/counts, not just enum. |
 
-Tránh khẳng định **nguyên tử xuyên module** chỉ vì hai API cuối cùng đều trả kết quả đúng. Nếu các module lưu trên transaction khác nhau hoặc qua event bất đồng bộ, dữ liệu có thể đạt **eventual consistency**. Hợp đồng test cần xác định khi nào một quy trình được coi hoàn tất và bằng chứng nào chứng minh điều đó.
+Avoid claiming **cross-module atomicity** just because two APIs eventually both return right results. If modules write in separate transactions or over asynchronous events, data may reach **eventual consistency**. Test contracts must define when a process is considered finished and what evidence proves it.
 
-### 8.1. Ví dụ kiểm chứng liên module
+### 8.1. Cross-Module Verification Example
 
-Giả sử một yêu cầu bổ sung: *sau khi payment đã PAID, fulfillment cuối cùng phải READY_TO_SHIP*. Test tích hợp toàn ứng dụng có thể:
+Suppose an added requirement states: *after payment is PAID, fulfillment must eventually be READY_TO_SHIP*. An application-wide integration test can:
 
-1. Gọi use case capture từ public API của `payments`.
-2. Chờ `orders.OrderQueries.paymentOf(id)` trả snapshot `paidAndConsistent()`.
-3. Chờ `fulfillment.FulfillmentQueries.statusOf(id)` trả `READY_TO_SHIP`.
-4. Xác nhận hai kết quả tham chiếu đúng cùng `orderId`/correlation ID.
+1. Invoke the capture use case from `payments`'s public API.
+2. Wait for `orders.OrderQueries.paymentOf(id)` to return a `paidAndConsistent()` snapshot.
+3. Wait for `fulfillment.FulfillmentQueries.statusOf(id)` to return `READY_TO_SHIP`.
+4. Confirm both results reference the exact same `orderId`/correlation ID.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -464,82 +464,82 @@ flowchart LR
     H --> E
 ```
 
-Nếu read model ở mỗi module cập nhật bất đồng bộ, nên kiểm tra trạng thái qua API chính thức **sau khi chờ kết quả hội tụ**, không truy cập bảng hoặc repository `internal` của module khác. Cũng không gộp giả tạo nhiều bước thành một transaction duy nhất nếu kiến trúc không có bảo đảm đó.
+When each module's read model updates asynchronously, inspect states via official APIs **after waiting for convergence**, without accessing another module's tables or `internal` repositories. Nor should you artificially collapse multiple steps into a single transaction if the architecture makes no such guarantee.
 
-## 9. Event trùng, idempotency và invariant về tác động phụ
+## 9. Duplicate Events, Idempotency, and Side-Effect Invariants
 
-Giả sử một event `PaymentCaptured` bị gửi lại do retry. Status `PAID` vẫn đúng, nhưng một implementation sai có thể tạo **hai receipt** hoặc ghi **hai ledger entry** cho cùng một giao dịch.
+Suppose a `PaymentCaptured` event is redelivered due to a retry. Status `PAID` remains valid, yet a buggy implementation might create **two receipts** or record **two ledger entries** for the same transaction.
 
-Bài test chỉ kiểm tra:
+A test checking only:
 
 ```java
 assertThat(queries.paymentOf(orderId).orElseThrow().status())
         .isEqualTo(OrderStatus.PAID);
 ```
 
-sẽ **không** phát hiện tác động phụ bị lặp. Cần thêm invariant tương ứng, ví dụ:
+will **not** catch duplicated side effects. Add corresponding invariants, for example:
 
-- Một `transactionReference` chỉ được xử lý một lần.
-- Tổng số tiền capture ghi nhận không nhân đôi.
-- Số receipt/ledger entry hợp lệ cho một capture bằng 1.
-- Replay một event đã xử lý không phá state hoặc tạo side effect mới.
+- Each `transactionReference` is processed only once.
+- Total recorded captured amount is not doubled.
+- The count of valid receipts/ledger entries per capture equals 1.
+- Replaying an already-processed event does not corrupt state or produce new side effects.
 
-Những quy tắc này cần được bảo vệ bằng **idempotency key**, unique constraint, optimistic locking hoặc cơ chế phối hợp transaction phù hợp. Kiểm tra `if (status == PAID) return;` đơn thuần chưa đủ khi hai worker xử lý đồng thời.
+These rules must be guarded by **idempotency keys**, unique constraints, optimistic locking, or appropriate transaction coordination. A naive `if (status == PAID) return;` check is insufficient when two workers process concurrently.
 
-Một cấu trúc test phù hợp:
+A suitable test structure:
 
 ```text
 Arrange:
-  - Tạo order chưa thanh toán, commit, ID riêng.
+  - Create unpaid order, commit, unique ID.
 Act 1:
-  - Phát PaymentCaptured(reference = CAPTURE-503).
+  - Publish PaymentCaptured(reference = CAPTURE-503).
 Await:
-  - Chờ order PAID với invariant hợp lệ.
+  - Wait for order PAID with valid invariants.
 Act 2:
-  - Phát lại đúng event theo cơ chế dự án hỗ trợ.
+  - Replay the exact same event via a project-supported mechanism.
 Synchronize:
-  - Chờ/quan sát quá trình xử lý lại hoàn tất bằng một tín hiệu phù hợp.
+  - Wait/observe replay processing completion via a reliable signal.
 Assert:
-  - Order vẫn hợp lệ.
-  - Số receipt hoặc ledger entry cho reference này vẫn đúng 1.
-  - Không có side effect thứ hai.
+  - Order remains valid.
+  - Receipt or ledger entry count for this reference remains exactly 1.
+  - No second side effect occurred.
 ```
 
-**Lưu ý:** việc trạng thái vẫn `PAID` ngay sau `Act 2` không chứng minh replay đã xử lý xong. Cần một **điểm đồng bộ có ý nghĩa** (ví dụ cơ chế event publication/trạng thái xử lý, callback, hoặc test infrastructure) trước khi khẳng định không xuất hiện tác động phụ. Một assertion âm tại thời điểm tùy ý là yếu và dễ flaky.
+**Note:** the fact that status remains `PAID` immediately after `Act 2` does not prove the replay finished processing. You need a **meaningful synchronization point** (e.g., event publication/completion status, callback, or test infrastructure) before asserting absence of side effects. A negative assertion at an arbitrary point in time is weak and prone to flakiness.
 
-## 10. Transaction visibility và sự nhất quán của dữ liệu đọc
+## 10. Transaction Visibility and Read Consistency
 
-Với listener chạy bất đồng bộ hoặc `@TransactionalEventListener(phase = AFTER_COMMIT)`, bài test không nên assert ngay sau khi publish event. `save(...)` hoặc `saveAndFlush(...)` chưa đồng nghĩa transaction ghi đã commit.
+With asynchronous listeners or `@TransactionalEventListener(phase = AFTER_COMMIT)`, tests must not assert immediately after publishing an event. `save(...)` or `saveAndFlush(...)` does not mean the write transaction committed.
 
-Các lỗi thường gặp:
+Common pitfalls:
 
-| Lỗi | Tác động lên invariant test | Cách tránh |
+| Pitfall | Impact on invariant tests | How to avoid |
 | --- | --- | --- |
-| Fixture tạo order nhưng chưa commit. | Listener ở thread khác không thấy order. | Chuẩn bị và commit dữ liệu đầu vào. |
-| Listener chạy ngoài test context. | State không đổi, test timeout. | Cấu hình bootstrap module/dependencies phù hợp. |
-| Reader giữ entity JPA từ trước sự kiện. | Predicate thấy trạng thái cũ mãi. | Mỗi poll tải snapshot qua reader thích hợp. |
-| Test nằm trong transaction giữ snapshot. | Dù writer commit, reader vẫn có thể đọc giá trị cũ. | Xem transaction boundary, isolation level và persistence context. |
-| API đọc read replica chậm. | Các field có thể hội tụ muộn hơn primary. | Chọn timeout theo hợp đồng consumer, không mặc định instant consistency. |
-| Predicate chỉ kiểm tra `Optional.isPresent()`. | Test thoát chờ trước khi trạng thái cuối đạt. | Chờ `paidAndConsistent()` hoặc terminal state. |
-| Snapshot ghép nhiều truy vấn độc lập. | Có thể trộn version khác nhau của status, amount và reference. | Đọc cùng transaction/snapshot hoặc dùng projection nhất quán. |
+| Fixture created order without committing. | Listener on another thread cannot see the order. | Prepare and commit initial input data. |
+| Listener outside test context. | State never changes; test times out. | Configure appropriate module/dependency bootstrapping. |
+| Reader keeps pre-event JPA entity. | Predicate sees old state forever. | Load fresh snapshot via proper reader on each poll. |
+| Test runs inside a snapshot-holding transaction. | Even after writer commits, reader may still read old values. | Inspect transaction boundaries, isolation level, and persistence context. |
+| API reads a lagging read replica. | Fields may converge later than primary. | Pick timeout matching consumer contract; do not assume instant consistency. |
+| Predicate only checks `Optional.isPresent()`. | Test exits wait before final state arrives. | Wait for `paidAndConsistent()` or terminal state. |
+| Snapshot stitches multiple independent queries. | May mix different versions of status, amount, and reference. | Read within same transaction/snapshot or use a consistent projection. |
 
-Với JPA, gọi lại `findById(...)` trong cùng persistence context có thể trả entity managed cũ. Một public query service trả DTO được tạo ở mỗi lượt quan sát giúp tránh lưu giữ entity trong test, nhưng **không tự bảo đảm** rằng transaction đọc được tạo mới hoặc cache không stale. Implementation cần phù hợp với isolation, transaction propagation và nguồn dữ liệu thật.
+With JPA, calling `findById(...)` again in the same persistence context can return a stale managed entity. A public query service returning a newly built DTO on each observation avoids retaining entities in the test, yet **does not automatically guarantee** a fresh read transaction or non-stale cache. The implementation must align with isolation, transaction propagation, and the real data source.
 
-Tránh `Thread.sleep(...)` như một biện pháp thay thế: sleep không sửa được transaction chưa commit, stale entity hay sai predicate. `Scenario` cho phép chờ theo điều kiện với timeout hữu hạn.
+Avoid `Thread.sleep(...)` as a substitute: sleep fixes neither uncommitted transactions, stale entities, nor wrong predicates. `Scenario` enables conditional waiting with bounded timeouts.
 
-## 11. Ranh giới module và vị trí đặt assertion
+## 11. Module Boundaries and Where Assertions Belong
 
-Một bài test contract của module khác **không nên import** `orders.internal.OrderRepository` hoặc dùng reflection đọc field `OrderJpaEntity.capturedAmount`. Điều đó làm bài test phụ thuộc vào implementation và có thể vi phạm ranh giới module.
+A contract test in another module **must not import** `orders.internal.OrderRepository` or use reflection to read `OrderJpaEntity.capturedAmount`. Doing so couples the test to implementation details and can violate module boundaries.
 
-Thay vào đó:
+Instead:
 
-- Module `orders` công bố `OrderQueries` và `OrderPaymentView` ở API được phép.
-- Listener, aggregate và repository nằm trong module sở hữu.
-- Test consumer chỉ đọc những dữ liệu đã được công bố hoặc dùng một API nghiệp vụ cao hơn.
-- Invariant riêng của aggregate được kiểm tra tại test domain trong chính module, không buộc phải công khai mọi field private.
-- Nếu hợp đồng event nằm ở package con của module phát, có thể công khai nó bằng `@NamedInterface` và giới hạn quan hệ với `@ApplicationModule(allowedDependencies = ...)`.
+- The `orders` module exposes `OrderQueries` and `OrderPaymentView` in its permitted API.
+- Listeners, aggregates, and repositories reside inside the owning module.
+- Consumer tests read only published data or use a higher-level business API.
+- Aggregate-internal invariants are verified in domain unit tests inside the module itself, without needing to expose every private field.
+- If event contracts live in a subpackage of the publishing module, expose them with `@NamedInterface` and constrain dependencies with `@ApplicationModule(allowedDependencies = ...)`.
 
-Ví dụ test kiến trúc:
+Example architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -554,91 +554,91 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class minh họa. `ApplicationModules.verify()` giúp phát hiện các phụ thuộc module trái quy tắc. Một trạng thái `PAID` hợp lệ **không tự chứng minh** dependency graph hợp lệ; ngược lại, đồ thị module hợp lệ **không tự chứng minh** invariant domain được bảo vệ.
+`ShopApplication` is an illustrative Spring Boot application class. `ApplicationModules.verify()` catches disallowed module dependencies. A valid `PAID` state **does not prove** a valid dependency graph; conversely, a valid module graph **does not prove** domain invariants are protected.
 
-## 12. Chẩn đoán khi state cuối không hợp lệ hoặc test timeout
+## 12. Diagnosing Invalid Final State or Test Timeouts
 
-| Hiện tượng | Giả thuyết cần xác minh | Hướng xử lý |
+| Symptom | Hypothesis to verify | Next step |
 | --- | --- | --- |
-| API trả `PAID` nhưng thiếu `transactionReference`. | Writer cập nhật field không atomically hoặc mapper bỏ field. | Kiểm tra transition domain, transaction ghi và query adapter. |
-| Số tiền capture khác tổng tiền. | Handler bỏ validation, currency sai, làm tròn hoặc xử lý thanh toán từng phần. | Xem chính sách partial payment; định nghĩa lại invariant đúng nghiệp vụ. |
-| Test timeout, DB primary đã `PAID` và đầy đủ field. | Reader stale, read model trễ, ID sai hoặc predicate quá hẹp. | Đối chiếu giá trị từ supplier, transaction/isolation và correlation ID. |
-| Test dừng sớm khi `PAYMENT_FAILED`. | Terminal predicate cho phép dừng rồi assertion thất bại. | Đọc error reason và phân biệt thất bại nghiệp vụ với timeout. |
-| Test pass dù có 2 ledger entry. | Assertion chỉ xem `Order.status`, bỏ invariant idempotency. | Kiểm tra số entry/unique key qua API/test adapter phù hợp. |
-| Test pass trước khi read model hội tụ. | Predicate chỉ xem enum hoặc `isPresent`. | Chờ snapshot đủ field, đúng version nếu cần. |
-| Test fail ngẫu nhiên trên CI. | Fixture không cô lập, async scheduling, transaction chưa commit hoặc timeout thấp. | ID riêng, transaction đúng, đọc state mới và đo độ trễ hợp lệ. |
-| Test tại module consumer import repository `internal`. | Phụ thuộc sai ranh giới. | Chuyển sang public query API; chạy test kiến trúc. |
+| API returns `PAID` yet lacks `transactionReference`. | Writer updated fields non-atomically or mapper dropped a field. | Check domain transition, write transaction, and query adapter. |
+| Captured amount differs from total amount. | Handler skipped validation, currency mismatch, rounding, or partial payment handling. | Review partial payment policy; redefine invariant accurately. |
+| Test times out; primary DB already shows `PAID` with all fields. | Stale reader, lagging read model, wrong ID, or overly strict predicate. | Compare supplier output, transaction/isolation, and correlation ID. |
+| Test stops early on `PAYMENT_FAILED`. | Terminal predicate allowed stopping, then assertion failed. | Inspect error reason and distinguish business failure from timeout. |
+| Test passes despite 2 ledger entries. | Assertion checked only `Order.status`, ignoring idempotency invariant. | Check entry count/unique key via appropriate API/test adapter. |
+| Test passes before read model converges. | Predicate checked only enum or `isPresent`. | Wait for full-field snapshot, with version if needed. |
+| Test fails intermittently in CI. | Unisolated fixtures, async scheduling, uncommitted transaction, or low timeout. | Unique IDs, proper transactions, fresh state reads, measure valid latency. |
+| Consumer module test imports `internal` repository. | Boundary-violating dependency. | Switch to public query API; run architecture tests. |
 
-Để dễ chẩn đoán, nên ghi `orderId`, `transactionReference`, trạng thái cuối supplier thấy, giá trị amount/currency cần thiết, thời điểm listener commit và timeout. Tránh đưa dữ liệu thanh toán nhạy cảm vào log; dùng giá trị giả trong test.
+To aid diagnosis, log `orderId`, `transactionReference`, last state seen by supplier, relevant amount/currency values, listener commit timestamp, and timeout. Avoid logging sensitive payment data; use synthetic values in tests.
 
-### 12.1. Phân biệt lỗi predicate và lỗi assertion
+### 12.1. Distinguishing Predicate Failures from Assertion Failures
 
-Nếu predicate chỉ chờ `status == PAID`, test có thể dừng rồi assertion fail vì thiếu reference. Đây là tín hiệu **invariant sai** tương đối trực tiếp.
+If the predicate waits only for `status == PAID`, the test can stop waiting and fail the assertion due to a missing reference. That is a relatively direct signal of a **violated invariant**.
 
-Nếu predicate chờ `paidAndConsistent()`, test timeout khi reference không bao giờ xuất hiện. Đây là tín hiệu **không đạt trạng thái hoàn tất theo hợp đồng**, nhưng cần kiểm tra snapshot cuối để biết field nào sai.
+If the predicate waits for `paidAndConsistent()`, the test times out when the reference never appears. That signals **failure to reach contract completion**, though you must inspect the final snapshot to see which field failed.
 
-Hai thiết kế đều có giá trị tùy vào đặc điểm cập nhật state. Không nên lấy thông báo timeout làm bằng chứng duy nhất rằng listener không được gọi.
+Both designs are valid depending on state-update characteristics. Never treat a timeout message as sole proof that the listener was never invoked.
 
-## 13. CI quality gate cho state cuối và invariant
+## 13. CI Quality Gate for Final State and Invariants
 
-Một bộ test chất lượng cho pull request nên gồm:
+A solid pull-request test suite should include:
 
-1. **Unit test domain:** kiểm tra transition thành công và việc từ chối dữ liệu không hợp lệ (amount, currency, reference, trạng thái xuất phát).
-2. **Module integration test:** `@ApplicationModuleTest` phát event rồi chờ state và invariant qua query API, có timeout hữu hạn.
-3. **Test lỗi/rollback:** nếu transaction ghi thất bại, không được thấy trạng thái thành công giả.
-4. **Test idempotency:** event duplicate không tạo thêm receipt/ledger entry; có cơ chế quan sát xử lý lại hoàn tất.
-5. **Test kiến trúc:** `ApplicationModules.of(...).verify()` chặn phụ thuộc sai giữa module.
-6. **Integration end-to-end khi cần:** các state có quan hệ xuyên module hội tụ qua đúng public APIs.
-7. **Báo cáo:** timeout và assertion sai làm CI fail, có log/correlation ID đủ phân tích.
+1. **Domain unit tests:** verify successful transitions and rejection of invalid inputs (amount, currency, reference, starting status).
+2. **Module integration tests:** `@ApplicationModuleTest` publishing events and waiting for state and invariants via query APIs, with finite timeouts.
+3. **Failure/rollback tests:** when a write transaction fails, no false success state may be visible.
+4. **Idempotency tests:** duplicate events create no extra receipts/ledger entries; include a signal confirming replay completion.
+5. **Architecture tests:** `ApplicationModules.of(...).verify()` blocks invalid inter-module dependencies.
+6. **End-to-end integration when needed:** cross-module states converge through proper public APIs.
+7. **Reporting:** timeouts and failed assertions fail CI, with logs/correlation IDs sufficient for analysis.
 
-Ví dụ dự án Gradle đã cấu hình các bài test trong task `test`:
+Example for a Gradle project with tests configured in the `test` task:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration test có task riêng, CI phải chạy cả task đó. Không dùng retry vô điều kiện để che lỗi flaky và không mở rộng timeout cho mọi bài test khi chưa biết nguyên nhân.
+If integration tests have a dedicated task, CI must run that task as well. Do not use unconditional retries to hide flaky failures, and do not raise timeouts across all tests without finding the root cause.
 
-Một bảng yêu cầu nghiệm thu có thể dùng trong code review:
+An acceptance checklist usable during code review:
 
-| Hợp đồng | Bằng chứng |
+| Contract | Evidence |
 | --- | --- |
-| Đúng state cuối | `PAID` hoặc terminal state tương ứng với use case. |
-| Đúng dữ liệu liên quan | Amount, currency, reference, `paidAt` và ID tương quan. |
-| Không có tác động phụ trùng | Ledger/receipt count hoặc idempotency proof. |
-| Dữ liệu đã quan sát được | Query API đọc sau commit/hội tụ. |
-| Đúng ranh giới module | Không có dependency tới implementation ngoài phạm vi. |
-| Không flaky | Timeout hữu hạn, fixture độc lập và transaction đúng. |
+| Valid final state | `PAID` or corresponding terminal state for the use case. |
+| Valid related data | Amount, currency, reference, `paidAt`, and correlation ID. |
+| No duplicate side effects | Ledger/receipt count or idempotency proof. |
+| Observable data | Query API read after commit/convergence. |
+| Respects module boundaries | No dependencies on out-of-scope implementations. |
+| Non-flaky | Bounded timeout, isolated fixtures, and proper transactions. |
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-**Bài A — thiếu invariant:** tạo event `PaymentCaptured` có amount đúng, nhưng cố ý cho listener đổi `status = PAID` mà không ghi `paidAt` trong nhánh thực hành. So sánh kết quả của test chỉ kiểm tra enum với test chờ `paidAndConsistent()`. Khôi phục listener sau thử nghiệm.
+**Exercise A — Missing invariant:** emit `PaymentCaptured` with the right amount, while temporarily modifying the listener on a practice branch to set `status = PAID` without writing `paidAt`. Compare a test checking only the enum against one waiting for `paidAndConsistent()`. Restore the listener afterward.
 
-**Bài B — chẩn đoán thông báo thất bại:** viết hai scenario: (A) đợi đủ invariant, (B) đợi `captureTerminal()` rồi assert tất cả field. Cho lỗi thiếu reference và quan sát khác biệt giữa timeout với assertion trực tiếp. Giải thích khi nào mỗi cách phù hợp.
+**Exercise B — Diagnosing failure messages:** write two scenarios: (A) waiting for the full invariant, and (B) waiting for `captureTerminal()` then asserting all fields. Trigger a missing-reference bug and observe the difference between a timeout and a direct assertion failure. Explain when each fits best.
 
-**Bài C — sai currency và amount:** viết unit test cho aggregate từ chối event có amount thiếu hoặc currency không khớp; chứng minh không thể commit state `PAID` với dữ liệu không hợp lệ.
+**Exercise C — Wrong currency and amount:** write a unit test for the aggregate rejecting an event with a short amount or mismatched currency; prove `PAID` cannot be committed with invalid data.
 
-**Bài D — bản snapshot nhất quán:** so sánh test đọc `status`, `capturedAmount` và `transactionReference` qua ba query khác nhau với test trả một `OrderPaymentView`. Mô tả nguy cơ trộn state khi listener hoặc read model cập nhật đồng thời.
+**Exercise D — Consistent snapshot:** compare a test reading `status`, `capturedAmount`, and `transactionReference` via three separate queries against a test returning one `OrderPaymentView`. Describe the risk of mixing states when listeners or read models update concurrently.
 
-**Bài E — event bị phát lại:** tạo cơ chế test phát hai lần cùng `transactionReference`. Sau khi xác nhận việc xử lý lại đã kết thúc, kiểm tra tổng captured amount và số ledger entry, không chỉ status `PAID`.
+**Exercise E — Replayed events:** build a test mechanism dispatching the same `transactionReference` twice. After confirming reprocessing finished, assert total captured amount and ledger entry count, not just `PAID`.
 
-**Bài F — invariant xuyên module:** xây dựng test đặt hàng + thanh toán + chuẩn bị giao. Chờ public API `orders` báo `paidAndConsistent()` và public API `fulfillment` báo `READY_TO_SHIP` theo cùng ID, có timeout riêng cho từng bước. Không truy cập repository nội bộ của module khác.
+**Exercise F — Cross-module invariants:** build an ordering + payment + fulfillment preparation test. Wait for `orders`'s public API to report `paidAndConsistent()` and `fulfillment`'s public API to report `READY_TO_SHIP` for the same ID, with per-step timeouts. Never access another module's internal repositories.
 
-**Bài G — quality gate:** đưa test `ApplicationModules.verify()` cùng test state/invariant vào CI. Tạo thử một import trái ranh giới ở nhánh học tập để xác minh gate bắt lỗi, rồi hoàn nguyên.
+**Exercise G — Quality gate:** add `ApplicationModules.verify()` tests alongside state/invariant tests in CI. Experimentally introduce a boundary-violating import on a study branch to verify the gate catches the error, then revert it.
 
-**Tiêu chí đạt:** học viên phân biệt trạng thái terminal với invariant, thiết kế predicate/andVerify đúng ngữ nghĩa, đọc một snapshot đáng tin cậy sau commit, phát hiện lỗi thiếu field và duplicate event, đồng thời kiểm tra ranh giới Modulith.
+**Passing criteria:** learners distinguish terminal state from invariants, design semantically accurate predicates and `andVerify` blocks, read a reliable post-commit snapshot, catch missing fields and duplicate events, and enforce Modulith boundaries.
 
-## 15. Tổng kết và tài liệu tham khảo
+## 15. Summary and References
 
-Trong kiểm thử Spring Modulith, **state cuối đúng chỉ là điểm bắt đầu**. Một kết quả nghiệp vụ đáng tin cậy còn phải bảo toàn invariant: đúng tiền, đúng giao dịch, đúng thời điểm, đúng quan hệ dữ liệu và không có tác động phụ sai. Hãy định nghĩa trạng thái kết thúc của đúng workflow, chọn nguồn quan sát nhất quán, chờ bằng `Scenario`, assert các trường quan trọng và bổ sung test domain cho mọi đường chuyển trạng thái.
+In Spring Modulith testing, **the right final status is only the starting point**. A trustworthy business outcome must also preserve invariants: right amount, right transaction, right timestamp, right data relationships, and zero duplicate side effects. Define the exact workflow's terminal state, pick a consistent observation source, wait with `Scenario`, assert critical fields, and complement with domain tests across all transition paths.
 
-Kiểm chứng `ApplicationModules.verify()` bảo vệ **cấu trúc phụ thuộc**; `@ApplicationModuleTest` và test tích hợp bảo vệ **hành vi và invariant**. Khi cả hai nhóm có mặt trong CI quality gate, hệ thống có cơ hội phát hiện sớm hồi quy khi thay đổi listener, persistence hoặc ranh giới module.
+`ApplicationModules.verify()` protects **dependency structure**; `@ApplicationModuleTest` and integration tests protect **behavior and invariants**. When both sit in the CI quality gate, teams catch regressions early whenever listeners, persistence, or module boundaries change.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và state change.
-- [Spring Modulith Javadoc — Scenario.When](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): API chờ state, kiểm chứng và timeout.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và quy tắc phụ thuộc.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): xử lý event và các tình huống công bố lại sự kiện.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): event sau commit và transaction visibility.
-- [Java SE — BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html): so sánh số tiền chính xác với `compareTo(...)`.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and state changes.
+- [Spring Modulith Javadoc — Scenario.When](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): state waiting API, verification, and timeouts.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and dependency rules.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event processing and republication scenarios.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): post-commit events and transaction visibility.
+- [Java SE — BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html): exact monetary comparisons with `compareTo(...)`.

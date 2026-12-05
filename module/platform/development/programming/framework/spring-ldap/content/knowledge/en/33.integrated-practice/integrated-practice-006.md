@@ -1,24 +1,24 @@
-# Phân trang search subtree với server control
+# Paginating Subtree Searches with Server Controls
 
-## 1. Bài toán thực hành và kết quả cần đạt
+## 1. Practice Problem and Target Outcomes
 
-Một doanh nghiệp quản lý hàng chục nghìn nhân viên trong LDAP directory. Ứng dụng Spring Boot dùng **Spring LDAP** để đọc các entry người dùng dưới **ou=people,dc=example,dc=org**, đồng bộ tên hiển thị và email vào hệ thống nội bộ. Khi chỉ có vài chục entry, một lệnh **LdapTemplate.search()** trả về danh sách là đủ. Nhưng khi subtree có hàng chục nghìn entry, truy vấn không phân trang có thể gặp giới hạn kích thước của server, timeout, tải bộ nhớ lớn và khó phục hồi nếu có lỗi giữa chừng.
+An enterprise manages tens of thousands of employees in an LDAP directory. A Spring Boot application uses **Spring LDAP** to read user entries under **ou=people,dc=example,dc=org**, syncing display names and emails into an internal system. With only a few dozen entries, a single **LdapTemplate.search()** returning a list is sufficient. However, when a subtree contains tens of thousands of entries, an unpaginated query can hit server size limits, timeouts, high memory consumption, and recovery difficulties if an error occurs mid-run.
 
-Mục tiêu của bài **Thực hành tổng hợp** là triển khai **LDAP subtree search có phân trang ở phía server**, dùng **Simple Paged Results Control (RFC 2696)** thông qua **PagedResultsDirContextProcessor** của Spring LDAP. Người học sẽ:
+The goal of this **Integrated Practice** lab is to implement **server-side paginated LDAP subtree searches**, using the **Simple Paged Results Control (RFC 2696)** via Spring LDAP's **PagedResultsDirContextProcessor**. Learners will:
 
-1. Phân biệt **search scope**, **page size**, **server size limit** và **page cookie**.
-2. Cấu hình **ContextSource** cùng TLS và tài khoản đọc có quyền tối thiểu.
-3. Viết truy vấn subtree với **LdapTemplate**, **SearchControls** và server control.
-4. Xử lý nhiều trang bằng cookie đến khi server xác nhận hết dữ liệu.
-5. Ánh xạ attribute thành DTO không làm rò rỉ JNDI vào tầng nghiệp vụ.
-6. Giới hạn tài nguyên, xử lý lỗi, phân biệt kết quả rỗng với một đợt quét chưa hoàn tất.
-7. Kiểm thử với LDAP server thực sự hỗ trợ paged results, kể cả thay đổi dữ liệu giữa các trang.
+1. Distinguish **search scope**, **page size**, **server size limit**, and **page cookie**.
+2. Configure **ContextSource** with TLS and a least-privilege read account.
+3. Write a subtree query using **LdapTemplate**, **SearchControls**, and a server control.
+4. Process multiple pages using cookies until the server confirms no more data remains.
+5. Map attributes to a DTO without leaking JNDI into the business layer.
+6. Bound resources, handle errors, and distinguish an empty result from an incomplete scan.
+7. Test against an LDAP server that actually supports paged results, including data changes between pages.
 
-**Sản phẩm của bài tập:** một thành phần đọc từng trang và chuyển các batch dữ liệu sang bộ tiêu thụ; một bộ test kiểm tra tập kết quả và khả năng xử lý sự cố; một checklist vận hành trước khi dùng trên directory thật.
+**Lab deliverables:** a component that reads page by page and forwards batches to a consumer; a test suite verifying results and failure handling; and an operational checklist prior to running against a live directory.
 
-## 2. Hiểu cấu trúc DIT và subtree search
+## 2. Understanding DIT Structure and Subtree Search
 
-**DIT (Directory Information Tree)** là cây entry được định danh bằng **DN (Distinguished Name)**. Ví dụ:
+A **DIT (Directory Information Tree)** is a tree of entries identified by **DN (Distinguished Name)**. For example:
 
 ~~~text
 dc=example,dc=org
@@ -33,71 +33,71 @@ dc=example,dc=org
     └── cn=sync-reader
 ~~~
 
-Khi **ContextSource** có base **dc=example,dc=org**, tham số search base **ou=people** trong **LdapTemplate** thường được hiểu là tên *tương đối với base đã cấu hình*. Không nối thêm **dc=example,dc=org** lần nữa, trừ khi cấu hình ContextSource và API sử dụng DN tuyệt đối được thiết kế riêng.
+When **ContextSource** has base **dc=example,dc=org**, the search base parameter **ou=people** in **LdapTemplate** is normally interpreted as a name *relative to the configured base*. Do not append **dc=example,dc=org** again unless a custom ContextSource configuration and API explicitly use absolute DNs.
 
-Các search scope chuẩn của JNDI:
+Standard JNDI search scopes:
 
-| Scope | Phạm vi | Ví dụ khi base là ou=people |
+| Scope | Coverage | Example When Base Is ou=people |
 | --- | --- | --- |
-| **OBJECT_SCOPE** | Chỉ entry tại base | Bản thân ou=people |
-| **ONELEVEL_SCOPE** | Các entry con trực tiếp của base | Những uid trực tiếp dưới ou=people |
-| **SUBTREE_SCOPE** | Base và mọi cấp con cháu | Cả uid dưới OU lồng nhau nếu filter khớp |
+| **OBJECT_SCOPE** | Only the base entry itself | `ou=people` itself |
+| **ONELEVEL_SCOPE** | Direct child entries of the base | `uid` entries directly under `ou=people` |
+| **SUBTREE_SCOPE** | Base and all descendant levels | Including `uid` entries in nested OUs if the filter matches |
 
-Trong bài này chọn **SUBTREE_SCOPE** nhằm tìm người ở mọi cấp dưới **ou=people**. Bộ lọc cố định **(objectClass=inetOrgPerson)** giới hạn kiểu entry trả về. Thực tế có thể cần filter chính xác hơn để loại account kỹ thuật và những OU không thuộc phạm vi đồng bộ.
+This lab selects **SUBTREE_SCOPE** to find users at all levels under **ou=people**. A fixed filter **(objectClass=inetOrgPerson)** restricts the returned entry type. In practice, a stricter filter may be needed to exclude technical accounts and out-of-scope OUs.
 
-## 3. Vì sao giới hạn kết quả và phân trang không giống nhau?
+## 3. Why Result Limits and Pagination Are Not the Same
 
-Giả sử server có 12.000 nhân viên và giới hạn mặc định 1.000 entry trên một search.
+Suppose the server holds 12,000 employees and enforces a default limit of 1,000 entries per search.
 
-- **search không phân trang:** một request có thể bị từ chối, trả lỗi **SizeLimitExceededException**, hoặc kết quả không đủ theo cách server/client xử lý. Không được coi 1.000 bản ghi đầu là toàn bộ 12.000 bản ghi.
-- **phân trang tại application sau khi search:** gọi search lấy mọi entry rồi chia danh sách thành các nhóm 200 trong Java. Cách này **không giảm** giới hạn và tải của thao tác LDAP ban đầu.
-- **phân trang tại LDAP server:** client gửi yêu cầu với page size 200 qua **Simple Paged Results Request Control**; server trả một phần kết quả và cookie để client yêu cầu trang tiếp.
+- **Unpaginated search:** a single request may be rejected, throw **SizeLimitExceededException**, or return truncated results depending on server/client handling. Never treat the first 1,000 records as all 12,000 records.
+- **Application-side pagination after search:** calling search to fetch every entry and then slicing the list into batches of 200 in Java. This **does not reduce** the limit or load of the initial LDAP operation.
+- **LDAP server-side pagination:** the client sends a request with page size 200 via the **Simple Paged Results Request Control**; the server returns a chunk of results and a cookie so the client can request the next page.
 
 ~~~mermaid
 sequenceDiagram
     participant App as Spring LDAP client
     participant Server as LDAP server
-    App->>Server: Search subtree + pageSize=200, cookie rỗng
-    Server-->>App: Trang 1 + cookie C1
-    App->>Server: Cùng search + pageSize=200, cookie C1
-    Server-->>App: Trang 2 + cookie C2
-    App->>Server: Cùng search + pageSize=200, cookie C2
-    Server-->>App: Trang cuối + cookie rỗng
-    Note over App: Chỉ lúc này mới xem đã đọc hết
+    App->>Server: Subtree search + pageSize=200, empty cookie
+    Server-->>App: Page 1 + cookie C1
+    App->>Server: Same search + pageSize=200, cookie C1
+    Server-->>App: Page 2 + cookie C2
+    App->>Server: Same search + pageSize=200, cookie C2
+    Server-->>App: Last page + empty cookie
+    Note over App: Only now treat the scan as complete
 ~~~
 
-**Page size** là số entry client mong muốn nhận mỗi trang; server vẫn áp dụng chính sách và giới hạn riêng. **Cookie** là chuỗi byte opaque do server cấp, không phải số trang hay offset. Không tự sửa cookie, không chuyển cookie của một query sang query khác và không giả định nó tồn tại mãi sau restart.
+**Page size** is the number of entries the client requests per page; the server still enforces its own policies and limits. **Cookie** is an opaque byte array issued by the server, not a page number or offset. Never edit a cookie, transfer a cookie from one query to another, or assume it persists across restarts.
 
 ## 4. Simple Paged Results Control – RFC 2696
 
-LDAP Simple Paged Results có OID **1.2.840.113556.1.4.319**. Một request có control này mang:
+LDAP Simple Paged Results has OID **1.2.840.113556.1.4.319**. A request carrying this control includes:
 
-- **size:** kích thước trang mong muốn.
-- **cookie:** giá trị rỗng ở yêu cầu đầu; về sau dùng cookie server trả từ response trước.
+- **size:** desired page size.
+- **cookie:** empty on the first request; thereafter, the cookie returned by the server in the previous response.
 
-Response control có **estimated result size** (một giá trị ước lượng, có thể là 0) và **cookie** cho lần gọi tiếp theo. **Cookie rỗng** thể hiện server không còn trang tiếp theo trong ngữ cảnh search đó. Số lượng ước lượng **không phải** cơ sở để xác nhận đã quét đầy đủ.
+The response control contains an **estimated result size** (an estimate, which may be 0) and a **cookie** for the next call. An **empty cookie** indicates the server has no further pages in that search context. The estimated count is **not** a valid basis for declaring a full scan complete.
 
-Thao tác search giữa các trang phải giữ **cùng base, scope, filter và thuộc tính/các search option liên quan**. Một số server gắn cookie với trạng thái session hoặc chính connection; kiểm thử với topology và cấu hình pool thực tế là bắt buộc.
+Search calls across pages must preserve the **same base, scope, filter, and relevant attributes/search options**. Some servers bind the cookie to session state or the specific connection; testing against your actual topology and pool configuration is mandatory.
 
-**Điểm đặc biệt:** RFC 2696 **không cam kết snapshot nhất quán** của toàn bộ subtree khi entry được tạo, xóa hoặc move trong khi đang quét. Các entry có thể xuất hiện hoặc biến mất giữa những trang; pagination là phương thức giới hạn lượng dữ liệu, **không tự động là cơ chế đồng bộ CDC hoặc transaction**.
+**Key caveat:** RFC 2696 **does not guarantee a consistent snapshot** of the entire subtree when entries are created, deleted, or moved during a scan. Entries may appear twice or disappear between pages; pagination is a way to bound result chunks, **not automatically a CDC sync mechanism or transaction**.
 
-## 5. Chuẩn bị LDAP server và dữ liệu thử nghiệm
+## 5. Preparing the LDAP Server and Test Data
 
-Môi trường đề xuất:
+Recommended environment:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Java 17+ và Spring Boot phù hợp | Chạy ứng dụng Java |
-| Spring LDAP, sử dụng **LdapTemplate** | Gửi search và nhận control |
-| LDAP server hỗ trợ RFC 2696 | Thực sự phân trang ở phía server |
-| Test directory với OU **ou=people** | Phạm vi tìm kiếm có kiểm soát |
-| Tài khoản đọc LDAP riêng | Quyền đọc chỉ trong subtree và những attribute cần thiết |
-| TLS/LDAPS hoặc StartTLS | Bảo vệ credential và dữ liệu đường truyền |
-| Bộ kiểm thử JUnit 5 | Xác minh tích hợp và lỗi |
+| Java 17+ and compatible Spring Boot | Runs the Java application |
+| Spring LDAP using **LdapTemplate** | Sends searches and receives controls |
+| LDAP server supporting RFC 2696 | Performs actual server-side pagination |
+| Test directory with **ou=people** OU | Controlled search scope |
+| Dedicated LDAP read account | Read permission restricted to the subtree and needed attributes |
+| TLS/LDAPS or StartTLS | Protects credentials and data in transit |
+| JUnit 5 test suite | Verifies integration and error cases |
 
-Dữ liệu thử có thể gồm 5–7 entry **inetOrgPerson**, mỗi entry có **uid**, **cn**, **sn**, và **mail**. Nếu server hỗ trợ operational attribute **entryUUID**, yêu cầu rõ thuộc tính này và kiểm tra bind account được phép đọc.
+Test data can include 5–7 **inetOrgPerson** entries, each with **uid**, **cn**, **sn**, and **mail**. If the server supports the operational attribute **entryUUID**, request it explicitly and verify the bind account is allowed to read it.
 
-Một entry mẫu:
+Sample entry:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -111,13 +111,13 @@ sn: Nguyen
 mail: lan@example.org
 ~~~
 
-**Lưu ý về schema:** một số giá trị như **entryUUID** do server quản lý và không được tự khai báo khi nạp LDIF. Active Directory dùng **objectGUID** (nhị phân); ví dụ mapper cho **entryUUID** trong bài này chỉ áp dụng khi schema/server hỗ trợ.
+**Schema note:** values like **entryUUID** are server-managed and must not be manually declared during LDIF import. Active Directory uses **objectGUID** (binary); the **entryUUID** mapper example in this lesson only applies when the schema/server supports it.
 
-Trước khi lập trình, xác nhận server thực sự hỗ trợ **Simple Paged Results** (có thể kiểm tra khả năng control và thực hiện tìm kiếm có phân trang). Không dựa vào việc server chấp nhận TCP connection để kết luận control đã hoạt động.
+Before coding, confirm the server actually supports **Simple Paged Results** (check supported controls and run a paginated search). Do not rely on the server accepting a TCP connection as proof that the control works.
 
-## 6. Cấu hình ContextSource và kết nối an toàn
+## 6. Configuring ContextSource and Secure Connections
 
-Ví dụ cấu hình Spring Boot dùng **LDAPS**:
+Spring Boot configuration example using **LDAPS**:
 
 ~~~yaml
 spring:
@@ -129,20 +129,20 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các yêu cầu trước khi chạy:
+Prerequisites before running:
 
-1. **Dùng TLS đúng cách:** truststore hợp lệ, xác minh certificate và hostname. Không tắt kiểm tra TLS để né lỗi certificate.
-2. **Không hard-code secret:** quản lý bind DN/password qua cấu hình bí mật của môi trường chạy.
-3. **Quyền đọc tối thiểu:** service account chỉ đọc subtree và attribute cần thiết; không cần quyền sửa group hoặc password.
-4. **Timeout:** cấu hình connect timeout, read timeout và thời hạn thực hiện một lượt search; **SearchControls.setTimeLimit** không thay thế network read timeout.
-5. **Pooling:** kiểm tra cơ chế giữ kết nối, trạng thái bind và TLS/StartTLS. Không trộn session của các principal khác nhau.
-6. **Giới hạn tài nguyên:** quy định page size, số trang tối đa và tổng số entry tối đa cho một lượt quét.
+1. **Use TLS properly:** valid truststore, certificate and hostname verification. Never disable TLS checks to bypass certificate errors.
+2. **Never hard-code secrets:** supply bind DN/password via runtime secret configuration.
+3. **Least-privilege read access:** the service account reads only the target subtree and needed attributes; no group-edit or password-read rights.
+4. **Timeouts:** configure connect timeout, read timeout, and per-search execution time limit; **SearchControls.setTimeLimit** does not replace network read timeouts.
+5. **Pooling:** verify connection retention, bind state, and TLS/StartTLS handling. Never mix sessions of different principals.
+6. **Resource limits:** cap page size, maximum pages, and maximum total entries per scan.
 
-Trong bài dùng **LdapTemplate** để truy cập trực tiếp. **LdapClient** hoặc ODM có thể giúp thao tác entry hoặc mapping nhưng khi cần server control cho paged results, phải chọn API có khả năng gửi/nhận control tương đương. Không tự suy ra rằng một API chỉ hỗ trợ tìm kiếm thông thường cũng đã triển khai paging.
+This lab uses **LdapTemplate** for direct control access. **LdapClient** or ODM can assist with entry manipulation or mapping, but when you need server controls for paged results, choose an API capable of sending and receiving the corresponding control. Never assume an API that supports plain searches also implements paging.
 
-## 7. Thiết kế DTO và hợp đồng xử lý từng trang
+## 7. Designing the DTO and Page-Processing Contract
 
-Lớp nghiệp vụ không cần nhìn thấy cookie, JNDI **SearchControls**, **DirContextOperations** hoặc **NamingException**. Tầng hạ tầng chuyển attribute sang một DTO trung lập:
+The business layer does not need to see cookies, JNDI **SearchControls**, **DirContextOperations**, or **NamingException**. The infrastructure layer maps attributes into a neutral DTO:
 
 ~~~java
 // domain/DirectoryPerson.java
@@ -157,7 +157,7 @@ public record DirectoryPerson(
 ) {}
 ~~~
 
-Một interface nhận kết quả theo batch:
+A batch-receiving interface:
 
 ~~~java
 // application/DirectoryPageSink.java
@@ -172,9 +172,9 @@ public interface DirectoryPageSink {
 }
 ~~~
 
-Giả sử downstream lưu vào SQL, sink có thể **upsert idempotent** từng bản ghi theo **(directorySource, stableEntryId)**. Không tạo một List chứa toàn bộ kết quả chỉ để chia lại thành trang. Với ứng dụng chỉ xem dữ liệu, sink có thể xử lý ngay một trang rồi bỏ khỏi bộ nhớ.
+Assuming downstream persistence in SQL, the sink can perform an **idempotent upsert** per record keyed by **(directorySource, stableEntryId)**. Never accumulate a List holding all results just to re-slice it into pages. For read-only display apps, the sink can process a page immediately and discard it from memory.
 
-Chúng ta sẽ công bố **ScanStats** sau khi **tất cả** các trang được đọc thành công; nếu có lỗi ở trang giữa thì **không được trả một trạng thái “scan hoàn tất” với dữ liệu thiếu**.
+We publish **ScanStats** only after **all** pages are read successfully; if an error occurs mid-way, **never return a "scan completed" status with partial data**.
 
 ~~~java
 // application/ScanStats.java
@@ -183,11 +183,11 @@ package com.example.paging.application;
 public record ScanStats(int pagesRead, long entriesRead) {}
 ~~~
 
-## 8. Triển khai Spring LDAP PagedResultsDirContextProcessor
+## 8. Implementing Spring LDAP PagedResultsDirContextProcessor
 
-Spring LDAP hỗ trợ xử lý controls qua **DirContextProcessor**. Thành phần **PagedResultsDirContextProcessor** quản lý cookie giữa các yêu cầu search trong một vòng lặp; API cụ thể cần tương thích với phiên bản Spring LDAP của dự án.
+Spring LDAP supports control handling through **DirContextProcessor**. **PagedResultsDirContextProcessor** manages the cookie across search requests inside a loop; check exact API compatibility with your project's Spring LDAP version.
 
-Mã sau sử dụng overload **LdapTemplate.search(base, filter, SearchControls, ContextMapper, DirContextProcessor)**. Mục tiêu là đọc từng trang và chuyển dữ liệu sang consumer, không giữ toàn bộ kết quả trong RAM.
+The code below uses the **LdapTemplate.search(base, filter, SearchControls, ContextMapper, DirContextProcessor)** overload. The goal is to read one page at a time and pass batches to the consumer without holding the entire dataset in RAM.
 
 ~~~java
 // infrastructure/ldap/SpringLdapSubtreePager.java
@@ -251,9 +251,9 @@ public final class SpringLdapSubtreePager {
             pages++;
             entries += page.size();
             if (pages > MAX_PAGES || entries > MAX_ENTRIES) {
-                // Không được đánh dấu scan hoàn tất nếu vượt giới hạn.
+                // Must not mark scan complete if limit is exceeded.
                 throw new DirectoryScanLimitException(
-                        "Vượt ngân sách quét subtree");
+                        "Subtree scan budget exceeded");
             }
 
             sink.accept(List.copyOf(page));
@@ -267,7 +267,7 @@ public final class SpringLdapSubtreePager {
         String value = entry.getStringAttribute(attributeName);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu attribute LDAP: " + attributeName);
+                    "Missing LDAP attribute: " + attributeName);
         }
         return value;
     }
@@ -286,34 +286,34 @@ public final class DirectoryScanLimitException
 }
 ~~~
 
-### Diễn giải từng phần
+### Component-by-Component Explanation
 
-**SearchControls.SUBTREE_SCOPE** yêu cầu duyệt mọi nhánh con của base. **BASE** là tên tương đối với ContextSource; filter được cố định theo objectClass để chỉ trả person entry. **setReturningAttributes** giảm dữ liệu truyền về và thể hiện rõ attribute nào mapper cần. **setTimeLimit(15_000)** là giới hạn thời gian áp dụng cho search qua JNDI; cần cấu hình timeout mạng tách biệt và đo lường trên server thật.
+**SearchControls.SUBTREE_SCOPE** traverses all descendant branches under the base. **BASE** is relative to ContextSource; the filter is fixed on objectClass to return only person entries. **setReturningAttributes** cuts payload size and states explicitly which attributes the mapper requires. **setTimeLimit(15_000)** sets a JNDI search time limit; configure network timeouts separately and benchmark against a real server.
 
-**PagedResultsDirContextProcessor(PAGE_SIZE)** chuẩn bị request control. Đối tượng **paging** phải được tái sử dụng trong toàn bộ vòng lặp, vì nó giữ cookie mới nhận cho trang tiếp theo. **paging.hasMore()** cho biết có trang tiếp theo theo control đã xử lý; **không dừng chỉ vì một trang trả ít hơn PAGE_SIZE** hay vì estimate bằng 0.
+**PagedResultsDirContextProcessor(PAGE_SIZE)** prepares the request control. The same **paging** instance must be reused across the entire loop because it stores the newly returned cookie for the next page. **paging.hasMore()** indicates whether more pages exist per the processed response control; **do not stop simply because a page returned fewer than PAGE_SIZE entries** or because the estimate is 0.
 
-**DirectoryPageSink** nhận một trang tại một thời điểm. Nếu sink ghi SQL, cần transaction ngắn, xử lý idempotent và cơ chế báo lỗi để toàn bộ scan không được đánh dấu hoàn tất khi sink thất bại. Bộ giới hạn MAX_PAGES/MAX_ENTRIES bảo vệ tải; nếu bị chạm, coi scan là **incomplete** và báo lỗi.
+**DirectoryPageSink** receives one page at a time. If the sink writes to SQL, use short transactions, idempotent handling, and error propagation so the scan is never marked complete if the sink fails. MAX_PAGES/MAX_ENTRIES guardrails protect load; if hit, treat the scan as **incomplete** and raise an error.
 
-**Điểm triển khai cần kiểm tra với server:** một số directory yêu cầu cookie được sử dụng trên cùng LDAP connection hoặc cùng session. Nếu LdapTemplate mở/đóng context giữa các trang và server không chấp nhận việc chuyển cookie, cần cấu hình một phạm vi **single context** bằng cơ chế phù hợp của Spring LDAP (ví dụ **SingleContextSource**) và kiểm thử connection affinity. Không giả định pooling tự bảo đảm cùng kết nối.
+**Deployment detail to verify with your server:** some directories require the cookie to be sent over the same LDAP connection or session. If LdapTemplate opens and closes contexts between pages and the server rejects cross-connection cookies, configure a **single-context** scope using the appropriate Spring LDAP mechanism (such as **SingleContextSource**) and test connection affinity. Never assume pooling automatically guarantees the same connection.
 
-**Không dùng tên DN làm khóa nghiệp vụ:** entryUUID là ví dụ ID ổn định trong nhiều OpenLDAP server. Khi entry bị move/rename, dùng **directorySource + stableEntryId** để đối soát. Một DN từ **entry.getDn()** có thể là tên tương đối; không tự ghép lại từ login nếu cần sửa một entry sau này.
+**Never use a DN as a business key:** `entryUUID` is an example of a stable ID on many OpenLDAP servers. When an entry is moved or renamed, match on **directorySource + stableEntryId**. A DN from **entry.getDn()** may be relative; never reconstruct it from login if you need to modify an entry later.
 
-## 9. Kiểm tra server control và quyền hỗ trợ
+## 9. Verifying Server Controls and Supported Permissions
 
-Trước khi chạy scanner ở production, cần xác minh **control thực sự được server xử lý**:
+Before running the scanner in production, verify **the control is actually processed by the server**:
 
-- LDAP server công bố hỗ trợ control phù hợp hoặc chấp nhận tìm kiếm có phân trang trong test thực tế.
-- Search trả các response controls theo đúng RFC 2696 và bộ xử lý nhận cookie.
-- Trang tiếp nối được trả đúng khi dùng cookie server trước, chứ không phải cùng một tập entry lặp vô hạn.
-- Trang cuối có cookie rỗng và vòng lặp kết thúc.
-- Sai ACL, search base không tồn tại, filter không phù hợp hoặc schema khác phải tạo kết quả/lỗi có thể phân biệt.
-- Khi server không hỗ trợ control, **fail rõ ràng**; không âm thầm chuyển sang search không phân trang cho tập dữ liệu lớn.
+- The LDAP server advertises the control or accepts paginated searches in real tests.
+- Searches return RFC 2696 response controls and the processor captures the cookie.
+- Subsequent pages advance using the previous server cookie rather than repeating the same entries infinitely.
+- The final page returns an empty cookie and the loop terminates.
+- Wrong ACLs, non-existent search bases, mismatched filters, or differing schemas produce distinguishable results/errors.
+- When the server does not support the control, **fail explicitly**; never silently fall back to an unpaginated search on large datasets.
 
-Nếu thư viện hoặc server không hỗ trợ PagedResultsDirContextProcessor trong bối cảnh dự án, chọn một LDAP client/control implementation có khả năng gửi **Simple Paged Results** chính xác. Không thay thế bằng xử lý danh sách ở Java rồi tuyên bố là server-side pagination.
+If a library or server cannot work with PagedResultsDirContextProcessor in your project context, select an LDAP client/control implementation capable of sending **Simple Paged Results** properly. Never replace it with in-memory Java list slicing and call it server-side pagination.
 
-### Thử từ công cụ LDAP
+### Testing with LDAP CLI Tools
 
-Trên môi trường thử nghiệm có **ldapsearch** hỗ trợ paged results:
+In a test environment where **ldapsearch** supports paged results:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -324,23 +324,23 @@ ldapsearch -LLL -x \
   "(objectClass=inetOrgPerson)" uid cn mail entryUUID
 ~~~
 
-Lệnh dùng **-W** để nhập password tương tác, tránh đưa password lên command line. Cú pháp tùy bản **ldapsearch**, và **-E pr=...** phải được công cụ hỗ trợ. Đừng coi việc lệnh kết thúc không lỗi là đủ: kiểm tra số ID duy nhất thu được và quyền đọc operational attribute.
+The command uses **-W** for interactive password entry, avoiding passwords on the command line. Syntax depends on the **ldapsearch** build, and **-E pr=...** must be supported by the tool. Do not treat a zero exit code as sufficient: inspect the unique IDs returned and verify read access to operational attributes.
 
-## 10. Filter, DN và bảo vệ dữ liệu đầu vào
+## 10. Filters, DNs, and Input Protection
 
-Trong ví dụ mã, filter là hằng số nên không có đầu vào người dùng. Nếu ứng dụng cần tìm theo phòng ban hoặc prefix login, **không nối chuỗi LDAP filter** từ HTTP parameter.
+In the code example, the filter is a constant with no user input. If the application needs to search by department or login prefix, **never concatenate HTTP parameters into LDAP filter strings**.
 
 ~~~java
-// LdapQueryBuilder tạo filter với escaping cho giá trị.
+// LdapQueryBuilder builds filters with value escaping.
 org.springframework.ldap.query.LdapQuery query =
         org.springframework.ldap.query.LdapQueryBuilder.query()
                 .base("ou=people")
                 .where("uid").is(userProvidedLogin);
 ~~~
 
-Với API search dùng **SearchControls + DirContextProcessor**, filter động cần được tạo/encode bằng API LDAP filter an toàn rồi mới truyền vào overload tương ứng. Giữ các tên attribute, search base và kiểu thao tác do ứng dụng xác định, không nhận raw filter từ client.
+With search APIs using **SearchControls + DirContextProcessor**, dynamic filters must be constructed and encoded using a safe LDAP filter API before passing to the overload. Keep attribute names, search base, and operation type under application control; never accept raw filters from clients.
 
-DN có ngữ pháp khác filter. Khi cần dựng DN:
+DNs follow a different grammar from filters. When building a DN:
 
 ~~~java
 javax.naming.Name dn =
@@ -350,78 +350,78 @@ javax.naming.Name dn =
                 .build();
 ~~~
 
-**Không dùng split(",") để tách DN**, vì RDN có thể chứa dấu phẩy được escape. Không dùng DN hoặc email làm identity ổn định mặc định; tên entry có thể đổi khi chuyển OU.
+**Do not split a DN with split(",")**, because an RDN can contain escaped commas. Do not use DN or email as a default stable identity; an entry's name can change when moved across OUs.
 
-## 11. Phân trang không tạo snapshot nhất quán
+## 11. Pagination Does Not Provide a Consistent Snapshot
 
-Giả sử bạn đã đọc trang 1 rồi một quản trị viên bên ngoài chuyển nhân viên **uid=lan** sang OU khác, thêm người mới và xóa một entry trong khi trang 2 đang được tạo.
+Suppose you read page 1 and an external administrator moves **uid=lan** to another OU, adds a new user, and deletes an entry while page 2 is being generated.
 
-Những điều có thể xảy ra tùy server:
+Depending on the server, the following can happen:
 
-- Một entry xuất hiện trong hai trang hoặc bị bỏ qua khi thứ tự/đường đi tìm kiếm thay đổi.
-- Dữ liệu của hai trang thể hiện hai thời điểm quan sát khác nhau.
-- Entry bị xóa sau khi trang đầu được đọc sẽ không có trong phần còn lại.
-- Page cookie có thể hết hạn hoặc không còn hợp lệ nếu server/context thay đổi.
+- An entry appears on two pages or is skipped when ordering/traversal paths shift.
+- Two pages reflect observations from two different points in time.
+- An entry deleted after page 1 is read will not appear in subsequent pages.
+- A page cookie may expire or become invalid if the server/context changes.
 
-**Không suy ra rằng một vòng paged search là snapshot tại một thời điểm.** Nếu kết quả dùng để đồng bộ SQL, sink cần upsert theo stable ID và xử lý idempotent để chịu được bản ghi lặp. Để phát hiện xóa, phải có **change feed/tombstone** hoặc một quá trình reconciliation đầy đủ với guardrail, không chỉ lấy tập ID nhìn thấy từ một scan bị gián đoạn.
+**Do not assume a paged search run is a point-in-time snapshot.** If results feed a SQL sync, the sink must upsert by stable ID and be idempotent to tolerate duplicate records. Detecting deletions requires a **change feed/tombstone** or a full reconciliation process with guardrails—never infer deletions from the IDs observed in an interrupted scan.
 
-Một số server hỗ trợ **server-side sort control (RFC 2891)** để cải thiện thứ tự xác định khi kết hợp với paging. Nhưng sort cũng **không tự tạo snapshot transaction**; việc phối hợp controls cần được kiểm thử vì không phải server nào cũng hỗ trợ tương tự.
+Some servers support **server-side sort controls (RFC 2891)** to improve deterministic ordering alongside paging. Even so, sorting **does not create a transactional snapshot**; combining controls requires testing because server support varies.
 
-## 12. Checkpoint, khôi phục và cookie có phải bookmark?
+## 12. Checkpoints, Recovery, and Are Cookies Bookmarks?
 
-Một câu hỏi thường gặp: “Có thể lưu cookie của trang 7 xuống PostgreSQL rồi hôm sau tiếp tục trang 8 không?”
+A common question: "Can we store page 7's cookie in PostgreSQL and resume from page 8 tomorrow?"
 
-**Không nên coi cookie phân trang RFC 2696 là checkpoint bền vững mặc định.** Cookie thuộc ngữ cảnh search và server. Nó có thể hết hạn, chỉ hợp lệ trong một session, hoặc không được server khác chấp nhận. Nếu restart hoặc failover, hãy chọn chiến lược phù hợp:
+**Never treat RFC 2696 paging cookies as durable checkpoints by default.** A cookie belongs to a specific search context and server. It can expire, be valid only for a single session, or be rejected by another replica. Across restarts or failovers, choose an appropriate strategy:
 
-1. **Quét lại từ đầu** với cùng scope/filter, ghi **idempotent** vào projection. Phù hợp với dữ liệu vừa phải và scan định kỳ.
-2. **Dùng cơ chế incremental sync** được server hỗ trợ, chẳng hạn RFC 4533 LDAP Content Synchronization hoặc AD DirSync, nếu bài toán cần checkpoint thay đổi bền vững. Đây là **controls khác**, với cookie/semantics riêng.
-3. **Đối soát theo stable ID**, kiểm tra số bản ghi và dấu hiệu bất thường trước khi kết luận đã đọc đủ.
+1. **Re-scan from the beginning** with the same scope/filter and write **idempotently** to the projection. Fits moderate data volumes and periodic scans.
+2. **Use a server-supported incremental sync mechanism**, such as RFC 4533 LDAP Content Synchronization or AD DirSync, if the problem requires durable change checkpoints. These are **different controls** with their own cookies and semantics.
+3. **Reconcile by stable ID**, checking record counts and anomaly thresholds before declaring a scan complete.
 
-Nếu scan bị lỗi tại trang 5, không lưu **completed=true**, không xóa những record chưa thấy và không coi 4 trang trước là toàn bộ directory. Nếu downstream upsert từng trang, lần quét lại phải an toàn khi gặp những entry đã ghi.
+If a scan fails on page 5, never record **completed=true**, never delete unseen records, and never treat the first 4 pages as the entire directory. Because downstream upserts run per page, re-scanning from the start must safely handle already-written entries.
 
-Để quản lý xóa bằng full scan, có thể dùng **generation ID**: đánh dấu những ID đã thấy trong vòng quét; chỉ sau khi **tất cả trang thành công** mới so sánh ID chưa xuất hiện, và cần chính sách tránh false delete khi replica/ACL/scope thay đổi.
+To manage deletions via full scans, you can use a **generation ID**: tag every ID seen during the current scan; only after **all pages succeed** compare unseen IDs, backed by policies to prevent false deletes when replicas, ACLs, or scopes change.
 
-## 13. Lỗi phân trang và xử lý exception
+## 13. Pagination Errors and Exception Handling
 
-Một scanner tốt không chỉ quan tâm danh sách kết quả. Những lỗi phải được phân biệt:
+A robust scanner cares about more than just the result list. Errors must be distinguished:
 
-| Lỗi hoặc kết quả | Diễn giải | Ứng xử |
+| Error or Result | Interpretation | Handling |
 | --- | --- | --- |
-| Trang cuối hợp lệ, cookie rỗng | Đã hết kết quả theo phản hồi server | Hoàn tất scan |
-| Trang có 0 entry nhưng cookie tiếp tục | Server báo còn trang khác | Theo control và kiểm tra tiến triển; chặn vòng lặp bất thường |
-| **CommunicationException** hoặc timeout | Chưa chắc đã đọc đủ | Mark scan incomplete, retry có giới hạn |
-| **SizeLimitExceededException** | Search bị giới hạn, không phải trang cuối | Fail; xem server limit và paging control |
-| **NoPermissionException** / bind sai | Không có quyền đọc subtree/attribute | Fail và cảnh báo cấu hình/ACL |
-| **NameNotFoundException** với search base | Base không tồn tại hoặc sai cấu trúc | Lỗi cấu hình, không coi toàn bộ subtree rỗng |
-| Mapper thiếu **entryUUID** | Dữ liệu/schema/quyền đọc không đáp ứng hợp đồng | Fail hoặc quarantine theo chính sách, không tạo ID từ DN |
-| Cookie không hợp lệ/expired | Phiên paging bị gián đoạn | Khởi tạo scan mới, không đoán offset |
-| Sink SQL lỗi ở trang N | Chưa áp dụng đủ dữ liệu | Dừng, không đánh dấu hoàn tất; chạy lại idempotent |
-| Page count vượt ngân sách | Có thể sai cấu hình hoặc directory quá lớn | Fail và yêu cầu điều chỉnh có kiểm soát |
+| Valid final page, empty cookie | Server confirms no further results | Complete scan |
+| Page with 0 entries but continuing cookie | Server signals more pages exist | Follow control and check progress; guard against infinite loops |
+| **CommunicationException** or timeout | Unclear if all entries were read | Mark scan incomplete, bounded retry |
+| **SizeLimitExceededException** | Search hit a limit, not the last page | Fail; inspect server limits and paging control |
+| **NoPermissionException** / bad bind | Lacks subtree/attribute read permission | Fail and alert on configuration/ACL |
+| **NameNotFoundException** on search base | Base missing or malformed | Configuration error; do not treat subtree as empty |
+| Mapper missing **entryUUID** | Data/schema/ACL violates contract | Fail or quarantine per policy; do not fabricate ID from DN |
+| Invalid/expired cookie | Paging session disrupted | Start a new scan; never guess offsets |
+| SQL sink fails on page N | Not all data applied | Stop, do not mark complete; rerun idempotently |
+| Page count exceeds budget | Possible misconfiguration or oversized directory | Fail and require controlled adjustment |
 
-**Spring LDAP** thường chuyển exception JNDI sang các subtype runtime trong package **org.springframework.ldap**. Adapter phải chuyển chúng thành exception application như **DirectoryUnavailable**, **DirectoryAccessDenied**, **DirectoryScanIncomplete**. Không để **javax.naming.NamingException** hoặc loại exception hạ tầng đi ra domain service.
+**Spring LDAP** normally translates JNDI exceptions into runtime subtypes under **org.springframework.ldap**. Your adapter should translate them into application exceptions such as **DirectoryUnavailable**, **DirectoryAccessDenied**, and **DirectoryScanIncomplete**. Never leak **javax.naming.NamingException** or infrastructure exception types into domain services.
 
-**Tránh bắt mọi Exception rồi trả List rỗng.** Điều đó có thể khiến job đồng bộ coi toàn bộ tài khoản biến mất. Cần phân biệt **thực sự không có entry** với **chưa đọc hết do lỗi**.
+**Avoid catching all Exceptions and returning an empty List.** Doing so can trick a sync job into thinking every account vanished. Always distinguish **genuinely zero entries** from **incomplete read due to error**.
 
-Khi abort một vòng paging, một số LDAP server giữ tài nguyên liên quan tới paged search. RFC 2696 mô tả yêu cầu với page size 0 và cookie hiện tại để chấm dứt chuỗi khi server hỗ trợ. Trong triển khai Spring LDAP, hãy kiểm tra API/cách quản lý context và vòng đời connection để **hủy hoặc giải phóng** tài nguyên đúng cách khi abort; không giả định một exception tự hoàn tất phiên paging.
+When aborting a paging loop, some LDAP servers retain resources tied to the paged search. RFC 2696 defines sending a request with page size 0 and the current cookie to abandon the sequence when supported. In Spring LDAP implementations, inspect context management APIs and connection lifecycles to **cancel or release** resources properly on abort; never assume an exception automatically closes the server-side paging session.
 
-## 14. Giới hạn tốc độ và quan sát hoạt động
+## 14. Rate Limiting and Observability
 
-Ngay cả khi mỗi trang chỉ có 200 entry, một job có thể gây tải đáng kể nếu quét hàng trăm nghìn entry nhiều lần mỗi phút.
+Even at 200 entries per page, a job can generate heavy load if it scans hundreds of thousands of entries multiple times per minute.
 
-Thiết kế nên có:
+Design controls should include:
 
-- **PAGE_SIZE** phù hợp thực tế sau khi đo, chẳng hạn thử từ 100–500 thay vì mặc định rất lớn.
-- **MAX_PAGES, MAX_ENTRIES, deadline** cho mỗi scan và quota riêng theo directory source.
-- **Backpressure:** sink xử lý trang theo tốc độ database, không nạp tất cả trang vào queue vô hạn.
-- **Rate limit và retry/backoff** có jitter; không chạy đồng thời nhiều full scan trên cùng subtree nếu không cần.
-- **Khả năng hủy** khi deployment shutdown; ghi lại scan incomplete chứ không báo đã đồng bộ xong.
-- **Metrics:** số trang, entry/trang, thời gian mỗi search, tổng thời gian scan, số lần retry, failure code, số ID trùng, độ trễ lần quét thành công cuối.
+- **PAGE_SIZE** tuned from measurements, e.g., starting around 100–500 rather than a huge default.
+- **MAX_PAGES, MAX_ENTRIES, and deadline** per scan, plus per-directory-source quotas.
+- **Backpressure:** the sink processes pages at database speed rather than buffering all pages in an unbounded queue.
+- **Rate limits and retry/backoff** with jitter; avoid running multiple concurrent full scans over the same subtree unnecessarily.
+- **Cancellation** on deployment shutdown; record scan incomplete rather than reporting sync complete.
+- **Metrics:** page count, entries per page, per-search latency, total scan duration, retry count, failure codes, duplicate IDs, and time since last successful scan.
 
-Đừng log toàn bộ DN, email hoặc cookie ở log mức phổ biến; cookie là giá trị opaque, và metric label chứa login sẽ làm tăng cardinality/lộ dữ liệu. Ghi **source ID**, **scan ID**, số trang, loại lỗi và correlation ID là đủ trong đa số trường hợp.
+Never log full DNs, emails, or cookies at standard log levels; cookies are opaque values, and metric labels containing logins spike cardinality and leak data. Logging **source ID**, **scan ID**, page count, error category, and correlation ID suffices in most cases.
 
-## 15. Unit test cho batch consumer và ranh giới nghiệp vụ
+## 15. Unit Testing the Batch Consumer and Business Boundary
 
-Không cần LDAP server để thử quy tắc upsert và nhận batch. Giả sử application có repository lưu bản chiếu định danh theo **(directorySource, stableEntryId)**:
+No LDAP server is required to test upsert rules and batch consumption. Suppose the application has a repository storing identity projections by **(directorySource, stableEntryId)**:
 
 ~~~java
 // application/DirectoryProjectionWriter.java
@@ -442,69 +442,69 @@ public interface DirectoryProjectionWriter extends DirectoryPageSink {
 }
 ~~~
 
-Những test nên viết:
+Recommended unit tests:
 
-1. Hai trang chứa cùng **stableEntryId** không tạo hai record trong SQL.
-2. Trang 1 thành công, trang 2 thất bại: không đánh dấu scan **COMPLETED**.
-3. Chạy lại từ đầu không ghi đè các trường ứng dụng sở hữu (role, preferences).
-4. Thay đổi **cn/mail** được cập nhật theo nguồn sở hữu, nhưng rename DN không đổi stable ID.
-5. Sink ném lỗi sẽ không bị scanner nuốt rồi trả **ScanStats** thành công.
-6. Bản ghi thiếu ID được báo lỗi/quarantine rõ, không suy từ login/DN.
+1. Two pages containing the same **stableEntryId** do not create two SQL rows.
+2. Page 1 succeeds, page 2 fails: scan is not marked **COMPLETED**.
+3. Re-running from the beginning does not overwrite application-owned fields (roles, preferences).
+4. Changes to **cn/mail** update from the source of truth, while a DN rename keeps the same stable ID.
+5. Exceptions thrown by the sink are not swallowed by the scanner to return a successful **ScanStats**.
+6. Records missing an ID raise an error or quarantine clearly instead of deriving an ID from login/DN.
 
-Unit test không chứng minh được server thực sự gửi cookie; cần integration test riêng cho RFC 2696.
+Unit tests cannot prove the server actually returns cookies; dedicated integration tests are required for RFC 2696.
 
-## 16. Integration test với LDAP server hỗ trợ paging
+## 16. Integration Testing with a Paging-Capable LDAP Server
 
-Đây là phần bắt buộc của bài thực hành. Chuẩn bị một LDAP test server có 7 entry **inetOrgPerson** trong subtree, page size **2**, và một entry khác nằm ngoài **ou=people**.
+This is a mandatory part of the practice lab. Prepare a test LDAP server with 7 **inetOrgPerson** entries in the subtree, page size **2**, and another entry outside **ou=people**.
 
-| Ca kiểm thử | Tiêu chí chấp nhận |
+| Test Case | Acceptance Criterion |
 | --- | --- |
-| Search subtree với page size nhỏ | Nhận đủ 7 ID hợp lệ qua **nhiều trang**, không lẫn entry ngoài subtree |
-| Có OU lồng dưới ou=people | Entry trong OU con được tìm bởi **SUBTREE_SCOPE** |
-| ONELEVEL_SCOPE để đối chiếu | Không nhận entry ở tầng cháu |
-| Filter chọn đúng objectClass | Không lấy entry **groupOfNames** hoặc organizationalUnit không phù hợp |
-| Request control hoạt động | Server nhận RFC 2696 control, có response cookie và kết thúc khi cookie rỗng |
-| Tổng số entry không chia hết cho page size | Vòng lặp dừng đúng, không bỏ trang cuối |
-| Một entry được thêm/move trong lúc scan | Test ghi nhận khả năng scan không là snapshot; quá trình đối soát vẫn an toàn |
-| Giới hạn size hoặc control không hỗ trợ | Scanner fail rõ, không đánh dấu hoàn tất |
-| Service account thiếu quyền | Lỗi permission được giữ riêng với kết quả rỗng |
-| LDAP timeout hoặc kết nối bị ngắt | Scan incomplete; retry không xóa dữ liệu đích |
-| Tắt TLS hoặc certificate không hợp lệ | Kết nối thất bại theo chính sách, không vô hiệu hóa xác minh TLS |
-| Tên uid chứa ký tự đặc biệt | Nếu filter động, truy vấn được escape; không LDAP injection |
+| Subtree search with small page size | Receives all 7 valid IDs across **multiple pages**, excluding entries outside subtree |
+| Nested OU under ou=people | Entry in child OU is found by **SUBTREE_SCOPE** |
+| ONELEVEL_SCOPE comparison | Grandchild entries are not returned |
+| Filter matches exact objectClass | Excludes **groupOfNames** or organizationalUnit entries |
+| Request control works | Server accepts RFC 2696 control, returns response cookies, and stops on empty cookie |
+| Entry count not divisible by page size | Loop terminates cleanly without dropping the last page |
+| Entry added/moved mid-scan | Test acknowledges non-snapshot semantics; reconciliation remains safe |
+| Size limit or unsupported control | Scanner fails clearly and never marks complete |
+| Service account lacks permission | Permission error stays distinct from an empty result |
+| LDAP timeout or dropped connection | Scan incomplete; retries do not wipe target data |
+| Disabled TLS or invalid certificate | Connection fails per policy; TLS verification is never bypassed |
+| Special characters in uid | If filter is dynamic, query is escaped; no LDAP injection |
 
-Không nên khẳng định **mỗi trang chắc chắn chứa đúng 2 entry** trên mọi server. Hãy kiểm tra **tập stable ID cuối**, số bản ghi được xử lý, cookie progression và điều kiện kết thúc. Thứ tự trả kết quả không được mặc định ổn định nếu không có cơ chế server-side sort đã được xác minh.
+Do not assert that **every page strictly contains 2 entries** across all servers. Assert the **final set of stable IDs**, total records processed, cookie progression, and termination condition. Result ordering must not be assumed stable without a verified server-side sort mechanism.
 
-Đối với OpenLDAP, yêu cầu quyền đọc **entryUUID**; với AD, phải điều chỉnh mapping sang **objectGUID**. LDAP test server nhúng có thể kiểm tra search và mapper, nhưng nếu không hỗ trợ RFC 2696 thì **không chứng minh được** bài thực hành phân trang server-side; cần server/control tương thích thật.
+For OpenLDAP, request read permission on **entryUUID**; for AD, adapt mapping to **objectGUID**. An embedded test LDAP server can verify searches and mappers, but if it does not support RFC 2696 it **cannot validate** server-side pagination; use a compatible server/control.
 
-## 17. Bài tập mở rộng: từ scan đến đồng bộ đáng tin cậy
+## 17. Extension Exercise: From Scanning to Reliable Synchronization
 
-Giả sử hệ thống cần đồng bộ 100.000 entry vào PostgreSQL mỗi đêm và có thể bị dừng giữa chừng. Hãy bổ sung:
+Suppose the system must sync 100,000 entries into PostgreSQL every night and may be interrupted mid-run. Add:
 
-1. **Run ID và trạng thái:** RUNNING, COMPLETED, FAILED hoặc ABORTED. Chỉ đánh dấu COMPLETED sau trang cuối và sink thành công.
-2. **Idempotent upsert:** khóa duy nhất theo source + stable ID, tách trường LDAP sở hữu với trường ứng dụng sở hữu.
-3. **Generation reconciliation:** không xem record chưa thấy là đã xóa trước khi scan đầy đủ.
-4. **Load guardrail:** page size, max pages, timeout, số scan song song và backoff.
-5. **Recovery:** khi cookie hết hạn sau restart, quét lại từ đầu và dùng upsert idempotent; không cố tiếp tục bằng page number.
-6. **Đồng bộ delta:** nếu cần ít tải hơn full scan, nghiên cứu một change feed được server hỗ trợ như RFC 4533 hoặc AD DirSync; không nhầm cookie của chúng với RFC 2696.
-7. **Bảo mật:** kiểm soát bind account, TLS, ACL và tránh lưu credential/cookie trong log.
+1. **Run ID and state:** RUNNING, COMPLETED, FAILED, or ABORTED. Mark COMPLETED only after the last page and successful sink processing.
+2. **Idempotent upsert:** unique key on source + stable ID, separating LDAP-owned columns from application-owned columns.
+3. **Generation reconciliation:** never mark unseen records deleted before a full scan completes.
+4. **Load guardrails:** page size, max pages, timeouts, concurrent scan cap, and backoff.
+5. **Recovery:** when a cookie expires after a restart, re-scan from the start using idempotent upserts; never try to resume by page number.
+6. **Delta sync:** if full scans create too much load, evaluate a server-supported change feed such as RFC 4533 or AD DirSync; do not confuse their cookies with RFC 2696.
+7. **Security:** control the bind account, TLS, ACLs, and avoid logging credentials or cookies.
 
-### Checklist chấm bài
+### Grading Checklist
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing Condition |
 | --- | --- |
-| Server-side paging | Có RFC 2696 control và cookie trả từ LDAP server |
-| Subtree search | Có SearchControls.SUBTREE_SCOPE, base/filter đúng |
-| Điều kiện dừng | Dựa trên cookie/hasMore, không dựa vào kích thước trang |
-| Bảo vệ bộ nhớ | Chuyển từng batch cho sink, không gom toàn bộ vào List |
-| Định danh | Có source ID và stable entry ID |
-| Lỗi | Không đánh dấu hoàn tất khi timeout, size limit, lỗi mapper hoặc sink |
-| Idempotency | Rerun hoặc entry lặp không tạo bản ghi trùng |
-| Bảo mật | LDAPS/StartTLS, credential từ secret, ACL tối thiểu |
-| Quan sát | Có page count, entry count, duration, failure và scan status |
-| Kiểm thử | Có integration test server hỗ trợ control, không chỉ mock |
+| Server-side paging | Uses RFC 2696 control and cookies returned by the LDAP server |
+| Subtree search | Uses SearchControls.SUBTREE_SCOPE with correct base/filter |
+| Termination condition | Driven by cookie/hasMore, not by page size |
+| Memory protection | Streams each batch to the sink without buffering everything in a List |
+| Identification | Includes source ID and stable entry ID |
+| Error handling | Never marks complete on timeout, size limit, mapper error, or sink error |
+| Idempotency | Reruns or duplicate entries do not create duplicate rows |
+| Security | LDAPS/StartTLS, secret-backed credentials, least-privilege ACLs |
+| Observability | Tracks page count, entry count, duration, failures, and scan status |
+| Testing | Integration tests against a control-supporting server, not mocks alone |
 
-## 18. Tổng kết
+## 18. Summary
 
-**Phân trang search subtree với server control** không phải là việc chia một danh sách Java thành từng phần. Nó là một chuỗi LDAP search với **Simple Paged Results Control**, cookie do server quản lý và vòng đời truy vấn phải được xử lý đúng.
+**Paginating subtree searches with a server control** is not splitting a Java list into chunks. It is a sequence of LDAP searches carrying the **Simple Paged Results Control**, server-managed cookies, and a properly managed query lifecycle.
 
-Trong Spring LDAP, **LdapTemplate + SearchControls.SUBTREE_SCOPE + PagedResultsDirContextProcessor** là cách thực hành phù hợp để minh họa cơ chế. Sản phẩm thực cần kiểm tra server support, connection affinity, giới hạn tài nguyên, TLS và schema; xử lý paging cookie như giá trị opaque, phân biệt scan hoàn tất với scan lỗi và không suy diễn một vòng quét là snapshot nhất quán. Nếu kết quả dùng cho đồng bộ, hãy bổ sung stable ID, upsert idempotent và reconciliation để ứng dụng an toàn cả khi directory thay đổi giữa các trang.
+In Spring LDAP, **LdapTemplate + SearchControls.SUBTREE_SCOPE + PagedResultsDirContextProcessor** provides a solid pattern for practicing the mechanism. Production implementations must verify server support, connection affinity, resource limits, TLS, and schemas; treat paging cookies as opaque values; distinguish completed scans from failed scans; and never assume a scan yields a consistent snapshot. When feeding a synchronization pipeline, add stable IDs, idempotent upserts, and reconciliation so the application stays safe even as the directory changes between pages.

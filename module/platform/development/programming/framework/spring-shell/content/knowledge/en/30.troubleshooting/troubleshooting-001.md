@@ -1,40 +1,40 @@
-# Ứng dụng khởi động rồi thoát do chế độ hoặc mặc định runner
+# Application Starts and Exits Due to Mode or Runner Defaults
 
-Một ứng dụng Spring Shell có thể in banner Spring Boot, tạo bean thành công và ghi `Started ...`, sau đó đóng `ApplicationContext` rồi kết thúc process ngay. Nếu log không có lỗi khởi động, nguyên nhân thường nằm ở cách Spring Shell chọn runner: ứng dụng đang chạy ở chế độ non-interactive, runner interactive chưa được bật, hoặc runner điều phối shell không được đăng ký.
+A Spring Shell application may print the Spring Boot banner, create beans successfully, log `Started ...`, and then immediately close the `ApplicationContext` and terminate the process. If the logs show no startup errors, the cause usually lies in how Spring Shell selects its runner: the application is running in non-interactive mode, the interactive runner has not been enabled, or the runner orchestrating the shell is not registered.
 
-Điểm thay đổi dễ gây nhầm nhất nằm ở Spring Shell 3.3.x. Từ phiên bản này, chỉ `NonInteractiveShellRunner` được bật mặc định; `InteractiveShellRunner` không tự mở REPL nếu chưa bật `spring.shell.interactive.enabled=true`. Vì vậy, một ứng dụng trước đây chạy được bằng cách gọi `java -jar app.jar` có thể khởi động rồi thoát sau khi nâng từ 3.2.x lên 3.3.x mà không có lỗi nghiệp vụ nào.
+The most common source of confusion is in Spring Shell 3.3.x. Starting from this version, only `NonInteractiveShellRunner` is enabled by default; `InteractiveShellRunner` does not automatically open a REPL unless `spring.shell.interactive.enabled=true` is set. Therefore, an application that previously worked by running `java -jar app.jar` can start up and exit immediately after upgrading from 3.2.x to 3.3.x without any business logic error.
 
-## Nhận diện đúng triệu chứng
+## Identifying the Exact Symptom
 
-Trước tiên, phân biệt process thoát bình thường sau khi hoàn tất runner với lỗi khiến ứng dụng không khởi động:
+First, distinguish between a process that exits normally after completing a runner and an error that prevents the application from starting:
 
-| Dấu hiệu | Khả năng cao | Hướng kiểm tra |
+| Symptom | Likely Cause | What to Check |
 |---|---|---|
-| Có `Started ...`, ngay sau đó có log đóng context và process exit code `0` | Runner đã hoàn tất; REPL không được mở hoặc invocation là one-shot | Kiểm tra phiên bản và `spring.shell.*.enabled` |
-| Có `Started ...`, không thấy prompt, nhưng process vẫn chạy | Runner có thể đang chờ ở input provider hoặc terminal không hiển thị prompt | Kiểm tra TTY/console, JLine provider và output stream |
-| Có `APPLICATION FAILED TO START`, stack trace hoặc exit code khác `0` | Lỗi cấu hình/bean/dependency hoặc lỗi khi thực thi runner | Đọc exception đầu tiên và condition report |
-| Chạy từ terminal được nhưng chạy từ IDE lại thoát | Run configuration, program arguments, active profile hoặc console khác nhau | So sánh VM options, program arguments và environment |
-| Chỉ thoát sau khi một command hoàn tất | Đang chạy non-interactive command đúng thiết kế | Kiểm tra command và exit status |
+| `Started ...` appears, followed immediately by context closing logs and exit code `0` | Runner completed; REPL was not opened or invocation was one-shot | Check version and `spring.shell.*.enabled` |
+| `Started ...` appears, no prompt is shown, but the process stays running | Runner may be waiting at the input provider or the terminal is not displaying the prompt | Check TTY/console, JLine provider, and output stream |
+| `APPLICATION FAILED TO START`, stack trace, or non-zero exit code | Configuration/bean/dependency error or runner execution failure | Read the first exception and the condition report |
+| Works from a terminal, but exits when run from an IDE | Run configuration, program arguments, active profile, or console differs | Compare VM options, program arguments, and environment |
+| Exits only after a single command completes | Running a non-interactive command as designed | Check the command and exit status |
 
-Một dòng `Started ...` xác nhận Spring Boot đã hoàn tất giai đoạn khởi động. Nó không chứng minh REPL đã được mở. Nếu ứng dụng thoát với mã `0`, đừng vội sửa lỗi bằng cách tạo thread nền hoặc bật web server; hãy xác định runner nào đã được chọn và runner đó có chủ đích kết thúc process hay không.
+A `Started ...` line confirms that Spring Boot has finished its startup phase. It does not prove that a REPL was opened. If the application exits with code `0`, do not rush to fix it by spawning a background thread or enabling a web server; determine which runner was selected and whether that runner intentionally terminated the process.
 
-## Kiểm tra thay đổi mặc định theo phiên bản
+## Checking Default Changes by Version
 
-Đối chiếu phiên bản Spring Shell trước khi sửa cấu hình:
+Verify your Spring Shell version before modifying configuration:
 
-| Phiên bản | Runner mặc định | Cách mở REPL |
+| Version | Default Runner | How to Open REPL |
 |---|---|---|
-| Spring Shell 3.2.x trở xuống | `InteractiveShellRunner`, `NonInteractiveShellRunner` và `ScriptShellRunner` đều được bật mặc định | Chạy ứng dụng không có command arguments thường mở interactive shell |
-| Spring Shell 3.3.x và 3.4.x | Chỉ `NonInteractiveShellRunner` được bật mặc định | Bật `spring.shell.interactive.enabled=true` |
-| Spring Shell 4.0.x | Interactive mode được bật mặc định | Thường không cần đặt property; kiểm tra xem cấu hình có ghi đè thành `false` không |
+| Spring Shell 3.2.x and earlier | `InteractiveShellRunner`, `NonInteractiveShellRunner`, and `ScriptShellRunner` are all enabled by default | Running the application without command arguments typically opens the interactive shell |
+| Spring Shell 3.3.x and 3.4.x | Only `NonInteractiveShellRunner` is enabled by default | Enable `spring.shell.interactive.enabled=true` |
+| Spring Shell 4.0.x | Interactive mode is enabled by default | Usually no property is needed; check whether configuration overrides it to `false` |
 
-Spring Shell 3.3.x thay đổi mặc định để tách rõ ứng dụng chạy một command từ arguments với ứng dụng mở REPL. Khi chỉ có non-interactive runner, process được khởi động để xử lý command truyền vào; nếu không có command phù hợp để thực thi, không có vòng REPL giữ process hoạt động. Spring Boot kết thúc khi các startup runner đã hoàn tất và không còn thread non-daemon giữ JVM.
+Spring Shell 3.3.x changed the default to clearly separate applications that run a single command from arguments from applications that open a REPL. When only the non-interactive runner is active, the process starts to handle passed commands; if no matching command is available to execute, no REPL loop keeps the process alive. Spring Boot terminates once startup runners finish and no non-daemon threads remain to keep the JVM running.
 
-Trong Spring Shell 4, mặc định quay lại interactive mode. Với starter, interactive runner dùng JLine; nếu JLine không có trên classpath, Spring Shell dùng `SystemShellRunner` dựa trên Java Console. Để chạy một command từ process arguments, đặt `spring.shell.interactive.enabled=false`.
+In Spring Shell 4, the default returns to interactive mode. With the starter, the interactive runner uses JLine; if JLine is absent from the classpath, Spring Shell falls back to `SystemShellRunner` based on Java Console. To run a single command from process arguments, set `spring.shell.interactive.enabled=false`.
 
-## Cách sửa nhanh cho Spring Shell 3.3.x và 3.4.x
+## Quick Fix for Spring Shell 3.3.x and 3.4.x
 
-Nếu mục tiêu là mở REPL khi người dùng chạy ứng dụng mà không truyền command, bật interactive runner trong `application.yaml`:
+If the goal is to open a REPL when the user runs the application without passing a command, enable the interactive runner in `application.yaml`:
 
 ```yaml
 spring:
@@ -43,27 +43,27 @@ spring:
       enabled: true
 ```
 
-Sau đó build và chạy lại:
+Then rebuild and run again:
 
 ```bash
 ./mvnw clean package
 java -jar target/customer-cli.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\mvnw.cmd clean package
 java -jar .\target\customer-cli.jar
 ```
 
-Khi REPL hoạt động, ứng dụng sẽ hiển thị prompt, chờ command và tiếp tục chạy cho tới khi người dùng gọi `exit`/`quit` hoặc shell kết thúc theo cơ chế được cấu hình.
+When the REPL is active, the application displays the prompt, waits for commands, and stays running until the user invokes `exit`/`quit` or the shell terminates via the configured mechanism.
 
-Không cần tắt `spring.shell.noninteractive.enabled` chỉ để mở REPL. Trong Spring Shell 3.3.x/3.4.x, có thể bật nhiều runner; thứ tự ưu tiên giúp runner phù hợp xử lý invocation. Cấu hình mẫu của tài liệu chính thức bật interactive runner bằng property trên và giữ non-interactive runner ở trạng thái mặc định.
+You do not need to disable `spring.shell.noninteractive.enabled` just to open the REPL. In Spring Shell 3.3.x/3.4.x, multiple runners can be enabled; their priority order lets the appropriate runner handle the invocation. The official documentation example enables the interactive runner with the property above while leaving the non-interactive runner at its default state.
 
-### Cấu hình thêm nếu cần chạy script lúc khởi động
+### Additional Configuration If Running a Script at Startup
 
-Nếu ứng dụng cần thực thi một file chứa nhiều command rồi kết thúc, bật script runner:
+If the application needs to execute a file containing multiple commands and then exit, enable the script runner:
 
 ```yaml
 spring:
@@ -74,33 +74,33 @@ spring:
       enabled: true
 ```
 
-Chạy file script bằng đối số `@file`:
+Run the script file using the `@file` argument:
 
 ```bash
 java -jar target/customer-cli.jar @examples/startup.shell
 ```
 
-Đừng nhầm `ScriptShellRunner` nhận `@file` lúc khởi động với built-in `script` command được gọi bên trong một phiên REPL. Nếu muốn mở REPL sau khi script kết thúc, hãy kiểm thử thứ tự runner và hành vi phiên bản đang dùng; invocation script thường được thiết kế để chạy batch rồi kết thúc.
+Do not confuse `ScriptShellRunner`, which accepts `@file` at startup, with the built-in `script` command invoked inside a REPL session. If you want to open a REPL after the script finishes, test the runner ordering and the behavior of the version in use; script invocations are normally designed to run in batch mode and exit.
 
-## Chọn đúng kiểu chạy theo mục đích
+## Choosing the Right Run Mode for Your Purpose
 
-Một CLI có thể được dùng theo ba cách khác nhau. Cần quyết định rõ cách chạy nào là mặc định cho người dùng:
+A CLI can be used in three different ways. You must decide clearly which mode is the default for users:
 
-| Mục đích | Spring Shell 3.3.x/3.4.x | Spring Shell 4.0.x |
+| Purpose | Spring Shell 3.3.x/3.4.x | Spring Shell 4.0.x |
 |---|---|---|
-| Mở REPL khi chạy không có command | `spring.shell.interactive.enabled=true` | Mặc định interactive |
-| Chạy một command rồi thoát | Truyền command arguments; `NonInteractiveShellRunner` mặc định bật | Đặt `spring.shell.interactive.enabled=false`, rồi truyền command |
-| Chạy chuỗi command từ file | Bật `spring.shell.script.enabled=true`, truyền `@file` | Dùng cơ chế script/command được hỗ trợ bởi phiên bản 4.x và kiểm tra mode đã chọn |
+| Open REPL when run with no command | `spring.shell.interactive.enabled=true` | Interactive by default |
+| Run a single command and exit | Pass command arguments; `NonInteractiveShellRunner` is enabled by default | Set `spring.shell.interactive.enabled=false`, then pass the command |
+| Run a sequence of commands from a file | Enable `spring.shell.script.enabled=true`, pass `@file` | Use the script/command mechanism supported by 4.x and verify the selected mode |
 
-Ví dụ chạy một command non-interactive trong Spring Shell 3.3.x/3.4.x:
+Example of running a non-interactive command in Spring Shell 3.3.x/3.4.x:
 
 ```bash
 java -jar target/customer-cli.jar customer-list --status ACTIVE --limit 20
 ```
 
-Process thực thi command rồi trả exit status cho shell hệ điều hành. Đây là hành vi mong đợi của một CLI dùng trong script hoặc CI.
+The process executes the command and returns an exit status to the OS shell. This is the expected behavior for a CLI used in scripts or CI.
 
-Trong Spring Shell 4.0.x, nếu muốn chạy command từ arguments thay vì mở REPL, cấu hình:
+In Spring Shell 4.0.x, if you want to run a command from arguments instead of opening a REPL, configure:
 
 ```yaml
 spring:
@@ -109,24 +109,24 @@ spring:
       enabled: false
 ```
 
-Sau đó:
+Then:
 
 ```bash
 java -jar target/customer-cli.jar customer-list --status ACTIVE --limit 20
 ```
 
-Nếu đặt `interactive.enabled=false` trong cấu hình dùng chung, ứng dụng 4.x sẽ không mở REPL khi chạy không có command. Hãy kiểm tra profile, environment variable và command-line property trước khi kết luận runner bị lỗi.
+If `interactive.enabled=false` is placed in shared configuration, a 4.x application will not open a REPL when run without a command. Check profiles, environment variables, and command-line properties before concluding that the runner is broken.
 
-## Phân biệt runner với InteractionMode của command
+## Distinguishing Runners from Command InteractionMode
 
-Trong Spring Shell 3.x, có hai lớp khái niệm dễ bị nhầm:
+In Spring Shell 3.x, two layers of concepts are easily confused:
 
-- **Shell runner** quyết định ứng dụng mở REPL, chạy command từ arguments hay chạy script.
-- **`InteractionMode` của command** quyết định command được phép xuất hiện trong interactive hoặc non-interactive invocation.
+- **Shell runner** determines whether the application opens a REPL, runs a command from arguments, or runs a script.
+- **Command `InteractionMode`** determines whether a command is allowed to appear in interactive or non-interactive invocations.
 
-Đặt `@ShellMethod(interactionMode = InteractionMode.INTERACTIVE)` không tự bật `InteractiveShellRunner`. Nếu runner interactive chưa được đăng ký, annotation này không thể giữ ứng dụng ở REPL.
+Setting `@ShellMethod(interactionMode = InteractionMode.INTERACTIVE)` does not automatically enable `InteractiveShellRunner`. If the interactive runner is not registered, this annotation cannot keep the application in a REPL.
 
-Ví dụ command chỉ dành cho interactive mode:
+Example of an interactive-only command:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -138,76 +138,76 @@ class SessionCommands {
 
     @ShellMethod(
             key = "session-info",
-            value = "Hiển thị thông tin phiên shell.",
+            value = "Display shell session information.",
             interactionMode = InteractionMode.INTERACTIVE)
     public String sessionInfo() {
-        return "Phiên shell đang hoạt động.";
+        return "Shell session is active.";
     }
 }
 ```
 
-Nếu REPL đã mở nhưng một command không xuất hiện trong `help`, kiểm tra `interactionMode` của command. Nếu cả prompt lẫn REPL đều không xuất hiện và process kết thúc, kiểm tra runner trước.
+If the REPL is open but a command does not appear in `help`, check the command's `interactionMode`. If neither the prompt nor the REPL appears and the process terminates, check the runner first.
 
-Trong Spring Shell 4, `InteractionMode` đã bị loại bỏ; command không còn được đánh dấu riêng cho interactive/non-interactive mode. Ứng dụng chọn mode khi khởi động bằng `spring.shell.interactive.enabled`.
+In Spring Shell 4, `InteractionMode` was removed; commands are no longer marked specifically for interactive/non-interactive mode. The application selects the mode at startup via `spring.shell.interactive.enabled`.
 
-## Kiểm tra cấu hình đang thực sự được nạp
+## Checking Which Configuration Is Actually Loaded
 
-Property trong file có thể bị ghi đè bởi profile, environment variable, Java system property hoặc command-line arguments. Spring Boot ưu tiên nguồn cấu hình có độ ưu tiên cao hơn; vì vậy, sửa `application.yaml` nhưng vẫn thoát có thể do một nguồn khác đang đặt `spring.shell.interactive.enabled=false`.
+Properties in a file can be overridden by profiles, environment variables, Java system properties, or command-line arguments. Spring Boot prioritizes higher-precedence property sources; thus, editing `application.yaml` while still seeing exits may mean another source sets `spring.shell.interactive.enabled=false`.
 
-Kiểm tra lần lượt:
+Check in order:
 
-1. Ứng dụng đang chạy phiên bản Spring Shell nào?
-2. Profile nào đang active (`dev`, `test`, `prod`)?
-3. File `application-{profile}.yaml` có đặt `spring.shell.interactive.enabled` không?
-4. Environment có `SPRING_SHELL_INTERACTIVE_ENABLED=false` không?
-5. VM options có `-Dspring.shell.interactive.enabled=false` không?
-6. Program arguments có `--spring.shell.interactive.enabled=false` không?
-7. Có cấu hình runner tùy chỉnh hoặc bean điều phối shell bị thay thế không?
+1. Which version of Spring Shell is the application actually running?
+2. Which profiles are active (`dev`, `test`, `prod`)?
+3. Does `application-{profile}.yaml` set `spring.shell.interactive.enabled`?
+4. Does the environment have `SPRING_SHELL_INTERACTIVE_ENABLED=false`?
+5. Do VM options include `-Dspring.shell.interactive.enabled=false`?
+6. Do program arguments include `--spring.shell.interactive.enabled=false`?
+7. Is there a custom runner configuration or a replaced shell orchestration bean?
 
-Với Maven, kiểm tra dependency thực tế:
+With Maven, inspect the resolved dependencies:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework.shell
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Đảm bảo các module Spring Shell cùng một dòng version tương thích. Nếu starter và core bị trộn phiên bản, auto-configuration có thể không khớp với tài liệu mà bạn đang tham khảo.
+Ensure all Spring Shell modules belong to the same compatible version line. If starter and core versions are mixed, auto-configuration may not match the documentation you are referencing.
 
-## Dùng condition report để tìm runner bị thiếu
+## Using the Condition Report to Find Missing Runners
 
-Khi chưa rõ vì sao interactive runner không được tạo, chạy ứng dụng với Spring Boot debug condition report:
+When it is unclear why the interactive runner was not created, run the application with Spring Boot's debug condition report:
 
 ```bash
 java -jar target/customer-cli.jar --debug
 ```
 
-Đây là `--debug` của Spring Boot để in condition evaluation report. Nó giúp xác định auto-configuration nào được áp dụng và điều kiện nào khiến runner bị bỏ qua.
+This is Spring Boot's `--debug` flag to print the condition evaluation report. It helps identify which auto-configurations were applied and which conditions caused a runner to be skipped.
 
-Trong Spring Shell 3.4.x, tìm các điều kiện liên quan đến:
+In Spring Shell 3.4.x, look for conditions related to:
 
-| Bean/runner | Điều cần kiểm tra |
+| Bean/runner | What to Check |
 |---|---|
-| `interactiveApplicationRunner` / `InteractiveShellRunner` | `spring.shell.interactive.enabled=true` có được nạp không? Có đủ class/dependency mà runner cần không? |
-| `nonInteractiveApplicationRunner` / `NonInteractiveShellRunner` | Runner non-interactive có được bật và có nhận invocation hiện tại không? |
-| `scriptApplicationRunner` / `ScriptShellRunner` | `spring.shell.script.enabled=true` đã bật khi dùng `@file` chưa? |
-| `springShellApplicationRunner` hoặc `ShellApplicationRunner` | Có bean điều phối nào gọi `ShellRunner` đã được đăng ký không? |
+| `interactiveApplicationRunner` / `InteractiveShellRunner` | Is `spring.shell.interactive.enabled=true` loaded? Are all required classes/dependencies present? |
+| `nonInteractiveApplicationRunner` / `NonInteractiveShellRunner` | Is the non-interactive runner enabled and handling the current invocation? |
+| `scriptApplicationRunner` / `ScriptShellRunner` | Is `spring.shell.script.enabled=true` enabled when using `@file`? |
+| `springShellApplicationRunner` or `ShellApplicationRunner` | Is an orchestrator bean calling `ShellRunner` registered? |
 
-Nếu condition report cho thấy interactive runner không được tạo vì property không khớp, sửa property source đang ghi đè. Nếu runner bị bỏ qua do thiếu class, kiểm tra dependency và starter. Nếu runner đã có nhưng không được gọi, kiểm tra bean điều phối và các startup runner tùy chỉnh.
+If the condition report shows the interactive runner was not created due to a property mismatch, fix the overriding property source. If the runner was skipped due to a missing class, inspect dependencies and starters. If the runner exists but is not invoked, check the orchestrator bean and any custom startup runners.
 
-Không bật `--debug` trong production lâu dài chỉ để giữ ứng dụng chạy. Sau khi chẩn đoán, bỏ cờ debug và giữ cấu hình runner rõ ràng trong profile phù hợp.
+Do not leave `--debug` enabled in production long-term just to keep observing behavior. After diagnosing, remove the debug flag and keep runner configuration explicit in the appropriate profile.
 
-## Kiểm tra ApplicationRunner và cấu hình runner tùy chỉnh
+## Checking ApplicationRunner and Custom Runner Configuration
 
-Spring Shell kết nối runner với vòng đời Spring Boot thông qua `ApplicationRunner`. Nếu ứng dụng tự tạo runner để làm công việc lúc khởi động, hãy kiểm tra xem runner mặc định của Spring Shell còn tồn tại và được gọi hay không.
+Spring Shell connects runners to the Spring Boot lifecycle via `ApplicationRunner`. If the application defines its own runner for startup work, check whether Spring Shell's default runner still exists and is being called.
 
-Trong Spring Shell 4.0.4, bean điều phối mặc định có tên `springShellApplicationRunner` và gọi `ShellRunner` đã cấu hình. Nếu muốn thay thế logic này, tài liệu yêu cầu cung cấp `ApplicationRunner` với đúng tên bean đó. Khi tự override, bean mới phải chủ động gọi runner mong muốn; nếu chỉ chạy công việc riêng rồi kết thúc, ứng dụng có thể không bao giờ mở REPL.
+In Spring Shell 4.0.4, the default orchestrator bean is named `springShellApplicationRunner` and calls the configured `ShellRunner`. If you want to replace this logic, the documentation requires providing an `ApplicationRunner` with that exact bean name. When overriding it, the new bean must explicitly invoke the desired runner; if it only runs custom work and returns, the application may never open a REPL.
 
-Ví dụ cấu hình điều phối tùy chỉnh có chủ đích:
+Example of intentional custom orchestration configuration:
 
 ```java
 import org.springframework.boot.ApplicationRunner;
@@ -225,50 +225,50 @@ class ShellStartupConfiguration {
 }
 ```
 
-Chỉ tạo bean cùng tên khi thật sự cần thay thế điều phối mặc định và API phiên bản đang dùng phù hợp với ví dụ. Nếu không cần custom startup orchestration, để Spring Shell đăng ký bean mặc định. Không tạo thêm `ApplicationRunner` có tên trùng chỉ để thực hiện một tác vụ khởi động không liên quan.
+Only create a bean with the same name when you truly need to replace default orchestration and the version's API matches the example. If custom startup orchestration is not needed, let Spring Shell register the default bean. Do not create an `ApplicationRunner` with a colliding name just to run an unrelated startup task.
 
-Trong Spring Shell 3.x, `ShellApplicationRunner` là điểm điều phối nhận `ApplicationArguments`; từ 3.3.x, `ShellRunner` bổ sung `run(String[] args)` và API cũ nhận `ApplicationArguments` được đánh dấu deprecated. Nếu custom code giữ API cũ, kiểm tra Javadoc đúng minor version trước khi nâng cấp.
+In Spring Shell 3.x, `ShellApplicationRunner` is the orchestration point taking `ApplicationArguments`; since 3.3.x, `ShellRunner` added `run(String[] args)` and the older API taking `ApplicationArguments` was marked deprecated. If custom code retains the older API, check the Javadoc for the exact minor version before upgrading.
 
-## Kiểm tra dependency và lựa chọn terminal runner
+## Checking Dependencies and Terminal Runner Selection
 
-Với Spring Shell 4.0.x:
+For Spring Shell 4.0.x:
 
-| Runner | Điều kiện | Đặc điểm |
+| Runner | Condition | Characteristics |
 |---|---|---|
-| `JLineShellRunner` | Có JLine trên classpath; starter thông thường cung cấp tích hợp này | History, completion và các tính năng terminal của JLine |
-| `SystemShellRunner` | Không có JLine trên classpath | Dùng Java Console, không cần dependency JLine bổ sung |
-| `NonInteractiveShellRunner` | `spring.shell.interactive.enabled=false` | Chạy command từ process arguments rồi kết thúc |
+| `JLineShellRunner` | JLine is on the classpath; standard starters provide this integration | History, completion, and JLine terminal features |
+| `SystemShellRunner` | JLine is not on the classpath | Uses Java Console, no extra JLine dependency needed |
+| `NonInteractiveShellRunner` | `spring.shell.interactive.enabled=false` | Runs a command from process arguments and exits |
 
-Nếu ứng dụng 4.x cần tính năng JLine mà chỉ có `SystemShellRunner`, bổ sung `spring-shell-jline` hoặc starter phù hợp với BOM đang dùng. Thiếu JLine có thể làm ứng dụng dùng runner dựa trên Console thay vì JLine; không mặc định kết luận đây là nguyên nhân process thoát. Condition report và bean thực tế mới cho biết runner nào được tạo.
+If a 4.x application needs JLine features but only has `SystemShellRunner`, add `spring-shell-jline` or the appropriate starter matching your BOM. Missing JLine can cause the application to use the Console-based runner instead of JLine; do not assume by default that this is why the process exits. The condition report and actual registered beans will reveal which runner was created.
 
-Với Spring Shell 3.3.x/3.4.x, `InteractiveShellRunner` dựa vào cấu hình JLine và các bean input tương ứng. Nếu dùng core module tự lắp thay vì starter, xác nhận dependency JLine và interactive runner có mặt trong runtime classpath. Nếu dùng starter, tránh tự loại trừ module JLine mà không kiểm tra tác động.
+With Spring Shell 3.3.x/3.4.x, `InteractiveShellRunner` relies on JLine configuration and corresponding input beans. If assembling core modules manually instead of using the starter, verify that the JLine dependency and interactive runner are present on the runtime classpath. If using the starter, avoid excluding the JLine module without checking the impact.
 
-## Kiểm tra cách khởi chạy từ IDE và terminal
+## Checking IDE vs. Terminal Launch Behavior
 
-Một ứng dụng có thể nhận cấu hình khác nhau giữa IDE và `java -jar`:
+An application can receive different configuration between an IDE and `java -jar`:
 
-| Mục trong IDE | Cần kiểm tra |
+| IDE Setting | What to Check |
 |---|---|
-| Program arguments | Có vô tình truyền command hoặc `--spring.shell.interactive.enabled=false` không? |
-| VM options | Có `-Dspring.shell.interactive.enabled=false` hoặc cấu hình terminal khác không? |
-| Active profiles | IDE có chạy profile `test`/`ci` thay cho `dev` không? |
-| Working directory | File cấu hình bên ngoài JAR có nằm trong thư mục IDE đang dùng không? |
-| Console | IDE có cấp console/PTY phù hợp với runner không? |
-| Classpath | Runtime classpath có đủ Spring Shell starter và JLine module mong muốn không? |
+| Program arguments | Were commands or `--spring.shell.interactive.enabled=false` accidentally passed? |
+| VM options | Is `-Dspring.shell.interactive.enabled=false` or a different terminal setting present? |
+| Active profiles | Is the IDE running the `test`/`ci` profile instead of `dev`? |
+| Working directory | Are external config files outside the JAR located in the directory the IDE uses? |
+| Console | Does the IDE provide a console/PTY suitable for the runner? |
+| Classpath | Does the runtime classpath include the desired Spring Shell starter and JLine modules? |
 
-Thử cùng một artifact từ terminal thật:
+Try running the exact same artifact from a real terminal:
 
 ```bash
 java -jar target/customer-cli.jar
 ```
 
-Nếu terminal thật hoạt động nhưng IDE không hoạt động, so sánh toàn bộ arguments, environment, active profiles và runtime classpath. Một IDE console có thể nhận text nhưng không cung cấp đầy đủ khả năng terminal mà JLine mong đợi.
+If a real terminal works while the IDE does not, compare all arguments, environment variables, active profiles, and runtime classpath. An IDE console may accept text input without providing the full terminal capabilities expected by JLine.
 
-## Kiểm tra profile test để tránh test bị treo
+## Checking the Test Profile to Prevent Hanging Tests
 
-Khi bật interactive runner, một test tích hợp dùng `@SpringBootTest` có thể khởi động Spring Shell cùng với `ApplicationContext`. Test có thể bị treo vì runner chờ input như đang mở REPL, hoặc thất bại do test process không có terminal.
+When the interactive runner is enabled, an integration test using `@SpringBootTest` may start Spring Shell along with the `ApplicationContext`. The test can hang because the runner waits for input as if opening a REPL, or fail because the test process lacks a terminal.
 
-Trong test profile, tắt interactive runner nếu mục tiêu test không phải kiểm thử vòng đời REPL:
+In the test profile, disable the interactive runner if the test's goal is not testing the REPL lifecycle:
 
 ```yaml
 spring:
@@ -277,13 +277,13 @@ spring:
       enabled: false
 ```
 
-Với test command, ưu tiên `@ShellTest` và `ShellTestClient` để gọi command có kiểm soát. Với kiểm thử end-to-end cho REPL, chạy process trong terminal giả/PTY và gửi input theo đúng kịch bản. Không tắt interactive ở cấu hình production chỉ để làm test pass; đặt property trong `application-test.yaml` hoặc test properties.
+For command testing, prefer `@ShellTest` and `ShellTestClient` to invoke commands in a controlled way. For end-to-end REPL testing, run the process inside a pseudo-terminal/PTY and send scripted input. Do not disable interactive mode in production configuration just to make tests pass; place the property in `application-test.yaml` or test properties.
 
-## Kiểm tra cấu hình context close
+## Checking Context Close Configuration
 
-Spring Boot thường đóng `ApplicationContext` sau khi các `ApplicationRunner` đã hoàn tất nếu không còn thread non-daemon giữ process. Spring Shell có property `spring.shell.context.close=true` để yêu cầu đóng context sau khi shell hoàn tất execution logic; property này không bật mặc định.
+Spring Boot normally closes the `ApplicationContext` after all `ApplicationRunner` beans finish if no non-daemon threads remain to keep the process alive. Spring Shell provides `spring.shell.context.close=true` to request closing the context after shell execution logic completes; this property is not enabled by default.
 
-Nếu cấu hình đang có:
+If configuration currently contains:
 
 ```yaml
 spring:
@@ -292,84 +292,84 @@ spring:
       close: true
 ```
 
-hãy xác định vì sao shell execution được xem là đã hoàn tất. Chỉ bỏ property này nếu ứng dụng không muốn cơ chế đóng context chủ động đó. Đặt `context.close=false` không thể thay thế một interactive runner bị thiếu; nếu không có runner giữ REPL, JVM vẫn có thể kết thúc sau khi các runner khác hoàn tất và không còn thread non-daemon.
+determine why shell execution was considered finished. Only remove this property if the application does not want that explicit context-closing behavior. Setting `context.close=false` cannot replace a missing interactive runner; if no runner holds the REPL open, the JVM can still exit once other runners finish and no non-daemon threads remain.
 
-Không thêm `@EnableScheduling`, web server hoặc thread nền giả chỉ để ngăn JVM thoát. Những thành phần đó làm thay đổi vòng đời ứng dụng nhưng không sửa nguyên nhân runner không mở shell.
+Do not add `@EnableScheduling`, a web server, or dummy background threads merely to stop the JVM from exiting. Those components alter the application lifecycle without fixing why the runner failed to open the shell.
 
-## Cây chẩn đoán nhanh
+## Quick Diagnostic Decision Tree
 
 ```text
-Ứng dụng có log Started ... rồi thoát?
+App logs Started ... and exits?
              |
              v
-       Có startup error?
+       Startup error present?
           /       \
-        Có         Không
-        |            |
-        v            v
-   Đọc exception   Xác định Spring Shell version
-   đầu tiên             |
-                         v
-                Đang dùng 3.3.x/3.4.x?
-                    /       \
-                  Có         Không
-                  |            |
-                  v            v
-        Kiểm tra interactive   Với 4.x, kiểm tra property
-        enabled=true chưa?     interactive.enabled có false?
-                  |            |
-                  v            v
-        Runner có được tạo và được gọi?
-                         |
-                         v
-            Có custom ApplicationRunner/
-            ShellApplicationRunner override?
-                         |
-                         v
-             Kiểm tra condition report,
-             JLine/Console và terminal
+        Yes        No
+        |           |
+        v           v
+   Read first    Identify Spring Shell version
+   exception          |
+                      v
+               Using 3.3.x/3.4.x?
+                  /       \
+                Yes        No
+                |           |
+                v           v
+      Check if interactive  For 4.x, check if
+      enabled=true is set   interactive.enabled=false
+                |           |
+                v           v
+      Is runner created and invoked?
+                      |
+                      v
+          Custom ApplicationRunner/
+          ShellApplicationRunner override?
+                      |
+                      v
+           Check condition report,
+           JLine/Console, and terminal
 ```
 
-## Ma trận triệu chứng và cách xử lý
+## Symptom and Resolution Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Nâng 3.2.x lên 3.3.x thì app thoát ngay | Interactive runner không còn bật mặc định | Đặt `spring.shell.interactive.enabled=true` |
-| Spring Shell 4 mở REPL trên máy này nhưng chạy command rồi thoát trên máy khác | Property/profile khác nhau, `interactive.enabled=false` | So sánh config và environment; chọn mode rõ ràng |
-| App có `Started ...` rồi đóng context với exit code 0 | Không có runner nào giữ REPL hoặc runner đã hoàn tất | Kiểm tra runner selection và command arguments |
-| Interactive runner không xuất hiện trong condition report | Property false, class/dependency thiếu hoặc auto-configuration bị loại | Kiểm tra active profile, runtime dependency và condition report |
-| `help` không có command tự viết | Command bean không được scan/register hoặc bị giới hạn InteractionMode trong 3.x | Kiểm tra package scan, annotation và interaction mode |
-| Custom `ApplicationRunner` chạy nhưng không có prompt | Bean điều phối Spring Shell bị thay thế hoặc không được gọi | Giữ `springShellApplicationRunner` mặc định hoặc tự gọi `ShellRunner` đúng cách |
-| `@file` bị bỏ qua | Script runner chưa bật hoặc sai cú pháp đường dẫn | Bật `spring.shell.script.enabled=true`, truyền `@path` |
-| JLine history/completion không có trong 4.x | App dùng `SystemShellRunner` vì JLine không có trong classpath | Thêm `spring-shell-jline`/starter phù hợp nếu cần JLine |
-| Test tích hợp bị treo | Interactive runner chạy trong `@SpringBootTest` | Tắt interactive trong test profile hoặc dùng `@ShellTest` |
-| App thoát sau khi script chạy xong | Script runner là batch invocation và đã hoàn tất | Đây là kết quả mong đợi; gọi riêng REPL nếu cần phiên tương tác |
-| `context.close=true` và context bị đóng sau shell execution | Đã bật cơ chế close chủ động | Bỏ property nếu không muốn cơ chế này; kiểm tra runner trước |
+| App exits immediately after upgrading 3.2.x to 3.3.x | Interactive runner is no longer enabled by default | Set `spring.shell.interactive.enabled=true` |
+| Spring Shell 4 opens REPL on one machine but runs a command and exits on another | Different property/profile, `interactive.enabled=false` | Compare config and environment; choose mode explicitly |
+| App logs `Started ...` then closes context with exit code 0 | No runner keeps the REPL open or runner already finished | Check runner selection and command arguments |
+| Interactive runner does not appear in condition report | Property is false, class/dependency is missing, or auto-configuration is excluded | Check active profile, runtime dependencies, and condition report |
+| Custom command is missing from `help` | Command bean not scanned/registered or restricted by `InteractionMode` in 3.x | Check package scan, annotations, and interaction mode |
+| Custom `ApplicationRunner` runs but no prompt appears | Spring Shell orchestrator bean was replaced or not called | Keep default `springShellApplicationRunner` or invoke `ShellRunner` properly |
+| `@file` is ignored | Script runner not enabled or wrong path syntax | Enable `spring.shell.script.enabled=true`, pass `@path` |
+| JLine history/completion missing in 4.x | App uses `SystemShellRunner` because JLine is not on classpath | Add `spring-shell-jline`/appropriate starter if JLine is needed |
+| Integration test hangs | Interactive runner runs inside `@SpringBootTest` | Disable interactive mode in test profile or use `@ShellTest` |
+| App exits after script finishes | Script runner is a batch invocation and completed | Expected behavior; invoke REPL separately if an interactive session is needed |
+| `context.close=true` closes context after shell execution | Explicit close mechanism is enabled | Remove property if undesired; check runner first |
 
-## Checklist xác minh trước khi sửa code
+## Verification Checklist Before Modifying Code
 
-1. Ghi lại Spring Shell version thực tế từ dependency tree.
-2. Xác định mong muốn là REPL, một command hay script file.
-3. Kiểm tra mặc định runner đúng với version: 3.3.x/3.4.x khác 3.2.x và 4.0.x.
-4. Kiểm tra `spring.shell.interactive.enabled`, `noninteractive.enabled` và `script.enabled` ở mọi property source.
-5. Xem active profile và command-line/VM arguments.
-6. Bật Spring Boot `--debug` để đọc condition evaluation report.
-7. Xác nhận runner bean và bean điều phối `springShellApplicationRunner`/`ShellApplicationRunner` tồn tại.
-8. Kiểm tra custom `ApplicationRunner`, `CommandLineRunner` hoặc runner override có thay thế luồng khởi động shell không.
-9. Kiểm tra JLine/Console provider và thử từ terminal thật.
-10. Kiểm tra `spring.shell.context.close` nếu được cấu hình tường minh.
-11. Tách test profile khỏi cấu hình REPL production.
-12. Chạy lại cả ba kịch bản: mở REPL không arguments, chạy command một lần và chạy script.
+1. Record the actual Spring Shell version from the dependency tree.
+2. Decide whether the intended behavior is a REPL, a single command, or a script file.
+3. Verify runner defaults for your version: 3.3.x/3.4.x differs from 3.2.x and 4.0.x.
+4. Check `spring.shell.interactive.enabled`, `noninteractive.enabled`, and `script.enabled` across all property sources.
+5. Inspect active profiles and command-line/VM arguments.
+6. Enable Spring Boot `--debug` to read the condition evaluation report.
+7. Confirm that the runner bean and `springShellApplicationRunner`/`ShellApplicationRunner` orchestrator bean exist.
+8. Check whether custom `ApplicationRunner`, `CommandLineRunner`, or runner overrides replace the shell startup flow.
+9. Verify JLine/Console providers and test from a real terminal.
+10. Check `spring.shell.context.close` if explicitly configured.
+11. Separate the test profile from production REPL configuration.
+12. Re-test all three scenarios: opening REPL with no arguments, running a one-shot command, and running a script.
 
-Khi ứng dụng khởi động rồi thoát, hãy kiểm tra runner trước khi sửa vòng đời JVM. Với Spring Shell 3.3.x/3.4.x, bật `spring.shell.interactive.enabled=true` thường là thay đổi cần thiết để khôi phục REPL. Với Spring Shell 4.0.x, interactive mode đã là mặc định; hãy tìm property ghi đè, runner bean bị thay thế hoặc vấn đề terminal/provider. Sau khi chọn đúng mode, process sẽ kết thúc đúng lúc: giữ REPL mở khi cần tương tác và thoát sau command/script khi chạy tự động.
+When an application starts and exits immediately, inspect the runner before altering the JVM lifecycle. In Spring Shell 3.3.x/3.4.x, setting `spring.shell.interactive.enabled=true` is usually the required change to restore the REPL. In Spring Shell 4.0.x, interactive mode is already the default; look for overriding properties, replaced runner beans, or terminal/provider issues. Once the right mode is selected, the process will terminate at the right time: keeping the REPL open for interactive work and exiting after commands or scripts in automated runs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): runner mặc định từ 3.3.x và các property bật interactive/non-interactive/script.
-- [Spring Shell 3.4.3 — Execution](https://docs.spring.io/spring-shell/reference/3.4/execution.html): runner defaults, `ShellApplicationRunner` và `InteractionMode`.
-- [Spring Shell 3.4.x API — ShellRunnerAutoConfiguration](https://docs.spring.io/spring-shell/docs/3.4.x/api/org/springframework/shell/boot/ShellRunnerAutoConfiguration.NonePrimaryCommandConfiguration.html): điều kiện tạo `InteractiveShellRunner`, `NonInteractiveShellRunner` và `ScriptShellRunner`.
-- [Spring Shell 4.0.4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html): interactive mode mặc định, chuyển sang non-interactive và lựa chọn SystemShell/JLine runner.
-- [Spring Shell 4.0.4 API — ShellRunnerAutoConfiguration](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/ShellRunnerAutoConfiguration.html): `springShellApplicationRunner` và các runner bean.
-- [Spring Shell — Context Close](https://docs.spring.io/spring-shell/reference/customization/contextclose.html): vòng đời ApplicationRunner, tự đóng context và property `spring.shell.context.close`.
-- [Spring Shell 3.3 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): bật interactive runner khi tạo ứng dụng 3.3.x.
-- [Spring Shell 4.0.4 — v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): thay đổi mode, runner và `InteractionMode` trong dòng 4.x.
+- [Spring Shell 3.3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): default runners since 3.3.x and properties to enable interactive/non-interactive/script modes.
+- [Spring Shell 3.4.3 — Execution](https://docs.spring.io/spring-shell/reference/3.4/execution.html): runner defaults, `ShellApplicationRunner`, and `InteractionMode`.
+- [Spring Shell 3.4.x API — ShellRunnerAutoConfiguration](https://docs.spring.io/spring-shell/docs/3.4.x/api/org/springframework/shell/boot/ShellRunnerAutoConfiguration.NonePrimaryCommandConfiguration.html): conditions for creating `InteractiveShellRunner`, `NonInteractiveShellRunner`, and `ScriptShellRunner`.
+- [Spring Shell 4.0.4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html): default interactive mode, switching to non-interactive mode, and SystemShell/JLine runner selection.
+- [Spring Shell 4.0.4 API — ShellRunnerAutoConfiguration](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/ShellRunnerAutoConfiguration.html): `springShellApplicationRunner` and runner beans.
+- [Spring Shell — Context Close](https://docs.spring.io/spring-shell/reference/customization/contextclose.html): ApplicationRunner lifecycle, automatic context closing, and `spring.shell.context.close` property.
+- [Spring Shell 3.3 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): enabling the interactive runner when creating a 3.3.x application.
+- [Spring Shell 4.0.4 — v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): mode, runner, and `InteractionMode` changes in the 4.x line.

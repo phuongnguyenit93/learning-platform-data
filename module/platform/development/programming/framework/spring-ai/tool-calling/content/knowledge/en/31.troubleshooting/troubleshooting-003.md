@@ -1,27 +1,27 @@
-# Công cụ được tạo thành bean nhưng không có trong yêu cầu
+# Tool Is Created as a Bean But Missing From Requests
 
-Một tình huống phổ biến khi tích hợp Spring AI là Spring Boot khởi động bình thường, `@Component` hoặc `@Bean` của công cụ xuất hiện trong `ApplicationContext`, nhưng trợ lý vẫn không gọi công cụ. Trong trace của request, danh sách tool definitions trống; đôi khi mô hình trả lời bằng kiến thức tự có, đôi khi nó trả một tool call không thể giải quyết. Vấn đề thường **không nằm ở dependency injection**, mà nằm ở ranh giới giữa **bean đã được Spring tạo** và **tool thực sự được đính vào request gửi mô hình**.
+A common situation when integrating Spring AI is that Spring Boot starts normally, the `@Component` or `@Bean` for the tool appears in `ApplicationContext`, yet the assistant still never calls the tool. In request traces, the tool definitions list is empty; sometimes the model answers from its own knowledge, and sometimes it returns a tool call that cannot be resolved. The problem is usually **not dependency injection**, but the boundary between **a bean created by Spring** and **a tool actually attached to the request sent to the model**.
 
-Trong module `SPRING_AI_TOOL_CALLING`, `@Tool`, `ToolCallback`, JSON schema và `ToolContext` giúp ứng dụng công bố và thực thi khả năng nghiệp vụ. Tuy nhiên, mô hình chỉ nhìn thấy những định nghĩa được ứng dụng đăng ký cho lượt gọi tương ứng. Ứng dụng vẫn sở hữu việc chọn tool nào được phép xuất hiện, kiểm tra quyền lúc callback chạy, xử lý lỗi, confirmation và quan sát nhiều vòng gọi.
+In the `SPRING_AI_TOOL_CALLING` module, `@Tool`, `ToolCallback`, JSON schema, and `ToolContext` let an application expose and execute business capabilities. However, the model only sees definitions that the application registers for the given invocation. The application still owns choosing which tools may appear, checking permissions when callbacks run, handling errors, confirmation, and observing multi-round calls.
 
-Bài học tập trung vào Spring AI **2.1.0** (các phiên bản 1.x/2.0 có khác biệt được chỉ ra riêng). Mục tiêu là chẩn đoán có chứng cứ từ Spring context đến request, phân biệt lỗi **không đăng ký**, **không được model chọn** và **được chọn nhưng không chạy**, rồi khắc phục mà không bật cơ chế truy xuất công cụ toàn cục gây rủi ro bảo mật.
+This lesson focuses on Spring AI **2.1.0** (differences in 1.x/2.0 are noted separately). The goal is evidence-based diagnosis from the Spring context to the request—distinguishing **not registered**, **not selected by the model**, and **selected but not executed**—and fixing it without enabling global tool resolution that introduces security risks.
 
-## 1. Kết luận nhanh: bean có mặt không có nghĩa tool được công bố
+## 1. Quick Takeaway: Having a Bean Does Not Mean the Tool Is Exposed
 
-Xét ví dụ:
+Consider this example:
 
 ```java
 @Component
 public class WeatherTools {
 
-    @Tool(description = "Tra cứu nhiệt độ của thành phố")
+    @Tool(description = "Look up the temperature of a city")
     public String currentWeather(String city) {
-        return "23 °C (dữ liệu mô phỏng)";
+        return "23 °C (simulated data)";
     }
 }
 ```
 
-Và một client được tạo như sau:
+And a client constructed like this:
 
 ```java
 @Service
@@ -42,54 +42,54 @@ public class WeatherAssistant {
 }
 ```
 
-`WeatherTools` có thể là bean hợp lệ, nhưng đoạn mã thứ hai **không đưa bean đó vào tool set** của `ChatClient`. `@Component` cho Spring biết tạo đối tượng; `@Tool` cung cấp metadata để Spring AI tạo callback **khi đối tượng được chuyển qua cơ chế đăng ký**; hai annotation này không tự động làm mọi request có tool definition.
+`WeatherTools` may be a valid bean, but the second snippet **does not put that bean into `ChatClient`'s tool set**. `@Component` tells Spring to create the object; `@Tool` supplies metadata for Spring AI to build callbacks **when the object is passed through a registration mechanism**; neither annotation automatically adds the tool definition to every request.
 
-Sửa theo hai cách chính: **đăng ký trên mỗi lượt** bằng `.tools(weatherTools)` hoặc **đăng ký mặc định cho một ChatClient cụ thể** bằng `.defaultTools(weatherTools)`. Việc lựa chọn còn phụ thuộc quyền hạn của caller và tính chất chỉ đọc/ghi của tool.
+Fix this in one of two primary ways: **register per turn** using `.tools(weatherTools)` or **register by default for a specific `ChatClient`** using `.defaultTools(weatherTools)`. The choice also depends on caller permissions and whether the tool is read-only or mutating.
 
-## 2. Phân biệt bốn tầng kiểm chứng
+## 2. Distinguish Four Verification Layers
 
-| Tầng | Câu hỏi | Cách kiểm chứng | Chỉ ra lỗi gì? |
+| Layer | Question | How to Verify | What Fault Does It Indicate? |
 |---|---|---|---|
-| **Spring bean** | Đối tượng có tồn tại trong `ApplicationContext`? | `getBean(...)` / injection | Lỗi component scan, profile, condition |
-| **ToolCallback** | Từ đối tượng có tạo ra định nghĩa tool hợp lệ không? | `ToolCallbacks.from(bean)`, kiểm `name` và `inputSchema` | Thiếu `@Tool`, factory sai, schema lỗi |
-| **Request tool set** | Tool có được đính vào đúng request/model invocation không? | Kiểm `ToolCallingChatOptions.getToolCallbacks()` trước gửi model | Quên `.tools`/`.defaultTools`, override, sai client |
-| **Execution path** | Model có yêu cầu tool và loop có chạy callback không? | `ChatResponse.hasToolCalls()`, spy callback, manager/trace | Model không chọn, advisor tắt, permission/limit/confirmation |
+| **Spring bean** | Does the object exist in `ApplicationContext`? | `getBean(...)` / injection | Component scan, profile, or condition error |
+| **ToolCallback** | Does the object produce a valid tool definition? | `ToolCallbacks.from(bean)`, check `name` and `inputSchema` | Missing `@Tool`, wrong factory, broken schema |
+| **Request tool set** | Is the tool attached to the right request/model call? | Check `ToolCallingChatOptions.getToolCallbacks()` before sending to model | Forgot `.tools`/`.defaultTools`, override, wrong client |
+| **Execution path** | Did the model request the tool and did the loop run the callback? | `ChatResponse.hasToolCalls()`, spy callback, manager/trace | Model didn't select, advisor off, permission/limit/confirmation |
 
-Một thao tác chẩn đoán nên đi **theo thứ tự từ trái sang phải**. Nếu request không hề chứa tool definition, việc sửa prompt kiểu “Bạn nhất định phải gọi tool” thường không giải quyết nguyên nhân gốc.
+Diagnosis should proceed **from left to right**. If the request contains no tool definitions at all, editing the prompt with "You must call a tool" will not fix the root cause.
 
-## 3. Sơ đồ đường đi của công cụ
+## 3. Tool Lifecycle Diagram
 
 ```mermaid
 flowchart TD
-    B[Spring @Component / @Bean] --> O[Tool object, ToolCallback hoặc Provider]
-    O --> R{Đăng ký vào request?}
-    R -->|Không| X[Model không nhận tool definition]
-    R -->|Có| SET[ChatClient defaultTools + tools / ChatModel options]
-    SET --> M{Model có sinh ToolCall?}
-    M -->|Không| N[Không gọi tool: kiểm mô tả/capability/prompt]
-    M -->|Có| ADV{ToolCallingAdvisor hoặc manual loop?}
-    ADV -->|Không| RAW[Chỉ có raw ToolCall; callback chưa thực thi]
-    ADV -->|Có| MAN[ToolCallingManager resolve tool]
+    B[Spring @Component / @Bean] --> O[Tool object, ToolCallback, or Provider]
+    O --> R{Registered on request?}
+    R -->|No| X[Model receives no tool definition]
+    R -->|Yes| SET[ChatClient defaultTools + tools / ChatModel options]
+    SET --> M{Did model emit ToolCall?}
+    M -->|No| N[Tool not called: check description/capability/prompt]
+    M -->|Yes| ADV{ToolCallingAdvisor or manual loop?}
+    ADV -->|No| RAW[Raw ToolCall only; callback not executed]
+    ADV -->|Yes| MAN[ToolCallingManager resolves tool]
     MAN --> P{Policy / confirmation / limit?}
-    P -->|Dừng| PAUSE[Chờ duyệt, bị từ chối hoặc vượt limit]
-    P -->|Cho phép| E[ToolCallback → Business service]
-    E --> AUDIT[Kiểm tra quyền, ghi kết quả, audit]
+    P -->|Stop| PAUSE[Awaiting approval, denied, or limit exceeded]
+    P -->|Allow| E[ToolCallback → Business service]
+    E --> AUDIT[Check permissions, record result, audit]
 ```
 
-Sơ đồ không hàm ý Spring Boot tự quét mọi `@Tool` bean rồi thêm vào `ChatClient`. Một tool có thể **hiện diện trong resolver** nhưng vẫn **không được phép xuất hiện hoặc thực thi** trong request vì fallback mặc định tắt.
+This diagram does not imply Spring Boot automatically scans every `@Tool` bean and adds it to `ChatClient`. A tool can **exist in the resolver** and still **not be permitted to appear or execute** on a request because fallback is disabled by default.
 
-## 4. Bước 1 — xác nhận bean ở đúng ApplicationContext
+## 4. Step 1 — Confirm the Bean Is in the Right ApplicationContext
 
-Nếu Spring không tạo được bean, không có gì để đưa vào request. Một số nguyên nhân:
+If Spring fails to create the bean, there is nothing to attach to a request. Common reasons:
 
-- Class nằm ngoài component scan của Spring Boot.
-- Chưa có `@Component` / `@Service` / `@Configuration` hay khai báo `@Bean` tương ứng.
-- `@Profile`, `@ConditionalOnProperty`, `@ConditionalOnClass` không thỏa.
-- Context của test slice không nạp bean như context production.
-- Hai `ApplicationContext` khác nhau: parent/child, test context hoặc module triển khai riêng.
-- Bean tạo thành proxy hoặc factory object khác loại bạn đang tìm.
+- The class is outside Spring Boot's component scan.
+- Missing `@Component` / `@Service` / `@Configuration` or corresponding `@Bean` declaration.
+- `@Profile`, `@ConditionalOnProperty`, or `@ConditionalOnClass` is not satisfied.
+- A test slice context does not load the bean the way the production context does.
+- Two distinct `ApplicationContext` instances exist: parent/child, test context, or separate deployment modules.
+- The bean is wrapped in a proxy or factory object of a different type than what you are looking up.
 
-Kiểm tra bằng injection mạnh hơn suy luận từ log “Created bean”:
+Verifying via injection is stronger than inferring from a "Created bean" log:
 
 ```java
 @SpringBootTest
@@ -107,11 +107,11 @@ class WeatherToolsBeanTest {
 }
 ```
 
-Có bean **chỉ chứng minh dependency injection thành công**. Đừng dừng chẩn đoán ở đây; tiếp tục kiểm tra callback và request tools.
+Having the bean **only proves dependency injection succeeded**. Do not stop diagnosis here; continue checking callbacks and request tools.
 
-## 5. Bước 2 — có thật sự có phương thức @Tool?
+## 5. Step 2 — Is There Actually a `@Tool` Method?
 
-Một class được quản lý bởi Spring không mặc nhiên là một tool. Ví dụ:
+A Spring-managed class is not automatically a tool. For example:
 
 ```java
 @Component
@@ -122,7 +122,7 @@ class CustomerService {
 }
 ```
 
-Method này là business service bình thường; muốn công bố bằng cách khai báo thì thêm `@Tool` vào một wrapper phù hợp:
+This method is a regular business service; to expose it declaratively, place `@Tool` on an appropriate wrapper:
 
 ```java
 @Component
@@ -135,9 +135,9 @@ public class CustomerLookupTools {
     }
 
     @Tool(name = "get_customer",
-          description = "Chỉ đọc thông tin một khách hàng trong tenant hiện tại.")
+          description = "Read-only lookup of a single customer in the current tenant.")
     public CustomerView getCustomer(
-            @ToolParam(description = "Mã khách hàng") String customerId,
+            @ToolParam(description = "Customer ID") String customerId,
             ToolContext context) {
 
         String tenantId = requireTrustedTenant(context);
@@ -146,13 +146,13 @@ public class CustomerLookupTools {
 }
 ```
 
-`CustomerService`, `CustomerView` và `requireTrustedTenant` là mã ứng dụng minh họa. Không nhận `tenantId` từ model-generated JSON để tự trao quyền; `ToolContext` nên nhận dữ liệu đã xác thực từ server.
+`CustomerService`, `CustomerView`, and `requireTrustedTenant` are illustrative application code. Never accept `tenantId` from model-generated JSON to self-grant permissions; `ToolContext` should carry server-authenticated data.
 
-Một method có `@Tool` nhưng bị trỏ đến **bean khác instance**, không có trong tập được quét qua `ToolCallbacks.from(...)`, cũng không được công bố.
+A `@Tool` method on a **different bean instance** not included in the object passed to `ToolCallbacks.from(...)` will not be exposed either.
 
-## 6. Bước 3 — kiểm tra ToolCallback được tạo
+## 6. Step 3 — Verify the Generated `ToolCallback`
 
-Spring AI cung cấp `ToolCallbacks.from(...)` chuyển object có phương thức `@Tool` thành mảng `ToolCallback`. Đây là phép kiểm tra độc lập trước khi gọi model:
+Spring AI provides `ToolCallbacks.from(...)` to convert an object with `@Tool` methods into a `ToolCallback[]` array. This is an independent check you can run before calling a model:
 
 ```java
 ToolCallback[] callbacks = ToolCallbacks.from(weatherTools);
@@ -166,28 +166,28 @@ assertThat(callbacks[0].getToolDefinition().inputSchema())
         .contains("city");
 ```
 
-`weatherTools` phải là đúng bean đã được inject. Nếu callback count là 0 hoặc factory báo lỗi, kiểm tra annotation, object được truyền, method signatures và phiên bản Spring AI. Nếu có nhiều `@Tool` methods, mỗi method được chuyển thành một callback tương ứng.
+`weatherTools` must be the exact injected bean. If the callback count is 0 or the factory throws an error, check the annotation, the object passed in, method signatures, and the Spring AI version. When there are multiple `@Tool` methods, each method becomes a corresponding callback.
 
-Một số lỗi chỉ xuất hiện khi callback factory xây schema: không suy luận mọi lỗi từ model/provider. Cần xem thông báo lỗi ở **thời điểm tạo callback** trước khi thử gửi request.
+Some failures surface only when the callback factory builds the schema: do not blame the model or provider for everything. Check errors at **callback creation time** before attempting a request.
 
-## 7. Ba cách thể hiện công cụ, một điểm đăng ký
+## 7. Three Ways to Express Tools, One Registration Point
 
-Spring AI 2.1 hỗ trợ các kiểu đầu vào:
+Spring AI 2.1 supports these input types:
 
-| Kiểu | Ví dụ | Cách đưa vào ChatClient |
+| Type | Example | How to Pass to ChatClient |
 |---|---|---|
-| Object có phương thức `@Tool` | `WeatherTools` | `.tools(weatherTools)` |
-| `ToolCallback` tạo tường minh | `FunctionToolCallback` / `MethodToolCallback` | `.tools(weatherCallback)` |
-| `ToolCallbackProvider` | Provider cung cấp mảng callbacks | `.tools(provider)` |
-| Array/collection phối hợp | Nhiều object và callbacks | `.tools(readTools, provider, callback)` |
+| Object with `@Tool` methods | `WeatherTools` | `.tools(weatherTools)` |
+| Explicitly built `ToolCallback` | `FunctionToolCallback` / `MethodToolCallback` | `.tools(weatherCallback)` |
+| `ToolCallbackProvider` | Provider returning callback array | `.tools(provider)` |
+| Combined arrays/collections | Multiple objects and callbacks | `.tools(readTools, provider, callback)` |
 
-`.tools(...)` và `.defaultTools(...)` nhận các kiểu tương ứng. Không cần ép mọi tool thành method annotation: nếu tool được tạo động hoặc đại diện dịch vụ ngoài, provider/callback có thể phù hợp hơn.
+`.tools(...)` and `.defaultTools(...)` accept these corresponding types. Not every tool has to be an annotated method: if tools are generated dynamically or represent external services, a provider or callback may fit better.
 
-Tuy nhiên, **đăng ký dưới dạng bean** và **đính kèm vào request** là hai việc riêng biệt dù callback đã tồn tại.
+However, **registering as a bean** and **attaching to a request** remain two separate steps even when callbacks exist.
 
-## 8. Khắc phục cách A: .tools(...) trên mỗi request
+## 8. Fix Option A: `.tools(...)` Per Request
 
-Dùng khi quyền hoặc use case của từng request quyết định danh mục khả dụng:
+Use this when per-request permissions or use cases determine the available catalog:
 
 ```java
 @RestController
@@ -206,7 +206,7 @@ class WeatherController {
     @GetMapping("/weather")
     String ask(@RequestParam String city) {
         return chatClient.prompt()
-                .user("Nhiệt độ ở " + city + " thế nào?")
+                .user("What is the temperature in " + city + "?")
                 .tools(weatherTools)
                 .call()
                 .content();
@@ -214,13 +214,13 @@ class WeatherController {
 }
 ```
 
-Ở đây object được Spring inject và **được gắn trực tiếp vào request**. Nếu request đi qua một nhánh code khác không gọi `.tools(weatherTools)`, model ở nhánh đó vẫn không có định nghĩa.
+Here the object is injected by Spring and **attached directly to the request**. If a request goes through a different code branch that omits `.tools(weatherTools)`, the model in that branch still has no definition.
 
-Ưu điểm: dễ áp dụng whitelist, per-request permission, tenant filtering; tránh lộ tool ghi khi không cần. Tool ghi vẫn phải re-check authorization tại callback/service, không chỉ dựa vào danh mục đã gắn.
+Advantage: easy to enforce allowlists, per-request permissions, and tenant filtering; avoids exposing write tools unnecessarily. Write tools must still re-verify authorization inside the callback/service rather than relying solely on the attached catalog.
 
-## 9. Khắc phục cách B: .defaultTools(...) khi tạo ChatClient
+## 9. Fix Option B: `.defaultTools(...)` When Building `ChatClient`
 
-Nếu tool thật sự cần hiện diện trong **mọi request của một ChatClient cụ thể**, đăng ký tại builder:
+If a tool genuinely belongs in **every request of a specific `ChatClient`**, register it on the builder:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -238,13 +238,13 @@ class AssistantClientConfiguration {
 }
 ```
 
-`WeatherTools` vẫn phải là bean hoặc object hợp lệ; tuy nhiên khác biệt quyết định nằm ở lệnh `defaultTools(weatherTools)`. Các request được xây từ `weatherChatClient` sẽ có tool đó mà không cần lặp `.tools(...)`.
+`WeatherTools` must still be a valid bean or object; however, the decisive step is `defaultTools(weatherTools)`. Requests built from `weatherChatClient` will include that tool without repeating `.tools(...)`.
 
-**Không dùng defaultTools cho mọi công cụ ghi nguy hiểm.** Nếu có `cancelOrder`, `transferMoney` hoặc `grantRole`, nên chỉ gắn chúng ở request/workflow đủ điều kiện. Một client dùng chung nhiều actor không nên có destructive defaults không thể tách theo quyền.
+**Do not put dangerous write tools into `defaultTools`.** If you have `cancelOrder`, `transferMoney`, or `grantRole`, attach them only in qualifying requests or workflows. A client shared across multiple actors should not carry destructive defaults that cannot be separated by permissions.
 
-## 10. .tools() cộng với .defaultTools(), không thay thế
+## 10. `.tools()` Adds to `.defaultTools()`, Rather Than Replacing It
 
-Trong `ChatClient` của Spring AI 2.1, request-level `.tools(...)` **bổ sung** vào client defaults. Ví dụ:
+In Spring AI 2.1's `ChatClient`, request-level `.tools(...)` **appends** to client defaults. For example:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -258,13 +258,13 @@ String answer = client.prompt()
         .content();
 ```
 
-Danh sách hiệu lực là **hợp** của hai nhóm trong request này. Đừng hiểu `.tools(orderLookupTools)` là “xóa mọi default rồi chỉ giữ order tool”. Điều này rất quan trọng khi phân quyền: tool ghi trong default có thể vẫn được công bố ở request chỉ đọc.
+The effective list for this request is the **union** of both groups. Do not think `.tools(orderLookupTools)` means "clear all defaults and keep only the order tool." This is critical for access control: a write tool in defaults could still be exposed on a read-only request.
 
-Ngược lại, nếu developer tạo một `ChatClient.builder(chatModel).build()` **khác** tại controller thay vì inject bean `client` cấu hình ở trên, defaults của client cũ không tự lan sang instance mới.
+Conversely, if a developer builds **another** `ChatClient.builder(chatModel).build()` in a controller instead of injecting the configured `client` bean above, the defaults from the configured client do not carry over to the new instance.
 
-## 11. Nhiều ChatClient: cấu hình đúng client nhưng gọi sai instance
+## 11. Multiple `ChatClient` Instances: Configured the Right Client, Called the Wrong Instance
 
-Một nguồn lỗi thường gặp:
+A frequent bug:
 
 ```java
 @Bean
@@ -275,15 +275,15 @@ ChatClient orderClient(
 }
 ```
 
-Nhưng handler lại viết:
+Yet the handler writes:
 
 ```java
 public OrderController(ChatModel chatModel) {
-    this.client = ChatClient.create(chatModel); // Client khác, không có orderTools
+    this.client = ChatClient.create(chatModel); // Different client, without orderTools
 }
 ```
 
-Spring context có bean `orderClient`, nhưng request đi qua `ChatClient.create(...)` không dùng bean ấy. Cách sửa là inject **đúng instance**:
+The Spring context holds the `orderClient` bean, yet requests go through `ChatClient.create(...)`, bypassing that bean. The fix is to inject the **right instance**:
 
 ```java
 public OrderController(@Qualifier("orderClient") ChatClient client) {
@@ -291,32 +291,32 @@ public OrderController(@Qualifier("orderClient") ChatClient client) {
 }
 ```
 
-Khi có nhiều `ChatClient` hoặc nhiều `ChatModel`, dùng `@Qualifier`, constructor injection và integration test tại **đường request thật** để biết client nào được sử dụng. Không chỉ assert bean tồn tại trong configuration.
+When multiple `ChatClient` or `ChatModel` beans exist, use `@Qualifier`, constructor injection, and an integration test on the **actual request path** to prove which client is used. Do not merely assert that the bean exists in configuration.
 
-## 12. ChatClient.Builder auto-configured và builder tạo tay
+## 12. Auto-Configured `ChatClient.Builder` vs. Manually Created Builders
 
-Spring Boot có thể cung cấp `ChatClient.Builder` prototype-scoped. Builder được inject trong controller không tự nhận danh sách tool từ mọi `@Component` trong ứng dụng.
+Spring Boot may provide a prototype-scoped `ChatClient.Builder`. A builder injected into a controller does not automatically inherit tools from every `@Component` in the application.
 
-Các đoạn sau **không tương đương**:
+The following are **not equivalent**:
 
 ```java
-// Builder có thể nhận autoconfiguration/customizers của Spring Boot.
+// Builder may include Spring Boot autoconfiguration/customizers.
 ChatClient clientA = injectedBuilder
         .defaultTools(weatherTools)
         .build();
 
-// Builder dựng trực tiếp từ ChatModel, không tự nhận công cụ của clientA.
+// Builder created directly from ChatModel; does not inherit clientA's tools.
 ChatClient clientB = ChatClient.builder(chatModel).build();
 
-// Cũng là client mới, không kế thừa defaultTools của clientA.
+// Also a brand-new client; does not inherit clientA's defaultTools.
 ChatClient clientC = ChatClient.create(chatModel);
 ```
 
-Khi tạo nhiều client cho nhiều model/provider, `ChatClientBuilderConfigurer` có thể giúp giữ customizers/observability từ Spring Boot auto-configuration. Nhưng **ngay cả khi customizers được áp dụng**, tool set vẫn cần được đăng ký đúng client/request theo chính sách.
+When creating multiple clients for multiple models/providers, `ChatClientBuilderConfigurer` can help retain customizers and observability from Spring Boot auto-configuration. Yet **even with customizers applied**, the tool set still needs to be registered on the appropriate client/request per policy.
 
-## 13. ToolCallback bean: có trong resolver không có nghĩa trong request
+## 13. `ToolCallback` Bean: Present in Resolver Does Not Mean Present in Request
 
-Một biến thể khác:
+Another variation:
 
 ```java
 @Configuration
@@ -327,14 +327,14 @@ class WeatherToolConfiguration {
         return FunctionToolCallback.builder(
                     "currentWeather",
                     weatherService::getWeather)
-                .description("Tra cứu thời tiết theo thành phố")
+                .description("Look up weather by city")
                 .inputType(WeatherRequest.class)
                 .build();
     }
 }
 ```
 
-`ToolCallback` bean có thể được đưa vào `StaticToolCallbackResolver` do Spring Boot auto-configure. Nhưng Spring AI 2.1 **không tự gắn toàn bộ callback beans vào mỗi ChatClient request**. Vẫn cần:
+A `ToolCallback` bean may be added to `StaticToolCallbackResolver` auto-configured by Spring Boot. Yet Spring AI 2.1 **does not automatically attach all callback beans to every `ChatClient` request**. You still need:
 
 ```java
 @Bean
@@ -346,11 +346,11 @@ ChatClient weatherChatClient(
 }
 ```
 
-Với bean là `ToolCallbackProvider` cũng vậy: provider có thể trả callbacks nhưng nếu không được gắn vào request/ChatClient, model không tự nhìn thấy chúng.
+The same applies to `ToolCallbackProvider` beans: a provider can supply callbacks, yet unless attached to a request or `ChatClient`, the model will not see them automatically.
 
-## 14. ToolCallbackProvider không được giải phóng nghĩa vụ đăng ký
+## 14. `ToolCallbackProvider` Does Not Exempt You From Registration
 
-Khi tool được tạo bởi một provider:
+When tools are created by a provider:
 
 ```java
 @Bean
@@ -367,7 +367,7 @@ ChatClient reportingClient(
 }
 ```
 
-`ToolCallbackProvider.getToolCallbacks()` trả mảng callbacks. Để chẩn đoán số tool thực, có thể kiểm:
+`ToolCallbackProvider.getToolCallbacks()` returns a callback array. To diagnose the actual tool count, inspect it:
 
 ```java
 ToolCallback[] provided = reportingProvider.getToolCallbacks();
@@ -377,11 +377,11 @@ assertThat(provided)
         .contains("generateReport");
 ```
 
-Ở ví dụ này, `reportCallback` phải thật sự có tool name `generateReport`; assertion chỉ đúng nếu fixture tạo callback tương ứng. Nếu provider trả mảng rỗng do cấu hình/kết nối, việc inject provider thành công vẫn không chứng minh có công cụ khả dụng.
+In this example, `reportCallback` must genuinely have the tool name `generateReport`; the assertion passes only if the fixture builds that callback. If the provider returns an empty array due to configuration or connection issues, successfully injecting the provider still does not prove tools are available.
 
-## 15. Spring AI 2.x khác cách dùng Function bean của bản cũ
+## 15. Spring AI 2.x Differs From Legacy `Function` Beans
 
-Một ví dụ cũ từ Spring AI 1.x có thể là:
+An older Spring AI 1.x example might look like:
 
 ```java
 @Bean
@@ -390,9 +390,9 @@ Function<WeatherRequest, WeatherResponse> weatherFunction() {
 }
 ```
 
-Sau đó code cũ dựa vào tên bean để model gọi qua `toolNames(...)` hoặc cơ chế Spring-bean function resolution. Với Spring AI 2.0+, `SpringBeanToolCallbackResolver` và `toolNames()` cũ đã bị loại bỏ. Một `Function` bean trần **không tự trở thành ToolCallback** trong request.
+Legacy code then relied on the bean name so the model could invoke it via `toolNames(...)` or Spring-bean function resolution. Starting in Spring AI 2.0+, the old `SpringBeanToolCallbackResolver` and `toolNames()` were removed. A bare `Function` bean **does not automatically become a `ToolCallback`** on a request.
 
-Cần chuyển sang callback tường minh:
+Migrate to an explicit callback:
 
 ```java
 @Bean
@@ -400,26 +400,26 @@ ToolCallback weatherTool(WeatherService service) {
     return FunctionToolCallback.builder(
                 "currentWeather",
                 service::getWeather)
-            .description("Xem thời tiết thành phố")
+            .description("Check weather for a city")
             .inputType(WeatherRequest.class)
             .build();
 }
 ```
 
-Rồi đính kèm `.tools(weatherTool)` hoặc `.defaultTools(weatherTool)`. Khi migrate, dùng tài liệu đúng version; đừng thử “sửa” bằng cách dùng lại API `defaultFunctions(...)` / `functions(...)` / `toolNames(...)` từ ví dụ 1.x.
+Then attach `.tools(weatherTool)` or `.defaultTools(weatherTool)`. When migrating, follow version-matched documentation; do not try to "fix" it by bringing back `defaultFunctions(...)` / `functions(...)` / `toolNames(...)` from 1.x examples.
 
-## 16. ChatModel trực tiếp không đồng nghĩa ChatClient
+## 16. Direct `ChatModel` Is Not Equivalent to `ChatClient`
 
-Nếu application dùng API cấp thấp:
+If the application uses the low-level API:
 
 ```java
 ChatResponse response = chatModel.call(
-        new Prompt("Thời tiết Hà Nội?"));
+        new Prompt("Hanoi weather?"));
 ```
 
-Thì không có danh sách tool được đính kèm, trừ khi `ChatModel` có model default options thích hợp. Dù model trả tool call, trong Spring AI 2.x `ChatModel` trực tiếp **không chạy callback tự động**.
+Then no tool list is attached unless `ChatModel` has appropriate model default options. Even if the model returns a tool call, in Spring AI 2.x direct `ChatModel` **does not run callbacks automatically**.
 
-Để gửi định nghĩa, dùng `ToolCallingChatOptions`:
+To send definitions, use `ToolCallingChatOptions`:
 
 ```java
 ToolCallback[] callbacks = ToolCallbacks.from(weatherTools);
@@ -429,80 +429,80 @@ ToolCallingChatOptions options =
                 .toolCallbacks(callbacks)
                 .build();
 
-Prompt prompt = new Prompt("Thời tiết Hà Nội?", options);
+Prompt prompt = new Prompt("Hanoi weather?", options);
 ChatResponse response = chatModel.call(prompt);
 
 if (response.hasToolCalls()) {
-    // Application phải gọi ToolCallingManager và tự xử lý history/loop.
+    // Application must invoke ToolCallingManager and handle history/loop itself.
 }
 ```
 
-Đây là ví dụ cho interface options phổ quát; một số provider triển khai model options cụ thể, nên cần kiểm tra builder/options type được provider sử dụng. Không suy luận từ việc model trả tool call rằng code `ChatModel.call(...)` đã thực thi tool.
+This illustrates the common options interface; some providers implement provider-specific options types, so verify the builder/options type used by your provider. Do not infer from a model returning a tool call that `ChatModel.call(...)` already executed the tool.
 
 
-## 17. Override semantics ở ChatModel có thể làm tool “biến mất”
+## 17. Override Semantics in `ChatModel` Can Make Tools "Disappear"
 
-`ChatClient` và `ChatModel` có semantics khác nhau khi kết hợp default tools với request tools:
+`ChatClient` and `ChatModel` have different semantics when combining default tools with request tools:
 
-| API | Cấu hình mặc định | Cấu hình ở request | Tool hiệu lực |
+| API | Default Configuration | Per-Request Configuration | Effective Tools |
 |---|---|---|---|
 | `ChatClient` | `.defaultTools(a)` | `.tools(b)` | `a + b` |
-| `ChatModel` | Model default `toolCallbacks(a)` | Request options `toolCallbacks(b)` | **`b` thay `a`** |
-| `ChatModel` | Model default có tools | Request không override options | Có thể dùng defaults của model |
-| `ChatModel` | Model default có tools | Request options override khác | Phải kiểm tra chính xác semantics của options/provider |
+| `ChatModel` | Model default `toolCallbacks(a)` | Request options `toolCallbacks(b)` | **`b` replaces `a`** |
+| `ChatModel` | Model default has tools | Request does not override options | May use model defaults |
+| `ChatModel` | Model default has tools | Request overrides other options | Verify exact options/provider semantics |
 
-Ví dụ:
+Example:
 
 ```java
-// Giả sử model mặc định có 5 tool callbacks.
-// Khi truyền request options dưới đây:
+// Suppose the model has 5 default tool callbacks.
+// When passing the request options below:
 ToolCallingChatOptions requestOptions =
         ToolCallingChatOptions.builder()
                 .toolCallbacks(ToolCallbacks.from(orderTools))
                 .build();
 
 ChatResponse response = chatModel.call(
-        new Prompt("Tra cứu đơn hàng", requestOptions));
+        new Prompt("Look up order", requestOptions));
 ```
 
-Model theo hợp đồng thấy tool callbacks của `requestOptions`, **không cộng 5 tool mặc định**. Nếu muốn giữ cả hai nhóm khi dùng `ChatModel`, hãy gộp danh sách tường minh trước khi tạo request options.
+By contract, the model sees only the tool callbacks from `requestOptions`, **not plus the 5 default tools**. If you want to preserve both groups when using `ChatModel`, merge the lists explicitly before building request options.
 
-Đây là một nguyên nhân “tool có bean, có cả model default, nhưng biến mất trong lượt này” rất dễ bỏ sót khi chuyển từ `ChatClient` sang API cấp thấp.
+This is an easily missed cause of "the bean exists, model defaults exist, yet the tool vanished on this turn" when switching from `ChatClient` to the low-level API.
 
-## 18. Không đặt ToolCallback trong Prompt message rồi mong model nhận schema
+## 18. Do Not Put `ToolCallback` Only in Prompt Text and Expect a Schema
 
-Tool definition là metadata/options gửi đến provider, không phải chỉ một đoạn văn trong `SystemMessage`.
+A tool definition is metadata/options sent to the provider, not merely prose inside a `SystemMessage`.
 
-Ví dụ sau **không tương đương đăng ký tool**:
+The following **is not equivalent to registering a tool**:
 
 ```java
 ChatClient client = ChatClient.create(chatModel);
 
 String answer = client.prompt()
-        .system("Bạn có công cụ currentWeather(city). Hãy dùng khi cần.")
-        .user("Thời tiết Đà Nẵng?")
+        .system("You have a currentWeather(city) tool. Use it when needed.")
+        .user("Da Nang weather?")
         .call()
         .content();
 ```
 
-Model có thể nhắc tên công cụ theo văn bản, nhưng provider **không nhận tool definition có JSON Schema tương ứng**. Cách đúng:
+The model might mention the tool name in text, yet the provider **receives no tool definition with a corresponding JSON Schema**. The right way:
 
 ```java
 String answer = client.prompt()
-        .system("Nếu cần thời tiết mới nhất, dùng tool được cung cấp.")
-        .user("Thời tiết Đà Nẵng?")
+        .system("If you need the latest weather, use the provided tool.")
+        .user("Da Nang weather?")
         .tools(weatherTools)
         .call()
         .content();
 ```
 
-Prompt bổ trợ cho việc chọn tool, không thay đổi bề mặt API được gửi tới provider.
+The prompt guides tool choice; it does not alter the API tool contract sent to the provider.
 
-## 19. Một công cụ từ MCP server không tự có trong ChatClient
+## 19. An MCP Server Tool Does Not Automatically Appear in `ChatClient`
 
-Spring AI MCP client có provider như `SyncMcpToolCallbackProvider` hoặc `AsyncMcpToolCallbackProvider`. Việc các bean ấy tồn tại và kết nối MCP server thành công **không đồng nghĩa công cụ MCP tự xuất hiện trong mọi ChatClient**.
+The Spring AI MCP client provides beans such as `SyncMcpToolCallbackProvider` or `AsyncMcpToolCallbackProvider`. Having these beans exist and connect to an MCP server **does not mean MCP tools appear automatically in every `ChatClient`**.
 
-Ví dụ khai báo tường minh:
+Explicit declaration example:
 
 ```java
 @Bean
@@ -514,7 +514,7 @@ ChatClient mcpChatClient(
 }
 ```
 
-Hoặc chỉ cung cấp cho request phù hợp:
+Or supply it only to appropriate requests:
 
 ```java
 String answer = chatClient.prompt()
@@ -524,41 +524,41 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Spring AI 2.1 không tự nhét MCP providers vào `StaticToolCallbackResolver` mặc định vì việc liệt kê tools từ remote server có thể gây network round-trip ở startup. Vì vậy, nếu “MCP client kết nối được nhưng model không nhìn thấy tool”, hãy kiểm tra **provider có thực sự được đính vào request** và **remote provider trả callback nào** trước khi tìm lỗi ở model.
+Spring AI 2.1 does not automatically push MCP providers into the default `StaticToolCallbackResolver` because listing tools from remote servers could trigger network round-trips at startup. Therefore, if "the MCP client connects successfully yet the model sees no tools," check **whether the provider is actually attached to the request** and **which callbacks the remote provider returns** before blaming the model.
 
-Nếu MCP server chưa sẵn sàng hoặc danh mục tool bị lọc theo kết nối/quyền, `getToolCallbacks()` có thể trả rỗng/lỗi. Không coi một MCP bean tồn tại là bằng chứng có thể gọi tool từ xa.
+If the MCP server is not ready or the tool catalog is filtered by connection/permissions, `getToolCallbacks()` may return empty or throw an error. Do not treat the mere existence of an MCP bean as proof that remote tools are callable.
 
-## 20. Đừng nhầm MCP server auto-registration với MCP client consumer
+## 20. Do Not Confuse MCP Server Auto-Registration With the MCP Client Consumer
 
-Hai đường khác nhau:
+Two different paths:
 
-- **MCP server starter** có thể phát hiện `ToolCallback` beans hoặc `ToolCallbackProvider` beans để **công bố tool ra MCP clients**.
-- **Ứng dụng dùng ChatClient để gọi model** phải đính kèm provider/callback mà model của request được phép thấy.
+- **MCP server starter** may discover `ToolCallback` beans or `ToolCallbackProvider` beans to **expose tools to MCP clients**.
+- **An application using `ChatClient` to call a model** must attach the providers/callbacks that the request's model is allowed to see.
 
-Một tool được một MCP server công bố thành công không có nghĩa `ChatClient` của ứng dụng khác tự dùng được nó. Phải có kết nối MCP client và danh mục callbacks đã đăng ký theo luồng của ứng dụng tiêu thụ.
+A tool successfully published by an MCP server does not automatically become usable in another application's `ChatClient`. You need an MCP client connection and callbacks registered along the consuming application's request path.
 
-Khi chẩn đoán, xác định chính xác đường: “Spring bean → MCP server” hay “MCP client provider → ChatClient → model”. Việc hai hệ thống đều dùng `ToolCallback` không loại bỏ bước cấu hình request.
+When diagnosing, identify the exact path: "Spring bean → MCP server" or "MCP client provider → `ChatClient` → model." Using `ToolCallback` in both places does not eliminate request-level configuration.
 
-## 21. ToolSearchToolCallingAdvisor cố ý không gửi catalog từ đầu
+## 21. `ToolSearchToolCallingAdvisor` Intentionally Omits the Full Catalog Initially
 
-Một tình huống đặc biệt: bean và callbacks đã được đăng ký, nhưng trace của **model request đầu tiên** chỉ có `toolSearchTool`.
+A special case: beans and callbacks are registered, yet the **first model request** trace shows only `toolSearchTool`.
 
-Nếu ứng dụng bật `ToolSearchToolCallingAdvisor`, đây có thể là hành vi **đúng thiết kế**, không phải lỗi. Với progressive tool disclosure:
+If the application enables `ToolSearchToolCallingAdvisor`, this may be **by design**, not a bug. Under progressive tool disclosure:
 
-1. Advisor lập chỉ mục công cụ theo session.
-2. Lượt model đầu tiên chỉ được công bố công cụ tìm kiếm `toolSearchTool`.
-3. Model yêu cầu tìm một capability.
-4. `ToolIndex` trả định nghĩa phù hợp.
-5. Advisor đưa tool được tìm thấy vào lượt sau.
-6. Model mới gọi callback nghiệp vụ đó.
+1. The advisor indexes tools by session.
+2. The first model turn exposes only the `toolSearchTool` search tool.
+3. The model requests a search for a capability.
+4. `ToolIndex` returns matching definitions.
+5. The advisor injects discovered tools into the subsequent turn.
+6. Only then does the model invoke the business callback.
 
-Nếu model không tìm thấy tool sau search, kiểm tra session ID, index strategy, query, tool name/description, top K, quyền và việc cache/eviction. **Không bật resolver fallback để sửa lỗi retrieval**, vì làm vậy có thể mở khả năng thực thi tool ngoài request whitelist.
+If the model fails to find the tool after searching, inspect session ID, index strategy, query, tool name/description, top-K, permissions, and cache/eviction. **Do not enable resolver fallback to fix retrieval failures**, because doing so can allow executing tools outside the request allowlist.
 
-## 22. ToolCallbackResolver fallback mặc định tắt
+## 22. `ToolCallbackResolver` Fallback Is Disabled by Default
 
-Spring AI 2.1 có `ToolCallbackResolver` tìm callback theo tên. Spring Boot thường cấu hình `StaticToolCallbackResolver` từ `ToolCallback` beans và `ToolCallbackProvider` beans (ngoại trừ nhóm MCP provider cần tránh eager remote discovery).
+Spring AI 2.1 includes `ToolCallbackResolver` to look up callbacks by name. Spring Boot typically configures `StaticToolCallbackResolver` from `ToolCallback` beans and `ToolCallbackProvider` beans (excluding MCP providers to avoid eager remote discovery).
 
-Tuy nhiên, từ Spring AI **2.0.1**, fallback thực thi công cụ vắng mặt trong request **mặc định là false**:
+However, since Spring AI **2.0.1**, falling back to execute tools absent from the request **defaults to false**:
 
 ```yaml
 spring:
@@ -569,41 +569,41 @@ spring:
           enabled: false
 ```
 
-Khi false, model chỉ được thực thi công cụ thuộc tập callback của request. Bật `true` có thể cho phép manager phân giải theo tên một công cụ từ resolver **dù nó chưa được đính vào request**. Điều này rất nguy hiểm nếu resolver chứa công cụ xóa dữ liệu, cấp quyền hoặc chuyển tiền.
+When false, the model may execute only tools belonging to the request's callback set. Setting `true` can allow the manager to resolve a tool by name from the resolver **even though it was never attached to the request**. This is dangerous if the resolver contains tools that delete data, grant permissions, or transfer funds.
 
-**Đây không phải cách nên dùng để “đưa bean vào model request”.** Resolver fallback liên quan đến **execution khi model gọi một tên chưa có trong request**, không tự sinh tool definitions để model nhìn thấy. Giải pháp chuẩn vẫn là gắn `.tools(...)`/`.defaultTools(...)` theo policy.
+**This is not the right way to "put a bean into the model request."** Resolver fallback concerns **execution when the model calls a name missing from the request**—it does not generate tool definitions for the model to see. The proper fix remains attaching `.tools(...)`/`.defaultTools(...)` per policy.
 
-## 23. Model không chọn tool khác với model không biết tool
+## 23. Model Choosing Not to Call a Tool Differs From Model Not Knowing the Tool
 
-Giả sử đã xác minh `ToolCallingChatOptions.getToolCallbacks()` chứa `get_order_status`, nhưng model trả lời “Tôi không có thông tin”. Khi đó cần chẩn đoán **tool selection**, không phải bean registration.
+Suppose you confirmed `ToolCallingChatOptions.getToolCallbacks()` includes `get_order_status`, yet the model replies "I don't have that information." Then diagnose **tool selection**, not bean registration.
 
-Các nguyên nhân:
+Possible causes:
 
-- Prompt không thực sự cần dữ liệu bên ngoài.
-- Tên/description mơ hồ hoặc tương tự công cụ khác.
-- Mô hình/provider/endpoint không hỗ trợ tool calling hoặc hỗ trợ một định dạng khác.
-- Tool choice được cấu hình phía provider thành chế độ không dùng công cụ.
-- Input schema quá phức tạp, bất hợp lệ hoặc có trường bắt buộc mà model không có dữ kiện.
-- Prompt/history khiến model nhận định không cần gọi tool.
-- Một custom advisor đã thay đổi options/danh sách tools theo iteration.
-- Với progressive disclosure, model chưa tìm được tool qua `toolSearchTool`.
+- The prompt does not genuinely require external data.
+- Name/description is vague or overlaps another tool.
+- Model/provider/endpoint does not support tool calling or expects a different format.
+- Provider-side tool choice is configured to disable tools.
+- Input schema is overly complex, invalid, or contains required fields for which the model has no input.
+- Prompt/history leads the model to conclude no tool call is needed.
+- A custom advisor altered options or tool lists between iterations.
+- Under progressive disclosure, the model has not yet found the tool via `toolSearchTool`.
 
-Quan sát hai dấu hiệu:
+Compare these four signals:
 
-| Dấu hiệu | Hướng điều tra |
+| Signal | Where to Investigate |
 |---|---|
-| Tool list gửi model **trống** | Wiring, client instance, options và advisor |
-| Tool list **có**, nhưng `ChatResponse.hasToolCalls()==false` | Tool selection, model capabilities, prompt, schema |
+| Tool list sent to model is **empty** | Wiring, client instance, options, and advisors |
+| Tool list is **present**, yet `ChatResponse.hasToolCalls()==false` | Tool selection, model capabilities, prompt, schema |
 | `hasToolCalls()==true`, callback count = 0 | Tool advisor/manager/confirmation/permission/limit |
-| Callback count > 0, câu trả lời không dùng result | History, result conversion, `returnDirect`, final model response |
+| Callback count > 0, answer ignores result | History, result conversion, `returnDirect`, final model response |
 
-Không kết luận mọi trường hợp “model không gọi tool” là do Spring không tạo được bean.
+Do not jump to concluding every "model did not call a tool" issue means Spring failed to create a bean.
 
-## 24. ToolCallingAdvisor bị tắt: tool vẫn có trong request nhưng không chạy
+## 24. `ToolCallingAdvisor` Disabled: Tool Is in Request Yet Never Runs
 
-`ChatClient` trong Spring AI 2.1 thường tự đăng ký `ToolCallingAdvisor`. Nếu tắt, mô hình vẫn có thể nhận tool definitions và trả raw tool calls, nhưng ứng dụng phải tự điều phối việc thực thi.
+`ChatClient` in Spring AI 2.1 normally auto-registers `ToolCallingAdvisor`. If disabled, the model can still receive tool definitions and return raw tool calls, while the application must orchestrate execution itself.
 
-Các cách tắt:
+Ways it can be disabled:
 
 ```yaml
 spring:
@@ -614,69 +614,69 @@ spring:
           enabled: false
 ```
 
-Hoặc tại một request:
+Or on a single request:
 
 ```java
 ChatResponse raw = chatClient.prompt()
-        .user("Kiểm tra trạng thái ORD-2048")
+        .user("Check status of ORD-2048")
         .tools(orderTools)
         .advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))
         .call()
         .chatResponse();
 
 if (raw.hasToolCalls()) {
-    // Callback chưa chạy nếu không có user-controlled loop.
+    // Callbacks have not run without a user-controlled loop.
 }
 ```
 
-Đây là hành vi **có chủ đích** cho manual orchestration và evaluation. Khi gặp “bean có, tool call xuất hiện, không thấy kết quả”, kiểm tra advisor auto-registration và xem có mã `ToolCallingManager.executeToolCalls(...)` ở đường thủ công không.
+This behavior is **intentional** for manual orchestration and evaluation. When facing "bean exists, tool call appears, no result observed," check advisor auto-registration and whether manual code invokes `ToolCallingManager.executeToolCalls(...)`.
 
-Không bật cả auto loop và gọi manager lần nữa trên cùng response, vì có thể tạo double execution.
+Never run both the auto loop and a manual manager call on the same response, as that can cause double execution.
 
-## 25. Tool metadata: tên và schema quyết định khả năng match
+## 25. Tool Metadata: Name and Schema Determine Matching
 
-`@Tool` có `name` mặc định bằng tên method. Tên tool gửi provider phải **duy nhất trong tool set**. Nếu hai object đều có method `search` hoặc hai callbacks cùng `name`, việc kết hợp danh mục có thể bị từ chối hoặc gây nhầm lẫn.
+`@Tool` defaults `name` to the method name. Tool names sent to a provider must be **unique within the tool set**. If two objects both define a `search` method or two callbacks share the same `name`, merging catalogs may be rejected or cause confusion.
 
-Ví dụ nên đặt tên miền nghiệp vụ rõ ràng:
+Example using explicit business-domain naming:
 
 ```java
 @Tool(name = "order_lookup",
-      description = "Chỉ đọc trạng thái một đơn hàng thuộc tenant hiện tại.")
+      description = "Read-only lookup of a single order status in the current tenant.")
 public OrderView lookup(String orderId, ToolContext context) {
     // ...
 }
 ```
 
-Một số khác biệt phải kiểm:
+Discrepancies to check:
 
-- Java method là `currentWeather` nhưng `@Tool(name="getCurrentWeather")` đổi tool name.
-- Model trả tên khác chữ hoa/chữ thường hoặc tên alias cũ.
-- Input schema yêu cầu `city`, nhưng model trả `location`.
-- Một method bị đổi tên khi deploy, conversation history vẫn dùng tên cũ.
-- Một `ToolCallback` programmatic được build với name khác bean name.
-- Danh mục gồm hai callbacks trùng tool name do nhiều provider.
+- Java method is `currentWeather`, yet `@Tool(name="getCurrentWeather")` changes the tool name.
+- Model returns different casing or a legacy alias name.
+- Input schema expects `city`, yet the model sends `location`.
+- A method was renamed in deployment while conversation history still uses the old name.
+- A programmatic `ToolCallback` was built with a name different from its bean name.
+- The catalog combines two callbacks with colliding names from different providers.
 
-**Tên bean không nhất thiết bằng tool name.** Kiểm trực tiếp `callback.getToolDefinition().name()` thay vì đoán từ `@Bean("...")`.
+**A bean name does not necessarily equal the tool name.** Inspect `callback.getToolDefinition().name()` directly instead of guessing from `@Bean("...")`.
 
-## 26. Công cụ được tạo theo điều kiện hoặc scope
+## 26. Tools Created Conditionally or With Special Scope
 
-Có trường hợp development chạy được nhưng test/prod không:
+Sometimes development works while test/prod fails:
 
-| Điều kiện | Triệu chứng | Khắc phục |
+| Condition | Symptom | Fix |
 |---|---|---|
-| `@Profile("dev")` | Production không tạo bean | Cấu hình profile, không tự bật dev tool ở production |
-| `@ConditionalOnProperty` | Bean không xuất hiện khi thiếu property | Kiểm value/namespace/condition |
-| Package ngoài `@SpringBootApplication` scan | Bean không được phát hiện | Đặt class đúng package hoặc explicit scan |
-| Test `@WebMvcTest` không import config | Test context thiếu tool bean | Dùng `@SpringBootTest` hoặc import đúng bean |
-| Request-scoped tool inject vào singleton | Thời điểm tạo/lifetime không phù hợp | Dùng đúng scope và proxy; truyền request context riêng |
-| Lazy bean tạo khi đã build client | Client được build trước khi đăng ký tool object | Tạo client với bean/provider đã có hoặc đăng ký theo request |
-| Client khác lấy từ một context khác | Cấu hình không đồng bộ | Inject đúng instance/context |
+| `@Profile("dev")` | Production does not create the bean | Configure profiles; do not blindly enable dev tools in prod |
+| `@ConditionalOnProperty` | Bean missing when property is unset | Check values, namespaces, and conditions |
+| Package outside `@SpringBootApplication` scan | Bean not discovered | Move class into scanned package or add explicit scan |
+| `@WebMvcTest` slice doesn't import config | Test context lacks tool bean | Use `@SpringBootTest` or import the needed bean |
+| Request-scoped tool injected into singleton | Incompatible creation timing/lifetime | Use proper scope/proxy; pass request context separately |
+| Lazy bean resolved after client built | Client built before tool object was attached | Build client with bean/provider or register per request |
+| Client retrieved from a different context | Mismatched configuration | Inject the exact instance/context |
 
-Không dùng global fallback hoặc scan toàn classpath như biện pháp sửa mặc định. Một bean bị intentionally disabled vì profile/security không nên được bypass để tool xuất hiện.
+Do not use global fallback or scan the entire classpath as a default fix. A bean intentionally disabled by profile or security should not be bypassed just to make a tool appear.
 
-## 27. Bean được tạo nhưng MethodToolCallback không được build đúng
+## 27. Bean Exists, Yet `MethodToolCallback` Is Built Incorrectly
 
-Khi không dùng `@Tool` mà dùng `MethodToolCallback`, cần cung cấp method và target object đúng:
+When using `MethodToolCallback` instead of `@Tool`, provide the right method and target object:
 
 ```java
 Method method = ReflectionUtils.findMethod(
@@ -684,52 +684,52 @@ Method method = ReflectionUtils.findMethod(
 
 MethodToolCallback callback = MethodToolCallback.builder()
         .toolDefinition(ToolDefinitions.builder(method)
-                .description("Tra cứu thời tiết theo thành phố")
+                .description("Look up weather by city")
                 .build())
         .toolMethod(method)
         .toolObject(weatherTools)
         .build();
 ```
 
-Nếu instance method không có `toolObject(...)`, callback không thể được gọi đúng. Nếu chọn sai overload, schema/argument mapping có thể không đúng. Với dynamic tools, hãy ghi tên, description và JSON schema từ callback sau khi xây dựng.
+If an instance method lacks `toolObject(...)`, the callback cannot be invoked properly. Picking the wrong overload breaks schema or argument mapping. For dynamic tools, log the name, description, and JSON schema from the callback after building it.
 
-`MethodToolCallback` vẫn cần được gắn vào `.tools(callback)` hoặc `.defaultTools(callback)`. Bean target object hợp lệ không thay thế bước ấy.
+`MethodToolCallback` still needs to be attached via `.tools(callback)` or `.defaultTools(callback)`. Having a valid target object bean does not replace that step.
 
-## 28. Trong GraalVM native image, bean có thêm một ý nghĩa khác
+## 28. In GraalVM Native Image, Being a Bean Has an Extra Meaning
 
-Tài liệu Spring AI 2.1 lưu ý: khi build GraalVM native image, class chứa `@Tool` methods nên là Spring bean (ví dụ `@Component`); nếu không, cần khai báo reflection hint như `@RegisterReflection(memberCategories = MemberCategory.INVOKE_DECLARED_METHODS)`.
+Spring AI 2.1 documentation notes that when building a GraalVM native image, classes containing `@Tool` methods should be Spring beans (e.g., `@Component`); otherwise, you must declare reflection hints such as `@RegisterReflection(memberCategories = MemberCategory.INVOKE_DECLARED_METHODS)`.
 
-Điều này **không đảo ngược quy tắc request registration**. Class là Spring bean có thể giúp khả năng reflection trong native image, nhưng developer vẫn cần đưa tool object/callback vào `ChatClient`/`ChatModel` options.
+This **does not reverse the request registration rule**. Being a Spring bean enables reflection metadata in native images, yet developers still must supply the tool object/callback to `ChatClient`/`ChatModel` options.
 
-Nếu ứng dụng chạy JVM bình thường nhưng native binary không tạo được callback, kiểm tra AOT/reflection configuration và bản build native trước khi đổ lỗi cho provider.
+If the application works on the JVM yet a native binary fails to build callbacks, inspect AOT/reflection configuration and the native build before blaming the provider.
 
-## 29. Tool result xuất hiện trong log chưa chắc tool được gọi ở request này
+## 29. A Tool Result in Logs Does Not Prove the Tool Ran on This Request
 
-Khi dùng Session Memory hoặc lịch sử hội thoại, một `ToolResponseMessage` từ lượt cũ có thể tồn tại trong prompt. Điều này không có nghĩa callback vừa chạy lại.
+With Session Memory or conversation history, a `ToolResponseMessage` from an earlier turn may exist in the prompt. That does not mean the callback ran again just now.
 
-Tương tự, model có thể nói “Lần trước tôi đã dùng get_order_status” dựa trên context. Phân biệt:
+Likewise, the model might say "Last time I used get_order_status" based on context. Distinguish:
 
-- **Historical tool call/result**: message được replay để cung cấp context.
-- **Current model tool request**: một `AssistantMessage.ToolCall` trong response mới.
-- **Current callback dispatch**: manager/callback invocation thực sự ở request hiện tại.
-- **Business commit**: domain operation đã hoàn tất.
+- **Historical tool call/result**: messages replayed for context.
+- **Current model tool request**: an `AssistantMessage.ToolCall` in the new response.
+- **Current callback dispatch**: actual manager/callback invocation during this request.
+- **Business commit**: completed domain operation.
 
-Không dựa vào một chuỗi trong history để kết luận tool đang được gắn vào request **mới**. Kiểm tra options của model invocation mới và callback spy cho lượt hiện tại.
+Never rely on text in history to conclude a tool is attached to the **new** request. Inspect the options on the new model invocation and callback spies for the current turn.
 
-## 30. Cách kiểm tra tool definitions trong Prompt của model
+## 30. How to Inspect Tool Definitions in the Model's `Prompt`
 
-Một phép thử đáng tin là dùng fake `ChatModel` để bắt `Prompt` mà `ChatClient` thực sự gửi. Mục đích là xác minh **request tools**, không đánh giá model có quyết định chọn tool hay không.
+A reliable test uses a fake `ChatModel` to capture the `Prompt` actually sent by `ChatClient`. The aim is to verify **request tools**, not whether the model decides to pick them.
 
 ```java
 ChatModel model = mock(ChatModel.class);
 when(model.call(any(Prompt.class))).thenReturn(
         new ChatResponse(List.of(
-                new Generation(new AssistantMessage("Không cần dùng tool.")))));
+                new Generation(new AssistantMessage("No tool needed.")))));
 
 ChatClient client = ChatClient.builder(model).build();
 
 client.prompt()
-        .user("Tra cứu thời tiết hiện tại")
+        .user("Look up the current weather")
         .tools(weatherTools)
         .call()
         .content();
@@ -748,25 +748,25 @@ assertThat(attached)
         .contains("currentWeather");
 ```
 
-Đây là unit/integration sketch dùng JUnit 5 + Mockito + AssertJ; các import được lược bỏ. Nếu model mock trả final reply, advisor không chạy callback nên phép thử tập trung vào **tool set truyền cho model**. Nếu options của provider có kiểu cụ thể, nó thường implement `ToolCallingChatOptions`; hãy chọn đúng fake/provider adapter cho test.
+This is a unit/integration sketch using JUnit 5 + Mockito + AssertJ; imports are omitted. Because the mock model returns a final reply, the advisor runs no callbacks, focusing the check on the **tool set passed to the model**. Provider-specific options classes usually implement `ToolCallingChatOptions`; pick the right fake/provider adapter for your test.
 
-Có thể thêm negative test: gọi cùng client **không** có `.tools(weatherTools)` và không có defaults, rồi assert danh sách tool của request không chứa `currentWeather`. Tránh giả định mock trả lời câu đúng là bằng chứng tool thực sự được đăng ký.
+Add a negative test too: call the same client **without** `.tools(weatherTools)` and without defaults, and assert the request's tool list excludes `currentWeather`. Avoid assuming a mock returning a nice answer proves tools were registered.
 
 
-## 31. Kiểm thử phép cộng tools của ChatClient
+## 31. Testing `ChatClient`'s Additive Tool Behavior
 
-Để phòng hồi quy, dùng **hai** tool callback với tên khác nhau và xác minh chúng cùng có mặt:
+To prevent regressions, use **two** tool callbacks with distinct names and verify both are present:
 
 ```java
-ToolCallback weather = /* callback tên currentWeather */;
-ToolCallback faq = /* callback tên getPublicFaq */;
+ToolCallback weather = /* callback named currentWeather */;
+ToolCallback faq = /* callback named getPublicFaq */;
 
 ChatClient client = ChatClient.builder(fakeModel)
         .defaultTools(faq)
         .build();
 
 client.prompt()
-        .user("Cho tôi thời tiết")
+        .user("Give me the weather")
         .tools(weather)
         .call()
         .content();
@@ -784,21 +784,21 @@ assertThat(effective.getToolCallbacks())
         .contains("getPublicFaq", "currentWeather");
 ```
 
-`weather` và `faq` là fixtures dựng từ `FunctionToolCallback` hoặc `ToolCallbacks.from`. Fake model trả câu trả lời không yêu cầu tool. Test này chứng minh `ChatClient` gộp defaults và request tools; không cần model thật.
+`weather` and `faq` are fixtures built with `FunctionToolCallback` or `ToolCallbacks.from`. The fake model returns an answer without tool calls. This test proves `ChatClient` merges defaults and request tools without needing a live model.
 
-Với `ChatModel` options, viết test ngược: request `toolCallbacks(weather)` sẽ **thay thế** default callbacks ở model, theo contract của đường cấp thấp.
+For `ChatModel` options, write the opposite test: request `toolCallbacks(weather)` **replaces** model defaults per the low-level contract.
 
-## 32. Test cả “không có tool” lẫn “không thực thi tool”
+## 32. Test Both "Tool Absent" and "Tool Not Executed"
 
-Hai phép thử có cùng kết quả callback count = 0 nhưng nguyên nhân khác nhau:
+Two tests produce callback count = 0 for different reasons:
 
-**Test A — thiếu request registration:**
+**Test A — missing request registration:**
 
 ```java
 ChatClient client = ChatClient.builder(fakeModel).build();
 
 client.prompt()
-        .user("Tra thời tiết mới nhất")
+        .user("Check latest weather")
         .call()
         .content();
 
@@ -806,29 +806,29 @@ assertThat(capturedToolNames()).doesNotContain("currentWeather");
 verify(weatherService, never()).getWeather(any());
 ```
 
-**Test B — đã đăng ký nhưng tắt execution loop:**
+**Test B — registered, but execution loop disabled:**
 
 ```java
 ChatResponse raw = client.prompt()
-        .user("Tra thời tiết mới nhất")
+        .user("Check latest weather")
         .tools(weatherTools)
         .advisors(AdvisorParams.toolCallingAdvisorAutoRegister(false))
         .call()
         .chatResponse();
 
 assertThat(capturedToolNames()).contains("currentWeather");
-// Nếu fake model cố ý trả ToolCall:
+// If fake model deliberately returns a ToolCall:
 assertThat(raw.hasToolCalls()).isTrue();
 verify(weatherService, never()).getWeather(any());
 ```
 
-`capturedToolNames()` là helper của test đọc options của `Prompt` đã capture, không phải API Spring AI mặc định. Test B cần script fake model trả một `AssistantMessage.ToolCall`; nếu fake model trả final text thì `hasToolCalls()` sẽ false dù tool đã được đăng ký.
+`capturedToolNames()` is a test helper reading options from the captured `Prompt`, not a built-in Spring AI API. Test B requires scripting the fake model to return an `AssistantMessage.ToolCall`; if the fake returns plain text, `hasToolCalls()` is false even though the tool is registered.
 
-Điểm muốn đo: **tool visibility** khác **tool execution**. Đừng chỉ xem callback spy rồi kết luận tool không có trong request.
+Key distinction: **tool visibility** is separate from **tool execution**. Never look only at a callback spy and conclude the tool was absent from the request.
 
-## 33. Khi đã có tool call nhưng manager không tìm thấy callback
+## 33. Tool Call Exists, Yet Manager Cannot Find the Callback
 
-Giả sử raw response chứa:
+Suppose the raw response contains:
 
 ```json
 {
@@ -839,22 +839,22 @@ Giả sử raw response chứa:
 }
 ```
 
-Trong khi `ToolDefinition.name()` là `currentWeather`. Đây là **name mismatch**. Dù bean WeatherTools tồn tại, manager chỉ có thể resolve tool theo tên phù hợp trong callback set (hoặc resolver fallback nếu được bật có chủ đích).
+While `ToolDefinition.name()` is `currentWeather`. This is a **name mismatch**. Even though the `WeatherTools` bean exists, the manager can resolve tools only by matching name in the callback set (or via resolver fallback if intentionally enabled).
 
-Kiểm tra:
+Check:
 
-1. Tool names trong `Prompt` đã gửi model.
-2. `AssistantMessage.ToolCall.name()` model trả về.
-3. Tool names thực có trong `ToolCallback[]` của request.
-4. Catalog version, alias và tool description.
-5. Có hay không custom tool renaming/index layer.
-6. Khi gọi manual manager, `Prompt` truyền vào có đúng tool options của chính lần model phát tool call đó không.
+1. Tool names in the `Prompt` sent to the model.
+2. `AssistantMessage.ToolCall.name()` returned by the model.
+3. Actual tool names in the request's `ToolCallback[]`.
+4. Catalog version, aliases, and tool descriptions.
+5. Any custom tool renaming or index layer.
+6. When calling the manager manually, whether the `Prompt` passed in has the exact tool options from the model call that emitted that tool call.
 
-Không sửa bằng cách đổi `name` ngẫu nhiên trên callback khi có paused reply hoặc history còn dùng contract cũ; cần xử lý version/alias an toàn và không chạy destructive tool sai tên.
+Do not fix this by randomly changing `name` on callbacks when paused replies or history still use the old contract; handle versions/aliases safely and never run a destructive tool on a mismatched name.
 
-## 34. Đọc logs theo đúng điểm quan sát
+## 34. Read Logs at the Right Observation Points
 
-Một sơ đồ log an toàn:
+A safe log structure:
 
 ```text
 STARTUP:
@@ -876,9 +876,9 @@ EXECUTION:
   businessEffectCount=0
 ```
 
-Từ dữ liệu trên kết luận: bean có, request có tool, model **không yêu cầu** tool. Không thể kết luận “đăng ký thất bại”.
+From this data: the bean exists, the request has the tool, and the model **did not request** the tool. You cannot conclude "registration failed."
 
-Một log khác:
+Another log:
 
 ```text
 REQUEST:
@@ -888,102 +888,102 @@ MODEL:
   toolCallCount=0
 ```
 
-Kết luận: trước hết sửa wiring/client/options; prompt engineering không giải quyết gốc.
+Conclusion: fix wiring/client/options first; prompt engineering will not fix the root cause.
 
-Không log raw tool arguments/results hoặc prompt chứa PII và secrets. `spring.ai.tool` observations thường xuất hiện **khi tool thực thi**, không có span không đồng nghĩa tool không được gửi lên model. Tracing có sampling; nơi kiểm chứng hợp đồng tốt hơn là test capture `Prompt`.
+Do not log raw tool arguments/results or prompts containing PII and secrets. `spring.ai.tool` observations normally appear **when a tool executes**; an absent span does not mean the tool was not sent to the model. Tracing can be sampled; the reliable place to verify the contract is a test capturing `Prompt`.
 
-## 35. Checklist chẩn đoán từ nhanh đến sâu
+## 35. Diagnostic Checklist From Quick to Deep
 
-| Bước | Phép kiểm | Nếu fail |
+| Step | Check | If It Fails |
 |---|---|---|
-| 1 | Bean có trong đúng `ApplicationContext`? | Component scan/condition/profile/context |
-| 2 | Object có `@Tool` đúng method hoặc callback bean hợp lệ? | Thêm annotation/chỉnh factory |
-| 3 | `ToolCallbacks.from(bean)` có definitions đúng tên/schema? | Sửa metadata, method/signature |
-| 4 | Handler gọi đúng `ChatClient` instance đã cấu hình? | Constructor/`@Qualifier`/builder |
-| 5 | Request thực tế có `.tools(...)` hoặc client có `.defaultTools(...)`? | Đăng ký đúng ở request |
-| 6 | Có runtime options nào thay model defaults? | Gộp callbacks tường minh cho `ChatModel` |
-| 7 | Có Tool Search advisor không? | Kiểm `toolSearchTool`/index/session |
-| 8 | Prompt thật gửi provider có tool definitions? | Capture `Prompt`/options ở model boundary |
-| 9 | Model có tạo `ToolCall` không? | Kiểm description, support, prompt/choice |
-| 10 | `ToolCallingAdvisor` có tự chạy không? | Kiểm opt-out, property, custom advisor |
-| 11 | Manager tìm đúng name và được phép gọi không? | Resolver, name collision, policy |
-| 12 | Callback có trả result, error hoặc paused reply không? | Exception processor, confirmation, limit |
-| 13 | Với tool ghi, có permission và idempotency không? | Không được chỉ “bật lên cho chạy” |
+| 1 | Is the bean in the right `ApplicationContext`? | Component scan/condition/profile/context |
+| 2 | Does the object have a valid `@Tool` method or callback bean? | Add annotation / fix factory |
+| 3 | Does `ToolCallbacks.from(bean)` produce expected names/schemas? | Fix metadata, method/signature |
+| 4 | Does the handler call the configured `ChatClient` instance? | Constructor / `@Qualifier` / builder |
+| 5 | Does the actual request pass `.tools(...)` or client have `.defaultTools(...)`? | Register properly on the request |
+| 6 | Do runtime options replace model defaults? | Merge callbacks explicitly for `ChatModel` |
+| 7 | Is Tool Search advisor active? | Check `toolSearchTool`/index/session |
+| 8 | Does the real `Prompt` sent to the provider include tool definitions? | Capture `Prompt`/options at the model boundary |
+| 9 | Did the model emit a `ToolCall`? | Check description, support, prompt/choice |
+| 10 | Does `ToolCallingAdvisor` run automatically? | Check opt-out, property, custom advisor |
+| 11 | Does manager resolve the exact name and allow execution? | Resolver, name collision, policy |
+| 12 | Did callback return a result, error, or paused reply? | Exception processor, confirmation, limits |
+| 13 | For write tools, are permissions and idempotency enforced? | Never simply "turn it on so it runs" |
 
-Đi từng bước làm giảm rủi ro chẩn đoán nhầm giữa wiring, model selection và execution. Một request “không có tool trong model options” nên được giải quyết ở bước 4–8, không ở tầng business callback.
+Stepping through sequentially reduces the risk of confusing wiring, model selection, and execution issues. A "tool missing from model options" issue belongs to steps 4–8, not the business callback layer.
 
-## 36. Ba ví dụ chẩn đoán thực tế
+## 36. Three Real-World Diagnostic Examples
 
-### 36.1. OrderTools có @Component nhưng controller quên .tools()
+### 36.1. `OrderTools` Has `@Component`, Yet Controller Forgets `.tools()`
 
-**Triệu chứng:** `ApplicationContext.getBeansOfType(OrderTools.class)` có một bean; model chỉ trả câu trả lời chung, không có `get_order_status` tool definition.
+**Symptom:** `ApplicationContext.getBeansOfType(OrderTools.class)` returns a bean; the model gives only a generic answer, with no `get_order_status` tool definition.
 
-**Nguyên nhân:** Controller build client mà không có `.defaultTools(orderTools)`, request cũng không gọi `.tools(orderTools)`.
+**Cause:** The controller builds a client without `.defaultTools(orderTools)` and the request does not call `.tools(orderTools)`.
 
-**Sửa:** Inject `OrderTools` vào workflow read-only và đăng ký per-request; viết test capture `Prompt` để bảo đảm `get_order_status` hiện diện. Tránh đăng ký `cancel_order` làm default nếu cùng bean chứa method ghi; tách tool provider hoặc lọc callback theo quyền.
+**Fix:** Inject `OrderTools` into the read-only workflow and register it per request; write a `Prompt`-capturing test ensuring `get_order_status` is present. Avoid registering `cancel_order` as a default if the same bean holds write methods; split tool providers or filter callbacks by permission.
 
-### 36.2. Function bean từ ví dụ Spring AI 1.x
+### 36.2. `Function` Bean From a Spring AI 1.x Example
 
-**Triệu chứng:** `@Bean Function<WeatherRequest, WeatherResponse>` tồn tại nhưng provider không thấy bất kỳ tool nào. Developer tìm mã `toolNames("weatherFunction")` cũ.
+**Symptom:** `@Bean Function<WeatherRequest, WeatherResponse>` exists, yet the provider sees no tools. The developer searches for old `toolNames("weatherFunction")` code.
 
-**Nguyên nhân:** API bean-function name resolver không còn là cách đăng ký trong Spring AI 2.1.
+**Cause:** The bean-function name resolver API is no longer the registration mechanism in Spring AI 2.1.
 
-**Sửa:** Tạo `FunctionToolCallback` bean với name, description, input type rồi gọi `.tools(callback)`. Test cả `callback.getToolDefinition()` và `Prompt.options`.
+**Fix:** Create a `FunctionToolCallback` bean with name, description, and input type, then pass `.tools(callback)`. Test both `callback.getToolDefinition()` and `Prompt.options`.
 
-### 36.3. MCP provider đã kết nối nhưng tool chưa được khám phá
+### 36.3. MCP Provider Connected, Yet Tools Not Discovered
 
-**Triệu chứng:** MCP client bean hoạt động, nhưng model request đầu không chứa tool MCP.
+**Symptom:** The MCP client bean is active, yet the first model request contains no MCP tools.
 
-**Nguyên nhân có thể:** Provider chưa được gắn vào `ChatClient`; hoặc ứng dụng bật `ToolSearchToolCallingAdvisor` khiến lần đầu chỉ có `toolSearchTool`.
+**Possible causes:** The provider was not attached to `ChatClient`, or the app enabled `ToolSearchToolCallingAdvisor` so the first turn only exposes `toolSearchTool`.
 
-**Sửa:** Nếu dùng thường, gắn provider bằng `.tools(mcpProvider)`/`.defaultTools(mcpProvider)`. Nếu dùng Tool Search, kiểm index/session ID và search round trước khi yêu cầu tool nghiệp vụ. Trong mọi trường hợp, không bật global execution fallback để giả vờ tool đã được công bố.
+**Fix:** For standard usage, attach the provider via `.tools(mcpProvider)`/`.defaultTools(mcpProvider)`. For Tool Search, inspect index/session ID and the search round before expecting business tools. In all cases, never enable global execution fallback to pretend tools were exposed.
 
-## 37. Những anti-pattern cần tránh
+## 37. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao sai | Phương án thay thế |
+| Anti-Pattern | Why It Is Wrong | Alternative |
 |---|---|---|
-| “Có @Component thì mọi model thấy method” | Bean lifecycle ≠ tool registration | `.tools`/`.defaultTools` tường minh |
-| “Thêm tên tool vào system prompt” | Không có provider tool schema | Đính kèm `ToolCallback` |
-| “Bật fallback=true để sửa mất tool” | Có thể cho chạy destructive tool ngoài whitelist | Sửa đăng ký, giữ fallback false |
-| “Đăng ký toàn bộ tools làm default” | Dễ lộ tool ghi và vi phạm quyền | Per-request catalog theo actor/workflow |
-| “Test chỉ kiểm bean tồn tại” | Không biết request options | Capture `Prompt` và callback names |
-| “Callback count=0 nghĩa tool vắng mặt” | Model có thể không chọn hoặc advisor tắt | Quan sát model tool calls và request tools riêng |
-| “ToolCallbackProvider bean tự nạp vào ChatClient” | Provider cần được gắn rõ | Inject provider vào builder/request |
-| “Dùng ChatModel rồi chờ auto loop” | 2.x không tự execute | ChatClient hoặc manual manager |
-| “Model default tools và request tools luôn cộng” | Chỉ đúng ChatClient, không đúng ChatModel | Gộp tường minh khi dùng ChatModel |
-| “MCP auto-config sẽ tự gửi tools cho model” | MCP server/client có role khác nhau | Kiểm đường provider→request |
-| “Trace không có tool span nghĩa tool không có trong request” | Tool span chỉ xuất hiện khi execution và sampling có thể mất | Kiểm options/definitions |
-| “Dùng một bean cho cả tool đọc và ghi ở mọi workflow” | Model có thể chọn hành động không phù hợp | Tách provider/whitelist, auth & confirmation |
+| "With `@Component`, every model sees the method" | Bean lifecycle ≠ tool registration | Explicit `.tools`/`.defaultTools` |
+| "Put tool names into the system prompt" | No provider tool schema sent | Attach `ToolCallback` |
+| "Set `fallback=true` to fix missing tools" | Can run destructive tools outside allowlist | Fix registration; keep fallback false |
+| "Register all tools as defaults" | Exposes write tools and breaks least privilege | Per-request catalog by actor/workflow |
+| "Test only checks bean existence" | Says nothing about request options | Capture `Prompt` and callback names |
+| "Callback count=0 means tool is absent" | Model may not select it or advisor is off | Observe model tool calls and request tools separately |
+| "`ToolCallbackProvider` bean auto-wires into `ChatClient`" | Providers must be attached explicitly | Inject provider into builder/request |
+| "Call `ChatModel` and expect an auto loop" | 2.x does not auto-execute | `ChatClient` or manual manager |
+| "Model defaults and request tools always merge" | True for `ChatClient`, false for `ChatModel` | Merge explicitly when using `ChatModel` |
+| "MCP auto-config automatically sends tools to models" | MCP server/client have distinct roles | Verify provider→request wiring |
+| "Trace lacks tool span so tool wasn't in request" | Tool spans occur on execution and sampling may drop them | Inspect options/definitions |
+| "Use one bean for read and write tools everywhere" | Model may pick an inappropriate action | Separate providers/allowlists, auth & confirmation |
 
-## 38. Checklist trước khi xác nhận đã sửa lỗi
+## 38. Pre-Confirmation Checklist for Fixes
 
-- `@Tool` methods hoặc `ToolCallback` definitions đúng tên, description và schema.
-- Bean được Spring tạo trong **đúng** context/profile của ứng dụng đang phục vụ request.
-- Callback factory `ToolCallbacks.from(...)` hoặc provider trả đúng danh sách nonempty.
-- Request handler dùng đúng `ChatClient` và đúng `ChatClient.Builder` đã cấu hình.
-- `.tools(...)` hoặc `.defaultTools(...)` được gắn ở tầng có quyền tương ứng.
-- Nếu có nhiều `ChatClient`, có `@Qualifier` và test xác minh routing.
-- Nếu dùng `ChatModel` trực tiếp, request options chứa callbacks và manual loop là chủ sở hữu execution.
-- Đã xác minh sự khác nhau giữa `ChatClient` additive tools và `ChatModel` override defaults.
-- Không nhầm Tool Search progressive disclosure là mất tool; index/session/search được cấu hình đúng.
-- Không sử dụng global fallback để bypass whitelist; property vẫn false trừ khi có quyết định bảo mật đã review.
-- Model/provider có khả năng tool calling và không bị tool-choice “none” theo cấu hình cụ thể.
-- Tool name/callback name thống nhất; không trùng tên hoặc schema bất hợp lệ.
-- Auto `ToolCallingAdvisor` không bị tắt ngoài ý muốn; nếu tắt thì có manual manager.
-- Test fake ChatModel capture `Prompt` chứng minh definition được gửi.
-- Test callback spy chứng minh execution chỉ xảy ra khi có tool call và policy cho phép.
-- Tool ghi vẫn kiểm tra tenant, actor, trạng thái, confirmation, hạn mức và idempotency tại service.
-- Telemetry chỉ ghi tool names/counts và correlation IDs đã làm sạch, không xuất dữ liệu bí mật.
-- Sau sửa lỗi, chạy regression cho cả “có công cụ trong request” và “không cho công cụ nguy hiểm xuất hiện ngoài workflow”.
+- `@Tool` methods or `ToolCallback` definitions have accurate names, descriptions, and schemas.
+- Bean is created by Spring in the **right** context/profile serving the request.
+- Callback factory `ToolCallbacks.from(...)` or provider returns a non-empty list.
+- Request handler uses the right configured `ChatClient` and `ChatClient.Builder`.
+- `.tools(...)` or `.defaultTools(...)` is attached at the appropriately authorized layer.
+- With multiple `ChatClient` beans, `@Qualifier` and routing tests are present.
+- If calling `ChatModel` directly, request options contain callbacks and a manual loop owns execution.
+- Differences between `ChatClient` additive tools and `ChatModel` overriding defaults are verified.
+- Tool Search progressive disclosure is not mistaken for missing tools; index/session/search are configured properly.
+- Global fallback is not used to bypass allowlists; property stays false unless reviewed by security.
+- Model/provider supports tool calling and is not set to `none` tool choice by configuration.
+- Tool/callback names are consistent with no duplicates or invalid schemas.
+- Automatic `ToolCallingAdvisor` is not disabled unintentionally; if disabled, a manual manager is present.
+- Fake `ChatModel` tests capturing `Prompt` prove definitions are sent.
+- Callback spy tests prove execution happens only on tool calls permitted by policy.
+- Write tools still enforce tenant, actor, state, confirmation, limits, and idempotency in the service.
+- Telemetry logs only sanitized tool names/counts and correlation IDs, never secrets.
+- After the fix, run regressions for both "tool present in request" and "dangerous tools excluded outside workflow."
 
-## 39. Tài liệu tham khảo
+## 39. References
 
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `@ToolParam`, ba kiểu callback, cách đăng ký `.tools`/`.defaultTools`, fallback và MCP.
-- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): builder, auto-registration `ToolCallingAdvisor`, opt-out và customizers khi có nhiều model.
-- [Spring AI 2.1 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): tool callbacks trong request options, override semantics và vòng thủ công.
-- [Spring AI 2.1 — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html): progressive tool disclosure, `toolSearchTool`, session index và cách công bố định nghĩa theo nhu cầu.
-- [Spring AI 2.1 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi từ Spring AI 1.x/2.0, bỏ `toolNames`/SpringBeanToolCallbackResolver và thay cách gọi tools.
-- [ToolCallingChatOptions Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/ToolCallingChatOptions.html): `getToolCallbacks()`, `getToolContext()` và merge/validation helpers.
-- [ToolCallbackProvider Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallbackProvider.html): contract `getToolCallbacks()` và factory `from(...)`.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `@ToolParam`, three callback types, `.tools`/`.defaultTools` registration, fallback, and MCP.
+- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): builder, `ToolCallingAdvisor` auto-registration, opt-out, and customizers across multiple models.
+- [Spring AI 2.1 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): tool callbacks in request options, override semantics, and manual loops.
+- [Spring AI 2.1 — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html): progressive tool disclosure, `toolSearchTool`, session index, and on-demand definition exposure.
+- [Spring AI 2.1 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): changes from Spring AI 1.x/2.0, removal of `toolNames`/`SpringBeanToolCallbackResolver`, and updated tool invocation.
+- [ToolCallingChatOptions Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/ToolCallingChatOptions.html): `getToolCallbacks()`, `getToolContext()`, and merge/validation helpers.
+- [ToolCallbackProvider Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallbackProvider.html): `getToolCallbacks()` contract and `from(...)` factory.
 
-**Kết luận:** “đã tạo Spring bean” chỉ chứng minh object nằm trong `ApplicationContext`; nó **không chứng minh công cụ đã được gửi vào model request**. Để sửa chính xác, đi theo chuỗi kiểm chứng **bean → ToolCallback → request tool set → model tool call → manager/callback**, phân biệt `ChatClient` và `ChatModel` cũng như Tool Search và MCP. Đăng ký tool tường minh ở nơi có quyền, kiểm tra request bằng fake model/captured `Prompt` và giữ nguyên authorization/idempotency tại execution boundary — không bật cơ chế fallback rộng chỉ để che lỗi wiring.
+**Conclusion:** "Spring bean created" only proves the object exists in `ApplicationContext`; it **does not prove the tool was sent in the model request**. To fix accurately, follow the verification chain **bean → ToolCallback → request tool set → model tool call → manager/callback**, distinguishing `ChatClient` from `ChatModel` as well as Tool Search from MCP. Register tools explicitly where authorized, verify requests with fake models/captured `Prompt`, and enforce authorization/idempotency at the execution boundary—never enable broad fallback just to hide wiring mistakes.

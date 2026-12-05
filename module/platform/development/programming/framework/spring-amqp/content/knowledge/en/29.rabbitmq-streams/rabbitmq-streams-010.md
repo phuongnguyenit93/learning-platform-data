@@ -1,27 +1,27 @@
-# SuperStream, phân vùng và chọn khóa định tuyến trong RabbitMQ Streams
+# SuperStreams, Partitioning, and Choosing Routing Keys in RabbitMQ Streams
 
-**RabbitMQ Streams** lưu message theo dạng log có thứ tự và cho phép consumer đọc từ các vị trí (*offset*) khác nhau khi dữ liệu còn trong thời hạn lưu giữ. Đây là lựa chọn phù hợp cho luồng sự kiện có thông lượng cao, cần đọc lại lịch sử, xây dựng read model hoặc xử lý phân tích. Tuy nhiên, một stream đơn lẻ có giới hạn về thông lượng và mức song song. **SuperStream** mở rộng mô hình này bằng cách chia một luồng logic thành nhiều stream vật lý, gọi là **partition**.
+**RabbitMQ Streams** store messages as an ordered log and allow consumers to read from arbitrary positions (*offsets*) while data remains within its retention period. This makes them well suited for high-throughput event streams, historical replay, building read models, and analytics. However, a single stream has throughput and parallelism limits. A **SuperStream** extends this model by splitting one logical stream into multiple physical streams called **partitions**.
 
-Quyết định quan trọng nhất khi dùng SuperStream là **chọn khóa định tuyến (*partition/routing key*)**. Khóa quyết định sự kiện nào đi cùng một partition, từ đó ảnh hưởng trực tiếp tới tính thứ tự, phân phối tải và khả năng mở rộng consumer.
+The single most important design decision when using a SuperStream is **choosing the routing/partition key**. The key determines which events land in the same partition, directly affecting ordering guarantees, load distribution, and consumer scalability.
 
-Bài học thuộc chương **RabbitMQ Streams** của **SPRING_AMQP**: kết nối khái niệm SuperStream với các thành phần Spring AMQP như `RabbitTemplate`, cấu hình exchange, queue/binding, consumer, publisher confirms, retry và quan sát hệ thống. Đồng thời cần phân biệt rõ **stream protocol** với các queue thông thường mà `@RabbitListener` dùng để xử lý theo cơ chế ack/nack.
+This lesson belongs to the **RabbitMQ Streams** chapter of **SPRING_AMQP**: it connects SuperStream concepts with Spring AMQP components such as `RabbitTemplate`, exchange/queue/binding configuration, consumers, publisher confirms, retries, and observability. It also draws a clear line between the **stream protocol** and standard queues where `@RabbitListener` processes deliveries using ACK/NACK.
 
-## 1. Stream, partition và SuperStream là gì?
+## 1. What Are Streams, Partitions, and SuperStreams?
 
-Một **stream** là một log message dạng append-only. Producer thêm message vào cuối log; consumer đọc theo offset và có thể đọc lại nếu message vẫn còn theo chính sách retention. Việc consumer đọc một message **không xóa ngay message đó** như cách hiểu thông thường về queue công việc.
+A **stream** is an append-only message log. Producers append messages to the tail; consumers read by offset and can replay messages while retention keeps them. A consumer reading a message **does not immediately delete it** as in a standard work queue.
 
-Một **SuperStream** là tên logic đại diện cho nhiều stream vật lý và một cơ chế định tuyến:
+A **SuperStream** is a logical name representing multiple physical streams together with a routing mechanism:
 
 ```mermaid
 flowchart TB
     P["Producer: OrderCreated"]
-    R{"SuperStream orders: định tuyến theo orderId"}
+    R{"SuperStream orders: route by orderId"}
     S0["orders-0 (partition 0)"]
     S1["orders-1 (partition 1)"]
     S2["orders-2 (partition 2)"]
-    C0["Consumer đọc offset partition 0"]
-    C1["Consumer đọc offset partition 1"]
-    C2["Consumer đọc offset partition 2"]
+    C0["Consumer reading partition 0 offsets"]
+    C1["Consumer reading partition 1 offsets"]
+    C2["Consumer reading partition 2 offsets"]
     P --> R
     R --> S0
     R --> S1
@@ -31,41 +31,41 @@ flowchart TB
     S2 --> C2
 ```
 
-Ví dụ tên SuperStream là `orders`, có ba partition `orders-0`, `orders-1` và `orders-2`. Các tên này minh họa quy ước phổ biến, không phải lời bảo đảm rằng mọi công cụ khai báo đều tạo tên giống hệt như vậy.
+For example, a SuperStream named `orders` has three partitions: `orders-0`, `orders-1`, and `orders-2`. These names reflect a common convention, not a guarantee that every provisioning tool names them identically.
 
-**Mỗi partition là một log có offset riêng.** Offset `42` trên `orders-0` và offset `42` trên `orders-1` không phải cùng một vị trí trong một log toàn cục. SuperStream không tự tạo một offset chung hoặc một thứ tự toàn cục trên các partition.
+**Each partition is its own log with its own offsets.** Offset `42` on `orders-0` and offset `42` on `orders-1` do not represent the same position in a single global log. A SuperStream does not create a shared offset or global ordering across partitions.
 
-### So sánh với queue thông thường
+### Comparison with Standard Queues
 
-| Tiêu chí | Classic/quorum queue theo mô hình công việc | Stream và SuperStream |
+| Criterion | Classic/quorum work queue | Stream and SuperStream |
 |---|---|---|
-| Đọc message | Consumer nhận delivery và ack/nack; message được loại khỏi queue theo cơ chế queue | Consumer đọc log theo offset, log còn tồn tại đến khi retention xóa |
-| Đọc lại lịch sử | Thường cần lưu bản sao hoặc republish | Có thể chọn offset cũ nếu dữ liệu vẫn được giữ |
-| Song song | Có thể chạy nhiều competing consumers trên queue | SuperStream chia nhiều partition để xử lý/đọc song song |
-| Thứ tự | Phụ thuộc queue, consumer, requeue và cách xử lý | Thứ tự append trong **mỗi partition**, không phải toàn SuperStream |
-| Giới hạn lưu | Theo loại queue và chính sách broker | Retention theo thời gian/dung lượng của stream |
-| Xử lý lỗi | Ack, nack, requeue, DLX/DLQ quen thuộc | Cần quản lý offset, xử lý lỗi và quy trình replay theo mô hình stream |
+| Reading messages | Consumer receives delivery and ACKs/NACKs; message leaves queue per queue mechanics | Consumer reads log by offset; log stays until retention purges it |
+| Re-reading history | Usually requires saving copies or republishing | Can seek to an older offset while data remains retained |
+| Parallelism | Multiple competing consumers on one queue | SuperStream splits across partitions for parallel reads/processing |
+| Ordering | Depends on queue, consumers, requeues, and handlers | Append order **within each partition**, not across the whole SuperStream |
+| Storage limits | Based on queue type and broker policies | Time/size retention on streams |
+| Error handling | Familiar ACK, NACK, requeue, DLX/DLQ | Requires managing offsets, error handling, and replay workflows per stream semantics |
 
-Không nên dùng tên “SuperStream” để gọi một exchange thông thường có nhiều queue và giả định nó đã hỗ trợ offset/replay. Một SuperStream cần topology stream phù hợp và client tiêu thụ theo đúng ngữ nghĩa stream.
+Never call a regular exchange with multiple bound queues a “SuperStream” assuming it supports offsets and replay. A SuperStream requires stream topology and clients consuming with stream semantics.
 
-## 2. Tại sao cần chia partition?
+## 2. Why Partition?
 
-Một stream duy nhất có thể trở thành điểm giới hạn khi dữ liệu tăng. Chia partition cho phép chia tải ghi, đọc và lưu trữ thành nhiều luồng độc lập. Ứng dụng có thể phân phối partition cho các consumer khác nhau và cân bằng dung lượng trên các node tùy cách triển khai RabbitMQ.
+A single stream can become a bottleneck as volume grows. Partitioning splits write load, read load, and storage across multiple independent logs. Applications can assign partitions to different consumers and balance storage across nodes depending on the RabbitMQ deployment.
 
-Ví dụ hệ thống đơn hàng có 3 triệu sự kiện mỗi giờ. Nếu mỗi partition có giới hạn thông lượng thực tế do workload/broker quyết định, tăng số partition **có thể** giúp tăng năng lực xử lý tổng. Tuy nhiên hiệu năng thực sự phụ thuộc loại message, kích thước payload, lưu trữ, node, network, replication, cấu hình producer và tốc độ consumer.
+Suppose an order system emits 3 million events per hour. If each partition hits a practical throughput ceiling imposed by workload or broker hardware, adding partitions **can** increase aggregate capacity. Actual throughput still depends on message type, payload size, storage, node count, network, replication, producer tuning, and consumer speed.
 
-Lợi ích quan trọng:
+Key benefits:
 
-- Tăng mức song song giữa các nhóm khóa nghiệp vụ độc lập.
-- Giữ sự kiện cùng một khóa ổn định trong cùng một partition để hỗ trợ xử lý theo thứ tự.
-- Cho phép nhiều nhóm consumer độc lập đọc lại cùng dữ liệu để xây các view khác nhau.
-- Phân phối dữ liệu và tải hiệu quả hơn một log đơn lẻ nếu khóa được chọn tốt.
+- Increases parallelism across independent business key groups.
+- Keeps events for the same stable key in one partition to preserve ordering.
+- Allows multiple independent consumer groups to replay the same data for different views.
+- Distributes data and load better than a single log when keys are chosen well.
 
-Đổi lại, partition làm tăng độ phức tạp: **không còn thứ tự toàn cục**, phải theo dõi độ trễ theo partition, cân bằng consumer và chuẩn bị phương án khi thay đổi topology.
+In exchange, partitioning adds complexity: **no global ordering**, per-partition lag monitoring, consumer balancing, and careful planning for topology changes.
 
-## 3. Routing key quyết định message vào partition nào
+## 3. Routing Keys Determine Which Partition Gets a Message
 
-Thông thường, producer chọn một **routing key** từ message nghiệp vụ; cơ chế định tuyến của SuperStream xác định partition tương ứng. Với chiến lược **hash**, cùng key và cùng topology/mapping có xu hướng tới cùng partition. Một số cấu hình/client cũng hỗ trợ định tuyến theo **khóa binding cụ thể** để chủ động chọn partition.
+Typically, the producer extracts a **routing key** from the business message, and the SuperStream's routing mechanism selects the partition. With a **hash** strategy, identical keys under the same topology/mapping land in the same partition. Some setups/clients also support **explicit key/binding routing** to target specific partitions directly.
 
 ```text
 OrderCreated(orderId=ORD-1001) --> key "ORD-1001" --> partition 1
@@ -75,38 +75,38 @@ OrderShipped(orderId=ORD-1001) --> key "ORD-1001" --> partition 1
 OrderCreated(orderId=ORD-2007) --> key "ORD-2007" --> partition 0
 ```
 
-Các số partition trên **chỉ minh họa**. Thuật toán routing thực tế do cấu hình exchange/producer và topology quyết định; không suy trực tiếp rằng Java `String.hashCode() % partitionCount` chính là thuật toán RabbitMQ sử dụng.
+The partition numbers above are **purely illustrative**. Actual routing depends on exchange/producer configuration and topology; never assume RabbitMQ literally computes Java's `String.hashCode() % partitionCount`.
 
-### Hash routing và key routing
+### Hash Routing vs. Key Routing
 
-| Chiến lược | Ý tưởng | Phù hợp với |
+| Strategy | Idea | Best suited for |
 |---|---|---|
-| **Hash routing** | Tính ánh xạ từ routing key sang một partition theo cơ chế hash của topology | Nhiều khóa nghiệp vụ, muốn phân bố tải tự động |
-| **Key/binding routing** | Định tuyến dựa trên mapping của key/binding tới partition cụ thể | Cần chủ động xác định một số phân vùng hoặc quy tắc định tuyến |
-| Chỉ định partition trực tiếp | Caller tự quyết định partition đích bằng kiến thức topology, khi client/API cho phép | Luồng điều phối đặc biệt; phải quản lý chặt mapping và thay đổi topology |
+| **Hash routing** | Hashes the routing key onto a partition per topology rules | High-cardinality business keys needing automatic load spread |
+| **Key/binding routing** | Routes via explicit key/binding mappings to specific partitions | When specific partitions or custom routing rules must be pinned |
+| Direct partition selection | Caller picks the target partition with topology awareness when supported | Special orchestration flows; requires strict mapping/migration control |
 
-Không phải mọi phiên bản client và cách tạo SuperStream đều dùng cùng API để chọn chiến lược. Cần thống nhất cơ chế giữa các producer; nếu một producer băm theo khóa còn producer khác chọn partition trực tiếp, **cùng `orderId` có thể bị gửi sang hai partition**.
+Not every client version or SuperStream declaration tool exposes the exact same API to pick a strategy. Align the routing strategy across all producers; if one producer hashes by key while another targets partitions directly, **the same `orderId` can end up split across two partitions**.
 
-## 4. Chọn khóa định tuyến theo điều gì cần giữ thứ tự?
+## 4. Choosing a Routing Key Based on What Needs Ordering
 
-Hãy bắt đầu bằng câu hỏi: **Những sự kiện nào buộc phải đi cùng một partition để dễ xử lý theo thứ tự?** Đó thường là các sự kiện thuộc cùng một aggregate, entity hoặc business key.
+Start by asking: **Which events must land in the same partition to be processed in order?** Usually these belong to the same aggregate, entity, or business key.
 
-### 4.1. Ví dụ cho hệ thống đơn hàng
+### 4.1. Order System Examples
 
-| Khóa | Điều gì xảy ra? | Nhận xét |
+| Key | What happens? | Notes |
 |---|---|---|
-| `eventId` | Mỗi sự kiện có khóa khác nhau, kể cả ba sự kiện của cùng một đơn | Phân phối thường đều, nhưng **không bảo đảm thứ tự theo đơn** |
-| `orderId` | Các sự kiện của một đơn được định tuyến cùng partition | **Phù hợp** nếu cần duy trì thứ tự nghiệp vụ theo đơn |
-| `customerId` | Mọi đơn của cùng khách hàng vào cùng partition | Giữ thứ tự theo khách hàng nhưng có thể tạo “hot key” |
-| `tenantId` | Tất cả sự kiện một tenant vào một partition | Rất dễ lệch tải với tenant lớn |
-| `tenantId + ":" + orderId` | Nhóm theo một đơn trong phạm vi tenant | Phù hợp với hệ thống đa khách hàng nếu ID đơn không duy nhất toàn cục |
-| Timestamp hoặc random UUID mỗi lần gửi | Các lần retry của cùng sự kiện có thể đổi khóa | Tránh dùng khi cần thứ tự/idempotency ổn định |
+| `eventId` | Every event gets a distinct key, even three events for the same order | Distribution is usually even, but **per-order ordering is lost** |
+| `orderId` | All events for one order route to the same partition | **Good fit** when business order per order must be preserved |
+| `customerId` | All orders for one customer land in one partition | Preserves per-customer order, but risks creating a “hot key” |
+| `tenantId` | All events for a tenant hit a single partition | Very prone to skew for large tenants |
+| `tenantId + ":" + orderId` | Groups one order scoped within a tenant | Fits multi-tenant systems where order IDs are not globally unique |
+| Timestamp or random UUID per send | Retries of the same event can switch keys | Avoid whenever ordering or stable routing matters |
 
-Nếu một mã `ORD-1001` có thể xuất hiện ở hai tenant khác nhau, khóa `tenantId + ":" + orderId` giảm nguy cơ hai aggregate độc lập bị coi là cùng một khóa.
+If `ORD-1001` can exist in two different tenants, `tenantId + ":" + orderId` prevents two independent aggregates from colliding onto the same key.
 
-### 4.2. Chuẩn hóa khóa trước khi publish
+### 4.2. Normalizing Keys Before Publishing
 
-Một khóa tốt cần **ổn định, xác định và có cùng quy tắc ở mọi producer**:
+A good key must be **stable, deterministic, and built with the exact same rule across every producer**:
 
 ```java
 public record OrderEvent(
@@ -123,41 +123,41 @@ public final class OrderPartitionKeys {
         if (event == null
                 || event.tenantId() == null || event.tenantId().isBlank()
                 || event.orderId() == null || event.orderId().isBlank()) {
-            throw new IllegalArgumentException("Thiếu tenantId hoặc orderId");
+            throw new IllegalArgumentException("Missing tenantId or orderId");
         }
 
-        // Quy ước này yêu cầu hai ID đã là ID chuẩn hóa, không chứa '|'.
-        // Nếu dữ liệu đầu vào có thể chứa '|', hãy dùng encoding có độ dài
-        // hoặc quy tắc escape không nhập nhằng, thống nhất ở mọi producer.
+        // This convention assumes normalized IDs that do not contain '|'.
+        // If inputs might contain '|', use length-prefixed encoding
+        // or an unambiguous escaping rule shared across all producers.
         return event.tenantId() + "|" + event.orderId();
     }
 }
 ```
 
-Lưu ý: `eventId` định danh sự kiện để chống xử lý lặp; `orderId` là khóa dùng để nhóm các sự kiện của cùng đơn. Hai ID phục vụ các mục tiêu khác nhau. Một sự kiện được gửi lại phải giữ **cùng partition key** với lần gửi ban đầu.
+Note: `eventId` uniquely identifies an event for deduplication; `orderId` groups events belonging to one order. The two IDs serve distinct purposes. A retried publish must carry the **same partition key** as the original attempt.
 
-### 4.3. Các tiêu chí đánh giá khóa
+### 4.3. Key Evaluation Criteria
 
-1. **Ordering domain:** nhóm nào cần xem sự kiện theo trình tự, ví dụ theo `orderId` hay `accountId`?
-2. **Cardinality:** có đủ nhiều giá trị key để trải đều trên các partition không?
-3. **Skew:** một vài key có chiếm phần lớn throughput hay không?
-4. **Stability:** retry, replay và nhiều producer có cho cùng key không?
-5. **Security/tenant:** khóa có vô tình trộn dữ liệu của hai tenant hoặc bộc lộ thông tin nhạy cảm không?
-6. **Schema evolution:** sau khi đổi format, producer cũ/mới có còn định tuyến cùng aggregate giống nhau không?
+1. **Ordering domain:** which entity needs sequential ordering, e.g., `orderId` or `accountId`?
+2. **Cardinality:** are there enough distinct keys to spread load across partitions?
+3. **Skew:** do a handful of keys account for most of the throughput?
+4. **Stability:** do retries, replays, and multiple producers yield the exact same key?
+5. **Security/tenancy:** could the key mix two tenants' scopes or expose sensitive data?
+6. **Schema evolution:** after format changes, will old and new producers still route the same aggregate identically?
 
-**Hash tốt không tự giải quyết hot key.** Nếu một `customerId` tạo 80% lưu lượng, tất cả sự kiện của khách hàng đó vẫn vào cùng partition để giữ thứ tự. Tăng partition không chia nhỏ được một khóa đơn lẻ nếu vẫn buộc tất cả sự kiện có cùng key đi cùng nhau.
+**A good hash cannot cure a hot key.** If one `customerId` generates 80% of traffic, every event for that customer still routes to one partition to preserve order. Adding partitions will not split a single key as long as all events with that key must stay together.
 
-## 5. Khóa ổn định đem lại thứ tự ở mức nào?
+## 5. How Much Ordering Does a Stable Key Provide?
 
-Trong mỗi partition, broker lưu sự kiện theo thứ tự **được append vào log**. Nếu các message của cùng `orderId` luôn được route tới cùng partition, consumer đọc tuần tự có thể dựa vào thứ tự log đó.
+Inside each partition, the broker stores events in **log-append order**. If all messages for an `orderId` route to the same partition, a consumer reading sequentially sees that log order.
 
-Tuy nhiên cần phân biệt:
+Still, distinguish three orders:
 
-- **Thứ tự tạo sự kiện:** ứng dụng A tạo `OrderPaid` lúc 10:00:01, ứng dụng B tạo `OrderCancelled` lúc 10:00:02.
-- **Thứ tự đến broker:** hai publish bất đồng bộ có thể đến broker theo thứ tự khác.
-- **Thứ tự xử lý:** consumer đọc tuần tự nhưng tự đẩy tác vụ vào thread pool có thể hoàn thành lệch thứ tự.
+- **Event creation order:** app A creates `OrderPaid` at 10:00:01; app B creates `OrderCancelled` at 10:00:02.
+- **Broker arrival order:** two asynchronous publishes can reach the broker in reversed order.
+- **Processing order:** a consumer reading sequentially but dispatching into a thread pool can finish items out of order.
 
-Vì vậy, *cùng partition* giúp có một thứ tự append nhất quán, **không tự bảo đảm đúng thứ tự nghiệp vụ trên nhiều producer**. Nếu nghiệp vụ cần thứ tự nghiêm ngặt, thêm `sequence` tăng dần theo aggregate hoặc một cơ chế phát hành có thứ tự rõ ràng.
+Thus, *same partition* gives a consistent append order, **not automatic business order across concurrent producers**. When strict business order is required, include a monotonically increasing per-aggregate `sequence` or serialize emissions at the source.
 
 ```text
 orderId = ORD-1001, partition = 1
@@ -167,54 +167,54 @@ offset 121: OrderPaid,    sequence=2
 offset 122: OrderShipped, sequence=3
 ```
 
-Trong ví dụ lý tưởng này, consumer có thể xác minh `sequence` tăng từ 1 đến 3. Nếu nhận `sequence=3` trước `sequence=2`, consumer cần có quy tắc chờ, lưu tạm hoặc báo lỗi; không giả định offset tương đương version của aggregate.
+In this ideal trace, the consumer verifies `sequence` advancing 1 → 3. If `sequence=3` arrives before `sequence=2`, the consumer needs buffering, waiting, or error handling—never assume an offset equals an aggregate version.
 
-**Không có thứ tự toàn cục giữa các partition.** Nếu `ORD-1001` ở partition 1 và `ORD-2007` ở partition 0, không thể dùng offset để nói sự kiện nào xảy ra trước trong toàn SuperStream.
+**There is no global ordering across partitions.** If `ORD-1001` sits on partition 1 and `ORD-2007` sits on partition 0, offsets cannot tell which event occurred first across the SuperStream.
 
-## 6. Tạo SuperStream và chọn số partition
+## 6. Creating a SuperStream and Choosing the Partition Count
 
-RabbitMQ Streams cần plugin stream và listener cho stream protocol nếu dùng client gốc. Đường truyền stream thường sử dụng **port 5552** theo cấu hình mặc định, khác **5672** của AMQP 0-9-1.
+RabbitMQ Streams require the stream plugin and stream protocol listener when using native clients. Stream traffic typically uses **port 5552** by default, separate from AMQP 0-9-1's **5672**.
 
-Trong môi trường thực hành, có thể tạo SuperStream bằng công cụ quản trị RabbitMQ Streams. Ví dụ về ý tưởng cấu hình:
+In a lab environment, you can provision a SuperStream with RabbitMQ Streams admin tooling. Conceptual layout:
 
 ```text
-Tên SuperStream logic: orders
-Số partition        : 4
-Các stream con      : orders-0, orders-1, orders-2, orders-3
-Routing strategy    : hash(order partition key) theo topology đã cấu hình
-Retention           : thiết lập theo dung lượng/thời gian thực tế
+Logical SuperStream name: orders
+Partition count         : 4
+Child streams           : orders-0, orders-1, orders-2, orders-3
+Routing strategy        : hash(order partition key) per configured topology
+Retention               : sized to real capacity and time targets
 ```
 
-Với các bản RabbitMQ có CLI quản trị SuperStream tương ứng, cách gọi thường gặp là:
+On RabbitMQ versions with the SuperStream CLI, a typical command is:
 
 ```bash
 rabbitmq-streams add_super_stream orders --partitions 4
 ```
 
-**Cần kiểm tra cú pháp CLI và phiên bản RabbitMQ/Stream plugin đang dùng trước khi chạy.** Đây là thao tác tạo topology trên broker, không phải code Java tự động tạo partition khi gửi một message. Có thể khai báo topology bằng API của RabbitMQ Stream Java Client nếu phiên bản SDK hỗ trợ.
+**Verify the exact CLI syntax and RabbitMQ/Stream plugin version before running.** This provisions broker topology—Java code does not auto-create partitions merely by publishing a message. You can also declare SuperStream topology via the RabbitMQ Stream Java Client API if your SDK version supports it.
 
-### Có phải partition càng nhiều càng tốt?
+### Are More Partitions Always Better?
 
-Không. Mỗi partition có chi phí metadata, lưu trữ, replica, kết nối/bộ xử lý và quan sát. Một phân tích sơ bộ:
+No. Every partition carries metadata, storage, replication, connection/handler, and monitoring overhead. A quick sizing breakdown:
 
-| Đầu vào | Ví dụ giả định | Ý nghĩa |
+| Input | Hypothetical example | Implication |
 |---|---|---|
-| Mức song song mục tiêu | 8 consumer workers | Cần đủ partition để phân việc khi dùng nhóm consumer phối hợp |
-| Mức tải tối đa của từng key | 500 msg/s | Hot key này không được chia nhỏ chỉ bằng tăng partition |
-| Tổng throughput | 10.000 msg/s | Đo throughput từng partition và phần cứng thật |
-| Lưu trữ/retention | 7 ngày | Tính tổng dung lượng, replication và headroom |
-| Khả năng thay đổi topology | Có thể chuyển từ 4 lên 8 partition | Cần kế hoạch migration vì mapping key có thể đổi |
+| Target parallelism | 8 consumer workers | Need enough partitions to distribute work in a coordinated consumer group |
+| Peak per-key rate | 500 msg/s | This hot key cannot be split simply by adding partitions |
+| Total throughput | 10,000 msg/s | Benchmark per-partition throughput on real hardware |
+| Storage/retention | 7 days | Calculate total disk, replication, and headroom |
+| Topology evolution | Might grow from 4 to 8 partitions | Needs a migration plan because key mappings can shift |
 
-Không có công thức cố định “số partition = số CPU”. Chọn số partition dựa trên throughput đã đo, phân bố khóa, consumer concurrency, retention và khả năng mở rộng về sau.
+There is no fixed rule like “partitions = CPU count.” Choose partition counts from measured throughput, key distribution, consumer concurrency, retention, and future scaling plans.
 
-## 7. Ví dụ publish theo khóa từ ứng dụng Spring AMQP
+## 7. Example: Publishing by Key from a Spring AMQP Application
 
-Có hai cách tích hợp cần phân biệt:
+Distinguish two integration paths:
 
-1. **RabbitMQ Stream protocol:** dùng RabbitMQ Stream Java Client hoặc tích hợp stream của Spring AMQP như `RabbitStreamTemplate`/`StreamListenerContainer` ở phiên bản hỗ trợ. API này hướng tới producer/consumer stream, offset và SuperStream.
-2. **AMQP 0-9-1:** `RabbitTemplate` publish tới exchange được topology SuperStream tạo ra, **nếu exchange ấy hỗ trợ đường publish AMQP và quyền/định tuyến đã được cấu hình phù hợp**. `RabbitTemplate` vẫn là API publish AMQP; nó không tự trở thành stream consumer có offset.
+1. **RabbitMQ Stream protocol:** uses the RabbitMQ Stream Java Client or Spring AMQP's stream support (`RabbitStreamTemplate`/`StreamListenerContainer` in supporting versions). This API natively targets stream producers/consumers, offsets, and SuperStreams.
+2. **AMQP 0-9-1:** `RabbitTemplate` publishes to the exchange created by the SuperStream topology, **provided that exchange supports AMQP publishing and routing/permissions are properly configured**. `RabbitTemplate` remains an AMQP publish API; it does not turn into an offset-tracking stream consumer.
 
-Ví dụ dưới đây minh họa **cách giữ khóa định tuyến ổn định khi publish qua AMQP exchange**, không thay thế toàn bộ cấu hình SuperStream native:
+The example below shows **how to pass a stable routing key when publishing via an AMQP exchange**, not a full replacement for native SuperStream configuration:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -258,23 +258,23 @@ public class OrderSuperStreamAmqpPublisher {
 }
 ```
 
-**Điều kiện của ví dụ:** exchange `orders` phải tồn tại đúng vhost, có topology định tuyến SuperStream theo routing key, và ứng dụng dùng `RabbitTemplate` được cấu hình cho broker đó. Nếu chưa tạo SuperStream, hoặc exchange không dùng chiến lược routing phù hợp, method này không tự tạo các partition.
+**Prerequisites for this example:** the `orders` exchange must exist in the right vhost with SuperStream routing topology, and `RabbitTemplate` must target that broker. If the SuperStream was never created or the exchange lacks the right routing strategy, this method will not automatically create partitions.
 
-Khóa route đi vào tham số `routingKey` của `convertAndSend(...)`. `messageId` giúp truy vết sự kiện, nhưng không phải cơ chế deduplication mặc định của mọi đường gửi AMQP.
+The routing key goes into `convertAndSend(...)`'s `routingKey` parameter. `messageId` aids event tracing, not automatic deduplication across every AMQP path.
 
-### Publisher confirm và retry
+### Publisher Confirms and Retries
 
-Nếu producer cần biết broker đã xử lý publish, cấu hình publisher confirm trên connection factory AMQP và xử lý `ack/nack`; cân nhắc mandatory/returns khi cần phát hiện publish không có đích. Những cơ chế này khác với **publisher confirmations của stream protocol**, dù đều nhằm nhận biết kết quả gửi.
+If the producer needs broker acknowledgment, enable publisher confirms on the AMQP connection factory and handle `ack/nack`; combine `mandatory`/returns to catch unroutable publishes. These mechanisms differ from **stream protocol publisher confirmations**, though both aim to track send outcomes.
 
-Nếu mất kết nối sau khi broker đã nhận publish nhưng trước khi client nhận confirm, ứng dụng có thể không biết chắc trạng thái. Retry có khả năng tạo message trùng; consumer nên dùng `eventId` để deduplicate. Đừng tạo partition key mới ngẫu nhiên trong lần retry.
+If a connection drops after the broker stores the publish but before the confirm reaches the client, the outcome is uncertain. Retries can introduce duplicate messages; consumers should deduplicate by `eventId`. Never generate a new random partition key on retry.
 
-### Minh họa API native stream producer (mang tính định hướng)
+### Illustrative Native Stream Producer API (Directional)
 
-Với RabbitMQ Stream Java Client, hình thức API phổ biến là dùng một `Environment`, tạo producer cho SuperStream, và cung cấp hàm lấy khóa từ message:
+With the RabbitMQ Stream Java Client, the typical pattern uses an `Environment`, builds a SuperStream producer, and supplies a routing function extracting the key from each message:
 
 ```java
-// Mã định hướng: điều chỉnh chính xác các builder/API theo phiên bản
-// rabbitmq-stream-client đang được sử dụng.
+// Directional code: adjust exact builders/APIs for the
+// rabbitmq-stream-client version in use.
 Environment environment = Environment.builder()
         .host("localhost")
         .port(5552)
@@ -289,41 +289,41 @@ Producer producer = environment.producerBuilder()
         })
         .build();
 
-// Mỗi message phải được tạo với application property "partitionKey"
-// bằng OrderPartitionKeys.forOrder(event). Sau publish cần theo dõi
-// stream publish confirmation và đóng producer/environment khi shutdown.
+// Each message must carry application property "partitionKey"
+// set via OrderPartitionKeys.forOrder(event). After sending, observe
+// stream publish confirmations and close producer/environment on shutdown.
 ```
 
-Đoạn code này làm rõ **hợp đồng routing**, không phải ví dụ chạy độc lập: cần dependency Stream Java Client, tạo message có application properties, gọi `producer.send(...)` và quản lý connection/confirmation. Tên API có thể thay đổi theo phiên bản; không trộn các builder từ SDK khác nhau. Tương tự, nếu sử dụng `RabbitStreamTemplate` trong Spring AMQP, cần cấu hình môi trường stream, SuperStream và routing function theo API có trong dependency thực tế.
+This snippet highlights the **routing contract** rather than being a standalone runnable example: you need the Stream Java Client dependency, messages populated with application properties, `producer.send(...)`, and connection/confirmation management. Exact API names vary across versions; never mix builders from different SDKs. Similarly, when using `RabbitStreamTemplate` in Spring AMQP, configure the stream environment, SuperStream, and routing function according to the API in your actual dependency version.
 
-## 8. Consumer đọc partition và quản lý offset
+## 8. Consuming Partitions and Managing Offsets
 
-Consumer stream cần biết **đọc từ offset nào**. Một số lựa chọn thường gặp:
+Stream consumers must specify **which offset to read from**. Common choices:
 
-| Vị trí bắt đầu | Ý nghĩa | Khi dùng |
+| Starting position | Meaning | When to use |
 |---|---|---|
-| First/earliest còn giữ | Đọc lại từ đầu dữ liệu còn tồn tại trong retention | Backfill, xây read model |
-| Last/latest theo semantics client | Bắt đầu ở cuối hoặc gần cuối log theo lựa chọn cụ thể | Chỉ quan tâm sự kiện mới |
-| Offset chỉ định | Tiếp tục từ một vị trí đã biết | Phục hồi hoặc replay có kiểm soát |
-| Offset đã lưu theo consumer/group | Tiếp tục từ vị trí xử lý trước đó | Consumer liên tục, chịu được restart |
+| First/earliest retained | Re-read from earliest data still within retention | Backfills, building read models |
+| Last/latest per client semantics | Starts at or near the tail per client option | Only interested in recent/new events |
+| Explicit offset | Resume from a known position | Controlled recovery or replay |
+| Stored per consumer/group | Resume from previous processed position | Continuous consumers surviving restarts |
 
-**Offset thuộc từng partition.** Nếu lưu trạng thái, cần gắn ít nhất `(consumerGroup, partition, offset)`, hoặc cơ chế offset tracking tương đương mà client hỗ trợ. Chỉ lưu một con số cho toàn SuperStream là không đủ.
+**Offsets belong to individual partitions.** When storing state externally, key by at least `(consumerGroup, partition, offset)`, or use the client's equivalent offset-tracking support. Storing one single number for the whole SuperStream is insufficient.
 
-Ví dụ trạng thái:
+Example state:
 
 ```text
 consumer = order-projection
-orders-0 -> next offset cần xử lý: 2150
-orders-1 -> next offset cần xử lý: 1988
-orders-2 -> next offset cần xử lý: 2421
-orders-3 -> next offset cần xử lý: 2054
+orders-0 -> next offset to process: 2150
+orders-1 -> next offset to process: 1988
+orders-2 -> next offset to process: 2421
+orders-3 -> next offset to process: 2054
 ```
 
-Trong stream, lưu checkpoint/offset quá sớm có thể khiến ứng dụng **bỏ qua tác động nghiệp vụ chưa hoàn thành** sau crash. Lưu offset sau khi xử lý có thể dẫn tới **xử lý lặp** nếu tác động đã ghi xong nhưng checkpoint chưa lưu. Vì vậy cần idempotency và quy trình commit/checkpoint phù hợp với database hoặc hệ thống ngoài.
+In a stream, saving a checkpoint/offset too early risks **skipping unfinished business work** after a crash. Saving the offset after processing risks **reprocessing** if the effect committed before the checkpoint saved. Thus you need idempotency and commit/checkpoint ordering aligned with your database or downstream systems.
 
-### Phân phối partition cho consumer
+### Distributing Partitions Across Consumers
 
-Một nhóm consumer được cấu hình theo cơ chế phối hợp của Stream Client (ví dụ single-active-consumer/group assignment nếu được hỗ trợ) có thể chia partition giữa các instance để tránh xử lý cạnh tranh cùng partition trong cùng nhóm.
+A consumer group configured with Stream Client coordination (such as single-active-consumer / group assignment where supported) can split partitions across instances to avoid competing processing of the same partition within a group.
 
 ```mermaid
 flowchart LR
@@ -341,166 +341,166 @@ flowchart LR
     P3 --> C2
 ```
 
-Nếu có hai worker và bốn partition, mỗi worker có thể được gán hai partition trong một thời điểm. Nếu có tám worker nhưng chỉ bốn partition, **không thể kỳ vọng tám worker đều xử lý độc lập từng partition trong cùng một nhóm phối hợp**. Thêm consumer chỉ hữu ích tới mức song song mà số partition và cơ chế tiêu thụ cho phép.
+With two workers and four partitions, each worker can be assigned two partitions at a time. With eight workers and only four partitions, **you cannot expect all eight workers to each process a separate partition inside one coordinated group**. Adding consumers only helps up to the parallelism allowed by partition count and consumer assignment rules.
 
-Không nên mặc định việc đặt cùng tên consumer đã tự bật phân chia partition đúng ý: cần cấu hình group/SAC/offset tracking theo API client đang dùng và kiểm thử lúc worker tham gia, rời nhóm, mất kết nối.
+Do not assume giving consumers the same name automatically enables partition splitting as intended: configure group/SAC/offset tracking using your client's API and test worker joins, leaves, and disconnects.
 
-### Khác với ack/nack của `@RabbitListener` thông thường
+### Difference from Standard `@RabbitListener` ACK/NACK
 
-Một `@RabbitListener` trên classic/quorum queue thường làm việc với delivery và acknowledgement. RabbitMQ Streams giữ log theo retention và sử dụng offset; việc xử lý lỗi không nhất thiết tương đương `basicNack(requeue=true)` của queue công việc.
+A `@RabbitListener` on a classic/quorum queue works with deliveries and acknowledgments. RabbitMQ Streams retain logs by policy and read by offset; error handling does not behave like `basicNack(requeue=true)` on a work queue.
 
-Tích hợp stream của Spring AMQP dùng các thành phần như `StreamListenerContainer`; nếu muốn dùng annotation `@RabbitListener` với stream container factory ở phiên bản hỗ trợ, phải cấu hình factory dành cho stream. **Không cấu hình một classic queue listener rồi giả định nó tự hiểu SuperStream, chia partition và offset tracking**.
+Spring AMQP's stream integration uses `StreamListenerContainer`; to use `@RabbitListener` with a stream container factory on supporting versions, wire the stream-specific factory explicitly. **Never configure a classic queue listener assuming it automatically understands SuperStreams, partition assignment, and offset tracking.**
 
-## 9. Chọn partition key trong hệ thống đa khách hàng
+## 9. Choosing Partition Keys in Multi-Tenant Systems
 
-Giả sử nền tảng có 100 khách hàng, mỗi khách hàng có nhiều đơn:
+Suppose a platform serves 100 tenants, each with many orders:
 
 ```text
-Tenant A: 10.000 đơn/giờ
-Tenant B:    100 đơn/giờ
-Tenant C:     10 đơn/giờ
+Tenant A: 10,000 orders/hour
+Tenant B:    100 orders/hour
+Tenant C:     10 orders/hour
 ...
 ```
 
-Nếu khóa là `tenantId`, tất cả đơn của A đi vào **một** partition. Nếu A chiếm phần lớn tải, partition ấy có thể trở thành nút cổ chai trong khi các partition khác ít việc.
+If the key is `tenantId`, all of Tenant A's orders funnel into **one** partition. If Tenant A drives most of the load, that partition becomes a bottleneck while other partitions sit nearly idle.
 
-Nếu yêu cầu chỉ giữ thứ tự trong **một đơn**, khóa `tenantId|orderId` tạo nhiều key hơn và thường phân phối đều hơn. Tuy nhiên, nếu một đơn đặc biệt có hàng trăm nghìn sự kiện, chính đơn đó vẫn là hot key.
+If ordering is only required **within a single order**, `tenantId|orderId` produces far more distinct keys and distributes load much more evenly. Still, if one extreme order emits hundreds of thousands of events, that single order remains a hot key.
 
-| Yêu cầu nghiệp vụ | Khóa nên xem xét | Rủi ro |
+| Business requirement | Key to consider | Risk |
 |---|---|---|
-| Đảm bảo sự kiện cùng đơn được xử lý theo append order | `tenantId|orderId` | Hot order vẫn tập trung một partition |
-| Giữ thứ tự mọi thay đổi của một tài khoản | `tenantId|accountId` | Tài khoản lớn tạo skew |
-| Mọi sự kiện một tenant phải đi qua một bộ xử lý tuần tự | `tenantId` | Giới hạn mức song song của tenant |
-| Không cần thứ tự theo entity, ưu tiên phân phối tải | Hash theo ID có cardinality cao | Không còn bảo đảm thứ tự theo aggregate |
+| Process events for one order in append order | `tenantId|orderId` | A hot order still concentrates on one partition |
+| Keep all changes for one account ordered | `tenantId|accountId` | Large accounts create skew |
+| Serialize every event of a tenant through one processor | `tenantId` | Caps per-tenant parallelism |
+| No per-entity ordering needed; prioritize even load | Hash on a high-cardinality ID | No ordering guarantee per aggregate |
 
-Không cố sửa skew bằng cách thêm random suffix vào key khi nghiệp vụ vẫn cần thứ tự; hành động đó phá vỡ invariant “cùng aggregate cùng partition”. Nếu mục tiêu thứ tự có thể thu hẹp, hãy điều chỉnh **phạm vi ordering** trước khi thay đổi key.
+Never “fix” skew by appending a random suffix to the key when business logic still needs order; that breaks the “same aggregate, same partition” invariant. If ordering requirements can be narrowed, adjust the **ordering scope** before changing keys.
 
-## 10. Thay đổi số partition: vì sao phải có kế hoạch?
+## 10. Changing Partition Counts: Why You Need a Plan
 
-Giả sử key `tenant-A|ORD-1001` đang được hash vào `orders-1` khi SuperStream có 4 partition. Nếu thay topology thành 8 partition, ánh xạ hash có thể đổi và các sự kiện mới của cùng key có thể sang partition khác.
+Suppose `tenant-A|ORD-1001` currently hashes to `orders-1` in a 4-partition SuperStream. Switching topology to 8 partitions can alter the hash mapping so new events for the same key route to a different partition.
 
-Khi đó:
+When that happens:
 
-- Lịch sử của một aggregate nằm ở partition cũ, sự kiện mới nằm ở partition mới.
-- Hai consumer có thể đồng thời xử lý các phần sự kiện của cùng aggregate.
-- Offset của partition cũ không thể dùng làm offset cho partition mới.
-- Không có bảo đảm tự động rằng broker sẽ chuyển toàn bộ sự kiện cũ sang partition mới theo thứ tự nghiệp vụ.
+- Past history for an aggregate stays in the old partition while new events land in the new partition.
+- Two consumers may simultaneously process slices of the same aggregate.
+- Old partition offsets cannot be used on new partitions.
+- There is no automatic broker guarantee migrating old events into the new partitions in business order.
 
-Khả năng bổ sung/sửa partition phụ thuộc phiên bản RabbitMQ và cách quản lý SuperStream; không nên giả định có thể “tăng số partition” như một thao tác hoàn toàn trong suốt.
+Whether partitions can be added or altered depends on your RabbitMQ version and SuperStream management setup; never assume “increasing partition count” is completely transparent.
 
-### Chiến lược di chuyển thực tế
+### Practical Migration Strategy
 
-1. **Đánh giá trước** mức skew, thông lượng từng partition, retention và ordering requirement.
-2. **Chọn đích mới có version**, ví dụ SuperStream `orders-v2` với số partition mong muốn.
-3. **Định nghĩa thời điểm cutover** và quy tắc producer chuyển sang đích mới; tránh producer cũ/mới gửi phân tán cùng aggregate mà consumer không biết.
-4. **Dùng event ID/sequence** để đối soát, phát hiện trùng/thiếu và đảm bảo thứ tự nghiệp vụ trong giai đoạn chuyển đổi.
-5. **Chuyển consumer/checkpoint** theo kế hoạch, xử lý backlog ở topology cũ rồi mới ngừng sử dụng.
-6. **Kiểm chứng rollback** và chỉ dọn topology cũ khi đã qua cửa sổ retention và yêu cầu audit.
+1. **Assess beforehand:** skew, per-partition throughput, retention, and ordering requirements.
+2. **Provision a versioned destination:** e.g., SuperStream `orders-v2` with the target partition count.
+3. **Define a clean cutover point** and producer switchover rules; avoid old and new producers scattering events for the same aggregate unknowingly.
+4. **Use event IDs and sequences** to reconcile, detect duplicates/gaps, and guard business order during transition.
+5. **Migrate consumers and checkpoints** cleanly, draining backlog on the old topology before retiring it.
+6. **Verify rollback** and retire the old topology only after retention windows and audit obligations pass.
 
-Không áp dụng một công thức partition migration chung cho mọi trường hợp; mục tiêu là bảo toàn contract nghiệp vụ của event, nhất là khi yêu cầu thứ tự và replay.
+No single partition-migration recipe fits every case; the goal is preserving the event's business contract, especially ordering and replay.
 
-## 11. Retry, retention và replay trong SuperStream
+## 11. Retries, Retention, and Replay in SuperStreams
 
-### 11.1. Không đồng nhất replay với requeue
+### 11.1. Never Equate Replay with Requeue
 
-Với classic queue, ứng dụng thường dùng ack/nack, requeue hoặc DLX/DLQ khi xử lý lỗi. Với stream, log vẫn còn trong retention; consumer có thể quay lại offset trước đó để đọc lại. **Điều này không tự tạo ra cơ chế dead-letter giống classic queue**.
+With classic queues, apps use ACK/NACK, requeue, or DLX/DLQ on errors. With streams, logs stay within retention and consumers can rewind to earlier offsets to re-read. **This does not automatically create classic-queue dead-lettering.**
 
-Khi một sự kiện stream xử lý lỗi, hệ thống có thể:
+When processing a stream event fails, the system can:
 
-- Retry trong ứng dụng với số lần và backoff có giới hạn.
-- Ghi sự kiện lỗi vào một **error stream/queue riêng** để xử lý sau.
-- Lưu kết quả/trạng thái đã xử lý trong database và tiếp tục theo chính sách nghiệp vụ.
-- Dừng xử lý partition để tránh vượt qua một sự kiện bắt buộc phải hoàn tất theo thứ tự.
-- Sau khi khắc phục lỗi, khởi động lại consumer từ offset đã kiểm soát.
+- Retry in-application with bounded attempts and backoff.
+- Write failed events to a **dedicated error stream/queue** for later remediation.
+- Record processed status/results in a database and proceed per business rules.
+- Halt partition processing to avoid skipping past an event that must finish in order.
+- After fixing the bug, restart the consumer from a controlled offset.
 
-**Thiết kế tránh poison event:** nếu mọi lần đọc lại đều dừng tại cùng một sự kiện sai schema, một partition có thể bị kẹt. Cần chính sách phân loại lỗi, bước cách ly và cách phục hồi rõ ràng mà vẫn bảo vệ yêu cầu ordering.
+**Design against poison events:** if every restart trips on the exact same malformed event, a partition stalls. Define explicit error classification, quarantine steps, and recovery workflows that still protect ordering rules.
 
-### 11.2. Retention giới hạn cửa sổ replay
+### 11.2. Retention Limits the Replay Window
 
-Streams không phải kho lưu lịch sử vô hạn nếu cấu hình retention theo dung lượng/thời gian. Khi log cũ bị cắt bỏ, offset tương ứng có thể không còn đọc được. Một consumer mất kết nối dài hơn retention có thể bỏ lỡ dữ liệu không thể khôi phục từ chính stream đó.
+Streams are not infinite archives when bounded by size/time retention. Once older log segments are trimmed, those offsets are gone. A consumer disconnected longer than retention can miss data unrecoverable from that stream.
 
-Nếu nghiệp vụ yêu cầu replay nhiều tháng, cân nhắc retention dài hơn, lưu sự kiện vào kho bền vững khác hoặc có cơ chế tái tạo dữ liệu được kiểm soát. Kiểm tra **lag theo partition** so với tuổi dữ liệu cũ nhất còn lưu.
+If business requires multi-month replay, use longer retention, archive events to durable long-term storage, or build controlled data-reconstruction paths. Track **per-partition lag** against the age of the oldest retained data.
 
-### 11.3. Phát lại có thể tạo tác động lặp bên ngoài
+### 11.3. Replay Can Trigger Duplicate External Effects
 
-Đọc lại `OrderPaid` có thể khiến consumer gọi API ghi nhận thanh toán lần thứ hai nếu thiếu idempotency. Để giảm rủi ro:
+Re-reading `OrderPaid` can cause a consumer to call a payment API a second time without idempotency. To mitigate this risk:
 
-1. Giữ `eventId` bất biến qua replay.
-2. Dùng unique constraint/inbox theo `eventId` hoặc `tenantId,eventId` khi cần.
-3. Khi gọi API ngoài, sử dụng idempotency key ổn định và đối soát kết quả không xác định.
-4. Không lưu checkpoint rằng message đã xử lý xong khi tác động nghiệp vụ chưa hoàn tất.
-5. Với backfill chỉ phục vụ báo cáo, tách consumer projection khỏi consumer gây side effect.
+1. Keep `eventId` immutable across replays.
+2. Enforce unique constraints or an inbox keyed by `eventId` (or `tenantId, eventId`) where needed.
+3. Pass stable idempotency keys to external APIs and reconcile uncertain results.
+4. Never save a checkpoint claiming completion before business side effects succeed.
+5. For reporting-only backfills, separate projection consumers from side-effecting consumers.
 
-Publisher confirmations, offset tracking và idempotency giải quyết **những giai đoạn khác nhau** của độ tin cậy đầu cuối.
+Publisher confirmations, offset tracking, and idempotency protect **different stages** of end-to-end reliability.
 
-## 12. Quan sát SuperStream theo từng partition
+## 12. Observing a SuperStream Per Partition
 
-Một SuperStream có thể trông hoạt động bình thường ở mức tổng hợp trong khi một partition bị nóng hoặc consumer của partition đó bị tụt lại rất xa.
+A SuperStream can appear healthy in aggregate while one partition is hot or its consumer lags far behind.
 
-| Chỉ số | Cách đọc | Dấu hiệu cần điều tra |
+| Metric | How to interpret | Signals to investigate |
 |---|---|---|
-| Publish throughput theo partition | Message/s, bytes/s | Một partition vượt trội do hot key hoặc skew |
-| Consumer throughput theo partition | Tốc độ xử lý thành công | Một worker chậm, lỗi xử lý hoặc downstream nghẽn |
-| Offset lag | Khoảng cách giữa vị trí ghi mới và checkpoint đã xử lý | Lag tăng dài hạn; có nguy cơ vượt retention |
-| Retention / oldest available offset | Dữ liệu còn đọc lại được | Consumer bị tụt sau cửa sổ dữ liệu |
-| Partition/consumer assignment | Partition nào thuộc worker nào | Rebalance liên tục, worker không nhận partition |
-| Publish confirmation failures | Publish bị nack, timeout hoặc không rõ kết quả | Có thể cần retry và chống trùng |
-| Error/retry counts | Số lần xử lý lỗi và bản ghi cách ly | Poison events, sai schema hoặc downstream lỗi |
-| Key distribution | Tỷ lệ message/bytes theo nhóm key | Hot tenant, hot order, khóa quá thô |
+| Per-partition publish throughput | Messages/s, bytes/s | One partition far exceeds others due to hot key or skew |
+| Per-partition consumer throughput | Successful processing rate | One worker is slow, failing, or downstream is throttled |
+| Offset lag | Distance between tail write position and processed checkpoint | Lag growing long-term; risk of crossing retention |
+| Retention / oldest available offset | Data still available for replay | Consumer falling behind the retained window |
+| Partition/consumer assignment | Which worker owns which partition | Frequent rebalances or unassigned workers |
+| Publish confirmation failures | NACKed, timed-out, or unknown publishes | Need controlled retries and deduplication |
+| Error/retry counts | Failure and quarantine rates | Poison events, bad schemas, or downstream outages |
+| Key distribution | Message/byte share by key group | Hot tenants, hot orders, overly coarse keys |
 
-Không nên gắn trực tiếp mọi `orderId`/`eventId` làm nhãn metric vì cardinality có thể rất cao. Có thể log có lấy mẫu, histogram, thống kê top-N hot keys và nhãn partition/consumer ở mức có kiểm soát.
+Never attach raw `orderId`/`eventId` values directly as metric labels because of high cardinality. Use sampled logs, histograms, top-N hot-key summaries, and bounded partition/consumer labels.
 
-### Cách phân tích partition bị nóng
+### Diagnosing a Hot Partition
 
-Giả sử `orders-2` có 70% lưu lượng dù SuperStream có 8 partition:
+Suppose `orders-2` carries 70% of traffic even though the SuperStream has 8 partitions:
 
-1. Kiểm tra cả **message count và bytes**, vì một vài message lớn cũng có thể gây nghẽn.
-2. Xem key nào chiếm nhiều lưu lượng, ví dụ `tenant-A` hay một `accountId`.
-3. Xác nhận mọi producer dùng cùng routing function và topology.
-4. Xem consumer assignment, độ trễ xử lý và giới hạn downstream.
-5. Nếu key quá thô, cân nhắc chọn khóa theo aggregate nhỏ hơn **khi nghiệp vụ cho phép**.
-6. Đo lại hiệu năng; tránh đổi key trực tiếp trên production khi chưa có kế hoạch migration.
+1. Inspect both **message counts and bytes**, as a few huge payloads can cause congestion.
+2. Identify which keys dominate traffic, e.g., `tenant-A` or one `accountId`.
+3. Verify all producers use the same routing function and topology.
+4. Inspect consumer assignments, handler latency, and downstream bottlenecks.
+5. If the key is too coarse, consider a finer-grained aggregate key **when business rules permit**.
+6. Re-measure performance; never change keys directly in production without a migration plan.
 
-## 13. Ma trận kiểm thử với RabbitMQ thật
+## 13. Integration Testing Matrix Against Real RabbitMQ
 
-Unit test hàm `OrderPartitionKeys.forOrder()` giúp xác nhận key ổn định, nhưng không thể chứng minh broker gán partition, stream offsets và consumer assignment đúng. Cần kiểm thử tích hợp bằng một phiên bản RabbitMQ hỗ trợ Streams và client tương thích.
+Unit testing `OrderPartitionKeys.forOrder()` verifies key stability, but cannot prove broker partition assignment, stream offsets, or consumer assignment. Run integration tests against a RabbitMQ version supporting Streams and compatible clients.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Gửi nhiều event cùng `tenantId|orderId` | Các event cùng key đến cùng partition theo topology ổn định |
-| Gửi nhiều key độc lập | Phân bố lên nhiều partition; đo mức lệch tải |
-| Hai producer khác ngôn ngữ cùng phát cho một order | Cùng quy ước key/routing, không lệch partition |
-| Gửi cùng key với `sequence` tăng | Thứ tự log được kiểm tra, consumer không tự xử lý lệch do thread pool |
-| Có nhiều worker hơn số partition | Không kỳ vọng tất cả worker xử lý partition độc lập trong cùng nhóm phối hợp |
-| Consumer restart | Phục hồi từ checkpoint/offset dự kiến, chấp nhận xử lý lặp an toàn |
-| Consumer lag vượt retention | Phát hiện khoảng dữ liệu đã mất và có quy trình khôi phục |
-| Một sự kiện luôn xử lý lỗi | Có cách cách ly/retry; không làm mất khả năng quan sát partition |
-| Producer mất kết nối sau publish | Xử lý confirmation không xác định; retry không tạo tác động lặp |
-| Thử đổi số partition/routing strategy | Xác định mapping thay đổi và bảo vệ thứ tự nghiệp vụ |
-| Đọc lại lịch sử để xây read model | Không gọi lại API có side effect ngoài ý định |
-| Cùng event bị replay | Inbox/idempotency loại bỏ tác động trùng |
+| Send multiple events with the same `tenantId|orderId` | All events with the same key land in the same partition under stable topology |
+| Send many independent keys | Events spread across multiple partitions; measure load skew |
+| Two producers in different languages emit for one order | Identical key/routing rules; no split across partitions |
+| Send same key with increasing `sequence` | Log order verified; consumers do not reorder via thread pools |
+| More workers than partitions | Not all workers process separate partitions inside one coordinated group |
+| Consumer restart | Resumes from expected checkpoint/offset and safely handles redeliveries |
+| Consumer lag exceeds retention | Detects lost range and triggers documented recovery procedure |
+| One event permanently fails | Quarantined/retried without blinding partition observability |
+| Producer disconnects after publish | Unknown confirm handled; retry causes no duplicate side effect |
+| Testing partition count or routing changes | Mapping shifts identified and business order protected |
+| Replaying history to rebuild read model | Never triggers unintended external side-effect APIs |
+| Replayed identical event | Inbox/idempotency suppresses duplicate effects |
 
-Test nên quan sát partition và offset thực tế bằng Stream Client hoặc công cụ giám sát tương thích, thay vì suy ra từ tên exchange, routing key hoặc số lượng callback của listener.
+Tests should inspect real partitions and offsets via the Stream Client or compatible monitoring tools rather than guessing from exchange names, routing keys, or listener callback counts.
 
-## 14. Cách chọn kiến trúc theo yêu cầu
+## 14. Choosing an Architecture by Requirement
 
-| Nhu cầu | Gợi ý | Đánh đổi |
+| Requirement | Recommendation | Trade-off |
 |---|---|---|
-| Nhiều sự kiện độc lập, cần throughput và replay | SuperStream nhiều partition, hash theo key có cardinality cao | Phải quản lý offsets, retention, phân phối consumer |
-| Cần giữ thứ tự trong một đơn | Key `tenantId|orderId` | Cùng order bị giới hạn trong một partition |
-| Cần thứ tự tuyệt đối của mọi sự kiện | Một luồng xử lý tuần tự hoặc cơ chế sequencing nghiệp vụ | Giảm khả năng mở rộng ngang |
-| Cần worker queue có nack/requeue/DLQ truyền thống | Classic/quorum queue và `@RabbitListener` thông thường | Không có log replay giống Streams |
-| Cần phân tích lịch sử trên cùng dữ liệu | Stream/SuperStream với consumer offset riêng cho mỗi use case | Chi phí retention và vận hành |
-| Cần khớp dữ liệu DB với event khi producer crash | Transactional outbox và publish confirmation | Có thể gửi trùng; consumer vẫn cần idempotency |
+| High-volume independent events needing throughput & replay | Multi-partition SuperStream hashed by high-cardinality key | Must manage offsets, retention, and consumer assignment |
+| Preserve order within one order | `tenantId|orderId` key | One order is bounded to a single partition |
+| Strict global order across all events | Single sequential stream or business sequencing | Limits horizontal scaling |
+| Worker queue with traditional NACK/requeue/DLQ | Classic/quorum queue and standard `@RabbitListener` | No stream-style log replay |
+| Historical analytics over shared data | Stream/SuperStream with independent consumer offsets per use case | Retention and operational costs |
+| Keep DB state and events consistent on producer crash | Transactional outbox + publish confirmations | Possible duplicate sends; consumers still need idempotency |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao SuperStream có thể tăng song song nhưng không tạo thứ tự toàn cục?
-2. Khóa `eventId` và `orderId` khác nhau thế nào nếu phải xử lý `OrderCreated`, `OrderPaid`, `OrderShipped` theo thứ tự trong một đơn?
-3. Vì sao dùng `tenantId` làm partition key có thể tạo hot partition?
-4. Offset `100` của hai partition khác nhau có so sánh trực tiếp được không?
-5. Vì sao tăng số partition có thể làm cùng aggregate chuyển sang partition khác khi topology thay đổi?
-6. Trong Spring AMQP, vì sao `RabbitTemplate` publish đến exchange của SuperStream không đồng nghĩa `@RabbitListener` kiểu queue thường có thể tự đọc offset?
-7. Khi replay một `OrderPaid`, cần có gì để không gọi hệ thống thanh toán hai lần?
+1. Why does a SuperStream increase parallelism without creating global ordering?
+2. How do `eventId` and `orderId` differ when `OrderCreated`, `OrderPaid`, and `OrderShipped` must be processed in order for one order?
+3. Why can using `tenantId` as a partition key cause a hot partition?
+4. Can offset `100` from two different partitions be compared directly?
+5. Why can increasing partition counts move an aggregate to a different partition on topology change?
+6. In Spring AMQP, why does publishing via `RabbitTemplate` to a SuperStream exchange not mean a standard queue `@RabbitListener` automatically reads offsets?
+7. When replaying an `OrderPaid` event, what prevents charging or notifying a payment system twice?
 
-**Ghi nhớ:** SuperStream là **một luồng logic gồm nhiều stream partition**. Khóa định tuyến quyết định message vào partition nào và vì thế quyết định miền giữ thứ tự, mức phân bố tải và giới hạn song song. Hãy chọn key theo aggregate cần ordering, giữ key ổn định qua retry/replay, theo dõi offset/lag theo partition và chuẩn bị kế hoạch khi thay đổi topology. Để có độ tin cậy đầu cuối trong Spring AMQP, vẫn cần publisher confirmations, checkpoint đúng thời điểm, xử lý lỗi có giới hạn và idempotency ở tầng nghiệp vụ.
+**Key Takeaway:** A SuperStream is **one logical stream backed by multiple stream partitions**. The routing key chooses which partition receives a message, shaping ordering domains, load balance, and parallelism limits. Pick keys matching the aggregate needing order, keep keys stable across retries and replays, monitor offsets/lag per partition, and plan ahead for topology changes. For end-to-end reliability in Spring AMQP, you still need publisher confirmations, well-timed checkpoints, bounded error handling, and business-layer idempotency.

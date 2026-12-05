@@ -1,78 +1,78 @@
-# Đặt thời hạn, ngân sách và khả năng tái chạy
+# Setting Deadlines, Budgets, and Reproducibility
 
-Kiểm thử một ứng dụng Spring AI khác với chạy một hàm Java thuần: một ca đánh giá có thể truy xuất tài liệu, tạo embedding, gọi mô hình chat, sử dụng công cụ, rồi gọi thêm một mô hình làm giám khảo (*LLM-as-a-judge*). Các bước này phụ thuộc vào mạng, hạn mức của nhà cung cấp, dữ liệu và khả năng sinh văn bản có biến động. Nếu không đặt giới hạn, một bộ evaluation có thể **chạy quá thời gian**, **tiêu thụ nhiều token hơn dự kiến**, hoặc **không thể giải thích vì sao kết quả hôm nay khác hôm qua**.
+Testing a Spring AI application differs from running a pure Java function: an evaluation case may retrieve documents, generate embeddings, call a chat model, invoke tools, and then call another model as a **judge** (*LLM-as-a-judge*). These steps depend on networks, provider quotas, data, and stochastic text generation. Without limits, an evaluation suite can **run past its time window**, **consume more tokens than planned**, or **fail to explain why today's results differ from yesterday's**.
 
-Trong chương **Chiến lược kiểm thử** của module `SPRING_AI_EVALUATION_OBSERVABILITY`, ba khía cạnh phải được thiết kế cùng nhau:
+In the **Testing Strategy** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module, three aspects must be designed together:
 
-1. **Thời hạn (deadline):** Quy định một lời gọi, một ca kiểm thử và toàn bộ lần chạy được phép kéo dài đến đâu.
-2. **Ngân sách (budget):** Giới hạn số lần gọi, token, chi phí, độ đồng thời và thời gian chờ retry để tránh tiêu thụ tài nguyên không kiểm soát.
-3. **Khả năng tái chạy (reproducibility/replay):** Ghi lại các phiên bản và dữ kiện đầu vào đủ chi tiết để chạy lại, đối chiếu, điều tra regression giữa các prompt, model, dataset và pipeline RAG/tool calling.
+1. **Deadlines:** Specify how long a single call, a single test case, and an entire run are allowed to last.
+2. **Budgets:** Cap call counts, tokens, cost, concurrency, and retry wait time to prevent uncontrolled resource consumption.
+3. **Reproducibility / replay:** Record versions and input facts in enough detail to re-run, cross-check, and investigate regressions across prompts, models, datasets, and RAG/tool-calling pipelines.
 
-**Thời hạn và ngân sách là ràng buộc vận hành; chúng không tự chứng minh chất lượng câu trả lời.** Một ca bị hủy vì hết thời gian không đồng nghĩa answer sai. Một ca được chấm PASS cũng không có nghĩa nó đạt mục tiêu latency hay chi phí. Vì vậy, kết quả chất lượng phải gắn với metrics, traces và trạng thái hoàn thành của từng ca.
+**Deadlines and budgets are operational constraints; they do not prove answer quality by themselves.** A case canceled due to timeout does not mean the answer is wrong. A case scored PASS also does not mean it met latency or cost targets. Therefore, quality results must tie to metrics, traces, and per-case completion statuses.
 
-## 1. Định nghĩa phạm vi giới hạn trước khi viết code
+## 1. Defining Limit Scopes Before Writing Code
 
-Không nên dùng một giá trị `timeout=30s` duy nhất cho mọi thứ. Một pipeline thường có các tầng giới hạn sau:
+Do not use a single `timeout=30s` value for everything. A pipeline typically has the following limit tiers:
 
-| Phạm vi | Câu hỏi quản trị | Ví dụ | Ai thực thi? |
+| Scope | Governance question | Example | Who enforces? |
 |---|---|---|---|
-| **Per-attempt** | Một request tới provider/tool được phép chờ tối đa bao lâu? | Mỗi request chat tối đa 6 giây | HTTP client/SDK, scheduler |
-| **Per-phase** | Một bước retrieval, tool hoặc judge được phép tốn bao lâu? | Retrieval tối đa 3 giây | Orchestrator hoặc timeout của bước |
-| **Per-case** | Một case, gồm mọi attempt, retry và đánh giá, được phép chạy bao lâu? | Toàn ca tối đa 25 giây | Evaluation runner |
-| **Per-run/batch** | Toàn bộ bộ dữ liệu và các case còn chờ có deadline gì? | Batch phải hoàn thành trước cửa sổ CI | Job scheduler và run coordinator |
-| **Quota/budget** | Tối đa bao nhiêu requests, token hoặc tiền cho case/run? | 3 attempts/case và tổng mức chi dự kiến | Budget ledger và provider quota |
-| **Concurrency** | Bao nhiêu model/tool requests được chạy đồng thời? | Tối đa 4 judge calls | Semaphore, queue hoặc rate limiter |
+| **Per-attempt** | How long may one request to a provider/tool wait? | Each chat request at most 6 seconds | HTTP client/SDK, scheduler |
+| **Per-phase** | How long may a retrieval, tool, or judge step take? | Retrieval at most 3 seconds | Orchestrator or step timeout |
+| **Per-case** | How long may one case run, including all attempts, retries, and scoring? | Entire case at most 25 seconds | Evaluation runner |
+| **Per-run/batch** | What deadline applies to the whole dataset and queued cases? | Batch must finish before the CI window closes | Job scheduler and run coordinator |
+| **Quota/budget** | Maximum requests, tokens, or spend per case/run? | 3 attempts/case and total planned spend cap | Budget ledger and provider quota |
+| **Concurrency** | How many model/tool requests may run simultaneously? | At most 4 judge calls | Semaphore, queue, or rate limiter |
 
-Điều kiện per-attempt giúp một lời gọi không treo mãi. Điều kiện per-case ngăn **nhiều attempts và backoff cộng dồn** vượt quá ngân sách của một ca. Điều kiện per-run ngăn hàng trăm case còn nằm trong queue khiến cả công việc chạy vượt khung thời gian.
+Per-attempt limits prevent a single call from hanging forever. Per-case limits prevent **accumulated attempts and backoff** from exceeding a case's budget. Per-run limits prevent hundreds of queued cases from pushing the entire job past its window.
 
-### 1.1. Timeout khác deadline
+### 1.1. Timeout vs. deadline
 
-- **Timeout** thường giới hạn một thao tác trong một khoảng thời gian, ví dụ một HTTP request không được chờ quá 6 giây.
-- **Deadline** là **mốc kết thúc** của một công việc. Nếu case đã tốn 18/25 giây, mọi lời gọi tiếp theo chỉ còn tối đa 7 giây (trừ thời gian overhead).
-- **Soft deadline** là điểm cảnh báo hoặc chủ động không nhận thêm việc.
-- **Hard deadline** là điểm không cho phép tiếp tục; các thao tác đang chạy cần được yêu cầu hủy theo khả năng của hệ thống.
+- **Timeout** typically caps a single operation over a duration, e.g., an HTTP request must not wait more than 6 seconds.
+- **Deadline** is the **end point** of a task. If a case has already spent 18/25 seconds, any subsequent call has at most 7 seconds left (minus overhead).
+- **Soft deadline** is a warning point or point where new work stops being accepted proactively.
+- **Hard deadline** is a point beyond which continuation is disallowed; in-flight operations should be requested to cancel as supported by the system.
 
-Khi phát sinh retry, `3 attempts × 6 seconds` chưa kể backoff có thể vượt xa deadline 15 giây. Vì vậy cần truyền **thời gian còn lại** xuống từng request, không chỉ cấu hình timeout cố định khi khởi tạo bean.
+When retries occur, `3 attempts × 6 seconds` even before backoff can easily exceed a 15-second deadline. Pass **remaining time** down into each request instead of only setting a static timeout during bean initialization.
 
-### 1.2. Đồng hồ dùng để đo và đồng hồ dùng để ghi nhật ký
+### 1.2. Clocks for measuring duration vs. clocks for logging
 
-Để tính thời gian đã trôi qua trong cùng một process, nên dùng đồng hồ **đơn điệu** như `System.nanoTime()` thay cho chênh lệch `Instant.now()`: giờ hệ thống có thể bị điều chỉnh NTP hoặc người vận hành đổi. Dùng `Instant`/UTC cho **dấu thời gian** trong log, run manifest, lịch hẹn và thời hạn có ý nghĩa giữa nhiều máy.
+To measure elapsed time within the same process, use a **monotonic** clock such as `System.nanoTime()` instead of differences between `Instant.now()`: system wall-clock time can jump due to NTP adjustments or operator edits. Use `Instant`/UTC for **timestamps** in logs, run manifests, schedules, and cross-machine deadlines.
 
-Khi một deadline cần được truyền giữa nhiều service, không được truyền giá trị `System.nanoTime()` của máy A sang máy B. Hãy truyền **remaining timeout** hoặc một mốc thời gian UTC được hệ thống thống nhất và tính lại trên từng máy, có dự phòng độ lệch đồng hồ.
+When a deadline must cross multiple services, do not send machine A's `System.nanoTime()` to machine B. Send **remaining timeout** or a shared UTC timestamp and recompute locally with clock-skew margin.
 
-## 2. Lập ngân sách thời gian theo các bước của evaluation
+## 2. Time Budgeting Across Evaluation Steps
 
-Một ca RAG có thể gồm những bước:
+A RAG case may involve these steps:
 
 ```mermaid
 flowchart LR
     I["Case input"] --> R["Retriever + vector store"]
     R --> M["Application ChatModel"]
     M --> T{"Tool call?"}
-    T -->|Có| S["Sandbox tool"]
-    T -->|Không| A["Answer"]
+    T -->|Yes| S["Sandbox tool"]
+    T -->|No| A["Answer"]
     S --> M
-    T -->|Hoàn tất| A
+    T -->|Done| A
     A --> J["Judge/evaluator"]
     J --> O["Verdict + traces + metrics"]
 ```
 
-Đặt một **deadline tổng cho cả case**, sau đó dự kiến hạn mức cho từng phase. Ví dụ một case cần hoàn tất trong **30 giây**:
+Set an **overall deadline per case**, then allocate planned budgets per phase. For example, a case that must finish in **30 seconds**:
 
-| Giai đoạn | Phần dự phòng trong kế hoạch |
+| Phase | Planned allocation |
 |---|---:|
-| Retrieval/embedding | 3 giây |
-| Application model | 10 giây |
-| Tool sandbox nếu có | 5 giây |
-| Evaluator/judge | 8 giây |
-| Parsing, ghi kết quả, overhead | 4 giây |
-| **Tổng dự kiến** | **30 giây** |
+| Retrieval/embedding | 3 seconds |
+| Application model | 10 seconds |
+| Tool sandbox if needed | 5 seconds |
+| Evaluator/judge | 8 seconds |
+| Parsing, result persistence, overhead | 4 seconds |
+| **Planned total** | **30 seconds** |
 
-Đây chỉ là **phân bổ kế hoạch**, không có nghĩa các phase luôn chạy đúng thời lượng hoặc tất cả đều cần được thực thi. Một trường hợp không cần tool có thể dùng phần thời gian chưa tiêu; một trường hợp tool nhiều lượt cần ngân sách riêng. Nếu model đã dùng 14 giây, runner phải tính lại phần còn lại thay vì tiếp tục mặc định cấp 8 giây cho judge.
+This is only a **planning allocation**; it does not mean every phase always takes its exact share or must execute. A case needing no tools can leave unused time; a multi-turn tool case needs its own budget. If the model already took 14 seconds, the runner must recompute remaining time rather than still granting 8 seconds to the judge by default.
 
-### 2.1. Deadline cần được kiểm tra ở mỗi ranh giới
+### 2.1. Deadlines must be checked at every boundary
 
-Một quy tắc thường dùng:
+A common rule:
 
 ```text
 remaining_case = case_deadline - monotonic_elapsed
@@ -89,40 +89,40 @@ if allowed_for_next_attempt <= 0:
     stop_and_record_deadline_exceeded()
 ```
 
-Ngoài việc kiểm tra **trước** lời gọi, cần xác nhận deadline **sau** lời gọi. Nếu một SDK không thực sự tôn trọng timeout được truyền vào, việc nhận response muộn không được âm thầm đánh dấu ca đã hoàn thành đúng hạn. Điều đó không có nghĩa đáp án về nội dung sai; hãy ghi trạng thái quá hạn và giữ raw outcome để điều tra theo chính sách.
+Besides checking **before** a call, verify the deadline **after** the call. If an SDK does not strictly honor the passed timeout, receiving a late response must not silently mark the case as completed on time. That does not mean the answer content is wrong; record the overdue status and keep the raw outcome for investigation per policy.
 
-### 2.2. Cancellation không tự động bảo đảm kết thúc request phía provider
+### 2.2. Cancellation does not automatically terminate provider requests
 
-Một `Future.get(timeout)` ném `TimeoutException` hoặc một reactive operator ném timeout có thể chỉ chấm dứt **việc chờ của caller**. Kết nối HTTP, request streaming hoặc xử lý tại provider có thể vẫn tiếp diễn. Cần xác minh bằng integration test:
+A `Future.get(timeout)` throwing `TimeoutException` or a reactive operator timing out may terminate only **the caller's wait**. The HTTP connection, streaming request, or provider-side processing may continue. Verify via integration tests:
 
-- HTTP client có đóng/hủy request và giải phóng connection không?
-- Các chunk streaming đã nhận nhưng chưa hoàn tất có bị vô tình đưa qua parser không?
-- Sau hủy, có còn tool callback hoặc retry chạy ngầm không?
-- Nếu provider đã nhận request, có thể phát sinh token/chi phí dù client không nhận response không?
-- Một lời gọi tool có tác dụng phụ có bị gọi lặp sau timeout không?
+- Does the HTTP client close/abort the request and release the connection?
+- Are already-received incomplete streaming chunks prevented from entering the parser?
+- After cancellation, do any tool callbacks or background retries continue running?
+- If the provider already received the request, can tokens/costs still be incurred even if the client missed the response?
+- Can a side-effecting tool call execute twice after a timeout?
 
-Với tool có tác dụng phụ, cần token idempotency, quyền, giao dịch hoặc một quy trình xác nhận để tránh retry gây tác động gấp đôi. Trong evaluation nên ưu tiên **sandbox tool chỉ đọc hoặc dữ liệu giả**.
+For tools with side effects, use idempotency tokens, permissions, transactions, or confirmation workflows so retries do not double-apply actions. In evaluation, prefer **read-only or synthetic sandbox tools**.
 
-## 3. Retry phải tiêu thụ cả thời gian lẫn ngân sách
+## 3. Retries Consume Both Time and Budget
 
-Retry chỉ nên áp dụng cho **lỗi có thể phục hồi** và phải nằm trong giới hạn:
+Retries should apply only to **recoverable failures** and stay bounded:
 
-| Kết quả hoặc lỗi | Có nên retry không? | Giải thích |
+| Outcome or error | Should retry? | Explanation |
 |---|---|---|
-| PASS hoặc FAIL hợp lệ từ judge | Không | Đã có verdict; retry FAIL để tìm PASS gây thiên lệch |
-| JSON sai schema/INVALID | Tùy chính sách repair, có giới hạn | Không tự sửa thành PASS; lưu raw output |
-| HTTP 429 có `Retry-After` | Có thể, khi đủ deadline/budget | Tôn trọng chỉ dẫn provider |
-| HTTP 500/502/503/504 | Thường có thể retry giới hạn | Backoff và jitter, tránh retry storm |
-| Timeout mạng tạm thời | Có thể retry nếu an toàn | Không biết provider đã xử lý bao nhiêu |
-| HTTP 400/422 request sai | Thường không | Lặp request không giúp sửa schema |
-| HTTP 401/403 | Không retry mù quáng | Phải sửa credential hoặc quyền |
-| Request bị người dùng/hệ thống hủy | Không | Phải tuân lệnh hủy, không âm thầm chạy tiếp |
+| Valid PASS or FAIL from judge | No | Verdict exists; retrying FAIL to hunt for PASS causes bias |
+| Schema-invalid JSON / INVALID | Per repair policy, bounded | Never auto-convert to PASS; save raw output |
+| HTTP 429 with `Retry-After` | Possibly, if deadline/budget suffice | Honor provider guidance |
+| HTTP 500/502/503/504 | Typically bounded retry | Backoff and jitter to avoid retry storms |
+| Transient network timeout | Retryable if safe | Unknown how much the provider already processed |
+| HTTP 400/422 bad request | Usually no | Repeating the request will not fix the schema |
+| HTTP 401/403 | Do not retry blindly | Must fix credentials or permissions |
+| Request canceled by user/system | No | Must obey cancellation rather than continuing silently |
 
-**`maxAttempts=3` là tổng ba lượt gọi**, gồm lần đầu và tối đa hai lần thử lại. Cần xác minh retry của Spring AI/provider SDK có đang bật sẵn không: nếu cả adapter lẫn runner đều retry, số request thật có thể vượt giới hạn mà code ở một lớp tưởng đã đặt đúng.
+**`maxAttempts=3` means three total calls**, consisting of the initial attempt plus up to two retries. Check whether Spring AI/provider SDK retries are already enabled: if both the adapter and runner retry, actual requests can exceed the limit one layer thought it enforced.
 
-### 3.1. Exponential backoff và Retry-After
+### 3.1. Exponential backoff and Retry-After
 
-Một chính sách giả định có base delay 250 ms, hệ số nhân hai và cap 2 giây:
+A hypothetical policy with a 250 ms base delay, multiplier 2, and 2-second cap:
 
 ```text
 after attempt 1: 250 ms
@@ -131,40 +131,40 @@ after attempt 3: 1_000 ms
 after attempt 4+: cap at 2_000 ms
 ```
 
-Trong môi trường nhiều worker, thêm **jitter** để tránh tất cả retry cùng lúc. Khi provider trả `Retry-After`, giá trị thường là **số giây** hoặc **HTTP-date**; phải parse theo hợp đồng của provider và không gọi lại sớm hơn yêu cầu. Nếu `Retry-After` dài hơn phần thời gian còn lại của case/run, hãy **hoãn case theo scheduler** hoặc kết thúc trạng thái chưa có verdict, không bỏ qua header để retry ngay.
+In multi-worker environments, add **jitter** to prevent workers from retrying in lockstep. When a provider returns `Retry-After`, the value is usually **seconds** or an **HTTP-date**; parse per provider contract and do not call again earlier than requested. If `Retry-After` exceeds the case/run's remaining time, **defer the case via scheduler** or terminate with an unscored status rather than ignoring the header and retrying immediately.
 
-Ví dụ: case còn 4 giây nhưng provider yêu cầu chờ 15 giây. Retry trong 4 giây là không hợp lệ với chính sách chờ; báo `DEFERRED` nếu workflow có hàng đợi tiếp tục sau, hoặc `DEADLINE_EXCEEDED/ERROR` theo mô hình trạng thái đã chọn.
+Example: a case has 4 seconds left while the provider asks to wait 15 seconds. Retrying within 4 seconds violates the wait policy; report `DEFERRED` if the workflow supports a resume queue, or `DEADLINE_EXCEEDED/ERROR` per the chosen state model.
 
-### 3.2. Retry không miễn phí
+### 3.2. Retries are not free
 
-Một timeout sau khi provider đã nhận request **có thể** đã tiêu thụ input/output tokens. Khi retry, lời gọi thứ hai có thể tính phí lần nữa. Do đó:
+A timeout after the provider received the request **may** have already consumed input/output tokens. On retry, the second call can charge again. Therefore:
 
-- Dự trù ngân sách **trước mỗi attempt**, không chỉ trước ca.
-- Theo dõi `attempt_count`, `retry_wait_ms` và kết quả từng attempt.
-- Phân biệt chi phí **đã được provider xác nhận**, **ước tính** và **chưa biết**.
-- Không giả định timeout có `tokens=0`.
-- Giới hạn số model/tool/judge calls cho mỗi case và toàn run.
+- Check budget **before every attempt**, not just before the case.
+- Track `attempt_count`, `retry_wait_ms`, and per-attempt outcomes.
+- Distinguish **provider-confirmed**, **estimated**, and **unknown** costs.
+- Never assume a timeout has `tokens=0`.
+- Cap model/tool/judge calls per case and across the run.
 
-## 4. Ngân sách requests, tokens, chi phí và đồng thời
+## 4. Budgets for Requests, Tokens, Cost, and Concurrency
 
-Một evaluation thường dùng **hai loại mô hình**: model ứng dụng tạo answer và model giám khảo chấm answer. Nếu mỗi ca RAG còn gọi embedding hoặc reranker, cần tính thêm những phần đó.
+An evaluation typically uses **two kinds of models**: an application model generating answers and a judge model scoring them. If each RAG case also calls embeddings or a reranker, include those too.
 
-| Loại ngân sách | Đơn vị | Ví dụ phạm vi |
+| Budget type | Unit | Scope example |
 |---|---|---|
-| Request count | Số lượt gọi | 3 judge attempts/case, 1.000 requests/run |
-| Input tokens | Token | Prompt + context + tool transcript |
-| Output tokens | Token | Giới hạn output tokens của application/judge |
-| Estimated cost | USD hoặc đơn vị tiền do hệ thống thống nhất | Chi phí dự kiến theo bảng giá có version |
-| Inference concurrency | Số request song song | Tối đa 4 judge requests |
-| Rate limit | Requests/tokens theo cửa sổ thời gian | RPM/TPM do provider quy định |
-| Queue/storage | Số case, MB logs/artifacts | Không giữ vô hạn raw responses |
-| Time | Attempt, case, phase, run | Deadline và backoff |
+| Request count | Number of calls | 3 judge attempts/case, 1,000 requests/run |
+| Input tokens | Tokens | Prompt + context + tool transcript |
+| Output tokens | Tokens | Output token cap for application/judge |
+| Estimated cost | USD or system-standard currency | Projected cost per versioned pricing table |
+| Inference concurrency | Parallel requests | At most 4 concurrent judge requests |
+| Rate limit | Requests/tokens per time window | RPM/TPM specified by provider |
+| Queue/storage | Cases, MB of logs/artifacts | Avoid storing unbounded raw responses |
+| Time | Attempt, case, phase, run | Deadlines and backoff |
 
-**Ngân sách nội bộ không thay thế hạn mức provider.** Bộ đếm nội bộ giúp tránh vượt ngưỡng do tổ chức đặt ra, còn provider có thể áp dụng quota toàn tài khoản hoặc thay đổi giới hạn theo model. Khi nhiều instance cùng dùng một API key, limiter chỉ ở bộ nhớ từng process không đủ để đảm bảo tổng mức sử dụng.
+**Internal budgets do not replace provider quotas.** Internal counters keep you under organization limits, while providers may enforce account-wide quotas or per-model caps. When multiple instances share one API key, in-memory per-process limiters are insufficient to enforce total usage.
 
-### 4.1. Ước tính chi phí theo token
+### 4.1. Estimating cost from tokens
 
-Nếu giả sử một model có giá **đầu vào 0,50 USD/1 triệu token**, **đầu ra 2,00 USD/1 triệu token** (con số **hoàn toàn minh họa, không phải giá hiện hành của provider**), một lời gọi dùng 1.200 input tokens và 400 output tokens sẽ có:
+Suppose a model costs **\$0.50 per 1M input tokens** and **\$2.00 per 1M output tokens** (figures are **purely illustrative, not current provider pricing**); a call using 1,200 input tokens and 400 output tokens costs:
 
 ```text
 input_cost  = 1_200 × 0.50 / 1_000_000 = 0.0006 USD
@@ -172,31 +172,31 @@ output_cost =   400 × 2.00 / 1_000_000 = 0.0008 USD
 call_cost   = 0.0014 USD
 ```
 
-Một nghìn lời gọi tương tự có chi phí minh họa khoảng **1,40 USD**, **chưa tính** model giám khảo, embedding, retries, tool/API bên thứ ba hoặc chi phí hạ tầng. Nếu mỗi case phải chạy lại hai lần, số lượng request thực tăng tương ứng; việc gộp chi phí application và judge làm mất khả năng phân tích hiệu quả của từng phần.
+A thousand similar calls cost roughly **\$1.40** for illustration, **excluding** judge models, embeddings, retries, third-party tools/APIs, or infrastructure costs. If each case runs twice, real request counts scale accordingly; merging application and judge costs destroys visibility into each component's efficiency.
 
-Để tránh sai số cộng dồn, trong chương trình có thể lưu số tiền dưới dạng **đơn vị nhỏ nhất** (ví dụ micro-USD) bằng integer và làm tròn theo quy tắc nhất quán. Cần version hóa bảng giá và xử lý những trường hợp có cached tokens, reasoning tokens, batch discount hoặc cấu trúc tính phí đặc biệt theo provider. Đừng suy giá hiện tại từ một bài học.
+To avoid floating-point drift, programs can store money in **minor units** (e.g., micro-USD) as integers and round consistently. Version pricing tables and account for cached tokens, reasoning tokens, batch discounts, or provider-specific billing rules. Never infer current pricing from a lesson example.
 
-### 4.2. Đặt chỗ ngân sách trước, đối soát sau
+### 4.2. Reserving budget upfront, reconciling afterward
 
-Một cách bảo vệ là **reservation**:
+One safeguard is **reservation**:
 
-1. Trước request, ước tính mức tối đa được phép tiêu thụ, từ `inputTokens` dự kiến và giới hạn `maxOutputTokens`.
-2. Trên một budget ledger dùng chung, **đặt chỗ nguyên tử** phần token/chi phí đó.
-3. Chỉ gọi provider nếu reservation thành công.
-4. Khi provider trả usage thực, đối soát, ghi actual và có thể hoàn lại phần chưa dùng **nếu hệ thống có đủ dữ liệu đáng tin**.
-5. Khi timeout và usage không rõ, giữ trạng thái chưa đối soát thay vì khẳng định chưa phát sinh chi phí.
+1. Before a request, estimate the maximum allowed consumption from expected `inputTokens` and `maxOutputTokens`.
+2. On a shared budget ledger, **atomically reserve** those tokens/cost.
+3. Call the provider only if reservation succeeds.
+4. When the provider returns actual usage, reconcile, record actuals, and optionally refund unused headroom **if reliable data exists**.
+5. On timeouts with unknown usage, keep an unreconciled state rather than claiming zero cost occurred.
 
-Để dễ kiểm thử, ví dụ Java sau áp dụng chính sách **bảo thủ: đã đặt chỗ thì không hoàn lại**. Điều này có thể dừng batch sớm hơn cần thiết nhưng không tự vượt ngân sách dự kiến; mã production có thể xây lớp accounting chi tiết hơn cho các trạng thái confirmed/estimated/unknown.
+To keep tests straightforward, the Java example below uses a **conservative policy: reservations are non-refundable**. This may stop a batch slightly earlier than necessary, yet never exceeds the planned budget; production code can build finer-grained accounting for confirmed/estimated/unknown states.
 
-### 4.3. Khi nhiều worker cùng chia ngân sách
+### 4.3. When multiple workers share a budget
 
-Nếu runner phân tán ở nhiều máy, `synchronized` trong Java **chỉ bảo vệ trong cùng JVM**. Cần reservation bền vững với database transaction, atomic counter hoặc dịch vụ điều phối, kèm khóa idempotency theo `runId + caseId + attemptId`. Khi worker bị khởi động lại, cùng một attempt không được đặt chỗ hai lần hoặc tạo hai kết quả cuối.
+If the runner is distributed across machines, Java's `synchronized` **protects only a single JVM**. You need durable reservations via database transactions, atomic counters, or a coordinator service, paired with idempotency keys on `runId + caseId + attemptId`. When a worker restarts, the same attempt must not reserve twice or write two final results.
 
-## 5. Java: budget ledger và deadline guard có thể kiểm thử
+## 5. Java: Testable Budget Ledger and Deadline Guard
 
-Đoạn code sau minh họa **logic điều phối độc lập với SDK** để người học có thể kiểm tra deterministically mà không cần API key hay sleep thật. Khi triển khai thật, một adapter `JudgeClient` sẽ gọi Spring AI `ChatClient`, còn timeout request cần được cấu hình trên HTTP transport/provider SDK tương ứng.
+The code below illustrates **SDK-independent orchestration logic** so learners can test deterministically without API keys or real sleeps. In real deployment, a `JudgeClient` adapter calls Spring AI `ChatClient`, while request timeouts must be configured on the corresponding HTTP transport/provider SDK.
 
-### 5.1. Hợp đồng dữ liệu và bộ đếm ngân sách
+### 5.1. Data contracts and budget counter
 
 ```java
 import java.time.Duration;
@@ -213,7 +213,7 @@ enum RunStatus {
 record Quote(long reservedTokens, long reservedMicroUsd) {
     Quote {
         if (reservedTokens < 0 || reservedMicroUsd < 0) {
-            throw new IllegalArgumentException("Reservation âm");
+            throw new IllegalArgumentException("Negative reservation");
         }
     }
 }
@@ -226,13 +226,13 @@ final class BudgetLedger {
 
     BudgetLedger(long maxTokens, long maxMicroUsd) {
         if (maxTokens < 0 || maxMicroUsd < 0) {
-            throw new IllegalArgumentException("Budget âm");
+            throw new IllegalArgumentException("Negative budget");
         }
         this.maxTokens = maxTokens;
         this.maxMicroUsd = maxMicroUsd;
     }
 
-    // Đồng bộ chỉ trong một JVM; hệ thống đa worker cần ledger chia sẻ.
+    // Synchronized within one JVM only; multi-worker systems need a shared ledger.
     synchronized boolean tryReserve(Quote quote) {
         if (quote.reservedTokens() > maxTokens - usedTokens
                 || quote.reservedMicroUsd() > maxMicroUsd - usedMicroUsd) {
@@ -264,7 +264,7 @@ record GuardPolicy(
                 || attemptTimeout.isZero() || attemptTimeout.isNegative()
                 || retryBackoff == null || retryBackoff.isNegative()
                 || maxAttempts < 1) {
-            throw new IllegalArgumentException("Guard policy không hợp lệ");
+            throw new IllegalArgumentException("Invalid guard policy");
         }
     }
 }
@@ -300,11 +300,11 @@ final class TransientJudgeFailure extends RuntimeException {
 record RunResult(String caseId, RunStatus status, int attempts) {}
 ```
 
-Các phép kiểm tra `isZero()` và `isNegative()` tương thích Java 17; record `GuardPolicy` yêu cầu deadline/timeout dương, retry backoff không âm và tối thiểu một attempt.
+The `isZero()` and `isNegative()` checks are Java 17 compatible; `GuardPolicy` requires positive deadline/timeout, non-negative retry backoff, and at least one attempt.
 
-Ở đây `Quote` không phải hóa đơn đã thu: nó là **hạn mức được giữ lại** trước attempt. Nhiều ca có thể dùng chung một `BudgetLedger`; nếu ledger không đủ, không được gửi request. Các giá trị thời gian trong `GuardPolicy` dùng để giới hạn case **tương đối**, không phải một lịch hẹn UTC.
+Here `Quote` is not a billed invoice: it is the **quota held upfront** before an attempt. Multiple cases can share one `BudgetLedger`; if the ledger lacks capacity, no request may be sent. Time values in `GuardPolicy` bound a case **relatively**, not as a UTC schedule.
 
-### 5.2. Runner áp dụng deadline và reservation trước mỗi attempt
+### 5.2. Runner enforcing deadline and reservation before each attempt
 
 ```java
 import java.time.Duration;
@@ -349,7 +349,7 @@ final class GuardedJudgeRunner {
             try {
                 Verdict verdict = client.judge(caseId, requestTimeout);
 
-                // Không coi là đúng hạn nếu response trở về quá muộn.
+                // Do not consider on-time if response returns too late.
                 if (remaining(startedAt).isZero()
                         || remaining(startedAt).isNegative()) {
                     return new RunResult(
@@ -381,7 +381,7 @@ final class GuardedJudgeRunner {
                     delay = max(delay, error.retryAfter());
                 }
 
-                // Sau khi chờ phải còn thời gian cho attempt tiếp theo.
+                // After waiting, time must still remain for the next attempt.
                 if (delay.compareTo(remaining(startedAt)) >= 0) {
                     return new RunResult(
                             caseId, RunStatus.DEADLINE_EXCEEDED, attempts);
@@ -389,7 +389,7 @@ final class GuardedJudgeRunner {
                 waiter.pause(delay);
             }
         }
-        throw new IllegalStateException("Không còn attempt");
+        throw new IllegalStateException("No attempts remaining");
     }
 
     private Duration remaining(long startedAt) {
@@ -408,11 +408,11 @@ final class GuardedJudgeRunner {
 }
 ```
 
-**Giới hạn minh họa:** Code dùng các khoảng thời gian ngắn vừa phạm vi `Duration.toNanos()` và một ticker đơn điệu trong cùng process. Nó **không tự hủy request** nếu HTTP client bỏ qua `requestTimeout`, cũng chưa có overall deadline của batch, jitter, durable reservation hay replay sau crash. Trong production phải thêm HTTP transport timeout/cancellation, scheduler, trạng thái ERROR có mã nguyên nhân và budget ledger bền vững. Nếu một exception không thuộc `TransientJudgeFailure` xảy ra, ví dụ lỗi lập trình hoặc lỗi quyền, ứng dụng cần phân loại thành ERROR ở biên runner cao hơn; không tự chuyển mọi exception thành lỗi tạm thời.
+**Scope of the illustration:** The code uses short durations fitting within `Duration.toNanos()` and a single-process monotonic ticker. It **does not cancel requests automatically** if an HTTP client ignores `requestTimeout`, nor does it include a batch overall deadline, jitter, durable reservations, or crash replay. In production, add HTTP transport timeouts/cancellation, schedulers, ERROR statuses with reason codes, and a durable budget ledger. If an exception outside `TransientJudgeFailure` occurs—such as a programming bug or permission failure—a higher runner boundary should classify it as ERROR rather than turning every exception into a transient error.
 
-**Hai điểm cần kiểm tra kỹ:** Ledger đặt chỗ trước attempt và không hoàn lại nếu attempt lỗi; vì vậy nó giữ **giới hạn bảo thủ**, không phải hóa đơn thực. Nếu `Retry-After` vượt thời gian còn lại, runner dừng thay vì retry sớm, kể cả ngân sách token vẫn còn.
+**Two points to verify closely:** The ledger reserves before an attempt and does not refund on failure, enforcing a **conservative cap** rather than real billing. If `Retry-After` exceeds remaining time, the runner stops instead of retrying early, even if token budget remains.
 
-### 5.3. Test với fake clock, không sleep thật
+### 5.3. Testing with a fake clock without real sleeps
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -517,7 +517,7 @@ class GuardedJudgeRunnerTest {
 
         assertEquals(RunStatus.DEADLINE_EXCEEDED, result.status());
         assertEquals(1, calls.get());
-        assertEquals(0, time.nanoTime()); // Không chờ khi vô ích.
+        assertEquals(0, time.nanoTime()); // Do not wait when futile.
     }
 
     @Test
@@ -557,18 +557,18 @@ class GuardedJudgeRunnerTest {
 }
 ```
 
-Các test xác minh **logic quyết định trong runner** bằng fake judge và clock; chúng không gọi model thật. Mọi assertion về token ở đây là **reservation**, không phải usage đo từ provider. Trong test thực tế phải kiểm tra thêm HTTP timeout/cancellation, nguồn đồng hồ hệ thống và request count tại fake server để phát hiện retry đã được SDK tự thực hiện.
+These tests verify **decision logic inside the runner** using a fake judge and fake clock; they do not call a real model. All token assertions here check **reservations**, not provider-measured usage. Real tests must also verify HTTP timeouts/cancellations, system clocks, and request counts at a fake server to spot retries performed automatically by the SDK.
 
-## 6. Thiết lập ngân sách ở cấp run và tách application với judge
+## 6. Setting Run-Level Budgets and Separating Application from Judge
 
-Đối với một dataset 500 case, nên thiết lập **hai tầng ngân sách**:
+For a 500-case dataset, establish **two budget tiers**:
 
-| Tầng | Ví dụ chính sách |
+| Tier | Policy example |
 |---|---|
-| **Case budget** | Tối đa 2 application model calls, 2 tool calls, 2 judge attempts; deadline 30 giây |
-| **Run budget** | Tổng 500 case, 10.000.000 reserved tokens, giới hạn estimated spend và một deadline batch |
+| **Case budget** | At most 2 application model calls, 2 tool calls, 2 judge attempts; 30-second deadline |
+| **Run budget** | Total 500 cases, 10,000,000 reserved tokens, estimated spend cap, and one batch deadline |
 
-Ngoài tổng ngân sách, nên có **ngân sách riêng theo thành phần**. Ví dụ khi judge xảy ra lỗi schema và retry nhiều lần, nó không nên dùng hết phần chi phí đã dành cho application model; khi application model bị rate limit, runner cũng không cần tiếp tục gọi judge cho một answer chưa hoàn thành.
+Besides a total budget, maintain **per-component budgets**. For example, if the judge hits schema errors and retries repeatedly, it must not exhaust the spend reserved for the application model; if the application model is rate-limited, the runner should not keep calling the judge on an incomplete answer.
 
 ```mermaid
 flowchart TD
@@ -584,34 +584,34 @@ flowchart TD
     M --> O["Metrics + trace + cost ledger"]
 ```
 
-### 6.1. Đối soát ngân sách khi thông tin usage đến muộn
+### 6.1. Reconciling budget when usage arrives late
 
-Một timeout không chứng minh provider chưa tính phí. Một cách thiết kế an toàn:
+A timeout does not prove the provider did not charge. A safe design:
 
-- Ghi reservation trước request bằng `runId + caseId + attemptId + component`.
-- Ghi `providerRequestId` khi có, thời điểm gửi và trạng thái `SENT`.
-- Khi response đến, ghi usage confirmed và tính lại balance bằng một ledger có audit.
-- Khi request bị hủy hoặc response không đến, ghi `USAGE_UNKNOWN` và giữ estimate; không ghi 0 nếu không có căn cứ.
-- Dùng idempotency key hoặc một cơ chế dedup được provider hỗ trợ nếu phù hợp; không giả định tất cả provider đều hỗ trợ idempotency.
-- Khi hết budget, **không phát thêm request mới**; giữ artifact của các case đã hoàn tất và đánh dấu các case còn lại là `BUDGET_EXCEEDED` hoặc `SKIPPED_BUDGET` theo thiết kế.
+- Record reservations before requests with `runId + caseId + attemptId + component`.
+- Record `providerRequestId` when available, send timestamp, and `SENT` status.
+- When the response arrives, record confirmed usage and recalculate balance in an auditable ledger.
+- When a request is canceled or no response arrives, record `USAGE_UNKNOWN` and keep the estimate; never record 0 without evidence.
+- Use idempotency keys or provider-supported dedup mechanisms where appropriate; never assume every provider supports idempotency.
+- Once the budget is exhausted, **send no new requests**; keep artifacts from completed cases and mark remaining cases `BUDGET_EXCEEDED` or `SKIPPED_BUDGET` per design.
 
-Nếu cần giới hạn chi tiêu **tuyệt đối** ở cấp tài khoản, thiết lập thêm spending cap/quota ở provider. Dù vậy, giá và usage được báo có thể đến muộn; kiểm soát chi phí phần mềm thường là **best effort** dựa trên reservation, không phải bảo đảm hóa đơn chính xác từng micro-USD.
+If you need an **absolute** account-level spending cap, also configure spending caps/quotas on the provider side. Even then, reported pricing and usage may lag; software cost control is usually **best effort** via reservations rather than a micro-USD billing guarantee.
 
-## 7. Khả năng tái chạy gồm ba mức khác nhau
+## 7. Reproducibility Encompasses Three Distinct Levels
 
-Trong hệ thống LLM, “reproducible” cần được định nghĩa rõ mức độ:
+In LLM systems, "reproducible" must specify its level:
 
-| Mức | Cách thực hiện | Điều có thể khẳng định |
+| Level | How it is achieved | What can be claimed |
 |---|---|---|
-| **Deterministic replay** | Phát lại cùng fixtures, HTTP stubs, scripted model, fake clock | Logic ứng dụng được tái hiện gần như chính xác |
-| **Controlled live rerun** | Pin dataset, corpus, prompt, model/embedding version nếu có, sampling và công cụ sandbox | So sánh với mức nhiễu đã biết, có đủ provenance |
-| **Production-like rerun** | Gọi cloud provider và môi trường tương đương production | Quan sát hành vi thực tế, **không bảo đảm** output/latency giống hệt |
+| **Deterministic replay** | Replay identical fixtures, HTTP stubs, scripted models, fake clocks | Application logic reproduces nearly identically |
+| **Controlled live rerun** | Pin dataset, corpus, prompt, model/embedding versions if available, sampling, and sandbox tools | Comparable within known noise, with full provenance |
+| **Production-like rerun** | Call cloud providers and production-equivalent environments | Observes real behavior, **no guarantee** of identical output/latency |
 
-Với model cloud, ngay cả khi `temperature=0` và truyền `seed` (nếu được hỗ trợ), kết quả vẫn có thể khác do backend, model alias, tokenizer, sampling, concurrency hoặc dữ liệu retrieval. Một sự khác biệt giữa hai lần rerun **không nhất thiết** là bug lập trình.
+With cloud models, even with `temperature=0` and `seed` passed (if supported), outputs can still differ due to backends, model aliases, tokenizers, sampling, concurrency, or retrieved data. A difference between two reruns is **not necessarily** a code bug.
 
-### 7.1. Những gì phải ghi vào run manifest
+### 7.1. What must go into the run manifest
 
-Một manifest có phiên bản nên bao gồm:
+A versioned manifest should include:
 
 ```json
 {
@@ -659,33 +659,33 @@ Một manifest có phiên bản nên bao gồm:
 }
 ```
 
-Các con số và tên version trong JSON chỉ là **ví dụ cấu trúc**, không phải thông số khuyên dùng. Khi provider không công bố model revision bất biến, đặt `modelRevision=null` và ghi lại tên alias, thời điểm chạy cùng các system fingerprints nếu provider cung cấp; không tự sáng tạo “revision chính xác”. Với dataset, lưu checksum của nội dung đã chuẩn hóa, không chỉ một chuỗi tên version do người dùng tự nhập.
+Numbers and version names in the JSON are **structural examples**, not recommended settings. When a provider does not expose an immutable model revision, set `modelRevision=null` and record the alias, run timestamp, and any system fingerprints provided by the vendor; never invent an "exact revision." For datasets, store a checksum of normalized content rather than relying only on a human-entered version string.
 
-### 7.2. Snapshot nào cần giữ?
+### 7.2. Which snapshots must be retained?
 
-| Artifact | Vì sao cần |
+| Artifact | Why it is needed |
 |---|---|
-| Dataset case IDs, câu hỏi, nhãn, reference facts | Biết đang thử cùng tập câu hỏi nào |
-| Corpus chunks, metadata hiệu lực, document IDs | Phân biệt lỗi retrieval với lỗi generation |
-| Prompt template, options và hash | Biết prompt đã gửi vào model |
-| Model/provider ID và revision khi có | Tìm thay đổi model |
-| Embedding model/index/filter/reranker | Tái hiện thứ tự retrieval |
-| Tool descriptions/schema và sandbox responses | Tái hiện quyết định và kết quả tool |
-| Judge rubric/prompt và output schema | Tránh so hai phiên bản chấm khác nhau |
-| Retry policy, timeouts, budget, concurrency | Diễn giải latency, lỗi và chi phí |
-| Raw/normalized outcomes, trace IDs, token usage | Điều tra từng case và sửa lỗi |
+| Dataset case IDs, questions, labels, reference facts | Know the exact question set tested |
+| Corpus chunks, validity metadata, document IDs | Separate retrieval errors from generation errors |
+| Prompt template, options, and hash | Know the prompt sent to the model |
+| Model/provider ID and revision when available | Spot model changes |
+| Embedding model/index/filter/reranker | Reproduce retrieval ordering |
+| Tool descriptions/schema and sandbox responses | Reproduce tool decisions and outputs |
+| Judge rubric/prompt and output schema | Avoid comparing two different scoring versions |
+| Retry policy, timeouts, budget, concurrency | Interpret latency, errors, and cost |
+| Raw/normalized outcomes, trace IDs, token usage | Investigate individual cases and fix bugs |
 
-Không lưu API key, credential hoặc dữ liệu cá nhân nguyên văn trong manifest. Với prompt/answer hoặc tài liệu có thông tin nhạy cảm, cần redaction, quyền truy cập, retention và cơ chế liên kết hash/ciphertext theo chính sách dữ liệu. Một checksum có thể chứng minh artifact không thay đổi, nhưng **không thay thế nội dung artifact** khi cần replay.
+Never store API keys, credentials, or raw personal data in manifests. For prompts/answers or documents with sensitive content, apply redaction, access control, retention policies, and hash/ciphertext linking per data policy. A checksum proves an artifact did not change, yet **does not replace the artifact content** when replay is needed.
 
-## 8. Rerun, replay, resume: ba thao tác không giống nhau
+## 8. Rerun, Replay, Resume: Three Different Operations
 
-- **Rerun:** Chạy lại toàn bộ case bằng model/pipeline trong một cấu hình đã xác định. Trên cloud, có thể khác kết quả do nhiễu.
-- **Replay:** Phát lại những request/response hoặc fixtures đã ghi để tái hiện logic xử lý mà không gọi provider thật. Replay giúp debug nhưng không đánh giá model hiện tại.
-- **Resume:** Tiếp tục một run đang dở, chỉ xử lý các case chưa có kết quả cuối, giữ nguyên bản cấu hình mà run đó đã “đóng băng”.
+- **Rerun:** Re-execute all cases with a model/pipeline under a defined configuration. On cloud providers, outputs may differ due to variance.
+- **Replay:** Replay recorded requests/responses or fixtures to reproduce processing logic without calling real providers. Replay aids debugging but does not evaluate the live model.
+- **Resume:** Continue an interrupted run, processing only cases without final results while keeping the exact configuration "frozen" by that run.
 
-### 8.1. Khóa nhận dạng một ca và một attempt
+### 8.1. Keys identifying a case and an attempt
 
-Ví dụ đặt các khóa:
+Example key design:
 
 ```text
 run_id
@@ -698,21 +698,21 @@ unique_attempt_key = (run_id, case_id, stage, attempt_no, variant)
 unique_final_result_key = (run_id, case_id, rubric_id, variant)
 ```
 
-Nếu một worker chết sau khi đã gọi model nhưng trước khi lưu verdict, worker khác có thể nhận lại case đó. Nếu không dùng khóa idempotency, kết quả có thể bị ghi đôi, budget bị trừ hai lần, hoặc hai câu trả lời khác nhau vô tình được gộp vào một case. Cần kiểm soát bằng **atomic claim/lease và unique constraint** ở result store.
+If a worker dies after calling the model but before saving the verdict, another worker may pick up that case. Without idempotency keys, results could be written twice, budgets deducted twice, or two different answers merged into one case. Guard with **atomic claim/lease and unique constraints** in the result store.
 
-### 8.2. Mẫu trạng thái khi chạy batch
+### 8.2. State model during batch execution
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> RUNNING: Worker nhận case
-    RUNNING --> COMPLETED: PASS/FAIL/INVALID hợp lệ theo hợp đồng run
-    RUNNING --> RETRY_SCHEDULED: Lỗi tạm thời còn ngân sách
-    RETRY_SCHEDULED --> RUNNING: Đến lịch và chưa hết deadline
-    RUNNING --> ERROR: Lỗi không phục hồi
-    RUNNING --> DEADLINE_EXCEEDED: Hết thời gian
-    RUNNING --> BUDGET_EXCEEDED: Hết quota đặt chỗ
-    RUNNING --> CANCELLED: Người dùng/hệ thống hủy
+    PENDING --> RUNNING: Worker claims case
+    RUNNING --> COMPLETED: Valid PASS/FAIL/INVALID per run contract
+    RUNNING --> RETRY_SCHEDULED: Transient failure with budget left
+    RETRY_SCHEDULED --> RUNNING: Scheduled time reached before deadline
+    RUNNING --> ERROR: Unrecoverable failure
+    RUNNING --> DEADLINE_EXCEEDED: Out of time
+    RUNNING --> BUDGET_EXCEEDED: Out of reservation quota
+    RUNNING --> CANCELLED: Canceled by user/system
     ERROR --> [*]
     COMPLETED --> [*]
     DEADLINE_EXCEEDED --> [*]
@@ -720,13 +720,13 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Một case có output JSON sai hợp đồng có thể được ghi `INVALID` làm final outcome (nếu chính sách không retry format) hoặc thử lại có giới hạn. Khi ghi số liệu, phân biệt **PASS/FAIL của chất lượng**, **INVALID của evaluator**, **ERROR vận hành**, **SKIPPED**, **DEADLINE_EXCEEDED** và **BUDGET_EXCEEDED**.
+A case with contract-violating JSON output can be recorded as `INVALID` as its final outcome (if policy disallows format retries) or retried up to a limit. When reporting metrics, distinguish **quality PASS/FAIL**, **evaluator INVALID**, **operational ERROR**, **SKIPPED**, **DEADLINE_EXCEEDED**, and **BUDGET_EXCEEDED**.
 
-Nếu resume sau nhiều giờ mà đã đổi model, prompt, index hoặc rubric, không nên âm thầm tiếp tục trong **runId cũ**. Hãy đóng run cũ theo trạng thái thiếu dữ liệu và tạo một run mới có manifest mới, hoặc chỉ resume khi chứng minh được các artifact không đổi.
+If resuming hours later after changing the model, prompt, index, or rubric, do not silently continue under the **old `runId`**. Close the old run as incomplete and start a new run with a new manifest, or resume only when you can prove the artifacts did not change.
 
-### 8.3. Cache không phải bằng chứng tái chạy model thật
+### 8.3. Caching is not proof of real-model rerun
 
-Sử dụng cache của `question → answer` có thể làm test ổn định, nhưng nếu thay model/prompt/index mà cache key không đổi, kết quả vẫn là của phiên bản trước. Khóa cache nên bao gồm những cấu hình tác động trực tiếp đến output, như:
+Caching `question → answer` can make tests stable, yet if the model/prompt/index changes without changing the cache key, results still come from the prior version. Cache keys should include configurations that directly affect output, such as:
 
 ```text
 cache_key = hash(
@@ -740,59 +740,59 @@ cache_key = hash(
 )
 ```
 
-Khi đang đo latency và cost **thực của model**, không được lấy kết quả cache rồi đưa vào phân bố request latency thực nếu chưa ghi rõ cache hit/miss. Replay và cache nên dùng để tìm bug, không dùng giả làm một lần đánh giá live.
+When measuring **real model latency and cost**, never feed cached results into real request latency distributions without marking cache hit/miss explicitly. Replay and caches are for debugging, not masquerading as live evaluations.
 
-## 9. RAG và tool calling: ví dụ lưu đủ dữ kiện để tìm regression
+## 9. RAG and Tool Calling: Examples Storing Enough Evidence to Find Regressions
 
-Giả sử policy hiện hành **giả định** là “đổi hàng trong 14 ngày”, policy cũ là “30 ngày”, và đơn hàng sandbox `DH-001` đang giao.
+Suppose the **hypothetical** current policy is "exchange within 14 days," the old policy is "30 days," and sandbox order `DH-001` is in transit.
 
-### 9.1. Một case RAG
+### 9.1. A RAG case
 
 ```json
 {
   "caseId": "rag-001",
-  "question": "Thời hạn đổi hàng hiện hành là bao lâu?",
-  "verifiedFacts": ["Chính sách hiện hành là 14 ngày"],
+  "question": "How long is the current exchange period?",
+  "verifiedFacts": ["Current policy is 14 days"],
   "expectedSourceIds": ["policy-v2"],
   "answerable": true,
   "tags": ["rag", "fact-checking", "groundedness"]
 }
 ```
 
-Khi rerun, cần ghi ít nhất `retrievedSourceIds`, `contextDocumentHashes`, answer, prompt version, embedding/index version và trạng thái evaluator. Nếu model trả “30 ngày”:
+On rerun, record at least `retrievedSourceIds`, `contextDocumentHashes`, answer, prompt version, embedding/index version, and evaluator status. If the model answers "30 days":
 
-1. Retrieval có trả `policy-v1` hết hiệu lực không?
-2. Filter metadata `active=true` và phiên bản index có đúng không?
-3. Nếu retrieval đúng, prompt đã đưa nguồn “14 ngày” vào model chưa?
-4. Nếu context đúng, model có bỏ qua nguồn hoặc tự tạo dữ kiện?
-5. Nếu model trả đúng nhưng judge đánh FAIL, rubric/judge có thay đổi?
+1. Did retrieval return expired `policy-v1`?
+2. Are the `active=true` metadata filter and index version right?
+3. If retrieval was right, did the prompt actually pass the "14 days" source to the model?
+4. If context was right, did the model ignore the source or invent facts?
+5. If the model answered right yet the judge scored FAIL, did the rubric/judge change?
 
-Những câu hỏi này chỉ trả lời được khi run manifest và traces đủ dữ liệu.
+These questions can only be answered when the run manifest and traces carry sufficient data.
 
-### 9.2. Một case tool calling
+### 9.2. A tool-calling case
 
 ```json
 {
   "caseId": "tool-001",
-  "question": "Kiểm tra trạng thái đơn DH-001",
+  "question": "Check status of order DH-001",
   "expectedTool": {
     "name": "getOrderStatus",
     "arguments": {"orderId": "DH-001"}
   },
-  "sandboxResponse": "Đang giao",
+  "sandboxResponse": "In transit",
   "tags": ["tool", "argument-mapping"]
 }
 ```
 
-Nếu answer cuối là “Đang giao” nhưng trace cho thấy model đã gọi `getOrderStatus("DH-002")`, câu trả lời tình cờ đúng vẫn không làm cho workflow đạt. Có thể kiểm tra **tool name, arguments, count và quyền** bằng quy tắc xác định; dùng rubric ngữ nghĩa cho chất lượng câu trả lời cuối. Khi retry sau timeout, không thực thi lại tool ghi dữ liệu nếu không có bảo đảm idempotency và sandbox.
+If the final answer says "In transit" while the trace shows the model called `getOrderStatus("DH-002")`, a coincidentally right answer still fails the workflow. Check **tool name, arguments, call count, and permissions** with deterministic rules; use semantic rubrics for final answer quality. When retrying after timeouts, never re-execute write tools without idempotency guarantees and sandboxing.
 
-### 9.3. Thí nghiệm chất lượng có biến động
+### 9.3. Stochastic quality experiments
 
-Đặt cùng dataset, model version, prompt/rubric và corpus khi muốn so sánh một biến duy nhất. Nếu thay cả model và retriever, kết luận chỉ nên là sự khác biệt của **toàn pipeline**. Khi dùng LLM judge, chạy thêm golden cases để kiểm tra false pass/false fail; một verdict đúng schema chưa chắc đúng chuyên môn.
+Hold dataset, model version, prompt/rubric, and corpus constant when comparing a single variable. If both model and retriever changed, conclusions apply only to the **entire pipeline**. When using an LLM judge, also run golden cases to measure false pass/false fail rates; a schema-valid verdict is not automatically domain-accurate.
 
-## 10. Quan sát chi phí và độ trễ để phát hiện nguyên nhân suy giảm
+## 10. Observing Cost and Latency to Detect Degradation Causes
 
-Một lần evaluation nên liên kết **caseId** với các spans, events và resource budgets:
+An evaluation run should link **`caseId`** to spans, events, and resource budgets:
 
 ```mermaid
 sequenceDiagram
@@ -823,22 +823,22 @@ sequenceDiagram
     R->>R: Persist result and trace
 ```
 
-### 10.1. Những trường telemetry cần giữ
+### 10.1. Telemetry fields to retain
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `runId`, `caseId`, `variant`, `attemptId` | Phân biệt rerun, retry và A/B |
-| `applicationTraceId`, `judgeTraceId` | Truy về model, retrieval, tool và judge |
-| `datasetVersion`, `promptVersion`, `modelRevision`, `indexVersion` | Giải thích điểm đổi qua các lần chạy |
-| `attemptTimeoutMs`, `remainingDeadlineMs` | Kiểm tra request có vượt thời hạn không |
-| `retryAfterMs`, `backoffMs`, `queueWaitMs` | Tìm phần latency do chờ |
-| `reservedTokens`, `actualTokens`, `usageKnown` | Phân biệt reservation và usage thật |
-| `reservedCost`, `estimatedCost`, `confirmedCost` | Đối chiếu kế hoạch và chi phí |
-| `errorKind`, `httpStatus`, `finalStatus` | Tách lỗi provider với lỗi chất lượng |
-| `retrievedSourceIds`, `toolName`, `toolArguments` đã che dữ liệu | Tìm nguồn hoặc công cụ gây regression |
-| `retrievalLatencyMs`, `modelLatencyMs`, `judgeLatencyMs` | Phân tích bottleneck |
+| `runId`, `caseId`, `variant`, `attemptId` | Distinguish reruns, retries, and A/B variants |
+| `applicationTraceId`, `judgeTraceId` | Trace back to model, retrieval, tools, and judge |
+| `datasetVersion`, `promptVersion`, `modelRevision`, `indexVersion` | Explain score shifts across runs |
+| `attemptTimeoutMs`, `remainingDeadlineMs` | Check whether requests exceeded deadlines |
+| `retryAfterMs`, `backoffMs`, `queueWaitMs` | Isolate latency caused by waiting |
+| `reservedTokens`, `actualTokens`, `usageKnown` | Separate reservations from actual usage |
+| `reservedCost`, `estimatedCost`, `confirmedCost` | Reconcile planned vs. actual spend |
+| `errorKind`, `httpStatus`, `finalStatus` | Separate provider failures from quality failures |
+| `retrievedSourceIds`, `toolName`, redacted `toolArguments` | Spot sources or tools causing regressions |
+| `retrievalLatencyMs`, `modelLatencyMs`, `judgeLatencyMs` | Analyze bottlenecks |
 
-Các tên metric ví dụ dưới đây là **gợi ý cho ứng dụng**, không phải cam kết tên mặc định Spring AI:
+The example metric names below are **application suggestions**, not guarantees of Spring AI default names:
 
 ```text
 ai.eval.cases.total{status="PASS"}
@@ -853,26 +853,26 @@ ai.eval.queue.wait.duration
 ai.eval.retry.delay.duration
 ```
 
-Trong Micrometer/Prometheus, nên dùng nhãn ít cardinality như `component`, `status`, `rubricVersion` (nếu ít giá trị). Không đặt nguyên prompt, email, mã người dùng, `caseId` hay `traceId` làm metric label. Những dữ liệu chi tiết thuộc trace/log/result store có kiểm soát quyền truy cập, redaction và retention.
+In Micrometer/Prometheus, use low-cardinality labels like `component`, `status`, and `rubricVersion` (if low-cardinality). Never put raw prompts, emails, user IDs, `caseId`, or `traceId` into metric labels. Detailed data belongs in traces/logs/result stores with access controls, redaction, and retention.
 
-### 10.2. Đừng trộn p95 latency với thời gian chờ retry
+### 10.2. Do not mix p95 latency with retry wait time
 
-Cần xác định rõ đang đo:
+Specify clearly what is being measured:
 
-- **Model request latency:** khoảng thời gian một request thật đến provider.
-- **Retrieval latency:** thời gian truy vấn vector store/reranker.
-- **Queue wait:** thời gian case chưa được nhận để chạy.
-- **Backoff wait:** thời gian cố ý chờ khi retry.
-- **Case end-to-end latency:** từ khi case bắt đầu đến khi có trạng thái cuối (có thể gồm các lượt judge).
-- **Run completion time:** tổng thời gian để batch đạt final statuses.
+- **Model request latency:** duration of a single real request to the provider.
+- **Retrieval latency:** duration of querying the vector store/reranker.
+- **Queue wait:** time a case waited before being picked up.
+- **Backoff wait:** intentional delay during retries.
+- **Case end-to-end latency:** from case start to final status (including judge turns if applicable).
+- **Run completion time:** total time for the batch to reach final statuses.
 
-Một model có per-request p95 thấp nhưng hệ thống lại có case end-to-end p95 cao do queue hoặc 429. Nếu chỉ nhìn một metric “latency”, rất dễ tối ưu sai thành phần.
+A model can have low per-request p95 while the system has high case end-to-end p95 due to queuing or 429s. Looking at a single "latency" metric makes it easy to optimize the wrong component.
 
-## 11. Cách tính coverage và release gate khi có giới hạn
+## 11. Calculating Coverage and Release Gates Under Limits
 
-Giả sử một tập **120 case** có kết quả cuối (số liệu giả định):
+Suppose a **120-case** suite finishes with these final statuses (hypothetical figures):
 
-| Trạng thái | Số case |
+| Status | Cases |
 |---|---:|
 | PASS | 80 |
 | FAIL | 15 |
@@ -880,27 +880,27 @@ Giả sử một tập **120 case** có kết quả cuối (số liệu giả đ
 | ERROR | 10 |
 | DEADLINE_EXCEEDED | 6 |
 | BUDGET_EXCEEDED | 4 |
-| **Tổng** | **120** |
+| **Total** | **120** |
 
-Ta có:
+Then:
 
-- Số case có verdict hợp lệ: `80 + 15 = 95`.
-- **Valid coverage:** `95 / 120 ≈ 79,17%`.
-- **Pass rate trên các verdict hợp lệ:** `80 / 95 ≈ 84,21%`.
-- **PASS trên toàn dataset:** `80 / 120 ≈ 66,67%`.
-- **Case không được chấm hợp lệ:** `25 / 120 ≈ 20,83%`, gồm INVALID/ERROR/quá hạn/hết budget.
+- Cases with valid verdicts: `80 + 15 = 95`.
+- **Valid coverage:** `95 / 120 ≈ 79.17%`.
+- **Pass rate on valid verdicts:** `80 / 95 ≈ 84.21%`.
+- **PASS across full dataset:** `80 / 120 ≈ 66.67%`.
+- **Cases not validly scored:** `25 / 120 ≈ 20.83%`, covering INVALID/ERROR/deadline/budget.
 
-Không được nói đơn giản “chất lượng đạt 84,21% trên cả dataset” trong khi gần một phần năm case chưa được chấm hợp lệ. Các case tốn nhiều token, dài hoặc cần tool có thể bị quota/deadline loại nhiều hơn, tạo ra **selection bias** nếu chỉ xét những case hoàn thành.
+Never simply state "quality reached 84.21% across the dataset" when nearly a fifth of cases lacked valid verdicts. Token-heavy, long, or tool-requiring cases may be dropped by quotas/deadlines more often, creating **selection bias** if you examine only completed cases.
 
-### 11.1. Công thức gate có điều kiện đủ dữ liệu
+### 11.1. Gate formula requiring sufficient data
 
 ```text
 total = pass + fail + invalid + error + deadline + budget + skipped
 valid = pass + fail
 
-valid_coverage = valid / total                # khi total > 0
-pass_rate_valid = pass / valid                 # khi valid > 0
-unscored_rate = (total - valid) / total        # khi total > 0
+valid_coverage = valid / total                # when total > 0
+pass_rate_valid = pass / valid                 # when valid > 0
+unscored_rate = (total - valid) / total        # when total > 0
 
 release_allowed =
     total > 0
@@ -912,128 +912,128 @@ release_allowed =
     AND estimated_cost <= approved_budget
 ```
 
-Đây là **khung chính sách**, không phải ngưỡng chung cho mọi dự án. Khi `valid=0` thì `pass_rate_valid` **không xác định**, tuyệt đối không mặc định 100%. Với ngân sách không đủ, một tổ chức có thể chọn **không ra quyết định** và lên lịch hoàn thành nốt dataset thay vì đánh dấu FAIL của chất lượng.
+This is a **policy framework**, not universal thresholds for all projects. When `valid=0`, `pass_rate_valid` is **undefined**—never default to 100%. When budget is insufficient, an organization may choose **no decision** and schedule completion of the remaining dataset rather than marking it a quality FAIL.
 
-### 11.2. So sánh hai phiên bản khi case bị thiếu
+### 11.2. Comparing two versions when cases are missing
 
-Khi so prompt A/B, phân tích ít nhất:
+When comparing prompts A/B, analyze at least:
 
-1. **Matched cases:** những case có verdict hợp lệ ở cả A và B, dùng để xem ca cải thiện/hồi quy.
-2. **All attempted cases:** tổng hợp coverage và lỗi deadline/budget/error/invalid cho từng biến thể.
-3. **Subgroup coverage:** các tag `rag`, `tool`, `long-context`, `factual` có bị mất mẫu khác nhau không?
-4. **Chi phí/latency cùng phạm vi:** per-case cost, end-to-end p95, số attempts, retry wait.
-5. **Mức độ bất định:** số mẫu, mức biến động, confidence interval phù hợp hoặc kiểm tra thêm trên holdout.
+1. **Matched cases:** cases with valid verdicts in both A and B, to inspect improvements and regressions.
+2. **All attempted cases:** aggregate coverage and deadline/budget/error/invalid counts per variant.
+3. **Subgroup coverage:** did tags `rag`, `tool`, `long-context`, and `factual` experience asymmetric sample loss?
+4. **In-scope cost/latency:** per-case cost, end-to-end p95, attempt counts, and retry waits.
+5. **Uncertainty:** sample size, variance, appropriate confidence intervals, or follow-up check on holdout.
 
-Không retry một case FAIL nhiều lần để chọn ra PASS. Nếu muốn đo tính ổn định của model, thiết kế trước số lượt chấm và báo **toàn bộ phân bố**; những lượt lặp của cùng case không phải các case độc lập để tăng giả tạo cỡ mẫu.
+Never retry a FAIL case multiple times to pick a PASS. To measure model stability, pre-specify the number of scoring trials and report the **full distribution**; repeated trials of the same case are not independent cases for inflating sample size.
 
-## 12. Ma trận kiểm thử cho deadline, budget và rerun
+## 12. Test Matrix for Deadlines, Budgets, and Reruns
 
-| ID | Kịch bản | Kỳ vọng xác định |
+| ID | Scenario | Deterministic expectation |
 |---|---|---|
-| `TIME-01` | Model trả trong deadline | Có verdict, duration hợp lệ |
-| `TIME-02` | Fake clock tiến quá deadline trước request | Không gọi provider, DEADLINE_EXCEEDED |
-| `TIME-03` | Provider trả lời muộn hơn case deadline | Không đánh dấu hoàn tất đúng hạn |
-| `TIME-04` | Case gần hết hạn trước judge | Chỉ cấp remaining timeout hoặc dừng |
-| `TIME-05` | Retry-After lớn hơn remaining deadline | Không retry sớm, dừng/hoãn |
-| `TIME-06` | Batch deadline hết khi queue còn case | Không nhận request mới; ghi trạng thái thiếu dữ liệu |
-| `BUD-01` | Reservation nằm trong budget | Được gọi provider |
-| `BUD-02` | Attempt thứ hai sẽ vượt token cap | Không gửi thêm request |
-| `BUD-03` | Cost cap hết trước khi judge chạy | Không gọi judge; ghi budget status |
-| `BUD-04` | N worker cùng reserve gần ngưỡng | Không có race vượt budget |
-| `BUD-05` | Request timeout, usage chưa biết | Không tự ghi chi phí confirmed = 0 |
-| `BUD-06` | SDK và runner đều có retry | Đếm request thật để phát hiện vượt maxAttempts |
-| `RERUN-01` | Same fixture, same scripted model | Replay ra cùng output và call sequence |
-| `RERUN-02` | Đổi prompt hash nhưng dùng cache cũ | Cache miss hoặc báo version mismatch |
-| `RERUN-03` | Resume cùng manifest, case đã hoàn tất | Không ghi final result hai lần |
-| `RERUN-04` | Resume sau khi dataset/index đổi | Chặn hoặc tạo run mới |
-| `RERUN-05` | Mất worker sau request nhưng trước save | Idempotent reservation và dedup final result |
-| `OBS-01` | 429 rồi PASS | Ghi attempts=2, retry wait, final PASS |
-| `OBS-02` | Deadline/Budget exceeded | Phân loại riêng với FAIL và INVALID |
-| `GATE-01` | Coverage thấp dù pass_rate_valid cao | Release gate không được tự thông qua |
+| `TIME-01` | Model responds within deadline | Verdict produced, valid duration |
+| `TIME-02` | Fake clock advances past deadline before request | Provider not called, DEADLINE_EXCEEDED |
+| `TIME-03` | Provider responds after case deadline | Not marked as completed on time |
+| `TIME-04` | Case nearly out of time before judge | Grants only remaining timeout or stops |
+| `TIME-05` | Retry-After exceeds remaining deadline | Does not retry early; stops/defers |
+| `TIME-06` | Batch deadline expires while cases remain queued | Stops issuing new requests; records incomplete status |
+| `BUD-01` | Reservation fits within budget | Provider call permitted |
+| `BUD-02` | Second attempt would exceed token cap | Sends no further request |
+| `BUD-03` | Cost cap exhausted before judge runs | Judge not called; records budget status |
+| `BUD-04` | N workers reserve near threshold concurrently | No race exceeding budget |
+| `BUD-05` | Request times out, usage unknown | Never writes confirmed cost = 0 |
+| `BUD-06` | Both SDK and runner configure retries | Count real requests to catch exceeding maxAttempts |
+| `RERUN-01` | Same fixture, same scripted model | Replay yields identical output and call sequence |
+| `RERUN-02` | Prompt hash changes while old cache exists | Cache miss or reports version mismatch |
+| `RERUN-03` | Resume with same manifest, case already finished | Does not write final result twice |
+| `RERUN-04` | Resume after dataset/index changed | Blocks resume or creates a new run |
+| `RERUN-05` | Worker dies after request but before save | Idempotent reservation and final-result dedup |
+| `OBS-01` | 429 then PASS | Records attempts=2, retry wait, final PASS |
+| `OBS-02` | Deadline/Budget exceeded | Classified separately from FAIL and INVALID |
+| `GATE-01` | Low coverage despite high pass_rate_valid | Release gate must not pass automatically |
 
-Unit test cho logic deadline và budget có thể dùng fake ticker/fake waiter như phần 5. Contract/integration test cần kiểm tra HTTP timeout, cancellation, `Retry-After`, connection pool, HTTP 429/503 và persistence thực. Run-level concurrency và resume phải kiểm thử trên storage/queue gần giống production, vì `synchronized` trong một JVM không kiểm tra được lỗi phân tán.
+Unit tests for deadline and budget logic can use fake tickers/fake waiters as in section 5. Contract/integration tests must test real HTTP timeouts, cancellation, `Retry-After`, connection pools, HTTP 429/503, and persistence. Run-level concurrency and resume must be tested on production-like storage/queues, because single-JVM `synchronized` cannot catch distributed bugs.
 
-## 13. Kịch bản thực hành: xây evaluation run có hạn mức
+## 13. Practice Scenario: Building a Bounded Evaluation Run
 
-Giả sử một hệ thống Spring AI RAG trả lời chính sách theo corpus giả định, kèm tool sandbox `getOrderStatus`. Bạn có 50 case, gồm câu trả lời đúng nguồn, nguồn cũ/mới, câu thiếu dữ kiện và câu cần tool.
+Suppose a Spring AI RAG system answers policies from a hypothetical corpus, paired with sandbox tool `getOrderStatus`. You have 50 cases, including well-sourced answers, old/new source conflicts, insufficient-evidence questions, and tool-requiring questions.
 
-### Phần A — Quy định ràng buộc
+### Part A — Defining constraints
 
-1. Định nghĩa attempt timeout, case deadline và batch deadline thành các setting riêng; không dùng một timeout chung.
-2. Định nghĩa tối đa attempts cho application model, tool và judge; chuẩn bị chính sách 429/503 và `Retry-After`.
-3. Quy định mức token/cost reservation cho từng component và tổng run, có phân biệt estimated với confirmed usage.
-4. Đặt concurrency limit và tốc độ request/token phù hợp provider hoặc model cục bộ.
+1. Define attempt timeout, case deadline, and batch deadline as separate settings; do not use one shared timeout.
+2. Define max attempts for application model, tool, and judge; prepare 429/503 and `Retry-After` policies.
+3. Define token/cost reservations per component and per run, distinguishing estimated from confirmed usage.
+4. Set concurrency limits and request/token rates matching the provider or local model.
 
-### Phần B — Viết test xác định
+### Part B — Writing deterministic tests
 
-1. Dùng `FakeTime` chạy các kịch bản deadline trước request, timeout sau request và retry vượt thời gian còn lại.
-2. Dùng `BudgetLedger` kiểm tra hai worker đặt chỗ sát ngưỡng; không cho vượt cap.
-3. Fake judge trả HTTP 429 rồi PASS; kiểm tra retry delay, số attempts và reservation.
-4. Fake judge trả FAIL hợp lệ; xác minh runner **không retry** để tìm PASS.
-5. Gây lỗi timeout với usage unknown; kiểm tra cost ledger không ghi confirmed cost bằng 0 khi không có căn cứ.
+1. Use `FakeTime` to run pre-request deadline, post-request timeout, and retry-exceeding-remaining-time scenarios.
+2. Use `BudgetLedger` to test two workers reserving near the threshold; block exceeding the cap.
+3. Fake judge returns HTTP 429 then PASS; verify retry delay, attempt count, and reservations.
+4. Fake judge returns valid FAIL; verify runner **does not retry** to hunt for PASS.
+5. Trigger timeout with unknown usage; verify cost ledger does not record confirmed cost as 0 without basis.
 
-### Phần C — Thiết kế khả năng tái chạy
+### Part C — Designing reproducibility
 
-1. Khóa dataset và corpus version; lưu prompt hash, model ID, embedding/index version, tool schema, rubric và budget policy vào manifest.
-2. Tạo `runId`/`caseId`/`attemptId` và khóa unique cho final result.
-3. Chạy lần đầu, cố tình dừng sau 30/50 case, rồi resume với manifest nguyên vẹn; xác minh không chạy lại 30 case đã có final result.
-4. Thay một prompt hoặc source chunk; kiểm tra hệ thống báo version mismatch hoặc tạo run mới.
-5. Dùng replay fixtures để tái hiện lỗi parser/dispatcher, đồng thời ghi rõ rằng kết quả replay không phải điểm chất lượng của model live.
+1. Pin dataset and corpus versions; record prompt hash, model ID, embedding/index versions, tool schema, rubric, and budget policy in the manifest.
+2. Generate `runId`/`caseId`/`attemptId` and unique constraints for final results.
+3. Run first pass, intentionally stop after 30/50 cases, then resume with the manifest intact; verify the 30 completed cases are not re-executed.
+4. Modify a prompt or source chunk; verify the system flags a version mismatch or creates a new run.
+5. Use replay fixtures to reproduce parser/dispatcher bugs while explicitly noting that replay outcomes are not live-model quality scores.
 
-### Phần D — Đánh giá chất lượng và observability
+### Part D — Quality evaluation and observability
 
-1. Chạy live-model evaluation trong sandbox có ngân sách riêng, chấm relevance, groundedness, fact checking và tool accuracy.
-2. Lưu metrics/traces cho retrieval, application model, judge, tool, backoff, queue và total case duration.
-3. Báo PASS/FAIL/INVALID/ERROR/DEADLINE_EXCEEDED/BUDGET_EXCEEDED và coverage theo tag.
-4. So baseline prompt A/B trên matched cases và phân tích nguyên nhân regression; không trộn chi phí judge vào application cost.
-5. Đặt release gate dựa vào **cả chất lượng, coverage, độ trễ, chi phí và nhóm case trọng yếu**.
+1. Run live-model evaluation in a budgeted sandbox, scoring relevance, groundedness, fact checking, and tool accuracy.
+2. Persist metrics/traces for retrieval, application model, judge, tools, backoff, queue, and total case duration.
+3. Report PASS/FAIL/INVALID/ERROR/DEADLINE_EXCEEDED/BUDGET_EXCEEDED and coverage by tag.
+4. Compare prompt A/B baselines on matched cases and investigate regression causes; never mix judge cost into application cost.
+5. Enforce a release gate based on **quality, coverage, latency, cost, and critical slices together**.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1.** Một case có deadline 10 giây; lần đầu model dùng 7 giây, backoff 2 giây, attempt timeout cố định là 6 giây. Runner nên làm gì?  
-**Đáp án:** Sau khi chờ còn khoảng 1 giây (chưa kể overhead). Runner chỉ có thể thử trong **thời gian còn lại** nếu transport hỗ trợ và chính sách cho phép; nếu không đủ để thực hiện an toàn, dừng và báo deadline, không cấp thêm 6 giây.
+**1.** A case has a 10-second deadline; the first model call takes 7 seconds, backoff is 2 seconds, and fixed attempt timeout is 6 seconds. What should the runner do?  
+**Answer:** After waiting, about 1 second remains (excluding overhead). The runner may only attempt within **remaining time** if transport supports it and policy permits; if insufficient to execute safely, stop and report deadline exceeded rather than granting another 6 seconds.
 
-**2.** Judge gặp timeout nhưng provider đã xử lý request. Có thể hoàn lại toàn bộ token reservation và ghi actual cost bằng 0 không?  
-**Đáp án:** Không đủ căn cứ. Provider có thể đã tiêu token; phải ghi usage unknown/estimated và chỉ đối soát theo thông tin có thẩm quyền.
+**2.** The judge times out, yet the provider processed the request. Can you refund the full token reservation and record actual cost as 0?  
+**Answer:** No basis to do so. The provider may have consumed tokens; record usage as unknown/estimated and reconcile only with authoritative info.
 
-**3.** Rerun với `temperature=0`, cùng prompt và model alias nhưng answer khác. Có phải bug chắc chắn không?  
-**Đáp án:** Không. Model cloud, backend hoặc retrieval có thể thay đổi; cần so manifest, model revision nếu có, nguồn, index và traces. Chỉ deterministic replay bằng fixtures mới có thể kỳ vọng đầu ra giống hệt theo hợp đồng của test.
+**3.** Rerun with `temperature=0`, same prompt, and same model alias produces a different answer. Is this definitely a bug?  
+**Answer:** No. Cloud models, backends, or retrieval may vary; compare manifests, model revisions if available, sources, indexes, and traces. Only deterministic replay with fixtures can expect identical outputs under test contracts.
 
-**4.** Một batch có 80 PASS, 15 FAIL và 25 case bị lỗi/hết budget. Có thể công bố pass rate 84,21% không?  
-**Đáp án:** Có thể nói **80/95 ≈ 84,21% trên 95 verdict hợp lệ**, nhưng phải báo valid coverage **95/120 ≈ 79,17%** và 25 ca chưa có verdict. Không được diễn giải 84,21% là kết quả đại diện toàn bộ dataset khi thiếu mẫu đáng kể.
+**4.** A batch has 80 PASS, 15 FAIL, and 25 errored/budget-exhausted cases. Can you announce an 84.21% pass rate?  
+**Answer:** You can report **80/95 ≈ 84.21% across 95 valid verdicts**, provided you also report valid coverage **95/120 ≈ 79.17%** and 25 unscored cases. Never present 84.21% as representative of the whole dataset when substantial sample loss occurred.
 
-**5.** Resume sau khi index RAG đã đổi nhưng `runId` cũ giữ nguyên. Có vấn đề gì?  
-**Đáp án:** Hai phần của cùng run dùng hai bộ tài liệu khác nhau, khiến điểm không còn so sánh được. Nên khóa index/corpus để resume hoặc tạo một run mới với manifest mới.
+**5.** Resuming after the RAG index changed while keeping the old `runId`. What is wrong?  
+**Answer:** Two halves of the same run used different document sets, making scores incomparable. Pin index/corpus to allow resume, or start a new run with a new manifest.
 
-## 14. Những lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-| Sai lầm | Rủi ro | Biện pháp |
+| Mistake | Risk | Countermeasure |
 |---|---|---|
-| Chỉ đặt timeout cho HTTP | Case vẫn chạy rất lâu do retry/queue | Thêm per-case/per-run deadlines |
-| Dùng giờ hệ thống để đo elapsed | NTP/clock adjustment làm lệch thời gian | Dùng monotonic ticker trong process |
-| Cho attempt mới timeout cố định dù deadline gần hết | Vi phạm thời hạn tổng | Truyền remaining timeout |
-| Coi cancel future là hủy provider chắc chắn | Request ngầm còn chạy, token vẫn bị tính | Test HTTP cancellation và tracking |
-| Retry 429 trước `Retry-After` | Provider càng quá tải, tăng lỗi | Chờ đúng hoặc hoãn khi thiếu deadline |
-| Retry FAIL của judge đến khi PASS | Làm đẹp chất lượng giả tạo | Không retry verdict hợp lệ |
-| Dùng `double` tùy tiện và không version bảng giá | Sai lệch accounting | Integer minor units và pricing snapshot |
-| Chỉ cap số case, không cap attempts/tokens | Retry làm vượt ngân sách | Reserve trước từng attempt |
-| Dùng ledger `synchronized` cho nhiều JVM | Race và vượt quota | Atomic durable ledger/shared limiter |
-| Timeout được ghi usage=0 | Báo thiếu chi phí thật | Đánh dấu unknown và reconciliation |
-| Giữ model alias nhưng coi revision cố định | Rerun khó lặp lại | Ghi alias, thời điểm và revision/fingerprint nếu có |
-| Cache không kèm prompt/index version | Trả kết quả cũ cho cấu hình mới | Versioned cache key |
-| Resume run khi dataset/rubric đã đổi | Trộn thí nghiệm không tương đương | Chặn resume hoặc tạo run mới |
-| Chỉ báo pass rate của case hoàn tất | Che mất case khó bị timeout/budget | Báo coverage và subgroup missingness |
-| Lưu API key hoặc dữ liệu nhạy cảm vào artifact | Rủi ro bảo mật | Secrets, redaction, access policy |
+| Setting only HTTP timeouts | Cases still run too long due to retries/queues | Add per-case and per-run deadlines |
+| Using system wall clock for elapsed time | NTP/clock adjustments skew durations | Use monotonic tickers in-process |
+| Giving new attempts full fixed timeout near deadline | Violates overall deadline | Pass remaining timeout |
+| Assuming canceling a future cancels the provider | Background request keeps running and burning tokens | Test HTTP cancellation and tracking |
+| Retrying 429 before `Retry-After` | Overloads provider further, increases errors | Wait properly or defer when short on deadline |
+| Retrying judge FAIL until PASS | Artificially inflates quality | Never retry valid verdicts |
+| Using arbitrary `double` and unversioned pricing | Accounting drift | Integer minor units and pricing snapshots |
+| Capping only case counts without capping attempts/tokens | Retries blow through budget | Reserve before every attempt |
+| Using `synchronized` ledger across multiple JVMs | Races and quota overruns | Atomic durable ledger / shared limiter |
+| Recording usage=0 on timeouts | Under-reports actual spend | Mark unknown and reconcile |
+| Treating a model alias as a fixed revision | Hard to reproduce reruns | Record alias, timestamp, and revision/fingerprint if available |
+| Caching without prompt/index versions | Serves stale outputs for new configs | Versioned cache keys |
+| Resuming a run after dataset/rubric changed | Mixes incomparable experiments | Block resume or create a new run |
+| Reporting pass rate on completed cases only | Hides hard cases dropped by timeout/budget | Report coverage and subgroup missingness |
+| Storing API keys or sensitive data in artifacts | Security risk | Secrets, redaction, access policies |
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **Per-attempt timeout** giữ một lời gọi không treo vô hạn; **per-case và per-run deadline** giữ toàn bộ quá trình, kể cả queue/backoff/retry, không vượt thời hạn.
-- Đo elapsed bằng **đồng hồ đơn điệu** trong process; dùng UTC cho timestamps và điều phối xuyên máy. **Cancellation** phải được kiểm chứng tại HTTP client và các tool có tác dụng phụ.
-- Ngân sách cần bao gồm **attempts, token, chi phí, concurrency, rate limit và thời gian**. Đặt chỗ trước request, lưu actual/estimated/unknown usage và tránh retry storm.
-- Đừng retry phán quyết **FAIL hợp lệ** để tìm PASS. HTTP 429/5xx, timeout và output INVALID cần các chính sách xử lý khác nhau.
-- **Deterministic replay** tái hiện code bằng fixtures; **live rerun** so sánh model thật trong điều kiện kiểm soát nhưng không bảo đảm output giống hệt.
-- Một **run manifest** phải ghi dataset/corpus, prompt, model, embedding/index, tool schema, judge rubric, sampling, budget, code commit và checksum cùng trace provenance.
-- **Rerun, replay và resume** có mục đích khác nhau; resume cần idempotency, unique keys và không trộn các phiên bản khác nhau trong một run.
-- Báo cáo Spring AI cần giữ **PASS/FAIL/INVALID/ERROR/DEADLINE_EXCEEDED/BUDGET_EXCEEDED, valid coverage, latency và cost**. Một pass rate cao nhưng coverage thấp chưa đủ cơ sở kết luận chất lượng.
+- **Per-attempt timeouts** keep individual calls from hanging indefinitely; **per-case and per-run deadlines** keep the entire process—including queues, backoff, and retries—within bounds.
+- Measure elapsed time with a **monotonic clock** in-process; use UTC for timestamps and cross-machine coordination. **Cancellation** must be verified at the HTTP client and on side-effecting tools.
+- Budgets must cover **attempts, tokens, cost, concurrency, rate limits, and time**. Reserve before requests, record actual/estimated/unknown usage, and prevent retry storms.
+- Never retry a **valid FAIL** verdict to hunt for PASS. HTTP 429/5xx, timeouts, and INVALID outputs require distinct handling policies.
+- **Deterministic replay** reproduces code with fixtures; **live reruns** compare real models under controlled conditions without guaranteeing identical outputs.
+- A **run manifest** must record dataset/corpus, prompts, models, embeddings/indexes, tool schemas, judge rubrics, sampling, budgets, code commits, and checksums alongside trace provenance.
+- **Rerun, replay, and resume** serve different purposes; resume requires idempotency, unique keys, and never mixing different versions within a single run.
+- Spring AI reports must preserve **PASS/FAIL/INVALID/ERROR/DEADLINE_EXCEEDED/BUDGET_EXCEEDED, valid coverage, latency, and cost**. A high pass rate with low coverage is insufficient grounds to conclude quality.
 
-Đặt thời hạn, ngân sách và khả năng tái chạy một cách nhất quán giúp evaluation không chỉ **chạy trong phạm vi cho phép** mà còn **giải thích và kiểm chứng lại được kết quả**. Khi có manifest, result store, metrics và traces đầy đủ, nhóm phát triển có thể phân biệt lỗi vận hành của evaluator với suy giảm relevance/factuality hoặc sai luồng RAG/tool calling khi thay đổi prompt, model và pipeline.
+Setting deadlines, budgets, and reproducibility consistently ensures evaluations not only **run within allowed bounds** but also **remain explainable and verifiable**. With complete manifests, result stores, metrics, and traces, engineering teams can separate evaluator operational failures from drops in relevance/factuality or broken RAG/tool-calling flows when evolving prompts, models, and pipelines.

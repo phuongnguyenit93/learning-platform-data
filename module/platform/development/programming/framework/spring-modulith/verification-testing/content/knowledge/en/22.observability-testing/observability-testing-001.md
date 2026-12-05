@@ -1,49 +1,49 @@
-# ApplicationModules.toString và mô tả cấu trúc
+# ApplicationModules.toString and Structure Description
 
-Khi bảo vệ một ứng dụng Spring Modulith, câu hỏi đầu tiên thường không phải “test nào đang lỗi?” mà là **“Spring Modulith đang hiểu cấu trúc ứng dụng của chúng ta như thế nào?”**. Hai nhóm phát triển có thể cùng nói về `catalog`, `checkout` và `payment`, nhưng ranh giới **application module** thực tế lại được suy ra từ package, annotation và cấu hình phát hiện module. Nếu hiểu sai cấu trúc đang được nhận diện, một bài kiểm thử kiến trúc sẽ khó chẩn đoán và một sơ đồ tài liệu có thể đánh lừa người đọc.
+When safeguarding a Spring Modulith application, the first question is often not "which test is failing?" but **"how is Spring Modulith interpreting our application structure?"**. Two development teams might talk about `catalog`, `checkout`, and `payment`, yet the actual **application module** boundaries are inferred from packages, annotations, and module detection configuration. If the detected structure is misunderstood, an architecture test becomes difficult to diagnose and a documentation diagram can mislead readers.
 
-`ApplicationModules.toString()` là một điểm khởi đầu hữu ích: nó tạo **biểu diễn dạng văn bản của mô hình application module** mà Spring Modulith đã xây dựng. Ta có thể đọc hoặc ghi biểu diễn đó vào log test để quan sát những gì công cụ nhìn thấy, sau đó dùng `ApplicationModules.verify()` để **thực sự kiểm chứng** các quy tắc kiến trúc.
+`ApplicationModules.toString()` is a useful starting point: it produces **a textual representation of the application module model** that Spring Modulith has built. You can read or print this representation to test logs to inspect what the tool sees, and then use `ApplicationModules.verify()` to **actually verify** the architectural rules.
 
-Bài thuộc chương **Observability tests** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu là đọc mô tả cấu trúc một cách có phương pháp, phát hiện sai lệch so với thiết kế dự kiến, kết hợp `ApplicationModules.verify()`, `@ApplicationModuleTest`, test sự kiện, database/tích hợp và thiết lập quality gate CI để phát hiện phụ thuộc sai hoặc hồi quy.
+This lesson belongs to the **Observability tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. The goal is to read the structure description methodically, detect deviations from the intended design, combine `ApplicationModules.verify()`, `@ApplicationModuleTest`, event tests, database/integration tests, and establish CI quality gates to catch invalid dependencies or regressions.
 
-> **Phân biệt cốt lõi:** `toString()` **mô tả một mô hình tĩnh** để con người quan sát; `verify()` **đánh giá các ràng buộc kiến trúc**; `@ApplicationModuleTest` và các phép đo/tracing ở runtime **kiểm tra những khía cạnh khác**. Một mô tả đẹp không có nghĩa mọi quy tắc đều hợp lệ hoặc ứng dụng đang chạy đúng.
+> **Core distinction:** `toString()` **describes a static model** for human inspection; `verify()` **evaluates architectural constraints**; `@ApplicationModuleTest` and runtime metrics/tracing **verify different aspects**. A clean-looking description does not mean every rule is valid or that the application runs correctly.
 
-## 1. `ApplicationModules` là gì và `toString()` giúp ích ở đâu?
+## 1. What Is `ApplicationModules` and Where Does `toString()` Help?
 
-Trong Spring Modulith, `org.springframework.modulith.core.ApplicationModules` biểu diễn tập **application module** được nhận diện từ ứng dụng Spring Boot. Cách khởi tạo thường dùng:
+In Spring Modulith, `org.springframework.modulith.core.ApplicationModules` represents the set of **application modules** detected from a Spring Boot application. A common way to initialize it is:
 
 ```java
 ApplicationModules modules =
         ApplicationModules.of(ShopApplication.class);
 ```
 
-Ở ví dụ này, `ShopApplication` là lớp `@SpringBootApplication` ở package gốc `com.example.shop`. Theo quy ước phát hiện mặc định, các package con trực tiếp của package gốc thường là ứng viên application module. Thiết kế thực tế có thể thay đổi với cấu hình hoặc annotation đặc biệt; vì vậy **hãy kiểm tra mô hình công cụ nhận diện thay vì suy đoán từ tên thư mục**.
+In this example, `ShopApplication` is the `@SpringBootApplication` class in the root package `com.example.shop`. Under the default detection convention, direct subpackages of the root package are usually application module candidates. The actual design can change with custom configuration or special annotations; therefore, **inspect the model detected by the tool rather than guessing from folder names**.
 
-Có thể gọi:
+You can call:
 
 ```java
 String description = modules.toString();
 System.out.println(description);
 ```
 
-Ý nghĩa thực dụng:
+Practical value:
 
-- **Nhìn thấy mô hình được nhận diện:** hỗ trợ đối chiếu danh sách module, phạm vi package và các đặc điểm được mô tả bởi phiên bản Spring Modulith đang dùng.
-- **Kiểm tra giả định:** ví dụ nhóm nghĩ có module `checkout` riêng nhưng mô hình lại nhận diện theo cách khác.
-- **Cung cấp ngữ cảnh cho lỗi test:** khi `verify()` báo phụ thuộc sai, mô tả cấu trúc giúp người đọc hình dung module nào là chủ sở hữu.
-- **Hỗ trợ code review và onboarding:** có một bản mô tả xuất phát từ mã nguồn, thay vì chỉ dựa trên sơ đồ vẽ thủ công.
-- **Theo dõi thay đổi kiến trúc:** khi package hoặc cấu hình phát hiện module đổi, mô tả được in trong test có thể giúp nhận biết sự khác biệt.
+- **See the detected model:** helps cross-check the module list, package scope, and characteristics described by the Spring Modulith version in use.
+- **Verify assumptions:** for example, the team thinks there is a separate `checkout` module, but the model detects it differently.
+- **Provide context for test failures:** when `verify()` reports an invalid dependency, the structure description helps readers identify which module owns what.
+- **Support code review and onboarding:** provides a description derived directly from source code instead of relying solely on hand-drawn diagrams.
+- **Track architectural changes:** when packages or module detection settings change, the description printed in tests helps spot differences.
 
-**Không nên coi chuỗi trả về của `toString()` là một giao thức dữ liệu có định dạng bất biến.** Nội dung, thứ tự và cách trình bày có thể thay đổi giữa các phiên bản Spring Modulith. Đừng tự suy ra mọi trường dữ liệu chắc chắn có mặt hoặc dùng nó làm nguồn sự thật duy nhất cho một hệ thống phân tích tự động.
+**Do not treat the string returned by `toString()` as an immutable data protocol.** Its content, ordering, and formatting may change across Spring Modulith versions. Do not assume specific fields are guaranteed to be present or use it as the sole source of truth for an automated parser.
 
-## 2. Ví dụ xuyên suốt: `catalog` cung cấp API cho `checkout`
+## 2. Running Example: `catalog` Exposes an API to `checkout`
 
-Hãy xây dựng một hệ thống đặt hàng nhỏ với hai application module chính:
+Let us build a small ordering system with two main application modules:
 
-- **`catalog`** sở hữu báo giá, chính sách giá và phần lưu trữ dữ liệu.
-- **`checkout`** nhận yêu cầu mua hàng và tra cứu báo giá qua một API được công bố.
+- **`catalog`** owns quotes, pricing policies, and data persistence.
+- **`checkout`** receives purchase requests and looks up quotes through an exposed API.
 
-Package ứng dụng:
+Application packages:
 
 ```text
 com.example.shop
@@ -60,7 +60,7 @@ com.example.shop
     └── CheckoutPricingService.java
 ```
 
-Lớp khởi động:
+Startup class:
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -78,14 +78,14 @@ public class ShopApplication {
 }
 ```
 
-Module `catalog` công bố một package hợp đồng có tên `offers`:
+The `catalog` module exposes a contract package named `offers`:
 
 ```java
 // src/main/java/com/example/shop/catalog/offers/package-info.java
 
 /**
- * API tra cứu báo giá dành cho application module khác.
- * Không công bố repository, entity hay thuật toán định giá.
+ * Quote lookup API for other application modules.
+ * Does not expose repositories, entities, or pricing algorithms.
  */
 @org.springframework.modulith.NamedInterface("offers")
 package com.example.shop.catalog.offers;
@@ -116,7 +116,7 @@ public interface CatalogOffers {
 }
 ```
 
-Ví dụ implementation bên trong `catalog`:
+Example implementation inside `catalog`:
 
 ```java
 // src/main/java/com/example/shop/catalog/internal/DefaultCatalogOffers.java
@@ -147,7 +147,7 @@ class DefaultCatalogOffers implements CatalogOffers {
 }
 ```
 
-Bên `checkout` khai báo quyền phụ thuộc hẹp:
+On the `checkout` side, declare narrow allowed dependencies:
 
 ```java
 // src/main/java/com/example/shop/checkout/package-info.java
@@ -182,11 +182,11 @@ public class CheckoutPricingService {
 }
 ```
 
-Trong trường hợp mặc định, `catalog` và `checkout` là **hai application module**, còn `offers` là **named interface của module `catalog`**, không phải một application module thứ ba. Class `DefaultCatalogOffers` ở `catalog.internal` là implementation, không phải kiểu API mà `checkout` cần import.
+In the default setup, `catalog` and `checkout` are **two application modules**, while `offers` is a **named interface of the `catalog` module**, not a third application module. The `DefaultCatalogOffers` class in `catalog.internal` is an implementation, not an API type that `checkout` should import.
 
-## 3. In mô tả cấu trúc trong một bài test JUnit
+## 3. Printing the Structure Description in a JUnit Test
 
-Cách thực hành đơn giản nhất là tạo một test chuyên dùng để quan sát mô hình:
+The simplest practice is to create a dedicated test to observe the model:
 
 ```java
 // src/test/java/com/example/shop/ModuleStructureDescriptionTest.java
@@ -208,9 +208,9 @@ class ModuleStructureDescriptionTest {
 }
 ```
 
-Test này cố ý chỉ **in mô tả**. Nó hữu ích như một công cụ khám phá, nhưng **không có assertion và không gọi `verify()`**, nên **không nên được coi là quality gate kiến trúc**. Nếu cấu trúc tồn tại nhưng có phụ thuộc không hợp lệ, test vẫn có thể PASS.
+This test intentionally only **prints the description**. It is useful as an exploratory tool, but it **has no assertions and does not call `verify()`**, so it **should not be treated as an architectural quality gate**. If the structure exists but contains invalid dependencies, this test will still PASS.
 
-Để in mô tả và thực thi kiểm chứng trong cùng bài test:
+To print the description and enforce verification in the same test:
 
 ```java
 // src/test/java/com/example/shop/ModulithArchitectureTest.java
@@ -226,95 +226,95 @@ class ModulithArchitectureTest {
         ApplicationModules modules =
                 ApplicationModules.of(ShopApplication.class);
 
-        // In trước để còn có ngữ cảnh nếu verify() ném lỗi.
+        // Print first so context is available if verify() throws an error.
         System.out.println(modules);
 
-        // Đây mới là quality gate cấu trúc.
+        // This is the actual structural quality gate.
         modules.verify();
     }
 }
 ```
 
-Vì `ApplicationModules` là một đối tượng Java, `System.out.println(modules)` sẽ gọi `toString()` tương đương cách in tường minh ở trên.
+Since `ApplicationModules` is a Java object, `System.out.println(modules)` calls `toString()`, which is equivalent to the explicit print above.
 
-**Lưu ý về log test:** JUnit, Maven, Gradle và CI có thể thu thập, ẩn hoặc chỉ xuất `stdout` khi test lỗi tùy cấu hình. Nếu không thấy mô tả trên màn hình, hãy kiểm tra chế độ hiển thị standard streams hoặc test report của công cụ build; không kết luận `toString()` không hoạt động chỉ vì log chưa hiển thị.
+**Note on test logs:** Depending on configuration, JUnit, Maven, Gradle, and CI may capture, hide, or print `stdout` only when tests fail. If you do not see the description on screen, check the build tool's standard stream display settings or test report; do not conclude that `toString()` is broken just because the output is not visible in the console.
 
-## 4. Đọc mô tả bằng câu hỏi kiến trúc, không bằng suy đoán định dạng
+## 4. Reading the Description Through Architectural Questions, Not Format Assumptions
 
-Chuỗi `toString()` được thiết kế để người đọc nhìn mô hình Spring Modulith. **Không nên học thuộc chính xác dấu gạch ngang, thụt lề hoặc thứ tự từng dòng.** Thay vào đó, hãy dùng một bộ câu hỏi có thể áp dụng dù phiên bản thư viện thay đổi cách biểu diễn.
+The `toString()` output is designed for human readers inspecting the Spring Modulith model. **Do not memorize exact dashes, indentation, or line ordering.** Instead, use a set of questions that remain applicable even if library versions change the formatting.
 
-| Điều cần quan sát | Câu hỏi kiểm tra | Giải thích khi sai lệch |
+| What to observe | Verification question | Explanation when misaligned |
 | --- | --- | --- |
-| **Tên module** | Công cụ đang nhận diện `catalog`, `checkout` như dự kiến không? | Có thể đặt sai package gốc hoặc cấu hình phát hiện |
-| **Phạm vi package** | Những class nghiệp vụ thuộc đúng module sở hữu không? | Có thể di chuyển class sang package khác module |
-| **API công bố** | Named interface `offers` có được khai báo trong module `catalog` không? | Kiểm tra `package-info.java` và tên annotation |
-| **Phụ thuộc dự kiến** | `checkout` phụ thuộc vào `catalog` theo hướng đã thiết kế không? | Có thể xuất hiện import hoặc chiều phụ thuộc mới |
-| **Phụ thuộc ngoài dự kiến** | Có class nội bộ nào bị sử dụng từ module khác không? | Chạy `verify()` và đọc báo cáo vi phạm |
-| **Chu trình** | Quan hệ giữa các module có tạo vòng không? | Xem các mũi tên phụ thuộc và phân chia trách nhiệm |
-| **Đối chiếu người dùng API** | `checkout` có thực sự chỉ dùng `catalog::offers`? | Kiểm tra `allowedDependencies` và test kiến trúc |
+| **Module names** | Is the tool detecting `catalog` and `checkout` as expected? | Root package or detection configuration may be misplaced |
+| **Package scope** | Do business classes belong to the right owning module? | A class may have been moved to another module's package |
+| **Exposed API** | Is the `offers` named interface declared inside the `catalog` module? | Check `package-info.java` and annotation name |
+| **Expected dependencies** | Does `checkout` depend on `catalog` in the designed direction? | New imports or dependency directions may have appeared |
+| **Unexpected dependencies** | Is any internal class being used by another module? | Run `verify()` and read the violation report |
+| **Cycles** | Do module relationships form any circular dependencies? | Review dependency arrows and responsibility boundaries |
+| **API consumer alignment** | Does `checkout` really only use `catalog::offers`? | Check `allowedDependencies` and architecture tests |
 
-Ví dụ sau là **bản phác thảo khái niệm để đọc**, **không phải chuỗi đầu ra chính xác của `ApplicationModules.toString()`**:
+The following example is a **conceptual reading sketch**, **not the exact output string of `ApplicationModules.toString()`**:
 
 ```text
-[Ứng dụng com.example.shop]
+[Application com.example.shop]
   application module: catalog
-    phần API được công bố: catalog::offers
-    phần nội bộ: catalog.internal
+    exposed API: catalog::offers
+    internal: catalog.internal
   application module: checkout
-    phụ thuộc dự kiến: checkout -> catalog::offers
+    expected dependency: checkout -> catalog::offers
 ```
 
-Tùy phiên bản và cách cấu hình, chuỗi thực tế có thể trình bày thông tin khác, hoặc không liệt kê mọi trường như bản phác thảo. Nếu cần chứng minh cụ thể named interface hay từng quan hệ phụ thuộc, hãy **kiểm tra annotation/mã và chạy `verify()`** thay vì suy luận từ việc một dòng có hoặc không xuất hiện trong `toString()`.
+Depending on the version and configuration, the actual string may present information differently or omit certain fields shown in the sketch. If you need to prove a specific named interface or individual dependency relationship, **check the annotations/code and run `verify()`** rather than inferring from whether a line appears in `toString()`.
 
-### Cách đọc theo ba tầng
+### A Three-Layer Reading Approach
 
-**Tầng 1 — Tồn tại:** Có đúng những application module mà nhóm đã thống nhất không? Thiếu `checkout` là vấn đề nhận diện cấu trúc cần kiểm tra trước khi nhìn từng import.
+**Layer 1 — Existence:** Are the detected application modules the ones the team agreed on? Missing `checkout` is a structure detection issue to investigate before looking at individual imports.
 
-**Tầng 2 — Ranh giới:** Class nào thuộc `catalog`, class nào thuộc `checkout`? Package `catalog.internal` nằm trong module `catalog`, không phải “thư viện chung” để module khác truy cập.
+**Layer 2 — Boundaries:** Which classes belong to `catalog`, and which belong to `checkout`? The `catalog.internal` package belongs inside the `catalog` module, not as a "shared library" for other modules to access.
 
-**Tầng 3 — Quy tắc:** Những quan hệ được mô hình cho phép có phù hợp với chủ đích kiến trúc không? Đến bước này, `ApplicationModules.verify()` và test khác mới trả lời đầy đủ phần có thể kiểm chứng tự động.
+**Layer 3 — Rules:** Do the relationships allowed by the model match the architectural intent? At this step, `ApplicationModules.verify()` and other tests provide the automated verification.
 
-## 5. `toString()` và `verify()`: mô tả khác với phán định
+## 5. `toString()` vs. `verify()`: Description vs. Judgment
 
-Hai phương thức thường được đặt cạnh nhau, nhưng phục vụ mục đích khác nhau:
+These two methods are often placed side by side, yet they serve different purposes:
 
-| Khía cạnh | `ApplicationModules.toString()` | `ApplicationModules.verify()` |
+| Aspect | `ApplicationModules.toString()` | `ApplicationModules.verify()` |
 | --- | --- | --- |
-| Câu hỏi | “Mô hình module trông như thế nào?” | “Mô hình có vi phạm quy tắc kiến trúc không?” |
-| Kết quả | Chuỗi mô tả phục vụ quan sát/log | Kiểm chứng; báo lỗi khi có vi phạm |
-| Vai trò trong test | Thông tin chẩn đoán | Assertion/quality gate về cấu trúc |
-| Có kiểm tra hành vi bean không? | **Không** | **Không** |
-| Có kiểm tra giá trị trả về từ `CatalogOffers` không? | **Không** | **Không** |
-| Có phát hiện mọi API bị công bố quá rộng không? | **Không** | **Không nhất thiết** |
-| Có nên assert nguyên văn chuỗi không? | **Thông thường không** | Không áp dụng |
+| Question | "What does the module model look like?" | "Does the model violate architectural rules?" |
+| Result | Descriptive string for observation/logging | Verification; throws error on violations |
+| Role in tests | Diagnostic information | Structural assertion/quality gate |
+| Checks bean behavior? | **No** | **No** |
+| Checks return values from `CatalogOffers`? | **No** | **No** |
+| Detects every overly broad exposed API? | **No** | **Not necessarily** |
+| Should assert verbatim string equality? | **Usually no** | Not applicable |
 
-`verify()` có thể phát hiện các dạng vi phạm cấu trúc phổ biến, bao gồm:
+`verify()` can detect common structural violations, including:
 
-1. Quan hệ phụ thuộc giữa các application module gây chu trình không hợp lệ.
-2. Module khác tham chiếu kiểu trong phần chưa công bố của **closed module**.
-3. Module tiêu thụ có `allowedDependencies` nhưng sử dụng một module hoặc named interface ngoài phạm vi được phép.
+1. Dependencies between application modules that create invalid cycles.
+2. Another module referencing types inside an unexposed part of a **closed module**.
+3. A consuming module with `allowedDependencies` using a module or named interface outside its permitted scope.
 
-**Mô tả cấu trúc có ích để hiểu vi phạm, chứ không sửa vi phạm thay ta.** Chẳng hạn, khi `checkout` tham chiếu `catalog.internal.DefaultCatalogOffers`, `toString()` có thể giúp ta định vị `catalog` là module sở hữu, còn `verify()` mới quyết định quan hệ đó không hợp lệ theo quy tắc kiến trúc.
+**The structure description helps understand violations, not fix them for you.** For example, when `checkout` references `catalog.internal.DefaultCatalogOffers`, `toString()` helps locate `catalog` as the owning module, while `verify()` determines that the relationship is invalid under architectural rules.
 
-### Vì sao không dùng snapshot đầy đủ của `toString()` làm gate?
+### Why Not Use a Full `toString()` Snapshot as a Gate?
 
-Một test kiểu này dễ gây báo động giả:
+A test like this easily causes false alarms:
 
 ```java
-// KHÔNG KHUYẾN NGHỊ như một contract kiến trúc bền vững
+// NOT RECOMMENDED as a durable architectural contract
 assertThat(ApplicationModules.of(ShopApplication.class).toString())
         .isEqualTo(""" 
-                ... nguyên văn hàng trăm dòng của một phiên bản ...
+                ... verbatim hundreds of lines from a specific version ...
                 """);
 ```
 
-Dù mã ứng dụng vẫn giữ đúng kiến trúc, một phiên bản Spring Modulith mới có thể thay cách trình bày, thứ tự hoặc chi tiết mô tả. Snapshot bị vỡ không nhất thiết là ranh giới module bị phá. Ngược lại, một thay đổi nghiệp vụ có thể vi phạm mà chuỗi mô tả không cung cấp đủ bằng chứng để phát hiện.
+Even when the application code preserves the exact architecture, a newer Spring Modulith version may change formatting, ordering, or descriptive details. A broken snapshot does not necessarily mean module boundaries were broken. Conversely, a business change could introduce a violation that the descriptive string does not provide enough evidence to catch.
 
-**Khuyến nghị:** dùng `toString()` để chẩn đoán và review; dùng `verify()` để chặn phụ thuộc sai; nếu cần các quy tắc kiến trúc đặc thù hơn, viết assertion có ý nghĩa trên mô hình có API chính thức hoặc dùng phép kiểm tra bổ sung phù hợp, không parse chuỗi không được cam kết là định dạng máy đọc.
+**Recommendation:** use `toString()` for diagnostics and review; use `verify()` to block invalid dependencies; if more specific architectural rules are needed, write meaningful assertions against official model APIs or appropriate supplementary checks, rather than parsing a string not guaranteed as a machine-readable format.
 
-## 6. Thực hành phát hiện một thay đổi cấu trúc ngoài ý muốn
+## 6. Hands-On: Detecting an Unintended Structural Change
 
-Giả sử trước khi refactor, mô hình hợp lệ:
+Suppose before refactoring, the model is valid:
 
 ```mermaid
 flowchart LR
@@ -326,14 +326,14 @@ flowchart LR
     subgraph CHECK["checkout"]
         SERVICE["CheckoutPricingService"]
     end
-    SERVICE -->|"được phép: catalog::offers"| PUBLIC
-    SERVICE -.->|"không được phép"| PRIVATE
+    SERVICE -->|"allowed: catalog::offers"| PUBLIC
+    SERVICE -.->|"disallowed"| PRIVATE
 ```
 
-Một lập trình viên đổi `CheckoutPricingService` để inject trực tiếp lớp triển khai. Ví dụ phản chứng (giả sử lớp triển khai được khai báo `public` chỉ để phép biên dịch Java cho phép):
+A developer changes `CheckoutPricingService` to inject the implementation class directly. Counterexample (assuming the implementation class is declared `public` purely so Java compilation allows it):
 
 ```java
-// VÍ DỤ VI PHẠM, KHÔNG GIỮ TRONG MÃ SẢN XUẤT
+// VIOLATION EXAMPLE, DO NOT KEEP IN PRODUCTION CODE
 package com.example.shop.checkout;
 
 import com.example.shop.catalog.internal.DefaultCatalogOffers;
@@ -348,63 +348,63 @@ class BadCheckoutService {
 }
 ```
 
-Với `catalog` là closed module, tham chiếu này đi vào phần nội bộ chưa công bố. Bài kiểm thử `verify()` cần phát hiện vi phạm cấu trúc khi quan hệ thực sự tồn tại trong mã được phân tích.
+Because `catalog` is a closed module, this reference reaches into an unexposed internal package. The `verify()` test must detect the structural violation when the relationship actually exists in the analyzed code.
 
-**Lưu ý:** trong ví dụ triển khai ban đầu `DefaultCatalogOffers` là package-private, vì thế đoạn phản chứng **không biên dịch được** nếu giữ nguyên visibility. Để quan sát riêng lỗi Spring Modulith, hãy tạo một kiểu nội bộ giả lập `public` cho bài thực hành hoặc tạm đổi visibility trong nhánh thử nghiệm rồi khôi phục. Đừng coi lỗi biên dịch Java là lỗi do `verify()` trả về.
+**Note:** in the original implementation example, `DefaultCatalogOffers` is package-private, so the counterexample **will not compile** if visibility remains unchanged. To observe the Spring Modulith error on its own, create a dummy `public` internal type for this exercise or temporarily change visibility in an experimental branch and revert it afterward. Do not mistake a Java compilation error for an error reported by `verify()`.
 
-Cách điều tra:
+Investigation steps:
 
-1. In `ApplicationModules.of(ShopApplication.class).toString()` để xem ngữ cảnh mô hình.
-2. Chạy `ApplicationModules.of(ShopApplication.class).verify()` để xác định có vi phạm kiến trúc.
-3. Đọc phần phụ thuộc từ `checkout` đến `catalog.internal` trong mã.
-4. Đổi dependency injection về **interface `CatalogOffers` thuộc `catalog::offers`**.
-5. Chạy lại compile, `verify()` và các test hành vi chịu ảnh hưởng.
+1. Print `ApplicationModules.of(ShopApplication.class).toString()` to view model context.
+2. Run `ApplicationModules.of(ShopApplication.class).verify()` to confirm whether an architectural violation exists.
+3. Inspect the dependency from `checkout` to `catalog.internal` in the code.
+4. Switch dependency injection back to the **`CatalogOffers` interface in `catalog::offers`**.
+5. Re-run compilation, `verify()`, and affected behavior tests.
 
-Chỉ thêm một dòng `import` **không được sử dụng** có thể không tạo ra phụ thuộc nhận diện được từ mã đã biên dịch. Khi dựng ví dụ âm, hãy sử dụng kiểu đó ở field, tham số, kết quả hoặc lời gọi cụ thể.
+Merely adding an **unused** `import` statement may not produce a detectable dependency in compiled bytecode. When constructing a negative example, use that type in a field, parameter, return type, or explicit call.
 
-### Ma trận thí nghiệm
+### Experiment Matrix
 
-| Thay đổi trong mã/cấu hình | `toString()` giúp gì? | `verify()` mong đợi | Còn cần test nào? |
+| Change in code/config | How does `toString()` help? | Expected `verify()` | What other tests are needed? |
 | --- | --- | --- | --- |
-| **Baseline:** `checkout` dùng `CatalogOffers` | Cung cấp mô hình tham chiếu để đọc | PASS nếu toàn bộ kiến trúc hợp lệ | Module/integration test |
-| `checkout` dùng `catalog.internal` public | Ngữ cảnh module sở hữu | FAIL vì truy cập phần chưa công bố | Compile trước test |
-| `checkout` dùng `catalog::events` dù chỉ cho phép `offers` | Hỗ trợ xem mô hình và các phần API | FAIL do `allowedDependencies` | Event test nếu cần quyền mới |
-| Xóa `@NamedInterface("offers")` | Có thể giúp đối chiếu thay đổi công bố | FAIL nếu phụ thuộc ngoài module vẫn còn | Compile và review API |
-| Đổi tên `offers` thành `pricing` nhưng giữ quyền cũ | Hỗ trợ tra cứu ngữ cảnh | FAIL do tên cấu hình không khớp | Cập nhật contract |
-| Đổi báo giá từ VND sang USD mà vẫn giữ chữ ký | Không đánh giá ý nghĩa tiền tệ | Có thể PASS | Contract/database/integration |
-| Đặt repository public vào package `catalog.offers` | Có thể vẫn mô tả mô hình hợp lệ | Có thể PASS | Review bề mặt API |
+| **Baseline:** `checkout` uses `CatalogOffers` | Provides a reference model to read | PASS if entire architecture is valid | Module/integration test |
+| `checkout` uses public `catalog.internal` | Owning module context | FAIL due to accessing unexposed internals | Compile before tests |
+| `checkout` uses `catalog::events` while only `offers` is allowed | Helps inspect the model and API sections | FAIL due to `allowedDependencies` | Event test if new permission is needed |
+| Remove `@NamedInterface("offers")` | Can help cross-check exposure changes | FAIL if external dependencies remain | Compile and API review |
+| Rename `offers` to `pricing` while keeping old permission | Helps look up context | FAIL due to configuration name mismatch | Update contract |
+| Change quote from VND to USD while keeping signature | Does not evaluate currency semantics | May PASS | Contract/database/integration |
+| Place public repository inside `catalog.offers` | May still describe a valid model | May PASS | API surface review |
 
-Các kết quả PASS/FAIL trong bảng là **kỳ vọng của bài tập**, không phải kết quả đã chạy trên một repository cụ thể. Một vi phạm ở module khác cũng có thể làm `verify()` thất bại dù thí nghiệm đang tập trung vào `checkout`.
+The PASS/FAIL outcomes in the table are **exercise expectations**, not execution logs from a specific repository. A violation in another module can also cause `verify()` to fail even while the experiment focuses on `checkout`.
 
-## 7. Mô tả cấu trúc khác với observability ở runtime
+## 7. Structure Description vs. Runtime Observability
 
-Tên chương **Observability tests** dễ khiến người học nghĩ `toString()` giống log ứng dụng, metrics hoặc distributed tracing. Thực tế, cần phân biệt ba tầng:
+The chapter name **Observability tests** can mislead learners into thinking `toString()` is like application logs, metrics, or distributed tracing. In reality, three layers must be distinguished:
 
-| Tầng quan sát | Dữ liệu/nguồn | Trả lời điều gì? |
+| Observation layer | Data/source | What does it answer? |
 | --- | --- | --- |
-| **Cấu trúc tĩnh** | `ApplicationModules.of(...).toString()` | Những application module nào được mô hình hóa từ mã/cấu hình? |
-| **Tính hợp lệ kiến trúc** | `ApplicationModules.verify()` | Các quan hệ phụ thuộc hiện tại có đúng quy tắc không? |
-| **Runtime/behavior** | `@ApplicationModuleTest`, integration test, Spring events, log, metrics, trace | Bean có khởi tạo, request/event có chạy, dữ liệu có đúng không? |
+| **Static structure** | `ApplicationModules.of(...).toString()` | Which application modules are modeled from code/config? |
+| **Architectural validity** | `ApplicationModules.verify()` | Do current dependencies obey the rules? |
+| **Runtime/behavior** | `@ApplicationModuleTest`, integration tests, Spring events, logs, metrics, traces | Do beans initialize, do requests/events run, is the data right? |
 
-`toString()` **không** chứng minh:
+`toString()` does **not** prove that:
 
-- Một bean `CatalogOffers` đã được đăng ký và inject thành công trong ứng dụng thật.
-- Một lời gọi `findBySku` mất bao nhiêu mili giây hoặc phát sinh bao nhiêu truy vấn SQL.
-- Event `OrderPlaced` hoặc `PriceChanged` đã được publish, commit hay xử lý xong.
-- Transaction thực sự rollback, hay nhiều yêu cầu đồng thời có thể gây mất cập nhật.
-- Một request đã đi qua module nào theo thời gian thực.
+- A `CatalogOffers` bean is registered and injected properly in the real application.
+- A `findBySku` call takes a certain number of milliseconds or issues a specific number of SQL queries.
+- An `OrderPlaced` or `PriceChanged` event was published, committed, or finished processing.
+- A transaction actually rolls back, or concurrent requests cannot cause lost updates.
+- A request passed through particular modules at runtime.
 
-Các câu hỏi đó thuộc các phép kiểm tra hành vi hoặc công cụ quan sát runtime. Mô tả module là **bản đồ của hệ thống**, không phải **bản ghi hành trình của một request**.
+Those questions belong to behavioral checks or runtime observability tools. The module description is **a map of the system**, not **a journey log of a request**.
 
-### Liên hệ với logs và traces
+### Relation to Logs and Traces
 
-Khi điều tra lỗi production, log và trace có thể cho biết một request `checkout` gọi API của `catalog` rồi thất bại. Nhưng log đó không bảo đảm mã nguồn không có một phụ thuộc “đi tắt” đến `catalog.internal` ở đường chạy khác. Ngược lại, `verify()` có thể bảo vệ ranh giới tĩnh nhưng không nói lời gọi nào đang chậm.
+When investigating production issues, logs and traces might show that a `checkout` request called a `catalog` API and failed. Yet those logs do not guarantee the codebase has no "shortcut" dependency into `catalog.internal` along another execution path. Conversely, `verify()` protects static boundaries but cannot tell which call is slow.
 
-Vì vậy nên dùng **cả hai**: architecture test để giữ topology hợp lệ, và test/observability runtime để biết các luồng nghiệp vụ hoạt động thế nào.
+Therefore, use **both**: architecture tests to keep the topology valid, and runtime tests/observability to see how business flows behave.
 
-## 8. Dùng `@ApplicationModuleTest` để bổ sung bằng chứng về module thực tế
+## 8. Using `@ApplicationModuleTest` to Add Real Module Evidence
 
-Sau khi `toString()` giúp xác nhận module `catalog` tồn tại, hãy kiểm tra **Spring context** có khởi tạo đúng bean hợp đồng không:
+Once `toString()` confirms that the `catalog` module exists, verify that the **Spring context** initializes the contract bean properly:
 
 ```java
 // src/test/java/com/example/shop/catalog/CatalogModuleTest.java
@@ -438,152 +438,152 @@ class CatalogModuleTest {
 }
 ```
 
-Bài test này khởi tạo phạm vi module phù hợp nhờ `@ApplicationModuleTest`. Nó kiểm tra bean `CatalogOffers` và kết quả dữ liệu của ví dụ. Để chạy được, project cần Spring Modulith test và các dependency Spring Boot Test, JUnit, AssertJ phù hợp.
+This test bootstraps the appropriate module scope using `@ApplicationModuleTest`. It checks the `CatalogOffers` bean and the sample data output. To run it, the project needs Spring Modulith test along with the appropriate Spring Boot Test, JUnit, and AssertJ dependencies.
 
-Đối với implementation thật dựa vào JPA, test cần datasource, schema và dữ liệu kiểm thử thích hợp. Nếu module phụ thuộc những module khác, phạm vi bootstrap hoặc test double phải được thiết kế đúng thay vì biến lớp implementation nội bộ thành API chỉ để test nạp được context.
+For a real JPA-backed implementation, the test needs a suitable datasource, schema, and test data. If a module depends on other modules, bootstrap scope or test doubles must be designed properly rather than turning an internal implementation class into a public API just so the test can load the context.
 
-**Cần duy trì `verify()` riêng:** có bean hợp lệ ở runtime không đồng nghĩa module khác đã tham chiếu đúng API ở mức kiến trúc.
+**Maintain `verify()` separately:** having a valid bean at runtime does not mean other modules reference the right API at the architectural level.
 
-## 9. Mô tả module không thay thế test sự kiện và database
+## 9. Module Description Does Not Replace Event and Database Tests
 
-Khi hệ thống được mở rộng, `catalog` có thể phát `PriceChanged`, còn `checkout` có thể tạo đơn và ghi database. Đây là những tình huống cần test bổ trợ, dù mô hình module vẫn trông đúng.
+As the system grows, `catalog` might emit `PriceChanged`, and `checkout` might create orders and write to a database. These scenarios require supplementary tests even when the module model looks correct.
 
-### Khi có event
+### When Events Are Involved
 
-Giả sử module `catalog` công bố `catalog::events` chứa kiểu `PriceChanged`. Cần kiểm tra riêng:
+Suppose the `catalog` module exposes `catalog::events` containing `PriceChanged`. You must verify separately:
 
-1. **Cấu trúc:** module nghe sự kiện có quyền phụ thuộc đúng named interface `events` hay không?
-2. **Phát sự kiện:** thao tác thay giá có thực sự phát `PriceChanged` chứa đúng SKU, mức giá và thời điểm không?
-3. **Giao dịch:** event được phát hoặc xử lý trước/sau commit theo ý đồ nghiệp vụ chưa?
-4. **Listener:** người tiêu thụ xử lý sự kiện đúng, kể cả tình huống nhận lặp hoặc xử lý lại?
-5. **Bảo mật dữ liệu:** event payload có vô tình mang entity hoặc dữ liệu không cần thiết không?
+1. **Structure:** does the listening module have permission to depend on the `events` named interface?
+2. **Event publication:** does a price change operation actually publish `PriceChanged` with the right SKU, price, and timestamp?
+3. **Transactions:** is the event published or processed before/after commit according to business intent?
+4. **Listeners:** do consumers handle the event properly, including duplicate delivery or reprocessing scenarios?
+5. **Data safety:** does the event payload accidentally leak entities or unnecessary data?
 
-`ApplicationModules.toString()` có thể giúp nhận diện các module liên quan, nhưng **không thể tự trả lời năm câu hỏi trên**. Test event với `@ApplicationModuleTest`, Spring Test application events hoặc các công cụ scenario của Spring Modulith theo phiên bản đang sử dụng cần kiểm chứng hành vi thực tế.
+`ApplicationModules.toString()` can help identify the involved modules, but **cannot answer those five questions by itself**. Event tests using `@ApplicationModuleTest`, Spring Test application events, or Spring Modulith scenario tools (per your version) are required to verify actual behavior.
 
-### Khi có database
+### When a Database Is Involved
 
-Sau khi chuyển `DefaultCatalogOffers` từ in-memory sang repository/JPA:
+After migrating `DefaultCatalogOffers` from in-memory to a repository/JPA:
 
-| Nguy cơ | Test phù hợp | Tại sao `toString()` không đủ? |
+| Risk | Appropriate test | Why `toString()` is not enough |
 | --- | --- | --- |
-| Thiếu bean repository, context không khởi tạo | `@ApplicationModuleTest` hoặc integration test | Cấu trúc package không xác nhận Spring wiring |
-| Truy vấn sai SKU | Database/contract test | Mô hình module không chứa giá trị bản ghi |
-| Giá trị hoặc tiền tệ bị ánh xạ sai | Producer contract/integration | Kiểu API đúng vẫn có thể trả dữ liệu sai |
-| Transaction sai hoặc race condition | Integration/concurrency test | Phụ thuộc hợp lệ không chứng minh atomicity |
-| DTO vô tình trả entity JPA | API review, test chữ ký, integration | Một phần API được công bố có thể vẫn thiết kế quá rộng |
-| Module tiêu thụ import repository trực tiếp | `ApplicationModules.verify()` | Đây là vấn đề ranh giới, không phải SQL |
+| Missing repository bean, context fails to start | `@ApplicationModuleTest` or integration test | Package structure does not confirm Spring wiring |
+| Wrong SKU query | Database/contract test | Module model does not contain record values |
+| Amount or currency mapped incorrectly | Producer contract/integration | Valid API types can still return wrong data |
+| Wrong transaction or race condition | Integration/concurrency test | Valid dependencies do not prove atomicity |
+| DTO accidentally returns JPA entity | API review, signature test, integration | An exposed API section might still be overly broad |
+| Consumer module imports repository directly | `ApplicationModules.verify()` | This is a boundary issue, not a SQL issue |
 
-Giữ các loại kiểm tra ở đúng tầng giúp người học **không nhầm tính quan sát của mô hình với tính đúng đắn của hệ thống khi chạy**.
+Keeping checks at the right layer helps learners **avoid confusing model observability with runtime system correctness**.
 
-## 10. Biến mô tả cấu trúc thành công cụ điều tra trong CI
+## 10. Turning Structure Descriptions into an Investigation Tool in CI
 
-Một pipeline có thể chạy kiến trúc test cùng các nhóm test khác khi mở pull request:
+A pipeline can run architecture tests alongside other test suites on pull requests:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc với Maven:
+Or with Maven:
 
 ```bash
 mvn test
 ```
 
-Nếu các integration test nằm trong task/plugin riêng, CI cần chạy thêm các bước được dự án cấu hình. Không nên mặc định một lệnh `test` đơn lẻ sẽ chạy mọi bài test tích hợp.
+If integration tests reside in a separate task/plugin, CI must run the extra steps configured by the project. Do not assume a single `test` command runs every integration test.
 
-### Quy trình đề xuất
+### Recommended Workflow
 
-1. **Compile:** đảm bảo mã nguồn và chữ ký Java hợp lệ.
-2. **In mô hình khi cần:** trong test kiến trúc hoặc job chẩn đoán, gọi `ApplicationModules.of(ShopApplication.class).toString()`; lưu log/test report ở nơi người review có thể đọc.
-3. **Chặn sai kiến trúc:** gọi `ApplicationModules.verify()` và để test JUnit thất bại nếu có vi phạm.
-4. **Kiểm tra hành vi:** chạy `@ApplicationModuleTest`, test event, database và integration phù hợp.
-5. **Review thay đổi topology:** nếu xuất hiện module mới, package bị di chuyển hoặc named interface đổi tên, đối chiếu với quyết định thiết kế.
-6. **Giữ output có kiểm soát:** log cấu trúc có thể chứa tên package/class nội bộ, nên lưu trong phạm vi CI phù hợp; không tự động công khai khi dự án có yêu cầu bảo mật.
+1. **Compile:** ensure source code and Java signatures are valid.
+2. **Print model when needed:** in architecture tests or diagnostic jobs, call `ApplicationModules.of(ShopApplication.class).toString()`; store logs/test reports where reviewers can read them.
+3. **Block architectural violations:** call `ApplicationModules.verify()` and let the JUnit test fail on violations.
+4. **Verify behavior:** run `@ApplicationModuleTest`, event, database, and integration tests as appropriate.
+5. **Review topology changes:** if new modules appear, packages move, or named interfaces are renamed, cross-check against design decisions.
+6. **Keep output controlled:** structural logs may contain internal package/class names, so store them within appropriate CI access scopes; do not expose them publicly if the project has security requirements.
 
-**Không dùng `try/catch` để nuốt lỗi của `verify()`.** Nếu chỉ in `toString()` rồi coi job PASS, quality gate đã mất nhiệm vụ bảo vệ ranh giới.
+**Do not use `try/catch` to swallow errors from `verify()`.** If you only print `toString()` and let the job PASS, the quality gate loses its purpose of guarding boundaries.
 
-### Khi nào nên in mô tả?
+### When Should You Print the Description?
 
-- Lúc đầu xây dựng bộ test kiến trúc để xác nhận mô hình phát hiện đúng.
-- Trong một job chẩn đoán hoặc khi có thay đổi package/module lớn.
-- Khi `verify()` thất bại và người đọc cần ngữ cảnh về các application module.
-- Khi onboarding để giới thiệu ranh giới hiện tại của codebase.
+- Initially when building the architecture test suite to confirm module detection matches intent.
+- In a diagnostic job or during major package/module restructurings.
+- When `verify()` fails and readers need context about the application modules.
+- During onboarding to introduce the codebase's current boundaries.
 
-Không nhất thiết in một mô tả dài trên mọi request runtime. `ApplicationModules` phù hợp với **phân tích cấu trúc ở môi trường phát triển/test**, không phải cơ chế logging lưu lượng nghiệp vụ.
+It is unnecessary to print a long description on every runtime request. `ApplicationModules` belongs to **structural analysis in development/test environments**, not business-traffic logging mechanisms.
 
-## 11. Phân biệt “cấu trúc quan sát được” với “cấu trúc mong muốn”
+## 11. Distinguishing "Observed Structure" from "Intended Structure"
 
-Một lỗi tư duy phổ biến là cho rằng **mọi thứ được `toString()` hiển thị đều đã được thiết kế đúng**. Thực tế, mô hình được xây dựng từ **mã hiện tại**, bao gồm cả những sai sót do cách tổ chức package.
+A common misconception is assuming **everything displayed by `toString()` is already well-designed**. In reality, the model is built from the **current code**, including mistakes in package organization.
 
-Ví dụ:
+For example:
 
-- Nếu lập trình viên đặt lớp `CheckoutService` nhầm vào package `catalog.internal`, mô hình sẽ xem đó là phần code của `catalog`, trong khi nhóm nghiệp vụ muốn nó thuộc `checkout`.
-- Nếu một package `misc` được thêm ở cùng mức package module và bị nhận diện là một application module mới, mô hình có thể phản ánh sự tồn tại đó dù nhóm chưa hề thống nhất mô-đun `misc`.
-- Nếu một repository được đặt trong package có `@NamedInterface`, mô hình có thể coi repository là API công bố hợp lệ theo khai báo, dù đó là quyết định thiết kế không mong muốn.
-- Nếu `checkout` được cấp quyền phụ thuộc quá rộng, `verify()` cũng có thể PASS vì quy tắc đã bị nới lỏng; điều này không tự chứng minh quyền rộng hơn là cần thiết.
+- If a developer accidentally places `CheckoutService` in `catalog.internal`, the model treats it as part of `catalog`, whereas the business team intends it to belong to `checkout`.
+- If a `misc` package is added at the module package level and gets detected as a new application module, the model reflects its existence even if the team never agreed on a `misc` module.
+- If a repository is placed in a package annotated with `@NamedInterface`, the model may treat the repository as a valid exposed API as declared, even though that is an undesirable design decision.
+- If `checkout` is granted overly broad dependency permissions, `verify()` may PASS because the rule was relaxed; this does not prove the broader permission is necessary.
 
-Do đó, quy trình review phải so sánh **mô hình thực tế** với **ý đồ thiết kế**, không chỉ kiểm tra công cụ có chạy được hay không. `toString()` giúp thấy cái đang có; `verify()` bảo vệ các bất biến được biểu diễn; review và test chuyên biệt bảo vệ chất lượng quyết định kiến trúc.
+Therefore, the review process must compare the **actual model** against the **design intent**, not just check whether the tool runs without errors. `toString()` reveals what exists; `verify()` guards the expressed invariants; reviews and dedicated tests guard the quality of architectural decisions.
 
-### Một checklist quan sát cấu trúc
+### A Structure Observation Checklist
 
-- [ ] `ShopApplication` nằm ở package gốc mong muốn để Spring Modulith phát hiện các application module.
-- [ ] `catalog` và `checkout` được nhận diện đúng theo cách tổ chức package.
-- [ ] Những kiểu API liên module nằm ở package gốc hoặc package `@NamedInterface` có chủ đích.
-- [ ] `catalog.internal` giữ repository, entity và implementation; `checkout` không tham chiếu trực tiếp các kiểu đó.
-- [ ] `allowedDependencies` của `checkout` biểu diễn đúng `catalog::offers`.
-- [ ] `verify()` được chạy trong test suite, không chỉ có `toString()` được in ra.
-- [ ] Khi module/topology thay đổi, có review danh sách module và các đường phụ thuộc dự kiến.
-- [ ] Test module, sự kiện, database và tích hợp vẫn được chạy cho các rủi ro liên quan.
+- [ ] `ShopApplication` sits in the intended root package so Spring Modulith detects application modules properly.
+- [ ] `catalog` and `checkout` are detected according to the package organization.
+- [ ] Cross-module API types live in the module root package or intentional `@NamedInterface` packages.
+- [ ] `catalog.internal` keeps repositories, entities, and implementations; `checkout` does not reference those types directly.
+- [ ] `allowedDependencies` on `checkout` accurately expresses `catalog::offers`.
+- [ ] `verify()` runs in the test suite, not just printing `toString()`.
+- [ ] When modules/topology change, review the module list and expected dependency paths.
+- [ ] Module, event, database, and integration tests continue to run for their respective risks.
 
-## 12. Bài thực hành: từ mô tả cấu trúc tới kiểm chứng có ý nghĩa
+## 12. Exercise: From Structure Description to Meaningful Verification
 
-### Đề bài
+### Prompt
 
-Bạn phụ trách một pull request chuyển hệ thống bán hàng từ các package hỗn hợp sang hai application module `catalog` và `checkout`. Người viết PR báo rằng “`ApplicationModules.toString()` đã in ra đúng hai tên nên cấu trúc chắc chắn hợp lệ”. Bạn cần chứng minh vì sao kết luận đó chưa đủ và xây dựng bộ kiểm chứng tin cậy.
+You are reviewing a pull request migrating a sales system from mixed packages into two application modules: `catalog` and `checkout`. The PR author claims that "`ApplicationModules.toString()` printed both names correctly, so the structure is definitely valid." You need to demonstrate why that conclusion is insufficient and build a reliable verification suite.
 
-### Các bước thực hiện
+### Steps
 
-1. **Thiết lập mô hình:** đặt `ShopApplication` trong `com.example.shop`, tạo các package `catalog`, `checkout`; giữ implementation tại `catalog.internal`.
-2. **Công bố hợp đồng:** tạo `catalog.offers` với `@NamedInterface("offers")`, `CatalogOffers` và `OfferQuote`.
-3. **Giới hạn người tiêu thụ:** trong `checkout/package-info.java` đặt `allowedDependencies = "catalog::offers"`; `CheckoutPricingService` chỉ inject `CatalogOffers`.
-4. **In mô tả:** viết `ApplicationModules.of(ShopApplication.class).toString()` trong test JUnit; quan sát các application module được nhận diện mà không giả định một định dạng chuỗi cố định.
-5. **Viết quality gate:** thêm `ApplicationModules.of(ShopApplication.class).verify()` và chạy baseline; phân biệt đâu là bước quan sát, đâu là bước kiểm chứng.
-6. **Tạo phụ thuộc sai:** cho `checkout` thực sự tham chiếu một kiểu `public` giả lập nằm ở `catalog.internal`, chạy compile và `verify()`; giải thích vì sao module name đúng nhưng quan hệ phụ thuộc vẫn sai.
-7. **Tạo sai lệch API:** tạm bỏ `@NamedInterface("offers")` hoặc đổi tên nhưng không cập nhật `allowedDependencies`; quan sát sự thay đổi và lỗi kiến trúc.
-8. **Tạo lỗi hành vi:** giữ nguyên cấu trúc nhưng đổi mức giá từ `120000` thành `120`; kiểm tra vì sao `toString()` và `verify()` không phát hiện, còn `@ApplicationModuleTest` phải có assertion bắt lỗi.
-9. **Khôi phục:** bỏ mọi thay đổi cố ý sai, chạy lại test kiến trúc và test hành vi, bổ sung event/database/integration tests nếu hệ thống có các thành phần ấy.
-10. **Đưa vào CI:** yêu cầu compile, `verify()` và các test hành vi bắt buộc đều PASS; giữ bản mô tả như thông tin hỗ trợ điều tra, không dùng snapshot chuỗi làm rào chắn chính.
+1. **Set up the model:** place `ShopApplication` in `com.example.shop`, create packages `catalog` and `checkout`; keep implementations in `catalog.internal`.
+2. **Expose the contract:** create `catalog.offers` with `@NamedInterface("offers")`, `CatalogOffers`, and `OfferQuote`.
+3. **Restrict the consumer:** in `checkout/package-info.java`, set `allowedDependencies = "catalog::offers"`; inject only `CatalogOffers` into `CheckoutPricingService`.
+4. **Print the description:** write `ApplicationModules.of(ShopApplication.class).toString()` in a JUnit test; observe the detected application modules without assuming a fixed string format.
+5. **Write the quality gate:** add `ApplicationModules.of(ShopApplication.class).verify()` and run the baseline; distinguish the observation step from the verification step.
+6. **Introduce an invalid dependency:** make `checkout` actually reference a dummy `public` type in `catalog.internal`, compile, and run `verify()`; explain why the module names are right while the dependency relationship is wrong.
+7. **Introduce an API mismatch:** temporarily remove `@NamedInterface("offers")` or rename it without updating `allowedDependencies`; observe the structural change and architectural error.
+8. **Introduce a behavioral bug:** keep the structure intact but change the quote amount from `120000` to `120`; verify why `toString()` and `verify()` do not catch it, while `@ApplicationModuleTest` needs assertions to catch it.
+9. **Restore:** revert all intentional faults, re-run architecture and behavior tests, and add event/database/integration tests if the system includes those components.
+10. **Integrate into CI:** require compilation, `verify()`, and mandatory behavior tests to PASS; keep the description output as diagnostic support rather than using string snapshots as the primary gate.
 
-### Bảng kết quả mong đợi
+### Expected Outcome Table
 
-| Trạng thái | Mô tả từ `toString()` | `verify()` | Test hành vi |
+| State | Output from `toString()` | `verify()` | Behavior tests |
 | --- | --- | --- | --- |
-| Hai module đúng, phụ thuộc đúng, giá đúng | Dùng để đọc cấu trúc | **PASS** | **PASS** |
-| Hai module đúng nhưng `checkout` dùng `internal` | Vẫn có thể nhận diện đúng hai module | **FAIL** | Có thể không phát hiện |
-| Hai module đúng nhưng named interface bị đổi sai tên | Dùng để xem cấu trúc hiện tại | **FAIL** | Có thể không phát hiện |
-| Hai module đúng, phụ thuộc đúng nhưng giá sai | Có thể trông không đổi | **PASS** | **FAIL** nếu test có assertion về giá |
-| Đặt code nhầm package làm sai ranh giới sở hữu | Có thể cho thấy mô hình khác kỳ vọng | Tùy quy tắc được khai báo | Cần review tổ chức mã |
+| Both modules valid, dependencies valid, price valid | Used to read the structure | **PASS** | **PASS** |
+| Both modules valid, `checkout` uses `internal` | May still detect both modules cleanly | **FAIL** | May not detect |
+| Both modules valid, named interface renamed incorrectly | Used to inspect current structure | **FAIL** | May not detect |
+| Both modules valid, dependencies valid, wrong price | Looks unchanged | **PASS** | **FAIL** if test asserts price |
+| Code placed in wrong package, breaking ownership boundary | May show model differs from expectations | Depends on declared rules | Needs code organization review |
 
-Đây là kết quả **kỳ vọng theo tình huống minh họa**, không phải log thực thi của một dự án cụ thể.
+These are **expected outcomes for the illustrative scenarios**, not execution logs from a specific project.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1. Vì sao `toString()` hữu ích nhưng không phải architecture test?** Vì nó cung cấp mô tả dễ đọc của mô hình, không tự áp đặt một assertion rằng các phụ thuộc tuân thủ mọi quy tắc kiến trúc.
+**1. Why is `toString()` useful yet not an architecture test?** Because it provides a readable description of the model without enforcing assertions that dependencies comply with all architectural rules.
 
-**2. Khi `verify()` thất bại, vì sao nên in mô hình trước khi gọi nó?** Để có thêm ngữ cảnh nhận diện module và tổ chức package trong log ngay cả khi test ném lỗi.
+**2. When `verify()` fails, why should you print the model before calling it?** To capture module detection and package organization context in the logs even when the test throws an error.
 
-**3. Có nên assert nguyên văn toàn bộ chuỗi `toString()` không?** Thông thường không. Định dạng không phải hợp đồng máy đọc ổn định; hãy assert các bất biến kiến trúc thực sự và dùng `verify()` làm gate.
+**3. Should you assert exact equality on the entire `toString()` output?** Usually not. The format is not a stable machine-readable contract; assert real architectural invariants and use `verify()` as the gate.
 
-**4. Nếu test module PASS nhưng `verify()` FAIL thì sao?** Khả năng khởi tạo bean và hành vi cục bộ chưa sửa được một phụ thuộc chéo module sai; phải sửa chiều hoặc phạm vi phụ thuộc.
+**4. What if module tests PASS while `verify()` FAILS?** Successful bean initialization and local behavior do not fix an invalid cross-module dependency; you must fix the dependency direction or scope.
 
-**5. Nếu `verify()` PASS nhưng dữ liệu báo giá sai thì sao?** Kiến trúc không vi phạm các quy tắc được kiểm tra, nhưng cần sửa implementation và tăng độ bao phủ của producer/consumer contract, database hoặc integration test.
+**5. What if `verify()` PASSES while quote data is wrong?** The architecture does not violate the checked rules, but you need to fix the implementation and expand producer/consumer contract, database, or integration test coverage.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**`ApplicationModules.toString()` giúp quan sát và diễn giải mô hình module đang được Spring Modulith nhận diện.** Hãy dùng nó khi khám phá cấu trúc, onboarding, review refactor hoặc chẩn đoán lỗi kiểm chứng; đừng phụ thuộc vào một định dạng chuỗi bất biến. **`ApplicationModules.verify()` mới là bước phán định ranh giới kiến trúc**, bao gồm phụ thuộc không được công bố, `allowedDependencies` và chu trình. Cuối cùng, **`@ApplicationModuleTest`**, kiểm thử sự kiện, database, tích hợp và observability runtime cung cấp bằng chứng về hành vi thật. Khi được ghép thành **quality gate CI**, các công cụ này giúp một mô hình vừa dễ hiểu vừa có ranh giới và hành vi được bảo vệ.
+**`ApplicationModules.toString()` helps observe and interpret the module model detected by Spring Modulith.** Use it when exploring structure, onboarding, reviewing refactors, or diagnosing verification failures; do not rely on an immutable string format. **`ApplicationModules.verify()` is the step that adjudicates architectural boundaries**, including unexposed dependencies, `allowedDependencies`, and cycles. Finally, **`@ApplicationModuleTest`**, event testing, database testing, integration testing, and runtime observability provide evidence of real behavior. Combined into a **CI quality gate**, these tools keep a model both easy to understand and protected in its boundaries and behavior.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Application Modules và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Reference — Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

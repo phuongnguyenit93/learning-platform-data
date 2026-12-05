@@ -1,8 +1,8 @@
-# @SpringBootTest với máy chủ chạy trên cổng ngẫu nhiên
+# @SpringBootTest with a Server Running on a Random Port
 
-Trong kiểm thử Spring Security, một test chạy xanh với `MockMvc` hoặc `WebTestClient.bindToApplicationContext(...)` có thể chứng minh rất tốt **các filter và authorization rule trong ApplicationContext**. Tuy nhiên, đôi khi ta cần kiểm tra một mức tích hợp khác: ứng dụng **thật sự khởi động HTTP server**, client tạo kết nối tới một cổng TCP đang lắng nghe, gửi credential qua mạng và nhận response với status, body, headers, cookies theo cấu hình hiện hành.
+In Spring Security testing, a passing test with `MockMvc` or `WebTestClient.bindToApplicationContext(...)` can effectively prove **the filters and authorization rules inside the ApplicationContext**. However, sometimes we need to test another level of integration: the application **actually starts an HTTP server**, the client establishes a connection to a listening TCP port, sends credentials over the network, and receives a response with status, body, headers, and cookies according to the active configuration.
 
-Spring Boot hỗ trợ kịch bản này bằng:
+Spring Boot supports this scenario with:
 
 ```java
 @SpringBootTest(
@@ -10,13 +10,13 @@ Spring Boot hỗ trợ kịch bản này bằng:
 )
 ```
 
-Đây là chủ đề của bài **“@SpringBootTest với máy chủ chạy trên cổng ngẫu nhiên”** thuộc module **SPRING_SECURITY_TESTING**. Bài học tập trung vào kiểm chứng xác thực, phân quyền và HTTP security thực tế bằng Spring Security trên **Servlet** và **Reactive**, làm rõ vai trò của `TestRestTemplate`, `WebTestClient`, `@LocalServerPort`, `@WithMockUser` và các helper JWT/OAuth2/OIDC của `spring-security-test`.
+This is the topic of the lesson **“@SpringBootTest with a Server Running on a Random Port”** in the **SPRING_SECURITY_TESTING** module. The lesson focuses on verifying real authentication, authorization, and HTTP security with Spring Security on **Servlet** and **Reactive**, clarifying the roles of `TestRestTemplate`, `WebTestClient`, `@LocalServerPort`, `@WithMockUser`, and the JWT/OAuth2/OIDC helpers from `spring-security-test`.
 
-Sau khi học, bạn có thể viết một bộ kiểm thử `200/401/403` đi qua HTTP server thật, phân biệt nó với test mock authentication, xử lý trạng thái CSRF/session chính xác, và hiểu vì sao `@Transactional` đặt trên phương thức test **không tự rollback** thay đổi dữ liệu thực hiện trong luồng HTTP server.
+After completing this lesson, you will be able to write a `200/401/403` test suite that goes through a real HTTP server, distinguish it from mock authentication tests, handle CSRF/session state properly, and understand why `@Transactional` placed on a test method **does not automatically roll back** data changes made in the HTTP server execution flow.
 
-## 1. RANDOM_PORT thay đổi điều gì trong một bài kiểm thử?
+## 1. What does RANDOM_PORT change in a test?
 
-Với `@SpringBootTest(webEnvironment = RANDOM_PORT)`, Spring Boot khởi tạo một **ApplicationContext đầy đủ** cho ứng dụng web và khởi động embedded server trên một cổng được hệ điều hành chọn tự động.
+With `@SpringBootTest(webEnvironment = RANDOM_PORT)`, Spring Boot initializes a **full ApplicationContext** for the web application and starts an embedded server on a port automatically chosen by the operating system.
 
 ```mermaid
 sequenceDiagram
@@ -27,47 +27,47 @@ sequenceDiagram
     participant App as Controller / Service
     participant DB as Database
 
-    Test->>HTTP: Gửi request với credential thật
+    Test->>HTTP: Send request with real credentials
     HTTP->>Port: TCP/HTTP request
     Port->>Chain: Authentication + Authorization
-    alt Credential thiếu hoặc sai
+    alt Missing or invalid credentials
         Chain-->>Port: 401
-    else Đã xác thực, thiếu quyền
+    else Authenticated, missing authority
         Chain-->>Port: 403
-    else Đúng danh tính và quyền
-        Chain->>App: Tiếp tục xử lý
-        App->>DB: Ghi/đọc dữ liệu (nếu có)
-        DB-->>App: Kết quả
+    else Valid identity and authority
+        Chain->>App: Continue processing
+        App->>DB: Read/write data (if any)
+        DB-->>App: Result
         App-->>Port: Response
     end
     Port-->>HTTP: HTTP status + headers + body
     HTTP-->>Test: Assertions
 ```
 
-Các yếu tố đáng chú ý:
+Key characteristics:
 
-- `@SpringBootTest` là **full-context test**, không phải controller slice như `@WebMvcTest` hoặc `@WebFluxTest`.
-- `RANDOM_PORT` khởi động một server thật: request được gửi qua HTTP thay vì gọi trực tiếp `DispatcherServlet` hoặc WebFlux handler trong test process.
-- `@LocalServerPort` đọc cổng được cấp cho **ApplicationContext của test**, không phải cổng ứng dụng cố định trong production.
-- `TestRestTemplate` (đối với Servlet/Spring MVC) hoặc `WebTestClient.bindToServer()` (đối với WebFlux) tạo request mạng có thể quan sát được.
-- Server và test chạy trong **các thread khác nhau**; các cơ chế chỉ gắn với thread test không được coi là credential của HTTP client.
-- Một server thật **chưa** đồng nghĩa với môi trường end-to-end đầy đủ: database, Kafka, OAuth2 Authorization Server, proxy hoặc các dịch vụ khác có thể vẫn được mock hay thay bằng test fixture.
+- `@SpringBootTest` is a **full-context test**, not a controller slice like `@WebMvcTest` or `@WebFluxTest`.
+- `RANDOM_PORT` starts a real server: requests are sent over HTTP instead of invoking `DispatcherServlet` or the WebFlux handler directly inside the test process.
+- `@LocalServerPort` reads the port assigned to the **test's ApplicationContext**, not a fixed application port in production.
+- `TestRestTemplate` (for Servlet/Spring MVC) or `WebTestClient.bindToServer()` (for WebFlux) makes observable network requests.
+- The server and the test run in **different threads**; mechanisms bound only to the test thread are not treated as HTTP client credentials.
+- A real server **does not yet** mean a full end-to-end environment: databases, Kafka, OAuth2 Authorization Server, proxies, or other services may still be mocked or replaced with test fixtures.
 
-### 1.1. Phân biệt MOCK và RANDOM_PORT
+### 1.1. Distinguishing MOCK and RANDOM_PORT
 
-| Thiết lập | Có embedded HTTP server? | Full context hay slice? | Client test thường dùng |
+| Setup | Embedded HTTP server? | Full context or slice? | Typical test client |
 | --- | :---: | --- | --- |
-| `@WebMvcTest` + `MockMvc` | Không | MVC slice | `MockMvc` |
-| `@WebFluxTest` + `WebTestClient` | Không | WebFlux slice | `WebTestClient` in-process |
-| `@SpringBootTest(webEnvironment = MOCK)` + `MockMvc` | Không bắt buộc mở cổng | Full context | `MockMvc` |
-| `@SpringBootTest(webEnvironment = RANDOM_PORT)` | Có | Full context | `TestRestTemplate` hoặc `WebTestClient` qua HTTP |
-| `@SpringBootTest(webEnvironment = DEFINED_PORT)` | Có, cổng cấu hình | Full context | HTTP client bên ngoài hoặc test client |
+| `@WebMvcTest` + `MockMvc` | No | MVC slice | `MockMvc` |
+| `@WebFluxTest` + `WebTestClient` | No | WebFlux slice | In-process `WebTestClient` |
+| `@SpringBootTest(webEnvironment = MOCK)` + `MockMvc` | No port required | Full context | `MockMvc` |
+| `@SpringBootTest(webEnvironment = RANDOM_PORT)` | Yes | Full context | `TestRestTemplate` or `WebTestClient` over HTTP |
+| `@SpringBootTest(webEnvironment = DEFINED_PORT)` | Yes, configured port | Full context | External HTTP client or test client |
 
-**Hai trục cần tách riêng:** *full context so với slice* và *in-process so với real HTTP*. Chúng không đồng nghĩa. Full context có thể chạy với `MOCK`; còn `RANDOM_PORT` cho biết thật sự có server lắng nghe.
+**Two axes must be separated:** *full context versus slice* and *in-process versus real HTTP*. They are not synonymous. A full context can run with `MOCK`, while `RANDOM_PORT` indicates there is an actual server listening.
 
-## 2. Vì sao phải dùng cổng ngẫu nhiên?
+## 2. Why use a random port?
 
-Nếu nhiều test suite hoặc hai CI worker cùng cố khởi động ứng dụng ở `8080`, một bên có thể thất bại vì `Address already in use`. Khi chọn `RANDOM_PORT`, Spring Boot yêu cầu cổng động (`server.port=0`), server nhận một cổng còn trống lúc bind.
+If multiple test suites or two CI workers simultaneously try to start the application on `8080`, one may fail with `Address already in use`. When choosing `RANDOM_PORT`, Spring Boot requests a dynamic port (`server.port=0`), and the server receives an available port at bind time.
 
 ```java
 @SpringBootTest(
@@ -85,23 +85,23 @@ class SecurityHttpIT {
 }
 ```
 
-`@LocalServerPort` nằm trong package `org.springframework.boot.test.web.server.LocalServerPort` ở các phiên bản Spring Boot 3.x. Với Spring Boot cũ hơn, package có thể khác; hãy dùng API tương ứng dependency thực tế.
+`@LocalServerPort` is in the `org.springframework.boot.test.web.server.LocalServerPort` package in Spring Boot 3.x versions. For older Spring Boot versions, the package may differ; use the API matching your actual dependencies.
 
-**Không tự đoán port** hoặc đọc `server.port` rồi nghĩ đó là cổng thực đã bind. Với `server.port=0`, giá trị cấu hình vẫn là `0`, còn `@LocalServerPort` phản ánh cổng runtime.
+**Do not guess the port** or read `server.port` and assume it is the actual bound port. With `server.port=0`, the configured property value remains `0`, whereas `@LocalServerPort` reflects the runtime port.
 
-Khi sử dụng `TestRestTemplate` được Spring Boot cung cấp trong `RANDOM_PORT`, bạn có thể gọi URL tương đối như `"/api/reports/42"`. Khi tự dựng `WebTestClient.bindToServer()`, cần truyền `baseUrl("http://localhost:" + port)` hoặc URL server đã được cấu hình cụ thể.
+When using `TestRestTemplate` provided by Spring Boot in `RANDOM_PORT`, you can call relative URLs such as `"/api/reports/42"`. When building `WebTestClient.bindToServer()` manually, you must pass `baseUrl("http://localhost:" + port)` or the specifically configured server URL.
 
-### 2.1. RANDOM_PORT không có nghĩa một port mới cho mọi method
+### 2.1. RANDOM_PORT does not mean a new port for every method
 
-Spring Test có **ApplicationContext cache**. Khi nhiều test class sử dụng cùng cấu hình context, chúng có thể dùng chung context và cùng embedded server/port. Port được cấp ở **lúc server khởi động**, không nhất thiết đổi ở mọi phương thức `@Test`.
+Spring Test has **ApplicationContext caching**. When multiple test classes use the same context configuration, they can share the same context and the same embedded server/port. The port is assigned **at server startup**, and does not necessarily change on every `@Test` method.
 
-Nếu một bài test sửa dữ liệu, singleton state hoặc mock configuration có thể ảnh hưởng bài khác, giải pháp là **cô lập dữ liệu và test fixture**, không phải phụ thuộc vào việc port luôn đổi. Chỉ dùng `@DirtiesContext` khi thật sự cần đóng và tạo lại context, vì thao tác này làm suite chậm đáng kể.
+If a test modifies data, singleton state, or mock configuration in a way that could affect another test, the solution is **isolating data and test fixtures**, not relying on the port always changing. Only use `@DirtiesContext` when you truly need to close and recreate the context, as this slows down the test suite significantly.
 
-## 3. Ví dụ Servlet: Spring MVC, HTTP Basic và quyền truy cập API
+## 3. Servlet Example: Spring MVC, HTTP Basic, and API Access Control
 
-Ví dụ đầu tiên dùng Spring Boot 3.x, Java 17+, Spring MVC và Spring Security. Ta tạo một API chỉ cho phép người có authority `SCOPE_reports.read` truy cập.
+The first example uses Spring Boot 3.x, Java 17+, Spring MVC, and Spring Security. We create an API that only allows users with the `SCOPE_reports.read` authority to access it.
 
-Các dependency Gradle chính:
+Core Gradle dependencies:
 
 ```groovy
 dependencies {
@@ -113,9 +113,9 @@ dependencies {
 }
 ```
 
-Ví dụ giả định application class `@SpringBootApplication` nằm ở package cha của controller và security configuration. Đừng khai báo cả các configuration Servlet và Reactive của hai ví dụ trong cùng một test context: chúng là **hai phương án riêng**.
+The example assumes the `@SpringBootApplication` class is in a parent package of the controller and security configuration. Do not declare both the Servlet and Reactive configurations from the two examples in the same test context: they are **two separate setups**.
 
-### 3.1. Controller phản ánh người đã được xác thực
+### 3.1. Controller reflecting the authenticated user
 
 ```java
 @RestController
@@ -151,9 +151,9 @@ class ReportsController {
 }
 ```
 
-Ở đây `Principal` của request cho biết danh tính được Spring Security đưa vào request sau xác thực. Không nên tin một header tùy ý như `X-User` để kết luận người gọi là ai nếu chưa có cơ chế xác thực/chữ ký đáng tin cậy cho header đó.
+Here, the request's `Principal` reveals the identity placed into the request by Spring Security after authentication. You should not trust an arbitrary header like `X-User` to determine who the caller is unless there is a trusted authentication/signing mechanism for that header.
 
-### 3.2. SecurityFilterChain chạy thực trong HTTP server
+### 3.2. SecurityFilterChain actually running in the HTTP server
 
 ```java
 @Configuration
@@ -179,13 +179,13 @@ class ReportsSecurityConfig {
 }
 ```
 
-Cấu hình cố ý dùng **HTTP Basic** vì dễ tạo credential thật cho test HTTP; nó không cần OAuth2 server. `httpBasic()` chọn entry point thích hợp để request chưa xác thực nhận `401` với `WWW-Authenticate`. User có password đúng nhưng thiếu authority sẽ nhận `403`.
+The configuration intentionally uses **HTTP Basic** because it is easy to supply real credentials for HTTP tests; it does not require an OAuth2 server. `httpBasic()` selects the appropriate entry point so unauthenticated requests receive `401` with `WWW-Authenticate`. Users with a valid password who lack the required authority receive `403`.
 
-**CSRF mặc định vẫn bật** cho các request làm thay đổi trạng thái như `POST`. Ta sẽ kiểm thử hành vi này riêng ở mục 5, thay vì tắt CSRF chỉ để test qua.
+**CSRF remains enabled by default** for state-changing requests such as `POST`. We will test this behavior separately in section 5, rather than disabling CSRF just to make the test pass.
 
-### 3.3. Dùng test-only user store, không dùng account production
+### 3.3. Use a test-only user store, not production accounts
 
-Bên trong test class, có thể import `@TestConfiguration` cung cấp user và password kiểm thử. Ví dụ:
+Inside a test class, you can import a `@TestConfiguration` providing test users and passwords. For example:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -226,13 +226,13 @@ class TestAccounts {
 }
 ```
 
-`TestAccounts` cần nằm trong test source set và chỉ được `@Import` ở các test tương ứng. Nếu ứng dụng production đã có một `UserDetailsService` hoặc `AuthenticationProvider` tự định nghĩa, phải thiết kế test profile/bean override rõ ràng; **không** giả định import test store luôn thay thế provider của production.
+`TestAccounts` should reside in the test source set and only be `@Import`ed in the corresponding tests. If the production application already defines a custom `UserDetailsService` or `AuthenticationProvider`, you must design explicit test profiles/bean overrides; **do not** assume importing a test store will always replace the production provider.
 
-Ở phạm vi ví dụ học thuật này, ứng dụng không có authentication provider cạnh tranh, nên các HTTP Basic credential trên được kiểm tra bởi `DaoAuthenticationProvider` dùng `UserDetailsService`/`PasswordEncoder`.
+Within the scope of this pedagogical example, the application has no competing authentication provider, so these HTTP Basic credentials are verified by `DaoAuthenticationProvider` using the `UserDetailsService`/`PasswordEncoder`.
 
-## 4. SpringBootTest RANDOM_PORT + TestRestTemplate: kiểm tra 200/401/403
+## 4. SpringBootTest RANDOM_PORT + TestRestTemplate: Testing 200/401/403
 
-Tạo một class integration test trong test source set:
+Create an integration test class in the test source set:
 
 ```java
 @SpringBootTest(
@@ -307,9 +307,9 @@ class ReportsHttpSecurityIT {
 }
 ```
 
-`TestRestTemplate` thuộc `org.springframework.boot.test.web.client.TestRestTemplate`. Trong bài test `RANDOM_PORT` của Spring Boot với Spring MVC, nó thường được auto-configured với base URI của embedded server. `TestRestTemplate` cũng được thiết kế để **không ném exception cho status 4xx/5xx** theo mặc định, giúp ta assert chính xác `401` hoặc `403`.
+`TestRestTemplate` belongs to `org.springframework.boot.test.web.client.TestRestTemplate`. In a Spring Boot `RANDOM_PORT` test with Spring MVC, it is normally auto-configured with the embedded server's base URI. `TestRestTemplate` is also designed **not to throw exceptions for 4xx/5xx statuses** by default, allowing us to assert `401` or `403` cleanly.
 
-Test này thật sự đi qua:
+This test genuinely passes through:
 
 ```text
 JUnit -> TestRestTemplate -> TCP/HTTP -> embedded Servlet container
@@ -317,23 +317,23 @@ JUnit -> TestRestTemplate -> TCP/HTTP -> embedded Servlet container
       -> Controller -> HTTP response -> JUnit assertion
 ```
 
-Dù user store chỉ chứa fixture, **authentication provider vẫn kiểm tra password thực sự**; `alice-secret` đúng, `incorrect-password` sai. Test không dùng `@WithMockUser` để giả lập `SecurityContext`.
+Even though the user store only contains fixtures, **the authentication provider still verifies the real password**; `alice-secret` succeeds, while `incorrect-password` fails. The test does not use `@WithMockUser` to simulate `SecurityContext`.
 
-### 4.1. Đặt assertion ở cả status và identity
+### 4.1. Asserting both status and identity
 
-Nếu chỉ kiểm tra `200 OK`, một lỗi vô tình cấu hình `permitAll()` hoặc bỏ filter có thể khiến test xanh. Bộ kiểm thử nên có đủ:
+If you only check `200 OK`, an accidental `permitAll()` configuration or a bypassed filter could still let the test pass. The test suite should cover:
 
-- Người dùng **không có credential** → `401`.
-- Người dùng có credential **sai** → `401`.
-- Người dùng có credential **đúng nhưng thiếu quyền** → `403`.
-- Người dùng có credential và authority **đúng** → `200`, cùng response thể hiện principal mong đợi.
-- Endpoint công khai → `200` không cần credential.
+- User **without credentials** → `401`.
+- User with **invalid credentials** → `401`.
+- User with **valid credentials but missing authority** → `403`.
+- User with **valid credentials and authority** → `200`, along with a response reflecting the expected principal.
+- Public endpoint → `200` without credentials.
 
-Các ca đối chứng này giúp phân biệt lỗi authentication, authorization và endpoint routing.
+These control cases help distinguish authentication errors, authorization errors, and endpoint routing issues.
 
-### 4.2. Xác minh URL và port
+### 4.2. Verifying the URL and port
 
-`@LocalServerPort` giúp kiểm tra cổng đã được cấp, nhưng `TestRestTemplate` không đòi bạn tự ghép URL. Nếu tạo một `RestClient`, `HttpClient` hoặc `WebTestClient` bằng tay, phải đưa vào URL runtime:
+`@LocalServerPort` helps verify the assigned port, though `TestRestTemplate` does not require you to assemble the URL manually. If you construct a `RestClient`, `HttpClient`, or `WebTestClient` manually, you must supply the runtime URL:
 
 ```java
 String baseUrl = "http://localhost:" + port;
@@ -341,11 +341,11 @@ String baseUrl = "http://localhost:" + port;
 assertThat(port).isPositive();
 ```
 
-Không cố định `8080`. Khi test chạy trong container/CI có mạng khác, `localhost` ở đây là máy nơi embedded server đang chạy; nó **không** tự trỏ đến một service nằm ở container khác.
+Do not hard-code `8080`. When tests run in containers/CI with different networking setups, `localhost` here refers to the host where the embedded server is running; it does **not** automatically point to a service running in another container.
 
-## 5. Test CSRF với request HTTP thực
+## 5. Testing CSRF with Real HTTP Requests
 
-Spring Security bảo vệ các phương thức gây thay đổi trạng thái, như `POST`, bằng CSRF theo mặc định trong một web app có cơ chế browser/session. Với filter chain ở mục 3, ngay cả user đã xác thực bằng HTTP Basic và có authority ghi cũng có thể nhận `403` nếu request không có CSRF token.
+Spring Security protects state-changing methods, such as `POST`, with CSRF by default in a browser/session-based web app. With the filter chain in section 3, even a user authenticated via HTTP Basic with write authority can receive `403` if the request lacks a CSRF token.
 
 ```java
 @Test
@@ -363,22 +363,22 @@ void authenticatedWriterWithoutCsrfTokenGets403() {
 }
 ```
 
-**Diễn giải đúng:** `403` trên request `POST` chưa chứng minh user thiếu `SCOPE_reports.write`. Nó có thể xảy ra **trước khi authorization manager đánh giá authority**, vì `CsrfFilter` từ chối request thiếu token.
+**Correct interpretation:** A `403` on a `POST` request does not yet prove the user lacks `SCOPE_reports.write`. It can happen **before the authorization manager evaluates authorities**, because `CsrfFilter` rejects requests missing the token.
 
-Để kiểm thử `POST` thành công qua HTTP server thật, cần thực hiện trình tự thực tế:
+To test a successful `POST` through a real HTTP server, follow the actual protocol sequence:
 
-1. Lấy CSRF token theo thiết kế của ứng dụng, chẳng hạn qua một trang/form hoặc endpoint test chuyên biệt làm phát sinh `CsrfToken`.
-2. Giữ đúng **session cookie hoặc CSRF cookie** mà server trả về.
-3. Gửi `POST` với CSRF token ở header/form field được repository cấu hình yêu cầu, đồng thời gửi credential và cookie tương ứng.
-4. Assert status, response body và tác dụng phụ được phép.
+1. Obtain the CSRF token according to the application's design, such as via a page/form or a dedicated endpoint that generates a `CsrfToken`.
+2. Preserve the exact **session cookie or CSRF cookie** returned by the server.
+3. Send the `POST` with the CSRF token in the header/form field required by the configured repository, along with the corresponding credentials and cookies.
+4. Assert the status, response body, and allowed side effects.
 
-Không nên sao chép `csrf()` của `SecurityMockMvcRequestPostProcessors` hoặc `SecurityMockServerConfigurers` rồi kỳ vọng nó tự tạo HTTP cookie hợp lệ cho server khác. Các helper này hướng đến **kiểm thử in-process**, không phải credential thực được HTTP server phát hành.
+Do not copy `csrf()` from `SecurityMockMvcRequestPostProcessors` or `SecurityMockServerConfigurers` expecting it to automatically create valid HTTP cookies for an external server. Those helpers target **in-process testing**, not real credentials issued by an HTTP server.
 
-Nếu API production thực sự **stateless** và chỉ dùng Bearer token trong header mà không tự động nhận credential từ cookie/browser, ứng dụng có thể chọn chính sách tắt CSRF phù hợp. Khi đó test phải phản ánh cấu hình được phê duyệt; đừng tắt `csrf` trong security chain test trong khi production vẫn bật, vì như vậy test mất khả năng bắt cấu hình sai.
+If the production API is truly **stateless** and relies solely on Bearer tokens in headers without automatically accepting credentials from cookies/browsers, the application may choose an appropriate CSRF-disabling policy. In that case, the test must reflect the approved configuration; do not disable `csrf` in a test security chain while production keeps it enabled, as doing so renders the test unable to catch misconfigurations.
 
-## 6. Vì sao @WithMockUser không thay thế Basic/Bearer credential trong RANDOM_PORT?
+## 6. Why @WithMockUser Does Not Replace Basic/Bearer Credentials in RANDOM_PORT
 
-Một nhầm lẫn phổ biến:
+A common misconception:
 
 ```java
 @SpringBootTest(
@@ -394,30 +394,30 @@ class MisleadingTest {
         ResponseEntity<String> response =
             rest.getForEntity("/api/reports/r-1", String.class);
 
-        // Với chain HTTP Basic, request qua mạng vẫn anonymous.
+        // With the HTTP Basic chain, the request over the network is still anonymous.
         assertThat(response.getStatusCode())
             .isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 }
 ```
 
-`@WithMockUser` thiết lập authentication giả ở **phạm vi Spring Security Test trên test thread**. Nhưng `TestRestTemplate` phát một HTTP request mới; server tiếp nhận request đó trong luồng xử lý riêng và phải tự xác thực dựa trên credential **thực sự đi qua wire**. Annotation trên test method không tự biến thành HTTP Basic header hay session cookie.
+`@WithMockUser` sets up a mock authentication **within Spring Security Test scope on the test thread**. However, `TestRestTemplate` dispatches a new HTTP request; the server receives that request on a separate processing thread and must authenticate it based on credentials **actually sent over the wire**. An annotation on the test method does not automatically turn into an HTTP Basic header or session cookie.
 
-Tương tự:
+Similarly:
 
-- `MockMvcRequestPostProcessors.user(...)` áp dụng lên request `MockMvc`, không áp dụng cho `TestRestTemplate`.
-- `MockMvcRequestPostProcessors.jwt()` tạo sẵn `JwtAuthenticationToken` trong request in-process, không sinh JWT được ký.
-- `SecurityMockServerConfigurers.mockUser()`, `mockJwt()`, `mockOpaqueToken()` và `mockOidcLogin()` dùng cho security context trong test `WebTestClient` in-process; không phải quy trình HTTP login/JWT validation thực trên server bên ngoài.
+- `MockMvcRequestPostProcessors.user(...)` applies to `MockMvc` requests, not to `TestRestTemplate`.
+- `MockMvcRequestPostProcessors.jwt()` pre-creates a `JwtAuthenticationToken` in an in-process request, rather than generating a signed JWT.
+- `SecurityMockServerConfigurers.mockUser()`, `mockJwt()`, `mockOpaqueToken()`, and `mockOidcLogin()` are for setting up security context in in-process `WebTestClient` tests; they are not real HTTP login/JWT validation flows on an external server.
 
-**Quy tắc:** khi dùng `RANDOM_PORT` và HTTP client thật, gửi **HTTP Basic header, Bearer token đã ký hợp lệ, cookie/session hợp lệ hoặc luồng OAuth2/OIDC login thật** theo thiết kế của ứng dụng.
+**Rule of thumb:** when using `RANDOM_PORT` and a real HTTP client, send **HTTP Basic headers, a validly signed Bearer token, valid cookies/sessions, or perform a real OAuth2/OIDC login flow** according to the application's design.
 
-Đây là lý do một test trên `MockMvc` dùng `jwt()` trả `200` nhưng test qua mạng với `Authorization: Bearer garbage` thường nhận `401` khi JWT decoder thật từ chối.
+This is why a `MockMvc` test using `jwt()` returns `200`, whereas a network test with `Authorization: Bearer garbage` typically receives `401` when rejected by the real JWT decoder.
 
-## 7. Biến thể WebFlux: RANDOM_PORT + WebTestClient.bindToServer()
+## 7. WebFlux Variant: RANDOM_PORT + WebTestClient.bindToServer()
 
-Đối với Spring WebFlux, có thể dùng cùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` nhưng một `WebTestClient` **gọi server thật**. Đây là phương án độc lập với ví dụ Servlet, không nên nhét cả `SecurityFilterChain` Servlet và `SecurityWebFilterChain` Reactive vào cùng context.
+For Spring WebFlux, you can use the same `@SpringBootTest(webEnvironment = RANDOM_PORT)` with a `WebTestClient` **calling a real server**. This is an independent setup from the Servlet example; do not combine both a Servlet `SecurityFilterChain` and a Reactive `SecurityWebFilterChain` in the same context.
 
-Giả sử ứng dụng WebFlux có controller:
+Suppose the WebFlux application has a controller:
 
 ```java
 @RestController
@@ -436,7 +436,7 @@ class ReactiveReportsController {
 }
 ```
 
-Security configuration tương ứng:
+Corresponding security configuration:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -457,7 +457,7 @@ class ReactiveReportsSecurityConfig {
 }
 ```
 
-Test fixture accounts cho reactive authentication:
+Test fixture accounts for reactive authentication:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -487,7 +487,7 @@ class ReactiveTestAccounts {
 }
 ```
 
-### 7.1. Kết nối HTTP client với cổng ngẫu nhiên
+### 7.1. Connecting the HTTP client to the random port
 
 ```java
 @SpringBootTest(
@@ -553,25 +553,25 @@ class ReactiveReportsHttpIT {
 }
 ```
 
-Ở đây `WebTestClient.bindToServer()` xây dựng HTTP client gọi port runtime. Các phương thức `headers(h -> h.setBasicAuth(...))` thực sự gửi header `Authorization: Basic ...`. Nó **không** cần `.apply(springSecurity())`, bởi client không bind in-process với WebFlux ApplicationContext.
+Here `WebTestClient.bindToServer()` builds an HTTP client targeting the runtime port. Calls to `headers(h -> h.setBasicAuth(...))` genuinely send the `Authorization: Basic ...` header. It **does not** need `.apply(springSecurity())`, because the client is not bound in-process to the WebFlux ApplicationContext.
 
-Một cách khác là dùng `@AutoConfigureWebTestClient` cùng `@SpringBootTest(RANDOM_PORT)` trong ứng dụng WebFlux để Spring Boot tạo sẵn client cấu hình phù hợp. Dùng `bindToServer()` trong ví dụ nhằm làm rõ ranh giới thực sự qua HTTP và tránh nhầm với `bindToApplicationContext(...)`.
+Another approach is to use `@AutoConfigureWebTestClient` with `@SpringBootTest(RANDOM_PORT)` in a WebFlux application so Spring Boot pre-configures an appropriate client. Using `bindToServer()` in this example highlights the real HTTP boundary and avoids confusion with `bindToApplicationContext(...)`.
 
-Nếu dự án chứa cả Spring MVC và WebFlux dependency, Spring Boot thường chọn Servlet theo classpath. Thuộc tính `spring.main.web-application-type=reactive` ở đây chỉ phù hợp khi ứng dụng có WebFlux server và không phụ thuộc các bean Servlet. Hai ví dụ Servlet/Reactive phải được tổ chức thành **hai cấu hình ứng dụng hoặc test context độc lập**.
+If the project contains both Spring MVC and WebFlux dependencies, Spring Boot typically defaults to Servlet based on the classpath. The `spring.main.web-application-type=reactive` property here is only suitable when the application has a WebFlux server and does not depend on Servlet beans. The two Servlet/Reactive examples must be organized into **two independent application configurations or test contexts**.
 
-### 7.2. Phân biệt ba kiểu WebTestClient
+### 7.2. Distinguishing the three WebTestClient modes
 
-| Cách dựng WebTestClient | Request xử lý tại đâu? | Có thể dùng `mockUser()/mockJwt()` để giả authentication? |
+| How WebTestClient is built | Where are requests handled? | Can `mockUser()/mockJwt()` simulate authentication? |
 | --- | --- | --- |
-| `bindToController(...)` | Test WebFlux controller in-process | Chỉ khi các security filter được cấu hình phù hợp; không tự có policy production |
-| `bindToApplicationContext(ctx).apply(springSecurity())` | WebFlux context in-process | Có, với Spring Security Test |
-| `bindToServer().baseUrl("http://localhost:...")` | Server nhận HTTP thực | Không như một cơ chế xác thực phía server; phải gửi credential thực |
+| `bindToController(...)` | Tests WebFlux controller in-process | Only if security filters are explicitly configured; does not automatically load production policy |
+| `bindToApplicationContext(ctx).apply(springSecurity())` | In-process WebFlux context | Yes, with Spring Security Test |
+| `bindToServer().baseUrl("http://localhost:...")` | Real HTTP server | Not as a server-side authentication mechanism; must send real credentials |
 
-Khi chọn đúng kiểu client, test sẽ mô tả đúng phạm vi bảo đảm: **HTTP transport + authentication thực qua server** hay **mô phỏng authentication để kiểm tra policy**.
+Choosing the right client type ensures the test accurately describes its guarantee scope: **HTTP transport + real authentication via server** versus **simulated authentication for policy verification**.
 
-## 8. Kiểm tra JWT qua RANDOM_PORT: cần token thật, không phải jwt() helper
+## 8. Testing JWT with RANDOM_PORT: Needs a Real Token, Not the jwt() Helper
 
-Nếu API production là OAuth2 Resource Server JWT, HTTP Basic chỉ là ví dụ khởi động dễ quan sát. Khi chuyển sang JWT, bạn vẫn dùng `RANDOM_PORT` nhưng thay security chain bằng:
+If the production API is an OAuth2 JWT Resource Server, HTTP Basic is only an easy-to-observe starting example. When switching to JWT, you still use `RANDOM_PORT` but replace the security chain with:
 
 ```java
 http.oauth2ResourceServer(oauth2 ->
@@ -579,9 +579,9 @@ http.oauth2ResourceServer(oauth2 ->
 );
 ```
 
-và cần một `JwtDecoder` (Servlet) hoặc `ReactiveJwtDecoder` (WebFlux) phù hợp.
+and provide an appropriate `JwtDecoder` (Servlet) or `ReactiveJwtDecoder` (WebFlux).
 
-Ví dụ **chỉ phần HTTP request** với một compact JWT đã ký trong test:
+Example of **the HTTP request part only** with a compact JWT signed in the test:
 
 ```java
 HttpHeaders headers = new HttpHeaders();
@@ -600,37 +600,37 @@ assertThat(response.getStatusCode())
     .isEqualTo(HttpStatus.OK);
 ```
 
-Đoạn này thuộc **test class Resource Server JWT riêng**, không dùng lại `ReportsSecurityConfig` HTTP Basic ở mục 3. `signedJwtFromTestKey` phải là JWS compact thực sự được ký bằng private key test, trong khi decoder thật tin public key tương ứng.
+This snippet belongs to a **separate JWT Resource Server test class**, rather than reusing the HTTP Basic `ReportsSecurityConfig` from section 3. `signedJwtFromTestKey` must be a genuine compact JWS signed with a test private key, while the real decoder trusts the corresponding public key.
 
-Một bộ kiểm thử JWT qua HTTP nên có các ca:
+A JWT test suite over HTTP should include these cases:
 
-| Token hoặc tình huống | Kết quả thường gặp |
+| Token or scenario | Expected outcome |
 | --- | --- |
-| Token ký bởi khóa test tin cậy, claims và scope đúng | `200` |
-| Không có Bearer token | `401` |
-| Chữ ký không khớp khóa tin cậy | `401` |
-| Token đã hết hạn (ngoài mức clock skew) | `401` |
-| `issuer`/`audience` sai, nếu validator được cấu hình | `401` |
-| Token đã xác thực nhưng thiếu scope | `403` |
+| Token signed by trusted test key, valid claims and scope | `200` |
+| Missing Bearer token | `401` |
+| Signature does not match trusted key | `401` |
+| Expired token (beyond clock skew) | `401` |
+| Invalid `issuer`/`audience`, if validator is configured | `401` |
+| Authenticated token lacking required scope | `403` |
 
-Trong test xác minh mật mã, **không mock `JwtDecoder`/`ReactiveJwtDecoder`**. Nếu decoder bị Mockito thay thế, bạn chỉ chứng minh HTTP filter gọi decoder interface và xử lý kết quả mock, không chứng minh chữ ký được xác minh.
+In cryptographic verification tests, **do not mock `JwtDecoder`/`ReactiveJwtDecoder`**. If the decoder is replaced with Mockito, you only prove that the HTTP filter calls the decoder interface and handles the mocked result—you do not prove signature verification actually works.
 
-Test có thể dùng một `@TestConfiguration` đăng ký `NimbusJwtDecoder` hoặc `NimbusReactiveJwtDecoder` thật với public key test, còn token được ký bằng Nimbus JOSE + JWT. Khi cần xác minh JWKS retrieval/rotation, hãy dùng fake JWKS HTTP server thay vì hard-code public key. Điều này tránh gọi Identity Provider production trong CI.
+Tests can use a `@TestConfiguration` to register a real `NimbusJwtDecoder` or `NimbusReactiveJwtDecoder` with a test public key, while tokens are signed using Nimbus JOSE + JWT. When verifying JWKS retrieval/rotation, use a fake JWKS HTTP server instead of hard-coding a public key. This avoids calling a production Identity Provider in CI.
 
-## 9. OAuth2/OIDC và opaque token: “máy chủ thật” chưa đủ để chứng minh IdP thật
+## 9. OAuth2/OIDC and Opaque Tokens: A "Real Server" Is Not Enough to Prove a Real IdP
 
-Một ứng dụng có thể khởi động thật ở random port nhưng vẫn dùng các fake phụ trợ:
+An application can genuinely start on a random port while still relying on supporting fakes:
 
-- **Opaque token:** `OpaqueTokenIntrospector` hoặc `ReactiveOpaqueTokenIntrospector` gọi một WireMock endpoint trả `active:true/false`. Test xác minh HTTP introspection **đã được gửi**, không chứng minh token được nhà cung cấp production cấp hoặc thu hồi.
-- **OAuth2/OIDC login:** fake Authorization Server cung cấp authorization endpoint, token endpoint, JWKS và callback; test kiểm tra `state`, `nonce`, session cookies, code exchange và ID token verification theo cấu hình. Chỉ `mockOidcLogin()` không đi qua các bước này.
-- **OAuth2 Client outbound:** ứng dụng gọi downstream bằng access token; WireMock kiểm tra request nhận được `Authorization: Bearer ...` và đúng registration. Test với `RANDOM_PORT` cho inbound app không tự kiểm tra outbound header.
-- **JWT:** decoder thực kiểm tra chữ ký và claims; mock JWT principal không phải bằng chứng xác thực.
+- **Opaque token:** `OpaqueTokenIntrospector` or `ReactiveOpaqueTokenIntrospector` calls a WireMock endpoint returning `active:true/false`. The test verifies that the HTTP introspection request **was sent**, not that the token was issued or revoked by a production provider.
+- **OAuth2/OIDC login:** A fake Authorization Server provides the authorization endpoint, token endpoint, JWKS, and callback; the test verifies `state`, `nonce`, session cookies, code exchange, and ID token verification per configuration. `mockOidcLogin()` alone bypasses all of these steps.
+- **Outbound OAuth2 Client:** The application calls a downstream service with an access token; WireMock checks that the request received `Authorization: Bearer ...` from the correct registration. A `RANDOM_PORT` test targeting an inbound app endpoint does not automatically verify outbound headers.
+- **JWT:** A real decoder verifies signatures and claims; a mocked JWT principal is not proof of authentication.
 
-**Định nghĩa “end-to-end” phải nói rõ hai đầu.** Test HTTP thật từ client tới ứng dụng đảm bảo transport và security chain của ứng dụng được thực thi; nếu mọi dependency ngoài ứng dụng vẫn bị mock, nó là **application integration test qua HTTP**, không phải chứng minh cả hệ thống nhiều dịch vụ đã vận hành production.
+**Defining "end-to-end" must specify both ends.** A real HTTP test from client to application guarantees that the application's transport and security chain are executed; if all external dependencies remain mocked, it is an **application integration test over HTTP**, not proof that the entire multi-service system works in production.
 
-### 9.1. WireMock/Testcontainers nên đặt ở đâu?
+### 9.1. Where should WireMock/Testcontainers be placed?
 
-Có thể khởi động fake Authorization Server hoặc downstream API trước khi Spring context được xây dựng, sau đó truyền URL động bằng `@DynamicPropertySource`:
+You can start a fake Authorization Server or downstream API before the Spring context is built, then inject the dynamic URL via `@DynamicPropertySource`:
 
 ```java
 @DynamicPropertySource
@@ -642,13 +642,13 @@ static void externalEndpoints(DynamicPropertyRegistry registry) {
 }
 ```
 
-Đoạn này minh họa việc thay URL cho một dependency ngoài; `fakeDownstream` phải là test server đã được khởi động trước lúc context dùng property, có lifecycle/cleanup rõ ràng.
+This snippet illustrates overriding the URL for an external dependency; `fakeDownstream` must be a test server already started before the context consumes the property, with clear lifecycle/cleanup management.
 
-Nếu dùng Testcontainers database, có thể cấu hình JDBC/R2DBC properties qua `@DynamicPropertySource` hoặc cơ chế Spring Boot `@ServiceConnection` phù hợp phiên bản. Điều quan trọng là các tài nguyên test phải độc lập và dữ liệu được kiểm soát, không trỏ nhầm tới production.
+When using a Testcontainers database, you can configure JDBC/R2DBC properties via `@DynamicPropertySource` or Spring Boot's `@ServiceConnection` mechanism depending on your version. The key is ensuring test resources are isolated and data is controlled, never pointing accidentally to production.
 
-## 10. Bẫy transaction: @Transactional trên test không rollback HTTP server
+## 10. The Transaction Pitfall: @Transactional on a Test Does Not Roll Back the HTTP Server
 
-Đây là khác biệt rất quan trọng giữa test in-process và test qua cổng thật.
+This is a critical difference between in-process tests and tests over a real port.
 
 ```java
 @SpringBootTest(
@@ -661,62 +661,62 @@ class MisleadingRollbackIT {
 
     @Test
     void writesMaySurviveTestRollback() {
-        // POST chạy trong server thread và transaction của ứng dụng.
+        // POST runs on the server thread and inside the application's transaction.
         rest.postForEntity(
             "/api/reports",
             Map.of("title", "Created over HTTP"),
             String.class
         );
 
-        // Rollback transaction của test thread không nhất thiết
-        // rollback transaction đã commit ở server thread.
+        // Rolling back the test thread's transaction does not necessarily
+        // roll back the transaction already committed on the server thread.
     }
 }
 ```
 
-`@Transactional` đặt trên method/class test thường tạo transaction gắn với **test thread**. Request HTTP thật được xử lý trên **server thread** (hoặc reactive pipeline riêng). Nó có transaction riêng và có thể **commit trước khi test kết thúc**.
+`@Transactional` placed on a test method/class normally creates a transaction bound to the **test thread**. A real HTTP request is processed on a **server thread** (or a separate reactive pipeline). It runs its own transaction and can **commit before the test ends**.
 
-Hậu quả:
+Consequences:
 
-- Test A tạo report và tin rằng `@Transactional` sẽ xóa nó sau test, nhưng dữ liệu vẫn tồn tại.
-- Test B chạy sau nhìn thấy report còn sót và trả sai kết quả.
-- Test suite có thể xanh khi chạy riêng, đỏ khi chạy song song hoặc ngược thứ tự.
-- Một `@DirtiesContext` tạo lại Spring context **không tự xóa** dữ liệu đã commit vào database bên ngoài.
+- Test A creates a report believing `@Transactional` will delete it afterward, yet the data persists.
+- Test B runs later, sees the leftover report, and returns an incorrect result.
+- The test suite may pass when run individually, but fail when run in parallel or in reverse order.
+- A `@DirtiesContext` recreating the Spring context **does not automatically delete** data already committed to an external database.
 
-Cách làm đúng là quản lý dữ liệu test một cách tường minh:
+The right approach is to manage test data explicitly:
 
-1. Dùng database riêng cho bài test, có thể qua Testcontainers với database/schema tách biệt.
-2. Seed dữ liệu bất biến rõ ràng hoặc cấp ID/người dùng riêng cho từng test.
-3. Dọn dữ liệu bằng repository/SQL cleanup phù hợp sau test, hoặc reset database/transaction ở đúng lớp sở hữu dữ liệu.
-4. Khi cần test transaction atomicity, quan sát **state cuối cùng ở database** qua một đường đọc độc lập sau HTTP response.
-5. Chỉ dùng `@Transactional` trên test như cơ chế rollback nếu bạn hiểu chắc execution cùng transaction; không mang giả định này từ `MockMvc` sang `RANDOM_PORT`.
+1. Use a dedicated database for tests, potentially via Testcontainers with an isolated database/schema.
+2. Seed immutable reference data explicitly or assign unique IDs/users per test.
+3. Clean up data via repositories/appropriate SQL cleanup after each test, or reset the database/transaction at the layer that owns the data.
+4. When testing transaction atomicity, observe **the final state in the database** through an independent read path after receiving the HTTP response.
+5. Only use `@Transactional` on tests as a rollback mechanism if you are certain execution shares the same transaction; do not carry this assumption from `MockMvc` over to `RANDOM_PORT`.
 
-Với test reactive R2DBC, điểm cốt lõi vẫn vậy: transaction của request/subscription phải được kiểm soát trong ứng dụng, không tự nối vào test thread chỉ vì JUnit có annotation `@Transactional`.
+For reactive R2DBC tests, the core principle remains the same: the request/subscription transaction must be managed inside the application, and does not automatically attach to the test thread just because JUnit has `@Transactional`.
 
-## 11. Cookies, session, redirect, CSRF và header cần kiểm tra như HTTP client
+## 11. Cookies, Sessions, Redirects, CSRF, and Headers Must Be Tested Like an HTTP Client
 
-Một HTTP integration test phải mô phỏng **giao thức thực**, không chỉ security context:
+An HTTP integration test must simulate **the real protocol**, not just the security context:
 
-| Tình huống | Thứ client cần gửi/giữ | Assertion nên có |
+| Scenario | What the client must send/retain | Assertions to include |
 | --- | --- | --- |
-| HTTP Basic | `Authorization: Basic ...` | `401/403/200` và `WWW-Authenticate` |
-| JWT Resource Server | `Authorization: Bearer <compact-jws>` | Chữ ký/claims đúng hoặc sai, `401/403/200` |
-| Opaque Resource Server | Bearer token raw | Introspection request, `active` và scope |
-| Form login | Form credentials, session cookie | Redirect, `Set-Cookie`, truy cập sau login |
-| OIDC login | Session, `state`, `code`, `nonce`/ID token | Callback, token exchange và trạng thái đăng nhập |
-| CSRF | Cookie/session tương ứng và CSRF header/form field | POST thiếu token bị từ chối, POST đúng token được xử lý |
-| OAuth2 client gọi downstream | App giữ authorized client/token hợp lệ | HTTP downstream nhận exact Bearer header |
-| CORS | `Origin` và preflight headers | `Access-Control-Allow-*` phù hợp với policy |
+| HTTP Basic | `Authorization: Basic ...` | `401/403/200` and `WWW-Authenticate` |
+| JWT Resource Server | `Authorization: Bearer <compact-jws>` | Valid or invalid signature/claims, `401/403/200` |
+| Opaque Resource Server | Raw Bearer token | Introspection request, `active` and scope |
+| Form login | Form credentials, session cookie | Redirect, `Set-Cookie`, access after login |
+| OIDC login | Session, `state`, `code`, `nonce`/ID token | Callback, token exchange, and logged-in state |
+| CSRF | Matching cookie/session and CSRF header/form field | POST without token rejected, POST with valid token processed |
+| OAuth2 client calling downstream | App holds authorized client/valid token | Downstream HTTP receives exact Bearer header |
+| CORS | `Origin` and preflight headers | `Access-Control-Allow-*` matching policy |
 
-### 11.1. Đừng để HTTP client tự che mất redirect
+### 11.1. Do not let the HTTP client hide redirects
 
-Một số HTTP client tự theo `302`/`303` đến trang login; test có thể chỉ nhìn response cuối `200` của trang login rồi tưởng endpoint bảo vệ đã cho phép. Khi kiểm thử chính xác luồng form/OIDC, hãy cấu hình client **không tự follow redirect** hoặc ghi nhận từng response trung gian, rồi assert `Location`, cookies và authentication state.
+Some HTTP clients automatically follow `302`/`303` to the login page; the test may only see the final `200` response of the login page and mistakenly think the protected endpoint allowed access. When accurately testing form/OIDC flows, configure the client **not to follow redirects automatically** or capture each intermediate response, then assert `Location`, cookies, and authentication state.
 
-`TestRestTemplate` có thể có behavior khác với HTTP client khác về redirect/cookies, tùy request factory; chọn cấu hình minh bạch theo điều cần kiểm chứng.
+`TestRestTemplate` may behave differently from other HTTP clients regarding redirects/cookies depending on the underlying request factory; choose an explicit configuration matching what you need to verify.
 
-### 11.2. Tách từng request identity
+### 11.2. Separate each request identity
 
-Một client dùng mặc định `Authorization` hoặc cookie từ Alice có thể làm request của Bob vô tình chạy dưới danh tính Alice. Nên tạo request riêng với credential khác nhau; ví dụ:
+A client holding default `Authorization` headers or cookies from Alice could accidentally run Bob's request under Alice's identity. Create separate requests with distinct credentials; for example:
 
 ```java
 rest.withBasicAuth("alice", "alice-secret")
@@ -726,82 +726,82 @@ rest.withBasicAuth("bob", "bob-secret")
     .getForEntity("/api/reports/r-1", String.class);
 ```
 
-Với session/OIDC, giữ **cookie jar riêng** cho mỗi người dùng. Một bộ kiểm thử tốt có ít nhất hai danh tính có quyền khác nhau và một client anonymous.
+With sessions/OIDC, maintain a **separate cookie jar** per user. A solid test suite includes at least two identities with different permissions and an anonymous client.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Pitfalls and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible cause | How to inspect |
 | --- | --- | --- |
-| `Connection refused` hoặc test truy cập sai ứng dụng | Hard-code `8080` thay vì runtime port, server chưa khởi động | `@LocalServerPort`, base URL, application logs |
-| Test có `@WithMockUser` nhưng HTTP vẫn `401` | Authentication giả chỉ nằm trên test thread | Gửi Basic/Bearer/cookie thực |
-| `WebTestClient.mutateWith(mockJwt())` không giúp server nhận JWT | Mutator hướng đến in-process security context | Gửi JWT compact ký thật qua Bearer header |
-| Test `POST` nhận `403` dù quyền đúng | Thiếu CSRF, không nhất thiết thiếu authority | Kiểm tra CSRF policy/cookie/header |
-| Server trả redirect thay vì `401` | Form/OAuth2 login entry point đang hoạt động | Kiểm tra `Location` và filter chain |
-| JWT test `200` nhưng decoder bị mock | Không thực hiện cryptographic verification | Dùng decoder thật và test chữ ký sai |
-| Test tạo dữ liệu rồi bài khác thấy còn | HTTP server transaction không thuộc rollback của test thread | Dọn DB rõ ràng hoặc cô lập test database |
-| Port thay đổi không theo từng `@Test` | ApplicationContext được cache | Thiết kế test không phụ thuộc port mới ở mỗi method |
-| Test Servlet lại dùng WebFlux handler | Classpath/web application type không phù hợp | Xác định Servlet vs Reactive; tách configuration |
-| `401/403` pass nhưng endpoint public ngoài ý muốn | Chỉ có negative test hoặc rule matcher chưa đúng | Thêm `200` có credential đúng và kiểm tra principal |
-| Test chạy xanh dù DB thật bị sai | Service/repository vẫn bị mock | Xác định boundary; bổ sung test DB integration |
-| Test chậm/flake khi chạy nhiều lần | Network fake server, dynamic port, clock, cache và shared data | Cô lập fixtures, timeout rõ ràng, cleanup, tránh port cố định |
+| `Connection refused` or test hits wrong app | Hard-coded `8080` instead of runtime port, server not started | `@LocalServerPort`, base URL, application logs |
+| Test has `@WithMockUser` but HTTP still gets `401` | Mock authentication only exists on the test thread | Send real Basic/Bearer/cookie |
+| `WebTestClient.mutateWith(mockJwt())` doesn't send a JWT to server | Mutator targets in-process security context | Send a genuinely signed compact JWT via Bearer header |
+| `POST` test gets `403` despite correct authorities | Missing CSRF, not necessarily missing authority | Check CSRF policy/cookie/header |
+| Server returns redirect instead of `401` | Form/OAuth2 login entry point is active | Inspect `Location` and filter chain |
+| JWT test returns `200` but decoder is mocked | No cryptographic verification is performed | Use a real decoder and test invalid signatures |
+| One test creates data and another sees it left behind | HTTP server transaction is outside test thread rollback | Clean up DB explicitly or isolate test database |
+| Port does not change for every `@Test` | ApplicationContext is cached | Design tests not to depend on a fresh port per method |
+| Servlet test uses WebFlux handler | Mismatched classpath/web application type | Clarify Servlet vs Reactive; separate configurations |
+| `401/403` passes but endpoint is unexpectedly public | Only negative tests exist or matcher rule is wrong | Add `200` with valid credentials and verify principal |
+| Test passes even when real DB is broken | Service/repository is still mocked | Clarify boundaries; add DB integration tests |
+| Tests are slow/flaky across repeated runs | Fake network servers, dynamic ports, clock, caches, shared data | Isolate fixtures, clear timeouts, cleanup, avoid fixed ports |
 
-### 12.1. Quy trình debug một test 401 bất ngờ
+### 12.1. Debugging steps for an unexpected 401 test
 
-1. Xác minh đúng URL `http://localhost:<runtime-port>` và đúng endpoint.
-2. Đọc status và `WWW-Authenticate`/`Location`; phân biệt Basic, Bearer và form login.
-3. Kiểm tra HTTP header thực sự được gửi. `@WithMockUser` không tự tạo header.
-4. Xem request khớp `SecurityFilterChain` nào, có nhiều matcher/`@Order` không.
-5. Nếu dùng JWT, xác minh decoder thực, khóa và validators; nếu dùng opaque, xem introspection endpoint.
-6. Nếu dùng client session, kiểm tra cookie được giữ qua các request.
-7. Cuối cùng mới xem controller/service, bởi một request chưa qua authentication có thể chưa chạm đến nghiệp vụ.
+1. Verify the exact URL `http://localhost:<runtime-port>` and endpoint path.
+2. Read the status and `WWW-Authenticate`/`Location`; distinguish Basic, Bearer, and form login.
+3. Inspect the HTTP headers actually sent. `@WithMockUser` does not generate headers automatically.
+4. Check which `SecurityFilterChain` the request matches, and whether there are multiple matchers/`@Order` annotations.
+5. If using JWT, verify the real decoder, keys, and validators; if using opaque tokens, inspect the introspection endpoint.
+6. If using client sessions, check that cookies are preserved across requests.
+7. Finally inspect the controller/service, because an unauthenticated request may never reach business logic.
 
-Không nên tạm thời `permitAll()`, tắt filter, hoặc trả principal giả để “sửa” một integration test nếu mục tiêu là kiểm tra authentication thật.
+Never temporarily set `permitAll()`, disable filters, or return a fake principal to "fix" an integration test if the goal is to verify real authentication.
 
-## 13. Thiết kế bộ test theo lớp, không ép mọi thứ vào một ca
+## 13. Design Layered Test Suites Instead of Forcing Everything Into One Test
 
-Đối với một module Spring Security Testing, có thể tổ chức:
+For a Spring Security Testing module, tests can be organized into layers:
 
-- **Unit/security policy tests:** `@WithMockUser`, `jwt()`, `mockJwt()`, mock service; chạy nhanh, kiểm tra rules/claims ở tầng ứng dụng.
-- **MVC/WebFlux slices:** `@WebMvcTest`/`@WebFluxTest` cùng security configuration được `@Import`; kiểm tra controller, filter và HTTP mapping in-process.
-- **Full-context HTTP tests:** `@SpringBootTest(RANDOM_PORT)` với `TestRestTemplate` hoặc `WebTestClient.bindToServer()`; kiểm tra real HTTP, entry points, authentication, authorization và headers.
-- **External dependency integration:** WireMock/Testcontainers hoặc Authorization Server thử nghiệm; kiểm tra token, DB, OAuth2/OIDC protocol, outbound request.
-- **Hệ thống staging/end-to-end thực:** kiểm chứng các thành phần triển khai và môi trường tích hợp cụ thể, có tài khoản/test data được kiểm soát.
+- **Unit/security policy tests:** `@WithMockUser`, `jwt()`, `mockJwt()`, mocked services; fast execution, verifying application-layer rules/claims.
+- **MVC/WebFlux slices:** `@WebMvcTest`/`@WebFluxTest` with `@Import`ed security configuration; verifying controllers, filters, and HTTP mappings in-process.
+- **Full-context HTTP tests:** `@SpringBootTest(RANDOM_PORT)` with `TestRestTemplate` or `WebTestClient.bindToServer()`; verifying real HTTP, entry points, authentication, authorization, and headers.
+- **External dependency integration:** WireMock/Testcontainers or a test Authorization Server; verifying tokens, DB, OAuth2/OIDC protocols, and outbound requests.
+- **Real staging/end-to-end systems:** verifying deployed components and specific integration environments with controlled accounts/test data.
 
-Tại mỗi lớp, mô tả **đầu nào là thật, đầu nào là fixture**. Ví dụ “HTTP real server với in-memory user store” chính xác hơn “đã kiểm chứng toàn hệ thống IAM”.
+At each layer, state **which end is real and which end is a fixture**. For example, "real HTTP server with an in-memory user store" is far more accurate than "verified the entire IAM system."
 
-### 13.1. Ma trận tối thiểu để bàn giao
+### 13.1. Minimum verification matrix for handoff
 
-| Test | Kiểu client | Credential | Kỳ vọng | Bằng chứng |
+| Test | Client type | Credentials | Expected | Proof |
 | --- | --- | --- | --- | --- |
-| Public GET | `TestRestTemplate` | Không có | `200` | Route công khai |
-| Protected GET anonymous | `TestRestTemplate` | Không có | `401` | Authentication entry point |
-| Protected GET sai password | `TestRestTemplate` | Basic sai | `401` | Password authentication thật |
-| Protected GET thiếu authority | `TestRestTemplate` | Basic đúng, scope sai | `403` | Authorization rule |
-| Protected GET có authority | `TestRestTemplate` | Basic đúng, scope đúng | `200` + principal | Authentication + controller |
-| POST thiếu CSRF | HTTP client thực | Basic đúng, CSRF thiếu | `403` | CSRF filter còn hoạt động |
-| Reactive GET đủ scope | `WebTestClient.bindToServer` | Basic đúng | `200` | Reactive chain qua HTTP |
-| JWT ký bằng khóa không tin cậy | HTTP client thực | Bearer JWS | `401` | Signature verification nếu decoder thật |
-| JWT đã ký, thiếu scope | HTTP client thực | Bearer JWS | `403` | Xác thực qua, phân quyền chặn |
+| Public GET | `TestRestTemplate` | None | `200` | Public route |
+| Protected GET anonymous | `TestRestTemplate` | None | `401` | Authentication entry point |
+| Protected GET wrong password | `TestRestTemplate` | Invalid Basic | `401` | Real password authentication |
+| Protected GET missing authority | `TestRestTemplate` | Valid Basic, wrong scope | `403` | Authorization rule |
+| Protected GET with authority | `TestRestTemplate` | Valid Basic, right scope | `200` + principal | Authentication + controller |
+| POST missing CSRF | Real HTTP client | Valid Basic, missing CSRF | `403` | CSRF filter active |
+| Reactive GET with valid scope | `WebTestClient.bindToServer` | Valid Basic | `200` | Reactive chain over HTTP |
+| JWT signed by untrusted key | Real HTTP client | Bearer JWS | `401` | Signature verification with real decoder |
+| Signed JWT, missing scope | Real HTTP client | Bearer JWS | `403` | Authenticated, blocked by authorization |
 
-## 14. Bài thực hành
+## 14. Hands-on Practice
 
-1. Tạo một ứng dụng Spring MVC có `/api/public` và `/api/reports/{id}` như mục 3. Cấu hình HTTP Basic và authority `SCOPE_reports.read`.
-2. Viết `@SpringBootTest(webEnvironment = RANDOM_PORT)`, inject `@LocalServerPort` và `TestRestTemplate`. Không sử dụng cổng cố định.
-3. Tạo `TestAccounts` dùng `InMemoryUserDetailsManager` với Alice có quyền và Bob thiếu quyền. Kiểm tra `200/401/403`, password sai và body trả đúng username.
-4. Thử thêm `@WithMockUser` lên phương thức gửi HTTP request **không có Basic header**. Giải thích vì sao server vẫn coi request là anonymous.
-5. Tạo endpoint `POST` và kiểm tra thiếu CSRF bị từ chối. Nếu muốn xác minh POST thành công, lấy CSRF token/cookie theo giao thức thật của ứng dụng.
-6. Lặp lại kiểm thử trong một ứng dụng WebFlux độc lập, dùng `WebTestClient.bindToServer().baseUrl("http://localhost:" + port)` và `headers(h -> h.setBasicAuth(...))`.
-7. Nếu sử dụng JWT, dùng một test profile cấu hình decoder thật với public key test, tạo compact JWS ký đúng và sai. Kiểm tra `200`, `401` và `403` qua HTTP; không dùng `mockJwt()` trong ca xác minh chữ ký.
-8. Nếu endpoint ghi database, tạo một bản ghi bằng HTTP rồi đọc lại sau response. Xác minh không phụ thuộc vào rollback của `@Transactional` ở JUnit thread; dọn dữ liệu sau mỗi test.
+1. Create a Spring MVC application with `/api/public` and `/api/reports/{id}` as in section 3. Configure HTTP Basic and the `SCOPE_reports.read` authority.
+2. Write `@SpringBootTest(webEnvironment = RANDOM_PORT)`, injecting `@LocalServerPort` and `TestRestTemplate`. Do not use a fixed port.
+3. Create `TestAccounts` using `InMemoryUserDetailsManager` with Alice having the required authority and Bob lacking it. Test `200/401/403`, wrong password, and assert the response body returns the correct username.
+4. Try adding `@WithMockUser` onto a method sending an HTTP request **without a Basic header**. Explain why the server still treats the request as anonymous.
+5. Create a `POST` endpoint and verify that missing CSRF is rejected. If you want to verify a successful `POST`, fetch the CSRF token/cookie following the application's real protocol.
+6. Repeat the tests in an independent WebFlux application using `WebTestClient.bindToServer().baseUrl("http://localhost:" + port)` and `headers(h -> h.setBasicAuth(...))`.
+7. If using JWT, use a test profile configuring a real decoder with a test public key, and generate validly and invalidly signed compact JWS tokens. Verify `200`, `401`, and `403` over HTTP; do not use `mockJwt()` in signature verification cases.
+8. If an endpoint writes to a database, create a record via HTTP and read it back after the response. Ensure you do not rely on `@Transactional` rollback on the JUnit thread; clean up data after each test.
 
-**Tiêu chí hoàn thành:** bạn có một bộ test thật sự khởi động server trên cổng ngẫu nhiên, dùng HTTP client gửi credential qua network, kiểm tra kết quả xác thực/phân quyền và response headers/body, đồng thời mô tả chính xác ranh giới với các helper in-process của `spring-security-test` và các dependency giả lập.
+**Completion criteria:** You have a test suite that genuinely starts the server on a random port, uses an HTTP client to send credentials over the network, verifies authentication/authorization outcomes and response headers/bodies, and accurately explains the boundary with `spring-security-test` in-process helpers and mocked dependencies.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, `RANDOM_PORT`, client HTTP, context và lưu ý transaction.
-- [Spring Boot — TestRestTemplate](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.with-running-server): gọi embedded server và xử lý response lỗi.
-- [Spring Security — MockMvc Security Tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): setup `MockMvc` và các request post-processors.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `@SpringBootTest`, `RANDOM_PORT`, HTTP clients, context, and transaction notes.
+- [Spring Boot — TestRestTemplate](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html#testing.spring-boot-applications.with-running-server): calling the embedded server and handling error responses.
+- [Spring Security — MockMvc Security Tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): `MockMvc` setup and request post-processors.
 - [Spring Security — WebTestClient Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `bindToApplicationContext(...).apply(springSecurity())`.
-- [Spring Security — Reactive WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain` và `ServerHttpSecurity`.
-- [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): tại sao request thay đổi trạng thái cần CSRF protection.
-- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): Bearer token và `JwtDecoder` thật.
+- [Spring Security — Reactive WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain` and `ServerHttpSecurity`.
+- [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): why state-changing requests need CSRF protection.
+- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): Bearer tokens and real `JwtDecoder`.

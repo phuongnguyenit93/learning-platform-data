@@ -1,39 +1,39 @@
-# Kiểu dữ liệu, binding và kiểm tra ràng buộc cấu hình
+# Data Types, Binding, and Configuration Constraint Validation
 
-Trong chương **Profile và ưu tiên** của module **Spring Cloud Kubernetes**, sau khi chọn nguồn và xác định giá trị hiệu lực, ứng dụng còn phải chuyển dữ liệu cấu hình sang kiểu Java và kiểm tra xem giá trị đó có phù hợp hay không.
+In the **Profiles and Precedence** chapter of the **Spring Cloud Kubernetes** module, after selecting sources and determining effective values, the application must still convert configuration data into Java types and verify whether those values satisfy business constraints.
 
-Một ConfigMap được Kubernetes chấp nhận vẫn có thể chứa `max-retries: many`. Giá trị `100` chuyển được sang số nguyên nhưng có thể vượt giới hạn vận hành. Hai timeout đều hợp lệ về kiểu vẫn có thể mâu thuẫn với nhau.
+A ConfigMap accepted by Kubernetes can still contain `max-retries: many`. The value `100` converts to an integer yet may exceed operational limits. Two timeouts can both be valid types yet contradict each other.
 
-Bài này dùng `inventory-service`, lấy cấu hình cho client gọi một hệ thống tồn kho bên ngoài. Ví dụ sử dụng **Spring Boot 3.5.x**, **Spring Cloud Kubernetes 3.3.x**, **Fabric8** và **Config Data**. Cấu hình gồm URL, thời gian chờ, số lần thử lại, chế độ hoạt động, danh sách vùng và giới hạn connection pool.
+This lesson uses `inventory-service`, loading configuration for a client calling an external inventory system. Examples use **Spring Boot 3.5.x**, **Spring Cloud Kubernetes 3.3.x**, **Fabric8**, and **Config Data**. Configuration includes URL, timeouts, retry count, operating mode, region list, and connection pool limits.
 
-## 1. Ba bước khác nhau: nạp nguồn, binding và validation
+## 1. Three Distinct Steps: Source Loading, Binding, and Validation
 
 ```mermaid
 flowchart TD
-    A["ConfigMap, Secret, file và biến môi trường"] --> B["Nạp các PropertySource"]
-    B --> C["Xác định cấu hình hiệu lực theo ưu tiên"]
-    C --> D["Binder chuyển sang kiểu Java"]
-    D --> E["Kiểm tra ràng buộc cấu hình"]
-    E --> F["Tạo thành phần sử dụng cấu hình"]
+    A["ConfigMap, Secret, files, and env vars"] --> B["Load PropertySources"]
+    B --> C["Resolve effective config by precedence"]
+    C --> D["Binder converts to Java types"]
+    D --> E["Validate configuration constraints"]
+    E --> F["Create configuration-consuming components"]
 ```
 
-Sơ đồ là cách phân tích cho ứng dụng; với cấu trúc phức tạp, Binder có thể thực hiện tra cứu và chuyển đổi theo từng phần tử.
+This diagram represents a mental model for the application; for complex structures, the Binder may perform lookups and conversions element by element.
 
-| Lớp xử lý | Câu hỏi | Ví dụ lỗi |
+| Processing layer | Question | Example failure |
 |---|---|---|
-| Nạp nguồn | Có đọc được đúng ConfigMap/Secret không? | Sai namespace, thiếu quyền đọc API |
-| Binding | Dữ liệu có chuyển được sang kiểu đích không? | Chuỗi `many` không chuyển được sang Integer |
-| Validation | Giá trị đã chuyển có thỏa hợp đồng không? | Số lần thử lại là 100 trong khi giới hạn là 5 |
+| Source loading | Can the right ConfigMap/Secret be read? | Wrong namespace, missing API read permissions |
+| Binding | Can the data convert to the target type? | String `many` cannot convert to `Integer` |
+| Validation | Does the converted value satisfy the contract? | Retry count is 100 while the limit is 5 |
 
-`spring.cloud.kubernetes.config.fail-fast` điều khiển việc thất bại khi đọc nguồn cấu hình gặp lỗi. Nó không định nghĩa giới hạn số lần thử lại của client nghiệp vụ hay quan hệ giữa hai timeout. Những ràng buộc đó thuộc về ứng dụng.
+`spring.cloud.kubernetes.config.fail-fast` controls failing when reading a configuration source encounters an error. It does not define the business client's retry cap or the relationship between two timeouts. Those constraints belong to the application.
 
-Cũng cần phân biệt validation cấu hình với kiểm tra kết nối: một URI có cú pháp đúng không chứng minh hệ thống đích đang hoạt động hoặc thông tin đăng nhập được chấp nhận.
+Also distinguish configuration validation from connectivity checks: a syntactically valid URI does not prove the target system is running or that credentials are accepted.
 
-## 2. Kiểu dữ liệu trong ConfigMap và kiểu dữ liệu của ứng dụng
+## 2. Types in ConfigMaps vs. Types in the Application
 
-### 2.1. Giá trị trực tiếp trong data là chuỗi
+### 2.1. Direct Values in `data` Are Strings
 
-Trường `data` của ConfigMap chứa chuỗi UTF-8. Vì vậy, nếu đặt các thuộc tính trực tiếp vào đó, phải biểu diễn số và boolean dưới dạng chuỗi:
+A ConfigMap's `data` field holds UTF-8 strings. Therefore, when placing properties directly inside it, numbers and booleans must be represented as strings:
 
 ```yaml
 apiVersion: v1
@@ -46,13 +46,13 @@ data:
   inventory.client.connect-timeout: "750ms"
 ```
 
-Việc đặt `"2"` trong ConfigMap không buộc Java phải giữ nó dưới dạng String. Binder sẽ chuyển sang kiểu đích mà lớp cấu hình khai báo. [Cấu trúc ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-object).
+Putting `"2"` in a ConfigMap does not force Java to keep it as a `String`. The Binder converts it to the target type declared by the configuration class. [ConfigMap Object](https://kubernetes.io/docs/concepts/configuration/configmap/#configmap-object).
 
-Ngược lại, lỗi kiểu của manifest Kubernetes có thể xuất hiện trước khi Spring chạy. Ví dụ một số trần ở vị trí API yêu cầu chuỗi không phải lỗi Bean Validation trong Java.
+Conversely, Kubernetes manifest type errors can occur before Spring ever runs. For example, a bare number where the Kubernetes API expects a string is not a Java Bean Validation failure.
 
-### 2.2. Dùng YAML nhúng cho cấu trúc có danh sách và object
+### 2.2. Using Embedded YAML for Lists and Nested Objects
 
-Ví dụ chính dùng một key chứa toàn bộ tệp YAML:
+The main example uses a single key holding an entire YAML file:
 
 ```yaml
 apiVersion: v1
@@ -76,13 +76,13 @@ data:
           max-connections: 12
 ```
 
-Ở lớp ngoài, `application.yaml` vẫn có giá trị là một chuỗi. Bên trong chuỗi đó, Spring Cloud Kubernetes xử lý nội dung YAML thành thuộc tính cấu hình, bao gồm cấu trúc lồng nhau và các phần tử danh sách. [ConfigMap PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+At the outer layer, `application.yaml` still has a string value. Inside that string, Spring Cloud Kubernetes parses the YAML content into configuration properties, including nested structures and list elements. [ConfigMap PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Không dùng dấu ngoặc kép bao quanh cả danh sách để kỳ vọng mọi chuỗi JSON hoặc YAML đều tự trở thành collection đúng ý. Với dữ liệu có cấu trúc, nên khai báo cấu trúc rõ ràng trong YAML nhúng.
+Do not wrap a whole list in quotes expecting arbitrary JSON or YAML strings to turn into the intended collection automatically. For structured data, declare explicit structure inside embedded YAML.
 
-## 3. Chuẩn bị đường nạp cấu hình và bộ kiểm tra
+## 3. Preparing the Loading Path and Validator
 
-Ứng dụng cần starter đọc cấu hình Kubernetes và một triển khai Bean Validation:
+The application needs the Kubernetes config starter and a Bean Validation implementation:
 
 ```xml
 <dependency>
@@ -96,9 +96,9 @@ Không dùng dấu ngoặc kép bao quanh cả danh sách để kỳ vọng mọ
 </dependency>
 ```
 
-Dùng Spring Cloud BOM tương thích với Spring Boot đang chọn. Các annotation validation trong ví dụ thuộc `jakarta.validation`, phù hợp với Spring Boot 3.x.
+Use a Spring Cloud BOM compatible with your chosen Spring Boot version. Validation annotations in the example belong to `jakarta.validation`, matching Spring Boot 3.x.
 
-File `application.yaml` đi cùng ứng dụng chỉ khai báo đường đến ConfigMap:
+The `application.yaml` packaged with the application only declares the path to the ConfigMap:
 
 ```yaml
 spring:
@@ -118,27 +118,27 @@ spring:
         enabled: false
 ```
 
-Namespace, ConfigMap và quyền đọc API của ServiceAccount phải được chuẩn bị trước. Bài cố định một nguồn và tắt Secret để tập trung vào binding; các thuộc tính bắt buộc của client chưa có giá trị dự phòng trong file đóng gói.
+The namespace, ConfigMap, and ServiceAccount API read permissions must be prepared beforehand. This lesson pins a single source and disables Secrets to focus on binding; required client properties have no fallback values in the packaged file.
 
-Không bật đồng thời bootstrap cũ và `spring.config.import`. [Kubernetes PropertySource và Config Data](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+Do not enable legacy bootstrap and `spring.config.import` simultaneously. [Kubernetes PropertySource and Config Data](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-## 4. Xây dựng lớp cấu hình có kiểu và hợp đồng rõ ràng
+## 4. Building a Strongly Typed Configuration Class with a Clear Contract
 
-Hợp đồng cho ví dụ:
+Contract for the example:
 
-| Thuộc tính | Kiểu Java | Ràng buộc |
+| Property | Java type | Constraint |
 |---|---|---|
-| base-url | URI | Bắt buộc, có host và dùng HTTPS |
-| connect-timeout | Duration | Dương, không lớn hơn read-timeout |
-| read-timeout | Duration | Dương, không vượt 30 giây |
-| max-retries | Integer | Bắt buộc, từ 0 đến 5 |
-| mode | Enum | Bắt buộc, chọn SYNC hoặc ASYNC |
-| regions | List<String> | Có ít nhất một phần tử, mỗi chuỗi không rỗng |
-| pool.max-connections | Integer trong object Pool | Bắt buộc, từ 1 đến 100 |
+| `base-url` | `URI` | Required, has host, and uses HTTPS |
+| `connect-timeout` | `Duration` | Positive, no greater than `read-timeout` |
+| `read-timeout` | `Duration` | Positive, no more than 30 seconds |
+| `max-retries` | `Integer` | Required, from 0 to 5 |
+| `mode` | `Enum` | Required, `SYNC` or `ASYNC` |
+| `regions` | `List<String>` | At least one element, each string non-blank |
+| `pool.max-connections` | `Integer` inside `Pool` object | Required, from 1 to 100 |
 
-Yêu cầu HTTPS và các giới hạn số là chính sách của client mẫu, không phải giới hạn chung của Kubernetes hay Spring Cloud Kubernetes.
+The HTTPS requirement and numeric bounds are policies of the sample client, not general limits of Kubernetes or Spring Cloud Kubernetes.
 
-Khai báo record:
+Record declaration:
 
 ```java
 package com.example.inventory;
@@ -179,7 +179,7 @@ public record InventoryClientProperties(
             @NotNull @Min(1) @Max(100) Integer maxConnections) {
     }
 
-    @AssertTrue(message = "base-url phải dùng HTTPS và có host")
+    @AssertTrue(message = "base-url must use HTTPS and have a host")
     public boolean isBaseUrlValid() {
         if (baseUrl == null) {
             return true;
@@ -191,8 +191,8 @@ public record InventoryClientProperties(
     }
 
     @AssertTrue(message =
-            "timeout phải dương, connect-timeout không vượt read-timeout "
-                    + "và read-timeout không vượt 30 giây")
+            "timeouts must be positive, connect-timeout must not exceed read-timeout, "
+                    + "and read-timeout must not exceed 30 seconds")
     public boolean isTimeoutsValid() {
         if (connectTimeout == null || readTimeout == null) {
             return true;
@@ -208,9 +208,9 @@ public record InventoryClientProperties(
 }
 ```
 
-Hai getter boolean được kiểm tra bằng `@AssertTrue` để diễn tả điều kiện bổ sung. Khi một giá trị đang null, chúng trả true để `@NotNull` chịu trách nhiệm báo thiếu giá trị, tránh phát sinh NullPointerException trong bộ kiểm tra. [Jakarta AssertTrue](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/AssertTrue.html).
+The two boolean getters are validated with `@AssertTrue` to express cross-field and custom conditions. When a value is `null`, they return `true` so `@NotNull` remains responsible for reporting the missing value and avoids a `NullPointerException` inside the validator. [Jakarta AssertTrue](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/AssertTrue.html).
 
-Đăng ký record với Spring Boot:
+Register the record with Spring Boot:
 
 ```java
 package com.example.inventory;
@@ -229,108 +229,108 @@ public class InventoryApplication {
 }
 ```
 
-`@EnableConfigurationProperties` đăng ký kiểu cấu hình để Binder tạo và bind bean. Không thêm `@Component` vào record để thay thế cơ chế đăng ký constructor binding. [EnableConfigurationProperties](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/EnableConfigurationProperties.html).
+`@EnableConfigurationProperties` registers the configuration type so the Binder creates and binds the bean. Do not add `@Component` to the record as a replacement for constructor-binding registration. [EnableConfigurationProperties](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/EnableConfigurationProperties.html).
 
-Với record có một constructor chuẩn, không cần thêm `@ConstructorBinding`. Các thành phần nghiệp vụ nhận `InventoryClientProperties` qua constructor và dùng các giá trị đã có kiểu, thay vì tự chuyển chuỗi sang số ở từng nơi.
+For a record with a single canonical constructor, `@ConstructorBinding` is unnecessary. Business components accept `InventoryClientProperties` via constructor injection and use typed values directly instead of parsing strings into numbers at every call site.
 
-## 5. Chọn đúng annotation và phân biệt thiếu với giá trị mặc định
+## 5. Choosing the Right Annotations and Distinguishing Missing Values from Defaults
 
-### 5.1. NotNull, NotBlank và NotEmpty không thay thế nhau
+### 5.1. `@NotNull`, `@NotBlank`, and `@NotEmpty` Are Not Interchangeable
 
-| Ràng buộc | Dùng cho | Điều kiểm tra trong bài |
+| Constraint | Used for | What it checks in this lesson |
 |---|---|---|
-| `@NotNull` | Kiểu tham chiếu | Phải có URI, Duration, Integer, enum hoặc object Pool |
-| `@NotBlank` | Chuỗi/CharSequence | Tên vùng phải có ký tự không phải khoảng trắng |
-| `@NotEmpty` | Collection và một số kiểu chứa dữ liệu khác | Danh sách regions phải có phần tử |
-| `@Min`, `@Max` | Các kiểu số được hỗ trợ | Giới hạn max-retries và max-connections |
-| `@Valid` | Object hoặc phần tử cần kiểm tra tiếp | Đi vào Pool để kiểm tra maxConnections |
+| `@NotNull` | Reference types | `URI`, `Duration`, `Integer`, enum, or `Pool` object must exist |
+| `@NotBlank` | String/`CharSequence` | Region names must contain non-whitespace characters |
+| `@NotEmpty` | Collections and certain container types | `regions` list must have at least one element |
+| `@Min`, `@Max` | Supported numeric types | Bounds for `max-retries` and `max-connections` |
+| `@Valid` | Nested objects or elements to validate recursively | Descends into `Pool` to validate `maxConnections` |
 
-`@NotBlank` dành cho CharSequence; không đặt nó lên `Duration`, `URI` hay `Integer`. [Jakarta NotBlank](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/NotBlank.html).
+`@NotBlank` is for `CharSequence`; never place it on `Duration`, `URI`, or `Integer`. [Jakarta NotBlank](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/NotBlank.html).
 
-`@Min` chấp nhận null, nên `@Min(0)` một mình chưa bảo đảm giá trị bắt buộc tồn tại. Nó cũng không phải ràng buộc dành cho Duration; ví dụ dùng getter boolean để kiểm tra thời gian. [Jakarta Min](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/Min.html).
+`@Min` permits `null`, so `@Min(0)` alone does not guarantee a required value is present. It is also not a constraint for `Duration`; the example uses a boolean getter to validate durations. [Jakarta Min](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/Min.html).
 
-Với `pool`, `@NotNull` yêu cầu object tồn tại, còn `@Valid` yêu cầu kiểm tra các ràng buộc bên trong. Chỉ có `@Valid` không biến một object null thành lỗi bắt buộc. [Validation cascading](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/Valid.html).
+For `pool`, `@NotNull` requires the object to exist, while `@Valid` triggers validation of constraints inside it. `@Valid` alone does not turn a `null` object into a required-field error. [Validation cascading](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/Valid.html).
 
-### 5.2. Wrapper giúp biểu đạt trường bắt buộc
+### 5.2. Wrapper Types Express Required Fields
 
-Trong record mẫu, `maxRetries` là `Integer` thay vì `int`. Khi không có giá trị, null cho phép `@NotNull` nhận diện trường bị thiếu. Trong khi đó, primitive dùng giá trị mặc định như 0 hoặc false và không thể tự biểu đạt trạng thái “chưa cấu hình”.
+In the sample record, `maxRetries` is `Integer` rather than `int`. When no value is provided, `null` lets `@NotNull` detect the missing field. By contrast, primitives take default values such as `0` or `false` and cannot distinguish "zero" from "unconfigured".
 
-Đối với `max-retries`, số 0 là một giá trị hợp lệ: không thử lại. Không dùng điều kiện `value == 0` để suy ra rằng key chưa có.
+For `max-retries`, `0` is a valid setting: do not retry. Never use `value == 0` to infer that a key was absent.
 
-Nếu một thuộc tính thật sự có mặc định, hãy khai báo mặc định có chủ đích. Chẳng hạn, có thể thay một component Duration trong một thiết kế khác bằng:
+If a property genuinely has a default, declare that default intentionally. For example, in an alternative design you could write a `Duration` component as:
 
 ```java
 @DefaultValue("1s") @NotNull Duration connectTimeout
 ```
 
-Annotation ở đây là `org.springframework.boot.context.properties.bind.DefaultValue`. Đây là phương án thay đổi hợp đồng của trường, không phải dòng cần thêm vào mẫu bắt buộc ở phần 4.
+The annotation here is `org.springframework.boot.context.properties.bind.DefaultValue`. That represents changing the field's contract, not a line to add to the mandatory sample in section 4.
 
-Không dùng giá trị mặc định để che việc thiếu endpoint bắt buộc hoặc thông tin đăng nhập. Mặc định được chọn phải có ý nghĩa vận hành và vẫn được kiểm tra ràng buộc.
+Do not use defaults to hide a missing mandatory endpoint or credentials. Any chosen default must make operational sense and still pass constraint validation.
 
-### 5.3. Validation chỉ hoạt động khi có đủ cơ chế
+### 5.3. Validation Only Runs When All Mechanisms Are Present
 
-Để các ràng buộc trên có tác dụng, cần đồng thời:
+For the constraints above to take effect, all four conditions must hold:
 
-1. Kiểu cấu hình được đăng ký và bind bởi Spring Boot.
-2. Có `@Validated` trên kiểu cấu hình.
-3. Có triển khai Bean Validation trên classpath.
-4. Có `@Valid` ở nơi cần đi vào cấu hình lồng nhau.
+1. The configuration type is registered and bound by Spring Boot.
+2. `@Validated` is present on the configuration type.
+3. A Bean Validation implementation is on the classpath.
+4. `@Valid` is placed wherever nested configuration must be validated.
 
-Việc thêm annotation ràng buộc vào một record do mã ứng dụng tự gọi constructor không tự kích hoạt validation cấu hình của Spring Boot. [ConfigurationProperties validation](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation).
+Adding validation annotations to a record whose constructor is invoked manually by application code does not trigger Spring Boot configuration validation. [ConfigurationProperties validation](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.validation).
 
-## 6. Kiểu Java nên biểu đạt đơn vị và tập giá trị hợp lệ
+## 6. Java Types Should Express Units and Valid Value Sets
 
-Các kiểu thường gặp khi thiết kế hợp đồng cấu hình:
+Common types when designing configuration contracts:
 
-| Kiểu đích | Ví dụ đầu vào | Ý nghĩa cần làm rõ |
+| Target type | Example input | Semantics to clarify |
 |---|---|---|
-| Integer | `2` | Số nguyên; vẫn cần giới hạn min/max |
-| Boolean | `true`, `false` | Trạng thái bật/tắt; không đồng nhất false với thiếu |
-| Enum | `SYNC`, `ASYNC` | Tập chế độ được ứng dụng hỗ trợ |
-| Duration | `750ms`, `3s`, `PT3S` | Thời lượng có đơn vị |
-| DataSize | `256KB`, `2MB` | Kích thước dữ liệu |
-| URI | `https://stock.example.test` | Cấu trúc địa chỉ; cần thêm chính sách scheme/host |
-| List<String> | Danh sách YAML regions | Nhiều giá trị có thứ tự |
-| Map<String, Integer> | Map tên và trọng số | Giá trị theo key; cần kiểm tra cả key và value |
+| `Integer` | `2` | Integer; still requires min/max bounds |
+| `Boolean` | `true`, `false` | On/off flag; do not equate `false` with missing |
+| `Enum` | `SYNC`, `ASYNC` | Closed set of modes supported by the application |
+| `Duration` | `750ms`, `3s`, `PT3S` | Duration with explicit time unit |
+| `DataSize` | `256KB`, `2MB` | Data size |
+| `URI` | `https://stock.example.test` | Address syntax; add scheme/host policy separately |
+| `List<String>` | YAML list of regions | Multiple ordered values |
+| `Map<String, Integer>` | Map of names to weights | Values by key; validate both keys and values |
 
-Bảng mô tả các lựa chọn kiểu, không yêu cầu thêm mọi kiểu vào record mẫu. Nếu bổ sung DataSize, Map hoặc Boolean cho client, phải thêm component tương ứng và cập nhật hợp đồng.
+This table describes type options, not a requirement to add every type to the sample record. If adding `DataSize`, `Map`, or `Boolean` for a client, add the corresponding record components and update the contract.
 
-### 6.1. Ghi đơn vị thời gian ngay trong giá trị
+### 6.1. Put Time Units Directly in Values
 
-Với Duration, số trần mặc định được hiểu là mili giây nếu không có annotation đổi đơn vị. Vì vậy:
+For `Duration`, a bare number defaults to milliseconds unless a unit annotation changes it. Therefore:
 
 ```yaml
 read-timeout: 3s
 ```
 
-khác với:
+differs from:
 
 ```yaml
 read-timeout: 3
 ```
 
-Giá trị sau không diễn tả ba giây theo mặc định. Có thể dùng `@DurationUnit(ChronoUnit.SECONDS)` để quy định đơn vị khi đầu vào không ghi đơn vị, nhưng vẫn nên ghi đơn vị rõ ràng trong cấu hình triển khai. [DurationUnit](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/convert/DurationUnit.html).
+The latter does not represent three seconds by default. You can use `@DurationUnit(ChronoUnit.SECONDS)` to define the unit when inputs omit one, yet it is still best practice to write units explicitly in deployment configuration. [DurationUnit](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/convert/DurationUnit.html).
 
-DataSize cũng có quy tắc đơn vị; số trần mặc định là byte trừ khi được thay đổi bằng `@DataSizeUnit`. Đừng dùng một trường số chung rồi để mỗi nơi gọi client tự hiểu đơn vị khác nhau. [Chuyển đổi Duration và DataSize](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.conversion).
+`DataSize` also has unit rules; bare numbers default to bytes unless changed via `@DataSizeUnit`. Do not use a plain numeric field and leave every client call site guessing the unit differently. [Converting Duration and DataSize](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.conversion).
 
-### 6.2. Bind được chưa có nghĩa là phù hợp
+### 6.2. Successful Binding Does Not Mean Valid Semantics
 
-Các ví dụ sau đều minh họa những lỗi khác nhau:
+The following examples illustrate distinct failure modes:
 
-| Dữ liệu | Binding | Validation theo hợp đồng mẫu |
+| Input data | Binding | Validation against sample contract |
 |---|---|---|
-| max-retries là `many` | Không chuyển được sang Integer | Chưa có giá trị hợp lệ để kiểm tra min/max |
-| max-retries là `100` | Chuyển được | Vi phạm giới hạn 5 |
-| connect-timeout là `5s`, read-timeout là `3s` | Chuyển được cả hai | Vi phạm quan hệ giữa timeout |
-| base-url là `/stock` | Có thể tạo URI tương đối | Không có host và không dùng HTTPS |
-| pool.max-connections là `0` | Chuyển được | Vi phạm giới hạn tối thiểu 1 |
-| regions có một phần tử chỉ gồm khoảng trắng | Bind được danh sách | Vi phạm NotBlank trên phần tử |
+| `max-retries` is `many` | Fails to convert to `Integer` | No valid value to check min/max |
+| `max-retries` is `100` | Converts cleanly | Violates max bound of 5 |
+| `connect-timeout` is `5s`, `read-timeout` is `3s` | Both convert cleanly | Violates timeout relationship |
+| `base-url` is `/stock` | May create a relative `URI` | Missing host and not HTTPS |
+| `pool.max-connections` is `0` | Converts cleanly | Violates minimum bound of 1 |
+| `regions` has an element of spaces only | List binds cleanly | Violates `@NotBlank` on element |
 
-Không tự thay giá trị sai bằng mặc định ngay trong converter hoặc khi tạo client. Nếu làm vậy, ứng dụng có thể khởi động với hành vi khác hợp đồng mà người triển khai không biết.
+Do not silently replace invalid values with defaults inside a converter or client factory. Doing so lets the application start with behavior violating its contract unbeknownst to operators.
 
-## 7. Binding phải được xem cùng profile và ưu tiên nguồn
+## 7. Binding Must Be Analyzed Alongside Profiles and Source Precedence
 
-Giả sử ConfigMap hợp lệ với `max-retries: 2`, nhưng container có:
+Suppose the ConfigMap validly defines `max-retries: 2`, yet the container sets:
 
 ```yaml
 env:
@@ -338,9 +338,9 @@ env:
     value: many
 ```
 
-Giá trị hiệu lực từ biến môi trường không chuyển được sang Integer. Binder không tự chọn số 2 ở nguồn thấp hơn chỉ vì giá trị ưu tiên cao bị sai.
+The effective value from the environment variable cannot convert to `Integer`. The Binder does not fall back to `2` from the lower-precedence source simply because the higher-precedence value is invalid.
 
-Tương tự:
+Similarly:
 
 ```yaml
 env:
@@ -348,21 +348,21 @@ env:
     value: 100ms
 ```
 
-Nếu connect-timeout hiệu lực vẫn là `750ms`, cả hai Duration đều bind được, nhưng kiểm tra quan hệ timeout thất bại.
+If the effective `connect-timeout` remains `750ms`, both `Duration` values bind cleanly, yet the timeout-relationship validation fails.
 
-Một số tên biến môi trường của hợp đồng mẫu:
+Selected environment variable names for the sample contract:
 
-| Thuộc tính | Biến môi trường |
+| Property | Environment variable |
 |---|---|
-| inventory.client.max-retries | INVENTORY_CLIENT_MAXRETRIES |
-| inventory.client.connect-timeout | INVENTORY_CLIENT_CONNECTTIMEOUT |
-| inventory.client.pool.max-connections | INVENTORY_CLIENT_POOL_MAXCONNECTIONS |
+| `inventory.client.max-retries` | `INVENTORY_CLIENT_MAXRETRIES` |
+| `inventory.client.connect-timeout` | `INVENTORY_CLIENT_CONNECTTIMEOUT` |
+| `inventory.client.pool.max-connections` | `INVENTORY_CLIENT_POOL_MAXCONNECTIONS` |
 
-Đây là ánh xạ theo relaxed binding của Spring Boot: dấu chấm thành gạch dưới, bỏ gạch ngang và chuyển sang chữ hoa. Khi một profile hoặc nguồn ghi đè làm kết quả khác dự kiến, phải tìm giá trị hiệu lực trước khi sửa annotation validation.
+This follows Spring Boot's relaxed binding rules: dots become underscores, hyphens are dropped, and characters become uppercase. When a profile or overriding source alters the outcome, locate the effective value before modifying validation annotations.
 
-### Danh sách có thể bị thay thế toàn bộ
+### Lists Can Be Replaced Entirely
 
-Với ConfigMap chứa:
+With a ConfigMap containing:
 
 ```yaml
 regions:
@@ -370,7 +370,7 @@ regions:
   - sg-2
 ```
 
-và biến môi trường:
+and an environment variable:
 
 ```yaml
 env:
@@ -378,91 +378,90 @@ env:
     value: sg-3
 ```
 
-danh sách hiệu lực có thể chỉ còn `sg-3`, không phải tự nối thêm thành ba vùng. Spring Boot xử lý ghi đè List bằng cách thay danh sách; với Map, các key có thể được lấy từ nhiều nguồn và ưu tiên được xét khi trùng key. [Merging complex types](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.merging-complex-types).
+the effective list may contain only `sg-3` rather than appending to form three regions. Spring Boot handles `List` overrides by replacing the list; for `Map`, entries may be gathered from multiple sources with precedence deciding colliding keys. [Merging complex types](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.typesafe-configuration-properties.merging-complex-types).
 
-Nếu hợp đồng cần đủ một tập vùng cụ thể, `@NotEmpty` chưa đủ. Cần bổ sung ràng buộc nội dung hoặc tính đầy đủ theo yêu cầu nghiệp vụ.
+If the contract requires a specific set of regions, `@NotEmpty` is not enough. Add content or completeness validation matching business requirements.
 
-## 8. Phát hiện key gõ sai và phân biệt các nhóm lỗi
+## 8. Catching Typos and Distinguishing Error Categories
 
-Record mẫu đặt `ignoreUnknownFields = false`. Nếu cấu hình trong prefix `inventory.client` chứa một key không thuộc hợp đồng, chẳng hạn `read-timout`, ứng dụng có thể báo thuộc tính không được bind thay vì âm thầm bỏ qua.
+The sample record sets `ignoreUnknownFields = false`. If configuration under the `inventory.client` prefix contains a key outside the contract, such as `read-timout`, the application can report an unbound property instead of silently ignoring it.
 
-Hai cờ của `@ConfigurationProperties` có vai trò khác nhau:
+The two flags on `@ConfigurationProperties` have distinct roles:
 
-| Cờ | Mặc định | Ý nghĩa |
+| Flag | Default | Meaning |
 |---|---|---|
-| ignoreUnknownFields | true | Cho phép bỏ qua thuộc tính không thuộc kiểu cấu hình |
-| ignoreInvalidFields | false | Không mặc nhiên bỏ qua dữ liệu không chuyển được sang kiểu đích |
+| `ignoreUnknownFields` | `true` | Allows ignoring properties not belonging to the config type |
+| `ignoreInvalidFields` | `false` | Does not silently ignore data that cannot convert to target types |
 
-Không bật `ignoreInvalidFields` để làm ứng dụng “chịu được mọi cấu hình”. Nó có thể che lỗi chuyển đổi mà ứng dụng cần biết. [ConfigurationProperties API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/ConfigurationProperties.html).
+Do not enable `ignoreInvalidFields` to make an application "tolerate any config". It can mask conversion bugs the application needs to surface. [ConfigurationProperties API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/context/properties/ConfigurationProperties.html).
 
-Kiểm tra key chưa được bind có phạm vi theo prefix và khả năng liệt kê thuộc tính của nguồn. Nó không phải schema kiểm tra mọi key trong cluster.
+Unbound-key checking is scoped to the prefix and depends on whether a source supports enumerating property names. It is not a schema validator for every key across the cluster.
 
-Khi dùng chế độ chặt, cần phối hợp thay đổi hợp đồng: đưa một key mới vào ConfigMap trước khi ứng dụng cũ hiểu key đó có thể làm phiên bản cũ khởi động thất bại. Pipeline phải có kế hoạch tương thích giữa cấu hình và phiên bản ứng dụng.
+When using strict binding, coordinate contract changes: adding a new key to a ConfigMap before older application versions recognize that key can cause older versions to fail startup. Pipelines must plan compatibility between configuration and application releases.
 
-### Đọc lỗi theo lớp xử lý
+### Reading Errors by Processing Layer
 
-| Dấu hiệu | Lớp cần xem trước | Việc kiểm tra |
+| Symptom | Layer to inspect first | What to verify |
 |---|---|---|
-| API từ chối manifest vì data không đúng kiểu | Kubernetes | Kiểu giá trị trong manifest, dấu nháy của chuỗi |
-| Forbidden hoặc lỗi đọc nguồn | Spring Cloud Kubernetes/API | Namespace, ServiceAccount, quyền get/list |
-| Không chuyển được sang Duration, Integer hoặc enum | Binder/converter | Chuỗi hiệu lực và kiểu Java đích |
-| must not be null hoặc lỗi min/max | Bean Validation | Trường bắt buộc và phạm vi giá trị |
-| Thông báo về quan hệ timeout | Ràng buộc bổ sung của ứng dụng | Các giá trị liên quan sau khi đã xét ưu tiên |
-| Unbound hoặc key không thuộc hợp đồng | Binding chặt | Lỗi chính tả, prefix hoặc thay đổi schema |
-| Bind/validate đạt nhưng gọi API thất bại | Thành phần sử dụng cấu hình | Kết nối, TLS, xác thực và trạng thái hệ thống đích |
+| API rejects manifest because data type is wrong | Kubernetes | Value types in manifest, string quoting |
+| Forbidden or source-loading failure | Spring Cloud Kubernetes/API | Namespace, ServiceAccount, `get`/`list` permissions |
+| Cannot convert to `Duration`, `Integer`, or enum | Binder/converter | Effective string and target Java type |
+| `must not be null` or min/max failure | Bean Validation | Required fields and value bounds |
+| Message about timeout relationship | Custom application constraint | Related values after precedence resolution |
+| Unbound or unknown property under prefix | Strict binding | Typos, prefix, or schema mismatch |
+| Bind/validate pass yet API calls fail | Config-consuming component | Connectivity, TLS, auth, and target system health |
 
-Tên exception và cách trình bày có thể khác theo phiên bản. Khi đọc failure analysis, ưu tiên tìm tên thuộc tính, origin nếu có, kiểu cần chuyển và ràng buộc thất bại.
+Exception names and formatting vary by version. When reading failure analysis output, look for property name, origin (if shown), target conversion type, and the failing constraint.
 
-## 9. Thời điểm kiểm tra, cập nhật cấu hình và dữ liệu nhạy cảm
+## 9. Validation Timing, Config Updates, and Sensitive Data
 
-### 9.1. Kiểm tra trước khi nhận công việc
+### 9.1. Validate Before Accepting Traffic
 
-Trong cấu hình khởi động thông thường, bean cấu hình được tạo và kiểm tra trong quá trình startup. Không trì hoãn việc bind bắt buộc đến request đầu tiên.
+In standard startup configuration, configuration beans are created and validated during startup. Do not defer mandatory binding until the first incoming request.
 
-Nếu ứng dụng bật lazy initialization hoặc tự quản lý vòng đời các bean cấu hình, phải bảo đảm có một bước kiểm tra trước khi readiness cho phép nhận traffic. Việc HTTP server chạy được chưa chứng minh mọi cấu hình nghiệp vụ đã được kiểm tra.
+If an application enables lazy initialization or manages configuration bean lifecycles manually, ensure a validation step completes before readiness allows traffic. The HTTP server starting up does not prove every business configuration has been validated.
 
-### 9.2. Cập nhật ConfigMap không tự xác nhận client đã đổi
+### 9.2. Updating a ConfigMap Does Not Guarantee the Client Changed
 
-Ví dụ record trong bài mô tả binding và validation khi tạo bean. Khi cấu hình thay đổi, cần xác định:
+The record example in this lesson illustrates binding and validation at bean creation. When configuration changes, determine:
 
-1. PropertySource đã nhận dữ liệu mới chưa?
-2. Cơ chế đang dùng có bind và validate lại kiểu cấu hình này không?
-3. Client giữ các giá trị cũ đã được tạo lại hoặc cập nhật chưa?
-4. Nếu dữ liệu mới không hợp lệ, ứng dụng xử lý trạng thái lỗi thế nào?
+1. Has the `PropertySource` received the new data?
+2. Does your mechanism re-bind and re-validate this configuration type?
+3. Has the client holding old values been recreated or updated?
+4. If the new data is invalid, how does the application handle the error state?
 
-Configuration Watcher hoặc refresh không nên được hiểu là bảo đảm toàn bộ object graph tự cập nhật và tự rollback nguyên vẹn khi có lỗi. Với ví dụ này, rollout có kiểm soát là một phương án rõ ràng để tạo lại cấu hình và client từ đầu; mỗi Pod mới phải qua kiểm tra trước khi nhận traffic.
+Configuration Watcher or refresh should not be assumed to update the entire object graph automatically and roll back atomically on error. For this example, a controlled rollout is a clear way to rebuild configuration and clients cleanly from scratch; each new Pod must pass checks before receiving traffic.
 
-### 9.3. Không đưa giá trị bí mật vào thông báo lỗi
+### 9.3. Never Expose Secrets in Validation Error Messages
 
-Ví dụ chính không chứa thông tin đăng nhập. Nếu sau này thêm thuộc tính lấy từ Secret:
+The main example contains no credentials. If properties loaded from a Secret are added later:
 
-- Dùng thông báo ràng buộc mô tả key và điều kiện, không ghép token/password vào message.
-- Kiểm tra cách framework và hệ thống log xử lý giá trị bị từ chối.
-- Không log toàn bộ record chứa bí mật: phương thức toString được sinh tự động có thể chứa giá trị các component.
-- Bảo vệ endpoint chẩn đoán cấu hình và giới hạn nội dung được xuất.
+- Write constraint messages describing the key and rule, without interpolating the token/password into the message.
+- Check how the framework and logging stack handle rejected values.
+- Never log the whole record containing secrets: an auto-generated `toString` can include component values.
+- Protect configuration diagnostic endpoints and restrict exposed fields.
 
-Giá trị đã bind thành String chỉ chứng minh dữ liệu có mặt theo kiểu đó. `@NotBlank` không chứng minh token chưa hết hạn hoặc được hệ thống đích chấp nhận.
+A value successfully bound as a `String` only proves data is present in that type. `@NotBlank` does not prove a token has not expired or is accepted by the target system.
 
-## 10. Thực hành thay đổi từng điều kiện đầu vào
+## 10. Practice: Varying One Input Condition at a Time
 
-Dùng ConfigMap dữ liệu giả ở phần 2, record ở phần 4 và ứng dụng đã có quyền đọc nguồn. Mỗi lần chỉ thay một điều kiện, rồi khởi động một tiến trình/Pod mới để quan sát rõ kết quả.
+Use the dummy-data ConfigMap from section 2, the record from section 4, and an application with source read permissions. Change only one condition at a time, then start a new process/Pod to observe the outcome clearly.
 
-| Lần thử | Thay đổi | Kết quả mong đợi |
+| Run | Change | Expected outcome |
 |---|---|---|
-| 1 | Giữ nguyên cấu hình mẫu | Bind và validation thành công |
-| 2 | max-retries thành many | Lỗi chuyển kiểu |
-| 3 | max-retries thành 6 | Lỗi giới hạn tối đa |
-| 4 | Bỏ max-retries, không có nguồn khác cung cấp | Lỗi bắt buộc tồn tại |
-| 5 | pool.max-connections thành 0 | Lỗi validation trong object lồng nhau |
-| 6 | Bỏ toàn bộ pool | Lỗi NotNull của pool |
-| 7 | connect-timeout 5s, read-timeout 3s | Lỗi quan hệ timeout |
-| 8 | read-timeout 31s | Lỗi giới hạn thời gian theo chính sách |
-| 9 | mode thành một giá trị ngoài enum | Lỗi chuyển sang enum |
-| 10 | regions có phần tử chỉ là khoảng trắng | Lỗi NotBlank trên phần tử |
-| 11 | Thêm key read-timout trong prefix | Lỗi key không được bind khi kiểm tra chặt |
-| 12 | ConfigMap hợp lệ nhưng env MAXRETRIES là many | Lỗi do giá trị hiệu lực ở nguồn cao hơn |
+| 1 | Keep sample configuration unchanged | Binding and validation succeed |
+| 2 | Set `max-retries` to `many` | Type-conversion error |
+| 3 | Set `max-retries` to `6` | Maximum-bound validation error |
+| 4 | Remove `max-retries` with no other source | Required `@NotNull` error |
+| 5 | Set `pool.max-connections` to `0` | Validation error inside nested object |
+| 6 | Remove `pool` completely | `@NotNull` error for `pool` |
+| 7 | Set `connect-timeout` `5s`, `read-timeout` `3s` | Timeout relationship error |
+| 8 | Set `read-timeout` `31s` | Policy duration-limit error |
+| 9 | Set `mode` to a value outside the enum | Enum conversion error |
+| 10 | Include a whitespace-only element in `regions` | `@NotBlank` error on list element |
+| 11 | Add key `read-timout` under the prefix | Unbound-property error under strict binding |
+| 12 | Valid ConfigMap, yet env `MAXRETRIES` is `many` | Error due to effective value from higher source |
 
-Ở lần 12, tên biến môi trường đầy đủ là `INVENTORY_CLIENT_MAXRETRIES`. Sau khi thử, cần bỏ giá trị ghi đè để nó không làm sai các lần tiếp theo.
+In run 12, the full environment variable name is `INVENTORY_CLIENT_MAXRETRIES`. After testing, remove the override variable so it does not skew subsequent runs.
 
-Kết quả cần ghi nhận gồm tên thuộc tính, nguồn hiệu lực, kiểu Java, ràng buộc thất bại và thời điểm ứng dụng dừng. Một cấu hình đạt yêu cầu phải đi qua cả chuyển kiểu và kiểm tra hợp đồng trước khi thành phần nghiệp vụ sử dụng nó.
-
+Recorded observations should include property name, effective source, Java type, failing constraint, and when the application stopped. Acceptable configuration must pass both type conversion and contract validation before business components consume it.

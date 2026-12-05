@@ -1,31 +1,31 @@
-# Điều kiện chọn thuộc tính động khi lưu theo phiên bản
+# Dynamic Property Selection When Saving by Version
 
-Khi lưu một entity bằng Spring Data Neo4j (SDN), thao tác `save(entity)` thông thường làm việc với entity và các relationship được ánh xạ của nó. Tuy nhiên, nhiều use case chỉ muốn cập nhật một phần graph: ví dụ chỉ đổi tên và email của `Person`, hoặc chỉ cập nhật vai trò trong một relationship mà không đụng tới những thuộc tính khác.
+When saving an entity with Spring Data Neo4j (SDN), the regular `save(entity)` operation works with the entity and its mapped relationships. However, many use cases only want to update part of the graph: for example, changing only the name and email of `Person`, or updating only a role in a relationship without touching other properties.
 
-`Neo4jTemplate` hỗ trợ giới hạn phạm vi lưu bằng projection. Từ SDN 6.1, có thể dùng projection class để xác định trước các property cần lưu. Từ SDN 6.3, có thêm overload nhận `BiPredicate<PropertyPath, Neo4jPersistentProperty>` để quyết định động từng property dựa trên đường dẫn và metadata mapping. Vì API này phụ thuộc phiên bản thư viện, cần kiểm tra phiên bản SDN mà ứng dụng thực sự sử dụng trước khi chọn cách triển khai.
+`Neo4jTemplate` supports limiting the save scope using projections. Since SDN 6.1, you can use a projection class to specify upfront which properties to save. Since SDN 6.3, there is an additional overload accepting `BiPredicate<PropertyPath, Neo4jPersistentProperty>` to dynamically decide each property based on its path and mapping metadata. Because this API depends on the library version, verify the SDN version your application actually uses before choosing an implementation approach.
 
-## 1. Bài toán chọn một phần property khi lưu
+## 1. The problem of selecting a subset of properties when saving
 
-Giả sử node `Person` có các thuộc tính `name`, `email`, `phone`, `status` và relationship `MEMBER_OF` tới `Team`. Relationship có thuộc tính `role` và `joinedAt`.
+Suppose a `Person` node has properties `name`, `email`, `phone`, `status`, and a `MEMBER_OF` relationship to `Team`. The relationship has properties `role` and `joinedAt`.
 
-Một màn hình hồ sơ chỉ cho phép người dùng sửa `name` và `email`. Nếu tải entity không đầy đủ rồi gọi `save(person)`, ứng dụng có thể vô tình đồng bộ một graph không phản ánh đủ các relationship đang tồn tại. Nếu tải toàn bộ graph chỉ để sửa hai field, ứng dụng phải đọc nhiều dữ liệu hơn nhu cầu.
+A profile screen only allows users to edit `name` and `email`. If you load a partial entity and call `save(person)`, the application might accidentally synchronize a graph that does not reflect all existing relationships. If you load the entire graph just to edit two fields, the application reads more data than necessary.
 
-Mục tiêu là giới hạn thao tác lưu theo một tập property rõ ràng:
+The goal is to restrict the save operation to an explicit set of properties:
 
-| Property | Cập nhật trong thao tác sửa hồ sơ? |
+| Property | Updated during profile edit? |
 |---|---|
-| `name` | Có |
-| `email` | Có |
-| `phone` | Không |
-| `status` | Không |
-| `memberships` | Không |
-| `memberships.role` | Không |
+| `name` | Yes |
+| `email` | Yes |
+| `phone` | No |
+| `status` | No |
+| `memberships` | No |
+| `memberships.role` | No |
 
-Projection khi lưu hoạt động như một mask: property được đưa vào mask thuộc phạm vi lưu; property bị loại khỏi mask nằm ngoài phạm vi của lần lưu đó. Khi có nhiều quy tắc nghiệp vụ hoặc quyền truy cập khác nhau, predicate động giúp tạo mask ngay tại thời điểm gọi.
+A projection during save acts like a mask: properties included in the mask fall within the save scope; properties excluded from the mask fall outside the scope of that save. When there are multiple business rules or access permissions, a dynamic predicate builds that mask at call time.
 
-## 2. Mô hình entity ví dụ
+## 2. Example entity model
 
-Entity `Person`:
+`Person` entity:
 
 ```java
 import java.util.HashSet;
@@ -70,7 +70,7 @@ public class Person {
 }
 ```
 
-Entity `Team`:
+`Team` entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -122,39 +122,39 @@ public class Membership {
 }
 ```
 
-Mô hình đồ thị:
+Graph model:
 
 ```text
 (Person)-[MEMBER_OF {role, joinedAt}]->(Team)
 ```
 
-`Membership` chứa dữ liệu của relationship, còn `Team` là node đích. Khi chọn property lồng nhau, cần xem cả node gốc, relationship entity và node đích là các phần riêng của đường dẫn.
+`Membership` holds relationship data, while `Team` is the target node. When selecting nested properties, treat the root node, relationship entity, and target node as separate segments of the path.
 
-## 3. Phiên bản SDN quyết định overload có thể sử dụng
+## 3. SDN version determines which overloads are available
 
-Các overload lưu theo projection được bổ sung theo từng phiên bản:
+Projection-based save overloads were added across versions:
 
-| Phiên bản Spring Data Neo4j | API liên quan | Ý nghĩa |
+| Spring Data Neo4j version | Related API | Meaning |
 |---|---|---|
-| 6.0 | `save(entity)` | Lưu entity theo mapping thông thường và các related entity |
-| 6.1 trở lên | `saveAs(entity, Projection.class)` | Dùng projection class cố định làm blueprint cho thao tác lưu |
-| 6.1 trở lên | `save(Domain.class).one(projectionValue)` | Lưu một projection object theo domain type đã chỉ định |
-| 6.3 trở lên | `saveAs(entity, BiPredicate<PropertyPath, Neo4jPersistentProperty>)` | Chọn property động bằng predicate |
-| 6.3 trở lên | `saveAllAs(instances, predicate)` | Lưu nhiều entity với cùng quy tắc chọn property động |
-| 7.x và 8.x | Các overload trên tiếp tục được cung cấp | Kiểm tra Javadoc đúng phiên bản dependency của ứng dụng |
+| 6.0 | `save(entity)` | Saves the entity per normal mapping and related entities |
+| 6.1 and later | `saveAs(entity, Projection.class)` | Uses a fixed projection class as the blueprint for the save operation |
+| 6.1 and later | `save(Domain.class).one(projectionValue)` | Saves a projection object for the specified domain type |
+| 6.3 and later | `saveAs(entity, BiPredicate<PropertyPath, Neo4jPersistentProperty>)` | Dynamically selects properties using a predicate |
+| 6.3 and later | `saveAllAs(instances, predicate)` | Saves multiple entities with the same dynamic property selection rule |
+| 7.x and 8.x | The above overloads continue to be provided | Check the Javadoc for your application's exact dependency version |
 
-Điểm cần nhớ:
+Points to remember:
 
-- `saveAs(entity, Projection.class)` có từ SDN 6.1; không cần predicate động nếu phạm vi lưu luôn cố định.
-- Overload `saveAs(entity, predicate)` và `saveAllAs(instances, predicate)` được đánh dấu `Since: 6.3` trong API. Dự án dùng SDN 6.1 hoặc 6.2 không thể gọi overload này.
-- Trong SDN 7.x và 8.x, kiểu predicate vẫn là `BiPredicate<PropertyPath, Neo4jPersistentProperty>`.
-- Với ứng dụng reactive, `ReactiveNeo4jTemplate.saveAs(entity, predicate)` trả về `Mono<T>` và `saveAllAs(...)` trả về `Flux<T>`.
+- `saveAs(entity, Projection.class)` exists since SDN 6.1; no dynamic predicate is needed if the save scope is always fixed.
+- The `saveAs(entity, predicate)` and `saveAllAs(instances, predicate)` overloads are marked `Since: 6.3` in the API. Projects on SDN 6.1 or 6.2 cannot call this overload.
+- In SDN 7.x and 8.x, the predicate type remains `BiPredicate<PropertyPath, Neo4jPersistentProperty>`.
+- In reactive applications, `ReactiveNeo4jTemplate.saveAs(entity, predicate)` returns `Mono<T>` and `saveAllAs(...)` returns `Flux<T>`.
 
-Ở đây, “phiên bản” nói tới phiên bản thư viện SDN. Annotation `@Version` trên entity phục vụ optimistic locking, là một cơ chế khác và không phải tham số đầu vào của predicate.
+Here, "version" refers to the SDN library version. The `@Version` annotation on an entity serves optimistic locking, which is a separate mechanism and not an input parameter to the predicate.
 
-## 4. Static projection: cách dùng từ SDN 6.1
+## 4. Static projection: usage since SDN 6.1
 
-Nếu use case luôn chỉ cập nhật `name` và `email`, có thể khai báo projection cố định:
+If a use case always updates only `name` and `email`, you can declare a fixed projection:
 
 ```java
 public interface PersonContactProjection {
@@ -164,7 +164,7 @@ public interface PersonContactProjection {
 }
 ```
 
-Sau khi nạp và sửa entity, gọi `saveAs`:
+After loading and modifying the entity, call `saveAs`:
 
 ```java
 Person person = personRepository.findById(personId)
@@ -179,11 +179,11 @@ PersonContactProjection saved = neo4jTemplate.saveAs(
 );
 ```
 
-Projection cố định là lựa chọn dễ đọc khi phạm vi property không thay đổi theo request hoặc quyền người dùng. `save(Domain.class).one(projectionValue)` là cách khác nếu đầu vào đã là projection object và muốn lưu theo domain type tương ứng.
+A fixed projection is readable when the property scope does not vary by request or user permissions. `save(Domain.class).one(projectionValue)` is an alternative if the input is already a projection object and you want to save it under the corresponding domain type.
 
-## 5. Dynamic property selection từ SDN 6.3
+## 5. Dynamic property selection since SDN 6.3
 
-Từ SDN 6.3, `saveAs` có overload nhận `BiPredicate`:
+Since SDN 6.3, `saveAs` has an overload accepting a `BiPredicate`:
 
 ```java
 <T> T saveAs(
@@ -192,17 +192,17 @@ Từ SDN 6.3, `saveAs` có overload nhận `BiPredicate`:
 )
 ```
 
-Đây là dynamic selection ở bước persistence. Nó khác với dynamic projection của repository query, nơi method nhận `Class<T>` để chọn kiểu kết quả đọc.
+This is dynamic selection at the persistence step. It differs from dynamic projections in repository queries, where a method accepts `Class<T>` to select the read result type.
 
-Predicate được gọi để quyết định property có thuộc phạm vi lưu hay không:
+The predicate is invoked to decide whether a property belongs to the save scope:
 
-- `PropertyPath` mô tả đường dẫn property. Dùng `toDotPath()` để lấy đường dẫn dạng `name`, `memberships.role` hoặc `memberships.team.name`.
-- `Neo4jPersistentProperty` cung cấp metadata mapping của property, chẳng hạn tên, kiểu, property có phải association hay không, có phải ID hoặc version property hay không.
-- Trả về `true` để đưa property vào phạm vi lưu; trả về `false` để loại property đó khỏi phạm vi.
+- `PropertyPath` describes the property path. Use `toDotPath()` to get dot-separated paths such as `name`, `memberships.role`, or `memberships.team.name`.
+- `Neo4jPersistentProperty` provides property mapping metadata, such as name, type, whether it is an association, or whether it is an ID or version property.
+- Return `true` to include the property in the save scope; return `false` to exclude that property from the scope.
 
-Predicate không nhận trực tiếp giá trị hiện tại của field. Nếu quyết định còn phụ thuộc vào ngữ cảnh request hoặc dữ liệu nghiệp vụ, hãy chuẩn bị biến điều kiện bên ngoài rồi capture chúng trong lambda.
+The predicate does not directly receive the current value of the field. If the decision also depends on request context or business data, prepare condition variables outside and capture them in the lambda.
 
-Ví dụ chỉ lưu `name` và `email`:
+Example saving only `name` and `email`:
 
 ```java
 import java.util.Arrays;
@@ -221,13 +221,13 @@ BiPredicate<PropertyPath, Neo4jPersistentProperty> includeContact =
 Person saved = neo4jTemplate.saveAs(person, includeContact);
 ```
 
-`includedPaths` là allowlist. Cách này giúp phạm vi ghi rõ ràng và tránh vô tình thêm property mới vào thao tác lưu chỉ vì entity được mở rộng sau này.
+`includedPaths` acts as an allowlist. This keeps the write scope explicit and prevents accidentally adding new properties to the save operation just because the entity is extended later.
 
-## 6. Dùng metadata để phân biệt property và association
+## 6. Using metadata to distinguish properties and associations
 
-Tham số thứ hai của predicate cho phép áp dụng quy tắc khác nhau cho property đơn giản và association. `Neo4jPersistentProperty.isAssociation()` cho biết property có được ánh xạ thành quan hệ tới entity khác hay không.
+The predicate's second parameter lets you apply different rules to simple properties and associations. `Neo4jPersistentProperty.isAssociation()` indicates whether a property is mapped as a relationship to another entity.
 
-Ví dụ chỉ cho phép lưu thông tin hồ sơ; association luôn bị loại:
+Example allowing only profile info to be saved; associations are always excluded:
 
 ```java
 import java.util.Arrays;
@@ -249,7 +249,7 @@ BiPredicate<PropertyPath, Neo4jPersistentProperty> includeProfileOnly =
 Person saved = neo4jTemplate.saveAs(person, includeProfileOnly);
 ```
 
-Metadata cũng có thể dùng để nhận diện ID hoặc version property:
+Metadata can also be used to identify ID or version properties:
 
 ```java
 import java.util.Arrays;
@@ -269,13 +269,13 @@ BiPredicate<PropertyPath, Neo4jPersistentProperty> includeBusinessFields =
     };
 ```
 
-Đoạn thứ hai chỉ minh họa cách kiểm tra metadata. Trong ứng dụng thật, hãy xác nhận quy tắc ID và optimistic locking phù hợp với mapping và phiên bản SDN đang dùng; không tự ý đưa hoặc loại trường hệ thống chỉ vì muốn đơn giản hóa predicate.
+The second snippet only illustrates how to inspect metadata. In a real application, confirm the ID and optimistic locking rules matching your mapping and SDN version; do not arbitrarily include or exclude system fields just to simplify a predicate.
 
-## 7. Chọn property lồng nhau qua relationship
+## 7. Selecting nested properties across relationships
 
-Nếu nghiệp vụ cần cập nhật vai trò trong `Membership` và tên của `Team`, chỉ đưa `memberships.role` vào allowlist là chưa đủ. Để đi tới property của entity liên quan, predicate phải chấp nhận cả association dẫn tới entity đó.
+If business logic needs to update the role in `Membership` and the name of `Team`, putting only `memberships.role` in the allowlist is not enough. To reach properties of a related entity, the predicate must also accept the association leading to that entity.
 
-Ví dụ đường dẫn cần lưu:
+Example paths to save:
 
 ```text
 Person.name
@@ -285,7 +285,7 @@ Person.memberships.team
 Person.memberships.team.name
 ```
 
-Predicate có thể viết bằng allowlist:
+The predicate can be written using an allowlist:
 
 ```java
 import java.util.Arrays;
@@ -308,18 +308,18 @@ BiPredicate<PropertyPath, Neo4jPersistentProperty> includeMembershipDetails =
     (path, property) -> includedPaths.contains(path.toDotPath());
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `memberships` cho phép SDN đi qua association từ `Person` tới relationship entity.
-- `memberships.role` chọn thuộc tính của relationship.
-- `memberships.team` cho phép đi tiếp tới node `Team`.
-- `memberships.team.name` chọn thuộc tính cần cập nhật trên node `Team`.
+- `memberships` allows SDN to traverse the association from `Person` to the relationship entity.
+- `memberships.role` selects the property on the relationship.
+- `memberships.team` allows traversing onward to the `Team` node.
+- `memberships.team.name` selects the property to update on the `Team` node.
 
-Nếu bỏ một association trung gian khỏi predicate, các property sâu hơn trên đường dẫn đó không thể được xử lý như một phần của graph được chọn. Quy tắc này đặc biệt quan trọng với `@RelationshipProperties`, vì relationship entity cũng có các property và association riêng.
+If you omit an intermediate association from the predicate, deeper properties along that path cannot be processed as part of the selected graph. This rule is especially important with `@RelationshipProperties`, because the relationship entity itself has its own properties and association.
 
-## 8. Điều kiện động theo request hoặc phiên bản dữ liệu nghiệp vụ
+## 8. Dynamic conditions by request or business data version
 
-Predicate có thể được tạo theo quyền người dùng hoặc ngữ cảnh nghiệp vụ. Ví dụ, người dùng thường chỉ sửa hồ sơ; quản trị viên có thể sửa cả membership.
+Predicates can be constructed based on user permissions or business context. For example, regular users can only edit their profile; administrators can also edit memberships.
 
 ```java
 import java.util.Arrays;
@@ -347,7 +347,7 @@ BiPredicate<PropertyPath, Neo4jPersistentProperty> includeByPermission =
 Person saved = neo4jTemplate.saveAs(person, includeByPermission);
 ```
 
-Một trường hợp khác là tương thích dữ liệu qua phiên bản schema nghiệp vụ. Giả sử `schemaVersion` là thuộc tính do ứng dụng quản lý và dữ liệu cũ còn có `legacyCode`:
+Another case is data compatibility across business schema versions. Suppose `schemaVersion` is an application-managed property and legacy data still has `legacyCode`:
 
 ```java
 import java.util.Arrays;
@@ -373,11 +373,11 @@ BiPredicate<PropertyPath, Neo4jPersistentProperty> includeBySchemaVersion =
 Person saved = neo4jTemplate.saveAs(person, includeBySchemaVersion);
 ```
 
-Predicate không tự đọc `schemaVersion` từ entity. Lambda sử dụng biến `schemaVersion` đã được lấy trước khi gọi `saveAs`. Nếu quy tắc dựa trên phiên bản schema, nên đặt tên rõ như `schemaVersion` hoặc `dataFormatVersion`; đừng nhầm với `@Version`, vốn được SDN dùng cho optimistic locking.
+The predicate does not read `schemaVersion` from the entity on its own. The lambda uses the `schemaVersion` variable captured before calling `saveAs`. If a rule depends on a schema version, name it clearly such as `schemaVersion` or `dataFormatVersion`; do not confuse it with `@Version`, which SDN uses for optimistic locking.
 
-## 9. Lưu nhiều entity với cùng predicate
+## 9. Saving multiple entities with the same predicate
 
-Từ SDN 6.3, có thể dùng `saveAllAs` để áp dụng cùng điều kiện cho một nhóm entity:
+Since SDN 6.3, you can use `saveAllAs` to apply the same condition to a group of entities:
 
 ```java
 import java.util.List;
@@ -388,13 +388,13 @@ List<Person> savedPeople = neo4jTemplate.saveAllAs(
 );
 ```
 
-`includeContact` là predicate đã định nghĩa ở phần trước. Mọi entity trong `people` sẽ được lưu theo cùng allowlist. Nếu từng entity cần phạm vi khác nhau, hãy chia batch theo quy tắc lưu hoặc thực hiện các lời gọi riêng với predicate được tạo theo từng ngữ cảnh.
+`includeContact` is the predicate defined earlier. Every entity in `people` is saved under the same allowlist. If individual entities need different scopes, split batches by save rule or make separate calls with predicates built per context.
 
-Không nên tạo một predicate thay đổi trạng thái trong khi `saveAllAs` đang chạy. Predicate nên ổn định trong suốt một lần lưu batch để tất cả entity được xử lý theo cùng một quy tắc có thể dự đoán.
+Do not create a predicate that mutates state while `saveAllAs` is running. The predicate should remain stable throughout a batch save so all entities are processed under the same predictable rule.
 
 ## 10. Reactive API
 
-Trong ứng dụng reactive, `ReactiveNeo4jTemplate` cung cấp overload tương ứng. Predicate có cùng ý nghĩa nhưng kết quả là publisher:
+In reactive applications, `ReactiveNeo4jTemplate` provides equivalent overloads. The predicate has the same meaning, while the return value is a publisher:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -404,7 +404,7 @@ Mono<Person> saveContact(Person person) {
 }
 ```
 
-Với nhiều entity:
+For multiple entities:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -414,56 +414,56 @@ Flux<Person> savePeople(Iterable<Person> people) {
 }
 ```
 
-Hãy giữ các thao tác reactive trong cùng Reactor chain và dùng reactive transaction manager nếu nhiều bước cần tính nguyên tử. Không gọi `block()` chỉ để lấy kết quả trong một service reactive.
+Keep reactive operations within the same Reactor chain and use a reactive transaction manager if multiple steps require atomicity. Do not call `block()` just to unwrap a result inside a reactive service.
 
-## 11. Khác biệt giữa property bị loại, null và collection thiếu
+## 11. Difference between excluded properties, null, and missing collections
 
-Predicate chỉ quyết định property có thuộc phạm vi lưu hay không. Nó không thay thế quy tắc về giá trị của property.
+The predicate only decides whether a property is within the save scope. It does not replace rules about property values.
 
-| Trường hợp | Ý nghĩa |
+| Case | Meaning |
 |---|---|
-| Predicate trả `false` cho property | Property nằm ngoài phạm vi của thao tác lưu |
-| Predicate trả `true`, giá trị scalar là `null` | Property thuộc phạm vi lưu; trong Neo4j, gán `null` sẽ xóa property đó |
-| Predicate trả `true` cho association collection nhưng collection đầu vào thiếu phần tử | Các relationship không có trong collection được cung cấp có thể bị loại bỏ khi đồng bộ |
-| Predicate trả `true` cho association collection rỗng | Có thể được hiểu là collection cần lưu không còn relationship nào |
+| Predicate returns `false` for property | Property is outside the save operation's scope |
+| Predicate returns `true`, scalar value is `null` | Property is within the save scope; in Neo4j, setting `null` removes that property |
+| Predicate returns `true` for association collection, but input collection is missing elements | Relationships absent from the provided collection may be removed during synchronization |
+| Predicate returns `true` for an empty association collection | May be interpreted as the saved collection having no remaining relationships |
 
-Nếu chỉ muốn giữ nguyên một property, hãy loại property đó khỏi predicate. Nếu muốn xóa property, hãy đưa nó vào phạm vi lưu và truyền giá trị `null` theo đúng quy tắc nghiệp vụ. Nếu muốn cập nhật relationship collection, hãy nạp đầy đủ các relationship cần giữ trước khi lưu.
+If you only want to leave a property untouched, exclude that property from the predicate. If you want to delete the property, include it in the save scope and pass `null` per business rules. If you want to update a relationship collection, load all relationships that must be retained before saving.
 
-## 12. Giá trị trả về và nguy cơ lưu tiếp gây mất dữ liệu
+## 12. Return value and the risk of subsequent saves losing data
 
-`saveAs` trả về entity đã lưu theo phạm vi được chọn; với dynamic predicate, object trả về có thể không được hydrate đầy đủ các property và relationship bị loại khỏi predicate. API hiện tại đánh dấu kết quả `saveAs` là nullable.
+`saveAs` returns the saved entity within the selected scope; with a dynamic predicate, the returned object may not be fully hydrated for properties and relationships excluded by the predicate. The current API marks the `saveAs` result as nullable.
 
-Không nên lấy object trả về từ một lần lưu giới hạn rồi dùng nó cho một lần `save(entity)` thông thường. Ví dụ, lần đầu chỉ lưu `name` và `email`; object trả về có thể không chứa `memberships`. Nếu lần sau lưu toàn bộ entity theo mapping mặc định, collection thiếu có thể làm mất relationship trong database.
+Do not take the object returned from a scoped save and pass it to a normal `save(entity)` call. For instance, the first call only saves `name` and `email`; the returned object might not contain `memberships`. If the next call saves the full entity using default mapping, the missing collection can remove relationships in the database.
 
-Khi cần tiếp tục xử lý với graph đầy đủ:
+When you need to continue processing with the full graph:
 
-1. Dùng object trả về trong đúng phạm vi projection đã chọn; hoặc
-2. Đọc lại entity đầy đủ bằng repository/`Neo4jTemplate` trước lần lưu toàn phần tiếp theo.
+1. Use the returned object strictly within the selected projection scope; or
+2. Reload the full entity via repository/`Neo4jTemplate` before the next full save.
 
-## 13. Chọn phương án theo phiên bản và use case
+## 13. Choosing an approach by version and use case
 
-| Điều kiện | Nên chọn |
+| Condition | Recommended choice |
 |---|---|
-| Dự án dùng SDN 6.1 hoặc 6.2, phạm vi lưu cố định | `saveAs(entity, Projection.class)` |
-| Dự án dùng SDN 6.1 hoặc 6.2, đầu vào đã là projection DTO | `save(Domain.class).one(dto)` |
-| Dự án dùng SDN 6.3+ và phạm vi thay đổi theo quyền/ngữ cảnh | `saveAs(entity, BiPredicate)` |
-| Dự án dùng SDN 6.3+ và lưu batch cùng quy tắc | `saveAllAs(instances, BiPredicate)` |
-| Cần truy vấn ghi đặc thù hoặc thay đổi một property/relationship chính xác | Cân nhắc Cypher tường minh qua `@Query` hoặc `Neo4jClient` |
+| Project uses SDN 6.1 or 6.2, fixed save scope | `saveAs(entity, Projection.class)` |
+| Project uses SDN 6.1 or 6.2, input is already a projection DTO | `save(Domain.class).one(dto)` |
+| Project uses SDN 6.3+ and scope varies by permission/context | `saveAs(entity, BiPredicate)` |
+| Project uses SDN 6.3+ and batch saving with the same rule | `saveAllAs(instances, BiPredicate)` |
+| Need specialized write query or modifying a specific property/relationship | Consider explicit Cypher via `@Query` or `Neo4jClient` |
 
-Không kiểm tra phiên bản thư viện bằng cách gọi overload rồi bắt lỗi runtime. Hãy xác định version được Spring Boot BOM hoặc dependency management chọn, sau đó biên dịch với API tương ứng. Nếu cần hỗ trợ nhiều nhánh ứng dụng, có thể đóng gói phần lưu trong adapter riêng cho từng dòng SDN.
+Do not detect library versions by calling an overload and catching runtime errors. Identify the version selected by the Spring Boot BOM or dependency management, then compile against the corresponding API. If you need to support multiple application branches, encapsulate the save logic in a separate adapter for each SDN line.
 
-## 14. Kiểm thử điều kiện chọn property
+## 14. Testing property selection conditions
 
-Một integration test nên kiểm tra cả property được chọn và property bị loại. Ví dụ, database ban đầu có `name`, `email`, `phone` và một vài membership. Sau khi lưu bằng `includeContact`, xác minh:
+An integration test should verify both included and excluded properties. For example, the initial database has `name`, `email`, `phone`, and some memberships. After saving with `includeContact`, verify:
 
-1. `name` và `email` nhận giá trị mới.
-2. `phone` vẫn giữ giá trị cũ.
-3. `status` vẫn giữ giá trị cũ.
-4. Tất cả relationship `MEMBER_OF` vẫn tồn tại.
-5. Nếu predicate có chọn association, chỉ những property/relationship nằm trong phạm vi dự định mới thay đổi.
-6. Nếu predicate loại property có giá trị `null`, property đó vẫn được giữ nguyên; nếu predicate nhận property với giá trị `null`, xác nhận property bị xóa đúng theo yêu cầu.
+1. `name` and `email` receive the new values.
+2. `phone` retains its old value.
+3. `status` retains its old value.
+4. All `MEMBER_OF` relationships still exist.
+5. If the predicate selects an association, only properties/relationships within the intended scope change.
+6. If the predicate excludes a property with value `null`, that property is preserved; if the predicate includes the property with value `null`, verify the property is deleted as requested.
 
-Có thể dùng Cypher để kiểm tra trạng thái sau lưu:
+You can use Cypher to inspect the post-save state:
 
 ```cypher
 MATCH (p:Person {code: $personCode})
@@ -475,50 +475,50 @@ RETURN p.name AS name,
        collect({team: t.name, role: r.role}) AS memberships;
 ```
 
-Nên có test riêng cho predicate có nhánh quyền quản trị và predicate phụ thuộc `schemaVersion`, tránh để điều kiện động chỉ được xác nhận bằng một trường hợp thành công.
+Write separate tests for admin-permission predicate branches and `schemaVersion`-dependent predicates, avoiding verifying dynamic conditions with only a single happy-path case.
 
-## 15. Lỗi thường gặp
+## 15. Common pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không biên dịch được `saveAs(entity, predicate)` | Dự án đang dùng SDN trước 6.3 | Dùng projection class từ 6.1 hoặc nâng cấp dependency có kiểm soát |
-| Predicate không chọn property lồng nhau | So sánh tên leaf thay vì full path | Dùng `path.toDotPath()` và kiểm tra chuỗi đường dẫn |
-| Cập nhật property của related node không có tác dụng | Chưa include association dẫn tới related node | Include association property và các property lồng nhau cần cập nhật |
-| Relationship biến mất sau khi lưu | Collection trong entity đầu vào không đầy đủ nhưng association đã được include | Nạp đủ relationship cần giữ hoặc loại association khỏi predicate |
-| Property bị xóa ngoài ý muốn | Property được include nhưng giá trị là `null` | Phân biệt omitted với explicit null trước khi tạo entity/DTO |
-| Lần save tiếp theo làm mất dữ liệu | Dùng lại entity trả về từ saveAs như entity đầy đủ | Đọc lại graph đầy đủ hoặc tiếp tục lưu bằng cùng projection |
-| Predicate chọn sai field khi đổi tên Java property | Allowlist dùng đường dẫn cũ | Cập nhật path và test mapping khi refactor entity |
-| Nhầm `@Version` với phiên bản API | Dùng optimistic-lock version để suy luận overload có sẵn | Kiểm tra version SDN trong dependency management; `@Version` là cơ chế riêng |
+| Cannot compile `saveAs(entity, predicate)` | Project is using SDN earlier than 6.3 | Use a projection class from 6.1 or perform a controlled dependency upgrade |
+| Predicate fails to select nested properties | Comparing leaf name instead of full path | Use `path.toDotPath()` and check the path string |
+| Updating related node property has no effect | Forgot to include the association leading to the related node | Include the association property and the nested properties to update |
+| Relationships disappear after saving | Collection in input entity is incomplete while association was included | Load all relationships to keep or exclude the association from the predicate |
+| Property gets deleted unintentionally | Property was included while its value was `null` | Distinguish omitted from explicit null before constructing entity/DTO |
+| Subsequent save loses data | Reused the entity returned from `saveAs` as a full entity | Reload the full graph or keep saving with the same projection |
+| Predicate selects wrong field after renaming Java property | Allowlist still uses the old path | Update paths and test mapping when refactoring entities |
+| Confusing `@Version` with API version | Using optimistic-lock version to infer available overloads | Check SDN version in dependency management; `@Version` is a separate mechanism |
 
-## 16. Quy trình triển khai
+## 16. Implementation workflow
 
-1. Xác định phiên bản SDN thực tế từ dependency management.
-2. Nếu dùng SDN 6.1/6.2, chọn static projection; nếu dùng 6.3+, có thể chọn dynamic predicate.
-3. Liệt kê full property path cần lưu, bao gồm association trung gian.
-4. Tạo allowlist hoặc predicate theo quyền và ngữ cảnh nghiệp vụ.
-5. Không để predicate phụ thuộc trạng thái thay đổi trong khi một batch đang chạy.
-6. Nếu có relationship collection, nạp đủ dữ liệu cần bảo toàn trước khi lưu.
-7. Dùng `saveAs` hoặc `saveAllAs` và giữ đúng transaction boundary.
-8. Không dùng object trả về của projection-limited save như một entity đã hydrate đầy đủ.
-9. Kiểm thử property được cập nhật, property bị loại, null, collection và các nhánh phiên bản schema.
+1. Identify the actual SDN version from dependency management.
+2. If on SDN 6.1/6.2, choose static projections; if on 6.3+, you may choose dynamic predicates.
+3. List full property paths to save, including intermediate associations.
+4. Build an allowlist or predicate according to permissions and business context.
+5. Do not let the predicate depend on mutable state while a batch is running.
+6. If relationship collections are included, load all data to preserve before saving.
+7. Use `saveAs` or `saveAllAs` and maintain the proper transaction boundary.
+8. Do not treat the object returned from a projection-limited save as a fully hydrated entity.
+9. Test updated properties, excluded properties, nulls, collections, and schema version branches.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-1. `saveAs(entity, Projection.class)` được hỗ trợ từ phiên bản SDN nào?
-2. Overload `saveAs(entity, BiPredicate<PropertyPath, Neo4jPersistentProperty>)` xuất hiện từ phiên bản nào?
-3. `PropertyPath.toDotPath()` giúp gì khi chọn property lồng nhau?
-4. Vì sao phải include association property khi muốn cập nhật một related node?
-5. Predicate có nhận trực tiếp giá trị hiện tại của field không? Nếu điều kiện phụ thuộc quyền người dùng, cần tổ chức code thế nào?
-6. Khác biệt giữa property bị predicate loại và property được include nhưng có giá trị `null` là gì?
-7. Vì sao một relationship collection không đầy đủ có thể làm mất quan hệ khi lưu?
-8. `@Version` có phải là cơ chế chọn overload theo phiên bản SDN không? Giải thích.
-9. Vì sao không nên tái sử dụng entity trả về từ `saveAs` cho một lần `save` toàn phần?
-10. Khi nào static projection phù hợp hơn dynamic predicate?
+1. Since which SDN version is `saveAs(entity, Projection.class)` supported?
+2. In which version did the `saveAs(entity, BiPredicate<PropertyPath, Neo4jPersistentProperty>)` overload appear?
+3. How does `PropertyPath.toDotPath()` help when selecting nested properties?
+4. Why must you include the association property when you want to update a related node?
+5. Does the predicate directly receive the field's current value? If the condition depends on user permissions, how should the code be structured?
+6. What is the difference between a property excluded by the predicate and a property included with a `null` value?
+7. Why can an incomplete relationship collection lose relationships when saving?
+8. Is `@Version` the mechanism for selecting overloads by SDN version? Explain.
+9. Why should you not reuse the entity returned from `saveAs` for a full `save`?
+10. When is a static projection more suitable than a dynamic predicate?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 6.1 — Persistence of projections](https://docs.spring.io/spring-data/neo4j/docs/6.1.6/reference/html/#projections.persistence)
-- [Spring Data Neo4j — Neo4jOperations API: saveAs và saveAllAs](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/Neo4jOperations.html)
+- [Spring Data Neo4j — Neo4jOperations API: saveAs and saveAllAs](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/Neo4jOperations.html)
 - [Spring Data Neo4j — Neo4jTemplate API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)
 - [Spring Data Commons — PropertyPath API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PropertyPath.html)
 - [Spring Data Neo4j — Neo4jPersistentProperty API](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/mapping/Neo4jPersistentProperty.html)

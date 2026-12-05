@@ -1,26 +1,26 @@
-# Identifier trong allowedDependencies
+# Identifiers in allowedDependencies
 
-Khi khai báo `@ApplicationModule(allowedDependencies = ...)`, Spring Modulith cần biết chính xác module nào được phép trở thành đích của một phụ thuộc. Chuỗi trong `allowedDependencies` tham chiếu đến **module identifier** (định danh logic của module), không phải tên hiển thị dành cho tài liệu hay tên tùy ý của một package con.
+When declaring `@ApplicationModule(allowedDependencies = ...)`, Spring Modulith needs to know exactly which module is allowed to be the target of a dependency. Strings in `allowedDependencies` reference the **module identifier** (the module's logical identifier), not a display name intended for documentation or an arbitrary sub-package name.
 
-Spring Modulith cho phép đặt identifier rõ ràng bằng thuộc tính `id` của `@ApplicationModule`. Identifier này được dùng trong các khai báo phụ thuộc và các cấu hình tham chiếu module. Hiểu cách đặt và phân giải identifier giúp tránh lỗi do đổi tên package, nhầm `displayName` hoặc viết sai tên named interface.
+Spring Modulith lets you set an explicit identifier via the `id` attribute of `@ApplicationModule`. This identifier is used in dependency declarations and module-referencing configurations. Understanding how to set and resolve identifiers helps avoid errors caused by renaming packages, confusing `displayName`, or misspelling named interface names.
 
-## 1. Phân biệt identifier, package và displayName
+## 1. Distinguishing Identifier, Package, and displayName
 
-Một application module có một package gốc, một định danh logic và có thể có một tên hiển thị. Ba khái niệm này phục vụ các mục đích khác nhau:
+An application module has a root package, a logical identifier, and optionally a display name. These three concepts serve different purposes:
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Example | Purpose |
 |---|---|---|
-| Base package | `com.acme.shop.catalog` | Xác định phạm vi package thuộc module |
-| Module identifier | `product-catalog` | Định danh module trong cấu hình như `allowedDependencies` |
-| Display name | `Product Catalog` | Tên dễ đọc dùng trong tài liệu và hiển thị |
+| Base package | `com.acme.shop.catalog` | Defines the package scope belonging to the module |
+| Module identifier | `product-catalog` | Identifies the module in configurations such as `allowedDependencies` |
+| Display name | `Product Catalog` | Human-readable name used in documentation and display |
 
-Nếu không khai báo `id`, Spring Modulith suy ra định danh module từ cấu trúc package. Theo mặc định, tên module là tên package con trực tiếp (local module name). Nếu ứng dụng bật `useFullyQualifiedModuleNames`, tên mặc định sẽ dùng package đầy đủ. Khi khai báo `id` tường minh, hãy dùng identifier đó trong các tham chiếu module.
+If `id` is not declared, Spring Modulith derives the module identifier from the package structure. By default, the module name is the direct sub-package name (local module name). If the application enables `useFullyQualifiedModuleNames`, the default name uses the full package. When an explicit `id` is declared, use that identifier in module references.
 
-`displayName` chỉ phục vụ hiển thị. Đổi `displayName` không phải là cách đổi module identifier và không nên dùng giá trị này trong `allowedDependencies`.
+`displayName` is for display only. Changing `displayName` is not a way to change the module identifier, and this value should not be used in `allowedDependencies`.
 
-## 2. Đặt identifier bằng @ApplicationModule
+## 2. Setting an Identifier with @ApplicationModule
 
-Giả sử module `catalog` có package gốc `com.acme.shop.catalog`. Đặt metadata trong `package-info.java`:
+Suppose the `catalog` module has the root package `com.acme.shop.catalog`. Place metadata in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -30,19 +30,19 @@ Giả sử module `catalog` có package gốc `com.acme.shop.catalog`. Đặt me
 package com.acme.shop.catalog;
 ```
 
-Trong đó:
+In which:
 
-- `id = "product-catalog"` là định danh logic mà module khác dùng khi tham chiếu.
-- `displayName = "Product Catalog"` là tên hiển thị cho tài liệu hoặc sơ đồ.
-- Package gốc vẫn là `com.acme.shop.catalog`; identifier không thay đổi package Java.
+- `id = "product-catalog"` is the logical identifier that other modules use when referencing it.
+- `displayName = "Product Catalog"` is the display name for documentation or diagrams.
+- The root package remains `com.acme.shop.catalog`; the identifier does not change the Java package.
 
-`@ApplicationModule` có thể được đặt trên package hoặc một type nằm trong package gốc của module. Cách dùng `package-info.java` giúp metadata nằm ngay cạnh khai báo package và dễ nhận biết khi đọc cấu trúc module.
+`@ApplicationModule` can be placed on a package or a type residing in the module's root package. Using `package-info.java` keeps metadata right next to the package declaration and makes it easy to recognize when reading the module structure.
 
-Thuộc tính `id` không được chứa dấu phân cách `::`. Spring Modulith dùng dấu này để phân tách module identifier và tên named interface trong một dependency selector. Hãy chọn identifier không rỗng, ổn định và duy nhất trong phạm vi các module của ứng dụng.
+The `id` attribute must not contain the `::` delimiter. Spring Modulith uses this delimiter to separate the module identifier and the named interface name in a dependency selector. Choose a non-empty, stable identifier that is unique across the application's modules.
 
-## 3. Dùng identifier trong allowedDependencies
+## 3. Using Identifiers in allowedDependencies
 
-Giả sử module `orders` cần sử dụng API của module `catalog`. Khi `catalog` đã khai báo `id = "product-catalog"`, module `orders` tham chiếu bằng identifier đó:
+Suppose the `orders` module needs to use the API of the `catalog` module. When `catalog` has declared `id = "product-catalog"`, the `orders` module references it using that identifier:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -51,9 +51,9 @@ Giả sử module `orders` cần sử dụng API của module `catalog`. Khi `ca
 package com.acme.shop.orders;
 ```
 
-Khai báo này cho phép `orders` phụ thuộc vào API không tên (base package API) của module `product-catalog`. Tên package `catalog` không còn là giá trị tham chiếu cần dùng khi module đã có identifier tường minh `product-catalog`.
+This declaration allows `orders` to depend on the unnamed API (base package API) of the `product-catalog` module. The package name `catalog` is no longer the reference value to use once the module has the explicit identifier `product-catalog`.
 
-Nếu module cần phụ thuộc vào một named interface cụ thể, nối identifier và tên named interface bằng `::`:
+If a module needs to depend on a specific named interface, join the identifier and the named interface name with `::`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -62,34 +62,34 @@ Nếu module cần phụ thuộc vào một named interface cụ thể, nối id
 package com.acme.shop.orders;
 ```
 
-Module cung cấp API khai báo named interface tương ứng, ví dụ:
+The API-providing module declares the corresponding named interface, for example:
 
 ```java
 @org.springframework.modulith.NamedInterface("catalog-api")
 package com.acme.shop.catalog.api;
 ```
 
-Khi đó, `orders` được phép tham chiếu các type thuộc named interface `catalog-api` của module có identifier `product-catalog`. Chuỗi `catalog-api` là tên được khai báo trong `@NamedInterface`, không mặc nhiên là tên package `api`.
+Then, `orders` is allowed to reference types belonging to the `catalog-api` named interface of the module with identifier `product-catalog`. The string `catalog-api` is the name declared in `@NamedInterface`, not implicitly the package name `api`.
 
-## 4. Cấu trúc selector của allowedDependencies
+## 4. Selector Structure of allowedDependencies
 
-Một entry trong `allowedDependencies` có thể chỉ định module hoặc một named interface cụ thể:
+An entry in `allowedDependencies` can specify a module or a specific named interface:
 
 ```text
 <module-identifier>
 <module-identifier>::<named-interface-name>
 ```
 
-Các dạng selector thường dùng:
+Common selector forms:
 
-| Selector | Phạm vi được phép |
+| Selector | Allowed scope |
 |---|---|
-| `product-catalog` | API không tên ở package gốc của module |
-| `product-catalog::catalog-api` | Named interface `catalog-api` |
-| `product-catalog::*` | Tất cả named interface được khai báo của module, không bao gồm API không tên ở package gốc |
-| `product-catalog::**` | API không tên ở package gốc và tất cả named interface được khai báo của module |
+| `product-catalog` | The unnamed API in the module's root package |
+| `product-catalog::catalog-api` | The `catalog-api` named interface |
+| `product-catalog::*` | All declared named interfaces of the module, excluding the unnamed API in the root package |
+| `product-catalog::**` | The unnamed API in the root package and all declared named interfaces of the module |
 
-Có thể khai báo nhiều entry khi module cần nhiều hợp đồng:
+Multiple entries can be declared when a module needs multiple contracts:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -101,11 +101,11 @@ Có thể khai báo nhiều entry khi module cần nhiều hợp đồng:
 package com.acme.shop.orders;
 ```
 
-Mỗi entry phải tham chiếu đúng identifier của module đích và, nếu có `::`, đúng tên named interface đã công khai. `*` và `**` có ý nghĩa khác nhau: `*` chỉ bao phủ named interfaces; `**` bao phủ cả package gốc và tất cả named interfaces.
+Each entry must reference the exact identifier of the target module and, if `::` is present, the exact exposed named interface name. `*` and `**` have different meanings: `*` only covers named interfaces; `**` covers both the root package and all named interfaces.
 
-## 5. Identifier mặc định và tên module đầy đủ
+## 5. Default Identifiers and Fully Qualified Module Names
 
-Theo mặc định, Spring Modulith dùng tên module cục bộ được suy ra từ package. Ví dụ:
+By default, Spring Modulith uses local module names derived from packages. For example:
 
 ```text
 com.acme.shop
@@ -114,7 +114,7 @@ com.acme.shop
 └── customers
 ```
 
-Các identifier mặc định tương ứng thường là `orders`, `catalog` và `customers`. Nếu nhiều root package được đưa vào cùng một Modulith và có thể trùng tên module cục bộ, có thể yêu cầu sử dụng tên package đầy đủ bằng `@Modulithic`:
+The corresponding default identifiers are usually `orders`, `catalog`, and `customers`. If multiple root packages are included in the same Modulith and local module names might collide, you can request fully qualified package names via `@Modulithic`:
 
 ```java
 @org.springframework.boot.autoconfigure.SpringBootApplication
@@ -125,13 +125,13 @@ public class ShopApplication {
 }
 ```
 
-Khi bật tùy chọn này, tên mặc định được dùng trong các tham chiếu module sẽ là package đầy đủ, chẳng hạn `com.acme.shop.catalog`. Tùy chọn này hữu ích khi ứng dụng có nhiều root package và các module con có thể trùng tên cục bộ.
+When this option is enabled, the default name used in module references will be the full package, such as `com.acme.shop.catalog`. This option is useful when an application has multiple root packages and child modules could have colliding local names.
 
-Không nên trộn lẫn tên cục bộ và tên đầy đủ trong cùng một allowlist nếu chưa xác định rõ chế độ đặt tên của ứng dụng. Nếu một module có `id` tường minh, hãy dùng identifier đã khai báo đó nhất quán trong `allowedDependencies` và các cấu hình tham chiếu module liên quan.
+Do not mix local names and fully qualified names in the same allowlist without clearly knowing the application's naming mode. If a module has an explicit `id`, use that declared identifier consistently in `allowedDependencies` and related module-referencing configurations.
 
-## 6. Kiểm tra identifier mà mô hình module đã nhận diện
+## 6. Inspecting Identifiers Recognized by the Module Model
 
-Có thể xem identifier của từng module bằng API `ApplicationModule.getIdentifier()`:
+You can inspect each module's identifier using the `ApplicationModule.getIdentifier()` API:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -145,9 +145,9 @@ modules.forEach(module -> System.out.printf(
         module.getDisplayName()));
 ```
 
-`getIdentifier()` trả về `ApplicationModuleIdentifier`, một value object đại diện cho identifier logic. `toString()` cho phép hiển thị giá trị định danh. API này hữu ích khi cần xác nhận Spring Modulith đã đọc đúng metadata của module.
+`getIdentifier()` returns `ApplicationModuleIdentifier`, a value object representing the logical identifier. `toString()` lets you display the identifier value. This API is useful when you need to confirm that Spring Modulith read the module's metadata correctly.
 
-Sau khi kiểm tra identifier, chạy kiểm thử kiến trúc:
+After checking identifiers, run architecture tests:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -162,36 +162,36 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` kiểm tra các quan hệ phụ thuộc thực tế có tuân thủ `allowedDependencies` hay không. Nếu identifier trong allowlist không trỏ tới module tồn tại, hoặc named interface được chỉ định không tồn tại, việc phân giải dependency sẽ thất bại và cần sửa metadata hoặc selector.
+`verify()` checks whether actual dependency relationships comply with `allowedDependencies`. If an identifier in the allowlist does not point to an existing module, or a specified named interface does not exist, dependency resolution will fail and the metadata or selector must be fixed.
 
-## 7. Những lỗi thường gặp
+## 7. Common Mistakes
 
-| Khai báo sai | Vì sao sai | Cách sửa |
+| Incorrect declaration | Why it is wrong | How to fix |
 |---|---|---|
-| `allowedDependencies = "Product Catalog"` | Dùng `displayName` thay cho identifier | Dùng `product-catalog` |
-| `allowedDependencies = "catalog"` trong khi module đặt `id = "product-catalog"` | Tham chiếu tên cũ hoặc tên package suy ra | Dùng `product-catalog` |
-| `allowedDependencies = "product-catalog::api"` khi named interface tên `catalog-api` | Tên interface không khớp metadata | Dùng `product-catalog::catalog-api` |
-| `id = "product-catalog::catalog-api"` | Đưa dấu phân cách selector vào module identifier | Chỉ đặt `id = "product-catalog"` |
-| Dùng package đầy đủ khi ứng dụng đang dùng tên cục bộ | Không khớp chế độ định danh mặc định | Dùng tên local hoặc bật `useFullyQualifiedModuleNames` nhất quán |
-| Đổi `id` nhưng không cập nhật allowlist | Các module tiêu thụ vẫn tham chiếu identifier cũ | Cập nhật mọi tham chiếu và chạy lại verification |
-| Dùng `*` khi muốn bao gồm cả API package gốc | `*` chỉ chọn named interfaces | Dùng `**` nếu cần cả base package API |
+| `allowedDependencies = "Product Catalog"` | Uses `displayName` instead of the identifier | Use `product-catalog` |
+| `allowedDependencies = "catalog"` when the module sets `id = "product-catalog"` | References an old name or inferred package name | Use `product-catalog` |
+| `allowedDependencies = "product-catalog::api"` when the named interface is named `catalog-api` | Interface name does not match metadata | Use `product-catalog::catalog-api` |
+| `id = "product-catalog::catalog-api"` | Puts selector delimiter into the module identifier | Only set `id = "product-catalog"` |
+| Using full package when the app uses local names | Does not match default naming mode | Use local names or enable `useFullyQualifiedModuleNames` consistently |
+| Changing `id` without updating the allowlist | Consuming modules still reference the old identifier | Update all references and re-run verification |
+| Using `*` when wanting to include the root package API | `*` only selects named interfaces | Use `**` if the base package API is also needed |
 
-Một lưu ý khác: `allowedDependencies` có ba trạng thái cần phân biệt. Bỏ thuộc tính để giữ hành vi mặc định không giới hạn allowlist; khai báo mảng rỗng để không cho phép phụ thuộc vào module khác; khai báo một hoặc nhiều entry để chỉ cho phép các module/interface được liệt kê. Các shared module được cấu hình ở cấp ứng dụng vẫn được Spring Modulith xử lý theo quy tắc shared module.
+Another note: `allowedDependencies` has three states to distinguish. Omit the attribute to keep the default unrestricted allowlist behavior; declare an empty array to disallow dependencies on other modules; declare one or more entries to allow only the listed modules/interfaces. Shared modules configured at the application level are still handled by Spring Modulith according to shared module rules.
 
-## 8. Quy trình thay đổi module identifier an toàn
+## 8. Safe Workflow for Changing a Module Identifier
 
-Khi cần đổi identifier của một module, hãy xử lý theo trình tự:
+When you need to change a module's identifier, follow this sequence:
 
-1. Xác định package gốc và identifier hiện tại bằng `ApplicationModules`.
-2. Đổi `id` trong metadata của module cung cấp.
-3. Tìm tất cả `allowedDependencies` đang tham chiếu identifier cũ và cập nhật sang identifier mới.
-4. Cập nhật các cấu hình khác có tham chiếu module identifier, chẳng hạn danh sách shared modules nếu có.
-5. Chạy `ApplicationModules.of(ShopApplication.class).verify()` để phát hiện selector sai hoặc dependency không được phép.
-6. Kiểm tra lại tài liệu kiến trúc và sơ đồ nếu chúng hiển thị identifier hoặc display name.
+1. Identify the root package and current identifier using `ApplicationModules`.
+2. Change `id` in the providing module's metadata.
+3. Find all `allowedDependencies` referencing the old identifier and update them to the new identifier.
+4. Update other configurations that reference module identifiers, such as the shared modules list if present.
+5. Run `ApplicationModules.of(ShopApplication.class).verify()` to catch incorrect selectors or disallowed dependencies.
+6. Re-check architectural documentation and diagrams if they display identifiers or display names.
 
-Identifier là tên kỹ thuật được các module khác tham chiếu. Hãy giữ nó ổn định qua các thay đổi về package hoặc cách trình bày nếu hợp đồng phụ thuộc không cần thay đổi. Khi muốn đổi tên chỉ để dễ đọc, hãy cân nhắc cập nhật `displayName` thay vì đổi `id`.
+The identifier is the technical name referenced by other modules. Keep it stable across package or presentation changes if the dependency contract does not need to change. When renaming solely for readability, consider updating `displayName` instead of changing `id`.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals: Explicit Application Module Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [ApplicationModule annotation API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

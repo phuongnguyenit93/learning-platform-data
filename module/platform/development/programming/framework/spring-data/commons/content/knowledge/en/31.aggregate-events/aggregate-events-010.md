@@ -1,33 +1,33 @@
-# Sự kiện lặp, rollback và giới hạn độ tin cậy của bộ nhớ ứng dụng
+# Duplicate Events, Rollback, and Reliability Limits of Application Memory
 
-Một aggregate có thể ghi nhận sự kiện miền khi trạng thái nghiệp vụ thay đổi, rồi nhờ repository của Spring Data công bố các sự kiện đó. Cơ chế này giúp tách hành vi của aggregate khỏi các phản ứng như ghi lịch sử hoặc gửi thông báo. Tuy nhiên, danh sách sự kiện trong một đối tượng Java vẫn chỉ là dữ liệu trong bộ nhớ: nó có thể bị công bố lại, bị xóa trước khi giao dịch hoàn tất hoặc mất khi tiến trình dừng.
+An aggregate can record domain events when business state changes, and rely on a Spring Data repository to publish those events. This mechanism decouples aggregate behavior from reactions such as recording history or sending notifications. However, an event list inside a Java object is still just in-memory data: it can be published again, cleared before the transaction completes, or lost when the process stops.
 
-Trong phạm vi **Spring Data Commons**, bài học này giải thích mối liên hệ giữa aggregate event, repository, transaction và độ tin cậy. Các hợp đồng như `@DomainEvents`, `@AfterDomainEventPublication` và `AbstractAggregateRoot` cung cấp khả năng tích hợp dùng chung; chúng không tự tạo hàng đợi bền vững, giao dịch phân tán hoặc cam kết xử lý đúng một lần. Cách lưu aggregate và hỗ trợ transaction vẫn phụ thuộc module và kho dữ liệu cụ thể.
+Within the scope of **Spring Data Commons**, this lesson explains the relationship between aggregate events, repositories, transactions, and reliability. Contracts such as `@DomainEvents`, `@AfterDomainEventPublication`, and `AbstractAggregateRoot` provide shared integration capabilities; they do not by themselves create durable queues, distributed transactions, or exactly-once processing guarantees. How aggregates are persisted and what transaction support exists still depend on the concrete module and data store.
 
-## 1. Phân biệt các mốc thường bị gọi chung là “đã gửi event”
+## 1. Distinguishing milestones often lumped together as "event sent"
 
-Xét nghiệp vụ xác nhận đơn hàng. Sau khi trạng thái chuyển từ `DRAFT` sang `CONFIRMED`, aggregate ghi nhận một `OrderConfirmed`.
+Consider the order confirmation business flow. After status transitions from `DRAFT` to `CONFIRMED`, the aggregate records an `OrderConfirmed`.
 
-Có ít nhất sáu mốc khác nhau:
+There are at least six distinct milestones:
 
-| Mốc | Điều vừa xảy ra | Điều chưa thể kết luận |
+| Milestone | What just happened | What cannot yet be concluded |
 |---|---|---|
-| Ghi nhận trong aggregate | Event được thêm vào collection của đối tượng Java | Event đã được lưu hoặc công bố |
-| Gọi repository | Luồng lưu đi qua một phương thức có tích hợp event | Giao dịch đã commit |
-| Công bố tới application event publisher | Event được chuyển cho hạ tầng sự kiện trong ứng dụng | Mọi tác dụng phụ đã hoàn thành |
-| Callback xóa event được gọi | Collection sự kiện chờ của aggregate được dọn | Giao dịch thành công hoặc consumer đã nhận |
-| Giao dịch commit | Các thay đổi thuộc giao dịch đã bền vững theo kho dữ liệu | Broker hoặc dịch vụ bên ngoài đã xử lý |
-| Consumer hoàn tất | Một bên nhận đã thực hiện tác dụng phụ cụ thể | Mọi bên nhận đều hoàn tất, hoặc sẽ không có lần nhận lại |
+| Recorded in aggregate | Event was added to the Java object's collection | Event was saved or published |
+| Repository called | Persistence flow went through an event-integrating method | Transaction committed |
+| Published to application event publisher | Event was handed to in-app event infrastructure | All side effects completed |
+| Event-clearing callback invoked | Aggregate's pending event collection was cleared | Transaction succeeded or consumers received it |
+| Transaction committed | Changes in the transaction became durable per the store | Broker or external services processed it |
+| Consumer finished | One recipient performed a specific side effect | All recipients finished, or there will be no redelivery |
 
-Nếu dùng một biến `published = true` để đại diện cho tất cả các mốc trên, mô hình rất dễ che mất những khoảng lỗi quan trọng.
+Using a single `published = true` flag to represent all six milestones above easily hides critical failure windows.
 
-## 2. Spring Data Commons cung cấp những gì?
+## 2. What does Spring Data Commons provide?
 
-### 2.1. Collection sự kiện trên aggregate
+### 2.1. Event collection on the aggregate
 
-Một aggregate có thể công bố collection sự kiện thông qua phương thức đánh dấu `@DomainEvents`. Phương thức có `@AfterDomainEventPublication` cho phép dọn collection sau khi hạ tầng công bố sự kiện.
+An aggregate can expose an event collection through a method annotated with `@DomainEvents`. A method annotated with `@AfterDomainEventPublication` allows clearing the collection after the infrastructure publishes the events.
 
-`AbstractAggregateRoot<A>` cung cấp sẵn mẫu triển khai cho việc đăng ký và dọn sự kiện. Ví dụ domain sau chỉ minh họa hành vi và event; mapping ID, constructor phục vụ persistence và các yêu cầu của từng module cần được bổ sung riêng.
+`AbstractAggregateRoot<A>` provides a built-in implementation pattern for registering and clearing events. The domain example below only illustrates behavior and events; ID mapping, persistence constructors, and module-specific requirements must be added separately.
 
 ```java
 import java.time.Instant;
@@ -56,7 +56,7 @@ public final class Order extends AbstractAggregateRoot<Order> {
 
     public void confirm(ConfirmOrder command, Instant now) {
         if (!"DRAFT".equals(status)) {
-            throw new IllegalStateException("Đơn hàng không ở trạng thái nháp");
+            throw new IllegalStateException("Order is not in draft state");
         }
 
         status = "CONFIRMED";
@@ -69,139 +69,139 @@ public final class Order extends AbstractAggregateRoot<Order> {
 }
 ```
 
-Sau `confirm(...)`, event mới nằm trong bộ nhớ của instance `Order`. Việc gọi `registerEvent(...)` không tự ghi event vào cơ sở dữ liệu, không tự gọi broker và không tự commit đơn hàng.
+After `confirm(...)`, the new event resides only in the `Order` instance's memory. Calling `registerEvent(...)` does not write the event to the database, call a broker, or commit the order.
 
-Các định danh có vai trò khác nhau:
+The identifiers serve distinct roles:
 
-- `orderId` xác định aggregate.
-- `commandId` xác định yêu cầu nghiệp vụ để hỗ trợ chống thực thi lại cùng yêu cầu.
-- `eventId` xác định một sự kiện cụ thể để hỗ trợ chống xử lý lại cùng sự kiện.
-- `occurredAt` ghi thời điểm nghiệp vụ mà ứng dụng lựa chọn; không thay thế các định danh chống trùng.
+- `orderId` identifies the aggregate.
+- `commandId` identifies the business request to help prevent re-executing the same request.
+- `eventId` identifies a specific event to help prevent reprocessing the same event.
+- `occurredAt` records the business timestamp chosen by the application; it does not replace deduplication identifiers.
 
-Ví dụ nhận `eventId` từ command để làm rõ ranh giới định danh. Trong hệ thống thực tế, ứng dụng có thể cấp và lưu quan hệ command–event ở nơi khác. Một command tạo nhiều event cần các `eventId` riêng, ổn định theo thiết kế; không dùng một ID chung cho tất cả event của command đó.
+The example accepts `eventId` from the command to clarify identifier boundaries. In a real system, the application may generate and store the command–event relationship elsewhere. A command producing multiple events needs distinct, deterministically designed `eventId` values; never share one ID across all events of that command.
 
-### 2.2. Công bố gắn với đường gọi repository
+### 2.2. Publication tied to repository call paths
 
-Các phương thức repository được Spring Data tích hợp có thể lấy sự kiện từ aggregate rồi công bố chúng sau phần thực thi thao tác repository. Cần dùng đúng phương thức, module và đối tượng aggregate mà cơ chế đó hỗ trợ.
+Repository methods integrated by Spring Data can extract events from the aggregate and publish them after executing the repository operation. Use the exact methods, modules, and aggregate instances supported by that mechanism.
 
-Không nên suy ra rằng mọi thay đổi trạng thái đều tự phát sự kiện:
+Do not assume every state change automatically publishes events:
 
-- Gọi một phương thức domain trong bộ nhớ chưa đủ để kích hoạt công bố qua repository.
-- Dirty checking, truy vấn cập nhật trực tiếp hoặc thao tác driver có thể không đi qua đường công bố này.
-- Một thao tác chỉ nhận ID như `deleteById(...)` không cung cấp sẵn aggregate instance để đọc collection sự kiện; không được mặc định rằng nó có hành vi giống thao tác nhận aggregate.
+- Calling a domain method in memory is insufficient to trigger publication via the repository.
+- Dirty checking, direct update queries, or driver operations may bypass this publication path.
+- An ID-only operation like `deleteById(...)` does not supply an aggregate instance from which to read the event collection; never assume it behaves like an operation accepting an aggregate.
 
-Khi có một transaction ở service bao ngoài repository, thao tác repository có thể đã trả về trong khi transaction vẫn chưa commit. Thứ tự công bố và transaction phải được hiểu từ đường gọi thực tế, không từ tên `save()`.
+When a service transaction wraps the repository, the repository operation may already have returned while the transaction has not yet committed. Publication and transaction ordering must be understood from the actual call path, not from the name `save()`.
 
-### 2.3. Dọn collection không phải xác nhận giao nhận
+### 2.3. Clearing the collection is not delivery confirmation
 
-Với mẫu `AbstractAggregateRoot`, callback sau công bố dọn các sự kiện đã đăng ký. Mục đích chính là tránh giữ nguyên cùng danh sách trên instance cho các lần lưu tiếp theo.
+With the `AbstractAggregateRoot` pattern, the post-publication callback clears registered events. Its main purpose is to avoid keeping the same list on the instance for subsequent saves.
 
-Callback này không phải là:
+This callback is not:
 
-- Xác nhận broker đã lưu thông điệp.
-- Xác nhận listener bất đồng bộ đã chạy xong.
-- Xác nhận giao dịch đã commit.
-- Dấu checkpoint bền vững để phục hồi sau restart.
+- Confirmation that a broker persisted the message.
+- Confirmation that asynchronous listeners finished running.
+- Confirmation that the transaction committed.
+- A durable checkpoint for recovery after a restart.
 
-Nếu có listener xử lý sau commit, lời gọi công bố ban đầu có thể chỉ làm công việc đăng ký xử lý cho giai đoạn transaction tương ứng. Collection trên aggregate có thể đã được dọn trước khi listener đó thực sự chạy.
+If a post-commit listener exists, the initial publication call may simply register handling for the corresponding transaction phase. The collection on the aggregate may already be cleared before that listener actually runs.
 
-## 3. Vì sao sự kiện có thể xuất hiện lặp?
+## 3. Why can duplicate events appear?
 
-### 3.1. Listener đã tạo tác dụng phụ nhưng sau đó phát sinh lỗi
+### 3.1. One listener caused side effects before a later error occurred
 
-Giả sử event được công bố tới các listener đồng bộ. Một đường thực thi có thể là:
+Suppose an event is published to synchronous listeners. An execution path might look like:
 
 ```text
-1. Listener gửi email xác nhận thành công.
-2. Listener khác ném exception.
-3. Lời gọi công bố kết thúc bằng lỗi.
-4. Giao dịch ngoài rollback nếu lỗi làm giao dịch phải rollback.
-5. Ứng dụng retry command.
-6. Email xác nhận được gửi lần nữa.
+1. Listener sends confirmation email successfully.
+2. Another listener throws an exception.
+3. Publication call ends with an error.
+4. Outer transaction rolls back if the error triggers rollback.
+5. Application retries the command.
+6. Confirmation email is sent a second time.
 ```
 
-Email ở bước 1 không thuộc giao dịch của cơ sở dữ liệu nên rollback không thu hồi được nó. Nếu lỗi làm luồng công bố dừng trước callback dọn collection, các event đang chờ cũng có thể còn trên instance và bị công bố lại khi instance được dùng lại.
+The email in step 1 is not part of the database transaction, so rollback cannot take it back. If the error stops the publication flow before the collection-clearing callback, pending events may also remain on the instance and be published again if the instance is reused.
 
-Không cần giả định thứ tự listener cụ thể để thấy rủi ro: chỉ cần một tác dụng phụ đã xảy ra trước một lỗi về sau. Nếu nghiệp vụ phụ thuộc thứ tự listener, phải thiết kế và cấu hình thứ tự rõ ràng; thứ tự vẫn không biến các tác dụng phụ độc lập thành một giao dịch chung.
+You do not need to assume a specific listener order to see the risk: it only takes one side effect happening before a later error. If business logic depends on listener ordering, design and configure ordering explicitly; ordering still does not turn independent side effects into one shared transaction.
 
-### 3.2. Retry tái tạo event
+### 3.2. Retries recreate events
 
-Khi một transaction thất bại, retry thường đọc lại aggregate rồi thực thi lại hành vi nghiệp vụ. Hành vi đó có thể tạo lại cùng một sự kiện về mặt nghiệp vụ.
+When a transaction fails, a retry typically reloads the aggregate and re-executes the business behavior. That behavior may produce the same business event again.
 
-Có hai dạng trùng cần phân biệt:
+Two forms of duplication must be distinguished:
 
-| Dạng trùng | Ví dụ | Cơ chế kiểm soát |
+| Duplication form | Example | Control mechanism |
 |---|---|---|
-| Cùng định danh sự kiện được giao lại | `eventId = E1` xuất hiện hai lần | Consumer deduplication/inbox theo `eventId` |
-| Cùng ý định nghiệp vụ tạo ra event có ID khác | Retry command C1 tạo E1 rồi E2 | Command idempotency và quy tắc tạo event ổn định |
+| Same event identifier redelivered | `eventId = E1` arrives twice | Consumer deduplication/inbox keyed by `eventId` |
+| Same business intent creates events with different IDs | Retrying command C1 creates E1 then E2 | Command idempotency and stable event-generation rules |
 
-Một consumer chỉ chống trùng bằng `eventId` sẽ không biết E1 và E2 thực chất xuất phát từ cùng một yêu cầu nếu producer tạo ID mới cho mỗi lần retry. Ngược lại, gán cùng một ID cho hai sự kiện thực sự khác nhau có thể làm consumer bỏ mất công việc hợp lệ.
+A consumer deduplicating solely by `eventId` will not know E1 and E2 actually came from the same request if the producer generates a new ID on every retry. Conversely, assigning the same ID to two genuinely distinct events can cause the consumer to drop valid work.
 
-Định danh phải gắn với ý nghĩa nghiệp vụ và được giữ bền vững ở ranh giới cần retry, không chỉ đặt trong một biến cục bộ của lần gọi hiện tại. Nếu cùng `eventId` được gửi lại, nội dung của nó cũng phải nhất quán; không tái sử dụng ID cũ cho một payload có ý nghĩa mới.
+Identifiers must bind to business meaning and be persisted durably at the retry boundary, not merely held in a local variable for the current call. If the same `eventId` is resent, its contents must also remain consistent; never reuse an old ID for a payload with a new meaning.
 
-### 3.3. Command được gửi lại ngoài ý muốn
+### 3.3. Unintentionally resent commands
 
-Trình duyệt timeout, gateway retry hoặc người dùng nhấn lại có thể tạo một lần thực thi mới dù lần trước đã commit. Kiểm tra trạng thái `CONFIRMED` trong domain giúp bảo vệ quy tắc trạng thái, nhưng chưa phải chính sách trả lại kết quả của một command đã xử lý.
+Browser timeouts, gateway retries, or user double-clicks can trigger a new execution even when the first attempt committed. Checking `CONFIRMED` status in the domain protects state rules, yet does not provide a policy for returning the prior result of an already handled command.
 
-Một thiết kế idempotent thường cần lưu `commandId`, kết quả tương ứng hoặc thông tin đủ để nhận ra yêu cầu cũ trong cùng ranh giới nhất quán với thay đổi nghiệp vụ. Khi nhận lại cùng command, ứng dụng trả kết quả đã có hoặc xử lý theo quy ước, thay vì tạo một nghiệp vụ mới.
+An idempotent design usually needs to store `commandId`, the corresponding result, or enough information to recognize the prior request within the same consistency boundary as the business change. Upon receiving the same command again, the application returns the stored result or handles it per convention instead of executing a new business action.
 
-### 3.4. Gửi ra broker có khoảng không chắc chắn
+### 3.4. Sending to a broker carries an uncertainty window
 
-Một publisher có thể đã gửi thành công nhưng chưa nhận được phản hồi do mất kết nối. Nếu gửi lại, broker hoặc consumer có thể nhìn thấy thông điệp lần hai. Trạng thái “không nhận được phản hồi” không chứng minh lần gửi đầu đã thất bại.
+A publisher may send successfully yet fail to receive the acknowledgment due to a dropped connection. On retry, the broker or consumer may see the message a second time. "Did not receive a response" does not prove the first send failed.
 
-Ngay cả khi broker hỗ trợ một số cơ chế chống trùng, cần xác định rõ phạm vi bảo đảm đó. Nó không tự bao phủ command ở producer, cập nhật cơ sở dữ liệu của consumer và lời gọi tới một dịch vụ bên ngoài.
+Even when a broker supports certain deduplication features, define that guarantee's exact scope clearly. It does not automatically cover producer commands, consumer database updates, and calls to external services.
 
-## 4. Rollback không hoàn tác bộ nhớ Java
+## 4. Rollback does not revert Java memory
 
-Đây là điểm trung tâm khi kết hợp transaction với aggregate event. Transaction manager có thể rollback các thay đổi thuộc tài nguyên giao dịch, nhưng không tự quay ngược mọi field hay collection trong đối tượng Java.
+This is the central point when combining transactions with aggregate events. A transaction manager can roll back changes in transactional resources, but it does not automatically roll back every field or collection in Java objects.
 
-Với transaction bao ngoài service, có thể xuất hiện dòng thời gian:
+With a transaction wrapping the service, a timeline like this can occur:
 
 ```mermaid
 sequenceDiagram
-    participant S as Service có transaction
+    participant S as Transactional service
     participant A as Aggregate
     participant R as Repository
     participant L as Listener
-    participant DB as Kho dữ liệu
+    participant DB as Data store
 
     S->>A: confirm(command)
-    A->>A: đổi trạng thái, thêm event
+    A->>A: change state, add event
     S->>R: save(aggregate)
-    R->>DB: ghi trong transaction
-    R->>L: công bố event qua hạ tầng ứng dụng
-    R->>A: callback dọn event
-    R-->>S: trả về
-    S->>S: lỗi nghiệp vụ tiếp theo
+    R->>DB: write in transaction
+    R->>L: publish event via app infrastructure
+    R->>A: clear-event callback
+    R-->>S: return
+    S->>S: subsequent business error
     S->>DB: rollback
-    Note over A,DB: Rollback dữ liệu không tự phục hồi collection event
+    Note over A,DB: Data rollback does not automatically restore event collection
 ```
 
-Sơ đồ minh họa một trường hợp có tích hợp công bố trước khi transaction ngoài kết thúc; nó không mô tả mọi cấu hình repository hay transaction.
+This diagram illustrates a case where publication is integrated before the outer transaction ends; it does not describe every repository or transaction configuration.
 
-Sau rollback, một instance đang được giữ có thể mang trạng thái:
+After rollback, a held instance may end up in this state:
 
 ```text
-Trong kho dữ liệu: đơn hàng vẫn DRAFT.
-Trong bộ nhớ:      đơn hàng đã CONFIRMED.
-Collection event:  đã rỗng do callback dọn trước đó.
+In data store:     order is still DRAFT.
+In memory:         order is already CONFIRMED.
+Event collection:  already empty due to prior cleanup callback.
 ```
 
-Nếu ứng dụng retry bằng chính instance này:
+If the application retries using this same instance:
 
-- Domain có thể từ chối vì trạng thái trong bộ nhớ đã là `CONFIRMED`.
-- Hoặc ứng dụng có thể lưu lại trạng thái mà không tạo lại event cần thiết.
-- Hoặc một cờ chống phát lại trong bộ nhớ có thể che mất việc lần trước chưa commit.
+- The domain may reject it because the in-memory status is already `CONFIRMED`.
+- Or the application may save the state without recreating the necessary event.
+- Or an in-memory replay guard flag may mask the fact that the previous attempt never committed.
 
-Trường hợp lỗi xảy ra trước khi dọn collection lại có rủi ro ngược: event vẫn còn và được công bố lại. Không thể chỉ nhìn collection hiện tại để suy ra trạng thái giao dịch trước đó.
+When an error occurs before clearing the collection, the opposite risk appears: events remain and get published again. You cannot inspect the current collection alone to infer prior transaction state.
 
-Cách tổ chức an toàn hơn cho retry là bắt đầu một đơn vị công việc mới, dùng transaction/persistence context phù hợp, đọc lại trạng thái bền vững rồi thực thi lại command theo quy tắc idempotency. Đặc biệt với JPA, không tiếp tục dùng persistence context đã thất bại như thể rollback đã khôi phục sạch trạng thái entity. Việc làm mới đối tượng cũng không thay thế chống trùng cho tác dụng phụ đã xảy ra bên ngoài.
+A safer organization for retries is starting a fresh unit of work with an appropriate transaction/persistence context, reloading durable state, and re-executing the command under idempotency rules. Especially with JPA, never continue using a failed persistence context as if rollback restored entities cleanly. Refreshing the object also does not replace deduplication for external side effects that already happened.
 
-## 5. Listener đồng bộ và listener sau commit bảo đảm điều gì?
+## 5. What do synchronous listeners and post-commit listeners guarantee?
 
-### 5.1. Listener đồng bộ thông thường
+### 5.1. Regular synchronous listeners
 
-Trong cấu hình Spring thông thường, application event listener được gọi đồng bộ trừ khi ứng dụng cấu hình cơ chế thực thi khác. Ví dụ sau cho thấy một tác dụng phụ có thể chạy trước khi transaction bao ngoài commit:
+In standard Spring configuration, application event listeners run synchronously unless the application configures a different execution mechanism. The example below shows a side effect that can run before the outer transaction commits:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -221,13 +221,13 @@ public class ConfirmationListener {
 }
 ```
 
-`NotificationGateway` ở đây là abstraction của ứng dụng. Một lời gọi mạng thành công không tự tham gia transaction lưu đơn hàng. Nếu transaction sau đó rollback, thông báo vẫn có thể đã ra ngoài.
+`NotificationGateway` here is an application abstraction. A successful network call does not join the order-saving transaction. If the transaction later rolls back, the notification may already have gone out.
 
-Nếu listener chỉ ghi vào một tài nguyên dữ liệu tham gia đúng transaction hiện tại, thay đổi đó có thể rollback cùng aggregate. Điều kiện là cùng ranh giới transaction thích hợp và cấu hình tài nguyên thực tế, không đơn giản là listener có annotation hoặc được gọi cùng thread.
+If the listener only writes to a data resource participating in the exact current transaction, that change can roll back together with the aggregate. The requirement is sharing the appropriate transaction boundary and real resource configuration—not merely having an annotated listener or running on the same thread.
 
-### 5.2. TransactionalEventListener sau commit
+### 5.2. Post-commit TransactionalEventListener
 
-Có thể hoãn phản ứng tới khi transaction commit thành công:
+You can defer the reaction until the transaction commits successfully:
 
 ```java
 import org.springframework.transaction.event.TransactionPhase;
@@ -248,44 +248,44 @@ public class AfterCommitConfirmationListener {
 }
 ```
 
-Ví dụ này là lựa chọn thay thế listener trước đó. Không đăng ký cả hai cùng gửi một thông báo rồi cho rằng hệ thống sẽ tự loại trùng.
+This example is an alternative to the previous listener. Do not register both to send the same notification and assume the system automatically deduplicates them.
 
-Xử lý sau commit giải quyết một vấn đề cụ thể: tránh chạy tác dụng phụ này cho transaction đã rollback. Nó vẫn còn khoảng lỗi:
+Post-commit processing solves one specific issue: avoiding running this side effect for a rolled-back transaction. It still leaves a failure gap:
 
 ```text
-1. Transaction commit thành công.
-2. Tiến trình dừng trước khi listener gửi thông báo.
-3. Aggregate đã được lưu, nhưng không có công việc bền vững để tự gửi lại.
+1. Transaction commits successfully.
+2. Process stops before the listener sends the notification.
+3. Aggregate is saved, yet there is no durable job to resend automatically.
 ```
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- Với cấu hình mặc định không bật `fallbackExecution`, event công bố ngoài transaction đang hoạt động không được xử lý như một transaction event bình thường.
-- `AFTER_COMMIT` không tự làm listener bất đồng bộ; nó chọn giai đoạn xử lý.
-- Thêm `@Async` tạo thêm ranh giới thực thi và yêu cầu quản lý lỗi/context, không tự tạo lưu trữ bền vững.
-- Lỗi xảy ra sau commit không làm phần dữ liệu đã commit quay lại trạng thái chưa commit. Cách lỗi được ghi nhận hoặc truyền ra ngoài còn phụ thuộc cơ chế thực thi.
-- Nếu listener sau commit cần ghi dữ liệu, phải thiết kế transaction ghi riêng phù hợp. Các tài nguyên còn hiện diện sau commit không có nghĩa lệnh ghi mới sẽ được commit trong transaction cũ. Khi dùng `REQUIRES_NEW`, cần đi qua cơ chế proxy transaction hợp lệ.
+- With default configuration (`fallbackExecution` disabled), events published outside an active transaction are not handled as normal transactional events.
+- `AFTER_COMMIT` does not make the listener asynchronous; it selects the execution phase.
+- Adding `@Async` introduces an extra execution boundary and requires error/context management, without creating durable storage.
+- Errors after commit do not revert already committed data back to uncommitted. How errors are logged or propagated depends on the execution mechanism.
+- If a post-commit listener needs to write data, design an appropriate separate write transaction. Resources still visible after commit do not mean a new write commits in the old transaction. When using `REQUIRES_NEW`, go through a valid transactional proxy.
 
-Các ví dụ trên mô tả luồng imperative. Với reactive transaction hoặc cơ chế truyền context khác, phải áp dụng mô hình mà module và hạ tầng transaction thực sự hỗ trợ, không mặc định rằng thread hiện tại luôn chứa đầy đủ context.
+The examples above describe imperative flows. With reactive transactions or other context-propagation mechanisms, apply the model actually supported by the module and transaction infrastructure, rather than assuming the current thread always holds full context.
 
-## 6. Ma trận lỗi: trùng hoặc mất xảy ra ở đâu?
+## 6. Failure matrix: where do duplicates or losses happen?
 
-Giả sử một service có transaction bao ngoài và event chỉ được giữ trong bộ nhớ cho tới lúc công bố:
+Suppose a service has an outer transaction and events are held only in memory until publication:
 
-| Thời điểm lỗi | Dữ liệu aggregate | Event/tác dụng phụ có thể ở trạng thái nào? | Nguy cơ chính |
+| Failure timing | Aggregate data | Potential state of event/side effect | Primary risk |
 |---|---|---|---|
-| Trước khi gọi repository | Chưa được lưu bởi đường gọi này | Chỉ nằm trong instance | Mất khi instance hoặc tiến trình bị loại bỏ |
-| Trong công bố, sau một listener đã chạy | Có thể còn trong transaction | Một số tác dụng phụ đã xảy ra; event có thể chưa được dọn | Trùng khi retry, tác dụng phụ cho dữ liệu rollback |
-| Sau dọn event nhưng trước commit | Chưa bền vững | Collection rỗng; callback sau commit có thể mới được đăng ký | Rollback không tự khôi phục event |
-| Sau commit, trước listener sau commit | Đã bền vững | Công việc chỉ còn trong tiến trình | Mất công việc nếu tiến trình dừng |
-| Đã gửi ra ngoài, chưa ghi nhận kết quả gửi | Có thể đã bền vững | Bên nhận có thể đã nhận | Gửi lại tạo trùng |
-| Consumer đã làm tác dụng phụ, chưa ghi nhận đã xử lý | Không thay đổi kết luận về producer | Một lần xử lý đã xảy ra | Xử lý lại nếu thông điệp được giao lại |
+| Before calling repository | Not saved by this call path yet | Lives only in the instance | Lost if the instance or process is discarded |
+| During publication, after one listener ran | May still be inside transaction | Some side effects happened; events may not be cleared yet | Duplicates on retry; side effects for rolled-back data |
+| After clearing events, before commit | Not yet durable | Collection empty; post-commit callback may be registered | Rollback does not restore events |
+| After commit, before post-commit listener | Durable | Work remains only in memory | Lost work if the process stops |
+| Sent externally, send result not recorded yet | May already be durable | Recipient may have received it | Resending creates duplicates |
+| Consumer performed side effect, failed before marking processed | Does not change producer conclusion | One execution happened | Reprocessed if message is redelivered |
 
-Bảng này cho thấy vì sao cơ chế event trong bộ nhớ không cung cấp cam kết giao nhận ít nhất một lần một cách bền vững, càng không tự cung cấp cam kết xử lý đúng một lần từ đầu đến cuối. Có nhánh mất và có nhánh trùng; việc gọi đó là “event” không loại bỏ hai khả năng này.
+This table shows why an in-memory event mechanism does not provide durable at-least-once delivery guarantees, let alone end-to-end exactly-once processing. There are loss branches and duplicate branches; calling something an "event" does not eliminate either possibility.
 
-## 7. Giới hạn của cách chống trùng chỉ bằng bộ nhớ
+## 7. Limits of in-memory-only deduplication
 
-Một cách triển khai dễ viết là lưu các event đã thấy trong `Set<UUID>`:
+An easy implementation to write stores seen events in a `Set<UUID>`:
 
 ```java
 if (seenEventIds.add(event.eventId())) {
@@ -293,33 +293,33 @@ if (seenEventIds.add(event.eventId())) {
 }
 ```
 
-Đoạn mã này chỉ minh họa một ý tưởng cục bộ, không phải giải pháp tin cậy cho công việc quan trọng.
+This snippet illustrates only a local idea, not a reliable solution for critical work.
 
-### 7.1. Restart làm mất lịch sử
+### 7.1. Restarts wipe history
 
-Sau restart hoặc redeploy, `seenEventIds` rỗng. Một event cũ được giao lại sẽ được xử lý như chưa từng xuất hiện.
+After a restart or redeploy, `seenEventIds` is empty. An old event redelivered will be processed as if never seen.
 
-### 7.2. Các instance không chia sẻ cùng Set
+### 7.2. Instances do not share the same Set
 
-Với hai replica, event có thể tới replica A rồi tới replica B. Mỗi replica có một lịch sử cục bộ khác nhau. Kể cả dùng collection thread-safe, nó cũng chỉ xử lý cạnh tranh trong cùng tiến trình.
+With two replicas, an event may reach replica A and then replica B. Each replica keeps a different local history. Even using a thread-safe collection only handles concurrency within a single process.
 
-### 7.3. Đánh dấu trước hoặc sau đều có khoảng lỗi
+### 7.3. Marking before or after both leave failure windows
 
-Đánh dấu trước `handle(...)` có thể làm một lần xử lý thất bại bị xem là đã xong. Đánh dấu sau `handle(...)` có thể tạo tác dụng phụ lần hai nếu tiến trình dừng ngay sau tác dụng phụ nhưng trước dấu đánh dấu.
+Marking before `handle(...)` can cause a failed execution to be treated as completed. Marking after `handle(...)` can cause a second side effect if the process stops right after the side effect and before recording the marker.
 
-Chỉ thay thứ tự hai dòng không tạo được tính nguyên tử giữa hai việc vốn không cùng một giao dịch.
+Merely reordering two lines does not create atomicity between two operations that do not share a transaction.
 
-### 7.4. Giới hạn kích thước làm thay đổi phạm vi chống trùng
+### 7.4. Size limits alter deduplication scope
 
-Một Set không giới hạn có thể tăng mãi. Cache có TTL hoặc giới hạn kích thước sẽ quên event cũ. Nếu chọn cache, phải chấp nhận và mô tả cửa sổ chống trùng tương ứng; không gọi đó là lịch sử xử lý đầy đủ.
+An unbounded Set can grow forever. A cache with a TTL or size cap forgets old events. If choosing a cache, accept and document its deduplication window; do not call it a complete processing history.
 
-Bộ nhớ cục bộ vẫn phù hợp cho tối ưu hiệu năng, phản ứng có thể mất mà không gây sai nghiệp vụ, hoặc tránh công việc lặp trong một khoảng hẹp. Nó không nên là bằng chứng duy nhất rằng một công việc bắt buộc đã hoàn tất.
+Local memory remains suitable for performance optimization, non-critical reactions whose loss causes no business harm, or avoiding duplicate work within a narrow window. It should never be the sole proof that mandatory work completed.
 
-## 8. Transactional outbox: lưu ý định phát cùng dữ liệu nghiệp vụ
+## 8. Transactional outbox: saving send intent alongside business data
 
-Nếu yêu cầu là “đơn hàng đã commit thì cuối cùng phải có một công việc phát event có thể phục hồi”, cần lưu ý định đó bền vững. Mẫu transactional outbox ghi thay đổi nghiệp vụ và bản ghi event trong **cùng một transaction của tài nguyên phù hợp**.
+If the requirement is "once an order commits, a recoverable event-publishing job must eventually run", persist that intent durably. The transactional outbox pattern records the business change and the event record in **the same transaction of a supporting resource**.
 
-Một mô hình tối thiểu:
+A minimal schema:
 
 ```text
 orders
@@ -328,7 +328,7 @@ orders
     version
 
 outbox
-    event_id          khóa duy nhất
+    event_id          unique key
     aggregate_id
     event_type
     payload
@@ -336,54 +336,54 @@ outbox
     delivery_status
 ```
 
-Luồng xử lý có thể là:
+The processing flow can look like:
 
 ```mermaid
 flowchart LR
-    C[Command] --> T[Transaction nghiệp vụ]
-    T --> A[Cập nhật aggregate]
-    T --> O[Ghi outbox]
-    O --> P[Tiến trình phát đọc outbox đã commit]
-    P --> B[Broker hoặc bên nhận]
-    B --> I[Consumer xử lý idempotent]
+    C[Command] --> T[Business transaction]
+    T --> A[Update aggregate]
+    T --> O[Write outbox]
+    O --> P[Relay process reads committed outbox]
+    P --> B[Broker or recipient]
+    B --> I[Idempotent consumer handling]
 ```
 
-Trong đó, cập nhật aggregate và ghi outbox phải cùng thành công hoặc cùng rollback. Mã giả:
+Here, updating the aggregate and writing the outbox must succeed together or roll back together. Pseudocode:
 
 ```text
 BEGIN TRANSACTION
 
-    Kiểm tra commandId và trạng thái nghiệp vụ.
-    Cập nhật đơn hàng.
-    Ghi outbox với eventId ổn định.
-    Ghi kết quả command nếu thiết kế cần chống thực thi lại.
+    Check commandId and business status.
+    Update order.
+    Write outbox with stable eventId.
+    Record command result if design requires command deduplication.
 
 COMMIT
 ```
 
-Có thể ghi outbox trực tiếp ở application service hoặc thông qua một listener đồng bộ tham gia đúng transaction ngoài. Nếu chọn listener, phải chứng minh đường công bố đó chạy trong transaction cần thiết và lỗi ghi outbox làm transaction thất bại theo chính sách mong muốn.
+You can write the outbox directly in the application service or via a synchronous listener joining the exact outer transaction. If choosing a listener, prove that publication path runs in the required transaction and that outbox write errors fail the transaction per desired policy.
 
-Không ghi outbox lần đầu ở listener `AFTER_COMMIT` rồi cho rằng vẫn có tính nguyên tử với aggregate. Khi aggregate đã commit, tiến trình có thể dừng trước lần ghi outbox sau đó; khoảng mất cần giải quyết vẫn còn.
+Do not write the outbox for the first time inside an `AFTER_COMMIT` listener and assume it remains atomic with the aggregate. Once the aggregate commits, the process can crash before the subsequent outbox write; the loss gap remains.
 
-Với kho dữ liệu khác, outbox có thể là collection, mục dữ liệu nhúng hoặc cấu trúc khác phù hợp. Không giả định mọi module hỗ trợ transaction nhiều bảng/tài liệu như cơ sở dữ liệu quan hệ. Cần chọn ranh giới nguyên tử mà kho dữ liệu thực sự có và đặt aggregate cùng ý định phát trong ranh giới đó.
+With other data stores, the outbox might be a collection, embedded data item, or another suitable structure. Do not assume every module supports multi-table/multi-document transactions like relational databases. Choose an atomic boundary that the store truly provides and place both the aggregate and the send intent inside that boundary.
 
-### Outbox không xóa hoàn toàn sự kiện lặp
+### An outbox does not eliminate duplicate events entirely
 
-Một tiến trình phát thường làm các bước:
+A relay process typically follows these steps:
 
 ```text
-1. Nhận quyền xử lý một bản ghi outbox.
-2. Gửi event.
-3. Ghi nhận đã gửi theo chính sách xác nhận.
+1. Claim permission to process an outbox record.
+2. Send event.
+3. Mark as sent per acknowledgment policy.
 ```
 
-Nếu tiến trình dừng sau bước 2 nhưng trước bước 3, một lần chạy khác có thể gửi lại. Đánh dấu đã gửi trước bước 2 lại có thể làm mất event khi gửi thất bại. Vì vậy, thiết kế thường chấp nhận giao lại và yêu cầu consumer idempotent.
+If the process crashes after step 2 but before step 3, a later run may resend. Marking sent before step 2 can lose the event if sending fails. Therefore, designs usually accept redelivery and require idempotent consumers.
 
-Outbox cần thêm cơ chế retry, quan sát lỗi kéo dài, điều phối nhiều publisher và quản lý lưu trữ. Lock hoặc lease giúp phân chia công việc nhưng không tự loại bỏ mọi trường hợp gửi lại, đặc biệt khi lease hết hạn trong lúc một worker vẫn đang gửi.
+An outbox still needs retry mechanisms, alerts for prolonged failures, coordination across multiple publishers, and retention management. Locks or leases help partition work, but do not automatically eliminate every redelivery—especially when a lease expires while a worker is still sending.
 
-## 9. Inbox và xử lý idempotent ở bên nhận
+## 9. Inbox and idempotent handling on the receiving side
 
-Đối với tác dụng phụ nằm trong cơ sở dữ liệu của consumer, có thể dùng inbox hoặc bảng sự kiện đã xử lý:
+For side effects inside the consumer's database, you can use an inbox or processed-events table:
 
 ```text
 processed_events
@@ -394,100 +394,100 @@ processed_events
 UNIQUE (consumer_name, event_id)
 ```
 
-`consumer_name` giúp phân biệt những bên xử lý độc lập. Hai consumer khác nhau có thể đều cần xử lý cùng event; không nên dùng một dấu đã xử lý toàn cục rồi vô tình chặn consumer còn lại.
+`consumer_name` separates independent processors. Two different consumers might both need to handle the same event; never use a single global processed marker that inadvertently blocks the other consumer.
 
-Mã giả cho một đơn vị công việc:
+Pseudocode for one unit of work:
 
 ```text
 BEGIN TRANSACTION
 
-    Thử ghi (consumer_name, event_id) bằng thao tác có ràng buộc duy nhất.
-    Nếu đã tồn tại:
-        kết thúc như một lần giao lại đã biết.
+    Attempt to insert (consumer_name, event_id) with a unique constraint.
+    If already exists:
+        finish as a known redelivery.
 
-    Áp dụng thay đổi nghiệp vụ trong cùng transaction.
+    Apply business changes within the same transaction.
 
 COMMIT
 ```
 
-Điểm cốt lõi là dấu xử lý và thay đổi nghiệp vụ được commit cùng nhau:
+The core idea is that the processed marker and business changes commit together:
 
-- Nếu transaction rollback, dấu xử lý cũng rollback và event có thể được thử lại.
-- Nếu transaction commit, lần giao lại được nhận diện bằng khóa duy nhất.
-- Hai luồng xử lý cạnh tranh phải được phân xử bởi ràng buộc hoặc thao tác nguyên tử của kho dữ liệu, không chỉ bằng `SELECT` rồi `INSERT` riêng lẻ.
+- If the transaction rolls back, the marker also rolls back and the event can be retried.
+- If the transaction commits, redeliveries are caught by the unique key.
+- Two concurrent threads must be arbitrated by the data store's constraint or atomic operation, not merely by separate `SELECT` then `INSERT` calls.
 
-Cách diễn đạt trên là mã giả; cú pháp insert-if-absent và cách xử lý vi phạm unique phụ thuộc hệ quản trị. Không bắt mọi lỗi SQL rồi coi là “đã xử lý”. Cũng không tiếp tục ghi trên một transaction đã bị đánh dấu rollback-only do xử lý exception sai cách.
+The snippet above is pseudocode; insert-if-absent syntax and unique-violation handling depend on the database engine. Do not catch every SQL error and treat it as "already processed". Nor should you continue writing on a transaction already marked rollback-only due to mishandled exceptions.
 
-Nếu tác dụng phụ là gửi email hoặc gọi cổng thanh toán, nó thường không cùng transaction với inbox trong cơ sở dữ liệu. Khi đó cần thêm khả năng idempotency của bên nhận, một công việc gửi bền vững tiếp theo hoặc quy trình đối soát phù hợp. Một dòng inbox không tự làm lời gọi mạng có tính nguyên tử.
+If the side effect is sending an email or calling a payment gateway, it usually does not share a transaction with the database inbox. In that case, you also need idempotency support from the recipient, a durable follow-up delivery job, or a reconciliation workflow. An inbox row alone does not make a network call atomic.
 
-Đối với thanh toán, ví dụ, cần gắn yêu cầu với một khóa idempotency mà cổng thanh toán thực sự hỗ trợ và giữ cùng khóa qua các lần retry theo hợp đồng đó. Không nên suy luận rằng mọi API đều xử lý một header hoặc khóa bất kỳ theo cùng cách.
+For payments, for instance, attach an idempotency key actually supported by the payment gateway and keep the same key across retries per that contract. Never assume every API handles an arbitrary header or key identically.
 
-## 10. Chọn mức bảo đảm theo yêu cầu thực tế
+## 10. Choosing guarantees based on actual requirements
 
-Không phải phản ứng nào cũng cần outbox và inbox. Điều cần làm là khớp cơ chế với hậu quả nếu mất hoặc lặp.
+Not every reaction needs an outbox and inbox. The goal is matching the mechanism to the consequences of loss or duplication.
 
-| Nhu cầu | Cơ chế có thể phù hợp | Giới hạn phải chấp nhận hoặc xử lý |
+| Need | Potentially suitable mechanism | Limits to accept or handle |
 |---|---|---|
-| Cập nhật chỉ số phụ trợ có thể tính lại | Listener trong tiến trình | Có thể mất khi tiến trình dừng |
-| Tránh gửi phản ứng cho transaction rollback, chấp nhận khả năng mất sau commit | Listener sau commit | Không có hàng đợi bền vững mặc định |
-| Cập nhật thêm dữ liệu cùng transaction | Listener đồng bộ hoặc logic service trong đúng transaction | Phải bảo đảm tài nguyên thực sự tham gia transaction |
-| Công việc sau commit bắt buộc phục hồi được | Outbox hoặc cơ chế công việc bền vững tương đương | Publisher có thể gửi lại; cần retry và giám sát |
-| Consumer cập nhật dữ liệu đúng một lần theo event trong phạm vi cơ sở dữ liệu của nó | Inbox kết hợp transaction và unique key | Chỉ bao phủ tác dụng phụ nằm trong ranh giới đó |
-| Tác dụng phụ ra hệ thống bên ngoài | Khóa idempotency, trạng thái công việc và đối soát phù hợp | Phụ thuộc hợp đồng của hệ thống bên ngoài |
+| Update auxiliary metrics that can be recomputed | In-process listener | Can be lost on process crash |
+| Avoid reacting to rolled-back transactions, accepting loss after commit | Post-commit listener | No built-in durable queue |
+| Update additional data in the same transaction | Synchronous listener or service logic in the right transaction | Must verify resources truly join the transaction |
+| Post-commit work that must be recoverable | Outbox or equivalent durable job mechanism | Publisher may redeliver; needs retries and monitoring |
+| Consumer updates data once per event within its database scope | Inbox combined with transaction and unique key | Covers only side effects inside that boundary |
+| Side effects to external systems | Idempotency keys, job state, and appropriate reconciliation | Depends on external system's contract |
 
-Thêm một broker không tự giải quyết việc ghi đồng thời aggregate và thông điệp. Thêm một bảng chống trùng không tự giải quyết việc gọi API bên ngoài. Mỗi bảo đảm cần gắn với một ranh giới cụ thể: tài nguyên nào, giao dịch nào, định danh nào và khoảng lỗi nào được bao phủ.
+Adding a broker does not automatically solve writing the aggregate and message atomically. Adding a deduplication table does not automatically solve external API calls. Every guarantee must bind to a specific boundary: which resource, which transaction, which identifier, and which failure windows are covered.
 
-## 11. Các tình huống nên mô phỏng khi đánh giá thiết kế
+## 11. Scenarios to walk through when evaluating a design
 
-Những tình huống dưới đây là bài tập thiết kế để xác định mức bảo đảm, không phải giả định rằng cơ chế Commons đã xử lý sẵn.
+The scenarios below are design exercises to determine guarantee levels, not assumptions that Commons already handles them out of the box.
 
-### Tình huống 1: Rollback sau khi repository đã trả về
+### Scenario 1: Rollback after repository returns
 
-Một service có transaction thực hiện `save(order)`, sau đó ném lỗi. Trước lỗi, collection event đã được dọn.
+A transactional service executes `save(order)` and then throws an error. Before the error, the event collection was already cleared.
 
-**Cần dự đoán:** dữ liệu trong transaction rollback; collection Java không tự được phục hồi. Retry bằng instance cũ có thể thiếu event hoặc sai trạng thái. Retry bằng đơn vị công việc mới cần tái tạo quyết định nghiệp vụ từ trạng thái bền vững.
+**What to predict:** data in the transaction rolls back; the Java collection is not automatically restored. Retrying with the old instance may lack events or have stale state. Retrying as a fresh unit of work must reconstruct business decisions from durable state.
 
-### Tình huống 2: Listener gửi thành công rồi listener khác lỗi
+### Scenario 2: One listener succeeds, then another fails
 
-Một listener gửi thông báo thành công. Một listener chạy sau đó lỗi, làm luồng công bố thất bại và transaction ngoài rollback theo chính sách.
+One listener sends a notification successfully. A subsequent listener fails, failing the publication pass and rolling back the outer transaction per policy.
 
-**Cần dự đoán:** thông báo đầu không tự thu hồi; retry có thể gửi lại. Việc callback dọn collection đã chạy hay chưa phụ thuộc điểm lỗi. Consumer hoặc gateway phải có chính sách chống trùng nếu tác dụng phụ không được phép lặp.
+**What to predict:** the first notification does not recall itself; retries may send it again. Whether the collection-clearing callback ran depends on where the failure happened. Consumers or gateways need deduplication policies if side effects cannot repeat.
 
-### Tình huống 3: Dừng tiến trình ngay sau commit
+### Scenario 3: Process stops right after commit
 
-Transaction lưu aggregate đã commit. Listener sau commit chưa kịp xử lý khi tiến trình dừng.
+The transaction saving the aggregate committed. The post-commit listener did not finish before the process terminated.
 
-**Cần dự đoán:** event chỉ nằm trong bộ nhớ không tự xuất hiện lại sau restart. Nếu có outbox được ghi trong transaction trước đó, công việc chưa gửi có cơ sở bền vững để tiếp tục.
+**What to predict:** events residing only in memory do not reappear after restart. If an outbox was written in the prior transaction, unsent work has a durable basis to resume.
 
-### Tình huống 4: Publisher dừng sau khi gửi nhưng trước khi đánh dấu
+### Scenario 4: Publisher crashes after sending but before marking
 
-Broker đã nhận E1 nhưng bản ghi outbox chưa được đánh dấu đã gửi.
+The broker received E1, yet the outbox record was not marked as sent.
 
-**Cần dự đoán:** lần chạy sau có thể gửi lại E1. Consumer cần nhận diện E1 hoặc có tác dụng phụ idempotent. Không tạo E2 chỉ vì đang retry việc giao E1.
+**What to predict:** the next run may resend E1. Consumers must recognize E1 or have idempotent side effects. Never generate E2 merely because you are retrying delivery of E1.
 
-### Tình huống 5: Hai replica nhận cùng event
+### Scenario 5: Two replicas receive the same event
 
-Hai replica consumer cùng nhận một `eventId`. Mỗi replica có một Set riêng trong bộ nhớ.
+Two consumer replicas both receive the same `eventId`. Each replica maintains its own in-memory Set.
 
-**Cần dự đoán:** cả hai Set đều có thể chấp nhận event. Muốn bảo vệ một thay đổi bền vững chung phải dùng ràng buộc/transaction phù hợp ở nơi lưu dữ liệu, hoặc cơ chế tương đương đáp ứng cùng yêu cầu.
+**What to predict:** both Sets can accept the event. Protecting shared durable state requires an appropriate constraint/transaction in the data store, or an equivalent mechanism meeting the same requirement.
 
-### Tình huống 6: Cùng command được gửi lại sau timeout
+### Scenario 6: Same command resent after timeout
 
-Lần đầu đã commit nhưng client không nhận được phản hồi. Client gửi lại cùng yêu cầu.
+The first attempt committed, yet the client never received the response. The client resends the same request.
 
-**Cần dự đoán:** đây là vấn đề command idempotency, không chỉ là giao event lặp. Cần xác định cùng `commandId` trả lại kết quả nào và có được phép tạo thêm event mới hay không.
+**What to predict:** this is a command idempotency problem, not merely duplicate event delivery. Determine which result the same `commandId` should return and whether emitting another event is permitted.
 
-## 12. Các câu hỏi cần trả lời trước khi dựa vào aggregate event
+## 12. Questions to answer before relying on aggregate events
 
-1. Event được công bố ở đường repository nào, và transaction có còn hoạt động tại đó không?
-2. Callback dọn collection chạy trước hay sau mốc bền vững mà nghiệp vụ cần?
-3. Nếu transaction rollback, lần retry có dùng lại một instance đã bị thay đổi không?
-4. Tác dụng phụ nào có thể rollback cùng dữ liệu, tác dụng phụ nào đã ra ngoài?
-5. Tiến trình dừng sau commit thì công việc còn nằm ở đâu để phục hồi?
-6. Cùng command hoặc cùng event được nhận lại sẽ được nhận diện bằng định danh nào?
-7. Hai replica cạnh tranh được phân xử bằng cơ chế nguyên tử nào?
-8. Dấu đã xử lý và tác dụng phụ có nằm trong cùng một transaction không?
-9. Đường ghi trực tiếp, bulk operation hoặc module lưu trữ đang dùng có bỏ qua cơ chế công bố không?
-10. Hệ thống quan sát và xử lý công việc retry thất bại kéo dài như thế nào?
+1. Through which repository path is the event published, and is the transaction still active there?
+2. Does the collection-clearing callback run before or after the durability milestone the business requires?
+3. If the transaction rolls back, could a retry reuse an already mutated instance?
+4. Which side effects can roll back with the data, and which have already escaped externally?
+5. If the process stops after commit, where is the remaining work stored for recovery?
+6. By which identifier are redelivered commands or events recognized?
+7. Which atomic mechanism arbitrates two competing replicas?
+8. Are the processed marker and side effect within the same transaction?
+9. Do direct writes, bulk operations, or the active storage module bypass the publication mechanism?
+10. How does the system observe and handle jobs with prolonged retry failures?
 
-Aggregate event của Spring Data Commons là công cụ kết nối hành vi domain với phản ứng trong ứng dụng. Độ tin cậy xuất hiện khi định danh, transaction, lưu trữ công việc và chính sách retry được thiết kế nhất quán. Collection trong aggregate và callback dọn event chỉ đảm nhiệm một phần của vòng đời đó; chúng không thay thế cơ chế phục hồi và chống trùng ở những ranh giới có thể xảy ra lỗi.
+Spring Data Commons aggregate events are a tool connecting domain behavior with in-app reactions. Reliability emerges when identifiers, transactions, job persistence, and retry policies are designed consistently. The collection on an aggregate and the event-clearing callback cover only one part of that lifecycle; they do not replace recovery and deduplication at boundaries where failures can occur.

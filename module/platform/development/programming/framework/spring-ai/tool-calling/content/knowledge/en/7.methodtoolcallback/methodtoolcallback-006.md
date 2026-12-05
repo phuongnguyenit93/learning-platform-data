@@ -1,33 +1,33 @@
-# Chọn bộ chuyển đổi kết quả và xử lý lỗi
+# Choosing Result Converters and Error Handling
 
-Khi một công cụ được thực thi, Spring AI cần chuyển giá trị Java mà phương thức trả về thành chuỗi để đưa vào thông điệp kết quả của tool. Khi phương thức ném exception, framework cần quyết định gửi một thông báo lỗi về cho mô hình để mô hình phản hồi tiếp hay ném lỗi lên tầng ứng dụng. Hai việc này liên quan với nhau nhưng có mục tiêu khác nhau: **bộ chuyển đổi kết quả** định dạng kết quả thành công; **bộ xử lý exception** quyết định cách xử lý một lần thực thi thất bại.
+When a tool executes, Spring AI needs to convert the Java value returned by the method into a string to include in the tool result message. When the method throws an exception, the framework needs to decide whether to send an error message back to the model so it can respond further or throw the error up to the application layer. These two tasks are related yet serve different purposes: the **result converter** formats successful outcomes; the **exception processor** decides how to handle a failed execution.
 
-Trong Spring AI 2.1.0, `ToolCallResultConverter` thực hiện việc chuyển đổi kết quả và `ToolExecutionExceptionProcessor` xử lý lỗi phát sinh khi gọi công cụ. Chọn đúng hai cơ chế này giúp mô hình nhận được dữ liệu có cấu trúc, thông báo lỗi có thể hành động và không nhận các chi tiết nội bộ nhạy cảm của hệ thống.
+In Spring AI 2.1.0, `ToolCallResultConverter` handles result conversion and `ToolExecutionExceptionProcessor` handles errors raised when invoking tools. Choosing both mechanisms properly ensures the model receives structured data, actionable error messages, and never receives sensitive internal system details.
 
-## Vị trí của chuyển đổi kết quả và xử lý lỗi trong vòng gọi công cụ
+## Where Result Conversion and Error Handling Fit in the Tool Calling Loop
 
-`ToolCallback` mang cả định nghĩa mà mô hình nhìn thấy lẫn logic thực thi. Khi mô hình yêu cầu gọi công cụ, Spring AI tìm callback tương ứng, truyền JSON arguments cho callback và nhận về một chuỗi. Nếu phương thức hoàn tất bình thường, chuỗi đó là kết quả của tool. Nếu phương thức ném lỗi, framework chuyển lỗi sang `ToolExecutionException` để `ToolExecutionExceptionProcessor` quyết định bước tiếp theo.
+`ToolCallback` carries both the definition the model sees and the execution logic. When the model requests a tool call, Spring AI locates the matching callback, passes JSON arguments to it, and receives a string back. If the method completes normally, that string is the tool result. If the method throws an error, the framework wraps it in a `ToolExecutionException` so `ToolExecutionExceptionProcessor` can decide the next step.
 
 ```mermaid
 flowchart TD
-    A[Mô hình yêu cầu gọi tool] --> B[ToolCallingManager tìm ToolCallback]
-    B --> C[Thực thi phương thức Java]
-    C --> D{Phương thức hoàn tất?}
-    D -->|Có| E[ToolCallResultConverter chuyển Object thành String]
-    E --> F[Tool result được thêm vào lịch sử]
-    F --> G[Mô hình tiếp tục hoặc trả lời]
-    D -->|Không| H[Đóng gói thành ToolExecutionException]
+    A[Model requests tool call] --> B[ToolCallingManager finds ToolCallback]
+    B --> C[Execute Java method]
+    C --> D{Method completes?}
+    D -->|Yes| E[ToolCallResultConverter converts Object to String]
+    E --> F[Tool result added to history]
+    F --> G[Model continues or replies]
+    D -->|No| H[Wrap in ToolExecutionException]
     H --> I[ToolExecutionExceptionProcessor]
-    I --> J{Gửi lỗi về model hay ném lên caller?}
-    J -->|Thông báo an toàn| F
-    J -->|Rethrow| K[Tầng ứng dụng xử lý lỗi]
+    I --> J{Send error to model or throw to caller?}
+    J -->|Safe message| F
+    J -->|Rethrow| K[Application layer handles error]
 ```
 
-Điểm cần nhớ là converter không phải nơi bắt exception nghiệp vụ. Converter chỉ nhận giá trị trả về sau khi phương thức chạy thành công. Ngược lại, exception processor không nên dùng để định dạng DTO thành công. Tách hai trách nhiệm giúp test đơn giản và chính sách lỗi rõ ràng hơn.
+Remember that the converter is not the place to catch business exceptions. The converter only receives the return value after the method runs successfully. Conversely, the exception processor should not be used to format success DTOs. Separating these two responsibilities keeps tests simple and error policies clear.
 
-## `ToolCallResultConverter` làm gì?
+## What Does `ToolCallResultConverter` Do?
 
-`ToolCallResultConverter` là functional interface với phương thức:
+`ToolCallResultConverter` is a functional interface with the method:
 
 ```java
 @FunctionalInterface
@@ -36,22 +36,22 @@ public interface ToolCallResultConverter {
 }
 ```
 
-Spring AI gọi converter sau khi phương thức tool trả về. Kết quả cuối phải là `String`, vì tool result được đưa vào lịch sử hội thoại và gửi lại mô hình. Trong Spring AI 2.1.0, `DefaultToolCallResultConverter` sử dụng Jackson để serialize giá trị trả về thành JSON.
+Spring AI invokes the converter after the tool method returns. The final output must be a `String`, because the tool result is added to the conversation history and sent back to the model. In Spring AI 2.1.0, `DefaultToolCallResultConverter` uses Jackson to serialize the return value to JSON.
 
-Hành vi mặc định có một số trường hợp đáng chú ý:
+The default behavior has several notable cases:
 
-- DTO, record, map và collection có thể được serialize thành JSON theo cấu hình Jackson.
-- Phương thức `void` trả chuỗi `Done`.
-- `RenderedImage` được chuyển thành JSON có nội dung PNG mã hóa Base64.
-- Kiểu trả về phải là dữ liệu có thể serialize; converter không tự biến `Optional`, `Future`, `CompletableFuture`, `Mono` hoặc `Flux` thành giá trị đã hoàn tất.
+- DTOs, records, maps, and collections can be serialized to JSON according to Jackson configuration.
+- `void` methods return the string `Done`.
+- `RenderedImage` is converted to JSON containing Base64-encoded PNG content.
+- The return type must be serializable data; the converter does not automatically resolve `Optional`, `Future`, `CompletableFuture`, `Mono`, or `Flux` into completed values.
 
-Với đa số công cụ nghiệp vụ, nên bắt đầu bằng converter mặc định và thiết kế DTO trả về gọn, ổn định. Chỉ viết converter riêng khi cần định dạng tương thích với một hợp đồng cụ thể, che bớt trường không cần thiết hoặc điều chỉnh cách biểu diễn dữ liệu trước khi gửi cho mô hình.
+For most business tools, start with the default converter and design compact, stable return DTOs. Only write a custom converter when you need formatting compatible with a specific contract, need to mask unnecessary fields, or need to adjust how data is represented before sending it to the model.
 
-## Chọn hình dạng kết quả phù hợp với mô hình
+## Choosing a Result Shape Suitable for the Model
 
-Kết quả tool là dữ liệu đầu vào cho bước suy luận tiếp theo. Vì vậy, cấu trúc nên rõ nghĩa và đủ thông tin để mô hình trả lời chính xác.
+The tool result serves as input for the next reasoning step. Therefore, its structure should be clear and informative enough for the model to answer accurately.
 
-Ví dụ DTO cho kết quả tra cứu sản phẩm:
+Example DTO for a product lookup result:
 
 ```java
 public record ProductSummary(
@@ -69,62 +69,62 @@ public record ProductLookupResult(
 }
 ```
 
-Một kết quả thành công có thể được serialize thành:
+A successful result can serialize to:
 
 ```json
 {
   "status": "FOUND",
   "product": {
     "productId": "SKU-2048",
-    "displayName": "Bàn phím cơ",
+    "displayName": "Mechanical keyboard",
     "availableQuantity": 12,
     "currency": "VND",
     "unitPrice": 1250000
   },
-  "message": "Đã tìm thấy sản phẩm."
+  "message": "Product found."
 }
 ```
 
-Mô hình có thể nhận biết `FOUND`, đọc số lượng, đơn vị tiền tệ và giá. Khi không tìm thấy sản phẩm, tool có thể trả kết quả nghiệp vụ bình thường với `status = NOT_FOUND`, `product = null` và thông báo đã chuẩn hóa. Đây là trường hợp không có dữ liệu phù hợp, không nhất thiết phải ném exception.
+The model can recognize `FOUND`, read the quantity, currency, and price. When a product is not found, the tool can return a normal business result with `status = NOT_FOUND`, `product = null`, and a standardized message. That is a case of no matching data, which does not necessarily require throwing an exception.
 
-Khi thiết kế DTO, hãy lưu ý:
+When designing DTOs, keep in mind:
 
-- Chỉ trả những trường cần thiết cho câu hỏi. Không trả JPA entity, quan hệ lazy, thông tin xác thực, dữ liệu nội bộ hoặc trường cá nhân không liên quan.
-- Giữ tên trường và kiểu dữ liệu ổn định. Đừng trả số tiền dưới dạng chuỗi không có mã tiền tệ hoặc thời gian không có múi giờ khi ngữ cảnh cần phân biệt chúng.
-- Phân biệt rõ `FOUND`, `NOT_FOUND`, `ACCEPTED`, `REJECTED` hoặc trạng thái nghiệp vụ tương ứng. Không để mô hình suy đoán ý nghĩa của `null` hay một chuỗi rỗng.
-- Giới hạn số bản ghi, độ dài văn bản và kích thước payload. Nếu dữ liệu lớn, trả bản tóm tắt hoặc mã tham chiếu để truy vấn tiếp.
-- Không dùng kết quả tool để chuyển bí mật hoặc token nội bộ cho mô hình. Dữ liệu không cần thiết không nên đi vào ngữ cảnh hội thoại.
+- Return only the fields needed for the question. Do not return JPA entities, lazy relationships, credentials, internal metadata, or unrelated personal fields.
+- Keep field names and data types stable. Do not return monetary amounts as strings without a currency code or timestamps without a time zone when context requires distinguishing them.
+- Clearly distinguish `FOUND`, `NOT_FOUND`, `ACCEPTED`, `REJECTED`, or equivalent business states. Never force the model to guess the meaning of `null` or an empty string.
+- Bound record counts, text lengths, and payload sizes. If data is large, return a summary or reference ID for follow-up queries.
+- Never use tool results to pass secrets or internal tokens to the model. Unnecessary data should not enter conversation context.
 
-## Khi nào nên viết converter riêng?
+## When Should You Write a Custom Converter?
 
-Một converter riêng có ích trong các tình huống như:
+A custom converter is useful in scenarios such as:
 
-1. **Chuẩn hóa định dạng:** mọi tool trả cùng một cấu trúc JSON, chẳng hạn `status`, `data` và `message`.
-2. **Giới hạn dữ liệu:** chỉ serialize một tập trường được cho phép thay vì toàn bộ object.
-3. **Tương thích hệ thống cũ:** một model/provider hoặc dịch vụ trung gian yêu cầu chuỗi theo định dạng đã quy ước.
-4. **Xử lý kiểu đặc biệt:** chuyển kiểu miền hoặc đối tượng đặc thù thành dạng JSON đơn giản mà mô hình có thể đọc.
-5. **Kiểm soát null và kiểu trả về:** áp dụng biểu diễn nhất quán cho kết quả rỗng hoặc phương thức `void`.
+1. **Standardizing format:** every tool returns the same JSON envelope, such as `status`, `data`, and `message`.
+2. **Limiting data:** serialize only an allowed subset of fields instead of the entire object.
+3. **Legacy system compatibility:** a model/provider or intermediary service requires strings in a pre-agreed format.
+4. **Handling special types:** convert domain types or specialized objects into a simple JSON form the model can read.
+5. **Controlling null and return types:** apply a consistent representation for empty results or `void` methods.
 
-Không nên dùng converter để sửa một DTO miền thiết kế sai, che lỗi truy vấn, gọi thêm API nghiệp vụ hoặc áp dụng quyền truy cập. Các việc đó thuộc service và tầng nghiệp vụ. Converter chỉ nên là bước chuyển đổi thuần, có kết quả xác định và dễ kiểm thử.
+Do not use a converter to patch a poorly designed domain DTO, hide query failures, make additional business API calls, or enforce access control. Those belong in the service and business layers. A converter should remain a pure transformation step with deterministic output that is easy to test.
 
-## Cấu hình converter trên `@Tool`
+## Configuring a Converter on `@Tool`
 
-Với công cụ khai báo bằng annotation, `@Tool` có thuộc tính `resultConverter` để chọn lớp triển khai `ToolCallResultConverter`:
+For tools declared with annotations, `@Tool` provides the `resultConverter` attribute to pick a `ToolCallResultConverter` implementation class:
 
 ```java
 @Tool(
-        description = "Tra cứu sản phẩm theo mã SKU",
+        description = "Look up a product by SKU code",
         resultConverter = ProductResultConverter.class)
 public ProductLookupResult lookupProduct(String sku) {
     return productService.lookup(sku);
 }
 ```
 
-`ProductResultConverter` chịu trách nhiệm chuyển object trả về thành chuỗi. Đây là cách cấu hình gọn khi converter là một thành phần độc lập và có thể khởi tạo theo yêu cầu của ứng dụng. Nếu converter cần dùng `ObjectMapper` đã được Spring cấu hình, serializer tùy chỉnh hoặc dependency khác, cách tạo callback bằng builder giúp truyền instance converter tường minh.
+`ProductResultConverter` is responsible for turning the returned object into a string. This is a concise configuration when the converter is standalone and can be instantiated on demand by the application. If the converter needs a Spring-configured `ObjectMapper`, custom serializers, or other dependencies, creating the callback via the builder lets you pass a converter instance explicitly.
 
-## Cấu hình converter trên `MethodToolCallback`
+## Configuring a Converter on `MethodToolCallback`
 
-Với callback được tạo bằng code, dùng `.toolCallResultConverter(...)` trên builder. Ví dụ dưới đây sử dụng `ObjectMapper` do Spring quản lý để giữ cấu hình Jackson thống nhất với ứng dụng:
+For callbacks created programmatically, use `.toolCallResultConverter(...)` on the builder. The example below uses a Spring-managed `ObjectMapper` to keep Jackson configuration consistent with the rest of the application:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -152,7 +152,7 @@ public class ProductToolConfiguration {
 
         return MethodToolCallback.builder()
                 .toolDefinition(ToolDefinitions.builder(method)
-                        .description("Tra cứu sản phẩm theo mã SKU và trả kết quả có cấu trúc.")
+                        .description("Look up a product by SKU code and return a structured result.")
                         .build())
                 .toolMethod(method)
                 .toolObject(productTools)
@@ -165,7 +165,7 @@ public class ProductToolConfiguration {
                     }
                     catch (JsonProcessingException ex) {
                         throw new IllegalStateException(
-                                "Không thể chuyển đổi kết quả của công cụ.", ex);
+                                "Unable to convert tool result.", ex);
                     }
                 })
                 .build();
@@ -173,65 +173,65 @@ public class ProductToolConfiguration {
 }
 ```
 
-`ProductTools` là bean chứa phương thức `lookupProduct`. Ví dụ minh họa cách truyền converter có dependency vào callback. Nếu callback cần xử lý `RenderedImage` hoặc một kiểu đặc biệt khác, converter tùy chỉnh phải tự hỗ trợ trường hợp đó; nếu không cần thay đổi định dạng, hãy giữ converter mặc định để tận dụng các xử lý có sẵn.
+`ProductTools` is the bean containing `lookupProduct`. The example shows passing a converter with dependencies into the callback. If the callback must handle `RenderedImage` or another special type, the custom converter must support that case itself; if formatting changes are not needed, keep the default converter to take advantage of built-in handling.
 
-Tham số `returnType` cho biết kiểu khai báo của phương thức tool. Converter ở trên serialize object theo kiểu runtime; nếu cần giữ thông tin generic của kiểu trả về, hãy dùng `returnType` cùng `TypeFactory` của Jackson để tạo `JavaType` phù hợp. Điều này hữu ích với các kết quả generic hoặc collection có kiểu phần tử cần được xác định rõ.
+The `returnType` parameter indicates the declared return type of the tool method. The converter above serializes the object by its runtime type; if you need to preserve generic return type metadata, use `returnType` with Jackson's `TypeFactory` to construct an appropriate `JavaType`. This helps with generic results or collections whose element types must be resolved explicitly.
 
-Với `FunctionToolCallback`, builder cũng có điểm cấu hình `toolCallResultConverter(...)`. Như vậy, cách chuyển đổi kết quả có thể được chọn nhất quán dù tool được định nghĩa bằng method hay function.
+With `FunctionToolCallback`, the builder also provides `toolCallResultConverter(...)`. Thus, result conversion can be configured consistently whether a tool is defined via a method or a function.
 
-## `returnDirect` không phải converter
+## `returnDirect` Is Not a Converter
 
-Mặc định, kết quả tool được gửi lại mô hình để mô hình đọc và tạo câu trả lời cuối. Với `returnDirect = true`, kết quả tool bỏ qua lần gọi mô hình tiếp theo và được trả trực tiếp cho caller.
+By default, tool results are sent back to the model so the model can read them and craft a final reply. With `returnDirect = true`, the tool result skips the next model call and is returned directly to the caller.
 
 ```java
 @Tool(
-        description = "Lấy nội dung cuối cùng đã được hệ thống phê duyệt để trả cho người dùng",
+        description = "Retrieve the final system-approved content to return to the user",
         returnDirect = true)
 public ApprovedAnswer getApprovedAnswer(String requestId) {
     return answerService.getApprovedAnswer(requestId);
 }
 ```
 
-Chọn `returnDirect` khi kết quả tool đã là đầu ra cuối cùng, không cần mô hình diễn giải thêm. Ví dụ: lấy một đoạn văn bản đã được phê duyệt hoặc trả kết quả truy xuất mà ứng dụng muốn giữ nguyên. Nếu mô hình cần kết hợp kết quả với lịch sử hội thoại, giải thích, so sánh hoặc gọi thêm công cụ, hãy để `returnDirect = false`.
+Choose `returnDirect` when the tool result is already the final output and needs no further model interpretation. Examples include fetching an approved text passage or returning a query result the application wants preserved verbatim. If the model needs to combine the result with conversation history, explain, compare, or call additional tools, keep `returnDirect = false`.
 
-Hai thuộc tính này giải quyết hai vấn đề khác nhau:
+These two settings solve two distinct problems:
 
-| Cơ chế | Câu hỏi mà nó trả lời |
+| Mechanism | Question It Answers |
 |---|---|
-| `ToolCallResultConverter` | Giá trị Java được biểu diễn thành chuỗi nào trong tool result? |
-| `returnDirect` | Sau khi tool chạy, có gửi kết quả về mô hình để tiếp tục hay trả thẳng cho caller? |
+| `ToolCallResultConverter` | Into which string is the Java value serialized in the tool result? |
+| `returnDirect` | After the tool runs, should the result go back to the model to continue or straight to the caller? |
 
-Nếu một phản hồi yêu cầu nhiều tool call trong cùng vòng, `returnDirect` chỉ được áp dụng khi tất cả tool được gọi đều có `returnDirect = true`. Nếu có ít nhất một tool không bật cờ này, kết quả được gửi về mô hình để tiếp tục vòng hội thoại.
+If a response requests multiple tool calls in the same turn, `returnDirect` is only applied when all invoked tools have `returnDirect = true`. If at least one tool does not set this flag, results are sent back to the model to continue the conversation loop.
 
-## Phân biệt kết quả nghiệp vụ và exception
+## Distinguishing Business Outcomes from Exceptions
 
-Không phải mọi tình huống không như mong đợi đều cần ném exception. Hãy phân biệt kết quả hợp lệ của nghiệp vụ với lỗi khiến thao tác không thể hoàn thành:
+Not every unexpected situation warrants throwing an exception. Distinguish valid business outcomes from errors that prevent an operation from completing:
 
-| Tình huống | Biểu diễn phù hợp | Lý do |
+| Situation | Appropriate Representation | Reason |
 |---|---|---|
-| Không tìm thấy sản phẩm theo mã | DTO có `status = NOT_FOUND` | Đây là kết quả tra cứu hợp lệ; mô hình có thể thông báo không tìm thấy |
-| Đơn hàng đã giao nên không thể hủy | Kết quả nghiệp vụ `REJECTED` với mã lý do rõ ràng | Quy tắc nghiệp vụ đã được kiểm tra và có kết luận xác định |
-| Đầu vào sai định dạng | Validation exception hoặc kết quả lỗi đã chuẩn hóa | Cần cho biết tham số nào cần sửa mà không lộ chi tiết nội bộ |
-| Người dùng không có quyền | Access denied được chuyển lên tầng ứng dụng | Không để mô hình tự quyết định quyền hoặc thử một thao tác thay thế vượt quyền |
-| Dịch vụ phụ thuộc tạm thời không hoạt động | Exception hoặc lỗi hạ tầng được xử lý theo retry/circuit breaker | Không được tuyên bố nghiệp vụ thành công khi chưa có xác nhận |
-| Lỗi lập trình, lỗi cấu hình hoặc trạng thái không xác định | Ném exception lên caller và ghi nhận sự cố | Mô hình không thể sửa lỗi nội bộ bằng cách đoán một câu trả lời |
+| Product not found by code | DTO with `status = NOT_FOUND` | This is a valid lookup result; the model can report not found |
+| Order already shipped and cannot be canceled | Business result `REJECTED` with clear reason code | Business rule was checked and reached a deterministic conclusion |
+| Malformed input | Validation exception or standardized error result | Needs to indicate which parameter to fix without leaking internal details |
+| User lacks permission | Access denied propagated to the application layer | Never let the model decide permissions or try an unauthorized workaround |
+| Downstream service temporarily unavailable | Exception or infrastructure error handled via retry/circuit breaker | Must not declare business success without confirmation |
+| Programming error, misconfiguration, or unknown state | Throw exception to caller and log incident | The model cannot fix internal bugs by guessing an answer |
 
-Nếu một thao tác bị từ chối theo quy tắc nghiệp vụ, DTO `REJECTED` thường hữu ích hơn exception kỹ thuật. Nếu thao tác thất bại vì hệ thống không thể xác định kết quả, hãy báo lỗi và bảo đảm caller biết trạng thái chưa hoàn tất. Không chuyển một lỗi kỹ thuật thành `SUCCESS` chỉ để mô hình có nội dung trả lời.
+If an operation is rejected by business rules, a `REJECTED` DTO is often more helpful than a technical exception. If an operation fails because the system cannot determine the outcome, report an error and ensure the caller knows the status is incomplete. Never turn a technical error into `SUCCESS` just so the model has something to reply with.
 
-## `ToolExecutionExceptionProcessor` xử lý lỗi thế nào?
+## How Does `ToolExecutionExceptionProcessor` Handle Errors?
 
-Khi phương thức tool ném exception, Spring AI đóng gói lỗi thành `ToolExecutionException` rồi chuyển cho `ToolExecutionExceptionProcessor`. Processor có hai lựa chọn:
+When a tool method throws an exception, Spring AI wraps the error in a `ToolExecutionException` and passes it to `ToolExecutionExceptionProcessor`. The processor has two choices:
 
-- Trả về một chuỗi thông báo lỗi để Spring AI thêm vào lịch sử như kết quả tool. Mô hình có thể đọc thông báo, giải thích hoặc chọn bước tiếp theo nếu chính sách cho phép.
-- Ném exception lên caller để tầng ứng dụng xử lý, ví dụ trả HTTP error, ghi nhận sự cố hoặc chuyển qua một cơ chế xử lý lỗi tập trung.
+- Return an error message string so Spring AI adds it to history as a tool result. The model can read the message, explain it, or choose a next step if policy permits.
+- Throw the exception up to the caller so the application layer handles it, such as returning an HTTP error, logging an incident, or routing through centralized error handling.
 
-Spring AI 2.1.0 cấu hình `DefaultToolExecutionExceptionProcessor` mặc định như sau:
+Spring AI 2.1.0 configures `DefaultToolExecutionExceptionProcessor` by default as follows:
 
-- Thông điệp của `RuntimeException` được gửi lại mô hình.
-- Checked exception và `Error` được ném lại caller.
-- Thuộc tính `spring.ai.tools.throw-exception-on-error` có mặc định `false`. Đặt `true` để ném tất cả lỗi tool lên caller thay vì gửi lỗi về mô hình.
+- Messages from `RuntimeException` are sent back to the model.
+- Checked exceptions and `Error` are rethrown to the caller.
+- The `spring.ai.tools.throw-exception-on-error` property defaults to `false`. Set `true` to throw all tool errors to the caller instead of sending errors back to the model.
 
-Ví dụ cấu hình fail-fast:
+Example fail-fast configuration:
 
 ```yaml
 spring:
@@ -240,7 +240,7 @@ spring:
       throw-exception-on-error: true
 ```
 
-Hoặc khai báo processor mặc định với chế độ luôn ném:
+Or declare the default processor in always-throw mode:
 
 ```java
 @Bean
@@ -249,11 +249,11 @@ ToolExecutionExceptionProcessor toolExecutionExceptionProcessor() {
 }
 ```
 
-Khi dùng cấu hình mặc định, cần nhớ rằng message của một `RuntimeException` có thể được đưa vào ngữ cảnh mô hình. Vì vậy, exception nghiệp vụ không nên chứa SQL, stack trace, tên bảng, token, API key, thông tin xác thực, đường dẫn nội bộ hoặc dữ liệu của người dùng khác.
+When using the default configuration, remember that a `RuntimeException`'s message may enter model context. Therefore, business exceptions must never include SQL, stack traces, table names, tokens, API keys, credentials, internal paths, or other users' data.
 
-## Viết processor tùy chỉnh theo phân loại lỗi
+## Writing a Custom Processor Based on Error Classification
 
-Một chính sách thực tế có thể cho phép mô hình nhận một số lỗi nghiệp vụ đã được làm sạch, nhưng chuyển lỗi phân quyền và lỗi hệ thống về caller. Ví dụ:
+A practical policy may allow the model to receive certain sanitized business errors, while propagating authorization and system errors to the caller. Example:
 
 ```java
 import org.springframework.ai.tool.execution.ToolExecutionException;
@@ -276,7 +276,7 @@ public class ToolErrorConfiguration {
             if (cause instanceof ProductNotFoundException) {
                 return """
                         {"error":{"code":"PRODUCT_NOT_FOUND",
-                         "message":"Không tìm thấy sản phẩm theo mã đã cung cấp."}}
+                         "message":"Product not found for the provided code."}}
                         """;
             }
 
@@ -285,22 +285,22 @@ public class ToolErrorConfiguration {
                 throw exception;
             }
 
-            // Lỗi chưa được phân loại phải được xử lý ở tầng ứng dụng.
+            // Unclassified errors must be handled at the application layer.
             throw exception;
         };
     }
 }
 ```
 
-`ProductNotFoundException` là exception miền của ví dụ. Processor chỉ gửi một mã lỗi và thông báo đã chuẩn hóa về mô hình. Các lỗi phân quyền và lỗi chưa biết được ném lên caller. Spring AI có lưu ý riêng rằng processor mặc định tự động cấu hình sẽ ném lại `ClientAuthorizationException` để các luồng OAuth2 có thể xử lý; nếu thay processor mặc định, cần giữ hành vi này khi ứng dụng dùng OAuth2.
+`ProductNotFoundException` is the example's domain exception. The processor only sends a standardized error code and message back to the model. Authorization errors and unknown errors are thrown to the caller. Spring AI specifically notes that the auto-configured default processor rethrows `ClientAuthorizationException` so OAuth2 flows can handle it; if replacing the default processor, preserve this behavior when the application uses OAuth2.
 
-Không nên viết processor kiểu `catch (Exception) { return exception.getMessage(); }`. Cách đó có thể gửi lỗi database, lỗi mạng, thông tin xác thực hoặc thông báo nội bộ cho mô hình, đồng thời biến lỗi không thể phục hồi thành một vòng hội thoại tiếp tục. Hãy phân loại rõ lỗi nào an toàn để mô hình đọc và lỗi nào cần dừng ở tầng ứng dụng.
+Avoid writing a processor like `catch (Exception) { return exception.getMessage(); }`. That pattern can leak database errors, network errors, credentials, or internal messages to the model, while turning unrecoverable failures into a continuing conversation loop. Explicitly classify which errors are safe for the model to read and which must halt at the application layer.
 
-## Tự triển khai `ToolCallback` phải bọc lỗi đúng cách
+## Custom `ToolCallback` Implementations Must Wrap Errors Properly
 
-Nếu tự triển khai `ToolCallback`, `ToolCallingManager` mong đợi lỗi thực thi được ném dưới dạng `ToolExecutionException`. Điều này giúp lỗi đi qua cùng cơ chế `ToolExecutionExceptionProcessor` như các callback do Spring AI cung cấp.
+If implementing `ToolCallback` yourself, `ToolCallingManager` expects execution errors to be thrown as `ToolExecutionException`. This ensures errors pass through the same `ToolExecutionExceptionProcessor` mechanism as Spring AI-provided callbacks.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 public final class RemoteCatalogTool implements ToolCallback {
@@ -316,30 +316,30 @@ public final class RemoteCatalogTool implements ToolCallback {
         }
     }
 
-    // getToolDefinition() và objectMapper được cung cấp theo cấu hình của callback.
+    // getToolDefinition() and objectMapper are supplied by the callback configuration.
 }
 ```
 
-Đoạn mã là khung minh họa; một implementation hoàn chỉnh cần cung cấp `ToolDefinition`, converter/serializer và cách truyền `ToolContext` nếu công cụ cần context. Không ném một exception tùy ý ra khỏi callback rồi kỳ vọng framework luôn phân loại giống callback mặc định.
+This snippet is an illustrative skeleton; a complete implementation needs to provide `ToolDefinition`, converter/serializer, and `ToolContext` propagation if the tool requires context. Do not throw arbitrary exceptions out of a callback expecting the framework to classify them the same way as built-in callbacks.
 
-## Xử lý lỗi mà không tạo vòng lặp nguy hiểm
+## Handling Errors Without Creating Dangerous Loops
 
-Khi processor gửi lỗi về mô hình, mô hình có thể thử gọi công cụ khác hoặc gọi lại công cụ vừa thất bại. Điều đó hữu ích khi lỗi có thể sửa bằng tham số mới, nhưng nguy hiểm với thao tác ghi dữ liệu hoặc lỗi hạ tầng.
+When the processor sends an error back to the model, the model may try calling another tool or retrying the failed tool. That helps when the error can be fixed with new parameters, but is dangerous for write operations or infrastructure failures.
 
-Hãy áp dụng các nguyên tắc sau:
+Apply the following principles:
 
-1. **Chỉ trả lỗi có thể hành động.** Ví dụ: mã sản phẩm không tồn tại hoặc thiếu một trường bắt buộc. Thông báo cần ngắn gọn, ổn định và không chứa dữ liệu nội bộ.
-2. **Không gửi lỗi phân quyền như một gợi ý để thử tiếp.** Dừng thao tác bị từ chối và để tầng ứng dụng xử lý quyền.
-3. **Không để mô hình tự retry vô hạn.** Giới hạn số lần gọi tool; với lỗi mạng tạm thời, retry có backoff ở tầng service hoặc client có kiểm soát.
-4. **Bảo vệ thao tác ghi bằng idempotency.** Timeout không chứng minh rằng giao dịch chưa được thực hiện. Trước khi retry, cần có mã chống trùng hoặc kiểm tra trạng thái nghiệp vụ.
-5. **Giữ rõ trạng thái chưa xác định.** Nếu không biết giao dịch đã hoàn tất hay chưa, trả trạng thái `UNKNOWN`/`PENDING` theo hợp đồng nghiệp vụ và yêu cầu tra cứu trước khi gửi lại thao tác.
-6. **Tách lỗi kỹ thuật khỏi kết quả nghiệp vụ.** Không biến lỗi database, lỗi parse hoặc lỗi lập trình thành một DTO thành công.
+1. **Return only actionable errors.** Examples: a product code does not exist or a required field is missing. Messages must be concise, stable, and free of internal data.
+2. **Never send authorization errors as a hint to keep trying.** Halt the denied action and let the application layer handle permissions.
+3. **Never let the model retry indefinitely.** Bound tool call counts; for transient network errors, retry with controlled backoff at the service or client layer.
+4. **Protect write operations with idempotency.** A timeout does not prove a transaction did not happen. Before retrying, require an idempotency key or check business state.
+5. **Keep uncertain state explicit.** If it is unknown whether a transaction completed, return `UNKNOWN`/`PENDING` per the business contract and require a lookup before resubmitting the operation.
+6. **Separate technical errors from business outcomes.** Never turn database, parsing, or programming errors into a success DTO.
 
-## Quan sát và ghi log
+## Observability and Logging
 
-Spring AI phát Micrometer observation cho tool call với tên `spring.ai.tool`. Observation có thể ghi nhận tên công cụ, metadata định nghĩa, thời gian thực thi và tracing context khi có tracer. Nội dung đối số và kết quả có thể được đưa vào span attribute khi bật cấu hình tương ứng, nhưng mặc định bị tắt vì lý do nhạy cảm.
+Spring AI emits Micrometer observations for tool calls under the name `spring.ai.tool`. Observations can record the tool name, definition metadata, execution duration, and tracing context when a tracer is present. Argument and result contents can be included in span attributes when the corresponding configuration is enabled, but are disabled by default for sensitivity reasons.
 
-Trong môi trường phát triển, có thể bật log:
+In development environments, you can enable debug logging:
 
 ```yaml
 logging:
@@ -347,43 +347,43 @@ logging:
     org.springframework.ai: DEBUG
 ```
 
-Khi vận hành, nên ghi nhận:
+In production, consider recording:
 
-- Tên tool và mã tương quan request.
-- Thời gian thực thi, kết quả thành công/thất bại và loại lỗi đã phân loại.
-- Việc converter hoàn tất hay lỗi serialize.
-- Processor đã gửi thông báo lỗi về model hay ném lỗi lên caller.
-- Số lần retry, trạng thái idempotency và kết quả cuối của nghiệp vụ.
+- Tool name and request correlation ID.
+- Execution duration, success/failure outcome, and classified error category.
+- Whether the converter completed or hit a serialization error.
+- Whether the processor returned an error message to the model or threw to the caller.
+- Retry count, idempotency status, and final business outcome.
 
-Không ghi toàn bộ prompt, API key, token, dữ liệu cá nhân hoặc kết quả tool nhạy cảm nếu không có nhu cầu rõ ràng và chính sách lưu trữ phù hợp. Khi cần điều tra, ưu tiên correlation ID, mã lỗi và dấu vết đã làm sạch.
+Do not log full prompts, API keys, tokens, personal data, or sensitive tool results without a clear need and proper retention policy. For investigations, prefer correlation IDs, error codes, and sanitized traces.
 
-## Kiểm thử converter và exception processor
+## Testing Converters and Exception Processors
 
-Nên kiểm thử hai cơ chế riêng biệt trước khi kiểm thử cả vòng tool calling.
+Test both mechanisms separately before testing the full tool calling loop.
 
-| Nhóm kiểm thử | Ca cần xác minh |
+| Test Group | Case to Verify |
 |---|---|
-| Converter với DTO | JSON có đủ trường cần thiết, đúng kiểu dữ liệu và không có trường nội bộ |
-| Converter với null | Kết quả null có biểu diễn thống nhất theo hợp đồng |
-| Converter với `void` | Kết quả phù hợp với quy ước `Done` nếu dùng converter mặc định hoặc converter tùy chỉnh có xử lý riêng |
-| Converter với kiểu đặc biệt | `RenderedImage` hoặc kiểu đặc thù vẫn được xử lý nếu ứng dụng hỗ trợ |
-| Serialization failure | Converter không trả JSON sai định dạng hoặc giả lập thành công; lỗi được chuyển lên tầng xử lý |
-| Domain exception | Processor chỉ gửi mã lỗi/thông báo an toàn đã được cho phép |
-| Access denied | Processor ném lỗi lên caller và không tiết lộ tài nguyên |
-| Unexpected exception | Lỗi hệ thống được ném lên caller, không gửi stack trace về mô hình |
-| `returnDirect` | Kết quả cuối được trả đúng tầng caller và không có model round-trip không cần thiết |
-| Nhiều tool call | `returnDirect` chỉ có hiệu lực khi mọi tool trong vòng đều bật cờ |
+| Converter with DTO | JSON has all required fields, right data types, and no internal fields |
+| Converter with null | Null results have a consistent representation per contract |
+| Converter with `void` | Result matches the `Done` convention if using the default converter or custom converter handles it |
+| Converter with special types | `RenderedImage` or specialized types still work if supported by the application |
+| Serialization failure | Converter does not return malformed JSON or fake success; error propagates to handling layer |
+| Domain exception | Processor only sends allowed safe error codes/messages |
+| Access denied | Processor throws error to caller without revealing resources |
+| Unexpected exception | System errors are thrown to caller without sending stack traces to the model |
+| `returnDirect` | Final result reaches the caller layer without an unnecessary model round-trip |
+| Multiple tool calls | `returnDirect` only takes effect when every tool in the turn enables the flag |
 
-Ví dụ kiểm thử converter tùy chỉnh:
+Example test for a custom converter:
 
 ```java
 @Test
 void convertsProductResultToJson() throws Exception {
     ProductLookupResult result = new ProductLookupResult(
             "FOUND",
-            new ProductSummary("SKU-2048", "Bàn phím cơ", 12,
+            new ProductSummary("SKU-2048", "Mechanical keyboard", 12,
                     "VND", new BigDecimal("1250000")),
-            "Đã tìm thấy sản phẩm.");
+            "Product found.");
 
     String json = converter.convert(result, ProductLookupResult.class);
 
@@ -393,27 +393,27 @@ void convertsProductResultToJson() throws Exception {
 }
 ```
 
-Ví dụ kiểm thử cho thấy test nên xác minh cấu trúc JSON và giá trị có ý nghĩa, thay vì chỉ kiểm tra chuỗi không rỗng. Với exception processor, hãy tạo `ToolExecutionException` có cause tương ứng và kiểm tra thông báo trả về hoặc exception được ném lại. Đồng thời cần có integration test với `ChatClient` để xác minh tool result thực sự được đưa vào vòng lặp và mô hình xử lý lỗi theo chính sách mong muốn.
+This test example shows that tests should verify JSON structure and meaningful values rather than merely checking for a non-empty string. For exception processors, construct a `ToolExecutionException` with the appropriate cause and assert on the returned message or rethrown exception. Also include integration tests with `ChatClient` to verify that tool results actually enter the loop and the model handles errors according to policy.
 
-## Quy trình chọn converter và chính sách lỗi
+## Workflow for Choosing Converters and Error Policies
 
-Có thể ra quyết định theo trình tự sau:
+You can make decisions in the following sequence:
 
-1. **Xác định kết quả tool là dữ liệu hay văn bản.** Nếu dữ liệu có cấu trúc, ưu tiên DTO/record và converter Jackson mặc định.
-2. **Kiểm tra payload.** Nếu kết quả quá lớn hoặc có trường không cần thiết, thu hẹp DTO trước; chỉ viết converter riêng khi còn yêu cầu định dạng thực sự.
-3. **Chọn đường trả kết quả.** Nếu mô hình cần đọc và diễn giải, giữ `returnDirect = false`; nếu kết quả đã là câu trả lời cuối, cân nhắc `returnDirect = true`.
-4. **Phân loại lỗi.** Xác định lỗi nghiệp vụ nào có thể gửi về mô hình, lỗi phân quyền và lỗi hệ thống nào phải ném lên caller.
-5. **Chọn processor.** Giữ mặc định khi thông điệp runtime exception đã an toàn; dùng `spring.ai.tools.throw-exception-on-error=true` hoặc processor tùy chỉnh khi cần fail-fast hay chính sách phân loại cụ thể.
-6. **Kiểm thử và quan sát.** Kiểm tra JSON, lỗi serialize, quyền, retry, idempotency, `returnDirect` và trace tool call.
+1. **Determine whether the tool result is data or text.** If data is structured, prefer DTOs/records and the default Jackson converter.
+2. **Inspect payload size.** If the result is too large or has unneeded fields, slim down the DTO first; only write a custom converter when real formatting requirements remain.
+3. **Choose the result path.** If the model needs to read and interpret it, keep `returnDirect = false`; if the result is already the final answer, consider `returnDirect = true`.
+4. **Classify errors.** Identify which business errors may go to the model, and which authorization and system errors must be thrown to the caller.
+5. **Select the processor.** Keep the default when runtime exception messages are already safe; use `spring.ai.tools.throw-exception-on-error=true` or a custom processor when fail-fast or specific classification policies are needed.
+6. **Test and observe.** Verify JSON, serialization failures, permissions, retries, idempotency, `returnDirect`, and tool call traces.
 
-## Kết luận
+## Conclusion
 
-`ToolCallResultConverter` quyết định giá trị Java được chuyển thành chuỗi nào để gửi lại mô hình; `ToolExecutionExceptionProcessor` quyết định lỗi tool được gửi thành thông báo hay ném lên caller. Spring AI 2.1.0 mặc định dùng Jackson cho kết quả và gửi thông điệp của `RuntimeException` về mô hình, trong khi checked exception và `Error` được ném lại. Hãy ưu tiên DTO nhỏ, cấu trúc ổn định, thông báo lỗi đã làm sạch, giữ lỗi phân quyền và lỗi hệ thống ở tầng ứng dụng, đồng thời dùng `returnDirect` khi kết quả đã là đầu ra cuối. Kiểm thử riêng converter, processor và toàn bộ vòng tool calling để bảo đảm kết quả chính xác và lỗi không làm lộ thông tin nội bộ.
+`ToolCallResultConverter` determines which string represents a Java return value sent back to the model; `ToolExecutionExceptionProcessor` decides whether tool errors are sent as messages or thrown to the caller. Spring AI 2.1.0 defaults to Jackson for results and sends `RuntimeException` messages back to the model, while checked exceptions and `Error` are rethrown. Prefer small DTOs, stable structures, sanitized error messages, keeping authorization and system errors at the application layer, and using `returnDirect` when the result is already the final output. Test the converter, processor, and full tool calling loop separately to guarantee accurate results and prevent errors from leaking internal information.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — `@Tool.resultConverter`, result conversion, `returnDirect`, exception handling và giới hạn tool call.
-- [Spring AI 2.1.0 — Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html) — `ToolCallback`, `ToolCallResultConverter`, `ToolExecutionExceptionProcessor` và cách truyền kết quả.
-- [Spring AI 2.1.x — MethodToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/method/MethodToolCallback.html) — phương thức thực thi và callback builder.
-- [Spring AI 2.1.x — ToolCallResultConverter API](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/tool/execution/ToolCallResultConverter.html) — chữ ký `convert(Object, Type)`.
-- [Spring AI 2.1.x — ToolExecutionExceptionProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolExecutionExceptionProcessor.html) — hợp đồng chuyển thông điệp lỗi hoặc ném exception lên caller.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html) — `@Tool.resultConverter`, result conversion, `returnDirect`, exception handling, and tool call limits.
+- [Spring AI 2.1.0 — Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html) — `ToolCallback`, `ToolCallResultConverter`, `ToolExecutionExceptionProcessor`, and result passing.
+- [Spring AI 2.1.x — MethodToolCallback API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/method/MethodToolCallback.html) — execution methods and callback builder.
+- [Spring AI 2.1.x — ToolCallResultConverter API](https://docs.spring.io/spring-ai/docs/2.1.0-M1/api/org/springframework/ai/tool/execution/ToolCallResultConverter.html) — `convert(Object, Type)` signature.
+- [Spring AI 2.1.x — ToolExecutionExceptionProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolExecutionExceptionProcessor.html) — contract for converting error messages or throwing exceptions to the caller.

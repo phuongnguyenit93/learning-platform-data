@@ -1,93 +1,93 @@
-# TLS giữa manager và worker trong Spring Batch Scaling Operations
+# TLS Between Manager and Workers in Spring Batch Scaling Operations
 
-> **Chương:** Bảo mật  
-> **Chủ đề:** TLS giữa manager và worker  
-> **Bối cảnh:** Spring Batch **5.2.x**, Java 17, Spring Boot **3.4.x**, Spring Integration/Spring AMQP và RabbitMQ để minh họa.  
-> **Mục tiêu:** Thiết kế và kiểm thử TLS/mTLS cho **remote partitioning** và **remote chunking**, bảo đảm xác thực endpoint, bảo mật đường truyền, phân quyền message, certificate rotation, retry/restart an toàn và vận hành khi nhiều JVM/worker pods.
+> **Chapter:** Security  
+> **Topic:** TLS Between Manager and Workers  
+> **Context:** Spring Batch **5.2.x**, Java 17, Spring Boot **3.4.x**, Spring Integration/Spring AMQP, and RabbitMQ for illustration.  
+> **Goal:** Design and test TLS/mTLS for **remote partitioning** and **remote chunking**, ensuring endpoint authentication, transport security, message authorization, certificate rotation, safe retry/restart, and operation across multiple JVMs/worker pods.
 
-## 1. Vì sao cần TLS khi scale Spring Batch?
+## 1. Why Is TLS Needed When Scaling Spring Batch?
 
-Trong single-JVM job, reader, processor và writer trao đổi bằng Java calls. Khi chạy **manager** và **workers** trên nhiều JVM/pods, các yêu cầu thực thi, chunk dữ liệu và phản hồi đi qua network hoặc middleware.
+In a single-JVM job, the reader, processor, and writer exchange data through Java method calls. When running the **manager** and **workers** across multiple JVMs/pods, execution requests, data chunks, and replies travel across the network or middleware.
 
-Một số thông tin có thể xuất hiện trên kênh liên lạc:
+Information that may appear on the communication channel includes:
 
 - `JobExecutionId`, `StepExecutionId`, step/partition name, correlation ID.
-- `ExecutionContext` chứa file URI, ranges, source version, business date.
-- Với remote chunking, `ChunkRequest` có thể chứa **serialized business items**, kể cả PII.
-- Reply, error details, counters, trạng thái xử lý và metadata điều phối.
+- `ExecutionContext` containing file URIs, ranges, source version, business date.
+- With remote chunking, `ChunkRequest` may contain **serialized business items**, including PII.
+- Replies, error details, counters, processing status, and orchestration metadata.
 
-Nếu kẻ tấn công có thể quan sát hoặc chèn sửa traffic, rủi ro bao gồm tiết lộ dữ liệu và giả mạo/tái phát các message có tác dụng nghiệp vụ. **TLS bảo vệ đường truyền**, nhưng không thay thế broker ACL, authorization hoặc writer idempotent.
+If an attacker can observe or tamper with traffic, risks include data disclosure and spoofing/replaying messages that trigger business side effects. **TLS protects the transport**, but does not replace broker ACLs, authorization, or idempotent writers.
 
-Các mục tiêu an ninh:
+Security objectives:
 
-| Mục tiêu | TLS cung cấp | Còn phải làm |
+| Objective | What TLS Provides | What Still Must Be Done |
 | --- | --- | --- |
-| Confidentiality | Mã hóa bytes trên một network hop | Bảo vệ broker disk, log, DB, backups |
-| Integrity | Kiểm tra dữ liệu bị sửa trên hop | Message schema/business validation |
-| Server authentication | Client kiểm tra certificate chain và hostname | Tin đúng CA và DNS SAN |
-| Client authentication | mTLS khi server yêu cầu client cert | Mapping identity tới quyền |
-| Authorization | **Không** cấp quyền queue hay business operations | RabbitMQ vhost/queue ACL, API RBAC |
-| Exactly-once business effect | **Không** | Idempotency, transaction, replay/reconciliation |
+| Confidentiality | Encrypts bytes over a network hop | Protect broker disk, logs, DB, backups |
+| Integrity | Detects data tampering on the hop | Message schema/business validation |
+| Server authentication | Client verifies certificate chain and hostname | Trust the right CA and DNS SAN |
+| Client authentication | mTLS when server requires a client cert | Map identity to permissions |
+| Authorization | **Does not** grant queue or business operation permissions | RabbitMQ vhost/queue ACLs, API RBAC |
+| Exactly-once business effect | **No** | Idempotency, transactions, replay/reconciliation |
 
-**Nguyên tắc:** TLS là **điều kiện cần** cho traffic phân tán nhạy cảm, **không phải chứng nhận mọi business message đều đáng tin**.
+**Principle:** TLS is a **necessary condition** for sensitive distributed traffic, **not a guarantee that every business message is trustworthy**.
 
-## 2. “Giữa manager và worker” thường có hai kết nối TLS
+## 2. "Between Manager and Worker" Usually Involves Two TLS Connections
 
-Spring Batch 5.2 hỗ trợ remote partitioning/remote chunking qua middleware do Spring Integration và transport adapters cấu hình. Với RabbitMQ, manager thường **không tạo TLS socket trực tiếp tới worker**.
+Spring Batch 5.2 supports remote partitioning/remote chunking over middleware configured via Spring Integration and transport adapters. With RabbitMQ, the manager typically **does not open a direct TLS socket to the worker**.
 
 ```mermaid
 flowchart LR
     M["Manager JVM / pod"] -->|"TLS #1: AMQPS"| B[("RabbitMQ broker")]
     B -->|"TLS #2: AMQPS"| W["Worker JVM / pod"]
-    M -->|"TLS #3 nếu DB qua mạng"| JR[("JobRepository DB")]
-    W -->|"TLS #4 nếu DB qua mạng"| JR
-    W -->|"TLS #5 cho downstream"| OUT[("Business DB/API")]
+    M -->|"TLS #3 if DB over network"| JR[("JobRepository DB")]
+    W -->|"TLS #4 if DB over network"| JR
+    W -->|"TLS #5 for downstream"| OUT[("Business DB/API")]
 ```
 
-- **TLS #1:** Manager là TLS client; RabbitMQ là TLS server.
-- **TLS #2:** Worker là một TLS client khác; RabbitMQ tiếp tục là server.
-- **Broker có thể giải mã và lưu message**, nên hai TLS sessions này là **hop-by-hop**, không phải end-to-end encryption của payload từ manager đến worker.
-- TLS của JDBC, HTTP, admin API và broker inter-node traffic cần được xem xét **riêng**.
-- Nếu ứng dụng dùng direct HTTP/gRPC manager→worker, TLS ở kênh direct đó có kiến trúc khác, không dùng AMQPS config để bảo vệ HTTP.
+- **TLS #1:** Manager is the TLS client; RabbitMQ is the TLS server.
+- **TLS #2:** Worker is another TLS client; RabbitMQ remains the server.
+- **The broker can decrypt and store messages**, so these two TLS sessions are **hop-by-hop**, not end-to-end encryption of the payload from manager to worker.
+- TLS for JDBC, HTTP, admin APIs, and broker inter-node traffic must be addressed **separately**.
+- If the application uses direct HTTP/gRPC manager→worker calls, TLS on that direct channel has a different architecture; AMQPS config does not protect HTTP.
 
-### TLS termination proxy thay đổi trust boundary
+### TLS Termination Proxies Change the Trust Boundary
 
-Nếu load balancer/sidecar terminate TLS rồi dùng plaintext đến broker, traffic **không còn được TLS bảo vệ sau proxy**. Chọn TLS passthrough hoặc re-encryption đến broker khi cần, và ghi lại ai verify client certificate. Không giả định broker có thể kiểm tra client cert nếu đã terminate TLS ở proxy.
+If a load balancer/sidecar terminates TLS and forwards plaintext to the broker, traffic **is no longer TLS-protected beyond the proxy**. Choose TLS passthrough or re-encryption to the broker when needed, and document who verifies client certificates. Do not assume the broker can inspect client certs if TLS was already terminated at a proxy.
 
-## 3. Remote partitioning và remote chunking có dữ liệu khác nhau
+## 3. Remote Partitioning and Remote Chunking Carry Different Data
 
-| Đặc tính | Remote partitioning | Remote chunking |
+| Characteristic | Remote Partitioning | Remote Chunking |
 | --- | --- | --- |
-| Request | Worker `StepExecution` / partition context | Chunk items từ manager |
-| Worker | Có thể đọc input riêng theo partition | Processor/writer của chunk |
-| Sensitive payload | URI, file/range, tenant, execution metadata | Serialized business items, PII |
-| Reply | Worker state qua message hoặc JobRepository polling | Chunk response / correlation |
-| Primary risk | Worker giả nhận partition, ghi vào sai scope | Đọc trộm payload hoặc injected/replayed chunks |
-| TLS cần ở đâu? | Mỗi connection manager/worker ↔ middleware | Mỗi connection manager/worker ↔ middleware |
-| Chống duplicate delivery? | **Không do TLS** | **Không do TLS** |
+| Request | Worker `StepExecution` / partition context | Chunk items from manager |
+| Worker | May read its own input per partition | Processor/writer for the chunk |
+| Sensitive payload | URIs, file/ranges, tenant, execution metadata | Serialized business items, PII |
+| Reply | Worker state via messages or JobRepository polling | Chunk response / correlation |
+| Primary risk | Rogue worker claiming a partition, writing to wrong scope | Eavesdropping on payloads or injected/replayed chunks |
+| Where is TLS needed? | Every connection manager/worker ↔ middleware | Every connection manager/worker ↔ middleware |
+| Prevents duplicate delivery? | **Not via TLS** | **Not via TLS** |
 
-Với **JobRepository polling** thay reply messages, manager vẫn phải gửi requests và workers vẫn phải truy cập repository. Vì vậy TLS cho broker/DB không tự biến mất.
+With **JobRepository polling** instead of reply messages, the manager still sends requests and workers still access the repository. Thus, TLS for the broker/DB does not disappear.
 
-## 4. Phân biệt TLS, mTLS, xác thực broker và phân quyền
+## 4. Distinguishing TLS, mTLS, Broker Authentication, and Authorization
 
-- **TLS server verification:** Java client tin certificate chain và so SAN với hostname thực tế của broker.
-- **mTLS:** Server cũng yêu cầu client trình certificate và xác minh chain/usage của client.
-- **AMQP SASL authentication:** Broker xác thực user qua username/password hoặc cơ chế khác.
-- **RabbitMQ EXTERNAL:** Plugin cho phép sử dụng X.509 client certificate làm AMQP identity, nếu **server plugin + client mechanism** đều cấu hình.
-- **Authorization:** Broker xác minh principal được phép configure, publish hoặc consume tài nguyên nào.
-- **Application validation:** Worker xác minh message type, stepName, IDs, tenant, partition/file identity và retry sequence.
+- **TLS server verification:** Java client trusts the certificate chain and matches the SAN against the broker's actual hostname.
+- **mTLS:** Server also requires the client to present a certificate and verifies the client's chain/usage.
+- **AMQP SASL authentication:** Broker authenticates a user via username/password or another mechanism.
+- **RabbitMQ EXTERNAL:** Plugin allowing an X.509 client certificate to act as the AMQP identity, provided **both server plugin and client mechanism** are configured.
+- **Authorization:** Broker checks which resources a principal is allowed to configure, publish to, or consume from.
+- **Application validation:** Worker validates message type, stepName, IDs, tenant, partition/file identity, and retry sequence.
 
-**mTLS không tự tạo RabbitMQ user.** Có thể dùng mTLS để xác minh certificate **và** vẫn dùng SASL username/password ở tầng AMQP. Nếu muốn **certificate-based user authentication**, cần bật `rabbitmq-auth-mechanism-ssl` và client `EXTERNAL`; xem [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control).
+**mTLS does not automatically create a RabbitMQ user.** You can use mTLS to verify certificates **and** still use SASL username/password at the AMQP layer. If you want **certificate-based user authentication**, enable `rabbitmq-auth-mechanism-ssl` and client `EXTERNAL`; see [RabbitMQ — Access Control](https://www.rabbitmq.com/docs/access-control).
 
-Không dùng tài khoản `guest/guest` hoặc admin toàn vhost cho các worker production.
+Do not use `guest/guest` or whole-vhost admin accounts for production workers.
 
-## 5. PKI: Certificate nào cấp cho broker và workers?
+## 5. PKI: Which Certificates Are Issued to Broker and Workers?
 
-Một sơ đồ certificate có thể là:
+A possible certificate hierarchy:
 
 ```mermaid
 flowchart TD
-    ROOT["Root CA: key bảo vệ offline/HSM"] --> ISSUER["Intermediate issuing CA"]
+    ROOT["Root CA: key protected offline/HSM"] --> ISSUER["Intermediate issuing CA"]
     ISSUER --> BR["Broker server cert<br/>SAN DNS:rabbitmq.messaging.svc.cluster.local<br/>EKU serverAuth"]
     ISSUER --> MC["Manager client cert<br/>EKU clientAuth"]
     ISSUER --> WC["Worker client cert<br/>EKU clientAuth"]
@@ -96,32 +96,32 @@ flowchart TD
     WC --> W["Worker keystore"]
 ```
 
-Checklist khi phát hành:
+Issuance checklist:
 
-1. **Server cert** có SAN tương ứng hostname mà client dùng (ví dụ `rabbitmq.messaging.svc.cluster.local`). Không chỉ đặt CN.
-2. **Client cert** có `clientAuth` khi broker yêu cầu mTLS; mỗi role/workload identity có key riêng.
-3. **Trust anchors**: Manager/worker tin đúng CA cấp server cert; broker tin CA cấp client cert. Không trust mọi CA vô hạn.
-4. **Validity/clock**: `notBefore`/`notAfter` hợp lệ, hosts đồng bộ thời gian, cảnh báo expiry.
-5. **Certificate chain**: Leaf + intermediate được gửi đầy đủ; private root không được copy lung tung.
-6. **Key usage/EKU**: Server/client được dùng đúng mục đích; crypto algorithms đáp ứng chính sách tổ chức.
-7. **Revocation/short-lived cert**: Có kế hoạch thu hồi danh tính và đóng các sessions hiện hữu khi sự cố.
-8. **Separation of environments**: Không chia sẻ prod private keys, truststores, CA admin với dev/test.
-9. **Certificate version** được kiểm soát để có thể xoay vòng và rollback đúng.
+1. **Server cert** has a SAN matching the hostname clients connect to (e.g., `rabbitmq.messaging.svc.cluster.local`). Do not rely on CN alone.
+2. **Client cert** has `clientAuth` when the broker requires mTLS; each role/workload identity has its own key.
+3. **Trust anchors**: Manager/worker trust only the CA issuing the server cert; the broker trusts the CA issuing client certs. Never trust all CAs unconditionally.
+4. **Validity/clock**: Valid `notBefore`/`notAfter`, clocks synchronized across hosts, expiry alerts enabled.
+5. **Certificate chain**: Leaf + intermediates sent completely; root private key never copied around carelessly.
+6. **Key usage/EKU**: Server/client used for their intended purposes; cryptographic algorithms comply with organizational policy.
+7. **Revocation/short-lived certs**: Have a plan to revoke identities and close existing sessions during an incident.
+8. **Separation of environments**: Never share prod private keys, truststores, or CA admins with dev/test.
+9. **Certificate versioning** is controlled to enable clean rotation and rollback.
 
-### Keystore khác truststore
+### Keystore vs. Truststore
 
-| Khái niệm | Chứa gì? | Ai dùng? |
+| Concept | Contains What? | Used By Whom? |
 | --- | --- | --- |
-| `client-keystore.p12` | Client private key + leaf cert + chain | Manager hoặc worker |
-| `truststore.p12` | CA/trusted cert để verify broker | Manager/worker |
-| `broker-server.key` | Broker private key | Chỉ broker |
-| `broker-server-chain.pem` | Broker cert + intermediates | Broker gửi cho TLS clients |
-| `client-ca.pem` | CA để broker verify client cert | Broker |
-| `SSLContext` | Key/trust managers dùng handshake | Java TLS stack |
+| `client-keystore.p12` | Client private key + leaf cert + chain | Manager or worker |
+| `truststore.p12` | CA/trusted certs to verify the broker | Manager/worker |
+| `broker-server.key` | Broker private key | Broker only |
+| `broker-server-chain.pem` | Broker cert + intermediates | Broker sends to TLS clients |
+| `client-ca.pem` | CA for broker to verify client certs | Broker |
+| `SSLContext` | Key/trust managers used in handshake | Java TLS stack |
 
-Private key không được đặt trong Git, JAR/container image, `ExecutionContext` hoặc JobParameters. Password bảo vệ keystore cũng phải cấp phát an toàn; không hardcode trong repository.
+Private keys must never be placed in Git, JAR/container images, `ExecutionContext`, or JobParameters. Passwords protecting keystores must also be provisioned securely; never hardcode them in repositories.
 
-## 6. TLS handshake và hostname verification
+## 6. TLS Handshake and Hostname Verification
 
 ```mermaid
 sequenceDiagram
@@ -130,8 +130,8 @@ sequenceDiagram
     M->>B: ClientHello / SNI broker hostname
     B-->>M: Server certificate chain
     M->>M: Verify CA, validity, SAN hostname
-    Note over M,B: Nếu mTLS, server yêu cầu client certificate
-    M->>B: Client certificate và proof of private key
+    Note over M,B: If mTLS, server requests client certificate
+    M->>B: Client certificate and proof of private key
     B->>B: Verify client certificate chain/usage
     Note over M,B: TLS secure channel established
     M->>B: AMQP SASL auth / vhost open
@@ -139,18 +139,18 @@ sequenceDiagram
     M->>B: Publish partition request
 ```
 
-Sơ đồ khái quát, không đại diện chính xác từng TLS 1.2/1.3 handshake message.
+Overview diagram; does not depict every exact TLS 1.2/1.3 handshake message.
 
-**Phải bật cả peer trust verification và hostname verification.** Một certificate do CA nội bộ tin cậy cấp nhưng có SAN `other-service.internal` **không** được chấp nhận khi kết nối `rabbitmq.messaging.svc.cluster.local`.
+**Both peer trust verification and hostname verification must be enabled.** A certificate issued by a trusted internal CA whose SAN is `other-service.internal` **must not** be accepted when connecting to `rabbitmq.messaging.svc.cluster.local`.
 
-`TLSv1.3` được ưu tiên khi các thư viện/JDK/broker hỗ trợ; `TLSv1.2` có thể được phép theo enterprise policy. Không bật TLSv1.0/1.1 hay cipher suites lỗi thời để tránh sửa chứng chỉ.
+`TLSv1.3` is preferred when libraries/JDK/broker support it; `TLSv1.2` may be permitted under enterprise policy. Never enable TLSv1.0/1.1 or deprecated cipher suites to work around certificate issues.
 
-## 7. RabbitMQ TLS listener và yêu cầu mTLS
+## 7. RabbitMQ TLS Listener and mTLS Requirements
 
-Ví dụ `rabbitmq.conf` khi **tất cả** client đã chuyển sang TLS:
+Example `rabbitmq.conf` when **all** clients have migrated to TLS:
 
 ```properties
-# RabbitMQ server config, KHÔNG phải Spring Boot application.yml
+# RabbitMQ server config, NOT Spring Boot application.yml
 listeners.tcp = none
 listeners.ssl.default = 5671
 
@@ -162,22 +162,22 @@ ssl_options.verify = verify_peer
 ssl_options.fail_if_no_peer_cert = true
 ```
 
-Theo [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl), `verify_peer` yêu cầu server verify client chain, còn `fail_if_no_peer_cert=true` từ chối kết nối không có certificate. Nếu chỉ cấu hình cổng TLS nhưng không yêu cầu certificate thì **chỉ có TLS với server authentication**, chưa phải mTLS.
+Per [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl), `verify_peer` requires the server to verify the client chain, and `fail_if_no_peer_cert=true` rejects connections lacking a certificate. Configuring only a TLS port without requiring a certificate yields **server-authenticated TLS only**, not mTLS.
 
-**Lưu ý vận hành:**
+**Operational notes:**
 
-- Không đóng `listeners.tcp` trước khi kiểm tra mọi clients/health probes/sidecars còn phụ thuộc plaintext.
-- File private key phải readable bởi broker process nhưng **không** world-readable; kiểm tra file permissions.
-- Broker server cert cần đúng SAN; `cacertfile` dành cho client CA, không phải server leaf cert.
-- Nếu issuer có intermediates, kiểm tra chain verification và `ssl_options.depth` theo CA hierarchy.
-- RabbitMQ management HTTPS, inter-node links, Shovel/Federation có cấu hình TLS riêng.
-- Nếu TLS terminate tại ingress/proxy, cần xác định lại phần `verify_peer`/client identity được xử lý ở đâu.
+- Do not disable `listeners.tcp` before verifying whether any clients, health probes, or sidecars still depend on plaintext.
+- The private key file must be readable by the broker process but **not** world-readable; inspect file permissions.
+- The broker server cert needs the right SAN; `cacertfile` is for the client CA, not the server leaf cert.
+- If the issuer has intermediates, check chain verification and `ssl_options.depth` according to the CA hierarchy.
+- RabbitMQ management HTTPS, inter-node links, and Shovel/Federation have their own TLS configurations.
+- If TLS terminates at an ingress/proxy, clarify where `verify_peer`/client identity is handled.
 
-## 8. Spring Boot 3.4: TLS/mTLS cấu hình tại AMQP client
+## 8. Spring Boot 3.4: Configuring TLS/mTLS on the AMQP Client
 
-**Spring Batch không có núm `spring.batch.tls.enabled` áp cho mọi worker.** Cấu hình TLS thực hiện ở transport adapter/`ConnectionFactory`.
+**Spring Batch has no `spring.batch.tls.enabled` switch that applies to all workers.** TLS configuration lives on the transport adapter/`ConnectionFactory`.
 
-Manager `application.yml` ví dụ:
+Example Manager `application.yml`:
 
 ```yaml
 spring:
@@ -199,7 +199,7 @@ spring:
       trust-store-password: ${BROKER_TLS_TRUSTSTORE_PASSWORD}
 ```
 
-Worker với identity riêng:
+Worker with a separate identity:
 
 ```yaml
 spring:
@@ -221,19 +221,19 @@ spring:
       trust-store-password: ${BROKER_TLS_TRUSTSTORE_PASSWORD}
 ```
 
-- Host phải khớp certificate SAN, không dùng IP khi cert chỉ cấp DNS SAN.
-- `key-store` chứa **client** key/cert cho mTLS; `trust-store` chứa CA tin broker.
-- `validate-server-certificate` và `verify-hostname` phải giữ `true`.
-- Username/password vẫn cần nếu dùng **AMQP SASL PLAIN** sau mTLS; muốn EXTERNAL phải cấu hình client/server khác.
-- Mọi password được hiển thị dưới dạng **placeholder environment variable**; không đưa secret thật vào source control, build artifact hoặc actuator env endpoint công khai.
-- Ưu tiên secret manager và mount file có quyền đọc hạn chế; môi trường biến cũng có rủi ro bị quan sát bởi bên có quyền process/pod.
-- Nếu tự tạo Spring AMQP `ConnectionFactory` thay vì dùng auto-config, đảm bảo nó sử dụng `SSLContext`/hostname verification phù hợp.
+- Host must match the certificate SAN; do not connect by IP when the cert only has a DNS SAN.
+- `key-store` holds the **client** key/cert for mTLS; `trust-store` holds the CA trusting the broker.
+- `validate-server-certificate` and `verify-hostname` must remain `true`.
+- Username/password are still required if using **AMQP SASL PLAIN** after mTLS; using EXTERNAL requires different client/server configuration.
+- All passwords are shown as **environment variable placeholders**; never put real secrets into source control, build artifacts, or public actuator env endpoints.
+- Prefer secret managers and mounted files with restricted read permissions; environment variables also carry exposure risks to anyone with process/pod inspection rights.
+- If manually constructing a Spring AMQP `ConnectionFactory` instead of relying on auto-configuration, ensure it uses a proper `SSLContext` and hostname verification.
 
-Đối chiếu [Spring Boot 3.4 — Application Properties](https://docs.spring.io/spring-boot/3.4/appendix/application-properties/index.html).
+Cross-reference [Spring Boot 3.4 — Application Properties](https://docs.spring.io/spring-boot/3.4/appendix/application-properties/index.html).
 
-## 9. Spring Integration: TLS nằm ở transport, không nằm trong StepBuilder
+## 9. Spring Integration: TLS Lives in the Transport, Not in StepBuilder
 
-Ví dụ **remote partitioning manager** trên Spring Batch 5.2:
+Example **remote partitioning manager** on Spring Batch 5.2:
 
 ```java
 package com.example.batch.security;
@@ -268,14 +268,14 @@ public class SecureRemotePartitionManager {
 }
 ```
 
-**Đây là skeleton để thấy đúng security boundary, chưa chạy độc lập:**
+**This is a skeleton illustrating the security boundary; it is not standalone-runnable:**
 
-- Chưa có `filePartitioner`, `outgoingRequests`/`incomingReplies`, AMQP adapters/queue names, Job, worker step, JobRepository, datasource và test setup.
-- Spring Integration flow phải nối `MessageChannel` với AMQP adapters dùng **`CachingConnectionFactory` đã cấu hình TLS**; không để một custom factory khác mặc định plaintext.
-- Worker cũng có **inbound/outbound channels** và transport connection riêng đến RabbitMQ. Khi dùng repository polling thay replies, manager có thể không cần reply channel nhưng vẫn cần bảo vệ JDBC connections.
-- `gridSize` và `partitioner` quyết định cách chia việc, **không liên quan tới xác thực TLS**.
-- `StepExecutionRequestHandler` thực hiện worker step theo contract; cần bảo vệ message origin, stepName allowlist và JobRepository identity.
-- Broker giải mã/định tuyến message: TLS không thay message-level signature hoặc encryption nếu threat model cần bí mật trước cả broker.
+- Missing `filePartitioner`, `outgoingRequests`/`incomingReplies`, AMQP adapters/queue names, Job, worker step, JobRepository, datasource, and test setup.
+- The Spring Integration flow must wire `MessageChannel` to AMQP adapters using a **TLS-configured `CachingConnectionFactory`**; do not let a custom factory silently default to plaintext.
+- The worker also has **inbound/outbound channels** and its own transport connection to RabbitMQ. When using repository polling instead of replies, the manager may not need a reply channel, yet still must protect JDBC connections.
+- `gridSize` and `partitioner` control work splitting, **unrelated to TLS authentication**.
+- `StepExecutionRequestHandler` executes the worker step per contract; you must protect message origin, stepName allowlist, and JobRepository identity.
+- The broker decrypts and routes messages: TLS does not replace message-level signatures or encryption if the threat model requires confidentiality from the broker itself.
 
 ```text
 Batch manager builder
@@ -287,9 +287,9 @@ Batch manager builder
     → Batch worker step / StepExecutionRequestHandler
 ```
 
-## 10. Broker authorization: Đừng cấp wildcard toàn quyền
+## 10. Broker Authorization: Never Grant Wildcard Full Access
 
-Topology ví dụ:
+Example topology:
 
 ```text
 vhost: batch-prod
@@ -306,41 +306,41 @@ provisioner principal:
     declare exchanges/queues/bindings/DLQ
 ```
 
-| Principal | Request resources | Reply resources | Configure |
+| Principal | Request Resources | Reply Resources | Configure |
 | --- | --- | --- | --- |
-| Manager | Publish | Consume | Không, nếu topology pre-provisioned |
-| Worker | Consume | Publish | Không |
-| Provisioner | Theo deployment | Theo deployment | Có, audit riêng |
-| Ứng dụng ngoài | Denied | Denied | Denied |
+| Manager | Publish | Consume | No, if topology is pre-provisioned |
+| Worker | Consume | Publish | No |
+| Provisioner | Per deployment | Per deployment | Yes, audited separately |
+| External applications | Denied | Denied | Denied |
 
-RabbitMQ thực thi permissions theo **exchange/queue/vhost và operation cụ thể**. Một adapter tự khai báo queue khi startup có thể cần quyền `configure`, nên chọn **pre-provision** hoặc ACL hẹp có kiểm thử. Không lấy bảng roles này làm các giá trị regex `set_permissions` chính xác cho mọi topology.
+RabbitMQ enforces permissions per **specific exchange/queue/vhost and operation**. An adapter that auto-declares queues at startup may require `configure` permission, so prefer **pre-provisioning** or narrow, tested ACLs. Do not treat this role table as exact `set_permissions` regex values for every topology.
 
-**mTLS certificate không tự cho phép publish mọi queue.** Nếu nhiều tenants, cần tách vhost/authorization, không chỉ tin một header `tenantId` tự khai báo.
+**An mTLS certificate does not automatically permit publishing to any queue.** With multiple tenants, separate vhosts/authorization rather than trusting a self-declared `tenantId` header.
 
-### Message validation ở worker
+### Message Validation on the Worker
 
-Sau khi TLS/broker auth thành công, worker vẫn cần:
+Even after TLS and broker auth succeed, the worker still needs to validate:
 
-- Message type/schema/version và size limit.
-- `jobName`/`stepName` thuộc allowlist cho role.
-- `JobExecutionId`/`StepExecutionId` có tồn tại trong trusted JobRepository và còn hợp lệ không.
-- Partition/file/range gắn đúng immutable manifest đã được phê duyệt.
-- Tenant và source ID nằm trong phạm vi worker được phép.
-- Retry/duplicate/stale requests được xử lý bằng business idempotency/ownership.
-- Không deserialise tùy ý Java object từ nguồn không tin cậy; dùng allowlisted formats/types.
+- Message type/schema/version and size limits.
+- `jobName`/`stepName` belongs to an allowlist for that role.
+- `JobExecutionId`/`StepExecutionId` exists in the trusted JobRepository and is still valid.
+- Partition/file/range matches an approved immutable manifest.
+- Tenant and source ID fall within the worker's authorized scope.
+- Retries/duplicate/stale requests are handled with business idempotency/ownership.
+- Never deserialize arbitrary Java objects from untrusted sources; use allowlisted formats/types.
 
-**Có thể bị phân quyền đúng ở broker nhưng thực hiện hành động sai ở worker nếu payload không được kiểm chứng.**
+**A broker can enforce ACLs properly yet a worker can still perform the wrong action if payloads go unvalidated.**
 
 
-## 11. Tạo và phân phối truststore/keystore đúng cách
+## 11. Creating and Distributing Truststores/Keystores Properly
 
-Trong production, certificate/private key nên được cấp bởi enterprise PKI, Vault PKI, cert-manager hoặc giải pháp quản lý khóa được duyệt. **Không** tự tạo private key production trong quá trình build Docker image hay khi job bắt đầu nếu chưa có chính sách quản lý lifecycle.
+In production, certificates/private keys should be issued by enterprise PKI, Vault PKI, cert-manager, or an approved key management solution. **Do not** generate production private keys during Docker image builds or at job startup without a lifecycle management policy.
 
-Một chuỗi cấp phát chuẩn:
+A standard provisioning pipeline:
 
 ```mermaid
 flowchart LR
-    ISSUE["PKI phát hành leaf cert/chain<br/>SAN và EKU phù hợp"] --> STORE["Secret manager / encrypted store"]
+    ISSUE["PKI issues leaf cert/chain<br/>appropriate SAN and EKU"] --> STORE["Secret manager / encrypted store"]
     STORE --> M["Mount client key/cert<br/>manager pod"]
     STORE --> W["Mount client key/cert<br/>worker pod"]
     STORE --> B["Mount server key/cert<br/>broker pod"]
@@ -350,50 +350,50 @@ flowchart LR
     TRUST --> B
 ```
 
-**Quy trình vận hành:**
+**Operational procedure:**
 
-1. Tạo key pair ở môi trường được quản lý, dùng algorithm/size theo security baseline.
-2. Yêu cầu certificate chứa SAN và EKU phù hợp; kiểm tra Subject, Issuer, expiry, serial, chain.
-3. Cấp **client identities khác nhau** cho manager và worker; nếu chung broker CA, vẫn tách quyền AMQP user/vhost.
-4. Cấp broker server cert có SAN cho **DNS thực dùng** khi kết nối.
-5. Đóng gói keystore/truststore PKCS12 nếu JVM/Boot configuration yêu cầu.
-6. Phân phối qua secret mount có file permissions phù hợp container UID/GID, không copy vào immutable image.
-7. Không dùng cùng mật khẩu cố định ở tất cả clusters; secrets nên có rotation/audit.
-8. Khi revoke/rotate cert, update broker trust và client trust theo rollout protocol, không gây outage hàng loạt.
-9. Kiểm tra chain/hostname bằng một TLS client độc lập trước khi giao application team.
+1. Generate key pairs in a managed environment using algorithm/sizes meeting the security baseline.
+2. Require certificates to include appropriate SAN and EKU; inspect Subject, Issuer, expiry, serial, and chain.
+3. Issue **distinct client identities** for manager and worker; even if sharing a broker CA, still separate AMQP user/vhost permissions.
+4. Issue the broker server cert with SANs for the **actual DNS names** used when connecting.
+5. Package PKCS12 keystore/truststore if required by JVM/Boot configuration.
+6. Distribute via secret mounts with file permissions matching container UID/GID; never copy into immutable images.
+7. Never reuse the same static password across all clusters; secrets should support rotation/auditing.
+8. When revoking/rotating certs, update broker trust and client trust following a rollout protocol to avoid mass outages.
+9. Verify the chain/hostname with an independent TLS client before handing off to the application team.
 
-### Kiểm tra truststore bằng keytool
+### Inspecting a Truststore with keytool
 
-Ví dụ lệnh **chỉ đọc** (chạy trong môi trường quản trị đã được cấp quyền):
+Example **read-only** command (run in an authorized administrative environment):
 
 ```bash
-# Password lấy từ biến môi trường đã thiết lập an toàn.
-# Không in password ra shell history/log.
+# Password sourced from a securely configured environment variable.
+# Do not print passwords into shell history/logs.
 keytool -list -v \
   -keystore /etc/batch/tls/broker-trust.p12 \
   -storetype PKCS12 \
   -storepass:env BROKER_TLS_TRUSTSTORE_PASSWORD
 ```
 
-Kiểm tra alias, issuer, validity, fingerprints và chain. Nếu cần import CA mới, **xác minh fingerprint qua kênh tin cậy trước**, không blindly `-noprompt` import file tải từ nguồn chưa xác thực.
+Inspect aliases, issuer, validity, fingerprints, and chain. If importing a new CA, **verify its fingerprint over a trusted channel first**; never blindly `-noprompt` import files downloaded from unverified sources.
 
-### Không đưa private key vào log
+### Never Put Private Keys in Logs
 
-Tránh in:
+Avoid printing:
 
-- `openssl pkey -text` vào CI logs.
-- Env dump chứa `*_PASSWORD`.
-- Toàn bộ Spring `Environment` hoặc actuator env/configprops không được bảo vệ.
-- PEM private key hoặc `.p12` dưới dạng base64 trong các bài hướng dẫn/chat/incident tickets.
-- Private key trong `StepExecutionContext`/batch metadata.
+- `openssl pkey -text` into CI logs.
+- Env dumps containing `*_PASSWORD`.
+- Entire Spring `Environment` or unprotected actuator env/configprops.
+- PEM private keys or base64 `.p12` contents in tutorials/chats/incident tickets.
+- Private keys in `StepExecutionContext`/batch metadata.
 
-Certificate public có thể được kiểm tra fingerprint/expiry với quyền phù hợp, nhưng **private key không phải dữ liệu debug**.
+Public certificates can have their fingerprints/expiry checked under appropriate permissions, but **private keys are never debug data**.
 
-## 12. Java SSL bundles và lựa chọn cấu hình trong Spring Boot
+## 12. Java SSL Bundles and Configuration Options in Spring Boot
 
-Spring Boot 3.4 cung cấp **named SSL bundles** qua `spring.ssl.bundle`. Có thể dùng bundles khi nhiều clients cần tái sử dụng key/trust material, nhưng mỗi integration phải hỗ trợ tham chiếu bundle.
+Spring Boot 3.4 provides **named SSL bundles** via `spring.ssl.bundle`. Bundles are useful when multiple clients reuse key/trust material, though each integration must support bundle references.
 
-Ví dụ cấu hình **thay thế** phần `rabbitmq.ssl.key-store/trust-store` trực tiếp ở phần 8:
+Example configuration **replacing** the direct `rabbitmq.ssl.key-store/trust-store` settings from section 8:
 
 ```yaml
 spring:
@@ -421,19 +421,19 @@ spring:
       verify-hostname: true
 ```
 
-**Đây là lựa chọn thay thế, không ghép tùy tiện cùng lúc nhiều nguồn SSL config.** Tên field `spring.rabbitmq.ssl.bundle` và `spring.ssl.bundle.jks` được Spring Boot 3.4 hỗ trợ; nếu ứng dụng tạo ConnectionFactory thủ công hoặc dùng Spring Boot khác, phải đối chiếu auto-configuration thật.
+**This is an alternative option—do not arbitrarily mix multiple SSL config sources at the same time.** Field names `spring.rabbitmq.ssl.bundle` and `spring.ssl.bundle.jks` are supported in Spring Boot 3.4; if the application creates ConnectionFactory manually or uses another Spring Boot version, check the actual auto-configuration.
 
-Tham khảo [Spring Boot 3.4 — SSL Bundles](https://docs.spring.io/spring-boot/3.4/reference/features/ssl.html).
+See [Spring Boot 3.4 — SSL Bundles](https://docs.spring.io/spring-boot/3.4/reference/features/ssl.html).
 
-### Không có “SSL bundle chung cho mọi thứ” mặc định
+### There Is No Default "Universal SSL Bundle for Everything"
 
-RabbitMQ, JDBC, Kafka, HTTP client và server connector có thể dùng những SSL contexts khác nhau. Một bundle gắn cho RabbitMQ **không tự cấu hình TLS cho JobRepository PostgreSQL** hoặc RestClient gọi downstream.
+RabbitMQ, JDBC, Kafka, HTTP clients, and server connectors can use different SSL contexts. A bundle attached to RabbitMQ **does not automatically configure TLS for the PostgreSQL JobRepository** or a downstream RestClient.
 
-Nếu nhiều service dùng cùng broker CA, có thể chia sẻ trust anchors nhưng **không nên chia sẻ private key** giữa roles chỉ để giảm số file.
+If multiple services share the same broker CA, trust anchors can be shared, yet **private keys should never be shared** across roles merely to reduce file counts.
 
-## 13. Container/Kubernetes: Mount secrets thay vì bake vào image
+## 13. Container/Kubernetes: Mount Secrets Instead of Baking into Images
 
-Một Pod manifest minh họa cách mount **certificates đã được provision sẵn**:
+A Pod manifest illustrating how to mount **pre-provisioned certificates**:
 
 ```yaml
 apiVersion: apps/v1
@@ -473,170 +473,170 @@ spec:
             defaultMode: 0440
 ```
 
-**Lưu ý trước khi sử dụng:**
+**Notes before use:**
 
-- `batch-worker-tls` và `batch-worker-tls-password` là tên giả định; phải tạo qua secret management được duyệt.
-- `image: example.invalid/...` là placeholder, không phải image có sẵn. Trong production, pin image digest và kiểm soát supply chain.
-- `defaultMode: 0440` chỉ hữu ích khi UID/GID của container có quyền đọc đúng file; cần xác minh `securityContext`/`fsGroup`, không đổi permission thành `0777`.
-- Secret dưới dạng environment variable vẫn có nguy cơ lộ qua process inspection/diagnostics đối với người có quyền; có thể mount passphrase file và dùng secret integration phù hợp nếu yêu cầu cao hơn.
-- Không đưa file cert hoặc password vào ConfigMap công khai; không ghi base64 Secret values vào Git mà không có encryption/workflow phê duyệt.
-- `automountServiceAccountToken: false` phù hợp nếu worker không cần Kubernetes API; nếu cần, cấp ServiceAccount/RBAC tối thiểu thay vì mặc định cluster-wide.
-- Mỗi manager/worker cần mounts riêng theo certificate role. Mẫu này minh họa **worker**.
-- Phải kiểm tra logic reload TLS material khi secret volume thay đổi; **file rotation không đồng nghĩa connection pool đã dùng cert mới**.
-- NetworkPolicy nên giới hạn worker egress tới broker/DB/monitoring cần thiết, manager egress tương ứng; TLS và network isolation bổ trợ nhau.
+- `batch-worker-tls` and `batch-worker-tls-password` are placeholder names; create them via approved secret management.
+- `image: example.invalid/...` is a placeholder, not an existing image. In production, pin image digests and verify supply chain integrity.
+- `defaultMode: 0440` only works if the container's UID/GID has read access to the file; verify `securityContext`/`fsGroup` instead of changing permissions to `0777`.
+- Secrets passed as environment variables still risk exposure via process inspection/diagnostics by authorized users; mount passphrase files and use suitable secret integrations when higher assurance is required.
+- Never put cert files or passwords in public ConfigMaps; never commit base64 Secret values to Git without encryption and approval workflows.
+- `automountServiceAccountToken: false` is appropriate if the worker does not call the Kubernetes API; if it does, grant minimal ServiceAccount/RBAC rather than cluster-wide defaults.
+- Each manager/worker needs its own mounts matching its certificate role. This example illustrates a **worker**.
+- Verify TLS material reload logic when secret volumes change; **file rotation does not mean connection pools are already using the new cert**.
+- NetworkPolicy should restrict worker egress to required broker/DB/monitoring endpoints, and manager egress accordingly; TLS and network isolation complement each other.
 
-### Điều gì xảy ra khi Pod bị rescheduled?
+### What Happens When a Pod Is Rescheduled?
 
-Pod mới cần mount chính xác secrets phiên bản hợp lệ và kết nối AMQPS trước khi nhận partition/chunk request. Nếu TLS handshake fail, worker nên **fail readiness/không consume**, chứ không lặng lẽ fallback sang `amqp://...:5672`.
+The new pod must mount valid secret versions and connect over AMQPS before receiving partition/chunk requests. If the TLS handshake fails, the worker should **fail readiness and refuse to consume**, rather than silently falling back to `amqp://...:5672`.
 
-## 14. Certificate rotation không gián đoạn job lớn
+## 14. Certificate Rotation Without Disrupting Large Jobs
 
-Remote Spring Batch có thể chạy vài giờ hoặc nhiều ngày; certificate sẽ hết hạn và connections có thể reconnect khi broker/network bị gián đoạn. **Chỉ thay file key trên volume không bảo đảm Java SSLContext/ConnectionFactory sẽ tự nạp lại**.
+Remote Spring Batch jobs can run for hours or days; certificates will expire and connections may reconnect during broker/network interruptions. **Simply replacing key files on a volume does not guarantee Java SSLContext/ConnectionFactory will automatically reload them.**
 
-### Quy trình rotation có giai đoạn
+### Staged Rotation Workflow
 
 ```mermaid
 flowchart TD
-    A["Kiểm tra current chain, expiry và consumers"] --> B["Publish CA mới vào trust bundle<br/>trong thời kỳ overlap"]
-    B --> C["Reload/restart trust material<br/>có kiểm soát"]
-    C --> D["Cấp server/client leaf cert mới"]
-    D --> E["Rolling broker / manager / worker<br/>reconnect qua TLS"]
-    E --> F{"All connections dùng cert hợp lệ?<br/>queue và job healthy?"}
-    F -->|Không| R["Rollback có kiểm soát<br/>giữ cả trust roots cần thiết"]
-    F -->|Có| G["Thu hồi CA/cert cũ theo policy<br/>sau grace period"]
+    A["Check current chain, expiry, and consumers"] --> B["Publish new CA into trust bundle<br/>during overlap window"]
+    B --> C["Controlled reload/restart<br/>of trust material"]
+    C --> D["Issue new server/client leaf certs"]
+    D --> E["Rolling broker / manager / worker<br/>reconnect over TLS"]
+    E --> F{"All connections using valid certs?<br/>queues and jobs healthy?"}
+    F -->|No| R["Controlled rollback<br/>retain both needed trust roots"]
+    F -->|Yes| G["Revoke old CA/cert per policy<br/>after grace period"]
 ```
 
-Thực hiện **từng bước**:
+Execute **step by step**:
 
-1. Inventory: broker endpoints, server cert, client identities, job windows và các kết nối persistent.
-2. Phát hành trust bundle chứa **CA hiện tại và CA mới** trước khi đổi leaf cert (nếu đang đổi CA).
-3. Triển khai trust bundle cho cả manager và worker; kiểm tra thực sự được nạp vào SSL contexts.
-4. Cấp leaf cert mới cho broker/server có SAN tương đương; client certs mới cho manager/worker.
-5. Rolling restart/reconnect theo capacity budgets; giám sát consumers, outstanding chunks/partitions và business DB writes.
-6. Thực hiện negative tests: cert cũ khi đã hết hiệu lực/phân quyền bị revoke phải fail trong phạm vi chính sách.
-7. Chỉ loại CA cũ sau khi xác nhận không còn components phụ thuộc.
+1. Inventory: broker endpoints, server certs, client identities, job windows, and persistent connections.
+2. Publish a trust bundle containing **both the current CA and the new CA** before changing leaf certs (if rotating the CA).
+3. Roll out the trust bundle to both manager and workers; verify it is actually loaded into SSL contexts.
+4. Issue new leaf certs for the broker/server with matching SANs; issue new client certs for manager/workers.
+5. Perform rolling restarts/reconnects within capacity budgets; monitor consumers, outstanding chunks/partitions, and business DB writes.
+6. Run negative tests: expired or revoked old certs must fail as expected by policy.
+7. Remove the old CA only after confirming no components still depend on it.
 
-**Quan trọng:** Kết nối TLS đã thiết lập có thể tiếp tục sử dụng phiên hiện tại cho tới khi disconnect/rekey theo implementation; revoke/rotate certificate không phải công tắc kill ngay mọi active session. Khi cần chặn client bị xâm phạm, phải kết hợp disable principal, close broker connections, rotate secrets và revoke cert.
+**Important:** Established TLS connections may continue using their existing session until disconnected or rekeyed depending on the implementation; revoking/rotating a certificate is not an instant kill switch for all active sessions. To block a compromised client, combine disabling the principal, closing broker connections, rotating secrets, and revoking the cert.
 
-### Tránh đồng loạt kill mọi workers
+### Avoid Killing All Workers Simultaneously
 
-Trong remote partitioning, kill cùng lúc tất cả worker pods có thể để lại jobs `STARTED` và in-flight StepExecutions không có reply. Cần drain, lease/fencing, restart policy và idempotent writers. TLS rotation là một sự kiện vận hành, **không phải lý do bỏ qua checkpoint/reconciliation**.
+In remote partitioning, killing all worker pods at once can leave jobs `STARTED` and in-flight StepExecutions without replies. Use draining, leases/fencing, restart policies, and idempotent writers. TLS rotation is an operational event, **never a reason to bypass checkpoints or reconciliation**.
 
-## 15. TLS hoạt động nhưng broker vẫn có thể giữ plaintext
+## 15. TLS Works, Yet the Broker Can Still Hold Plaintext
 
-TLS bảo vệ bytes trên network hop. Broker có thể:
+TLS protects bytes on the network hop. The broker can still:
 
-- Nhận message và lưu dữ liệu trên disk/quorum queue.
-- Ghi thông tin header, routing key, exception hoặc một phần payload vào logs/traces.
-- Xuất message qua management API hoặc admin tools.
-- Có backups chứa queue contents.
-- Chuyển tiếp tới another broker/cluster qua Federation/Shovel có transport security riêng.
+- Receive messages and persist data on disk or quorum queues.
+- Write headers, routing keys, exceptions, or partial payloads into logs/traces.
+- Expose messages via management APIs or admin tools.
+- Retain backups containing queue contents.
+- Forward messages to another broker/cluster via Federation/Shovel with its own transport security.
 
-Vì vậy đối với dữ liệu nhạy cảm:
+Therefore, for sensitive data:
 
-- Giảm payload ở message: remote partitioning gửi **resource IDs/version** thay vì raw secrets/path credentials.
-- Không truyền password/JWT/cloud access key qua `ExecutionContext`, header hay `JobParameters`.
-- Với remote chunking, chỉ gửi những fields thật sự cần worker xử lý, tránh object serialization quá rộng.
-- Cấu hình broker encryption-at-rest, volume permissions, backup retention và access audit theo risk assessment.
-- Giới hạn TTL/DLQ/retention của message và quyền truy cập management.
-- Nếu bắt buộc broker **không được biết nội dung**, cần **application-level encryption** có key management riêng; TLS giữa client và broker không đáp ứng mục tiêu đó.
+- Minimize message payloads: remote partitioning sends **resource IDs/versions** rather than raw secrets or credentialed paths.
+- Never pass passwords/JWTs/cloud access keys via `ExecutionContext`, headers, or `JobParameters`.
+- With remote chunking, send only the fields the worker actually needs, avoiding overly broad object serialization.
+- Configure broker encryption at rest, volume permissions, backup retention, and access auditing according to risk assessment.
+- Limit message TTL/DLQ/retention and management access permissions.
+- If the broker **must not see message contents**, use **application-level encryption** with separate key management; TLS between client and broker does not satisfy that requirement.
 
-### “Bật TLS” không phải “đã tuân thủ data classification”
+### "Enabling TLS" Does Not Mean "Compliant with Data Classification"
 
-Nếu source chứa PII/tài chính, đánh giá data classification, data minimization, tenancy, log redaction và incident response cùng với TLS. Không dùng `ChunkRequest` để gửi cả một object có private key hoặc DB connection string.
+If sources contain PII or financial data, evaluate data classification, data minimization, tenancy, log redaction, and incident response alongside TLS. Never use `ChunkRequest` to ship an object containing private keys or DB connection strings.
 
-## 16. TLS ảnh hưởng tới retry, restart và remote delivery thế nào?
+## 16. How Does TLS Affect Retry, Restart, and Remote Delivery?
 
-Khi một TCP/TLS connection bị mất:
+When a TCP/TLS connection drops:
 
 ```text
-t0  Manager publish ChunkRequest #42
-t1  Worker nhận request qua AMQPS
-t2  Worker commit business DB
-t3  TLS connection reset trước ACK/reply tới manager
-t4  Broker có thể redeliver theo queue/ack policy
-t5  Worker khác xử lý lại request #42
+t0  Manager publishes ChunkRequest #42
+t1  Worker receives request over AMQPS
+t2  Worker commits business DB
+t3  TLS connection resets before ACK/reply reaches manager
+t4  Broker may redeliver per queue/ack policy
+t5  Another worker reprocesses request #42
 ```
 
-**TLS bảo đảm confidentiality/integrity của mỗi connection, không bảo đảm exactly-once delivery.** Một lỗi handshake/reconnect sau commit có thể biến thành duplicate delivery.
+**TLS ensures confidentiality/integrity per connection, not exactly-once delivery.** A handshake/reconnect error after commit can turn into duplicate delivery.
 
-| Mốc lỗi | Dấu hiệu | Hành động an toàn |
+| Failure Point | Symptom | Safe Action |
 | --- | --- | --- |
-| Trước broker accept publish | Client biết publish fail hoặc outcome không rõ | Publisher confirm/reconcile trước retry |
-| Broker đã nhận, client mất confirm | Publish outcome không rõ | Stable message/business key, dedup |
-| Worker nhận, chưa business commit | Message requeue theo transport contract | Retry/rollback và validation |
-| Sau business commit, trước ACK | Message redeliver | Idempotent writer, same business event key |
-| Manager mất reply | Execution không rõ terminal | Repository/worker reconciliation, correlation |
-| Mất TLS khi rotate cert | Consumer disconnect/reconnect | Bounded backoff, liveness/heartbeat, no plaintext fallback |
+| Before broker accepts publish | Client sees publish fail or ambiguous outcome | Publisher confirms/reconciliation before retry |
+| Broker received, client lost confirm | Ambiguous publish outcome | Stable message/business key, deduplication |
+| Worker received, not yet business-committed | Message requeued per transport contract | Retry/rollback and validation |
+| After business commit, before ACK | Message redelivered | Idempotent writer, same business event key |
+| Manager lost reply | Unknown terminal execution state | Repository/worker reconciliation, correlation |
+| TLS lost during cert rotation | Consumer disconnect/reconnect | Bounded backoff, liveness/heartbeat, no plaintext fallback |
 
-**Không dùng `jobExecutionId` một mình làm business idempotency key**: restart tạo JobExecution mới; cùng business event phải vẫn được nhận diện là một event. Đừng coi `retryLimit(3)` của Batch Step là giới hạn toàn bộ broker redeliver hoặc số TLS reconnection attempts.
+**Never use `jobExecutionId` alone as a business idempotency key**: a restart creates a new JobExecution; the same business event must still be recognized as the same event. Do not treat a Batch Step's `retryLimit(3)` as a cap on total broker redeliveries or TLS reconnection attempts.
 
-### Cần phân biệt ba lớp retry
+### Distinguish Three Layers of Retry
 
-- **Transport retry/reconnect:** Cố thiết lập lại TLS/AMQP connection.
-- **Broker redelivery:** Giao lại message chưa ACK; có thể tăng số physical processing attempts.
-- **Spring Batch retry/restart:** Re-execute item/chunk/step theo policy và JobRepository.
+- **Transport retry/reconnect:** Attempts to re-establish the TLS/AMQP connection.
+- **Broker redelivery:** Redelivers unacknowledged messages; can multiply physical processing attempts.
+- **Spring Batch retry/restart:** Re-executes items/chunks/steps per policy and JobRepository.
 
-Ba lớp có phạm vi khác nhau và có thể cộng dồn tải. Theo dõi attempt counts riêng, không dùng một counter “retry_total” mơ hồ.
+These three layers have different scopes and can compound load. Track attempt counts separately instead of using one vague "retry_total" counter.
 
-## 17. TLS handshake và connection pooling: Tuning hiệu năng
+## 17. TLS Handshakes and Connection Pooling: Performance Tuning
 
-TLS có overhead khi handshake, xử lý crypto và certificate verification. Tuy vậy, với workload Batch lớn, **bottleneck thường là I/O/DB/processor/queue**, không nên tự quy kết mọi giảm throughput cho TLS.
+TLS introduces overhead during handshakes, cryptographic operations, and certificate verification. However, for large Batch workloads, **bottlenecks are usually I/O, DB, processors, or queues**, so do not automatically blame every throughput drop on TLS.
 
-Các điểm cần đo:
+Metrics to measure:
 
-| Chỉ số | Ý nghĩa khi thay TLS |
+| Metric | Meaning Under TLS Changes |
 | --- | --- |
-| AMQP connection establishment p95 | TLS handshake và broker authentication |
+| AMQP connection establishment p95 | TLS handshake and broker authentication |
 | TLS handshake failure/retry rate | Cert/CA/protocol/clock mismatch |
-| Active AMQP connections/channels | Connection churn hoặc pooling sai |
+| Active AMQP connections/channels | Connection churn or misconfigured pooling |
 | Message round-trip latency | Transport + queue + worker processing |
-| Manager pending replies | Broker congestion, worker chậm/lost reply |
-| Worker CPU và GC | Crypto + serialization + workload |
-| Broker CPU/socket stats | TLS và routing throughput |
-| DB goodput/lock waits | Có bị bottleneck khác lấn át? |
-| Redelivery/duplicate no-ops | Mất connection trong lúc commit/ACK |
-| End-to-end job elapsed | SLO thực tế, không chỉ handshake time |
+| Manager pending replies | Broker congestion, slow workers/lost replies |
+| Worker CPU and GC | Crypto + serialization + workload |
+| Broker CPU/socket stats | TLS and routing throughput |
+| DB goodput/lock waits | Is another bottleneck dominating? |
+| Redelivery/duplicate no-ops | Connection drops during commit/ACK |
+| End-to-end job elapsed | Real SLO, not just handshake time |
 
-### Tránh tạo một TLS connection cho mỗi item
+### Avoid Opening a TLS Connection per Item
 
-Nếu mỗi item/chunk tự mở `new ConnectionFactory / new connection`, số handshakes và resource usage sẽ lớn. Spring AMQP `CachingConnectionFactory` giúp tái sử dụng kết nối/channels theo contract; cần cấu hình pooling và lifecycle đúng.
+If every item/chunk opens a `new ConnectionFactory / new connection`, handshake counts and resource usage spike. Spring AMQP `CachingConnectionFactory` reuses connections/channels per contract; configure pooling and lifecycle properly.
 
-**Không giữ TLS session vô hạn để né rotation.** Connection pooling phải đi kèm certificate rotation/reload protocol và test reconnect. Mỗi thay đổi timeout, heartbeat hoặc reconnect backoff nên được kiểm thử với broker under load.
+**Do not keep TLS sessions open indefinitely to avoid rotation.** Connection pooling must pair with a certificate rotation/reload protocol and reconnect testing. Any change to timeouts, heartbeats, or reconnect backoff should be tested against the broker under load.
 
-### TLS và connection churn trong nhiều partitions
+### TLS and Connection Churn Across Many Partitions
 
-Một remote partition worker xử lý nhiều partitions qua **một số kết nối AMQP lâu dài**. Tăng `gridSize` từ 8 lên 64 thường làm tăng request/response volume, **không nhất thiết tạo 64 TLS handshakes** nếu connection factory được cache đúng. Nếu thấy handshake count tỷ lệ với item count, kiểm tra xem application đang tạo connection per request sai hay không.
+A remote partition worker processes many partitions over **a few long-lived AMQP connections**. Raising `gridSize` from 8 to 64 normally increases request/response volume, **not necessarily creating 64 TLS handshakes** if the connection factory is cached properly. If handshake counts scale linearly with item counts, inspect whether the application is mistakenly creating a connection per request.
 
-## 18. Kết nối JDBC/HTTP cũng phải bảo vệ: Không chỉ AMQP
+## 18. JDBC/HTTP Connections Must Also Be Protected: Not Just AMQPS
 
-Ví dụ remote worker đọc nguồn qua JDBC và ghi vào downstream API:
+Example where a remote worker reads a source via JDBC and writes to a downstream API:
 
 ```mermaid
 flowchart TD
-    B["Broker qua AMQPS"] --> W["Worker JVM"]
+    B["Broker over AMQPS"] --> W["Worker JVM"]
     W -->|"JDBC TLS + DB auth"| SRC[("Source DB")]
     W -->|"HTTPS/mTLS + API auth"| API["Downstream service"]
     W -->|"JDBC TLS + DB auth"| JOB[("JobRepository")]
 ```
 
-AMQPS tới broker **không bảo vệ**:
+AMQPS to the broker **does not protect**:
 
-- JDBC connection trực tiếp tới PostgreSQL/Oracle/MySQL.
-- HTTP/gRPC call từ worker tới enrichment/payment service.
-- Object storage GET/PUT từ worker.
-- Inter-node traffic trong RabbitMQ cluster.
-- Kubernetes control-plane API hoặc metrics endpoints.
+- Direct JDBC connections to PostgreSQL/Oracle/MySQL.
+- HTTP/gRPC calls from workers to enrichment/payment services.
+- Object storage GET/PUT from workers.
+- Inter-node traffic inside a RabbitMQ cluster.
+- Kubernetes control-plane API or metrics endpoints.
 
-Cấu hình TLS cho từng driver/protocol theo hướng dẫn của chính hệ đó, kiểm tra hostname/CA/auth, không chỉ bật một flag `ssl=true` mà chưa xác minh certificate policy.
+Configure TLS for each driver/protocol according to its own documentation, verifying hostnames/CAs/auth rather than merely toggling `ssl=true` without verifying certificate policy.
 
-### Phân quyền DB
+### DB Authorization
 
-Manager và worker có thể cần truy cập chung `JobRepository` nhưng **không nên mặc định có quyền DDL/superuser**. Tách migration/admin role và runtime SQL roles nếu tổ chức hỗ trợ. Khi workers có dữ liệu nhiều tenant, partition ownership và business authorization vẫn cần kiểm tra trong ứng dụng; TLS của JDBC không thay row-level policy.
+The manager and workers may share access to `JobRepository`, yet **must not hold DDL/superuser privileges by default**. Separate migration/admin roles from runtime SQL roles when supported. When workers process multi-tenant data, partition ownership and business authorization must still be enforced in the application; JDBC TLS does not replace row-level policies.
 
-## 19. Giám sát an ninh mà không lộ dữ liệu mật
+## 19. Security Monitoring Without Leaking Secrets
 
-Một structured log về TLS/broker cần đủ correlation để điều tra, nhưng không tiết lộ key/certificate PEM:
+A structured log for TLS/broker events needs enough correlation for investigation without exposing private keys or certificate PEMs:
 
 ```text
 event=AMQP_TLS_CONNECTED
@@ -657,32 +657,32 @@ resourceClass=unexpected_exchange
 outcome=DENIED
 ```
 
-Đây là **schema log minh họa**, không phải log mặc định của Spring Batch, Spring AMQP hay RabbitMQ. Việc thu thập TLS negotiated protocol/cipher/cert expiry có thể cần listener/instrumentation cụ thể; không tự bịa trường nếu không có nguồn đo.
+This is an **illustrative log schema**, not default output from Spring Batch, Spring AMQP, or RabbitMQ. Collecting negotiated TLS protocols/ciphers/cert expiry may require specific listeners/instrumentation; do not fabricate fields without an actual measurement source.
 
-Metrics hữu ích:
+Useful metrics:
 
-- `amqp_tls_handshake_fail_total` theo role/reason.
-- `amqp_tls_connection_active` theo role/broker class.
-- `tls_certificate_days_to_expiry` theo **stable workload role**, không label serial/cert fingerprint.
-- `amqp_reconnect_attempt_total` và `amqp_auth_failure_total`.
+- `amqp_tls_handshake_fail_total` by role/reason.
+- `amqp_tls_connection_active` by role/broker class.
+- `tls_certificate_days_to_expiry` by **stable workload role**, without serial/cert fingerprint labels.
+- `amqp_reconnect_attempt_total` and `amqp_auth_failure_total`.
 - `broker_permission_denied_total`.
 - `batch_remote_request_inflight`, `batch_remote_reply_timeout_total`.
 - `batch_remote_redelivery_total`.
-- `batch_business_duplicate_noop_total` và reconciliation mismatch.
-- `batch_job_failed_total` do transport-related failures (khi đã phân loại đúng).
+- `batch_business_duplicate_noop_total` and reconciliation mismatches.
+- `batch_job_failed_total` due to transport-related failures (when properly classified).
 
-**Không log:** private key, keystore password, raw authorization header, raw serialized business payload, toàn bộ `ExecutionContext` chứa credentials, hay thông điệp TLS debug ở mức tiết lộ secrets trong production.
+**Do not log:** private keys, keystore passwords, raw authorization headers, raw serialized business payloads, full `ExecutionContext` containing credentials, or TLS debug output that exposes secrets in production.
 
-### Metric labels
+### Metric Labels
 
-Dùng `jobName`, `role`, `outcome`, `brokerCluster` nếu cardinality ổn định. Không gắn `JobExecutionId`, `StepExecutionId`, `fileId`, `certificate serial`, `messageId` vào Prometheus labels của hàng triệu messages. Chi tiết nằm trong structured logs/traces có retention/access controls.
+Use `jobName`, `role`, `outcome`, and `brokerCluster` where cardinality is bounded. Never attach `JobExecutionId`, `StepExecutionId`, `fileId`, `certificate serial`, or `messageId` as Prometheus labels across millions of messages. Details belong in structured logs/traces with proper retention and access controls.
 
 
-## 20. Kiểm thử handshake bằng OpenSSL và phân tách lỗi
+## 20. Testing Handshakes with OpenSSL and Isolating Failures
 
-Trước khi chạy JobExecution thật, kiểm tra broker TLS listener từ **cùng network namespace** hoặc từ một client test có trust material tương đương. Chỉ chạy các bài kiểm tra này trên môi trường được ủy quyền; không copy private key production về máy cá nhân để debug.
+Before running a real JobExecution, test the broker TLS listener from the **same network namespace** or a test client holding equivalent trust material. Run these checks only in authorized environments; never copy production private keys to personal laptops for debugging.
 
-Ví dụ **Linux shell** khi broker yêu cầu mTLS, dùng test PEM client key đã được provision an toàn:
+Example **Linux shell** when the broker requires mTLS, using a securely provisioned test PEM client key:
 
 ```bash
 openssl s_client \
@@ -696,16 +696,16 @@ openssl s_client \
   -brief < /dev/null
 ```
 
-- `-servername` gửi SNI; `-verify_hostname` kiểm tra server identity khớp SAN.
-- `-CAfile` phải chứa CA hợp lệ của broker, không là chứng chỉ vừa tải từ nguồn chưa kiểm chứng.
-- `-cert` và `-key` chỉ là client identity test được cấp đúng quyền khi broker đòi mTLS.
-- `-brief` cần OpenSSL có hỗ trợ; điều chỉnh theo version thực tế.
-- Handshake thành công **không chứng minh** AMQP login/vhost ACL/queue publish/consume thành công.
-- Không bật `-debug` hoặc TLS key logging ở production khi chưa kiểm soát lộ lọt dữ liệu.
+- `-servername` sends SNI; `-verify_hostname` checks that server identity matches SAN.
+- `-CAfile` must contain the valid broker CA, not a certificate downloaded from an unverified source.
+- `-cert` and `-key` are solely a properly authorized test client identity when the broker requires mTLS.
+- `-brief` requires OpenSSL support; adjust for your actual version.
+- A successful handshake **does not prove** AMQP login, vhost ACLs, or queue publish/consume will succeed.
+- Never enable `-debug` or TLS key logging in production without leak controls.
 
-Nếu ứng dụng dùng PKCS12, không cần xuất **private key production** ra PEM chỉ để debug; có thể dùng test client identity và log/trace đã được phê duyệt.
+If the application uses PKCS12, there is no need to export a **production private key** to PEM just to debug; use a test client identity and approved logs/traces instead.
 
-### Kiểm tra certificate metadata mà không đọc private key
+### Inspecting Certificate Metadata Without Reading Private Keys
 
 ```bash
 openssl x509 \
@@ -713,96 +713,96 @@ openssl x509 \
   -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Những thuộc tính cần xem: issuer/chain, SAN, validity, serial/fingerprint và EKU. Nếu file không đúng định dạng hoặc permission sai, sửa provisioning, **không sửa bằng cách tắt certificate validation**.
+Fields to inspect: issuer/chain, SAN, validity, serial/fingerprint, and EKU. If files are malformed or have wrong permissions, fix provisioning—**never fix by disabling certificate validation**.
 
-### Phân biệt các lỗi
+### Distinguishing Errors
 
-| Lỗi | Nguyên nhân thường gặp | Bước xác minh |
+| Error | Common Cause | Verification Step |
 | --- | --- | --- |
-| `PKIX path building failed` | Truststore thiếu đúng CA/intermediate | Client truststore và broker chain |
-| `No subject alternative DNS name matching` | Hostname không khớp SAN | DNS/SNI/SAN; cấp lại cert |
-| `certificate_unknown` | Một peer không tin cert được trình | Kiểm tra cả client và broker logs |
-| `bad_certificate` | Cert sai issuer/EKU/format | Chain, key usage, issuance |
-| `handshake_failure` | Protocol, cipher, client cert hoặc CA mismatch | Compare supported TLS configurations |
-| `unknown_ca` | CA chưa được trust ở một phía | Xác định phía từ chối |
-| `connection refused` | Broker listener/port/network sai | Service/DNS/firewall/network policy |
-| Handshake OK, login denied | AMQP SASL/EXTERNAL user sai | Broker auth logs và principal |
-| Login OK, publish denied | Vhost/queue/exchange permissions | Broker ACL/bindings |
-| Chỉ fail sau cert rotation | SSLContext cũ, trust bundle chưa reload | Certificate được client/broker sử dụng thực |
-| Manager STOPPING sau disconnect | Reply/ACK outcome chưa rõ | JobRepository/worker/business reconciliation |
+| `PKIX path building failed` | Truststore missing right CA/intermediate | Client truststore and broker chain |
+| `No subject alternative DNS name matching` | Hostname does not match SAN | DNS/SNI/SAN; reissue cert |
+| `certificate_unknown` | One peer does not trust the presented cert | Check both client and broker logs |
+| `bad_certificate` | Cert wrong issuer/EKU/format | Chain, key usage, issuance |
+| `handshake_failure` | Protocol, cipher, client cert, or CA mismatch | Compare supported TLS configurations |
+| `unknown_ca` | CA not trusted on one side | Identify which side rejected |
+| `connection refused` | Wrong broker listener/port/network | Service/DNS/firewall/network policy |
+| Handshake OK, login denied | Wrong AMQP SASL/EXTERNAL user | Broker auth logs and principal |
+| Login OK, publish denied | Vhost/queue/exchange permissions | Broker ACLs/bindings |
+| Fails only after cert rotation | Stale SSLContext, trust bundle not reloaded | Which certificate client/broker actually uses |
+| Manager STOPPING after disconnect | Reply/ACK outcome unclear | JobRepository/worker/business reconciliation |
 
-Đừng tự quy mọi `SSLHandshakeException` thành lỗi expired cert. Phải biết lỗi nằm ở **TCP, TLS, SASL, ACL, message handling hay business transaction**.
+Do not automatically blame every `SSLHandshakeException` on an expired cert. Pinpoint whether the error lies in **TCP, TLS, SASL, ACLs, message handling, or business transactions**.
 
-## 21. Negative tests: Từ chối cấu hình hoặc danh tính sai
+## 21. Negative Tests: Rejecting Misconfigured or Invalid Identities
 
-Kiểm thử TLS/mTLS phải có **cả positive và negative tests**. Một ứng dụng kết nối đúng certificate thành công chưa chứng minh nó sẽ từ chối endpoint giả.
+TLS/mTLS testing must include **both positive and negative tests**. An application connecting successfully with a valid certificate does not prove it will reject a spoofed endpoint.
 
-| Case | Fault injection | Expected outcome |
+| Case | Fault Injection | Expected Outcome |
 | --- | --- | --- |
-| A | Broker cert đúng CA/SAN và client cert hợp lệ | TLS handshake SUCCESS |
-| B | Server cert CA lạ | Handshake FAIL |
-| C | Server cert đúng CA nhưng SAN sai | Hostname verification FAIL |
+| A | Broker cert valid CA/SAN and valid client cert | TLS handshake SUCCESS |
+| B | Server cert from unknown CA | Handshake FAIL |
+| C | Server cert valid CA but wrong SAN | Hostname verification FAIL |
 | D | Expired/not-yet-valid server cert | Handshake FAIL |
-| E | Client thiếu certificate, broker yêu cầu mTLS | Handshake FAIL |
-| F | Client cert do CA không được broker trust ký | Handshake FAIL |
-| G | Client cert có key usage/EKU sai | Reject theo TLS stack/security policy |
-| H | TLS protocols/ciphers không có giao nhau | Handshake FAIL |
-| I | TLS đúng, AMQP SASL password sai | AMQP auth FAIL |
-| J | mTLS đúng, account thiếu queue permission | Publish/consume DENIED |
-| K | Worker dùng principal manager nhưng không có worker ACL | Consume request DENIED |
-| L | TLS listener tắt, plaintext listener còn mở | Application FAIL, không fallback |
-| M | Thêm CA-B vào trust bundle | New cert từ CA-B được chấp nhận |
-| N | Loại CA-A sau cutover | New handshakes bằng cert CA-A bị reject |
-| O | Kết nối bằng IP nhưng certificate chỉ có DNS SAN | Hostname verification FAIL |
-| P | Pod không mount đúng keystore/truststore | Startup/connect FAIL |
-| Q | Request có stepName/tenant sai dù broker auth OK | Application validation FAIL |
-| R | TLS connection drop sau DB COMMIT | Redelivery không có duplicate business effect |
+| E | Client missing certificate, broker requires mTLS | Handshake FAIL |
+| F | Client cert signed by CA not trusted by broker | Handshake FAIL |
+| G | Client cert has wrong key usage/EKU | Rejected per TLS stack/security policy |
+| H | No overlapping TLS protocols/ciphers | Handshake FAIL |
+| I | TLS valid, wrong AMQP SASL password | AMQP auth FAIL |
+| J | mTLS valid, account lacks queue permission | Publish/consume DENIED |
+| K | Worker uses manager principal lacking worker ACL | Consume request DENIED |
+| L | TLS listener down, plaintext listener still open | Application FAIL, no fallback |
+| M | Add CA-B to trust bundle | New cert from CA-B accepted |
+| N | Remove CA-A after cutover | New handshakes with CA-A cert rejected |
+| O | Connect by IP when cert only has DNS SAN | Hostname verification FAIL |
+| P | Pod mounts wrong keystore/truststore | Startup/connect FAIL |
+| Q | Request has wrong stepName/tenant despite valid broker auth | Application validation FAIL |
+| R | TLS connection drops after DB COMMIT | Redelivery causes no duplicate business effect |
 
-**Không** chạy test trong production bằng cách disable hostname/cert verification. Thử trong môi trường isolation và ghi nhận expected failure.
+**Never** run tests in production by disabling hostname/cert verification. Test in isolated environments and record expected failures.
 
-### Xác minh có thực sự yêu cầu mTLS
+### Verifying Whether mTLS Is Actually Enforced
 
-Nếu client không gửi `-cert/-key` vẫn kết nối được vào endpoint được tuyên bố “mTLS required”, cần kiểm tra:
+If a client connects without sending `-cert/-key` to an endpoint claimed to be "mTLS required," check:
 
-1. Có đang vào đúng hostname/port/listener?
-2. RabbitMQ `ssl_options.verify` và `fail_if_no_peer_cert` đã được nạp?
-3. Proxy có terminate TLS và che client identity không?
-4. Application có chuyển sang cổng plaintext khác không?
-5. AMQP server log có bằng chứng certificate peer verification không?
+1. Are you hitting the intended hostname/port/listener?
+2. Were RabbitMQ `ssl_options.verify` and `fail_if_no_peer_cert` loaded?
+3. Is a proxy terminating TLS and hiding client identity?
+4. Did the application fall back to another plaintext port?
+5. Do AMQP server logs show evidence of peer certificate verification?
 
-TLS encryption **không** đồng nghĩa server đã xác thực client bằng certificate.
+TLS encryption **does not** imply the server authenticated the client by certificate.
 
-## 22. Integration test: TLS và kết quả Batch phải cùng đúng
+## 22. Integration Testing: Both TLS and Batch Results Must Be Correct
 
-Một end-to-end test với **remote partitioning** có thể có contract:
+An end-to-end test for **remote partitioning** can follow this contract:
 
 ```text
 Given:
   Immutable manifest M
-  Một manager và ít nhất hai worker JVMs/pods
-  RabbitMQ AMQPS listener, mTLS và broker ACL
+  One manager and at least two worker JVMs/pods
+  RabbitMQ AMQPS listener, mTLS, and broker ACLs
   Trusted JobRepository
-  Business writer idempotent theo event key
+  Business writer idempotent by event key
 
 When:
-  Manager launch một JobInstance với manifest M
-  Manager publish StepExecutionRequest qua TLS session #1
-  Worker consume qua TLS session #2
-  Worker chạy đúng StepExecution/partition range và COMMIT
-  Manager nhận reply hoặc poll JobRepository
+  Manager launches a JobInstance with manifest M
+  Manager publishes StepExecutionRequest over TLS session #1
+  Worker consumes over TLS session #2
+  Worker executes the exact StepExecution/partition range and COMMITs
+  Manager receives reply or polls JobRepository
 
 Then:
-  Mỗi partition đúng input range/version
-  All eligible business keys xuất hiện đúng một lần
+  Every partition matches its exact input range/version
+  All eligible business keys appear exactly once
   No missing/duplicate/altered effects
-  Job/Step terminal statuses khớp thực tế
+  Job/Step terminal statuses match reality
   Both network hops verify CA/SAN/client policy
-  No fallback AMQP plaintext
+  No AMQP plaintext fallback
 ```
 
-Remote chunking tương tự nhưng phải xác minh serialized items, chunk reply correlation, broker ACK và lost reply. Test `openssl s_client` đơn lẻ **không thay thế** end-to-end Batch test.
+Remote chunking is similar, additionally verifying serialized items, chunk reply correlation, broker ACKs, and lost replies. Standalone `openssl s_client` tests **do not replace** end-to-end Batch tests.
 
-### Inject lỗi sau COMMIT, trước ACK
+### Injecting Faults After COMMIT, Before ACK
 
 ```mermaid
 sequenceDiagram
@@ -810,31 +810,31 @@ sequenceDiagram
     participant B as Broker
     participant W as Worker
     participant DB as Business DB
-    M->>B: ChunkRequest #42 qua AMQPS
-    B->>W: Deliver #42 qua TLS
+    M->>B: ChunkRequest #42 over AMQPS
+    B->>W: Deliver #42 over TLS
     W->>DB: Business COMMIT
-    Note over W,B: Drop TLS connection trước ACK/reply
-    B->>W: Redeliver khi reconnect theo policy
+    Note over W,B: Drop TLS connection before ACK/reply
+    B->>W: Redeliver on reconnect per policy
     W->>DB: Duplicate-safe no-op / payload verify
     W-->>M: Correlated reply
 ```
 
 Test assertions:
 
-- Event không được áp dụng lại sau replay nếu đã commit.
-- Cùng business key nhưng payload khác phải tạo conflict/fail, không bị `ON CONFLICT DO NOTHING` che đi.
-- JobRepository không bị ép `COMPLETED` khi reply chưa rõ hoặc worker còn in-flight.
-- Worker chỉ thực thi StepExecution/partition hợp lệ trong JobRepository/manifest.
-- Reconnect sau rotation dùng đúng certificate/CA/trust policy mới.
-- Không tạo JobInstance mới bằng random `run.id` chỉ để lách failed/restarted execution.
+- An event must not be re-applied after replay if already committed.
+- Same business key with different payload must trigger a conflict/failure rather than being masked by `ON CONFLICT DO NOTHING`.
+- JobRepository must not be forced to `COMPLETED` while replies are unknown or workers are still in-flight.
+- Workers must only execute valid StepExecution/partitions in JobRepository/manifest.
+- Reconnects after rotation use the new certificate/CA/trust policy.
+- Never spawn a new JobInstance via a random `run.id` just to bypass failed/restarted executions.
 
-Với tests có worker threads/JVM khác, một `@Transactional` trên JUnit method **không tự bao phủ** transactions của workers. Setup input phải commit trước khi launch; assertions chạy sau terminal/reconciliation.
+For tests involving worker threads or separate JVMs, `@Transactional` on a JUnit method **does not automatically cover** worker transactions. Input setup must commit before launching; assertions run after terminal completion/reconciliation.
 
-## 23. Direct manager-worker HTTPS/mTLS: Không phải AMQPS
+## 23. Direct Manager-Worker HTTPS/mTLS: Not AMQPS
 
-Nếu ứng dụng xây **custom HTTP/gRPC remote invocation**, worker có thể là TLS server và manager là TLS client. Đây là kiến trúc khác broker-mediated AMQP, nên phải có TLS của cả client lẫn server.
+If an application builds **custom HTTP/gRPC remote invocation**, workers may act as TLS servers and the manager as the TLS client. This differs from broker-mediated AMQP, requiring TLS on both client and server sides.
 
-Ví dụ Spring Boot **worker HTTP server**:
+Example Spring Boot **worker HTTP server**:
 
 ```yaml
 server:
@@ -850,155 +850,155 @@ server:
     client-auth: need
 ```
 
-**Đây chỉ là ví dụ HTTPS transport server; Spring Batch không tự sinh endpoint HTTP remote step từ YAML này.** Manager phải có SSLContext/client cert và hostname verification; ứng dụng cần API authentication/authorization, step allowlists, replay protection và business validation.
+**This is solely an HTTPS transport server example; Spring Batch does not auto-generate a remote step HTTP endpoint from this YAML.** The manager needs an SSLContext/client cert and hostname verification; the application needs API authentication/authorization, step allowlists, replay protection, and business validation.
 
-Điều kiện tối thiểu:
+Minimum requirements:
 
-1. Worker server certificate có SAN khớp DNS service.
-2. Manager thực hiện server trust + hostname verification.
-3. `client-auth: need` yêu cầu manager client certificate tại TLS handshake.
-4. Worker API chỉ cho phép principal có quyền với JobExecution/StepExecution/tenant đó.
-5. Có schema/version, correlation ID, request timeouts và idempotent retries.
-6. Nếu có ingress/mesh proxy, hiểu đúng trust termination/bypass.
-7. Port 8443 là ví dụ; không mở management endpoints cùng quyền với API worker.
+1. Worker server certificate has a SAN matching the service DNS name.
+2. Manager performs server trust + hostname verification.
+3. `client-auth: need` requires the manager client certificate during TLS handshake.
+4. Worker API allows only principals authorized for that JobExecution/StepExecution/tenant.
+5. Schema/versioning, correlation IDs, request timeouts, and idempotent retries are present.
+6. If behind an ingress/mesh proxy, understand trust termination/bypass accurately.
+7. Port 8443 is illustrative; never expose management endpoints under the same privileges as the worker API.
 
-## 24. JMS, Kafka và service mesh: Transport-specific TLS
+## 24. JMS, Kafka, and Service Mesh: Transport-Specific TLS
 
-Spring Batch remote integration không chỉ có RabbitMQ.
+Spring Batch remote integration is not limited to RabbitMQ.
 
-| Transport | TLS nằm ở đâu? | Cần bảo vệ |
+| Transport | Where Does TLS Live? | What Must Be Protected |
 | --- | --- | --- |
-| RabbitMQ AMQP | RabbitMQ `ConnectionFactory` và broker TLS listener | CA/SAN, mTLS/SASL, vhost/queue/exchange ACL |
-| JMS/Artemis | Vendor-specific `ConnectionFactory` và broker SSL transport | Destinations, credentials, trust chain |
-| Kafka | Kafka `security.protocol`/`ssl.*` và listeners | Broker identity, keystore/truststore, topic ACL |
-| HTTP/gRPC | Client SSLContext và worker HTTPS server | Client/server cert, per-method RBAC |
-| Service mesh | Sidecar mTLS policy và workload identity | Enforcement mode, no bypass, identity propagation |
+| RabbitMQ AMQP | RabbitMQ `ConnectionFactory` and broker TLS listener | CA/SAN, mTLS/SASL, vhost/queue/exchange ACLs |
+| JMS/Artemis | Vendor-specific `ConnectionFactory` and broker SSL transport | Destinations, credentials, trust chain |
+| Kafka | Kafka `security.protocol`/`ssl.*` and listeners | Broker identity, keystore/truststore, topic ACLs |
+| HTTP/gRPC | Client SSLContext and worker HTTPS server | Client/server certs, per-method RBAC |
+| Service mesh | Sidecar mTLS policy and workload identity | Enforcement mode, no bypass, identity propagation |
 
-Đối với Kafka, không dùng `spring.rabbitmq.ssl.*`; một Kafka client có thể dùng `security.protocol=SSL` hoặc `SASL_SSL` với truststore/keystore tương ứng. Với JMS, TLS config là vendor-dependent; không có một property `spring.jms.tls.enabled` chung cho mọi JMS broker.
+For Kafka, do not use `spring.rabbitmq.ssl.*`; a Kafka client can use `security.protocol=SSL` or `SASL_SSL` with its corresponding truststore/keystore. For JMS, TLS config is vendor-dependent; there is no universal `spring.jms.tls.enabled` property across all JMS brokers.
 
-### Service mesh có đủ không?
+### Is a Service Mesh Enough?
 
-Mesh `STRICT mTLS` có thể bảo vệ sidecar-to-sidecar, nhưng cần xác minh application→sidecar, sidecar→broker, broker admin API/JDBC và các đường bypass. Mesh cũng **không thay thế** broker ACL hay business message validation.
+Mesh `STRICT mTLS` can protect sidecar-to-sidecar traffic, yet you must verify application→sidecar, sidecar→broker, broker admin API/JDBC, and bypass paths. A mesh also **does not replace** broker ACLs or business message validation.
 
-Nếu broker là service bên ngoài mesh hoặc TLS terminate tại load balancer, phải bảo vệ chặng tiếp theo theo threat model. Certificate rotation của mesh và của application AMQPS có thể là **hai lifecycle khác nhau**.
+If the broker is an external service outside the mesh or TLS terminates at a load balancer, protect the remaining hop according to the threat model. Mesh certificate rotation and application AMQPS rotation may follow **two separate lifecycles**.
 
-## 25. Runbook khi manager/worker không kết nối qua TLS
+## 25. Runbook When Manager/Worker Fails to Connect over TLS
 
-Một trình tự điều tra an toàn:
+A safe investigation sequence:
 
-1. Xác định manager, worker hay cả hai đang lỗi và loại flow (remote partitioning/chunking).
-2. Kiểm tra DNS, service discovery, port 5671, network policies, broker listeners.
-3. Xác minh certificate chain/issuer/expiry/SAN/EKU, keystore/private key và mount permissions.
-4. Xác minh configuration thực đang chạy: đúng env/profile, `ssl.enabled`, verify cert và hostname.
-5. Dùng một TLS client độc lập để tách TCP/TLS errors.
-6. Khi handshake OK, kiểm tra SASL/EXTERNAL user, virtual host và broker permissions.
-7. Xem Spring Integration channel/adapter có dùng đúng TLS ConnectionFactory hay không.
-8. Nếu mới rotate cert, kiểm tra SSLContext cache, sessions cũ và new handshakes.
-9. Kiểm tra JobRepository, StepExecutions, worker heartbeats và broker in-flight/unacked/replies.
-10. Đối soát business DB effects nếu đã có COMMIT nhưng ACK/reply mất.
-11. Chọn reconnect, drain, restart, rollback cert/CA hoặc failover theo policy; tránh làm phát lại dữ liệu thiếu idempotency.
-12. Bổ sung expiry alerts/negative tests và cập nhật runbook.
+1. Determine whether the manager, worker, or both are failing and identify the flow type (remote partitioning/chunking).
+2. Check DNS, service discovery, port 5671, network policies, and broker listeners.
+3. Verify certificate chain/issuer/expiry/SAN/EKU, keystore/private key, and mount permissions.
+4. Verify the actual running configuration: right env/profile, `ssl.enabled`, cert verification, and hostname check.
+5. Use an independent TLS client to isolate TCP/TLS errors.
+6. Once the handshake succeeds, check SASL/EXTERNAL user, virtual host, and broker permissions.
+7. Check whether Spring Integration channels/adapters use the right TLS ConnectionFactory.
+8. If certs were recently rotated, inspect SSLContext caches, stale sessions, and new handshakes.
+9. Check JobRepository, StepExecutions, worker heartbeats, and broker in-flight/unacked/replies.
+10. Reconcile business DB effects if a COMMIT occurred before ACK/reply was lost.
+11. Choose reconnect, drain, restart, cert/CA rollback, or failover per policy; avoid replaying data lacking idempotency.
+12. Add expiry alerts/negative tests and update the runbook.
 
-| Triệu chứng | Nguyên nhân phổ biến | **Không nên làm** |
+| Symptom | Common Cause | **What NOT to Do** |
 | --- | --- | --- |
-| PKIX error | CA/chain thiếu | Trust-all manager |
-| Hostname mismatch | SAN sai | `verify-hostname: false` |
-| Broker bad_certificate | Client cert thiếu/sai EKU/issuer | Tắt `fail_if_no_peer_cert` cho production |
-| TLS OK nhưng auth fail | SASL user/EXTERNAL mismatch | Dùng `guest` |
-| Auth OK nhưng publish deny | Vhost/ACL sai | Cấp wildcard admin |
-| Chỉ worker fail | Keystore/trust config khác manager | Copy private key manager sang worker |
-| Rotation xong nhưng cert cũ còn dùng | SSLContext/cache chưa reload | Xóa metadata Batch |
-| Job STARTED dù process chết | In-flight/metadata stale | Ép `BATCH_JOB_EXECUTION.STATUS=COMPLETED` |
-| Broker redelivery tăng | Lost ACK sau DB COMMIT | Retry với business ID mới |
-| CPU spike sau TLS rollout | Handshake churn hoặc crypto contention | Tắt TLS trước khi profiling |
+| PKIX error | Missing CA/chain | Trust-all manager |
+| Hostname mismatch | Wrong SAN | `verify-hostname: false` |
+| Broker bad_certificate | Client cert missing/wrong EKU/issuer | Disable `fail_if_no_peer_cert` in production |
+| TLS OK but auth fails | SASL user/EXTERNAL mismatch | Use `guest` |
+| Auth OK but publish denied | Wrong vhost/ACL | Grant wildcard admin |
+| Only workers fail | Keystore/trust config differs from manager | Copy manager private key to workers |
+| Rotation done but old cert still used | SSLContext/cache not reloaded | Delete Batch metadata |
+| Job STARTED even though process died | Stale in-flight/metadata | Force `BATCH_JOB_EXECUTION.STATUS=COMPLETED` |
+| Broker redeliveries rising | Lost ACK after DB COMMIT | Retry with a new business ID |
+| CPU spike after TLS rollout | Handshake churn or crypto contention | Disable TLS before profiling |
 
-Khi job gần hard deadline, TLS reset có thể làm `STOPPING` kéo dài. **`JobOperator.stop()` accepted không chứng minh remote workers đã dừng**. Kiểm tra broker in-flight và business effects, rồi recovery có kiểm soát.
+When a job nears a hard deadline, TLS resets can prolong `STOPPING`. **An accepted `JobOperator.stop()` does not prove remote workers have stopped.** Inspect broker in-flight messages and business effects, then perform controlled recovery.
 
-## 26. Bài thực hành và fault injection
+## 26. Hands-On Labs and Fault Injection
 
-**Bài A — Threat-model.** Vẽ manager→broker→worker và metadata/business DB; đánh dấu tất cả TLS hops, plaintext tại broker, những nơi cần at-rest encryption.
+**Lab A — Threat-model.** Diagram manager→broker→worker and metadata/business DBs; mark all TLS hops, plaintext at the broker, and where at-rest encryption is needed.
 
-**Bài B — Server-auth TLS.** Chạy test broker TLS, client verify CA/SAN; chưa yêu cầu client cert để thấy khác biệt với mTLS.
+**Lab B — Server-auth TLS.** Run a broker TLS test where the client verifies CA/SAN without requiring a client cert yet, to see the difference from mTLS.
 
-**Bài C — Enforce mTLS.** Bật `verify_peer` và `fail_if_no_peer_cert=true`; client không có cert phải bị từ chối.
+**Lab C — Enforce mTLS.** Enable `verify_peer` and `fail_if_no_peer_cert=true`; clients without a cert must be rejected.
 
-**Bài D — SAN mismatch.** Server cert cho DNS A, client kết nối DNS B; giữ hostname verification và quan sát fail.
+**Lab D — SAN mismatch.** Issue server cert for DNS A while client connects to DNS B; keep hostname verification enabled and observe failure.
 
-**Bài E — Wrong CA.** Dùng truststore không có issuer của broker; verify handshake fail, rồi sửa CA/chain.
+**Lab E — Wrong CA.** Use a truststore lacking the broker's issuer; verify handshake fails, then fix CA/chain.
 
-**Bài F — Missing private key.** Chỉ mount public client cert; TLS client-auth thất bại, không copy key role khác.
+**Lab F — Missing private key.** Mount only the public client cert; TLS client-auth must fail—do not copy another role's key.
 
-**Bài G — Expiry.** Dùng expired/not-yet-valid test cert; kiểm tra cảnh báo trước hạn và TLS handshake failure.
+**Lab G — Expiry.** Use an expired/not-yet-valid test cert; verify pre-expiry alerts and TLS handshake failure.
 
-**Bài H — Intermediate chain.** Broker thiếu intermediate certificate; sửa chain và kiểm tra verify result.
+**Lab H — Intermediate chain.** Broker omits an intermediate certificate; fix the chain and verify the result.
 
-**Bài I — EKU.** Dùng client cert không có `clientAuth` khi policy yêu cầu, verify rejection phù hợp TLS stack.
+**Lab I — EKU.** Use a client cert lacking `clientAuth` when policy requires it; verify rejection by the TLS stack.
 
-**Bài J — TLS protocol mismatch.** Client/broker không hỗ trợ chung phiên TLS; fail-closed rồi thống nhất phiên bản được duyệt.
+**Lab J — TLS protocol mismatch.** Client/broker share no common TLS version; fail-closed, then align on an approved version.
 
-**Bài K — Plaintext fallback.** Tắt TLS port nhưng giữ plaintext test port; application phải fail, không downgrade tự động.
+**Lab K — Plaintext fallback.** Shut down the TLS port while leaving a plaintext test port open; application must fail without auto-downgrading.
 
-**Bài L — Separate identities.** Cấp client cert/AMQP user riêng cho manager và worker; xác minh audit log phân biệt đúng.
+**Lab L — Separate identities.** Issue distinct client certs/AMQP users for manager and worker; verify audit logs distinguish them accurately.
 
-**Bài M — EXTERNAL mechanism.** Cấu hình test broker plugin `rabbitmq-auth-mechanism-ssl` và client SASL EXTERNAL; đối chiếu mTLS+password.
+**Lab M — EXTERNAL mechanism.** Configure the test broker plugin `rabbitmq-auth-mechanism-ssl` and client SASL EXTERNAL; compare against mTLS+password.
 
-**Bài N — Least privilege.** Worker được consume request/publish reply nhưng không publish exchange lạ; phải DENY.
+**Lab N — Least privilege.** Worker can consume requests/publish replies but cannot publish to an unrelated exchange; must be DENIED.
 
-**Bài O — Forged step.** Gửi request tên Step không trong allowlist từ principal có quyền publish; application vẫn reject.
+**Lab O — Forged step.** Send a request with a Step name outside the allowlist from a principal allowed to publish; application still rejects it.
 
-**Bài P — Invalid partition.** Message dùng ID/manifest của job khác; worker đối chiếu JobRepository/manifest và refuse.
+**Lab P — Invalid partition.** Message carries an ID/manifest from another job; worker checks JobRepository/manifest and refuses.
 
-**Bài Q — File permission.** Pod non-root đọc đúng PKCS12 mount, user khác không đọc được; không dùng `chmod 777`.
+**Lab Q — File permission.** Non-root pod reads mounted PKCS12 cleanly while other users cannot; never use `chmod 777`.
 
-**Bài R — Dual-trust rotation.** Thêm CA mới, rotate broker cert, rolling reconnect rồi loại CA cũ; đo handshake failures.
+**Lab R — Dual-trust rotation.** Add new CA, rotate broker cert, perform rolling reconnect, then remove old CA; measure handshake failures.
 
-**Bài S — SSLContext cache.** Thay mounted cert file mà không reload; quan sát connections mới có thể dùng material cũ, sau đó áp reload protocol.
+**Lab S — SSLContext cache.** Replace mounted cert files without reloading; observe new connections may use old material, then apply reload protocol.
 
-**Bài T — Lost ACK.** Worker commit event E rồi TLS drop trước ACK; broker redeliver, output chỉ có một business effect.
+**Lab T — Lost ACK.** Worker commits event E, then TLS drops before ACK; broker redelivers, output contains only one business effect.
 
-**Bài U — Duplicate chunk request.** Replay cùng chunk qua AMQPS; event ledger không nhân đôi, payload conflict báo fail.
+**Lab U — Duplicate chunk request.** Replay the same chunk over AMQPS; event ledger does not duplicate, and payload conflict fails.
 
-**Bài V — Broker permission revoke.** TLS vẫn OK nhưng user bị revoke quyền publish; AMQP operation DENIED.
+**Lab V — Broker permission revoke.** TLS stays OK while user loses publish permission; AMQP operation is DENIED.
 
-**Bài W — JobRepository TLS.** Cấu hình JDBC TLS độc lập; test CA/SAN sai ở DB, không suy AMQPS bảo vệ JDBC.
+**Lab W — JobRepository TLS.** Configure independent JDBC TLS; test wrong DB CA/SAN without assuming AMQPS protects JDBC.
 
-**Bài X — Worker restart.** Kill worker sau receipt trước reply, Pod mới mount cert hợp lệ, recover và đối soát StepExecution/business effects.
+**Lab X — Worker restart.** Kill worker after receipt before reply; new pod mounts valid cert, recovers, and reconciles StepExecution/business effects.
 
-**Bài Y — Telemetry.** Dashboard theo role: handshake fails, cert expiry, reconnects, unacked, reply timeout và quality guardrails.
+**Lab Y — Telemetry.** Role-based dashboards: handshake fails, cert expiry, reconnects, unacked, reply timeouts, and quality guardrails.
 
-**Bài Z — End-to-end acceptance.** Chạy manager + 2 workers + broker TLS/mTLS cô lập; kiểm chứng cả hai TLS hops, ACL, invalid cert rejection, replay và source→target equivalence.
+**Lab Z — End-to-end acceptance.** Run isolated manager + 2 workers + TLS/mTLS broker; verify both TLS hops, ACLs, invalid cert rejection, replay, and source→target equivalence.
 
-### Bằng chứng của mỗi bài
+### Evidence for Each Lab
 
-Ghi test environment/version, endpoint, TLS policy, **cert fingerprint/expiry (không private key)**, principal/role, expected handshake/authz verdict, Job/Step IDs, input snapshot, message ack/reply outcome và business reconciliation. Không đưa passwords, PEM keys hoặc PII vào báo cáo.
+Record test environment/version, endpoint, TLS policy, **cert fingerprint/expiry (not private keys)**, principal/role, expected handshake/authz verdict, Job/Step IDs, input snapshot, message ack/reply outcome, and business reconciliation. Never include passwords, PEM keys, or PII in reports.
 
-## 27. Checklist production và tài liệu tham khảo
+## 27. Production Checklist and References
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Liệt kê được **mọi network hop** manager→broker→worker và JDBC/downstream.
-- [ ] Broker cert SAN khớp đúng DNS; manager/worker verify chain + hostname.
-- [ ] Nếu bắt buộc mTLS, broker bật `verify_peer` và `fail_if_no_peer_cert=true`.
-- [ ] Client keys/certificates tách biệt theo role/workload, không commit Git/image.
-- [ ] Keystore/truststore đúng loại, đúng CA/chain; **không trust-all**.
-- [ ] TLSv1.3 hoặc TLSv1.2 theo security baseline; không rollback giao thức yếu.
-- [ ] AMQP SASL hay EXTERNAL cấu hình rõ; không nhầm certificate handshake với user authorization.
-- [ ] Broker vhost/queue/exchange ACL tối thiểu, không dùng guest/admin chung.
-- [ ] Worker validate StepExecution identity, tenant, manifest, payload schema và idempotency.
-- [ ] Không dùng unsafe deserialization hoặc arbitrary file paths từ message.
-- [ ] Không đưa secrets/PII vào JobParameters, ExecutionContext, headers, error logs.
-- [ ] Broker disk, DLQ, backups và management API được bảo vệ theo classification.
-- [ ] Secret mounts chỉ đọc, filesystem permission đúng container UID/GID.
-- [ ] Certificate expiry alerts, dual-trust rotation và controlled reconnect được kiểm thử.
-- [ ] Không fallback plaintext khi TLS handshake fail.
-- [ ] Có quan sát handshake, AMQP auth/ACL, reconnection, in-flight requests/replies.
-- [ ] Negative tests wrong CA/SAN/expired/missing client cert và unauthorized queue PASS.
-- [ ] Crash sau DB COMMIT trước ACK không tạo duplicate effect.
-- [ ] Broker redelivery, Batch retry/restart và TLS reconnect có counters riêng.
-- [ ] Có runbook, owner PKI/broker/application/on-call và controlled rollback.
-- [ ] Không sửa trực tiếp Spring Batch metadata để giả vờ hoàn tất khi mất TLS.
+- [ ] Enumerated **every network hop** manager→broker→worker and JDBC/downstream.
+- [ ] Broker cert SAN matches exact DNS; manager/worker verify chain + hostname.
+- [ ] When mTLS is required, broker enables `verify_peer` and `fail_if_no_peer_cert=true`.
+- [ ] Client keys/certificates separated by role/workload, never committed to Git/images.
+- [ ] Keystore/truststore have right type and right CA/chain; **no trust-all**.
+- [ ] TLSv1.3 or TLSv1.2 per security baseline; no fallback to weak protocols.
+- [ ] AMQP SASL or EXTERNAL explicitly configured; certificate handshake is not confused with user authorization.
+- [ ] Broker vhost/queue/exchange ACLs are least-privilege, no shared guest/admin accounts.
+- [ ] Worker validates StepExecution identity, tenant, manifest, payload schema, and idempotency.
+- [ ] No unsafe deserialization or arbitrary file paths from messages.
+- [ ] No secrets/PII in JobParameters, ExecutionContext, headers, or error logs.
+- [ ] Broker disk, DLQs, backups, and management APIs protected per data classification.
+- [ ] Secret mounts read-only with filesystem permissions matching container UID/GID.
+- [ ] Certificate expiry alerts, dual-trust rotation, and controlled reconnect tested.
+- [ ] No plaintext fallback when TLS handshake fails.
+- [ ] Observability covers handshakes, AMQP auth/ACLs, reconnections, and in-flight requests/replies.
+- [ ] Negative tests for wrong CA/SAN/expired/missing client cert and unauthorized queues PASS.
+- [ ] Crash after DB COMMIT before ACK produces no duplicate side effects.
+- [ ] Broker redelivery, Batch retry/restart, and TLS reconnect have separate counters.
+- [ ] Runbook, PKI/broker/application/on-call owners, and controlled rollback in place.
+- [ ] Never directly edit Spring Batch metadata to fake completion when TLS fails.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html)
 - [Spring Batch 5.2 — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration.html)
@@ -1018,6 +1018,6 @@ Ghi test environment/version, endpoint, TLS policy, **cert fingerprint/expiry (k
 - [Java 17 — KeyStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/KeyStore.html)
 - [OpenSSL — s_client](https://docs.openssl.org/3.0/man1/openssl-s_client/)
 
-> **Phạm vi phiên bản:** Các cấu hình Spring Boot minh họa theo **3.4.x**, các builder Spring Batch theo **5.2.x**, RabbitMQ config theo tài liệu server. Những Java/YAML/shell snippets **không phải một project có thể chạy độc lập**: cần PKI/CA, secrets, broker vhost/users/ACL, AMQP adapters, worker Step, DB và integration tests. Không tự suy Spring Batch 6/Spring Boot 4 có APIs giống hệt. Ví dụ hostname/path/metrics đều là giả định, không có password/certificate thật hoặc benchmark production trong bài.
+> **Version Scope:** Illustrated Spring Boot configurations target **3.4.x**, Spring Batch builders target **5.2.x**, and RabbitMQ configs follow server documentation. These Java/YAML/shell snippets **are not a standalone runnable project**: they require PKI/CA, secrets, broker vhosts/users/ACLs, AMQP adapters, worker Step, DB, and integration tests. Do not assume Spring Batch 6/Spring Boot 4 share identical APIs. Example hostnames/paths/metrics are illustrative; no real passwords, certificates, or production benchmarks are included in this lesson.
 
-**Ghi nhớ:** Với mô hình Spring Batch **manager → middleware → worker**, cần TLS cho **cả hai network hops**; broker có thể nhìn thấy payload sau khi decrypt. Manager và worker đều phải verify broker CA/SAN, mTLS bổ sung client certificate, còn SASL/EXTERNAL và broker ACL quyết định **ai được publish/consume**. Certificate rotation, TLS reconnect và mất ACK/reply có thể gây replay dù kết nối mã hóa hoàn hảo, nên phải kết hợp **idempotent business writer, trusted JobRepository, bounded retries và restart có đối soát**. Không khắc phục sự cố TLS bằng cách tắt verification hoặc cấp quyền toàn bộ broker cho workers.
+**Remember:** In a Spring Batch **manager → middleware → worker** model, TLS is needed for **both network hops**; the broker can see payloads after decryption. Both manager and worker must verify the broker CA/SAN, mTLS adds client certificates, and SASL/EXTERNAL plus broker ACLs decide **who can publish/consume**. Certificate rotation, TLS reconnects, and lost ACKs/replies can still cause replays despite perfectly encrypted connections, so combine **idempotent business writers, a trusted JobRepository, bounded retries, and reconciled restarts**. Never resolve TLS issues by disabling verification or granting workers full broker permissions.

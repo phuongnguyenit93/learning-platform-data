@@ -1,47 +1,47 @@
-# spring-rabbitmq-client cho RabbitMQ AMQP 1.0 từ Spring AMQP 4.0
+# `spring-rabbitmq-client` for RabbitMQ AMQP 1.0 Starting in Spring AMQP 4.0
 
-## 1. Vì sao Spring AMQP có thêm `spring-rabbitmq-client`?
+## 1. Why Did Spring AMQP Add `spring-rabbitmq-client`?
 
-Từ **Spring AMQP 4.0**, Spring cung cấp module **`org.springframework.amqp:spring-rabbitmq-client`** để ứng dụng Spring gửi và nhận thông điệp qua **AMQP 1.0 trên RabbitMQ**. Đây là phần mở rộng quan trọng bên cạnh đường tích hợp đã quen thuộc với `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding qua **AMQP 0.9.1**.
+Starting in **Spring AMQP 4.0**, Spring provides the **`org.springframework.amqp:spring-rabbitmq-client`** module so Spring applications can send and receive messages over **AMQP 1.0 on RabbitMQ**. This is an important extension alongside the familiar integration path using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings over **AMQP 0.9.1**.
 
-Hai con số dễ gây nhầm lẫn:
+Two numbers are easy to confuse:
 
-- **Spring AMQP 4.0** là *phiên bản thư viện Spring* giới thiệu module mới.
-- **AMQP 1.0** là *phiên bản giao thức* trao đổi thông điệp giữa client và RabbitMQ. Nó không phải bản nâng cấp tuần tự ở cấp API từ AMQP 0.9.1.
+- **Spring AMQP 4.0** is the *Spring library version* introducing the new module.
+- **AMQP 1.0** is the *protocol version* used to exchange messages between the client and RabbitMQ. It is not a sequential API upgrade from AMQP 0.9.1.
 
-RabbitMQ **tích hợp AMQP 1.0 trực tiếp từ RabbitMQ 4.0**. RabbitMQ hiện đại có thể phục vụ cả AMQP 1.0 và AMQP 0.9.1 trên cổng mặc định `5672`: hai phía tự nhận diện giao thức khi thiết lập kết nối. Vì vậy, việc chuyển client không nhất thiết đòi hỏi đổi tên queue/exchange hay triển khai broker thứ hai. Tuy nhiên cần kiểm tra bản RabbitMQ thực tế, cấu hình truy cập, loại queue và các tính năng đang sử dụng.
+RabbitMQ **integrates AMQP 1.0 natively starting in RabbitMQ 4.0**. Modern RabbitMQ can serve both AMQP 1.0 and AMQP 0.9.1 on the default port `5672`: both sides negotiate the protocol during connection setup. Therefore, switching clients does not necessarily require renaming queues/exchanges or deploying a second broker. Still, you must check your actual RabbitMQ version, access configuration, queue types, and features in use.
 
-**Mục tiêu bài học:** chọn đúng dependency, tạo `Environment` và connection factory AMQP 1.0, quản lý topology, publish bất đồng bộ bằng `RabbitAmqpTemplate`, tiêu thụ bằng `@RabbitListener`, hiểu settlement/retry/dead-letter và biết cách quan sát hệ thống khi tích hợp RabbitMQ.
+**Lesson objectives:** select the right dependency, create an AMQP 1.0 `Environment` and connection factory, manage topology, publish asynchronously with `RabbitAmqpTemplate`, consume with `@RabbitListener`, understand settlement/retries/dead-lettering, and know how to observe the system when integrating RabbitMQ.
 
-## 2. Chọn đúng thư viện, đúng giao thức
+## 2. Choose the Right Library and Protocol
 
-| Nhu cầu | Thư viện Spring / client chính | API thường dùng | Điểm cần nhớ |
+| Need | Primary Spring / Client Library | Common APIs | Key Points |
 | --- | --- | --- | --- |
-| Dự án RabbitMQ với AMQP **0.9.1** | `spring-rabbit` với RabbitMQ Java client 0.9.1 | `RabbitTemplate`, `RabbitAdmin`, `CachingConnectionFactory` | Hệ API đã được sử dụng phổ biến; publisher confirms và consumer ack dựa trên AMQP 0.9.1. |
-| RabbitMQ với AMQP **1.0**, từ **Spring AMQP 4.0** | **`spring-rabbitmq-client`**, dựa vào `com.rabbitmq.client:amqp-client` | `RabbitAmqpTemplate`, `RabbitAmqpAdmin`, `RabbitAmqpListenerContainer` | Tích hợp chuyên biệt cho **RabbitMQ** và AMQP 1.0. |
-| AMQP **1.0** với nhiều loại broker, từ **Spring AMQP 4.1** | `spring-amqp-client` dựa trên **Qpid ProtonJ2** | `AmqpClient`, `@AmqpListener` | Nhánh client AMQP 1.0 *đa broker*, là module khác với `spring-rabbitmq-client`. |
+| RabbitMQ project using AMQP **0.9.1** | `spring-rabbit` with RabbitMQ Java client 0.9.1 | `RabbitTemplate`, `RabbitAdmin`, `CachingConnectionFactory` | Widely used API set; publisher confirms and consumer acks are based on AMQP 0.9.1. |
+| RabbitMQ with AMQP **1.0**, from **Spring AMQP 4.0** | **`spring-rabbitmq-client`**, built on `com.rabbitmq.client:amqp-client` | `RabbitAmqpTemplate`, `RabbitAmqpAdmin`, `RabbitAmqpListenerContainer` | Dedicated integration for **RabbitMQ** and AMQP 1.0. |
+| AMQP **1.0** across multiple broker types, from **Spring AMQP 4.1** | `spring-amqp-client` based on **Qpid ProtonJ2** | `AmqpClient`, `@AmqpListener` | *Multi-broker* AMQP 1.0 client line; a different module from `spring-rabbitmq-client`. |
 
-Hai thư viện `spring-rabbitmq-client` và `spring-amqp-client` không đồng nghĩa, mặc dù đều giao tiếp bằng AMQP 1.0. Nếu chỉ kết nối RabbitMQ và muốn dùng các API Spring Rabbit quen thuộc, `spring-rabbitmq-client` là lựa chọn cần tìm hiểu. Nếu ứng dụng phải chuyển đổi giữa RabbitMQ, ActiveMQ hoặc các broker AMQP 1.0 khác, cần đánh giá `spring-amqp-client` từ Spring AMQP 4.1 trở lên.
+`spring-rabbitmq-client` and `spring-amqp-client` are not interchangeable, even though both speak AMQP 1.0. If you only connect to RabbitMQ and want familiar Spring Rabbit-style APIs, `spring-rabbitmq-client` is the module to examine. If the application must switch across RabbitMQ, ActiveMQ, or other AMQP 1.0 brokers, evaluate `spring-amqp-client` from Spring AMQP 4.1 onward.
 
-**Một chi tiết của dependency tree:** `spring-rabbitmq-client` phụ thuộc bắc cầu vào `spring-rabbit` để tái sử dụng một số interface, exception và cơ chế `@RabbitListener`. **Sự có mặt của `spring-rabbit` trong dependency tree không có nghĩa rằng `RabbitAmqpTemplate` đang chạy AMQP 0.9.1.** Protocol được xác định bởi implementation và connection factory đang sử dụng.
+**A dependency-tree detail:** `spring-rabbitmq-client` transitively depends on `spring-rabbit` to reuse certain interfaces, exceptions, and `@RabbitListener` machinery. **Seeing `spring-rabbit` in the dependency tree does not mean `RabbitAmqpTemplate` is running AMQP 0.9.1.** The protocol is determined by the active implementation and connection factory.
 
-## 3. Điều kiện và khai báo dependency
+## 3. Prerequisites and Dependency Declaration
 
-### 3.1. Kiểm tra tương thích
+### 3.1. Compatibility Checks
 
-Trước khi thêm module mới:
+Before adding the new module:
 
-1. Dùng **Spring AMQP 4.0+**. Dòng 4.0 yêu cầu **Spring Framework 7.0**; khi dùng Spring Boot hãy chọn dòng Boot tương thích với các version Spring được Boot quản lý.
-2. Dùng broker **RabbitMQ 4.0+** có AMQP 1.0 native và tài khoản/vhost có quyền làm việc với exchange, queue, binding. AMQP 1.0 của RabbitMQ sử dụng SASL để xác thực.
-3. Xác nhận ứng dụng chỉ cần giao thức AMQP 1.0 cho RabbitMQ. Module này **không phải client AMQP 1.0 chung** cho mọi broker.
-4. Xác nhận topology và cách xử lý lỗi phù hợp: exchange, routing key, queue, consumer settlement, dead-letter, idempotency. Không suy ra cấu hình retry/transaction của AMQP 0.9.1 sẽ áp dụng y nguyên cho AMQP 1.0.
+1. Use **Spring AMQP 4.0+**. The 4.0 line requires **Spring Framework 7.0**; when using Spring Boot, pick a Boot line compatible with Boot-managed Spring versions.
+2. Use a **RabbitMQ 4.0+** broker with native AMQP 1.0 and an account/vhost authorized for exchanges, queues, and bindings. RabbitMQ's AMQP 1.0 uses SASL for authentication.
+3. Confirm the application only needs AMQP 1.0 for RabbitMQ. This module is **not a generic AMQP 1.0 client** for arbitrary brokers.
+4. Confirm topology and error handling fit: exchanges, routing keys, queues, consumer settlement, dead-lettering, and idempotency. Do not assume AMQP 0.9.1 retry/transaction configurations transfer verbatim to AMQP 1.0.
 
-### 3.2. Maven và Gradle
+### 3.2. Maven and Gradle
 
-Ví dụ dùng **Spring AMQP 4.0.6** để minh họa cách khai báo một bản vá thuộc dòng 4.0. Khi áp dụng vào dự án, hãy chọn bản vá được hỗ trợ và đồng bộ với BOM/parent của dự án:
+The example uses **Spring AMQP 4.0.6** to illustrate declaring a patch release from the 4.0 line. When applying this to a project, pick a supported patch release aligned with your project's BOM/parent:
 
 ~~~xml
-<!-- pom.xml: dự án tự quản lý version của Spring AMQP -->
+<!-- pom.xml: project manages the Spring AMQP version itself -->
 <dependency>
     <groupId>org.springframework.amqp</groupId>
     <artifactId>spring-rabbitmq-client</artifactId>
@@ -50,17 +50,17 @@ Ví dụ dùng **Spring AMQP 4.0.6** để minh họa cách khai báo một bả
 ~~~
 
 ~~~groovy
-// build.gradle: dự án tự quản lý version của Spring AMQP
+// build.gradle: project manages the Spring AMQP version itself
 dependencies {
     implementation 'org.springframework.amqp:spring-rabbitmq-client:4.0.6'
 }
 ~~~
 
-Nếu dự án đã dùng **Spring Boot dependency management/BOM tương thích**, thường nên bỏ version của dependency và để BOM chọn các bản cùng họ; không ghép tùy tiện `spring-rabbitmq-client` 4.x vào một ứng dụng dùng Spring Framework 6 / Boot 3.x.
+If your project already uses a **compatible Spring Boot dependency management/BOM**, normally omit the dependency version and let the BOM pick matching versions; never mix `spring-rabbitmq-client` 4.x arbitrarily into a Spring Framework 6 / Boot 3.x application.
 
-Một số phiên bản Spring Boot mới có **starter chuyên biệt cho RabbitMQ AMQP 1.0** tên `org.springframework.boot:spring-boot-starter-amqp-rabbitmq`. Khi dùng starter, Spring Boot có thể tự cấu hình `Environment`, `RabbitAmqpTemplate`, `RabbitAmqpAdmin` và listener container factory. Cần tra tài liệu **đúng phiên bản Boot của dự án** thay vì suy rằng tên starter AMQP cũ luôn tương ứng một protocol. Ví dụ phần cấu hình Boot bên dưới sử dụng cách đặt thuộc tính trong tài liệu Spring Boot 4.2.
+Some newer Spring Boot releases provide a **dedicated starter for RabbitMQ AMQP 1.0** named `org.springframework.boot:spring-boot-starter-amqp-rabbitmq`. When using the starter, Spring Boot can auto-configure `Environment`, `RabbitAmqpTemplate`, `RabbitAmqpAdmin`, and the listener container factory. Always check the documentation for **your project's exact Boot version** instead of assuming legacy AMQP starter names always map to one protocol. The Boot configuration example below follows property naming from the Spring Boot 4.2 documentation.
 
-## 4. Các abstraction mới phối hợp như thế nào?
+## 4. How Do the New Abstractions Work Together?
 
 ~~~mermaid
 flowchart TD
@@ -86,22 +86,22 @@ flowchart TD
     LISTENER -->|"Settle: accept / reject / requeue"| BROKER
 ~~~
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Environment` | Entry point của RabbitMQ AMQP 1.0 Java client: cấu hình kết nối dùng chung, executor, metrics/observation; tạo connection đến node/cluster. |
-| `AmqpConnectionFactory` | Interface của gói **`org.springframework.amqp.rabbitmq.client`**. `SingleAmqpConnectionFactory` quản lý một AMQP 1.0 connection để các link publisher, consumer và management cùng sử dụng. |
-| `RabbitAmqpAdmin` | Khai báo exchange, queue, binding từ các bean Spring; sử dụng khả năng topology management của AMQP 1.0 client. |
-| `RabbitAmqpTemplate` | Implementation của `AsyncAmqpTemplate`, cung cấp thao tác send/receive và request-reply; trả về `CompletableFuture`. |
-| `RabbitAmqpListenerContainer` | Tạo consumer AMQP 1.0, giao message cho listener, quản lý việc settle và recovery. |
-| `RabbitAmqpListenerContainerFactory` | Factory để `@RabbitListener` xây container AMQP 1.0 đúng loại. |
+| `Environment` | Entry point of the RabbitMQ AMQP 1.0 Java client: configures shared connection settings, executors, metrics/observation; establishes connections to nodes/clusters. |
+| `AmqpConnectionFactory` | Interface in package **`org.springframework.amqp.rabbitmq.client`**. `SingleAmqpConnectionFactory` manages an AMQP 1.0 connection shared by publisher, consumer, and management links. |
+| `RabbitAmqpAdmin` | Declares exchanges, queues, and bindings from Spring beans using the AMQP 1.0 client's topology management capabilities. |
+| `RabbitAmqpTemplate` | Implementation of `AsyncAmqpTemplate`, providing send/receive and request-reply operations; returns `CompletableFuture`. |
+| `RabbitAmqpListenerContainer` | Creates AMQP 1.0 consumers, dispatches messages to listeners, and manages settlement and recovery. |
+| `RabbitAmqpListenerContainerFactory` | Factory allowing `@RabbitListener` to construct the proper AMQP 1.0 container. |
 
-**Phân biệt hai `ConnectionFactory`:** `org.springframework.amqp.rabbitmq.client.AmqpConnectionFactory` dành cho AMQP 1.0 trong module mới; `org.springframework.amqp.rabbit.connection.ConnectionFactory` của `spring-rabbit` dành cho AMQP 0.9.1. Import sai interface sẽ gây lỗi cấu hình hoặc khiến component không dùng đúng đường kết nối.
+**Distinguish the two `ConnectionFactory` types:** `org.springframework.amqp.rabbitmq.client.AmqpConnectionFactory` is for AMQP 1.0 in the new module; `org.springframework.amqp.rabbit.connection.ConnectionFactory` in `spring-rabbit` is for AMQP 0.9.1. Importing the wrong interface causes configuration errors or sends components over the wrong connection path.
 
-## 5. Ví dụ cấu hình thủ công bằng Java
+## 5. Manual Java Configuration Example
 
-Ví dụ này mô tả một ứng dụng Spring AMQP **4.0.x** kết nối RabbitMQ qua **AMQP 1.0**. Giả định RabbitMQ đang chạy tại `localhost:5672` và tài khoản `guest/guest` được phép dùng ở môi trường phát triển cục bộ. Các class dưới đây đặt cùng package để tham chiếu hằng số topology.
+This example describes a Spring AMQP **4.0.x** application connecting to RabbitMQ over **AMQP 1.0**. It assumes RabbitMQ is running at `localhost:5672` and `guest/guest` is permitted in local development. The classes below sit in the same package to share topology constants.
 
-### 5.1. Định nghĩa topology và các bean AMQP 1.0
+### 5.1. Defining Topology and AMQP 1.0 Beans
 
 ~~~java
 import com.rabbitmq.client.amqp.Environment;
@@ -176,16 +176,16 @@ public class DemoTopology {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `Environment` quản lý thiết lập của native RabbitMQ AMQP 1.0 client; `%2f` trong URI là tên vhost mặc định `/` đã được URL-encode.
-- `SingleAmqpConnectionFactory` tạo/quản lý kết nối AMQP 1.0. Producer và consumer sử dụng các link của connection này, không dùng channel `com.rabbitmq.client.Channel` của AMQP 0.9.1.
-- `RabbitAmqpAdmin` quét các bean `Exchange`/`Queue`/`Binding` khi khởi động để khai báo topology. Trong ví dụ, direct exchange định tuyến `order.created` tới `orders.created.q`.
-- Bean container factory được đặt đúng **tên mặc định** mà `@RabbitListener` tìm kiếm. Nếu không khai báo factory và không có auto-configuration phù hợp, annotation có thể không có container AMQP 1.0 để sử dụng.
+- `Environment` manages the native RabbitMQ AMQP 1.0 client settings; `%2f` in the URI is the URL-encoded default vhost `/`.
+- `SingleAmqpConnectionFactory` creates and manages the AMQP 1.0 connection. Producers and consumers use links on this connection rather than AMQP 0.9.1's `com.rabbitmq.client.Channel`.
+- `RabbitAmqpAdmin` scans `Exchange`/`Queue`/`Binding` beans at startup to declare topology. In this example, the direct exchange routes `order.created` to `orders.created.q`.
+- The container factory bean uses the exact **default bean name** looked up by `@RabbitListener`. Without declaring a factory or matching auto-configuration, the annotation may lack an AMQP 1.0 container to use.
 
-Đây là cấu hình **thủ công**, phù hợp khi muốn nhìn rõ cách các thành phần kết nối. Với Spring Boot có sẵn auto-configuration tương ứng, thường không cần định nghĩa trùng những bean hạ tầng này.
+This is **manual** configuration, useful for seeing clearly how components wire together. With Spring Boot auto-configuration enabled, you usually do not need to redefine these infrastructure beans manually.
 
-### 5.2. Publish qua RabbitAmqpTemplate
+### 5.2. Publishing via `RabbitAmqpTemplate`
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -211,26 +211,26 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Điểm khác biệt ngay lập tức với `RabbitTemplate` quen thuộc: `RabbitAmqpTemplate.convertAndSend(...)` trả về **`CompletableFuture<Boolean>`** để theo dõi kết quả publish bất đồng bộ. Không nên bỏ qua future trong luồng nghiệp vụ cần biết kết quả gửi. Ví dụ phía gọi:
+The immediate difference from the familiar `RabbitTemplate`: `RabbitAmqpTemplate.convertAndSend(...)` returns **`CompletableFuture<Boolean>`** to track the asynchronous publish outcome. Never ignore this future in business flows that need to know whether sending succeeded. Example on the caller side:
 
 ~~~java
 publisher.publishOrderCreated("ORD-1001")
         .whenComplete((accepted, error) -> {
             if (error != null) {
-                // Ghi lỗi, đánh dấu trạng thái gửi cần đối soát.
+                // Log error, mark send status as needing reconciliation.
             } else if (Boolean.TRUE.equals(accepted)) {
-                // Publish được phía broker xác nhận; chưa phải consumer đã xử lý.
+                // Publish confirmed by broker; consumer has not necessarily processed it yet.
             } else {
-                // Broker không xác nhận publish thành công.
+                // Broker did not confirm publish success.
             }
         });
 ~~~
 
-Đoạn gọi này được đặt **bên trong method có biến `publisher`** thuộc kiểu `OrderEventPublisher`. Kết quả future liên quan đến thao tác gửi qua client AMQP 1.0; **nó không có nghĩa rằng `@RabbitListener` đã cập nhật cơ sở dữ liệu thành công**. Với yêu cầu độ tin cậy cao, cần thiết kế timeout, log có event ID và cách đối soát khi trạng thái gửi chưa rõ.
+This call snippet sits **inside a method holding a `publisher` variable** of type `OrderEventPublisher`. The future outcome reflects the send operation through the AMQP 1.0 client; **it does not mean `@RabbitListener` has successfully updated the database**. For high-reliability requirements, design timeouts, logs carrying event IDs, and reconciliation for uncertain send states.
 
-`RabbitAmqpTemplate` vẫn làm việc với abstraction `org.springframework.amqp.core.Message`/`MessageProperties` và `MessageConverter`. Client có thể gửi chuỗi như trên hoặc DTO đã được cấu hình converter thích hợp. Khi gửi DTO dạng JSON, hãy chọn converter nhất quán ở hai phía và có chiến lược tương thích schema.
+`RabbitAmqpTemplate` still works with `org.springframework.amqp.core.Message`/`MessageProperties` abstractions and `MessageConverter`. Clients can send strings as above or DTOs with an appropriate converter configured. When sending JSON DTOs, configure consistent converters on both sides and establish a schema compatibility strategy.
 
-### 5.3. Nhận qua @RabbitListener
+### 5.3. Receiving via `@RabbitListener`
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -241,17 +241,17 @@ public class OrderCreatedConsumer {
 
     @RabbitListener(queues = DemoTopology.QUEUE)
     public void onOrderCreated(String orderId) {
-        System.out.println("Xu ly su kien OrderCreated: " + orderId);
-        // Thực tế: kiểm tra event ID trùng, cập nhật DB, xử lý lỗi.
+        System.out.println("Processing OrderCreated event: " + orderId);
+        // In practice: check duplicate event ID, update DB, handle errors.
     }
 }
 ~~~
 
-Phương thức `onOrderCreated` vẫn mang annotation quen thuộc. Tuy nhiên, nhờ container factory đã cấu hình, bên dưới nó là **RabbitMQ AMQP 1.0 consumer** thay vì consumer AMQP 0.9.1. Nếu ứng dụng đồng thời có hai protocol, hãy dùng `containerFactory` tường minh cho từng listener để tránh chọn nhầm.
+`onOrderCreated` keeps the familiar annotation. However, thanks to the configured container factory, underneath it runs a **RabbitMQ AMQP 1.0 consumer** instead of an AMQP 0.9.1 consumer. If an application uses both protocols simultaneously, specify `containerFactory` explicitly on each listener to prevent selecting the wrong one.
 
-## 6. Cấu hình nhanh bằng Spring Boot khi có starter AMQP 1.0
+## 6. Quick Configuration with Spring Boot Using the AMQP 1.0 Starter
 
-Trong **Spring Boot 4.2**, tài liệu mô tả ba starter riêng: `spring-boot-starter-amqp-rabbitmq` cho RabbitMQ AMQP 1.0; `spring-boot-starter-rabbitmq` cho RabbitMQ AMQP 0.9.1; và `spring-boot-starter-amqp` cho AMQP 1.0 đa broker. Ví dụ Gradle cho trường hợp RabbitMQ AMQP 1.0:
+In **Spring Boot 4.2**, documentation describes three separate starters: `spring-boot-starter-amqp-rabbitmq` for RabbitMQ AMQP 1.0; `spring-boot-starter-rabbitmq` for RabbitMQ AMQP 0.9.1; and `spring-boot-starter-amqp` for multi-broker AMQP 1.0. Gradle example for RabbitMQ AMQP 1.0:
 
 ~~~groovy
 dependencies {
@@ -259,7 +259,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -275,25 +275,25 @@ spring:
         default-receive-queue: orders.created.q
 ~~~
 
-Trong cấu hình Boot này, các bean `RabbitAmqpTemplate`, `RabbitAmqpAdmin` và container factory có thể được autoconfigure; ứng dụng vẫn phải bảo đảm exchange, queue, binding cần thiết đã được khai báo. Cấu hình `spring.amqp.rabbitmq.*` **khác** `spring.rabbitmq.*` của RabbitMQ AMQP 0.9.1. Đối với dự án Spring AMQP 4.0 dùng Boot đời khác, kiểm tra tính khả dụng của starter và tên property theo tài liệu Boot **đúng version**, hoặc dùng cấu hình Java tại mục 5.
+In this Boot setup, `RabbitAmqpTemplate`, `RabbitAmqpAdmin`, and the container factory beans can be auto-configured; the application must still ensure the required exchanges, queues, and bindings are declared. Note that `spring.amqp.rabbitmq.*` **differs** from `spring.rabbitmq.*` used by RabbitMQ AMQP 0.9.1. For Spring AMQP 4.0 projects on other Boot releases, check starter availability and property names in the **exact Boot version's** documentation, or use the Java configuration from Section 5.
 
-Lưu ý bảo mật: `guest/guest` chỉ phù hợp demo cục bộ. Trong môi trường chạy thật nên tạo user, vhost và permission riêng; dùng secret store và TLS/SSL bundle theo hệ thống triển khai.
+Security note: `guest/guest` is only appropriate for local demos. In production environments, create dedicated users, vhosts, and permissions; use a secrets store and TLS/SSL bundles matching your deployment setup.
 
-## 7. Xác nhận giao nhận trên AMQP 1.0: settlement thay cho basic.ack
+## 7. Delivery Confirmation on AMQP 1.0: Settlement Instead of `basic.ack`
 
-Một khác biệt quan trọng ở tầng giao thức là AMQP 1.0 dùng **message settlement/disposition**. Đừng sao chép thao tác `channel.basicAck(deliveryTag, ...)` của AMQP 0.9.1 sang listener AMQP 1.0.
+A major protocol-level difference is that AMQP 1.0 uses **message settlement/disposition**. Do not copy AMQP 0.9.1's `channel.basicAck(deliveryTag, ...)` into an AMQP 1.0 listener.
 
-| Tình huống | RabbitMQ AMQP 0.9.1 | RabbitMQ AMQP 1.0 với Spring AMQP |
+| Aspect | RabbitMQ AMQP 0.9.1 | RabbitMQ AMQP 1.0 with Spring AMQP |
 | --- | --- | --- |
-| Gửi | `RabbitTemplate`, có thể cấu hình publisher confirms/returns. | `RabbitAmqpTemplate` và `CompletableFuture` theo dõi kết quả publish. |
-| Nhận | Listener container sử dụng AMQP 0.9.1 delivery/channel. | `RabbitAmqpListenerContainer` nhận qua AMQP 1.0 consumer link. |
-| Thành công | Consumer ACK (ví dụ `basic.ack`). | **Accept/settle** delivery. |
-| Không thể xử lý | Reject/NACK; có thể requeue. | Settlement theo trạng thái **REJECT/REQUEUE** và cơ chế broker tương ứng. |
-| Quản lý luồng | Thường thảo luận về channel và prefetch. | AMQP 1.0 sử dụng link và **consumer credit**. |
+| Send | `RabbitTemplate`, optionally configured with publisher confirms/returns. | `RabbitAmqpTemplate` and `CompletableFuture` tracking publish results. |
+| Receive | Listener container using AMQP 0.9.1 deliveries/channels. | `RabbitAmqpListenerContainer` receiving over an AMQP 1.0 consumer link. |
+| Success | Consumer ACK (e.g., `basic.ack`). | **Accept/settle** delivery. |
+| Unprocessable | Reject/NACK; optionally requeue. | Settlement with **REJECT/REQUEUE** outcomes and matching broker mechanics. |
+| Flow control | Usually discussed in terms of channels and prefetch. | AMQP 1.0 uses links and **consumer credit**. |
 
-Mặc định container có thể tự settlement sau khi listener hoàn tất. Nếu cần quyết định trạng thái thủ công, cấu hình `autoSettle=false` (tương ứng ý nghĩa `AcknowledgeMode.MANUAL`) và xử lý bằng `org.springframework.amqp.core.AmqpAcknowledgment` hoặc `com.rabbitmq.client.amqp.Consumer.Context`.
+By default, the container can auto-settle after the listener completes. If you need manual outcome control, configure `autoSettle=false` (corresponding to `AcknowledgeMode.MANUAL` semantics) and settle via `org.springframework.amqp.core.AmqpAcknowledgment` or `com.rabbitmq.client.amqp.Consumer.Context`.
 
-Ví dụ listener minh họa settlement thủ công:
+Listener example illustrating manual settlement:
 
 ~~~java
 import org.springframework.amqp.core.AmqpAcknowledgment;
@@ -309,88 +309,88 @@ public class ManualSettlementConsumer {
             id = "manualAmqp10Consumer")
     public void process(String orderId, AmqpAcknowledgment acknowledgment) {
         if (orderId.isBlank()) {
-            // Lỗi nội dung không thể sửa bằng cách giao lại.
+            // Payload error that cannot be fixed by redelivery.
             acknowledgment.acknowledge(AmqpAcknowledgment.Status.REJECT);
             return;
         }
 
         try {
-            // Thay bằng thao tác nghiệp vụ có tính idempotent.
-            System.out.println("Da xu ly: " + orderId);
+            // Replace with an idempotent business operation.
+            System.out.println("Processed: " + orderId);
             acknowledgment.acknowledge(); // ACCEPT
         } catch (IllegalStateException temporaryFailure) {
-            // Chỉ sử dụng khi có chính sách giới hạn retry / dead-letter.
+            // Use only when a bounded retry / dead-letter policy is in place.
             acknowledgment.acknowledge(AmqpAcknowledgment.Status.REQUEUE);
         }
     }
 }
 ~~~
 
-**Không chạy `OrderCreatedConsumer` và `ManualSettlementConsumer` trên cùng queue trong một bài thử nếu cần quan sát chính xác cách một listener xử lý:** hai listener sẽ cạnh tranh nhận thông điệp. Khi thử mục 7, hãy tạm bỏ listener `OrderCreatedConsumer` ở mục 5.3 hoặc dùng queue riêng.
+**Do not run `OrderCreatedConsumer` and `ManualSettlementConsumer` on the same queue during a test when observing how a specific listener behaves:** the two listeners will compete for deliveries. When testing Section 7, temporarily disable `OrderCreatedConsumer` from Section 5.3 or use a separate queue.
 
-`AmqpAcknowledgment.Status.REJECT` thể hiện từ chối; `REQUEUE` yêu cầu giao lại; `acknowledge()` chấp nhận delivery. Thông điệp bị reject có được dead-letter hay bị loại bỏ còn phụ thuộc chính sách queue/DLX. Requeue vô hạn có thể gây vòng lặp liên tục với lỗi không khắc phục được.
+`AmqpAcknowledgment.Status.REJECT` rejects the delivery; `REQUEUE` requests redelivery; `acknowledge()` accepts the delivery. Whether a rejected message goes to a dead-letter destination or is discarded depends on queue/DLX policies. Unbounded requeueing can cause a tight infinite loop on unrecoverable errors.
 
-## 8. Retry, dead-letter và giao dịch: những gì phải thiết kế thêm
+## 8. Retries, Dead-Lettering, and Transactions: What Must Still Be Designed
 
-AMQP 1.0 chỉ giải quyết việc trao đổi và settle delivery; **không tự tạo ra exactly-once cho thay đổi nghiệp vụ**.
+AMQP 1.0 handles delivery exchange and settlement; **it does not automatically make business state changes exactly-once**.
 
-| Điểm lỗi | Hậu quả có thể xảy ra | Biện pháp |
+| Failure Point | Possible Consequence | Mitigation |
 | --- | --- | --- |
-| Publisher nhận lỗi hoặc timeout future | Không chắc message đã được broker chấp nhận hay chưa. | Ghi event ID, trạng thái gửi và đối soát; tránh phát sinh event mới không kiểm soát khi retry. |
-| Sai exchange/binding/routing key | Message không vào queue dự kiến hoặc publish thất bại. | Kiểm tra topology, quyền user, kết quả future và log broker. |
-| Listener bị dừng trước settlement | Message có thể được giao lại. | Thiết kế handler **idempotent**. |
-| Handler thất bại tạm thời | Cần thử lại nhưng tránh quay vòng nóng. | Retry có giới hạn, backoff/TTL/delay phù hợp; theo dõi số lần giao lại. |
-| Handler thất bại vĩnh viễn | Thử lại không giúp giải quyết. | Reject, định tuyến đến DLQ khi cấu hình cho phép, ghi dữ liệu đủ để điều tra. |
-| Commit DB thành công nhưng settlement thất lạc | Message có thể xuất hiện lần nữa. | Dùng event ID duy nhất, xử lý trùng trong transaction DB. |
-| Ghi DB thành công nhưng chưa kịp publish | Thay đổi nghiệp vụ tồn tại mà không có event. | Xem xét **transactional outbox** để lưu DB record và event trong cùng DB transaction. |
+| Publisher receives an error or future timeout | Uncertain whether the broker accepted the message. | Record event ID, send status, and reconcile; avoid spawning uncontrolled duplicate events on retry. |
+| Wrong exchange/binding/routing key | Message misses the target queue or publish fails. | Verify topology, user permissions, future outcomes, and broker logs. |
+| Listener stops before settlement | Message may be redelivered. | Make handlers **idempotent**. |
+| Handler fails transiently | Need retries without spinning in a tight loop. | Bounded retries with appropriate backoff/TTL/delay; monitor redelivery counts. |
+| Handler fails permanently | Retrying will not help. | Reject, route to a DLQ when configured, and capture enough metadata for investigation. |
+| DB commit succeeds but settlement is lost | Message can arrive again. | Use unique event IDs and deduplicate inside the DB transaction. |
+| DB write succeeds before publish runs | Business change exists without an event. | Consider a **transactional outbox** to save the DB record and event in one DB transaction. |
 
-**Ví dụ idempotency:** Event `evt-1001` yêu cầu gửi hóa đơn. Listener đã tạo hóa đơn nhưng mất kết nối trước khi accept. Broker có thể giao lại `evt-1001`; listener phải nhận diện ID này đã xử lý và tránh tạo hóa đơn thứ hai. Dùng bảng đánh dấu xử lý với unique constraint và ghi dấu trong cùng transaction với thay đổi nghiệp vụ (nếu khả thi).
+**Idempotency example:** Event `evt-1001` requests issuing an invoice. The listener creates the invoice but loses its connection before accepting. The broker may redeliver `evt-1001`; the listener must detect that this ID was already processed and avoid creating a second invoice. Use a processed-events table with a unique constraint and record it within the same transaction as the business change whenever possible.
 
-**Không suy diễn tương đương transaction:** transaction/channel của RabbitMQ AMQP 0.9.1, database transaction và `CompletableFuture` của publisher là các cơ chế khác nhau. Việc đổi sang `spring-rabbitmq-client` không tự tạo transaction phân tán giữa DB và RabbitMQ. Khi cần cam kết publish cùng thay đổi DB, cân nhắc outbox; khi cần xử lý một event duy nhất, dùng idempotency.
+**Do not assume transaction equivalence:** RabbitMQ AMQP 0.9.1 channel transactions, database transactions, and publisher `CompletableFuture`s are completely distinct mechanisms. Switching to `spring-rabbitmq-client` does not create a distributed transaction between your DB and RabbitMQ. When publishing must commit atomically with DB state, consider an outbox; when an event must be applied at most once, use idempotency.
 
-## 9. Quan sát hoạt động và kiểm tra thực hành
+## 9. Observing Behavior and Hands-On Testing
 
-Tùy hạ tầng, có thể quan sát RabbitMQ Management UI, log ứng dụng, metrics và tracing/observation của native RabbitMQ AMQP 1.0 client. Các câu hỏi vận hành quan trọng:
+Depending on your infrastructure, inspect the RabbitMQ Management UI, application logs, metrics, and native RabbitMQ AMQP 1.0 client tracing/observations. Key operational questions:
 
-- Producer tạo event nào, gửi đến exchange/routing key nào, future hoàn thành thành công/thất bại hay timeout?
-- Exchange, binding và queue có tồn tại, cùng vhost/permission với client không?
-- Số message **ready** và **unacknowledged** tăng vì thiếu consumer hay vì listener xử lý chậm?
-- Listener có nhận đúng message không, có re-delivery lặp lại, số message vào DLQ đang tăng không?
-- Người vận hành có theo dấu được cùng `eventId` từ DB nghiệp vụ đến publish, consume, settlement và DLQ không?
+- Which events is the producer creating, to which exchange/routing key, and do futures succeed, fail, or time out?
+- Do the exchange, binding, and queue exist in the same vhost with client permissions?
+- Are **ready** and **unacknowledged** message counts rising due to missing consumers or slow listeners?
+- Are listeners receiving the right messages, experiencing repeated redeliveries, or driving up DLQ volume?
+- Can operators trace the same `eventId` from the business DB through publish, consume, settlement, and DLQ?
 
-### Quy trình thử nghiệm
+### Testing Procedure
 
-1. Chạy RabbitMQ phiên bản hỗ trợ AMQP 1.0, tạo user/vhost phù hợp; khởi động ứng dụng dùng cấu hình ở mục 5.
-2. Xác nhận exchange `orders.events`, queue `orders.created.q` và binding `order.created` xuất hiện trong RabbitMQ Management UI.
-3. Gọi `OrderEventPublisher.publishOrderCreated("ORD-1001")` từ một luồng thử nghiệm hoặc endpoint phát sự kiện; quan sát `CompletableFuture` và log `@RabbitListener`.
-4. Dừng consumer rồi gửi thêm sự kiện: queue phải giữ message theo cấu hình hiện có; bật lại consumer và xác nhận nó tiếp tục nhận.
-5. Chuyển sang listener manual settlement của mục 7; thử payload rỗng để quan sát reject, và thử lỗi tạm thời để đánh giá chính sách requeue.
-6. Cấu hình DLX/DLQ cho queue và retry hữu hạn; mô phỏng một lỗi không thể khắc phục, xác minh message được chuyển đến nơi dự kiến.
-7. Gửi cùng `eventId` nhiều lần để xác nhận xử lý nghiệp vụ không lặp; theo dõi metrics và log để thấy sự khác nhau giữa delivery và side effect.
+1. Run a RabbitMQ version supporting AMQP 1.0 and create the user/vhost; start the app with the configuration from Section 5.
+2. Confirm exchange `orders.events`, queue `orders.created.q`, and binding `order.created` appear in the RabbitMQ Management UI.
+3. Call `OrderEventPublisher.publishOrderCreated("ORD-1001")` from a test flow or trigger endpoint; observe the `CompletableFuture` result and `@RabbitListener` logs.
+4. Stop the consumer and publish more events: the queue should retain messages per its configuration; restart the consumer and verify it resumes receiving.
+5. Switch to the manual-settlement listener from Section 7; send an empty payload to observe reject behavior, and simulate a transient error to evaluate your requeue policy.
+6. Configure DLX/DLQ on the queue with bounded retries; simulate an unrecoverable error and verify the message arrives in the expected DLQ.
+7. Send the same `eventId` multiple times to verify business logic does not execute twice; watch metrics and logs to distinguish deliveries from side effects.
 
-Với hệ thống sản xuất, ưu tiên thêm cảnh báo khi DLQ tăng, khi message ready/unacknowledged vượt ngưỡng, và khi publish future lỗi/timeout.
+For production systems, add alerts on DLQ growth, `ready`/`unacknowledged` queue thresholds, and publish future failures/timeouts.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**“Có `spring-rabbit` trong dependency tree tức là vẫn dùng AMQP 0.9.1?”** Không. `spring-rabbitmq-client` kéo theo `spring-rabbit` để dùng chung một số API Spring; protocol thực tế của `RabbitAmqpTemplate` là AMQP 1.0.
+**"Having `spring-rabbit` in the dependency tree means AMQP 0.9.1 is still being used?"** No. `spring-rabbitmq-client` pulls in `spring-rabbit` to share certain Spring APIs; `RabbitAmqpTemplate` actually speaks AMQP 1.0.
 
-**“Đổi `RabbitTemplate` thành `RabbitAmqpTemplate` là đủ?”** Chưa đủ. Cần cấu hình `Environment`, connection factory AMQP 1.0, admin và listener container factory đúng loại; đồng thời rà soát kết quả publish bất đồng bộ, settlement, retry và vận hành.
+**"Swapping `RabbitTemplate` for `RabbitAmqpTemplate` is enough?"** Not enough. You must configure an AMQP 1.0 `Environment`, connection factory, admin, and matching listener container factory, and review asynchronous publish handling, settlement, retries, and operations.
 
-**“`spring-rabbitmq-client` chạy được mọi broker AMQP 1.0?”** Không. Module này bám vào RabbitMQ AMQP 1.0 Java client. Từ Spring AMQP 4.1 có module riêng `spring-amqp-client` hỗ trợ AMQP 1.0 đa broker dựa trên Qpid ProtonJ2.
+**"`spring-rabbitmq-client` works with any AMQP 1.0 broker?"** No. This module targets the RabbitMQ AMQP 1.0 Java client. Starting in Spring AMQP 4.1, a separate `spring-amqp-client` module provides multi-broker AMQP 1.0 support based on Qpid ProtonJ2.
 
-**“`@RabbitListener` trong AMQP 1.0 có thể nhận `com.rabbitmq.client.Channel` và gọi `basicAck`?”** Không. Đó là API 0.9.1. Với AMQP 1.0, dùng settlement qua `AmqpAcknowledgment` hoặc `Consumer.Context` nếu cần kiểm soát thủ công.
+**"Can `@RabbitListener` in AMQP 1.0 inject `com.rabbitmq.client.Channel` and call `basicAck`?"** No. That is an AMQP 0.9.1 API. In AMQP 1.0, settle deliveries via `AmqpAcknowledgment` or `Consumer.Context` when manual control is needed.
 
-**“Publish future thành công nghĩa là đơn hàng đã được consumer xử lý?”** Không. Publish outcome chỉ phản ánh giai đoạn gửi/broker; thành công cuối cùng của nghiệp vụ phải được ghi nhận riêng.
+**"A successful publish future means the consumer has processed the order?"** No. The publish outcome only reflects delivery to the broker; final business completion must be tracked separately.
 
-**“Mọi message reject đều xuất hiện trong DLQ?”** Không. Broker cần policy hoặc cấu hình dead-letter phù hợp; không có cấu hình đó, message có thể bị loại bỏ. Hãy kiểm tra behavior thực tế của queue đang dùng.
+**"Does every rejected message appear in the DLQ?"** No. The broker requires an appropriate dead-letter policy or queue configuration; otherwise, rejected messages can be discarded. Always verify the actual behavior of the queue type you use.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Spring AMQP 4.0 — RabbitMQ AMQP 1.0 Support](https://docs.spring.io/spring-amqp/reference/4.0/rabbitmq-amqp-client.html): các lớp `Environment`, `SingleAmqpConnectionFactory`, `RabbitAmqpAdmin`, `RabbitAmqpTemplate`, `RabbitAmqpListenerContainer` và manual settlement.
-- [Spring AMQP 4.0 — What's New](https://docs.spring.io/spring-amqp/reference/4.0/whats-new.html): thời điểm giới thiệu module mới và thay đổi lớn của Spring AMQP 4.0.
-- [Spring AMQP — Generic AMQP 1.0 Support](https://docs.spring.io/spring-amqp/reference/amqp10-client.html): phân biệt `spring-amqp-client` từ Spring AMQP 4.1 với module RabbitMQ-specific.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): starter và thuộc tính cấu hình theo dòng Spring Boot tương ứng.
-- [RabbitMQ — AMQP 1.0](https://www.rabbitmq.com/docs/amqp): RabbitMQ 4.0+ hỗ trợ AMQP 1.0 native và cách negotiation giao thức.
-- [RabbitMQ AMQP 1.0 Java Client](https://rabbitmq.github.io/rabbitmq-amqp-java-client/stable/htmlsingle/): cấu hình môi trường, connection, message publisher, consumer, metrics và observation.
+- [Spring AMQP 4.0 — RabbitMQ AMQP 1.0 Support](https://docs.spring.io/spring-amqp/reference/4.0/rabbitmq-amqp-client.html): `Environment`, `SingleAmqpConnectionFactory`, `RabbitAmqpAdmin`, `RabbitAmqpTemplate`, `RabbitAmqpListenerContainer`, and manual settlement.
+- [Spring AMQP 4.0 — What's New](https://docs.spring.io/spring-amqp/reference/4.0/whats-new.html): introduction of the new module and major changes in Spring AMQP 4.0.
+- [Spring AMQP — Generic AMQP 1.0 Support](https://docs.spring.io/spring-amqp/reference/amqp10-client.html): distinguishing `spring-amqp-client` (from Spring AMQP 4.1) from the RabbitMQ-specific module.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): starters and configuration properties for the corresponding Spring Boot line.
+- [RabbitMQ — AMQP 1.0](https://www.rabbitmq.com/docs/amqp): native AMQP 1.0 support in RabbitMQ 4.0+ and protocol negotiation.
+- [RabbitMQ AMQP 1.0 Java Client](https://rabbitmq.github.io/rabbitmq-amqp-java-client/stable/htmlsingle/): environment configuration, connections, message publishers, consumers, metrics, and observation.
 
-Điểm cần nhớ khi học **Spring AMQP** là: `RabbitTemplate` là đường quen thuộc cho AMQP 0.9.1; **`RabbitAmqpTemplate`** trong **`spring-rabbitmq-client` từ 4.0** là đường dành cho **AMQP 1.0 trên RabbitMQ**. Dù đổi protocol, ứng dụng xử lý bất đồng bộ đáng tin cậy vẫn cần thiết kế topology, xác nhận giao nhận, retry, dead-letter, idempotency, giao dịch và khả năng quan sát như những phần không thể tách rời.
+The key takeaway when learning **Spring AMQP** is: `RabbitTemplate` is the familiar path for AMQP 0.9.1; **`RabbitAmqpTemplate`** in **`spring-rabbitmq-client` from 4.0 onward** is the path for **AMQP 1.0 on RabbitMQ**. Even when switching protocols, reliable asynchronous applications still require topology design, delivery confirmation, retries, dead-lettering, idempotency, transactions, and observability as inseparable parts.

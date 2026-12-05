@@ -1,16 +1,16 @@
-# Security context trong web hoặc event test
+# Security Context in Web or Event Tests
 
-## 1. Xác định ranh giới cần kiểm chứng
+## 1. Identify the boundaries to verify
 
-Trong Spring Modulith, một lời gọi HTTP được xác thực có thể đi qua controller, gọi public module API rồi phát `ApplicationEvent` cho một listener khác. **Security context trong HTTP request** và **ngữ cảnh thực thi của event listener** không mặc nhiên là một thứ, đặc biệt khi event được xử lý bất đồng bộ, sau transaction commit hoặc qua broker.
+In Spring Modulith, an authenticated HTTP call may pass through a controller, invoke a public module API, and then publish an `ApplicationEvent` to another listener. **The security context of an HTTP request** and **the execution context of an event listener** are not inherently the same thing, especially when events are processed asynchronously, after transaction commit, or via a broker.
 
-Bài thuộc chương **Security testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu học phần là kiểm chứng ranh giới bằng `ApplicationModules.verify()` và luật phụ thuộc module; thực hành `@ApplicationModuleTest`, event/database/integration test và quality gate CI. Ở đây chỉ tập trung sâu vào câu hỏi: **ai đang là principal tại thời điểm gọi module API và tại thời điểm xử lý event, và test nào chứng minh điều đó?**
+This lesson belongs to the **Security testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module's goal is to verify boundaries with `ApplicationModules.verify()` and module dependency rules; and to practice `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates. Here the focus is specifically on: **who is the principal when calling a module API and when handling an event, and which tests prove it?**
 
-Ba bất biến cần bảo vệ:
+Three invariants to protect:
 
-1. **HTTP → public module API:** principal đủ quyền mới được kích hoạt command; không đủ quyền thì không có business event.
-2. **Module API → synchronous event:** event ghi nhận `actorId` lấy từ danh tính **đã được xác thực ở command boundary**, không tin dữ liệu caller tự khai.
-3. **Async/event/broker:** listener không được coi `SecurityContextHolder` là bằng chứng user gốc vẫn còn; khi chuyển trust boundary, phải có chính sách identity và authorization rõ ràng.
+1. **HTTP → public module API:** only a principal with sufficient authority may trigger the command; without permission, no business event is emitted.
+2. **Module API → synchronous event:** the event records `actorId` obtained from the identity **authenticated at the command boundary**, never trusting caller-supplied fields.
+3. **Async/event/broker:** listeners must not treat `SecurityContextHolder` as proof that the original user is still present; when crossing trust boundaries, explicit identity and authorization policies are required.
 
 ```mermaid
 flowchart LR
@@ -20,32 +20,32 @@ flowchart LR
     METHOD --> EVENT["OrderPlaced(orderId, actorId)"]
     EVENT --> LISTENER["@EventListener audit"]
     LISTENER --> SINK["Audit sink"]
-    ASYNC["Async / broker listener"] -.->|"Không mặc định giữ context HTTP"| LISTENER
+    ASYNC["Async / broker listener"] -.->|"Does not keep HTTP context by default"| LISTENER
 ```
 
-**Phân biệt chứng cứ:** `@WithMockUser` hoặc MockMvc `user()` kiểm tra policy với test authentication, **không** kiểm tra chữ ký JWT hay credential thật. `@ApplicationModuleTest` kiểm Spring event và các bean trong module, **không tự chạy HTTP filter chain**. `ApplicationModules.verify()` kiểm phụ thuộc package, **không đọc principal**.
+**Distinguishing evidence:** `@WithMockUser` or MockMvc `user()` tests policy with a test authentication, **not** real JWT signatures or credentials. `@ApplicationModuleTest` tests Spring events and beans within a module, **without automatically running the HTTP filter chain**. `ApplicationModules.verify()` checks package dependencies, **without reading principals**.
 
-## 2. SecurityContext được thiết lập và tồn tại trong phạm vi nào?
+## 2. Where is SecurityContext established and what is its scope?
 
-`SecurityContextHolder.getContext().getAuthentication()` là cách một đoạn code Spring Security đọc authentication của luồng hiện tại. Với chiến lược mặc định, holder thường dùng **ThreadLocal**: ngữ cảnh gắn với thread, không tự động được sao chép một cách an toàn qua mọi executor, broker hoặc JVM.
+`SecurityContextHolder.getContext().getAuthentication()` is how Spring Security code reads the current thread's authentication. With the default strategy, the holder uses a **ThreadLocal**: context is bound to the thread and is not automatically copied safely across executors, brokers, or JVMs.
 
-| Đường thực thi | Context có được cấp từ đâu? | Điều test phải làm rõ |
+| Execution path | Where does context come from? | What tests must clarify |
 | --- | --- | --- |
-| HTTP request qua Spring Security | Filter chain xác thực/cấp authentication và quản lý vòng đời | Status, authority, principal ở controller và service |
-| Unit test service bằng `new` | Không có Spring Test context tự tạo authentication | Phải thiết lập mock context thủ công nếu code phụ thuộc nó; không kiểm AOP |
-| `@ApplicationModuleTest` với `@WithMockUser` | Spring Security Test tạo test authentication | Method security và event behavior qua Spring beans |
-| `@EventListener` đồng bộ | Thường chạy trên thread publisher với multicaster đồng bộ mặc định | Context có thể đọc được **ở thời điểm đó**; không lấy làm hợp đồng vận chuyển |
-| `@Async` / executor thread | Không mặc định kế thừa context theo cách có thể tin cậy | Cần propagation **có chủ đích** hoặc đưa trusted actor metadata vào event |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Phụ thuộc thời điểm callback, transaction và executor | Không giả định context luôn còn, cũng không mặc định listener chạy nếu test rollback |
-| Kafka/RabbitMQ consumer | Thread/process xử lý message, không phải HTTP request gốc | Xác thực message/service identity và kiểm authorization riêng |
+| HTTP request via Spring Security | Filter chain authenticates/sets authentication and manages lifecycle | Status, authority, principal in controller and service |
+| Service unit test using `new` | No Spring Test context creating authentication | Must set mock context manually if code depends on it; does not test AOP |
+| `@ApplicationModuleTest` with `@WithMockUser` | Spring Security Test creates test authentication | Method security and event behavior via Spring beans |
+| Synchronous `@EventListener` | Usually runs on publisher thread under default sync multicaster | Context may be readable **at that point**; do not treat as a transport contract |
+| `@Async` / executor thread | Does not reliably inherit context by default | Needs **intentional** propagation or trusted actor metadata in the event |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Depends on callback timing, transaction, and executor | Do not assume context remains, nor that the listener runs if tests roll back |
+| Kafka/RabbitMQ consumer | Message-processing thread/process, not the original HTTP request | Verify message/service identity and enforce separate authorization |
 
-Nhầm lẫn hay gặp là gọi `SecurityContextHolder.getContext()` trong một listener background rồi **coi null là user nội bộ toàn quyền**. Điều đó là fail-open. Mặt khác, việc một synchronous listener nhìn thấy Alice trong test không chứng minh cùng listener sẽ nhìn thấy Alice khi chuyển sang `@Async`.
+A common mistake is calling `SecurityContextHolder.getContext()` inside a background listener and **treating null as a fully privileged internal user**. That is fail-open. Conversely, a synchronous listener seeing Alice in a test does not prove the same listener will see Alice once switched to `@Async`.
 
-**Mục tiêu thiết kế:** thực hiện kiểm tra quyền trước khi phát event; đưa vào event những metadata audit tối thiểu đã được lấy từ **nguồn tin cậy**, nhưng không biến `actorId` trong payload thành quyền thực thi mới.
+**Design goal:** enforce permission checks before publishing events; attach minimal audit metadata to the event taken from a **trusted source**, without turning `actorId` in the payload into a fresh execution privilege.
 
-## 3. Kiến trúc cho ví dụ end-to-end: web → module API → event
+## 3. Architecture for the end-to-end example: web → module API → event
 
-Ta sử dụng một ứng dụng minh họa có module `orders`:
+We use an illustrative application with an `orders` module:
 
 ```text
 com.example.shop
@@ -62,7 +62,7 @@ com.example.shop
         └── LoggingOrderAuditSink.java
 ```
 
-**Quy tắc nghiệp vụ của bài:** chỉ principal có authority `orders:write` mới được gọi `place(orderId)`. Service **không nhận actorId từ HTTP body**; nó đọc principal đã được Spring Security thiết lập, rồi publish `OrderPlaced(orderId, actorId)`. Listener xử lý event và gửi tới một audit sink.
+**Business rule for this lesson:** only principals with the `orders:write` authority may invoke `place(orderId)`. The service **does not accept actorId from the HTTP body**; it reads the principal established by Spring Security, then publishes `OrderPlaced(orderId, actorId)`. The listener handles the event and forwards it to an audit sink.
 
 ```mermaid
 sequenceDiagram
@@ -83,9 +83,9 @@ sequenceDiagram
     Controller-->>Test: 202 Accepted
 ```
 
-Ví dụ dùng **listener đồng bộ** để test có điểm hoàn tất xác định. Audit sink được thay bằng Mockito trong bài integration: test chứng minh đường **HTTP filter → module API → event listener → audit port**, chứ chưa chứng minh database audit đã commit. Nếu cần persistence, dùng một bài database integration riêng.
+The example uses a **synchronous listener** so the test has a deterministic completion point. The audit sink is replaced with Mockito in the integration test: the test proves the **HTTP filter → module API → event listener → audit port** path, not that a database audit record committed. If persistence is needed, use a dedicated database integration test.
 
-### Public API và event
+### Public API and event
 
 ```java
 // src/main/java/com/example/shop/orders/OrderCommands.java
@@ -111,11 +111,11 @@ public record OrderPlaced(
 }
 ```
 
-`actorId` ở đây chỉ phục vụ **audit attribution**, không phải bearer token, mật khẩu hoặc bằng chứng cho phép một consumer bên ngoài tự cấp quyền. Trong ứng dụng thật, event còn có thể chứa `eventId`, thời gian và correlation ID phù hợp.
+`actorId` here serves solely for **audit attribution**, not as a bearer token, password, or proof allowing an external consumer to grant itself permissions. In a real application, the event might also carry an `eventId`, timestamp, and correlation ID as appropriate.
 
-## 4. Implementation: lấy trusted principal tại command boundary
+## 4. Implementation: reading the trusted principal at the command boundary
 
-Service triển khai public module API:
+Service implementing the public module API:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -160,16 +160,16 @@ class OrderCommandService implements OrderCommands {
 }
 ```
 
-**Vì sao đặt `@PreAuthorize` trên service API?** Request HTTP đi qua filter chain trước, nhưng module khác cũng có thể gọi `OrderCommands` bằng dependency injection. Method security bảo vệ ranh giới Java chung thay vì chỉ một controller.
+**Why put `@PreAuthorize` on the service API?** HTTP requests go through the filter chain first, yet other modules can also invoke `OrderCommands` via dependency injection. Method security protects the shared Java boundary rather than just a single controller.
 
-**Điểm kiểm tra quan trọng:**
+**Key verification points:**
 
-- Phải gọi **Spring-managed `OrderCommands` bean/proxy**, không tự tạo service bằng `new`; nếu không, method-security AOP không chạy.
-- `@EnableMethodSecurity` phải thực sự có mặt trong test và production context.
-- `authentication.getName()` chỉ được dùng sau một policy yêu cầu authentication phù hợp; không dùng actor ID do client tự gửi.
-- Nếu ứng dụng cần chống duplicate/ownership/tenant restrictions, đặt thêm policy nghiệp vụ/DB tại command boundary. Bài này tập trung vào **context identity và quyền write**.
+- You must call the **Spring-managed `OrderCommands` bean/proxy**, not instantiate the service with `new`; otherwise method-security AOP will not run.
+- `@EnableMethodSecurity` must actually be present in both test and production contexts.
+- `authentication.getName()` is only read after a policy requiring proper authentication; never use a client-supplied actor ID.
+- If the application requires deduplication, ownership, or tenant restrictions, enforce those business/DB policies at the command boundary as well. This lesson focuses on **context identity and write authority**.
 
-### HTTP controller và method-security configuration
+### HTTP controller and method-security configuration
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -231,13 +231,13 @@ class OrdersSecurityConfiguration {
 }
 ```
 
-Đây là **cấu hình minh họa** cho ứng dụng thử nghiệm: HTTP Basic tạo entry point để test phân biệt anonymous (401) và authenticated nhưng thiếu authority (403); test không gửi password thật. Với production OAuth2 resource server/JWT, cần cấu hình filter chain/`JwtAuthenticationConverter` theo thiết kế thật và **test riêng** claim mapping, signature/issuer/audience/expiry.
+This is an **illustrative configuration** for the sample app: HTTP Basic provides an entry point so tests distinguish anonymous (401) from authenticated without authority (403); tests do not send real passwords. For a production OAuth2 resource server/JWT setup, configure the filter chain and `JwtAuthenticationConverter` per the real design and **separately test** claim mapping, signature, issuer, audience, and expiry.
 
-Vì HTTP `POST` thường chịu CSRF protection trong cấu hình dạng trên, bài MockMvc test bên dưới luôn dùng `csrf()`. Nếu production là stateless bearer API và đã có policy CSRF khác, phải test theo policy thực tế, không sao chép cấu hình này nguyên xi.
+Because HTTP `POST` is subject to CSRF protection in configurations like the one above, the MockMvc test below always includes `csrf()`. If production is a stateless bearer API with a different CSRF policy, test according to the real policy instead of copying this configuration verbatim.
 
-## 5. Event listener và audit port: không tái xác thực từ event
+## 5. Event listener and audit port: do not re-authenticate from events
 
-Audit port nội bộ:
+Internal audit port:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/OrderAuditSink.java
@@ -250,7 +250,7 @@ interface OrderAuditSink {
 }
 ```
 
-Listener đồng bộ:
+Synchronous listener:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -277,7 +277,7 @@ class OrderAuditListener {
 }
 ```
 
-Một adapter tối giản cho môi trường minh họa:
+A minimal adapter for the sample environment:
 
 ```java
 // src/main/java/com/example/shop/orders/internal/
@@ -303,13 +303,13 @@ class LoggingOrderAuditSink implements OrderAuditSink {
 }
 ```
 
-Trong production, một audit sink có thể ghi DB và đòi hỏi transaction/retention/access control; log trong ví dụ **không phải bằng chứng audit bền vững**. Bài test sẽ thay sink bằng `@MockitoBean` để quan sát input mà không tạo kết nối ngoài.
+In production, an audit sink might write to a database and require transactions, retention, and access controls; logging in this example **is not durable audit evidence**. The test will replace the sink with `@MockitoBean` to observe inputs without opening external connections.
 
-**Ranh giới tin cậy:** `OrderAuditListener` dùng `actorId` làm metadata để ghi nhận hành động **đã qua kiểm tra quyền ở command boundary**. Nếu ai đó có thể tự gọi `ApplicationEventPublisher.publishEvent(new OrderPlaced(..., "admin"))`, listener vẫn nhận event; vì vậy **không được coi `actorId` trong event là authentication hoặc quyền thanh toán**. Các subscriber thay đổi trạng thái quan trọng phải có chính sách tin cậy/authorization độc lập.
+**Trust boundary:** `OrderAuditListener` uses `actorId` as metadata to record an action **already authorized at the command boundary**. If anyone can directly call `ApplicationEventPublisher.publishEvent(new OrderPlaced(..., "admin"))`, the listener still receives the event; therefore **never treat `actorId` inside an event as authentication or authorization to pay/act**. Subscribers mutating critical state must enforce independent trust and authorization policies.
 
-## 6. Ví dụ end-to-end: MockMvc → public API → event listener
+## 6. End-to-end example: MockMvc → public API → event listener
 
-Đây là bài integration test xuyên suốt đường in-process ở mục 3–5. Chạy Spring Boot context, Spring Security filters, method-security interceptor, event bus và listener thật; chỉ **audit sink** được mock.
+This is an integration test spanning the in-process path from sections 3–5. It runs the Spring Boot context, Spring Security filters, method-security interceptor, event bus, and real listener; only the **audit sink** is mocked.
 
 ```java
 // src/test/java/com/example/shop/orders/internal/
@@ -398,29 +398,29 @@ class OrderWebEventSecurityIT {
 }
 ```
 
-**Điều kiện để ví dụ chạy:**
+**Prerequisites for the example to run:**
 
-- Java/Spring Boot với Spring Security, `spring-security-test`, Spring Modulith dependencies và Mockito Test Bean Override của Spring Framework 6.2+.
-- `ShopApplication` dùng `@SpringBootApplication` tại `com.example.shop` và package scan bao trùm `orders.internal`; `OrdersSecurityConfiguration` được đăng ký.
-- `OrderCommandService` được inject qua Spring proxy. Handler `OrderAuditListener` chạy đồng bộ theo default multicaster; không dùng `@Async`.
-- `OrderAuditSink` có implementation production `LoggingOrderAuditSink` và được thay bằng mock cho test. `@MockitoBean` mặc định reset mock giữa các test method; nếu tùy chỉnh reset policy thì phải quản lý state.
-- Bài không yêu cầu DB hoặc Kafka broker; **end-to-end ở đây là toàn bộ đường HTTP → application event → audit port trong một process**, không phải end-to-end tới database/nhà cung cấp ngoài.
+- Java/Spring Boot with Spring Security, `spring-security-test`, Spring Modulith dependencies, and Spring Framework 6.2+ Mockito Test Bean Override.
+- `ShopApplication` uses `@SpringBootApplication` in `com.example.shop` with package scanning covering `orders.internal`; `OrdersSecurityConfiguration` is registered.
+- `OrderCommandService` is injected through a Spring proxy. `OrderAuditListener` executes synchronously under the default multicaster; `@Async` is not enabled.
+- `OrderAuditSink` has the production implementation `LoggingOrderAuditSink` and is replaced with a mock for tests. `@MockitoBean` resets mocks between test methods by default; if you customize the reset policy, manage state explicitly.
+- This lesson requires no DB or Kafka broker; **end-to-end here means the full HTTP → application event → audit port path within a single process**, not end-to-end to a database or external provider.
 
-**Ba bằng chứng độc lập:**
+**Three independent pieces of evidence:**
 
-| Trường hợp | HTTP | Event side effect | Kết luận |
+| Case | HTTP | Event side effect | Conclusion |
 | --- | --- | --- | --- |
-| Alice có `orders:write` | 202 | Audit nhận đúng `actorId=alice` | Context được gắn vào command, event chứa trusted actor |
-| Bob chỉ có `orders:read` | 403 | Audit **không bị gọi** | Method security từ chối và không phát event |
-| Anonymous | 401 | Audit **không bị gọi** | Filter chain chặn trước business command |
+| Alice has `orders:write` | 202 | Audit receives exact `actorId=alice` | Context is attached to command; event carries trusted actor |
+| Bob only has `orders:read` | 403 | Audit is **not called** | Method security denies and emits no event |
+| Anonymous | 401 | Audit is **not called** | Filter chain blocks before business command |
 
-Đừng chỉ assert HTTP status: một implementation có thể trả 403 **sau khi** đã phát event nếu policy đặt sai chỗ. `verifyNoInteractions(audit)` giúp bắt tác động không mong muốn trên listener đồng bộ.
+Do not assert only HTTP status: an implementation could return 403 **after** already publishing an event if the policy is misplaced. `verifyNoInteractions(audit)` catches unwanted side effects on synchronous listeners.
 
-**Giới hạn:** `user(...)` của Spring Security Test **không xác thực HTTP Basic password hoặc JWT signature thật**. Nó gắn một test principal vào MockMvc request để kiểm security rules và wiring.
+**Limitation:** Spring Security Test's `user(...)` **does not validate HTTP Basic passwords or real JWT signatures**. It attaches a test principal to the MockMvc request to verify security rules and wiring.
 
 ## 7. Module event test: `@WithMockUser` + `@ApplicationModuleTest` + `Scenario`
 
-Khi chỉ cần kiểm public module API và event behavior, không cần HTTP controller/filter chain, module test có thể gọn hơn.
+When you only need to test the public module API and event behavior, without the HTTP controller or filter chain, module tests can be leaner.
 
 ```java
 // src/test/java/com/example/shop/orders/internal/
@@ -488,19 +488,19 @@ class OrderModuleSecurityTests {
 }
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `@ApplicationModuleTest` chỉ bootstrap phạm vi module phù hợp; `@Import` bảo đảm config method security của ví dụ được đưa vào test context khi cần.
-- `@WithMockUser` thiết lập authentication test cho luồng test, không cần password/token có hiệu lực.
-- `Scenario.stimulate(...)` **gọi public API thật**, rồi chờ một `OrderPlaced` **do use case phát**; không tự publish `OrderPlaced` rồi “quan sát lại input của chính test”.
-- `verify(audit)` chứng minh listener được đăng ký và nhận đúng actor ID trong cấu hình đồng bộ.
-- Test Bob bảo vệ method-security enforcement. Nếu bỏ `@EnableMethodSecurity` hoặc `@PreAuthorize`, test deny phải đỏ.
+- `@ApplicationModuleTest` bootstraps only the relevant module scope; `@Import` ensures the example's method security config is included in the test context when needed.
+- `@WithMockUser` establishes a test authentication for the test flow, requiring no valid password or token.
+- `Scenario.stimulate(...)` **calls the real public API**, then waits for an `OrderPlaced` **emitted by the use case**; it does not manually publish `OrderPlaced` and "re-observe the test's own input."
+- `verify(audit)` proves the listener is registered and receives the exact actor ID in the synchronous configuration.
+- Bob's test protects method-security enforcement. If `@EnableMethodSecurity` or `@PreAuthorize` is removed, the deny test must fail.
 
-**Khác với web test:** bài này không kiểm HTTP authentication filter, status 401/403 hay CSRF. Ngược lại, HTTP test ở mục 6 kiểm đường controller và filter chain thực tế mà không cần kéo các module ngoài vào test.
+**Difference from web tests:** this test does not check HTTP authentication filters, 401/403 status codes, or CSRF. Conversely, the HTTP test in section 6 tests the real controller and filter chain without pulling external modules into the test.
 
-## 8. Event bất đồng bộ và broker: không mượn SecurityContext HTTP
+## 8. Async events and brokers: do not borrow the HTTP SecurityContext
 
-Một thay đổi tưởng nhỏ có thể làm sai giả định:
+A seemingly minor change can break assumptions:
 
 ```java
 @Async
@@ -509,20 +509,20 @@ public void on(OrderPlaced event) {
     Authentication current = SecurityContextHolder
             .getContext().getAuthentication();
 
-    // current KHÔNG mặc định là Alice trên worker thread.
+    // current is NOT guaranteed to be Alice on the worker thread.
 }
 ```
 
-Với `@Async` (khi ứng dụng đã bật `@EnableAsync` và listener thực sự chạy qua executor), listener thường chạy trên thread pool khác. `SecurityContextHolder` mặc định là ThreadLocal nên authentication HTTP **không tự động được bảo đảm** ở worker thread. Nếu thiếu `@EnableAsync` hoặc cấu hình proxy tương ứng, gắn annotation thôi có thể chưa khiến lời gọi trở thành bất đồng bộ; test phải xác nhận đường thực thi thật.
+With `@Async` (when the application has enabled `@EnableAsync` and the listener actually runs on an executor), the listener typically runs on a different thread pool. `SecurityContextHolder` is ThreadLocal by default, so HTTP authentication **is not automatically guaranteed** on worker threads. Without `@EnableAsync` or matching proxy configuration, adding the annotation alone might not even make the call asynchronous; tests must verify the real execution path.
 
-Nếu listener **chỉ cần attribution cho audit**, hãy dùng `event.actorId()` đã được command tạo từ trusted authentication như mục 4; không cần propagate context.
+If the listener **only needs attribution for auditing**, use `event.actorId()` created by the command from trusted authentication as in section 4; no context propagation is needed.
 
-Nếu một tác vụ async **thật sự phải thực hiện thay mặt user**, phải thiết kế việc chuyển context có chủ đích, ví dụ sử dụng `DelegatingSecurityContextAsyncTaskExecutor` cho executor cụ thể, và kiểm tra cleanup. Tuy nhiên:
+If an async task **truly must act on behalf of a user**, design intentional context transfer—for example using `DelegatingSecurityContextAsyncTaskExecutor` for the specific executor—and test cleanup. However:
 
-- Không giả định executor wrapper tự áp dụng cho mọi `@Async` nếu chưa cấu hình đúng executor được dùng.
-- Không sử dụng propagation để vượt qua logic kiểm quyền của task; quyền có thể đã thay đổi từ lúc gửi sự kiện.
-- Không lưu `SecurityContext`/bearer token vào event bền vững hoặc gửi qua Kafka chỉ để listener có quyền.
-- Với Kafka/RabbitMQ hoặc process khác, một message **không phải authentication**. Xác định trust boundary riêng (service identity, signed/trusted message metadata, permissions/ownership lookup).
+- Do not assume an executor wrapper automatically applies to every `@Async` unless the exact executor in use is configured.
+- Do not use propagation to bypass the task's permission checks; permissions may have changed since the event was sent.
+- Never store a `SecurityContext` or bearer token in persistent events or send it over Kafka just so a listener has permissions.
+- Across Kafka/RabbitMQ or separate processes, a message **is not authentication**. Define a separate trust boundary (service identity, signed/trusted message metadata, permissions/ownership lookups).
 
 ```mermaid
 flowchart TD
@@ -530,75 +530,75 @@ flowchart TD
     API --> EVENT["OrderPlaced(actorId=alice)"]
     EVENT --> SYNC["Synchronous @EventListener"]
     EVENT --> ASYNC["@Async worker / broker consumer"]
-    SYNC -->|"Cùng thread trong cấu hình mặc định"| CTX["Có thể thấy Alice tại thời điểm xử lý"]
-    ASYNC -->|"Thread/process khác"| NOCTX["Không mặc định có Alice SecurityContext"]
+    SYNC -->|"Same thread under default config"| CTX["May see Alice at handling time"]
+    ASYNC -->|"Different thread/process"| NOCTX["No Alice SecurityContext by default"]
     NOCTX --> POLICY["Separate trusted identity / policy"]
 ```
 
-### Test đúng khi refactor từ sync sang async
+### Testing properly when refactoring from sync to async
 
-Nếu chuyển `OrderAuditListener` sang `@Async`, **đừng giữ nguyên assertion tức thời** `verify(audit).append(...)` rồi chữa bằng `Thread.sleep(...)`. Hãy dùng `verify(audit, timeout(...))`, Awaitility hoặc `Scenario` với deadline hữu hạn, và nếu nghiệp vụ cần đảm bảo thread context, test riêng bằng executor thật.
+If switching `OrderAuditListener` to `@Async`, **do not keep an immediate `verify(audit).append(...)` assertion** and patch it with `Thread.sleep(...)`. Use `verify(audit, timeout(...))`, Awaitility, or `Scenario` with a bounded deadline, and if business rules require thread context guarantees, test them explicitly with a real executor.
 
-**Bẫy đặc biệt:** `actorId` trong event là **metadata**, không chứng minh người gửi event có quyền. Một test gọi `events.publishEvent(new OrderPlaced(..., "admin"))` mà thấy audit nhận “admin” **không phải test authorization**. Test authorization phải gọi **`OrderCommands.place(...)` dưới principal cụ thể**, như ở mục 6–7.
+**Special trap:** `actorId` in an event is **metadata**, not proof that the event sender had permission. A test calling `events.publishEvent(new OrderPlaced(..., "admin"))` and seeing audit receive "admin" **is not an authorization test**. Authorization tests must call **`OrderCommands.place(...)` under a specific principal**, as in sections 6–7.
 
-## 9. Security context lifecycle, transaction và dữ liệu thử nghiệm
+## 9. Security context lifecycle, transactions, and test data
 
-### Context không được rò rỉ giữa các test
+### Context must not leak between tests
 
-`@WithMockUser` được Spring Security Test quản lý trong lifecycle test, và `SecurityContext` được làm sạch theo listener của framework. Khi test tự set context bằng tay, bắt buộc cleanup:
+`@WithMockUser` is managed by Spring Security Test within the test lifecycle, and `SecurityContext` is cleared by the framework's listener. Whenever a test sets context manually, cleanup is mandatory:
 
 ```java
 import org.springframework.security.core.context.SecurityContextHolder;
 
 try {
-    // Nếu test thật sự cần set Authentication thủ công:
+    // If a test genuinely needs to set Authentication manually:
     // SecurityContextHolder.getContext().setAuthentication(testAuth);
-    // Kích hoạt code cần kiểm tra.
+    // Trigger the code under test.
 } finally {
     SecurityContextHolder.clearContext();
 }
 ```
 
-`testAuth` là authentication do test tạo, không phải credential production. Ưu tiên `@WithMockUser`, `user()` hoặc `jwt()` của Spring Security Test để tránh manual context lifecycle khi không cần thiết.
+`testAuth` is a test-created authentication, not a production credential. Prefer Spring Security Test's `@WithMockUser`, `user()`, or `jwt()` to avoid manual context lifecycles when unnecessary.
 
-Với request MockMvc, **không kiểm principal bằng cách đọc `SecurityContextHolder` trên test thread sau khi request kết thúc**: filter chain có thể đã cleanup request context đúng thiết kế. Hãy assert dữ liệu đã được ghi tại boundary trong request/event hoặc dùng test-specific probe có kiểm soát.
+With MockMvc requests, **do not inspect the principal by reading `SecurityContextHolder` on the test thread after the request completes**: the filter chain may have properly cleared the request context by design. Assert data recorded at the boundary during the request/event or use a controlled test-specific probe.
 
-### `@TransactionalEventListener` thay đổi thời điểm quan sát
+### `@TransactionalEventListener` changes observation timing
 
-Nếu listener chuyển từ `@EventListener` sang `@TransactionalEventListener(phase = AFTER_COMMIT)`, một test `@Transactional` rồi rollback có thể **không bao giờ kích hoạt listener AFTER_COMMIT**. Khi đó:
+If a listener switches from `@EventListener` to `@TransactionalEventListener(phase = AFTER_COMMIT)`, a `@Transactional` test that rolls back may **never trigger the AFTER_COMMIT listener**. In that case:
 
-1. Dùng service thực chạy transaction và commit theo policy.
-2. Đợi một tín hiệu hoàn tất với timeout hữu hạn.
-3. Không suy ra callback giữ nguyên user context nếu chuyển qua executor/callback khác.
-4. Kiểm tra không phát event side effect khi DB transaction rollback, nếu đó là invariant nghiệp vụ.
-5. Không dùng publish event trong test đơn thuần để thay bài xác nhận transaction.
+1. Use a real service that runs a transaction and commits according to policy.
+2. Wait for a completion signal with a bounded timeout.
+3. Do not assume callbacks preserve user context when dispatched to another executor/callback.
+4. Verify no event side effects occur when a DB transaction rolls back, if that is a business invariant.
+5. Never use direct event publishing in tests merely as a substitute for verifying transactions.
 
-Cần phân biệt **event test**, **transaction test** và **broker integration test**. Một listener đồng bộ có thể chạy đúng nhưng publication sau commit hoặc Kafka consumer xử lý khác context.
+Distinguish **event tests**, **transaction tests**, and **broker integration tests**. A synchronous listener may pass while after-commit publication or Kafka consumers operate under a different context.
 
-### Dữ liệu và identity phải cô lập
+### Data and identity must be isolated
 
-Tạo `orderId` mới cho mỗi test và mock reset giữa tests. Khi cần DB, dùng test database/schema/transaction phù hợp; query đúng `orderId`. Không nhận nhầm audit của test khác và không dùng một principal global được gán cho cả test suite.
+Generate a fresh `orderId` per test and reset mocks between tests. When a DB is needed, use an appropriate test database, schema, or transaction; query by the exact `orderId`. Never accidentally observe another test's audit records or share one global principal across the entire test suite.
 
-## 10. Ma trận kiểm chứng và những lỗi hay gặp
+## 10. Verification matrix and common pitfalls
 
-| Kịch bản | Cách kích hoạt | Kỳ vọng cần assert | Bẫy thường gặp |
+| Scenario | How to trigger | Expectations to assert | Common pitfall |
 | --- | --- | --- | --- |
-| Writer hợp lệ | MockMvc `user("alice")` + `orders:write` | 202; event audit actor Alice | Chỉ assert status, không assert event |
-| Thiếu quyền | MockMvc `user("bob")` + `orders:read` | 403; không audit | Method security không bật nên event vẫn được phát |
-| Anonymous | MockMvc `anonymous()` | 401; không audit | Test không qua filter chain |
-| Module command hợp lệ | `@WithMockUser` + `Scenario.stimulate(...)` | Event đúng orderId/actorId | Test tự publish event đầu vào |
-| Module command bị chặn | `@WithMockUser` thiếu authority | `AccessDeniedException`; không event | Gọi bean bằng `new`, bỏ qua AOP |
-| Listener đồng bộ | Event bus mặc định | Audit nhận actor từ event | Đọc SecurityContext như hợp đồng bền vững |
-| Listener `@Async` | Executor thật | Đúng actor metadata hoặc context propagation có chủ đích | Giả định ThreadLocal được giữ |
-| Kafka/RabbitMQ consumer | Message broker fixture | Identity/trust policy riêng | Tin actorId trong payload như principal |
-| Transaction AFTER_COMMIT | Commit thật | Side effect xuất hiện sau commit | Test rollback và đợi vô hạn |
-| HTTP JWT | Filter/decoder test tương ứng | Claim mapping, signature/issuer/expiry đúng | `jwt()` test principal bị nhầm là crypto verification |
-| Cô lập test | Principal và ID mới | Không dùng state từ test trước | Rò rỉ SecurityContext hoặc mock interactions |
-| Architecture | `ApplicationModules.verify()` | Không có dependency sai | Tưởng verify() kiểm authentication |
+| Valid writer | MockMvc `user("alice")` + `orders:write` | 202; audit event with actor Alice | Asserting only status, not the event |
+| Missing authority | MockMvc `user("bob")` + `orders:read` | 403; no audit | Method security disabled so event still fires |
+| Anonymous | MockMvc `anonymous()` | 401; no audit | Test skips the filter chain |
+| Valid module command | `@WithMockUser` + `Scenario.stimulate(...)` | Event has matching orderId/actorId | Test publishes the input event itself |
+| Blocked module command | `@WithMockUser` missing authority | `AccessDeniedException`; no event | Instantiating bean with `new`, bypassing AOP |
+| Synchronous listener | Default event bus | Audit receives actor from event | Treating SecurityContext as a durable contract |
+| `@Async` listener | Real executor | Accurate actor metadata or intentional propagation | Assuming ThreadLocal is preserved |
+| Kafka/RabbitMQ consumer | Message broker fixture | Separate identity/trust policy | Trusting payload `actorId` as a principal |
+| AFTER_COMMIT transaction | Real commit | Side effect appears after commit | Test rolls back and waits forever |
+| HTTP JWT | Matching filter/decoder test | Claim mapping, signature/issuer/expiry pass | Mistaking `jwt()` test principal for crypto verification |
+| Test isolation | Fresh principal and ID | No state reused from prior tests | Leaked SecurityContext or mock interactions |
+| Architecture | `ApplicationModules.verify()` | No forbidden dependencies | Assuming `verify()` checks authentication |
 
-### Một số anti-pattern cần chặn
+### Key anti-patterns to block
 
-**1. Chỉ test listener bằng `publishEvent` rồi tuyên bố đã kiểm auth.**
+**1. Testing only the listener with `publishEvent` and claiming auth is tested.**
 
 ```java
 events.publishEvent(
@@ -606,68 +606,68 @@ events.publishEvent(
 );
 ```
 
-Đây là dữ liệu do test tự tạo, không đi qua `OrderCommands.place` và `@PreAuthorize`. Nó chỉ có thể giúp test listener contract, **không chứng minh nguồn event được cấp quyền**.
+This is test-fabricated data that bypasses `OrderCommands.place` and `@PreAuthorize`. It can only help test the listener contract; **it does not prove the event source was authorized**.
 
-**2. Dùng `@WithMockUser(roles = "ADMIN")` cho `hasAuthority('orders:write')` rồi chờ allow.**
+**2. Using `@WithMockUser(roles = "ADMIN")` for `hasAuthority('orders:write')` and expecting allow.**
 
-`roles` mặc định tạo authority có prefix `ROLE_`; muốn policy `orders:write` thì dùng `authorities = "orders:write"` hoặc thiết kế mapping rõ ràng.
+`roles` generates authorities with a `ROLE_` prefix by default; for an `orders:write` policy, use `authorities = "orders:write"` or design an explicit mapping.
 
-**3. Dùng `new OrderCommandService(...)` để kiểm `@PreAuthorize`.**
+**3. Using `new OrderCommandService(...)` to test `@PreAuthorize`.**
 
-Test không đi qua Spring proxy, annotation có thể không được thực thi. Sử dụng `@Autowired OrderCommands` trong test context.
+The test bypasses the Spring proxy, so the annotation may not be enforced. Use `@Autowired OrderCommands` from the test context.
 
-**4. Async listener tin tưởng vào request context cũ.**
+**4. Async listeners relying on the old request context.**
 
-Không thể giả định ThreadLocal truyền đúng qua thread pool; đưa attribution vào event và kiểm tra chính sách của tác vụ riêng khi cần.
+ThreadLocal propagation across thread pools cannot be assumed; put attribution into the event and test the specific task's policy when needed.
 
-**5. Khẳng định `@WithMockUser` hoặc `jwt()` đã test JWT signature.**
+**5. Claiming `@WithMockUser` or `jwt()` tested JWT signatures.**
 
-Hai phương thức dựng authentication cho test; muốn kiểm JWT crypto cần `JwtDecoder`/JWKS fixture với khóa test, không dùng signing key thật.
+Both construct test authentications; to test JWT cryptography, use a `JwtDecoder`/JWKS fixture with test keys, never real signing keys.
 
-## 11. Checklist và quality gate trước khi merge
+## 11. Pre-merge checklist and quality gates
 
-Một quality gate cho phạm vi bài này nên gồm:
+A quality gate for this lesson's scope should include:
 
-- **Security filter chain:** web test qua `MockMvc` với security filters bật; phân biệt 202/403/401 theo policy.
-- **Method security:** `@EnableMethodSecurity` có mặt; gọi bean `OrderCommands` qua Spring proxy, không `new` để kiểm annotation.
-- **Test principal:** dùng `user()`/`@WithMockUser`/`jwt()` của `spring-security-test`; không dùng credential thật.
-- **Identity capture:** `actorId` được lấy tại command boundary từ authentication đã được xác thực, không lấy từ request body.
-- **Event behavior:** `@ApplicationModuleTest` + `Scenario.stimulate(...)` chứng minh command thực phát event đúng; không quan sát lại event tự publish rồi gọi là security test.
-- **Negative effects:** thiếu quyền và anonymous không gửi event, không ghi audit hoặc tạo business state.
-- **Async boundary:** khi thay thành `@Async`/broker, không dựa vào ThreadLocal; có policy context propagation/service identity rõ.
-- **Transaction:** nếu listener AFTER_COMMIT, test kích hoạt commit thật và kiểm callback đúng thời điểm.
-- **Lifecycle:** không để `SecurityContext` hoặc mock calls rò rỉ giữa các test; dữ liệu/correlation ID riêng.
-- **Architecture:** `ApplicationModules.verify()` chạy độc lập để phát hiện dependency sai; không coi nó là auth test.
-- **CI:** cả module test và web security test **thực sự được runner chạy**; báo cáo test có case allowed/denied/anonymous.
-- **Required checks:** lỗi authorization, event hoặc transaction phải làm job đỏ; không `@Disabled`/`continue-on-error: true` cho gate bắt buộc.
+- **Security filter chain:** web tests run through `MockMvc` with security filters enabled; distinguishing 202/403/401 per policy.
+- **Method security:** `@EnableMethodSecurity` is present; `OrderCommands` bean is invoked through the Spring proxy, never `new` for annotation checks.
+- **Test principals:** use `spring-security-test`'s `user()`/`@WithMockUser`/`jwt()`; never use real credentials.
+- **Identity capture:** `actorId` is captured at the command boundary from verified authentication, never read from request bodies.
+- **Event behavior:** `@ApplicationModuleTest` + `Scenario.stimulate(...)` proves the real command emits the expected event; never re-observe a manually published event and call it a security test.
+- **Negative effects:** unauthorized and anonymous calls emit no events, write no audits, and create no business state.
+- **Async boundary:** when moving to `@Async`/brokers, never rely on ThreadLocal; define explicit context propagation or service identity policies.
+- **Transactions:** if using AFTER_COMMIT listeners, tests trigger real commits and verify callback timing.
+- **Lifecycle:** no `SecurityContext` or mock call leakage between tests; isolated data and correlation IDs.
+- **Architecture:** `ApplicationModules.verify()` runs independently to catch bad dependencies; do not mistake it for an auth test.
+- **CI:** both module tests and web security tests **actually execute in the runner**; test reports include allowed, denied, and anonymous cases.
+- **Required checks:** authorization, event, or transaction failures fail the job; no `@Disabled` or `continue-on-error: true` on mandatory gates.
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Required check đỏ"]
+    ARCH -->|"Fail"| BLOCK["Required check fails"]
     ARCH -->|"Pass"| MODULE["@ApplicationModuleTest + Scenario"]
     MODULE -->|"Fail"| BLOCK
     MODULE -->|"Pass"| WEB["MockMvc authentication/authorization + event"]
     WEB -->|"Fail"| BLOCK
-    WEB -->|"Pass"| ASYNC["Async/transaction tests khi có"]
+    WEB -->|"Pass"| ASYNC["Async/transaction tests if applicable"]
     ASYNC -->|"Fail"| BLOCK
-    ASYNC -->|"Pass"| OK["Các checks đạt"]
+    ASYNC -->|"Pass"| OK["Checks pass"]
 ```
 
-Ví dụ lệnh chạy phụ thuộc build setup:
+Example build commands depending on project setup:
 
 ```bash
-# Maven unit/module tests do Surefire phát hiện
+# Maven unit/module tests discovered by Surefire
 ./mvnw test
 
-# Maven integration tests nếu Failsafe đã được cấu hình
+# Maven integration tests if Failsafe is configured
 ./mvnw verify
 
-# Gradle verification tasks do dự án liên kết
+# Gradle verification tasks wired by the project
 ./gradlew test
 ./gradlew check
 ```
 
-**Không mặc định** class tên `*IT` được Maven Surefire chạy ở pha `test`. Nếu ví dụ `OrderWebEventSecurityIT` thuộc nhóm integration tests, cần cấu hình Failsafe/Gradle task và CI báo cáo đúng test được thực thi. Tương tự, `./gradlew check` chỉ chạy những verification task đã được liên kết.
+**Do not assume** classes named `*IT` are executed by Maven Surefire during the `test` phase. If `OrderWebEventSecurityIT` belongs to integration tests, configure Failsafe or a Gradle task and have CI report the tests actually executed. Likewise, `./gradlew check` only runs verification tasks that have been linked.
 
-**Kết luận:** Hãy xem `SecurityContext` là **ngữ cảnh bảo mật gắn với điểm thực thi**, không phải một phần mặc định của message. Trong web test, kiểm principal, filter chain và method API; trong module event test, gọi use case qua Spring proxy dưới `@WithMockUser`; khi event đi async/broker, chuyển sang policy identity rõ ràng và không tự trao quyền từ `actorId`. Kết hợp các bài test này với `ApplicationModules.verify()`, test transaction khi cần và CI required checks để giữ cả **ranh giới kiến trúc** lẫn **ranh giới bảo mật**.
+**Conclusion:** Treat `SecurityContext` as **security context bound to an execution point**, not a default part of a message. In web tests, verify the principal, filter chain, and method API; in module event tests, invoke the use case through the Spring proxy under `@WithMockUser`; when events move to async or brokers, switch to an explicit identity policy and never grant privileges from `actorId`. Combine these tests with `ApplicationModules.verify()`, transaction tests when needed, and CI required checks to maintain both **architectural boundaries** and **security boundaries**.

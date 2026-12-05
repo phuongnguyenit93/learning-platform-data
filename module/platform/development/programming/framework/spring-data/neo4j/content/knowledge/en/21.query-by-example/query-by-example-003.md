@@ -1,36 +1,36 @@
-# Khớp toàn bộ hoặc bất kỳ thuộc tính được chọn
+# Matching All or Any Selected Properties
 
-Khi xây dựng màn hình tìm kiếm, người dùng thường chỉ nhập một vài tiêu chí. Có người lọc theo tên và thành phố, có người chỉ nhập email hoặc trạng thái. Nếu viết một phương thức repository riêng cho từng tổ hợp, số lượng phương thức sẽ tăng nhanh và khó bảo trì.
+When building search screens, users typically enter only a few criteria. Some filter by name and city, while others enter only an email or status. Writing a separate repository method for each combination quickly causes the number of methods to grow and becomes difficult to maintain.
 
-**Query by Example (QBE)** giải quyết bài toán này bằng cách lấy một đối tượng mẫu làm điều kiện tìm kiếm. Ứng dụng điền các thuộc tính cần tìm vào đối tượng đó, tạo một **Example** và giao cho repository thực thi. **ExampleMatcher** quyết định các tiêu chí được kết hợp theo logic AND hay OR, cách so khớp chuỗi, cách xử lý giá trị null và các thuộc tính cần bỏ qua.
+**Query by Example (QBE)** solves this problem by taking a sample object as the search criterion. The application fills in the properties to search for on that object, creates an **Example**, and hands it to the repository to execute. **ExampleMatcher** decides whether criteria are combined with AND or OR logic, how strings are matched, how null values are handled, and which properties to ignore.
 
-Trong Spring Data Neo4j (SDN), **Neo4jRepository** đã tích hợp **QueryByExampleExecutor**. Bạn có thể dùng QBE trực tiếp trên repository để tìm node theo các property của entity mà không cần tự viết Cypher cho những điều kiện đơn giản.
+In Spring Data Neo4j (SDN), **Neo4jRepository** already integrates **QueryByExampleExecutor**. You can use QBE directly on the repository to find nodes by entity properties without manually writing Cypher for simple conditions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo **Probe**, **ExampleMatcher** và **Example** để tìm kiếm động.
-- Phân biệt **matching()** (khớp tất cả) và **matchingAny()** (khớp bất kỳ).
-- Chọn thuộc tính tham gia điều kiện bằng giá trị probe, **withIgnorePaths** và cách xử lý null.
-- Tùy chỉnh so khớp chuỗi và không phân biệt chữ hoa/chữ thường.
-- Dùng các phương thức QBE và fluent API để sắp xếp, phân trang, giới hạn hoặc chiếu kết quả.
-- Nhận biết khi nào QBE không đủ biểu đạt và nên chuyển sang derived query hoặc Cypher.
+- Create a **Probe**, **ExampleMatcher**, and **Example** for dynamic searching.
+- Distinguish between **matching()** (match all) and **matchingAny()** (match any).
+- Select which properties participate in the condition using probe values, **withIgnorePaths**, and null handling.
+- Customize string matching and case-insensitive matching.
+- Use QBE methods and the fluent API to sort, paginate, limit, or project results.
+- Recognize when QBE lacks expressiveness and when to switch to derived queries or Cypher.
 
-## 1. QBE gồm những thành phần nào?
+## 1. What Are the Components of QBE?
 
-QBE có bốn thành phần:
+QBE has four components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Probe** | Đối tượng miền chứa các giá trị muốn dùng làm tiêu chí |
-| **ExampleMatcher** | Cấu hình cách kết hợp tiêu chí, so khớp chuỗi, bỏ qua property và xử lý null |
-| **Example** | Đóng gói probe cùng matcher thành điều kiện truy vấn |
-| **FetchableFluentQuery** | API tùy biến việc thực thi Example, như sắp xếp, phân trang, projection và lấy kết quả |
+| **Probe** | The domain object containing the values to use as criteria |
+| **ExampleMatcher** | Configures how criteria are combined, string matching, ignored properties, and null handling |
+| **Example** | Packages the probe together with the matcher into a query condition |
+| **FetchableFluentQuery** | An API to customize Example execution, such as sorting, pagination, projection, and result retrieval |
 
-Ví dụ, nếu probe có tên là **An** và thành phố là **Hồ Chí Minh**, matcher mặc định sẽ yêu cầu cả tên và thành phố cùng khớp. Không cần tạo một phương thức repository có tên chứa hai property đó.
+For example, if a probe has name **An** and city **Ho Chi Minh City**, the default matcher requires both name and city to match. There is no need to create a repository method whose name includes both properties.
 
-## 2. Chuẩn bị entity và repository
+## 2. Preparing the Entity and Repository
 
-Giả sử ứng dụng quản lý hồ sơ người dùng:
+Suppose an application manages user profiles:
 
 ~~~java
 package com.acme.graph.domain;
@@ -99,7 +99,7 @@ public class Person {
 }
 ~~~
 
-Khai báo repository:
+Declare the repository:
 
 ~~~java
 package com.acme.graph.repository;
@@ -112,11 +112,11 @@ public interface PersonRepository
 }
 ~~~
 
-**Neo4jRepository<Person, Long>** đã cung cấp các phương thức QBE như **findAll(Example)**, **findOne(Example)**, **count(Example)**, **exists(Example)** và **findBy(Example, queryFunction)**. Không cần kế thừa thêm **QueryByExampleExecutor<Person>** vì interface đó đã là superinterface của **Neo4jRepository**.
+**Neo4jRepository<Person, Long>** already provides QBE methods such as **findAll(Example)**, **findOne(Example)**, **count(Example)**, **exists(Example)**, and **findBy(Example, queryFunction)**. There is no need to additionally extend **QueryByExampleExecutor<Person>** because that interface is already a superinterface of **Neo4jRepository**.
 
-## 3. Tạo Example đơn giản
+## 3. Creating a Simple Example
 
-Đầu tiên, tạo một probe và chỉ điền các thuộc tính muốn tìm:
+First, create a probe and populate only the properties you want to search by:
 
 ~~~java
 import java.util.List;
@@ -135,9 +135,9 @@ Example<Person> example = Example.of(probe);
 List<Person> people = personRepository.findAll(example);
 ~~~
 
-Ví dụ giả định entity có setter tương ứng cho các thuộc tính được điền. Khi chạy truy vấn, QBE chỉ đưa các property có giá trị khác null vào điều kiện theo mặc định. Các thuộc tính **email**, **status** và **id** đang null nên không tham gia điều kiện.
+The example assumes the entity has corresponding setters for the populated properties. When executing the query, QBE only includes properties with non-null values in the condition by default. The **email**, **status**, and **id** properties are null, so they do not participate in the condition.
 
-Có thể hình dung điều kiện được tạo như sau:
+You can visualize the generated condition as follows:
 
 ~~~cypher
 MATCH (p:Person)
@@ -146,15 +146,15 @@ WHERE p.name = $name
 RETURN p
 ~~~
 
-Đây là cách diễn giải logic để hiểu QBE; SDN tự tạo truy vấn thực tế dựa trên metadata entity và probe, không yêu cầu bạn viết câu Cypher trên.
+This is a logical representation to understand QBE; SDN automatically generates the actual query based on entity metadata and the probe, without requiring you to write the Cypher statement above.
 
-**Example** là đối tượng bất biến. Nếu muốn thay đổi điều kiện, hãy tạo probe hoặc Example mới thay vì cố sửa Example đã tạo.
+**Example** is an immutable object. If you want to change the conditions, create a new probe or Example instead of trying to modify an already-created Example.
 
-## 4. Khớp tất cả thuộc tính bằng matching()
+## 4. Matching All Properties with matching()
 
-**ExampleMatcher.matching()** cấu hình chế độ khớp tất cả các tiêu chí được chọn. Đây cũng là chế độ mặc định khi dùng **Example.of(probe)** mà không truyền matcher.
+**ExampleMatcher.matching()** configures the mode that matches all selected criteria. This is also the default mode when calling **Example.of(probe)** without passing a matcher.
 
-Ví dụ, tìm người có tên là **An**, thành phố là **Hồ Chí Minh** và trạng thái là **ACTIVE**:
+For example, finding people with name **An**, city **Ho Chi Minh City**, and status **ACTIVE**:
 
 ~~~java
 import java.util.List;
@@ -177,7 +177,7 @@ Example<Person> example = Example.of(probe, matcher);
 List<Person> results = personRepository.findAll(example);
 ~~~
 
-Logic tương ứng:
+Equivalent logic:
 
 ~~~text
 name = "An"
@@ -185,15 +185,15 @@ AND city = "Ho Chi Minh City"
 AND status = "ACTIVE"
 ~~~
 
-Một node chỉ được trả về khi đáp ứng tất cả các điều kiện đã chọn. **withIgnorePaths** loại property khỏi tiêu chí, kể cả khi probe có giá trị ở property đó. Trong ví dụ, ID và email không tham gia truy vấn.
+A node is only returned when it satisfies all selected conditions. **withIgnorePaths** removes properties from the criteria even when the probe has values in those properties. In the example, ID and email do not participate in the query.
 
-Dùng matching khi các tiêu chí là những điều kiện bắt buộc cùng đúng, chẳng hạn lọc hồ sơ theo thành phố, trạng thái và loại tài khoản.
+Use matching when the criteria are mandatory conditions that must all hold true together, such as filtering profiles by city, status, and account type.
 
-## 5. Khớp bất kỳ thuộc tính nào bằng matchingAny()
+## 5. Matching Any Property with matchingAny()
 
-Nếu yêu cầu tìm kiếm cho phép một trong nhiều tiêu chí khớp, dùng **ExampleMatcher.matchingAny()**.
+If the search requirement allows any one of multiple criteria to match, use **ExampleMatcher.matchingAny()**.
 
-Ví dụ, người dùng có thể nhập tên hoặc email để tìm hồ sơ:
+For example, the user can enter either a name or an email to search for profiles:
 
 ~~~java
 import java.util.List;
@@ -215,40 +215,40 @@ Example<Person> example = Example.of(probe, matcher);
 List<Person> results = personRepository.findAll(example);
 ~~~
 
-Logic tương ứng:
+Equivalent logic:
 
 ~~~text
 name = "an"
 OR email = "an@example.com"
 ~~~
 
-Chỉ cần một trong hai điều kiện đúng là hồ sơ có thể được trả về. Các property null hoặc được chỉ định bỏ qua không tạo thêm điều kiện OR.
+As long as either condition is true, the profile can be returned. Null properties or explicitly ignored properties do not add extra OR conditions.
 
-### So sánh hai chế độ
+### Comparing the Two Modes
 
-Giả sử probe chứa:
+Suppose the probe contains:
 
 - **name = "An"**
 - **city = "Da Nang"**
 - **status = "ACTIVE"**
 
-| Dữ liệu của node | matching() | matchingAny() |
+| Node data | matching() | matchingAny() |
 |---|---|---|
-| An, Da Nang, ACTIVE | Khớp | Khớp |
-| An, Hà Nội, ACTIVE | Không khớp | Khớp |
-| Bình, Da Nang, INACTIVE | Không khớp | Khớp |
-| Bình, Hà Nội, ACTIVE | Không khớp | Khớp |
-| Bình, Hà Nội, INACTIVE | Không khớp | Không khớp |
+| An, Da Nang, ACTIVE | Match | Match |
+| An, Hanoi, ACTIVE | No match | Match |
+| Binh, Da Nang, INACTIVE | No match | Match |
+| Binh, Hanoi, ACTIVE | No match | Match |
+| Binh, Hanoi, INACTIVE | No match | No match |
 
-Hãy chọn chế độ theo ý nghĩa nghiệp vụ. **matchingAny()** có thể trả về nhiều kết quả hơn vì chỉ cần một tiêu chí thỏa mãn.
+Choose the mode based on business semantics. **matchingAny()** can return more results because only one criterion needs to be satisfied.
 
-## 6. Chọn thuộc tính tham gia điều kiện
+## 6. Selecting Properties to Participate in Conditions
 
-QBE quyết định property nào được đưa vào truy vấn dựa trên giá trị probe và cấu hình matcher.
+QBE decides which properties are included in the query based on probe values and matcher configuration.
 
-### Mặc định bỏ qua null
+### Ignoring Null by Default
 
-Giá trị null trong probe được bỏ qua theo mặc định:
+Null values in the probe are ignored by default:
 
 ~~~java
 Person probe = new Person();
@@ -259,24 +259,24 @@ probe.setEmail(null);
 Example<Person> example = Example.of(probe);
 ~~~
 
-Chỉ **name** tham gia điều kiện. Các property city và email không được yêu cầu phải null.
+Only **name** participates in the condition. The city and email properties are not required to be null.
 
-Đây là điểm quan trọng khi xây dựng bộ lọc tùy chọn: không điền một property có nghĩa là không lọc theo property đó.
+This is an important point when building optional filters: leaving a property unset means not filtering by that property.
 
-### Bỏ qua property cụ thể
+### Ignoring Specific Properties
 
-Ngay cả khi probe đã có giá trị, có thể loại một property khỏi điều kiện:
+Even when the probe already has a value, you can exclude a property from the condition:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matching()
     .withIgnorePaths("id", "status");
 ~~~
 
-Thao tác này hữu ích với ID, trường quản trị, version hoặc property được điền tự động nhưng không thuộc tiêu chí tìm kiếm.
+This is useful for IDs, administrative fields, versions, or properties populated automatically that are not part of the search criteria.
 
-### Bao gồm giá trị null
+### Including Null Values
 
-Nếu muốn kiểm tra property không có giá trị, có thể dùng **withIncludeNullValues()**:
+If you want to check for properties without a value, you can use **withIncludeNullValues()**:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matching()
@@ -284,29 +284,29 @@ ExampleMatcher matcher = ExampleMatcher.matching()
     .withIgnorePaths("id");
 ~~~
 
-Khi đó các property null có thể tham gia tiêu chí. Trong Neo4j, property có giá trị null không được lưu như một giá trị riêng; thao tác gán null tương đương loại bỏ property. Điều kiện kiểm tra null vì vậy liên quan đến property không tồn tại trên node. Hãy dùng chế độ này có chủ đích, vì nó có thể khiến nhiều property chưa được điền trở thành điều kiện lọc.
+Null properties can then participate in the criteria. In Neo4j, a property with a null value is not stored as a separate value; assigning null is equivalent to removing the property. Checking for null therefore relates to properties that do not exist on the node. Use this mode intentionally, as it can turn many unset properties into filter conditions.
 
-### Cẩn thận với kiểu primitive
+### Watch Out for Primitive Types
 
-QBE xác định property có tham gia điều kiện dựa trên khả năng null. Các kiểu primitive như **int**, **long** và **boolean** luôn có giá trị mặc định, nên chúng có thể tham gia điều kiện dù ứng dụng không chủ định lọc theo chúng.
+QBE determines whether a property participates in the condition based on nullability. Primitive types like **int**, **long**, and **boolean** always have default values, so they may participate in the condition even if the application did not intend to filter on them.
 
-Ví dụ, một probe có trường **boolean active** chưa được gán sẽ có giá trị **false**. QBE có thể hiểu đó là tiêu chí tìm người không hoạt động. Với các trường lọc tùy chọn, nên dùng kiểu wrapper như **Boolean**, **Integer** hoặc **Long**, hoặc chủ động thêm property vào **withIgnorePaths**.
+For example, a probe with an unset **boolean active** field will have the value **false**. QBE may interpret that as a criterion to find inactive people. For optional filter fields, prefer wrapper types like **Boolean**, **Integer**, or **Long**, or proactively add the property to **withIgnorePaths**.
 
-## 7. Tùy chỉnh cách so khớp chuỗi
+## 7. Customizing String Matching
 
-Mặc định, các chuỗi được so khớp chính xác và phân biệt chữ hoa/chữ thường. **ExampleMatcher** cho phép thay đổi cách so khớp.
+By default, strings are matched exactly and case-sensitively. **ExampleMatcher** allows you to change the matching behavior.
 
-Các chế độ thường dùng:
+Common modes:
 
-| StringMatcher | Ý nghĩa | Ví dụ probe |
+| StringMatcher | Meaning | Probe example |
 |---|---|---|
-| **EXACT** | Khớp toàn bộ chuỗi | An |
-| **STARTING** | Chuỗi bắt đầu bằng giá trị probe | An |
-| **ENDING** | Chuỗi kết thúc bằng giá trị probe | An |
-| **CONTAINING** | Chuỗi chứa giá trị probe | An |
-| **REGEX** | Khớp theo biểu thức chính quy | ^An.* |
+| **EXACT** | Matches the entire string | An |
+| **STARTING** | String starts with the probe value | An |
+| **ENDING** | String ends with the probe value | An |
+| **CONTAINING** | String contains the probe value | An |
+| **REGEX** | Matches a regular expression | ^An.* |
 
-Ví dụ tìm người có tên chứa **an**, không phân biệt chữ hoa/chữ thường:
+Example finding people whose name contains **an**, case-insensitively:
 
 ~~~java
 import java.util.List;
@@ -331,7 +331,7 @@ Example<Person> example = Example.of(probe, matcher);
 List<Person> results = personRepository.findAll(example);
 ~~~
 
-Có thể cấu hình nhiều property với các quy tắc khác nhau:
+You can configure multiple properties with different rules:
 
 ~~~java
 ExampleMatcher matcher = ExampleMatcher.matching()
@@ -340,13 +340,13 @@ ExampleMatcher matcher = ExampleMatcher.matching()
     .withIgnorePaths("id", "city", "status");
 ~~~
 
-Quy tắc cấu hình ở cấp property sẽ ghi đè mặc định của matcher. Hỗ trợ các kiểu so khớp chuỗi phụ thuộc store; SDN hỗ trợ các kiểu như starts, contains, ends và regex. Với property không phải chuỗi, QBE dùng phép so sánh chính xác.
+Rules configured at the property level override the matcher default. Support for string matching modes depends on the store; SDN supports modes such as starts, contains, ends, and regex. For non-string properties, QBE uses exact comparison.
 
-## 8. Dùng fluent API để sắp xếp và phân trang
+## 8. Using the Fluent API for Sorting and Pagination
 
-Ngoài **findAll(example)**, repository hỗ trợ fluent API qua **findBy(example, queryFunction)**. API này cho phép điều khiển kết quả mà không cần thay đổi Example.
+In addition to **findAll(example)**, the repository supports a fluent API via **findBy(example, queryFunction)**. This API lets you control results without modifying the Example.
 
-Ví dụ phân trang và sắp xếp theo tên:
+Example paginating and sorting by name:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -361,23 +361,23 @@ Page<Person> page = personRepository.findBy(
 );
 ~~~
 
-Một số thao tác fluent thường dùng:
+Some commonly used fluent operations:
 
-| Thao tác | Công dụng |
+| Operation | Purpose |
 |---|---|
-| **sortBy(Sort)** | Sắp xếp kết quả |
-| **limit(n)** | Giới hạn số kết quả |
-| **as(Class)** | Chọn kiểu projection trả về |
-| **project(String...)** | Chỉ lấy các property cần thiết |
-| **first()** | Lấy kết quả đầu tiên dưới dạng Optional |
-| **one()** | Yêu cầu tối đa một kết quả |
-| **all()** | Lấy tất cả kết quả |
-| **page(Pageable)** | Trả về Page |
-| **slice(Pageable)** | Trả về Slice |
-| **count()** | Đếm kết quả phù hợp |
-| **exists()** | Kiểm tra có kết quả hay không |
+| **sortBy(Sort)** | Sort results |
+| **limit(n)** | Limit the number of results |
+| **as(Class)** | Select the returned projection type |
+| **project(String...)** | Fetch only the required properties |
+| **first()** | Return the first result as an Optional |
+| **one()** | Require at most one result |
+| **all()** | Fetch all results |
+| **page(Pageable)** | Return a Page |
+| **slice(Pageable)** | Return a Slice |
+| **count()** | Count matching results |
+| **exists()** | Check whether any result exists |
 
-Ví dụ chỉ cần một người đầu tiên theo thứ tự tên:
+Example fetching only the first person in name order:
 
 ~~~java
 import java.util.Optional;
@@ -392,9 +392,9 @@ Optional<Person> firstMatch = personRepository.findBy(
 );
 ~~~
 
-**one()** sẽ báo lỗi nếu có nhiều hơn một kết quả. Dùng nó khi nghiệp vụ yêu cầu kết quả duy nhất và điều kiện tìm kiếm được thiết kế để bảo đảm điều đó.
+**one()** throws an error if more than one result exists. Use it when business logic requires a unique result and the search criteria are designed to guarantee that.
 
-Nếu dùng **stream()**, hãy đóng stream sau khi xử lý vì stream giữ tài nguyên đọc kết quả:
+If you use **stream()**, close the stream after processing because a stream holds result-reading resources:
 
 ~~~java
 import java.util.stream.Stream;
@@ -403,16 +403,16 @@ try (Stream<Person> people = personRepository.findBy(
         example,
         query -> query.stream())) {
     people.forEach(person -> {
-        // Xử lý từng hồ sơ tại đây.
+        // Process each profile here.
     });
 }
 ~~~
 
-## 9. Giới hạn của Query by Example trong Neo4j
+## 9. Limitations of Query by Example in Neo4j
 
-QBE rất phù hợp cho các bộ lọc động trên property đơn giản của entity. Tuy nhiên, nó không thay thế toàn bộ khả năng truy vấn của Cypher.
+QBE is well suited for dynamic filters on simple entity properties. However, it does not replace all querying capabilities of Cypher.
 
-**Không biểu diễn được nhóm điều kiện logic tùy ý.** QBE có chế độ AND hoặc OR cho các tiêu chí được chọn, nhưng không diễn đạt được các biểu thức nhóm phức tạp như:
+**Cannot express arbitrary grouped logic conditions.** QBE has AND or OR modes for selected criteria, but cannot express complex grouped expressions such as:
 
 ~~~text
 name = "An"
@@ -420,41 +420,41 @@ OR
 (city = "Da Nang" AND status = "ACTIVE")
 ~~~
 
-**Không thay thế truy vấn traversal qua graph.** Nếu cần tìm Person có relationship đến Movie thỏa điều kiện, chẳng hạn người tham gia một phim có năm phát hành cụ thể, hãy dùng derived query hỗ trợ property traversal, **@Query** hoặc Cypher DSL phù hợp.
+**Does not replace graph traversal queries.** If you need to find a Person who has a relationship to a Movie satisfying certain conditions—such as someone who acted in a movie with a specific release year—use a derived query supporting property traversal, **@Query**, or the appropriate Cypher DSL.
 
-**Property path không đồng nghĩa với nhóm điều kiện lồng nhau.** ExampleMatcher cho phép cấu hình tùy chọn cho các property path như **address.city** khi mapping và store hỗ trợ đường dẫn đó. Điều này không có nghĩa QBE hỗ trợ mọi kiểu nhóm điều kiện lồng nhau hoặc mọi phép duyệt relationship trong Neo4j.
+**Property paths do not equate to nested condition groups.** ExampleMatcher allows optional configuration for property paths such as **address.city** when the mapping and store support that path. This does not mean QBE supports all kinds of nested condition groups or arbitrary relationship traversals in Neo4j.
 
-**Các kiểu không phải chuỗi dùng so khớp chính xác.** QBE không phải ngôn ngữ truy vấn khoảng giá trị hoặc biểu thức số học tổng quát. Nếu cần khoảng ngày, điều kiện lớn hơn/nhỏ hơn, nhiều nhánh OR/AND có ngoặc hoặc truy vấn theo relationship phức tạp, hãy chọn derived query hoặc Cypher.
+**Non-string types use exact matching.** QBE is not a general-purpose range query or arithmetic expression language. If you need date ranges, greater-than/less-than conditions, multiple parenthesized OR/AND branches, or complex relationship queries, choose a derived query or Cypher.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-**Probe không có tiêu chí.** Nếu tất cả property đều null hoặc bị bỏ qua, truy vấn có thể không còn điều kiện lọc và trả về tập dữ liệu rất rộng. Hãy kiểm tra ít nhất một tiêu chí trước khi gọi repository.
+**Probe with no criteria.** If all properties are null or ignored, the query may have no filter conditions left and return a very large dataset. Validate at least one criterion before calling the repository.
 
-**Dùng matchingAny khi nghiệp vụ cần tất cả.** Một kết quả chỉ cần khớp một property có thể được trả về. Hãy xác định rõ ý nghĩa AND/OR trước khi tạo matcher.
+**Using matchingAny when business logic requires all.** A result matching only a single property may be returned. Clarify the AND/OR intent before creating the matcher.
 
-**Không bỏ qua ID.** Nếu probe vô tình chứa ID, QBE có thể giới hạn kết quả vào đúng định danh đó. Dùng **withIgnorePaths("id")** khi ID không phải điều kiện tìm kiếm.
+**Forgetting to ignore ID.** If the probe accidentally contains an ID, QBE may restrict results to that exact identifier. Use **withIgnorePaths("id")** when ID is not a search criterion.
 
-**Dùng primitive cho bộ lọc tùy chọn.** Giá trị mặc định 0 hoặc false có thể trở thành tiêu chí. Dùng wrapper hoặc bỏ qua property.
+**Using primitives for optional filters.** Default values 0 or false can become criteria. Use wrappers or ignore the property.
 
-**Cho rằng null có nghĩa là không lọc trong mọi chế độ.** Mặc định null bị bỏ qua, nhưng **withIncludeNullValues()** thay đổi hành vi này.
+**Assuming null means no filter in every mode.** By default null is ignored, but **withIncludeNullValues()** changes this behavior.
 
-**Mong đợi chuỗi luôn không phân biệt hoa thường.** Hãy cấu hình **ignoreCase()** rõ ràng nếu yêu cầu nghiệp vụ cần hành vi đó.
+**Expecting strings to always be case-insensitive.** Explicitly configure **ignoreCase()** if the business requirement calls for it.
 
-**Dùng QBE cho truy vấn graph phức tạp.** Khi điều kiện cần traversal, nhiều nhóm logic hoặc phép tính riêng, hãy chuyển sang Cypher hoặc công cụ truy vấn phù hợp.
+**Using QBE for complex graph queries.** When conditions require traversal, multiple logic groups, or custom calculations, switch to Cypher or an appropriate query tool.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Probe, ExampleMatcher và Example đảm nhiệm vai trò gì trong QBE?
-2. **matching()** và **matchingAny()** khác nhau như thế nào?
-3. Vì sao các property null được bỏ qua theo mặc định?
-4. **withIgnorePaths** có tác dụng gì?
-5. Vì sao kiểu primitive có thể tạo điều kiện ngoài ý muốn?
-6. Khi nào nên dùng **withIncludeNullValues()**?
-7. Vì sao QBE không phù hợp với một truy vấn traversal có nhiều nhóm điều kiện AND/OR?
+1. What roles do Probe, ExampleMatcher, and Example play in QBE?
+2. How do **matching()** and **matchingAny()** differ?
+3. Why are null properties ignored by default?
+4. What does **withIgnorePaths** do?
+5. Why can primitive types create unintended conditions?
+6. When should you use **withIncludeNullValues()**?
+7. Why is QBE unsuitable for a traversal query with multiple AND/OR condition groups?
 
-**Bài tập thực hành:** Xây dựng chức năng tìm Person với các trường name, email, city và status. Tạo một ví dụ dùng **matching()** để yêu cầu tên, thành phố và trạng thái cùng khớp. Tạo ví dụ thứ hai dùng **matchingAny()** để tìm theo tên hoặc email. Thêm quy tắc tên chứa chuỗi không phân biệt hoa thường, bỏ qua ID và phân trang kết quả theo tên. Cuối cùng, thử probe không có tiêu chí và probe có trường primitive mặc định để quan sát vì sao cần kiểm tra đầu vào.
+**Practice exercise:** Build a Person search feature with fields name, email, city, and status. Create one example using **matching()** to require name, city, and status to all match. Create a second example using **matchingAny()** to search by name or email. Add a case-insensitive contains rule for name, ignore ID, and paginate results by name. Finally, test a probe with no criteria and a probe with a default primitive field to observe why input validation is necessary.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Query by Example](https://docs.spring.io/spring-data/neo4j/reference/query-by-example.html)
 - [Spring Data Neo4j API — Neo4jRepository](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/repository/Neo4jRepository.html)

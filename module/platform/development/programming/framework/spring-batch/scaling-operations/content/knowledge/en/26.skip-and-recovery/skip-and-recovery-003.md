@@ -1,143 +1,143 @@
-# Skip limit và giới hạn an toàn trong Spring Batch
+# Skip Limit and Safety Bounds in Spring Batch
 
-> **Chương:** Skip và recovery
+> **Chapter:** Skip and Recovery
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán phù hợp. Bài này hướng dẫn **giới hạn số lỗi có thể bỏ qua**, cách tránh mất dữ liệu âm thầm và cách giữ an toàn khi retry, restart hoặc chạy nhiều worker cùng lúc.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and appropriate distributed processing. This lesson covers **limiting skippable errors**, how to avoid silent data loss, and how to stay safe during retries, restarts, or concurrent worker execution.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `skipLimit` hoạt động thế nào đối với lỗi đọc (`read`), xử lý (`process`) và ghi (`write`) trong một `StepExecution`.
-2. Phân biệt **skip**, **retry**, **filter** và **rollback**; xác định vì sao một lỗi không nhất thiết được phép skip.
-3. Cấu hình `faultTolerant()`, `skip(...)`, `noSkip(...)`, `skipLimit(...)` và `SkipListener` bằng API Spring Batch 5.x.
-4. Đặt giới hạn an toàn theo mức độ rủi ro nghiệp vụ, tỷ lệ lỗi, partition, toàn job và các lần restart.
-5. Thiết kế kiểm thử ở ngưỡng skip, đối soát item nguồn–đích và runbook xử lý sự cố khi một worker vượt ngưỡng.
+1. Explain how `skipLimit` works for read (`read`), process (`process`), and write (`write`) errors within a `StepExecution`.
+2. Distinguish **skip**, **retry**, **filter**, and **rollback**; identify why an error must not automatically be allowed to skip.
+3. Configure `faultTolerant()`, `skip(...)`, `noSkip(...)`, `skipLimit(...)`, and `SkipListener` using the Spring Batch 5.x API.
+4. Set safety bounds based on business risk, error rate, partitions, job-wide totals, and restarts.
+5. Design boundary tests for skip limits, source–destination item reconciliation, and an incident runbook when a worker exceeds its threshold.
 
-## 1. Skip là gì, và tại sao cần giới hạn?
+## 1. What Is Skip, and Why Is a Limit Necessary?
 
-Trong chunk-oriented processing, không phải lỗi nào cũng buộc dừng cả job. Ví dụ một tệp chứa 100.000 bản ghi khách hàng, nhưng ba dòng có ngày sinh sai định dạng. Nếu hợp đồng nghiệp vụ cho phép **cách ly bản ghi lỗi để kiểm tra sau**, job có thể bỏ qua các dòng đó và tiếp tục phần còn lại.
+In chunk-oriented processing, not every error requires stopping the entire job. For example, a file contains 100,000 customer records, but three lines have malformed dates of birth. If the business contract allows **isolating faulty records for later inspection**, the job can skip those lines and continue with the rest.
 
-Đó là **skip**: Spring Batch chấp nhận một exception thuộc nhóm được cấu hình là *skippable* và bỏ qua đơn vị item tương ứng theo cơ chế xử lý lỗi của step. Tuy nhiên, bỏ qua item vẫn đồng nghĩa item đó **chưa đạt kết quả nghiệp vụ mong đợi**. Không thể coi skip là “sửa lỗi”.
+That is **skip**: Spring Batch accepts an exception configured as *skippable* and drops the corresponding item according to the step's fault-handling mechanism. However, skipping an item still means that item **did not achieve its expected business outcome**. Skip cannot be treated as "fixing the error."
 
-Nếu không có ngưỡng an toàn, một thay đổi schema hoặc lỗi cấu hình có thể khiến **mọi item đều bị skip** mà job vẫn cố tiếp tục. `skipLimit` là hàng rào để **ngừng step khi số lần skip đã vượt mức chấp nhận**.
+Without a safety threshold, a schema change or configuration bug could cause **every item to be skipped** while the job keeps running. `skipLimit` is the guardrail that **stops the step when the number of skips exceeds an acceptable level**.
 
 ~~~mermaid
 flowchart TD
-    A["Đọc / xử lý / ghi item"] --> B{"Có lỗi?"}
-    B -- "Không" --> C["Tiếp tục chunk"]
-    B -- "Có" --> D{"Exception có được phép skip?"}
-    D -- "Không" --> F["Lỗi step hoặc nhánh retry đã cấu hình"]
-    D -- "Có" --> E{"Còn ngân sách skip?"}
-    E -- "Có" --> G["Bỏ item lỗi<br/>tăng counter skip phù hợp"]
-    E -- "Hết" --> H["Vượt giới hạn → step FAILED"]
+    A["Read / process / write item"] --> B{"Error occurred?"}
+    B -- "No" --> C["Continue chunk"]
+    B -- "Yes" --> D{"Is exception skippable?"}
+    D -- "No" --> F["Step failure or configured retry branch"]
+    D -- "Yes" --> E{"Skip budget remaining?"}
+    E -- "Yes" --> G["Drop faulty item<br/>increment appropriate skip counter"]
+    E -- "Exhausted" --> H["Limit exceeded → step FAILED"]
     G --> C
 ~~~
 
-Sơ đồ là mô hình khái niệm; ở runtime, **retry**, rollback giao dịch và cơ chế cô lập item lỗi trong writer có thể diễn ra trước khi kết luận skip. Không suy rằng một exception luôn chuyển thẳng đến skip.
+This diagram is a conceptual model; at runtime, **retry**, transaction rollback, and item-isolation logic in the writer may occur before concluding with a skip. Do not assume an exception always jumps straight to skip.
 
-### Khi nào skip hợp lý?
+### When Is Skip Appropriate?
 
-| Tình huống | Có thể xem xét skip? | Điều kiện |
+| Scenario | Consider Skip? | Conditions |
 | --- | --- | --- |
-| Một dòng CSV hỏng định dạng, có thể lưu bản gốc để sửa | Có | Dữ liệu lỗi được cách ly, có lý do và kế hoạch xử lý lại |
-| Email không hợp lệ trong bản ghi marketing không bắt buộc | Có thể | Hợp đồng dữ liệu cho phép, có ngưỡng và đối soát |
-| Lỗi định dạng của một trường tài chính bắt buộc | Thường **không** | Có thể phải dừng để tránh kết quả tài chính thiếu |
-| Database mất kết nối trong vài giây | Thường **retry**, không skip | Lỗi hạ tầng có thể ảnh hưởng cả lô, không phải một item cá biệt |
-| Unique constraint bất ngờ hoặc sai schema DB | Thường **fail/điều tra** | Có thể là lỗi thiết kế, duplicate hoặc dữ liệu không nhất quán |
-| Lỗi lập trình `NullPointerException` | **Không** theo mặc định | Không nên che lỗi code bằng skip rộng |
-| Gửi thanh toán không rõ thành công hay thất bại | **Không tự động skip** | Cần xác nhận trạng thái từ hệ thống nhận và idempotency |
+| A malformed CSV line where the raw record can be saved for fixing | Yes | Faulty data is quarantined with a reason and a reprocessing plan |
+| Invalid email in a non-mandatory marketing record | Possibly | Data contract allows it, with thresholds and reconciliation |
+| Formatting error in a mandatory financial field | Usually **no** | May need to halt to avoid incomplete financial results |
+| Database loses connection for a few seconds | Usually **retry**, not skip | Infrastructure issue can affect the whole batch, not an isolated item |
+| Unexpected unique constraint or wrong DB schema | Usually **fail/investigate** | May indicate a design bug, duplicates, or inconsistent data |
+| Programming bug `NullPointerException` | **No** by default | Never mask code bugs with broad skip rules |
+| Sending payment with unclear success/failure state | **Do not auto-skip** | Requires status confirmation from the receiving system and idempotency |
 
-**Quy tắc:** Chỉ skip exception **được xác định rõ là lỗi của item**, có thể giải thích, ghi nhận và xử lý bù sau. Lỗi hạ tầng hoặc lỗi hệ thống cần chính sách riêng, không nên dùng skip như một cách làm job “xanh”.
+**Rule:** Only skip exceptions **explicitly identified as item-level errors** that can be explained, recorded, and compensated later. Infrastructure or system errors require separate policies; do not use skip just to turn a job "green."
 
-## 2. skipLimit đếm gì?
+## 2. What Does `skipLimit` Count?
 
-Một `StepExecution` có ba counter quan trọng:
+A `StepExecution` has three important counters:
 
-- `readSkipCount`: số item/lần lỗi đọc được chấp nhận bỏ qua theo xử lý đọc.
-- `processSkipCount`: số item lỗi trong `ItemProcessor` được skip.
-- `writeSkipCount`: số item bị bỏ qua do lỗi tại `ItemWriter`.
+- `readSkipCount`: number of items/read errors accepted as skipped during reading.
+- `processSkipCount`: number of faulty items skipped in `ItemProcessor`.
+- `writeSkipCount`: number of items skipped due to errors in `ItemWriter`.
 
-Tổng số skip ở cấp step được xem qua `StepExecution.getSkipCount()`, về mặt khái niệm là:
+The step-level skip total is exposed via `StepExecution.getSkipCount()`, conceptually:
 
 ~~~text
 skipCount = readSkipCount + processSkipCount + writeSkipCount
 ~~~
 
-**`skipLimit(10)` cho phép tối đa 10 skip được chấp nhận trong một step execution; lần skip thứ 11 sẽ khiến step không tiếp tục theo chính sách skip đó.** Limit này **không** phải 10 lỗi đọc cộng 10 lỗi xử lý cộng 10 lỗi ghi.
+**`skipLimit(10)` allows at most 10 accepted skips in one step execution; the 11th skip prevents the step from continuing under that skip policy.** This limit is **not** 10 read errors plus 10 process errors plus 10 write errors.
 
-Ví dụ:
+Example:
 
-| Thời điểm | readSkipCount | processSkipCount | writeSkipCount | Tổng | Kết quả |
+| Point in Time | readSkipCount | processSkipCount | writeSkipCount | Total | Result |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Sau chunk 1 | 1 | 2 | 0 | 3 | Còn ngân sách |
-| Sau chunk 2 | 1 | 6 | 1 | 8 | Còn ngân sách |
-| Sau chunk 3 | 2 | 7 | 1 | 10 | Vẫn ở ngưỡng được phép |
-| Item lỗi tiếp theo thuộc loại được skip | 2 | 8 (dự kiến) | 1 | 11 (dự kiến) | **Vượt ngưỡng → thất bại** |
+| After chunk 1 | 1 | 2 | 0 | 3 | Budget remaining |
+| After chunk 2 | 1 | 6 | 1 | 8 | Budget remaining |
+| After chunk 3 | 2 | 7 | 1 | 10 | Still within allowed threshold |
+| Next skippable item error | 2 | 8 (attempted) | 1 | 11 (attempted) | **Threshold exceeded → failed** |
 
-Lần skip vượt giới hạn không được coi là một skip thành công để job tiếp tục; counter và cách exception được ghi nhận tại thời điểm failure phụ thuộc luồng transaction và implementation. Quan trọng là **không thể xử lý thêm bằng cơ chế skip** khi đã hết ngân sách.
+The skip that exceeds the limit is not accepted as a successful skip for the job to continue; the exact counter values and how the exception is recorded at failure time depend on the transaction flow and implementation. What matters is that **no further items can be handled by the skip mechanism** once the budget is exhausted.
 
-### Những con số không thuộc skipLimit
+### What Does Not Count Against `skipLimit`
 
-| Counter hoặc sự kiện | Có tiêu thụ ngân sách skip? | Ghi chú |
+| Counter or Event | Consumes Skip Budget? | Notes |
 | --- | --- | --- |
-| Processor trả `null` theo quy tắc filter | **Không** | Tăng `filterCount`; đây là lọc chủ động, không phải exception |
-| Một lỗi transient được retry rồi thành công | **Không tạo skip** | Có thể tăng retry/rollback-related metrics tùy giai đoạn |
-| Transaction rollback, item được xử lý lại thành công | **Không mặc nhiên** | Rollback count không đồng nghĩa skip count |
-| Writer thành công nhưng `ON CONFLICT DO NOTHING` không insert | **Không** | Đây là kết quả SQL/logic writer, không phải skip framework |
-| Exception không nằm trong nhóm skippable | **Không được bỏ qua** | Step có thể fail dù còn nhiều ngân sách |
-| Skip được chấp nhận ở read/process/write | **Có** | Thuộc cùng ngân sách của `StepExecution` |
+| Processor returns `null` per filter rules | **No** | Increments `filterCount`; this is intentional filtering, not an exception |
+| A transient error is retried and succeeds | **Does not create a skip** | May increment retry/rollback-related metrics depending on phase |
+| Transaction rolls back, item is reprocessed and succeeds | **Not by default** | Rollback count is not the same as skip count |
+| Writer succeeds but `ON CONFLICT DO NOTHING` inserts nothing | **No** | That is SQL/writer logic, not a framework skip |
+| Exception not in the skippable group | **Not skipped** | Step may fail even with plenty of budget left |
+| Accepted skip in read/process/write | **Yes** | Shares the same `StepExecution` budget |
 
-`skipLimit(0)` là một lựa chọn hợp lệ khi nghiệp vụ **không cho phép skip bất kỳ item nào**. Không thay thế quy tắc fail-fast bằng một ngưỡng thật lớn chỉ để job không dừng.
+`skipLimit(0)` is a valid choice when the business **does not allow skipping any items**. Do not replace a fail-fast rule with a huge threshold just to prevent the job from stopping.
 
-## 3. Skip, filter, retry và recovery khác nhau ở đâu?
+## 3. How Do Skip, Filter, Retry, and Recovery Differ?
 
-### Filter: item không thuộc tập cần ghi
+### Filter: Item Outside the Output Scope
 
-`ItemProcessor.process(item)` trả về `null` là **filter**. Ví dụ bỏ qua đơn hàng đã hủy theo quy tắc đã biết. Filter có thể là một phần nghiệp vụ bình thường, không phải lỗi dữ liệu.
+`ItemProcessor.process(item)` returning `null` is a **filter**. For example, dropping cancelled orders per known rules. Filtering can be normal business logic, not a data error.
 
 ~~~java
 @Override
 public OutputOrder process(InputOrder item) {
     if ("CANCELLED".equals(item.status())) {
-        return null; // Filter: không tiêu thụ skip limit.
+        return null; // Filter: does not consume skip limit.
     }
     return transform(item);
 }
 ~~~
 
-### Retry: thử lại lỗi có thể tạm thời
+### Retry: Retrying Potentially Transient Errors
 
-Retry phù hợp với lỗi transient như timeout có khả năng phục hồi. Khi retry thành công, item không cần bị skip. Khi số lần retry đã dùng hết, exception tiếp tục được xử lý theo policy hiện hành: có thể fail hoặc được skip **nếu loại lỗi và giới hạn cho phép**. Không mặc định mọi lỗi retry được cũng nên skip.
+Retry fits transient errors such as recoverable timeouts. When retry succeeds, the item does not need to be skipped. When retries are exhausted, the exception continues to be handled by the active policy: it may fail or be skipped **if the error type and limit allow**. Do not assume every retryable error should also be skippable.
 
-### Skip: chấp nhận loại item lỗi ra khỏi kết quả
+### Skip: Accepting Removal of a Faulty Item from Output
 
-Ví dụ `InvalidOrderRecordException` cho trường dữ liệu không hợp lệ. Sau khi giới hạn cho phép, step tiếp tục với item khác; item lỗi cần có đường audit/quarantine/reprocess.
+For example, `InvalidOrderRecordException` for an invalid data field. Within the allowed limit, the step continues with other items; the faulty item requires an audit/quarantine/reprocess path.
 
-### Rollback: hoàn tác giao dịch chưa commit
+### Rollback: Reverting Uncommitted Transactions
 
-Một writer exception có thể làm rollback cả chunk trước khi framework xác định item gây lỗi. Việc một chunk rollback **không** có nghĩa tất cả item trong chunk đều được skip. Các item hợp lệ có thể được thử ghi lại; writer phải được thiết kế để xử lý transaction và retry/replay đúng.
+A writer exception can roll back the entire chunk before the framework pinpoints the failing item. A chunk rollback **does not** mean every item in the chunk is skipped. Valid items may be re-attempted for writing; the writer must be designed to handle transactions and retry/replay properly.
 
 ~~~text
 Exception
-    ├─ Không cho retry/skip → có thể fail step
-    ├─ Retry được → thử lại trong giới hạn
-    │     ├─ Thành công → không skip item
-    │     └─ Hết retry → xét chính sách skip/fail
-    └─ Skippable và còn ngân sách → skip item phù hợp
-              └─ Ghi nhận/audit rồi tiếp tục
+    ├─ Not retryable/skippable → may fail step
+    ├─ Retryable → retry within limit
+    │     ├─ Succeeds → item not skipped
+    │     └─ Retries exhausted → evaluate skip/fail policy
+    └─ Skippable and budget left → skip appropriate item
+              └─ Record/audit and continue
 ~~~
 
-Đây là mô hình quyết định đơn giản hóa; thứ tự retry/skip trên từng giai đoạn phụ thuộc cấu hình fault-tolerant step, loại exception và tình trạng transaction.
+This is a simplified decision model; the exact retry/skip order in each phase depends on the fault-tolerant step configuration, exception type, and transaction state.
 
-## 4. Cấu hình skipLimit trong Spring Batch 5.x
+## 4. Configuring `skipLimit` in Spring Batch 5.x
 
-Giả sử reader đọc một file CSV, processor kiểm tra dữ liệu và writer ghi database. Chỉ hai loại lỗi được chấp nhận bỏ qua:
+Suppose a reader reads a CSV file, a processor validates data, and a writer writes to a database. Only two error types are allowed to be skipped:
 
-1. `FlatFileParseException`: một dòng input không parse được.
-2. `InvalidOrderRecordException`: một item sai quy tắc kiểm tra dữ liệu đã được định nghĩa.
+1. `FlatFileParseException`: an input line cannot be parsed.
+2. `InvalidOrderRecordException`: an item violates defined data validation rules.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -173,19 +173,19 @@ Step importOrdersStep(
 }
 ~~~
 
-`InputOrder`, `OutputOrder` và `InvalidOrderRecordException` là kiểu do dự án tự định nghĩa. `SkipListener` thuộc `org.springframework.batch.core.SkipListener`; ví dụ đã lược bỏ khai báo `@Configuration` và các import Spring bean annotation.
+`InputOrder`, `OutputOrder`, and `InvalidOrderRecordException` are project-defined types. `SkipListener` belongs to `org.springframework.batch.core.SkipListener`; the example omits `@Configuration` and Spring bean annotation imports.
 
-Giải thích các cấu hình:
+Configuration breakdown:
 
-- `faultTolerant()` bật builder hỗ trợ retry/skip cho chunk step.
-- `skip(...)` chỉ định **loại exception** cho phép cân nhắc skip.
-- `noSkip(...)` xác định exception **không được skip**, kể cả khi một lớp cha có thể được cấu hình skippable; nên dùng cho các trường hợp phải fail-fast.
-- `skipLimit(10)` là **ngưỡng tổng** của read/process/write skip đối với execution của step.
-- `listener(skipListener)` cho phép quan sát các item được skip, phục vụ audit/quarantine.
+- `faultTolerant()` enables the builder supporting retry/skip for a chunk step.
+- `skip(...)` specifies the **exception types** eligible for skipping.
+- `noSkip(...)` specifies exceptions that **must not be skipped**, even if a superclass is configured as skippable; use this for fail-fast cases.
+- `skipLimit(10)` is the **combined threshold** of read/process/write skips for that step execution.
+- `listener(skipListener)` allows observing skipped items for audit/quarantine.
 
-**Không nên cấu hình `skip(Exception.class)` hoặc `skip(Throwable.class)` bừa bãi.** Điều đó có thể biến lỗi runtime, lỗi database, bug lập trình và các lỗi nghiêm trọng thành item bị bỏ qua. Nên xây exception chuyên biệt cho validation và cho phép skip **theo danh sách rõ ràng**.
+**Do not carelessly configure `skip(Exception.class)` or `skip(Throwable.class)`.** Doing so can turn runtime errors, database failures, programming bugs, and critical faults into skipped items. Create dedicated validation exceptions and allow skips **from an explicit allowlist**.
 
-### Ví dụ exception nghiệp vụ chuyên biệt
+### Dedicated Business Exception Example
 
 ~~~java
 public class InvalidOrderRecordException extends RuntimeException {
@@ -195,23 +195,23 @@ public class InvalidOrderRecordException extends RuntimeException {
 }
 ~~~
 
-Processor có thể ném exception này cho lỗi input được phép cách ly, trong khi các exception khác vẫn làm step thất bại hoặc qua nhánh retry riêng:
+The processor can throw this exception for isolatable input errors, while other exceptions still fail the step or route to a dedicated retry branch:
 
 ~~~java
 public OutputOrder process(InputOrder input) {
     if (input.orderCode() == null || input.orderCode().isBlank()) {
         throw new InvalidOrderRecordException(
-                "Thiếu mã đơn hàng cho source record " + input.sourceId());
+                "Missing order code for source record " + input.sourceId());
     }
     return mapToOutput(input);
 }
 ~~~
 
-Hãy tránh chứa PII hoặc dữ liệu bí mật trong exception message; source ID có thể được băm hoặc thay bằng mã tham chiếu an toàn theo chính sách log.
+Avoid putting PII or sensitive data in exception messages; source IDs can be hashed or replaced with safe reference codes per logging policy.
 
-## 5. Kết hợp retry và skip mà không che giấu sự cố
+## 5. Combining Retry and Skip Without Masking Outages
 
-Khi cần chịu lỗi transient, cấu hình retry cho nhóm lỗi được xác định:
+When transient fault tolerance is needed, configure retry for the designated error group:
 
 ~~~java
 .faultTolerant()
@@ -222,78 +222,78 @@ Khi cần chịu lỗi transient, cấu hình retry cho nhóm lỗi được xá
 .skipLimit(10)
 ~~~
 
-Đây là **đoạn builder bổ sung**; `TransientDataAccessException` thuộc Spring DAO. Nó biểu thị chiến lược:
+This is an **additional builder snippet**; `TransientDataAccessException` is from Spring DAO. It expresses the strategy:
 
-- Lỗi validation/parse thuộc nhóm được skip, **không cần retry vô ích** nếu input không thay đổi.
-- Lỗi database transient có cơ hội retry.
-- Khi retry transient vẫn thất bại mà không thuộc nhóm `skip(...)`, **đừng tự động bỏ item**; step nên dừng để vận hành xử lý vấn đề hạ tầng.
+- Validation/parse errors belong to the skippable group, avoiding **pointless retries** when the input has not changed.
+- Transient database errors get a chance to retry.
+- When transient retries still fail and are not in `skip(...)`, **do not automatically drop the item**; the step should stop so operations can address the infrastructure issue.
 
-`retryLimit(3)` là giới hạn áp dụng theo cơ chế retry của Spring Batch (bao gồm lần thử đầu trong các diễn giải API phổ biến); khi thiết kế test, hãy xác nhận số lần method được gọi ở phiên bản cụ thể thay vì đoán theo tên tham số.
+`retryLimit(3)` applies under Spring Batch's retry mechanism (including the initial attempt in standard API semantics); when writing tests, verify actual method invocation counts on your specific version rather than guessing from the parameter name.
 
-### Vì sao write skip phức tạp hơn process skip?
+### Why Is Write Skip More Complex Than Process Skip?
 
-Nếu processor ném validation exception cho một item đã biết, framework có thể xác định item gây lỗi tương đối rõ. Nhưng khi writer nhận cả chunk và báo exception, không phải lúc nào nó cũng chỉ ra **item nào** bị lỗi.
+If the processor throws a validation exception for a known item, the framework can identify the offending item fairly directly. But when the writer receives an entire chunk and throws an exception, it does not always indicate **which item** failed.
 
-Ví dụ một chunk có 100 item; writer `INSERT` batch thất bại do một unique constraint. Hạ tầng fault-tolerant có thể rollback rồi thử ghi theo cách giúp phân lập item lỗi, tùy khả năng transaction và writer. Những item hợp lệ trong chunk có thể được xử lý nhiều lần trước khi commit.
+For example, a chunk has 100 items; the batch `INSERT` writer fails due to a unique constraint. The fault-tolerant infrastructure may roll back and re-attempt writes in a way that isolates the failing item, depending on transaction and writer capabilities. Valid items in the chunk may be processed multiple times before committing.
 
-Điều này dẫn tới yêu cầu:
+This leads to several requirements:
 
-- Processor không tạo tác dụng phụ không thể rollback; xử lý lại một item phải an toàn.
-- Writer phải an toàn khi được gọi lại và tuân thủ ranh giới transaction.
-- Không `skip(DataIntegrityViolationException.class)` một cách rộng rãi: constraint failure có thể thể hiện bug, input sai hoặc xung đột nghiệp vụ cần giải quyết.
-- Nếu writer ghi sang HTTP/API hoặc message broker không tham gia transaction, phải có **idempotency key** và cơ chế đối soát trạng thái bên ngoài.
+- The processor must not produce non-rollbackable side effects; reprocessing an item must be safe.
+- The writer must be safe to re-invoke and respect transaction boundaries.
+- Do not broadly `skip(DataIntegrityViolationException.class)`: a constraint failure may indicate a bug, bad input, or a business conflict that must be resolved.
+- If the writer calls an HTTP/API endpoint or message broker outside the transaction, it must have an **idempotency key** and external state reconciliation.
 
-## 6. Skip limit là ngân sách của StepExecution, không phải toàn job
+## 6. `skipLimit` Is a `StepExecution` Budget, Not Job-Wide
 
-Đây là điểm đặc biệt quan trọng trong module **SPRING_BATCH_SCALING_OPERATIONS** khi scale từ một step sang nhiều partition.
+This is especially critical in **SPRING_BATCH_SCALING_OPERATIONS** when scaling from a single step to multiple partitions.
 
-Với partitioning, một manager step có thể tạo 8 worker `StepExecution`. Giả sử mỗi worker step đều cấu hình:
+With partitioning, a manager step may spawn 8 worker `StepExecution` instances. Suppose each worker step is configured with:
 
 ~~~java
 .faultTolerant().skip(InvalidOrderRecordException.class).skipLimit(10)
 ~~~
 
-Mỗi worker có **bộ đếm skip và chính sách step** của riêng execution đó. Nếu tám worker đều sử dụng hết 10 skip, toàn bộ job có thể có tới **80 bản ghi lỗi đã được skip trong các execution ấy**, dù mỗi worker vẫn nằm trong giới hạn.
+Each worker has its own **skip counter and step policy** for that execution. If all eight workers use up their 10 skips, the overall job could accumulate up to **80 faulty records skipped across those executions**, even though each worker remained within its limit.
 
-| Partition | read skip | process skip | write skip | Tổng skip worker | Đạt ngưỡng 10? |
+| Partition | read skip | process skip | write skip | Total worker skips | Hit limit of 10? |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `range-0000` | 1 | 9 | 0 | 10 | Có |
-| `range-0001` | 0 | 5 | 0 | 5 | Chưa |
-| `range-0002` | 0 | 10 | 0 | 10 | Có |
-| `range-0003` | 2 | 4 | 1 | 7 | Chưa |
-| **Tổng bốn worker** | **3** | **28** | **1** | **32** | Không có “limit 10 toàn job” |
+| `range-0000` | 1 | 9 | 0 | 10 | Yes |
+| `range-0001` | 0 | 5 | 0 | 5 | No |
+| `range-0002` | 0 | 10 | 0 | 10 | Yes |
+| `range-0003` | 2 | 4 | 1 | 7 | No |
+| **Sum of four workers** | **3** | **28** | **1** | **32** | No "job-wide limit of 10" |
 
-**Không có một `skipLimit` mặc định áp lên tổng tất cả worker của cùng job.** Với parallel steps cũng phải phân biệt budget của từng step. Tại remote partitioning, worker ở JVM khác vẫn mang ý nghĩa budget cấp `StepExecution`; broker không tự tính ngưỡng lỗi nghiệp vụ toàn cục.
+**There is no default `skipLimit` spanning the sum of all workers in the same job.** With parallel steps, you must also distinguish each step's budget. In remote partitioning, workers in separate JVMs still carry `StepExecution`-level budgets; a broker does not automatically enforce global business error thresholds.
 
-### Ví dụ yêu cầu nghiệp vụ “tối đa 15 item lỗi toàn job”
+### Example Business Requirement: "At Most 15 Faulty Items Job-Wide"
 
-Nếu nghiệp vụ chỉ cho phép tối đa 15 item hỏng trên toàn bộ dữ liệu, đặt `skipLimit(15)` ở mỗi worker là **không đủ**. Có vài chiến lược:
+If the business allows at most 15 bad items across the entire dataset, setting `skipLimit(15)` on each worker is **not sufficient**. Several strategies exist:
 
-1. **Bước validation trước khi chia partition:** Quét và phân loại input; chỉ triển khai load chính thức khi tổng lỗi nằm trong giới hạn. Phù hợp khi input snapshot/manifest cố định và cần fail-fast.
-2. **Ghi bảng quarantine/ledger dùng chung:** Mỗi item lỗi có business key và mã lỗi riêng; kiểm đếm tổng **item lỗi duy nhất**, không chỉ raw callbacks.
-3. **Bộ điều phối giới hạn toàn cục:** Dùng một cơ chế lưu bền vững, có thao tác kiểm tra/tăng quota atomic để chặn vượt ngưỡng trước khi chấp nhận skip; cần xử lý tính nhất quán với rollback và worker chết giữa giao dịch.
-4. **Đối soát hậu kiểm:** Sau khi worker hoàn thành, nếu tổng lỗi vượt ngưỡng thì **đánh dấu job/bước kiểm toán không đạt** và ngăn publish dữ liệu ra downstream. Chỉ phù hợp nếu kết quả tạm được cách ly, vì dữ liệu có thể đã được ghi trước khi kiểm tra.
+1. **Pre-partition validation step:** Scan and classify the input; only launch the main load if total errors are within bounds. Fits when the input snapshot/manifest is fixed and fail-fast is needed.
+2. **Shared quarantine/ledger table:** Each faulty item has a business key and specific error code; count total **unique faulty items**, not just raw callbacks.
+3. **Global limit coordinator:** Use a durable store with atomic check-and-increment quota operations to block exceeding the threshold before accepting a skip; must handle consistency with rollbacks and workers dying mid-transaction.
+4. **Post-run reconciliation:** After workers finish, if total errors exceed the threshold, **mark the job/audit step failed** and block publishing data downstream. Only suitable if intermediate results are isolated, since data may already be written before checking.
 
-Không dùng một biến `static AtomicInteger` trong manager để làm ngưỡng lỗi toàn cục: nó không bảo đảm đúng khi có nhiều JVM, crash/restart hoặc job chạy trên nhiều pod.
+Do not use a `static AtomicInteger` variable in the manager as a global error threshold: it is not reliable across multiple JVMs, crashes/restarts, or jobs running across multiple pods.
 
-### Tỷ lệ lỗi cũng quan trọng
+### Error Rate Matters Too
 
-Một skip limit tuyệt đối không cân bằng giữa partition có 50 item và partition có 5 triệu item.
+An absolute skip limit treats a 50-item partition and a 5-million-item partition asymmetrically.
 
-Ví dụ:
+Example:
 
 ~~~text
-Partition A: 10 skip / 50 item        = 20% lỗi
-Partition B: 10 skip / 5.000.000 item = 0,0002% lỗi
+Partition A: 10 skips / 50 items        = 20% error rate
+Partition B: 10 skips / 5,000,000 items = 0.0002% error rate
 ~~~
 
-Cùng một số skip, mức độ chất lượng dữ liệu khác hẳn. Một chính sách an toàn có thể đặt đồng thời **mức tuyệt đối** và **tỷ lệ**, ví dụ “không quá 10 lỗi/worker, tổng lỗi toàn job không quá 100, tỷ lệ lỗi cuối cùng không quá 0,1%” (đây là các con số **minh họa**, không phải khuyến nghị mặc định).
+With the same skip count, data quality differs dramatically. A safe policy can combine both an **absolute cap** and a **percentage**, for example "at most 10 errors/worker, at most 100 job-wide errors, and final error rate ≤ 0.1%" (these numbers are **illustrative**, not default recommendations).
 
-Lưu ý tỷ lệ phải có **mẫu số nghiệp vụ xác định**: tổng bản ghi input ở snapshot, tổng record đủ điều kiện, hay tổng item đã được reader trả về? `readCount` có thể không bao gồm các dòng bị lỗi ngay trong quá trình đọc; vì vậy không tùy tiện tính phần trăm từ `readCount` mà bỏ qua `readSkipCount` và các filter.
+Note that the ratio needs a **well-defined business denominator**: total input records in the snapshot, total eligible records, or total items returned by the reader? `readCount` may exclude lines that failed right during reading; therefore do not arbitrarily compute percentages from `readCount` while ignoring `readSkipCount` and filters.
 
-## 7. Custom SkipPolicy: khi quy tắc không chỉ là một con số
+## 7. Custom `SkipPolicy`: When the Rule Is More Than a Number
 
-Spring Batch cho phép thay cách quyết định item có được bỏ qua bằng `SkipPolicy`. Một policy có thể phân loại exception và kiểm tra số lần đã skip.
+Spring Batch lets you replace how item skipping is decided via `SkipPolicy`. A policy can classify exceptions and inspect the skip count.
 
 ~~~java
 import org.springframework.batch.core.step.skip.SkipPolicy;
@@ -304,7 +304,7 @@ public final class StrictInputSkipPolicy implements SkipPolicy {
 
     public StrictInputSkipPolicy(long limit) {
         if (limit < 0) {
-            throw new IllegalArgumentException("limit không được âm");
+            throw new IllegalArgumentException("limit must not be negative");
         }
         this.limit = limit;
     }
@@ -316,36 +316,36 @@ public final class StrictInputSkipPolicy implements SkipPolicy {
                 || failure instanceof FlatFileParseException;
 
         if (!eligible) {
-            return false; // Lỗi hệ thống không nằm trong whitelist.
+            return false; // System error not in the allowlist.
         }
 
-        // Framework có thể dùng skipCount âm khi kiểm tra phân loại
-        // mà chưa quyết định chấp nhận skip thực tế.
+        // Framework may pass a negative skipCount when probing classification
+        // without deciding to accept an actual skip yet.
         if (skipCount < 0) {
             return true;
         }
 
-        return skipCount < limit; // Lần skip làm vượt limit bị từ chối.
+        return skipCount < limit; // A skip exceeding the limit is rejected.
     }
 }
 ~~~
 
-Với chiến lược này, thay phần `skip(...)`/`skipLimit(...)` bằng:
+With this strategy, replace `skip(...)`/`skipLimit(...)` with:
 
 ~~~java
 .faultTolerant()
 .skipPolicy(new StrictInputSkipPolicy(10))
 ~~~
 
-Đây là ví dụ **thay thế**, không yêu cầu cấu hình thêm `skipLimit(10)` bên cạnh policy tự viết. Khi custom policy được sử dụng, phải tự kiểm thử đầy đủ các điều kiện giới hạn và exception classification; đừng mặc định hai cơ chế limit hoạt động cộng dồn theo cách mong muốn.
+This is a **replacement** example; no additional `skipLimit(10)` is required alongside a custom policy. When using a custom policy, thoroughly test all limit conditions and exception classifications yourself; do not assume two limit mechanisms combine additively as expected.
 
-**Thận trọng:** `SkipPolicy.shouldSkip(...)` quyết định việc skip dựa trên exception và số lần skip do framework đưa vào; nó không tự cung cấp **tỷ lệ lỗi toàn job**, tổng số business record duy nhất hay transaction phân tán. Muốn policy theo tỷ lệ/tổng job phải thiết kế thêm nguồn đếm đáng tin cậy và kiểm thử cạnh tranh/restart. Với trường hợp đơn giản, ưu tiên builder `skip(...).skipLimit(...)` vì dễ hiểu và vận hành.
+**Caution:** `SkipPolicy.shouldSkip(...)` decides skipping based on the exception and the skip count supplied by the framework; it does not inherently provide a **job-wide error rate**, unique business record counts, or distributed transactions. A percentage-based or job-wide policy requires designing a reliable counting source and testing concurrency/restarts. For simple cases, prefer the `skip(...).skipLimit(...)` builder because it is easier to understand and operate.
 
-## 8. Ghi nhận item bị skip: SkipListener và quarantine
+## 8. Recording Skipped Items: `SkipListener` and Quarantine
 
-Một step “thành công nhưng skip 9 item” chỉ chấp nhận được khi hệ thống có khả năng **trả lời chín item đó là gì, vì sao lỗi và ai sẽ xử lý**.
+A step that "completes while skipping 9 items" is only acceptable if the system can **answer what those nine items were, why they failed, and who will handle them**.
 
-Spring Batch cung cấp `SkipListener<I,O>` với các callback:
+Spring Batch provides `SkipListener<I,O>` with these callbacks:
 
 ~~~java
 public interface SkipListener<I, O> {
@@ -355,7 +355,7 @@ public interface SkipListener<I, O> {
 }
 ~~~
 
-Ví dụ listener ghi log ở mức định danh kỹ thuật:
+Example listener logging technical identifiers:
 
 ~~~java
 import org.slf4j.Logger;
@@ -370,7 +370,7 @@ public final class OrderSkipLogger
 
     @Override
     public void onSkipInRead(Throwable failure) {
-        // Có thể không có đối tượng item khi reader không parse được.
+        // An item object may not exist when the reader fails to parse.
         log.warn("Read skip: type={}",
                 failure.getClass().getSimpleName());
     }
@@ -391,55 +391,55 @@ public final class OrderSkipLogger
 }
 ~~~
 
-`InputOrder` và `OutputOrder` là các kiểu minh họa có `sourceId()`; cần thay theo model thực tế. Log không phải một **quarantine store bền vững**. Nếu lỗi cần sửa và chạy lại, nên lưu nguồn/bản gốc hoặc tham chiếu an toàn trong hệ thống riêng.
+`InputOrder` and `OutputOrder` are illustrative types with `sourceId()`; replace them with your actual models. Logs are not a **durable quarantine store**. If errors need fixing and reprocessing, store the source/raw payload or a safe reference in a dedicated store.
 
-### Audit/quarantine đáng tin cậy cần gì?
+### What Does a Reliable Audit/Quarantine Store Need?
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| JobInstance/JobExecution/StepExecution hoặc partition key | Truy dấu lần chạy và phạm vi |
-| Business/source ID (hoặc file + line number) | Nhận diện **item lỗi duy nhất** |
-| Loại lỗi/mã validation | Phân nhóm để sửa |
-| Input version/snapshot | Tránh sửa nhầm phiên bản dữ liệu |
-| Trạng thái xử lý lỗi | New, triaged, fixed, replayed, rejected |
-| Dấu thời gian và phiên bản xử lý | Audit và theo dõi SLA |
+| JobInstance/JobExecution/StepExecution or partition key | Trace the run and scope |
+| Business/source ID (or file + line number) | Identify the **unique faulty item** |
+| Error type / validation code | Categorize for remediation |
+| Input version/snapshot | Avoid fixing the wrong data version |
+| Remediation status | New, triaged, fixed, replayed, rejected |
+| Timestamp and processing version | Auditing and SLA tracking |
 
-Nếu cùng item có thể được gặp lại khi rollback/restart, record quarantine nên có **unique key/idempotency key** để không tạo bản lỗi trùng lặp. Việc callback được gọi trong vòng đời transaction không đồng nghĩa ghi sang dịch vụ HTTP hoặc queue bên ngoài sẽ rollback được. Ưu tiên lưu audit bằng transaction phù hợp hoặc outbox với cơ chế phát lại an toàn.
+If the same item can be encountered again on rollback/restart, the quarantine record should have a **unique key / idempotency key** so duplicate error rows are not created. Invoking the callback within the transaction lifecycle does not mean writes to external HTTP services or queues will roll back. Prefer persisting audits via an appropriate transaction or an outbox with safe replay.
 
-Đối với lỗi đọc từ CSV, reader không nhất thiết tạo được `InputOrder`. Có thể lưu file ID, số dòng và mã lỗi từ `FlatFileParseException` theo cách **không lộ nội dung nhạy cảm**; không tùy tiện log toàn bộ raw line.
+For CSV read errors, the reader cannot necessarily construct an `InputOrder`. You can store the file ID, line number, and error code from `FlatFileParseException` in a way that **does not expose sensitive content**; do not blindly log the entire raw line.
 
-## 9. Giới hạn an toàn: không chỉ skipLimit
+## 9. Safety Limits: Not Just `skipLimit`
 
-Một production policy cần nhiều “hàng rào” bổ sung.
+A production policy needs several additional "guardrails."
 
-### 9.1. Whitelist loại lỗi được bỏ qua
+### 9.1. Allowlist of Skippable Error Types
 
-Không skip exception hạ tầng, lỗi schema, lỗi bảo mật, lỗi số dư/tài chính, lỗi vi phạm bất biến nghiệp vụ cốt lõi. Dùng exception phân biệt rõ **bad record** với **system failure**.
+Do not skip infrastructure exceptions, schema errors, security errors, balance/financial errors, or core business-invariant violations. Use exceptions that clearly separate a **bad record** from a **system failure**.
 
-### 9.2. Giới hạn tuyệt đối và tỷ lệ
+### 9.2. Absolute and Percentage Limits
 
-Chốt mức tối đa theo:
+Cap maximums by:
 
-- **Một worker StepExecution:** `skipLimit`.
-- **Một tập dữ liệu/JobInstance:** bảng audit hoặc bước validation/đối soát.
-- **Một nhóm nghiệp vụ quan trọng:** ví dụ “không bỏ qua bất kỳ giao dịch thanh toán bắt buộc nào”, dù tổng lỗi chung rất nhỏ.
-- **Tỷ lệ theo phân đoạn:** tenant, loại file, ngày giao dịch, vùng dữ liệu; tránh để lỗi tập trung ở một partition bị che trong tổng toàn job.
+- **Per worker `StepExecution`:** `skipLimit`.
+- **Per dataset / `JobInstance`:** audit table or validation/reconciliation step.
+- **Per critical business category:** for example, "never skip any mandatory payment transaction," even if overall errors are tiny.
+- **Rate per segment:** tenant, file type, transaction date, data region; avoid letting concentrated errors in one partition get masked by the job-wide average.
 
-### 9.3. Ranh giới publish dữ liệu
+### 9.3. Data Publishing Boundary
 
-Nếu output sau xử lý có thể được downstream tiêu thụ ngay, hậu kiểm skip limit **không thể thu hồi tác dụng phụ đã xảy ra**. Với pipeline quan trọng, cân nhắc ghi vào staging, kiểm tra tổng lỗi và chất lượng dữ liệu rồi **publish theo một bước riêng**.
+If post-processed output can be consumed immediately by downstream systems, post-run skip-limit checks **cannot undo side effects that already occurred**. For critical pipelines, consider writing to staging, checking total errors and data quality, and then **publishing in a separate step**.
 
-### 9.4. Theo dõi lỗi liên tiếp
+### 9.4. Monitoring Consecutive Errors
 
-Một chuỗi 20 item lỗi liên tiếp có thể thể hiện thay đổi format đầu vào hơn là 20 trường hợp độc lập. `skipLimit` không phải cơ chế mặc định theo dõi **số lỗi liên tiếp**. Nếu cần, triển khai guardrail trong validation/giai đoạn đọc hoặc policy bổ sung có state được quản lý an toàn, có kiểm thử rollback/restart và partitioning.
+A streak of 20 consecutive faulty items is more likely an input format change than 20 independent cases. `skipLimit` does not natively track **consecutive errors**. If needed, implement a guardrail in validation/reading or a supplementary policy with safely managed state, tested across rollback/restart and partitioning.
 
-### 9.5. Không tự động “skip cho xanh dashboard”
+### 9.5. Do Not Automatically "Skip Until the Dashboard Is Green"
 
-Ngưỡng nên được duyệt theo **mức độ thiệt hại khi mất một item** và khả năng xử lý bù. Một job có `BatchStatus.COMPLETED` nhưng 100 item quan trọng bị bỏ qua không nhất thiết là kết quả nghiệp vụ thành công.
+Thresholds should be approved based on **the cost of losing an item** and remediation capability. A job with `BatchStatus.COMPLETED` that dropped 100 critical items is not necessarily a successful business outcome.
 
-## 10. Skip limit khi partitioning, retry và restart
+## 10. Skip Limits Under Partitioning, Retry, and Restart
 
-Trong partitioned step, mỗi worker có `StepExecution` và `ExecutionContext` riêng. Khi một worker fail vì vượt skip limit, các worker khác có thể đã commit nhiều chunk hoặc thậm chí đã `COMPLETED`.
+In a partitioned step, each worker has its own `StepExecution` and `ExecutionContext`. When one worker fails for exceeding its skip limit, other workers may have already committed many chunks or even reached `COMPLETED`.
 
 ~~~mermaid
 flowchart TD
@@ -449,75 +449,75 @@ flowchart TD
     A --> R[("JobRepository")]
     B --> R
     C --> R
-    R --> D["Restart cùng JobInstance<br/>sau khi sửa lỗi"]
-    D --> E["Splitter chọn worker cần chạy lại"]
-    E --> F["Worker B: checkpoint/context phù hợp"]
+    R --> D["Restart same JobInstance<br/>after fixing the error"]
+    D --> E["Splitter selects workers to rerun"]
+    E --> F["Worker B: appropriate checkpoint/context"]
 ~~~
 
-**Điểm cần nhớ khi restart:**
+**Key points to remember on restart:**
 
-1. Lịch sử và skip counters của các `StepExecution` trước đây vẫn hữu ích cho audit; lần restart có thể tạo `StepExecution` mới cho phần việc cần chạy lại.
-2. Không giả định một `skipLimit` cấu hình ở worker tạo ra **ngân sách lỗi tích lũy của toàn JobInstance qua mọi attempt**. Nếu nghiệp vụ có budget xuyên lần chạy, dùng ledger/quy tắc tập trung được thiết kế rõ.
-3. Partition key → phạm vi input phải ổn định; nếu đổi kế hoạch, checkpoint và đối soát skip có thể chỉ tới phần việc khác.
-4. Những partition đã `COMPLETED` thường không phải chạy lại theo chính sách restart thông thường. Các partition chưa hoàn tất được lựa chọn theo metadata và cấu hình.
-5. Quarantine record phải chịu được replay; không cộng callback audit của nhiều lần chạy rồi coi là số **item lỗi duy nhất** nếu chưa dedupe.
-6. Nếu skip làm mất item nghiệp vụ quan trọng, sau khi sửa dữ liệu có thể cần một **job replay có kiểm soát**; restart job cũ không mặc nhiên xử lý lại những item đã được skip ở các partition `COMPLETED`.
+1. History and skip counters from prior `StepExecution` records remain valuable for auditing; a restart may create new `StepExecution` records for the work that needs rerunning.
+2. Do not assume a `skipLimit` configured on a worker creates a **cumulative error budget for the entire `JobInstance` across all attempts**. If the business has an across-attempts budget, use an explicitly designed ledger/centralized rule.
+3. Partition key → input range mapping must be stable; if the plan changes, checkpoints and skip reconciliation may point to different slices of work.
+4. Partitions that already reached `COMPLETED` normally do not rerun under standard restart policies. Incomplete partitions are selected using metadata and configuration.
+5. Quarantine records must tolerate replay; do not sum audit callbacks across multiple runs and treat that as the count of **unique faulty items** without deduplication.
+6. If skipping dropped important business items, after fixing the data you may need a **controlled replay job**; restarting the old job does not automatically reprocess items that were skipped in `COMPLETED` partitions.
 
-### Ví dụ cần đặc biệt cảnh giác
+### Example Requiring Special Vigilance
 
-Job đầu tiên có bốn partition, mỗi worker `skipLimit(5)`. Worker A và B `COMPLETED` sau khi skip tổng 10 item; worker C fail vì vượt limit, worker D hoàn tất không có lỗi. Sau khi sửa dữ liệu của C và restart, splitter có thể chỉ chạy lại C. **Mười item đã skip trong A/B không tự quay lại được xử lý** chỉ vì toàn job được restart. Cần quy trình quản lý danh sách lỗi và replay các item đó riêng.
+The first run has four partitions, each worker with `skipLimit(5)`. Workers A and B reach `COMPLETED` after skipping 10 items total; worker C fails for exceeding the limit, and worker D finishes with zero errors. After fixing C's data and restarting, the splitter may rerun only C. **The ten items skipped in A/B will not automatically be reprocessed** just because the job was restarted. You need an error-list management process and a separate replay for those items.
 
-## 11. Đo nút thắt và hậu quả hiệu năng
+## 11. Measuring Bottlenecks and Performance Impact
 
-Skip không miễn phí. Khi tỷ lệ lỗi tăng:
+Skipping is not free. As error rates rise:
 
-- Parse/validation exception và stack trace có thể tiêu tốn CPU.
-- Logging quá nhiều có thể tạo I/O và tăng chi phí lưu trữ.
-- Write skip có thể gây rollback/retry chunk, làm tăng write latency và số transaction.
-- Nhiều worker cùng lỗi có thể gây “exception storm”, tạo áp lực lên log pipeline, database và audit/quarantine store.
-- Metadata repository và monitor cần đọc counters của nhiều `StepExecution`.
+- Parsing/validation exceptions and stack traces can consume CPU.
+- Excessive logging can create I/O overhead and increase storage costs.
+- Write skips can trigger chunk rollbacks/retries, increasing write latency and transaction counts.
+- Many workers failing simultaneously can cause an "exception storm," pressuring log pipelines, databases, and audit/quarantine stores.
+- Metadata repositories and monitors must read counters across many `StepExecution` records.
 
-### Các metric nên theo dõi
+### Metrics to Monitor
 
-| Phạm vi | Chỉ số | Giúp trả lời |
+| Scope | Metric | Helps Answer |
 | --- | --- | --- |
-| Worker | `readSkipCount`, `processSkipCount`, `writeSkipCount` | Lỗi xảy ra ở giai đoạn nào? |
-| Worker | `skipCount`, mức dùng budget (%) | Có gần vượt `skipLimit` không? |
-| Worker | `readCount`, `writeCount`, `filterCount`, `rollbackCount` | Lượng dữ liệu đi qua và giao dịch có ổn định không? |
-| Manager/job | Số partition `FAILED`/`COMPLETED` và tổng skip | Chất lượng toàn workload ra sao? |
-| Nguồn/đích | Số business key unique, số item quarantine, missing/duplicate | Dữ liệu có đúng không? |
-| Hạ tầng | CPU, DB connection pool, transaction latency, log throughput | Lỗi có trở thành bottleneck khi scale không? |
+| Worker | `readSkipCount`, `processSkipCount`, `writeSkipCount` | In which phase are errors occurring? |
+| Worker | `skipCount`, budget utilization (%) | Is it close to exceeding `skipLimit`? |
+| Worker | `readCount`, `writeCount`, `filterCount`, `rollbackCount` | Are data throughput and transactions stable? |
+| Manager/job | Count of `FAILED`/`COMPLETED` partitions and total skips | What is the quality of the whole workload? |
+| Source/target | Unique business keys, quarantined items, missing/duplicates | Is the data accurate? |
+| Infrastructure | CPU, DB connection pool, transaction latency, log throughput | Do errors become a bottleneck when scaling? |
 
-Không dùng `writeCount` để suy ra số hàng mới trong database nếu writer có upsert/no-op. Không dùng tổng `skipCount` qua mọi attempt để kết luận số bản ghi lỗi duy nhất mà không loại trùng.
+Do not use `writeCount` to infer new rows in the database if the writer performs upserts/no-ops. Do not sum `skipCount` across all attempts to conclude the number of unique faulty records without deduplicating.
 
-### Một ngưỡng kỹ thuật và một ngưỡng nghiệp vụ
+### One Technical Threshold and One Business Threshold
 
-Ví dụ vận hành (số **minh họa**):
+Operational example (**illustrative** numbers):
 
-- `skipLimit(10)` cho mỗi worker: ngừng phần việc sớm nếu dữ liệu lỗi quá nhiều.
-- Cảnh báo khi worker có ≥ 5 skip để điều tra trước khi chạm trần.
-- Bước reconciliation cuối job: chỉ chấp nhận ≤ 20 **business key lỗi duy nhất** trong snapshot và tỷ lệ ≤ 0,05%.
-- Nếu vượt ngưỡng, chặn bước publish hoặc đánh dấu chất lượng job không đạt dù các worker độc lập có thể đã `COMPLETED`.
+- `skipLimit(10)` per worker: stop a slice early if too much data is corrupt.
+- Alert when a worker reaches ≥ 5 skips to investigate before hitting the ceiling.
+- End-of-job reconciliation step: accept only ≤ 20 **unique faulty business keys** in the snapshot and rate ≤ 0.05%.
+- If exceeded, block the publish step or mark job quality as failed even if individual workers reached `COMPLETED`.
 
-Phải xác định nơi lưu số liệu và cách xử lý **cạnh tranh giữa các worker**, đặc biệt với remote partitioning. Không chỉ dùng metric có độ trễ hoặc `AtomicInteger` trong một JVM để thực hiện quyết định có tính giao dịch.
+You must decide where metrics are stored and how **concurrency across workers** is handled, especially with remote partitioning. Do not rely solely on delayed metrics or an `AtomicInteger` in a single JVM to make transactional decisions.
 
-## 12. Kiểm thử ở ngưỡng và ở tình huống lỗi thực
+## 12. Testing at Boundaries and Under Real Failure Scenarios
 
-### 12.1. Kiểm tra đúng biên skipLimit
+### 12.1. Testing the Exact `skipLimit` Boundary
 
-Với `skipLimit(3)` và ba item ném `InvalidOrderRecordException`:
+With `skipLimit(3)` and items throwing `InvalidOrderRecordException`:
 
-| Số item skippable lỗi | Kỳ vọng |
+| Skippable Faulty Items | Expected |
 | ---: | --- |
-| 0 | Step xử lý bình thường |
-| 1 | Skip được chấp nhận |
-| 2 | Skip được chấp nhận |
-| 3 | Vẫn được chấp nhận, ở đúng ngưỡng |
-| 4 | Step thất bại vì **vượt ngưỡng** |
+| 0 | Step processes normally |
+| 1 | Skip accepted |
+| 2 | Skip accepted |
+| 3 | Still accepted, right at the threshold |
+| 4 | Step fails for **exceeding the threshold** |
 
-Nên test cả **exception không được skip ở item đầu tiên**: step phải fail ngay theo policy dù budget còn ba. Nếu processor trả `null` cho 20 item hợp lệ cần filter, `filterCount` tăng nhưng không tiêu thụ skip limit.
+Also test a **non-skippable exception on the very first item**: the step must fail immediately per policy even with three skips remaining in budget. If the processor returns `null` for 20 valid items to be filtered, `filterCount` increases without consuming skip limit.
 
-### 12.2. Khung integration test bằng JobLauncherTestUtils
+### 12.2. Integration Test Skeleton with `JobLauncherTestUtils`
 
 ~~~java
 @SpringBatchTest
@@ -528,10 +528,10 @@ class SkipLimitIntegrationTest {
     private JobLauncherTestUtils jobLauncherTestUtils;
 
     @Test
-    void lanSkipThuTuLamStepFailed() throws Exception {
-        // Fixture: một input snapshot cố định có bốn item
-        // ném InvalidOrderRecordException;
-        // test job sử dụng skipLimit(3).
+    void fourthSkipCausesStepFailed() throws Exception {
+        // Fixture: a fixed input snapshot containing four items
+        // that throw InvalidOrderRecordException;
+        // test job uses skipLimit(3).
         JobParameters params = new JobParametersBuilder()
                 .addString("testRunId", "skip-limit-004")
                 .toJobParameters();
@@ -540,84 +540,84 @@ class SkipLimitIntegrationTest {
 
         assertEquals(BatchStatus.FAILED, result.getStatus());
 
-        // Hoàn thiện assertion:
-        // - kiểm tra worker StepExecution FAILED;
-        // - kiểm tra skip counters và exception theo policy;
-        // - đối soát output/quarantine;
-        // - bảo đảm item thứ tư không bị coi là skip thành công.
+        // Complete assertions:
+        // - verify worker StepExecution is FAILED;
+        // - verify skip counters and exception per policy;
+        // - reconcile output/quarantine;
+        // - ensure the fourth item is not treated as a successful skip.
     }
 }
 ~~~
 
-Đây là **khung test**, cần dự án định nghĩa `ImportOrdersTestConfig`, fixture dữ liệu, job, repository, transaction manager và imports `org.springframework.batch.test.context.SpringBatchTest`, `JobLauncherTestUtils`, JUnit 5. Không coi đoạn code là test độc lập có thể chạy ngay không cần môi trường.
+This is a **test skeleton**; the project must define `ImportOrdersTestConfig`, data fixtures, job, repository, transaction manager, and imports for `org.springframework.batch.test.context.SpringBatchTest`, `JobLauncherTestUtils`, and JUnit 5. Do not treat this snippet as a standalone runnable test without environment setup.
 
-### 12.3. Ma trận test nên có
+### 12.3. Recommended Test Matrix
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to Prove |
 | --- | --- |
-| Đúng 10 skip với limit 10 | Không fail chỉ vì chạm ngưỡng |
-| Lần skip thứ 11 | Step fail; không tiếp tục âm thầm |
-| Lỗi không nằm trong whitelist | Fail dù ngân sách còn |
-| Processor trả `null` | Tăng filter, không tăng skip |
-| Lỗi transient retry rồi thành công | Không tính thành một skip |
-| Read/process/write skip trộn nhau | Tổng cùng tiêu thụ một ngân sách cấp step |
-| Write error làm rollback chunk | Item hợp lệ không mất/nhân đôi dữ liệu |
-| Hai partition, mỗi worker limit 3 | Không có “limit 3 toàn job” mặc định |
-| Remote message được giao lại | Quarantine/idempotency không tạo side effect trùng |
-| Worker fail rồi restart | Partition identity, checkpoint và budget nghiệp vụ xuyên attempt đúng |
-| Worker `COMPLETED` đã skip item | Các item đó chỉ được reprocess qua đường có chủ đích |
-| Audit callback lỗi | Chính sách failure, transaction và điều tra phải rõ ràng |
+| Exactly 10 skips with limit 10 | Does not fail merely for reaching the threshold |
+| 11th skip | Step fails; does not continue silently |
+| Error outside the allowlist | Fails even while budget remains |
+| Processor returns `null` | Increments filter, does not increment skip |
+| Transient error retried and succeeds | Does not count as a skip |
+| Mixed read/process/write skips | Combined total consumes a single step-level budget |
+| Write error rolls back chunk | Valid items are neither lost nor duplicated |
+| Two partitions, each worker limit 3 | No default "job-wide limit of 3" |
+| Remote message redelivered | Quarantine/idempotency creates no duplicate side effects |
+| Worker fails then restarts | Partition identity, checkpoint, and cross-attempt business budget are accurate |
+| `COMPLETED` worker that skipped items | Those items are reprocessed only through an intentional path |
+| Audit callback fails | Failure policy, transaction behavior, and investigation path are clear |
 
-**Điểm khó:** Test không chỉ assert `BatchStatus`. Một integration test đáng tin cậy nên so sánh **tập business key nguồn**, **tập đã ghi**, **tập quarantine** và **tập filter hợp lệ**, bảo đảm không có item nào biến mất không giải thích được.
+**Key subtlety:** Tests should not assert only `BatchStatus`. A trustworthy integration test should compare the **set of source business keys**, **written set**, **quarantined set**, and **validly filtered set**, ensuring no item vanishes unaccounted for.
 
-## 13. Runbook khi vượt skip limit trên production
+## 13. Runbook When Exceeding Skip Limit in Production
 
-Khi một partition thất bại vì vượt ngưỡng:
+When a partition fails due to exceeding the threshold:
 
-1. **Xác định đối tượng:** Ghi nhận `JobInstance`, `JobExecution`, `StepExecutionId`, partition key, tên step và snapshot/manifest input.
-2. **Đọc lỗi gốc:** Exception loại nào, phát sinh ở read/process/write, có sự cố chung của parser/schema/DB hay không?
-3. **Phân loại dữ liệu lỗi:** Lấy business ID hoặc file/line number từ audit store, tránh log dữ liệu nhạy cảm.
-4. **Kiểm tra phạm vi:** Lỗi chỉ xuất hiện ở một partition/tenant hay nhiều worker đồng loạt?
-5. **Kiểm tra giao dịch:** Bao nhiêu chunk đã commit, bao nhiêu rollback, writer có side effect ngoài transaction không?
-6. **Đối soát phần đã xử lý:** Dựa vào business key, không chỉ cộng `readCount`/`writeCount`.
-7. **Khắc phục nguyên nhân:** Sửa dữ liệu/snapshot đúng quy trình hoặc khắc phục parser, code, schema, hạ tầng. Không tăng limit ngay như phản xạ đầu tiên.
-8. **Đánh giá ngân sách:** Nếu nghiệp vụ chấp nhận thêm lỗi, thay đổi policy phải được phê duyệt và tính đến tổng job, partition và các lần chạy.
-9. **Restart có kiểm soát:** Giữ partition key → input và checkpoint ổn định; kiểm tra worker cũ thực sự đã dừng, đặc biệt trong remote partitioning.
-10. **Đối soát sau khi hoàn thành:** Kiểm tra dữ liệu nguồn–đích, quarantine, duplicate, tổng giao dịch; chỉ publish khi đạt tiêu chuẩn chất lượng.
+1. **Identify the target:** Record `JobInstance`, `JobExecution`, `StepExecutionId`, partition key, step name, and input snapshot/manifest.
+2. **Inspect the root error:** Which exception type, did it occur in read/process/write, and is there a systemic parser/schema/DB failure?
+3. **Classify faulty data:** Retrieve business IDs or file/line numbers from the audit store, avoiding logging sensitive data.
+4. **Check scope:** Do errors appear in only one partition/tenant or across many workers simultaneously?
+5. **Check transactions:** How many chunks committed, how many rolled back, and does the writer have external non-transactional side effects?
+6. **Reconcile processed data:** Reconcile by business key, not merely by adding `readCount`/`writeCount`.
+7. **Fix the root cause:** Fix data/snapshots properly or fix the parser, code, schema, or infrastructure. Do not raise the limit as a knee-jerk reaction.
+8. **Evaluate the budget:** If the business accepts more errors, policy changes must be approved and account for job totals, partitions, and multiple runs.
+9. **Controlled restart:** Keep partition key → input and checkpoints stable; verify old workers have truly stopped, especially in remote partitioning.
+10. **Post-completion reconciliation:** Verify source–target data, quarantine, duplicates, and transaction totals; publish only when quality standards are met.
 
-### Khi nào nên dừng thay vì tăng limit?
+### When Should You Stop Instead of Increasing the Limit?
 
-Nên ưu tiên dừng khi lỗi tăng đồng loạt sau deploy, một loại dữ liệu tài chính quan trọng bị mất, parser nhận sai schema, writer có thể tạo side effect không kiểm soát, hoặc tổng số item bị loại đã vượt cam kết chất lượng. Trong các tình huống này, việc sửa `skipLimit(10)` thành `skipLimit(1000000)` chỉ che dấu lỗi và có thể khiến hậu quả nặng hơn.
+Prefer stopping when errors spike across the board after a deployment, an important financial data category is being dropped, the parser is reading the wrong schema, the writer can produce uncontrolled side effects, or total rejected items have breached quality SLAs. In these situations, changing `skipLimit(10)` to `skipLimit(1000000)` only hides the bug and can worsen the damage.
 
-## 14. Bài tập tình huống
+## 14. Case Study Exercise
 
-**Bối cảnh:** Một import job chia 2 triệu đơn hàng thành 8 partition. Mỗi worker có `skipLimit(10)` và processor bỏ qua `InvalidOrderRecordException`. Đợt chạy đầu:
+**Context:** An import job splits 2 million orders into 8 partitions. Each worker has `skipLimit(10)` and the processor skips `InvalidOrderRecordException`. First run:
 
-- Sáu partition `COMPLETED`, mỗi partition đã skip 7 item.
-- Một partition `COMPLETED`, skip 10 item.
-- Partition cuối vượt ngưỡng ở item lỗi thứ 11 và `FAILED`.
-- Hệ thống downstream đã đọc dữ liệu commit từ bảy partition đầu.
+- Six partitions reach `COMPLETED`, each skipping 7 items.
+- One partition reaches `COMPLETED`, skipping 10 items.
+- The last partition exceeds the limit on its 11th faulty item and becomes `FAILED`.
+- A downstream system already read committed data from the first seven partitions.
 
-Trưởng nhóm nói: “Limit là 10, vậy tối đa chỉ có 10 bản ghi lỗi toàn job. Chỉ việc nâng skipLimit lên 20 và restart là xong”.
+The tech lead says: "The limit is 10, so there are at most 10 bad records across the whole job. Just raise `skipLimit` to 20 and restart."
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao nhận định “chỉ 10 bản ghi lỗi toàn job” sai?
-2. Khi restart, những partition đã `COMPLETED` có tự xử lý lại item đã skip hay không?
-3. Vì sao thay `skipLimit` không tự giải quyết chất lượng dữ liệu hoặc side effect đã phát hành downstream?
-4. Nếu nghiệp vụ yêu cầu tổng lỗi unique toàn job ≤ 20, cần bổ sung gì?
-5. Bạn sẽ kiểm thử ở những biên nào để bảo đảm không có mất dữ liệu âm thầm?
+1. Why is the claim "only 10 bad records job-wide" wrong?
+2. Upon restart, will partitions that are already `COMPLETED` automatically reprocess their skipped items?
+3. Why does changing `skipLimit` fail to fix data quality or side effects already published downstream?
+4. If the business requires total unique job-wide errors ≤ 20, what needs to be added?
+5. At which boundaries would you test to guarantee no silent data loss?
 
-**Định hướng trả lời:** Limit là **theo `StepExecution`**, không phải tổng job. Bảy partition hoàn tất đã skip tổng `6 × 7 + 10 = 52` item, chưa kể worker lỗi. Restart thường chỉ chọn phần việc chưa hoàn tất; item đã skip ở worker hoàn tất không tự được xử lý lại. Cần quarantine, đối soát theo business key, giới hạn toàn JobInstance và ranh giới staging/publish để có thể chặn kết quả không đạt. Test đúng limit, vượt limit, lỗi non-skippable, filter, retry, rollback writer, restart và remote replay.
+**Answer Guidance:** The limit is **per `StepExecution`**, not job-wide. The seven completed partitions already skipped `6 × 7 + 10 = 52` items, not counting the failed worker. Restart normally selects only incomplete work; items skipped in completed workers are not automatically reprocessed. You need quarantine, reconciliation by business key, a job-wide `JobInstance` cap, and a staging/publish boundary so failing results can be blocked. Test exact limit, over-limit, non-skippable errors, filters, retries, writer rollbacks, restarts, and remote replays.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): `skip`, `skipLimit` và ví dụ cấu hình.
-- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): cơ chế retry cho lỗi transient.
-- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): listener và lifecycle của step.
-- [Spring Batch API — SkipPolicy](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/step/skip/SkipPolicy.html): chính sách tùy biến quyết định skip.
-- [Spring Batch API — SkipListener](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/SkipListener.html): callback khi skip ở read/process/write.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel steps, partitioning và remote processing.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint/restart và ý nghĩa của `StepExecution`.
+- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): `skip`, `skipLimit`, and configuration examples.
+- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retry mechanisms for transient errors.
+- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): listeners and step lifecycle.
+- [Spring Batch API — SkipPolicy](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/step/skip/SkipPolicy.html): custom policy for skip decisions.
+- [Spring Batch API — SkipListener](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/SkipListener.html): callbacks on read/process/write skips.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, partitioning, and remote processing.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint/restart and `StepExecution` semantics.
 
-> **Ghi nhớ:** `skipLimit` là **ngưỡng chấp nhận lỗi có chọn lọc trong một `StepExecution`**. Nó cộng các skip của read/process/write, **không** tính filter hay retry thành công. Khi scale qua nhiều partition hoặc nhiều lần restart, cần thêm **giới hạn nghiệp vụ toàn job, quarantine, đối soát, idempotency và ranh giới publish**; tuyệt đối không dùng skip rộng để che lỗi hệ thống.
+> **Key Takeaway:** `skipLimit` is a **selective error-tolerance threshold within a single `StepExecution`**. It sums read/process/write skips and **does not** count filters or successful retries. When scaling across multiple partitions or restarts, you must add **job-wide business limits, quarantine, reconciliation, idempotency, and publishing boundaries**; never use broad skips to hide system errors.

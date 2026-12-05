@@ -1,28 +1,28 @@
-# Độ bao phủ code và giới hạn đối với module boundary
+# Code Coverage and Its Limits for Module Boundaries
 
-Trong chương **Coverage theo module** của **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu không dừng ở con số phần trăm test đã chạy qua code. Ta cần chứng minh hai thuộc tính độc lập: hành vi quan trọng của từng module được kiểm thử, và cấu trúc phụ thuộc giữa các module tuân thủ kiến trúc Spring Modulith. Bài học kết hợp đo coverage, kiểm chứng bằng **ApplicationModules**, kiểm thử **@ApplicationModuleTest**, sự kiện, cơ sở dữ liệu và quality gate trong CI để hạn chế hồi quy.
+In the **Module Coverage** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**, the goal does not stop at the percentage of code executed by tests. We must prove two independent properties: each module's critical behavior is tested, and inter-module dependencies conform to Spring Modulith architecture. This lesson combines coverage measurement, verification with **ApplicationModules**, **@ApplicationModuleTest** testing, events, databases, and CI quality gates to curb regressions.
 
-## 1. Phân biệt độ bao phủ code với độ đúng của module boundary
+## 1. Distinguishing Code Coverage from Module Boundary Correctness
 
-**Code coverage** cho biết phần nào của mã được thực thi khi chạy một tập kiểm thử. **Module boundary** là quy tắc về những gì module khác được phép nhìn thấy, gọi đến hoặc phụ thuộc. Hai câu hỏi này có đối tượng đo khác nhau:
+**Code coverage** shows which parts of code were executed when running a test suite. **Module boundaries** are rules about what other modules are allowed to see, call, or depend on. These two questions measure different things:
 
-| Câu hỏi | Bằng chứng thích hợp | Không thể kết luận chỉ từ bằng chứng đó |
+| Question | Appropriate Evidence | Cannot Be Concluded from That Evidence Alone |
 | --- | --- | --- |
-| Dòng code và nhánh điều kiện đã được chạy? | JaCoCo line/branch coverage | Assertion có đúng, tình huống nghiệp vụ đủ hay chưa |
-| Module orders có phụ thuộc hợp lệ vào inventory? | ApplicationModules.verify() | Đơn hàng được xử lý đúng khi inventory hết hàng |
-| Bean trong module có khởi tạo và phối hợp được? | @ApplicationModuleTest | Mọi hệ thống ngoài, DB hay transaction đều hoạt động đúng |
-| Event có được phát ra và xử lý sau commit? | Kiểm thử event, transaction và tích hợp | Chỉ số line coverage một mình có thể xác nhận điều này |
+| Were code lines and conditional branches executed? | JaCoCo line/branch coverage | Whether assertions are accurate or business cases sufficient |
+| Does `orders` depend validly on `inventory`? | ApplicationModules.verify() | Whether orders behave right when inventory is out of stock |
+| Can beans in a module initialize and collaborate? | @ApplicationModuleTest | Whether external systems, DBs, or transactions work properly |
+| Are events published and processed after commit? | Event, transaction, and integration tests | Line coverage alone can confirm this |
 
-Ví dụ: 100% line coverage của một service vẫn có thể đi kèm với import trực tiếp một repository thuộc gói nội bộ của module khác. Ngược lại, ApplicationModules.verify() có thể vượt qua trong khi nhánh xử lý hàng hết tồn kho hoàn toàn chưa được kiểm thử. Vì vậy cần **ít nhất hai quality gate riêng**: gate kiến trúc và gate kiểm thử hành vi/coverage.
+For example, 100% line coverage on a service can coexist with directly importing a repository from another module's internal package. Conversely, ApplicationModules.verify() can pass while the out-of-stock branch is completely untested. Therefore, **at least two separate quality gates** are required: an architecture gate and a behavioral/coverage gate.
 
-## 2. Hiểu đúng các chỉ số coverage trước khi đặt ngưỡng
+## 2. Understanding Coverage Metrics Before Setting Thresholds
 
-JaCoCo thường cung cấp **instruction**, **line**, **branch**, **method** và **class coverage**. Khi nói về rủi ro nghiệp vụ, hai chỉ số được theo dõi nhiều nhất là:
+JaCoCo commonly provides **instruction**, **line**, **branch**, **method**, and **class coverage**. When discussing business risk, the two most closely tracked metrics are:
 
-- **Line coverage**: tỷ lệ dòng có bytecode đã được thực thi. Một dòng được tính là có coverage không có nghĩa mọi biểu thức trên dòng đó đã được kiểm tra.
-- **Branch coverage**: tỷ lệ nhánh bytecode của các cấu trúc quyết định như if và switch đã được đi qua. Nó không đồng nghĩa với mọi tổ hợp điều kiện hoặc mọi trường hợp ngoại lệ.
+- **Line coverage**: ratio of lines with executed bytecode. Counting a line as covered does not mean every expression on that line was tested.
+- **Branch coverage**: ratio of bytecode branches of decision structures like `if` and `switch` traversed. It does not equal every condition combination or every exception path.
 
-Ví dụ, với điều kiện:
+For example, given the condition:
 
 ~~~java
 if (unitPrice < 0 || quantity <= 0) {
@@ -31,13 +31,13 @@ if (unitPrice < 0 || quantity <= 0) {
 return Math.multiplyExact(unitPrice, quantity);
 ~~~
 
-Một test với giá hợp lệ và số lượng dương chỉ đi qua đường thành công. Muốn kiểm tra đầy đủ ý nghĩa điều kiện cần thêm ít nhất trường hợp **giá âm**, **số lượng không hợp lệ**, và nếu nghiệp vụ yêu cầu thì **tràn số** ở phép nhân. Dù các test này cho coverage cao, chúng vẫn chưa chứng minh rằng module khác chỉ gọi qua public API.
+A test with a valid price and positive quantity only traverses the success path. Fully verifying the condition's semantics requires at least a **negative price** case, an **invalid quantity** case, and if business rules require it, **arithmetic overflow** in multiplication. Even if these tests yield high coverage, they still do not prove other modules call only through the public API.
 
-**Diễn giải ngưỡng:** 80% hay 90% là mục tiêu quản trị để phát hiện thay đổi đáng ngờ, không phải bảo đảm chất lượng. Đánh giá số dòng/nhánh chưa được kiểm tra cùng mức độ rủi ro, đặc biệt ở xử lý thanh toán, transaction, phát event và kiểm soát truy cập.
+**Interpreting thresholds:** 80% or 90% is a governance target to flag suspicious drops, not a quality guarantee. Evaluate uncovered lines/branches alongside risk level, especially in payment handling, transactions, event publishing, and access control.
 
-## 3. Xác định module cần đo trước khi đọc báo cáo
+## 3. Identify Modules to Measure Before Reading Reports
 
-Giả sử ứng dụng Spring Boot có lớp khởi động tại **com.example.shop.ShopApplication** và hai module trực tiếp dưới package gốc:
+Suppose a Spring Boot application has its startup class at **com.example.shop.ShopApplication** and two direct modules under the root package:
 
 ~~~text
 com.example.shop
@@ -52,20 +52,20 @@ com.example.shop
         └── ...
 ~~~
 
-Theo cách phát hiện module mặc định của Spring Modulith, **orders** và **inventory** là các application module. Các kiểu nằm trong package gốc của module thường tạo thành API mặc định; các package con như **inventory.internal** là chi tiết nội bộ, trừ khi được công bố có chủ đích bằng named interface.
+Under Spring Modulith's default module detection, **orders** and **inventory** are application modules. Types in a module's root package typically form the default API; subpackages such as **inventory.internal** are internal details unless deliberately exposed via a named interface.
 
-Khi theo dõi coverage theo module:
+When tracking coverage per module:
 
-1. Liệt kê module theo mô hình Spring Modulith thực tế, thay vì tự suy rằng một package bất kỳ là một module.
-2. Ánh xạ class thuộc module vào báo cáo JaCoCo, tính cả package con và code nghiệp vụ cần thiết.
-3. Phân biệt **coverage toàn ứng dụng**, **coverage theo package** và **coverage tổng hợp đúng theo module**; đây không phải ba phép đo tự động tương đương.
-4. Xem riêng test đơn vị, test module và test tích hợp; nếu nhiều task hoặc source set tạo file thực thi JaCoCo khác nhau, báo cáo phải được cấu hình để thu thập đúng tập test.
+1. Enumerate modules using the real Spring Modulith model instead of assuming any arbitrary package is a module.
+2. Map classes belonging to a module onto the JaCoCo report, including subpackages and required business code.
+3. Distinguish **application-wide coverage**, **package-level coverage**, and **properly aggregated module coverage**; these are not automatically equivalent measurements.
+4. Inspect unit tests, module tests, and integration tests separately; if multiple tasks or source sets generate distinct JaCoCo execution files, the report must be configured to collect the right test set.
 
-Nếu dự án dùng module được khai báo tường minh, nested module hoặc named interface, tên package trong báo cáo JaCoCo có thể không đủ để suy ra ranh giới kiến trúc. Hãy dùng định nghĩa module thực tế làm nguồn đối chiếu.
+If a project uses explicitly declared modules, nested modules, or named interfaces, package names in a JaCoCo report may not suffice to infer architectural boundaries. Use the real module definition as the source of truth.
 
-## 4. Phản ví dụ: coverage cao nhưng phụ thuộc sai ranh giới
+## 4. Counterexample: High Coverage with Boundary-Violating Dependencies
 
-Giả sử module **inventory** có một kiểu public là **StockJpaRepository** ở package **com.example.shop.inventory.internal**. Kiểu public này vẫn là **internal đối với Spring Modulith** vì vị trí package của nó.
+Suppose module **inventory** has a public type **StockJpaRepository** inside package **com.example.shop.inventory.internal**. This public type is still **internal to Spring Modulith** due to its package location.
 
 ~~~java
 // com/example/shop/orders/CheckoutService.java
@@ -85,9 +85,9 @@ public class CheckoutService {
 }
 ~~~
 
-Java có thể biên dịch đoạn phụ thuộc trên nếu interface/class repository được khai báo public. Test của CheckoutService thậm chí có thể chạy qua mọi dòng bằng mock. Nhưng **orders** đã biết chi tiết persistence của **inventory**, khiến refactor inventory làm hỏng orders và vi phạm quy tắc chỉ sử dụng API được công bố.
+Java can compile this dependency if the repository interface/class is declared public. Tests for CheckoutService might even execute every line using a mock. However, **orders** now knows **inventory**'s persistence details, causing inventory refactors to break orders and violating the rule to use only exposed APIs.
 
-Hướng sửa là định nghĩa hợp đồng ở package API của inventory rồi để inventory tự triển khai hợp đồng:
+The fix is to define a contract in inventory's API package and let inventory implement it:
 
 ~~~java
 // com/example/shop/inventory/StockAvailability.java
@@ -120,11 +120,11 @@ public class CheckoutService {
 }
 ~~~
 
-Ví dụ này giả định inventory cung cấp một Spring bean triển khai StockAvailability. Sau khi sửa, test hành vi của orders vẫn cần xác nhận kết quả true/false, còn test kiến trúc phải xác nhận không còn tham chiếu đến **inventory.internal**. Không thể thay một loại kiểm tra bằng loại kia.
+This example assumes inventory provides a Spring bean implementing StockAvailability. After fixing, orders behavioral tests still must verify true/false outcomes, while architecture tests must confirm no reference to **inventory.internal** remains. One check cannot replace the other.
 
-## 5. Kiểm chứng ranh giới bằng ApplicationModules trong JUnit
+## 5. Verifying Boundaries with ApplicationModules in JUnit
 
-Đặt một test kiến trúc ở package gốc của ứng dụng để CI phát hiện import nội bộ, phụ thuộc vòng và những quy tắc module được cấu hình:
+Place an architecture test in the application's root package so CI catches internal imports, cyclic dependencies, and configured module rules:
 
 ~~~java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -142,9 +142,9 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-**ApplicationModules.of(...)** tạo mô hình module từ ứng dụng; **verify()** kiểm tra các quy tắc kiến trúc Spring Modulith, trong đó có việc truy cập API module hợp lệ và phụ thuộc vòng. Đây là một test JUnit bình thường: khi thất bại, tác vụ chạy test phải thất bại và chặn quality gate.
+**ApplicationModules.of(...)** builds the module model from the application; **verify()** checks Spring Modulith architectural rules, including valid module API access and dependency cycles. This is a standard JUnit test: when it fails, the test task must fail and block the quality gate.
 
-Nếu orders chỉ được phép phụ thuộc inventory, có thể khai báo trong file **com/example/shop/orders/package-info.java**:
+If `orders` is only allowed to depend on `inventory`, declare it in **com/example/shop/orders/package-info.java**:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "inventory")
@@ -153,11 +153,11 @@ package com.example.shop.orders;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-**allowedDependencies** giới hạn module đích được phép phụ thuộc; nó **không** biến toàn bộ package con của inventory thành API public. Nếu thực sự cần công bố API nằm ở package con, hãy định nghĩa **@NamedInterface** tại package đó và tham chiếu tên interface trong quy tắc phụ thuộc. Không mở rộng API chỉ để test kiến trúc vượt qua.
+**allowedDependencies** restricts which target modules may be depended upon; it does **not** turn every subpackage of `inventory` into a public API. If an API in a subpackage genuinely needs to be exposed, define **@NamedInterface** on that package and reference the interface name in dependency rules. Never widen an API merely to make an architecture test pass.
 
-## 6. Đo hành vi một module với @ApplicationModuleTest
+## 6. Measuring Single-Module Behavior with @ApplicationModuleTest
 
-**@ApplicationModuleTest** khởi tạo một test context có phạm vi module chứa test, phù hợp để kiểm chứng bean và hành vi Spring thực tế mà không cần mặc định mở toàn bộ ứng dụng. Để quan sát coverage có ý nghĩa, service phải có nhánh nghiệp vụ và test phải có assertion.
+**@ApplicationModuleTest** boots a test context scoped to the module containing the test, suitable for verifying real Spring beans and behavior without starting the entire application by default. To observe meaningful coverage, the service must contain business branches and the test must include assertions.
 
 ~~~java
 // src/main/java/com/example/shop/orders/OrderQuoteService.java
@@ -217,28 +217,28 @@ class OrderQuoteModuleTests {
 }
 ~~~
 
-Test đặt trong **com.example.shop.orders** để Spring Modulith nhận diện đúng module. Ở chế độ mặc định **STANDALONE**, module được khởi tạo chủ yếu bằng các bean của chính nó. Khi cần chạy cả các module phụ thuộc trực tiếp, dùng **@ApplicationModuleTest(mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES)**; khi cần tất cả phụ thuộc bắc cầu, cân nhắc **ALL_DEPENDENCIES**. Chỉ mở rộng phạm vi khi kịch bản thật sự yêu cầu, vì test quá rộng dễ che giấu coupling.
+Placing the test in **com.example.shop.orders** lets Spring Modulith identify the right module. In the default **STANDALONE** mode, the module boots primarily with its own beans. When direct dependency modules also need to run, use **@ApplicationModuleTest(mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES)**; when all transitive dependencies are needed, consider **ALL_DEPENDENCIES**. Only widen scope when the scenario truly requires it, because overly broad tests easily mask coupling.
 
-Test trên là ví dụ kiểm tra logic và wiring của module; muốn có tỷ lệ coverage, vẫn phải chạy công cụ đo như JaCoCo. Annotation **@ApplicationModuleTest** tự nó không tính coverage và không thay cho **ApplicationModules.verify()**.
+The test above illustrates verifying module logic and wiring; to obtain coverage ratios, you still must run a measurement tool like JaCoCo. The **@ApplicationModuleTest** annotation alone neither calculates coverage nor replaces **ApplicationModules.verify()**.
 
-## 7. Chọn kịch bản test theo rủi ro tại ranh giới
+## 7. Selecting Test Scenarios by Boundary Risk
 
-Một module thường có nhiều đường đi cần kiểm chứng hơn số dòng code gợi ý. Dùng ma trận này khi bổ sung test:
+A module typically has more paths requiring verification than line counts suggest. Use this matrix when adding tests:
 
-| Điểm tương tác | Test tối thiểu | Lỗ hổng nếu chỉ nhìn coverage |
+| Interaction Point | Minimum Tests | Gap If Looking Only at Coverage |
 | --- | --- | --- |
-| API orders gọi inventory | Có hàng, hết hàng, lỗi từ inventory | Có chạy qua lời gọi nhưng không kiểm tra contract, timeout hoặc lỗi |
-| Validation ở đầu vào | Giá trị hợp lệ, dữ liệu thiếu hoặc không hợp lệ | Dòng if được chạy nhưng một nhánh quan trọng chưa có assertion |
-| Thay đổi trạng thái | Trạng thái trước/sau và quy tắc bất biến | Test có thể chỉ gọi method rồi kết thúc |
-| Event liên module | Loại event, payload, consumer nhận, xử lý lặp | Test chỉ thấy lời gọi publishEvent |
-| Persistence | Lưu và đọc lại, unique constraint, rollback | Dùng mock repository nên không kiểm tra DB thực |
-| Transaction và tích hợp | Commit, rollback, retry, thất bại của phụ thuộc | Line coverage thường không phản ánh thời điểm side effect |
+| `orders` API calling `inventory` | In stock, out of stock, error from inventory | Calls pass through without checking contract, timeouts, or errors |
+| Input validation | Valid values, missing or invalid data | `if` line executes while an important branch lacks assertions |
+| State transitions | Before/after state and invariants | Test might just call the method and exit |
+| Inter-module events | Event type, payload, consumer receipt, duplicate handling | Test only observes `publishEvent` call |
+| Persistence | Save and reload, unique constraints, rollback | Using mock repositories skips real DB checks |
+| Transactions and integration | Commit, rollback, retry, dependency failure | Line coverage rarely reflects side-effect timing |
 
-Ưu tiên kiểm thử **hợp đồng công khai** giữa module, bao gồm trường hợp thất bại. Với mô-đun có hành vi phức tạp, phủ 100% các dòng đơn giản nhưng bỏ qua sự cố sau commit là chiến lược thiếu an toàn.
+Prioritize testing **public contracts** between modules, including failure paths. For modules with complex behavior, covering 100% of simple lines while ignoring post-commit failures is an unsafe strategy.
 
-## 8. Coverage sự kiện: publish chưa có nghĩa consumer xử lý đúng
+## 8. Event Coverage: Publishing Does Not Mean Consumers Handled It Right
 
-Ở phía producer, có thể ghi nhận event bằng hạ tầng test của Spring Framework. Ví dụ dưới đây dùng Java record và Spring event publisher:
+On the producer side, events can be recorded using Spring Framework's test infrastructure. The example below uses a Java record and Spring event publisher:
 
 ~~~java
 // com/example/shop/orders/OrderPlaced.java
@@ -309,26 +309,26 @@ class OrderEventsTests {
 }
 ~~~
 
-Test này chứng minh producer công bố đúng event trong ngữ cảnh kiểm thử. Nó **chưa** chứng minh một listener ở module khác đã thực thi thành công, transaction đã commit, hoặc event publication được xử lý bền vững. Với luồng bất đồng bộ, có thể dùng **Scenario** của Spring Modulith để kích hoạt hành vi, chờ event/điều kiện kết thúc và xác nhận kết quả; với luồng **@TransactionalEventListener(phase = AFTER_COMMIT)** cần test có commit thực sự, không dựa trên test transaction bị rollback tự động.
+This test proves the producer publishes the right event in the test context. It does **not** yet prove a listener in another module succeeded, the transaction committed, or event publication was handled durably. For async flows, Spring Modulith's **Scenario** can trigger behavior, await terminal events/conditions, and verify outcomes; for **@TransactionalEventListener(phase = AFTER_COMMIT)** flows, tests must actually commit rather than relying on automatically rolled-back test transactions.
 
-Đặc biệt ở giao tiếp bất đồng bộ, bổ sung test idempotency, retry, xử lý event trùng và phục hồi sau lỗi nếu đó là cam kết của hệ thống. Số dòng listener được chạy không xác định được các tính chất ấy.
+Especially in asynchronous communication, add tests for idempotency, retries, duplicate event handling, and error recovery if the system guarantees them. The number of listener lines executed cannot determine those properties.
 
-## 9. Coverage với repository, database và transaction
+## 9. Coverage with Repositories, Databases, and Transactions
 
-Test unit có mock repository hữu ích để kiểm tra phân nhánh dịch vụ, nhưng không kiểm tra được query, ánh xạ JPA, constraint hay thứ tự commit. Với module có persistence:
+Unit tests with mocked repositories help verify service branching, yet cannot check queries, JPA mappings, constraints, or commit ordering. For modules with persistence:
 
-1. Dùng **@ApplicationModuleTest** cho luồng nghiệp vụ cần bean Spring và repository thật của module; cấu hình datasource/test profile phù hợp.
-2. Dùng **Testcontainers** hoặc môi trường DB kiểm thử tương đương khi hành vi phụ thuộc vào engine thật, migration, transaction isolation hay constraint đặc thù.
-3. Sau thao tác ghi, xác minh trạng thái đọc lại từ persistence context mới hoặc sau khi flush/clear nếu cần; tránh assertion chỉ nhìn object Java đang còn trong bộ nhớ.
-4. Kiểm tra rollback khi nghiệp vụ lỗi và side effect/event sau commit bằng một test có transaction boundary rõ ràng.
+1. Use **@ApplicationModuleTest** for business flows needing Spring beans and real module repositories; configure an appropriate datasource/test profile.
+2. Use **Testcontainers** or an equivalent test DB environment when behavior depends on a real engine, migrations, transaction isolation, or engine-specific constraints.
+3. After write operations, verify state re-read from a fresh persistence context or after flush/clear if needed; avoid assertions looking only at in-memory Java objects.
+4. Test rollbacks on business failures and post-commit side effects/events with tests that define clear transaction boundaries.
 
-Ví dụ tình huống đáng kiểm tra: khi tạo đơn nhưng ghi thanh toán thất bại, transaction có giữ lại đơn ở trạng thái không hợp lệ không? Khi nhập hai đơn cùng mã idempotency, unique constraint thực tế có chặn trùng không? Khi inventory trả lỗi, orders có chuyển trạng thái và phát event đúng hay không? Các câu hỏi này không thể được kết luận chỉ từ tỷ lệ line coverage.
+Example scenarios worth testing: when creating an order but payment recording fails, does the transaction leave the order in an invalid state? When submitting two orders with the same idempotency key, does the real unique constraint block the duplicate? When inventory returns an error, does `orders` transition state and emit events properly? These questions cannot be answered from line coverage percentages alone.
 
-Hãy phân biệt **test module với DB giả lập**, **test module với DB thật**, và **test tích hợp nhiều module** trong báo cáo. Mỗi nhóm trả lời một loại rủi ro khác nhau và có thể cần cấu hình source set/JaCoCo khác nhau để đưa vào báo cáo tổng.
+Distinguish **module tests with simulated DB**, **module tests with real DB**, and **multi-module integration tests** in reporting. Each group addresses a different risk class and may require separate source set/JaCoCo configurations to feed into the aggregate report.
 
-## 10. Báo cáo JaCoCo và quality gate trong CI
+## 10. JaCoCo Reporting and Quality Gates in CI
 
-Với dự án dùng **Gradle Groovy DSL** và JUnit Jupiter, có thể cấu hình JaCoCo tương tự ví dụ sau (giả sử plugin Java/Spring và các dependency test đã được thiết lập):
+For a project using **Gradle Groovy DSL** and JUnit Jupiter, JaCoCo can be configured similarly to the example below (assuming Java/Spring plugins and test dependencies are already set up):
 
 ~~~groovy
 plugins {
@@ -370,32 +370,32 @@ tasks.named('check') {
 }
 ~~~
 
-**Lưu ý về cách đo:** ví dụ trên đặt ngưỡng cho các package khớp mẫu; nó không tự tạo một chỉ số coverage gộp chính xác cho toàn bộ application module orders. Nếu muốn gate tổng hợp theo module, phải xác định rõ tập class thuộc module, hợp nhất execution data của các test task liên quan và tính ngưỡng trên tập đó. Đừng báo cáo coverage của riêng package gốc rồi gọi đó là coverage của mọi package con.
+**Measurement note:** the example above sets thresholds for packages matching patterns; it does not automatically produce an exact aggregated coverage metric for the whole `orders` application module. For a module-level aggregate gate, explicitly identify the class set belonging to the module, merge execution data from relevant test tasks, and enforce thresholds on that set. Never report coverage of only the root package and call it coverage of every subpackage.
 
-Trong CI của một dự án dùng Gradle, một bước có thể chạy:
+In a Gradle project's CI pipeline, a step can run:
 
 ~~~yaml
 - name: Verify tests, module boundaries and coverage
   run: ./gradlew check jacocoTestReport
 ~~~
 
-Gate sẽ bảo vệ module boundary **chỉ khi** test **ModuleArchitectureTests** thực sự được task **test** phát hiện và chạy. Gate coverage sẽ bảo vệ tỷ lệ đặt trước **chỉ khi** JaCoCo nhận đúng execution data và task verification được nối vào **check**. Nếu test tích hợp nằm ở task riêng, thêm task đó vào pipeline và kết hợp dữ liệu đo phù hợp. Kiểm tra cả XML/HTML report và kết quả test thay vì chỉ tin nhãn bước CI.
+The gate protects module boundaries **only when** **ModuleArchitectureTests** is actually discovered and executed by the **test** task. The coverage gate enforces the configured ratio **only when** JaCoCo receives the right execution data and the verification task is wired into **check**. If integration tests live in a separate task, add that task to the pipeline and combine measurement data properly. Inspect both XML/HTML reports and test results instead of trusting CI step labels alone.
 
-## 11. Checklist nghiệm thu và bài tập tự kiểm
+## 11. Acceptance Checklist and Self-Check Exercise
 
-Dùng checklist sau để rà soát một thay đổi có tác động đến nhiều application module:
+Use this checklist to review changes affecting multiple application modules:
 
-- [ ] Mô hình module được nhận diện đúng theo Spring Modulith; package API/internal được ghi nhận rõ.
-- [ ] Có JUnit test gọi **ApplicationModules.of(...).verify()** và test đó chạy trong CI.
-- [ ] Không có import trực tiếp vào package internal của module khác; các phụ thuộc được phép đã khai báo đúng.
-- [ ] Test **@ApplicationModuleTest** nằm trong package của module và chọn bootstrap mode phù hợp.
-- [ ] Các nhánh thành công, dữ liệu không hợp lệ và lỗi từ dependency có assertion cụ thể.
-- [ ] Event được kiểm tra ít nhất ở payload; nếu có consumer/after-commit, có test tích hợp xác minh kết quả thực.
-- [ ] Hành vi persistence/transaction quan trọng được kiểm chứng với DB thích hợp.
-- [ ] Báo cáo JaCoCo thu thập đúng test task, phân biệt package coverage và module coverage.
-- [ ] Ngưỡng trong CI thất bại khi cố tình thêm vi phạm boundary hoặc làm giảm coverage dưới ngưỡng.
-- [ ] Nhóm xem lại các nhánh chưa bao phủ dựa trên rủi ro, không chỉ tối ưu phần trăm.
+- [ ] Module model is recognized accurately by Spring Modulith; API/internal packages are clearly documented.
+- [ ] A JUnit test calls **ApplicationModules.of(...).verify()** and runs in CI.
+- [ ] No direct imports into other modules' internal packages; allowed dependencies are declared accurately.
+- [ ] **@ApplicationModuleTest** classes live in the module's package and choose the appropriate bootstrap mode.
+- [ ] Success paths, invalid inputs, and dependency failures have explicit assertions.
+- [ ] Events are verified at least for payload; if consumers/after-commit apply, integration tests verify actual outcomes.
+- [ ] Critical persistence/transaction behaviors are verified against an appropriate DB.
+- [ ] JaCoCo reports collect the right test tasks, distinguishing package coverage from module coverage.
+- [ ] CI thresholds fail when intentionally introducing a boundary violation or dropping coverage below threshold.
+- [ ] The team reviews uncovered branches by risk rather than merely optimizing percentages.
 
-**Bài tập ngắn:** Bắt đầu từ ví dụ orders/inventory. (1) Tạo interface công khai StockAvailability ở inventory và implementation trong inventory.internal. (2) Viết test đơn vị hoặc module cho hai trường hợp còn hàng/hết hàng. (3) Tạm thay constructor của CheckoutService bằng dependency đến một kiểu public trong inventory.internal; quan sát rằng test hành vi vẫn có thể pass nhưng **ModuleArchitectureTests** phải fail. (4) Sửa lại dependency qua StockAvailability, chạy lại test, xem báo cáo JaCoCo cho orders và giải thích những hành vi nào vẫn chưa được bảo đảm.
+**Short exercise:** Start from the `orders`/`inventory` example. (1) Create public interface `StockAvailability` in `inventory` and its implementation in `inventory.internal`. (2) Write unit or module tests for both in-stock and out-of-stock cases. (3) Temporarily change `CheckoutService`'s constructor to depend on a public type in `inventory.internal`; observe that behavioral tests can still pass while **ModuleArchitectureTests** must fail. (4) Restore the dependency via `StockAvailability`, re-run tests, inspect JaCoCo reports for `orders`, and explain which behaviors remain unverified.
 
-**Tiêu chí hoàn thành:** giải thích được vì sao coverage cao không bảo vệ module boundary; chỉ ra bằng chứng của từng quality gate; viết được một test **ApplicationModules.verify()**, một test **@ApplicationModuleTest** có assertion, và nêu rõ trường hợp cần test event/DB/tích hợp bổ sung.
+**Completion criteria:** explain why high coverage does not protect module boundaries; identify the evidence behind each quality gate; write an **ApplicationModules.verify()** test, an **@ApplicationModuleTest** with assertions, and clearly state when extra event/DB/integration tests are needed.

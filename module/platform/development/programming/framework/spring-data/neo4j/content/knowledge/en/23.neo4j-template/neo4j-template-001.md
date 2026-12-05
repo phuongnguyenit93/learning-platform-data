@@ -1,40 +1,40 @@
-# Vai trò của Neo4jOperations và Neo4jTemplate
+# Role of Neo4jOperations and Neo4jTemplate
 
-Spring Data Neo4j cung cấp `Neo4jOperations` và `Neo4jTemplate` để thao tác trực tiếp với entity đã được ánh xạ vào graph. `Neo4jOperations` là interface mô tả hợp đồng thao tác theo kiểu domain; `Neo4jTemplate` là implementation do Spring cung cấp. Cặp API này hữu ích khi một service hoặc thành phần tùy chỉnh cần đọc, lưu, đếm hay xóa entity mà không muốn tạo một repository riêng cho từng loại.
+Spring Data Neo4j provides `Neo4jOperations` and `Neo4jTemplate` to interact directly with entities mapped to the graph. `Neo4jOperations` is the interface describing the domain-style operation contract; `Neo4jTemplate` is the implementation provided by Spring. This API pair is useful when a service or custom component needs to read, save, count, or delete entities without creating a separate repository for each type.
 
-Trong module `SPRING_DATA_NEO4J`, repository vẫn là lựa chọn phù hợp cho các thao tác CRUD và query method gắn với một domain cụ thể. `Neo4jOperations` mở ra API tổng quát hơn để làm việc với nhiều domain type hoặc chạy Cypher có tham số và ánh xạ kết quả về entity. Hiểu ranh giới giữa interface, implementation, repository và `Neo4jClient` giúp chọn đúng lớp truy cập dữ liệu, giữ mapping nhất quán và phối hợp transaction trong service.
+In the `SPRING_DATA_NEO4J` module, repositories remain the right choice for CRUD operations and query methods tied to a specific domain. `Neo4jOperations` opens up a more general API for working with multiple domain types or running parameterized Cypher and mapping results back to entities. Understanding the boundary between the interface, implementation, repository, and `Neo4jClient` helps you choose the right data access layer, keep mapping consistent, and coordinate transactions in services.
 
-## 1. Neo4jOperations và Neo4jTemplate khác nhau thế nào?
+## 1. How do Neo4jOperations and Neo4jTemplate differ?
 
-Hai tên này liên quan trực tiếp nhưng không phải hai cách gọi cho cùng một loại thành phần:
+These two names are directly related, but they are not two ways of referring to the same kind of component:
 
-| Thành phần | Bản chất | Vai trò |
+| Component | Nature | Role |
 |---|---|---|
-| `Neo4jOperations` | Interface của Spring Data Neo4j | Khai báo các thao tác trên database dựa theo domain type |
-| `Neo4jTemplate` | Class implementation của `Neo4jOperations` | Thực thi thao tác đọc, ghi, đếm, xóa và truy vấn có ánh xạ entity |
-| `Neo4jRepository<T, ID>` | Interface repository theo domain | Cung cấp CRUD và query method cho một entity cụ thể |
-| `Neo4jClient` | Client thực thi Cypher ở mức record | Bind tham số, chạy Cypher và trả record/map hoặc kết quả qua mapping function |
+| `Neo4jOperations` | Spring Data Neo4j interface | Declares database operations based on domain types |
+| `Neo4jTemplate` | Implementation class of `Neo4jOperations` | Executes read, write, count, delete, and entity-mapped query operations |
+| `Neo4jRepository<T, ID>` | Domain-specific repository interface | Provides CRUD and query methods for a specific entity |
+| `Neo4jClient` | Record-level Cypher execution client | Binds parameters, executes Cypher, and returns records/maps or results via a mapping function |
 
-`Neo4jOperations` là hợp đồng mà code ứng dụng có thể phụ thuộc vào. `Neo4jTemplate` là class thực hiện hợp đồng đó. API hiện đại đánh dấu `Neo4jOperations` ổn định từ Spring Data Neo4j 6.0; `Neo4jTemplate` cũng là implementation ổn định từ dòng 6.0.
+`Neo4jOperations` is the contract that application code can depend on. `Neo4jTemplate` is the class that implements that contract. The modern API marks `Neo4jOperations` as stable since Spring Data Neo4j 6.0; `Neo4jTemplate` has also been the stable implementation since the 6.0 line.
 
-Sơ đồ các lớp chính:
+Diagram of the main classes:
 
 ```mermaid
 flowchart TD
-    S[Service hoặc custom repository] --> O[Neo4jOperations interface]
+    S[Service or custom repository] --> O[Neo4jOperations interface]
     R[Neo4jRepository] --> T[Neo4jTemplate]
     O -. implementation .-> T
     T --> C[Neo4jClient]
-    T --> M[Neo4jMappingContext và entity callbacks]
+    T --> M[Neo4jMappingContext and entity callbacks]
     C --> D[Neo4j Java Driver]
     D --> N[(Neo4j Database)]
 ```
 
-Các repository đơn giản của Spring Data Neo4j ủy quyền thao tác cho `Neo4jTemplate`. Vì vậy, repository và template dùng chung nền tảng mapping, callback và cơ chế truy cập database của Spring Data Neo4j.
+Spring Data Neo4j's simple repositories delegate operations to `Neo4jTemplate`. Therefore, repositories and the template share the same mapping foundation, callbacks, and database access mechanism of Spring Data Neo4j.
 
-## 2. Vì sao nên phụ thuộc vào Neo4jOperations?
+## 2. Why should you depend on Neo4jOperations?
 
-Khi cần gọi template từ service, nên khai báo dependency theo interface:
+When you need to call the template from a service, you should declare the dependency using the interface:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jOperations;
@@ -51,15 +51,15 @@ public class PersonGraphService {
 }
 ```
 
-Spring Boot và cấu hình Spring Data Neo4j cung cấp bean template phù hợp để Spring inject qua interface `Neo4jOperations`. Cách khai báo này giúp code phụ thuộc vào hợp đồng thao tác, giảm liên kết trực tiếp với class implementation và thuận tiện hơn khi kiểm thử service bằng mock hoặc test double.
+Spring Boot and Spring Data Neo4j configuration provide the appropriate template bean for Spring to inject via the `Neo4jOperations` interface. This declaration makes your code depend on the operation contract, reduces direct coupling to the implementation class, and makes testing the service with mocks or test doubles easier.
 
-Không cần tự tạo `new Neo4jTemplate(...)` trong service. Template được cấu hình cùng `Neo4jClient`, `Neo4jMappingContext`, entity callbacks và transaction manager. Tự khởi tạo thủ công có thể bỏ qua một phần cấu hình mà Spring Data Neo4j đã chuẩn bị.
+There is no need to manually instantiate `new Neo4jTemplate(...)` in a service. The template is configured together with `Neo4jClient`, `Neo4jMappingContext`, entity callbacks, and the transaction manager. Manual instantiation may bypass part of the configuration that Spring Data Neo4j has prepared.
 
-Nếu một thành phần thực sự cần API fluent riêng mà chỉ class `Neo4jTemplate` công khai, có thể cân nhắc inject implementation đó một cách có chủ đích. Với các thao tác domain thông thường, `Neo4jOperations` là abstraction nên dùng.
+If a component genuinely needs a specific fluent API exposed only by the `Neo4jTemplate` class, you can intentionally inject that implementation. For ordinary domain operations, `Neo4jOperations` is the abstraction to use.
 
-## 3. Entity dùng trong ví dụ
+## 3. Entity used in examples
 
-Ví dụ sử dụng node `Person` với ID nội bộ do Neo4j cấp:
+The examples use a `Person` node with an internal ID generated by Neo4j:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -103,26 +103,26 @@ public class Person {
 }
 ```
 
-`@Node` cung cấp metadata để Spring Data Neo4j ánh xạ `Person` thành node. `@Id @GeneratedValue` đánh dấu định danh persistence được framework/database quản lý; trường `id` trong ví dụ không phải property `id` do ứng dụng lưu trên node.
+`@Node` provides metadata for Spring Data Neo4j to map `Person` to a node. `@Id @GeneratedValue` marks the persistence identifier managed by the framework/database; the `id` field in the example is not an application-stored `id` property on the node.
 
-## 4. Các thao tác domain cơ bản qua Neo4jOperations
+## 4. Basic domain operations via Neo4jOperations
 
-Interface cung cấp các thao tác tổng quát nhận `Class<T>` để biết entity cần ánh xạ. Một số phương thức quan trọng:
+The interface provides generic operations that accept `Class<T>` to know which entity to map. Some important methods:
 
-| Phương thức | Mục đích | Kiểu kết quả |
+| Method | Purpose | Return type |
 |---|---|---|
-| `findById(id, Person.class)` | Đọc một entity theo ID | `Optional<Person>` |
-| `findAllById(ids, Person.class)` | Đọc các entity theo tập ID | `List<Person>` |
-| `findAll(Person.class)` | Đọc tất cả entity của kiểu đã chọn | `List<Person>` |
-| `save(person)` | Lưu entity cùng graph liên quan theo mapping | Entity đã lưu |
-| `saveAll(people)` | Lưu nhiều entity | `List<Person>` |
-| `count(Person.class)` | Đếm entity của kiểu đã chọn | `long` |
-| `existsById(id, Person.class)` | Kiểm tra entity theo ID | `boolean` |
-| `deleteById(id, Person.class)` | Xóa entity theo ID | `void` |
+| `findById(id, Person.class)` | Read one entity by ID | `Optional<Person>` |
+| `findAllById(ids, Person.class)` | Read entities by a set of IDs | `List<Person>` |
+| `findAll(Person.class)` | Read all entities of the chosen type | `List<Person>` |
+| `save(person)` | Save an entity along with its related graph per mapping | Saved entity |
+| `saveAll(people)` | Save multiple entities | `List<Person>` |
+| `count(Person.class)` | Count entities of the chosen type | `long` |
+| `existsById(id, Person.class)` | Check whether an entity exists by ID | `boolean` |
+| `deleteById(id, Person.class)` | Delete an entity by ID | `void` |
 
-`deleteById` là thao tác xóa entity theo mapping của Spring Data Neo4j; API mô tả thao tác này bao gồm cả các entity liên quan. Nếu mục tiêu chỉ là gỡ một relationship nhưng giữ hai node, hãy viết Cypher nhắm trực tiếp vào relationship thay vì dùng thao tác xóa entity.
+`deleteById` is a mapped entity deletion operation in Spring Data Neo4j; the API describes this operation as including related entities. If the goal is only to remove a relationship while keeping both nodes, write Cypher targeting the relationship directly instead of using an entity delete operation.
 
-Ví dụ sử dụng trong service:
+Example usage in a service:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jOperations;
@@ -153,9 +153,9 @@ public class PersonGraphService {
 }
 ```
 
-Điểm khác với repository là mỗi lời gọi cần chỉ rõ domain type, ví dụ `Person.class`. Một repository `PersonRepository` đã gắn sẵn kiểu `Person` và ID `Long`; `Neo4jOperations` có thể thao tác với nhiều loại entity thông qua cùng một interface.
+The difference from a repository is that every call must explicitly specify the domain type, such as `Person.class`. A `PersonRepository` is already bound to the `Person` type and `Long` ID; `Neo4jOperations` can operate on multiple entity types through the same interface.
 
-### Đọc một entity
+### Reading a single entity
 
 ```java
 Optional<Person> result = neo4jOperations.findById(42L, Person.class);
@@ -165,9 +165,9 @@ Person person = result.orElseThrow(
 );
 ```
 
-Nếu node không tồn tại, `findById` trả `Optional.empty()`. ID và class domain không được truyền `null`.
+If the node does not exist, `findById` returns `Optional.empty()`. Neither the ID nor the domain class may be `null`.
 
-### Đọc nhiều entity
+### Reading multiple entities
 
 ```java
 List<Person> people = neo4jOperations.findAllById(
@@ -176,32 +176,32 @@ List<Person> people = neo4jOperations.findAllById(
 );
 ```
 
-Hoặc đọc toàn bộ entity theo kiểu:
+Or read all entities of a type:
 
 ```java
 List<Person> people = neo4jOperations.findAll(Person.class);
 ```
 
-`findAll` không tự áp dụng điều kiện lọc hay phân trang. Với tập dữ liệu lớn, hãy dùng truy vấn Cypher có giới hạn hoặc query method phù hợp thay vì tải toàn bộ node.
+`findAll` does not automatically apply filtering conditions or pagination. For large datasets, use a Cypher query with limits or an appropriate query method instead of loading all nodes.
 
-### Lưu entity và graph liên quan
+### Saving an entity and its related graph
 
 ```java
 Person person = new Person("An", "an@example.com");
 Person saved = neo4jOperations.save(person);
 ```
 
-`save` sử dụng metadata mapping để lưu entity và các entity liên quan được mô hình hóa trong graph. Khi cập nhật một entity có relationship, hãy hiểu collection và chiều relationship của entity vì trạng thái graph được lưu theo mapping đó. Đừng xem `save` như một lệnh chỉ cập nhật một property đơn lẻ trên một node.
+`save` uses mapping metadata to persist the entity and related entities modeled in the graph. When updating an entity with relationships, understand the entity's collections and relationship directions because the graph state is saved according to that mapping. Do not treat `save` as a command that only updates a single property on one node.
 
-## 5. Chạy Cypher và ánh xạ kết quả thành entity
+## 5. Running Cypher and mapping results to entities
 
-`Neo4jOperations` có các overload nhận Cypher string, map tham số và domain type. Điều này hữu ích khi truy vấn cần điều kiện graph cụ thể nhưng kết quả vẫn là entity đã được Spring Data Neo4j ánh xạ.
+`Neo4jOperations` has overloads that accept a Cypher string, a parameter map, and a domain type. This is useful when a query needs specific graph conditions while the result should still be an entity mapped by Spring Data Neo4j.
 
 ```java
 import java.util.List;
 import java.util.Map;
 
-// Phương thức nằm trong service đã inject Neo4jOperations.
+// Method inside a service with Neo4jOperations injected.
 public List<Person> findPeopleByEmailDomain(String domain) {
     String cypher = """
         MATCH (p:Person)
@@ -218,14 +218,14 @@ public List<Person> findPeopleByEmailDomain(String domain) {
 }
 ```
 
-Ở đây:
+Here:
 
-1. Cypher xác định graph pattern và điều kiện lọc.
-2. `$suffix` là parameter, còn `Map.of(...)` cung cấp giá trị parameter.
-3. `Person.class` yêu cầu Spring Data Neo4j ánh xạ kết quả thành `Person`.
-4. `RETURN p` trả node gốc để mapper chuyển thành entity.
+1. Cypher defines the graph pattern and filter conditions.
+2. `$suffix` is the parameter, and `Map.of(...)` supplies the parameter value.
+3. `Person.class` instructs Spring Data Neo4j to map the result to `Person`.
+4. `RETURN p` returns the root node for the mapper to convert into an entity.
 
-Nếu chỉ cần một entity, dùng `findOne`:
+If you only need a single entity, use `findOne`:
 
 ```java
 import java.util.Map;
@@ -245,7 +245,7 @@ Optional<Person> findPersonByEmail(String email) {
 }
 ```
 
-Nếu truy vấn cần đếm, câu Cypher phải trả về giá trị count:
+If the query needs to count, the Cypher statement must return a count value:
 
 ```java
 import java.util.Map;
@@ -260,40 +260,40 @@ long countPeopleByStatus(String status) {
 }
 ```
 
-Các phương thức trên vẫn sử dụng mapping theo domain type. Với entity có relationship, hãy trả đủ cấu trúc node/relationship mà entity cần được ánh xạ. Nếu chỉ trả scalar, map hoặc kết quả tổng hợp không tương ứng với entity, hãy dùng `Neo4jClient` và mapping function/DTO thích hợp.
+The methods above still use domain-type mapping. For entities with relationships, return enough of the node/relationship structure required to map the entity. If you only return scalars, maps, or aggregated results that do not correspond to an entity, use `Neo4jClient` and an appropriate mapping function/DTO.
 
-Luôn bind dữ liệu đầu vào bằng parameter như `$email`, `$suffix`, `$status`. Không nối chuỗi dữ liệu người dùng trực tiếp vào Cypher. Parameter binding giúp tách dữ liệu khỏi câu truy vấn và tránh injection qua giá trị đầu vào.
+Always bind input data using parameters such as `$email`, `$suffix`, `$status`. Do not concatenate user input strings directly into Cypher. Parameter binding separates data from the query string and prevents injection via input values.
 
-## 6. Vai trò của Neo4jTemplate trong hệ thống
+## 6. Role of Neo4jTemplate in the system
 
-`Neo4jTemplate` là implementation thực tế đứng sau `Neo4jOperations`. API của template kết hợp nhiều thao tác theo domain type và hỗ trợ các luồng fluent để tìm hoặc lưu entity.
+`Neo4jTemplate` is the actual implementation behind `Neo4jOperations`. The template's API combines various domain-type operations and supports fluent flows for finding or saving entities.
 
-Một số trách nhiệm của template:
+Some responsibilities of the template:
 
-- Nhận yêu cầu thao tác domain từ service hoặc repository.
-- Dùng `Neo4jMappingContext` và metadata annotation để hiểu entity, property, ID và relationship.
-- Phối hợp `Neo4jClient` để thực thi truy vấn trên Neo4j.
-- Ánh xạ kết quả database về entity Java theo kiểu domain được yêu cầu.
-- Tham gia cơ chế callback và transaction được cấu hình trong Spring.
+- Receive domain operation requests from services or repositories.
+- Use `Neo4jMappingContext` and annotation metadata to understand entities, properties, IDs, and relationships.
+- Coordinate with `Neo4jClient` to execute queries against Neo4j.
+- Map database results back to Java entities according to the requested domain type.
+- Participate in callbacks and transaction mechanisms configured in Spring.
 
-Template không phải database server, không thay thế Neo4j Java Driver và không phải một repository chuyên biệt. Nó là lớp Spring Data làm cầu nối giữa domain object và các thao tác trên graph.
+The template is not a database server, does not replace the Neo4j Java Driver, and is not a specialized repository. It is the Spring Data layer bridging domain objects and graph operations.
 
-### Vì sao repository có thể dùng chung template?
+### Why can repositories share the template?
 
-Khi khai báo:
+When declaring:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Spring Data tạo implementation repository. Những thao tác CRUD chuẩn của repository được ủy quyền cho hạ tầng Spring Data Neo4j, trong đó `Neo4jTemplate` cung cấp các thao tác domain cơ bản. Nhờ đó, code dùng repository và code dùng `Neo4jOperations` vẫn chia sẻ cùng mapping context và quy tắc persistence.
+Spring Data generates the repository implementation. Standard CRUD operations of the repository are delegated to the Spring Data Neo4j infrastructure, where `Neo4jTemplate` provides the core domain operations. As a result, code using repositories and code using `Neo4jOperations` still share the same mapping context and persistence rules.
 
-Điều này cũng có nghĩa không nên tạo một `Neo4jTemplate` mới cho mỗi service. Dùng bean được Spring quản lý để bảo đảm các thành phần cùng tham gia hạ tầng transaction và mapping đã cấu hình.
+This also means you should not create a new `Neo4jTemplate` for each service. Use the Spring-managed bean to ensure components participate in the configured transaction and mapping infrastructure.
 
-## 7. Transaction khi dùng Neo4jOperations
+## 7. Transactions when using Neo4jOperations
 
-Một thao tác `save` đơn lẻ có thể được thực thi qua transaction mà hạ tầng Neo4j quản lý. Khi một use case gồm nhiều thao tác đọc/ghi cần cùng thành công hoặc cùng rollback, hãy đặt transaction ở service:
+A single `save` operation can execute through a transaction managed by the Neo4j infrastructure. When a use case consists of multiple read/write operations that must succeed or roll back together, place the transaction boundary on the service:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -319,25 +319,25 @@ public class PersonMaintenanceService {
 }
 ```
 
-`@Transactional` xác định ranh giới công việc của service. Spring transaction manager cho Neo4j phối hợp các thao tác trên cùng transaction khi chúng dùng cùng cấu hình database và transaction context. Với thao tác chỉ đọc, có thể dùng `@Transactional(readOnly = true)` nếu phù hợp với use case.
+`@Transactional` defines the service unit of work. The Spring transaction manager for Neo4j coordinates operations within the same transaction when they share the same database configuration and transaction context. For read-only operations, you can use `@Transactional(readOnly = true)` when appropriate for the use case.
 
-Không nên tạo một session hoặc transaction thủ công bên trong mỗi phương thức service nếu mục tiêu là phối hợp nhiều lời gọi template. Hãy để Spring quản lý transaction thông qua annotation và transaction manager được cấu hình.
+Do not create a manual session or transaction inside every service method if the goal is to coordinate multiple template calls. Let Spring manage transactions via annotations and the configured transaction manager.
 
-Nếu dùng `Neo4jClient`, client cũng được tích hợp với Spring transaction management. Vì vậy, một service có thể kết hợp thao tác entity qua `Neo4jOperations` và truy vấn record qua `Neo4jClient` trong cùng transaction khi chúng dùng cùng hạ tầng quản lý transaction.
+If you use `Neo4jClient`, the client is also integrated with Spring transaction management. Therefore, a service can combine entity operations via `Neo4jOperations` and record queries via `Neo4jClient` in the same transaction when they share the same transaction management infrastructure.
 
-## 8. Phân biệt Neo4jOperations với Neo4jClient
+## 8. Distinguishing Neo4jOperations from Neo4jClient
 
-Hai API có thể cùng chạy Cypher nhưng phục vụ mức trừu tượng khác nhau:
+Both APIs can execute Cypher, but they serve different levels of abstraction:
 
-| Tiêu chí | `Neo4jOperations` / `Neo4jTemplate` | `Neo4jClient` |
+| Criterion | `Neo4jOperations` / `Neo4jTemplate` | `Neo4jClient` |
 |---|---|---|
-| Mục tiêu chính | Thao tác theo domain entity và mapping metadata | Chạy Cypher trực tiếp và làm việc với record |
-| Đầu vào | ID, entity class, entity instance hoặc Cypher cùng domain type | Cypher string, parameter và kiểu kết quả mong muốn |
-| Kết quả | Entity, `Optional`, `List`, count | Map theo record hoặc kết quả custom mapping |
-| Mapping | Dùng mapping context của Spring Data Neo4j | Cho phép tự viết mapping function qua `fetchAs(...).mappedBy(...)` |
-| Dùng khi | CRUD, load/save entity, custom query trả entity | DTO/read model, aggregation, kết quả scalar hoặc mapping tùy chỉnh |
+| Primary goal | Operate on domain entities and mapping metadata | Execute Cypher directly and work with records |
+| Input | ID, entity class, entity instance, or Cypher with domain type | Cypher string, parameters, and desired result type |
+| Output | Entity, `Optional`, `List`, count | Map per record or custom-mapped result |
+| Mapping | Uses Spring Data Neo4j's mapping context | Allows custom mapping functions via `fetchAs(...).mappedBy(...)` |
+| When to use | CRUD, load/save entities, custom queries returning entities | DTOs/read models, aggregations, scalar results, or custom mapping |
 
-Ví dụ dùng `Neo4jClient` khi kết quả không phải `Person` entity mà là DTO chứa hai giá trị:
+Example of using `Neo4jClient` when the result is not a `Person` entity, but a DTO containing two values:
 
 ```java
 public record PersonRelationSummary(String name, String relationType) {
@@ -376,58 +376,58 @@ public class PersonRelationSummaryQuery {
 }
 ```
 
-`Neo4jClient` cung cấp record và type system của driver để mapping tùy chỉnh. Điều này phù hợp khi kết quả truy vấn là read model, dữ liệu tổng hợp hoặc cấu trúc không nên biến thành entity có thể lưu lại.
+`Neo4jClient` provides the driver's `Record` and `TypeSystem` for custom mapping. This is suitable when the query result is a read model, aggregated data, or a structure that should not be turned into a persistable entity.
 
-Quy tắc chọn:
+Selection rules:
 
-- Cần load/save `Person` theo mapping entity: dùng `Neo4jOperations` hoặc repository.
-- Cần Cypher tùy chỉnh nhưng kết quả vẫn là entity `Person`: cân nhắc `Neo4jOperations.findAll/findOne` với domain type.
-- Cần record, scalar, DTO hoặc custom mapping: dùng `Neo4jClient`.
-- Cần thao tác đặc thù ở mức driver: chỉ dùng Neo4j Java Driver trực tiếp khi thực sự cần quyền kiểm soát thấp hơn và đã hiểu cách phối hợp session/transaction.
+- Need to load/save `Person` using entity mapping: use `Neo4jOperations` or a repository.
+- Need custom Cypher where the result is still a `Person` entity: consider `Neo4jOperations.findAll/findOne` with the domain type.
+- Need records, scalars, DTOs, or custom mapping: use `Neo4jClient`.
+- Need specialized driver-level operations: use the Neo4j Java Driver directly only when lower-level control is genuinely needed and you understand how to coordinate sessions/transactions.
 
-## 9. Khi nào dùng Repository, khi nào dùng Template?
+## 9. When to use Repository vs. Template?
 
-| Nhu cầu | Lựa chọn phù hợp | Lý do |
+| Need | Suitable choice | Reason |
 |---|---|---|
-| CRUD thông thường cho `Person` | `PersonRepository` | API domain rõ ràng, dễ đọc và dễ kiểm thử |
-| Query method như `findByEmail` | Repository derived query | Điều kiện đơn giản được diễn đạt qua tên method |
-| Một service cần thao tác với nhiều domain type | `Neo4jOperations` | Một interface dùng chung, chỉ rõ `Class<T>` ở mỗi lời gọi |
-| Cần lưu entity graph trong một custom service | `Neo4jOperations.save(...)` | Dùng mapping metadata mà không phải tạo repository chỉ để gọi save |
-| Cần chạy Cypher và ánh xạ về entity | `Neo4jOperations.findAll/findOne(...)` | Query tùy chỉnh nhưng vẫn yêu cầu domain mapping |
-| Cần DTO hoặc kết quả aggregate tùy chỉnh | `Neo4jClient` | Mapping theo record linh hoạt hơn |
-| Cần thao tác driver rất đặc thù | Neo4j Java Driver | Tiếp cận API thấp nhất, tự chịu trách nhiệm nhiều hơn |
+| Standard CRUD for `Person` | `PersonRepository` | Clear domain API, easy to read and test |
+| Query methods like `findByEmail` | Repository derived query | Simple conditions expressed via method name |
+| A service needs to work with multiple domain types | `Neo4jOperations` | One shared interface, specifying `Class<T>` at each call |
+| Need to save an entity graph in a custom service | `Neo4jOperations.save(...)` | Uses mapping metadata without creating a repository just to call save |
+| Need to run Cypher and map back to entities | `Neo4jOperations.findAll/findOne(...)` | Custom query while still requiring domain mapping |
+| Need DTOs or custom aggregate results | `Neo4jClient` | More flexible record-based mapping |
+| Need very specific driver operations | Neo4j Java Driver | Lowest-level API access, taking on more responsibility |
 
-Template không phải lựa chọn thay thế repository trong mọi trường hợp. Nếu service chỉ thao tác với một aggregate và repository đã diễn đạt rõ nghiệp vụ, tiếp tục dùng repository. `Neo4jOperations` phù hợp khi cần API tổng quát hoặc muốn tạo một adapter dùng chung cho nhiều domain type.
+Template is not a replacement for repositories in every case. If a service only works with one aggregate and a repository already expresses the business logic clearly, keep using the repository. `Neo4jOperations` is suitable when you need a general API or want to build an adapter shared across multiple domain types.
 
-## 10. Các lỗi thường gặp
+## 10. Common pitfalls
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Spring không inject được `Neo4jOperations` | Cấu hình Spring Data Neo4j chưa tạo bean hạ tầng hoặc ứng dụng chưa bật cấu hình phù hợp | Kiểm tra cấu hình driver, mapping context và auto-configuration |
-| `findById` trả `Optional.empty()` | ID không tồn tại hoặc truyền sai kiểu ID/domain type | Đối chiếu `@Id`, generator và `Class<T>` |
-| Entity trả về thiếu relationship | Cypher chỉ `RETURN` node gốc hoặc thiếu phần graph cần ánh xạ | Trả đủ node/relationship theo entity mapping hoặc dùng query chuyên biệt |
-| Query trả dữ liệu sai kiểu | Dùng scalar/DTO nhưng gọi API yêu cầu domain entity mapping | Dùng `Neo4jClient.fetchAs(...).mappedBy(...)` cho custom result |
-| `save` ghi cả graph ngoài dự kiến | Entity có collection/relationship được ánh xạ rộng hơn use case | Rà soát metadata relationship, aggregate boundary và trạng thái entity |
-| Dữ liệu cập nhật không cùng transaction | Các thao tác chạy ngoài cùng Spring transaction context | Đặt `@Transactional` ở service và dùng cùng transaction manager |
-| Tự tạo `new Neo4jTemplate(...)` gặp lỗi mapping hoặc transaction | Bỏ qua các bean được Spring cấu hình | Inject `Neo4jOperations` từ application context |
-| Truy vấn có dữ liệu đầu vào nối chuỗi trực tiếp | Không bind parameter | Dùng `$parameter` cùng map hoặc API bind của client |
+| Spring cannot inject `Neo4jOperations` | Spring Data Neo4j configuration has not created infrastructure beans or the application has not enabled the right configuration | Check driver configuration, mapping context, and auto-configuration |
+| `findById` returns `Optional.empty()` | ID does not exist or wrong ID/domain type passed | Verify `@Id`, generator, and `Class<T>` |
+| Returned entity is missing relationships | Cypher only `RETURN`s the root node or omits the graph part needed for mapping | Return sufficient nodes/relationships per entity mapping or use a specialized query |
+| Query returns wrong data type | Returning scalar/DTO while calling an API expecting domain entity mapping | Use `Neo4jClient.fetchAs(...).mappedBy(...)` for custom results |
+| `save` writes more of the graph than expected | Entity has collections/relationships mapped more broadly than the use case | Review relationship metadata, aggregate boundaries, and entity state |
+| Updated data is not in the same transaction | Operations run outside the same Spring transaction context | Place `@Transactional` on the service and use the same transaction manager |
+| Manually creating `new Neo4jTemplate(...)` causes mapping or transaction errors | Bypasses Spring-configured beans | Inject `Neo4jOperations` from the application context |
+| Query has input data directly concatenated as strings | Missing parameter binding | Use `$parameter` with a map or the client's bind API |
 
-Khi điều tra lỗi, hãy xác định trước mục tiêu là entity mapping hay record mapping. Sau đó kiểm tra domain type, ID, phần `RETURN` của Cypher và transaction context. Nhiều vấn đề tưởng là lỗi của template thực chất xuất phát từ metadata entity hoặc hình dạng kết quả truy vấn.
+When investigating errors, first determine whether the goal is entity mapping or record mapping. Then check the domain type, ID, the `RETURN` clause of the Cypher query, and the transaction context. Many issues that look like template bugs actually stem from entity metadata or query result shape.
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-1. `Neo4jOperations` là interface hay class? `Neo4jTemplate` đóng vai trò gì?
-2. Vì sao service thường nên inject `Neo4jOperations` thay vì tự tạo `Neo4jTemplate`?
-3. Khác biệt giữa `findById(id, Person.class)` và `findOne(cypher, params, Person.class)` là gì?
-4. Vì sao `Neo4jOperations` cần nhận `Class<T>` trong nhiều phương thức?
-5. Khi nào nên dùng `Neo4jClient` thay cho `Neo4jOperations`?
-6. `Neo4jTemplate` phối hợp với repository như thế nào?
-7. Vì sao một service gồm nhiều thao tác graph nên xác định transaction bằng `@Transactional`?
-8. Nếu custom Cypher trả về DTO gồm tên và loại relationship, nên dùng API nào để tự ánh xạ record?
+1. Is `Neo4jOperations` an interface or a class? What role does `Neo4jTemplate` play?
+2. Why should a service usually inject `Neo4jOperations` instead of manually instantiating `Neo4jTemplate`?
+3. What is the difference between `findById(id, Person.class)` and `findOne(cypher, params, Person.class)`?
+4. Why does `Neo4jOperations` need to accept `Class<T>` in many methods?
+5. When should `Neo4jClient` be used instead of `Neo4jOperations`?
+6. How does `Neo4jTemplate` collaborate with repositories?
+7. Why should a service involving multiple graph operations define a transaction boundary with `@Transactional`?
+8. If custom Cypher returns a DTO containing a name and a relationship type, which API should be used to map the records manually?
 
-`Neo4jOperations` định nghĩa hợp đồng thao tác theo domain type; `Neo4jTemplate` là implementation tích hợp mapping, client và hạ tầng Spring Data Neo4j. Hãy dùng repository cho CRUD và query method gắn với domain, dùng `Neo4jOperations` cho thao tác tổng quát theo entity, và dùng `Neo4jClient` khi cần kiểm soát record hoặc mapping tùy chỉnh. Kết hợp các API trong cùng transaction service giúp tầng dữ liệu graph nhất quán và dễ bảo trì.
+`Neo4jOperations` defines the domain-type operation contract; `Neo4jTemplate` is the implementation integrating mapping, the client, and Spring Data Neo4j infrastructure. Use repositories for domain-bound CRUD and query methods, use `Neo4jOperations` for general entity operations, and use `Neo4jClient` when you need record control or custom mapping. Combining these APIs within the same service transaction keeps the graph data layer consistent and maintainable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — `Neo4jOperations` API](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/Neo4jOperations.html)
 - [Spring Data Neo4j — `Neo4jTemplate` API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)

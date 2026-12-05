@@ -1,25 +1,25 @@
-# Truy vấn theo khóa và vai trò của chỉ mục bổ sung
+# Key-Based Queries and the Role of Secondary Indexes
 
-Khi bắt đầu với **Spring Data Cassandra**, lập trình viên thường quen viết repository method như `findByStatus("PAID")`, `findByCustomerId(...)` hoặc `findByCreatedAtAfter(...)`. Với cơ sở dữ liệu quan hệ, một truy vấn như vậy thường gợi ý dùng B-tree index hoặc tối ưu hóa của query planner. Nhưng với **Apache Cassandra**, câu hỏi phải đặt trước tiên là: **dữ liệu đang được chia vào những partition nào và điều kiện truy vấn có dẫn tới đúng partition đó không?**
+When getting started with **Spring Data Cassandra**, developers are often used to writing repository methods such as `findByStatus("PAID")`, `findByCustomerId(...)`, or `findByCreatedAtAfter(...)`. In a relational database, such a query typically suggests using a B-tree index or relying on the query planner's optimization. With **Apache Cassandra**, however, the first question to ask is: **which partitions is the data divided into, and do the query conditions lead directly to the right partition?**
 
-Cassandra được thiết kế để phân phối dữ liệu trên nhiều node. **Partition key** xác định vị trí logic của dữ liệu và các replica cần tham gia. **Clustering columns** quyết định cách sắp xếp và tìm hàng bên trong partition. **Secondary index** hoặc các cơ chế tìm kiếm mở rộng có thể hỗ trợ một số kiểu lọc khác, nhưng không biến mọi truy vấn thành một phép tìm nhanh như trên cơ sở dữ liệu quan hệ.
+Cassandra is designed to distribute data across multiple nodes. The **partition key** determines the logical location of the data and the replicas that need to participate. **Clustering columns** determine how rows are ordered and located within a partition. **Secondary indexes** or extended search mechanisms can support certain other filtering patterns, but they do not turn every query into a fast lookup like in a relational database.
 
-Bài thuộc chương **Chỉ mục và mở rộng**. Chúng ta sẽ học cách:
+This lesson belongs to the **Indexes and Extensions** chapter. We will learn how to:
 
-- Thiết kế và nhận diện **truy vấn đi theo khóa** (*key-based access*).
-- Hiểu vai trò của **secondary index truyền thống (2i)** và **Storage-Attached Index (SAI)** theo phiên bản/phân phối Cassandra.
-- So sánh **index bổ sung** với **bảng read model được thiết kế theo query**.
-- Phân biệt index với `ALLOW FILTERING`, `ORDER BY`, tính duy nhất và phân trang.
-- Sử dụng Spring Data Cassandra repository, `CassandraTemplate` và CQL mà không vượt qua các ràng buộc của cluster.
-- Đo độ chọn lọc, tải trên node, chi phí ghi và xử lý migration/index build trước khi triển khai production.
+- Design and recognize **key-based access** queries.
+- Understand the roles of **traditional secondary indexes (2i)** and **Storage-Attached Indexes (SAI)** by Cassandra version and distribution.
+- Compare **secondary indexes** with **query-driven read model tables**.
+- Distinguish indexes from `ALLOW FILTERING`, `ORDER BY`, uniqueness, and pagination.
+- Use Spring Data Cassandra repositories, `CassandraTemplate`, and CQL without bypassing cluster constraints.
+- Measure selectivity, node load, write cost, and handle migrations/index builds before deploying to production.
 
-> **Thông điệp chính:** Trong Cassandra, **truy vấn theo partition key đầy đủ và clustering key phù hợp** thường là đường truy cập có chi phí dự đoán được nhất. **Index bổ sung là công cụ hỗ trợ có điều kiện**, không phải sự thay thế mặc định cho thiết kế bảng theo mẫu đọc.
+> **Key takeaway:** In Cassandra, **querying by the full partition key and appropriate clustering keys** is usually the access path with the most predictable cost. **Secondary indexes are conditional supporting tools**, not a default replacement for read-pattern-driven table design.
 
-## 1. Cassandra tìm dữ liệu theo cách nào?
+## 1. How Does Cassandra Locate Data?
 
-Hãy tưởng tượng dịch vụ quản lý đơn hàng có hàng triệu đơn và nhiều tenant. Dữ liệu không nằm trong một bảng trung tâm trên một máy chủ duy nhất; Cassandra chia dữ liệu thành những **partition** rồi phân phối chúng trong cluster dựa trên token của partition key.
+Imagine an order management service with millions of orders and multiple tenants. Data does not sit in a central table on a single server; Cassandra splits data into **partitions** and distributes them across the cluster based on the partition key's token.
 
-Một truy vấn như:
+A query such as:
 
 ```sql
 SELECT tenant_id, order_id, status
@@ -28,9 +28,9 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-có đầy đủ partition key của bảng mẫu sẽ được giới thiệu ở phần sau. Driver và coordinator có thể sử dụng thông tin khóa/metadata để định tuyến, liên hệ tập replica có trách nhiệm và thực hiện read theo consistency level.
+provides the full partition key of the sample table that will be introduced later. The driver and coordinator can use the key information/metadata to route the request, contact the responsible replica set, and perform the read according to the consistency level.
 
-Ngược lại:
+Conversely:
 
 ```sql
 SELECT tenant_id, order_id, status
@@ -38,34 +38,34 @@ FROM commerce_ks.orders_by_id
 WHERE status = 'PAID';
 ```
 
-không cung cấp partition key. Nếu không có cơ chế index/query phù hợp, Cassandra không có cách định vị một tập partition nhỏ chỉ từ regular column `status`.
+does not provide a partition key. Without an appropriate index/query mechanism, Cassandra has no way to locate a small set of partitions solely from the regular column `status`.
 
-### Sơ đồ về đường đọc
+### Read Path Diagram
 
 ```mermaid
 flowchart TD
-    Q["Yêu cầu đọc đơn hàng"]
-    D{"Có khóa phân vùng đầy đủ?"}
-    K["Token-aware routing / xác định replica"]
-    R["Đọc partition và clustering range"]
-    I{"Có index phù hợp?"}
-    X["Index lookup theo cơ chế index"]
-    B["Không có đường truy cập phù hợp"]
-    T["Các row được chọn"]
+    Q["Order read request"]
+    D{"Has full partition key?"}
+    K["Token-aware routing / locate replicas"]
+    R["Read partition and clustering range"]
+    I{"Has suitable index?"}
+    X["Index lookup by index mechanism"]
+    B["No suitable access path"]
+    T["Selected rows"]
     Q --> D
-    D -->|Có| K --> R --> T
-    D -->|Không| I
-    I -->|Có| X --> T
-    I -->|Không| B
+    D -->|Yes| K --> R --> T
+    D -->|No| I
+    I -->|Yes| X --> T
+    I -->|No| B
 ```
 
-Đây là sơ đồ **logic**, không phải mô tả chính xác mọi bước của từng implementation. Index khác nhau có thể dùng cơ chế local lookup, phân phối request, filter hoặc paging khác nhau. Điều quan trọng là biết **đường truy cập thật** thay vì suy từ tên method Java.
+This is a **logical** diagram, not an exact description of every step of each implementation. Different indexes may use different local lookup, request distribution, filtering, or paging mechanisms. What matters is knowing the **actual access path** rather than inferring it from a Java method name.
 
-## 2. Ba loại cột quan trọng: partition, clustering và regular
+## 2. Three Important Column Kinds: Partition, Clustering, and Regular
 
-Một bảng Cassandra được thiết kế bằng **`PRIMARY KEY`**. Với khóa phân vùng tổng hợp, các cột nằm trong **cặp ngoặc đơn bên trong** tạo thành partition key; những cột đứng sau cặp ngoặc đó là clustering columns.
+A Cassandra table is designed around its **`PRIMARY KEY`**. With a composite partition key, the columns inside the **inner parentheses** form the partition key; the columns following those parentheses are clustering columns.
 
-Ví dụ:
+For example:
 
 ```sql
 CREATE TABLE IF NOT EXISTS commerce_ks.order_events_by_customer_month (
@@ -88,13 +88,13 @@ CREATE TABLE IF NOT EXISTS commerce_ks.order_events_by_customer_month (
 );
 ```
 
-| Nhóm | Cột | Tác dụng trong bảng |
+| Group | Columns | Role in the table |
 | --- | --- | --- |
-| **Partition key** | `tenant_id`, `customer_id`, `bucket_month` | Xác định partition có các event của một khách trong một tháng |
-| **Clustering columns** | `event_time`, `event_id` | Định danh/thứ tự các hàng trong partition |
-| **Regular columns** | `order_id`, `event_type`, `summary` | Giá trị nghiệp vụ, không mặc nhiên là đường truy cập theo khóa |
+| **Partition key** | `tenant_id`, `customer_id`, `bucket_month` | Identifies the partition containing events for a customer in a given month |
+| **Clustering columns** | `event_time`, `event_id` | Identifies and orders rows within the partition |
+| **Regular columns** | `order_id`, `event_type`, `summary` | Business values, not inherently a key-based access path |
 
-Một partition có thể có nhiều hàng, được sắp theo thứ tự clustering đã khai báo. Điều đó làm truy vấn “25 sự kiện gần nhất của khách X trong tháng Y” phù hợp với bảng này.
+A partition can contain many rows, ordered by the declared clustering order. That makes the query "25 most recent events for customer X in month Y" a natural fit for this table.
 
 ```sql
 SELECT event_time, event_id, order_id, event_type, summary
@@ -105,39 +105,39 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 25;
 ```
 
-Đây là **truy vấn theo khóa**: không cần secondary index để xác định partition hay thực hiện thứ tự vốn đã có sẵn.
+This is a **key-based query**: no secondary index is needed to locate the partition or achieve the ordering that is already built in.
 
-### Composite partition key cần được hiểu như một tổ hợp
+### A Composite Partition Key Must Be Understood as a Unit
 
-Trong ví dụ, cả ba trường:
+In the example, all three fields:
 
 ```text
 (tenant_id, customer_id, bucket_month)
 ```
 
-tạo nên **một partition key tổng hợp**. Chỉ có `tenant_id` chưa đủ để trỏ tới một partition cụ thể; chỉ có `tenant_id + customer_id` cũng chưa đủ khi `bucket_month` là thành phần còn lại.
+form **a single composite partition key**. Having only `tenant_id` is not enough to point to a specific partition; having only `tenant_id + customer_id` is also not enough when `bucket_month` is the remaining component.
 
-Đừng đọc dấu ngoặc `((...))` trong CQL một cách hời hợt. Sự khác nhau giữa:
+Do not gloss over the `((...))` parentheses in CQL. The difference between:
 
 ```sql
 PRIMARY KEY ((tenant_id, customer_id, bucket_month), event_time)
 ```
 
-và:
+and:
 
 ```sql
 PRIMARY KEY (tenant_id, customer_id, bucket_month, event_time)
 ```
 
-là **rất lớn**. Ở câu thứ hai, `tenant_id` là partition key đơn, còn những cột tiếp theo là clustering keys. Hai schema dẫn đến placement, cardinality và query patterns hoàn toàn khác.
+is **enormous**. In the second statement, `tenant_id` is a single partition key, while the following columns are clustering keys. The two schemas lead to completely different placement, cardinality, and query patterns.
 
-## 3. Truy vấn theo partition key: đường ưu tiên
+## 3. Querying by Partition Key: The Preferred Path
 
-Cassandra phù hợp nhất khi ứng dụng có thể đưa **đầy đủ partition key** hoặc một đường token/key hợp lệ đã được thiết kế trước.
+Cassandra works best when the application can supply the **full partition key** or a valid token/key path designed up front.
 
-### Truy vấn một đơn theo định danh
+### Querying a Single Order by Identifier
 
-Bảng:
+Table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_id (
@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_id (
 );
 ```
 
-Một row được định danh bằng `(tenant_id, order_id)`:
+A row is identified by `(tenant_id, order_id)`:
 
 ```sql
 SELECT customer_id, status, created_at, total_amount
@@ -160,13 +160,13 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-**Không cần index trên `order_id`** chỉ để phục vụ đường đọc này, vì nó đã nằm trong composite partition key và query cung cấp đầy đủ khóa.
+**No index on `order_id` is needed** just to serve this read path, because it is already part of the composite partition key and the query provides the full key.
 
-Nếu API chỉ biết `order_id` mà không biết `tenant_id`, bạn có một vấn đề về **hợp đồng truy vấn và định danh**. Có thể cần truyền tenant từ ngữ cảnh xác thực hoặc thiết kế bảng lookup khác. Không nên tự tạo một index trên `order_id` rồi mặc định mọi truy vấn sẽ hiệu quả/đúng về phân quyền.
+If an API only knows `order_id` without knowing `tenant_id`, you have a **query contract and identity** problem. You may need to pass the tenant from the authentication context or design another lookup table. You should not simply create an index on `order_id` and assume every query will be efficient and properly authorized.
 
-### Truy vấn nhiều hàng trong cùng partition
+### Querying Multiple Rows in the Same Partition
 
-Bảng `order_events_by_customer_month` có nhiều event trong partition của khách/tháng. Query sử dụng:
+The `order_events_by_customer_month` table stores many events in a customer/month partition. Queries use:
 
 ```sql
 WHERE tenant_id = ?
@@ -174,9 +174,9 @@ WHERE tenant_id = ?
   AND bucket_month = ?
 ```
 
-và có thể thêm điều kiện theo **clustering columns** khi chúng tương thích quy tắc CQL.
+and can add conditions on **clustering columns** when they comply with CQL rules.
 
-Ví dụ giới hạn thời gian trong partition:
+For example, restricting by time within the partition:
 
 ```sql
 SELECT event_time, event_id, event_type, summary
@@ -188,9 +188,9 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 25;
 ```
 
-Bởi `event_time` là clustering column đầu tiên, đây là dạng điều kiện range hợp với đường đọc của partition. Muốn mở rộng điều kiện tới `event_id` phải tuân thủ quy tắc thứ tự/prefix của clustering và kiểm thử câu CQL cụ thể.
+Because `event_time` is the first clustering column, this is a range condition that aligns with the partition read path. Extending conditions to `event_id` must follow clustering prefix/ordering rules and be tested with the exact CQL query.
 
-### Clustering order là thứ tự bên trong partition
+### Clustering Order Is Ordering Within a Partition
 
 ```sql
 WITH CLUSTERING ORDER BY (
@@ -199,42 +199,42 @@ WITH CLUSTERING ORDER BY (
 )
 ```
 
-giúp trả kết quả mới nhất trước **trong một partition**. Nó không tạo sắp xếp toàn cluster cho mọi tenant hoặc mọi tháng.
+returns the newest results first **within a single partition**. It does not create cluster-wide sorting across all tenants or all months.
 
-Một số câu `ORDER BY` trong Cassandra có thể đảo chiều thứ tự clustering theo quy tắc được hỗ trợ, nhưng không hỗ trợ tự do sắp theo cột regular như trong SQL RDBMS. Nếu UI cần sắp theo `total_amount`, có thể cần bảng khác với khóa clustering phù hợp.
+Some `ORDER BY` queries in Cassandra can reverse the clustering order according to supported rules, but Cassandra does not support arbitrary sorting on regular columns as in SQL RDBMSs. If the UI needs sorting by `total_amount`, you may need a different table with a suitable clustering key.
 
-## 4. Những truy vấn tưởng đơn giản nhưng không theo khóa
+## 4. Queries That Look Simple but Are Not Key-Based
 
-Giả sử bảng `orders_by_id` có `status`, `customer_id` và `created_at` là regular columns:
+Suppose the `orders_by_id` table has `status`, `customer_id`, and `created_at` as regular columns:
 
 ```sql
--- Không có đường truy cập bằng partition key trên bảng hiện tại:
+-- No partition-key access path on the current table:
 SELECT *
 FROM commerce_ks.orders_by_id
 WHERE status = 'PAID';
 ```
 
 ```sql
--- Chỉ có một phần composite partition key:
+-- Only part of the composite partition key:
 SELECT *
 FROM commerce_ks.orders_by_id
 WHERE tenant_id = 11111111-1111-1111-1111-111111111111;
 ```
 
 ```sql
--- Không thể chỉ yêu cầu sort theo regular column:
+-- Cannot simply request sorting by a regular column:
 SELECT *
 FROM commerce_ks.orders_by_id
 ORDER BY created_at DESC;
 ```
 
-Các câu này không thể được coi là tốt chỉ vì Java repository có method tương ứng. Nếu database từ chối điều kiện hoặc yêu cầu thêm filtering/index, phải quay về thiết kế read pattern.
+These queries cannot be considered sound merely because a Java repository has a corresponding method. If the database rejects the condition or requires extra filtering/indexing, you must revisit the read pattern design.
 
-### ALLOW FILTERING có thay thế index không?
+### Does ALLOW FILTERING Replace an Index?
 
-Trong Cassandra, `ALLOW FILTERING` là cú pháp cho phép một số truy vấn mà Cassandra cần xử lý lọc bổ sung và có thể từ chối vì chi phí khó dự đoán. Nó **không tạo index** và không biến một query toàn bảng thành phép đọc theo khóa.
+In Cassandra, `ALLOW FILTERING` is syntax that permits certain queries where Cassandra must perform additional filtering and would otherwise reject due to unpredictable cost. It **does not create an index** and does not turn a full-table scan into a key-based read.
 
-Ví dụ để **nhận diện nguy cơ**, không khuyến nghị chạy trên production:
+Example to **recognize the risk**, not recommended for production:
 
 ```sql
 SELECT tenant_id, order_id, status
@@ -243,41 +243,41 @@ WHERE status = 'PAID'
 ALLOW FILTERING;
 ```
 
-Khi dataset lớn hoặc dữ liệu phân bố rộng, Cassandra có thể phải đọc rất nhiều hàng/partition rồi bỏ phần không thỏa điều kiện. Chi phí có thể tăng mạnh theo kích thước dữ liệu và số node, đặc biệt khi tỷ lệ bản ghi phù hợp nhỏ.
+When the dataset is large or widely distributed, Cassandra may have to read a vast number of rows/partitions and discard those that do not match the condition. The cost can grow sharply with data size and node count, especially when the ratio of matching records is small.
 
-**Không dùng `ALLOW FILTERING` như giải pháp mặc định** cho một query production chưa có read model. Nó chỉ có thể chấp nhận trong một số trường hợp có phạm vi được chứng minh an toàn, dữ liệu nhỏ hoặc công việc quản trị có kiểm soát.
+**Do not use `ALLOW FILTERING` as a default solution** for a production query that lacks a read model. It can only be acceptable in limited cases with a proven safe scope, small datasets, or controlled administrative tasks.
 
-## 5. Chỉ mục bổ sung là gì?
+## 5. What Is a Secondary Index?
 
-**Secondary index** tạo ra một cấu trúc truy cập ngoài đường khóa chính để hỗ trợ tra cứu theo cột không thuộc partition key, tùy loại index và tính năng Cassandra thực tế.
+A **secondary index** creates an access structure outside the primary key path to support lookups on a column that is not part of the partition key, depending on the index type and actual Cassandra capabilities.
 
-Ví dụ, một bảng `orders_by_id` được tối ưu cho “đọc đơn theo ID”. Nếu đôi khi cần tìm theo `status`, ta có thể cân nhắc index trên cột đó, với điều kiện hiểu rõ kích thước dữ liệu, độ chọn lọc, phiên bản và khả năng phân tán của index.
+For example, an `orders_by_id` table is optimized for "reading an order by ID". If you occasionally need to search by `status`, you might consider an index on that column, provided you understand the data size, selectivity, version, and index distribution behavior.
 
-### Index không thay primary key
+### An Index Does Not Change the Primary Key
 
-Ngay cả khi có index trên `status`:
+Even with an index on `status`:
 
-- Dữ liệu **vẫn được partition theo `(tenant_id, order_id)`**.
-- Index giúp tìm tập hàng phù hợp theo một điều kiện khác; nó **không di chuyển** dữ liệu gốc sang bảng sắp theo status.
-- Không tự tạo **unique constraint** để bảo đảm chỉ có một hàng với `status = 'PAID'`.
-- Không tự cho phép `ORDER BY created_at DESC` toàn cluster.
-- Không làm các query `JOIN`, group-by tùy ý hoặc transaction quan hệ trở thành khả dụng.
-- Không làm các hàng của cùng status tự nằm trong một partition để đọc tuần tự như read model thiết kế theo status.
+- Data **is still partitioned by `(tenant_id, order_id)`**.
+- The index helps locate matching rows by another condition; it **does not move** the underlying data into a table sorted by status.
+- It does not automatically create a **unique constraint** ensuring only one row has `status = 'PAID'`.
+- It does not automatically allow cluster-wide `ORDER BY created_at DESC`.
+- It does not make `JOIN` queries, arbitrary group-by operations, or relational transactions available.
+- It does not place rows of the same status together in a single partition for sequential reads like a status-oriented read model.
 
-### Vì sao index có thể tốn chi phí phân tán?
+### Why Can Indexes Incur Distributed Cost?
 
-Nhiều cơ chế secondary index trong Cassandra tổ chức index **cùng node/replica** với dữ liệu được lưu. Nếu query không xác định partition key, coordinator có thể cần liên hệ nhiều node hoặc nhiều shard/replica liên quan để tìm kết quả.
+Many secondary index mechanisms in Cassandra store the index **on the same node/replica** as the data. If a query does not specify the partition key, the coordinator may need to contact multiple nodes or multiple relevant shards/replicas to find results.
 
 ```mermaid
 flowchart TB
     Q["SELECT ... WHERE status = PAID"]
-    R{"Đường truy cập?"}
-    K["Có partition key: định vị replica của partition"]
-    I["Index lookup: tìm trong phạm vi index được hỗ trợ"]
+    R{"Access path?"}
+    K["Has partition key: locate partition replicas"]
+    I["Index lookup: search within supported index scope"]
     N1["Node A / local index"]
     N2["Node B / local index"]
     N3["Node C / local index"]
-    M["Hợp nhất row phù hợp"]
+    M["Merge matching rows"]
     Q --> R
     R -->|Key-based| K --> M
     R -->|Index-based| I
@@ -286,20 +286,20 @@ flowchart TB
     I --> N3 --> M
 ```
 
-Sơ đồ chỉ minh họa khả năng **fan-out** của đường index không có partition key; không khẳng định mọi loại index luôn quét tất cả node hay thực hiện đúng một request mỗi node. Với SAI và từng phiên bản Cassandra, query planner/index internals có thể khác. Dù vậy, **có index không đồng nghĩa có một phép lookup hằng số chi phí trên toàn cluster**.
+This diagram only illustrates the potential **fan-out** of an index path without a partition key; it does not claim that every index type always scans all nodes or sends exactly one request per node. With SAI and different Cassandra versions, query planner and index internals may differ. Nevertheless, **having an index does not mean having a constant-cost lookup across the entire cluster**.
 
-## 6. Secondary index truyền thống (2i)
+## 6. Traditional Secondary Index (2i)
 
-Trong các phiên bản Cassandra có hỗ trợ secondary index mặc định, cú pháp tạo index thường là:
+In Cassandra versions that support default secondary indexes, the index creation syntax is typically:
 
 ```sql
 CREATE INDEX IF NOT EXISTS orders_by_id_status_idx
 ON commerce_ks.orders_by_id (status);
 ```
 
-Câu này minh họa **index truyền thống/default index** với một cột regular. Cú pháp và implementation mặc định phụ thuộc phiên bản và phân phối Cassandra; đừng suy rằng lệnh này tương đương SAI hoặc hoạt động giống hệt trên mọi cluster.
+This statement illustrates a **traditional/default index** on a single regular column. The default syntax and implementation depend on the Cassandra version and distribution; do not assume this command is equivalent to SAI or behaves identically across every cluster.
 
-Khi hệ thống đã tạo index phù hợp, một dạng truy vấn có thể được hỗ trợ là:
+Once the system has created an appropriate index, a supported query form may look like:
 
 ```sql
 SELECT tenant_id, order_id, customer_id, status
@@ -307,93 +307,93 @@ FROM commerce_ks.orders_by_id
 WHERE status = 'PAID';
 ```
 
-Đây là **minh họa khả năng index-based query**, không phải bảo đảm nó hiệu quả cho bảng sản xuất lớn. Cần xác minh trên đúng phiên bản, schema, index state và tập dữ liệu đại diện.
+This is an **illustration of an index-based query capability**, not a guarantee that it will be efficient on a large production table. You must verify on the exact version, schema, index state, and representative dataset.
 
-### Độ chọn lọc quan trọng hơn tên cột
+### Selectivity Matters More Than Column Name
 
-Giả sử `status` chỉ có ba giá trị: `NEW`, `PAID`, `CANCELLED`. Trên bảng 10 triệu đơn, chỉ riêng `status = 'PAID'` có thể khớp một phần rất lớn dataset.
+Suppose `status` only has three values: `NEW`, `PAID`, `CANCELLED`. On a table with 10 million orders, `status = 'PAID'` alone could match a very large portion of the dataset.
 
-Khi đó:
+In that case:
 
-- Query thiếu partition key.
-- Điều kiện index có thể trả quá nhiều candidate rows.
-- Coordinator/driver phải xử lý nhiều kết quả.
-- Chỉ dùng `LIMIT 20` cũng chưa chắc khắc phục chi phí tìm kiếm hay tạo thứ tự “20 mới nhất”.
-- Việc đọc rất nhiều đơn theo status có thể ảnh hưởng latency của query theo key đang phục vụ người dùng.
+- The query lacks a partition key.
+- The index condition can return far too many candidate rows.
+- The coordinator/driver must process many results.
+- Using `LIMIT 20` alone does not necessarily eliminate search cost or produce the "20 newest" order.
+- Reading a huge number of orders by status can degrade the latency of user-facing key-based queries.
 
-**Index trên một cột ít giá trị phân biệt không tự tạo một query tốt.** Độ chọn lọc phải được đánh giá cùng quy mô dữ liệu, phân bố trên node, khả năng giới hạn bằng partition key và mục đích nghiệp vụ.
+**An index on a low-cardinality column does not automatically make a good query.** Selectivity must be evaluated together with data scale, distribution across nodes, the ability to restrict by partition key, and business intent.
 
-### Khi nào 2i có thể xem xét?
+### When Can 2i Be Considered?
 
-Một số tình huống có thể hợp lý để đánh giá:
+Some situations where it may be reasonable to evaluate:
 
-- Bảng/partition tương đối nhỏ, query phụ ít được gọi, có kiểm thử tải.
-- Một cột có phân bố giá trị phù hợp với cơ chế index của phiên bản cụ thể.
-- Truy vấn theo index có điều kiện khác giúp phạm vi đọc được kiểm soát, nếu Cassandra cho phép và có kế hoạch kiểm thử.
-- Công cụ quản trị nhỏ hoặc truy vấn hỗ trợ nội bộ, không có SLA chặt như API chính.
+- Relatively small tables/partitions, infrequently called secondary queries, backed by load testing.
+- A column whose value distribution fits the index mechanism of the specific version.
+- An indexed query combined with other conditions that keep the read scope bounded, if Cassandra allows it and there is a test plan.
+- Small administrative tools or internal support queries without strict SLAs like primary APIs.
 
-Không nên coi 2i truyền thống là lựa chọn mặc định cho **feed toàn hệ thống, tìm kiếm toàn tenant lớn hoặc báo cáo khối lượng lớn**.
+Traditional 2i should not be treated as the default choice for **system-wide feeds, large cross-tenant searches, or high-volume reporting**.
 
-## 7. Storage-Attached Index (SAI) và phạm vi hỗ trợ
+## 7. Storage-Attached Index (SAI) and Support Scope
 
-**Storage-Attached Index (SAI)** là một cơ chế index mới hơn trong hệ sinh thái Cassandra, được thiết kế để cải thiện khả năng tra cứu theo cột so với nhiều hạn chế của secondary index truyền thống. SAI có khả năng và implementation khác nhau tùy **Apache Cassandra version, bản phân phối và dịch vụ managed**.
+**Storage-Attached Index (SAI)** is a newer indexing mechanism in the Cassandra ecosystem designed to improve column-based lookups over many limitations of traditional secondary indexes. SAI's capabilities and implementation vary depending on the **Apache Cassandra version, distribution, and managed service**.
 
-Trong các môi trường hỗ trợ cú pháp SAI tương ứng, một ví dụ tạo index có thể là:
+In environments that support the corresponding SAI syntax, an example of creating an index might be:
 
 ```sql
--- Chỉ dùng nếu phiên bản/phân phối hỗ trợ StorageAttachedIndex:
+-- Use only if your version/distribution supports StorageAttachedIndex:
 CREATE CUSTOM INDEX IF NOT EXISTS orders_by_id_status_sai
 ON commerce_ks.orders_by_id (status)
 USING 'StorageAttachedIndex';
 ```
 
-**Đây là ví dụ có điều kiện theo phiên bản**. Trước khi chạy cần kiểm tra tài liệu và khả năng thực tế của cluster. Không giả định cluster cũ hoặc mọi dịch vụ Cassandra-compatible đều hỗ trợ cùng cú pháp/implementation.
+**This example is version-conditional.** Before running it, check the documentation and actual capabilities of your cluster. Do not assume older clusters or every Cassandra-compatible service support the same syntax/implementation.
 
-Ngoài ra, **không nên tạo đồng thời index mặc định và index SAI trên cùng cột chỉ để thử cho biết**. Hai khối `CREATE INDEX` trong bài là **hai phương án minh họa riêng biệt**, nên thử trên schema test sạch theo đúng khả năng phiên bản.
+In addition, **do not create both a default index and an SAI index on the same column just to experiment**. The two `CREATE INDEX` blocks in this lesson are **two separate illustrative options** and should be tested on a clean test schema matching your version's capabilities.
 
-### SAI khác 2i ở đâu về mặt quyết định thiết kế?
+### How Does SAI Differ from 2i in Design Decisions?
 
-| Tiêu chí | Secondary index truyền thống | SAI |
+| Criterion | Traditional Secondary Index | SAI |
 | --- | --- | --- |
-| Cách triển khai | Index cục bộ theo cơ chế legacy của phiên bản | Cơ chế index gắn với storage, dùng các cấu trúc tối ưu cho truy vấn được hỗ trợ |
-| Hỗ trợ predicate | Phụ thuộc type/index và phiên bản | Có thể hỗ trợ nhiều kiểu predicate hơn theo version |
-| Khả năng kết hợp điều kiện | Có giới hạn đáng kể | Có thể có khả năng kết hợp index predicates tốt hơn trong các bản hỗ trợ |
-| Chi phí ghi/lưu trữ | Có overhead duy trì index | Vẫn có overhead build/ghi/lưu trữ index |
-| Hiệu quả khi không có partition key | Phụ thuộc selectivity và fan-out | **Vẫn cần đo selectivity/fan-out**, không miễn phí |
-| Thứ tự kết quả toàn cluster | Không tự có | Không tự có |
-| Unique constraint | Không | Không |
-| Thay thế mọi read model | Không | Không |
+| Implementation approach | Local index using the version's legacy mechanism | Storage-attached indexing mechanism using structures optimized for supported queries |
+| Predicate support | Depends on type/index and version | May support more predicate types depending on version |
+| Combining conditions | Significant limitations | May offer better combination of index predicates in supported versions |
+| Write/storage cost | Overhead to maintain index | Still has index build/write/storage overhead |
+| Efficiency without partition key | Depends on selectivity and fan-out | **Still requires measuring selectivity/fan-out**, not free |
+| Cluster-wide result ordering | Not provided automatically | Not provided automatically |
+| Unique constraint | No | No |
+| Replaces all read models | No | No |
 
-Không nên hứa chính xác rằng SAI hỗ trợ mọi tổ hợp `AND`, range, collection, tokenization hay index trên UDT. Những tính năng đó phải kiểm tra theo **Cassandra/distro và phiên bản index** đang chạy. Một tính năng có tên SAI trong một sản phẩm managed không nhất thiết mang nguyên tập khả năng như sản phẩm khác.
+Do not assume SAI supports every combination of `AND`, ranges, collections, tokenization, or indexing on UDTs. Those capabilities must be verified against the **running Cassandra/distro and index version**. A feature named SAI in one managed product does not necessarily carry the exact same capability set as in another.
 
-### SAI không phải search engine toàn năng
+### SAI Is Not an All-Purpose Search Engine
 
-Nếu sản phẩm cần:
+If the product needs:
 
-- Full-text search phong phú, tokenization, fuzzy search.
-- Relevance ranking hoặc scoring.
-- Sorting động theo nhiều field trên tập dữ liệu lớn.
-- Phân tích/aggregation liên tenant và liên thời gian.
-- Truy vấn tự do nhiều chiều với SLA nghiêm ngặt.
+- Rich full-text search, tokenization, fuzzy search.
+- Relevance ranking or scoring.
+- Dynamic sorting across multiple fields on large datasets.
+- Cross-tenant and cross-time analytics/aggregations.
+- Ad-hoc multi-dimensional queries with strict SLAs.
 
-thì phải đánh giá read model, công cụ tìm kiếm hoặc hệ phân tích phù hợp. SAI là một công cụ truy cập trong hệ Cassandra, **không thay thế mặc nhiên** một search engine hoặc analytical database.
+then you must evaluate an appropriate read model, search engine, or analytical system. SAI is an access tool within the Cassandra ecosystem, **not a drop-in replacement** for a search engine or analytical database.
 
-## 8. SASI và các mở rộng chỉ mục khác
+## 8. SASI and Other Index Extensions
 
-Trong một số hệ Cassandra cũ hoặc bản phân phối nhất định, có thể gặp tên **SASI** (SSTable-Attached Secondary Index). Đây là công nghệ/extension có lịch sử và giới hạn riêng; việc hỗ trợ hoặc khuyến nghị sử dụng phụ thuộc phiên bản và chính sách sản phẩm.
+In some older Cassandra systems or specific distributions, you may encounter the name **SASI** (SSTable-Attached Secondary Index). This is a technology/extension with its own history and limitations; support or recommendation for its use depends on version and product policy.
 
-Không nên vì thấy tài liệu cũ về SASI mà tự sao chép `CREATE CUSTOM INDEX` vào production mới. Trước khi chọn:
+Do not copy `CREATE CUSTOM INDEX` from old documentation into a new production system. Before choosing it:
 
-1. Xác minh nó có được bản Cassandra đang chạy hỗ trợ/chấp nhận hay không.
-2. Kiểm tra trạng thái ổn định, chính sách khuyến nghị, các giới hạn vận hành và hỗ trợ nâng cấp.
-3. So sánh với SAI, legacy 2i và read model được thiết kế theo truy vấn.
-4. Chạy thử nghiệm dữ liệu thật, có workload ghi và compaction đại diện.
+1. Verify whether it is supported/accepted by the running Cassandra version.
+2. Check stability status, recommendation policies, operational limits, and upgrade support.
+3. Compare it against SAI, legacy 2i, and query-driven read models.
+4. Test with realistic data, representative write workloads, and compaction.
 
-Mục tiêu của bài là **quyết định đường truy cập**, không phải chọn một tên công nghệ index đang được nhắc tới nhiều nhất.
+The goal of this lesson is **deciding the access path**, not picking whichever index technology name is mentioned most often.
 
-## 9. Read model theo query: thường là lựa chọn tốt hơn cho đường đọc chính
+## 9. Query-Driven Read Models: Often the Better Choice for Primary Read Paths
 
-Thay vì yêu cầu bảng `orders_by_id` tìm toàn bộ đơn có status theo ngày, ta có thể tạo một bảng chuyên cho danh sách này:
+Instead of asking `orders_by_id` to find all orders by status per day, we can create a dedicated table for this list:
 
 ```sql
 CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_status_day (
@@ -415,7 +415,7 @@ CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_status_day (
 );
 ```
 
-Mẫu đọc: “25 đơn mới nhất của tenant T có trạng thái PAID trong ngày D”.
+Read pattern: "25 newest orders for tenant T with status PAID on day D".
 
 ```sql
 SELECT created_at, order_id, customer_id, total_amount
@@ -426,92 +426,92 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 25;
 ```
 
-Giờ đây `status` không còn là một regular column cần index nữa: nó là **một thành phần partition key** của bảng chuyên dụng. Cassandra biết partition nào cần đọc; clustering columns hỗ trợ lấy những đơn mới nhất trong partition.
+Now `status` is no longer a regular column needing an index: it is **a partition key component** of a dedicated table. Cassandra knows which partition to read; the clustering columns help retrieve the newest orders within that partition.
 
-### Vì sao cần bucket ngày?
+### Why Is a Daily Bucket Needed?
 
-Nếu một tenant có hàng triệu đơn `PAID`, partition theo `(tenant_id, status)` có thể lớn và nóng. Thêm `bucket_day` giúp chia dữ liệu theo thời gian. Nhưng lựa chọn ngày/tuần/tháng phải dựa trên traffic và số hàng thực tế:
+If a tenant has millions of `PAID` orders, partitioning solely by `(tenant_id, status)` can become huge and hot. Adding `bucket_day` splits data by time. However, choosing day/week/month must be based on actual traffic and row counts:
 
-- Bucket quá lớn → partition có thể rất lớn/hot.
-- Bucket quá nhỏ → query lịch sử phải đọc nhiều partition.
-- Tenant có độ lớn khác nhau → có thể cần chính sách shard/bucket có cân nhắc.
-- Truy vấn xuyên ngày → service phải điều phối nhiều partition/cursor.
+- Bucket too large -> partitions can become very large/hot.
+- Bucket too small -> historical queries must read many partitions.
+- Tenants of varying sizes -> may require a thoughtful sharding/bucketing policy.
+- Queries spanning multiple days -> the service must coordinate multiple partitions/cursors.
 
-Không có “kích thước partition tốt” cố định cho mọi workload. Cần đo bytes, số hàng, write rate và latency thực.
+There is no fixed "good partition size" for every workload. You need to measure actual bytes, row counts, write rates, and latency.
 
-### Đổi status nghĩa là chuyển vị trí trong read model
+### Changing Status Means Moving Position in the Read Model
 
-Giả sử đơn đang `NEW` trong bảng `orders_by_status_day`, sau đó chuyển `PAID`. Vì `status` là một phần của **partition key**, thao tác cập nhật trạng thái cho read model không phải chỉ `UPDATE status = 'PAID'` trên cùng hàng.
+Suppose an order is `NEW` in `orders_by_status_day` and later transitions to `PAID`. Because `status` is part of the **partition key**, updating the status in the read model is not just `UPDATE status = 'PAID'` on the same row.
 
-Quy trình thường cần:
+The workflow typically needs to:
 
-1. Ghi row mới vào partition `status = PAID`.
-2. Xử lý row cũ ở partition `status = NEW`: xóa/retention theo policy.
-3. Đảm bảo bảng `orders_by_id` và `orders_by_status_day` được đồng bộ theo hợp đồng.
-4. Xử lý retry, sự kiện trùng và tình trạng lỗi một phần.
-5. Đối soát dữ liệu trước khi tuyên bố read model đã hội tụ.
+1. Write the new row into the `status = PAID` partition.
+2. Handle the old row in the `status = NEW` partition: delete or apply retention per policy.
+3. Ensure `orders_by_id` and `orders_by_status_day` stay synchronized according to contract.
+4. Handle retries, duplicate events, and partial failures.
+5. Reconcile data before declaring the read model converged.
 
-Cassandra không tự động cập nhật các bảng denormalized chỉ vì chúng biểu diễn cùng một đơn. Có thể chấp nhận trễ đồng bộ theo SLA, nhưng phải thiết kế rõ.
+Cassandra does not automatically update denormalized tables just because they represent the same order. Synchronization lag may be acceptable depending on the SLA, but it must be explicitly designed.
 
-## 10. So sánh đường khóa, secondary index và read model
+## 10. Comparing Key Paths, Secondary Indexes, and Read Models
 
-| Nhu cầu truy vấn | Đường theo khóa | Index bổ sung | Read model riêng |
+| Query Need | Key-Based Path | Secondary Index | Dedicated Read Model |
 | --- | --- | --- | --- |
-| Tìm một đơn theo tenant + order ID | **Rất phù hợp** | Không cần | Bảng `orders_by_id` đã phù hợp |
-| Lấy 25 event mới nhất của khách/tháng | **Rất phù hợp** | Không cần | Bảng theo customer-month |
-| Đơn PAID theo ngày, dùng thường xuyên | Bảng by ID không đáp ứng | Cân nhắc nhưng có nguy cơ nhiều kết quả/fan-out | **Thường phù hợp hơn**: by_status_day |
-| Truy vấn hỗ trợ hiếm, dữ liệu nhỏ | Tùy schema | Có thể đánh giá | Có thể chưa cần |
-| Tìm theo mã đặc thù rất chọn lọc | Nếu key chưa hỗ trợ | Có thể thử index đúng phiên bản | Bảng lookup nếu đường đọc quan trọng |
-| Full-text/relevance ranking | Không tự có | Tùy extension; thường chưa đủ | Search engine/read service thích hợp |
-| Báo cáo tổng hợp toàn cluster | Không tối ưu nếu đọc nhiều partition | Không thay thế analytics | Aggregate/pipeline chuyên dụng |
-| Sort tùy ý theo amount/date | Chỉ khi clustering schema phù hợp | Index không tự sắp toàn cục | Read model/analytics theo sort |
-| Unique email/transaction reference | Khóa có thể được thiết kế để hỗ trợ | Index **không phải unique constraint** | Lookup/CAS/uniqueness workflow có kiểm soát |
+| Find an order by tenant + order ID | **Ideal fit** | Not needed | `orders_by_id` table already fits |
+| Get 25 newest events for customer/month | **Ideal fit** | Not needed | Customer-month table |
+| PAID orders by day, frequently used | By-ID table does not satisfy | Consider, but risks large results/fan-out | **Usually better fit**: by_status_day |
+| Rare support query, small dataset | Depends on schema | Can evaluate | May not be necessary yet |
+| Lookup by highly selective specific code | If key does not yet support | Can test version-appropriate index | Lookup table if read path is critical |
+| Full-text/relevance ranking | Not built in | Depends on extension; often insufficient | Appropriate search engine/read service |
+| Cluster-wide aggregate reports | Not optimal if reading many partitions | Does not replace analytics | Dedicated aggregate/pipeline |
+| Arbitrary sort by amount/date | Only if clustering schema matches | Index does not globally sort | Read model/analytics aligned with sort |
+| Unique email/transaction reference | Keys can be designed to support | Index **is not a unique constraint** | Controlled lookup/CAS/uniqueness workflow |
 
-Bảng là **hướng chọn kiến trúc**, không phải bảng xếp hạng tuyệt đối. Một SAI phù hợp và được benchmark trên version mới có thể phục vụ hiệu quả những nhu cầu mà trước đây phải thêm bảng. Nhưng quyết định phải dựa trên **query shape, selectivity, SLA và chi phí vận hành**, không chỉ khả năng tạo index.
+This table is an **architectural decision guide**, not an absolute ranking. An appropriate SAI index benchmarked on a newer version may effectively serve needs that previously required another table. Still, the decision must be based on **query shape, selectivity, SLA, and operational cost**, not merely the ability to create an index.
 
-## 11. Độ chọn lọc, cardinality và kết quả không cân bằng
+## 11. Selectivity, Cardinality, and Unbalanced Results
 
-**Cardinality** có thể hiểu ở đây là số lượng giá trị phân biệt của cột. **Selectivity** là tỷ lệ dữ liệu thỏa một điều kiện cụ thể so với phạm vi đang xét.
+**Cardinality** here can be understood as the number of distinct values in a column. **Selectivity** is the proportion of data matching a specific condition relative to the scope under consideration.
 
-Ví dụ:
+Examples:
 
-| Predicate | Đặc trưng minh họa | Điều cần cân nhắc |
+| Predicate | Illustrative Characteristics | Considerations |
 | --- | --- | --- |
-| `status = 'PAID'` | Ít giá trị phân biệt, có thể khớp rất nhiều hàng | Dễ tạo tập kết quả lớn |
-| `payment_reference = 'ref-...'` | Có thể hiếm, khớp ít hàng | Có thể phù hợp index hoặc lookup table |
-| `country = 'VN'` | Ít giá trị, nhiều hàng | Không nên coi là lọc hẹp trên bảng toàn cầu |
-| `tenant_id = ?` | Giá trị có thể xác định tenant nhưng chưa đủ composite key | Phải xét đầy đủ khóa/schema |
-| `created_at > ?` | Dải thời gian, có thể rất nhiều hàng | Cần bucket và clustering khi query thường xuyên |
+| `status = 'PAID'` | Few distinct values, may match very many rows | Easily produces large result sets |
+| `payment_reference = 'ref-...'` | May be rare, matches few rows | May suit an index or a lookup table |
+| `country = 'VN'` | Few values, many rows | Should not be considered a narrow filter on a global table |
+| `tenant_id = ?` | Value may identify a tenant, but incomplete for composite key | Must check full key/schema |
+| `created_at > ?` | Time range, potentially very many rows | Needs bucketing and clustering for frequent queries |
 
-Không thể đánh giá index chỉ bằng “cột có bao nhiêu giá trị phân biệt”:
+You cannot evaluate an index solely by "how many distinct values the column has":
 
-- Một giá trị hiếm có thể phù hợp, nhưng query cần sort/aggregate gì sau lookup?
-- Một giá trị phổ biến có thể làm index lookup trả số lượng lớn.
-- Một tenant lớn có thể tạo hotspot trong khi tenant nhỏ không có vấn đề.
-- Data skew làm kết quả khác xa giả định phân bố đều.
-- Update/delete/TTL có thể gây chi phí index và tombstone khác nhau.
+- A rare value may fit, but what sorting/aggregation does the query need after the lookup?
+- A common value can cause an index lookup to return a huge number of rows.
+- A large tenant can create a hotspot while small tenants show no issues.
+- Data skew makes results diverge far from uniform-distribution assumptions.
+- Updates/deletes/TTLs can produce different index and tombstone costs.
 
-Một phép tính định hướng:
+A guiding formula:
 
 \[
 \operatorname{selectivity}(v)
-= \frac{\text{số hàng thỏa điều kiện }v}
-       {\text{số hàng thuộc phạm vi xem xét}}
+= \frac{\text{number of rows matching condition }v}
+       {\text{number of rows in the scope under consideration}}
 \]
 
-Ví dụ 40% đơn ở trạng thái `PAID` nghĩa là predicate status riêng lẻ chưa hẹp. Không suy từ `LIMIT 25` rằng Cassandra chỉ cần xem 25 hàng; query planner/index implementation quyết định chi phí tìm ra 25 hàng, còn kết quả có thể chưa được sắp theo ý UI.
+For example, 40% of orders being in status `PAID` means the status predicate alone is not narrow. Do not infer from `LIMIT 25` that Cassandra only needs to inspect 25 rows; the query planner/index implementation determines the cost of finding 25 rows, and the results may not even be sorted as the UI expects.
 
-## 12. Index không đồng nghĩa ORDER BY và paging theo ý muốn
+## 12. An Index Does Not Mean Arbitrary ORDER BY and Paging
 
-Một hiểu lầm thường gặp:
+A common misconception:
 
-> “Đã index `status` và `created_at`, vậy query `WHERE status = 'PAID' ORDER BY created_at DESC LIMIT 20` sẽ giống SQL.”
+> "We indexed `status` and `created_at`, so `WHERE status = 'PAID' ORDER BY created_at DESC LIMIT 20` will work just like SQL."
 
-Trong Cassandra, index trên một cột không tự biến một regular column khác thành clustering key được phép `ORDER BY`. Các giới hạn CQL về sort vẫn phải được tuân thủ; SAI cũng không mặc nhiên cung cấp sort toàn cluster.
+In Cassandra, an index on a column does not turn another regular column into a clustering key allowed in `ORDER BY`. CQL sorting restrictions still apply; SAI does not automatically provide cluster-wide sorting either.
 
-Nếu cần “20 đơn PAID mới nhất”, hãy ưu tiên một bảng được thiết kế để **partition theo status/ngày và clustering theo thời gian**, hoặc một hệ truy vấn khác hỗ trợ sort mong muốn.
+If you need the "20 newest PAID orders", prefer a table designed to **partition by status/day and cluster by time**, or another query system that supports the desired sorting.
 
-### LIMIT chỉ giới hạn số row của truy vấn
+### LIMIT Only Caps the Number of Rows Returned by the Query
 
 ```sql
 SELECT ...
@@ -522,15 +522,15 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-`LIMIT 20` lấy tối đa 20 row theo query và thứ tự clustering phù hợp, không phải cursor để đọc trang 2. Trong **Cassandra Java Driver**, **page size** và **paging state** điều khiển việc fetch các phần kết quả. Spring Data Cassandra có `Slice`/paging APIs tùy phiên bản. Không có offset pagination tổng quát rẻ như `OFFSET 10000` ở RDBMS.
+`LIMIT 20` fetches at most 20 rows according to the query and appropriate clustering order, not a cursor for reading page 2. In the **Cassandra Java Driver**, **page size** and **paging state** control fetching chunks of results. Spring Data Cassandra provides `Slice`/paging APIs depending on the version. There is no cheap general offset pagination like `OFFSET 10000` in an RDBMS.
 
-### Index result không tạo thứ tự ổn định toàn cluster
+### Index Results Do Not Guarantee Stable Cluster-Wide Ordering
 
-Nếu một index-based query khớp nhiều partition, **không nên dựa vào thứ tự các row được trả** khi không có hợp đồng CQL về order. Sử dụng cursor/paging state đúng query và xác định UX cần gì. Nếu phải sort tập lớn ở service, có thể phải giữ lượng lớn dữ liệu; khi đó read model/query design cần xem lại.
+If an index-based query matches multiple partitions, **do not rely on the order of returned rows** when there is no CQL ordering contract. Use cursors/paging state appropriate to the query and clarify what the UX requires. If the service has to sort a large set in memory, it may have to hold a large amount of data; in that case, revisit the read model/query design.
 
-## 13. Spring Data Cassandra: mapping entity và primary key
+## 13. Spring Data Cassandra: Entity and Primary Key Mapping
 
-Bảng `orders_by_id` có composite partition key. Entity có thể biểu diễn bằng `@PrimaryKeyClass`.
+The `orders_by_id` table has a composite partition key. The entity can be represented using `@PrimaryKeyClass`.
 
 ```java
 import java.io.Serializable;
@@ -637,13 +637,13 @@ public final class OrderById {
 }
 ```
 
-Ví dụ dùng Java 17+ cho pattern matching `instanceof` và text records. Khi dùng constructor binding cần metadata tên tham số (ví dụ `-parameters`) hoặc cơ chế tương thích; với production phải xác minh mapping CQL ↔ Java và nullability theo schema thực.
+This example uses Java 17+ for `instanceof` pattern matching and text blocks. Constructor binding requires parameter name metadata (e.g., `-parameters`) or a compatible mechanism; in production, verify CQL <-> Java mapping and nullability against the actual schema.
 
-**Điểm quan trọng:** `@PrimaryKeyClass` và `@PrimaryKeyColumn` nói cho Spring Data biết primary key, không tạo secondary index cho `status`. Những index phụ, nếu có, thuộc về **schema Cassandra**, được quản lý bằng DDL/migration tương ứng.
+**Key point:** `@PrimaryKeyClass` and `@PrimaryKeyColumn` inform Spring Data about the primary key; they do not create a secondary index on `status`. Any secondary indexes, if present, belong to the **Cassandra schema** and are managed by the corresponding DDL/migrations.
 
-## 14. Repository derived query: tên method không tạo index
+## 14. Repository Derived Queries: Method Names Do Not Create Indexes
 
-Một repository theo ID:
+An ID-based repository:
 
 ```java
 import java.util.Optional;
@@ -662,40 +662,40 @@ public interface OrderByIdRepository
 }
 ```
 
-Method này mô tả truy vấn bằng hai property thuộc `key`. Nó phù hợp với `orders_by_id` vì hai field cấu thành partition key.
+This method describes a query using two properties belonging to `key`. It fits `orders_by_id` because both fields compose the partition key.
 
-Còn method như:
+Meanwhile, a method like:
 
 ```java
-// Chỉ là khai báo Java; chưa chứng minh CQL hiệu quả:
+// Just a Java declaration; does not prove efficient CQL:
 List<OrderById> findByStatus(String status);
 ```
 
-**không tự tạo index** và cũng không tự chuyển truy vấn sang bảng `orders_by_status_day`. Khi chạy, Spring Data cần tạo CQL từ mapping; nếu schema không hỗ trợ query theo status, ứng dụng có thể nhận lỗi Cassandra hoặc đọc kém hiệu quả khi có index/filtering cho phép.
+**does not create an index** and does not redirect the query to `orders_by_status_day`. At runtime, Spring Data must generate CQL from the mapping; if the schema does not support querying by status, the application may receive a Cassandra error or perform inefficient reads when an index/filtering is allowed.
 
-### Tên property Java không phải tên cột CQL
+### Java Property Names Are Not CQL Column Names
 
-- Java property: `key.tenantId`, `key.orderId`, `status`.
-- CQL column: `tenant_id`, `order_id`, `status`.
-- Derived method dùng tên **property Java**, còn `@PrimaryKeyColumn(name=...)`/`@Column` ánh xạ sang tên cột thật.
+- Java properties: `key.tenantId`, `key.orderId`, `status`.
+- CQL columns: `tenant_id`, `order_id`, `status`.
+- Derived methods use **Java property** names, while `@PrimaryKeyColumn(name=...)`/`@Column` map them to the actual column names.
 
-Một method được parser chấp nhận **không chứng minh** rằng query tương ứng có path hợp lệ về mặt phân tán. Cần kiểm tra generated CQL và chạy integration test.
+A method accepted by the parser **does not prove** that the resulting query has a valid distributed access path. You must inspect the generated CQL and run integration tests.
 
-### Có nên dùng @Indexed trên entity?
+### Should You Use @Indexed on Entities?
 
-Một số phiên bản Spring Data Cassandra có annotation hoặc metadata liên quan index. Nhưng **khai báo annotation mapping không đủ để khẳng định index đã được tạo trên cluster**, đặc biệt khi `SchemaAction.NONE` và migration độc lập được dùng trong production.
+Some versions of Spring Data Cassandra provide index-related annotations or metadata. However, **declaring a mapping annotation is not enough to guarantee an index exists on the cluster**, especially when `SchemaAction.NONE` and standalone migrations are used in production.
 
-Nếu dự án áp dụng index annotation:
+If a project uses an index annotation:
 
-1. Kiểm tra annotation thực sự được hỗ trợ ở phiên bản hiện tại.
-2. Xác minh nó tạo **loại index nào**, không mặc định là SAI.
-3. Kiểm tra cấu hình schema action và quyền DDL.
-4. Ưu tiên migration được review để tạo index ở môi trường production.
-5. Xác minh index thật qua system schema/công cụ vận hành, thay vì chỉ nhìn Java code.
+1. Check whether the annotation is actually supported in the current version.
+2. Verify **what kind of index** it creates—do not assume it is SAI.
+3. Check the schema action configuration and DDL permissions.
+4. Prefer reviewed migrations to create indexes in production environments.
+5. Verify the actual index via system schema/operational tools rather than just looking at Java code.
 
-## 15. @Query và CassandraTemplate không vượt qua giới hạn CQL
+## 15. @Query and CassandraTemplate Do Not Bypass CQL Limits
 
-Một câu `@Query` tường minh theo primary key:
+An explicit `@Query` by primary key:
 
 ```java
 import org.springframework.data.cassandra.repository.Query;
@@ -712,9 +712,9 @@ Optional<OrderById> findOneByCompositeKey(
 );
 ```
 
-Đây là phần khai báo method **minh họa nằm trong repository interface**, không phải class hoàn chỉnh chạy độc lập. CQL chọn đầy đủ hai thành phần partition key, nên không cần secondary index.
+This is an **illustrative method declaration inside a repository interface**, not a standalone runnable class. The CQL selects both components of the partition key, so no secondary index is needed.
 
-Với `CassandraTemplate`:
+With `CassandraTemplate`:
 
 ```java
 import java.util.UUID;
@@ -730,9 +730,9 @@ OrderById order =
     cassandraTemplate.selectOne(query, OrderById.class);
 ```
 
-Đường template này vẫn dùng mapping và schema Cassandra. Nó không thay đổi quy tắc key-based access.
+This template path still uses the Cassandra mapping and schema. It does not change key-based access rules.
 
-### Câu @Query theo status có cần index không?
+### Does a @Query by Status Need an Index?
 
 ```java
 @Query("""
@@ -744,9 +744,9 @@ OrderById order =
 List<OrderById> findByStatusIndexed(String status);
 ```
 
-Câu này chỉ có thể được sử dụng nếu **Cassandra schema/index thực tế hỗ trợ điều kiện** và workload hợp lý. `@Query` không chỉ thị Cassandra tự tạo index, cũng không biến truy vấn này thành một query tốt vì method có chữ “Indexed”.
+This query can only be used if the **actual Cassandra schema/index supports the condition** and the workload is reasonable. `@Query` does not instruct Cassandra to create an index, nor does it make this a good query just because the method name contains "Indexed".
 
-Với read model `orders_by_status_day`, thay vì tìm `status` trong bảng by ID, ta dùng câu CQL đúng khóa:
+With the `orders_by_status_day` read model, instead of searching `status` in the by-ID table, we use a key-aligned CQL query:
 
 ```sql
 SELECT created_at, order_id, customer_id, total_amount
@@ -757,68 +757,68 @@ WHERE tenant_id = ?
 LIMIT 25;
 ```
 
-Entity/repository riêng của read model sẽ map câu query đó. Một entity Spring Data không tự chứa tất cả bảng read model qua việc thêm nhiều method khác nhau nếu schema không khớp.
+The read model's own entity and repository map that query. A single Spring Data entity does not automatically span all read model tables simply by adding different methods when the schemas do not match.
 
-## 16. Index và request consistency: một vấn đề riêng
+## 16. Indexes and Request Consistency: A Separate Concern
 
-Nếu keyspace có RF = 3 tại datacenter cục bộ và request dùng `LOCAL_QUORUM`, coordinator cần đủ phản hồi cục bộ theo consistency policy của request/partition.
+If a keyspace has RF = 3 in the local datacenter and a request uses `LOCAL_QUORUM`, the coordinator needs enough local responses according to the request/partition consistency policy.
 
-Index không tự thay đổi:
+An index does not automatically change:
 
-- **Replication factor** của bảng/keyspace.
-- Số replica cần xác nhận theo **consistency level**.
-- Quy tắc hợp nhất dữ liệu khi có ghi cạnh tranh theo timestamp.
-- Mức độ sẵn sàng của node hay độ trễ giữa datacenter.
-- Hợp đồng transaction nhiều partition.
+- The **replication factor** of the table/keyspace.
+- The number of replicas required to acknowledge under the **consistency level**.
+- Data reconciliation rules when concurrent writes collide by timestamp.
+- Node availability or cross-datacenter latency.
+- Multi-partition transaction contracts.
 
-Nếu query index có fan-out, nhiều node có thể tham gia xử lý, tạo độ trễ và failure surface khác với một point lookup theo khóa. Đừng suy từ một query index thành công rằng mọi query index kế tiếp đều rẻ hoặc có snapshot nhất quán toàn cluster.
+If an index query fans out, multiple nodes may participate in processing, creating different latency and failure surfaces compared to a key-based point lookup. Do not infer from one successful index query that every subsequent index query will be cheap or return a cluster-wide consistent snapshot.
 
-### Index không phải optimistic locking
+### An Index Is Not Optimistic Locking
 
-Giả sử có index trên `payment_reference`; điều đó **không tạo ràng buộc duy nhất** để ngăn hai đơn cùng reference. Nếu nghiệp vụ đòi uniqueness, cần thiết kế một key-based lookup/claim workflow, có thể dùng **LWT/CAS** ở phạm vi Cassandra hỗ trợ, cùng cơ chế idempotency và đối soát.
+Suppose there is an index on `payment_reference`; that **does not create a unique constraint** preventing two orders from sharing the same reference. If business rules require uniqueness, you must design a key-based lookup/claim workflow, potentially using **LWT/CAS** where Cassandra supports it, along with idempotency and reconciliation mechanisms.
 
-Một index hỗ trợ **tìm thấy** những hàng có reference; nó không phải là cơ chế **đặt trước quyền sử dụng duy nhất** cho reference đó.
+An index helps **find** rows with a given reference; it is not a mechanism for **reserving exclusive usage rights** for that reference.
 
-## 17. Index có chi phí ghi, compaction và vận hành
+## 17. Indexes Have Write, Compaction, and Operational Costs
 
-Mỗi secondary index tạo thêm dữ liệu hoặc cấu trúc cần duy trì khi bảng cơ sở thay đổi. Dù implementation 2i và SAI khác nhau, chúng có điểm chung: **index không miễn phí**.
+Every secondary index creates additional data or structures that must be maintained when the base table changes. Although 2i and SAI implementations differ, they share one truth: **indexes are not free**.
 
-| Thành phần chi phí | Cần theo dõi |
+| Cost Component | What to Monitor |
 | --- | --- |
-| **Write amplification** | Một mutation tới cột được index có thể làm thêm công việc duy trì index |
-| **Disk / storage** | Index tiêu thụ dung lượng bên cạnh SSTables dữ liệu |
-| **Index build** | Khi tạo index trên bảng đã có dữ liệu, hệ thống cần xây trạng thái index |
-| **Compaction** | Hoạt động lưu trữ/cleanup có thể liên quan tới cấu trúc index |
-| **Tombstone / TTL** | Xóa và hết hạn có thể ảnh hưởng chi phí lookup/maintenance |
-| **Fan-out / coordinator** | Query không có partition key có thể liên hệ nhiều node |
-| **Read amplification** | Index lookup có thể tìm candidate rồi truy cập row thực |
-| **P95/P99 latency** | Tail latency khi cluster chịu tải hoặc dữ liệu skew |
-| **Availability / lỗi node** | Một lookup trải nhiều node có thể chịu ảnh hưởng của node chậm |
-| **Backup / upgrade** | Quy trình snapshot, rebuild, rolling upgrade cần xét index |
+| **Write amplification** | A mutation to an indexed column may trigger extra work to maintain the index |
+| **Disk / storage** | Indexes consume disk space alongside data SSTables |
+| **Index build** | When creating an index on an existing table, the system must build index state |
+| **Compaction** | Storage/cleanup operations may involve index structures |
+| **Tombstones / TTL** | Deletes and expirations can affect lookup and maintenance costs |
+| **Fan-out / coordinator** | Queries without a partition key may contact multiple nodes |
+| **Read amplification** | An index lookup may locate candidates and then fetch actual rows |
+| **P95/P99 latency** | Tail latency when the cluster is under load or data is skewed |
+| **Availability / node failure** | A lookup spanning multiple nodes can be affected by a slow node |
+| **Backup / upgrade** | Snapshot, rebuild, and rolling upgrade procedures must account for indexes |
 
-Đây là danh sách nhóm chi phí, không khẳng định mọi implementation tạo cùng loại overhead. Đặc biệt SAI có thiết kế storage-specific; khi vận hành cần dùng **metrics và hướng dẫn của bản Cassandra/distro hiện tại**.
+This is a list of cost categories, not a claim that every implementation produces the exact same overhead. In particular, SAI has a storage-specific design; in operations, you must rely on **metrics and guidelines for your current Cassandra/distro version**.
 
-### Tạo index trên bảng có dữ liệu sẵn
+### Creating an Index on a Table with Existing Data
 
-Không nên coi việc `CREATE INDEX` trả thành công là tín hiệu mọi truy vấn index đã sẵn sàng và có hiệu năng ổn định. Tùy version, hệ thống có thể cần thời gian xây/index các SSTable hiện hữu và đồng bộ schema giữa node.
+Do not treat a successful `CREATE INDEX` return as a signal that all index queries are ready and have stable performance. Depending on the version, the system may need time to build/index existing SSTables and converge schema agreement across nodes.
 
-Một kế hoạch rollout tốt gồm:
+A sound rollout plan includes:
 
-1. Kiểm tra tương thích phiên bản và kiểu dữ liệu được index.
-2. Đo dung lượng/tải hiện tại, ước lượng tác động và chọn thời điểm thích hợp.
-3. Tạo index qua migration được review và theo dõi trạng thái build.
-4. Xác nhận schema agreement/trạng thái index theo công cụ hỗ trợ.
-5. Chạy truy vấn canary trên dữ liệu đại diện, đo số hàng, latency và resource.
-6. Chỉ sau đó mở feature/traffic phụ thuộc index.
-7. Có kế hoạch rollback/migration nếu query không đạt SLA.
+1. Check version compatibility and indexed data types.
+2. Measure current disk usage/load, estimate impact, and pick an appropriate window.
+3. Create the index via a reviewed migration and monitor build progress.
+4. Confirm schema agreement and index status using supported tools.
+5. Run canary queries on representative data, measuring row counts, latency, and resources.
+6. Only then enable features/traffic that depend on the index.
+7. Have a rollback/migration plan if queries fail to meet SLAs.
 
-Việc xóa index là một thay đổi schema có thể ảnh hưởng ứng dụng. Không nên xóa index chỉ vì thấy nó tốn disk mà chưa kiểm tra các query đang dựa vào nó.
+Dropping an index is a schema change that can break the application. Never drop an index just because it uses disk space without checking which queries depend on it.
 
-## 18. Kiểm tra schema và index bằng CQL
+## 18. Inspecting Schemas and Indexes with CQL
 
-Khi chẩn đoán, bắt đầu từ **schema thực** thay vì Java annotation.
+When troubleshooting, start from the **actual schema** rather than Java annotations.
 
-Kiểm tra định nghĩa bảng:
+Check table definitions:
 
 ```sql
 SELECT keyspace_name, table_name
@@ -826,7 +826,7 @@ FROM system_schema.tables
 WHERE keyspace_name = 'commerce_ks';
 ```
 
-Kiểm tra các cột và loại key:
+Check columns and key types:
 
 ```sql
 SELECT column_name, kind, position, type, clustering_order
@@ -835,7 +835,7 @@ WHERE keyspace_name = 'commerce_ks'
   AND table_name = 'orders_by_id';
 ```
 
-Kiểm tra metadata index ở những phiên bản Cassandra có bảng schema tương ứng:
+Check index metadata in Cassandra versions that expose the corresponding schema table:
 
 ```sql
 SELECT index_name, kind, options
@@ -844,27 +844,27 @@ WHERE keyspace_name = 'commerce_ks'
   AND table_name = 'orders_by_id';
 ```
 
-Kiểu hiển thị, các cột/option và mức chi tiết index trong system tables có thể khác theo phiên bản. Cần đọc đúng metadata của cluster đang chạy.
+Display format, columns/options, and level of index detail in system tables can vary by version. Read the exact metadata of your running cluster.
 
-Trong `cqlsh`, có thể xem câu DDL dễ đọc:
+In `cqlsh`, you can view human-readable DDL:
 
 ```text
 DESCRIBE TABLE commerce_ks.orders_by_id;
 ```
 
-`DESCRIBE` là lệnh của **cqlsh**, không phải câu CQL thông thường gửi bằng repository. Nếu muốn xác minh SAI đã build và phục vụ query trên mọi node, cần thêm công cụ/trạng thái index tương ứng với bản Cassandra; chỉ có một row trong `system_schema.indexes` chưa phải toàn bộ kiểm chứng vận hành.
+`DESCRIBE` is a **cqlsh** command, not a regular CQL statement sent by a repository. If you want to verify that SAI has finished building and is serving queries on every node, you need additional tools/index status checks specific to your Cassandra version; having a row in `system_schema.indexes` is not complete operational verification.
 
-## 19. Làm sao đánh giá một index có hợp lý?
+## 19. How to Evaluate Whether an Index Makes Sense
 
-Một quy trình quyết định thực tế:
+A practical decision workflow:
 
-### Bước 1 — mô tả query bằng dữ liệu thật
+### Step 1 — Describe the Query with Real Numbers
 
-Ví dụ:
+Example:
 
 ```text
-Mục tiêu:
-  Trả 20 đơn PAID mới nhất của một tenant theo ngày.
+Goal:
+  Return the 20 newest PAID orders for a tenant on a given day.
 
 Input:
   tenant_id, status = PAID, bucket_day.
@@ -872,49 +872,49 @@ Input:
 Output:
   order_id, customer_id, created_at, total_amount.
 
-Tải:
-  1000 requests/giây ở giờ cao điểm.
+Load:
+  1000 requests/second at peak hour.
 
 SLA:
-  P95 dưới ngưỡng do sản phẩm đặt ra.
+  P95 below the threshold set by the product.
 ```
 
-Các số chỉ là **ví dụ về cách ghi yêu cầu**, không phải benchmark Cassandra thực tế.
+These numbers are only an **example of how to document requirements**, not an actual Cassandra benchmark.
 
-### Bước 2 — so schema với query
+### Step 2 — Compare Schema Against Query
 
-`orders_by_id` phân vùng theo `(tenant_id, order_id)`. Câu query theo `status + day` không có partition key tương ứng. Cần một đường khác.
+`orders_by_id` is partitioned by `(tenant_id, order_id)`. A query by `status + day` has no corresponding partition key. Another path is needed.
 
-### Bước 3 — so phương án
+### Step 3 — Compare Options
 
-- **Secondary index/SAI:** có thể đáp ứng một số predicate nhưng phải đo khả năng fan-out và sort; không mặc định phù hợp top-20 theo ngày.
-- **Read model `orders_by_status_day`:** key xác định đúng partition, clustering giúp lấy mới nhất; đổi lại phải duy trì dữ liệu trùng và đồng bộ trạng thái.
-- **Search/analytics:** hợp lý hơn nếu query tự do trên nhiều trường hoặc cần aggregate/relevance.
-- **Cache/aggregate:** có thể hữu ích nếu query lặp nhiều, nhưng phải xử lý invalidation/freshness.
+- **Secondary index/SAI:** may satisfy certain predicates, but fan-out and sorting must be measured; not naturally suited for top-20 per day.
+- **Read model `orders_by_status_day`:** the key identifies the exact partition and clustering retrieves the newest rows; the trade-off is maintaining duplicate data and synchronizing state.
+- **Search/analytics:** makes more sense for ad-hoc multi-field queries or when aggregations/relevance are required.
+- **Cache/aggregates:** can help for highly repetitive queries, but requires handling invalidation/freshness.
 
-### Bước 4 — kiểm chứng
+### Step 4 — Verify
 
-Đo trên tập dữ liệu đại diện:
+Measure on a representative dataset:
 
-| Nội dung đo | Tại sao cần? |
+| Metric to Measure | Why It Matters |
 | --- | --- |
-| Số partition/nodes bị liên hệ | Phân biệt point read với fan-out |
-| Bytes đọc/trả về | Tránh trả nhiều dữ liệu không dùng |
-| P50/P95/P99 theo tải | Kiểm tra SLA, nhất là tail latency |
-| Throughput và in-flight requests | Xem tác động tăng tải |
-| CPU, disk, compaction, tombstones | Đánh giá chi phí vận hành index |
-| Write latency với index bật/tắt | Đo overhead của đường ghi |
-| Kết quả khi có node lỗi | Đánh giá khả dụng theo CL |
-| Thời gian/chi phí build index | Xem có triển khai được an toàn không |
-| Query planning/version compatibility | Tránh phụ thuộc tính năng không ổn định |
+| Partitions/nodes contacted | Distinguishes point reads from fan-out |
+| Bytes read/returned | Avoids returning excessive unused data |
+| P50/P95/P99 under load | Validates SLAs, especially tail latency |
+| Throughput and in-flight requests | Reveals impact under increasing load |
+| CPU, disk, compaction, tombstones | Evaluates operational cost of the index |
+| Write latency with index on/off | Measures write-path overhead |
+| Behavior when a node fails | Evaluates availability under CL |
+| Index build time/cost | Checks whether deployment is safe |
+| Query planning/version compatibility | Avoids relying on unstable features |
 
-Một benchmark không có dữ liệu skew, concurrent writes và TTL có thể đưa tới quyết định quá lạc quan.
+A benchmark without data skew, concurrent writes, and TTLs can lead to overly optimistic conclusions.
 
-## 20. Sự khác biệt giữa index và bảng lookup theo giá trị
+## 20. Difference Between an Index and a Value-Based Lookup Table
 
-Một nhu cầu khác: tìm đơn theo mã thanh toán `payment_reference`.
+Another need: finding an order by payment code `payment_reference`.
 
-Nếu đây là đường tra quan trọng và mã tương đối duy nhất, có thể thiết kế **bảng lookup**:
+If this is a critical lookup path and the code is relatively unique, you can design a **lookup table**:
 
 ```sql
 CREATE TABLE IF NOT EXISTS commerce_ks.order_lookup_by_payment_ref (
@@ -925,7 +925,7 @@ CREATE TABLE IF NOT EXISTS commerce_ks.order_lookup_by_payment_ref (
 );
 ```
 
-Tra cứu:
+Lookup:
 
 ```sql
 SELECT order_id
@@ -934,19 +934,19 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND payment_reference = 'pay-2026-0001';
 ```
 
-Sau đó dùng `order_id` tìm chi tiết ở `orders_by_id`.
+Then use `order_id` to fetch the details from `orders_by_id`.
 
-**Ưu điểm:** Query lookup đi theo partition key, dễ dự đoán hơn với request có đầy đủ tenant và reference.
+**Advantage:** The lookup query follows the partition key, making it more predictable for requests with both tenant and reference.
 
-**Chi phí:** Phải duy trì liên kết giữa bảng lookup và bảng chính; cần xử lý tạo/xóa/đổi reference, dữ liệu mồ côi và retry. Bảng lookup không tự bảo đảm uniqueness nghiệp vụ nếu ứng dụng có race; nếu uniqueness quan trọng, cần workflow/CAS thích hợp.
+**Cost:** You must maintain consistency between the lookup table and the main table; you must handle reference creation/deletion/updates, orphaned data, and retries. A lookup table does not inherently guarantee business uniqueness if the application has races; if uniqueness matters, an appropriate workflow/CAS is required.
 
-### Vì sao không luôn đặt payment_reference vào primary key bảng chính?
+### Why Not Always Put payment_reference in the Main Table's Primary Key?
 
-Một bảng cần phục vụ mẫu đọc chính. Nếu đổi primary key của `orders_by_id` theo payment reference, đường đọc theo `order_id` có thể trở nên bất tiện. Cassandra thường dùng **nhiều bảng được denormalize theo các truy vấn quan trọng**, thay vì cố một bảng đáp ứng mọi filter/sort.
+A table needs to serve its primary read pattern. If you change the primary key of `orders_by_id` to be keyed by payment reference, reading by `order_id` becomes inconvenient. Cassandra typically uses **multiple tables denormalized around key queries**, rather than forcing a single table to satisfy every filter and sort.
 
-## 21. Phân trang khi query theo khóa và query theo index
+## 21. Pagination for Key-Based Queries vs. Index Queries
 
-Với bảng `orders_by_status_day`:
+With `orders_by_status_day`:
 
 ```sql
 SELECT created_at, order_id, customer_id
@@ -956,57 +956,57 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND bucket_day = '2026-11-25';
 ```
 
-Driver có thể fetch nhiều trang theo page size. Spring Data Cassandra cung cấp các API như `Slice`/`CassandraPageRequest` theo version.
+The driver can fetch multiple pages according to page size. Spring Data Cassandra exposes APIs such as `Slice`/`CassandraPageRequest` depending on the version.
 
-Với query index, paging vẫn phải tuân thủ khả năng index/driver và query shape. **Paging state không biến kết quả index thành sorted cursor theo thời gian**. Nếu API cần thứ tự “mới nhất” có thể kiểm soát và tải tiếp liên tục, read model có clustering key thường phù hợp hơn.
+With index queries, paging must still respect index/driver capabilities and query shape. **Paging state does not turn index results into a time-sorted cursor.** If an API requires a controllable "newest" ordering with continuous load-more support, a read model with a clustering key is usually a better fit.
 
-### Những điều cần tránh
+### Things to Avoid
 
-- Dùng `PageRequest.of(1000, 20)` rồi mong Cassandra có OFFSET rẻ.
-- Dùng `LIMIT 20` rồi coi đó là trang đầu tiên của tập kết quả không giới hạn mà có thể tiếp tục sau giới hạn ấy.
-- Tái sử dụng paging state sau khi đổi key/filter/query.
-- Dùng paging state của tenant A cho tenant B mà không kiểm tra authorization.
-- Giả định nhiều trang là snapshot bất biến khi có concurrent writes.
-- Quét toàn cluster qua index chỉ để lấy 20 row “mới nhất” mà không có thứ tự hợp lệ.
+- Using `PageRequest.of(1000, 20)` and expecting Cassandra to offer cheap OFFSET.
+- Using `LIMIT 20` and treating it as the first page of an unbounded result set that can continue past that limit.
+- Reusing paging state after changing keys, filters, or the query.
+- Using tenant A's paging state for tenant B without checking authorization.
+- Assuming multiple pages represent an immutable snapshot under concurrent writes.
+- Scanning the entire cluster via an index just to fetch the 20 "newest" rows without a valid ordering.
 
-Nếu query lấy nhiều ngày, service cần quản lý nhiều partition/bucket; cursor có thể phải chứa bucket hiện tại và trạng thái trang phù hợp.
+If a query spans multiple days, the service must manage multiple partitions/buckets; the cursor may need to store the current bucket along with the appropriate page state.
 
-## 22. Thay đổi index hoặc khóa khi ứng dụng đang chạy
+## 22. Changing Indexes or Keys While the Application Is Running
 
-**Index creation** và **primary-key redesign** là hai loại migration khác nhau.
+**Index creation** and **primary-key redesign** are two different kinds of migrations.
 
-### Thêm index
+### Adding an Index
 
-Nếu schema/index hiện tại hỗ trợ, migration có thể thêm một index mới cho bảng đang chạy. Cần quan sát index build, schema agreement và impact lên read/write. Không coi `SchemaAction.CREATE_IF_NOT_EXISTS` trong Spring Boot là công cụ đồng bộ toàn bộ lifecycle index.
+If the current schema/index supports it, a migration can add a new index to a live table. You must monitor index build progress, schema agreement, and read/write impact. Do not treat `SchemaAction.CREATE_IF_NOT_EXISTS` in Spring Boot as a tool that manages the entire index lifecycle.
 
-### Đổi partition/clustering key
+### Changing Partition/Clustering Keys
 
-Nếu từ bảng:
+If from the table:
 
 ```sql
 PRIMARY KEY ((tenant_id, order_id))
 ```
 
-muốn chuyển sang:
+you want to move to:
 
 ```sql
 PRIMARY KEY ((tenant_id, status, bucket_day), created_at, order_id)
 ```
 
-thì đây là **thiết kế một bảng mới**, không phải thêm secondary index là tự tạo partition layout mong muốn. Quy trình thông thường:
+this means **designing a new table**—adding a secondary index will not create the desired partition layout. The typical process is:
 
-1. Tạo bảng read model mới.
-2. Cập nhật luồng ghi để duy trì cả hai bảng theo chính sách nhất quán mong muốn.
-3. Backfill dữ liệu lịch sử theo batch/bucket có checkpoint.
-4. Đối soát số lượng và giá trị theo khóa nghiệp vụ.
-5. Chuyển query đọc dần sang bảng mới.
-6. Theo dõi sự cố/rollback code, chỉ xóa đường cũ khi không còn consumer.
+1. Create the new read model table.
+2. Update write paths to maintain both tables according to the desired consistency policy.
+3. Backfill historical data in batches/buckets with checkpoints.
+4. Reconcile counts and values by business key.
+5. Gradually shift read queries to the new table.
+6. Monitor incidents/rollback code, and only remove the old path when no consumers remain.
 
-Cassandra không tự biến bảng cũ thành bảng mới và không tự copy dữ liệu sang một bảng khác khi Spring Data mapping thay đổi.
+Cassandra does not automatically transform an old table into a new one and does not automatically copy data into another table when Spring Data mappings change.
 
-## 23. Bảo mật: index không thay thế tenant isolation
+## 23. Security: Indexes Do Not Replace Tenant Isolation
 
-Giả sử ứng dụng dùng nhiều tenant chung keyspace. Một query:
+Suppose an application shares a keyspace across multiple tenants. A query:
 
 ```sql
 SELECT tenant_id, order_id, status
@@ -1014,214 +1014,214 @@ FROM commerce_ks.orders_by_id
 WHERE status = 'PAID';
 ```
 
-có khả năng trả những hàng thuộc **nhiều tenant** nếu index/schema cho phép. Việc query trả các hàng không có nghĩa caller được phép xem tất cả.
+can return rows belonging to **multiple tenants** if the index/schema allows it. Just because a query returns rows does not mean the caller is authorized to see all of them.
 
-Luôn:
+Always:
 
-- Xác định tenant từ **authentication/authorization context**, không tin field tenant do client gửi tự do.
-- Thiết kế partition key và query path sao cho có thể giới hạn phạm vi tenant khi nghiệp vụ yêu cầu.
-- Không coi việc thêm `WHERE tenant_id = ?` là đã an toàn nếu câu CQL không phù hợp key/index và bị chuyển sang lọc ở ứng dụng sau khi đọc dữ liệu các tenant khác.
-- Kiểm tra quyền DB role, service authorization và data minimization.
-- Tránh log bind values/index search result chứa dữ liệu cá nhân.
-- Xem xét việc index một cột nhạy cảm có tăng phạm vi/cách truy cập dữ liệu hay không.
+- Determine the tenant from the **authentication/authorization context**; never trust a tenant field sent freely by the client.
+- Design partition keys and query paths so tenant scope can be restricted when business rules require it.
+- Do not assume adding `WHERE tenant_id = ?` is safe if the CQL does not match a key/index and falls back to application-side filtering after reading other tenants' data.
+- Review DB role permissions, service authorization, and data minimization.
+- Avoid logging bind values or index search results containing personal data.
+- Assess whether indexing a sensitive column expands data access scope or exposure vectors.
 
-**Index không phải hệ thống phân quyền.** Một read model được thiết kế theo tenant có thể giúp query scope rõ ràng hơn, nhưng quyền truy cập vẫn phải được xác thực độc lập.
+**An index is not an authorization system.** A tenant-scoped read model can make query boundaries clearer, but access permissions must still be verified independently.
 
-## 24. Các lỗi thường gặp và cách chẩn đoán
+## 24. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Khả năng nguyên nhân | Hướng điều tra |
+| Symptom | Likely Cause | Investigation Path |
 | --- | --- | --- |
-| `findByStatus` bị từ chối | `status` là regular column, không có index/query hợp lệ | Xem key, index thực, generated CQL |
-| Query có `ALLOW FILTERING` rất chậm | Lọc trên lượng dữ liệu/partition quá rộng | Thiết kế read model/query đúng khóa |
-| Đã tạo index nhưng query vẫn P99 cao | Điều kiện kém chọn lọc, fan-out, index build, node tải cao | Đo query/cluster và selectivity |
-| Query trả nhiều hàng không theo created_at | Index không cung cấp clustering order toàn cluster | Đọc bảng by_status_day hoặc sort theo mô hình khác |
-| `CREATE INDEX` thành công nhưng node chưa sẵn sàng | Index build/schema agreement chưa hội tụ | Kiểm tra trạng thái index/node theo version |
-| Spring Data annotation có index nhưng DB không thấy | SchemaAction/migration không tạo index | Kiểm tra system schema, cấu hình và DDL |
-| CQL trên SAI bị từ chối | Cluster không hỗ trợ SAI/cú pháp/type/predicate | Kiểm tra Cassandra/distro/version, schema |
-| Query theo `tenant_id` không chạy trên composite key | Chỉ bind một phần của `(tenant_id, order_id)` | Cấp đủ key hoặc bảng lookup/read model |
-| Đổi status làm đơn xuất hiện cả NEW và PAID | Chưa xóa/đối soát row cũ trong read model theo status | Thiết kế event/dual-write và reconciliation |
-| Index disk quá lớn | Cardinality/index type/khối lượng dữ liệu/write amplification | Đo storage/index metrics và kế hoạch cleanup |
-| Xóa dữ liệu vẫn ảnh hưởng query | Tombstone/TTL/compaction/repair | Kiểm tra chính sách retention và node |
-| Ghi chậm sau thêm index | Overhead duy trì index | Benchmark write P95/P99 trước/sau |
-| Lookup payment reference trả nhiều kết quả | Nhầm index với unique constraint | Dùng key-based lookup/claim workflow, CAS nếu cần |
-| Có dữ liệu ở DC A nhưng query ở DC B chưa thấy | Replication/CL/timing hoặc trạng thái replica | Kiểm tra RF, CL, topology, lag |
-| Query thuộc tenant khác | Thiếu scope/authorization | Kiểm tra phân quyền và partition design |
+| `findByStatus` is rejected | `status` is a regular column without a valid index/query | Check keys, actual indexes, and generated CQL |
+| Query with `ALLOW FILTERING` is very slow | Filtering over too much data/too many partitions | Design a properly keyed read model/query |
+| Index created, yet P99 remains high | Low selectivity, fan-out, index build, high node load | Measure query/cluster metrics and selectivity |
+| Query returns many rows not sorted by created_at | Index does not provide cluster-wide clustering order | Query by_status_day or sort via another model |
+| `CREATE INDEX` succeeds, yet nodes are not ready | Index build/schema agreement has not converged | Check index/node status for your version |
+| Spring Data annotation has index, yet DB lacks it | SchemaAction/migration did not create index | Inspect system schema, config, and DDL |
+| CQL on SAI is rejected | Cluster does not support SAI/syntax/type/predicate | Check Cassandra/distro/version and schema |
+| Query by `tenant_id` fails on composite key | Binding only part of `(tenant_id, order_id)` | Provide full key or use a lookup/read model table |
+| Status change leaves order in both NEW and PAID | Old row in status read model not deleted/reconciled | Design event/dual-write and reconciliation |
+| Index disk usage is too large | Cardinality/index type/data volume/write amplification | Measure storage/index metrics and plan cleanup |
+| Deleted data still impacts queries | Tombstones/TTL/compaction/repair | Check retention policy and node health |
+| Writes slow down after adding index | Overhead of maintaining the index | Benchmark write P95/P99 before/after |
+| Payment reference lookup returns multiple rows | Mistaking an index for a unique constraint | Use key-based lookup/claim workflow, CAS if needed |
+| Data exists in DC A, yet query in DC B misses it | Replication/CL/timing or replica state | Check RF, CL, topology, and lag |
+| Query returns another tenant's data | Missing scope/authorization | Check authorization and partition design |
 
-**Thứ tự debug:** CQL thật → system_schema → partition/clustering key → index capability → consistency/replica → tải/metrics → mapping Spring Data. Không thay đổi đồng thời quá nhiều tầng rồi khó xác định nguyên nhân.
+**Debugging order:** actual CQL -> system_schema -> partition/clustering key -> index capability -> consistency/replicas -> load/metrics -> Spring Data mapping. Do not change too many layers at once, or it becomes hard to pinpoint the root cause.
 
-## 25. Thực hành có kiểm soát: so sánh ba hướng
+## 25. Controlled Practice: Comparing Three Approaches
 
-Chỉ làm trên **keyspace test cô lập**. Không tạo hoặc xóa index trên production chỉ để làm bài tập.
+Work only in an **isolated test keyspace**. Never create or drop indexes in production just for practice.
 
-### Bước A — query bằng khóa
+### Step A — Query by Key
 
-1. Tạo `orders_by_id` với composite partition key như ví dụ.
-2. Insert vài đơn cho tenant A và tenant B.
-3. Đọc một đơn với đầy đủ `tenant_id` và `order_id`.
-4. Ghi lại latency, câu CQL và số row trả về.
+1. Create `orders_by_id` with a composite partition key as in the example.
+2. Insert a few orders for tenant A and tenant B.
+3. Read an order using both `tenant_id` and `order_id`.
+4. Record the latency, CQL statement, and number of rows returned.
 
-**Kỳ vọng:** Truy vấn định danh được partition và có path đọc rõ ràng, không cần index.
+**Expected:** The query identifies the partition and has a clear read path without needing an index.
 
-### Bước B — thử điều kiện không có khóa
+### Step B — Try a Non-Key Condition
 
-1. Trên bảng chưa có index `status`, thử query `WHERE status = 'PAID'`.
-2. Ghi nhận Cassandra xử lý/thông báo như thế nào.
-3. Không thêm `ALLOW FILTERING` vào code production như giải pháp.
-4. So sánh xem query có đáp ứng mẫu đọc thực tế không.
+1. On the table without a `status` index, try querying `WHERE status = 'PAID'`.
+2. Note how Cassandra handles or reports the query.
+3. Do not add `ALLOW FILTERING` into production code as a fix.
+4. Compare whether the query satisfies real read patterns.
 
-**Kỳ vọng:** Thấy khác biệt giữa query theo khóa và filter trên regular column; hành vi lỗi/thông báo phụ thuộc version.
+**Expected:** See the difference between a key-based query and filtering on a regular column; exact error/message behavior depends on the version.
 
-### Bước C — thử secondary index trong môi trường phù hợp
+### Step C — Try a Secondary Index in an Appropriate Environment
 
-1. Xác định phiên bản hỗ trợ loại index nào.
-2. Trên keyspace **test**, tạo **một loại index** phù hợp cho `status`.
-3. Đợi index build/trạng thái sẵn sàng theo công cụ version.
-4. Chạy truy vấn index với tập dữ liệu nhỏ trước.
-5. Tăng lượng dữ liệu có kiểm soát và đo read/write latency.
-6. Quan sát rằng index không tự giải quyết thứ tự `created_at`.
+1. Determine which index types your version supports.
+2. In the **test** keyspace, create **one suitable index type** for `status`.
+3. Wait for the index build/readiness status using version-appropriate tools.
+4. Run the indexed query on a small dataset first.
+5. Increase data volume in a controlled way and measure read/write latency.
+6. Observe that the index does not automatically solve `created_at` ordering.
 
-**Kỳ vọng:** Hiểu **khả năng và chi phí thực** của index trong môi trường, không chỉ thấy query hết lỗi.
+**Expected:** Understand the **actual capabilities and costs** of an index in your environment, rather than merely seeing the query stop throwing an error.
 
-### Bước D — tạo read model theo status/day
+### Step D — Create a Read Model by Status/Day
 
-1. Tạo `orders_by_status_day`.
-2. Ghi bản ghi cùng đơn vào read model đúng partition status/day.
-3. Thử query top-25 theo status/day, xem clustering order.
-4. Chuyển một đơn từ NEW sang PAID và mô phỏng lỗi giữa lúc cập nhật hai partition.
-5. Viết bước reconciliation để phát hiện hàng cũ/hàng mới.
+1. Create `orders_by_status_day`.
+2. Write the same order record into the read model in the right status/day partition.
+3. Test a top-25 query by status/day and observe clustering order.
+4. Transition an order from NEW to PAID and simulate a failure between updating the two partitions.
+5. Write a reconciliation step to detect stale/new rows.
 
-**Kỳ vọng:** Read model làm query mục tiêu rõ ràng hơn nhưng yêu cầu trách nhiệm đồng bộ dữ liệu.
+**Expected:** The read model makes the target query much clearer, but introduces responsibility for data synchronization.
 
-## 26. Bài tập tự kiểm tra
+## 26. Self-Check Exercises
 
-### Câu 1 — có cần index không?
+### Question 1 — Is an Index Needed?
 
-Bảng `orders_by_id` có `PRIMARY KEY ((tenant_id, order_id))`. Dịch vụ có cả tenant ID và order ID khi tra một đơn.
+Table `orders_by_id` has `PRIMARY KEY ((tenant_id, order_id))`. The service has both tenant ID and order ID when looking up an order.
 
-**Câu hỏi:** Có cần tạo index trên `order_id` để query này nhanh hơn không?
+**Question:** Do we need to create an index on `order_id` to make this query faster?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không cần cho chính mẫu đọc **đầy đủ composite partition key**: query đã có đường định vị partition. Index thêm có chi phí lưu trữ/ghi, không tự làm point lookup theo khóa tốt hơn. Nếu có nhu cầu khác chỉ biết order ID, phải đánh giá riêng hợp đồng tenant và bảng lookup/query design.
+No, not for this read pattern that provides the **full composite partition key**: the query already has a path to locate the partition. Adding an index incurs storage/write cost and does not make a key-based point lookup faster. If another use case only knows the order ID, you must separately evaluate the tenant contract and lookup table/query design.
 
 </details>
 
-### Câu 2 — status ít giá trị có nên index không?
+### Question 2 — Should a Low-Cardinality Status Be Indexed?
 
-Một bảng chứa hàng chục triệu đơn, `status` chỉ nhận NEW, PAID và CANCELLED. API hiển thị 20 đơn PAID mới nhất mỗi giây.
+A table holds tens of millions of orders, and `status` only takes NEW, PAID, and CANCELLED. An API displays the 20 newest PAID orders per second.
 
-**Câu hỏi:** Chỉ thêm secondary index trên status đã đủ chưa?
+**Question:** Is simply adding a secondary index on status enough?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Chưa. Predicate có thể khớp nhiều hàng, index không tự tạo thứ tự created_at toàn cluster. Cần thiết kế bảng theo `tenant/status/bucket_day` với clustering theo thời gian hoặc một giải pháp truy vấn phù hợp, đồng thời đo chi phí duy trì read model và yêu cầu freshness.
+No. The predicate can match many rows, and an index does not automatically provide cluster-wide ordering by `created_at`. You need a table designed around `tenant/status/bucket_day` with time-based clustering or an appropriate query solution, while measuring read model maintenance costs and freshness requirements.
 
 </details>
 
-### Câu 3 — một phần composite partition key
+### Question 3 — Part of a Composite Partition Key
 
-`orders_by_id` có `PRIMARY KEY ((tenant_id, order_id))`, nhưng query chỉ truyền `tenant_id`.
+`orders_by_id` has `PRIMARY KEY ((tenant_id, order_id))`, but a query only passes `tenant_id`.
 
-**Câu hỏi:** Cassandra có thể coi tenant_id là toàn bộ partition key không?
+**Question:** Can Cassandra treat tenant_id as the entire partition key?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không. Trong bảng này cả `tenant_id` và `order_id` cùng tạo partition key tổng hợp. Chỉ có tenant ID không định vị một partition cụ thể; nếu cần “mọi đơn của tenant”, nên có read model phù hợp hoặc đường truy vấn được thiết kế riêng, không suy từ tên cột.
+No. In this table, both `tenant_id` and `order_id` together form the composite partition key. Having only the tenant ID does not locate a specific partition; if you need "all orders of a tenant", you should have an appropriate read model or a purposefully designed query path, rather than inferring from column names.
 
 </details>
 
-### Câu 4 — SAI giải quyết những gì?
+### Question 4 — What Does SAI Solve?
 
-Một dự án đã bật SAI trên `status`. Team đề xuất `ORDER BY total_amount DESC` toàn bộ đơn, không kèm tenant, vì “SAI giống index SQL”.
+A project enabled SAI on `status`. The team proposes `ORDER BY total_amount DESC` across all orders without tenant, claiming "SAI is like a SQL index".
 
-**Câu hỏi:** Đề xuất có được bảo đảm đúng không?
+**Question:** Is this proposal guaranteed to work?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không. SAI hỗ trợ các index predicates theo khả năng version, không mặc nhiên cấp ORDER BY tùy ý hoặc global sort trên mọi partition. Cần kiểm tra quy tắc CQL và chọn read model/search/analytics phù hợp với nhu cầu sắp xếp.
+No. SAI supports index predicates according to version capabilities; it does not automatically provide arbitrary `ORDER BY` or global sorting across all partitions. You must check CQL rules and choose a read model/search/analytics solution suited to the sorting requirement.
 
 </details>
 
-### Câu 5 — index có đảm bảo unique không?
+### Question 5 — Does an Index Guarantee Uniqueness?
 
-Ứng dụng tạo secondary index trên `payment_reference` rồi cho rằng không thể có hai đơn chung reference.
+An application creates a secondary index on `payment_reference` and assumes two orders cannot share the same reference.
 
-**Câu hỏi:** Điều này đúng không?
+**Question:** Is this correct?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Không. Secondary index không phải unique constraint. Nếu cần unique reference, phải thiết kế khóa/claim workflow và concurrency control thích hợp, có thể dùng conditional mutation/LWT trong phạm vi Cassandra hỗ trợ.
+No. A secondary index is not a unique constraint. If a unique reference is required, you must design a suitable key/claim workflow and concurrency control, potentially using conditional mutations/LWT within Cassandra's supported scope.
 
 </details>
 
-### Câu 6 — Spring Data repository method
+### Question 6 — Spring Data Repository Method
 
-Repository khai báo `List<OrderById> findByStatus(String status)`. Không có index hoặc read model theo status.
+A repository declares `List<OrderById> findByStatus(String status)`. There is no index or read model by status.
 
-**Câu hỏi:** Chỉ vì Spring Data parse được method thì query đã hợp lệ chưa?
+**Question:** Just because Spring Data can parse the method, is the query valid?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Chưa. Parser chỉ diễn dịch tên property và điều kiện. Cassandra vẫn quyết định CQL có đường đọc phù hợp hay cần index/filtering. Phải kiểm tra generated CQL, schema và integration test; nếu query là đường đọc thường xuyên, ưu tiên thiết kế bảng theo query.
+No. The parser only interprets property names and conditions. Cassandra still determines whether the CQL has a valid read path or requires an index/filtering. You must inspect the generated CQL, schema, and integration tests; if the query is a frequent read path, prioritize designing a query-driven table.
 
 </details>
 
-### Câu 7 — query xuyên nhiều ngày
+### Question 7 — Querying Across Multiple Days
 
-Read model có `PRIMARY KEY ((tenant_id, status, bucket_day), created_at, order_id)`. UI muốn danh sách PAID của ba ngày mới nhất.
+A read model has `PRIMARY KEY ((tenant_id, status, bucket_day), created_at, order_id)`. The UI wants the PAID list for the three most recent days.
 
-**Câu hỏi:** Một `ORDER BY created_at DESC` trên ba bucket đã bảo đảm thứ tự chung chưa?
+**Question:** Does a single `ORDER BY created_at DESC` across three buckets guarantee global ordering?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Chưa. Clustering order chỉ áp dụng trong từng partition/bucket. Service cần điều phối đọc các bucket theo thứ tự thời gian hoặc merge nhiều nguồn với cursor riêng, đồng thời cân nhắc read model khác nếu nhu cầu xuyên ngày rất phổ biến.
+No. Clustering order only applies within each partition/bucket. The service needs to coordinate reading the buckets in chronological order or merge multiple sources with separate cursors, while also considering another read model if cross-day queries are very common.
 
 </details>
 
-### Câu 8 — triển khai index trên bảng hiện hữu
+### Question 8 — Deploying an Index on an Existing Table
 
-Một migration vừa tạo index và lập tức bật 100% traffic query mới.
+A migration just created an index and immediately enabled 100% of traffic for the new query.
 
-**Câu hỏi:** Còn thiếu bước nào?
+**Question:** What steps are missing?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Cần xác nhận index build/readiness và schema agreement theo version, thử query canary, đo latency/write overhead/disk/compaction và có rollback plan. `CREATE INDEX` trả thành công không tự chứng minh cluster sẵn sàng xử lý workload production với SLA dự kiến.
+You must verify index build/readiness and schema agreement according to your version, run canary queries, measure latency/write overhead/disk/compaction, and have a rollback plan. `CREATE INDEX` returning success does not by itself prove the cluster is ready to handle production workloads at the expected SLA.
 
 </details>
 
-## 27. Checklist chọn đường truy cập cho Spring Data Cassandra
+## 27. Checklist for Choosing Access Paths in Spring Data Cassandra
 
-- [ ] Đã liệt kê mẫu đọc thật: input, filter, sort, số hàng, SLA và tần suất.
-- [ ] Đã kiểm tra **partition key đầy đủ**, không nhầm composite partition key với clustering columns.
-- [ ] Đã xác định điều kiện range và ORDER BY có tương thích clustering schema không.
-- [ ] Nếu query theo khóa đã đáp ứng, **không tạo index dư thừa**.
-- [ ] Không dùng `findByXxx` như bằng chứng Cassandra có index hoặc query hiệu quả.
-- [ ] Không coi `ALLOW FILTERING` là giải pháp production mặc định.
-- [ ] Đã cân nhắc read model theo query trước khi chọn index cho đường đọc quan trọng.
-- [ ] Nếu chọn secondary index, đã biết cụ thể **loại index, Cassandra version/distro và predicate được hỗ trợ**.
-- [ ] Không đồng nhất legacy 2i, SAI, SASI và các search extensions.
-- [ ] Đã đánh giá cardinality, selectivity và khả năng fan-out theo dữ liệu thật.
-- [ ] Không giả định index cho phép global ORDER BY, unique constraint hay transaction SQL.
-- [ ] Đã cân nhắc write amplification, index storage, compaction và index build.
-- [ ] Đã xác minh `system_schema` và trạng thái index trên cluster, không chỉ annotation Java.
-- [ ] Đã có migration, canary query, benchmark và phương án rollback trước rollout.
-- [ ] Đã phân quyền DDL/migration riêng với runtime khi phù hợp.
-- [ ] Đã đánh giá multi-tenant scope và authorization cho mọi query.
-- [ ] Đã chọn consistency level phù hợp RF/replica, không nhầm index với consistency.
-- [ ] Với bảng denormalized, đã có chiến lược dual-write/event/backfill/idempotency và reconciliation.
-- [ ] Đã giới hạn partition size bằng bucket/shard khi workload cần.
-- [ ] Đã dùng paging state/Slice đúng query, không dựa vào offset paging.
-- [ ] Đã đo P95/P99, read/write throughput, bytes, CPU, disk và tải node với dữ liệu đại diện.
-- [ ] Đã có integration test cho truy vấn theo key, query index và read model mới.
-- [ ] Đã thử tình huống node lỗi, TTL/tombstone, index build đang chạy và data skew.
+- [ ] Listed real read patterns: inputs, filters, sorting, row counts, SLAs, and frequency.
+- [ ] Checked the **full partition key**, without confusing composite partition keys with clustering columns.
+- [ ] Verified whether range conditions and `ORDER BY` are compatible with the clustering schema.
+- [ ] If key-based queries already satisfy the need, **avoided creating redundant indexes**.
+- [ ] Did not treat `findByXxx` as proof that Cassandra has an index or an efficient query.
+- [ ] Did not treat `ALLOW FILTERING` as a default production solution.
+- [ ] Considered a query-driven read model before choosing an index for critical read paths.
+- [ ] If choosing a secondary index, identified the specific **index type, Cassandra version/distro, and supported predicates**.
+- [ ] Did not conflate legacy 2i, SAI, SASI, and search extensions.
+- [ ] Evaluated cardinality, selectivity, and potential fan-out using real data.
+- [ ] Did not assume indexes enable global `ORDER BY`, unique constraints, or SQL transactions.
+- [ ] Accounted for write amplification, index storage, compaction, and index builds.
+- [ ] Verified `system_schema` and index status on the cluster, not just Java annotations.
+- [ ] Prepared migrations, canary queries, benchmarks, and a rollback plan before rollout.
+- [ ] Separated DDL/migration permissions from runtime permissions where appropriate.
+- [ ] Evaluated multi-tenant scope and authorization for every query.
+- [ ] Selected consistency levels suited to RF/replicas, without confusing indexes with consistency.
+- [ ] For denormalized tables, established dual-write/event/backfill/idempotency and reconciliation strategies.
+- [ ] Bounded partition size via bucketing/sharding when the workload requires it.
+- [ ] Used paging state/`Slice` properly per query instead of relying on offset pagination.
+- [ ] Measured P95/P99, read/write throughput, bytes, CPU, disk, and node load on representative data.
+- [ ] Added integration tests for key-based queries, index queries, and new read models.
+- [ ] Tested node failure scenarios, TTLs/tombstones, ongoing index builds, and data skew.
 
-**Kết luận:** **Partition key** cho Cassandra biết dữ liệu nằm ở đâu; **clustering columns** cho phép đọc và sắp xếp hiệu quả trong một partition. **Secondary index** (2i, SAI hoặc extension được bản Cassandra hỗ trợ) có thể mở thêm đường lọc, nhưng đi kèm chi phí duy trì và giới hạn truy vấn. Với **Spring Data Cassandra**, repository và `CassandraTemplate` chỉ là cách diễn đạt/thi hành CQL trên schema đó: chúng không tự khắc phục một mô hình bảng sai. Bắt đầu từ **query-driven design**, đo dữ liệu thực và dùng index bổ sung khi có bằng chứng nó đáp ứng đúng workload sẽ giúp hệ thống có hiệu năng dự đoán được trong môi trường phân tán.
+**Conclusion:** The **partition key** tells Cassandra where data lives; **clustering columns** enable efficient reading and ordering within a partition. **Secondary indexes** (2i, SAI, or extensions supported by your Cassandra version) can open additional filtering paths, but they come with maintenance overhead and query limitations. With **Spring Data Cassandra**, repositories and `CassandraTemplate` are simply ways to express and execute CQL against that schema: they do not automatically fix a flawed table model. Starting from **query-driven design**, measuring with real data, and using secondary indexes only when evidence shows they fit the workload will give your system predictable performance in a distributed environment.

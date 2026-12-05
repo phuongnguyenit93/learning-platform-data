@@ -1,61 +1,61 @@
-# Đo thời gian truy vấn, số record, dung lượng và số lượt giao tiếp
+# Measuring Query Time, Record Count, Payload Size, and Round Trips
 
-Đánh giá hiệu năng truy cập Neo4j cần nhiều số đo cùng lúc. Thời gian phía client cho biết người dùng phải chờ bao lâu; `ResultSummary` cho biết thời gian server đưa kết quả ra và tiêu thụ kết quả; số record cho biết lượng dữ liệu ứng dụng thực sự đọc; dung lượng payload cho biết dữ liệu phải ánh xạ hoặc gửi tiếp; còn số lượt giao tiếp giúp phát hiện việc chia một use case thành quá nhiều query hoặc fetch nhiều batch. Không có một chỉ số đơn lẻ đại diện cho toàn bộ chi phí.
+Evaluating Neo4j access performance requires looking at multiple metrics together. Client-side duration tells you how long the user has to wait; `ResultSummary` shows how long the server took to make results available and consume them; record count shows how much data the application actually reads; payload size shows how much data must be mapped or forwarded; and the number of communication round trips helps detect when a use case is split into too many queries or fetched in many batches. No single metric represents the entire cost.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ta dùng `Person`, `Movie` và `ACTED_IN` để đo thời gian bằng Java Driver, đọc `ResultSummary`, đếm record khi consume cursor, ước lượng payload, phân tích `PROFILE` và query log, rồi giảm số query round trip bằng cách thiết kế truy vấn phù hợp.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer via node entities, relationships, repositories, and Cypher. We use `Person`, `Movie`, and `ACTED_IN` to measure time with the Java Driver, read `ResultSummary`, count records while consuming a cursor, estimate payload size, analyze `PROFILE` and the query log, and reduce query round trips through proper query design.
 
-## 1. Bốn lớp cần đo
+## 1. Four Layers to Measure
 
-Một lần truy cập database thường đi qua nhiều lớp:
+A database access typically passes through multiple layers:
 
 ```mermaid
 flowchart TD
-    A[HTTP request hoặc service call] --> B[Spring Data Neo4j]
+    A[HTTP request or service call] --> B[Spring Data Neo4j]
     B --> C[Neo4j Java Driver]
     C --> D[Bolt protocol / network]
     D --> E[Neo4j server]
-    E --> F[Cypher planner và runtime]
-    F --> G[Records và ResultSummary]
+    E --> F[Cypher planner and runtime]
+    F --> G[Records and ResultSummary]
     G --> D
     D --> C
     C --> B
     B --> A
 ```
 
-| Lớp | Cần đo | Chỉ số gợi ý |
+| Layer | What to Measure | Suggested Metrics |
 |---|---|---|
-| Ứng dụng | Tổng thời gian use case, thời gian chờ record đầu tiên, thời gian mapping/serialization | Client elapsed time, p50/p95/p99 |
-| Driver | Thời gian server báo kết quả sẵn sàng, thời gian server tiêu thụ hết result, số record đã đọc | `resultAvailableAfter`, `resultConsumedAfter`, record count |
+| Application | Total use-case duration, time to first record, mapping/serialization time | Client elapsed time, p50/p95/p99 |
+| Driver | Time until server reports results available, time until server finishes consuming result, number of records read | `resultAvailableAfter`, `resultConsumedAfter`, record count |
 | Neo4j server | Planning, CPU, lock wait, memory, page cache, DB hits | Query log, `PROFILE`, query counters |
-| Network/protocol | Dung lượng truyền, số lần fetch/round trip, số query trong một use case | Network telemetry, driver/protocol tracing, query count |
+| Network/protocol | Transferred bytes, fetch/round-trip count, number of queries in a use case | Network telemetry, driver/protocol tracing, query count |
 
-Không cộng các chỉ số này một cách máy móc. Ví dụ, client elapsed time bao gồm nhiều phần có thể chồng lấp; `resultConsumedAfter` là thời gian server kết thúc việc cung cấp result, không phải thời gian HTTP response hoàn tất.
+Do not sum these metrics mechanically. For example, client elapsed time includes overlapping components; `resultConsumedAfter` is when the server finishes providing the result, not when the HTTP response finishes.
 
-## 2. Phân biệt các mốc thời gian
+## 2. Distinguishing Timing Milestones
 
-Khi đo một query, cần phân biệt ít nhất bốn mốc:
+When measuring a query, distinguish at least four milestones:
 
-- **Client elapsed:** thời gian từ lúc ứng dụng bắt đầu thao tác đến khi đã đọc xong kết quả và hoàn tất công việc liên quan.
-- **Time to first record:** thời gian từ lúc gọi query đến lúc ứng dụng nhận record đầu tiên.
-- **`resultAvailableAfter`:** thời gian server cần để làm kết quả sẵn sàng cho client tiêu thụ.
-- **`resultConsumedAfter`:** thời gian server cần để tiêu thụ hết kết quả query.
+- **Client elapsed:** time from when the application starts the operation until it finishes reading the results and completes related work.
+- **Time to first record:** time from invoking the query until the application receives the first record.
+- **`resultAvailableAfter`:** time the server needs to make the results available for the client to consume.
+- **`resultConsumedAfter`:** time the server needs to consume the entire query result.
 
-`ResultSummary` cung cấp hai mốc server `resultAvailableAfter(...)` và `resultConsumedAfter(...)`. Chúng chỉ có sau khi result đã được consume hết. Đây là số đo server trả về, không phải phép đo end-to-end từ ứng dụng.
+`ResultSummary` provides the two server milestones `resultAvailableAfter(...)` and `resultConsumedAfter(...)`. They are only available after the result has been completely consumed. These are server-reported timings, not end-to-end application measurements.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Chỉ số | Giá trị ví dụ | Cách đọc |
+| Metric | Example Value | How to Read It |
 |---|---:|---|
-| Client elapsed | 85 ms | Ứng dụng hoàn tất thao tác sau 85 ms |
-| Time to first record | 31 ms | Record đầu tiên tới ứng dụng sau 31 ms |
-| `resultAvailableAfter` | 18 ms | Server chuẩn bị kết quả trong 18 ms |
-| `resultConsumedAfter` | 49 ms | Server hoàn tất cung cấp result sau 49 ms |
+| Client elapsed | 85 ms | Application finishes the operation after 85 ms |
+| Time to first record | 31 ms | First record reaches the application after 31 ms |
+| `resultAvailableAfter` | 18 ms | Server prepares the results in 18 ms |
+| `resultConsumedAfter` | 49 ms | Server finishes providing the result after 49 ms |
 
-Các giá trị trên chỉ để minh họa cách phân biệt; không phải công thức để suy ra network latency bằng phép trừ. Phần chênh lệch có thể gồm thời gian lấy connection, lập transaction, truyền dữ liệu, chờ buffer, xử lý record, mapping và commit.
+These values are only to illustrate how to tell them apart; they are not a formula for deriving network latency by subtraction. The difference may include acquiring a connection, starting a transaction, transmitting data, buffer waiting, processing records, mapping, and committing.
 
-## 3. Đo client elapsed bằng System.nanoTime()
+## 3. Measuring Client Elapsed Time with System.nanoTime()
 
-Để đo thời gian đã trôi qua, dùng `System.nanoTime()` thay vì `System.currentTimeMillis()`. `nanoTime()` phù hợp cho duration vì không phụ thuộc đồng hồ hệ thống bị chỉnh giờ.
+To measure elapsed duration, use `System.nanoTime()` instead of `System.currentTimeMillis()`. `nanoTime()` is suitable for durations because it does not depend on system clock adjustments.
 
 ```java
 long startedAt = System.nanoTime();
@@ -71,13 +71,13 @@ long elapsedMillis = elapsedNanos / 1_000_000;
 log.info("Loaded {} people in {} ms", people.size(), elapsedMillis);
 ```
 
-Đoạn code này đo cả repository call, mapping và tạo list. Nếu cần tách riêng thời gian query và thời gian xử lý sau query, hãy đặt mốc đo quanh từng đoạn. Với reactive method, dùng `doOnSubscribe`, `doOnNext`, `doFinally` hoặc instrumentation phù hợp; không gọi `.block()` chỉ để lấy thời gian.
+This snippet measures the repository call, mapping, and list creation combined. If you need to separate query time from post-query processing time, place timing markers around each section. For reactive methods, use `doOnSubscribe`, `doOnNext`, `doFinally`, or appropriate instrumentation; do not call `.block()` just to measure time.
 
-Không dùng `currentTimeMillis()` để trừ hai mốc ngắn vì đồng hồ hệ thống có thể thay đổi do NTP hoặc thao tác chỉnh giờ. Đổi `nanoTime()` sang milliseconds chỉ ở bước ghi metric.
+Do not use `currentTimeMillis()` to subtract two short timestamps because the system clock can shift due to NTP or manual clock adjustments. Convert `nanoTime()` to milliseconds only when recording the metric.
 
-## 4. Đọc ResultSummary của Neo4j Java Driver
+## 4. Reading ResultSummary from the Neo4j Java Driver
 
-`ResultSummary` cung cấp thông tin về query đã chạy, database/server, loại query, counters, notifications, query plan/profile và hai mốc thời gian server. Ví dụ với Driver API:
+`ResultSummary` provides information about the executed query, database/server, query type, counters, notifications, query plan/profile, and the two server timing milestones. Example with the Driver API:
 
 ```java
 import java.util.Map;
@@ -101,7 +101,7 @@ public void inspectQuery(Driver driver, String title) {
 
             while (result.hasNext()) {
                 var record = result.next();
-                // Xử lý record; không giữ toàn bộ result nếu không cần.
+                // Process the record; do not retain the entire result if unnecessary.
                 log.debug("Movie {}", record.get("movieId").asString());
             }
 
@@ -120,13 +120,13 @@ public void inspectQuery(Driver driver, String title) {
 }
 ```
 
-`result.consume()` hoàn tất việc đọc cursor và trả summary. Nếu gọi summary khi vẫn còn record chưa đọc, Driver sẽ consume phần còn lại; các record đó không còn sẵn để ứng dụng duyệt tiếp. Vì vậy, hãy đọc và xử lý record trước, rồi mới lấy summary.
+`result.consume()` completes cursor consumption and returns the summary. If you request the summary while unread records remain, the Driver consumes the rest; those records are no longer available for the application to iterate over. Therefore, read and process records first before retrieving the summary.
 
-`ResultSummary` chỉ có sau khi toàn bộ result được consume. Nếu query trả rất nhiều record, hãy cân nhắc xử lý streaming thay vì dùng `list()` để tránh giữ toàn bộ kết quả trong heap.
+`ResultSummary` is only available after the entire result is consumed. If a query returns a very large number of records, consider streaming processing instead of using `list()` to avoid holding the entire result in the heap.
 
-## 5. Đếm số record ứng dụng thực sự nhận
+## 5. Counting Records Actually Received by the Application
 
-Số record không nhất thiết bằng số node trong graph. Một `MATCH` qua relationship có thể tạo nhiều hàng cho cùng một node. Đếm record bằng cách tăng counter khi duyệt cursor:
+The record count does not necessarily equal the number of nodes in the graph. A `MATCH` across relationships can produce multiple rows for the same node. Count records by incrementing a counter while iterating the cursor:
 
 ```java
 long recordCount = 0;
@@ -140,27 +140,27 @@ while (result.hasNext()) {
 ResultSummary summary = result.consume();
 ```
 
-Nếu chỉ cần tổng số node duy nhất, hãy viết query `count(DISTINCT p)` phù hợp. Nếu muốn biết số hàng mà ứng dụng đã nhận, hãy đếm cursor. Hai phép đo trả lời hai câu hỏi khác nhau.
+If you only need the total number of distinct nodes, write an appropriate `count(DISTINCT p)` query. If you want to know how many rows the application received, count the cursor. The two measurements answer different questions.
 
-Ví dụ một người có thể tham gia nhiều phim:
+For example, a person may act in multiple movies:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
 RETURN p, m;
 ```
 
-Query này có thể trả nhiều record cho cùng một `Person`. Nếu mục tiêu là danh sách người duy nhất:
+This query may return multiple records for the same `Person`. If the goal is a list of unique people:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(:Movie)
 RETURN DISTINCT p;
 ```
 
-Số record nhỏ hơn thường giúp giảm mapping và payload, nhưng không bảo đảm query nhanh hơn nếu phần traversal phía server vẫn phải duyệt nhiều relationship. Dùng `PROFILE` để xem lượng công việc thực tế.
+Fewer records generally reduce mapping and payload size, but do not guarantee a faster query if the server-side traversal still has to inspect many relationships. Use `PROFILE` to see the actual amount of work.
 
-## 6. Đếm record mà không materialize toàn bộ result
+## 6. Counting Records Without Materializing the Entire Result
 
-`Result.list()` hoặc `list(mapFunction)` tiện lợi nhưng thu thập tất cả record còn lại vào bộ nhớ. Với kết quả lớn, dùng cursor:
+`Result.list()` or `list(mapFunction)` is convenient, but collects all remaining records into memory. For large results, use the cursor:
 
 ```java
 long count = 0;
@@ -172,18 +172,18 @@ while (result.hasNext()) {
 }
 ```
 
-Nếu chỉ cần số lượng và không cần đọc từng hàng, viết query aggregate:
+If you only need the count and do not need to read each row, write an aggregate query:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(:Movie)
 RETURN count(DISTINCT p) AS peopleCount;
 ```
 
-Aggregate query trả một record chứa kết quả đếm, giảm dữ liệu truyền về client. Tuy nhiên, server vẫn phải thực hiện phần traversal/aggregation cần thiết; hãy đo `PROFILE` để đánh giá chi phí đó.
+An aggregate query returns a single record containing the count, reducing data transferred to the client. However, the server still has to perform the necessary traversal/aggregation; inspect `PROFILE` to evaluate that cost.
 
-## 7. Đo số byte payload ở tầng ứng dụng
+## 7. Measuring Payload Bytes at the Application Layer
 
-Neo4j Java Driver không cung cấp trong `ResultSummary` một trường cho biết chính xác số byte Bolt đã truyền cho result. Nếu muốn ước lượng kích thước dữ liệu ứng dụng nhận hoặc gửi tiếp, hãy đo sau khi ánh xạ sang DTO và serialize theo format mà ứng dụng dùng.
+The Neo4j Java Driver does not provide a field in `ResultSummary` reporting the exact number of Bolt bytes transferred for a result. If you want to estimate the size of data the application receives or forwards, measure after mapping to a DTO and serializing into the format the application uses.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -211,31 +211,31 @@ while (result.hasNext()) {
 }
 ```
 
-`PersonView` là DTO có hai property `personId` và `name`; `objectMapper` là `ObjectMapper` được inject. `process(view)` đại diện cho bước xử lý DTO tiếp theo của ứng dụng. Nếu đo payload HTTP, nên đo body cuối cùng sau khi framework serialize cả collection/envelope.
+`PersonView` is a DTO with two properties, `personId` and `name`; `objectMapper` is an injected `ObjectMapper`. `process(view)` represents the application's subsequent processing of the DTO. If measuring HTTP payload, measure the final body after the framework serializes the entire collection/envelope.
 
-Đây là tổng byte JSON của từng DTO riêng lẻ. Nó không bao gồm dấu ngoặc mảng, dấu phẩy, envelope của API, header HTTP, compression hoặc framing của Bolt/TLS. Để đo chính xác HTTP response body, hãy instrument tại tầng web sau khi serialize response. Để đo bytes trên mạng, cần network telemetry hoặc công cụ đo ở tầng socket/protocol.
+This is the sum of JSON bytes of each individual DTO. It does not include array brackets, commas, API envelopes, HTTP headers, compression, or Bolt/TLS framing. To measure the exact HTTP response body, instrument at the web layer after serializing the response. To measure bytes on the wire, network telemetry or socket/protocol-level tooling is required.
 
-Không dùng `record.toString().getBytes(UTF_8).length` như số byte wire. Chuỗi debug có thể khác serialization thật, không bao gồm framing và có thể thay đổi theo phiên bản Driver.
+Do not use `record.toString().getBytes(UTF_8).length` as wire bytes. The debug string can differ from actual serialization, excludes framing, and can change across Driver versions.
 
-## 8. Phân biệt allocatedBytes với bytes truyền qua mạng
+## 8. Distinguishing allocatedBytes from Bytes Transferred Over the Network
 
-Neo4j query log có thể ghi một trường dung lượng như `allocatedBytes` hoặc trường byte trong log text. Đây là lượng heap memory được query cấp phát trong thời gian thực thi, không phải kích thước result truyền qua Bolt.
+The Neo4j query log may record a size field such as `allocatedBytes` or a byte field in text logs. This is the amount of heap memory allocated by the query during execution, not the size of the result transferred over Bolt.
 
-Các chỉ số cần phân biệt:
+Metrics to distinguish:
 
-| Chỉ số | Đo điều gì? | Nguồn |
+| Metric | What Does It Measure? | Source |
 |---|---|---|
-| DTO JSON bytes | Dung lượng dữ liệu sau mapping/serialization ở ứng dụng | `ObjectMapper.writeValueAsBytes()` |
-| HTTP response bytes | Dung lượng response body thực tế | Web server/filter/metrics |
-| Bolt wire bytes | Byte giao tiếp giữa Driver và Neo4j | Network/protocol instrumentation |
-| `allocatedBytes` | Heap memory query cấp phát trong quá trình chạy | Neo4j query log |
-| `Memory (Bytes)` trong PROFILE | Peak memory của operator; tổng query có thông tin riêng ở footer | Query profile |
+| DTO JSON bytes | Data size after mapping/serialization in the application | `ObjectMapper.writeValueAsBytes()` |
+| HTTP response bytes | Actual response body size | Web server/filter/metrics |
+| Bolt wire bytes | Bytes exchanged between the Driver and Neo4j | Network/protocol instrumentation |
+| `allocatedBytes` | Heap memory allocated by the query during execution | Neo4j query log |
+| `Memory (Bytes)` in PROFILE | Peak memory per operator; query total has separate info in footer | Query profile |
 
-Không lấy `allocatedBytes` để kết luận query gửi 10 KB hay 10 MB qua mạng. Một query có thể cấp phát nhiều heap nhưng trả ít record; một query khác có thể trả payload lớn nhưng cấp phát server-side tương đối thấp.
+Do not use `allocatedBytes` to conclude that a query sent 10 KB or 10 MB over the network. One query can allocate a lot of heap while returning few records; another can return a large payload with relatively low server-side allocation.
 
-## 9. Đo thời gian query và record trong cùng một lần chạy
+## 9. Measuring Query Time and Records in a Single Run
 
-Ví dụ sau kết hợp client timing, số record, payload JSON và `ResultSummary`. Phần ánh xạ và serialization được đo trong lúc consume result:
+The following example combines client timing, record count, JSON payload, and `ResultSummary`. Mapping and serialization are measured while consuming the result:
 
 ```java
 import java.util.Map;
@@ -315,7 +315,7 @@ public QueryMeasurement measurePeople(
 }
 ```
 
-`QueryMeasurement` là DTO do ứng dụng định nghĩa, có thể là Java record:
+`QueryMeasurement` is an application-defined DTO, which can be a Java record:
 
 ```java
 public record QueryMeasurement(
@@ -339,13 +339,13 @@ public record QueryMeasurement(
 }
 ```
 
-Ví dụ này đo một query chạy trong managed read transaction. `clientElapsedMillis` bao gồm lấy session, mở/hoàn tất transaction và đóng session. `clientTimeToFirstRecordMillis` bắt đầu đo bên trong callback ngay trước `tx.run()`. Khi callback bị Driver retry, phép đo trong callback phản ánh lần thực thi callback cuối cùng thành công; client elapsed bên ngoài phản ánh tổng thời gian người gọi đã chờ, bao gồm cả các lần retry.
+This example measures a query executed inside a managed read transaction. `clientElapsedMillis` includes acquiring a session, opening/completing the transaction, and closing the session. `clientTimeToFirstRecordMillis` begins measuring inside the callback right before `tx.run()`. When the callback is retried by the Driver, the measurements inside the callback reflect the final successful execution attempt; the outer client elapsed reflects the total time the caller waited, including retries.
 
-Với ứng dụng dùng SDN repository hoặc `Neo4jClient`, có thể áp dụng cùng cách đo ở tầng service bằng timer quanh publisher/call và đếm record sau khi nhận kết quả. Không mở thêm `Driver` riêng chỉ để đo một query vốn đang chạy trong transaction do SDN quản lý.
+For applications using SDN repositories or `Neo4jClient`, the same measurement approach can be applied at the service layer with a timer around the publisher/call and counting records upon receipt. Do not open an extra standalone `Driver` session just to measure a query that is already running inside an SDN-managed transaction.
 
-## 10. Đo ở Spring Data Neo4j
+## 10. Measuring in Spring Data Neo4j
 
-Ở tầng SDN, có thể đo thời gian toàn bộ repository/service call:
+At the SDN layer, you can time the entire repository/service call:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -362,7 +362,7 @@ log.info("findByNameContaining returned {} rows in {} ms",
     people.size(), elapsedMillis);
 ```
 
-Nếu dùng `Neo4jClient` imperative và cần summary cho query tùy chỉnh, có thể dùng `run()` sau khi bind tham số:
+If using the imperative `Neo4jClient` and you need a summary for a custom query, you can use `run()` after binding parameters:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -379,11 +379,11 @@ log.info("Server consumed query in {} ms",
     summary.resultConsumedAfter(TimeUnit.MILLISECONDS));
 ```
 
-Khi dùng `run()`, ứng dụng không lấy các hàng kết quả; client chỉ nhận summary. Nếu cần đếm số hàng được trả về, dùng fetch operation và đếm trong lúc đọc. Nếu query chỉ cần một aggregate count, hãy để Cypher trả `count(...)` thay vì tải từng node về ứng dụng.
+When using `run()`, the application does not fetch result rows; the client only receives the summary. If you need to count returned rows, use a fetch operation and count while reading. If the query only needs an aggregate count, let Cypher return `count(...)` rather than loading individual nodes into the application.
 
-## 11. Reactive: đo tới khi publisher hoàn tất
+## 11. Reactive: Measuring Until the Publisher Completes
 
-Với reactive repository hoặc `ReactiveNeo4jClient`, publisher là lazy. Nếu chỉ tạo `Flux`/`Mono` mà chưa subscribe, query chưa được thực thi. Đo thời gian phải bao phủ subscription và completion:
+With reactive repositories or `ReactiveNeo4jClient`, publishers are lazy. Creating a `Flux`/`Mono` without subscribing does not execute the query. Timing must cover subscription and completion:
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -423,13 +423,13 @@ public Flux<PersonView> findPeople(String fragment) {
 }
 ```
 
-`reactiveNeo4jClient` và `meterRegistry` là các bean được inject vào service. `Flux.defer(...)` tạo timer và counter riêng cho mỗi subscription; `doFinally` ghi nhận cả completion, error lẫn cancellation. Giữ tag có cardinality thấp, ví dụ tên use case cố định; không đưa `personId`, query parameter hoặc tên người dùng vào metric tag.
+`reactiveNeo4jClient` and `meterRegistry` are beans injected into the service. `Flux.defer(...)` creates a dedicated timer and counter for each subscription; `doFinally` records completion, errors, and cancellations alike. Keep tags low-cardinality, such as a fixed use-case name; do not put `personId`, query parameters, or usernames into metric tags.
 
-Không gọi `.block()` để đo reactive publisher. Không gọi `.subscribe()` bên trong service vì như vậy caller không còn kiểm soát thời điểm thực thi, lỗi và cancellation.
+Do not call `.block()` to measure a reactive publisher. Do not call `.subscribe()` inside a service because doing so takes control of execution timing, error handling, and cancellation away from the caller.
 
-## 12. Đọc PROFILE để biết server đã làm bao nhiêu việc
+## 12. Reading PROFILE to See How Much Work the Server Did
 
-`ResultSummary` có thể chứa query plan hoặc profiled plan. Trong Cypher, `EXPLAIN` lập kế hoạch mà không thực thi query; `PROFILE` thực thi query và thu thập số đo thực tế.
+`ResultSummary` can contain a query plan or profiled plan. In Cypher, `EXPLAIN` plans the query without executing it; `PROFILE` executes the query and collects actual runtime metrics.
 
 ```cypher
 PROFILE
@@ -438,25 +438,25 @@ RETURN m.title AS title
 ORDER BY title;
 ```
 
-Các chỉ số cần chú ý:
+Key metrics to watch:
 
-| Chỉ số | Ý nghĩa | Cách dùng |
+| Metric | Meaning | How to Use |
 |---|---|---|
-| Rows | Số hàng operator thực tế tạo ra | Phát hiện fan-out hoặc nhiều hàng trung gian |
-| DB Hits | Số thao tác truy cập dữ liệu cấp thấp như đọc entity/property/index entry | So sánh lượng công việc storage giữa hai query |
-| Memory (Bytes) | Peak memory theo operator | Phát hiện aggregation/sort/path xử lý nhiều dữ liệu |
-| Page Cache Hits/Misses | Số lần tìm thấy/không thấy page trong cache | Phân biệt workload warm cache và cold cache |
-| Operator | Cách planner truy cập graph | Tìm `NodeByLabelScan`, `NodeIndexSeek`, expand, sort, aggregation |
+| Rows | Number of rows actually produced by an operator | Detect fan-out or excessive intermediate rows |
+| DB Hits | Low-level data access operations such as reading an entity/property/index entry | Compare storage work between two queries |
+| Memory (Bytes) | Peak memory per operator | Detect aggregations/sorts/paths processing lots of data |
+| Page Cache Hits/Misses | Number of times a page was found/not found in the cache | Distinguish warm-cache vs. cold-cache workloads |
+| Operator | How the planner accesses the graph | Look for `NodeByLabelScan`, `NodeIndexSeek`, expand, sort, aggregation |
 
-`DB Hits` không phải số record và cũng không phải số network round trips. Một record có thể cần nhiều DB hits; một query có thể thực hiện nhiều operator nhưng chỉ trả một record.
+`DB Hits` is neither the number of records nor the number of network round trips. One record can require many DB hits; a query can execute many operators yet return a single record.
 
-`Memory (Bytes)` trong profile là peak theo operator, không phải cộng tất cả các operator để suy ra tổng heap. Query profile có thể cung cấp tổng allocated memory ở phần footer. Page cache stats có thể phụ thuộc edition và môi trường.
+`Memory (Bytes)` in a profile is the peak per operator, not something you sum across all operators to derive total heap. The query profile may provide total allocated memory in the footer. Page cache stats may depend on edition and environment.
 
-`PROFILE` thực sự chạy query. Với query ghi hoặc query có chi phí cao, hãy chạy trên database thử nghiệm hoặc dữ liệu có thể phục hồi; không thêm `PROFILE` tùy tiện vào lệnh `DELETE`/`SET` trên production.
+`PROFILE` actually runs the query. For write queries or expensive queries, run them against a test database or recoverable data; do not casually add `PROFILE` to `DELETE`/`SET` commands in production.
 
-## 13. Đọc ResultSummary counters và notifications
+## 13. Reading ResultSummary Counters and Notifications
 
-Với query ghi, `summary.counters()` cho biết số node/relationship/property được tạo, xóa hoặc cập nhật. Các counter giúp xác nhận query làm đúng lượng thay đổi dự kiến:
+For write queries, `summary.counters()` reports the number of nodes/relationships/properties created, deleted, or updated. Counters help confirm that a query made the expected amount of changes:
 
 ```java
 var counters = summary.counters();
@@ -467,13 +467,13 @@ log.info("Created nodes={}, relationships={}, properties={}",
     counters.propertiesSet());
 ```
 
-Với query đọc, counters thường không có thay đổi graph. `summary.gqlStatusObjects()` có thể chứa thông báo hoặc cảnh báo từ server, ví dụ query có cấu trúc chưa tối ưu hoặc dùng cú pháp đã deprecated. Hãy ghi nhận notifications trong môi trường phát triển/quan sát để phát hiện vấn đề sớm.
+For read queries, counters typically show no graph modifications. `summary.gqlStatusObjects()` may contain notices or warnings from the server, such as suboptimal query structures or deprecated syntax. Log notifications in development/observability environments to catch issues early.
 
-Không dùng `nodesCreated()` làm số record trả về. Nó là số node được tạo bởi query, không liên quan trực tiếp đến số hàng trong result.
+Do not use `nodesCreated()` as the number of returned records. It is the count of nodes created by the query, not directly related to the number of rows in the result.
 
-## 14. Đo số query trong một use case
+## 14. Measuring the Number of Queries in a Use Case
 
-Một use case service có thể gọi nhiều repository method:
+A service use case might call multiple repository methods:
 
 ```java
 Person person = personRepository.findByPersonId(personId).orElseThrow();
@@ -481,11 +481,11 @@ List<Movie> movies = movieRepository.findByActorsPersonId(personId);
 List<Review> reviews = reviewRepository.findByPersonId(personId);
 ```
 
-Đây là ba lần gọi repository và có thể tạo ba query database. Nếu mỗi query có độ trễ mạng cố định, tổng thời gian có thể cao dù từng query đều nhanh.
+This is three repository calls and may issue three database queries. If each query incurs fixed network latency, total duration can be high even when each individual query is fast.
 
-Đếm số query ở tầng ứng dụng bằng instrumentation quanh repository/client calls hoặc qua query log. Gắn metadata như `app`, `useCase` hoặc correlation ID vào transaction/query nếu phiên bản và API cho phép, để đối chiếu log server với trace ứng dụng.
+Count queries at the application layer via instrumentation around repository/client calls or via the query log. Attach metadata such as `app`, `useCase`, or a correlation ID to the transaction/query if the version and API allow, so server logs can be correlated with application traces.
 
-Nếu ba loại dữ liệu có thể lấy trong một Cypher query mà không làm bùng nổ số hàng, có thể gom lại:
+If all three kinds of data can be retrieved in one Cypher query without causing a row explosion, they can be combined:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -497,37 +497,37 @@ RETURN p,
        collect(DISTINCT r) AS reviews;
 ```
 
-Query này giảm số lần gọi database nhưng có thể làm result phức tạp hơn. Hãy kiểm tra mapping và profile; gom query không phải lúc nào cũng nhanh hơn nếu các nhánh relationship nhân dòng hoặc tạo collection lớn.
+This query reduces the number of database calls but can make the result more complex. Inspect the mapping and profile; combining queries is not always faster if relationship branches multiply rows or build huge collections.
 
-## 15. Round trip không bằng số record hoặc số query
+## 15. Round Trips Do Not Equal Record Count or Query Count
 
-Một round trip là một lượt trao đổi yêu cầu/phản hồi giữa client và server ở tầng giao thức. Một query logic có thể cần nhiều thông điệp Bolt trong suốt vòng đời:
+A round trip is one request/response exchange between client and server at the protocol level. A single logical query can require multiple Bolt messages over its lifecycle:
 
-- Mở transaction hoặc chạy auto-commit query.
-- Gửi `RUN` và yêu cầu dữ liệu bằng `PULL`.
-- Nhận nhiều batch record.
-- Consume result và hoàn tất/commit transaction.
+- Opening a transaction or running an auto-commit query.
+- Sending `RUN` and requesting data with `PULL`.
+- Receiving multiple batches of records.
+- Consuming the result and completing/committing the transaction.
 
-Driver đọc result theo kiểu streaming và buffer record. Client chỉ yêu cầu thêm dữ liệu khi buffer gần cạn; một lượt lấy dữ liệu từ server có thể chứa nhiều record. Vì vậy:
+The Driver reads results in a streaming fashion and buffers records. The client only requests more data when the buffer runs low; a single fetch from the server can contain many records. Therefore:
 
-- 100 record không có nghĩa là 100 round trips.
-- 3 query không nhất thiết có đúng 3 round trips.
-- Một query trả nhiều batch có thể cần nhiều lần trao đổi dữ liệu hơn query nhỏ.
-- Một packet mạng không tương đương một Bolt round trip; TCP/TLS có thể gộp hoặc chia packet.
+- 100 records do not mean 100 round trips.
+- 3 queries do not necessarily correspond to exactly 3 round trips.
+- A query returning many batches may require more data exchanges than a small query.
+- One network packet is not equivalent to one Bolt round trip; TCP/TLS may coalesce or split packets.
 
-`ResultSummary` không cung cấp một counter công khai cho tổng số Bolt round trips của từng query. Muốn đo chính xác cần instrumentation ở tầng protocol/network hoặc công cụ tracing phù hợp. Ở cấp ứng dụng, hãy đo số query logical, số record, thời gian first-record/consume và bytes payload để tìm xu hướng trước khi cần đo giao thức chi tiết.
+`ResultSummary` does not expose a public counter for the total number of Bolt round trips per query. Measuring it accurately requires protocol/network-level instrumentation or appropriate tracing tools. At the application level, measure logical query count, record count, first-record/consume times, and payload bytes to spot trends before diving into detailed protocol measurements.
 
-## 16. Ước lượng round trips và giảm chatty access
+## 16. Estimating Round Trips and Reducing Chatty Access
 
-Trong đa số ứng dụng, mục tiêu thực tế là giảm số lần gọi database không cần thiết thay vì đếm từng gói TCP. Một số dấu hiệu chatty access:
+In most applications, the practical goal is reducing unnecessary database calls rather than counting individual TCP packets. Signs of chatty access include:
 
-- Lặp `findById()` trong vòng lặp cho từng node.
-- N+1 query khi đọc danh sách entity rồi lần lượt tải relationship cho từng entity.
-- Gọi count query riêng dù giao diện không cần tổng số.
-- Mỗi thao tác nhỏ mở một transaction hoặc session riêng.
-- Chạy nhiều query tuần tự có thể gộp thành một pattern Cypher.
+- Calling `findById()` in a loop for each node.
+- N+1 queries when loading a list of entities and then fetching relationships for each entity one by one.
+- Issuing a separate count query even when the UI does not need a total count.
+- Opening a separate transaction or session for every small operation.
+- Running multiple sequential queries that could be combined into a single Cypher pattern.
 
-Ví dụ N+1:
+N+1 example:
 
 ```java
 List<Person> people = personRepository.findAll();
@@ -535,11 +535,11 @@ List<Person> people = personRepository.findAll();
 for (Person person : people) {
     List<Movie> movies = movieRepository
         .findByActorsPersonId(person.getPersonId());
-    // Xử lý movies.
+    // Process movies.
 }
 ```
 
-Nếu có 100 người, đoạn code có thể tạo một query lấy danh sách và thêm 100 query lấy phim. Một query traversal có thể lấy cùng dữ liệu:
+If there are 100 people, this code can produce one query to fetch the list plus 100 more queries to fetch movies. A single traversal query can retrieve the same data:
 
 ```cypher
 MATCH (p:Person)
@@ -550,120 +550,120 @@ RETURN p.personId AS personId,
 ORDER BY name, personId;
 ```
 
-Kết quả gom nhóm có thể lớn; hãy cân nhắc phân trang `Person` trước khi collect relationship để giới hạn payload. Đôi khi hai query có mục đích rõ ràng tốt hơn một query phức tạp và tạo collection rất lớn.
+The grouped result can be large; consider paginating `Person` before collecting relationships to bound the payload. Sometimes two well-targeted queries are better than one complex query that builds huge collections.
 
-## 17. Query log phía Neo4j
+## 17. Neo4j Server-Side Query Log
 
-Neo4j Enterprise có query log giúp quan sát các query chạy lâu. Có thể chọn `INFO` để chỉ ghi query vượt ngưỡng:
+Neo4j Enterprise provides a query log to observe long-running queries. You can choose `INFO` to log only queries exceeding a threshold:
 
 ```properties
 db.logs.query.enabled=INFO
 db.logs.query.threshold=100ms
 ```
 
-`INFO` ghi query sau khi hoàn tất nếu thời gian vượt threshold. `VERBOSE` ghi sự kiện start/end cho mọi query và có thể tạo nhiều log; hãy cân nhắc dung lượng log và chi phí quan sát trước khi bật trong production.
+`INFO` logs a query upon completion if its duration exceeds the threshold. `VERBOSE` logs start/end events for every query and can produce heavy log volume; weigh log storage and observability overhead before enabling it in production.
 
-Query log có thể chứa các trường hữu ích như elapsed time, planning, CPU, waiting, allocated bytes, page hits và page faults. Một số trường chi tiết phụ thuộc phiên bản Neo4j và định dạng log. Query log cũng có thể cung cấp connection ID, transaction ID, database, client address, driver version và query text.
+The query log can include useful fields such as elapsed time, planning, CPU, waiting, allocated bytes, page hits, and page faults. Some detailed fields depend on the Neo4j version and log format. The query log can also provide connection ID, transaction ID, database, client address, driver version, and query text.
 
-Không bật parameter logging bừa bãi trong production. Parameter có thể chứa email, access token, dữ liệu cá nhân hoặc thông tin nghiệp vụ nhạy cảm. Hãy tắt parameter logging nếu không cần và bật cơ chế obfuscation phù hợp cho query literals/errors theo chính sách bảo mật của phiên bản Neo4j.
+Do not enable parameter logging indiscriminately in production. Parameters may contain emails, access tokens, personal data, or sensitive business information. Disable parameter logging if unnecessary and enable appropriate obfuscation for query literals/errors per your Neo4j version's security policy.
 
-## 18. Phân tích planning, CPU và waiting
+## 18. Analyzing Planning, CPU, and Waiting
 
-Query log tách các phần thời gian giúp xác định nguyên nhân:
+The query log breaks down timing components to help pinpoint root causes:
 
-| Trường | Diễn giải | Hướng kiểm tra |
+| Field | Interpretation | What to Check |
 |---|---|---|
-| Elapsed | Thời gian server dành cho query theo định nghĩa log | So với client elapsed và các phần thời gian con |
-| Planning | Thời gian tạo query plan | Query shape thay đổi liên tục, plan cache, statistics |
-| CPU | Thời gian thực thi trên CPU | Traversal rộng, aggregation, sort hoặc biểu thức tốn CPU |
-| Waiting | Thời gian chờ lock hoặc tài nguyên khác | Transaction dài, contention, query ghi đồng thời |
-| Allocated bytes | Heap memory query đã cấp phát | Collection lớn, sort, aggregation, materialization |
-| Page hits/faults | Tương tác page cache và storage | Cache warm/cold, working set, memory sizing |
+| Elapsed | Server time spent on the query per log definition | Compare against client elapsed and sub-timings |
+| Planning | Time spent building the query plan | Constantly changing query shapes, plan cache, statistics |
+| CPU | CPU execution time | Broad traversals, aggregations, sorts, or CPU-heavy expressions |
+| Waiting | Time spent waiting on locks or other resources | Long transactions, contention, concurrent write queries |
+| Allocated bytes | Heap memory allocated by the query | Large collections, sorts, aggregations, materialization |
+| Page hits/faults | Interaction with page cache and storage | Warm/cold cache, working set, memory sizing |
 
-Đừng giả định `elapsed = planning + CPU` trong mọi trường hợp. Server còn có thể chờ lấy execution thread, chờ lock hoặc bị ảnh hưởng bởi việc client tiêu thụ result chậm. Một số giá trị CPU có thể cộng dồn qua nhiều worker trong runtime song song.
+Do not assume `elapsed = planning + CPU` in all cases. The server may also wait for an execution thread, wait on locks, or be affected by slow client result consumption. Some CPU values may be summed across multiple workers in parallel runtimes.
 
-Nếu `waiting` cao, tối ưu Cypher có thể không giải quyết gốc rễ; cần xem transaction nào đang giữ lock. Nếu planning cao với query lặp lại, kiểm tra query shape và parameterization để tận dụng plan cache.
+If `waiting` is high, optimizing Cypher may not solve the root cause; inspect which transaction holds the lock. If planning is high for repeated queries, check query shapes and parameterization to leverage the plan cache.
 
-## 19. Benchmark công bằng
+## 19. Fair Benchmarking
 
-Khi so sánh hai cách viết query, cần kiểm soát điều kiện:
+When comparing two ways to write a query, control the conditions:
 
-1. Dùng cùng dataset, index, constraint và phiên bản Neo4j.
-2. Dùng cùng parameter và cùng kết quả nghiệp vụ.
-3. Chạy warm-up trước khi đo; tách cold-cache và warm-cache thành hai kịch bản.
-4. Chạy đủ nhiều lần, ghi p50, p95, p99 thay vì chỉ một lần chạy.
-5. Đo cả client elapsed và server timing.
-6. Ghi record count và payload bytes để biết hai query có trả cùng lượng dữ liệu không.
-7. Ghi số query trong use case và concurrency.
-8. Chạy `PROFILE` riêng để phân tích operator; không dùng kết quả PROFILE làm benchmark latency production duy nhất.
+1. Use the same dataset, indexes, constraints, and Neo4j version.
+2. Use the same parameters and produce the same business result.
+3. Run warm-up iterations before measuring; separate cold-cache and warm-cache into two scenarios.
+4. Run enough iterations and record p50, p95, and p99 instead of a single run.
+5. Measure both client elapsed and server timings.
+6. Record the record count and payload bytes to confirm both queries return the same amount of data.
+7. Record the number of queries per use case and concurrency.
+8. Run `PROFILE` separately to analyze operators; do not use `PROFILE` results as the sole production latency benchmark.
 
-Không so sánh một query trả 10 record với một query trả 10.000 record rồi kết luận query thứ nhất tối ưu hơn nếu hai query không giải quyết cùng yêu cầu. Cũng không so sánh warm-cache run với cold-cache run.
+Do not compare a query returning 10 records with one returning 10,000 records and conclude the first is more optimal if they do not satisfy the same requirement. Likewise, do not compare a warm-cache run with a cold-cache run.
 
-## 20. Một bảng đo mẫu
+## 20. A Sample Measurement Table
 
-Khi thử hai cách lấy danh sách phim, có thể ghi lại:
+When testing two ways of fetching movie lists, you might record:
 
-| Chỉ số | Cách A: N+1 | Cách B: một traversal |
+| Metric | Approach A: N+1 | Approach B: Single Traversal |
 |---|---:|---:|
 | Logical queries/use case | 101 | 1 |
-| Records nhận ở tầng ứng dụng | 1.100 | 100 |
+| Records received at app layer | 1,100 | 100 |
 | JSON payload | 420 KB | 185 KB |
 | Client elapsed p50 | 240 ms | 58 ms |
-| Server consumed p50 | 160 ms tổng | 34 ms |
-| DB hits | Đo từ PROFILE/log | Đo từ PROFILE/log |
+| Server consumed p50 | 160 ms total | 34 ms |
+| DB hits | Measure from PROFILE/log | Measure from PROFILE/log |
 
-Các con số trên chỉ minh họa cách ghi bảng; trong thực tế cần đo trên dataset và workload của ứng dụng. Cách B có thể trả ít record hơn vì gom movies vào collection trong từng hàng; hãy xác nhận nó vẫn trả đầy đủ dữ liệu mà use case cần.
+These numbers only illustrate how to structure the table; in practice, measure against your application's dataset and workload. Approach B may return fewer records because it collects movies into a collection per row; verify that it still returns all the data the use case needs.
 
-## 21. Lỗi thường gặp
+## 21. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Chỉ đo thời gian server | Bỏ qua pool wait, network, mapping và serialization | Đo thêm client elapsed |
-| Dùng `currentTimeMillis()` cho duration ngắn | Đồng hồ hệ thống có thể bị chỉnh | Dùng `System.nanoTime()` |
-| Lấy `resultAvailableAfter` làm tổng thời gian request | Bỏ qua fetch, consume và xử lý phía client | Đo end-to-end riêng |
-| Đọc `ResultSummary` trước khi xử lý record | Result bị consume hết | Duyệt record trước rồi mới consume summary |
-| Dùng `list()` cho hàng triệu record | Tăng heap và GC pressure | Stream cursor hoặc giới hạn bằng `LIMIT` |
-| Nhầm record count với node count | Một node có thể xuất hiện trên nhiều hàng | Dùng `DISTINCT` hoặc aggregate theo mục tiêu |
-| Nhầm `allocatedBytes` với network bytes | Kết luận sai kích thước payload | Đo serialization/network ở đúng tầng |
-| Nhầm DB Hits với số round trips | Đánh giá sai chi phí giao tiếp | Dùng network/protocol tracing nếu cần đếm round trips |
-| PROFILE query ghi trên production | Query thực sự thay đổi dữ liệu | Profile trên test/staging hoặc dùng EXPLAIN |
-| Chỉ đo một lần | Kết quả bị ảnh hưởng bởi cache/JIT/tải hệ thống | Warm-up, lặp nhiều lần và xem percentile |
-| Gộp mọi query thành một query khổng lồ | Result fan-out và memory tăng | Đo query shape, giới hạn collection và phân trang |
-| Log mọi parameter | Có thể lộ dữ liệu nhạy cảm | Tắt parameter logging hoặc obfuscate phù hợp |
+| Measuring only server time | Misses pool wait, network, mapping, and serialization | Also measure client elapsed |
+| Using `currentTimeMillis()` for short durations | System clock can be adjusted | Use `System.nanoTime()` |
+| Treating `resultAvailableAfter` as total request time | Ignores fetching, consuming, and client processing | Measure end-to-end separately |
+| Reading `ResultSummary` before processing records | Result is fully consumed | Iterate records first, then consume summary |
+| Using `list()` for millions of records | Increases heap and GC pressure | Stream via cursor or bound with `LIMIT` |
+| Confusing record count with node count | A single node can appear across multiple rows | Use `DISTINCT` or aggregate according to your goal |
+| Confusing `allocatedBytes` with network bytes | Wrong conclusions about payload size | Measure serialization/network at the proper layer |
+| Confusing DB Hits with round-trip count | Misjudges communication cost | Use network/protocol tracing if counting round trips |
+| Running `PROFILE` on write queries in production | Query actually mutates data | Profile on test/staging or use `EXPLAIN` |
+| Measuring only once | Results skewed by cache/JIT/system load | Warm up, repeat many times, and inspect percentiles |
+| Combining every query into one giant query | Result fan-out and memory spike | Inspect query shape, bound collections, and paginate |
+| Logging all parameters | Can leak sensitive data | Disable parameter logging or obfuscate appropriately |
 
-## 22. Checklist đo hiệu năng
+## 22. Performance Measurement Checklist
 
-- Đo client elapsed bằng `System.nanoTime()`.
-- Đo time to first record và thời gian consume hết result.
-- Đọc `resultAvailableAfter` và `resultConsumedAfter` từ `ResultSummary`.
-- Đếm record trong lúc consume cursor.
-- Đo payload sau mapping/serialization nếu cần biết bytes ứng dụng.
-- Không nhầm allocated heap bytes với bytes truyền qua mạng.
-- Dùng `PROFILE` để đọc Rows, DB Hits, Memory và page cache.
-- Dùng query log để xem planning, CPU, waiting, allocation và query duration.
-- Đếm số query logical trong một use case để phát hiện N+1/chatty access.
-- Không suy số round trips từ record count hoặc số query.
-- Benchmark với warm-up, cùng dữ liệu, nhiều lần chạy và percentile.
-- Bảo vệ parameter và query log khỏi dữ liệu nhạy cảm.
+- Measure client elapsed time with `System.nanoTime()`.
+- Measure time to first record and total result consumption time.
+- Read `resultAvailableAfter` and `resultConsumedAfter` from `ResultSummary`.
+- Count records while consuming the cursor.
+- Measure payload after mapping/serialization if you need application-level byte counts.
+- Do not confuse allocated heap bytes with bytes transferred over the network.
+- Use `PROFILE` to inspect Rows, DB Hits, Memory, and page cache.
+- Use the query log to inspect planning, CPU, waiting, allocation, and query duration.
+- Count logical queries within a use case to spot N+1/chatty access.
+- Do not infer round-trip count from record count or query count.
+- Benchmark with warm-up, identical datasets, multiple runs, and percentiles.
+- Protect parameters and query logs from sensitive data exposure.
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercises
 
-1. Dùng `System.nanoTime()` đo client elapsed cho `PersonRepository.findAll()`.
-2. Dùng Java Driver cursor để đếm record và đọc `ResultSummary` sau khi consume hết.
-3. So sánh `resultAvailableAfter` với `resultConsumedAfter` khi query trả 10, 1.000 và 100.000 record.
-4. Viết query `MATCH Person-[:ACTED_IN]->Movie` và so sánh record count với `count(DISTINCT p)`.
-5. Serialize DTO thành JSON và đo payload bytes; giải thích vì sao không bằng Bolt wire bytes.
-6. Chạy `PROFILE` cho query theo `personId`; ghi operator, Rows và DB Hits.
-7. Tạo query có `ORDER BY` và aggregation; quan sát Memory (Bytes) và sort operator.
-8. Bật query log threshold ở môi trường thử nghiệm; đối chiếu elapsed, planning, CPU và waiting.
-9. Viết một use case có N+1 query; đo logical query count và client elapsed.
-10. Viết lại bằng một Cypher traversal có `collect(DISTINCT ...)`; so sánh records, payload và latency.
-11. Benchmark hai query sau warm-up 50 lần; ghi p50, p95 và p99.
-12. Tìm một query có nhiều DB Hits nhưng ít records; giải thích vì sao record count không phản ánh toàn bộ công việc server.
+1. Use `System.nanoTime()` to measure client elapsed time for `PersonRepository.findAll()`.
+2. Use the Java Driver cursor to count records and read `ResultSummary` after consuming the entire result.
+3. Compare `resultAvailableAfter` with `resultConsumedAfter` when a query returns 10, 1,000, and 100,000 records.
+4. Write a `MATCH Person-[:ACTED_IN]->Movie` query and compare its record count with `count(DISTINCT p)`.
+5. Serialize DTOs to JSON and measure payload bytes; explain why this does not equal Bolt wire bytes.
+6. Run `PROFILE` for a query by `personId`; record operators, Rows, and DB Hits.
+7. Write a query with `ORDER BY` and aggregation; observe Memory (Bytes) and sort operators.
+8. Enable the query log threshold in a test environment; compare elapsed, planning, CPU, and waiting.
+9. Implement a use case with an N+1 query; measure logical query count and client elapsed time.
+10. Rewrite it as a single Cypher traversal using `collect(DISTINCT ...)`; compare records, payload, and latency.
+11. Benchmark two queries after 50 warm-up runs; record p50, p95, and p99.
+12. Find a query with high DB Hits but few records; explain why record count does not reflect total server work.
 
-Khi hoàn thành, bạn cần đọc được số đo ở cả client, Driver và Neo4j server. `ResultSummary` giúp hiểu thời gian server và counters; cursor giúp đếm lượng record thực nhận; serialization giúp ước lượng payload; `PROFILE` và query log giúp tìm phần công việc tốn kém. Với số lượt giao tiếp, hãy đo query logical và dùng tracing ở tầng giao thức khi cần con số round trip chính xác.
+Upon completion, you should be able to interpret measurements across the client, Driver, and Neo4j server. `ResultSummary` clarifies server timings and counters; the cursor counts actual received records; serialization estimates payload size; `PROFILE` and the query log identify expensive operations. For communication overhead, measure logical queries and use protocol-level tracing when exact round-trip numbers are needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Java Driver Manual — Explore the query execution summary](https://neo4j.com/docs/java-manual/current/result-summary/)
 - [Neo4j Java Driver API — ResultSummary](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/summary/ResultSummary.html)

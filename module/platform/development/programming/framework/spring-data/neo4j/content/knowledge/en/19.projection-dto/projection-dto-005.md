@@ -1,26 +1,26 @@
-# Projection động qua tham số Class của phương thức repository
+# Dynamic Projections via Repository Method Class Parameter
 
-Trong Spring Data Neo4j (SDN), một repository method có thể trả về entity, interface projection hoặc DTO. Khi mỗi ca sử dụng cần một hình dạng dữ liệu khác nhau từ cùng một truy vấn, không nhất thiết phải tạo nhiều method gần giống nhau. Dynamic projection cho phép chọn kiểu kết quả ngay lúc gọi method thông qua tham số `Class<T>`.
+In Spring Data Neo4j (SDN), a repository method can return an entity, an interface projection, or a DTO. When different use cases require different data shapes from the same query, you do not necessarily have to create multiple nearly identical methods. Dynamic projections let you choose the result type at invocation time via a `Class<T>` parameter.
 
-Ví dụ, một chức năng danh bạ có thể cần toàn bộ `Person` cho thao tác chỉnh sửa, chỉ cần tên cho danh sách gọn, hoặc cần DTO chứa thông tin liên hệ cho một màn hình khác. Một method generic có thể phục vụ các nhu cầu này bằng cách nhận kiểu projection ở thời điểm gọi.
+For example, a directory feature may need the full `Person` for editing, only the name for a compact list, or a DTO containing contact details for another screen. A single generic method can serve these needs by accepting the projection type at call time.
 
-## 1. Dynamic projection là gì?
+## 1. What is a dynamic projection?
 
-Projection là một góc nhìn có chọn lọc trên aggregate/entity. Interface projection chỉ công khai các thuộc tính cần đọc; DTO projection tạo một kiểu dữ liệu cụ thể cho kết quả. Với dynamic projection, kiểu projection được truyền vào repository thay vì cố định trong kiểu trả về của method.
+A projection is a selective view over an aggregate/entity. An interface projection exposes only the properties to read; a DTO projection creates a specific data type for the result. With dynamic projections, the projection type is passed into the repository instead of being fixed in the method's return type.
 
-Ví dụ chữ ký tổng quát:
+Example general signature:
 
 ~~~java
 <T> List<T> findByStatus(String status, Class<T> projectionType);
 ~~~
 
-Tham số `projectionType` quyết định kiểu dữ liệu của từng phần tử trong danh sách. Cùng method có thể trả về `Person`, một interface projection hoặc một DTO, tùy lớp được truyền vào.
+The `projectionType` parameter determines the data type of each element in the list. The same method can return `Person`, an interface projection, or a DTO, depending on the class passed in.
 
-Trong SDN, projection còn ảnh hưởng đến những property và relationship được chuyển từ Neo4j về ứng dụng. Vì vậy, chọn projection phù hợp có thể giảm lượng dữ liệu phải đọc và ánh xạ khi entity có nhiều thuộc tính hoặc quan hệ không cần thiết cho một use case.
+In SDN, projections also influence which properties and relationships are transferred from Neo4j to the application. Therefore, choosing the right projection can reduce the amount of data read and mapped when an entity has many properties or relationships unnecessary for a given use case.
 
-## 2. Khai báo entity và các kiểu projection
+## 2. Declaring the entity and projection types
 
-Giả sử domain có entity `Person`:
+Suppose the domain has a `Person` entity:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -37,11 +37,11 @@ public class Person {
 
     private String status;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Một interface projection chỉ cần mã và tên:
+An interface projection that only needs ID and name:
 
 ~~~java
 public interface PersonNameView {
@@ -50,7 +50,7 @@ public interface PersonNameView {
 }
 ~~~
 
-Một DTO record cho thông tin liên hệ:
+A DTO record for contact information:
 
 ~~~java
 public record PersonContactDto(
@@ -60,11 +60,11 @@ public record PersonContactDto(
 ) {}
 ~~~
 
-Tên property trong projection phải khớp với property của domain entity, ví dụ `getName()` tương ứng với `name`. Với DTO, tên tham số constructor cũng cần tương ứng với property cần ánh xạ. Java record phù hợp vì có một canonical constructor và tên component rõ ràng.
+Property names in the projection must match properties of the domain entity, for instance `getName()` corresponds to `name`. For DTOs, constructor parameter names must also correspond to the properties to map. Java records fit well because they have a single canonical constructor and clear component names.
 
-## 3. Khai báo repository với Class<T>
+## 3. Declaring a repository with Class<T>
 
-Repository có thể kế thừa `Neo4jRepository` và bổ sung method generic:
+A repository can extend `Neo4jRepository` and add a generic method:
 
 ~~~java
 import java.util.List;
@@ -76,34 +76,34 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Spring Data nhận diện `Class<T>` là tham số chọn dynamic projection khi kiểu generic `T` của `Class<T>` trùng với kiểu generic trong phần trả về của method. Tham số này được dùng để chọn projection, không được bind như một tham số truy vấn Cypher thông thường.
+Spring Data recognizes `Class<T>` as a dynamic projection selector parameter when the generic type `T` of `Class<T>` matches the generic type in the method's return type. This parameter is used to select the projection and is not bound as a regular Cypher query parameter.
 
-Đặt tham số chọn projection ở cuối danh sách tham số để chữ ký method dễ nhận diện và nhất quán với quy ước của SDN.
+Place the projection selector parameter at the end of the parameter list so the method signature is easy to recognize and consistent with SDN conventions.
 
-Có thể gọi method theo ba cách:
+You can invoke the method in three ways:
 
 ~~~java
-// Lấy entity đầy đủ theo mô hình Person.
+// Fetch the full entity according to the Person model.
 List<Person> people = personRepository.findByStatus("ACTIVE", Person.class);
 
-// Chỉ lấy ID và tên.
+// Fetch only ID and name.
 List<PersonNameView> names =
     personRepository.findByStatus("ACTIVE", PersonNameView.class);
 
-// Lấy DTO thông tin liên hệ.
+// Fetch the contact information DTO.
 List<PersonContactDto> contacts =
     personRepository.findByStatus("ACTIVE", PersonContactDto.class);
 ~~~
 
-Ba lời gọi dùng chung điều kiện `status = ACTIVE`, nhưng kiểu phần tử trả về khác nhau. Cách này giảm việc lặp các method như `findActivePeople`, `findActiveNames` và `findActiveContacts` khi truy vấn cơ sở giống nhau.
+All three calls share the `status = ACTIVE` condition, while the returned element types differ. This reduces duplication of methods like `findActivePeople`, `findActiveNames`, and `findActiveContacts` when the underlying query is the same.
 
-## 4. Dynamic projection với interface projection
+## 4. Dynamic projections with interface projections
 
-Interface projection là lựa chọn phù hợp khi cần một tập property cố định từ entity. Spring Data tạo proxy cho interface và chuyển lời gọi getter đến dữ liệu projection.
+Interface projections are a good fit when you need a fixed subset of properties from an entity. Spring Data creates a proxy for the interface and forwards getter calls to the projection data.
 
-Dynamic projection có thể chọn closed hoặc open interface projection. Với closed projection, framework biết trước các property được truy cập; open projection linh hoạt hơn nhờ SpEL nhưng khó tối ưu phạm vi dữ liệu hơn.
+Dynamic projections can select either closed or open interface projections. With closed projections, the framework knows the accessed properties in advance; open projections are more flexible thanks to SpEL, though harder to optimize for data scope.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface PersonNameView {
@@ -112,31 +112,31 @@ public interface PersonNameView {
 }
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
 List<PersonNameView> result =
     personRepository.findByStatus("ACTIVE", PersonNameView.class);
 ~~~
 
-SDN dùng các accessor của projection để xác định dữ liệu cần thiết. Với closed projection, mọi accessor đều tương ứng trực tiếp với property đã biết của entity. Điều này giúp framework xác định rõ phần dữ liệu cần tải.
+SDN uses the projection's accessors to determine the needed data. With closed projections, every accessor maps directly to a known property of the entity. This helps the framework clearly determine which subset of data to load.
 
-Có thể tạo projection lồng nhau nếu domain có cấu trúc quan hệ phù hợp. Tuy nhiên, mỗi tầng projection có thể làm phát sinh thêm dữ liệu cần tải. Hãy giữ cấu trúc projection ở đúng độ sâu mà use case cần, nhất là khi quan hệ có số lượng lớn.
+You can create nested projections if the domain has an appropriate relationship structure. However, each projection level can introduce additional data to load. Keep the projection structure at the exact depth the use case needs, especially when relationships are numerous.
 
-Open projection dùng `@Value` và SpEL có thể tính giá trị dựa trên target entity. Vì biểu thức có thể truy cập nhiều thuộc tính, khả năng tối ưu phạm vi property thường kém rõ ràng hơn closed projection. Nếu chỉ cần ghép vài trường, cân nhắc default method trên interface projection hoặc DTO.
+Open projections using `@Value` and SpEL can compute values based on the target entity. Because the expression can access multiple attributes, property-scope optimization is usually less predictable than with closed projections. If you only need to combine a few fields, consider a default method on an interface projection or a DTO.
 
-## 5. Dynamic projection với DTO class hoặc record
+## 5. Dynamic projections with DTO classes or records
 
-Nếu muốn kiểu trả về có cấu trúc dữ liệu cụ thể, có thể dùng class hoặc record thay cho interface. Ví dụ `PersonContactDto` ở trên:
+If you want a return type with a concrete data structure, you can use a class or record instead of an interface. For example, `PersonContactDto` above:
 
 ~~~java
 List<PersonContactDto> contacts =
     personRepository.findByStatus("ACTIVE", PersonContactDto.class);
 ~~~
 
-DTO projection không tạo proxy. SDN ánh xạ dữ liệu vào constructor của DTO. Với DTO class, nên cung cấp một constructor duy nhất để Spring Data xác định các input property. Nếu class có nhiều constructor, đánh dấu constructor cần dùng bằng `@PersistenceCreator`.
+DTO projections do not create proxies. SDN maps data into the DTO's constructor. For a DTO class, provide a single constructor so Spring Data can identify the input properties. If the class has multiple constructors, mark the one to use with `@PersistenceCreator`.
 
-Ví dụ DTO class có constructor được chỉ định:
+Example DTO class with a designated constructor:
 
 ~~~java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -156,13 +156,13 @@ public class PersonCard {
 }
 ~~~
 
-Tên tham số constructor cần giữ được metadata tên để ánh xạ đúng property; với class Java thông thường, hãy bảo đảm quá trình biên dịch giữ tên tham số (ví dụ bật tùy chọn `-parameters`). Java record thường đơn giản hơn vì component name và canonical constructor đã được xác định rõ.
+Constructor parameter names must retain name metadata to map properties accurately; for regular Java classes, ensure compilation preserves parameter names (for example, by enabling the `-parameters` option). Java records are usually simpler because component names and the canonical constructor are already explicitly defined.
 
-## 6. Dùng dynamic projection với @Query tùy chỉnh
+## 6. Using dynamic projections with custom @Query
 
-Dynamic projection cũng có thể kết hợp với method dùng `@Query`. Điều quan trọng là phần `RETURN` phải cung cấp dữ liệu phù hợp với kiểu projection được chọn.
+Dynamic projections can also be combined with `@Query` methods. The key is that the `RETURN` clause must supply data compatible with the chosen projection type.
 
-Ví dụ, màn hình hồ sơ cần thêm số nhóm mà một người tham gia. Đây là giá trị tính toán không phải property của `Person`, vì vậy dùng DTO có thêm `teamCount`:
+For example, a profile screen also needs the number of teams a person belongs to. This is a computed value rather than a property on `Person`, so use a DTO with an extra `teamCount`:
 
 ~~~java
 public record PersonTeamCountDto(
@@ -172,7 +172,7 @@ public record PersonTeamCountDto(
 ) {}
 ~~~
 
-Repository khai báo method generic với Cypher tùy chỉnh:
+The repository declares a generic method with custom Cypher:
 
 ~~~java
 import java.util.List;
@@ -191,48 +191,48 @@ import org.springframework.data.repository.query.Param;
 );
 ~~~
 
-Khi gọi với `PersonTeamCountDto.class`, SDN dùng node `person` để lấy các property thuộc domain và tìm thêm cột `teamCount` trong record Cypher. Tên alias `teamCount` phải khớp chính xác với property của DTO. Với custom query, DTO có thể khai báo thêm các property đơn giản hoặc kiểu persistent entity mà record trả về có thể cung cấp; collection của các kiểu này cũng được hỗ trợ, còn map không phải kiểu bổ sung được ánh xạ theo cơ chế DTO projection này.
+When called with `PersonTeamCountDto.class`, SDN uses the `person` node to resolve domain properties and looks up the extra `teamCount` column in the Cypher record. The alias `teamCount` must match the DTO property exactly. With custom queries, DTOs can declare additional simple properties or persistent entity types that the returned record can supply; collections of these types are also supported, whereas maps are not supported as additional properties under this DTO projection mechanism.
 
 ~~~java
 List<PersonTeamCountDto> profiles =
     personRepository.findByStatusWithTeamCount("ACTIVE", PersonTeamCountDto.class);
 ~~~
 
-Với custom query có giá trị tính toán bổ sung, DTO projection thường phù hợp hơn interface projection nếu giá trị đó không phải property của domain entity. Interface projection chủ yếu truy cập property thuộc domain type.
+For custom queries with extra computed values, DTO projections are usually more appropriate than interface projections when those values are not properties of the domain entity. Interface projections primarily access properties belonging to the domain type.
 
-## 7. Phân biệt Class<T> chọn projection với Class<?> là tham số truy vấn
+## 7. Distinguishing projection-selecting Class<T> from query parameter Class<?>
 
-Spring Data kiểm tra tham số kiểu `Class` để xác định nó có phải dynamic projection selector hay không. Nếu generic type của `Class<T>` trùng với generic return type `T`, tham số đó được xem là projection selector và không có sẵn để dùng trong truy vấn hoặc biểu thức SpEL.
+Spring Data inspects parameters of type `Class` to determine whether one is a dynamic projection selector. If the generic type of `Class<T>` matches the generic return type `T`, that parameter is treated as a projection selector and is unavailable for use in the query or SpEL expressions.
 
-Ví dụ dynamic projection selector:
+Example dynamic projection selector:
 
 ~~~java
 <T> List<T> findByStatus(String status, Class<T> projectionType);
 ~~~
 
-Nếu muốn truyền một đối tượng `Class` như dữ liệu truy vấn thông thường, dùng `Class<?>` để Spring Data không hiểu nhầm đó là selector:
+If you want to pass a `Class` object as regular query data, use `Class<?>` so Spring Data does not mistake it for a selector:
 
-`Class<?>` vẫn có thể được tham chiếu trong query hoặc biểu thức SpEL. Nếu Cypher cần một giá trị để so sánh với property, hãy chuyển class thành scalar được Neo4j hỗ trợ, chẳng hạn tên class (`categoryType.name` hoặc `categoryType.getName()`), rồi mới bind giá trị đó. Không truyền trực tiếp đối tượng `Class` như một property value của Neo4j.
+`Class<?>` can still be referenced in the query or SpEL expressions. If Cypher needs a value to compare against a property, convert the class to a scalar supported by Neo4j, such as the class name (`categoryType.name` or `categoryType.getName()`), before binding that value. Do not pass a `Class` object directly as a Neo4j property value.
 
-Nếu một method vừa cần tham số `Class` cho query vừa cần dynamic projection, hãy khai báo hai tham số riêng với vai trò và kiểu generic phân biệt rõ; không dùng cùng một tham số cho cả hai mục đích.
+If a method needs both a `Class` parameter for the query and a dynamic projection, declare two separate parameters with distinct roles and generic types; do not use the same parameter for both purposes.
 
-## 8. Những giới hạn và lỗi thường gặp
+## 8. Common limitations and errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Không nhận projection được truyền vào | Chữ ký method không dùng `Class<T>` khớp với kiểu trả về generic | Kiểm tra `<T> List<T>` và `Class<T>` cùng dùng một `T` |
-| Tham số Class không xuất hiện trong Cypher | Spring Data đã nhận diện nó là dynamic projection selector | Đây là hành vi dự kiến; dùng `Class<?>` nếu cần tham chiếu tham số trong query/SpEL và chuyển nó thành scalar trước khi bind |
-| Projection không có giá trị ở một getter | Tên accessor không khớp property domain hoặc alias kết quả | Đối chiếu tên property và alias trong `RETURN` |
-| DTO không khởi tạo được | Có nhiều constructor nhưng chưa chỉ định constructor persistence | Dùng một constructor hoặc `@PersistenceCreator` |
-| DTO thiếu trường tính toán | Custom query không trả alias tương ứng hoặc kiểu không hỗ trợ | Bổ sung cột với đúng tên và kiểu phù hợp |
-| Query trả quá nhiều dữ liệu | Projection có nhiều property/relationship hoặc nested projection quá sâu | Thu hẹp projection và kiểm tra truy vấn được tạo |
-| Dùng projection trên method CRUD kế thừa | Method đang override base repository method và vẫn gọi implementation gốc | Tạo query method riêng, không ghi đè method CRUD chỉ để đổi kiểu trả về |
+| Passed projection is not recognized | Method signature does not use `Class<T>` matching the generic return type | Verify `<T> List<T>` and `Class<T>` use the same `T` |
+| `Class` parameter does not appear in Cypher | Spring Data recognized it as a dynamic projection selector | This is expected behavior; use `Class<?>` if the parameter is needed in query/SpEL and convert it to a scalar before binding |
+| Projection has no value for a getter | Accessor name does not match domain property or result alias | Check property names and aliases in `RETURN` |
+| DTO cannot be instantiated | Multiple constructors exist without specifying the persistence creator | Use a single constructor or `@PersistenceCreator` |
+| DTO is missing computed field | Custom query does not return a matching alias or type is unsupported | Add a column with the exact name and compatible type |
+| Query returns too much data | Projection has many properties/relationships or is nested too deeply | Narrow the projection and inspect the generated query |
+| Using projection on an inherited CRUD method | Method overrides a base repository method and still invokes the base implementation | Create a separate query method instead of overriding a CRUD method just to change the return type |
 
-Dynamic projection chỉ thay đổi hình dạng kết quả và phạm vi dữ liệu được ánh xạ. Nó không tự thay đổi điều kiện nghiệp vụ, không thay thế authorization và không cho phép client tùy ý yêu cầu mọi kiểu Java trong ứng dụng.
+Dynamic projections only change the result shape and the scope of mapped data. They do not alter business conditions on their own, do not replace authorization, and do not allow clients to arbitrarily request any Java type in the application.
 
-## 9. Chọn kiểu projection an toàn ở tầng service
+## 9. Safely choosing projection types in the service layer
 
-Không nên nhận tên class từ request HTTP rồi tải class bằng reflection để truyền thẳng vào repository. Hãy để service chọn một trong những kiểu projection được ứng dụng hỗ trợ:
+Do not accept a class name from an HTTP request and load it via reflection to pass directly into a repository. Have the service choose from the projection types supported by the application:
 
 ~~~java
 public List<PersonNameView> findActiveNames() {
@@ -244,34 +244,34 @@ public List<PersonContactDto> findActiveContacts() {
 }
 ~~~
 
-Cách này giữ kiểu trả về tường minh ở API service và giới hạn các projection được phép sử dụng. Nếu endpoint cần nhiều dạng response, có thể định nghĩa các endpoint hoặc phương thức service riêng; không nhất thiết phải phơi bày tham số `Class<T>` ra giao diện bên ngoài.
+This keeps return types explicit in the service API and restricts which projections may be used. If an endpoint needs multiple response shapes, define separate endpoints or service methods; there is no need to expose the `Class<T>` parameter externally.
 
-## 10. Kiểm thử dynamic projection
+## 10. Testing dynamic projections
 
-Với mỗi repository method dynamic, nên kiểm tra các trường hợp:
+For each dynamic repository method, test the following cases:
 
-1. Truyền `Person.class` và xác nhận entity có các property cần thiết.
-2. Truyền interface projection và xác nhận chỉ các getter đã khai báo truy cập được dữ liệu đúng.
-3. Truyền DTO/record và xác nhận constructor nhận đúng property.
-4. Với `@Query`, xác nhận alias của các giá trị tính toán khớp chính xác với property DTO.
-5. Kiểm tra kết quả rỗng và dữ liệu có property null.
-6. Xác nhận các relationship không cần thiết không bị tải ngoài dự kiến.
+1. Pass `Person.class` and verify the entity has the required properties.
+2. Pass an interface projection and verify only the declared getters access the right data.
+3. Pass a DTO/record and verify the constructor receives the right properties.
+4. With `@Query`, verify aliases of computed values match DTO properties exactly.
+5. Test empty results and data with null properties.
+6. Verify unneeded relationships are not unexpectedly loaded.
 
-Nếu dùng DTO có nhiều constructor, cần kiểm thử constructor được `@PersistenceCreator` chọn. Nếu projection có quan hệ lồng nhau, hãy kiểm tra cả trường hợp không có node liên quan và trường hợp có nhiều node liên quan.
+If using a DTO with multiple constructors, test the constructor selected by `@PersistenceCreator`. If the projection has nested relationships, test both the case with no related nodes and the case with multiple related nodes.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-1. Dynamic projection khác projection cố định ở điểm nào?
-2. Vì sao method `<T> List<T> findByStatus(String status, Class<T> type)` có thể trả về entity hoặc projection khác nhau?
-3. Tên getter của interface projection cần tương ứng với property nào?
-4. Khi DTO có nhiều constructor, dùng annotation nào để chỉ định constructor ánh xạ?
-5. Vì sao `Class<T>` có thể không được bind thành tham số Cypher, và khi nào cần dùng `Class<?>`?
-6. Với custom `@Query` trả thêm `teamCount`, vì sao DTO cần property có đúng alias `teamCount`?
-7. Vì sao không nên cho client bên ngoài truyền tên class tùy ý để chọn projection?
+1. How does a dynamic projection differ from a fixed projection?
+2. Why can `<T> List<T> findByStatus(String status, Class<T> type)` return different entities or projections?
+3. What property must interface projection getter names correspond to?
+4. When a DTO has multiple constructors, which annotation designates the mapping constructor?
+5. Why might `Class<T>` not be bound as a Cypher parameter, and when should `Class<?>` be used?
+6. With a custom `@Query` returning an extra `teamCount`, why does the DTO need a property with the exact alias `teamCount`?
+7. Why should external clients not be allowed to pass arbitrary class names to select projections?
 
-Khi hoàn thành bài học, bạn cần thiết kế được repository method generic dùng `Class<T>`, chọn entity/interface/DTO tại thời điểm gọi, hiểu quy tắc nhận diện tham số projection và bảo đảm kết quả Cypher tương thích với kiểu Java. Đây là cách tái sử dụng truy vấn hiệu quả mà vẫn giữ hợp đồng dữ liệu rõ ràng cho từng use case.
+After completing this lesson, you should be able to design generic repository methods using `Class<T>`, choose entities/interfaces/DTOs at invocation time, understand projection parameter recognition rules, and ensure Cypher results are compatible with Java types. This is an effective way to reuse queries while keeping clear data contracts for each use case.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Commons – Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html)

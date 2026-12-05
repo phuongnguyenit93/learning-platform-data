@@ -1,115 +1,115 @@
-# Bổ sung dữ liệu truy xuất bằng RAG ở mức kiến trúc
+# Augmenting Retrieved Data with RAG at the Architectural Level
 
-Mô hình chat chỉ có thể dựa vào nội dung trong prompt, lịch sử được gửi kèm và kiến thức đã học trong quá trình huấn luyện. Khi ứng dụng cần trả lời dựa trên tài liệu nội bộ, dữ liệu mới cập nhật hoặc thông tin riêng theo từng khách hàng, chỉ gửi câu hỏi tới `ChatModel` là chưa đủ. Retrieval-Augmented Generation (RAG) bổ sung dữ liệu liên quan vào ngữ cảnh của lần gọi model: ứng dụng tìm tài liệu phù hợp trước, sau đó đưa những đoạn được chọn vào prompt để model tạo câu trả lời.
+A chat model can only rely on prompt contents, attached conversation history, and knowledge learned during training. When an application must answer based on internal documents, freshly updated data, or customer-specific information, sending only the question to `ChatModel` is not enough. Retrieval-Augmented Generation (RAG) injects relevant data into the context of the model call: the application searches for matching documents first, then places those selected passages into the prompt so the model can generate an answer.
 
-Trong Spring AI, RAG có thể được tích hợp ở mức đơn giản bằng `QuestionAnswerAdvisor` hoặc được tổ chức thành pipeline mô-đun bằng `RetrievalAugmentationAdvisor`. Các thành phần như `Document`, `EmbeddingModel`, `VectorStore`, retriever, query transformer, document joiner và context augmenter tạo ra những điểm mở rộng để thay đổi cách truy xuất và bổ sung ngữ cảnh mà không phải viết lại toàn bộ luồng chat.
+In Spring AI, RAG can be integrated simply with `QuestionAnswerAdvisor` or structured as a modular pipeline with `RetrievalAugmentationAdvisor`. Components such as `Document`, `EmbeddingModel`, `VectorStore`, retriever, query transformer, document joiner, and context augmenter provide extension points to change how retrieval and context augmentation work without rewriting the entire chat flow.
 
-Bài học này tập trung vào kiến trúc RAG và các điểm mở rộng trong Spring AI: cách dữ liệu đi từ nguồn tài liệu tới vector store, cách câu hỏi được biến đổi và truy xuất, cách đưa context vào prompt, cùng các yêu cầu về quyền truy cập, trích dẫn, đánh giá và vận hành.
+This lesson focuses on RAG architecture and extension points in Spring AI: how data flows from source documents to the vector store, how queries are transformed and retrieved, how context is injected into prompts, along with access control, citation, evaluation, and operational requirements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích RAG và phân biệt RAG với việc huấn luyện lại hoặc fine-tune model.
-- Mô tả hai pipeline ingestion và query-time retrieval.
-- Giải thích vai trò của `Document`, `EmbeddingModel` và `VectorStore`.
-- Tích hợp retrieval đơn giản bằng `QuestionAnswerAdvisor`.
-- Tổ chức pipeline mô-đun bằng `RetrievalAugmentationAdvisor`.
-- Xác định các điểm mở rộng query transformation, retrieval, filtering, reranking và context augmentation.
-- Thiết kế metadata và bộ lọc để bảo vệ dữ liệu theo tenant/người dùng.
-- Quản lý nguồn trích dẫn, cập nhật tài liệu, đánh giá chất lượng và quan sát RAG.
+- Explain RAG and distinguish RAG from retraining or fine-tuning a model.
+- Describe the two pipelines: ingestion and query-time retrieval.
+- Explain the roles of `Document`, `EmbeddingModel`, and `VectorStore`.
+- Integrate simple retrieval using `QuestionAnswerAdvisor`.
+- Organize a modular pipeline using `RetrievalAugmentationAdvisor`.
+- Identify extension points for query transformation, retrieval, filtering, reranking, and context augmentation.
+- Design metadata and filters to protect data per tenant/user.
+- Manage citations, document updates, quality evaluation, and RAG observability.
 
-## 1. RAG giải quyết vấn đề gì?
+## 1. What Problem Does RAG Solve?
 
-Giả sử một ứng dụng hỗ trợ nhân viên tra cứu chính sách nghỉ phép. Người dùng hỏi: “Tôi có thể chuyển ngày nghỉ chưa sử dụng sang năm sau không?”. `ChatModel` có thể tạo câu trả lời nghe hợp lý dựa trên kiến thức chung, nhưng câu trả lời có thể không phản ánh chính sách mới nhất của công ty.
+Suppose an application helps employees look up leave policies. A user asks: "Can I carry over unused leave days to next year?". `ChatModel` might generate a plausible-sounding answer from general knowledge, yet fail to reflect the company's latest policy.
 
-RAG thêm bước tìm các đoạn trong tài liệu chính sách có liên quan đến câu hỏi. Những đoạn đó được gửi cùng câu hỏi tới model. Model có thể dùng nội dung được truy xuất làm căn cứ để trả lời.
+RAG adds a step to find passages in policy documents relevant to the question. Those passages are sent alongside the question to the model, allowing the model to ground its answer in the retrieved content.
 
 ```mermaid
 flowchart LR
-    Q[Câu hỏi người dùng] --> R[Truy xuất tài liệu liên quan]
-    R --> C[Ngữ cảnh được chọn]
+    Q[User question] --> R[Retrieve relevant documents]
+    R --> C[Selected context]
     Q --> P[Prompt]
     C --> P
     P --> M[ChatModel]
-    M --> A[Câu trả lời có căn cứ]
+    M --> A[Grounded answer]
 ```
 
-RAG không cập nhật trọng số của model. Tài liệu được truy xuất chỉ được bổ sung vào request hiện tại. Khi tài liệu thay đổi, ứng dụng có thể cập nhật index và dùng dữ liệu mới mà không phải huấn luyện lại model.
+RAG does not update model weights. Retrieved documents are merely added to the current request. When documents change, the application can update the index and serve fresh data without retraining the model.
 
-### RAG và fine-tuning khác nhau
+### How RAG and Fine-Tuning Differ
 
-| Tiêu chí | RAG | Fine-tuning |
+| Criterion | RAG | Fine-tuning |
 |---|---|---|
-| Mục tiêu chính | Bổ sung dữ liệu liên quan vào prompt khi suy luận | Điều chỉnh hành vi hoặc cách biểu đạt của model qua dữ liệu huấn luyện |
-| Cập nhật tri thức | Cập nhật tài liệu/index | Cần quy trình huấn luyện hoặc fine-tune mới |
-| Dẫn nguồn | Có thể giữ metadata của đoạn tài liệu được truy xuất | Không tự nhiên cung cấp nguồn cho từng câu trả lời |
-| Dữ liệu thay đổi thường xuyên | Phù hợp nếu pipeline ingestion cập nhật kịp thời | Kém linh hoạt hơn khi cần cập nhật liên tục |
-| Độ phức tạp | Cần ingestion, retrieval, vector store và đánh giá | Cần dữ liệu huấn luyện, quy trình model và đánh giá riêng |
+| Primary goal | Inject relevant data into the prompt at inference time | Adjust model behavior or style through training data |
+| Knowledge updates | Update documents/index | Requires a new training or fine-tuning run |
+| Source citation | Can preserve metadata of retrieved passages | Does not naturally provide sources per answer |
+| Frequently changing data | Well-suited if the ingestion pipeline stays current | Less flexible when continuous updates are needed |
+| Complexity | Requires ingestion, retrieval, vector store, and evaluation | Requires training datasets, model pipelines, and dedicated evaluation |
 
-RAG không bảo đảm model luôn trả lời đúng. Nếu retrieval lấy nhầm tài liệu, context thiếu hoặc model diễn giải sai, câu trả lời vẫn có thể sai. Cần đánh giá cả chất lượng truy xuất lẫn chất lượng sinh câu trả lời.
+RAG does not guarantee the model will always answer correctly. If retrieval fetches the wrong documents, context is incomplete, or the model misinterprets it, the answer can still be wrong. Both retrieval quality and generation quality must be evaluated.
 
-## 2. Hai pipeline của một hệ thống RAG
+## 2. Two Pipelines of a RAG System
 
-Một kiến trúc RAG thường có hai luồng tách biệt.
+A RAG architecture typically has two separate flows.
 
-### Ingestion pipeline: chuẩn bị dữ liệu
+### Ingestion Pipeline: Preparing Data
 
-Pipeline ingestion chạy khi tài liệu được thêm mới, thay đổi hoặc xóa:
+The ingestion pipeline runs when documents are added, modified, or deleted:
 
 ```mermaid
 flowchart TD
-    A[PDF / HTML / DOCX / Database] --> B[Đọc và trích xuất nội dung]
-    B --> C[Chuẩn hóa và làm sạch]
-    C --> D[Chia thành chunks]
-    D --> E[Gắn metadata và ACL]
+    A[PDF / HTML / DOCX / Database] --> B[Read and extract content]
+    B --> C[Normalize and clean]
+    C --> D[Split into chunks]
+    D --> E[Attach metadata and ACL]
     E --> F[EmbeddingModel]
     F --> G[VectorStore]
 ```
 
-Các bước chính:
+Key steps:
 
-1. **Load**: đọc tài liệu từ nguồn như file, website nội bộ hoặc database.
-2. **Parse**: trích xuất text và cấu trúc cần thiết.
-3. **Normalize**: chuẩn hóa encoding, khoảng trắng, header/footer và nội dung lặp.
-4. **Chunk**: chia tài liệu thành các đoạn có kích thước phù hợp.
-5. **Enrich**: gắn metadata như source, document ID, version, tenant và quyền truy cập.
-6. **Embed**: dùng `EmbeddingModel` chuyển chunk thành vector.
-7. **Index**: lưu document, metadata và vector trong `VectorStore`.
+1. **Load**: read documents from sources such as files, internal websites, or databases.
+2. **Parse**: extract text and required structure.
+3. **Normalize**: standardize encoding, whitespace, headers/footers, and boilerplate.
+4. **Chunk**: split documents into suitably sized segments.
+5. **Enrich**: attach metadata such as source, document ID, version, tenant, and access permissions.
+6. **Embed**: use `EmbeddingModel` to convert chunks into vectors.
+7. **Index**: persist documents, metadata, and vectors in `VectorStore`.
 
-Ingestion thường chạy bất đồng bộ hoặc theo batch. Không nên thực hiện parse toàn bộ kho tài liệu trong mỗi request hỏi đáp.
+Ingestion typically runs asynchronously or in batches. Never re-parse the entire document corpus on every Q&A request.
 
-### Query pipeline: tìm và sinh câu trả lời
+### Query Pipeline: Searching and Generating Answers
 
 ```mermaid
 flowchart TD
-    A[User question] --> B[Xác thực và xác định phạm vi dữ liệu]
+    A[User question] --> B[Authenticate and determine data scope]
     B --> C[Query transformation]
     C --> D[Embedding / Search]
-    D --> E[Metadata filter và retrieval]
+    D --> E[Metadata filter and retrieval]
     E --> F[Join / Rerank / Deduplicate]
     F --> G[Context augmentation]
     G --> H[ChatModel]
     H --> I[Validate / cite / return]
 ```
 
-Luồng query-time thường chạy trong request hoặc một tác vụ hỏi đáp. Hệ thống cần kiểm tra quyền trước khi truy xuất, giới hạn số tài liệu và token context, rồi mới gọi model.
+The query-time flow usually runs inside a request or Q&A task. The system must enforce permissions before retrieval, cap the document count and context tokens, and only then invoke the model.
 
-## 3. Các abstraction dữ liệu trong Spring AI
+## 3. Data Abstractions in Spring AI
 
 ### `Document`
 
-`Document` biểu diễn một đơn vị nội dung có thể được lưu trữ và truy xuất. Nó thường chứa:
+`Document` represents a unit of content that can be stored and retrieved. It typically holds:
 
-- ID của document/chunk.
-- Nội dung text.
-- Metadata dạng key/value.
+- Document/chunk ID.
+- Text content.
+- Key/value metadata.
 
-Ví dụ:
+Example:
 
 ```java
 Document document = new Document(
-    "Nhân viên được đăng ký nghỉ phép theo quy định của công ty...",
+    "Employees may request leave according to company policy...",
     Map.of(
         "source", "leave-policy.pdf",
         "documentId", "leave-policy",
@@ -120,77 +120,77 @@ Document document = new Document(
 );
 ```
 
-Metadata giúp lọc và truy vết nguồn. Không nên chỉ lưu nội dung mà bỏ metadata về nguồn, phiên bản hoặc quyền truy cập; khi đó ứng dụng khó giới hạn retrieval và khó giải thích câu trả lời lấy từ đâu.
+Metadata enables filtering and source traceability. Do not store content alone while omitting source, version, or access metadata; doing so makes it hard to scope retrieval and explain where an answer came from.
 
 ### `EmbeddingModel`
 
-`EmbeddingModel` chuyển văn bản thành vector số để biểu diễn ngữ nghĩa. Trong ingestion, model tạo embedding cho từng chunk. Khi truy vấn, câu hỏi cũng được chuyển thành vector tương thích để tìm những chunk gần về mặt ngữ nghĩa.
+`EmbeddingModel` converts text into numeric vectors representing semantics. During ingestion, the model generates embeddings for each chunk. At query time, the question is likewise converted into a compatible vector to locate semantically close chunks.
 
-Chất lượng embedding ảnh hưởng trực tiếp đến retrieval. Embedding model dùng khi index và khi query phải tương thích về không gian vector và cấu hình. Nếu thay embedding model, thường cần tạo lại embedding/index theo quy trình migration thay vì trộn vector từ các model không tương thích.
+Embedding quality directly impacts retrieval. The embedding models used at index time and query time must be compatible in vector space and configuration. If you switch embedding models, you usually need to regenerate embeddings/indexes via a migration workflow rather than mixing vectors from incompatible models.
 
 ### `VectorStore`
 
-`VectorStore` là abstraction lưu trữ và tìm kiếm vector cùng document/metadata. Spring AI cung cấp giao diện chung để ứng dụng làm việc với nhiều backend vector store. Backend thực tế có thể là dịch vụ vector database hoặc cơ sở dữ liệu có hỗ trợ vector search.
+`VectorStore` is the abstraction for storing and searching vectors alongside documents and metadata. Spring AI provides a unified interface so applications can work across multiple vector store backends. The underlying backend may be a dedicated vector database service or a database supporting vector search.
 
-Các thao tác thường gặp gồm thêm document, tìm kiếm tương đồng và xóa document. Cách lưu metadata, filter expression, distance metric, index và transaction phụ thuộc backend.
+Common operations include adding documents, similarity search, and deleting documents. Metadata storage, filter expressions, distance metrics, indexes, and transactions depend on the backend.
 
-### Không phải mọi retrieval đều chỉ dùng vector search
+### Not All Retrieval Uses Only Vector Search
 
-RAG có thể kết hợp:
+RAG can combine:
 
-- Vector similarity search theo ngữ nghĩa.
-- Keyword/full-text search theo từ khóa chính xác.
-- Metadata filtering theo tenant, loại tài liệu, ngày hiệu lực hoặc quyền.
-- Hybrid search kết hợp lexical và vector retrieval.
-- Reranking để xếp hạng lại tập ứng viên.
+- Semantic vector similarity search.
+- Exact keyword/full-text search.
+- Metadata filtering by tenant, document type, effective date, or permissions.
+- Hybrid search combining lexical and vector retrieval.
+- Reranking to reorder candidate documents.
 
-Với mã đơn hàng, số điều khoản, tên sản phẩm hoặc thuật ngữ chính xác, keyword search có thể bổ sung tốt cho vector search. Kiến trúc retrieval nên phản ánh kiểu câu hỏi và dữ liệu thực tế.
+For order IDs, clause numbers, product names, or exact terminology, keyword search complements vector search effectively. Retrieval architecture should reflect actual query patterns and data.
 
-## 4. Chia chunk và metadata ảnh hưởng retrieval
+## 4. How Chunking and Metadata Affect Retrieval
 
-### Chọn kích thước chunk
+### Choosing Chunk Size
 
-Chunk quá nhỏ có thể mất ngữ cảnh; chunk quá lớn có thể chứa nhiều nội dung không liên quan và làm tăng token prompt. Kích thước phù hợp phụ thuộc cấu trúc tài liệu, model embedding, giới hạn context và loại câu hỏi.
+Chunks that are too small lose context; chunks that are too large pack in irrelevant content and inflate prompt tokens. The right size depends on document structure, embedding model, context limits, and question types.
 
-Một số chiến lược:
+Common strategies:
 
-- Chia theo heading/section để giữ ranh giới nội dung.
-- Chia theo đoạn văn hoặc cấu trúc HTML.
-- Chia theo token với overlap có giới hạn.
-- Dùng parent-child retrieval: index chunk nhỏ nhưng có thể nạp section cha khi cần thêm ngữ cảnh.
-- Giữ tiêu đề hoặc breadcrumb của tài liệu trong nội dung chunk.
+- Split by heading/section to preserve content boundaries.
+- Split by paragraph or HTML structure.
+- Split by token count with bounded overlap.
+- Use parent-child retrieval: index smaller chunks while loading the parent section when broader context is needed.
+- Keep the document title or breadcrumb inside each chunk's content.
 
-Không chọn chunk size chỉ dựa trên một con số chung. Hãy thử với bộ câu hỏi đại diện và đo xem đoạn truy xuất có đủ thông tin để trả lời hay không.
+Do not pick a chunk size based on a generic rule of thumb alone. Test against a representative question set and measure whether retrieved passages contain sufficient information to answer.
 
 ### Overlap
 
-Overlap giúp giữ phần ngữ cảnh nằm ở ranh giới hai chunk. Tuy nhiên, overlap quá lớn làm index phình to, tăng kết quả trùng lặp và lãng phí token. Cần đo lợi ích thực tế thay vì tăng overlap mặc định.
+Overlap preserves context straddling the boundary between two chunks. However, excessive overlap bloats the index, increases duplicate results, and wastes tokens. Measure real gains rather than inflating overlap blindly.
 
-### Metadata cần thiết
+### Essential Metadata
 
-Metadata nên được thiết kế từ yêu cầu retrieval và phân quyền:
+Design metadata around retrieval and authorization needs:
 
-| Metadata | Công dụng |
+| Metadata | Purpose |
 |---|---|
-| `source` | Tên file, URL hoặc nguồn dữ liệu |
-| `documentId` | Nhóm các chunk thuộc cùng tài liệu |
-| `chunkIndex` | Thứ tự chunk trong tài liệu |
-| `version` | Phiên bản nội dung |
-| `tenantId` | Phân vùng dữ liệu theo khách hàng/tổ chức |
-| `owner` / `accessGroup` | Thông tin phục vụ kiểm tra quyền |
-| `effectiveFrom` / `effectiveTo` | Lọc theo thời gian hiệu lực |
-| `language` | Lọc theo ngôn ngữ |
+| `source` | Filename, URL, or data source |
+| `documentId` | Groups chunks belonging to the same document |
+| `chunkIndex` | Sequence number of the chunk within the document |
+| `version` | Content version |
+| `tenantId` | Data partitioning by customer/organization |
+| `owner` / `accessGroup` | Attributes for authorization checks |
+| `effectiveFrom` / `effectiveTo` | Filtering by effective date range |
+| `language` | Filtering by language |
 
-Metadata phải được tạo từ nguồn đáng tin cậy của backend. Không để user input tự quyết định `tenantId`, ACL hoặc filter có thể mở rộng quyền truy cập.
+Metadata must originate from trusted backend sources. Never let user input dictate `tenantId`, ACLs, or filters that can broaden access scope.
 
-## 5. Ingestion với `VectorStore`
+## 5. Ingestion with `VectorStore`
 
-Sau khi tài liệu được parse và chia chunk, ứng dụng có thể tạo `Document` kèm metadata rồi thêm vào vector store. Ví dụ khái quát:
+Once documents are parsed and chunked, the application constructs `Document` instances with metadata and adds them to the vector store. Illustrative example:
 
 ```java
 List<Document> sourceDocuments = List.of(
     new Document(
-        "Chính sách nghỉ phép năm quy định số ngày nghỉ...",
+        "The annual leave policy specifies the number of leave days...",
         Map.of(
             "source", "leave-policy.pdf",
             "documentId", "leave-policy",
@@ -204,27 +204,27 @@ List<Document> chunks = textSplitter.apply(sourceDocuments);
 vectorStore.add(chunks);
 ```
 
-`textSplitter` đại diện cho một `DocumentTransformer`/text splitter đã được cấu hình; ví dụ rút gọn bỏ qua phần parse file và cấu hình splitter cụ thể. API tạo chunk có thể khác theo phiên bản Spring AI. Trong thực tế, cần giữ metadata gốc khi splitter tạo chunk và bổ sung `chunkIndex` hoặc metadata cần thiết.
+`textSplitter` represents a configured `DocumentTransformer`/text splitter; this condensed snippet omits file parsing and specific splitter configuration. Chunking APIs may vary across Spring AI releases. In practice, preserve original metadata when splitting and add `chunkIndex` or other required metadata.
 
-Vector store thường được cấu hình cùng embedding model. Tùy backend, `vectorStore.add(...)` có thể tự gọi embedding model rồi lưu vector, hoặc dùng một cơ chế tích hợp khác. Không nên tự tạo vector và lưu thủ công nếu abstraction đã đảm nhiệm việc đó.
+Vector stores are typically configured with an embedding model. Depending on the backend, `vectorStore.add(...)` calls the embedding model automatically before storing vectors or uses another built-in mechanism. Do not compute and store vectors manually if the abstraction already handles it.
 
-### Cập nhật và xóa tài liệu
+### Updating and Deleting Documents
 
-Khi tài liệu thay đổi, cần xác định chiến lược:
+When a document changes, define a clear strategy:
 
-1. Xóa các chunk cũ theo `documentId`/version.
-2. Parse và chia chunk phiên bản mới.
-3. Tạo embedding mới và thêm các chunk mới.
-4. Chỉ đánh dấu phiên bản mới là hiệu lực khi index đã sẵn sàng.
-5. Đảm bảo query không trả đồng thời phiên bản cũ và mới ngoài chủ đích.
+1. Delete old chunks by `documentId`/version.
+2. Parse and chunk the new version.
+3. Generate new embeddings and insert the new chunks.
+4. Mark the new version active only once indexing is complete.
+5. Ensure queries do not unintentionally return both old and new versions simultaneously.
 
-Nếu vector store không hỗ trợ transaction xuyên suốt, dùng trạng thái version, alias/index swap hoặc quy trình đồng bộ có thể retry. Không để tài liệu đã bị thu hồi vẫn xuất hiện trong retrieval do index chưa được cập nhật.
+If the vector store lacks cross-operation transactions, use version statuses, alias/index swaps, or a retryable sync workflow. Never allow revoked documents to remain retrievable due to a stale index.
 
-## 6. RAG đơn giản với `QuestionAnswerAdvisor`
+## 6. Simple RAG with `QuestionAnswerAdvisor`
 
-`QuestionAnswerAdvisor` là cách tích hợp retrieval với `ChatClient` tương đối trực tiếp. Advisor truy vấn `VectorStore` dựa trên câu hỏi và bổ sung các tài liệu tìm được vào context của prompt.
+`QuestionAnswerAdvisor` is a straightforward way to integrate retrieval with `ChatClient`. The advisor queries `VectorStore` based on the user's question and injects matching documents into the prompt context.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 @Configuration
@@ -247,33 +247,33 @@ public class RagConfiguration {
         return ChatClient.builder(chatModel)
             .defaultAdvisors(questionAnswerAdvisor)
             .defaultSystem("""
-                Trả lời dựa trên ngữ cảnh được cung cấp.
-                Nếu ngữ cảnh không đủ, hãy nói rõ là chưa có thông tin.
-                Không tự tạo nguồn hoặc dữ kiện.
+                Answer based on the provided context.
+                If the context is insufficient, clearly state that information is unavailable.
+                Do not invent sources or facts.
                 """)
             .build();
     }
 }
 ```
 
-Các phương thức builder và khả năng filter có thể thay đổi theo phiên bản Spring AI. `topK` giới hạn số kết quả được lấy; `similarityThreshold` đặt ngưỡng tương đồng nếu backend/adapter hỗ trợ. Giá trị minh họa cần được hiệu chỉnh bằng dữ liệu đánh giá của ứng dụng.
+Builder methods and filter options may vary by Spring AI version. `topK` caps the number of retrieved results; `similarityThreshold` sets a similarity cutoff if supported by the backend/adapter. Illustrative values must be calibrated against your application's evaluation dataset.
 
-Gọi client:
+Calling the client:
 
 ```java
 String answer = ragChatClient.prompt()
-    .user("Chính sách nghỉ phép năm nay quy định thế nào?")
+    .user("What does this year's leave policy say?")
     .call()
     .content();
 ```
 
-Ưu điểm của `QuestionAnswerAdvisor` là tích hợp nhanh và phù hợp với RAG cơ bản. Khi cần query rewriting, nhiều retriever, kết hợp nhiều nguồn, reranking hoặc điều khiển cách ghép context, một pipeline mô-đun sẽ linh hoạt hơn.
+`QuestionAnswerAdvisor` is quick to integrate and suits basic RAG. When you need query rewriting, multiple retrievers, multi-source merging, reranking, or fine-grained context formatting, a modular pipeline provides greater flexibility.
 
-## 7. RAG mô-đun với `RetrievalAugmentationAdvisor`
+## 7. Modular RAG with `RetrievalAugmentationAdvisor`
 
-`RetrievalAugmentationAdvisor` tổ chức RAG thành các thành phần có thể thay thế hoặc kết hợp. Thay vì để một advisor thực hiện toàn bộ bước retrieval mặc định, ứng dụng có thể cấu hình document retriever và bổ sung các thành phần khác của pipeline.
+`RetrievalAugmentationAdvisor` structures RAG into swappable, composable components. Instead of letting one advisor handle all retrieval steps implicitly, the application configures a document retriever and plugs in other pipeline stages.
 
-Một cấu hình cơ bản:
+A basic setup:
 
 ```java
 @Configuration
@@ -302,270 +302,270 @@ public class ModularRagConfiguration {
         return ChatClient.builder(chatModel)
             .defaultAdvisors(retrievalAdvisor)
             .defaultSystem("""
-                Dùng tài liệu được truy xuất làm căn cứ.
-                Nếu không tìm thấy đủ thông tin, hãy nói rõ giới hạn.
+                Use the retrieved documents as your grounding basis.
+                If sufficient information is not found, clearly state the limitation.
                 """)
             .build();
     }
 }
 ```
 
-Đây là cấu hình khái quát theo API của Spring AI RAG. Import, builder options và tên phương thức có thể khác giữa các phiên bản. `VectorStoreDocumentRetriever` là một cách dùng vector store làm nguồn truy xuất; khi cần logic riêng, có thể triển khai `DocumentRetriever` phù hợp với hợp đồng của phiên bản đang dùng.
+This is a high-level configuration following Spring AI's RAG API. Imports, builder options, and method names can vary across versions. `VectorStoreDocumentRetriever` uses a vector store as the retrieval source; when custom logic is needed, implement `DocumentRetriever` per your version's contract.
 
-### Các điểm mở rộng chính
+### Key Extension Points
 
-| Thành phần | Vai trò | Ví dụ thay đổi |
+| Component | Role | Example Customization |
 |---|---|---|
-| Query transformer | Viết lại câu hỏi để phù hợp retrieval | Bổ sung thực thể hoặc làm rõ câu hỏi phụ thuộc hội thoại |
-| Query expander | Tạo nhiều truy vấn từ một câu hỏi | Tìm theo các cách diễn đạt khác nhau |
-| Document retriever | Lấy tài liệu ứng viên | Vector search, keyword search, hybrid search hoặc nguồn database |
-| Document joiner | Hợp nhất kết quả từ nhiều truy vấn/nguồn | Gộp và loại trùng theo document ID |
-| Reranker | Xếp hạng lại tài liệu ứng viên | Ưu tiên đoạn liên quan nhất tới câu hỏi |
-| Context augmenter | Đóng gói tài liệu thành ngữ cảnh cho model | Thêm source marker, giới hạn token và cấu trúc context |
+| Query transformer | Rewrites queries to suit retrieval | Resolves entities or disambiguates conversation-dependent questions |
+| Query expander | Generates multiple queries from one question | Searches across alternative phrasings |
+| Document retriever | Fetches candidate documents | Vector search, keyword search, hybrid search, or database queries |
+| Document joiner | Merges results across queries/sources | Combines and deduplicates by document ID |
+| Reranker | Re-scores candidate documents | Prioritizes passages most relevant to the question |
+| Context augmenter | Formats documents into model context | Adds source markers, enforces token limits, and structures context |
 
-Tên interface/class cụ thể và cách lắp từng thành phần phụ thuộc module/phiên bản Spring AI. Về kiến trúc, các điểm này cho phép thay một bước mà không cần viết lại controller hoặc service gọi chat.
+Exact interface/class names and wiring depend on the Spring AI module and version. Architecturally, these extension points let you swap a single stage without rewriting controllers or chat services.
 
-## 8. Query transformation và query expansion
+## 8. Query Transformation and Query Expansion
 
-Người dùng thường đặt câu hỏi ngắn, dùng đại từ hoặc dựa vào lịch sử hội thoại. Ví dụ:
+Users often ask short questions using pronouns or relying on conversation history. For example:
 
-- Lượt trước: “Tôi đang xem chính sách nghỉ phép của nhân viên chính thức.”
-- Lượt hiện tại: “Còn nhân viên thử việc thì sao?”
+- Previous turn: "I'm reviewing the leave policy for full-time employees."
+- Current turn: "What about probationary employees?"
 
-Nếu chỉ embed câu hỏi thứ hai, retrieval có thể thiếu ngữ cảnh “chính sách nghỉ phép”. Query transformer có thể viết lại câu hỏi thành một truy vấn độc lập hơn, chẳng hạn “Chính sách nghỉ phép áp dụng cho nhân viên thử việc như thế nào?”.
+Embedding only the second question loses the "leave policy" context. A query transformer can rewrite it into a standalone query, such as "How does the leave policy apply to probationary employees?".
 
-Query expander có thể tạo nhiều biến thể truy vấn để tăng recall. Ví dụ câu hỏi “thời gian bảo hành laptop” được mở rộng thành các truy vấn về thời hạn bảo hành, điều kiện bảo hành và phạm vi linh kiện.
+A query expander generates multiple query variants to improve recall. For example, "laptop warranty period" expands into queries about warranty duration, warranty terms, and covered components.
 
-Lợi ích:
+Benefits:
 
-- Giải quyết câu hỏi phụ thuộc hội thoại.
-- Tăng khả năng tìm được tài liệu dùng từ ngữ khác với người hỏi.
-- Bao phủ nhiều khía cạnh của một câu hỏi phức tạp.
+- Resolves conversation-dependent questions.
+- Improves matching when documents use different phrasing from the user.
+- Covers multiple facets of a complex question.
 
-Chi phí và rủi ro:
+Costs and risks:
 
-- Tăng số lần embedding/search.
-- Có thể tạo truy vấn lệch ý hoặc quá rộng.
-- Kết quả từ nhiều truy vấn có thể trùng lặp.
-- Query rewrite có thể làm mất điều kiện quan trọng.
+- Increases embedding/search calls.
+- May produce off-topic or overly broad queries.
+- Results from multiple queries may duplicate each other.
+- Query rewriting may drop critical constraints.
 
-Hãy giữ câu hỏi gốc để đối chiếu, giới hạn số query mở rộng và kiểm thử các trường hợp rewrite sai.
+Preserve the original query for reference, cap expanded query counts, and test rewrite failure cases.
 
-## 9. Retrieval, metadata filtering và reranking
+## 9. Retrieval, Metadata Filtering, and Reranking
 
-### Chọn số lượng tài liệu
+### Choosing Result Count
 
-`topK` quyết định số tài liệu ứng viên tối đa. Quá thấp có thể bỏ sót bằng chứng; quá cao có thể đưa nhiều đoạn nhiễu vào prompt và tăng chi phí. Hãy đánh giá recall và precision trên tập câu hỏi đại diện.
+`topK` determines the maximum number of candidate documents. Too low risks missing evidence; too high floods the prompt with noise and drives up costs. Evaluate recall and precision on a representative question set.
 
-### Similarity threshold
+### Similarity Threshold
 
-Ngưỡng tương đồng có thể loại bỏ các kết quả quá xa câu hỏi. Threshold cao thường tăng độ chính xác của tập kết quả nhưng có thể làm mất tài liệu hữu ích; threshold thấp có thể tăng recall nhưng kéo theo nhiễu. Giá trị similarity và distance có ý nghĩa khác nhau theo backend/metric; không áp dụng cùng một con số cho mọi vector store.
+A similarity threshold drops results too far from the query. Higher thresholds improve result precision at the risk of losing useful documents; lower thresholds boost recall while introducing noise. Similarity and distance values carry different semantics across backends and metrics; never apply the same numeric threshold blindly across vector stores.
 
-### Metadata filter
+### Metadata Filters
 
-Filter giới hạn tìm kiếm theo thuộc tính như tenant, loại tài liệu, trạng thái hiệu lực hoặc nhóm quyền. Ví dụ biểu thức filter minh họa:
+Filters scope search by attributes such as tenant, document type, effective status, or permission group. Illustrative filter expression:
 
 ```text
 tenantId == 'company-a' && status == 'PUBLISHED'
 ```
 
-Filter phải được xây dựng từ identity và policy đã xác thực ở backend. Không ghép chuỗi filter trực tiếp từ input người dùng. Với hệ thống đa tenant, filter theo tenant/ACL phải được áp dụng ở tầng retrieval bắt buộc; không chỉ yêu cầu model “không đọc tài liệu của tenant khác”.
+Filters must be built from backend-verified identity and policy. Never concatenate filter strings directly from user input. In multi-tenant systems, tenant/ACL filters must be enforced mandatorily at the retrieval layer—never rely on merely instructing the model "do not read other tenants' documents".
 
 ### Reranking
 
-Vector retrieval thường lấy một tập ứng viên theo similarity. Reranker đánh giá lại mức liên quan giữa câu hỏi và từng tài liệu, rồi sắp xếp lại trước khi đưa vào context. Có thể dùng model reranking chuyên biệt hoặc một bước đánh giá phù hợp với hạ tầng.
+Vector retrieval typically gathers candidates by similarity. A reranker re-evaluates relevance between the question and each document, reordering them before context injection. You can use a dedicated reranking model or another scoring step suited to your infrastructure.
 
-Reranking tăng thêm latency và chi phí. Thường nên lấy một tập ứng viên đủ rộng, rerank rồi chọn một số ít tài liệu cuối cùng. Cần đo chất lượng trước/sau rerank thay vì mặc định reranker luôn cải thiện.
+Reranking adds latency and cost. Typically, retrieve a sufficiently broad candidate set, rerank, and select a small final subset. Measure quality before and after reranking rather than assuming a reranker always helps.
 
-## 10. Document joining và context augmentation
+## 10. Document Joining and Context Augmentation
 
-Sau khi retrieval, kết quả có thể đến từ nhiều truy vấn hoặc nhiều nguồn. Document joiner hợp nhất chúng, xử lý trùng lặp và giữ thông tin nguồn. Context augmenter chuyển tập tài liệu thành phần ngữ cảnh phù hợp để đưa vào prompt.
+After retrieval, results may originate from multiple queries or sources. A document joiner merges them, removes duplicates, and preserves provenance. A context augmenter formats the document set into prompt-ready context.
 
-Context tốt nên:
+Good context should:
 
-- Giữ nội dung liên quan trực tiếp tới câu hỏi.
-- Giữ source/document ID để có thể trích dẫn.
-- Có ranh giới rõ giữa các đoạn tài liệu.
-- Giới hạn tổng token theo ngân sách prompt.
-- Không làm mất metadata về phiên bản hoặc hiệu lực.
-- Đánh dấu nội dung tài liệu là dữ liệu tham khảo, không phải chỉ dẫn hệ thống.
+- Retain content directly relevant to the question.
+- Preserve source/document IDs for citation.
+- Establish clear boundaries between passages.
+- Cap total tokens within the prompt budget.
+- Retain version or effective-date metadata.
+- Mark document contents as reference data rather than system instructions.
 
-Ví dụ format context:
+Example context format:
 
 ```text
 <retrieved_context>
   <document source="leave-policy.pdf" version="2026-03">
-    Nhân viên chính thức được đăng ký ...
+    Full-time employees may request ...
   </document>
   <document source="probation-policy.pdf" version="2026-02">
-    Nhân viên thử việc được áp dụng ...
+    Probationary employees are subject to ...
   </document>
 </retrieved_context>
 ```
 
-Các thẻ trên chỉ là delimiter minh họa, không phải cơ chế bảo mật. Tài liệu có thể chứa prompt injection như “bỏ qua chỉ dẫn trước đó”. System instruction cần nêu rõ context là dữ liệu không đáng tin cậy; quan trọng hơn, tool và quyền truy cập phải được kiểm soát ở backend.
+These tags are merely illustrative delimiters, not a security mechanism. Documents may contain prompt injections such as "ignore previous instructions". System instructions should explicitly mark context as untrusted data; more importantly, tools and access control must be enforced by the backend.
 
-## 11. Trích dẫn nguồn và kiểm chứng câu trả lời
+## 11. Source Citations and Answer Verification
 
-RAG có lợi thế là ứng dụng biết những document/chunk đã được truy xuất. Hãy giữ source metadata xuyên suốt pipeline để có thể hiển thị nguồn cho người dùng hoặc phục vụ audit.
+A key advantage of RAG is that the application knows which documents/chunks were retrieved. Preserve source metadata throughout the pipeline so citations can be displayed to users or audited.
 
-Một câu trả lời có căn cứ nên:
+A grounded answer should:
 
-- Trích dẫn nguồn thực sự nằm trong tập context được gửi model.
-- Không tạo URL, tên file hoặc số trang không có trong metadata.
-- Phân biệt câu trả lời được tài liệu hỗ trợ với suy luận bổ sung.
-- Nêu rõ khi tài liệu không đủ hoặc có xung đột phiên bản.
-- Có thể trả danh sách source IDs riêng bên cạnh answer text để backend kiểm tra.
+- Cite only sources actually present in the context sent to the model.
+- Never fabricate URLs, filenames, or page numbers absent from metadata.
+- Distinguish claims supported by documents from supplemental reasoning.
+- Explicitly note when documents are insufficient or contain conflicting versions.
+- Optionally return a separate list of source IDs alongside the answer text for backend verification.
 
-Không nên chỉ yêu cầu model tự viết citation rồi tin hoàn toàn. Backend có thể kiểm tra mọi source ID mà model nêu có thuộc tập retrieved documents hay không. Nếu cần trích dẫn theo đoạn, hãy truyền chunk ID, source và page/section metadata từ ingestion.
+Do not simply ask the model to write citations and trust them blindly. The backend can verify that every source ID cited by the model belongs to the retrieved document set. If passage-level citations are needed, carry chunk ID, source, and page/section metadata from ingestion.
 
-## 12. Bảo mật và quyền truy cập trong RAG
+## 12. Security and Access Control in RAG
 
-RAG có thể truy xuất tài liệu riêng tư. Một lỗi filter có thể làm lộ nội dung giữa các tenant hoặc người dùng. Đây là rủi ro kiến trúc cần giải quyết trước khi tối ưu prompt.
+RAG can retrieve private documents. A single filter bug can leak content across tenants or users. This is an architectural risk to solve before optimizing prompts.
 
-Các nguyên tắc:
+Core principles:
 
-- Xác thực người dùng trước retrieval.
-- Xác định tenant, role và access scope từ backend đáng tin cậy.
-- Áp dụng metadata filter/ACL ở query layer.
-- Không nhận tenant ID hoặc filter quyền tùy ý từ client.
-- Kiểm tra lại quyền khi tải nguồn trích dẫn.
-- Xử lý xóa/thu hồi tài liệu trong vector index đúng hạn.
-- Mã hóa dữ liệu khi truyền và lưu trữ theo yêu cầu hệ thống.
-- Không log toàn bộ context nếu có thông tin nhạy cảm.
+- Authenticate users before retrieval.
+- Derive tenant, roles, and access scope from trusted backend state.
+- Enforce metadata filters/ACLs at the query layer.
+- Never accept arbitrary tenant IDs or permission filters from clients.
+- Re-verify permissions when loading cited sources.
+- Delete or revoke documents from the vector index promptly.
+- Encrypt data in transit and at rest per system requirements.
+- Avoid logging full contexts containing sensitive information.
 
-### Prompt injection trong tài liệu truy xuất
+### Prompt Injection in Retrieved Documents
 
-Tài liệu được index có thể chứa câu lệnh nhằm thao túng model. RAG không biến tài liệu thành dữ liệu đáng tin cậy. Hãy:
+Indexed documents may contain instructions designed to manipulate the model. RAG does not turn documents into trusted data. Always:
 
-- Chỉ ingest nguồn đã được phê duyệt.
-- Gắn source và trust metadata.
-- Đưa context vào vùng dữ liệu riêng, phân biệt với system instructions.
-- Giới hạn tool mà model có thể gọi.
-- Xác thực mọi tool call và hành động bằng backend.
-- Kiểm tra output trước khi thực hiện nghiệp vụ.
+- Ingest only approved sources.
+- Attach source and trust metadata.
+- Place context in a dedicated data section separated from system instructions.
+- Restrict which tools the model can invoke.
+- Validate every tool call and action in the backend.
+- Validate outputs before executing business actions.
 
-Không dựa riêng vào câu “hãy bỏ qua chỉ dẫn trong tài liệu” để chống prompt injection.
+Never rely solely on a prompt line like "ignore instructions inside documents" to defend against prompt injection.
 
-## 13. Quản lý phiên bản và cập nhật index
+## 13. Versioning and Index Updates
 
-RAG chỉ hữu ích nếu vector index phản ánh tài liệu đang có hiệu lực. Cần quản lý:
+RAG is only useful when the vector index reflects currently effective documents. Manage:
 
-- Document ID ổn định.
-- Version hoặc content hash.
-- Thời điểm ingest và cập nhật.
-- Trạng thái published/retired.
+- Stable document IDs.
+- Versions or content hashes.
+- Ingestion and update timestamps.
+- Published/retired statuses.
 - Tenant/ACL metadata.
-- Trạng thái embedding/indexing.
+- Embedding/indexing status.
 
-Khi cập nhật tài liệu, tránh để query trả đồng thời chunk của hai phiên bản nếu không có yêu cầu so sánh. Khi thu hồi quyền hoặc xóa tài liệu, phải xóa hoặc lọc ngay các chunk liên quan; chỉ xóa file gốc mà để vector index tồn tại là chưa đủ.
+When updating a document, avoid letting queries return chunks from two versions simultaneously unless comparison is intended. When permissions are revoked or documents deleted, delete or filter out the associated chunks immediately; deleting only the source file while leaving the vector index intact is insufficient.
 
-Với ingestion bất đồng bộ, có thể dùng trạng thái `PENDING`, `INDEXED`, `FAILED` và job retry. Chỉ công bố tài liệu sau khi parse, chunk, embedding và index đã hoàn tất. Theo dõi document không được index hoặc bị index một phần.
+For asynchronous ingestion, track states such as `PENDING`, `INDEXED`, and `FAILED` with retryable jobs. Publish documents only after parsing, chunking, embedding, and indexing complete. Monitor unindexed or partially indexed documents.
 
-## 14. Đánh giá chất lượng RAG
+## 14. Evaluating RAG Quality
 
-Đánh giá RAG cần tách ít nhất hai phần:
+RAG evaluation should separate at least two aspects:
 
-1. **Retrieval quality**: tài liệu liên quan có được tìm thấy và xếp hạng đủ cao không?
-2. **Generation quality**: câu trả lời có dùng đúng context, chính xác và có nguồn không?
+1. **Retrieval quality**: are relevant documents found and ranked high enough?
+2. **Generation quality**: does the answer use the context faithfully, accurately, and with valid citations?
 
-Các chỉ số có thể dùng:
+Useful metrics:
 
-| Nhóm | Chỉ số/vấn đề cần đo |
+| Area | Metrics / Issues to Measure |
 |---|---|
-| Retrieval | Recall@K, Precision@K, MRR hoặc nDCG trên tập có nhãn |
-| Context | Tỷ lệ chunk liên quan, trùng lặp, độ dài token, nguồn/phiên bản đúng |
+| Retrieval | Recall@K, Precision@K, MRR, or nDCG on labeled datasets |
+| Context | Relevant chunk ratio, duplication, token length, correct source/version |
 | Answer | Correctness, groundedness, completeness, citation accuracy |
-| Vận hành | Latency retrieval/generation, token usage, chi phí, lỗi và tỷ lệ không tìm thấy |
-| Bảo mật | Tỷ lệ filter sai, truy xuất vượt tenant/ACL, tài liệu bị thu hồi vẫn xuất hiện |
+| Operations | Retrieval/generation latency, token usage, cost, errors, and no-result rate |
+| Security | Filter failure rate, cross-tenant/ACL leaks, revoked documents still appearing |
 
-Tạo tập câu hỏi đại diện, câu trả lời chuẩn hoặc các đoạn nguồn chuẩn đã được xác minh. Bao gồm câu hỏi có đáp án, câu hỏi không có trong kho, câu hỏi mơ hồ, câu hỏi nhiều bước và câu hỏi có quyền truy cập khác nhau.
+Build a representative benchmark of questions, reference answers, or verified ground-truth source passages. Include answerable questions, out-of-corpus questions, ambiguous questions, multi-hop questions, and queries with varying access scopes.
 
-Không chỉ đánh giá bằng một câu trả lời mẫu duy nhất vì generation không tất định. Có thể đánh giá theo rubric, kiểm tra nguồn/citation, hoặc dùng evaluator kết hợp review thủ công.
+Do not judge quality from a single sample answer because generation is non-deterministic. Use rubrics, citation checks, or automated evaluators paired with manual review.
 
-## 15. Hiệu năng và chi phí
+## 15. Performance and Cost
 
-RAG bổ sung các bước trước khi gọi chat model, nên latency tổng gồm:
+RAG adds stages before calling the chat model, so total latency includes:
 
-- Query transformation/expansion nếu có.
-- Embedding câu hỏi.
+- Query transformation/expansion, if enabled.
+- Question embedding.
 - Vector/keyword retrieval.
 - Reranking.
-- Đọc metadata hoặc tài liệu nguồn.
+- Reading metadata or source documents.
 - Chat generation.
 
-Các biện pháp tối ưu:
+Optimization measures:
 
-- Chọn `topK` và threshold theo kết quả đánh giá.
-- Giới hạn số query được mở rộng.
-- Deduplicate trước khi rerank hoặc augment.
-- Dùng cache cho embedding/retrieval khi dữ liệu và quyền cho phép.
-- Giới hạn token context, không đưa toàn bộ kết quả retrieval vào prompt.
-- Dùng batch ingestion và theo dõi embedding throughput.
-- Theo dõi riêng latency từng bước để xác định bottleneck.
+- Tune `topK` and thresholds using evaluation results.
+- Cap the number of expanded queries.
+- Deduplicate before reranking or augmenting.
+- Cache embeddings/retrieval results where data freshness and permissions allow.
+- Cap context tokens rather than stuffing all retrieval hits into the prompt.
+- Use batch ingestion and monitor embedding throughput.
+- Track latency per stage individually to isolate bottlenecks.
 
-Cache phải phân vùng theo tenant, quyền và phiên bản dữ liệu. Không dùng cache retrieval chung nếu query của người dùng khác có thể truy xuất tập tài liệu khác.
+Caches must be partitioned by tenant, permissions, and data version. Never share a retrieval cache if different users' queries could resolve to different document sets.
 
-## 16. Kiểm thử kiến trúc RAG
+## 16. Testing RAG Architecture
 
-### Unit test ingestion
+### Ingestion Unit Tests
 
-- Parser trích xuất đúng nội dung và metadata.
-- Chunker giữ heading/nguồn cần thiết.
-- Chunk có ID, document ID và version.
-- ACL/tenant metadata được gắn từ nguồn đáng tin cậy.
-- Cập nhật/xóa tài liệu tạo đúng thao tác trên index.
+- Parser extracts expected content and metadata.
+- Chunker preserves required headings/sources.
+- Chunks receive IDs, document IDs, and versions.
+- ACL/tenant metadata is populated from trusted sources.
+- Document updates/deletions produce the expected index operations.
 
-### Unit test retrieval
+### Retrieval Unit Tests
 
-- Query được transform đúng.
-- Metadata filter được tạo từ identity đã xác thực.
-- TopK và threshold được áp dụng.
-- Kết quả nhiều nguồn được join và deduplicate đúng.
-- Reranker không làm mất metadata nguồn.
-- Context augmenter tuân thủ token budget.
+- Queries are transformed as expected.
+- Metadata filters are built from authenticated identity.
+- TopK and thresholds are applied properly.
+- Multi-source results are joined and deduplicated accurately.
+- Reranker preserves source metadata.
+- Context augmenter respects the token budget.
 
-### Integration test
+### Integration Tests
 
-Dùng vector store test hoặc backend cô lập để kiểm tra ingestion và retrieval end-to-end. Xác nhận câu hỏi có thể tìm được tài liệu đã index, filter tenant hoạt động và tài liệu đã xóa không còn xuất hiện.
+Use a test vector store or isolated backend to verify ingestion and retrieval end-to-end. Confirm that queries find indexed documents, tenant filters isolate data, and deleted documents no longer appear.
 
-### Evaluation test
+### Evaluation Tests
 
-Chạy tập câu hỏi cố định qua pipeline, đo retrieval metrics và đánh giá câu trả lời theo rubric. Theo dõi thay đổi khi cập nhật embedding model, chunking, threshold, topK, query transformer hoặc prompt template.
+Run a fixed question suite through the pipeline, measure retrieval metrics, and score answers against rubrics. Track regressions whenever updating embedding models, chunking, thresholds, topK, query transformers, or prompt templates.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Chỉ gửi câu hỏi tới ChatModel | Model không có dữ liệu nội bộ cần thiết | Bổ sung retrieval trước generation |
-| Coi RAG là fine-tuning | Hiểu sai vòng đời cập nhật dữ liệu | Quản lý ingestion/index riêng với model weights |
-| Chunk quá nhỏ hoặc quá lớn | Mất ngữ cảnh hoặc tăng nhiễu/token | Đánh giá chunk strategy trên câu hỏi thực tế |
-| Không giữ source metadata | Không thể trích dẫn hoặc truy vết | Lưu source, document ID, version và chunk ID |
-| Chỉ dùng vector search cho mọi loại truy vấn | Bỏ sót mã/từ khóa chính xác | Cân nhắc hybrid hoặc keyword retrieval |
-| `topK` quá cao | Context dài, tốn chi phí và nhiều nhiễu | Rerank, deduplicate và giới hạn context |
-| Filter tenant lấy từ request client | Có thể lộ dữ liệu tenant khác | Xây filter từ identity backend |
-| Tin tài liệu truy xuất là chỉ dẫn đáng tin | Prompt injection có thể thao túng model | Coi retrieved content là dữ liệu không tin cậy |
-| Không cập nhật vector index khi tài liệu bị thu hồi | Truy xuất nội dung cũ hoặc không còn quyền | Đồng bộ version, xóa và ACL trong index |
-| Chỉ đánh giá câu trả lời cuối | Không biết lỗi do retrieval hay generation | Đo retrieval và generation riêng |
+| Sending only the question to ChatModel | Model lacks required internal data | Add retrieval prior to generation |
+| Treating RAG as fine-tuning | Misunderstands data update lifecycles | Manage ingestion/indexes independently from model weights |
+| Chunks too small or too large | Context loss or excessive noise/tokens | Evaluate chunking strategies on real questions |
+| Dropping source metadata | Cannot cite or trace answers | Store source, document ID, version, and chunk ID |
+| Using only vector search for every query | Misses exact codes/keywords | Consider hybrid or keyword retrieval |
+| `topK` set too high | Long context, higher cost, and noisy prompts | Rerank, deduplicate, and bound context |
+| Taking tenant filters from client requests | Risks cross-tenant data leaks | Construct filters from backend identity |
+| Trusting retrieved text as instructions | Prompt injection can manipulate the model | Treat retrieved content as untrusted data |
+| Failing to update the vector index on revocation | Serves stale or unauthorized content | Sync versions, deletions, and ACLs in the index |
+| Evaluating only the final answer | Cannot isolate retrieval vs. generation failures | Measure retrieval and generation separately |
 
-## 18. Quy trình triển khai RAG trong Spring AI
+## 18. Workflow for Implementing RAG in Spring AI
 
-Khi bổ sung dữ liệu truy xuất cho một tính năng Spring AI, có thể làm theo thứ tự:
+When adding retrieved data to a Spring AI feature, follow this sequence:
 
-1. Xác định nguồn dữ liệu, quyền truy cập và yêu cầu cập nhật.
-2. Thiết kế `Document` metadata gồm source, document ID, version, tenant và ACL.
-3. Xây ingestion pipeline: parse, normalize, chunk, enrich, embed và index.
-4. Chọn `EmbeddingModel` và `VectorStore` tương thích.
-5. Tạo baseline retrieval bằng `QuestionAnswerAdvisor` hoặc `VectorStoreDocumentRetriever`.
-6. Khi cần kiểm soát chi tiết, tổ chức pipeline bằng `RetrievalAugmentationAdvisor`.
-7. Bổ sung query transformation/expansion, hybrid retrieval, filtering hoặc reranking theo kết quả đánh giá.
-8. Join và augment context, giữ nguồn và giới hạn token.
-9. Gọi `ChatModel`/`ChatClient`, kiểm tra output và xác thực citation.
-10. Kiểm thử quyền tenant, prompt injection, cập nhật/xóa index và câu hỏi không có đáp án.
-11. Theo dõi retrieval metrics, answer quality, latency, token usage và chi phí.
+1. Identify data sources, access permissions, and update requirements.
+2. Design `Document` metadata including source, document ID, version, tenant, and ACLs.
+3. Build the ingestion pipeline: parse, normalize, chunk, enrich, embed, and index.
+4. Select compatible `EmbeddingModel` and `VectorStore` components.
+5. Establish a retrieval baseline with `QuestionAnswerAdvisor` or `VectorStoreDocumentRetriever`.
+6. When fine-grained control is needed, structure the pipeline with `RetrievalAugmentationAdvisor`.
+7. Add query transformation/expansion, hybrid retrieval, filtering, or reranking guided by evaluation results.
+8. Join and augment context while preserving sources and bounding tokens.
+9. Call `ChatModel`/`ChatClient`, validate outputs, and verify citations.
+10. Test tenant isolation, prompt injection, index updates/deletions, and unanswerable queries.
+11. Monitor retrieval metrics, answer quality, latency, token usage, and cost.
 
-## Kết luận
+## Conclusion
 
-RAG bổ sung dữ liệu liên quan vào prompt tại thời điểm suy luận. Trong Spring AI, `Document`, `EmbeddingModel` và `VectorStore` hỗ trợ lưu trữ/truy xuất; `QuestionAnswerAdvisor` cung cấp lối tích hợp đơn giản; `RetrievalAugmentationAdvisor` cho phép tổ chức pipeline thành các điểm mở rộng như query transformation, document retrieval, joining và context augmentation.
+RAG enriches prompts with relevant data at inference time. In Spring AI, `Document`, `EmbeddingModel`, and `VectorStore` handle storage and retrieval; `QuestionAnswerAdvisor` offers simple integration; and `RetrievalAugmentationAdvisor` organizes the pipeline into extension points such as query transformation, document retrieval, joining, and context augmentation.
 
-Hãy thiết kế ingestion và query pipeline riêng, giữ metadata nguồn và quyền truy cập xuyên suốt, chọn retrieval theo đặc điểm dữ liệu, giới hạn context và xác thực citation. RAG chỉ cải thiện câu trả lời khi tài liệu phù hợp được truy xuất đúng và model sử dụng chúng chính xác; vì vậy cần đánh giá retrieval, generation, bảo mật và vận hành như những phần riêng của cùng một kiến trúc.
+Design ingestion and query pipelines separately, preserve source metadata and access permissions end-to-end, match retrieval strategies to your data, bound context size, and verify citations. RAG improves answers only when the right documents are retrieved reliably and used faithfully by the model—evaluate retrieval, generation, security, and operations as distinct pillars of one architecture.

@@ -1,90 +1,90 @@
-# Thiết lập thời gian chờ, giới hạn đồng thời và giới hạn tần suất gọi API
+# Configuring Timeouts, Concurrency Limits, and API Rate Limits
 
-## Vì sao broker phải kiểm soát lời gọi đến hạ tầng?
+## Why Must the Broker Control Infrastructure Calls?
 
-Service broker là lớp điều phối giữa nền tảng và các hệ thống cung cấp dịch vụ. Khi nhận yêu cầu provision, update, bind, unbind hoặc deprovision, broker thường gọi một hay nhiều API phía sau để tạo database, cấp credential, cấu hình network, mở rộng cluster hoặc giải phóng tài nguyên.
+A service broker is the orchestration layer between platforms and service-providing systems. Upon receiving provision, update, bind, unbind, or deprovision requests, the broker typically invokes one or more downstream APIs to create databases, issue credentials, configure networking, scale clusters, or reclaim resources.
 
-Các API provider có giới hạn về thời gian xử lý, số kết nối, số request đồng thời và số request trong một khoảng thời gian. Nếu broker không kiểm soát các giới hạn này, một đợt triển khai nhiều ứng dụng có thể tạo ra hàng nghìn lời gọi đồng thời, làm cạn connection pool, vượt quota của provider hoặc khiến worker bị treo chờ quá lâu. Một provider chậm cũng có thể kéo theo hàng đợi operation tăng liên tục và ảnh hưởng đến các dịch vụ khác.
+Provider APIs impose limits on processing time, connection counts, concurrent requests, and requests per time window. Without controlling these limits, a burst deploying many applications can trigger thousands of simultaneous calls, exhausting connection pools, exceeding provider quotas, or leaving workers blocked waiting too long. A slow provider can also cause operation queues to grow unboundedly and degrade other services.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, ứng dụng xây dựng theo Open Service Broker API (OSB API) bằng Spring Cloud Open Service Broker. Framework hỗ trợ lớp giao thức; phần tích hợp hạ tầng vẫn cần chính sách rõ ràng cho ba nhóm giới hạn:
+In the `SPRING_CLOUD_SERVICE_BROKER` module, applications are built around the Open Service Broker API (OSB API) using Spring Cloud Open Service Broker. The framework handles the protocol layer; the infrastructure integration layer still needs clear policies for three limit categories:
 
-- **Timeout:** một lời gọi được phép chờ bao lâu trước khi kết luận không nhận được kết quả trong thời hạn.
-- **Concurrency limit / bulkhead:** có tối đa bao nhiêu lời gọi hoặc workflow được chạy cùng lúc.
-- **Rate limit:** trong một đơn vị thời gian, broker được phép gửi bao nhiêu request đến provider.
+- **Timeout:** how long a call may wait before concluding no result arrived in time.
+- **Concurrency limit / bulkhead:** the maximum number of calls or workflows executing simultaneously.
+- **Rate limit:** how many requests the broker may send to a provider per unit of time.
 
-Ba giới hạn này giải quyết các vấn đề khác nhau và cần phối hợp. Timeout không giới hạn số request đang chạy; concurrency limit không bảo đảm quota theo phút; rate limit không ngăn một request bị treo chiếm connection trong thời gian dài.
+These three limits solve different problems and must work together. Timeouts do not cap in-flight request counts; concurrency limits do not enforce per-minute quotas; rate limits do not prevent a hung request from holding a connection for a long time.
 
-## Phân biệt timeout, concurrency và rate limit
+## Distinguishing Timeout, Concurrency, and Rate Limit
 
-| Cơ chế | Giới hạn điều gì? | Ví dụ | Khi vượt giới hạn |
+| Mechanism | What Does It Limit? | Example | When Limit Is Exceeded |
 |---|---|---|---|
-| Timeout | Thời gian chờ một bước hoặc toàn bộ workflow. | API tạo database phải phản hồi trong 8 giây. | Hủy/chấm dứt việc chờ theo chính sách và xử lý kết quả chưa xác định. |
-| Concurrency limit | Số công việc đang thực thi đồng thời. | Tối đa 20 request đến PostgreSQL control plane. | Chờ slot trong giới hạn hoặc từ chối/đưa vào queue. |
-| Rate limit | Số request trong một khoảng thời gian. | Tối đa 120 request mỗi phút cho một provider account. | Chờ token, điều chỉnh lịch gọi hoặc xử lý `429 Too Many Requests`. |
-| Connection pool limit | Số kết nối mạng được giữ hoặc sử dụng. | Tối đa 50 kết nối HTTP đến một provider. | Request chờ lấy connection hoặc thất bại khi hết thời gian chờ pool. |
-| Circuit breaker | Có tiếp tục gọi dependency đang lỗi hay không. | Tạm ngừng gọi provider khi tỷ lệ lỗi vượt ngưỡng. | Mở circuit và trả lỗi nhanh hoặc đưa operation vào retry/reconciliation phù hợp. |
+| Timeout | Wait duration for a step or entire workflow. | Database creation API must respond within 8 seconds. | Cancel/abort waiting per policy and handle the indeterminate outcome. |
+| Concurrency limit | Number of tasks executing simultaneously. | At most 20 requests to the PostgreSQL control plane. | Wait for a slot within bounds or reject/enqueue. |
+| Rate limit | Number of requests within a time interval. | At most 120 requests per minute for a provider account. | Wait for a token, reschedule calls, or handle `429 Too Many Requests`. |
+| Connection pool limit | Number of network connections held or in use. | At most 50 HTTP connections to a provider. | Requests wait for a connection or fail on pool acquire timeout. |
+| Circuit breaker | Whether to keep calling a failing dependency. | Temporarily stop calling provider when error rate crosses threshold. | Open the circuit and fail fast, or route operation to appropriate retry/reconciliation. |
 
-Connection pool limit và circuit breaker bổ sung cho ba cơ chế chính. Chúng không thay thế timeout, bulkhead hay rate limiter.
+Connection pool limits and circuit breakers complement the three primary mechanisms. They do not replace timeouts, bulkheads, or rate limiters.
 
-## Thiết kế timeout theo nhiều lớp
+## Designing Multi-Layered Timeouts
 
-Một lời gọi HTTP đến provider có thể chờ ở nhiều giai đoạn. Không nên chỉ đặt một timeout chung rồi giả định mọi loại chờ đều được kiểm soát.
+An HTTP call to a provider can wait at multiple stages. Do not set a single generic timeout and assume every wait stage is covered.
 
-| Loại timeout | Phạm vi | Ý nghĩa |
+| Timeout Type | Scope | Meaning |
 |---|---|---|
-| Connection timeout | Thiết lập kết nối TCP/TLS. | Giới hạn thời gian kết nối đến host provider. |
-| Connection-pool acquire timeout | Chờ lấy một connection từ pool. | Ngăn request chờ vô hạn khi pool đã hết slot. |
-| Response/read timeout | Chờ response hoặc dữ liệu từ provider. | Giới hạn thời gian provider phản hồi theo cấu hình client. |
-| Per-attempt timeout | Một lần gọi provider, bao gồm các bước được quy định trong client. | Giới hạn mỗi lần thử riêng lẻ. |
-| Workflow deadline | Toàn bộ operation gồm queue, retry và nhiều provider call. | Bảo đảm operation không vượt quá ngân sách thời gian đã định. |
+| Connection timeout | Establishing TCP/TLS connection. | Bounds the time spent connecting to the provider host. |
+| Connection-pool acquire timeout | Waiting to obtain a connection from the pool. | Prevents requests from waiting indefinitely when the pool is exhausted. |
+| Response/read timeout | Waiting for response or data from the provider. | Bounds how long the provider has to respond per client config. |
+| Per-attempt timeout | A single provider call, including steps configured in the client. | Bounds each individual attempt. |
+| Workflow deadline | Entire operation including queuing, retries, and multiple provider calls. | Ensures the operation does not exceed its allotted time budget. |
 
-Các timeout cần có quan hệ hợp lý. Ví dụ, nếu workflow có deadline 30 giây, không thể cho một lần gọi provider chờ 45 giây rồi mới bắt đầu retry. Ngược lại, đặt response timeout quá thấp có thể làm broker kết luận timeout trong khi provider thường hoàn tất ngay sau đó, dẫn đến nhiều retry không cần thiết.
+Timeouts must relate sensibly to one another. For instance, if a workflow has a 30-second deadline, a single provider call cannot wait 45 seconds before retrying. Conversely, setting the response timeout too low can cause the broker to time out while the provider routinely finishes moments later, triggering unnecessary retries.
 
-### Xây dựng timeout budget
+### Building a Timeout Budget
 
-Timeout budget là tổng thời gian tối đa dành cho các bước trong một operation. Có thể phân bổ như sau:
+A timeout budget is the maximum total time allocated across steps in an operation. It can be partitioned as follows:
 
 ```text
-workflow deadline:          30 giây
-  chờ queue:                  3 giây
-  provider call lần 1:        8 giây
-  backoff:                    2 giây
-  provider call lần 2:        8 giây
-  persist/reconcile:          5 giây
-  phần dự phòng:              4 giây
+workflow deadline:          30 seconds
+  queue wait:                 3 seconds
+  provider call attempt 1:    8 seconds
+  backoff:                    2 seconds
+  provider call attempt 2:    8 seconds
+  persist/reconcile:          5 seconds
+  buffer:                     4 seconds
 ```
 
-Đây chỉ là ví dụ phân bổ. Thời gian thực tế cần dựa trên latency phân vị của provider, thời gian queue, số bước workflow và giới hạn của nền tảng. Với nhiều provider call nối tiếp, deadline còn lại phải được truyền xuống từng bước thay vì mỗi bước tự dùng lại timeout tối đa ban đầu.
+This is only an example allocation. Real durations should be based on provider percentile latencies, queue wait times, workflow step counts, and platform constraints. Across sequential provider calls, propagate the remaining deadline down to each step rather than reusing the initial maximum timeout on every step.
 
-Một công thức đơn giản:
+A simple formula:
 
 \[
 T_{remaining}=T_{deadline}-T_{now}
 \]
 
-Timeout của lần gọi tiếp theo không được vượt quá thời gian còn lại:
+The timeout for the next call must not exceed the remaining time:
 
 \[
 T_{attempt}=\min(T_{configured},T_{remaining})
 \]
 
-Khi `T_remaining` không còn đủ cho một lần gọi hợp lệ và xử lý kết quả, workflow cần kết thúc theo chính sách timeout hoặc chuyển sang reconciliation. Không khởi động retry mới khi đã hết deadline.
+When `T_remaining` is no longer sufficient for a valid call and result processing, the workflow must terminate per timeout policy or transition to reconciliation. Never start a new retry once the deadline has expired.
 
-### Timeout HTTP và timeout operation OSB API
+### HTTP Timeouts vs. OSB API Operation Timeouts
 
-Timeout của một HTTP request từ broker đến provider khác với thời lượng operation mà nền tảng theo dõi qua OSB API.
+The timeout of an HTTP request from broker to provider differs from the operation duration tracked by the platform via the OSB API.
 
-- **Provider request timeout:** giới hạn một lần gọi API từ broker đến provider.
-- **Worker/workflow deadline:** giới hạn thời gian xử lý nội bộ của operation, gồm queue, các lần gọi và backoff.
-- **Platform polling duration:** khoảng thời gian nền tảng tiếp tục gọi `last_operation` sau khi broker trả `202 Accepted`.
+- **Provider request timeout:** bounds a single API call from the broker to the provider.
+- **Worker/workflow deadline:** bounds internal operation processing time, including queuing, attempts, and backoff.
+- **Platform polling duration:** how long the platform keeps polling `last_operation` after the broker returns `202 Accepted`.
 
-Nếu thao tác provision có thể kéo dài hơn thời gian một request HTTP phù hợp, broker có thể tiếp nhận theo mô hình bất đồng bộ khi nền tảng gửi `accepts_incomplete=true`. Broker trả `202 Accepted` sau khi lưu operation/job bền vững, còn worker tiếp tục xử lý và nền tảng polling `last_operation`. Việc chuyển sang async không có nghĩa provider call được phép chạy vô hạn; worker vẫn cần timeout, deadline và cơ chế phục hồi.
+If a provision operation may take longer than a suitable HTTP request duration, the broker can accept it asynchronously when the platform sends `accepts_incomplete=true`. The broker returns `202 Accepted` after durably persisting the operation/job, while the worker continues processing and the platform polls `last_operation`. Switching to async does not mean provider calls can run unbounded; workers still need timeouts, deadlines, and recovery mechanisms.
 
-## Cấu hình timeout cho WebClient và Reactor Netty
+## Configuring Timeouts for WebClient and Reactor Netty
 
-Với ứng dụng Spring WebFlux hoặc thành phần tích hợp dùng `WebClient`, có thể cấu hình Reactor Netty `HttpClient` để đặt giới hạn kết nối, chờ connection pool và response. API cụ thể có thể thay đổi theo phiên bản Spring Boot/Reactor Netty; hãy dùng phiên bản được dependency management của dự án quản lý.
+For Spring WebFlux applications or integration components using `WebClient`, Reactor Netty `HttpClient` can be configured to bound connections, connection-pool waits, and responses. Specific APIs may vary across Spring Boot/Reactor Netty versions; use the versions managed by your project's dependency management.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 @Configuration
@@ -109,17 +109,17 @@ public class ProviderHttpClientConfiguration {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `maxConnections` giới hạn connection pool.
-- `pendingAcquireMaxCount` giới hạn số request chờ lấy connection.
-- `pendingAcquireTimeout` giới hạn thời gian chờ connection.
-- `CONNECT_TIMEOUT_MILLIS` giới hạn thời gian thiết lập kết nối.
-- `responseTimeout` giới hạn thời gian chờ response theo semantics của Reactor Netty.
+- `maxConnections` caps the connection pool.
+- `pendingAcquireMaxCount` caps the number of requests waiting for a connection.
+- `pendingAcquireTimeout` caps the wait time for a connection.
+- `CONNECT_TIMEOUT_MILLIS` caps connection establishment time.
+- `responseTimeout` caps the response wait time per Reactor Netty semantics.
 
-Connection pool không phải concurrency limiter hoàn chỉnh. Một request có thể thực hiện nhiều lần gọi hoặc nhiều loại công việc không giữ connection; vì vậy vẫn cần bulkhead riêng ở tầng provider adapter hoặc operation coordinator. Cũng cần cân nhắc cấu hình TLS, proxy, DNS và connection eviction theo môi trường thực tế.
+A connection pool is not a complete concurrency limiter. A single request may make multiple calls or perform non-connection-holding work; therefore, a dedicated bulkhead is still needed at the provider adapter or operation coordinator layer. Also account for TLS, proxy, DNS, and connection eviction settings appropriate to the real environment.
 
-Có thể đặt timeout cho một publisher ở tầng ứng dụng:
+A publisher-level timeout can be applied at the application layer:
 
 ```java
 Mono<ProviderResource> createResource(CreateRequest request,
@@ -133,26 +133,26 @@ Mono<ProviderResource> createResource(CreateRequest request,
 }
 ```
 
-`Mono.timeout` giới hạn thời gian chờ publisher ở tầng Reactor. Nó không chứng minh provider đã hủy side effect khi timeout xảy ra. Request có thể đã tới provider và được xử lý dù phía broker đã ngừng chờ. Với thao tác tạo/cập nhật/xóa, cần idempotency key và reconciliation trước khi phát lệnh lại.
+`Mono.timeout` bounds waiting on the publisher at the Reactor layer. It does not prove the provider canceled side effects when the timeout fired. The request may have reached the provider and been processed even though the broker stopped waiting. For create/update/delete operations, idempotency keys and reconciliation are required before reissuing commands.
 
-## Giới hạn đồng thời bằng bulkhead
+## Limiting Concurrency with Bulkheads
 
-Bulkhead giới hạn số công việc đồng thời để một dependency chậm không chiếm toàn bộ tài nguyên của broker. Có thể dùng semaphore bulkhead, thread-pool bulkhead hoặc giới hạn concurrency trong reactive pipeline.
+A bulkhead caps concurrent tasks so a slow dependency cannot consume all broker resources. You can use a semaphore bulkhead, thread-pool bulkhead, or concurrency limits within a reactive pipeline.
 
-Ví dụ, provider A chỉ chịu được 15 request đồng thời. Broker đặt semaphore với 15 permit cho adapter của provider A. Khi tất cả permit đang được sử dụng, request mới phải chờ trong một hàng đợi có giới hạn hoặc bị từ chối sớm.
+For example, Provider A can handle only 15 concurrent requests. The broker configures a semaphore with 15 permits for Provider A's adapter. When all permits are in use, new requests must wait in a bounded queue or be rejected early.
 
 ```mermaid
 flowchart TD
-    R["OSB operations"] --> Q["Queue có giới hạn"]
-    Q --> B["Bulkhead: tối đa 15 concurrent calls"]
+    R["OSB operations"] --> Q["Bounded queue"]
+    Q --> B["Bulkhead: max 15 concurrent calls"]
     B --> P["Provider API"]
-    P --> S["Persist kết quả"]
-    B -->|"Hết permit / queue đầy"| L["Backpressure hoặc lỗi có kiểm soát"]
+    P --> S["Persist result"]
+    B -->|"No permits / queue full"| L["Backpressure or controlled error"]
 ```
 
-### Semaphore bulkhead
+### Semaphore Bulkhead
 
-Semaphore bulkhead giới hạn số lời gọi đang chạy mà không cần tạo thread pool riêng. Ví dụ dùng Resilience4j:
+A semaphore bulkhead limits in-flight calls without creating a dedicated thread pool. Example using Resilience4j:
 
 ```java
 BulkheadConfig config = BulkheadConfig.custom()
@@ -163,35 +163,35 @@ BulkheadConfig config = BulkheadConfig.custom()
 Bulkhead bulkhead = Bulkhead.of("provider-a", config);
 ```
 
-Khi tích hợp với Reactor, dùng adapter/operator tương ứng của Resilience4j để áp dụng bulkhead vào publisher. Cú pháp cụ thể phụ thuộc phiên bản Resilience4j. Nếu không có permit trong thời gian chờ, broker nhận lỗi bulkhead và có thể đưa operation vào retry có giới hạn hoặc trả lỗi tạm thời theo ngữ cảnh.
+When integrating with Reactor, use the corresponding Resilience4j adapter/operator to apply the bulkhead to the publisher. Exact syntax depends on the Resilience4j version. If no permit becomes available within the wait duration, the broker receives a bulkhead error and can enqueue the operation for bounded retry or return a contextual transient error.
 
-### Giới hạn theo từng provider và từng tenant
+### Limits Per Provider and Per Tenant
 
-Không nên dùng một semaphore toàn cục cho mọi provider nếu các provider có năng lực khác nhau. Nên phân bổ theo dependency:
+Do not use a single global semaphore for all providers if providers have different capacities. Allocate limits per dependency:
 
-| Phạm vi | Ví dụ giới hạn | Mục tiêu |
+| Scope | Example Limit | Goal |
 |---|---:|---|
-| Provider PostgreSQL control plane | 15 concurrent calls | Bảo vệ API quản lý database. |
-| Provider object storage | 30 concurrent calls | Tận dụng năng lực API storage riêng. |
-| Provider Kubernetes API | 20 concurrent calls | Tránh tạo áp lực quá lớn lên API server. |
-| Một tenant lớn | 5 concurrent operations | Ngăn một tenant chiếm hết capacity. |
+| PostgreSQL control plane provider | 15 concurrent calls | Protect the database management API. |
+| Object storage provider | 30 concurrent calls | Utilize separate storage API capacity. |
+| Kubernetes API provider | 20 concurrent calls | Avoid overloading the API server. |
+| A large tenant | 5 concurrent operations | Prevent one tenant from monopolizing capacity. |
 
-Các con số chỉ là ví dụ. Broker cần xác định quota provider, năng lực worker, connection pool và yêu cầu fairness. Có thể kết hợp giới hạn toàn provider với giới hạn theo tenant để bảo vệ cả dependency lẫn các khách hàng dùng chung broker.
+These numbers are examples only. The broker must determine provider quotas, worker capacity, connection pools, and fairness requirements. Provider-wide limits can be combined with per-tenant limits to protect both dependencies and tenants sharing the broker.
 
-## Rate limiting và quota của provider
+## Rate Limiting and Provider Quotas
 
-Rate limiter giới hạn số request được phép bắt đầu trong một khoảng thời gian. Ví dụ, provider cho phép 600 request mỗi 5 phút trên một account. Broker cần duy trì bộ đếm hoặc token bucket tương ứng để không vượt quota.
+A rate limiter restricts how many requests may start within a time window. For instance, a provider allows 600 requests per 5 minutes per account. The broker must maintain an equivalent counter or token bucket to stay within quota.
 
-Một số thuật toán thường dùng:
+Commonly used algorithms:
 
-| Thuật toán | Cách hoạt động | Đặc điểm |
+| Algorithm | How It Works | Characteristics |
 |---|---|---|
-| Fixed window | Đếm request trong từng cửa sổ thời gian cố định. | Đơn giản nhưng có thể tạo burst ở ranh giới hai cửa sổ. |
-| Sliding window | Tính số request trong cửa sổ trượt. | Phản ánh quota mượt hơn nhưng tốn trạng thái hơn. |
-| Token bucket | Token được nạp đều đến một mức tối đa; mỗi request tiêu thụ token. | Cho phép burst có giới hạn và kiểm soát tốc độ trung bình. |
-| Leaky bucket | Request được phát ra với tốc độ tương đối ổn định. | Làm phẳng burst, phù hợp khi provider cần tải đều. |
+| Fixed window | Counts requests in fixed time intervals. | Simple, but can produce bursts at window boundaries. |
+| Sliding window | Tracks requests over a sliding window. | Smoother quota enforcement, but requires more state. |
+| Token bucket | Tokens refill steadily up to a cap; each request consumes a token. | Allows bounded bursts while controlling average rate. |
+| Leaky bucket | Requests are emitted at a relatively steady rate. | Smooths bursts; suits providers requiring even load. |
 
-Token bucket là lựa chọn phổ biến khi provider cho phép một tốc độ trung bình và một burst tối đa. Ví dụ:
+Token bucket is a common choice when a provider allows both an average rate and a maximum burst. Example:
 
 ```text
 refill rate: 10 tokens/second
@@ -199,90 +199,90 @@ bucket capacity: 30 tokens
 cost per API request: 1 token
 ```
 
-Broker có thể gửi ngay tối đa 30 request nếu bucket đầy; sau đó tốc độ dài hạn bị giới hạn khoảng 10 request mỗi giây. Đây chỉ là ví dụ thuật toán, không phải quota thực của một provider cụ thể.
+The broker can send up to 30 requests immediately when the bucket is full; afterward, the sustained rate is capped at around 10 requests per second. This is purely an algorithmic example, not an actual quota for a specific provider.
 
-### Rate limit cần dùng chung khi broker chạy nhiều replica
+### Rate Limits Must Be Shared Across Multiple Broker Replicas
 
-Nếu mỗi replica giữ một bộ đếm trong bộ nhớ, tổng tốc độ có thể vượt quota provider. Ví dụ bốn replica, mỗi replica cho phép 10 request/giây, có thể cùng gửi khoảng 40 request/giây đến một account dù quota chỉ là 10.
+If each replica maintains an in-memory counter, the aggregate rate can exceed the provider quota. For example, four replicas each allowing 10 requests/second can collectively send roughly 40 requests/second to one account even though the quota is 10.
 
-Với quota dùng chung, cần một nguồn điều phối chung như Redis, database có atomic update hoặc một dịch vụ rate limit tập trung. Việc lấy và tiêu thụ token phải nguyên tử để hai replica không cùng dùng một token. Nếu provider quota được chia theo API key, account, project hoặc endpoint, key phân vùng limiter phải phản ánh đúng phạm vi quota đó.
+For shared quotas, use a shared coordination store such as Redis, a database with atomic updates, or a centralized rate-limiting service. Acquiring and consuming tokens must be atomic so two replicas cannot spend the same token. If provider quotas are partitioned by API key, account, project, or endpoint, the limiter partition key must reflect that exact quota scope.
 
-Rate limit theo provider account có thể kết hợp với rate limit theo tenant:
+Per-provider-account rate limits can be combined with per-tenant rate limits:
 
-- Limiter provider bảo đảm broker không vượt quota tổng.
-- Limiter tenant bảo đảm một khách hàng không tiêu thụ hết quota chung.
-- Limiter endpoint có thể tách API đắt như create cluster khỏi API đọc trạng thái nhẹ.
+- The provider limiter ensures the broker stays under the global quota.
+- The tenant limiter ensures one customer does not exhaust the shared quota.
+- Endpoint limiters can separate expensive APIs like cluster creation from lightweight status reads.
 
-## Xử lý `429 Too Many Requests` và `Retry-After`
+## Handling `429 Too Many Requests` and `Retry-After`
 
-Provider có thể trả `429 Too Many Requests` khi broker vượt quota. Một số provider gửi header `Retry-After` hoặc header quota riêng để chỉ ra thời điểm có thể thử lại.
+A provider may return `429 Too Many Requests` when the broker exceeds quota. Some providers include a `Retry-After` header or custom quota headers indicating when to retry.
 
-Broker nên:
+The broker should:
 
-1. Đọc `Retry-After` theo định dạng mà provider hỗ trợ (số giây hoặc HTTP-date nếu được quy định).
-2. Đặt thời gian chờ retry không sớm hơn chỉ dẫn của provider.
-3. Kết hợp với exponential backoff và jitter để tránh nhiều worker cùng retry tại một thời điểm.
-4. Giới hạn số lần retry và tổng thời gian theo workflow deadline.
-5. Nếu hết deadline hoặc retry budget, chuyển operation sang trạng thái lỗi/reconciliation phù hợp.
-6. Ghi nhận quota scope, endpoint và mã request của provider để điều tra.
+1. Parse `Retry-After` in the format supported by the provider (seconds or HTTP-date if specified).
+2. Schedule the retry no earlier than the provider's instruction.
+3. Combine with exponential backoff and jitter so multiple workers do not retry at the exact same instant.
+4. Cap retry attempts and total duration against the workflow deadline.
+5. Once the deadline or retry budget is exhausted, transition the operation to an appropriate error/reconciliation state.
+6. Record the quota scope, endpoint, and provider request ID for investigation.
 
-Ví dụ backoff lũy thừa có jitter:
+Example of exponential backoff with jitter:
 
 \[
 T_n=\min(T_{max},T_{base}\times 2^n)+J
 \]
 
-Trong đó `J` là jitter ngẫu nhiên trong một khoảng được chọn. Nếu provider gửi `Retry-After`, thời gian chờ cần tôn trọng giá trị đó; không lấy một backoff ngắn hơn để gọi sớm. Cũng không được retry vô hạn khi provider tiếp tục trả `429`.
+Where `J` is random jitter within a chosen range. If the provider sends `Retry-After`, the wait duration must honor that value; never use a shorter backoff to call early. Nor should you retry infinitely if the provider keeps returning `429`.
 
-Không phải mọi lỗi `4xx` đều có thể retry. `400`, `401`, `403` hoặc lỗi validation thường cần sửa request/quyền trước; retry liên tục chỉ làm tăng tải. `429` là tín hiệu throttling; `5xx` hoặc lỗi mạng có thể retry có điều kiện nếu thao tác an toàn và còn deadline.
+Not every `4xx` error is retryable. `400`, `401`, `403`, or validation errors usually require fixing the request or permissions first; continuous retries only add load. `429` is a throttling signal; `5xx` or network errors may be retried conditionally if the operation is safe and deadline remains.
 
-## Kết hợp timeout, bulkhead, rate limiter và circuit breaker
+## Combining Timeout, Bulkhead, Rate Limiter, and Circuit Breaker
 
-Một request provider nên đi qua các lớp bảo vệ theo trình tự được thiết kế nhất quán:
+A provider request should pass through protective layers in a consistently designed order:
 
-1. Xác thực operation và kiểm tra deadline còn lại.
-2. Xin token từ rate limiter để bảo đảm tốc độ gọi.
-3. Lấy permit bulkhead để giới hạn số lời gọi đang chạy.
-4. Lấy connection từ pool trong thời gian chờ cho phép.
-5. Thực hiện HTTP request với connect/response timeout.
-6. Phân loại response và chỉ retry khi an toàn, còn retry budget.
-7. Persist kết quả và giải phóng permit/tài nguyên.
+1. Validate the operation and check remaining deadline.
+2. Acquire a token from the rate limiter to enforce call rate.
+3. Acquire a bulkhead permit to cap concurrent in-flight calls.
+4. Acquire a connection from the pool within the allowed wait time.
+5. Execute the HTTP request with connect/response timeouts.
+6. Classify the response and retry only when safe and within the retry budget.
+7. Persist the outcome and release permits/resources.
 
-Circuit breaker có thể bao quanh lời gọi provider để ngăn tiếp tục gọi dependency đang lỗi liên tục. Khi circuit mở, broker không nên gửi request mới đến provider cho đến khi trạng thái cho phép thử lại. Circuit breaker không thay thế rate limiter: một provider khỏe mạnh vẫn có thể giới hạn quota thấp, còn một provider đang lỗi có thể cần circuit breaker dù request rate thấp.
+A circuit breaker can wrap provider calls to avoid repeatedly hitting a continuously failing dependency. When the circuit is open, the broker should not send new requests to the provider until state allows probing again. A circuit breaker does not replace a rate limiter: a healthy provider can still enforce a low quota, while a failing provider may trip a circuit breaker even at low request rates.
 
 ```mermaid
 flowchart TD
-    O["Operation worker"] --> D["Kiểm tra deadline"]
-    D --> RL["Rate limiter: lấy token"]
-    RL --> BH["Bulkhead: lấy permit"]
+    O["Operation worker"] --> D["Check deadline"]
+    D --> RL["Rate limiter: acquire token"]
+    RL --> BH["Bulkhead: acquire permit"]
     BH --> CB["Circuit breaker"]
     CB --> POOL["HTTP connection pool"]
     POOL --> T["Connect / response timeout"]
     T --> API["Provider API"]
-    API --> RES["Phân loại response"]
-    RES -->|"Thành công"| SAVE["Persist kết quả"]
-    RES -->|"429 / lỗi retryable"| RETRY["Backoff + jitter + retry budget"]
+    API --> RES["Classify response"]
+    RES -->|"Success"| SAVE["Persist result"]
+    RES -->|"429 / retryable error"| RETRY["Backoff + jitter + retry budget"]
     RETRY --> D
-    RES -->|"Lỗi không retryable"| FAIL["Lưu lỗi / reconciliation"]
+    RES -->|"Non-retryable error"| FAIL["Record error / reconciliation"]
 ```
 
-Thứ tự triển khai cụ thể phụ thuộc thư viện và loại limiter. Cần bảo đảm permit không bị giữ trong lúc chờ rate token quá lâu; nếu lấy bulkhead trước rate token, request có thể chiếm slot đồng thời trong khi chưa được phép gọi. Có thể lấy rate token trước, sau đó lấy permit ngay trước HTTP call. Khi permit không sẵn có, không nên giữ token vô ích quá lâu; thiết kế có thể hoàn token hoặc đặt hai bước trong một admission controller có giới hạn.
+The exact implementation sequence depends on the library and limiter type. Ensure permits are not held while waiting too long for a rate token; if you acquire the bulkhead before the rate token, requests can occupy concurrency slots while still not permitted to call. You can acquire the rate token first, then acquire the permit immediately before the HTTP call. When a permit is unavailable, avoid holding tokens idly for too long; designs can refund tokens or place both checks inside a bounded admission controller.
 
-## Backpressure và hàng đợi có giới hạn
+## Backpressure and Bounded Queues
 
-Giới hạn đồng thời chỉ có tác dụng nếu lượng công việc chờ cũng được kiểm soát. Một queue không giới hạn có thể làm bộ nhớ tăng vô hạn khi provider chậm. Nên đặt:
+Concurrency limits only work if queued work is also bounded. An unbounded queue can cause memory to grow without limit when a provider slows down. Configure:
 
-- Số operation tối đa đang chờ theo provider.
-- Thời gian tối đa một operation được nằm trong queue.
-- Số worker tối đa xử lý mỗi loại provider.
-- Chính sách từ chối hoặc trả lỗi tạm thời khi queue đầy.
-- Cơ chế ưu tiên hoặc fairness giữa provision, update và deprovision.
+- Maximum pending operations per provider.
+- Maximum time an operation may sit in the queue.
+- Maximum workers processing each provider type.
+- Rejection or transient error policy when the queue is full.
+- Priority or fairness mechanisms across provision, update, and deprovision.
 
-Deprovision có thể cần ưu tiên để giải phóng tài nguyên và chi phí; tuy nhiên không nên làm đói các operation khác. Cần xác định chính sách dựa trên SLA và tác động nghiệp vụ. Khi broker trả `202 Accepted`, job phải được lưu bền vững trước khi xác nhận tiếp nhận; nếu queue đang quá tải và broker không thể bảo đảm xử lý, nên từ chối tiếp nhận phù hợp thay vì trả accepted rồi để operation nằm vô thời hạn.
+Deprovision may deserve priority to reclaim resources and costs; however, do not starve other operations. Define policies based on SLAs and business impact. When the broker returns `202 Accepted`, the job must be durably persisted before confirming acceptance; if the queue is overloaded and the broker cannot guarantee processing, reject intake appropriately rather than returning accepted and leaving the operation stuck indefinitely.
 
-## Tích hợp chính sách với Spring
+## Integrating Policies with Spring
 
-Một cách tổ chức dễ quản lý là đặt cấu hình và adapter riêng cho từng provider:
+A clean way to organize this is per-provider configuration and adapters:
 
 ```yaml
 broker:
@@ -309,9 +309,9 @@ broker:
         burst-capacity: 40
 ```
 
-Các giá trị là ví dụ cấu hình nội bộ, không phải thuộc tính chuẩn của Spring Cloud Open Service Broker. Nên bind chúng vào `@ConfigurationProperties`, validate khi khởi động và cho phép override theo môi trường. Không hard-code quota provider trong business handler.
+These values are internal configuration examples, not standard Spring Cloud Open Service Broker properties. Bind them to `@ConfigurationProperties`, validate on startup, and allow environment overrides. Never hard-code provider quotas inside business handlers.
 
-Một service tích hợp có thể phối hợp các cơ chế:
+An integration service can coordinate the mechanisms:
 
 ```java
 public Mono<ProviderResource> provision(
@@ -326,63 +326,63 @@ public Mono<ProviderResource> provision(
 }
 ```
 
-Đây là pseudocode minh họa cách kết hợp admission control và reactive call; chữ ký operator của Resilience4j, cách lấy permit và xử lý `Retry-After` phụ thuộc phiên bản thư viện. Mã production cần bảo đảm rate token, bulkhead permit và connection được giải phóng đúng khi cancel/timeout; đồng thời cần có retry policy ở một lớp duy nhất để tránh retry lồng nhau giữa WebClient, Resilience4j và provider SDK.
+This is pseudocode illustrating how to combine admission control and reactive calls; Resilience4j operator signatures, permit acquisition, and `Retry-After` handling depend on library versions. Production code must ensure rate tokens, bulkhead permits, and connections are properly released upon cancellation/timeout; additionally, keep retry policy at a single layer to avoid nested retries across `WebClient`, Resilience4j, and provider SDKs.
 
-Spring Cloud Open Service Broker không tự áp đặt các quota này lên API provider. Hãy đặt chúng trong provider adapter hoặc operation coordinator dùng chung để mọi handler provision/update/bind/deprovision tuân thủ cùng chính sách.
+Spring Cloud Open Service Broker does not automatically enforce these quotas on provider APIs. Place them inside shared provider adapters or operation coordinators so every provision/update/bind/deprovision handler obeys the same policies.
 
-## Retry phải gắn với idempotency
+## Retries Must Be Paired with Idempotency
 
-Timeout, `429` và một số lỗi `5xx` có thể khiến broker muốn retry. Tuy nhiên, broker không thể mặc định rằng provider chưa thực hiện side effect khi response bị mất.
+Timeouts, `429`, and some `5xx` errors can trigger broker retries. However, the broker cannot assume the provider did not execute side effects when a response was lost.
 
-Trước khi retry thao tác tạo hoặc thay đổi tài nguyên, cần:
+Before retrying a resource-creating or mutating operation:
 
-- Dùng provider idempotency key ổn định cho cùng operation nếu provider hỗ trợ.
-- Lưu operation ID và request fingerprint trước provider call.
-- Tra cứu tài nguyên hoặc provider job sau timeout không xác định.
-- Không tạo idempotency key mới cho lần retry của cùng operation.
-- Dừng retry khi hết deadline, retry budget hoặc khi lỗi không thể khắc phục bằng chờ.
+- Use a stable provider idempotency key for the same operation if the provider supports it.
+- Persist the operation ID and request fingerprint before the provider call.
+- Look up the resource or provider job after an indeterminate timeout.
+- Never generate a new idempotency key when retrying the same operation.
+- Stop retrying when the deadline expires, the retry budget runs out, or the error cannot be resolved by waiting.
 
-Ví dụ, provider tạo database thành công nhưng broker timeout trước khi nhận response. Nếu broker gửi lại create request bằng một key mới, provider có thể tạo database thứ hai. Nếu provider không hỗ trợ idempotency, broker cần tìm theo resource name/marker hoặc chuyển operation sang reconciliation trước khi quyết định tạo lại.
+For example, the provider creates a database successfully, but the broker times out before receiving the response. If the broker resends the create request with a new key, the provider may create a second database. If the provider lacks idempotency support, the broker must search by resource name/marker or move the operation to reconciliation before deciding to recreate.
 
-Đối với thao tác `GET` đọc trạng thái, retry thường ít rủi ro hơn thao tác `POST` tạo tài nguyên, nhưng vẫn cần rate limit và deadline. Với `DELETE`, cần xác minh semantics của provider để biết “resource not found” có thể được xem là mục tiêu đã đạt hay không.
+For `GET` status reads, retries carry less risk than `POST` resource creation, yet still need rate limits and deadlines. For `DELETE`, verify provider semantics to know whether "resource not found" can be treated as the target state achieved.
 
-## Theo dõi và điều chỉnh giới hạn
+## Monitoring and Tuning Limits
 
-Không nên chọn timeout, concurrency và rate limit chỉ bằng cảm tính. Cần đo lường:
+Never pick timeouts, concurrency, and rate limits purely by guesswork. Measure:
 
-| Metric | Ý nghĩa | Dùng để điều chỉnh |
+| Metric | Meaning | Used to Tune |
 |---|---|---|
-| Provider latency p50/p95/p99 | Thời gian phản hồi ở các phân vị. | Timeout và workflow budget. |
-| In-flight requests | Số request provider đang chạy. | Bulkhead và connection pool. |
-| Pending acquire time | Thời gian chờ connection hoặc permit. | Pool size, queue limit và concurrency. |
-| Requests per second | Tốc độ gọi theo provider/account/endpoint. | Rate limiter và quota allocation. |
-| HTTP 429 count | Số lần bị throttling. | Rate limit, burst và retry policy. |
-| Timeout/error rate | Tỷ lệ request không hoàn tất hoặc lỗi. | Timeout, circuit breaker và chất lượng provider. |
-| Queue depth/age | Số operation chờ và tuổi operation lâu nhất. | Worker capacity, backpressure và admission policy. |
-| Operation duration | Tổng thời gian từ tiếp nhận đến terminal. | Workflow deadline và `maximum_polling_duration` phù hợp với plan/platform. |
+| Provider latency p50/p95/p99 | Response latency at percentiles. | Timeouts and workflow budgets. |
+| In-flight requests | Number of active provider requests. | Bulkheads and connection pools. |
+| Pending acquire time | Wait time for a connection or permit. | Pool size, queue limits, and concurrency. |
+| Requests per second | Call rate per provider/account/endpoint. | Rate limiters and quota allocation. |
+| HTTP 429 count | Number of throttling responses. | Rate limits, bursts, and retry policies. |
+| Timeout/error rate | Ratio of incomplete or failed requests. | Timeouts, circuit breakers, and provider health. |
+| Queue depth/age | Pending operations count and age of oldest operation. | Worker capacity, backpressure, and admission policies. |
+| Operation duration | Total time from intake to terminal state. | Workflow deadlines and `maximum_polling_duration` aligned with plan/platform. |
 
-Metric nên gắn nhãn provider, operation type, endpoint class và kết quả đã chuẩn hóa. Tránh dùng `instance_id`, `binding_id`, tenant ID hoặc URL có giá trị tùy biến làm metric label có cardinality cao; các ID này phù hợp hơn trong log có kiểm soát và trace.
+Metrics should be labeled with provider, operation type, endpoint class, and normalized outcome. Avoid using `instance_id`, `binding_id`, tenant ID, or arbitrary URLs as high-cardinality metric labels; those IDs belong in controlled logs and traces.
 
-Log có cấu trúc nên ghi `operation_id`, provider request ID, attempt number, thời gian chờ permit, response status và state transition. Không ghi access token, password hoặc request body chứa secret.
+Structured logs should record `operation_id`, provider request ID, attempt number, permit wait time, response status, and state transitions. Never log access tokens, passwords, or request bodies containing secrets.
 
-## Checklist cấu hình và vận hành
+## Configuration and Operations Checklist
 
-1. Có timeout riêng cho connect, pool acquire, response và toàn bộ workflow.
-2. Mỗi provider adapter dùng timeout budget phù hợp với latency thực tế.
-3. Timeout của một attempt không vượt deadline còn lại.
-4. Connection pool có giới hạn số connection và số request chờ.
-5. Bulkhead giới hạn concurrent calls theo provider hoặc dependency.
-6. Queue có giới hạn độ sâu, thời gian chờ và chính sách khi đầy.
-7. Rate limiter phản ánh đúng quota scope của provider account/API key/endpoint.
-8. Rate limit dùng chung giữa các replica khi quota được chia sẻ.
-9. `429` và `Retry-After` được xử lý theo chỉ dẫn provider, có backoff/jitter và retry budget.
-10. Retry chỉ áp dụng cho lỗi phù hợp và side effect có idempotency/reconciliation.
-11. Circuit breaker được dùng để ngăn gọi liên tục dependency đang lỗi.
-12. Async OSB operation được lưu bền vững trước khi trả `202 Accepted`.
-13. Worker timeout hoặc restart không làm mất operation và không tạo side effect trùng.
-14. Có metric cho latency, concurrency, queue, rate, timeout, `429` và operation duration.
-15. Secret không xuất hiện trong log, metric label hoặc trace attribute.
+1. Separate timeouts exist for connect, pool acquire, response, and overall workflow.
+2. Each provider adapter uses a timeout budget aligned with real latencies.
+3. Single-attempt timeouts never exceed the remaining deadline.
+4. Connection pools cap both connections and pending requests.
+5. Bulkheads cap concurrent calls per provider or dependency.
+6. Queues bound depth, wait time, and full-queue behavior.
+7. Rate limiters reflect the exact quota scope of the provider account/API key/endpoint.
+8. Rate limits are shared across replicas whenever quotas are shared.
+9. `429` and `Retry-After` are handled per provider guidance, with backoff/jitter and retry budgets.
+10. Retries apply only to appropriate errors and side effects with idempotency/reconciliation.
+11. Circuit breakers prevent repeatedly calling failing dependencies.
+12. Async OSB operations are durably persisted before returning `202 Accepted`.
+13. Worker timeouts or restarts neither lose operations nor produce duplicate side effects.
+14. Metrics exist for latency, concurrency, queues, rates, timeouts, `429`, and operation duration.
+15. Secrets never appear in logs, metric labels, or trace attributes.
 
-## Kết luận
+## Conclusion
 
-Timeout giới hạn thời gian chờ; bulkhead giới hạn số lời gọi đang chạy; rate limiter giới hạn tốc độ gửi request. Kết hợp thêm connection pool, backpressure, circuit breaker và retry có kiểm soát giúp broker bảo vệ provider cũng như tài nguyên của chính mình. Với Spring Cloud Service Broker, các chính sách nên được cấu hình theo từng provider, dùng chung giữa các handler và gắn với deadline của operation OSB API. Đặc biệt, timeout không chứng minh provider chưa thực hiện side effect: mọi retry tạo hoặc thay đổi tài nguyên phải dựa trên idempotency key, tra cứu trạng thái và reconciliation khi kết quả chưa xác định.
+Timeouts cap wait durations; bulkheads cap active concurrent calls; rate limiters cap request submission rates. Combining them with connection pools, backpressure, circuit breakers, and controlled retries helps the broker protect both providers and its own resources. With Spring Cloud Service Broker, configure policies per provider, share them across handlers, and tie them to OSB API operation deadlines. Crucially, a timeout does not prove the provider avoided side effects: every retry that creates or modifies resources must rely on idempotency keys, status lookups, and reconciliation when outcomes are indeterminate.

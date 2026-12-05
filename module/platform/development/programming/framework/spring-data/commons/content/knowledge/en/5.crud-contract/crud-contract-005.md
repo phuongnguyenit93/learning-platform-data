@@ -1,25 +1,25 @@
-# existsById, count và chi phí kiểm tra trước khi ghi
+# existsById, count, and the Cost of Pre-Write Checks
 
-Hai phương thức `existsById` và `count` thường được dùng trước một thao tác ghi: kiểm tra bản ghi có tồn tại rồi cập nhật, kiểm tra chưa có rồi tạo mới, hoặc đếm số bản ghi để quyết định còn được thêm hay không. Những cách viết này dễ đọc, nhưng một kết quả kiểm tra không tự giữ nguyên trạng thái dữ liệu cho thao tác kế tiếp.
+The two methods `existsById` and `count` are often used before a write operation: checking whether a record exists before updating, checking whether it is absent before creating, or counting records to decide whether more may be added. These patterns look clean to read, but a check result does not automatically hold the data state steady for the next operation.
 
-Trong hợp đồng CRUD của Spring Data Commons, `existsById` trả lời câu hỏi tồn tại theo định danh; `count` trả lời câu hỏi số lượng thực thể. Cả hai là thao tác đọc. Chúng không tự tạo khóa, đặt chỗ, ràng buộc duy nhất hoặc giao dịch nguyên tử cho một chuỗi đọc rồi ghi.
+In Spring Data Commons' CRUD contract, `existsById` answers the existence question by identifier; `count` answers the entity count question. Both are read operations. They do not automatically create locks, reservations, uniqueness constraints, or an atomic transaction across a read-then-write sequence.
 
-Bài học thuộc chương **Hợp đồng CRUD**, trình bày cách sử dụng đúng hai phương thức, đánh giá chi phí của kiểm tra trước khi ghi và lựa chọn cơ chế bảo đảm phù hợp với từng yêu cầu nghiệp vụ. Các chi tiết truy vấn, giao dịch và tính nhất quán phải được đối chiếu với module store thực sự sử dụng.
+This lesson belongs to the **CRUD Contract** chapter, presenting how to use both methods properly, evaluate the cost of pre-write checks, and choose appropriate enforcement mechanisms for each business requirement. Query, transaction, and consistency details must be verified against the store module actually used.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đúng hợp đồng `existsById(ID)` và `count()`.
-- Chọn `existsById`, `findById` hoặc `count` theo thông tin thật sự cần.
-- Phân biệt số lần gọi repository với số lượt giao tiếp tới store.
-- Giải thích khoảng đua giữa kiểm tra và ghi bằng một lịch thực thi cụ thể.
-- Nhận ra vì sao kiểm tra tồn tại không thay thế unique constraint, optimistic locking hoặc cập nhật nguyên tử.
-- Thiết kế kiểm tra theo lô và kiểm tra cạnh tranh có ý nghĩa.
+- Read the `existsById(ID)` and `count()` contracts accurately.
+- Choose `existsById`, `findById`, or `count` according to the information actually needed.
+- Distinguish repository call count from store round-trips.
+- Explain the race window between check and write using a concrete execution schedule.
+- Recognize why existence checks do not replace unique constraints, optimistic locking, or atomic updates.
+- Design meaningful batch checks and concurrency tests.
 
-## 2. Hợp đồng chung nói gì?
+## 2. What Does the Shared Contract Say?
 
-Các chữ ký tương ứng trong `CrudRepository<T, ID>` là:
+The corresponding signatures in `CrudRepository<T, ID>` are:
 
 ```java
 boolean existsById(ID id);
@@ -27,43 +27,43 @@ boolean existsById(ID id);
 long count();
 ```
 
-### 2.1. `existsById` kiểm tra theo metadata định danh
+### 2.1. `existsById` Checks by Identifier Metadata
 
-`existsById(id)` trả về việc một thực thể mang định danh đó có tồn tại theo repository hay không. Đối số ID không được là `null`; hợp đồng API quy định lỗi đối với đối số không hợp lệ này.
+`existsById(id)` returns whether an entity bearing that identifier exists according to the repository. The ID argument must not be `null`; the API contract specifies an error for this invalid argument.
 
-Câu trả lời có kiểu boolean, không chứa trạng thái thực thể. Nó không cho biết email, trạng thái, version hoặc quyền truy cập nghiệp vụ của bản ghi.
+The answer is a boolean and contains no entity state. It does not reveal email, status, version, or business access permissions of the record.
 
-Tên phương thức dành cho thao tác định danh của repository, vì vậy cần hiểu nó theo metadata ID của mô hình. Nó không phải truy vấn tùy ý lên một field thông thường chỉ vì field đó có tên `id`.
+The method name is reserved for the repository's identifier operation, so understand it in terms of the model's ID metadata. It is not an arbitrary query on a regular field just because that field happens to be named `id`.
 
-Những điều không thể suy ra chỉ từ giá trị `true`:
+Things you cannot infer from `true` alone:
 
-- Bản ghi sẽ còn tồn tại khi lời gọi kế tiếp chạy.
-- Bản ghi chưa bị sửa từ sau lần kiểm tra.
-- Bản ghi thuộc tổ chức hoặc người dùng đang thao tác.
-- Một email, mã nghiệp vụ hoặc trường khác là duy nhất.
-- Bên gọi đã giành quyền cập nhật bản ghi.
+- That the record will still exist when the next call runs.
+- That the record has not been modified since the check.
+- That the record belongs to the current organization or acting user.
+- That an email, business code, or other field is unique.
+- That the caller has won the right to update the record.
 
-Giá trị `false` cũng không phải giấy phép độc quyền để tạo mới. Một yêu cầu khác có thể thêm dữ liệu trước thao tác ghi của bạn.
+A `false` value is also not an exclusive license to create. Another request can insert data before your write operation.
 
-### 2.2. `count` trả số lượng, không cấp quyền thêm bản ghi
+### 2.2. `count` Returns a Quantity, Not Permission to Add a Record
 
-`count()` trả về `long`, biểu diễn số thực thể theo phạm vi và mapping của repository. Nó không mặc định có nghĩa là số khách hàng đang hoạt động, số bản ghi của tổ chức hiện tại hoặc số bản ghi thỏa một bộ lọc tùy ý.
+`count()` returns a `long` representing the number of entities within the repository's scope and mapping. By default, it does not mean the count of active customers, records in the current organization, or records matching an arbitrary filter.
 
-Nếu cần đếm theo điều kiện, ứng dụng phải có truy vấn tương ứng, chẳng hạn một derived query được module hỗ trợ:
+If you need to count under a condition, the application must have a corresponding query, such as a derived query supported by the module:
 
 ```java
 long countByActiveTrue();
 ```
 
-Không lấy `count()` toàn repository để kiểm tra một giới hạn vốn áp dụng cho từng tổ chức hoặc từng sự kiện. Trước khi bàn về hiệu năng, phải xác định đúng tập dữ liệu cần đếm.
+Do not call repository-wide `count()` to enforce a limit that actually applies per organization or per event. Before discussing performance, make sure you define the exact dataset being counted.
 
-Hợp đồng đếm không nên được tự thay bằng một ước lượng chỉ vì ước lượng rẻ hơn. Nếu tính năng chấp nhận số gần đúng hoặc số liệu cập nhật trễ, hãy thể hiện điều đó bằng một hợp đồng và API phù hợp, tách khỏi giả định đếm chính xác của nơi gọi.
+A counting contract should not be silently replaced by an estimate merely because estimation is cheaper. If a feature accepts approximate or eventually updated numbers, express that through an appropriate contract and API, separate from callers' assumptions of an exact count.
 
-Một kết quả đếm cũng không hứa rằng nhiều lần gọi đọc khác nhau đang cùng nhìn một ảnh chụp dữ liệu. Khả năng thấy thay đổi phụ thuộc store, nguồn đọc và ranh giới giao dịch thực tế.
+A count result also does not promise that multiple read calls are looking at the same snapshot of data. Visibility of changes depends on the store, read source, and actual transaction boundaries.
 
-## 3. Chọn phương thức theo thông tin cần dùng
+## 3. Choosing a Method by the Information Needed
 
-Giả sử repository quản lý `Customer` có ID kiểu `UUID`, thuộc tính `email` và `active`:
+Suppose a repository manages `Customer` with a `UUID` ID, an `email` property, and an `active` property:
 
 ```java
 import java.util.UUID;
@@ -79,69 +79,69 @@ public interface CustomerRepository
 }
 ```
 
-Các derived query trong ví dụ cần module hỗ trợ và mô hình được mapping phù hợp. Chúng không tự tạo ràng buộc cho dữ liệu.
+The derived queries in the example require module support and a properly mapped model. They do not automatically create data constraints.
 
-| Câu hỏi của nghiệp vụ | API nên cân nhắc | Lý do |
+| Business question | API to consider | Reason |
 | --- | --- | --- |
-| Có bản ghi theo ID không? | `existsById` | Chỉ cần boolean |
-| Cần đọc trạng thái để xử lý tiếp? | `findById` | Cần chính đối tượng hoặc dữ liệu của nó |
-| Có bao nhiêu thực thể trong phạm vi repository? | `count` | Cần số lượng |
-| Có bao nhiêu thực thể thỏa điều kiện? | Truy vấn đếm theo điều kiện | Phạm vi đếm phải đúng yêu cầu |
-| Có ít nhất một thực thể thỏa điều kiện? | Truy vấn exists theo điều kiện nếu module hỗ trợ | Không cần toàn bộ số lượng |
-| Email phải không bao giờ trùng? | Ràng buộc hoặc cơ chế ghi bảo đảm tính duy nhất | Boolean kiểm tra trước không đủ trước cạnh tranh |
-| Cập nhật chỉ thành công nếu version còn khớp? | Optimistic locking hoặc cập nhật có điều kiện | Cần kiểm tra và ghi phối hợp tại nơi có cơ chế bảo đảm |
+| Does a record exist by ID? | `existsById` | Only a boolean is needed |
+| Do you need to read state for further processing? | `findById` | You need the object itself or its data |
+| How many entities are in repository scope? | `count` | You need the quantity |
+| How many entities match a condition? | Conditional count query | The count scope must match the requirement |
+| Does at least one entity match a condition? | Conditional exists query if module supports it | No need for the total count |
+| Must email never be duplicated? | Constraint or write mechanism enforcing uniqueness | A pre-check boolean is insufficient under concurrency |
+| Should update succeed only if version still matches? | Optimistic locking or conditional update | Requires coordinated check-and-write where enforcement exists |
 
-Không nên đọc toàn bộ dữ liệu rồi kiểm tra `.isEmpty()` hoặc đếm trong bộ nhớ chỉ để trả lời một câu hỏi mà store có thể xử lý trực tiếp. Nhưng cũng không mặc định mọi API có tên `exists` đều được triển khai bằng cùng một câu lệnh tối ưu.
+You should not read all data and check `.isEmpty()` or count in memory just to answer a question the store can handle directly. Nor should you assume every API named `exists` is implemented with the exact same optimal statement.
 
-## 4. Chi phí của một lần kiểm tra không chỉ là phép so sánh
+## 4. The Cost of a Check Is More Than a Comparison
 
-Một lời gọi repository có thể kéo theo:
-
-```text
-Lấy tài nguyên truy cập dữ liệu
-    -> chuyển đổi ID và tạo thao tác
-    -> gửi yêu cầu tới store
-    -> chờ thực thi và dữ liệu phản hồi
-    -> chuyển kết quả về kiểu Java
-```
-
-Chi phí thực tế có thể gồm thời gian đợi connection pool, độ trễ mạng, đọc chỉ mục hoặc dữ liệu, xử lý điều kiện, giao dịch và chuyển đổi kết quả.
-
-### 4.1. `existsById` thường có cơ hội làm ít việc hơn đọc entity
-
-Vì kết quả chỉ là boolean, implementation có thể dùng cách kiểm tra tồn tại hoặc truy vấn chỉ cần đủ thông tin để kết luận. Điều đó có thể tránh việc tải và mapping toàn bộ thực thể.
-
-Tuy nhiên, câu lệnh cụ thể, số lượt giao tiếp và khả năng tối ưu thuộc module, driver và store. Không nên viết tài liệu ứng dụng dựa trên giả định “mọi `existsById` đều là một câu SQL `SELECT 1`” hoặc “luôn chỉ tốn đúng một round trip”.
-
-Nếu sau đó vẫn cần entity, lợi ích của việc tránh tải entity không còn giữ nguyên: ứng dụng lại phải gọi `findById`.
-
-### 4.2. `count` có thể phải xử lý một tập dữ liệu lớn
-
-Đếm toàn bộ thực thể hoặc đếm theo điều kiện có thể yêu cầu xử lý nhiều mục dữ liệu. Chỉ mục có thể giúp, nhưng không biến mọi phép đếm thành một phép đọc hằng số.
-
-Chi phí còn phụ thuộc điều kiện lọc, phân bố dữ liệu, phiên bản dữ liệu phải nhìn thấy và khả năng tối ưu của hệ quản trị. Kết quả trả về chỉ là một số `long` không có nghĩa công việc phía store nhỏ.
-
-Nếu câu hỏi chỉ là “có ít nhất một bản ghi không?”, tính toàn bộ số lượng có thể làm nhiều việc hơn cần thiết. Chọn một truy vấn tồn tại thích hợp khi module hỗ trợ và phép đo cho thấy nó phù hợp.
-
-### 4.3. Thêm kiểm tra trước nghĩa là thêm công việc
-
-Có thể mô hình hóa một cách khái quát:
+A repository call can involve:
 
 ```text
-Không kiểm tra trước:
-    thời gian đường ghi + xử lý kết quả/lỗi
-
-Có kiểm tra trước:
-    thời gian đường kiểm tra + thời gian đường ghi + xử lý kết quả/lỗi
+Acquire data-access resource
+    -> convert ID and build operation
+    -> send request to store
+    -> wait for execution and response data
+    -> convert result into Java type
 ```
 
-Đây không phải công thức dự đoán số truy vấn chính xác. Một thao tác `save` có thể tự thực hiện thêm bước đọc hoặc ghi theo metadata và module. Số lần gọi repository không đồng nhất với số câu lệnh hay số yêu cầu mạng.
+Actual cost may include connection-pool wait time, network latency, index or data reads, condition evaluation, transactions, and result conversion.
 
-Kiểm tra trước có thể đáng giá nếu nó giúp từ chối sớm một yêu cầu phổ biến, tránh một bước tiếp theo rất đắt hoặc phục vụ phản hồi của giao diện. Cần so sánh lợi ích đó với chi phí và vẫn giữ cơ chế bảo đảm ở đường ghi.
+### 4.1. `existsById` Often Has a Chance to Do Less Work Than Reading an Entity
 
-## 5. Tránh `existsById` rồi lại `findById` khi cần đối tượng
+Because the result is only a boolean, the implementation can use an existence check or a query returning only enough information to decide. That can avoid loading and mapping the entire entity.
 
-Một cách viết thường gặp:
+However, the specific statement, number of round-trips, and optimization capability belong to the module, driver, and store. Do not write application docs assuming "every `existsById` is a `SELECT 1` SQL query" or "always takes exactly one round-trip."
+
+If you still need the entity afterward, the benefit of avoiding entity loading disappears: the application has to call `findById` anyway.
+
+### 4.2. `count` May Have to Process a Large Dataset
+
+Counting all entities or counting by condition may require scanning many data items. Indexes can help, but they do not turn every count into a constant-time read.
+
+Cost also depends on filter predicates, data distribution, visible data versions, and the engine's optimizer. Returning just a single `long` does not mean the work inside the store is small.
+
+If the question is only "is there at least one record?", computing the full count can do more work than necessary. Pick a suitable existence query when the module supports it and measurements show it fits.
+
+### 4.3. Adding a Pre-Check Means Adding Work
+
+Roughly speaking, you can model it as:
+
+```text
+Without pre-check:
+    write-path time + result/error handling
+
+With pre-check:
+    check-path time + write-path time + result/error handling
+```
+
+This is not a formula predicting exact query counts. A `save` operation may itself perform extra reads or writes depending on metadata and module. Repository call count is not the same as statement count or network request count.
+
+A pre-check can be worthwhile if it rejects a common invalid request early, avoids a very expensive subsequent step, or supports UI feedback. Weigh that benefit against its cost while still keeping enforcement on the write path.
+
+## 5. Avoid `existsById` Followed by `findById` When You Need the Object
+
+A common pattern:
 
 ```java
 if (!repository.existsById(customerId)) {
@@ -155,9 +155,9 @@ customer.changeEmail(newEmail);
 return repository.save(customer);
 ```
 
-`CustomerNotFoundException` ở đây là exception nghiệp vụ của ứng dụng. Đoạn mã giả định mô hình có phương thức `changeEmail` và được store mapping phù hợp.
+Here `CustomerNotFoundException` is an application business exception. The snippet assumes the model has a `changeEmail` method and is mapped appropriately by the store.
 
-Nếu cần `Customer` để kiểm tra và thay đổi trạng thái, có thể đọc trực tiếp:
+If you need `Customer` to inspect and modify state, you can read it directly:
 
 ```java
 Customer customer = repository.findById(customerId)
@@ -167,116 +167,116 @@ customer.changeEmail(newEmail);
 return repository.save(customer);
 ```
 
-Thay đổi này loại bỏ một lời gọi repository không cung cấp thêm dữ liệu cần dùng. Nó cũng tránh tạo cảm giác rằng kết quả tồn tại ở bước trước đã bảo đảm lần đọc sau thành công.
+This change eliminates a repository call that supplied no additional needed data. It also avoids creating the false impression that the earlier existence check guaranteed the later read would succeed.
 
-Nhưng đọc trực tiếp rồi lưu vẫn có khoảng thời gian cho cập nhật cạnh tranh. Nếu nghiệp vụ cần chống ghi đè, phải xem thêm version, khóa hoặc cập nhật có điều kiện. Việc bỏ một precheck không tự giải quyết toàn bộ vấn đề cạnh tranh.
+However, reading directly and then saving still leaves a window for concurrent updates. If business logic must prevent lost updates, look at versioning, locking, or conditional updates. Removing a pre-check does not solve concurrency by itself.
 
-## 6. Khoảng đua giữa kiểm tra và ghi
+## 6. The Race Window Between Check and Write
 
-Khoảng đua này thường được gọi là **time-of-check to time-of-use**: trạng thái quan sát lúc kiểm tra có thể khác trạng thái khi sử dụng kết quả.
+This race is often called **time-of-check to time-of-use**: the state observed at check time may differ from the state when the result is used.
 
-### 6.1. Kiểm tra chưa tồn tại rồi tạo
+### 6.1. Check Absent Then Create
 
-Hai yêu cầu cùng muốn tạo một bản ghi có cùng định danh:
+Two requests both try to create a record with the same identifier:
 
-| Thứ tự | Yêu cầu A | Yêu cầu B |
+| Step | Request A | Request B |
 | --- | --- | --- |
-| 1 | `existsById(id)` trả `false` | |
-| 2 | | `existsById(id)` trả `false` |
-| 3 | Thực hiện ghi | |
-| 4 | | Thực hiện ghi |
+| 1 | `existsById(id)` returns `false` | |
+| 2 | | `existsById(id)` returns `false` |
+| 3 | Executes write | |
+| 4 | | Executes write |
 
-Cả hai đã đi qua kiểm tra. Kết quả cuối phụ thuộc ràng buộc và semantics của thao tác ghi: có thể xảy ra lỗi trùng khóa hoặc hành vi khác theo store và API được dùng.
+Both passed the check. The final outcome depends on constraints and the semantics of the write operation: a duplicate-key error or other behavior may occur depending on the store and API used.
 
-Không được mặc định `save` luôn có ý nghĩa “chỉ thêm nếu chưa tồn tại”. Hợp đồng lưu chung không phải một API create-only phổ quát.
+Do not assume `save` always means "insert only if not yet present." The shared save contract is not a universal create-only API.
 
-### 6.2. Kiểm tra có tồn tại rồi cập nhật
+### 6.2. Check Present Then Update
 
 ```text
 A: existsById(id) -> true
-B: xóa hoặc thay đổi bản ghi
-A: thực hiện cập nhật dựa trên kết quả cũ
+B: deletes or modifies the record
+A: performs update based on stale result
 ```
 
-Lần kiểm tra của A không khóa bản ghi cho đến khi A ghi. Nếu luồng cập nhật yêu cầu “chỉ cập nhật bản ghi vẫn tồn tại và chưa bị sửa”, điều kiện đó phải được thực thi bằng cơ chế thích hợp trong đường ghi.
+A's check does not lock the record until A writes. If the update flow requires "only update a record that still exists and has not changed," that condition must be enforced by a suitable mechanism on the write path.
 
-### 6.3. Đếm rồi tạo dưới một giới hạn
+### 6.3. Count Then Create Under a Limit
 
-Một workshop có tối đa 100 lượt đăng ký. Hai yêu cầu cùng thấy 99 lượt:
+A workshop allows at most 100 registrations. Two requests both see 99 registrations:
 
 ```text
-A: count đăng ký của workshop -> 99
-B: count đăng ký của workshop -> 99
-A: tạo đăng ký mới
-B: tạo đăng ký mới
+A: count registrations for workshop -> 99
+B: count registrations for workshop -> 99
+A: create new registration
+B: create new registration
 ```
 
-Nếu không có cơ chế phối hợp, giới hạn có thể bị vượt. Ngay cả khi phép đếm trả đúng 99 ở thời điểm đọc, quy tắc “không vượt 100” vẫn không được bảo đảm.
+Without a coordination mechanism, the limit can be exceeded. Even when the count accurately returns 99 at read time, the rule "do not exceed 100" is still not guaranteed.
 
-Bài toán không nằm ở việc đổi `count` thành một phương thức có tên dài hơn. Nó nằm ở việc quyết định khả năng thêm và thực hiện thêm phải được phối hợp trước cạnh tranh.
+The problem is not solved by renaming `count` to a longer method name. It lies in coordinating the decision to allow creation with the creation itself under concurrency.
 
-## 7. Có giao dịch chưa chắc đã loại bỏ khoảng đua
+## 7. Having a Transaction Does Not Automatically Eliminate the Race Window
 
-Đặt kiểm tra và ghi trong một giao dịch có thể là điều kiện cần cho một thiết kế, nhưng không tự chứng minh thiết kế đó đúng.
+Putting check and write in one transaction can be a necessary condition for a design, but it does not by itself prove the design is correct.
 
-Cần xem:
+Consider:
 
-- Store có hỗ trợ giao dịch cần dùng không?
-- Những thao tác nào cùng tham gia một transaction manager và tài nguyên?
-- Isolation đang áp dụng cung cấp những bảo đảm nào?
-- Có khóa hoặc cơ chế kiểm soát xung đột nào thật sự bảo vệ điều kiện nghiệp vụ?
-- Nếu giao dịch bị hủy do xung đột, ứng dụng xử lý hoặc thử lại như thế nào?
+- Does the store support the needed transaction semantics?
+- Which operations share the same transaction manager and resource?
+- What guarantees does the active isolation level provide?
+- What lock or conflict-control mechanism actually protects the business condition?
+- If a transaction aborts due to conflict, how does the application handle or retry it?
 
-Không mặc định `@Transactional` có nghĩa serializable hoặc mọi truy vấn đọc đều khóa phạm vi dữ liệu liên quan. Các mức isolation và cơ chế khóa cũng không đồng nhất trên mọi store.
+Do not assume `@Transactional` means serializable or that every read query locks the relevant range of data. Isolation levels and locking mechanisms are also not uniform across stores.
 
-Với giới hạn dựa trên số lượng nhiều bản ghi, chỉ khóa một bản ghi khách hàng bất kỳ không đương nhiên bảo vệ được toàn bộ điều kiện đếm. Cần xác định đúng tài nguyên hoặc điều kiện phải được tuần tự hóa.
+For a limit based on counting multiple records, merely locking one arbitrary customer record does not automatically protect the whole count condition. You must identify the exact resource or condition that must be serialized.
 
-Nếu đọc và ghi ở hai loại store khác nhau, càng không được suy ra một annotation giao dịch sẽ tự tạo tính nguyên tử bao trùm cả hai.
+If reading and writing span two different store types, you certainly cannot assume a single transaction annotation creates atomicity across both.
 
-## 8. Chọn cơ chế bảo đảm theo quy tắc nghiệp vụ
+## 8. Choosing Enforcement Mechanisms by Business Rule
 
-### 8.1. Tính duy nhất: ràng buộc tại nơi ghi
+### 8.1. Uniqueness: Enforce at Write Time
 
-Nếu email phải duy nhất, thường cần cơ chế unique constraint hoặc unique index phù hợp với store và mô hình dữ liệu.
+If emails must be unique, you usually need a unique constraint or unique index appropriate to the store and data model.
 
-Quy tắc phải xác định rõ:
+The rule must clearly specify:
 
-- Duy nhất toàn hệ thống hay trong từng tổ chức.
-- Email có được chuẩn hóa chữ hoa/chữ thường không.
-- Dữ liệu bị xóa mềm có tiếp tục chiếm giá trị duy nhất không.
-- Những đường ghi nào phải tuân theo ràng buộc.
+- System-wide uniqueness or per-organization uniqueness.
+- Whether emails are normalized for case sensitivity.
+- Whether soft-deleted records continue occupying the unique value.
+- Which write paths must obey the constraint.
 
-`existsById` không kiểm tra duy nhất email. `existsByEmail` cũng chỉ là một quan sát trước thời điểm ghi. Ràng buộc ở đường ghi mới có thể phân xử các yêu cầu đồng thời theo cơ chế store hỗ trợ.
+`existsById` does not check email uniqueness. `existsByEmail` is also only an observation prior to write time. Only a constraint on the write path can arbitrate concurrent requests according to store-supported mechanisms.
 
-Một precheck có thể được giữ để phản hồi sớm cho người dùng. Dù vậy, đường ghi vẫn phải xử lý lỗi vi phạm ràng buộc vì trạng thái có thể đổi sau precheck.
+A pre-check may be kept to give early user feedback. Even so, the write path must still handle constraint violation errors because state can change after the pre-check.
 
-Khi chuyển lỗi thành phản hồi nghiệp vụ, cần nhận diện đúng loại xung đột hoặc ràng buộc liên quan. Không biến mọi lỗi toàn vẹn dữ liệu thành “email đã tồn tại”: lỗi có thể xuất phát từ ràng buộc khác.
+When translating errors into business responses, identify the exact conflict or constraint involved. Do not turn every data-integrity error into "email already exists": the error might come from a different constraint.
 
-### 8.2. Chống ghi đè: version hoặc cập nhật có điều kiện
+### 8.2. Preventing Overwrites: Version or Conditional Update
 
-Nếu người dùng đọc một bản ghi rồi sửa, yêu cầu có thể là: cập nhật chỉ thành công nếu bản ghi vẫn ở version đã đọc.
+If a user reads a record and edits it, the requirement may be: the update succeeds only if the record is still at the version that was read.
 
-Cơ chế optimistic locking của module, khi được cấu hình và sử dụng đúng đường ghi, có thể phát hiện version không còn khớp. Metadata version phải phù hợp store; chỉ có một field tên `version` không tự tạo bảo đảm.
+The module's optimistic locking mechanism, when configured and used on the right write path, can detect a version mismatch. Version metadata must match the store; simply having a field named `version` does not create a guarantee on its own.
 
-Một lựa chọn khác là adapter thực hiện cập nhật có điều kiện, với ý tưởng:
+Another option is an adapter performing a conditional update, with the idea:
 
 ```text
-UPDATE nếu:
-    ID đúng
-    phạm vi dữ liệu đúng
-    version vẫn bằng expectedVersion
+UPDATE if:
+    ID matches
+    data scope matches
+    version still equals expectedVersion
 
-Sau đó:
-    kiểm tra kết quả cập nhật theo hợp đồng adapter
+Then:
+    inspect update result per adapter contract
 ```
 
-Đây là mô tả hành vi, không phải phương thức mà Commons tự sinh cho mọi store. Implementation phải dùng API hoặc truy vấn thích hợp.
+This is a behavioral description, not a method Commons auto-generates for every store. The implementation must use an appropriate API or query.
 
-Kết quả không cập nhật được có thể biểu thị bản ghi không tồn tại, ngoài phạm vi hoặc version đã đổi. Cần định nghĩa cách ánh xạ kết quả thay vì mặc định mọi trường hợp đều là cùng một lỗi.
+An update count of zero can mean the record does not exist, is out of scope, or its version has changed. Define how to map outcomes rather than assuming every case is the same error.
 
-### 8.3. Giới hạn số lượng: phối hợp điều kiện và thao tác
+### 8.3. Quantity Limits: Coordinate Condition and Operation
 
-Với workshop, một thiết kế trên cơ sở dữ liệu quan hệ có thể dùng bản ghi quản lý sức chứa:
+For a workshop, a relational database design might use a capacity-tracking record:
 
 ```sql
 UPDATE workshop_capacity
@@ -285,81 +285,81 @@ WHERE workshop_id = :workshopId
   AND reserved < capacity;
 ```
 
-Đây là ví dụ SQL đặc thù, không phải API CRUD chung. Giả định mỗi workshop có một bản ghi sức chứa được định danh rõ ràng, các cột liên quan hợp lệ và hệ quản trị cung cấp semantics cập nhật cần thiết.
+This is a store-specific SQL example, not a shared CRUD API. It assumes each workshop has a clearly identified capacity record, valid relevant columns, and an engine providing the required update semantics.
 
-Ứng dụng kiểm tra số bản ghi bị cập nhật:
+The application checks the number of updated rows:
 
-- Một bản ghi: giành được một suất theo điều kiện cập nhật.
-- Không có bản ghi: không giành được suất; có thể do đầy hoặc không có workshop, theo hợp đồng được thiết kế.
+- One row: a seat was reserved under the update condition.
+- Zero rows: no seat was reserved; either full or workshop absent, per the designed contract.
 
-Nếu việc tăng bộ đếm và tạo bản ghi đăng ký phải thành công cùng nhau, cần đặt chúng trong một giao dịch được hỗ trợ. Khi tạo đăng ký thất bại, không được để bộ đếm tăng vĩnh viễn ngoài ý muốn.
+If incrementing the counter and creating the registration record must succeed together, place them in a supported transaction. When registration creation fails, the counter must not remain permanently incremented unintentionally.
 
-Nếu cấm một người đăng ký hai lần, còn cần ràng buộc phù hợp trên cặp workshop và người đăng ký. Các đường hủy đăng ký cũng phải giữ bộ đếm nhất quán.
+If one person is forbidden from registering twice, you also need an appropriate constraint on the `(workshop, registrant)` pair. Cancellation paths must keep the counter consistent as well.
 
-Một document store có thể cung cấp cập nhật có điều kiện trên cùng document. Nếu nghiệp vụ trải qua nhiều document hoặc tài nguyên, phải xem lại phạm vi nguyên tử và hỗ trợ giao dịch.
+A document store can offer conditional updates on the same document. If business logic spans multiple documents or resources, re-examine atomicity scope and transaction support.
 
-Bộ đếm chung cũng có thể trở thành điểm tranh chấp khi tải lớn. Thiết kế này cần được đánh giá theo nhu cầu thực tế; nó không phải thay thế mặc định cho mọi phép `count`.
+A shared counter can also become a contention hotspot under heavy load. This design must be evaluated against real requirements; it is not a default replacement for every `count`.
 
-## 9. Khi nào kiểm tra trước vẫn có ích?
+## 9. When Is a Pre-Check Still Useful?
 
-Không phải mọi precheck đều nên bị loại bỏ. Vấn đề là gán đúng vai trò cho nó.
+Not every pre-check should be removed. The key is assigning it the right role.
 
-| Trường hợp | Vai trò hợp lý của kiểm tra | Bảo đảm vẫn cần ở đường ghi |
+| Scenario | Reasonable role of check | Enforcement still needed on write path |
 | --- | --- | --- |
-| Giao diện báo email có thể đã được dùng | Phản hồi sớm, có thể thay đổi sau đó | Ràng buộc duy nhất và xử lý xung đột |
-| Cần tránh một bước xử lý tốn kém khi ID không có | Từ chối sớm nếu tỷ lệ không tồn tại đủ lớn | Xử lý bản ghi biến mất hoặc thay đổi về sau |
-| Endpoint chỉ trả tình trạng tồn tại | Kết quả của chính thao tác đọc | Hợp đồng về phạm vi và khả năng thấy dữ liệu |
-| Hiển thị tổng số khách hàng | Cung cấp số liệu theo phạm vi đã định | Không dùng số hiển thị làm quyền ghi độc quyền |
-| Cảnh báo gần đạt hạn mức | Hỗ trợ trải nghiệm hoặc vận hành | Cơ chế chặn vượt hạn mức khi thật sự ghi |
+| UI warns that an email may already be taken | Early feedback, subject to later change | Unique constraint and conflict handling |
+| Avoid an expensive processing step when ID is absent | Early rejection if non-existence rate is high enough | Handling records that disappear or change later |
+| Endpoint only returns existence status | Result of the read operation itself | Contract for scope and data visibility |
+| Display total customer count | Provide metric within defined scope | Do not use displayed count as exclusive write permission |
+| Warn when approaching quota | Support UX or operations | Mechanism blocking quota overflow at actual write |
 
-Nếu giữ precheck, nên làm rõ trong mã và thiết kế rằng nó hỗ trợ phản hồi hoặc tối ưu đường xử lý. Bước ghi không được dựa hoàn toàn vào một kết quả cũ để bảo đảm bất biến.
+If you keep a pre-check, make clear in code and design that it assists feedback or optimizes a processing path. The write step must never rely solely on a stale check result to preserve invariants.
 
-Cũng cần xem nguồn đọc. Nếu kiểm tra từ cache hoặc nguồn có độ trễ so với nơi ghi, kết quả có thể không phản ánh trạng thái mới nhất. Không dùng một kết quả quan sát như vậy làm bộ phân xử duy nhất cho tính duy nhất hoặc sức chứa.
+Also consider the read source. If checking against a cache or a source lagging behind the write target, the result may not reflect the latest state. Do not use such an observation as the sole arbiter of uniqueness or capacity.
 
-## 10. `count` trong đường ghi: xác định đúng nhu cầu
+## 10. `count` in the Write Path: Identifying the True Need
 
-Có ba nhu cầu dễ bị trộn:
+Three needs are easily confused:
 
-1. **Số liệu để hiển thị:** người dùng muốn biết tổng số.
-2. **Điều kiện tham khảo:** hệ thống muốn cảnh báo sắp đầy.
-3. **Bất biến bắt buộc:** hệ thống tuyệt đối không được vượt giới hạn.
+1. **Display metric:** the user wants to know the total.
+2. **Advisory condition:** the system wants to warn when nearly full.
+3. **Mandatory invariant:** the system must strictly never exceed the limit.
 
-Cùng một phép đếm có thể phục vụ hai nhu cầu đầu theo hợp đồng phù hợp, nhưng nhu cầu thứ ba còn đòi hỏi kiểm soát cạnh tranh.
+The same count query can serve the first two needs under an appropriate contract, but the third also demands concurrency control.
 
-### 10.1. Tránh đếm toàn bộ chỉ để kiểm tra rỗng
+### 10.1. Avoid Full Counting Just to Check Non-Emptiness
 
-Nếu code chỉ cần biết có khách hàng đang hoạt động hay không, một truy vấn tồn tại theo điều kiện có thể phù hợp hơn `countByActiveTrue() > 0`.
+If code only needs to know whether any active customers exist, a conditional exists query may fit better than `countByActiveTrue() > 0`.
 
-Không kết luận hiệu năng chỉ từ tên API. Hãy xem implementation và đo trên dữ liệu, chỉ mục và môi trường tương ứng. Store có thể tối ưu một số dạng truy vấn theo cách khác nhau.
+Do not conclude performance from API names alone. Inspect the implementation and measure on representative data, indexes, and environments. Stores can optimize different query shapes differently.
 
-### 10.2. Không dùng số đếm để tự tạo ID liên tiếp
+### 10.2. Do Not Use Counts to Generate Sequential IDs
 
-Cách tạo ID theo `count() + 1` có nhiều vấn đề:
+Generating IDs via `count() + 1` has several flaws:
 
-- Hai yêu cầu có thể tạo cùng ID.
-- Xóa dữ liệu làm số lượng không còn tương ứng với ID lớn nhất.
-- Số lượng thực thể không phải cơ chế cấp số thứ tự.
+- Two requests can produce the same ID.
+- Deleting data causes the count to diverge from the maximum ID.
+- Entity count is not a sequence allocation mechanism.
 
-Nếu cần định danh hoặc số thứ tự nghiệp vụ, sử dụng cơ chế được thiết kế cho mục tiêu đó, theo khả năng store và yêu cầu miền. Một truy vấn đếm không giữ chỗ cho giá trị kế tiếp.
+If you need business identifiers or sequence numbers, use a mechanism designed for that purpose, suited to the store's capabilities and domain rules. A count query does not reserve the next value.
 
-### 10.3. Không mặc định số đếm và danh sách cùng snapshot
+### 10.3. Do Not Assume Count and List Share the Same Snapshot
 
-Nếu giao diện lấy `count()` rồi gọi một truy vấn danh sách riêng, dữ liệu có thể thay đổi giữa hai thao tác. Tổng và nội dung không nhất thiết phản ánh cùng một thời điểm.
+If a UI calls `count()` and then a separate list query, data can change between the two operations. Total and items do not necessarily reflect the exact same point in time.
 
-Ngay cả kết quả phân trang có tổng số cũng phải được hiểu theo implementation và ranh giới nhất quán cụ thể. Nếu nghiệp vụ cần snapshot ổn định, đó là yêu cầu cần được thiết kế và xác nhận riêng.
+Even a paged result containing a total must be interpreted under the specific implementation and consistency boundary. If business logic requires a stable snapshot, that requirement must be designed and verified separately.
 
-## 11. Kiểm tra theo lô để tránh nhiều lần gọi độc lập
+## 11. Batch Checking to Avoid Many Independent Calls
 
-Giả sử một tiến trình nhận nhiều ID và muốn biết ID nào không có. Gọi `existsById` cho từng phần tử tạo ra nhiều lời gọi repository:
+Suppose a process receives many IDs and wants to know which IDs are missing. Calling `existsById` per element creates many repository calls:
 
 ```java
 for (UUID id : ids) {
     boolean exists = repository.existsById(id);
-    // xử lý kết quả kiểm tra
+    // process check result
 }
 ```
 
-Nếu số lượng lớn, tổng chi phí giao tiếp có thể đáng kể. Một hướng khác là lấy tập bản ghi hiện có theo nhóm, rồi so sánh ID:
+If the list is large, total communication overhead can be significant. Another approach is fetching existing records in a batch, then comparing IDs:
 
 ```java
 Set<UUID> requested = new HashSet<>(ids);
@@ -370,133 +370,133 @@ for (Customer customer : repository.findAllById(requested)) {
 }
 ```
 
-Ví dụ cần các kiểu `Set`, `HashSet`, `UUID` và mô hình có getter ID phù hợp. Đầu vào phải được kiểm tra để không chứa ID `null` trước khi gọi repository.
+The example requires `Set`, `HashSet`, `UUID`, and a model with an appropriate ID getter. Input must be validated to contain no `null` IDs before calling the repository.
 
-Những giới hạn cần giữ rõ:
+Keep these limits clear:
 
-- `findAllById` không bảo đảm thứ tự kết quả giống thứ tự ID đầu vào.
-- ID không tồn tại không tạo một phần tử kết quả tương ứng.
-- Không suy ra một lời gọi `findAllById` luôn chỉ phát một yêu cầu tới store.
-- Đọc cả thực thể có thể đắt nếu chỉ cần ID; một truy vấn hoặc projection phù hợp có thể tốt hơn khi module hỗ trợ.
-- Tập ID lớn có thể cần chia nhóm theo giới hạn store, kích thước request và bộ nhớ.
+- `findAllById` does not guarantee result order matches input ID order.
+- Nonexistent IDs produce no corresponding result element.
+- Do not infer that one `findAllById` call always issues only one request to the store.
+- Reading full entities can be expensive if only IDs are needed; a dedicated query or projection may be better when the module supports it.
+- Large ID sets may need batching according to store limits, request size, and memory.
 
-Đây là tối ưu cách quan sát dữ liệu, không phải khóa tập ID. Nếu sau đó thực hiện ghi, dữ liệu vẫn có thể đổi giữa hai bước.
+This optimizes data observation, not locking the ID set. If a write follows, data can still change between the two steps.
 
-## 12. Xử lý lỗi và thử lại theo ý nghĩa nghiệp vụ
+## 12. Error Handling and Retries by Business Meaning
 
-Sau khi bỏ hoặc giữ precheck, đường ghi vẫn phải xử lý kết quả có thể xảy ra:
+Whether you drop or keep a pre-check, the write path must still handle possible outcomes:
 
-| Kết quả | Cách suy luận |
+| Outcome | How to reason |
 | --- | --- |
-| Không tìm thấy khi cần sửa | Ánh xạ theo hợp đồng không tồn tại hoặc ngoài phạm vi |
-| Vi phạm ràng buộc duy nhất | Nhận diện đúng ràng buộc, trả xung đột hoặc kết quả phù hợp |
-| Version không khớp | Báo dữ liệu đã đổi hoặc thử lại sau khi đọc và đánh giá lại |
-| Lỗi kết nối hoặc lỗi tạm thời | Không tự kết luận dữ liệu trùng hay không tồn tại |
-| Không chắc thao tác ghi đã thành công chưa | Cần chiến lược idempotency hoặc đối soát phù hợp |
+| Not found when updating | Map per nonexistent or out-of-scope contract |
+| Unique constraint violation | Identify exact constraint; return conflict or suitable outcome |
+| Version mismatch | Report data changed or retry after re-reading and re-evaluating |
+| Connection or transient failure | Do not assume duplicate or missing data |
+| Uncertain whether write succeeded | Requires an idempotency or reconciliation strategy |
 
-Không thử lại mọi lỗi ghi bằng cách tạo một ID mới. Nếu lần ghi đầu có thể đã thành công nhưng phản hồi bị mất, lần thử lại có thể tạo dữ liệu nghiệp vụ trùng.
+Do not retry every write failure by generating a new ID. If the first write actually succeeded and only the response was lost, retrying can create duplicate business records.
 
-Nếu một yêu cầu cần idempotency, phải thiết kế khóa hoặc cơ chế nhận diện yêu cầu lặp. `existsById` trước khi ghi không tự cung cấp semantics xử lý yêu cầu đúng một lần.
+If a request requires idempotency, design a key or duplicate-request detection mechanism. `existsById` before writing does not provide exactly-once processing semantics.
 
-Với optimistic locking, thử lại cũng không chỉ là gọi lại `save` trên trạng thái cũ. Thường cần đọc lại và đánh giá quy tắc nghiệp vụ theo dữ liệu mới, với chính sách giới hạn phù hợp.
+With optimistic locking, retrying is also not simply calling `save` again on stale state. You typically need to re-read and re-evaluate business rules against fresh data, under an appropriate retry limit policy.
 
-## 13. Đo chi phí trước khi tối ưu
+## 13. Measure Cost Before Optimizing
 
-Một đánh giá có ích cần xem cả tỷ lệ đường đi:
+A useful evaluation looks at path ratios too:
 
-- Bao nhiêu yêu cầu bị từ chối ở precheck?
-- Sau precheck có cần đọc entity không?
-- Đường ghi có tự thực hiện thêm thao tác đọc không?
-- Store đang dùng chỉ mục nào?
-- Thời gian chờ tài nguyên có chiếm phần lớn độ trễ không?
-- Bao nhiêu lần ghi vẫn bị xung đột sau precheck?
+- How many requests are rejected at the pre-check?
+- Is the entity still needed after the pre-check?
+- Does the write path itself perform extra reads?
+- Which index is the store using?
+- Does resource wait time dominate latency?
+- How many writes still hit conflicts after the pre-check?
 
-Có thể quan sát log truy vấn, tracing, số yêu cầu tới driver, thời gian connection pool và kế hoạch truy vấn theo công nghệ đang dùng. Phân biệt môi trường thử nhỏ với dữ liệu có kích thước và phân bố gần thực tế.
+You can inspect query logs, tracing, driver call counts, connection-pool wait times, and query plans for the technology in use. Distinguish tiny test environments from datasets whose size and distribution resemble production.
 
-Một kết luận tốt có dạng: “Trong đường cập nhật này, ứng dụng cần entity để áp dụng quy tắc; bỏ `existsById` loại được một lần gọi repository, và kiểm tra trên store cho thấy số lượt đọc giảm như dự kiến”.
+A sound conclusion looks like: "On this update path, the application needs the entity to apply rules; removing `existsById` eliminates one repository call, and checking the store confirms reads dropped as expected."
 
-Một kết luận thiếu căn cứ là: “Mọi `existsById` đều chậm” hoặc “`count` luôn nhanh vì chỉ trả một số”. Chi phí gắn với đường thực thi, không chỉ với kiểu trả về.
+An unfounded conclusion is: "Every `existsById` is slow" or "`count` is always fast because it just returns a number." Cost belongs to the execution path, not just the return type.
 
-## 14. Kiểm tra đúng các giả định về cạnh tranh
+## 14. Properly Testing Concurrency Assumptions
 
-Kiểm thử tuần tự với mock repository có thể xác nhận cách service rẽ nhánh, nhưng không xác nhận unique constraint hoặc isolation của store.
+Sequential unit tests with mock repositories can verify service branching, but they cannot verify unique constraints or store isolation.
 
-Các tình huống có giá trị khi ứng dụng phụ thuộc vào bảo đảm tương ứng:
+Valuable scenarios when an application depends on the corresponding guarantees:
 
-1. **Cùng tạo một giá trị duy nhất:** hai yêu cầu cùng vượt qua precheck, nhưng ràng buộc vẫn chỉ cho kết quả hợp lệ theo quy tắc.
-2. **Cùng sửa một version:** hai bên đọc cùng version; cơ chế được chọn phát hiện xung đột thay vì âm thầm ghi đè.
-3. **Cùng giành suất cuối:** chỉ một yêu cầu giành được suất, tổng không vượt giới hạn.
-4. **Bản ghi biến mất sau kiểm tra:** đường ghi trả kết quả được định nghĩa, không dựa vào giả định bản ghi còn tồn tại.
-5. **Lỗi giữa cập nhật bộ đếm và tạo đăng ký:** giao dịch hoặc cơ chế nhất quán không để lại trạng thái sai ngoài ý muốn.
+1. **Concurrent creation of a unique value:** two requests both pass the pre-check, yet the constraint still allows only a rule-compliant outcome.
+2. **Concurrent edit of one version:** both sides read the same version; the chosen mechanism detects the conflict instead of silently overwriting.
+3. **Concurrent grab for the last slot:** only one request wins the slot; total never exceeds the limit.
+4. **Record disappears after check:** the write path returns a defined outcome without assuming the record still exists.
+5. **Failure between counter increment and registration insert:** the transaction or consistency mechanism leaves no unintended broken state.
 
-Để tạo lịch cạnh tranh có kiểm soát, có thể dùng barrier hoặc latch tại những điểm thích hợp trong kiểm thử và các giao dịch độc lập. Chỉ thêm thời gian chờ tùy ý thường không bảo đảm hai yêu cầu thật sự đi qua cùng khoảng đua.
+To build a controlled concurrency schedule, use barriers or latches at appropriate points in tests across independent transactions. Simply adding arbitrary sleep delays usually does not guarantee two requests actually overlap the same race window.
 
-Kết quả cần được đánh giá theo bất biến và phản hồi nghiệp vụ, không theo việc mọi thread đều thành công. Với một giá trị phải duy nhất, một yêu cầu bị từ chối đúng cách có thể chính là kết quả mong muốn.
+Outcomes must be evaluated by invariants and business responses, not by whether every thread succeeded. For a value that must be unique, one request being properly rejected may be the exact desired result.
 
-## 15. Tình huống thực hành
+## 15. Practice Scenario
 
-Một service hiện làm ba việc trước khi lưu khách hàng:
+A service currently does three things before saving a customer:
 
 ```text
 existsById(customerId)
     -> findById(customerId)
-    -> count() để kiểm tra hạn mức tổ chức
+    -> count() to check organization quota
     -> save(customer)
 ```
 
-Hãy đánh giá từng bước:
+Evaluate each step:
 
-| Bước | Câu hỏi cần đặt | Hướng điều chỉnh |
+| Step | Question to ask | Direction to adjust |
 | --- | --- | --- |
-| `existsById` | Có cần entity ở bước sau không? | Nếu có, thường đọc trực tiếp bằng `findById` |
-| `findById` | Đã kiểm tra phạm vi tổ chức và trạng thái chưa? | Dùng truy vấn hoặc service phù hợp phạm vi nghiệp vụ |
-| `count` | Đang đếm toàn repository hay đúng tổ chức? Có phải điều kiện bắt buộc không? | Chọn phạm vi đúng; nếu là hạn mức bắt buộc thì thêm cơ chế cạnh tranh phù hợp |
-| `save` | Có chống ghi đè hoặc ràng buộc cần thiết không? | Dùng version, ràng buộc hoặc cập nhật có điều kiện theo yêu cầu |
+| `existsById` | Is the entity needed in the next step? | If yes, usually read directly with `findById` |
+| `findById` | Have organization scope and status been verified? | Use a query or service matching business scope |
+| `count` | Counting the whole repository or the right organization? Is it a strict limit? | Pick the right scope; if it is a strict limit, add suitable concurrency control |
+| `save` | Are overwrite protection or required constraints present? | Use version, constraints, or conditional update per requirements |
 
-Nếu thao tác chỉ sửa email của một khách hàng đã tồn tại, hãy xem hạn mức số khách hàng có thật sự liên quan không. Một kiểm tra được sao chép từ đường tạo mới sang mọi đường ghi có thể làm tăng chi phí mà không phục vụ quy tắc nào.
+If the operation only updates an existing customer's email, check whether customer-count quota is even relevant. A check copied from a creation path onto every write path can increase cost without enforcing any real rule.
 
-Sau khi điều chỉnh, service nên thể hiện trực tiếp các điều kiện nghiệp vụ cần thiết. Mỗi kiểm tra phải có lý do, còn mỗi bất biến phải có nơi chịu trách nhiệm bảo đảm trước cạnh tranh.
+After adjustments, the service should express required business conditions directly. Every check should have a reason, and every invariant should have a clear place responsible for enforcing it under concurrency.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-### Câu 1
+### Question 1
 
-`existsById(id)` trả `true`. Có thể chắc chắn lần `findById(id)` kế tiếp tìm được bản ghi không?
+`existsById(id)` returns `true`. Can you be sure the next `findById(id)` call will find the record?
 
-**Gợi ý trả lời:** Không có bảo đảm chung như vậy. Dữ liệu có thể đổi giữa hai thao tác; phải xem ranh giới giao dịch và cơ chế nhất quán thực tế.
+**Answer hint:** There is no general guarantee like that. Data can change between the two operations; check transaction boundaries and the actual consistency mechanism.
 
-### Câu 2
+### Question 2
 
-Nếu cần đọc khách hàng để đổi trạng thái, vì sao thường không cần gọi `existsById` trước?
+If you need to read a customer to change its state, why is calling `existsById` beforehand usually unnecessary?
 
-**Gợi ý trả lời:** `findById` vừa cho biết có tìm thấy hay không vừa cung cấp dữ liệu cần dùng. Một lần kiểm tra boolean trước đó thường không bổ sung thông tin cho đường xử lý này.
+**Answer hint:** `findById` both tells you whether it was found and provides the needed data. A prior boolean check usually adds no useful information on this path.
 
-### Câu 3
+### Question 3
 
-Hai yêu cầu cùng thấy số đăng ký là 99 trong giới hạn 100. Vì sao phép đếm đúng vẫn chưa bảo đảm không vượt giới hạn?
+Two requests both observe a registration count of 99 under a limit of 100. Why does an accurate count still fail to guarantee the limit is not exceeded?
 
-**Gợi ý trả lời:** Mỗi kết quả chỉ là quan sát. Quyết định cho thêm và thao tác thêm chưa được phối hợp; hai yêu cầu có thể cùng tạo thêm một bản ghi.
+**Answer hint:** Each result is only an observation. The decision to allow adding and the add operation itself are not coordinated; both requests can create one more record.
 
-### Câu 4
+### Question 4
 
-Có thể thay unique constraint bằng `existsByEmail` không?
+Can you replace a unique constraint with `existsByEmail`?
 
-**Gợi ý trả lời:** Không. Precheck có thể giúp phản hồi sớm nhưng vẫn có khoảng đua. Cần cơ chế duy nhất ở đường ghi và xử lý xung đột phù hợp.
+**Answer hint:** No. A pre-check can help provide early feedback, but a race window remains. You need a uniqueness mechanism on the write path and proper conflict handling.
 
-### Câu 5
+### Question 5
 
-Một lời gọi `findAllById` có chắc chỉ tạo một truy vấn và giữ nguyên thứ tự ID đầu vào không?
+Does a single `findAllById` call guarantee issuing only one query and preserving input ID order?
 
-**Gợi ý trả lời:** Không có bảo đảm chung như vậy. Cần đọc hợp đồng về kết quả và xem implementation của module nếu muốn kết luận số thao tác thực tế.
+**Answer hint:** There is no general guarantee like that. Read the result contract and inspect the module's implementation to draw conclusions about actual operation counts.
 
-### Câu 6
+### Question 6
 
-Thêm `@Transactional` quanh `count` rồi `save` có đủ chứng minh giới hạn số lượng được giữ không?
+Is wrapping `count` followed by `save` in `@Transactional` enough to prove a quantity limit holds?
 
-**Gợi ý trả lời:** Chưa đủ. Phải biết isolation, tài nguyên tham gia và cơ chế thật sự bảo vệ điều kiện trước cạnh tranh.
+**Answer hint:** Not enough. You must know the isolation level, participating resources, and what actually protects the condition under concurrency.
 
-### Câu 7
+### Question 7
 
-Khi nào nên giữ một precheck trước khi ghi?
+When should you keep a pre-write check?
 
-**Gợi ý trả lời:** Khi nó có lợi ích cụ thể như phản hồi sớm hoặc tránh bước xử lý đắt, chi phí đã được đánh giá và đường ghi vẫn có cơ chế bảo đảm các bất biến cần thiết.
+**Answer hint:** When it provides a concrete benefit such as early feedback or avoiding an expensive step, its cost has been evaluated, and the write path still enforces the required invariants.

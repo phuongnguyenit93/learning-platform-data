@@ -1,19 +1,19 @@
-# HttpSessionListener, sự kiện Spring Session và khác biệt giữa các repository
+# HttpSessionListener, Spring Session Events, and Differences Across Repositories
 
-Servlet cung cấp `HttpSessionListener` để ứng dụng nhận biết khi một phiên được tạo hoặc bị hủy. Spring Session thay đổi nơi lưu trữ và quản lý vòng đời của phiên, vì vậy các thông báo vòng đời không còn chỉ do bộ chứa Servlet trong một tiến trình phát ra. Spring Session cung cấp các sự kiện ứng dụng như `SessionCreatedEvent`, `SessionDeletedEvent` và `SessionExpiredEvent`; một adapter có thể chuyển các sự kiện tương ứng thành callback Servlet để mã cũ tiếp tục sử dụng listener.
+Servlet provides `HttpSessionListener` so applications know when a session is created or destroyed. Spring Session changes where sessions are stored and how their lifecycle is managed, so lifecycle notifications are no longer emitted solely by an in-process Servlet container. Spring Session publishes application events such as `SessionCreatedEvent`, `SessionDeletedEvent`, and `SessionExpiredEvent`; an adapter can translate the corresponding events into Servlet callbacks so legacy code can continue using listeners.
 
-Cách phát và chuyển tiếp sự kiện phụ thuộc repository đang dùng. Redis, JDBC và repository trong bộ nhớ khác nhau về cách phát hiện session hết hạn, khả năng lập chỉ mục và phạm vi phân phối sự kiện. Vì vậy, khi viết listener cho ứng dụng chạy nhiều instance, cần hiểu nguồn sự kiện và kiểm thử với đúng repository cùng cấu hình thực tế.
+How events are published and forwarded depends on the repository in use. Redis, JDBC, and in-memory repositories differ in how they detect session expiration, their indexing capabilities, and their event distribution scope. Therefore, when writing listeners for multi-instance applications, you need to understand the event source and test against the actual repository and configuration.
 
-## 1. Vòng đời HttpSession trong Servlet
+## 1. HttpSession Lifecycle in Servlet
 
-`HttpSession` là API Servlet để lưu trạng thái gắn với một người dùng qua nhiều request. Một session có mã định danh, thời điểm truy cập, thời hạn không hoạt động và tập hợp thuộc tính do ứng dụng lưu.
+`HttpSession` is the Servlet API for storing state associated with a user across multiple requests. A session has an identifier, access timestamps, an inactivity timeout, and a set of attributes stored by the application.
 
-`HttpSessionListener` là giao diện lắng nghe hai mốc vòng đời:
+`HttpSessionListener` is an interface listening to two lifecycle milestones:
 
-- `sessionCreated(HttpSessionEvent event)` được gọi khi một session được tạo.
-- `sessionDestroyed(HttpSessionEvent event)` được gọi khi một session bị hủy, chẳng hạn do `invalidate()` hoặc hết thời hạn không hoạt động.
+- `sessionCreated(HttpSessionEvent event)` is called when a session is created.
+- `sessionDestroyed(HttpSessionEvent event)` is called when a session is destroyed, for example via `invalidate()` or inactivity expiration.
 
-Ví dụ một listener đơn giản:
+Example of a simple listener:
 
 ```java
 public class AccessSessionListener implements HttpSessionListener {
@@ -21,60 +21,60 @@ public class AccessSessionListener implements HttpSessionListener {
     @Override
     public void sessionCreated(HttpSessionEvent event) {
         HttpSession session = event.getSession();
-        // Ghi nhận việc tạo session hoặc khởi tạo dữ liệu nhẹ.
+        // Record session creation or initialize lightweight data.
     }
 
     @Override
     public void sessionDestroyed(HttpSessionEvent event) {
         HttpSession session = event.getSession();
-        // Ghi nhận việc kết thúc session hoặc giải phóng tài nguyên.
+        // Record session termination or release resources.
     }
 }
 ```
 
-Listener không được gọi mỗi khi một thuộc tính session thay đổi. Các callback `HttpSessionAttributeListener` có mục đích riêng cho việc thêm, xóa hoặc thay thế thuộc tính trong môi trường Servlet. `HttpSessionBindingListener` lại thông báo cho chính đối tượng được bind vào session khi đối tượng được gắn hoặc tháo khỏi session. Không nên dùng `HttpSessionListener` để theo dõi mọi thao tác dữ liệu trong phiên.
+The listener is not called every time a session attribute changes. `HttpSessionAttributeListener` callbacks serve specifically for adding, removing, or replacing attributes in a Servlet environment. `HttpSessionBindingListener` notifies the bound object itself when it is bound to or unbound from a session. Do not use `HttpSessionListener` to track every data operation within a session.
 
-Trong ứng dụng Spring Boot Servlet, listener có thể được khai báo thành bean để bộ khởi tạo Servlet đăng ký, hoặc đăng ký tường minh bằng `ServletListenerRegistrationBean`. Với ứng dụng triển khai trực tiếp trên container, có thể dùng `@WebListener` nếu cơ chế quét annotation của container được bật, hoặc khai báo listener trong cấu hình triển khai phù hợp.
+In a Spring Boot Servlet application, listeners can be declared as beans so the Servlet initializer registers them, or registered explicitly via `ServletListenerRegistrationBean`. For applications deployed directly on a container, you can use `@WebListener` if container annotation scanning is enabled, or declare the listener in the appropriate deployment descriptor.
 
-## 2. Vì sao Spring Session cần cầu nối sự kiện?
+## 2. Why Does Spring Session Need an Event Bridge?
 
-Khi không dùng Spring Session, container Servlet thường sở hữu session và quản lý vòng đời của nó trong bộ nhớ của instance. Container vì thế có thể trực tiếp gọi `HttpSessionListener`.
+Without Spring Session, the Servlet container owns the session and manages its lifecycle in the instance's memory. Thus, the container can directly invoke `HttpSessionListener`.
 
-Khi dùng Spring Session, `SessionRepositoryFilter` bọc request và cung cấp một `HttpSession` được quản lý bởi repository. Dữ liệu có thể được lưu trong Redis hoặc JDBC. Vòng đời session lúc này gắn với repository và kho dữ liệu dùng chung, không chỉ với bộ nhớ của container đang xử lý request.
+With Spring Session, `SessionRepositoryFilter` wraps the request and supplies an `HttpSession` managed by the repository. Data may be stored in Redis or JDBC. The session lifecycle is now tied to the repository and shared data store, not just the memory of the container handling the request.
 
-Spring Session phát các sự kiện ở tầng Spring ApplicationContext. Để listener Servlet hiện có tiếp tục hoạt động, Spring Session cung cấp `SessionEventHttpSessionListenerAdapter`. Adapter nhận sự kiện vòng đời của Spring Session và chuyển chúng thành `HttpSessionEvent` cho các `HttpSessionListener` đã đăng ký.
+Spring Session publishes events at the Spring `ApplicationContext` layer. To keep existing Servlet listeners working, Spring Session provides `SessionEventHttpSessionListenerAdapter`. This adapter receives Spring Session lifecycle events and converts them into `HttpSessionEvent` notifications for registered `HttpSessionListener` beans.
 
-Với ứng dụng Spring Boot được cấu hình Spring Session theo cách tiêu chuẩn, phần tích hợp adapter thường được cấu hình tự động khi có listener phù hợp. Nếu tự cấu hình Servlet hoặc tự đăng ký filter và listener, hãy xác nhận adapter thực sự có mặt và được kết nối với các listener cần dùng. Việc chỉ tạo một listener bean không tự chứng minh rằng mọi sự kiện do repository phát ra đều được chuyển tiếp đúng.
+In a Spring Boot application configured with Spring Session in the standard way, the adapter integration is typically auto-configured when suitable listeners are present. If configuring Servlet manually or manually registering filters and listeners, verify that the adapter is actually present and wired to the required listeners. Merely creating a listener bean does not by itself prove that all events emitted by the repository are forwarded properly.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
-    A["Request Servlet"] --> B["SessionRepositoryFilter"]
+    A["Servlet Request"] --> B["SessionRepositoryFilter"]
     B --> C["SessionRepository"]
     C --> D[("Redis / JDBC")]
-    D --> E["Sự kiện Spring Session"]
+    D --> E["Spring Session Events"]
     E --> F["ApplicationContext"]
     F --> G["SessionEventHttpSessionListenerAdapter"]
     G --> H["HttpSessionListener"]
     F --> I["@EventListener"]
 ```
 
-Adapter là lớp tương thích giữa mô hình sự kiện Spring Session và API listener Servlet. Nó không làm cho mọi loại sự kiện thuộc tính hoặc mọi hành vi riêng của container được mô phỏng đầy đủ. Hãy dùng sự kiện Spring Session khi cần phân biệt nguyên nhân kết thúc phiên hoặc cần xử lý theo mô hình ứng dụng Spring.
+The adapter is a compatibility layer between Spring Session's event model and the Servlet listener API. It does not make every attribute-event type or container-specific behavior fully emulated. Use Spring Session events when you need to distinguish why a session ended or integrate cleanly with Spring's application event model.
 
-## 3. Các sự kiện vòng đời của Spring Session
+## 3. Spring Session Lifecycle Events
 
-Các sự kiện thường gặp gồm:
+Common events include:
 
-| Sự kiện | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| `SessionCreatedEvent` | Repository ghi nhận một session mới |
-| `SessionDeletedEvent` | Session bị xóa hoặc vô hiệu hóa một cách tường minh |
-| `SessionExpiredEvent` | Session hết hạn theo thời hạn không hoạt động hoặc chính sách hết hạn của store |
+| `SessionCreatedEvent` | The repository records a new session |
+| `SessionDeletedEvent` | The session was explicitly deleted or invalidated |
+| `SessionExpiredEvent` | The session expired due to inactivity timeout or store expiration policy |
 
-`SessionDeletedEvent` và `SessionExpiredEvent` thuộc nhóm sự kiện kết thúc session. Nếu chỉ dùng `HttpSessionListener`, callback `sessionDestroyed` thường không cho biết phiên kết thúc do logout hay timeout. Sự kiện Spring Session cụ thể giúp phân biệt hai trường hợp đó.
+`SessionDeletedEvent` and `SessionExpiredEvent` belong to the session-ending events group. When using only `HttpSessionListener`, the `sessionDestroyed` callback normally does not indicate whether the session ended due to logout or timeout. Specific Spring Session events allow distinguishing those two cases.
 
-Có thể lắng nghe các sự kiện bằng `@EventListener`:
+You can listen for these events with `@EventListener`:
 
 ```java
 @Component
@@ -83,30 +83,30 @@ public class SessionLifecycleEvents {
     @EventListener
     public void onCreated(SessionCreatedEvent event) {
         String sessionId = event.getSession().getId();
-        // Ghi nhận session mới.
+        // Record new session.
     }
 
     @EventListener
     public void onDeleted(SessionDeletedEvent event) {
         String sessionId = event.getSession().getId();
-        // Ghi nhận session bị xóa hoặc invalidate.
+        // Record deleted or invalidated session.
     }
 
     @EventListener
     public void onExpired(SessionExpiredEvent event) {
         String sessionId = event.getSession().getId();
-        // Ghi nhận session hết hạn.
+        // Record expired session.
     }
 }
 ```
 
-Các ví dụ giả định phiên bản Spring Session đang dùng cung cấp API `getSession()` trên sự kiện tương ứng. Khi nâng cấp phiên bản, hãy đối chiếu chữ ký API thực tế. Không nên ghi toàn bộ thuộc tính session vào log hoặc audit; thuộc tính có thể chứa thông tin cá nhân, token hay dữ liệu nhạy cảm. Session ID cũng là thông tin xác thực dạng bearer, nên tránh ghi nguyên văn ID vào log.
+These examples assume your Spring Session version exposes the `getSession()` API on the corresponding events. When upgrading versions, check the actual API signatures. Do not log all session attributes or write them to audit logs; attributes may contain personal information, tokens, or sensitive data. The Session ID is also a bearer credential, so avoid logging raw IDs.
 
-Một session object có thể được tạo trong bộ nhớ trước khi được lưu vào repository. Do đó, không nên hiểu `SessionCreatedEvent` là thông báo cho mọi lần gọi `request.getSession()` ở bất kỳ thời điểm nào; sự kiện gắn với việc repository tạo/lưu session theo triển khai cụ thể.
+A session object can be created in memory before being saved to the repository. Therefore, do not interpret `SessionCreatedEvent` as a notification for every call to `request.getSession()` at any arbitrary point; the event is tied to the repository creating/saving the session according to the specific implementation.
 
-## 4. Dùng HttpSessionListener khi cần tương thích mã Servlet
+## 4. Using HttpSessionListener When Servlet Code Compatibility Is Needed
 
-Một listener hiện có có thể được giữ lại khi ứng dụng chuyển sang Spring Session:
+An existing listener can be retained when migrating an application to Spring Session:
 
 ```java
 @Component
@@ -114,107 +114,107 @@ public class LegacySessionListener implements HttpSessionListener {
 
     @Override
     public void sessionCreated(HttpSessionEvent event) {
-        // Logic tương thích Servlet khi session được tạo.
+        // Servlet-compatible logic when session is created.
     }
 
     @Override
     public void sessionDestroyed(HttpSessionEvent event) {
-        // Logic tương thích Servlet khi session kết thúc.
+        // Servlet-compatible logic when session ends.
     }
 }
 ```
 
-Trong ứng dụng dùng Spring Session, `SessionEventHttpSessionListenerAdapter` đóng vai trò chuyển `SessionCreatedEvent` và sự kiện kết thúc session thành các callback tương ứng. Cấu hình tích hợp cụ thể có thể phụ thuộc Spring Boot, Spring Session và cách listener được đăng ký.
+In an application using Spring Session, `SessionEventHttpSessionListenerAdapter` translates `SessionCreatedEvent` and session-ending events into the corresponding callbacks. Exact integration configuration can depend on Spring Boot, Spring Session, and how listeners are registered.
 
-Nếu listener không được gọi, hãy kiểm tra lần lượt:
+If a listener is not invoked, check sequentially:
 
-1. Listener có được đăng ký với Servlet container hoặc Spring Session adapter hay không.
-2. Adapter có được tạo và nhận đúng các listener hay không.
-3. Repository đang dùng có phát sự kiện vòng đời cần thiết hay không.
-4. Store có được cấu hình để phát sự kiện hết hạn hay không.
-5. Ứng dụng có đang chạy đúng profile, dependency và cấu hình repository dự kiến hay không.
+1. Whether the listener is registered with the Servlet container or the Spring Session adapter.
+2. Whether the adapter was created and properly received the listeners.
+3. Whether the repository in use publishes the required lifecycle events.
+4. Whether the store is configured to emit expiration events.
+5. Whether the application is running with the expected profile, dependencies, and repository configuration.
 
-Không nên đồng thời đăng ký nhiều adapter hoặc nhiều listener có cùng side effect mà không có chủ đích. Khi chuyển từ session cục bộ sang session chia sẻ, hãy kiểm tra callback thực tế để tránh một hành động nghiệp vụ bị thực hiện hai lần.
+Do not simultaneously register multiple adapters or multiple listeners with the same side effects unintentionally. When migrating from local sessions to shared sessions, verify actual callback behavior to avoid executing a business action twice.
 
-## 5. Sự khác nhau giữa các loại repository
+## 5. Differences Among Repository Types
 
-Spring Session tách API truy cập session khỏi cách lưu trữ. `SessionRepository` cung cấp các thao tác cơ bản như tạo, lưu, tìm và xóa session. Một số implementation bổ sung khả năng tra cứu theo chỉ mục, thường là tên principal của người dùng.
+Spring Session separates the session access API from the storage mechanism. `SessionRepository` provides basic operations such as creating, saving, finding, and deleting sessions. Some implementations add index-based lookup capabilities, typically by the user's principal name.
 
-`FindByIndexNameSessionRepository` mở rộng khả năng truy vấn session theo tên chỉ mục và giá trị. Đây là tính năng quan trọng nếu ứng dụng cần tìm các phiên đang hoạt động của một người dùng, ví dụ để triển khai đăng xuất khỏi tất cả thiết bị. Không phải mọi repository đều hỗ trợ cùng một tập tính năng.
+`FindByIndexNameSessionRepository` extends query capabilities to find sessions by index name and value. This feature is essential if the application needs to locate a user's active sessions, for example to implement logging out from all devices. Not every repository supports the same feature set.
 
-| Repository | Nơi lưu và phạm vi | Chỉ mục / truy vấn | Sự kiện và lưu ý |
+| Repository | Storage location and scope | Indexing / querying | Events and notes |
 |---|---|---|---|
-| `MapSessionRepository` | Bộ nhớ của tiến trình; phù hợp kiểm thử hoặc phát triển đơn giản | Tập tính năng cơ bản, không nên giả định có chỉ mục principal như repository indexed | Không có thông báo phân tán giữa các instance; dữ liệu mất khi tiến trình dừng |
-| `RedisIndexedSessionRepository` | Redis dùng chung; phù hợp nhiều instance | Hỗ trợ chỉ mục để tìm session theo principal | Có thể phát sự kiện qua Redis keyspace notifications; cần cấu hình và kiểm tra thông báo hết hạn |
-| `RedisSessionRepository` | Redis dùng chung, theo implementation và phiên bản hỗ trợ | Tập trung vào thao tác session cơ bản; khả năng index khác với implementation indexed | Không được giả định có cùng tính năng index và event như `RedisIndexedSessionRepository` |
-| `JdbcIndexedSessionRepository` | Bảng quan hệ dùng chung; phù hợp khi hệ thống chọn JDBC | Hỗ trợ tra cứu theo chỉ mục principal | Dựa vào thao tác database và cơ chế dọn session hết hạn; thời điểm và phạm vi event khác Redis |
+| `MapSessionRepository` | In-process memory; suitable for testing or simple development | Basic feature set; do not assume principal indexing like indexed repositories | No distributed notifications across instances; data lost when process stops |
+| `RedisIndexedSessionRepository` | Shared Redis; suitable for multiple instances | Supports indexing to find sessions by principal | Can emit events via Redis keyspace notifications; requires configuring and testing expiration notifications |
+| `RedisSessionRepository` | Shared Redis, depending on implementation and version support | Focused on basic session operations; indexing capabilities differ from the indexed implementation | Do not assume identical indexing and event capabilities as `RedisIndexedSessionRepository` |
+| `JdbcIndexedSessionRepository` | Shared relational tables; suitable when choosing JDBC | Supports lookup by principal index | Relies on database operations and expired-session cleanup; event timing and scope differ from Redis |
 
-Tên lớp và tính năng có thể thay đổi theo phiên bản Spring Session. Trước khi chọn implementation, hãy kiểm tra phiên bản dependency thực tế và contract mà ứng dụng cần. Điểm quan trọng là không suy luận rằng mọi lớp thực thi `SessionRepository` đều phát đủ ba loại sự kiện hoặc hỗ trợ truy vấn theo principal.
+Class names and capabilities can vary across Spring Session versions. Before choosing an implementation, verify the actual dependency version and the contracts your application requires. Crucially, do not assume every `SessionRepository` implementation publishes all three event types or supports principal-based queries.
 
-### 5.1. Repository trong bộ nhớ
+### 5.1. In-Memory Repository
 
-`MapSessionRepository` lưu session trong cấu trúc dữ liệu của tiến trình. Nó tiện cho unit test, ví dụ minh họa và ứng dụng đơn giản. Nhưng hai instance ứng dụng có hai vùng nhớ khác nhau; session tạo ở instance A không tự xuất hiện ở instance B.
+`MapSessionRepository` stores sessions in an in-process data structure. It is convenient for unit tests, illustrative examples, and simple applications. However, two application instances have two separate memory spaces; a session created on instance A will not automatically appear on instance B.
 
-Khi tiến trình khởi động lại, dữ liệu session trong bộ nhớ bị mất. Vì thế, repository này không phù hợp làm kho session chia sẻ cho một cụm production. Nó cũng không cung cấp một kênh sự kiện phân tán để các instance khác nhận biết phiên vừa bị xóa hoặc hết hạn.
+When the process restarts, in-memory session data is lost. Consequently, this repository is unsuitable as a shared session store for a production cluster. Nor does it provide a distributed event channel for other instances to learn that a session was deleted or expired.
 
-### 5.2. Repository Redis có chỉ mục
+### 5.2. Indexed Redis Repository
 
-`RedisIndexedSessionRepository` lưu dữ liệu phiên trong Redis và duy trì các cấu trúc chỉ mục để hỗ trợ tra cứu. Ví dụ, ứng dụng có thể tìm session theo principal để hiển thị thiết bị đang đăng nhập hoặc thu hồi các phiên của một tài khoản.
+`RedisIndexedSessionRepository` stores session data in Redis and maintains index structures to support lookups. For example, the application can find sessions by principal to display logged-in devices or revoke an account's sessions.
 
-Repository này có thể nhận thông báo tạo, xóa và hết hạn thông qua Redis keyspace notifications. Để nhận thông báo hết hạn, Redis phải bật loại notification phù hợp. Trong nhiều cấu hình, Spring Session có thể thử cấu hình `notify-keyspace-events`, nhưng dịch vụ Redis được quản lý có thể chặn lệnh `CONFIG SET`. Khi đó, quản trị viên phải cấu hình notification ở cấp dịch vụ theo hướng dẫn của nhà cung cấp. Nếu chủ động tắt hành vi tự cấu hình, cần bảo đảm cấu hình Redis đã được đặt trước.
+This repository can receive creation, deletion, and expiration notifications via Redis keyspace notifications. To receive expiration notifications, Redis must have the appropriate notification flags enabled. In many setups, Spring Session may attempt to configure `notify-keyspace-events`, but managed Redis services often block the `CONFIG SET` command. In that case, an administrator must configure notifications at the service level following the provider's instructions. If you explicitly disable auto-configuration behavior, ensure Redis is already pre-configured.
 
-Thông báo hết hạn từ Redis là bất đồng bộ. Một session có thể hết TTL tại một thời điểm nhưng listener nhận thông báo sau đó. Redis keyspace notifications cũng không phải hàng đợi bền vững: subscriber ngắt kết nối có thể bỏ lỡ thông báo trong thời gian ngừng nhận. Vì vậy, không dùng riêng notification để bảo đảm một nghiệp vụ quan trọng chỉ chạy đúng một lần.
+Expiration notifications from Redis are asynchronous. A session's TTL may expire at one moment while the listener receives the notification later. Redis keyspace notifications are also not durable queues: a disconnected subscriber can miss notifications during downtime. Therefore, do not rely solely on notifications to guarantee a critical business operation executes exactly once.
 
-### 5.3. Repository Redis không có chỉ mục
+### 5.3. Non-Indexed Redis Repository
 
-Một implementation Redis không indexed có thể giảm phần chi phí duy trì các cấu trúc chỉ mục nếu ứng dụng chỉ cần tìm session theo ID. Đổi lại, ứng dụng không có cùng khả năng truy vấn session theo principal như repository indexed.
+A non-indexed Redis implementation can reduce the overhead of maintaining index structures if the application only needs to look up sessions by ID. In exchange, the application does not get the same principal-based session query capabilities as the indexed repository.
 
-Khả năng phát và chuyển tiếp session events cũng không nên được mặc định giống implementation indexed. Nếu ứng dụng phụ thuộc vào `SessionExpiredEvent` hoặc `SessionDeletedEvent`, hãy xác minh implementation của phiên bản đang dùng thực sự phát các sự kiện đó và chạy integration test với Redis thật.
+Event publishing and forwarding behavior should also not be assumed identical to the indexed implementation. If your application depends on `SessionExpiredEvent` or `SessionDeletedEvent`, verify that the implementation in your version actually publishes those events and run integration tests against real Redis.
 
-### 5.4. Repository JDBC có chỉ mục
+### 5.4. Indexed JDBC Repository
 
-`JdbcIndexedSessionRepository` lưu session và thuộc tính vào các bảng quan hệ, đồng thời hỗ trợ chỉ mục principal. Đây là lựa chọn phù hợp khi hệ thống đã có database quan hệ được vận hành ổn định hoặc muốn quản lý session trong cùng nền tảng lưu trữ.
+`JdbcIndexedSessionRepository` stores sessions and attributes in relational tables while supporting principal indexing. This is a suitable choice when the system already operates a stable relational database or prefers managing sessions within the same storage platform.
 
-Khác với Redis, database quan hệ thường không gửi key-expiration notification tương tự Redis. Repository JDBC dùng các truy vấn và cơ chế dọn bản ghi hết hạn theo implementation. Do đó, thời điểm phát hiện session hết hạn có thể phụ thuộc vào lần truy cập hoặc chu kỳ cleanup. Event do một ApplicationContext phát ra cũng không mặc nhiên trở thành thông báo broadcast cho mọi instance đang kết nối cùng database.
+Unlike Redis, relational databases typically do not emit key-expiration notifications comparable to Redis. The JDBC repository uses queries and an expired-record cleanup mechanism depending on the implementation. Thus, when a session expiration is detected may depend on an access attempt or a cleanup schedule. Events published by one `ApplicationContext` also do not automatically broadcast to every other instance connected to the same database.
 
-Khi cần listener chạy trên nhiều instance, phải xác định rõ event nào được phát ở instance nào. Không nên dựa vào một event cục bộ của JDBC để giả định mọi node trong cụm đều đã nhận thông báo.
+When listeners need to run across multiple instances, clearly determine which events are published on which instances. Do not rely on a local JDBC event to assume every node in the cluster has received the notification.
 
-## 6. Redis keyspace notifications và sự kiện hết hạn
+## 6. Redis Keyspace Notifications and Expiration Events
 
-Redis hỗ trợ keyspace notifications để gửi thông báo khi một key được tạo, xóa hoặc hết hạn. Spring Session có thể sử dụng các thông báo này để phát sự kiện vòng đời.
+Redis supports keyspace notifications to emit alerts when a key is created, deleted, or expired. Spring Session can use these notifications to publish lifecycle events.
 
-Thuộc tính Redis thường được nhắc đến là `notify-keyspace-events`. Một cấu hình cần nhóm sự kiện hết hạn và các sự kiện thao tác key phù hợp; ví dụ `Egx` thường được dùng trong cấu hình Spring Session Redis. Hãy đối chiếu yêu cầu của phiên bản Spring Session và Redis đang chạy trước khi thay đổi giá trị hiện có, vì cấu hình này có thể được chia sẻ với ứng dụng khác.
+The Redis configuration property commonly referenced is `notify-keyspace-events`. A configuration needs expiration event groups and appropriate key-operation events; for instance, `Egx` is commonly used in Spring Session Redis configurations. Check the requirements of your running Spring Session and Redis versions before altering existing values, because this setting may be shared with other applications.
 
-Khi sử dụng dịch vụ Redis managed:
+When using a managed Redis service:
 
-- Kiểm tra nhà cung cấp có cho phép keyspace notifications hay không.
-- Nếu lệnh `CONFIG` bị hạn chế, cấu hình thông qua console hoặc tham số của dịch vụ.
-- Nếu ứng dụng không được phép thay đổi cấu hình Redis lúc khởi động, cấu hình hành vi `ConfigureRedisAction` theo hướng dẫn của phiên bản và bảo đảm notification đã được bật từ trước.
-- Theo dõi kết nối của message listener container và lỗi subscribe.
-- Kiểm thử hết hạn thực tế bằng TTL ngắn trong môi trường tích hợp.
+- Verify whether the provider supports keyspace notifications.
+- If the `CONFIG` command is restricted, configure via the service console or provider parameters.
+- If the application is not permitted to modify Redis config at startup, configure `ConfigureRedisAction` behavior per your version's docs and ensure notifications are enabled beforehand.
+- Monitor the message listener container's connection and subscription errors.
+- Test actual expiration using a short TTL in an integration environment.
 
-Sự kiện `SessionExpiredEvent` không nên được coi là đồng hồ chính xác đến từng mili giây. TTL xác định thời điểm key đủ điều kiện hết hạn; việc Redis phát notification và ứng dụng nhận notification còn phụ thuộc hoạt động của Redis và kết nối subscriber.
+`SessionExpiredEvent` should not be treated as a millisecond-accurate timer. TTL determines when a key becomes eligible to expire; when Redis emits the notification and when the application receives it depend on Redis activity and subscriber connectivity.
 
-## 7. JDBC cleanup và độ trễ sự kiện
+## 7. JDBC Cleanup and Event Latency
 
-Với JDBC, dữ liệu session hết hạn được xác định dựa trên thời gian hết hạn được lưu trong database. Các implementation có thể sử dụng truy vấn kiểm tra hoặc tác vụ cleanup định kỳ để tìm và xóa bản ghi hết hạn.
+With JDBC, expired session data is determined based on expiration timestamps stored in the database. Implementations may use check queries or periodic cleanup tasks to find and delete expired records.
 
-Điều này tạo ra một khác biệt vận hành so với Redis:
+This creates an operational difference compared to Redis:
 
-- Redis có cơ chế TTL trên key và keyspace notifications để thông báo hết hạn.
-- JDBC dùng timestamp và truy vấn database; cleanup có thể chạy theo lịch hoặc theo cơ chế repository.
-- Một session hết hạn theo logic không có nghĩa bản ghi vật lý đã bị xóa ngay lập tức.
-- Một event được phát trong ApplicationContext của instance xử lý cleanup không tự động được truyền sang ApplicationContext ở instance khác.
+- Redis has key-level TTL and keyspace notifications to signal expiration.
+- JDBC uses timestamps and database queries; cleanup may run on a schedule or per repository mechanism.
+- A logically expired session does not mean its physical row is deleted instantaneously.
+- An event published in the `ApplicationContext` of the instance running cleanup is not automatically propagated to the `ApplicationContext` on another instance.
 
-Nếu ứng dụng cần xử lý sau khi session hết hạn, hãy xác định chu kỳ cleanup, cách phát event và nơi listener được chạy. Nếu cần bảo đảm audit hoặc đồng bộ trạng thái nghiệp vụ trên toàn cụm, dùng một cơ chế sự kiện bền vững riêng, chẳng hạn outbox kết hợp message broker, thay vì phụ thuộc hoàn toàn vào callback session.
+If the application needs post-expiration processing, identify the cleanup interval, how events are emitted, and where listeners execute. If you need guaranteed auditing or cluster-wide business state synchronization, use a dedicated durable event mechanism, such as an outbox combined with a message broker, rather than relying solely on session callbacks.
 
-## 8. Phạm vi phân phối sự kiện trong cụm nhiều instance
+## 8. Event Distribution Scope in Multi-Instance Clusters
 
-Sự kiện Spring ApplicationContext mặc định là sự kiện trong một context. Việc nhiều instance dùng cùng Redis hoặc database không tự biến mọi sự kiện thành broadcast.
+Spring `ApplicationContext` events are in-context events by default. Having multiple instances share Redis or a database does not automatically turn every event into a cluster broadcast.
 
-Với Redis keyspace notifications, mỗi instance có kết nối subscribe phù hợp có thể nhận cùng một thông báo từ Redis. Nếu mỗi instance đều có listener thực hiện cùng side effect, hành động đó có thể chạy nhiều lần. Đây là điều cần tính đến khi listener gửi thông báo, giải phóng tài nguyên dùng chung hoặc ghi audit.
+With Redis keyspace notifications, every instance with an active matching subscription can receive the same notification from Redis. If every instance runs a listener performing the same side effect, that action can execute multiple times. This must be accounted for when listeners send notifications, release shared resources, or write audit records.
 
-Với JDBC, một event được phát bởi repository trong một instance thường chỉ được listener trong ApplicationContext đó nhận, trừ khi ứng dụng có thêm cơ chế truyền sự kiện giữa các node.
+With JDBC, an event published by a repository on one instance is typically received only by listeners in that `ApplicationContext`, unless the application adds cross-node event propagation.
 
 ```mermaid
 flowchart LR
@@ -222,90 +222,89 @@ flowchart LR
     R --> B["App B subscriber"]
     A --> LA["Listener A"]
     B --> LB["Listener B"]
-    DB[("JDBC database")] --> JA["Cleanup / repository ở App A"]
-    JA --> EA["Event trong context A"]
+    DB[("JDBC database")] --> JA["Cleanup / repository on App A"]
+    JA --> EA["Event in context A"]
 ```
 
-Thiết kế listener theo các nguyên tắc sau:
+Design listeners following these principles:
 
-- Listener nên idempotent: xử lý cùng một thông báo nhiều lần không gây kết quả sai.
-- Không giả định event được giao đúng một lần hoặc chắc chắn không bị mất.
-- Side effect quan trọng nên được bảo vệ bằng khóa nghiệp vụ, unique constraint, idempotency key hoặc hàng đợi bền vững.
-- Nếu chỉ cần metric hoặc log chẩn đoán, chấp nhận được việc event có độ trễ và có thể thiếu trong thời gian gián đoạn, miễn là hệ thống quan sát có nguồn dữ liệu bổ sung.
-- Không giữ tài nguyên quan trọng chỉ trong listener; sự kiện session có thể đến muộn hoặc không được chuyển tiếp khi ứng dụng ngừng hoạt động.
+- Listeners should be idempotent: processing the same notification multiple times must not produce incorrect results.
+- Never assume events are delivered strictly once or guaranteed never to be lost.
+- Critical side effects should be protected with business locks, unique constraints, idempotency keys, or durable queues.
+- If only metrics or diagnostic logs are needed, delayed or occasionally missed events during outages are acceptable provided observability has complementary data sources.
+- Do not manage critical resources solely inside listeners; session events may arrive late or fail to deliver if the application shuts down.
 
-## 9. Phân biệt logout, xóa session và session hết hạn
+## 9. Distinguishing Logout, Session Deletion, and Session Expiration
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Tình huống | Ý nghĩa | Sự kiện thường cần quan sát |
+| Scenario | Meaning | Event typically observed |
 |---|---|---|
-| Người dùng logout | Ứng dụng chủ động kết thúc phiên hiện tại | `SessionDeletedEvent` |
-| Quản trị viên thu hồi phiên | Ứng dụng hoặc tác vụ quản trị xóa session | `SessionDeletedEvent` |
-| Session không hoạt động quá timeout | Phiên hết hạn theo chính sách lưu trữ | `SessionExpiredEvent` |
-| Cookie bị xóa ở trình duyệt | Trình duyệt không gửi ID trong request tiếp theo | Không bảo đảm repository đã xóa session |
-| Instance ứng dụng dừng | Một tiến trình ngừng hoạt động | Không đồng nghĩa session trong kho dùng chung đã bị xóa |
+| User logs out | The application actively terminates the current session | `SessionDeletedEvent` |
+| Administrator revokes session | An application or admin task deletes the session | `SessionDeletedEvent` |
+| Session inactive past timeout | The session expires per storage policy | `SessionExpiredEvent` |
+| Cookie deleted in browser | Browser no longer sends the ID on the next request | Does not guarantee the repository deleted the session |
+| Application instance stops | A process shuts down | Does not mean the session in the shared store was deleted |
 
-Để logout đúng, ứng dụng cần vô hiệu hóa session phía máy chủ và xóa cookie ở response. Chỉ xóa cookie không xóa bản ghi session trong repository. Ngược lại, xóa session trong repository khiến ID cũ không còn tra cứu được dù cookie vẫn nằm trong trình duyệt.
+To log out properly, the application must invalidate the session server-side and delete the cookie on the response. Deleting only the cookie does not remove the session record in the repository. Conversely, deleting the session in the repository makes the old ID fail lookups even if the cookie remains in the browser.
 
-Nếu cần thu hồi mọi phiên của một người dùng, repository phải hỗ trợ tra cứu theo principal hoặc ứng dụng phải duy trì một chỉ mục riêng. Khi dùng `FindByIndexNameSessionRepository`, hãy xác minh principal index được ghi đúng và việc xóa nhiều session được thực hiện an toàn khi có request đồng thời.
+If you need to revoke all sessions for a user, the repository must support principal-based lookups or the application must maintain a dedicated index. When using `FindByIndexNameSessionRepository`, verify that the principal index is recorded properly and multi-session deletion handles concurrent requests safely.
 
-## 10. Thiết kế listener an toàn và dễ vận hành
+## 10. Designing Safe and Operable Listeners
 
-Listener nên thực hiện công việc nhẹ, có thời gian xử lý ngắn. Ví dụ, ghi một metric, cập nhật một dấu mốc audit hoặc gửi một thông điệp đến hàng đợi. Nếu listener gọi dịch vụ mạng chậm ngay trong luồng xử lý sự kiện, việc tạo hoặc hủy session có thể kéo dài theo.
+Listeners should perform lightweight, short-running work—for example, recording a metric, updating an audit timestamp, or publishing a message to a queue. If a listener makes slow network calls synchronously inside the event-handling flow, creating or destroying sessions can stall accordingly.
 
-Không dùng listener session để lưu toàn bộ hồ sơ người dùng hoặc làm nguồn dữ liệu nghiệp vụ chính. Session là trạng thái tạm thời phục vụ điều hướng request; dữ liệu nghiệp vụ lâu dài nên được lưu trong domain repository riêng.
+Do not use session listeners to store complete user profiles or act as the primary source of business truth. Sessions are temporary state supporting request navigation; durable business data belongs in dedicated domain repositories.
 
-Một số thực hành nên áp dụng:
+Recommended practices:
 
-1. Chỉ ghi nhận ID đã được băm hoặc mã tham chiếu không nhạy cảm.
-2. Thiết kế xử lý idempotent để chống event lặp.
-3. Giới hạn retry và timeout cho side effect bên ngoài.
-4. Đưa tác vụ dài vào executor hoặc message broker có giám sát.
-5. Đo số event tạo, xóa, hết hạn, lỗi listener và độ trễ xử lý.
-6. Có tác vụ đối soát định kỳ nếu nghiệp vụ cần phát hiện phiên hoặc tài nguyên bị bỏ sót.
-7. Không dùng event hết hạn làm cơ chế duy nhất để thu hồi quyền truy cập nhạy cảm; request vẫn phải kiểm tra session và quyền ở thời điểm truy cập.
+1. Record only hashed IDs or non-sensitive correlation references.
+2. Design idempotent handlers to withstand duplicate events.
+3. Enforce retries and timeouts on external side effects.
+4. Offload long tasks to a monitored executor or message broker.
+5. Track counts of created, deleted, expired events, listener errors, and processing latency.
+6. Run periodic reconciliation jobs if business logic needs to catch missed sessions or leaked resources.
+7. Do not rely on expiration events as the sole mechanism to revoke sensitive access; requests must still validate sessions and permissions at access time.
 
-## 11. Kiểm thử listener và khác biệt repository
+## 11. Testing Listeners and Repository Differences
 
-Unit test listener bằng event giả lập giúp kiểm tra logic xử lý, nhưng không chứng minh repository thật phát sự kiện đúng. Cần có integration test riêng cho từng store mà ứng dụng triển khai.
+Unit testing listeners with mock events verifies handler logic, but does not prove the real repository emits events properly. Dedicated integration tests are needed for each store the application deploys.
 
-### Kiểm thử HttpSessionListener
+### Testing HttpSessionListener
 
-- Tạo session qua request và xác nhận `sessionCreated` được gọi.
-- Gọi logout hoặc `invalidate()` và xác nhận callback kết thúc phiên.
-- Để session hết hạn trong môi trường timeout ngắn và kiểm tra callback sau khi repository phát hiện hết hạn.
-- Xác nhận adapter không gọi listener hai lần khi listener được đăng ký qua nhiều cơ chế.
+- Create a session via a request and verify `sessionCreated` is invoked.
+- Invoke logout or `invalidate()` and verify the session-termination callback.
+- Let a session expire in a short-timeout environment and check the callback after the repository detects expiration.
+- Verify the adapter does not invoke the listener twice when registered through multiple mechanisms.
 
-### Kiểm thử Redis
+### Testing Redis
 
-- Chạy Redis thật hoặc môi trường tương đương production.
-- Kiểm tra `notify-keyspace-events` và kết nối subscriber.
-- Tạo, xóa và hết hạn session, sau đó quan sát các sự kiện tương ứng.
-- Ngắt subscriber tạm thời rồi kết nối lại để hiểu hành vi khi bỏ lỡ notification.
-- Chạy hai instance cùng Redis để xác định node nào nhận event và listener có bị thực hiện lặp hay không.
-- Kiểm tra index principal nếu ứng dụng cần tìm các session theo người dùng.
+- Run against real Redis or a production-equivalent environment.
+- Verify `notify-keyspace-events` and subscriber connectivity.
+- Create, delete, and expire sessions, then observe the corresponding events.
+- Temporarily disconnect the subscriber and reconnect to understand missed-notification behavior.
+- Run two instances sharing Redis to determine which nodes receive events and whether listeners execute repeatedly.
+- Test the principal index if the application needs to query sessions by user.
 
-### Kiểm thử JDBC
+### Testing JDBC
 
-- Tạo schema bằng migration tương ứng với phiên bản Spring Session.
-- Tạo và xóa session qua repository, xác nhận bản ghi trong database thay đổi.
-- Dùng timeout ngắn và kích hoạt hoặc chờ cơ chế cleanup để kiểm tra hành vi hết hạn.
-- Chạy hai application context cùng database và xác định event được phát ở context nào.
-- Kiểm tra truy vấn theo principal nếu dùng `JdbcIndexedSessionRepository`.
+- Create the schema using migrations matching your Spring Session version.
+- Create and delete sessions via the repository, verifying changes in database records.
+- Use a short timeout and trigger or wait for cleanup to verify expiration behavior.
+- Run two application contexts sharing the database and determine which context receives events.
+- Test principal-based queries if using `JdbcIndexedSessionRepository`.
 
-Một test tốt cần xác nhận kết quả nghiệp vụ, không chỉ kiểm tra callback đã được gọi. Ví dụ, khi nhận sự kiện logout, phiên cũ phải thực sự không còn được chấp nhận ở instance khác.
+A good test verifies business outcomes, not just whether a callback fired. For example, upon receiving a logout event, the old session must genuinely no longer be accepted on another instance.
 
-## 12. Chọn listener và repository theo nhu cầu
+## 12. Choosing Listeners and Repositories by Need
 
-Dùng `HttpSessionListener` khi cần tương thích với mã Servlet hiện có và chỉ cần biết thời điểm tạo/kết thúc phiên ở mức tổng quát. Dùng Spring Session events khi cần phân biệt tạo, xóa và hết hạn, hoặc khi cần tích hợp với repository và ApplicationContext.
+Use `HttpSessionListener` when compatibility with existing Servlet code is required and you only need high-level session creation/termination notifications. Use Spring Session events when you need to distinguish creation, deletion, and expiration, or integrate with the repository and `ApplicationContext`.
 
-Chọn repository theo nhu cầu dữ liệu và vận hành:
+Choose a repository based on data and operational needs:
 
-- Chọn repository trong bộ nhớ cho kiểm thử hoặc ứng dụng đơn giản chỉ chạy một tiến trình.
-- Chọn Redis indexed khi cần kho chia sẻ tốc độ cao, tra cứu session theo principal và có thể cấu hình keyspace notifications.
-- Chọn Redis repository không indexed khi chỉ cần thao tác theo session ID và phiên bản đang dùng hỗ trợ implementation này; xác minh rõ khả năng phát event.
-- Chọn JDBC indexed khi muốn lưu trong database quan hệ và cần tra cứu session theo principal; kiểm thử chu kỳ cleanup cùng phạm vi event.
+- Choose an in-memory repository for tests or simple single-process applications.
+- Choose indexed Redis when you need a high-speed shared store, principal-based session queries, and can configure keyspace notifications.
+- Choose a non-indexed Redis repository when you only need operations by session ID and your version supports it; explicitly verify event-emission capabilities.
+- Choose indexed JDBC when you want relational database storage and principal-based session lookups; test the cleanup schedule alongside event scope.
 
-Trước khi triển khai, hãy xác nhận listener được đăng ký đúng, adapter Servlet có mặt khi cần, repository phát loại event nào, và các side effect có thể được gọi nhiều lần hay không. Với hệ thống nhiều instance, event vòng đời session là tín hiệu hữu ích để quan sát và phối hợp xử lý, còn các nghiệp vụ quan trọng vẫn cần cơ chế lưu trữ và truyền thông điệp có độ bền phù hợp.
-
+Before deployment, confirm that listeners are registered properly, the Servlet adapter is present where needed, which event types the repository emits, and whether side effects can be invoked multiple times. In multi-instance systems, session lifecycle events are valuable signals for observability and coordination, while critical business workflows still require storage and messaging mechanisms with appropriate durability guarantees.

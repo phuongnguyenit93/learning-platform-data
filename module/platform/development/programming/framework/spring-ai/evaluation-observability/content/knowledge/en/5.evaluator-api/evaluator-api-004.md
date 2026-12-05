@@ -1,23 +1,23 @@
-# EvaluationResponse với trạng thái, điểm, phản hồi và metadata
+# EvaluationResponse with Status, Score, Feedback, and Metadata
 
-## 1. EvaluationResponse trả lời câu hỏi gì?
+## 1. What Questions Does EvaluationResponse Answer?
 
-Một ứng dụng hỏi đáp dùng RAG có thể nhận câu hỏi “Khách hàng có bao lâu để yêu cầu hoàn tiền?”, truy xuất văn bản “Thời hạn yêu cầu hoàn tiền là 30 ngày kể từ ngày nhận hàng”, nhưng tạo câu trả lời “Bạn có 90 ngày”. Khi chấm theo tài liệu, chỉ biết evaluator đã chạy xong là chưa đủ. Người phát triển cần biết:
+A RAG-based Q&A application might receive the question "How long do customers have to request a refund?", retrieve the text "The refund request window is 30 days from the delivery date", yet generate the answer "You have 90 days". When scoring against documents, knowing only that the evaluator finished running is not enough. Developers need to know:
 
-- Kết quả **đạt hay không đạt** tiêu chí đã chọn?
-- Nếu tiêu chí trả điểm, **điểm số có ý nghĩa và thang đo gì**?
-- Có thể giải thích **vì sao không đạt** không?
-- Có thông tin bổ sung nào để **đối chiếu theo dataset, rubric và phiên bản** không?
+- Did the result **pass or fail** the chosen criterion?
+- If the criterion returns a score, **what do the score and its scale mean**?
+- Can we explain **why it failed**?
+- Is there additional information to **correlate by dataset, rubric, and version**?
 
-Trong Spring AI, `org.springframework.ai.evaluation.EvaluationResponse` cung cấp một hợp đồng đầu ra thống nhất cho các phép đánh giá qua `Evaluator.evaluate(...)`. Hợp đồng này hỗ trợ cả evaluator xác định bằng Java lẫn các evaluator dùng LLM làm giám khảo.
+In Spring AI, `org.springframework.ai.evaluation.EvaluationResponse` provides a unified output contract for evaluations via `Evaluator.evaluate(...)`. This contract supports both deterministic Java evaluators and evaluators using an LLM as judge.
 
-Đây là bài thuộc chương **API Evaluator** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học cách đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời dùng metrics, traces, độ trễ và chi phí để giải thích suy giảm chất lượng giữa các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Evaluator API** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches how to evaluate Spring AI application quality using datasets, relevance, fact checking, and testing RAG/tool calling; while using metrics, traces, latency, and cost to explain quality regressions across prompt, model, and pipeline versions.
 
-Sau bài, bạn có thể đọc và tạo `EvaluationResponse`, hiểu ranh giới của từng trường, tổng hợp kết quả theo tiêu chí, đưa thông tin phù hợp vào kiểm thử/observability và tránh các kết luận sai từ một điểm số đơn lẻ.
+After this lesson, you can read and construct `EvaluationResponse`, understand the boundaries of each field, aggregate results per criterion, feed appropriate information into tests/observability, and avoid drawing wrong conclusions from a single score.
 
-## 2. Hợp đồng API trong Spring AI
+## 2. API Contract in Spring AI
 
-Đầu ra của một `Evaluator` được định nghĩa trong phương thức:
+The output of an `Evaluator` is defined in the method:
 
 ```java
 package org.springframework.ai.evaluation;
@@ -28,12 +28,12 @@ public interface Evaluator {
 }
 ```
 
-Dòng code trên biểu diễn **chữ ký cốt lõi** của interface, không phải mã nguồn đầy đủ của Spring AI. `EvaluationRequest` chứa đầu vào như câu hỏi, tài liệu tham chiếu và câu trả lời; `EvaluationResponse` biểu diễn kết quả chấm.
+The snippet above shows the **core signature** of the interface, not the full Spring AI source code. `EvaluationRequest` carries inputs such as the question, reference documents, and answer; `EvaluationResponse` represents the scoring result.
 
-Javadoc Spring AI **2.1.0** công bố một class `EvaluationResponse` với hai constructor:
+The Spring AI **2.1.0** Javadoc publishes an `EvaluationResponse` class with two constructors:
 
 ```java
-// Constructor có điểm số do evaluator xác định:
+// Constructor with an evaluator-defined score:
 new EvaluationResponse(
     boolean pass,
     float score,
@@ -41,7 +41,7 @@ new EvaluationResponse(
     Map<String, Object> metadata
 );
 
-// Constructor không yêu cầu người gọi cung cấp điểm số:
+// Constructor without requiring the caller to supply a score:
 new EvaluationResponse(
     boolean pass,
     String feedback,
@@ -49,18 +49,18 @@ new EvaluationResponse(
 );
 ```
 
-Các dòng trên minh họa **chữ ký constructor**, không phải lệnh Java có thể chạy nguyên văn. Các phương thức truy xuất là:
+The lines above illustrate **constructor signatures**, not runnable Java statements verbatim. The accessor methods are:
 
-| Phương thức | Kiểu trả về | Trả lời câu hỏi |
+| Method | Return Type | Question Answered |
 |---|---|---|
-| `isPass()` | `boolean` | Kết quả có đạt **tiêu chí của evaluator này** không? |
-| `getScore()` | `float` | Điểm số được evaluator biểu diễn như thế nào? |
-| `getFeedback()` | `String` | Giám khảo cho biết lý do hoặc nhận xét gì? |
-| `getMetadata()` | `Map<String, Object>` | Có thông tin bổ sung gì để diễn giải và truy vết? |
+| `isPass()` | `boolean` | Did the result pass **this evaluator's criterion**? |
+| `getScore()` | `float` | How is the score represented by the evaluator? |
+| `getFeedback()` | `String` | What reason or comment did the judge provide? |
+| `getMetadata()` | `Map<String, Object>` | What extra information aids interpretation and traceability? |
 
-Spring AI cũng cung cấp `equals(...)`, `hashCode()` và `toString()`; chúng không thay thế việc đọc bốn thành phần ý nghĩa của phép đánh giá.
+Spring AI also provides `equals(...)`, `hashCode()`, and `toString()`; these do not replace reading the four meaningful evaluation fields.
 
-Một ví dụ **do chính ứng dụng tự tạo**:
+An example **constructed by the application itself**:
 
 ```java
 import java.util.Map;
@@ -69,7 +69,7 @@ import org.springframework.ai.evaluation.EvaluationResponse;
 EvaluationResponse result = new EvaluationResponse(
     false,
     0.0f,
-    "Câu trả lời ghi 90 ngày nhưng chính sách tham chiếu ghi 30 ngày.",
+    "The answer states 90 days whereas the reference policy states 30 days.",
     Map.of(
         "criterion", "policy-factuality",
         "documentId", "refund-policy-v3",
@@ -83,41 +83,41 @@ System.out.println("Feedback: " + result.getFeedback());
 System.out.println("Metadata: " + result.getMetadata());
 ```
 
-Đây **không phải** kết quả cam kết mà `FactCheckingEvaluator` tích hợp sẽ trả cho cùng câu hỏi. Giá trị `score`, câu feedback và nội dung metadata ở ví dụ được người viết mã chủ động chọn để minh họa hợp đồng.
+This is **not** a guaranteed output that the built-in `FactCheckingEvaluator` will return for the same question. The `score` value, feedback sentence, and metadata entries in the example are deliberately chosen by the code author to illustrate the contract.
 
-## 3. `isPass()`: trạng thái đạt/trượt phải gắn với một tiêu chí
+## 3. `isPass()`: Pass/Fail Status Must Be Tied to a Criterion
 
-`isPass()` là cờ nhị phân. Nhưng chữ “đạt” chỉ có nghĩa khi biết **đang đánh giá điều gì**.
+`isPass()` is a binary flag. Yet the word "pass" only has meaning when you know **what is being evaluated**.
 
-| Tiêu chí | Ý nghĩa của `isPass() == true` | Điều không thể suy ra |
+| Criterion | Meaning of `isPass() == true` | What cannot be inferred |
 |---|---|---|
-| Relevance | Câu trả lời được đánh giá phù hợp câu hỏi/ngữ cảnh theo rubric hiện tại | Mọi khẳng định đều đúng |
-| Fact checking | Các khẳng định được evaluator xem là có căn cứ theo tài liệu được cấp | Nguồn được cấp là đúng, mới nhất và đầy đủ |
-| JSON schema | Nội dung đáp ứng schema được kiểm tra | Nội dung JSON có ý nghĩa nghiệp vụ đúng |
-| Quy tắc “không quá 200 ký tự” | Câu trả lời không vượt giới hạn đã định | Câu trả lời hữu ích, đúng hoặc an toàn |
-| Tool correctness tự thiết kế | Lượt gọi công cụ đáp ứng điều kiện đã cài đặt | Mọi tool khác trong toàn pipeline đều đúng |
+| Relevance | The answer is judged relevant to the question/context under the current rubric | That every claim is true |
+| Fact checking | Claims are judged grounded according to the provided documents | That the provided source is accurate, up-to-date, and complete |
+| JSON schema | Content satisfies the checked schema | That the JSON content makes valid business sense |
+| "At most 200 characters" rule | The answer does not exceed the defined limit | That the answer is helpful, accurate, or safe |
+| Custom tool correctness | The tool invocation satisfies the implemented checks | That all other tools across the pipeline behaved properly |
 
-Ví dụ, câu “Hạn hoàn tiền là 90 ngày” có thể **liên quan về chủ đề** đến câu hỏi thời hạn, nhưng **không được hỗ trợ** bởi tài liệu ghi 30 ngày. Hai phép đánh giá có thể trả kết quả khác nhau mà không mâu thuẫn, vì tiêu chí không giống nhau.
+For example, the sentence "The refund deadline is 90 days" can be **topically relevant** to a deadline question, yet **unsupported** by a document stating 30 days. Two evaluations can return different outcomes without contradicting each other, because their criteria differ.
 
-### 3.1. Trạng thái pass khác trạng thái thực thi
+### 3.1. Pass Status vs. Execution Status
 
-Một lỗi kiến trúc thường gặp là coi hai trường hợp sau là như nhau:
+A common architectural mistake is treating these two situations identically:
 
-1. **Evaluator chạy thành công và chấm không đạt:** có `EvaluationResponse` với `isPass() == false`.
-2. **Evaluator không chạy xong:** model judge timeout, bị giới hạn API, lỗi mạng, không giải mã được output hoặc thiếu cấu hình nên **không nhận được kết quả đánh giá đáng tin**.
+1. **The evaluator ran successfully and scored a fail:** an `EvaluationResponse` exists with `isPass() == false`.
+2. **The evaluator failed to complete:** the judge model timed out, hit API rate limits, suffered network errors, returned unparseable output, or lacked configuration, so **no reliable evaluation verdict was obtained**.
 
-Trường hợp thứ hai không nên tự động được báo cáo là một *quality fail* của câu trả lời. Cần theo dõi ít nhất ba trạng thái ở **tầng điều phối**:
+The second situation should not automatically be reported as a *quality fail* of the answer. Track at least three states at **the orchestration layer**:
 
 ```text
 Evaluation run
-├── EVALUATED_PASS  → Có EvaluationResponse, isPass() == true
-├── EVALUATED_FAIL  → Có EvaluationResponse, isPass() == false
-└── EVALUATION_ERROR → Không có phán quyết đáng tin; lưu lỗi để điều tra
+├── EVALUATED_PASS  → EvaluationResponse present, isPass() == true
+├── EVALUATED_FAIL  → EvaluationResponse present, isPass() == false
+└── EVALUATION_ERROR → No reliable verdict; record error for investigation
 ```
 
-Ba trạng thái này là **quy ước của ứng dụng**, không phải enum tích hợp trong `EvaluationResponse`. Phân biệt chúng giúp tránh tính tỷ lệ pass giảm giả tạo trong ngày provider của judge bị gián đoạn.
+These three states are **an application convention**, not a built-in enum on `EvaluationResponse`. Distinguishing them prevents artificially depressed pass rates on days when the judge provider experiences an outage.
 
-### 3.2. Dùng `isPass()` trong kiểm thử
+### 3.2. Using `isPass()` in Tests
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -126,130 +126,130 @@ EvaluationResponse verdict = evaluator.evaluate(request);
 
 assertTrue(
     verdict.isPass(),
-    () -> "Không đạt tiêu chí: " + verdict.getFeedback()
+    () -> "Criterion failed: " + verdict.getFeedback()
 );
 ```
 
-Đây là đoạn minh họa trong phạm vi một phương thức test có sẵn các biến `evaluator` và `request`. Với LLM-as-a-judge, assertion có thể không ổn định tuyệt đối; nên hiệu chỉnh evaluator bằng tập mẫu có nhãn chuẩn trước khi dùng làm cổng phát hành nghiêm ngặt.
+This snippet illustrates usage inside a test method where `evaluator` and `request` are already available. With LLM-as-a-judge, assertions may not be 100% deterministic; calibrate the evaluator against a labeled sample set before using it as a strict release gate.
 
-## 4. `getScore()`: điểm số phụ thuộc thang đo của evaluator
+## 4. `getScore()`: Scores Depend on the Evaluator's Scale
 
-`getScore()` có kiểu `float`. **Kiểu dữ liệu không cho biết thang điểm, ngưỡng đạt hoặc ý nghĩa thống kê.** Spring AI không biến điểm số của mọi evaluator thành một xác suất “câu trả lời đúng”.
+`getScore()` has type `float`. **The data type does not tell you the scale, passing threshold, or statistical meaning.** Spring AI does not turn every evaluator's score into a probability that "the answer is right".
 
-Những quy ước mà **ứng dụng có thể tự định nghĩa**:
+Conventions that **the application can define itself**:
 
-| Quy ước | Ví dụ | Cách hiểu |
+| Convention | Example | Interpretation |
 |---|---|---|
-| Nhị phân | `0.0` hoặc `1.0` | Không đạt/đạt của một tiêu chí đơn giản |
-| Tỷ lệ điều kiện thỏa mãn | `0.75` | Thỏa 3 trong 4 điều kiện kiểm tra |
-| Rubric theo mức | `1` đến `5` | Mức chất lượng theo các mô tả được đặt trước |
-| Khoảng liên tục | `0.0` đến `1.0` | Điểm chất lượng đã chuẩn hóa, **không mặc định là xác suất đúng** |
+| Binary | `0.0` or `1.0` | Fail/pass for a single simple criterion |
+| Fraction of conditions satisfied | `0.75` | Satisfied 3 out of 4 check conditions |
+| Tiered rubric | `1` to `5` | Quality tier per predefined descriptions |
+| Continuous range | `0.0` to `1.0` | Normalized quality score, **not by default a correctness probability** |
 
-Không được so sánh hai `score` nếu chúng có rubric khác nhau. Điểm `0.8` của một evaluator kiểm tra tính đầy đủ không có nghĩa “tốt hơn” điểm `0.7` của một evaluator fact checking.
+Never compare two `score` values if they come from different rubrics. A score of `0.8` from a completeness evaluator does not mean "better" than `0.7` from a fact-checking evaluator.
 
-### 4.1. Mối quan hệ giữa `score` và `pass`
+### 4.1. Relationship Between `score` and `pass`
 
-Với một evaluator **do bạn tự xây dựng**, bạn có thể quy định:
+For an evaluator **that you build yourself**, you might specify:
 
 ```text
 score ∈ [0, 1]
-pass = (score >= 0.80) AND (không có lỗi bắt buộc)
+pass = (score >= 0.80) AND (no mandatory rule failures)
 ```
 
-Đây chỉ là **chính sách ví dụ**, không phải quy tắc toàn cục của Spring AI. Một evaluator khác có thể trả `pass=true` khi điểm đủ 4/5, hoặc chỉ trả verdict nhị phân mà không cung cấp điểm hữu ích.
+This is only an **example policy**, not a global Spring AI rule. Another evaluator might return `pass=true` when the score reaches 4/5, or return only a binary verdict without providing a meaningful numeric score.
 
-Vì vậy:
+Therefore:
 
-- Dùng `isPass()` để đọc **phán quyết** của evaluator.
-- Chỉ dùng `getScore()` để so sánh hoặc đặt ngưỡng khi có **tài liệu mô tả scale, direction và threshold** của evaluator ấy.
-- Không tự áp `score >= 0.5f` rồi ghi đè ý nghĩa của `isPass()` nếu rubric đã đưa ra phán quyết khác.
-- Không trung bình trực tiếp các điểm của relevance, fact checking, JSON format và tool correctness nếu chưa có cơ chế chuẩn hóa/trọng số được xác nhận.
+- Use `isPass()` to read the evaluator's **verdict**.
+- Only use `getScore()` for comparisons or thresholding when there is **documentation describing that evaluator's scale, direction, and threshold**.
+- Do not blindly apply `score >= 0.5f` and override `isPass()` when the rubric already produced a different verdict.
+- Do not directly average scores from relevance, fact checking, JSON format, and tool correctness without an established normalization/weighting scheme.
 
-### 4.2. Với constructor không truyền điểm số
+### 4.2. With the Constructor That Omits Score
 
-Spring AI có overload:
+Spring AI provides the overload:
 
 ```java
 EvaluationResponse result = new EvaluationResponse(
     true,
-    "Câu trả lời đáp ứng quy tắc kiểm tra.",
+    "The answer satisfies the validation rules.",
     Map.of("criterion", "response-format")
 );
 ```
 
-Chữ ký này cho phép caller **không cung cấp tham số `score`**. Nếu downstream cần điểm số có ý nghĩa nghiệp vụ, hãy dùng constructor bốn đối số với một quy ước rõ ràng. Đừng tự gán ý nghĩa cho giá trị `getScore()` của một đối tượng khi evaluator không công bố thang đo, bất kể giá trị thực tế là bao nhiêu.
+This signature allows the caller **not to supply a `score` parameter**. If downstream consumers require a business-meaningful score, use the four-argument constructor with an explicit convention. Never assign meaning to an object's `getScore()` value when the evaluator has not published its scale, regardless of what the actual value happens to be.
 
-### 4.3. Kiểm tra tính hợp lệ của điểm số trong evaluator tự viết
+### 4.3. Validating Scores in Custom Evaluators
 
-Nếu tự xây evaluator với thang `[0, 1]`, cần ngăn lỗi dữ liệu trước khi tạo hoặc lưu điểm:
+If you build a custom evaluator on a `[0, 1]` scale, guard against invalid values before constructing or storing the score:
 
 ```java
 static float checkedUnitScore(float score) {
     if (!Float.isFinite(score) || score < 0.0f || score > 1.0f) {
         throw new IllegalArgumentException(
-            "Score phải là số hữu hạn trong [0, 1]"
+            "Score must be a finite number in [0, 1]"
         );
     }
     return score;
 }
 ```
 
-Tránh đưa `NaN` hoặc `Infinity` vào báo cáo JSON, tính trung bình và dashboard. Ngoài ra, `float` là số chấm động: so sánh bằng tuyệt đối trong test đôi khi không phù hợp; nếu bắt buộc kiểm tra số tính toán, dùng một sai số nhỏ được định nghĩa trước.
+Avoid letting `NaN` or `Infinity` enter JSON reports, averages, and dashboards. Also, `float` is floating-point: exact equality comparisons in tests are sometimes unsuitable; when asserting computed numbers, use a predefined tolerance.
 
-## 5. `getFeedback()`: lời giải thích giúp tìm lỗi
+## 5. `getFeedback()`: Explanations That Help Locate Errors
 
-`feedback` là chuỗi văn bản mô tả kết quả chấm. Với evaluator deterministic, bạn có thể trả về mã lỗi được giải thích bằng lời. Với judge LLM, feedback có thể là nhận xét được model tạo theo prompt và cách triển khai.
+`feedback` is a text string describing the scoring outcome. With deterministic evaluators, you can return human-readable error codes and messages. With LLM judges, feedback may be commentary generated by the model according to the prompt and implementation.
 
-Để sử dụng hữu ích, một feedback nên nói được:
+To be useful, feedback should state:
 
-1. **Tiêu chí:** vì sao evaluator đang chấm điều này?
-2. **Phần chưa đạt:** claim, ý cần trả lời, quy tắc hoặc trường dữ liệu nào vi phạm?
-3. **Căn cứ:** nguồn tài liệu/đoạn cụ thể hoặc điều kiện trong rubric nào liên quan?
-4. **Hướng điều tra:** nên xem prompt, retrieval, logic hậu xử lý hay tool call?
+1. **Criterion:** why is the evaluator checking this?
+2. **What failed:** which claim, required point, rule, or data field was violated?
+3. **Evidence:** which specific document/passage or rubric condition is relevant?
+4. **Investigation direction:** should you inspect the prompt, retrieval, post-processing logic, or tool calls?
 
-Ví dụ feedback ít hữu ích:
+Example of less helpful feedback:
 
 ```text
 FAIL
 ```
 
-Feedback hữu ích hơn:
+More helpful feedback:
 
 ```text
-Không đạt factual support: câu trả lời nêu "90 ngày",
-trong khi nguồn refund-policy-v3 §2 chỉ ghi "30 ngày".
-Kiểm tra context truy xuất và câu trả lời sau generation.
+Failed factual support: the answer states "90 days",
+whereas source refund-policy-v3 §2 states only "30 days".
+Inspect retrieved context and post-generation response.
 ```
 
-Tuy nhiên, **feedback không phải ground truth**. Nếu feedback do judge LLM sinh, chính nó cũng có thể diễn giải sai tài liệu hoặc bịa nguồn. Nên liên kết nó với bằng chứng và nhãn dataset để con người kiểm tra khi cần.
+However, **feedback is not ground truth**. If feedback is generated by an LLM judge, it can itself misinterpret documents or hallucinate sources. Link it with evidence and dataset labels so humans can inspect when needed.
 
-### 5.1. Không dùng văn bản feedback làm khóa quyết định chính
+### 5.1. Do Not Use Feedback Text as the Primary Decision Key
 
-Không nên viết logic:
+Avoid writing logic like:
 
 ```java
-// Ví dụ không nên làm:
+// Anti-pattern to avoid:
 boolean passed = result.getFeedback().contains("PASS");
 ```
 
-Chuỗi này phụ thuộc ngôn ngữ, định dạng và có thể chứa câu “không phải PASS”. Hãy dùng `result.isPass()` làm kết luận chính thức. Những tiêu chí máy cần xử lý nên có mã ổn định trong metadata do ứng dụng tự định nghĩa, như `errorCode="FACT_UNSUPPORTED"`.
+This string depends on language, formatting, and could even match a sentence saying "not a PASS". Use `result.isPass()` as the official verdict. Machine-actionable criteria should have stable codes in application-defined metadata, such as `errorCode="FACT_UNSUPPORTED"`.
 
-Nếu feedback trống hoặc không có chi tiết, vẫn cần lưu `pass` và metadata đủ để báo cáo. Không giả định mọi evaluator đều cung cấp giải thích dài hoặc có cùng cách viết feedback.
+If feedback is empty or lacks detail, still persist `pass` and sufficient metadata for reporting. Never assume every evaluator provides lengthy explanations or follows the same feedback phrasing.
 
-### 5.2. Tránh để feedback gây lộ dữ liệu
+### 5.2. Prevent Feedback from Leaking Sensitive Data
 
-Feedback có thể trích nguyên văn câu hỏi, thông tin đơn hàng hoặc đoạn chính sách nội bộ. Trước khi ghi log hoặc đưa vào báo cáo chia sẻ:
+Feedback may quote user questions, order details, or internal policy excerpts verbatim. Before logging or publishing to shared reports:
 
-- Chỉ trích đoạn cần thiết để hiểu thất bại.
-- Loại bỏ PII, secrets, token, thông tin khách hàng và dữ liệu không có quyền công bố.
-- Phân quyền truy cập vào báo cáo chi tiết.
-- Giới hạn độ dài feedback và thời gian lưu trữ.
+- Quote only the snippet needed to understand the failure.
+- Strip PII, secrets, tokens, customer details, and unauthorized data.
+- Restrict access permissions on detailed reports.
+- Cap feedback length and retention duration.
 
-## 6. `getMetadata()`: dữ liệu có cấu trúc bổ sung
+## 6. `getMetadata()`: Supplementary Structured Data
 
-`getMetadata()` trả về `Map<String, Object>`, nên **kiểu API cho phép nhiều loại giá trị**. Không có một schema metadata cố định áp dụng cho mọi evaluator và mọi phiên bản.
+`getMetadata()` returns `Map<String, Object>`, so **the API type permits diverse value types**. There is no single fixed metadata schema applicable to every evaluator and every version.
 
-Có thể thiết kế metadata riêng cho evaluator tự viết, chẳng hạn:
+You can design custom metadata for your own evaluators, for example:
 
 ```java
 Map<String, Object> metadata = Map.of(
@@ -257,54 +257,54 @@ Map<String, Object> metadata = Map.of(
     "rubricVersion", "phrase-v2",
     "requiredCount", 3,
     "matchedCount", 2,
-    "missingPhrases", List.of("30 ngày")
+    "missingPhrases", List.of("30 days")
 );
 
 EvaluationResponse result = new EvaluationResponse(
     false,
     2.0f / 3.0f,
-    "Thiếu một cụm từ bắt buộc.",
+    "Missing one required phrase.",
     metadata
 );
 ```
 
-Ở đây:
+Here:
 
-- `criterion` xác định phép kiểm; `rubricVersion` xác định cách chấm.
-- `requiredCount` và `matchedCount` là giá trị phục vụ giải thích score.
-- `missingPhrases` cho phép hiển thị lỗi theo danh sách có cấu trúc.
+- `criterion` identifies the check; `rubricVersion` identifies how it was scored.
+- `requiredCount` and `matchedCount` explain the score.
+- `missingPhrases` enables rendering errors as a structured list.
 
-Các khóa trên là **quy ước của ví dụ**, không phải những trường metadata do Spring AI tự điền. Với `RelevancyEvaluator` và `FactCheckingEvaluator` có sẵn, **không dựa vào việc luôn tồn tại** những khóa này.
+These keys are **conventions of the example**, not metadata fields automatically populated by Spring AI. With built-in `RelevancyEvaluator` and `FactCheckingEvaluator`, **do not rely on these keys always existing**.
 
-### 6.1. Metadata không thay thế định danh run ở tầng dataset
+### 6.1. Metadata Does Not Replace Dataset-Layer Run Identifiers
 
-Ngoài kết quả đánh giá, muốn phát hiện regression theo phiên bản prompt/model/index thường cần:
+Beyond individual evaluation verdicts, detecting regressions across prompt/model/index versions usually requires:
 
-| Nhóm thông tin | Ví dụ | Nơi nên quản lý |
+| Information Group | Examples | Where to Manage |
 |---|---|---|
-| Định danh phép chấm | `caseId`, `criterion`, `runId` | Bản ghi evaluation/report |
-| Phiên bản ứng dụng | `promptVersion`, `modelId`, `retrieverVersion` | Run metadata |
-| Phiên bản giám khảo | `judgeModel`, `judgePromptVersion`, `rubricVersion` | Configuration/report |
-| Căn cứ | `sourceDocumentIds`, `contextSnapshotId` | Dataset/evidence store |
-| Phán quyết | `pass`, `score`, `feedback` | `EvaluationResponse` |
-| Vận hành | `latencyMs`, `tokensIn`, `tokensOut`, `estimatedCost` | Metrics, traces, usage records |
+| Evaluation identifiers | `caseId`, `criterion`, `runId` | Evaluation/report record |
+| Application versions | `promptVersion`, `modelId`, `retrieverVersion` | Run metadata |
+| Judge versions | `judgeModel`, `judgePromptVersion`, `rubricVersion` | Configuration/report |
+| Evidence | `sourceDocumentIds`, `contextSnapshotId` | Dataset/evidence store |
+| Verdict | `pass`, `score`, `feedback` | `EvaluationResponse` |
+| Operational telemetry | `latencyMs`, `tokensIn`, `tokensOut`, `estimatedCost` | Metrics, traces, usage records |
 
-Có thể lặp lại một số ID trong metadata của evaluator để tiện theo dõi, nhưng việc **liên kết giữa các hệ thống** vẫn cần thiết kế ở tầng điều phối. `EvaluationResponse` không tự phát hành trace hoặc tính chi phí.
+Some IDs can be repeated inside evaluator metadata for convenience, but **cross-system correlation** still belongs in the orchestration layer. `EvaluationResponse` does not emit traces or calculate costs on its own.
 
-### 6.2. Quy tắc thiết kế metadata bền vững
+### 6.2. Rules for Designing Durable Metadata
 
-- Dùng tên khóa có ý nghĩa ổn định; gắn phiên bản rubric nếu thay đổi tiêu chí.
-- Ưu tiên chuỗi, số, boolean và danh sách/map đơn giản nếu sẽ tuần tự hóa sang JSON.
-- Không đặt object Java phức tạp tùy ý vào metadata rồi kỳ vọng mọi hệ thống báo cáo đều giải mã được.
-- Không phụ thuộc vào thứ tự duyệt phần tử của `Map`.
-- Đặt giới hạn kích thước; không nhét toàn bộ tài liệu RAG hoặc transcript dài vào metadata.
-- Tránh dùng câu hỏi người dùng, run ID duy nhất hoặc nội dung tùy ý làm **metric label**; chúng có cardinality quá lớn và có thể làm lộ thông tin.
+- Use stable, meaningful key names; bump the rubric version when criteria change.
+- Prefer strings, numbers, booleans, and simple lists/maps if serializing to JSON.
+- Do not put arbitrary complex Java objects in metadata expecting every reporting tool to deserialize them.
+- Do not depend on `Map` iteration order.
+- Enforce size limits; do not dump entire RAG documents or long transcripts into metadata.
+- Avoid using user questions, unique run IDs, or arbitrary text as **metric labels**; they cause high cardinality and can leak information.
 
-## 7. Ví dụ tự triển khai Evaluator trả đủ bốn trường
+## 7. Example Custom Evaluator Populating All Four Fields
 
-Để nhìn rõ quan hệ giữa `pass`, `score`, `feedback` và `metadata`, hãy viết evaluator deterministic cho quy tắc **“câu trả lời phải chứa một tập cụm từ bắt buộc”**.
+To see the relationship among `pass`, `score`, `feedback`, and `metadata` clearly, let's write a deterministic evaluator for the rule **"the answer must contain a set of required phrases"**.
 
-> Mục tiêu ví dụ là dạy hợp đồng đầu ra, **không phải** xác minh ý nghĩa ngữ nghĩa. Phép kiểm chuỗi có thể cho pass một câu phủ định hoặc một câu chứa thuật ngữ sai bối cảnh.
+> The goal of this example is to teach the output contract, **not** to verify semantic meaning. A string check can pass a negated sentence or a sentence using terms in the wrong context.
 
 ```java
 import java.util.ArrayList;
@@ -328,7 +328,7 @@ public final class RequiredPhrasesEvaluator implements Evaluator {
                 || requiredPhrases.stream().anyMatch(
                     phrase -> phrase == null || phrase.isBlank())) {
             throw new IllegalArgumentException(
-                "Cần ít nhất một cụm từ bắt buộc không rỗng"
+                "At least one non-blank required phrase is needed"
             );
         }
 
@@ -355,12 +355,12 @@ public final class RequiredPhrasesEvaluator implements Evaluator {
         int total = requiredPhrases.size();
         int matched = total - missing.size();
 
-        float score = (float) matched / total; // Thang [0, 1]
-        boolean pass = missing.isEmpty();       // Đạt khi đủ tất cả
+        float score = (float) matched / total; // [0, 1] scale
+        boolean pass = missing.isEmpty();       // Pass when all are present
 
         String feedback = pass
-            ? "Đủ tất cả cụm từ bắt buộc."
-            : "Thiếu các cụm từ: " + String.join(", ", missing);
+            ? "All required phrases are present."
+            : "Missing phrases: " + String.join(", ", missing);
 
         Map<String, Object> metadata = Map.of(
             "criterion", "required-phrases",
@@ -377,7 +377,7 @@ public final class RequiredPhrasesEvaluator implements Evaluator {
 }
 ```
 
-Ví dụ gọi:
+Example invocation:
 
 ```java
 import java.util.List;
@@ -385,34 +385,34 @@ import org.springframework.ai.evaluation.EvaluationRequest;
 import org.springframework.ai.evaluation.EvaluationResponse;
 
 var evaluator = new RequiredPhrasesEvaluator(
-    List.of("thời hạn", "30 ngày")
+    List.of("refund window", "30 days")
 );
 
 var request = new EvaluationRequest(
-    "Thời hạn hoàn tiền?",
-    "Thời hạn hoàn tiền là 90 ngày."
+    "What is the refund window?",
+    "The refund window is 90 days."
 );
 
 EvaluationResponse result = evaluator.evaluate(request);
 
 System.out.println(result.isPass());       // false
 System.out.println(result.getScore());     // 0.5
-System.out.println(result.getFeedback());  // Thiếu các cụm từ: 30 ngày
+System.out.println(result.getFeedback());  // Missing phrases: 30 days
 System.out.println(result.getMetadata().get("matchedCount")); // 1
 ```
 
-Giải thích:
+Explanation:
 
-- Cụm “thời hạn” xuất hiện, “30 ngày” không xuất hiện: `matchedCount=1`, `requiredCount=2`.
-- **Score `0.5`** là tỷ lệ cụm từ khớp theo **rubric của evaluator này**, không phải xác suất câu trả lời đúng 50%.
-- **Pass `false`** vì rubric đòi đủ hai cụm từ.
-- **Feedback** nói cụm từ nào thiếu; **metadata** giúp máy tính lọc theo mã tiêu chí và số điều kiện đạt.
+- The phrase "refund window" appears, "30 days" does not: `matchedCount=1`, `requiredCount=2`.
+- **Score `0.5`** is the fraction of matched phrases under **this evaluator's rubric**, not a 50% probability that the answer is correct.
+- **Pass `false`** because the rubric requires both phrases.
+- **Feedback** tells which phrase is missing; **metadata** lets machines filter by criterion code and count of satisfied conditions.
 
-Nếu nội dung trả lời là “Không có thời hạn 30 ngày”, evaluator chuỗi vẫn có thể cho pass. Muốn phát hiện phủ định hoặc khẳng định sai, cần phép kiểm ngữ nghĩa và chứng cứ (ví dụ, fact checking), không thể suy ra tính đúng chỉ từ kết quả evaluator này.
+If the answer says "There is no 30-day refund window", a string evaluator can still pass it. To catch negations or false claims, semantic and evidence-based checks (such as fact checking) are needed; correctness cannot be inferred from this evaluator alone.
 
-### 7.1. Kiểm thử riêng hợp đồng kết quả
+### 7.1. Unit Testing the Output Contract Separately
 
-Một unit test deterministic có thể kiểm tra chính xác hành vi trên:
+A deterministic unit test can verify the exact behavior above:
 
 ```java
 import java.util.List;
@@ -429,13 +429,13 @@ class RequiredPhrasesEvaluatorTest {
     @Test
     void reportsMissingPhraseAndPartialScore() {
         var evaluator = new RequiredPhrasesEvaluator(
-            List.of("thời hạn", "30 ngày")
+            List.of("refund window", "30 days")
         );
 
         EvaluationResponse result = evaluator.evaluate(
             new EvaluationRequest(
-                "Hạn hoàn tiền?",
-                "Thời hạn hoàn tiền là 90 ngày."
+                "Refund window?",
+                "The refund window is 90 days."
             )
         );
 
@@ -443,18 +443,18 @@ class RequiredPhrasesEvaluatorTest {
         assertEquals(0.5f, result.getScore(), 0.00001f);
         assertEquals(1, result.getMetadata().get("matchedCount"));
         assertEquals(
-            List.of("30 ngày"),
+            List.of("30 days"),
             result.getMetadata().get("missingPhrases")
         );
     }
 }
 ```
 
-Đây là unit test cho **evaluator tự viết**. Với evaluator dựa trên LLM, cần thêm integration test và hiệu chỉnh bằng tập mẫu có nhãn người đánh giá, vì kết quả có thể dao động.
+This is a unit test for a **custom evaluator**. For LLM-based evaluators, integration tests and calibration against human-labeled samples are also required because outputs can vary.
 
-## 8. Đọc kết quả từ evaluator tích hợp
+## 8. Reading Results from Built-In Evaluators
 
-Spring AI có `RelevancyEvaluator` và `FactCheckingEvaluator` trong package `org.springframework.ai.chat.evaluation`. Chúng dùng logic/prompt riêng để tạo `EvaluationResponse`. Ví dụ bên dưới minh họa cách chạy cả hai trên một request:
+Spring AI includes `RelevancyEvaluator` and `FactCheckingEvaluator` in the `org.springframework.ai.chat.evaluation` package. They use their own logic/prompts to produce `EvaluationResponse`. The example below shows running both on one request:
 
 ```java
 import java.util.List;
@@ -471,15 +471,15 @@ import org.springframework.ai.evaluation.Evaluator;
 public class RAGQualityCheck {
 
     public static void run(ChatModel judgeModel) {
-        String question = "Thời hạn hoàn tiền là bao lâu?";
+        String question = "What is the refund deadline?";
 
         List<Document> context = List.of(
             new Document(
-                "Chính sách: yêu cầu hoàn tiền trong 30 ngày từ khi nhận hàng."
+                "Policy: request a refund within 30 days of receiving the order."
             )
         );
 
-        String answer = "Thời hạn hoàn tiền là 90 ngày.";
+        String answer = "The refund deadline is 90 days.";
 
         EvaluationRequest request = new EvaluationRequest(
             question, context, answer
@@ -509,32 +509,32 @@ public class RAGQualityCheck {
 }
 ```
 
-**Điều kiện chạy:** `ChatModel` được cấu hình hợp lệ bằng provider/starter, có kết nối tới model judge và dependency Spring AI tương ứng. Đoạn này có thể phát sinh độ trễ và chi phí gọi model. Các phán quyết không được hardcode trong ví dụ: judge có thể diễn giải khác nhau, và `feedback`/`score`/`metadata` do từng triển khai quyết định.
+**Run conditions:** `ChatModel` is validly configured via provider/starter, has connectivity to the judge model, and includes the corresponding Spring AI dependencies. This snippet may incur model invocation latency and cost. Verdicts are not hardcoded in the example: judges may interpret inputs differently, and `feedback`/`score`/`metadata` depend on each implementation.
 
-Giá trị học thuật của trường hợp này là **cùng một câu trả lời có thể được chấm theo nhiều tiêu chí**:
+The pedagogical takeaway here is that **the same answer can be scored across multiple criteria**:
 
-- Relevance có thể xem “90 ngày” vẫn đúng *chủ đề* về thời hạn hoàn tiền.
-- Fact checking phải kiểm tra xem phát biểu “90 ngày” có được tài liệu ghi “30 ngày” hỗ trợ không.
-- Nếu muốn biết retrieval có lấy đúng tài liệu mới nhất, phải đánh giá **retrieval** riêng; `EvaluationResponse` của fact checking không tự chứng minh điều đó.
+- Relevance may consider "90 days" still on *topic* for the refund deadline question.
+- Fact checking must verify whether the statement "90 days" is supported by the document stating "30 days".
+- If you want to know whether retrieval fetched the latest document, you must evaluate **retrieval** separately; `EvaluationResponse` from fact checking does not prove that on its own.
 
-### 8.1. Không dùng một verdict thay cho toàn bộ chất lượng
+### 8.1. Do Not Substitute One Verdict for Overall Quality
 
-Một bản báo cáo nên giữ kết quả theo từng tiêu chí:
+A report should retain verdicts per criterion:
 
-| Case | Relevance | Factuality | Format | Đánh giá tổng hợp của ứng dụng |
+| Case | Relevance | Factuality | Format | Application Composite Verdict |
 |---|---|---|---|---|
 | A | Pass | Pass | Pass | Pass |
 | B | Pass | Fail | Pass | Fail |
 | C | Fail | Pass | Pass | Fail |
 | D | Pass | Pass | Fail | Fail |
 
-Phần “Đánh giá tổng hợp” ở đây là chính sách **AND** do ví dụ tự đặt. Spring AI không mặc định biến nhiều `EvaluationResponse` thành một `EvaluationResponse` tổng hợp. Với sản phẩm khác, quy tắc có thể cho phép thiếu tiêu chí không bắt buộc hoặc gán mức độ nghiêm trọng; nên viết rõ chính sách thay vì đoán từ score.
+The "Composite Verdict" column here is an **AND** policy defined by the example. Spring AI does not automatically collapse multiple `EvaluationResponse` instances into one aggregate `EvaluationResponse`. For another product, rules might allow optional criteria to fail or assign severity levels; write the policy explicitly instead of guessing from scores.
 
-## 9. Tổng hợp nhiều `EvaluationResponse` theo dataset
+## 9. Aggregating Multiple `EvaluationResponse` Objects Across a Dataset
 
-Một kết quả cho một ca là chưa đủ để so sánh prompt v1 với v2. Cần bộ dữ liệu có nhiều ca, nhiều tiêu chí và phiên bản đánh giá ổn định.
+One result for one case is not enough to compare prompt v1 against v2. You need a dataset with many cases, multiple criteria, and stable evaluator versions.
 
-Giả sử mỗi ca đã chạy evaluator thành công và có một `EvaluationResponse`:
+Suppose each case successfully ran an evaluator and produced an `EvaluationResponse`:
 
 ```java
 import java.util.List;
@@ -552,7 +552,7 @@ public final class PassRateCalculator {
     public static double calculate(List<EvaluatedCase> factualityRows) {
         if (factualityRows.isEmpty()) {
             throw new IllegalArgumentException(
-                "Không có ca đã đánh giá"
+                "No evaluated cases provided"
             );
         }
 
@@ -565,7 +565,7 @@ public final class PassRateCalculator {
 }
 ```
 
-Đoạn này là ví dụ cách tính **pass rate trên các ca đã có phán quyết**. Phải tính riêng số ca lỗi chạy judge và số ca được bỏ qua:
+This snippet illustrates computing **pass rate over cases with a verdict**. Judge execution errors and skipped cases must be tracked separately:
 
 ```text
 total cases          = 100
@@ -579,11 +579,11 @@ evaluation coverage        = (82 + 10) / 100 = 92%
 evaluation error rate      = 6 / 100 = 6%
 ```
 
-Nếu tính `82/100` và gọi đó là pass rate chất lượng mà không giải thích 8 ca chưa có phán quyết, có thể kết luận sai về ứng dụng. Nên báo cáo song song **chất lượng trên các ca đánh giá được** và **độ phủ/độ tin cậy của quá trình đánh giá**.
+Computing `82/100` and calling it the quality pass rate without explaining the 8 cases that lacked verdicts can lead to wrong conclusions about the application. Report both **quality across evaluated cases** and **evaluation coverage/reliability** side by side.
 
-### 9.1. Mẫu kết quả có thể lưu lâu dài
+### 9.1. Example Long-Term Persistence Format
 
-JSON sau là **schema minh họa do ứng dụng thiết kế**, không phải JSON mặc định của Spring AI:
+The following JSON is an **illustrative application-designed schema**, not Spring AI's default JSON:
 
 ```json
 {
@@ -593,7 +593,7 @@ JSON sau là **schema minh họa do ứng dụng thiết kế**, không phải J
   "status": "EVALUATED_FAIL",
   "pass": false,
   "score": 0.0,
-  "feedback": "Claim 90 ngày không được nguồn tham chiếu hỗ trợ.",
+  "feedback": "Claim of 90 days is not supported by the reference source.",
   "metadata": {
     "rubricVersion": "fact-v3",
     "sourceDocumentId": "refund-policy-v3"
@@ -610,25 +610,25 @@ JSON sau là **schema minh họa do ứng dụng thiết kế**, không phải J
 }
 ```
 
-Ngoài các trường của `EvaluationResponse`, bản ghi bổ sung `caseId`, `runId`, tiêu chí và phiên bản. Nhờ vậy, khi một case chuyển từ pass sang fail sau khi thay prompt, người phát triển có thể so sánh đúng cùng trường hợp và cùng cách chấm.
+Beyond `EvaluationResponse` fields, the record adds `caseId`, `runId`, criterion, and versions. That way, when a case flips from pass to fail after a prompt change, developers can compare the exact same case under the exact same scoring method.
 
-Nếu muốn so sánh **score trung bình**, chỉ làm trong một nhóm tiêu chí có cùng scale và rubric, với cách xử lý missing/error được công bố. Với chỉ số tổng hợp có nhiều tiêu chí, cần định nghĩa trọng số, ngưỡng và điều kiện chặn theo nghiệp vụ.
+If comparing **average score**, only do so within a single criterion group sharing the same scale and rubric, with a documented policy for handling missing/error cases. For a composite multi-criterion index, define weights, thresholds, and blocking rules according to business requirements.
 
-### 9.2. Hiệu chỉnh và kiểm tra tính tin cậy của judge
+### 9.2. Calibrating and Verifying Judge Reliability
 
-Một LLM judge có thể đưa ra verdict sai. Trước khi lấy `isPass()` làm tiêu chí bắt buộc trong CI/CD:
+An LLM judge can return wrong verdicts. Before using `isPass()` as a mandatory CI/CD gate:
 
-1. Tạo ca dương, ca âm và trường hợp khó (phủ định, số liệu, nguồn mâu thuẫn, thiếu dữ kiện).
-2. Lấy nhãn từ người đánh giá hoặc nguồn chuẩn đáng tin.
-3. Chạy judge trên cùng tập; phân tích **false pass** và **false fail**.
-4. Theo dõi mức bất đồng giữa các lần chạy và giữa các judge/prompt nếu cần.
-5. Cố định hoặc lưu phiên bản rubric/judge khi so sánh các phiên bản ứng dụng.
+1. Build positive cases, negative cases, and hard cases (negations, numbers, conflicting sources, missing evidence).
+2. Obtain labels from human reviewers or trusted authoritative sources.
+3. Run the judge on that same set; analyze **false passes** and **false fails**.
+4. Track disagreement across repeated runs and across judges/prompts if needed.
+5. Pin or record rubric/judge versions when comparing application versions.
 
-Một thay đổi của judge model có thể làm pass rate đổi dù câu trả lời ứng dụng **không thay**. Khi nghi ngờ, chạy lại judge trên bộ câu trả lời đã được lưu cố định để tách ảnh hưởng evaluator khỏi ảnh hưởng pipeline.
+A change in judge model can shift the pass rate even when application answers **did not change**. When in doubt, rerun the judge on a saved fixed set of answers to separate evaluator effects from pipeline effects.
 
-## 10. Liên hệ kết quả đánh giá với metrics, traces, chi phí và độ trễ
+## 10. Connecting Evaluation Results with Metrics, Traces, Cost, and Latency
 
-`EvaluationResponse` cho biết **chất lượng theo tiêu chí**. Observability giải thích **hệ thống vận hành ra sao khi tạo kết quả**.
+`EvaluationResponse` tells you **quality per criterion**. Observability explains **how the system behaved when producing the result**.
 
 ```mermaid
 flowchart LR
@@ -640,24 +640,24 @@ flowchart LR
     A -. "Trace / spans" .-> F["Observability"]
     A -. "Token / duration / errors" .-> F
     F -. "runId + version" .-> E
-    E --> G["Phân tích regression"]
+    E --> G["Regression analysis"]
 ```
 
-Các câu hỏi chẩn đoán thường gặp:
+Common diagnostic questions:
 
-| Quan sát | Dữ liệu EvaluationResponse giúp gì? | Cần xem thêm gì? |
+| Observation | How EvaluationResponse helps | What else to inspect |
 |---|---|---|
-| `isPass()` factuality giảm | Xác định ca/claim bị trượt qua feedback và metadata | Context snapshot, retrieval trace, index version |
-| Relevance giảm sau prompt mới | Tách case lạc đề và rubric bị ảnh hưởng | Prompt version, model output, query rewrite |
-| Tool correctness trượt | Đối chiếu mã lỗi hoặc nhận xét từ evaluator tự viết | Actual tool call, arguments, tool result, retries |
-| Chất lượng giữ nguyên, độ trễ tăng | Chứng minh chất lượng không tăng tương ứng | Span duration, số lần retrieval, judge latency |
-| Chất lượng tăng nhưng chi phí tăng mạnh | So sánh trade-off chất lượng/chi phí | Input/output tokens, giá provider áp dụng, số lượt judge |
+| Factuality `isPass()` drops | Pinpoint failing cases/claims via feedback and metadata | Context snapshot, retrieval trace, index version |
+| Relevance drops after new prompt | Isolate off-topic cases and affected rubric | Prompt version, model output, query rewrite |
+| Tool correctness fails | Cross-check error codes or comments from custom evaluator | Actual tool call, arguments, tool result, retries |
+| Quality unchanged, latency rises | Confirm quality did not improve proportionally | Span duration, retrieval count, judge latency |
+| Quality rises, cost spikes sharply | Compare quality/cost trade-off | Input/output tokens, applicable provider pricing, judge call count |
 
-**Không nhầm score với các số liệu vận hành:** `getScore()` không phải token count, chi phí USD, thời gian phản hồi hay confidence của provider trừ khi chính evaluator thiết kế nó như vậy và công bố rõ.
+**Do not confuse score with operational numbers:** `getScore()` is not token count, USD cost, response time, or provider confidence unless the evaluator explicitly designed and documented it as such.
 
-### 10.1. Ghi metric có giới hạn nhãn
+### 10.1. Recording Bounded-Cardinality Metrics
 
-Nếu ứng dụng tích hợp Micrometer, có thể đếm kết quả chất lượng đã xác định bằng các tag hữu hạn:
+If your application integrates Micrometer, you can count deterministic evaluation outcomes using bounded tags:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -670,21 +670,21 @@ static void recordOutcome(
         EvaluationResponse result) {
 
     Counter.builder("app.ai.evaluation.results")
-        .description("Số ca được evaluator chấm")
-        .tag("criterion", criterion) // Chỉ nhận giá trị từ tập tiêu chí hữu hạn
+        .description("Number of cases scored by evaluator")
+        .tag("criterion", criterion) // Accept values only from a finite criterion set
         .tag("outcome", result.isPass() ? "pass" : "fail")
         .register(registry)
         .increment();
 }
 ```
 
-Đây là **metric do ứng dụng tự định nghĩa**, không phải metric tự động của `EvaluationResponse`. Không đặt `userText`, nội dung feedback, raw document ID hoặc mỗi `runId` thành label trên metric. Chúng có cardinality cao; khi cần điều tra từng lượt, lưu vào log/trace/đối tượng báo cáo phù hợp có kiểm soát truy cập.
+This is an **application-defined metric**, not an automatic metric emitted by `EvaluationResponse`. Do not put `userText`, feedback text, raw document IDs, or each `runId` as metric labels. They have high cardinality; when per-turn investigation is needed, store them in appropriate logs/traces/report objects with access control.
 
-Nếu evaluator gọi một LLM judge, latency và token usage **của judge** cần được tách khỏi latency và token usage **của ứng dụng sinh câu trả lời**. Nếu không, chi phí đánh giá có thể bị nhầm là chi phí serving, làm sai quyết định tối ưu.
+If an evaluator calls an LLM judge, the **judge's** latency and token usage must be separated from the **answer-generating application's** latency and token usage. Otherwise, evaluation cost can be mistaken for serving cost, leading to bad optimization decisions.
 
-### 10.2. Từ verdict đến phân tích nguyên nhân
+### 10.2. From Verdict to Root-Cause Analysis
 
-Giả sử sau khi chuyển prompt v7 sang v8, factuality pass rate giảm:
+Suppose after switching from prompt v7 to v8, the factuality pass rate drops:
 
 ```text
 prompt v7
@@ -696,65 +696,65 @@ prompt v8
   avg generation latency: 1.1 s
 ```
 
-Các số này chỉ là dữ liệu ví dụ. Không thể kết luận v8 kém **chỉ từ hai số phần trăm**; cần kiểm tra kích thước và tính tương đương của dataset, tình trạng judge, phiên bản model và nguồn. Sau đó mở các case từ pass thành fail, xem feedback, so context snapshot và trace của bước retrieval/generation. Mục tiêu là tìm **nguyên nhân cụ thể của thay đổi**, không chỉ nhận biết một con số giảm.
+These numbers are sample data only. You cannot conclude v8 is worse **from two percentages alone**; check dataset size and equivalence, judge status, model version, and sources. Then open the cases that flipped from pass to fail, inspect feedback, and compare context snapshots and retrieval/generation traces. The goal is to find **the concrete cause of the change**, not just notice that a number went down.
 
-## 11. Lỗi thường gặp với EvaluationResponse
+## 11. Common Mistakes with EvaluationResponse
 
-| Lỗi | Vì sao gây sai | Cách xử lý |
+| Mistake | Why it misleads | How to handle |
 |---|---|---|
-| Coi `isPass()==true` là “đáp án đúng tuyệt đối” | Pass chỉ thuộc một tiêu chí | Lưu tên criterion, rubric và kiểm tra các tiêu chí bổ sung |
-| Suy ra pass bằng `getScore() >= 0.5` cho mọi evaluator | Thang score/ngưỡng không thống nhất | Dùng `isPass()`, chỉ đặt ngưỡng khi rubric quy định |
-| Trung bình điểm relevance và factuality | Trộn thang đo khác nhau | Báo cáo riêng hoặc chuẩn hóa theo chính sách rõ ràng |
-| Cho mọi lỗi gọi judge thành `pass=false` | Hạ pass rate giả và che lỗi hạ tầng | Theo dõi `EVALUATION_ERROR` riêng |
-| Parse chữ “YES”/“PASS” từ `feedback` | Ngôn ngữ tự nhiên không ổn định | Dùng `isPass()` và metadata có cấu trúc |
-| Mặc định `getMetadata()` luôn có các khóa tự đặt | Evaluator tích hợp có schema khác | Chỉ truy xuất khóa đã kiểm tra/đã thỏa thuận |
-| Ghi toàn bộ feedback và context vào metric label | Nổ cardinality và có thể rò rỉ PII | Dùng tag hữu hạn; chi tiết vào trace/log bảo vệ |
-| Bỏ qua phiên bản judge/rubric | Không phân biệt regression của pipeline và thay đổi evaluator | Version hóa judge model, prompt và rubric |
-| Dùng feedback của LLM judge như chứng cứ cuối cùng | Judge có thể hallucinate hoặc bỏ sót | Đối chiếu nguồn thật/nhãn người ở các ca quan trọng |
-| Bỏ qua case không có response do lỗi | Báo cáo quá lạc quan hoặc khó tái hiện | Lưu đủ evaluated/error/skipped và tổng số case |
+| Treating `isPass()==true` as "absolutely correct answer" | Pass applies to one criterion only | Record criterion name, rubric, and check complementary criteria |
+| Inferring pass via `getScore() >= 0.5` for every evaluator | Score scales/thresholds are not uniform | Use `isPass()`, only apply thresholds defined by the rubric |
+| Averaging relevance and factuality scores | Mixes incompatible scales | Report separately or normalize under an explicit policy |
+| Turning every judge invocation error into `pass=false` | Artificially lowers pass rate and hides infra failures | Track `EVALUATION_ERROR` separately |
+| Parsing `"YES"`/`"PASS"` from `feedback` | Natural language phrasing is unstable | Use `isPass()` and structured metadata |
+| Assuming `getMetadata()` always contains custom keys | Built-in evaluators use different schemas | Only read checked/agreed keys |
+| Putting full feedback and context into metric labels | Cardinality explosion and potential PII leaks | Use finite tags; store details in protected traces/logs |
+| Ignoring judge/rubric versions | Cannot separate pipeline regressions from evaluator changes | Version judge model, prompt, and rubric |
+| Treating LLM judge feedback as final proof | The judge can hallucinate or miss details | Cross-check real sources/human labels on critical cases |
+| Dropping cases without responses due to errors | Overly optimistic or irreproducible reports | Record evaluated/error/skipped counts and total cases |
 
-## 12. Quy trình thực hành
+## 12. Practical Workflow
 
-Có thể tổ chức quá trình đánh giá của một ứng dụng RAG theo các bước:
+You can organize evaluation for a RAG application in these steps:
 
-1. **Định nghĩa tiêu chí:** relevance, factuality, completeness, JSON validity hoặc tool correctness; thống nhất rubric và các điều kiện bắt buộc.
-2. **Chuẩn bị dataset:** có câu hỏi, context thực tế, câu trả lời, nhãn chuẩn, ID tài liệu, phiên bản prompt/model/index.
-3. **Chạy evaluator:** tạo `EvaluationRequest` cho từng criterion, nhận `EvaluationResponse` hoặc ghi nhận lỗi thực thi nếu không có phán quyết.
-4. **Diễn giải bốn trường:** `isPass()` là kết luận; `getScore()` tuân theo scale; `getFeedback()` giải thích; `getMetadata()` phục vụ phân tích có cấu trúc.
-5. **Lưu kết quả:** đưa `caseId`, `criterion`, `runId`, `rubricVersion` cùng verdict vào báo cáo có kiểm soát truy cập.
-6. **Tổng hợp thống kê:** pass rate riêng theo tiêu chí, lỗi judge, coverage, phân tích case regression và kiểm tra false pass/false fail.
-7. **Đối chiếu observability:** kết nối chất lượng với traces, token usage, chi phí và độ trễ để điều tra đúng bước gây suy giảm.
+1. **Define criteria:** relevance, factuality, completeness, JSON validity, or tool correctness; agree on rubrics and mandatory conditions.
+2. **Prepare dataset:** include questions, actual context, answers, gold labels, document IDs, and prompt/model/index versions.
+3. **Run evaluators:** build `EvaluationRequest` per criterion, receive `EvaluationResponse`, or record execution errors when no verdict is returned.
+4. **Interpret the four fields:** `isPass()` is the verdict; `getScore()` follows the scale; `getFeedback()` explains; `getMetadata()` supports structured analysis.
+5. **Store results:** save `caseId`, `criterion`, `runId`, and `rubricVersion` alongside the verdict in an access-controlled report.
+6. **Aggregate statistics:** pass rate per criterion, judge error rate, coverage, regression case analysis, and false-pass/false-fail checks.
+7. **Correlate with observability:** tie quality to traces, token usage, cost, and latency to investigate the exact step causing degradation.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** `isPass()==true` của `RelevancyEvaluator` có chứng minh tất cả sự kiện trong câu trả lời là đúng không?
+**Question 1.** Does `isPass()==true` from `RelevancyEvaluator` prove all facts in the answer are true?
 
-**Đáp án:** Không. Nó thể hiện phán quyết relevance theo rubric/context. Cần fact checking và/hoặc so với nguồn chuẩn để đánh giá tính có căn cứ.
+**Answer:** No. It reflects a relevance verdict according to the rubric/context. You need fact checking and/or comparison against authoritative sources to evaluate groundedness.
 
-**Câu 2.** Một custom evaluator trả `score=0.75` và `pass=false`. Có phải đó là mâu thuẫn?
+**Question 2.** A custom evaluator returns `score=0.75` and `pass=false`. Is that a contradiction?
 
-**Đáp án:** Không, nếu rubric quy định cần đạt đủ mọi điều kiện hoặc ngưỡng ít nhất `0.8`. `score` và `pass` có vai trò khác nhau.
+**Answer:** No, if the rubric requires meeting all conditions or a threshold of at least `0.8`. `score` and `pass` serve distinct roles.
 
-**Câu 3.** Judge gặp timeout trước khi trả kết quả. Có nên tạo `EvaluationResponse(false,...)` rồi đưa vào tổng số lỗi chất lượng không?
+**Question 3.** The judge timed out before returning a result. Should you construct `EvaluationResponse(false,...)` and count it as a content quality failure?
 
-**Đáp án:** Không nên mặc định như vậy. Hãy ghi lỗi thực thi riêng, không coi timeout là bằng chứng nội dung câu trả lời không đạt.
+**Answer:** Not by default. Record the execution error separately instead of treating a timeout as evidence that the answer's content failed.
 
-**Câu 4.** `metadata` có tự chứa `runId` và phiên bản model không?
+**Question 4.** Does `metadata` automatically contain `runId` and model version?
 
-**Đáp án:** Không có cam kết đó từ hợp đồng `Map<String,Object>`. Ứng dụng phải quản lý version và correlation ID theo thiết kế, hoặc tự chèn một số trường phù hợp vào metadata của evaluator tự viết.
+**Answer:** There is no such guarantee from the `Map<String,Object>` contract. The application must manage versions and correlation IDs by design, or inject appropriate fields into metadata for custom evaluators.
 
-**Câu 5.** Có nên đặt `feedback` dài hàng nghìn ký tự làm tag Micrometer để tìm lỗi nhanh hơn không?
+**Question 5.** Should you put a multi-thousand-character `feedback` string into a Micrometer tag to find errors faster?
 
-**Đáp án:** Không. Nên dùng tag hữu hạn như criterion/outcome; lưu feedback ở báo cáo/log/trace phù hợp, đồng thời xử lý dữ liệu nhạy cảm.
+**Answer:** No. Use finite tags like criterion/outcome; store feedback in appropriate reports/logs/traces while protecting sensitive data.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Javadoc Spring AI 2.1.0 — EvaluationResponse](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationResponse.html): xác nhận hai constructor và bốn phương thức `isPass()`, `getScore()`, `getFeedback()`, `getMetadata()`.
-- [Javadoc — Evaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/Evaluator.html): hợp đồng `evaluate(EvaluationRequest)`.
-- [Javadoc — EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): các đầu vào để chấm câu trả lời.
-- [Javadoc — RelevancyEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.html): triển khai đánh giá mức độ liên quan.
-- [Javadoc — FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): triển khai đánh giá căn cứ theo ngữ cảnh.
-- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): đánh giá RAG bằng các evaluator có sẵn.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): theo dõi hành vi và thông tin vận hành của ứng dụng AI.
+- [Spring AI 2.1.0 Javadoc — EvaluationResponse](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationResponse.html): confirms the two constructors and four methods `isPass()`, `getScore()`, `getFeedback()`, and `getMetadata()`.
+- [Javadoc — Evaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/Evaluator.html): `evaluate(EvaluationRequest)` contract.
+- [Javadoc — EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): inputs for scoring responses.
+- [Javadoc — RelevancyEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.html): relevance evaluation implementation.
+- [Javadoc — FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): context-groundedness evaluation implementation.
+- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluating RAG with built-in evaluators.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): monitoring behavior and operational telemetry of AI applications.
 
-*Ví dụ Java dựa trên hình thức API Spring AI 2.1.0; với phiên bản khác, hãy đối chiếu Javadoc theo dependency thực tế. Các metadata key, rubric, mã trạng thái và metric ví dụ là do ứng dụng tự thiết kế, không phải chức năng tự động của EvaluationResponse.*
+*Java examples are based on the Spring AI 2.1.0 API shape; for other versions, verify against the Javadoc matching your actual dependencies. Example metadata keys, rubrics, status codes, and metrics are application-designed, not automatic features of EvaluationResponse.*

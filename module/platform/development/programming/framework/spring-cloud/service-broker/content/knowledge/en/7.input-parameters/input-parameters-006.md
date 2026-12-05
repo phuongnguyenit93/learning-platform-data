@@ -1,14 +1,14 @@
-# Chuẩn hóa tham số và từ chối trường không được hỗ trợ
+# Normalizing parameters and rejecting unsupported fields
 
-Trong Open Service Broker API (OSB API), trường `parameters` cho phép consumer truyền thêm dữ liệu để tùy biến một service instance hoặc một service binding. Các tham số này có thể quyết định tên database, dung lượng, phiên bản engine, chính sách backup hoặc cấu hình kết nối. Vì dữ liệu đến từ bên ngoài và có thể ảnh hưởng trực tiếp đến tài nguyên hạ tầng, broker phải xác định rõ tham số nào được hỗ trợ, chuẩn hóa chúng về dạng nhất quán và từ chối những trường không hợp lệ hoặc không được phép.
+In the Open Service Broker API (OSB API), the `parameters` field allows consumers to pass additional data to customize a service instance or service binding. These parameters can determine the database name, storage capacity, engine version, backup policy, or connection settings. Because this data comes from outside and can directly affect infrastructure resources, the broker must clearly define which parameters are supported, normalize them into a consistent form, and reject invalid or disallowed fields.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, việc chuẩn hóa tham số là một phần của ranh giới giữa hợp đồng OSB API và logic cấp phát tài nguyên. Broker cần áp dụng cùng quy tắc khi chạy đồng bộ, bất đồng bộ, retry hoặc update để một request không tạo ra kết quả khác nhau chỉ vì cách viết giá trị đầu vào.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, parameter normalization is part of the boundary between the OSB API contract and resource provisioning logic. The broker must apply the exact same rules during synchronous runs, asynchronous runs, retries, or updates so a request never produces different outcomes solely due to how input values are formatted.
 
-## 1. Vai trò của parameters trong OSB API
+## 1. Role of parameters in the OSB API
 
-`parameters` là một JSON object chứa các tùy chọn mà broker hiểu theo service, plan và thao tác đang được gọi. Nó không thay thế các định danh chuẩn của OSB API như `service_id`, `plan_id`, `instance_id` hoặc `binding_id`.
+`parameters` is a JSON object containing options the broker understands for the service, plan, and operation being invoked. It does not replace standard OSB API identifiers such as `service_id`, `plan_id`, `instance_id`, or `binding_id`.
 
-Ví dụ request provision:
+Example provision request:
 
 ~~~json
 {
@@ -26,18 +26,18 @@ Ví dụ request provision:
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `service_id` chọn loại dịch vụ PostgreSQL.
-- `plan_id` chọn gói cấu hình `standard`.
-- `parameters` tùy biến instance trong giới hạn của plan.
-- Broker chịu trách nhiệm kiểm tra từng field, áp dụng mặc định và chuyển giá trị hợp lệ thành cấu hình backend.
+- `service_id` selects the PostgreSQL service type.
+- `plan_id` selects the `standard` configuration tier.
+- `parameters` customizes the instance within the plan's limits.
+- The broker is responsible for checking each field, applying defaults, and translating valid values into backend configuration.
 
-Tham số có thể xuất hiện trong các thao tác khác nhau. Provision parameters thường mô tả cấu hình ban đầu của instance; update parameters mô tả thay đổi được yêu cầu; binding parameters có thể tùy biến cách tạo quyền truy cập hoặc cấu hình consumer. Không nên mặc định một field hợp lệ trong provision cũng hợp lệ trong update hoặc bind.
+Parameters can appear in different operations. Provision parameters typically describe the initial instance configuration; update parameters describe requested changes; binding parameters can customize access creation or consumer configuration. Never assume a field valid during provision is also valid during update or bind.
 
-## 2. Vì sao phải chuẩn hóa tham số?
+## 2. Why normalize parameters?
 
-Hai request có thể mang cùng ý nghĩa nghiệp vụ nhưng khác cách biểu diễn:
+Two requests may carry the exact same business meaning while differing in representation:
 
 ~~~json
 { "storage_gb": 150 }
@@ -47,45 +47,45 @@ Hai request có thể mang cùng ý nghĩa nghiệp vụ nhưng khác cách bi�
 { "storage_gb": 150.0 }
 ~~~
 
-Nếu schema yêu cầu số nguyên, broker nên chấp nhận hoặc từ chối theo một quy tắc rõ ràng. Không nên để backend tự diễn giải tùy tiện. Tương tự, các giá trị chuỗi có thể có khoảng trắng thừa, chữ hoa/thường, Unicode khác dạng chuẩn hoặc định dạng không nhất quán.
+If the schema requires an integer, the broker should accept or reject according to a clear rule. Do not leave the backend to interpret values arbitrarily. Similarly, string values may contain extra whitespace, inconsistent casing, different Unicode normal forms, or inconsistent formatting.
 
-Chuẩn hóa (normalization/canonicalization) giúp:
+Normalization (canonicalization) helps:
 
-1. Chuyển đầu vào về một biểu diễn nội bộ thống nhất.
-2. Làm cho validation và so sánh giá trị có thể dự đoán.
-3. Tính fingerprint/idempotency ổn định khi request được gửi lại.
-4. Tránh backend nhận các cấu hình khác nhau do khác biệt định dạng.
-5. Tạo log và audit dễ đọc mà không lưu dữ liệu nhạy cảm.
-6. Tách logic nghiệp vụ khỏi kiểu dữ liệu thô của JSON parser.
+1. Convert input into a uniform internal representation.
+2. Make validation and value comparisons predictable.
+3. Compute stable fingerprints/idempotency keys when requests are retried.
+4. Prevent the backend from receiving different configurations due to formatting differences.
+5. Produce readable logs and audits without storing sensitive data.
+6. Decouple business logic from raw JSON parser data types.
 
-Chuẩn hóa không có nghĩa là tự sửa mọi dữ liệu người dùng. Chỉ thực hiện các phép biến đổi đã được định nghĩa trong hợp đồng. Ví dụ, có thể loại bỏ khoảng trắng đầu/cuối của một field tên nếu điều đó được cho phép; không nên tự đổi tên database hoặc viết thường mật khẩu vì có thể làm thay đổi ý nghĩa.
+Normalization does not mean silently altering arbitrary user data. Perform only transformations defined in the contract. For example, leading/trailing whitespace on a name field may be trimmed if permitted; never alter a database name or lowercase a password arbitrarily, as that can change semantics.
 
-## 3. Hợp đồng tham số theo service, plan và thao tác
+## 3. Parameter contracts by service, plan, and operation
 
-Một broker nên xác định schema và chính sách tham số theo ít nhất ba chiều:
+A broker should define schemas and parameter policies across at least three dimensions:
 
-- **Service:** nhóm dịch vụ và các field có ý nghĩa.
-- **Plan:** giới hạn hoặc khả năng khác nhau giữa các gói.
-- **Operation:** provision, update, bind hoặc thao tác khác.
+- **Service:** the service family and meaningful fields.
+- **Plan:** differing limits or capabilities across tiers.
+- **Operation:** provision, update, bind, or other operations.
 
-Ví dụ:
+Example:
 
-| Tham số | Provision | Update | Bind | Ghi chú |
+| Parameter | Provision | Update | Bind | Notes |
 |---|---|---|---|---|
-| `database_name` | Có | Không | Không | Xác định database khi tạo |
-| `storage_gb` | Có | Có | Không | Phải nằm trong giới hạn plan và quota |
-| `backup.retention_days` | Có | Có | Không | Plan phải hỗ trợ backup |
-| `engine_version` | Có | Có điều kiện | Không | Chỉ cho phép nâng cấp theo ma trận tương thích |
-| `username_prefix` | Không | Không | Có thể có | Tùy chính sách tạo credential |
-| `read_only` | Không | Không | Có thể có | Quyền riêng của binding |
+| `database_name` | Yes | No | No | Identifies the database at creation |
+| `storage_gb` | Yes | Yes | No | Must remain within plan limits and quota |
+| `backup.retention_days` | Yes | Yes | No | Plan must support backups |
+| `engine_version` | Yes | Conditional | No | Allow upgrades only per compatibility matrix |
+| `username_prefix` | No | No | Optional | Depends on credential creation policy |
+| `read_only` | No | No | Optional | Binding-specific permission |
 
-Bảng chỉ là ví dụ cho một broker PostgreSQL. Schema thực tế cần phản ánh hợp đồng sản phẩm và khả năng backend.
+This table is only an example for a PostgreSQL broker. Real schemas must reflect the product contract and backend capabilities.
 
-### Công bố schema trong catalog
+### Publishing schemas in the catalog
 
-OSB API cho phép broker công bố schema cho parameters của plan thông qua phần `schemas` trong catalog, khi broker hỗ trợ khả năng đó. Schema giúp platform hoặc giao diện người dùng biết field nào được chấp nhận và kiểu dữ liệu mong đợi.
+The OSB API allows brokers to publish parameter schemas for a plan via the `schemas` section in the catalog when the broker supports that capability. Schemas tell platforms or UIs which fields are accepted and what data types are expected.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ~~~json
 {
@@ -130,13 +130,13 @@ Ví dụ rút gọn:
 }
 ~~~
 
-Giá trị `maxLength` trong ví dụ là 40 ký tự để minh họa giới hạn tên database. Schema công bố là tài liệu hợp đồng, không phải cơ chế thực thi thay cho validation phía broker. Client có thể không kiểm tra schema hoặc có thể gửi request trực tiếp.
+The `maxLength` value of 40 characters in the example illustrates a database name limit. The published schema is a contract document, not an enforcement mechanism replacing broker-side validation. Clients may skip schema checks or send requests directly.
 
-Nếu broker không công bố schema, nó vẫn phải có schema nội bộ hoặc validator tương đương. Cả catalog và server-side validator nên được tạo từ cùng một định nghĩa để tránh tình trạng tài liệu cho phép một field nhưng handler lại từ chối, hoặc ngược lại.
+Even if a broker does not publish schemas, it must still maintain an internal schema or equivalent validator. Both the catalog and the server-side validator should be generated from the same definition to avoid situations where documentation allows a field that the handler rejects, or vice versa.
 
-## 4. Phân biệt field thiếu, null và giá trị mặc định
+## 4. Distinguishing missing fields, null, and default values
 
-JSON có thể biểu diễn ba tình huống khác nhau:
+JSON can represent three distinct cases:
 
 ~~~json
 {}
@@ -150,13 +150,13 @@ JSON có thể biểu diễn ba tình huống khác nhau:
 { "storage_gb": 100 }
 ~~~
 
-- **Thiếu field:** consumer không gửi giá trị. Broker có thể áp dụng default nếu hợp đồng định nghĩa.
-- **Null:** consumer gửi giá trị null một cách tường minh. Broker cần quy định null có nghĩa là xóa cấu hình, không chỉ định, hay không hợp lệ.
-- **Có giá trị:** broker validate kiểu, miền giá trị và quyền sử dụng.
+- **Missing field:** the consumer did not send a value. The broker may apply a default if defined by the contract.
+- **Null:** the consumer explicitly sent null. The broker must define whether null means clearing configuration, unspecified, or invalid.
+- **Value present:** the broker validates type, value range, and usage permissions.
 
-Không nên tự động coi null giống như field thiếu. Đối với một tham số bắt buộc, cả hai có thể bị từ chối nhưng lý do cần rõ ràng. Đối với update, null đôi khi có thể được dùng để yêu cầu xóa một cấu hình tùy chọn; chỉ hỗ trợ khi schema và semantics đã định nghĩa.
+Do not automatically treat null the same as a missing field. For a required parameter, both may be rejected, but the reason should be clear. For updates, null may sometimes be used to request clearing an optional setting; support this only when the schema and semantics explicitly define it.
 
-Default cũng cần có nguồn rõ ràng. Có thể lấy default từ service, plan hoặc policy tenant. Nên áp dụng theo thứ tự đã thống nhất, ví dụ:
+Defaults must also have a clear source. Defaults may come from the service, plan, or tenant policy. Apply them in an agreed precedence order, for example:
 
 ~~~text
 effective_value =
@@ -165,13 +165,13 @@ effective_value =
     ?? service_default
 ~~~
 
-Không dùng giá trị mặc định để âm thầm che giấu một giá trị null hoặc sai kiểu đã được gửi tường minh. Nếu field có mặt nhưng không hợp lệ, hãy trả lỗi validation.
+Never use a default value to silently mask an explicitly sent null or mismatched-type value. If a field is present yet invalid, return a validation error.
 
-## 5. Từ chối field không được hỗ trợ
+## 5. Rejecting unsupported fields
 
-Một lỗi thường gặp là nhận mọi field trong JSON rồi bỏ qua field mà broker không biết. Điều này khiến lỗi đánh máy trở thành cấu hình thành công giả.
+A common mistake is accepting every JSON field and ignoring fields unknown to the broker. This turns typos into false-success configurations.
 
-Ví dụ người dùng gửi:
+For example, a user sends:
 
 ~~~json
 {
@@ -181,22 +181,22 @@ Ví dụ người dùng gửi:
 }
 ~~~
 
-Field đúng có thể là `backup_retention_days`, nhưng request lại gửi `backkup_retention_days`. Nếu broker bỏ qua field lạ và provision thành công, người dùng có thể nghĩ backup retention đã được thiết lập trong khi thực tế không có.
+The valid field might be `backup_retention_days`, yet the request sends `backkup_retention_days`. If the broker ignores unknown fields and provisioning succeeds, the user may assume backup retention was configured when in reality it was not.
 
-Một chính sách chặt chẽ nên:
+A strict policy should:
 
-1. Xác định allowlist field ở đúng service/plan/operation.
-2. Từ chối field không được hỗ trợ ở cấp cao nhất.
-3. Kiểm tra field lạ lồng bên trong object con.
-4. Trả lỗi có tên field để consumer sửa request.
-5. Không đưa giá trị nhạy cảm của field vào error message hoặc log.
-6. Không âm thầm chuyển field lạ thành một tham số khác bằng fuzzy matching.
+1. Define a field allowlist for each service/plan/operation.
+2. Reject unsupported fields at the top level.
+3. Check for unknown fields nested inside child objects.
+4. Return an error naming the field so the consumer can fix the request.
+5. Never expose sensitive field values in error messages or logs.
+6. Never silently map an unknown field to another parameter via fuzzy matching.
 
-Có trường hợp broker cần mở rộng tương thích với client cũ hoặc cho phép metadata tùy chỉnh. Khi đó, hãy thiết kế một namespace riêng hoặc allowlist extension có version, thay vì mở `additionalProperties` vô hạn. Chính sách ignore field chỉ nên dùng khi hợp đồng của broker chủ động định nghĩa hành vi đó và người dùng không thể hiểu nhầm rằng field đã được áp dụng.
+There are cases where a broker needs backward compatibility with older clients or custom metadata extensions. In those cases, design a dedicated namespace or versioned extension allowlist rather than opening `additionalProperties` unrestricted. An ignore-fields policy should only be used when the broker contract explicitly defines that behavior and users cannot be misled into thinking a field took effect.
 
-### Từ chối field lạ ở object lồng nhau
+### Rejecting unknown fields in nested objects
 
-Kiểm tra chỉ ở cấp ngoài là chưa đủ. Ví dụ:
+Checking only at the top level is not enough. For example:
 
 ~~~json
 {
@@ -208,74 +208,74 @@ Kiểm tra chỉ ở cấp ngoài là chưa đủ. Ví dụ:
 }
 ~~~
 
-Nếu `backup` là object có schema đóng, field `send_credentials_to` cũng phải bị từ chối. Validation đệ quy phải áp dụng cho từng object và array, không chỉ kiểm tra danh sách key đầu tiên.
+If `backup` is an object with a closed schema, `send_credentials_to` must also be rejected. Recursive validation must apply to every nested object and array, not only the first level of keys.
 
-## 6. Kiểu dữ liệu và miền giá trị
+## 6. Data types and value ranges
 
-Không nên dựa vào ép kiểu tự động của JSON parser hoặc database để chấp nhận đầu vào. Mỗi field cần có kiểu và miền giá trị rõ ràng.
+Do not rely on automatic type coercion from JSON parsers or databases to accept input. Every field needs an explicit type and value range.
 
-| Kiểu | Ví dụ hợp lệ | Kiểm tra cần có |
+| Type | Valid example | Required checks |
 |---|---|---|
-| String | `"orders"` | Độ dài, charset, pattern, Unicode, reserved names |
-| Integer | `150` | Phải là số nguyên, giới hạn min/max, overflow |
-| Decimal | `0.75` | Precision/scale, miền giá trị |
-| Boolean | `true` | Không nhận chuỗi `"true"` nếu schema yêu cầu boolean |
-| Enum | `"daily"` | Chỉ nhận một giá trị trong danh sách công bố |
-| Array | `["read", "write"]` | Số phần tử, kiểu phần tử, trùng lặp |
-| Object | `{"enabled": true}` | Field được phép, required, nesting depth |
+| String | `"orders"` | Length, charset, pattern, Unicode, reserved names |
+| Integer | `150` | Must be an integer, min/max bounds, overflow |
+| Decimal | `0.75` | Precision/scale, value range |
+| Boolean | `true` | Reject string `"true"` if schema requires boolean |
+| Enum | `"daily"` | Accept only values from the published list |
+| Array | `["read", "write"]` | Element count, element type, uniqueness |
+| Object | `{"enabled": true}` | Allowed fields, required, nesting depth |
 
-Ví dụ, nếu `storage_gb` yêu cầu integer thì `"150"` là string và `150.5` là decimal; không tự động ép cả hai thành 150. Việc ép kiểu có thể làm mất dữ liệu hoặc tạo ra hành vi không thống nhất giữa các backend.
+For example, if `storage_gb` requires an integer, `"150"` is a string and `150.5` is a decimal; do not automatically coerce either into 150. Coercion can lose data or produce inconsistent behavior across backends.
 
-Với enum, so sánh theo quy tắc đã công bố. Không tự chuyển `"Daily"` thành `"daily"` nếu hợp đồng phân biệt chữ hoa/thường. Với tên tài nguyên, cần kiểm tra độ dài, ký tự hợp lệ, tên dành riêng và quy tắc duy nhất của backend.
+For enums, compare using published rules. Do not silently convert `"Daily"` to `"daily"` if the contract is case-sensitive. For resource names, check length, valid characters, reserved words, and backend uniqueness rules.
 
-## 7. Chuẩn hóa từng loại dữ liệu
+## 7. Normalizing each data type
 
-Chuẩn hóa phải được xác định theo semantics của từng field:
+Normalization must be defined according to each field's semantics:
 
-- **String:** loại bỏ khoảng trắng đầu/cuối nếu cho phép; giữ nguyên field có ý nghĩa phân biệt khoảng trắng; giới hạn Unicode và ký tự.
-- **Identifier:** có thể chuẩn hóa theo quy tắc cụ thể như lowercase ASCII nếu backend không phân biệt hoa/thường; kiểm tra collision sau chuẩn hóa.
-- **Integer/decimal:** parse thành kiểu số có giới hạn; không dùng floating point cho giá trị cần độ chính xác như tiền hoặc quota thập phân.
-- **Boolean:** chỉ nhận JSON boolean.
-- **Enum:** ánh xạ sang giá trị nội bộ chuẩn bằng danh sách cho phép.
-- **Array:** giữ hoặc sắp xếp thứ tự tùy semantics; chỉ loại bỏ phần tử trùng nếu hợp đồng định nghĩa array như tập hợp.
-- **Object:** chuẩn hóa đệ quy theo schema, không giữ field lạ.
-- **Timestamp/date:** yêu cầu định dạng rõ ràng, múi giờ và độ chính xác thống nhất.
+- **String:** trim leading/trailing whitespace if allowed; preserve fields where whitespace is significant; constrain Unicode and character sets.
+- **Identifier:** may be normalized per specific rules such as ASCII lowercase if the backend is case-insensitive; check collisions after normalization.
+- **Integer/decimal:** parse into bounded numeric types; do not use floating point for values requiring exact precision such as money or decimal quotas.
+- **Boolean:** accept only JSON booleans.
+- **Enum:** map to canonical internal values via an allowlist.
+- **Array:** preserve or sort order depending on semantics; deduplicate only if the contract defines the array as a set.
+- **Object:** normalize recursively per schema, dropping no unknown fields silently (rejecting them instead).
+- **Timestamp/date:** require explicit formats, timezones, and consistent precision.
 
-Không nên dùng một hàm `trimAndLowercaseAllStrings` cho toàn bộ JSON. Hàm đó có thể làm hỏng mật khẩu, token, giá trị phân biệt hoa/thường hoặc dữ liệu người dùng. Chuẩn hóa phải dựa trên metadata của từng field, không dựa trên phỏng đoán về kiểu nội dung.
+Never run a blanket `trimAndLowercaseAllStrings` function across the entire JSON payload. That can corrupt passwords, tokens, case-sensitive values, or user data. Normalization must rely on per-field metadata, not guesses about content types.
 
-### Unicode và tên tài nguyên
+### Unicode and resource names
 
-Hai chuỗi nhìn giống nhau có thể có cách mã hóa Unicode khác nhau. Nếu backend yêu cầu canonical form, broker có thể chuẩn hóa Unicode theo dạng được quy định (chẳng hạn NFC) trước khi kiểm tra uniqueness. Tuy nhiên, không được tự ý biến đổi dữ liệu mà backend xem là opaque hoặc case-sensitive.
+Two visually identical strings can have different Unicode encodings. If the backend requires a canonical form, the broker may normalize Unicode to a specified form (such as NFC) before checking uniqueness. However, never alter data the backend treats as opaque or case-sensitive.
 
-Đối với tên database, queue hoặc bucket, nên có validator chuyên biệt cho từng loại tài nguyên. Regex tổng quát có thể bỏ sót reserved word, giới hạn độ dài theo byte, hoặc quy tắc tên theo engine. Cần kiểm tra cả giá trị trước và sau chuẩn hóa để phát hiện collision.
+For database, queue, or bucket names, use a validator tailored to each resource type. Generic regexes can miss reserved words, byte-length limits, or engine-specific naming rules. Check both pre-normalization and post-normalization values to detect collisions.
 
-## 8. Validation nhiều lớp
+## 8. Multi-layered validation
 
-Validation nên diễn ra trước khi tạo hoặc thay đổi tài nguyên:
+Validation should happen before creating or modifying resources:
 
-1. **JSON parsing:** body hợp lệ, object có cấu trúc đúng, không có key trùng nếu parser hỗ trợ kiểm tra.
-2. **Shape validation:** `parameters` phải là object khi được gửi; kiểm tra nesting depth, số phần tử và kích thước.
-3. **Schema validation:** field được phép, required, kiểu dữ liệu, enum, pattern, min/max.
-4. **Canonicalization:** chuẩn hóa field theo quy tắc đã định nghĩa.
-5. **Cross-field validation:** kiểm tra quan hệ giữa các field.
-6. **Plan validation:** kiểm tra giá trị có phù hợp với service plan được chọn.
-7. **Tenant policy/quota:** xác nhận caller có quyền và còn hạn mức.
-8. **Backend capability:** xác nhận target có hỗ trợ tính năng yêu cầu.
-9. **Persist normalized command:** lưu bản đã chuẩn hóa trước khi chạy tác vụ dài.
+1. **JSON parsing:** valid body, properly structured objects, no duplicate keys if the parser supports checking.
+2. **Shape validation:** `parameters` must be an object when sent; check nesting depth, element counts, and size.
+3. **Schema validation:** allowed fields, required, data types, enums, patterns, min/max.
+4. **Canonicalization:** normalize fields according to defined rules.
+5. **Cross-field validation:** check relationships between fields.
+6. **Plan validation:** verify values fit the selected service plan.
+7. **Tenant policy/quota:** verify caller permissions and remaining quota.
+8. **Backend capability:** confirm the target supports requested features.
+9. **Persist normalized command:** save the normalized form before running long-lived tasks.
 
-Ví dụ cross-field validation:
+Cross-field validation examples:
 
-- `backup.enabled=true` thì plan phải hỗ trợ backup.
-- `backup.retention_days` phải có mặt nếu bật backup và nằm trong giới hạn.
-- `read_replicas > 0` thì plan phải hỗ trợ replication.
-- `storage_gb` không được thấp hơn dung lượng đã sử dụng khi update.
-- `engine_version` đích phải nằm trong ma trận nâng cấp từ phiên bản hiện tại.
+- `backup.enabled=true` requires the plan to support backups.
+- `backup.retention_days` must be present when backups are enabled and within bounds.
+- `read_replicas > 0` requires the plan to support replication.
+- `storage_gb` must not be lower than currently used storage during updates.
+- Target `engine_version` must be in the upgrade matrix from the current version.
 
-Không để backend quyết định ngầm các quy tắc nghiệp vụ này. Backend adapter có thể kiểm tra thêm constraint kỹ thuật, nhưng broker cần trả lỗi nhất quán và dễ hiểu trước khi gửi request nếu có thể.
+Do not leave these business rules to fail implicitly at the backend. The backend adapter may enforce additional technical constraints, but the broker should return consistent, understandable errors before sending requests whenever possible.
 
-## 9. Ví dụ validator trong Java
+## 9. Java validator example
 
-Một cách triển khai là giữ request thô dưới dạng JSON tree, kiểm tra schema, sau đó map sang command có kiểu dữ liệu rõ ràng. Ví dụ dưới đây mô tả cấu trúc tổng quát; tên lớp không phải API cố định của Spring Cloud Service Broker.
+One approach is keeping raw input as a JSON tree, validating against the schema, and mapping into a strongly typed command. The example below illustrates the general structure; class names are not fixed Spring Cloud Service Broker APIs.
 
 ~~~java
 public record ProvisionParameters(
@@ -290,7 +290,7 @@ public record BackupParameters(
 ) {}
 ~~~
 
-Một validator theo allowlist có thể thực hiện:
+An allowlist-based validator might perform:
 
 ~~~java
 public final class ParameterValidator {
@@ -331,13 +331,13 @@ public final class ParameterValidator {
 }
 ~~~
 
-Trong triển khai thực tế, cần xử lý đầy đủ object lồng nhau, field bắt buộc, null, overflow, giới hạn chuỗi và các quy tắc plan/tenant. Đặc biệt, `validateBackup` phải kiểm tra field lạ bên trong `backup`, không chỉ parse các field đã biết.
+In production implementations, handle nested objects, required fields, nulls, overflow, string limits, and plan/tenant rules completely. In particular, `validateBackup` must reject unknown fields inside `backup`, not merely read known fields.
 
-Nếu dùng JSON Schema validator, nên cấu hình schema với `additionalProperties: false` ở những object cần đóng và chạy validation đệ quy. Có thể tạo schema runtime từ service/plan/operation hoặc quản lý phiên bản schema trong cấu hình. Cần chọn phiên bản JSON Schema tương thích với thư viện validator và cách công bố schema của broker.
+If using a JSON Schema validator, configure schemas with `additionalProperties: false` on closed objects and run recursive validation. Schemas can be generated at runtime from service/plan/operation definitions or versioned in configuration. Choose a JSON Schema version compatible with both the validator library and the broker's catalog schema publication.
 
 ### Strict parsing
 
-Với Jackson, broker có thể cấu hình parser để phát hiện key trùng trong JSON. Nếu JSON chứa cùng một key hai lần, các parser khác nhau có thể giữ giá trị đầu hoặc cuối; chấp nhận điều này có thể dẫn đến khác biệt giữa gateway và broker.
+With Jackson, the broker can configure the parser to detect duplicate keys in JSON. If JSON contains the same key twice, different parsers may keep either the first or the last value; allowing this can cause discrepancies between a gateway and the broker.
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -347,13 +347,13 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-API cấu hình cụ thể có thể khác theo phiên bản Jackson. Ngoài duplicate detection, cần giới hạn độ dài body, nesting depth và số token để giảm nguy cơ payload quá lớn hoặc gây tiêu thụ tài nguyên bất thường.
+Exact configuration APIs may differ across Jackson versions. Beyond duplicate detection, limit body size, nesting depth, and token counts to reduce the risk of oversized or resource-exhausting payloads.
 
-## 10. Error response khi tham số không hợp lệ
+## 10. Error response for invalid parameters
 
-Khi từ chối request, broker nên trả lỗi có cấu trúc theo hợp đồng OSB API và HTTP status phù hợp với loại lỗi. Không nên trả stack trace, SQL, endpoint backend hoặc secret.
+When rejecting a request, the broker should return a structured error conforming to the OSB API contract and an HTTP status matching the error category. Never return stack traces, SQL, backend endpoints, or secrets.
 
-Ví dụ response minh họa:
+Illustrative error response:
 
 ~~~json
 {
@@ -362,7 +362,7 @@ Ví dụ response minh họa:
 }
 ~~~
 
-Một lỗi validation khác:
+Another validation error:
 
 ~~~json
 {
@@ -371,30 +371,30 @@ Một lỗi validation khác:
 }
 ~~~
 
-Thông báo nên có đủ thông tin để sửa request:
+Messages should provide enough information to fix the request:
 
-- Tên field sai hoặc không hỗ trợ.
-- Lý do từ chối ở mức an toàn.
-- Plan hoặc operation liên quan nếu cần.
-- Không trả giá trị nhạy cảm do caller gửi.
-- Không tiết lộ cấu hình nội bộ hoặc tài nguyên của tenant khác.
+- Incorrect or unsupported field name.
+- Safe-level reason for rejection.
+- Relevant plan or operation if helpful.
+- Do not echo sensitive values sent by the caller.
+- Do not reveal internal configuration or another tenant's resources.
 
-Dùng mã lỗi ổn định và HTTP status đúng theo OSB API version, thay vì để mỗi handler tự chọn response khác nhau. Validation error cần được phân biệt với lỗi backend tạm thời để platform không retry vô hạn một request vốn không thể thành công nếu không sửa input.
+Use stable error codes and accurate HTTP statuses per the OSB API version instead of letting each handler invent different responses. Validation errors must be distinguishable from transient backend failures so the platform does not endlessly retry a request that cannot succeed without fixing the input.
 
-## 11. Chuẩn hóa parameters trong update và bind
+## 11. Normalizing parameters in update and bind
 
 ### Update
 
-Update thường là thay đổi một phần cấu hình instance. Broker cần phân biệt:
+Updates are typically partial changes to an instance's configuration. The broker must distinguish:
 
-- Field không xuất hiện: giữ giá trị hiện tại.
-- Field xuất hiện với giá trị mới: validate và yêu cầu thay đổi.
-- Field xuất hiện với null: chỉ chấp nhận nếu semantics cho phép xóa hoặc reset.
-- Field không hỗ trợ trong update schema: từ chối.
+- Field omitted: preserve current value.
+- Field present with a new value: validate and request the change.
+- Field present with null: accept only if semantics allow clearing or resetting.
+- Field unsupported in the update schema: reject.
 
-Không lấy default provision áp dụng lại toàn bộ khi update, vì có thể vô tình reset cấu hình hiện tại. Update command nên chứa cả giá trị hiện tại và thay đổi đã chuẩn hóa để kiểm tra tương thích.
+Do not reapply all provision defaults during an update, as that can accidentally reset existing configuration. The update command should include both current values and normalized changes to verify compatibility.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -405,11 +405,11 @@ Ví dụ:
 }
 ~~~
 
-Broker cần xác nhận plan cho phép storage 200 GB, backup retention 21 ngày hợp lệ, quota còn đủ và backend hỗ trợ thay đổi này. Nếu thao tác bất đồng bộ, lưu normalized update command và profile version để worker sử dụng cùng dữ liệu đã được chấp nhận.
+The broker must verify that the plan allows 200 GB storage, 21-day backup retention is valid, quota is sufficient, and the backend supports this change. If the operation is asynchronous, persist the normalized update command and profile version so the worker operates on the exact accepted data.
 
 ### Bind
 
-Binding parameters có thể mô tả quyền hoặc cấu hình riêng cho consumer. Ví dụ:
+Binding parameters can describe permissions or consumer-specific configuration. Example:
 
 ~~~json
 {
@@ -418,13 +418,13 @@ Binding parameters có thể mô tả quyền hoặc cấu hình riêng cho cons
 }
 ~~~
 
-Broker cần có schema riêng cho bind, kiểm tra service instance đã sẵn sàng, service có bindable và consumer được phép sử dụng các giá trị đó. Không cho phép binding parameters ghi đè tenant ID, instance ownership, backend credential hoặc quyền quản trị.
+The broker needs a dedicated bind schema, verifying that the service instance is ready, the service is bindable, and the consumer is authorized to use those values. Never allow binding parameters to override tenant ID, instance ownership, backend credentials, or administrative privileges.
 
-## 12. Chuẩn hóa và idempotency
+## 12. Normalization and idempotency
 
-Broker thường nhận request retry khi platform timeout hoặc mất kết nối. Nếu fingerprint được tính từ JSON thô, hai request tương đương có thể tạo fingerprint khác nhau do thứ tự key hoặc cách biểu diễn giá trị.
+Brokers frequently receive retry requests when platforms time out or lose connections. If fingerprints are computed from raw JSON, two equivalent requests can produce different fingerprints due to key order or value formatting.
 
-Ví dụ hai object có cùng nội dung nhưng thứ tự field khác nhau:
+Example of two objects with identical content but different field order:
 
 ~~~json
 { "database_name": "orders", "storage_gb": 150 }
@@ -434,7 +434,7 @@ Ví dụ hai object có cùng nội dung nhưng thứ tự field khác nhau:
 { "storage_gb": 150, "database_name": "orders" }
 ~~~
 
-Sau khi validate và chuẩn hóa, broker có thể serialize command theo thứ tự field ổn định và tính fingerprint. Chỉ các field có ảnh hưởng đến kết quả nghiệp vụ mới nên tham gia fingerprint.
+After validating and normalizing, the broker can serialize the command with a deterministic key order and compute the fingerprint. Only fields affecting business outcomes should contribute to the fingerprint.
 
 ~~~text
 normalized_command = validate_and_normalize(raw_parameters)
@@ -447,114 +447,113 @@ request_fingerprint = hash(
 )
 ~~~
 
-Không đưa các giá trị bí mật vào fingerprint có thể bị log hoặc quan sát. Nếu cần phân biệt credential, dùng HMAC với key quản lý an toàn hoặc một digest được thiết kế riêng, và không tiết lộ digest trong response.
+Do not include secret values in fingerprints that might be logged or observed. If credentials must be distinguished, use an HMAC with a securely managed key or a dedicated digest, and never expose the digest in responses.
 
-Khi cùng ID được gửi lại với fingerprint giống nhau, broker có thể trả operation/kết quả đã lưu. Nếu fingerprint khác, broker cần trả xung đột theo quy tắc API. Không được bỏ qua field lạ ở lần đầu rồi âm thầm nhận field đó ở lần retry nếu điều đó làm thay đổi ý nghĩa request.
+When the same ID is resent with an identical fingerprint, the broker can return the stored operation/result. If the fingerprint differs, the broker must return a conflict per API rules. Never ignore an unknown field on the first attempt and silently accept it on a retry if doing so alters request semantics.
 
-## 13. An toàn khi xử lý dữ liệu đầu vào
+## 13. Safety when processing input data
 
-Parameters có thể chứa tên tài nguyên, chuỗi truy vấn, đường dẫn hoặc giá trị được chuyển tiếp tới API backend. Cần phòng tránh các lỗi sau:
+Parameters may include resource names, query strings, paths, or values forwarded to backend APIs. Prevent the following flaws:
 
-- **Injection:** không nối chuỗi parameters trực tiếp vào SQL, shell command hoặc manifest không được kiểm soát. Dùng prepared statement, API typed và escaping đúng ngữ cảnh.
-- **Mass assignment:** không map JSON trực tiếp vào entity persistence hoặc object cấu hình có field quản trị. Dùng DTO/command allowlist.
-- **Prototype/property abuse:** trong hệ Java, tránh bind dữ liệu ngoài vào object tùy ý; chỉ map vào kiểu dữ liệu được kiểm soát.
-- **Resource exhaustion:** giới hạn body size, độ sâu JSON, số phần tử array, độ dài chuỗi và thời gian validation.
-- **Secret leakage:** không log password, token, private key hoặc parameters nhạy cảm.
-- **Path/URL abuse:** nếu field được dùng để chọn file, endpoint hoặc resource path, áp dụng allowlist và kiểm tra đích đến.
-- **Cross-tenant reference:** không tin ID network, storage class, secret hoặc project do caller gửi nếu chúng chưa được xác minh thuộc tenant.
+- **Injection:** never concatenate parameter strings directly into SQL, shell commands, or uncontrolled manifests. Use prepared statements, typed APIs, and contextual escaping.
+- **Mass assignment:** never map JSON directly onto persistence entities or configuration objects containing administrative fields. Use DTO/command allowlists.
+- **Prototype/property abuse:** in Java systems, avoid binding external data into arbitrary objects; map only into controlled data types.
+- **Resource exhaustion:** limit body size, JSON depth, array element count, string length, and validation runtime.
+- **Secret leakage:** never log passwords, tokens, private keys, or sensitive parameters.
+- **Path/URL abuse:** if a field selects a file, endpoint, or resource path, enforce an allowlist and validate destinations.
+- **Cross-tenant reference:** never trust network IDs, storage classes, secrets, or project IDs sent by callers without verifying they belong to the tenant.
 
-Schema validation là cần thiết nhưng chưa đủ. Một giá trị có thể đúng kiểu và đúng pattern nhưng vẫn không được phép dùng trong tenant hoặc target hiện tại. Phải kiểm tra authorization, entitlement, quota và backend capability sau validation cấu trúc.
+Schema validation is necessary but not sufficient. A value may match the expected type and pattern yet still be disallowed for the current tenant or target. Enforce authorization, entitlement, quotas, and backend capabilities after structural validation.
 
-## 14. Phiên bản schema và tương thích ngược
+## 14. Schema versioning and backward compatibility
 
-Hợp đồng parameters có thể thay đổi theo thời gian. Nếu broker thay đổi field, kiểu hoặc semantics mà không quản lý version, các client cũ có thể gửi request không còn hợp lệ.
+Parameter contracts can evolve over time. If a broker changes fields, types, or semantics without version management, older clients may send requests that are no longer valid.
 
-Một số nguyên tắc:
+Key principles:
 
-1. Giữ tên field và semantics ổn định khi có thể.
-2. Khi thêm field mới, quyết định rõ client cũ không gửi field đó sẽ nhận default nào.
-3. Khi bỏ field, có thời gian deprecation và telemetry để biết còn client sử dụng hay không.
-4. Không tái sử dụng tên field cũ cho ý nghĩa khác.
-5. Version hóa schema hoặc profile nếu thay đổi ảnh hưởng đến instance đã tồn tại.
-6. Giữ validator tương thích với request cũ trong phạm vi đã cam kết.
-7. Từ chối field lạ theo policy đã công bố; không thay đổi hành vi một cách bất ngờ giữa các lần triển khai.
+1. Keep field names and semantics stable whenever possible.
+2. When adding a new field, clearly define which default older clients receive when they omit it.
+3. When deprecating a field, provide a deprecation window and telemetry to see whether clients still use it.
+4. Never reuse an old field name for a different meaning.
+5. Version schemas or profiles if changes affect existing instances.
+6. Keep validators compatible with older requests within committed support windows.
+7. Reject unknown fields per published policy; avoid unexpected behavior shifts across deployments.
 
-Nếu broker có nhiều plan, mỗi plan có thể có schema khác nhau. Cần bảo đảm catalog trả schema tương ứng với plan và server validator dùng cùng phiên bản. Với update, schema cần phản ánh chính xác các field được phép thay đổi, không chỉ sao chép schema create.
+If a broker has multiple plans, each plan may have its own schema. Ensure the catalog returns the matching schema per plan and the server validator uses the exact same version. For updates, the schema must accurately reflect mutable fields rather than copying the create schema.
 
-## 15. Theo dõi và audit validation
+## 15. Monitoring and auditing validation
 
-Validation nên tạo được thông tin vận hành hữu ích mà không làm lộ dữ liệu đầu vào.
+Validation should yield useful operational insights without exposing input data.
 
-Các metric có thể theo dõi:
+Metrics to track:
 
-- Số request bị từ chối theo loại lỗi.
-- Số field không được hỗ trợ theo tên field đã được allowlist để thống kê.
-- Tỷ lệ validation failure theo service, plan và operation.
-- Thời gian validation và kích thước payload.
-- Tỷ lệ lỗi sau validation tại backend.
-- Số request retry với fingerprint giống hoặc khác.
+- Rejected request count by error category.
+- Unsupported field counts by allowlisted field name for statistics.
+- Validation failure rates by service, plan, and operation.
+- Validation latency and payload size.
+- Post-validation backend error rates.
+- Retry counts with matching or mismatching fingerprints.
 
-Audit có thể ghi platform/tenant ID đã chuẩn hóa, instance ID, operation ID, plan ID, schema version, loại lỗi và timestamp. Không lưu toàn bộ parameters thô nếu chúng có thể chứa thông tin nhạy cảm. Nếu cần điều tra, lưu một bản đã lọc hoặc tham chiếu an toàn theo chính sách retention.
+Audits can record normalized platform/tenant ID, instance ID, operation ID, plan ID, schema version, error category, and timestamp. Do not store full raw parameters if they may contain sensitive information. If investigation is required, retain a sanitized version or secure reference per retention policy.
 
-Dữ liệu metric cần tránh cardinality quá cao. Không dùng giá trị tùy ý do người dùng gửi làm nhãn metric. Tên field không được hỗ trợ có thể được phân loại thành nhóm hoặc giới hạn số lượng giá trị lưu trữ.
+Metric data must avoid high cardinality. Never use arbitrary user-supplied values as metric labels. Unsupported field names can be bucketed or capped in cardinality.
 
-## 16. Kiểm thử chuẩn hóa và từ chối field lạ
+## 16. Testing normalization and rejecting unknown fields
 
-Bộ kiểm thử cần xác minh cả giá trị được chấp nhận và dữ liệu phải bị từ chối.
+Test suites must verify both accepted values and data that must be rejected.
 
-| Trường hợp | Input | Kết quả mong đợi |
+| Case | Input | Expected outcome |
 |---|---|---|
-| Parameters hợp lệ | Object có các field đúng schema | Tạo normalized command |
-| Field lạ cấp cao nhất | `backkup_retention_days` | Từ chối và chỉ rõ field |
-| Field lạ lồng nhau | `backup.send_credentials_to` | Từ chối đệ quy |
-| Sai kiểu | `storage_gb: "150"` | Từ chối nếu schema yêu cầu integer |
-| Vượt miền | `storage_gb: 1000` | Từ chối theo giới hạn plan |
-| Null không hợp lệ | `database_name: null` | Từ chối field bắt buộc |
-| Field thiếu | Không có `database_name` | Từ chối hoặc áp dụng default nếu hợp đồng cho phép |
-| Enum sai | `access_mode: "superuser"` | Từ chối giá trị không được công bố |
-| Chuỗi quá dài | Tên database vượt max length | Từ chối trước khi gọi backend |
-| Unicode tương đương | Hai dạng mã hóa cùng tên sau canonicalization | Có kết quả uniqueness nhất quán |
-| JSON key trùng | Một key xuất hiện hai lần | Parser từ chối |
-| Object quá sâu/lớn | Payload vượt giới hạn | Từ chối có kiểm soát |
-| Update field không cho phép | Gửi `database_name` trong update | Từ chối theo update schema |
-| Retry tương đương | Key order khác nhưng normalized command giống nhau | Fingerprint ổn định |
-| Retry mâu thuẫn | Cùng ID nhưng normalized command khác | Phát hiện xung đột |
-| Tenant không có quyền | Giá trị đúng schema nhưng vượt entitlement | Từ chối authorization/policy |
+| Valid parameters | Object with schema-compliant fields | Produces normalized command |
+| Top-level unknown field | `backkup_retention_days` | Rejected and field identified |
+| Nested unknown field | `backup.send_credentials_to` | Rejected recursively |
+| Wrong type | `storage_gb: "150"` | Rejected if schema requires integer |
+| Out of range | `storage_gb: 1000` | Rejected per plan limit |
+| Invalid null | `database_name: null` | Required field rejected |
+| Missing field | `database_name` omitted | Rejected, or default applied if contract permits |
+| Invalid enum | `access_mode: "superuser"` | Rejected as unpublished value |
+| Oversized string | Database name exceeds max length | Rejected before calling backend |
+| Unicode equivalence | Two encodings of the same name after canonicalization | Consistent uniqueness result |
+| Duplicate JSON keys | Same key appears twice | Parser rejects |
+| Too deep/large object | Payload exceeds bounds | Controlled rejection |
+| Disallowed update field | Sending `database_name` in update | Rejected per update schema |
+| Equivalent retry | Different key order with identical normalized command | Stable fingerprint |
+| Conflicting retry | Same ID with different normalized command | Conflict detected |
+| Unauthorized tenant | Schema-valid value exceeding entitlement | Authorization/policy rejection |
 
-Ngoài unit test cho từng validator, cần integration test đảm bảo request không hợp lệ không gọi backend và không tạo operation cấp phát tài nguyên. Với request bất đồng bộ, chỉ enqueue sau khi validation và policy checks hoàn tất, đồng thời lưu normalized command để worker không phải diễn giải lại JSON thô.
+Alongside unit tests for each validator, write integration tests verifying that invalid requests never call the backend and never create provisioning operations. For asynchronous requests, enqueue only after validation and policy checks finish, and persist the normalized command so workers do not re-interpret raw JSON.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Bỏ qua mọi field không biết | Typo trở thành request thành công giả | Allowlist và từ chối field lạ |
-| Chỉ kiểm tra field cấp cao nhất | Field lạ trong object con lọt qua | Validation đệ quy |
-| Dùng ép kiểu tự động | Dữ liệu sai kiểu bị biến đổi âm thầm | Strict type validation |
-| Gộp null với field thiếu | Update có thể xóa hoặc reset nhầm cấu hình | Định nghĩa semantics riêng |
-| Trim/lowercase mọi chuỗi | Thay đổi password hoặc identifier case-sensitive | Chuẩn hóa theo từng field |
-| Map JSON trực tiếp vào entity | Caller có thể ghi field nội bộ | DTO/command allowlist |
-| Chỉ dựa vào schema công bố | Client gửi trực tiếp có thể bỏ qua schema | Server-side validation |
-| Validate trước nhưng không kiểm tra quota | Request hợp lệ về cú pháp vẫn vượt quyền | Policy và quota checks |
-| Fingerprint JSON thô | Request tương đương bị coi là khác nhau | Canonicalize trước khi hash |
-| Worker parse lại request gốc | Kết quả khác với dữ liệu đã được chấp nhận | Persist normalized command |
-| Ghi parameters vào log | Có thể lộ secret và dữ liệu khách hàng | Redaction và audit tối thiểu |
+| Ignoring all unknown fields | Typos become false-success requests | Allowlist and reject unknown fields |
+| Checking only top-level fields | Unknown fields inside child objects slip through | Recursive validation |
+| Using automatic type coercion | Mismatched types are silently altered | Strict type validation |
+| Conflating null with missing fields | Updates may accidentally delete or reset settings | Define separate semantics |
+| Trimming/lowercasing all strings | Corrupts passwords or case-sensitive identifiers | Normalize per field |
+| Mapping JSON directly to entities | Callers can overwrite internal fields | DTO/command allowlist |
+| Relying solely on published schemas | Direct client calls can bypass schemas | Server-side validation |
+| Validating without checking quotas | Syntactically valid requests still exceed entitlements | Policy and quota checks |
+| Fingerprinting raw JSON | Equivalent requests are treated as distinct | Canonicalize before hashing |
+| Worker re-parsing raw request | Result diverges from accepted data | Persist normalized command |
+| Logging parameters | May leak secrets and customer data | Redaction and minimal auditing |
 
-## 18. Nguyên tắc cần ghi nhớ
+## 18. Principles to remember
 
-Chuẩn hóa tham số giúp broker hiểu một request theo cách nhất quán. Từ chối field không được hỗ trợ giúp consumer phát hiện lỗi sớm và ngăn những cấu hình không được broker cam kết lọt xuống hạ tầng.
+Parameter normalization ensures the broker interprets requests consistently. Rejecting unsupported fields helps consumers catch errors early and prevents unapproved configurations from reaching infrastructure.
 
-Khi triển khai trong Spring Cloud Service Broker, hãy giữ các bước rõ ràng:
+When implementing in Spring Cloud Service Broker, keep these steps clear:
 
-- Xác định schema theo service, plan và operation.
-- Parse JSON nghiêm ngặt, giới hạn kích thước và cấu trúc.
-- Từ chối field lạ ở mọi cấp object theo policy đã công bố.
-- Phân biệt field thiếu, null và giá trị mặc định.
-- Validate kiểu, miền giá trị, enum và quan hệ giữa các field.
-- Chuẩn hóa từng field theo semantics riêng.
-- Kiểm tra entitlement, quota và backend capability.
-- Chuyển dữ liệu hợp lệ thành command có kiểu và lưu command đó cho operation bất đồng bộ.
-- Tính fingerprint trên dữ liệu chuẩn hóa để hỗ trợ idempotency.
-- Trả lỗi có cấu trúc, không tiết lộ bí mật hoặc chi tiết hạ tầng.
+- Define schemas per service, plan, and operation.
+- Parse JSON strictly, bounding payload size and structure.
+- Reject unknown fields at every object level per published policy.
+- Distinguish missing fields, null, and default values.
+- Validate types, value ranges, enums, and cross-field relationships.
+- Normalize each field according to its specific semantics.
+- Verify entitlements, quotas, and backend capabilities.
+- Convert valid data into strongly typed commands and persist them for async operations.
+- Compute fingerprints on normalized data to support idempotency.
+- Return structured errors without leaking secrets or infrastructure details.
 
-Với cách tiếp cận này, parameters trở thành một hợp đồng được kiểm soát giữa platform, broker và backend. Người dùng biết rõ field nào được hỗ trợ; broker có thể từ chối request sai trước khi tạo tài nguyên; các lần retry và worker bất đồng bộ tiếp tục xử lý cùng một cấu hình đã được xác thực.
-
+With this approach, parameters become a controlled contract between the platform, broker, and backend. Users clearly see which fields are supported; the broker rejects invalid requests before creating resources; and retries and async workers continue processing the exact same validated configuration.

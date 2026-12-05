@@ -1,12 +1,12 @@
-# Đọc lỗi khởi tạo repository khi tên phương thức không hợp lệ
+# Reading Repository Initialization Errors for Invalid Method Names
 
-Spring Data tạo implementation cho repository interface dựa trên metadata của entity và quy ước tên phương thức. Với derived query, tên như `findByLastname` được phân tích để xác định property `lastname`, điều kiện truy vấn và kiểu kết quả. Nếu tên phương thức viết sai, property không tồn tại hoặc cấu trúc query không phù hợp, Spring có thể không tạo được repository bean. Lỗi thường xuất hiện ngay khi `ApplicationContext` khởi tạo, trước khi ứng dụng nhận request đầu tiên.
+Spring Data generates implementations for repository interfaces based on entity metadata and method naming conventions. For derived queries, a name such as `findByLastname` is parsed to identify the `lastname` property, query condition, and result type. If the method name is misspelled, the property does not exist, or the query structure is invalid, Spring may fail to create the repository bean. The error typically occurs right when `ApplicationContext` initializes, before the application serves its first request.
 
-Để chẩn đoán đúng, cần đọc chuỗi exception từ ngoài vào trong rồi tìm nguyên nhân gốc. `BeanCreationException` thường cho biết bean repository không được tạo; `QueryCreationException` cho biết Spring Data không tạo được query cho một phương thức; `PropertyReferenceException` thường chỉ ra tên property không tồn tại hoặc property path không hợp lệ. Tên exception và cách bọc lỗi có thể thay đổi theo phiên bản và thời điểm bootstrap, nhưng phần `Caused by` thường giúp xác định vấn đề cụ thể.
+To diagnose accurately, read the exception chain from the outside in and locate the root cause. `BeanCreationException` usually indicates that the repository bean could not be created; `QueryCreationException` indicates that Spring Data could not build a query for a method; `PropertyReferenceException` usually points to a non-existent property name or an invalid property path. Exception names and wrapping may vary by version and bootstrap timing, but the `Caused by` chain typically pinpoints the exact issue.
 
-## 1. Derived query được tạo như thế nào?
+## 1. How Are Derived Queries Created?
 
-Giả sử ứng dụng có entity `Person`:
+Suppose the application has a `Person` entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -22,11 +22,11 @@ public class Person {
     private String lastname;
     private int age;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Repository khai báo các phương thức truy vấn theo quy ước:
+The repository declares query methods by convention:
 
 ```java
 import java.util.List;
@@ -43,22 +43,22 @@ public interface PersonRepository extends CrudRepository<Person, String> {
 }
 ```
 
-Khi Spring Data khởi tạo repository, nó phân tích tên phương thức, xác định phần tiền tố như `findBy`, tách các điều kiện và giải quyết từng property path trên metadata của `Person`. Với Spring Data KeyValue, query creator của module tạo điều kiện mà query engine/adapter có thể thực thi.
+When Spring Data initializes the repository, it parses the method name, identifies the prefix such as `findBy`, splits the conditions, and resolves each property path against `Person`'s metadata. With Spring Data KeyValue, the module's query creator builds conditions that the query engine/adapter can execute.
 
-Quy trình khái niệm:
+Conceptual process:
 
-1. Spring phát hiện repository interface qua cấu hình repository scanning.
-2. Repository factory tạo proxy cho interface.
-3. Spring Data phân tích các phương thức query cần derived query.
-4. Property path được đối chiếu với metadata entity.
-5. Query creator tạo cấu trúc query phù hợp.
-6. Repository proxy được hoàn tất và có thể được inject vào service.
+1. Spring discovers the repository interface via repository scanning configuration.
+2. The repository factory creates a proxy for the interface.
+3. Spring Data analyzes query methods requiring derived queries.
+4. Property paths are matched against entity metadata.
+5. The query creator builds the appropriate query structure.
+6. The repository proxy is finalized and can be injected into services.
 
-Nếu bước phân tích hoặc tạo query thất bại, repository có thể không được khởi tạo thành công. Vì vậy, một lỗi đặt tên method có thể làm ứng dụng dừng ngay ở giai đoạn startup.
+If parsing or query creation fails, the repository may fail to initialize. Thus, a method naming mistake can stop the application during startup.
 
-## 2. Ví dụ tên phương thức sai property
+## 2. Example of a Method Name with a Wrong Property
 
-Giả sử entity có property `lastname`, nhưng repository viết nhầm:
+Suppose the entity has a `lastname` property, but the repository contains a typo:
 
 ```java
 public interface PersonRepository extends CrudRepository<Person, String> {
@@ -67,25 +67,25 @@ public interface PersonRepository extends CrudRepository<Person, String> {
 }
 ```
 
-`Lastnmae` bị đảo vị trí ký tự. Spring Data cố gắng phân giải property `lastnmae` trên entity `Person`, nhưng entity chỉ có `lastname`. Khi query được tạo, quá trình phân tích property path có thể ném `PropertyReferenceException` với thông báo tương tự:
+`Lastnmae` has transposed letters. Spring Data tries to resolve the `lastnmae` property on the `Person` entity, which only has `lastname`. When the query is created, property path resolution can throw a `PropertyReferenceException` with a message similar to:
 
 ```text
 No property 'lastnmae' found for type 'Person'
 ```
 
-Thông báo có thể khác về dấu nháy, tên kiểu hoặc định dạng giữa các phiên bản. Phần quan trọng là tên property không được tìm thấy trên kiểu entity được nêu trong exception.
+Messages may differ in quotes, type names, or formatting across versions. The key point is that the property name was not found on the entity type mentioned in the exception.
 
-Sửa tên method thành:
+Fix the method name to:
 
 ```java
 List<Person> findByLastname(String lastname);
 ```
 
-Đây là lỗi phổ biến vì Java compiler vẫn biên dịch được interface. Compiler kiểm tra cú pháp Java và kiểu tham số, nhưng không biết `lastname` có phải property hợp lệ trong metadata Spring Data hay không. Lỗi chỉ xuất hiện khi Spring Data phân tích method.
+This is a common mistake because the Java compiler still compiles the interface. The compiler checks Java syntax and parameter types, not whether `lastname` is a valid property in Spring Data metadata. The error only surfaces when Spring Data parses the method.
 
-## 3. Đọc chuỗi exception từ ngoài vào trong
+## 3. Reading the Exception Chain from the Outside In
 
-Khi repository bean không được tạo, log có thể chứa nhiều lớp exception lồng nhau. Ví dụ khái niệm:
+When a repository bean fails to be created, logs can contain multiple nested exception layers. Conceptual example:
 
 ```text
 ApplicationContext startup failed
@@ -97,139 +97,139 @@ ApplicationContext startup failed
             No property 'lastnmae' found for type 'Person'
 ```
 
-Mỗi lớp cung cấp một góc nhìn:
+Each layer provides a different perspective:
 
-| Exception | Ý nghĩa thường gặp | Câu hỏi cần trả lời |
+| Exception | Typical Meaning | Questions to Answer |
 |---|---|---|
-| `BeanCreationException` | Spring không tạo hoặc khởi tạo được bean | Bean nào thất bại? Repository hay service phụ thuộc repository? |
-| `QueryCreationException` | Spring Data không tạo được query cho method | Method nào đang được phân tích? |
-| `PropertyReferenceException` | Không phân giải được property trong entity path | Property nào sai, thiếu hoặc nằm trên sai kiểu entity? |
-| `UnsatisfiedDependencyException` | Một bean không thể nhận dependency cần thiết | Bean nào phụ thuộc repository đang lỗi? |
+| `BeanCreationException` | Spring could not create or initialize a bean | Which bean failed? The repository or a service depending on it? |
+| `QueryCreationException` | Spring Data could not create a query for a method | Which method is being parsed? |
+| `PropertyReferenceException` | Could not resolve a property in the entity path | Which property is misspelled, missing, or on the wrong entity type? |
+| `UnsatisfiedDependencyException` | A bean could not receive a required dependency | Which bean depends on the failing repository? |
 
-Đây là các exception thường thấy, không phải chuỗi bắt buộc trong mọi phiên bản. Có trường hợp log hiển thị `UnsatisfiedDependencyException` trước `BeanCreationException`, hoặc lỗi được bọc theo một dạng khác. Hãy đọc toàn bộ phần `Caused by`, tìm exception sâu nhất có thông tin cụ thể và đối chiếu method được nêu.
+These are commonly seen exceptions, not a mandatory sequence in every version. In some cases, logs display `UnsatisfiedDependencyException` before `BeanCreationException`, or wrap the error in another form. Read the entire `Caused by` chain, find the deepest exception with specific details, and inspect the named method.
 
-### 3.1. Không dừng ở dòng Error đầu tiên
+### 3.1. Do Not Stop at the First Error Line
 
-Dòng đầu tiên thường chỉ nói startup thất bại. Nó chưa chắc cho biết nguyên nhân. Khi đọc log:
+The first line usually only states that startup failed. It rarely states the root cause. When reading logs:
 
-1. Tìm tên repository bean trong thông báo `Error creating bean`.
-2. Tìm method được nhắc trong `Could not create query for method`.
-3. Tìm exception gốc ở phần `Caused by` cuối cùng có nội dung cụ thể.
-4. Ghi lại property path và entity type mà Spring Data không phân giải được.
-5. Mở repository interface và entity tương ứng để đối chiếu.
+1. Find the repository bean name in the `Error creating bean` message.
+2. Find the method mentioned in `Could not create query for method`.
+3. Find the root exception in the deepest `Caused by` entry containing specific details.
+4. Note the property path and entity type that Spring Data could not resolve.
+5. Open the corresponding repository interface and entity to compare.
 
-Nếu log bị cắt, tăng giới hạn output hoặc chạy lại ứng dụng với log đầy đủ. Không chỉ sao chép một dòng `ApplicationContext failed to start`, vì dòng đó thường không đủ để sửa lỗi.
+If logs are truncated, increase the output limit or re-run the application with full logs. Do not copy only a single `ApplicationContext failed to start` line, as that line is rarely enough to fix the bug.
 
-## 4. Các dạng tên method không hợp lệ
+## 4. Types of Invalid Method Names
 
-### 4.1. Sai chính tả property
+### 4.1. Property Typos
 
 ```java
 List<Person> findByLastnmae(String value);
 ```
 
-Sửa thành `findByLastname`. Hãy kiểm tra tên property thực tế trong entity, không chỉ tên cột hoặc tên hiển thị trong JSON.
+Fix it to `findByLastname`. Check the actual property name in the entity, not just a column name or JSON display name.
 
-### 4.2. Dùng property không tồn tại
+### 4.2. Using a Non-Existent Property
 
 ```java
 List<Person> findByEmail(String email);
 ```
 
-Nếu `Person` không có property `email`, query không thể được tạo theo property đó. Có thể entity chưa khai báo field, property đã đổi tên hoặc bạn đang viết query cho nhầm kiểu entity.
+If `Person` has no `email` property, a query cannot be created for that property. The entity might not declare the field yet, the property may have been renamed, or you might be writing the query for the wrong entity type.
 
-### 4.3. Nhầm tên getter với tên property
+### 4.3. Confusing Getter Names with Property Names
 
 ```java
 List<Person> findByGetLastname(String lastname);
 ```
 
-`getLastname()` là accessor của property `lastname`; nó không làm property có tên `getLastname`. Derived query phải dùng tên property:
+`getLastname()` is the accessor for the `lastname` property; it does not make the property named `getLastname`. Derived queries must use the property name:
 
 ```java
 List<Person> findByLastname(String lastname);
 ```
 
-### 4.4. Nested property path không rõ ràng
+### 4.4. Ambiguous Nested Property Paths
 
-Giả sử `Person` có `address` và `Address` có `city`:
+Suppose `Person` has `address` and `Address` has `city`:
 
 ```java
 List<Person> findByAddress_City(String city);
 ```
 
-Dấu gạch dưới làm rõ ranh giới traversal từ `address` sang `city`. Nếu entity cũng có một property tên `addressCity`, tên method không có dấu phân tách có thể được parser diễn giải theo một đường dẫn khác. Khi có nguy cơ nhập nhằng, dùng `_` để làm rõ property path và kiểm tra metadata thực tế.
+The underscore clarifies the traversal boundary from `address` to `city`. If the entity also has a property named `addressCity`, a method name without a separator could be interpreted by the parser along a different path. Whenever ambiguity is possible, use `_` to clarify the property path and inspect the actual metadata.
 
-Nếu `Address` không có property `city`, lỗi sẽ chỉ ra phần path không phân giải được và kiểu entity trung gian liên quan.
+If `Address` has no `city` property, the error will indicate the unresolvable path segment and the intermediate entity type involved.
 
-### 4.5. Dùng từ khóa query không đúng vị trí
+### 4.5. Misplaced Query Keywords
 
-Tên method derived query có cấu trúc gồm tiền tố, `By`, property và keyword điều kiện. Ví dụ:
+Derived query method names follow a structure of prefix, `By`, properties, and condition keywords. Example:
 
 ```java
 List<Person> findByAgeGreaterThanEqual(int age);
 ```
 
-Nếu đặt sai keyword hoặc viết một hậu tố mà parser hiểu là tên property, Spring Data có thể tìm một property không tồn tại thay vì hiểu đó là toán tử. Khi gặp lỗi `No property ... found`, hãy kiểm tra xem phần cuối method có bị hiểu nhầm thành property path hay không.
+If a keyword is misplaced or written with a suffix that the parser treats as a property name, Spring Data may look for a non-existent property instead of recognizing an operator. When encountering `No property ... found`, check whether the end of the method name was misinterpreted as a property path.
 
-Không phải mọi keyword của Spring Data đều được mọi query creator hoặc adapter hỗ trợ. Cú pháp có thể được nhận diện nhưng query engine vẫn có thể không thực thi được một điều kiện nhất định. Cần phân biệt lỗi phân tích tên/property với giới hạn của query engine.
+Not every Spring Data keyword is supported by every query creator or adapter. Syntax may be recognized while the query engine still cannot execute a given condition. Distinguish name/property parsing errors from query engine limitations.
 
-## 5. Sai số lượng tham số hoặc kiểu tham số
+## 5. Wrong Parameter Count or Parameter Type
 
-Mỗi điều kiện trong method name có thể yêu cầu một hoặc nhiều tham số. Ví dụ, `Between` thường cần hai biên; `GreaterThan` cần một giá trị so sánh. Method signature phải khớp với cấu trúc query mà query creator tạo ra.
+Each condition in a method name can require one or more parameters. For example, `Between` typically needs two bounds; `GreaterThan` needs one comparison value. The method signature must match the query structure generated by the query creator.
 
 ```java
-// Ý định khoảng tuổi: cần hai giá trị biên.
+// Age range intent: two boundary values are needed.
 List<Person> findByAgeBetween(int minAge, int maxAge);
 ```
 
-Khi số lượng hoặc kiểu tham số không phù hợp, lỗi có thể xuất hiện trong lúc tạo query hoặc khi phương thức được gọi, tùy query creator, kiểu biểu thức và phiên bản. Hãy đối chiếu từng phần điều kiện với tham số tương ứng, đồng thời xác nhận kiểu tham số tương thích với property.
+When the parameter count or types do not match, errors can occur during query creation or when the method is invoked, depending on the query creator, expression type, and version. Match each condition segment with its corresponding parameter and confirm that parameter types are compatible with the properties.
 
-Ví dụ, nếu `age` là `Integer`, không nên truyền một chuỗi định dạng tùy ý rồi mong query engine tự chuyển đổi trong mọi trường hợp. Hãy dùng kiểu phù hợp và chuyển đổi dữ liệu ở ranh giới ứng dụng.
+For instance, if `age` is an `Integer`, do not pass an arbitrary formatted string expecting the query engine to convert it in every case. Use the matching type and convert data at the application boundary.
 
-## 6. Sai kiểu trả về hoặc cardinality không phù hợp
+## 6. Wrong Return Type or Mismatched Cardinality
 
-Kiểu trả về cần phản ánh số lượng kết quả mà phương thức truy vấn có thể tạo ra:
+The return type must reflect the number of results the query method can produce:
 
 ```java
-Person findByLastname(String lastname);       // kỳ vọng một kết quả
-List<Person> findAllByLastname(String lastname); // nhiều kết quả
-Optional<Person> findFirstByLastname(String lastname); // tối đa một kết quả
+Person findByLastname(String lastname);       // expects one result
+List<Person> findAllByLastname(String lastname); // multiple results
+Optional<Person> findFirstByLastname(String lastname); // at most one result
 ```
 
-Nếu điều kiện không bảo đảm duy nhất nhưng method khai báo một entity đơn, có thể phát sinh lỗi khi thực thi nếu có nhiều kết quả. Đây có thể không phải lỗi parse tên method tại startup. Hãy phân biệt lỗi tạo query với lỗi cardinality khi truy vấn thực tế chạy.
+If the condition does not guarantee uniqueness while the method declares a single entity, an error can occur at execution time if multiple results exist. This might not show up as a method-name parsing error at startup. Distinguish query creation errors from cardinality errors when the query actually runs.
 
-Với KeyValue, khả năng hỗ trợ return type và cách query engine xử lý kết quả còn phụ thuộc phiên bản và adapter. Khi cần một kết quả duy nhất, hãy bảo đảm điều kiện thật sự duy nhất hoặc dùng một phương thức có giới hạn kết quả phù hợp được hỗ trợ.
+With KeyValue, return type support and how the query engine handles results also depend on the version and adapter. When a single result is needed, ensure the condition is genuinely unique or use a supported result-limiting method.
 
-## 7. Vì sao lỗi có thể xuất hiện lúc startup?
+## 7. Why Can Errors Appear at Startup?
 
-Ở chế độ repository bootstrap thông thường, Spring tạo repository bean trong quá trình khởi tạo `ApplicationContext`. Khi factory phân tích query method và không tạo được query, bean repository không hoàn tất. Các bean service cần repository đó cũng có thể thất bại do dependency không được đáp ứng.
+In the standard repository bootstrap mode, Spring creates repository beans while initializing `ApplicationContext`. When the factory parses query methods and fails to build a query, the repository bean does not finish initializing. Service beans requiring that repository can also fail due to unsatisfied dependencies.
 
-Do vậy, ứng dụng có thể dừng trước khi mở cổng HTTP. Đây là hành vi có ích: lỗi cấu hình được phát hiện sớm thay vì chỉ xuất hiện khi một endpoint hiếm khi được gọi.
+Consequently, the application may terminate before opening its HTTP port. This is helpful behavior: configuration mistakes are caught early rather than surfacing only when a rarely called endpoint is invoked.
 
-Một số cấu hình hoặc chế độ bootstrap trì hoãn có thể làm thời điểm khởi tạo repository thay đổi. Với lazy/deferred initialization, lỗi có thể xuất hiện ở lần truy cập đầu tiên hoặc ở giai đoạn bootstrap sau đó. Không nên kết luận một method hợp lệ chỉ vì ứng dụng chưa báo lỗi ngay khi process bắt đầu; hãy kiểm tra repository thực sự đã được khởi tạo chưa.
+Certain configurations or deferred bootstrap modes can shift when repositories are initialized. With lazy/deferred initialization, the error may surface on first access or at a later bootstrap phase. Do not conclude a method is valid just because the application did not fail immediately when the process started; verify whether the repository was actually initialized.
 
-Không dùng lazy initialization để che giấu lỗi tên method. Nó chỉ thay đổi thời điểm lỗi xuất hiện, không sửa query.
+Do not use lazy initialization to hide method-name mistakes. It only delays when the error appears; it does not fix the query.
 
-## 8. Quy trình chẩn đoán có hệ thống
+## 8. Systematic Diagnostic Workflow
 
-Khi ứng dụng không khởi động do repository query, thực hiện theo thứ tự:
+When an application fails to start due to a repository query, proceed in order:
 
-1. **Xác định repository bean:** đọc tên bean trong `BeanCreationException` hoặc `UnsatisfiedDependencyException`.
-2. **Xác định method:** tìm đầy đủ tên method được nhắc trong `QueryCreationException`.
-3. **Đọc nguyên nhân sâu nhất:** tìm `PropertyReferenceException` hoặc lỗi cụ thể của query creator/adapter.
-4. **Đối chiếu entity:** xác nhận entity type, property name, kiểu dữ liệu, accessor và `@Id`.
-5. **Kiểm tra property path:** với nested property, đi từng cấp và dùng `_` khi cần phân định.
-6. **Kiểm tra keyword:** xác nhận keyword đúng vị trí và được query creator của module hỗ trợ.
-7. **Kiểm tra tham số và return type:** số lượng, thứ tự, kiểu dữ liệu và cardinality phải phù hợp.
-8. **Chạy test khởi tạo context:** để lỗi xuất hiện sớm và có log tập trung.
-9. **Chạy test gọi query:** xác nhận điều kiện được thực thi đúng trên adapter đang dùng.
+1. **Identify the repository bean:** read the bean name in `BeanCreationException` or `UnsatisfiedDependencyException`.
+2. **Identify the method:** locate the full method name mentioned in `QueryCreationException`.
+3. **Read the deepest root cause:** find `PropertyReferenceException` or the specific query creator/adapter error.
+4. **Cross-check the entity:** confirm entity type, property names, data types, accessors, and `@Id`.
+5. **Check the property path:** for nested properties, walk each level and use `_` when disambiguation is needed.
+6. **Check keywords:** confirm keywords are in the right position and supported by the module's query creator.
+7. **Check parameters and return type:** count, order, data types, and cardinality must align.
+8. **Run a context startup test:** surface errors early with focused logs.
+9. **Run query execution tests:** confirm conditions execute accurately on the adapter in use.
 
-Ví dụ, nếu log nói `No property 'adressCity' found for type 'Person'`, hãy kiểm tra xem entity có `address` hay `adress`, `Address` có `city` hay không và method nên viết `findByAddress_City` hay không. Sửa đúng nguyên nhân trong method/entity, sau đó chạy lại context test.
+For example, if the log reports `No property 'adressCity' found for type 'Person'`, check whether the entity has `address` or `adress`, whether `Address` has `city`, and whether the method should be written as `findByAddress_City`. Fix the root cause in the method or entity, then re-run the context test.
 
-## 9. Kiểm thử repository ngay khi khởi tạo context
+## 9. Testing Repositories Immediately at Context Startup
 
-Một bài test nhỏ có thể xác nhận repository được tạo và query method có thể được phân tích:
+A small test can verify that the repository is created and query methods can be parsed:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -251,52 +251,52 @@ class PersonRepositoryBootstrapTest {
 }
 ```
 
-Khi context khởi tạo, Spring phải tạo repository bean. Nếu một derived query không hợp lệ và được khởi tạo eager, test sẽ thất bại trước khi vào thân test. Điều này giúp phát hiện lỗi sớm trong CI.
+When the context initializes, Spring must create the repository bean. If a derived query is invalid and initialized eagerly, the test fails before entering the test body. This catches errors early in CI.
 
-Tuy nhiên, test chỉ inject repository chưa chứng minh mọi query method đều trả kết quả đúng. Hãy viết thêm integration test lưu dữ liệu mẫu và gọi từng method để kiểm tra property path, null semantics, keyword, sort và hành vi của adapter.
+However, a test that only injects the repository does not prove every query method returns accurate results. Write additional integration tests that save sample data and invoke each method to verify property paths, null semantics, keywords, sorting, and adapter behavior.
 
-## 10. Phân biệt lỗi parse với lỗi thực thi
+## 10. Distinguishing Parse Errors from Execution Errors
 
-| Thời điểm | Dạng lỗi có thể gặp | Hướng điều tra |
+| Timing | Possible Error Types | Investigation Direction |
 |---|---|---|
-| Repository bootstrap | Property không tồn tại, method name không parse được, query không tạo được | Đọc `QueryCreationException` và `PropertyReferenceException`, kiểm tra method/entity. |
-| Lần gọi query | Kiểu dữ liệu không chuyển đổi được, property lồng nhau null, query engine không đánh giá được biểu thức | Kiểm tra dữ liệu đầu vào, object graph và exception evaluation. |
-| Backend execution | Adapter/backend không hỗ trợ thao tác, lỗi kết nối hoặc lỗi native query | Kiểm tra adapter, backend log và hợp đồng query engine. |
-| Sau khi có kết quả | Nhiều kết quả trong khi method mong một, conversion hoặc mapping kết quả sai | Kiểm tra cardinality, return type và mapping. |
+| Repository bootstrap | Non-existent property, unparseable method name, query creation failure | Read `QueryCreationException` and `PropertyReferenceException`; inspect method/entity. |
+| Query invocation | Unconvertible data type, null nested property, query engine cannot evaluate expression | Check input data, object graph, and evaluation exception. |
+| Backend execution | Adapter/backend does not support operation, connection error, or native query error | Check adapter, backend logs, and query engine contract. |
+| After results return | Multiple results when method expects one, wrong result conversion or mapping | Check cardinality, return type, and mapping. |
 
-Không phải mọi lỗi query đều là lỗi khởi tạo. Nếu repository bean đã được tạo nhưng một truy vấn thất bại khi gọi, hãy điều tra giai đoạn thực thi thay vì sửa tên method một cách ngẫu nhiên.
+Not every query error is an initialization error. If the repository bean initialized cleanly yet a query fails when invoked, investigate the execution stage rather than randomly editing the method name.
 
-## 11. Những cách xử lý không nên dùng
+## 11. Approaches to Avoid
 
-**Không xóa method đang lỗi mà không xác định nguyên nhân.** Nếu method phản ánh nhu cầu nghiệp vụ, hãy sửa property path hoặc query phù hợp thay vì bỏ truy vấn và để thiếu chức năng.
+**Do not delete a failing method without finding the cause.** If the method reflects a business need, fix the property path or write an appropriate query instead of dropping the query and leaving functionality missing.
 
-**Không đổi tên property entity chỉ để làm vừa một method sai.** Entity nên phản ánh mô hình miền. Sửa method để khớp property thực tế, trừ khi tên property trong entity thực sự sai về thiết kế.
+**Do not rename entity properties just to fit a broken method.** Entities should reflect the domain model. Fix the method to match the actual property, unless the entity's property name itself is genuinely flawed by design.
 
-**Không bắt lỗi khởi tạo rồi tiếp tục với repository chưa sẵn sàng.** Nếu query không thể được tạo, việc che exception chỉ khiến lỗi xuất hiện muộn hơn và khó truy vết.
+**Do not catch initialization errors and continue with an unready repository.** If a query cannot be constructed, masking exceptions only makes errors surface later and harder to trace.
 
-**Không coi lazy initialization là cách sửa lỗi.** Nó chỉ trì hoãn thời điểm repository được tạo.
+**Do not treat lazy initialization as a fix.** It only defers when the repository is created.
 
-**Không nhầm parser thành query engine.** Method có thể parse được nhưng adapter vẫn không hỗ trợ điều kiện; ngược lại, property sai có thể khiến query chưa bao giờ được thực thi.
+**Do not confuse the parser with the query engine.** A method can parse cleanly while the adapter still does not support the condition; conversely, a wrong property can prevent the query from ever executing.
 
-## 12. Bài tập thực hành và checklist
+## 12. Hands-On Exercises and Checklist
 
-**Bài 1 — Sai chính tả:** đổi `findByLastname` thành `findByLastnmae`, chạy test context và đọc exception sâu nhất. Sửa lại method rồi xác nhận ứng dụng khởi tạo được.
+**Exercise 1 — Misspelling:** change `findByLastname` to `findByLastnmae`, run the context test, and read the deepest exception. Fix the method and verify the application starts.
 
-**Bài 2 — Property không tồn tại:** thêm `findByEmail` khi entity chưa có email. Xác định property nào bị thiếu và kiểu entity trong thông báo.
+**Exercise 2 — Non-existent property:** add `findByEmail` while the entity has no email property yet. Identify which property is missing and the entity type in the message.
 
-**Bài 3 — Nested path:** tạo `findByAddress_City`, sau đó cố ý viết sai `findByAdress_City`. So sánh lỗi và sửa đúng property path.
+**Exercise 3 — Nested path:** create `findByAddress_City`, then intentionally misspell it as `findByAdress_City`. Compare the errors and fix the property path.
 
-**Bài 4 — Keyword và tham số:** khai báo query dùng `Between`, thử thiếu một tham số và đổi kiểu tham số. Ghi nhận lỗi xảy ra khi bootstrap hay khi gọi method trong phiên bản đang dùng.
+**Exercise 4 — Keywords and parameters:** declare a query using `Between`, test missing a parameter and changing a parameter type. Note whether the error occurs at bootstrap or method invocation in your current version.
 
-**Bài 5 — Parse hay execute:** tạo một method parse được nhưng dùng dữ liệu lồng nhau không hợp lệ hoặc điều kiện adapter không hỗ trợ. Phân loại lỗi theo thời điểm và nguyên nhân.
+**Exercise 5 — Parse vs. execute:** create a method that parses cleanly yet uses invalid nested data or a condition unsupported by the adapter. Classify the error by timing and cause.
 
-- [ ] Tôi hiểu Spring Data phân tích derived query khi tạo repository.
-- [ ] Tôi nhận diện được `BeanCreationException`, `QueryCreationException` và `PropertyReferenceException`.
-- [ ] Tôi biết đọc phần `Caused by` để tìm nguyên nhân gốc.
-- [ ] Tôi đối chiếu được property path với entity và accessor.
-- [ ] Tôi dùng `_` để làm rõ nested property khi cần.
-- [ ] Tôi kiểm tra keyword, tham số và return type.
-- [ ] Tôi phân biệt lỗi bootstrap với lỗi khi thực thi query.
-- [ ] Tôi có test khởi tạo context để phát hiện query sai sớm.
+- [ ] I understand that Spring Data parses derived queries when creating repositories.
+- [ ] I can recognize `BeanCreationException`, `QueryCreationException`, and `PropertyReferenceException`.
+- [ ] I know how to read the `Caused by` chain to find the root cause.
+- [ ] I can cross-check property paths against entities and accessors.
+- [ ] I use `_` to clarify nested properties when needed.
+- [ ] I verify keywords, parameters, and return types.
+- [ ] I distinguish bootstrap errors from query execution errors.
+- [ ] I have a context startup test to catch invalid queries early.
 
-Khi repository không khởi tạo được, hãy bắt đầu từ method được nêu trong exception và property path mà Spring Data không phân giải được. `BeanCreationException` thường cho biết bean thất bại, `QueryCreationException` chỉ ra query method, còn `PropertyReferenceException` thường xác định property sai. Sửa đúng tên method hoặc mô hình entity, sau đó xác nhận bằng context test và integration test trên adapter thực tế.
+When a repository fails to initialize, start from the method named in the exception and the property path Spring Data could not resolve. `BeanCreationException` usually identifies the failing bean, `QueryCreationException` points to the query method, and `PropertyReferenceException` usually identifies the wrong property. Fix the method name or entity model accurately, then verify with both context tests and integration tests against the actual adapter.

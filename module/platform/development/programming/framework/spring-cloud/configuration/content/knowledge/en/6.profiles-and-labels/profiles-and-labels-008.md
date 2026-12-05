@@ -1,39 +1,39 @@
-# Tách môi trường triển khai khỏi chiến lược phân nhánh mã nguồn
+# Separating Deployment Environments from Source Code Branching Strategies
 
-Khi nhiều ứng dụng Spring Boot dùng Spring Cloud Config, hai câu hỏi thường xuất hiện cùng lúc: ứng dụng đang chạy với bộ cấu hình nào và bộ cấu hình đó lấy từ phiên bản nào trong Git? Spring Cloud Config giải quyết hai câu hỏi bằng hai thông tin riêng biệt: **profile** chọn biến thể cấu hình theo môi trường hoặc mục đích chạy; **label** chọn revision của kho cấu hình, thường là branch, tag hoặc commit.
+When multiple Spring Boot applications use Spring Cloud Config, two questions often arise at the same time: which configuration set is an application running with, and which version in Git did that configuration set come from? Spring Cloud Config answers these two questions using two separate pieces of information: **profile** selects the configuration variant by environment or runtime purpose; **label** selects the revision of the configuration repository, typically a branch, tag, or commit.
 
-Tách bạch hai khái niệm này giúp cùng một bản build của ứng dụng có thể chạy ở dev, staging và production với cấu hình phù hợp, đồng thời cho phép đội ngũ phát hành và quay lui cấu hình theo lịch sử Git. Profile không phải tên branch; label cũng không phải tên môi trường. Chúng phối hợp để xác định chính xác tập property source mà Config Server trả về.
+Separating these two concepts allows the exact same application build to run in dev, staging, and production with appropriate configuration, while enabling teams to release and roll back configuration along Git history. A profile is not a branch name; a label is not an environment name either. They work together to determine the exact set of property sources returned by Config Server.
 
-## 1. Phân biệt profile và label
+## 1. Distinguishing Profile and Label
 
-| Khía cạnh | Profile | Label |
+| Aspect | Profile | Label |
 | --- | --- | --- |
-| Trả lời câu hỏi | Ứng dụng cần cấu hình theo môi trường hoặc chế độ nào? | Cần lấy cấu hình từ phiên bản nào của repository? |
-| Ví dụ | `dev`, `staging`, `prod`, `test` | `main`, `release-2026.11`, tag hoặc commit SHA |
-| Nơi được khai báo | `spring.profiles.active` hoặc cơ chế kích hoạt profile tương ứng | `spring.cloud.config.label` ở Config Client; `default-label` ở Config Server |
-| Tác động | Chọn các file cấu hình chung và riêng có hậu tố profile | Chọn branch, tag hoặc revision Git mà server đọc |
-| Thay đổi khi nào | Khi triển khai cùng ứng dụng vào môi trường/chế độ khác | Khi cần nâng cấp, ghim hoặc quay lui phiên bản cấu hình |
+| Answers the question | Which environment or mode should the application be configured for? | Which version of the repository should configuration be read from? |
+| Examples | `dev`, `staging`, `prod`, `test` | `main`, `release-2026.11`, a tag, or a commit SHA |
+| Where declared | `spring.profiles.active` or equivalent profile activation mechanism | `spring.cloud.config.label` on Config Client; `default-label` on Config Server |
+| Effect | Selects shared and application-specific files with profile suffixes | Selects the branch, tag, or Git revision the server reads |
+| When it changes | When deploying the same application into another environment/mode | When upgrading, pinning, or rolling back a configuration version |
 
-Ví dụ, một instance của `orders-service` có thể yêu cầu:
+For example, an instance of `orders-service` can request:
 
 - Application: `orders-service`
 - Profile: `prod`
 - Label: `release-2026.11`
 
-Nghĩa là Config Server tìm cấu hình cho ứng dụng `orders-service`, áp dụng các file phù hợp với profile `prod`, trong revision `release-2026.11` của Git repository.
+This means Config Server searches for configuration for the `orders-service` application, applies files matching the `prod` profile, at the `release-2026.11` revision of the Git repository.
 
-Có thể mô tả kết quả bằng tổ hợp:
+The result can be represented by the tuple:
 
 ```text
 (application, profile, label)
 (orders-service, prod, release-2026.11)
 ```
 
-Nếu thay profile thành `staging`, server chọn biến thể cấu hình staging trong cùng revision. Nếu thay label thành một commit khác, server đọc phiên bản repository khác nhưng vẫn có thể dùng profile `prod`.
+If the profile changes to `staging`, the server selects the staging configuration variant within the same revision. If the label changes to another commit, the server reads a different repository version while still being able to use the `prod` profile.
 
-## 2. Tổ chức repository theo profile
+## 2. Organizing the Repository by Profile
 
-Một cách phổ biến là giữ cấu hình của các môi trường trong cùng một branch, dùng tên file để thể hiện phạm vi. Ví dụ:
+A common approach is to keep configuration for all environments on the same branch, using filenames to express scope. For example:
 
 ```text
 config-repo/
@@ -48,15 +48,15 @@ config-repo/
 └── payment-service-prod.yml
 ```
 
-Các file có vai trò như sau:
+The files play the following roles:
 
-- `application.yml`: thuộc tính dùng chung cho các ứng dụng, không phụ thuộc profile.
-- `application-prod.yml`: thuộc tính dùng chung khi các ứng dụng chạy profile `prod`.
-- `orders-service.yml`: cấu hình mặc định riêng cho ứng dụng đơn hàng.
-- `orders-service-prod.yml`: cấu hình riêng cho `orders-service` khi chạy profile `prod`.
-- `payment-service-prod.yml`: cấu hình riêng cho `payment-service` ở profile `prod`.
+- `application.yml`: shared properties across applications, independent of profile.
+- `application-prod.yml`: shared properties when applications run with the `prod` profile.
+- `orders-service.yml`: default configuration specific to the orders application.
+- `orders-service-prod.yml`: configuration specific to `orders-service` when running with the `prod` profile.
+- `payment-service-prod.yml`: configuration specific to `payment-service` under the `prod` profile.
 
-Ví dụ, `application.yml` chứa giá trị mặc định an toàn:
+For example, `application.yml` holds safe default values:
 
 ```yaml
 platform:
@@ -65,7 +65,7 @@ platform:
     metrics-enabled: true
 ```
 
-`application-dev.yml` điều chỉnh một số giá trị cho môi trường phát triển:
+`application-dev.yml` adjusts some values for the development environment:
 
 ```yaml
 platform:
@@ -76,7 +76,7 @@ feature:
   mock-payment-provider: true
 ```
 
-`application-prod.yml` bật chính sách production:
+`application-prod.yml` enables production policy:
 
 ```yaml
 platform:
@@ -87,7 +87,7 @@ feature:
   mock-payment-provider: false
 ```
 
-Cấu hình riêng cho ứng dụng có thể được đặt ở `orders-service.yml`:
+Application-specific configuration can live in `orders-service.yml`:
 
 ```yaml
 orders:
@@ -97,7 +97,7 @@ orders:
     read-timeout: 5s
 ```
 
-Và `orders-service-prod.yml`:
+And `orders-service-prod.yml`:
 
 ```yaml
 orders:
@@ -107,13 +107,13 @@ orders:
     read-timeout: 10s
 ```
 
-Cách đặt tên này thể hiện hai trục độc lập: phạm vi ứng dụng (`application` hoặc tên service) và profile. Nhóm vận hành có thể nhìn vào file để hiểu một thuộc tính áp dụng cho tất cả dịch vụ hay chỉ một dịch vụ trong một môi trường cụ thể.
+This naming convention expresses two independent axes: application scope (`application` or service name) and profile. Operations teams can glance at a file to tell whether a property applies to all services or only one service in a specific environment.
 
-Không nên tạo file riêng cho từng tổ hợp nếu nội dung không khác nhau. Bắt đầu từ cấu hình chung, sau đó chỉ ghi đè các giá trị thực sự cần khác biệt. Cách này giảm trùng lặp và giúp review thay đổi dễ dàng hơn.
+Do not create separate files for every combination if the contents do not differ. Start from shared configuration, then override only the values that truly need to differ. This reduces duplication and makes changes easier to review.
 
-## 3. Kích hoạt profile ở Config Client
+## 3. Activating Profiles on Config Client
 
-Profile là thông tin của ứng dụng client. Với Config Data import trong Spring Boot hiện đại, có thể khai báo profile trong `application.yml`:
+Profile is client application information. With Config Data imports in modern Spring Boot, a profile can be declared in `application.yml`:
 
 ```yaml
 spring:
@@ -125,23 +125,23 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Khi chạy staging, cùng image có thể nhận biến môi trường:
+When running in staging, the same image can receive an environment variable:
 
 ```bash
 SPRING_PROFILES_ACTIVE=staging
 ```
 
-Với production:
+For production:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod
 ```
 
-Cấu hình qua biến môi trường thường phù hợp với container hoặc nền tảng triển khai, vì không cần đóng gói một artifact khác cho mỗi môi trường. Cần bảo đảm profile được xác định đủ sớm để Config Client gửi đúng request khi nạp cấu hình từ xa.
+Configuring via environment variables typically fits containers or deployment platforms because you do not need to package a different artifact for each environment. Ensure the profile is determined early enough for Config Client to send the right request when loading remote configuration.
 
-Có thể khai báo nhiều profile đang hoạt động, ví dụ `prod,observability`. Khi đó ứng dụng nhận các file cấu hình tương ứng với cả hai profile. Thứ tự profile có thể ảnh hưởng đến giá trị cuối cùng nếu nhiều profile cùng định nghĩa một key; profile được xử lý sau có thể ghi đè profile trước theo quy tắc của Spring Boot. Hãy giới hạn số profile kết hợp và kiểm tra response của Config Server khi nhiều profile cùng được dùng.
+You can declare multiple active profiles, such as `prod,observability`. The application then receives configuration files corresponding to both profiles. Profile order can affect the final value if multiple profiles define the same key; a profile processed later can override an earlier profile under Spring Boot rules. Limit the number of combined profiles and inspect Config Server's response when multiple profiles are used together.
 
-Spring Boot còn hỗ trợ profile group để gom các profile nhỏ thành một nhóm dễ vận hành. Ví dụ:
+Spring Boot also supports profile groups to bundle smaller profiles into an operationally convenient group. For example:
 
 ```yaml
 spring:
@@ -153,19 +153,19 @@ spring:
         - messaging
 ```
 
-Khi kích hoạt `production`, các profile thành viên cũng được kích hoạt. Cách này giúp một môi trường có thể bật đồng bộ các nhóm cấu hình liên quan. Nên đặt tên group phản ánh mục đích rõ ràng và tránh để group kéo theo các thiết lập thử nghiệm ngoài ý muốn.
+When `production` is activated, its member profiles are activated as well. This lets an environment toggle related configuration groups consistently. Name groups to reflect clear intent and avoid letting a group pull in unintended experimental settings.
 
-Lưu ý: `spring.profiles.active` và `spring.profiles.default` là thuộc tính dùng để xác định profile, không nên đặt trong tài liệu cấu hình chỉ được kích hoạt sau khi profile đã được chọn. Hãy khai báo chúng ở nguồn cấu hình không phụ thuộc profile, hoặc truyền từ môi trường triển khai.
+Note: `spring.profiles.active` and `spring.profiles.default` are properties used to determine profiles and should not be placed inside configuration documents activated only after profiles have been selected. Declare them in a profile-independent configuration source, or pass them from the deployment environment.
 
-## 4. Label chọn phiên bản Git
+## 4. Labels Select the Git Version
 
-Label là tên revision mà Config Server dùng để đọc repository. Với Git backend, label thường là:
+A label is the revision name Config Server uses to read the repository. With a Git backend, a label is typically:
 
-- Tên branch, ví dụ `main` hoặc `release/2026.11`.
-- Tên tag, ví dụ `config-v2.4.0`.
-- Commit SHA để ghim vào một revision cụ thể.
+- A branch name, such as `main` or `release/2026.11`.
+- A tag name, such as `config-v2.4.0`.
+- A commit SHA to pin to a specific revision.
 
-Config Server có thể khai báo label mặc định:
+Config Server can declare a default label:
 
 ```yaml
 spring:
@@ -177,7 +177,7 @@ spring:
           default-label: main
 ```
 
-Config Client có thể chọn label bằng:
+Config Client can select a label with:
 
 ```yaml
 spring:
@@ -186,52 +186,52 @@ spring:
       label: config-v2.4.0
 ```
 
-Hoặc truyền qua biến môi trường:
+Or pass it via an environment variable:
 
 ```bash
 SPRING_CLOUD_CONFIG_LABEL=config-v2.4.0
 ```
 
-Client có thể yêu cầu trực tiếp endpoint Config Server theo dạng:
+Clients can directly query the Config Server endpoint in the form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+For example:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/config-v2.4.0
 ```
 
-Response Environment cho biết application, profiles, label và các property source được trả về. Tùy backend và cấu hình, response có thể bao gồm revision Git. Đây là căn cứ để xác nhận server đã đọc đúng phiên bản repository.
+The Environment response displays the application, profiles, label, and returned property sources. Depending on the backend and configuration, the response may include the Git revision. This serves as evidence confirming the server read the intended repository version.
 
-Một branch có thể tiếp tục nhận commit mới, vì vậy cùng label `main` ở hai thời điểm có thể trả nội dung khác nhau. Tag đã phát hành hoặc commit SHA giúp ghim chính xác nội dung hơn. Với môi trường production, nên lưu lại label hoặc commit thực tế mà từng đợt triển khai sử dụng để có thể truy vết và rollback.
+A branch can continue receiving new commits, so the same `main` label at two points in time can return different contents. A released tag or commit SHA pins contents far more precisely. For production environments, record the actual label or commit used by each deployment to support tracing and rollback.
 
-Nếu label là branch có dấu gạch chéo, chẳng hạn `release/2026.11`, cần chú ý cách biểu diễn label trong URL path. Spring Cloud Config hỗ trợ cách mã hóa dấu gạch chéo thành `(_)` trong path, ví dụ:
+If the label is a branch containing a slash, such as `release/2026.11`, pay attention to how the label is represented in URL paths. Spring Cloud Config supports encoding slashes as `(_)` in paths, for example:
 
 ```text
 /orders-service/prod/release(_)2026.11
 ```
 
-Khi cấu hình qua client property, vẫn dùng tên label branch thực tế. Cách biểu diễn URL chỉ nhằm tránh dấu `/` bị hiểu là dấu phân cách path. Hãy kiểm tra endpoint theo phiên bản Spring Cloud Config đang chạy nếu sử dụng label có ký tự đặc biệt.
+When configuring via the client property, still use the real branch label name. The URL representation is only meant to prevent `/` from being parsed as a path separator. Test the endpoint against the running Spring Cloud Config version when using labels with special characters.
 
-## 5. Profile và label phối hợp trong một lần triển khai
+## 5. Profiles and Labels Working Together in a Deployment
 
-Profile và label được gửi cùng nhau để xác định tập cấu hình. Bảng sau minh họa một chính sách triển khai:
+Profile and label are sent together to determine the configuration set. The following table illustrates a deployment policy:
 
-| Ứng dụng | Môi trường | Profile | Label |
+| Application | Environment | Profile | Label |
 | --- | --- | --- | --- |
-| `orders-service` | Phát triển | `dev` | `main` |
-| `orders-service` | Kiểm thử tích hợp | `staging` | `config-v2.4.0-rc1` |
+| `orders-service` | Development | `dev` | `main` |
+| `orders-service` | Integration testing | `staging` | `config-v2.4.0-rc1` |
 | `orders-service` | Production | `prod` | `config-v2.4.0` |
 | `payment-service` | Production | `prod` | `config-v2.4.0` |
 
-Hai ứng dụng có thể dùng cùng label nhưng vẫn nhận cấu hình riêng vì application name khác nhau. Một ứng dụng cũng có thể dùng cùng profile `prod` qua nhiều lần phát hành, nhưng label thay đổi khi phiên bản cấu hình được nâng cấp.
+Two applications can use the same label yet still receive distinct configurations because their application names differ. An application can also use the same `prod` profile across many releases, while its label changes as the configuration version is upgraded.
 
-Đối với môi trường staging, nhóm có thể thử một label candidate trước. Khi cấu hình đã được kiểm chứng, tạo tag phát hành và triển khai production với tag đó. Cách này cho phép kiểm soát chính xác revision mà không cần tạo một branch tên `prod` chỉ để đại diện cho môi trường.
+For the staging environment, the team can test a candidate label first. Once the configuration is verified, create a release tag and deploy production with that tag. This lets you control the exact revision without creating a branch named `prod` just to represent the environment.
 
-Ví dụ, một deployment manifest có thể truyền các thông tin độc lập:
+For example, a deployment manifest can pass each piece of information independently:
 
 ```yaml
 env:
@@ -245,57 +245,57 @@ env:
     value: configserver:http://config-server:8888
 ```
 
-Một image ứng dụng đã build và kiểm thử có thể được promote qua dev, staging và production. Môi trường triển khai quyết định profile; pipeline phát hành cấu hình quyết định label. Điều này giúp giảm sai khác do build riêng cho từng môi trường và tạo lịch sử cấu hình rõ ràng.
+A single built and tested application image can be promoted through dev, staging, and production. The deployment environment determines the profile; the configuration release pipeline determines the label. This reduces drift caused by per-environment builds and creates a clear configuration history.
 
-## 6. Thứ tự ưu tiên khi có nhiều file cùng khai báo một key
+## 6. Precedence Order When Multiple Files Declare the Same Key
 
-Một key có thể xuất hiện trong nhiều file. Config Server tạo các property source dựa trên application và profile; thứ tự các nguồn quyết định giá trị nào được ưu tiên. Theo cách tổ chức thông thường, mức độ cụ thể tăng dần từ cấu hình chung đến cấu hình riêng cho ứng dụng và profile:
+A key can appear in multiple files. Config Server constructs property sources based on application and profile; source ordering decides which value takes precedence. Under the standard organization, specificity increases from shared configuration to application- and profile-specific configuration:
 
-1. `application.yml`: cấu hình chung mặc định.
-2. `application-{profile}.yml`: cấu hình chung cho profile.
-3. `{application}.yml`: cấu hình mặc định riêng cho ứng dụng.
-4. `{application}-{profile}.yml`: cấu hình riêng cho ứng dụng và profile.
+1. `application.yml`: shared default configuration.
+2. `application-{profile}.yml`: shared configuration for a profile.
+3. `{application}.yml`: default configuration specific to an application.
+4. `{application}-{profile}.yml`: configuration specific to an application and profile.
 
-Ví dụ, cùng key `orders.http.read-timeout` có thể được khai báo trong cấu hình chung và cấu hình riêng của ứng dụng. File cụ thể hơn thường được ưu tiên. Với nhiều profile hoạt động, nhiều property source profile-specific có thể cùng tham gia.
+For example, the same key `orders.http.read-timeout` may be declared in shared configuration and in application-specific configuration. More specific files usually take precedence. With multiple active profiles, multiple profile-specific property sources can participate simultaneously.
 
-Đây là thứ tự ở phía Config Server khi tạo Environment từ repository. Sau đó Config Client còn kết hợp remote property source với các nguồn khác như local config, biến môi trường, system property và command-line arguments. Vì vậy, giá trị cuối cùng mà bean nhận được có thể khác giá trị bạn thấy trong một file Git cụ thể.
+This is the order on the Config Server side when constructing the Environment from the repository. Next, Config Client merges remote property sources with other sources such as local config, environment variables, system properties, and command-line arguments. Therefore, the final value injected into a bean may differ from the value you see in a specific Git file.
 
-Để chẩn đoán, kiểm tra endpoint đúng application/profile/label và xem danh sách `propertySources` theo thứ tự. Ở client, dùng Actuator `env` hoặc `configprops` trong môi trường được bảo vệ để xác định giá trị và nguồn gốc. Không mở các endpoint chẩn đoán này ra internet hoặc để chúng hiển thị secret.
+To diagnose, query the endpoint with the exact application/profile/label and inspect the ordered `propertySources` list. On the client, use Actuator `env` or `configprops` in a secured environment to determine the effective value and its origin. Do not expose these diagnostic endpoints to the internet or allow them to display secrets.
 
-## 7. Vì sao không nên đồng nhất profile với branch
+## 7. Why You Should Not Equate Profiles with Branches
 
-Một cách làm đôi khi được áp dụng là tạo branch `dev`, `staging`, `prod` và coi mỗi branch là một môi trường. Cách này có thể hoạt động, nhưng nó trộn hai loại quyết định:
+An approach sometimes adopted is creating `dev`, `staging`, and `prod` branches and treating each branch as an environment. That can work, but it mixes two categories of decisions:
 
-- Profile mô tả biến thể cấu hình mà ứng dụng cần tại thời điểm chạy.
-- Branch quản lý lịch sử thay đổi và luồng cộng tác trên mã nguồn hoặc repository cấu hình.
+- A profile describes the configuration variant an application needs at runtime.
+- A branch manages change history and collaboration workflows on source code or configuration repositories.
 
-Nếu mỗi môi trường có một branch riêng, một thay đổi dùng chung có thể phải merge qua nhiều branch. Các branch dễ bị lệch nhau, phát sinh merge conflict và khó xác định một giá trị production khác staging vì lý do gì. Cấu hình mới cũng có thể được đưa vào một branch nhưng bị quên không merge sang branch còn lại.
+If each environment has its own branch, a shared change may have to be merged across multiple branches. Branches easily drift apart, accumulate merge conflicts, and make it hard to tell why a production value differs from staging. New configuration can also land on one branch and be forgotten when merging to another.
 
-Một chiến lược thường dễ quản lý hơn là:
+A strategy that is usually easier to manage is:
 
-- Giữ một branch tích hợp chính cho repository cấu hình.
-- Dùng các file profile-specific để thể hiện khác biệt môi trường.
-- Review thay đổi qua pull request.
-- Tạo tag hoặc ghi nhận commit khi phát hành một bộ cấu hình.
-- Truyền label đã phê duyệt vào deployment manifest.
-- Dùng branch dài hạn riêng khi thực sự cần duy trì một dòng release hoặc phiên bản ứng dụng cũ.
+- Maintain one primary integration branch for the configuration repository.
+- Use profile-specific files to represent environment differences.
+- Review changes via pull requests.
+- Create a tag or record a commit when releasing a configuration set.
+- Pass the approved label into deployment manifests.
+- Use separate long-lived branches only when genuinely required to maintain an older release stream or legacy application version.
 
-Branch per environment vẫn có thể là lựa chọn có chủ đích nếu quy trình tổ chức yêu cầu các luồng phê duyệt hoặc quyền ghi tách biệt. Tuy nhiên, cần có quy tắc đồng bộ thay đổi, người chịu trách nhiệm merge và cách xác định revision đang chạy. Không nên dùng branch chỉ vì muốn đặt tên cho môi trường; profile đã đảm nhiệm vai trò đó.
+A branch-per-environment setup can still be an intentional choice if organizational processes require separate approval flows or write permissions. However, it requires rules for synchronizing changes, designated merge owners, and a way to identify running revisions. Do not use a branch merely to name an environment; profiles already serve that role.
 
-## 8. Một quy trình phát hành cấu hình có thể truy vết
+## 8. A Traceable Configuration Release Workflow
 
-Một quy trình đơn giản có thể chia thành các bước:
+A straightforward workflow can be divided into steps:
 
-1. **Tạo thay đổi**: sửa file cấu hình chung hoặc file profile-specific trong một branch làm việc.
-2. **Review**: kiểm tra phạm vi ảnh hưởng, giá trị mặc định, secret và khả năng tương thích với ứng dụng.
-3. **Kiểm thử**: triển khai lên môi trường dev hoặc staging với profile tương ứng và label candidate.
-4. **Phê duyệt**: xác nhận hành vi, log, metric và các phụ thuộc khi ứng dụng nhận cấu hình.
-5. **Đánh dấu phiên bản**: tạo tag hoặc ghi nhận commit bất biến cho bộ cấu hình đã được duyệt.
-6. **Promote**: cập nhật label trong deployment manifest của production, giữ nguyên artifact ứng dụng nếu không cần build lại.
-7. **Theo dõi**: ghi nhận revision mà Config Server trả về và kiểm tra từng instance đã nạp đúng cấu hình.
-8. **Rollback**: chuyển deployment về tag hoặc commit trước đó và kích hoạt quy trình refresh/rollout tương ứng.
+1. **Create change**: edit shared files or profile-specific files on a working branch.
+2. **Review**: check blast radius, default values, secrets, and application compatibility.
+3. **Test**: deploy to dev or staging with the matching profile and candidate label.
+4. **Approve**: verify behavior, logs, metrics, and dependencies when the application loads the configuration.
+5. **Version**: create a tag or record an immutable commit for the approved configuration set.
+6. **Promote**: update the label in the production deployment manifest, keeping the same application artifact if no rebuild is needed.
+7. **Monitor**: record the revision returned by Config Server and verify each instance loaded the right configuration.
+8. **Rollback**: switch the deployment back to the previous tag or commit and trigger the corresponding refresh/rollout procedure.
 
-Ví dụ, pipeline có thể dùng:
+For example, a pipeline can use:
 
 ```text
 dev       -> profile=dev       label=main
@@ -303,41 +303,40 @@ staging   -> profile=staging   label=config-v2.4.0-rc1
 production-> profile=prod      label=config-v2.4.0
 ```
 
-Label candidate và label phát hành có thể trỏ đến nội dung giống nhau tại thời điểm promote, nhưng tag phát hành cần được bảo vệ để không bị di chuyển sang commit khác. Nếu sử dụng commit SHA, pipeline có thể ghi trực tiếp SHA vào metadata của lần triển khai.
+The candidate label and release label can point to identical content at promotion time, but the release tag must be protected so it cannot be moved to another commit. If using commit SHAs, the pipeline can write the SHA directly into deployment metadata.
 
-## 9. Những lỗi thường gặp khi phối hợp profile và label
+## 9. Common Errors When Combining Profiles and Labels
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Client nhận cấu hình dev trong production | `SPRING_PROFILES_ACTIVE` sai hoặc profile mặc định được kích hoạt | Kiểm tra environment của container và response Environment |
-| Server trả cấu hình từ branch không mong muốn | Client không đặt label và server dùng default-label | Kiểm tra `spring.cloud.config.label` và `default-label` |
-| Tag mới không xuất hiện | Tag không tồn tại trong repository mà server đang đọc hoặc client vẫn yêu cầu label cũ | Kiểm tra Git ref và endpoint Config Server |
-| Một thuộc tính bị ghi đè ngoài dự kiến | Nhiều file hoặc property source cùng khai báo key | Kiểm tra thứ tự `propertySources` và nguồn ở phía client |
-| Hai ứng dụng nhận cùng giá trị riêng | Tên file không khớp `spring.application.name` hoặc file chỉ đặt ở phạm vi application | Kiểm tra application name và endpoint tương ứng |
-| Profile kết hợp cho kết quả khó đoán | Nhiều profile cùng định nghĩa key hoặc thứ tự active profile không như mong đợi | Giảm profile không cần thiết và kiểm tra response |
-| Không tái hiện được cấu hình của lần deploy cũ | Dùng branch thay đổi liên tục mà không lưu commit/revision | Ghi lại tag hoặc commit đã dùng khi phát hành |
-| Label có dấu gạch chéo không truy cập được | Dấu `/` bị phân tích như path separator | Dùng cách mã hóa label trong URL theo quy tắc Config Server |
+| Client receives dev configuration in production | Wrong `SPRING_PROFILES_ACTIVE` or default profile activated | Check container environment and Environment response |
+| Server returns configuration from unexpected branch | Client omitted label and server used `default-label` | Check `spring.cloud.config.label` and `default-label` |
+| New tag does not appear | Tag does not exist in the repository the server reads or client still requests old label | Check Git refs and Config Server endpoint |
+| A property is unexpectedly overridden | Multiple files or property sources declare the key | Check `propertySources` order and client-side sources |
+| Two applications receive the same specific value | Filename does not match `spring.application.name` or file was placed at application scope | Check application name and corresponding endpoint |
+| Combined profiles yield unpredictable results | Multiple profiles define the key or active profile order differs from expectations | Trim unnecessary profiles and inspect the response |
+| Cannot reproduce an older deployment's configuration | Used a continuously moving branch without recording commit/revision | Record the tag or commit used at release time |
+| Label with a slash cannot be accessed | `/` is parsed as a path separator | Use Config Server's URL label encoding convention |
 
-Khi có sự cố, ghi nhận đủ ba giá trị application, profile và label của instance. Sau đó gọi Config Server với chính tổ hợp đó, so sánh revision và property source, rồi kiểm tra Environment phía client. Cách truy vết này khoanh vùng được lỗi thuộc lựa chọn profile, lựa chọn Git revision hay precedence sau khi nạp.
+When an incident occurs, record all three values for the instance: application, profile, and label. Then query Config Server with that exact combination, compare the revision and property sources, and inspect `Environment` on the client. This trace isolates whether the fault lies in profile selection, Git revision selection, or post-load precedence.
 
-## 10. Bảo mật và quản trị thay đổi theo môi trường
+## 10. Security and Change Governance per Environment
 
-Profile và label giúp chọn cấu hình, nhưng không thay thế cơ chế bảo mật. Không lưu mật khẩu, token, private key hoặc chứng thư nhạy cảm dạng rõ trong các file profile. Dùng secret manager hoặc cơ chế mã hóa phù hợp; kiểm soát quyền đọc repository, quyền tạo tag và quyền thay đổi deployment manifest.
+Profiles and labels select configuration, but they do not replace security controls. Do not store passwords, tokens, private keys, or sensitive certificates in plaintext inside profile files. Use a secret manager or appropriate encryption mechanism; control repository read permissions, tag creation permissions, and deployment manifest edit permissions.
 
-Production nên dùng label bất biến hoặc được bảo vệ, có review trước khi phát hành. Không cho phép quy trình triển khai tự động trỏ production vào một branch thay đổi liên tục nếu không có kiểm soát revision. Ghi lại người phê duyệt, commit, tag, profile và thời điểm áp dụng để hỗ trợ audit và rollback.
+Production should use immutable or protected labels, reviewed before release. Do not allow deployment workflows to automatically point production at a continuously changing branch without revision controls. Record approver, commit, tag, profile, and applied timestamp to support audits and rollbacks.
 
-Khi một thay đổi profile ảnh hưởng đến retry, timeout, pool kết nối hoặc feature flag, cần đánh giá tác động tải và hành vi của ứng dụng. Việc cập nhật label hoặc commit trong Git không tự làm các instance đang chạy nhận giá trị mới. Phải kết hợp với refresh, Spring Cloud Bus hoặc rollout lại theo quy trình vận hành. Sau refresh, kiểm tra từng instance đã sử dụng revision mong muốn.
+When a profile change affects retries, timeouts, connection pools, or feature flags, assess load impact and application behavior. Updating a label or commit in Git does not automatically push new values to running instances. Combine it with refresh, Spring Cloud Bus, or a controlled rollout per operational procedures. After refreshing, verify each instance is using the expected revision.
 
-## 11. Nguyên tắc lựa chọn trong thực tế
+## 11. Practical Selection Principles
 
-- Dùng profile để thể hiện môi trường hoặc chế độ chạy, ví dụ `dev`, `staging`, `prod`.
-- Dùng label để xác định revision Git, ví dụ branch tích hợp, tag phát hành hoặc commit SHA.
-- Để cấu hình dùng chung ở `application.yml`, chỉ ghi đè ở file profile hoặc file ứng dụng khi có nhu cầu thực.
-- Dùng cùng artifact ứng dụng qua các môi trường khi có thể; truyền profile và label từ pipeline triển khai.
-- Ghim production vào revision đã được phê duyệt và lưu lại revision thực tế từng instance đã nạp.
-- Chỉ duy trì branch riêng cho môi trường khi có lý do về release governance và có quy trình đồng bộ rõ ràng.
-- Kiểm tra cả property source từ Config Server lẫn các nguồn phía client để hiểu giá trị cuối cùng.
-- Kết hợp review, kiểm thử, bảo vệ secret, refresh và rollback trong quy trình thay đổi cấu hình.
+- Use profiles to represent environments or runtime modes, such as `dev`, `staging`, `prod`.
+- Use labels to specify Git revisions, such as an integration branch, release tag, or commit SHA.
+- Keep shared configuration in `application.yml`, overriding in profile or application files only when genuinely needed.
+- Reuse the same application artifact across environments whenever possible; pass profile and label from the deployment pipeline.
+- Pin production to an approved revision and record the actual revision loaded by each instance.
+- Maintain separate branches per environment only for clear release governance reasons and with explicit synchronization procedures.
+- Inspect both property sources from Config Server and client-side sources to understand the final effective value.
+- Integrate reviews, testing, secret protection, refreshes, and rollbacks into the configuration change workflow.
 
-Khi tách profile khỏi label, nhóm phát triển có thể thay đổi môi trường chạy mà không cần đổi chiến lược branch, đồng thời nâng cấp hoặc quay lui phiên bản cấu hình mà không phải đổi tên môi trường. Profile xác định biến thể cấu hình cần dùng; label xác định phiên bản Git cung cấp biến thể đó. Hai lựa chọn độc lập nhưng phối hợp với application name để Config Server trả đúng bộ cấu hình cho từng ứng dụng.
-
+When decoupling profiles from labels, development teams can switch runtime environments without changing branching strategies, and upgrade or roll back configuration versions without renaming environments. Profile determines which configuration variant is used; label determines which Git version supplies that variant. The two choices are independent yet combine with the application name so Config Server returns the exact right configuration set for each application.

@@ -1,25 +1,25 @@
-# Đưa verify vào test suite
+# Integrating `verify()` into the Test Suite
 
-Các quy tắc kiến trúc của modular monolith chỉ có giá trị khi được kiểm tra thường xuyên. Nếu nhóm phát hiện phụ thuộc vòng hoặc truy cập package nội bộ trong lúc review thủ công, lỗi có thể đã lan sang nhiều module. Spring Modulith cung cấp `ApplicationModules.verify()` để biến việc kiểm tra ranh giới module thành một bài test tự động trong test suite.
+Architectural rules in a modular monolith are only valuable when verified regularly. If a team discovers cyclic dependencies or internal package accesses only during manual review, the flaw may already have spread across multiple modules. Spring Modulith provides `ApplicationModules.verify()` to turn module boundary checks into an automated test in your test suite.
 
-Ta chỉ cần tạo mô hình từ lớp ứng dụng rồi gọi `verify()` trong một test JUnit. Bài test này có thể chạy cùng các unit test và integration test hiện có, đồng thời trở thành một cổng kiểm tra kiến trúc trong quy trình build và CI.
+You simply build the model from the application class and call `verify()` inside a JUnit test. This test can run alongside existing unit and integration tests and serve as an architectural gate in your build and CI pipeline.
 
-## 1. Vì sao nên đưa verify vào test suite?
+## 1. Why put `verify()` into the test suite?
 
-Khi nhiều nhóm cùng phát triển một ứng dụng Spring Boot, một thay đổi nhỏ có thể tạo ra phụ thuộc ngoài ý muốn. Ví dụ, module `shipping` import repository nội bộ của module `inventory` vì lớp đó đang có sẵn và được khai báo `public`. Mã nguồn có thể biên dịch, nhưng thiết kế module đã bị phá vỡ.
+When multiple teams develop a Spring Boot application together, a small change can introduce unintended dependencies. For instance, the `shipping` module imports an internal repository from `inventory` because that class happened to be available and declared `public`. The code compiles, yet the module design has been broken.
 
-`ApplicationModules.verify()` phân tích cấu trúc module và kiểm tra các quy tắc kiến trúc Spring Modulith nhận diện, bao gồm:
+`ApplicationModules.verify()` analyzes module structure and checks the architectural rules Spring Modulith recognizes, including:
 
-- Phụ thuộc vòng giữa các application module.
-- Truy cập package nội bộ của module khác thay vì API công khai hoặc named interface.
-- Phụ thuộc không nằm trong danh sách `allowedDependencies` khi module khai báo giới hạn này.
-- Các quy tắc xác minh bổ sung được cấu hình trong dự án, nếu có.
+- Cyclic dependencies between application modules.
+- Accessing another module's internal packages instead of its public API or named interfaces.
+- Dependencies outside `allowedDependencies` when a module declares that restriction.
+- Additional verification rules configured in the project, if any.
 
-Đặt lời gọi `verify()` trong test giúp mọi thay đổi được kiểm tra bằng cùng một tiêu chuẩn. Khi vi phạm xuất hiện, test thất bại và báo các quan hệ phụ thuộc cần xem xét.
+Placing `verify()` inside a test ensures every change is checked against the same standard. When a violation occurs, the test fails and reports the dependency relationships that need attention.
 
-## 2. Tạo một architecture test
+## 2. Creating an architecture test
 
-Giả sử lớp Spring Boot chính nằm trong package gốc `com.example`:
+Suppose the main Spring Boot class sits in the root package `com.example`:
 
 ```text
 src
@@ -35,7 +35,7 @@ src
             └── ModularityTests.java
 ```
 
-Tạo `ModularityTests.java` trong source set test:
+Create `ModularityTests.java` in the test source set:
 
 ```java
 package com.example;
@@ -52,17 +52,17 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.of(Application.class)` sử dụng lớp ứng dụng làm điểm bắt đầu để khám phá các module trong package tương ứng. `verify()` thực hiện các kiểm tra kiến trúc trên mô hình đó. Nếu phát hiện vi phạm, phương thức ném lỗi xác minh và JUnit đánh dấu test thất bại.
+`ApplicationModules.of(Application.class)` uses the application class as the starting point to discover modules in that package hierarchy. `verify()` executes architectural checks on that model. If a violation is found, the method throws a verification error and JUnit marks the test as failed.
 
-Đây là một test JUnit thông thường. Nó không cần `@SpringBootTest`, không cần khởi tạo `ApplicationContext`, không kết nối database và không chạy server. Việc xác minh dựa trên mô hình package và các kiểu trong ứng dụng, nên có thể chạy nhanh như một phần của test suite.
+This is a regular JUnit test. It requires no `@SpringBootTest`, no `ApplicationContext` startup, no database connection, and no server execution. Verification relies on the package model and application types, so it runs fast as part of the test suite.
 
-## 3. Đảm bảo test được build tool phát hiện
+## 3. Ensuring the build tool discovers the test
 
-Đặt test trong `src/test/java` và đặt tên theo quy ước mà cấu hình test của dự án đang sử dụng, ví dụ `ModularityTests`. Với JUnit Jupiter, bảo đảm JUnit nằm trên test classpath và test engine được cấu hình trong build.
+Place the test in `src/test/java` and name it according to the convention your project's test configuration expects, such as `ModularityTests`. For JUnit Jupiter, make sure JUnit is on the test classpath and the test engine is configured in the build.
 
-Artifact chứa `ApplicationModules` (thường là `spring-modulith-core`, trực tiếp hoặc thông qua dependency khác) cũng phải có trên test classpath. Dùng phiên bản Spring Modulith đồng bộ với các dependency Spring Modulith còn lại của ứng dụng.
+The artifact containing `ApplicationModules` (typically `spring-modulith-core`, directly or transitively) must also be on the test classpath. Use a Spring Modulith version aligned with the application's other Spring Modulith dependencies.
 
-Khi cấu hình test đúng, bài kiểm tra kiến trúc được chạy cùng lệnh test thông thường:
+When tests are configured properly, the architecture test runs with the normal test command:
 
 ```bash
 # Maven Wrapper
@@ -72,11 +72,11 @@ Khi cấu hình test đúng, bài kiểm tra kiến trúc được chạy cùng 
 ./gradlew test
 ```
 
-Không cần tạo một bước kiểm tra kiến trúc thủ công riêng trong CI nếu pipeline đã chạy đầy đủ test task. Điều cần xác nhận là pipeline không loại trừ `ModularityTests` bằng pattern include/exclude hoặc cấu hình test riêng.
+There is no need to create a separate manual architecture check step in CI if the pipeline already runs the full test task. What needs to be confirmed is that the pipeline does not exclude `ModularityTests` via include/exclude patterns or custom test configurations.
 
-## 4. Giữ một điểm kiểm tra kiến trúc rõ ràng
+## 4. Keeping one clear architectural checkpoint
 
-Thông thường, một test class chuyên trách là đủ để kiểm tra toàn bộ mô hình module của ứng dụng:
+Typically, one dedicated test class is enough to verify the application's entire module model:
 
 ```java
 package com.example;
@@ -96,13 +96,13 @@ class ArchitectureTests {
 }
 ```
 
-Giữ test này tập trung vào kiến trúc giúp người đọc dễ nhận ra vai trò của nó và tránh lặp lại cùng một lần xác minh trong nhiều test class. Nếu ứng dụng có nhiều entry point hoặc nhiều mô hình module độc lập, có thể tạo test riêng cho từng mô hình và chỉ rõ lớp gốc tương ứng.
+Keeping this test focused on architecture makes its role obvious to readers and avoids repeating the same verification across multiple test classes. If an application has multiple entry points or multiple independent module models, you can create separate tests for each model and specify the corresponding root class.
 
-Không nên đặt `verify()` trong từng unit test nghiệp vụ. Unit test cần kiểm tra hành vi của một thành phần; architecture test kiểm tra quan hệ giữa các module trên toàn ứng dụng. Tách trách nhiệm như vậy giúp test suite dễ bảo trì và tránh chi phí xác minh lặp lại.
+Do not place `verify()` inside individual business unit tests. Unit tests should verify the behavior of one component; architecture tests verify cross-module relationships across the whole application. Separating responsibilities this way keeps the test suite maintainable and avoids redundant verification overhead.
 
-## 5. Đọc và xử lý khi test thất bại
+## 5. Reading and handling test failures
 
-Ví dụ, module `shipping` phụ thuộc trực tiếp vào implementation nội bộ của `inventory`:
+For example, the `shipping` module directly depends on an internal implementation in `inventory`:
 
 ```java
 package com.example.shipping;
@@ -121,34 +121,34 @@ class ShippingService {
 }
 ```
 
-Nếu `InventoryService` nằm trong package nội bộ không được công khai, `ApplicationModules.verify()` sẽ báo vi phạm khi phân tích phụ thuộc. Cách sửa là để module `inventory` công khai một hợp đồng phù hợp, chẳng hạn `InventoryOperations` trong package gốc hoặc trong named interface `inventory::api`, rồi inject hợp đồng đó vào `ShippingService`.
+If `InventoryService` resides in an unexposed internal package, `ApplicationModules.verify()` reports a violation when analyzing dependencies. The fix is for `inventory` to expose a suitable contract—such as `InventoryOperations` in the root package or in a named interface `inventory::api`—and then inject that contract into `ShippingService`.
 
-Khi test thất bại, xử lý theo trình tự:
+When the test fails, follow this sequence:
 
-1. Đọc danh sách vi phạm để xác định module nguồn, module đích và kiểu/package gây phụ thuộc.
-2. Xác định phụ thuộc có phản ánh một nhu cầu nghiệp vụ hợp lệ hay là truy cập nhầm chi tiết nội bộ.
-3. Nếu nhu cầu hợp lệ, bổ sung hoặc điều chỉnh API công khai tại module sở hữu; nếu phụ thuộc không cần thiết, loại bỏ nó.
-4. Nếu module có `allowedDependencies`, cập nhật quy tắc chỉ khi quan hệ đó được kiến trúc cho phép và có lý do rõ ràng.
-5. Chạy lại architecture test và các test nghiệp vụ liên quan.
+1. Read the violation list to identify the source module, target module, and offending type/package.
+2. Determine whether the dependency reflects a legitimate business need or an accidental access to internal details.
+3. If the need is valid, add or adjust a public API in the owning module; if the dependency is unnecessary, remove it.
+4. If the module specifies `allowedDependencies`, update the rule only when the relationship is architecturally permitted and clearly justified.
+5. Re-run the architecture test and related business tests.
 
-Không nên tắt test hoặc nới lỏng toàn bộ quy tắc chỉ để build xanh. Mỗi ngoại lệ làm yếu đi khả năng bảo vệ ranh giới module và cần được cân nhắc như một quyết định kiến trúc.
+Do not disable the test or relax all rules simply to make the build green. Every exception weakens module boundary protection and should be weighed as an architectural decision.
 
-## 6. Kết hợp verify với các loại test khác
+## 6. Combining `verify()` with other test types
 
-`verify()` và test tích hợp module phục vụ các mục tiêu khác nhau:
+`verify()` and module integration tests serve different purposes:
 
-| Loại test | Mục tiêu | Có cần khởi tạo Spring context? |
+| Test type | Purpose | Requires starting a Spring context? |
 |---|---|---|
-| Architecture test với `ApplicationModules.verify()` | Kiểm tra cấu trúc package, API và quan hệ phụ thuộc giữa module | Không |
-| Unit test | Kiểm tra hành vi của một lớp hoặc một đơn vị nhỏ | Thường không |
-| Module integration test, ví dụ dùng `@ApplicationModuleTest` | Kiểm tra cách các bean và thành phần trong một module phối hợp | Có, theo cấu hình test |
-| End-to-end test | Kiểm tra luồng nghiệp vụ qua nhiều thành phần của ứng dụng | Thường có |
+| Architecture test with `ApplicationModules.verify()` | Verify package structure, APIs, and cross-module dependency relationships | No |
+| Unit test | Verify behavior of a class or small unit | Usually no |
+| Module integration test, e.g., using `@ApplicationModuleTest` | Verify how beans and components within a module collaborate | Yes, per test configuration |
+| End-to-end test | Verify business flows across multiple application components | Usually yes |
 
-Một module có thể có unit test và module integration test riêng. Architecture test vẫn nên chạy ở cấp ứng dụng để phát hiện phụ thuộc giữa các module, kể cả khi từng module riêng lẻ đều có test hành vi đầy đủ.
+A module may have its own unit tests and module integration tests. An architecture test should still run at the application level to catch cross-module dependencies, even when each individual module has thorough behavioral tests.
 
-## 7. Dùng VerificationOptions khi cần quy tắc bổ sung
+## 7. Using `VerificationOptions` when extra rules are needed
 
-Nếu dự án đã định nghĩa các quy tắc ArchUnit bổ sung hoặc cần tùy chỉnh nhóm kiểm tra, có thể truyền `VerificationOptions` vào `verify()`:
+If the project defines additional ArchUnit rules or needs to customize the verification set, you can pass `VerificationOptions` to `verify()`:
 
 ```java
 package com.example;
@@ -168,56 +168,56 @@ class ArchitectureTests {
 }
 ```
 
-Ví dụ dùng options mặc định để thể hiện điểm mở rộng. Khi đã có quy tắc riêng, hãy tạo options dùng chung ở một lớp hỗ trợ test và thêm các quy tắc đó theo chủ đích. Dùng `andAdditionalVerifications(…)` nếu muốn giữ các kiểm tra bổ sung mặc định; `withAdditionalVerifications(…)` thay thế nhóm kiểm tra bổ sung mặc định bằng nhóm được truyền vào.
+This example uses default options to illustrate the extension point. Once you have custom rules, construct shared options in a test helper class and attach those rules intentionally. Use `andAdditionalVerifications(…)` if you want to keep default additional verifications; `withAdditionalVerifications(…)` replaces the default additional verification group with the supplied one.
 
-Nếu dự án không có quy tắc bổ sung, lời gọi `verify()` đơn giản là đủ. Chỉ thêm cấu hình khi nó bảo vệ một quy ước kiến trúc thực sự cần thiết.
+If the project has no extra rules, a simple `verify()` call suffices. Only add configuration when it protects a genuinely needed architectural convention.
 
-## 8. Đưa architecture test vào CI
+## 8. Integrating the architecture test into CI
 
-Một pipeline CI nên chạy test suite trên mỗi thay đổi có thể ảnh hưởng đến cấu trúc module. Khi `ModularityTests` là một test JUnit thông thường, nó sẽ được chạy cùng test task mà pipeline vốn sử dụng.
+A CI pipeline should run the test suite on every change that could affect module structure. When `ModularityTests` is a standard JUnit test, it runs along with the test task the pipeline already executes.
 
-Ví dụ luồng kiểm tra:
+Example verification flow:
 
 ```text
-Developer tạo commit hoặc pull request
+Developer creates commit or pull request
                 |
                 v
-       Build và compile test
+       Build and compile tests
                 |
                 v
-       Chạy toàn bộ test suite
+       Run entire test suite
                 |
                 v
        ModularityTests.verify()
                 |
           +-----+-----+
           |           |
-       Hợp lệ      Có vi phạm
+        Valid     Violations
           |           |
           v           v
-      CI tiếp tục   Test thất bại,
-      các bước sau  xem lại phụ thuộc
+      CI continues   Test fails,
+      next steps     review dependencies
 ```
 
-Để test thực sự bảo vệ kiến trúc, hãy bảo đảm:
+To ensure the test genuinely protects the architecture, verify that:
 
-- Test class được build tool phát hiện và không bị loại khỏi CI.
-- Pipeline thực hiện test task, không chỉ compile hoặc đóng gói artifact.
-- Lỗi từ architecture test làm job thất bại như các test khác.
-- Khi thay đổi package hoặc API module, pull request có cập nhật mã nguồn và các quyết định kiến trúc liên quan.
+- The test class is discovered by the build tool and not excluded from CI.
+- The pipeline runs the test task, not merely compilation or artifact packaging.
+- Failures from the architecture test fail the job just like any other test.
+- When changing module packages or APIs, the pull request updates both source code and related architectural decisions.
 
-## 9. Bài tập thực hành
+## 9. Practice exercise
 
-1. Tạo `ModularityTests` trong `src/test/java` cùng package gốc với lớp `Application`.
-2. Gọi `ApplicationModules.of(Application.class).verify()` trong một phương thức `@Test`.
-3. Chạy test suite bằng build tool của dự án và xác nhận test kiến trúc xuất hiện trong kết quả.
-4. Tạm tạo một phụ thuộc từ module này đến package nội bộ của module khác và quan sát test thất bại.
-5. Chuyển phụ thuộc sang package gốc hoặc named interface được công khai, sau đó chạy lại test.
-6. Xác nhận CI chạy test task và coi lỗi kiến trúc là lỗi build.
+1. Create `ModularityTests` in `src/test/java` under the same root package as the `Application` class.
+2. Call `ApplicationModules.of(Application.class).verify()` inside a `@Test` method.
+3. Run the test suite with the project's build tool and confirm the architecture test appears in the results.
+4. Temporarily introduce a dependency from one module to an internal package of another module and observe the test fail.
+5. Move the dependency to an exposed root package or named interface, then re-run the test.
+6. Confirm CI executes the test task and treats architectural violations as build failures.
 
-Sau bài tập, bạn cần giải thích được vì sao `verify()` nên nằm trong một architecture test cấp ứng dụng, test này khác gì với module integration test, và cách nó ngăn phụ thuộc không hợp lệ quay trở lại trong các thay đổi sau này.
+After completing the exercise, you should be able to explain why `verify()` belongs in an application-level architecture test, how it differs from module integration tests, and how it prevents invalid dependencies from creeping back in future changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Verifying Application Module Structure – Spring Modulith Reference](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

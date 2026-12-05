@@ -1,70 +1,70 @@
-# Kiểm tra endpoint thuộc module mục tiêu
+# Verifying Endpoints Belong to the Target Module
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **controller thuộc application module nào** với **endpoint đã được đăng ký trong Spring MVC test context hay chưa**.
-2. Dùng `ApplicationModules.getModuleByType(...)` và `getModuleForPackage(...)` để xác định chủ sở hữu của controller.
-3. Dùng `@ApplicationModuleTest` ở chế độ `STANDALONE` kết hợp `@AutoConfigureMockMvc` để chỉ kiểm thử web adapter của module mục tiêu.
-4. Kiểm tra HTTP request tới endpoint **được phép xuất hiện** và endpoint **không được phép xuất hiện** trong context.
-5. Đọc `RequestMappingHandlerMapping.getHandlerMethods()` để xác minh **method, path và controller thật sự được đăng ký**.
-6. Xây một assertion duyệt mọi controller thuộc namespace ứng dụng, bảo đảm chúng đều được sở hữu bởi module đang test.
-7. Hiểu các trường hợp dễ gây kết luận sai: HTTP 404 do route hay do dữ liệu, Spring Security 401/403, `@Import`, `extraIncludes`, nested module, Actuator và các handler khác MVC.
-8. Đưa kiểm tra phạm vi endpoint vào CI, phối hợp `ApplicationModules.verify()`, `@ApplicationModuleTest`, kiểm thử sự kiện và database.
+1. Distinguish **which application module a controller belongs to** from **whether an endpoint is registered in the Spring MVC test context**.
+2. Use `ApplicationModules.getModuleByType(...)` and `getModuleForPackage(...)` to determine controller ownership.
+3. Use `@ApplicationModuleTest` in `STANDALONE` mode combined with `@AutoConfigureMockMvc` to test only the target module's web adapter.
+4. Test HTTP requests to endpoints **allowed to be present** and endpoints **not allowed to be present** in the context.
+5. Inspect `RequestMappingHandlerMapping.getHandlerMethods()` to verify **the actual registered HTTP method, path, and controller**.
+6. Build an assertion iterating over every controller in the application namespace, ensuring all of them are owned by the module under test.
+7. Understand pitfalls that lead to false conclusions: HTTP 404 from routing vs. data, Spring Security 401/403, `@Import`, `extraIncludes`, nested modules, Actuator, and non-MVC handlers.
+8. Integrate endpoint scope checks into CI, combining `ApplicationModules.verify()`, `@ApplicationModuleTest`, event tests, and database tests.
 
-Bài thuộc chương **Web module testing** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu học phần là bảo vệ ranh giới kiến trúc Spring Modulith và kiểm thử hành vi của module bằng JUnit, các module test, sự kiện, cơ sở dữ liệu và tích hợp. Trọng tâm bài này là **chứng minh web test context chỉ mang những endpoint ứng dụng được mong đợi**, không chỉ chứng minh một request trả về mã HTTP đúng.
+This lesson belongs to the **Web module testing** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. The track objective is to protect Spring Modulith architectural boundaries and verify module behavior via JUnit, module tests, events, databases, and integration tests. The focus of this lesson is **proving that the web test context exposes only the expected application endpoints**, not merely proving that a single request returns the right HTTP status code.
 
-> **Môi trường minh họa:** Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Spring MVC, Java 17+, JUnit 5. Với Spring Boot 4, một số package import của annotation cấu hình test MVC có thay đổi; khi triển khai thực tế hãy dùng Javadoc đúng phiên bản đang chạy.
+> **Illustrative environment:** Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Spring MVC, Java 17+, JUnit 5. In Spring Boot 4, some MVC test configuration annotation packages have changed; in actual implementation, consult the Javadoc for the exact version in use.
 
-## 1. Ba câu hỏi khác nhau về một endpoint
+## 1. Three Distinct Questions About an Endpoint
 
-Giả sử hệ thống có:
+Suppose the system has:
 
-- Module `orders` công bố API nghiệp vụ đặt hàng và có endpoint `GET /orders/{id}`.
-- Module `catalog` quản lý danh mục và có endpoint `GET /catalog/products`.
+- An `orders` module exposing an order business API and having an endpoint `GET /orders/{id}`.
+- A `catalog` module managing the catalog and having an endpoint `GET /catalog/products`.
 
-Khi kiểm thử riêng `orders`, cần phân biệt:
+When testing `orders` in isolation, distinguish:
 
-| Câu hỏi | Nơi tìm câu trả lời | Ví dụ kết quả |
+| Question | Where to Find the Answer | Example Result |
 | --- | --- | --- |
-| **Controller thuộc module nào?** | `ApplicationModules` | `OrderController → orders`, `CatalogController → catalog` |
-| **Controller đã đăng ký mapping nào trong test context?** | `RequestMappingHandlerMapping` | `GET /orders/{id} → OrderController` |
-| **Gửi request thật qua web test layer nhận gì?** | `MockMvc` | `GET /orders/order-100 → 200` |
+| **Which module owns the controller?** | `ApplicationModules` | `OrderController → orders`, `CatalogController → catalog` |
+| **Which mappings did the controller register in the test context?** | `RequestMappingHandlerMapping` | `GET /orders/{id} → OrderController` |
+| **What does sending a real request through the web test layer return?** | `MockMvc` | `GET /orders/order-100 → 200` |
 
-Ba phép kiểm tra hỗ trợ nhau nhưng không tương đương:
+These three checks complement one another but are not equivalent:
 
-- Một class nằm trong module `orders` **không tự động là controller được Spring khởi tạo**: nó có thể thiếu `@RestController`, nằm ngoài component scanning hoặc không có handler method.
-- Một controller được Spring đăng ký **không nhất thiết thuộc module bạn muốn kiểm thử**: `@Import`, cấu hình quét ngoài phạm vi, hoặc bootstrap mở rộng có thể làm xuất hiện controller của module khác.
-- HTTP **404 không đủ chứng minh endpoint không có mapping**: route có thể được đăng ký nhưng trả 404 vì không tìm thấy dữ liệu nghiệp vụ.
+- A class located in the `orders` module is **not automatically a Spring-instantiated controller**: it might lack `@RestController`, lie outside component scanning, or have no handler methods.
+- A controller registered by Spring **does not necessarily belong to the module you intend to test**: `@Import`, out-of-scope scan configs, or expanded bootstrapping can pull in another module's controller.
+- HTTP **404 is not enough to prove an endpoint has no mapping**: a route may be registered yet return 404 because business data was not found.
 
 ```mermaid
 flowchart TB
     A["Java class: CatalogController"] --> B["ApplicationModules<br/>Owner = catalog"]
-    A --> C{"Có được bootstrap<br/>trong test orders?"}
-    C -->|"Có"| D["RequestMappingHandlerMapping<br/>có /catalog/products"]
-    C -->|"Không"| E["Không có mapping đó"]
-    D --> F["MockMvc có thể gọi endpoint"]
-    E --> G["Request ngoài phạm vi<br/>không tìm thấy route"]
+    A --> C{"Is it bootstrapped<br/>in orders test?"}
+    C -->|"Yes"| D["RequestMappingHandlerMapping<br/>has /catalog/products"]
+    C -->|"No"| E["No such mapping"]
+    D --> F["MockMvc can call endpoint"]
+    E --> G["Out-of-scope request<br/>finds no route"]
 ```
 
-Do đó, mục tiêu không đơn thuần là đếm số URL. Ta cần kiểm tra **tính đúng của quan hệ route → controller → module**.
+Therefore, the goal is not simply counting URLs. We need to verify **the correctness of the route → controller → module relationship**.
 
-## 2. Dựng ứng dụng mẫu có hai web adapter
+## 2. Building a Sample App with Two Web Adapters
 
-Cấu trúc package:
+Package structure:
 
 ```text
 src/main/java/com/acme/shop/
 ├── ShopApplication.java
-├── orders/                                <- module orders
+├── orders/                                <- orders module
 │   ├── OrderLookup.java
 │   ├── OrderSummary.java
 │   ├── internal/
 │   │   └── InMemoryOrderLookup.java
 │   └── web/
 │       └── OrderController.java           <- GET /orders/{id}
-└── catalog/                               <- module catalog
+└── catalog/                               <- catalog module
     └── web/
         └── CatalogController.java         <- GET /catalog/products
 
@@ -74,7 +74,7 @@ src/test/java/com/acme/shop/
 └── ModuleArchitectureTests.java
 ```
 
-Điểm quét ứng dụng:
+Application scan entry point:
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -92,9 +92,9 @@ public class ShopApplication {
 }
 ```
 
-Trong mô hình mặc định, `orders` và `catalog` là hai module ngang hàng. Các package `orders.web`, `orders.internal` thuộc `orders`, còn `catalog.web` thuộc `catalog`.
+In the default model, `orders` and `catalog` are two sibling modules. Packages `orders.web` and `orders.internal` belong to `orders`, while `catalog.web` belongs to `catalog`.
 
-### Hợp đồng và service của `orders`
+### `orders` Contracts and Service
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderSummary.java
@@ -135,9 +135,9 @@ class InMemoryOrderLookup implements OrderLookup {
 }
 ```
 
-Ví dụ dùng dữ liệu trong bộ nhớ để **không cần bootstrap database**. Đây chỉ là dữ liệu minh họa cho bài kiểm tra endpoint, không phải cách triển khai repository cho production.
+The example uses in-memory data so **no database needs to be bootstrapped**. This is only illustrative data for the endpoint verification exercise, not a production repository implementation.
 
-### Controller của module `orders`
+### `orders` Module Controller
 
 ```java
 // src/main/java/com/acme/shop/orders/web/OrderController.java
@@ -169,9 +169,9 @@ public class OrderController {
 }
 ```
 
-Ở đây `ResponseEntity.of(Optional)` trả **200** với JSON khi tìm thấy đơn hàng, hoặc **404** khi `Optional.empty()`. Tức cùng một mapping `GET /orders/{id}` có thể tạo hai status khác nhau tùy dữ liệu.
+Here `ResponseEntity.of(Optional)` returns **200** with JSON when the order is found, or **404** on `Optional.empty()`. That is, the same `GET /orders/{id}` mapping can produce two different statuses depending on data.
 
-### Controller của module `catalog`
+### `catalog` Module Controller
 
 ```java
 // src/main/java/com/acme/shop/catalog/web/CatalogController.java
@@ -193,18 +193,18 @@ public class CatalogController {
 }
 ```
 
-Endpoint `GET /catalog/products` tồn tại trong mã ứng dụng nhưng **không thuộc phạm vi HTTP cần đưa vào context kiểm thử riêng `orders`**.
+The `GET /catalog/products` endpoint exists in the application codebase, yet **is outside the HTTP scope that should be loaded into an isolated `orders` test context**.
 
 ```mermaid
 flowchart LR
     T["OrdersEndpointScopeTests<br/>STANDALONE"] --> O["orders<br/>OrderController"]
-    T -.->|"không bootstrap"| C["catalog<br/>CatalogController"]
+    T -.->|"not bootstrapped"| C["catalog<br/>CatalogController"]
     O --> L["orders.internal<br/>InMemoryOrderLookup"]
 ```
 
-## 3. Xác nhận chủ sở hữu controller trong mô hình tĩnh
+## 3. Confirming Controller Ownership in the Static Model
 
-Trước khi kiểm tra Spring MVC, hãy chứng minh `ApplicationModules` hiểu đúng package chứa controller.
+Before testing Spring MVC, prove that `ApplicationModules` understands the packages containing the controllers.
 
 ```java
 // src/test/java/com/acme/shop/ModuleOwnerContractTests.java
@@ -242,13 +242,13 @@ class ModuleOwnerContractTests {
 }
 ```
 
-`getModuleByType(...)` xác định module sở hữu **kiểu Java**, còn `getModuleForPackage(...)` hỏi quyền sở hữu **package**. Cả hai là thao tác trên mô hình tĩnh: test chưa biết controller có được Spring scan và tạo mapping hay không.
+`getModuleByType(...)` identifies the module owning a **Java type**, whereas `getModuleForPackage(...)` queries **package** ownership. Both are static-model operations: the test does not yet know whether Spring scans the controller and creates mappings.
 
-**Không kết luận chỉ từ tên package `web`.** Nếu ứng dụng cấu hình nested application modules hoặc custom detection strategy, một package `orders.web` có thể được gán vào một ranh giới khác dự đoán. Khi đó cần đọc ID được mô hình trả về, không suy bằng chuỗi `startsWith("orders")`.
+**Do not conclude ownership solely from a package named `web`.** If the application configures nested application modules or a custom detection strategy, a package `orders.web` might be assigned to a different boundary than expected. In that case, read the ID returned by the model rather than inferring with `startsWith("orders")`.
 
-## 4. Bootstrap riêng `orders` bằng `@ApplicationModuleTest`
+## 4. Bootstrapping Only `orders` with `@ApplicationModuleTest`
 
-Đặt lớp test **trong package của module mục tiêu**, ví dụ `com.acme.shop.orders`:
+Place the test class **in the target module's package**, e.g., `com.acme.shop.orders`:
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersEndpointScopeTests.java
@@ -279,24 +279,24 @@ class OrdersEndpointScopeTests {
     @Autowired
     RequestMappingHandlerMapping mappings;
 
-    // Các @Test được bổ sung ở những phần tiếp theo.
+    // @Test methods are added in the following sections.
 }
 ```
 
-**Cơ chế:**
+**Mechanism:**
 
-- `@ApplicationModuleTest` xác định module chứa package của lớp test. `STANDALONE` mặc định bootstrap **module orders**, không tự thêm `catalog`.
-- `WebEnvironment.MOCK` tạo mock Servlet web context, không mở HTTP server thật.
-- `@AutoConfigureMockMvc` tạo `MockMvc` để gửi request qua `DispatcherServlet` của Spring MVC.
-- `RequestMappingHandlerMapping` là registry các handler method MVC đang được ứng dụng **thực sự đăng ký trong context test**.
+- `@ApplicationModuleTest` identifies the module containing the test class's package. Default `STANDALONE` bootstraps **the `orders` module**, without automatically adding `catalog`.
+- `WebEnvironment.MOCK` creates a mock Servlet web context without opening a real HTTP server.
+- `@AutoConfigureMockMvc` creates `MockMvc` to dispatch requests through Spring MVC's `DispatcherServlet`.
+- `RequestMappingHandlerMapping` is the registry of MVC handler methods **actually registered in the test context**.
 
-Mặc dù đã giới hạn bootstrap, vẫn có thể xuất hiện một số mapping hạ tầng như xử lý lỗi mặc định tùy cấu hình Spring Boot. Ta sẽ **lọc controller thuộc namespace ứng dụng**, không đòi registry chỉ chứa một entry duy nhất.
+Even with restricted bootstrapping, some infrastructure mappings such as default error handling may still appear depending on Spring Boot configuration. We will **filter controllers belonging to the application namespace**, rather than requiring the registry to contain only one entry.
 
-**Lưu ý phiên bản:** `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc` là import của Spring Boot 3.x; từ Spring Boot 4, package test MVC được tổ chức lại. Đổi import đúng theo bản Spring Boot thực tế trước khi chạy test.
+**Version note:** `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc` is the Spring Boot 3.x import; starting with Spring Boot 4, MVC test packages are reorganized. Update the import to match your actual Spring Boot version before running tests.
 
-## 5. Gửi request tới endpoint thuộc module mục tiêu
+## 5. Sending Requests to Target Module Endpoints
 
-Bổ sung phương thức test vào **cùng lớp `OrdersEndpointScopeTests`**:
+Add a test method to **the same `OrdersEndpointScopeTests` class**:
 
 ```java
 import static org.springframework.test.web.servlet.request
@@ -315,17 +315,17 @@ void ordersEndpointIsCallable() throws Exception {
 }
 ```
 
-Test này chứng minh:
+This test proves:
 
-1. `GET /orders/order-100` được Spring MVC định tuyến tới một controller trong context test.
-2. Controller gọi `OrderLookup` thực trong module `orders`.
-3. Response được serialize thành JSON đúng hợp đồng.
+1. `GET /orders/order-100` is routed by Spring MVC to a controller in the test context.
+2. The controller calls the real `OrderLookup` inside the `orders` module.
+3. The response is serialized to JSON matching the contract.
 
-Nhưng **chỉ test dương tính chưa chứng minh context không chứa controller khác**. Một `@SpringBootTest` chạy toàn ứng dụng cũng có thể khiến request này trả 200. Ta phải kiểm tra thêm **endpoint nào được phép đăng ký và endpoint nào không**.
+However, **a positive test alone does not prove the context lacks other controllers**. A full-application `@SpringBootTest` could also return 200 for this request. We must additionally verify **which endpoints are allowed to be registered and which are not**.
 
-## 6. Kiểm tra endpoint ngoài module không được phục vụ
+## 6. Verifying Out-of-Module Endpoints Are Not Served
 
-Với `STANDALONE` và không có custom import/security gây nhiễu, thử gửi request tới route thuộc `catalog`:
+With `STANDALONE` and no interfering custom imports or security, try sending a request to `catalog`'s route:
 
 ```java
 @Test
@@ -335,16 +335,16 @@ void catalogEndpointIsNotExposedByOrdersTest() throws Exception {
 }
 ```
 
-Trong ứng dụng mẫu, kết quả dự kiến **404** vì `CatalogController` không được bootstrap. Đây là một kiểm tra thực tế hữu ích, nhưng có giới hạn:
+In the sample application, **404** is expected because `CatalogController` is not bootstrapped. This is a useful practical check, though it has limitations:
 
-- Có thể Spring Security từ chối request **trước khi tới handler**, trả 401/403 dù controller không tồn tại.
-- Có thể một fallback controller hoặc router khác đã đăng ký đường dẫn bắt mọi request.
-- Có thể URL đã đổi nên 404 xảy ra **dù controller vẫn ở trong context**.
-- Có thể route `/catalog/products` tồn tại nhưng tự trả 404 do dữ liệu/logic; chỉ nhìn status không phân biệt được hai trường hợp.
+- Spring Security might reject the request **before reaching any handler**, returning 401/403 even if the controller does not exist.
+- Another fallback controller or router might register a catch-all path.
+- The URL might have changed so 404 occurs **even though the controller is still in the context**.
+- The `/catalog/products` route might exist yet return 404 due to data/logic; checking status alone cannot distinguish these two cases.
 
-Do đó, **không dùng status 404 làm bằng chứng duy nhất của việc không có endpoint ngoài module**. Bước kiểm tra registry ở phần sau mới kiểm chứng trực tiếp một mapping đã được đăng ký hay chưa.
+Therefore, **do not use status 404 as the sole proof that no out-of-module endpoint exists**. The registry check in the next section directly verifies whether a mapping is registered.
 
-### Cùng status 404, nhưng hai ý nghĩa
+### Same Status 404, Two Meanings
 
 ```java
 @Test
@@ -354,36 +354,36 @@ void missingOrderReturnsBusinessNotFound() throws Exception {
 }
 ```
 
-Đây là 404 **bên trong một route hợp lệ**: `GET /orders/{id}` được đăng ký, `OrderLookup` trả `Optional.empty()`. Trái lại, `GET /catalog/products` trong test `orders` được kỳ vọng **không có route**.
+This is a 404 **inside a valid route**: `GET /orders/{id}` is registered, and `OrderLookup` returns `Optional.empty()`. Conversely, `GET /catalog/products` in the `orders` test is expected to have **no route**.
 
-| Request | Mapping tồn tại trong test orders? | HTTP status dự kiến | Ý nghĩa |
+| Request | Mapping Exists in `orders` Test? | Expected HTTP Status | Meaning |
 | --- | --- | --- | --- |
-| `GET /orders/order-100` | Có: `/orders/{id}` | 200 | Route và dữ liệu đều hợp lệ |
-| `GET /orders/unknown` | Có: `/orders/{id}` | 404 | Không tìm thấy đơn hàng |
-| `GET /catalog/products` | Không, nếu chỉ bootstraps orders | 404 | Không có controller catalog trong phạm vi test |
+| `GET /orders/order-100` | Yes: `/orders/{id}` | 200 | Both route and data are valid |
+| `GET /orders/unknown` | Yes: `/orders/{id}` | 404 | Order not found |
+| `GET /catalog/products` | No, if bootstrapping only `orders` | 404 | No `catalog` controller in test scope |
 
-## 7. Quan sát mọi handler method thực sự được đăng ký
+## 7. Inspecting All Actually Registered Handler Methods
 
-Trong Spring MVC, `RequestMappingHandlerMapping` quản lý ánh xạ giữa **`RequestMappingInfo`** và **`HandlerMethod`**. Ta có thể lấy registry bằng:
+In Spring MVC, `RequestMappingHandlerMapping` manages the mapping between **`RequestMappingInfo`** and **`HandlerMethod`**. We can retrieve the registry via:
 
 ```java
 Map<RequestMappingInfo, HandlerMethod> registered =
         mappings.getHandlerMethods();
 ```
 
-Thông tin then chốt:
+Key information:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `getHandlerMethods()` | Đọc các method mappings đã được Spring MVC đăng ký |
-| `RequestMappingInfo.getPatternValues()` | Lấy các pattern route, ví dụ `/orders/{id}` |
-| `getMethodsCondition().getMethods()` | Xem HTTP method được giới hạn, ví dụ `GET` |
-| `getConsumesCondition()` | Điều kiện Content-Type của request, khi khai báo |
-| `getProducesCondition()` | Điều kiện media type của response, khi khai báo |
-| `HandlerMethod.getBeanType()` | Lớp controller định nghĩa handler method |
-| `HandlerMethod.getMethod().getName()` | Tên phương thức Java được ánh xạ |
+| `getHandlerMethods()` | Reads method mappings registered by Spring MVC |
+| `RequestMappingInfo.getPatternValues()` | Gets route patterns, e.g., `/orders/{id}` |
+| `getMethodsCondition().getMethods()` | Inspects constrained HTTP methods, e.g., `GET` |
+| `getConsumesCondition()` | Request Content-Type condition, when declared |
+| `getProducesCondition()` | Response media type condition, when declared |
+| `HandlerMethod.getBeanType()` | Controller class defining the handler method |
+| `HandlerMethod.getMethod().getName()` | Name of the mapped Java method |
 
-Ví dụ in các mapping thuộc namespace ứng dụng:
+Example printing mappings belonging to the application namespace:
 
 ```java
 @Test
@@ -405,19 +405,19 @@ void printApplicationControllerMappings() {
 }
 ```
 
-Với ví dụ tối giản, đầu ra gần như:
+In the minimal example, the output looks roughly like:
 
 ```text
 [GET] /orders/{id} -> com.acme.shop.orders.web.OrderController#find
 ```
 
-Đây là **đầu ra minh họa**, không phải snapshot nguyên văn bắt buộc. Tùy cấu hình, Spring MVC còn có mapping tới `BasicErrorController`, static resources, endpoint của thư viện hoặc các framework handler khác. Việc lọc theo namespace `com.acme.shop.` giúp ta tập trung vào web adapter do đội phát triển sở hữu.
+This is **illustrative output**, not a mandatory verbatim snapshot. Depending on configuration, Spring MVC may also have mappings for `BasicErrorController`, static resources, library endpoints, or other framework handlers. Filtering by the `com.acme.shop.` namespace keeps focus on web adapters owned by the development team.
 
-### Một route có nhiều điều kiện
+### One Route Can Have Multiple Conditions
 
-Hai mapping cùng pattern `/orders` vẫn có thể khác nhau về `GET`/`POST`, `consumes`, `produces` hay headers. Vì vậy **chỉ so khớp chuỗi path không đủ** nếu mục tiêu là khẳng định một HTTP contract chính xác.
+Two mappings sharing the `/orders` pattern can still differ by `GET`/`POST`, `consumes`, `produces`, or headers. Thus **matching only the path string is insufficient** when asserting an exact HTTP contract.
 
-Ví dụ dùng `getMethodsCondition().getMethods()` để bảo đảm route `GET /orders/{id}` tồn tại:
+Example using `getMethodsCondition().getMethods()` to ensure the `GET /orders/{id}` route exists:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -441,11 +441,11 @@ void getOrderRouteIsRegisteredOnOrderController() {
 }
 ```
 
-Đây là assertion cho **route pattern được đăng ký**, không phụ thuộc một đơn hàng cụ thể tồn tại hay không. Khi controller đổi path hoặc HTTP method mà không sửa test, test báo hiệu hợp đồng web đã thay đổi.
+This asserts the **registered route pattern**, independent of whether a specific order exists. If the controller changes its path or HTTP method without updating the test, the test signals that the web contract changed.
 
-## 8. Kiểm tra không có controller của module khác
+## 8. Verifying No Other Module's Controller Is Present
 
-Thêm assertion trực tiếp vào registry:
+Add a direct assertion against the registry:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -468,16 +468,16 @@ void onlyExpectedApplicationControllersAreRegistered() {
 }
 ```
 
-Test này mạnh hơn việc chỉ gửi `GET /catalog/products` và đòi 404: nó xác minh **`CatalogController` không có handler method nào trong registry của module test**.
+This test is stronger than just calling `GET /catalog/products` and expecting 404: it verifies **`CatalogController` has no handler methods in the module test's registry**.
 
-Tuy nhiên, liệt kê hai lớp cụ thể mới bảo vệ đúng hai lớp đó. Khi có hàng chục controller, một controller từ module thứ ba có thể vô tình lọt vào context mà test không nêu tên. Giải pháp là xây assertion dựa trên **mọi handler thuộc namespace ứng dụng**, rồi hỏi mô hình `ApplicationModules` controller đó thuộc module nào.
+However, listing two specific classes only protects those two classes. With dozens of controllers, a controller from a third module could slip into the context unnamed by the test. The solution is to build an assertion over **every handler in the application namespace**, asking the `ApplicationModules` model which module owns that controller.
 
-## 9. Quality gate: mọi application handler phải thuộc module mục tiêu
+## 9. Quality Gate: Every Application Handler Must Belong to the Target Module
 
-Đây là phần quan trọng nhất của bài. Ta kết hợp **mô hình tĩnh** và **registry runtime**:
+This is the most important part of the lesson. We combine **the static model** and **the runtime registry**:
 
 ```java
-// Có thể đặt trực tiếp trong OrdersEndpointScopeTests.
+// Can be placed directly in OrdersEndpointScopeTests.
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.acme.shop.ShopApplication;
 import java.util.ArrayList;
@@ -494,14 +494,14 @@ void allApplicationHandlerMethodsBelongToOrders() {
     mappings.getHandlerMethods().forEach((info, handler) -> {
         Class<?> controllerType = handler.getBeanType();
 
-        // Chỉ kiểm tra các controller do ứng dụng sở hữu.
+        // Only inspect controllers owned by the application.
         if (!controllerType.getName().startsWith("com.acme.shop.")) {
             return;
         }
 
         String owner = modules.getModuleByType(controllerType)
                 .map(module -> module.getIdentifier().toString())
-                .orElse("<không được gán module>");
+                .orElse("<no module assigned>");
 
         if (!"orders".equals(owner)) {
             unexpected.add(String.format(
@@ -518,39 +518,39 @@ void allApplicationHandlerMethodsBelongToOrders() {
 }
 ```
 
-**Cách hoạt động:**
+**How it works:**
 
-1. `mappings.getHandlerMethods()` cung cấp các MVC endpoint **đang thực sự được đăng ký**.
-2. Chỉ chọn các controller trong namespace ứng dụng `com.acme.shop.`, tránh nhầm mapping nền tảng với endpoint nghiệp vụ.
-3. `modules.getModuleByType(controllerType)` xác định module sở hữu class controller.
-4. Nếu owner khác `orders` hoặc kiểu đó không thuộc module nào, assertion thất bại và in tên class cùng route để điều tra.
+1. `mappings.getHandlerMethods()` provides the MVC endpoints **actually registered**.
+2. Selects only controllers in the application namespace `com.acme.shop.`, avoiding mistaking platform mappings for business endpoints.
+3. `modules.getModuleByType(controllerType)` determines the module owning the controller class.
+4. If the owner is anything other than `orders` or the type belongs to no module, the assertion fails and prints the class name and routes for investigation.
 
-Đây là **test phạm vi bootstrap**, không chỉ là test hợp đồng HTTP. Nó sẽ phát hiện một `CatalogController` bị đưa vào context kể cả khi test không biết trước path `/catalog/products`.
+This is a **bootstrap scope test**, not just an HTTP contract test. It catches a `CatalogController` pulled into the context even when the test does not know the `/catalog/products` path in advance.
 
-### Giới hạn của assertion trên
+### Limitations of the Assertion Above
 
-- Chỉ kiểm tra những **handler method hiện có trong `RequestMappingHandlerMapping`**. Một controller không được scan hoặc không có mapping sẽ không xuất hiện; phải có thêm test dương tính cho endpoint bắt buộc.
-- Nó không tự kiểm tra **functional router** (ví dụ `RouterFunction`) hoặc endpoint được đăng ký qua cơ chế khác MVC `@RequestMapping`.
-- Nếu controller được proxy bằng kỹ thuật đặc biệt, `HandlerMethod.getBeanType()` có thể cần chuẩn hóa về user class trước khi tra cứu owner. Với các `@RestController` thông thường ở ví dụ, kiểu trả về là lớp controller.
-- Bộ lọc tiền tố `com.acme.shop.` phải phù hợp với **các root package thực** của ứng dụng. Nếu dự án có `@Modulithic(additionalPackages = ...)`, hãy bao gồm các namespace bổ sung khi xác minh.
-- Assertion kiểm tra **tính sở hữu của class**, không chứng minh route đó hợp lý về API, security hoặc thiết kế REST.
+- It only checks **handler methods currently in `RequestMappingHandlerMapping`**. An unscanned controller or one with no mappings will not appear; you must still have positive tests for required endpoints.
+- It does not automatically check **functional routers** (e.g., `RouterFunction`) or endpoints registered via mechanisms other than MVC `@RequestMapping`.
+- If a controller is proxied by a special mechanism, `HandlerMethod.getBeanType()` may need to be unwrapped to the user class before looking up ownership. For ordinary `@RestController`s in the example, the returned type is the controller class.
+- The `com.acme.shop.` prefix filter must match **the actual root packages** of the application. If the project has `@Modulithic(additionalPackages = ...)`, include those additional namespaces when verifying.
+- The assertion checks **class ownership**; it does not prove a route is sound in terms of API design, security, or REST conventions.
 
-Không nên chỉ cho phép bất kỳ class nào có package bắt đầu bằng `com.acme.shop.orders` rồi coi là đúng. Với nested module (ví dụ `orders.payments`), class có cùng tiền tố package vẫn có thể thuộc **module con khác**. Cách hỏi `getModuleByType(...)` chính xác hơn suy owner bằng chuỗi package.
+You should not merely allow any class whose package starts with `com.acme.shop.orders` and treat it as valid. With nested modules (e.g., `orders.payments`), classes sharing the same package prefix can still belong to **a different submodule**. Querying `getModuleByType(...)` is more accurate than inferring ownership from package strings.
 
-## 10. Khi mở rộng bootstrap, kỳ vọng endpoint cũng phải thay đổi
+## 10. When Expanding Bootstrap, Endpoint Expectations Must Change Too
 
-Một test có thể chủ động khởi tạo thêm module để kiểm thử phối hợp. Khi đó **không được giữ nguyên assertion “tất cả endpoint thuộc orders”** nếu chính thiết kế test cho phép controller của module khác.
+A test can intentionally initialize additional modules to test collaboration. In that case, **do not keep the "all endpoints belong to orders" assertion** when the test design itself permits another module's controllers.
 
-| Cấu hình `@ApplicationModuleTest` | Module được bootstrap | Hợp đồng endpoint nên xác minh |
+| `@ApplicationModuleTest` Config | Bootstrapped Modules | Endpoint Contract to Verify |
 | --- | --- | --- |
-| `mode = STANDALONE` | Chỉ `orders` | Application controllers thuộc `orders` |
-| `mode = DIRECT_DEPENDENCIES` | `orders` + các module mà `orders` phụ thuộc trực tiếp | Controllers thuộc tập module được cho phép nếu chúng có mapping |
-| `mode = ALL_DEPENDENCIES` | `orders` + các dependency bắc cầu | Controllers thuộc tập module được cho phép nếu chúng có mapping |
-| `extraIncludes = "catalog"` | Cố ý bổ sung `catalog` bất kể chiều dependency | Có thể có `CatalogController` trong test context |
+| `mode = STANDALONE` | Only `orders` | Application controllers belong to `orders` |
+| `mode = DIRECT_DEPENDENCIES` | `orders` + modules `orders` directly depends on | Controllers belong to the allowed module set if they have mappings |
+| `mode = ALL_DEPENDENCIES` | `orders` + transitive dependencies | Controllers belong to the allowed module set if they have mappings |
+| `extraIncludes = "catalog"` | Explicitly includes `catalog` regardless of dependency direction | `CatalogController` may be present in the test context |
 
-Trong **ví dụ hai module độc lập** ở mục 2, `orders` chưa tham chiếu class nào của `catalog`. Vì thế chuyển từ `STANDALONE` sang `DIRECT_DEPENDENCIES` **không tự làm xuất hiện `catalog`**. Chỉ khi có dependency thực sự hoặc dùng `extraIncludes` có chủ đích, phạm vi mới mở rộng.
+In **the two independent modules example** from section 2, `orders` does not reference any class in `catalog`. Therefore switching from `STANDALONE` to `DIRECT_DEPENDENCIES` **does not automatically pull in `catalog`**. Scope only expands when there is an actual dependency or `extraIncludes` is intentionally used.
 
-### Thử mở rộng bằng `extraIncludes`
+### Trying Expansion with `extraIncludes`
 
 ```java
 package com.acme.shop.orders;
@@ -561,37 +561,37 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 @ApplicationModuleTest(extraIncludes = "catalog")
 @AutoConfigureMockMvc
 class OrdersWithCatalogEndpointsTests {
-    // Với catalog được bao gồm và web context phù hợp,
-    // GET /catalog/products có thể được đăng ký.
+    // With catalog included and an appropriate web context,
+    // GET /catalog/products may be registered.
 }
 ```
 
-Đừng chép nguyên test `allApplicationHandlerMethodsBelongToOrders()` sang lớp này rồi gọi hành vi thất bại là lỗi framework: **scope đã thay đổi có chủ đích**.
+Do not copy `allApplicationHandlerMethodsBelongToOrders()` verbatim into this class and call the failure a framework bug: **the scope was changed intentionally**.
 
-### Assertion cho một tập module được phép
+### Assertion for an Allowed Set of Modules
 
-Khi cần test tích hợp nhiều module, thay `"orders".equals(owner)` bằng:
+When testing multi-module integration, replace `"orders".equals(owner)` with:
 
 ```java
 import java.util.Set;
 
 Set<String> allowedOwners = Set.of("orders", "catalog");
 
-// Trong vòng duyệt handler:
+// Inside the handler loop:
 if (!allowedOwners.contains(owner)) {
     unexpected.add("Unexpected endpoint owner " + owner
             + " for " + controllerType.getName());
 }
 ```
 
-Ví dụ trên là đoạn thay thế trong logic test ở mục 9, **không phải lớp Java hoàn chỉnh**. Nên tạo hai bộ test rõ mục tiêu: một bộ khẳng định **isolation của module orders**, một bộ khẳng định **sự tích hợp được cho phép với catalog**.
+The snippet above is a replacement fragment inside the test logic from section 9, **not a complete Java class**. Create two clearly purposed test suites: one asserting **`orders` module isolation**, and one asserting **permitted integration with `catalog`**.
 
-## 11. Phát hiện controller bị đưa vào context ngoài ý muốn
+## 11. Catching Controllers Pulled Into the Context Unintentionally
 
-Một nguyên nhân phổ biến là import trực tiếp bean cấu hình/handler:
+A common cause is directly importing configuration/handler beans:
 
 ```java
-// MINH HỌA SAI PHẠM VI — không đưa vào test isolation chính
+// ILLUSTRATION OF WRONG SCOPE — do not put in main isolation tests
 @Import(com.acme.shop.catalog.web.CatalogController.class)
 @ApplicationModuleTest
 @AutoConfigureMockMvc
@@ -599,45 +599,45 @@ class OrdersAccidentallyImportingCatalogTests {
 }
 ```
 
-Nếu class này được Spring tạo bean như controller, `RequestMappingHandlerMapping` có thể đăng ký `GET /catalog/products` **dù bootstrap mode vẫn là STANDALONE**. Điều đó minh họa lý do chỉ dựa vào tên annotation test hoặc log bootstrap chưa đủ để chứng minh mọi endpoint trong context đều đúng phạm vi.
+If Spring creates this class as a controller bean, `RequestMappingHandlerMapping` can register `GET /catalog/products` **even though the bootstrap mode is still STANDALONE**. This illustrates why relying only on test annotation names or bootstrap logs is insufficient to prove all endpoints in the context are within scope.
 
-Test duyệt mọi handler ở mục 9 sẽ bắt được `CatalogController` có owner `catalog`.
+The handler-scanning test in section 9 will catch `CatalogController` with owner `catalog`.
 
-Tương tự, một `@ComponentScan` quá rộng trong cấu hình test hoặc cấu hình `@Import` lấy vào những `@Configuration` không phù hợp có thể vô tình mang thêm controller. Để sửa:
+Similarly, an overly broad `@ComponentScan` in test configuration or `@Import` bringing in inappropriate `@Configuration` classes can accidentally pull in extra controllers. To fix this:
 
-1. Xem vì sao bean/controller đó được tạo.
-2. Kiểm tra annotation `@Import`, `@ComponentScan`, `extraIncludes` và custom test configuration.
-3. Thu hẹp cấu hình nếu mục tiêu là test isolation; hoặc điều chỉnh tập owner được phép nếu thật sự đang test tích hợp.
-4. Chạy lại assertion registry và HTTP tests.
+1. Find out why that bean/controller was created.
+2. Check `@Import`, `@ComponentScan`, `extraIncludes`, and custom test configurations.
+3. Narrow the configuration if isolation testing is the goal; or adjust the allowed owner set if genuinely testing integration.
+4. Rerun registry assertions and HTTP tests.
 
-**Đừng “sửa” bằng cách bỏ qua endpoint lạ trong báo cáo** nếu chưa có quyết định kiến trúc cho phép nó.
+**Do not "fix" it by ignoring the foreign endpoint in the report** unless an architectural decision permits it.
 
-## 12. Phân biệt API công khai và sự tồn tại của endpoint
+## 12. Distinguishing Public Java API from Endpoint Existence
 
-Một controller nằm trong `orders.web` có thể là chi tiết **nội bộ của module** theo quy tắc package Spring Modulith, nhưng lại phục vụ HTTP request bên ngoài ứng dụng.
+A controller inside `orders.web` may be a **module-internal** detail under Spring Modulith's package rules, yet serve external HTTP requests for the application.
 
-Hai khái niệm không mâu thuẫn:
+These two concepts do not conflict:
 
-- **API module Java**: những kiểu mà module khác được phép tham chiếu trực tiếp, ví dụ `orders.OrderLookup`.
-- **API HTTP**: những đường dẫn/method được triển khai bởi web adapter, ví dụ `GET /orders/{id}`.
+- **Java module API**: types that other modules are permitted to reference directly, e.g., `orders.OrderLookup`.
+- **HTTP API**: paths/methods implemented by the web adapter, e.g., `GET /orders/{id}`.
 
-`orders.web.OrderController` có thể là kiểu không được module `catalog` import trực tiếp, nhưng HTTP client vẫn gọi được endpoint của nó khi ứng dụng đầy đủ chạy.
+`orders.web.OrderController` may be a type that the `catalog` module cannot import directly, while HTTP clients can still call its endpoints when the full application runs.
 
-| Kiểm tra | Điều xác nhận |
+| Check | What It Confirms |
 | --- | --- |
-| `getModuleByType(OrderController.class)` | Controller thuộc application module `orders` |
-| `getNamedInterfaces()` | Java types nào của `orders` được công bố cho module khác |
-| `RequestMappingHandlerMapping` | Controller method nào được đăng ký thành endpoint MVC |
-| `MockMvc` | Request đi qua MVC processing và trả status/body gì |
-| `ApplicationModules.verify()` | Phụ thuộc Java giữa các module có tuân thủ ranh giới |
+| `getModuleByType(OrderController.class)` | Controller belongs to the `orders` application module |
+| `getNamedInterfaces()` | Which Java types of `orders` are exposed to other modules |
+| `RequestMappingHandlerMapping` | Which controller methods are registered as MVC endpoints |
+| `MockMvc` | Requests pass through MVC processing and what status/body are returned |
+| `ApplicationModules.verify()` | Java dependencies between modules obey boundaries |
 
-**Đừng coi `@RestController` là một `@NamedInterface`**, và đừng coi một Java class `public` tự động tạo HTTP endpoint. Cần hiểu riêng cơ chế của framework web và của mô hình module.
+**Do not treat `@RestController` as a `@NamedInterface`**, and do not assume a `public` Java class automatically creates an HTTP endpoint. Understand the web framework mechanism and the module model separately.
 
-## 13. Kiểm thử ở vị trí khác package module
+## 13. Testing Outside the Module Package
 
-Thông thường, đặt `OrdersEndpointScopeTests` trong `com.acme.shop.orders` là cách ngắn nhất để Spring Modulith suy ra module cần test.
+Normally, placing `OrdersEndpointScopeTests` in `com.acme.shop.orders` is the shortest way for Spring Modulith to infer the module to test.
 
-Nếu test đặt trong package chung `com.acme.shop.testing`, có thể chỉ định module tường minh (Spring Modulith 1.3+):
+If the test resides in a shared package `com.acme.shop.testing`, you can specify the module explicitly (Spring Modulith 1.3+):
 
 ```java
 // src/test/java/com/acme/shop/testing/OrdersHttpScopeTests.java
@@ -653,28 +653,28 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 )
 @AutoConfigureMockMvc
 class OrdersHttpScopeTests {
-    // @Autowired MockMvc, RequestMappingHandlerMapping và các test.
+    // @Autowired MockMvc, RequestMappingHandlerMapping, and tests.
 }
 ```
 
-`module = "orders"` dùng **định danh logic module**, không phải display name hoặc đường dẫn package đầy đủ. Khi ứng dụng có cách đặt tên module tùy chỉnh, in `ApplicationModules.stream().map(getIdentifier...)` để xác định ID thực tế.
+`module = "orders"` uses the **module logical identifier**, not the display name or full package path. When an application uses a custom module naming strategy, print `ApplicationModules.stream().map(getIdentifier...)` to find the actual ID.
 
-Nếu đặt test ở package `com.acme.shop.catalog` nhưng lại kỳ vọng nó chỉ bootstrap `orders`, kết quả sẽ trái với cách suy module mặc định. Kiểm tra tên package của **lớp test** trước khi nghi ngờ `MockMvc` hoặc route mapping.
+If you place the test in package `com.acme.shop.catalog` yet expect it to bootstrap only `orders`, the outcome will contradict default module inference. Check **the test class's package name** before suspecting `MockMvc` or route mappings.
 
-## 14. Spring Security, Actuator và các handler ngoài MVC
+## 14. Spring Security, Actuator, and Non-MVC Handlers
 
-### Security có thể che khuất kết quả kiểm tra route
+### Security Can Obscure Route Checks
 
-Trong ứng dụng có Spring Security, request tới một URL không tồn tại có thể bị filter từ chối trước khi MVC xác định handler, trả 401 hoặc 403 thay vì 404. Do đó:
+In an application with Spring Security, a request to a nonexistent URL can be rejected by filters before MVC resolves a handler, returning 401 or 403 instead of 404. Therefore:
 
-- Dùng **registry mapping** để xác nhận controller/route có được đăng ký không.
-- Dùng HTTP test có principal, role và CSRF phù hợp để kiểm tra contract bảo mật.
-- Không tự động thêm `@AutoConfigureMockMvc(addFilters = false)` chỉ để biến 403 thành 404. Nếu thật sự test ngoài security, nêu rõ mục đích và giữ security test riêng.
+- Use **the mapping registry** to confirm whether a controller/route is registered.
+- Use HTTP tests with appropriate principals, roles, and CSRF to verify security contracts.
+- Do not automatically add `@AutoConfigureMockMvc(addFilters = false)` just to turn 403 into 404. If genuinely testing without security, state that purpose clearly and keep separate security tests.
 
-Ví dụ khi test endpoint cần xác thực:
+Example when testing an authenticated endpoint:
 
 ```java
-// Cần spring-security-test trong test classpath.
+// Requires spring-security-test on the test classpath.
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.user;
 
@@ -683,33 +683,33 @@ mvc.perform(get("/orders/order-100")
         .andExpect(status().isOk());
 ```
 
-Ví dụ giả định chính sách ứng dụng cho phép role `CUSTOMER`. Với request thay đổi trạng thái qua POST/PUT/DELETE và bật CSRF, cần thêm `.with(csrf())` theo cấu hình security.
+The example assumes the application policy permits the `CUSTOMER` role. For state-changing requests via POST/PUT/DELETE with CSRF enabled, also add `.with(csrf())` per the security configuration.
 
-### Mapping framework không phải endpoint nghiệp vụ từ module khác
+### Framework Mappings Are Not Business Endpoints from Other Modules
 
-Spring Boot có thể đăng ký `/error` hoặc những handler infrastructure. Nếu có Actuator, endpoint quản lý có thể nằm ở context hoặc cổng quản trị riêng. Chúng không nhất thiết do `RequestMappingHandlerMapping` chính của ứng dụng quản lý cùng cách với business controller.
+Spring Boot may register `/error` or infrastructure handlers. With Actuator, management endpoints may reside in a separate management context or port. They are not necessarily managed by the application's primary `RequestMappingHandlerMapping` in the same way as business controllers.
 
-Khi kiểm tra isolation:
+When verifying isolation:
 
-- **Không** khẳng định tổng số `getHandlerMethods().size()` luôn bằng 1.
-- **Không** coi một handler framework ở `org.springframework...` là vi phạm module nghiệp vụ.
-- **Không** dùng kiểm tra annotation controller để suy rằng **mọi route** của hệ thống đã được kiểm kê; còn có static resources, functional routing hoặc WebFlux.
+- **Do not** assert that total `getHandlerMethods().size()` is always 1.
+- **Do not** treat a framework handler under `org.springframework...` as a business module violation.
+- **Do not** rely on controller annotation scanning to assume **every route** in the system is inventoried; static resources, functional routing, or WebFlux may also exist.
 
-Nếu dự án dùng **Spring WebFlux** thay vì Spring MVC, bạn phải kiểm tra `RequestMappingHandlerMapping` thuộc package reactive (`org.springframework.web.reactive.result.method.annotation`) hoặc `RouterFunctionMapping` tùy cách khai báo endpoint. Bài này chủ đích tập trung **Spring MVC có `@RestController`**.
+If the project uses **Spring WebFlux** instead of Spring MVC, inspect `RequestMappingHandlerMapping` in the reactive package (`org.springframework.web.reactive.result.method.annotation`) or `RouterFunctionMapping` depending on how endpoints are declared. This lesson intentionally focuses on **Spring MVC with `@RestController`**.
 
-### Multiple web contexts và management port
+### Multiple Web Contexts and Management Port
 
-Khi chạy `webEnvironment = MOCK`, các assertion xác minh **context test hiện tại**. Nếu Actuator được tách sang management context/port khi deploy, test không mặc nhiên kiểm tra mọi endpoint tại cổng quản trị. Muốn bảo vệ API quản trị, cần thêm test và cấu hình đúng context/cổng tương ứng.
+When running `webEnvironment = MOCK`, assertions verify **the current test context**. If Actuator is separated onto a management context/port in deployment, tests do not implicitly check every endpoint on the management port. To protect management APIs, add tests and configuration targeting the appropriate context/port.
 
-## 15. Quality gate CI cho quyền sở hữu endpoint
+## 15. CI Quality Gate for Endpoint Ownership
 
-Một bộ kiểm thử đáng tin cậy nên bảo vệ ba ràng buộc:
+A reliable test suite should protect three constraints:
 
-1. **Static ownership:** `OrderController` thuộc `orders`; `CatalogController` thuộc `catalog`.
-2. **Runtime registration/scope:** test standalone `orders` phải có `GET /orders/{id}` và không được đăng ký application controller thuộc module khác.
-3. **HTTP behavior:** request hợp lệ, không tìm thấy dữ liệu và các response contract hoạt động đúng qua MVC.
+1. **Static ownership:** `OrderController` belongs to `orders`; `CatalogController` belongs to `catalog`.
+2. **Runtime registration/scope:** standalone `orders` tests must have `GET /orders/{id}` and must not register application controllers from other modules.
+3. **HTTP behavior:** valid requests, missing data, and response contracts work properly through MVC.
 
-Thêm bài kiểm chứng kiến trúc độc lập:
+Add an independent architecture verification test:
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -727,91 +727,91 @@ class ModuleArchitectureTests {
 }
 ```
 
-| Nhóm test | Phát hiện lỗi gì? | Không chứng minh điều gì? |
+| Test Group | What Errors It Catches | What It Does Not Prove |
 | --- | --- | --- |
-| `getModuleByType(...)` | Controller bị chuyển nhầm package/module | Controller đã đăng ký endpoint |
-| `RequestMappingHandlerMapping` | Route mất, đổi method/path, controller ngoài module lọt vào context | Endpoint trả dữ liệu nghiệp vụ đúng |
-| `MockMvc` | Routing, status, JSON, validation, response behavior | Không chứng minh toàn bộ mapping chỉ thuộc module |
-| `ApplicationModules.verify()` | Vòng phụ thuộc, truy cập phần nội bộ, giới hạn `allowedDependencies` | Không kiểm chứng tất cả endpoint của Spring MVC |
-| `@ApplicationModuleTest` cùng integration tests | Wiring/module behavior, sự kiện và database theo cấu hình | Không thể thay thế mọi test end-to-end |
+| `getModuleByType(...)` | Controller moved to wrong package/module | Whether the controller registered endpoints |
+| `RequestMappingHandlerMapping` | Missing routes, changed method/path, out-of-module controllers entering context | Whether endpoint returns right business data |
+| `MockMvc` | Routing, status, JSON, validation, response behavior | Does not prove all mappings belong only to the module |
+| `ApplicationModules.verify()` | Dependency cycles, accessing internals, `allowedDependencies` violations | Does not verify all Spring MVC endpoints |
+| `@ApplicationModuleTest` with integration tests | Wiring/module behavior, events, and database per config | Cannot replace all end-to-end tests |
 
-Đặt các bài test trong `src/test/java` và cho CI chạy JUnit 5 qua Gradle/Maven:
+Place tests in `src/test/java` and have CI run JUnit 5 via Gradle/Maven:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./mvnw test
 ```
 
-Nếu nhóm tách integration tests sang profile hoặc task khác, pipeline phải chạy đúng các task đó. Những test HTTP module dùng in-memory service không chứng minh transaction đã commit, event đã được phát hoặc listener xử lý thành công. Bổ sung `@ApplicationModuleTest` với database/test containers và bài test sự kiện khi chức năng sản xuất yêu cầu.
+If the team separates integration tests into another profile or task, the pipeline must run those tasks as well. Module HTTP tests using in-memory services do not prove transactions committed, events were published, or listeners succeeded. Add `@ApplicationModuleTest` with database/Testcontainers and event tests when production features require them.
 
-**Không sử dụng `verify()` làm thay thế cho test scope**: một cấu hình `@Import(CatalogController.class)` trong test có thể làm lộ endpoint không mong muốn mà dependency tĩnh của production vẫn hợp lệ. Ngược lại, một HTTP test xanh không chứng minh mô hình module không có phụ thuộc sai.
+**Do not use `verify()` as a substitute for scope tests**: a `@Import(CatalogController.class)` in a test can expose unwanted endpoints while production static dependencies remain valid. Conversely, a passing HTTP test does not prove the module model has no invalid dependencies.
 
-## 16. Chẩn đoán sai lệch thường gặp
+## 16. Diagnosing Common Discrepancies
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `OrderController` thuộc `orders` nhưng không có mapping | Class không được tạo bean, thiếu annotation, test bootstrap sai module | Đọc registry, package scanning và `@RestController` |
-| `GET /orders/order-100` trả 404 | Không có route hoặc service không có dữ liệu | Kiểm tra mapping trước, sau đó kiểm tra kết quả nghiệp vụ |
-| `GET /catalog/products` trả 200 trong test orders | Catalog controller được bootstrap hoặc import vào context | Xem `extraIncludes`, `@Import`, component scan và handler owner |
-| `GET /catalog/products` trả 403 | Spring Security chặn trước routing | Kiểm tra security và registry, không kết luận endpoint đã/không tồn tại từ 403 |
-| Registry có nhiều handler hơn số controller | Mapping framework, `/error`, actuator hoặc nhiều method mỗi controller | Lọc namespace ứng dụng và owner thực |
-| Thấy `/orders/{id}`, nhưng test gửi `/orders/id` lỗi | Mapping tồn tại; dữ liệu `id` không tồn tại hoặc filter khác | Kiểm tra test data và logic service |
-| Chuyển test sang `DIRECT_DEPENDENCIES` làm xuất hiện controller khác | Có dependency module thực hoặc import/config bổ sung | Điều chỉnh tập owner cho phép hoặc quay về `STANDALONE` |
-| Dùng tiền tố `orders.` để quyết định owner sai | Có nested module hoặc detection strategy khác mặc định | Dùng `getModuleByType(...)` |
-| Lớp handler từ module khác không được phát hiện | Filter namespace `com.acme.shop.` quá hẹp | Bổ sung các root package ứng dụng được cấu hình |
-| Bộ kiểm tra không thấy functional endpoint | Endpoint khai báo bằng `RouterFunction`/WebFlux | Dùng registry/hạ tầng thích hợp cho web stack đó |
-| HTTP test xanh nhưng DB/event lỗi | Test đang dùng in-memory service hoặc mock | Bổ sung DB/event integration tests |
+| `OrderController` belongs to `orders` but has no mapping | Class not instantiated as bean, missing annotation, test bootstraps wrong module | Inspect registry, package scanning, and `@RestController` |
+| `GET /orders/order-100` returns 404 | Route missing or service has no data | Check mappings first, then check business outcome |
+| `GET /catalog/products` returns 200 in `orders` test | Catalog controller bootstrapped or imported into context | Check `extraIncludes`, `@Import`, component scan, and handler owners |
+| `GET /catalog/products` returns 403 | Spring Security blocks before routing | Check security and registry; do not infer endpoint existence from 403 |
+| Registry has more handlers than controllers | Framework mappings, `/error`, Actuator, or multiple methods per controller | Filter by application namespace and actual owner |
+| Sees `/orders/{id}`, yet test calling `/orders/id` fails | Mapping exists; data for `id` missing or another filter intervenes | Check test data and service logic |
+| Switching test to `DIRECT_DEPENDENCIES` brings in another controller | Real module dependency or extra import/config | Adjust allowed owner set or revert to `STANDALONE` |
+| Using `orders.` prefix assigns ownership wrongly | Nested modules or non-default detection strategy | Use `getModuleByType(...)` |
+| Handler class from another module not detected | Namespace filter `com.acme.shop.` too narrow | Include configured application root packages |
+| Checker misses functional endpoints | Endpoints declared with `RouterFunction`/WebFlux | Use registry/infrastructure suited to that web stack |
+| HTTP tests pass, yet DB/events fail | Tests use in-memory services or mocks | Add DB/event integration tests |
 
-### Quy trình điều tra 5 bước
+### 5-Step Investigation Workflow
 
-1. **Owner:** xác định class controller thực thuộc module nào bằng `ApplicationModules.getModuleByType(...)`.
-2. **Bootstrap:** xác định `STANDALONE` hay mode mở rộng, package lớp test, `extraIncludes` và `@Import`.
-3. **Registry:** in `RequestMappingHandlerMapping.getHandlerMethods()` để đọc method/path/controller đã đăng ký.
-4. **HTTP:** gọi route qua `MockMvc`, xem status, JSON và cách filter/security xử lý.
-5. **Quality gate:** chạy assertion owner/scope, `ApplicationModules.verify()` và các test hành vi có liên quan.
+1. **Owner:** determine which module actually owns the controller class via `ApplicationModules.getModuleByType(...)`.
+2. **Bootstrap:** check `STANDALONE` vs. expanded mode, test class package, `extraIncludes`, and `@Import`.
+3. **Registry:** print `RequestMappingHandlerMapping.getHandlerMethods()` to read registered methods/paths/controllers.
+4. **HTTP:** call routes via `MockMvc`, inspecting status, JSON, and filter/security handling.
+5. **Quality gate:** run owner/scope assertions, `ApplicationModules.verify()`, and related behavioral tests.
 
-## 17. Bài thực hành
+## 17. Hands-On Exercise
 
-**Bối cảnh:** Nhóm phát triển muốn khẳng định test module `orders` **không vô tình tạo ra endpoint của module `catalog`**, đồng thời vẫn kiểm tra hành vi truy vấn đơn hàng qua HTTP.
+**Scenario:** The development team wants to confirm that `orders` module tests **do not accidentally expose `catalog` module endpoints**, while still verifying order lookup behavior over HTTP.
 
-**Các bước:**
+**Steps:**
 
-1. Tạo `ShopApplication`, module `orders`, `catalog`, các API và controller theo mục 2.
-2. Viết `ModuleOwnerContractTests` để xác nhận `OrderController → orders`, `CatalogController → catalog`.
-3. Tạo `OrdersEndpointScopeTests` bên dưới `com.acme.shop.orders` với `@ApplicationModuleTest(mode = STANDALONE)` và `@AutoConfigureMockMvc`.
-4. Viết HTTP test `GET /orders/order-100` trả 200 và `GET /orders/unknown` trả 404 do dữ liệu.
-5. Thử `GET /catalog/products` và giải thích vì sao dự kiến 404 trong context standalone không có Spring Security.
-6. In registry `RequestMappingHandlerMapping`; chỉ ra rõ pattern `/orders/{id}`, HTTP method GET và `OrderController#find`.
-7. Viết assertion route `GET /orders/{id}` được đăng ký; sau đó viết assertion mọi application handler đều có owner `orders`.
-8. Trên nhánh thực hành, thêm `@Import(CatalogController.class)` vào một test class khác; xem registry thay đổi và quality gate phát hiện owner lạ. Khôi phục cấu hình đúng.
-9. Thử `extraIncludes = "catalog"` để bootstrap hai module; giải thích vì sao test tích hợp có thể hợp lệ dù `CatalogController` xuất hiện.
-10. Viết test `ApplicationModules.of(ShopApplication.class).verify()`, chạy cùng nhóm HTTP/scope tests trong CI.
-11. Nếu ứng dụng triển khai Spring Security, bổ sung test đăng nhập/phân quyền trước khi dùng HTTP status để suy về routing. Nếu module có database hoặc sự kiện, thêm integration tests chứng minh trạng thái và transaction.
+1. Create `ShopApplication`, modules `orders` and `catalog`, APIs, and controllers per section 2.
+2. Write `ModuleOwnerContractTests` to verify `OrderController → orders` and `CatalogController → catalog`.
+3. Create `OrdersEndpointScopeTests` under `com.acme.shop.orders` with `@ApplicationModuleTest(mode = STANDALONE)` and `@AutoConfigureMockMvc`.
+4. Write HTTP tests where `GET /orders/order-100` returns 200 and `GET /orders/unknown` returns 404 due to missing data.
+5. Try `GET /catalog/products` and explain why 404 is expected in a standalone context without Spring Security.
+6. Print the `RequestMappingHandlerMapping` registry; explicitly identify pattern `/orders/{id}`, HTTP method GET, and `OrderController#find`.
+7. Write an assertion that route `GET /orders/{id}` is registered; then write an assertion that all application handlers have owner `orders`.
+8. On a practice branch, add `@Import(CatalogController.class)` to another test class; observe how the registry changes and the quality gate catches the foreign owner. Revert to the clean configuration.
+9. Try `extraIncludes = "catalog"` to bootstrap both modules; explain why an integration test can be valid even when `CatalogController` appears.
+10. Write an `ApplicationModules.of(ShopApplication.class).verify()` test and run it alongside the HTTP/scope test group in CI.
+11. If the app implements Spring Security, add login/authorization tests before using HTTP status codes to infer routing. If the module uses a database or events, add integration tests proving state and transactions.
 
-**Tiêu chí hoàn thành:** Bạn có thể phân biệt **class ownership**, **registry của endpoint** và **HTTP behavior**; viết được một quality gate tự động ngăn controller khác module lọt vào web module test, đồng thời chỉ ra những trường hợp cần thay đổi tập owner được phép vì mục đích tích hợp.
+**Completion criteria:** You can distinguish **class ownership**, **endpoint registry**, and **HTTP behavior**; write an automated quality gate preventing controllers from other modules from leaking into a web module test; and identify cases where the allowed owner set should be updated for integration purposes.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao `ApplicationModules.getModuleByType(OrderController.class)` không đủ chứng minh `GET /orders/{id}` đang có trong Spring MVC context?
-2. Vì sao hai request đều trả 404 nhưng một có thể là route không tồn tại, một là route hợp lệ trả dữ liệu rỗng?
-3. `RequestMappingHandlerMapping.getHandlerMethods()` trả những thông tin chính nào để xác minh một endpoint?
-4. Nếu controller được `@Import` vào test standalone dù thuộc module khác, `verify()` có nhất thiết phát hiện điều đó không?
-5. Vì sao nên hỏi `getModuleByType(handler.getBeanType())` thay vì kiểm tra chuỗi package bắt đầu bằng `orders`?
-6. Trong test dùng `extraIncludes = "catalog"`, assertion “mọi endpoint thuộc orders” còn là hợp đồng đúng không? Cần thay thế bằng kiểm tra gì?
-7. Nếu `MockMvc` trả 403 cho một URL ngoài module trong ứng dụng có Spring Security, bạn kết luận được gì về registry?
-8. Vì sao `RequestMappingHandlerMapping` của MVC không thể thay cho danh sách mọi functional route hoặc reactive handler?
-9. Cần thêm test nào khi module `orders` dùng database và phát sự kiện ngoài phần HTTP?
+1. Why is `ApplicationModules.getModuleByType(OrderController.class)` insufficient to prove `GET /orders/{id}` exists in the Spring MVC context?
+2. Why can two requests both return 404 when one has no route and the other is a valid route returning empty data?
+3. What key information does `RequestMappingHandlerMapping.getHandlerMethods()` provide to verify an endpoint?
+4. If a controller from another module is `@Import`ed into a standalone test, will `verify()` necessarily catch it?
+5. Why should you query `getModuleByType(handler.getBeanType())` instead of checking if the package string starts with `orders`?
+6. In a test using `extraIncludes = "catalog"`, is the assertion "all endpoints belong to orders" still the right contract? What check should replace it?
+7. If `MockMvc` returns 403 for an out-of-module URL in an app with Spring Security, what can you conclude about the registry?
+8. Why can't MVC's `RequestMappingHandlerMapping` substitute for listing all functional routes or reactive handlers?
+9. What additional tests are needed when the `orders` module uses a database and publishes events beyond HTTP?
 
-## Tổng kết
+## Summary
 
-Muốn **kiểm tra endpoint thuộc module mục tiêu**, đừng chỉ gửi một request rồi nhìn HTTP status. Hãy dùng **`ApplicationModules.getModuleByType(...)`** để chứng minh controller thuộc module nào, dùng **`RequestMappingHandlerMapping.getHandlerMethods()`** để biết method/path/controller nào thật sự được đăng ký, và dùng **`MockMvc`** để xác nhận response contract. Trong `@ApplicationModuleTest(mode = STANDALONE)`, lập quality gate để tất cả application handler đều thuộc module mục tiêu; nếu có `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES` hoặc `extraIncludes`, cập nhật tập module được phép một cách tường minh. Kết hợp những test này với **`ApplicationModules.verify()`**, kiểm thử sự kiện, database và tích hợp trong CI để bảo vệ cả **ranh giới kiến trúc** và **hành vi runtime**.
+To **verify endpoints belong to the target module**, don't just send a request and look at the HTTP status. Use **`ApplicationModules.getModuleByType(...)`** to prove which module owns a controller, **`RequestMappingHandlerMapping.getHandlerMethods()`** to see which methods/paths/controllers are actually registered, and **`MockMvc`** to verify the response contract. In `@ApplicationModuleTest(mode = STANDALONE)`, establish a quality gate ensuring all application handlers belong to the target module; when using `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`, or `extraIncludes`, explicitly update the set of allowed modules. Combine these tests with **`ApplicationModules.verify()`**, event tests, database tests, and integration tests in CI to protect both **architectural boundaries** and **runtime behavior**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — ApplicationModuleTest API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)

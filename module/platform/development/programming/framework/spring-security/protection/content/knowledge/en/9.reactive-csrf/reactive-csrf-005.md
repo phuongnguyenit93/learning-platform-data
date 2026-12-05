@@ -1,30 +1,30 @@
-# ServerCsrfTokenRequestHandler và exchange attributes
+# ServerCsrfTokenRequestHandler and Exchange Attributes
 
-> **Chương:** CSRF trên Reactive  
-> **Đích học tập:** Hiểu cách Spring Security WebFlux công bố `Mono<CsrfToken>` trong `ServerWebExchange`, cách `ServerCsrfTokenRequestHandler` đọc token từ request và sự khác biệt giữa token lưu trữ, token trong view và token gửi trở lại.
+> **Chapter:** Reactive CSRF  
+> **Learning Goal:** Understand how Spring Security WebFlux exposes `Mono<CsrfToken>` in `ServerWebExchange`, how `ServerCsrfTokenRequestHandler` reads the token from requests, and the difference between the stored token, the view token, and the submitted token.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, người học áp dụng nhiều lớp phòng vệ HTTP và trình duyệt như CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session, cấu hình cho Servlet lẫn Reactive, kiểm thử tình huống tấn công và chẩn đoán xung đột bảo mật. Bài này tập trung vào **Spring WebFlux**. Khi `CsrfWebFilter` đã có token kỳ vọng từ `ServerCsrfTokenRepository`, **`ServerCsrfTokenRequestHandler`** đưa token đến phần giao diện và giải quyết token mà trình duyệt gửi ngược về. Hiểu hợp đồng này giúp xử lý những lỗi `403 Forbidden` do token chưa được subscribe, sai tên attribute hoặc trộn token thô với token đã XOR masking.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, learners apply multiple HTTP and browser defense layers such as CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection, configuring both Servlet and Reactive stacks, testing attack scenarios, and diagnosing security conflicts. This article focuses on **Spring WebFlux**. Once `CsrfWebFilter` has the expected token from `ServerCsrfTokenRepository`, **`ServerCsrfTokenRequestHandler`** exposes the token to the UI layer and resolves the token sent back by the browser. Understanding this contract helps fix `403 Forbidden` errors caused by unsubscribed tokens, wrong attribute keys, or mixing raw tokens with XOR-masked tokens.
 
-## 1. Vai trò giữa repository, filter và handler
+## 1. Roles of the Repository, Filter, and Handler
 
-CSRF xảy ra khi trang độc hại khiến trình duyệt gửi request đến ứng dụng mà nạn nhân đã đăng nhập. Trình duyệt có thể tự gửi cookie xác thực, vì vậy yêu cầu thay đổi dữ liệu cần **CSRF token do client chủ động gửi** trong form hoặc header, không chỉ cookie.
+CSRF occurs when a malicious page causes a browser to send a request to an application where the victim is logged in. The browser can automatically attach authentication cookies, so state-changing requests require a **CSRF token explicitly sent by the client** in a form or header, not just cookies.
 
-| Thành phần | Trách nhiệm | Có trực tiếp quyết định `403`? |
+| Component | Responsibility | Directly Decides `403`? |
 | --- | --- | --- |
-| `ServerCsrfTokenRepository` | Tạo, tải và lưu **token kỳ vọng**, mặc định trong `WebSession`. | Không. |
-| `ServerCsrfTokenRequestHandler` | Công bố `Mono<CsrfToken>` cho ứng dụng và đọc/biến đổi **token thực tế** trong request. | Không. |
-| `CsrfWebFilter` | Quyết định request nào cần CSRF, phối hợp hai thành phần trên, so token và chặn khi không hợp lệ. | **Có.** |
+| `ServerCsrfTokenRepository` | Creates, loads, and saves the **expected token**, by default in `WebSession`. | No. |
+| `ServerCsrfTokenRequestHandler` | Exposes `Mono<CsrfToken>` to the application and reads/transforms the **actual token** in the request. | No. |
+| `CsrfWebFilter` | Determines which requests require CSRF, coordinates the two components above, compares tokens, and blocks invalid requests. | **Yes.** |
 
-Ví dụ khi `POST /profile` có cookie phiên và header `X-CSRF-TOKEN`: repository tải token kỳ vọng, handler đọc token từ header (có thể giải mã XOR masking), rồi filter so sánh. Nếu thiếu hoặc sai, request bị từ chối trước controller. Với `GET /profile`, matcher mặc định không yêu cầu CSRF token, nhưng những lớp xác thực và phân quyền khác vẫn có hiệu lực.
+For example, when `POST /profile` arrives with a session cookie and an `X-CSRF-TOKEN` header: the repository loads the expected token, the handler reads the token from the header (potentially decoding XOR masking), and the filter compares them. If missing or mismatched, the request is rejected before reaching the controller. For `GET /profile`, the default matcher does not require a CSRF token, though other authentication and authorization layers still apply.
 
-**Phân biệt stack:** WebFlux dùng `ServerWebExchange`, `SecurityWebFilterChain`, `ServerHttpSecurity` và `ServerCsrfTokenRequestHandler`. Servlet dùng `HttpServletRequest`, `SecurityFilterChain`, `HttpSecurity` và `CsrfTokenRequestHandler`; không dùng nhầm class của hai hệ.
+**Distinguish the stacks:** WebFlux uses `ServerWebExchange`, `SecurityWebFilterChain`, `ServerHttpSecurity`, and `ServerCsrfTokenRequestHandler`. Servlet uses `HttpServletRequest`, `SecurityFilterChain`, `HttpSecurity`, and `CsrfTokenRequestHandler`; never mix classes from the two stacks.
 
-## 2. Hợp đồng của `ServerCsrfTokenRequestHandler`
+## 2. The `ServerCsrfTokenRequestHandler` Contract
 
-`org.springframework.security.web.server.csrf.ServerCsrfTokenRequestHandler` mở rộng `ServerCsrfTokenRequestResolver`. Hai chức năng chính:
+`org.springframework.security.web.server.csrf.ServerCsrfTokenRequestHandler` extends `ServerCsrfTokenRequestResolver`. Two primary functions:
 
 ```java
-// Chữ ký rút gọn để đọc hiểu, không phải mã cần tự khai báo lại.
+// Abbreviated signature for understanding, not code you need to redeclare.
 public interface ServerCsrfTokenRequestHandler
         extends ServerCsrfTokenRequestResolver {
 
@@ -36,24 +36,24 @@ public interface ServerCsrfTokenRequestHandler
 }
 ```
 
-Trong API hiện hành, `resolveCsrfTokenValue` là phương thức `default` của `ServerCsrfTokenRequestHandler` kế thừa hợp đồng resolver; các handler có sẵn cung cấp cách phân giải cụ thể.
+In the current API, `resolveCsrfTokenValue` is a `default` method on `ServerCsrfTokenRequestHandler` inheriting the resolver contract; built-in handlers provide concrete resolution logic.
 
-**`handle(exchange, csrfToken)`** nhận publisher token do CSRF filter chuẩn bị. Nó công bố token qua exchange attributes để view/controller ở phía sau sử dụng. Handler cũng có thể thay đổi **cách token được trình bày**; ví dụ thêm XOR masking khi xuất token vào HTML. Hàm này trả `void`, nên chỉ gắn publisher vào attribute chưa chứng minh token đã được tải, tạo và lưu.
+**`handle(exchange, csrfToken)`** receives the token publisher prepared by the CSRF filter. It exposes the token via exchange attributes for downstream views/controllers to consume. The handler can also transform **how the token is presented**; for example, applying XOR masking when rendering the token into HTML. This method returns `void`, so merely attaching the publisher as an attribute does not mean the token has already been loaded, generated, or saved.
 
-**`resolveCsrfTokenValue(exchange, csrfToken)`** trả `Mono<String>` chứa token mà client gửi trong request, thường từ header hoặc form parameter. Với handler XOR, kết quả là chuỗi **đã bỏ masking**, dùng để so với raw token kỳ vọng. Khi không thấy token, nó có thể trả `Mono.empty()`; đó **không phải** là kết quả kiểm tra hợp lệ.
+**`resolveCsrfTokenValue(exchange, csrfToken)`** returns a `Mono<String>` containing the token sent by the client in the request, typically from a header or form parameter. With the XOR handler, the result is the **unmasked** string used to compare against the expected raw token. When no token is found, it may return `Mono.empty()`; that is **not** a passing validation result.
 
-`CsrfToken` cung cấp `getToken()`, `getHeaderName()` và `getParameterName()`. Repository trong session thường chọn `X-CSRF-TOKEN` và `_csrf`; repository cookie thường chọn `X-XSRF-TOKEN` và `_csrf`. Tên có thể được tùy chỉnh, nên giao diện tốt nhất lấy tên thực từ `CsrfToken`.
+`CsrfToken` provides `getToken()`, `getHeaderName()`, and `getParameterName()`. Session repositories typically choose `X-CSRF-TOKEN` and `_csrf`; cookie repositories typically choose `X-XSRF-TOKEN` and `_csrf`. Names can be customized, so the UI should ideally read the actual names from `CsrfToken`.
 
-## 3. `ServerWebExchange` giữ token dưới key nào?
+## 3. Under Which Key Does `ServerWebExchange` Hold the Token?
 
-Trong pipeline WebFlux, token được công bố dưới exchange attribute có key:
+In the WebFlux pipeline, the token is exposed under the exchange attribute key:
 
 ```java
 CsrfToken.class.getName()
 // "org.springframework.security.web.server.csrf.CsrfToken"
 ```
 
-**Kiểu dữ liệu của value là `Mono<CsrfToken>`, không phải `CsrfToken`.** Ví dụ đọc an toàn:
+**The value type is `Mono<CsrfToken>`, not `CsrfToken`.** Safe reading example:
 
 ```java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -67,67 +67,67 @@ final class CsrfExchangeReader {
 
         if (tokenMono == null) {
             return Mono.error(new IllegalStateException(
-                "Không tìm thấy CSRF attribute; kiểm tra security chain"));
+                "CSRF attribute not found; check the security chain"));
         }
         return tokenMono;
     }
 }
 ```
 
-Các nơi chứa token dễ bị nhầm:
+Commonly confused token locations:
 
-| Nơi xuất hiện | Tên/key thường gặp | Giá trị |
+| Where It Appears | Common Name/Key | Value |
 | --- | --- | --- |
-| `ServerWebExchange.getAttributes()` được handler công bố | `CsrfToken.class.getName()` | **`Mono<CsrfToken>`** |
-| Model dùng trong view | `_csrf` | **`CsrfToken`** sau khi publisher đã được consume, nếu model đã được bổ sung |
-| Hidden input trong HTML | `name="_csrf"` | Chuỗi mà client sẽ gửi trong form |
-| Header trong HTTP request | `X-CSRF-TOKEN` hoặc `X-XSRF-TOKEN` | Chuỗi mà client chủ động gửi |
-| Session hoặc cookie | Tên thuộc repository | **Token kỳ vọng**, dùng cho việc đối chiếu |
+| `ServerWebExchange.getAttributes()` exposed by handler | `CsrfToken.class.getName()` | **`Mono<CsrfToken>`** |
+| Model used in views | `_csrf` | **`CsrfToken`** after the publisher has been consumed, if added to the model |
+| Hidden input in HTML | `name="_csrf"` | String that the client will submit in the form |
+| Header in HTTP request | `X-CSRF-TOKEN` or `X-XSRF-TOKEN` | String explicitly sent by the client |
+| Session or cookie | Repository-specific name | **Expected token**, used for comparison |
 
-`_csrf` **không phải** key mặc định của exchange publisher. Những đoạn sau không đúng với hợp đồng thông thường:
+`_csrf` is **not** the default key for the exchange publisher. The following snippets violate the standard contract:
 
 ```java
-// Sai: cố ép giá trị Mono thành CsrfToken.
+// Wrong: attempting to cast Mono directly to CsrfToken.
 CsrfToken token = exchange.getAttribute(CsrfToken.class.getName());
 
-// Sai: key của HTML form không phải key của Mono trong exchange.
+// Wrong: the HTML form key is not the Mono key in the exchange.
 Mono<CsrfToken> tokenMono = exchange.getAttribute("_csrf");
 ```
 
-Exchange attribute có phạm vi **request hiện tại**, không tự trở thành session attribute, cookie hoặc response header. Filter chạy trước `CsrfWebFilter` trong chuỗi bảo mật cũng không thể mặc định thấy attribute chưa được thiết lập. Cần import đúng `org.springframework.security.web.server.csrf.CsrfToken`, tránh nhầm class Servlet tại `org.springframework.security.web.csrf.CsrfToken`.
+Exchange attributes are scoped to the **current request** and do not automatically become session attributes, cookies, or response headers. Filters running before `CsrfWebFilter` in the security chain also cannot see the attribute before it is set. Import the right `org.springframework.security.web.server.csrf.CsrfToken` class and avoid confusing it with Servlet's `org.springframework.security.web.csrf.CsrfToken`.
 
-### Publisher lazy và thời điểm token được sinh
+### Lazy Publisher and When the Token Is Generated
 
-`Mono<CsrfToken>` là **mô tả công việc Reactive**. Token có thể chỉ được tải/sinh và lưu khi publisher được **subscribe**. Chẳng hạn `GET /news` không có form có thể không đòi hỏi token; `GET /profile/edit` thì cần consume publisher để render form.
+`Mono<CsrfToken>` is a **Reactive work description**. The token may only be loaded/generated and saved when the publisher is **subscribed**. For instance, `GET /news` without a form may not require a token; `GET /profile/edit` needs to consume the publisher to render the form.
 
 ```mermaid
 flowchart TD
-    A["Request tới CsrfWebFilter"] --> B["Chuẩn bị Mono<CsrfToken>"]
+    A["Request reaches CsrfWebFilter"] --> B["Prepare Mono<CsrfToken>"]
     B --> C["ServerCsrfTokenRequestHandler.handle"]
-    C --> D["exchange attributes giữ Mono<CsrfToken>"]
-    D --> E{"Controller/view consume Mono?"}
-    E -- "Không" --> F["Có thể chưa cần sinh/lưu token"]
-    E -- "Có" --> G["Subscribe -> tải, hoặc sinh và lưu token"]
-    G --> H["Xuất token qua view/form/meta/JSON"]
-    H --> I["Browser đưa token vào request tiếp theo"]
+    C --> D["exchange attributes hold Mono<CsrfToken>"]
+    D --> E{"Does controller/view consume Mono?"}
+    E -- "No" --> F["May not need to generate/save token yet"]
+    E -- "Yes" --> G["Subscribe -> load, or generate and save token"]
+    G --> H["Expose token via view/form/meta/JSON"]
+    H --> I["Browser sends token in next request"]
 ```
 
-Tránh gọi `.block()` trên WebFlux event loop, hoặc `.subscribe()` thủ công trong controller rồi trả response ngay: chúng có thể làm nghẽn thread, làm mất lỗi và tạo race với `Set-Cookie`. Hãy **trả publisher** trong chuỗi xử lý HTTP bằng `map`/`flatMap`/`then`.
+Avoid calling `.block()` on the WebFlux event loop or `.subscribe()` manually in a controller and returning immediately: they can block threads, lose errors, and race with `Set-Cookie`. Always **return the publisher** in the HTTP processing chain using `map`/`flatMap`/`then`.
 
-## 4. Handler mặc định và XOR masking chống BREACH
+## 4. The Default Handler and XOR Masking Against BREACH
 
-Spring Security cung cấp hai handler cơ bản:
+Spring Security provides two core handlers:
 
-| Handler | Phát token cho giao diện | Nhận token khách gửi |
+| Handler | Exposing Token to UI | Receiving Client Token |
 | --- | --- | --- |
-| `ServerCsrfTokenRequestAttributeHandler` | Công bố token không XOR masking. | Đọc token **thô** từ header hoặc form. |
-| `XorServerCsrfTokenRequestAttributeHandler` | Thêm masking ngẫu nhiên khi công bố token, nhằm giảm rủi ro BREACH. | Giải mã **masked token** từ header/form trước khi filter đối chiếu. |
+| `ServerCsrfTokenRequestAttributeHandler` | Exposes the token without XOR masking. | Reads the **raw** token from header or form. |
+| `XorServerCsrfTokenRequestAttributeHandler` | Applies random masking when exposing the token to mitigate BREACH risk. | Decodes the **masked token** from header/form before the filter compares. |
 
-Trong Spring Security **5.8**, handler mặc định là `ServerCsrfTokenRequestAttributeHandler`. Từ **6.0**, mặc định là `XorServerCsrfTokenRequestAttributeHandler`. Đây là điểm đáng chú ý khi nâng cấp Spring Security hoặc đưa một SPA trước đây đọc token thô từ cookie vào cấu hình mới.
+In Spring Security **5.8**, the default handler was `ServerCsrfTokenRequestAttributeHandler`. Since **6.0**, the default is `XorServerCsrfTokenRequestAttributeHandler`. This is important to note when upgrading Spring Security or migrating an SPA that previously read raw tokens from cookies into a new setup.
 
-**Raw token và masked token khác nhau:** Ví dụ token được lưu trong repository là `RAW_123`. View đầu tiên có thể xuất `MASK_ABC` và view kế tiếp xuất `MASK_XYZ`. Hai chuỗi có thể giải mã về cùng `RAW_123`. **Không kết luận session đổi chỉ vì `getToken()` ở view có giá trị khác nhau giữa hai GET.**
+**Raw tokens and masked tokens differ:** Suppose the token stored in the repository is `RAW_123`. The first view may emit `MASK_ABC` and the next view `MASK_XYZ`. Both strings can decode to the same `RAW_123`. **Do not conclude the session changed just because `getToken()` in the view differs across two GET requests.**
 
-Lớp masking phục vụ giảm nguy cơ suy đoán token qua thay đổi kích thước response nén (BREACH). Nó **không** ngăn XSS, không thay thế CSP, HTTPS, CORS hoặc các chính sách cookie.
+The masking layer reduces the risk of guessing tokens via compressed response size variations (BREACH). It does **not** prevent XSS and does not replace CSP, HTTPS, CORS, or cookie policies.
 
 ```mermaid
 sequenceDiagram
@@ -138,25 +138,25 @@ sequenceDiagram
     participant View as Controller/View
 
     Browser->>Filter: GET /profile/edit
-    Filter->>Repo: Chuẩn bị tải / sinh token kỳ vọng
+    Filter->>Repo: Prepare to load / generate expected token
     Filter->>Handler: handle(exchange, Mono<CsrfToken>)
     Handler->>View: Exchange attribute Mono<CsrfToken>
-    View->>View: Subscribe, render token (có thể masked)
-    View-->>Browser: HTML chứa token
+    View->>View: Subscribe, render token (possibly masked)
+    View-->>Browser: HTML containing token
     Browser->>Filter: POST /profile + cookie + token
     Filter->>Repo: loadToken(exchange) -> expected raw
     Filter->>Handler: resolveCsrfTokenValue(exchange, expected)
-    Handler-->>Filter: actual raw (đã giải mã nếu masked)
-    alt Actual khớp expected
-        Filter->>View: Cho request tiếp tục
-    else Thiếu hoặc sai
+    Handler-->>Filter: actual raw (decoded if masked)
+    alt Actual matches expected
+        Filter->>View: Allow request to continue
+    else Missing or invalid
         Filter-->>Browser: 403 Forbidden
     end
 ```
 
-## 5. Cấu hình handler trong WebFlux
+## 5. Configuring the Handler in WebFlux
 
-Cấu hình điển hình dùng CSRF và XOR handler mặc định:
+Typical configuration using default CSRF and the default XOR handler:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -182,26 +182,26 @@ class ReactiveSecurityConfig {
 }
 ```
 
-`csrf(Customizer.withDefaults())` chỉ làm rõ ý đồ học tập: CSRF vốn bật mặc định. `permitAll()` cho phép lấy token nhưng không tự bỏ CSRF ở request `POST`. Ứng dụng vẫn cần xác thực và phân quyền phù hợp.
+`csrf(Customizer.withDefaults())` simply makes learning intent explicit: CSRF is enabled by default. `permitAll()` allows fetching the token but does not disable CSRF on `POST` requests. The application still needs appropriate authentication and authorization.
 
-Nếu thực sự cần nhận **raw token**, có thể cấu hình:
+If you genuinely need to accept **raw tokens**, you can configure:
 
 ```java
 import org.springframework.security.web.server.csrf.ServerCsrfTokenRequestAttributeHandler;
 
-// Thay .csrf(Customizer.withDefaults()) trong builder ở trên bằng:
+// Replace .csrf(Customizer.withDefaults()) in the builder above with:
 .csrf(csrf -> csrf
     .csrfTokenRequestHandler(new ServerCsrfTokenRequestAttributeHandler())
 )
 ```
 
-Đây là **đoạn cấu hình thay thế**, không phải một phương thức độc lập ở cấp file. Khi bỏ masking, phải đánh giá tác động tới form/view phản chiếu token vào response nén. Với giao diện server-rendered thông thường, ưu tiên giữ XOR handler mặc định.
+This is a **replacement configuration snippet**, not a standalone top-level method. When removing masking, evaluate the impact on forms/views that reflect tokens into compressed responses. For standard server-rendered UIs, prefer keeping the default XOR handler.
 
-## 6. Controller đọc token qua exchange attribute
+## 6. Controller Reading the Token via Exchange Attribute
 
-### 6.1. Endpoint trả token cho frontend
+### 6.1. Endpoint Returning the Token to the Frontend
 
-Một endpoint dùng token **đã qua request handler**, không tự gọi repository:
+An endpoint using the token **already processed by the request handler**, without calling the repository directly:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -223,7 +223,7 @@ class CsrfEndpoint {
 
         if (publisher == null) {
             return Mono.error(new IllegalStateException(
-                "CsrfWebFilter chưa công bố token trong exchange"));
+                "CsrfWebFilter has not published token in exchange"));
         }
 
         return publisher.map(csrf -> ResponseEntity.ok()
@@ -236,16 +236,16 @@ class CsrfEndpoint {
 }
 ```
 
-Controller trả publisher nên framework có thể subscribe token theo lifecycle HTTP; token cần được lưu trước khi client thực hiện POST kế tiếp. `Cache-Control: no-store` giảm nguy cơ cache phản hồi chứa token. Giữ endpoint trong **vùng truy cập tin cậy** (thường cùng origin), không cho các origin không tin cậy đọc token qua CORS và không log token.
+The controller returns the publisher so the framework can subscribe to the token following the HTTP lifecycle; the token needs to be saved before the client makes the next POST. `Cache-Control: no-store` reduces the risk of caching responses containing tokens. Keep the endpoint within a **trusted access scope** (typically same-origin), do not allow untrusted origins to read the token via CORS, and never log tokens.
 
-Frontend cùng origin:
+Same-origin frontend:
 
 ```javascript
 const response = await fetch("/csrf", {
   credentials: "same-origin",
   cache: "no-store"
 });
-if (!response.ok) throw new Error("Không lấy được CSRF token");
+if (!response.ok) throw new Error("Failed to fetch CSRF token");
 const csrf = await response.json();
 
 const saved = await fetch("/profile", {
@@ -257,14 +257,14 @@ const saved = await fetch("/profile", {
   },
   body: JSON.stringify({ displayName: "Lan" })
 });
-if (!saved.ok) throw new Error("Cập nhật không thành công");
+if (!saved.ok) throw new Error("Update failed");
 ```
 
-Với XOR handler mặc định, **gửi nguyên giá trị** `csrf.token` mà endpoint trả về. Nếu dùng session repository, giữ cookie session giữa GET và POST. Nếu dùng cookie repository, cũng cần gửi cookie chứa token kỳ vọng ở request POST.
+With the default XOR handler, **send the exact `csrf.token` value** returned by the endpoint. If using the session repository, preserve the session cookie between GET and POST. If using the cookie repository, the cookie holding the expected token must also be sent on the POST request.
 
-### 6.2. Đưa token vào model để render HTML form
+### 6.2. Putting the Token into the Model to Render HTML Forms
 
-Khi view engine không tự consume `Mono<CsrfToken>`, controller có thể chuẩn bị đối tượng token:
+When the view engine does not consume `Mono<CsrfToken>` automatically, the controller can prepare the token object:
 
 ```java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -282,18 +282,18 @@ class ProfileFormController {
             exchange.getAttribute(CsrfToken.class.getName());
         if (publisher == null) {
             return Mono.error(new IllegalStateException(
-                "Không có CSRF token publisher"));
+                "CSRF token publisher is missing"));
         }
 
         return publisher.map(csrf -> {
             model.addAttribute("_csrf", csrf);
-            return "profile-edit"; // Tên view, ví dụ Thymeleaf.
+            return "profile-edit"; // View name, e.g. Thymeleaf.
         });
     }
 }
 ```
 
-Template `profile-edit.html` minh họa cách tự đặt hidden field:
+The `profile-edit.html` template illustrates manually placing a hidden field:
 
 ```html
 <form action="/profile" method="post">
@@ -301,24 +301,24 @@ Template `profile-edit.html` minh họa cách tự đặt hidden field:
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}"/>
   <input name="displayName" type="text"/>
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ```
 
-Đây là form **đặt hidden input trực tiếp**. Khi dùng Thymeleaf tích hợp `RequestDataValueProcessor` và `th:action`, Spring Security có thể tự chèn field CSRF cho POST; hãy chọn một cách hiển thị thống nhất để tránh field trùng nhau. Cần phân biệt key `_csrf` của **model** với key `CsrfToken.class.getName()` của **exchange**. Nếu chỉ đặt nguyên `Mono` vào model, kết quả tùy mức tích hợp Reactive của view engine và có thể không có giá trị token như mong đợi.
+This form **places the hidden input directly**. When using Thymeleaf integrated with `RequestDataValueProcessor` and `th:action`, Spring Security can automatically inject the CSRF field for POST forms; choose one consistent rendering approach to avoid duplicate fields. Distinguish the **model** key `_csrf` from the **exchange** key `CsrfToken.class.getName()`. If you put the raw `Mono` directly into the model, behavior depends on your view engine's Reactive integration and may not render the expected token value.
 
-## 7. SPA đọc cookie raw và handler hỗn hợp
+## 7. SPAs Reading Raw Cookies and the Hybrid Handler
 
-Với `CookieServerCsrfTokenRepository.withHttpOnlyFalse()`, JavaScript có thể đọc cookie `XSRF-TOKEN` rồi chủ động gửi raw token trong header `X-XSRF-TOKEN`. Tuy nhiên handler XOR mặc định đợi **token đã masking**; gửi raw token với handler XOR có thể trả `403`.
+With `CookieServerCsrfTokenRepository.withHttpOnlyFalse()`, JavaScript can read the `XSRF-TOKEN` cookie and explicitly send the raw token in the `X-XSRF-TOKEN` header. However, the default XOR handler expects a **masked token**; sending a raw token to an XOR handler can return `403`.
 
-Hai chiến lược chính:
+Two main strategies:
 
-| Nguồn token client dùng | Cách gửi | Handler phù hợp |
+| Client Token Source | Submission Method | Suitable Handler |
 | --- | --- | --- |
-| View/endpoint trả token đã masking | Gửi nguyên token vào header/form | `XorServerCsrfTokenRequestAttributeHandler` (mặc định) |
-| JavaScript đọc raw token từ cookie `XSRF-TOKEN` | Gửi raw token trong header `X-XSRF-TOKEN` | Plain handler hoặc handler hỗn hợp quy định rõ raw header |
+| View/endpoint returns masked token | Send token as-is in header/form | `XorServerCsrfTokenRequestAttributeHandler` (default) |
+| JavaScript reads raw token from `XSRF-TOKEN` cookie | Send raw token in `X-XSRF-TOKEN` header | Plain handler or hybrid handler explicitly handling raw headers |
 
-Handler hỗn hợp dưới đây **giữ masked token cho view** nhưng giải quyết **raw token khi có HTTP header**:
+The hybrid handler below **keeps masked tokens for views** while resolving **raw tokens when an HTTP header is present**:
 
 ```java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -336,7 +336,7 @@ public final class SpaCsrfHandler implements ServerCsrfTokenRequestHandler {
 
     @Override
     public void handle(ServerWebExchange exchange, Mono<CsrfToken> csrfToken) {
-        xor.handle(exchange, csrfToken); // Token xuất ra view vẫn masked.
+        xor.handle(exchange, csrfToken); // Token exposed to views remains masked.
     }
 
     @Override
@@ -352,49 +352,49 @@ public final class SpaCsrfHandler implements ServerCsrfTokenRequestHandler {
 }
 ```
 
-Kết hợp với repository cookie:
+Combining with the cookie repository:
 
 ```java
 import org.springframework.security.web.server.csrf.CookieServerCsrfTokenRepository;
 
-// Thay .csrf(...) trong SecurityWebFilterChain:
+// Replace .csrf(...) in SecurityWebFilterChain:
 .csrf(csrf -> csrf
     .csrfTokenRepository(CookieServerCsrfTokenRepository.withHttpOnlyFalse())
     .csrfTokenRequestHandler(new SpaCsrfHandler())
 )
 ```
 
-**Hợp đồng chính xác của cấu hình này:** Mọi header CSRF có mặt đều được đọc là **raw token**; form parameter không có header được giải mã theo XOR. Do đó **không gửi masked token lấy từ endpoint `GET /csrf` qua header** khi dùng handler hỗn hợp nói trên, vì nhánh header sẽ coi đó là raw. Frontend phải thống nhất cách lấy và gửi token. Nếu muốn chấp nhận cả raw lẫn masked header, hãy thiết kế quy ước khác và kiểm thử rõ từng đường đi; không tùy tiện nhận mọi dạng token.
+**Exact contract of this configuration:** Any CSRF header present is read as a **raw token**; form parameters without a header are decoded via XOR. Therefore, **do not send a masked token fetched from `GET /csrf` in a header** when using the hybrid handler above, because the header branch treats it as raw. The frontend must follow a consistent token acquisition and submission strategy. If you want to support both raw and masked headers, design a different convention and test each path thoroughly; do not accept arbitrary token formats indiscriminately.
 
-Khi dùng plain handler thuần túy, không còn XOR masking cho view. Trước khi bỏ bảo vệ BREACH, đánh giá xem ứng dụng có phản chiếu token vào nội dung nén hay không.
+When using a pure plain handler, views no longer have XOR masking. Before dropping BREACH protection, evaluate whether the application reflects tokens into compressed responses.
 
-## 8. Token trong form, JSON và multipart
+## 8. Tokens in Forms, JSON, and Multipart
 
-Các handler request attribute có sẵn tìm token theo tên header hoặc tham số form do `CsrfToken` cung cấp. **Không mặc định trích token từ một trường của JSON body.**
+The built-in request attribute handlers look for the token under the header name or form parameter name provided by `CsrfToken`. **They do not extract tokens from a field inside a JSON body by default.**
 
-| Loại request | Nơi đưa token |
+| Request Type | Where to Place Token |
 | --- | --- |
-| Form `application/x-www-form-urlencoded` | Input hidden có tên `_csrf` hoặc tên đã cấu hình |
+| Form `application/x-www-form-urlencoded` | Hidden input named `_csrf` or the configured name |
 | AJAX/JSON `application/json` | Header `X-CSRF-TOKEN` / `X-XSRF-TOKEN` |
-| Upload `multipart/form-data` | Ưu tiên **header** để có thể kiểm tra trước khi đọc body lớn |
-| `GET`/`HEAD`/`OPTIONS`/`TRACE` | Matcher CSRF mặc định không yêu cầu token; endpoint vẫn phải tuân thủ safe HTTP semantics |
+| Upload `multipart/form-data` | Prefer **header** so it can be verified before reading a large body |
+| `GET`/`HEAD`/`OPTIONS`/`TRACE` | Default CSRF matcher does not require a token; endpoints must still obey safe HTTP semantics |
 
-`ServerCsrfTokenRequestAttributeHandler` và handler XOR kế thừa có tùy chọn:
+`ServerCsrfTokenRequestAttributeHandler` and its XOR subclass have an option:
 
 ```java
 var handler = new ServerCsrfTokenRequestAttributeHandler();
 handler.setTokenFromMultipartDataEnabled(true);
 ```
 
-Theo API, đọc token từ **multipart body bị tắt mặc định**. Chỉ bật nếu thật sự cần; server có thể phải đọc và phân tích nội dung upload trước khi xác minh CSRF, làm tăng chi phí và rủi ro từ request lớn. Với upload qua JavaScript, gửi token qua header thường hợp lý hơn.
+Per the API, reading tokens from **multipart bodies is disabled by default**. Enable it only if genuinely needed; the server may have to read and parse upload payloads before verifying CSRF, increasing cost and exposure to large-request abuse. For uploads driven by JavaScript, sending the token in a header is usually cleaner.
 
-CORS là một cơ chế khác: `OPTIONS` preflight có thể bị từ chối nếu cấu hình origin/header không khớp, trước khi `POST` thật được gửi. Với header CSRF tùy chỉnh, cần cấu hình CORS cho phép đúng header và origin tin cậy. Không tắt CSRF để sửa lỗi preflight.
+CORS is a separate mechanism: an `OPTIONS` preflight can be rejected if origin/header settings do not match before the actual `POST` is ever sent. For custom CSRF headers, configure CORS to allow the exact header and trusted origins. Never disable CSRF to fix a preflight error.
 
-## 9. Kiểm thử handler với Reactor `StepVerifier`
+## 9. Testing Handlers with Reactor `StepVerifier`
 
-Tách thử nghiệm handler khỏi thử nghiệm filter giúp xác định lỗi do **exchange attribute** hay do bảo vệ HTTP. Ví dụ dưới dùng `spring-test`, `spring-security-web`, `reactor-test` và JUnit 5.
+Separating handler tests from filter tests clarifies whether an issue stems from **exchange attributes** or HTTP-level protection. The examples below use `spring-test`, `spring-security-web`, `reactor-test`, and JUnit 5.
 
-### 9.1. Plain handler: attribute là Mono và đọc header raw
+### 9.1. Plain Handler: Attribute Is a Mono and Reads Raw Header
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -435,9 +435,9 @@ class PlainCsrfHandlerTest {
 }
 ```
 
-`handle` đưa publisher vào exchange; `resolveCsrfTokenValue` giải quyết giá trị từ request. Test này **chưa kiểm tra filter có trả `403` hay không**, vì handler không quyết định việc đó.
+`handle` attaches the publisher to the exchange; `resolveCsrfTokenValue` resolves the value from the request. This test **does not check whether the filter returns `403`**, because the handler does not make that decision.
 
-### 9.2. XOR handler: masked token giải mã về raw token
+### 9.2. XOR Handler: Masked Token Decodes Back to Raw Token
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -480,14 +480,14 @@ class XorCsrfHandlerTest {
 }
 ```
 
-Test không cố định giá trị masked cụ thể vì masking có thành phần ngẫu nhiên. Nó kiểm tra đúng bản chất: token được công bố **khác raw**, nhưng handler đưa token client gửi về giá trị tương ứng để filter so sánh.
+The test does not assert a fixed masked string because masking includes randomness. It verifies the core invariant: the exposed token **differs from raw**, yet the handler resolves the client-submitted token back to the matching value for filter comparison.
 
-### 9.3. Kiểm thử từ chối/cho qua ở tầng WebTestClient
+### 9.3. Testing Rejection and Acceptance at the WebTestClient Layer
 
-Với client đã bind vào application context và `.apply(springSecurity())`, cùng endpoint `POST /profile` trả 2xx, phần thân hai test có thể là:
+With a client bound to the application context with `.apply(springSecurity())` and a `POST /profile` endpoint returning 2xx, the two test bodies can be:
 
 ```java
-// Cần static imports từ SecurityMockServerConfigurers: mockUser, csrf.
+// Requires static imports from SecurityMockServerConfigurers: mockUser, csrf.
 client.mutateWith(mockUser())
     .post().uri("/profile")
     .exchange()
@@ -499,37 +499,37 @@ client.mutateWith(mockUser()).mutateWith(csrf())
     .expectStatus().is2xxSuccessful();
 ```
 
-`mockUser()` giúp test không thất bại vì thiếu xác thực. `csrf()` là tiện ích **kiểm thử**, không phải cách sản xuất token cho trình duyệt thật. Khi muốn kiểm thử session/cookie end-to-end, thực hiện hai request liên tiếp với cookie jar và token lấy qua `GET /csrf`/view, rồi thử thiếu token, token sai và token thuộc phiên khác.
+`mockUser()` prevents the test from failing due to missing authentication. `csrf()` is a **testing** utility, not how tokens are produced for real browsers. To test session/cookie behavior end-to-end, perform two consecutive requests with a cookie jar and a token fetched via `GET /csrf`/view, then test missing token, wrong token, and a token belonging to another session.
 
-## 10. Chẩn đoán các lỗi dễ gặp
+## 10. Diagnosing Common Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `exchange.getAttribute(CsrfToken.class.getName()) == null` | Request không đi qua `CsrfWebFilter`, dùng security chain khác, import sai class hoặc filter chạy quá sớm | Kiểm tra chain và package `web.server.csrf`; đọc attribute ở controller/filter sau CSRF. |
-| Exception do ép kiểu attribute | Đang coi `Mono<CsrfToken>` là `CsrfToken` | Consume publisher rồi lấy `CsrfToken` qua `map`/`flatMap`. |
-| Trang form không thấy `_csrf` | Publisher chưa được consume hoặc model chưa có token | Đưa token thật vào model, hoặc dùng tích hợp Thymeleaf hỗ trợ CSRF. |
-| Form có token nhưng POST `403` | Token sai session hoặc raw/masked không khớp handler | Kiểm tra cookie, repository, cách render token và tên form/header. |
-| SPA có `XSRF-TOKEN` và `X-XSRF-TOKEN` mà vẫn `403` | Gửi raw header trong khi handler mặc định giải mã masked token | Chọn handler tương thích hoặc dùng token đã masking từ endpoint. |
-| `GET /csrf` không phát cookie/session mong đợi | Publisher không được subscribe, cookie bị từ chối hoặc security chain khác | Trả publisher từ endpoint và kiểm tra `Set-Cookie`, `SameSite`, `Secure`, `Path`. |
-| JSON có field `"_csrf"` nhưng POST `403` | Handler không tự parse token trong JSON body | Đặt token trong HTTP header. |
-| Upload multipart có token hidden nhưng `403` | Chế độ giải quyết token từ multipart body bị tắt | Gửi header, hoặc cân nhắc bật tùy chọn multipart có kiểm soát. |
-| Chỉ cross-origin bị lỗi | CORS preflight/credentials không phù hợp hoặc cookie bị chặn | Kiểm tra `OPTIONS` trước, origin cho phép, tên header và chính sách cookie. |
-| Token nhìn thấy thay đổi giữa các GET | XOR masking đổi theo lần công bố | Đây có thể là hành vi bình thường; đừng dùng chuỗi masked làm dấu hiệu phiên đã đổi. |
+| `exchange.getAttribute(CsrfToken.class.getName()) == null` | Request bypassed `CsrfWebFilter`, hit a different security chain, wrong class import, or filter ran too early | Check the chain and the `web.server.csrf` package; read the attribute in controllers/filters after CSRF. |
+| Exception casting the attribute | Treating `Mono<CsrfToken>` as `CsrfToken` | Consume the publisher and extract `CsrfToken` via `map`/`flatMap`. |
+| Form page lacks `_csrf` | Publisher was not consumed or model lacks the token | Put the actual token into the model, or use Thymeleaf's CSRF integration. |
+| Form has token, yet POST returns `403` | Wrong session token or raw/masked mismatch with handler | Check cookies, repository, how the token was rendered, and form/header names. |
+| SPA has `XSRF-TOKEN` and `X-XSRF-TOKEN` yet still returns `403` | Sending raw header while default handler decodes masked tokens | Pick a compatible handler or use the masked token from an endpoint. |
+| `GET /csrf` does not set expected cookie/session | Publisher was not subscribed, cookie rejected, or wrong security chain | Return the publisher from the endpoint and inspect `Set-Cookie`, `SameSite`, `Secure`, `Path`. |
+| JSON body has `"_csrf"` field, yet POST returns `403` | Handler does not automatically parse tokens from JSON bodies | Place the token in an HTTP header. |
+| Multipart upload has hidden token, yet returns `403` | Token resolution from multipart bodies is disabled | Send a header, or carefully consider enabling the multipart option. |
+| Only cross-origin requests fail | Misconfigured CORS preflight/credentials or blocked cookies | Check `OPTIONS` first, allowed origins, header names, and cookie policy. |
+| Visible token changes between GETs | XOR masking changes per emission | This can be normal behavior; do not treat the masked string as proof the session changed. |
 
-Khi chẩn đoán `403`: xác định `SecurityWebFilterChain` → `CsrfWebFilter` → key exchange attribute → publisher đã subscribe → repository/session → request handler (raw/XOR) → header hoặc form thực tế. Chỉ log **tên header, HTTP method, trạng thái và vị trí lỗi**, tránh log giá trị token hay session ID.
+When diagnosing `403`: verify `SecurityWebFilterChain` → `CsrfWebFilter` → exchange attribute key → subscribed publisher → repository/session → request handler (raw/XOR) → actual header or form. Log only **header names, HTTP method, status, and failure point**; avoid logging token values or session IDs.
 
-## 11. Bài tập và những điểm cần nhớ
+## 11. Exercises and Key Takeaways
 
-1. Tạo `GET /csrf` và `POST /profile`. Kiểm thử POST thiếu token, token giả và token hợp lệ; xác nhận hai tình huống đầu bị `403` và tình huống cuối qua CSRF.
-2. Với XOR handler mặc định, gọi `GET /csrf` hai lần. So giá trị token **được công bố**, giải thích vì sao chúng có thể khác nhau dù session vẫn giữ nguyên.
-3. Chuyển sang `ServerCsrfTokenRequestAttributeHandler` và so hành vi raw token với handler XOR; ghi nhận đánh đổi về BREACH.
-4. Nếu dùng `CookieServerCsrfTokenRepository` cho SPA, kết hợp handler tương thích; xác minh header, form và cookie bằng Network tab. Thử thêm request JSON và multipart.
+1. Create `GET /csrf` and `POST /profile`. Test POST with missing token, fake token, and valid token; verify the first two return `403` and the last passes CSRF.
+2. With the default XOR handler, call `GET /csrf` twice. Compare the **exposed** token values and explain why they can differ even though the session stays the same.
+3. Switch to `ServerCsrfTokenRequestAttributeHandler` and compare raw token behavior against the XOR handler; note the BREACH trade-off.
+4. If using `CookieServerCsrfTokenRepository` for an SPA, pair it with a compatible handler; verify headers, forms, and cookies via the Network tab. Also test JSON and multipart requests.
 
-**Cần nhớ:** Handler công bố **`Mono<CsrfToken>`** dưới key **`CsrfToken.class.getName()`** trong `ServerWebExchange`; muốn render phải consume publisher. Handler nhận/giải mã token của browser, còn **`CsrfWebFilter`** quyết định yêu cầu hợp lệ. Token raw, token masked, tên attribute và HTTP header phải được dùng đúng vai trò. CSRF bổ trợ cho các lớp phòng vệ khác trong `SPRING_SECURITY_HTTP_PROTECTION`, không thay xác thực, phân quyền, CORS hoặc bảo vệ session.
+**Remember:** The handler exposes **`Mono<CsrfToken>`** under key **`CsrfToken.class.getName()`** in `ServerWebExchange`; to render it, you must consume the publisher. The handler receives/decodes the browser's token, while **`CsrfWebFilter`** decides whether the request is valid. Raw tokens, masked tokens, attribute keys, and HTTP headers must each be used in their proper roles. CSRF complements the other defense layers in `SPRING_SECURITY_HTTP_PROTECTION` and does not replace authentication, authorization, CORS, or session protection.
 
-## Tài liệu tham khảo chính thức
+## Official Documentation
 
-- [Spring Security — CSRF cho WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
+- [Spring Security — CSRF for WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
 - [Spring Security API — ServerCsrfTokenRequestHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/ServerCsrfTokenRequestHandler.html)
 - [Spring Security API — ServerCsrfTokenRequestAttributeHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/ServerCsrfTokenRequestAttributeHandler.html)
 - [Spring Security API — XorServerCsrfTokenRequestAttributeHandler](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/XorServerCsrfTokenRequestAttributeHandler.html)

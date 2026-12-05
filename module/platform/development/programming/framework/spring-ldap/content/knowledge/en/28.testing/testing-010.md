@@ -1,49 +1,49 @@
-# Dọn dữ liệu test và cô lập test song song
+# Cleaning Up Test Data and Isolating Parallel Tests
 
-Trong **Spring LDAP**, integration test thường tạo người dùng, nhóm, organizational unit (OU), sửa attribute, đổi DN hoặc xóa entry trên một LDAP server thật dành cho kiểm thử. Những thao tác này thay đổi trạng thái **bên ngoài JVM**. Nếu bài test kết thúc mà không dọn dữ liệu, lần chạy sau có thể gặp `entryAlreadyExists`, số lượng kết quả tìm kiếm thay đổi hoặc lỗi quyền không liên quan. Khi nhiều test chạy song song, hai ca dùng cùng một DN còn có thể xóa dữ liệu của nhau và tạo ra lỗi *flaky* khó tái hiện.
+In **Spring LDAP**, integration tests often create users, groups, or organizational units (OUs), modify attributes, rename DNs, or delete entries on a real test-dedicated LDAP server. These operations mutate state **outside the JVM**. If a test exits without cleaning up its data, subsequent runs may fail with `entryAlreadyExists`, altered search counts, or unrelated permission errors. When tests run in parallel, two cases using the same DN can also delete each other's data and produce hard-to-reproduce *flaky* failures.
 
-Bài học thuộc chương **Testing** của module **SPRING_LDAP**, trình bày cách thiết kế **dữ liệu test có chủ sở hữu, cô lập theo từng test và cleanup an toàn**. Các ví dụ tập trung vào `ContextSource`, `LdapTemplate` và JUnit 5; nguyên tắc cũng áp dụng với `LdapClient`, ODM, LDAP test container và pipeline CI. Giả định directory kiểm thử có base DN `dc=example,dc=org`. Mọi DN, tài khoản và số liệu dưới đây là giả định cho môi trường **test riêng**, không phải hướng dẫn thao tác trên LDAP production.
+This lesson belongs to the **Testing** chapter of the **SPRING_LDAP** module and explains how to design **owned, per-test isolated test data and safe cleanup**. Examples focus on `ContextSource`, `LdapTemplate`, and JUnit 5; the principles apply equally to `LdapClient`, ODM, LDAP test containers, and CI pipelines. The examples assume a test directory with base DN `dc=example,dc=org`. All DNs, accounts, and values below are illustrative for a **dedicated test environment**, not instructions for operating against production LDAP.
 
-## 1. Vì sao LDAP integration test cần cleanup riêng?
+## 1. Why Do LDAP Integration Tests Need Explicit Cleanup?
 
-Một test thông thường có thể dùng đối tượng Java trong bộ nhớ và được GC thu hồi sau khi hoàn tất. Với LDAP, thao tác như:
+An ordinary test may only allocate Java objects in memory that are collected by the GC once it finishes. With LDAP, an operation such as:
 
 ```java
 ldapTemplate.bind(personDn, null, attributes);
 ```
 
-đã ghi một entry lên server. JVM kết thúc, `@Transactional` ở một database khác rollback, hoặc Mockito reset **không làm LDAP entry biến mất**.
+writes an entry onto the server. Exiting the JVM, rolling back `@Transactional` on a separate database, or resetting Mockito **does not make the LDAP entry disappear**.
 
-Các tình huống thường gặp:
+Common failure modes:
 
-| Hiện tượng | Nguyên nhân | Cách phòng tránh |
+| Symptom | Cause | Prevention |
 | --- | --- | --- |
-| Chạy riêng thì xanh, chạy cả suite thì đỏ | Hai test cùng tạo `uid=alice` tại một DN | Mỗi test có OU hoặc directory riêng |
-| Chạy lại pipeline gặp `entryAlreadyExists` | Dữ liệu của lần chạy trước không được xóa | Cleanup có guard + định danh lần chạy |
-| Một test tìm thấy nhiều entry hơn dự kiến | Search vượt ra ngoài phạm vi fixture | Search base được giới hạn trong nhánh của test |
-| Test A xóa entry mà test B đang dùng | Cleanup theo tên cố định hoặc subtree dùng chung | Mỗi test chỉ xóa tài nguyên tự sở hữu |
-| Fail giữa setup khiến entry còn sót | Cleanup chỉ đặt sau assertion thành công | Dùng `@AfterEach`/`finally`, ghi nhận DN trước I/O |
-| Test sửa schema hoặc ACL làm test khác thất bại | Dùng chung cấu hình cấp server | Directory riêng hoặc tuần tự hóa test có tác động toàn cục |
+| Passes alone, fails in the full suite | Two tests both create `uid=alice` at the same DN | Give each test its own OU or directory |
+| Re-running pipeline hits `entryAlreadyExists` | Leftover data from an earlier run was not removed | Guarded cleanup + run identifiers |
+| A test finds more entries than expected | Search extends beyond the fixture boundary | Restrict search base to the test's own branch |
+| Test A deletes an entry that Test B uses | Cleanup targets fixed names or shared subtrees | Each test deletes only resources it owns |
+| Failure during setup leaves entries behind | Cleanup only runs after assertions succeed | Use `@AfterEach`/`finally` and record DNs before I/O |
+| Test mutating schema or ACL breaks other tests | Shared server-wide configuration | Dedicated directory or serialize tests with global effects |
 
-**Không mặc định có transaction bao trùm các lời gọi LDAP**. Một loạt `bind`, `modifyAttributes`, `rename` và `unbind` thông thường không được rollback tự động khi assertion thất bại.
+**Do not assume transactions wrap LDAP calls.** A sequence of `bind`, `modifyAttributes`, `rename`, and `unbind` calls is normally not rolled back automatically when an assertion fails.
 
-## 2. Chọn cấp độ cô lập phù hợp
+## 2. Choosing the Right Isolation Level
 
-Cần phân biệt *test không gọi LDAP thật* với *test tích hợp trên LDAP thật*. Mỗi cấp có mức tin cậy và chi phí khác nhau.
+Distinguish *tests that do not call a real LDAP server* from *integration tests against a real LDAP server*. Each level carries different confidence and cost.
 
-| Cấp độ | Cách tổ chức | Phù hợp | Giới hạn |
+| Level | Setup | Best For | Limitations |
 | --- | --- | --- | --- |
-| **Unit test** | Mock `LdapTemplate` hoặc cổng truy cập directory | Kiểm tra validation, DN, filter, xử lý exception | Không chứng minh schema, ACL, TLS hay search thật |
-| **OU riêng mỗi test** | Tạo `ou=case-<id>,ou=tests` | CRUD/search trong cùng schema/server | Vẫn chia sẻ schema, ACL, tải và cấu hình server |
-| **OU riêng mỗi worker/build** | `ou=run-<id>,ou=tests`, bên dưới có OU riêng mỗi test | Pipeline nhiều JVM hoặc CI job | Quản lý lifecycle phức tạp hơn; vẫn dùng chung server |
-| **LDAP instance riêng mỗi suite/worker** | Container hoặc directory ephemeral | Kiểm thử xung đột, quản trị, cấu hình và hiệu ứng toàn server | Khởi động và cấp tài nguyên tốn kém hơn |
-| **Server test chung có fixture bất biến** | Chỉ đọc dữ liệu seed với quyền hạn hạn chế | Một số bài kiểm thử tra cứu | Không thích hợp khi test có thao tác ghi hoặc thay đổi ACL |
+| **Unit test** | Mock `LdapTemplate` or directory port | Validating DN/filter construction and exception handling | Does not prove real schema, ACL, TLS, or search behavior |
+| **Dedicated OU per test** | Create `ou=case-<id>,ou=tests` | CRUD/search within the same schema/server | Still shares schema, ACLs, load, and server config |
+| **Dedicated OU per worker/build** | `ou=run-<id>,ou=tests` containing per-test OUs | Multi-JVM pipelines or CI jobs | More lifecycle management; still shares the server |
+| **Dedicated LDAP instance per suite/worker** | Container or ephemeral directory | Testing conflicts, administration, config, and server-wide effects | Higher startup and resource provisioning cost |
+| **Shared test server with immutable fixtures** | Read-only access to seeded data with restricted permissions | Certain lookup tests | Unsuitable when tests write data or modify ACLs |
 
-**Mặc định thực tế:** với test CRUD thông thường, tạo **nhánh riêng cho mỗi test** và dọn toàn bộ tài nguyên thuộc nhánh đó. Với test thay schema, chính sách mật khẩu, server config, truststore, referral hoặc ACL dùng chung, **OU riêng là chưa đủ**; hãy dùng LDAP instance riêng hoặc điều phối chạy tuần tự.
+**Practical default:** for standard CRUD tests, create a **dedicated branch per test** and clean up everything inside that branch. For tests changing schemas, password policies, server config, truststores, referrals, or shared ACLs, **a separate OU is not enough**; use a dedicated LDAP instance or serialize execution.
 
-## 3. Thiết kế cây dữ liệu test có chủ sở hữu
+## 3. Designing an Owned Test Data Tree
 
-Giả sử người quản trị test đã tạo sẵn **một lần**, trong directory test:
+Assume a test administrator created **once** in the test directory:
 
 ```ldif
 dn: ou=tests,dc=example,dc=org
@@ -52,34 +52,34 @@ objectClass: organizationalUnit
 ou: tests
 ```
 
-Ứng dụng test dùng base DN `dc=example,dc=org`. Mỗi test tạo một nhánh riêng:
+The test application uses base DN `dc=example,dc=org`. Each test creates its own branch:
 
 ```text
-dc=example,dc=org                     (base từ ContextSource)
-└── ou=tests                           (nhánh test dùng chung, không xóa)
-    ├── ou=case-8c1d...                (test A tự sở hữu)
-    │   ├── uid=alice                  (fixture của A)
-    │   └── cn=developers              (fixture của A)
-    └── ou=case-f405...                (test B tự sở hữu)
-        └── uid=alice                  (fixture của B, DN khác A)
+dc=example,dc=org                     (base from ContextSource)
+└── ou=tests                           (shared test branch, never delete)
+    ├── ou=case-8c1d...                (owned by test A)
+    │   ├── uid=alice                  (A's fixture)
+    │   └── cn=developers              (A's fixture)
+    └── ou=case-f405...                (owned by test B)
+        └── uid=alice                  (B's fixture, different DN from A)
 ```
 
-Hai test đều có thể dùng RDN lá `uid=alice` vì **DN đầy đủ khác nhau**. Ví dụ:
+Both tests can use the leaf RDN `uid=alice` because their **full DNs differ**. For example:
 
 ```text
 uid=alice,ou=case-8c1d,ou=tests,dc=example,dc=org
 uid=alice,ou=case-f405,ou=tests,dc=example,dc=org
 ```
 
-### 3.1. Quy tắc tạo định danh test
+### 3.1. Rules for Generating Test Identifiers
 
-- Sinh tên nhánh không trùng, ví dụ `case-` cộng UUID. Nếu có nhiều pipeline/JVM, có thể thêm mã build/worker đã được chuẩn hóa vào tên.
-- Đặt RDN bằng `LdapNameBuilder`, không nối DN bằng chuỗi từ input chưa được kiểm soát.
-- Giữ **đúng một thư mục cha dùng chung** như `ou=tests` do môi trường test quản lý; từng test **không được xóa** cha này.
-- Mỗi test chỉ tạo, tìm kiếm, sửa hoặc xóa entry trong OU thuộc sở hữu của nó, trừ những test được thiết kế riêng để xác minh quyền/phạm vi.
-- **Không tái sử dụng dữ liệu người thật** và không dùng tài khoản quản trị production để chạy test.
+- Generate collision-free branch names, such as `case-` plus a UUID. Across multiple pipelines/JVMs, also include a sanitized build/worker ID.
+- Build RDNs with `LdapNameBuilder`; never concatenate DNs from untrusted input strings.
+- Keep **exactly one shared parent** such as `ou=tests` managed by the test environment; individual tests **must never delete** this parent.
+- Each test creates, searches, modifies, or deletes entries only within its owned OU, except tests specifically designed to verify permissions or scope boundaries.
+- **Never reuse real people's data** and never use production admin credentials to run tests.
 
-Ví dụ dựng DN tương đối với `ContextSource.base`:
+Example building a DN relative to `ContextSource.base`:
 
 ```java
 import java.util.UUID;
@@ -99,29 +99,29 @@ LdapName personDn = LdapNameBuilder.newInstance(testOuDn)
         .build();
 ```
 
-Khi `ContextSource` đã có base `dc=example,dc=org`, `testOuDn` ở trên là `ou=case-...,ou=tests`; không gắn base thêm lần nữa khi truyền vào `LdapTemplate.bind` hoặc `unbind`.
+When `ContextSource` already configures base `dc=example,dc=org`, `testOuDn` above is `ou=case-...,ou=tests`; do not append the base a second time when passing it to `LdapTemplate.bind` or `unbind`.
 
-## 4. Vòng đời setup → test → teardown
+## 4. The Setup → Test → Teardown Lifecycle
 
-Một vòng đời kiểm thử nên tách rõ việc chuẩn bị dữ liệu, thực thi assertion và dọn dữ liệu:
+A test lifecycle should cleanly separate data preparation, assertions, and cleanup:
 
 ```mermaid
 flowchart TD
-    A["Sinh ID duy nhất và DN thuộc test"] --> B["Ghi nhận DN sẽ tạo"]
-    B --> C["Tạo OU fixture"]
-    C --> D["Tạo entry con / thực thi testcase"]
-    D --> E["Assertion kết quả"]
-    E --> F["Teardown: xóa con trước cha"]
+    A["Generate unique ID and test-owned DN"] --> B["Record DN to be created"]
+    B --> C["Create fixture OU"]
+    C --> D["Create child entries / run test case"]
+    D --> E["Assert results"]
+    E --> F["Teardown: delete children before parent"]
     C -->|Exception| F
     D -->|Exception| F
-    F --> G["Báo lỗi cleanup nếu thất bại"]
+    F --> G["Report cleanup failure if it fails"]
 ```
 
-**Vì sao ghi nhận DN trước khi gọi server?** Nếu `bind` đã thành công nhưng connection bị mất trước khi client nhận phản hồi, ứng dụng có thể thấy exception dù entry thực sự tồn tại. Nếu chỉ đăng ký cleanup **sau** khi `bind` trả về, entry đó có thể bị bỏ sót. Với DN dự kiến do test tự chọn, có thể ghi nhận trước, rồi cleanup theo trạng thái thực tế.
+**Why record the DN before calling the server?** If `bind` succeeded on the server but the connection dropped before the client received the response, the application sees an exception even though the entry actually exists. If cleanup only registered the DN **after** `bind` returned, that entry would be leaked. Because the test chooses the target DN itself, it can record it up front and clean up based on actual state.
 
-### 4.1. Ví dụ đầy đủ với JUnit 5 và `LdapTemplate`
+### 4.1. Complete Example with JUnit 5 and `LdapTemplate`
 
-Giả sử dự án có **Spring Boot test context** cung cấp một bean `LdapTemplate` đã trỏ tới directory test, với parent `ou=tests` tồn tại. Ví dụ sử dụng `@SpringBootTest`; nếu ứng dụng không dùng Spring Boot, có thể dùng `@SpringJUnitConfig` với cấu hình tương đương.
+Assume the project has a **Spring Boot test context** providing an `LdapTemplate` bean pointed at a test directory where parent `ou=tests` already exists. The example uses `@SpringBootTest`; if your application does not use Spring Boot, use `@SpringJUnitConfig` with equivalent configuration.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -154,9 +154,9 @@ class IsolatedPersonDirectoryIT {
                     .add("ou", "tests").build();
 
     @Autowired
-    private LdapTemplate ldapTemplate; // Trỏ tới LDAP TEST, không production.
+    private LdapTemplate ldapTemplate; // Points to TEST LDAP, not production.
 
-    // JUnit 5 mặc định tạo instance test mới cho mỗi test method.
+    // JUnit 5 creates a new test instance per test method by default.
     private final List<LdapName> ownedDns = new ArrayList<>();
     private LdapName caseDn;
 
@@ -175,7 +175,7 @@ class IsolatedPersonDirectoryIT {
         ouAttrs.put(classes);
         ouAttrs.put("ou", id);
 
-        // Đăng ký TRƯỚC I/O để còn dọn khi phản hồi bind bị mất.
+        // Register BEFORE I/O so cleanup still runs if the bind response is lost.
         registerOwnedDn(caseDn);
         ldapTemplate.bind(caseDn, null, ouAttrs);
     }
@@ -213,20 +213,20 @@ class IsolatedPersonDirectoryIT {
             return;
         }
 
-        // Validate TOÀN BỘ phạm vi trước khi xóa bất kỳ entry nào.
+        // Validate the ENTIRE scope before deleting any entry.
         if (caseDn.equals(TESTS_PARENT)
                 || !caseDn.startsWith(TESTS_PARENT)) {
             throw new IllegalStateException(
-                    "DN gốc của test không an toàn để cleanup");
+                    "Test root DN is unsafe for cleanup");
         }
         for (LdapName dn : ownedDns) {
             if (!dn.startsWith(caseDn)) {
                 throw new IllegalStateException(
-                        "Từ chối xóa DN ngoài nhánh của testcase");
+                        "Refusing to delete DN outside test case branch");
             }
         }
 
-        // DN sâu hơn được xóa trước để parent không còn children.
+        // Deeper DNs are deleted first so parents have no remaining children.
         List<LdapName> childrenFirst = ownedDns.stream()
                 .distinct()
                 .sorted(Comparator.comparingInt(LdapName::size).reversed())
@@ -237,18 +237,18 @@ class IsolatedPersonDirectoryIT {
             try {
                 ldapTemplate.unbind(dn);
             } catch (NameNotFoundException alreadyGone) {
-                // Chỉ cho phép idempotent khi entry thực sự không tồn tại.
+                // Allow idempotency only when the entry genuinely does not exist.
             } catch (RuntimeException ex) {
                 if (cleanupError == null) {
                     cleanupError = new IllegalStateException(
-                            "Không dọn hết LDAP fixture", ex);
+                            "Failed to clean up all LDAP fixtures", ex);
                 } else {
                     cleanupError.addSuppressed(ex);
                 }
             }
         }
         if (cleanupError != null) {
-            throw cleanupError; // Không âm thầm báo test PASS.
+            throw cleanupError; // Do not silently let the test PASS.
         }
     }
 
@@ -257,66 +257,66 @@ class IsolatedPersonDirectoryIT {
                 || !caseDn.startsWith(TESTS_PARENT)
                 || !dn.startsWith(caseDn)) {
             throw new IllegalArgumentException(
-                    "DN không thuộc test đang chạy");
+                    "DN does not belong to the active test");
         }
         ownedDns.add(dn);
     }
 }
 ```
 
-Ví dụ có những đặc điểm quan trọng:
+Key properties of this example:
 
-1. **Mỗi test method có OU duy nhất** nên `uid=alice` không đụng DN của test khác. Mã dựa vào lifecycle **PER_METHOD mặc định** của JUnit Jupiter; không tự đổi thành `@TestInstance(PER_CLASS)` rồi cho nhiều method sửa chung `ownedDns` khi chạy parallel.
-2. **Đăng ký trước thao tác ghi** để xử lý tình huống server đã nhận request nhưng client mất phản hồi.
-3. **Xóa DN sâu hơn trước**: entry người dùng được xóa trước OU của test. Nếu LDAP báo OU còn child không được ghi nhận, cleanup sẽ thất bại rõ ràng thay vì quét/xóa bừa.
-4. **Kiểm tra ranh giới** trước mọi lệnh xóa. `LdapName.startsWith` ở đây so sánh thành phần DN theo thứ tự JNDI, tức nhận biết nhánh tổ tiên tương ứng dù chuỗi DN được hiển thị từ RDN lá về gốc.
-5. Chỉ bỏ qua `NameNotFoundException` cho entry đã không tồn tại; **không** bỏ qua lỗi quyền, kết nối, schema hay `notAllowedOnNonLeaf`.
-6. `@AfterEach` giúp cleanup diễn ra sau testcase dù assertion ném lỗi. Nếu có nhiều lỗi teardown, đoạn code giữ các lỗi phụ bằng `addSuppressed` để phục vụ chẩn đoán.
+1. **Each test method gets a unique OU**, so `uid=alice` never collides with another test's DN. The code relies on JUnit Jupiter's **default `PER_METHOD` lifecycle**; never switch to `@TestInstance(PER_CLASS)` and let concurrent methods mutate a shared `ownedDns` list.
+2. **Register before writing** to handle cases where the server processed the request but the client lost the response.
+3. **Delete deeper DNs first**: user entries are removed before the test's OU. If LDAP reports the OU still has an unregistered child, cleanup fails visibly instead of blindly wiping the subtree.
+4. **Validate boundaries** before issuing any delete. `LdapName.startsWith` compares DN components in JNDI order, accurately matching ancestor branches even though DN strings are displayed leaf-to-root.
+5. Ignore only `NameNotFoundException` for entries already gone; **never** ignore permission, connection, schema, or `notAllowedOnNonLeaf` errors.
+6. `@AfterEach` ensures cleanup runs after the test even if assertions throw. When multiple teardown errors occur, secondary errors are preserved via `addSuppressed` for diagnostics.
 
-**Giới hạn của ví dụ:** mã fixture chỉ tạo **một cấp entry con**. Khi test còn tạo nested OU, nhóm, alias hoặc rename, cần đăng ký mọi DN liên quan hoặc dùng cleanup subtree được bảo vệ riêng. Test thất bại trong lúc setup do cấu hình/ACL cũng có thể làm teardown thất bại; đó là dấu hiệu hạ tầng test không sẵn sàng, không nên bị nuốt đi.
+**Limitation of this example:** the fixture only creates **one level of child entries**. When tests also create nested OUs, groups, aliases, or renames, register every involved DN or use a guarded subtree cleanup. A test failing during setup due to config/ACLs can also cause teardown to fail; that signals unready test infrastructure and must not be swallowed.
 
-## 5. Cleanup phải có ranh giới an toàn và dễ kiểm toán
+## 5. Cleanup Must Have Safe Boundaries and Be Auditable
 
-Một thủ tục teardown không nên chỉ gọi “xóa tất cả entry match filter `(uid=*)`”. Filter không tự chứng minh quyền sở hữu dữ liệu; search base bị cấu hình sai có thể khiến test xóa entry ngoài phạm vi.
+A teardown routine must never simply run "delete every entry matching filter `(uid=*)`." A filter does not prove data ownership; a misconfigured search base could cause a test to wipe entries out of scope.
 
-### 5.1. Những quy tắc bắt buộc
+### 5.1. Mandatory Rules
 
-- **Tên nhánh có chủ sở hữu rõ ràng:** mỗi test có `caseId`; khi cần, thêm `runId` và `workerId` vào đường dẫn hoặc metadata phục vụ đối soát.
-- **Không xóa root dùng chung:** `dc=example,dc=org`, `ou=tests`, và nhánh fixture của test khác là vùng cấm.
-- **Không lấy DN cần xóa từ input thô** hay từ kết quả search không được giới hạn rồi đưa thẳng vào `unbind`.
-- **Kiểm tra DN bằng cấu trúc:** parse bằng `LdapName`, xác minh thuộc nhánh của test; tránh dùng `String.endsWith` để kiểm tra subtree.
-- **Xóa con trước cha:** LDAP thường từ chối xóa entry còn các subordinate entry; `unbind` thông thường không phải “xóa cây” tự động.
-- **Log lỗi cleanup:** ghi `runId/caseId`, loại thao tác, mã lỗi đã chuẩn hóa; không log mật khẩu hoặc toàn bộ attribute.
-- **Không dùng quyền quản trị quá rộng:** tài khoản test chỉ nên có quyền trên cây test.
+- **Explicitly owned branch names:** give every test a `caseId`; when needed, include `runId` and `workerId` in the path or metadata for traceability.
+- **Never delete shared roots:** `dc=example,dc=org`, `ou=tests`, and other tests' fixture branches are off-limits.
+- **Never take DNs to delete from raw input** or unbounded search results and pass them straight to `unbind`.
+- **Check DNs structurally:** parse with `LdapName` and verify membership in the test's branch; avoid using `String.endsWith` for subtree checks.
+- **Delete children before parents:** LDAP typically rejects deleting an entry that still has subordinates; standard `unbind` is not an automatic "tree delete."
+- **Log cleanup failures:** record `runId/caseId`, operation type, and normalized error codes; never log passwords or full attribute dumps.
+- **Avoid overly broad admin privileges:** test accounts should only hold permissions on the test subtree.
 
-### 5.2. Có nên dùng recursive delete?
+### 5.2. Should You Use Recursive Delete?
 
-Một số tiện ích hoặc API hỗ trợ thao tác xóa cây theo cách riêng, nhưng đó là lựa chọn **rủi ro cao** nếu truyền nhầm DN. Chỉ cân nhắc khi:
+Some utilities or APIs support tree deletion in their own way, yet that is a **high-risk** choice if given the wrong DN. Consider it only when:
 
-1. Directory dành riêng cho test hoặc DN subtree đã được xác minh thuộc nhánh duy nhất vừa tạo.
-2. Công cụ xóa có kiểm tra root được phép và từ chối `ou=tests`/directory base.
-3. Test không thể ghi ra ngoài subtree và toàn bộ tài khoản sử dụng đều chỉ có quyền test.
-4. Chấp nhận rằng xóa cây có thể tác động cả dữ liệu chưa đăng ký bên trong nhánh đó; cần quan sát/log trước khi xóa.
+1. A test-dedicated directory is used, or the subtree DN has been verified to belong to the newly created unique branch.
+2. The deletion helper enforces an allowed root and rejects `ou=tests` or the directory base.
+3. Tests cannot write outside that subtree and all credentials used carry test-only permissions.
+4. You accept that tree deletion may affect unregistered entries inside that branch; inspect/log before deleting.
 
-Nếu chưa có những đảm bảo này, ưu tiên **registry DN đã tạo** và xóa cụ thể theo thứ tự. Một fixture orphan còn sót cần được báo cáo thay vì tự động mở rộng phạm vi xóa sang nhánh khác.
+Without those guarantees, prefer an **explicit registry of created DNs** deleted in bottom-up order. Any orphaned fixture left behind should be reported rather than silently expanding deletion scope to other branches.
 
-### 5.3. Xử lý rename và move DN
+### 5.3. Handling Rename and Move DN
 
-Khi testcase dùng `modifyDN` hoặc `LdapTemplate.rename`, DN của entry thay đổi. Registry chỉ lưu DN ban đầu có thể không đủ cho cleanup.
+When a test uses `modifyDN` or `LdapTemplate.rename`, the entry's DN changes. A registry storing only the initial DN may not suffice for cleanup.
 
 ```text
-Trước rename:
+Before rename:
 uid=alice,ou=case-123,ou=tests
 
-Sau rename:
+After rename:
 uid=alice-renamed,ou=case-123,ou=tests
 ```
 
-Có thể đăng ký **cả DN đích trước khi rename** rồi dọn theo trạng thái thực tế, với kiểm tra ranh giới tương tự. Nếu test chuyển entry ra ngoài subtree thì cơ chế cô lập theo OU bị phá vỡ; test đó cần directory riêng hoặc fixture/teardown đặc biệt được kiểm soát. Khi rename làm thay đổi đường dẫn con, cleanup cần giải quyết các DN sau rename trước parent.
+You can register **both the target DN prior to renaming** and clean up based on actual state, applying the same boundary checks. If a test moves an entry outside its subtree, OU-based isolation breaks; such tests need a dedicated directory or strictly controlled fixture/teardown logic. When a rename alters child paths, cleanup must resolve post-rename DNs before their parents.
 
-## 6. Chạy JUnit 5 song song mà không dùng chung dữ liệu mutable
+## 6. Running JUnit 5 in Parallel Without Sharing Mutable State
 
-JUnit Jupiter có thể chạy song song khi được cấu hình. Ví dụ file `junit-platform.properties` trong test resources:
+JUnit Jupiter can run tests concurrently when configured. Example `junit-platform.properties` in test resources:
 
 ```properties
 junit.jupiter.execution.parallel.enabled=true
@@ -324,18 +324,18 @@ junit.jupiter.execution.parallel.mode.default=concurrent
 junit.jupiter.execution.parallel.mode.classes.default=concurrent
 ```
 
-Cấu hình này chỉ **bật lịch chạy concurrent**; nó **không tự cô lập LDAP state**. Test phải bảo đảm tài nguyên được chia sẻ là an toàn.
+This configuration only **enables concurrent scheduling**; it **does not automatically isolate LDAP state**. Tests must ensure any shared resources are thread-safe.
 
-| Tài nguyên | Có thể chia sẻ khi chạy parallel? | Điều kiện |
+| Resource | Safe to Share Under Parallel Execution? | Condition |
 | --- | --- | --- |
-| Bean `LdapTemplate` dùng chung | Có thể, tùy cấu hình/provider | Mọi testcase giữ DN riêng; cấu hình kết nối không bị mutate |
-| `ContextSource` cùng base/test credentials | Có thể, tùy môi trường | Không đổi cấu hình toàn cục giữa các test; kết nối/pool được cấu hình hợp lý |
-| OU riêng mỗi test | Có | Không có test khác ghi/xóa OU đó |
-| Danh sách `member`/entry dùng chung | Không nên | Nếu thực sự chia sẻ, cần test có chủ đích và kiểm soát cạnh tranh |
-| Schema/ACL/password policy cấp server | Không an toàn khi thay song song | Dùng LDAP instance riêng hoặc khóa tài nguyên |
-| Thư mục test chung `ou=tests` | Chia sẻ như **parent bất biến** | Không xóa/sửa parent trong từng test |
+| Shared `LdapTemplate` bean | Possible, depending on config/provider | Every test keeps its own DNs; connection config is never mutated |
+| `ContextSource` with same base/test credentials | Possible, depending on environment | Never alter global config between tests; connections/pooling configured safely |
+| Dedicated OU per test | Yes | No other test writes/deletes that OU |
+| Shared `member` list / shared entry | No | If intentionally shared, requires explicit concurrency tests and synchronization |
+| Server-wide schema/ACL/password policy | Unsafe to mutate concurrently | Use a dedicated LDAP instance or resource locking |
+| Shared `ou=tests` folder | Shared as an **immutable parent** | Never deleted or modified by individual tests |
 
-Một test thay đổi **tài nguyên toàn cục** có thể buộc phải chạy tuần tự:
+Tests modifying **global resources** may need serialized execution:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -347,29 +347,29 @@ class DirectoryPolicyIT {
     @ResourceLock(value = "ldap-global-policy",
                   mode = ResourceAccessMode.READ_WRITE)
     void updatesGlobalPolicyOnlyWhenIsolatedByScheduler() {
-        // Chỉ chạy khi mọi test đụng policy toàn cục
-        // đều dùng cùng resource lock này.
+        // Runs exclusively only if every test touching global policy
+        // declares this same resource lock.
     }
 }
 ```
 
-`@ResourceLock` chỉ phối hợp **các test chạy trong cùng JUnit engine** có khai báo khóa tương ứng. Nó **không** khóa những JVM/CI job khác và không ngăn một ứng dụng bên ngoài thay đổi LDAP server. Đối với việc sửa schema/ACL, cô lập bằng server riêng vẫn đáng tin cậy hơn.
+`@ResourceLock` coordinates **only tests running within the same JUnit engine** that declare the matching lock. It does **not** lock other JVMs/CI jobs and does not prevent external applications from modifying the LDAP server. For schema/ACL changes, isolating via a separate server remains far more reliable.
 
-### 6.1. Không để lifecycle của test instance phá hỏng cô lập
+### 6.1. Do Not Let Test Instance Lifecycle Break Isolation
 
-Tránh những thiết kế như:
+Avoid patterns like:
 
 ```java
-// Ví dụ mô hình DỄ GÂY XUNG ĐỘT (không làm theo):
+// Conflict-prone pattern example (do NOT copy):
 static String commonDn = "uid=alice,ou=people";
 static List<String> createdDns = new ArrayList<>();
 ```
 
-Nếu nhiều test ghi `commonDn`, cùng append/remove một registry tĩnh không đồng bộ, hoặc cùng dùng fixture `alice` nằm ở nhánh dùng chung, test vẫn có thể tranh chấp dù đặt tên method khác nhau. Chọn **state thuộc từng testcase**, giữ cấu hình LDAP read-only và tránh `@BeforeAll` tạo một entry mutable cho nhiều test cùng sửa.
+If multiple tests write to `commonDn`, append/remove on an unsynchronized static registry, or share an `alice` fixture under a shared branch, tests will contend even with distinct method names. Keep **state scoped to each test case**, keep shared LDAP configuration read-only, and avoid creating a mutable entry in `@BeforeAll` that multiple tests mutate.
 
-## 7. CI nhiều job: thêm lớp cô lập theo lần chạy
+## 7. Multi-Job CI: Adding a Per-Run Isolation Layer
 
-Trong pipeline, `UUID` cho từng test thường đủ để tránh trùng DN, nhưng quản trị cleanup sẽ dễ hơn khi có **nhánh theo lần chạy**:
+In CI pipelines, per-test `UUID`s usually prevent DN collisions, but cleanup governance is much easier with a **per-run branch**:
 
 ```text
 ou=tests
@@ -380,86 +380,86 @@ ou=tests
       └── ou=case-f05...
 ```
 
-Quy trình điển hình:
+Typical workflow:
 
-1. Pipeline tạo `runId` duy nhất (giới hạn ký tự và độ dài trước khi dùng làm RDN).
-2. Một fixture cấp job tạo `ou=run-<id>` dưới `ou=tests`.
-3. Mỗi test tạo OU con riêng rồi chỉ thao tác dưới OU đó.
-4. Cleanup per-test xóa entry và OU của testcase; cleanup cấp job chỉ xóa nhánh **run của chính job** sau khi xác nhận không còn test đang chạy.
-5. Nếu job bị kill trước teardown, một quy trình quản trị test riêng phát hiện **run cũ không còn hoạt động** và dọn sau thời gian lưu giữ xác định.
+1. The pipeline generates a unique `runId` (restricting characters and length before using it as an RDN).
+2. A job-level fixture creates `ou=run-<id>` under `ou=tests`.
+3. Each test creates its own child OU and operates solely beneath it.
+4. Per-test cleanup deletes each test's entries and OU; job-level cleanup deletes **only that job's run branch** after confirming no tests remain active.
+5. If a job is killed before teardown, a separate test-housekeeping process identifies **inactive old runs** and removes them after a defined retention window.
 
-Chú ý: không thể kết luận một run đã chết **chỉ vì entry có timestamp cũ**. Pipeline có thể chạy lâu, tạm dừng hoặc đang retry. Quy trình dọn orphan cần đối chiếu trạng thái job/lease hoặc dấu hiệu có thẩm quyền khác trước khi xóa.
+Caution: never conclude a run is dead **solely because an entry has an old timestamp**. A pipeline might be long-running, paused, or retrying. Orphan cleanup must verify job/lease status or another authoritative signal before deleting.
 
-### 7.1. Khi nào dùng LDAP container riêng?
+### 7.1. When Should You Use a Dedicated LDAP Container?
 
-Container LDAP ephemeral đặc biệt hữu ích cho:
+An ephemeral LDAP container is especially valuable for:
 
-- Test schema khác nhau hoặc mở rộng attribute type.
-- Test cấu hình TLS, xác thực bind, ACL và account lockout.
-- Test hành vi referral, pooling hoặc kết nối lại theo từng cấu hình.
-- Suite có nhiều thao tác ghi phức tạp, khó bảo đảm không chạm trạng thái của test khác.
+- Testing differing schemas or custom attribute types.
+- Testing TLS settings, bind authentication, ACLs, and account lockouts.
+- Testing referrals, pooling, or reconnection behaviors per configuration.
+- Suites with complex writes where avoiding interference with other tests is difficult.
 
-Nếu dùng Testcontainers hoặc giải pháp container tương đương:
+When using Testcontainers or an equivalent container tool:
 
-- Chốt phiên bản image và cấu hình schema/seed data; không phụ thuộc ngẫu nhiên vào server dùng chung.
-- Chờ server thực sự sẵn sàng **nhận LDAP bind/search**, không chỉ chờ cổng TCP mở.
-- Cấp endpoint/port động vào `ContextSource` của test context trước khi khởi tạo bean.
-- Dùng credential giả; không mount dữ liệu production; không tái sử dụng persistent volume giữa các job trừ khi có chủ đích.
-- Đóng container sau suite và vẫn quan sát cleanup thất bại. Dừng container không xóa dữ liệu trong volume lưu trữ ngoài nếu volume còn được giữ.
+- Pin image versions and schema/seed configuration; never depend arbitrarily on a shared server.
+- Wait until the server is genuinely ready to **accept LDAP binds/searches**, not just until the TCP port opens.
+- Inject the dynamic endpoint/port into the test context's `ContextSource` before beans initialize.
+- Use dummy credentials; never mount production data; never reuse persistent volumes across jobs unless intentional.
+- Stop the container after the suite while still surfacing cleanup failures. Stopping a container does not erase data inside an external volume if that volume is retained.
 
-Container riêng không loại bỏ nhu cầu validate DN, schema hoặc test quyền. Nó chỉ giảm tương tác ngoài ý muốn giữa các suite và làm môi trường dễ tái tạo.
+A dedicated container does not eliminate the need to validate DNs, schemas, or permissions. It simply prevents unintended cross-suite interference and makes environments reproducible.
 
-## 8. Cleanup khi thao tác lỗi và trạng thái không chắc chắn
+## 8. Cleanup When Operations Fail or Outcomes Are Uncertain
 
-Một số kết quả LDAP cần được phân biệt:
+Different LDAP outcomes require distinct teardown handling:
 
-| Tình huống | Cách xử lý teardown |
+| Situation | Teardown Handling |
 | --- | --- |
-| Test tạo entry xong rồi assertion thất bại | `@AfterEach` xóa DN đã ghi nhận |
-| `bind` trả `entryAlreadyExists` | Kiểm tra DN thuộc nhánh riêng và lỗi là của test hiện tại; không xóa tài nguyên không thuộc sở hữu |
-| `bind` timeout sau khi gửi request | DN đã đăng ký trước; teardown thử xóa trong nhánh sở hữu vì entry có thể tồn tại |
-| `unbind` trả `NameNotFoundException` | Có thể xem là đã sạch **đối với DN cụ thể** |
-| `unbind` trả `notAllowedOnNonLeaf` | Còn entry con; xác định fixture bị bỏ sót, không đổi sang xóa bừa toàn cây |
-| Cleanup gặp lỗi bind/ACL/TLS/network | Báo thất bại và giữ thông tin chẩn đoán; không đánh dấu đã sạch |
-| Test bị kill/JVM crash | `@AfterEach` không thể chạy; cần cleanup cấp job/orphan có kiểm soát |
-| Test rename entry rồi bị timeout | Kiểm tra các DN dự kiến (cũ và mới) trong subtree riêng, không giả định rename thất bại |
+| Test created entry, then assertion failed | `@AfterEach` deletes the recorded DN |
+| `bind` returned `entryAlreadyExists` | Verify the DN belongs to the owned branch and the error came from the current test; never delete unowned resources |
+| `bind` timed out after sending request | DN was pre-registered; teardown attempts deletion inside the owned branch because the entry may exist |
+| `unbind` returned `NameNotFoundException` | Can treat **that specific DN** as already clean |
+| `unbind` returned `notAllowedOnNonLeaf` | Child entries remain; identify the missed fixture instead of switching to blind tree deletion |
+| Cleanup hits bind/ACL/TLS/network error | Report failure and preserve diagnostics; do not mark clean |
+| Test killed / JVM crashed | `@AfterEach` cannot run; requires controlled job/orphan cleanup |
+| Test renamed entry and timed out | Check expected DNs (old and new) inside the owned subtree; do not assume rename failed |
 
-Không nên retry teardown vô hạn. Với lỗi directory tạm thời, có thể retry **có giới hạn và backoff** nếu thao tác là idempotent trong phạm vi test, đồng thời dừng khi vượt thời gian cho phép. Một lần mất phản hồi không cho phép suy luận chắc chắn liệu server đã tạo/xóa entry hay chưa; vì vậy registry DN và khả năng đối chiếu trạng thái rất quan trọng.
+Never retry teardown endlessly. For transient directory errors, you may retry **with strict bounds and backoff** if the operation is idempotent within the test's scope, stopping once the time budget expires. A lost response never tells you for certain whether the server created/deleted an entry; this is why a DN registry and state reconciliation are critical.
 
-### 8.1. Cleanup thất bại có nên làm test đỏ?
+### 8.1. Should a Cleanup Failure Fail the Test?
 
-**Có, nếu test yêu cầu môi trường sạch để chạy lại hoặc chạy song song.** Nếu bỏ qua lỗi cleanup, một suite có thể báo xanh trong khi để lại hàng nghìn entry gây lỗi ở các lần chạy sau. Trình chạy test nên ghi nhận cả:
+**Yes, if the test requires a clean environment for repeatable or parallel runs.** Swallowing cleanup errors lets a suite report green while leaving thousands of leftover entries that break later runs. Test runners should preserve both:
 
-- **Lỗi assertion ban đầu** (nếu có);
-- **Lỗi cleanup** ở `@AfterEach` hoặc extension;
-- **Phạm vi fixture được phép dọn** và `runId/caseId` để kỹ sư có thể xử lý.
+- **The original assertion failure** (if any);
+- **The cleanup error** from `@AfterEach` or the test extension;
+- **The allowed cleanup scope** and `runId/caseId` so engineers can investigate.
 
-Không đè lỗi nghiệp vụ bằng chuỗi thông báo mới không chứa cause. Với JUnit Jupiter, lỗi trong callback teardown được báo như lỗi vòng đời; nên giữ dấu vết nguyên nhân và sử dụng suppressed exception khi cần.
+Never overwrite a business failure with a new message that discards its cause. In JUnit Jupiter, errors in teardown callbacks are reported as lifecycle errors; preserve the root cause and attach suppressed exceptions when needed.
 
-## 9. Kiểm thử chính cơ chế cô lập và dọn dẹp
+## 9. Testing the Isolation and Cleanup Mechanism Itself
 
-Đừng chỉ viết test cho CRUD. Cơ chế setup/teardown cũng cần test, vì đây là một phần quyết định độ tin cậy của suite.
+Do not write tests only for CRUD. Setup and teardown logic also deserve tests, because they directly govern suite reliability.
 
-### 9.1. Các test case nên có
+### 9.1. Recommended Test Cases
 
-| Ca kiểm thử | Điều phải quan sát |
+| Test Case | What Must Be Observed |
 | --- | --- |
-| Tạo hai testcase với cùng `uid=alice` | Cả hai hoạt động độc lập nhờ OU khác nhau |
-| Chạy nhiều testcase cùng lúc | Không có va chạm DN và không xóa entry của nhau |
-| Một testcase thất bại assertion sau `bind` | Teardown vẫn xóa entry và OU của testcase |
-| `bind` báo timeout sau khi server đã tạo entry | Registry vẫn có DN và teardown có thể dọn |
-| Một child đã bị test xóa trước teardown | `NameNotFoundException` của child không làm cleanup fail |
-| Parent còn subordinate không được đăng ký | Cleanup báo lỗi, không xóa nhầm toàn cây |
-| Registry chứa DN nằm ngoài OU riêng | Guard từ chối **trước bất kỳ lệnh xóa nào** |
-| Test rename entry | Registry cập nhật/ghi nhận DN mới để dọn đúng |
-| LDAP service account bị thu quyền delete | Cleanup thất bại rõ ràng và log đúng loại lỗi |
-| Hai CI job chạy chung server | Nhánh theo run/worker phân biệt, không can thiệp nhau |
-| Crash khiến teardown không chạy | Quy trình orphan cleanup phát hiện theo trạng thái job và phạm vi sở hữu |
-| Test schema/ACL trên server chung | Được cách ly bằng instance riêng hoặc chạy tuần tự có kiểm soát |
+| Create two test cases with the same `uid=alice` | Both succeed independently thanks to distinct OUs |
+| Run multiple test cases concurrently | Zero DN collisions and neither deletes the other's entries |
+| A test case fails an assertion after `bind` | Teardown still deletes the test's entries and OU |
+| `bind` times out after server created the entry | Registry still holds the DN and teardown cleans it up |
+| A child was already deleted by the test before teardown | `NameNotFoundException` on that child does not fail cleanup |
+| Parent still has an unregistered subordinate | Cleanup reports an error instead of wiping the whole tree |
+| Registry contains a DN outside the owned OU | Guard rejects it **before any delete command is issued** |
+| Test renames an entry | Registry tracks/records the new DN for proper cleanup |
+| LDAP service account loses delete permission | Cleanup fails clearly and logs the right error category |
+| Two CI jobs share one server | Run/worker branches remain distinct with zero cross-job interference |
+| Crash prevents teardown from running | Orphan cleanup detects stale branch by job status and ownership scope |
+| Schema/ACL test on shared server | Isolated via dedicated instance or controlled sequential execution |
 
-### 9.2. Kiểm tra ranh giới cleanup ngay cả khi không có LDAP thật
+### 9.2. Testing Cleanup Boundaries Even Without a Real LDAP Server
 
-Để kiểm tra guard mà không cần truy cập mạng, nên tách logic chính sách ra một hàm thuần, ví dụ:
+To test boundary guards without network access, extract the policy logic into a pure helper function, for example:
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -474,69 +474,69 @@ static void requireOwnedSubtree(
             || !caseRoot.startsWith(sharedParent)
             || !candidate.startsWith(caseRoot)) {
         throw new IllegalArgumentException(
-                "Cleanup bị chặn: DN ngoài phạm vi test");
+                "Cleanup blocked: DN outside test scope");
     }
 }
 ```
 
-Hàm này có thể được test với các DN sau:
+This helper can be unit-tested with inputs such as:
 
 ```text
-Cho phép:
+Allowed:
   uid=alice,ou=case-abc,ou=tests
   ou=case-abc,ou=tests
 
-Từ chối:
+Rejected:
   ou=tests
   uid=alice,ou=case-def,ou=tests
   uid=alice,ou=people
 ```
 
-Nếu các DN còn chứa base của `ContextSource`, cần dùng cùng cách biểu diễn **DN tương đối hoặc tuyệt đối** ở cả `sharedParent`, `caseRoot` và `candidate`. Không so sánh một DN tương đối với một DN tuyệt đối rồi cố giải thích kết quả bằng `String.endsWith`.
+If DNs also include the `ContextSource` base, use the same representation—**either relative or absolute DNs**—for all of `sharedParent`, `caseRoot`, and `candidate`. Never compare a relative DN with an absolute DN and try to patch over it using `String.endsWith`.
 
-### 9.3. Bảo đảm fixture nhất quán cho những feature khác của Spring LDAP
+### 9.3. Keeping Fixtures Consistent for Other Spring LDAP Features
 
-Những test sau thường cần dữ liệu riêng:
+The following tests typically need dedicated fixtures:
 
-- **Search/filter/paging:** chọn base dưới OU test; kiểm tra 0/1/nhiều kết quả trong nhánh; không tìm ngẫu nhiên trong toàn directory dùng chung.
-- **ODM mapping:** dùng class/attribute phù hợp schema, kiểm tra round-trip đối tượng; entity ID phải khác DN của test khác.
-- **Authentication:** tài khoản test và mật khẩu riêng; test khóa tài khoản có thể thay đổi trạng thái toàn server hoặc theo danh tính, nên cần mức cô lập cao hơn.
-- **TLS/pooling:** test cấu hình và kết nối nên chạy trên instance hoặc cấu hình test chuyên biệt; không thay truststore/connection pool dùng chung trong lúc test khác dùng nó.
-- **Multi-valued attribute:** nhiều test không cùng sửa `member` của một nhóm duy nhất trừ khi test *cố ý* kiểm tra concurrency.
-- **ACL/security:** test được phép đọc/sửa/xóa nên chạy dưới danh tính với quyền xác định rõ; kiểm tra quyền thất bại không được làm hỏng teardown.
+- **Search/filter/paging:** set the base inside the test OU; verify 0/1/many results within that branch rather than searching arbitrarily across a shared directory.
+- **ODM mapping:** use schema-compatible classes/attributes and verify object round-trips; entity IDs must differ from other tests' DNs.
+- **Authentication:** use dedicated test accounts and passwords; account-lockout tests can mutate server-wide or per-identity state and therefore need stronger isolation.
+- **TLS/pooling:** configuration and connection tests should run on a dedicated test instance or config; never mutate a shared truststore or connection pool while other tests rely on it.
+- **Multi-valued attributes:** multiple tests must not concurrently edit `member` on a single group unless *explicitly* testing concurrency.
+- **ACL/security:** tests verifying read/modify/delete permissions should run under explicitly scoped identities; expected permission failures must not break teardown.
 
-Đối với test cố tình sử dụng tài khoản **không có quyền delete**, nên tách một **cleanup identity** được giới hạn trên subtree test và chỉ sử dụng ở teardown, hoặc chạy trong instance riêng. Không cấp quyền quản trị LDAP production chỉ để làm test sạch.
+For tests that intentionally use an account **without delete rights**, configure a separate **cleanup identity** scoped strictly to the test subtree and used only during teardown, or run inside a dedicated instance. Never grant production LDAP admin privileges just to make test cleanup easier.
 
-## 10. Những anti-pattern cần tránh
+## 10. Anti-Patterns to Avoid
 
-| Anti-pattern | Vấn đề | Thay thế |
+| Anti-Pattern | Problem | Replacement |
 | --- | --- | --- |
-| Mỗi test đều tạo `uid=test,ou=people` | Trùng DN khi chạy song song | OU/instance riêng |
-| Dọn tất cả `(uid=test*)` trong cây chung | Có thể xóa dữ liệu của test khác | Registry DN + guard theo subtree |
-| Chỉ cleanup khi test PASS | Để sót fixture khi assertion fail | `@AfterEach` hoặc `finally` |
-| Đăng ký DN sau `bind` | Mất phản hồi có thể để entry orphan | Đăng ký DN dự kiến trước I/O |
-| Xóa OU trước các entry con | LDAP từ chối vì còn subordinate | Xóa leaf-first |
-| Bỏ qua mọi exception khi cleanup | Che lỗi quyền/kết nối và làm suite giả xanh | Chỉ bỏ qua not-found có chủ đích |
-| Bật JUnit parallel rồi dùng chung fixture | Race không thể tái hiện ổn định | Cô lập theo test, giới hạn resource dùng chung |
-| Tự coi `@Transactional` là rollback LDAP | LDAP không tự tham gia database transaction đó | Teardown tường minh |
-| Chạy test ghi dữ liệu với LDAP production | Rủi ro xóa/sửa dữ liệu thật | Directory test riêng, guard môi trường và ACL |
-| Orphan janitor xóa theo tuổi entry đơn thuần | Có thể xóa run đang chạy lâu | Đối chiếu trạng thái job/lease trước khi dọn |
+| Every test creates `uid=test,ou=people` | DN collisions under parallel execution | Dedicated OU/instance |
+| Cleaning up all `(uid=test*)` in a shared tree | Can delete another test's data | DN registry + subtree guard |
+| Cleaning up only when a test PASSES | Leaks fixtures whenever assertions fail | `@AfterEach` or `finally` |
+| Registering DN only after `bind` returns | Lost responses leave orphaned entries | Pre-register target DN before I/O |
+| Deleting OU before child entries | LDAP rejects due to subordinates | Leaf-first deletion |
+| Ignoring all exceptions during cleanup | Hides permission/connection errors and turns suites falsely green | Ignore only expected not-found errors |
+| Enabling JUnit parallel mode on shared fixtures | Non-deterministic race conditions | Per-test isolation; restrict shared resources |
+| Assuming `@Transactional` rolls back LDAP | LDAP does not join database transactions | Explicit teardown |
+| Running write tests against production LDAP | Risk of corrupting/deleting real data | Dedicated test directory, env guards, and ACLs |
+| Orphan janitor deletes solely by entry age | Can wipe long-running active jobs | Check job/lease status before deleting |
 
-## 11. Checklist cho suite Spring LDAP chạy ổn định
+## 11. Checklist for a Stable Spring LDAP Test Suite
 
-- [ ] Tất cả test có thao tác ghi chạy trên **directory test**, không dùng dữ liệu production.
-- [ ] Cấu hình `ContextSource` của test có endpoint, TLS và credential được kiểm soát riêng.
-- [ ] Có `ou=tests` dùng chung nhưng **không test nào được xóa/sửa** parent này.
-- [ ] Mỗi test có `caseId` và OU riêng; các pipeline có `runId` khi cần quản trị orphan.
-- [ ] Search base/scope được giới hạn theo nhánh mà test sở hữu.
-- [ ] Ghi nhận mọi DN dự kiến tạo/rename **trước** thao tác để xử lý trạng thái không chắc chắn.
-- [ ] Cleanup theo DN cấu trúc, kiểm tra ranh giới trước I/O và xóa con trước cha.
-- [ ] Chỉ coi `NameNotFoundException` là trạng thái đã sạch của DN tương ứng; các lỗi khác phải được báo cáo.
-- [ ] Tránh `static` fixture mutable, `PER_CLASS` state không đồng bộ và cùng sửa entry shared.
-- [ ] Test sửa schema/ACL/chính sách server được chuyển sang instance riêng hoặc điều phối độc quyền.
-- [ ] Có retry teardown có giới hạn khi cần; không giả định mất kết nối nghĩa thao tác chưa chạy.
-- [ ] Test được cơ chế cleanup khi assertion fail, khi timeout, khi rename và khi registry chứa DN ngoài phạm vi.
-- [ ] CI có cơ chế nhận diện fixture orphan sau crash và chỉ xóa khi xác minh run không còn hoạt động.
-- [ ] Log đủ `runId/caseId`, operation và lỗi đã chuẩn hóa; không lộ password, bind secret hoặc dữ liệu cá nhân.
+- [ ] All write tests run against a **test directory**, using zero production data.
+- [ ] Test `ContextSource` uses isolated endpoints, TLS settings, and test-only credentials.
+- [ ] Shared `ou=tests` exists, and **no test ever deletes or modifies** this parent.
+- [ ] Every test gets its own `caseId` and OU; pipelines add a `runId` for orphan governance.
+- [ ] Search bases and scopes are constrained to branches owned by the test.
+- [ ] Every DN planned for creation or rename is recorded **before** the operation to handle uncertain outcomes.
+- [ ] Cleanup uses structural DN comparisons, checks boundaries before I/O, and deletes children before parents.
+- [ ] Only `NameNotFoundException` counts as already clean for that DN; all other errors are surfaced.
+- [ ] Mutable `static` fixtures, unsynchronized `PER_CLASS` state, and concurrent edits to shared entries are avoided.
+- [ ] Tests modifying schemas, ACLs, or server-wide policies run in a dedicated instance or under exclusive coordination.
+- [ ] Bounded teardown retries are used where needed; lost connections are never assumed to mean operations did not execute.
+- [ ] Cleanup itself is tested under assertion failures, timeouts, renames, and out-of-scope registry DNs.
+- [ ] CI detects orphaned fixtures after crashes and deletes them only after verifying the run is inactive.
+- [ ] Logs include `runId/caseId`, operation, and normalized errors without leaking passwords, bind secrets, or personal data.
 
-**Kết luận:** Integration test Spring LDAP chỉ đáng tin cậy khi trạng thái directory được quản lý như một tài nguyên bên ngoài có vòng đời riêng. **Cô lập bằng OU hoặc LDAP instance riêng, ghi nhận quyền sở hữu của DN, cleanup có guard và xóa leaf-first** giúp test chạy lại được, chạy song song ít va chạm và không phá hỏng dữ liệu của nhau. Các test động đến schema, ACL hoặc cấu hình toàn server cần mức cô lập cao hơn; không thể chỉ dựa vào một search filter hay `@AfterEach` đơn giản để đảm bảo an toàn.
+**Conclusion:** Spring LDAP integration tests are reliable only when directory state is managed like an external resource with its own lifecycle. **Isolating by dedicated OU or LDAP instance, tracking DN ownership, guarding cleanup, and deleting leaf-first** keep tests repeatable, safe under parallel execution, and non-destructive to each other. Tests touching schemas, ACLs, or server-wide settings require stronger isolation; a search filter or a bare `@AfterEach` alone is never enough to guarantee safety.

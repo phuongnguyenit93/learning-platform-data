@@ -1,40 +1,40 @@
-# Giới hạn kích thước, số statement và thời gian chờ
+# Limits on Size, Statement Count, and Timeout
 
-## 1. Vì sao batch lớn trong Cassandra có thể chậm hơn ghi riêng lẻ?
+## 1. Why Can Large Batches in Cassandra Be Slower Than Individual Writes?
 
-Trong Spring Data Cassandra, ứng dụng có thể cần ghi nhiều mutation liên quan: tạo một nhóm sự kiện cho cùng khách hàng, cập nhật vài cột của một partition, hoặc lưu những thay đổi cần được phối hợp. Apache Cassandra cung cấp câu lệnh CQL `BATCH` và Java Driver có `BatchStatement`, nhưng từ “batch” rất dễ gây hiểu nhầm.
+In Spring Data Cassandra, an application may need to write multiple related mutations: creating a group of events for the same customer, updating several columns of a partition, or persisting changes that need coordination. Apache Cassandra provides the CQL `BATCH` statement and Java Driver provides `BatchStatement`, yet the word "batch" is very easy to misunderstand.
 
-Một lập trình viên quen với JDBC có thể suy luận: “Thay vì gửi 1.000 lần `INSERT`, ta gói hết vào một batch để tiết kiệm network và chạy nhanh hơn”. Với Cassandra, cách đó **thường sai nếu 1.000 hàng nằm ở nhiều partition**. Coordinator cần định tuyến mutations đến các replica tương ứng; nếu dùng **logged batch**, nó còn phải phối hợp batchlog. Một request rất lớn gây áp lực bộ nhớ, network, latency và timeout; một batch qua nhiều partition cũng không có isolation giống transaction SQL.
+A developer used to JDBC might reason: "Instead of sending 1,000 `INSERT`s, let's pack them all into one batch to save network round trips and run faster." With Cassandra, that approach is **usually wrong if the 1,000 rows span multiple partitions**. The coordinator must route mutations to the respective replicas; if using a **logged batch**, it also must coordinate the batchlog. A huge request puts pressure on memory, network, latency, and timeouts; a cross-partition batch also lacks SQL-transaction isolation.
 
-Bài học này tập trung vào ba nhóm giới hạn:
+This lesson focuses on three groups of limits:
 
-1. **Kích thước batch**: tổng khối lượng mutations (byte) mà Cassandra phải nhận, phân tích và áp dụng.
-2. **Số statement và số partition**: số phép ghi và phạm vi phân tán mà coordinator phải xử lý.
-3. **Thời gian chờ (timeout)**: ngân sách thời gian tại API, Java Driver và coordinator/replica; timeout không nhất thiết đồng nghĩa với rollback.
+1. **Batch size**: total mutation volume (bytes) that Cassandra must receive, parse, and apply.
+2. **Statement count and partition count**: number of writes and spread across partitions that the coordinator must handle.
+3. **Timeout**: time budgets across the API, Java Driver, and coordinator/replicas; a timeout does not necessarily imply rollback.
 
-Mục tiêu không phải tìm một “con số ma thuật” áp dụng cho mọi cluster, mà thiết kế **chính sách giới hạn có thể đo lường**, phù hợp kiểu batch, RF/CL, kích thước hàng và tải thực tế.
+The goal is not to find a single "magic number" for every cluster, but to design **measurable limiting policies** suited to the batch type, RF/CL, row sizes, and real workload.
 
-Trong module `SPRING_DATA_CASSANDRA`, ta sẽ dùng CQL, `CqlSession`, `BatchStatement`, entity mapping và repository trong bối cảnh thiết kế bảng **theo truy vấn**, partition key, consistency level, paging và hiệu năng phân tán.
+Within the `SPRING_DATA_CASSANDRA` module, we will use CQL, `CqlSession`, `BatchStatement`, entity mapping, and repositories in the context of **query-driven** table design, partition keys, consistency levels, paging, and distributed performance.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khác biệt `LOGGED`, `UNLOGGED` và `COUNTER` batch.
-- Phân biệt giới hạn byte, statement count và distinct partition count; biết vì sao chỉ đếm `INSERT` là chưa đủ.
-- Đọc, hiểu và đánh giá những cảnh báo/cấu hình batch-size của Cassandra mà không nhầm với kích thước request HTTP.
-- Đặt các guardrail ở service trước khi xây `BatchStatement` bằng Java Driver.
-- Chọn timeout, consistency và chính sách retry theo ngữ nghĩa lỗi **không chắc chắn**.
-- Viết integration/load tests đo số statement, payload, partition và p95/p99 latency.
-- Biết khi nào **không dùng batch** mà dùng các ghi bất đồng bộ có concurrency giới hạn.
+- Explain the differences between `LOGGED`, `UNLOGGED`, and `COUNTER` batches.
+- Distinguish byte limits, statement counts, and distinct partition counts; know why counting only `INSERT`s is insufficient.
+- Read, understand, and evaluate Cassandra's batch-size warnings/configurations without confusing them with HTTP request sizes.
+- Place service-level guardrails before constructing a `BatchStatement` with the Java Driver.
+- Choose timeouts, consistency, and retry policies according to **uncertain-outcome** error semantics.
+- Write integration/load tests measuring statement count, payload, partitions, and p95/p99 latency.
+- Know when **not to use a batch** and instead use bounded-concurrency asynchronous writes.
 
-> **Phạm vi phiên bản:** Ví dụ sử dụng Spring Boot 3.x, Spring Data Cassandra hiện đại và Java Driver 4.x. Những thuộc tính `cassandra.yaml`, mặc định ngưỡng cảnh báo hoặc API builder có thể khác theo phiên bản Cassandra/Driver; luôn xác nhận trên cluster thực tế. Số `8 statement`, `4 KiB` hay `2 giây` trong các ví dụ là **giới hạn ứng dụng minh họa**, không phải hạn mức chuẩn của Cassandra.
+> **Version scope:** Examples use Spring Boot 3.x, modern Spring Data Cassandra, and Java Driver 4.x. Specific `cassandra.yaml` properties, default warning thresholds, or builder APIs may vary by Cassandra/Driver version; always verify on your actual cluster. Numbers like `8 statements`, `4 KiB`, or `2 seconds` in the examples are **illustrative application limits**, not standard Cassandra caps.
 
-## 2. BATCH là một nhóm mutations, không phải bulk-loader tổng quát
+## 2. BATCH Is a Group of Mutations, Not a General Bulk-Loader
 
-### 2.1. CQL cơ bản
+### 2.1. Basic CQL
 
-Ví dụ hai insert cho cùng partition:
+Example of two inserts into the same partition:
 
 ```sql
 BEGIN UNLOGGED BATCH
@@ -46,7 +46,7 @@ BEGIN UNLOGGED BATCH
     '2026-11-25',
     '2026-11-25T09:00:00Z',
     22222222-2222-2222-2222-222222222222,
-    'VIEW', 'Xem sản phẩm'
+    'VIEW', 'View product'
   );
 
   INSERT INTO learning.events_by_tenant_day (
@@ -56,52 +56,52 @@ BEGIN UNLOGGED BATCH
     '2026-11-25',
     '2026-11-25T09:01:00Z',
     33333333-3333-3333-3333-333333333333,
-    'CART', 'Thêm vào giỏ'
+    'CART', 'Add to cart'
   );
 
 APPLY BATCH;
 ```
 
-Đây là **một CQL batch request** chứa **hai mutation statements**. Chúng cùng partition key `(tenant_id, event_day)` nhưng có clustering keys khác nhau.
+This is **one CQL batch request** containing **two mutation statements**. They share the same partition key `(tenant_id, event_day)` but have different clustering keys.
 
-Không thể tùy tiện đưa `SELECT`, câu lệnh DDL hoặc mọi loại CQL khác vào `BATCH`: cơ chế này dành cho các mutation statements được CQL hỗ trợ.
+You cannot arbitrarily put `SELECT`, DDL statements, or other CQL types into `BATCH`: this mechanism is strictly for CQL-supported mutation statements.
 
-### 2.2. Coordinator vẫn phải làm việc
+### 2.2. The Coordinator Still Has Work to Do
 
 ```mermaid
 flowchart TD
     A["Spring service"] --> B["BatchStatement<br/>N mutations"]
     B --> C["Coordinator"]
-    C --> D{"Bao nhiêu partition?"}
-    D -->|"Một partition"| E["Các replica của một partition"]
-    D -->|"Nhiều partition"| F["Nhiều tập replica / token ranges"]
+    C --> D{"How many partitions?"}
+    D -->|"Single partition"| E["Replicas of one partition"]
+    D -->|"Multiple partitions"| F["Multiple replica sets / token ranges"]
     F --> G{"LOGGED?"}
-    G -->|"Có"| H["Batchlog + phối hợp mutations"]
-    G -->|"Không"| I["Không có batchlog bảo vệ cross-partition"]
-    E --> J["ACK theo write CL"]
+    G -->|"Yes"| H["Batchlog + coordinate mutations"]
+    G -->|"No"| I["No batchlog protecting cross-partition"]
+    E --> J["ACK per write CL"]
     H --> J
     I --> J
 ```
 
-**Độ lớn của CQL batch không phải phép cộng số round-trip tiết kiệm được.** Một coordinator có thể phải làm nhiều công việc hơn khi batch được gói quá lớn hoặc trải trên nhiều partition.
+**The size of a CQL batch is not simply a sum of round trips saved.** A coordinator can end up doing much more work when a batch is packed too large or scattered across many partitions.
 
-### 2.3. Bốn đại lượng phải theo dõi độc lập
+### 2.3. Four Quantities to Monitor Independently
 
-| Đại lượng | Ví dụ | Vì sao quan trọng? |
+| Quantity | Example | Why Does It Matter? |
 | --- | --- | --- |
-| **Statement count** | 8 câu `INSERT` | Nhiều mutation làm tăng công việc parse/coordination và số đối tượng cần xử lý. |
-| **Serialized mutation bytes** | 3 KiB hoặc 300 KiB | Có thể kích hoạt cảnh báo/từ chối batch lớn; không tỷ lệ tuyến tính với số dòng CQL. |
-| **Distinct partition count** | 1 hay 8 partition | Quyết định phạm vi replica/coordinator; batch cross-partition tốn kém hơn. |
-| **Execution time** | p95 20 ms hoặc 2 s | Phụ thuộc replica, CL, batchlog, contention, payload và tải cluster. |
+| **Statement count** | 8 `INSERT` statements | More mutations increase parse/coordination work and objects to process. |
+| **Serialized mutation bytes** | 3 KiB or 300 KiB | Can trigger large-batch warnings/rejections; does not scale linearly with CQL statement count. |
+| **Distinct partition count** | 1 or 8 partitions | Determines replica/coordinator fan-out; cross-partition batches are costlier. |
+| **Execution time** | p95 20 ms or 2 s | Depends on replicas, CL, batchlog, contention, payloads, and cluster load. |
 
-Đừng kiểm soát chỉ một đại lượng. Batch **2 statements** nhưng mỗi hàng chứa payload 2 MiB có thể tệ hơn batch **10 statements** với payload 100 byte; batch **8 statements ở tám partition** lại khác batch tám statements chung một partition.
+Never control only one quantity. A batch of **2 statements** where each row holds a 2 MiB payload can be worse than a batch of **10 statements** with 100-byte payloads; a batch of **8 statements across eight partitions** behaves very differently from eight statements in one partition.
 
-## 3. Thiết kế schema phục vụ một partition rõ ràng
+## 3. Designing a Schema for a Clear Single Partition
 
-### 3.1. Keyspace lab
+### 3.1. Lab Keyspace
 
 ```sql
--- RF=1 chỉ dùng trong lab một node tại DC dc1.
+-- RF=1 is only for a single-node lab in DC dc1.
 CREATE KEYSPACE IF NOT EXISTS learning
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -109,9 +109,9 @@ WITH replication = {
 };
 ```
 
-**RF=1 không kiểm thử được quorum 2/3 hoặc hành vi mất replica.** Khi triển khai nhiều node, RF và DC phải lấy từ topology/keyspace thật.
+**RF=1 cannot test 2/3 quorums or replica-loss behavior.** In multi-node deployments, RF and DC must match your real topology/keyspace.
 
-### 3.2. Bảng lưu sự kiện theo tenant/ngày
+### 3.2. Table Storing Events by Tenant/Day
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.events_by_tenant_day (
@@ -128,16 +128,16 @@ CREATE TABLE IF NOT EXISTS learning.events_by_tenant_day (
 );
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `(tenant_id, event_day)` | Composite partition key: các sự kiện của tenant trong cùng ngày nằm trong một partition. |
-| `event_at` | Clustering column đầu tiên: đọc theo thời gian trong partition. |
-| `event_id` | Clustering column thứ hai: phân biệt các sự kiện cùng timestamp. |
-| `event_type`, `payload` | Cột thường; độ dài payload góp phần trực tiếp vào kích thước mutation. |
+| `(tenant_id, event_day)` | Composite partition key: events for a tenant on the same day reside in one partition. |
+| `event_at` | First clustering column: reads chronologically within the partition. |
+| `event_id` | Second clustering column: disambiguates events with the same timestamp. |
+| `event_type`, `payload` | Regular columns; payload length directly contributes to mutation size. |
 
-Batch hai hàng trong cùng ngày/tenant là **single-partition batch**. Nếu thay `event_day` hoặc `tenant_id`, ta có **multi-partition batch**, dù tất cả lệnh cùng một bảng.
+Batching two rows on the same day/tenant is a **single-partition batch**. Changing `event_day` or `tenant_id` creates a **multi-partition batch**, even when all statements target the same table.
 
-### 3.3. Câu đọc phù hợp query pattern
+### 3.3. Read Query Matching the Query Pattern
 
 ```sql
 SELECT event_at, event_id, event_type, payload
@@ -149,13 +149,13 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 50;
 ```
 
-Đây là ví dụ truy vấn **một partition**, có range trên clustering key. Batch không cần thiết cho truy vấn `SELECT`; quyền năng của batch nằm ở **ghi mutations**.
+This illustrates a **single-partition** query with a clustering key range. Batching is irrelevant for `SELECT` queries; batching's domain is **writing mutations**.
 
-**Quy ước ngày:** Nếu `event_day` được tính theo `Asia/Ho_Chi_Minh`, phải chuyển hai đầu khoảng từ ngày nghiệp vụ sang UTC tương ứng. Đừng dùng ranh giới `00:00Z` chỉ vì ví dụ seed dùng thời gian UTC.
+**Date convention:** If `event_day` is computed in `Asia/Ho_Chi_Minh`, convert both bounds of the business day to the corresponding UTC instants. Do not hardcode `00:00Z` boundaries just because seed examples use UTC.
 
-## 4. LOGGED, UNLOGGED và COUNTER: chọn đúng trước khi đo kích thước
+## 4. LOGGED, UNLOGGED, and COUNTER: Choose Correctly Before Measuring Size
 
-### 4.1. LOGGED batch
+### 4.1. LOGGED Batch
 
 ```sql
 BEGIN BATCH
@@ -164,17 +164,17 @@ BEGIN BATCH
 APPLY BATCH;
 ```
 
-Đoạn trên dùng dấu `...` để biểu diễn **cấu trúc minh họa**, không phải CQL hoàn chỉnh chạy trực tiếp.
+The snippet above uses `...` to represent an **illustrative structure**, not complete runnable CQL.
 
-`BEGIN BATCH` mặc định thường là **logged batch**. Cassandra ghi thông tin batch vào **batchlog** để hỗ trợ bảo đảm các mutations của batch đã được chấp nhận sẽ **cuối cùng được áp dụng** nếu có sự cố ở đường phối hợp. Nó có ý nghĩa khi cần atomicity của một nhóm mutations, nhưng:
+`BEGIN BATCH` defaults to a **logged batch**. Cassandra writes batch info to the **batchlog** to help guarantee that accepted batch mutations are **eventually applied** if a failure hits the coordination path. It makes sense when atomicity of a mutation group is needed, yet:
 
-- **Không có isolation kiểu transaction SQL giữa nhiều partition.** Reader có thể quan sát một phần thay đổi ở thời điểm trung gian.
-- **Không có rollback tự động** cho những mutation đã áp dụng khi client báo timeout.
-- **Batchlog không biến batch cross-partition thành bulk insert nhanh hơn**; nó bổ sung coordination và I/O.
-- **Không cung cấp exactly-once ở tầng nghiệp vụ.** Retry sau timeout phải xét ID, write timestamp, TTL và các tác động ghi đi kèm.
-- Không thay cho LWT khi cần điều kiện `IF version = ?` để chống lost update.
+- **No SQL-transaction isolation across multiple partitions.** Readers can observe partial changes at intermediate moments.
+- **No automatic rollback** for already-applied mutations when the client reports a timeout.
+- **The batchlog does not make cross-partition batches faster for bulk inserts**; it adds coordination and I/O.
+- **Does not provide business-layer exactly-once.** Retries after timeout must consider IDs, write timestamps, TTLs, and accompanying write effects.
+- Does not replace LWT when `IF version = ?` is needed to prevent lost updates.
 
-### 4.2. UNLOGGED batch
+### 4.2. UNLOGGED Batch
 
 ```sql
 BEGIN UNLOGGED BATCH
@@ -194,13 +194,13 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ```
 
-`UNLOGGED` không dùng batchlog bảo vệ atomicity across partitions. Với **các mutations trong cùng partition**, đây thường là lựa chọn hợp lý nếu ứng dụng thật sự cần phối hợp một nhóm ghi nhỏ.
+`UNLOGGED` does not use a batchlog to protect atomicity across partitions. For **mutations within the same partition**, it is usually the right choice when the application genuinely needs to coordinate a small group of writes.
 
-**Không gói nhiều partition vào UNLOGGED chỉ vì nhanh hơn LOGGED.** Nếu một replica/partition thất bại, ứng dụng có thể gặp trạng thái chỉ một phần nhóm được áp dụng; ngay cả khi mọi operation có cùng payload nhỏ, coordinator vẫn phải định tuyến tới nhiều replica sets.
+**Do not pack multiple partitions into UNLOGGED just because it is faster than LOGGED.** If one replica/partition fails, the application can see only part of the group applied; even when every operation has a tiny payload, the coordinator still must route to multiple replica sets.
 
-### 4.3. COUNTER batch
+### 4.3. COUNTER Batch
 
-Counter có semantics khác cột `bigint` thông thường:
+Counters have semantics distinct from regular `bigint` columns:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.event_counts_by_tenant (
@@ -220,106 +220,106 @@ BEGIN COUNTER BATCH
 APPLY BATCH;
 ```
 
-Không trộn counter mutations với non-counter mutations trong cùng batch. Counter increment **không idempotent**: nếu timeout rồi retry không kiểm soát, giá trị có thể bị tăng nhiều lần.
+Never mix counter mutations with non-counter mutations in the same batch. Counter increments are **not idempotent**: on timeout followed by an uncontrolled retry, values can increment multiple times.
 
-Nếu mục tiêu là cập nhật count của mỗi event trong luồng ingestion cần exactly-once, một counter batch tự nó **không** giải quyết việc deduplication.
+If the goal is to increment counts once per event in an ingestion stream requiring exactly-once, a counter batch by itself **does not** handle deduplication.
 
-### 4.4. Bảng so sánh nhanh
+### 4.4. Quick Comparison Table
 
-| Loại | Khi phù hợp | Khi nên tránh |
+| Type | When Appropriate | When to Avoid |
 | --- | --- | --- |
-| **LOGGED** | Nhóm mutations nhỏ thật sự cần bảo đảm eventual batch atomicity theo phạm vi Cassandra hỗ trợ. | Gói hàng trăm/thousands bản ghi nhiều partition chỉ để “tăng throughput”. |
-| **UNLOGGED** | Nhóm mutations nhỏ **cùng partition** và cần một request có ngữ nghĩa phù hợp. | Nhiều partition khi ứng dụng cần bảo đảm all-or-nothing. |
-| **COUNTER** | Một số counter mutations phù hợp; không trộn cột thường. | Ghi có retry thiếu idempotency hoặc muốn transaction với bảng thường. |
-| **Không dùng batch** | Các ghi độc lập trên nhiều partition. | Khi thực sự cần điều kiện atomicity phối hợp đã được chứng minh. |
+| **LOGGED** | Small mutation groups genuinely needing eventual batch atomicity within Cassandra's supported scope. | Packing hundreds/thousands of multi-partition records just to "boost throughput". |
+| **UNLOGGED** | Small **same-partition** mutation groups needing a single semantic request. | Multiple partitions when the application requires all-or-nothing guarantees. |
+| **COUNTER** | Valid counter mutations; never mix with regular columns. | Writes with non-idempotent retries or wanting transactions with regular tables. |
+| **No batch** | Independent writes across multiple partitions. | When proven coordinated atomicity conditions are genuinely required. |
 
-## 5. Giới hạn kích thước batch: đếm byte, không đếm dòng code
+## 5. Batch Size Limits: Count Bytes, Not Lines of Code
 
-### 5.1. Cassandra có ngưỡng cảnh báo và ngưỡng từ chối
+### 5.1. Cassandra Has Warning and Rejection Thresholds
 
-Trong nhiều phiên bản Cassandra, file `cassandra.yaml` có những cấu hình như:
+In many Cassandra versions, `cassandra.yaml` defines settings like:
 
-- `batch_size_warn_threshold_in_kb` — ngưỡng phát cảnh báo batch lớn.
-- `batch_size_fail_threshold_in_kb` — ngưỡng batch lớn đến mức request có thể bị từ chối.
-- `unlogged_batch_across_partitions_warn_threshold` — ngưỡng cảnh báo khi một **unlogged batch trải quá nhiều partition**, không phải số statement toàn cầu.
+- `batch_size_warn_threshold_in_kb` — threshold for emitting oversized-batch warnings.
+- `batch_size_fail_threshold_in_kb` — threshold where batches grow so large requests can be rejected.
+- `unlogged_batch_across_partitions_warn_threshold` — warning threshold when an **unlogged batch spans too many partitions**, not a global statement count.
 
-Một số phiên bản/cấu hình phổ biến có các mốc tham khảo gần **5 KiB cảnh báo** và **50 KiB từ chối** cho batch size, nhưng **không dùng các con số ấy làm quy định bất biến**. Ngưỡng có thể thay đổi theo phiên bản, cấu hình cluster hoặc sản phẩm Cassandra tương thích.
+Several common versions/configs have reference points near **5 KiB warn** and **50 KiB fail** for batch size, yet **never treat those numbers as immutable rules**. Thresholds vary by version, cluster configuration, or Cassandra-compatible product.
 
-Với một bài hướng dẫn không được phép đọc `cassandra.yaml` dự án, cách đúng là **nêu tên thuộc tính, ý nghĩa và cách xác minh**, không tuyên bố đã đọc được cấu hình production.
+For a guide that cannot inspect a specific project's `cassandra.yaml`, the right approach is to **name the properties, their meaning, and how to verify them**, rather than claiming to have read production configs.
 
-### 5.2. Kích thước đo ở server khác độ dài câu CQL
+### 5.2. Server-Measured Size Differs From CQL String Length
 
-Ví dụ hai truy vấn có cùng số statement:
+Example of two queries with identical statement counts:
 
 ```text
-Batch A: 2 INSERT, mỗi payload khoảng 100 byte
-Batch B: 2 INSERT, mỗi payload khoảng 200 KiB
+Batch A: 2 INSERTs, ~100 bytes payload each
+Batch B: 2 INSERTs, ~200 KiB payload each
 
-Statement count bằng nhau, nhưng batch size khác rất xa.
+Statement counts are equal, yet batch sizes differ drastically.
 ```
 
-Cassandra quan tâm tới kích thước mutations được truyền/serialize và xử lý; **không** đơn giản lấy độ dài câu string `BEGIN BATCH...APPLY BATCH` hoặc `payload.length()` của Java (UTF-16 chars) làm giá trị chính thức.
+Cassandra cares about the size of serialized mutations transmitted and processed; it does **not** simply use the length of the `BEGIN BATCH...APPLY BATCH` string or Java `payload.length()` (UTF-16 chars) as the official metric.
 
-Những thành phần ảnh hưởng:
+Contributing components include:
 
-- Số và kích thước partition/clustering keys.
-- Độ dài và cách encode của các cột `text`, `blob`, collection, UDT.
-- Metadata/overhead của mutation, timestamp, TTL/tombstone.
-- Số statements, số cột được ghi lại và kiểu mutation.
-- Encoding thực tế ở native protocol/storage engine.
+- Number and size of partition/clustering keys.
+- Length and encoding of `text`, `blob`, collection, and UDT columns.
+- Mutation metadata/overhead, timestamps, TTLs/tombstones.
+- Statement count, written column count, and mutation types.
+- Actual encoding in the native protocol and storage engine.
 
-**Client guard tính byte UTF-8 chỉ là ước lượng bảo thủ**, không thay thế ngưỡng đo của coordinator. Đo thực tế khi test tải mới xác nhận được một batch cụ thể có vượt cảnh báo hay không.
+**A client-side UTF-8 byte estimate is only a conservative approximation**, not a replacement for the coordinator's measurement. Actual measurements during load testing are needed to confirm whether a specific batch trips warnings.
 
-### 5.3. Ngưỡng riêng cho một statement lớn
+### 5.3. Individual Limits for a Single Large Statement
 
-Một INSERT có payload vài trăm KiB vẫn là **một mutation lớn**. Tách batch 2 câu thành hai câu đơn không tự khiến thiết kế hàng lớn trở nên tốt; phải xét mô hình payload, kích thước cell, partition, native frame và giới hạn server/driver.
+An INSERT with a payload of several hundred KiB is still **one large mutation**. Splitting a 2-statement batch into two single statements does not automatically make a large-row design good; you must evaluate payload modeling, cell sizes, partitions, native frame limits, and server/driver limits.
 
-Nếu dữ liệu là nội dung lớn hoặc file nhị phân, thường nên cân nhắc lưu blob ở object storage và chỉ giữ metadata/URI trong Cassandra, tùy yêu cầu sản phẩm.
+If data consists of large content or binary files, it is usually worth considering object storage for blobs while keeping only metadata/URIs in Cassandra, depending on product requirements.
 
-### 5.4. Mức giới hạn ứng dụng
+### 5.4. Application-Level Guardrails
 
-Một policy **ví dụ, không phải cấu hình mặc định của Cassandra**:
+An **example policy, not a Cassandra default configuration**:
 
-| Chỉ số | Mức minh họa ở service | Cách hiểu |
+| Metric | Illustrative Service Cap | Interpretation |
 | --- | --- | --- |
-| Statements/batch | Tối đa **8** | Giữ nhóm mutation nhỏ và dễ phân tích. |
-| Distinct partitions/batch | **1** cho đường UNLOGGED | Không dùng coordinator như bulk distributor. |
-| Ước lượng bytes/batch | Tối đa **4 KiB** | Guard trước khi gửi, vẫn phải quan sát server warnings. |
-| Timeout Driver | **2 giây** | Chọn theo SLO; không hứa mỗi request hoàn tất trong 2 giây. |
-| Số batch đồng thời | Ví dụ **8–16** cho một worker | Áp dụng backpressure; điều chỉnh sau benchmark. |
+| Statements/batch | Max **8** | Keeps mutation groups small and easy to analyze. |
+| Distinct partitions/batch | **1** for UNLOGGED path | Prevents using the coordinator as a bulk distributor. |
+| Estimated bytes/batch | Max **4 KiB** | Guard before sending; still monitor server warnings. |
+| Driver timeout | **2 seconds** | Chosen per SLO; does not promise every request finishes in 2s. |
+| Concurrent batches | e.g., **8–16** per worker | Applies backpressure; tune after benchmarking. |
 
-Các số trên được chọn để **minh họa guardrail**. Production cần lấy phân bố payload, kích thước partition, CL, số node, latency SLO và lượng request làm căn cứ. Không sao chép mọi số vào hệ thống có throughput khác nhau.
+These numbers were chosen to **illustrate guardrails**. Production must base limits on payload distributions, partition sizes, CL, node count, latency SLOs, and request volume. Do not blindly copy numbers across systems with different throughput profiles.
 
-## 6. Giới hạn số statement và distinct partition count
+## 6. Statement Count and Distinct Partition Count Limits
 
-### 6.1. Vì sao “batch tối đa 100 INSERT” chưa đủ?
+### 6.1. Why "Max 100 INSERTs Per Batch" Is Insufficient
 
-Giả sử API cho phép tới 100 mutation:
+Suppose an API allows up to 100 mutations:
 
-- 100 INSERT vào **một partition**, payload rất nhỏ → một nhóm tương đối tập trung, nhưng vẫn có thể quá lớn.
-- 100 INSERT vào **100 partition khác nhau** → coordinator phải phân tán workload tới nhiều replica sets, dễ tăng latency và batchlog work nếu LOGGED.
-- 1 INSERT ghi collection cực lớn → vẫn có thể vượt budget bytes.
+- 100 INSERTs into **one partition**, tiny payloads → a relatively focused group, though still potentially too large.
+- 100 INSERTs into **100 distinct partitions** → the coordinator fans out work to many replica sets, driving up latency and batchlog work if LOGGED.
+- 1 INSERT writing a huge collection → can still blow through the byte budget.
 
-Vậy statement count là **giới hạn bổ sung**, không thay cho bytes hoặc partition count.
+Statement count is therefore a **supplementary limit**, not a substitute for byte size or partition count.
 
-### 6.2. Số statement không có một ngưỡng an toàn cố định toàn cầu
+### 6.2. There Is No Universal Safe Statement Threshold
 
-Không có quy tắc “Cassandra cho phép tối đa đúng N statements trong mọi batch” thích hợp cho mọi workload/phiên bản. Các cảnh báo server có thể tập trung vào **serialized batch size** và **số partition của unlogged batch**, trong khi ứng dụng vẫn nên có **max statements** để tránh request bất thường.
+There is no rule "Cassandra safely allows at most N statements in every batch" across all workloads/versions. Server warnings typically focus on **serialized batch size** and **partition count of unlogged batches**, while applications should still enforce a **max statements** cap to block anomalous requests.
 
-Các yếu tố khi chọn N:
+Factors when choosing N:
 
-1. Kích thước mutation ở p50/p95/p99.
-2. Số distinct partitions và replication placement.
-3. Số cột được ghi/size collection.
-4. CL/serial CL, có LWT hay không.
-5. Timeout và ngân sách latency end-to-end.
-6. Số batch cùng chạy ở coordinator.
-7. Khả năng retry an toàn sau lỗi.
-8. Mục tiêu throughput so với độ trễ p99.
+1. Mutation sizes at p50/p95/p99.
+2. Distinct partition count and replica placement.
+3. Number of columns written / collection sizes.
+4. CL / serial CL, and whether LWT is used.
+5. Timeouts and end-to-end latency budgets.
+6. Concurrent batches hitting coordinators.
+7. Safe retry capability after errors.
+8. Throughput targets vs. p99 latency.
 
-### 6.3. Nhóm đúng partition trước khi cân nhắc batch
+### 6.3. Group by Partition Properly Before Considering a Batch
 
-Với key `(tenant_id,event_day)`, grouping phải dựa trên **cả hai thành phần**, không chỉ `tenant_id`.
+With key `(tenant_id,event_day)`, grouping must examine **both components**, not just `tenant_id`.
 
 ```text
 Input 6 events:
@@ -328,17 +328,17 @@ Input 6 events:
   tenant B, day 25: 1 event   -> group 3
 ```
 
-Một thuật toán ingestion hợp lý có thể tách theo partition và chỉ batch các nhóm nhỏ thực sự cần atomicity; các ghi độc lập còn lại có thể được gửi riêng với concurrency bounded.
+A sensible ingestion algorithm can group by partition and only batch small groups that genuinely require atomicity; remaining independent writes can be sent individually with bounded concurrency.
 
-**Không gom mọi group thành một LOGGED batch khổng lồ** chỉ để có một lần gọi Java method.
+**Do not lump all groups into one giant LOGGED batch** just to make a single Java method call.
 
-### 6.4. Kiểm soát số partition quan trọng với UNLOGGED
+### 6.4. Controlling Partition Count Matters for UNLOGGED
 
-Cassandra có thể cảnh báo một unlogged batch trải trên nhiều partition. Một warning như vậy không phải yêu cầu “đổi UNLOGGED thành LOGGED cho mọi bulk ingest”. Với các ghi độc lập, hành động đúng thường là **tách request** hoặc giảm concurrency/size, không thêm batchlog overhead.
+Cassandra can warn when an unlogged batch spans multiple partitions. Such a warning is not an instruction to "switch UNLOGGED to LOGGED for all bulk ingests". For independent writes, the right fix is usually **splitting requests** or lowering concurrency/size, not adding batchlog overhead.
 
-## 7. Thời gian chờ có nhiều lớp: API, Driver và server
+## 7. Multi-Layer Timeouts: API, Driver, and Server
 
-### 7.1. Sơ đồ ngân sách thời gian
+### 7.1. Time Budget Diagram
 
 ```mermaid
 flowchart LR
@@ -346,25 +346,25 @@ flowchart LR
     B --> C["Java Driver request timeout"]
     C --> D["Coordinator / replica work"]
     D --> E["Cassandra server timeouts"]
-    E --> F["ACK hoặc timeout"]
+    E --> F["ACK or timeout"]
     F --> G["Service response / retry"]
 ```
 
-Các lớp có thể có deadline/timeout khác nhau:
+Different layers can have different deadlines/timeouts:
 
-| Lớp | Ví dụ | Hậu quả nếu chạm hạn |
+| Layer | Example | Consequence if Hit |
 | --- | --- | --- |
-| **HTTP/gateway deadline** | 5 giây | Client có thể ngắt kết nối dù Cassandra vẫn tiếp tục xử lý. |
-| **Service/job budget** | 4 giây cho mọi bước | Không đủ thời gian cho các retry nối tiếp. |
-| **Java Driver request timeout** | `setTimeout(Duration.ofSeconds(2))` | Client kết thúc chờ request theo policy của driver. |
-| **Cassandra write timeout** | Cấu hình server liên quan write request | Coordinator có thể không nhận đủ ACK kịp thời. |
-| **Batchlog, replica, network** | Tải, contention, RTT và disk | Tăng latency, có thể gây deadline vượt hoặc timeout. |
+| **HTTP/gateway deadline** | 5 seconds | Client may drop connection while Cassandra continues processing. |
+| **Service/job budget** | 4 seconds for all steps | Insufficient time left for consecutive retries. |
+| **Java Driver request timeout** | `setTimeout(Duration.ofSeconds(2))` | Client stops waiting per driver policy. |
+| **Cassandra write timeout** | Server write-request timeout setting | Coordinator may not receive enough ACKs in time. |
+| **Batchlog, replicas, network** | Load, contention, RTT, and disk | Increases latency, risking budget exhaustion or timeouts. |
 
-Đừng hiểu `setTimeout(2s)` là cam kết **“batch chưa áp dụng nếu quá 2 giây”**. Timeout chỉ thể hiện **không nhận được câu trả lời hoàn tất theo điều kiện/hạn định**, không phải cơ chế rollback.
+Do not treat `setTimeout(2s)` as a guarantee that **"the batch was not applied if it exceeded 2 seconds"**. A timeout only indicates **no completion response arrived within the deadline/conditions**, not a rollback mechanism.
 
-### 7.2. Request timeout của Java Driver 4.x
+### 7.2. Java Driver 4.x Request Timeout
 
-Với `BatchStatement`, có thể đặt timeout trực tiếp trên statement/builder (tùy API version). Về mặt ý nghĩa:
+With `BatchStatement`, timeouts can be set directly on the statement/builder (depending on API version). Conceptually:
 
 ```java
 BatchStatement batch = BatchStatement
@@ -377,40 +377,40 @@ BatchStatement batch = BatchStatement
 session.execute(batch);
 ```
 
-Đoạn trên giả sử `firstBoundStatement` và `secondBoundStatement` đã được chuẩn bị và bind hợp lệ; đây không phải chương trình độc lập chạy ngay.
+This assumes `firstBoundStatement` and `secondBoundStatement` are already prepared and validly bound; it is not a standalone runnable program.
 
-Không đặt timeout tùy ý quá lớn để “không bao giờ timeout”: request chậm có thể giữ tài nguyên của client, coordinator và worker. Ngược lại, quá ngắn làm tăng lỗi giả do timeout và rủi ro retry khi cluster đang bận.
+Do not set arbitrarily huge timeouts to "never time out": slow requests tie up client, coordinator, and worker resources. Conversely, setting them too short triggers false timeouts and retry storms when the cluster is busy.
 
-### 7.3. Write CL ảnh hưởng latency và khả dụng
+### 7.3. Write CL Affects Latency and Availability
 
-Với keyspace một DC, RF=3:
+In a single-DC keyspace with RF=3:
 
-| CL | ACK thường cần trong local DC | Đánh đổi |
+| CL | ACKs Needed in Local DC | Tradeoff |
 | --- | ---: | --- |
-| `LOCAL_ONE` | 1 replica | Có thể phản hồi nhanh hơn, nhưng ít replica ACK hơn. |
-| `LOCAL_QUORUM` | 2 replica | Tăng điều kiện phản hồi, có thể tăng latency và unavailable khi node lỗi. |
-| `ALL` | 3 replica | Nhạy với một replica chậm hoặc không khả dụng. |
+| `LOCAL_ONE` | 1 replica | Can respond faster, though fewer replicas acknowledge. |
+| `LOCAL_QUORUM` | 2 replicas | Raises acknowledgment requirement; can raise latency and unavailable errors on node failures. |
+| `ALL` | 3 replicas | Sensitive to any slow or unavailable replica. |
 
-Những con số chỉ minh họa **local RF=3**. Với RF=1 trong lab, `LOCAL_QUORUM` chỉ cần một replica.
+These numbers illustrate **local RF=3** only. With RF=1 in a lab, `LOCAL_QUORUM` needs just one replica.
 
-Batch vẫn tuân theo CL của request/mutations theo quy tắc Cassandra; **đặt CL cao không làm batch lớn trở nên tốt hơn**, cũng không làm các ghi khác partition có isolation.
+Batches still follow request/mutation CL per Cassandra rules; **raising CL does not make an oversized batch good**, nor does it give cross-partition writes isolation.
 
-### 7.4. Timeout của LOGGED batch và retry
+### 7.4. LOGGED Batch Timeouts and Retries
 
-Một LOGGED batch có thêm công việc liên quan batchlog. Khi client timeout, có khả năng một số mutations đã áp dụng, batchlog đang chờ replay, hoặc operation hoàn tất nhưng response không tới client kịp. Hệ thống cần **đối soát trạng thái**, không suy diễn một rollback.
+A LOGGED batch adds batchlog work. When the client times out, some mutations may already have applied, the batchlog may be pending replay, or the operation may have finished with the response lost in transit. The system needs **state reconciliation**, not an assumed rollback.
 
-Có sự khác nhau giữa:
+Distinguish between:
 
-- **Quá hạn driver**: client quyết định ngừng chờ.
-- **Write timeout từ coordinator**: coordinator không nhận đủ phản hồi đúng hạn.
-- **Unavailable**: không đủ replica sẵn sàng theo CL.
-- **Invalid query / batch too large**: statement không hợp lệ hoặc bị từ chối do giới hạn, cần sửa request/chính sách.
+- **Driver timeout**: client chose to stop waiting.
+- **Coordinator write timeout**: coordinator did not get enough replica responses in time.
+- **Unavailable**: insufficient replicas available for CL.
+- **Invalid query / batch too large**: invalid statement or rejected by size cap; fix the request/policy.
 
-Không bắt tất cả thành `RuntimeException("Batch failed")` rồi retry vô hạn.
+Never catch everything into `RuntimeException("Batch failed")` and retry endlessly.
 
-## 8. Ví dụ Java Driver 4.x: batch nhỏ, cùng partition và có guardrail
+## 8. Java Driver 4.x Example: Small, Same-Partition Batch With Guardrails
 
-### 8.1. DTO dành cho write
+### 8.1. Write DTO
 
 ```java
 package com.example.events.write;
@@ -430,18 +430,18 @@ public record EventWrite(
 }
 ```
 
-Mỗi event có **khóa chính xác định được**; không tạo UUID mới trong mỗi lần retry nếu muốn cùng một sự kiện không bị ghi thành nhiều hàng.
+Each event has an **identifiable primary key**; never generate a fresh UUID on each retry if you want to avoid writing the same event into multiple duplicate rows.
 
-### 8.2. Gateway dùng prepared statement
+### 8.2. Gateway Using a Prepared Statement
 
-Ví dụ bên dưới chủ động:
+The example below intentionally:
 
-- Chỉ nhận **1–8 statements** trong một lần gọi.
-- Chỉ chấp nhận **cùng `tenantId` và `eventDay`**.
-- Ước lượng bytes từ UTF-8 payload và thêm overhead bảo thủ; đây **không phải giá trị serialized mutation size thật**.
-- Dùng `UNLOGGED` cho nhóm nhỏ cùng partition.
-- Đặt CL và timeout theo **chính sách ví dụ**.
-- Không tự đánh dấu idempotent trước khi chứng minh mutation có thể retry an toàn.
+- Accepts only **1–8 statements** per call.
+- Accepts only **the same `tenantId` and `eventDay`**.
+- Estimates bytes from UTF-8 payloads plus conservative overhead; this is **not the true serialized mutation size**.
+- Uses `UNLOGGED` for a small same-partition group.
+- Sets CL and timeout per an **example policy**.
+- Does not mark idempotent before proving mutations can retry safely.
 
 ```java
 package com.example.events.write;
@@ -489,20 +489,20 @@ public final class EventBatchGateway {
 
         if (events.size() > MAX_STATEMENTS) {
             throw new IllegalArgumentException(
-                "Qua gioi han so statement cua ung dung"
+                "Exceeded application statement count limit"
             );
         }
 
         EventWrite first = events.get(0);
         if (first == null) {
-            throw new IllegalArgumentException("Event dau tien la null");
+            throw new IllegalArgumentException("First event is null");
         }
 
         UUID tenantId = first.tenantId();
         LocalDate eventDay = first.eventDay();
 
         if (tenantId == null || eventDay == null) {
-            throw new IllegalArgumentException("Partition key bat buoc");
+            throw new IllegalArgumentException("Partition key is required");
         }
 
         long estimatedBytes = 0;
@@ -514,23 +514,23 @@ public final class EventBatchGateway {
                     || event.eventId() == null
                     || event.eventType() == null
                     || event.payload() == null) {
-                throw new IllegalArgumentException("Event khong hop le");
+                throw new IllegalArgumentException("Invalid event");
             }
 
             if (!tenantId.equals(event.tenantId())
                     || !eventDay.equals(event.eventDay())) {
                 throw new IllegalArgumentException(
-                    "UNLOGGED batch phai cung mot partition"
+                    "UNLOGGED batch must share a single partition"
                 );
             }
 
-            // Bắt duplicate primary key trong chính input batch.
-            // CQL timestamp co do chinh xac mili giay.
+            // Catch duplicate primary keys within the batch input itself.
+            // CQL timestamp has millisecond precision.
             String key = event.eventAt().toEpochMilli()
                 + "/" + event.eventId();
             if (!seenKeys.add(key)) {
                 throw new IllegalArgumentException(
-                    "Trung clustering key trong batch"
+                    "Duplicate clustering key in batch"
                 );
             }
 
@@ -543,7 +543,7 @@ public final class EventBatchGateway {
 
             if (estimatedBytes > MAX_ESTIMATED_BYTES) {
                 throw new IllegalArgumentException(
-                    "Batch vuot budget bytes uoc luong"
+                    "Batch exceeds estimated byte budget"
                 );
             }
         }
@@ -573,20 +573,20 @@ public final class EventBatchGateway {
 }
 ```
 
-Đọc code theo luồng:
+Reading the code in flow:
 
-1. **Validate input** trước khi tạo BatchStatement.
-2. **Kiểm soát distinct partition count** bằng việc yêu cầu mọi event có cùng composite partition key.
-3. **Giới hạn statements**; không để caller gửi 10.000 event thành một batch.
-4. **Ước lượng bytes** theo UTF-8; overhead `128` byte/row chỉ là giả định mang tính phòng ngừa và **không chứng nhận** phù hợp ngưỡng của Cassandra.
-5. **Prepared/bound statement** giúp bind kiểu `UUID`, `LocalDate`, `Instant`, `String`, tránh ghép input thành CQL.
-6. **Không auto-retry** vì `setIdempotent(false)`; nếu thiết kế của ứng dụng chứng minh retry an toàn, mới đánh dấu và chọn retry policy thích hợp.
-7. **Timeout 2 giây** chỉ là budget mẫu; không bảo đảm batch chưa được áp dụng nếu mất phản hồi.
-8. **Không tự động chunk mọi input** thành các batch liên tiếp khi caller tưởng operation phải all-or-nothing trên toàn danh sách.
+1. **Validate inputs** before building `BatchStatement`.
+2. **Control distinct partition count** by requiring all events to share the same composite partition key.
+3. **Cap statement count**; never let callers submit 10,000 events as one batch.
+4. **Estimate bytes** via UTF-8; `128` bytes/row overhead is only a defensive estimate and **does not certify** compliance with Cassandra server thresholds.
+5. **Prepared/bound statements** bind `UUID`, `LocalDate`, `Instant`, and `String` types cleanly, avoiding CQL string concatenation.
+6. **No auto-retry** since `setIdempotent(false)`; only mark idempotent and enable retries once application design proves it safe.
+7. **2-second timeout** is a sample budget; it does not guarantee the batch did not apply if the response is lost.
+8. **Never auto-chunk arbitrary inputs** into consecutive batches when the caller expects all-or-nothing across the whole list.
 
-### 8.3. Quy tắc về estimatedBytes
+### 8.3. Rule About estimatedBytes
 
-Ước lượng ở gateway giúp phát hiện **các payload rõ ràng quá lớn**, nhưng không phải phép đo chính thức của driver/coordinator:
+Gateway estimation catches **obviously oversized payloads**, yet it is not the official measurement of the driver/coordinator:
 
 ```text
 estimatedBytes =
@@ -595,23 +595,23 @@ estimatedBytes =
 serializedMutationSize != estimatedBytes
 ```
 
-Lý do gồm khóa/timestamps/protocol metadata, dữ liệu column và representation internal. Do đó phải kết hợp **client guard + server logs/warnings + integration/load test**.
+Reasons include keys/timestamps/protocol metadata, column data, and internal representations. Combine **client guards + server logs/warnings + integration/load tests**.
 
-Nếu cần tính chính xác bytes của một mutation, không nên tự xây hàm bắt chước nội bộ Cassandra rồi dùng thay server threshold vì codec/phiên bản có thể thay đổi.
+If you need exact mutation byte size, do not try to reimplement Cassandra internals to replace server thresholds, because codecs and versions can change.
 
-### 8.4. Nếu batch không còn cùng partition?
+### 8.4. What If the Batch No Longer Shares One Partition?
 
-Gateway trên **cố ý từ chối**. Đây là điểm an toàn thiết kế, không phải thiếu tính năng. Nếu thực sự cần ghi nhiều partition, xem xét mục tiêu nghiệp vụ:
+The gateway above **intentionally rejects it**. That is a safety feature by design, not a missing feature. If writing across multiple partitions is genuinely needed, examine the business goal:
 
-- Các ghi **độc lập**: gửi riêng bất đồng bộ với concurrency giới hạn.
-- Cần phối hợp eventual application của một nhóm: đánh giá logged batch thật nhỏ cùng giới hạn/semantics rõ ràng.
-- Cần điều kiện giao dịch nhiều bước: thiết kế workflow/idempotency/outbox/reconciliation, không giả định LOGGED batch có isolation ACID.
+- **Independent writes**: send individually and asynchronously with bounded concurrency.
+- **Need coordinated eventual application of a group**: evaluate a very small logged batch with explicit limits/semantics.
+- **Need multi-step transactional invariants**: design workflows/idempotency/outbox/reconciliation rather than assuming LOGGED batches give ACID isolation.
 
-## 9. Giới hạn ở tầng Spring Data Cassandra: đừng nhầm saveAll với batch
+## 9. Spring Data Cassandra Layer Limits: Do Not Confuse saveAll With Batch
 
-Spring Data Cassandra cung cấp entity mapping, `CassandraRepository` và `CassandraTemplate` để ghi dữ liệu.
+Spring Data Cassandra provides entity mapping, `CassandraRepository`, and `CassandraTemplate` for writing data.
 
-Ví dụ entity cho bảng `events_by_tenant_day`:
+Example entity for `events_by_tenant_day`:
 
 ```java
 package com.example.events.domain;
@@ -667,44 +667,44 @@ public class EventEntity {
     protected EventEntity() {
     }
 
-    // Bổ sung constructor/factory, getters/setters và validation
-    // nếu dùng entity này để ghi thông qua template/repository.
+    // Add constructors/factories, getters/setters, and validation
+    // if using this entity for writes via template/repository.
 }
 ```
 
-**Cần phân biệt:**
+**Distinguish clearly:**
 
-- `repository.save(entity)` là API lưu đối tượng Spring Data.
-- `repository.saveAll(entities)` là API lưu nhiều entity; **không được mặc định** nó luôn sinh ra **một CQL BEGIN BATCH** với đúng semantics LOGGED/UNLOGGED mà bạn muốn.
-- `CassandraTemplate` có những API ghi và batch operations tùy phiên bản. Cần đọc đúng API của Spring Data Cassandra phiên bản dự án trước khi quyết định giới hạn statement và CL.
-- `CqlSession` / Java Driver `BatchStatement` là cách minh bạch khi cần **kiểm soát loại batch và từng statement**.
+- `repository.save(entity)` is the Spring Data API to save a single entity.
+- `repository.saveAll(entities)` saves multiple entities; **never assume** it always emits **one CQL BEGIN BATCH** with the exact LOGGED/UNLOGGED semantics you want.
+- `CassandraTemplate` exposes write and batch operations depending on version. Read the API for your project's Spring Data Cassandra version before setting statement limits and CL.
+- `CqlSession` / Java Driver `BatchStatement` is the transparent approach when you need **explicit control over batch type and individual statements**.
 
-### 9.1. Không vô tình gọi saveAll cho hàng chục nghìn entity trong một request
+### 9.1. Do Not Accidentally Call saveAll for Tens of Thousands of Entities in One Request
 
-Dù `saveAll` không được xem là một CQL batch mặc định, việc gom quá nhiều dữ liệu vào một method call vẫn có thể gây:
+Even though `saveAll` is not a CQL batch by default, passing huge collections into one method call can still cause:
 
-- Materialize danh sách lớn trong RAM.
-- Tăng thời gian HTTP request và bất định khi timeout.
-- Khó kiểm soát backpressure hoặc rate limit.
-- Khó đối soát trạng thái từng mutation khi có lỗi.
-- Gây tải bất ngờ lên nhiều coordinator/replica.
+- Materializing giant lists in RAM.
+- Inflating HTTP request duration and causing uncertain timeouts.
+- Difficulty enforcing backpressure or rate limits.
+- Difficulty reconciling individual mutation outcomes on failure.
+- Sudden load spikes across coordinators/replicas.
 
-Đối với bulk ingestion thật sự, nên thiết kế **pipeline streaming/chunking/bounded concurrency** phù hợp API mà repository/template hỗ trợ, thay vì coi “một method Java” tương đương một thao tác Cassandra nguyên tử.
+For true bulk ingestion, design a **streaming/chunking/bounded-concurrency pipeline** tailored to repository/template APIs rather than equating "one Java method" with an atomic Cassandra operation.
 
-### 9.2. Chọn đường ghi theo yêu cầu
+### 9.2. Choosing the Write Path by Requirement
 
-| Yêu cầu | API nên cân nhắc | Cần kiểm soát |
+| Requirement | API to Consider | What to Control |
 | --- | --- | --- |
-| Lưu một entity | Repository `save` / `CassandraTemplate` | Partition key, CL, mapping, TTL/version. |
-| Ghi nhóm nhỏ cùng partition | Java Driver `UNLOGGED BatchStatement` hoặc batch API phù hợp | Statement/byte limits, cùng key, timeout. |
-| Ghi nhóm nhỏ cross-partition cần batchlog semantics | `LOGGED BatchStatement` với review nghiêm ngặt | Batchlog, isolation thiếu, retry, coordinator. |
-| Nhập hàng triệu event độc lập | Async/reactive writes riêng với backpressure | Concurrency, chunking, throughput, token-aware routing. |
-| Ghi CAS theo version | `@Version` / LWT phù hợp | Serial consistency, conflict và timeout; không tự gộp nhiều partition. |
-| Tăng counter | Counter update/counter batch | Không idempotent; retry cực kỳ thận trọng. |
+| Save one entity | Repository `save` / `CassandraTemplate` | Partition key, CL, mapping, TTL/version. |
+| Write small same-partition group | Java Driver `UNLOGGED BatchStatement` or matching batch API | Statement/byte limits, shared key, timeout. |
+| Write small cross-partition group needing batchlog semantics | `LOGGED BatchStatement` with strict review | Batchlog, lack of isolation, retries, coordinator load. |
+| Ingest millions of independent events | Separate async/reactive writes with backpressure | Concurrency, chunking, throughput, token-aware routing. |
+| Versioned CAS write | `@Version` / appropriate LWT | Serial consistency, conflicts, timeouts; never span partitions freely. |
+| Increment counters | Counter update / counter batch | Not idempotent; extreme caution on retries. |
 
-## 10. Batch và truy vấn theo partition: cùng một request không có nghĩa cùng dữ liệu
+## 10. Batches and Partitioned Queries: Same Request Does Not Mean Same Data
 
-Với bảng ví dụ, tất cả event của `tenant A, event_day 25` có cùng partition key, nhưng các event ngày 26 là partition khác.
+In our example table, all events for `tenant A, event_day 25` share a partition key, while events on day 26 live in a different partition.
 
 ```text
 Group A:
@@ -717,11 +717,11 @@ Group C:
   (tenant=B, day=25) -> events e6, e7
 ```
 
-Nếu cần chia nhóm theo query pattern, có thể phân theo `(tenantId, eventDay)`, nhưng không được tạo một batch chứa tất cả nhóm chỉ vì cùng tenant.
+If grouping to match the query pattern, partition by `(tenantId, eventDay)`, and never put all groups into one batch just because they share a tenant.
 
-### 10.1. Dễ mắc lỗi với time bucket
+### 10.1. Common Time-Bucket Pitfall
 
-Ví dụ timestamp `2026-11-24T18:30:00Z` là **ngày 25/11** theo giờ Việt Nam:
+For example, timestamp `2026-11-24T18:30:00Z` falls on **November 25** in Vietnam time:
 
 ```java
 import java.time.Instant;
@@ -732,25 +732,25 @@ var day = Instant.parse("2026-11-24T18:30:00Z")
     .toLocalDate();
 ```
 
-Nếu writer A tính ngày theo UTC còn writer B theo `Asia/Ho_Chi_Minh`, cùng sự kiện có thể được ghi vào **hai partition khác nhau**. BATCH không sửa sai partition key; guard cùng partition dựa trên dữ liệu đầu vào có thể không phát hiện mâu thuẫn business nếu nguồn tính bucket không thống nhất.
+If Writer A derives the date in UTC while Writer B uses `Asia/Ho_Chi_Minh`, the same event can be written into **two different partitions**. BATCH does not fix wrong partition keys; same-partition input guards cannot detect business inconsistencies if bucket calculation rules diverge.
 
-Nên tập trung logic tính `event_day` ở một nơi và test timezone. Với ngày có DST ở vùng khác, dùng `LocalDate` + `ZoneId`, không cộng cứng 24 giờ.
+Centralize `event_day` calculation in one place and test timezones. For dates in regions with DST, use `LocalDate` + `ZoneId`, never hardcoded +24h offsets.
 
-### 10.2. Hot partition vẫn là nguy cơ
+### 10.2. Hot Partitions Remain a Risk
 
-Single-partition batch thường tránh chi phí multi-partition coordinator, nhưng nếu một tenant có hàng triệu event/ngày, partition đó vẫn rất lớn/hot. Cần xem xét bucket theo giờ, shard có kiểm soát hoặc query table khác, dựa trên đo kích thước partition và patterns đọc.
+Single-partition batches avoid multi-partition coordinator overhead, yet if one tenant produces millions of events/day, that partition still becomes huge/hot. Consider hourly buckets, controlled sharding, or a different query table based on measured partition sizes and read patterns.
 
-**Không tăng kích thước batch để “chữa” hot partition.** Nó có thể làm một coordinator/replica chịu burst lớn hơn.
+**Never enlarge batches to "cure" a hot partition.** Doing so can hit the same coordinator/replicas with an even larger burst.
 
-## 11. Chọn timeout và concurrency theo ngân sách thực tế
+## 11. Setting Timeouts and Concurrency Around Real Budgets
 
-### 11.1. Một bài toán cụ thể
+### 11.1. Concrete Example
 
-Giả sử API có deadline **5 giây**, gồm validation 100 ms, xác thực và truy cập cache 200 ms, còn khoảng 4,7 giây cho logic data.
+Suppose an API has a **5-second** deadline: 100 ms validation, 200 ms auth and cache lookup, leaving about 4.7 seconds for data operations.
 
-Nếu đặt batch timeout 4,5 giây rồi tự retry thêm hai lần 4,5 giây, tổng thời gian **vượt xa deadline API**. Retry dù có idempotency cũng không giúp client đúng hạn.
+If you configure a 4.5-second batch timeout and blindly retry twice at 4.5 seconds each, total elapsed time **far exceeds the API deadline**. Even idempotent retries cannot meet the client deadline.
 
-Cách nghĩ phù hợp:
+Proper budgeting:
 
 ```text
 HTTP deadline           5.0 s
@@ -760,142 +760,142 @@ HTTP deadline           5.0 s
   - response margin      0.5 s
 ```
 
-Trong data budget, quyết định số request, timeout mỗi request và retry có giới hạn. Đặt timeout phù hợp **p95/p99 quan sát được**, không chỉ một lần thử nhanh khi cluster nhàn rỗi.
+Within the data budget, decide request counts, per-request timeouts, and bounded retries. Set timeouts around **observed p95/p99**, not one lucky fast run on an idle cluster.
 
-### 11.2. Bounded concurrency
+### 11.2. Bounded Concurrency
 
-Nếu muốn lưu 50.000 sự kiện độc lập:
+To persist 50,000 independent events:
 
-- **Không** xây một batch 50.000 statements.
-- Chia input thành các đơn vị phù hợp với partition/group nếu cần.
-- Gửi một số request đồng thời có giới hạn, ví dụ `8–16` worker tasks **chỉ là điểm khởi đầu để benchmark**.
-- Dùng cơ chế backpressure khi hàng đợi đầy, thay vì cấp vô hạn futures.
-- Theo dõi **in-flight requests**, queue depth, p95/p99, timeout và retry.
-- Giảm concurrency khi coordinator/replica quá tải, thay vì tăng batch size.
-- Ưu tiên prepared statements, tránh parse query lặp lại.
-- Có checkpoint/idempotency key để retry ingestion sau lỗi mà không nhân bản event.
+- **Do not** build a 50,000-statement batch.
+- Split input into units aligned with partitions/groups if needed.
+- Dispatch bounded concurrent requests — e.g., `8–16` worker tasks **only as a starting point for benchmarking**.
+- Apply backpressure when queues fill instead of spawning unbounded futures.
+- Monitor **in-flight requests**, queue depth, p95/p99, timeouts, and retries.
+- Reduce concurrency when coordinators/replicas overload rather than inflating batch sizes.
+- Prefer prepared statements to avoid repeated query parsing.
+- Maintain checkpoints/idempotency keys so ingestion retries after errors without duplicating events.
 
-### 11.3. Vì sao tăng timeout có thể che vấn đề?
+### 11.3. Why Can Raising Timeouts Mask Problems?
 
-Một batch lớn chạm timeout ở 2 giây. Tăng lên 30 giây có thể làm lỗi ít lộ ra trong log, nhưng:
+Suppose a large batch times out at 2 seconds. Increasing the timeout to 30 seconds may hide errors in logs, yet:
 
-- Client giữ request lâu hơn.
-- Coordinator còn phải xử lý bytes/partition cũ.
-- Batchlog có thể bị chậm trong hệ thống đã quá tải.
-- Số in-flight requests tích tụ khi arrival rate lớn hơn capacity.
-- Vẫn không giải quyết risk retry sau trạng thái không chắc chắn.
+- Clients hold requests open longer.
+- Coordinators still process oversized bytes/partitions.
+- The batchlog can lag inside an already overloaded system.
+- In-flight requests pile up whenever arrival rate exceeds capacity.
+- Retry ambiguity after uncertain timeouts remains unsolved.
 
-Do đó, đánh giá đầu tiên nên là **giảm kích thước/phạm vi batch**, xem metrics, rồi mới điều chỉnh timeout nếu còn đủ ngân sách latency.
+Therefore, your first step should be **shrinking batch size/scope**, inspecting metrics, and only adjusting timeouts afterward if latency budget allows.
 
-## 12. Timeout, partial application và retry: xử lý thật chính xác
+## 12. Timeouts, Partial Application, and Retries: Handle With Precision
 
-### 12.1. Bảng ý nghĩa kết quả
+### 12.1. Outcome Meaning Table
 
-| Tình huống | Có kết luận toàn bộ mutation đã applied? | Cách phản ứng |
+| Scenario | Can We Conclude All Mutations Applied? | How to React |
 | --- | --- | --- |
-| Batch thành công tại CL yêu cầu | Operation đạt điều kiện ACK đã chọn; với logged batch có semantics batchlog tương ứng. | Tiếp tục nghiệp vụ, nhưng không suy ra mọi replica đã đồng bộ. |
-| Request timeout | **Chưa chắc chắn**; một số mutations có thể đã applied. | Kiểm tra trạng thái, retry chỉ khi semantics phù hợp. |
-| `UnavailableException` | Không đủ replica khả dụng theo CL; không suy diễn dữ liệu hiện trạng chỉ từ exception. | Quan sát topology/CL, fail/backoff, điều tra. |
-| Batch bị từ chối vì quá lớn | Batch vượt policy server hoặc lỗi statement. | **Thu nhỏ/thiết kế lại**, không tăng timeout để né. |
-| `InvalidQueryException` | Statement/schema/CQL không hợp lệ. | Sửa query/mapping, không retry nguyên xi. |
-| Counter batch timeout | Không thể biết increment có áp dụng rồi không chỉ từ timeout. | Cần chiến lược counter/reconciliation; không retry mù. |
-| Conditional batch LWT failure | `[applied]=false` hoặc conflict theo API được hỗ trợ. | Xử lý conflict, không coi là transport retry. |
+| Batch succeeds at requested CL | Operation satisfied chosen ACK condition; logged batches carry batchlog semantics. | Proceed with business flow, without assuming all replicas synced immediately. |
+| Request timeout | **Uncertain**; some mutations may have applied. | Check state; retry only if semantics allow. |
+| `UnavailableException` | Not enough replicas available for CL; do not infer data state from exception alone. | Check topology/CL, fail/backoff, investigate. |
+| Batch rejected as too large | Batch exceeded server policy or hit statement error. | **Shrink/redesign**, do not raise timeout to bypass. |
+| `InvalidQueryException` | Invalid statement/schema/CQL. | Fix query/mapping; never retry verbatim. |
+| Counter batch timeout | Cannot tell from timeout whether increment applied. | Needs counter/reconciliation strategy; never retry blindly. |
+| Conditional batch LWT failure | `[applied]=false` or conflict per supported API. | Handle conflict; do not treat as transport retry. |
 
-### 12.2. Không hứa all-or-nothing theo cách hiểu SQL
+### 12.2. Never Promise SQL-Style All-or-Nothing
 
-Ví dụ LOGGED batch có hai partition `P1` và `P2`:
+Example LOGGED batch across two partitions `P1` and `P2`:
 
 ```text
-T0: coordinator nhận batch
-T1: batchlog đủ điều kiện, bắt đầu áp dụng mutations
-T2: P1 đã nhận mutation; P2 đang chậm
-T3: client timeout
-T4: batchlog/recovery có thể tiếp tục áp dụng P2
+T0: coordinator receives batch
+T1: batchlog satisfies requirements, begins applying mutations
+T2: P1 receives mutation; P2 is slow
+T3: client times out
+T4: batchlog/recovery may continue applying P2
 ```
 
-Một consumer đọc dữ liệu ở `T2/T3` có thể thấy **P1 mới, P2 cũ**; logged batch **không có isolation** trên nhiều partition. Client không có cơ sở tự suy ra rollback khi timeout.
+A consumer reading at `T2/T3` can see **new P1, stale P2**; logged batches **have no isolation** across multiple partitions. The client has no basis to assume rollback on timeout.
 
-Nếu nghiệp vụ cần chuyển tiền, ghi hai tài khoản và audit như một transaction nhiều bảng, một `BEGIN BATCH` không tự tạo được bảo đảm ACID tương ứng. Cần mô hình điều phối, idempotency, reconciliation hoặc hệ thống transaction phù hợp.
+If the business requires transferring money, updating two accounts, and auditing as one multi-table transaction, a `BEGIN BATCH` alone cannot provide ACID guarantees. You need orchestration, idempotency, reconciliation, or an appropriate transactional system.
 
-### 12.3. Idempotency của batch phải xét từng mutation
+### 12.3. Batch Idempotency Must Evaluate Every Mutation
 
-Một batch chứa:
+A batch containing:
 
 ```text
-INSERT event_id=X với payload ổn định
+INSERT event_id=X with fixed payload
 UPDATE account_counter SET count = count + 1
 ```
 
-không thể được đánh dấu idempotent toàn bộ chỉ vì INSERT dùng một UUID cố định. Counter increment có thể được thực thi lại và tăng hai lần.
+cannot be marked wholly idempotent just because the INSERT uses a fixed UUID. The counter increment can execute again and double-count.
 
-Ngay cả INSERT cùng primary key cũng cần đánh giá:
+Even an INSERT with the same primary key must be checked for:
 
-- Write timestamp do client/server cấp có thay đổi khi retry không?
-- Có TTL hay không? Retry có làm gia hạn retention không?
-- Có writer cạnh tranh hoặc LWT condition không?
-- ID nghiệp vụ có ổn định hay bị cấp lại?
-- Có downstream side effects ngoài Cassandra không?
+- Does the client/server write timestamp change on retry?
+- Is there a TTL? Will retrying extend retention?
+- Are there competing writers or LWT conditions?
+- Is the business ID stable or regenerated?
+- Are there downstream side effects outside Cassandra?
 
-Nếu không chứng minh được toàn batch có thể retry, **không gắn `idempotent(true)` bừa bãi** vào BatchStatement.
+Unless the entire batch is proven safe to retry, **never blindly set `idempotent(true)`** on `BatchStatement`.
 
-### 12.4. Retry an toàn hơn
+### 12.4. Safer Retries
 
-Cho write command có ID ổn định và ngữ nghĩa xác định:
+For a write command with a stable ID and deterministic semantics:
 
-1. Ghi nhận command ID/partition key và kết quả từng giai đoạn ở tầng nghiệp vụ.
-2. Khi timeout, thực hiện readback/đối soát theo policy CL nếu cần.
-3. Phân loại unknown, conflict, rejected-too-large và transient availability.
-4. Chỉ retry statement đã được chứng minh idempotent, với backoff/jitter và giới hạn tổng deadline.
-5. Không dùng retry để che batch cross-partition quá lớn.
-6. Với counter/LWT, xây chiến lược retry theo semantics riêng.
+1. Record command ID/partition key and stage outcomes at the business layer.
+2. On timeout, perform readback/reconciliation at an appropriate CL if needed.
+3. Classify unknown outcomes, conflicts, rejected-too-large errors, and transient availability failures.
+4. Retry only statements proven idempotent, using backoff/jitter and a total deadline cap.
+5. Never use retries to mask oversized cross-partition batches.
+6. For counters/LWTs, build retry strategies tailored to their specific semantics.
 
-Không lưu toàn bộ giá trị `payload` nhạy cảm trong log chỉ để debug.
+Never log full sensitive `payload` values just for debugging.
 
-## 13. LWT và conditional batch: giới hạn khác batch thông thường
+## 13. LWT and Conditional Batches: Different Limits From Regular Batches
 
-Một số bài toán cần điều kiện `IF` chứ không chỉ nhóm mutations:
+Some problems require an `IF` condition rather than merely grouping mutations:
 
 ```sql
--- Ví dụ cập nhật một hàng với điều kiện version:
+-- Example updating a row conditionally on version:
 UPDATE learning.preferences_by_id
 SET value = 'new', version = 2
 WHERE id = 11111111-1111-1111-1111-111111111111
 IF version = 1;
 ```
 
-Đây là CQL minh họa conditional update (bảng `preferences_by_id` phải được tạo phù hợp trước khi chạy), không phải ví dụ sử dụng bảng events của bài.
+This is illustrative CQL for a conditional update (`preferences_by_id` must be created appropriately before running), not an example using the article's events table.
 
-**Conditional batches/LWT có các ràng buộc riêng**, bao gồm phạm vi partition và quy tắc kết hợp điều kiện. Không cố gộp các conditional updates ở hàng loạt partition vào một batch rồi mong có transaction CAS toàn cluster.
+**Conditional batches/LWT have dedicated constraints**, including partition scope and condition-combining rules. Never stuff conditional updates across many partitions into a batch expecting a cluster-wide CAS transaction.
 
-Khác biệt:
+Differences:
 
-- `@Version` của Spring Data Cassandra và LWT được dùng để phát hiện stale write.
-- Normal consistency và serial consistency có vai trò riêng.
-- `[applied]=false` là điều kiện không thỏa, không đồng nghĩa timeout.
-- LWT contention có thể làm latency cao; đổi `UNLOGGED` không biến CAS thành ghi rẻ.
-- Với workflow nhiều bảng/partition, cần thiết kế orchestration và compensation/reconciliation.
+- Spring Data Cassandra `@Version` and LWT detect stale writes.
+- Regular consistency and serial consistency play distinct roles.
+- `[applied]=false` means condition unmet, not timeout.
+- LWT contention drives latency up; switching to `UNLOGGED` does not make CAS cheap.
+- For multi-table/partition workflows, design orchestration and compensation/reconciliation.
 
-Bài này tập trung các giới hạn batch thường, nhưng khi thấy `IF NOT EXISTS` hoặc `IF version = ?`, phải chuyển sang phân tích **LWT** thay vì áp dụng máy móc policy throughput của batch không điều kiện.
+This lesson focuses on regular batch limits, yet whenever you see `IF NOT EXISTS` or `IF version = ?`, switch to **LWT** analysis rather than mechanically applying unconditional-batch throughput policies.
 
-## 14. Quan sát cảnh báo batch quá lớn và latency
+## 14. Observing Oversized-Batch Warnings and Latency
 
-### 14.1. Dấu hiệu từ cluster
+### 14.1. Cluster Signals
 
-Khi điều chỉnh workload batch, hãy xem:
+When tuning batch workloads, watch:
 
-- Cảnh báo batch vượt `batch_size_warn_threshold_in_kb`.
-- Lỗi từ chối batch quá lớn theo ngưỡng server.
-- Warning unlogged batch đi qua nhiều partition.
-- Coordinator write latency p95/p99 và timeout rate.
-- Batchlog activity/replay backlog nếu dùng LOGGED.
-- Hints/replica health và số request không đáp ứng CL.
-- GC pressure, pending compaction, disk I/O và network saturation.
-- Tombstone/TTL nếu batch ghi đi ghi lại/DELETE nhiều dữ liệu.
-- Application in-flight requests, queue depth và retry counts.
+- Warnings when batches exceed `batch_size_warn_threshold_in_kb`.
+- Rejection errors when batches exceed server size limits.
+- Warnings for unlogged batches spanning multiple partitions.
+- Coordinator write latency p95/p99 and timeout rate.
+- Batchlog activity/replay backlog when using LOGGED.
+- Hints/replica health and requests failing CL.
+- GC pressure, pending compactions, disk I/O, and network saturation.
+- Tombstones/TTLs if batches repeatedly overwrite/DELETE heavy volumes.
+- Application in-flight requests, queue depth, and retry counts.
 
-Thông báo log/metrics có thể khác giữa các phiên bản Cassandra, nên tập trung vào **ý nghĩa**, không phụ thuộc vào một chuỗi log cố định.
+Log/metric messages can vary across Cassandra versions, so focus on **meaning** rather than matching one fixed log string.
 
-### 14.2. Mẫu thông tin ứng dụng nên đo
+### 14.2. Sample Application Telemetry to Capture
 
 ```text
 batch_kind          = UNLOGGED
@@ -908,158 +908,158 @@ elapsed_ms          = 41
 result              = success
 ```
 
-Các con số chỉ là **một mẫu log minh họa**, không phải benchmark hay khẳng định đã chạy cluster. Với bất kỳ production telemetry nào, nên bổ sung service/operation name và một ID ẩn danh thay vì log raw tenant ID, nội dung payload hoặc credentials.
+These numbers are only an **illustrative log sample**, not a benchmark or claim of a live cluster run. For production telemetry, add service/operation names and anonymized IDs rather than logging raw tenant IDs, payload contents, or credentials.
 
-### 14.3. Lấy số liệu để điều chỉnh giới hạn
+### 14.3. Measuring to Tune Limits
 
-Một thí nghiệm thay vì đoán:
+Run an experiment instead of guessing:
 
-1. Chọn các nhóm payload `small/medium/large` từ phân phối thực, dùng dữ liệu ẩn danh.
-2. Với mỗi nhóm, thử 1, 2, 4, 8 statements, giữ **distinct partitions = 1** để cô lập tác động statement count.
-3. Sau đó giữ byte size tương đối và tăng distinct partition count trên **môi trường thử nghiệm**, đánh giá coordinator/batchlog cost.
-4. So sánh LOGGED/UNLOGGED đúng trường hợp được phép; **đừng** dùng UNLOGGED cross-partition như một thử nghiệm an toàn trong production.
-5. Đo throughput, p50/p95/p99, timeout/retry rate, server warnings, heap/network và compaction.
-6. Từ dữ liệu đó chọn guardrails có headroom; nếu chạm warning ngưỡng, giảm batch/payload trước khi nghĩ tới sửa threshold Cassandra.
+1. Sample `small/medium/large` payloads from real distributions using anonymized data.
+2. For each group, test 1, 2, 4, and 8 statements while holding **distinct partitions = 1** to isolate statement-count impact.
+3. Then hold byte size roughly constant and vary distinct partition count in a **test environment** to measure coordinator/batchlog cost.
+4. Compare LOGGED/UNLOGGED where semantically valid; **never** run cross-partition UNLOGGED experiments in production.
+5. Measure throughput, p50/p95/p99, timeout/retry rates, server warnings, heap/network, and compaction.
+6. Set guardrails with headroom from that data; if hitting warn thresholds, shrink batches/payloads before touching Cassandra thresholds.
 
-Đánh giá cả **steady-state** lẫn **burst load**; một batch chạy nhanh khi cluster nhàn rỗi chưa đủ chứng minh chạy tốt lúc peak traffic.
+Evaluate both **steady-state** and **burst loads**; a batch running fast on an idle cluster does not prove it survives peak traffic.
 
-## 15. Những anti-pattern điển hình
+## 15. Typical Anti-Patterns
 
-| Anti-pattern | Vì sao sai/đắt? | Thay bằng |
+| Anti-Pattern | Why Is It Wrong/Costly? | Replace With |
 | --- | --- | --- |
-| Gói 10.000 INSERT nhiều partition vào LOGGED batch để bulk load | Coordinator/batchlog chịu request lớn, độ trễ và timeout cao. | Async prepared writes với concurrency bounded. |
-| Dùng UNLOGGED cross-partition và tưởng atomic | Không có batchlog bảo vệ cross-partition; có thể partial application. | Single-partition batch hoặc thiết kế workflow phù hợp. |
-| Chỉ giới hạn số statements, không đo payload | Hai statements có thể chứa payload rất lớn. | Đo/ước lượng bytes và dùng server warnings. |
-| Chỉ nhìn bytes, bỏ qua số partition | Cùng số byte nhưng partition fanout rất khác. | Guard distinct partition count. |
-| Tăng timeout 2s lên 30s khi batch vượt ngưỡng server | Request bị reject do size, không do hết thời gian. | Thu nhỏ batch/chỉnh mô hình dữ liệu. |
-| Retry vô hạn mọi timeout của LOGGED batch | Operation có thể đang được replay; duplicate effects/overload. | Phân loại lỗi, idempotency, readback và retry bounded. |
-| Retry counter batch sau timeout như INSERT thường | Counter increments không idempotent. | Thiết kế counter/reconciliation đặc thù. |
-| Coi `repository.saveAll` là một CQL batch atomic | API repository không có cùng contract với `BEGIN BATCH`. | Kiểm tra API thực tế; dùng BatchStatement khi cần semantics CQL. |
-| Batch như transaction ACID nhiều partition | Logged batch không tạo isolation/rollback như RDBMS. | Sagas/outbox/reconciliation hoặc hệ thống transaction khác. |
-| Batch update liên tục một partition khổng lồ | Hot partition, tombstones, p99 latency xấu. | Bucket/shard theo query pattern, đo partition size. |
-| Đặt `idempotent(true)` cho mọi batch | Một mutation trong nhóm có thể không an toàn khi retry. | Chỉ bật khi toàn bộ mutations được chứng minh idempotent. |
-| Ghép CQL string từ input HTTP | Rủi ro sai kiểu/cú pháp và khó caching prepared statements. | Dùng prepare/bind typed values. |
+| Packing 10,000 multi-partition INSERTs into a LOGGED batch to bulk load | Overloads coordinator/batchlog, high latency and timeouts. | Bounded async prepared writes. |
+| Using cross-partition UNLOGGED thinking it is atomic | No batchlog protecting cross-partition; partial application possible. | Single-partition batch or proper workflow design. |
+| Capping only statement count without measuring payloads | Two statements can carry huge payloads. | Measure/estimate bytes and monitor server warnings. |
+| Watching only bytes and ignoring partition count | Same bytes, vastly different partition fan-out. | Guard distinct partition count. |
+| Raising timeout from 2s to 30s when batches exceed server limits | Requests are rejected for size, not timing out. | Shrink batches / adjust data model. |
+| Retrying every LOGGED batch timeout infinitely | Operation may be replaying; duplicate effects/overload. | Error classification, idempotency, readback, and bounded retries. |
+| Retrying counter batches after timeout like regular INSERTs | Counter increments are non-idempotent. | Dedicated counter/reconciliation design. |
+| Treating `repository.saveAll` as an atomic CQL batch | Repository API does not share `BEGIN BATCH` contract. | Check actual API; use `BatchStatement` when CQL semantics are required. |
+| Treating batches as multi-partition ACID transactions | Logged batches do not provide RDBMS isolation/rollback. | Sagas/outbox/reconciliation or another transaction system. |
+| Continuously batch-updating one giant partition | Hot partition, tombstones, bad p99 latency. | Bucket/shard per query pattern; measure partition sizes. |
+| Setting `idempotent(true)` on every batch | One mutation in the group might be unsafe to retry. | Enable only when all mutations are proven idempotent. |
+| Concatenating CQL strings from HTTP inputs | Type/syntax risks and poor prepared-statement caching. | Prepare/bind typed values. |
 
-## 16. Ma trận kiểm thử và lab có kiểm soát
+## 16. Test Matrix and Controlled Labs
 
-### 16.1. Lab chức năng với hai statements, một partition
+### 16.1. Functional Lab With Two Statements, One Partition
 
-Chuẩn bị keyspace và bảng ở phần 3. Dùng `BEGIN UNLOGGED BATCH` với hai hàng có cùng tenant/day, rồi đọc theo partition.
+Set up the keyspace and table from Section 3. Execute `BEGIN UNLOGGED BATCH` with two rows sharing tenant/day, then read by partition.
 
-Mong đợi:
+Expected:
 
-- Cả hai mutation được xử lý thành công khi môi trường sẵn sàng.
-- Query đúng partition tìm thấy hai hàng với `event_id` riêng.
-- Clustering order giảm dần theo `event_at`.
-- Không có kết luận nào về quorum nhiều replica từ lab RF=1.
+- Both mutations succeed when the environment is ready.
+- Querying the exact partition finds two rows with distinct `event_id`s.
+- Clustering order descends by `event_at`.
+- Draw no conclusions about multi-replica quorums from an RF=1 lab.
 
-### 16.2. Guardrail test trên gateway Java
+### 16.2. Guardrail Tests on the Java Gateway
 
-| Input | Kết quả kỳ vọng trước khi gửi Cassandra |
+| Input | Expected Result Before Sending to Cassandra |
 | --- | --- |
-| `events = null` | Bị từ chối bởi validation. |
-| `events = []` | Trả về, không gửi batch. |
-| 1–8 event nhỏ, cùng partition, ID khác nhau | Được phép xây BatchStatement. |
-| 9 events | Báo lỗi statement count. |
-| 2 events khác `eventDay` | Báo lỗi distinct partition. |
-| 2 events khác `tenantId` | Báo lỗi distinct partition. |
-| Một payload vượt budget 4 KiB ước lượng | Báo lỗi bytes trước khi gửi. |
-| Cùng `eventAt` và `eventId` trong một partition | Từ chối duplicate primary key trong input. |
-| Cùng `eventAt` nhưng `eventId` khác nhau | Hợp lệ; hai clustering keys khác nhau. |
-| `eventId=null` hoặc payload null | Bị từ chối bởi validation. |
+| `events = null` | Rejected by validation. |
+| `events = []` | Returns immediately without sending a batch. |
+| 1–8 small events, same partition, distinct IDs | Allowed to build `BatchStatement`. |
+| 9 events | Fails statement-count check. |
+| 2 events with different `eventDay` | Fails distinct-partition check. |
+| 2 events with different `tenantId` | Fails distinct-partition check. |
+| Single payload exceeding 4 KiB estimated budget | Fails byte check before sending. |
+| Same `eventAt` and `eventId` in one partition | Rejects duplicate primary key in input. |
+| Same `eventAt` with different `eventId` | Valid; two distinct clustering keys. |
+| `eventId=null` or null payload | Rejected by validation. |
 
-Gateway minh họa dùng `toEpochMilli()` khi phát hiện khóa trùng, để hai `Instant` có nanosecond khác nhau nhưng cùng mili giây không được xem là hai khóa CQL khác nhau. Production nên **chuẩn hóa thời gian tới mili giây ở ranh giới ghi**, dùng chính quy ước ấy cho ID, deduplication và truy vấn, rồi kiểm tra CQL round-trip; không chỉ dựa vào phép ghép chuỗi làm lớp bảo vệ duy nhất.
+The sample gateway uses `toEpochMilli()` for duplicate-key detection so two `Instant`s differing only in sub-millisecond nanoseconds are not treated as two distinct CQL keys. Production code should **normalize timestamps to milliseconds at the write boundary**, reuse that exact convention for IDs, deduplication, and queries, and verify CQL round-trips rather than relying solely on string concatenation.
 
-### 16.3. Tải thử size và partition fanout
+### 16.3. Load Testing Size and Partition Fan-Out
 
-Chỉ trên cluster thử nghiệm được phép:
+Only on an authorized test cluster:
 
-1. Giữ một partition, tăng byte payload theo 1 KiB, 2 KiB, 4 KiB, 8 KiB và đo warnings/latency.
-2. Giữ payload nhỏ, tăng statements 1, 2, 4, 8, 16. Ghi nhận ngưỡng policy app riêng với ngưỡng Cassandra server.
-3. Dùng số partition khác nhau (1, 2, 4, 8) và so sánh LOGGED/UNLOGGED **khi hiểu rõ semantics**.
-4. Khi server phát cảnh báo hoặc từ chối do batch size, ghi nhận type/message và điều chỉnh kích thước; không thay cấu hình production vì một bài lab.
-5. Đo p95/p99, timeout rate, server CPU, heap, I/O, batchlog và in-flight concurrency.
-6. Lặp lại với CL phù hợp RF=3 ở lab nhiều node nếu có; đừng suy luận dựa vào RF=1.
+1. Hold one partition constant, sweep payload bytes across 1 KiB, 2 KiB, 4 KiB, 8 KiB, and measure warnings/latency.
+2. Hold payload small, sweep statement counts 1, 2, 4, 8, 16. Distinguish app policy thresholds from Cassandra server thresholds.
+3. Vary distinct partition counts (1, 2, 4, 8) and compare LOGGED/UNLOGGED **with clear semantics in mind**.
+4. When the server warns or rejects due to batch size, log the type/message and shrink sizes; never alter production settings from a single lab test.
+5. Measure p95/p99, timeout rate, server CPU, heap, I/O, batchlog, and in-flight concurrency.
+6. Repeat with RF=3-appropriate CL in a multi-node lab if available; never extrapolate from RF=1.
 
-### 16.4. Fault-injection với timeout
+### 16.4. Fault-Injection With Timeouts
 
-Trong môi trường lab được kiểm soát:
+In a controlled lab environment:
 
-- Tạo một LOGGED batch nhỏ với các mutations mang ID ổn định.
-- Gây chậm/mất phản hồi có kiểm soát.
-- Quan sát trạng thái client timeout **không đồng nghĩa** server đã rollback.
-- Đọc lại các partition bằng CL thích hợp và theo dõi hội tụ khi hệ thống ổn định.
-- Thử retry **chỉ** với mutation đã được xác định an toàn.
-- Với COUNTER batch, ghi nhận rủi ro double increment thay vì retry trực tiếp.
+- Create a small LOGGED batch with mutations carrying stable IDs.
+- Inject controlled slowness/dropped responses.
+- Observe that client timeout **does not mean** the server rolled back.
+- Re-read partitions at an appropriate CL and watch convergence once stabilized.
+- Retry **only** mutations proven safe.
+- For COUNTER batches, observe double-increment risks instead of retrying directly.
 
-Nếu không có cluster nhiều node, dùng unit test mô phỏng exception chỉ để kiểm tra **luồng xử lý ứng dụng**, không tuyên bố đã xác minh batchlog/replay của Cassandra.
+Without a multi-node cluster, use unit tests simulating exceptions solely to verify **application error-handling flows**, without claiming to have verified Cassandra's batchlog/replay.
 
-### 16.5. Test thời gian chờ ở tầng API
+### 16.5. API-Layer Timeout Tests
 
-Giả sử HTTP deadline là 5s. Test rằng tổng thời gian gồm validation, request, retry/backoff và response **không vượt ngân sách có chủ đích**. Khi Driver timeout, service phải trả trạng thái phù hợp thay vì mặc định 404 hoặc ghi lại thành công.
+Suppose the HTTP deadline is 5s. Test that total elapsed time across validation, request, retry/backoff, and response **stays within the intended budget**. When the Driver times out, the service must return an appropriate status instead of defaulting to 404 or reporting success.
 
-Không nhất thiết thử những lỗi bằng cách làm sập node chung; dùng môi trường được cấp phép và fault injection có điều phối.
+Do not crash shared nodes to test these failures; use authorized environments and coordinated fault injection.
 
-## 17. Quy trình chẩn đoán batch chậm hoặc lỗi
+## 17. Diagnostic Workflow for Slow or Failing Batches
 
 ```mermaid
 flowchart TD
-    A["Batch chậm / lỗi"] --> B{"Có error batch too large?"}
-    B -->|"Có"| C["Giảm bytes / số statement<br/>không tăng timeout"]
-    B -->|"Không"| D{"UNLOGGED nhiều partition?"}
-    D -->|"Có"| E["Tách theo partition<br/>hoặc ghi riêng bounded"]
-    D -->|"Không"| F{"LOGGED cross-partition?"}
-    F -->|"Có"| G["Đánh giá lại nhu cầu atomicity<br/>và batchlog overhead"]
-    F -->|"Không"| H{"Timeout / unavailable?"}
-    H -->|"Có"| I["Xác minh RF/CL, replica health,<br/>queue, p95/p99, trạng thái chưa chắc chắn"]
-    H -->|"Không"| J["Kiểm tra CQL, key, payload,<br/>mapping và server warnings"]
-    I --> K["Idempotency / retry có giới hạn<br/>sau đối soát"]
+    A["Slow / failing batch"] --> B{"Batch too large error?"}
+    B -->|"Yes"| C["Shrink bytes / statement count<br/>do not raise timeout"]
+    B -->|"No"| D{"Multi-partition UNLOGGED?"}
+    D -->|"Yes"| E["Split by partition<br/>or bounded single writes"]
+    D -->|"No"| F{"Cross-partition LOGGED?"}
+    F -->|"Yes"| G["Re-evaluate atomicity need<br/>and batchlog overhead"]
+    F -->|"No"| H{"Timeout / unavailable?"}
+    H -->|"Yes"| I["Check RF/CL, replica health,<br/>queues, p95/p99, uncertain state"]
+    H -->|"No"| J["Check CQL, keys, payloads,<br/>mapping, and server warnings"]
+    I --> K["Idempotency / bounded retries<br/>after reconciliation"]
 ```
 
-Các câu hỏi theo thứ tự:
+Questions in order:
 
-1. **Loại batch là gì?** LOGGED, UNLOGGED hay COUNTER? Có LWT condition không?
-2. **Bao nhiêu statement?** Và có bao nhiêu distinct partition keys sau khi xét đủ các thành phần partition?
-3. **Độ lớn mutation là bao nhiêu?** Có cột text/blob/collection quá lớn không?
-4. **Server có warning/fail threshold nào?** Cần kiểm tra cấu hình cluster/phiên bản thực tế.
-5. **CL và topology?** RF, local DC, số replica sẵn sàng, coordinator health.
-6. **Timeout ở lớp nào?** HTTP, Driver hay Cassandra coordinator; còn deadline cho retry không?
-7. **Đã có một phần mutation được applied?** Đặc biệt nếu response timeout hoặc cross-partition.
-8. **Toàn nhóm có idempotent không?** Hay có counter, TTL, LWT và side effects?
-9. **Có overload?** In-flight count, batchlog, GC, compaction và p99.
-10. **Có thể bỏ batch?** Nếu các ghi độc lập, nhiều khi giải pháp đơn giản nhất là ghi riêng có backpressure.
+1. **What is the batch type?** LOGGED, UNLOGGED, or COUNTER? Any LWT conditions?
+2. **How many statements?** And how many distinct partition keys across all partition components?
+3. **How large are the mutations?** Are there oversized text/blob/collection columns?
+4. **What warn/fail thresholds are set on the server?** Inspect actual cluster/version configuration.
+5. **What are CL and topology?** RF, local DC, available replicas, coordinator health.
+6. **Which layer timed out?** HTTP, Driver, or Cassandra coordinator; is budget left for retries?
+7. **Were some mutations partially applied?** Especially on response timeouts or cross-partition writes.
+8. **Is the whole group idempotent?** Or are counters, TTLs, LWTs, and side effects involved?
+9. **Is there overload?** In-flight count, batchlog, GC, compaction, and p99.
+10. **Can batching be dropped?** If writes are independent, separate writes with backpressure are often the simplest fix.
 
-## 18. Checklist review trước khi đưa vào production
+## 18. Pre-Production Review Checklist
 
-- [ ] Mục đích dùng CQL BATCH được viết rõ: single-partition atomicity hay nhu cầu LOGGED batch cụ thể; không dùng vì muốn bulk insert chung chung.
-- [ ] Đã chọn LOGGED/UNLOGGED/COUNTER đúng semantics, không trộn counter với dữ liệu thường.
-- [ ] Bảng và partition key được thiết kế **theo truy vấn**; grouping dùng **đầy đủ composite partition key**.
-- [ ] Có giới hạn **số statement** của ứng dụng và validation cho input rỗng/null/trùng khóa.
-- [ ] Có giới hạn **ước lượng bytes**, dựa trên UTF-8 và overhead; không xem client estimate là serialized mutation size thật.
-- [ ] Có guard **distinct partition count**; UNLOGGED batch đường thường mặc định cùng partition.
-- [ ] Đã đối chiếu ngưỡng warning/fail batch size và unlogged cross-partition của Cassandra đang chạy.
-- [ ] Payload/cell lớn được đánh giá riêng, kể cả khi batch chỉ một statement.
-- [ ] Không mặc định `saveAll` của Spring Data Cassandra tạo một CQL batch với semantics mong muốn.
-- [ ] Prepared statements được tái sử dụng, bind values đúng CQL type; không nối string từ input.
-- [ ] CL và local DC phù hợp RF/topology; không lấy lab RF=1 chứng minh độ chịu lỗi của RF=3.
-- [ ] Timeout Java Driver, coordinator và HTTP deadline phù hợp SLO end-to-end.
-- [ ] Có chính sách **unknown outcome** khi timeout, không giả định rollback.
-- [ ] Retry/backoff có giới hạn, chỉ gắn `idempotent(true)` khi toàn bộ mutations thật sự an toàn.
-- [ ] Counter/LWT có chiến lược xử lý timeout/conflict riêng.
-- [ ] Giới hạn concurrency và backpressure cho ingestion; không sinh vô hạn batch/futures.
-- [ ] Đã đo p50/p95/p99, throughput, warnings, timeouts, batchlog và replica load trên workload thật.
-- [ ] Không coi LOGGED batch cross-partition là transaction ACID có isolation.
-- [ ] Đã kiểm thử single/multi-partition, payload lớn, fail threshold, CL/timeout và retry trên môi trường được phép.
-- [ ] Có runbook xử lý batch lớn, partial/unknown writes, đối soát và bảo vệ dữ liệu nhạy cảm trong log.
+- [ ] Purpose of CQL BATCH is documented: single-partition atomicity or specific LOGGED need; never general bulk inserting.
+- [ ] Chose LOGGED/UNLOGGED/COUNTER matching semantics; never mixed counters with regular data.
+- [ ] Tables and partition keys designed **around queries**; grouping uses the **full composite partition key**.
+- [ ] Application-level **statement count** cap and validation for empty/null/duplicate keys.
+- [ ] **Estimated byte** cap based on UTF-8 and overhead; client estimate not mistaken for true serialized mutation size.
+- [ ] Guard on **distinct partition count**; regular-path UNLOGGED batches enforce single partition.
+- [ ] Cross-checked batch size warn/fail and cross-partition unlogged thresholds on the active Cassandra version.
+- [ ] Large payloads/cells evaluated individually, even for single-statement batches.
+- [ ] Not assuming Spring Data Cassandra `saveAll` builds a CQL batch with desired semantics.
+- [ ] Prepared statements reused, values bound with exact CQL types; no string concatenation from inputs.
+- [ ] CL and local DC match RF/topology; RF=1 labs not used to claim RF=3 fault tolerance.
+- [ ] Java Driver timeouts, coordinator timeouts, and HTTP deadlines fit end-to-end SLOs.
+- [ ] **Unknown outcome** policy for timeouts; never assuming rollback.
+- [ ] Bounded retries/backoff; `idempotent(true)` set only when all mutations are genuinely safe.
+- [ ] Dedicated timeout/conflict strategies for counters and LWTs.
+- [ ] Concurrency bounds and backpressure for ingestion; never spawning unbounded batches/futures.
+- [ ] Measured p50/p95/p99, throughput, warnings, timeouts, batchlog, and replica load on realistic workloads.
+- [ ] Cross-partition LOGGED batches never treated as isolated ACID transactions.
+- [ ] Tested single/multi-partition, large payloads, fail thresholds, CL/timeouts, and retries in authorized environments.
+- [ ] Runbook covers oversized batches, partial/unknown writes, reconciliation, and protecting sensitive data in logs.
 
-## 19. Tài liệu tham khảo và hướng học tiếp
+## 19. References and Further Reading
 
-Khi áp dụng vào dự án, ưu tiên tài liệu **đúng phiên bản**:
+When applying to a project, prioritize **version-exact** documentation:
 
-- [Apache Cassandra — CQL Batch Statement](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html): cú pháp `BEGIN BATCH`, `UNLOGGED`/`COUNTER`, atomicity và các giới hạn conditional batch.
-- [Apache Cassandra — Configuration Reference](https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html): các ngưỡng kích thước batch, cảnh báo và cấu hình timeout/replica.
-- [Apache Cassandra — Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/overview.html): coordinator, replication, consistency và đường ghi.
-- [Java Driver 4.x — Batch Statements](https://apache.github.io/cassandra-java-driver/4.18.0/core/statements/batch/): BatchStatement, BatchStatementBuilder, LOGGED/UNLOGGED và prepared statements.
-- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): repository, `CassandraTemplate`, entity mapping và lựa chọn đường ghi.
+- [Apache Cassandra — CQL Batch Statement](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html): `BEGIN BATCH`, `UNLOGGED`/`COUNTER` syntax, atomicity, and conditional batch limits.
+- [Apache Cassandra — Configuration Reference](https://cassandra.apache.org/doc/latest/cassandra/managing/configuration/cass_yaml_file.html): batch size thresholds, warnings, and timeout/replica settings.
+- [Apache Cassandra — Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/overview.html): coordinator, replication, consistency, and write path.
+- [Java Driver 4.x — Batch Statements](https://apache.github.io/cassandra-java-driver/4.18.0/core/statements/batch/): `BatchStatement`, `BatchStatementBuilder`, LOGGED/UNLOGGED, and prepared statements.
+- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): repositories, `CassandraTemplate`, entity mapping, and write-path choices.
 
-**Kết luận:** Một batch Cassandra cần được giới hạn **đồng thời theo kích thước mutation, số statement, số partition và thời gian chờ**. Với nhóm mutations nhỏ cùng partition, `UNLOGGED` thường là điểm xuất phát hợp lý khi cần batch; với cross-partition, `LOGGED` chỉ nên dùng khi thật sự cần semantics batchlog chứ không nhằm tăng tốc bulk insert. Timeout có thể để lại trạng thái chưa chắc chắn, nên retry phải xét idempotency, CL và đối soát. Chất lượng triển khai phụ thuộc vào **schema theo truy vấn, guardrail ở service, prepared statements, backpressure và quan sát latency/cluster thực tế**, không phụ thuộc vào việc gói được càng nhiều câu CQL càng tốt.
+**Conclusion:** A Cassandra batch must be bounded **simultaneously by mutation size, statement count, partition count, and timeouts**. For small same-partition mutation groups, `UNLOGGED` is usually a reasonable starting point when batching is needed; for cross-partition writes, use `LOGGED` only when batchlog semantics are genuinely required, never to speed up bulk inserts. Timeouts can leave uncertain state, so retries must account for idempotency, CL, and reconciliation. Implementation quality depends on **query-driven schemas, service guardrails, prepared statements, backpressure, and real latency/cluster observability**, not packing as many CQL statements as possible into one call.

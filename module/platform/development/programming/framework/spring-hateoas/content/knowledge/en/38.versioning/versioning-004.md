@@ -1,40 +1,40 @@
-# Version trong profile
+# Versioning in Profiles
 
-Trong API hypermedia, **profile** mô tả semantics của một loại resource: các thuộc tính có ý nghĩa gì, relation nào được công bố và những state transition nào client có thể khám phá. Khi semantics thay đổi theo thời gian, profile cũng cần được quản lý phiên bản để client biết mình đang đọc hợp đồng nào.
+In a hypermedia API, a **profile** describes the semantics of a resource type: what its properties mean, which relations are advertised, and what state transitions clients can discover. As semantics evolve over time, profiles also need to be versioned so clients know which contract they are reading.
 
-ALPS (*Application-Level Profile Semantics*) có trường `version` ở cấp profile. Spring HATEOAS biểu diễn ALPS profile bằng `Alps` và cho phép công bố profile qua media type `application/alps+json`. Ngoài version metadata, API có thể định danh từng profile bằng URI và công bố URI đó qua relation `profile` theo RFC 6906.
+ALPS (*Application-Level Profile Semantics*) includes a `version` field at the profile level. Spring HATEOAS represents an ALPS profile using `Alps` and lets you publish profiles via the `application/alps+json` media type. In addition to version metadata, an API can identify each profile by URI and advertise that URI using the `profile` relation per RFC 6906.
 
-Bài học này thuộc chương **Versioning** trong module **SPRING_HATEOAS**, tập trung vào ý nghĩa của version trong ALPS profile, cách đặt profile URI, phân biệt profile version với API version và media type version, chiến lược thay đổi tương thích, cách client khám phá profile và cách kiểm thử profile version.
+This lesson belongs to the **Versioning** chapter in the **SPRING_HATEOAS** module, focusing on the meaning of versions in ALPS profiles, how to structure profile URIs, distinguishing profile versions from API versions and media type versions, compatible change strategies, how clients discover profiles, and how to test profile versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích profile và vai trò của ALPS trong API hypermedia.
-- Đọc trường `version` trong ALPS document.
-- Tạo ALPS profile có version bằng Spring HATEOAS.
-- Công bố profile URI bằng relation `profile`.
-- Phân biệt relation `profile` với thuộc tính `profile` của một link.
-- Thiết kế URI profile ổn định hoặc có version.
-- Phân biệt profile version, resource/API version và media type version.
-- Đánh giá thay đổi profile theo mức tương thích.
-- Giúp client khám phá, lưu cache và kiểm thử đúng profile version.
+- Explain profiles and the role of ALPS in hypermedia APIs.
+- Read the `version` field in an ALPS document.
+- Create a versioned ALPS profile with Spring HATEOAS.
+- Advertise a profile URI using the `profile` relation.
+- Distinguish the `profile` relation from the `profile` attribute on a link.
+- Design stable or versioned profile URIs.
+- Distinguish profile versions, resource/API versions, and media type versions.
+- Evaluate profile changes for compatibility.
+- Help clients discover, cache, and test the correct profile version.
 
-## 1. Profile mô tả semantics của resource
+## 1. Profiles Describe Resource Semantics
 
-Một media type như `application/hal+json` cho biết cấu trúc JSON được biểu diễn theo HAL: link nằm trong `_links`, embedded resource nằm trong `_embedded`. Nhưng chỉ biết media type HAL chưa đủ để hiểu ý nghĩa nghiệp vụ của từng field hoặc relation.
+A media type such as `application/hal+json` indicates that the JSON structure follows HAL: links are in `_links`, and embedded resources are in `_embedded`. However, knowing only the HAL media type is not enough to understand the business meaning of each field or relation.
 
-Profile bổ sung phần semantics đó. Ví dụ profile của resource đơn hàng có thể mô tả:
+A profile supplies that semantics. For example, an order resource profile can describe:
 
-- `status` là trạng thái nghiệp vụ của đơn hàng.
-- `total` là tổng giá trị phải thanh toán.
-- `customer` là quan hệ tới khách hàng của đơn hàng.
-- `cancel` là transition yêu cầu hủy đơn hàng.
-- `payment` là transition khởi tạo thanh toán khi đơn hàng đang chờ thanh toán.
+- `status` is the business status of the order.
+- `total` is the total amount due.
+- `customer` is the relation to the order's customer.
+- `cancel` is the transition requesting order cancellation.
+- `payment` is the transition initiating payment when the order is awaiting payment.
 
-ALPS mô tả các descriptor ngữ nghĩa và transition ở mức application. Nó không thay thế HAL, JSON Schema hoặc tài liệu validation. HAL mang representation; ALPS giải thích semantics của representation và các transition mà profile định nghĩa.
+ALPS describes semantic descriptors and transitions at the application level. It does not replace HAL, JSON Schema, or validation documentation. HAL carries the representation; ALPS explains the semantics of the representation and the transitions defined by the profile.
 
-## 2. Trường version trong ALPS profile
+## 2. The version Field in an ALPS Profile
 
-ALPS document có trường `version` ở cấp profile. Một tài liệu JSON có thể có dạng:
+An ALPS document has a `version` field at the profile level. A JSON document might look like:
 
 ```json
 {
@@ -42,7 +42,7 @@ ALPS document có trường `version` ở cấp profile. Một tài liệu JSON 
     "version": "1.0",
     "doc": {
       "format": "text",
-      "value": "Profile mô tả semantics của resource Order."
+      "value": "Profile describing the semantics of the Order resource."
     },
     "descriptor": [
       {
@@ -61,15 +61,15 @@ ALPS document có trường `version` ở cấp profile. Một tài liệu JSON 
 }
 ```
 
-`version` là metadata của profile document. Nó cho client và người đọc biết phiên bản semantics mà tài liệu mô tả. Giá trị thường là chuỗi như `1.0`, `1.1` hoặc `2.0`.
+`version` is metadata for the profile document. It tells clients and human readers which version of the semantics the document describes. Values are typically strings like `1.0`, `1.1`, or `2.0`.
 
-ALPS không áp đặt một chính sách semantic versioning duy nhất cho giá trị này. Tổ chức API cần tự định nghĩa quy ước: thay đổi nào tăng minor version, thay đổi nào tăng major version, và profile URI nào tương ứng với từng phiên bản.
+ALPS does not enforce a single semantic versioning policy for this value. The API organization must define its own conventions: which changes bump the minor version, which changes bump the major version, and which profile URI corresponds to each version.
 
-Trường `version` không tự động chọn controller, đổi route, thay schema response hoặc ép server từ chối client dùng phiên bản cũ. Nó là metadata mô tả profile. Cơ chế phục vụ profile version nào phải được thiết kế riêng bằng URI, content negotiation hoặc chính sách tương thích của API.
+The `version` field does not automatically select a controller, change a route, alter response schemas, or force the server to reject clients using older versions. It is descriptive metadata for the profile. The mechanism for serving a particular profile version must be designed separately using URIs, content negotiation, or the API's compatibility policy.
 
-## 3. Tạo ALPS profile có version bằng Spring HATEOAS
+## 3. Creating a Versioned ALPS Profile with Spring HATEOAS
 
-Spring HATEOAS cung cấp `Alps` cùng builder để tạo profile. Có thể đặt version trước khi thêm descriptor:
+Spring HATEOAS provides `Alps` and builders for creating profiles. You can set the version before adding descriptors:
 
 ```java
 import java.util.List;
@@ -104,9 +104,9 @@ Alps orderProfile = Alps.alps()
         .build();
 ```
 
-Ví dụ tạo profile version `1.0`, mô tả resource `order`, hai semantic descriptor `status` và `total`, cùng transition `cancel`. Khi serialize bằng ALPS media type, version được đặt ở metadata của profile document.
+This example creates a profile with version `1.0`, describing the `order` resource, two semantic descriptors `status` and `total`, and the `cancel` transition. When serialized with the ALPS media type, the version is placed in the profile document's metadata.
 
-Có thể trả profile từ controller:
+You can return the profile from a controller:
 
 ```java
 import org.springframework.hateoas.mediatype.alps.Alps;
@@ -132,26 +132,26 @@ class OrderProfileController {
 }
 ```
 
-Trong ứng dụng, nên tạo profile bằng một bean hoặc factory có thể kiểm thử thay vì dựng toàn bộ descriptor trong controller. Endpoint cần trả đúng `application/alps+json`; nếu dùng nhiều phiên bản, mỗi URI phải trả profile tương ứng với version được công bố.
+In an application, construct the profile via a testable bean or factory instead of assembling all descriptors inline inside the controller. The endpoint must return `application/alps+json`; if serving multiple versions, each URI must return the profile matching its advertised version.
 
-## 4. Version của profile và URI định danh profile
+## 4. Profile Version and Profile Identifier URIs
 
-Profile cần một định danh URI để resource có thể liên kết tới tài liệu semantics. Có hai cách phổ biến:
+A profile needs a URI identifier so resources can link to the semantics document. There are two common approaches:
 
-| Chiến lược | Ví dụ | Khi phù hợp |
+| Strategy | Example | When appropriate |
 |---|---|---|
-| URI ổn định | `/profiles/orders` | Profile luôn mô tả semantics hiện hành; client theo URI để lấy tài liệu mới nhất. |
-| URI có version | `/profiles/orders/1.0`, `/profiles/orders/2.0` | Client cần tham chiếu chính xác một bản profile và so sánh các thế hệ semantics. |
+| Stable URI | `/profiles/orders` | The profile always describes current semantics; clients follow the URI to fetch the latest document. |
+| Versioned URI | `/profiles/orders/1.0`, `/profiles/orders/2.0` | Clients need to reference an exact profile revision and compare generations of semantics. |
 
-URI ổn định thuận tiện cho discovery nhưng nội dung tại URI có thể thay đổi theo thời gian. Nếu client cần tái lập hoặc cache một hợp đồng cố định, URI có version giúp xác định rõ profile document.
+A stable URI is convenient for discovery, though the content at that URI may change over time. If clients need to reproduce or cache a fixed contract, versioned URIs make the profile document unambiguous.
 
-URI có version không bắt buộc phải chứa đúng chuỗi trường `version`, nhưng nên nhất quán để con người dễ nhận biết. Ví dụ `/profiles/orders/2.0` nên trả ALPS document có `version: "2.0"`. Nếu URI và metadata không khớp, client và người vận hành khó xác định profile nào đang được phục vụ.
+A versioned URI is not required to contain the exact string of the `version` field, though consistency helps humans recognize it easily. For example, `/profiles/orders/2.0` should return an ALPS document with `version: "2.0"`. If the URI and metadata disagree, clients and operators will struggle to tell which profile is actually being served.
 
-Đừng tạo URI mới cho mọi chỉnh sửa văn bản hoặc bổ sung descriptor không ảnh hưởng semantics hiện tại. Hãy dùng chính sách compatibility để quyết định thay đổi nào cần version mới.
+Do not create a new URI for every typo fix or descriptor addition that does not affect existing semantics. Use a compatibility policy to decide which changes require a new version.
 
-## 5. Công bố profile bằng relation profile
+## 5. Advertising Profiles with the profile Relation
 
-RFC 6906 định nghĩa relation `profile` để liên kết một resource tới tài liệu mô tả profile áp dụng cho resource đó. Với HAL, API có thể công bố một link `profile`:
+RFC 6906 defines the `profile` relation to link a resource to a document describing the profile that applies to that resource. With HAL, an API can advertise a `profile` link:
 
 ```json
 {
@@ -169,9 +169,9 @@ RFC 6906 định nghĩa relation `profile` để liên kết một resource tớ
 }
 ```
 
-Client theo relation `profile` để tải ALPS document. URI của profile là đích mô tả semantics, còn URI trong `self` là đích của resource đơn hàng.
+Clients follow the `profile` relation to fetch the ALPS document. The profile URI points to the semantics description, while the URI in `self` points to the order resource itself.
 
-Trong Spring HATEOAS, có thể thêm link profile như một link thông thường:
+In Spring HATEOAS, you can add a profile link like any regular link:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -182,17 +182,17 @@ Link profile = Link.of("/profiles/orders/1.0").withRel("profile");
 EntityModel<OrderResponse> model = EntityModel.of(orderResponse, profile);
 ```
 
-Có thể định nghĩa relation chuẩn `profile` bằng hằng số IANA nếu phiên bản Spring HATEOAS đang dùng cung cấp hằng tương ứng; dùng chuỗi `"profile"` cũng thể hiện rõ relation trong ví dụ.
+You can specify the standard `profile` relation using an IANA constant if your version of Spring HATEOAS provides one; using the string `"profile"` also expresses the relation clearly in examples.
 
-## 6. Phân biệt relation profile và thuộc tính profile của Link
+## 6. Distinguishing the profile Relation from the Link profile Property
 
-HAL link object cũng có metadata property tên `profile`. Nó không giống relation key `profile` ở `_links`.
+A HAL link object also has a metadata property named `profile`. It is not the same as the `profile` relation key inside `_links`.
 
-**Relation `profile`:** một link có relation là `profile`, trỏ tới tài liệu mô tả profile.
+**The `profile` relation:** a link whose relation is `profile`, pointing to a document describing the profile.
 
-**Property `profile` của link object:** metadata trên một link khác, cho biết profile áp dụng cho resource đích của link đó.
+**The `profile` property of a link object:** metadata on another link indicating which profile applies to the target resource of that link.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -208,9 +208,9 @@ Ví dụ:
 }
 ```
 
-Trong ví dụ, `_links.profile.href` là link dẫn tới profile document. Property `profile` nằm bên trong link `self` mô tả profile của resource mà `self.href` trỏ tới.
+In this example, `_links.profile.href` is the link leading to the profile document. The `profile` property inside the `self` link describes the profile of the resource that `self.href` points to.
 
-Spring HATEOAS `Link` hỗ trợ metadata profile:
+Spring HATEOAS `Link` supports profile metadata:
 
 ```java
 Link self = Link.of("/orders/42")
@@ -218,11 +218,11 @@ Link self = Link.of("/orders/42")
         .withProfile("/profiles/orders/1.0");
 ```
 
-Khi dùng `withProfile(...)`, profile được gắn như metadata của link object. Nó không tự thêm một relation `profile` riêng vào `_links`. Nếu client cần khám phá profile document qua relation, hãy thêm link `profile` rõ ràng.
+When using `withProfile(...)`, the profile is attached as metadata on the link object. It does not automatically add a separate `profile` relation under `_links`. If clients need to discover the profile document via a relation, add the `profile` link explicitly.
 
-## 7. Khám phá profile từ API root
+## 7. Discovering Profiles from the API Root
 
-Một client có thể bắt đầu từ API root, theo các link tới resource và profile thay vì tự ghép URL:
+A client can start at the API root and follow links to resources and profiles instead of constructing URLs manually:
 
 ```json
 {
@@ -237,7 +237,7 @@ Một client có thể bắt đầu từ API root, theo các link tới resource
 }
 ```
 
-Profile root có thể cung cấp link tới profile cụ thể:
+The profile root can provide links to specific profiles:
 
 ```json
 {
@@ -249,66 +249,66 @@ Profile root có thể cung cấp link tới profile cụ thể:
 }
 ```
 
-Với Spring Data REST, profile endpoint và link profile được framework cung cấp cho repository resource đã export. Với controller tự viết, ứng dụng cần chủ động thêm link profile hoặc xây dựng profile root nếu muốn client khám phá theo cùng quy ước.
+With Spring Data REST, the profile endpoint and profile links are provided by the framework for exported repository resources. With custom controllers, the application needs to explicitly add profile links or build a profile root if you want clients to discover them using the same convention.
 
-Client nên lấy URI profile từ relation trong response. URI ví dụ trong tài liệu chỉ minh họa cấu trúc; host, context path và prefix có thể khác giữa các môi trường.
+Clients should obtain profile URIs from relations in responses. Example URIs in this document only illustrate structure; hosts, context paths, and prefixes may differ across environments.
 
-## 8. Profile version không phải API version
+## 8. Profile Version Is Not API Version
 
-Profile version và API version giải quyết hai vấn đề liên quan nhưng khác nhau:
+Profile versions and API versions solve two related but distinct problems:
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 |---|---|---|
-| Profile version | Phiên bản tài liệu semantics của resource và transition | ALPS `version: "2.0"`. |
-| API/resource version | Phiên bản hợp đồng endpoint hoặc representation được server phục vụ | `/api/v2/orders/42`. |
-| Media type version | Phiên bản được thể hiện trong media type do API định nghĩa | `application/vnd.example.order-v2+json`. |
-| HAL version/format | Cấu trúc hypermedia mà client parse | `application/hal+json`. |
+| Profile version | Version of the semantics document for resources and transitions | ALPS `version: "2.0"`. |
+| API/resource version | Version of the endpoint or representation contract served by the server | `/api/v2/orders/42`. |
+| Media type version | Version expressed in an API-defined media type | `application/vnd.example.order-v2+json`. |
+| HAL version/format | Hypermedia structure parsed by the client | `application/hal+json`. |
 
-Một API `/api/v2/orders` có thể dùng profile `orders/2.0`, nhưng không có quy tắc bắt buộc hai số version phải giống nhau. API có thể giữ route `/orders` nhưng công bố profile mới nếu semantics thay đổi theo chính sách tương thích.
+An `/api/v2/orders` API may use the `orders/2.0` profile, but there is no mandatory rule that the two version numbers must match. An API can keep the `/orders` route while publishing a new profile if semantics evolve under a compatible policy.
 
-Ngược lại, một profile có thể mô tả semantics dùng chung bởi nhiều endpoint hoặc nhiều media type. Không nên đổi profile version chỉ vì server thay đổi host, port hoặc route mà semantics vẫn giữ nguyên.
+Conversely, a single profile can describe semantics shared across multiple endpoints or multiple media types. Do not change the profile version just because the server changes its host, port, or route while the semantics remain unchanged.
 
-## 9. Profile version không phải phiên bản của HAL media type
+## 9. Profile Version Is Not the Version of the HAL Media Type
 
-`application/hal+json` xác định cách cấu trúc link và embedded resource. ALPS profile xác định semantics của resource. Hai khái niệm độc lập:
+`application/hal+json` defines how links and embedded resources are structured. An ALPS profile defines the semantics of a resource. The two concepts are independent:
 
-- Server có thể giữ HAL media type trong khi nâng profile từ `1.0` lên `2.0`.
-- Server có thể thay đổi profile document mà không thay đổi cấu trúc JSON HAL.
-- Server có thể cung cấp cùng semantics qua một media type khác nếu hợp đồng cho phép.
+- The server can keep the HAL media type while upgrading the profile from `1.0` to `2.0`.
+- The server can update the profile document without changing the HAL JSON structure.
+- The server can deliver the same semantics over a different media type if the contract allows.
 
-Không tự thêm tham số `version` hoặc `profile` vào `Content-Type` rồi kỳ vọng mọi client và intermediary hiểu cùng một quy ước. Chỉ dùng media type parameter khi định dạng hoặc hợp đồng của API định nghĩa rõ cách thương lượng và xử lý parameter đó.
+Do not invent `version` or `profile` parameters on `Content-Type` and expect every client and intermediary to understand the same convention. Only use media type parameters when the format or API contract explicitly defines how to negotiate and handle them.
 
-Nếu cần phân biệt representation version qua content negotiation, hãy định nghĩa media type và quy tắc `Accept`/`Content-Type` rõ ràng, đồng thời kiểm thử server chọn đúng representation. Profile link vẫn có thể được dùng để mô tả semantics của representation đã chọn.
+If you need to distinguish representation versions via content negotiation, define clear media types and `Accept`/`Content-Type` rules, and test that the server selects the right representation. A profile link can still be used to describe the semantics of the selected representation.
 
-## 10. Khi nào cần tăng version của profile?
+## 10. When Should You Increment the Profile Version?
 
-Profile version nên phản ánh thay đổi semantics mà client phụ thuộc, không phải mọi thay đổi nội bộ của server.
+Profile versions should reflect semantic changes that clients depend on, not every internal server change.
 
-| Thay đổi | Tác động thường gặp | Hướng version |
+| Change | Typical impact | Version direction |
 |---|---|---|
-| Sửa lỗi chính tả trong `doc` | Không đổi semantics | Có thể giữ version. |
-| Bổ sung descriptor tùy chọn mới | Client cũ có thể bỏ qua nếu không phụ thuộc vào nó | Minor version theo chính sách. |
-| Thêm relation mới nhưng giữ nguyên relation cũ | Thường tương thích nếu client bỏ qua relation chưa biết | Minor version theo chính sách. |
-| Đổi nghĩa descriptor hiện có | Client có thể diễn giải sai dữ liệu | Major version mới. |
-| Xóa relation/descriptor mà client đang dùng | Client cũ có thể hỏng | Major version mới hoặc giai đoạn deprecation. |
-| Đổi transition từ `SAFE` sang `UNSAFE` | Thay đổi cách client được phép thực hiện | Major version mới và tài liệu migration. |
-| Thay input bắt buộc hoặc semantics của action | Client cũ có thể không gửi request hợp lệ | Major version mới. |
+| Fixing typos in `doc` | Semantics unchanged | Can keep the same version. |
+| Adding a new optional descriptor | Older clients can ignore it if they do not depend on it | Minor version per policy. |
+| Adding a new relation while keeping old ones | Usually compatible if clients ignore unknown relations | Minor version per policy. |
+| Changing the meaning of an existing descriptor | Clients may misinterpret data | New major version. |
+| Removing a relation/descriptor used by clients | Older clients may break | New major version or deprecation period. |
+| Changing a transition from `SAFE` to `UNSAFE` | Changes how clients are allowed to invoke it | New major version and migration guide. |
+| Changing required inputs or action semantics | Older clients may fail to send valid requests | New major version. |
 
-ALPS không quy định bảng tương thích này. Đây là chính sách quản trị API mà nhóm phát triển cần công bố. Điều quan trọng là không thay đổi semantics của descriptor hiện có mà vẫn giữ cùng profile version nếu client có thể hiểu sai hợp đồng.
+ALPS does not mandate this compatibility matrix. It is an API governance policy that the development team needs to publish. The essential rule is never to alter the semantics of an existing descriptor while keeping the same profile version if clients could misread the contract.
 
-## 11. Chiến lược URI ổn định và URI bất biến theo version
+## 11. Stable URI vs. Immutable Versioned URI Strategies
 
-Có thể chọn một trong hai chiến lược chính:
+You can choose between two main strategies:
 
-**URI ổn định trỏ tới profile mới nhất**
+**Stable URI pointing to the latest profile**
 
 ```text
 /profiles/orders
 ```
 
-Client luôn lấy profile mới nhất tại URI này. Cách này đơn giản cho discovery, nhưng nội dung profile có thể thay đổi. Nếu client cache lâu hoặc cần tái lập một phiên bản cụ thể, cần ETag/Last-Modified và quy tắc tương thích rõ ràng.
+Clients always retrieve the latest profile at this URI. This is simple for discovery, though the profile content can change. If clients cache for a long time or need to reproduce a specific version, use `ETag`/`Last-Modified` and clear compatibility rules.
 
-**URI riêng cho từng version**
+**Separate URI per version**
 
 ```text
 /profiles/orders/1.0
@@ -316,29 +316,29 @@ Client luôn lấy profile mới nhất tại URI này. Cách này đơn giản 
 /profiles/orders/2.0
 ```
 
-URI của profile đã phát hành nên giữ nội dung ổn định. Khi có thay đổi semantics không tương thích, tạo profile URI mới và tiếp tục phục vụ profile cũ trong thời gian migration. Cách này thuận tiện cho client pin profile version và cho tài liệu lịch sử.
+The URI of a released profile should keep its content stable. When incompatible semantic changes occur, create a new profile URI and keep serving the old profile during migration. This works well for clients that pin profile versions and for historical documentation.
 
-Một API có thể kết hợp cả hai: `/profiles/orders` trỏ tới profile mới nhất hoặc cung cấp link tới version hiện hành, trong khi URI có version giữ từng profile đã phát hành. Tài liệu cần nói rõ URI ổn định có thể đổi nội dung hay chỉ là alias.
+An API can combine both: `/profiles/orders` points to the latest profile or links to the current version, while versioned URIs preserve each published profile. Documentation should state clearly whether the stable URI's content can change or is merely an alias.
 
-## 12. Quản lý tương thích giữa các profile version
+## 12. Managing Compatibility Across Profile Versions
 
-Khi phát hành `2.0`, không nên chỉ thay chuỗi version trong JSON. Cần xác định thay đổi semantics và lộ trình client:
+When releasing `2.0`, do not just update the version string in JSON. Identify semantic changes and a client transition path:
 
-1. Liệt kê descriptor, relation và transition của profile hiện tại.
-2. Phân loại từng thay đổi là tương thích hay phá vỡ.
-3. Tạo profile mới với URI và trường `version` nhất quán.
-4. Giữ profile cũ trong thời gian client chuyển đổi nếu có thể.
-5. Ghi relation/descriptor bị thay thế và cách chuyển sang descriptor mới.
-6. Cập nhật tài liệu workflow, ví dụ request/response và test contract.
-7. Theo dõi client còn dùng profile cũ trước khi ngừng hỗ trợ.
+1. List the descriptors, relations, and transitions of the current profile.
+2. Classify each change as compatible or breaking.
+3. Create the new profile with a consistent URI and `version` field.
+4. Keep the old profile available during the client transition period if possible.
+5. Document replaced relations/descriptors and how to move to the new descriptors.
+6. Update workflow documentation, request/response examples, and contract tests.
+7. Monitor clients still using the old profile before retiring support.
 
-Không xóa profile cũ chỉ vì server đã phát hành version mới. Một profile URI có thể được client lưu lâu trong cấu hình hoặc tài liệu tích hợp. Nếu phải ngừng hỗ trợ, hãy công bố thời hạn, replacement URI và cách xử lý response khi profile cũ không còn được phục vụ.
+Do not delete an old profile simply because the server has released a new version. A profile URI may be stored long-term in client configs or integration docs. If support must end, announce the deadline, replacement URI, and response behavior once the old profile is retired.
 
-## 13. Cache profile document
+## 13. Caching Profile Documents
 
-Profile document thường thay đổi ít hơn resource data và có thể được cache. Với URI versioned bất biến, cache dài hạn có thể phù hợp. Với URI stable trỏ tới profile mới nhất, nên dùng validator như `ETag` hoặc `Last-Modified` để client kiểm tra nội dung đã thay đổi.
+Profile documents change less frequently than resource data and can be cached. For immutable versioned URIs, long-lived caching can be appropriate. For a stable URI pointing to the latest profile, use validators like `ETag` or `Last-Modified` so clients can check whether content has changed.
 
-Ví dụ header:
+Example headers:
 
 ```http
 HTTP/1.1 200 OK
@@ -347,23 +347,23 @@ ETag: "orders-profile-2.0"
 Cache-Control: public, max-age=3600
 ```
 
-Client có thể gửi `If-None-Match` để kiểm tra profile document có thay đổi không. Nếu profile versioned là immutable, ETag có thể tồn tại ổn định theo nội dung; nếu profile URI trỏ latest, validator phải thay đổi khi profile thay đổi.
+Clients can send `If-None-Match` to check whether the profile document has changed. If a versioned profile is immutable, its ETag can stay stable for that content; if a profile URI points to latest, the validator must change whenever the profile changes.
 
-Đừng dùng cùng ETag cho hai nội dung profile khác nhau. Nếu profile phụ thuộc tenant hoặc quyền người dùng, cache policy phải phản ánh điều đó; profile công khai, không nhạy cảm thường dễ cache hơn profile cá nhân hóa.
+Do not reuse the same ETag for two different profile contents. If a profile depends on tenant or user permissions, cache policies must reflect that; public, non-sensitive profiles are much easier to cache than personalized ones.
 
-## 14. Client sử dụng profile version như thế nào?
+## 14. How Do Clients Consume Profile Versions?
 
-Client nên xử lý profile theo trình tự:
+Clients should process profiles in sequence:
 
-1. Gọi API root hoặc resource entry point.
-2. Tìm relation `profile` và lấy `href` từ response.
-3. Gọi profile URI với `Accept: application/alps+json`.
-4. Đọc `alps.version` và descriptor.
-5. Xác định profile version có nằm trong tập version client hỗ trợ không.
-6. Nếu hỗ trợ, tiếp tục theo relation và transition được mô tả.
-7. Nếu không hỗ trợ, dùng fallback an toàn, thông báo không tương thích hoặc chọn endpoint/profile version khác theo hợp đồng.
+1. Call the API root or resource entry point.
+2. Locate the `profile` relation and extract `href` from the response.
+3. Fetch the profile URI with `Accept: application/alps+json`.
+4. Read `alps.version` and the descriptors.
+5. Check whether the profile version is in the set of versions supported by the client.
+6. If supported, proceed using the described relations and transitions.
+7. If unsupported, use a safe fallback, report incompatibility, or select another endpoint/profile version per the contract.
 
-Ví dụ pseudo-code:
+Example pseudo-code:
 
 ```javascript
 async function loadOrderProfile(orderDocument) {
@@ -391,11 +391,11 @@ async function loadOrderProfile(orderDocument) {
 }
 ```
 
-Ví dụ client hỗ trợ `1.0` và `1.1`; danh sách version là chính sách của client, không phải giới hạn do ALPS áp đặt. Client không nên giả định một version chưa biết tương thích chỉ vì JSON vẫn parse được.
+This example client supports `1.0` and `1.1`; the version list is client policy, not a restriction imposed by ALPS. A client should not assume an unknown version is compatible simply because the JSON parses without errors.
 
-## 15. Kiểm thử profile version bằng MockMvc
+## 15. Testing Profile Versions with MockMvc
 
-Test cần xác nhận resource công bố đúng profile URI và endpoint profile trả đúng version:
+Tests should verify that the resource advertises the expected profile URI and that the profile endpoint returns the right version:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -438,11 +438,11 @@ class OrderProfileVersionTest {
 }
 ```
 
-Test giả định resource `/orders/42` công bố profile link có version `1.0`, còn endpoint `/profiles/orders/1.0` trả ALPS document. Nếu ứng dụng dùng root object hoặc JSON serializer khác, điều chỉnh JSONPath theo representation ALPS thực tế nhưng vẫn kiểm tra trường version.
+The test assumes `/orders/42` advertises a profile link with version `1.0` and `/profiles/orders/1.0` returns the ALPS document. If your application uses a different root object or JSON serializer, adjust the JSONPath to match the actual ALPS representation while still asserting the version field.
 
-## 16. Kiểm thử tương thích giữa hai profile version
+## 16. Testing Compatibility Between Two Profile Versions
 
-Khi có `1.0` và `2.0`, nên kiểm tra cả hai URI và các descriptor quan trọng:
+When both `1.0` and `2.0` exist, verify both URIs and their key descriptors:
 
 ```java
 @Test
@@ -466,21 +466,21 @@ void newProfileDeclaresNewSemantics() throws Exception {
 }
 ```
 
-Các assertion descriptor minh họa một thay đổi semantics. Test thật nên kiểm tra các descriptor và transition mà client phụ thuộc, không chỉ kiểm tra chuỗi version. Nếu profile `2.0` thay đổi hoặc loại bỏ transition `cancel`, tài liệu migration cần giải thích hành vi thay thế.
+These descriptor assertions illustrate a semantic change. Real tests should verify the descriptors and transitions that clients actually rely on, rather than checking only the version string. If profile `2.0` changes or removes the `cancel` transition, migration docs should explain the replacement behavior.
 
-## 17. Deprecation của profile version cũ
+## 17. Deprecation of Old Profile Versions
 
-Khi muốn ngừng hỗ trợ profile cũ, cần có lộ trình rõ ràng:
+When retiring an old profile, follow a clear roadmap:
 
-- Tiếp tục phục vụ profile cũ trong giai đoạn chuyển tiếp.
-- Tài liệu hóa version mới và khác biệt semantics.
-- Công bố link tới tài liệu migration hoặc profile thay thế.
-- Ghi thời điểm dự kiến ngừng hỗ trợ.
-- Theo dõi việc sử dụng profile cũ trước khi loại bỏ.
+- Continue serving the old profile during the transition period.
+- Document the new version and semantic differences.
+- Publish a link to migration docs or the replacement profile.
+- State the planned end-of-support date.
+- Monitor usage of the old profile before removing it.
 
-Có thể công bố link `deprecation` trong resource hoặc trong tài liệu profile để dẫn tới hướng dẫn chuyển đổi. Metadata deprecation là tín hiệu cho client; nó không tự động ngừng endpoint hay profile cũ.
+You can advertise a `deprecation` link in the resource or inside the profile document pointing to migration instructions. Deprecation metadata is a signal for clients; it does not automatically disable the old endpoint or profile.
 
-Ví dụ resource có link tới profile hiện hành và tài liệu migration:
+Example resource with links to the current profile and migration guide:
 
 ```json
 {
@@ -495,38 +495,38 @@ Ví dụ resource có link tới profile hiện hành và tài liệu migration:
 }
 ```
 
-Nếu cần đánh dấu một link là deprecated, dùng metadata `deprecation` trên link theo mô hình Spring HATEOAS và giải thích URI tài liệu đó chứa gì. Không dùng trường `version` để biểu thị trạng thái deprecated.
+If you need to mark a link as deprecated, use `deprecation` metadata on the link according to the Spring HATEOAS model and document what the target URI contains. Do not use the `version` field to indicate deprecated status.
 
-## 18. Những lỗi thường gặp
+## 18. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | How to fix |
 |---|---|---|
-| Coi `alps.version` là API version tự động | Client kỳ vọng server chọn route hoặc representation theo trường này. | Xem đây là metadata; định nghĩa cơ chế phục vụ version riêng. |
-| Đổi semantics nhưng giữ nguyên version và URI | Client cũ có thể diễn giải sai descriptor. | Tạo version mới khi thay đổi không tương thích. |
-| Đổi profile version chỉ vì đổi host hoặc route | Version profile bị gắn với triển khai hạ tầng. | Chỉ tăng version khi semantics profile thay đổi theo policy. |
-| Cho rằng relation `profile` và `Link.profile` giống nhau | Client không tìm thấy profile document hoặc hiểu sai metadata. | Phân biệt link relation với property profile của link object. |
-| Cho rằng HAL media type version chính là profile version | Nhầm format JSON với semantics nghiệp vụ. | Quản lý HAL, API version và profile version độc lập. |
-| URI có version nhưng document version không khớp | Khó xác định profile thực sự được phục vụ. | Kiểm thử URI và `alps.version` cùng nhau. |
-| Sửa nội dung tại URI versioned đã phát hành | Client pin URI cũ nhận semantics mới ngoài dự kiến. | Giữ URI versioned ổn định; phát hành URI mới khi cần. |
-| Xóa profile cũ ngay khi phát hành bản mới | Client cũ bị lỗi đột ngột. | Duy trì migration window và công bố deprecation. |
-| Chỉ kiểm thử trường version | Descriptor hoặc transition có thể sai mà test vẫn pass. | Kiểm tra các descriptor client thực sự sử dụng. |
+| Treating `alps.version` as an automatic API version | Clients expect the server to choose routes or representations from this field. | Treat it as metadata; define version-serving mechanisms separately. |
+| Changing semantics while keeping the same version and URI | Older clients may misinterpret descriptors. | Create a new version when changes are incompatible. |
+| Changing profile version just because host or route changed | Profile version becomes coupled to infrastructure deployment. | Only increment the version when profile semantics change per policy. |
+| Assuming the `profile` relation and `Link.profile` are the same | Clients fail to find the profile document or misread metadata. | Distinguish the link relation from the link object's `profile` property. |
+| Assuming the HAL media type version is the profile version | Confuses JSON format with business semantics. | Manage HAL, API versions, and profile versions independently. |
+| Versioned URI does not match the document version | Difficult to tell which profile is actually served. | Test the URI and `alps.version` together. |
+| Editing content at an already released versioned URI | Clients pinning the old URI receive unexpected new semantics. | Keep versioned URIs immutable; publish new URIs when needed. |
+| Deleting the old profile as soon as a new one is released | Older clients fail abruptly. | Maintain a migration window and announce deprecation. |
+| Testing only the version field | Descriptors or transitions can be wrong while tests still pass. | Assert the descriptors that clients actually use. |
 
-## 19. Quy trình quản lý version trong profile
+## 19. Workflow for Managing Versions in Profiles
 
-1. Xác định semantics resource, relation và transition mà profile mô tả.
-2. Tạo ALPS document và đặt `version` theo quy ước của tổ chức.
-3. Chọn profile URI ổn định hoặc URI có version; ghi rõ chính sách thay đổi nội dung.
-4. Công bố URI bằng relation `profile` và, khi phù hợp, metadata `profile` trên link resource.
-5. Phân biệt profile version với API/resource version và media type version.
-6. Phân loại thay đổi descriptor theo mức tương thích trước khi phát hành.
-7. Giữ profile cũ trong thời gian migration nếu client còn sử dụng.
-8. Dùng ETag/Last-Modified và cache policy phù hợp với URI stable hoặc versioned.
-9. Kiểm thử profile link, media type, `alps.version` và descriptor quan trọng qua HTTP.
-10. Tài liệu hóa deprecation, replacement URI và thời điểm ngừng hỗ trợ.
+1. Define the resource semantics, relations, and transitions described by the profile.
+2. Create the ALPS document and set `version` per your organization's convention.
+3. Choose a stable profile URI or versioned URIs; document the content-change policy.
+4. Advertise the URI via the `profile` relation and, where appropriate, `profile` metadata on resource links.
+5. Distinguish profile versions from API/resource versions and media type versions.
+6. Classify descriptor changes by compatibility level before releasing.
+7. Keep the old profile available during migration if clients still use it.
+8. Use `ETag`/`Last-Modified` and cache policies tailored to stable vs. versioned URIs.
+9. Test profile links, media types, `alps.version`, and key descriptors over HTTP.
+10. Document deprecation, replacement URIs, and end-of-support dates.
 
-Version trong profile giúp client nhận diện phiên bản semantics mà resource đang công bố. Khi ALPS version, profile URI và chính sách tương thích được quản lý nhất quán, API có thể tiến hóa mà client vẫn khám phá được hợp đồng, lựa chọn cách xử lý phù hợp và chuyển đổi có lộ trình.
+Versioning in profiles helps clients identify the version of semantics a resource is advertising. When ALPS versions, profile URIs, and compatibility policies are managed consistently, an API can evolve while clients continue discovering contracts, choosing appropriate handling, and migrating along a predictable path.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – ALPS media type](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.alps)
 - [Spring HATEOAS – Alps API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/alps/Alps.html)

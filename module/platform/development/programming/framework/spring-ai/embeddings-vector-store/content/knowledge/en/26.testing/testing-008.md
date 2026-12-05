@@ -1,14 +1,14 @@
-# Kiểm thử lỗi mạng, hạn mức, lô thất bại một phần và khả năng tiếp tục
+# Testing Network Errors, Rate Limits, Partial Batch Failures, and Resumability
 
-Pipeline ingestion dùng **EmbeddingModel** và **VectorStore** thường gọi nhiều dịch vụ bên ngoài: embedding provider, vector database, kho tài liệu và checkpoint repository. Mỗi dịch vụ có thể timeout, giới hạn tốc độ hoặc ngừng hoạt động trong một khoảng thời gian. Một request cũng có thể đã được backend xử lý nhưng phản hồi bị mất; một batch có thể ghi thành công một số Document rồi thất bại ở phần còn lại.
+An ingestion pipeline using `EmbeddingModel` and `VectorStore` typically calls multiple external services: an embedding provider, a vector database, a document store, and a checkpoint repository. Each service can time out, enforce rate limits, or go unavailable for a period of time. A request may also be processed by the backend before its response is lost; a batch may successfully write some `Document` records and fail on the rest.
 
-Vì vậy, kiểm thử đường đi thành công là chưa đủ. Hệ thống cần chứng minh rằng nó phân loại lỗi đúng, retry có giới hạn, không tạo dữ liệu trùng khi kết quả ghi chưa rõ ràng, không đánh dấu hoàn tất một batch bị ghi thiếu và có thể tiếp tục sau khi process restart.
+Therefore, testing only the happy path is insufficient. The system must prove that it classifies errors properly, retries within bounded limits, avoids creating duplicates when write outcomes are ambiguous, never marks an incomplete batch as finished, and can resume after a process restart.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, Spring AI cung cấp abstraction **EmbeddingModel** và **VectorStore**. Các abstraction này giúp ứng dụng gọi provider và backend theo một hợp đồng chung, nhưng không biến nhiều dịch vụ độc lập thành một transaction phân tán. Chiến lược kiểm thử cần kết hợp unit test, integration test với backend thật hoặc môi trường tương đương, fault injection và kiểm tra phục hồi dựa trên checkpoint.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, Spring AI provides the `EmbeddingModel` and `VectorStore` abstractions. These abstractions let applications call providers and backends through a common contract, but they do not turn independent services into a single distributed transaction. A test strategy must combine unit tests, integration tests against a real backend or equivalent environment, fault injection, and checkpoint-based recovery checks.
 
-## 1. Xác định các ranh giới lỗi trong pipeline
+## 1. Identifying Failure Boundaries in the Pipeline
 
-Một luồng ingestion điển hình:
+A typical ingestion flow:
 
 ~~~mermaid
 flowchart TD
@@ -21,59 +21,59 @@ flowchart TD
     G --> H["Checkpoint: VERIFIED"]
 ~~~
 
-Các ranh giới cần kiểm thử:
+Boundaries to test:
 
-| Ranh giới | Lỗi có thể gặp | Rủi ro |
+| Boundary | Potential Failures | Risk |
 |---|---|---|
-| Đọc nguồn | Timeout, file tạm thời không truy cập được | Không tạo đủ manifest |
-| Embedding provider | 429, 5xx, timeout, connection reset | Tốn chi phí retry hoặc thiếu vector |
-| Vector database | Unavailable, timeout, quota/resource exhausted | Batch không được ghi hoặc trạng thái không rõ |
-| Mạng giữa client và backend | Request bị ngắt trước/sau khi server xử lý | Client không biết write đã commit chưa |
-| Batch | Một phần record được chấp nhận, phần còn lại lỗi | Checkpoint tổng thể có thể sai |
-| Checkpoint repository | DB timeout sau khi vector write thành công | Vector có nhưng trạng thái vẫn PROCESSING |
-| Process | Pod/container restart, kill -9, node mất | Worker dừng giữa hai thao tác |
-| Search/readback | Indexing hoặc consistency chưa hoàn tất | Ghi thành công nhưng chưa tìm thấy ngay |
+| Source reading | Timeout, file temporarily inaccessible | Incomplete manifest creation |
+| Embedding provider | 429, 5xx, timeout, connection reset | Wasted retry cost or missing vectors |
+| Vector database | Unavailable, timeout, quota/resource exhausted | Batch unwritten or state unknown |
+| Client-to-backend network | Request dropped before/after server processing | Client does not know whether the write committed |
+| Batch | Some records accepted, remainder fails | Aggregate checkpoint state may be wrong |
+| Checkpoint repository | DB timeout after vector write succeeded | Vectors exist while state remains `PROCESSING` |
+| Process | Pod/container restart, `kill -9`, node loss | Worker stops between two operations |
+| Search/readback | Indexing or consistency not yet complete | Write succeeded yet not immediately searchable |
 
-Phân biệt **lỗi trước khi gửi request** với **lỗi không rõ kết quả sau khi gửi request**. Trường hợp thứ hai quan trọng hơn: client timeout không chứng minh backend chưa ghi dữ liệu. Retry chỉ an toàn khi thao tác có tính idempotent hoặc có bước đối soát trước khi ghi lại.
+Distinguish **failures before sending the request** from **ambiguous outcomes after sending the request**. The latter is more critical: a client timeout does not prove the backend failed to write data. Retrying is safe only when the operation is idempotent or preceded by reconciliation before rewriting.
 
-## 2. Phân loại lỗi và chính sách xử lý
+## 2. Classifying Errors and Handling Policies
 
-Không nên retry mọi exception theo cùng một cách. Phân loại theo nguyên nhân và khả năng phục hồi:
+Never retry every exception in the same way. Classify errors by root cause and recoverability:
 
-| Nhóm lỗi | Ví dụ | Hành vi đề xuất |
+| Error Category | Examples | Recommended Behavior |
 |---|---|---|
-| Network transient | Connection reset, DNS tạm thời lỗi, connect timeout | Retry có backoff và giới hạn |
-| Ambiguous write | Read timeout sau khi gửi insert/upsert | Đối soát hoặc replay cùng ID ổn định |
-| Rate limit | HTTP 429, RESOURCE_EXHAUSTED | Tôn trọng Retry-After/quota reset, giảm concurrency |
-| Service unavailable | HTTP 503, gRPC UNAVAILABLE | Retry có backoff, circuit breaker khi lỗi kéo dài |
-| Deadline exceeded | RPC deadline/timeout | Xem kết quả là chưa chắc chắn nếu request đã gửi |
-| Authentication | 401/403, token hết hạn | Dừng retry nhanh, sửa credential/quyền |
-| Validation/schema | Dimension sai, metadata không hợp lệ, collection không tồn tại | Không retry tự động; sửa dữ liệu/cấu hình |
-| Payload limit | Batch quá lớn hoặc request vượt giới hạn | Chia nhỏ batch hoặc xử lý record lỗi |
-| Quota exhausted | Hết quota theo ngày/tháng hoặc tài nguyên | Dừng hoặc chờ quota được cấp lại |
-| Checkpoint failure | DB lưu trạng thái lỗi sau khi vector write thành công | Giữ trạng thái chưa xác nhận, lease hết hạn rồi replay idempotent |
+| Network transient | Connection reset, transient DNS failure, connect timeout | Retry with bounded backoff |
+| Ambiguous write | Read timeout after sending insert/upsert | Reconcile or replay with the same stable ID |
+| Rate limit | HTTP 429, `RESOURCE_EXHAUSTED` | Honor `Retry-After`/quota reset, reduce concurrency |
+| Service unavailable | HTTP 503, gRPC `UNAVAILABLE` | Retry with backoff, open circuit breaker on sustained errors |
+| Deadline exceeded | RPC deadline/timeout | Treat outcome as uncertain if request was sent |
+| Authentication | 401/403, expired token | Fail fast without retrying, fix credentials/permissions |
+| Validation/schema | Wrong dimension, invalid metadata, missing collection | Do not auto-retry; fix data/configuration |
+| Payload limit | Batch too large or request exceeds limit | Split batch smaller or isolate failing records |
+| Quota exhausted | Daily/monthly or resource quota depleted | Pause or wait for quota replenishment |
+| Checkpoint failure | DB status write fails after vector write succeeded | Leave state unconfirmed, let lease expire and idempotently replay |
 
-Một lỗi 429 có thể là rate limit ngắn hạn hoặc quota đã cạn. Nếu provider trả thời gian reset hoặc Retry-After, ứng dụng nên tuân theo. Không retry liên tục một request chắc chắn sẽ tiếp tục bị từ chối.
+An HTTP 429 error may indicate a short-term rate limit or an exhausted quota. When the provider returns a reset timestamp or `Retry-After`, the application should honor it. Never continuously retry a request guaranteed to keep being rejected.
 
-## 3. Thiết kế retry có giới hạn
+## 3. Designing Bounded Retries
 
-### 3.1. Exponential backoff và jitter
+### 3.1. Exponential backoff and jitter
 
-Retry ngay lập tức có thể tạo một đợt request dồn dập khi backend đang quá tải. Backoff tăng dần khoảng chờ giữa các lần thử:
+Immediate retries can trigger a thundering herd of requests while the backend is already overloaded. Backoff progressively lengthens wait intervals between attempts:
 
 \[
 delay_n = \min(delay_{max}, delay_{base} \times 2^n)
 \]
 
-Thêm jitter để nhiều worker không retry đồng thời:
+Add jitter so multiple workers do not retry in lockstep:
 
 \[
 sleep_n \sim Uniform(0, delay_n)
 \]
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Lần thử | Backoff tối đa trước jitter |
+| Attempt | Max Backoff Before Jitter |
 |---:|---:|
 | 1 | 500 ms |
 | 2 | 1 s |
@@ -81,232 +81,232 @@ Ví dụ minh họa:
 | 4 | 4 s |
 | 5 | 8 s |
 
-Các giá trị cần được chọn theo SLA, timeout của dịch vụ và chính sách provider. Tổng thời gian retry phải có giới hạn; không để một batch giữ worker vô thời hạn.
+Select values based on SLAs, service timeouts, and provider policies. Total retry duration must be bounded; never allow a single batch to hold a worker indefinitely.
 
-### 3.2. Tôn trọng Retry-After và quota reset
+### 3.2. Honoring Retry-After and quota resets
 
-Khi response có Retry-After, nên dùng thời điểm được server chỉ định thay vì tự tính một khoảng ngắn hơn. Nếu response không có thông tin này, dùng backoff và jitter. Ghi nhận:
+When a response includes `Retry-After`, wait until the server-specified time rather than computing a shorter interval yourself. When absent, use backoff with jitter. Record:
 
-- Provider/backend nào trả rate limit.
-- Loại quota bị chạm: request per minute, token per minute, concurrent request hay storage/write quota.
-- Thời điểm được phép thử lại.
-- Số lần retry và tổng thời gian chờ.
-- Số request bị từ chối trước khi thành công.
+- Which provider/backend returned the rate limit.
+- Which quota was hit: requests per minute, tokens per minute, concurrent requests, or storage/write quota.
+- Earliest time retry is permitted.
+- Retry count and total wait time.
+- Number of rejected requests prior to success.
 
-Không log API key, access token hoặc toàn bộ request chứa nội dung tài liệu nhạy cảm.
+Never log API keys, access tokens, or full request payloads containing sensitive document content.
 
-### 3.3. Retry budget và circuit breaker
+### 3.3. Retry budgets and circuit breakers
 
-Giới hạn số lần retry cho từng batch và toàn job. Khi tỷ lệ lỗi tăng cao, circuit breaker có thể tạm ngừng gọi dịch vụ để tránh tiếp tục gây tải. Khi circuit chuyển sang half-open, chỉ cho một số request thăm dò.
+Cap retry counts per batch and across the entire job. When error rates spike, a circuit breaker can temporarily halt service calls to avoid adding further load. When the circuit transitions to half-open, allow only a limited number of probe requests.
 
-Nếu dùng Spring Retry hoặc Resilience4j, cấu hình retry ở một tầng có chủ đích. Không để HTTP client, SDK, service wrapper và job scheduler đều retry độc lập mà không có tổng ngân sách; nhiều tầng retry có thể nhân số request lên rất lớn.
+When using Spring Retry or Resilience4j, configure retries intentionally at a single layer. Never let the HTTP client, SDK, service wrapper, and job scheduler each retry independently without an overall budget; stacked retry layers multiply request volume dramatically.
 
-### 3.4. Phân biệt retry embedding và retry vector write
+### 3.4. Separating embedding retries from vector write retries
 
-Embedding và ghi vector là hai thao tác có chi phí và semantics khác nhau:
+Embedding generation and vector writing carry distinct costs and semantics:
 
-- Nếu embedding provider timeout trước khi trả vector, có thể cần gọi lại model.
-- Nếu vector đã được tạo và lưu bền vững ở staging, không cần tạo lại embedding khi chỉ vector store lỗi.
-- Nếu vector store timeout sau khi đã nhận write, cần dùng ID ổn định và đối soát/replay theo contract backend.
-- Nếu checkpoint database lỗi sau khi vector store thành công, không nên đánh dấu vector write thất bại; cần để lease hết hạn và phục hồi trạng thái bằng replay idempotent.
+- If the embedding provider times out before returning vectors, calling the model again may be necessary.
+- If vectors were already generated and durably staged, do not regenerate embeddings when only the vector store fails.
+- If the vector store times out after receiving a write, use stable IDs and reconcile/replay per the backend contract.
+- If the checkpoint database fails after the vector store succeeds, do not mark the vector write failed; let the lease expire and recover state via idempotent replay.
 
-Tách hai bước giúp tránh gọi lại embedding không cần thiết và giảm chi phí khi chỉ backend lưu trữ gặp sự cố.
+Separating these steps avoids unnecessary embedding calls and lowers costs when only the storage backend experiences issues.
 
-## 4. Kiểm thử lỗi mạng
+## 4. Testing Network Failures
 
-### 4.1. Các tình huống cần mô phỏng
+### 4.1. Scenarios to simulate
 
-| Tình huống | Cách tạo lỗi | Điều cần xác minh |
+| Scenario | How to Inject Fault | What to Verify |
 |---|---|---|
-| Không kết nối được | Chặn cổng hoặc trỏ endpoint sai | Timeout có giới hạn, lỗi được phân loại |
-| Connect timeout | Làm chậm handshake/kết nối | Không giữ worker hoặc connection vô hạn |
-| Request timeout trước khi server nhận | Ngắt mạng sớm | Retry theo policy |
-| Response bị mất sau khi server ghi | Proxy cắt kết nối sau khi forward request | Replay không tạo duplicate |
-| Connection reset giữa batch | Ngắt kết nối trong lúc ghi | Không đánh dấu toàn batch hoàn tất |
-| Backend restart | Restart vector database trong lúc test | Client phục hồi connection và tiếp tục |
-| Network latency cao | Thêm latency/jitter | Deadline và retry không chồng lấn vô hạn |
-| DNS tạm thời lỗi | Làm resolver không trả kết quả | Có retry có giới hạn và cảnh báo |
+| Unreachable host | Block port or point to wrong endpoint | Bounded timeout, error properly classified |
+| Connect timeout | Slow down handshake/connection | Workers and connections are not held indefinitely |
+| Request timeout before server receipt | Drop network early | Retries per policy |
+| Response lost after server write | Proxy cuts connection after forwarding request | Replay creates no duplicates |
+| Connection reset mid-batch | Drop connection during write | Full batch is not marked complete |
+| Backend restart | Restart vector database mid-test | Client recovers connections and resumes |
+| High network latency | Inject latency/jitter | Deadlines and retries do not overlap endlessly |
+| Transient DNS failure | Make resolver return no records | Bounded retries and alerting trigger |
 
-Điểm quan trọng là tạo được lỗi **sau khi backend đã xử lý request nhưng trước khi client nhận response**. Đây là tình huống chứng minh idempotency tốt hơn một test chỉ làm server từ chối kết nối ngay từ đầu.
+The critical point is injecting failures **after the backend processes the request but before the client receives the response**. This proves idempotency far better than a test that simply refuses connections upfront.
 
-### 4.2. Fault injection bằng proxy
+### 4.2. Fault injection with a proxy
 
-Trong môi trường kiểm thử, có thể đặt một proxy như Toxiproxy giữa ứng dụng và backend để:
+In a test environment, place a proxy like Toxiproxy between the application and backend to:
 
-- Tạo latency.
-- Giới hạn băng thông.
-- Ngắt kết nối một chiều hoặc hai chiều.
-- Reset connection.
-- Tắt proxy trong một khoảng thời gian rồi bật lại.
+- Inject latency.
+- Throttle bandwidth.
+- Sever connections in one or both directions.
+- Reset connections.
+- Disable the proxy temporarily and re-enable it.
 
-Với embedding provider dùng HTTP, có thể dùng mock HTTP server để trả 429, 500, 503, response chậm hoặc ngắt response. Với vector store dùng gRPC, proxy TCP có thể mô phỏng lỗi mạng ở tầng kết nối.
+For HTTP-based embedding providers, a mock HTTP server can return 429, 500, 503, slow responses, or truncated responses. For gRPC-based vector stores, a TCP proxy can simulate connection-level network faults.
 
-Không chạy fault injection trên môi trường production hoặc dữ liệu dùng chung. Mỗi test cần có timeout tổng và bước cleanup để khôi phục proxy/backend sau khi hoàn tất.
+Never run fault injection against production environments or shared data. Each test needs an overall timeout and cleanup step restoring the proxy/backend afterward.
 
-### 4.3. Kiểm thử request thành công nhưng response thất lạc
+### 4.3. Testing successful request with lost response
 
-Kịch bản:
+Scenario:
 
-1. Worker gửi batch gồm các chunk có ID ổn định.
-2. Backend ghi batch hoặc một phần batch.
-3. Proxy làm mất response trước khi client nhận được.
-4. Client ghi nhận timeout và checkpoint không chuyển sang WRITTEN.
-5. Lease hết hạn hoặc worker claim lại chunk.
-6. Worker replay cùng Document ID.
-7. Kiểm tra số lượng bản ghi và nội dung cuối cùng.
+1. Worker sends a batch of chunks with stable IDs.
+2. Backend writes the batch or part of it.
+3. Proxy drops the response before the client receives it.
+4. Client logs a timeout and the checkpoint does not transition to `WRITTEN`.
+5. Lease expires or the worker reclaims the chunks.
+6. Worker replays the exact same `Document` IDs.
+7. Inspect final record count and content.
 
-Kỳ vọng: mỗi logical chunk chỉ có một bản ghi theo ID trong phạm vi collection/namespace, hoặc backend có cơ chế dedup/upsert tương đương. Nếu adapter không bảo đảm điều đó, cần dùng native upsert hoặc quy trình reconcile riêng.
+Expectation: each logical chunk has only one record per ID within the collection/namespace, or the backend provides equivalent dedup/upsert behavior. If the adapter does not guarantee this, use native upsert or a separate reconciliation step.
 
-## 5. Kiểm thử rate limit và hạn mức
+## 5. Testing Rate Limits and Quotas
 
-### 5.1. Tách quota của embedding provider và vector database
+### 5.1. Separating embedding provider and vector database quotas
 
-Một pipeline có thể bị giới hạn ở hai nơi:
+A pipeline can be throttled at multiple places:
 
-| Thành phần | Loại hạn mức thường gặp | Tín hiệu cần theo dõi |
+| Component | Common Quota Types | Signals to Monitor |
 |---|---|---|
-| Embedding provider | Requests/minute, tokens/minute, concurrency, daily quota | 429, Retry-After, token usage |
-| Vector database | Write units, insert rate, RPC concurrency, storage quota | Resource exhausted, quota error, write latency |
-| Checkpoint database | Connection pool, transaction rate, lock contention | Pool timeout, deadlock, query latency |
+| Embedding provider | Requests/minute, tokens/minute, concurrency, daily quota | 429, `Retry-After`, token usage |
+| Vector database | Write units, insert rate, RPC concurrency, storage quota | Resource exhausted, quota errors, write latency |
+| Checkpoint database | Connection pool, transaction rate, lock contention | Pool timeouts, deadlocks, query latency |
 
-Không dùng chung một retry counter cho tất cả dịch vụ nếu cần phân tích nguyên nhân. Một batch có thể tạo embedding thành công nhưng chưa ghi được vector; khi retry vector write, không nên tính thêm một lần embedding request.
+Do not share a single retry counter across all services if root-cause analysis matters. A batch may generate embeddings successfully yet fail to write vectors; retrying the vector write should not count as another embedding request.
 
-### 5.2. Test 429 từ embedding provider
+### 5.2. Testing 429 from the embedding provider
 
-Mock provider để trả một chuỗi response có kiểm soát, ví dụ:
+Mock the provider to return a controlled sequence of responses, for example:
 
 ~~~text
-Lần 1: HTTP 429, Retry-After: 2
-Lần 2: HTTP 429, Retry-After: 4
-Lần 3: HTTP 200, trả embedding
+Attempt 1: HTTP 429, Retry-After: 2
+Attempt 2: HTTP 429, Retry-After: 4
+Attempt 3: HTTP 200, returns embedding
 ~~~
 
-Kiểm tra:
+Checks:
 
-- Số lần gọi bằng ba, không có vòng lặp vô hạn.
-- Khoảng chờ tuân theo Retry-After hoặc policy đã định.
-- Không gửi thêm request khi job đã bị hủy.
-- Batch chỉ được đánh dấu embedding-ready sau khi nhận đủ vector.
-- Token/request usage được ghi nhận đúng để theo dõi chi phí.
+- Call count equals three, with no infinite loop.
+- Wait intervals obey `Retry-After` or configured policy.
+- No further requests are sent once a job is canceled.
+- The batch is marked embedding-ready only after all vectors are received.
+- Token/request usage is recorded accurately for cost tracking.
 
-Test không nên dùng sleep thật dài. Tiêm Clock/Sleeper hoặc scheduler giả để kiểm soát thời gian và xác minh thời điểm retry một cách xác định.
+Tests should avoid long real sleeps. Inject a fake `Clock`/`Sleeper` or scheduler to control time and assert retry timestamps deterministically.
 
-### 5.3. Test quota vector database
+### 5.3. Testing vector database quotas
 
-Mock hoặc cấu hình backend test để từ chối insert khi vượt giới hạn:
+Mock or configure a test backend to reject inserts beyond limits:
 
-- Lỗi quota tạm thời: worker chờ reset rồi thử lại.
-- Quota đã cạn: job chuyển sang trạng thái chờ vận hành, không retry liên tục.
-- Batch vượt giới hạn payload: giảm batch size hoặc chia nhỏ.
-- Quá tải đồng thời: giảm concurrency và quan sát queue lag.
+- Transient quota errors: worker waits for reset and retries.
+- Exhausted quota: job moves to an operator-wait state instead of retrying endlessly.
+- Batch exceeds payload limits: reduce batch size or split smaller.
+- Concurrent overload: reduce concurrency and monitor queue lag.
 
-Đảm bảo rate limiter áp dụng trước khi gọi backend. Khi nhiều replica cùng chạy, limiter cục bộ có thể không phản ánh quota chung của tài khoản; cần limiter phân tán hoặc cơ chế điều phối ở tầng job nếu quota được tính trên toàn tài khoản.
+Ensure the rate limiter runs prior to calling the backend. When multiple replicas run concurrently, local limiters may not reflect account-wide quotas; use a distributed limiter or job-layer coordinator when quotas are shared across the account.
 
-## 6. Kiểm thử batch thất bại một phần
+## 6. Testing Partial Batch Failures
 
-### 6.1. Vì sao một batch có thể không nguyên tử?
+### 6.1. Why can a batch be non-atomic?
 
-VectorStore cung cấp API chung như add(List<Document>), nhưng không có hợp đồng portable bảo đảm mọi backend ghi toàn bộ batch theo một transaction nguyên tử. Một adapter có thể gửi nhiều request, chia batch hoặc backend có thể chấp nhận một phần trước khi lỗi.
+`VectorStore` exposes a common API such as `add(List<Document>)`, yet no portable contract guarantees every backend writes the entire batch in one atomic transaction. An adapter may issue multiple requests, split batches, or the backend may accept a subset of records before failing.
 
-Vì vậy, không được suy luận rằng:
+Therefore, never assume that:
 
-- add(...) ném exception nghĩa là không có Document nào được ghi.
-- add(...) trả về bình thường nghĩa là dữ liệu đã searchable ngay lập tức.
-- Retry cả batch luôn an toàn khi ID được tạo ngẫu nhiên.
+- `add(...)` throwing an exception means zero `Document` records were written.
+- `add(...)` returning normally means data is immediately searchable.
+- Retrying an entire batch is always safe when IDs are randomly generated.
 
-Ứng dụng cần biết adapter/backend đang dùng có semantics insert, upsert, duplicate ID và partial error như thế nào. Nếu API chỉ trả lỗi tổng thể, trạng thái của từng record có thể là chưa chắc chắn và cần reconcile.
+The application must know its adapter/backend's semantics for inserts, upserts, duplicate IDs, and partial errors. If the API returns only an aggregate error, individual record states remain uncertain and require reconciliation.
 
-### 6.2. Chia batch ở tầng ứng dụng
+### 6.2. Application-layer batch splitting
 
-Chia manifest thành các batch có kích thước giới hạn giúp khoanh vùng lỗi. Khi backend có thể trả trạng thái từng record, cập nhật checkpoint theo từng record. Nếu backend chỉ trả kết quả tổng thể, xem cả batch bị lỗi là UNKNOWN cho đến khi có bước đối soát.
+Splitting a manifest into bounded batches helps isolate failures. When the backend returns per-record statuses, update checkpoints per record. When the backend returns only an aggregate outcome, treat the entire failed batch as `UNKNOWN` until reconciled.
 
-Một chiến lược:
+One strategy:
 
-1. Tạo manifest với ID ổn định cho từng chunk.
-2. Claim một batch bằng lease.
-3. Ghi batch vào VectorStore.
-4. Nếu thành công, đánh dấu các chunk trong batch là WRITTEN.
-5. Nếu lỗi không rõ kết quả, giữ trạng thái chưa xác nhận và reconcile/replay.
-6. Nếu backend báo lỗi theo record, chỉ retry record thất bại.
+1. Build a manifest assigning stable IDs to each chunk.
+2. Claim a batch via a lease.
+3. Write the batch to `VectorStore`.
+4. If successful, mark chunks in the batch as `WRITTEN`.
+5. On ambiguous failure, leave state unconfirmed and reconcile/replay.
+6. If the backend reports per-record errors, retry only failed records.
 
-Không đánh dấu các chunk thành công chỉ dựa vào việc một phần của batch đã được ghi.
+Never mark chunks complete solely because part of a batch succeeded.
 
-### 6.3. Kiểm thử partial success
+### 6.3. Testing partial success
 
-Tạo fake vector store có hành vi:
+Create a fake vector store that behaves as follows:
 
-- Lần gọi đầu ghi hai Document đầu rồi ném timeout.
-- Lần gọi tiếp theo nhận lại các Document với cùng ID.
-- Fake backend mô phỏng upsert theo ID.
+- First call writes the first two `Document` records, then throws a timeout.
+- Next call receives the `Document` records again with identical IDs.
+- The fake backend simulates upsert-by-ID.
 
-Kết quả mong đợi:
+Expected results:
 
-- Checkpoint chưa đánh dấu toàn bộ batch WRITTEN sau lần đầu.
-- Lần retry dùng lại đúng ID và content hash.
-- Số logical record cuối cùng bằng số chunk trong manifest.
-- Không có chunk bị mất hoặc bị tạo duplicate.
-- Batch chỉ chuyển trạng thái sau khi write được xác nhận.
+- The checkpoint does not mark the entire batch `WRITTEN` after the first call.
+- The retry reuses exact IDs and content hashes.
+- Final logical record count equals the chunk count in the manifest.
+- No chunks are lost or duplicated.
+- The batch advances state only after writes are confirmed.
 
-### 6.4. Kiểm thử payload lỗi vĩnh viễn
+### 6.4. Testing permanently invalid payloads
 
-Không retry vô hạn một Document có metadata sai kiểu hoặc nội dung vượt giới hạn backend. Hãy kiểm thử:
+Never infinitely retry a `Document` with wrong-typed metadata or content exceeding backend limits. Test that:
 
-- Lỗi được phân loại là permanent hoặc validation failure.
-- Chunk lỗi được đưa vào trạng thái cần can thiệp/dead-letter.
-- Các chunk hợp lệ khác vẫn có thể tiếp tục nếu chính sách job cho phép.
-- Job không báo COMPLETED khi còn chunk bắt buộc bị lỗi.
-- Log chứa chunk ID và mã lỗi, không chứa secret hoặc nội dung nhạy cảm.
+- The error is classified as a permanent or validation failure.
+- The failing chunk moves to an intervention/dead-letter state.
+- Other valid chunks can still proceed if job policy permits.
+- The job never reports `COMPLETED` while required chunks remain failed.
+- Logs include chunk IDs and error codes without exposing secrets or sensitive content.
 
-## 7. Checkpoint và khả năng tiếp tục sau restart
+## 7. Checkpoints and Resumability After Restarts
 
-### 7.1. Trạng thái cần lưu
+### 7.1. State to persist
 
-Một checkpoint theo chunk nên có ít nhất:
+A per-chunk checkpoint should include at least:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| job_id | Đợt ingestion |
-| chunk_id | ID ổn định của logical chunk |
-| content_hash | Xác nhận payload không thay đổi |
-| status | PENDING, PROCESSING, RETRYABLE_FAILED, WRITTEN, VERIFIED hoặc PERMANENT_FAILED |
-| attempt_count | Số lần thử |
-| lease_owner / lease_until | Worker đang giữ chunk và thời hạn |
-| lease_token | Chặn worker cũ cập nhật trạng thái mới |
-| next_attempt_at | Thời điểm sớm nhất được retry |
-| last_error | Mã lỗi gần nhất |
-| written_at / verified_at | Mốc write và verification |
+| `job_id` | Ingestion run |
+| `chunk_id` | Stable ID of the logical chunk |
+| `content_hash` | Confirms payload has not changed |
+| `status` | `PENDING`, `PROCESSING`, `RETRYABLE_FAILED`, `WRITTEN`, `VERIFIED`, or `PERMANENT_FAILED` |
+| `attempt_count` | Number of attempts |
+| `lease_owner` / `lease_until` | Worker currently holding the chunk and expiration time |
+| `lease_token` | Prevents stale workers from overwriting newer state |
+| `next_attempt_at` | Earliest time a retry is allowed |
+| `last_error` | Most recent error code |
+| `written_at` / `verified_at` | Write and verification timestamps |
 
-Manifest và payload cần có thể tái tạo sau restart. Không giữ chunk duy nhất trong RAM của worker.
+Manifests and payloads must be reconstructible after restarts. Never hold chunks exclusively in worker RAM.
 
-### 7.2. Thứ tự ghi đúng
+### 7.2. Correct write ordering
 
-Trình tự:
+Sequence:
 
-1. Claim chunk và commit trạng thái PROCESSING.
-2. Tạo hoặc lấy embedding.
-3. Ghi Document vào VectorStore.
-4. Sau khi backend xác nhận write, cập nhật WRITTEN.
-5. Readback hoặc kiểm tra consistency theo contract backend.
-6. Cập nhật VERIFIED.
+1. Claim chunk and commit `PROCESSING` state.
+2. Generate or retrieve embedding.
+3. Write `Document` to `VectorStore`.
+4. After backend confirms the write, update state to `WRITTEN`.
+5. Read back or check consistency per the backend contract.
+6. Update state to `VERIFIED`.
 
-Nếu vector write thành công nhưng checkpoint update thất bại, chunk sẽ được reclaim sau khi lease hết hạn. Worker mới phải replay cùng ID theo semantics idempotent của backend. Không có transaction local nào tự động rollback được một vector write đã commit ở dịch vụ khác.
+If the vector write succeeds but the checkpoint update fails, the chunk will be reclaimed after the lease expires. The new worker must replay the same ID relying on the backend's idempotent semantics. No local transaction can automatically roll back a vector write already committed in an external service.
 
-### 7.3. Kiểm thử restart
+### 7.3. Testing restarts
 
-Test restart cần tạo ranh giới process thật hoặc mô phỏng bằng cách tạo một worker mới đọc cùng checkpoint repository:
+Restart tests should establish a real process boundary or simulate one by spawning a new worker reading the same checkpoint repository:
 
-- Worker A claim batch.
-- Worker A ghi một phần hoặc ghi xong nhưng dừng trước khi cập nhật checkpoint.
-- Hết lease hoặc giả lập lease hết hạn.
-- Worker B claim lại chunk.
-- Worker B replay và hoàn tất checkpoint.
-- Kiểm tra trạng thái cuối và số logical record.
+- Worker A claims a batch.
+- Worker A writes partially or finishes writing, then stops before updating the checkpoint.
+- Wait for lease expiry or simulate an expired lease.
+- Worker B reclaims the chunks.
+- Worker B replays and finalizes the checkpoint.
+- Inspect final states and logical record counts.
 
-Để kiểm tra process restart thực tế, có thể chạy worker trong container riêng, dừng container ở điểm đã xác định rồi khởi động lại với cùng checkpoint database và vector database. Không dùng in-memory repository cho test này vì dữ liệu checkpoint mất khi process dừng.
+To test real process restarts, run the worker in its own container, stop the container at a deterministic point, and restart it against the same checkpoint and vector databases. Never use an in-memory repository for this test because checkpoint state vanishes when the process stops.
 
-## 8. Unit test cho retry và batch failure
+## 8. Unit Testing Retries and Batch Failures
 
-Các unit test nên dùng mock/fake để kiểm soát lỗi và không phụ thuộc thời gian mạng thật. Ví dụ dưới đây minh họa cách kiểm tra một batch chỉ được đánh dấu WRITTEN sau khi VectorStore.add hoàn tất:
+Unit tests should use mocks/fakes to control faults without depending on real network timing. The example below shows how to test that a batch is marked `WRITTEN` only after `VectorStore.add` succeeds:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -331,8 +331,8 @@ class BatchWriteFailureTest {
         CheckpointRepository checkpoints = mock(CheckpointRepository.class);
 
         List<Document> documents = List.of(
-                new Document("chunk-1", "Nội dung một", java.util.Map.of()),
-                new Document("chunk-2", "Nội dung hai", java.util.Map.of())
+                new Document("chunk-1", "Content one", java.util.Map.of()),
+                new Document("chunk-2", "Content two", java.util.Map.of())
         );
         UUID jobId = UUID.randomUUID();
         UUID leaseToken = UUID.randomUUID();
@@ -353,72 +353,72 @@ class BatchWriteFailureTest {
 }
 ~~~
 
-Ví dụ giả định ứng dụng có BatchWriter và CheckpointRepository riêng. Đây là lớp ứng dụng, không phải class có sẵn của Spring AI. Trong test thực tế, cần đồng bộ kiểu ID và chữ ký method với implementation của dự án.
+This example assumes the application defines `BatchWriter` and `CheckpointRepository`. These are application classes, not built-in Spring AI classes. In real tests, align ID types and method signatures with your project's implementation.
 
-### 8.1. Test retry có giới hạn
+### 8.1. Testing bounded retries
 
-Với retry policy, kiểm tra:
+For retry policies, verify:
 
-- Thành công ngay lần đầu: chỉ gọi một lần.
-- Lỗi transient rồi thành công: retry đúng số lần.
-- Vượt max attempts: trả lỗi và không tiếp tục gọi.
-- Lỗi validation/authentication: không retry.
-- Retry-After dài hơn deadline: job dừng hoặc chuyển sang trạng thái chờ.
-- Job bị cancel: không khởi tạo lần thử tiếp theo.
-- Circuit breaker open: không gọi backend.
+- Succeeds on first try: called only once.
+- Transient errors then success: retries the exact expected number of times.
+- Exceeds max attempts: propagates error and stops calling.
+- Validation/authentication errors: zero retries.
+- `Retry-After` exceeds deadline: job stops or transitions to waiting state.
+- Job canceled: no further attempts are initiated.
+- Circuit breaker open: backend is not called.
 
-Tiêm Clock và Sleeper giả để test backoff không phải chờ thực. Kiểm tra tổng thời gian dự kiến không vượt deadline của job.
+Inject fake `Clock` and `Sleeper` implementations so backoff tests do not perform real waits. Verify total projected wait time does not exceed the job deadline.
 
-### 8.2. Test không retry lỗi vĩnh viễn
+### 8.2. Testing no retries on permanent errors
 
-Mock embedding provider hoặc VectorStore trả lỗi dimension mismatch, invalid metadata hoặc permission denied. Xác minh:
+Mock the embedding provider or `VectorStore` to return dimension mismatch, invalid metadata, or permission denied errors. Verify:
 
-- Số lần gọi bằng một.
-- Checkpoint chuyển sang trạng thái permanent failure hoặc job cần can thiệp.
-- Không tiêu tốn thêm request từ retry loop.
-- Metric lỗi được gắn nhãn đúng nhóm.
+- Call count equals one.
+- Checkpoint transitions to permanent failure or operator intervention state.
+- No extra requests are wasted in a retry loop.
+- Error metrics are tagged with the proper category.
 
-## 9. Integration test với backend thật hoặc tương đương
+## 9. Integration Testing with a Real or Equivalent Backend
 
-Unit test không chứng minh được adapter và backend có cùng semantics về partial write, duplicate ID hoặc consistency. Cần có integration test cho từng backend mà ứng dụng hỗ trợ.
+Unit tests cannot prove that an adapter and backend share semantics around partial writes, duplicate IDs, or consistency. Maintain integration tests for each backend the application supports.
 
-### 9.1. Kiểm tra contract của VectorStore
+### 9.1. Verifying VectorStore contracts
 
-Với collection/database tạm thời, kiểm tra:
+Using a temporary collection/database, verify:
 
-- Add Document và tìm lại theo nội dung tương ứng.
-- Add lại cùng ID theo contract backend.
-- Delete theo ID và xác nhận không còn kết quả.
-- Filter theo metadata và tenant.
-- Dimension không khớp bị từ chối.
-- Batch có kích thước lớn được chia theo policy.
-- Backend unavailable rồi phục hồi.
-- Search sau write theo consistency contract.
+- Adding a `Document` and finding it again by matching content.
+- Re-adding the same ID per the backend contract.
+- Deleting by ID and confirming zero remaining matches.
+- Filtering by metadata and tenant.
+- Rejecting mismatched dimensions.
+- Splitting oversized batches per policy.
+- Backend unavailability followed by recovery.
+- Searching after writes per the consistency contract.
 
-Không dùng cùng collection với dữ liệu developer hoặc production. Mỗi test nên tạo collection/namespace riêng, dọn dữ liệu sau khi chạy và có timeout tổng.
+Never share collections with developer or production data. Each test should use an isolated collection/namespace, clean up after running, and enforce an overall timeout.
 
-### 9.2. Testcontainers và môi trường tích hợp
+### 9.2. Testcontainers and integration environments
 
-Có thể dùng Testcontainers cho backend có image/module phù hợp, hoặc một service container được quản lý riêng trong CI. Ví dụ:
+Use Testcontainers for backends with suitable images/modules, or a dedicated CI-managed service container. Examples:
 
-- PostgreSQL với pgvector extension cho adapter PGvector.
-- Milvus/Qdrant/Redis vector service cho adapter tương ứng nếu môi trường test hỗ trợ.
-- Mock HTTP server cho embedding provider.
-- Toxiproxy để tạo lỗi mạng giữa ứng dụng và backend.
+- PostgreSQL with the `pgvector` extension for the PGvector adapter.
+- Milvus/Qdrant/Redis vector service for the corresponding adapter if supported in the test environment.
+- Mock HTTP server for the embedding provider.
+- Toxiproxy to inject network failures between the application and backend.
 
-Không giả định mọi vector database có cùng image, startup time hoặc consistency behavior. Kiểm tra tài liệu backend cụ thể và readiness trước khi chạy test. Nếu CI không thể khởi chạy backend, tách nhóm integration test thành profile riêng và chạy ở pipeline có hạ tầng phù hợp.
+Never assume all vector databases share identical images, startup times, or consistency behaviors. Check backend-specific documentation and readiness checks before running tests. If CI cannot run backend containers, split integration tests into a dedicated profile run on pipelines with appropriate infrastructure.
 
-### 9.3. Không chỉ kiểm tra health endpoint
+### 9.3. Do not check only the health endpoint
 
-Một backend có thể trả lời health check nhưng collection chưa load hoặc index chưa sẵn sàng. Integration test cần thực hiện thao tác thật: ghi Document, đợi điều kiện consistency cần thiết và tìm lại Document đó.
+A backend may answer health checks before collections are loaded or indexes are ready. Integration tests must execute real operations: write a `Document`, wait for required consistency conditions, and read that `Document` back via search.
 
-## 10. Kiểm thử partial failure và idempotency với ID ổn định
+## 10. Testing Partial Failures and Idempotency with Stable IDs
 
-### 10.1. ID phải ổn định qua lần chạy
+### 10.1. IDs must remain stable across runs
 
-ID nên được tạo từ source ID, source version, chunker version, chunk index và content hash. Cùng một logical chunk trong cùng generation phải tạo cùng ID.
+IDs should be derived from source ID, source version, chunker version, chunk index, and content hash. The same logical chunk within the same generation must yield the exact same ID.
 
-Ví dụ:
+Example:
 
 ~~~java
 String chunkId = sourceId + ":" + sourceVersion
@@ -437,168 +437,168 @@ Document document = new Document(
 );
 ~~~
 
-Trong production, có thể hash các thành phần để ID gọn hơn và tránh lộ thông tin nội bộ. Không dùng ID ngẫu nhiên mới mỗi lần retry.
+In production, hash the components to keep IDs compact and avoid exposing internal details. Never generate new random IDs on retries.
 
-### 10.2. Xác minh semantics của backend
+### 10.2. Verifying backend semantics
 
-Các backend có thể khác nhau khi gặp ID trùng:
+Backends behave differently when encountering duplicate IDs:
 
-- Upsert thay thế bản ghi cùng ID.
-- Insert báo duplicate key.
-- Adapter tạo ID mới nếu không truyền ID.
-- Một số thao tác chỉ cập nhật vector nhưng không thay metadata theo cách mong muốn.
+- Upsert replaces the record sharing the ID.
+- Insert raises a duplicate key error.
+- Adapter generates a new ID if none is supplied.
+- Some operations update only the vector without updating metadata as expected.
 
-Viết contract test để xác minh hành vi thực tế. Nếu backend không upsert theo ID, implement một thao tác native upsert hoặc kiểm tra tồn tại và reconcile trước khi retry. Kiểm tra cả metadata và content hash, không chỉ số lượng record.
+Write contract tests to verify actual behavior. If a backend does not support upsert by ID, implement a native upsert operation or check existence and reconcile prior to retrying. Check both metadata and content hashes, not merely record counts.
 
-### 10.3. Kiểm thử lần ghi thành công nhưng checkpoint chưa cập nhật
+### 10.3. Testing succeeded write with un-updated checkpoint
 
-Mô phỏng:
+Simulate:
 
-1. Fake hoặc backend thật chấp nhận batch.
-2. Checkpoint repository ném lỗi khi markWritten.
-3. Worker kết thúc với trạng thái chưa xác nhận.
-4. Worker mới reclaim sau lease expiry.
-5. Worker mới gửi lại cùng ID.
-6. Kiểm tra không có duplicate và checkpoint cuối cùng VERIFIED.
+1. Fake or real backend accepts the batch.
+2. Checkpoint repository throws an error on `markWritten`.
+3. Worker terminates with unconfirmed state.
+4. New worker reclaims after lease expiry.
+5. New worker resends the exact same IDs.
+6. Verify zero duplicates and final checkpoint state `VERIFIED`.
 
-Đây là test bắt buộc cho pipeline có hai kho dữ liệu độc lập.
+This is a mandatory test for pipelines spanning two independent data stores.
 
-## 11. Kiểm thử khả năng tiếp tục sau khi process bị dừng
+## 11. Testing Resumability After Process Termination
 
-Một bài test resume hoàn chỉnh cần kiểm tra cả dữ liệu và trạng thái:
+A complete resume test must verify both data and state:
 
-| Thời điểm dừng | Trạng thái trước restart | Kết quả mong đợi |
+| Stop Point | State Before Restart | Expected Outcome |
 |---|---|---|
-| Trước khi claim | PENDING | Worker mới claim bình thường |
-| Sau claim, trước embedding | PROCESSING | Lease hết hạn rồi reclaim |
-| Sau embedding, trước vector write | PROCESSING hoặc embedding staged | Dùng lại vector staged nếu có, sau đó ghi |
-| Trong batch write | Kết quả không chắc chắn | Replay cùng ID hoặc reconcile từng record |
-| Sau vector write, trước checkpoint | Vector có thể đã tồn tại, checkpoint chưa WRITTEN | Replay idempotent rồi cập nhật trạng thái |
-| Sau WRITTEN, trước verification | WRITTEN | Chỉ chạy verification |
-| Sau VERIFIED, trước job complete | Chunk đã xong | Tính lại trạng thái tổng và hoàn tất job |
+| Before claim | `PENDING` | New worker claims normally |
+| After claim, before embedding | `PROCESSING` | Lease expires then reclaims |
+| After embedding, before vector write | `PROCESSING` or staged embedding | Reuses staged vectors if available, then writes |
+| Mid-batch write | Uncertain outcome | Replays same IDs or reconciles per record |
+| After vector write, before checkpoint | Vector may exist, checkpoint not `WRITTEN` | Idempotent replay then updates state |
+| After `WRITTEN`, before verification | `WRITTEN` | Runs verification only |
+| After `VERIFIED`, before job completion | Chunk finished | Recomputes aggregate state and completes job |
 
-Không dùng một biến lastProcessedIndex duy nhất nếu xử lý song song. Chunk 1 và 3 có thể hoàn thành trong khi chunk 2 lỗi; chỉ lưu chỉ số lớn nhất sẽ làm mất dấu khoảng trống. Lưu trạng thái theo chunk hoặc chỉ dùng watermark khi bảo đảm xử lý tuần tự và watermark chỉ tiến qua chuỗi liên tục đã hoàn tất.
+Never rely on a single `lastProcessedIndex` variable when processing in parallel. Chunks 1 and 3 may finish while chunk 2 fails; storing only the highest index loses track of gaps. Persist state per chunk, or use a watermark only when sequential processing is guaranteed and the watermark advances strictly across contiguous completed prefixes.
 
-## 12. Kiểm thử đồng thời và lease
+## 12. Testing Concurrency and Leases
 
-Khi nhiều worker cùng xử lý một job, test cần xác minh:
+When multiple workers process the same job, tests must verify:
 
-- Một chunk chỉ có một lease hợp lệ tại một thời điểm.
-- Worker A hết lease thì worker B có thể reclaim.
-- Worker A quay lại muộn không thể ghi đè checkpoint của B.
-- Lease token được kiểm tra khi complete/fail.
-- Worker không thể cập nhật chunk bằng token cũ.
-- Batch đang xử lý không bị claim trùng do race condition.
+- Only one worker holds a valid lease for a chunk at a time.
+- When Worker A's lease expires, Worker B can reclaim it.
+- A delayed Worker A returning late cannot overwrite Worker B's checkpoint.
+- Lease tokens are checked on completion/failure updates.
+- Workers cannot update chunks using stale tokens.
+- In-flight batches are never double-claimed due to race conditions.
 
-Có thể dùng hai thread và checkpoint database thật để tạo cạnh tranh. Với PostgreSQL, cơ chế claim có thể dựa trên row lock và SKIP LOCKED. Không chỉ test bằng mock vì mock không kiểm chứng transaction isolation và locking của database.
+Use two threads and a real checkpoint database to create contention. With PostgreSQL, claiming can rely on row locks and `SKIP LOCKED`. Never test only with mocks, because mocks do not verify database transaction isolation and locking.
 
-## 13. Kiểm thử tính đúng đắn của job tổng thể
+## 13. Testing Overall Job Correctness
 
-Job chỉ được đánh dấu COMPLETED khi:
+A job is marked `COMPLETED` only when:
 
-- Tất cả chunk bắt buộc trong manifest đã được ghi.
-- Không còn chunk PENDING, PROCESSING hết hạn hoặc RETRYABLE_FAILED.
-- Không còn PERMANENT_FAILED chưa được chấp nhận theo policy.
-- Tất cả chunk đã đạt trạng thái verification mà job yêu cầu.
-- Generation/corpus target đã sẵn sàng phục vụ.
+- All required chunks in the manifest have been written.
+- No chunks remain `PENDING`, expired `PROCESSING`, or `RETRYABLE_FAILED`.
+- No unaccepted `PERMANENT_FAILED` chunks remain under policy.
+- All chunks have reached the verification state required by the job.
+- The target generation/corpus is ready to serve queries.
 
-Test các trường hợp:
+Test these scenarios:
 
-- Một chunk lỗi vĩnh viễn: job không được báo hoàn tất.
-- Một chunk đang được worker khác giữ lease: job chưa hoàn tất.
-- Tất cả chunk WRITTEN nhưng chưa VERIFIED: job ở VERIFYING.
-- Có chunk không còn trong source version mới: manifest/generation xử lý tombstone đúng.
-- Job bị cancel: không nhận batch mới và không xóa dữ liệu đã commit ngoài policy.
+- One permanently failed chunk: job must not report complete.
+- One chunk still leased by another worker: job is not yet complete.
+- All chunks `WRITTEN` but not yet `VERIFIED`: job remains `VERIFYING`.
+- Chunks absent from a newer source version: manifest/generation handles tombstones properly.
+- Canceled job: accepts no new batches and deletes no committed data outside policy.
 
-## 14. Bảng test case đề xuất
+## 14. Recommended Test Case Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| NET-01 | Connect timeout tới embedding provider | Retry có giới hạn, ghi metric |
-| NET-02 | Mất kết nối tới vector database | Batch không bị đánh dấu WRITTEN |
-| NET-03 | Response bị mất sau khi backend ghi | Replay cùng ID không tạo duplicate |
-| NET-04 | Backend restart giữa ingestion | Worker phục hồi và tiếp tục |
-| RATE-01 | Embedding provider trả 429 | Tôn trọng Retry-After |
-| RATE-02 | Vector backend resource exhausted | Giảm concurrency hoặc chờ quota |
-| RATE-03 | Hết quota dài hạn | Dừng retry và báo vận hành |
-| BATCH-01 | Một phần batch được ghi rồi timeout | Reconcile/replay, không mất chunk |
-| BATCH-02 | Một record có metadata không hợp lệ | Cô lập record lỗi theo policy |
-| BATCH-03 | Batch vượt payload limit | Chia nhỏ hoặc đánh dấu lỗi vĩnh viễn |
-| RESUME-01 | Process chết sau claim | Lease hết hạn rồi reclaim |
-| RESUME-02 | Process chết sau vector write | Replay idempotent và cập nhật checkpoint |
-| RESUME-03 | Process chết sau WRITTEN | Chỉ chạy verification |
-| RESUME-04 | Process chết sau VERIFIED | Hoàn tất job từ checkpoint |
-| IDEM-01 | Ghi lại cùng chunk ID | Không tạo logical duplicate |
-| IDEM-02 | Cùng ID nhưng content hash khác | Phát hiện version/payload conflict |
-| CONC-01 | Hai worker claim đồng thời | Không cùng sở hữu một lease |
-| CONC-02 | Worker cũ complete bằng lease token cũ | Update bị từ chối |
-| JOB-01 | Còn chunk permanent failure | Job không COMPLETED nếu policy yêu cầu đủ chunk |
+| NET-01 | Connect timeout to embedding provider | Bounded retries, metric emitted |
+| NET-02 | Lost connection to vector database | Batch not marked `WRITTEN` |
+| NET-03 | Response lost after backend write | Replaying same ID creates no duplicate |
+| NET-04 | Backend restart mid-ingestion | Worker recovers and resumes |
+| RATE-01 | Embedding provider returns 429 | Honors `Retry-After` |
+| RATE-02 | Vector backend resource exhausted | Reduces concurrency or waits for quota |
+| RATE-03 | Long-term quota exhausted | Stops retrying and alerts operations |
+| BATCH-01 | Partial batch written then timeout | Reconciles/replays without losing chunks |
+| BATCH-02 | One record has invalid metadata | Isolates failing record per policy |
+| BATCH-03 | Batch exceeds payload limit | Splits smaller or marks permanent failure |
+| RESUME-01 | Process dies after claim | Lease expires then reclaims |
+| RESUME-02 | Process dies after vector write | Idempotent replay and checkpoint update |
+| RESUME-03 | Process dies after `WRITTEN` | Runs verification only |
+| RESUME-04 | Process dies after `VERIFIED` | Completes job from checkpoint |
+| IDEM-01 | Rewrite same chunk ID | Creates no logical duplicate |
+| IDEM-02 | Same ID with different content hash | Detects version/payload conflict |
+| CONC-01 | Two workers claim concurrently | Never co-own the same lease |
+| CONC-02 | Stale worker completes with old lease token | Update rejected |
+| JOB-01 | Permanent failure chunk remains | Job not `COMPLETED` if policy requires all chunks |
 
-## 15. Kiểm thử quan sát và cảnh báo
+## 15. Testing Observability and Alerting
 
-Fault test cần xác minh không chỉ hành vi mà cả khả năng chẩn đoán:
+Fault tests must verify both behavior and diagnosability:
 
-- Retry count theo provider và backend.
-- HTTP/gRPC status hoặc mã lỗi đã phân loại.
-- Số batch đang chờ và độ trễ queue.
-- Số chunk ở từng checkpoint state.
-- Số lease hết hạn và số lần reclaim.
-- Tỷ lệ batch partial/unknown outcome.
-- Thời gian embedding, vector write và checkpoint update.
-- Tỷ lệ job resume thành công.
-- Số logical duplicate được phát hiện.
+- Retry counts by provider and backend.
+- Classified HTTP/gRPC status or error codes.
+- Pending batch count and queue lag.
+- Chunk counts in each checkpoint state.
+- Expired lease and reclaim counts.
+- Rate of partial/unknown batch outcomes.
+- Latencies for embedding, vector writes, and checkpoint updates.
+- Job resume success rate.
+- Logical duplicates detected.
 
-Log nên có job_id, source_id, chunk_id, batch_id, worker_id và attempt_count. Không log API key, access token hoặc payload tài liệu nhạy cảm.
+Logs should include `job_id`, `source_id`, `chunk_id`, `batch_id`, `worker_id`, and `attempt_count`. Never log API keys, access tokens, or sensitive document payloads.
 
-Một cảnh báo hữu ích cần chỉ ra dịch vụ nào đang bị giới hạn, số job bị ảnh hưởng và thời gian gần nhất có tiến triển. Không phát cảnh báo cho từng lần retry thông thường nếu retry vẫn nằm trong policy; thay vào đó cảnh báo khi retry budget cạn, queue lag tăng hoặc job không tiến triển.
+Useful alerts identify which service is throttled, how many jobs are affected, and when progress was last made. Do not page on every normal retry within policy; alert instead when retry budgets exhaust, queue lag climbs, or jobs stall without progress.
 
-## 16. Quy trình chạy test trong CI
+## 16. Running Tests in CI
 
-Có thể chia test thành các nhóm:
+Split tests into groups:
 
-1. **Unit:** phân loại lỗi, retry policy, batch state transition, ID ổn định.
-2. **Component:** mock EmbeddingModel/VectorStore để kiểm tra orchestration và checkpoint.
-3. **Integration:** kết nối backend thật, kiểm tra add/search/delete/filter và duplicate ID.
-4. **Fault injection:** network reset, latency, response loss, backend restart.
-5. **Recovery:** dừng worker, khởi động lại và xác minh resume.
-6. **Concurrency:** nhiều worker claim và hoàn tất cùng một job.
+1. **Unit:** error classification, retry policies, batch state transitions, deterministic IDs.
+2. **Component:** mock `EmbeddingModel`/`VectorStore` to test orchestration and checkpoints.
+3. **Integration:** connect to real backends to test `add`/`search`/`delete`/`filter` and duplicate IDs.
+4. **Fault injection:** network resets, latency, dropped responses, backend restarts.
+5. **Recovery:** stop workers, restart, and verify resumption.
+6. **Concurrency:** multiple workers claiming and completing the same job.
 
-Unit và component test có thể chạy ở mọi pull request. Integration test chạy với backend container hoặc service test riêng. Fault injection và restart test có thể chạy theo lịch hoặc trước release nếu chi phí môi trường cao.
+Unit and component tests can run on every pull request. Integration tests run against backend containers or dedicated test services. Fault injection and restart tests can run on a schedule or before releases if environment costs are high.
 
-Mỗi test cần:
+Every test must:
 
-- Tạo dữ liệu riêng theo test ID.
-- Có timeout cho test và cleanup.
-- Không phụ thuộc thứ tự chạy.
-- Ghi lại backend/version/index configuration.
-- Dùng clock giả cho retry timing.
-- Không gọi provider thật có tính phí trong unit test.
-- Có test riêng xác minh adapter semantics cho từng vector backend.
+- Isolate its own data by test ID.
+- Enforce timeouts on both tests and cleanup.
+- Avoid execution-order dependencies.
+- Record backend/version/index configuration.
+- Use fake clocks for retry timing.
+- Never call paid live providers in unit tests.
+- Include adapter-specific tests verifying semantics per vector backend.
 
-## 17. Tiêu chí chấp nhận
+## 17. Acceptance Criteria
 
-Một pipeline chỉ được xem là đủ khả năng phục hồi khi:
+A pipeline is considered sufficiently resilient only when:
 
-- Lỗi transient được retry có giới hạn và có backoff/jitter.
-- Lỗi auth/schema/validation không bị retry vô hạn.
-- Rate limit được tôn trọng và không làm vượt quota thêm.
-- Write có kết quả không rõ ràng được xử lý bằng reconcile hoặc replay idempotent.
-- Batch partial không làm checkpoint đánh dấu sai.
-- Process restart không làm mất manifest hoặc bỏ qua chunk.
-- Hai worker không thể cùng hoàn tất một chunk bằng lease token cũ.
-- Job không COMPLETED khi còn chunk bắt buộc chưa được ghi/xác minh.
-- Có metric và log đủ để tìm ra provider/backend gây lỗi.
-- Test chạy lại nhiều lần cho cùng kết quả và không để dữ liệu test sót lại.
+- Transient errors retry with bounded limits and backoff/jitter.
+- Auth/schema/validation errors never retry infinitely.
+- Rate limits are honored without further exceeding quotas.
+- Ambiguous writes resolve via reconciliation or idempotent replay.
+- Partial batches never corrupt checkpoint completion state.
+- Process restarts never lose manifests or skip chunks.
+- Two workers can never both finalize a chunk with a stale lease token.
+- Jobs never reach `COMPLETED` while required chunks remain unwritten/unverified.
+- Metrics and logs pinpoint the failing provider/backend.
+- Repeated test runs produce identical outcomes and leave no leftover test data.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Kiểm thử lỗi mạng, hạn mức, batch thất bại một phần và khả năng tiếp tục phải tập trung vào các cửa sổ lỗi giữa nhiều dịch vụ độc lập. Timeout không đồng nghĩa request chưa được xử lý; batch ném exception không đồng nghĩa mọi record đều chưa được ghi; và vector write thành công không đồng nghĩa checkpoint đã được cập nhật.
+Testing network errors, quotas, partial batch failures, and resumability must focus on the failure windows between independent services. A timeout does not mean a request went unprocessed; a batch throwing an exception does not mean zero records were written; and a successful vector write does not mean the checkpoint was updated.
 
-Với Spring AI, nên kiểm thử orchestration quanh EmbeddingModel và VectorStore bằng unit test có lỗi giả lập, integration test xác nhận semantics của backend, fault injection để tạo network failure và restart test dựa trên checkpoint bền vững. Retry phải có giới hạn, backoff, jitter và phân loại lỗi. Batch cần ID ổn định, cơ chế reconcile và checkpoint theo từng chunk để xử lý partial success.
+With Spring AI, test orchestration around `EmbeddingModel` and `VectorStore` using unit tests with simulated faults, integration tests verifying backend semantics, fault injection simulating network drops, and restart tests backed by durable checkpoints. Retries need bounds, backoff, jitter, and error classification. Batches need stable IDs, reconciliation, and per-chunk checkpoints to handle partial success cleanly.
 
-Khi các test chứng minh được rằng pipeline không bỏ sót dữ liệu, không tạo logical duplicate, không đánh dấu job hoàn tất quá sớm và có thể resume sau restart, nhóm phát triển mới có cơ sở tin cậy để vận hành ingestion trong môi trường có lỗi mạng và quota thực tế.
+Only when tests prove the pipeline drops no data, creates no logical duplicates, never marks jobs complete prematurely, and resumes after restarts can teams confidently run ingestion under real-world network faults and quotas.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI – Embedding Models](https://docs.spring.io/spring-ai/reference/api/embeddings.html)

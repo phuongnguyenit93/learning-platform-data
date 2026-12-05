@@ -1,69 +1,69 @@
-# Đọc API đúng phiên bản thay vì giả định mọi evaluator giống nhau
+# Reading the Version-Accurate API Instead of Assuming All Evaluators Are Alike
 
-## 1. Vì sao phải bắt đầu từ phiên bản đang dùng?
+## 1. Why Must You Start from the Version You Are Running?
 
-Một lập trình viên muốn đánh giá câu trả lời của ứng dụng Spring AI bằng `RelevancyEvaluator` và `FactCheckingEvaluator`. Họ tìm một ví dụ trên mạng, sao chép đoạn code rồi gặp lỗi biên dịch:
+A developer wants to evaluate answers from a Spring AI application using `RelevancyEvaluator` and `FactCheckingEvaluator`. They find an example online, copy the snippet, and hit a compilation error:
 
 ```text
 required: List<Document>
 found:    List<Content>
 ```
 
-Khi sửa được lỗi kiểu dữ liệu, họ lại gặp lỗi khi gọi constructor của `FactCheckingEvaluator`. Cuối cùng ứng dụng chạy được, nhưng dashboard lại cho rằng mọi câu trả lời đều trượt vì `getScore()` bằng `0` ở một evaluator vốn chỉ cung cấp phán quyết boolean.
+Once they fix the data type, they run into another error calling the `FactCheckingEvaluator` constructor. Finally the application runs, yet the dashboard claims every answer failed because `getScore()` returns `0` on an evaluator that only supplies a boolean verdict.
 
-Đây là ba vấn đề **khác nhau**:
+These are three **distinct** problems:
 
-1. **Chữ ký API** có thể khác ví dụ tài liệu cũ.
-2. **Cách khởi tạo và hành vi** thay đổi theo implementation và release.
-3. **Ý nghĩa đầu ra** không được định nghĩa đồng nhất cho mọi evaluator chỉ vì chúng triển khai cùng một interface.
+1. **API signatures** may differ from older documentation examples.
+2. **Instantiation patterns and behavior** change across implementations and releases.
+3. **Output semantics** are not defined uniformly for every evaluator just because they implement the same interface.
 
-Bài này thuộc chương **API Evaluator** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Toàn module hướng tới đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking, kiểm thử RAG hoặc gọi công cụ; đồng thời dùng metrics, traces, token, chi phí và độ trễ để tìm nguyên nhân suy giảm chất lượng theo phiên bản prompt, model và pipeline.
+This lesson belongs to the **Evaluator API** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The overall module focuses on evaluating Spring AI application quality with datasets, relevance, fact checking, and RAG or tool-calling tests; while using metrics, traces, tokens, cost, and latency to locate the cause of quality degradation across prompt, model, and pipeline versions.
 
-**Mục tiêu sau bài học:** biết xác định đúng phiên bản Spring AI đang chạy, tìm Javadoc và mã nguồn tương ứng, xác minh chữ ký từng evaluator, phân biệt API với chi tiết triển khai, chọn ví dụ có thể biên dịch, và thiết kế kiểm thử hồi quy khi nâng cấp thư viện.
+**Goal after this lesson:** know how to identify the exact Spring AI version running, locate matching Javadoc and source code, verify each evaluator's signatures, separate API contracts from implementation details, pick compilable examples, and design regression tests when upgrading libraries.
 
-> **Phạm vi:** các ví dụ trong bài dùng Spring AI 2.1.0 làm mốc minh họa. Không suy ra từ đó rằng mọi bản 1.x, 2.0.x, 2.1.x hoặc snapshot có cùng chữ ký. Khi áp dụng, luôn đối chiếu với artifact thật sự của dự án.
+> **Scope:** examples in this lesson use Spring AI 2.1.0 as an illustrative baseline. Do not infer from this that every 1.x, 2.0.x, 2.1.x, or snapshot release shares identical signatures. When applying this, always verify against your project's actual resolved artifacts.
 
-## 2. Năm lớp thông tin cần phân biệt
+## 2. Five Layers of Information to Distinguish
 
-Trong hệ sinh thái Spring AI, một tên class có thể xuất hiện ở nhiều nơi, nhưng các nơi ấy không có cùng mức độ ràng buộc đối với mã nguồn dự án.
+In the Spring AI ecosystem, a class name can appear in many places, yet those sources do not carry the same level of authority for your project's code.
 
-| Nguồn thông tin | Trả lời câu hỏi | Giới hạn |
+| Information Source | Question It Answers | Limitation |
 |---|---|---|
-| **Dependency đã được resolve** | Ứng dụng biên dịch/chạy với JAR nào? | Cần biết cả phiên bản transitives, không chỉ khai báo trực tiếp |
-| **Javadoc theo phiên bản** | Class, constructor, method, kiểu tham số và mức truy cập công khai là gì? | Thường không mô tả đầy đủ parser, rubric, retry, score |
-| **Mã nguồn theo release tag/commit** | Implementation thực sự tính pass/score và gọi judge thế nào? | Không dùng mã ở `main` để kết luận về một JAR release cũ |
-| **Reference documentation theo nhánh** | Chức năng giải quyết bài toán gì và cách dùng được khuyến nghị ra sao? | Có thể có đoạn minh họa chưa cập nhật, thiếu import hoặc khác Javadoc |
-| **Release notes / migration guide** | Có thay đổi gì khi nâng cấp và phải sửa gì? | Không thay thế việc kiểm tra runtime và chạy test |
+| **Resolved dependency** | Which JAR does the application compile/run against? | Must inspect transitive versions too, not only direct declarations |
+| **Versioned Javadoc** | What are the public classes, constructors, methods, parameter types, and visibility? | Usually does not fully document parsers, rubrics, retries, or score semantics |
+| **Source code by release tag/commit** | How does the implementation actually compute pass/score and call the judge? | Never use `main` branch code to draw conclusions about an older release JAR |
+| **Branch reference documentation** | What problem does the feature solve and what is the recommended usage? | May contain outdated snippets, missing imports, or lag behind Javadoc |
+| **Release notes / migration guide** | What changed during an upgrade and what must be updated? | Does not replace runtime verification and running tests |
 
-Mức độ ưu tiên khi giải quyết một lỗi **biên dịch**:
+Priority order when resolving a **compilation** error:
 
 ```text
-1. Phiên bản artifact đã được resolve
-2. Javadoc / class bytecode tương ứng với artifact ấy
-3. Mã nguồn của đúng release tag
-4. Hướng dẫn migration và reference của cùng nhánh
-5. Bài viết, ví dụ hoặc snippet tìm thấy ở nơi khác
+1. Resolved artifact version
+2. Javadoc / class bytecode matching that artifact
+3. Source code for the exact release tag
+4. Migration guide and reference docs for that same branch
+5. Articles, examples, or snippets found elsewhere
 ```
 
-Khi tìm hiểu **ý nghĩa pass/score**, cần xem thêm implementation và test của đúng release, bởi interface chỉ mô tả kiểu dữ liệu.
+When investigating **pass/score semantics**, also inspect the implementation and tests of that exact release, because the interface specifies only data types.
 
-### 2.1. “current”, “latest”, “main” và “snapshot” không phải số phiên bản cố định
+### 2.1. "current", "latest", "main", and "snapshot" Are Not Fixed Version Numbers
 
-- `/docs/current/api/...` có thể trỏ tới một phiên bản khác theo thời gian. Kết quả search cache và trang truy cập trực tiếp đôi khi phản ánh các thời điểm cập nhật khác nhau; hãy **đọc tiêu đề có version** trên Javadoc.
-- `/reference/...` thường thể hiện một nhánh tài liệu đang được duy trì, không phải cam kết mã của mọi release.
-- `/reference/2.1-SNAPSHOT/...` hoặc Javadoc snapshot có thể thay đổi ngay khi chưa có release chính thức.
-- `github.com/spring-projects/spring-ai/tree/main` là mã đang phát triển, không phải artifact mà bạn đã build tuần trước.
-- Git tag `v2.1.0` là điểm tham chiếu cố định cho mã nguồn release 2.1.0; tag/commit phải được đối chiếu với artifact tương ứng.
+- `/docs/current/api/...` can point to a different version over time. Search caches and live pages sometimes reflect different update timestamps; always **read the versioned header** on Javadoc pages.
+- `/reference/...` usually represents an actively maintained documentation branch, not a code guarantee for every release.
+- `/reference/2.1-SNAPSHOT/...` or snapshot Javadoc can change before an official release is cut.
+- `github.com/spring-projects/spring-ai/tree/main` is active development code, not the artifact you built last week.
+- Git tag `v2.1.0` is a fixed reference point for the 2.1.0 release source; tags/commits must be matched to the corresponding artifact.
 
-Ngày **20/11/2026**, Spring AI công bố bản **2.1.0 GA**. Việc bản này đã ra mắt không có nghĩa dự án của bạn tự động chuyển sang 2.1.0. Nếu BOM vẫn ở 2.0.3 hoặc 1.1.x, phải đọc API của nhánh đó.
+On **November 20, 2026**, Spring AI announced the **2.1.0 GA** release. Its availability does not mean your project automatically switched to 2.1.0. If your BOM is still on 2.0.3 or 1.1.x, read the API for that branch.
 
-## 3. Bước 1 — Xác định dependency nào thực sự được dùng
+## 3. Step 1 — Identify Which Dependencies Are Actually Used
 
-Đừng đoán phiên bản từ đoạn code vừa tìm được, từ tên folder bài học hoặc từ phiên bản Spring Boot. Lấy thông tin từ cấu hình build và **dependency graph đã resolve**.
+Do not guess the version from a snippet you just found, a lesson folder name, or the Spring Boot version. Get it from your build configuration and **resolved dependency graph**.
 
-### 3.1. Spring AI BOM trên Maven
+### 3.1. Spring AI BOM in Maven
 
-Ví dụ minh họa khai báo Spring AI 2.1.0 bằng Maven:
+Illustrative Maven declaration for Spring AI 2.1.0:
 
 ```xml
 <dependencyManagement>
@@ -79,17 +79,17 @@ Ví dụ minh họa khai báo Spring AI 2.1.0 bằng Maven:
 </dependencyManagement>
 ```
 
-Đây là phần cấu hình cần đặt trong `pom.xml` của ứng dụng Maven (không phải một POM đầy đủ). BOM giúp quản lý bộ phiên bản Spring AI nhất quán; ứng dụng vẫn cần dependency/starter thật sự cho model, evaluation và các thành phần sử dụng.
+This is a configuration snippet to place inside a Maven application's `pom.xml` (not a complete POM). The BOM manages a consistent set of Spring AI versions; the application still needs actual dependencies/starters for models, evaluation, and used components.
 
-Có thể kiểm tra artifact Spring AI đã được resolve bằng lệnh:
+You can inspect resolved Spring AI artifacts with:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.ai
 ```
 
-Đối chiếu các artifact có mặt trên **compile classpath** và **runtime classpath**. Ví dụ, một dependency transitively kéo thành phần `spring-ai-client-chat` từ nhánh khác có thể gây `NoSuchMethodError` hoặc `NoClassDefFoundError` khi chạy.
+Cross-check artifacts present on both the **compile classpath** and **runtime classpath**. For instance, a dependency transitively pulling `spring-ai-client-chat` from another branch can cause `NoSuchMethodError` or `NoClassDefFoundError` at runtime.
 
-### 3.2. Spring AI BOM trên Gradle
+### 3.2. Spring AI BOM in Gradle
 
 ```groovy
 dependencies {
@@ -98,24 +98,24 @@ dependencies {
 }
 ```
 
-Tên starter ở đây chỉ là ví dụ khi dùng OpenAI làm nhà cung cấp model; cần chọn đúng starter/provider và cách quản lý dependency theo phiên bản thực tế.
+The starter name here is merely an example using OpenAI as the model provider; select the right starter/provider and dependency management matching your actual version.
 
-Lệnh **tham khảo để người học chạy trong dự án của mình**:
+Reference commands **for learners to run in their own projects**:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-ai-client-chat --configuration runtimeClasspath
 ```
 
-Trên Windows có thể dùng `gradlew.bat` thay cho `./gradlew`. Nếu dùng compile classpath để biên dịch nhưng runtime classpath chứa phiên bản khác, cần kiểm tra cả hai. Nếu dự án dùng version catalog hoặc dependency constraints, kiểm tra nơi các phiên bản được đưa vào graph.
+On Windows, use `gradlew.bat` instead of `./gradlew`. If compile classpath uses one version while runtime classpath contains another, inspect both. If the project uses version catalogs or dependency constraints, verify where versions enter the graph.
 
-**Mấu chốt:** số phiên bản trong dòng khai báo không luôn là phiên bản cuối cùng sau dependency resolution. Nếu phát hiện nhiều phiên bản không nhất quán, sửa cấu hình dependency trước khi thay code evaluator.
+**Key point:** the version string in a declaration line is not always the final version after dependency resolution. If mismatched versions appear, fix dependency configuration before editing evaluator code.
 
-### 3.3. Đừng suy luận tương thích từ số major của Spring Boot
+### 3.3. Do Not Infer Compatibility from Spring Boot's Major Version
 
-Spring AI 2.1.0 được công bố cùng nền Spring Boot 4.2. Tuy nhiên, không nên lấy thông tin đó để suy ra mọi project Spring Boot 4.2 đều đang dùng Spring AI 2.1.0 hoặc mọi artifact AI nhánh 2.1 đều tương thích với mọi bản Boot cũ. Đọc bảng tương thích trong release/upgrade notes và BOM được chọn.
+Spring AI 2.1.0 was released alongside Spring Boot 4.2. However, do not infer from that fact that every Spring Boot 4.2 project uses Spring AI 2.1.0 or that every 2.1-branch AI artifact is compatible with older Boot versions. Read the compatibility matrix in the release/upgrade notes and the chosen BOM.
 
-Khi cần ghi một kết quả đánh giá có thể tái lập, lưu tối thiểu:
+When recording reproducible evaluation results, store at minimum:
 
 ```text
 springAiBomVersion
@@ -129,43 +129,43 @@ judgeRubricVersion
 retrievalPipelineVersion
 ```
 
-Các trường trên thuộc **manifest của lần chạy hoặc báo cáo**, không tự xuất hiện trong `EvaluationResponse`.
+These fields belong to **the run or report manifest**, and do not appear automatically inside `EvaluationResponse`.
 
-## 4. Bước 2 — Tra đúng Javadoc trước khi viết code
+## 4. Step 2 — Check the Exact Javadoc Before Writing Code
 
-Javadoc là nơi kiểm tra **chữ ký public/protected**, constructor, builder method, getter và kiểu trả về.
+Javadoc is where you check **public/protected signatures**, constructors, builder methods, getters, and return types.
 
-Với bài toán evaluator, bắt đầu từ package:
+For evaluator tasks, start with these packages:
 
 - `org.springframework.ai.evaluation`: `Evaluator`, `EvaluationRequest`, `EvaluationResponse`.
 - `org.springframework.ai.chat.evaluation`: `RelevancyEvaluator`, `FactCheckingEvaluator`.
 
-Trình tự tra Javadoc:
+Javadoc lookup order:
 
-1. Mở index Javadoc dành cho **phiên bản của dependency**.
-2. Tìm đúng package và class.
-3. Đọc **Constructor Summary** và **Method Summary**, chú ý `public`, `protected`, `static`, parameter types và return types.
-4. Xem overload, annotation như `@Nullable` hoặc API deprecated nếu có.
-5. Đọc Javadoc của builder class lồng nhau, không chỉ class ngoài.
-6. Nếu method không có trong bản đó, đừng giả định thư viện sẽ tự chuyển từ API ở `main` hoặc bản snapshot sang.
+1. Open the Javadoc index for **your dependency's version**.
+2. Navigate to the exact package and class.
+3. Read **Constructor Summary** and **Method Summary**, noting `public`, `protected`, `static`, parameter types, and return types.
+4. Check overloads, annotations like `@Nullable`, or deprecated APIs if any.
+5. Read the Javadoc of nested builder classes, not just the outer class.
+6. If a method does not exist in that version, do not assume the library will magically support an API from `main` or snapshots.
 
-Ví dụ một URL có version rõ ràng:
+Example of a clearly versioned URL:
 
 ```text
 https://docs.spring.io/spring-ai/docs/2.1.0/api/
 ```
 
-Cần kiểm tra đường dẫn và tiêu đề phiên bản khi mở từng trang. Với bản đang dùng không có Javadoc công khai dễ truy cập, có thể tra mã nguồn chính xác theo tag hoặc JAR source gắn với artifact đã resolve.
+Verify the URL path and version header when opening each page. If your version lacks easily accessible public Javadoc, inspect the exact source code by release tag or the source JAR attached to the resolved artifact.
 
-### 4.1. Ví dụ thực tế: `List<Content>` và `List<Document>`
+### 4.1. Real-World Example: `List<Content>` vs. `List<Document>`
 
-Một đoạn mã trong trang *Evaluation Testing* từng mô tả:
+A snippet on the *Evaluation Testing* page once showed:
 
 ```java
 private final List<Content> dataList;
 ```
 
-Trong khi Javadoc của các phiên bản mới được tra tại thời điểm biên soạn nêu constructor:
+Whereas the Javadoc of recent versions consulted during authoring lists the constructor:
 
 ```java
 EvaluationRequest(
@@ -175,9 +175,9 @@ EvaluationRequest(
 )
 ```
 
-Điều này là dấu hiệu **tài liệu minh họa và API được xuất bản có thể không đồng bộ**.
+This is a sign that **illustrative documentation and published APIs can drift out of sync**.
 
-Nếu dependency thật đòi `List<Document>`, cách gọi phù hợp là:
+If your actual dependency requires `List<Document>`, the proper call is:
 
 ```java
 import java.util.List;
@@ -186,68 +186,68 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.evaluation.EvaluationRequest;
 
 EvaluationRequest request = new EvaluationRequest(
-    "Thời hạn hoàn tiền?",
+    "Refund deadline?",
     List.of(new Document(
-        "Khách hàng được yêu cầu hoàn tiền trong 30 ngày."
+        "Customers may request a refund within 30 days."
     )),
-    "Thời hạn hoàn tiền là 30 ngày."
+    "The refund deadline is 30 days."
 );
 ```
 
-Không “chữa” bằng raw types, cast không an toàn hoặc tắt cảnh báo compiler. Sửa đúng kiểu theo **Javadoc của artifact mà bạn đã resolve**.
+Do not "patch" around it using raw types, unsafe casts, or suppressing compiler warnings. Fix the types according to **the Javadoc of your resolved artifact**.
 
-Nếu một bài viết cũ dùng `Content`, không đủ bằng chứng để kết luận API toàn bộ các bản Spring AI đều từng dùng `Content`. Nó có thể đơn giản là tài liệu chưa cập nhật.
+Seeing `Content` in an older article is insufficient evidence that every Spring AI version ever used `Content`. It may simply be stale documentation.
 
-## 5. Bước 3 — Đọc hợp đồng chung, sau đó đọc từng implementation
+## 5. Step 3 — Read the Shared Contract, Then Read Each Implementation
 
-Tất cả evaluator bên dưới đều thực hiện hợp đồng kiểu:
+All evaluators below fulfill the type contract:
 
 ```java
 EvaluationResponse evaluate(EvaluationRequest request);
 ```
 
-Nhưng cùng implement `Evaluator` **không có nghĩa** các class:
+Yet implementing `Evaluator` **does not mean** the classes:
 
-- Dùng cùng constructor hoặc builder.
-- Đọc cùng trường của `EvaluationRequest`.
-- Dùng cùng prompt judge và parser.
-- Trả score trên cùng thang đo.
-- Cung cấp feedback hoặc metadata có cùng schema.
-- Gọi provider với cùng số lượt, timeout hoặc model.
-- Cho phép dùng cùng threshold quality gate.
+- Use the same constructors or builders.
+- Read the same fields of `EvaluationRequest`.
+- Use the same judge prompt and parser.
+- Return scores on the same scale.
+- Supply feedback or metadata with the same schema.
+- Call providers with the same number of turns, timeouts, or models.
+- Allow using the same quality-gate threshold.
 
-Bảng định hướng khi xem mã nguồn:
+Checklist when reading source code:
 
-| Điều phải tra ở từng class | Câu hỏi khi đọc |
+| Aspect to Inspect in Each Class | Questions While Reading |
 |---|---|
-| **Construction** | Tạo bằng constructor public, static factory hay builder? |
-| **Input mapping** | Dùng `userText`, `dataList`, `responseContent` theo ý nghĩa nào? |
-| **Prompt** | Mẫu prompt có tham số gì, có cho phép thay thế không? |
-| **Judge I/O** | Cần output `YES/NO`, JSON, score hay cấu trúc khác? |
-| **Parser** | Thế nào là verdict hợp lệ? Xử lý null/chuỗi lạ ra sao? |
-| **Response** | `pass`, `score`, `feedback`, `metadata` được tạo thế nào? |
-| **Exceptions** | Lỗi gọi model/parse được ném hay chuyển thành verdict? |
-| **Tests** | Bộ test của chính release có chốt lại hành vi nào? |
+| **Construction** | Created via public constructor, static factory, or builder? |
+| **Input mapping** | How are `userText`, `dataList`, and `responseContent` interpreted? |
+| **Prompt** | Which template placeholders exist, and can the prompt be replaced? |
+| **Judge I/O** | Does it expect `YES/NO`, JSON, a numeric score, or another structure? |
+| **Parser** | What counts as a valid verdict? How are null/unexpected strings handled? |
+| **Response** | How are `pass`, `score`, `feedback`, and `metadata` populated? |
+| **Exceptions** | Are model/parse errors thrown or converted into verdicts? |
+| **Tests** | Which behaviors are locked down by that release's test suite? |
 
-Không nên viết wrapper chung dựa vào một evaluator rồi ép các evaluator khác phải tuân theo hành vi ấy.
+Avoid writing a generic wrapper modeled after one evaluator and forcing all other evaluators to conform to that behavior.
 
-## 6. RelevancyEvaluator: đối chiếu constructor, builder và cách parse
+## 6. RelevancyEvaluator: Verify Constructors, Builders, and Parsing
 
-`RelevancyEvaluator` kiểm tra câu trả lời có phù hợp câu hỏi và ngữ cảnh không. Trong các triển khai được xem xét quanh Spring AI 2.x, nó xây prompt dùng ba phần:
+`RelevancyEvaluator` checks whether an answer fits the question and context. In implementations examined around Spring AI 2.x, it builds a prompt using three parts:
 
 ```text
 query   ← EvaluationRequest.userText
-context ← dữ liệu Document hỗ trợ
+context ← supporting Document data
 response← EvaluationRequest.responseContent
 ```
 
-Prompt mặc định hướng judge trả `YES` hoặc `NO`. Trong mã nguồn được đối chiếu, câu trả lời được trim/strip và so sánh toàn chuỗi với `yes` (không phân biệt chữ hoa/thường); khi khớp, response mang `pass=true`, `score=1`, còn lại `pass=false`, `score=0`.
+The default prompt instructs the judge to reply `YES` or `NO`. In the inspected source code, the reply is trimmed/stripped and compared full-string against `yes` (case-insensitive); when matching, the response carries `pass=true`, `score=1`, and otherwise `pass=false`, `score=0`.
 
-Đây là **mô tả của một implementation cụ thể**, không phải luật bắt buộc của interface `Evaluator`. Khi đổi release, kiểm tra lại mã nguồn/tag và test parser.
+This is **a description of one concrete implementation**, not a mandatory rule of the `Evaluator` interface. When changing releases, re-check the source/tag and test the parser.
 
-### 6.1. Mẫu khởi tạo được Javadoc công bố
+### 6.1. Instantiation Patterns Published in Javadoc
 
-Cách dùng public constructor trong các nhánh API tương ứng:
+Using the public constructor in corresponding API branches:
 
 ```java
 RelevancyEvaluator evaluator = new RelevancyEvaluator(
@@ -255,7 +255,7 @@ RelevancyEvaluator evaluator = new RelevancyEvaluator(
 );
 ```
 
-Nếu muốn dùng builder để cấu hình prompt, **đọc Builder Javadoc của bản đang dùng**. Ở nhánh source có builder, cách dùng là:
+If you want to use the builder to configure a custom prompt, **read the Builder Javadoc for your active version**. On source branches that provide the builder, usage is:
 
 ```java
 RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
@@ -264,11 +264,11 @@ RelevancyEvaluator evaluator = RelevancyEvaluator.builder()
     .build();
 ```
 
-Đoạn thứ hai là ví dụ trong phạm vi đã có `judgeModel` và `relevancePrompt`, với import tương ứng. Nó chỉ đúng nếu builder của release cung cấp các phương thức này. Không tự đổi sang một cú pháp `new RelevancyEvaluator(..., prompt)` nếu constructor đó không public.
+The second snippet assumes `judgeModel` and `relevancePrompt` already exist with corresponding imports. It is only valid if that release's builder exposes those methods. Never guess a syntax like `new RelevancyEvaluator(..., prompt)` unless that constructor is public.
 
-### 6.2. Khi sao chép custom prompt
+### 6.2. When Copying a Custom Prompt
 
-Nếu builder cho phép thay prompt, phải giữ các placeholder mà evaluator nội bộ truyền khi render. Với RelevancyEvaluator theo tài liệu ở nhánh tương ứng, các placeholder gồm:
+If the builder permits replacing the prompt, keep the exact placeholders the evaluator passes internally when rendering. For `RelevancyEvaluator` per docs on matching branches, the placeholders are:
 
 ```text
 {query}
@@ -276,23 +276,23 @@ Nếu builder cho phép thay prompt, phải giữ các placeholder mà evaluator
 {context}
 ```
 
-Nếu custom prompt dùng tên biến khác, có thể gặp lỗi khi render, hoặc judge bị thiếu thông tin. Đồng thời phải giữ hợp đồng output parser: prompt yêu cầu JSON dài trong khi parser chỉ nhận `YES/NO` sẽ tạo kết quả sai lệch.
+If a custom prompt uses different variable names, rendering may fail or the judge may miss information. You must also preserve the output parser contract: a prompt asking for verbose JSON while the parser accepts only `YES/NO` will produce wrong verdicts.
 
-Trước khi triển khai custom prompt, xem cả **TemplateRenderer** và cách implementation render template của chính release.
+Before deploying a custom prompt, check both the **TemplateRenderer** and how that exact release renders templates.
 
-## 7. FactCheckingEvaluator: không giả định constructor giống RelevancyEvaluator
+## 7. FactCheckingEvaluator: Do Not Assume Its Constructor Matches RelevancyEvaluator
 
-`FactCheckingEvaluator` chấm xem một claim/câu trả lời có được document làm căn cứ hỗ trợ không. Về ý nghĩa, nó khác relevance: một câu có vẻ đúng chủ đề vẫn có thể mâu thuẫn số liệu trong tài liệu.
+`FactCheckingEvaluator` scores whether a claim/answer is supported by a grounding document. Semantically, it differs from relevance: a response that looks on-topic can still contradict numbers in the document.
 
-Trong một số tài liệu cũ, bạn có thể gặp cú pháp:
+In some older documentation, you may encounter:
 
 ```java
 new FactCheckingEvaluator(ChatClient.builder(judgeModel))
 ```
 
-Tuy nhiên, Javadoc của nhánh Spring AI 2.1 có mô tả **constructor được bảo vệ (protected)** nhận `ChatClient.Builder` và tham số prompt, đồng thời cung cấp static factory/builder.
+However, the Spring AI 2.1 branch Javadoc documents a **`protected` constructor** taking `ChatClient.Builder` and a prompt parameter, while providing a static factory/builder.
 
-Ví dụ cách dùng API builder trong nhánh ấy:
+Example builder API usage in that branch:
 
 ```java
 FactCheckingEvaluator evaluator = FactCheckingEvaluator
@@ -300,35 +300,35 @@ FactCheckingEvaluator evaluator = FactCheckingEvaluator
     .build();
 ```
 
-Và phương thức riêng cho một judge chuyên kiểm chứng có thể là:
+And a dedicated factory method for a specialized fact-checking judge might be:
 
 ```java
 FactCheckingEvaluator minicheck = FactCheckingEvaluator
     .forBespokeMinicheck(ChatClient.builder(minicheckModel));
 ```
 
-Ở đây `judgeModel` và `minicheckModel` đã được cấu hình từ provider; **không thay model tùy ý** nếu cách prompt/output dành riêng cho một loại judge.
+Here `judgeModel` and `minicheckModel` are already configured from providers; **do not swap models arbitrarily** when a prompt/output format is tailored for a specific judge type.
 
-**Kết luận khi tra API:** nếu constructor bạn muốn gọi không public, không thử ép quyền truy cập hoặc sửa package. Hãy tìm builder/static factory được công bố trong **đúng Javadoc của version**. Không tự suy rằng mọi evaluator có `builder()` không đối số giống nhau: `FactCheckingEvaluator.builder(ChatClient.Builder)` và `RelevancyEvaluator.builder()` là hai chữ ký khác nhau ở những phiên bản tương ứng.
+**Takeaway when checking APIs:** if the constructor you want to call is not public, do not try to bypass visibility or place classes in the same package. Look for the public builder/static factory in **the exact version's Javadoc**. Do not assume every evaluator shares an identical zero-argument `builder()`: `FactCheckingEvaluator.builder(ChatClient.Builder)` and `RelevancyEvaluator.builder()` are two distinct signatures in their respective versions.
 
-### 7.1. Cùng trả EvaluationResponse nhưng thang score có thể khác
+### 7.1. Same EvaluationResponse Return Type, Different Score Scales
 
-`FactCheckingEvaluator` được dùng để xác nhận một claim có được chứng cứ hỗ trợ không. Trong một số nhánh implementation, nó tạo `EvaluationResponse` bằng constructor không truyền tham số `score` riêng. Khi đó `getScore()` có thể có giá trị mặc định nhưng **không phải điểm tin cậy có thể so sánh**.
+`FactCheckingEvaluator` is used to verify whether a claim is supported by evidence. In some implementation branches, it constructs `EvaluationResponse` using the constructor without a dedicated `score` parameter. In that case `getScore()` may hold a default value, yet **it is not a comparable confidence score**.
 
-Ngược lại, một RelevancyEvaluator có parser nhị phân có thể đặt score `1` nếu pass và `0` nếu fail.
+Conversely, a `RelevancyEvaluator` with a binary parser may set score to `1` on pass and `0` on fail.
 
-Không viết:
+Do not write:
 
 ```java
-// Không an toàn giữa những evaluator có semantics khác nhau.
+// Unsafe across evaluators with different semantics.
 boolean factuallyCorrect = factualityResult.getScore() >= 0.5f;
 ```
 
-Với báo cáo pass rate, đọc `factualityResult.isPass()`. Nếu muốn đo score theo thang `[0,1]` liên tục, chọn hoặc xây evaluator/rubric **công bố rõ thang, chiều tối ưu và threshold**.
+For pass-rate reporting, read `factualityResult.isPass()`. If you want a continuous `[0,1]` score, choose or build an evaluator/rubric **that explicitly documents its scale, optimization direction, and threshold**.
 
-## 8. EvaluationResponse: constructor, score và metadata cần được hiểu theo bản cụ thể
+## 8. EvaluationResponse: Constructors, Score, and Metadata Must Be Read per Version
 
-Chữ ký Javadoc của `EvaluationResponse` trong các nhánh đã tra có hai constructor:
+The Javadoc signatures of `EvaluationResponse` in the inspected branches provide two constructors:
 
 ```java
 new EvaluationResponse(
@@ -342,18 +342,18 @@ new EvaluationResponse(
 );
 ```
 
-Đây là các **chữ ký minh họa**, không phải câu lệnh Java biên dịch trực tiếp.
+These are **illustrative signatures**, not Java statements to compile directly.
 
-| Thành phần | Do API đảm bảo? | Phải kiểm tra implementation/rubric? |
+| Aspect | Guaranteed by API? | Must Check Implementation/Rubric? |
 |---|---|---|
-| Có getter `isPass()` | Có ở bản Javadoc được tra | Tiêu chí nào quyết định pass |
-| Có getter `getScore()` | Có ở bản Javadoc được tra | Score nhị phân, liên tục hay không được cấp ý nghĩa |
-| Có getter `getFeedback()` | Có | Có dữ liệu giải thích thực sự hay chuỗi rỗng |
-| Có getter `getMetadata()` | Có | Những khóa nào xuất hiện và có ổn định không |
-| Điểm `0.8` là “đúng 80%” | Không | Chỉ khi được hiệu chỉnh thành xác suất với bằng chứng |
-| Mọi evaluator dùng ngưỡng `0.5` | Không | Threshold do từng rubric/ứng dụng quy định |
+| `isPass()` getter exists | Yes in inspected Javadoc | Which criterion determines pass |
+| `getScore()` getter exists | Yes in inspected Javadoc | Whether score is binary, continuous, or unassigned |
+| `getFeedback()` getter exists | Yes | Whether real explanatory text exists or empty string |
+| `getMetadata()` getter exists | Yes | Which keys appear and whether they are stable |
+| Score `0.8` means "80% right" | No | Only if calibrated into a probability with evidence |
+| Every evaluator uses a `0.5` threshold | No | Threshold is defined per rubric/application |
 
-Ví dụ evaluator tự viết có thể trả:
+For example, a custom evaluator might return:
 
 ```java
 import java.util.Map;
@@ -362,7 +362,7 @@ import org.springframework.ai.evaluation.EvaluationResponse;
 EvaluationResponse response = new EvaluationResponse(
     true,
     0.75f,
-    "Đã đáp ứng 3 trong 4 điều kiện tùy chọn.",
+    "Met 3 of 4 optional conditions.",
     Map.of(
         "criterion", "optional-fields",
         "rubricVersion", "v1",
@@ -373,27 +373,27 @@ EvaluationResponse response = new EvaluationResponse(
 );
 ```
 
-Score `0.75` ở đây là **tỷ lệ 3/4 điều kiện thỏa mãn**, không phải xác suất câu trả lời đúng 75%. Các khóa metadata là quy ước ứng dụng.
+Here score `0.75` is **the ratio of 3/4 satisfied conditions**, not a 75% probability of correctness. Metadata keys are application conventions.
 
-### 8.1. Đừng đánh đồng lỗi thực thi với quality fail
+### 8.1. Do Not Equate Execution Errors with Quality Failures
 
-Nếu `evaluate(...)` ném exception vì judge timeout, caller có thể **không nhận được** `EvaluationResponse`. Nếu judge trả `NO` hợp lệ, caller nhận response với `isPass()==false`.
+If `evaluate(...)` throws an exception due to a judge timeout, the caller may **not receive** an `EvaluationResponse`. If the judge returns a valid `NO`, the caller receives a response with `isPass()==false`.
 
-Một lớp báo cáo nên tách:
+A reporting layer should separate:
 
 ```text
-EVALUATED_PASS  — Đã có verdict và tiêu chí đạt.
-EVALUATED_FAIL  — Đã có verdict và tiêu chí không đạt.
-EVALUATION_ERROR— Lỗi gọi judge hoặc không có verdict đáng tin.
-INVALID_INPUT   — Thiếu dữ liệu cần thiết theo rubric.
-INVALID_OUTPUT  — Raw judge output không khớp schema, nếu phát hiện.
+EVALUATED_PASS  — Verdict returned and criterion passed.
+EVALUATED_FAIL  — Verdict returned and criterion failed.
+EVALUATION_ERROR— Error calling judge or no reliable verdict.
+INVALID_INPUT   — Missing required data per rubric.
+INVALID_OUTPUT  — Raw judge output violated schema, if detected.
 ```
 
-Đây là trạng thái **do ứng dụng đặt ra**, không phải enum của Spring AI. Nếu evaluator nội bộ chuyển mọi raw output ngoài `YES` thành `false`, chỉ từ `isPass()==false` không thể phân biệt verdict `NO` với output sai định dạng. Muốn phát hiện, cần kiểm soát parser/adapter hoặc trace raw judge output an toàn.
+These are **application-defined statuses**, not Spring AI enums. If an internal evaluator maps every raw output other than `YES` to `false`, `isPass()==false` alone cannot distinguish a `NO` verdict from malformed output. To detect that, control the parser/adapter or trace raw judge outputs securely.
 
-## 9. Ví dụ hoàn chỉnh: gọi hai evaluator theo API được xác minh
+## 9. Complete Example: Calling Two Evaluators Against Verified APIs
 
-Giả sử ứng dụng có `ChatModel` dành cho judge và một câu trả lời RAG đã được lưu. Mẫu sau dùng cách khởi tạo phù hợp với những chữ ký đã nêu cho nhánh Spring AI 2.1:
+Suppose the application has a judge `ChatModel` and a saved RAG answer. The sample below uses instantiation compatible with the signatures described for the Spring AI 2.1 branch:
 
 ```java
 import java.util.List;
@@ -415,18 +415,18 @@ public final class VersionAwareEvaluationExample {
     ) {}
 
     public static Verdicts evaluate(ChatModel judgeModel) {
-        String question = "Thời hạn hoàn tiền là bao lâu?";
+        String question = "How long is the refund window?";
 
         List<Document> context = List.of(
             new Document(
                 "refund-policy-v3",
-                "Có thể yêu cầu hoàn tiền trong 30 ngày từ khi nhận hàng.",
+                "Refunds may be requested within 30 days of delivery.",
                 Map.of("source", "policies/refund", "version", "v3")
             )
         );
 
         String answer =
-            "Thời hạn yêu cầu hoàn tiền là 30 ngày từ khi nhận hàng.";
+            "The refund request window is 30 days from delivery.";
 
         EvaluationRequest request = new EvaluationRequest(
             question, context, answer
@@ -448,63 +448,63 @@ public final class VersionAwareEvaluationExample {
 }
 ```
 
-**Lưu ý cách sử dụng:**
+**Usage notes:**
 
-- Code cần các dependency Spring AI 2.1 tương ứng và một provider `ChatModel` đã được cấu hình; không tự chạy được nếu chưa có judge model.
-- Dùng hai `ChatClient.Builder` riêng để mỗi evaluator có cấu hình độc lập.
-- Dữ liệu `Document` là chứng cứ minh họa; với RAG thật, cần lấy đúng context của lượt sinh câu trả lời.
-- Không suy ra `isPass()==true` cho mọi model judge; kết quả còn phụ thuộc prompt, dữ liệu, parser và model.
-- Đọc `isPass()` riêng cho từng criterion; đừng trung bình các `getScore()` nếu chưa xác nhận semantics.
+- The code requires matching Spring AI 2.1 dependencies and a configured `ChatModel` provider; it cannot run standalone without a judge model.
+- Two separate `ChatClient.Builder` instances are used so each evaluator can be configured independently.
+- The `Document` is illustrative evidence; in real RAG, pass the exact context from the answer-generation turn.
+- Do not assume `isPass()==true` across every judge model; verdicts depend on prompts, data, parsers, and models.
+- Read `isPass()` separately per criterion; never average `getScore()` without verifying score semantics.
 
-Với dự án ở phiên bản khác, hãy sửa **cách khởi tạo** theo Javadoc tương ứng, rồi biên dịch/test. Không tự dùng đoạn code này làm bằng chứng rằng một phiên bản Spring AI bất kỳ đều hỗ trợ mọi phương thức trên.
+For projects on a different version, adjust **the instantiation calls** per the corresponding Javadoc, then compile and test. Never treat this snippet as proof that any arbitrary Spring AI version supports all of these methods.
 
-## 10. Bước 4 — Đọc source và test của đúng release
+## 10. Step 4 — Read Source and Tests for the Exact Release
 
-Khi Javadoc cho biết chữ ký nhưng không giải thích tại sao `score` bằng 0 hoặc parser xử lý `YES.` thành fail, hãy đọc source.
+When Javadoc shows the signatures yet does not explain why `score` is 0 or why the parser turns `YES.` into a failure, read the source code.
 
-### 10.1. Chọn đúng Git tag hoặc commit
+### 10.1. Pick the Exact Git Tag or Commit
 
-Trên GitHub Spring AI, mở phần **Releases/Tags** và chọn release tương ứng, ví dụ `v2.1.0`. Sau đó tìm mã nguồn của class trong module chat evaluation.
+On the Spring AI GitHub repository, open **Releases/Tags** and choose the corresponding release, such as `v2.1.0`. Then locate the class source in the chat evaluation module.
 
-Không đọc source từ:
+Do not read source from:
 
 ```text
 .../blob/main/.../FactCheckingEvaluator.java
 ```
 
-rồi tuyên bố đó là logic của JAR `2.1.0`. `main` có thể đã chứa thay đổi sau ngày phát hành.
+and claim it reflects the logic in the `2.1.0` JAR. `main` may already contain post-release changes.
 
-Cần đối chiếu các điểm:
+Inspect these points:
 
-1. Constructor, builder, static factory và mức truy cập.
-2. `evaluate(...)` map `EvaluationRequest` sang prompt như thế nào.
-3. Prompt/template dùng placeholder gì.
-4. Parser nhận những giá trị judge nào.
-5. `EvaluationResponse` được tạo bằng constructor có score hay không.
-6. Các ngoại lệ có được truyền tiếp, wrapped hay chuyển thành response.
-7. Unit/integration tests đi kèm khẳng định những hành vi nào.
+1. Constructors, builders, static factories, and visibility modifiers.
+2. How `evaluate(...)` maps `EvaluationRequest` into the prompt.
+3. Which placeholders the prompt/template uses.
+4. Which judge output values the parser accepts.
+5. Whether `EvaluationResponse` is built using a constructor with or without a score.
+6. Whether exceptions are propagated, wrapped, or converted into responses.
+7. Which behaviors the accompanying unit/integration tests assert.
 
-### 10.2. Mã nguồn và Javadoc trả lời hai loại câu hỏi khác nhau
+### 10.2. Source Code and Javadoc Answer Two Different Kinds of Questions
 
-Ví dụ, Javadoc có thể xác nhận `getScore()` trả về kiểu `float`. Nhưng muốn biết `FactCheckingEvaluator` **có gán score theo kết luận hay không**, phải xem `evaluate(...)` của **đúng artifact/release**.
+For example, Javadoc confirms `getScore()` returns `float`. Yet to know whether `FactCheckingEvaluator` **assigns a score based on its verdict**, you must inspect `evaluate(...)` for **that exact artifact/release**.
 
-Ngược lại, nếu muốn biết constructor nào **được phép gọi từ mã ứng dụng**, nhìn source chưa đủ: một constructor có mặt trong source nhưng được đánh dấu `protected` sẽ không được gọi từ code bên ngoài package như constructor public. Javadoc cho biết mức truy cập, và compiler là bước kiểm chứng thực tế.
+Conversely, to know which constructors **are legal to call from application code**, reading source casually is not enough: a constructor present in source but marked `protected` cannot be invoked from outside its package like a public constructor. Javadoc shows visibility, and the compiler is the ultimate check.
 
-## 11. Bước 5 — Dùng compiler và test làm kiểm chứng cuối
+## 11. Step 5 — Use the Compiler and Tests as Final Verification
 
-Không cần đưa ngay toàn bộ ứng dụng RAG vào bài test. Nên xác nhận theo ba tầng:
+You do not need to wire the whole RAG application into a test immediately. Verify across three tiers:
 
-| Tầng | Kiểm tra | Ví dụ lỗi phát hiện |
+| Tier | What It Checks | Example Failures Caught |
 |---|---|---|
-| **Compile smoke test** | Import, constructor, builder, getter, generics | `List<Content>` sai, factory không tồn tại, constructor không public |
-| **Unit test deterministic** | Quy tắc `pass`/`score` của evaluator tự viết | Sai threshold hoặc metadata contract |
-| **Integration test judge** | Prompt, parser, kết nối model, raw output | Judge trả chuỗi sai schema, timeout, quota |
-| **RAG integration test** | Retrieval → context → generation → evaluator | Source sai, document bị cắt, hallucination |
-| **Dataset regression** | Pass rate và false pass/fail trên nhiều case có nhãn | Hành vi judge/pipeline thay đổi sau nâng cấp |
+| **Compile smoke test** | Imports, constructors, builders, getters, generics | Wrong `List<Content>`, missing factory, non-public constructor |
+| **Deterministic unit test** | Custom evaluator `pass`/`score` rules | Wrong threshold or metadata contract |
+| **Judge integration test** | Prompt, parser, model connectivity, raw output | Judge violates output schema, timeout, quota |
+| **RAG integration test** | Retrieval → context → generation → evaluator | Wrong source, truncated document, hallucination |
+| **Dataset regression** | Pass rate and false pass/fail across many labeled cases | Judge/pipeline behavior shifts after upgrade |
 
-### 11.1. Ví dụ compile smoke test cho hai cách tạo evaluator
+### 11.1. Example Compile Smoke Test for Both Evaluator Constructors/Builders
 
-Ví dụ JUnit kiểm tra rằng **chữ ký** được sử dụng có thể gọi được trong phiên bản của dự án:
+JUnit example verifying that the **signatures** used are callable in your project's version:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -536,47 +536,47 @@ class EvaluatorApiSmokeTest {
 }
 ```
 
-**Điều kiện chạy:** ví dụ cần JUnit 5 và Mockito trong test classpath (thường có qua starter kiểm thử của Spring Boot). Mock `ChatModel` chỉ giúp tạo builder để kiểm tra chữ ký và cách khởi tạo; không gọi `evaluate(...)` vì mock chưa được cấu hình để trả nội dung từ model.
+**Run prerequisites:** the example requires JUnit 5 and Mockito on the test classpath (typically included via Spring Boot's test starter). Mocking `ChatModel` only lets us create builders to verify signatures and instantiation; do not call `evaluate(...)` because the mock is not stubbed to return model output.
 
-Trong dự án Spring Boot có `ChatModel` bean, một mẫu `@SpringBootTest` hoặc cấu hình test tương ứng có thể cấp dependency. Khi test có gọi `evaluate(...)` thật, cần xem đó là integration test có chi phí/độ trễ.
+In a Spring Boot project with a `ChatModel` bean, `@SpringBootTest` or a test configuration can supply the dependency. When a test invokes `evaluate(...)` for real, treat it as an integration test incurring cost and latency.
 
-### 11.2. Test hành vi, không chỉ kiểm tra class tồn tại
+### 11.2. Test Behavior, Not Just Class Existence
 
-Một class compile được chưa đủ để tin vào cách chấm:
+Compiling a class is not enough to trust how it scores:
 
-- `RelevancyEvaluator` có thể yêu cầu chính xác `YES/NO`; model mới có thể trả thêm giải thích.
-- `FactCheckingEvaluator` có thể dùng prompt/formatter khác hoặc bản dành riêng cho Minicheck.
-- Khi thêm custom prompt, tên placeholder và parser có thể không còn tương thích.
-- Model judge khác nhau có thể cho verdict khác nhau ngay cả với cùng input.
-- Provider có thể hết quota/timeout; tình huống này không chứng minh câu trả lời ứng dụng sai.
+- `RelevancyEvaluator` may require exact `YES/NO`; a newer model might append explanations.
+- `FactCheckingEvaluator` may use a different prompt/formatter or a dedicated Minicheck variant.
+- When supplying a custom prompt, placeholders and parsers may no longer align.
+- Different judge models can produce different verdicts even on identical inputs.
+- Providers can hit quota/timeouts; that does not prove the application's answer is wrong.
 
-Cần có tập mẫu gồm câu đúng, câu sai, phủ định, số liệu sai, thiếu context, nguồn mâu thuẫn và trường hợp judge trả output không hợp lệ. Nếu bản nâng cấp đổi parser, nên chạy những case này trước khi so sánh pass rate theo ứng dụng.
+Maintain a sample suite covering correct answers, wrong answers, negations, wrong numbers, missing context, conflicting sources, and malformed judge outputs. If an upgrade changes a parser, run these cases before comparing application pass rates.
 
-## 12. Quy trình nâng cấp Spring AI có thể tái lập
+## 12. Reproducible Spring AI Upgrade Workflow
 
-Khi muốn nâng từ một release cũ sang 2.1.0 (hoặc release khác), thực hiện theo các bước sau:
+When upgrading from an older release to 2.1.0 (or another release), follow these steps:
 
-1. **Chụp baseline:** lưu dependency graph, BOM version, prompt/model/index/judge version, dataset và kết quả đánh giá hiện tại.
-2. **Đọc release/upgrade notes:** liệt kê API đã thay đổi, class deprecated, migration yêu cầu và tương thích Spring Boot/JDK.
-3. **Chọn artifact đích:** cập nhật BOM và các dependency cần thiết theo một phiên bản nhất quán.
-4. **Đọc Javadoc đúng version:** kiểm tra các kiểu và constructor đang dùng trong project.
-5. **So sánh source/tag:** chú ý `evaluate(...)`, prompt, parser, cách tính `pass/score` và xử lý lỗi.
-6. **Sửa code theo compiler:** dùng overload/builder hợp lệ, tránh raw casts hoặc gọi constructor không public.
-7. **Chạy kiểm thử theo tầng:** compile → deterministic tests → judge integration → RAG/tool integration → dataset regression.
-8. **So sánh có kiểm soát:** chỉ kết luận model/prompt ứng dụng tốt hơn nếu các biến khác và rubric/judge đã được cố định hoặc được ghi rõ.
+1. **Capture baseline:** record the dependency graph, BOM version, prompt/model/index/judge versions, dataset, and current evaluation results.
+2. **Read release/upgrade notes:** list changed APIs, deprecated classes, required migrations, and Spring Boot/JDK compatibility.
+3. **Select target artifacts:** update the BOM and required dependencies to one consistent version.
+4. **Read version-matched Javadoc:** verify types and constructors used in the project.
+5. **Diff source/tags:** pay close attention to `evaluate(...)`, prompts, parsers, `pass/score` calculation, and error handling.
+6. **Fix code per compiler:** use valid overloads/builders; avoid raw casts or calling non-public constructors.
+7. **Run tiered tests:** compile → deterministic tests → judge integration → RAG/tool integration → dataset regression.
+8. **Compare under control:** conclude the application model/prompt improved only when other variables and the rubric/judge were held constant or explicitly documented.
 
-### 12.1. Tại sao phải khóa judge khi đánh giá regression?
+### 12.1. Why Pin the Judge When Evaluating Regressions?
 
-Giả sử prompt sinh không thay đổi, nhưng sau khi nâng Spring AI, parser của evaluator lại diễn giải output judge khác đi. Pass rate có thể thay đổi dù tất cả câu trả lời của ứng dụng vẫn như cũ.
+Suppose the generation prompt did not change, yet after upgrading Spring AI the evaluator's parser interprets judge outputs differently. Pass rates can shift even though every application answer stayed identical.
 
-Để tách nguồn biến động, lưu bộ `EvaluationRequest` hoặc câu trả lời cố định từ trước nâng cấp và chấm lại bằng judge cũ/mới. Nếu kết quả khác nhau trên cùng input, thay đổi có thể đến từ **judge, parser, rubric hoặc cách chuyển dữ liệu**. Sau khi xác minh bộ chấm, mới đánh giá độ thay đổi của generation/retrieval.
+To isolate sources of variance, save a fixed set of `EvaluationRequest` objects or answers from before the upgrade and re-score them with the old/new judges. If verdicts differ on the exact same inputs, the change likely came from **the judge, parser, rubric, or data mapping**. Only after verifying the scorer should you evaluate changes in generation/retrieval.
 
-## 13. Case study: sửa một ví dụ cũ theo API đã resolve
+## 13. Case Study: Fixing an Old Snippet Against the Resolved API
 
-Giả sử bạn có snippet sau trong một bài viết cũ:
+Suppose you have this snippet from an old blog post:
 
 ```java
-// Ví dụ rút gọn, có thể không compile trên version đang dùng.
+// Abbreviated snippet; may not compile on your active version.
 List<Content> docs = loadContext();
 EvaluationRequest request =
     new EvaluationRequest(question, docs, answer);
@@ -585,11 +585,11 @@ FactCheckingEvaluator fact =
     new FactCheckingEvaluator(ChatClient.builder(judgeModel));
 ```
 
-Trên một dependency Spring AI mà Javadoc nêu `List<Document>` và chỉ công bố constructor `FactCheckingEvaluator` dạng protected, compiler có thể báo lỗi.
+On a Spring AI dependency whose Javadoc specifies `List<Document>` and declares only a `protected` `FactCheckingEvaluator` constructor, the compiler will report errors.
 
-**Bước sửa thứ nhất — xác nhận JAR:** kiểm tra dependency graph xem evaluator và request thực sự thuộc bản nào.
+**Fix step 1 — verify the JAR:** inspect the dependency graph to confirm which version the evaluator and request actually belong to.
 
-**Bước sửa thứ hai — thay kiểu context theo API của bản đó:**
+**Fix step 2 — update context types to match that version's API:**
 
 ```java
 import java.util.List;
@@ -598,14 +598,14 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.evaluation.EvaluationRequest;
 
 List<Document> documents = List.of(
-    new Document("Chính sách hoàn tiền: 30 ngày kể từ khi nhận hàng.")
+    new Document("Refund policy: 30 days from receiving the order.")
 );
 
 EvaluationRequest request =
     new EvaluationRequest(question, documents, answer);
 ```
 
-**Bước sửa thứ ba — đổi cách tạo fact checking theo Javadoc đúng bản:**
+**Fix step 3 — switch fact-checking instantiation per versioned Javadoc:**
 
 ```java
 FactCheckingEvaluator fact = FactCheckingEvaluator
@@ -613,50 +613,50 @@ FactCheckingEvaluator fact = FactCheckingEvaluator
     .build();
 ```
 
-**Bước sửa thứ tư — kiểm tra hành vi:** build, chấm một ca đúng và một ca sai, đọc `isPass()`; kiểm tra source trước khi diễn giải `getScore()`.
+**Fix step 4 — verify behavior:** build, evaluate one positive case and one negative case, read `isPass()`; inspect source before interpreting `getScore()`.
 
-**Bước sửa thứ năm — tránh sửa nhầm:** không thay `RelevancyEvaluator` bằng `FactCheckingEvaluator` chỉ vì cả hai là `Evaluator`. Relevance và grounded factuality đo hai điều khác nhau.
+**Fix step 5 — avoid wrong substitutions:** do not replace `RelevancyEvaluator` with `FactCheckingEvaluator` just because both are `Evaluator` implementations. Relevance and grounded factuality measure two different things.
 
-Bài học từ case study là phải sửa **theo compiler và version contract**, không tự đoán “nếu constructor A thay đổi thì constructor B chắc cũng thay đổi”.
+The lesson from this case study is to fix **by compiler diagnostics and versioned contracts**, never guessing "if constructor A changed, constructor B probably changed the same way."
 
-## 14. RAG: đúng evaluator chưa đủ nếu context không đúng lần chạy
+## 14. RAG: The Right Evaluator Is Not Enough If Context Is from the Wrong Run
 
-Bản thân API chuẩn có thể được gọi chính xác nhưng phép đánh giá vẫn sai nếu `EvaluationRequest` lấy nhầm context.
+Standard APIs themselves can be called accurately while the evaluation remains wrong if `EvaluationRequest` grabs the wrong context.
 
-Với `RetrievalAugmentationAdvisor`, tài liệu Spring AI mô tả cách lấy context từ metadata của `ChatResponse` bằng khóa `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT`. Cần đối chiếu advisor/version vì không phải pipeline nào cũng cung cấp cùng metadata.
+With `RetrievalAugmentationAdvisor`, Spring AI documentation describes extracting context from `ChatResponse` metadata via the key `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT`. Verify your advisor/version because not every pipeline populates the same metadata.
 
-Các nhóm dữ liệu khác nhau:
+Distinct data groups:
 
-| Nhóm | Dùng để làm gì? |
+| Group | Purpose |
 |---|---|
-| Query gốc `userText` | Chấm câu trả lời có đúng ý định người dùng |
-| Rewritten search query | Chẩn đoán retrieval, có thể khác query gốc |
-| Retrieved candidates | Đánh giá retrieval trước filtering/rerank |
-| Final generation context | Chấm answer theo nguồn model thực sự thấy |
-| Gold documents / expected answer | Đo correctness hoặc recall@k theo nhãn chuẩn |
-| `responseContent` | Nội dung câu trả lời thật của lượt đang kiểm tra |
+| Original query `userText` | Score whether the answer matches user intent |
+| Rewritten search query | Diagnose retrieval; may differ from original query |
+| Retrieved candidates | Evaluate retrieval before filtering/reranking |
+| Final generation context | Score answer against sources the model actually saw |
+| Gold documents / expected answer | Measure correctness or recall@k against ground-truth labels |
+| `responseContent` | Actual answer content of the turn under test |
 
-Với nhiều vòng retrieval hoặc tool call, cần lưu mỗi bước và version của dữ liệu. `EvaluationRequest` không có trường tích hợp cho toàn bộ tool-call timeline; muốn chấm **tool selection/arguments** phải lấy thêm traces hoặc event logs.
+With multi-round retrieval or tool calls, record each step and data version. `EvaluationRequest` has no built-in field for the entire tool-call timeline; to score **tool selection/arguments**, also capture traces or event logs.
 
-Khi nâng phiên bản advisor/vector store, so sánh output và context snapshot theo `runId` để xác định một regression đến từ retrieval, generation hay đánh giá.
+When upgrading advisor/vector store versions, compare outputs and context snapshots by `runId` to pinpoint whether a regression originated in retrieval, generation, or evaluation.
 
-## 15. Observability và khả năng tái hiện
+## 15. Observability and Reproducibility
 
-Một evaluator cũng là phần mềm phụ thuộc API và model nên cần quan sát:
+An evaluator is also software dependent on APIs and models, so it needs observability:
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 |---|---|
-| Quality verdict theo criterion | Theo dõi relevance/factuality pass rate |
-| Judge output validity | Biết parser/model judge có trả schema đúng |
-| Evaluation errors/retries | Phân biệt lỗi hạ tầng với quality fail |
-| Judge latency và token usage | Tính chi phí/độ trễ của việc chấm |
-| Generation latency và token usage | Tính chi phí/độ trễ phục vụ ứng dụng |
-| Retrieval/tool spans | Tìm nguồn sai hoặc lời gọi công cụ sai |
-| Version manifest | Xác định BOM, judge, prompt, model, pipeline, dataset |
+| Quality verdict per criterion | Track relevance/factuality pass rates |
+| Judge output validity | Know whether parser/judge model produces valid schema |
+| Evaluation errors/retries | Distinguish infrastructure failures from quality fails |
+| Judge latency and token usage | Measure evaluation cost and latency |
+| Generation latency and token usage | Measure application serving cost and latency |
+| Retrieval/tool spans | Identify wrong sources or faulty tool calls |
+| Version manifest | Identify BOM, judge, prompt, model, pipeline, dataset |
 
-**Không nhầm `EvaluationResponse.getScore()` với latency, chi phí hoặc token usage.** Score thuộc rubric, còn vận hành thuộc telemetry của model/provider và những span ứng dụng ghi.
+**Do not confuse `EvaluationResponse.getScore()` with latency, cost, or token usage.** Score belongs to the rubric, while operations belong to model/provider telemetry and application-recorded spans.
 
-### 15.1. Ví dụ bản ghi báo cáo có phiên bản
+### 15.1. Example Versioned Report Record
 
 ```json
 {
@@ -677,89 +677,89 @@ Một evaluator cũng là phần mềm phụ thuộc API và model nên cần qu
 }
 ```
 
-Đây là **schema tự thiết kế**, không phải JSON của `EvaluationResponse`. Tên model mang tính placeholder và không biểu thị một model có thật được sử dụng. Nếu evaluator không có score định lượng hữu ích, đừng tự đưa giá trị mặc định vào `normalizedScore` như một điểm chất lượng.
+This is a **custom-designed schema**, not JSON emitted by `EvaluationResponse`. Model names are placeholders and do not indicate an actual production model used. If an evaluator lacks a useful quantitative score, do not fabricate a default value into `normalizedScore` as a quality metric.
 
-Không dùng `caseId`, raw `userText` hoặc toàn bộ feedback làm **metric label**: cardinality và nguy cơ rò rỉ dữ liệu quá lớn. Lưu chi tiết ở report/log/trace phù hợp, giới hạn quyền truy cập và loại bỏ thông tin nhạy cảm.
+Do not use `caseId`, raw `userText`, or full feedback as **metric labels**: cardinality and data-leak risks are too high. Store details in secured reports/logs/traces with access control and sensitive-data redaction.
 
-## 16. Bảng lỗi phổ biến khi đọc API sai phiên bản
+## 16. Common Pitfalls When Reading the Wrong API Version
 
-| Sai lầm | Triệu chứng | Cách sửa |
+| Mistake | Symptom | Fix |
 |---|---|---|
-| Chỉ đọc trang Reference cũ | Ví dụ dùng kiểu dữ liệu không khớp Javadoc | Kiểm tra signature trên JAR/Javadoc theo version |
-| Xem `/current` là cố định | Tài liệu thay đổi mà code không đổi | Ghi version rõ, kiểm tra title |
-| Đọc source `main` cho release cũ | Học nhầm builder/parser mới | Chọn release tag hoặc commit tương ứng |
-| Chỉ đổi BOM mà không kiểm tra resolved graph | Mixed dependencies hoặc linkage error | Kiểm tra compile/runtime classpath |
-| Coi mọi evaluator có cùng constructor | Constructor không public, static factory khác chữ ký | Đọc riêng Constructor Summary và Builder |
-| Dùng `List<Content>` khi API cần `List<Document>` | Compilation error | Tạo đúng `Document` theo API |
-| Coi mọi `score` đều là xác suất | Dashboard/threshold vô nghĩa | Tìm scale, parser, rubric từ implementation |
-| Tự phân loại `score=0` là fail | Mất các phán quyết pass hợp lệ | Đọc `isPass()`, kiểm tra semantics score |
-| Dùng prompt trả JSON nhưng parser chỉ nhận YES/NO | False negatives hoặc output invalid | Kiểm tra parser, output schema và test |
-| Đồng nhất lỗi judge với lỗi model sinh | Chẩn đoán sai regression | Phân tách evaluation error khỏi quality fail |
-| Trộn context của hai run | Judge chấm sai chứng cứ | Giữ runId/context snapshot |
-| Bỏ qua version judge/rubric | Pass rate đổi nhưng không giải thích được | Version hóa bộ chấm và cố định dataset |
+| Reading only an old Reference page | Example uses types mismatched with Javadoc | Verify signatures against versioned JAR/Javadoc |
+| Treating `/current` as immutable | Docs change while code stays still | Pin versions explicitly and check page titles |
+| Reading `main` source for an older release | Learns new builders/parsers by mistake | Check out the matching release tag or commit |
+| Changing only the BOM without checking resolved graph | Mixed dependencies or linkage errors | Inspect compile/runtime classpaths |
+| Assuming all evaluators share identical constructors | Non-public constructor, different static factory signature | Read Constructor Summary and Builder individually |
+| Using `List<Content>` when API expects `List<Document>` | Compilation error | Construct `Document` instances per API |
+| Treating every `score` as a probability | Meaningless dashboards/thresholds | Check scale, parser, and rubric in implementation |
+| Classifying `score=0` as fail automatically | Discards valid passing verdicts | Read `isPass()` and check score semantics |
+| Using a JSON prompt while parser accepts only YES/NO | False negatives or invalid outputs | Check parser, output schema, and test |
+| Equating judge failures with generation model errors | Misdiagnosed regressions | Separate evaluation errors from quality fails |
+| Mixing context across two runs | Judge scores against wrong evidence | Preserve `runId`/context snapshots |
+| Ignoring judge/rubric versions | Pass rate shifts with no explanation | Version the scorer and freeze the dataset |
 
-## 17. Thực hành kiểm tra phiên bản và hành vi
+## 17. Practice: Verifying Versions and Behavior
 
-### Bài tập 1 — Tìm đúng signature
+### Exercise 1 — Finding the Right Signature
 
-Dự án báo `required: List<Document>`, nhưng snippet dùng `List<Content>`. Hãy mô tả thứ tự xử lý.
+The project reports `required: List<Document>`, while your snippet uses `List<Content>`. Describe the resolution order.
 
-**Gợi ý:** kiểm tra dependency đã resolve, mở `EvaluationRequest` Javadoc theo version, xác nhận constructor, chuyển dữ liệu về `List<Document>` và biên dịch. Không dùng raw cast.
+**Hint:** check resolved dependencies, open the version-matched `EvaluationRequest` Javadoc, verify the constructor, migrate data to `List<Document>`, and compile. Never use raw casts.
 
-### Bài tập 2 — Constructor không public
+### Exercise 2 — Non-Public Constructor
 
-Javadoc nêu `protected FactCheckingEvaluator(ChatClient.Builder, String)` và `static builder(ChatClient.Builder)`. Làm sao tạo evaluator từ code ứng dụng?
+Javadoc lists `protected FactCheckingEvaluator(ChatClient.Builder, String)` and `static builder(ChatClient.Builder)`. How do you instantiate the evaluator from application code?
 
-**Gợi ý:** dùng builder public với `ChatClient.builder(judgeModel)`, sau đó `build()`. Không gọi trực tiếp constructor protected từ package bên ngoài.
+**Hint:** use the public builder with `ChatClient.builder(judgeModel)`, then call `build()`. Never call a protected constructor directly from an outside package.
 
-### Bài tập 3 — Phán quyết và score
+### Exercise 3 — Verdict and Score
 
-Một evaluator cho `isPass()==true`, `getScore()==0`. Dashboard cho rằng chất lượng bằng 0%. Kết luận có đúng không?
+An evaluator returns `isPass()==true`, `getScore()==0`. The dashboard reports 0% quality. Is that conclusion valid?
 
-**Đáp án:** không có cơ sở. Phải xem cách tạo score và mục đích rubric của evaluator; một implementation có thể không cấp score hữu ích. Với pass rate, đếm `isPass()`.
+**Answer:** unfounded. Inspect how the score is populated and the evaluator's rubric; an implementation may omit meaningful numeric scores. For pass rate, count `isPass()`.
 
-### Bài tập 4 — Khác nhau giữa bản Release và Snapshot
+### Exercise 4 — Differences Between Release and Snapshot
 
-Bạn đọc code ở nhánh `main` và thấy `builder()` không đối số, nhưng dự án trên release cũ không compile. Làm sao xử lý?
+You read code on `main` showing a zero-argument `builder()`, yet your project on an older release fails to compile. How should you handle this?
 
-**Gợi ý:** tìm source/Javadoc của đúng tag release đang dùng, xác nhận factory method được public và dùng cú pháp phù hợp. Không sửa build sang snapshot chỉ để phù hợp snippet nếu không có chủ đích nâng cấp.
+**Hint:** inspect the source/Javadoc for the exact release tag in use, confirm which factory methods are public, and use matching syntax. Do not switch your build to a snapshot merely to match a snippet unless an upgrade is intended.
 
-### Bài tập 5 — Regression do judge
+### Exercise 5 — Judge-Induced Regression
 
-Sau khi nâng Spring AI, câu trả lời từ ứng dụng giữ nguyên nhưng relevance pass rate giảm. Một số judge trả “YES, because ...”.
+After upgrading Spring AI, application answers stay unchanged yet the relevance pass rate drops. Several judge outputs say "YES, because ...".
 
-**Gợi ý:** kiểm tra parser và prompt của evaluator ở hai release, chấm lại một tập câu trả lời cố định, kiểm tra raw judge output có kiểm soát. Không khẳng định model sinh bị giảm chất lượng khi chưa tách biến số.
+**Hint:** inspect the evaluator's parser and prompt across both releases, re-score a fixed set of answers, and inspect raw judge outputs securely. Do not claim the generation model degraded before isolating variables.
 
-### Bài tập 6 — Context không đúng lượt
+### Exercise 6 — Context from the Wrong Turn
 
-Một integration test chạy RAG với vector store mới nhưng đưa tài liệu chuẩn từ một fixture bên ngoài vào `EvaluationRequest`. Test pass. Có chứng minh retrieval đang tốt không?
+An integration test runs RAG with a new vector store but passes gold documents from an external fixture into `EvaluationRequest`. The test passes. Does that prove retrieval works well?
 
-**Đáp án:** không. Cần kiểm tra retrieved documents thực tế và so với gold document IDs; nếu muốn chấm groundedness theo context model đã thấy thì phải đưa đúng generation context của lượt chạy.
+**Answer:** no. Inspect actual retrieved documents and compare against gold document IDs; if scoring groundedness against what the model saw, pass the exact generation context from that run.
 
-## 18. Quy trình kiểm tra nhanh trước khi dùng một đoạn code Spring AI
+## 18. Quick Pre-Use Checklist for Any Spring AI Snippet
 
-- [ ] Đã biết phiên bản BOM và artifact evaluation thực tế được resolve?
-- [ ] Đã chọn Javadoc cùng phiên bản, đọc đúng tên package và class?
-- [ ] Đã phân biệt `public/protected`, constructor và static factory?
-- [ ] Đã kiểm tra overload, generic type và nullable contract?
-- [ ] Đã đọc Builder Javadoc thay vì đoán method của các evaluator giống nhau?
-- [ ] Đã xem source/test theo release tag khi cần hiểu prompt, parser, score?
-- [ ] Đã xác nhận `EvaluationRequest` chứa đúng query/context/answer?
-- [ ] Đã tách `isPass()`, `getScore()` và lỗi gọi judge theo implementation?
-- [ ] Đã compile trước khi chạy model thật, rồi kiểm tra bằng ca có nhãn?
-- [ ] Đã lưu prompt/model/judge/index/version khi so sánh regression?
-- [ ] Đã tách metrics/traces và chi phí judge khỏi serving?
-- [ ] Đã bảo vệ context, prompt và log khỏi lộ dữ liệu nhạy cảm?
+- [ ] Identified the actual resolved BOM and evaluation artifact versions?
+- [ ] Opened version-matched Javadoc and verified exact package and class names?
+- [ ] Checked `public/protected` visibility, constructors, and static factories?
+- [ ] Checked overloads, generic types, and nullable contracts?
+- [ ] Read Builder Javadoc instead of guessing methods are identical across evaluators?
+- [ ] Inspected source/tests by release tag when needing to understand prompts, parsers, or scores?
+- [ ] Confirmed `EvaluationRequest` contains matching query/context/answer?
+- [ ] Separated `isPass()`, `getScore()`, and judge invocation errors by implementation?
+- [ ] Compiled before calling real models, then tested against labeled cases?
+- [ ] Recorded prompt/model/judge/index/version manifests when comparing regressions?
+- [ ] Separated judge metrics/traces and cost from serving telemetry?
+- [ ] Protected context, prompts, and logs from exposing sensitive data?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-1. [Spring AI 2.1.0 GA — thông báo phát hành ngày 20/11/2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): phiên bản và thông tin nền Spring Boot 4.2.
-2. [Spring AI — Release/Upgrade notes](https://github.com/spring-projects/spring-ai/releases): chọn phiên bản đã khóa và xem các thay đổi.
-3. [Spring AI Documentation — các Javadoc theo version](https://docs.spring.io/spring-ai/docs/): chọn thư mục `2.1.0/`, `2.0.3/` hoặc đúng phiên bản đang dùng.
-4. [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): hợp đồng evaluator, cách đánh giá relevance/fact checking và ví dụ RAG; luôn đối chiếu Javadoc khi sao chép.
-5. [Spring AI 2.1 — FactCheckingEvaluator Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): builder/factory và các phương thức công khai của nhánh.
-6. [Spring AI — EvaluationRequest Javadoc](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): ví dụ chữ ký constructor; kiểm tra lại version hiện trên trang.
-7. [Spring AI — GitHub Source Releases](https://github.com/spring-projects/spring-ai/tags): tra mã nguồn theo tag cố định, không đồng nhất `main` với bản phát hành.
-8. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics, traces và thông tin cần liên kết với kết quả đánh giá.
+1. [Spring AI 2.1.0 GA — release announcement on November 20, 2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): release details and Spring Boot 4.2 baseline.
+2. [Spring AI — Release/Upgrade notes](https://github.com/spring-projects/spring-ai/releases): pick the pinned version and review changes.
+3. [Spring AI Documentation — Versioned Javadocs](https://docs.spring.io/spring-ai/docs/): select `2.1.0/`, `2.0.3/`, or the exact version in use.
+4. [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluator contract, relevance/fact-checking usage, and RAG examples; always cross-check Javadoc when copying.
+5. [Spring AI 2.1 — FactCheckingEvaluator Javadoc](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): builder/factory and public methods for that branch.
+6. [Spring AI — EvaluationRequest Javadoc](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructor signature example; re-check the version shown on the page.
+7. [Spring AI — GitHub Source Releases](https://github.com/spring-projects/spring-ai/tags): inspect source by fixed tag rather than equating `main` with a release.
+8. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics, traces, and operational data to correlate with evaluation results.
 
-*Chữ ký và hành vi ở bài học được dùng để minh họa quy trình đọc API theo phiên bản. API thực tế trong dự án phụ thuộc artifact đã resolve; sau mỗi lần nâng cấp phải xác minh Javadoc, source tag và kiểm thử tương ứng trước khi kết luận một implementation vẫn có hành vi cũ.*
+*Signatures and behaviors in this lesson illustrate a version-aware API reading workflow. Actual project APIs depend on resolved artifacts; after every upgrade, verify the corresponding Javadoc, source tag, and tests before assuming an implementation still behaves the same way.*

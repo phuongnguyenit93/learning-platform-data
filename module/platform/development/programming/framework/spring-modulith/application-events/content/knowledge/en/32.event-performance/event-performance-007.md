@@ -1,40 +1,40 @@
-# Batch processing
+# Batch Processing
 
-Khi số lượng application events tăng, xử lý từng event một có thể tạo nhiều lần gọi database, nhiều lần mở transaction và nhiều lần gửi message nhỏ. **Batch processing** gom một nhóm event hoặc bản ghi để xử lý trong một lượt, giúp giảm overhead và tăng throughput. Tuy nhiên, batch cũng làm tăng lượng dữ liệu nằm trong bộ nhớ, kéo dài transaction và mở rộng phạm vi ảnh hưởng khi một phần tử lỗi.
+As application event volume grows, processing events one by one can generate many database calls, frequent transaction openings, and numerous small message sends. **Batch processing** groups a set of events or records to process in a single pass, reducing overhead and increasing throughput. However, batching also increases in-memory data, lengthens transactions, and widens the blast radius when a single element fails.
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, cần phân biệt batching ở tầng ứng dụng, tầng lưu trữ projection và tầng message broker. Mỗi tầng có ranh giới xác nhận khác nhau. Một batch chỉ được coi là hoàn tất khi mọi phần tử đã được xử lý hoặc đã được chuyển sang trạng thái lỗi bền vững theo policy.
+In **SPRING_MODULITH_APPLICATION_EVENTS**, distinguish batching at the application layer, the projection storage layer, and the message broker layer. Each layer has different confirmation boundaries. A batch is considered complete only when every element has been processed or transitioned into a durable error state according to policy.
 
-## 1. Batch processing giải quyết vấn đề gì?
+## 1. What Problem Does Batch Processing Solve?
 
-Giả sử một listener nhận 1.000 event và mỗi event thực hiện một câu lệnh update riêng. Cách xử lý tuần tự có thể tạo 1.000 lần round-trip tới database. Nếu gom 100 event vào một batch, ứng dụng có thể giảm số lần round-trip đáng kể.
+Suppose a listener receives 1,000 events and each event executes its own update statement. Sequential handling can trigger 1,000 database round trips. By grouping 100 events into a batch, the application can significantly reduce round trips.
 
-Lợi ích thường thấy:
+Common benefits:
 
-- Giảm số lần gọi database hoặc broker.
-- Tận dụng prepared statement và network round-trip hiệu quả hơn.
-- Tăng throughput khi workload có nhiều thao tác nhỏ tương tự nhau.
-- Giảm overhead tạo transaction nếu nhóm thao tác có thể dùng chung transaction.
-- Dễ điều tiết lưu lượng bằng batch size và số worker đồng thời.
+- Reduces database or broker calls.
+- Uses prepared statements and network round trips more efficiently.
+- Increases throughput when workloads involve many similar small operations.
+- Reduces transaction creation overhead when operations can share a transaction.
+- Makes traffic throttling easier via batch size and concurrent worker count.
 
-Batch không tự làm thuật toán nhanh hơn trong mọi trường hợp. Nếu thao tác bị giới hạn bởi một truy vấn chậm, một dịch vụ ngoài hoặc một hot partition, gom thêm event có thể chỉ làm tăng độ trễ. Cần đo bottleneck trước khi tăng batch size.
+Batching does not automatically speed up every workload. If an operation is bound by a slow query, an external service, or a hot partition, grouping more events may merely add latency. Measure the bottleneck before increasing batch size.
 
-## 2. Phân biệt event, batch và batch event
+## 2. Distinguish Event, Batch, and Batch Event
 
-Có ba khái niệm khác nhau:
+There are three distinct concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Event đơn | Một sự kiện nghiệp vụ độc lập | Một đơn hàng được thanh toán |
-| Batch xử lý | Một nhóm event độc lập được xử lý cùng lượt | Worker đọc 100 event pending rồi cập nhật projection |
-| Batch event | Một event envelope chứa nhiều item nghiệp vụ | Một event StockSnapshotImported chứa danh sách nhiều dòng tồn kho |
+| Single event | One independent business occurrence | An order is paid |
+| Processing batch | A group of independent events processed in one pass | A worker reads 100 pending events and updates a projection |
+| Batch event | One event envelope containing multiple business items | A StockSnapshotImported event containing a list of inventory lines |
 
-Thông thường, nên giữ mỗi application event đại diện cho một sự kiện nghiệp vụ. Batch xử lý là chi tiết thực thi, không nhất thiết phải thay đổi contract event. Điều này giúp consumer có thể retry, audit và deduplicate từng event.
+Normally, each application event should represent a single business event. Processing in batches is an execution detail that does not need to change the event contract. This lets consumers retry, audit, and deduplicate per event.
 
-Batch event chỉ phù hợp khi nghiệp vụ thực sự xem cả nhóm là một đơn vị, ví dụ hoàn tất một lần import snapshot. Khi đó contract phải quy định rõ tính nguyên tử: toàn bộ batch thành công hay từng item có kết quả riêng. Không gộp nhiều event độc lập thành một payload lớn chỉ để giảm số message nếu điều đó làm mất khả năng xử lý lỗi theo từng event.
+A batch event only fits when business semantics genuinely treat the entire group as one unit, such as completing a snapshot import. The contract must then explicitly define atomicity: whether the whole batch succeeds together or each item has an independent outcome. Do not merge unrelated events into one large payload solely to cut message counts if doing so sacrifices per-event error handling.
 
-## 3. Batching nằm ở những tầng nào?
+## 3. At Which Layers Does Batching Sit?
 
-Một luồng event có thể batching tại nhiều điểm:
+An event flow can batch at several points:
 
 ~~~text
 Application events
@@ -49,7 +49,7 @@ Batch worker
 Projection database batch write
        |
        v
-Outbox (nếu cần side effect ngoài DB)
+Outbox (if side effects outside the DB are needed)
        |
        v
 Kafka producer batching
@@ -61,18 +61,18 @@ Kafka topic
 Kafka batch consumer
 ~~~
 
-Các tầng này có mục tiêu riêng:
+These layers serve distinct goals:
 
-- **Application batching:** gom event đã được lưu bền vững để worker xử lý theo nhóm.
-- **Database batching:** thực hiện nhiều insert/update bằng một batch API hoặc một transaction.
-- **Producer batching:** client Kafka gom nhiều record trước khi gửi request tới broker.
-- **Consumer batching:** consumer lấy nhiều record trong một lần poll và xử lý theo nhóm.
+- **Application batching:** collecting durably stored events for workers to process in groups.
+- **Database batching:** executing multiple inserts/updates via a batch API or shared transaction.
+- **Producer batching:** Kafka client grouping multiple records before sending a request to the broker.
+- **Consumer batching:** consumer fetching multiple records in a single poll and processing them as a group.
 
-Không cần bật batching ở tất cả các tầng. Hãy chọn điểm gây overhead thực tế. Ví dụ, database batch write có thể đủ nếu listener đang tốn nhiều round-trip; producer batching có thể hữu ích khi gửi nhiều record nhỏ; consumer batching có thể tăng throughput khi xử lý record độc lập.
+There is no need to enable batching at every layer. Pick the point causing real overhead. For example, database batch writes may suffice if listeners spend too much on round trips; producer batching helps when sending many small records; consumer batching can lift throughput when processing independent records.
 
-## 4. Spring Modulith listener không tự động là batch listener
+## 4. Spring Modulith Listeners Are Not Automatically Batch Listeners
 
-Một listener Spring Modulith thường nhận một application event theo phương thức handler:
+A Spring Modulith listener typically receives one application event per handler method invocation:
 
 ~~~java
 @Component
@@ -91,13 +91,13 @@ class OrderProjectionListener {
 }
 ~~~
 
-Annotation **@ApplicationModuleListener** giúp tổ chức listener theo cơ chế Spring Modulith, bao gồm semantics xử lý sau commit và bất đồng bộ theo cấu hình phù hợp. Không nên giả định rằng framework tự gom nhiều publication thành một lời gọi method nhận List.
+The **@ApplicationModuleListener** annotation organizes listeners using Spring Modulith mechanisms, including post-commit and asynchronous execution semantics per appropriate configuration. Do not assume the framework automatically groups multiple publications into a single method call accepting a List.
 
-Nếu muốn gom nhiều event, cần tạo một tầng tích lũy hoặc durable inbox riêng. Listener có thể ghi event vào inbox trong transaction ngắn; worker đọc nhiều dòng pending rồi xử lý theo batch. Listener chỉ nên kết thúc thành công sau khi event đã được xử lý hoặc đã được bàn giao bền vững cho inbox. Không ghi vào một queue trong bộ nhớ rồi trả về thành công, vì process restart có thể làm mất các event đã được registry đánh dấu hoàn tất.
+To group multiple events, build a separate accumulation layer or durable inbox. The listener can write events into the inbox in a short transaction; a worker then reads pending rows and processes them in batches. The listener should only complete successfully after the event has been processed or durably handed off to the inbox. Never write to an in-memory queue and return success, because a process restart can lose events already marked complete by the registry.
 
-## 5. Thiết kế durable inbox cho batch worker
+## 5. Designing a Durable Inbox for Batch Workers
 
-Một inbox lưu event cần xử lý và trạng thái của từng event. Khóa duy nhất theo consumer và event ID ngăn cùng event được ghi nhận nhiều lần:
+An inbox stores events needing processing along with per-event status. A unique key on consumer and event ID prevents the same event from being recorded twice:
 
 ~~~sql
 CREATE TABLE event_inbox (
@@ -116,7 +116,7 @@ CREATE TABLE event_inbox (
 );
 ~~~
 
-Listener nhận event và lưu vào inbox:
+The listener receives the event and persists it to the inbox:
 
 ~~~java
 @Component
@@ -142,13 +142,13 @@ class OrderInboxListener {
 }
 ~~~
 
-Ví dụ minh họa; repository cần thực hiện insert có unique constraint và xử lý duplicate một cách nguyên tử. Việc ghi inbox nên cùng transaction với listener để khi insert thất bại, publication không bị coi là đã bàn giao thành công.
+Illustrative example; the repository must perform inserts backed by a unique constraint and handle duplicates atomically. Writing to the inbox should share the listener's transaction so that if the insert fails, the publication is not treated as successfully handed off.
 
-Sau khi inbox commit, batch worker có thể xử lý độc lập. Khi đó Event Publication Registry theo dõi việc event đã được bàn giao tới listener; inbox theo dõi công việc projection còn pending. Hai trạng thái có ý nghĩa khác nhau.
+Once the inbox transaction commits, the batch worker can process independently. At that point, the Event Publication Registry tracks that the event was delivered to the listener; the inbox tracks pending projection work. The two statuses carry different meanings.
 
-## 6. Claim batch an toàn khi chạy nhiều worker
+## 6. Claiming Batches Safely Across Multiple Workers
 
-Nếu có nhiều instance cùng chạy batch worker, chúng không được claim cùng một event. Một cách triển khai với PostgreSQL là dùng row-level lock và SKIP LOCKED:
+When multiple instances run batch workers concurrently, they must not claim the same event. One PostgreSQL implementation uses row-level locks and SKIP LOCKED:
 
 ~~~sql
 SELECT consumer_name, event_id, payload
@@ -160,44 +160,44 @@ FOR UPDATE SKIP LOCKED
 LIMIT :batch_size;
 ~~~
 
-Trong transaction ngắn, worker chọn một nhóm dòng và chuyển chúng sang trạng thái đang xử lý hoặc gắn lease. Các worker khác sẽ bỏ qua dòng đang bị khóa và lấy nhóm khác.
+In a short transaction, a worker selects a batch of rows and transitions them to in-progress status or attaches a lease. Other workers skip locked rows and pick up a different group.
 
-Nếu transaction không thể giữ lock trong suốt quá trình xử lý, dùng lease:
+If a transaction cannot hold locks throughout processing, use leases:
 
-- Claim các dòng và ghi worker ID cùng lease expiration.
-- Commit claim để giải phóng transaction.
-- Xử lý batch ngoài transaction claim.
-- Hoàn tất hoặc lên lịch retry trong transaction riêng.
-- Worker khác chỉ được lấy lại dòng khi lease hết hạn.
+- Claim the rows and record the worker ID alongside a lease expiration timestamp.
+- Commit the claim to release the transaction.
+- Process the batch outside the claim transaction.
+- Finalize completion or schedule a retry in a separate transaction.
+- Another worker may reclaim rows only once the lease expires.
 
-Lease phải có timeout và cơ chế gia hạn nếu xử lý batch lâu. Nếu worker dừng đột ngột, lease hết hạn để event có thể được tiếp quản. Không giữ transaction database mở trong lúc gọi HTTP hoặc chờ broker.
+Leases must have a timeout and a renewal mechanism if batch processing runs long. If a worker crashes, the lease expires so events can be picked up again. Do not hold a database transaction open while making HTTP calls or waiting on a broker.
 
-Cú pháp SKIP LOCKED phụ thuộc database. Với hệ quản trị khác, dùng cơ chế claim tương đương như optimistic update có điều kiện hoặc queue partitioning.
+SKIP LOCKED syntax is database-specific. For other database engines, use an equivalent claim mechanism such as conditional optimistic updates or queue partitioning.
 
-## 7. Chọn batch size và thời gian chờ
+## 7. Choosing Batch Size and Wait Time
 
-Batch size là số event tối đa xử lý trong một lượt. Batch lớn giảm overhead trên mỗi event nhưng tăng memory, thời gian xử lý và phạm vi rollback.
+Batch size is the maximum number of events processed in one pass. Larger batches lower per-event overhead but increase memory usage, processing duration, and rollback scope.
 
-Cần cân nhắc nhiều giới hạn:
+Multiple trade-offs must be weighed:
 
-| Yếu tố | Tác động khi batch quá lớn |
+| Factor | Impact When Batch Is Too Large |
 |---|---|
-| Memory | Payload và object được giữ đồng thời nhiều hơn |
-| Transaction duration | Lock và connection bị giữ lâu hơn |
-| Failure scope | Một lỗi có thể làm nhiều event phải retry |
-| Latency | Event đầu batch phải chờ đủ nhóm hoặc timeout |
-| Database load | Burst ghi lớn có thể làm nghẽn connection pool và I/O |
-| Fairness | Một nhóm lớn có thể chiếm worker lâu, làm event khác chờ |
+| Memory | More payloads and objects held concurrently |
+| Transaction duration | Locks and connections held longer |
+| Failure scope | One error can force many events to retry |
+| Latency | First event in a batch waits for a full group or timeout |
+| Database load | Large write bursts can saturate connection pools and I/O |
+| Fairness | One large batch can occupy a worker for a long time, delaying other events |
 
-Có thể bắt đầu bằng batch size nhỏ, đo throughput và p95/p99 processing latency rồi điều chỉnh. Các giá trị như 50, 100 hoặc 500 chỉ là điểm thử nghiệm, không phải mặc định đúng cho mọi hệ thống.
+Start with a small batch size, measure throughput and p95/p99 processing latency, and adjust incrementally. Values such as 50, 100, or 500 are starting points for experiments, not universal defaults.
 
-Nên có cả ngưỡng số lượng và thời gian gom batch. Ví dụ, worker xử lý khi đủ 100 event hoặc khi event cũ nhất đã chờ 500 ms. Điều này cân bằng throughput và latency khi lưu lượng thấp.
+Combine both a count threshold and a batching wait timeout. For example, a worker flushes when 100 events accumulate or when the oldest event has waited 500 ms. This balances throughput with latency during low traffic.
 
-Không chờ vô hạn để đủ batch. Với traffic thấp, timer flush bảo đảm event vẫn được xử lý trong giới hạn thời gian nghiệp vụ.
+Never wait indefinitely to fill a batch. At low traffic, a flush timer ensures events still process within business latency bounds.
 
-## 8. Batch write với JdbcTemplate
+## 8. Batch Writes with JdbcTemplate
 
-Với nhiều thao tác tương tự, JdbcTemplate hỗ trợ batchUpdate để giảm số lần round-trip:
+For many similar operations, JdbcTemplate supports batchUpdate to reduce round trips:
 
 ~~~java
 @Repository
@@ -237,24 +237,24 @@ class OrderProjectionBatchWriter {
 }
 ~~~
 
-Ví dụ dùng cú pháp upsert PostgreSQL và batch API của Spring JDBC. Cần điều chỉnh SQL, kiểu dữ liệu và batch API theo database cùng phiên bản Spring đang dùng.
+This example uses PostgreSQL upsert syntax and Spring JDBC's batch API. Adapt the SQL, data types, and batch API to your specific database and Spring version.
 
-Batch write không tự bảo đảm event không bị áp dụng lặp. Nếu một event được gửi lại, câu lệnh upsert phải có version guard hoặc inbox deduplication. Với phép cộng dồn, phải ghi nhận event ID đã xử lý trong cùng transaction trước khi áp dụng hiệu ứng.
+Batch writes do not automatically prevent duplicate event application. If an event is redelivered, the upsert statement needs a version guard or inbox deduplication. For cumulative arithmetic updates, record the processed event ID in the same transaction before applying the delta.
 
-## 9. Batch với JPA và persistence context
+## 9. Batching with JPA and the Persistence Context
 
-Khi dùng JPA, gọi save cho nhiều entity không đồng nghĩa tất cả được gửi xuống database bằng một batch statement. Hibernate cần được cấu hình JDBC batching và entity phải được flush theo nhóm.
+With JPA, calling save on many entities does not mean they are all sent to the database in a single batch statement. Hibernate must be configured for JDBC batching, and entities must be flushed in groups.
 
-Một số điểm cần chú ý:
+Key points to watch:
 
-- Cấu hình batch size phù hợp trong Hibernate.
-- Dùng flush định kỳ để gửi SQL xuống database.
-- Dùng clear định kỳ để giải phóng persistence context.
-- Tránh giữ hàng chục nghìn managed entity trong một transaction.
-- Kiểm tra loại ID generation vì một số chiến lược có thể hạn chế JDBC insert batching.
-- Đo SQL thực tế để xác nhận batch được sử dụng.
+- Configure an appropriate batch size in Hibernate.
+- Call flush periodically to send SQL to the database.
+- Call clear periodically to free the persistence context.
+- Avoid holding tens of thousands of managed entities inside a single transaction.
+- Check ID generation strategies, as some strategies restrict JDBC insert batching.
+- Inspect actual executed SQL to confirm batching is active.
 
-Ví dụ vòng lặp theo chunk:
+Example loop by chunk:
 
 ~~~java
 @Transactional
@@ -276,77 +276,77 @@ public void persistChunk(List<OrderSummary> summaries) {
 }
 ~~~
 
-Con số 100 là minh họa. Nếu phương thức được gọi với một danh sách rất lớn, transaction vẫn bao trùm toàn bộ phương thức dù persistence context được clear. Muốn giới hạn transaction duration, chia danh sách thành chunk và gọi mỗi chunk qua một transaction riêng.
+The number 100 is illustrative. If the method is invoked with a huge list, the transaction still spans the entire method even though the persistence context is cleared. To cap transaction duration, split the list into chunks and invoke each chunk in its own transaction.
 
-Cũng cần lưu ý rằng merge có thể phát sinh SELECT tùy mapping và trạng thái entity. Với bulk projection write, JdbcTemplate hoặc native upsert đôi khi phù hợp hơn JPA entity lifecycle.
+Also note that merge can issue SELECT queries depending on mappings and entity state. For bulk projection writes, JdbcTemplate or native upserts often fit better than the JPA entity lifecycle.
 
-## 10. Chọn ranh giới transaction theo chunk
+## 10. Choosing Transaction Boundaries per Chunk
 
-Có hai cách phổ biến:
+There are two common approaches:
 
-| Cách | Ưu điểm | Đánh đổi |
+| Approach | Advantage | Trade-off |
 |---|---|---|
-| Một transaction cho cả batch | Tất cả thành công hoặc rollback cùng nhau | Transaction dài, lock lâu, một lỗi làm rollback toàn bộ |
-| Một transaction cho mỗi chunk | Giới hạn phạm vi rollback và thời gian giữ tài nguyên | Một batch tổng thể có thể hoàn thành một phần |
+| One transaction for the whole batch | Everything succeeds or rolls back together | Long transactions, long locks, one error rolls back everything |
+| One transaction per chunk | Bounds rollback scope and resource hold time | An overall batch may complete partially |
 
-Với batch 1.000 event, có thể chia thành 10 chunk, mỗi chunk 100 event và một transaction riêng. Nếu chunk thứ 7 thất bại, các chunk đã commit vẫn được giữ; worker chỉ cần tiếp tục các event còn pending hoặc retry.
+A batch of 1,000 events can be divided into 10 chunks of 100 events, each in a separate transaction. If the 7th chunk fails, earlier committed chunks stay intact; the worker only needs to continue or retry the remaining pending events.
 
-Không đánh dấu cả batch hoàn tất trước khi các chunk đã được ghi nhận. Trạng thái từng event hoặc từng chunk cần đủ chi tiết để phục hồi sau crash. Nếu có side effect ngoài database, ghi outbox trong cùng transaction với projection rồi gửi bằng worker riêng.
+Do not mark the entire batch complete before all chunks are persisted. Per-event or per-chunk status must remain granular enough to recover after a crash. If external side effects exist outside the database, write to an outbox in the same transaction as the projection and dispatch via a separate worker.
 
-## 11. Xử lý lỗi trong batch
+## 11. Handling Errors Inside a Batch
 
-Một batch có thể chứa nhiều event độc lập. Khi một event lỗi, cần chọn một trong hai semantics:
+A batch can contain many independent events. When one event fails, choose between two semantics:
 
-- **All-or-nothing:** cả batch rollback nếu một item lỗi. Phù hợp khi các item tạo thành một đơn vị nghiệp vụ nguyên tử.
-- **Per-item result:** từng event có kết quả riêng; item thành công được hoàn tất, item lỗi được retry hoặc quarantine. Phù hợp với các event độc lập.
+- **All-or-nothing:** the whole batch rolls back if any item fails. Fits when items form one atomic business unit.
+- **Per-item result:** each event has its own outcome; successful items complete, while failed items are retried or quarantined. Fits independent events.
 
-Không để một poison event chặn mãi các event khác nếu nghiệp vụ cho phép xử lý độc lập. Có thể tách batch khi gặp lỗi để xác định item gây lỗi, nhưng cần giới hạn số lần chia nhỏ để tránh chi phí retry tăng theo cấp số nhân.
+Never let a single poison event block other events indefinitely if business semantics allow independent processing. You can split a batch on failure to isolate the failing item, while capping split attempts to prevent exponential retry overhead.
 
-Một chiến lược thực tế:
+A practical strategy:
 
-1. Thử ghi batch trong transaction.
-2. Nếu thành công, đánh dấu tất cả item đã xử lý.
-3. Nếu thất bại do lỗi tạm thời của database, retry cả chunk sau backoff.
-4. Nếu lỗi do dữ liệu của một item, chia nhỏ chunk hoặc xử lý từng item để xác định record lỗi.
-5. Chuyển item lỗi vĩnh viễn sang quarantine, giữ nguyên event ID và lý do.
-6. Chỉ xác nhận item thành công sau khi dữ liệu và trạng thái inbox đã commit.
+1. Attempt to write the batch in a transaction.
+2. On success, mark all items processed.
+3. On transient database failure, retry the whole chunk after backoff.
+4. On a data error from a single item, split the chunk or process items individually to isolate the bad record.
+5. Move permanently failing items to quarantine, preserving the event ID and failure reason.
+6. Confirm item success only after both business data and inbox status have committed.
 
-Không bắt exception trong batch rồi đánh dấu toàn bộ item thành công. Kết quả từng phần phải được biểu diễn rõ ràng trong persistence.
+Never catch an exception in a batch and mark all items successful. Partial outcomes must be represented explicitly in persistence.
 
-## 12. Idempotency và xử lý batch lặp
+## 12. Idempotency and Re-processing Batches
 
-Batch worker có thể dừng sau khi database commit nhưng trước khi cập nhật trạng thái inbox hoặc xác nhận message ở broker. Khi khởi động lại, một số item có thể được xử lý lại.
+A batch worker can crash after committing to the database but before updating inbox status or acknowledging broker messages. On restart, some items may be processed again.
 
-Cần thiết kế idempotency ở cấp từng event:
+Design idempotency at the individual event level:
 
-- Inbox có unique constraint theo consumer và event ID.
-- Projection lưu aggregate version hoặc sequence đã áp dụng.
-- Upsert chỉ cập nhật khi event mới hơn.
-- Phép cộng dồn dùng ledger hoặc deduplication trước khi cộng.
-- Replay giữ nguyên event ID.
-- Trạng thái inbox và projection update nằm trong cùng transaction khi cùng database.
+- The inbox has a unique constraint on consumer and event ID.
+- Projections store the applied aggregate version or sequence.
+- Upserts update only when the incoming event is newer.
+- Cumulative operations use a ledger or deduplication check before adding.
+- Replays preserve the original event ID.
+- Inbox status and projection updates share the same transaction when stored in the same database.
 
-Không chỉ lưu một batch ID rồi coi cả batch là đã xử lý. Nếu batch được chia lại hoặc thứ tự item thay đổi, batch ID không đủ để nhận diện từng event đã hoàn tất.
+Do not merely record a batch ID and treat the entire batch as processed. If a batch is re-grouped or item order changes, a batch ID cannot reliably identify which individual events finished.
 
-Nếu batch chứa event của nhiều aggregate, mỗi aggregate cần version guard riêng. Không dùng một version chung cho toàn batch.
+If a batch contains events from multiple aggregates, each aggregate needs its own version guard. Do not apply a single version check across the entire batch.
 
-## 13. Ordering khi xử lý song song
+## 13. Ordering Under Concurrent Processing
 
-Batching và concurrency có thể làm thay đổi thứ tự xử lý. Nếu các event độc lập, có thể phân phối chúng cho nhiều worker. Nếu event của cùng aggregate cần tuần tự, phải giữ chúng cùng partition hoặc cùng khóa xử lý.
+Batching and concurrency can alter processing order. If events are independent, they can be distributed across multiple workers. If events for the same aggregate require sequential handling, keep them on the same partition or processing key.
 
-Một số cách:
+Common approaches:
 
-- Group event theo aggregate ID trước khi xử lý.
-- Giữ thứ tự version trong từng nhóm.
-- Chạy song song giữa các aggregate nhưng tuần tự bên trong một aggregate.
-- Dùng Kafka key theo aggregate để các record liên quan đi cùng partition.
-- Phát hiện version gap và chờ hoặc retry thay vì áp dụng delta sai thứ tự.
+- Group events by aggregate ID before processing.
+- Preserve version order within each group.
+- Run in parallel across aggregates while keeping execution sequential within an aggregate.
+- Use aggregate-based Kafka keys so related records land on the same partition.
+- Detect version gaps and wait or retry instead of applying deltas out of order.
 
-Không giả định ORDER BY received_at đủ để bảo đảm thứ tự nghiệp vụ. Timestamp có thể trùng hoặc lệch. Dùng aggregate version/sequence nếu nguồn cung cấp.
+Do not assume ORDER BY received_at guarantees business order. Timestamps can collide or skew. Use aggregate version/sequence when provided by the source.
 
-## 14. Batching ở Kafka producer và consumer
+## 14. Batching in Kafka Producers and Consumers
 
-Kafka producer có thể tự gom record thành batch theo partition trước khi gửi. Một số cấu hình quan trọng:
+Kafka producers can automatically batch records per partition before sending. Key configuration settings:
 
 ~~~yaml
 spring:
@@ -358,9 +358,9 @@ spring:
         compression.type: zstd
 ~~~
 
-Các giá trị trên chỉ là ví dụ. batch.size là ngưỡng kích thước batch theo byte; linger.ms cho producer thêm thời gian gom record trước khi gửi; compression.type chọn thuật toán nén. Tăng linger có thể tăng throughput nhưng cũng tăng latency. Batch của producer được gom theo partition, không phải một transaction nghiệp vụ của nhiều event.
+The values above are illustrative only. batch.size is the batch size threshold in bytes; linger.ms gives the producer extra time to accumulate records before sending; compression.type selects the compression algorithm. Increasing linger can increase throughput while also increasing latency. Producer batches are grouped per partition, not as a business transaction spanning multiple events.
 
-Ở consumer, Spring Kafka có thể cấu hình batch listener để nhận nhiều record trong một lần poll:
+On the consumer side, Spring Kafka can configure a batch listener to receive multiple records in one poll:
 
 ~~~java
 @KafkaListener(
@@ -372,85 +372,84 @@ void consume(List<StockReserved> events) {
 }
 ~~~
 
-Ví dụ cần được dùng với container factory đã bật batch listener và deserializer phù hợp. Cấu hình factory, acknowledgment mode và API có thể khác theo phiên bản Spring Kafka.
+This example must be paired with a container factory configured for batch listening and an appropriate deserializer. Factory settings, acknowledgment modes, and APIs may differ by Spring Kafka version.
 
-Nếu consumer batch listener xử lý xong một phần rồi thất bại, cần hiểu chính xác offset nào được commit và record nào sẽ được giao lại. Có thể chọn xử lý toàn batch hoặc per-record acknowledgment/error handling tùy yêu cầu. Không commit offset cho record chưa được xử lý hoặc chưa được lưu bền vững vào inbox/DLT.
+If a consumer batch listener processes part of a batch and then fails, understand precisely which offsets are committed and which records will be redelivered. Depending on requirements, handle the entire batch atomically or use per-record acknowledgment/error handling. Never commit offsets for records that were neither processed nor durably saved to an inbox/DLT.
 
-## 15. Backpressure và giới hạn tài nguyên
+## 15. Backpressure and Resource Limits
 
-Nếu producer phát event nhanh hơn tốc độ consumer xử lý, backlog sẽ tăng. Tăng batch size không giải quyết được chênh lệch throughput kéo dài.
+If producers emit events faster than consumers can process them, the backlog grows. Raising batch size cannot resolve a sustained throughput deficit.
 
-Cần kiểm soát:
+Control:
 
-- Số batch worker đồng thời.
-- Batch size tối đa và thời gian gom batch.
-- Số request database đồng thời.
-- Connection pool và giới hạn I/O.
-- Kafka consumer max.poll.records và max.poll.interval.ms phù hợp thời gian xử lý.
-- Tốc độ retry và concurrency tới dependency ngoài.
-- Ngưỡng backlog kích hoạt giảm tốc producer hoặc cảnh báo.
+- Concurrent batch worker count.
+- Maximum batch size and batch accumulation wait time.
+- Concurrent database requests.
+- Connection pools and I/O limits.
+- Kafka consumer max.poll.records and max.poll.interval.ms aligned with processing duration.
+- Retry rates and concurrency toward external dependencies.
+- Backlog thresholds that trigger producer throttling or alerts.
 
-Khi backlog tăng, có thể giảm concurrency ở dependency đang quá tải, tăng worker nếu còn tài nguyên, hoặc tạm dừng một số luồng không khẩn cấp. Tăng consumer count vượt số partition không làm tăng song song cho một topic nếu không có thêm partition hoặc topic phù hợp.
+When backlogs climb, reduce concurrency toward overloaded dependencies, add workers if spare resources exist, or pause non-urgent lanes. Raising consumer count past partition count does not increase parallelism on a topic without adding partitions or topics.
 
-Backpressure nên lan truyền có kiểm soát. Tránh để worker lấy một batch lớn rồi giữ toàn bộ trong memory trong khi database đang chậm.
+Backpressure should propagate cleanly. Avoid letting workers pull massive batches and hold them in memory while the database is slow.
 
-## 16. Quan sát batch processing
+## 16. Observing Batch Processing
 
-Cần đo cả throughput lẫn latency và tỷ lệ lỗi:
+Measure throughput alongside latency and error rates:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| event_batch_size | Số event thực tế trong mỗi batch |
-| event_batch_duration | Thời gian xử lý một batch |
-| event_batch_items_total | Tổng số item đã xử lý |
-| event_batch_failure_total | Số batch thất bại |
-| event_batch_partial_failure_total | Số batch có item lỗi |
-| event_batch_retry_total | Số lần retry batch/chunk |
-| event_batch_queue_depth | Số item đang chờ |
-| event_batch_oldest_age | Tuổi item chờ lâu nhất |
-| projection_write_duration | Thời gian ghi projection |
-| kafka_consumer_lag | Độ trễ consumer so với log mới nhất |
+| event_batch_size | Actual number of events in each batch |
+| event_batch_duration | Duration to process one batch |
+| event_batch_items_total | Total items processed |
+| event_batch_failure_total | Number of failed batches |
+| event_batch_partial_failure_total | Number of batches with failing items |
+| event_batch_retry_total | Number of batch/chunk retries |
+| event_batch_queue_depth | Number of items waiting |
+| event_batch_oldest_age | Age of the oldest waiting item |
+| projection_write_duration | Duration of projection writes |
+| kafka_consumer_lag | Consumer lag behind the latest log offset |
 
-Log nên có batch ID, worker ID, số item, thời gian bắt đầu/kết thúc, số thành công, số retry và danh sách event ID lỗi khi cần điều tra. Không ghi toàn bộ payload.
+Logs should capture batch ID, worker ID, item count, start/end timestamps, success count, retry count, and failed event IDs when investigating. Do not log full payloads.
 
-Không dùng batch ID, event ID hoặc aggregate ID làm metric tag vì cardinality cao. Có thể dùng event type, destination, consumer group và outcome làm tag.
+Do not use batch ID, event ID, or aggregate ID as metric tags because of high cardinality. Use event type, destination, consumer group, and outcome as tags.
 
-## 17. Kiểm thử batch processing
+## 17. Testing Batch Processing
 
-Kiểm thử nên xác minh cả kết quả dữ liệu và hành vi phục hồi:
+Tests should verify both data outcomes and recovery behavior:
 
-1. Batch nhỏ hơn batch size vẫn được flush khi hết thời gian chờ.
-2. Batch đạt giới hạn item được xử lý ngay.
-3. Batch write tạo đúng dữ liệu và giảm số lần gọi persistence theo thiết kế.
-4. Event duplicate không tạo side effect lặp.
-5. Một item lỗi được xử lý theo semantics all-or-nothing hoặc per-item đã chọn.
-6. Worker dừng giữa batch có thể phục hồi từ trạng thái bền vững.
-7. Hai worker đồng thời không claim cùng một item.
-8. Event cùng aggregate giữ đúng ordering/version.
-9. Transaction rollback không để inbox đánh dấu hoàn tất khi projection chưa commit.
-10. Kafka offset chỉ commit sau khi batch hoặc item đã xử lý/lưu lỗi bền vững.
-11. Backpressure giới hạn concurrency và queue growth.
-12. Batch size thay đổi không làm sai kết quả nghiệp vụ.
+1. Batches smaller than max batch size still flush when the wait timer expires.
+2. Batches reaching the item limit process immediately.
+3. Batch writes produce accurate data and reduce persistence calls as designed.
+4. Duplicate events do not cause duplicate side effects.
+5. A failing item follows the chosen all-or-nothing or per-item semantics.
+6. A worker stopping mid-batch recovers cleanly from durable state.
+7. Two concurrent workers do not claim the same item.
+8. Events for the same aggregate maintain proper ordering/versioning.
+9. Transaction rollbacks do not let the inbox mark completion when projections did not commit.
+10. Kafka offsets commit only after the batch or items are processed or durably recorded as errors.
+11. Backpressure bounds concurrency and queue growth.
+12. Varying batch sizes does not change business outcomes.
 
-Dùng database và broker test phù hợp để xác minh locking, batch SQL, acknowledgment và offset. Mock repository có thể kiểm tra orchestration nhưng không chứng minh batching thực sự được database driver thực hiện.
+Use appropriate test databases and brokers to verify locking, batch SQL, acknowledgments, and offsets. Mock repositories can verify orchestration, but they do not prove batching is actually performed by the database driver.
 
-## 18. Checklist trước khi đưa batch vào production
+## 18. Pre-Production Batch Checklist
 
-Trước khi bật batch processing, xác nhận:
+Before enabling batch processing in production, confirm:
 
-- Biết rõ tầng nào đang cần batching và bottleneck đã được đo.
-- Event độc lập hay là một batch event nghiệp vụ đã được phân biệt.
-- Listener chỉ xác nhận sau khi event được xử lý hoặc bàn giao bền vững.
-- Inbox có event ID duy nhất và trạng thái từng item.
-- Batch size có giới hạn theo item, byte và thời gian chờ.
-- Claim/lease an toàn khi chạy nhiều worker.
-- Transaction được chia chunk phù hợp với thời gian và phạm vi rollback.
-- Upsert và deduplication bảo đảm idempotency.
-- Ordering theo aggregate được giữ nếu nghiệp vụ yêu cầu.
-- Lỗi từng item, retry, quarantine và replay có policy rõ.
-- Kafka producer/consumer batch và acknowledgment được cấu hình nhất quán.
-- Backpressure, metrics, logs và cảnh báo đã sẵn sàng.
-- Có phương án giảm batch size hoặc tắt worker khi dependency quá tải.
+- You know exactly which layer needs batching and have measured the bottleneck.
+- Independent events vs. business batch events are clearly distinguished.
+- Listeners acknowledge only after events are processed or durably handed off.
+- The inbox has unique event IDs and per-item status tracking.
+- Batch size is bounded by item count, bytes, and wait time.
+- Claiming/leasing is safe across multiple concurrent workers.
+- Transactions are chunked to bound duration and rollback scope.
+- Upserts and deduplication guarantee idempotency.
+- Per-aggregate ordering is preserved when business rules require it.
+- Clear policies exist for per-item failures, retries, quarantine, and replay.
+- Kafka producer/consumer batching and acknowledgments are configured consistently.
+- Backpressure, metrics, logs, and alerts are in place.
+- A mechanism exists to shrink batch size or disable workers when dependencies overload.
 
-Batch processing giúp tăng hiệu quả khi nhiều event cần thực hiện các thao tác tương tự, nhưng chỉ an toàn khi trạng thái từng event vẫn được theo dõi. Kết hợp durable inbox, batch size có giới hạn, transaction theo chunk, idempotency, ordering và backpressure giúp ứng dụng Spring Modulith tăng throughput mà vẫn có thể phục hồi chính xác khi một phần batch gặp lỗi.
-
+Batch processing boosts efficiency when many events execute similar operations, but it is safe only when per-event status continues to be tracked. Combining a durable inbox, bounded batch sizes, chunked transactions, idempotency, ordering, and backpressure enables a Spring Modulith application to increase throughput while still recovering accurately when part of a batch fails.

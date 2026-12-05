@@ -1,31 +1,31 @@
-# Phân biệt mô hình fragment với kiểu triển khai duy nhất theo tên repository cũ
+# Distinguishing the Fragment Model from the Legacy Single Repository-Named Implementation Style
 
-Trong chương **Repository fragment** của Spring Data Commons, có một khác biệt dễ bị bỏ qua: lớp `ProductRepositoryImpl` gắn với repository chính theo quy ước cũ không có cùng vai trò thiết kế với lớp `ProductSearchImpl` triển khai một fragment `ProductSearch`.
+In the **Repository fragments** chapter of Spring Data Commons, there is an easily overlooked distinction: a `ProductRepositoryImpl` class tied to the main repository under the legacy convention does not have the same design role as a `ProductSearchImpl` class implementing a `ProductSearch` fragment.
 
-Cả hai cách đều có thể dùng hậu tố `Impl`. Điểm phân biệt nằm ở **interface nào sở hữu hợp đồng mở rộng, implementation được nhận diện theo tên nào và repository được lắp ghép như thế nào**. Nắm được điều này giúp đọc mã cũ, tránh đặt nhầm tên lớp và chuyển sang mô hình fragment mà vẫn kiểm soát hành vi của ứng dụng.
+Both approaches can use the `Impl` postfix. The distinction lies in **which interface owns the extension contract, which name the implementation is recognized under, and how the repository is composed**. Understanding this helps you read legacy code, avoid misnaming classes, and migrate to the fragment model while keeping application behavior under control.
 
-Bài học thuộc phạm vi Spring Data Commons: cơ chế repository và composition dùng chung giữa các module. Ví dụ truy cập dữ liệu cụ thể dùng Spring Data JPA; các phần dựa trên `EntityManager` phải được thay bằng cơ chế phù hợp nếu dùng MongoDB hoặc kho dữ liệu khác.
+This lesson sits within Spring Data Commons: the repository and composition mechanisms shared across modules. Concrete data access examples use Spring Data JPA; parts relying on `EntityManager` must be replaced with the appropriate mechanism if using MongoDB or another data store.
 
-## 1. Bốn thành phần cần gọi đúng tên
+## 1. Four components to name accurately
 
-Trước khi so sánh, hãy tách rõ các vai trò:
+Before comparing, separate the roles clearly:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Interface repository chính | API ứng dụng sử dụng; kết hợp CRUD, truy vấn và khả năng mở rộng | `ProductRepository` |
-| Interface fragment | Khai báo một nhóm phương thức mở rộng có trách nhiệm rõ ràng | `ProductSearch` |
-| Implementation fragment | Cung cấp phần xử lý cho hợp đồng fragment | `ProductSearchImpl` |
-| Implementation cơ sở của module | Thực hiện các phương thức repository nền theo kho dữ liệu | `SimpleJpaRepository` trong JPA |
+| Main repository interface | API used by the application; combines CRUD, queries, and extensions | `ProductRepository` |
+| Fragment interface | Declares a group of extension methods with a clear responsibility | `ProductSearch` |
+| Fragment implementation | Provides execution logic for the fragment contract | `ProductSearchImpl` |
+| Module's base implementation | Executes foundational repository methods for the data store | `SimpleJpaRepository` in JPA |
 
-`ProductRepository` thường được Spring Data cung cấp dưới dạng proxy. Lớp có hậu tố `Impl` không mặc nhiên là đối tượng thực hiện toàn bộ hợp đồng của proxy đó.
+`ProductRepository` is typically supplied by Spring Data as a proxy. A class with the `Impl` postfix is not automatically the object implementing that entire proxy's contract.
 
-Ví dụ, một `ProductSearchImpl` có thể chỉ thực hiện một phương thức tìm kiếm. Các phương thức CRUD như `findById` và `deleteById` vẫn do những thành phần khác trong composition xử lý.
+For instance, a `ProductSearchImpl` may implement only a single search method. CRUD methods such as `findById` and `deleteById` are still handled by other components in the composition.
 
-Điều tương tự cũng cần được nhớ khi đọc mô hình cũ: một `ProductRepositoryImpl` cung cấp phần mở rộng tùy biến không nhất thiết là lớp Java triển khai mọi phương thức của `JpaRepository`.
+The same point applies when reading the legacy model: a `ProductRepositoryImpl` providing custom extensions is not necessarily a Java class implementing every method of `JpaRepository`.
 
-## 2. Mô hình cũ: tìm một implementation theo tên repository chính
+## 2. Legacy model: looking up one implementation by the main repository's name
 
-Xét một dự án có ba kiểu sau:
+Consider a project with the following three types:
 
 ```text
 ProductRepository
@@ -33,7 +33,7 @@ ProductRepositoryCustom
 ProductRepositoryImpl
 ```
 
-Repository chính kế thừa interface phần mở rộng:
+The main repository extends the extension interface:
 
 ```java
 package com.example.catalog;
@@ -46,7 +46,7 @@ public interface ProductRepository extends
 }
 ```
 
-Interface tùy biến gom các phương thức chưa được CRUD nền đáp ứng:
+The custom interface gathers methods not already satisfied by base CRUD:
 
 ```java
 package com.example.catalog;
@@ -61,7 +61,7 @@ public interface ProductRepositoryCustom {
 }
 ```
 
-Implementation được đặt theo **tên repository chính**:
+The implementation is named after the **main repository name**:
 
 ```java
 package com.example.catalog;
@@ -89,31 +89,31 @@ public class ProductRepositoryImpl implements ProductRepositoryCustom {
 }
 ```
 
-`ProductQueries` là collaborator truy cập dữ liệu dùng trong ví dụ và được triển khai ở phần 5. Việc dùng collaborator cho phép quan sát sự thay đổi cách lắp ghép mà không phải đổi đồng thời câu truy vấn.
+`ProductQueries` is the data-access collaborator used in the example and implemented in Section 5. Using a collaborator lets us observe changes in composition wiring without simultaneously changing the queries.
 
-Ở quy ước cũ, cặp tên đáng chú ý là:
+In the legacy convention, the notable naming pair is:
 
 ```text
 ProductRepository      → ProductRepositoryImpl
-repository chính         phần implementation tùy biến theo tên repository
+main repository          custom implementation named after the repository
 ```
 
-Lớp implementation vẫn có thể hiện thực một interface riêng như `ProductRepositoryCustom`. Đặc điểm nhận diện mô hình cũ trong trường hợp này là tên `ProductRepositoryImpl` được suy ra từ repository chính, thay vì từ interface `ProductRepositoryCustom`.
+The implementation class can still implement a separate interface such as `ProductRepositoryCustom`. The hallmark of the legacy model in this case is that the name `ProductRepositoryImpl` is derived from the main repository rather than from the `ProductRepositoryCustom` interface.
 
-Cách này thường dẫn đến một nơi tập trung mọi phần mở rộng của repository. Khi nhu cầu tăng, cùng một lớp dễ chứa tìm kiếm, thống kê, cập nhật đặc biệt và các thao tác không có cùng trách nhiệm.
+This style often leads to a single dumping ground for every repository extension. As requirements grow, the same class easily accumulates searches, statistics, special updates, and operations sharing no cohesive responsibility.
 
-Đó là vấn đề về ranh giới mở rộng và khả năng kết hợp, không phải khẳng định rằng mọi lớp có tên `RepositoryImpl` đều sai hoặc đều không thể chạy.
+That is an issue of extension boundaries and composability, not a claim that every class named `*RepositoryImpl` is wrong or unable to run.
 
-## 3. Mô hình fragment: repository kết hợp các hợp đồng mở rộng
+## 3. Fragment model: the repository composes extension contracts
 
-Trong mô hình fragment, mỗi nhóm hành vi có một interface cùng implementation tương ứng:
+In the fragment model, each behavior group has its own interface and corresponding implementation:
 
 ```text
 ProductSearch       → ProductSearchImpl
 ProductStatistics   → ProductStatisticsImpl
 ```
 
-Repository chính công bố việc kết hợp hai khả năng đó bằng quan hệ kế thừa interface:
+The main repository declares the composition of both capabilities via interface inheritance:
 
 ```java
 package com.example.catalog;
@@ -127,22 +127,22 @@ public interface ProductRepository extends
 }
 ```
 
-Có thể hình dung cách tổ chức như sau:
+You can visualize the organization as follows:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng sử dụng ProductRepository] --> B[Proxy repository]
-    B --> C[Phương thức CRUD nền]
+    A[Application uses ProductRepository] --> B[Repository proxy]
+    B --> C[Base CRUD methods]
     B --> D[ProductSearchImpl]
     B --> E[ProductStatisticsImpl]
     D --> F[ProductQueries]
     E --> F
-    C --> G[Implementation cơ sở của JPA]
+    C --> G[JPA base implementation]
 ```
 
-Sơ đồ mô tả trách nhiệm, không biểu diễn thứ tự interceptor hay thời điểm thực thi transaction.
+The diagram depicts responsibilities, not interceptor ordering or transaction execution timing.
 
-### 3.1. Interface fragment thứ nhất
+### 3.1. First fragment interface
 
 File `ProductSearch.java`:
 
@@ -180,7 +180,7 @@ public class ProductSearchImpl implements ProductSearch {
 }
 ```
 
-### 3.2. Interface fragment thứ hai
+### 3.2. Second fragment interface
 
 File `ProductStatistics.java`:
 
@@ -213,52 +213,52 @@ public class ProductStatisticsImpl implements ProductStatistics {
 }
 ```
 
-Điểm thay đổi quan trọng là `ProductRepository` không còn phải có một lớp tùy biến mang tên `ProductRepositoryImpl`. Nó được cấu thành từ các fragment mà interface repository đã kế thừa.
+The key shift is that `ProductRepository` no longer needs a custom class named `ProductRepositoryImpl`. It is composed from the fragments extended by the repository interface.
 
-Một fragment riêng lẻ cũng đủ để sử dụng mô hình mới. Không cần có ít nhất hai fragment và cũng không cần tách một lớp chỉ để làm tăng số lượng lớp.
+A single fragment is enough to use the new model. You do not need at least two fragments, nor should you split one class just to inflate class count.
 
-## 4. Bảng so sánh và quy tắc nhận diện
+## 4. Comparison table and identification rules
 
-| Tiêu chí | Kiểu triển khai duy nhất theo tên repository cũ | Mô hình fragment |
+| Criterion | Legacy single repository-named implementation | Fragment model |
 | --- | --- | --- |
-| Điểm neo của quy ước tên | Interface repository chính | Interface fragment |
-| Cặp tên ví dụ | `ProductRepository` và `ProductRepositoryImpl` | `ProductSearch` và `ProductSearchImpl` |
-| Đơn vị tổ chức phần mở rộng | Một implementation tùy biến gắn với repository | Một hoặc nhiều hợp đồng fragment được kết hợp |
-| Cách thể hiện trách nhiệm | Thường gom qua một interface custom tổng hợp | Mỗi fragment có thể có một trách nhiệm riêng |
-| Tái sử dụng | Dễ gắn chặt vào repository ban đầu | Có thể kết hợp lại nếu hợp đồng và implementation phù hợp |
-| Thêm khả năng mở rộng | Thường bổ sung vào khối tùy biến hiện có | Thêm hoặc tái sử dụng fragment tương ứng |
-| Đổi implementation nền của toàn bộ repository | Không phải mục đích mặc định | Cũng không tự thực hiện việc này |
-| Chiến lược cho mã mới | Cần nhận diện để bảo trì và chuyển đổi có kiểm soát | Nên ưu tiên khi cần custom repository composition |
+| Anchor of naming convention | Main repository interface | Fragment interface |
+| Example naming pair | `ProductRepository` and `ProductRepositoryImpl` | `ProductSearch` and `ProductSearchImpl` |
+| Unit of extension organization | One custom implementation tied to the repository | One or more composed fragment contracts |
+| How responsibilities are expressed | Usually grouped under one aggregate custom interface | Each fragment can hold its own distinct responsibility |
+| Reuse | Easily coupled tightly to the original repository | Can be recomposed when contract and implementation fit |
+| Adding new capabilities | Often added to the existing custom block | Add or reuse the corresponding fragment |
+| Replacing base implementation for the entire repository | Not the default purpose | Not automatically performed here either |
+| Strategy for new code | Needs recognition for maintenance and controlled migration | Prefer when custom repository composition is needed |
 
-### 4.1. Hậu tố `Custom` không quyết định mô hình
+### 4.1. The `Custom` postfix does not determine the model
 
-Cấu trúc dưới đây vẫn có thể là cách tổ chức theo fragment:
+The structure below can still be organized according to the fragment model:
 
 ```text
 ProductRepository extends ProductRepositoryCustom
 ProductRepositoryCustomImpl implements ProductRepositoryCustom
 ```
 
-Implementation được đặt theo tên interface phần mở rộng `ProductRepositoryCustom`, nên việc interface có chữ `Custom` không tự biến nó thành mô hình cũ.
+The implementation is named after the extension interface `ProductRepositoryCustom`, so having `Custom` in the interface name does not automatically make it the legacy model.
 
-Ngược lại, đổi tên interface từ `ProductRepositoryCustom` thành `ProductSearch` nhưng vẫn giữ implementation là `ProductRepositoryImpl` chưa làm rõ được mô hình fragment theo cặp tên mới.
+Conversely, renaming the interface from `ProductRepositoryCustom` to `ProductSearch` while keeping the implementation named `ProductRepositoryImpl` fails to clarify the fragment model under the new naming pair.
 
-Hãy kiểm tra đồng thời:
+Check all of the following together:
 
-1. Repository chính kế thừa interface mở rộng nào?
-2. Implementation thực hiện interface nào?
-3. Tên implementation đang được suy ra từ interface nào?
-4. Có cấu hình hoặc bean khai báo thủ công làm thay đổi cách nhận diện hay không?
+1. Which extension interfaces does the main repository extend?
+2. Which interface does the implementation implement?
+3. From which interface is the implementation's name derived?
+4. Is there configuration or a manually declared bean altering discovery?
 
-### 4.2. `Impl` là hậu tố quy ước, không phải từ khóa Java
+### 4.2. `Impl` is a conventional postfix, not a Java keyword
 
-Theo quy ước mặc định, implementation fragment có tên bằng tên interface fragment cộng `Impl`. Nếu cấu hình đã thay hậu tố, tên lớp phải được hiểu theo cấu hình thực tế.
+Under the default convention, a fragment implementation is named after the fragment interface name plus `Impl`. If configuration changed the postfix, class names must be interpreted according to the actual configuration.
 
-Không nên đoán mô hình chỉ từ một tên lớp xuất hiện trong kết quả tìm kiếm. Một bean được khai báo thủ công hoặc một cấu hình quét khác có thể làm cách kết nối khác với giả định mặc định.
+Do not guess the model from a single class name appearing in search results. A manually declared bean or custom scanning configuration can wire things differently from default assumptions.
 
-### 4.3. Kế thừa interface không đồng nghĩa với kế thừa implementation
+### 4.3. Extending an interface does not mean subclassing the implementation
 
-Khi viết:
+When you write:
 
 ```java
 public interface ProductRepository extends
@@ -266,17 +266,17 @@ public interface ProductRepository extends
 }
 ```
 
-bạn công bố hợp đồng `ProductSearch` như một phần API repository. Bạn không yêu cầu `ProductRepository` trở thành subclass của `ProductSearchImpl`.
+you declare the `ProductSearch` contract as part of the repository API. You are not asking `ProductRepository` to become a subclass of `ProductSearchImpl`.
 
-Spring Data lắp ghép implementation tại runtime. Bởi vậy, việc interface biên dịch được chưa chứng minh fragment đã được nhận diện đúng khi khởi tạo ứng dụng.
+Spring Data composes implementations at runtime. Therefore, the interface compiling successfully does not prove the fragment was properly recognized at application startup.
 
-## 5. Phần truy cập dữ liệu cụ thể trong ví dụ
+## 5. Concrete data access in the example
 
-Phần này dùng JPA với Jakarta Persistence. Giả sử entity, helper và repository nằm trong phạm vi entity scanning, component scanning và repository scanning của ứng dụng; ứng dụng có một persistence unit được cấu hình.
+This section uses JPA with Jakarta Persistence. Assume the entity, helper, and repository reside within the application's entity scanning, component scanning, and repository scanning scopes, and that the application has one configured persistence unit.
 
-Hai phiên bản repository ở phần 2 và phần 3 là **hai trạng thái thay thế nhau khi chuyển đổi**. Không đặt cả hai khai báo `ProductRepository` vào cùng một chương trình.
+The two repository versions in Sections 2 and 3 are **mutually exclusive states during migration**. Do not put both `ProductRepository` declarations into the same program.
 
-### 5.1. Entity tối giản
+### 5.1. Minimal entity
 
 File `Product.java`:
 
@@ -322,7 +322,7 @@ public class Product {
 }
 ```
 
-### 5.2. Collaborator giữ nguyên khi chuyển đổi
+### 5.2. Collaborator preserved across migration
 
 File `ProductQueries.java`:
 
@@ -375,121 +375,121 @@ public class ProductQueries {
 }
 ```
 
-Helper này là một Spring bean truy cập dữ liệu, không phải fragment chỉ vì nó nằm gần repository. Nó không được `ProductRepository` kế thừa dưới dạng interface; các implementation fragment gọi nó như một dependency thông thường.
+This helper is a Spring data-access bean, not a fragment just because it sits near the repository. It is not extended as an interface by `ProductRepository`; fragment implementations call it as an ordinary dependency.
 
-Transaction được khai báo ở bean helper. Khi các fragment được Spring tạo và gọi helper đã được proxy hóa, các phương thức helper nhận hành vi transaction theo cấu hình Spring. Transaction từ service bên ngoài vẫn có thể ảnh hưởng đến transaction thực tế theo propagation.
+Transactions are declared on the helper bean. When fragments are created by Spring and invoke the proxied helper, helper methods receive transaction behavior per Spring configuration. An outer service transaction can still govern the effective transaction according to propagation.
 
-Các truy vấn được giữ đơn giản để tập trung vào mô hình mở rộng. Trong ứng dụng thật, hãy đánh giá derived queries, `Pageable`, `Sort` hoặc projection nếu chúng đã diễn đạt đầy đủ nhu cầu. Không cần custom fragment cho mọi câu truy vấn ngắn.
+Queries are kept simple to focus on the extension model. In a real application, evaluate derived queries, `Pageable`, `Sort`, or projections if they already express the requirement fully. You do not need a custom fragment for every short query.
 
-Tham số `limit` ở đây chỉ giới hạn số kết quả. Nó không phải hợp đồng phân trang như `Page`, không có tổng số bản ghi và không tự có khả năng chuyển trang.
+The `limit` parameter here only caps result count. It is not a pagination contract like `Page`; it provides no total record count and no built-in page navigation.
 
-## 6. Chuyển đổi theo từng bước
+## 6. Step-by-step migration
 
-### Bước 1: Lập danh sách hợp đồng đang có
+### Step 1: Inventory existing contracts
 
-Với ví dụ, hai phương thức tùy biến hiện tại là:
+In the example, the two current custom methods are:
 
 ```text
 searchVisibleInCategory(String, int) → List<Product>
-countVisibleProducts()              → long
+countVisibleProducts()               → long
 ```
 
-Ghi nhận cả ý nghĩa của đầu vào, lỗi được ném, thứ tự kết quả, giới hạn kích thước và transaction. Một lần chuyển đổi cấu trúc chưa cần thay các hành vi đó.
+Document input semantics, thrown exceptions, result ordering, size limits, and transactions. A structural migration does not need to alter those behaviors at the same time.
 
-Đồng thời phân biệt:
+Also distinguish:
 
-- Phương thức do implementation tùy biến xử lý.
-- Derived query do Spring Data phân tích.
-- Phương thức có truy vấn khai báo.
-- Phương thức CRUD cơ sở.
+- Methods handled by custom implementations.
+- Derived queries parsed by Spring Data.
+- Methods with declared queries.
+- Base CRUD methods.
 
-Nếu không tách rõ nguồn thực hiện, bạn có thể di chuyển nhầm một phương thức đang được infrastructure xử lý.
+Without clearly separating execution sources, you could accidentally move a method that the infrastructure is already handling.
 
-### Bước 2: Chia hợp đồng theo trách nhiệm
+### Step 2: Split contracts by responsibility
 
-Trong ví dụ:
+In the example:
 
 ```text
-Tìm danh sách sản phẩm → ProductSearch
-Đếm và thống kê       → ProductStatistics
+Search product list     → ProductSearch
+Counts and statistics   → ProductStatistics
 ```
 
-Không bắt buộc mỗi phương thức phải thành một fragment. Những phương thức có cùng mục đích, dependency và quy tắc thay đổi có thể ở cùng một interface.
+Not every method has to become its own fragment. Methods sharing the same purpose, dependencies, and reasons to change can stay together in one interface.
 
-### Bước 3: Tạo implementation theo từng interface fragment
+### Step 3: Create implementations per fragment interface
 
-Chuyển phần xử lý sang các cặp:
+Move handling into the pairs:
 
 ```text
 ProductSearch       + ProductSearchImpl
 ProductStatistics   + ProductStatisticsImpl
 ```
 
-Giữ nguyên collaborator `ProductQueries` trong ví dụ để giảm số hành vi thay đổi cùng lúc. Với mã cũ truy vấn trực tiếp, có thể chuyển nguyên logic tương ứng vào từng fragment trước khi thực hiện một lần refactor khác.
+Keep the `ProductQueries` collaborator unchanged in the example to reduce the number of behaviors changing at once. For legacy code querying directly, you can move the corresponding logic as-is into each fragment before performing a separate refactor.
 
-### Bước 4: Đổi quan hệ kế thừa của repository chính
+### Step 4: Update the main repository's inheritance list
 
-Chuyển từ:
+Change from:
 
 ```java
 JpaRepository<Product, Long>, ProductRepositoryCustom
 ```
 
-sang:
+to:
 
 ```java
 JpaRepository<Product, Long>, ProductSearch, ProductStatistics
 ```
 
-Mã chỉ phụ thuộc `ProductRepository` và gọi hai phương thức cũ có thể giữ nguyên cách gọi vì các phương thức vẫn được kế thừa từ fragment mới.
+Code that depends only on `ProductRepository` and calls the two old methods can keep its call sites unchanged because the methods are still inherited from the new fragments.
 
-Tuy nhiên, nếu mã khác inject hoặc tham chiếu trực tiếp `ProductRepositoryCustom`, việc xóa interface cũ có thể làm mã đó không còn tương thích. Cần kiểm tra các phụ thuộc vào kiểu cũ thay vì chỉ nhìn vào chữ ký của repository chính.
+However, if other code directly injects or references `ProductRepositoryCustom`, deleting the old interface can break compatibility there. Check references to the old type rather than looking only at the main repository's signatures.
 
-### Bước 5: Loại bỏ đường kết nối cũ còn hoạt động
+### Step 5: Remove the remaining legacy wiring
 
-Sau khi đã chuyển toàn bộ phương thức, xử lý lớp `ProductRepositoryImpl` và cấu hình bean cũ để chúng không còn tham gia ngoài ý muốn. Nếu vẫn cần một phần logic của lớp đó, chuyển trách nhiệm còn lại sang vị trí đã chọn trước khi loại bỏ.
+After migrating all methods, clean up the `ProductRepositoryImpl` class and old bean configuration so they no longer participate unintentionally. If part of that class's logic is still needed, relocate the remaining responsibility to its chosen target before deleting.
 
-Không giữ cả implementation cũ lẫn fragment mới cùng cung cấp một phương thức rồi kỳ vọng Spring sẽ luôn chọn đúng ý định của bạn. Cơ chế tương thích, thứ tự composition hoặc cấu hình bean có thể làm hành vi khó nhận biết.
+Do not leave both the old implementation and a new fragment providing the same method and expect Spring to always pick your intended one. Compatibility mechanics, composition order, or bean configuration can make behavior hard to reason about.
 
-Tương tự, một lớp `ProductRepositoryImpl` tưởng như chỉ là helper có thể vô tình khớp quy ước cũ ở môi trường vẫn hỗ trợ cơ chế đó. Hãy đặt tên helper theo vai trò thực tế, chẳng hạn `ProductQueries`.
+Likewise, a `ProductRepositoryImpl` class intended merely as a helper can accidentally match the legacy convention in environments that still support that mechanism. Name helpers after their actual role, such as `ProductQueries`.
 
-### Bước 6: Xác minh qua repository do Spring tạo
+### Step 6: Verify through the Spring-created repository
 
-Cần có kiểm tra tích hợp sử dụng bean `ProductRepository` thực tế để quan sát:
+Run integration tests using the real `ProductRepository` bean to observe:
 
-- Application context khởi tạo được.
-- Phương thức tìm kiếm trả đúng sản phẩm hiển thị và đúng thứ tự.
-- Giới hạn đầu vào và các lỗi cũ được giữ nguyên.
-- Phương thức thống kê giữ đúng ý nghĩa.
-- Các phương thức CRUD nền vẫn hoạt động.
-- Không còn phụ thuộc đến tên bean hoặc implementation cũ ngoài dự kiến.
+- The application context initializes.
+- The search method returns the expected visible products in the expected order.
+- Input limits and legacy error behavior are preserved.
+- The statistics method preserves its semantics.
+- Base CRUD methods continue to work.
+- No unintended dependencies on old bean names or implementations remain.
 
-Một unit test khởi tạo `new ProductSearchImpl(...)` có ích cho logic bên trong nhưng không chứng minh Spring Data đã lắp đúng fragment vào proxy repository.
+A unit test instantiating `new ProductSearchImpl(...)` is useful for internal logic, yet it does not prove Spring Data composed the right fragment into the repository proxy.
 
-## 7. Khả năng tái sử dụng có điều kiện
+## 7. Conditional reusability
 
-Mô hình fragment cho phép một interface mở rộng được kết hợp vào nhiều repository. Điều đó không có nghĩa mọi implementation đều dùng được cho mọi kiểu entity hoặc mọi kho dữ liệu.
+The fragment model allows one extension interface to be composed into multiple repositories. That does not mean every implementation works for every entity type or every data store.
 
-Ví dụ, `ProductSearch` ở trên gắn với `Product`, và `ProductQueries` truy vấn entity JPA `Product`. Không thể chỉ cho một `CustomerRepository` kế thừa interface đó rồi coi đây là một cơ chế tìm kiếm tổng quát cho khách hàng.
+For example, `ProductSearch` above is tied to `Product`, and `ProductQueries` queries the `Product` JPA entity. You cannot simply have a `CustomerRepository` extend that interface and treat it as a general-purpose search mechanism for customers.
 
-Muốn tái sử dụng rộng hơn, cần thiết kế hợp đồng có kiểu phù hợp, chẳng hạn một interface generic, đồng thời giải quyết cách implementation biết:
+To reuse more broadly, design an appropriately typed contract, such as a generic interface, while addressing how the implementation knows:
 
-- Domain type mà repository quản lý.
-- Kiểu ID hoặc thông tin mapping cần thiết.
-- API truy cập dữ liệu đúng với module lưu trữ.
-- Persistence unit hoặc template tương ứng nếu có nhiều nguồn dữ liệu.
+- The domain type managed by the repository.
+- The ID type or required mapping metadata.
+- The data access API matching the storage module.
+- The corresponding persistence unit or template when multiple data sources exist.
 
-Các nhu cầu metadata đó cần cơ chế hỗ trợ thực tế của cấu hình và module đang dùng. Tên lớp theo quy ước không tự cung cấp đầy đủ metadata cho một implementation generic tùy ý.
+Those metadata requirements need concrete support from the active configuration and module. Conventionally named classes do not automatically supply complete metadata to an arbitrary generic implementation.
 
-Đối với MongoDB, phần hợp đồng fragment và cách kết hợp vẫn có giá trị, nhưng helper dùng `EntityManager` trong bài phải được thay bằng implementation thích hợp. Commons thống nhất abstraction; nó không làm JPQL trở thành ngôn ngữ dùng chung cho mọi kho.
+For MongoDB, the fragment contract and composition approach remain valid, yet the `EntityManager`-based helper in this lesson must be replaced with a suitable implementation. Commons unifies abstractions; it does not turn JPQL into a universal language across every store.
 
-## 8. Xung đột phương thức và ghi đè hành vi nền
+## 8. Method conflicts and overriding base behavior
 
-Nếu hai fragment cùng có một phương thức, composition cần giải quyết phương thức đó thuộc implementation nào. Custom fragments có ưu tiên so với implementation cơ sở và các repository aspect; thứ tự khai báo fragment có vai trò khi giải quyết xung đột giữa các fragment.
+If two fragments share the same method, composition must resolve which implementation owns that method. Custom fragments take precedence over the base implementation and repository aspects; fragment declaration order resolves conflicts among custom fragments.
 
-Không hiểu điều này thành “mọi fragment có phương thức cùng tên sẽ cùng chạy”. Composition không tự trở thành một pipeline nghiệp vụ.
+Do not misinterpret this as "every fragment with a matching method name will run." Composition does not automatically become a business pipeline.
 
-Ví dụ cần làm rõ thiết kế:
+Example needing design clarification:
 
 ```java
 interface ProductRepository extends
@@ -499,62 +499,62 @@ interface ProductRepository extends
 }
 ```
 
-Nếu cả hai fragment cung cấp cùng chữ ký `save`, hãy xác định implementation xử lý và cách phối hợp hai chính sách một cách tường minh. Có thể dùng một fragment điều phối các collaborator thay vì dựa vào thứ tự kế thừa để ngầm tạo chuỗi xử lý.
+If both fragments supply the same `save` signature, explicitly define which implementation handles it and how the two policies coordinate. You can use one fragment coordinating collaborators instead of relying on inheritance order to form an implicit processing chain.
 
-Khi chuyển mã cũ từng tùy biến `save` sang fragment, cần giữ chính xác hợp đồng generic của phương thức cơ sở:
+When migrating legacy code that customized `save` into a fragment, preserve the exact generic contract of the base method:
 
 ```java
 <S extends Product> S save(S entity);
 ```
 
-Một phương thức trông gần giống có thể là overload hoặc tạo xung đột kiểu. Đồng thời, fragment không nên inject rồi gọi lại `ProductRepository.save` của chính composition để tìm “implementation mặc định”; cách đó có thể gây vòng phụ thuộc hoặc đệ quy.
+A similar-looking method may become an overload or introduce type conflicts. At the same time, the fragment must not inject and call back into `ProductRepository.save` of the composition itself to reach the "default implementation"; doing so can cause circular dependencies or recursion.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-### “Chỉ cần đổi tên `ProductRepositoryImpl` thành `ProductSearchImpl`”
+### "Just rename `ProductRepositoryImpl` to `ProductSearchImpl`"
 
-Chưa đủ. Repository chính phải công bố đúng interface fragment, implementation phải thực hiện hợp đồng tương ứng, tên và phạm vi phát hiện phải phù hợp với cấu hình. Nếu còn nhiều phương thức trong lớp cũ, cần quyết định chúng thuộc fragment nào.
+Not enough. The main repository must declare the right fragment interface, the implementation must fulfill the matching contract, and naming plus discovery scope must fit configuration. If multiple methods remain in the old class, decide which fragment each belongs to.
 
-### “Một lớp có `@Repository` thì tự trở thành fragment”
+### "A class with `@Repository` automatically becomes a fragment"
 
-`@Repository` là stereotype Spring. Nó không tự tuyên bố rằng mọi phương thức trong lớp sẽ được gắn vào một repository proxy. Fragment còn cần hợp đồng và cơ chế kết nối tương ứng.
+`@Repository` is a Spring stereotype. It does not by itself declare that every method in the class will be attached to a repository proxy. Fragments still require the corresponding contract and composition mechanism.
 
-Trong ví dụ, `ProductQueries` có annotation này nhưng chỉ là collaborator. `ProductSearchImpl` được kết nối theo hợp đồng fragment và quy ước implementation.
+In the example, `ProductQueries` carries this annotation yet serves only as a collaborator. `ProductSearchImpl` is wired via the fragment contract and implementation convention.
 
-### “Phải triển khai cả `JpaRepository` trong lớp `Impl`”
+### "You have to implement all of `JpaRepository` inside the `Impl` class"
 
-Không. Fragment chỉ thực hiện interface mở rộng của nó. Việc buộc một lớp phải viết lại toàn bộ CRUD thường cho thấy đang nhầm fragment với custom base class hoặc với một repository được tự xây dựng hoàn toàn.
+No. A fragment only implements its own extension interface. Forcing a class to rewrite all CRUD methods usually signals confusion between a fragment and a custom base class or a fully hand-rolled repository.
 
-### “Gom mọi thứ vào `ProductRepositoryCustomImpl` là luôn sai”
+### "Putting everything in `ProductRepositoryCustomImpl` is always wrong"
 
-Không thể kết luận chỉ từ tên hoặc số lượng lớp. Cặp `ProductRepositoryCustom` và `ProductRepositoryCustomImpl` có thể là một fragment hợp lệ. Câu hỏi thiết kế là các phương thức có cùng trách nhiệm hay không và cách kết hợp có rõ ràng hay không.
+You cannot conclude solely from the name or class count. The pair `ProductRepositoryCustom` and `ProductRepositoryCustomImpl` can form a valid fragment. The design question is whether its methods share a cohesive responsibility and whether composition is clear.
 
-### “Tách fragment sẽ tự tăng tốc truy vấn”
+### "Splitting fragments automatically speeds up queries"
 
-Việc tách hợp đồng và implementation thay đổi cấu trúc mã. Nó không tự thêm index, đổi kế hoạch thực thi, giảm số truy vấn hoặc thay đổi chiến lược fetch. Hiệu năng vẫn phụ thuộc truy vấn và kho dữ liệu cụ thể.
+Separating contracts and implementations changes code structure. It does not automatically add indexes, alter execution plans, reduce query count, or change fetch strategies. Performance still depends on the specific queries and data store.
 
-### “Tên giống quy ước là đủ để chạy”
+### "Matching the naming convention is enough to run"
 
-Cần cả vị trí package và cấu hình phát hiện phù hợp. Nếu implementation không được kết nối, một phương thức có thể bị xem xét như query method và dẫn đến lỗi tạo repository, thay vì đi vào mã tùy biến mong muốn. Đây là dấu hiệu cần kiểm tra wiring, không phải lý do để đổi bừa tên phương thức.
+Both package placement and matching discovery configuration are needed. If the implementation is not wired, a method may be evaluated as a derived query method and cause a repository creation failure instead of invoking custom code. That is a signal to check wiring, not a reason to randomly rename methods.
 
-## 10. Bài tập nhận diện
+## 10. Identification exercises
 
-Với mỗi cấu trúc dưới đây, hãy xác định mô hình và điều cần kiểm tra.
+For each structure below, identify the model and what should be checked.
 
-| Cấu trúc | Nhận định |
+| Structure | Assessment |
 | --- | --- |
-| `OrderRepository` kế thừa `OrderRepositoryCustom`; lớp xử lý là `OrderRepositoryImpl` | Dấu hiệu kiểu implementation tùy biến theo tên repository cũ |
-| `OrderRepository` kế thừa `OrderLookup`; lớp xử lý là `OrderLookupImpl` | Cấu trúc fragment theo quy ước mặc định |
-| `OrderRepository` kế thừa `OrderRepositoryCustom`; lớp xử lý là `OrderRepositoryCustomImpl` | Có thể là fragment hợp lệ; chữ `Custom` không quyết định mô hình |
-| Có `OrderLookupImpl` nhưng `OrderRepository` không kế thừa `OrderLookup` | Chưa thể kết luận khả năng lookup đã được công bố trong repository |
-| `OrderLookupImpl` chỉ có một phương thức | Vẫn có thể là fragment; số phương thức không phải tiêu chí nhận diện |
-| Có hai implementation ứng viên cùng hợp đồng | Cần giải quyết rõ việc lựa chọn bean và cách phát hiện, không dựa vào tên ngẫu nhiên |
+| `OrderRepository` extends `OrderRepositoryCustom`; handler class is `OrderRepositoryImpl` | Hallmark of the legacy repository-named custom implementation style |
+| `OrderRepository` extends `OrderLookup`; handler class is `OrderLookupImpl` | Fragment structure following the default convention |
+| `OrderRepository` extends `OrderRepositoryCustom`; handler class is `OrderRepositoryCustomImpl` | Can be a valid fragment; the word `Custom` does not decide the model |
+| `OrderLookupImpl` exists, yet `OrderRepository` does not extend `OrderLookup` | Cannot conclude the lookup capability is exposed on the repository |
+| `OrderLookupImpl` has only one method | Can still be a fragment; method count is not an identification criterion |
+| Two implementation candidates exist for the same contract | Must explicitly resolve bean selection and discovery, not rely on accidental naming |
 
-Một cách tự kiểm tra khi đọc mã là viết ra hai phép ghép:
+A useful self-check when reading code is writing down two pairings:
 
 ```text
-Repository chính kế thừa những hợp đồng nào?
-Mỗi hợp đồng tùy biến được implementation nào thực hiện?
+Which contracts does the main repository extend?
+Which implementation executes each custom contract?
 ```
 
-Nếu câu trả lời chỉ là “có một lớp cùng tên repository cộng `Impl`”, bạn mới nhận diện được dấu hiệu của quy ước cũ. Khi từng hợp đồng mở rộng được công bố, triển khai và kết hợp rõ ràng, bạn có cơ sở để hiểu repository theo mô hình fragment và kiểm soát việc chuyển đổi.
+If the answer is merely "there is a class with the repository name plus `Impl`," you have only spotted a sign of the legacy convention. Once each extension contract is explicitly declared, implemented, and composed, you have a solid basis for understanding the repository under the fragment model and controlling the migration.

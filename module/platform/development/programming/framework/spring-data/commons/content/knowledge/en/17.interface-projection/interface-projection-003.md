@@ -1,22 +1,22 @@
-# Projection mở bằng @Value và SpEL
+# Open projections with `@Value` and SpEL
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Một projection interface có thể cung cấp giá trị không tồn tại nguyên dạng trong đối tượng nguồn, chẳng hạn tên hiển thị được ghép từ tên và họ. Spring Data hỗ trợ cách này bằng `@Value` cùng Spring Expression Language, gọi tắt là SpEL.
+A projection interface can provide values that do not exist as-is on the source object, such as a display name combined from a first and last name. Spring Data supports this using `@Value` with the Spring Expression Language, abbreviated as SpEL.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Khai báo projection mở và phân biệt nó với projection đóng.
-- Sử dụng `target`, tham số `args` và tham chiếu Spring bean trong biểu thức.
-- Chọn giữa SpEL ngắn, default method và logic ánh xạ ở service.
-- Giải thích tác động tới khả năng tối ưu truy vấn và thời điểm phát sinh công việc.
-- Xử lý giá trị thiếu, lỗi biểu thức và dữ liệu nguồn theo đúng khả năng của từng module.
+- Declare an open projection and distinguish it from a closed projection.
+- Use `target`, the `args` parameter, and Spring bean references in expressions.
+- Choose between short SpEL expressions, default methods, and mapping logic in a service.
+- Explain the impact on query optimization capabilities and when evaluation work occurs.
+- Handle missing values, expression errors, and source data according to each module's capabilities.
 
-Bài thuộc chương **Projection interface** của module **SPRING_DATA_COMMONS**. Projection là abstraction dùng chung ở tầng repository; việc chọn trường, tạo query và tải quan hệ vẫn phụ thuộc module lưu trữ. Các ví dụ giả định module đang dùng hỗ trợ interface projection với dạng truy vấn tương ứng.
+This lesson belongs to the **Projection interface** chapter of the **SPRING_DATA_COMMONS** module. Projections are a shared abstraction at the repository layer; field selection, query generation, and association loading still depend on the persistence module. The examples assume the module in use supports interface projections with the corresponding query form.
 
-## 1. Projection mở giải quyết nhu cầu nào?
+## 1. What need does an open projection solve?
 
-Giả sử ứng dụng có aggregate `Customer` được mapping hợp lệ:
+Suppose an application has a properly mapped `Customer` aggregate:
 
 ```text
 Customer
@@ -24,12 +24,12 @@ Customer
 ├── tenantId: String
 ├── givenName: String
 ├── familyName: String
-├── preferredName: String, có thể null
-└── address: Address, có thể null
-    └── city: String, có thể null
+├── preferredName: String, nullable
+└── address: Address, nullable
+    └── city: String, nullable
 ```
 
-Một màn hình chỉ cần id và một chuỗi tên hiển thị. Thay vì bắt mọi caller tự ghép tên, có thể đặt giá trị tính toán lên projection:
+A screen only needs an ID and a display name string. Instead of forcing every caller to concatenate names manually, you can place the computed value on the projection:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -43,29 +43,29 @@ public interface CustomerLabel {
 }
 ```
 
-Ở ví dụ đầu tiên, giả sử `givenName` và `familyName` đều khác null. Phần xử lý dữ liệu thiếu được trình bày riêng bên dưới.
+In this first example, assume `givenName` and `familyName` are both non-null. Handling missing data is covered separately below.
 
-Những điểm cần đọc đúng:
+Key points to read accurately:
 
-- Annotation là `org.springframework.beans.factory.annotation.Value`.
-- `#{...}` bao một biểu thức SpEL.
-- `target` là đối tượng nguồn đứng sau projection.
-- `getFullName()` nhận kết quả tính từ biểu thức; không yêu cầu domain có sẵn thuộc tính `fullName`.
-- Interface không cần tự triển khai phương thức này; Spring Data cung cấp proxy lúc chạy.
+- The annotation is `org.springframework.beans.factory.annotation.Value`.
+- `#{...}` encloses a SpEL expression.
+- `target` is the source object backing the projection.
+- `getFullName()` receives the result evaluated from the expression; it does not require the domain model to already have a `fullName` property.
+- The interface does not need to implement this method itself; Spring Data provides a proxy at runtime.
 
-Một projection interface có accessor dùng `@Value` theo cách này được xem là projection mở. Ngược lại, projection đóng khai báo các accessor cho những thuộc tính đã biết của nguồn. Xem [open projections trong Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.open).
+A projection interface with an accessor using `@Value` in this way is considered an open projection. In contrast, a closed projection declares accessors for known properties of the source. See [open projections in Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html#projections.interfaces.open).
 
-### 1.1. Không nhầm với Lombok @Value hoặc placeholder cấu hình
+### 1.1. Do not confuse with Lombok `@Value` or configuration placeholders
 
-Lombok cũng có annotation tên `Value`, nhưng nó không dùng để gắn biểu thức SpEL cho projection.
+Lombok also has an annotation named `Value`, but it is not used to attach SpEL expressions to projections.
 
-Cú pháp placeholder cấu hình như `${app.name}` cũng không thay thế `#{target.givenName}`. Hai cú pháp phục vụ các ngữ cảnh khác nhau; ở đây cần biểu thức truy cập nguồn của projection.
+Configuration placeholder syntax such as `${app.name}` also does not replace `#{target.givenName}`. The two syntaxes serve different contexts; here you need an expression accessing the projection's source.
 
-Interface projection không cần được đánh dấu `@Component` chỉ để repository tạo proxy cho nó.
+A projection interface does not need to be annotated with `@Component` just for the repository to create a proxy for it.
 
-## 2. Dùng projection mở làm kiểu trả về của repository
+## 2. Using an open projection as a repository return type
 
-Khai báo một query method riêng:
+Declare a dedicated query method:
 
 ```java
 import java.util.List;
@@ -81,7 +81,7 @@ public interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Trong ứng dụng đã cấu hình repository và domain:
+In an application with the repository and domain configured:
 
 ```java
 import java.util.List;
@@ -99,7 +99,7 @@ for (CustomerLabel row : rows) {
 }
 ```
 
-Với một khách hàng có:
+For a customer with:
 
 ```text
 id         = 42
@@ -107,75 +107,75 @@ givenName  = "An"
 familyName = "Nguyễn"
 ```
 
-thì `getFullName()` trả về:
+`getFullName()` returns:
 
 ```text
 An Nguyễn
 ```
 
-Thứ tự ghép trong ví dụ là quy tắc hiển thị do ứng dụng lựa chọn. Với sản phẩm cần nhiều quy ước tên khác nhau, không nên coi đây là quy tắc tên người phổ quát.
+The concatenation order in the example is a display rule chosen by the application. For products supporting multiple naming conventions, do not treat this as a universal personal-name rule.
 
-Repository lọc tenant ngay trong query. Tham số tenant không tự trở thành biến trong biểu thức của `CustomerLabel`.
+The repository filters by tenant right in the query. The tenant parameter does not automatically become a variable inside `CustomerLabel`'s expression.
 
-### 2.1. Giá trị tính toán không tự trở thành dữ liệu lưu trữ
+### 2.1. Computed values do not automatically become persisted data
 
-Gọi `getFullName()` không tự:
+Calling `getFullName()` does not automatically:
 
-- Tạo cột `full_name` hoặc trường mới trong document.
-- Ghi chuỗi đã ghép trở lại aggregate.
-- Cập nhật entity hay kích hoạt auditing như một lần ghi.
-- Tạo index cho tên đầy đủ.
+- Create a `full_name` column or a new field in a document.
+- Write the concatenated string back to the aggregate.
+- Update the entity or trigger auditing as a write operation.
+- Create an index for the full name.
 
-Đây là một cách đọc và biểu diễn kết quả. Nếu nghiệp vụ cần lưu tên chuẩn hóa hoặc duy trì dữ liệu dẫn xuất, phải thiết kế riêng quá trình ghi và tính nhất quán.
+This is a read and presentation mechanism. If the business requires storing a normalized name or maintaining derived data, you must design the write process and consistency separately.
 
-## 3. Hiểu đúng ngữ cảnh target
+## 3. Understanding the `target` context accurately
 
-Có thể hình dung luồng gọi như sau:
+You can visualize the call flow as follows:
 
 ```text
-Query của module lưu trữ
-    → dữ liệu nguồn
-    → proxy CustomerLabel
-    → caller gọi getFullName()
-    → đánh giá biểu thức với target tương ứng
-    → trả chuỗi cho caller
+Persistence module query
+    → source data
+    → CustomerLabel proxy
+    → caller invokes getFullName()
+    → evaluate expression with the corresponding target
+    → return string to caller
 ```
 
-`target.givenName` truy cập thuộc tính của nguồn, không phải yêu cầu projection phải có phương thức `getGivenName()`.
+`target.givenName` accesses a property of the source; it does not require the projection itself to declare a `getGivenName()` method.
 
-Vì vậy, interface chỉ khai báo `getId()` và `getFullName()` vẫn có thể dùng `givenName`, `familyName` trong SpEL khi dữ liệu nguồn thực sự cung cấp được các thuộc tính đó.
+Therefore, an interface declaring only `getId()` and `getFullName()` can still use `givenName` and `familyName` in SpEL as long as the source data actually provides those properties.
 
-### 3.1. target không phải một truy vấn tự động bổ sung dữ liệu
+### 3.1. `target` is not an automatic data-fetching query
 
-Biểu thức chỉ có thể làm việc với nguồn và ngữ cảnh đánh giá mà hạ tầng cung cấp. Nó không mang hợp đồng “thiếu thuộc tính nào thì tự query đúng thuộc tính đó”.
+An expression can only work with the source and evaluation context provided by the infrastructure. It carries no contract saying "for any missing property, automatically query that exact property."
 
-Tùy module và dạng query, nguồn có thể được xây dựng từ đối tượng domain hoặc cấu trúc kết quả đã ánh xạ. Không mặc định mọi `target` trong mọi truy vấn đều là một entity đầy đủ có cùng kiểu runtime.
+Depending on the module and query form, the source may be built from a domain object or a mapped result structure. Never assume every `target` in every query is a full entity with the exact same runtime type.
 
-Điều này đặc biệt quan trọng khi:
+This is especially important when:
 
-- Viết truy vấn chỉ chọn một số trường.
-- Dùng alias cho các giá trị được chọn.
-- Truyền toàn bộ `target` cho một helper bean nhận tham số kiểu domain cụ thể.
-- Dùng nested property phụ thuộc quan hệ chưa được tải.
+- Writing queries that select only a subset of fields.
+- Using aliases for selected values.
+- Passing the entire `target` to a helper bean expecting a specific domain class parameter.
+- Using nested properties that depend on an unloaded association.
 
-Các thuộc tính cần cho biểu thức phải phù hợp với kết quả query thực tế. Chỉ thêm `@Value` không tự sửa một select đang thiếu dữ liệu.
+The properties needed by the expression must match the actual query result. Simply adding `@Value` does not fix a select that is missing data.
 
-### 3.2. Không dùng tên getter tính toán để suy ra property của nguồn
+### 3.2. Do not use a computed getter name to infer a source property
 
-Trong ví dụ, domain không có `fullName`. Thay biểu thức ghép tên bằng:
+In the example, the domain has no `fullName`. Replacing the concatenation expression with:
 
 ```java
 @Value("#{target.fullName}")
 String getFullName();
 ```
 
-không tạo ra cách tính mới. Nó yêu cầu nguồn có property `fullName` có thể đọc được.
+does not invent a new calculation. It requires the source to have a readable `fullName` property.
 
-Nếu cần tái sử dụng cách ghép tên, hãy dùng một helper bean hoặc default method phù hợp, thay vì trỏ về một property chưa tồn tại.
+If you want to reuse how the name is formatted, use a suitable helper bean or default method rather than pointing to a nonexistent property.
 
-## 4. Dùng args để nhận tham số của phương thức projection
+## 4. Using `args` to accept projection method parameters
 
-Phương thức dùng SpEL có thể có tham số:
+A method using SpEL can take parameters:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -187,40 +187,40 @@ public interface CustomerGreeting {
 }
 ```
 
-Giả sử nguồn có `givenName = "An"`:
+Suppose the source has `givenName = "An"`:
 
 ```java
-String first = greeting.getGreeting("Chào");
-String second = greeting.getGreeting("Xin chào");
+String first = greeting.getGreeting("Hello");
+String second = greeting.getGreeting("Welcome");
 ```
 
-Kết quả:
+Result:
 
 ```text
-Chào, An
-Xin chào, An
+Hello, An
+Welcome, An
 ```
 
-Trong ngữ cảnh này:
+In this context:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `target` | Nguồn của projection đang được gọi |
-| `args[0]` | Tham số thứ nhất của chính lời gọi `getGreeting(...)` |
-| `args[1]` | Tham số thứ hai nếu phương thức projection có tham số đó |
-| `@beanName` | Spring bean được phân giải trong ngữ cảnh biểu thức |
+| `target` | The source of the projection being invoked |
+| `args[0]` | The first argument of the `getGreeting(...)` call itself |
+| `args[1]` | The second argument if the projection method has one |
+| `@beanName` | A Spring bean resolved within the expression context |
 
-`args[0]` ở đây **không phải** tham số thứ nhất của query method repository.
+Here `args[0]` is **not** the first parameter of the repository query method.
 
-Nếu repository nhận `tenantId` hoặc `Pageable`, những giá trị đó không tự xuất hiện trong mảng `args` khi caller gọi một getter không tham số.
+If the repository takes `tenantId` or `Pageable`, those values do not automatically appear in the `args` array when the caller invokes a zero-argument getter.
 
-Cũng không giả định serializer sẽ tự biết cần truyền `prefix` nào vào `getGreeting(String)`. Khi phản hồi API cần một lời chào cụ thể, tầng ánh xạ nên chủ động gọi phương thức với giá trị phù hợp.
+Nor should you assume a serializer will automatically know which `prefix` to pass into `getGreeting(String)`. When an API response needs a specific greeting, the mapping layer should explicitly invoke the method with the appropriate value.
 
-## 5. Gọi Spring bean để giữ biểu thức ngắn
+## 5. Calling Spring beans to keep expressions short
 
-SpEL phù hợp với biểu thức ngắn. Khi quy tắc cần chuẩn hóa chuỗi, fallback hoặc nhiều nhánh, nên đưa logic sang Java để dễ đọc và kiểm tra.
+SpEL is suitable for short expressions. When rules require string normalization, fallbacks, or branching, move the logic into Java for readability and testability.
 
-### 5.1. Bean định dạng tên
+### 5.1. Name-formatting bean
 
 ```java
 import org.springframework.stereotype.Component;
@@ -233,7 +233,7 @@ public class CustomerLabelFormatter {
         String family = normalize(familyName);
         String label = (given + " " + family).trim();
 
-        return label.isEmpty() ? "Chưa cập nhật" : label;
+        return label.isEmpty() ? "Not updated" : label;
     }
 
     private String normalize(String value) {
@@ -242,17 +242,17 @@ public class CustomerLabelFormatter {
 }
 ```
 
-Quy tắc của helper:
+Helper rules:
 
-| givenName | familyName | Kết quả |
+| givenName | familyName | Result |
 | --- | --- | --- |
 | `" An "` | `" Nguyễn "` | `"An Nguyễn"` |
 | `null` | `"Nguyễn"` | `"Nguyễn"` |
 | `"An"` | `null` | `"An"` |
-| `null` | `null` | `"Chưa cập nhật"` |
-| `"   "` | `""` | `"Chưa cập nhật"` |
+| `null` | `null` | `"Not updated"` |
+| `"   "` | `""` | `"Not updated"` |
 
-### 5.2. Projection gọi helper
+### 5.2. Projection calling the helper
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -266,27 +266,27 @@ public interface CustomerFormattedLabel {
 }
 ```
 
-Biểu thức chỉ làm nhiệm vụ nối projection với helper. Tên `customerLabelFormatter` khớp tên bean đã khai báo; phương thức được gọi là public.
+The expression merely connects the projection to the helper. The name `customerLabelFormatter` matches the declared bean name; the invoked method is public.
 
-Ví dụ truyền hai giá trị chuỗi thay vì buộc helper nhận toàn bộ `Customer`. Cách này làm hợp đồng của helper nhỏ và rõ hơn: nó chỉ cần những gì dùng để định dạng tên.
+The example passes two string values rather than forcing the helper to accept the entire `Customer`. This keeps the helper's contract small and clear: it only requires what is needed to format the name.
 
-Vẫn phải bảo đảm query cung cấp được `givenName` và `familyName`. Helper không làm dữ liệu thiếu trong nguồn tự xuất hiện.
+You must still ensure the query provides `givenName` and `familyName`. A helper cannot conjure missing data into existence on the source.
 
-Tham chiếu `@...` cần ngữ cảnh có khả năng phân giải bean. Xem [bean references trong SpEL](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/bean-references.html). Trong một ví dụ tự tạo projection factory, việc có sẵn object helper trong mã Java chưa tự đăng ký nó vào bean resolver.
+`@...` references require a context capable of resolving beans. See [bean references in SpEL](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/bean-references.html). In a manually created projection factory example, merely having a helper object in Java code does not register it in a bean resolver.
 
-### 5.3. Helper bean không làm projection trở thành closed
+### 5.3. A helper bean does not make a projection closed
 
-Projection vẫn có phương thức `@Value`, dù biểu thức chỉ gồm một lời gọi bean.
+The projection still has a `@Value` method, even if the expression consists of a single bean call.
 
-Spring Data không thể suy ra mọi dependency dữ liệu bên trong Java method chỉ bằng việc nhìn tên bean. Di chuyển logic khỏi chuỗi SpEL giúp tổ chức mã tốt hơn; nó không phục hồi đặc tính tối ưu truy vấn của một closed projection.
+Spring Data cannot infer every data dependency inside a Java method just by looking at the bean name. Moving logic out of the SpEL string improves code organization; it does not restore the query optimization characteristics of a closed projection.
 
-Helper nên thực hiện phép tính có đầu vào, đầu ra rõ ràng. Nếu nó tự gọi repository hoặc dịch vụ mạng, một getter tưởng như chỉ đọc dữ liệu có thể trở thành công việc I/O lặp lại cho từng phần tử.
+The helper should perform a computation with clear inputs and outputs. If it calls repositories or network services itself, a getter that looks like a simple read can turn into repeated I/O work per element.
 
-## 6. Xử lý null và thuộc tính lồng nhau
+## 6. Handling nulls and nested properties
 
-### 6.1. Fallback đơn giản với Elvis
+### 6.1. Simple fallback with Elvis
 
-Giả sử muốn dùng tên ưu tiên nếu có:
+Suppose you want to use a preferred name when available:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -298,95 +298,95 @@ public interface CustomerPreferredLabel {
 }
 ```
 
-Với giá trị chuỗi, toán tử Elvis `?:` của SpEL dùng nhánh sau khi nhánh trước là null hoặc chuỗi rỗng. Nó không tự coi chuỗi chỉ có khoảng trắng là rỗng. Xem [ngữ nghĩa Elvis của Spring Framework](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/operator-elvis.html).
+For string values, SpEL's Elvis operator `?:` falls back to the right branch when the left branch is null or an empty string. It does not automatically treat whitespace-only strings as empty. See [Spring Framework Elvis semantics](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/operator-elvis.html).
 
-| preferredName | givenName | Kết quả |
+| preferredName | givenName | Result |
 | --- | --- | --- |
-| `"Bé An"` | `"An"` | `"Bé An"` |
+| `"Little An"` | `"An"` | `"Little An"` |
 | `null` | `"An"` | `"An"` |
 | `""` | `"An"` | `"An"` |
-| `"   "` | `"An"` | Chuỗi khoảng trắng |
+| `"   "` | `"An"` | Whitespace-only string |
 | `null` | `null` | `null` |
 
-Nếu hợp đồng yêu cầu luôn có nhãn không rỗng, cần thêm chính sách fallback cuối hoặc dùng helper như phần trước.
+If the contract requires always returning a non-empty label, add a final fallback policy or use a helper as shown earlier.
 
-### 6.2. Safe navigation cho địa chỉ có thể thiếu
+### 6.2. Safe navigation for a nullable address
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
 
 public interface CustomerCityLabel {
 
-    @Value("#{target.address?.city ?: 'Chưa có thành phố'}")
+    @Value("#{target.address?.city ?: 'No city specified'}")
     String getCityLabel();
 }
 ```
 
-Ở đây:
+Here:
 
-- `address` null làm phép truy cập `?.city` trả null.
-- `city` null hoặc rỗng dẫn tới nhãn mặc định.
-- `city` chỉ có khoảng trắng vẫn cần quy tắc chuẩn hóa riêng nếu nghiệp vụ yêu cầu.
+- A null `address` makes `?.city` evaluate to null.
+- A null or empty `city` produces the default label.
+- A whitespace-only `city` still needs an explicit normalization rule if business logic requires it.
 
-Safe navigation bảo vệ phép truy cập cụ thể có thể gặp null; nó không tự làm toàn bộ phần còn lại của một biểu thức phức tạp trở nên null-safe. Với đường dẫn nhiều tầng, xem từng đoạn có thể null. Xem [safe navigation trong SpEL](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/operator-safe-navigation.html).
+Safe navigation guards the specific property access that might encounter null; it does not automatically make the rest of a complex expression null-safe. For multi-level paths, check each segment that could be null. See [safe navigation in SpEL](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref/operator-safe-navigation.html).
 
-Ngoài ra, null-safe không có nghĩa là property không tồn tại cũng được xử lý như null. Một property viết sai hoặc không có trong nguồn vẫn cần được sửa theo mapping thực tế.
+Additionally, null-safe does not mean a nonexistent property is treated as null. A misspelled property or one absent from the source still needs to be corrected against the actual mapping.
 
-### 6.3. Tránh biến giá trị thiếu thành dữ liệu có vẻ hợp lệ
+### 6.3. Avoid turning missing values into seemingly valid data
 
-Fallback là một quyết định biểu diễn. Nhãn “Chưa cập nhật” không chứng minh dữ liệu gốc đã được sửa.
+A fallback is a presentation decision. A label like "Not updated" does not prove the underlying data has been fixed.
 
-Nếu tên là thông tin bắt buộc của nghiệp vụ, cần xử lý ở validation hoặc luồng cập nhật dữ liệu. Projection chỉ nên biểu diễn đúng chính sách đã chọn cho trường hợp thiếu.
+If a name is mandatory business information, enforce it during validation or data-update flows. A projection should only represent the chosen policy for missing values.
 
-## 7. Vì sao projection mở ảnh hưởng tới tối ưu truy vấn?
+## 7. Why do open projections affect query optimization?
 
-Với một closed projection, các accessor cho biết tập thuộc tính mà proxy cần. Module có thể dùng thông tin đó để tối ưu việc lấy dữ liệu.
+With a closed projection, the accessors declare the exact set of properties the proxy needs. The module can use that information to optimize data retrieval.
 
-Với một biểu thức SpEL, mã có thể đọc các thuộc tính khác nhau của nguồn, đi qua property lồng nhau hoặc gọi bean. Hạ tầng không thể suy ra đầy đủ dependency chỉ từ chữ ký getter.
+With a SpEL expression, code can read arbitrary properties on the source, traverse nested properties, or invoke beans. The infrastructure cannot reliably infer all dependencies solely from the getter signatures.
 
-Do đó, không thể dựa vào open projection để nhận cùng cách tối ưu lựa chọn thuộc tính như closed projection. Điều này không có nghĩa database ngừng sử dụng index, bộ lọc hay các tối ưu khác của nó.
+Consequently, you cannot rely on open projections to receive the same attribute-selection optimization as closed projections. This does not mean the database stops using its indexes, filters, or other query optimizations.
 
-### 7.1. Phân biệt ba tập thuộc tính
+### 7.1. Distinguishing three property sets
 
-Trong ví dụ `CustomerLabel`:
+In the `CustomerLabel` example:
 
 ```text
-Thuộc tính được đọc để tính tên:
+Properties read to compute the name:
     givenName, familyName
 
-Phương thức projection công khai:
+Public projection methods:
     getId(), getFullName()
 
-Dữ liệu query thực sự lấy:
-    do query và module quyết định
+Data actually fetched by the query:
+    determined by the query and module
 ```
 
-Ba tập này không nhất thiết trùng nhau.
+These three sets do not necessarily match.
 
-Một projection chỉ có hai phương thức không chứng minh database chỉ đọc hai cột. Ngược lại, một query chỉ chọn id cũng không tự cung cấp đủ dữ liệu để biểu thức ghép tên thành công.
+A projection with only two methods does not prove the database reads only two columns. Conversely, a query selecting only the ID does not magically supply enough data for the name-concatenation expression to succeed.
 
-### 7.2. Truy vấn khai báo vẫn giữ giới hạn của nó
+### 7.2. Explicitly declared queries retain their limits
 
-Nếu một truy vấn được khai báo rõ chỉ chọn vài trường, `@Value` không phải chỉ thị bắt query tự mở rộng select để lấy mọi dependency.
+If a query is explicitly written to select only a few fields, `@Value` is not a directive telling the query to expand its select clause for all dependencies.
 
-Cần kiểm tra:
+You need to verify:
 
-1. Những thuộc tính biểu thức cần.
-2. Những giá trị query thực sự chọn.
-3. Alias và tên property mà nguồn projection cung cấp.
-4. Kiểu dữ liệu đưa vào helper và kiểu trả về của phương thức.
+1. Which properties the expression requires.
+2. Which values the query actually selects.
+3. The aliases and property names provided by the projection source.
+4. The types passed into any helper and the method return type.
 
-Ví dụ, nguồn chỉ có một alias `display_label` không tự có hai property `givenName`, `familyName` để biểu thức ghép tên sử dụng.
+For example, a source exposing only a `display_label` alias does not automatically have the two properties `givenName` and `familyName` for a concatenation expression to use.
 
-### 7.3. Chi tiết vẫn thuộc từng store
+### 7.3. Details still belong to each store
 
-Trong Spring Data JPA, tài liệu projection giải thích việc dựng interface projection và các giới hạn khi chọn thuộc tính, đặc biệt với đường dẫn lồng nhau có thể dẫn tới join. Không mang một kết luận về câu SQL hay số cột của JPA áp dụng nguyên xi cho document store. Xem [projection trong Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
+In Spring Data JPA, the projection documentation explains how interface projections are constructed and the limits of property selection, especially for nested paths that can cause joins. Do not take a conclusion about JPA SQL statements or column counts and apply it verbatim to document stores. See [projections in Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
 
-Với một chức năng cụ thể, cần xem query được phát sinh và dữ liệu nguồn. Tên interface hay việc response có ít field chưa đủ để kết luận hiệu năng truy vấn.
+For any specific feature, inspect the generated query and the source data. An interface name or having fewer fields in a response is not enough to conclude query performance.
 
-## 8. Khi nào default method là lựa chọn phù hợp hơn?
+## 8. When is a default method a better choice?
 
-Nếu giá trị tính toán chỉ dùng những accessor có sẵn, có thể dùng Java default method:
+If the computed value only uses already available accessors, you can use a Java default method:
 
 ```java
 import java.util.Objects;
@@ -406,141 +406,141 @@ public interface CustomerNames {
                 Objects.toString(getFamilyName(), "").trim();
 
         String label = (given + " " + family).trim();
-        return label.isEmpty() ? "Chưa cập nhật" : label;
+        return label.isEmpty() ? "Not updated" : label;
     }
 }
 ```
 
-Logic được viết bằng Java, dựa hoàn toàn vào các getter của projection. Không có phương thức `@Value` trong interface này.
+The logic is written in Java and relies entirely on the projection's getters. There is no `@Value` method in this interface.
 
-Với các accessor nguồn đều khớp domain, một default method tính từ những accessor đó không tự làm projection trở thành open. Module vẫn có thể nhận biết các thuộc tính đầu vào.
+When all source accessors match the domain, a default method computing from those accessors does not by itself turn the projection into an open projection. The module can still recognize the input properties.
 
-So sánh:
+Comparison:
 
-| Cách làm | Phù hợp khi | Điều phải chấp nhận |
+| Approach | Suitable when | Trade-off to accept |
 | --- | --- | --- |
-| `@Value` với biểu thức ngắn | Cần một giá trị dẫn xuất đơn giản từ nguồn | Projection mở; biểu thức nằm trong chuỗi |
-| `@Value` gọi bean | Quy tắc cần Java helper, có đầu vào rõ | Vẫn là projection mở, có dependency bean |
-| Default method | Chỉ cần dữ liệu từ các accessor đã khai báo | Những getter đầu vào cũng nằm trên interface |
-| Ánh xạ ở service | Cần phối hợp nhiều nguồn, chính sách hoặc ngữ cảnh ứng dụng | Có thêm bước chuyển đổi rõ ràng |
-| Tính trong query của store | Cần lọc, sort hoặc tổng hợp theo giá trị dẫn xuất ở database | Phụ thuộc ngôn ngữ query và khả năng của store |
+| `@Value` with a short expression | You need a simple derived value from the source | Open projection; expression sits in a string |
+| `@Value` calling a bean | Rules need a Java helper with clear inputs | Still an open projection with a bean dependency |
+| Default method | Only data from declared accessors is needed | Input getters are also exposed on the interface |
+| Service-layer mapping | Must coordinate multiple sources, policies, or app context | Adds an explicit transformation step |
+| Computing in the store query | Need to filter, sort, or aggregate on derived values in the DB | Depends on the store's query language and capabilities |
 
-Không thêm SpEL chỉ vì muốn ghép hai chuỗi. Hãy bắt đầu bằng cách biểu diễn đơn giản nhất đáp ứng yêu cầu về dữ liệu và ranh giới trách nhiệm.
+Do not add SpEL just to concatenate two strings. Start with the simplest representation that satisfies data requirements and responsibility boundaries.
 
-## 9. Getter tính toán không tự dùng được trong derived query và Sort
+## 9. Computed getters do not automatically work in derived queries and `Sort`
 
-`getFullName()` là phương thức của projection. Trong domain ví dụ không có property `fullName`.
+`getFullName()` is a method on the projection. The example domain has no `fullName` property.
 
-Vì vậy, khai báo một derived query như:
+Therefore, declaring a derived query such as:
 
 ```java
 List<CustomerLabel> findByFullName(String fullName);
 ```
 
-không có nghĩa parser sẽ đọc biểu thức `@Value`, chuyển nó thành điều kiện rồi tìm theo tên đã ghép.
+does not mean the parser will read the `@Value` expression, translate it into a predicate, and search by the concatenated name.
 
-Tương tự:
+Similarly:
 
 ```java
 Sort.by("fullName");
 ```
 
-không tự tạo sắp xếp theo `getFullName()` trong SpEL. Thuộc tính sắp xếp phải hợp lệ theo query và mapping được module hỗ trợ.
+does not automatically sort by the SpEL expression in `getFullName()`. Sort properties must be valid for the query and mapping supported by the module.
 
-### 9.1. Cần sort theo tên ghép thì thiết kế ở tầng truy vấn
+### 9.1. To sort by a combined name, design it at the query layer
 
-Các hướng có thể phù hợp:
+Potentially suitable options include:
 
-- Sắp xếp theo các thuộc tính nguồn nếu đúng ý nghĩa nghiệp vụ.
-- Dùng biểu thức trong query của store.
-- Lưu một khóa hiển thị hoặc khóa chuẩn hóa khi có yêu cầu và cơ chế duy trì nhất quán.
-- Chọn một mô hình đọc riêng cho chức năng tìm kiếm.
+- Sorting by source properties if that matches the domain meaning.
+- Using an expression inside the store query.
+- Persisting a display key or normalized key when required and backed by a consistency mechanism.
+- Choosing a dedicated read model for search features.
 
-Mỗi hướng có thể cho thứ tự khác nhau. Ví dụ sort lần lượt theo `givenName`, `familyName` không mặc định tương đương mọi cách chuẩn hóa chuỗi tên đầy đủ.
+Each approach can produce a different order. For instance, sorting sequentially by `givenName` then `familyName` is not inherently equivalent to every normalized full-name string ordering.
 
-Cần xét cả collation, quy tắc chữ hoa/thường, dấu và null theo store.
+Also consider collation, case sensitivity, accents/diacritics, and null ordering according to the store.
 
-### 9.2. Lọc hoặc sort sau khi phân trang chỉ tác động lên trang đã lấy
+### 9.2. Filtering or sorting after pagination only affects the fetched page
 
-Nếu repository đã lấy trang đầu 20 khách hàng rồi ứng dụng mới sort theo `getFullName()`, kết quả chỉ là thứ tự mới của 20 phần tử đó.
+If the repository fetches the first page of 20 customers and the application then sorts by `getFullName()`, the result is merely a reordered version of those 20 items.
 
-Nó không phải trang đầu của toàn bộ khách hàng được sort theo cùng quy tắc.
+It is not the first page of all customers sorted by that rule.
 
-Nếu chức năng yêu cầu lọc/sort trên toàn tập rồi phân trang, điều kiện đó cần được triển khai ở tầng truy vấn phù hợp trước khi giới hạn kết quả.
+If the feature requires filtering or sorting across the entire dataset before pagination, that condition must be implemented at the appropriate query layer before limiting results.
 
-### 9.3. Không nhầm SpEL trong projection với SpEL trong query
+### 9.3. Do not confuse SpEL in projections with SpEL in queries
 
-Cùng sử dụng ngôn ngữ biểu thức không có nghĩa cùng ngữ cảnh:
+Using the same expression language does not mean sharing the same context:
 
-| Vị trí | Vai trò trong tình huống đang xét |
+| Location | Role in the scenario under consideration |
 | --- | --- |
-| `@Value` trên phương thức projection | Tính giá trị khi phương thức projection được gọi |
-| Biểu thức trong khai báo query được module hỗ trợ | Tham gia xây dựng hoặc ràng buộc truy vấn theo hợp đồng của module |
+| `@Value` on a projection method | Computes a value when the projection method is called |
+| Expressions in module-supported query declarations | Participates in building or binding queries under the module's contract |
 
-Không mang nguyên `target` hay mảng `args` của phương thức projection sang ngữ cảnh query rồi kỳ vọng chúng có cùng ý nghĩa.
+Do not carry `target` or the projection method's `args` array into a query context expecting them to mean the same thing.
 
-## 10. Chi phí và lỗi có thể xuất hiện khi gọi getter
+## 10. Costs and errors can surface when calling a getter
 
-Một proxy projection có thể đã được tạo thành công nhưng biểu thức chỉ được đánh giá khi caller truy cập phương thức tương ứng.
+A projection proxy may be constructed successfully while the expression is only evaluated when the caller invokes the corresponding method.
 
-Điều đó làm vị trí phát sinh công việc trở nên quan trọng:
-
-```text
-Repository trả projection
-    → service nhận kết quả
-    → mapper hoặc serializer gọi getter
-    → SpEL đọc dữ liệu, gọi helper
-    → giá trị được tính hoặc lỗi được phát hiện
-```
-
-### 10.1. Không giả định giá trị getter đã được memoize
-
-Việc hạ tầng có thể cache biểu thức đã parse không đồng nghĩa kết quả tính của mỗi getter được cache vĩnh viễn.
-
-Hãy thiết kế helper chịu được việc được gọi nhiều lần. Một mapper, một đoạn logging và một serializer có thể cùng truy cập giá trị.
-
-Giả sử một danh sách có 20 phần tử và mỗi phần tử bị gọi getter ba lần. Nếu helper thực hiện một lời gọi mạng mỗi lần, ứng dụng có thể tạo 60 lời gọi thay vì một phép định dạng nhẹ.
-
-Đây là lý do nên giữ getter mang tính đọc, có chi phí dễ dự đoán, và tránh dùng nó để cập nhật trạng thái nghiệp vụ.
-
-### 10.2. Đường dẫn quan hệ có thể làm phát sinh truy vấn phụ
-
-Với JPA, đọc một quan hệ lazy trong biểu thức có thể cần dữ liệu chưa được tải. Hệ quả tùy fetch plan và thời điểm truy cập:
-
-- Trong phạm vi persistence context còn hiệu lực, việc đọc có thể phát sinh query phụ.
-- Ngoài phạm vi hợp lệ, việc truy cập dữ liệu chưa tải có thể thất bại.
-- Với danh sách nhiều phần tử, các lần đọc quan hệ có thể tạo dạng tải N+1.
-
-Dấu `?.` chỉ xử lý null tại phép truy cập. Nó không làm một quan hệ lazy trở thành dữ liệu đã tải và không thay thế thiết kế fetch plan.
-
-### 10.3. Lỗi chuỗi biểu thức không được Java compiler kiểm tra đầy đủ
-
-Đổi tên `givenName` thành một property khác trong domain không bảo đảm compiler sẽ phát hiện mọi chuỗi SpEL còn dùng tên cũ.
-
-Tương tự, tên bean, tên method helper hoặc số lượng đối số không đúng có thể chỉ bộc lộ khi tạo hoặc sử dụng projection.
-
-Vì vậy, cần có tình huống kiểm tra thật sự gọi các phương thức `@Value`; chỉ khẳng định repository trả được một danh sách chưa đủ.
-
-## 11. Tách projection nội bộ khỏi DTO phản hồi
-
-Một closed projection dùng default method cần khai báo các getter đầu vào. Nếu đưa trực tiếp đối tượng đó cho serializer, các getter đầu vào cũng có thể trở thành field phản hồi theo cấu hình serialization.
-
-Ngược lại, một open projection có ít getter không bảo đảm dữ liệu nguồn được lấy ít hơn.
-
-Có thể tách hai quyết định:
+That makes where work happens important:
 
 ```text
-Query và projection:
-    cung cấp dữ liệu cần để tính đúng
-
-Tầng ánh xạ:
-    chủ động tính những giá trị cần sử dụng
-
-DTO phản hồi:
-    chỉ giữ các field thuộc hợp đồng API
+Repository returns projection
+    → service receives result
+    → mapper or serializer invokes getter
+    → SpEL reads data, calls helper
+    → value is computed or error is surfaced
 ```
 
-Ví dụ DTO dùng Java record trong dự án Java 17:
+### 10.1. Do not assume getter results are memoized
+
+The fact that infrastructure may cache parsed expressions does not mean the computed result of every getter is cached indefinitely.
+
+Design helpers to tolerate being invoked multiple times. A mapper, a logging statement, and a serializer might all access the value.
+
+Suppose a list has 20 items and each item has its getter called three times. If the helper makes a network call each time, the application could trigger 60 calls instead of a lightweight formatting operation.
+
+This is why getters should remain read-only, have predictable cost, and avoid mutating business state.
+
+### 10.2. Association paths can trigger extra queries
+
+With JPA, reading a lazy association inside an expression may require data that has not been loaded yet. The outcome depends on the fetch plan and when it is accessed:
+
+- Inside an active persistence context, reading it may issue an extra query.
+- Outside a valid context, accessing unloaded data may fail.
+- Across a list of many items, association reads can create an N+1 loading pattern.
+
+The `?.` operator only handles null at access time. It does not make a lazy association loaded, nor does it replace fetch-plan design.
+
+### 10.3. Expression string errors are not fully checked by the Java compiler
+
+Renaming `givenName` to another property in the domain does not guarantee the compiler will catch every SpEL string still referencing the old name.
+
+Likewise, an incorrect bean name, helper method name, or argument count may only surface when creating or using the projection.
+
+Therefore, include test cases that actually invoke `@Value` methods; merely asserting that the repository returns a non-empty list is not enough.
+
+## 11. Separating internal projections from response DTOs
+
+A closed projection using a default method must declare its input getters. If you pass that object directly to a serializer, the input getters can also become serialized response fields depending on serialization settings.
+
+Conversely, an open projection with fewer getters does not guarantee less source data is fetched.
+
+You can separate the two decisions:
+
+```text
+Query and projection:
+    supply the data needed to compute accurately
+
+Mapping layer:
+    explicitly compute the values to be used
+
+Response DTO:
+    keep only the fields belonging to the API contract
+```
+
+Example DTO using a Java record in a Java 17 project:
 
 ```java
 public record CustomerResponse(Long id, String fullName) {
@@ -553,17 +553,17 @@ public record CustomerResponse(Long id, String fullName) {
 }
 ```
 
-Việc gọi `getFullName()` xảy ra rõ tại bước `from`. Nếu biểu thức cần dữ liệu gắn với persistence context, thực hiện ánh xạ trong phạm vi mà dữ liệu đó còn hợp lệ.
+Calling `getFullName()` occurs explicitly at the `from` step. If the expression relies on data tied to a persistence context, perform the mapping while that context is still valid.
 
-DTO không giữ proxy projection nên bước serialization về sau chỉ đọc các giá trị đã được lấy. Điều này cũng giúp quy định rõ đầu ra khi projection nội bộ thay đổi.
+The DTO does not retain the projection proxy, so later serialization only reads already-extracted values. This also keeps the output contract well-defined when internal projections change.
 
-Nếu cần dùng locale, thông tin người đang xem hoặc chính sách nhiều bước, tầng ánh xạ/service thường thể hiện ngữ cảnh rõ hơn một chuỗi biểu thức dài.
+If you need locale, viewer info, or multi-step policies, the mapping/service layer usually expresses that context much more clearly than a long expression string.
 
-## 12. Thực hành cơ chế proxy mà không cần database
+## 12. Practicing the proxy mechanism without a database
 
-Có thể minh họa biểu thức ngắn bằng `SpelAwareProxyProjectionFactory` của Spring Data Commons.
+You can demonstrate short expressions using Spring Data Commons' `SpelAwareProxyProjectionFactory`.
 
-Đoạn dưới sử dụng `CustomerLabel` đã khai báo ở phần đầu và một `Map` làm nguồn:
+The snippet below uses `CustomerLabel` declared earlier and a `Map` as the source:
 
 ```java
 import java.util.Map;
@@ -588,99 +588,99 @@ System.out.println(
                 .isClosed());           // false
 ```
 
-Factory hỗ trợ các phương thức projection có `@Value`; xem [API SpelAwareProxyProjectionFactory](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/SpelAwareProxyProjectionFactory.html).
+The factory supports projection methods with `@Value`; see [SpelAwareProxyProjectionFactory API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/projection/SpelAwareProxyProjectionFactory.html).
 
-Ví dụ này giúp quan sát:
+This example lets you observe:
 
-- Cách một interface được tạo thành projection proxy.
-- Việc biểu thức đọc các giá trị từ nguồn.
-- Metadata cho biết projection không closed.
+- How an interface is turned into a projection proxy.
+- The expression reading values from the source.
+- Metadata reporting that the projection is not closed.
 
-Nó không xác minh số cột SQL, mapping repository, lazy loading hay khả năng projection của một store.
+It does not verify SQL column counts, repository mapping, lazy loading, or a store's projection capabilities.
 
-Với projection gọi `@customerLabelFormatter`, cần dùng factory có BeanFactory phù hợp hoặc kiểm tra trong Spring context đã đăng ký helper. Factory tự tạo trong đoạn trên chỉ minh họa biểu thức không tham chiếu bean.
+For projections calling `@customerLabelFormatter`, you need a factory with an appropriate `BeanFactory` or test within a Spring context where the helper is registered. The standalone factory above only illustrates expressions without bean references.
 
-## 13. Các tình huống cần kiểm tra trong ứng dụng
+## 13. Scenarios to verify in the application
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Tên và họ đều có dữ liệu | Chuỗi được ghép đúng thứ tự và định dạng |
-| Một tên null hoặc rỗng | Fallback khớp chính sách |
-| Tên chỉ chứa khoảng trắng | Có chuẩn hóa như mong muốn hay không |
-| Gọi cùng projection với hai prefix khác nhau | `args` lấy từ lời gọi phương thức hiện tại |
-| Đổi tên helper bean hoặc property | Có phát hiện lỗi trong luồng gọi getter |
-| Query chỉ chọn một số trường | Nguồn có đủ dependency của biểu thức |
-| Đọc một quan hệ từ SpEL | Số query và phạm vi persistence context |
-| Gọi getter nhiều lần | Không có tác động phụ hoặc I/O ngoài dự kiến |
-| Trả kết quả qua API | DTO/serializer tạo đúng các field đã định |
-| Phân trang và sort theo giá trị dẫn xuất | Thứ tự đúng trên toàn tập theo yêu cầu |
+| Both first and last name are present | String is concatenated in the right order and format |
+| One name is null or empty | Fallback matches policy |
+| Name contains only whitespace | Normalized as expected or not |
+| Call the same projection with two prefixes | `args` comes from the current method call |
+| Rename helper bean or property | Error is caught in the getter call flow |
+| Query selects only a subset of fields | Source has enough dependencies for the expression |
+| Read an association from SpEL | Query count and persistence context scope |
+| Call getter multiple times | No unexpected side effects or I/O |
+| Return result via API | DTO/serializer emits only the defined fields |
+| Paginate and sort by derived value | Order is globally correct across the dataset as required |
 
-Khi kiểm tra hiệu năng, quan sát riêng thời gian query, công việc ánh xạ và công việc khi gọi getter. Một phép đo chỉ bao quanh lời gọi repository có thể chưa gồm chi phí SpEL hay helper xảy ra về sau.
+When profiling performance, measure query time, mapping work, and getter-call work separately. A measurement wrapping only the repository call may miss SpEL or helper costs that occur later.
 
-### 13.1. Phân biệt những nguyên nhân thường bị gộp chung
+### 13.1. Distinguishing commonly conflated causes
 
-| Biểu hiện | Nguyên nhân có thể có | Hướng xác định |
+| Symptom | Possible cause | How to diagnose |
 | --- | --- | --- |
-| Getter tính toán không chạy như mong đợi | Import nhầm annotation hoặc dùng sai cú pháp | Kiểm tra import và biểu thức |
-| Không phân giải được helper | Tên bean sai hoặc ngữ cảnh không có bean resolver | Kiểm tra đăng ký bean và factory |
-| Lỗi đọc property | Tên không khớp nguồn hoặc query thiếu dữ liệu | So sánh biểu thức với nguồn thực tế |
-| Helper nhận sai kiểu đối số | Giả định target luôn là một domain class cụ thể | Kiểm tra kiểu nguồn và hợp đồng helper |
-| Lỗi khi serialize | Getter được gọi muộn và cần dữ liệu chưa sẵn sàng | Ánh xạ DTO trong phạm vi phù hợp |
-| Query lấy nhiều dữ liệu hơn dự kiến | Đang dùng open projection hoặc fetch plan khác giả định | Quan sát query, không suy từ số getter |
-| Sort theo tên đầy đủ bị sai toàn cục | Sort ở Java sau khi đã giới hạn trang | Thiết kế lại thứ tự tại tầng truy vấn |
+| Computed getter doesn't run as expected | Wrong annotation import or syntax error | Check imports and expression |
+| Helper cannot be resolved | Wrong bean name or context lacks a bean resolver | Check bean registration and factory |
+| Property read error | Name mismatches source or query lacks data | Compare expression against actual source |
+| Helper receives wrong argument type | Assumed `target` is always a specific domain class | Check source type and helper contract |
+| Error during serialization | Getter called late and needed unavailable data | Map to DTO within an appropriate scope |
+| Query fetches more data than expected | Using open projection or different fetch plan than assumed | Inspect queries, don't infer from getter count |
+| Global sort by full name is wrong | Sorted in Java after page limit was applied | Redesign ordering at the query layer |
 
-Không kết luận mọi lỗi của getter đều là “SpEL không hỗ trợ”. Vấn đề có thể nằm ở dữ liệu, query, bean context hoặc vòng đời của nguồn.
+Do not conclude every getter error means "SpEL is not supported." The issue may lie in the data, query, bean context, or source lifecycle.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-### Câu 1: Có cần property fullName trong domain không?
+### Question 1: Is a `fullName` property needed in the domain?
 
-Projection có `@Value("#{target.givenName + ' ' + target.familyName}")` trên `getFullName()`. Domain chỉ có `givenName`, `familyName`. Cách này có hợp lý không?
+A projection has `@Value("#{target.givenName + ' ' + target.familyName}")` on `getFullName()`. The domain only has `givenName` and `familyName`. Is this valid?
 
-**Trả lời:** Có, nếu nguồn của projection cung cấp được hai thuộc tính đó và module hỗ trợ dạng projection đang dùng. Giá trị được tính bởi biểu thức; không cần lưu sẵn property `fullName`.
+**Answer:** Yes, provided the projection's source supplies both properties and the module supports this projection form. The value is computed by the expression; there is no need to persist a `fullName` property.
 
-### Câu 2: args[0] là tenantId phải không?
+### Question 2: Is `args[0]` equal to `tenantId`?
 
-Repository có tham số đầu tiên là `tenantId`. Projection khai báo `getGreeting(String prefix)` dùng `args[0]`. Khi gọi `getGreeting("Chào")`, `args[0]` là gì?
+The repository has `tenantId` as its first parameter. The projection declares `getGreeting(String prefix)` using `args[0]`. When calling `getGreeting("Hello")`, what is `args[0]`?
 
-**Trả lời:** Là `"Chào"`, tham số của chính phương thức projection. Nó không tự nhận tham số repository.
+**Answer:** It is `"Hello"`, the argument of the projection method itself. It does not automatically receive repository parameters.
 
-### Câu 3: Chuyển logic sang bean có phục hồi tối ưu closed projection không?
+### Question 3: Does moving logic into a bean restore closed-projection optimization?
 
-Biểu thức chỉ còn `@customerLabelFormatter.fullName(...)`. Hạ tầng có thể xem nó là closed projection không?
+The expression is reduced to `@customerLabelFormatter.fullName(...)`. Can the infrastructure treat it as a closed projection?
 
-**Trả lời:** Không. Phương thức vẫn dùng `@Value`; dependency ẩn trong Java method không tự trở thành tập thuộc tính mà query engine suy ra được.
+**Answer:** No. The method still uses `@Value`; dependencies hidden inside a Java method do not automatically become a property set that the query engine can infer.
 
-### Câu 4: Elvis có xử lý khoảng trắng không?
+### Question 4: Does Elvis handle whitespace?
 
-`preferredName` bằng ba dấu cách. Biểu thức `target.preferredName ?: target.givenName` có tự dùng `givenName` không?
+`preferredName` is three spaces. Does `target.preferredName ?: target.givenName` automatically fall back to `givenName`?
 
-**Trả lời:** Không đối với giá trị chuỗi này. Elvis xử lý null hoặc chuỗi rỗng, còn chuẩn hóa khoảng trắng cần được viết rõ.
+**Answer:** Not for this string value. Elvis handles null or empty strings; whitespace normalization must be written explicitly.
 
-### Câu 5: Có thể sort database theo getter tính toán không?
+### Question 5: Can the database sort by a computed getter?
 
-Projection có `getFullName()` dùng SpEL, domain không có property tương ứng. `Sort.by("fullName")` có tự chuyển SpEL thành câu sort không?
+The projection has `getFullName()` using SpEL, and the domain has no corresponding property. Does `Sort.by("fullName")` automatically translate SpEL into a sort clause?
 
-**Trả lời:** Không. Cần biểu diễn yêu cầu sort bằng mapping/query được store hỗ trợ, hoặc chọn mô hình dữ liệu phù hợp.
+**Answer:** No. You must express the sorting requirement using a mapping/query supported by the store, or choose a suitable data model.
 
-### Câu 6: Default method có luôn làm projection mở không?
+### Question 6: Does a default method always make a projection open?
 
-Interface có `getGivenName()`, `getFamilyName()` khớp domain và default method ghép hai getter. Có bắt buộc mất đặc tính closed không?
+An interface has `getGivenName()` and `getFamilyName()` matching the domain plus a default method combining the two getters. Does it necessarily lose its closed characteristic?
 
-**Trả lời:** Không. Logic tính từ accessor đã khai báo có thể dùng default method mà không thêm `@Value`; module vẫn có thể biết các thuộc tính đầu vào.
+**Answer:** No. Logic computed from already declared accessors can use a default method without adding `@Value`; the module can still know the input properties.
 
-### Câu 7: Có projection proxy là đủ kiểm tra chưa?
+### Question 7: Is getting a projection proxy enough testing?
 
-Query đã trả được danh sách nhưng ứng dụng chưa gọi getter `@Value`. Có thể coi biểu thức và helper đều hoạt động đúng không?
+The query returned a list, but the application has not called the `@Value` getter yet. Can we assume the expression and helper both work properly?
 
-**Trả lời:** Chưa. Cần thực sự gọi các phương thức tính toán với dữ liệu đại diện, đồng thời kiểm tra mapping và query trong tích hợp store.
+**Answer:** Not yet. You must actually invoke the computed methods with representative data, and also verify mapping and queries in store integration.
 
-## Những điểm cần nhớ
+## Key takeaways
 
-- `@Value` trên phương thức projection dùng SpEL để cung cấp giá trị dẫn xuất; đó là projection mở.
-- `target` là nguồn, `args` là tham số lời gọi phương thức projection, còn `@name` tham chiếu bean.
-- Projection mở không mang lại khả năng suy ra tập thuộc tính cần lấy như closed projection.
-- Biểu thức ngắn giúp đọc mã; logic nhiều nhánh nên nằm trong Java helper hoặc tầng ánh xạ.
-- Default method phù hợp khi chỉ cần những accessor đã khai báo.
-- Getter SpEL không tự trở thành điều kiện lọc, thứ tự sort hay field được lưu trong database.
-- Xác định riêng khả năng của store, dữ liệu nguồn, thời điểm gọi getter và hợp đồng DTO bên ngoài.
+- `@Value` on a projection method uses SpEL to provide a derived value; that makes it an open projection.
+- `target` is the source, `args` are the projection method call's arguments, and `@name` references a bean.
+- Open projections do not provide the same ability to infer required properties as closed projections.
+- Short expressions keep code readable; multi-branch logic belongs in Java helpers or the mapping layer.
+- Default methods are suitable when only already declared accessors are needed.
+- SpEL getters do not automatically become filter criteria, sort orders, or persisted database fields.
+- Verify store capabilities, source data, getter invocation timing, and the external DTO contract separately.

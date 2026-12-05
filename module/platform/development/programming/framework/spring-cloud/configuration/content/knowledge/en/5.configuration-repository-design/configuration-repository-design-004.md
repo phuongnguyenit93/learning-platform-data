@@ -1,48 +1,48 @@
-# Chia cấu hình dùng chung với cấu hình riêng từng dịch vụ
+# Separating Shared Configuration from Service-Specific Configuration
 
-Một nền tảng có nhiều ứng dụng Spring Boot thường có hai nhóm cấu hình. Nhóm thứ nhất là các giá trị có ý nghĩa chung, chẳng hạn quy ước log, định dạng thời gian, một số timeout mặc định hoặc thông tin quan sát. Nhóm thứ hai là giá trị phụ thuộc vào từng dịch vụ, chẳng hạn cổng lắng nghe, tên queue, URL API, datasource, giới hạn xử lý hoặc chính sách retry của riêng dịch vụ đó.
+A platform with multiple Spring Boot applications typically has two categories of configuration. The first category consists of values with shared meaning, such as logging conventions, time formats, certain default timeouts, or observability settings. The second category consists of values dependent on an individual service, such as listening port, queue names, API URLs, datasources, processing limits, or that service's own retry policy.
 
-Nếu mọi thứ được sao chép vào từng tệp cấu hình, các giá trị chung dễ bị lệch và việc cập nhật trở nên tốn công. Nếu dồn mọi thứ vào một tệp dùng chung, thay đổi của một dịch vụ có thể vô tình ảnh hưởng tới các dịch vụ khác. Thiết kế repository cho Spring Cloud Config cần cân bằng giữa tái sử dụng và ranh giới sở hữu: đặt giá trị ở phạm vi rộng nhất mà nó thực sự đúng, sau đó bổ sung cấu hình riêng tại nơi có trách nhiệm rõ ràng.
+If everything is copied into each configuration file, shared values easily drift and updates become tedious. If everything is crammed into a single shared file, a change for one service can accidentally affect other services. Designing a repository for Spring Cloud Config requires balancing reuse against ownership boundaries: place a value at the broadest scope where it is genuinely valid, then supplement it with service-specific configuration where responsibility is clear.
 
-Bài học này trình bày cách chia cấu hình dùng chung với cấu hình riêng từng dịch vụ, cách chọn cấu trúc Git repository, cách phối hợp application/profile/label, cách kiểm tra giá trị cuối cùng và cách quản trị thay đổi để giảm rủi ro lan truyền.
+This lesson explains how to separate shared configuration from service-specific configuration, how to choose a Git repository structure, how to coordinate application/profile/label, how to verify final values, and how to govern changes to reduce blast radius.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện thuộc tính nào nên dùng chung và thuộc tính nào phải thuộc về một dịch vụ.
-- Thiết kế cấu trúc tệp và thư mục cho kho cấu hình Spring Cloud Config.
-- Dùng cấu hình mặc định và cấu hình ghi đè theo ứng dụng hoặc profile.
-- Chọn giữa repository chung, thư mục riêng và repository tách biệt.
-- Kiểm soát trùng khóa, phạm vi ảnh hưởng và quyền sở hữu cấu hình.
-- Kiểm tra property source thực tế và phát hành thay đổi có thể truy vết.
+- Identify which properties should be shared and which must belong to a single service.
+- Design the file and directory structure for a Spring Cloud Config repository.
+- Use default configuration and overrides by application or profile.
+- Choose between a shared repository, per-application directories, and separate repositories.
+- Control duplicate keys, impact scope, and configuration ownership.
+- Inspect actual property sources and release changes traceably.
 
-## 1. Nguyên tắc phân chia: dùng chung khi ngữ nghĩa thực sự giống nhau
+## 1. The Separation Principle: Share Only When Semantics Are Truly Identical
 
-Không nên quyết định phạm vi cấu hình chỉ dựa trên việc hai dịch vụ đang có cùng một giá trị. Hai thuộc tính có giá trị giống nhau hôm nay có thể có ý nghĩa vận hành khác nhau và sẽ thay đổi theo hai hướng khác nhau trong tương lai.
+Do not decide configuration scope merely because two services currently happen to share the same value. Two properties with identical values today may carry different operational meanings and evolve in different directions in the future.
 
-Ví dụ, <code>orders-service</code> và <code>inventory-service</code> hiện cùng có timeout HTTP là <code>2s</code>. Nếu cả hai dùng cùng thư viện HTTP client, cùng đặc tính tải và cùng yêu cầu độ trễ, giá trị mặc định có thể đặt ở phạm vi chung. Nhưng nếu một dịch vụ gọi hệ thống nội bộ nhanh, còn dịch vụ kia gọi nhà cung cấp bên ngoài có độ trễ cao, timeout nên thuộc cấu hình riêng dù hiện tại chúng tình cờ bằng nhau.
+For example, <code>orders-service</code> and <code>inventory-service</code> both currently have an HTTP timeout of <code>2s</code>. If both use the same HTTP client library, the same load profile, and the same latency requirements, a default value can live in shared scope. However, if one service calls a fast internal system while the other calls a high-latency external provider, the timeout belongs in service-specific configuration even if the numbers happen to match right now.
 
-Một thuộc tính phù hợp để dùng chung khi:
+A property is a good candidate for sharing when:
 
-- Nó có cùng ý nghĩa đối với các dịch vụ sử dụng.
-- Các dịch vụ có cùng yêu cầu bảo mật và vận hành đối với thuộc tính đó.
-- Việc thay đổi giá trị nên được review và phát hành cùng nhau.
-- Có một nhóm hoặc chủ sở hữu chịu trách nhiệm về mặc định chung.
-- Dịch vụ có thể ghi đè có chủ đích nếu có nhu cầu khác biệt.
+- It has the same meaning across the services that consume it.
+- Those services have the same security and operational requirements for that property.
+- Changes to the value should be reviewed and released together.
+- A team or owner is responsible for the shared default.
+- Services can override it intentionally if they have different needs.
 
-Một thuộc tính nên đặt riêng theo dịch vụ khi nó mô tả tài nguyên, hành vi hoặc ranh giới của dịch vụ đó. Ví dụ:
+A property should be placed per service when it describes that service's resources, behavior, or boundaries. For example:
 
-- <code>spring.application.name</code>, cổng HTTP hoặc tên ứng dụng.
-- URL của dịch vụ phụ thuộc, tên topic, queue hoặc consumer group.
-- Datasource, schema, pool size và giới hạn kết nối riêng.
-- Thời gian timeout, retry hoặc circuit breaker gắn với một luồng gọi cụ thể.
-- Cờ tính năng, hạn mức nghiệp vụ hoặc chính sách xử lý dữ liệu của dịch vụ.
-- Thông tin định danh và quyền truy cập chỉ dành cho một ứng dụng.
+- <code>spring.application.name</code>, HTTP port, or application name.
+- URLs of dependent services, topic names, queue names, or consumer groups.
+- Datasource, schema, pool size, and service-specific connection limits.
+- Timeouts, retries, or circuit breakers tied to a specific call flow.
+- Feature flags, business quotas, or data-processing policies of the service.
+- Identity credentials and access permissions intended for a single application.
 
-Quy tắc thực tế là: **đặt mặc định ở phạm vi chung khi các dịch vụ cùng chịu một chính sách; đặt khác biệt ở phạm vi dịch vụ khi quyết định đó thuộc trách nhiệm của dịch vụ.** Không đưa bí mật dạng rõ vào Git chỉ vì muốn tái sử dụng một giá trị cho nhiều ứng dụng.
+The practical rule is: **put defaults in shared scope when services are governed by a common policy; put differences in service scope when the decision belongs to that service's responsibility.** Never put plaintext secrets into Git simply to reuse a value across multiple applications.
 
-## 2. Cấu trúc phẳng: cách đơn giản để bắt đầu
+## 2. Flat Structure: The Simplest Way to Start
 
-Spring Cloud Config Git backend hỗ trợ quy ước đặt tên tệp dựa trên application và profile. Với repository nhỏ hoặc số lượng dịch vụ vừa phải, cấu trúc phẳng thường dễ hiểu và dễ kiểm tra:
+The Spring Cloud Config Git backend supports file naming conventions based on application and profile. For small repositories or a moderate number of services, a flat structure is usually easy to understand and verify:
 
 ~~~text
 config-repo/
@@ -59,25 +59,25 @@ config-repo/
 └── payment-service-prod.yml
 ~~~
 
-Ý nghĩa các tệp:
+Meaning of the files:
 
-| Tệp | Phạm vi |
+| File | Scope |
 |---|---|
-| <code>application.yml</code> | Giá trị mặc định dùng chung cho các ứng dụng |
-| <code>application-dev.yml</code> | Giá trị chung khi profile <code>dev</code> được kích hoạt |
-| <code>application-prod.yml</code> | Giá trị chung khi profile <code>prod</code> được kích hoạt |
-| <code>orders-service.yml</code> | Giá trị riêng của <code>orders-service</code>, dùng ở các profile |
-| <code>orders-service-prod.yml</code> | Giá trị riêng của <code>orders-service</code> khi chạy profile <code>prod</code> |
-| <code>inventory-service.yml</code> | Giá trị riêng của <code>inventory-service</code>, dùng ở các profile |
-| <code>payment-service-prod.yml</code> | Giá trị riêng của <code>payment-service</code> ở profile <code>prod</code> |
+| <code>application.yml</code> | Default values shared across applications |
+| <code>application-dev.yml</code> | Shared values when the <code>dev</code> profile is active |
+| <code>application-prod.yml</code> | Shared values when the <code>prod</code> profile is active |
+| <code>orders-service.yml</code> | Values specific to <code>orders-service</code>, used across profiles |
+| <code>orders-service-prod.yml</code> | Values specific to <code>orders-service</code> when running with the <code>prod</code> profile |
+| <code>inventory-service.yml</code> | Values specific to <code>inventory-service</code>, used across profiles |
+| <code>payment-service-prod.yml</code> | Values specific to <code>payment-service</code> under the <code>prod</code> profile |
 
-Tên ứng dụng do client gửi, thường lấy từ <code>spring.application.name</code>, phải khớp với quy ước tên tệp. Profile quyết định biến thể cấu hình cần nạp. Label quyết định phiên bản Git mà server đọc. Ba khái niệm này có vai trò riêng: tên ứng dụng chọn dịch vụ, profile chọn môi trường hoặc nhóm hành vi theo quy ước, label chọn phiên bản của repository.
+The application name sent by the client—typically taken from <code>spring.application.name</code>—must match the filename convention. The profile determines which configuration variant to load. The label determines which Git version the server reads. These three concepts have distinct roles: application name selects the service, profile selects the environment or conventional behavior group, and label selects the repository version.
 
-Ví dụ, khi <code>orders-service</code> gửi yêu cầu với profile <code>prod</code>, Config Server có thể tổng hợp các nguồn cấu hình chung và riêng tương ứng từ label được chọn. Một ứng dụng khác như <code>inventory-service</code> nhận tệp riêng của nó, trong khi vẫn dùng các mặc định chung.
+For example, when <code>orders-service</code> sends a request with the <code>prod</code> profile, Config Server can aggregate the matching shared and application-specific configuration sources from the selected label. Another application such as <code>inventory-service</code> receives its own files while still inheriting shared defaults.
 
-### Ví dụ về giá trị chung
+### Example of Shared Values
 
-Giả sử mọi dịch vụ cùng dùng một chuẩn log và một timeout mặc định cho các thao tác HTTP thông thường:
+Suppose every service shares a logging standard and a default timeout for routine HTTP operations:
 
 ~~~yaml
 # application.yml
@@ -94,11 +94,11 @@ http-client:
   read-timeout: 5s
 ~~~
 
-Các giá trị này chỉ nên đặt ở đây nếu chúng thực sự là chuẩn chung. Không nên đưa URL của một API cụ thể hoặc tên queue của một dịch vụ vào <code>application.yml</code>, vì các ứng dụng khác có thể nhận thuộc tính mà chúng không sử dụng hoặc hiểu theo nghĩa khác.
+These values belong here only if they are genuinely a shared standard. Do not place a specific API URL or a single service's queue name in <code>application.yml</code>, because other applications could receive properties they do not use or interpret differently.
 
-### Ví dụ về cấu hình riêng dịch vụ
+### Example of Service-Specific Configuration
 
-<code>orders-service.yml</code> có thể mô tả các phụ thuộc và giới hạn riêng của dịch vụ đơn hàng:
+<code>orders-service.yml</code> can describe the dependencies and limits specific to the orders service:
 
 ~~~yaml
 # orders-service.yml
@@ -113,7 +113,7 @@ orders:
     topic: orders.events
 ~~~
 
-<code>inventory-service.yml</code> mô tả tài nguyên riêng của dịch vụ kho:
+<code>inventory-service.yml</code> describes resources specific to the inventory service:
 
 ~~~yaml
 # inventory-service.yml
@@ -127,7 +127,7 @@ inventory:
     max-items-per-request: 100
 ~~~
 
-<code>payment-service.yml</code> có thể khai báo nhóm thuộc tính thanh toán:
+<code>payment-service.yml</code> can declare the payment property group:
 
 ~~~yaml
 # payment-service.yml
@@ -140,13 +140,13 @@ payment:
     read-timeout: 10s
 ~~~
 
-Mặc dù các tệp nằm trong cùng repository, mỗi tệp ứng dụng có một phạm vi sở hữu rõ ràng. Nhóm phụ trách dịch vụ có thể review các giá trị riêng; nhóm nền tảng review thay đổi ở <code>application.yml</code> vì chúng có thể tác động nhiều dịch vụ.
+Even though the files live in the same repository, each application file has a clear ownership boundary. The service team can review service-specific values; the platform team reviews changes to <code>application.yml</code> because they can impact multiple services.
 
-## 3. Cấu hình theo profile: chỉ ghi đè phần khác biệt
+## 3. Profile-Specific Configuration: Override Only What Differs
 
-Một môi trường thường cần một số giá trị khác nhau, nhưng không phải mọi thuộc tính đều phải lặp lại trong từng tệp. Hãy giữ giá trị chung trong tệp nền và chỉ ghi đè thuộc tính thực sự thay đổi.
+An environment often needs some values to differ, but not every property should be repeated across every file. Keep shared values in the baseline file and override only the properties that actually change.
 
-Ví dụ, <code>application.yml</code> có timeout mặc định:
+For example, <code>application.yml</code> defines default timeouts:
 
 ~~~yaml
 # application.yml
@@ -155,7 +155,7 @@ http-client:
   read-timeout: 5s
 ~~~
 
-Ở môi trường production, nhóm có thể tăng read timeout dùng chung cho các dịch vụ phù hợp:
+In production, the team may increase the shared read timeout for services where it fits:
 
 ~~~yaml
 # application-prod.yml
@@ -163,7 +163,7 @@ http-client:
   read-timeout: 7s
 ~~~
 
-Một dịch vụ có yêu cầu riêng có thể ghi đè thêm:
+A service with stricter or special requirements can override further:
 
 ~~~yaml
 # payment-service-prod.yml
@@ -172,15 +172,15 @@ payment:
     read-timeout: 12s
 ~~~
 
-Ví dụ trên minh họa hai phạm vi khác nhau. <code>application-prod.yml</code> điều chỉnh mặc định dùng chung theo profile; <code>payment-service-prod.yml</code> chỉ điều chỉnh thuộc tính của thanh toán. Không cần sao chép toàn bộ <code>http-client</code> hoặc mọi thuộc tính khác vào tệp riêng nếu chúng không thay đổi.
+The example above illustrates two different scopes. <code>application-prod.yml</code> adjusts the shared default for the profile; <code>payment-service-prod.yml</code> adjusts only payment-specific properties. There is no need to copy the entire <code>http-client</code> block or every other property into the service-specific file if they do not change.
 
-Cấu trúc này giúp người đọc thấy rõ khác biệt giữa các môi trường. Khi một giá trị không xuất hiện trong tệp cụ thể, nó vẫn có thể được kế thừa từ nguồn chung. Khi một dịch vụ cần giá trị khác, nhóm ghi đè tại tệp ứng dụng/profile phù hợp.
+This structure makes differences across environments easy for readers to spot. When a value does not appear in a specific file, it can still be inherited from the shared source. When a service needs a different value, the team overrides it in the appropriate application/profile file.
 
-Cần lưu ý rằng <code>dev</code>, <code>test</code>, <code>staging</code> và <code>prod</code> là quy ước của tổ chức. Profile Spring là cơ chế chọn cấu hình và bean; nó không tự bảo đảm ứng dụng đang chạy ở hạ tầng tương ứng. Pipeline triển khai cần đặt profile đúng với môi trường và xác nhận client gửi đúng profile lên Config Server.
+Note that <code>dev</code>, <code>test</code>, <code>staging</code>, and <code>prod</code> are organizational conventions. A Spring profile is a mechanism for selecting configuration and beans; it does not by itself guarantee the application is running on the corresponding infrastructure. The deployment pipeline must set the profile matching the environment and verify that the client sends the right profile to Config Server.
 
-## 4. Một ví dụ tổng hợp về các lớp cấu hình
+## 4. A Combined Example Across Configuration Layers
 
-Giả sử ba dịch vụ dùng chung chuẩn quan sát và timeout mặc định, nhưng có URL, cổng và giới hạn nghiệp vụ riêng. Một repository phẳng có thể chứa:
+Suppose three services share observability standards and default timeouts, yet have their own URLs, ports, and business limits. A flat repository might contain:
 
 ~~~text
 config-repo/
@@ -194,7 +194,7 @@ config-repo/
 └── payment-service-prod.yml
 ~~~
 
-<code>application.yml</code> chứa quy ước dùng chung:
+<code>application.yml</code> contains shared conventions:
 
 ~~~yaml
 logging:
@@ -211,7 +211,7 @@ http-client:
   read-timeout: 5s
 ~~~
 
-<code>application-prod.yml</code> chỉ điều chỉnh chính sách chung cho production:
+<code>application-prod.yml</code> adjusts only the shared policy for production:
 
 ~~~yaml
 logging:
@@ -222,7 +222,7 @@ http-client:
   connect-timeout: 1s
 ~~~
 
-<code>orders-service.yml</code> chứa cấu hình riêng của đơn hàng:
+<code>orders-service.yml</code> contains orders-specific configuration:
 
 ~~~yaml
 server:
@@ -235,7 +235,7 @@ orders:
     topic: orders.events
 ~~~
 
-<code>orders-service-prod.yml</code> thay đổi endpoint và giới hạn theo production:
+<code>orders-service-prod.yml</code> updates endpoints and limits for production:
 
 ~~~yaml
 orders:
@@ -245,7 +245,7 @@ orders:
     max-retries: 2
 ~~~
 
-<code>inventory-service.yml</code> có thể chứa:
+<code>inventory-service.yml</code> might contain:
 
 ~~~yaml
 server:
@@ -258,17 +258,17 @@ inventory:
     topic: inventory.events
 ~~~
 
-Với request <code>orders-service/prod/&lt;label&gt;</code>, Config Server tìm cấu hình chung và cấu hình riêng phù hợp. Ứng dụng có thể nhận mức log <code>WARN</code> từ cấu hình chung production, cổng và topic từ cấu hình riêng của orders, cùng URL inventory production từ tệp riêng theo profile.
+For a request to <code>orders-service/prod/&lt;label&gt;</code>, Config Server finds the matching shared configuration and application-specific configuration. The application can receive the <code>WARN</code> log level from shared production configuration, port and topic from orders-specific configuration, and the production inventory URL from the profile-specific file.
 
-Không nên dựa vào suy đoán để biết chính xác nguồn nào thắng khi cùng khóa xuất hiện ở nhiều property source. Hãy xem phản hồi Environment của Config Server, danh sách <code>propertySources</code> và thứ tự ưu tiên trong Spring Environment của client. Việc kiểm tra trực tiếp đặc biệt cần thiết khi một thuộc tính bị khai báo ở cả <code>application.yml</code>, tệp theo profile và tệp theo dịch vụ.
+Do not rely on guesswork to know exactly which source wins when the same key appears in multiple property sources. Inspect Config Server's Environment response, the <code>propertySources</code> list, and the precedence order in the client's Spring Environment. Direct verification is especially important when a property is declared across <code>application.yml</code>, profile files, and service files.
 
-## 5. Chọn cách tổ chức repository
+## 5. Choosing How to Organize the Repository
 
-Không có một cấu trúc duy nhất phù hợp cho mọi tổ chức. Có ba cách phổ biến, có thể kết hợp tùy quy mô và quyền sở hữu.
+There is no single structure that fits every organization. Three common approaches exist and can be combined depending on scale and ownership.
 
-### Một repository chung, tệp đặt phẳng
+### One Shared Repository, Flat Files
 
-Ví dụ:
+Example:
 
 ~~~text
 config-repo/
@@ -279,25 +279,25 @@ config-repo/
 └── payment-service.yml
 ~~~
 
-Phù hợp khi số lượng dịch vụ chưa quá lớn, nhóm nền tảng quản trị cấu hình tập trung và quy trình review chung đã rõ.
+Best suited when the number of services is still small, a platform team manages configuration centrally, and the shared review process is clear.
 
-Ưu điểm:
+Advantages:
 
-- Dễ nhìn thấy toàn bộ cấu hình và quan hệ dùng chung.
-- Dễ tìm kiếm khóa bị khai báo lặp.
-- Một commit có thể cập nhật các giá trị liên quan trong cùng đợt phát hành.
-- Config Server chỉ cần kết nối tới một repository.
+- Easy to see the entire configuration and shared relationships.
+- Easy to search for duplicated keys.
+- A single commit can update related values in the same release.
+- Config Server only needs to connect to one repository.
 
-Điểm cần quản trị:
+Points to manage:
 
-- Nhiều nhóm cùng sửa một repository có thể gây xung đột review.
-- Quyền truy cập Git thường ở mức repository; khó tách quyền đọc theo từng dịch vụ nếu không có cơ chế bổ sung.
-- Thay đổi ở tệp dùng chung có phạm vi ảnh hưởng rộng.
-- Repository lớn dần có thể làm review và kiểm tra khó hơn.
+- Multiple teams editing the same repository can cause review contention.
+- Git permissions are usually at repository level; separating read access per service is hard without additional mechanisms.
+- Changes to shared files have a wide blast radius.
+- A growing repository can make reviews and validation harder.
 
-### Một repository, chia thư mục theo phạm vi
+### One Repository, Split into Directories by Scope
 
-Khi số lượng dịch vụ tăng, có thể dùng search path để tổ chức cấu hình theo thư mục:
+As the number of services grows, you can use search paths to organize configuration into directories:
 
 ~~~text
 config-repo/
@@ -315,7 +315,7 @@ config-repo/
     └── payment-service-prod.yml
 ~~~
 
-Config Server Git backend hỗ trợ cấu hình <code>search-paths</code>. Ví dụ:
+The Config Server Git backend supports configuring <code>search-paths</code>. Example:
 
 ~~~yaml
 spring:
@@ -330,15 +330,15 @@ spring:
             - '{application}'
 ~~~
 
-Trong ví dụ này, server tìm cấu hình trong thư mục chung và thư mục có tên tương ứng với application được yêu cầu. Placeholder <code>{application}</code> được thay bằng tên ứng dụng trong request. Có thể dùng thêm placeholder phù hợp với nhu cầu tổ chức, nhưng phải kiểm tra cách các search path được áp dụng trong phiên bản Spring Cloud Config của dự án.
+In this example, the server searches for configuration in the shared directory and the directory matching the requested application name. The <code>{application}</code> placeholder is replaced by the application name in the request. Additional placeholders can be used as needed, but verify how search paths are applied in your project's Spring Cloud Config version.
 
-Cách chia thư mục làm repository dễ điều hướng hơn, đồng thời giúp nhóm phụ trách dịch vụ tìm được vùng cấu hình của mình. Tuy vậy, thư mục không tự tạo ranh giới bảo mật. Nếu mọi người đều có quyền đọc cả repository, họ vẫn có thể đọc các tệp của dịch vụ khác. Search path cũng không thay thế quy tắc phân quyền.
+Directory partitioning makes the repository easier to navigate and helps service teams find their own configuration area. However, directories do not automatically create a security boundary. If everyone has read access to the entire repository, they can still read other services' files. Search paths also do not replace authorization rules.
 
-Khi dùng nhiều search path, cần kiểm tra thứ tự và property source mà server trả về. Nếu cùng một khóa được khai báo trong <code>shared</code> và thư mục dịch vụ, kết quả phải được xác nhận bằng phản hồi thực tế, không nên phụ thuộc vào giả định về thứ tự thư mục.
+When using multiple search paths, inspect the order and property sources returned by the server. If the same key is declared in both <code>shared</code> and a service directory, verify the outcome against the actual response rather than assuming directory order alone determines precedence.
 
-### Repository tách riêng theo dịch vụ hoặc miền nghiệp vụ
+### Separate Repositories by Service or Business Domain
 
-Ví dụ:
+Example:
 
 ~~~text
 platform-config/
@@ -347,177 +347,176 @@ inventory-config/
 payment-config/
 ~~~
 
-Cách này phù hợp khi các nhóm dịch vụ có vòng đời phát hành, quyền truy cập, mức độ nhạy cảm hoặc quy trình phê duyệt khác nhau đáng kể.
+This fits when service teams have substantially different release lifecycles, access permissions, sensitivity levels, or approval workflows.
 
-Ưu điểm:
+Advantages:
 
-- Có thể phân quyền đọc/ghi theo repository.
-- Nhóm dịch vụ tự quản lý lịch sử và review cấu hình riêng.
-- Một repository của dịch vụ thay đổi không tạo commit chung với các dịch vụ khác.
-- Có thể tách vòng đời release và quy trình bảo vệ nhánh.
+- Read/write permissions can be enforced per repository.
+- Service teams manage their own configuration history and reviews independently.
+- Changes in one service repository do not share commits with other services.
+- Release lifecycles and branch protection workflows can be decoupled.
 
-Chi phí cần tính tới:
+Costs to account for:
 
-- Config Server phải quản lý nhiều URI và credential.
-- Các thay đổi dùng chung có thể cần cập nhật ở nhiều repository.
-- Cần quy ước version/label nhất quán giữa các nguồn.
-- Khi ghép nhiều repository, phải kiểm tra thứ tự ưu tiên và hành vi khi một backend lỗi.
-- Vận hành, audit và đồng bộ credential phức tạp hơn.
+- Config Server must manage multiple URIs and credentials.
+- Shared changes may require updates across multiple repositories.
+- Consistent version/label conventions are needed across sources.
+- When combining multiple repositories, you must verify precedence order and behavior when a backend fails.
+- Operations, auditing, and credential synchronization become more complex.
 
-Nếu chọn nhiều repository, có thể dùng cấu hình nhiều Git repository theo pattern application hoặc cơ chế composite repository. Cần xác định rõ repository nào phục vụ ứng dụng nào, cách phân giải khi nhiều nguồn cùng cung cấp một khóa và việc một nguồn không sẵn sàng có làm request thất bại hay không.
+If you choose multiple repositories, you can configure multiple Git repositories by application pattern or use a composite repository mechanism. Clearly define which repository serves which application, how conflicts are resolved when multiple sources provide the same key, and whether an unavailable source fails the request.
 
-## 6. Chia quyền sở hữu và tránh cấu hình dùng chung quá rộng
+## 6. Dividing Ownership and Avoiding Overly Broad Shared Configuration
 
-Repository chỉ là nơi lưu trữ. Để cấu hình dễ vận hành, nhóm cần xác định ai sở hữu từng phạm vi và ai có quyền thay đổi.
+A repository is only a storage location. To keep configuration easy to operate, teams must define who owns each scope and who has permission to modify it.
 
-Một mô hình trách nhiệm tham khảo:
+A reference responsibility model:
 
-| Phạm vi | Chủ sở hữu thường gặp | Ví dụ thay đổi |
+| Scope | Typical Owner | Example Changes |
 |---|---|---|
-| Mặc định nền tảng | Nhóm platform | Chuẩn log, tracing, timeout mặc định |
-| Cấu hình theo môi trường | Nhóm platform/operations | Giá trị mặc định cho staging hoặc production |
-| Cấu hình riêng dịch vụ | Nhóm sở hữu dịch vụ | URL phụ thuộc, queue, pool size, giới hạn nghiệp vụ |
-| Bí mật | Chủ sở hữu dịch vụ và nhóm bảo mật/vận hành | Cấp quyền, xoay vòng secret, cập nhật tham chiếu |
+| Platform defaults | Platform team | Logging standards, tracing, default timeouts |
+| Environment configuration | Platform/operations team | Default values for staging or production |
+| Service-specific configuration | Service owning team | Dependency URLs, queues, pool sizes, business limits |
+| Secrets | Service owner and security/operations team | Granting access, rotating secrets, updating references |
 
-Một số nguyên tắc giúp ranh giới rõ hơn:
+Guidelines to keep boundaries clear:
 
-- Chỉ đưa vào <code>application.yml</code> những thuộc tính có cùng ngữ nghĩa và chính sách với các ứng dụng sử dụng.
-- Dùng namespace theo dịch vụ, ví dụ <code>orders.*</code>, <code>inventory.*</code>, <code>payment.*</code>, để tránh các khóa chung chung như <code>timeout</code> hoặc <code>url</code>.
-- Không để cấu hình riêng của một dịch vụ trở thành mặc định toàn cục chỉ vì dịch vụ đó được tạo trước.
-- Tránh sao chép cùng một giá trị vào nhiều tệp nếu nó thực sự có một chủ sở hữu và một nguồn chân lý.
-- Với giá trị có thể khác theo dịch vụ, hãy đặt mặc định chung có giới hạn rồi cho phép dịch vụ khai báo rõ ngoại lệ.
-- Ghi lại lý do khi một dịch vụ ghi đè chính sách chung để reviewer hiểu đó là quyết định có chủ đích.
+- Put properties in <code>application.yml</code> only when they share the same semantics and policy across consuming applications.
+- Use service-scoped namespaces—such as <code>orders.*</code>, <code>inventory.*</code>, <code>payment.*</code>—to avoid generic keys like <code>timeout</code> or <code>url</code>.
+- Do not let one service's specific settings become a global default merely because that service was created first.
+- Avoid copying the same value into multiple files when it genuinely has one owner and one source of truth.
+- For values that may vary by service, provide a bounded shared default and let services declare explicit exceptions.
+- Document why a service overrides a shared policy so reviewers know the override is intentional.
 
-Một dấu hiệu cấu hình dùng chung quá rộng là khi <code>application.yml</code> có nhiều khóa chỉ một dịch vụ sử dụng. Một dấu hiệu phân chia quá vụn là khi các repository khác nhau chứa các bản sao giống hệt nhau của nhiều thuộc tính, và một thay đổi đơn giản phải cập nhật nhiều nơi. Cần điều chỉnh ranh giới khi chi phí đồng bộ hoặc phạm vi ảnh hưởng bắt đầu tăng.
+One sign of overly broad shared configuration is when <code>application.yml</code> contains many keys used by only a single service. One sign of over-fragmentation is when different repositories contain identical copies of many properties and a simple change requires updating multiple places. Adjust boundaries when synchronization overhead or blast radius starts to grow.
 
-## 7. Quản lý bí mật trong cấu trúc repository
+## 7. Managing Secrets in the Repository Structure
 
-Mật khẩu database, API token, private key, signing key và thông tin xác thực Git không nên xuất hiện dưới dạng rõ trong repository, dù ở tệp chung hay tệp riêng dịch vụ.
+Database passwords, API tokens, private keys, signing keys, and Git credentials must not appear in plaintext in the repository, whether in shared files or service-specific files.
 
-Một số cách tổ chức:
+Approaches to organizing secrets:
 
-- Đặt tham chiếu tới secret trong cấu hình, còn giá trị thật được lấy từ secret manager hoặc nền tảng triển khai.
-- Cấp biến môi trường hoặc secret mount cho đúng dịch vụ cần sử dụng.
-- Nếu dùng cơ chế mã hóa của Spring Cloud Config, lưu ciphertext trong Git và quản lý khóa giải mã ở nơi riêng biệt, có kiểm soát quyền.
+- Place secret references in configuration while actual values come from a secret manager or deployment platform.
+- Inject environment variables or secret mounts scoped to the specific service that needs them.
+- If using Spring Cloud Config encryption, store ciphertext in Git and manage the decryption key separately with strict access control.
 
-Không đặt secret chung vào <code>application.yml</code> chỉ vì nhiều dịch vụ cùng cần một loại thông tin. Mỗi dịch vụ nên có danh tính và quyền tối thiểu phù hợp. Hai dịch vụ cùng kết nối một hệ thống không có nghĩa chúng phải dùng chung một tài khoản hoặc cùng có quyền như nhau.
+Do not put a shared secret in <code>application.yml</code> simply because several services need the same type of credential. Each service should have its own identity and least-privilege permissions. Two services connecting to the same system does not mean they should share an account or have identical permissions.
 
-Khi bí mật đã bị commit, xóa khỏi phiên bản mới không loại bỏ nó khỏi lịch sử. Cần thu hồi hoặc xoay vòng giá trị, kiểm tra log và bản sao repository, rồi xử lý lịch sử theo quy trình của tổ chức. Quyền đọc Git repository và quyền đọc secret cũng nên được xem là hai quyền riêng.
+Once a secret is committed, deleting it in a newer revision does not remove it from Git history. Revoke or rotate the value, check logs and repository clones, and handle history remediation according to organizational policy. Read access to the Git repository and read access to secrets should also be treated as separate permissions.
 
-## 8. Tránh trùng khóa và xác định giá trị hiệu lực
+## 8. Avoiding Duplicate Keys and Determining Effective Values
 
-Một khóa được khai báo ở nhiều nơi có thể là chủ đích ghi đè, nhưng cũng có thể là dấu hiệu thiết kế chưa rõ. Trước khi thêm một thuộc tính, hãy tìm xem khóa đó đã tồn tại ở phạm vi chung, profile hoặc dịch vụ hay chưa.
+A key declared in multiple places may be an intentional override, or it may be a sign of unclear design. Before adding a property, check whether that key already exists in shared scope, profile scope, or service scope.
 
-Ví dụ khóa <code>http-client.read-timeout</code> xuất hiện ở:
+For example, the key <code>http-client.read-timeout</code> appears in:
 
-- <code>application.yml</code>: mặc định <code>5s</code>.
-- <code>application-prod.yml</code>: mặc định production <code>7s</code>.
-- <code>payment-service-prod.yml</code>: riêng payment <code>12s</code>.
+- <code>application.yml</code>: default <code>5s</code>.
+- <code>application-prod.yml</code>: production default <code>7s</code>.
+- <code>payment-service-prod.yml</code>: payment-specific <code>12s</code>.
 
-Đây là một chuỗi ghi đè có thể giải thích được nếu payment thực sự cần thời gian chờ dài hơn. Ngược lại, nếu cùng một khóa <code>database.url</code> xuất hiện trong <code>application.yml</code> và nhiều tệp dịch vụ với ý nghĩa khác nhau, cấu trúc namespace đang quá rộng và dễ gây nhầm.
+This is a defensible override chain if payment genuinely requires a longer wait time. Conversely, if the same key <code>database.url</code> appears in <code>application.yml</code> and multiple service files with different meanings, the namespace structure is too broad and error-prone.
 
-Để kiểm tra kết quả:
+To verify the result:
 
-1. Gọi endpoint Config Server bằng đúng application, profile và label.
-2. Đọc danh sách <code>propertySources</code> trong phản hồi và xác định nguồn cung cấp khóa.
-3. Kiểm tra giá trị hiệu lực ở Spring Environment phía client nếu còn nguồn cục bộ có thể ghi đè.
-4. Kiểm tra giá trị đã bind vào bean, đặc biệt khi dùng <code>@ConfigurationProperties</code>.
-5. Ghi nhận khóa nào được phép ghi đè và lý do của ngoại lệ.
+1. Call the Config Server endpoint using the exact application, profile, and label.
+2. Read the <code>propertySources</code> list in the response and identify which source provides the key.
+3. Check the effective value in the client's Spring Environment in case local sources override it.
+4. Check the bound value in beans, especially when using <code>@ConfigurationProperties</code>.
+5. Document which keys are permitted to be overridden and the rationale for the exception.
 
-Ví dụ endpoint:
+Example endpoint:
 
 ~~~http
 GET http://config.internal:8888/orders-service/prod/release-2026.11
 ~~~
 
-Không nên dựa vào tên tệp để kết luận chắc chắn giá trị cuối cùng. Cấu hình server có thể có nhiều search path hoặc repository; client cũng có thể có biến môi trường và tham số chạy. Phản hồi và Environment thực tế mới là bằng chứng về nguồn và giá trị đã được nạp.
+Do not rely on filenames alone to conclude the final value with certainty. Server configuration may have multiple search paths or repositories; clients may also have environment variables and runtime arguments. The actual response and client Environment are the proof of which sources and values were loaded.
 
-## 9. Kiểm tra repository trước khi phát hành
+## 9. Validating the Repository Before Release
 
-Một repository cấu hình cần được kiểm tra trước khi hợp nhất thay đổi, đặc biệt với tệp dùng chung. Quy trình có thể bao gồm:
+A configuration repository should be validated before merging changes, especially for shared files. Checks can include:
 
-1. **Kiểm tra cú pháp:** parse toàn bộ YAML/Properties để phát hiện lỗi định dạng.
-2. **Kiểm tra tên tệp:** xác nhận application và profile khớp với quy ước đã công bố.
-3. **Kiểm tra khóa:** tìm khóa trùng, khóa không còn dùng, namespace sai hoặc thuộc tính bị khai báo nhầm phạm vi.
-4. **Kiểm tra bắt buộc:** bảo đảm các dịch vụ có đủ URL, timeout, pool size và giá trị thiết yếu.
-5. **Kiểm tra bí mật:** quét token, mật khẩu, private key và các chuỗi có dấu hiệu nhạy cảm; không coi kết quả quét tự động là thay thế cho review.
-6. **Kiểm tra phản hồi Config Server:** chạy thử các tổ hợp application/profile/label đại diện để xem đúng property source được trả về.
-7. **Kiểm tra ứng dụng:** chạy kiểm thử khởi động hoặc integration test để xác nhận bind và validation.
-8. **Review theo phạm vi:** thay đổi <code>application.yml</code> cần reviewer hiểu tác động nhiều dịch vụ; thay đổi tệp riêng cần người sở hữu dịch vụ review.
+1. **Syntax check:** parse all YAML/Properties files to catch formatting errors.
+2. **Filename check:** confirm application and profile match published conventions.
+3. **Key check:** detect duplicate keys, obsolete keys, wrong namespaces, or properties placed in the wrong scope.
+4. **Required check:** ensure services have required URLs, timeouts, pool sizes, and essential values.
+5. **Secret check:** scan for tokens, passwords, private keys, and sensitive-looking strings; do not treat automated scans as a substitute for human review.
+6. **Config Server response check:** test representative application/profile/label combinations to verify the expected property sources are returned.
+7. **Application check:** run startup tests or integration tests to verify binding and validation.
+8. **Scope-based review:** changes to <code>application.yml</code> require reviewers who understand multi-service impact; changes to service files require review by the service owner.
 
-Một kiểm tra đơn giản cho repository không chỉ hỏi “YAML có hợp lệ không?” mà còn hỏi “dịch vụ nào nhận được giá trị này?” và “thay đổi này có thể tác động tới ai?”. Đó là lý do cần test cả nội dung lẫn phạm vi phân phối.
+A good repository check does not merely ask “Is the YAML valid?”—it also asks “Which services receive this value?” and “Who could this change affect?” That is why both content and distribution scope must be tested.
 
-## 10. Quản lý label và phát hành cấu hình
+## 10. Managing Labels and Releasing Configuration
 
-Cấu hình được version hóa cùng Git. Cần thống nhất cách dùng branch, tag và commit cho các môi trường.
+Configuration is versioned alongside Git. Standardize how branches, tags, and commits are used across environments.
 
-Một quy ước ví dụ:
+An example convention:
 
-| Mục đích | Label gợi ý | Cách cập nhật |
+| Purpose | Suggested Label | Update Policy |
 |---|---|---|
-| Phát triển tích cực | <code>main</code> hoặc nhánh phát triển | Nhận thay đổi thường xuyên |
-| Kiểm thử tích hợp | Nhánh hoặc tag kiểm thử | Chốt theo đợt kiểm thử |
-| Staging | Tag ứng viên phát hành | Chỉ thay đổi khi có bản ứng viên mới |
-| Production | Tag phát hành hoặc commit bất biến | Chỉ cập nhật sau phê duyệt |
+| Active development | <code>main</code> or development branch | Receives frequent changes |
+| Integration testing | Test branch or tag | Locked per test cycle |
+| Staging | Release candidate tag | Changed only when a new candidate is cut |
+| Production | Release tag or immutable commit | Updated only after approval |
 
-Không nên giả định label là môi trường. Profile chọn biến thể cấu hình; label chọn phiên bản Git. Có thể dùng <code>prod</code> cùng một tag phát hành, hoặc dùng profile khác nhau cùng một label nếu nhiều môi trường cần đọc chung một phiên bản repository.
+Do not assume a label is an environment. Profiles select the configuration variant; labels select the Git version. You can combine <code>prod</code> with a release tag, or use different profiles with the same label if multiple environments need to read from the same repository version.
 
-Với production, ghim vào tag hoặc commit đã được duyệt giúp tái lập cấu hình. Nếu client chỉ dùng nhánh <code>main</code>, cùng một phiên bản ứng dụng có thể nhận nội dung khác nhau ở hai thời điểm khác nhau. Khi cần rollback, có thể quay lại tag/commit đã xác nhận và refresh hoặc triển khai lại dịch vụ theo quy trình.
+For production, pinning to an approved tag or commit makes configuration reproducible. If clients only track the moving <code>main</code> branch, the same application version could receive different content at two different times. When a rollback is needed, you can revert to a verified tag/commit and refresh or redeploy the service according to procedure.
 
-## 11. Quy trình thay đổi cấu hình dùng chung và riêng
+## 11. Change Workflow for Shared and Service-Specific Configuration
 
-Một thay đổi cấu hình nên có phạm vi, người chịu trách nhiệm và cách xác nhận rõ ràng.
+A configuration change should have a clear scope, owner, and verification method.
 
-### Khi thay đổi giá trị dùng chung
+### When Changing Shared Values
 
-Ví dụ tăng timeout mặc định cho các HTTP client:
+For example, increasing the default timeout for HTTP clients:
 
-1. Xác định dịch vụ đang sử dụng khóa đó và có phụ thuộc nào bị ảnh hưởng.
-2. Kiểm tra giá trị riêng hiện có để tránh tạo xung đột không chủ ý.
-3. Tạo pull request mô tả lý do, phạm vi ảnh hưởng và cách kiểm tra.
-4. Chạy kiểm tra cú pháp, cấu hình và integration test với các dịch vụ đại diện.
-5. Review bởi nhóm nền tảng cùng các chủ sở hữu dịch vụ liên quan.
-6. Phát hành qua label đã kiểm soát, theo dõi lỗi và khả năng kết nối sau khi cập nhật.
+1. Identify which services use that key and whether any downstream dependencies are affected.
+2. Check existing service-specific values to avoid unintended conflicts.
+3. Open a pull request describing the reason, impact scope, and verification plan.
+4. Run syntax, configuration, and integration checks against representative services.
+5. Review with the platform team and relevant service owners.
+6. Release via a controlled label, then monitor error rates and connectivity after the update.
 
-### Khi thay đổi cấu hình riêng dịch vụ
+### When Changing Service-Specific Configuration
 
-Ví dụ đổi topic của <code>orders-service</code>:
+For example, changing a topic for <code>orders-service</code>:
 
-1. Nhóm orders xác nhận tên topic mới đã tồn tại và quyền publish/subscribe phù hợp.
-2. Chỉ sửa tệp thuộc dịch vụ và profile cần thay đổi.
-3. Kiểm tra client nhận đúng cấu hình ở label dự kiến.
-4. Phối hợp thứ tự triển khai producer và consumer nếu hai phía phải thay đổi cùng nhau.
-5. Theo dõi message flow sau khi refresh hoặc triển khai lại.
+1. The orders team confirms the new topic name exists and publish/subscribe permissions are in place.
+2. Edit only the files belonging to the target service and profile.
+3. Verify the client receives the right configuration at the intended label.
+4. Coordinate deployment order of producers and consumers if both sides must switch together.
+5. Monitor message flow after refresh or redeployment.
 
-Nếu thay đổi ở một repository chung nhưng chỉ ảnh hưởng một dịch vụ, vẫn cần kiểm tra xem khóa có bị kế thừa bởi ứng dụng khác không. Nếu thay đổi thuộc tính dùng chung nhưng chỉ test một dịch vụ, có thể bỏ sót tác động ở các consumer khác.
+Even if a change in a shared repository is meant to affect only one service, check whether the key could be inherited by another application. And if you change a shared property while testing only one service, you may miss impacts on other consumers.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Cách tổ chức chưa tốt | Hệ quả | Hướng điều chỉnh |
+| Poor Organization | Consequence | Corrective Direction |
 |---|---|---|
-| Đặt URL riêng của một dịch vụ trong <code>application.yml</code> | Ứng dụng khác nhận thuộc tính không liên quan hoặc sai | Chuyển về tệp của dịch vụ |
-| Sao chép mọi khóa vào mọi tệp profile | Khó đồng bộ và dễ lệch giá trị | Đặt mặc định chung, chỉ ghi đè khác biệt |
-| Dùng khóa chung chung như <code>url</code>, <code>timeout</code> cho nhiều miền nghiệp vụ | Trùng tên nhưng khác ý nghĩa | Dùng namespace theo chức năng hoặc dịch vụ |
-| Tách quá nhiều repository cho các giá trị luôn thay đổi cùng nhau | Tăng chi phí đồng bộ và phát hành | Gom theo vòng đời và quyền sở hữu |
-| Dồn tất cả cấu hình vào một repository không có owner | Review chậm và khó truy trách nhiệm | Gán owner theo thư mục, tệp hoặc quy trình |
-| Dùng nhánh thay đổi liên tục cho production | Khó tái lập phiên bản cấu hình | Ghim tag hoặc commit đã phê duyệt |
-| Đưa bí mật dạng rõ vào tệp dùng chung | Nhiều ứng dụng và người dùng có thể đọc | Dùng secret manager hoặc cơ chế mã hóa với khóa riêng |
-| Không kiểm tra property source sau khi đổi search path | Giá trị bị ghi đè ngoài dự kiến | Kiểm tra phản hồi endpoint theo từng ứng dụng |
+| Putting one service's URL in <code>application.yml</code> | Other applications receive unrelated or wrong properties | Move it to the service's own file |
+| Copying all keys into every profile file | Hard to keep synchronized and values drift | Set shared defaults, override only differences |
+| Using generic keys like <code>url</code> or <code>timeout</code> across domains | Name collisions with different meanings | Use namespaces by function or service |
+| Splitting too many repositories for values that always change together | Higher synchronization and release overhead | Group by lifecycle and ownership |
+| Dumping all configuration into one repository with no owners | Slow reviews and unclear accountability | Assign owners by directory, file, or workflow |
+| Using a continuously changing branch for production | Hard to reproduce configuration versions | Pin to approved tags or commits |
+| Placing plaintext secrets in shared files | Multiple applications and users can read them | Use a secret manager or encryption with separate keys |
+| Skipping property source checks after changing search paths | Values get overridden unexpectedly | Check endpoint responses per application |
 
-## 13. Checklist thiết kế kho cấu hình
+## 13. Configuration Repository Design Checklist
 
-- [ ] Đã phân loại thuộc tính dùng chung, theo môi trường và theo dịch vụ.
-- [ ] Mỗi thuộc tính dùng chung có cùng ngữ nghĩa và chính sách với các ứng dụng sử dụng.
-- [ ] Cấu hình riêng được đặt trong tệp hoặc thư mục có tên ứng dụng rõ ràng.
-- [ ] Quy ước tên application, profile và label được thống nhất với pipeline triển khai.
-- [ ] Cấu hình theo profile chỉ chứa các giá trị thực sự khác biệt.
-- [ ] Namespace tránh trùng khóa giữa các miền nghiệp vụ.
-- [ ] Cấu trúc repository phù hợp với quy mô, quyền truy cập và vòng đời release.
-- [ ] Mỗi phạm vi cấu hình có chủ sở hữu và reviewer phù hợp.
-- [ ] Bí mật không được lưu ở dạng rõ trong Git; quyền đọc secret được giới hạn theo dịch vụ.
-- [ ] Có kiểm tra YAML, khóa bắt buộc, property source và giá trị bind trước khi phát hành.
-- [ ] Production dùng label có thể truy vết và có phương án rollback.
-- [ ] Thay đổi dùng chung được kiểm tra với nhiều dịch vụ chịu ảnh hưởng.
+- [ ] Classified properties into shared, environment-specific, and service-specific scopes.
+- [ ] Every shared property shares the same semantics and policy across consuming applications.
+- [ ] Service-specific configuration is placed in clearly named application files or directories.
+- [ ] Application, profile, and label naming conventions align with the deployment pipeline.
+- [ ] Profile-specific configuration contains only values that genuinely differ.
+- [ ] Namespaces prevent key collisions across business domains.
+- [ ] Repository structure fits scale, access control, and release lifecycles.
+- [ ] Each configuration scope has an appropriate owner and reviewer.
+- [ ] Secrets are not stored in plaintext in Git; secret read access is scoped per service.
+- [ ] YAML syntax, required keys, property sources, and bound values are validated before release.
+- [ ] Production uses traceable labels with a rollback plan.
+- [ ] Shared changes are tested across multiple affected services.
 
-Một kho cấu hình tốt giúp nhóm biết giá trị nào là mặc định của nền tảng, giá trị nào thuộc môi trường và giá trị nào do từng dịch vụ quyết định. Khi phạm vi, quyền sở hữu và quy tắc ghi đè được thiết kế rõ ràng, Spring Cloud Config có thể phân phối cấu hình nhất quán mà vẫn giữ được tính độc lập cần thiết của từng ứng dụng.
-
+A well-designed configuration repository makes it clear which values are platform defaults, which belong to an environment, and which are decided by each service. When scope, ownership, and override rules are clearly designed, Spring Cloud Config can distribute configuration consistently while preserving the independence each application needs.

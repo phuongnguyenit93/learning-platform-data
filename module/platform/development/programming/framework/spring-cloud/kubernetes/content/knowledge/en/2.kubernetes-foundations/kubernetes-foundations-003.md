@@ -1,39 +1,39 @@
-# Deployment, ReplicaSet và khai báo trạng thái mong muốn
+# Deployment, ReplicaSet, and Declaring Desired State
 
-## 1. Mô hình trạng thái mong muốn
+## 1. The Desired State Model
 
-Kubernetes vận hành workload bằng cách so sánh trạng thái thực tế trong cluster với trạng thái mà người triển khai khai báo. Manifest mô tả kết quả cần đạt: ứng dụng nào chạy, số bản sao bao nhiêu, image nào được dùng, Pod được nhận diện ra sao và cách cập nhật. Các controller liên tục quan sát tài nguyên rồi thực hiện những thay đổi cần thiết để trạng thái thực tế tiến gần trạng thái mong muốn.
+Kubernetes operates workloads by comparing the actual state in the cluster against the state declared by the deployer. A manifest describes the target outcome: which application runs, how many replicas, which image is used, how Pods are identified, and how updates proceed. Controllers continuously observe resources and perform the changes needed to bring the actual state closer to the desired state.
 
-Trong module `SPRING_CLOUD_KUBERNETES`, đây là nền tảng để chạy ứng dụng Spring trong Kubernetes. Spring Boot điều hành tiến trình Java bên trong container; Kubernetes điều phối Pod và cung cấp môi trường chạy; Spring Cloud Kubernetes có thể tích hợp discovery, ConfigMap, Secret, Spring Cloud LoadBalancer hoặc Configuration Watcher khi ứng dụng thực sự cần. Deployment và ReplicaSet thuộc lớp điều phối workload, không phải thư viện trong ứng dụng Spring.
+In the `SPRING_CLOUD_KUBERNETES` module, this is the foundation for running Spring applications in Kubernetes. Spring Boot manages the Java process inside the container; Kubernetes orchestrates Pods and provides the runtime environment; Spring Cloud Kubernetes can integrate discovery, `ConfigMap`, `Secret`, Spring Cloud LoadBalancer, or Configuration Watcher when the application truly needs them. `Deployment` and `ReplicaSet` belong to the workload orchestration layer, not to libraries inside the Spring application.
 
-Yêu cầu “chạy hai bản sao `order-service` bằng image `1.4.0`” là trạng thái mong muốn. Người vận hành ghi yêu cầu trong Deployment. Deployment tạo hoặc quản lý ReplicaSet; ReplicaSet tạo và duy trì số Pod phù hợp. Nếu một Pod mất, controller nhận ra chênh lệch và tạo Pod thay thế.
+The requirement "run two replicas of `order-service` using image `1.4.0`" is desired state. The operator writes that requirement in a `Deployment`. The `Deployment` creates or manages a `ReplicaSet`; the `ReplicaSet` creates and maintains the matching number of Pods. If a Pod is lost, the controller detects the discrepancy and creates a replacement Pod.
 
 ```mermaid
 flowchart TD
     M[Manifest] --> D[Deployment]
     D --> R[ReplicaSet]
     R --> P[Pod]
-    P --> C[Container Spring Boot]
-    O[Trạng thái thực tế] --> X[Controller reconcile]
+    P --> C[Spring Boot Container]
+    O[Actual state] --> X[Controller reconcile]
     X --> D
     X --> R
 ```
 
-Manifest không phải kịch bản lệnh chỉ chạy một lần. Controller tiếp tục làm việc sau khi lệnh apply kết thúc, nên ghi nhận tài nguyên thành công chưa có nghĩa Pod đã sẵn sàng phục vụ.
+A manifest is not a command script that runs once. Controllers continue working after the apply command finishes, so recording the resource successfully does not mean the Pods are ready to serve.
 
-## 2. Pod, ReplicaSet và Deployment
+## 2. Pod, ReplicaSet, and Deployment
 
-Pod là đơn vị nhỏ nhất Kubernetes lập lịch và triển khai. Pod có thể chứa một hoặc nhiều container dùng chung network namespace và một số tài nguyên lưu trữ. Với dịch vụ Spring Boot thông thường, một Pod thường chứa một container ứng dụng.
+A Pod is the smallest unit Kubernetes schedules and deploys. A Pod can contain one or more containers sharing a network namespace and certain storage resources. For typical Spring Boot services, a Pod usually contains one application container.
 
-Pod có vòng đời hữu hạn. Khi bị xóa, bị thay thế hoặc node gặp sự cố, tên và IP Pod có thể thay đổi. Dịch vụ khác không nên dùng IP Pod làm địa chỉ ổn định; Service mới là lớp cung cấp điểm truy cập ổn định cho nhóm Pod.
+A Pod has a finite lifecycle. When deleted, replaced, or when a node fails, a Pod's name and IP can change. Other services should not use a Pod IP as a stable address; a `Service` is the layer that provides a stable access point for a group of Pods.
 
-ReplicaSet bảo đảm số Pod phù hợp với selector và template của nó. Nếu `spec.replicas` là `2`, ReplicaSet cố gắng duy trì hai Pod được selector nhận diện. Nếu một Pod biến mất, ReplicaSet tạo Pod mới. ReplicaSet có thể dùng trực tiếp, nhưng không cung cấp đầy đủ lịch sử rollout và rollback như Deployment.
+A `ReplicaSet` ensures the number of Pods matches its selector and template. If `spec.replicas` is `2`, the `ReplicaSet` tries to maintain two Pods matched by the selector. If one Pod disappears, the `ReplicaSet` creates a new Pod. A `ReplicaSet` can be used directly, but it does not provide full rollout history and rollback features like a `Deployment`.
 
-Deployment mô tả cách quản lý một nhóm Pod stateless thông qua ReplicaSet. Nó quản lý revision, rollout, scale và rollback. Khi Pod template thay đổi, Deployment thường tạo ReplicaSet mới thay vì sửa Pod cũ tại chỗ. Deployment không nhận request HTTP và không tự cung cấp DNS; muốn client gọi ứng dụng cần Service hoặc lớp truy cập khác.
+A `Deployment` describes how to manage a group of stateless Pods through ReplicaSets. It manages revisions, rollouts, scaling, and rollbacks. When the Pod template changes, a `Deployment` usually creates a new `ReplicaSet` instead of modifying old Pods in place. A `Deployment` does not receive HTTP requests and does not provide DNS on its own; for clients to call the application, a `Service` or another access layer is needed.
 
-Controller đọc trạng thái hiện tại từ API server, đối chiếu với trạng thái mong muốn rồi thực hiện hành động để thu hẹp khác biệt. Một vòng reconcile có thể tạo ReplicaSet; vòng tiếp theo ReplicaSet tạo Pod; scheduler chọn node và kubelet khởi chạy container. Nếu image không tồn tại, selector sai, thiếu tài nguyên hoặc ứng dụng crash, controller không thể tự sửa nguyên nhân.
+Controllers read the current state from the API server, compare it with the desired state, and take actions to close the gap. One reconcile loop may create a `ReplicaSet`; the next loop sees the `ReplicaSet` create Pods; the scheduler picks nodes and the kubelet starts containers. If the image does not exist, the selector is wrong, resources are lacking, or the application crashes, the controller cannot fix the underlying cause by itself.
 
-## 3. Deployment tối thiểu
+## 3. Minimal Deployment
 
 ```yaml
 apiVersion: apps/v1
@@ -60,29 +60,29 @@ spec:
               containerPort: 8080
 ```
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `apiVersion` và `kind` | Chọn loại tài nguyên Deployment |
-| `metadata.name` | Tên Deployment trong namespace |
-| `spec.replicas` | Số Pod mong muốn thông qua ReplicaSet |
-| `spec.selector` | Điều kiện Deployment nhận diện Pod |
-| `spec.template` | Mẫu dùng để tạo ReplicaSet và Pod |
-| `template.metadata.labels` | Nhãn trên Pod, phải phù hợp selector |
-| `containers[].image` | Image và tag mà kubelet chạy |
+| `apiVersion` and `kind` | Selects the Deployment resource type |
+| `metadata.name` | Name of the Deployment within the namespace |
+| `spec.replicas` | Desired Pod count managed via ReplicaSet |
+| `spec.selector` | Condition by which the Deployment identifies Pods |
+| `spec.template` | Template used to create ReplicaSets and Pods |
+| `template.metadata.labels` | Labels on Pods, which must satisfy the selector |
+| `containers[].image` | Image and tag that the kubelet runs |
 
-`spec.selector.matchLabels` phải khớp với label tương ứng trong `spec.template.metadata.labels`. Selector quá rộng có thể nhận nhầm Pod của workload khác. Deployment thật thường bổ sung requests/limits, probe, security context, policy cập nhật và cấu hình ứng dụng.
+`spec.selector.matchLabels` must match the corresponding labels in `spec.template.metadata.labels`. A selector that is too broad can accidentally match Pods from another workload. Real-world Deployments typically add requests/limits, probes, security contexts, update policies, and application configuration.
 
-## 4. Deployment tạo ReplicaSet và rollout
+## 4. Deployment Creating ReplicaSets and Rollouts
 
-Pod template là một phần của revision. Khi image đổi từ `1.4.0` sang `1.5.0`, Deployment tạo ReplicaSet mới cho template mới và giữ ReplicaSet cũ theo lịch sử rollout:
+The Pod template is part of a revision. When the image changes from `1.4.0` to `1.5.0`, the `Deployment` creates a new `ReplicaSet` for the new template and keeps the old `ReplicaSet` in rollout history:
 
 ```text
 Deployment order-service
-├── ReplicaSet revision cũ: Pod image 1.4.0
-└── ReplicaSet revision mới: Pod image 1.5.0
+├── Old ReplicaSet revision: Pod image 1.4.0
+└── New ReplicaSet revision: Pod image 1.5.0
 ```
 
-Với RollingUpdate, Deployment tăng dần Pod của ReplicaSet mới và giảm dần ReplicaSet cũ theo `maxSurge` và `maxUnavailable`. Pod chỉ được coi là sẵn sàng khi readiness đáp ứng, vì vậy readiness probe của ứng dụng Spring Boot ảnh hưởng trực tiếp tới rollout.
+With `RollingUpdate`, the `Deployment` gradually scales up Pods in the new `ReplicaSet` and scales down the old `ReplicaSet` according to `maxSurge` and `maxUnavailable`. A Pod is considered ready only when readiness succeeds, so the Spring Boot application's readiness probe directly affects the rollout.
 
 ```yaml
 spec:
@@ -94,35 +94,35 @@ spec:
       maxSurge: 1
 ```
 
-`maxUnavailable: 1` cho phép tối đa một replica không sẵn sàng trong quá trình cập nhật; `maxSurge: 1` cho phép thêm tối đa một Pod vượt số replica mong muốn theo quy tắc rollout. `Recreate` là chiến lược khác: dừng Pod cũ trước rồi tạo Pod mới, phù hợp khi hai phiên bản không thể chạy đồng thời nhưng có thể tạo gián đoạn.
+`maxUnavailable: 1` allows at most one replica to be unavailable during the update; `maxSurge: 1` allows at most one extra Pod above the desired replica count under rollout rules. `Recreate` is an alternative strategy: stop old Pods first before creating new Pods, suitable when two versions cannot run simultaneously, though it can cause downtime.
 
-Thay đổi `spec.template` thường tạo revision mới. Thay đổi `spec.replicas` chỉ thay đổi số lượng Pod mong muốn, không tạo revision image mới. Dùng tag bất biến hoặc digest giúp xác định chính xác binary đang chạy; tag bị ghi đè trong registry làm cho cùng một manifest có thể chạy binary khác nhau.
+Changing `spec.template` usually creates a new revision. Changing `spec.replicas` only changes the desired Pod count and does not create a new image revision. Using immutable tags or digests helps pinpoint the exact binary running; overwriting tags in a registry can cause the same manifest to run different binaries.
 
-## 5. Spec, status và vòng đời triển khai
+## 5. Spec, Status, and Deployment Lifecycle
 
-Trong Kubernetes, `spec` thường chứa trạng thái mong muốn và `status` do controller cập nhật để phản ánh quan sát hiện tại. Người dùng khai báo `spec`; controller ghi `status`. Không sửa `status` để làm tài nguyên trông như đã sẵn sàng.
+In Kubernetes, `spec` generally holds the desired state and `status` is updated by controllers to reflect current observations. Users declare `spec`; controllers write `status`. Do not edit `status` to make a resource appear ready.
 
-| Phần | Ý nghĩa |
+| Section | Meaning |
 | --- | --- |
-| `spec.replicas` | Mục tiêu số Pod |
-| Pod template | Image, port, env, probe và tài nguyên |
-| `status.replicas` | Số replica hiện được nhận diện |
-| `status.readyReplicas` | Số replica đã sẵn sàng |
-| `status.availableReplicas` | Số replica đạt tiêu chí available |
-| `status.conditions` | Tiến độ và điều kiện rollout |
+| `spec.replicas` | Target Pod count |
+| Pod template | Image, port, env, probes, and resources |
+| `status.replicas` | Number of replicas currently observed |
+| `status.readyReplicas` | Number of replicas that are ready |
+| `status.availableReplicas` | Number of replicas meeting available criteria |
+| `status.conditions` | Rollout progress and conditions |
 
-`replicas: 3` chỉ là mục tiêu. Nếu node thiếu tài nguyên hoặc image không kéo được, số Pod thực tế có thể thấp hơn. Cần xem Deployment, ReplicaSet, events, trạng thái Pod và log ứng dụng để tìm nguyên nhân.
+`replicas: 3` is only a target. If nodes lack resources or the image cannot be pulled, the actual Pod count may be lower. Inspect the `Deployment`, `ReplicaSet`, events, Pod statuses, and application logs to find the cause.
 
-Khi áp dụng Deployment, chuỗi xử lý thường là:
+When applying a Deployment, the typical processing sequence is:
 
-1. Client gửi manifest tới API server.
-2. API server kiểm tra và lưu Deployment.
-3. Deployment controller tạo hoặc cập nhật ReplicaSet.
-4. ReplicaSet controller tạo Pod theo số lượng mong muốn.
-5. Scheduler chọn node cho Pod chưa được gán.
-6. Kubelet chuẩn bị Pod và chạy container.
-7. Ứng dụng Spring Boot khởi động, probe cung cấp tín hiệu.
-8. Service có thể đưa Pod sẵn sàng vào nhóm endpoint.
+1. The client submits the manifest to the API server.
+2. The API server validates and stores the `Deployment`.
+3. The Deployment controller creates or updates the `ReplicaSet`.
+4. The ReplicaSet controller creates Pods up to the desired count.
+5. The scheduler selects nodes for unassigned Pods.
+6. The kubelet prepares the Pod and runs the container.
+7. The Spring Boot application starts up, and probes provide health signals.
+8. The Service can add ready Pods to its endpoint pool.
 
 ```mermaid
 sequenceDiagram
@@ -133,20 +133,20 @@ sequenceDiagram
     participant K as Kubelet
     participant App as Spring Boot
     C->>A: Apply Deployment
-    D->>A: Tạo ReplicaSet
-    R->>A: Tạo Pod
-    K->>App: Khởi động container
+    D->>A: Create ReplicaSet
+    R->>A: Create Pod
+    K->>App: Start container
     App-->>K: Probe health
-    K->>A: Cập nhật trạng thái Pod
+    K->>A: Update Pod status
 ```
 
-Thông báo `configured` chỉ xác nhận thao tác ghi tài nguyên. `kubectl rollout status` và điều kiện Deployment mới cho biết rollout đã đạt mục tiêu hay chưa.
+A `configured` message only confirms the resource write operation. `kubectl rollout status` and Deployment conditions indicate whether the rollout has reached its target.
 
-## 6. Label, selector và owner reference
+## 6. Labels, Selectors, and Owner References
 
-Label là cặp khóa-giá trị gắn trên tài nguyên. Selector chọn các tài nguyên có label phù hợp. Deployment dùng selector để liên kết Pod template; ReplicaSet dùng selector để nhận diện Pod; Service dùng selector để chọn endpoint.
+Labels are key-value pairs attached to resources. Selectors pick resources with matching labels. A `Deployment` uses a selector to link its Pod template; a `ReplicaSet` uses a selector to identify Pods; a `Service` uses a selector to pick endpoints.
 
-Selector quá rộng có thể khiến Service nhận cả Pod của ứng dụng khác. Nên dùng label có ngữ nghĩa rõ:
+An overly broad selector can cause a `Service` to include Pods from another application. Use clear semantic labels:
 
 ```yaml
 labels:
@@ -155,19 +155,19 @@ labels:
   app.kubernetes.io/version: 1.4.0
 ```
 
-Selector không nhất thiết chứa mọi label, nhưng mọi label mà selector yêu cầu phải có trên Pod template. Deployment thường là owner của ReplicaSet và ReplicaSet là owner của Pod. Owner reference giúp controller biết tài nguyên con thuộc về tài nguyên nào và hỗ trợ dọn dẹp hoặc rollback.
+A selector does not need to include every label, but every label required by the selector must exist on the Pod template. A `Deployment` is typically the owner of its `ReplicaSet`, and the `ReplicaSet` is the owner of its Pods. Owner references tell controllers which child resources belong to which parent and support garbage collection and rollbacks.
 
-## 7. Scale, rollback và ReplicaSet trực tiếp
+## 7. Scaling, Rollback, and Direct ReplicaSets
 
-Scale Deployment là thay đổi `spec.replicas`. Controller điều chỉnh ReplicaSet để tổng số Pod tiến tới mục tiêu mới. Scale không thay image nếu Pod template không đổi, nhưng có thể làm tăng CPU, memory, connection pool hoặc tải tới database.
+Scaling a Deployment means changing `spec.replicas`. The controller adjusts the `ReplicaSet` so total Pods move toward the new target. Scaling does not change the image if the Pod template is unchanged, though it can increase CPU, memory, connection pools, or load on the database.
 
 ```text
-Mục tiêu 2 Pod → thay đổi replicas thành 4
-Deployment → ReplicaSet tạo thêm Pod
-Pod ready → Service có thể nhận thêm endpoint
+Target 2 Pods → change replicas to 4
+Deployment → ReplicaSet creates additional Pods
+Pods ready → Service can receive additional endpoints
 ```
 
-Rollback đưa Deployment về revision trước, nhưng không khôi phục dữ liệu database hoặc hoàn tác migration. Image cũ có thể không tương thích với schema do revision mới tạo. Có thể quan sát lịch sử và rollback bằng:
+A rollback returns the Deployment to a previous revision, but it does not restore database data or undo migrations. An older image might be incompatible with a schema created by the newer revision. History and rollback can be inspected and run with:
 
 ```text
 kubectl rollout history deployment/order-service
@@ -175,11 +175,11 @@ kubectl rollout undo deployment/order-service
 kubectl rollout status deployment/order-service
 ```
 
-Có thể khai báo ReplicaSet trực tiếp, nhưng cách này không tự cung cấp RollingUpdate, lịch sử revision hay rollback như Deployment. Với workload stateless phục vụ qua Service, Deployment thường là abstraction phù hợp hơn. ReplicaSet trực tiếp phù hợp chủ yếu cho học tập, quan sát lớp bên dưới hoặc controller cấp cao có quy trình riêng.
+You can declare a `ReplicaSet` directly, but doing so does not provide `RollingUpdate`, revision history, or rollback like a `Deployment`. For stateless workloads served through a `Service`, `Deployment` is usually the more suitable abstraction. Direct `ReplicaSet` definitions are mainly suitable for learning, observing the underlying layer, or higher-level controllers with custom workflows.
 
-## 8. Probe và tài nguyên ảnh hưởng hội tụ
+## 8. Probes and Resources Affecting Convergence
 
-Probe biến trạng thái bên trong container thành tín hiệu cho kubelet và controller. Một ứng dụng Spring Boot có thể công bố endpoint Actuator rồi khai báo probe:
+Probes translate internal container state into signals for the kubelet and controllers. A Spring Boot application can expose Actuator endpoints and declare probes:
 
 ```yaml
 readinessProbe:
@@ -198,11 +198,11 @@ startupProbe:
   periodSeconds: 10
 ```
 
-Readiness cho biết Pod có nhận lưu lượng hay chưa. Liveness giúp kubelet phát hiện tiến trình không còn hoạt động hữu ích. Startup bảo vệ ứng dụng khởi động chậm để liveness không kết luận quá sớm. Readiness thất bại không đồng nghĩa container bị khởi động lại; liveness thất bại đủ ngưỡng có thể dẫn tới restart.
+Readiness indicates whether the Pod should receive traffic yet. Liveness helps the kubelet detect a process that is no longer making useful progress. Startup protects slow-starting applications so liveness does not jump to conclusions too early. Failing readiness does not mean the container is restarted; failing liveness beyond its threshold can trigger a restart.
 
-Đặt liveness phụ thuộc vào mọi downstream, chẳng hạn database, có thể tạo vòng lặp restart khi database tạm thời lỗi. Cần phân biệt trạng thái tiến trình với khả năng phục vụ nghiệp vụ và thiết kế probe theo mục tiêu đó.
+Making liveness depend on every downstream dependency, such as a database, can create a restart loop during a temporary database outage. Distinguish process health from business serving capability and design probes around that goal.
 
-Pod có thể Pending nếu cluster thiếu tài nguyên, selector node không phù hợp, taint/toleration không khớp hoặc quota ngăn tạo thêm. Requests ảnh hưởng scheduling; limits ảnh hưởng giới hạn runtime. Limit memory quá thấp có thể dẫn tới OOM kill dù Deployment và image đều đúng.
+A Pod can stay `Pending` if the cluster lacks resources, node selectors do not match, taints/tolerations do not align, or quotas block creation. Requests affect scheduling; limits enforce runtime boundaries. A memory limit set too low can cause an OOM kill even when both the Deployment and image are valid.
 
 ```yaml
 resources:
@@ -214,21 +214,21 @@ resources:
     memory: 1Gi
 ```
 
-## 9. Quan hệ với Service, cấu hình và Spring Cloud Kubernetes
+## 9. Relationship with Service, Configuration, and Spring Cloud Kubernetes
 
-Deployment và ReplicaSet chỉ tạo và duy trì nhóm Pod. Các thành phần khác có trách nhiệm riêng:
+`Deployment` and `ReplicaSet` only create and maintain groups of Pods. Other components have their own responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Service | Chọn Pod qua selector và cung cấp điểm truy cập ổn định |
-| ConfigMap | Phân phối cấu hình không nhạy cảm theo cách đã chọn |
-| Secret | Phân phối dữ liệu nhạy cảm và cần kiểm soát quyền |
-| RBAC | Quyết định danh tính nào được đọc hoặc theo dõi tài nguyên API |
-| Spring Cloud Kubernetes | Tích hợp discovery, cấu hình, LoadBalancer hoặc watcher khi cần |
+| `Service` | Selects Pods via selector and provides a stable access point |
+| `ConfigMap` | Distributes non-sensitive configuration via the chosen mechanism |
+| `Secret` | Distributes sensitive data and requires access control |
+| RBAC | Determines which identities may read or watch API resources |
+| Spring Cloud Kubernetes | Integrates discovery, configuration, LoadBalancer, or watcher when needed |
 
-Spring Cloud Kubernetes không thay thế Deployment controller, ReplicaSet, scheduler, kubelet hay Service. Nếu Pod không được tạo, bật `DiscoveryClient` không sửa được lỗi scheduling. Nếu Service không có endpoint, tăng replica không sửa selector. Nếu bean còn giữ cấu hình cũ, cấp quyền watch cũng chưa chứng minh refresh đã áp dụng.
+Spring Cloud Kubernetes does not replace the Deployment controller, ReplicaSet, scheduler, kubelet, or Service. If Pods are not being created, enabling `DiscoveryClient` will not fix a scheduling error. If a Service has no endpoints, scaling replicas will not fix a mismatched selector. If beans still hold old configuration, granting watch permissions does not prove refresh has been applied.
 
-Ví dụ cấp ConfigMap qua biến môi trường:
+Example of providing a `ConfigMap` via an environment variable:
 
 ```yaml
 env:
@@ -239,22 +239,22 @@ env:
         key: max-items
 ```
 
-Container nhận giá trị khi được tạo. Đổi ConfigMap không tự thay đổi biến môi trường của container hiện có; thường cần tạo Pod mới hoặc dùng cơ chế nạp lại được thiết kế rõ. Nếu ứng dụng đọc Kubernetes API để theo dõi thay đổi, cần xác định thành phần đọc tài nguyên, quyền RBAC và bean nào có thể áp dụng giá trị mới.
+The container receives the value when created. Changing the `ConfigMap` does not automatically update environment variables of an existing container; it usually requires creating new Pods or using an explicitly designed reload mechanism. If the application reads the Kubernetes API to watch for changes, identify the reading component, RBAC permissions, and which beans can apply the new values.
 
-## 10. Quy trình kiểm chứng và chẩn đoán
+## 10. Verification and Diagnostics Workflow
 
-Với `order-service`, quy trình có thể gồm:
+For `order-service`, a workflow can include:
 
-1. Build image với version hoặc digest có thể truy vết.
-2. Kiểm tra selector khớp label trong Pod template.
-3. Khai báo requests/limits dựa trên quan sát.
-4. Thiết kế startup, readiness và liveness theo hành vi thật.
-5. Apply Deployment trong đúng namespace.
-6. Theo dõi ReplicaSet, Pod, events và rollout status.
-7. Chỉ đưa Pod vào luồng nhận request khi readiness đạt.
-8. Kiểm tra Service, ConfigMap, Secret và DNS khi có dependency.
-9. Nếu rollout thất bại, xác định lớp gây lỗi trước khi sửa.
-10. Nếu rollback, kiểm tra tương thích schema và cấu hình.
+1. Build the image with a traceable version or digest.
+2. Verify selectors match labels in the Pod template.
+3. Declare requests/limits based on observation.
+4. Design startup, readiness, and liveness around real behavior.
+5. Apply the Deployment in the proper namespace.
+6. Monitor the ReplicaSet, Pods, events, and rollout status.
+7. Route traffic to Pods only once readiness passes.
+8. Verify `Service`, `ConfigMap`, `Secret`, and DNS when dependencies exist.
+9. If a rollout fails, identify the failing layer before fixing.
+10. If rolling back, verify schema and configuration compatibility.
 
 ```text
 kubectl get deployment order-service
@@ -264,47 +264,46 @@ kubectl get pods -l app.kubernetes.io/name=order-service -o wide
 kubectl rollout status deployment/order-service
 ```
 
-| Hiện tượng | Kiểm tra trước |
+| Symptom | Check first |
 | --- | --- |
-| Pod Pending | Tài nguyên node, quota, taint, selector và events |
-| ImagePullBackOff | Tên image, tag, registry và quyền kéo image |
-| CrashLoopBackOff | Log Spring Boot, cấu hình, Secret và exception khởi động |
-| Pod Running nhưng không Ready | Endpoint, cổng, readiness và dependency |
-| Service không có endpoint | Selector Service, label Pod và readiness |
-| Rollout bị kẹt | ReplicaSet mới, conditions, probe và resource |
-| ConfigMap đổi nhưng app còn giá trị cũ | Đường phân phối, nguồn ưu tiên và cơ chế refresh |
+| Pod `Pending` | Node resources, quota, taints, selectors, and events |
+| `ImagePullBackOff` | Image name, tag, registry, and image pull permissions |
+| `CrashLoopBackOff` | Spring Boot logs, configuration, Secrets, and startup exceptions |
+| Pod `Running` but not `Ready` | Endpoint, port, readiness, and dependencies |
+| Service has no endpoints | Service selector, Pod labels, and readiness |
+| Rollout stalled | New ReplicaSet, conditions, probes, and resources |
+| `ConfigMap` changed but app keeps old value | Delivery path, source precedence, and refresh mechanism |
 
-Không nên tăng replica để che lỗi readiness hoặc cấp quyền quản trị để che lỗi RBAC. Chẩn đoán theo lớp giúp sửa đúng nơi chịu trách nhiệm.
+Do not increase replicas to mask readiness failures, and do not grant admin permissions to mask RBAC errors. Layer-by-layer diagnostics fixes the component actually responsible.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-### Deployment khác ReplicaSet ở điểm nào?
+### How does a Deployment differ from a ReplicaSet?
 
-ReplicaSet duy trì số Pod phù hợp với selector và template. Deployment quản lý vòng đời các ReplicaSet, bao gồm revision, rollout, scale và rollback.
+A `ReplicaSet` maintains the number of Pods matching a selector and template. A `Deployment` manages the lifecycle of `ReplicaSet`s, including revisions, rollouts, scaling, and rollbacks.
 
-### Đổi `spec.replicas` có tạo revision mới không?
+### Does changing `spec.replicas` create a new revision?
 
-Thông thường không. Đây là thay đổi số lượng Pod; revision gắn với thay đổi Pod template như image hoặc cấu hình container.
+Typically no. That is a change in Pod count; revisions are tied to changes in the Pod template such as the image or container configuration.
 
-### Vì sao apply thành công nhưng ứng dụng chưa gọi được?
+### Why might apply succeed yet the application cannot be called?
 
-Apply chỉ ghi tài nguyên vào API server. Pod còn phải được tạo, lập lịch, chạy container và vượt readiness. Sau đó Service, đường mạng, DNS, cấu hình và dependency cũng phải hoạt động.
+Apply only writes the resource to the API server. Pods still must be created, scheduled, start containers, and pass readiness. Then the `Service`, network path, DNS, configuration, and dependencies must also work.
 
-### Pod bị xóa thì ai tạo Pod mới?
+### When a Pod is deleted, who creates the new Pod?
 
-ReplicaSet controller quan sát số Pod thực tế và tạo Pod thay thế để tiến gần `spec.replicas`. Nếu ReplicaSet thuộc Deployment, Deployment quản lý ReplicaSet và template tương ứng.
+The ReplicaSet controller observes the actual Pod count and creates a replacement Pod to converge toward `spec.replicas`. If the `ReplicaSet` belongs to a `Deployment`, the `Deployment` manages the `ReplicaSet` and corresponding template.
 
-### Spring Cloud Kubernetes có thay Deployment không?
+### Does Spring Cloud Kubernetes replace Deployment?
 
-Không. Spring Cloud Kubernetes là lớp tích hợp trong ứng dụng Spring với khả năng Kubernetes; Deployment, ReplicaSet, scheduler và kubelet vẫn điều phối workload.
+No. Spring Cloud Kubernetes is an integration layer inside a Spring application for Kubernetes capabilities; `Deployment`, `ReplicaSet`, scheduler, and kubelet still orchestrate the workload.
 
-### Trạng thái mong muốn có đạt ngay không?
+### Is the desired state achieved immediately?
 
-Không nhất thiết. Việc hội tụ phụ thuộc node, registry, quyền, probe, cấu hình, dependency và tình trạng ứng dụng. Cần quan sát `spec`, `status`, events, log và các tài nguyên liên quan.
+Not necessarily. Convergence depends on nodes, registries, permissions, probes, configuration, dependencies, and application health. Inspect `spec`, `status`, events, logs, and related resources.
 
-## Kết luận
+## Conclusion
 
-Deployment mô tả cách workload stateless được triển khai và cập nhật. ReplicaSet duy trì số Pod theo template; Pod chạy container; controller liên tục đưa trạng thái thực tế về gần trạng thái mong muốn. Service, ConfigMap, Secret, RBAC và Spring Cloud Kubernetes bổ sung các khả năng truy cập, cấu hình, quyền và tích hợp riêng.
+A `Deployment` describes how a stateless workload is deployed and updated. A `ReplicaSet` maintains the Pod count from the template; Pods run containers; controllers continuously reconcile actual state toward desired state. `Service`, `ConfigMap`, `Secret`, RBAC, and Spring Cloud Kubernetes add dedicated capabilities for access, configuration, permissions, and integration.
 
-Khi thiết kế ứng dụng Spring trên Kubernetes, hãy bắt đầu từ trạng thái cần đạt rồi xác định controller và tài nguyên chịu trách nhiệm. Một manifest tốt làm rõ số replica, nhận diện Pod, cách rollout, tín hiệu readiness, giới hạn tài nguyên và cách quan sát khi trạng thái thực tế không hội tụ.
-
+When designing a Spring application on Kubernetes, start from the target state and identify the responsible controllers and resources. A sound manifest makes replica counts, Pod identity, rollout strategy, readiness signals, resource bounds, and diagnostic visibility clear when actual state fails to converge.

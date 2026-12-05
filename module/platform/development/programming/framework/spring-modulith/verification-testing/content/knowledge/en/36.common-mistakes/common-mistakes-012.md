@@ -1,27 +1,27 @@
-# Gọi event publisher nhưng không xác minh listener
+# Calling the Event Publisher Without Verifying the Listener
 
-Trong **SPRING_MODULITH_VERIFICATION_TESTING**, một mục tiêu quan trọng là chứng minh module thực sự cộng tác đúng qua sự kiện, bên cạnh việc dùng `ApplicationModules` kiểm chứng ranh giới phụ thuộc. Lỗi phổ biến là gọi `ApplicationEventPublisher.publishEvent(...)`, thấy test xanh hoặc bắt được `PublishedEvents`, rồi kết luận module nhận đã xử lý thành công. Test ấy chỉ mới chứng minh **phía phát**; listener có thể không được đăng ký, chưa chạy, gặp lỗi hoặc ghi sai dữ liệu.
+In **SPRING_MODULITH_VERIFICATION_TESTING**, a key goal is proving that modules truly collaborate properly via events, alongside using `ApplicationModules` to verify dependency boundaries. A common mistake is calling `ApplicationEventPublisher.publishEvent(...)`, seeing the test pass or capturing `PublishedEvents`, and concluding that the receiving module processed it successfully. That test only proves **the publishing side**; the listener could be unregistered, never executed, throwing errors, or writing bad data.
 
-Ví dụ xuyên suốt dùng hai module Spring Modulith: `ordering` phát `OrderPlaced`, `billing` tạo hóa đơn. Giả định `OrderPlaced` là API công khai của module `ordering`, có dạng `record OrderPlaced(UUID orderId, BigDecimal total) {}`; `OrderService.place(UUID, BigDecimal)` phát sự kiện sau khi tạo đơn; `InvoiceService.createIfAbsent(UUID, BigDecimal)` tạo hóa đơn nếu chưa tồn tại; `InvoiceRepository` có `findByOrderId(UUID)` trả `Optional<Invoice>` và `countByOrderId(UUID)`. `Invoice` cung cấp `getOrderId()` và `getAmount()`. Các lớp nghiệp vụ là fixture minh họa cần hiện thực trong ứng dụng; các API Spring/JUnit được chỉ ra bằng đúng tên.
+The running example uses two Spring Modulith modules: `ordering` emits `OrderPlaced`, and `billing` creates an invoice. Assume `OrderPlaced` is a public API of the `ordering` module with the shape `record OrderPlaced(UUID orderId, BigDecimal total) {}`; `OrderService.place(UUID, BigDecimal)` emits the event after creating the order; `InvoiceService.createIfAbsent(UUID, BigDecimal)` creates an invoice if absent; and `InvoiceRepository` has `findByOrderId(UUID)` returning `Optional<Invoice>` and `countByOrderId(UUID)`. `Invoice` provides `getOrderId()` and `getAmount()`. Business classes are illustrative fixtures to implement in the application; Spring/JUnit APIs are referenced by exact name.
 
-## 1. Nhầm ba mức kiểm chứng thành một
+## 1. Collapsing Three Verification Levels into One
 
-Ba câu hỏi khác nhau cần các bằng chứng khác nhau:
+Three distinct questions demand distinct evidence:
 
-| Mức | Điều cần chứng minh | Assertion phù hợp |
+| Level | What must be proven | Appropriate assertion |
 | --- | --- | --- |
-| **Publisher** | `ordering` đã phát đúng `OrderPlaced` | `PublishedEvents` kiểm tra loại, ID và giá trị event |
-| **Listener** | `billing` được kích hoạt bởi event đã commit | Test có bean listener thật, kích thích event trong transaction và chờ phản ứng |
-| **Kết quả nghiệp vụ** | Hóa đơn đúng đã được ghi và có thể đọc lại | Query `InvoiceRepository`, đối chiếu `orderId`, `amount`, số bản ghi |
+| **Publisher** | `ordering` emitted the right `OrderPlaced` | `PublishedEvents` verifies event type, ID, and values |
+| **Listener** | `billing` is triggered by a committed event | Test has the real listener bean, stimulates the event inside a transaction, and awaits the reaction |
+| **Business outcome** | The right invoice was persisted and can be read back | Query `InvoiceRepository`, verifying `orderId`, `amount`, and record count |
 
-Một test ở mức publisher không thay thế được hai mức còn lại. `ApplicationModules.of(ShopApplication.class).verify()` cũng chỉ kiểm tra quy tắc kiến trúc; nó không tự chứng minh listener đã xử lý từng event đúng.
+A publisher-level test cannot substitute for the other two levels. `ApplicationModules.of(ShopApplication.class).verify()` likewise only checks architectural rules; it does not prove listeners handled each event properly.
 
-## 2. Dùng `PublishedEvents` rồi ngộ nhận đã kiểm tra người nhận
+## 2. Using `PublishedEvents` and Mistakenly Assuming the Receiver Was Tested
 
-Ví dụ JUnit dưới đây **có giá trị**, nhưng phạm vi chỉ là hợp đồng phát sự kiện:
+The JUnit example below **is valuable**, yet its scope is strictly the event-publication contract:
 
 ```java
-@ApplicationModuleTest // Test trong package của module ordering
+@ApplicationModuleTest // Test in the ordering module's package
 class OrderPublicationTests {
 
     @Autowired OrderService orders;
@@ -42,11 +42,11 @@ class OrderPublicationTests {
 }
 ```
 
-Nếu xóa listener ở `billing`, test trên vẫn có thể xanh vì `PublishedEvents` ghi nhận sự kiện **được xuất bản**, không xác nhận hóa đơn đã được tạo. Cách kiểm chứng lỗi này: tạm vô hiệu hóa listener; test publisher có thể vẫn xanh, còn test side effect ở mục 5 phải đỏ.
+If you delete the listener in `billing`, this test still passes because `PublishedEvents` records events **that were published**, not whether an invoice was created. How to verify this flaw: temporarily disable the listener; the publisher test may still pass, while the side-effect test in Section 5 must turn red.
 
-## 3. Khởi động sai phạm vi module khiến listener không tồn tại trong test
+## 3. Bootstrapping the Wrong Module Scope Leaves the Listener Absent in Tests
 
-`@ApplicationModuleTest` mặc định tập trung vào module chứa test. Đặt test trong `ordering` thường sẽ **không** bootstrap bean thuộc `billing`; việc gọi publisher ở đó không kiểm tra listener của `billing`. Để kiểm tra người nhận, đặt integration test trong package của module `billing`, nơi listener và repository có mặt:
+`@ApplicationModuleTest` defaults to focusing on the module containing the test. Placing a test in `ordering` typically does **not** bootstrap beans belonging to `billing`; calling the publisher there never exercises `billing`'s listener. To test the receiver, place an integration test in the `billing` module's package, where the listener and repository reside:
 
 ```java
 package com.example.shop.billing;
@@ -59,11 +59,11 @@ class BillingEventIntegrationTests {
 }
 ```
 
-Đường dẫn package `com.example.shop.billing` là ví dụ; dùng package module thực tế. Nếu cần đi trọn luồng từ HTTP/service của `ordering` sang `billing`, viết thêm `@SpringBootTest` nạp cả ứng dụng. Cần kiểm tra **bean nào được bootstrap**, không suy luận từ tên annotation. `BootstrapMode.ALL_DEPENDENCIES` chỉ nạp các dependency theo quan hệ module và không mặc nhiên nạp mọi subscriber ngang hàng.
+The package path `com.example.shop.billing` is an example; use your real module package. If you need an end-to-end path from `ordering`'s HTTP/service layer into `billing`, write a `@SpringBootTest` loading the full application. Check **which beans are actually bootstrapped**, rather than guessing from annotation names. `BootstrapMode.ALL_DEPENDENCIES` only loads dependencies along module dependency edges and does not automatically load every sibling subscriber.
 
-## 4. Nhầm listener được gọi trực tiếp với listener được đăng ký qua Spring
+## 4. Confusing a Directly Called Listener with a Spring-Registered Listener
 
-Listener dùng API Spring Modulith có thể được khai báo như sau:
+A listener using Spring Modulith's API can be declared as follows:
 
 ```java
 @Component
@@ -82,7 +82,7 @@ class InvoiceOnOrderPlaced {
 }
 ```
 
-`@ApplicationModuleListener` phối hợp xử lý event theo transaction và mặc định bất đồng bộ. Một unit test gọi thẳng `on(...)` có thể xác nhận logic ủy quyền, nhưng **không** chứng minh Spring đã đăng ký listener hoặc kích hoạt đúng phase:
+`@ApplicationModuleListener` coordinates transactional event handling and is asynchronous by default. A unit test calling `on(...)` directly can verify delegation logic, yet **does not** prove Spring registered the listener or triggered it in the right phase:
 
 ```java
 @Test
@@ -98,16 +98,16 @@ void delegatesPayloadToInvoiceService() {
 }
 ```
 
-Hãy giữ unit test này cho phần xử lý đơn lẻ, rồi bổ sung integration test phát event qua `ApplicationEventPublisher` để kiểm tra wiring thật.
+Keep this unit test for isolated logic, and add an integration test publishing events through `ApplicationEventPublisher` to verify real wiring.
 
-## 5. Bỏ qua commit nên `@TransactionalEventListener` không chạy
+## 5. Skipping Commit Causes `@TransactionalEventListener` Not to Run
 
-`@ApplicationModuleListener` dùng semantics của transactional event listener: tác vụ phải được kích hoạt sau khi transaction phát event **commit thành công**. Nếu test chỉ `publishEvent` ngoài transaction, listener có thể không được gọi. Nếu bọc toàn bộ `@Test` bằng `@Transactional` rồi để Spring Test rollback khi kết thúc, callback `AFTER_COMMIT` cũng không chạy như mong đợi.
+`@ApplicationModuleListener` uses transactional event listener semantics: work must be triggered after the publishing transaction **commits successfully**. If a test merely calls `publishEvent` outside a transaction, the listener may not run. If the entire `@Test` is wrapped in `@Transactional` and Spring Test rolls back at method end, the `AFTER_COMMIT` callback will not run as expected either.
 
-Test sau tạo một transaction thực, commit khi `TransactionTemplate` kết thúc, rồi dùng `Scenario` chờ bản ghi mà listener tạo. Giữ test method **không có `@Transactional`**:
+The test below creates a real transaction, commits when `TransactionTemplate` completes, and uses `Scenario` to await the record created by the listener. Keep the test method **free of `@Transactional`**:
 
 ```java
-@ApplicationModuleTest // Đặt trong package module billing
+@ApplicationModuleTest // Placed in the billing module's package
 class BillingConsumptionTests {
 
     @Autowired ApplicationEventPublisher publisher;
@@ -136,13 +136,13 @@ class BillingConsumptionTests {
 }
 ```
 
-Đây là assertion **trên tác dụng phụ của listener**, không chỉ trên số event đã phát. `Scenario` hỗ trợ đợi thay đổi trạng thái khi consumer bất đồng bộ; nếu listener bị gỡ hoặc không ghi hóa đơn, kiểm thử phải hết thời gian chờ và thất bại. Để tránh nhiễu giữa các test, dùng `orderId` mới, dữ liệu DB cách ly và cơ chế dọn dữ liệu rõ ràng.
+This asserts **the listener's side effect**, not merely the count of published events. `Scenario` supports waiting for state changes with asynchronous consumers; if the listener is removed or fails to write the invoice, the test must time out and fail. To avoid cross-test interference, use a fresh `orderId`, isolated DB data, and a clear cleanup mechanism.
 
-## 6. Dùng `Thread.sleep` hoặc assert quá sớm với listener bất đồng bộ
+## 6. Using `Thread.sleep` or Asserting Too Early with Asynchronous Listeners
 
-Với `@ApplicationModuleListener`, `assertThat(invoices.findByOrderId(id)).isPresent()` ngay sau `publishCommitted(...)` có thể chạy trước listener; `Thread.sleep(200)` lại phụ thuộc tốc độ máy CI. Thay vì chờ một khoảng thời gian đoán trước, chờ **điều kiện quan sát được** bằng `Scenario.andWaitForStateChange(...)` như mục 5.
+With `@ApplicationModuleListener`, calling `assertThat(invoices.findByOrderId(id)).isPresent()` right after `publishCommitted(...)` can race ahead of the listener; `Thread.sleep(200)` depends on CI machine speed. Rather than waiting a guessed duration, await **an observable condition** via `Scenario.andWaitForStateChange(...)` as in Section 5.
 
-Nếu `billing` còn phát một sự kiện công khai `InvoiceCreated(UUID orderId)` sau khi lưu thành công, có thể chờ **đúng event đầu ra**:
+If `billing` also emits a public event `InvoiceCreated(UUID orderId)` after saving successfully, you can await **the exact output event**:
 
 ```java
 scenario.stimulate(() -> publishCommitted(new OrderPlaced(id, total)))
@@ -151,27 +151,27 @@ scenario.stimulate(() -> publishCommitted(new OrderPlaced(id, total)))
         .toArrive();
 ```
 
-Ví dụ này chỉ áp dụng khi ứng dụng thật có phát `InvoiceCreated`; event đầu ra không tự xuất hiện nhờ `Scenario`. Chờ `InvoiceCreated` chứng minh tín hiệu phát ra, còn xác nhận hóa đơn đã được lưu vẫn cần truy vấn repository. Đối với trường hợp **không** được phát event, assertion tức thời `isEmpty()` sau publisher cũng không chứng minh được listener sẽ không phát trễ.
+This example applies only when the real application emits `InvoiceCreated`; output events do not appear automatically because of `Scenario`. Waiting for `InvoiceCreated` proves the outgoing signal, while confirming the invoice was saved still requires querying the repository. For negative cases where **no** event must be emitted, an immediate `isEmpty()` check right after publishing does not prove the listener will not emit late either.
 
-## 7. Chỉ kiểm tra hóa đơn tồn tại mà bỏ qua payload sai
+## 7. Checking Only That the Invoice Exists While Missing Bad Payloads
 
-`assertThat(invoices.findByOrderId(id)).isPresent()` vẫn xanh nếu listener gán sai `amount`, tạo hóa đơn cho ID khác ở một kho lưu không ràng buộc, hoặc điền thiếu trường bắt buộc. Với dữ liệu ví dụ `125.00`, kiểm tra đầy đủ hợp đồng:
+`assertThat(invoices.findByOrderId(id)).isPresent()` still stays green if the listener writes the wrong `amount`, creates an invoice for another ID in an unconstrained store, or leaves required fields missing. With sample data `125.00`, verify the full contract:
 
 ```java
 Invoice invoice = invoices.findByOrderId(id).orElseThrow();
 
 assertThat(invoice.getOrderId()).isEqualTo(id);
 assertThat(invoice.getAmount())
-        .as("Số tiền trên hóa đơn phải lấy từ OrderPlaced")
+        .as("Invoice amount must come from OrderPlaced")
         .isEqualByComparingTo(new BigDecimal("125.00"));
 assertThat(invoices.countByOrderId(id)).isEqualTo(1L);
 ```
 
-Trong integration test bất đồng bộ, thực hiện các assertion này **sau khi** `Scenario` xác nhận state đã thay đổi, tránh đọc DB trước khi consumer xong. Muốn đánh giá chất lượng, cố ý sửa listener truyền `BigDecimal.ZERO` thay vì `event.total()`; test phải đỏ ở assertion số tiền.
+In asynchronous integration tests, run these assertions **after** `Scenario` confirms the state change, avoiding DB reads before the consumer finishes. To assess test quality, intentionally modify the listener to pass `BigDecimal.ZERO` instead of `event.total()`; the test must go red on the amount assertion.
 
-## 8. Không kiểm tra event phát lại và tính idempotent của listener
+## 8. Failing to Test Event Redelivery and Listener Idempotency
 
-Sự kiện có thể được gửi lại trong cơ chế retry/republication; listener tạo hóa đơn lần hai sẽ gây dữ liệu trùng. Với hợp đồng `createIfAbsent`, kiểm thử business operation đồng bộ để xác nhận idempotency, sau đó kiểm chứng một event thật qua `Scenario`:
+Events can be redelivered during retry/republication; a listener creating a second invoice causes duplicate records. With a `createIfAbsent` contract, test the synchronous business operation to verify idempotency, then verify real event delivery through `Scenario`:
 
 ```java
 @Test
@@ -186,11 +186,11 @@ void duplicateHandlingDoesNotCreateDuplicateInvoices() {
 }
 ```
 
-Test trên chỉ xác nhận nghiệp vụ `createIfAbsent`, chưa chứng minh hai lần phát event bất đồng bộ đã xử lý xong. Để kiểm tra nhiều event thật, cần cơ chế quan sát **cả hai lượt xử lý** trước khi đếm (ví dụ tín hiệu hoàn thành do ứng dụng cung cấp). Nếu có xử lý song song, thêm unique constraint cho `order_id` và bài kiểm thử cạnh tranh: mẫu `exists → insert` đơn thuần không ngăn hai thread cùng chèn.
+The test above verifies `createIfAbsent` logic, yet does not prove two asynchronous event deliveries finished processing. To test multiple real deliveries, you need a way to observe **both processing attempts** completing before counting (such as an application-provided completion signal). For concurrent processing, add a unique constraint on `order_id` and a concurrency test: a naive `exists → insert` check does not prevent two threads from inserting simultaneously.
 
-## 9. Listener lỗi nhưng publisher vẫn xanh; quality gate bỏ sót hồi quy
+## 9. Listener Fails While Publisher Stays Green; Quality Gate Misses Regressions
 
-Với listener bất đồng bộ, lỗi xử lý thường không được ném ngược về chỗ gọi `publishEvent`. Vì vậy, test chỉ assert publisher hoàn tất mà không exception sẽ bỏ sót cả lỗi DB. Ở mức unit, có thể kiểm tra listener **không nuốt** lỗi từ nghiệp vụ:
+With asynchronous listeners, processing exceptions are usually not thrown back to the `publishEvent` caller. Thus, tests asserting only that the publisher finished without exceptions miss DB failures completely. At the unit level, verify the listener **does not swallow** business errors:
 
 ```java
 @Test
@@ -207,9 +207,9 @@ void propagatesInvoiceCreationFailure() {
 }
 ```
 
-Vì đây là lời gọi trực tiếp, test không nói gì về retry của hệ thống event. Nếu dự án bật **Spring Modulith Event Publication Registry**, cần integration test riêng để kiểm tra publication chưa hoàn tất sau lỗi và được đánh dấu hoàn tất sau khi retry thành công, dựa trên loại registry/persistence đã cấu hình. Không mặc định mọi cấu hình đều tự retry.
+Because this is a direct call, the test says nothing about event-system retries. If the project enables **Spring Modulith Event Publication Registry**, write a dedicated integration test checking that the publication remains incomplete after failure and is marked completed after a successful retry, based on the configured registry/persistence type. Do not assume every configuration retries automatically.
 
-Quality gate CI phải chạy test publisher **và** test consumer có assertion database, cộng test kiến trúc:
+The CI quality gate must run both publisher tests **and** consumer tests with database assertions, plus the architecture test:
 
 ```java
 @Test
@@ -218,23 +218,23 @@ void moduleDependenciesAreValid() {
 }
 ```
 
-`verify()` bắt lỗi phụ thuộc module, còn test ở mục 5 bắt listener bị mất hoặc ghi sai. Coverage cao ở publisher không bù được một trong hai.
+`verify()` catches module dependency bugs, whereas the test in Section 5 catches missing or misbehaving listeners. High publisher coverage cannot make up for missing either one.
 
-## 10. Bài tập kiểm chứng: làm test đỏ đúng chỗ
+## 10. Verification Exercise: Making Tests Fail in the Right Place
 
-Trên ứng dụng `ordering`–`billing` với JUnit 5, `@ApplicationModuleTest` và một database test độc lập, thực hiện theo thứ tự:
+On the `ordering`–`billing` application with JUnit 5, `@ApplicationModuleTest`, and an isolated test database, execute in order:
 
-1. **Đường chuẩn:** chạy test `PublishedEvents` ở mục 2 và test `Scenario` ở mục 5 với một `orderId` mới. Xác nhận có đúng một hóa đơn, `orderId` và `amount` đều khớp event.
-2. **Mất listener:** tạm bỏ `@ApplicationModuleListener` hoặc loại bean `InvoiceOnOrderPlaced` khỏi context `billing`. Test publisher vẫn có thể xanh; test consumer phải đỏ vì không quan sát được hóa đơn. Hoàn nguyên thay đổi.
-3. **Sai payload:** sửa listener truyền `BigDecimal.ZERO` thay cho `event.total()`. Test consumer phải đỏ ở so sánh số tiền; chỉ test `isPresent()` sẽ bỏ lọt lỗi. Hoàn nguyên.
-4. **Thiếu commit:** phát event trong transaction rollback thay vì commit. Giải thích vì sao callback `AFTER_COMMIT` không chạy. Không dùng `Thread.sleep` để kết luận event chắc chắn không được xử lý; kiểm tra transaction phase bằng một test được đồng bộ hóa phù hợp.
-5. **Phát lại và lỗi xử lý:** gọi nghiệp vụ tạo hóa đơn hai lần và thử lỗi DB có kiểm soát. Xác nhận hóa đơn không trùng; nếu có registry sự kiện, ghi lại trạng thái publication thất bại và kết quả sau retry.
+1. **Baseline:** run the `PublishedEvents` test from Section 2 and the `Scenario` test from Section 5 with a fresh `orderId`. Confirm exactly one invoice exists and both `orderId` and `amount` match the event.
+2. **Missing listener:** temporarily remove `@ApplicationModuleListener` or exclude the `InvoiceOnOrderPlaced` bean from `billing`'s context. The publisher test may stay green; the consumer test must go red because no invoice is observed. Revert the change.
+3. **Wrong payload:** modify the listener to pass `BigDecimal.ZERO` instead of `event.total()`. The consumer test must turn red on the amount comparison; a mere `isPresent()` check would miss the bug. Revert.
+4. **Missing commit:** publish the event inside a transaction that rolls back instead of committing. Explain why the `AFTER_COMMIT` callback does not run. Do not use `Thread.sleep` to conclude the event was never processed; verify the transaction phase using a properly synchronized test.
+5. **Redelivery and error handling:** invoke invoice creation twice and simulate a controlled DB error. Confirm no duplicate invoices are created; if an event publication registry is enabled, observe the failed publication state and the outcome after retry.
 
-| Lỗi được cố ý tạo | Test cần phát hiện | Dấu hiệu đạt |
+| Intentionally injected defect | Test expected to detect it | Passing signal |
 | --- | --- | --- |
-| Xóa bean listener | `@ApplicationModuleTest` của `billing` + `Scenario` | Không có hóa đơn → test đỏ |
-| Truyền sai `total` | Assertion payload trên `Invoice` | Giá trị không khớp → test đỏ |
-| Tạo hai hóa đơn cùng `orderId` | Test idempotency/unique constraint | Count khác `1` → test đỏ |
-| Thêm phụ thuộc module trái quy tắc | `ApplicationModules.verify()` | Test kiến trúc đỏ |
+| Delete listener bean | `billing`'s `@ApplicationModuleTest` + `Scenario` | No invoice → test turns red |
+| Pass wrong `total` | Payload assertion on `Invoice` | Value mismatch → test turns red |
+| Create two invoices for same `orderId` | Idempotency/unique-constraint test | Count != `1` → test turns red |
+| Add rule-violating module dependency | `ApplicationModules.verify()` | Architecture test turns red |
 
-**Tiêu chí hoàn thành:** mỗi lần gọi publisher có test xác nhận event **và** ít nhất một test listener xác nhận hiệu ứng nghiệp vụ; test listener chạy trong context có subscriber, dùng transaction đã commit khi cần `AFTER_COMMIT`, chờ hành vi bất đồng bộ bằng điều kiện rõ ràng và kiểm tra dữ liệu thật. Đó mới là bằng chứng chống hồi quy ở ranh giới các module.
+**Completion criteria:** every publisher call has a test confirming the event **and** at least one listener test confirming the business effect; listener tests run in a context containing the subscriber, use committed transactions when `AFTER_COMMIT` applies, await async behavior via explicit conditions, and inspect real persisted data. That constitutes real regression protection across module boundaries.

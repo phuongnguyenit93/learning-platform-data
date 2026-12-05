@@ -1,22 +1,22 @@
-# Log có cấu trúc theo platform, instance, binding và operation
+# Structured Logging by Platform, Instance, Binding, and Operation
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, một request Open Service Broker API (OSB API) có thể đi qua nhiều thành phần trước khi hoàn tất: platform gửi HTTP request, broker xác thực và kiểm tra quyền, application service cập nhật trạng thái, database lưu instance/binding/operation, worker xử lý bất đồng bộ rồi provider adapter gọi hạ tầng. Khi xảy ra timeout hoặc lỗi, một dòng log chỉ ghi “provision failed” không đủ để xác định request thuộc foundation nào, instance nào, binding nào hay operation nào.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, an Open Service Broker API (OSB API) request may pass through multiple components before completion: the platform sends an HTTP request, the broker authenticates and checks permissions, the application service updates state, the database stores the instance/binding/operation, an asynchronous worker processes it, and then the provider adapter calls the infrastructure. When a timeout or error occurs, a log line that only states “provision failed” is not enough to identify which foundation, instance, binding, or operation the request belongs to.
 
-Log có cấu trúc (structured logging) giải quyết vấn đề bằng cách ghi mỗi sự kiện dưới dạng các field có tên và kiểu dữ liệu ổn định, thường được serialize thành JSON. Thay vì phải phân tích chuỗi message tự do, người vận hành có thể lọc theo platform, service instance, binding, operation, trace hoặc kết quả. Cách tổ chức này đặc biệt hữu ích khi broker phục vụ nhiều tenant, nhiều Cloud Foundry foundation hoặc Kubernetes cluster, đồng thời xử lý các operation bất đồng bộ.
+Structured logging solves this problem by recording each event as fields with stable names and data types, typically serialized to JSON. Instead of parsing free-form message strings, operators can filter by platform, service instance, binding, operation, trace, or outcome. This organization is especially useful when the broker serves multiple tenants, multiple Cloud Foundry foundations or Kubernetes clusters, and handles asynchronous operations.
 
-Bài học này trình bày schema log cho vòng đời OSB, cách liên kết request với operation và provider call, cách truyền ngữ cảnh qua thread/queue, cấu hình logging trong Spring, bảo vệ dữ liệu nhạy cảm và vận hành log ở quy mô lớn. Mục tiêu là truy vết được một sự cố xuyên suốt hệ thống mà không biến log thành nơi lưu credentials hoặc dữ liệu cá nhân.
+This lesson covers the log schema for the OSB lifecycle, how to correlate requests with operations and provider calls, how to propagate context across threads and queues, logging configuration in Spring, protecting sensitive data, and operating logs at scale. The goal is to trace an incident across the entire system without turning logs into a storage location for credentials or personal data.
 
-## 1. Structured logging khác log chuỗi tự do như thế nào?
+## 1. How Does Structured Logging Differ from Free-Form String Logging?
 
-Log chuỗi tự do thường ghi thông tin bằng một message:
+Free-form string logging typically records information as a single message:
 
 ~~~text
 Provision failed for instance instance-7f3a on production because provider timed out
 ~~~
 
-Con người có thể đọc được, nhưng hệ thống khó lọc chính xác nếu mỗi class viết message theo cách khác nhau. Tên field, thứ tự từ, cách viết ID và định dạng lỗi có thể thay đổi giữa các phiên bản.
+Humans can read it, but systems struggle to filter accurately if each class writes messages differently. Field names, word order, ID formatting, and error formats can change between versions.
 
-Structured log biểu diễn cùng sự kiện bằng các field:
+A structured log represents the same event using fields:
 
 ~~~json
 {
@@ -34,109 +34,109 @@ Structured log biểu diễn cùng sự kiện bằng các field:
 }
 ~~~
 
-Các field có tên ổn định cho phép truy vấn như:
+Fields with stable names enable queries such as:
 
-- Tìm tất cả lỗi provision của một platform.
-- Theo dõi một service instance qua các lần update và deprovision.
-- Tìm các binding liên quan đến một instance.
-- Tập hợp các log của một operation bất đồng bộ.
-- So sánh timeout theo provider hoặc operation type.
-- Xác định request nào đã tạo provider call và kết quả cuối cùng.
+- Find all provision errors for a given platform.
+- Track a service instance across updates and deprovision.
+- Find bindings associated with an instance.
+- Aggregate logs for an asynchronous operation.
+- Compare timeouts by provider or operation type.
+- Identify which request triggered a provider call and its final outcome.
 
-Structured logging không yêu cầu mọi log phải có tất cả field. Mỗi event có một tập field chung và một tập field riêng theo loại sự kiện. Schema cần quy định field nào bắt buộc, field nào tùy chọn và giá trị nào được phép.
+Structured logging does not require every log to contain every field. Each event has a set of common fields and a set of event-specific fields. The schema must define which fields are required, which are optional, and which values are allowed.
 
-## 2. Phân biệt platform, tenant, instance, binding và operation
+## 2. Distinguishing Platform, Tenant, Instance, Binding, and Operation
 
-Broker cần giữ các định danh ở đúng cấp. Không dùng một ID chung để đại diện cho nhiều đối tượng.
+The broker must keep identifiers at the right level. Do not use a single generic ID to represent multiple entities.
 
-| Field | Đại diện | Ví dụ |
+| Field | Represents | Example |
 |---|---|---|
-| **platform.id** | Platform/foundation đã được xác thực hoặc chuẩn hóa | cf-prod |
-| **platform.instance_id** | Một platform instance nếu integration hỗ trợ định danh này | foundation-prod-01 |
-| **tenant.id** | Tenant nội bộ sở hữu tài nguyên | tenant-payments |
-| **service.instance.id** | ID service instance do platform cung cấp | instance-7f3a |
-| **service.id** | Offering trong catalog | service-postgresql |
-| **plan.id** | Plan được chọn | plan-standard |
-| **service.binding.id** | ID binding do platform cung cấp | binding-billing |
-| **operation.id** | Token/ID của operation bất đồng bộ | op-92b1 |
-| **request.id** | Định danh một HTTP request cụ thể | req-a81d |
-| **trace_id** | Trace phân tán nối nhiều span | 4bf92f... |
-| **provider.resource.id** | Resource thực tế tại provider | db-991 |
+| **platform.id** | Authenticated or normalized platform/foundation | cf-prod |
+| **platform.instance_id** | A platform instance if the integration supports this identifier | foundation-prod-01 |
+| **tenant.id** | Internal tenant owning the resource | tenant-payments |
+| **service.instance.id** | Service instance ID provided by the platform | instance-7f3a |
+| **service.id** | Offering in the catalog | service-postgresql |
+| **plan.id** | Selected plan | plan-standard |
+| **service.binding.id** | Binding ID provided by the platform | binding-billing |
+| **operation.id** | Token/ID of an asynchronous operation | op-92b1 |
+| **request.id** | Identifier of a specific HTTP request | req-a81d |
+| **trace_id** | Distributed trace linking multiple spans | 4bf92f... |
+| **provider.resource.id** | Actual resource at the provider | db-991 |
 
-Các ID này có quan hệ nhưng không thay thế lẫn nhau. Một service instance có thể có nhiều binding và nhiều operation theo thời gian. Một operation có thể phát sinh nhiều provider request. Một HTTP request retry có thể được nối với operation cũ nếu idempotency xác định đó là cùng một ý định.
+These IDs are related but not interchangeable. A service instance can have multiple bindings and multiple operations over time. One operation can generate multiple provider requests. A retried HTTP request can be linked to an existing operation if idempotency determines it represents the same intent.
 
-Trong môi trường nhiều foundation, service.instance.id có thể trùng giữa hai platform. Khi truy vấn log, cần kết hợp với platform.id hoặc platform namespace đã xác thực. Không giả định instance ID là duy nhất toàn hệ thống.
+In a multi-foundation environment, `service.instance.id` can collide across two platforms. When querying logs, combine it with `platform.id` or an authenticated platform namespace. Do not assume an instance ID is globally unique across the entire system.
 
-Không đưa toàn bộ object context vào một field JSON duy nhất rồi kỳ vọng truy vấn có thể hiểu được. Hãy chuẩn hóa các thuộc tính cần dùng thành field riêng, đồng thời chỉ giữ snapshot tối thiểu nếu có lý do audit.
+Do not dump the entire context object into a single JSON field and expect queries to understand it. Normalize the needed attributes into separate fields, keeping only a minimal snapshot if required for audit purposes.
 
-## 3. Thiết kế schema chung cho mọi event
+## 3. Designing a Common Schema for Every Event
 
-Một log event nên có phần chung giúp mọi service trong broker dùng cùng cách truy vấn.
+A log event should have a common section so all services in the broker can be queried the same way.
 
-| Nhóm | Field gợi ý | Ý nghĩa |
+| Group | Suggested Fields | Meaning |
 |---|---|---|
-| Thời gian | @timestamp hoặc timestamp | Thời điểm event xảy ra theo UTC |
-| Mức độ | level | DEBUG, INFO, WARN, ERROR |
-| Nguồn phát | service.name, service.version, service.environment | Ứng dụng và phiên bản |
-| Sự kiện | event.name, event.category, event.action | Loại sự kiện và hành động |
+| Timestamp | @timestamp or timestamp | Time the event occurred in UTC |
+| Level | level | DEBUG, INFO, WARN, ERROR |
+| Source | service.name, service.version, service.environment | Application and version |
+| Event | event.name, event.category, event.action | Event type and action |
 | Request | request.id, http.request.method, http.route, http.response.status_code | HTTP request |
-| Trace | trace_id, span_id, trace_flags | Liên kết distributed tracing |
-| Platform | platform.id, platform.instance_id | Nguồn platform |
-| Ownership | tenant.id | Tenant đã resolve và được phép ghi log |
+| Trace | trace_id, span_id, trace_flags | Distributed tracing correlation |
+| Platform | platform.id, platform.instance_id | Platform source |
+| Ownership | tenant.id | Resolved tenant permitted to be logged |
 | OSB resource | service.instance.id, service.binding.id, service.id, plan.id | Resource lifecycle |
-| Operation | operation.id, operation.type, operation.state | Xử lý bất đồng bộ |
-| Provider | provider.name, provider.resource.id, provider.request.id | Tích hợp hạ tầng |
-| Kết quả | outcome, duration_ms, retry_count | Kết quả và hiệu năng |
-| Lỗi | error.type, error.code, error.message | Phân loại lỗi đã làm sạch |
+| Operation | operation.id, operation.type, operation.state | Asynchronous processing |
+| Provider | provider.name, provider.resource.id, provider.request.id | Infrastructure integration |
+| Outcome | outcome, duration_ms, retry_count | Result and performance |
+| Error | error.type, error.code, error.message | Sanitized error classification |
 
-Có thể dùng tên field theo OpenTelemetry semantic conventions hoặc một schema nội bộ tương thích. Quan trọng nhất là chọn một quy ước thống nhất và tài liệu hóa nó. Không để mỗi module tự đặt instanceId, instance_id, sid hoặc resource cho cùng một khái niệm.
+You can follow OpenTelemetry semantic conventions or a compatible internal schema. Most importantly, pick a consistent convention and document it. Do not let each module invent `instanceId`, `instance_id`, `sid`, or `resource` for the same concept.
 
-### 3.1. Field bắt buộc và field tùy chọn
+### 3.1. Required Fields and Optional Fields
 
-Một schema có thể quy định:
+A schema can specify:
 
-- Mọi event đều có timestamp, level, service name và event name.
-- HTTP event có request ID, method, route và status code.
-- Event lifecycle có platform ID và service instance ID.
-- Event binding có binding ID.
-- Event async có operation ID và operation type.
-- Provider event có provider name; resource ID chỉ ghi nếu không nhạy cảm và cần thiết.
-- Error event có error type và outcome.
+- Every event has timestamp, level, service name, and event name.
+- HTTP events have request ID, method, route, and status code.
+- Lifecycle events have platform ID and service instance ID.
+- Binding events have binding ID.
+- Async events have operation ID and operation type.
+- Provider events have provider name; resource ID is logged only if non-sensitive and necessary.
+- Error events have error type and outcome.
 
-Không điền chuỗi "null" hoặc "unknown" vào mọi field chỉ để JSON đồng nhất. Field không có giá trị nên được bỏ qua hoặc biểu diễn null theo quy ước schema. Nếu không xác định được platform, có thể ghi trạng thái resolution như platform.resolution="UNRESOLVED" thay vì gán một foundation mặc định.
+Do not fill every field with the string "null" or "unknown" just to make JSON uniform. Fields without values should be omitted or represented as `null` according to the schema convention. If the platform cannot be determined, log a resolution state such as `platform.resolution="UNRESOLVED"` instead of assigning a default foundation.
 
-## 4. Event name nên mô tả hành động ổn định
+## 4. Event Names Should Describe Stable Actions
 
-Tên event cần phản ánh hành động nghiệp vụ, không phụ thuộc tên class hoặc message tự do.
+Event names must reflect business actions, independent of class names or free-form messages.
 
-| Event name | Khi nào ghi |
+| Event name | When to log |
 |---|---|
-| osb.request.received | Broker nhận request |
-| osb.request.rejected | Request bị từ chối trước lifecycle side effect |
-| osb.catalog.served | Trả catalog |
-| osb.provision.accepted | Provision được chấp nhận |
-| osb.provision.started | Worker bắt đầu provision |
-| osb.provision.completed | Provision hoàn tất |
-| osb.provision.failed | Provision thất bại |
-| osb.instance.updated | Update instance hoàn tất |
-| osb.binding.created | Binding được tạo |
-| osb.binding.revoked | Binding đã thu hồi |
-| osb.deprovision.completed | Deprovision hoàn tất |
-| osb.operation.polled | Platform đọc trạng thái operation |
-| provider.request.sent | Adapter gửi request provider |
-| provider.request.completed | Provider trả kết quả |
-| quota.reservation.created | Tạo reservation |
-| quota.reservation.released | Giải phóng reservation |
+| osb.request.received | Broker receives a request |
+| osb.request.rejected | Request is rejected before lifecycle side effects |
+| osb.catalog.served | Catalog is returned |
+| osb.provision.accepted | Provision is accepted |
+| osb.provision.started | Worker starts provisioning |
+| osb.provision.completed | Provision completes |
+| osb.provision.failed | Provision fails |
+| osb.instance.updated | Instance update completes |
+| osb.binding.created | Binding is created |
+| osb.binding.revoked | Binding has been revoked |
+| osb.deprovision.completed | Deprovision completes |
+| osb.operation.polled | Platform polls operation status |
+| provider.request.sent | Adapter sends provider request |
+| provider.request.completed | Provider returns result |
+| quota.reservation.created | Reservation is created |
+| quota.reservation.released | Reservation is released |
 
-Event name nên ổn định qua các phiên bản. Nếu đổi tên event, cần cân nhắc dashboard, alert, truy vấn và pipeline downstream đang sử dụng.
+Event names should remain stable across versions. Before renaming an event, consider dashboards, alerts, queries, and downstream pipelines currently using it.
 
-Không dùng event name làm nơi nhúng ID, tenant hoặc thông tin động. Ví dụ osb.provision.instance-7f3a.failed làm tăng số lượng event type và khó truy vấn. Hãy dùng event.name="osb.provision.failed" và field service.instance.id riêng.
+Do not use event names to embed IDs, tenants, or dynamic information. For example, `osb.provision.instance-7f3a.failed` increases event type cardinality and makes querying difficult. Use `event.name="osb.provision.failed"` and a separate `service.instance.id` field.
 
-## 5. Một vòng đời OSB cần nhiều event liên kết
+## 5. An OSB Lifecycle Requires Multiple Linked Events
 
-Một request provision có thể tạo reservation, operation, outbox event, provider call và kết quả cuối. Không nên chỉ ghi một log sau khi hoàn thành vì khi lỗi giữa chừng sẽ không biết đã tới bước nào.
+A provision request may create a reservation, an operation, an outbox event, a provider call, and a final result. Do not log only once after completion, because if it fails midway you will not know which step was reached.
 
-Ví dụ timeline:
+Example timeline:
 
 ~~~text
 10:30:00.100  osb.request.received
@@ -149,36 +149,36 @@ Ví dụ timeline:
 10:30:12.470  osb.provision.completed
 ~~~
 
-Các event liên kết bằng request ID, trace ID, operation ID, platform ID và instance ID. Mỗi event có thể do process hoặc worker khác phát ra, nhưng vẫn truy vấn được cùng một lifecycle.
+Events are linked by request ID, trace ID, operation ID, platform ID, and instance ID. Each event may be emitted by a different process or worker, yet still be queried as part of the same lifecycle.
 
-### 5.1. Request accepted khác operation completed
+### 5.1. Request Accepted Is Different from Operation Completed
 
-Với operation bất đồng bộ, HTTP 202 chỉ có nghĩa broker đã chấp nhận request để xử lý theo contract. Nó không có nghĩa provider đã tạo xong database.
+For asynchronous operations, HTTP 202 only means the broker accepted the request for processing according to the contract. It does not mean the provider has finished creating the database.
 
-Nên ghi các event riêng:
+Separate events should be logged:
 
-- osb.provision.accepted: broker đã ghi nhận operation.
-- osb.provision.started: worker claim operation.
-- provider.request.completed: provider call đã trả kết quả.
-- osb.provision.completed: trạng thái instance được commit thành công.
+- `osb.provision.accepted`: the broker recorded the operation.
+- `osb.provision.started`: a worker claimed the operation.
+- `provider.request.completed`: the provider call returned a result.
+- `osb.provision.completed`: the instance state was successfully committed.
 
-Nếu provider trả timeout, log cần thể hiện timeout là kết quả của provider call; không ghi provision completed chỉ vì broker đã trả HTTP 202.
+If the provider times out, logs must show the timeout as the outcome of the provider call; do not log provision completed just because the broker returned HTTP 202.
 
-### 5.2. Retry phải có attempt metadata
+### 5.2. Retries Must Include Attempt Metadata
 
-Với provider call hoặc worker retry, có thể ghi retry_count, attempt, next_retry_at và error.type. Không ghi một event mới với operation ID khác mỗi lần retry nếu đó vẫn là cùng operation. Giữ operation identity ổn định và dùng attempt number để phân biệt lần thực thi.
+For provider calls or worker retries, you can log `retry_count`, `attempt`, `next_retry_at`, and `error.type`. Do not emit a new event with a different operation ID on each retry if it is still the same operation. Keep operation identity stable and use the attempt number to distinguish executions.
 
-## 6. Liên kết request, trace và operation
+## 6. Linking Request, Trace, and Operation
 
-Ba loại định danh thường cần thiết:
+Three types of identifiers are typically needed:
 
-- **request.id:** một lần HTTP request đến broker.
-- **trace_id/span_id:** nối các bước phân tán trong cùng trace.
-- **operation.id:** một lifecycle operation có thể tồn tại lâu hơn HTTP request.
+- **request.id:** a single HTTP request arriving at the broker.
+- **trace_id/span_id:** links distributed steps within the same trace.
+- **operation.id:** a lifecycle operation that can outlive the HTTP request.
 
-Ví dụ platform gửi provision và nhận HTTP 202. HTTP request kết thúc, nhưng worker tiếp tục chạy trong vài phút. Worker không còn cùng thread hoặc process với request ban đầu. Vì vậy operation ID phải được lưu bền vững để nối log sau khi request kết thúc.
+For example, the platform sends a provision request and receives HTTP 202. The HTTP request ends, but the worker continues running for several minutes. The worker is no longer on the same thread or process as the initial request. Therefore, the operation ID must be persisted so logs can be correlated after the request finishes.
 
-Một event request:
+A request event:
 
 ~~~json
 {
@@ -197,7 +197,7 @@ Một event request:
 }
 ~~~
 
-Một event worker:
+A worker event:
 
 ~~~json
 {
@@ -216,30 +216,30 @@ Một event worker:
 }
 ~~~
 
-Trace ID có thể được truyền qua message headers nếu tracing instrumentation hỗ trợ. Operation ID vẫn cần tồn tại độc lập vì trace có thể kết thúc, bị sampling hoặc không còn được lưu sau thời gian retention. Log phải có operation ID để điều tra lifecycle lâu dài.
+Trace IDs can be propagated through message headers if tracing instrumentation supports it. Operation IDs must still exist independently because traces can end, be sampled out, or expire after retention. Logs must include the operation ID to investigate long-running lifecycles.
 
-## 7. Correlation ID từ client và trust boundary
+## 7. Client Correlation IDs and Trust Boundaries
 
-Platform hoặc gateway có thể gửi correlation header, ví dụ X-Correlation-ID. Header này hữu ích để nối log giữa nhiều thành phần, nhưng là dữ liệu đầu vào từ bên ngoài.
+The platform or gateway may send a correlation header, such as `X-Correlation-ID`. This header is useful for linking logs across components, but it is external input.
 
-Broker cần:
+The broker must:
 
-- Giới hạn độ dài.
-- Chỉ chấp nhận tập ký tự cho phép.
-- Loại bỏ CR/LF và ký tự điều khiển để ngăn log injection.
-- Không dùng correlation ID làm authentication hoặc authorization.
-- Nếu header thiếu hoặc sai định dạng, tạo ID nội bộ.
-- Ghi rõ nguồn correlation.source nếu cần phân biệt client-provided và generated.
+- Limit length.
+- Accept only an allowed character set.
+- Strip CR/LF and control characters to prevent log injection.
+- Never use correlation ID for authentication or authorization.
+- Generate an internal ID if the header is missing or malformed.
+- Record `correlation.source` if distinguishing client-provided from generated IDs is needed.
 
-Không phản chiếu một chuỗi tùy ý từ request vào log message. Nếu gateway có trách nhiệm ghi đè correlation ID, chỉ tin header từ gateway đã xác thực theo trust boundary.
+Do not echo an arbitrary string from the request into a log message. If the gateway is responsible for overwriting the correlation ID, only trust headers from an authenticated gateway across the trust boundary.
 
-Correlation ID và traceparent cũng không đồng nghĩa. Correlation ID là khóa truy vấn ứng dụng; traceparent tuân theo W3C Trace Context và được instrumentation sử dụng để tạo trace/span. Có thể lưu cả hai khi chúng phục vụ mục đích khác nhau.
+Correlation ID and `traceparent` are also not synonymous. Correlation ID is an application query key; `traceparent` follows W3C Trace Context and is used by instrumentation to create traces/spans. Both can be stored when they serve different purposes.
 
-## 8. Truyền MDC qua Spring request và worker
+## 8. Propagating MDC Across Spring Requests and Workers
 
-SLF4J MDC thường dùng ThreadLocal để gắn key/value vào log trong phạm vi thread. Với Spring MVC, có thể đặt request ID, platform ID, instance ID hoặc operation ID vào MDC trong filter/interceptor rồi xóa sau request.
+SLF4J MDC typically uses `ThreadLocal` to attach key/value pairs to logs within thread scope. In Spring MVC, you can put request ID, platform ID, instance ID, or operation ID into MDC in a filter/interceptor and clear it after the request.
 
-Ví dụ filter minh họa:
+Illustrative filter example:
 
 ~~~java
 public class OsbLoggingFilter extends OncePerRequestFilter {
@@ -266,13 +266,13 @@ public class OsbLoggingFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Đây là pseudocode: cần bổ sung các helper validate header, resolve platform scope sau authentication và xử lý exception theo cấu hình thực tế. Không lấy platform ID trực tiếp từ query string rồi ghi vào MDC trước khi xác thực principal.
+This is pseudocode: add helpers to validate headers, resolve platform scope after authentication, and handle exceptions according to your actual configuration. Do not take a platform ID directly from a query string and write it into MDC before authenticating the principal.
 
-MDC không tự động truyền an toàn qua mọi thread pool, @Async, scheduler hoặc message listener. Khi thread được tái sử dụng, MDC cũ còn sót lại có thể làm log của request mới bị gắn nhầm tenant hoặc instance.
+MDC does not automatically propagate safely across all thread pools, `@Async`, schedulers, or message listeners. When threads are reused, leftover MDC from a previous task can cause new request logs to be tagged with the wrong tenant or instance.
 
-### 8.1. TaskDecorator cho executor
+### 8.1. TaskDecorator for Executors
 
-Spring TaskDecorator có thể sao chép context đã được chuẩn hóa sang task async và khôi phục MDC trước đó sau khi task kết thúc.
+A Spring `TaskDecorator` can copy normalized context to an async task and restore the previous MDC after the task completes.
 
 ~~~java
 public class MdcTaskDecorator implements TaskDecorator {
@@ -302,17 +302,17 @@ public class MdcTaskDecorator implements TaskDecorator {
 }
 ~~~
 
-Chỉ copy field đã được allowlist và làm sạch. Không đưa raw authorization header, access token, originating identity payload hoặc toàn bộ request context vào MDC. Với queue worker chạy sau thời gian dài, tốt hơn nên lưu correlation/operation/platform/resource identifiers trong message metadata đã chuẩn hóa, sau đó tạo MDC mới trong consumer.
+Copy only allowlisted and sanitized fields. Do not put raw authorization headers, access tokens, originating identity payloads, or the entire request context into MDC. For long-running queue workers, it is better to store normalized correlation/operation/platform/resource identifiers in message metadata, then build a fresh MDC in the consumer.
 
-### 8.2. Reactor và reactive pipeline
+### 8.2. Reactor and Reactive Pipelines
 
-MDC dựa trên ThreadLocal không tự nhiên đi theo Reactor Context khi execution đổi thread. Nếu broker dùng WebFlux/Reactor, hãy dùng cơ chế context propagation tương thích phiên bản Spring/Reactor và OpenTelemetry instrumentation. Không giả định MDC.put ở đầu pipeline sẽ có mặt ở mọi operator sau publishOn hoặc subscribeOn.
+`ThreadLocal`-based MDC does not naturally follow the Reactor Context when execution switches threads. If the broker uses WebFlux/Reactor, use context propagation mechanisms compatible with your Spring/Reactor version and OpenTelemetry instrumentation. Do not assume `MDC.put` at the start of a pipeline will be present in operators after `publishOn` or `subscribeOn`.
 
-## 9. Truyền context qua message queue
+## 9. Propagating Context Through Message Queues
 
-Worker bất đồng bộ cần biết operation nào đang chạy và resource thuộc platform nào. Message nên chứa các identifier cần thiết, không chứa toàn bộ HTTP request.
+An asynchronous worker needs to know which operation is running and which platform owns the resource. Messages should contain the necessary identifiers, not the entire HTTP request.
 
-Ví dụ message metadata:
+Example message metadata:
 
 ~~~json
 {
@@ -328,15 +328,15 @@ Ví dụ message metadata:
 }
 ~~~
 
-Message metadata nên được validate lại ở consumer. Queue là một trust boundary khác; không giả định mọi message đều do producer đáng tin cậy tạo ra. Consumer nên kiểm tra event type, schema version, platform namespace và operation ownership trước khi thực hiện provider side effect.
+Message metadata should be re-validated at the consumer. The queue is another trust boundary; do not assume every message was created by a trusted producer. The consumer should verify event type, schema version, platform namespace, and operation ownership before performing provider side effects.
 
-Không serialize password, provider token hoặc binding credentials vào message để tiện log. Worker có thể lấy secret qua reference đã lưu trong secret manager sau khi xác thực quyền truy cập.
+Do not serialize passwords, provider tokens, or binding credentials into messages just for logging convenience. Workers can fetch secrets via references stored in a secret manager after verifying access permissions.
 
-## 10. Log cho binding mà không làm lộ credentials
+## 10. Logging Bindings Without Exposing Credentials
 
-Binding response có thể chứa username, password, endpoint, certificate hoặc token. Các giá trị này tuyệt đối không được log nguyên văn.
+A binding response may contain usernames, passwords, endpoints, certificates, or tokens. These values must never be logged verbatim.
 
-Một event binding an toàn:
+A safe binding event:
 
 ~~~json
 {
@@ -354,51 +354,51 @@ Một event binding an toàn:
 }
 ~~~
 
-Có thể log secret reference ID nếu nó không tiết lộ đường dẫn hoặc quyền truy cập nhạy cảm. Không log secret value, credential JSON, Authorization header, private key hoặc connection string có password.
+You may log a secret reference ID if it does not reveal sensitive paths or access permissions. Do not log secret values, credential JSON, `Authorization` headers, private keys, or connection strings containing passwords.
 
-Không log toàn bộ request/response body của endpoint bind trong production. Nếu cần debug, hãy ghi các field allowlist như role, provider type và permission profile sau validation; bỏ các field có khả năng chứa secret.
+Do not log full request/response bodies of the bind endpoint in production. If needed for debugging, log allowlisted fields such as role, provider type, and permission profile after validation; omit fields that may contain secrets.
 
-## 11. Redaction và phân loại dữ liệu nhạy cảm
+## 11. Redaction and Sensitive Data Classification
 
-Trước khi ghi log, cần phân loại field:
+Before writing logs, fields must be classified:
 
-| Nhóm dữ liệu | Ví dụ | Chính sách |
+| Data Category | Examples | Policy |
 |---|---|---|
-| Định danh kỹ thuật | instance ID, binding ID, operation ID | Có thể log theo access policy |
-| Platform/tenant | foundation, tenant reference | Log đã chuẩn hóa, giới hạn quyền |
-| Cấu hình không nhạy cảm | plan, role, storage tier | Allowlist theo schema |
-| PII | email, username, user GUID | Hạn chế hoặc pseudonymize |
-| Secret | password, token, private key, certificate private part | Không log |
-| Network detail | host, internal IP, connection string | Chỉ log khi cần và đã đánh giá |
-| Raw payload | request body, context đầy đủ | Không log mặc định |
-| Provider response | raw body/headers | Parse thành error code an toàn |
+| Technical identifiers | instance ID, binding ID, operation ID | Can be logged per access policy |
+| Platform/tenant | foundation, tenant reference | Log normalized values, restrict access |
+| Non-sensitive config | plan, role, storage tier | Allowlist by schema |
+| PII | email, username, user GUID | Restrict or pseudonymize |
+| Secret | password, token, private key, private certificate part | Never log |
+| Network detail | host, internal IP, connection string | Log only when needed and reviewed |
+| Raw payload | request body, full context | Do not log by default |
+| Provider response | raw body/headers | Parse into safe error codes |
 
-Redaction nên diễn ra trước khi event tới appender hoặc collector, không dựa vào việc dashboard che giá trị sau khi dữ liệu đã được lưu. Nếu framework hỗ trợ structured arguments, hãy dùng field allowlist thay vì serialize toàn bộ object domain.
+Redaction should happen before events reach appenders or collectors, rather than relying on dashboards to mask values after storage. If the framework supports structured arguments, use a field allowlist instead of serializing entire domain objects.
 
-Không dựa vào regex chung để tìm mọi secret. Tốt nhất là không đưa secret vào logging call ngay từ đầu. Redaction là lớp phòng vệ bổ sung cho những trường hợp message hoặc exception vô tình chứa dữ liệu nhạy cảm.
+Do not rely on generic regexes to catch every secret. It is best not to pass secrets into logging calls in the first place. Redaction is an additional defense layer for cases where messages or exceptions accidentally include sensitive data.
 
-## 12. Chống log injection và dữ liệu không đáng tin
+## 12. Preventing Log Injection and Untrusted Data
 
-Các field như correlation ID, context namespace, provider error message hoặc originating identity có thể chứa chuỗi do bên ngoài gửi. Nếu đưa trực tiếp vào log message, attacker có thể chèn newline hoặc ký tự điều khiển để tạo dòng giả hoặc phá cấu trúc JSON.
+Fields such as correlation ID, context namespace, provider error message, or originating identity may contain externally supplied strings. If placed directly into log messages, an attacker could inject newlines or control characters to forge log lines or break JSON structure.
 
-Biện pháp:
+Countermeasures:
 
-- Dùng JSON encoder có escaping đúng chuẩn.
-- Validate độ dài và ký tự của identifier.
-- Không nối chuỗi raw vào message.
-- Loại bỏ CR, LF và control characters ở field text không cho phép chúng.
-- Chuẩn hóa Unicode khi cần để tránh các dạng biểu diễn gây nhầm lẫn.
-- Giới hạn kích thước exception/provider message.
-- Không serialize raw HTTP headers.
-- Giữ giá trị gốc chỉ khi có lý do điều tra và đã mã hóa/kiểm soát.
+- Use a JSON encoder with proper escaping.
+- Validate length and allowed characters for identifiers.
+- Do not concatenate raw strings into messages.
+- Strip CR, LF, and control characters in text fields that do not allow them.
+- Normalize Unicode when needed to avoid misleading representations.
+- Limit exception/provider message length.
+- Do not serialize raw HTTP headers.
+- Retain original values only when justified for investigation and properly encoded/controlled.
 
-Không tự viết JSON bằng string concatenation. Dùng logging framework và encoder để xử lý escaping.
+Do not hand-roll JSON via string concatenation. Use the logging framework and encoder to handle escaping.
 
-## 13. Logging trong Spring Boot
+## 13. Logging in Spring Boot
 
-Spring Boot có thể cấu hình log level, pattern và appender. Để xuất JSON, có thể dùng encoder tương thích với Logback, chẳng hạn một thư viện JSON encoder được dự án lựa chọn. Phiên bản thư viện phải tương thích với Spring Boot/Logback hiện tại.
+Spring Boot allows configuring log levels, patterns, and appenders. To emit JSON, you can use a Logback-compatible encoder, such as a JSON encoder library chosen by the project. The library version must be compatible with your current Spring Boot/Logback version.
 
-Ví dụ cấu hình Logback minh họa:
+Illustrative Logback configuration example:
 
 ~~~xml
 <configuration>
@@ -420,11 +420,11 @@ Ví dụ cấu hình Logback minh họa:
 </configuration>
 ~~~
 
-Đây là ví dụ cấu hình phụ thuộc encoder. Kiểm tra cú pháp và các property hỗ trợ theo đúng phiên bản thư viện được chọn. Nếu dùng Spring Boot structured logging tích hợp ở phiên bản mới, có thể ưu tiên tính năng native thay vì thêm encoder khác. Tránh cấu hình hai encoder cùng serialize MDC khiến field bị lồng hoặc lặp.
+This is an encoder-dependent configuration example. Verify syntax and supported properties for the exact library version chosen. If using built-in Spring Boot structured logging in newer versions, prefer native support instead of adding another encoder. Avoid configuring two encoders that both serialize MDC, causing nested or duplicate fields.
 
-### 13.1. Dùng parameterized logging
+### 13.1. Use Parameterized Logging
 
-Nên dùng placeholder để tránh tạo chuỗi khi log level không bật:
+Use placeholders to avoid string construction when the log level is disabled:
 
 ~~~java
 log.info(
@@ -435,61 +435,61 @@ log.info(
 );
 ~~~
 
-Với structured arguments, ghi field riêng theo encoder đã chọn. Không nhúng mọi dữ liệu vào một message dài. Message nên giải thích event; field cung cấp dữ liệu có thể truy vấn.
+With structured arguments, emit separate fields according to the chosen encoder. Do not embed all data into one long message. The message should explain the event; fields provide queryable data.
 
-### 13.2. Log exception có kiểm soát
+### 13.2. Controlled Exception Logging
 
-Khi log exception, ghi error.type, mã lỗi nội bộ đã chuẩn hóa và stack trace trong log nội bộ có quyền truy cập phù hợp. Không trả stack trace cho platform trong error response.
+When logging exceptions, record `error.type`, a normalized internal error code, and the stack trace in internal logs with appropriate access controls. Do not return stack traces to the platform in error responses.
 
-Provider exception có thể chứa URL, request header hoặc body. Trước khi log exception message, cần kiểm tra thư viện/provider adapter có đưa credential vào message hay không. Có thể log exception class, provider status code và một error category an toàn thay cho raw message.
+Provider exceptions may contain URLs, request headers, or bodies. Before logging an exception message, verify whether the library or provider adapter includes credentials in the message. You can log the exception class, provider status code, and a safe error category instead of the raw message.
 
-## 14. Phân biệt log, metric, trace và audit
+## 14. Distinguishing Logs, Metrics, Traces, and Audits
 
-Bốn loại telemetry phục vụ các mục tiêu khác nhau:
+The four types of telemetry serve different goals:
 
-| Loại | Câu hỏi chính | Ví dụ |
+| Type | Primary Question | Example |
 |---|---|---|
-| Log | Điều gì đã xảy ra ở một thời điểm? | Instance provision thất bại vì provider timeout |
-| Metric | Sự kiện/giá trị thay đổi theo thời gian thế nào? | Tỷ lệ provision lỗi trong 5 phút |
-| Trace | Một request đi qua những thành phần nào? | HTTP → service → DB → queue → worker → provider |
-| Audit | Ai đã thực hiện hành động có ý nghĩa và kết quả là gì? | Actor A được phép deprovision instance B |
+| Log | What happened at a specific point in time? | Instance provision failed due to provider timeout |
+| Metric | How do events/values change over time? | Provision failure rate over 5 minutes |
+| Trace | Which components did a request traverse? | HTTP → service → DB → queue → worker → provider |
+| Audit | Who performed a significant action and what was the outcome? | Actor A was permitted to deprovision instance B |
 
-Không dùng log thay metric cho dashboard số lượng lớn. Cũng không coi log thông thường là audit trail có tính bất biến. Audit có thể cần storage riêng, quyền ghi append-only, retention và quy trình truy cập chặt hơn.
+Do not use logs as metrics for high-volume dashboards. Also do not treat regular logs as an immutable audit trail. Audits may require separate storage, append-only write permissions, dedicated retention, and stricter access procedures.
 
-Trace giúp phân tích latency giữa service, nhưng không thay operation ID. Một operation có thể kéo dài qua nhiều trace hoặc nhiều lần retry. Operation ID cần được giữ trong database và log để nối lifecycle qua thời gian.
+Traces help analyze latency across services, but they do not replace operation IDs. An operation can span multiple traces or retries. Operation IDs must be preserved in the database and logs to connect the lifecycle over time.
 
-## 15. Log level và mức độ chi tiết
+## 15. Log Levels and Granularity
 
-Một policy log level giúp kiểm soát dung lượng và tín hiệu:
+A log-level policy helps control volume and signal:
 
-| Level | Khi sử dụng | Ví dụ |
+| Level | When to Use | Example |
 |---|---|---|
-| ERROR | Operation thất bại và cần hành động | Provider không thể tạo resource sau retry policy |
-| WARN | Điều kiện bất thường nhưng hệ thống vẫn phục hồi | Retry provider lần thứ hai, reconciliation phát hiện drift |
-| INFO | Sự kiện lifecycle quan trọng | Provision accepted/completed, binding revoked |
-| DEBUG | Chi tiết kỹ thuật khi điều tra | Query timing, policy decision details đã làm sạch |
-| TRACE | Dữ liệu cực chi tiết, chỉ bật ngắn hạn | Protocol diagnostics có kiểm soát |
+| ERROR | Operation failed and requires action | Provider could not create resource after retry policy |
+| WARN | Abnormal condition but system recovers | Second provider retry, reconciliation detected drift |
+| INFO | Significant lifecycle events | Provision accepted/completed, binding revoked |
+| DEBUG | Technical details during investigation | Query timing, sanitized policy decision details |
+| TRACE | Extremely detailed data, enabled short-term only | Controlled protocol diagnostics |
 
-Không ghi cùng một lỗi ở ERROR tại mọi layer. Nếu provider adapter đã log ERROR và application service lại log cùng exception ở ERROR, một sự cố có thể tạo nhiều bản ghi giống nhau. Hãy xác định layer sở hữu log cuối cùng, còn layer khác có thể bổ sung context ở DEBUG hoặc rethrow typed exception.
+Do not log the same error at `ERROR` in every layer. If the provider adapter already logged `ERROR` and the application service logs the same exception at `ERROR`, a single incident generates multiple identical records. Define which layer owns the final error log, while other layers can add context at `DEBUG` or rethrow a typed exception.
 
-Không để DEBUG/TRACE bật lâu trong production nếu có thể làm lộ payload hoặc tạo dung lượng lớn. Dynamic log level cần có authorization, audit và thời hạn tự động khôi phục.
+Do not leave `DEBUG`/`TRACE` enabled long-term in production if it could expose payloads or generate high volume. Dynamic log levels require authorization, auditing, and automatic expiration.
 
-## 16. Truy vấn log theo lifecycle
+## 16. Querying Logs by Lifecycle
 
-Khi schema ổn định, operator có thể lần theo một sự cố theo nhiều hướng.
+With a stable schema, operators can trace an incident from multiple angles.
 
-### 16.1. Theo platform và instance
+### 16.1. By Platform and Instance
 
-Tìm tất cả event của một instance trong một foundation:
+Find all events for an instance in a foundation:
 
 ~~~text
 platform.id = "cf-prod"
 AND service.instance.id = "instance-7f3a"
 ~~~
 
-Nếu cùng instance ID xuất hiện trên nhiều foundation, điều kiện platform là bắt buộc để tránh gộp nhầm.
+If the same instance ID appears across multiple foundations, the platform condition is mandatory to avoid mixing them up.
 
-### 16.2. Theo binding
+### 16.2. By Binding
 
 ~~~text
 platform.id = "cf-prod"
@@ -497,17 +497,17 @@ AND service.instance.id = "instance-7f3a"
 AND service.binding.id = "binding-billing"
 ~~~
 
-Có thể thấy create binding, credential reference, retrieve và revoke mà không cần xem secret value.
+This reveals binding creation, credential reference, retrieval, and revocation without viewing secret values.
 
-### 16.3. Theo operation
+### 16.3. By Operation
 
 ~~~text
 operation.id = "op-92b1"
 ~~~
 
-Truy vấn này có thể nối request ban đầu, worker attempt, provider call và terminal state. Nếu operation được retry, lọc thêm attempt hoặc event name để phân biệt từng lần.
+This query can connect the initial request, worker attempts, provider calls, and terminal state. If the operation was retried, filter further by attempt or event name to distinguish each execution.
 
-### 16.4. Theo provider error
+### 16.4. By Provider Error
 
 ~~~text
 provider.name = "postgresql"
@@ -515,96 +515,96 @@ AND error.type = "ProviderTimeoutException"
 AND outcome = "RETRYABLE_FAILURE"
 ~~~
 
-Dùng field chuẩn hóa thay vì parse message tự do. Điều này giúp phát hiện provider outage và so sánh giữa các version adapter.
+Use normalized fields instead of parsing free-form messages. This helps detect provider outages and compare across adapter versions.
 
-## 17. Cardinality và chi phí lưu trữ
+## 17. Cardinality and Storage Costs
 
-Log có thể chứa nhiều ID duy nhất. Đây là điều bình thường với log index, nhưng cần cẩn thận khi đưa ID vào metric labels hoặc dashboard dimensions.
+Logs can contain many unique IDs. That is normal for log indexes, but be careful when putting IDs into metric labels or dashboard dimensions.
 
 | Field | Log field | Metric label |
 |---|---|---|
-| platform.id | Có | Thường phù hợp nếu số platform hữu hạn |
-| service.id | Có | Phù hợp nếu catalog nhỏ |
-| plan.id | Có | Phù hợp nếu plan hữu hạn |
-| service.instance.id | Có khi cần | Tránh label cardinality cao |
-| service.binding.id | Có khi cần | Tránh |
-| operation.id | Có | Tránh |
-| request.id | Có | Tránh |
-| tenant.id | Có theo policy | Thường tránh hoặc dùng nhóm tenant |
-| provider.name | Có | Phù hợp nếu provider hữu hạn |
+| platform.id | Yes | Usually suitable if platforms are bounded |
+| service.id | Yes | Suitable if catalog is small |
+| plan.id | Yes | Suitable if plans are bounded |
+| service.instance.id | Yes when needed | Avoid high-cardinality labels |
+| service.binding.id | Yes when needed | Avoid |
+| operation.id | Yes | Avoid |
+| request.id | Yes | Avoid |
+| tenant.id | Yes per policy | Usually avoid or use tenant group |
+| provider.name | Yes | Suitable if providers are bounded |
 
-Log volume tăng theo request rate, event count và payload size. Cần:
+Log volume grows with request rate, event count, and payload size. You should:
 
-- Tránh ghi cùng một event ở mọi layer.
-- Giới hạn stack trace cho lỗi lặp có tần suất cao.
-- Dùng sampling cho diagnostic events không thiết yếu.
-- Không sample audit event bắt buộc.
-- Thiết lập retention theo loại log.
-- Nén và partition theo thời gian.
-- Theo dõi dropped logs, queue backlog và ingestion delay.
-- Tách security/audit log khỏi application debug log nếu policy yêu cầu.
+- Avoid logging the same event at every layer.
+- Limit stack traces for high-frequency repeated errors.
+- Use sampling for non-essential diagnostic events.
+- Never sample mandatory audit events.
+- Set retention per log type.
+- Compress and partition by time.
+- Monitor dropped logs, queue backlog, and ingestion delay.
+- Separate security/audit logs from application debug logs if required by policy.
 
-Không bỏ log lifecycle quan trọng chỉ để giảm chi phí. Hãy giảm field thừa, payload raw và duplicate events trước.
+Do not drop critical lifecycle logs just to cut costs. Remove redundant fields, raw payloads, and duplicate events first.
 
-## 18. Correlation trong môi trường nhiều replica và nhiều nền tảng
+## 18. Correlation Across Multiple Replicas and Platforms
 
-Broker có thể chạy nhiều replica trên Kubernetes. Một request có thể vào pod A, tạo operation, rồi worker ở pod B xử lý. Vì vậy MDC chỉ là context tạm thời trong process; định danh cần truy vết phải được lưu trong database hoặc message.
+The broker may run multiple replicas on Kubernetes. A request can hit pod A, create an operation, and then a worker on pod B processes it. Thus MDC is only temporary in-process context; identifiers needed for tracing must be stored in the database or message.
 
-Các nguyên tắc:
+Principles:
 
-- Request ID được tạo ở API boundary.
-- Trace context được truyền qua HTTP và messaging instrumentation.
-- Operation ID được lưu bền vững.
-- Platform ID và tenant scope được chuẩn hóa sau authentication.
-- Instance/binding ID được lấy từ route và xác minh ownership.
-- Worker dựng lại logging context từ operation record.
-- Provider request ID được lưu khi provider trả về.
-- Mọi replica dùng cùng schema field và timezone UTC.
+- Request ID is generated at the API boundary.
+- Trace context is propagated via HTTP and messaging instrumentation.
+- Operation ID is persisted durably.
+- Platform ID and tenant scope are normalized after authentication.
+- Instance/binding IDs are extracted from the route and verified for ownership.
+- Workers rebuild logging context from the operation record.
+- Provider request ID is stored when returned by the provider.
+- All replicas use the same field schema and UTC timezone.
 
-Không dựa vào pod name hoặc thread name làm khóa chính để tìm lifecycle. Chúng có thể hữu ích như service.instance hoặc process.thread.name trong chẩn đoán, nhưng không thay thế OSB identifiers.
+Do not rely on pod name or thread name as the primary key to look up a lifecycle. They can be useful as `service.instance` or `process.thread.name` in diagnostics, but they do not replace OSB identifiers.
 
-## 19. Kiểm thử structured logging
+## 19. Testing Structured Logging
 
-Logging schema cũng cần test. Một số lỗi chỉ xuất hiện khi field bị thiếu, encoder không serialize MDC hoặc async context bị rò sang task khác.
+The logging schema also needs tests. Some bugs only appear when a field is missing, the encoder fails to serialize MDC, or async context leaks into another task.
 
-| Nhóm test | Điều cần xác minh |
+| Test Group | What to Verify |
 |---|---|
-| Schema | Event có timestamp, level, event name và field bắt buộc |
-| Platform scope | Log có platform ID đã xác thực |
-| Resource scope | Instance/binding ID khớp request |
-| Async propagation | Worker log giữ operation ID và trace context phù hợp |
-| MDC cleanup | Request sau không nhận MDC của request trước |
-| Secret redaction | Password/token/private key không xuất hiện |
-| Error safety | Provider exception không lộ raw secret |
-| Injection | CR/LF trong correlation/context không tạo log giả |
-| JSON encoding | Mọi event là JSON hợp lệ và field type ổn định |
-| Cardinality | ID động không bị đưa vào metric label |
-| Retry | Attempt number tăng nhưng operation ID không đổi |
-| Multi-platform | Cùng instance ID ở hai platform được phân biệt |
+| Schema | Event has timestamp, level, event name, and required fields |
+| Platform scope | Log includes authenticated platform ID |
+| Resource scope | Instance/binding ID matches the request |
+| Async propagation | Worker logs retain operation ID and appropriate trace context |
+| MDC cleanup | Subsequent requests do not inherit MDC from previous requests |
+| Secret redaction | Passwords/tokens/private keys never appear |
+| Error safety | Provider exceptions do not leak raw secrets |
+| Injection | CR/LF in correlation/context does not forge log entries |
+| JSON encoding | Every event is valid JSON with stable field types |
+| Cardinality | Dynamic IDs are not placed into metric labels |
+| Retry | Attempt number increments while operation ID remains unchanged |
+| Multi-platform | Same instance ID on two platforms is distinguished |
 
-Một test hữu ích là gửi hai request đồng thời cho hai platform khác nhau, dùng cùng instance ID nhưng khác platform ID. Sau khi xử lý, đọc log output và xác minh mỗi event được gắn đúng namespace. Test tiếp theo chạy hai task trên cùng executor để xác nhận MDC đã được xóa hoặc khôi phục sau khi task trước hoàn tất.
+A useful test is sending two concurrent requests for two different platforms using the same instance ID but different platform IDs. After processing, inspect the log output and verify each event is tagged with the correct namespace. Another test runs two tasks on the same executor to confirm MDC is cleared or restored after the first task finishes.
 
-Không chỉ kiểm tra rằng logger được gọi. Hãy kiểm tra JSON output cuối cùng sau encoder vì field naming, escaping và MDC serialization có thể khác với dữ liệu truyền vào logging API.
+Do not merely assert that the logger was called. Inspect the final JSON output after encoding because field naming, escaping, and MDC serialization may differ from what was passed to the logging API.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-Trước khi phát hành structured logging, hãy xác nhận:
+Before releasing structured logging, confirm:
 
-- [ ] Có schema chung và event naming convention được tài liệu hóa.
-- [ ] Platform, tenant, instance, binding và operation là các field riêng.
-- [ ] Request ID, trace ID và operation ID không bị dùng thay thế nhau.
-- [ ] Platform ID được ghi sau khi xác thực và chuẩn hóa.
-- [ ] Instance/binding ID được scope theo platform khi cần.
-- [ ] Event accepted, started, provider result và completed được phân biệt.
-- [ ] Async worker nhận operation/correlation context từ message hoặc store.
-- [ ] MDC được làm sạch sau request/task và truyền qua executor có kiểm soát.
-- [ ] Reactive context dùng cơ chế tương thích thay vì giả định ThreadLocal.
-- [ ] Không log Authorization header, credentials, private key hoặc raw binding body.
-- [ ] Correlation/context field được validate và chống log injection.
-- [ ] Provider error được chuẩn hóa trước khi ghi.
-- [ ] Log, metric, trace và audit có mục đích và retention riêng.
-- [ ] ID cardinality cao không được đưa vào metric labels.
-- [ ] Có kiểm thử JSON schema, async propagation, redaction và multi-platform isolation.
-- [ ] Có giới hạn volume, retention, access control và alert cho dropped logs.
+- [ ] A common schema and event naming convention are documented.
+- [ ] Platform, tenant, instance, binding, and operation are separate fields.
+- [ ] Request ID, trace ID, and operation ID are not used interchangeably.
+- [ ] Platform ID is logged after authentication and normalization.
+- [ ] Instance/binding IDs are scoped by platform when necessary.
+- [ ] Accepted, started, provider result, and completed events are distinct.
+- [ ] Async workers receive operation/correlation context from messages or the store.
+- [ ] MDC is cleared after requests/tasks and propagated across executors in a controlled way.
+- [ ] Reactive contexts use compatible propagation mechanisms instead of assuming `ThreadLocal`.
+- [ ] `Authorization` headers, credentials, private keys, and raw binding bodies are never logged.
+- [ ] Correlation/context fields are validated and protected against log injection.
+- [ ] Provider errors are normalized before logging.
+- [ ] Logs, metrics, traces, and audits have separate purposes and retention.
+- [ ] High-cardinality IDs are not placed into metric labels.
+- [ ] Tests cover JSON schema, async propagation, redaction, and multi-platform isolation.
+- [ ] Volume limits, retention, access controls, and alerts for dropped logs are in place.
 
-Log có cấu trúc giúp theo dõi một lifecycle OSB từ platform request đến database, worker và provider. Khi mỗi event mang platform, instance, binding và operation identifiers đã được xác minh, người vận hành có thể truy vấn sự cố xuyên nhiều replica mà không phụ thuộc vào message tự do. Kết hợp schema ổn định, trace/correlation, MDC được quản lý đúng vòng đời và redaction trước khi ghi, Spring Cloud Service Broker có thể cung cấp khả năng quan sát sâu mà vẫn bảo vệ credentials và dữ liệu tenant.
+Structured logging makes it possible to trace an OSB lifecycle from the platform request to the database, worker, and provider. When every event carries verified platform, instance, binding, and operation identifiers, operators can query incidents across replicas without relying on free-form messages. Combining a stable schema, trace/correlation, properly lifecycle-managed MDC, and pre-write redaction allows Spring Cloud Service Broker to deliver deep observability while protecting credentials and tenant data.

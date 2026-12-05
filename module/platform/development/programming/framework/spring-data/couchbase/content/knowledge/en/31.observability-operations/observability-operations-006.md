@@ -1,28 +1,28 @@
-# Quan sát tải chỉ mục, bộ nhớ, dung lượng và dịch vụ truy vấn
+# Observing Index Load, Memory, Storage Capacity, and the Query Service
 
-## 1. Bài toán vận hành: KV vẫn nhanh nhưng danh sách đơn hàng rất chậm
+## 1. Operational Problem: KV Is Still Fast While Order Lists Are Very Slow
 
-Một dịch vụ Spring Boot dùng **Spring Data Couchbase** có hai endpoint:
+A Spring Boot service using **Spring Data Couchbase** has two endpoints:
 
-- `GET /orders/{id}` đọc document trực tiếp bằng `CouchbaseRepository.findById`.
-- `GET /customers/{id}/orders` tìm Orders theo `customerId`, thường được thực thi bằng SQL++ qua **Query Service** và **Index Service**.
+- `GET /orders/{id}` reads documents directly via `CouchbaseRepository.findById`.
+- `GET /customers/{id}/orders` finds Orders by `customerId`, typically executed via SQL++ through the **Query Service** and **Index Service**.
 
-Khi lượng Order được tạo tăng, endpoint thứ hai có p99 từ mức bình thường tăng lên vài giây hoặc timeout, trong khi endpoint đọc theo ID vẫn phản hồi nhanh. Dashboard chỉ có “Couchbase UP”, memory của một node cao và disk usage gần đầy. Cần biết nguyên nhân nằm ở **tải cập nhật GSI, chi phí quét index, Query Service, quota bộ nhớ hay dung lượng lưu trữ** — và liệu các tín hiệu đó có thực sự liên quan hay chỉ trùng thời điểm.
+As Order creation volume rises, the second endpoint's p99 climbs from normal to several seconds or times out, while the ID-lookup endpoint still responds quickly. The dashboard only shows “Couchbase UP”, one node's memory is high, and disk usage is nearly full. You need to know whether the cause lies in **GSI update load, index scan cost, the Query Service, memory quotas, or storage capacity** — and whether those signals are truly causal or merely coincidental.
 
-Đây là chủ đề của bài **“Quan sát tải chỉ mục, bộ nhớ, dung lượng và dịch vụ truy vấn”**, thuộc chương **Quan sát và vận hành** của module **SPRING_DATA_COUCHBASE**. Module tập trung xây tầng truy cập Couchbase bằng document mapping, Repository, `CouchbaseTemplate` và SQL++, thiết kế bucket/scope/collection, index, TTL, CAS, transaction, reactive API và hoạt động ổn định dưới tải.
+This is the topic of **“Observing Index Load, Memory, Storage Capacity, and the Query Service”**, in the **Observability and Operations** chapter of the **SPRING_DATA_COUCHBASE** module. The module focuses on building the Couchbase data access layer with document mapping, Repositories, `CouchbaseTemplate`, and SQL++, designing buckets/scopes/collections, indexes, TTL, CAS, transactions, reactive APIs, and operating reliably under load.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt Data Service, Query Service và Index Service; biết mỗi API phụ thuộc vào dịch vụ nào.
-2. Đọc tín hiệu **tải cập nhật chỉ mục**, **tải truy vấn quét chỉ mục**, **backlog**, **residency/bộ nhớ**, **disk/storage** và **Query Service admission/latency**.
-3. Hiểu vì sao “index online”, “memory còn dư” hay “KV UP” đều chưa đủ chứng minh SQL++ query đạt SLO.
-4. Sử dụng `EXPLAIN`, metadata/metrics SQL++, danh sách active/completed requests và các dashboards dịch vụ để điều tra slow query.
-5. Thiết kế Micrometer metrics và tracing cho Java SDK/Spring Data; tránh gán tên metric SDK/Server khi phiên bản chưa xác nhận.
-6. Đưa ra kế hoạch cảnh báo, capacity, kiểm thử/benchmark và runbook ứng phó mà không kích hoạt vòng lặp retry hay DDL trong health probe.
+1. Distinguish Data Service, Query Service, and Index Service, and know which services each API depends on.
+2. Read signals for **index update load**, **index scan query load**, **backlog**, **residency/memory**, **disk/storage**, and **Query Service admission/latency**.
+3. Explain why “index online”, “free memory remaining”, and “KV UP” are all insufficient to prove SQL++ queries meet SLOs.
+4. Use `EXPLAIN`, SQL++ metadata/metrics, active/completed request lists, and service dashboards to investigate slow queries.
+5. Design Micrometer metrics and tracing for Java SDK/Spring Data without assuming unverified SDK/Server metric names across versions.
+6. Formulate alerting, capacity planning, testing/benchmarking, and incident runbooks without triggering retry loops or running DDL inside health probes.
 
-> **Quy tắc:** Mỗi đường biểu đồ cần ghi rõ **dịch vụ**, **node/index/query shape**, **đơn vị**, **nguồn metrics**, **cửa sổ thời gian** và **phiên bản Couchbase** trước khi dùng làm bằng chứng.
+> **Rule:** Every chart line must explicitly state its **service**, **node/index/query shape**, **unit**, **metrics source**, **time window**, and **Couchbase version** before being used as evidence.
 
-## 2. Kiến trúc vận hành: một cluster, nhiều loại tải
+## 2. Operational Architecture: One Cluster, Multiple Load Types
 
 ~~~mermaid
 flowchart LR
@@ -33,29 +33,29 @@ flowchart LR
     Q --> KV
     KV -.-> DCP["Mutation stream / index maintenance"]
     DCP --> IDX
-    SDK --> S[("Search, nếu dùng")]
+    SDK --> S[("Search, if used")]
     IDX --> STORAGE["Index storage + cache"]
     KV --> DATASTORAGE["Bucket Data storage"]
 ~~~
 
-Đây là sơ đồ phụ thuộc khái niệm, không thay sơ đồ giao thức mạng/topology của phiên bản triển khai. Với **Global Secondary Index (GSI)**, có hai hướng tải lớn:
+This is a conceptual dependency diagram, not a substitute for your deployment's network protocol/topology diagram. For a **Global Secondary Index (GSI)**, there are two major load directions:
 
-- **Write/update path:** mutation trên Data Service làm công việc duy trì index; Index Service nhận/cập nhật dữ liệu index qua pipeline tương ứng.
-- **Query/scan path:** Query Service chọn index trong plan, yêu cầu Index Service quét một phạm vi index, có thể fetch document từ Data Service, rồi lọc/sắp xếp và trả kết quả.
+- **Write/update path:** mutations on the Data Service generate index maintenance work; the Index Service receives/applies index updates via the corresponding pipeline.
+- **Query/scan path:** the Query Service picks an index in the plan, requests an index scan from the Index Service, optionally fetches documents from the Data Service, then filters/sorts and returns results.
 
-**KV get theo document ID thông thường không cần GSI.** Vì thế Index Service đang backlog vẫn có thể trùng với trạng thái KV get khỏe. Ngược lại, SQL++ không phải lúc nào đều quét GSI; chẳng hạn `SELECT RAW 1` không cần index của collection.
+**KV gets by document ID normally do not need GSIs.** Thus an Index Service backlog can coexist with healthy KV gets. Conversely, not every SQL++ query scans a GSI; for instance, `SELECT RAW 1` does not touch collection indexes.
 
-### 2.1. Không gộp các dịch vụ thành một CPU trung bình
+### 2.1. Do Not Collapse Services into One Average CPU
 
-Một cluster có thể có node Data riêng, node Query riêng, node Index riêng, hoặc đồng vị trí dịch vụ trên node tùy topology. CPU trung bình toàn cluster có thể bình thường dù **một node Query/Index đạt điểm nghẽn**. Hãy phân rã theo node, service, workload và index quan trọng.
+A cluster may have dedicated Data nodes, dedicated Query nodes, dedicated Index nodes, or co-located services depending on topology. Cluster-wide average CPU may look normal even while **one Query/Index node hits a bottleneck**. Break metrics down by node, service, workload, and critical index.
 
-### 2.2. Không phải cluster nào cũng có Search/Analytics/Eventing
+### 2.2. Not Every Cluster Runs Search/Analytics/Eventing
 
-Các dịch vụ phụ có thể được triển khai hoặc không. Bài này tập trung **Data/KV, Query/SQL++ và GSI Index**. Search index và Analytics dataset có metric/cơ chế indexing riêng; không lấy GSI residency hay Query request count để kết luận chúng khỏe.
+Auxiliary services may or may not be deployed. This lesson focuses on **Data/KV, Query/SQL++, and GSI Indexes**. Search indexes and Analytics datasets have their own indexing metrics and mechanics; never use GSI residency or Query request count to conclude they are healthy.
 
-## 3. Case study và các đường API cần phân loại
+## 3. Case Study and API Paths to Classify
 
-Giả sử bucket `shop`, scope `sales`, collection `orders` lưu các document:
+Suppose bucket `shop`, scope `sales`, collection `orders` stores documents like:
 
 ~~~json
 {
@@ -68,64 +68,64 @@ Giả sử bucket `shop`, scope `sales`, collection `orders` lưu các document:
 
 Key: `order::o-1001`.
 
-| Use case | API | Phụ thuộc | Metric cần xem |
+| Use Case | API | Dependencies | Metrics to Watch |
 | --- | --- | --- | --- |
-| Order detail | `findById(id)` | Data/KV | KV latency, timeout, Data node |
-| Create Order | `repository.save(order)` | KV write, có thể CAS/durability | Write throughput/latency, conflict, durability |
-| Customer Order list | Derived `findByCustomerId` | Query + GSI, đôi khi KV fetch | Query p95/p99, index scans, index backlog |
-| Tìm Order theo filter động | `CouchbaseTemplate.findByQuery(...)` | Query/Index | Query shape, plan, result count |
-| New Order xuất hiện ngay trong list | KV mutation → GSI → SQL++ | Consistency và GSI update | Index freshness, consistency wait |
+| Order detail | `findById(id)` | Data/KV | KV latency, timeouts, Data nodes |
+| Create Order | `repository.save(order)` | KV write, possibly CAS/durability | Write throughput/latency, conflicts, durability |
+| Customer Order list | Derived `findByCustomerId` | Query + GSI, sometimes KV fetch | Query p95/p99, index scans, index backlog |
+| Dynamic Order filter | `CouchbaseTemplate.findByQuery(...)` | Query/Index | Query shape, plan, result count |
+| New Order appears immediately in list | KV mutation → GSI → SQL++ | Consistency and GSI updates | Index freshness, consistency wait |
 | Aggregation/report | SQL++ aggregate | Query CPU/memory, index/fetch/sort | Query plan, temp/memory pressure, latency |
 
-**Không nên dùng một meter “database latency” duy nhất**: KV get có workload khác SQL++ sorting, và transaction có nhiều hoạt động khác một write.
+**Avoid a single “database latency” meter**: KV gets have a different workload from SQL++ sorting, and transactions span multiple operations unlike a single write.
 
-## 4. Bốn phạm vi phải kiểm tra trước khi nhìn đồ thị
+## 4. Four Scopes to Check Before Reading Charts
 
-| Phạm vi | Câu hỏi | Bằng chứng |
+| Scope | Question | Evidence |
 | --- | --- | --- |
-| **Service availability** | Query/Index Service có hoạt động không? | Endpoint health, service errors |
-| **Service saturation** | Query/Index nodes có đang quá tải? | CPU, memory, queue/backlog, admission/rejections |
-| **Per-index health** | Named GSI cần thiết có online, cập nhật và quét được? | Index state, resident ratio, scan/update stats |
-| **Functional SLO** | SQL++ thật có trả dữ liệu đúng, đủ mới, đúng hạn? | App p95/p99, Query metadata/profile, `EXPLAIN` |
+| **Service availability** | Are Query/Index Services running? | Endpoint health, service errors |
+| **Service saturation** | Are Query/Index nodes overloaded? | CPU, memory, queues/backlog, admission/rejections |
+| **Per-index health** | Is the required named GSI online, up to date, and scannable? | Index state, resident ratio, scan/update stats |
+| **Functional SLO** | Does real SQL++ return accurate, sufficiently fresh data on time? | App p95/p99, Query metadata/profile, `EXPLAIN` |
 
-**Index Service process UP** chưa chắc một named index online. **Một index online** chưa chắc index update kịp mutation. **Query Service UP** chưa chắc một câu `WHERE customerId = ... ORDER BY ...` đạt SLO.
+**Index Service process UP** does not guarantee a named index is online. **An online index** does not guarantee updates keep up with mutations. **Query Service UP** does not guarantee `WHERE customerId = ... ORDER BY ...` meets its SLO.
 
-### 4.1. Một lỗi có thể bắt nguồn ở nhiều phạm vi
+### 4.1. One Symptom Can Originate in Multiple Scopes
 
-Ví dụ `Query p99 tăng` có thể do GSI index scan chậm, Query Service busy sort/aggregate, app waiting, SDK retry, network, mapping hoặc kết quả lớn. Cần đặt các tín hiệu cạnh nhau theo cùng cửa sổ thời gian để loại dần giả thuyết.
+For example, rising `Query p99` could stem from slow GSI index scans, Query Service busy sorting/aggregating, app waiting, SDK retries, networking, mapping, or large results. Place signals side by side over the same time window to eliminate hypotheses systematically.
 
-## 5. Dữ liệu quan sát theo Index Service: nhóm chỉ số quan trọng
+## 5. Index Service Observability: Key Metric Groups
 
-Khi giám sát một GSI index cụ thể, các **nhóm** chỉ số cần tìm trong Server metrics/console/API của đúng phiên bản:
+When monitoring a specific GSI, look for these metric **groups** in your Server metrics/console/API for your exact version:
 
-| Nhóm | Câu hỏi thực tế |
+| Group | Practical Question |
 | --- | --- |
-| **Trạng thái index** | Index online, đang build, deferred, lỗi hay trạng thái khác? |
-| **Index items/keys** | Số entries tăng/giảm phù hợp dữ liệu và predicate không? |
-| **Index data size** | Tổng bytes persistent của index là bao nhiêu, thay đổi ra sao? |
-| **Memory usage/quota** | Index Service dùng bao nhiêu RAM so với ngân sách? |
-| **Memory residency/cache** | Phần dữ liệu index cần phục vụ có được giữ trong memory/cache theo engine không? |
-| **Mutation/update throughput** | Index đang áp dụng bao nhiêu updates/sec? |
-| **Pending mutation/backlog** | Công việc cập nhật chờ xử lý có tăng liên tục không? |
-| **Scan requests/latency** | Query Service yêu cầu index scan bao nhiêu, mất bao lâu? |
-| **Disk I/O/read amplification** | Có nhiều reads/writes, IOPS/latency cao hoặc cache misses không? |
-| **Storage fragmentation/compaction** | Có nhu cầu/đợt compaction hoặc disk-space pressure không? |
-| **Build/rebalance progress** | Index có đang build, rebalance, failover hoặc di chuyển không? |
-| **Errors/rejections** | Scan/update/index availability bị lỗi ở phạm vi nào? |
+| **Index state** | Is the index online, building, deferred, errored, or another state? |
+| **Index items/keys** | Do entry counts rise/fall consistently with data and predicates? |
+| **Index data size** | What is the total persistent byte size of the index, and how is it changing? |
+| **Memory usage/quota** | How much RAM is the Index Service using relative to its budget? |
+| **Memory residency/cache** | Is the active index working set kept in memory/cache per the engine? |
+| **Mutation/update throughput** | How many updates/sec is the index applying? |
+| **Pending mutations/backlog** | Is pending update work growing continuously? |
+| **Scan requests/latency** | How many index scans does Query Service request, and how long do they take? |
+| **Disk I/O/read amplification** | Are there heavy reads/writes, high IOPS/latency, or cache misses? |
+| **Storage fragmentation/compaction** | Is there compaction demand/activity or disk-space pressure? |
+| **Build/rebalance progress** | Is the index building, rebalancing, failing over, or moving? |
+| **Errors/rejections** | In which scope are scan/update/index availability errors occurring? |
 
-Đây là **tên nhóm metric ở mức khái niệm**, không phải danh sách tên time-series cố định. Couchbase Server phiên bản, edition, storage engine và hệ thống giám sát có thể dùng tên/đơn vị/trường khác nhau.
+These are **conceptual metric group names**, not a fixed list of time-series names. Couchbase Server version, edition, storage engine, and monitoring stack may use different names, units, or fields.
 
-### 5.1. Tên metric phải được xác minh thay vì tự đặt
+### 5.1. Metric Names Must Be Verified, Not Guessed
 
-Trước khi tạo Prometheus alert, kiểm tra **metrics endpoint thực đang xuất gì** và schema của Server edition/version. Không giả định một tên như `couchbase_index_memory_used_bytes` luôn tồn tại hay một field `resident_percent` có cùng semantics ở mọi storage engine.
+Before creating Prometheus alerts, inspect **what the actual metrics endpoint emits** and your Server edition/version schema. Do not assume a name like `couchbase_index_memory_used_bytes` always exists or that a `resident_percent` field has identical semantics across storage engines.
 
-### 5.2. Per-node khác per-index
+### 5.2. Per-Node Differs from Per-Index
 
-Tổng Index Service RAM trên node không chỉ ra index nào làm tải tăng; số scan/size per-index lại không mô tả đầy đủ CPU và disk saturation của node. Dashboard nên cho drill-down từ **cluster → service/node → named index → Query shape**.
+Total Index Service RAM on a node does not show which index is driving load; per-index scan/size counts alone do not fully show node-wide CPU and disk saturation. Dashboards should allow drilling down from **cluster → service/node → named index → Query shape**.
 
-## 6. Index update path: write rate và GSI maintenance
+## 6. Index Update Path: Write Rate and GSI Maintenance
 
-Khi ứng dụng ghi Order, mutation thành công ở KV không có nghĩa GSI đã cập nhật ngay. GSI cần xử lý stream thay đổi và cập nhật index entries phù hợp.
+When the app writes an Order, KV mutation success does not mean the GSI is updated instantaneously. The GSI must process the change stream and update matching index entries.
 
 ~~~mermaid
 sequenceDiagram
@@ -137,204 +137,204 @@ sequenceDiagram
 
     API->>DATA: upsert Order / ACK
     DATA-->>API: mutation ACK
-    DATA-->>PIPE: thông tin thay đổi
-    PIPE->>IDX: cập nhật các GSI liên quan
-    QUERY->>IDX: scan theo customerId
-    IDX-->>QUERY: index results tại mốc phục vụ
+    DATA-->>PIPE: change notification
+    PIPE->>IDX: update relevant GSIs
+    QUERY->>IDX: scan by customerId
+    IDX-->>QUERY: index results at serving watermark
 ~~~
 
-Việc tạo nhiều index, index trên những field thay đổi thường xuyên hoặc mutation có payload lớn có thể tăng công việc cập nhật/index maintenance. **Không phải mọi mutation làm mọi index thay đổi như nhau**: index keys, partial predicates và dữ liệu thực quyết định lượng công việc.
+Creating many indexes, indexing frequently mutated fields, or writing large payloads can increase index maintenance work. **Not every mutation affects every index equally**: index keys, partial predicates, and actual field values determine update work.
 
-### 6.1. Khi mutation input lớn hơn update capacity
+### 6.1. When Mutation Input Exceeds Update Capacity
 
-Nếu tốc độ thay đổi cần index cao hơn tốc độ Index Service có thể xử lý trong thời gian dài, backlog/lag có thể tăng. Điều này có thể biểu hiện:
+If the rate of index-relevant mutations stays above what the Index Service can process, backlog/lag grows. This can manifest as:
 
 - Index memory/disk write pressure.
-- Mutation queues tăng.
-- Index freshness kém.
-- Query dùng `REQUEST_PLUS` chờ lâu hoặc timeout.
-- KV write vẫn có thể ACK bình thường vì consistency của GSI là một cơ chế khác.
+- Growing mutation queues.
+- Degraded index freshness.
+- `REQUEST_PLUS` queries waiting longer or timing out.
+- KV writes still ACKing normally because GSI consistency is a separate mechanism.
 
-### 6.2. Không tự tính “lag_seconds” từ một queue length
+### 6.2. Do Not Compute “lag_seconds” Directly from Queue Length
 
-Một backlog 10.000 updates không tự nói “index trễ 10 giây”. Thời gian phụ thuộc throughput, distribution, compaction/build, concurrency, topology và mô hình ingestion. Muốn nói **freshness**, dùng metric lag/thời điểm đã xử lý hay synthetic write-then-query theo SLO phù hợp.
+A backlog of 10,000 updates does not automatically mean “10 seconds of index lag”. Time depends on throughput, key distribution, compaction/builds, concurrency, topology, and ingestion behavior. To talk about **freshness**, use actual lag/processed-timestamp metrics or synthetic write-then-query tests aligned with SLOs.
 
-### 6.3. TTL và write-heavy workload
+### 6.3. TTL and Write-Heavy Workloads
 
-Document expiry/TTL làm thay đổi số document sống và cũng có thể tạo công việc duy trì trạng thái index theo cơ chế của Server. Đừng chỉ đo lượng `insert`; phải xem upsert/delete/expiration và thay đổi index entries trong workloads thực.
+Document expiry/TTL changes the number of live documents and generates index state maintenance work per Server mechanics. Do not measure only `insert` rate; account for upserts, deletes, expirations, and index entry churn in real workloads.
 
-## 7. Index scan path: query rate khác update rate
+## 7. Index Scan Path: Query Rate Differs from Update Rate
 
-Một index có thể không có nhiều mutation mà vẫn quá tải vì quá nhiều queries/scans. Cần tách:
+An index with few mutations can still saturate from excessive queries/scans. Separate:
 
-| Loại tải | Tạo bởi | Điểm nghẽn thường xem |
+| Load Type | Driven By | Usual Bottlenecks to Inspect |
 | --- | --- | --- |
-| **Update/ingest load** | KV mutation ảnh hưởng index | Update throughput, DCP pipeline, memory/disk writes |
-| **Scan/read load** | SQL++ query dùng GSI | Scan latency/rate, cache residency, disk reads |
-| **Build/rebuild load** | CREATE/BUILD INDEX, deploy/rebalance | Resource utilization, build progress, disk temp |
+| **Update/ingest load** | KV mutations affecting the index | Update throughput, DCP pipeline, memory/disk writes |
+| **Scan/read load** | SQL++ queries using the GSI | Scan latency/rate, cache residency, disk reads |
+| **Build/rebuild load** | CREATE/BUILD INDEX, deploy/rebalance | Resource utilization, build progress, temp disk |
 | **Background maintenance** | Compaction, recovery, rebalance | I/O, storage, CPU, completion state |
 
-### 7.1. “Index Service CPU cao” chưa nói tải nào gây ra
+### 7.1. “High Index Service CPU” Does Not Tell You Which Load Caused It
 
-Có thể Index Service đang tiêu CPU cho writes cập nhật index, scans từ query, build index hoặc compaction. Đối chiếu **mutation rate**, **scan requests/sec** và **maintenance events** cùng thời điểm.
+The Index Service may be burning CPU on index update writes, query scans, index builds, or compaction. Compare **mutation rate**, **scan requests/sec**, and **maintenance events** over the same time window.
 
-### 7.2. Index scan latency có thể ảnh hưởng Query p99
+### 7.2. Index Scan Latency Can Drive Query p99
 
-Query Service gửi yêu cầu Index Scan; nếu Index Service phải đọc nhiều entries, cache misses hoặc disk I/O chậm, Query p99 tăng. Nhưng Query vẫn có thể chậm do sort/fetch sau scan — cần thêm `EXPLAIN`, profile hoặc server Query metrics để phân biệt.
+The Query Service issues Index Scans; if the Index Service reads many entries, suffers cache misses, or hits slow disk I/O, Query p99 climbs. Yet Query can also be slow due to post-scan sorting/fetching — use `EXPLAIN`, profiles, or server Query metrics to separate them.
 
-### 7.3. Index covering và Data fetch
+### 7.3. Covering Indexes and Data Fetch
 
-Một **covering index** có thể giúp một SQL++ query trả projection từ index mà không cần fetch body từng document, trong phạm vi optimizer/plan phù hợp. Repository query trả full entity có thể vẫn cần Data Service fetch. Do đó cần so **projection và generated SQL++ thực tế**, không chỉ benchmark `SELECT RAW META(o).id` rồi suy mọi query đều nhanh.
+A **covering index** lets a SQL++ query return its projection from the index without fetching document bodies from Data Service, within optimizer/plan support. A Repository query returning full entities may still require Data Service fetches. Always compare **projections and actual generated SQL++**, rather than benchmarking `SELECT RAW META(o).id` and assuming every query is equally fast.
 
-## 8. Quan hệ giữa backlog cập nhật và consistency wait
+## 8. Relationship Between Update Backlog and Consistency Wait
 
-Spring Data/Java SDK SQL++ có các chính sách scan consistency liên quan trực tiếp đến độ mới của GSI:
+Spring Data/Java SDK SQL++ scan consistency policies tie directly to GSI freshness:
 
-| Chế độ | Ý nghĩa ở mức thực thi | Tác động quan sát |
+| Mode | Execution Meaning | Observable Impact |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Không yêu cầu index bắt kịp mốc mutation gần nhất | Thường không đợi freshness, nhưng có thể thấy dữ liệu cũ |
-| `REQUEST_PLUS` | Yêu cầu index đạt mốc nhất quán của request | Có thể phải đợi backlog, tăng latency/timeout |
-| Mutation-based `consistentWith(...)` | Yêu cầu theo các mutation tokens do client cung cấp | Hữu ích khi cần read-after-specific-writes |
+| `NOT_BOUNDED` | Does not require the index to catch up to the latest mutation watermark | Often avoids freshness waits, but can see stale data |
+| `REQUEST_PLUS` | Requires the index to reach the request's consistency watermark | May wait on backlogs, raising latency/timeouts |
+| Mutation-based `consistentWith(...)` | Waits for client-supplied mutation tokens | Useful when read-after-specific-writes is needed |
 
-**Một GSI online vẫn có thể lag.** Không sửa p99 bằng cách chuyển mọi query sang `NOT_BOUNDED` nếu ứng dụng cần read-after-write hoặc độ mới cụ thể.
+**An online GSI can still lag.** Never fix p99 by switching every query to `NOT_BOUNDED` if the app requires read-after-write or strict freshness.
 
-### 8.1. Query Engine ping không đo được index wait
+### 8.1. A Query Engine Ping Cannot Measure Index Wait
 
-`SELECT RAW 1` không đi qua named GSI Orders. Khi nó chạy nhanh nhưng Repository query timeout, kiểm tra index plan, GSI freshness, Query Service queue và request consistency.
+`SELECT RAW 1` does not touch Orders' named GSI. When it runs fast while Repository queries time out, check index plans, GSI freshness, Query Service queues, and request consistency.
 
-### 8.2. Bài toán “dữ liệu mất” có thể chỉ là index chưa bắt kịp
+### 8.2. “Missing Data” May Simply Be Index Lag
 
-Order đã được KV get theo ID nhưng chưa xuất hiện trong `findByCustomerId` sử dụng `NOT_BOUNDED`. Đừng tự khẳng định KV write thất bại. Kiểm tra Query consistency, index state và predicate/type mapping trước.
+An Order is visible via KV get by ID yet missing from `findByCustomerId` running with `NOT_BOUNDED`. Do not immediately assume the KV write failed. Check Query consistency, index state, and predicates/type mapping first.
 
-### 8.3. Không dùng health probe REQUEST_PLUS nặng mỗi vài giây
+### 8.3. Never Run Heavy `REQUEST_PLUS` Health Probes Every Few Seconds
 
-Kubernetes probes thường chạy trên mọi pod. Nếu mỗi probe đợi GSI cập nhật, khi Index Service nghẽn, probes làm Query/Index Service càng nhiều tải và có thể khiến **toàn bộ pods NotReady**. Readiness nên nhẹ, kiểm tra đúng dependency thiết yếu; freshness deep checks chạy ở synthetic monitor với tần suất giới hạn.
+Kubernetes probes typically run on every pod. If every probe waits for GSI catch-up during Index Service congestion, probes pile extra load onto Query/Index Service and can turn **all pods NotReady**. Keep readiness lightweight on vital dependencies; run deep freshness checks in rate-limited synthetic monitors.
 
-## 9. Bộ nhớ Index Service: quota, cache, residency và OS RAM
+## 9. Index Service Memory: Quota, Cache, Residency, and OS RAM
 
-Một số khái niệm rất dễ bị nhập nhằng:
+Several concepts are frequently conflated:
 
-| Khái niệm | Câu hỏi đúng |
+| Concept | Right Question |
 | --- | --- |
-| **Index Service memory quota** | Ngân sách memory được cấu hình cho service, theo topology/Server version |
-| **Process RSS/heap/native allocation** | Tiến trình Index Service đang dùng bao nhiêu physical RAM? |
-| **Index cache usage** | Dữ liệu/index blocks có được cache và tái sử dụng hiệu quả? |
-| **Residency metric** | Tỷ lệ dữ liệu liên quan đến index ở memory theo định nghĩa engine/metric |
-| **OS page cache** | Hệ điều hành cache disk pages bao nhiêu, có pressure không? |
-| **Node available memory** | Node còn headroom cho OS, SDK/network và các dịch vụ đồng vị trí không? |
+| **Index Service memory quota** | Configured memory budget for the service per topology/Server version |
+| **Process RSS/heap/native allocation** | How much physical RAM is the Index Service process using? |
+| **Index cache usage** | Are index data/blocks cached and reused effectively? |
+| **Residency metric** | Fraction of index data in memory as defined by engine/metric |
+| **OS page cache** | How much disk page caching is the OS doing, and is there pressure? |
+| **Node available memory** | Does the node have headroom for OS, SDK/network, and co-located services? |
 
-**Không lấy một số “used RAM” làm toàn bộ kết luận.** Quota index là ngân sách dịch vụ; node RSS và OS page cache thuộc các lớp khác, có thể không cộng/trừ đơn giản thành “free RAM cho index”.
+**Do not draw full conclusions from a single “used RAM” number.** Index quota is a service budget; process RSS and OS page cache sit at different layers and cannot simply be added/subtracted to get “free RAM for indexes”.
 
-### 9.1. Residency thấp chưa chắc index hỏng
+### 9.1. Low Residency Does Not Automatically Mean a Broken Index
 
-Một index lớn hơn cache có thể có residency thấp nhưng vẫn chạy được; chi phí query phụ thuộc working set, access pattern, storage backend, cache hit/miss và I/O latency. Residency thấp **cùng** p99 scan cao, disk read latency tăng và query selectivity thay đổi là bằng chứng mạnh hơn một điểm residency đơn lẻ.
+An index larger than cache can have low residency and still serve well; query cost depends on working set, access patterns, storage backend, cache hit/miss rates, and I/O latency. Low residency **paired with** high scan p99, rising disk read latency, and changing query selectivity is much stronger evidence than one residency number alone.
 
-### 9.2. Residency cao chưa chắc Query nhanh
+### 9.2. High Residency Does Not Guarantee Fast Queries
 
-Ngay cả khi index nằm phần lớn trong memory, Query Service có thể tốn CPU để sort/aggregate, xử lý nhiều rows hoặc fetch Data Service body. Cần xem Query plan/profile và row counts.
+Even when an index sits mostly in memory, Query Service can burn CPU sorting/aggregating, handling large row counts, or fetching document bodies from Data Service. Check Query plans/profiles and row counts.
 
-### 9.3. Khi quota bị áp sát
+### 9.3. Approaching Quota
 
-Tùy engine/version, áp lực memory có thể tăng disk access, eviction/caching behavior hoặc làm hoạt động index trở nên chậm. Đừng giả định tất cả trường hợp “quota 90%” đều dẫn tới cùng hành vi; kiểm tra Server metrics được hỗ trợ và benchmark trên topology thật.
+Depending on engine/version, memory pressure can increase disk access, change eviction/caching behavior, or slow index operations. Do not assume every “90% quota” scenario behaves identically; check supported Server metrics and benchmark on real topology.
 
-## 10. Sizing bộ nhớ: working set quan trọng hơn con số tổng
+## 10. Memory Sizing: Working Set Matters More Than Total Size
 
-Hãy tự hỏi:
+Ask yourself:
 
-1. Những index nào được quét thường xuyên nhất?
-2. Dải key nào “nóng” theo query filters, customerId và time window?
-3. Bao nhiêu GSI cùng được duy trì trên một node?
-4. Chỉ mục composite/covering làm index data size tăng bao nhiêu?
-5. Query có nhiều scans ngẫu nhiên khiến cache locality kém không?
-6. Node có co-locate Index và Query/Data/other services không?
-7. Rebalance/build/compaction có cần memory headroom tạm thời?
-8. Có tăng trưởng khách hàng/Orders/retention horizon trong các tháng tới không?
+1. Which indexes are scanned most frequently?
+2. Which key ranges are “hot” based on query filters, `customerId`, and time windows?
+3. How many GSIs are maintained together on one node?
+4. How much do composite/covering indexes increase index data size?
+5. Do queries perform scattered random scans that hurt cache locality?
+6. Does the node co-locate Index with Query/Data/other services?
+7. Do rebalance/build/compaction tasks need temporary memory headroom?
+8. Will customer/Order growth or retention horizons expand over the coming months?
 
-### 10.1. Ví dụ tư duy working set
+### 10.1. Working-Set Example
 
-Một index persistent có dung lượng lớn nhưng queries tập trung vào Orders mới có thể có working set nhỏ; ngược lại index nhỏ hơn nhưng scan phân tán ngẫu nhiên có thể khiến cache misses cao. Vì thế **size_index_disk không bằng memory_working_set**.
+A large persistent index whose queries target only recent Orders can have a small working set; conversely, a smaller index with uniformly random scans can suffer high cache misses. Thus **`size_index_disk` does not equal `memory_working_set`**.
 
-### 10.2. Capacity planning cần kiểm thử với dữ liệu đại diện
+### 10.2. Capacity Planning Requires Representative Data Testing
 
-Index kích thước nhỏ trong integration test không phản ánh production với hàng triệu documents, cập nhật liên tục và nhiều tenants. Phải dùng dataset có distribution/selectivity đại diện, query shapes thật và write/read mix để đo latency cùng RAM/disk I/O.
+Tiny indexes in integration tests do not reflect production with millions of documents, continuous updates, and many tenants. Use datasets with representative distributions/selectivity, real query shapes, and realistic write/read mixes to measure latency alongside RAM/disk I/O.
 
-## 11. Storage: phân biệt data size, index size và filesystem usage
+## 11. Storage: Separating Data Size, Index Size, and Filesystem Usage
 
-| Chỉ số | Diễn giải | Điều cần tránh |
+| Metric | Interpretation | What to Avoid |
 | --- | --- | --- |
-| **Bucket Data storage** | Không gian data/replica/metadata theo Data Service | Coi nó là toàn bộ Index Service disk |
-| **GSI index storage** | Không gian index structures theo engine và node | Cộng tổng sai khi có replicas/partitions |
-| **Compaction/temp/maintenance space** | Khoảng trống cần cho công việc nền theo engine | Chỉ tính “index bytes” rồi cho ổ đĩa không cần buffer |
-| **OS filesystem used/free** | Khả năng còn lại của volume thực | Nhầm với bucket quota hoặc allocated bytes |
-| **Read/write IOPS và latency** | Tốc độ/chi phí I/O | Chỉ nhìn percent disk used |
-| **Storage growth rate** | Xu hướng tăng theo retention/index count | Suy capacity từ snapshot một thời điểm |
+| **Bucket Data storage** | Space for data/replicas/metadata in Data Service | Treating it as total Index Service disk |
+| **GSI index storage** | Space for index structures per engine and node | Double/mis-counting replicas and partitions |
+| **Compaction/temp/maintenance space** | Headroom needed for background work per engine | Counting only “index bytes” and leaving zero buffer |
+| **OS filesystem used/free** | Remaining capacity on the actual volume | Confusing with bucket quota or allocated bytes |
+| **Read/write IOPS and latency** | Speed/cost of I/O | Looking only at percent disk used |
+| **Storage growth rate** | Growth trend by retention/index count | Forecasting capacity from a single snapshot |
 
-### 11.1. Mô hình ổ đĩa thay đổi theo nền tảng
+### 11.1. Disk Models Vary by Platform
 
-Self-managed cluster có thể dùng các filesystem/volumes cục bộ hoặc attached storage cho Index Service. Hosted/cloud deployments có thể trình bày storage, quotas và disk I/O theo cách khác. Hãy đọc topology/storage engine/version **đang chạy** thay vì áp một công thức dung lượng từ môi trường khác.
+Self-managed clusters may use local filesystems/volumes or attached storage for the Index Service. Hosted/cloud deployments may present storage, quotas, and disk I/O differently. Inspect your **actual running topology, storage engine, and version** rather than applying a storage formula from another environment.
 
-### 11.2. Disk đầy gây những hậu quả không chỉ là “chậm”
+### 11.2. Full Disk Consequences Go Beyond “Slow”
 
-Nếu volume của Index Service gần cạn, index build, compaction, updates hoặc recovery có thể gặp hạn chế; query/index availability cũng có thể bị ảnh hưởng. Đừng đợi filesystem free = 0 mới cảnh báo, vì maintenance/rebalance có thể cần không gian tạm thời.
+If the Index Service volume nears exhaustion, index builds, compaction, updates, or recovery can hit limits; query/index availability can suffer too. Never wait for filesystem free = 0 to alert, since maintenance/rebalance requires temporary space.
 
-### 11.3. Một GSI được tạo mới có thể tăng gấp nhiều tải
+### 11.3. One Newly Added GSI Can Multiply Load
 
-Index `(customerId, createdAt)` tăng index storage/write maintenance, đặc biệt nếu index replicate/partition. Thêm index giúp Query plan nhưng cũng có **chi phí dung lượng và mutation maintenance**; chọn index dựa trên read SLO **cùng** write/storage budgets.
+An index `(customerId, createdAt)` increases index storage and write maintenance, especially if replicated/partitioned. Adding an index helps Query plans yet carries **storage and mutation maintenance costs**; choose indexes using read SLOs **alongside** write/storage budgets.
 
-## 12. Fragmentation và compaction: cần biết storage engine
+## 12. Fragmentation and Compaction: Know Your Storage Engine
 
-Theo phiên bản Couchbase Server/storage backend, chỉ mục có thể có fragmentation và cơ chế compaction/cleanup khác nhau. Không áp máy móc một “fragmentation percent 30% thì phải compact” cho mọi Index engine.
+Depending on Couchbase Server version and storage backend, indexes exhibit different fragmentation and compaction/cleanup mechanics. Do not blindly enforce a rule like “compact whenever fragmentation hits 30%” across every Index engine.
 
-Cần xem:
+Inspect:
 
-- Storage engine của index và chế độ maintenance được hỗ trợ.
-- Disk bytes hữu ích so với allocated/fragmented bytes **theo định nghĩa metric**.
-- Compaction/cleanup có diễn ra, mất bao lâu, dùng thêm bao nhiêu I/O/space?
-- Có index builds/rebalances đang chạy cạnh compaction không?
-- Write rate và scan latency trước/trong/sau maintenance có đổi không?
-- Có đủ disk headroom cho trường hợp failover/rebuild không?
+- Index storage engine and supported maintenance modes.
+- Useful disk bytes vs. allocated/fragmented bytes **per metric definition**.
+- Whether compaction/cleanup runs, how long it takes, and how much extra I/O/space it uses.
+- Whether index builds/rebalances run concurrently with compaction.
+- Whether write rates and scan latency shift before/during/after maintenance.
+- Whether sufficient disk headroom exists for failover/rebuild scenarios.
 
-### 12.1. Khi compaction cạnh tranh với Query
+### 12.1. When Compaction Contends with Queries
 
-Nếu disk I/O bận vì compaction, SQL++/GSI scans có thể tăng latency. Nhưng cũng có thể Query Service đang chậm do sort hoặc network dù compaction đang chạy. Cần so timing và I/O metrics, không tự coi hai sự kiện đồng thời là quan hệ nhân quả.
+If disk I/O is busy with compaction, SQL++/GSI scans may see higher latency. Yet the Query Service might also be slow due to sorting or networking even while compaction runs. Compare timings and I/O metrics rather than assuming two concurrent events are automatically causal.
 
-### 12.2. Không gọi compaction như phản xạ khi p99 xấu
+### 12.2. Do Not Trigger Compaction Reflexively When p99 Degrades
 
-Một thao tác storage maintenance không sửa query thiếu index, query plan sai hoặc RBAC. Cần có ngưỡng/điều kiện và runbook phù hợp phiên bản/engine, rồi đánh giá tác động tới user traffic.
+Storage maintenance will not fix a missing index, bad query plan, or wrong RBAC. Establish version/engine-appropriate thresholds, preconditions, and runbooks, and assess impact on user traffic.
 
-## 13. Query Service: nguồn tải khác Index Service
+## 13. Query Service: Different Load Sources from the Index Service
 
-Query Service xử lý SQL++ parsing/planning/execution, điều phối GSI scan, fetch document, filter, join, sort, aggregate và trả results theo plan. Các nguồn tải cần quan sát:
+The Query Service handles SQL++ parsing/planning/execution, orchestrates GSI scans, document fetches, filters, joins, sorts, aggregates, and returns results per plan. Load signals to observe:
 
-| Nhóm | Câu hỏi |
+| Group | Question |
 | --- | --- |
-| **Query request rate** | Có bao nhiêu SQL++ requests/s theo query shape? |
-| **Active/running requests** | Có bao nhiêu request đang được thực thi? |
-| **Queued/admission/waiting** | Có request chờ cơ chế tiếp nhận/concurrency? |
-| **Errors/timeouts** | Tỷ lệ timeout/cancellation/permission/query errors bao nhiêu? |
-| **Query elapsed/latency** | p50/p95/p99 theo loại query/phase nào? |
-| **CPU / memory / allocation** | Parsing, sort, aggregation, operators có gây saturation? |
-| **Result count/bytes** | Có truy vấn trả data quá lớn so với pagination? |
-| **Prepared query behavior** | Có compile/plan churn hoặc invalidated plans? |
-| **Index scan / fetch / sort operators** | Thời gian trong query plan nằm ở đâu? |
-| **Endpoints/nodes** | Chỉ một Query node lỗi hay toàn service bị ảnh hưởng? |
+| **Query request rate** | How many SQL++ requests/s by query shape? |
+| **Active/running requests** | How many requests are currently executing? |
+| **Queued/admission/waiting** | Are requests waiting on admission/concurrency controls? |
+| **Errors/timeouts** | What are timeout/cancellation/permission/query error rates? |
+| **Query elapsed/latency** | What are p50/p95/p99 by query type/phase? |
+| **CPU / memory / allocation** | Are parsing, sorting, aggregation, or operators saturating resources? |
+| **Result count/bytes** | Are queries returning huge payloads compared to pagination? |
+| **Prepared query behavior** | Is there compile/plan churn or plan invalidation? |
+| **Index scan / fetch / sort operators** | Where does time go inside the query plan? |
+| **Endpoints/nodes** | Is one Query node failing or the entire service impacted? |
 
-### 13.1. “Query node memory cao” phải có thêm ngữ cảnh
+### 13.1. “High Query Node Memory” Needs More Context
 
-Memory dùng cao có thể do nhiều sorts/aggregates đồng thời, nhiều results đang được xử lý, query plan hoặc resource pressure. Không kết luận “memory leak” từ một ảnh chụp. Cần xem tăng trưởng theo tải, garbage collection, allocations, quotas, errors và khả năng hồi phục khi giảm tải.
+High memory usage may come from many concurrent sorts/aggregates, large in-flight results, query plans, or resource pressure. Never diagnose a “memory leak” from a single snapshot. Inspect growth under load, garbage collection, allocations, quotas, errors, and whether memory recovers when load drops.
 
-### 13.2. Query queue và GSI update backlog không phải một
+### 13.2. Query Queue and GSI Update Backlog Are Not the Same
 
-- **Query request queue:** các yêu cầu SQL++ đang chờ admission/execution trên Query Service, nếu metric/version hỗ trợ.
-- **GSI update backlog:** mutation cần được cập nhật vào index.
-- **Application in-flight:** DB operations chưa hoàn tất tại code wrapper.
-- **SDK pending:** requests trong các trạng thái client mà SDK expose.
+- **Query request queue:** SQL++ requests waiting for admission/execution on Query Service, if supported by metrics/version.
+- **GSI update backlog:** mutations waiting to be applied to indexes.
+- **Application in-flight:** unfinished DB calls at the code wrapper.
+- **SDK pending:** requests in client-side states exposed by the SDK.
   
-Bốn loại không có quan hệ một-một và không nên đặt chung tên `pendingRequests`.
+These four do not map 1:1 and should never share one generic name `pendingRequests`.
 
-## 14. Query SQL++ đại diện và index composite
+## 14. Representative SQL++ Query and Composite Index
 
-Một query lịch sử Orders có thể được viết:
+An Orders history query can be written:
 
 ~~~sql
 SELECT META(o).id AS documentId,
@@ -345,16 +345,16 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Một index thiết kế để hỗ trợ filter+sort này:
+An index designed to support this filter+sort:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created
 ON `shop`.`sales`.`orders`(customerId, createdAt DESC);
 ~~~
 
-**Các đoạn SQL++ là ví dụ cấu trúc**, không phải lệnh cần thực thi trực tiếp trên production. `CREATE INDEX` thuộc migration có phê duyệt/giới hạn tải, không phải routine của health handler.
+**SQL++ snippets are structural examples**, not commands to run directly in production. `CREATE INDEX` belongs to approved, load-bounded migrations—never a health handler routine.
 
-### 14.1. EXPLAIN trả lời query đang dùng index nào
+### 14.1. `EXPLAIN` Answers Which Index the Query Uses
 
 ~~~sql
 EXPLAIN
@@ -366,21 +366,21 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Quan sát:
+Observe:
 
-- Có dùng named index mong đợi?
-- Index key order có phù hợp `WHERE`/`ORDER BY` không?
-- Có nhiều scan rows hơn số rows trả về?
-- Có fetch document body vì projection chưa covered?
-- Có sort/aggregate tốn memory?
-- Có thể push down filter/sort/limit theo plan/version không?
-- Query generated từ Spring Data có type discriminator bổ sung không?
+- Does it pick the expected named index?
+- Does the index key order match `WHERE`/`ORDER BY`?
+- Does it scan many more rows than it returns?
+- Does it fetch document bodies because the projection is not covered?
+- Is there a memory-heavy sort/aggregate?
+- Can filter/sort/limit be pushed down per plan/version?
+- Does Spring Data-generated SQL++ include an extra type discriminator?
 
-**`EXPLAIN` mô tả plan, không phải thời gian thực thi đầy đủ**. Muốn biết operator nào chậm, dùng Query Service profile/metrics của một execution có kiểm soát.
+**`EXPLAIN` describes the plan, not full execution timings.** To learn which operator is slow, inspect Query Service profiles/metrics from a controlled execution.
 
-## 15. Xem index metadata và trạng thái mà không làm DDL
+## 15. Inspecting Index Metadata and State Without DDL
 
-Trong những phiên bản Couchbase Server phù hợp, Query Service có system keyspace `system:indexes` để xem metadata/index state. Ví dụ **chỉ đọc**:
+In supported Couchbase Server versions, the Query Service exposes the `system:indexes` system keyspace to view index metadata/state. **Read-only** example:
 
 ~~~sql
 SELECT name, state
@@ -388,7 +388,7 @@ FROM system:indexes
 LIMIT 20;
 ~~~
 
-Với truy vấn discovery trước khi viết filter theo bucket/scope:
+With a discovery query before filtering by bucket/scope:
 
 ~~~sql
 SELECT *
@@ -396,26 +396,26 @@ FROM system:indexes
 LIMIT 3;
 ~~~
 
-**Trước khi áp dụng:**
+**Before using:**
 
-1. Xác minh quyền truy cập system metadata và schema field trên Server version thật.
-2. Xác định index nào tương ứng `shop.sales.orders`; không lọc bằng tên field đoán từ release khác.
-3. Kiểm tra online/đang build/deferred/error theo lifecycle phiên bản.
-4. Đối chiếu index definition, partial predicate, index keys và replica/partition placements nếu có.
-5. Đọc các index metrics/console cho **named index** chứ không chỉ state.
-6. Không in toàn bộ metadata/topology ra public health endpoint.
+1. Verify access permissions for system metadata and inspect field schemas on your real Server version.
+2. Identify which index corresponds to `shop.sales.orders`; never filter using field names guessed from another release.
+3. Check online/building/deferred/error states per your version's lifecycle.
+4. Inspect index definitions, partial predicates, index keys, and replica/partition placements if any.
+5. Inspect index metrics/console for the **named index**, not only its state.
+6. Never print full metadata/topology onto public health endpoints.
 
-### 15.1. Status online không thay scan test
+### 15.1. Online Status Does Not Replace a Scan Test
 
-Một index có thể online nhưng query plan chọn index khác, hoặc scan rất chậm. Phải chạy SQL++ đại diện, `EXPLAIN` và đối chiếu scan metrics.
+An index can be online while the query planner picks another index, or while scans run very slowly. Run representative SQL++, `EXPLAIN`, and compare scan metrics.
 
-### 15.2. Index không online là vấn đề triển khai, không phải tín hiệu sửa bằng tăng timeout
+### 15.2. An Offline Index Is a Deployment Issue, Not Something Fixed by Raising Timeouts
 
-Nếu ứng dụng phụ thuộc GSI mà index chưa provision/online, retry query vô hạn không tạo index. Sửa migration/deployment, có cảnh báo và runbook recovery; không cấp quyền DDL cho business account chỉ để health check có thể tự sửa.
+If the app relies on a GSI that has not been provisioned/brought online, infinite query retries will not create the index. Fix migration/deployment, add alerts and a recovery runbook; never grant DDL permissions to a business service account just so a health check can “self-heal”.
 
-## 16. Query metadata, metrics và profile từ Java SDK
+## 16. Query Metadata, Metrics, and Profile from the Java SDK
 
-Khi cần nhìn một SQL++ request sâu hơn, Couchbase Java SDK 3.x có tùy chọn `QueryOptions.metrics(...)` và `QueryOptions.profile(...)` trong những phiên bản hỗ trợ.
+When you need a deeper view of a SQL++ request, Couchbase Java SDK 3.x offers `QueryOptions.metrics(...)` and `QueryOptions.profile(...)` in supported versions.
 
 ~~~java
 import java.time.Duration;
@@ -458,36 +458,36 @@ public class OrdersQueryDiagnostic {
 }
 ~~~
 
-Sau khi nhận kết quả:
+After receiving the result:
 
 ~~~java
 QueryResult result = diagnostic.run("customer-fixture");
 
-// Query metadata có thể có ID, metrics và profile.
+// Query metadata may include ID, metrics, and profile.
 var meta = result.metaData();
 String queryServerRequestId = meta.requestId();
 var metrics = meta.metrics();
 var profile = meta.profile();
 
-// Chỉ đọc các field có thật theo SDK version đang dùng;
-// không log profile nguyên vẹn hoặc SQL parameters công khai.
+// Read only fields present in your SDK version;
+// do not log raw profiles or SQL parameters publicly.
 ~~~
 
-### 16.1. Tách Query Service elapsed time với SDK/client elapsed time
+### 16.1. Separate Query Service Elapsed Time from SDK/Client Elapsed Time
 
-Server Query metadata đo theo semantics của Query engine. `System.nanoTime()` quanh SDK call đo quãng khác, có thể gồm bootstrap, network, retry, response parsing, application code tùy vị trí đặt timer. **Không lấy chênh giữa hai đồng hồ/metric khác ranh giới rồi gọi chính xác là network latency.**
+Server Query metadata measures according to Query engine semantics. `System.nanoTime()` around the SDK call measures a different span, potentially including bootstrap, networking, retries, response parsing, and application code depending on timer placement. **Never subtract two metrics with different clocks/boundaries and call it exact network latency.**
 
-### 16.2. Profile có chi phí và có thể nhạy cảm
+### 16.2. Profiling Has Overhead and May Be Sensitive
 
-Operator timings giúp tìm index scan/fetch/sort đắt, nhưng bật `profile(TIMINGS)` trên mọi request production có thể tăng payload và chi phí xử lý. Dùng trace sampling/synthetic monitor có kiểm soát và kiểm tra quyền/retention.
+Operator timings pinpoint costly index scans/fetches/sorts, yet enabling `profile(TIMINGS)` on every production request inflates payloads and CPU cost. Use controlled trace sampling/synthetic monitors and enforce access/retention policies.
 
-### 16.3. Timeout có thể không trả QueryResult
+### 16.3. Timeouts May Yield No `QueryResult`
 
-Khi SDK throw trước khi nhận metadata, không ép lấy `result.metaData()`. Ghi log với client context ID đã tạo trước dispatch, error class và thời điểm; tra Query Service active/completed requests nếu có và được phép.
+When the SDK throws before receiving metadata, do not try to read `result.metaData()`. Log the pre-dispatch client context ID, error class, and timestamp; check Query Service active/completed requests if available and authorized.
 
-## 17. Theo dõi active/completed requests của Query Service
+## 17. Tracking Active/Completed Requests in the Query Service
 
-Trong nhiều phiên bản Couchbase Server, Query Service cung cấp các system keyspaces như `system:active_requests` và `system:completed_requests`. Khi được cấp quyền đúng và trong môi trường được kiểm soát, chúng giúp tìm những SQL++ requests đang chạy và các request đã hoàn thành được lưu theo chính sách.
+In many Couchbase Server versions, the Query Service exposes system keyspaces such as `system:active_requests` and `system:completed_requests`. With proper authorization in a controlled environment, they help inspect currently running SQL++ requests and retained completed requests.
 
 ~~~sql
 SELECT *
@@ -501,28 +501,28 @@ FROM system:completed_requests
 LIMIT 10;
 ~~~
 
-**Những điều cần ghi nhớ:**
+**Key points to remember:**
 
-- System keyspaces này chứa **thông tin chẩn đoán**, không phải business tables.
-- Trường `requestId`, `clientContextID`, state, elapsed/phase times hoặc statement có thể khác tên, nội dung, availability theo Server version.
-- Completed-request records có retention/threshold/size limit; không mặc định mọi SQL++ request đều được lưu.
-- Một request không xuất hiện **chưa chứng minh** request không đến Query Service.
-- Có thể có nhiều Query Service nodes; dữ liệu cần được nhìn trong phạm vi phù hợp với cách Server lưu/chia sẻ.
-- Raw records có thể chứa SQL text, parameters/endpoint/topology, phải hạn chế quyền truy cập và redaction.
+- These system keyspaces hold **diagnostic information**, not business tables.
+- Fields like `requestId`, `clientContextID`, state, elapsed/phase times, or statement may differ in name, content, and availability by Server version.
+- Completed-request records have retention/threshold/size limits; do not assume every SQL++ request is stored.
+- A missing request **does not prove** it never reached the Query Service.
+- Multiple Query Service nodes may exist; inspect records in a scope matching how Server stores/shares them.
+- Raw records can contain SQL text, parameters/endpoints/topology—restrict access and apply redaction.
 
-### 17.1. Request ID dùng để nối dữ liệu, không phải chỉ số tải
+### 17.1. Request IDs Link Records; They Are Not Load Metrics
 
-Mỗi Query request có thể có server request ID, còn SDK có thể gửi `clientContextId`. Các mã này giúp tìm **một** query cụ thể; chúng không nên là labels Prometheus vì cardinality cao.
+Each Query request may have a server request ID, and the SDK can send a `clientContextId`. These IDs locate **one** specific query; they must not become Prometheus labels due to high cardinality.
 
-Để đo tải, dùng **request rate, active/queued counts, duration histogram, errors**. Để điều tra một sự cố, dùng **request ID + query shape + time window** để tra profile và logs.
+To measure load, use **request rate, active/queued counts, duration histograms, and errors**. To investigate an incident, use **request ID + query shape + time window** to inspect profiles and logs.
 
-### 17.2. Thông tin active requests không phải Query queue size đầy đủ
+### 17.2. Active Requests Are Not Full Query Queue Depth
 
-Danh sách đang active/được theo dõi không mặc định bằng tất cả các hàng đợi nội bộ Query Service hay SDK. Nếu cần queue depth, lấy đúng metric mà phiên bản hỗ trợ và kiểm tra định nghĩa của nó.
+The active/tracked requests list does not automatically equal all internal Query Service or SDK queues. When you need queue depth, fetch the exact metric supported by your version and verify its definition.
 
-## 18. Instrument Query latency tại application boundary bằng Micrometer
+## 18. Instrumenting Query Latency at the Application Boundary with Micrometer
 
-Bên cạnh server metrics, một Timer quanh DB call cho biết ứng dụng phải chờ bao lâu để nhận kết quả ở ranh giới code đó.
+Alongside server metrics, a Timer around the DB call shows how long the application waits for results at that code boundary.
 
 ~~~java
 import java.util.List;
@@ -564,163 +564,163 @@ public final class OrdersDbTiming {
 }
 ~~~
 
-*Giả thiết:* `OrderRepository.findByCustomerId` trả về `List<OrderDocument>` đồng bộ và method hoàn tất materialization trước khi trả. Nếu Repository trả `Flux`/`Mono`, timer này **chỉ đo lúc tạo Publisher**, chưa đo I/O thật.
+*Assumption:* `OrderRepository.findByCustomerId` returns `List<OrderDocument>` synchronously and completes materialization before returning. If the Repository returns `Flux`/`Mono`, this timer **only measures Publisher creation**, not actual I/O.
 
-### 18.1. Tags nên là một tập hữu hạn
+### 18.1. Tags Should Form a Finite Set
 
-Dùng tags `service=query`, `shape=orders_by_customer`, `outcome=error/success`. Không dùng `customerId`, Order ID, raw SQL++ hoặc exception message làm tags; chúng tạo high cardinality và có thể lộ dữ liệu.
+Use tags `service=query`, `shape=orders_by_customer`, `outcome=error/success`. Never put `customerId`, Order IDs, raw SQL++, or exception messages in tags; they cause high cardinality and leak data.
 
-### 18.2. Timer không tự biết nơi nào gây chậm
+### 18.2. A Timer Alone Does Not Identify Where Slowness Lives
 
-Timer của Repository có thể bao gồm SDK request, mapping/converter và các xử lý trong method. Nếu thấy p99 tăng, đối chiếu SDK spans, Query Service metrics và `EXPLAIN`. Không kết luận “Index disk chậm” chỉ từ Timer wrapper.
+A Repository Timer can encompass SDK calls, mapping/converters, and method logic. When p99 climbs, cross-check SDK spans, Query Service metrics, and `EXPLAIN`. Never conclude “Index disk is slow” solely from a wrapper Timer.
 
-### 18.3. Lỗi “0 rows” có thể là success
+### 18.3. “0 Rows” Can Be a Success
 
-Một query SQL++ với `WHERE` không match trả danh sách rỗng có thể là kết quả hợp lệ. Ngược lại, SDK timeout không được bị catch rồi chuyển thành empty list/HTTP 200; nếu làm vậy, error rate và latency metrics sẽ không phản ánh đúng outage.
+A SQL++ query whose `WHERE` matches nothing returning an empty list can be valid. Conversely, an SDK timeout must never be caught and turned into an empty list / HTTP 200; doing so prevents error rates and latency metrics from surfacing outages.
 
-## 19. Phân biệt request rate, active, queued, pending và backlog
+## 19. Distinguishing Request Rate, Active, Queued, Pending, and Backlog
 
-Những chỉ số nhìn giống nhau nhưng có semantics khác:
+Similar-looking metrics with different semantics:
 
-| Chỉ số | Phạm vi | Đặt câu hỏi |
+| Metric | Scope | Question Answered |
 | --- | --- | --- |
-| **HTTP requests in-flight** | Web server/app | Bao nhiêu HTTP requests chưa kết thúc? |
-| **DB operations in-flight** | Wrapper Spring/SDK | Bao nhiêu lời gọi DB đang xử lý/chờ kết quả? |
-| **Application admission waiting** | Semaphore/rate limiter của app | Có bao nhiêu callers đang đợi permit? |
-| **SDK pending** | SDK operation lifecycle nếu version expose | Những request nào đang chờ ở client theo semantics SDK? |
-| **Query Service queued** | Query engine nếu metric có | Có SQL++ requests đợi admission/execution? |
-| **Query Service active** | Query engine | Có bao nhiêu requests đang được theo dõi/running? |
-| **Index scan requests** | Index Service | Có bao nhiêu scans gửi tới named indexes? |
-| **GSI mutation backlog** | Index maintenance | Có bao nhiêu updates chưa áp dụng/đã chậm? |
+| **HTTP requests in-flight** | Web server/app | How many HTTP requests are unfinished? |
+| **DB operations in-flight** | Spring/SDK wrapper | How many DB calls are executing/awaiting results? |
+| **Application admission waiting** | App semaphore/rate limiter | How many callers are waiting for a permit? |
+| **SDK pending** | SDK operation lifecycle if exposed | Which requests are waiting client-side per SDK semantics? |
+| **Query Service queued** | Query engine if metric exists | Are SQL++ requests waiting for admission/execution? |
+| **Query Service active** | Query engine | How many requests are tracked/running? |
+| **Index scan requests** | Index Service | How many scans are sent to named indexes? |
+| **GSI mutation backlog** | Index maintenance | How many updates are unapplied/lagging? |
 
-**Không đồng nhất** “GSI pending mutations = 10.000” với “10.000 Query requests đang đợi”. Cũng không lấy một Gauge in-flight của ứng dụng làm số Query Service concurrent requests nếu code có nhiều DB calls per HTTP request.
+**Do not equate** “GSI pending mutations = 10,000” with “10,000 Query requests waiting”. Nor should you treat an app in-flight Gauge as the Query Service concurrent request count if code makes multiple DB calls per HTTP request.
 
-### 19.1. Cùng một Query có nhiều thời gian chờ
+### 19.1. One Query Has Multiple Waiting Stages
 
 ~~~text
 HTTP request
-  -> đợi application admission permit
+  -> wait for application admission permit
   -> SDK dispatch / retry / network
   -> Query Service admission / execution
-  -> GSI scan hoặc chờ freshness
+  -> GSI scan or freshness wait
   -> Data Service fetch
-  -> Java SDK nhận rows
+  -> Java SDK receives rows
   -> Spring Data converter/serialization
 ~~~
 
-Nếu server Query execution time nhỏ mà end-to-end lớn, vấn đề có thể ở trước/sau server. Nếu Query Service queue tăng, xem capacity/admission và query mix, không chỉ memory quota index.
+If server Query execution time is small while end-to-end is large, the issue lies before or after the server. If Query Service queues grow, examine capacity/admission and query mix—not just index memory quotas.
 
-### 19.2. Queues có thể bằng 0 khi hệ thống vẫn quá tải
+### 19.2. Queues Can Be 0 While the System Is Overloaded
 
-Nếu rate limiter từ chối ngay khi hết permits, queue waiting có thể 0 nhưng rejected count tăng. Cần quan sát **accept/reject/timeout/active/waiting** cùng lúc.
+If a rate limiter rejects immediately once permits run out, waiting queue depth stays 0 while rejected counts climb. Observe **accept/reject/timeout/active/waiting** together.
 
-## 20. Query memory pressure và những operator tiêu tốn bộ nhớ
+## 20. Query Memory Pressure and Memory-Heavy Operators
 
-Query Service có thể phải sử dụng bộ nhớ đáng kể khi:
+The Query Service can consume substantial memory when:
 
-- Thực hiện `ORDER BY` trên lượng dữ liệu lớn mà sort không được xử lý thuận lợi bởi index.
-- `GROUP BY`/aggregation có nhiều groups.
-- `JOIN`, nested processing hoặc working set lớn.
-- Materialize result lớn hoặc nhiều requests đồng thời.
-- Có nhiều prepared statements/plans và lifecycle churn.
-- Có các đợt traffic tăng khiến active Query requests tăng.
+- Executing `ORDER BY` over large datasets where sorting is not cleanly satisfied by an index.
+- Running `GROUP BY`/aggregations with many groups.
+- Running `JOIN`s, nested processing, or large working sets.
+- Materializing huge results or many concurrent requests.
+- Churning many prepared statements/plans.
+- Handling traffic bursts that spike active Query requests.
 
-Tùy phiên bản Couchbase Server có các cấu hình/quota/limits khác nhau cho Query Service. **Không tự khẳng định một property quota tồn tại hoặc áp dụng giống nhau ở mọi release.** Tìm đúng cấu hình Server/edition và quan sát memory allocation/usage cùng errors.
+Depending on Couchbase Server version, different configurations/quotas/limits apply to the Query Service. **Do not assume a quota property exists or behaves identically across every release.** Check your exact Server/edition settings and monitor memory allocation/usage alongside errors.
 
-### 20.1. Query CPU cao nhưng Index CPU bình thường
+### 20.1. High Query CPU with Normal Index CPU
 
-Có thể Query Service đang sort/aggregate/fetch nhiều data hoặc mất thời gian lập kế hoạch. Phải xem operator profile và row counts. Việc tăng Index quota không giải quyết một Query plan sort lớn ở Query node.
+The Query Service may be sorting/aggregating/fetching lots of data or spending time planning. Inspect operator profiles and row counts. Raising Index quota will not fix a heavy Query-node sort plan.
 
-### 20.2. Query memory tăng cùng concurrency
+### 20.2. Query Memory Rising with Concurrency
 
-Nếu memory tăng theo active requests và giảm sau khi tải hết, có thể đó là working memory hợp lệ. Nếu không giảm theo workload, cần kiểm tra caches, memory management/GC, metrics theo thời gian và server logs trước khi gọi là “memory leak”.
+If memory scales with active requests and drops when load subsides, that may be normal working memory. If it does not fall with workload, examine caches, memory management/GC, time-series metrics, and server logs before calling it a “memory leak”.
 
-### 20.3. Không điều chỉnh concurrency mù
+### 20.3. Do Not Tune Concurrency Blindly
 
-Giảm concurrency có thể giảm overload/tail latency nhưng cũng giảm throughput. Tăng concurrency khi Query Service đã saturation có thể gây queueing và timeout nặng hơn. Thử nghiệm bậc tải có kiểm soát và theo dõi throughput, p95/p99, memory/CPU, rejects để chọn giới hạn.
+Lowering concurrency can curb overload/tail latency yet lowers throughput. Raising concurrency when the Query Service is already saturated worsens queueing and timeouts. Step-test loads in a controlled lab and watch throughput, p95/p99, memory/CPU, and rejections to pick limits.
 
-## 21. Storage capacity và tăng trưởng: từ snapshot tới dự báo
+## 21. Storage Capacity and Growth: From Snapshot to Forecast
 
-Một dashboard chỉ báo “disk used 72%” tại thời điểm T không nói khi nào hết chỗ. Cần tốc độ tăng, reserved headroom và các hoạt động làm tăng data/index.
+A dashboard showing only “disk used 72%” at time T does not say when space runs out. You need growth rate, reserved headroom, and operations that expand data/indexes.
 
-Giả sử trên **một volume cụ thể**:
+Suppose on **one specific volume**:
 
 \[
 S_{\mathrm{free}}=S_{\mathrm{capacity}}-S_{\mathrm{used}}
 \]
 
-Nếu tốc độ tăng sử dụng ổn định `g` (bytes/day), ước tính lý thuyết:
+If usage grows steadily at `g` (bytes/day), a theoretical estimate is:
 
 \[
 T_{\mathrm{fill}}\approx \frac{S_{\mathrm{free}}-S_{\mathrm{reserve}}}{g}
 \]
 
-**Chỉ có nghĩa khi** `g>0`, dữ liệu/quota/volume cùng phạm vi, trend đủ ổn định, và reserve đã bao gồm maintenance, rebalance/build/failover theo policy. Không dùng công thức này làm bảo đảm cluster còn sống đúng `T` ngày.
+**This is only meaningful when** `g > 0`, data/quotas/volumes share the same scope, the trend is reasonably stable, and reserve covers maintenance, rebalance/build/failover per policy. Never use this formula as a guarantee the cluster will survive exactly `T` days.
 
-### 21.1. Dung lượng index không bằng document bytes
+### 21.1. Index Capacity Does Not Equal Document Bytes
 
-GSI lưu cấu trúc index keys và metadata theo storage engine; kích thước phụ thuộc index keys, partial/array indexes, số documents, phân bố và replica/partition design. Index covering có thể giảm Query fetch nhưng tăng bytes/index maintenance.
+GSI stores index key structures and metadata per the storage engine; size depends on index keys, partial/array indexes, document count, distribution, and replica/partition design. Covering indexes reduce Query fetches yet increase index bytes and maintenance work.
 
-### 21.2. Replica, partition và rebalance làm thay đổi storage footprint
+### 21.2. Replicas, Partitions, and Rebalance Change Storage Footprint
 
-Index replicas có thể tăng khả năng chịu lỗi và phân phối scan load trong topology hỗ trợ, nhưng cũng cần thêm storage, memory/cache và work cập nhật. Rebalance/build cần headroom; không chỉ lấy size của một index rồi nhân số replica mà bỏ metadata/temp/placement.
+Index replicas improve resilience and distribute scan load in supported topologies, yet each replica requires extra storage, memory/cache, and update maintenance. Rebalance/build needs headroom; never multiply one index's size by replica count while ignoring metadata, temp space, and placement.
 
-### 21.3. Chọn ngưỡng theo headroom chứ không chỉ phần trăm
+### 21.3. Choose Thresholds by Headroom, Not Only Percentage
 
-“Disk free 10%” có thể đủ cho volume nhỏ workload ổn định nhưng quá ít cho index rebuild lớn; ngược lại volume lớn còn nhiều bytes dù phần trăm cao. Alert nên kết hợp **bytes free, growth rate, reserve và workload schedule**.
+“10% free disk” may suffice for a small, steady volume yet be far too little for a large index rebuild; conversely, a huge volume still holds many gigabytes even at a high percentage. Alerts should combine **free bytes, growth rate, reserve, and workload schedule**.
 
-## 22. Tương quan Query p99 với Index Service và disk I/O
+## 22. Correlating Query p99 with Index Service and Disk I/O
 
-Một ví dụ giả định:
+A hypothetical example:
 
 ~~~text
-09:00  Write rate bắt đầu tăng
-09:05  Index update backlog bắt đầu tăng
-09:08  REQUEST_PLUS Query latency tăng
-09:10  Index disk write utilization/latency tăng
-09:11  Orders list timeout rate tăng
-09:15  KV get p95 vẫn gần baseline
+09:00  Write rate begins rising
+09:05  Index update backlog begins rising
+09:08  REQUEST_PLUS Query latency rises
+09:10  Index disk write utilization/latency rises
+09:11  Orders list timeout rate rises
+09:15  KV get p95 remains near baseline
 ~~~
 
-Các số trên là **timeline minh họa**, không phải dữ liệu đo thật.
+These numbers are an **illustrative timeline**, not real measured data.
 
-Khả năng: Index Service không xử lý update đủ nhanh, SQL++ có consistency wait. Nhưng cần kiểm tra thêm:
+Hypothesis: the Index Service cannot apply updates fast enough, causing SQL++ consistency waits. Still, verify further:
 
-- Index scan request rate có tăng đồng thời không?
-- Query Service queued requests, CPU, memory có tăng không?
-- Storage device đã đạt IOPS/throughput/latency limit hay chỉ ghi nhiều hơn bình thường?
-- Có index build/compaction/rebalance đang chạy?
-- Query plan có đổi hoặc query result size tăng không?
-- Index lag metrics đo mốc freshness thực tế ra sao?
-- Timeout/retry ở application có khuếch đại load không?
+- Did the index scan request rate rise at the same time?
+- Did Query Service queued requests, CPU, or memory increase?
+- Did the storage device hit IOPS/throughput/latency limits, or is it merely writing more than usual?
+- Is an index build/compaction/rebalance running?
+- Did the query plan change, or did query result sizes grow?
+- What do index lag metrics report for actual freshness?
+- Are application timeouts/retries amplifying load?
 
-**Không kết luận nhân quả từ correlation đơn lẻ.** Cần query plan/profile, resource metrics và thử nghiệm giảm tải/tối ưu có kiểm soát.
+**Never conclude causality from a single correlation.** You need query plans/profiles, resource metrics, and controlled load-reduction/optimization tests.
 
-## 23. Dashboard đề xuất: 5 nhóm biểu đồ theo thứ tự điều tra
+## 23. Recommended Dashboard: 5 Chart Groups in Investigation Order
 
-| Nhóm | Panels nên có | Đặc biệt lưu ý |
+| Group | Panels to Include | Special Notes |
 | --- | --- | --- |
-| **A. User impact** | HTTP throughput, 5xx, p95/p99 theo route | Tránh global average che một endpoint |
-| **B. SDK/app access** | KV/query latency, timeout/retry, in-flight/waiting | Phạm vi timer phải được ghi |
-| **C. Query Service** | Requests/s, active/queued, p95/p99, CPU/memory, errors | Theo Query node và query shape |
-| **D. Index Service** | Named index state, scans/s, updates/s, mutation backlog, residency/cache | Tách per-index và per-node |
-| **E. Storage/capacity** | Index/data disk bytes, filesystem free, disk I/O latency, compaction/build/rebalance | Tách Data và Index volumes |
+| **A. User impact** | HTTP throughput, 5xx, p95/p99 by route | Avoid global averages hiding one endpoint |
+| **B. SDK/app access** | KV/query latency, timeouts/retries, in-flight/waiting | Document exact timer boundaries |
+| **C. Query Service** | Requests/s, active/queued, p95/p99, CPU/memory, errors | Slice by Query node and query shape |
+| **D. Index Service** | Named index state, scans/s, updates/s, mutation backlog, residency/cache | Separate per-index and per-node |
+| **E. Storage/capacity** | Index/data disk bytes, filesystem free, disk I/O latency, compaction/build/rebalance | Separate Data and Index volumes |
 
-### 23.1. Dùng common time window và annotations
+### 23.1. Use a Common Time Window and Annotations
 
-Một request trong Spring, index backlog và Query CPU phải được xem **trong cùng cửa sổ thời gian**. Annotate deployments, DDL/migration, index build, rebalance, volume resize và server upgrades để không gán sự kiện không liên quan cho traffic.
+Spring request latency, index backlog, and Query CPU must be viewed **in the same time window**. Annotate deployments, DDL/migrations, index builds, rebalances, volume resizes, and server upgrades so unrelated events are not blamed on traffic.
 
-### 23.2. Mỗi panel ghi nguồn, units và dimensions
+### 23.2. Document Source, Units, and Dimensions on Every Panel
 
-Ví dụ panel “Index cache residency” cần ghi dữ liệu từ **Index Service metric** nào, đơn vị percent/ratio ra sao, storage engine nào, aggregation là per-index hay per-node. Đừng để người xem nhầm `0.7` thành `0.7%` hoặc `70%`.
+For instance, an “Index cache residency” panel should state which **Index Service metric** it reads, whether units are percent or ratio, which storage engine it applies to, and whether aggregation is per-index or per-node. Never let viewers confuse `0.7` with `0.7%` vs. `70%`.
 
-### 23.3. Dùng drill-down, không nhân labels vô hạn
+### 23.3. Use Drill-Downs, Not Unbounded Labels
 
-Có thể drill theo bucket/scope/collection/named index nếu cardinality quản lý được. Không gắn per-document ID, customerId, raw SQL++ parameters hay Query server requestId vào Prometheus labels; các ID riêng từng request nên nằm trong traces/logs.
+Drill down by bucket/scope/collection/named index if cardinality stays manageable. Never put per-document IDs, `customerId`, raw SQL++ parameters, or Query server `requestId` into Prometheus labels; per-request IDs belong in traces/logs.
 
-## 24. Prometheus: minh họa meter ứng dụng, không giả nhận là Server metrics
+## 24. Prometheus: Illustrating App Meters Without Pretending They Are Server Metrics
 
-Giả sử code ứng dụng đăng ký một Micrometer Timer:
+Suppose application code registers a Micrometer Timer:
 
 ~~~java
 Timer.builder("app.couchbase.query.duration")
@@ -731,7 +731,7 @@ Timer.builder("app.couchbase.query.duration")
     .register(meterRegistry);
 ~~~
 
-Nếu Prometheus exporter sinh các series điển hình (cần xác minh theo version):
+If the Prometheus exporter produces typical series (verify on your version):
 
 ~~~text
 app_couchbase_query_duration_seconds_bucket
@@ -758,7 +758,7 @@ histogram_quantile(
 )
 ~~~
 
-**p99 của shape Orders**:
+**p99 of Orders shape**:
 
 ~~~promql
 histogram_quantile(
@@ -771,82 +771,82 @@ histogram_quantile(
 )
 ~~~
 
-### 24.1. App Timer không phải server Index backlog
+### 24.1. An App Timer Is Not Server Index Backlog
 
-PromQL trên dựa trên **metric do app tự đăng ký**, không tự hiện ra Index storage size hay Query Service queued requests. Các chỉ số server phải lấy từ Couchbase Server exporter/metrics API hoặc observability stack tương ứng sau khi xác minh tên field, đơn vị, quyền và phiên bản.
+The PromQL above reads **application-registered metrics**; it will never magically reveal Index storage size or Query Service queued requests. Server-side metrics must come from a Couchbase Server exporter/metrics API or compatible observability stack after verifying field names, units, permissions, and versions.
 
-### 24.2. Histogram percentiles không được lấy trung bình
+### 24.2. Never Average Histogram Percentiles
 
-Không lấy average p99 của nhiều pods để thành fleet p99. Nếu dùng histogram buckets tương thích, tổng hợp buckets theo `le` và dimensions rồi áp `histogram_quantile`. Percentile có thể không ổn định nếu số mẫu ít, bucket quá thô hoặc window không phù hợp.
+Never average per-pod p99s into a fleet-wide p99. If compatible histogram buckets are available, sum buckets by `le` and desired dimensions, then apply `histogram_quantile`. Percentiles remain noisy if sample counts are low, buckets are coarse, or windows are poorly chosen.
 
-### 24.3. Timeout không được biến mất khỏi dashboard
+### 24.3. Timeouts Must Not Disappear from Dashboards
 
-Nếu Timer chỉ đo successful queries, p99 có thể trông tốt khi nhiều requests timeout và bị loại khỏi mẫu. Đo error/timeout/cancellation rate độc lập, và định nghĩa SLO theo logical request/application contract.
+If a Timer records only successful queries, p99 can look great even while many requests time out and drop out of the sample. Measure error/timeout/cancellation rates independently, and define SLOs around logical requests and application contracts.
 
-## 25. Cảnh báo: kết hợp tải, lỗi, thời gian và xu hướng dung lượng
+## 25. Alerting: Combine Load, Errors, Timing, and Storage Trends
 
-Cảnh báo tốt có **chủ thể, triệu chứng, ngưỡng, thời gian duy trì và runbook**. Ví dụ nhóm cảnh báo (không áp số cố định cho mọi cluster):
+Good alerts specify **subject, symptom, threshold, sustained duration, and runbook**. Example alert groups (do not hardcode fixed numbers for every cluster):
 
-| Cảnh báo | Tín hiệu nên kết hợp | Tác động cần đánh giá |
+| Alert | Signals to Combine | Impact to Assess |
 | --- | --- | --- |
-| **SQL++ SLO violation** | Query p95/p99, timeout/errors, đủ số samples | Orders list có bị ảnh hưởng? |
-| **Index update lag** | Mutation backlog tăng bền, update rate và consistency waits | Query read-after-write có timeout? |
-| **Index scan saturation** | Scan rate/latency, disk reads, residency/cache và Query p99 | Named index nào nóng? |
-| **Index disk capacity risk** | Bytes free, growth rate, compaction/build reserve | Khi nào cần capacity action? |
-| **Query memory/CPU pressure** | Process memory/CPU, active/queued, errors | Nhiều queries/plan nào tạo tải? |
-| **Index state degraded** | Named GSI offline/đang build lâu, affected query failures | Capability nào mất? |
-| **Readiness flapping** | Pod Ready transitions, shared DB errors | Probes có tạo cascading outage? |
+| **SQL++ SLO violation** | Query p95/p99, timeouts/errors, sufficient samples | Is the Orders list impacted? |
+| **Index update lag** | Sustained rising mutation backlog, update rate, consistency waits | Are read-after-write queries timing out? |
+| **Index scan saturation** | Scan rate/latency, disk reads, residency/cache, and Query p99 | Which named index is hot? |
+| **Index disk capacity risk** | Free bytes, growth rate, compaction/build reserve | When is capacity action needed? |
+| **Query memory/CPU pressure** | Process memory/CPU, active/queued, errors | Which queries/plans are driving load? |
+| **Index state degraded** | Named GSI offline/building too long, failing queries | Which capability is lost? |
+| **Readiness flapping** | Pod Ready transitions, shared DB errors | Are probes causing a cascading outage? |
 
-### 25.1. Không cảnh báo từ một mẫu đơn lẻ
+### 25.1. Do Not Alert on a Single Outlier Sample
 
-Một spike CPU 95% thoáng qua khi query burst không chắc là incident. Xem time window, backlog growth, queue length, user impact và error budget. Ngưỡng nên được hiệu chỉnh từ baseline tải và capacity thực.
+A brief 95% CPU spike during a query burst is not necessarily an incident. Check time windows, backlog growth, queue length, user impact, and error budgets. Calibrate thresholds against real load baselines and capacity.
 
-### 25.2. Cảnh báo phải hành động được
+### 25.2. Alerts Must Be Actionable
 
-Alert “Index disk gần đầy” cần ghi node/volume, index/service, free bytes, growth và runbook. Alert “Query slow” nên gắn route/query shape, p99, error rate và link trace/log chẩn đoán **đã kiểm soát quyền**.
+An “Index disk nearly full” alert should state node/volume, index/service, free bytes, growth rate, and runbook. A “Query slow” alert should link route/query shape, p99, error rate, and access-controlled diagnostic traces/logs.
 
-### 25.3. Tách capacity alert với immediate failure alert
+### 25.3. Separate Capacity Alerts from Immediate Failure Alerts
 
-Disk growth trend thường là capacity planning; named GSI offline kèm Query failures là sự cố hiện tại. Không dùng cùng một severity/chu kỳ phản hồi cho hai loại.
+A disk growth trend is capacity planning; an offline named GSI causing Query failures is an active incident. Do not assign the same severity and response cadence to both.
 
-## 26. Hướng điều chỉnh tài nguyên khi xác định đúng nút thắt
+## 26. Resource Tuning Directions Once the Bottleneck Is Proven
 
-| Nút thắt đã có bằng chứng | Hành động có thể cân nhắc | Kiểm chứng sau thay đổi |
+| Proven Bottleneck | Actions to Consider | Post-Change Verification |
 | --- | --- | --- |
-| Query plan dùng scan không phù hợp | Thiết kế index theo filter/order/projection | `EXPLAIN`, p95/p99, index size |
-| GSI update backlog dưới write load | Cân nhắc Index capacity/resources/topology | Update rate, lag, Query REQUEST_PLUS wait |
-| Index scan misses/disk I/O cao | Rà working set, quota, storage IOPS/latency | Scan p99, cache/residency, I/O |
-| Query Service CPU/memory saturated | Giảm query cost, điều chỉnh Query resources/concurrency | Throughput, queued, p99/errors |
-| Index disk/headroom thấp | Capacity expansion/retention/index cleanup theo plan | Bytes free/growth, maintenance success |
-| Too many indexes | Loại index không dùng qua change management | Query plans còn dùng index nào? |
-| Query result quá lớn | Pagination/projection/index covering phù hợp | Result bytes, converter time, client p99 |
-| Retry storm | Thêm backoff/rate limits/circuit breaker | Retry rate, errors, recovery |
-| Build/rebalance gây suy giảm | Lập lịch, bố trí resources, giảm concurrency theo runbook | Progress và user SLO |
+| Query plan uses wrong scan | Design index for filter/order/projection | `EXPLAIN`, p95/p99, index size |
+| GSI update backlog under write load | Evaluate Index capacity/resources/topology | Update rate, lag, Query `REQUEST_PLUS` wait |
+| High index scan misses/disk I/O | Review working set, quota, storage IOPS/latency | Scan p99, cache/residency, I/O |
+| Query Service CPU/memory saturated | Lower query cost, tune Query resources/concurrency | Throughput, queued, p99/errors |
+| Low Index disk/headroom | Expand capacity/retention/index cleanup per plan | Free bytes/growth, maintenance success |
+| Too many indexes | Retire unused indexes via change management | Which indexes do query plans still use? |
+| Oversized query results | Appropriate pagination/projections/covering indexes | Result bytes, converter time, client p99 |
+| Retry storm | Add backoff/rate limits/circuit breakers | Retry rate, errors, recovery |
+| Build/rebalance degradation | Schedule carefully, allocate resources, throttle concurrency per runbook | Progress and user SLOs |
 
-### 26.1. Thêm Index replica không có nghĩa tải biến mất
+### 26.1. Adding an Index Replica Does Not Make Load Vanish
 
-Replicas có thể tăng resilience và hỗ trợ đọc/scans tùy layout/Server capabilities, nhưng mỗi replica cần thêm storage/memory và update maintenance. Phải kiểm tra routing/placement, sizing và SLA sau khi thêm.
+Replicas improve resilience and can share read/scan load depending on layout/Server capabilities, yet each replica consumes extra storage, memory/cache, and update maintenance. Verify routing/placement, sizing, and SLAs after adding one.
 
-### 26.2. Tăng quota không sửa index sai
+### 26.2. Raising Quotas Does Not Fix a Bad Index
 
-Nếu Query planner phải scan hàng triệu entries cho một `customerId`, thêm RAM có thể giảm một số I/O nhưng không giải quyết triệt để query/index design. `EXPLAIN` và data distribution phải được xem trước quyết định capacity.
+If the Query planner scans millions of entries for one `customerId`, adding RAM may trim some I/O but will not fix poor query/index design. Inspect `EXPLAIN` and data distribution before making capacity changes.
 
-### 26.3. Dọn index phải có xác minh phụ thuộc
+### 26.3. Retiring Indexes Requires Dependency Verification
 
-Một index “ít được dùng tuần này” có thể phục vụ batch/reports theo tháng. Không xóa index production chỉ vì scan count thấp ở một thời điểm; cần lịch workload, query inventory, rollback và quyền change management.
+An index “barely used this week” might serve monthly batch/reporting jobs. Never drop a production index solely because scan counts look low at one moment; check workload calendars, query inventories, rollback plans, and change-management approval.
 
-## 27. Reactive WebFlux: đo operation khi được subscribe
+## 27. Reactive WebFlux: Measure Operations When Subscribed
 
-Trong Spring WebFlux, `ReactiveCouchbaseTemplate`/Repository thường trả `Mono`/`Flux`. Nếu đặt Timer lúc **tạo** Publisher, duration có thể gần 0 khi I/O chưa bắt đầu.
+In Spring WebFlux, `ReactiveCouchbaseTemplate`/Repositories return `Mono`/`Flux`. Placing a Timer when **creating** a Publisher can record near-zero duration before I/O begins.
 
 ~~~java
-// Sai ranh giới đo: tạo Publisher chưa chắc chạy DB.
+// Wrong measurement boundary: creating a Publisher does not run the DB call.
 long start = System.nanoTime();
 Mono<OrderDocument> mono = reactiveRepo.findById(id);
 long elapsedNs = System.nanoTime() - start;
 ~~~
 
-Một mẫu đo phù hợp hơn:
+A better measurement pattern:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -884,56 +884,56 @@ public final class ReactiveDbTimer {
 }
 ~~~
 
-**Điều kiện:** `shape` là tên template cố định, không lấy từ input. Mã đo **một subscription** tại boundary này; khi có retry/cancellation, vị trí wrapper quyết định nó đếm attempt hay logical operation. Với `Flux`, cần thêm time-to-first-row/stream completion/rows-consumed.
+**Conditions:** `shape` is a fixed template name, never taken from input. This measures **one subscription** at this boundary; when retries/cancellations exist, wrapper placement decides whether it counts attempts or logical operations. For `Flux`, also track time-to-first-row, stream completion, and rows consumed.
 
-### 27.1. Không block event loop để chờ query
+### 27.1. Never Block the Event Loop Waiting for Queries
 
-`reactiveRepository.find...().block()` trong request WebFlux có thể chặn event loop và làm HTTP p99 tăng, dù Couchbase Query Service không phải nút thắt. Dùng reactive chain và kiểm soát backpressure/concurrency; đồng thời tránh gọi blocking SDK diagnostics trên event loop.
+Calling `reactiveRepository.find...().block()` inside a WebFlux request can block the event loop and spike HTTP p99 even when Couchbase Query Service is not the bottleneck. Keep the chain reactive with bounded backpressure/concurrency, and avoid blocking SDK diagnostics on the event loop.
 
-### 27.2. Không gán Reactor in-flight = Query queue
+### 27.2. Never Equate Reactor In-Flight with Query Queue
 
-Một subscription đang đợi I/O thuộc application scope; nó không chứng minh Query Service đã nhận hoặc đang xếp hàng request. Cần SDK/server metrics riêng để biết queue thực.
+A subscription awaiting I/O belongs to the application scope; it does not prove the Query Service has received or queued the request. Use dedicated SDK/server metrics for real queues.
 
-## 28. Kế hoạch load test và benchmark capacity có kiểm soát
+## 28. Controlled Load Testing and Capacity Benchmarking Plan
 
-Trên cluster lab có topology/version được ghi nhận, chuẩn bị:
+On a lab cluster with documented topology and versions, prepare:
 
-1. Dataset với document count/size, phân phối `customerId`, write/read mix đại diện.
-2. Bucket/scope/collection và named indexes online.
-3. Danh sách Query shapes và `EXPLAIN` trước thử nghiệm.
-4. Warm-up JVM, SDK/cluster connections và caches riêng với cold-start.
-5. Xác định consistency mode và durability level của write, tránh so khác semantics.
-6. Tăng rate và concurrency theo các bậc có giới hạn, không tạo overload nguy hiểm.
-7. Ghi HTTP/SDK Query p50/p95/p99, timeout, errors, throughput.
-8. Ghi Index update rate/backlog, scans, residency/cache, memory/CPU/disk I/O.
-9. Ghi Query active/queued, memory/CPU, profile của một số queries mẫu.
-10. Phân tích Index Service có bị ảnh hưởng bởi scan-heavy và write-heavy load khác nhau không.
-11. Hạ tải, đo backlog drain và latency recovery.
-12. Lặp lại thí nghiệm và lưu dataset/version/resource config để so sánh.
+1. A dataset with representative document count/size, `customerId` distribution, and write/read mix.
+2. Bucket/scope/collection and online named indexes.
+3. A list of Query shapes and pre-test `EXPLAIN` plans.
+4. Warm-up for JVM, SDK/cluster connections, and caches separate from cold-start runs.
+5. Explicit write durability levels and query consistency modes, avoiding comparing mismatched semantics.
+6. Bounded step increases in rate and concurrency without dangerous overload.
+7. Record HTTP/SDK Query p50/p95/p99, timeouts, errors, and throughput.
+8. Record Index update rate/backlog, scans, residency/cache, and memory/CPU/disk I/O.
+9. Record Query active/queued, memory/CPU, and profiles for representative queries.
+10. Analyze whether the Index Service behaves differently under scan-heavy vs. write-heavy loads.
+11. Ramp load down and measure backlog drain and latency recovery.
+12. Repeat experiments and archive dataset/version/resource configs for comparison.
 
-### 28.1. Ma trận workload minh họa
+### 28.1. Illustrative Workload Matrix
 
-| Bài test | Workload | Mục tiêu |
+| Test | Workload | Goal |
 | --- | --- | --- |
-| KV baseline | `get` theo ID | Tách Data latency khỏi Query/Index |
-| Query baseline | `WHERE customerId` + LIMIT | Quan sát Query/GSI path chuẩn |
-| Write-heavy | KV upsert/replace với tần suất tăng | Mutation backlog/update I/O |
-| Read-heavy | Nhiều SQL++ scans đồng thời | Index scan/cache/Query queues |
-| Mixed | Đồng thời create và list Orders | Consistency wait, capacity tradeoff |
-| Index build | Trong lab/maintenance window | Build I/O, temporary storage/headroom |
-| Recovery | Hạ tải về baseline | Backlog có giảm, p99 có hồi phục? |
+| KV baseline | `get` by ID | Separate Data latency from Query/Index |
+| Query baseline | `WHERE customerId` + LIMIT | Observe standard Query/GSI path |
+| Write-heavy | Increasing KV upsert/replace rate | Mutation backlog / update I/O |
+| Read-heavy | Concurrent SQL++ scans | Index scans / cache / Query queues |
+| Mixed | Concurrent Order creates and lists | Consistency wait, capacity trade-off |
+| Index build | In lab/maintenance window | Build I/O, temporary storage/headroom |
+| Recovery | Drop load back to baseline | Does backlog drain and p99 recover? |
 
-### 28.2. Không che lỗi bằng cách bỏ timeout samples
+### 28.2. Never Hide Errors by Dropping Timeout Samples
 
-Một benchmark có 99% requests thành công với p99 thấp nhưng 1% timeout nghiêm trọng không thể coi “toàn bộ workload nhanh”. Ghi tổng attempts, completed, timeout, cancelled, retries, offered rate, achieved rate và errors.
+A benchmark with 99% fast requests and 1% severe timeouts cannot be called “fast across the workload”. Report total attempts, completed, timeouts, cancelled, retries, offered rate, achieved rate, and errors.
 
-### 28.3. Lưu ý coordinated omission
+### 28.3. Beware of Coordinated Omission
 
-Load generator chạy closed-loop chỉ gửi request mới sau response có thể giảm offered load khi server chậm, làm phân phối latency đẹp giả. Trong performance evaluation nghiêm túc, ghi rõ open-loop/closed-loop, expected arrival schedule và phương pháp đo.
+A closed-loop load generator sending the next request only after a response arrives slows its offered load when the server slows down, making latency distributions look artificially good. In serious performance evaluations, document open-loop vs. closed-loop setup, intended arrival schedules, and measurement methodology.
 
-## 29. Unit test instrumentation: đo đúng boundary, không cần Couchbase thật
+## 29. Instrumentation Unit Tests: Verify the Boundary Without Real Couchbase
 
-Trước khi kết nối một dashboard vào hệ thống live, kiểm tra những metric **do ứng dụng tự định nghĩa**. Ví dụ với Micrometer `SimpleMeterRegistry`:
+Before wiring a dashboard to live traffic, test **application-defined metrics**. Example with Micrometer `SimpleMeterRegistry`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -954,7 +954,7 @@ class TimerContractTest {
                     .register(registry);
 
             Timer.Sample sample = Timer.start(registry);
-            // Fake operation, không gọi Couchbase thật.
+            // Fake operation, no real Couchbase call.
             String response = "OK";
             sample.stop(timer);
 
@@ -965,30 +965,32 @@ class TimerContractTest {
 }
 ~~~
 
-Đây là test **contract của meter** chứ không xác nhận SDK/Query Service latency. Một test thực cho wrapper ở mục 18 cần inject Repository fake/mock rồi kiểm tra:
+This tests **the meter contract**, not SDK/Query Service latency. A real test for the wrapper in section 18 should inject a fake/mock Repository and verify:
 
-- Khi query trả danh sách: Timer count tăng, `outcome=success`.
-- Khi query throw: Timer vẫn ghi duration và `outcome=error`.
-- Empty list hợp lệ không trở thành database failure.
-- Không có `customerId` hoặc raw SQL++ trong metric labels.
-- Khi nhiều attempts/retries, số samples khớp **boundary đã định nghĩa**, không bị double-count.
-- Đồng hồ/time unit nhất quán; instrumentation không tạo workload Couchbase mới.
+- When the query returns a list: Timer count increments with `outcome=success`.
+- When the query throws: Timer still records duration with `outcome=error`.
+- A valid empty list does not become a database failure.
+- Neither `customerId` nor raw SQL++ appears in metric labels.
+- Across retries/multiple attempts, sample counts match **the defined boundary** without double-counting.
+- Clocks/time units are consistent, and instrumentation adds no extra Couchbase workload.
 
-### 29.1. Test lỗi cũng quan trọng như test thành công
+### 29.1. Testing Errors Is Just as Important as Testing Success
 
-Nếu code chỉ ghi Timer trong nhánh success, thời gian chờ tới timeout không vào histogram. Dashboard latency lúc outage có thể đẹp bất thường. Dùng `finally` cho synchronous code và terminal signal cho reactive code; đồng thời đo timeout/error rate riêng.
+If code only records the Timer in the success branch, time spent waiting until timeout never enters the histogram. Latency dashboards during outages then look deceptively healthy. Use `finally` for synchronous code and terminal signals for reactive code, while tracking timeout/error rates separately.
 
-### 29.2. Không dùng fake backlog làm server metric thật
+### 29.2. Never Treat a Fake Backlog as a Real Server Metric
 
-Một `AtomicInteger waiting` do app tạo không phải số Query Service queued requests hoặc GSI pending mutations. Unit test chỉ chứng minh biến/gauge được quản lý đúng, không xác nhận những hàng đợi nội bộ của Couchbase.
+An app-owned `AtomicInteger waiting` is neither Query Service queued requests nor GSI pending mutations. Unit tests only prove the variable/gauge is updated properly, not anything about Couchbase internal queues.
 
-## 30. Integration test trên cluster lab: đo KV, SQL++ và index path riêng
+## 30. Lab Cluster Integration Tests: Measure KV, SQL++, and Index Paths Separately
 
-Với Couchbase **test cluster** được cấp quyền, có đúng bucket/scope/collection và GSI đã provision trước, kiểm tra theo từng lớp:
+Against an authorized Couchbase **test cluster** with the right bucket/scope/collection and pre-provisioned GSI, verify layer by layer:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+import java.util.UUID;
 
 import com.couchbase.client.java.Cluster;
 import com.couchbase.client.java.json.JsonObject;
@@ -1024,269 +1026,269 @@ class QueryAndIndexPathIT {
                                 .put("customerId", "it-no-match")));
 
         assertNotNull(result.metaData());
-        // Empty results là hợp lệ nếu keyspace/query có index
-        // nhưng customerId sentinel không match document.
+        // Empty results are valid if the keyspace/query has an index
+        // yet the sentinel customerId matches no document.
     }
 }
 ~~~
 
-**Giới hạn:**
+**Limitations:**
 
-1. `SELECT RAW 1` chỉ kiểm tra Query Engine; không chứng minh GSI Orders online.
-2. Query theo field có thể dùng một index khác index mong muốn; cần `EXPLAIN` để xác minh plan.
-3. Trả 0 rows không mặc định là query lỗi.
-4. Dùng test-only dataset/credential. Không dùng DDL hoặc tắt Index Service trong production để kiểm tra.
-5. Nếu muốn test read-after-write, chuẩn bị mutation fixture, consistency mode phù hợp và cleanup có kiểm soát.
-6. Assert “query phải dưới X ms” trong CI có thể flaky do tải môi trường; tách **functional smoke test** khỏi **benchmark/SLO test**.
+1. `SELECT RAW 1` only checks the Query Engine; it does not prove Orders' GSI is online.
+2. Field queries may pick an unexpected index; use `EXPLAIN` to verify the plan.
+3. Returning 0 rows is not a query error by default.
+4. Use test-only datasets/credentials. Never run DDL or shut down Index Service in production to test.
+5. To test read-after-write, prepare mutation fixtures, the right consistency mode, and controlled cleanup.
+6. Asserting “query must finish under X ms” in CI can be flaky under shared runner load; separate **functional smoke tests** from **benchmark/SLO tests**.
 
-### 30.1. Test từng loại partial failure trong lab
+### 30.1. Testing Partial Failures in the Lab
 
-| Sự cố thử nghiệm | KV | Query Engine | Named index path | Điều kỳ vọng |
+| Simulated Incident | KV | Query Engine | Named Index Path | Expected Observation |
 | --- | --- | --- | --- | --- |
-| Query node unavailable | Có thể UP | Có thể DOWN | DOWN khi thiếu Query path | KV không cần GSI |
-| Index offline/missing | UP | `SELECT RAW 1` có thể UP | DOWN/không dùng được | Đừng đánh dấu Query Engine DOWN thay |
-| GSI backlog tăng | UP | Có thể UP | Query freshness/latency xấu | Cần đo consistency |
-| Index volume thiếu headroom | Có thể UP | Có thể UP | Index maintenance/scan có thể lỗi | Kiểm tra storage risk |
-| Query node CPU/memory pressure | KV có thể UP | Một số requests chậm | Query path xấu | Kiểm tra admission/plan |
-| App Reactor event loop nghẽn | Server services có thể UP | Query Server bình thường | HTTP p99 vẫn tăng | Phân tách client/app latency |
+| Query node unavailable | May be UP | May be DOWN | DOWN without Query path | KV does not need GSI |
+| Index offline/missing | UP | `SELECT RAW 1` may be UP | DOWN/unusable | Do not mark Query Engine DOWN instead |
+| Rising GSI backlog | UP | May be UP | Query freshness/latency degrades | Measure consistency |
+| Index volume lacks headroom | May be UP | May be UP | Index maintenance/scans may fail | Check storage risk |
+| Query node CPU/memory pressure | KV may be UP | Some requests slow | Query path degrades | Inspect admission/plan |
+| App Reactor event loop stalled | Server services may be UP | Query Server normal | HTTP p99 still climbs | Separate client/app latency |
 
-Không gây sự cố node/network/storage thật trên production. Nếu cần fault injection, phải có quyền vận hành, cluster cô lập và rollback/runbook.
+Never induce real node/network/storage failures in production. When fault injection is required, obtain operational authorization, use an isolated cluster, and follow a rollback/runbook.
 
-## 31. Phân tích incident A: write tăng, index lag, REQUEST_PLUS timeout
+## 31. Incident Analysis A: Writes Rise, Index Lags, `REQUEST_PLUS` Times Out
 
-**Triệu chứng giả định:**
+**Hypothetical symptoms:**
 
 ~~~text
-10:00  KV upsert Order tăng mạnh
-10:02  Index update throughput tăng
-10:05  GSI pending mutations/backlog tăng liên tục
-10:07  REQUEST_PLUS query latency tăng
-10:08  Query timeouts tăng
-10:09  KV get vẫn ổn, Data Service health UP
+10:00  Order KV upserts surge
+10:02  Index update throughput rises
+10:05  GSI pending mutations/backlog climbs continuously
+10:07  REQUEST_PLUS query latency rises
+10:08  Query timeouts climb
+10:09  KV get stays normal, Data Service health UP
 ~~~
 
-**Giả thuyết:** Index Service không cập nhật GSI đủ nhanh so với mutation stream; Query yêu cầu freshness phải đợi. Nhưng cần kiểm chứng bằng:
+**Hypothesis:** The Index Service cannot update the GSI fast enough for the mutation stream, forcing freshness-bound queries to wait. Still, verify with:
 
-1. Index nào phục vụ `WHERE customerId`, có replica/partition nào liên quan?
-2. `EXPLAIN` có đổi query plan không?
-3. Index update rate, backlog và disk/memory/CPU có liên hệ với write rate không?
-4. Query Service queued requests tăng độc lập hay chỉ query execution wait tăng?
-5. Có index build/compaction/rebalance đang cạnh tranh resources không?
-6. Có quá nhiều GSI bị maintain cho cùng mutation?
-7. Có application retry storm tăng Query load không?
-8. Query dùng `REQUEST_PLUS` vì business contract nào?
+1. Which index serves `WHERE customerId`, and are replicas/partitions involved?
+2. Did `EXPLAIN` change query plans?
+3. Do index update rates, backlog, and disk/memory/CPU correlate with the write rate?
+4. Are Query Service queued requests rising independently, or only query execution waits?
+5. Is an index build/compaction/rebalance competing for resources?
+6. Are too many GSIs being maintained for the same mutation?
+7. Is an application retry storm amplifying Query load?
+8. Which business contract requires `REQUEST_PLUS` on that query?
 
-**Các hành động có thể cân nhắc:** Giảm tải/retry có kiểm soát; tối ưu index count/definition; phân bổ Index Service capacity/storage; thay đổi lịch build/rebalance; điều chỉnh query workload theo hợp đồng consistency. **Không** tự chuyển `REQUEST_PLUS` → `NOT_BOUNDED` nếu nghiệp vụ bắt buộc đọc thấy Order vừa ghi.
+**Actions to consider:** Throttle load/retries safely; optimize index count/definitions; adjust Index Service capacity/storage; reschedule builds/rebalances; align query workloads with consistency contracts. **Never** switch `REQUEST_PLUS` → `NOT_BOUNDED` silently if the business requires seeing newly written Orders immediately.
 
-**Điều kiện phục hồi:** Mutation backlog được kiểm soát, latency Query và timeout trở lại SLO, dữ liệu đủ mới, không làm tăng mức lỗi write/KV.
+**Recovery criteria:** Mutation backlog stabilizes, Query latency and timeouts return to SLO, data freshness meets contracts, and write/KV error rates do not rise.
 
-## 32. Phân tích incident B: Query Service nghẽn nhưng GSI vẫn online
+## 32. Incident Analysis B: Query Service Congested While GSI Is Online
 
-**Triệu chứng giả định:**
+**Hypothetical symptoms:**
 
 ~~~text
-KV p95          gần baseline
+KV p95          near baseline
 Index state     online
-Index backlog   không tăng đáng kể
-Query CPU       cao
-Query memory    tăng theo concurrent reports
-Query p99       xấu khi chạy báo cáo
-HTTP 5xx        tăng ở report endpoints
+Index backlog   no significant increase
+Query CPU       high
+Query memory    rises with concurrent reports
+Query p99       poor during report runs
+HTTP 5xx        rises on report endpoints
 ~~~
 
-Khả năng cần kiểm tra:
+Possibilities to check:
 
-- Query `GROUP BY`/aggregation/sort tạo working set lớn.
-- Query không có `LIMIT` phù hợp hoặc trả hàng chục nghìn rows.
-- Query plan dùng index nhưng fetch nhiều documents/không cover.
-- Query Service capacity/admission không đủ cho số reports đồng thời.
-- Queries SQL++ báo cáo cạnh tranh tài nguyên với Orders list.
-- Network/SDK retries hoặc app mapping cũng góp phần.
+- `GROUP BY`/aggregation/sort queries create large working sets.
+- Queries lack proper `LIMIT` or return tens of thousands of rows.
+- Query plans use an index yet fetch many non-covered documents.
+- Query Service capacity/admission is insufficient for concurrent reports.
+- Reporting SQL++ queries contend with Orders list traffic.
+- Network/SDK retries or app mapping also contribute.
 
-**Hướng xử lý:** So query profile/`EXPLAIN`, concurrency, result size, sort/aggregate, Query CPU/memory/queue. Cân nhắc giảm report concurrency, tối ưu projection/index, tách workload/Query resources hoặc precompute báo cáo theo kiến trúc được chấp thuận. Không tăng Index cache quota chỉ vì thấy “một index đang online”.
+**Remediation direction:** Compare query profiles/`EXPLAIN`, concurrency, result sizes, sorts/aggregates, and Query CPU/memory/queues. Consider throttling report concurrency, optimizing projections/indexes, isolating reporting workloads/Query resources, or precomputing reports per approved architecture. Never raise Index cache quota merely because “an index is online”.
 
-**Điều kiện phục hồi:** Query p95/p99, timeouts và active/queued trở lại phạm vi mục tiêu mà không vi phạm resource quotas hay tính đúng đắn kết quả.
+**Recovery criteria:** Query p95/p99, timeouts, and active/queued counts return to target ranges without breaching resource quotas or result correctness.
 
-## 33. Runbook điều tra theo cây quyết định
+## 33. Decision-Tree Investigation Runbook
 
 ~~~mermaid
 flowchart TD
-    A["SQL++ chậm hoặc timeout"] --> B["Tách KV vs SQL++ và phạm vi node/route"]
-    B --> C{"Index state đúng và Query Engine có phản hồi?"}
-    C -->|Không| D["Kiểm tra Service/topology/RBAC/index provisioning"]
-    C -->|Có| E["Xem EXPLAIN và Query profile/metrics"]
-    E --> F{"Index update backlog tăng?"}
-    F -->|Có| G["Write rate, Index CPU/memory/disk, consistency wait"]
-    F -->|Không| H{"Index scan latency/misses cao?"}
-    H -->|Có| I["Working set, resident/cache, I/O, scan selectivity"]
-    H -->|Không| J["Query CPU/memory/queued, sort/fetch/mapping"]
-    D --> K["Sửa nguyên nhân, đo lại"]
+    A["SQL++ slow or timing out"] --> B["Separate KV vs SQL++ and node/route scope"]
+    B --> C{"Index state valid and Query Engine responsive?"}
+    C -->|No| D["Check service/topology/RBAC/index provisioning"]
+    C -->|Yes| E["Inspect EXPLAIN and Query profile/metrics"]
+    E --> F{"Index update backlog rising?"}
+    F -->|Yes| G["Write rate, Index CPU/memory/disk, consistency wait"]
+    F -->|No| H{"Index scan latency/misses high?"}
+    H -->|Yes| I["Working set, resident/cache, I/O, scan selectivity"]
+    H -->|No| J["Query CPU/memory/queued, sort/fetch/mapping"]
+    D --> K["Fix root cause, re-measure"]
     G --> K
     I --> K
     J --> K
 ~~~
 
-**Trình tự on-call có thể áp dụng:**
+**Practical on-call sequence:**
 
-1. Chốt thời điểm và user impact: route, query shape, error/timeout rate, p95/p99.
-2. Tách KV operations và SQL++ path; tránh gọi toàn bộ Couchbase “DOWN”.
-3. Lấy request/trace/client context ID nếu có, đối chiếu Query Service request diagnostics và logs có kiểm soát.
-4. Kiểm tra Query Service nodes, Index Service nodes, endpoint errors, network/TLS/RBAC.
-5. Kiểm tra named index state, index definition và `EXPLAIN` của query thực.
-6. Lấy Index per-index/per-node: scans, updates, backlog, residency/cache, memory/disk.
-7. Lấy Query per-node: active/queued, CPU/memory, latency, profile operators và result count.
-8. So Data write rate, KV get/write p95, CAS conflicts và durability/TTL behavior.
-9. Kiểm tra deployments, index DDL, build/rebalance/compaction và volume events cùng thời điểm.
-10. Phân biệt application admission/SDK pending từ Query queue và Index mutation backlog.
-11. Xem consistency mode, nhất là `REQUEST_PLUS` chờ Index Service.
-12. Xem quota vs RSS, OS memory, filesystem bytes free và disk I/O latency.
-13. Hạn chế retries/concurrency hoặc traffic non-critical nếu overload; không tạo heavy diagnostics loops.
-14. Quyết định tối ưu index, query, capacity, topology hay storage theo bằng chứng.
-15. Sau sửa, đo recovery của latency, error, backlog, disk headroom và freshness SLO.
-16. Ghi lại nguồn/đơn vị/phiên bản của metrics, điều chưa chắc chắn và hành động phòng ngừa.
+1. Pinpoint timeframe and user impact: routes, query shapes, error/timeout rates, p95/p99.
+2. Separate KV operations from SQL++ paths; avoid declaring all of Couchbase “DOWN”.
+3. Extract request/trace/client context IDs if available, correlating with Query Service diagnostics and controlled logs.
+4. Check Query Service nodes, Index Service nodes, endpoint errors, and network/TLS/RBAC.
+5. Check named index state, index definitions, and `EXPLAIN` for the real query.
+6. Pull Index per-index/per-node stats: scans, updates, backlog, residency/cache, memory/disk.
+7. Pull Query per-node stats: active/queued, CPU/memory, latency, operator profiles, and result counts.
+8. Compare Data write rate, KV get/write p95, CAS conflicts, and durability/TTL behavior.
+9. Check deployments, index DDL, builds/rebalances/compaction, and volume events in the same window.
+10. Separate application admission/SDK pending from Query queues and Index mutation backlogs.
+11. Inspect consistency mode, especially `REQUEST_PLUS` waiting on Index Service.
+12. Inspect quota vs. RSS, OS memory, filesystem free bytes, and disk I/O latency.
+13. Throttle retries/concurrency or non-critical traffic during overload; avoid heavy diagnostic loops.
+14. Decide whether to tune indexes, queries, capacity, topology, or storage based on evidence.
+15. After remediation, measure recovery of latency, errors, backlog, disk headroom, and freshness SLOs.
+16. Document metric sources/units/versions, remaining uncertainties, and preventive actions.
 
-**Không khởi đầu bằng restart đồng loạt pods hoặc rebuild indexes**. Hai hành động này có thể khuếch đại outage, làm mất headroom và không sửa query plan/RBAC sai.
+**Never start by mass-restarting pods or rebuilding indexes.** Those actions can amplify outages, burn headroom, and fail to fix bad query plans or RBAC.
 
-## 34. Bảo mật và an toàn vận hành khi lấy diagnostics
+## 34. Security and Operational Safety When Gathering Diagnostics
 
-Các nguồn `system:indexes`, `system:active_requests`, `system:completed_requests`, Query profile và metrics quản trị có thể chứa statement text, host/topology, index definitions và dữ liệu liên quan tới tenants.
+Sources like `system:indexes`, `system:active_requests`, `system:completed_requests`, Query profiles, and admin metrics can expose statement text, hosts/topology, index definitions, and tenant-related data.
 
-Quy tắc:
+Rules:
 
-1. Dùng quyền tối thiểu cho monitoring identity, không cấp admin toàn cluster cho Orders API.
-2. Không trả raw Query profile/management data từ HTTP endpoint công khai.
-3. Bind SQL++ parameters; không nối raw customerId để tạo statement.
-4. Dùng query shape cố định thay cho SQL text/parameter trong logs thường ngày.
-5. Không gắn document IDs, customer IDs, server request IDs vào Prometheus labels.
-6. Hạn chế log/debug/profile sampling và thời gian lưu; bảo đảm audit quyền truy cập.
-7. Khi cần synthetic queries, dùng read-only, giới hạn số rows/timeout/frequency.
-8. Không đưa index build/drop/compact/rebalance vào Kubernetes readiness handler.
-9. Không thu thập/stress test cluster production ngoài quy trình được phép.
-10. Giữ tài liệu runbook không chứa credential, tokens, hostnames nhạy cảm hay raw profile có PII.
+1. Use least privilege for monitoring identities; never grant cluster-wide admin to the Orders API.
+2. Never return raw Query profiles or management payloads from public HTTP endpoints.
+3. Bind SQL++ parameters; never concatenate raw `customerId` into statements.
+4. Log fixed query shapes instead of raw SQL text/parameters in routine logs.
+5. Never attach document IDs, customer IDs, or server request IDs to Prometheus labels.
+6. Bound log/debug/profile sampling and retention; enforce audited access controls.
+7. Keep synthetic queries read-only with capped rows, timeouts, and low frequency.
+8. Never run index build/drop/compact/rebalance inside Kubernetes readiness handlers.
+9. Never load/stress-test production clusters outside approved procedures.
+10. Keep runbooks free of credentials, tokens, sensitive hostnames, and raw profiles containing PII.
 
-### 34.1. Health probe không phải dashboard capacity
+### 34.1. A Health Probe Is Not a Capacity Dashboard
 
-Một `/actuator/health` UP chỉ chứng minh phép thử health được định nghĩa đã thành công; không chứng minh Index Service còn đủ disk để rebuild hoặc Query p99 đạt SLO. Dùng monitoring liên tục và capacity forecast riêng.
+An `UP` on `/actuator/health` only proves the defined health check passed; it does not prove the Index Service has enough disk to rebuild or that Query p99 meets SLOs. Use continuous monitoring and separate capacity forecasting.
 
-## 35. Những ngộ nhận cần loại bỏ
+## 35. Misconceptions to Eliminate
 
-1. **“KV GET nhanh thì Index Service chắc khỏe.”** KV theo ID thường không cần GSI.
-2. **“Index online nghĩa cập nhật ngay lập tức.”** Index có thể còn backlog.
-3. **“Query Engine SELECT RAW 1 nhanh nghĩa mọi SQL++ query nhanh.”** Business query có index/fetch/sort khác.
-4. **“Index Service CPU cao chỉ do queries.”** Có thể do updates, builds, compaction.
-5. **“Query Service CPU cao chỉ do Index scan.”** Có thể do sort/aggregate/plan.
-6. **“Bộ nhớ còn trống nghĩa không có vấn đề I/O.”** Disk latency/cache misses vẫn có thể cao.
-7. **“Residency thấp nghĩa index hỏng.”** Có thể index working set lớn hơn cache nhưng vẫn hoạt động.
-8. **“Residency cao nghĩa query chắc nhanh.”** Query sorting/mapping vẫn có chi phí.
-9. **“Disk size của index bằng tổng storage cần.”** Còn replicas/temp/maintenance/headroom.
-10. **“Disk used percentage đủ để dự báo hết dung lượng.”** Cần bytes và growth trend.
-11. **“Mọi storage engine dùng chung compaction threshold.”** Phải theo version/engine.
-12. **“Index backlog bằng Query queue.”** Đây là hai dạng công việc khác nhau.
-13. **“App in-flight bằng SDK pending.”** Phạm vi đo khác nhau.
-14. **“Queue bằng 0 nghĩa không overload.”** Hệ thống có thể reject ngay.
-15. **“REQUEST_PLUS chậm nên phải đổi NOT_BOUNDED.”** Có thể phá freshness contract.
-16. **“EXPLAIN cho biết thời gian execution thật.”** Nó cho plan, cần profile/metrics.
-17. **“Query profile trên mọi request hoàn toàn miễn phí.”** Có overhead/dữ liệu nhạy cảm.
-18. **“Tăng memory quota sửa query thiếu index.”** Cần sửa plan/index trước.
-19. **“Thêm GSI không có chi phí.”** Có write amplification/storage/update overhead.
-20. **“Thêm index replica không tốn disk.”** Replicas cần resources và maintenance.
-21. **“Xóa index scan count thấp là an toàn.”** Batch/report jobs có thể dùng theo chu kỳ.
-22. **“Timeout có nghĩa dữ liệu chưa ghi.”** Write timeout có thể ambiguous.
-23. **“404/not-found lúc TTL hết hạn là Data Service DOWN.”** Có thể là expiry hợp lệ.
-24. **“Latency p99 của một pod có thể lấy trung bình ra fleet p99.”** Sai thống kê.
-25. **“Reactive Mono được tạo là query đã chạy.”** I/O thường bắt đầu khi subscribe.
-26. **“Tăng số pods luôn giải quyết Index overload.”** Có thể tăng cả load vào shared dependency.
-27. **“SDK meter name giống nhau ở mọi version.”** Phải xác minh thực tế.
-28. **“Health probe có thể chạy query REQUEST_PLUS nặng.”** Dễ gây probe storm/flapping.
+1. **“KV GET is fast, so the Index Service must be healthy.”** KV by ID usually does not use GSIs.
+2. **“Online index means instantaneous updates.”** Indexes can still carry backlogs.
+3. **“Query Engine `SELECT RAW 1` is fast, so every SQL++ query is fast.”** Business queries have distinct indexes/fetches/sorts.
+4. **“High Index Service CPU is only caused by queries.”** It can come from updates, builds, or compaction.
+5. **“High Query Service CPU is only caused by Index scans.”** It can come from sorting/aggregation/planning.
+6. **“Free memory remaining means no I/O issues.”** Disk latency and cache misses can still be high.
+7. **“Low residency means the index is broken.”** The working set may exceed cache while still performing acceptably.
+8. **“High residency guarantees fast queries.”** Query sorting and mapping still carry costs.
+9. **“Index disk size equals total storage needed.”** You also need space for replicas/temp/maintenance/headroom.
+10. **“Percent disk used is enough to forecast exhaustion.”** You need bytes and growth trends.
+11. **“All storage engines share one compaction threshold.”** Rules vary by version and engine.
+12. **“Index backlog equals Query queue.”** Those are two distinct types of work.
+13. **“App in-flight equals SDK pending.”** Measurement boundaries differ.
+14. **“Queue = 0 means no overload.”** The system may be rejecting requests immediately.
+15. **“`REQUEST_PLUS` is slow, so switch to `NOT_BOUNDED`.”** That can break freshness contracts.
+16. **“`EXPLAIN` gives actual execution time.”** It gives the plan; you need profiles/metrics for timing.
+17. **“Profiling every request is free.”** It adds overhead and exposes sensitive metadata.
+18. **“Raising memory quota fixes a missing index.”** Fix the plan/index first.
+19. **“Adding a GSI has zero cost.”** It adds write amplification, storage, and update overhead.
+20. **“Adding an index replica uses no disk.”** Replicas consume storage, memory, and maintenance.
+21. **“Dropping low-scan-count indexes is always safe.”** Periodic batch/report jobs may rely on them.
+22. **“A timeout means the data was not written.”** Write timeouts can be ambiguous.
+23. **“404/not-found after TTL expiry means Data Service DOWN.”** It may be legitimate expiration.
+24. **“Per-pod p99s can be averaged into fleet p99.”** Statistically invalid.
+25. **“Creating a reactive `Mono` means the query has run.”** I/O typically starts on subscription.
+26. **“Scaling out pods always fixes Index overload.”** It can add even more load onto a shared dependency.
+27. **“SDK meter names are identical across all versions.”** Verify in your actual runtime.
+28. **“Health probes can run heavy `REQUEST_PLUS` queries.”** Easily triggers probe storms and flapping.
 
-## 36. Bài tập thực hành
+## 36. Hands-On Exercises
 
-### A. KV khỏe, SQL++ chậm
+### A. KV Healthy, SQL++ Slow
 
-`findById` có p99 tốt nhưng `findByCustomerId` timeout.
+`findById` has good p99 while `findByCustomerId` times out.
 
-**Gợi ý:** Xem Index/Query path, `EXPLAIN`, Query Service queues, index scan/update load và consistency mode. Không gọi Data Service down.
+**Hint:** Inspect Index/Query paths, `EXPLAIN`, Query Service queues, index scan/update load, and consistency mode. Do not call Data Service down.
 
-### B. Tăng write rate và backlog
+### B. Rising Write Rate and Backlog
 
-Index update throughput tăng nhưng backlog tăng nhanh hơn, `REQUEST_PLUS` query cũng chậm.
+Index update throughput rises, yet backlog grows faster and `REQUEST_PLUS` queries slow down.
 
-**Gợi ý:** Phân tích write/index update capacity, resource pressure, mutation backlog/freshness và Index Service placement. Đừng thay policy consistency khi chưa xem nghiệp vụ.
+**Hint:** Analyze write/index update capacity, resource pressure, mutation backlog/freshness, and Index Service placement. Do not alter consistency policy without checking business needs.
 
-### C. Index online nhưng Query report rất chậm
+### C. Index Online, Report Queries Very Slow
 
-Query Service dùng nhiều CPU/memory, GSI state online.
+Query Service burns CPU/memory while GSI state is online.
 
-**Gợi ý:** Profile sort/aggregate/fetch/result size, Query resource limits và concurrency, không chỉ Index health.
+**Hint:** Profile sort/aggregate/fetch/result size, Query resource limits, and concurrency—not just Index health.
 
-### D. Residency giảm
+### D. Residency Drops
 
-Residency index giảm từ mức baseline trong khi index size tăng.
+Index residency falls from baseline while index size grows.
 
-**Gợi ý:** Kiểm tra working set, query scan pattern, cache misses, disk I/O và p99; không tự kết luận index broken.
+**Hint:** Inspect working set, query scan patterns, cache misses, disk I/O, and p99; do not assume the index is broken.
 
-### E. Disk usage tăng sau thêm covering index
+### E. Disk Usage Rises After Adding a Covering Index
 
-**Gợi ý:** Index covering có thể giảm fetch nhưng tốn storage và maintenance. Đo gain Query p99 cùng storage/Index update cost trước khi quyết định.
+**Hint:** Covering indexes cut fetches at the cost of storage and maintenance. Measure Query p99 gains against storage/Index update costs before committing.
 
-### F. Mutation backlog lớn nhưng Query queue thấp
+### F. Large Mutation Backlog While Query Queue Is Low
 
-**Gợi ý:** Đó là hai loại backlog khác nhau; query có thể chờ Index freshness ngay trong execution, hoặc chưa có nhiều SQL++ requests. Xem cả GSI lag và `REQUEST_PLUS` latency.
+**Hint:** Those are two separate backlogs; queries may wait on Index freshness mid-execution, or few SQL++ requests may be arriving. Check both GSI lag and `REQUEST_PLUS` latency.
 
-### G. Query queue thấp nhưng HTTP timeout tăng
+### G. Query Queue Low While HTTP Timeouts Climb
 
-**Gợi ý:** App admission wait, SDK retry/network, mapping/result serialization, cached data hoặc fail-fast errors có thể gây lỗi. Dùng trace cùng time window.
+**Hint:** App admission waits, SDK retries/network, mapping/result serialization, stale caches, or fail-fast errors may be responsible. Use traces over the same time window.
 
-### H. Disk còn 8% trống
+### H. 8% Disk Space Left
 
-**Gợi ý:** Không đủ dữ liệu để dự báo. Cần bytes free, growth rate, reserve cho build/compaction, topology/replicas và timeline.
+**Hint:** Insufficient data to forecast. You need free bytes, growth rate, build/compaction reserves, topology/replicas, and timeline.
 
-### I. Hai Query pods có p99 khác nhau
+### I. Two Query Pods Have Different p99s
 
-**Gợi ý:** Không lấy trung bình p99. Tổng hợp histogram buckets nếu tương thích, hoặc so Query node/pod load distribution và đủ samples.
+**Hint:** Never average p99s. Aggregate compatible histogram buckets if available, or compare Query node/pod load balance and sample counts.
 
-### J. Tối ưu index xong nhưng app p99 không đổi
+### J. Index Optimized, Yet App p99 Unchanged
 
-**Gợi ý:** Kiểm tra query plan thực đã dùng index mới chưa, SDK/HTTP boundary, app queue, cache, result mapping và network. Index cải thiện chưa chắc là nút thắt chính.
+**Hint:** Verify whether the actual query plan picked the new index, and inspect SDK/HTTP boundaries, app queues, caching, result mapping, and networking. The index improvement might not have been the primary bottleneck.
 
-## 37. Checklist trước khi đưa giám sát vào production
+## 37. Pre-Production Monitoring Checklist
 
-- [ ] Đã có bản đồ KV, Query và Index Service cho từng use case chính?
-- [ ] Phân biệt service UP, per-index state và functional Query SLO?
-- [ ] Có metrics Index Service per-node và per-named-index?
-- [ ] Tách index update throughput, scan throughput và build/maintenance load?
-- [ ] Mutation backlog có nguồn, đơn vị và freshness SLO được hiểu rõ?
-- [ ] `REQUEST_PLUS`/`NOT_BOUNDED`/mutation-state được chọn theo nghiệp vụ?
-- [ ] Không coi GSI online là index đã đủ mới?
-- [ ] Có đo Index cache/residency và hiểu storage engine semantics?
-- [ ] Phân biệt Index quota, process memory, OS page cache và node headroom?
-- [ ] Query Service CPU/memory/active/queued, timeouts có dashboard riêng?
-- [ ] App in-flight, SDK pending, Query queue và GSI backlog không bị gộp?
-- [ ] Có Index storage size, filesystem bytes free, growth và disk I/O latency?
-- [ ] Capacity forecast xét replicas, compaction, build/rebalance reserve?
-- [ ] Các ngưỡng cảnh báo được hiệu chỉnh theo workload/version?
-- [ ] Query metrics và profile được đọc đúng API/version, không bật vô hạn?
-- [ ] `EXPLAIN` của SQL++ thật được ghi nhận khi điều tra?
-- [ ] Spring Data generated queries/type discriminator được kiểm tra khi cần?
-- [ ] SQL++ result size, fetch, sort và pagination nằm trong phân tích?
-- [ ] SDK/client và Query/server duration có boundary rõ?
-- [ ] Micrometer Timer có count/histogram, error/timeout rate đi kèm?
-- [ ] Histogram p95/p99 không bị lấy trung bình giữa pods?
-- [ ] Prometheus/Actuator metrics endpoints được bảo vệ theo network/RBAC?
-- [ ] Không đặt user ID, document ID, raw SQL++/request ID vào metric labels?
-- [ ] Reactive timing bắt đầu lúc subscription, kết thúc ở terminal signal?
-- [ ] Reactive cancellation/retries được phân loại rõ?
-- [ ] Benchmark có lab cluster, dataset, index plan, load mix và recovery?
-- [ ] Không chạy mutation-heavy synthetic check trên mỗi readiness probe?
-- [ ] Load tests không bỏ samples timeout/cancelled/rejected?
-- [ ] Incident runbook có kiểm tra Query/Index CPU, memory, disk, plan, backlog?
-- [ ] Có đo lại SLO và capacity headroom sau khi tối ưu?
-- [ ] Không làm DDL/rebuild/compaction nguy hiểm ngoài change management?
+- [ ] Mapped KV, Query, and Index Service dependencies for each major use case?
+- [ ] Separated service UP, per-index state, and functional Query SLOs?
+- [ ] Per-node and per-named-index Index Service metrics available?
+- [ ] Separated index update throughput, scan throughput, and build/maintenance load?
+- [ ] Mutation backlog sources, units, and freshness SLOs clearly understood?
+- [ ] `REQUEST_PLUS`/`NOT_BOUNDED`/mutation-state chosen per business requirements?
+- [ ] Avoided treating an online GSI as automatically fresh?
+- [ ] Measured Index cache/residency and understood storage engine semantics?
+- [ ] Separated Index quota, process memory, OS page cache, and node headroom?
+- [ ] Dedicated dashboard for Query Service CPU/memory/active/queued and timeouts?
+- [ ] Kept app in-flight, SDK pending, Query queue, and GSI backlog separate?
+- [ ] Tracked Index storage size, filesystem free bytes, growth, and disk I/O latency?
+- [ ] Capacity forecasts include replicas, compaction, and build/rebalance reserves?
+- [ ] Alert thresholds calibrated to real workloads and versions?
+- [ ] Query metrics and profiles read with version-accurate APIs and never left on unconditionally?
+- [ ] `EXPLAIN` captured for real SQL++ during investigations?
+- [ ] Spring Data generated queries/type discriminators checked when needed?
+- [ ] SQL++ result sizes, fetches, sorts, and pagination included in analysis?
+- [ ] Clear boundaries between SDK/client and Query/server durations?
+- [ ] Micrometer Timers include counts/histograms alongside error/timeout rates?
+- [ ] Histogram p95/p99 never averaged across pods?
+- [ ] Prometheus/Actuator metrics endpoints protected by network policies and RBAC?
+- [ ] Excluded user IDs, document IDs, raw SQL++, and request IDs from metric labels?
+- [ ] Reactive timing starts at subscription and ends on terminal signals?
+- [ ] Reactive cancellations/retries clearly classified?
+- [ ] Benchmarks cover lab cluster, representative dataset, index plan, load mix, and recovery?
+- [ ] Avoided mutation-heavy synthetic checks on every readiness probe?
+- [ ] Load tests preserve timeout/cancelled/rejected samples?
+- [ ] Incident runbooks inspect Query/Index CPU, memory, disk, plans, and backlogs?
+- [ ] SLOs and capacity headroom re-measured after optimizations?
+- [ ] Dangerous DDL/rebuilds/compaction strictly kept inside change management?
 
-## 38. Kết luận
+## 38. Conclusion
 
-**Quan sát tải chỉ mục, bộ nhớ, dung lượng và Query Service phải tách theo đúng công việc đang thực hiện.** Data Service phục vụ KV, Index Service duy trì GSI từ mutations và phục vụ scans, Query Service lập kế hoạch/thực thi SQL++ và có thể chịu tải lớn từ sort, aggregate, fetch hoặc consistency waits. Một chỉ số “database UP” không diễn tả nổi sự khác biệt đó.
+**Observing index load, memory, storage capacity, and the Query Service requires separating metrics by the exact work performed.** Data Service serves KV, Index Service maintains GSIs from mutations and serves scans, and Query Service plans/executes SQL++—potentially absorbing heavy load from sorts, aggregates, fetches, or consistency waits. A single “database UP” indicator cannot capture those distinctions.
 
-Với **SPRING_DATA_COUCHBASE**, hãy ghép **Query p95/p99 và error rate** với **Index update/scan load**, **GSI mutation backlog**, **memory quota/residency**, **filesystem headroom/I/O** và **Query Service active/queued/CPU/memory**. Dùng `EXPLAIN` cùng profile/metadata để phân tích plan và operator cost; dùng Micrometer/tracing để hiểu quãng trước/sau SDK; dùng benchmark có kiểm soát để đánh giá những thay đổi index, storage và capacity.
+With **SPRING_DATA_COUCHBASE**, pair **Query p95/p99 and error rates** with **Index update/scan load**, **GSI mutation backlog**, **memory quota/residency**, **filesystem headroom/I/O**, and **Query Service active/queued/CPU/memory**. Use `EXPLAIN` with profiles/metadata to analyze plans and operator costs; use Micrometer/tracing to inspect time before and after the SDK; and use controlled benchmarks to validate index, storage, and capacity changes.
 
-Một hệ thống vận hành tốt không chỉ báo rằng cluster “sắp đầy” hoặc “đang chậm”, mà xác định được **index nào đang chịu tải, Query nào bị ảnh hưởng, giới hạn tài nguyên nào đang bị chạm, độ mới dữ liệu có còn đạt hợp đồng và hành động nào giúp phục hồi mà không hy sinh correctness**.
+A well-operated system does not merely warn that a cluster is “filling up” or “running slow”—it pinpoints **which index is under load, which Queries are impacted, which resource limit is being approached, whether data freshness still meets contracts, and which action restores health without sacrificing correctness**.

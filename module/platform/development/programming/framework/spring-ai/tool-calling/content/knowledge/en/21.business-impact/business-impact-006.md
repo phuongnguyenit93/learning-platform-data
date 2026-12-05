@@ -1,119 +1,119 @@
-# Retry sau timeout khi chưa biết hành động đã hoàn tất hay chưa
+# Retrying After a Timeout When Action Completion Is Unknown
 
-Khi tool gọi một dịch vụ bên ngoài để hoàn tiền, đặt hàng hoặc gửi thông báo, timeout không chứng minh rằng hành động thất bại. Request có thể đã đến server, nghiệp vụ đã commit, nhưng response bị mất trên đường về. Nếu ứng dụng hoặc mô hình gọi lại như thể chưa có gì xảy ra, cùng một hành động có thể được thực hiện hai lần.
+When a tool calls an external service to issue a refund, place an order, or send a notification, a timeout does not prove the action failed. The request may have reached the server, committed business state, and lost its response on the way back. If the application or model retries as if nothing happened, the same action can execute twice.
 
-Trong tình huống này, kết quả đúng không phải lúc nào cũng là thành công hoặc thất bại. Ứng dụng cần trạng thái thứ ba: **UNKNOWN — chưa xác định được kết quả**. Chỉ retry tự động khi biết request chưa được áp dụng hoặc khi hệ thống đích có hợp đồng idempotency bảo đảm lần gửi lại cùng một operation không tạo thêm tác động.
+In this situation, the right outcome is not always success or failure. The application needs a third state: **UNKNOWN — outcome undetermined**. Only retry automatically when you know the request was never applied or when the target system honors an idempotency contract guaranteeing that resending the same operation creates no additional effect.
 
-Với Spring AI, điều này đặc biệt quan trọng vì lỗi tool có thể được gửi lại cho mô hình như một tool result. Nếu callback ném một RuntimeException chứa thông báo timeout, mô hình có thể hiểu nhầm rằng hành động chưa chạy và đề xuất gọi lại. Hãy trả trạng thái nghiệp vụ rõ ràng và để ứng dụng kiểm soát việc retry.
+In Spring AI, this is especially important because tool errors can be fed back to the model as a tool result. If a callback throws a `RuntimeException` with a timeout message, the model may assume the action never ran and propose calling it again. Return an explicit business status and let the application control retries.
 
-## 1. Timeout không đồng nghĩa với thất bại
+## 1. Timeout Does Not Mean Failure
 
-Giả sử assistant gọi tool request_refund:
+Suppose the assistant invokes the `request_refund` tool:
 
-1. Ứng dụng gửi yêu cầu hoàn tiền tới payment provider.
-2. Provider ghi nhận giao dịch và thực hiện hoàn tiền.
-3. Provider gửi response thành công.
-4. Kết nối bị ngắt trước khi ứng dụng nhận response.
-5. Tool callback thấy read timeout và báo lỗi.
+1. The application sends a refund request to the payment provider.
+2. The provider records the transaction and executes the refund.
+3. The provider sends a success response.
+4. The connection drops before the application receives the response.
+5. The tool callback sees a read timeout and reports an error.
 
-Ứng dụng biết mình không nhận được response; nó không biết provider đã hoàn tiền hay chưa. Gửi một yêu cầu hoàn tiền mới có thể tạo giao dịch thứ hai.
+The application knows it received no response; it does not know whether the provider already issued the refund. Sending a new refund request can create a second transaction.
 
 ~~~mermaid
 sequenceDiagram
-    participant Model as Mô hình
-    participant App as Ứng dụng / ToolCallback
+    participant Model as Model
+    participant App as Application / ToolCallback
     participant Ledger as Operation ledger
     participant Pay as Payment provider
 
     Model->>App: request_refund(orderId, amount)
-    App->>Ledger: Tạo operationId, trạng thái IN_PROGRESS
+    App->>Ledger: Create operationId, status IN_PROGRESS
     App->>Pay: refund(idempotencyKey=operationId)
-    Pay->>Pay: Ghi nhận hoàn tiền
-    Pay--xApp: Response bị mất / timeout
-    App->>Ledger: Đánh dấu UNKNOWN
+    Pay->>Pay: Record refund
+    Pay--xApp: Response lost / timeout
+    App->>Ledger: Mark UNKNOWN
     App-->>Model: Tool result: UNKNOWN + operationId
     Model->>App: get_refund_status(operationId)
-    App->>Ledger: Đọc trạng thái / đối soát provider
-    App->>Pay: Tra cứu theo provider reference hoặc idempotency key
-    Pay-->>App: Trạng thái giao dịch
-    App->>Ledger: Cập nhật SUCCEEDED hoặc FAILED_FINAL
-    App-->>Model: Kết quả đã được xác minh
+    App->>Ledger: Read status / reconcile with provider
+    App->>Pay: Query by provider reference or idempotency key
+    Pay-->>App: Transaction status
+    App->>Ledger: Update SUCCEEDED or FAILED_FINAL
+    App-->>Model: Verified result
 ~~~
 
-Không thể suy ra trạng thái bên ngoài chỉ từ exception của HTTP client. Timeout, connection reset, gateway 504 hoặc client cancellation có thể xảy ra sau khi downstream đã nhận và xử lý request.
+You cannot infer external state purely from an HTTP client exception. Timeouts, connection resets, gateway 504s, or client cancellations can all occur after downstream already received and processed the request.
 
-## 2. Phân loại kết quả trước khi quyết định retry
+## 2. Classify Outcomes Before Deciding to Retry
 
-Hãy phân biệt các kết quả sau:
+Distinguish the following outcomes:
 
-| Kết quả | Ý nghĩa | Cách xử lý |
+| Outcome | Meaning | How to Handle |
 | --- | --- | --- |
-| SUCCEEDED | Có bằng chứng hành động đã hoàn tất | Trả kết quả đã lưu; không chạy lại |
-| FAILED_FINAL | Có bằng chứng nghiệp vụ từ chối hoặc không thể thực hiện | Báo lỗi cuối; không retry |
-| NOT_SENT | Có bằng chứng request chưa được gửi tới hệ thống đích | Có thể thử lại theo retry policy |
-| REJECTED | Hệ thống đích xác nhận không chấp nhận request | Xử lý theo mã lỗi; thường không retry lỗi nghiệp vụ |
-| UNKNOWN | Request có thể đã được xử lý nhưng ứng dụng chưa xác minh được | Tra cứu trạng thái hoặc đối soát; không gửi operation mới |
-| IN_PROGRESS | Hệ thống đang xử lý hoặc ứng dụng đã bắt đầu attempt | Chờ, poll hoặc trả trạng thái đang xử lý |
+| `SUCCEEDED` | Evidence confirms the action completed | Return stored result; do not rerun |
+| `FAILED_FINAL` | Evidence confirms business rejection or impossibility | Report final error; do not retry |
+| `NOT_SENT` | Evidence confirms the request never reached the target system | May retry per retry policy |
+| `REJECTED` | Target system confirmed it refused the request | Handle by error code; usually do not retry business errors |
+| `UNKNOWN` | Request may have been processed, but the application has not verified | Query status or reconcile; do not send a new operation |
+| `IN_PROGRESS` | System is processing or application started an attempt | Wait, poll, or return in-progress status |
 
-Không biến UNKNOWN thành FAILED_FINAL chỉ để đơn giản hóa UI. Nếu không biết hành động đã xảy ra chưa, câu trả lời phải giữ đúng sự không chắc chắn đó.
+Never turn `UNKNOWN` into `FAILED_FINAL` just to simplify the UI. If you do not know whether the action happened, the response must preserve that uncertainty.
 
-### Ví dụ những tình huống khác nhau
+### Examples of Different Scenarios
 
-- Validation thất bại trước khi gọi provider: chắc chắn chưa gửi request; sửa input rồi mới tạo operation mới.
-- Provider trả 400 vì số tiền không hợp lệ: request bị từ chối; sửa dữ liệu hoặc báo lỗi, không retry nguyên trạng.
-- Provider trả 429 và tài liệu API xác nhận request chưa được xử lý: có thể retry sau thời gian chờ theo hướng dẫn của provider.
-- Read timeout sau khi gửi request: kết quả có thể là UNKNOWN.
-- Provider trả 200, nhưng ứng dụng chết trước khi ghi kết quả vào database: lần chạy sau cần tra cứu hoặc gửi lại cùng idempotency key.
+- Validation failed before calling the provider: guaranteed not sent; fix inputs before creating a new operation.
+- Provider returned 400 due to invalid amount: request was rejected; fix data or report error, do not retry verbatim.
+- Provider returned 429 and API documentation guarantees the request was not processed: may retry after waiting per provider guidance.
+- Read timeout after sending the request: outcome may be `UNKNOWN`.
+- Provider returned 200, yet the application crashed before persisting the result to the database: subsequent runs must look up or resend with the same idempotency key.
 
-Phân loại phải dựa trên hợp đồng của client và hệ thống đích. Không phải mọi 5xx đều có cùng ngữ nghĩa; một số gateway có thể trả lỗi sau khi downstream đã commit.
+Classification must follow the contracts of your client and target system. Not every 5xx carries the same semantics; some gateways can return an error after downstream already committed.
 
-## 3. Vì sao retry mù gây tác động nghiệp vụ?
+## 3. Why Blind Retries Cause Business Impact
 
-Giả sử người dùng yêu cầu hoàn tiền 500.000 đồng. Provider đã hoàn tiền nhưng response bị mất. Mô hình nhận thông báo “timeout” rồi gọi lại tool:
+Suppose a user requests a refund of 500,000 VND. The provider already refunded the amount, but the response was lost. The model receives a "timeout" error and invokes the tool again:
 
-| Lần gọi | Điều ứng dụng nhìn thấy | Điều provider có thể đã làm |
+| Call | What the Application Sees | What the Provider May Have Done |
 | --- | --- | --- |
-| Lần 1 | Timeout | Đã hoàn tiền 500.000 đồng |
-| Lần 2 | Thành công | Có thể hoàn thêm 500.000 đồng |
+| Call 1 | Timeout | Already refunded 500,000 VND |
+| Call 2 | Success | May have refunded an additional 500,000 VND |
 
-Hậu quả có thể là:
+Potential consequences include:
 
-- Hoàn tiền hai lần hoặc tạo hai đơn hàng.
-- Gửi email/SMS lặp lại.
-- Trừ tồn kho nhiều lần.
-- Tạo hai lịch hẹn hoặc hai yêu cầu hỗ trợ.
-- Ghi nhận hai giao dịch trong hệ thống kế toán.
+- Double refunds or duplicate orders.
+- Duplicate emails/SMS messages.
+- Deducting inventory multiple times.
+- Creating two appointments or two support tickets.
+- Recording duplicate entries in accounting systems.
 
-Mô hình có thể gọi lại cùng tool với tool-call ID khác, arguments được định dạng khác hoặc một request chat mới. Tool-call ID là định danh của lời gọi do model/provider tạo; nó không tự bảo đảm hai lời gọi biểu diễn cùng một ý định nghiệp vụ.
+The model may re-invoke the same tool with a different tool-call ID, differently formatted arguments, or in a new chat request. A tool-call ID identifies an invocation generated by the model/provider; it does not guarantee two invocations represent the same business intent.
 
-## 4. Phân biệt các loại ID
+## 4. Distinguish Different Types of IDs
 
-Đừng dùng chung một ID cho request HTTP, tool call và operation nghiệp vụ:
+Do not reuse one ID for HTTP requests, tool calls, and business operations:
 
-| ID | Ai tạo | Phạm vi | Dùng để làm gì |
+| ID | Created By | Scope | Purpose |
 | --- | --- | --- | --- |
-| requestId | Ứng dụng | Một request tới API/chat | Correlation log và trace |
-| toolCallId | Model/provider | Một tool call trong response | Ghép tool call với tool result trong conversation |
-| operationId | Ứng dụng | Một ý định nghiệp vụ cụ thể | Nhận diện hành động qua nhiều attempt/retry |
-| attemptId | Ứng dụng | Một lần gửi vật lý | Theo dõi timeout, latency và số lần thử |
-| idempotencyKey | Ứng dụng | Hệ thống đích hỗ trợ dedup | Yêu cầu downstream nhận diện cùng một operation |
+| `requestId` | Application | One API/chat request | Log and trace correlation |
+| `toolCallId` | Model/provider | One tool call in a response | Match tool call to tool result in conversation |
+| `operationId` | Application | One specific business intent | Identify an action across attempts/retries |
+| `attemptId` | Application | One physical send attempt | Track timeouts, latency, and attempt counts |
+| `idempotencyKey` | Application | Target system supporting dedup | Tell downstream to recognize the same operation |
 
-Thông thường operationId có thể được dùng làm idempotencyKey, nhưng hai khái niệm vẫn có vai trò khác nhau: một cái là định danh nghiệp vụ trong hệ thống của bạn, cái còn lại là token theo hợp đồng API của provider.
+Often `operationId` can serve as `idempotencyKey`, yet the two concepts play distinct roles: one is a business identifier inside your system, while the other is a token defined by the provider's API contract.
 
-operationId phải được tạo khi ứng dụng chấp nhận một hành động nghiệp vụ cụ thể, lưu bền vững và giữ nguyên qua mọi lần retry hoặc resume. Không tạo ID mới trong mỗi lần callback chạy. Không dùng timestamp, UUID do mô hình tự điền hoặc toolCallId làm khóa idempotency duy nhất.
+`operationId` must be created when the application accepts a specific business action, persisted durably, and preserved across every retry or resume. Never generate a new ID inside each callback execution. Never use timestamps, model-supplied UUIDs, or `toolCallId` as the sole idempotency key.
 
-Nếu người dùng chủ động yêu cầu một hành động mới, ứng dụng tạo operation mới. Nếu chỉ đang khôi phục cùng hành động sau timeout, ứng dụng phải lấy lại operation cũ.
+If the user explicitly requests a new action, the application creates a new operation. If simply recovering the same action after a timeout, the application must retrieve the existing operation.
 
-## 5. Hợp đồng idempotency
+## 5. Idempotency Contract
 
-Một API hỗ trợ idempotency nên có hành vi:
+An idempotency-aware API should behave as follows:
 
-- Lần đầu nhận key mới và payload hợp lệ: xử lý operation, lưu kết quả gắn với key.
-- Nhận lại cùng key và cùng payload: trả lại kết quả đã lưu hoặc trạng thái hiện tại mà không tạo tác động phụ lần nữa.
-- Nhận cùng key nhưng payload khác: từ chối vì xung đột, không ghi đè request ban đầu.
-- Nhận key khác: xem là operation khác theo hợp đồng của API.
+- First time receiving a new key and valid payload: process the operation and store the result bound to the key.
+- Receiving the same key and same payload again: return the stored result or current status without repeating side effects.
+- Receiving the same key with a different payload: reject due to conflict without overwriting the original request.
+- Receiving a different key: treat as a distinct operation per the API contract.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /refunds
@@ -126,13 +126,13 @@ Idempotency-Key: op-refund-7f31
 }
 ~~~
 
-Nếu response bị timeout, lần gửi lại phải dùng cùng key op-refund-7f31 và cùng payload đã chuẩn hóa. Không tạo op-refund-8a92 chỉ vì request trước chưa trả response.
+If the response times out, the retry must use the exact same `op-refund-7f31` key and canonicalized payload. Do not generate `op-refund-8a92` just because the prior request returned no response.
 
-Idempotency cần được thực hiện ở phía nhận request. Chỉ lưu key ở ứng dụng nhưng downstream không kiểm tra key thì chưa bảo vệ được side effect ở downstream.
+Idempotency must be enforced on the receiving side. Storing a key only inside the application while downstream does not check keys fails to protect against downstream side effects.
 
-### Kiểm tra payload cùng key
+### Validating Payload Alongside the Key
 
-Lưu fingerprint của payload đã chuẩn hóa cùng key:
+Store a fingerprint of the canonicalized payload with the key:
 
 ~~~java
 String requestHash = requestHasher.sha256(
@@ -150,52 +150,52 @@ if (!operation.requestHash().equals(requestHash)) {
 }
 ~~~
 
-Đoạn mã minh họa hợp đồng; getOrCreate cần được bảo vệ bằng unique constraint hoặc transaction để hai request đồng thời không tạo hai operation cho cùng key. Không lưu toàn bộ dữ liệu nhạy cảm vào key; key nên là định danh opaque, còn fingerprint chỉ gồm các trường cần xác minh.
+This code illustrates the contract; `getOrCreate` must be protected by a unique constraint or transaction so two concurrent requests cannot create two operations for the same key. Never embed sensitive data inside the key itself; keys should be opaque identifiers, while fingerprints cover only verification fields.
 
-## 6. Lưu operation ledger bền vững
+## 6. Persisting a Durable Operation Ledger
 
-Với thao tác có tác động phụ, hãy lưu một bản ghi operation trước khi gọi hệ thống đích:
+For side-effecting operations, persist an operation record before calling the target system:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| operation_id | Khóa duy nhất của ý định nghiệp vụ |
-| tenant_id, actor_id | Phạm vi và người khởi tạo đã xác thực |
-| operation_type | Ví dụ REFUND hoặc CREATE_BOOKING |
-| request_hash | Phát hiện cùng key nhưng payload khác |
-| status | IN_PROGRESS, SUCCEEDED, FAILED_FINAL, UNKNOWN |
-| provider_reference | Mã giao dịch phía hệ thống đích nếu có |
-| result_payload | Kết quả đã chuẩn hóa, có thể trả lại cho retry |
-| attempt_count | Số lần gửi thực tế |
-| created_at, updated_at | Theo dõi thời gian và đối soát |
+| `operation_id` | Unique key of the business intent |
+| `tenant_id`, `actor_id` | Authenticated scope and initiator |
+| `operation_type` | E.g., `REFUND` or `CREATE_BOOKING` |
+| `request_hash` | Detect same key with different payload |
+| `status` | `IN_PROGRESS`, `SUCCEEDED`, `FAILED_FINAL`, `UNKNOWN` |
+| `provider_reference` | Target-system transaction ID if available |
+| `result_payload` | Normalized result replayable on retry |
+| `attempt_count` | Actual number of send attempts |
+| `created_at`, `updated_at` | Timing and reconciliation tracking |
 
-State machine cơ bản:
+Basic state machine:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> IN_PROGRESS: Tạo operation
-    IN_PROGRESS --> SUCCEEDED: Có xác nhận thành công
-    IN_PROGRESS --> FAILED_FINAL: Có xác nhận thất bại cuối
-    IN_PROGRESS --> UNKNOWN: Mất response / timeout không rõ kết quả
-    UNKNOWN --> RECONCILING: Bắt đầu đối soát
-    RECONCILING --> SUCCEEDED: Provider xác nhận đã xử lý
-    RECONCILING --> FAILED_FINAL: Provider xác nhận không xử lý
-    RECONCILING --> UNKNOWN: Chưa đủ dữ liệu
+    [*] --> IN_PROGRESS: Create operation
+    IN_PROGRESS --> SUCCEEDED: Success confirmed
+    IN_PROGRESS --> FAILED_FINAL: Terminal failure confirmed
+    IN_PROGRESS --> UNKNOWN: Lost response / ambiguous timeout
+    UNKNOWN --> RECONCILING: Start reconciliation
+    RECONCILING --> SUCCEEDED: Provider confirms processed
+    RECONCILING --> FAILED_FINAL: Provider confirms not processed
+    RECONCILING --> UNKNOWN: Insufficient data
 ~~~
 
-Không tự chuyển UNKNOWN về IN_PROGRESS rồi gửi một request mới với key khác. Nếu provider hỗ trợ idempotency, có thể gửi lại cùng operation/key theo hợp đồng của provider. Nếu không hỗ trợ, ưu tiên tra cứu bằng provider reference hoặc merchant reference.
+Never blindly transition `UNKNOWN` back to `IN_PROGRESS` and send a new request with a different key. If the provider supports idempotency, you can resend the same operation/key per the provider's contract. If not supported, prefer querying by provider reference or merchant reference.
 
-### Ràng buộc lưu trữ
+### Storage Constraints
 
-- Đặt unique constraint trên operation_id.
-- Lưu request_hash và từ chối payload khác với key đã dùng.
-- Cập nhật trạng thái có điều kiện để hai worker không cùng claim một operation.
-- Lưu provider reference và kết quả đủ để trả lại response sau restart.
-- Giữ ledger lâu hơn khoảng thời gian mà client, gateway hoặc worker có thể retry.
-- Không xóa key ngay khi thành công; nếu xóa quá sớm, retry muộn có thể tạo side effect mới.
+- Place a unique constraint on `operation_id`.
+- Persist `request_hash` and reject mismatched payloads for an existing key.
+- Update states conditionally so two workers cannot claim the same operation simultaneously.
+- Store the provider reference and enough result data to respond after restarts.
+- Retain the ledger longer than clients, gateways, or workers may retry.
+- Do not delete keys immediately upon success; purging too early lets late retries recreate side effects.
 
-## 7. Thực thi tool theo operationId
+## 7. Executing Tools by `operationId`
 
-Tạo operation ở tầng ứng dụng và truyền ID qua ToolContext. Context này không được gửi cho mô hình; model chỉ cung cấp arguments nghiệp vụ như mã đơn hàng và số tiền.
+Create the operation at the application layer and pass the ID via `ToolContext`. This context is not sent to the model; the model supplies only business arguments such as order ID and amount.
 
 ~~~java
 Map<String, Object> toolContext = Map.of(
@@ -205,22 +205,22 @@ Map<String, Object> toolContext = Map.of(
 );
 
 String answer = chatClient.prompt()
-    .user("Yêu cầu hoàn tiền cho đơn ORD-100.")
+    .user("Request a refund for order ORD-100.")
     .tools(refundTools)
     .toolContext(toolContext)
     .call()
     .content();
 ~~~
 
-Ứng dụng phải tạo và lưu operation.id() trước khi chạy tool. Khi khôi phục cùng hành động sau timeout hoặc confirmation pause, tải lại operation ID đã lưu. Không tạo một operation mới chỉ vì một request chat mới được gửi.
+The application must create and persist `operation.id()` before running the tool. When recovering the same action after a timeout or confirmation pause, reload the saved operation ID. Never create a new operation merely because a new chat request arrived.
 
 Tool callback:
 
 ~~~java
-@Tool(description = "Yêu cầu hoàn tiền cho đơn hàng.")
+@Tool(description = "Request a refund for an order.")
 public RefundOutcome requestRefund(
-        @ToolParam(description = "Mã đơn hàng") String orderId,
-        @ToolParam(description = "Số tiền cần hoàn") BigDecimal amount,
+        @ToolParam(description = "Order ID") String orderId,
+        @ToolParam(description = "Amount to refund") BigDecimal amount,
         ToolContext context) {
 
     String tenantId = (String) context.getContext().get("tenantId");
@@ -231,7 +231,7 @@ public RefundOutcome requestRefund(
 }
 ~~~
 
-Service kiểm tra operation ledger trước khi gửi provider:
+The service checks the operation ledger before calling the provider:
 
 ~~~java
 public RefundOutcome executeOnce(
@@ -258,26 +258,26 @@ public RefundOutcome executeOnce(
     }
 
     try {
-        // operationId được gửi như idempotency key của provider.
+        // operationId is sent as the provider's idempotency key.
         ProviderRefund response = paymentProvider.refund(
             orderId, amount, operationId);
         operationStore.markSucceeded(operationId, response.reference(), response);
         return RefundOutcome.succeeded(operationId, response.reference());
     }
     catch (SocketTimeoutException ex) {
-        // Đây là read timeout sau khi request đã gửi; connect timeout
-        // được adapter phân loại NOT_SENT nếu biết chắc chưa gửi request.
+        // This is a read timeout after the request was sent; connect timeouts
+        // are classified as NOT_SENT by the adapter when known unsent.
         operationStore.markUnknown(operationId);
         return RefundOutcome.unknown(operationId);
     }
 }
 ~~~
 
-Đây là pseudocode tập trung vào luồng trạng thái. OperationClaim cho biết attempt hiện tại có giành được quyền thực thi hay chỉ đọc một operation đang chạy bởi worker khác. claimOrGet atomically tạo/claim operation và lưu trạng thái IN_PROGRESS trước khi trả về; chỉ attempt đã claim mới gọi provider. Trong triển khai thật, claimOrGet phải xử lý cạnh tranh bằng transaction/unique constraint; lời gọi mạng nên nằm ngoài transaction database dài; cập nhật trạng thái cần compare-and-set hoặc version để không ghi đè kết quả mới hơn. Nếu provider có idempotency, truyền operation ID làm key theo đúng hợp đồng của provider.
+This pseudocode focuses on state flow. `OperationClaim` indicates whether the current attempt won execution ownership or merely read an operation already running on another worker. `claimOrGet` atomically creates/claims the operation and saves `IN_PROGRESS` before returning; only the winning attempt calls the provider. In a real implementation, `claimOrGet` must resolve contention via transactions/unique constraints; network calls should stay outside long database transactions; and state updates require compare-and-set or versioning so newer outcomes are never overwritten. If the provider supports idempotency, pass the operation ID as the key per the provider's contract.
 
-## 8. Trả trạng thái UNKNOWN cho mô hình
+## 8. Returning `UNKNOWN` Status to the Model
 
-Đừng trả một thông báo chung như “Refund failed” khi thực tế chỉ có timeout. Hãy trả một kết quả có cấu trúc:
+Do not return a generic message like "Refund failed" when only a timeout occurred. Return a structured result:
 
 ~~~java
 public record RefundOutcome(
@@ -290,177 +290,177 @@ public record RefundOutcome(
         return new RefundOutcome(
             operationId,
             "UNKNOWN",
-            "Chưa xác minh được kết quả. Hãy kiểm tra trạng thái operation trước khi yêu cầu hành động mới.",
+            "Outcome not yet verified. Check the operation status before requesting a new action.",
             null
         );
     }
 }
 ~~~
 
-Mô hình có thể giải thích rằng kết quả đang được xác minh. Nhưng prompt hướng dẫn chưa đủ để ngăn model gọi lại tool ghi. Ứng dụng cần thực thi trạng thái operation:
+The model can explain that the outcome is being verified. However, prompt instructions alone cannot stop the model from calling the write tool again. The application must enforce operation state:
 
-- Khi operation là UNKNOWN hoặc IN_PROGRESS, chỉ cung cấp tool đọc trạng thái.
-- Tool ghi kiểm tra operation ledger và từ chối tạo operation khác cho cùng ý định đang mở.
-- Nếu model yêu cầu lại hành động, callback trả trạng thái hiện tại của operation cũ.
-- Chỉ cho phép một operation mới khi người dùng thực sự tạo một ý định mới và ứng dụng đã tạo operation ID mới.
+- When an operation is `UNKNOWN` or `IN_PROGRESS`, expose only status-reading tools.
+- Write tools inspect the operation ledger and refuse to create another operation for the same open intent.
+- If the model requests the action again, the callback returns the current status of the existing operation.
+- Allow a new operation only when the user genuinely creates a new intent and the application issues a new operation ID.
 
-Tạo tool tra cứu trạng thái chỉ đọc:
+Create a read-only status lookup tool:
 
 ~~~java
-@Tool(description = "Tra cứu trạng thái một yêu cầu hoàn tiền đã được tạo.")
+@Tool(description = "Look up the status of an already-created refund request.")
 public RefundOutcome getRefundStatus(
-        @ToolParam(description = "Mã operation do ứng dụng cấp") String operationId) {
+        @ToolParam(description = "Application-issued operation ID") String operationId) {
     return refundService.getStatusForCurrentPrincipal(operationId);
 }
 ~~~
 
-Tool status phải xác minh operation thuộc đúng tenant và principal được phép xem. Không cho model truy vấn operation ID của người dùng khác.
+The status tool must verify the operation belongs to the right tenant and an authorized principal. Never allow the model to query another user's operation ID.
 
-## 9. Khi nào được retry?
+## 9. When Is Retrying Allowed?
 
-Retry là cơ chế phục hồi lỗi tạm thời, không phải phản ứng mặc định với mọi exception.
+Retrying is a recovery mechanism for transient errors, not a default reaction to every exception.
 
-| Tình huống | Retry? | Điều kiện |
+| Scenario | Retry? | Condition |
 | --- | --- | --- |
-| DNS/connect failure trước khi request được gửi | Có thể | Có bằng chứng chưa gửi; vẫn tuân thủ deadline |
-| HTTP 429 | Có thể | Theo Retry-After hoặc hợp đồng provider; dùng cùng operation key |
-| HTTP 503 | Có thể | Chỉ khi provider xác định request chưa được áp dụng hoặc API idempotent |
-| Read timeout sau khi gửi request | Không retry mù | Tra cứu trạng thái hoặc retry cùng idempotency key |
-| Connection reset sau khi gửi body | Không retry mù | Kết quả có thể đã được commit |
-| Validation/authorization error | Không | Sửa input hoặc quyền trước khi tạo operation mới |
-| Provider xác nhận từ chối cuối | Không | Trả kết quả từ chối |
-| Operation UNKNOWN | Chưa gửi operation mới | Đối soát trước; retry cùng key nếu downstream bảo đảm dedup |
+| DNS/connect failure before request is sent | Possible | Evidence confirms unsent; still obey overall deadline |
+| HTTP 429 | Possible | Honor `Retry-After` or provider contract; reuse same operation key |
+| HTTP 503 | Possible | Only when provider guarantees request was not applied or API is idempotent |
+| Read timeout after sending request | Do not blindly retry | Query status or retry with same idempotency key |
+| Connection reset after sending body | Do not blindly retry | Outcome may already be committed |
+| Validation/authorization error | No | Fix input or permissions before creating a new operation |
+| Provider confirms terminal rejection | No | Return rejection result |
+| Operation `UNKNOWN` | Do not send a new operation | Reconcile first; retry with same key if downstream guarantees dedup |
 
-### Retry có giới hạn
+### Bounded Retries
 
-Với thao tác idempotent và lỗi transient, đặt:
+For idempotent operations and transient errors, configure:
 
-- Số lần thử tối đa.
-- Exponential backoff để tăng khoảng nghỉ giữa các lần thử.
-- Jitter để nhiều client không retry cùng thời điểm.
-- Deadline tổng của operation.
-- Retry budget theo service hoặc tenant.
-- Circuit breaker để ngừng gọi downstream đang lỗi kéo dài.
+- Maximum attempt count.
+- Exponential backoff to widen intervals between attempts.
+- Jitter so multiple clients do not retry at the exact same instant.
+- Overall operation deadline.
+- Per-service or per-tenant retry budgets.
+- Circuit breakers to stop calling downstream services experiencing prolonged outages.
 
-Một công thức minh họa:
+Illustrative formula:
 
 ~~~text
 delay(attempt) = random(0, min(maxDelay, baseDelay * 2^attempt))
 ~~~
 
-Không retry lỗi nghiệp vụ, lỗi xác thực, thiếu quyền hoặc payload không hợp lệ. Tôn trọng Retry-After khi provider gửi. Chỉ một tầng nên sở hữu retry policy cho một lời gọi; nếu gateway, service, tool callback và agent đều tự retry, số lần thực thi có thể nhân lên.
+Never retry business errors, authentication errors, missing permissions, or invalid payloads. Honor `Retry-After` when sent by the provider. Only one layer should own retry policy for a single call; if gateway, service, tool callback, and agent each retry independently, total execution attempts multiply.
 
-Resilience4j Retry hỗ trợ maxAttempts, waitDuration và hàm tính khoảng nghỉ. Cấu hình retry chỉ quyết định khi nào thử lại; nó không tự làm cho thao tác có side effect trở thành idempotent.
+Resilience4j `Retry` supports `maxAttempts`, `waitDuration`, and interval functions. Retry configuration only governs when to try again; it does not make a side-effecting operation idempotent by itself.
 
-## 10. Spring AI xử lý exception tool như thế nào?
+## 10. How Does Spring AI Handle Tool Exceptions?
 
-Spring AI chuyển exception từ tool thành ToolExecutionException rồi giao cho ToolExecutionExceptionProcessor.
+Spring AI wraps tool exceptions in `ToolExecutionException` and delegates to `ToolExecutionExceptionProcessor`.
 
-DefaultToolExecutionExceptionProcessor mặc định:
+`DefaultToolExecutionExceptionProcessor` by default:
 
-- Gửi message của RuntimeException về mô hình như tool result để mô hình có thể phản hồi.
-- Ném lại checked exception và Error.
+- Sends the `RuntimeException` message back to the model as a tool result so the model can respond.
+- Rethrows checked exceptions and `Error`.
 
-Property spring.ai.tools.throw-exception-on-error mặc định là false. Đặt true để ném lỗi tool cho caller xử lý:
+`spring.ai.tools.throw-exception-on-error` defaults to `false`. Set it to `true` to throw tool errors to the caller:
 
 ~~~properties
 spring.ai.tools.throw-exception-on-error=true
 ~~~
 
-Nếu tool ném RuntimeException chỉ với nội dung “timeout”, mô hình có thể xem đó là thất bại và gọi lại. Với kết quả không chắc chắn, ưu tiên trả một kết quả nghiệp vụ có status UNKNOWN và operation ID. Nếu cần exception đi tới ứng dụng, dùng processor phù hợp để log/handle ở caller và không làm lộ exception message nội bộ cho mô hình.
+If a tool throws a `RuntimeException` containing only `"timeout"`, the model may treat it as a failure and call the tool again. For uncertain outcomes, prefer returning a business result with `UNKNOWN` status and the operation ID. If an exception must reach the application, configure an appropriate processor to log/handle it in the caller without leaking internal exception messages to the model.
 
-Nếu tự triển khai ToolCallback, hãy ném ToolExecutionException khi callback thực sự thất bại theo contract của Spring AI. Không chuyển một timeout chưa rõ kết quả thành lỗi nghiệp vụ cuối cùng.
+If implementing `ToolCallback` directly, throw `ToolExecutionException` when the callback genuinely fails per Spring AI's contract. Never turn an ambiguous timeout into a terminal business failure.
 
-## 11. Nếu hệ thống đích không hỗ trợ idempotency
+## 11. When the Target System Does Not Support Idempotency
 
-Không phải API nào cũng nhận idempotency key. Khi đó ứng dụng không thể tự tạo bảo đảm dedup ở phía provider chỉ bằng cách lưu một key nội bộ.
+Not every API accepts an idempotency key. In that case, the application cannot create provider-side deduplication guarantees solely by storing an internal key.
 
-Các lựa chọn:
+Options:
 
-1. Dùng merchant reference hoặc external reference duy nhất nếu provider cho phép gửi và tra cứu.
-2. Sau timeout, gọi API status/query để tìm giao dịch theo reference trước khi gửi lại.
-3. Đối chiếu webhook/event từ provider với operation ledger.
-4. Nếu không có cách xác minh, giữ trạng thái UNKNOWN, dừng retry tự động và chuyển sang quy trình reconciliation hoặc người vận hành.
+1. Pass a unique merchant reference or external reference if the provider allows sending and querying it.
+2. After a timeout, call a status/query API to search for the transaction by reference before resending.
+3. Reconcile webhooks/events from the provider against the operation ledger.
+4. If verification is impossible, keep `UNKNOWN`, halt automatic retries, and route to reconciliation workflows or human operators.
 
-Không suy luận rằng provider không có giao dịch chỉ vì truy vấn trạng thái chưa thấy ngay; dữ liệu có thể eventual-consistent. Cần backoff cho các lần query status và một ngưỡng thời gian trước khi chuyển sang manual review.
+Do not assume the provider has no transaction simply because a status query does not show it immediately; data may be eventually consistent. Use backoff for status queries and a time threshold before escalating to manual review.
 
-## 12. Nhiều bước nghiệp vụ và compensation
+## 12. Multiple Business Steps and Compensation
 
-Một workflow có thể gồm nhiều side effect:
+A workflow may involve several side effects:
 
-1. Tạo đơn hàng.
-2. Thu tiền.
-3. Đặt lịch giao hàng.
-4. Gửi email xác nhận.
+1. Create order.
+2. Capture payment.
+3. Schedule delivery.
+4. Send confirmation email.
 
-Nếu bước 3 timeout, không chạy lại toàn bộ workflow từ bước 1. Mỗi bước cần operation ID riêng, trạng thái riêng và idempotency riêng. Workflow orchestration phải biết bước nào đã hoàn tất, bước nào đang chạy và bước nào chưa xác định.
+If step 3 times out, do not rerun the entire workflow from step 1. Each step needs its own operation ID, status, and idempotency. Workflow orchestration must know which steps completed, which are running, and which remain undetermined.
 
-Với quy trình dài, có thể dùng Saga:
+For long-running processes, you can use a Saga:
 
-- Mỗi bước ghi nhận kết quả thành công.
-- Nếu bước sau thất bại cuối cùng, workflow có thể chạy compensation đã định nghĩa.
-- Compensation là một hành động nghiệp vụ mới, cũng cần idempotency và kiểm tra trạng thái.
-- Nếu một bước đang UNKNOWN, hãy đối soát trước khi quyết định chạy bước tiếp theo hoặc compensation.
+- Each step records its successful outcome.
+- If a later step fails permanently, the workflow runs defined compensations.
+- A compensation is a new business action that also requires idempotency and state checks.
+- If any step is `UNKNOWN`, reconcile before deciding whether to advance or compensate.
 
-Transactional outbox giúp ghi thay đổi database và event cần publish trong cùng transaction cục bộ. Consumer vẫn phải deduplicate event bằng event ID vì message broker có thể giao lại. Outbox không làm một external API call trở thành atomic với database; vẫn cần operation ledger và idempotency ở ranh giới dịch vụ.
+Transactional outboxes let you persist database changes and events to publish within the same local transaction. Consumers must still deduplicate events by event ID because message brokers can redeliver. An outbox does not make an external API call atomic with the database; you still need an operation ledger and idempotency at service boundaries.
 
-## 13. Kiểm thử timeout và retry
+## 13. Testing Timeouts and Retries
 
-Không chỉ mock exception timeout. Cần mô phỏng trường hợp downstream đã commit nhưng response bị mất:
+Do not mock only timeout exceptions. Simulate cases where downstream committed yet the response was lost:
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 | --- | --- |
-| Timeout trước khi gửi request | Có thể retry theo policy |
-| Provider commit rồi đóng kết nối | Operation thành UNKNOWN; không tạo operation mới |
-| Retry cùng key, cùng payload | Provider hoặc service trả kết quả cũ, không lặp side effect |
-| Cùng key nhưng payload khác | Từ chối bằng idempotency conflict |
-| Hai callback đồng thời cùng operation ID | Chỉ một attempt được claim; không thực thi trùng |
-| Process restart sau provider success | Reconcile tìm lại provider reference và cập nhật SUCCEEDED |
-| Provider không hỗ trợ idempotency | Timeout dẫn tới status query hoặc manual reconciliation |
-| Model yêu cầu lại tool sau UNKNOWN | Tool chỉ trả trạng thái operation cũ hoặc bị chặn |
-| Operation đã SUCCEEDED | Retry trả kết quả đã lưu, không gọi provider |
-| Validation hoặc authorization thất bại | Không retry |
-| Retry budget hết | Dừng retry và giữ trạng thái có thể điều tra |
-| Nhiều tầng cùng retry | Kiểm tra tổng số attempt không vượt budget |
+| Timeout before sending request | Can retry according to policy |
+| Provider commits then closes connection | Operation becomes `UNKNOWN`; no new operation created |
+| Retry same key, same payload | Provider or service returns prior result without repeating side effects |
+| Same key with different payload | Rejected with idempotency conflict |
+| Two concurrent callbacks with same operation ID | Only one attempt claims execution; no duplicate execution |
+| Process restarts after provider success | Reconciliation finds provider reference and updates to `SUCCEEDED` |
+| Provider does not support idempotency | Timeout leads to status query or manual reconciliation |
+| Model re-invokes tool after `UNKNOWN` | Tool only returns existing operation status or blocks |
+| Operation already `SUCCEEDED` | Retry returns stored result without calling provider |
+| Validation or authorization failure | No retries |
+| Retry budget exhausted | Stops retrying and preserves investigable state |
+| Multiple layers configured with retries | Verify total attempts do not exceed budget |
 
-Với Spring AI, mock ChatModel để yêu cầu tool call, dùng fake payment provider để điều khiển thời điểm commit và timeout, rồi kiểm tra số lần provider thực sự thực hiện side effect. Kiểm tra cả tool result mà mô hình nhận được và trạng thái trong operation ledger.
+With Spring AI, mock `ChatModel` to emit tool calls, use a fake payment provider to control commit timing and timeouts, and assert how many times the provider actually performed side effects. Inspect both the tool result received by the model and the state in the operation ledger.
 
-## 14. Lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Hoàn tiền hai lần | Tạo idempotency key mới sau timeout | Tái sử dụng operation ID của cùng ý định |
-| Model gọi lại tool liên tục | Trả timeout như lỗi thất bại thông thường | Trả UNKNOWN, cung cấp status tool và chặn action mới |
-| Không biết giao dịch nào thuộc request nào | Chỉ log requestId hoặc toolCallId | Lưu operationId và provider reference |
-| Cùng key nhưng payload thay đổi | Không lưu request fingerprint | Từ chối idempotency conflict |
-| Retry vô hạn | Không có max attempts hoặc deadline | Bounded retry, backoff và retry budget |
-| Provider đã thành công nhưng DB vẫn IN_PROGRESS | Process chết trước khi lưu kết quả | Reconciliation job tra cứu provider |
-| Dùng transaction DB bao quanh HTTP call dài | Giữ lock trong lúc chờ network | Ghi operation state trước, gọi provider ngoài transaction, cập nhật state sau |
-| Retry toàn bộ ChatClient turn | Lặp lại cả những tool đã thành công | Resume từ operation state và chỉ chạy bước còn thiếu |
-| Dùng compensation khi outcome còn UNKNOWN | Chưa biết side effect gốc có xảy ra không | Đối soát trước khi compensation |
+| Double refund | Generating a new idempotency key after timeout | Reuse the operation ID of the same intent |
+| Model repeatedly calls the tool | Returning timeout as a normal failure | Return `UNKNOWN`, provide a status tool, and block new actions |
+| Cannot tell which transaction belongs to which request | Logging only `requestId` or `toolCallId` | Store `operationId` and provider reference |
+| Same key with mutated payload | Missing request fingerprint | Reject idempotency conflicts |
+| Infinite retries | Missing max attempts or deadline | Bounded retries, backoff, and retry budgets |
+| Provider succeeded while DB stays `IN_PROGRESS` | Process crashed before saving result | Reconciliation job queries provider |
+| Wrapping slow HTTP call in a DB transaction | Holds locks during network wait | Save operation state first, call provider outside transaction, update state afterward |
+| Retrying the whole `ChatClient` turn | Repeats tools that already succeeded | Resume from operation state and run only missing steps |
+| Running compensation while outcome is `UNKNOWN` | Unclear whether original side effect happened | Reconcile before compensating |
 
-## Bài thực hành
+## Hands-On Exercise
 
-Một assistant hỗ trợ đơn hàng có tool request_refund gọi payment provider. Người dùng yêu cầu hoàn 500.000 đồng cho đơn ORD-100. Provider đã thực hiện hoàn tiền nhưng response bị mất, khiến callback timeout.
+An order-support assistant has a `request_refund` tool calling a payment provider. A user requests a 500,000 VND refund for order `ORD-100`. The provider executes the refund, but the response is lost, causing the callback to time out.
 
-Hãy thiết kế:
+Design the following:
 
-1. Server tạo và lưu operationId trước khi tool chạy.
-2. ToolContext truyền tenantId và operationId tới callback.
-3. Operation ledger có unique key, request hash và trạng thái IN_PROGRESS, SUCCEEDED, FAILED_FINAL, UNKNOWN.
-4. Payment provider nhận cùng idempotency key trong mọi attempt của cùng operation.
-5. Khi timeout, tool trả UNKNOWN thay vì báo hoàn tiền thất bại.
-6. Assistant dùng tool get_refund_status để tra cứu trước khi yêu cầu hành động mới.
-7. Nếu provider không hỗ trợ idempotency/status lookup, thiết kế quy trình manual reconciliation.
-8. Viết test cho provider commit rồi mất response, retry đồng thời, key/payload mismatch, process restart và retry budget hết.
+1. Server creates and persists `operationId` before the tool runs.
+2. `ToolContext` passes `tenantId` and `operationId` to the callback.
+3. Operation ledger includes a unique key, request hash, and `IN_PROGRESS`, `SUCCEEDED`, `FAILED_FINAL`, `UNKNOWN` states.
+4. Payment provider receives the same idempotency key across every attempt for the same operation.
+5. On timeout, the tool returns `UNKNOWN` instead of reporting that the refund failed.
+6. Assistant uses `get_refund_status` to check status before requesting a new action.
+7. When the provider lacks idempotency/status lookup, design a manual reconciliation workflow.
+8. Write tests for provider commit followed by lost response, concurrent retries, key/payload mismatch, process restart, and exhausted retry budget.
 
-Sau khi hoàn thành, hãy giải thích vì sao timeout không chứng minh operation thất bại, vì sao toolCallId không thay thế operationId và khi nào có thể retry cùng idempotency key.
+Once done, explain why a timeout does not prove an operation failed, why `toolCallId` cannot replace `operationId`, and when retrying with the same idempotency key is safe.
 
-## Ghi nhớ
+## Key Takeaways
 
-Timeout chỉ cho biết ứng dụng chưa nhận được response; nó không chứng minh side effect chưa xảy ra. Hãy phân biệt FAILED_FINAL với UNKNOWN, tạo operation ID ở server và giữ nguyên idempotency key qua mọi attempt của cùng một ý định. Lưu trạng thái operation bền vững, tra cứu hoặc đối soát khi kết quả chưa rõ, và chỉ retry tự động khi request chắc chắn chưa được áp dụng hoặc downstream có hợp đồng idempotency. Với Spring AI, đừng để một RuntimeException timeout mơ hồ trở thành chỉ dẫn cho mô hình gọi lại hành động; trả trạng thái nghiệp vụ rõ ràng và để ứng dụng kiểm soát bước tiếp theo.
+A timeout only indicates the application did not receive a response; it does not prove the side effect did not occur. Distinguish `FAILED_FINAL` from `UNKNOWN`, create operation IDs on the server, and preserve the idempotency key across every attempt of the same intent. Persist operation state durably, query or reconcile when outcomes are unclear, and retry automatically only when the request is guaranteed unsent or downstream honors an idempotency contract. With Spring AI, never let an ambiguous timeout `RuntimeException` act as a prompt cue for the model to call the action again; return a clear business status and keep the application in control of the next step.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling / Exception Handling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [AWS Builders' Library — Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)

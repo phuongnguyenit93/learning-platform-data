@@ -1,42 +1,42 @@
-# Dùng Redis và cơ sở dữ liệu thử nghiệm gần với môi trường triển khai
+# Using Redis and a Test Database Close to the Deployment Environment
 
-Spring Session lưu session trong repository bên ngoài tiến trình ứng dụng, thường là Redis hoặc JDBC. Vì vậy, một bài test chỉ dùng `MockHttpSession`, mock repository hoặc H2 in-memory có thể xác nhận logic controller nhưng không chứng minh được serializer, TTL, cookie, schema SQL, index, transaction và hành vi khi nhiều instance cùng truy cập.
+Spring Session stores sessions in a repository outside the application process, typically Redis or JDBC. Therefore, a test that only uses `MockHttpSession`, a mocked repository, or an in-memory H2 database can verify controller logic but cannot prove the serializer, TTL, cookies, SQL schema, indexes, transactions, and behavior when multiple instances access the store concurrently.
 
-Kiểm thử tích hợp đáng tin cậy nên dùng Redis và hệ quản trị cơ sở dữ liệu thật trong môi trường cô lập, thường được khởi chạy bằng Testcontainers. Phiên bản image, cấu hình, schema, encoding và cách kết nối cần gần với production. Mục tiêu là tái hiện các ranh giới thật giữa ứng dụng, Spring Session, cookie và kho dữ liệu; đồng thời giữ dữ liệu test độc lập để test có thể chạy lặp lại.
+Reliable integration testing should use a real Redis instance and a real database management system in an isolated environment, usually launched with Testcontainers. Image versions, configuration, schema, encoding, and connection settings should be close to production. The goal is to reproduce the real boundaries between the application, Spring Session, cookies, and the data store, while keeping test data independent so tests can run repeatably.
 
-## 1. Vì sao cần Redis và database thật?
+## 1. Why Are Real Redis and Database Instances Needed?
 
-Các tầng test khác nhau phát hiện các loại lỗi khác nhau:
+Different test levels catch different types of bugs:
 
-| Cách test | Phát hiện tốt | Không chứng minh đầy đủ |
+| Testing approach | Detects well | Does not fully prove |
 |---|---|---|
-| Unit test với mock repository | Logic nghiệp vụ, nhánh xử lý | Serialization, SQL, TTL và giao tiếp store |
-| MockMvc với `MockHttpSession` | Mapping MVC, status, validation, một phần security flow | Cookie resolver và repository Spring Session thật nếu filter/repository không được chạy |
-| H2 in-memory | Một số SQL cơ bản và transaction | Dialect, collation, locking, index và hành vi của DB production khác H2 |
-| Redis/database bằng Testcontainers | Tích hợp repository, serializer, TTL, schema, query và cookie qua filter | Không tự đại diện toàn bộ network, HA, tải production hoặc failure domain |
-| Môi trường staging gần production | Deployment, proxy, topology và tải nhiều node | Không thay thế test nhanh, lặp lại và cô lập trong CI |
+| Unit test with mocked repository | Business logic, control-flow branches | Serialization, SQL, TTL, and store communication |
+| MockMvc with `MockHttpSession` | MVC mapping, status codes, validation, part of the security flow | Cookie resolver and real Spring Session repository if the filter/repository is bypassed |
+| In-memory H2 | Some basic SQL and transactions | Dialect, collation, locking, indexes, and production DB behavior that differs from H2 |
+| Redis/database via Testcontainers | Repository integration, serializer, TTL, schema, queries, and cookies through filters | Does not on its own represent full network topology, HA, production load, or failure domains |
+| Production-like staging environment | Deployment, proxy, topology, and multi-node load | Does not replace fast, repeatable, and isolated tests in CI |
 
-Redis thật giúp kiểm tra key, serialization, expiration, namespace và lệnh repository. Database cùng họ với production giúp kiểm tra SQL, kiểu dữ liệu, index, transaction và migration. Testcontainers tạo các service này theo vòng đời test, không cần dùng chung một Redis/database phát triển của nhóm.
+A real Redis instance helps verify keys, serialization, expiration, namespaces, and repository commands. A database from the same family as production helps verify SQL, column types, indexes, transactions, and migrations. Testcontainers creates these services for the test lifecycle, avoiding reliance on a shared development Redis/database instance across the team.
 
-## 2. Nguyên tắc chọn môi trường test
+## 2. Principles for Selecting a Test Environment
 
-Môi trường tích hợp nên tương đồng ở những yếu tố có thể làm thay đổi kết quả:
+An integration environment should match production in factors that can change the outcome:
 
-- Cùng hệ quản trị database và major version với production, ví dụ PostgreSQL 16 nếu production dùng PostgreSQL 16.
-- Cùng major/minor Redis phù hợp với production, nhất là khi dựa vào lệnh, module hoặc expiration notification cụ thể.
-- Cùng phiên bản Spring Boot, Spring Session, Spring Data Redis, JDBC driver và serializer.
-- Cùng schema migration, index, constraint, collation và timezone.
-- Cùng kiểu transaction manager, isolation level và connection pool ở mức cấu hình liên quan.
-- Cùng Redis namespace, cookie serializer và session timeout với cấu hình ứng dụng.
-- Dùng cấu hình TLS/ACL ở môi trường kiểm thử riêng khi cần xác minh bảo mật kết nối.
+- Same database engine and major version as production, for example PostgreSQL 16 if production uses PostgreSQL 16.
+- Same Redis major/minor version appropriate for production, especially when relying on specific commands, modules, or expiration notifications.
+- Same versions of Spring Boot, Spring Session, Spring Data Redis, JDBC driver, and serializer.
+- Same schema migrations, indexes, constraints, collation, and timezone.
+- Same transaction manager type, isolation level, and connection pool configuration where relevant.
+- Same Redis namespace, cookie serializer, and session timeout as the application configuration.
+- Use TLS/ACL configuration in a dedicated test environment when connection security needs verification.
 
-Không cần sao chép mọi thông số production vào mỗi test. Cần tái hiện chính xác những đặc tính có ảnh hưởng đến hành vi đang kiểm tra, đồng thời ghi rõ những khác biệt còn lại.
+You do not need to duplicate every production parameter in every test. You need to accurately reproduce the characteristics that affect the behavior under test while documenting any remaining differences.
 
-## 3. Testcontainers tạo service cô lập
+## 3. Testcontainers for Creating Isolated Services
 
-Testcontainers khởi chạy container Redis hoặc database khi test bắt đầu và dừng chúng theo vòng đời đã cấu hình. JUnit 5 tích hợp qua `@Testcontainers` và `@Container`.
+Testcontainers starts Redis or database containers when tests begin and stops them according to the configured lifecycle. JUnit 5 integrates via `@Testcontainers` and `@Container`.
 
-Ví dụ Maven dependencies (chọn phiên bản Testcontainers tương thích với BOM và JDK của dự án):
+Example Maven dependencies (choose Testcontainers versions compatible with the project's BOM and JDK):
 
 ```xml
 <dependency>
@@ -56,7 +56,7 @@ Ví dụ Maven dependencies (chọn phiên bản Testcontainers tương thích v
 </dependency>
 ```
 
-Redis có thể được chạy bằng `GenericContainer` nếu dự án không dùng module Redis chuyên biệt:
+Redis can be run using `GenericContainer` if the project does not use a dedicated Redis module:
 
 ```java
 @Container
@@ -65,9 +65,9 @@ static final GenericContainer<?> redis =
                 .withExposedPorts(6379);
 ```
 
-Trong CI, pin image version cụ thể; với yêu cầu reproducibility cao, pin cả digest. Không dùng tag `latest`, vì image có thể thay đổi mà test không đổi mã nguồn.
+In CI, pin specific image versions; for strict reproducibility requirements, pin digests as well. Do not use the `latest` tag, because the image can change without any change to the test source code.
 
-### Ví dụ lớp test dùng Redis và PostgreSQL
+### Example Test Class Using Redis and PostgreSQL
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -107,20 +107,20 @@ abstract class SessionStoreIntegrationTestBase {
 }
 ```
 
-Đây là lớp nền minh họa để cung cấp endpoint động. Trong dự án thật, các test Redis và JDBC thường nên tách thành context/class riêng, mỗi class chọn đúng `spring.session.store-type`. Không bật đồng thời hai repository implementation trong cùng một application context nếu cấu hình auto-configuration không xác định rõ store nào được dùng.
+This is an illustrative base class for supplying dynamic endpoints. In a real project, Redis and JDBC tests should usually be separated into distinct contexts/classes, each selecting the appropriate `spring.session.store-type`. Do not enable two repository implementations simultaneously in the same application context if auto-configuration does not clearly determine which store is used.
 
-`@DynamicPropertySource` đăng ký giá trị sau khi container đã khởi động. Test không nên hardcode `localhost:6379` hoặc port database vì Testcontainers thường ánh xạ port ngẫu nhiên.
+`@DynamicPropertySource` registers values after the containers have started. Tests should not hardcode `localhost:6379` or a fixed database port because Testcontainers typically maps random ports.
 
-## 4. Tách test Redis và JDBC
+## 4. Separating Redis and JDBC Tests
 
-Nếu ứng dụng hỗ trợ cả Redis và JDBC, nên có hai nhóm integration test độc lập:
+If the application supports both Redis and JDBC, there should be two independent groups of integration tests:
 
-| Nhóm | Store được chọn | Thành phần cần xác minh |
+| Group | Selected store | Components to verify |
 |---|---|---|
-| Redis session tests | `spring.session.store-type=redis` | Redis repository, serializer, namespace, TTL và index |
-| JDBC session tests | `spring.session.store-type=jdbc` | JDBC repository, schema, SQL, transaction, index và cleanup |
+| Redis session tests | `spring.session.store-type=redis` | Redis repository, serializer, namespace, TTL, and indexes |
+| JDBC session tests | `spring.session.store-type=jdbc` | JDBC repository, schema, SQL, transactions, indexes, and cleanup |
 
-Ví dụ cấu hình riêng cho Redis test:
+Example configuration for Redis tests:
 
 ```properties
 spring.session.store-type=redis
@@ -128,7 +128,7 @@ spring.session.redis.namespace=integration-test:sessions
 spring.session.timeout=30m
 ```
 
-Và JDBC test:
+And JDBC tests:
 
 ```properties
 spring.session.store-type=jdbc
@@ -136,61 +136,61 @@ spring.session.jdbc.initialize-schema=always
 spring.session.timeout=30m
 ```
 
-`initialize-schema=always` có thể phù hợp cho database container mới tạo trong test. Nếu production dùng Flyway hoặc Liquibase, nên có test chạy đúng migration của ứng dụng và thường tắt schema auto-initialization để tránh hai cơ chế cùng quản lý DDL. Tên property có thể khác theo phiên bản Spring Boot/Spring Session; xác minh metadata cấu hình của phiên bản dự án.
+`initialize-schema=always` can be suitable for a newly created database container in tests. If production uses Flyway or Liquibase, there should be tests running the application's actual migrations and typically disabling schema auto-initialization so two mechanisms do not manage DDL at the same time. Property names may vary by Spring Boot/Spring Session version; verify the configuration metadata for your project's version.
 
-Không dựa vào việc classpath có `spring-session-data-redis` hay `spring-session-jdbc` để kết luận store nào đang được dùng. Kiểm tra auto-configuration report hoặc bean repository trong test nếu có nguy cơ chọn nhầm implementation.
+Do not rely on the presence of `spring-session-data-redis` or `spring-session-jdbc` on the classpath to conclude which store is active. Check the auto-configuration report or repository bean in tests if there is a risk of selecting the wrong implementation.
 
-## 5. Kiểm thử JDBC bằng schema gần production
+## 5. Testing JDBC with a Production-Like Schema
 
-JDBC repository cần các bảng session và attribute theo schema của đúng phiên bản Spring Session. Với database production là PostgreSQL, nên chạy test trên PostgreSQL thay vì chỉ H2.
+The JDBC repository requires session and attribute tables matching the schema of the exact Spring Session version. When the production database is PostgreSQL, run tests against PostgreSQL rather than H2 alone.
 
-Những khác biệt có thể làm test H2 pass nhưng production fail:
+Differences that can cause H2 tests to pass while production fails:
 
-- Kiểu cột và giới hạn độ dài `SESSION_ID`, `PRINCIPAL_NAME` hoặc attribute name.
-- Quy tắc so sánh chuỗi/collation và chữ hoa, chữ thường.
-- Khóa chính, unique constraint và foreign key.
-- Index và execution plan.
-- Cách database khóa hàng và xử lý transaction đồng thời.
-- SQL dialect, timestamp precision và timezone.
-- Isolation level, deadlock và retry behavior.
+- Column types and length limits for `SESSION_ID`, `PRINCIPAL_NAME`, or attribute names.
+- String comparison/collation rules and case sensitivity.
+- Primary keys, unique constraints, and foreign keys.
+- Indexes and execution plans.
+- How the database locks rows and handles concurrent transactions.
+- SQL dialect, timestamp precision, and timezone.
+- Isolation levels, deadlocks, and retry behavior.
 
-### Dùng migration thật
+### Using Real Migrations
 
-Nếu production dùng Flyway, test nên chạy cùng migration scripts:
+If production uses Flyway, tests should run the same migration scripts:
 
 ```properties
 spring.flyway.enabled=true
 spring.session.jdbc.initialize-schema=never
 ```
 
-Migration cần tạo đúng bảng và index Spring Session mà ứng dụng mong đợi. Nếu dùng script schema chính thức của Spring Session để khởi tạo test, bảo đảm script khớp dependency version. Không tự chép schema từ phiên bản khác rồi coi đó là test production-like.
+Migrations must create the exact Spring Session tables and indexes expected by the application. If using official Spring Session schema scripts for test initialization, ensure the scripts match the dependency version. Do not copy a schema from a different version and treat it as a production-like test.
 
-### Kiểm tra index và query
+### Checking Indexes and Queries
 
-Các truy vấn thường cần index trên session ID và expiry; nếu dùng principal lookup, cần index principal tương ứng. Integration test có thể xác minh migration tạo index và chạy query repository trên database thật. Với performance-sensitive path, xem `EXPLAIN`/execution plan bằng database production-like.
+Queries typically require indexes on session ID and expiry; if principal lookup is used, a corresponding principal index is required. Integration tests can verify that migrations create indexes and execute repository queries against a real database. For performance-sensitive paths, inspect `EXPLAIN`/execution plans using a production-like database.
 
-Không thêm index vào production schema chỉ để làm test pass. Xác định query thực tế, execution plan và lợi ích/chi phí ghi trước khi thay migration.
+Do not add indexes to the production schema solely to make a test pass. Evaluate actual queries, execution plans, and write overhead before changing migrations.
 
-## 6. Kiểm thử Redis repository và serializer
+## 6. Testing the Redis Repository and Serializer
 
-Redis integration test nên xác minh:
+Redis integration tests should verify:
 
-- Session được lưu với ID và namespace đúng.
-- Attribute có thể serialize và deserialize giữa request.
-- Thay đổi attribute được lưu theo `SaveMode`/`FlushMode`.
-- Session timeout được phản ánh vào TTL theo repository semantics.
-- Logout/invalidate làm session không còn được tải.
-- Principal index hoạt động nếu ứng dụng dùng chức năng đó.
-- Nhiều application context/node có thể đọc cùng session khi cùng cấu hình.
-- Dữ liệu cũ và serializer hiện tại tương thích trong giai đoạn rollout nếu yêu cầu.
+- Sessions are stored with the correct ID and namespace.
+- Attributes can be serialized and deserialized across requests.
+- Attribute changes are persisted according to `SaveMode`/`FlushMode`.
+- Session timeout is reflected in TTL according to repository semantics.
+- Logout/invalidate prevents the session from being loaded again.
+- Principal index works if the application uses that feature.
+- Multiple application contexts/nodes can read the same session when configured identically.
+- Legacy data and the current serializer are compatible during a rollout if required.
 
-Không chỉ kiểm tra key có tồn tại bằng một lệnh Redis. Hãy gửi request qua Spring Session filter, sau đó đọc lại session qua repository hoặc request tiếp theo. Điều đó xác minh cả serialization, cookie resolver và lifecycle.
+Do not just check whether a key exists with a single Redis command. Send requests through the Spring Session filter, then read the session back via the repository or a subsequent request. This verifies serialization, the cookie resolver, and the lifecycle together.
 
-Nếu production dùng Redis ACL, TLS, Sentinel hoặc Cluster, một container Redis standalone chỉ xác minh repository cơ bản. Cần có test bổ sung cho topology và bảo mật kết nối nếu ứng dụng phụ thuộc các đặc tính đó.
+If production uses Redis ACLs, TLS, Sentinel, or Cluster, a standalone Redis container only verifies basic repository behavior. Additional tests are needed for topology and connection security if the application depends on those features.
 
-## 7. Kiểm thử round-trip qua HTTP cookie
+## 7. Round-Trip Testing via HTTP Cookies
 
-Một test có giá trị cao là tạo session ở request đầu, nhận cookie, rồi gửi cookie đó trong request thứ hai để đọc attribute. Ví dụ controller test-only hoặc endpoint test profile có thể đặt/đọc một attribute.
+A high-value test creates a session in the first request, receives the cookie, and sends that cookie in a second request to read the attribute. For example, a test-only controller or test-profile endpoint can write and read an attribute.
 
 ```java
 @RestController
@@ -210,7 +210,7 @@ class SessionProbeController {
 }
 ```
 
-Test dùng MockMvc qua Spring Session filter:
+Test using MockMvc through the Spring Session filter:
 
 ```java
 MvcResult created = mockMvc.perform(post("/test/session")
@@ -227,15 +227,15 @@ mockMvc.perform(get("/test/session").cookie(sessionCookie))
     .andExpect(content().string("redis-round-trip"));
 ```
 
-Ví dụ giả định cookie serializer đã đặt tên `APPSESSION`, endpoint chỉ tồn tại trong profile test và Spring Security CSRF được bật. Nếu test không dùng CSRF, điều chỉnh theo cấu hình thật thay vì tắt bảo vệ chỉ để test chạy.
+This example assumes the cookie serializer is configured with the name `APPSESSION`, the endpoint only exists in the test profile, and Spring Security CSRF is enabled. If the test does not use CSRF, adjust it to match the actual configuration rather than disabling protection just to make the test run.
 
-Điểm quan trọng là request thứ hai gửi cookie do response thứ nhất phát hành. Không truyền cùng `MockHttpSession` object trực tiếp nếu mục tiêu là xác minh cookie và repository thật; cách đó có thể bỏ qua đường serialize/lookup mà production sử dụng.
+The key point is that the second request sends the cookie issued by the first response. Do not pass the same `MockHttpSession` object directly if the goal is to verify cookies and the real repository; doing so can bypass the serialization/lookup path used in production.
 
-## 8. Kiểm thử TTL và expiration
+## 8. Testing TTL and Expiration
 
-Session timeout phải được kiểm tra ở cả API lẫn store. Có thể đặt timeout ngắn trong test, tạo session, xác nhận session còn tồn tại, chờ đến khi hết hạn và xác nhận repository không còn trả session hợp lệ.
+Session timeout must be verified at both the API and store levels. You can set a short timeout in a test, create a session, confirm it still exists, wait until it expires, and confirm the repository no longer returns a valid session.
 
-Ví dụ kiểm thử khái quát:
+General testing example:
 
 ```java
 session.setMaxInactiveInterval(Duration.ofSeconds(2));
@@ -248,129 +248,129 @@ await().atMost(Duration.ofSeconds(8))
                 assertThat(repository.findById(session.getId())).isNull());
 ```
 
-Đây là ví dụ dùng Awaitility để polling thay vì `Thread.sleep` cố định. Cần cấu hình repository timeout/TTL phù hợp; `setMaxInactiveInterval` có thể được lưu theo semantics của implementation. Redis key có thể vẫn tồn tại trong thời gian rất ngắn sau TTL do expiration xử lý bất đồng bộ; JDBC row có thể chỉ bị xóa vật lý khi cleanup chạy. Điều cần kiểm tra là repository từ chối session hết hạn theo hợp đồng.
+This example uses Awaitility for polling instead of a fixed `Thread.sleep`. Repository timeout/TTL must be configured appropriately; `setMaxInactiveInterval` may be stored according to the implementation's semantics. A Redis key may still exist very briefly after TTL due to asynchronous expiration handling; a JDBC row may only be physically deleted when cleanup runs. What must be verified is that the repository rejects expired sessions according to its contract.
 
-Để kiểm tra Redis TTL, có thể đọc TTL key trong test nếu key layout được coi là chi tiết implementation đã biết. Không viết assertion phụ thuộc tên key nội bộ không ổn định qua version nếu mục tiêu test là hành vi public API.
+To inspect Redis TTL, you can read the key's TTL in tests if the key layout is a known implementation detail. Do not write assertions that depend on internal key names that may be unstable across versions when the test's goal is public API behavior.
 
-Với JDBC, kiểm tra cả expiry metadata và cleanup job riêng. Không dùng test timeout vài giây để suy ra chính xác độ trễ production nếu cleanup chạy theo chu kỳ phút.
+For JDBC, test both expiry metadata and the cleanup job separately. Do not use a few-second timeout test to infer exact production deletion lag if cleanup runs on a minute-level schedule.
 
-## 9. Cô lập dữ liệu giữa các test
+## 9. Isolating Data Between Tests
 
-Container dùng chung cho nhiều test có thể tiết kiệm thời gian, nhưng dữ liệu session phải được cô lập. Nếu test trước tạo session và không xóa, test sau có thể đọc nhầm dữ liệu hoặc fail không ổn định.
+Sharing a container across multiple tests saves time, but session data must be isolated. If an earlier test creates a session and does not clean it up, a subsequent test may read stale data or fail intermittently.
 
-Các lựa chọn:
+Options:
 
-- Dùng Redis namespace riêng cho mỗi test class hoặc suite.
-- Dùng database/schema riêng cho mỗi test suite.
-- Xóa dữ liệu test trong teardown bằng API repository hoặc SQL cleanup có kiểm soát.
-- Tạo principal/session ID ngẫu nhiên riêng cho mỗi test.
-- Chạy container mới cho từng test khi isolation quan trọng hơn tốc độ.
+- Use a separate Redis namespace per test class or suite.
+- Use a separate database/schema per test suite.
+- Delete test data during teardown using repository APIs or controlled SQL cleanup.
+- Generate a unique random principal/session ID per test.
+- Launch a fresh container per test when isolation is more important than speed.
 
-Không dùng `FLUSHALL` trên Redis dùng chung với các test khác hoặc môi trường dev. Nếu dùng `FLUSHDB`, chỉ áp dụng cho Redis database/container riêng thuộc test đó.
+Do not run `FLUSHALL` on a Redis instance shared with other tests or a dev environment. If using `FLUSHDB`, apply it only to a dedicated Redis database/container owned by that test.
 
-Với JDBC, cleanup phải xóa bảng attributes trước bảng session nếu không có cascade. Ví dụ SQL dưới đây chỉ minh họa cấu trúc; điều chỉnh tên bảng/cột theo schema thật:
+For JDBC, cleanup must delete from the attributes table before the session table if cascade delete is not configured. The SQL example below illustrates the structure; adjust table/column names to match the actual schema:
 
 ```sql
 DELETE FROM SPRING_SESSION_ATTRIBUTES;
 DELETE FROM SPRING_SESSION;
 ```
 
-Nếu test chạy song song, cleanup toàn bảng có thể xóa session của test khác. Dùng schema/database riêng, namespace hoặc session IDs đã biết; tránh global cleanup khi nhiều test cùng chia sẻ store.
+If tests run in parallel, full-table cleanup can delete sessions belonging to other tests. Use separate schemas/databases, namespaces, or known session IDs; avoid global cleanup when multiple tests share a store.
 
-## 10. Transaction test và dữ liệu commit
+## 10. Transactional Tests and Committed Data
 
-Một số test Spring dùng `@Transactional` và rollback sau mỗi test. Cần cẩn thận: transaction rollback của test có thể không bao phủ thao tác repository session nếu Spring Session dùng transaction boundary/connection khác, hoặc test đang kiểm tra hành vi commit qua request thực.
+Some Spring tests use `@Transactional` and roll back after each test. Be careful: test transaction rollback may not cover session repository operations if Spring Session uses a different transaction boundary/connection, or if the test is verifying commit behavior through real requests.
 
-Đối với test repository JDBC, xác định transaction manager và propagation thực tế. Đối với HTTP integration test, request có thể chạy trên thread/transaction khác với thread test. Không giả định `@Transactional` trên method test sẽ rollback mọi thay đổi session do request tạo.
+For JDBC repository tests, identify the actual transaction manager and propagation behavior. For HTTP integration tests, the request may run on a different thread/transaction than the test thread. Do not assume `@Transactional` on a test method will roll back all session changes created by a request.
 
-Nên:
+Recommended practices:
 
-- Dùng database/container riêng cho test suite.
-- Dọn dữ liệu bằng repository hoặc SQL trong teardown có kiểm soát.
-- Có test xác nhận dữ liệu thực sự commit và đọc được từ connection/request tiếp theo.
-- Không bọc test HTTP bằng transaction rollback rồi kết luận repository commit behavior đã được kiểm tra.
+- Use a dedicated database/container for the test suite.
+- Clean up data via the repository or SQL in a controlled teardown.
+- Include tests that verify data is actually committed and readable from subsequent connections/requests.
+- Do not wrap HTTP tests in a rolled-back transaction and conclude that repository commit behavior has been verified.
 
-## 11. Kiểm thử nhiều node cùng dùng một store
+## 11. Testing Multiple Nodes Sharing One Store
 
-Để xác minh Spring Session hỗ trợ nhiều instance, có thể chạy hai application context hoặc hai server instance cùng trỏ đến một Redis/JDBC container.
+To verify that Spring Session supports multiple instances, you can run two application contexts or two server instances pointing to the same Redis/JDBC container.
 
-Kịch bản:
+Scenario:
 
-1. Gửi request login hoặc tạo session đến node A.
-2. Lấy cookie session từ response A.
-3. Gửi request có cùng cookie đến node B.
-4. Xác nhận B đọc được attribute và SecurityContext cần thiết.
-5. Cập nhật attribute tại B.
-6. Gửi request tiếp theo đến A và xác nhận dữ liệu theo semantics repository.
-7. Logout hoặc xóa session tại A.
-8. Gửi lại cookie cũ đến B và xác nhận session không còn hợp lệ.
+1. Send a login or session-creation request to node A.
+2. Extract the session cookie from response A.
+3. Send a request with the same cookie to node B.
+4. Confirm B can read the expected attributes and `SecurityContext`.
+5. Update an attribute on B.
+6. Send the next request to A and verify the data according to repository semantics.
+7. Log out or delete the session on A.
+8. Resend the old cookie to B and confirm the session is no longer valid.
 
-Hai context phải dùng cùng cookie serializer, namespace/schema, serializer và store. Không dùng sticky session như điều kiện để test pass; mục tiêu là chứng minh node bất kỳ có thể đọc dữ liệu đã lưu trong repository chung.
+Both contexts must use the same cookie serializer, namespace/schema, serializer, and store. Do not rely on sticky sessions to make the test pass; the goal is to prove any node can read data persisted in the shared repository.
 
-Test hai context trong cùng JVM chưa mô phỏng đầy đủ network/process isolation, nhưng có thể phát hiện nhiều lỗi cấu hình. Với rủi ro deployment cao, chạy hai process/container ứng dụng riêng trong test environment.
+Testing two contexts in the same JVM does not fully simulate network/process isolation, but it can catch many configuration errors. For high deployment risk, run two separate application processes/containers in the test environment.
 
-## 12. Kiểm thử schema và migration
+## 12. Testing Schema and Migrations
 
-JDBC test nên bắt đầu từ database trống và chạy toàn bộ migration như production. Điều này phát hiện migration thiếu bảng, sai kiểu dữ liệu, thiếu index hoặc phụ thuộc vào trạng thái database đã có từ trước.
+JDBC tests should start from an empty database and run all migrations just like production. This catches migrations missing tables, having wrong data types, missing indexes, or depending on pre-existing database state.
 
-Các kịch bản cần có:
+Scenarios to cover:
 
-- Tạo schema từ đầu trên database container.
-- Nâng cấp từ schema phiên bản trước lên schema mới.
-- Xác nhận bảng session và attributes tương thích với repository dependency.
-- Kiểm tra index principal/expiry/session ID nếu được yêu cầu.
-- Kiểm tra migration có thể chạy lặp theo công cụ migration.
-- Kiểm tra ứng dụng không cố tự chạy DDL đồng thời trên mọi node production.
+- Creating the schema from scratch on a database container.
+- Upgrading from the previous schema version to the new schema.
+- Confirming session and attribute tables are compatible with the repository dependency.
+- Checking principal/expiry/session ID indexes if required.
+- Verifying migrations are repeatable according to the migration tool.
+- Ensuring the application does not attempt to run DDL concurrently across all production nodes.
 
-Nếu Spring Session cung cấp schema script theo dialect, dùng script đúng dialect và phiên bản. Nếu schema được quản lý bằng migration riêng, đưa script đó vào test. Không chỉ dựa vào H2 vì nó có thể chấp nhận SQL hoặc kiểu dữ liệu mà database production không chấp nhận.
+If Spring Session provides dialect-specific schema scripts, use the script matching the exact dialect and version. If the schema is managed by custom migrations, include those scripts in tests. Do not rely only on H2 because it may accept SQL or data types that the production database rejects.
 
-## 13. Kiểm thử lỗi kết nối và khôi phục
+## 13. Testing Connection Failures and Recovery
 
-Testcontainers cho phép dừng/restart container hoặc ngắt kết nối trong một số kịch bản. Có thể kiểm tra:
+Testcontainers allows stopping/restarting containers or severing connections in certain scenarios. You can test:
 
-- Redis/database không khả dụng khi request tải session.
-- Store mất kết nối khi save ở cuối request.
-- Connection pool timeout hoặc database restart.
-- Retry có giới hạn và không tạo session trùng.
-- Request sau khi store phục hồi có thể tải session còn hợp lệ.
-- Lỗi store không bị nuốt rồi trả response thành công giả.
+- Redis/database unavailable when a request loads a session.
+- Store losing connection during save at the end of a request.
+- Connection pool timeout or database restart.
+- Bounded retries without creating duplicate sessions.
+- Requests after store recovery being able to load still-valid sessions.
+- Store errors not being swallowed to return a false success response.
 
-Không nên biến mọi lỗi store thành anonymous session mà không có policy rõ ràng. Với ứng dụng bảo mật, nếu không thể xác minh session, thường phải fail closed hoặc trả lỗi dịch vụ phù hợp thay vì cấp quyền như đã xác thực.
+Do not turn every store error into an anonymous session without a clear policy. For security-sensitive applications, if a session cannot be verified, the system should usually fail closed or return an appropriate service error rather than granting access as authenticated.
 
-Một test dừng container có thể không mô phỏng chính xác failover Sentinel/Cluster hoặc network partition. Ghi rõ giới hạn và bổ sung test chuyên biệt nếu production phụ thuộc topology đó.
+A test that stops a container may not accurately model Sentinel/Cluster failover or network partitions. Document limitations clearly and add specialized tests if production relies on those topologies.
 
-## 14. Test profile và cấu hình không rò rỉ sang production
+## 14. Test Profiles and Preventing Configuration Leakage to Production
 
-Thông tin test nên được đặt trong `src/test/resources` hoặc cấu hình Testcontainers. Không commit password thật hoặc endpoint production. Test profile không được tự động bật trong production artifact.
+Test settings should live in `src/test/resources` or Testcontainers configuration. Never commit real passwords or production endpoints. Test profiles must never be enabled automatically in production artifacts.
 
-Một số nguyên tắc:
+Key rules:
 
-- Không dùng Redis/database dev chung cho CI test.
-- Không để test tự xóa dữ liệu ngoài container của nó.
-- Không để `initialize-schema=always` ghi DDL vào database production.
-- Dùng credential test ngẫu nhiên hoặc chỉ tồn tại trong container.
-- Dùng image pin version và có thể tải từ registry nội bộ đã được kiểm soát.
-- Giới hạn log SQL/Redis nếu log có thể chứa session ID hoặc serialized data.
-- Dọn container sau test và không để process phụ tồn tại sau CI job.
+- Do not use shared dev Redis/databases for CI tests.
+- Never allow tests to delete data outside their own container.
+- Never let `initialize-schema=always` apply DDL to a production database.
+- Use random test credentials or credentials that exist only inside the container.
+- Use version-pinned images downloadable from a controlled internal registry.
+- Restrict SQL/Redis logging if logs could contain session IDs or serialized data.
+- Clean up containers after tests and ensure no orphan processes remain after CI jobs.
 
-## 15. Chọn mức độ kiểm thử phù hợp
+## 15. Choosing the Right Level of Testing
 
-Không cần khởi động cả Redis và PostgreSQL cho mọi test. Tách test theo mục tiêu:
+You do not need to start both Redis and PostgreSQL for every test. Separate tests by objective:
 
-| Mục tiêu | Test phù hợp |
+| Objective | Suitable test |
 |---|---|
-| Logic controller không phụ thuộc store | Unit test hoặc MockMvc với mock |
-| Security filter và cookie flow | MockMvc qua filter chain, có Spring Session repository |
+| Store-independent controller logic | Unit test or MockMvc with mocks |
+| Security filter and cookie flow | MockMvc through the filter chain with a Spring Session repository |
 | Redis serializer/TTL/namespace | Testcontainers Redis |
-| JDBC schema/query/transaction | Testcontainers database production-like |
-| Chia sẻ session giữa node | Hai context/process cùng store |
-| Failover, latency và pool exhaustion | Integration/performance test chuyên biệt |
+| JDBC schema/queries/transactions | Testcontainers production-like database |
+| Cross-node session sharing | Two contexts/processes sharing one store |
+| Failover, latency, and pool exhaustion | Dedicated integration/performance tests |
 
-Test nhanh vẫn có giá trị, nhưng không thay thế test repository thật. Ngược lại, một bộ Testcontainers lớn không cần chạy cho mọi unit test vì sẽ làm feedback chậm và tăng chi phí CI.
+Fast tests remain valuable, but they do not replace real repository tests. Conversely, a heavy Testcontainers suite does not need to run for every unit test, as it slows feedback and increases CI cost.
 
-## 16. Ví dụ cấu trúc test suite
+## 16. Example Test Suite Structure
 
-Một cấu trúc dễ bảo trì có thể như sau:
+A maintainable structure can look like this:
 
 ```text
 src/test/java/
@@ -387,38 +387,38 @@ src/test/resources/
   db/migration/
 ```
 
-Tên file chỉ là gợi ý. Quan trọng là test phân biệt rõ mục tiêu, store và mức độ tích hợp. Các test có thể dùng chung abstract Testcontainers fixture nếu điều đó không làm Spring context cache hoặc dữ liệu test bị trộn lẫn.
+Filenames are suggestions only. What matters is clearly separating objectives, stores, and integration levels. Tests can share an abstract Testcontainers fixture as long as it does not mix Spring context caches or test data.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Test pass với H2 nhưng fail ở production DB | Dialect, collation, type hoặc locking khác nhau | Dùng Testcontainers cùng họ/version DB |
-| Test không tìm thấy session sau request đầu | Không đi qua SessionRepositoryFilter hoặc không gửi cookie | Kiểm tra filter registration và `Set-Cookie` |
-| Test phụ thuộc port cố định | Container port được ánh xạ động | Dùng `getMappedPort` qua `@DynamicPropertySource` |
-| Test Redis đọc dữ liệu cũ | Namespace/database dùng chung và cleanup thiếu | Dùng namespace riêng hoặc container riêng |
-| Test JDBC lỗi duplicate key ngẫu nhiên | Dữ liệu test dùng chung hoặc cleanup race | Cô lập schema/ID và tránh cleanup toàn bảng song song |
-| TTL test chập chờn | Dùng sleep cố định và giả định thời điểm xóa vật lý | Polling có timeout; kiểm tra repository semantics |
-| Migration test pass nhưng production lỗi | Test dùng schema auto-init khác migration thật | Chạy chính migration production trên container |
-| Test transaction rollback nhưng session vẫn tồn tại | Request/repository dùng transaction khác | Dọn store rõ ràng và test commit qua request kế tiếp |
-| Test nhiều node pass nhờ sticky session | Client luôn quay lại cùng instance | Cố định request A/B luân phiên và dùng store chung |
-| CI không khởi chạy container | Docker runtime hoặc quyền truy cập Docker chưa sẵn sàng | Kiểm tra môi trường runner và Testcontainers logs |
+| Test passes with H2 but fails on production DB | Different dialect, collation, types, or locking | Use Testcontainers with the same DB family/version |
+| Test cannot find session after first request | Bypassed `SessionRepositoryFilter` or cookie was not sent | Check filter registration and `Set-Cookie` |
+| Test depends on a fixed port | Container ports are mapped dynamically | Use `getMappedPort` via `@DynamicPropertySource` |
+| Redis test reads stale data | Shared namespace/database and missing cleanup | Use a dedicated namespace or dedicated container |
+| JDBC test fails intermittently with duplicate key | Shared test data or cleanup race | Isolate schema/IDs and avoid parallel full-table cleanup |
+| Flaky TTL test | Using fixed sleep and assuming physical deletion timing | Poll with timeout; verify repository semantics |
+| Migration test passes but production fails | Test used auto-init schema instead of real migrations | Run exact production migrations on the container |
+| Test transaction rolls back but session still exists | Request/repository uses a different transaction | Clean store explicitly and test commit via next request |
+| Multi-node test passes due to sticky sessions | Client always hits the same instance | Alternate requests between A/B and use a shared store |
+| CI fails to start containers | Docker runtime or Docker permissions not ready | Check runner environment and Testcontainers logs |
 
-## 18. Checklist trước khi merge
+## 18. Pre-Merge Checklist
 
-- Pin phiên bản Redis và database image gần production.
-- Dùng Testcontainers thay cho service dev dùng chung.
-- Chọn đúng `spring.session.store-type` trong từng test context.
-- Chạy schema migration production trên database container.
-- Kiểm thử Redis serializer, namespace và TTL.
-- Kiểm thử JDBC SQL, index, transaction và cleanup.
-- Gửi lại cookie session thật giữa các request để xác minh round-trip.
-- Xác nhận request đi qua `SessionRepositoryFilter`.
-- Kiểm thử invalidate/logout và session hết hạn.
-- Kiểm thử hai node/context cùng dùng store chung nếu ứng dụng chạy nhiều instance.
-- Cô lập dữ liệu test và tránh `FLUSHALL`/cleanup toàn bảng trên store dùng chung.
-- Có test lỗi kết nối và khôi phục nếu yêu cầu vận hành cần.
-- Không để credential hoặc endpoint production trong test config.
-- Ghi rõ những khác biệt giữa container test và production topology.
+- Pin Redis and database image versions close to production.
+- Use Testcontainers instead of shared dev services.
+- Select the exact `spring.session.store-type` in each test context.
+- Run production schema migrations against the database container.
+- Test Redis serializer, namespace, and TTL.
+- Test JDBC SQL, indexes, transactions, and cleanup.
+- Resend real session cookies across requests to verify round-trips.
+- Confirm requests pass through `SessionRepositoryFilter`.
+- Test invalidation/logout and session expiration.
+- Test two nodes/contexts sharing one store if the application runs multiple instances.
+- Isolate test data and avoid `FLUSHALL`/full-table cleanup on shared stores.
+- Include connection failure and recovery tests if operational requirements call for them.
+- Keep production credentials and endpoints out of test configs.
+- Document differences between test containers and production topology.
 
-Redis và database thử nghiệm gần với môi trường triển khai giúp kiểm tra các phần mà mock không thể chứng minh: serializer, TTL, cookie, SQL dialect, schema, index, transaction và chia sẻ session giữa node. Testcontainers cung cấp service cô lập, còn cấu hình và migration cần bám theo phiên bản production. Kết hợp test round-trip qua cookie, test store-specific, test nhiều node và kiểm thử lỗi kết nối sẽ tạo bằng chứng đáng tin cậy hơn cho Spring Session trước khi triển khai.
+Testing against Redis and a database close to the deployment environment exercises what mocks cannot prove: serializers, TTL, cookies, SQL dialects, schemas, indexes, transactions, and cross-node session sharing. Testcontainers provides isolated services, while configuration and migrations should align with production versions. Combining cookie round-trip tests, store-specific tests, multi-node tests, and connection-failure tests produces reliable evidence for Spring Session prior to deployment.

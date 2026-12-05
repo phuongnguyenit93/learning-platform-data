@@ -1,58 +1,58 @@
-# Lộ trình học và ví dụ khách hàng–sản phẩm–đơn hàng xuyên suốt tài liệu
+# Learning Roadmap and End-to-End Customer–Product–Order Example
 
-## 1. Học Commons bằng một bài toán có thể theo dõi đến cùng
+## 1. Learning Commons through an end-to-end problem
 
-Module **SPRING_DATA_COMMONS** tập trung vào những abstraction dùng chung của Spring Data: repository, CRUD, derived queries, phân trang, sắp xếp, projection, Query by Example, mở rộng repository, metadata và auditing. Mục tiêu là hiểu hợp đồng chung rồi áp dụng đúng khả năng của store module đang sử dụng.
+The **SPRING_DATA_COMMONS** module focuses on Spring Data's shared abstractions: repositories, CRUD, derived queries, pagination, sorting, projections, Query by Example, repository extensions, metadata, and auditing. The goal is to understand the shared contracts and then apply them properly within the capabilities of the store module you are using.
 
-Bài toán xuyên suốt là một hệ thống bán hàng nhỏ:
+The running problem is a small sales system:
 
-- Quản lý khách hàng và trạng thái hoạt động của họ.
-- Tra cứu sản phẩm theo nhóm, giá và trạng thái kinh doanh.
-- Theo dõi đơn hàng của từng khách hàng.
-- Hiển thị danh sách có phân trang và dữ liệu rút gọn.
-- Ghi nhận thời điểm, người tạo và người sửa dữ liệu.
+- Managing customers and their active status.
+- Looking up products by category, price, and commercial status.
+- Tracking orders for each customer.
+- Displaying paginated lists with trimmed-down data.
+- Recording timestamps, creators, and modifiers of data.
 
-Bài toán đủ nhỏ để kiểm tra kết quả bằng mắt, nhưng vẫn có các tình huống giúp phân biệt hợp đồng repository với quy tắc nghiệp vụ và khả năng của kho dữ liệu.
+The problem is small enough to verify results by inspection, yet includes scenarios that distinguish repository contracts from business rules and data-store capabilities.
 
-Lộ trình dưới đây sắp xếp chủ đề theo quan hệ phụ thuộc về kiến thức. Mỗi chặng sử dụng lại cùng các khái niệm domain và bổ sung một năng lực truy cập dữ liệu.
+The roadmap below orders topics by knowledge dependencies. Each stage reuses the same domain concepts and adds one data-access capability.
 
-## 2. Chuẩn bị trước khi bắt đầu
+## 2. Prerequisites before starting
 
-Bạn nên nắm được:
+You should be comfortable with:
 
-- Class, interface, generic, enum và kiểu định danh trong Java.
-- Cách đọc `Optional<T>`, collection và chữ ký phương thức.
-- Constructor injection và vai trò của Spring application context.
-- Sự khác nhau giữa đối tượng Java và dữ liệu được lưu bền vững.
-- Khái niệm cơ bản về transaction và tính nhất quán dữ liệu.
+- Classes, interfaces, generics, enums, and identifier types in Java.
+- Reading `Optional<T>`, collections, and method signatures.
+- Constructor injection and the role of the Spring application context.
+- Differences between Java objects and persisted data.
+- Basic concepts of transactions and data consistency.
 
-Để thực hành, chọn **một store module** làm môi trường chính, chẳng hạn Spring Data JPA hoặc Spring Data MongoDB. Chuẩn bị mapping domain, kết nối và cấu hình repository theo module đó. Không cần đồng thời cấu hình nhiều store để học các hợp đồng chung.
+For practice, pick **one store module** as your primary environment, such as Spring Data JPA or Spring Data MongoDB. Prepare domain mappings, connections, and repository configuration for that module. You do not need to configure multiple stores simultaneously to learn the shared contracts.
 
-Các đoạn code trong bài là những phần ghép vào môi trường thực hành đã cấu hình. Các lớp domain cần constructor và accessor phù hợp với mapping của store; ví dụ không tự tạo kết nối chỉ nhờ khai báo repository interface.
+Code snippets in this lesson are pieces meant to fit into an already configured practice environment. Domain classes need constructors and accessors suited to the store's mapping; examples do not establish database connections merely by declaring repository interfaces.
 
-Giữ hai câu hỏi bên cạnh mọi ví dụ:
+Keep two questions beside every example:
 
-1. Commons đang mô tả yêu cầu hoặc kết quả bằng kiểu nào?
-2. Store module đang chọn thực hiện yêu cầu đó hỗ trợ những gì?
+1. Which type is Commons using to describe the request or result?
+2. What does the chosen store module support to execute that request?
 
-## 3. Lộ trình và đầu ra của từng chặng
+## 3. Roadmap and outcomes per stage
 
-| Chặng | Nội dung trọng tâm | Việc làm trên bài toán bán hàng | Dấu hiệu đã hiểu |
+| Stage | Core Focus | Task on the sales problem | Sign of mastery |
 | --- | --- | --- | --- |
-| 1 | Domain, aggregate và định danh | Xác định khách hàng, sản phẩm, đơn hàng, dòng hàng | Giải thích được dữ liệu nào là tham chiếu, dữ liệu nào là bản chụp |
-| 2 | Repository và CRUD | Lưu, đọc theo ID, kiểm tra tồn tại và xóa dữ liệu thử | Phân biệt kiểu domain, kiểu ID và ý nghĩa giá trị trả về |
-| 3 | Derived queries | Tìm khách hàng theo email, lọc sản phẩm, tìm đơn theo khách | Đọc tên phương thức thành điều kiện trên thuộc tính Java |
-| 4 | Phân trang và sắp xếp | Xem đơn mới nhất, duyệt danh sách theo từng phần | Chọn được `Page` hoặc `Slice`, có thứ tự xác định |
-| 5 | Projection | Chỉ trả các cột thông tin cho danh sách sản phẩm | Phân biệt hình dạng kết quả với bảo đảm tối ưu truy vấn |
-| 6 | Query by Example | Xây bộ lọc sản phẩm từ các trường tùy chọn | Biết vai trò của probe, matcher và giới hạn của ví dụ mẫu |
-| 7 | Mở rộng repository và metadata | Bổ sung truy vấn báo cáo không phù hợp tên phương thức | Đặt đúng phần hợp đồng, phần triển khai và thông tin mapping |
-| 8 | Auditing và ranh giới theo store | Theo dõi ai tạo, ai sửa, thời điểm thay đổi | Phân biệt annotation, cấu hình kích hoạt và bảo đảm thực tế |
+| 1 | Domain, aggregates, and identity | Identify customer, product, order, and order line | Explain which data is a reference and which is a snapshot |
+| 2 | Repository and CRUD | Save, read by ID, check existence, and delete test data | Distinguish domain type, ID type, and return-value meaning |
+| 3 | Derived queries | Find customers by email, filter products, find orders by customer | Read method names as conditions on Java properties |
+| 4 | Pagination and sorting | View newest orders, browse lists slice by slice | Choose `Page` or `Slice`, with deterministic ordering |
+| 5 | Projections | Return only display columns for the product list | Distinguish result shape from query optimization guarantees |
+| 6 | Query by Example | Build a product filter from optional fields | Understand probe, matcher roles, and sample-based limits |
+| 7 | Repository extensions and metadata | Add a reporting query unsuitable for a method name | Place contracts, implementations, and mapping metadata properly |
+| 8 | Auditing and per-store boundaries | Track who created, who modified, and when changes occurred | Distinguish annotations, enablement config, and actual guarantees |
 
-Không cần chờ hoàn thành mọi chặng mới đọc được dữ liệu. Ngay từ chặng CRUD đã có thể thao tác trên domain nhỏ. Các chặng sau làm rõ cách biểu đạt, tổ chức và kiểm soát hành vi của những thao tác đó.
+You do not need to finish every stage before reading data. Already in the CRUD stage you can operate on the small domain. Later stages clarify how to express, structure, and control the behavior of those operations.
 
-## 4. Chốt mô hình domain trước khi viết repository
+## 4. Finalize the domain model before writing repositories
 
-### 4.1. Ba aggregate chính và một giá trị nằm trong đơn hàng
+### 4.1. Three main aggregates and one value embedded in orders
 
 ```text
 Customer
@@ -88,32 +88,32 @@ OrderLine
   quantity
 ```
 
-Trong mô hình thực hành này:
+In this practice model:
 
-- `Customer`, `Product` và `PurchaseOrder` là các aggregate root được truy cập qua repository riêng.
-- `OrderLine` thuộc nội dung một đơn hàng, không có repository độc lập.
-- `PurchaseOrder.customerId` tham chiếu tới khách hàng.
-- `OrderLine.productId` tham chiếu tới sản phẩm.
-- `productName` và `unitPrice` trên dòng hàng là bản chụp tại thời điểm lập đơn.
+- `Customer`, `Product`, and `PurchaseOrder` are aggregate roots accessed through their own repositories.
+- `OrderLine` belongs to the contents of an order and has no independent repository.
+- `PurchaseOrder.customerId` references the customer.
+- `OrderLine.productId` references the product.
+- `productName` and `unitPrice` on an order line are snapshots captured when the order is placed.
 
-Đây là lựa chọn thiết kế cho ví dụ. Một hệ thống thực tế có thể có mô hình khác, nhưng phải xác định rõ ranh giới aggregate trước khi suy luận cách lưu và cập nhật.
+This is a design choice for the example. A production system may model things differently, yet aggregate boundaries must be defined clearly before reasoning about how to save and update data.
 
-Các tham chiếu ID thể hiện quan hệ nghiệp vụ. Commons không tự biến chúng thành join, cascade, khóa ngoại hoặc thao tác tải đối tượng liên quan. Mapping và khả năng hỗ trợ quan hệ do store module cùng thiết kế ứng dụng quyết định.
+ID references represent business relationships. Commons does not automatically turn them into joins, cascades, foreign keys, or related-object fetches. Mapping and relationship support are determined by the store module and application design.
 
-Tên lớp Java `PurchaseOrder` được dùng để phân biệt đối tượng đơn hàng với các khái niệm sắp xếp trong API. Tên bảng hoặc collection được cấu hình theo store.
+The Java class name `PurchaseOrder` is used to distinguish the order object from ordering/sorting concepts in APIs. Table or collection names are configured per store.
 
-### 4.2. Kiểu dữ liệu thống nhất
+### 4.2. Consistent data types
 
-| Thuộc tính | Kiểu Java dùng trong ví dụ | Quy ước |
+| Property | Java Type in Example | Convention |
 | --- | --- | --- |
-| ID của aggregate | `UUID` | Kiểu ID của repository tương ứng cũng là `UUID` |
-| `price`, `unitPrice`, `totalAmount` | `BigDecimal` | Tất cả tiền trong ví dụ dùng VND |
-| `quantity` | `int` | Lớn hơn 0 |
-| `stock` | `Integer` | Không âm; có thể để null trên đối tượng probe |
-| `active` | `Boolean` | Dữ liệu lưu có giá trị; probe có thể để null |
-| Thời điểm | `Instant` | Trao đổi và đối chiếu bằng mốc UTC |
-| Trạng thái đơn | `OrderStatus` | Enum của nghiệp vụ |
-| Người tạo, người sửa | `String` | Mã người dùng hoặc tác nhân hệ thống |
+| Aggregate ID | `UUID` | Corresponding repository ID type is also `UUID` |
+| `price`, `unitPrice`, `totalAmount` | `BigDecimal` | All monetary values in the example are in VND |
+| `quantity` | `int` | Greater than 0 |
+| `stock` | `Integer` | Non-negative; can be null on a probe object |
+| `active` | `Boolean` | Persisted data has a value; probe can leave it null |
+| Timestamps | `Instant` | Exchanged and compared in UTC |
+| Order status | `OrderStatus` | Business enum |
+| Creator, modifier | `String` | User ID or system actor identifier |
 
 ```java
 public enum OrderStatus {
@@ -123,30 +123,30 @@ public enum OrderStatus {
 }
 ```
 
-Sử dụng `BigDecimal` từ chuỗi, chẳng hạn `new BigDecimal("1200000")`, giúp tránh đưa sai số của số thực nhị phân vào tiền. Khi so sánh giá trị số, cần lưu ý `BigDecimal.equals` còn xét scale; `compareTo` phù hợp khi chỉ cần so sánh giá trị tiền theo quy ước đã chọn.
+Constructing `BigDecimal` from strings, such as `new BigDecimal("1200000")`, avoids introducing binary floating-point rounding errors into monetary values. When comparing numeric values, note that `BigDecimal.equals` also checks scale; `compareTo` is suitable when you only need to compare monetary amounts under your chosen convention.
 
-UUID cũng cần được store hỗ trợ hoặc chuyển đổi bằng cấu hình phù hợp. Tự cấp UUID cho đối tượng mới có thể ảnh hưởng cơ chế nhận biết đối tượng mới; cần xem chiến lược phát hiện trạng thái của module thay vì mặc định ID khác null nghĩa là bản ghi đã tồn tại.
+UUIDs must also be supported by the store or converted via appropriate configuration. Assigning UUIDs manually to new objects can affect new-entity detection; inspect the module's state-detection strategy rather than assuming a non-null ID means the record already exists.
 
-### 4.3. Những bất biến repository không tự bảo đảm
+### 4.3. Invariants repositories do not enforce on their own
 
-Quy ước nghiệp vụ của ví dụ:
+Business conventions of the example:
 
-- Email khách hàng và SKU sản phẩm phải duy nhất theo quy tắc chuẩn hóa đã chọn.
-- Giá không âm, số lượng đặt hàng dương.
-- Tổng tiền đơn bằng tổng `unitPrice × quantity` của các dòng hàng.
-- Chỉ đơn `DRAFT` mới được chuyển sang `PAID` hoặc `CANCELLED`.
-- Sản phẩm ngừng kinh doanh vẫn có thể xuất hiện trong đơn hàng lịch sử.
-- Việc trả lại hoặc hoàn tiền của đơn đã thanh toán nằm ngoài phạm vi mô hình này.
+- Customer email and product SKU must be unique under the chosen normalization rules.
+- Prices are non-negative; order quantities are positive.
+- Order total equals the sum of `unitPrice × quantity` across its lines.
+- Only `DRAFT` orders may transition to `PAID` or `CANCELLED`.
+- Discontinued products may still appear in historical orders.
+- Returns or refunds for paid orders are outside the scope of this model.
 
-Một phương thức `findByEmail` không tạo ràng buộc duy nhất. Một lần gọi `save` không tự kiểm tra tồn kho, tính lại tổng tiền hoặc ngăn chuyển trạng thái trái phép.
+A `findByEmail` method does not create a uniqueness constraint. A `save` call does not automatically verify stock, recompute order totals, or block illegal state transitions.
 
-Các yêu cầu này cần được đặt vào domain/service và được củng cố bằng ràng buộc, transaction hoặc cơ chế đồng thời phù hợp của store. Đặc biệt, thao tác “đọc tồn kho rồi ghi số mới” có thể sai khi nhiều yêu cầu chạy cùng lúc nếu không có biện pháp kiểm soát.
+These requirements must live in domain/service code and be reinforced with appropriate store constraints, transactions, or concurrency controls. In particular, a "read stock then write new value" sequence can fail under concurrent requests without proper control.
 
-## 5. Bộ dữ liệu tham chiếu
+## 5. Reference dataset
 
-Các mã `C-001`, `P-001`, `O-001` trong bảng là nhãn để dễ đọc. Trong code, dùng UUID thực tế và giữ ánh xạ cố định cho từng nhãn.
+Codes `C-001`, `P-001`, `O-001` in the tables are human-readable labels. In code, use actual UUIDs and keep a fixed mapping for each label.
 
-Ví dụ UUID ứng với `C-001`:
+Example UUID corresponding to `C-001`:
 
 ```java
 import java.util.UUID;
@@ -155,48 +155,48 @@ UUID customerMaiId =
         UUID.fromString("00000000-0000-0000-0000-000000000101");
 ```
 
-Có thể dành các đuôi `101–103` cho khách hàng, `201–203` cho sản phẩm và `301–304` cho đơn hàng. Nhãn ngắn trong bảng không thay đổi kiểu ID của repository thành `String`.
+You can reserve suffixes `101–103` for customers, `201–203` for products, and `301–304` for orders. Short labels in tables do not change the repository's ID type to `String`.
 
-### 5.1. Khách hàng
+### 5.1. Customers
 
-| Nhãn | Họ tên | Email | Hoạt động |
+| Label | Full Name | Email | Active |
 | --- | --- | --- | --- |
 | C-001 | Nguyễn Mai | mai@example.com | true |
 | C-002 | Trần An | an@example.com | true |
 | C-003 | Lê Linh | linh@example.com | false |
 
-### 5.2. Sản phẩm ở thời điểm quan sát hiện tại
+### 5.2. Products at the current observation point
 
-| Nhãn | SKU | Tên | Nhóm | Giá VND | Tồn kho | Đang kinh doanh |
+| Label | SKU | Name | Category | Price VND | Stock | Active |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| P-001 | KEY-001 | Bàn phím cơ | PHU_KIEN | 1.200.000 | 12 | true |
-| P-002 | MOU-001 | Chuột không dây | PHU_KIEN | 450.000 | 30 | true |
-| P-003 | MON-001 | Màn hình 24 inch | MAN_HINH | 3.500.000 | 0 | false |
+| P-001 | KEY-001 | Mechanical Keyboard | PHU_KIEN | 1,200,000 | 12 | true |
+| P-002 | MOU-001 | Wireless Mouse | PHU_KIEN | 450,000 | 30 | true |
+| P-003 | MON-001 | 24-inch Monitor | MAN_HINH | 3,500,000 | 0 | false |
 
-### 5.3. Đơn hàng
+### 5.3. Orders
 
-| Nhãn | Khách hàng | Trạng thái | Dòng hàng theo giá lúc lập đơn | Tổng VND | `createdAt` |
+| Label | Customer | Status | Lines at placement prices | Total VND | `createdAt` |
 | --- | --- | --- | --- | ---: | --- |
-| O-001 | C-001 | PAID | P-001 × 1; P-002 × 2 | 2.100.000 | 2026-01-10T08:00:00Z |
-| O-002 | C-001 | DRAFT | P-002 × 1 | 450.000 | 2026-01-11T08:00:00Z |
-| O-003 | C-002 | PAID | P-003 × 1 | 3.500.000 | 2026-01-12T08:00:00Z |
-| O-004 | C-002 | CANCELLED | P-001 × 2 | 2.400.000 | 2026-01-12T08:00:00Z |
+| O-001 | C-001 | PAID | P-001 × 1; P-002 × 2 | 2,100,000 | 2026-01-10T08:00:00Z |
+| O-002 | C-001 | DRAFT | P-002 × 1 | 450,000 | 2026-01-11T08:00:00Z |
+| O-003 | C-002 | PAID | P-003 × 1 | 3,500,000 | 2026-01-12T08:00:00Z |
+| O-004 | C-002 | CANCELLED | P-001 × 2 | 2,400,000 | 2026-01-12T08:00:00Z |
 
-P-003 đã được bán trước khi ngừng kinh doanh. Vì thế O-003 vẫn hợp lệ dù trạng thái sản phẩm hiện tại là `active = false`.
+P-003 was sold before being discontinued. Therefore O-003 remains valid even though the product's current state is `active = false`.
 
-Đơn hủy vẫn giữ tổng tiền và dòng hàng để theo dõi lịch sử. Khi tính doanh thu trong bài, chỉ lấy đơn `PAID`; không cộng tất cả đơn có `totalAmount` khác 0.
+Cancelled orders retain their total amount and lines for historical tracking. When calculating revenue in this lesson, include only `PAID` orders; do not sum every order with a non-zero `totalAmount`.
 
-Tồn kho trong bảng là ảnh chụp hiện tại, không phải số lượng ban đầu trước tất cả đơn hàng. Không dùng bảng này để tự suy ngược một quy trình trừ tồn kho chưa được định nghĩa.
+Stock figures in the table are a current snapshot, not the initial inventory before all orders. Do not use this table to reverse-engineer an undefined stock-deduction workflow.
 
-### 5.4. Cách giữ dữ liệu thực hành nhất quán
+### 5.4. Keeping practice data consistent
 
-Nạp bộ dữ liệu trong môi trường thử nghiệm riêng và đưa về trạng thái ban đầu trước khi kiểm tra một chặng có thay đổi dữ liệu. Không dùng thao tác xóa toàn bộ repository trên môi trường dùng chung để tiện làm bài.
+Load the dataset in a dedicated test environment and reset to the initial state before testing any stage that mutates data. Do not wipe an entire repository on a shared environment for convenience.
 
-Đối với chặng auditing, có thể để cơ chế auditing điền thời gian khi lưu thay vì cố định các mốc trên. Khi đó, các kết quả phụ thuộc thời gian phải dùng mốc được tạo trong lần thực hành đó. Không đồng thời đòi thời gian tự động bằng “hiện tại” và đòi nó trùng một fixture lịch sử.
+For the auditing stage, you can let the auditing mechanism populate timestamps on save instead of fixing the timestamps above. In that case, time-dependent assertions must use timestamps generated during that run. Do not simultaneously expect auto-populated "current" timestamps and expect them to match historical fixture timestamps.
 
-## 6. Chặng 1–2: đọc domain và làm chủ CRUD
+## 6. Stages 1–2: reading the domain and mastering CRUD
 
-### 6.1. Bắt đầu từ hợp đồng nhỏ
+### 6.1. Starting from a small contract
 
 ```java
 import java.util.Optional;
@@ -211,52 +211,52 @@ public interface CustomerRepository
 }
 ```
 
-Trong `CrudRepository<Customer, UUID>`:
+In `CrudRepository<Customer, UUID>`:
 
-- `Customer` là kiểu aggregate được repository quản lý.
-- `UUID` là kiểu định danh.
-- `save`, `findById`, `existsById`, `findAll` và các thao tác xóa thuộc hợp đồng CRUD.
-- `findByEmail` là phương thức truy vấn bổ sung, được học kỹ hơn ở chặng kế tiếp.
+- `Customer` is the aggregate type managed by the repository.
+- `UUID` is the identifier type.
+- `save`, `findById`, `existsById`, `findAll`, and delete operations belong to the CRUD contract.
+- `findByEmail` is an added query method, explored further in the next stage.
 
-`CrudRepository.findAll()` trả về `Iterable<Customer>`. Không ép kiểu kết quả thành `List<Customer>` chỉ vì dữ liệu mẫu nhỏ. Nếu cần hợp đồng trả về danh sách, lựa chọn interface hỗ trợ danh sách hoặc chuyển đổi tường minh theo API đang dùng.
+`CrudRepository.findAll()` returns `Iterable<Customer>`. Do not cast the result to `List<Customer>` just because the sample dataset is small. If you need a contract returning a list, choose a list-supporting interface or convert explicitly according to the API in use.
 
 ```java
 Optional<Customer> result = customers.findById(customerMaiId);
 
 Customer customer = result.orElseThrow(
-        () -> new IllegalArgumentException("Không tìm thấy khách hàng")
+        () -> new IllegalArgumentException("Customer not found")
 );
 ```
 
-Ví dụ giả định `customers` là repository bean đã được inject. Không gọi `get()` trên `Optional` khi chưa xử lý trường hợp không tìm thấy.
+This example assumes `customers` is an injected repository bean. Do not call `get()` on `Optional` without handling the empty case.
 
-### 6.2. Thao tác ghi và giá trị trả về
+### 6.2. Write operations and return values
 
-Khi tạo hoặc sửa khách hàng, sử dụng đối tượng do `save` trả về:
+When creating or updating a customer, use the object returned by `save`:
 
 ```java
 Customer saved = customers.save(customer);
 ```
 
-Không giả định mọi store luôn trả về đúng instance đầu vào hoặc đều ghi xuống kho dữ liệu tại cùng thời điểm. Cách phát hiện đối tượng mới, chuyển đổi dữ liệu và theo dõi trạng thái thuộc phần tích hợp của store module.
+Do not assume every store always returns the exact input instance or writes to the data store at the exact same moment. New-object detection, data conversion, and state tracking belong to the store module's integration.
 
-Không dùng UUID bất kỳ để thay thế cho một ID chưa tồn tại rồi suy luận `save` chắc chắn thực hiện đúng một câu lệnh insert. Hãy chọn và cấu hình rõ chiến lược định danh, phát hiện đối tượng mới cho môi trường thực hành.
+Do not substitute an arbitrary unused UUID for a non-existent ID and infer that `save` is guaranteed to run an insert statement. Explicitly choose and configure the ID and new-entity detection strategy for your practice environment.
 
-### 6.3. Bài thực hành và kết quả mong đợi
+### 6.3. Practice tasks and expected results
 
-1. Đọc C-001 bằng UUID tương ứng: nhận khách hàng Nguyễn Mai.
-2. Đọc một UUID không có trong fixture: nhận `Optional.empty()`.
-3. Đổi tên hiển thị C-001, lưu và đọc lại: kiểm tra tên mới.
-4. Tạo một khách hàng thử có email riêng, lấy ID từ kết quả lưu, xóa rồi đọc lại: không còn kết quả.
-5. Khôi phục fixture trước chặng tiếp theo.
+1. Read C-001 by its corresponding UUID: receive customer Nguyễn Mai.
+2. Read a UUID not present in the fixture: receive `Optional.empty()`.
+3. Change C-001's display name, save, and read back: verify the new name.
+4. Create a test customer with a unique email, take the ID from the saved result, delete it, and read again: no result remains.
+5. Restore the fixture before the next stage.
 
-Dùng một bản ghi thử chưa được đơn hàng tham chiếu cho bài tập xóa. Quy tắc có được xóa khách hàng có đơn hàng hay không là quyết định nghiệp vụ và ràng buộc lưu trữ riêng.
+Use a test record not referenced by any order for the delete exercise. Whether a customer with existing orders may be deleted is a separate business decision and storage constraint.
 
-Đạt chặng này khi bạn giải thích được cả trường hợp tìm thấy và không tìm thấy, đồng thời không gắn ý nghĩa nghiệp vụ như “khách đang hoạt động” vào phép kiểm tra `existsById`.
+You pass this stage when you can explain both found and not-found cases, and avoid attaching business meaning such as "active customer" to an `existsById` check.
 
-## 7. Chặng 3: chuyển câu hỏi thành derived query
+## 7. Stage 3: turning questions into derived queries
 
-### 7.1. Tìm theo thuộc tính Java
+### 7.1. Querying by Java properties
 
 ```java
 import java.util.List;
@@ -273,22 +273,22 @@ public interface ProductRepository
 }
 ```
 
-Đọc tên phương thức theo từng phần:
+Read the method name piece by piece:
 
-| Thành phần | Ý nghĩa |
+| Segment | Meaning |
 | --- | --- |
-| `findBy` | Bắt đầu biểu đạt điều kiện truy vấn |
-| `ActiveTrue` | Thuộc tính `active` có giá trị true |
-| `AndCategory` | Kết hợp với điều kiện bằng trên `category` |
-| `OrderByPriceAsc` | Sắp xếp theo `price` tăng dần |
+| `findBy` | Begins expressing query conditions |
+| `ActiveTrue` | Property `active` equals true |
+| `AndCategory` | Combines with equality condition on `category` |
+| `OrderByPriceAsc` | Sorts by `price` ascending |
 
-Với đối số `"PHU_KIEN"`, bộ dữ liệu mẫu cho kết quả P-002 rồi P-001.
+With argument `"PHU_KIEN"`, the sample dataset yields P-002 then P-001.
 
-Tên phương thức tham chiếu thuộc tính domain như `category` và `price`, không phải tên cột hay tên trường lưu trữ sau khi mapping. Nếu Java có thuộc tính `unitPrice` được lưu thành `unit_price`, derived query vẫn được khai báo theo thuộc tính Java.
+Method names reference domain properties such as `category` and `price`, not post-mapping storage column or field names. If Java has a `unitPrice` property stored as `unit_price`, derived queries are still declared using the Java property.
 
-Việc hỗ trợ keyword và cách so khớp cần được kiểm tra theo store module. Không mặc định mọi phép toán trên chuỗi, quan hệ lồng nhau hoặc biểu thức đều được hỗ trợ như nhau.
+Keyword support and matching behavior must be verified per store module. Do not assume all string operations, nested relationships, or expressions are supported identically.
 
-### 7.2. Tìm đơn theo khách hàng và trạng thái
+### 7.2. Finding orders by customer and status
 
 ```java
 import java.util.List;
@@ -306,29 +306,29 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-| Yêu cầu | Kết quả |
+| Request | Result |
 | --- | --- |
-| Khách C-001, trạng thái PAID | O-001 |
-| Khách C-001, trạng thái DRAFT | O-002 |
-| Khách C-003, trạng thái PAID | Danh sách rỗng |
+| Customer C-001, status PAID | O-001 |
+| Customer C-001, status DRAFT | O-002 |
+| Customer C-003, status PAID | Empty list |
 
-Ở đây `customerId` là một thuộc tính trực tiếp của `PurchaseOrder`. Không suy diễn rằng phương thức đang join sang `Customer` để lọc theo email.
+Here `customerId` is a direct property of `PurchaseOrder`. Do not assume the method joins to `Customer` to filter by email.
 
-Các ví dụ `List` phù hợp với fixture nhỏ. Với danh sách có thể tăng lớn, bổ sung giới hạn hoặc phân trang thay vì tải toàn bộ dữ liệu về bộ nhớ.
+The `List` examples suit small fixtures. For collections that can grow large, add limits or pagination instead of loading all records into memory.
 
-### 7.3. Điểm kiểm tra
+### 7.3. Checkpoint
 
-Bạn cần trả lời được: “Tại sao `findByEmail` trả `Optional<Customer>` không đủ bảo đảm email duy nhất?”
+You should be able to answer: "Why is `findByEmail` returning `Optional<Customer>` insufficient to guarantee unique emails?"
 
-Kiểu trả về biểu đạt kỳ vọng tối đa một kết quả. Ràng buộc duy nhất phải được thiết kế và thực thi tại lớp phù hợp; nhiều kết quả thực tế có thể làm truy vấn đơn thất bại.
+The return type expresses an expectation of at most one result. Uniqueness constraints must be designed and enforced at the appropriate layer; multiple actual matches can cause a single-result query to fail.
 
-## 8. Chặng 4: phân trang và sắp xếp có thể kiểm chứng
+## 8. Stage 4: verifiable pagination and sorting
 
-### 8.1. Bổ sung yêu cầu phân trang cho truy vấn
+### 8.1. Adding pagination requests to queries
 
-Mở rộng `PurchaseOrderRepository` bằng các phương thức:
+Extend `PurchaseOrderRepository` with these methods:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -346,7 +346,7 @@ Slice<PurchaseOrder> findByStatus(
 );
 ```
 
-Các chữ ký này nằm trong interface repository, không phải các phương thức độc lập ở cấp tệp Java.
+These signatures belong inside the repository interface, not as standalone top-level methods in a Java file.
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -361,33 +361,33 @@ Pageable firstPage = PageRequest.of(
 );
 ```
 
-Chỉ số trang bắt đầu từ 0. Với kích thước 1, truy vấn `findByCustomerId(customerMaiId, firstPage)` trả O-002 ở trang đầu và cho biết tổng cộng có 2 đơn của C-001. Trang kế tiếp trả O-001.
+Page indices start at 0. With size 1, `findByCustomerId(customerMaiId, firstPage)` returns O-002 on the first page and reports 2 total orders for C-001. The next page returns O-001.
 
-Ví dụ giả định truy vấn phân trang này được store module hỗ trợ.
+The example assumes this paginated query is supported by the store module.
 
-### 8.2. Vì sao có thêm ID trong thứ tự?
+### 8.2. Why include ID in the sort order?
 
-O-003 và O-004 có cùng `createdAt`. Chỉ sắp xếp theo thời gian chưa xác định thứ tự giữa chúng. Thêm `id` làm tiêu chí phân định để có thứ tự đầy đủ trên tập dữ liệu không thay đổi.
+O-003 and O-004 share the same `createdAt`. Sorting only by timestamp does not determine the relative order between them. Adding `id` as a tie-breaker establishes a total order over an unchanging dataset.
 
-Cách so sánh UUID cụ thể phụ thuộc biểu diễn và kho dữ liệu. Điều cần đạt là store thực hiện được tiêu chí phân định đã chọn và ứng dụng sử dụng nhất quán thứ tự đó.
+Exact UUID comparison ordering depends on representation and data store. What matters is that the store executes the chosen tie-breaker criterion and the application uses that ordering consistently.
 
-Thứ tự đầy đủ vẫn không tạo ảnh chụp nhất quán qua nhiều yêu cầu HTTP. Nếu có đơn mới chen vào trong lúc người dùng chuyển trang, phân trang theo offset vẫn có thể bị dịch chuyển. Tình huống đó cần chiến lược truy cập và bảo đảm nhất quán riêng.
+A total order still does not create a consistent snapshot across multiple HTTP requests. If a new order is inserted while a user navigates pages, offset-based pagination can still shift. That scenario requires dedicated access strategies and consistency guarantees.
 
-### 8.3. Chọn Page hay Slice theo nhu cầu
+### 8.3. Choosing Page vs. Slice by requirement
 
-| Nhu cầu giao diện | Hợp đồng phù hợp để cân nhắc | Điều cần hiểu |
+| UI Requirement | Suitable contract to consider | What to understand |
 | --- | --- | --- |
-| Hiển thị tổng số đơn và tổng số trang | `Page<T>` | Có thể cần thao tác đếm bổ sung |
-| Chỉ cần biết còn dữ liệu phía sau hay không | `Slice<T>` | Không cung cấp hợp đồng tổng số phần tử |
-| Danh sách nhỏ đã có giới hạn rõ | `List<T>` | Không tự mang metadata phân trang |
+| Display total order count and total pages | `Page<T>` | May require an additional count operation |
+| Only need to know whether more data follows | `Slice<T>` | Provides no total element count contract |
+| Small explicitly bounded list | `List<T>` | Carries no pagination metadata |
 
-Không khẳng định mọi lần trả `Page` luôn phát sinh đúng hai truy vấn. Hạ tầng có thể tối ưu hoặc suy ra một số thông tin trong từng trường hợp; điều cần đánh giá là tổng chi phí của truy vấn thực tế.
+Do not claim every `Page` return always triggers exactly two queries. Infrastructure may optimize or infer certain details depending on the case; what you must evaluate is the total cost of the actual query.
 
-Commons cung cấp các kiểu phân trang và sắp xếp. Store module quyết định cách chuyển yêu cầu đó thành thao tác truy cập kho dữ liệu.
+Commons provides the pagination and sorting types. The store module decides how to translate those requests into data-store operations.
 
-## 9. Chặng 5: dùng projection cho danh sách sản phẩm
+## 9. Stage 5: using projections for the product list
 
-Màn hình danh sách chỉ cần ID, tên và giá. Có thể biểu đạt hình dạng đó bằng một interface:
+The list screen only needs ID, name, and price. You can express that shape with an interface:
 
 ```java
 import java.math.BigDecimal;
@@ -403,34 +403,34 @@ public interface ProductSummary {
 }
 ```
 
-Bổ sung vào `ProductRepository`:
+Add to `ProductRepository`:
 
 ```java
 List<ProductSummary> findByActiveTrueOrderByPriceAsc();
 ```
 
-Với fixture, kết quả gồm:
+Against the fixture, the results are:
 
-| Thứ tự | Sản phẩm | Giá VND |
+| Order | Product | Price VND |
 | --- | --- | ---: |
-| 1 | P-002 — Chuột không dây | 450.000 |
-| 2 | P-001 — Bàn phím cơ | 1.200.000 |
+| 1 | P-002 — Wireless Mouse | 450,000 |
+| 2 | P-001 — Mechanical Keyboard | 1,200,000 |
 
-Các getter khớp với tên thuộc tính domain. Projection mô tả dữ liệu mà người gọi muốn nhận; nó không làm phát sinh một aggregate mới để lưu bằng repository riêng.
+Getters match domain property names. A projection describes the data the caller wants to receive; it does not create a new aggregate to save through a separate repository.
 
-Điểm cần kiểm chứng khi thực hành:
+Points to verify during practice:
 
-- Kết quả có đúng các giá trị mong muốn hay không.
-- Store hỗ trợ kiểu projection đang dùng thế nào.
-- Truy vấn có thực sự giảm dữ liệu đọc từ kho hay chỉ thay hình dạng kết quả ở phía Java.
+- Whether the results contain the exact expected values.
+- How the store supports the projection type in use.
+- Whether the query actually reduces data read from the store or only reshapes results on the Java side.
 
-Không suy ra từ việc interface có ba getter rằng mọi store chắc chắn chỉ đọc ba trường. Những tối ưu liên quan đến projection, thuộc tính lồng nhau hoặc biểu thức phụ thuộc phần triển khai cụ thể.
+Do not conclude from an interface having three getters that every store is guaranteed to read only three fields. Optimizations involving projections, nested properties, or expressions depend on the specific implementation.
 
-## 10. Chặng 6: bộ lọc tùy chọn bằng Query by Example
+## 10. Stage 6: optional filtering with Query by Example
 
-### 10.1. Ghép thêm hợp đồng hỗ trợ
+### 10.1. Composing the supporting contract
 
-Ở chặng này, mở rộng khai báo `ProductRepository` đã có:
+In this stage, extend the existing `ProductRepository` declaration:
 
 ```java
 import java.util.UUID;
@@ -442,15 +442,15 @@ public interface ProductRepository
         extends CrudRepository<Product, UUID>,
                 QueryByExampleExecutor<Product> {
 
-    // Giữ các phương thức truy vấn đã thêm ở chặng trước.
+    // Keep the query methods added in the previous stage.
 }
 ```
 
-Việc ghép `QueryByExampleExecutor` chỉ có ý nghĩa khi store module thực hành hỗ trợ cơ chế này.
+Adding `QueryByExampleExecutor` is meaningful only when the practice store module supports this mechanism.
 
-### 10.2. Tạo probe và matcher
+### 10.2. Creating the probe and matcher
 
-Giả định `Product` có constructor không đối số cùng getter/setter cho các thuộc tính:
+Assuming `Product` has a no-arg constructor and getters/setters for properties:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -469,25 +469,25 @@ Example<Product> example = Example.of(probe, matcher);
 Iterable<Product> matches = products.findAll(example);
 ```
 
-Trong ví dụ, các thuộc tính không đặt trên probe như `name`, `sku`, `price` và `stock` phải để null. Không khởi tạo mặc định `stock = 0` hoặc `price = BigDecimal.ZERO` trong probe rồi mong matcher tự hiểu đó là “không lọc”.
+In this example, unset properties on the probe such as `name`, `sku`, `price`, and `stock` must stay null. Do not initialize defaults like `stock = 0` or `price = BigDecimal.ZERO` in the probe and expect the matcher to treat them as "unfiltered."
 
-Nếu dùng kiểu nguyên thủy `boolean`, giá trị mặc định false không biểu đạt được “chưa chọn điều kiện”. Kiểu `Boolean` cho phép phân biệt null, true và false trên probe. Vẫn có thể dùng primitive khi có cấu hình bỏ qua thuộc tính rõ ràng, nhưng phải kiểm soát điều kiện được đưa vào truy vấn.
+If you use primitive `boolean`, its default `false` cannot represent "no filter selected." Using `Boolean` distinguishes null, true, and false on the probe. Primitives can still be used with explicit path-ignore configuration, provided you control which conditions enter the query.
 
-Kết quả mong đợi là **tập** P-001 và P-002. Ví dụ không yêu cầu sắp xếp nên không khẳng định thứ tự hai sản phẩm. Muốn có thứ tự, truyền thêm yêu cầu sắp xếp bằng API được hỗ trợ.
+The expected result is the **set** P-001 and P-002. Because the example requests no sorting, do not assert a fixed order between the two products. If ordering is needed, pass a sort request via a supported API.
 
-### 10.3. Biết điểm dừng của Query by Example
+### 10.3. Knowing where Query by Example stops
 
-Một probe có giá `500000` không tự mang nghĩa “giá lớn hơn 500000”. Query by Example phù hợp với những điều kiện so khớp mà matcher và store hỗ trợ; nó không thay thế mọi dạng biểu thức truy vấn.
+A probe with price `500000` does not mean "price greater than 500000." Query by Example fits matching conditions supported by the matcher and store; it does not replace all query expression forms.
 
-Nếu bộ lọc cần khoảng giá, nhóm điều kiện phức tạp hoặc báo cáo tổng hợp, hãy chọn derived query thích hợp, cơ chế truy vấn riêng của store hoặc repository fragment.
+If a filter needs price ranges, complex condition groups, or aggregate reports, choose an appropriate derived query, a store-specific query mechanism, or a repository fragment.
 
-Đạt chặng này khi bạn chỉ ra được chính xác thuộc tính nào đang tham gia điều kiện, thay vì coi probe là một đối tượng có thể điền tùy ý.
+You pass this stage when you can pinpoint exactly which properties participate in the condition, rather than treating the probe as a free-form object.
 
-## 11. Chặng 7: mở rộng repository và đọc metadata đúng mục đích
+## 11. Stage 7: extending repositories and reading metadata purposefully
 
-### 11.1. Một yêu cầu báo cáo có hợp đồng rõ ràng
+### 11.1. A reporting requirement with an explicit contract
 
-Yêu cầu mới: tính tổng giá trị các đơn đang ở trạng thái `PAID`, có `createdAt` trong khoảng từ `fromInclusive` đến trước `toExclusive`.
+New requirement: compute the total value of orders currently in `PAID` status whose `createdAt` falls from `fromInclusive` up to before `toExclusive`.
 
 ```java
 import java.math.BigDecimal;
@@ -502,66 +502,66 @@ public interface PaidOrderReport {
 }
 ```
 
-Quy ước của phương thức:
+Method conventions:
 
-- Khoảng thời gian là `[fromInclusive, toExclusive)`.
-- Chỉ cộng đơn `PAID`.
-- Không có đơn phù hợp thì trả `BigDecimal.ZERO`.
-- Hai mốc không null và mốc đầu phải nhỏ hơn mốc cuối.
-- Kết quả dùng cùng đơn vị VND với domain.
+- Time interval is `[fromInclusive, toExclusive)`.
+- Sum only `PAID` orders.
+- Return `BigDecimal.ZERO` when no matching orders exist.
+- Both bounds are non-null and start is earlier than end.
+- Result uses the same VND currency unit as the domain.
 
-Cho `PurchaseOrderRepository` kế thừa thêm `PaidOrderReport`, rồi cung cấp implementation fragment phù hợp với store. Theo quy ước mặc định của hạ tầng fragment, implementation có thể mang tên `PaidOrderReportImpl` và nằm trong phạm vi được phát hiện.
+Make `PurchaseOrderRepository` extend `PaidOrderReport` as well, then provide a fragment implementation suited to the store. Under the fragment infrastructure's default naming convention, the implementation can be named `PaidOrderReportImpl` within the discoverable package scope.
 
-Implementation JPA có thể sử dụng `EntityManager`; implementation MongoDB có thể dùng cơ chế aggregation qua hạ tầng MongoDB. Không có một đoạn mã tổng hợp duy nhất mà Commons tự biến thành mọi ngôn ngữ truy vấn.
+A JPA implementation can use `EntityManager`; a MongoDB implementation can use aggregation via MongoDB infrastructure. There is no single generic aggregation snippet that Commons automatically translates into every query language.
 
-Với khoảng:
+For the interval:
 
 ```text
 fromInclusive = 2026-01-10T00:00:00Z
 toExclusive   = 2026-01-13T00:00:00Z
 ```
 
-Kết quả mong đợi là:
+The expected result is:
 
 ```text
 O-001 + O-003
-= 2.100.000 + 3.500.000
-= 5.600.000 VND
+= 2,100,000 + 3,500,000
+= 5,600,000 VND
 ```
 
-O-002 và O-004 không tham gia vì không ở trạng thái `PAID`.
+O-002 and O-004 are excluded because they are not in `PAID` status.
 
-Đây là báo cáo theo **thời điểm tạo đơn**, không phải thời điểm thanh toán. Nếu nghiệp vụ muốn doanh thu theo ngày nhận thanh toán, domain cần thêm thông tin như `paidAt` và có thể cần mô hình giao dịch thanh toán riêng.
+This report is based on **order creation time**, not payment time. If the business wants revenue by payment date, the domain needs fields such as `paidAt` and possibly a dedicated payment transaction model.
 
-Viết hợp đồng trước giúp phát hiện điểm thiếu của domain sớm hơn việc cố kéo dài tên phương thức truy vấn.
+Writing the contract first surfaces domain gaps earlier than trying to stretch a derived query method name.
 
-### 11.2. Phân biệt ba loại metadata
+### 11.2. Distinguishing three kinds of metadata
 
-| Loại thông tin | Ví dụ trong bài | Dùng để làm gì |
+| Metadata Type | Example in This Lesson | Purpose |
 | --- | --- | --- |
-| Repository metadata | Domain type là `PurchaseOrder`, ID type là `UUID` | Hạ tầng hiểu cấu trúc hợp đồng repository |
-| Mapping metadata | Định danh, tên bảng/collection, chuyển đổi UUID hoặc enum | Store ánh xạ đối tượng với dữ liệu lưu trữ |
-| Auditing metadata | `createdAt`, `createdBy`, `lastModifiedAt` | Ứng dụng theo dõi dấu vết tạo và thay đổi |
+| Repository metadata | Domain type is `PurchaseOrder`, ID type is `UUID` | Infrastructure understands the repository contract structure |
+| Mapping metadata | Identifier, table/collection name, UUID or enum conversion | Store maps objects to persisted data |
+| Auditing metadata | `createdAt`, `createdBy`, `lastModifiedAt` | Application tracks creation and modification trails |
 
-Commons có các abstraction như `RepositoryMetadata` và hạ tầng mapping dùng chung. Store module bổ sung ý nghĩa và cách xử lý riêng. Những thành phần này phục vụ công việc khác với các trường auditing trong bản ghi nghiệp vụ.
+Commons provides abstractions such as `RepositoryMetadata` and shared mapping infrastructure. Store modules add specific semantics and handling. These components serve different purposes from auditing fields inside business records.
 
-Khi làm bài mở rộng, hãy chỉ ra metadata nào implementation thực sự cần. Ví dụ, tổng hợp giá trị đơn có thể cần mapping của `totalAmount` và `status`; không có lý do mặc định phải tự viết một framework đọc toàn bộ metadata repository.
+When implementing the extension, pinpoint which metadata the implementation genuinely needs. For instance, summing order values may need the mapping of `totalAmount` and `status`; there is no default reason to write a custom framework inspecting all repository metadata.
 
-### 11.3. Điều kiện kết thúc chặng
+### 11.3. Stage completion criteria
 
-Bạn có thể:
+You should be able to:
 
-1. Viết được hợp đồng báo cáo, gồm cả dữ liệu rỗng và ranh giới thời gian.
-2. Ghép fragment vào repository cụ thể.
-3. Chọn implementation theo store.
-4. Đối chiếu kết quả 5.600.000 VND trên fixture.
-5. Giải thích vì sao chỉ khai báo phương thức tùy chỉnh chưa tạo ra implementation.
+1. Write the reporting contract, including empty-data and time-boundary rules.
+2. Compose the fragment into the concrete repository.
+3. Choose an implementation tailored to the store.
+4. Verify the 5,600,000 VND result against the fixture.
+5. Explain why declaring a custom method alone does not produce an implementation.
 
-## 12. Chặng 8: auditing và các bảo đảm cần kiểm chứng
+## 12. Stage 8: auditing and guarantees to verify
 
-### 12.1. Đánh dấu các trường theo dõi
+### 12.1. Marking tracked fields
 
-Trong `PurchaseOrder`, có thể khai báo:
+Inside `PurchaseOrder`, you can declare:
 
 ```java
 import java.time.Instant;
@@ -584,11 +584,11 @@ private String createdBy;
 private String lastModifiedBy;
 ```
 
-Đây là các khai báo field bên trong lớp domain, không phải một tệp Java độc lập.
+These are field declarations inside the domain class, not a standalone Java file.
 
-Annotation biểu đạt vai trò của trường. Để các trường được điền, phải kích hoạt auditing và tích hợp theo store. Chẳng hạn, JPA cần cấu hình auditing và entity listener thích hợp; MongoDB có cơ chế tích hợp auditing riêng.
+The annotations express field roles. For the fields to be populated, auditing must be enabled and integrated per store. For instance, JPA needs auditing configuration and appropriate entity listeners; MongoDB has its own auditing integration mechanism.
 
-### 12.2. Cung cấp người thực hiện cho môi trường thực hành
+### 12.2. Providing the actor for the practice environment
 
 ```java
 import java.util.Optional;
@@ -607,86 +607,85 @@ public class PracticeAuditorConfiguration {
 }
 ```
 
-Giá trị cố định `"learner"` giúp quan sát cơ chế trong môi trường thực hành. Ứng dụng thực tế cần lấy danh tính từ ngữ cảnh xác thực hoặc tác nhân hệ thống phù hợp. Bean này vẫn cần được cấu hình auditing của store sử dụng.
+The fixed value `"learner"` lets you observe the mechanism in a practice environment. Production applications must derive identity from an authentication context or appropriate system actor. This bean still needs to be picked up by the store's auditing configuration.
 
-Kiểu `AuditorAware<String>` khớp với kiểu `String` của `createdBy` và `lastModifiedBy` trong mô hình.
+The `AuditorAware<String>` type matches the `String` type of `createdBy` and `lastModifiedBy` in the model.
 
-### 12.3. Kịch bản kiểm tra
+### 12.3. Verification scenario
 
-1. Tạo một đơn thử ở trạng thái `DRAFT`, lưu qua repository và đọc lại.
-2. Quan sát `createdAt` và `createdBy`.
-3. Sửa đơn thông qua một đường cập nhật có hỗ trợ auditing.
-4. Lưu và đọc lại, kiểm tra `lastModifiedAt` và `lastModifiedBy`.
-5. Xác nhận các trường tạo ban đầu được giữ đúng theo cơ chế đã cấu hình.
+1. Create a test order in `DRAFT` status, save via repository, and read it back.
+2. Observe `createdAt` and `createdBy`.
+3. Modify the order through an update path that supports auditing.
+4. Save and read back; inspect `lastModifiedAt` and `lastModifiedBy`.
+5. Confirm initial creation fields are preserved according to the configured mechanism.
 
-Việc có điền các trường sửa đổi ngay khi tạo mới hay không phụ thuộc cấu hình auditing. Không viết kiểm tra dựa vào giả định chưa xác nhận.
+Whether modification fields are also populated upon initial creation depends on auditing configuration. Do not write assertions based on unverified assumptions.
 
-Auditing cũng không phải lịch sử đầy đủ của mọi phiên bản dữ liệu. Nó không tự ghi lại toàn bộ giá trị trước và sau thay đổi. Các thao tác bulk, native hoặc cập nhật đi vòng qua callback/listener có thể không kích hoạt auditing theo cùng cách.
+Auditing is also not a full history of all data versions. It does not automatically record complete before-and-after snapshots. Bulk operations, native statements, or updates bypassing callbacks/listeners may not trigger auditing in the same way.
 
-Nếu hai lần lưu diễn ra trong cùng độ phân giải của nguồn thời gian, timestamp có thể bằng nhau. Không dùng yêu cầu “lần sau luôn lớn hơn lần trước” như bằng chứng duy nhất rằng auditing đã chạy.
+If two saves occur within the same clock resolution, timestamps can be equal. Do not rely on "later timestamp strictly greater than earlier timestamp" as the sole proof that auditing ran.
 
-### 12.4. Kiểm tra giới hạn của store
+### 12.4. Checking store limits
 
-Trước khi đưa bài toán vào tình huống nhiều người dùng, cần làm rõ:
+Before taking the problem into a multi-user scenario, clarify:
 
-| Câu hỏi | Vì sao quan trọng |
+| Question | Why it matters |
 | --- | --- |
-| Thay đổi đơn và tồn kho có nằm trong cùng bảo đảm atomicity không? | Một lần lưu đơn không tự bao trùm mọi cập nhật sản phẩm |
-| Store có hỗ trợ optimistic locking theo cách đang dùng không? | Tránh ghi đè thay đổi khi có cập nhật đồng thời |
-| Truy vấn phân trang, QBE và projection được hỗ trợ đến đâu? | API chung không đồng nghĩa mọi cách kết hợp đều được thực hiện |
-| Index và ràng buộc duy nhất được tạo thế nào? | Code repository không tự chứng minh tính duy nhất hoặc hiệu năng |
-| Đường cập nhật nào kích hoạt auditing? | Cập nhật qua API khác có thể bỏ qua cơ chế theo dõi |
-| Kiểu ID, tiền và thời gian được chuyển đổi thế nào? | Mapping ảnh hưởng dữ liệu thực tế và phép so sánh |
+| Do order and stock updates share the same atomicity guarantee? | Saving an order does not automatically cover product updates |
+| Does the store support optimistic locking as used? | Prevents lost updates under concurrent modifications |
+| How far are pagination, QBE, and projections supported? | A shared API does not mean every combination executes identically |
+| How are indexes and unique constraints created? | Repository code alone does not prove uniqueness or performance |
+| Which update paths trigger auditing? | Updates via other APIs may bypass tracking mechanisms |
+| How are ID, money, and timestamp types converted? | Mapping affects actual stored data and comparisons |
 
-Các câu hỏi này gắn kiến thức Commons với store cụ thể mà không trộn lẫn hợp đồng chung và bảo đảm của hệ thống lưu trữ.
+These questions tie Commons knowledge to a specific store without conflating shared contracts and storage-system guarantees.
 
-## 13. Cách chia các buổi thực hành
+## 13. Organizing practice sessions
 
-Có thể tổ chức thành năm buổi, điều chỉnh thời lượng theo nền tảng hiện có:
+You can divide practice into five sessions, adjusting pacing to your current background:
 
-| Buổi | Trọng tâm | Sản phẩm đầu ra |
+| Session | Focus | Output Artifact |
 | --- | --- | --- |
-| 1 | Domain, mapping và CRUD | Ba aggregate, fixture cố định, đọc/ghi khách hàng |
-| 2 | Derived queries | Bộ phương thức tìm khách, sản phẩm và đơn với kết quả đối chiếu |
-| 3 | Phân trang, sắp xếp, projection | Danh sách sản phẩm gọn và danh sách đơn theo từng trang |
-| 4 | Query by Example, fragment và metadata | Bộ lọc sản phẩm tùy chọn, báo cáo tổng giá trị đơn PAID |
-| 5 | Auditing và khả năng của store | Kịch bản tạo/sửa có dấu vết và ghi nhận các giới hạn đã quan sát |
+| 1 | Domain, mapping, and CRUD | Three aggregates, fixed fixture, customer read/write |
+| 2 | Derived queries | Methods finding customers, products, and orders with verified results |
+| 3 | Pagination, sorting, projections | Compact product list and paged order list |
+| 4 | Query by Example, fragments, and metadata | Optional product filter, PAID order total report |
+| 5 | Auditing and store capabilities | Create/update trail scenario and documented observed limits |
 
-Mỗi buổi kết thúc bằng một thao tác có đầu vào, đầu ra và lý do giải thích. Khi đổi store để học tiếp, dùng lại yêu cầu nghiệp vụ và fixture logic, rồi kiểm tra lại mapping, truy vấn, transaction và auditing trên môi trường mới.
+Each session ends with an operation that has clear inputs, outputs, and explanation. When switching stores for further learning, reuse the business requirements and logical fixture, then re-verify mapping, queries, transactions, and auditing in the new environment.
 
-Không cần viết lại domain theo mọi tính năng của một store ngay từ đầu. Chỉ mở rộng mô hình khi một yêu cầu cụ thể, chẳng hạn thời điểm thanh toán hoặc kiểm soát đồng thời, thực sự cần thêm thông tin.
+You do not need to rewrite the domain for every feature of a store upfront. Expand the model only when a concrete requirement—such as payment timestamp or concurrency control—genuinely requires additional fields.
 
-## 14. Bài tổng hợp cuối lộ trình
+## 14. End-of-roadmap synthesis exercise
 
-Sau khi khôi phục đúng fixture, thực hiện lần lượt:
+After restoring the fixture accurately, execute in sequence:
 
-| Yêu cầu | Kết quả đối chiếu |
+| Request | Expected Reference Result |
 | --- | --- |
-| Tìm khách hàng bằng `mai@example.com` | C-001 |
-| Lọc sản phẩm đang kinh doanh thuộc PHU_KIEN, giá tăng dần | P-002, P-001 |
-| Lấy đơn của C-001 theo thời gian tạo giảm dần, trang 0, kích thước 1 | O-002; tổng số đơn là 2 nếu dùng `Page` |
-| Lấy danh sách tóm tắt sản phẩm đang kinh doanh | P-002 và P-001 với ID, tên, giá |
-| QBE với `category = PHU_KIEN`, `active = true` | Tập P-001, P-002 |
-| Tổng giá trị đơn PAID tạo từ ngày 10 đến trước ngày 13 tháng 1 năm 2026, theo UTC | 5.600.000 VND |
-| Tạo rồi sửa một đơn thử có auditing | Đọc lại được metadata theo cấu hình auditing |
+| Find customer by `mai@example.com` | C-001 |
+| Filter active products in PHU_KIEN, price ascending | P-002, P-001 |
+| Fetch C-001's orders by creation time descending, page 0, size 1 | O-002; total count is 2 when using `Page` |
+| Fetch summary list of active products | P-002 and P-001 with ID, name, price |
+| QBE with `category = PHU_KIEN`, `active = true` | Set P-001, P-002 |
+| Total value of PAID orders created from Jan 10 up to before Jan 13, 2026 UTC | 5,600,000 VND |
+| Create then update a test order with auditing | Read back metadata per auditing configuration |
 
-Nếu một kết quả khác bảng, trước hết đối chiếu trạng thái fixture, điều kiện lọc, kiểu dữ liệu và thứ tự. Sau đó xem mapping và truy vấn thực tế của store. Tránh thay đổi nhiều yếu tố cùng lúc vì sẽ khó nhận ra nguyên nhân.
+If a result differs from the table, first check fixture state, filter conditions, data types, and sort order. Then inspect the store's actual mapping and queries. Avoid changing multiple variables at once, as that makes isolating the cause harder.
 
-Tự giải thích thêm năm tình huống:
+Explain five more scenarios in your own words:
 
-1. Vì sao C-003 có thể tồn tại nhưng không có đơn hàng?
-2. Vì sao đơn O-003 vẫn giữ P-003 dù sản phẩm đã ngừng kinh doanh?
-3. Vì sao trả `Page` có thể tốn hơn trả `Slice`?
-4. Vì sao trường `stock = 0` trên probe có thể làm bộ lọc trả kết quả khác mong đợi?
-5. Vì sao có `@CreatedDate` chưa đủ để kết luận mọi đường ghi đều cập nhật thời gian?
+1. Why can C-003 exist yet have no orders?
+2. Why does order O-003 still retain P-003 even though the product is discontinued?
+3. Why can returning `Page` cost more than returning `Slice`?
+4. Why can `stock = 0` on a probe cause a filter to return unexpected results?
+5. Why is having `@CreatedDate` not enough to conclude every write path populates the timestamp?
 
-Trả lời bằng hợp đồng API, dữ liệu mẫu và hành vi của store đang dùng. Đây là cách kiểm tra mức hiểu bền vững hơn việc chỉ ghi nhớ tên annotation.
+Answer using API contracts, sample data, and the behavior of the store in use. That tests deeper understanding than memorizing annotation names.
 
-## 15. Kết quả cần mang theo khi học tiếp
+## 15. What to carry forward into later chapters
 
-Kết thúc lộ trình, bạn có một mô hình khách hàng–sản phẩm–đơn hàng nhất quán, một bộ dữ liệu có thể đối chiếu và một tập tình huống thực hành tăng dần độ khó.
+By the end of the roadmap, you have a consistent customer–product–order model, a verifiable reference dataset, and a progression of hands-on scenarios.
 
-Từ nền đó, repository biểu đạt cách truy cập aggregate; CRUD xử lý các thao tác cơ bản; derived query, phân trang, projection và Query by Example giúp biểu đạt nhu cầu đọc dữ liệu; fragment bổ sung hành vi truy vấn riêng; metadata và auditing giúp hiểu hạ tầng cùng dấu vết thay đổi.
+From that foundation, repositories express aggregate access; CRUD handles basic operations; derived queries, pagination, projections, and Query by Example express read needs; fragments add custom query behaviors; and metadata and auditing illuminate infrastructure and change trails.
 
-Mỗi khả năng đều cần được đặt vào đúng store module và ranh giới nghiệp vụ. Khi giữ được sự phân biệt này, bạn có thể tái sử dụng kiến thức Commons mà vẫn đánh giá đúng mapping, hiệu năng, tính nhất quán và giới hạn của kho dữ liệu đang chọn.
-
+Each capability belongs within the right store module and business boundary. Maintaining that distinction lets you reuse Commons knowledge while accurately evaluating mapping, performance, consistency, and limits of your chosen data store.

@@ -1,24 +1,24 @@
-# Mã hóa bất đối xứng bằng keystore, alias và cặp khóa
+# Asymmetric Encryption with Keystore, Alias, and Key Pair
 
-Spring Cloud Config Server có thể giải mã các giá trị cấu hình đã được mã hóa trước khi gửi chúng đến Config Client. Với mã hóa bất đối xứng, người tạo cấu hình dùng public key để mã hóa; private key tương ứng được giữ trong keystore ở Config Server và chỉ server mới dùng nó để giải mã. Cách làm này giúp lưu ciphertext trong Git mà không phải lưu private key cùng repository cấu hình.
+Spring Cloud Config Server can decrypt encrypted configuration values before sending them to Config Clients. With asymmetric encryption, the configuration author uses a public key to encrypt; the corresponding private key is held in a keystore on the Config Server and only the server uses it to decrypt. This allows storing ciphertext in Git without storing the private key alongside the configuration repository.
 
-Bài viết tập trung vào cách tạo cặp khóa RSA, đóng gói khóa trong keystore PKCS12, chọn alias, cấu hình Config Server, sử dụng các endpoint mã hóa/giải mã và đánh dấu giá trị bằng tiền tố {cipher}. Phần cuối trình bày cách kiểm tra, xoay vòng khóa và bảo vệ đường đi của secret trong hệ thống nhiều ứng dụng Spring Boot.
+This article focuses on generating an RSA key pair, packaging keys in a PKCS12 keystore, selecting an alias, configuring Config Server, using the encryption/decryption endpoints, and marking values with the `{cipher}` prefix. The final sections cover verification, key rotation, and protecting secret paths across multi-application Spring Boot systems.
 
-## 1. Mã hóa bất đối xứng trong Config Server
+## 1. Asymmetric encryption in Config Server
 
-Một cặp khóa bất đối xứng gồm:
+An asymmetric key pair consists of:
 
-- **Public key**: có thể phân phối cho pipeline hoặc nhóm tạo cấu hình; dùng để mã hóa dữ liệu.
-- **Private key**: phải được giữ bí mật; dùng để giải mã dữ liệu đã được mã hóa bằng public key tương ứng.
+- **Public key**: can be distributed to pipelines or teams authoring configuration; used to encrypt data.
+- **Private key**: must be kept secret; used to decrypt data encrypted with the corresponding public key.
 
-Luồng xử lý trong Spring Cloud Config:
+Processing flow in Spring Cloud Config:
 
 ~~~mermaid
 flowchart LR
-    A[Secret plaintext<br/>quy trình cấp secret] --> B[Public key]
+    A[Secret plaintext<br/>secret provisioning workflow] --> B[Public key]
     B --> C[Encrypt]
     C --> D[Ciphertext]
-    D --> E[Git repository<br/>property có tiền tố {cipher}]
+    D --> E[Git repository<br/>property with {cipher} prefix]
     E --> F[Config Server]
     K[Keystore<br/>private key + alias] --> F
     F --> G[Decrypt server-side]
@@ -26,66 +26,66 @@ flowchart LR
     H --> I[Config Client]
 ~~~
 
-Khi một giá trị được mã hóa, Git chỉ lưu ciphertext. Config Server đọc property source, nhận diện tiền tố mã hóa, dùng private key tương ứng để giải mã rồi trả giá trị đã giải mã trong Environment cho client.
+When a value is encrypted, Git stores only ciphertext. Config Server reads the property source, recognizes the encryption prefix, uses the corresponding private key to decrypt, and returns the decrypted value in the Environment to the client.
 
-Client không cần sở hữu private key. Điều này tập trung khả năng giải mã ở Config Server, nhưng cũng khiến server trở thành ranh giới bảo mật quan trọng: caller được phép đọc cấu hình có thể nhận secret đã giải mã thuộc application/profile mà caller được truy cập.
+Clients do not need to possess the private key. This centralizes decryption capability on the Config Server, but also makes the server an important security boundary: a caller authorized to read configuration can receive decrypted secrets belonging to any application/profile that caller is permitted to access.
 
-Mã hóa bất đối xứng bảo vệ dữ liệu khi lưu trong repository. Nó không thay thế HTTPS, xác thực client, phân quyền truy cập Config Server hoặc bảo vệ secret trong bộ nhớ và log của ứng dụng.
+Asymmetric encryption protects data while stored in the repository. It does not replace HTTPS, client authentication, Config Server access control, or protecting secrets in application memory and logs.
 
-## 2. Keystore, alias và cặp khóa
+## 2. Keystore, alias, and key pair
 
-Keystore là một kho chứa khóa và chứng thư. Với cấu hình mã hóa của Spring Cloud Config, keystore thường chứa một private key entry cùng chứng thư có public key tương ứng.
+A keystore is a container storing keys and certificates. For Spring Cloud Config encryption, the keystore typically holds a private key entry along with a certificate containing the corresponding public key.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| Keystore file | File chứa entry khóa, ví dụ định dạng PKCS12 |
-| Keystore password | Mật khẩu mở hoặc bảo vệ nội dung keystore |
-| Key password | Mật khẩu bảo vệ private key entry |
-| Alias | Tên định danh entry trong keystore |
-| Public key | Thành phần dùng để mã hóa |
-| Private key | Thành phần bí mật dùng để giải mã |
+| Keystore file | File holding key entries, such as in PKCS12 format |
+| Keystore password | Password to open or protect the keystore contents |
+| Key password | Password protecting the private key entry |
+| Alias | Identifier name of an entry in the keystore |
+| Public key | Component used for encryption |
+| Private key | Secret component used for decryption |
 
-Alias không phải mật khẩu và cũng không phải tên application. Nó là tên để Config Server chọn đúng key entry trong keystore. Một keystore có thể chứa nhiều entry; cấu hình alias xác định entry được dùng cho hoạt động mã hóa/giải mã hiện tại.
+An alias is neither a password nor an application name. It is the name Config Server uses to select the right key entry in the keystore. A keystore can contain multiple entries; the alias setting identifies which entry is used for the current encryption/decryption operations.
 
-Keystore PKCS12 là định dạng trao đổi phổ biến và được Java hỗ trợ. Khi tạo bằng keytool, công cụ tạo một cặp khóa cùng chứng thư tự ký chứa public key. Chứng thư ở đây là vật chứa public key cho chức năng mã hóa cấu hình; nó không tự động thay thế chứng thư TLS dùng để bảo vệ kết nối HTTPS.
+PKCS12 keystore is a common interchange format supported by Java. When generated with keytool, the tool creates a key pair along with a self-signed certificate containing the public key. The certificate here acts as a carrier for the public key for configuration encryption; it does not automatically replace the TLS certificate used to secure HTTPS connections.
 
-## 3. Tạo keystore RSA bằng keytool
+## 3. Generating an RSA keystore with keytool
 
-Có thể dùng keytool đi kèm JDK để tạo cặp khóa RSA:
+You can use keytool bundled with the JDK to generate an RSA key pair:
 
 ~~~bash
 keytool -genkeypair -alias config-encryption -keyalg RSA -keysize 3072 -storetype PKCS12 -keystore config-server.p12 -validity 3650
 ~~~
 
-Keytool sẽ hỏi mật khẩu keystore, thông tin chứng thư và mật khẩu của private key entry. Với PKCS12, một số cấu hình JDK/provider yêu cầu mật khẩu key entry trùng với mật khẩu keystore; dùng cùng một mật khẩu là lựa chọn tương thích phổ biến. Nếu môi trường hỗ trợ mật khẩu riêng, lưu chúng thành hai secret riêng.
+Keytool will prompt for the keystore password, certificate details, and the private key entry password. For PKCS12, some JDK/provider configurations require the key entry password to match the keystore password; using the same password is a common compatible choice. If your environment supports separate passwords, store them as two separate secrets.
 
-Các tham số chính:
+Key parameters:
 
-- -genkeypair tạo cặp khóa mới.
-- -alias config-encryption đặt tên entry.
-- -keyalg RSA chọn thuật toán RSA.
-- -keysize 3072 chọn kích thước khóa.
-- -storetype PKCS12 chọn định dạng keystore.
-- -keystore config-server.p12 đặt tên file.
-- -validity 3650 đặt thời hạn chứng thư tự ký theo ngày.
+- -genkeypair creates a new key pair.
+- -alias config-encryption names the entry.
+- -keyalg RSA selects the RSA algorithm.
+- -keysize 3072 selects the key size.
+- -storetype PKCS12 selects the keystore format.
+- -keystore config-server.p12 specifies the filename.
+- -validity 3650 sets the self-signed certificate validity period in days.
 
-Kích thước khóa cần tuân thủ chính sách mật mã của tổ chức. RSA 2048 bit là mức phổ biến tối thiểu trong nhiều môi trường; 3072 bit có thể được chọn khi chính sách yêu cầu biên an toàn cao hơn và hiệu năng cho phép. Không tự ý hạ kích thước khóa để xử lý lỗi tương thích.
+Key size must comply with organizational cryptographic policy. RSA 2048-bit is a common minimum in many environments; 3072-bit can be chosen when policy requires a higher security margin and performance permits. Do not arbitrarily lower key size to work around compatibility issues.
 
-Kiểm tra entry vừa tạo:
+Inspect the newly created entry:
 
 ~~~bash
 keytool -list -v -keystore config-server.p12 -alias config-encryption
 ~~~
 
-Xác nhận alias tồn tại, entry là loại private key entry và keystore mở được bằng mật khẩu đã chọn. Bảo vệ file keystore như một tài sản bí mật vì nó chứa private key. Không đưa file này vào Git, artifact chia sẻ hoặc Docker image công khai.
+Confirm the alias exists, the entry type is a private key entry, and the keystore opens with the chosen password. Protect the keystore file as a confidential asset because it contains the private key. Never place this file into Git, shared artifacts, or public Docker images.
 
-## 4. Cấu hình Config Server dùng keystore
+## 4. Configuring Config Server to use a keystore
 
-Config Server cần dependency hỗ trợ mã hóa của Spring Cloud Config và Spring Security RSA tương thích với release train đang dùng. Dependency management nên được quản lý bằng Spring Cloud BOM thay vì tự chọn phiên bản thư viện rời rạc.
+Config Server requires Spring Cloud Config encryption support and Spring Security RSA dependencies compatible with the active release train. Dependency management should be handled via the Spring Cloud BOM rather than picking disparate library versions manually.
 
-Ví dụ Maven dependency:
+Example Maven dependencies:
 
 ~~~xml
 <dependency>
@@ -98,7 +98,7 @@ Ví dụ Maven dependency:
 </dependency>
 ~~~
 
-Cấu hình Config Server:
+Config Server configuration:
 
 ~~~yaml
 server:
@@ -122,16 +122,16 @@ encrypt:
     secret: ${CONFIG_KEY_PASSWORD}
 ~~~
 
-Ý nghĩa các thuộc tính:
+Property meanings:
 
-- encrypt.key-store.location là vị trí keystore. Có thể dùng classpath location hoặc file URI; trong triển khai container nên dùng đường dẫn tuyệt đối được mount từ secret storage.
-- encrypt.key-store.password là mật khẩu keystore.
-- encrypt.key-store.alias là alias của key entry được chọn.
-- encrypt.key-store.secret là mật khẩu của private key entry.
+- encrypt.key-store.location is the keystore location. It can be a classpath location or a file URI; in container deployments, use an absolute path mounted from secret storage.
+- encrypt.key-store.password is the keystore password.
+- encrypt.key-store.alias is the alias of the selected key entry.
+- encrypt.key-store.secret is the password of the private key entry.
 
-Nếu PKCS12 được tạo với cùng mật khẩu cho store và key entry, có thể cấp cùng một secret cho hai biến môi trường. Nếu dùng mật khẩu riêng, cấp đúng từng giá trị. Tên biến môi trường chỉ là ví dụ; hãy dùng secret injection của nền tảng, không ghi giá trị thật vào file cấu hình được commit.
+If PKCS12 was created with the same password for both store and key entry, the same secret can be supplied to both environment variables. If separate passwords are used, provide each exact value. Environment variable names are examples only; use your platform's secret injection and never hardcode real values into committed configuration files.
 
-Lớp khởi động vẫn bật Config Server:
+The startup class still enables Config Server:
 
 ~~~java
 @SpringBootApplication
@@ -143,11 +143,11 @@ public class ConfigServerApplication {
 }
 ~~~
 
-Keystore chỉ cần có ở Config Server. Không mount private key vào Config Client. Nếu Config Server chạy nhiều replica, các replica cần dùng cùng bộ khóa đang hoạt động hoặc một cơ chế quản lý khóa thống nhất; nếu mỗi replica dùng key khác nhau, một client có thể nhận kết quả khác nhau tùy replica xử lý request.
+The keystore only needs to exist on the Config Server. Do not mount the private key into Config Clients. If Config Server runs multiple replicas, the replicas must use the same active key set or a unified key management mechanism; if each replica uses a different key, a client may receive different results depending on which replica handles the request.
 
-## 5. Đặt keystore trong container an toàn
+## 5. Placing the keystore securely in a container
 
-Với Docker, mount keystore từ thư mục secret được quản lý riêng:
+With Docker, mount the keystore from a separately managed secret directory:
 
 ~~~yaml
 services:
@@ -164,35 +164,35 @@ services:
       - "127.0.0.1:8888:8888"
 ~~~
 
-Đường dẫn ở bên trái là file trên host; đường dẫn bên phải là file trong container. Mount read-only để Config Server chỉ đọc keystore. Trong production, dùng Docker secrets, Kubernetes Secret được mã hóa tại rest, external secret operator hoặc secret manager của nền tảng thay cho thư mục local.
+The path on the left is the file on the host; the path on the right is the file inside the container. Mount read-only so Config Server can only read the keystore. In production, use Docker secrets, encrypted-at-rest Kubernetes Secrets, an external secret operator, or your platform's secret manager instead of local directories.
 
-Giới hạn quyền đọc file theo user chạy Config Server. Không copy keystore vào image bằng Dockerfile, vì private key có thể còn trong các image layer và registry history ngay cả khi file bị xóa ở layer sau. Không in biến môi trường chứa password trong log hoặc lệnh chẩn đoán.
+Restrict file read permissions to the user running Config Server. Never copy the keystore into an image via a Dockerfile, as the private key can remain in image layers and registry history even if deleted in a later layer. Never print environment variables containing passwords in logs or diagnostic commands.
 
-## 6. Mã hóa giá trị bằng endpoint /encrypt
+## 6. Encrypting values with the /encrypt endpoint
 
-Config Server cung cấp endpoint POST /encrypt để mã hóa plaintext bằng bộ mã hóa đang cấu hình. Ví dụ:
+Config Server provides the POST /encrypt endpoint to encrypt plaintext using the active encryptor configuration. Example:
 
 ~~~bash
 curl --fail --silent --show-error -X POST -H "Content-Type: text/plain" --data-binary "replace-with-a-test-secret" https://config.example.internal/encrypt
 ~~~
 
-Response là ciphertext. Với RSA, nội dung được mã hóa bằng public key của key entry đang hoạt động; private key tương ứng được dùng ở bước giải mã.
+The response is ciphertext. With RSA, the content is encrypted with the public key of the active key entry; the corresponding private key is used during decryption.
 
-Không gửi secret production qua endpoint không được bảo vệ. Endpoint /encrypt nhận plaintext, vì vậy cần HTTPS, xác thực, phân quyền và audit. Nếu pipeline gọi endpoint này, giới hạn quyền của pipeline và tránh lưu request body hoặc response chứa dữ liệu nhạy cảm trong log CI.
+Do not send production secrets to an unprotected endpoint. The /encrypt endpoint accepts plaintext, so it requires HTTPS, authentication, authorization, and auditing. If a pipeline calls this endpoint, restrict the pipeline's permissions and avoid storing request bodies or responses containing sensitive data in CI logs.
 
-Có thể lấy public key qua endpoint GET /key:
+You can retrieve the public key via the GET /key endpoint:
 
 ~~~bash
 curl --fail --silent --show-error https://config.example.internal/key
 ~~~
 
-Endpoint trả public key tương ứng với cấu hình mã hóa bất đối xứng đang hoạt động. Public key không phải bí mật và có thể được phân phối cho nhóm hoặc pipeline cần mã hóa dữ liệu. Tuy vậy, hãy xác nhận nguồn public key đáng tin cậy và kiểm soát endpoint theo chính sách của tổ chức.
+The endpoint returns the public key corresponding to the active asymmetric encryption configuration. The public key is not a secret and can be distributed to teams or pipelines that need to encrypt data. Even so, verify the public key comes from a trusted source and control the endpoint according to organizational policy.
 
-Nếu muốn mã hóa offline, công cụ thực hiện phải dùng đúng public key, thuật toán và định dạng ciphertext tương thích với Spring Cloud Config. Không giả định mọi công cụ OpenSSL hoặc mọi padding RSA đều tạo ciphertext có thể giải mã bởi server; hãy kiểm tra bằng một giá trị thử nghiệm trước khi đưa vào pipeline.
+If you want to encrypt offline, the tool used must employ the exact public key, algorithm, and ciphertext format compatible with Spring Cloud Config. Do not assume every OpenSSL tool or every RSA padding produces ciphertext decryptable by the server; test with a dummy value before integrating into a pipeline.
 
-## 7. Lưu ciphertext trong Git với tiền tố {cipher}
+## 7. Storing ciphertext in Git with the {cipher} prefix
 
-Sau khi nhận ciphertext từ endpoint /encrypt, đặt nó vào property tương ứng và thêm tiền tố {cipher}. Ví dụ YAML:
+After receiving ciphertext from the /encrypt endpoint, place it into the corresponding property and prepend the {cipher} prefix. YAML example:
 
 ~~~yaml
 spring:
@@ -201,24 +201,24 @@ spring:
     password: "{cipher}AQB-example-ciphertext-from-encrypt-endpoint"
 ~~~
 
-Ví dụ properties:
+Properties example:
 
 ~~~properties
 spring.datasource.username=orders_app
 spring.datasource.password={cipher}AQB-example-ciphertext-from-encrypt-endpoint
 ~~~
 
-Trong YAML, nên đặt giá trị có tiền tố {cipher} trong dấu nháy để parser coi toàn bộ nội dung là một chuỗi. Thay chuỗi minh họa bằng ciphertext thực do Config Server hoặc công cụ tương thích tạo ra.
+In YAML, wrap values with the {cipher} prefix in quotes so the parser treats the entire content as a single string. Replace the illustrative string with actual ciphertext produced by Config Server or a compatible tool.
 
-Commit file cấu hình đã mã hóa vào repository theo quy trình review bình thường. Người review có thể thấy key nào được mã hóa và ciphertext đã thay đổi, nhưng không cần nhìn thấy plaintext. Vẫn phải giới hạn quyền đọc repository và kiểm soát lịch sử commit; ciphertext không phải lý do để công khai repository.
+Commit the encrypted configuration file to the repository through the standard review process. Reviewers can see which keys are encrypted and that ciphertext changed, without needing to see plaintext. You must still restrict repository read access and control commit history; ciphertext is not a reason to make a repository public.
 
-Không mã hóa toàn bộ file một cách tùy tiện. Chỉ mã hóa giá trị thực sự nhạy cảm như password, API token hoặc credential. Các thuộc tính không nhạy cảm như timeout, pool size và endpoint nên giữ dạng rõ để review, diff và vận hành dễ dàng.
+Do not encrypt entire files indiscriminately. Encrypt only genuinely sensitive values such as passwords, API tokens, or credentials. Non-sensitive properties like timeouts, pool sizes, and endpoints should stay in plaintext for easy review, diffing, and operations.
 
-## 8. Config Server giải mã trước khi trả Environment
+## 8. Config Server decrypts before returning Environment
 
-Khi Config Client yêu cầu cấu hình theo application, profile và label, Config Server đọc các property source từ backend. Nếu giá trị có tiền tố {cipher}, server dùng private key từ keystore để giải mã trước khi trả Environment.
+When a Config Client requests configuration by application, profile, and label, Config Server reads property sources from the backend. If a value has the {cipher} prefix, the server uses the private key from the keystore to decrypt it before returning the Environment.
 
-Ví dụ file trong Git:
+Example file in Git:
 
 ~~~yaml
 spring:
@@ -227,7 +227,7 @@ spring:
     password: "{cipher}AQB-example-ciphertext"
 ~~~
 
-Config Client nhận thuộc tính đã giải mã trong Environment, về mặt logic tương đương:
+The Config Client receives the decrypted property in its Environment, logically equivalent to:
 
 ~~~yaml
 spring:
@@ -236,43 +236,43 @@ spring:
     password: plaintext-value-delivered-to-client
 ~~~
 
-Ví dụ thứ hai chỉ minh họa trạng thái sau giải mã; không ghi plaintext thật vào repository. Config Server không gửi private key cho client. Tuy nhiên, plaintext vẫn được truyền đến client sau khi giải mã, nên kết nối Config Server phải được bảo vệ bằng TLS và client phải được xác thực/phân quyền.
+The second example only illustrates the post-decryption state; never write real plaintext into the repository. Config Server does not send the private key to the client. However, plaintext is still transmitted to the client after decryption, so the Config Server connection must be protected with TLS and clients must be authenticated/authorized.
 
-Nếu giải mã thất bại, Spring Cloud Config có thể đánh dấu property không hợp lệ, ví dụ tạo key hậu tố .invalid và giá trị invalid trong Environment. Cần kiểm tra log Config Server và response Environment để phát hiện lỗi; không để ứng dụng tiếp tục với credential mặc định hoặc chuỗi ciphertext chưa giải mã.
+If decryption fails, Spring Cloud Config may mark the property invalid, such as creating a key with an .invalid suffix or invalid prefix and an invalid value in the Environment. Inspect Config Server logs and the Environment response to detect errors; never allow an application to continue with default credentials or an undecrypted ciphertext string.
 
-Client không nên tự gọi /decrypt để giải mã secret. Luồng chuẩn là Config Server giải mã khi tạo Environment rồi client nhận giá trị cần dùng. Việc cấp private key cho từng client sẽ phá vỡ mô hình tập trung và mở rộng đáng kể phạm vi rò rỉ khóa.
+Clients should not call /decrypt themselves to decrypt secrets. The standard flow is for Config Server to decrypt when building the Environment and for the client to receive the needed value. Giving private keys to individual clients breaks the centralized model and vastly expands key-leakage surface area.
 
-## 9. Kiểm tra mã hóa và giải mã
+## 9. Verifying encryption and decryption
 
-Có thể kiểm thử toàn bộ chu trình trong môi trường phát triển bằng một secret giả:
+You can test the full cycle in a development environment using a dummy secret:
 
-1. Khởi động Config Server với keystore và alias đã cấu hình.
-2. Gửi plaintext thử nghiệm đến POST /encrypt.
-3. Lưu ciphertext tạm thời trong file cấu hình test với tiền tố {cipher}.
-4. Gọi POST /decrypt với ciphertext để xác nhận giá trị ban đầu.
-5. Gọi endpoint Environment của application/profile/label chứa property đã mã hóa.
-6. Xác nhận Config Server trả giá trị đã giải mã cho client được phép.
-7. Kiểm tra log và artifact không chứa plaintext ngoài ý muốn.
+1. Start Config Server with the configured keystore and alias.
+2. Send a test plaintext to POST /encrypt.
+3. Temporarily store the ciphertext in a test configuration file with the {cipher} prefix.
+4. Call POST /decrypt with the ciphertext to confirm the original value.
+5. Call the Environment endpoint for the application/profile/label containing the encrypted property.
+6. Confirm Config Server returns the decrypted value to an authorized client.
+7. Verify logs and artifacts contain no unintended plaintext.
 
-Ví dụ gọi /decrypt:
+Example calling /decrypt:
 
 ~~~bash
 curl --fail --silent --show-error -X POST -H "Content-Type: text/plain" --data-binary "AQB-example-ciphertext" https://config.example.internal/decrypt
 ~~~
 
-Chỉ dùng ciphertext thực lấy từ lần gọi /encrypt. Endpoint /decrypt có thể trả plaintext trực tiếp; không lưu response vào log hoặc ticket. Hãy thực hiện kiểm thử bằng secret giả và xóa dữ liệu thử nghiệm sau khi hoàn tất.
+Use only actual ciphertext obtained from the /encrypt call. The /decrypt endpoint can return plaintext directly; do not save responses into logs or tickets. Conduct tests using dummy secrets and delete test data once finished.
 
-Kiểm tra Environment từ Config Server:
+Inspecting the Environment from Config Server:
 
 ~~~bash
 curl --fail --silent --show-error https://config.example.internal/orders-service/prod/main
 ~~~
 
-Response JSON có thể chứa giá trị đã giải mã. Khi kiểm tra production, chỉ xác minh property source hoặc sự hiện diện của key; tránh in hoặc lưu giá trị secret. Endpoint Environment cũng cần xác thực và phân quyền vì nó có thể cung cấp dữ liệu nhạy cảm.
+The JSON response may contain decrypted values. When inspecting production, verify only the property source or presence of keys; avoid printing or saving secret values. The Environment endpoint also requires authentication and authorization because it can serve sensitive data.
 
-## 10. Quản lý alias và nhiều cặp khóa
+## 10. Managing aliases and multiple key pairs
 
-Alias xác định key entry mà Config Server dùng. Ví dụ một keystore có thể có các alias:
+The alias identifies which key entry Config Server uses. For example, a keystore might contain aliases such as:
 
 ~~~text
 config-encryption-2025
@@ -280,97 +280,96 @@ config-encryption-2026
 config-encryption-staging
 ~~~
 
-Tách alias có thể hỗ trợ môi trường hoặc giai đoạn phát hành khác nhau, nhưng một cấu hình Config Server thông thường chọn một alias hoạt động qua encrypt.key-store.alias. Không giả định chỉ thêm nhiều alias vào keystore sẽ tự động khiến server thử lần lượt tất cả private key khi giải mã.
+Separating aliases can support different environments or release phases, but a standard Config Server configuration selects one active alias via encrypt.key-store.alias. Do not assume that merely adding multiple aliases to a keystore automatically causes the server to try every private key sequentially during decryption.
 
-Có thể dùng keystore riêng cho từng môi trường để giảm phạm vi ảnh hưởng. Ví dụ staging và production không dùng chung private key; một sự cố ở môi trường thử nghiệm không làm lộ khả năng giải mã ciphertext production. Nếu nhiều Config Server replica phục vụ cùng một môi trường, chúng phải đồng nhất alias và private key để giải mã nhất quán.
+Using separate keystores per environment helps reduce blast radius. For example, staging and production should not share a private key; an incident in a test environment will not expose the ability to decrypt production ciphertext. If multiple Config Server replicas serve the same environment, they must use identical aliases and private keys for consistent decryption.
 
-Không dùng lại một alias chung cho nhiều mục đích nếu chính sách yêu cầu tách quyền. Alias không phải cơ chế phân quyền; quyền truy cập file keystore, mật khẩu và danh tính workload mới quyết định ai có thể sử dụng private key.
+Do not reuse a shared alias for multiple purposes if policy requires separation of duties. An alias is not an authorization mechanism; keystore file permissions, passwords, and workload identities are what determine who can use a private key.
 
-## 11. Xoay vòng khóa và tái mã hóa dữ liệu
+## 11. Key rotation and data re-encryption
 
-Private key cần có vòng đời, chủ sở hữu, nơi lưu backup và kế hoạch thay thế. Khi tạo key pair mới, ciphertext cũ vẫn được mã hóa bằng public key cũ. Nếu Config Server chỉ được cấu hình với private key mới, server không thể giải mã ciphertext cũ.
+A private key needs a lifecycle, an owner, backup storage, and a replacement plan. When generating a new key pair, old ciphertexts remain encrypted with the old public key. If Config Server is configured only with the new private key, the server cannot decrypt old ciphertexts.
 
-Một quy trình rotation cần giữ khả năng giải mã trong suốt giai đoạn chuyển đổi:
+A rotation procedure must preserve decryption capability throughout the transition window:
 
-1. Tạo key pair mới và lưu keystore mới trong secret storage.
-2. Backup keystore cũ ở vị trí được mã hóa, giới hạn quyền và có thể khôi phục.
-3. Xác định toàn bộ property có tiền tố {cipher}, application/profile/label và revision chứa chúng.
-4. Dùng quy trình migration được kiểm soát để giải mã ciphertext cũ bằng private key cũ và mã hóa lại bằng public key mới.
-5. Chỉ ghi ciphertext mới vào Git; không ghi plaintext ra file tạm, log hoặc artifact.
-6. Kiểm thử giải mã ciphertext mới trên Config Server đã cấu hình key mới.
-7. Triển khai đồng bộ keystore mới đến mọi Config Server replica.
-8. Refresh hoặc rollout client theo quy trình.
-9. Xác nhận không còn ciphertext cần private key cũ.
-10. Chỉ thu hồi hoặc hủy key cũ sau khi hết thời gian rollback và đã xác nhận migration hoàn tất.
+1. Generate a new key pair and store the new keystore in secret storage.
+2. Back up the old keystore in an encrypted, access-restricted, and recoverable location.
+3. Identify all {cipher}-prefixed properties, applications/profiles/labels, and revisions containing them.
+4. Use a controlled migration workflow to decrypt old ciphertext with the old private key and re-encrypt with the new public key.
+5. Write only new ciphertext into Git; do not write plaintext to temporary files, logs, or artifacts.
+6. Test decryption of the new ciphertext on a Config Server configured with the new key.
+7. Roll out the new keystore consistently to all Config Server replicas.
+8. Refresh or roll out clients according to procedure.
+9. Confirm no ciphertext still requires the old private key.
+10. Revoke or destroy the old key only after the rollback window ends and migration completion is verified.
 
-Cấu hình alias đơn lẻ không tự tạo cơ chế dual-key rotation. Nếu cần giải mã đồng thời ciphertext cũ và mới trong thời gian chuyển tiếp, phải thiết kế migration service hoặc cơ chế key locator tùy chỉnh có kiểm soát, hoặc chạy quy trình chuyển đổi theo giai đoạn. Đừng đổi alias trên production trước khi đã có kế hoạch xử lý mọi ciphertext đang lưu bằng khóa cũ.
+A single alias configuration does not automatically provide dual-key rotation. If you need to decrypt both old and new ciphertexts concurrently during a transition window, you must design a controlled migration service or custom key locator mechanism, or execute a phased transition workflow. Do not change the alias in production before having a plan to handle all existing ciphertexts encrypted under the old key.
 
-Ghi nhận key ID hoặc alias version trong metadata phát hành để truy vết. Không ghi private key, password hoặc plaintext secret vào metadata. Giữ backup private key cũ đủ lâu để rollback nhưng giới hạn người và workload có thể truy cập.
+Record the key ID or alias version in release metadata for traceability. Do not record private keys, passwords, or plaintext secrets in metadata. Keep backups of old private keys long enough for rollback, while restricting which people and workloads can access them.
 
-## 12. Giới hạn và lựa chọn thuật toán
+## 12. Limitations and algorithm selection
 
-RSA phù hợp với các giá trị bí mật ngắn như password, token hoặc credential. Mã hóa RSA có giới hạn kích thước plaintext phụ thuộc key size và padding; không dùng nó để mã hóa file lớn hoặc toàn bộ cấu hình dài. Nếu cần bảo vệ lượng dữ liệu lớn, dùng cơ chế mã hóa đối xứng hoặc secret manager phù hợp, với quy trình quản lý khóa riêng.
+RSA is suited for short secret values such as passwords, tokens, or credentials. RSA encryption has a plaintext size limit depending on key size and padding; do not use it to encrypt large files or entire lengthy configurations. If large amounts of data need protection, use symmetric encryption or a suitable secret manager with dedicated key management processes.
 
-Việc chọn key size, padding, provider và định dạng ciphertext phải tương thích giữa bên mã hóa và Config Server. Một ciphertext tạo bằng công cụ khác có thể không giải mã được nếu padding hoặc encoding khác với implementation mà Spring Cloud Config sử dụng. Hãy kiểm thử liên thông trên đúng phiên bản trước khi phát hành.
+Key size, padding, provider, and ciphertext format choices must be compatible between the encrypting party and Config Server. Ciphertext produced by another tool may fail to decrypt if padding or encoding differs from the implementation Spring Cloud Config uses. Test interoperability on the exact target version before releasing.
 
-Mã hóa bất đối xứng cũng không chứng minh người tạo ciphertext là người có quyền thay đổi cấu hình. Bất kỳ ai có public key đều có thể mã hóa dữ liệu mới; quyền thay đổi Git repository, review pull request và quyền gọi Config Server vẫn phải được kiểm soát riêng.
+Asymmetric encryption also does not prove that the creator of a ciphertext is authorized to modify configuration. Anyone with the public key can encrypt new data; permissions to modify the Git repository, review pull requests, and call Config Server must still be controlled separately.
 
-## 13. Bảo mật endpoint và dữ liệu đã giải mã
+## 13. Securing endpoints and decrypted data
 
-Các endpoint mã hóa và giải mã có mức độ nhạy cảm khác nhau:
+Encryption and decryption endpoints carry different levels of sensitivity:
 
-| Endpoint | Vai trò | Kiểm soát |
+| Endpoint | Role | Controls |
 | --- | --- | --- |
-| GET /key | Cung cấp public key | Có thể phân phối rộng hơn, nhưng phải bảo đảm tính xác thực của nguồn khóa |
-| POST /encrypt | Nhận plaintext và trả ciphertext | Xác thực, phân quyền, TLS, audit và hạn chế log body |
-| POST /decrypt | Nhận ciphertext và trả plaintext | Quyền rất hạn chế, chỉ công cụ vận hành được phê duyệt |
-| GET /{application}/{profile}/{label} | Trả Environment đã giải mã | Phân quyền theo application/môi trường và bảo vệ TLS |
+| GET /key | Serves the public key | Can be distributed more broadly, but authenticity of key source must be assured |
+| POST /encrypt | Accepts plaintext and returns ciphertext | Authentication, authorization, TLS, auditing, and suppressing body logs |
+| POST /decrypt | Accepts ciphertext and returns plaintext | Strictly restricted permissions, approved operations tooling only |
+| GET /{application}/{profile}/{label} | Returns decrypted Environment | Per-application/environment authorization and TLS protection |
 
-Không expose /encrypt hoặc /decrypt công khai. Nếu pipeline cần gọi /encrypt, dùng identity riêng có quyền tối thiểu và chỉ cho phép truy cập từ network CI được kiểm soát. Endpoint /decrypt nên giới hạn nghiêm ngặt hơn vì response là plaintext.
+Do not expose /encrypt or /decrypt publicly. If a pipeline needs to call /encrypt, use a dedicated least-privilege identity and allow access only from controlled CI networks. The /decrypt endpoint must be restricted even more strictly since its response is plaintext.
 
-Các biện pháp bổ sung:
+Additional measures:
 
-- Lưu keystore và password trong secret manager hoặc secret volume.
-- Giới hạn quyền đọc keystore theo user chạy Config Server.
-- Bảo vệ Git repository và review mọi thay đổi ciphertext.
-- Dùng TLS giữa Config Client và Config Server.
-- Xác thực client, giới hạn quyền đọc application/profile.
-- Không expose Actuator env/configprops hoặc endpoint cấu hình không cần thiết.
-- Không log request body, plaintext, private key hoặc keystore password.
-- Kiểm soát backup và quy trình khôi phục keystore.
-- Theo dõi truy cập endpoint và hành vi giải mã bất thường.
+- Store the keystore and passwords in a secret manager or secret volume.
+- Restrict keystore read permissions to the user running Config Server.
+- Protect the Git repository and review all ciphertext changes.
+- Use TLS between Config Client and Config Server.
+- Authenticate clients and scope application/profile read permissions.
+- Do not expose Actuator env/configprops or unnecessary configuration endpoints.
+- Never log request bodies, plaintext, private keys, or keystore passwords.
+- Control keystore backup and recovery procedures.
+- Monitor endpoint access and anomalous decryption behavior.
 
-Khi Config Server trả Environment, plaintext có thể xuất hiện trong bộ nhớ của client, bean cấu hình hoặc thư viện kết nối. Cần bảo vệ log, heap dump, diagnostic endpoint và quyền truy cập vào tiến trình ứng dụng.
+When Config Server returns an Environment, plaintext may appear in client memory, configuration beans, or connection libraries. Logs, heap dumps, diagnostic endpoints, and access to the application process must all be protected.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common errors and diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Config Server không khởi động | Sai location, mật khẩu hoặc alias | Kiểm tra keystore tồn tại, mở được và alias có trong entry |
-| /encrypt trả lỗi | Thiếu dependency mã hóa, keystore không nạp được hoặc request sai | Kiểm tra dependency và log server |
-| /decrypt không khôi phục plaintext | Ciphertext được tạo bằng key khác, padding khác hoặc bị cắt | Dùng ciphertext mới từ cùng server để kiểm tra |
-| Client nhận giá trị invalid | Config Server không giải mã được giá trị {cipher} | Kiểm tra alias, private key, ciphertext và server log |
-| Một replica giải mã được, replica khác lỗi | Các replica dùng keystore hoặc alias khác nhau | So sánh key version và cấu hình runtime |
-| Đổi alias làm cấu hình cũ lỗi | Ciphertext cũ vẫn dùng public key trước đó | Khôi phục khả năng giải mã khóa cũ hoặc hoàn tất migration |
-| Secret xuất hiện trong log | Debug response hoặc in toàn bộ Environment | Loại bỏ log body và rà soát quyền Actuator |
-| Keystore không đọc được trong container | Sai mount path hoặc file permission | Kiểm tra volume, URI file và user chạy server |
+| Config Server fails to start | Wrong location, password, or alias | Verify keystore exists, opens cleanly, and contains the alias entry |
+| /encrypt returns an error | Missing encryption dependency, unloadable keystore, or malformed request | Check dependencies and server logs |
+| /decrypt does not recover plaintext | Ciphertext created with another key, different padding, or truncated | Test with fresh ciphertext from the same server |
+| Client receives invalid value | Config Server failed to decrypt the {cipher} value | Check alias, private key, ciphertext, and server logs |
+| One replica decrypts, another fails | Replicas use different keystores or aliases | Compare key versions and runtime configuration |
+| Changing alias breaks old config | Old ciphertext still uses the previous public key | Restore decryption capability for old key or finish migration |
+| Secret appears in logs | Debugging responses or printing entire Environment | Remove body logging and review Actuator permissions |
+| Keystore unreadable in container | Wrong mount path or file permissions | Check volume, file URI, and server runtime user |
 
-Khi chẩn đoán, kiểm tra theo thứ tự: Config Server có đọc được keystore không; alias có đúng không; endpoint /encrypt có tạo ciphertext không; /decrypt có khôi phục đúng secret thử nghiệm không; property trong Git có tiền tố và ciphertext đầy đủ không; client có lấy Environment từ đúng server/profile/label không.
+When diagnosing, check in order: whether Config Server can read the keystore; whether the alias is correct; whether /encrypt produces ciphertext; whether /decrypt recovers the test secret; whether the property in Git has the prefix and complete ciphertext; and whether the client fetches the Environment from the right server/profile/label.
 
-Không thử khắc phục bằng cách đưa private key vào client hoặc commit mật khẩu keystore vào repository. Nếu nghi ngờ private key đã lộ, xem đó là sự cố khóa và thực hiện rotation theo quy trình, đồng thời đánh giá các secret từng được mã hóa bằng khóa đó.
+Do not attempt to fix issues by distributing the private key to clients or committing keystore passwords to the repository. If a private key is suspected of being exposed, treat it as a key incident, execute rotation per procedure, and evaluate all secrets previously encrypted with that key.
 
-## 15. Nguyên tắc sử dụng trong hệ thống nhiều ứng dụng
+## 15. Guidelines for multi-application systems
 
-- Dùng public key để mã hóa; giữ private key trong keystore được bảo vệ tại Config Server.
-- Dùng alias để chọn key entry rõ ràng và có quy ước version.
-- Cấp keystore password và key password qua secret manager.
-- Lưu giá trị đã mã hóa trong Git với tiền tố {cipher}; giữ các thuộc tính không nhạy cảm ở dạng rõ.
-- Để Config Server giải mã trước khi gửi Environment; không phân phối private key cho Config Client.
-- Đồng nhất keystore và alias giữa các replica của cùng môi trường.
-- Kiểm thử mã hóa/giải mã bằng secret giả trước khi phát hành.
-- Lập kế hoạch re-encrypt ciphertext khi xoay vòng khóa; không xóa key cũ quá sớm.
-- Bảo vệ /encrypt, /decrypt, Config Server API và log.
-- Dùng Vault hoặc secret manager khi cần quản lý secret theo policy, version và rotation chuyên biệt.
+- Use the public key to encrypt; keep the private key in a protected keystore on the Config Server.
+- Use aliases to select key entries explicitly with a versioning convention.
+- Supply keystore passwords and key passwords via a secret manager.
+- Store encrypted values in Git with the {cipher} prefix; keep non-sensitive properties in plaintext.
+- Let Config Server decrypt before returning the Environment; never distribute private keys to Config Clients.
+- Keep keystores and aliases identical across replicas in the same environment.
+- Test encryption/decryption with dummy secrets before release.
+- Plan to re-encrypt ciphertext during key rotation; do not delete old keys too early.
+- Protect /encrypt, /decrypt, the Config Server API, and logs.
+- Use Vault or a secret manager when dedicated policy, versioning, and rotation for secrets are needed.
 
-Mã hóa bất đối xứng giúp tách quyền mã hóa khỏi quyền giải mã: public key có thể được dùng trong quy trình tạo cấu hình, còn private key được giữ ở Config Server. Keystore lưu cặp khóa, alias chọn entry và các mật khẩu bảo vệ quyền truy cập. Khi ciphertext được lưu trong Git với tiền tố {cipher}, Config Server giải mã trước khi phân phối Environment. Quy trình chỉ an toàn khi private key được bảo vệ, endpoint được kiểm soát, các replica dùng khóa nhất quán và rotation có kế hoạch tái mã hóa toàn bộ dữ liệu liên quan.
-
+Asymmetric encryption separates encryption permissions from decryption permissions: the public key can be used in configuration authoring workflows while the private key stays on the Config Server. The keystore holds the key pair, the alias selects the entry, and passwords guard access. When ciphertext is stored in Git with the {cipher} prefix, Config Server decrypts it before distributing the Environment. The workflow is secure only when the private key is protected, endpoints are controlled, replicas use consistent keys, and rotation plans re-encrypt all affected data.

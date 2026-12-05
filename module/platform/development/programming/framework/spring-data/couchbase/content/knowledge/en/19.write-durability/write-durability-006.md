@@ -1,25 +1,25 @@
-# Thời gian chờ và tình huống chưa biết chắc kết quả ghi trong Couchbase
+# Timeouts and Ambiguous Write Outcomes in Couchbase
 
-> **Chương:** Độ bền ghi  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++; phối hợp bucket/scope/collection, chỉ mục, TTL, CAS, transaction và API reactive nhằm bảo đảm hiệu năng, nhất quán và khả năng vận hành.
+> **Chapter:** Write Durability  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++; coordinating buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thời gian chờ ở HTTP gateway, service, Java SDK và Couchbase Server**; hiểu timeout ở một tầng không đồng nghĩa mutation đã bị hủy ở tầng khác.
-2. Giải thích vòng đời **pre-dispatch → dispatch → response** và lý do một mutation đã commit vẫn có thể làm client nhận timeout.
-3. Phân loại **`AmbiguousTimeoutException`**, **`UnambiguousTimeoutException`**, **`DurabilityAmbiguousException`** và các lỗi durability khác theo hướng xử lý an toàn.
-4. Hiểu mối quan hệ giữa `kvTimeout`, `kvDurableTimeout`, timeout riêng cho mutation và deadline HTTP/reactive.
-5. Xử lý kết quả chưa rõ bằng **document ID ổn định, idempotency key, đọc đối chiếu, retry có điều kiện và reconciliation**.
-6. Biết tại sao **`insert`, `replace`, `upsert`, `remove`, counter** có tính chất retry khác nhau; không lầm “SDK có retry” với “nghiệp vụ exactly-once”.
-7. Thiết kế trả lời HTTP không khẳng định sai rằng một order đã được tạo hoặc chắc chắn chưa được tạo.
-8. Tích hợp Spring Data repository, `CouchbaseTemplate`, Java SDK và Reactor mà không bỏ qua semantics timeout/durability.
-9. Đo lỗi và độ trễ thực tế, diễn tập failover/network jitter trên test cluster, có checklist để đưa vào production.
+1. Distinguish **timeouts at the HTTP gateway, service, Java SDK, and Couchbase Server**; understand that a timeout at one layer does not mean the mutation was canceled at another.
+2. Explain the **pre-dispatch → dispatch → response** lifecycle and why a committed mutation can still cause the client to receive a timeout.
+3. Classify **`AmbiguousTimeoutException`**, **`UnambiguousTimeoutException`**, **`DurabilityAmbiguousException`**, and other durability errors for safe handling.
+4. Understand the relationship between `kvTimeout`, `kvDurableTimeout`, per-mutation timeouts, and HTTP/reactive deadlines.
+5. Handle unclear outcomes using **stable document IDs, idempotency keys, readback reconciliation, conditional retries, and reconciliation**.
+6. Know why **`insert`, `replace`, `upsert`, `remove`, and counters** have different retry characteristics; never confuse "the SDK retries" with "business-level exactly-once."
+7. Design HTTP responses that do not falsely claim an order was created or definitely not created.
+8. Integrate Spring Data repositories, `CouchbaseTemplate`, the Java SDK, and Reactor without overlooking timeout/durability semantics.
+9. Measure real errors and latency, drill failover/network jitter on test clusters, and follow a pre-production checklist.
 
-## 2. Tình huống mở đầu: đơn đã lưu nhưng API trả timeout
+## 2. Opening Scenario: Order Saved, Yet the API Returns a Timeout
 
-Một hệ thống đặt hàng nhận:
+An ordering system receives:
 
 ~~~http
 POST /orders
@@ -29,7 +29,7 @@ Content-Type: application/json
 {"tenantId":"42","items":[{"sku":"A1","quantity":1}],"total":1490000}
 ~~~
 
-Ứng dụng gọi Couchbase KV:
+The application calls Couchbase KV:
 
 ~~~java
 orders.insert(
@@ -39,74 +39,74 @@ orders.insert(
 );
 ~~~
 
-Giả sử server đã đạt điều kiện majority và commit mutation, nhưng **response bị mất trên mạng**. SDK hoặc HTTP caller có thể trả timeout, dù document đã tồn tại.
+Suppose the server satisfied majority and committed the mutation, yet **the response was lost on the network**. The SDK or HTTP caller may return a timeout, even though the document already exists.
 
-Nếu client kết luận “timeout = chưa ghi”, tạo ID mới rồi thử lại:
+If the client concludes "timeout = not written," generates a new ID, and retries:
 
 ~~~text
-Lần 1: insert(order::random-A) -> server commit, response thất lạc
-Lần 2: insert(order::random-B) -> success
-Kết quả: hai document cho cùng một checkout
+Attempt 1: insert(order::random-A) -> server commits, response lost
+Attempt 2: insert(order::random-B) -> success
+Result: two documents for the same checkout
 ~~~
 
-Durability mạnh không giải quyết lỗi này. Nó chỉ thay đổi **điều kiện ghi được xác nhận**; nó không bảo đảm client **luôn nhận được** thông báo thành công.
+Strong durability does not solve this bug. It only changes **the conditions under which a write is acknowledged**; it does not guarantee the client **always receives** the success notification.
 
-Nguyên tắc xuyên suốt bài học:
+Guiding principle throughout this lesson:
 
-> **Không nhận được xác nhận không có nghĩa mutation chắc chắn chưa xảy ra. Khi outcome chưa rõ, hãy bảo toàn identity của yêu cầu và đối soát trước khi phát side effect tiếp theo.**
+> **Not receiving an acknowledgment does not mean the mutation definitely did not happen. When the outcome is unclear, preserve request identity and reconcile before triggering subsequent side effects.**
 
-## 3. Ba thời điểm của một request ở Java SDK
+## 3. Three Stages of a Request in the Java SDK
 
-Java SDK nhận yêu cầu rồi thực hiện các giai đoạn chính:
+The Java SDK accepts a request and executes main stages:
 
 ~~~mermaid
 flowchart LR
-    A["Pre-dispatch<br/>Tạo request, lấy config, tìm socket"]
-    B["Dispatch<br/>Gửi request qua mạng"]
-    C["Server work<br/>KV + replication/persistence nếu có"]
-    D["Response<br/>SDK nhận và phân loại"]
+    A["Pre-dispatch<br/>Build request, fetch config, locate socket"]
+    B["Dispatch<br/>Send request over network"]
+    C["Server work<br/>KV + replication/persistence if any"]
+    D["Response<br/>SDK receives and classifies"]
     E["Application<br/>Success/error"]
     A --> B --> C --> D --> E
 ~~~
 
-### 3.1. Trước khi dispatch
+### 3.1. Pre-dispatch
 
-Ví dụ SDK chưa có cluster map, không tìm được endpoint hay không thể gửi request. Nếu SDK **chắc chắn chưa có side effect server**, timeout có thể được phân loại **unambiguous**.
+For instance, the SDK does not yet have a cluster map, cannot find an endpoint, or cannot send the request. If the SDK **knows with certainty there was no server side effect**, the timeout can be classified as **unambiguous**.
 
-Tuy nhiên, đừng tự suy diễn chỉ từ một dòng log mạng rằng gói tin chưa tới server. Phân loại này thuộc contract và thông tin mà SDK có.
+However, do not infer solely from one network log line that a packet never reached the server. This classification belongs to the SDK's contract and internal visibility.
 
-### 3.2. Đã dispatch nhưng mất response
+### 3.2. Dispatched, but response lost
 
-Server có thể:
+The server may:
 
-- Chưa xử lý mutation.
-- Đang chờ điều kiện synchronous durability.
-- Đã commit, nhưng response chưa đến.
-- Đã trả lỗi, nhưng response thất lạc.
+- Not have processed the mutation yet.
+- Be waiting on synchronous durability conditions.
+- Have already committed, yet the response has not arrived.
+- Have returned an error, yet the response was lost.
 
-Khi không có bằng chứng phân biệt, SDK có thể báo **ambiguous**. Thời điểm client ngừng chờ **không tự động hủy** một mutation đã gửi.
+When evidence cannot distinguish these, the SDK may report **ambiguous**. The moment the client stops waiting **does not automatically cancel** a dispatched mutation.
 
-### 3.3. Nhận response chắc chắn
+### 3.3. Deterministic response received
 
-Nếu SDK nhận `DocumentExistsException` cho `insert`, operation hiện tại không tạo document mới cùng ID; nhưng điều đó **không chứng minh document hiện có thuộc cùng request**. Nếu nhận CAS mismatch, có writer khác thay version hoặc điều kiện đã khác; cần đọc lại business state.
+If the SDK receives `DocumentExistsException` for `insert`, the current operation did not create a new document with that ID; yet that **does not prove the existing document belongs to the same request**. If a CAS mismatch occurs, another writer changed the version or conditions changed; re-read business state.
 
-### 3.4. Lý do “timeout là triệu chứng”
+### 3.4. Why "timeout is a symptom"
 
-Timeout chỉ báo một giới hạn thời gian đã hết. Nguyên nhân có thể là:
+A timeout only reports that a time limit expired. Causes may include:
 
 - Network RTT/jitter, DNS/TLS/connectivity.
-- Data node CPU/disk quá tải.
-- Replica chưa xác nhận majority hoặc chưa persist.
-- Rebalance/failover làm routing thay đổi.
-- Quá nhiều request in-flight, queue hoặc retry storm.
-- SDK timeout đặt không phù hợp với SLO.
-- Một key đang có SyncWrite pending.
+- Data node CPU/disk overload.
+- Replicas not yet acknowledging majority or persisting.
+- Rebalance/failover shifting routing.
+- Too many in-flight requests, queueing, or retry storms.
+- SDK timeouts misconfigured relative to SLOs.
+- A key currently having a pending SyncWrite.
 
-Tăng timeout mà không phân tích nguyên nhân có thể chỉ **đẩy thời gian chờ** sang caller hoặc làm nhiều request cùng treo lâu hơn.
+Increasing timeouts without root-cause analysis may merely **push wait time** onto callers or leave more requests hanging simultaneously.
 
-## 4. Nhiều tầng timeout không đồng nghĩa nhau
+## 4. Multiple Timeout Layers Are Not Synonymous
 
-Hãy xem một request checkout đi qua:
+Trace a checkout request flowing through:
 
 ~~~mermaid
 flowchart LR
@@ -118,46 +118,46 @@ flowchart LR
     C --> G --> S --> SDK --> CB
 ~~~
 
-| Tầng | Ví dụ giới hạn | Khi hết hạn có thể xảy ra điều gì? |
+| Layer | Example limit | What can happen upon expiration? |
 |---|---|---|
-| **Client** | Mobile chờ 5 s | Người dùng thấy lỗi, có thể nhấn lại |
-| **Gateway/load balancer** | Upstream timeout | Gateway trả 504; service/server có thể vẫn đang xử lý |
-| **Spring MVC/WebFlux** | Request timeout, Reactor `Mono.timeout` | Caller ngừng chờ; không chứng minh DB đã rollback |
-| **Java SDK KV thường** | `kvTimeout` | SDK ngừng đợi theo deadline của operation không yêu cầu sync durability bổ sung |
-| **Java SDK durable KV** | `kvDurableTimeout` hoặc per-operation timeout | SDK ngừng chờ durable write theo deadline áp dụng |
-| **Couchbase Server** | SyncWrite durability timeout | Server chờ điều kiện durability trong giới hạn protocol |
-| **SQL++ Query Service** | `queryTimeout` | Timeout của truy vấn, không phải trực tiếp timeout KV durable mutation |
+| **Client** | Mobile waits 5 s | User sees error, may tap again |
+| **Gateway/load balancer** | Upstream timeout | Gateway returns 504; service/server may still be processing |
+| **Spring MVC/WebFlux** | Request timeout, Reactor `Mono.timeout` | Caller stops waiting; does not prove DB rolled back |
+| **Regular Java SDK KV** | `kvTimeout` | SDK stops waiting per deadline for operations without extra sync durability |
+| **Durable Java SDK KV** | `kvDurableTimeout` or per-operation timeout | SDK stops waiting for durable write per applicable deadline |
+| **Couchbase Server** | SyncWrite durability timeout | Server waits for durability conditions within protocol bounds |
+| **SQL++ Query Service** | `queryTimeout` | Query timeout, not directly a KV durable mutation timeout |
 
-Ví dụ: gateway timeout **2 giây** và SDK durable write có deadline **10 giây**. Gateway có thể trả 504 ở giây 2 trong khi service/SDK/server còn đang xử lý mutation. Không thể bảo đảm request bị hủy đồng bộ dọc các tầng chỉ vì caller đã rời kết nối.
+For example: gateway timeout **2 seconds** and SDK durable write deadline **10 seconds**. The gateway may return 504 at second 2 while the service/SDK/server are still processing the mutation. You cannot guarantee synchronous cancellation down all layers just because the caller disconnected.
 
-### 4.1. Timeout là deadline, không phải “thời gian server chắc chắn ghi xong”
+### 4.1. A timeout is a deadline, not "time guaranteed for server to finish writing"
 
-`timeout(Duration.ofSeconds(5))` đặt giới hạn cho lời gọi ở SDK; nó không phải lệnh bảo server “ghi xuống disk trong tối đa 5 giây rồi nếu không xong phải hoàn nguyên mọi hệ thống ngay”.
+`timeout(Duration.ofSeconds(5))` sets a limit for the SDK call; it is not an order telling the server "write to disk in at most 5 seconds and immediately roll back every system if unfinished."
 
-### 4.2. Deadline ngắn có thể tăng số outcome chưa rõ
+### 4.2. Short deadlines can increase unclear outcomes
 
-Khi server vẫn có thể hoàn tất mutation nhưng client đã hết thời gian chờ, số **ambiguous outcomes** tăng. Vì vậy cần đo đạc thay vì chọn một timeout quá thấp để latency graph nhìn đẹp.
+When the server can still complete the mutation yet the client's wait time expires, **ambiguous outcomes** increase. Measure empirically instead of picking an overly tight timeout just to make a latency graph look good.
 
-### 4.3. Deadline dài không tự tăng độ an toàn
+### 4.3. Long deadlines do not automatically increase safety
 
-Giữ request 60 giây không biến `DurabilityLevel.NONE` thành `PERSIST_TO_MAJORITY`. Độ bền được quyết định bởi **effective durability level + điều kiện cluster**, không phải thời gian đã chờ.
+Holding a request for 60 seconds does not turn `DurabilityLevel.NONE` into `PERSIST_TO_MAJORITY`. Durability is determined by **effective durability level + cluster conditions**, not how long you waited.
 
-## 5. Giá trị timeout mặc định trong Java SDK hiện hành
+## 5. Default Timeout Values in the Current Java SDK
 
-Theo trang **Couchbase Java SDK Client Settings** đang tham khảo:
+According to the referenced **Couchbase Java SDK Client Settings** page:
 
-| Nhóm operation | Tên cấu hình SDK | Giá trị mặc định được tài liệu công bố |
+| Operation group | SDK setting name | Documented default value |
 |---|---|---|
-| **KV thường** | `kvTimeout` | **2,5 giây** |
-| **KV với enhanced durability** | `kvDurableTimeout` | **10 giây** |
-| **SQL++ query** | `queryTimeout` | **75 giây** |
-| **Thời gian SyncWrite phía server** | Giới hạn protocol | SDK docs lưu ý **không đặt `kvDurableTimeout` vượt 65 giây** |
+| **Regular KV** | `kvTimeout` | **2.5 seconds** |
+| **KV with enhanced durability** | `kvDurableTimeout` | **10 seconds** |
+| **SQL++ query** | `queryTimeout` | **75 seconds** |
+| **Server-side SyncWrite duration** | Protocol limit | SDK docs note **do not set `kvDurableTimeout` above 65 seconds** |
 
-Các giá trị là **mặc định trong tài liệu Java SDK hiện hành**, không phải cấu hình tất cả project. Spring Boot, SDK version, connection string, system properties và per-operation override có thể thay đổi hiệu lực.
+These values are **defaults in current Java SDK documentation**, not every project's configuration. Spring Boot, SDK version, connection string, system properties, and per-operation overrides can change effective values.
 
-Đặc biệt, tài liệu ghi `kvDurableTimeout` **không phải phần stable API** và có thể đổi hoặc bị bỏ trong tương lai. Đừng xây framework nội bộ phụ thuộc cứng vào một giá trị mà chưa khóa phiên bản.
+Specifically, documentation notes `kvDurableTimeout` **is not part of the stable API** and may change or be removed in the future. Do not build internal frameworks hard-coupled to a setting without pinning versions.
 
-### 5.1. Đặt timeout toàn SDK khi thực sự cần
+### 5.1. Setting SDK-wide timeouts when truly needed
 
 ~~~java
 import java.time.Duration;
@@ -174,9 +174,9 @@ Cluster cluster = Cluster.connect(
 );
 ~~~
 
-Đây là cách minh họa API Java SDK; code production cần quản lý lifecycle của `Cluster`, TLS/secrets và cấu hình theo phiên bản. Không tạo một cluster mới cho mỗi HTTP request.
+This illustrates the Java SDK API; production code must manage `Cluster` lifecycle, TLS/secrets, and version-appropriate settings. Never create a new cluster per HTTP request.
 
-### 5.2. Đặt timeout theo operation
+### 5.2. Setting per-operation timeouts
 
 ~~~java
 import java.time.Duration;
@@ -191,15 +191,15 @@ orders.insert(
 );
 ~~~
 
-Per-operation timeout hữu ích khi endpoint có SLA riêng. Nhưng phải đo xác suất hoàn tất trong 6 giây dưới tải và khi cluster degraded; không được coi số 6 giây là bảo đảm timeout không ambiguous.
+Per-operation timeouts are useful when an endpoint has a specific SLA. However, measure the probability of finishing within 6 seconds under load and degraded clusters; never treat 6 seconds as a guarantee against ambiguous timeouts.
 
-### 5.3. Query timeout không chữa KV durability timeout
+### 5.3. Query timeout does not fix KV durability timeouts
 
-Nếu `findById` hoặc `insert` dùng KV, `queryTimeout` không phải cấu hình đúng. Nếu danh sách `findByStatus` dùng SQL++ và Index Service, cần phân tích SQL++ timeout/index lag/scan consistency **riêng**, không chỉnh `kvDurableTimeout` để giải quyết truy vấn.
+If `findById` or `insert` uses KV, `queryTimeout` is not the relevant setting. If `findByStatus` lists via SQL++ and the Index Service, analyze SQL++ timeouts/index lag/scan consistency **separately** rather than tuning `kvDurableTimeout` to fix queries.
 
-## 6. Vòng đời SyncWrite và thời điểm dữ liệu có thể hiển thị
+## 6. SyncWrite Lifecycle and When Data Becomes Visible
 
-Couchbase Server dùng cơ chế synchronous durability để mutation được commit khi đạt yêu cầu majority/persistence.
+Couchbase Server uses synchronous durability so that a mutation is committed once majority/persistence requirements are met.
 
 ~~~mermaid
 sequenceDiagram
@@ -209,52 +209,52 @@ sequenceDiagram
     participant Reader as Reader B
     W->>Active: replace(key, newValue, MAJORITY)
     Active->>Replica: Prepare/replicate pending mutation
-    Reader->>Active: get(key) khi đang pending
-    Active-->>Reader: Giá trị cũ đã commit
-    Note over Active,Replica: Đợi điều kiện durability
-    Replica-->>Active: Đủ điều kiện
+    Reader->>Active: get(key) while pending
+    Active-->>Reader: Previous committed value
+    Note over Active,Replica: Wait for durability conditions
+    Replica-->>Active: Conditions satisfied
     Active->>Active: Commit
     Active-->>W: Success
-    Reader->>Active: get(key) sau commit
-    Active-->>Reader: Giá trị mới
+    Reader->>Active: get(key) after commit
+    Active-->>Reader: New value
 ~~~
 
-Trong khi mutation vẫn pending, đọc có thể thấy **giá trị cũ đã commit**. Một mutation mới vào cùng key có thể nhận trạng thái `SYNC_WRITE_IN_PROGRESS`. Khi server abort durable write, các thay đổi pending được hoàn nguyên theo giao thức.
+While a mutation remains pending, reads may see the **previous committed value**. Another mutation on the same key may receive `SYNC_WRITE_IN_PROGRESS`. When the server aborts a durable write, pending changes are reverted per protocol.
 
-### 6.1. SyncWrite timeout phía server
+### 6.1. Server-side SyncWrite timeout
 
-Khi server không đạt yêu cầu trước deadline của nó, server có thể abort pending write và thông báo **ambiguous result**. Đây là ngữ nghĩa từ góc nhìn client: không nhận biết chắc trạng thái cuối trong mọi trường hợp, nhất là khi failover, rebalance hoặc response bị mất.
+When the server cannot meet requirements before its deadline, it can abort the pending write and report an **ambiguous result**. That is the client-facing semantics: you cannot determine the final state with certainty in every scenario, especially during failover, rebalance, or dropped responses.
 
-Đừng đồng nhất:
+Do not equate:
 
-- “Server đã abort mutation pending sau một timeout xác định”.
-- “Ứng dụng nhận timeout và biết chắc mutation không tồn tại”.
+- "The server aborted a pending mutation after an internal timeout."
+- "The application received a timeout and knows for sure the mutation does not exist."
 
-Hai mệnh đề trên chỉ liên hệ với nhau khi ứng dụng **có bằng chứng về response/kết quả của đúng thao tác**, không phải suy luận từ đồng hồ của client.
+Those two statements connect only when the application **has evidence of the outcome/response of that exact operation**, not by inferring from a client clock.
 
-### 6.2. Active node lỗi khi đang pending
+### 6.2. Active node fails while pending
 
-Nếu active node lỗi, request có thể mất response; replica được promote và trạng thái pending mutation có thể được xử lý theo protocol/recovery. Kết quả phía caller phải được coi là **không chắc chắn** nếu chưa được xác nhận.
+If the active node fails, the request may lose its response; a replica is promoted and pending mutation state is handled per protocol/recovery. The caller-side outcome must be treated as **uncertain** unless verified.
 
-### 6.3. Rebalance cũng có thể làm outcome ambiguous
+### 6.3. Rebalance can also make outcomes ambiguous
 
-Trong một số tình huống hiếm, active vBucket được chuyển node trong lúc durable write đang chạy, khiến SDK nhận ambiguous. Không mặc định rebalance phải tắt mọi mutation, nhưng phải **test retry/idempotency** trên môi trường được phép.
+In rare situations, an active vBucket moves nodes right while a durable write is executing, causing the SDK to receive an ambiguous error. You do not necessarily disable all mutations during rebalance, yet you must **test retries/idempotency** in an authorized environment.
 
-## 7. “Unambiguous” và “ambiguous” nghĩa là gì?
+## 7. What Do "Unambiguous" and "Ambiguous" Mean?
 
-Hai từ mô tả **mức độ chắc chắn về tác động của một operation**, không phải mức độ nghiêm trọng của exception.
+The two terms describe **the level of certainty about an operation's effect**, not the severity of an exception.
 
-| Phân loại | SDK biết gì? | Có thể kết luận gì? |
+| Classification | What does the SDK know? | What can be concluded? |
 |---|---|---|
-| **Unambiguous timeout** | SDK có cơ sở để xác nhận operation chưa thành công/tạo side effect | Có thể lên kế hoạch retry theo loại operation, deadline và business rule |
-| **Ambiguous timeout** | SDK không biết operation có hoàn tất ở server không | Không được tự khẳng định “chưa ghi” hoặc “đã ghi” |
-| **Durability ambiguous** | Kết quả synchronous durability không thể xác nhận rõ ràng với caller | Cần đối soát trạng thái; tránh retry non-idempotent |
-| **Success** | SDK đã nhận response thành công | Có thể tiếp tục theo **effective durability contract** |
-| **Explicit failure** | Server/SDK trả lỗi được phân loại, ví dụ duplicate/CAS | Xử lý nguyên nhân cụ thể; không gộp vào ambiguous |
+| **Unambiguous timeout** | The SDK has grounds to confirm the operation did not succeed/create side effects | Can plan a retry depending on operation type, deadline, and business rules |
+| **Ambiguous timeout** | The SDK does not know whether the operation completed on the server | Must not assume "not written" or "already written" |
+| **Durability ambiguous** | Synchronous durability outcome cannot be clearly confirmed to the caller | Requires state reconciliation; avoid non-idempotent retries |
+| **Success** | The SDK received a success response | Can proceed per the **effective durability contract** |
+| **Explicit failure** | Server/SDK returned a classified error, e.g., duplicate/CAS | Handle the specific cause; do not lump into ambiguous |
 
-Lưu ý: `DurabilityAmbiguousException` là một loại exception riêng của Java SDK core; **không nên mặc định nó kế thừa `AmbiguousTimeoutException`** hoặc bị bắt bởi mọi `catch (TimeoutException)`. Cần phân loại rõ khi viết code.
+Note: `DurabilityAmbiguousException` is a distinct Java SDK core exception type; **do not assume it extends `AmbiguousTimeoutException`** or is caught by every `catch (TimeoutException)`. Classify explicitly when writing code.
 
-### 7.1. Trường hợp “đã gửi request nhưng không có response”
+### 7.1. Case of "request sent, no response received"
 
 ~~~mermaid
 sequenceDiagram
@@ -263,29 +263,29 @@ sequenceDiagram
     participant Rep as Replica
     Client->>Active: INSERT id + MAJORITY
     Active->>Rep: Prepare/replicate
-    Rep-->>Active: Đủ điều kiện
+    Rep-->>Active: Conditions satisfied
     Active->>Active: Commit
-    Active--xClient: Response bị mất
-    Note over Client: Hết deadline
-    Client-->>Client: AmbiguousTimeoutException hoặc lỗi tương ứng
+    Active--xClient: Response lost
+    Note over Client: Deadline expires
+    Client-->>Client: AmbiguousTimeoutException or corresponding error
 ~~~
 
-Điểm quan trọng là **success ở server và success được client quan sát không phải một sự kiện duy nhất**.
+The key point is that **server-side success and client-observed success are not a single event**.
 
-### 7.2. Unambiguous cũng không có nghĩa retry vô hạn
+### 7.2. Unambiguous does not mean unlimited retries either
 
-Nếu SDK xác định operation chưa tạo tác động, retry cùng request có thể hợp lý. Nhưng:
+If the SDK determines the operation produced no side effect, retrying the same request can be reasonable. Still:
 
-- API còn deadline không?
-- Thao tác còn hợp lệ theo business state mới nhất không?
-- Client có thể đã gửi **một request khác** với cùng idempotency key không?
-- Hệ thống đang quá tải, thêm retry có làm hại availability không?
+- Does the API still have deadline budget?
+- Is the operation still valid under the latest business state?
+- Could the client already have sent **another request** with the same idempotency key?
+- Is the system overloaded, where extra retries hurt availability?
 
-Không có “unambiguous” nào tự bảo đảm toàn bộ workflow ngoài Couchbase an toàn.
+No "unambiguous" status automatically guarantees an entire workflow outside Couchbase is safe.
 
-## 8. Những exception chính cần phân biệt trong Java SDK
+## 8. Key Exceptions to Distinguish in the Java SDK
 
-Java SDK Core IO có các exception dạng:
+Java SDK Core IO includes exception types such as:
 
 ~~~java
 import com.couchbase.client.core.error.AmbiguousTimeoutException;
@@ -298,94 +298,94 @@ import com.couchbase.client.core.error.DocumentExistsException;
 import com.couchbase.client.core.error.CasMismatchException;
 ~~~
 
-| Exception/nhóm lỗi | Ý nghĩa chính | Hướng xử lý |
+| Exception/error group | Core meaning | Handling approach |
 |---|---|---|
-| `AmbiguousTimeoutException` | Timeout và không chắc mutation đã có side effect | Đối soát theo ID, không tạo ID mới |
-| `UnambiguousTimeoutException` | SDK chắc thao tác timeout chưa thành công | Retry có điều kiện và budget, kiểm tra khả năng quá tải |
-| `DurabilityAmbiguousException` | Outcome durable write không thể xác định | Reconciliation, xác minh business state và yêu cầu durability |
-| `DurabilityImpossibleException` | Điều kiện durability hiện không thể đạt (ví dụ replica) | Kiểm tra topology, không tự hạ level |
-| `DurabilityLevelNotAvailableException` | Level không có trên server/bucket | Sửa cấu hình/support, không retry vô hạn |
-| `DurableWriteInProgressException` | Key đang có pending SyncWrite | Backoff, giới hạn retry, kiểm tra hot key |
-| `DocumentExistsException` | `insert` gặp ID đã tồn tại | Đọc/so payload của yêu cầu trước |
-| `CasMismatchException` | `replace` với CAS cũ | Đọc lại và tái đánh giá chuyển trạng thái |
-| `RequestCanceledException` | SDK hủy request do retry strategy/IO/backpressure/shutdown... | Xem error context; không tự đồng nhất với chưa có side effect |
+| `AmbiguousTimeoutException` | Timed out and uncertain whether mutation had side effects | Reconcile by ID; do not generate a new ID |
+| `UnambiguousTimeoutException` | SDK is certain the timed-out operation did not succeed | Conditional retry within budget; check for overload |
+| `DurabilityAmbiguousException` | Durable write outcome could not be determined | Reconcile, verify business state and durability requirements |
+| `DurabilityImpossibleException` | Durability condition currently cannot be met (e.g., replicas) | Check topology; do not auto-downgrade level |
+| `DurabilityLevelNotAvailableException` | Level unavailable on server/bucket | Fix configuration/support; do not retry infinitely |
+| `DurableWriteInProgressException` | Key currently has a pending SyncWrite | Backoff, cap retries, check hot keys |
+| `DocumentExistsException` | `insert` encountered an existing ID | Read/compare payload of the prior request |
+| `CasMismatchException` | `replace` with stale CAS | Re-read and re-evaluate state transition |
+| `RequestCanceledException` | SDK canceled request due to retry strategy/IO/backpressure/shutdown... | Inspect error context; do not equate with zero side effects |
 
-Tên và phân loại cần đối chiếu phiên bản Java SDK. **Một timeout loại nào cũng là tín hiệu phải tìm nguyên nhân gốc**, không phải lý do tự tăng mọi deadline.
+Exact names and taxonomy should be verified against your Java SDK version. **Any timeout is a signal to find the root cause**, not a reason to raise every deadline blindly.
 
-### 8.1. Timeout khác lỗi không đủ replica
+### 8.1. Timeouts differ from missing-replica errors
 
-`DurabilityImpossibleException` có thể phản ánh bucket với số replica không hỗ trợ Sync Writes, hoặc trạng thái replica không thể đáp ứng điều kiện. Tăng timeout từ 10 giây lên 60 giây không tạo thêm Data replica.
+`DurabilityImpossibleException` can reflect a bucket whose replica count does not support Sync Writes, or replica state unable to satisfy the condition. Raising timeout from 10 seconds to 60 seconds does not create extra Data replicas.
 
-### 8.2. Pending write trên cùng key
+### 8.2. Pending write on the same key
 
-`SYNC_WRITE_IN_PROGRESS` không chứng minh mutation trước sẽ thành công; nó chỉ cho thấy key đang có thay đổi pending. Retry nên giới hạn và có backoff; nếu nhiều writer đang đụng một hot key, cần xem lại thiết kế dữ liệu và concurrency control.
+`SYNC_WRITE_IN_PROGRESS` does not prove the previous mutation will succeed; it only indicates the key has a pending change. Retries should be bounded with backoff; if multiple writers collide on a hot key, revisit data design and concurrency control.
 
-### 8.3. ErrorContext và retry reasons
+### 8.3. ErrorContext and retry reasons
 
-Java SDK đính kèm `ErrorContext` vào nhiều exception để điều tra lý do retry, endpoint, thời gian và trạng thái request. Khi ghi log cần:
+The Java SDK attaches `ErrorContext` to many exceptions to help investigate retry reasons, endpoints, timing, and request state. When logging:
 
-- Lấy exception class, operation, latency, correlation ID.
-- Xem các retry reasons/attempts khi SDK cung cấp.
-- Che document content, credentials, session/payment tokens.
-- Đối chiếu timestamp với failover/rebalance và sức khỏe Data node.
+- Capture exception class, operation, latency, and correlation ID.
+- Inspect retry reasons/attempts when provided by the SDK.
+- Redact document contents, credentials, and session/payment tokens.
+- Correlate timestamps with failover/rebalance and Data node health.
 
-Không tự cho rằng mỗi lần SDK retry tương ứng một mutation đã được commit. SDK có chiến lược retry theo lifecycle và idempotence ở tầng giao thức.
+Do not assume every SDK retry corresponds to a committed mutation. The SDK has lifecycle-aware retry strategies and protocol-level idempotence.
 
-## 9. Idempotence của SDK khác idempotency nghiệp vụ
+## 9. SDK Idempotence vs. Business Idempotency
 
-**SDK idempotence:** một operation được xem an toàn để gửi lại theo mô hình SDK khi request không có phản hồi. Java SDK có danh sách operation mà nó coi idempotent sẵn: `get`, `lookupIn`, `exists`, đọc replica, ping, v.v. Nó **rất thận trọng với mutation** vì side effect có thể bị áp hai lần hoặc ghi đè dữ liệu mới.
+**SDK idempotence:** an operation deemed safe to re-send under the SDK's model when no response arrives. The Java SDK has a list of operations it considers idempotent by default: `get`, `lookupIn`, `exists`, replica reads, ping, etc. It is **very conservative with mutations** because side effects could be applied twice or overwrite newer data.
 
-**Idempotency nghiệp vụ:** cùng một lệnh checkout dù request HTTP được gửi nhiều lần thì **không tạo nhiều đơn hoặc charge nhiều lần**.
+**Business idempotency:** the same checkout command, even if the HTTP request is sent multiple times, **does not create multiple orders or charge multiple times**.
 
-Hai tầng khác nhau:
+Two different layers:
 
-| Câu hỏi | SDK trả lời? | Business application trả lời? |
+| Question | Answered by SDK? | Answered by business application? |
 |---|---|---|
-| Có nên retry request trước dispatch không? | Có ngữ cảnh ở SDK | Không cần biết socket |
-| Request mutation đã tới server chưa? | Có thể biết hoặc phải báo ambiguous | Phải xử lý nếu chưa chắc |
-| Cùng checkout ID đã được xử lý chưa? | Không biết business workflow | **Phải kiểm tra** |
-| Duplicate ID là cùng payload hay request khác? | SDK chỉ biết key đã tồn tại | **Phải đối chiếu fingerprint/tenant** |
-| Có được charge lại payment gateway không? | Không | **Phải dùng idempotency ở gateway** |
+| Should the request be retried pre-dispatch? | Has SDK context | Does not need socket awareness |
+| Did the mutation request reach the server? | May know or must report ambiguous | Must handle if uncertain |
+| Was the same checkout ID already processed? | Unaware of business workflow | **Must verify** |
+| Is a duplicate ID the same payload or a different request? | SDK only knows the key exists | **Must compare fingerprint/tenant** |
+| May the payment gateway be charged again? | No | **Must use gateway idempotency** |
 
-Không thay `RetryStrategy` mặc định thành “retry mọi write” khi chưa chứng minh side effect an toàn. SDK `BestEffortRetryStrategy` đã xử lý những tình huống có thể retry theo logic mặc định; phần ứng dụng bổ sung **retry dựa trên business invariant**, không chạy lại non-idempotent mutation một cách mù quáng.
+Do not replace the default `RetryStrategy` with "retry all writes" without proving side effects are safe. The SDK's `BestEffortRetryStrategy` already handles safely retryable cases by default; the application adds **business-invariant-driven retries**, never blindly re-running non-idempotent mutations.
 
-### 9.1. Retry là thêm tải lên một hệ thống đang lỗi
+### 9.1. Retrying adds load to a failing system
 
-Nếu replica/disk đang quá tải, 1000 request timeout đồng loạt mà mỗi request retry 5 lần có thể khiến hệ thống càng nghẽn. Cần:
+If replicas/disks are overloaded, 1,000 simultaneous timeouts each retrying 5 times can worsen congestion. You need:
 
-- Exponential backoff có jitter.
-- Retry budget theo deadline tổng.
-- Giới hạn concurrency.
-- Circuit breaker khi có cơ sở.
-- Reconciliation queue cho outcome chưa rõ thay vì spam server.
+- Exponential backoff with jitter.
+- A retry budget within the overall deadline.
+- Concurrency limits.
+- Circuit breakers where appropriate.
+- A reconciliation queue for unclear outcomes instead of spamming the server.
 
-## 10. Đừng coi mọi mutation là idempotent
+## 10. Never Treat Every Mutation as Idempotent
 
-| Operation | Nếu gửi lại sau outcome ambiguous | Điều cần bảo vệ |
+| Operation | If re-sent after an ambiguous outcome | What must be protected |
 |---|---|---|
-| `insert(id, body)` | Lần hai có thể báo duplicate nếu lần đầu commit | ID cố định và fingerprint; duplicate không đồng nghĩa sai nếu cùng request |
-| `upsert(id, body)` | Có thể ghi lại body và ghi đè thay đổi người khác | CAS/ownership, version, kiểm tra business rule |
-| `replace(id, body, CAS)` | CAS cũ có thể conflict nếu lần đầu đã commit | Đọc lại, tái tính trạng thái; không bỏ CAS |
-| `remove(id)` | Lần hai có thể not-found | Xác minh business đã hoàn tất; lưu audit khi cần |
-| `increment/decrement` | Có thể tăng/giảm hai lần | Command ID/dedupe, transaction hoặc thiết kế khác |
-| `mutateIn` | Tùy phép toán: replace field khác counter/array append | Đánh giá từng subdoc operation |
-| Transaction callback | Có thể bị SDK chạy lại | Không side effect ngoài không idempotent trong callback |
+| `insert(id, body)` | Second attempt may report duplicate if first committed | Fixed ID and fingerprint; duplicate is not necessarily an error if same request |
+| `upsert(id, body)` | May rewrite body and overwrite someone else's changes | CAS/ownership, version, business rule checks |
+| `replace(id, body, CAS)` | Old CAS may conflict if first attempt committed | Re-read, recompute state; do not drop CAS |
+| `remove(id)` | Second attempt may return not-found | Verify business completion; retain audit if needed |
+| `increment/decrement` | May increment/decrement twice | Command ID/dedupe, transaction, or alternative design |
+| `mutateIn` | Depends on subdoc op: replacing a field differs from counter/array append | Evaluate each subdoc operation |
+| Transaction callback | May be re-run by SDK | No non-idempotent external side effects inside callback |
 
-### 10.1. “Upsert cùng JSON” không luôn an toàn
+### 10.1. "Upsert the same JSON" is not always safe
 
-Nếu request A `upsert` một body, rồi request B sửa vài trường, A retry muộn có thể ghi đè thay đổi của B. Tính lặp lại của một giá trị JSON không đủ để khẳng định workflow idempotent trong môi trường nhiều writer.
+If request A upserts a body and request B edits some fields, a late retry of A can overwrite B's changes. Repeatability of a JSON value is not enough to declare a workflow idempotent under concurrent writers.
 
-### 10.2. “Insert trùng key” cần đối chiếu
+### 10.2. "Insert duplicate key" requires reconciliation
 
-Nếu document `orderId` đã có và phù hợp tenant/fingerprint của checkout trước, trả lại kết quả đã có là một **lựa chọn idempotent cấp nghiệp vụ**. Nếu payload khác, phải từ chối hoặc báo conflict; không dùng bản ghi của người khác.
+If `orderId` already exists and matches the previous checkout's tenant/fingerprint, returning the existing result is a **business-level idempotent choice**. If the payload differs, you must reject or return conflict; never reuse someone else's record.
 
-### 10.3. Counter nguy hiểm khi timeout
+### 10.3. Counters are dangerous on timeout
 
-Giả sử `increment("inventoryReserved")` đã thành công nhưng response mất, retry sẽ có thể tăng thêm lần nữa. Đừng coi counter mutation đơn lẻ là exactly-once. Với inventory/finance cần mô hình command dedupe hoặc transactional invariant phù hợp.
+Suppose `increment("inventoryReserved")` succeeded yet the response was lost; a retry can increment again. Do not treat a standalone counter mutation as exactly-once. For inventory/finance, use command deduplication or appropriate transactional invariants.
 
-## 11. Thiết kế document ID và idempotency key
+## 11. Designing Document IDs and Idempotency Keys
 
-Một mẫu đơn giản:
+A simple pattern:
 
 ~~~text
 Input:
@@ -397,7 +397,7 @@ Document key:
   tenant::42::checkout::checkout-abc
 ~~~
 
-Trường quan trọng:
+Important fields:
 
 ~~~json
 {
@@ -409,102 +409,102 @@ Trường quan trọng:
 }
 ~~~
 
-Quy tắc:
+Rules:
 
-1. Cùng tenant và checkout phải ra **cùng document ID** trong mọi retry.
-2. Một key không được tái sử dụng cho payload khác; nếu khác fingerprint thì **conflict**.
-3. Không đưa PII/token nhạy cảm trực tiếp vào document key hoặc log.
-4. Xác định thời hạn lưu idempotency record đủ dài so với khả năng client retry.
-5. Nếu TTL dùng cho idempotency record, đừng để record hết hạn trước khi một retry muộn có thể tái tạo side effect.
-6. Không dùng timestamp/random ID mới tại mỗi retry của cùng business action.
+1. The same tenant and checkout must yield **the same document ID** across all retries.
+2. A key must never be reused for a different payload; if fingerprints differ, return **conflict**.
+3. Do not embed sensitive PII/tokens directly in document keys or logs.
+4. Keep idempotency records long enough relative to client retry windows.
+5. If TTL is used on idempotency records, do not let records expire before a late retry could replay the side effect.
+6. Never generate a new timestamp/random ID on each retry of the same business action.
 
-### 11.1. Canonical fingerprint phải ổn định
+### 11.1. Canonical fingerprints must be stable
 
-Nếu JSON request có thứ tự field khác nhau nhưng cùng ý nghĩa, cách hash raw string có thể khác. Cần chuẩn hóa hoặc lưu các trường so sánh quan trọng, tránh dùng một fingerprint không ổn định khiến request hợp lệ bị coi là khác.
+If a JSON request has different field ordering with identical meaning, hashing raw strings can differ. Normalize or store the key comparison fields so an unstable fingerprint never treats a valid retry as a mismatch.
 
-### 11.2. ID ổn định chưa thay thế transaction
+### 11.2. Stable IDs do not replace transactions
 
-Một order record và một payment record có thể cần cập nhật nhất quán. Idempotency giúp không tạo duplicate business command, còn transaction/saga/outbox giải quyết **atomicity hoặc phối hợp nhiều hệ thống** tùy phạm vi.
+An order record and a payment record may need consistent updates. Idempotency prevents duplicate business commands, while transactions/sagas/outboxes handle **atomicity or multi-system coordination** depending on scope.
 
-## 12. Quy trình xử lý kết quả ghi chưa rõ
+## 12. Workflow for Handling Unclear Write Outcomes
 
-### 12.1. State machine của một business command
+### 12.1. State machine of a business command
 
 ~~~mermaid
 flowchart TD
-    A["Nhận POST + Idempotency-Key"]
-    B["Sinh document ID cố định + fingerprint"]
-    C["INSERT với required durability"]
+    A["Receive POST + Idempotency-Key"]
+    B["Generate fixed document ID + fingerprint"]
+    C["INSERT with required durability"]
     D{"Outcome"}
-    S["Success: xác nhận trạng thái đã lưu"]
-    X["Duplicate: đọc/so fingerprint"]
-    U["Ambiguous: đưa vào luồng xác minh"]
-    H{"KV read được bản phù hợp?"}
-    Y["Có: hoàn tất business command theo quy tắc đối soát"]
-    N["Không/chưa rõ: retry có giới hạn hoặc NEEDS_RECONCILIATION"]
-    F["Payload khác: conflict"]
+    S["Success: confirm saved state"]
+    X["Duplicate: read/compare fingerprint"]
+    U["Ambiguous: route to verification flow"]
+    H{"KV read finds matching record?"}
+    Y["Yes: complete business command per reconciliation rules"]
+    N["No/unclear: bounded retry or NEEDS_RECONCILIATION"]
+    F["Different payload: conflict"]
     A --> B --> C --> D
     D -->|"Success"| S
     D -->|"Duplicate"| X
     D -->|"Ambiguous"| U
     X --> H
     U --> H
-    H -->|"Khớp"| Y
-    H -->|"Không thấy/chưa biết"| N
-    H -->|"Khác"| F
+    H -->|"Match"| Y
+    H -->|"Not found/unknown"| N
+    H -->|"Mismatch"| F
 ~~~
 
-**Chú ý:** KV readback xác minh **trạng thái dữ liệu quan sát được**, không tự chứng minh mutation trước đã đạt durability level cụ thể nếu server áp fallback hoặc bạn không biết effective policy. Không suy luận từ `get` thấy record rằng response cũ “thực ra là thành công `PERSIST_TO_MAJORITY`”.
+**Attention:** KV readback verifies **observable data state**; it does not automatically prove the earlier mutation reached a specific durability level if the server used fallback or you do not know the effective policy. Do not infer from `get` finding a record that the old response "actually succeeded at `PERSIST_TO_MAJORITY`."
 
-### 12.2. Tại sao một lần `get(id)` trả not-found chưa đủ?
+### 12.2. Why a single `get(id)` returning not-found is not enough
 
-Với durable write còn pending, client khác có thể thấy **giá trị cũ** hoặc chưa thấy document mới. Nếu request đến trước commit/abort, đọc lần đầu không tìm thấy không bảo đảm mutation sẽ **không** commit sau đó.
+While a durable write is pending, another client may see the **old value** or not see the new document yet. If a read arrives before commit/abort, an initial not-found does not guarantee the mutation will **not** commit afterward.
 
-Vì thế:
+Therefore:
 
-- Giữ ID cố định để retry không tạo **document thứ hai**.
-- Nếu chưa có trạng thái rõ, dùng policy chờ/backoff có giới hạn.
-- Khi hết deadline tổng, đánh dấu cần reconciliation.
-- Không thực hiện external side effect mới dựa trên “not found” tức thời.
-- Dùng workflow record/queue bền **độc lập và được thiết kế trước** nếu cần theo dõi lâu dài.
+- Keep the ID fixed so retries never create a **second document**.
+- If state is still unclear, apply a bounded wait/backoff policy.
+- When total deadline expires, mark for reconciliation.
+- Do not trigger new external side effects based on an immediate "not found."
+- Use an **independent, pre-designed durable workflow record/queue** if long-lived tracking is needed.
 
-### 12.3. Duplicate không phải bằng chứng của cùng request
+### 12.3. Duplicate is not proof of the same request
 
-Nếu `insert` báo `DocumentExistsException`, đọc bản hiện có và so sánh fingerprint, tenant, checkoutId, trạng thái. Chỉ trả idempotent success khi **khớp nghiệp vụ**, không chỉ trùng string ID.
+If `insert` throws `DocumentExistsException`, read the existing copy and compare fingerprint, tenant, checkoutId, and status. Only return idempotent success when **business attributes match**, not merely because string IDs match.
 
-## 13. Đối soát business state thay vì chỉ “đọc document”
+## 13. Reconciling Business State Instead of Just "Reading the Document"
 
-Một đơn hàng có thể đi qua các trạng thái:
+An order may pass through states:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> STORED: Có bản ghi hợp lệ
-    REQUESTED --> NEEDS_RECONCILIATION: Ambiguous vượt budget
-    NEEDS_RECONCILIATION --> STORED: Xác minh đã tạo
-    NEEDS_RECONCILIATION --> FAILED: Xác minh chưa hoàn tất và hết hạn xử lý
-    STORED --> PAID: Gateway xác nhận và state transition hợp lệ
-    STORED --> CANCELLED: Nghiệp vụ hủy
+    REQUESTED --> STORED: Valid record exists
+    REQUESTED --> NEEDS_RECONCILIATION: Ambiguous exceeds budget
+    NEEDS_RECONCILIATION --> STORED: Verified created
+    NEEDS_RECONCILIATION --> FAILED: Unverified and processing window expired
+    STORED --> PAID: Gateway confirmed and valid state transition
+    STORED --> CANCELLED: Business cancellation
 ~~~
 
-Không đưa một request chưa rõ trực tiếp sang `FAILED` chỉ vì HTTP timeout. `FAILED` nên có nghĩa **đã có bằng chứng/thủ tục kết luận** rằng không thể hoặc không cần hoàn tất business command.
+Never move an unclear request directly to `FAILED` solely because of an HTTP timeout. `FAILED` should mean **there is evidence/a procedure concluding** that the business command cannot or need not complete.
 
-Trong hệ thanh toán, record tồn tại không chứng minh gateway đã charge; cần đối chiếu payment provider bằng idempotency key và receipt/reference đáng tin cậy.
+In payment systems, an existing record does not prove the gateway charged; reconcile with the payment provider using the idempotency key and reliable receipt/reference.
 
-### 13.1. Reconciliation job cần dữ liệu từ đâu?
+### 13.1. Where does a reconciliation job get its data?
 
 - Request ID/idempotency key.
-- Tenant và fingerprint.
-- Tên operation, document ID, expected business state.
+- Tenant and fingerprint.
+- Operation name, document ID, expected business state.
 - Timestamp, attempt count, observed errors.
-- Thông tin nguồn ngoài (gateway transaction ID nếu có).
-- Quy trình cuối cùng để ghi nhận processed/rejected.
+- External source details (gateway transaction ID if any).
+- Final procedure to record processed/rejected.
 
-Một job được lập lịch không thể “chữa” mọi lỗi nếu record ban đầu chưa được lưu ở đâu tin cậy. Cần kiến trúc lưu command/inbox/outbox thích hợp với RPO.
+A scheduled job cannot "heal" every failure if the initial command was never stored reliably anywhere. Design command/inbox/outbox persistence appropriate for your RPO.
 
-## 14. Java SDK: chỉ định durability và timeout rõ ràng
+## 14. Java SDK: Specifying Durability and Timeout Explicitly
 
-Ví dụ Java SDK 3.x:
+Java SDK 3.x example:
 
 ~~~java
 import java.time.Duration;
@@ -530,19 +530,19 @@ var result = orders.insert(
 );
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `orders` là `com.couchbase.client.java.Collection` đã cấu hình.
-- `requestFingerprint` được tính một lần từ canonical business request.
-- `insert` từ chối ID có sẵn.
-- `MAJORITY` là **yêu cầu xác nhận**, không phải timeout.
-- `timeout(6s)` là deadline SDK per-operation được lựa chọn theo SLO; không bảo đảm xong trong 6 giây.
+- `orders` is a configured `com.couchbase.client.java.Collection`.
+- `requestFingerprint` is computed once from the canonical business request.
+- `insert` rejects an existing ID.
+- `MAJORITY` is the **acknowledgment requirement**, not a timeout.
+- `timeout(6s)` is the per-operation SDK deadline chosen per SLO; it does not guarantee completion within 6 seconds.
 
-Không tạo lại `Cluster.connect(...)` cho từng request. Ứng dụng Spring nên tái dùng lifecycle kết nối và đặt TLS/secret management đúng môi trường.
+Do not recreate `Cluster.connect(...)` per request. Spring applications should reuse connection lifecycles and configure TLS/secret management properly for the environment.
 
-## 15. Java SDK: một mẫu phân loại exception
+## 15. Java SDK: An Exception Classification Pattern
 
-Sau đây là ví dụ **lõi phân loại**, chưa phải service production hoàn chỉnh:
+Below is a **classification core** example, not a complete production service:
 
 ~~~java
 import com.couchbase.client.core.error.AmbiguousTimeoutException;
@@ -559,7 +559,7 @@ enum WriteDecision {
     FAIL_ENVIRONMENT
 }
 
-// Diễn giải outcome của một lời gọi create-only.
+// Interpret the outcome of a create-only call.
 WriteDecision attemptInsert(
         com.couchbase.client.java.Collection collection,
         String id,
@@ -575,44 +575,44 @@ WriteDecision attemptInsert(
         );
         return WriteDecision.SUCCESS;
     } catch (DocumentExistsException e) {
-        // Chưa thể trả success: phải đọc và so fingerprint.
+        // Cannot return success yet: must read and compare fingerprint.
         return WriteDecision.CHECK_EXISTING;
     } catch (DurabilityAmbiguousException | AmbiguousTimeoutException e) {
-        // Không được kết luận chưa ghi hoặc đã ghi.
+        // Must not conclude unwritten or written.
         return WriteDecision.RECONCILE;
     } catch (UnambiguousTimeoutException e) {
-        // Retry chỉ khi còn budget và business rule vẫn cho phép.
+        // Retry only when budget remains and business rules still allow.
         return WriteDecision.RETRY_WITH_BUDGET;
     } catch (DurabilityImpossibleException e) {
-        // Không hạ level tự động; chuyển điều tra topology.
+        // Do not auto-downgrade level; escalate for topology investigation.
         return WriteDecision.FAIL_ENVIRONMENT;
     }
 }
 ~~~
 
-**Phạm vi ví dụ:** không xử lý toàn bộ `CouchbaseException`, không trả HTTP, không implement reconcile và không bao gồm mọi SDK exception. Code production cần phân loại thêm lỗi bucket/permission, `DurabilityLevelNotAvailableException`, `RequestCanceledException` và các case version-specific.
+**Example scope:** does not handle all `CouchbaseException` types, return HTTP responses, implement reconciliation, or cover all SDK exceptions. Production code must also classify bucket/permission errors, `DurabilityLevelNotAvailableException`, `RequestCanceledException`, and version-specific cases.
 
-### 15.1. Đừng bắt tất cả thành retry
+### 15.1. Do not catch everything into a retry
 
-Sai:
+Wrong:
 
 ~~~java
 try {
     orders.insert(id, body, insertOptions().durability(DurabilityLevel.MAJORITY));
 } catch (RuntimeException ex) {
-    orders.insert(generateAnotherRandomId(), body); // NGUY HIỂM
+    orders.insert(generateAnotherRandomId(), body); // DANGEROUS
 }
 ~~~
 
-Lệnh trên có thể tạo duplicate nếu mutation đầu đã commit. Nó cũng có thể tạo retry storm khi cluster thiếu replica.
+That can create duplicates if the first mutation committed. It can also trigger a retry storm when the cluster lacks replicas.
 
-### 15.2. `UnambiguousTimeout` không miễn kiểm tra business rule
+### 15.2. `UnambiguousTimeout` does not exempt business rule checks
 
-Với operation hiện tại được SDK xác định chưa tạo side effect, retry cùng **ID và payload** có thể hợp lý, nhưng caller có thể đã gửi một command khác hoặc state nghiệp vụ có thể đổi. Bảo vệ ở tầng business vẫn cần thiết.
+When the current operation is determined by the SDK to have produced no side effect, retrying with the same **ID and payload** can be reasonable, yet the caller may have sent another command or business state may have changed. Business-layer protection is still necessary.
 
-## 16. CAS và replace sau timeout
+## 16. CAS and Replace After a Timeout
 
-Giả sử `order.status = NEW` với CAS V1. API muốn chuyển thành `PAID`:
+Suppose `order.status = NEW` with CAS V1. The API wants to transition to `PAID`:
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -623,7 +623,7 @@ var old = orders.get(orderId);
 var oldBody = old.contentAsObject();
 
 if (!"NEW".equals(oldBody.getString("status"))) {
-    throw new IllegalStateException("Order không còn NEW");
+    throw new IllegalStateException("Order is no longer NEW");
 }
 
 var next = oldBody.put("status", "PAID");
@@ -637,25 +637,25 @@ orders.replace(
 );
 ~~~
 
-Nếu response mất:
+If the response is lost:
 
-- Mutation có thể đã commit: CAS có thể đã đổi; retry với CAS V1 có thể bị từ chối.
-- Mutation có thể chưa commit: CAS có thể còn V1 hoặc có mutation pending.
-- Writer khác có thể đã đổi state sang `CANCELLED` hay trạng thái khác.
+- The mutation may have committed: CAS may have changed; retrying with CAS V1 may be rejected.
+- The mutation may not have committed: CAS may still be V1 or a pending mutation may exist.
+- Another writer may have changed state to `CANCELLED` or another status.
 
-**Chiến lược:** đọc lại, kiểm tra state/payload/business rule rồi mới quyết định retry; không bỏ CAS để ép cập nhật. Nếu trạng thái đã `PAID` do cùng business command, có thể đánh giá idempotent success sau đối chiếu transaction reference.
+**Strategy:** re-read, check state/payload/business rules before deciding to retry; never drop CAS to force an update. If state is already `PAID` due to the same business command, you can evaluate idempotent success after reconciling the transaction reference.
 
-### 16.1. Retry bằng CAS mới nhưng body cũ cũng nguy hiểm
+### 16.1. Retrying with a new CAS and old body is also dangerous
 
-Sau CAS mismatch, lấy CAS mới rồi gửi body cũ mà không đọc/merge dữ liệu mới có thể xóa thay đổi của request khác. CAS chỉ hiệu quả khi **lấy lại bản hiện tại và tính toán lại mutation**.
+After a CAS mismatch, fetching the new CAS and sending the old body without reading/merging newer data can wipe out another request's changes. CAS is only effective when **re-reading the current copy and recomputing the mutation**.
 
-### 16.2. TTL không phải câu trả lời cho timeout
+### 16.2. TTL is not the answer to timeouts
 
-Một mutation có expiry/TTL vẫn chịu ambiguity khi response mất. Đặt TTL 30 phút không nói gì về sự thành công của SyncWrite hoặc độ bền của order; expiration quyết định **vòng đời**, không xác nhận replication/persistence.
+A mutation with expiry/TTL is still subject to ambiguity when its response is lost. Setting a 30-minute TTL says nothing about SyncWrite success or order durability; expiration governs **lifecycle**, not replication/persistence acknowledgment.
 
-## 17. Spring Data Couchbase: entity default không giải quyết ambiguity
+## 17. Spring Data Couchbase: Entity Defaults Do Not Solve Ambiguity
 
-Trong Spring Data Couchbase, entity có thể khai báo mặc định durability:
+In Spring Data Couchbase, an entity can declare default durability:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -682,7 +682,7 @@ public class OrderDocument {
     private String status;
     private Long total;
 
-    // Constructors/getters/setters được lược bỏ.
+    // Constructors/getters/setters omitted.
 }
 ~~~
 
@@ -698,17 +698,17 @@ public interface OrderRepository
 OrderDocument stored = orderRepository.save(order);
 ~~~
 
-Cần hiểu:
+Understand that:
 
-- `@Document(durabilityLevel = ...)` là **metadata mức durability mặc định** cho mutation qua mapping Spring Data khi phiên bản hỗ trợ.
-- `@Version` dùng **CAS/optimistic locking**, không phải durability hoặc timeout.
-- `save` trả entity khi hoàn tất thành công theo contract hiện hành; một exception khi `save` timeout **không tự chứng minh mutation đã rollback**.
-- Một đường code gọi SDK `Collection.insert(id, JsonObject)` **không tự đọc annotation Spring**.
-- Tên exception có thể đã được Spring Data chuyển đổi; phải kiểm tra exception translation ở version dùng trong dự án.
+- `@Document(durabilityLevel = ...)` is **default durability metadata** for mutations through Spring Data mapping when supported by the version.
+- `@Version` uses **CAS/optimistic locking**, not durability or timeouts.
+- `save` returns the entity upon completion per current contract; an exception when `save` times out **does not prove the mutation rolled back**.
+- A code path calling SDK `Collection.insert(id, JsonObject)` **does not automatically read Spring annotations**.
+- Exception names may be translated by Spring Data; verify exception translation in your project's version.
 
-### 17.1. Chọn create-only thay vì save nếu yêu cầu nghiệp vụ
+### 17.1. Choose create-only over save when business logic requires it
 
-`save` là abstraction CRUD; khi tạo đơn theo idempotency key, có thể muốn dùng đường `insertById` để **báo duplicate thay vì ghi đè**:
+`save` is a CRUD abstraction; when creating orders by idempotency key, you may prefer `insertById` to **report duplicates instead of overwriting**:
 
 ~~~java
 OrderDocument created = template
@@ -717,9 +717,9 @@ OrderDocument created = template
         .one(order);
 ~~~
 
-Cách này rõ về operation semantics. Vẫn cần logic kiểm tra duplicate/idempotency và timeout; `insertById` không tự giải quyết reconciliation.
+This makes operation semantics explicit. Duplicate/idempotency checks and timeout handling are still needed; `insertById` does not solve reconciliation on its own.
 
-### 17.2. Override level không loại bỏ nguy cơ timeout
+### 17.2. Overriding levels does not eliminate timeout risk
 
 ~~~java
 OrderDocument result = template
@@ -728,17 +728,17 @@ OrderDocument result = template
         .one(order);
 ~~~
 
-`withDurability` chỉ định yêu cầu cho mutation; không hứa rằng mọi response sẽ về trước deadline HTTP, không ngăn đồng thời update ngoài ý muốn và không bỏ qua minimum bucket.
+`withDurability` specifies the requirement for the mutation; it does not promise every response returns before the HTTP deadline, prevent concurrent unintended updates, or bypass bucket minimums.
 
-### 17.3. Repository và SDK có error taxonomy khác hình thức
+### 17.3. Repositories and SDK have different exception shapes
 
-SDK có thể ném `DurabilityAmbiguousException` hoặc `AmbiguousTimeoutException`. Tùy Spring Data version, repository/template có thể bọc hoặc dịch một số lỗi thành `DataAccessException` hoặc lớp khác.
+The SDK may throw `DurabilityAmbiguousException` or `AmbiguousTimeoutException`. Depending on Spring Data version, repositories/templates may wrap or translate certain errors into `DataAccessException` or another class.
 
-Không viết catch theo một SDK exception class ở tầng repository **rồi mặc định đã xử lý mọi ambiguous**. Integration test phải xác minh loại exception/cause chain thực tế khi test inject fault.
+Do not write a catch for one SDK exception class at the repository layer **and assume all ambiguous cases are handled**. Integration tests must verify the actual exception/cause chain under fault injection.
 
-## 18. Reactive và cancellation: caller ngừng chờ không phải rollback
+## 18. Reactive and Cancellation: Caller Stopping Wait Is Not Rollback
 
-Reactive Couchbase SDK và Spring Data Couchbase dùng các publisher `Mono`/`Flux`. Khi thêm operator timeout:
+The Reactive Couchbase SDK and Spring Data Couchbase use `Mono`/`Flux` publishers. Adding a timeout operator:
 
 ~~~java
 import java.time.Duration;
@@ -753,26 +753,26 @@ Mono<?> write = orders.reactive()
         .timeout(Duration.ofSeconds(4));
 ~~~
 
-`Mono.timeout(...)` đặt giới hạn **ở pipeline Reactor**. Khi timeout, Reactor có thể cancel subscription, nhưng **không có bảo đảm mutation đã dispatch được rollback tại Data Service**. Nếu server commit trước hoặc sau khi caller ngừng chờ, business command vẫn có thể thành công.
+`Mono.timeout(...)` sets a limit **in the Reactor pipeline**. On timeout, Reactor can cancel the subscription, yet **there is no guarantee an already-dispatched mutation is rolled back at the Data Service**. If the server commits before or after the caller stops waiting, the business command may still succeed.
 
-### 18.1. Hai deadline cần thiết kế cùng nhau
+### 18.1. Two deadlines must be designed together
 
 ~~~text
-HTTP/gateway timeout:  5 giây
-Reactor timeout:       4 giây
-SDK durable timeout:   6 giây
-Server SyncWrite:      theo protocol/timeouts hỗ trợ
+HTTP/gateway timeout:  5 seconds
+Reactor timeout:       4 seconds
+SDK durable timeout:   6 seconds
+Server SyncWrite:      per supported protocol/timeouts
 
-Đây chỉ là cấu hình minh họa, KHÔNG phải đề xuất mặc định.
+This is an illustrative configuration ONLY, NOT a default recommendation.
 ~~~
 
-Nếu Reactor timeout trước SDK và không có cơ chế đối soát, caller có thể nhận lỗi trong khi SDK/server tiếp tục hoặc vừa hoàn tất side effect.
+If Reactor times out before the SDK without a reconciliation mechanism, the caller may receive an error while the SDK/server continues or just completed the side effect.
 
-Không chọn các số chỉ vì “đi từ ngoài vào trong nhỏ dần”; cần phân tích **khi nào trả trạng thái chưa chắc chắn, ai còn giữ operation ID và ai có trách nhiệm reconciliation**.
+Do not pick numbers just to "shrink monotonically from outside to inside"; analyze **when to return an uncertain status, who holds the operation ID, and who owns reconciliation**.
 
-### 18.2. `retryWhen` có thể gửi lại mutation
+### 18.2. `retryWhen` can re-send mutations
 
-Sai:
+Wrong:
 
 ~~~java
 Mono<?> unsafe = Mono.defer(() ->
@@ -785,9 +785,9 @@ Mono<?> unsafe = Mono.defer(() ->
         .retryWhen(reactor.util.retry.Retry.max(3));
 ~~~
 
-Vì `Mono.defer` chạy lại lambda khi có subscription mới, mỗi lần retry trong ví dụ có thể sinh một document ID khác, làm tạo trùng đơn. Quan trọng hơn, retry mọi exception có thể tái thực hiện mutation trong trạng thái ambiguous.
+Because `Mono.defer` re-runs the lambda on each new subscription, each retry in the example can generate a different document ID, creating duplicate orders. Worse, retrying every exception can re-execute a mutation in an ambiguous state.
 
-Cách an toàn hơn:
+Safer approach:
 
 ~~~java
 String stableOrderId = "tenant::42::checkout::checkout-abc";
@@ -809,191 +809,191 @@ Mono<?> controlled = orders.reactive()
         );
 ~~~
 
-Đoạn code chỉ minh họa retry **nhóm lỗi đã được SDK xác định không tạo side effect**; production cần phối hợp tổng deadline, duplicate handling, tracing và business state. Không dùng `retryWhen` cho ambiguous mutation nếu chưa có thiết kế verify/reconcile.
+This snippet only illustrates retrying **an error group confirmed by the SDK to produce no side effects**; production also needs coordination with total deadlines, duplicate handling, tracing, and business state. Do not use `retryWhen` for ambiguous mutations without a verify/reconcile design.
 
-### 18.3. Spring WebFlux cũng phải giữ idempotency key
+### 18.3. Spring WebFlux must also preserve the idempotency key
 
-Dù controller trả `Mono<ServerResponse>` hay Spring MVC trả synchronous response, client HTTP có thể gửi lại yêu cầu khi timeout. Một idempotency key phải được xử lý ở **service/business layer** chứ không chỉ trong một subscription.
+Whether a controller returns `Mono<ServerResponse>` or Spring MVC returns a synchronous response, HTTP clients can re-send requests on timeout. An idempotency key must be handled at the **service/business layer**, not merely inside a single subscription.
 
-## 19. Thiết kế response HTTP khi database outcome chưa rõ
+## 19. Designing HTTP Responses When Database Outcomes Are Unclear
 
-Khi xử lý `POST /orders`, không chỉ có thành công và thất bại:
+When handling `POST /orders`, there is more than just success and failure:
 
-| Trạng thái thực tế | Có nên trả “đơn đã tạo” không? | Gợi ý contract |
+| Actual state | Should we return "order created"? | Contract suggestion |
 |---|---|---|
-| Mutation trả success rõ ràng, đạt level | Có | `201 Created` kèm order ID |
-| Document trùng và khớp idempotency request | Có thể trả kết quả cũ | `200/201` theo API contract đã công bố |
-| Cùng idempotency key nhưng fingerprint khác | Không | `409 Conflict` |
-| Mutation unambiguous failure, chưa có effect | Không | Error phù hợp; có thể retry cùng key |
-| Mutation ambiguous | **Không khẳng định đã tạo hay chưa tạo** | Trả lỗi/“kết quả chưa xác minh” với operation ID và hướng tra cứu |
-| Command đã được lưu bền **ở một hệ thống inbox/queue độc lập** | Có thể xác nhận **đã nhận yêu cầu**, chưa xác nhận đơn đã ghi Couchbase | `202 Accepted` kèm status endpoint, nếu điều đó đúng sự thật |
+| Mutation returns clear success, level met | Yes | `201 Created` with order ID |
+| Duplicate document matching idempotent request | May return prior result | `200/201` per published API contract |
+| Same idempotency key yet different fingerprint | No | `409 Conflict` |
+| Unambiguous mutation failure, zero effect | No | Appropriate error; retryable with same key |
+| Ambiguous mutation | **Assert neither created nor uncreated** | Return error/"unconfirmed outcome" with operation ID and lookup guidance |
+| Command durably stored **in an independent inbox/queue system** | Can confirm **request received**, not yet Couchbase order saved | `202 Accepted` with status endpoint, if factually true |
 
-**Cảnh báo:** không nên trả `202 Accepted` chỉ vì Couchbase timeout nếu **chưa thực sự có nguồn tin cậy giữ command để xử lý tiếp**. Nếu toàn bộ tiến trình sẽ mất command khi process crash, gọi “đã tiếp nhận bền” là sai.
+**Warning:** never return `202 Accepted` solely because Couchbase timed out if **no reliable store actually holds the command for follow-up processing**. If a process crash would lose the command, calling it "durably accepted" is false.
 
-### 19.1. Một response minh họa khi chưa xác minh
+### 19.1. Illustrative response when unconfirmed
 
 ~~~json
 {
   "code": "ORDER_WRITE_UNCONFIRMED",
   "requestId": "checkout-abc",
-  "message": "Chưa xác minh được kết quả lưu đơn.",
-  "nextAction": "Tra cứu bằng requestId hoặc thử lại với cùng Idempotency-Key."
+  "message": "Unable to verify order save result.",
+  "nextAction": "Look up by requestId or retry with the same Idempotency-Key."
 }
 ~~~
 
-HTTP status có thể là `503 Service Unavailable`, `504 Gateway Timeout` hoặc mã phù hợp gateway/API policy. Điểm cốt lõi không phải một mã cố định, mà là **contract không tuyên bố chắc chắn mutation đã thất bại hoặc đã thành công**.
+The HTTP status can be `503 Service Unavailable`, `504 Gateway Timeout`, or a code matching gateway/API policy. The core point is not one fixed status code, but that **the contract does not definitively declare the mutation failed or succeeded**.
 
-### 19.2. Query status endpoint cần sự thật có thể kiểm chứng
+### 19.2. Status query endpoints need verifiable truth
 
 ~~~http
 GET /operations/checkout-abc
 ~~~
 
-Endpoint này có thể trả trạng thái business command **nếu ứng dụng có record/status store đáng tin cậy để tra cứu**. Nếu chỉ đọc một `orderId` sau timeout, phải xử lý tình huống pending write và query chưa mới, tránh nhận định quá sớm.
+This endpoint can return business command status **if the application has a reliable record/status store to query**. If it merely reads an `orderId` after a timeout, it must account for pending writes and stale queries to avoid jumping to premature conclusions.
 
-### 19.3. Idempotency key được truyền xuyên các tầng
+### 19.3. Propagating idempotency keys across layers
 
-Gateway, service, SDK adapter, reconciliation worker và payment gateway nên có correlation dựa trên cùng business operation ID khi phù hợp. Không yêu cầu mọi nơi lộ ID nhạy cảm; có thể hash/redact trong log.
+Gateway, service, SDK adapter, reconciliation worker, and payment gateway should correlate on the same business operation ID when appropriate. You do not need to expose sensitive IDs everywhere; hash/redact them in logs.
 
-## 20. Ngân sách timeout end-to-end thay vì tăng một con số
+## 20. End-to-End Timeout Budgets Instead of Raising a Single Number
 
-Một endpoint có nhiều bước:
+An endpoint has multiple steps:
 
 ~~~text
 POST /orders
   1. Parse + authorize
   2. Validate cart, price, inventory
-  3. KV insert order với MAJORITY
-  4. External side effect hoặc outbox
+  3. KV insert order with MAJORITY
+  4. External side effect or outbox
   5. Serialize response
 ~~~
 
-Tổng thời gian gồm network RTT, queueing, business CPU, DB I/O, transaction contention và response. Nếu DB durable write có default 10 giây nhưng HTTP SLO p99 mục tiêu 800 ms, **đây là một chênh lệch cần quyết định kiến trúc**, không chỉ đổi timeout vô điều kiện.
+Total time includes network RTT, queueing, business CPU, DB I/O, transaction contention, and response. If the DB durable write defaults to 10 seconds yet the target HTTP p99 SLO is 800 ms, **that mismatch requires an architectural decision**, not blindly changing timeouts.
 
-### 20.1. Ví dụ bảng budget
+### 20.1. Example budget table
 
-| Thành phần | Giả định để thiết kế | Cần kiểm tra |
+| Component | Design assumption | What to check |
 |---|---:|---|
-| Auth/validation | 40 ms | p99 thực tế, không chỉ trung bình |
-| Read business state | 80 ms | KV/SQL++ khác nhau |
-| Durable mutation | 450 ms | p95/p99 theo load và level |
+| Auth/validation | 40 ms | Actual p99, not average |
+| Read business state | 80 ms | KV vs. SQL++ differ |
+| Durable mutation | 450 ms | p95/p99 by load and level |
 | Response/network | 60 ms | Gateway/zone |
 | Headroom | 170 ms | GC, jitter, contention |
-| **Tổng minh họa** | **800 ms** | Không được coi đây là SLO đã chứng minh |
+| **Illustrative total** | **800 ms** | Must not be treated as a proven SLO |
 
-Các số chỉ là ví dụ. p99 end-to-end không được suy ra chính xác bằng cách cộng p99 của từng bước vì phân phối và tương quan khác nhau; phải đo HTTP request thật.
+Numbers are examples only. End-to-end p99 cannot be computed accurately by summing each step's p99 because distributions and correlations differ; measure real HTTP requests.
 
-### 20.2. Khi p99 durable write vượt SLO
+### 20.2. When durable write p99 exceeds SLO
 
-Đầu tiên cần:
+First:
 
-1. Xác định một hay nhiều vBucket/hot key bị ảnh hưởng.
-2. Kiểm tra replica health, rebalance/failover và quorum.
-3. Kiểm tra disk latency/network, nhất là persistence levels.
-4. Đo SDK retries và caller retries; tránh nhân tải.
-5. Xem cluster scaling/capacity hoặc thay đổi workflow nếu thực sự cần.
-6. Chỉ thay durability khi business owner đã đánh giá thay đổi RPO.
+1. Identify whether one or many vBuckets/hot keys are affected.
+2. Check replica health, rebalance/failover, and quorum.
+3. Check disk/network latency, especially for persistence levels.
+4. Measure SDK retries and caller retries; avoid load amplification.
+5. Evaluate cluster scaling/capacity or workflow redesign if truly needed.
+6. Change durability only after the business owner evaluates the RPO change.
 
-Tăng timeout có thể giảm một số timeout do deadline quá ngắn nhưng **không loại bỏ bottleneck**; đồng thời có thể kéo dài thời gian người dùng chờ.
+Raising timeouts can reduce some failures from overly short deadlines, yet **does not eliminate bottlenecks**—and can lengthen user wait times.
 
-## 21. GSI và SQL++: timeout khác, “đã ghi nhưng chưa thấy” cũng khác
+## 21. GSI and SQL++: Timeouts Differ, and "Written Yet Not Visible" Differs Too
 
-Sau khi `insert` theo KV hoàn tất durable write, `findById(id)` truy cập Data Service theo ID. Một query derived repository theo `status` thường dùng SQL++ và GSI cập nhật **bất đồng bộ**.
+After a KV `insert` completes a durable write, `findById(id)` queries the Data Service by ID. A derived repository query by `status` typically uses SQL++ and GSI, which update **asynchronously**.
 
 ~~~text
-T0: insert orderId với MAJORITY -> success
-T1: SQL++ WHERE status="NEW" -> chưa thấy row
-T2: GSI bắt kịp mutation
-T3: SQL++ query thấy row
+T0: insert orderId with MAJORITY -> success
+T1: SQL++ WHERE status="NEW" -> row not visible yet
+T2: GSI catches up with mutation
+T3: SQL++ query sees row
 ~~~
 
-Đây có thể là **index freshness**, không phải lỗi durability hay timeout.
+This can be **index freshness**, not a durability error or timeout.
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 |---|---|
-| Đã biết orderId, cần đối chiếu sau timeout | KV get theo ID, rồi kiểm tra fingerprint/state |
-| Danh sách có thể chậm cập nhật | SQL++ `not_bounded` |
-| Cần GSI theo kịp mutation trước request | `request_plus` |
-| Cần đọc-your-own-write theo token cụ thể | `consistentWith(MutationState)` nếu có token hợp lệ |
+| OrderId known, need reconciliation after timeout | KV get by ID, then inspect fingerprint/state |
+| List tolerates delayed updates | SQL++ `not_bounded` |
+| Need GSI to catch up to mutations before request | `request_plus` |
+| Need read-your-own-write for a specific token | `consistentWith(MutationState)` when a valid token exists |
 
-Không dùng SQL++ mặc định làm bước xác minh duy nhất cho ambiguous KV insert: index có thể stale, khiến false negative. Ngược lại, `request_plus` có thể tăng query latency nhưng **không sửa được một durable mutation chưa rõ đã commit hay chưa**.
+Never use default SQL++ as the sole verification step for an ambiguous KV insert: stale indexes cause false negatives. Conversely, `request_plus` can increase query latency yet **cannot fix an ambiguous durable mutation whose commit status is unknown**.
 
-## 22. Bảo đảm của transaction và outbox không thay timeout
+## 22. Transaction and Outbox Guarantees Do Not Replace Timeouts
 
-Một workflow có thể cập nhật `orders` và `inventory` trong Couchbase Transactions. Transaction có retry, timeout và commit semantics riêng; callback có thể được chạy lại theo SDK khi conflict.
+A workflow may update `orders` and `inventory` inside Couchbase Transactions. Transactions have their own retry, timeout, and commit semantics; callbacks may be re-executed by the SDK on conflicts.
 
-- Một transaction timeout cũng có thể yêu cầu kiểm tra trạng thái, không được coi mọi mutation đã rollback chỉ từ HTTP timeout.
-- Mutation ngoài transaction không tự thuộc atomicity của transaction.
-- Không gọi payment gateway/email/Kafka không idempotent trực tiếp trong transaction callback.
-- Durability option của một KV write **không thiết lập durability của cả transaction** ngoài API/cấu hình transaction thực tế.
+- A transaction timeout may also require state verification; never assume all mutations rolled back solely from an HTTP timeout.
+- Mutations outside the transaction do not automatically share the transaction's atomicity.
+- Never call non-idempotent payment gateways/emails/Kafka directly inside a transaction callback.
+- A KV write's durability option **does not configure the durability of an entire transaction** outside actual transaction APIs/settings.
 
-### 22.1. Transaction xử lý nhiều document, idempotency xử lý lặp command
+### 22.1. Transactions handle multi-document atomicity; idempotency handles command retries
 
-| Mục tiêu | Cơ chế |
+| Goal | Mechanism |
 |---|---|
-| Các KV mutation nhiều document cùng commit/rollback | Couchbase Transactions theo contract hỗ trợ |
-| Một business command HTTP không tạo hai order | Idempotency key + dedupe + reconciliation |
-| Không charge payment gateway hai lần | Idempotency ở gateway và workflow orchestration |
-| Sự kiện outbound không mất/trùng không kiểm soát | Outbox/inbox, retry và idempotent consumer |
-| Một mutation được xác nhận đủ replica/persistence | `DurabilityLevel` và topology |
-| Khôi phục sau mất site hoặc xóa nhầm | Backup/DR và retention policy |
+| Multiple-document KV mutations commit/roll back together | Couchbase Transactions per supported contract |
+| One HTTP business command does not create two orders | Idempotency key + dedupe + reconciliation |
+| Never charge payment gateway twice | Gateway idempotency and workflow orchestration |
+| Outbound events not lost/duplicated uncontrollably | Outbox/inbox, retries, and idempotent consumers |
+| One mutation acknowledged by enough replicas/persistence | `DurabilityLevel` and topology |
+| Recover from site loss or accidental deletion | Backup/DR and retention policies |
 
-Không một cơ chế đơn lẻ giải quyết tất cả các cột này. Thiết kế timeout đúng cần nhìn **toàn bộ đường đi của side effect**.
+No single mechanism solves every row here. Proper timeout design must consider **the entire path of side effects**.
 
-## 23. Một runbook ứng dụng xử lý ambiguous mutation
+## 23. An Application Runbook for Handling Ambiguous Mutations
 
-Đây là runbook ở tầng application, không phải hướng dẫn thực hiện failover production.
+This is an application-layer runbook, not a production failover guide.
 
-### Bước 1 — Ghi nhận identity và context
+### Step 1 — Record identity and context
 
-Ghi: `requestId`, idempotency key hash, keyspace, operation, document ID hash, durability yêu cầu, timeout ngân sách, SDK exception, timestamp.
+Log: `requestId`, idempotency key hash, keyspace, operation, document ID hash, requested durability, timeout budget, SDK exception, timestamp.
 
-### Bước 2 — Phân loại lỗi
+### Step 2 — Classify the error
 
-Đâu là `DocumentExists`, CAS mismatch, `DurabilityImpossible`, `UnambiguousTimeout` hay ambiguous? Đừng gộp tất cả thành `IOException` rồi retry.
+Is it `DocumentExists`, CAS mismatch, `DurabilityImpossible`, `UnambiguousTimeout`, or ambiguous? Never collapse everything into `IOException` and retry.
 
-### Bước 3 — Xác minh theo KV ID
+### Step 3 — Verify by KV ID
 
-Đọc record nếu có thể; so tenant, checkout ID và fingerprint. Nếu thấy bản phù hợp, xác định business workflow đã đạt mốc nào. Nếu chưa thấy, ghi nhận **chưa xác minh**, không coi chắc chắn không tồn tại.
+Read the record if reachable; compare tenant, checkout ID, and fingerprint. If a matching copy exists, determine which business workflow milestone was reached. If not found, record **unverified**, not guaranteed non-existent.
 
-### Bước 4 — Giới hạn retry và side effect
+### Step 4 — Bound retries and side effects
 
-Retry cùng business ID/ID document theo policy. Không gọi cổng thanh toán lần hai hoặc phát event mới nếu trạng thái chưa rõ. Có backoff/jitter và total deadline.
+Retry with the same business ID/document ID per policy. Never call the payment gateway a second time or emit new events while state is unclear. Apply backoff/jitter and total deadlines.
 
-### Bước 5 — Ghi nhận reconciliation
+### Step 5 — Record for reconciliation
 
-Nếu vượt budget, chuyển command vào **hệ thống theo dõi tin cậy đã thiết kế**, hoặc báo cần can thiệp nếu không có cách giữ state an toàn. Reconciliation cần owner, SLA và cảnh báo.
+If budget is exceeded, route the command to a **designed reliable tracking system**, or flag for intervention if no safe state store exists. Reconciliation needs an owner, SLA, and alerts.
 
-### Bước 6 — Escalate đúng người
+### Step 6 — Escalate to the right team
 
-Nếu quan sát nhiều error do replica missing, active failover, rebalance, disk/network, gửi dữ liệu tổng hợp đến DBA/SRE; không tự tắt TLS hay hạ durability level.
+If many errors stem from missing replicas, active failover, rebalance, or disk/network issues, send aggregated evidence to DBA/SRE; never disable TLS or lower durability levels on your own.
 
-### Bước 7 — Kết thúc incident bằng đối soát
+### Step 7 — Close incidents with reconciliation
 
-Không chỉ khôi phục success rate; xác minh các request ambiguous còn tồn, đơn trùng, charge trùng và record chưa được quyết định.
+Do not merely restore success rates; resolve remaining ambiguous requests, duplicate orders, duplicate charges, and undecided records.
 
-## 24. Observability: các chỉ số thật sự giúp tìm nguyên nhân timeout
+## 24. Observability: Metrics That Actually Diagnose Timeout Causes
 
-### 24.1. Phía service/Java SDK
+### 24.1. Service/Java SDK side
 
-- KV mutation p50/p95/p99 chia theo `insert/replace/upsert/remove`.
-- `requestedDurability` và keyspace, theo endpoint.
-- Error rate chia `ambiguousTimeout`, `unambiguousTimeout`, `durabilityAmbiguous`, `durabilityImpossible`, CAS mismatch, duplicate.
+- KV mutation p50/p95/p99 broken down by `insert/replace/upsert/remove`.
+- `requestedDurability` and keyspace, per endpoint.
+- Error rates split by `ambiguousTimeout`, `unambiguousTimeout`, `durabilityAmbiguous`, `durabilityImpossible`, CAS mismatch, duplicate.
 - Retry attempts/reasons, elapsed time, request queueing, timeout configuration.
-- Số workflow `NEEDS_RECONCILIATION`, thời gian chờ đối soát, kết quả cuối cùng.
-- API HTTP p95/p99, gateway timeouts và caller retries.
-- Business duplicate và payment side effects bị lặp.
+- Count of `NEEDS_RECONCILIATION` workflows, time awaiting reconciliation, final outcomes.
+- HTTP API p95/p99, gateway timeouts, and caller retries.
+- Business duplicates and repeated payment side effects.
 
-### 24.2. Phía cluster
+### 24.2. Cluster side
 
 - Data Service active/replica vBucket health, under-replication.
 - CPU, disk latency/IOPS, memory, network saturation.
-- Failover, rebalance và cluster map churn.
-- Pending SyncWrites, timeout/abort và service health nếu telemetry có sẵn theo version.
-- Sự kiện thay đổi minimum durability/fallback ở bucket.
-- Backup success, RPO/RTO trong các bài phục hồi.
+- Failover, rebalance, and cluster map churn.
+- Pending SyncWrites, timeouts/aborts, and service health where telemetry is available per version.
+- Bucket minimum durability / fallback configuration change events.
+- Backup success, RPO/RTO in recovery exercises.
 
-### 24.3. Mẫu log an toàn
+### 24.3. Safe log template
 
 ~~~text
 time=2026-11-25T03:10:00Z
@@ -1012,64 +1012,64 @@ retryReasons=redacted-summary
 reconciliationStatus=OPEN
 ~~~
 
-Các trường này là **định dạng minh họa** chứ không khẳng định SDK tự phát toàn bộ metric. Không ghi JSON payment, secrets, token hoặc nguyên document ID có PII vào logs.
+These fields are an **illustrative format**, not a claim that the SDK emits every metric automatically. Never log payment JSON, secrets, tokens, or raw document IDs containing PII.
 
-## 25. Triage: timeout do cấu hình hay do hạ tầng?
+## 25. Triage: Configuration Timeout or Infrastructure Timeout?
 
-| Triệu chứng | Kiểm tra tại ứng dụng | Cần DBA/SRE hỗ trợ khi |
+| Symptom | Check in application | Escalate to DBA/SRE when |
 |---|---|---|
-| Nhiều `UnambiguousTimeout` ngay trước dispatch | Bootstrap, DNS, TLS, SDK routing, connection management | Network policies hoặc cluster endpoints không khả dụng |
-| Chỉ `MAJORITY` timeout, `NONE` ít lỗi | Level/replica/bucket policy, p99 | Replica thiếu quorum, Data nodes failover |
-| Persist levels chậm, majority memory ổn | So latency theo level, timeout | Disk I/O bottleneck và storage capacity |
-| Timeout trùng giờ rebalance | Timestamp, retry reasons, ambiguous count | Data movement, vBucket owner churn |
-| CAS conflicts nhiều ở một key | Business concurrency và retry loop | Hot key hoặc Data saturation ngoài thiết kế |
-| Gateway trả 504 trước SDK timeout | Deadline từng tầng, caller cancellation | Sửa timeout budget/workflow, không chỉ cluster |
-| Reactor `Mono.timeout` xuất hiện | Operator placement, side-effect publisher, cancellation | Chỉ chuyển hạ tầng nếu SDK latency thực cao |
-| Duplicate sau timeout | Sinh ID, idempotency, retry HTTP | Thường phải sửa ứng dụng trước |
-| `findById` thấy record, SQL++ chưa thấy | Scan consistency và GSI lag | Index Service quá tải, index offline |
-| SDK báo `DurabilityImpossible` | Bucket type, replica count và level | Sửa topology/policy, không retry vô hạn |
+| Many `UnambiguousTimeout` right before dispatch | Bootstrap, DNS, TLS, SDK routing, connection management | Network policies or cluster endpoints unreachable |
+| Only `MAJORITY` times out, `NONE` has few errors | Level/replica/bucket policy, p99 | Replicas lack quorum, Data nodes failing over |
+| Persist levels slow, memory majority fine | Compare latency by level, timeouts | Disk I/O bottleneck and storage capacity |
+| Timeouts coincide with rebalance | Timestamps, retry reasons, ambiguous counts | Data movement, vBucket owner churn |
+| High CAS conflicts on one key | Business concurrency and retry loops | Hot keys or Data saturation beyond design |
+| Gateway returns 504 before SDK timeout | Per-layer deadlines, caller cancellation | Fix timeout budgets/workflows, not just cluster |
+| Reactor `Mono.timeout` appears | Operator placement, side-effecting publishers, cancellation | Escalate to infra only if real SDK latency is high |
+| Duplicates after timeout | ID generation, idempotency, HTTP retries | Usually requires application fix first |
+| `findById` sees record, SQL++ misses it | Scan consistency and GSI lag | Index Service overloaded, index offline |
+| SDK reports `DurabilityImpossible` | Bucket type, replica count, and level | Fix topology/policy; do not retry infinitely |
 
-Có thể có hơn một nguyên nhân đồng thời; dùng correlation ID/timestamp để liên hệ sự kiện thay vì suy luận từ một exception rời rạc.
+Multiple causes may occur simultaneously; use correlation IDs/timestamps to connect events rather than guessing from one isolated exception.
 
-## 26. Case study A — timeout HTTP sớm hơn durable write
+## 26. Case Study A — HTTP Timeout Shorter Than Durable Write
 
-**Tình huống:** gateway có upstream timeout 2 giây, app SDK durable timeout 10 giây. `POST /checkout` nhận 504 sau 2 giây. Một vài giây sau, server có thể đã commit order.
+**Scenario:** the gateway has a 2-second upstream timeout, and the app SDK durable timeout is 10 seconds. `POST /checkout` receives 504 after 2 seconds. A few seconds later, the server may commit the order.
 
-**Cách xử lý sai:** mobile tự tạo checkoutId mới và thử lại.
+**Wrong fix:** mobile generates a new checkoutId and retries.
 
-**Cách xử lý đúng:** mobile giữ idempotency key. Backend/API contract phân biệt “chưa xác minh” với “thất bại chắc chắn”, có đường đọc/đối soát đáng tin cậy. Nếu muốn xác nhận đã tiếp nhận để xử lý sau, cần một inbox/queue bền được thiết kế trước.
+**Right fix:** mobile preserves the idempotency key. Backend/API contracts distinguish "unconfirmed" from "definitely failed," with a reliable read/reconciliation path. If acknowledging receipt for deferred processing, use a pre-designed durable inbox/queue.
 
-**Bài học:** HTTP timeout không tự rollback database mutation, và tính đúng đắn phải được thiết kế xuyên các tầng.
+**Lesson:** HTTP timeouts do not roll back database mutations, and correctness must be designed across layers.
 
-## 27. Case study B — một replica mất, `MAJORITY` không hoàn tất
+## 27. Case Study B — Replica Lost, `MAJORITY` Cannot Complete
 
-**Tình huống:** bucket có một Data replica. Với vBucket liên quan, majority cần active và replica. Replica mất kết nối, active vẫn trả `get(id)`.
+**Scenario:** a bucket has one Data replica. For the relevant vBucket, majority requires active and replica. The replica loses connectivity, while active still serves `get(id)`.
 
-**Biểu hiện:** các mutation yêu cầu `MAJORITY` có thể timeout hoặc báo durability unavailable/impossible, trong khi một số lệnh đọc vẫn bình thường.
+**Symptom:** mutations requiring `MAJORITY` may time out or report durability unavailable/impossible, while certain reads continue normally.
 
-**Hướng xử lý:**
+**Action plan:**
 
-1. Kiểm tra level hiệu lực, replica count và topology.
-2. Không bật fallback hoặc tự giảm durability để “làm hết lỗi” nếu chưa được chấp thuận thay đổi RPO.
-3. Giới hạn caller retries để tránh tạo bão tải.
-4. Xác minh các mutation ambiguous đã commit hay chưa theo business workflow.
-5. Để DBA/SRE phục hồi redundancy/rebalance theo runbook.
+1. Check effective level, replica count, and topology.
+2. Do not enable fallback or auto-lower durability to "stop errors" without RPO change sign-off.
+3. Cap caller retries to avoid creating load storms.
+4. Verify whether ambiguous mutations committed per business workflow.
+5. Have DBA/SRE restore redundancy/rebalance per runbook.
 
-**Bài học:** timeout có thể là hệ quả cố ý của contract “không báo success khi thiếu majority”.
+**Lesson:** timeouts can be an intentional consequence of the contract "do not report success without majority."
 
-## 28. Case study C — CAS conflict sau một lần timeout
+## 28. Case Study C — CAS Conflict After a Timeout
 
-**Tình huống:** order ở `NEW` với CAS V1. Request A dùng `replace(CAS V1)` chuyển thành `PAID`. Response của A mất. A retry với cùng CAS V1, nhận CAS mismatch.
+**Scenario:** an order is `NEW` with CAS V1. Request A calls `replace(CAS V1)` to move to `PAID`. A's response is lost. A retries with the same CAS V1 and receives a CAS mismatch.
 
-**Sai lầm:** kết luận “A chưa thành công”, bỏ CAS rồi `upsert` `PAID` hoặc ghi đè trạng thái hiện hành.
+**Mistake:** concluding "A failed," dropping CAS, and calling `upsert` `PAID` or overwriting the current state.
 
-**Đúng:** đọc lại document; nếu trạng thái `PAID` và transaction reference khớp A, có thể kết luận business command đã đạt state mong đợi sau kiểm tra. Nếu hiện tại là `CANCELLED` hoặc thuộc request khác, phải theo state machine, không ghi đè. Đồng thời đối chiếu gateway trước khi gọi payment lại.
+**Correct:** re-read the document; if status is `PAID` and the transaction reference matches A, you can conclude the business command reached the expected state after verification. If it is currently `CANCELLED` or belongs to another request, follow the state machine and do not overwrite. Also reconcile with the gateway before calling payment again.
 
-**Bài học:** CAS mismatch sau timeout có thể chính là dấu hiệu phiên bản đã đổi, không cho biết **ai** đã đổi nếu chưa đọc và kiểm tra.
+**Lesson:** a CAS mismatch after a timeout can itself indicate the version changed, though it does not tell you **who** changed it without reading and inspecting.
 
-## 29. Case study D — reactive retry làm nhân mutation
+## 29. Case Study D — Reactive Retry Multiplies Mutations
 
-**Tình huống:** pipeline tăng counter lượng đã bán:
+**Scenario:** a pipeline increments a units-sold counter:
 
 ~~~java
 Mono<?> sold = counters.reactive()
@@ -1078,136 +1078,134 @@ Mono<?> sold = counters.reactive()
     .retryWhen(reactor.util.retry.Retry.max(5));
 ~~~
 
-Đoạn trên chỉ là ví dụ phản ví dụ; API counter cụ thể phụ thuộc SDK overload và không nên copy vào production mà chưa xác minh. Nếu lần increment đầu đã xảy ra nhưng response mất, resubscribe có thể tăng lại.
+This snippet is an anti-pattern example only; exact counter APIs depend on SDK overloads and should not be copied to production unverified. If the first increment happened yet the response was lost, resubscribing can increment again.
 
-**Thiết kế lại:** dùng command ID + bảng/record dedup hoặc transaction/invariant thích hợp, giới hạn retry và đối soát. Với quy trình đặt hàng, thay counter đơn lẻ bằng cập nhật tồn kho có CAS/transaction nếu business rule đòi không bán âm kho.
+**Redesign:** use a command ID + dedupe record/table or appropriate transaction/invariant, bound retries, and reconcile. In ordering flows, replace standalone counters with inventory updates protected by CAS/transactions if business rules forbid overselling.
 
-**Bài học:** reactive retry không bảo đảm exactly-once; mutation không idempotent cần workflow bảo vệ.
+**Lesson:** reactive retries do not guarantee exactly-once; non-idempotent mutations need workflow protection.
 
-## 30. Kiểm thử lỗi trong môi trường được phép
+## 30. Fault Testing in Authorized Environments
 
-Không hard failover production chỉ để kiểm chứng một bài học. Có thể dựng test cluster/staging hoặc môi trường mô phỏng mạng với **quyền và runbook** rõ ràng.
+Never hard-failover production just to verify a lesson. Build a test/staging cluster or network fault-simulation environment with clear **permissions and runbooks**.
 
-| Bài thử | Điều kiện | Xác nhận cần có |
+| Test case | Condition | Required verification |
 |---|---|---|
-| **SDK pre-dispatch timeout** | Cô lập endpoint trước khi gửi được request | Lỗi unambiguous khi SDK có bằng chứng; retry có giới hạn |
-| **Response drop sau commit** | Test proxy/mock fault có kiểm soát | Ambiguous không tạo duplicate |
-| **Server SyncWrite pending** | Replica chậm hoặc bị cách ly có chủ đích | Đọc thấy giá trị cũ; update cùng key có thể in-progress |
-| **1 replica bị mất** | Test cluster có một replica | Majority writes không tự trở thành success yếu hơn policy |
-| **2 replicas, một bản chậm** | Test cluster 3 Data nodes | Quan sát quorum/latency theo trạng thái thực |
-| **Rebalance khi ghi** | Thực hiện theo runbook test | Đo ambiguous outcome, recovery và idempotency |
-| **Gateway 504 trước SDK** | Timeout ở gateway ngắn hơn SDK | Caller retry cùng idempotency key; không tạo hai order |
-| **Reactor `Mono.timeout`** | Subscriber cancel sớm | Không coi cancellation là rollback |
-| **CAS after timeout** | Response bị mất trên replace | Readback/recompute state, không ép upsert |
-| **SQL++ lag** | Ghi KV rồi query GSI | Không coi SQL++ not-found là write fail |
-| **Backup/restore** | Restore sang môi trường riêng | RPO/RTO được đo riêng với durability |
+| **SDK pre-dispatch timeout** | Isolate endpoint before request can be sent | Unambiguous error when SDK has evidence; bounded retry |
+| **Response drop after commit** | Controlled test proxy/fault mock | Ambiguous outcome creates zero duplicates |
+| **Server SyncWrite pending** | Intentionally slow or isolated replica | Reads see old value; concurrent key updates may hit in-progress |
+| **1 replica lost** | Test cluster with one replica | Majority writes do not degrade into weaker success contrary to policy |
+| **2 replicas, one slow** | 3-Data-node test cluster | Observe actual quorum/latency behavior |
+| **Rebalance during writes** | Execute per test runbook | Measure ambiguous outcomes, recovery, and idempotency |
+| **Gateway 504 before SDK** | Gateway timeout shorter than SDK | Caller retries with same idempotency key; does not create two orders |
+| **Reactor `Mono.timeout`** | Subscriber cancels early | Cancellation is not treated as rollback |
+| **CAS after timeout** | Dropped response on replace | Readback/recompute state; do not force upsert |
+| **SQL++ lag** | KV write then GSI query | Do not treat SQL++ not-found as write failure |
+| **Backup/restore** | Restore to isolated environment | RPO/RTO measured independently from durability |
 
-### 30.1. Assertion quan trọng nhất
+### 30.1. Most important assertions
 
-Các test phải xác minh ở **business level**:
+Tests must verify at the **business level**:
 
-- Cùng `Idempotency-Key` không tạo hai order.
-- Không phát sinh double charge.
-- Không báo đã tạo order khi backend chưa có chứng cứ đúng contract.
-- Mọi ambiguous outcome đều có quy trình đối soát và kết quả cuối.
-- Không hạ durability level khi replica lỗi nếu chưa được phê duyệt.
-- Các metric hỗ trợ phân biệt lỗi client, network, SDK và cluster.
+- The same `Idempotency-Key` never creates two orders.
+- No double charges occur.
+- Never report order created unless backend evidence matches the contract.
+- Every ambiguous outcome has a reconciliation flow and final resolution.
+- Durability levels are not lowered during replica failures without approval.
+- Metrics distinguish client, network, SDK, and cluster failures.
 
-### 30.2. Đừng kiểm thử durability bằng sleep rồi SQL++
+### 30.2. Do not test durability by sleeping then querying SQL++
 
-Lệnh `Thread.sleep(500)` rồi `SELECT ...` không chứng minh mutation đã persist ở majority. Nó có thể chỉ đo độ mới GSI hoặc tình trạng query plan. Kiểm thử durability cần dựa trên operation contract/level, loại bucket/topology và fault scenarios.
+`Thread.sleep(500)` followed by `SELECT ...` does not prove a mutation persisted on a majority. It may only measure GSI freshness or query plan behavior. Durability testing must rely on operation contracts/levels, bucket types/topologies, and fault scenarios.
 
-## 31. Bài tập tự luyện
+## 31. Self-Study Exercises
 
-### Bài A — ba thời điểm request
+### Exercise A — Three request stages
 
-Giải thích pre-dispatch, dispatch và response. Khi nào SDK có thể xác định unambiguous timeout? Vì sao timeout sau dispatch có thể ambiguous?
+Explain pre-dispatch, dispatch, and response. When can the SDK determine an unambiguous timeout? Why can a post-dispatch timeout be ambiguous?
 
-### Bài B — ba tầng deadline
+### Exercise B — Three deadline layers
 
-HTTP gateway timeout 2 giây, Reactor timeout 3 giây, SDK `kvDurableTimeout` 10 giây. Những kết luận nào **không thể** đưa ra chỉ vì mobile nhận HTTP 504? Đề xuất API contract thay thế.
+HTTP gateway timeout 2 seconds, Reactor timeout 3 seconds, SDK `kvDurableTimeout` 10 seconds. Which conclusions **cannot** be drawn solely because mobile received HTTP 504? Propose an alternative API contract.
 
-### Bài C — default timeouts
+### Exercise C — Default timeouts
 
-Nêu giá trị `kvTimeout` và `kvDurableTimeout` theo tài liệu Java SDK đang tham khảo. Vì sao docs lưu ý không đặt `kvDurableTimeout` trên 65 giây? Tại sao không nên tự tăng tất cả lên 60 giây?
+State `kvTimeout` and `kvDurableTimeout` values per referenced Java SDK documentation. Why do docs warn against setting `kvDurableTimeout` above 65 seconds? Why shouldn't you blindly bump everything to 60 seconds?
 
-### Bài D — phân loại exception
+### Exercise D — Exception classification
 
-Phân biệt `AmbiguousTimeoutException`, `UnambiguousTimeoutException`, `DurabilityAmbiguousException`, `DurabilityImpossibleException` và `DocumentExistsException`. Lỗi nào cần reconciliation thay vì blind retry?
+Distinguish `AmbiguousTimeoutException`, `UnambiguousTimeoutException`, `DurabilityAmbiguousException`, `DurabilityImpossibleException`, and `DocumentExistsException`. Which errors require reconciliation rather than blind retry?
 
-### Bài E — idempotent insert
+### Exercise E — Idempotent insert
 
-Thiết kế document key từ tenantId và checkoutId. Nếu lần retry báo duplicate, cần đối chiếu thông tin gì trước khi trả kết quả cũ?
+Design a document key from tenantId and checkoutId. If a retry reports duplicate, what details must be reconciled before returning the existing result?
 
-### Bài F — CAS và lost update
+### Exercise F — CAS and lost updates
 
-Một `replace` với CAS V1 timeout, sau đó retry báo mismatch. Có thể kết luận lần đầu đã commit không? Trình bày các bước đọc lại và kiểm tra business state.
+A `replace` with CAS V1 times out, then a retry reports mismatch. Can you conclude the first attempt committed? Outline the steps to re-read and check business state.
 
-### Bài G — upsert và counter
+### Exercise G — Upsert and counters
 
-Tại sao `upsert` cùng body không luôn an toàn trong môi trường nhiều writer? Vì sao `increment` không nên tự động retry sau ambiguous timeout?
+Why is `upsert` with the same body not always safe under multiple writers? Why must `increment` not auto-retry after an ambiguous timeout?
 
-### Bài H — Reactor
+### Exercise H — Reactor
 
-Giải thích tại sao `Mono.timeout` và `retryWhen` không tự bảo đảm rollback/exactly-once. Viết pseudo-code tạo ID ổn định trước subscription, chỉ retry nhóm unambiguous.
+Explain why `Mono.timeout` and `retryWhen` do not automatically guarantee rollback/exactly-once. Write pseudo-code generating a stable ID prior to subscription and retrying only the unambiguous group.
 
-### Bài I — SQL++ và GSI
+### Exercise I — SQL++ and GSI
 
-KV `get(id)` thấy đơn nhưng derived query `findByStatus` không thấy. Đây là timeout, durability failure hay index lag? Làm sao chọn cách xác minh đúng?
+KV `get(id)` sees the order, yet derived query `findByStatus` does not. Is this a timeout, durability failure, or index lag? How do you pick the right verification approach?
 
-### Bài J — runbook
+### Exercise J — Runbook
 
-Viết runbook 7 bước khi `POST /orders` xuất hiện 2% ambiguous outcomes trong thời điểm rebalance. Cần những metric, owner và reconciliation workflow nào?
+Write a 7-step runbook when `POST /orders` experiences 2% ambiguous outcomes during rebalance. Which metrics, owners, and reconciliation workflows are needed?
 
-### Bài K — thiết kế HTTP
+### Exercise K — HTTP design
 
-Khi nào có thể trả `201`, `409` và `202`? Vì sao không thể dùng `202 Accepted` để che một Couchbase timeout nếu command chưa được lưu bền vào nơi khác?
+When can you return `201`, `409`, and `202`? Why can you not use `202 Accepted` to mask a Couchbase timeout if the command has not been durably stored elsewhere?
 
-### Bài L — fault injection
+### Exercise L — Fault injection
 
-Thiết kế test “server commit nhưng response bị drop” trên staging. Chứng minh rằng một checkout chỉ tạo một order và trạng thái được đối soát sau khi SDK/client hết deadline.
+Design a staging test for "server commits but response is dropped." Prove that one checkout creates only one order and state is reconciled after the SDK/client deadline expires.
 
-## 32. Checklist trước production
+## 32. Pre-Production Checklist
 
-- [ ] Ghi rõ level durability và loại mutation ở từng critical endpoint.
-- [ ] Phân biệt timeout ở gateway, service/Reactor, SDK và server.
-- [ ] Kiểm tra effective `kvTimeout`/`kvDurableTimeout` theo SDK/version; không đoán.
-- [ ] Không tăng mọi timeout để che disk/replica/network saturation.
-- [ ] Phân loại `AmbiguousTimeout`, `UnambiguousTimeout` và `DurabilityAmbiguous` riêng.
-- [ ] Xác nhận Spring Data exception translation/cause chain trong integration test.
-- [ ] Dùng ID ổn định và fingerprint cho mỗi business command.
-- [ ] Với `insert` duplicate, đọc/so fingerprint trước khi trả success.
-- [ ] Với `replace` CAS mismatch, đọc và tính lại business rule.
-- [ ] Không retry counter/upsert/transaction side effect không idempotent một cách mù quáng.
-- [ ] Không dùng `Mono.timeout` như một lệnh rollback Couchbase.
-- [ ] Hạn chế retry/backoff, concurrency, overall deadline và circuit-breaker theo nhu cầu.
-- [ ] Với ambiguous, có reconciliation owner, SLA và nguồn dữ liệu tin cậy.
-- [ ] Không trả `202 Accepted` nếu chưa có inbox/queue đáng tin để tiếp tục xử lý.
-- [ ] Không tự hạ `DurabilityLevel` khi thiếu replica mà chưa review RPO.
-- [ ] Không dùng SQL++ query mặc định làm bằng chứng một KV mutation không tồn tại.
-- [ ] Có dashboard p95/p99, retry reasons, timeout rate, ambiguous count, business duplicates.
-- [ ] Có failure drills cho response loss, rebalance, replica failure và HTTP timeout.
-- [ ] Không log PII/credentials/payment token khi điều tra.
-- [ ] Có backup/DR và phương án đối soát ngoài phạm vi replica.
+- [ ] Document durability levels and mutation types on every critical endpoint.
+- [ ] Distinguish timeouts at gateway, service/Reactor, SDK, and server.
+- [ ] Verify effective `kvTimeout`/`kvDurableTimeout` per SDK/version; never guess.
+- [ ] Do not raise every timeout to mask disk/replica/network saturation.
+- [ ] Classify `AmbiguousTimeout`, `UnambiguousTimeout`, and `DurabilityAmbiguous` separately.
+- [ ] Confirm Spring Data exception translation/cause chains in integration tests.
+- [ ] Use stable IDs and fingerprints for every business command.
+- [ ] On `insert` duplicate, read/compare fingerprints before returning success.
+- [ ] On `replace` CAS mismatch, read and re-evaluate business rules.
+- [ ] Never blindly retry counters/upserts/non-idempotent transaction side effects.
+- [ ] Never use `Mono.timeout` as a Couchbase rollback command.
+- [ ] Bound retries/backoff, concurrency, overall deadlines, and circuit breakers as needed.
+- [ ] For ambiguous outcomes, maintain a reconciliation owner, SLA, and reliable data source.
+- [ ] Never return `202 Accepted` without a reliable inbox/queue to continue processing.
+- [ ] Never auto-lower `DurabilityLevel` during replica shortages without RPO review.
+- [ ] Never use default SQL++ queries as proof that a KV mutation does not exist.
+- [ ] Maintain dashboards for p95/p99, retry reasons, timeout rates, ambiguous counts, and business duplicates.
+- [ ] Run failure drills for dropped responses, rebalance, replica failures, and HTTP timeouts.
+- [ ] Never log PII/credentials/payment tokens during investigations.
+- [ ] Maintain backup/DR and reconciliation procedures beyond replica scope.
 
-## 33. Tổng kết
+## 33. Summary
 
-**Timeout không đồng nghĩa thao tác ghi đã thất bại.** Một KV mutation Couchbase có thể đã được commit nhưng response không đến client. Java SDK phân biệt `UnambiguousTimeoutException` (có cơ sở tin operation chưa gây side effect) và `AmbiguousTimeoutException` (không thể chắc đã hoàn tất hay chưa); durable writes còn có `DurabilityAmbiguousException` và những lỗi riêng về điều kiện replication/persistence.
+**A timeout does not mean a write operation failed.** A Couchbase KV mutation may have already committed while the response never reached the client. The Java SDK distinguishes `UnambiguousTimeoutException` (grounds to believe the operation caused no side effects) from `AmbiguousTimeoutException` (uncertain whether it completed); durable writes also have `DurabilityAmbiguousException` and dedicated replication/persistence errors.
 
-Trong **Spring Data Couchbase**, `repository.save`, `CouchbaseTemplate.withDurability(...)`, Java SDK mutation options và reactive publishers đều chịu ranh giới thực tế này. `@Version`/CAS giúp chống ghi đè, `DurabilityLevel` đặt điều kiện xác nhận, nhưng **không cơ chế nào đảm bảo client luôn nhận được response**. Reactor cancellation, HTTP 504 hoặc query SQL++ chưa thấy document cũng không phải bằng chứng mutation đã rollback.
+In **Spring Data Couchbase**, `repository.save`, `CouchbaseTemplate.withDurability(...)`, Java SDK mutation options, and reactive publishers are all subject to this physical reality. `@Version`/CAS prevents overwrites and `DurabilityLevel` sets acknowledgment conditions, yet **no mechanism guarantees the client always receives the response**. Reactor cancellation, HTTP 504, or a SQL++ query not seeing a document are not proof of rollback either.
 
-Thiết kế đúng cần **document ID/idempotency key ổn định, fingerprint, phân loại exception, retry có giới hạn, KV readback có hiểu biết về trạng thái pending, reconciliation và API contract trung thực**. Đồng thời phải đo p99, quan sát replica/disk/network và diễn tập lỗi. Khi outcome chưa rõ, trạng thái chính xác là **“chưa xác minh được”**, không phải tự chọn “đã thành công” hoặc “chưa hề xảy ra”.
+Proper design requires **stable document IDs/idempotency keys, fingerprints, exception classification, bounded retries, pending-state-aware KV readbacks, reconciliation, and honest API contracts**. Measure p99, monitor replicas/disk/network, and drill failures. When an outcome is unclear, the accurate state is **"unconfirmed,"** never arbitrarily choosing "succeeded" or "never happened."
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): lifecycle request, ambiguous/unambiguous timeout, SDK retry/idempotence, error context và Reactor.
-2. [Couchbase Java SDK — Client Settings](https://docs.couchbase.com/java-sdk/current/ref/client-settings.html): timeout cấu hình, `kvTimeout`, `kvDurableTimeout` và giới hạn SyncWrite.
-3. [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): nhóm timeout/cancellation và lỗi KV.
-4. [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): SyncWrite pending/commit/abort, timeout, ambiguous result, failover/rebalance và phạm vi bảo đảm.
-5. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): mutation options, timeout và durability.
-6. [Spring Data Couchbase — Template and Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `@Document` default và fluent `withDurability(...)`.
-7. [Couchbase JVM Core IO — Exception Javadoc](https://docs.couchbase.com/sdk-api/couchbase-core-io/com/couchbase/client/core/error/package-summary.html): các lớp exception cụ thể.
+1. [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): request lifecycle, ambiguous/unambiguous timeouts, SDK retry/idempotence, error context, and Reactor.
+2. [Couchbase Java SDK — Client Settings](https://docs.couchbase.com/java-sdk/current/ref/client-settings.html): timeout settings, `kvTimeout`, `kvDurableTimeout`, and SyncWrite limits.
+3. [Couchbase Java SDK — Error Messages](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): timeout/cancellation categories and KV errors.
+4. [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): SyncWrite pending/commit/abort, timeouts, ambiguous results, failover/rebalance, and guarantee scope.
+5. [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): mutation options, timeouts, and durability.
+6. [Spring Data Couchbase — Template and Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): `@Document` defaults and fluent `withDurability(...)`.
+7. [Couchbase JVM Core IO — Exception Javadoc](https://docs.couchbase.com/sdk-api/couchbase-core-io/com/couchbase/client/core/error/package-summary.html): specific exception classes.
 
-Các code snippet và con số timeout cần được đối chiếu với **phiên bản Spring Data, Java SDK, Couchbase Server/Capella và cấu hình bucket** thực tế trước khi triển khai. Bài học minh họa cách tư duy; không thay thế load test, recovery drill và phê duyệt RPO của tổ chức.
-
-
+Code snippets and timeout figures must be cross-checked against your actual **Spring Data, Java SDK, Couchbase Server/Capella versions, and bucket configuration** before deployment. This lesson illustrates engineering reasoning; it does not replace load testing, recovery drills, and organizational RPO sign-off.

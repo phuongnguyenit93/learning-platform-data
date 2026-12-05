@@ -1,49 +1,49 @@
-# Auto-configuration trong Spring Boot
+# Auto-configuration in Spring Boot
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một ứng dụng Spring Boot có thể sử dụng repository mà không khai báo thủ công một implementation và không thêm annotation kích hoạt repository trong trường hợp thông thường. Điều đó đến từ sự phối hợp giữa auto-configuration của Boot, module Spring Data dành cho kho dữ liệu và hạ tầng dùng chung trong Spring Data Commons.
+A Spring Boot application can use repositories without manually declaring an implementation and without adding repository activation annotations in typical cases. That comes from the coordination between Boot's auto-configuration, the Spring Data module for the data store, and the shared infrastructure in Spring Data Commons.
 
-Auto-configuration không có nghĩa Boot tạo repository cho mọi interface xuất hiện trong dự án. Nó chỉ áp dụng cấu hình khi các điều kiện về classpath, bean, thuộc tính và phạm vi phát hiện repository phù hợp.
+Auto-configuration does not mean Boot creates repositories for every interface appearing in a project. It only applies configuration when classpath, bean, property, and repository discovery scope conditions match.
 
-Bài học thuộc chương **Kích hoạt repository** của module SPRING_DATA_COMMONS. Sau bài học, bạn có thể:
+This lesson belongs to the **Repository Activation** chapter of the SPRING_DATA_COMMONS module. After this lesson, you will be able to:
 
-- Giải thích vai trò riêng của Boot, Commons và module lưu trữ.
-- Nhận diện các điều kiện để repository được tự động đăng ký.
-- Đặt lớp ứng dụng, repository và domain vào phạm vi quét phù hợp.
-- Phân biệt component scanning với repository scanning và entity scanning.
-- Sử dụng báo cáo điều kiện để phân tích lỗi khởi tạo repository.
-- Nhận biết thời điểm cần chuyển một phần cấu hình sang khai báo tường minh.
+- Explain the distinct roles of Boot, Commons, and the store module.
+- Identify the conditions required for repositories to be auto-registered.
+- Place application classes, repositories, and domain types into appropriate scan scopes.
+- Distinguish component scanning from repository scanning and entity scanning.
+- Use the conditions report to analyze repository initialization errors.
+- Recognize when part of the configuration needs to switch to explicit declaration.
 
-Các ví dụ Java và thuộc tính JPA bên dưới minh họa theo bố cục API Spring Boot 3.x với Jakarta Persistence. Khi áp dụng vào một dòng Boot khác, cần dùng dependency, import và thuộc tính phù hợp với dòng đó.
+The Java examples and JPA properties below follow the Spring Boot 3.x API layout with Jakarta Persistence. When applying them to a different Boot line, use dependencies, imports, and properties compatible with that line.
 
-## 1. Ba thành phần phối hợp để tạo repository
+## 1. Three Components Coordinating to Create Repositories
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 | --- | --- |
-| Spring Data Commons | Cung cấp hợp đồng repository, metadata và hạ tầng chung để xây dựng repository. |
-| Module Spring Data cụ thể | Tích hợp factory, mapping và thực thi truy cập với JPA, MongoDB hoặc công nghệ tương ứng. |
-| Spring Boot | Đánh giá điều kiện và tự cấu hình những thành phần tích hợp phù hợp với ứng dụng. |
+| Spring Data Commons | Provides repository contracts, metadata, and shared infrastructure for building repositories. |
+| Specific Spring Data module | Integrates factories, mappings, and access execution with JPA, MongoDB, or the corresponding technology. |
+| Spring Boot | Evaluates conditions and auto-configures appropriate integration components for the application. |
 
-Ví dụ với JPA:
+Example with JPA:
 
 ~~~text
-Dependency JPA có trên classpath
-    + cấu hình ứng dụng phù hợp
-    + persistence infrastructure đáp ứng điều kiện
-    + repository thuộc phạm vi phát hiện
-        -> module JPA đăng ký repository
-        -> hạ tầng tạo bean/proxy
-        -> service có thể inject interface
+JPA dependency on the classpath
+    + appropriate application configuration
+    + persistence infrastructure meeting conditions
+    + repository within discovery scope
+        -> JPA module registers the repository
+        -> infrastructure creates bean/proxy
+        -> service can inject the interface
 ~~~
 
-Commons không tự chọn một cơ sở dữ liệu cho repository. Boot cũng không bỏ qua module lưu trữ để tự thực hiện CRUD bằng một cơ chế chung cho mọi công nghệ.
+Commons does not pick a database for the repository on its own. Nor does Boot bypass the store module to execute CRUD through a single generic mechanism across all technologies.
 
-Nếu chỉ có dependency `spring-data-commons`, mã có thể import `Repository`, `CrudRepository` hoặc `Pageable`. Điều đó chưa đủ để Boot tạo một repository JPA hay MongoDB có thể truy cập dữ liệu.
+With only the `spring-data-commons` dependency, code can import `Repository`, `CrudRepository`, or `Pageable`. That is not enough for Boot to create a JPA or MongoDB repository capable of accessing data.
 
-## 2. @SpringBootApplication tham gia như thế nào?
+## 2. How Does @SpringBootApplication Participate?
 
-Trong trường hợp thông thường, lớp khởi động có:
+In a typical case, the startup class has:
 
 ~~~java
 @SpringBootApplication
@@ -51,68 +51,68 @@ public class LibraryApplication {
 }
 ~~~
 
-Annotation này kết hợp các vai trò nền tảng, trong đó có:
+This annotation combines foundational roles, including:
 
-- Cấu hình ứng dụng Boot.
-- Bật cơ chế auto-configuration.
-- Component scanning theo phạm vi của lớp ứng dụng, trừ khi được tùy chỉnh.
+- Boot application configuration.
+- Enabling the auto-configuration mechanism.
+- Component scanning scoped to the application class's package, unless customized.
 
-`@EnableAutoConfiguration` bên trong cơ chế này đưa các auto-configuration phù hợp vào quá trình xử lý cấu hình. Những cấu hình đó tiếp tục có điều kiện để quyết định phần nào được áp dụng.
+`@EnableAutoConfiguration` within this mechanism brings eligible auto-configurations into configuration processing. Those configurations in turn carry conditions to decide which parts are applied.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~mermaid
 flowchart TD
-    A["SpringBootApplication và cấu hình môi trường"] --> B["Đánh giá các auto-configuration"]
-    B --> C["Điều kiện classpath, bean và thuộc tính"]
-    C --> D["Cấu hình tích hợp cho module lưu trữ"]
-    D --> E["Phát hiện interface repository"]
-    E --> F["Metadata và factory của module"]
-    F --> G["Bean repository và proxy"]
-    G --> H["Inject vào service hoặc runner"]
+    A["SpringBootApplication and environment configuration"] --> B["Evaluate auto-configurations"]
+    B --> C["Classpath, bean, and property conditions"]
+    C --> D["Integration configuration for store module"]
+    D --> E["Detect repository interfaces"]
+    E --> F["Module metadata and factory"]
+    F --> G["Repository bean and proxy"]
+    G --> H["Inject into service or runner"]
 ~~~
 
-Đây là sơ đồ trách nhiệm logic. Việc đăng ký bean definition, đánh giá điều kiện và tạo instance không phải lúc nào cũng diễn ra thành từng khối đơn giản theo đúng thứ tự của sơ đồ.
+This is a logical responsibility diagram. Bean definition registration, condition evaluation, and instance creation do not always happen in neat sequential blocks matching the diagram's exact order.
 
-### Starter không phải annotation kích hoạt
+### A Starter Is Not an Activation Annotation
 
-Starter giúp đưa một tập dependency liên quan vào dự án. Nó tạo điều kiện về classpath để auto-configuration có thể phù hợp, nhưng không thay thế toàn bộ điều kiện còn lại.
+A starter brings a related set of dependencies into the project. It satisfies classpath prerequisites so auto-configuration can match, but it does not replace all remaining conditions.
 
-Ví dụ, có JPA starter nhưng thiếu cấu hình datasource cần thiết vẫn có thể làm ứng dụng không khởi tạo được. Có starter và datasource nhưng repository nằm ngoài phạm vi quét thì interface đó vẫn có thể không được đăng ký.
+For example, having the JPA starter without the required datasource configuration can still prevent the application from starting. Having both starter and datasource while the repository sits outside the scan scope can still leave that interface unregistered.
 
-## 3. Những điều kiện Boot thường xem xét
+## 3. Conditions Boot Typically Evaluates
 
-Các auto-configuration có thể kiểm tra những nhóm điều kiện sau:
+Auto-configurations may check the following condition groups:
 
-| Nhóm điều kiện | Câu hỏi điển hình |
+| Condition group | Typical question |
 | --- | --- |
-| Classpath | Module, driver hoặc thư viện tích hợp cần thiết có mặt không? |
-| Bean hạ tầng | Có datasource, persistence factory hoặc bean kết nối phù hợp không? |
-| Thuộc tính | Tính năng auto-configuration đó có đang được bật không? |
-| Cấu hình do ứng dụng cung cấp | Ứng dụng đã tự khai báo thành phần mà Boot định cung cấp chưa? |
-| Ngữ cảnh ứng dụng | Loại ứng dụng và các điều kiện khác có phù hợp không? |
+| Classpath | Are the required module, driver, or integration libraries present? |
+| Infrastructure beans | Is an appropriate datasource, persistence factory, or connection bean available? |
+| Properties | Is that auto-configuration feature currently enabled? |
+| Application-provided config | Has the application already declared the component Boot intends to supply? |
+| Application context | Do the application type and other conditions match? |
 
-Không phải mọi module sử dụng cùng một bộ điều kiện. Cần quan sát cấu hình cụ thể của công nghệ đang chọn.
+Not every module uses the exact same set of conditions. Inspect the specific configuration of the chosen technology.
 
-### Điều kiện về bean không đồng nghĩa đã truy cập dữ liệu thành công
+### Bean Conditions Do Not Equal Successful Data Access
 
-Một bean kết nối có thể được tạo hoặc được khai báo mà chưa chứng minh mọi truy vấn sẽ thành công. Cấu hình có thể hợp lệ về mặt tạo bean nhưng sai thông tin truy cập, mapping hoặc query.
+A connection bean may be created or declared without proving every query will succeed. Configuration can be valid for bean creation while having incorrect credentials, mappings, or queries.
 
-Tương tự, một auto-configuration khớp điều kiện chưa chứng minh tất cả repository và method query đều hợp lệ. Khởi tạo factory hoặc lời gọi đầu tiên vẫn có thể phát hiện vấn đề.
+Similarly, an auto-configuration matching its conditions does not prove every repository and query method is valid. Factory initialization or the first invocation may still uncover problems.
 
-### Boot có thể lùi lại khi ứng dụng tự cấu hình
+### Boot Can Back Off When the Application Configures Components Itself
 
-Nhiều auto-configuration sử dụng các điều kiện kiểu “chưa có bean phù hợp” để cung cấp cấu hình mặc định. Khi ứng dụng tự khai báo thành phần tương ứng, phần mặc định đó có thể không được tạo nữa.
+Many auto-configurations use conditions like “no matching bean exists yet” to provide default setup. When the application explicitly declares the corresponding component, that default may no longer be created.
 
-Ví dụ, một DataSource do ứng dụng cung cấp có thể làm phần tạo DataSource mặc định lùi lại, trong khi auto-configuration JPA vẫn tiếp tục sử dụng DataSource đó nếu thỏa điều kiện.
+For example, an application-provided `DataSource` can cause default `DataSource` creation to back off, while JPA auto-configuration continues to use that `DataSource` if its conditions are satisfied.
 
-Vì vậy, không dùng quy tắc “thêm một bean cấu hình tay thì toàn bộ auto-configuration ngừng hoạt động”. Cần xem chính điều kiện của từng phần.
+Therefore, do not apply a rule such as “adding one manual configuration bean disables all auto-configuration.” Inspect the exact conditions of each piece.
 
-## 4. Ví dụ tối thiểu: repository được phát hiện tự động
+## 4. Minimal Example: Automatically Detected Repository
 
-### 4.1. Dependency thực hành
+### 4.1. Practice Dependencies
 
-Giả định dự án Maven đã có parent hoặc BOM phù hợp để quản lý dependency. Phần dependency cho ví dụ gồm:
+Assume a Maven project already has an appropriate parent or BOM for dependency management. The dependencies snippet for the example is:
 
 ~~~xml
 <dependencies>
@@ -129,11 +129,11 @@ Giả định dự án Maven đã có parent hoặc BOM phù hợp để quản 
 </dependencies>
 ~~~
 
-Starter JPA đưa module tích hợp JPA vào dự án; Commons xuất hiện qua bộ dependency Spring Data liên quan. Không cần thêm riêng một version Commons để làm repository được nhận diện.
+The JPA starter brings the JPA integration module into the project; Commons arrives via the transitive Spring Data dependencies. No separate Commons version needs to be added for repository detection.
 
-Đoạn XML là phần dependency, không phải toàn bộ cấu hình Maven. Dự án vẫn cần cấu hình build và Java phù hợp với bộ Boot đang sử dụng.
+The XML snippet covers dependencies only, not the full Maven configuration. The project still needs build and Java settings matching the Boot version in use.
 
-### 4.2. Cấu trúc package
+### 4.2. Package Structure
 
 ~~~text
 com.example.library
@@ -144,9 +144,9 @@ com.example.library
         BookRepository
 ~~~
 
-Lớp ứng dụng đặt ở package cha `com.example.library`. Với cấu hình Boot thông thường, các package con chứa repository và entity nằm trong phạm vi mặc định.
+The application class sits in the parent package `com.example.library`. Under typical Boot setup, the subpackages containing repositories and entities fall within the default scope.
 
-### 4.3. Entity Book
+### 4.3. Book Entity
 
 File `domain/Book.java`:
 
@@ -186,9 +186,9 @@ public class Book {
 }
 ~~~
 
-Entity được quản lý theo JPA. Nó không cần `@Component` để trở thành một kiểu được JPA mapping.
+The entity is managed by JPA. It does not need `@Component` to become a JPA-mapped type.
 
-### 4.4. Interface repository
+### 4.4. Repository Interface
 
 File `repository/BookRepository.java`:
 
@@ -203,13 +203,13 @@ public interface BookRepository
 }
 ~~~
 
-Không có `@Repository` và cũng không có lớp implementation do ứng dụng tự viết.
+There is no `@Repository` and no application-written implementation class.
 
-Interface là một repository candidate thông qua hệ kế thừa của Commons. Module JPA được Boot tích hợp sẽ dùng cơ chế repository tương ứng để đăng ký và tạo bean.
+The interface is a repository candidate through Commons's inheritance hierarchy. The JPA module integrated by Boot uses the corresponding repository mechanism to register and create the bean.
 
-Một interface sử dụng `@RepositoryDefinition` hợp lệ cũng có thể được phát hiện qua cơ chế repository. Điều đó vẫn đòi hỏi module và phạm vi scanning phù hợp.
+An interface using a valid `@RepositoryDefinition` can also be detected via the repository mechanism. That still requires an appropriate module and scanning scope.
 
-### 4.5. Cấu hình cơ sở dữ liệu thực hành
+### 4.5. Practice Database Configuration
 
 File `application.yml`:
 
@@ -228,11 +228,11 @@ spring:
       ddl-auto: create-drop
 ~~~
 
-Ví dụ dùng H2 trong bộ nhớ và tạo/dọn schema theo vòng đời ứng dụng. Đây là cấu hình cho môi trường thực hành độc lập; dữ liệu không được thiết kế để tồn tại qua các lần chạy JVM.
+The example uses in-memory H2 and creates/drops the schema along with the application lifecycle. This is configuration for an isolated practice environment; data is not designed to persist across JVM runs.
 
-`ddl-auto` điều khiển schema theo tích hợp JPA/Hibernate, không phải thuộc tính dùng để bật repository của Commons.
+`ddl-auto` controls schema handling via JPA/Hibernate integration, not a Commons property for enabling repositories.
 
-### 4.6. Lớp ứng dụng kiểm chứng bean và lời gọi cơ bản
+### 4.6. Application Class Verifying Bean Injection and Basic Call
 
 File `LibraryApplication.java`:
 
@@ -261,40 +261,40 @@ public class LibraryApplication {
             long count = repository.count();
 
             System.out.println(
-                "Repository đã được inject; số sách = " + count
+                "Repository injected; book count = " + count
             );
         };
     }
 }
 ~~~
 
-Ứng dụng console này chạy runner rồi đóng context khi `SpringApplication.run(...)` trả về. Việc đóng ngay sau runner là lựa chọn của ví dụ thực hành một lần.
+This console application runs the runner and then closes the context when `SpringApplication.run(...)` returns. Closing immediately after the runner is a choice for a one-off practice example.
 
-Trong cấu trúc trên không cần thêm `@EnableJpaRepositories` hoặc `@EntityScan`, vì các package đã thuộc phạm vi mặc định và các điều kiện tích hợp phù hợp.
+In the structure above, `@EnableJpaRepositories` or `@EntityScan` does not need to be added because the packages are already within the default scope and integration conditions match.
 
-Kết quả dự kiến trên schema mới không có dữ liệu:
+Expected output on a fresh schema with no data:
 
 ~~~text
-Repository đã được inject; số sách = 0
+Repository injected; book count = 0
 ~~~
 
-Constructor hoặc tham số bean nhận được repository chứng minh bean đã được đăng ký và có thể inject. Lời gọi `count()` hoàn tất còn kiểm chứng thêm một thao tác truy cập dữ liệu cơ bản. Điều đó chưa kiểm chứng toàn bộ derived queries, projection hay những tính năng khác chưa được sử dụng.
+A constructor or bean parameter receiving the repository proves the bean was registered and is injectable. Completing the `count()` call further verifies one basic data access operation. It does not yet verify all derived queries, projections, or other unused features.
 
-## 5. Ba loại scanning dễ bị nhầm
+## 5. Three Commonly Confused Types of Scanning
 
-| Cơ chế | Đối tượng chính được tìm | Ví dụ |
+| Mechanism | Primary target found | Examples |
 | --- | --- | --- |
-| Component scanning | Các component Spring thông thường. | Service, controller, configuration. |
-| Repository scanning | Interface repository candidate cho module. | BookRepository. |
-| Entity scanning trong JPA | Các kiểu entity và mapping liên quan. | Book mang @Entity. |
+| Component scanning | Regular Spring components. | Services, controllers, configurations. |
+| Repository scanning | Candidate repository interfaces for the module. | BookRepository. |
+| Entity scanning in JPA | Entity types and related mappings. | Book annotated with @Entity. |
 
-Chúng có thể cùng sử dụng package cha của lớp ứng dụng trong cấu hình mặc định, nhưng không vì thế mà trở thành cùng một cơ chế.
+They may all use the application class's parent package under default configuration, but that does not make them the same mechanism.
 
-### 5.1. scanBasePackages không mở rộng mọi loại scanning
+### 5.1. scanBasePackages Does Not Expand All Types of Scanning
 
-Giả sử ứng dụng khởi động ở `com.example.launcher`, còn repository và entity nằm trong `com.acme.catalog`.
+Suppose the application starts in `com.example.launcher`, while repositories and entities live in `com.acme.catalog`.
 
-Chỉ khai báo:
+Declaring only:
 
 ~~~java
 @SpringBootApplication(
@@ -305,13 +305,13 @@ Chỉ khai báo:
 )
 ~~~
 
-mở rộng component scanning, nhưng không tự mở rộng entity scanning hoặc Spring Data repository scanning theo cùng danh sách đó.
+expands component scanning, but does not automatically expand entity scanning or Spring Data repository scanning to the same list.
 
-Đây là nguyên nhân phổ biến của tình huống service được tìm thấy nhưng repository mà service cần lại không có bean, hoặc repository có cấu hình quét riêng nhưng entity vẫn không được JPA quản lý.
+This is a common cause of situations where a service is found yet the repository it needs has no bean, or where repositories have their own scan config yet entities still remain unmanaged by JPA.
 
-### 5.2. Dùng cấu hình tường minh khi package không theo bố cục mặc định
+### 5.2. Use Explicit Configuration When Packages Do Not Follow Default Layout
 
-Trong kịch bản package bên ngoài đó, có thể chỉ rõ từng phạm vi. Ví dụ dưới đây dùng import của Spring Boot 3.x:
+In that out-of-package scenario, each scope can be specified explicitly. The example below uses Spring Boot 3.x imports:
 
 ~~~java
 package com.example.launcher;
@@ -341,23 +341,23 @@ public class LauncherApplication {
 }
 ~~~
 
-Đây là một kịch bản thay thế, trong đó Book, BookRepository và service thực sự nằm ở các package `com.acme.catalog` đã nêu. Không đặt ví dụ này cạnh cấu hình mặc định rồi coi cả hai là bắt buộc.
+This is an alternative scenario in which Book, BookRepository, and the service actually reside in the stated `com.acme.catalog` packages. Do not place this example alongside the default configuration and treat both as mandatory.
 
-`basePackageClasses` lấy package của lớp hoặc interface được truyền vào làm mốc quét. Nó không có nghĩa chỉ quét đúng một kiểu đó.
+`basePackageClasses` uses the package of the passed class or interface as the scanning anchor. It does not mean only that single type is scanned.
 
-Với repository JPA được bật tường minh, Boot có thể lùi lại ở phần auto-configuration repository theo điều kiện của nó, trong khi vẫn cung cấp những phần hạ tầng khác phù hợp. Cần hiểu ranh giới của phần mình đã nhận trách nhiệm cấu hình.
+With JPA repositories explicitly enabled, Boot can back off on repository auto-configuration according to its conditions while still supplying other appropriate infrastructure parts. Understand the boundary of the part you took responsibility for configuring.
 
-### 5.3. @Repository không chữa được sai phạm vi repository scanning
+### 5.3. @Repository Cannot Fix an Incorrect Repository Scan Scope
 
-Đặt stereotype `@Repository` lên một interface tùy ý không làm component scanning tự tạo implementation cho các method abstract.
+Putting the `@Repository` stereotype on an arbitrary interface does not make component scanning automatically generate implementations for abstract methods.
 
-Repository Spring Data cần được registrar/factory của module nhận diện và tạo. Nếu thiếu module hoặc sai phạm vi, thêm stereotype không thay thế phần cơ chế còn thiếu.
+Spring Data repositories must be detected and created by the module's registrar/factory. If the module is missing or the scope is wrong, adding the stereotype does not replace the missing mechanism.
 
-## 6. Những thuộc tính có thể làm thay đổi việc tự cấu hình
+## 6. Properties That Can Alter Auto-Configuration
 
-### 6.1. Tắt phần tự cấu hình repository JPA
+### 6.1. Disabling JPA Repository Auto-Configuration
 
-Trong ví dụ Spring Boot 3.x:
+In a Spring Boot 3.x example:
 
 ~~~yaml
 spring:
@@ -367,15 +367,15 @@ spring:
         enabled: false
 ~~~
 
-Thuộc tính này làm phần auto-configuration repository JPA của Boot không được bật theo điều kiện tương ứng.
+This property prevents Boot's JPA repository auto-configuration from activating under its corresponding condition.
 
-Nó không có nghĩa mọi truy cập JPA đã bị tắt và cũng không phải một công tắc toàn cục vô hiệu hóa cấu hình `@EnableJpaRepositories` do ứng dụng tự khai báo. Cấu hình tường minh có trách nhiệm và điều kiện riêng.
+It does not mean all JPA access is disabled, nor is it a global switch disabling `@EnableJpaRepositories` explicitly declared by the application. Explicit configuration has its own responsibilities and conditions.
 
-Khi repository biến mất sau khi đổi profile hoặc môi trường, hãy kiểm tra giá trị thuộc tính có hiệu lực, không chỉ nội dung một file cấu hình mà bạn đang mở.
+When repositories disappear after switching profiles or environments, check the effective property value, not just the contents of a single configuration file you currently have open.
 
-### 6.2. Thay đổi thời điểm bootstrap repository
+### 6.2. Changing Repository Bootstrap Timing
 
-Với tích hợp JPA trong dòng Boot đang minh họa:
+With JPA integration in the illustrated Boot line:
 
 ~~~yaml
 spring:
@@ -385,91 +385,91 @@ spring:
         bootstrap-mode: default
 ~~~
 
-Những chế độ thường được sử dụng gồm:
+Commonly used modes include:
 
-| Chế độ | Ý nghĩa khái quát |
+| Mode | General meaning |
 | --- | --- |
-| default | Khởi tạo repository theo cơ chế eager thông thường, trừ những điều kiện hoặc cấu hình liên quan khác. |
-| lazy | Có thể hoãn việc khởi tạo repository thực sự đến lúc được sử dụng. |
-| deferred | Hoãn khởi tạo rồi thực hiện ở giai đoạn làm mới context tương ứng. |
+| default | Initializes repositories eagerly as usual, subject to other related conditions or configurations. |
+| lazy | May defer actual repository initialization until first use. |
+| deferred | Defers initialization and performs it during the corresponding context refresh phase. |
 
-Đổi bootstrap mode có thể làm thời điểm phát hiện lỗi query hoặc mapping thay đổi. Nó không làm một repository không hợp lệ trở nên hợp lệ.
+Changing bootstrap mode can change when query or mapping errors surface. It does not turn an invalid repository into a valid one.
 
-Với lazy initialization, việc ứng dụng khởi động hoặc nhận được một proxy injection chưa chắc đã kiểm chứng mọi phần thực thi. Cần quan sát thời điểm repository thực sự được sử dụng.
+With lazy initialization, the application starting up or receiving an injected proxy does not necessarily verify all execution paths. Observe the moment the repository is actually used.
 
-### 6.3. Exclusion và profile cũng ảnh hưởng kết quả
+### 6.3. Exclusions and Profiles Also Affect Outcomes
 
-Ứng dụng có thể loại một auto-configuration qua annotation hoặc thuộc tính cấu hình. Profile cũng có thể thay đổi datasource, tính năng repository hay các bean được tạo.
+An application can exclude an auto-configuration via annotation attributes or configuration properties. Profiles can also alter datasources, repository features, or created beans.
 
-Không cần bỏ tất cả exclusion hoặc bật mọi auto-configuration để sửa lỗi. Trước tiên xác định phần nào bị loại và đó có phải chủ đích của ứng dụng hay không.
+Do not remove every exclusion or enable every auto-configuration blindly to fix an error. First identify what was excluded and whether that was intentional for the application.
 
-Tên lớp auto-configuration, vị trí package và thuộc tính hỗ trợ có thể khác giữa các dòng Boot. Đối chiếu đúng dòng dependency của dự án khi đọc báo cáo hoặc khai báo exclusion.
+Auto-configuration class names, package locations, and supported properties can differ across Boot lines. Match your project's exact dependency line when reading reports or declaring exclusions.
 
-## 7. Đọc Conditions Evaluation Report
+## 7. Reading the Conditions Evaluation Report
 
-Có thể bật chế độ debug của Boot để nhận thêm báo cáo điều kiện, ví dụ trong cấu hình thực hành:
+You can enable Boot's debug mode to receive the conditions report, for example in practice configuration:
 
 ~~~yaml
 debug: true
 ~~~
 
-Đây là thuộc tính cấp gốc của cấu hình. Nó không phải thuộc tính riêng của Commons và không tự bật logging chi tiết cho mọi thư viện.
+This is a root-level configuration property. It is not a Commons-specific property and does not automatically enable verbose logging for every library.
 
-Báo cáo thường phân biệt những phần như:
+The report typically distinguishes sections such as:
 
-- **Positive matches**: các auto-configuration hoặc thành phần điều kiện phù hợp.
-- **Negative matches**: những điều kiện không phù hợp, kèm lý do.
-- **Exclusions**: các cấu hình bị loại có chủ đích.
+- **Positive matches**: auto-configurations or conditional components whose conditions matched.
+- **Negative matches**: conditions that did not match, along with reasons.
+- **Exclusions**: configurations intentionally excluded.
 
-### 7.1. Đọc báo cáo theo một câu hỏi cụ thể
+### 7.1. Read the Report Against Specific Questions
 
-Với repository JPA chưa được inject, có thể lần lượt hỏi:
+For a JPA repository that failed to inject, you can ask in order:
 
-1. Cấu hình datasource có phù hợp không?
-2. Cấu hình persistence/JPA có đủ điều kiện không?
-3. Cấu hình repository JPA có phù hợp hay đang lùi lại?
-4. Nếu lùi lại, ứng dụng đã có cấu hình hoặc bean nào thay thế?
-5. Repository cụ thể có nằm trong vùng quét và được tạo thành công không?
+1. Did datasource configuration match?
+2. Did persistence/JPA configuration meet its conditions?
+3. Did JPA repository configuration match or back off?
+4. If it backed off, what replacement configuration or bean did the application already provide?
+5. Is the specific repository within the scan scope and created successfully?
 
-Một negative match không tự chứng minh có lỗi. Ví dụ, cấu hình MongoDB không phù hợp là bình thường trong ứng dụng chỉ dùng JPA.
+A negative match does not by itself prove an error. For example, MongoDB configuration not matching is normal in a JPA-only application.
 
-Một negative match ở phần tạo mặc định cũng có thể là đúng, vì ứng dụng đã tự cung cấp thành phần tương ứng.
+A negative match on default creation can also be expected when the application provided the corresponding component itself.
 
-### 7.2. Positive match chưa phải kết quả cuối cùng
+### 7.2. A Positive Match Is Not the Final Verdict
 
-Một cấu hình phù hợp điều kiện nhưng repository có method query sai vẫn có thể làm khởi tạo bean thất bại.
+A configuration whose conditions match can still fail during bean creation if a repository has an invalid query method.
 
-Cần đọc tiếp exception có nguyên nhân gốc, thông tin quét repository và quá trình tạo bean. Báo cáo điều kiện giúp giải thích “vì sao cấu hình có hoặc không được áp dụng”, không thay thế toàn bộ chẩn đoán startup.
+Continue reading the root-cause exception, repository scanning logs, and bean creation details. The conditions report helps explain “why a configuration was or was not applied,” rather than replacing full startup diagnostics.
 
-### 7.3. Ghi nhận môi trường gây lỗi
+### 7.3. Record the Failing Environment
 
-Khi so sánh máy phát triển, test và môi trường triển khai, cần xác định:
+When comparing development machines, tests, and deployment environments, check:
 
-- Cùng module ứng dụng và dependency thực tế hay không.
-- Profile, tham số khởi động và giá trị cấu hình có hiệu lực.
-- Những cấu hình tường minh được import vào context.
-- Artifact đang được chạy có phải bản dự kiến không.
+- Whether the same application modules and actual dependencies are present.
+- Effective profiles, startup arguments, and configuration values.
+- Explicit configurations imported into the context.
+- Whether the running artifact is the expected build.
 
-Không suy luận từ một file YAML duy nhất nếu môi trường còn có biến môi trường, tham số dòng lệnh hoặc các nguồn cấu hình khác.
+Do not reason from a single YAML file if the environment also uses environment variables, command-line arguments, or other configuration sources.
 
-## 8. Khi nào cần tự cấu hình một phần?
+## 8. When Is Partial Manual Configuration Needed?
 
-Auto-configuration phù hợp với bố cục và nhu cầu thông thường. Những trường hợp sau thường cần quyết định rõ hơn:
+Auto-configuration fits standard layouts and common needs. The following cases typically require clearer explicit decisions:
 
-| Trường hợp | Phần cần làm rõ |
+| Case | What needs to be clarified |
 | --- | --- |
-| Repository nằm ngoài package mặc định. | Phạm vi quét repository. |
-| Entity nằm ngoài package mặc định. | Phạm vi phát hiện entity. |
-| Nhiều datasource hoặc persistence unit. | Bean hạ tầng và tập repository thuộc từng nguồn. |
-| Đồng thời nhiều module Spring Data. | Repository nào được module nào quản lý. |
-| Factory hoặc base implementation tùy biến. | Cấu hình factory và cách phần mặc định lùi lại. |
-| Ứng dụng chủ động tắt auto-configuration repository. | Cấu hình thay thế và trách nhiệm mà ứng dụng nhận. |
+| Repository outside default package. | Repository scan scope. |
+| Entity outside default package. | Entity discovery scope. |
+| Multiple datasources or persistence units. | Infrastructure beans and which repository set belongs to each source. |
+| Multiple Spring Data modules simultaneously. | Which repository is managed by which module. |
+| Custom factory or base implementation. | Factory configuration and how defaults back off. |
+| Application intentionally disables repository auto-configuration. | Replacement configuration and the responsibilities the application assumes. |
 
-### 8.1. Nhiều datasource không được phân công theo tên package một cách tự động
+### 8.1. Multiple Datasources Are Not Assigned by Package Name Automatically
 
-Có nhiều DataSource không có nghĩa Boot tự biết repository nào thuộc cơ sở dữ liệu nào chỉ từ tên thư mục hoặc tên interface.
+Having multiple `DataSource`s does not mean Boot automatically knows which repository belongs to which database solely from directory or interface names.
 
-Một cấu hình JPA tường minh có thể cần chỉ rõ:
+An explicit JPA configuration may need to specify:
 
 ~~~java
 @EnableJpaRepositories(
@@ -479,93 +479,93 @@ Một cấu hình JPA tường minh có thể cần chỉ rõ:
 )
 ~~~
 
-Đoạn trên chỉ minh họa phần liên kết repository. Các bean được tham chiếu phải được cấu hình thực sự và phải quản lý đúng entity, datasource tương ứng.
+The snippet above only illustrates repository binding. The referenced beans must actually be configured and must manage the corresponding entities and datasource.
 
-Một DataSource được chọn làm ứng viên mặc định hoặc primary không tự giải quyết toàn bộ bài toán nhiều persistence unit.
+One `DataSource` marked as default or primary does not solve the entire multi-persistence-unit problem on its own.
 
-### 8.2. Nhiều module không làm mất ranh giới kho dữ liệu
+### 8.2. Multiple Modules Do Not Erase Data Store Boundaries
 
-JPA và MongoDB có thể cùng xuất hiện trong ứng dụng. Auto-configuration phù hợp cho cả hai không bảo đảm mọi repository chung đều được gán đúng theo ý định.
+JPA and MongoDB can coexist in one application. Matching auto-configurations for both do not guarantee every generic repository is assigned as intended.
 
-Cần xem interface chuyên biệt, annotation mapping domain và phạm vi cấu hình repository. Khi vùng quét chồng nhau hoặc domain mang dấu hiệu của nhiều công nghệ, hạ tầng có thể không xác định được module phù hợp.
+Check specialized interfaces, domain mapping annotations, and repository configuration scopes. When scan regions overlap or a domain carries signals from multiple technologies, the infrastructure may fail to determine the right module.
 
-Commons cung cấp nền tảng nhận diện và metadata; cấu hình ứng dụng vẫn phải làm rõ ranh giới.
+Commons provides the detection foundation and metadata; application configuration must still keep boundaries clear.
 
-### 8.3. Repository sẵn sàng không đồng nghĩa mọi tính năng đã bật
+### 8.3. A Ready Repository Does Not Mean Every Feature Is Enabled
 
-Auditing, phần mở rộng tùy biến, mapping đặc biệt hoặc các cơ chế riêng của module có thể cần cấu hình bổ sung.
+Auditing, custom extensions, special mappings, or module-specific mechanisms may require additional configuration.
 
-Chẳng hạn, việc repository JPA được tự động tạo không tự chứng minh auditing JPA đã được kích hoạt đúng. Những annotation metadata như thời điểm tạo hoặc người sửa chỉ có tác dụng theo cơ chế tích hợp và cấu hình tương ứng.
+For instance, a JPA repository being auto-created does not prove JPA auditing has been enabled properly. Metadata annotations such as creation timestamps or modifier tracking only take effect under the corresponding integration mechanism and configuration.
 
-## 9. Phân loại các lỗi thường gặp
+## 9. Categorizing Common Errors
 
-| Hiện tượng | Hướng kiểm tra đầu tiên |
+| Symptom | First area to inspect |
 | --- | --- |
-| Không có bean của interface repository. | Module trên classpath, vùng quét, thuộc tính bật/tắt và cấu hình tường minh. |
-| Không cấu hình được datasource. | URL, driver, dependency cơ sở dữ liệu nhúng và giá trị cấu hình có hiệu lực. |
-| JPA báo kiểu không được quản lý. | @Entity, namespace JPA, entity scanning và persistence unit liên quan. |
-| Lỗi tạo query của repository. | Tên thuộc tính, chữ ký method và khả năng query của module. |
-| Bean definition trùng hoặc có nhiều cấu hình repository chồng nhau. | Các vùng quét và cấu hình được import. |
-| Có nhiều bean phù hợp để inject. | Kiểu bean thực tế, qualifier và thiết kế repository/datasource. |
-| Ứng dụng khởi động nhưng lỗi khi gọi lần đầu. | Lazy bootstrap, mapping hoặc query chỉ được xác minh khi sử dụng. |
-| NoSuchMethodError trong quá trình khởi tạo. | Bộ dependency và classpath runtime có tương thích hay không. |
+| No bean for repository interface. | Module on classpath, scan region, enabled/disabled properties, and explicit configuration. |
+| Unable to configure datasource. | URL, driver, embedded database dependency, and effective property values. |
+| JPA reports unmanaged type. | @Entity, JPA namespace, entity scanning, and related persistence unit. |
+| Repository query creation error. | Property names, method signatures, and module query capabilities. |
+| Duplicate bean definitions or overlapping repository configs. | Scan regions and imported configurations. |
+| Multiple matching beans for injection. | Actual bean types, qualifiers, and repository/datasource design. |
+| App starts up, then fails on first call. | Lazy bootstrap, mappings, or queries verified only upon use. |
+| NoSuchMethodError during initialization. | Compatibility of dependency set and runtime classpath. |
 
-Cách khoanh vùng nên đi từ nguyên nhân cụ thể:
+Isolation should proceed from the concrete symptom:
 
 ~~~text
-Không có bean?
-    -> điều kiện và phạm vi đăng ký
+No bean?
+    -> registration conditions and scope
 
-Có bean definition nhưng tạo thất bại?
-    -> factory, mapping, query hoặc hạ tầng
+Bean definition exists, but creation fails?
+    -> factory, mapping, query, or infrastructure
 
-Tạo được nhưng gọi thất bại?
-    -> truy cập dữ liệu, tải trì hoãn hoặc logic thực thi
+Created, but call fails?
+    -> data access, lazy loading, or execution logic
 ~~~
 
-Không thêm đồng thời nhiều annotation kích hoạt để thử cho đến khi ứng dụng chạy. Điều đó có thể làm vùng quét chồng nhau và che đi nguyên nhân cấu hình ban đầu.
+Do not add multiple activation annotations simultaneously on a trial-and-error basis until the app runs. Doing so can create overlapping scan regions and mask the original configuration cause.
 
-## 10. Phân biệt môi trường test với ứng dụng đầy đủ
+## 10. Distinguishing Test Environments from the Full Application
 
-Một test slice cho JPA có tập auto-configuration và cấu hình kiểm thử riêng. Nó có thể dùng datasource, phạm vi context hoặc dữ liệu khác với ứng dụng đầy đủ.
+A JPA test slice has its own set of auto-configurations and test settings. It may use a different datasource, context scope, or data than the full application.
 
-Do đó:
+Therefore:
 
-- Test repository chạy được là bằng chứng cho ngữ cảnh test đó.
-- Nó không tự chứng minh profile triển khai đang có cùng datasource và bộ dependency.
-- Một test không tạo service cũng chưa kiểm chứng cách ứng dụng đầy đủ inject mọi thành phần.
-- Việc lỗi chỉ xuất hiện khi chạy ứng dụng cần được điều tra với cấu hình thực sự của ứng dụng đó.
+- A passing repository test is evidence for that test context.
+- It does not prove the deployment profile has the same datasource and dependency set.
+- A test that does not instantiate services also does not verify how the full application wires all components.
+- Failures that appear only when running the full application must be investigated using that application's actual configuration.
 
-Khi đối chiếu kết quả, hãy ghi rõ đang kiểm tra đăng ký repository, khởi tạo proxy, truy cập cơ sở dữ liệu hay hành vi của một query cụ thể. Những mức kiểm chứng này có liên quan nhưng không đồng nhất.
+When comparing results, note clearly whether you are verifying repository registration, proxy initialization, database access, or the behavior of a specific query. These verification levels are related, not identical.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-### Bài tập 1: Thiết kế package để dùng mặc định
+### Exercise 1: Designing Packages for Defaults
 
-Một ứng dụng có lớp khởi động ở `com.example.shop`. Hãy đặt service, repository và entity trong những package con để cơ chế mặc định có thể phát hiện các thành phần phù hợp.
+An application has its startup class in `com.example.shop`. Place services, repositories, and entities in subpackages so that default mechanisms can discover the appropriate components.
 
-Giải thích vì sao repository không cần một lớp implementation thủ công và vì sao entity không cần @Component.
+Explain why the repository does not need a manual implementation class and why the entity does not need @Component.
 
-### Bài tập 2: Tìm nguyên nhân khi service có nhưng repository không có
+### Exercise 2: Finding the Cause When Services Exist but Repositories Do Not
 
-Lớp ứng dụng nằm ở `com.example.launcher`. Service, repository và entity nằm ở `com.acme.catalog`. Ứng dụng chỉ thêm scanBasePackages để quét `com.acme.catalog`.
+The application class resides in `com.example.launcher`. Services, repositories, and entities reside in `com.acme.catalog`. The application only adds scanBasePackages to scan `com.acme.catalog`.
 
-Hãy chỉ ra:
+Identify:
 
-1. Phạm vi nào đã được mở rộng.
-2. Hai loại scanning nào chưa được cấu hình chỉ bằng thay đổi đó.
-3. Có thể sửa bằng bố cục package hoặc cấu hình tường minh ra sao.
+1. Which scope was expanded.
+2. Which two types of scanning were not configured by that change alone.
+3. How this can be fixed via package layout or explicit configuration.
 
-### Bài tập 3: Đọc một negative match
+### Exercise 3: Reading a Negative Match
 
-Báo cáo cho biết phần repository auto-configuration không áp dụng vì ứng dụng đã có cấu hình repository tương ứng.
+The report states that repository auto-configuration did not apply because the application already has a corresponding repository configuration.
 
-Trước khi coi đây là lỗi, hãy tìm cấu hình thay thế và xác định nó có quét đúng repository hay không. Một phần mặc định lùi lại có thể là hành vi đúng của thiết kế.
+Before treating this as an error, locate the replacement configuration and determine whether it scans the right repositories. A default backing off can be the intended behavior of the design.
 
-### Bài tập 4: Phân biệt tự cấu hình và truy cập thành công
+### Exercise 4: Distinguishing Auto-Configuration from Successful Access
 
-Một ứng dụng inject được repository nhưng lần gọi đầu mới phát sinh lỗi truy vấn. Hãy giải thích vì sao điều đó không mâu thuẫn với auto-configuration đã được áp dụng.
+An application injects a repository successfully, yet the first call raises a query error. Explain why that does not contradict auto-configuration having been applied.
 
-Xem xét bootstrap mode, thời điểm xác minh query và nguyên nhân gốc của lỗi.
+Consider bootstrap mode, query verification timing, and the root cause of the error.
 
-Auto-configuration giúp nối các điều kiện phù hợp thành một cấu hình hoạt động. Để sử dụng cơ chế này đúng, cần nhìn rõ module nào cung cấp khả năng lưu trữ, repository nào nằm trong phạm vi đăng ký và cấu hình nào thực sự có hiệu lực khi ứng dụng chạy.
+Auto-configuration connects matching conditions into a working configuration. To use this mechanism properly, make sure you see clearly which module provides storage capabilities, which repositories lie within registration scope, and which configuration actually takes effect at runtime.

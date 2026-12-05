@@ -1,14 +1,14 @@
-# Ánh xạ gói và tham số sang yêu cầu API của nhà cung cấp
+# Mapping Plans and Parameters to Provider API Requests
 
-Một service broker công bố service và service plan theo Open Service Broker API (OSB API), nhưng tài nguyên thực tế thường được tạo bởi một hệ thống khác: cloud provider, managed database, Kubernetes operator hoặc nền tảng hạ tầng nội bộ. Broker phải chuyển lựa chọn sản phẩm mà platform gửi thành yêu cầu kỹ thuật mà backend hiểu được. Công việc này là ánh xạ plan và parameters sang API của nhà cung cấp.
+A service broker publishes services and service plans according to the Open Service Broker API (OSB API), yet actual resources are usually created by another system: a cloud provider, managed database, Kubernetes operator, or internal infrastructure platform. The broker must translate the product choice sent by the platform into technical requests that the backend understands. This task is mapping plans and parameters to the provider's API.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, cần giữ ổn định ý nghĩa của service plan trong catalog, đồng thời cho phép mỗi provider có cách biểu diễn tài nguyên riêng. Plan production có thể được triển khai thành managed database tier trên cloud, một custom resource do Kubernetes operator quản lý hoặc một cụm database trong private cloud. Parameters của consumer được kiểm tra theo schema, giới hạn plan, tenant policy và khả năng backend trước khi trở thành các field trong request provider.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, it is necessary to keep the meaning of service plans stable in the catalog while allowing each provider to represent resources in its own way. A `production` plan can be implemented as a managed database tier on the cloud, a custom resource managed by a Kubernetes operator, or a database cluster in a private cloud. Consumer parameters are validated against schemas, plan limits, tenant policies, and backend capabilities before becoming fields in provider requests.
 
-## 1. Từ hợp đồng OSB đến API hạ tầng
+## 1. From the OSB Contract to Infrastructure APIs
 
-Platform không nên phải biết broker dùng provider nào hoặc request backend có cấu trúc ra sao. Platform chọn service và plan, gửi parameters theo contract công khai. Broker chịu trách nhiệm diễn giải lựa chọn đó và thực hiện provisioning.
+The platform should not have to know which provider the broker uses or how backend requests are structured. The platform selects a service and plan and sends parameters according to the public contract. The broker is responsible for interpreting that selection and executing provisioning.
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 flowchart TD
@@ -23,48 +23,48 @@ flowchart TD
     I --> J["Persist resource identity and plan snapshot"]
 ~~~
 
-Mỗi bước có một trách nhiệm riêng:
+Each step has a distinct responsibility:
 
-1. Tra cứu service và plan mà broker đã công bố.
-2. Xác thực parameters theo schema tương ứng.
-3. Kiểm tra entitlement, quota và policy của tenant.
-4. Chọn provider account, region, cluster hoặc deployment target.
-5. Tạo resource specification trung gian, độc lập với nhà cung cấp.
-6. Chuyển specification thành request hoặc manifest cụ thể.
-7. Gọi backend, xử lý response và theo dõi công việc dài.
-8. Lưu resource ID, cấu hình thực tế và phiên bản mapping đã dùng.
+1. Look up the service and plan published by the broker.
+2. Validate parameters against the corresponding schema.
+3. Check tenant entitlement, quota, and policy.
+4. Select the provider account, region, cluster, or deployment target.
+5. Build an intermediate, provider-independent resource specification.
+6. Translate the specification into a specific request or manifest.
+7. Call the backend, handle the response, and track long-running work.
+8. Save the resource ID, effective configuration, and mapping version used.
 
-Nếu handler OSB tự ghép chuỗi JSON của provider từ request parameters, logic nghiệp vụ sẽ phụ thuộc chặt vào backend. Một thay đổi provider có thể làm ảnh hưởng catalog, validation và lifecycle handler. Tách lớp ánh xạ giúp broker thay backend mà không buộc platform thay đổi cách chọn plan.
+If the OSB handler directly constructs provider JSON strings from request parameters, business logic becomes tightly coupled to the backend. A provider change could impact the catalog, validation, and lifecycle handlers. Separating the mapping layer allows the broker to swap backends without forcing the platform to change how it selects plans.
 
-## 2. Phân biệt service plan, parameters và provider SKU
+## 2. Distinguishing Service Plan, Parameters, and Provider SKU
 
-Ba khái niệm cần được giữ riêng:
+Three concepts must be kept distinct:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Service plan | Cấp dịch vụ broker công bố cho platform | PostgreSQL Production |
-| Parameters | Tùy chọn consumer gửi để cấu hình instance | storage_gb = 500, database_name = orders |
-| Provider SKU/profile | Cách provider biểu diễn năng lực hạ tầng | db.m6i.xlarge, Premium SSD, storage class premium |
+| Service plan | Service tier the broker publishes to the platform | PostgreSQL Production |
+| Parameters | Consumer-supplied options to configure the instance | storage_gb = 500, database_name = orders |
+| Provider SKU/profile | How the provider represents infrastructure capacity | db.m6i.xlarge, Premium SSD, storage class premium |
 
-Plan thể hiện cam kết sản phẩm của broker, chẳng hạn năng lực tính toán, dung lượng, backup, HA hoặc giới hạn kết nối. SKU là chi tiết triển khai có thể thay đổi theo provider, region và thời điểm. Parameters chỉ được phép tùy chỉnh các thuộc tính mà contract của service và plan cho phép.
+A plan represents the broker's product commitment, such as compute capacity, storage, backup, HA, or connection limits. A SKU is an implementation detail that can vary by provider, region, and time. Parameters are only allowed to customize attributes permitted by the service and plan contract.
 
-Ví dụ, plan PostgreSQL Production có thể cam kết:
+For example, the PostgreSQL Production plan may commit to:
 
-- Tối thiểu 4 vCPU và 16 GiB RAM.
-- Dung lượng mặc định 500 GiB.
-- Backup hằng ngày và retention 14 ngày.
-- Có khả năng failover hoặc topology HA.
-- Mã hóa storage và kết nối TLS.
+- Minimum 4 vCPUs and 16 GiB RAM.
+- Default storage of 500 GiB.
+- Daily backups with 14-day retention.
+- Failover capability or HA topology.
+- Storage encryption and TLS connections.
 
-Một provider có thể đáp ứng bằng SKU managed database cụ thể; provider khác có thể dùng node pool, persistent volume và operator. Broker không nên công bố SKU nội bộ làm plan ID nếu người dùng cần một lựa chọn sản phẩm ổn định qua nhiều backend.
+One provider can fulfill this using a specific managed database SKU; another provider can use a node pool, persistent volume, and operator. The broker should not expose internal SKUs as plan IDs if users need a stable product selection across multiple backends.
 
-Parameters như database name hoặc storage size không được tự do vượt qua giới hạn plan. Nếu plan chỉ cho phép 100–500 GiB, request 2 TiB phải bị từ chối trước khi gọi provider API, kể cả provider có hỗ trợ dung lượng lớn hơn.
+Parameters such as database name or storage size must not freely exceed plan limits. If the plan only allows 100–500 GiB, a 2 TiB request must be rejected before calling the provider API, even if the provider supports larger storage.
 
-## 3. Thiết kế Plan Profile nội bộ
+## 3. Designing the Internal Plan Profile
 
-Mỗi plan công khai nên được liên kết với một profile nội bộ. Profile chứa các thuộc tính kỹ thuật và policy để tạo resource specification.
+Each public plan should be linked to an internal profile. The profile contains technical attributes and policies for building the resource specification.
 
-Ví dụ YAML minh họa:
+Illustrative YAML example:
 
 ~~~yaml
 service:
@@ -91,21 +91,21 @@ service:
         maximumConnections: 500
 ~~~
 
-Đây là cấu hình nội bộ minh họa, không phải schema chuẩn của OSB API. Có thể lưu profile trong database, configuration repository hoặc service quản lý cấu hình. Cần version hóa profile vì instance đã provision phải tiếp tục được quản lý theo những lựa chọn đã dùng, ngay cả khi profile mới được triển khai.
+This is an illustrative internal configuration, not a standard OSB API schema. Profiles can be stored in a database, configuration repository, or configuration management service. Versioning profiles is necessary because already provisioned instances must continue to be managed using the selections applied to them, even when new profiles are rolled out.
 
-Một profile nên mô tả năng lực và giới hạn ở mức sản phẩm, không nhất thiết chứa toàn bộ field đặc thù của một provider. Provider-specific mapping được quản lý ở lớp tiếp theo.
+A profile should describe capabilities and limits at the product level and does not necessarily include every provider-specific field. Provider-specific mapping is managed at the next layer.
 
-### Vì sao cần profile version?
+### Why Are Profile Versions Needed?
 
-Giả sử instance được tạo bằng profile version 2026-01 với backup retention 14 ngày. Sau đó broker phát hành profile 2026-02 với chính sách backup 30 ngày. Worker đang xử lý operation cũ không nên đọc cấu hình mới một cách vô tình.
+Suppose an instance was created with profile version `2026-01` using a 14-day backup retention. Later, the broker releases profile `2026-02` with a 30-day backup policy. A worker processing an older operation should not inadvertently read the new configuration.
 
-Khi nhận provision, broker lưu profile version và resource specification đã resolve vào operation hoặc instance snapshot. Worker dùng snapshot đó để thực hiện đúng request đã được chấp nhận. Các thao tác update sau này có thể dùng profile version mới theo policy migration đã công bố.
+When accepting a provision request, the broker saves the profile version and resolved resource specification into the operation or instance snapshot. The worker uses that snapshot to execute the exact accepted request. Subsequent update operations can adopt the new profile version according to a published migration policy.
 
-## 4. Schema parameters theo service và plan
+## 4. Parameter Schemas by Service and Plan
 
-Catalog OSB có thể công bố schema cho parameters của thao tác create/update nếu broker hỗ trợ. Server vẫn phải thực hiện validation; không thể giả định platform luôn kiểm tra schema.
+The OSB catalog can publish parameter schemas for create/update operations if the broker supports them. The server must still perform validation; you cannot assume the platform always validates schemas.
 
-Ví dụ schema rút gọn:
+Abbreviated schema example:
 
 ~~~json
 {
@@ -137,27 +137,27 @@ Ví dụ schema rút gọn:
 }
 ~~~
 
-Schema trên là ví dụ minh họa. Trong thực tế, giới hạn cần được tạo từ plan profile hoặc policy tương ứng để catalog và server-side validator không lệch nhau.
+The schema above is an illustrative example. In practice, limits should be generated from the plan profile or corresponding policy so that the catalog and server-side validator do not drift apart.
 
-Validation gồm nhiều lớp:
+Validation consists of multiple layers:
 
-- Kiểu dữ liệu và cấu trúc JSON.
-- Field bắt buộc, field không hỗ trợ và giá trị null.
-- Min/max, enum, pattern và giới hạn kích thước.
-- Quy tắc liên hệ giữa các field.
-- Giới hạn của service plan.
-- Entitlement và quota của tenant.
-- Khả năng của provider target đã chọn.
+- JSON data types and structure.
+- Required fields, unsupported fields, and null values.
+- Min/max, enum, pattern, and size constraints.
+- Cross-field relationship rules.
+- Service plan limits.
+- Tenant entitlement and quota.
+- Capabilities of the selected provider target.
 
-Ví dụ, backup_retention_days chỉ hợp lệ khi plan bật backup; storage_gb không được nhỏ hơn dung lượng đã sử dụng trong thao tác update; region phải nằm trong danh sách target mà tenant được phép sử dụng.
+For example, `backup_retention_days` is only valid when the plan enables backups; `storage_gb` must not be smaller than already-used storage during an update operation; `region` must be in the target list allowed for the tenant.
 
-Không ép kiểu âm thầm từ chuỗi "500" thành số 500 nếu schema yêu cầu integer. Không chuẩn hóa mọi string bằng cách lowercase hoặc trim chung vì có thể làm thay đổi dữ liệu có ý nghĩa phân biệt hoa thường.
+Do not silently coerce the string `"500"` into the integer `500` if the schema requires an integer. Do not blindly normalize every string by lowercasing or trimming, as that can alter case-sensitive data.
 
-## 5. Chuẩn hóa parameters thành command có kiểu
+## 5. Normalizing Parameters into Typed Commands
 
-Sau validation, không nên chuyển tiếp trực tiếp JSON tree tới provider adapter. Hãy map thành một command có kiểu dữ liệu rõ ràng.
+After validation, do not pass raw JSON trees directly to the provider adapter. Map them into a strongly typed command.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 public record ProvisionParameters(
@@ -186,7 +186,7 @@ public record ResolvedPlan(
 ) {}
 ~~~
 
-Một bước resolve có thể kết hợp profile và parameters:
+A resolution step can combine the profile and parameters:
 
 ~~~java
 public DatabaseResourceSpec resolve(
@@ -251,15 +251,15 @@ public DatabaseResourceSpec resolve(
 }
 ~~~
 
-Đây là pseudocode để minh họa phân lớp. Khi triển khai, kiểm tra thêm retention default/maximum, null semantics, quota reservation và cross-field constraints. Resource specification chỉ được tạo sau khi tất cả validation đã thành công.
+This is pseudocode to illustrate layering. When implementing, also verify retention defaults/maximums, null semantics, quota reservation, and cross-field constraints. The resource specification is created only after all validations succeed.
 
-Một command có kiểu giúp compiler và unit test phát hiện sai kiểu sớm. Provider adapter không phải đoán field nào là string, integer hay boolean, và không phải đọc lại raw request từ HTTP.
+A typed command lets the compiler and unit tests catch type mismatches early. The provider adapter does not have to guess which fields are strings, integers, or booleans, nor re-read raw HTTP requests.
 
-## 6. Resource specification trung gian
+## 6. Intermediate Resource Specification
 
-Resource specification là mô hình mô tả tài nguyên broker muốn tạo, độc lập với API cụ thể của provider.
+A resource specification is a model describing the resource the broker wants to create, independent of any specific provider API.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record DatabaseResourceSpec(
@@ -278,9 +278,9 @@ public record DatabaseResourceSpec(
 ) {}
 ~~~
 
-Specification có thể chứa các nhóm:
+A specification can contain the following groups:
 
-| Nhóm | Thuộc tính |
+| Group | Attributes |
 |---|---|
 | Identity | Internal instance ID, tenant ID, external instance ID |
 | Product | Service ID, plan ID, profile version |
@@ -293,15 +293,15 @@ Specification có thể chứa các nhóm:
 | Placement | Provider account, region, cluster |
 | Tags | Broker instance ID, tenant reference, managed-by |
 
-Không phải mọi field đều được gửi trực tiếp đến provider. Một số field dùng để chọn account hoặc adapter, một số dùng làm tag, một số là policy nội bộ. Cần phân loại rõ field nào là cấu hình provider, field nào là metadata broker.
+Not every field is sent directly to the provider. Some fields are used to select an account or adapter, some are used as tags, and some are internal policies. Clearly classify which fields are provider configuration and which are broker metadata.
 
-### Resource specification cần bất biến sau khi được chấp nhận
+### Resource Specifications Must Be Immutable Once Accepted
 
-Khi operation đã được ghi nhận, worker nên dùng cùng specification đã resolve. Nếu profile hoặc tenant policy thay đổi trong lúc chờ, worker không tự thay đổi request đang thực thi. Nếu thay đổi cấu hình là bắt buộc vì sự cố bảo mật hoặc policy, hãy tạo một workflow thay đổi có kiểm soát và audit riêng.
+Once an operation is recorded, the worker should use the exact resolved specification. If the profile or tenant policy changes while waiting, the worker must not silently alter the in-flight request. If a configuration change is mandatory due to a security incident or policy, create a controlled change workflow with its own audit trail.
 
-## 7. Lớp Provider Mapping
+## 7. The Provider Mapping Layer
 
-Provider mapping chuyển resource specification thành request theo API của từng backend. Có thể dùng interface:
+Provider mapping converts the resource specification into requests matching each backend's API. An interface can be used:
 
 ~~~java
 public interface DatabaseProviderAdapter {
@@ -322,31 +322,31 @@ public interface DatabaseProviderAdapter {
 }
 ~~~
 
-Mỗi adapter chịu trách nhiệm:
+Each adapter is responsible for:
 
-- Chọn endpoint và API version.
-- Ánh xạ compute/storage/network/security thành field provider.
-- Chọn account/project, region hoặc cluster.
-- Tạo request và xác thực bằng credential phù hợp.
-- Thêm idempotency token hoặc correlation tag.
-- Gọi API và parse response.
-- Chuyển lỗi provider thành lỗi nội bộ có phân loại.
-- Trả provider resource ID và operation ID.
+- Selecting the endpoint and API version.
+- Mapping compute/storage/network/security to provider fields.
+- Selecting the account/project, region, or cluster.
+- Building requests and authenticating with appropriate credentials.
+- Adding idempotency tokens or correlation tags.
+- Calling the API and parsing the response.
+- Converting provider errors into categorized internal errors.
+- Returning the provider resource ID and operation ID.
 
-Plan resolver không nên biết tên field như DBInstanceClass hay storageClassName. Ngược lại, provider adapter không nên quyết định tenant có được dùng plan production hay không. Mỗi lớp giữ đúng ranh giới.
+The plan resolver should not know field names like `DBInstanceClass` or `storageClassName`. Conversely, the provider adapter should not decide whether a tenant is allowed to use the `production` plan. Each layer maintains its boundary.
 
-## 8. Ví dụ mapping sang managed database API
+## 8. Example Mapping to a Managed Database API
 
-Giả sử resource specification yêu cầu:
+Suppose the resource specification requests:
 
 - Engine PostgreSQL version 16.
 - 4 vCPU, 16 GiB RAM.
 - Storage 500 GiB.
-- HA được bật.
-- Backup retention 14 ngày.
-- Region ap-southeast-1.
+- HA enabled.
+- Backup retention 14 days.
+- Region `ap-southeast-1`.
 
-Một adapter managed database có thể chuyển thành request khái niệm:
+A managed database adapter can translate this into a conceptual request:
 
 ~~~json
 {
@@ -366,37 +366,37 @@ Một adapter managed database có thể chuyển thành request khái niệm:
 }
 ~~~
 
-Tên field và SKU trên chỉ minh họa. API thực tế của mỗi provider có schema, enum, giới hạn, default và version riêng. Adapter phải dùng SDK hoặc OpenAPI model của provider để tạo request đúng, không gửi payload giả định trực tiếp.
+The field names and SKUs above are illustrative only. Each provider's actual API has its own schema, enums, limits, defaults, and versions. The adapter must use the provider's SDK or OpenAPI models to build valid requests rather than sending assumed payloads directly.
 
-### Mapping compute
+### Mapping Compute
 
-Plan có thể biểu diễn CPU và RAM ở mức sản phẩm. Provider chỉ có các instance class rời rạc. Adapter cần chọn SKU đáp ứng ít nhất các mức đã cam kết:
+A plan can express CPU and RAM at the product level. A provider may only offer discrete instance classes. The adapter needs to select a SKU that meets at least the committed levels:
 
-| Yêu cầu plan | Provider SKU minh họa | Điều kiện |
+| Plan Requirement | Illustrative Provider SKU | Condition |
 |---|---|---|
-| 4 vCPU, 16 GiB | db.general.large | Đạt hoặc vượt năng lực yêu cầu |
-| 8 vCPU, 32 GiB | db.general.xlarge | Đạt hoặc vượt năng lực yêu cầu |
-| HA | Multi-zone hoặc primary/standby | Backend phải hỗ trợ failover |
+| 4 vCPU, 16 GiB | db.general.large | Meets or exceeds requested capacity |
+| 8 vCPU, 32 GiB | db.general.xlarge | Meets or exceeds requested capacity |
+| HA | Multi-zone or primary/standby | Backend must support failover |
 
-Không chọn SKU nhỏ hơn rồi coi request thành công. Nếu target không có SKU tương thích, trả lỗi capacity/capability hoặc chọn một target khác đã được policy cho phép.
+Do not choose a smaller SKU and treat the request as successful. If the target has no compatible SKU, return a capacity/capability error or choose another target permitted by policy.
 
-### Mapping storage
+### Mapping Storage
 
-Storage 500 GiB có thể cần chuyển thành:
+500 GiB of storage may need to be translated into:
 
-- Dung lượng allocated storage.
-- Storage type hoặc class.
-- IOPS hoặc throughput nếu plan quy định.
+- Allocated storage capacity.
+- Storage type or class.
+- IOPS or throughput if specified by the plan.
 - Encryption at rest.
 - Autoscaling limit.
 
-Nếu provider có mức tăng dung lượng theo bậc hoặc giới hạn theo engine, adapter cần làm tròn theo quy tắc công khai và ghi lại giá trị thực tế. Không được âm thầm thay đổi dung lượng theo cách làm giảm cam kết plan.
+If the provider enforces storage increments or engine-specific limits, the adapter needs to round according to published rules and record the effective value. Never silently change storage in a way that reduces the plan commitment.
 
-## 9. Ví dụ mapping sang Kubernetes API
+## 9. Example Mapping to the Kubernetes API
 
-Nếu broker tích hợp Kubernetes qua operator, adapter có thể tạo custom resource thay vì trực tiếp tạo StatefulSet, Service và PersistentVolumeClaim. Operator chịu trách nhiệm quản lý các đối tượng phụ thuộc.
+If the broker integrates with Kubernetes via an operator, the adapter can create a custom resource instead of directly creating a `StatefulSet`, `Service`, and `PersistentVolumeClaim`. The operator is responsible for managing dependent objects.
 
-Ví dụ custom resource minh họa:
+Illustrative custom resource example:
 
 ~~~yaml
 apiVersion: database.example.io/v1
@@ -426,40 +426,40 @@ spec:
     encryptionAtRest: true
 ~~~
 
-Đây là CRD giả định để minh họa cách mapping. Schema thật phụ thuộc operator được cài trên cluster. Adapter cần kiểm tra CRD/version và capability trước khi tạo object.
+This is a hypothetical CRD to illustrate mapping. The real schema depends on the operator installed on the cluster. The adapter needs to check the CRD/version and capabilities before creating objects.
 
-### Mapping các field Kubernetes
+### Mapping Kubernetes Fields
 
 | Resource specification | Kubernetes/operator field |
 |---|---|
 | vCPU | resources.requests.cpu |
 | memoryGiB | resources.requests.memory |
 | storageGiB | spec.storage.size |
-| highAvailability | spec.instances hoặc topology |
+| highAvailability | spec.instances or topology |
 | backupEnabled | spec.backup.enabled |
 | backupRetentionDays | spec.backup.retentionDays |
-| networkProfile | NetworkPolicy, service hoặc endpoint config |
-| encryptionProfile | StorageClass, CSI parameters hoặc operator policy |
-| tenantId | Label/reference đã được allowlist |
+| networkProfile | NetworkPolicy, service, or endpoint config |
+| encryptionProfile | StorageClass, CSI parameters, or operator policy |
+| tenantId | Allowlisted label/reference |
 
-Không đưa tenant ID hoặc dữ liệu nhạy cảm tùy ý vào label. Kubernetes label có giới hạn ký tự và giá trị; nếu cần lưu metadata lớn, dùng annotation hoặc record trong state store. Secret cần tạo qua API riêng và phân quyền namespace phù hợp, không nhúng password vào custom resource công khai.
+Do not put arbitrary tenant IDs or sensitive data into labels. Kubernetes labels have character and value limits; if you need to store larger metadata, use annotations or records in the state store. Secrets should be created via dedicated APIs with appropriate namespace RBAC, not embedded as plaintext passwords in public custom resources.
 
-## 10. Chọn provider target và kiểm tra capability
+## 10. Selecting a Provider Target and Checking Capabilities
 
-Cùng một plan có thể được triển khai ở nhiều region hoặc backend. Broker cần chọn target dựa trên policy và khả năng thực tế.
+The same plan can be deployed across multiple regions or backends. The broker needs to select a target based on policy and actual capabilities.
 
-Các yếu tố có thể xét:
+Factors that may be evaluated:
 
-- Platform registration và region được phép.
-- Tenant entitlement hoặc data residency.
-- Provider account/project và quota.
-- Engine/version hỗ trợ.
+- Platform registration and allowed regions.
+- Tenant entitlement or data residency.
+- Provider account/project and quota.
+- Supported engine/version.
 - Compute/storage capacity.
-- HA, backup, encryption và network capability.
-- Chi phí hoặc ưu tiên vận hành nếu policy có quy định.
-- Trạng thái sức khỏe của cluster/provider.
+- HA, backup, encryption, and network capabilities.
+- Cost or operational preference if defined by policy.
+- Health status of the cluster/provider.
 
-Có thể mô hình hóa capability:
+Capabilities can be modeled as:
 
 ~~~java
 public record ProviderCapabilities(
@@ -473,7 +473,7 @@ public record ProviderCapabilities(
 ) {}
 ~~~
 
-Resolver so sánh yêu cầu plan với capability của target:
+The resolver compares plan requirements against target capabilities:
 
 ~~~text
 required_capabilities = capabilities(plan_profile)
@@ -487,62 +487,62 @@ eligible_targets = targets
 selected_target = placement_policy.choose(eligible_targets)
 ~~~
 
-Nếu không có target đáp ứng, broker cần từ chối có phân loại hoặc đưa operation vào trạng thái chờ capacity theo chính sách. Không tự hạ cấp HA, encryption hoặc backup để có thể tạo resource.
+If no target qualifies, the broker must reject with a categorized error or place the operation into a capacity-waiting state according to policy. Do not silently downgrade HA, encryption, or backup just to create the resource.
 
-## 11. Xử lý defaults và giá trị thực tế từ provider
+## 11. Handling Defaults and Effective Values from Providers
 
-Provider có thể áp dụng default riêng nếu request không truyền field. Broker nên chủ động quyết định giá trị nào cần gửi và giá trị nào được để provider chọn.
+Providers may apply their own defaults if a request omits a field. The broker should proactively decide which values to send explicitly and which can be left to the provider.
 
-Ví dụ:
+For example:
 
-- Nếu broker cam kết backup retention 14 ngày, gửi rõ giá trị 14.
-- Nếu provider tự chọn maintenance window nhưng plan không cam kết giờ cụ thể, có thể để provider áp dụng default.
-- Nếu encryption bắt buộc, không dựa vào default không được xác nhận.
-- Nếu provider tự cấp endpoint, lấy endpoint từ response/retrieve sau khi resource sẵn sàng.
+- If the broker commits to a 14-day backup retention, explicitly send `14`.
+- If the provider chooses its own maintenance window and the plan does not promise a specific hour, the provider's default can be used.
+- If encryption is mandatory, do not rely on unverified defaults.
+- If the provider auto-assigns an endpoint, retrieve the endpoint from the response/fetch once the resource is ready.
 
-Sau khi tạo, broker nên lưu cả:
+After creation, the broker should store all of the following:
 
-1. **Requested specification:** cấu hình broker đã yêu cầu.
-2. **Effective specification:** cấu hình backend thực tế đã áp dụng hoặc provider xác nhận.
+1. **Requested specification:** the configuration requested by the broker.
+2. **Effective specification:** the actual backend configuration applied or confirmed by the provider.
 3. **Provider resource identity:** provider, account, region, resource ID.
-4. **Mapping version:** phiên bản adapter/profile dùng để tạo resource.
+4. **Mapping version:** the adapter/profile version used to create the resource.
 
-Nếu provider làm tròn storage hoặc chọn SKU cụ thể, lưu giá trị thực tế để retrieve, update và deprovision. Không thay đổi plan ID chỉ vì provider trả về một SKU khác.
+If the provider rounds storage or picks a specific SKU, store the effective values for retrieval, updates, and deprovisioning. Do not change the plan ID just because the provider returned a different SKU.
 
-## 12. Quản lý API version và schema provider
+## 12. Managing API Versions and Provider Schemas
 
-API provider có thể thay đổi field, enum, endpoint hoặc quy tắc xác thực. Adapter nên cô lập chi tiết version:
+Provider APIs can change fields, enums, endpoints, or validation rules. Adapters should isolate version details:
 
-- Chọn API version được hỗ trợ cho provider account.
-- Dùng SDK/model tương ứng thay vì tự nối JSON.
-- Validate request theo schema provider trước khi gửi nếu có thể.
-- Không dùng field đã deprecated mà không có lý do tương thích.
-- Theo dõi thay đổi enum/SKU và capability.
-- Version hóa mapping profile để operation cũ tiếp tục chạy đúng.
-- Có contract test với request/response mẫu theo API version.
+- Select a supported API version for the provider account.
+- Use the corresponding SDK/model instead of hand-assembling JSON.
+- Validate requests against the provider schema before sending when possible.
+- Avoid using deprecated fields without a compatibility reason.
+- Track enum/SKU and capability changes.
+- Version mapping profiles so older operations continue to run properly.
+- Maintain contract tests with sample requests/responses per API version.
 
-Kubernetes cũng có API version cho từng resource/CRD. Adapter cần kiểm tra resource group/version/kind có tồn tại và schema tương thích. Không giả định mọi cluster cài cùng một operator version.
+Kubernetes also has API versions per resource/CRD. The adapter needs to check that the resource group/version/kind exists and that the schema is compatible. Do not assume every cluster runs the same operator version.
 
-## 13. Bảo mật khi xây dựng provider request
+## 13. Security When Building Provider Requests
 
-Provider request thường chứa account, project, network, key reference hoặc secret. Cần kiểm soát nguồn của từng field:
+Provider requests often contain accounts, projects, networks, key references, or secrets. Control the origin of every field:
 
-- Tenant ID và platform scope đến từ resolver đã xác minh.
-- Provider account và region đến từ deployment target được quản trị.
-- Resource name được tạo hoặc validate theo naming policy.
-- Network/subnet/security group phải thuộc target và tenant được phép.
-- Encryption key và secret được tham chiếu từ secret manager hoặc key management service.
-- Không nhận provider resource ID tùy ý từ consumer để thao tác trực tiếp.
-- Backend credential dùng quyền tối thiểu và tách theo account/region nếu cần.
-- Request/response log phải redaction credential, token, password và URI nhạy cảm.
+- Tenant ID and platform scope come from a verified resolver.
+- Provider account and region come from a managed deployment target.
+- Resource names are generated or validated against naming policies.
+- Networks/subnets/security groups must belong to the permitted target and tenant.
+- Encryption keys and secrets are referenced from a secret manager or key management service.
+- Do not accept arbitrary provider resource IDs from consumers to operate on directly.
+- Backend credentials use least privilege and are separated by account/region when needed.
+- Request/response logs must redact credentials, tokens, passwords, and sensitive URIs.
 
-Không nối parameters trực tiếp vào shell command, SQL hoặc manifest mà không có typed mapping và escaping theo đúng ngữ cảnh. Đặc biệt, không cho consumer ghi đè field như tenant label, broker ownership tag, IAM role, network isolation hoặc encryption policy.
+Do not interpolate parameters directly into shell commands, SQL, or manifests without typed mapping and context-appropriate escaping. In particular, never allow consumers to overwrite fields such as tenant labels, broker ownership tags, IAM roles, network isolation, or encryption policies.
 
-## 14. Idempotency khi gọi provider API
+## 14. Idempotency When Calling Provider APIs
 
-Một worker có thể timeout sau khi provider đã tạo resource nhưng trước khi broker nhận response. Nếu retry với request mới hoặc tên mới, broker có thể tạo tài nguyên trùng.
+A worker can time out after the provider has created a resource but before the broker receives the response. Retrying with a new request or a new name can create duplicate resources.
 
-Mỗi lần provision logic nên có idempotency key ổn định, ví dụ:
+Each logical provision attempt should have a stable idempotency key, for example:
 
 ~~~text
 provider_idempotency_key = hash(
@@ -553,23 +553,23 @@ provider_idempotency_key = hash(
 )
 ~~~
 
-Dùng key này trong provider API nếu backend hỗ trợ. Nếu không, gắn correlation tag/label ổn định vào resource và tìm theo tag trước khi tạo lại.
+Pass this key in the provider API if the backend supports it. If not, attach a stable correlation tag/label to the resource and look it up by tag before recreating.
 
-Worker cần lưu operation và mapping version trước khi gọi provider. Khi timeout:
+The worker needs to persist the operation and mapping version before calling the provider. On timeout:
 
-1. Tra cứu operation state.
-2. Gọi provider retrieve/list theo resource ID hoặc correlation tag.
-3. Nếu resource đã tồn tại và thuộc đúng instance, tiếp tục cập nhật state.
-4. Nếu resource chưa tồn tại, retry với cùng idempotency key.
-5. Nếu kết quả không xác định, giữ operation ở trạng thái reconciliation thay vì tạo resource mới ngay.
+1. Look up the operation state.
+2. Call provider retrieve/list by resource ID or correlation tag.
+3. If the resource already exists and belongs to the right instance, continue updating state.
+4. If the resource does not exist yet, retry with the same idempotency key.
+5. If the outcome is indeterminate, keep the operation in reconciliation state rather than immediately creating a new resource.
 
-Idempotency tại broker không tự bảo đảm idempotency ở provider. Adapter phải dùng tính năng của provider hoặc một quy trình lookup/compensation tương đương.
+Idempotency at the broker alone does not guarantee idempotency at the provider. The adapter must leverage provider features or an equivalent lookup/compensation procedure.
 
-## 15. Theo dõi tác vụ dài của provider
+## 15. Tracking Long-Running Provider Tasks
 
-Nhiều provider trả operation ID hoặc trạng thái provisioning thay vì resource sẵn sàng ngay. Broker cần phân biệt HTTP request đã được chấp nhận với tài nguyên đã sẵn sàng.
+Many providers return an operation ID or provisioning status instead of an immediately ready resource. The broker must distinguish between an accepted HTTP request and a ready resource.
 
-Một luồng tham khảo:
+A reference flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -594,55 +594,55 @@ sequenceDiagram
     S-->>O: Operation succeeded
 ~~~
 
-Worker phải có thể tiếp tục sau restart. Lưu provider operation ID, target, resource specification snapshot và trạng thái lần thử. Dùng backoff và jitter khi poll; tôn trọng rate limit của provider.
+Workers must be able to resume after a restart. Persist the provider operation ID, target, resource specification snapshot, and attempt state. Use backoff and jitter when polling; respect provider rate limits.
 
-Nếu provider operation thất bại, chuyển lỗi thành loại nội bộ như invalid configuration, quota/capacity, permission, transient network hoặc unknown outcome. Operation OSB chỉ được đánh dấu thành công khi broker có bằng chứng backend đã đạt trạng thái sẵn sàng theo tiêu chí của plan.
+If a provider operation fails, classify the error into internal categories such as invalid configuration, quota/capacity, permission, transient network, or unknown outcome. An OSB operation is only marked succeeded when the broker has evidence that the backend has reached the ready state per the plan's criteria.
 
-## 16. Chuyển lỗi provider thành lỗi broker
+## 16. Translating Provider Errors into Broker Errors
 
-Không chuyển nguyên văn lỗi provider cho platform vì có thể chứa account ID, endpoint nội bộ, request token hoặc chi tiết hạ tầng.
+Do not forward raw provider errors verbatim to the platform, as they may expose account IDs, internal endpoints, request tokens, or infrastructure details.
 
-| Lỗi provider | Phân loại nội bộ | Hướng xử lý |
+| Provider Error | Internal Classification | Handling Approach |
 |---|---|---|
-| Field/enum không hợp lệ | Mapping/configuration error | Không retry; sửa adapter/profile |
-| SKU không có ở region | Capability/capacity error | Chọn target khác theo policy hoặc từ chối |
-| Quota provider vượt | Quota error | Từ chối hoặc chờ capacity nếu được hỗ trợ |
-| Credential provider hết hạn | Authentication/configuration error | Refresh credential theo quy trình; không retry vô hạn |
-| Permission denied | Authorization/configuration error | Dừng, cảnh báo vận hành |
-| Rate limit | Transient throttling | Backoff theo hướng dẫn provider |
-| Timeout trước khi biết kết quả | Unknown outcome | Reconcile trước khi tạo lại |
-| Provider 5xx | Transient provider failure | Retry giới hạn với backoff |
-| Resource name đã tồn tại | Conflict | Tìm resource theo correlation tag và xác minh ownership |
+| Invalid field/enum | Mapping/configuration error | Do not retry; fix adapter/profile |
+| SKU unavailable in region | Capability/capacity error | Select another target per policy or reject |
+| Provider quota exceeded | Quota error | Reject or wait for capacity if supported |
+| Provider credential expired | Authentication/configuration error | Refresh credential per procedure; do not retry infinitely |
+| Permission denied | Authorization/configuration error | Stop, alert operations |
+| Rate limit | Transient throttling | Backoff per provider guidance |
+| Timeout before outcome is known | Unknown outcome | Reconcile before recreating |
+| Provider 5xx | Transient provider failure | Bounded retry with backoff |
+| Resource name already exists | Conflict | Look up resource by correlation tag and verify ownership |
 
-OSB error response cần tuân thủ contract và status code phù hợp. Nếu request parameters không hợp lệ, trả lỗi validation trước khi gọi provider. Nếu backend lỗi sau khi operation đã được chấp nhận, cập nhật operation failed hoặc retry theo policy; không biến lỗi tạm thời thành lỗi đầu vào.
+OSB error responses must adhere to the contract and use appropriate status codes. If request parameters are invalid, return a validation error before calling the provider. If the backend fails after the operation has been accepted, mark the operation failed or retry per policy; do not turn transient errors into input errors.
 
-## 17. Mapping cho update và deprovision
+## 17. Mapping for Update and Deprovision
 
-Provider mapping không chỉ phục vụ provision. Cùng resource specification cần hỗ trợ các thao tác vòng đời khác.
+Provider mapping is not only for provisioning. The same resource specification must support other lifecycle operations.
 
 ### Update
 
-Khi platform yêu cầu update, broker cần:
+When the platform requests an update, the broker needs to:
 
-1. Tải instance và requested/effective specification hiện tại.
-2. Resolve plan đích và validate parameters update.
-3. Tạo target specification.
-4. So sánh current và target để xác định thay đổi.
-5. Kiểm tra provider có hỗ trợ thay đổi tại chỗ hay cần migration.
-6. Gọi API update hoặc tạo workflow chuyển đổi.
-7. Lưu operation và cập nhật effective specification sau khi provider xác nhận.
+1. Load the instance and its current requested/effective specification.
+2. Resolve the target plan and validate update parameters.
+3. Build the target specification.
+4. Compare current and target to determine the diff.
+5. Check whether the provider supports in-place changes or requires migration.
+6. Call the update API or initiate a transition workflow.
+7. Save the operation and update the effective specification once the provider confirms.
 
-Không gửi toàn bộ provider create request vào endpoint update nếu API có semantics riêng. Một số field immutable sau khi tạo; một số cần restart hoặc migration.
+Do not send the entire provider create request to an update endpoint if the API has distinct semantics. Some fields are immutable after creation; others require restarts or migrations.
 
 ### Deprovision
 
-Khi deprovision, broker dùng backend resource mapping đã lưu. Không tính lại resource ID từ plan hoặc parameters hiện tại. Nếu một instance tạo nhiều resource phụ thuộc, adapter cần xóa đúng tập resource thuộc internal instance ID, giữ backup theo retention policy và đối soát kết quả.
+When deprovisioning, the broker uses the stored backend resource mapping. Do not recompute the resource ID from the current plan or parameters. If an instance created multiple dependent resources, the adapter needs to delete the exact set of resources belonging to the internal instance ID, retain backups according to retention policy, and reconcile the outcome.
 
-Nếu profile mapping đã thay đổi, deprovision vẫn phải dùng provider, account, region và resource IDs đã lưu từ lúc provision. Đây là lý do phải giữ resource mapping snapshot đủ lâu.
+If the mapping profile has changed, deprovision must still use the provider, account, region, and resource IDs saved at provision time. This is why resource mapping snapshots must be retained long enough.
 
-## 18. Ví dụ Provider Adapter trong Spring
+## 18. Provider Adapter Example in Spring
 
-Một lớp adapter có thể tách việc tạo provider request:
+An adapter class can isolate provider request construction:
 
 ~~~java
 @Component
@@ -682,7 +682,7 @@ public class ManagedPostgresAdapter
 }
 ~~~
 
-Mapper chỉ chuyển đổi field; nó không tự quyết định quyền tenant hoặc plan entitlement:
+The mapper only transforms fields; it does not decide tenant permissions or plan entitlements:
 
 ~~~java
 public ProviderCreateDatabaseRequest toCreateRequest(
@@ -703,78 +703,77 @@ public ProviderCreateDatabaseRequest toCreateRequest(
 }
 ~~~
 
-Các class ProviderCreateDatabaseRequest, client và response là model minh họa do adapter hoặc SDK cung cấp; không phải API Spring Cloud Service Broker. Trong dự án thực tế, dùng SDK chính thức hoặc client có schema được version hóa.
+`ProviderCreateDatabaseRequest`, the client, and the response classes are illustrative models provided by the adapter or SDK; they are not Spring Cloud Service Broker APIs. In real projects, use official SDKs or clients with versioned schemas.
 
-Với Kubernetes, adapter có thể dùng client để tạo CRD qua API server. Mapper chuyển specification thành object của CRD đã cài trên cluster. Worker tiếp tục theo dõi status condition của operator cho đến khi cluster/database ready.
+For Kubernetes, the adapter can use a client to create CRDs via the API server. The mapper converts the specification into an object of the CRD installed on the cluster. The worker continues watching operator status conditions until the cluster/database is ready.
 
-## 19. Kiểm thử ánh xạ plan và parameters
+## 19. Testing Plan and Parameter Mapping
 
-Cần kiểm thử cả kết quả mapping và hành vi khi mapping không thể đáp ứng cam kết plan.
+Test both the mapping outputs and behavior when a mapping cannot fulfill the plan commitment.
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected Result |
 |---|---|---|
-| Plan hợp lệ | Service/plan tồn tại | Resolve đúng profile version |
-| Plan không thuộc service | Cặp ID không hợp lệ | Từ chối trước provider |
-| Parameter hợp lệ | Storage trong giới hạn | Tạo specification đúng |
-| Parameter sai kiểu | storage_gb là string | Validation error |
-| Parameter vượt plan | Storage lớn hơn maximum | Từ chối, không gọi provider |
-| Tenant vượt quota | Cấu hình đúng nhưng quota không đủ | Từ chối hoặc reservation thất bại |
-| Target không hỗ trợ HA | Plan yêu cầu HA | Không hạ cấp âm thầm |
-| SKU mapping thiếu | Không có SKU đạt compute | Capability/capacity error |
-| Region không được phép | Request yêu cầu region ngoài allowlist | Từ chối trước provider |
-| Mapping provider | Cùng spec qua hai adapter | Mỗi adapter tạo request đúng schema riêng |
-| Profile thay đổi | Operation đã lưu version cũ | Worker dùng snapshot đã chấp nhận |
-| Provider timeout | Resource có thể đã tạo | Reconcile trước retry |
-| Provider rate limit | Trả throttling | Backoff có giới hạn |
-| Secret handling | Request/response chứa token | Log đã redaction |
-| Deprovision sau mapping đổi | Adapter profile mới khác profile cũ | Xóa bằng resource mapping đã lưu |
+| Valid plan | Existing service/plan | Resolves the right profile version |
+| Plan does not belong to service | Invalid ID pair | Rejected before provider |
+| Valid parameter | Storage within bounds | Builds accurate specification |
+| Wrong parameter type | storage_gb is a string | Validation error |
+| Parameter exceeds plan | Storage above maximum | Rejected without calling provider |
+| Tenant exceeds quota | Valid config but insufficient quota | Rejected or reservation fails |
+| Target does not support HA | Plan requires HA | No silent downgrade |
+| Missing SKU mapping | No SKU meets compute requirements | Capability/capacity error |
+| Disallowed region | Request specifies region outside allowlist | Rejected before provider |
+| Provider mapping | Same spec across two adapters | Each adapter builds valid schema-specific request |
+| Profile changed | Operation saved old version | Worker uses accepted snapshot |
+| Provider timeout | Resource may have been created | Reconcile before retry |
+| Provider rate limit | Returns throttling | Bounded backoff |
+| Secret handling | Request/response contains token | Logs are redacted |
+| Deprovision after mapping change | New adapter profile differs from old | Deletes using stored resource mapping |
 
-Nên có:
+Recommended tests:
 
-- Unit test cho parameter validator và plan resolver.
-- Unit test cho resource specification factory.
-- Contract test cho provider request mapper.
-- Integration test với fake provider server hoặc sandbox.
-- Test serialization của Kubernetes CRD.
-- Test retry, timeout, duplicate event và reconciliation.
-- Test xác nhận request không hợp lệ không tạo operation hoặc gọi provider.
+- Unit tests for parameter validators and plan resolvers.
+- Unit tests for resource specification factories.
+- Contract tests for provider request mappers.
+- Integration tests against a fake provider server or sandbox.
+- Serialization tests for Kubernetes CRDs.
+- Tests for retries, timeouts, duplicate events, and reconciliation.
+- Tests confirming invalid requests neither create operations nor call providers.
 
-Không chỉ kiểm tra rằng mapper tạo ra một object khác null. Hãy xác minh field cụ thể, enum, units, region, ownership tags, idempotency key và những capability bắt buộc của plan.
+Do not merely assert that the mapper produces a non-null object. Verify specific fields, enums, units, regions, ownership tags, idempotency keys, and mandatory plan capabilities.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng plan ID làm provider SKU | Catalog phụ thuộc nhà cung cấp | Giữ plan theo ý nghĩa sản phẩm, mapping SKU riêng |
-| Chuyển raw parameters trực tiếp tới provider | Field không được kiểm soát có thể thay đổi hạ tầng | Validate và tạo command có kiểu |
-| Để handler OSB gọi SDK provider trực tiếp | Logic lifecycle phụ thuộc backend | Dùng provider adapter |
-| Bỏ qua tenant quota | Tạo resource vượt quyền hoặc ngân sách | Kiểm tra/reserve quota trước khi gọi provider |
-| Hạ cấp capability khi target thiếu tính năng | Vi phạm cam kết plan | Chọn target phù hợp hoặc từ chối |
-| Không lưu profile/resource snapshot | Không thể update/deprovision đúng instance cũ | Lưu version và effective spec |
-| Dùng default provider không rõ ràng | Cấu hình thực tế khác cam kết | Gửi rõ field bắt buộc và lưu giá trị provider xác nhận |
-| Retry create với idempotency key mới | Tạo tài nguyên trùng | Dùng key ổn định và reconciliation |
-| Đánh dấu ACTIVE ngay khi API trả accepted | Instance chưa sẵn sàng | Theo dõi provider operation/condition |
-| Trả nguyên lỗi provider | Lộ chi tiết hạ tầng và credential | Phân loại, lọc và ánh xạ lỗi |
-| Dùng profile mới để xóa instance cũ | Xóa sai account/region/resource | Dùng backend mapping đã lưu |
-| Không kiểm tra API/CRD version | Request không tương thích backend | Version hóa adapter và contract test |
+| Using plan ID as provider SKU | Catalog becomes coupled to the provider | Keep plans product-oriented, map SKUs separately |
+| Passing raw parameters directly to provider | Uncontrolled fields can alter infrastructure | Validate and create typed commands |
+| Letting OSB handlers call provider SDKs directly | Lifecycle logic depends on the backend | Use provider adapters |
+| Ignoring tenant quota | Creates resources exceeding permissions or budget | Check/reserve quota before calling provider |
+| Downgrading capabilities when target lacks features | Violates plan commitments | Choose a qualifying target or reject |
+| Not saving profile/resource snapshots | Cannot properly update/deprovision old instances | Store versions and effective specs |
+| Relying on ambiguous provider defaults | Effective config differs from commitments | Explicitly send required fields and store confirmed values |
+| Retrying create with a new idempotency key | Creates duplicate resources | Use stable keys and reconciliation |
+| Marking ACTIVE as soon as API returns accepted | Instance is not ready yet | Track provider operations/conditions |
+| Returning raw provider errors | Leaks infrastructure details and credentials | Classify, filter, and map errors |
+| Using new profile to delete old instance | Deletes wrong account/region/resource | Use stored backend mapping |
+| Not checking API/CRD versions | Requests incompatible with backend | Version adapters and contract tests |
 
-## 21. Nguyên tắc cần ghi nhớ
+## 21. Principles to Remember
 
-Ánh xạ plan và parameters sang API nhà cung cấp là quá trình chuyển hợp đồng sản phẩm của broker thành cấu hình hạ tầng cụ thể. Plan mô tả mức dịch vụ; parameters tùy chỉnh trong giới hạn; resource specification biểu diễn yêu cầu đã chuẩn hóa; provider adapter chuyển nó thành request theo API thực tế.
+Mapping plans and parameters to provider APIs is the process of translating the broker's product contract into concrete infrastructure configuration. The plan describes the service tier; parameters customize within bounds; the resource specification represents the normalized request; the provider adapter translates it into real API requests.
 
-Khi triển khai bằng Spring Cloud Service Broker, hãy giữ các nguyên tắc:
+When implementing with Spring Cloud Service Broker, uphold these principles:
 
-- Dùng plan profile có version để mô tả năng lực và giới hạn sản phẩm.
-- Validate parameters theo service, plan, operation, tenant policy và backend capability.
-- Chuyển raw JSON thành command có kiểu trước khi tạo resource specification.
-- Giữ resource specification độc lập với provider.
-- Dùng adapter riêng cho managed service, Kubernetes operator hoặc private infrastructure.
-- Version hóa provider mapping và lưu requested/effective specification.
-- Chọn target có đủ capability; không tự hạ cấp bảo mật, HA hoặc backup.
-- Dùng provider idempotency key/correlation tag và reconciliation khi timeout.
-- Theo dõi long-running operation đến khi resource thật sự ready.
-- Lưu provider account, region, resource ID và mapping version để update/deprovision đúng tài nguyên.
-- Phân loại lỗi provider và không tiết lộ thông tin nội bộ trong response/log.
+- Use versioned plan profiles to describe product capabilities and limits.
+- Validate parameters by service, plan, operation, tenant policy, and backend capability.
+- Convert raw JSON into typed commands before building resource specifications.
+- Keep resource specifications provider-independent.
+- Use dedicated adapters for managed services, Kubernetes operators, or private infrastructure.
+- Version provider mappings and store both requested and effective specifications.
+- Select targets with sufficient capabilities; never silently downgrade security, HA, or backup.
+- Use provider idempotency keys/correlation tags and reconcile on timeouts.
+- Track long-running operations until the resource is truly ready.
+- Persist provider account, region, resource ID, and mapping version to update/deprovision the right resource.
+- Classify provider errors and never leak internal details in responses or logs.
 
-Với cách phân lớp này, broker có thể giữ catalog OSB ổn định trong khi thay đổi provider hoặc triển khai cùng plan trên nhiều loại hạ tầng. Platform chỉ cần chọn service, plan và parameters theo contract; broker chịu trách nhiệm biến lựa chọn đó thành request kỹ thuật an toàn, có thể theo dõi và quản lý xuyên suốt vòng đời tài nguyên.
-
+With this layering, the broker can keep the OSB catalog stable while changing providers or deploying the same plan across multiple infrastructure types. The platform simply chooses the service, plan, and parameters per contract; the broker is responsible for turning that choice into safe, observable technical requests managed throughout the resource lifecycle.

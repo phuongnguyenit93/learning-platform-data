@@ -1,33 +1,33 @@
-# Thiết kế log có cấu trúc cho ứng dụng Spring AI
+# Designing Structured Logs for Spring AI Applications
 
-Một chatbot Spring AI trả lời sai chính sách. Dashboard cho thấy factual correctness giảm, p95 latency tăng và số lần gọi model cao hơn bình thường. Developer mở log và chỉ thấy những dòng như “Calling model”, “Request failed” hoặc một stack trace dài. Không có run ID để tìm case, không biết prompt version nào được dùng, không thấy retrieval có trả đúng tài liệu hay không, và không thể nối lỗi với trace hoặc evidence đã lưu.
+A Spring AI chatbot answers a policy question incorrectly. The dashboard shows factual correctness dropping, p95 latency rising, and the number of model calls higher than usual. A developer opens the logs and sees only lines like “Calling model”, “Request failed”, or a long stack trace. There is no run ID to find the case, no indication of which prompt version was used, no visibility into whether retrieval returned the right documents, and no way to link the error to a trace or saved evidence.
 
-Log hữu ích phải trả lời được **sự kiện nào đã xảy ra, ở bước nào, trong ngữ cảnh nào, với kết quả ra sao và cần mở bằng chứng nào tiếp theo**. Với ứng dụng AI, điều này đòi hỏi log có cấu trúc, correlation IDs nhất quán, event names ổn định và quy tắc bảo vệ dữ liệu rõ ràng.
+Useful logs must answer **what event occurred, at which step, in what context, with what outcome, and which evidence to open next**. For AI applications, this requires structured logging, consistent correlation IDs, stable event names, and clear data protection rules.
 
-**Structured logging** ghi mỗi sự kiện thành một record có trường được đặt tên và kiểu dữ liệu xác định, thường được xuất dưới dạng JSON. Hệ thống có thể lọc theo event, stage, provider, status hoặc run ID mà không phải phân tích chuỗi message tự do. Khi kết hợp với metrics, traces và evidence artifacts, log giúp đội phát triển hiểu hành vi của Spring AI qua từng phiên bản prompt, model, RAG pipeline và tool.
+**Structured logging** records each event as a record with named fields and defined data types, typically emitted as JSON. Systems can filter by event, stage, provider, status, or run ID without parsing free-form message strings. Combined with metrics, traces, and evidence artifacts, logs help development teams understand Spring AI behavior across versions of prompts, models, RAG pipelines, and tools.
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, bài học này tập trung thiết kế log cho các luồng ChatClient/ChatModel, retrieval, tool calling và evaluation. Bạn sẽ học cách ghi đủ metadata để điều tra chất lượng và vận hành, đồng thời hạn chế lộ prompt, context, dữ liệu cá nhân, secrets và payload nhạy cảm.
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, this lesson focuses on designing logs for ChatClient/ChatModel, retrieval, tool calling, and evaluation flows. You will learn how to log sufficient metadata to investigate quality and operations while preventing exposure of prompts, context, personal data, secrets, and sensitive payloads.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích structured logging khác log chuỗi tự do như thế nào.
-2. Thiết kế event schema ổn định cho ứng dụng Spring AI.
-3. Liên kết log với run, case, attempt, model call, tool call và trace.
-4. Chọn trường phù hợp cho model, retrieval, tool và evaluator events.
-5. Phân biệt log, metric, trace và evidence artifact.
-6. Dùng SLF4J/Logback để ghi structured fields từ Java.
-7. Thiết kế logging policy theo severity, privacy, sampling và retention.
-8. Tránh ghi raw prompt, context, tool arguments, credentials và dữ liệu cá nhân.
-9. Tạo log an toàn có khả năng drill-down tới evidence refs.
-10. Kiểm thử event schema, redaction, correlation và lỗi logging.
-11. Điều tra một regression hoặc latency spike bằng structured logs.
-12. Đưa logging conventions vào CI và vận hành production.
+1. Explain how structured logging differs from free-form text logging.
+2. Design a stable event schema for Spring AI applications.
+3. Correlate logs with runs, cases, attempts, model calls, tool calls, and traces.
+4. Select appropriate fields for model, retrieval, tool, and evaluator events.
+5. Distinguish between logs, metrics, traces, and evidence artifacts.
+6. Use SLF4J/Logback to emit structured fields from Java.
+7. Design logging policies covering severity, privacy, sampling, and retention.
+8. Avoid logging raw prompts, context, tool arguments, credentials, and personal data.
+9. Create safe logs capable of drilling down to evidence refs.
+10. Test event schemas, redaction, correlation, and logging failures.
+11. Investigate a regression or latency spike using structured logs.
+12. Incorporate logging conventions into CI and production operations.
 
-## 2. Vì sao log chuỗi tự do khó điều tra AI
+## 2. Why Free-Form Text Logs Are Hard to Investigate in AI
 
-Một log truyền thống thường ghi message như:
+A traditional log often writes messages like:
 
 ~~~text
 2026-05-18 10:15:04 INFO Calling chat model
@@ -35,23 +35,23 @@ Một log truyền thống thường ghi message như:
 2026-05-18 10:15:07 INFO Response received
 ~~~
 
-Các dòng trên cho biết có hoạt động, nhưng thiếu những câu trả lời quan trọng:
+The lines above indicate that activity occurred, but lack critical answers:
 
-- Model/provider nào được gọi?
-- Request thuộc evaluation run, case và attempt nào?
-- Đây là lần gọi thứ mấy của case?
-- Prompt, dataset, pipeline và corpus version nào?
-- Retry do 429, timeout hay lỗi khác?
-- Response hoàn tất hay bị cắt?
-- Có bao nhiêu input/output tokens?
-- Có retrieval/tool calls trước hoặc sau không?
-- Trace/evidence nào liên quan?
+- Which model/provider was called?
+- Which evaluation run, case, and attempt does the request belong to?
+- Which call number is this for the case?
+- Which prompt, dataset, pipeline, and corpus versions were used?
+- Was the retry caused by a 429, a timeout, or another error?
+- Did the response complete or get truncated?
+- How many input/output tokens were used?
+- Were there retrieval/tool calls before or after?
+- Which trace/evidence is associated?
 
-Nếu log message được viết tự do, mỗi developer có thể đặt tên khác nhau như “model call”, “invoke llm”, “chat request” hoặc “calling provider”. Truy vấn cần tìm nhiều biến thể, dashboard khó ổn định và phân tích tự động dễ sai.
+If log messages are written in free form, each developer may name them differently, such as “model call”, “invoke llm”, “chat request”, or “calling provider”. Queries must search for multiple variants, dashboards are brittle, and automated analysis easily breaks.
 
-### 2.1. Structured log giải quyết điều gì?
+### 2.1. What Does Structured Logging Solve?
 
-Một event JSON có thể trông như sau:
+A JSON event might look like this:
 
 ~~~json
 {
@@ -76,28 +76,28 @@ Một event JSON có thể trông như sau:
 }
 ~~~
 
-Các trường minh họa. Một log backend có thể đổi cách đặt tên, nhưng event contract phải nhất quán trong toàn ứng dụng.
+These fields are illustrative. A log backend may change naming conventions, but the event contract must remain consistent across the application.
 
-### 2.2. Log không phải nơi chứa mọi dữ liệu
+### 2.2. Logs Are Not Where Everything Should Be Stored
 
-Structured logging không có nghĩa ghi toàn bộ request/response vào JSON. Một record nên chứa metadata cần cho vận hành và tham chiếu tới evidence store có quyền truy cập. Raw prompt/context hoặc payload nhạy cảm thường cần kho riêng, access control và retention chặt hơn.
+Structured logging does not mean dumping the entire request/response into JSON. A record should contain metadata needed for operations and references to an access-controlled evidence store. Raw prompts/context or sensitive payloads usually require a separate store, access control, and stricter retention.
 
-## 3. Phân biệt log, metric, trace và evidence
+## 3. Distinguishing Logs, Metrics, Traces, and Evidence
 
-Bốn loại dữ liệu phục vụ các câu hỏi khác nhau.
+These four data types answer different questions.
 
-| Loại | Trả lời câu hỏi | Ví dụ |
+| Type | Question Answered | Example |
 | --- | --- | --- |
-| **Log** | Sự kiện gì đã xảy ra? | Model call bị 429 ở attempt 2 |
-| **Metric** | Xu hướng/tần suất/giá trị tổng hợp là gì? | Tỷ lệ 429 theo provider trong 5 phút |
-| **Trace** | Một request đi qua các thành phần theo thứ tự và thời gian nào? | ChatClient → VectorStore → ChatModel → tool |
-| **Evidence** | Nội dung nào chứng minh verdict hoặc hành vi? | Answer, effective context, reference facts, tool result |
+| **Log** | What event happened? | Model call received 429 on attempt 2 |
+| **Metric** | What are the trends, frequencies, or aggregated values? | 429 rate by provider over 5 minutes |
+| **Trace** | In what order and timing did a request flow through components? | ChatClient → VectorStore → ChatModel → tool |
+| **Evidence** | What content proves the verdict or behavior? | Answer, effective context, reference facts, tool result |
 
-Một log báo model call mất 2,4 giây. Histogram metric cho biết p95 của model calls tăng. Trace cho thấy thời gian nằm ở provider span. Evidence cho biết answer của case có thực sự sai hay không.
+A log reports that a model call took 2.4 seconds. A histogram metric shows that the p95 of model calls increased. A trace shows that the time was spent in the provider span. Evidence shows whether the case's answer was actually wrong.
 
-Không dùng log thay histogram khi cần tính percentile. Không dùng trace thay answer/context evidence. Không dùng metric labels để chứa mọi ID của từng case.
+Do not use logs instead of histograms when computing percentiles. Do not use traces instead of answer/context evidence. Do not use metric labels to store every individual case ID.
 
-### 3.1. Mối quan hệ giữa bốn loại dữ liệu
+### 3.1. Relationship Between the Four Data Types
 
 ~~~mermaid
 flowchart TD
@@ -115,31 +115,31 @@ flowchart TD
     I --> J
 ~~~
 
-## 4. Thiết kế event schema chung
+## 4. Designing a Common Event Schema
 
-Trước khi viết log ở từng class, thống nhất một envelope chung. Mỗi event có metadata mô tả nguồn và nội dung nghiệp vụ cụ thể.
+Before writing logs in individual classes, standardize a common envelope. Each event has metadata describing its source and specific business content.
 
-| Field | Kiểu | Ý nghĩa |
+| Field | Type | Meaning |
 | --- | --- | --- |
-| timestamp | ISO-8601 UTC | Thời điểm sự kiện |
+| timestamp | ISO-8601 UTC | Event timestamp |
 | level | string | DEBUG/INFO/WARN/ERROR |
-| service.name | string | Tên service |
+| service.name | string | Service name |
 | deployment.environment | string | dev/test/staging/prod |
-| event.name | string | Tên event ổn định |
-| event.version | integer | Version của event schema |
-| message | string | Mô tả ngắn, không chứa payload nhạy cảm |
-| run.id | string | Evaluation run nếu có |
-| case.id | string | Case nếu có |
-| attempt.id | string | Execution attempt nếu có |
-| trace.id | string | Trace ID thực tế nếu có |
-| span.id | string | Span ID thực tế nếu có |
+| event.name | string | Stable event name |
+| event.version | integer | Version of the event schema |
+| message | string | Short description, containing no sensitive payload |
+| run.id | string | Evaluation run if present |
+| case.id | string | Case if present |
+| attempt.id | string | Execution attempt if present |
+| trace.id | string | Actual trace ID if present |
+| span.id | string | Actual span ID if present |
 | outcome | string | SUCCESS/FAILURE/SKIPPED/UNKNOWN |
-| error.code | string | Mã lỗi chuẩn hóa |
-| duration.ms | number | Thời lượng nếu có |
+| error.code | string | Standardized error code |
+| duration.ms | number | Duration if applicable |
 
-### 4.1. Event name phải ổn định
+### 4.1. Event Names Must Be Stable
 
-Dùng tên event theo quy ước có cấu trúc:
+Use event names following a structured convention:
 
 ~~~text
 ai.request.accepted
@@ -156,67 +156,67 @@ ai.evaluation.failed
 ai.evaluation.run.completed
 ~~~
 
-Không đặt event name chứa ID hoặc dữ liệu động như model-call-8f31-completed. ID là field riêng.
+Do not embed IDs or dynamic data into the event name, such as model-call-8f31-completed. IDs belong in separate fields.
 
-### 4.2. Event version
+### 4.2. Event Version
 
-Khi thay schema không tương thích, tăng event.version. Ví dụ version 1 ghi duration.ms là số nguyên milliseconds; version 2 chuyển sang duration nanoseconds hoặc thay semantics. Consumer cần biết cách diễn giải.
+When making incompatible schema changes, increment event.version. For example, version 1 records duration.ms as an integer in milliseconds; version 2 switches to duration nanoseconds or changes semantics. Consumers need to know how to interpret it.
 
-Không đổi nghĩa một field mà giữ nguyên version. Có thể thêm field optional tương thích, nhưng vẫn cần schema governance.
+Do not change the meaning of a field while keeping the same version. Backward-compatible optional fields can be added, but schema governance is still required.
 
-### 4.3. Field names và types
+### 4.3. Field Names and Types
 
-- Dùng một tên duy nhất cho một ý nghĩa: run.id, không lúc runId, lúc evaluationRun.
-- Timestamp dùng UTC, ISO-8601 hoặc epoch theo convention được công bố.
-- Duration dùng numeric unit rõ ràng, ví dụ duration.ms.
-- Token counts là integer, không phải chuỗi “1680 tokens”.
-- Boolean giữ kiểu boolean.
-- Unknown/null cần semantics rõ: bỏ field, null hay giá trị trạng thái UNKNOWN.
+- Use a single name for a single meaning: run.id, not sometimes runId and sometimes evaluationRun.
+- Use UTC timestamps, in ISO-8601 or epoch according to a published convention.
+- Use clear numeric units for duration, such as duration.ms.
+- Token counts must be integers, not strings like “1680 tokens”.
+- Keep booleans as boolean types.
+- Unknown/null values need clear semantics: omit the field, set null, or use a status value like UNKNOWN.
 
-### 4.4. Không phụ thuộc vào message text
+### 4.4. Do Not Rely on Message Text
 
-Message nên ngắn và dành cho người đọc. Truy vấn và dashboard phải dựa trên event.name, outcome, error.code, provider, stage và IDs. Đừng parse chuỗi message để quyết định pipeline có thành công hay không.
+Messages should be short and human-readable. Queries and dashboards must rely on event.name, outcome, error.code, provider, stage, and IDs. Never parse message strings to decide whether a pipeline succeeded.
 
-## 5. Correlation IDs xuyên suốt evaluation run
+## 5. Correlation IDs Across an Evaluation Run
 
-Một request Spring AI có thể tạo nhiều model calls, retrievals, tool calls và evaluator calls. Muốn điều tra phải giữ quan hệ giữa chúng.
+A Spring AI request can trigger multiple model calls, retrievals, tool calls, and evaluator calls. Investigating issues requires preserving the relationships among them.
 
-| ID | Phạm vi | Ví dụ |
+| ID | Scope | Example |
 | --- | --- | --- |
-| request.id | Một request vào ứng dụng | req-82 |
-| run.id | Một logical evaluation run | support-eval-v5 |
-| case.id | Một dataset case | POLICY-017 |
-| attempt.id | Một lần thực thi case | POLICY-017-attempt-2 |
-| model.call.id | Một model invocation | model-call-8f31 |
-| tool.call.id | Một tool invocation | tool-call-a42c |
-| evaluation.id | Một lần chấm | eval-judge-v2-781 |
-| trace.id | Distributed trace | ID do tracing system cấp |
-| span.id | Một span trong trace | ID do tracing system cấp |
+| request.id | One request into the application | req-82 |
+| run.id | One logical evaluation run | support-eval-v5 |
+| case.id | One dataset case | POLICY-017 |
+| attempt.id | One execution of a case | POLICY-017-attempt-2 |
+| model.call.id | One model invocation | model-call-8f31 |
+| tool.call.id | One tool invocation | tool-call-a42c |
+| evaluation.id | One evaluation scoring | eval-judge-v2-781 |
+| trace.id | Distributed trace | ID issued by tracing system |
+| span.id | One span within a trace | ID issued by tracing system |
 
-### 5.1. Quy tắc truyền ID
+### 5.1. ID Propagation Rules
 
-- Tạo run.id khi bắt đầu logical evaluation run.
-- Mỗi case giữ case.id từ dataset snapshot.
-- Mỗi lần execution/retry tạo attempt.id mới.
-- Mỗi model/tool/evaluator invocation có ID riêng.
-- Trace/span IDs lấy từ tracing context thực tế.
-- Event ở stage nào cũng giữ các parent IDs cần thiết.
+- Generate run.id when starting a logical evaluation run.
+- Each case keeps case.id from the dataset snapshot.
+- Each execution/retry creates a new attempt.id.
+- Each model/tool/evaluator invocation has its own ID.
+- Trace/span IDs are obtained from the actual tracing context.
+- Events at every stage retain the required parent IDs.
 
-Không tự tạo trace.id ngẫu nhiên để thay thế OpenTelemetry trace context. Nếu trace không có do sampling hoặc instrumentation gap, ghi trạng thái trace unavailable; vẫn giữ run/case/attempt IDs.
+Do not generate a random trace.id to substitute for the OpenTelemetry trace context. If a trace is missing due to sampling or an instrumentation gap, record a trace unavailable status; still preserve run/case/attempt IDs.
 
-### 5.2. Correlation không có nghĩa mọi ID phải là metric label
+### 5.2. Correlation Does Not Mean Every ID Should Be a Metric Label
 
-Log có thể tìm kiếm theo case/attempt ID. Metrics backend không nên tạo time series riêng cho mỗi case. Trace attributes cũng cần tuân thủ cardinality và privacy policy.
+Logs can be searched by case/attempt ID. A metrics backend should not create a separate time series per case. Trace attributes must also comply with cardinality and privacy policies.
 
-### 5.3. Correlation qua async/thread boundaries
+### 5.3. Correlation Across Async/Thread Boundaries
 
-MDC thường gắn với thread. Khi dùng executor, CompletableFuture, reactive pipeline hoặc streaming callback, context có thể không tự truyền qua thread khác. Dùng context propagation được framework/Micrometer/OpenTelemetry hỗ trợ; nếu cần, capture các IDs nghiệp vụ rồi khôi phục context trong task. Không giả định MDC ở thread khởi tạo sẽ luôn tồn tại trong callback.
+MDC is typically bound to a thread. When using executors, CompletableFuture, reactive pipelines, or streaming callbacks, context may not automatically propagate across threads. Use context propagation supported by the framework/Micrometer/OpenTelemetry; if needed, capture business IDs and restore context inside the task. Do not assume MDC on the initiating thread will always exist in callbacks.
 
-## 6. Phân loại event theo stage của Spring AI
+## 6. Classifying Events by Spring AI Stage
 
-Một taxonomy thống nhất giúp điều tra theo pipeline.
+A unified taxonomy helps investigate along the pipeline.
 
-| Stage | Event | Trường đặc thù |
+| Stage | Event | Specific Fields |
 | --- | --- | --- |
 | Request intake | ai.request.accepted | request ID, suite, case |
 | Prompt assembly | ai.prompt.assembled | prompt version/digest, message count |
@@ -227,28 +227,28 @@ Một taxonomy thống nhất giúp điều tra theo pipeline.
 | Run summary | ai.evaluation.run.completed | counts, coverage, report ref |
 | Failure | ai.stage.failed | stage, error code, retryability |
 
-### 6.1. Event lifecycle
+### 6.1. Event Lifecycle
 
-Một stage có thể ghi started, completed hoặc failed. Chọn mức chi tiết phù hợp với nhu cầu điều tra và volume. Với stage rất ngắn, một completion event có duration có thể đủ. Với operation dài hoặc streaming, start/end event hữu ích để xác định task bị treo.
+A stage can emit started, completed, or failed events. Choose the level of granularity appropriate for investigation needs and volume. For very short stages, a completion event with duration may suffice. For long-running or streaming operations, start/end events help detect hung tasks.
 
-Không ghi completed nếu chỉ nhận được HTTP response nhưng chưa validate schema hoặc chưa persist evidence. Định nghĩa rõ điểm mà stage được xem là hoàn tất.
+Do not emit completed when only an HTTP response is received if schema validation or evidence persistence has not yet finished. Clearly define the point at which a stage is considered complete.
 
-### 6.2. Business outcome và technical outcome
+### 6.2. Business Outcome vs. Technical Outcome
 
-Một tool authorization bị DENY có thể là business/security outcome mong đợi. Provider timeout là technical failure. Model trả câu trả lời sai là quality failure. Tách các trường:
+A tool authorization DENY can be an expected business/security outcome. A provider timeout is a technical failure. A model returning a wrong answer is a quality failure. Separate these fields:
 
-- execution.status: trạng thái chạy.
-- quality.status: verdict chất lượng.
+- execution.status: execution status.
+- quality.status: quality verdict.
 - authorization.decision: ALLOW/DENY.
-- error.code: lỗi kỹ thuật nếu có.
+- error.code: technical error if any.
 
-Đừng gộp tất cả vào success=false.
+Do not lump everything into success=false.
 
-## 7. Logging cho prompt và context assembly
+## 7. Logging for Prompt and Context Assembly
 
-Prompt là dữ liệu nhạy cảm và có thể chứa user content, policy, business secrets hoặc dữ liệu được truy xuất. Mặc định không ghi toàn bộ rendered prompt vào application log.
+Prompts are sensitive data and may contain user content, policies, business secrets, or retrieved data. By default, do not log the full rendered prompt to application logs.
 
-Một event prompt assembly có thể chứa:
+A prompt assembly event might contain:
 
 ~~~json
 {
@@ -267,25 +267,25 @@ Một event prompt assembly có thể chứa:
 }
 ~~~
 
-### 7.1. Template version và rendered prompt
+### 7.1. Template Version vs. Rendered Prompt
 
-Lưu template version/digest không cho biết model đã thực sự nhận nội dung gì. Rendered prompt có thể khác vì variables, advisors, memory, query rewrite, tool definitions và truncation.
+Storing only the template version/digest does not tell you what content the model actually received. The rendered prompt can differ due to variables, advisors, memory, query rewrites, tool definitions, and truncation.
 
-Nếu cần review rendered prompt, lưu secure evidence artifact với quyền riêng. Log chỉ chứa reference/digest và trạng thái capture. Nếu policy cấm cả rendered prompt, không tạo artifact; ghi NOT_CAPTURED và giải thích giới hạn.
+If the rendered prompt needs review, store it in a secure evidence artifact with separate permissions. The log contains only the reference/digest and capture status. If policy prohibits capturing rendered prompts at all, do not create the artifact; record NOT_CAPTURED and explain the limitation.
 
-### 7.2. Không ghi prompt bằng debug mặc định
+### 7.2. Do Not Log Prompts at Debug by Default
 
-Một dòng logger.debug với toàn bộ prompt có thể bị bật ở production khi cần điều tra và vô tình đẩy raw content vào log sink. Không dựa vào log level để bảo vệ dữ liệu. Hãy dùng allowlist metadata và explicit evidence capture policy.
+A logger.debug line containing the full prompt might be enabled in production during an investigation and inadvertently push raw content into the log sink. Do not rely on log levels to protect data. Use a metadata allowlist and an explicit evidence capture policy.
 
-### 7.3. Tránh prompt injection qua log viewer
+### 7.3. Avoiding Prompt Injection via Log Viewers
 
-User input có thể chứa newline, ANSI escape, JSON fragments hoặc chuỗi giống log header. Structured encoder giúp tách field, nhưng message/raw fields vẫn phải được serialize an toàn. Không ghép user input trực tiếp vào multi-line message hoặc terminal control sequence.
+User input can contain newlines, ANSI escape sequences, JSON fragments, or strings resembling log headers. A structured encoder helps separate fields, but message/raw fields must still be safely serialized. Do not concatenate user input directly into multi-line messages or terminal control sequences.
 
-## 8. Logging cho RAG retrieval và context
+## 8. Logging for RAG Retrieval and Context
 
-Retrieval event nên giúp trả lời retriever đã chạy với cấu hình nào, trả về bao nhiêu kết quả, mất bao lâu và evidence nằm ở đâu.
+Retrieval events should answer which configuration the retriever ran with, how many results it returned, how long it took, and where the evidence lives.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -308,30 +308,30 @@ Ví dụ:
 }
 ~~~
 
-### 8.1. Retrieved count không phải selected count
+### 8.1. Retrieved Count Is Not Selected Count
 
-Retriever có thể trả 5 chunks nhưng reranker/filter chỉ chọn 2; context assembler có thể tiếp tục cắt. Ghi riêng:
+A retriever may return 5 chunks, while a reranker/filter selects only 2; the context assembler may further truncate. Record separately:
 
 - rag.result.count
 - rag.selected.chunk_count
 - rag.context.chunk_count
 - rag.context.truncated
 
-Không suy effective context từ retrieved count.
+Do not infer effective context from retrieved count.
 
-### 8.2. Có nên log document IDs?
+### 8.2. Should Document IDs Be Logged?
 
-Document IDs có thể hữu ích khi điều tra, nhưng cũng có thể tiết lộ tenant, chủ đề, mã hợp đồng hoặc dữ liệu nội bộ. Đánh giá sensitivity và cardinality. Có thể log số lượng, rank summary, pseudonymous IDs hoặc evidence ref; raw chunk text không nên xuất hiện trong log mặc định.
+Document IDs can be helpful during investigation, but may also reveal tenants, topics, contract codes, or internal data. Evaluate sensitivity and cardinality. You can log counts, rank summaries, pseudonymous IDs, or an evidence ref; raw chunk text should not appear in default logs.
 
-### 8.3. Retrieval failure và empty result
+### 8.3. Retrieval Failure vs. Empty Result
 
-Không gộp EMPTY_RESULT với VECTOR_STORE_ERROR. Empty result có thể là kết quả hợp lệ của query; error là thao tác không hoàn thành. Ghi outcome, result.count, error.code và stage riêng.
+Do not conflate EMPTY_RESULT with VECTOR_STORE_ERROR. An empty result may be a valid query outcome; an error means the operation did not complete. Record outcome, result.count, error.code, and stage separately.
 
-## 9. Logging cho model calls
+## 9. Logging for Model Calls
 
-Model call thường là nơi phát sinh latency và cost lớn. Log cần đủ metadata để so sánh provider/model mà không chứa raw request/response.
+Model calls are typically where significant latency and cost occur. Logs need enough metadata to compare providers/models without containing raw requests/responses.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -358,27 +358,27 @@ Ví dụ:
 }
 ~~~
 
-### 9.1. Những field hữu ích
+### 9.1. Useful Fields
 
-- Provider và requested/resolved model IDs nếu có.
-- Operation type: chat, embedding, rerank hoặc operation khác.
-- Parameters quan trọng: temperature, max output tokens, response format.
+- Provider and requested/resolved model IDs if available.
+- Operation type: chat, embedding, rerank, or another operation.
+- Key parameters: temperature, max output tokens, response format.
 - Duration, finish reason, usage.
-- Retry count và error code.
-- Request/provider correlation ID nếu an toàn.
-- Prompt/response evidence refs thay vì raw content.
+- Retry count and error code.
+- Request/provider correlation ID if safe.
+- Prompt/response evidence refs instead of raw content.
 
-### 9.2. Usage có thể thiếu
+### 9.2. Usage May Be Missing
 
-Không phải provider nào cũng trả usage cho mọi response, đặc biệt streaming hoặc timeout. Dùng usage.status=AVAILABLE/NOT_PROVIDED/UNKNOWN và không tự gán token bằng 0. Token estimate trước call phải có field riêng với provider-reported usage.
+Not every provider returns usage for every response, especially during streaming or timeouts. Use usage.status=AVAILABLE/NOT_PROVIDED/UNKNOWN and do not default tokens to 0. Pre-call token estimates must use a separate field from provider-reported usage.
 
-### 9.3. Không log từng token streaming
+### 9.3. Do Not Log Every Streaming Token
 
-Log mỗi token hoặc chunk có thể tạo volume rất lớn và vô tình lưu toàn bộ output. Thay vào đó, ghi lifecycle event, time-to-first-token, chunk count, total duration, finish reason và evidence reference theo policy.
+Logging every token or chunk can generate huge volume and inadvertently store the entire output. Instead, record lifecycle events, time-to-first-token, chunk count, total duration, finish reason, and an evidence reference according to policy.
 
-## 10. Logging cho tool calling
+## 10. Logging for Tool Calling
 
-Tool logs phải thể hiện model đã đề xuất gì, ứng dụng validate/authorize ra sao và backend thực thi kết quả nào.
+Tool logs must show what the model proposed, how the application validated/authorized it, and what result the backend produced.
 
 ~~~json
 {
@@ -401,23 +401,23 @@ Tool logs phải thể hiện model đã đề xuất gì, ứng dụng validate
 }
 ~~~
 
-### 10.1. Arguments phải được allowlist
+### 10.1. Arguments Must Be Allowlisted
 
-Không log toàn bộ tool arguments bằng cách gọi toString(). Một tool có thể nhận email, access token, account number, payment details hoặc nội dung người dùng. Chỉ log trường đã được phê duyệt, hoặc trạng thái redacted cùng secure evidence ref.
+Do not log full tool arguments by calling toString(). A tool may receive emails, access tokens, account numbers, payment details, or user content. Only log approved fields, or a redacted status with a secure evidence ref.
 
-### 10.2. Authorization decision là dữ liệu quan trọng
+### 10.2. Authorization Decisions Are Critical Data
 
-Log ALLOW/DENY, policy version và reason code chuẩn hóa. Không log toàn bộ policy input hoặc secret. Điều này giúp phân biệt model chọn sai tool với backend đã từ chối đúng.
+Log ALLOW/DENY, policy version, and standardized reason codes. Do not log full policy inputs or secrets. This helps distinguish between the model selecting the wrong tool and the backend correctly denying it.
 
-### 10.3. Side effects cần operation correlation
+### 10.3. Side Effects Need Operation Correlation
 
-Với tool tạo đơn, hoàn tiền hoặc gửi email, lưu business operation ID/idempotency reference đã pseudonymize. Nếu timeout tạo unknown outcome, log trạng thái đó và reconciliation event; không ghi FAILED nếu chưa biết backend đã commit hay chưa.
+For tools that create orders, issue refunds, or send emails, store a pseudonymized business operation ID/idempotency reference. If a timeout leads to an unknown outcome, log that status and a reconciliation event; do not record FAILED if it is unknown whether the backend committed.
 
-## 11. Logging cho evaluator và evaluation run
+## 11. Logging for Evaluators and Evaluation Runs
 
-Evaluation log cần liên kết verdict với rubric, judge và evidence refs. Không chỉ ghi score=0.8.
+Evaluation logs need to link the verdict with the rubric, judge, and evidence refs. Do not just log score=0.8.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -441,104 +441,104 @@ Ví dụ:
 }
 ~~~
 
-### 11.1. Tách execution status và quality status
+### 11.1. Separate Execution Status and Quality Status
 
-Một evaluator có thể hoàn thành thành công nhưng verdict là FAIL. Đây không phải lỗi kỹ thuật. Ghi riêng execution.status=COMPLETED và quality.status=FAIL, hoặc schema tương đương.
+An evaluator can complete successfully while producing a FAIL verdict. This is not a technical error. Record execution.status=COMPLETED and quality.status=FAIL separately, or use an equivalent schema.
 
-Nếu judge timeout, ghi evaluation error/NOT_EVALUATED. Không ghi quality FAIL nếu chưa có verdict.
+If the judge times out, record an evaluation error/NOT_EVALUATED. Do not record quality FAIL if there is no verdict.
 
-### 11.2. Aggregate run summary
+### 11.2. Aggregate Run Summary
 
-Run completion event nên ghi counts đã định nghĩa: selected, completed, pass, fail, not evaluated, technical error, skipped, coverage, duration và report ref. Ghi numerator/denominator policy hoặc aggregation version để không hiểu sai tỷ lệ.
+The run completion event should record defined counts: selected, completed, pass, fail, not evaluated, technical error, skipped, coverage, duration, and report ref. Record the numerator/denominator policy or aggregation version so rates are not misinterpreted.
 
-Không log danh sách hàng nghìn case IDs vào một event; lưu report artifact ref và query/index phù hợp.
+Do not log a list of thousands of case IDs in a single event; store a report artifact ref and an appropriate query/index.
 
-## 12. Error logging và exception taxonomy
+## 12. Error Logging and Exception Taxonomy
 
-Log lỗi phải đủ để phân loại và điều tra, nhưng không được dump toàn bộ exception payload một cách thiếu kiểm soát.
+Error logs must be sufficient to classify and investigate issues, without dumping full exception payloads uncontrollably.
 
-Một error event nên có:
+An error event should include:
 
-- event.name và stage.
-- error.type (class/category đã chuẩn hóa).
-- error.code ổn định.
-- error.retryable boolean hoặc trạng thái.
-- error.message.safe đã sanitize.
-- attempt.number và retry budget còn lại nếu phù hợp.
+- event.name and stage.
+- error.type (standardized class/category).
+- stable error.code.
+- error.retryable boolean or status.
+- sanitized error.message.safe.
+- attempt.number and remaining retry budget if applicable.
 - duration.ms, provider/model/tool.
 - Trace/correlation IDs.
-- Stack trace ở nơi phù hợp và theo retention/access policy.
+- Stack trace where appropriate and according to retention/access policy.
 
-### 12.1. Phân loại lỗi
+### 12.1. Error Classification
 
-| Nhóm | Ví dụ | Log level gợi ý |
+| Category | Example | Suggested Log Level |
 | --- | --- | --- |
-| Input validation | Schema/input không hợp lệ | WARN |
-| Expected business denial | Tool authorization DENY đúng policy | INFO |
-| Quality failure | Answer factual FAIL | WARN/INFO theo severity |
+| Input validation | Invalid schema/input | WARN |
+| Expected business denial | Tool authorization DENY per policy | INFO |
+| Quality failure | Answer factual FAIL | WARN/INFO depending on severity |
 | Transient dependency | 429/503/temporary timeout | WARN |
-| Retry exhausted | Đã hết retry budget | ERROR |
-| Configuration/security | Credential thiếu, permission misconfigured | ERROR |
-| Persistence/integrity | Evidence không ghi được/digest mismatch | ERROR |
-| Cancellation | Run bị hủy theo yêu cầu | INFO/WARN |
+| Retry exhausted | Retry budget exhausted | ERROR |
+| Configuration/security | Missing credential, misconfigured permission | ERROR |
+| Persistence/integrity | Evidence write failure/digest mismatch | ERROR |
+| Cancellation | Run canceled on request | INFO/WARN |
 
-Level là guideline; policy của service quyết định. Không phát ERROR cho mọi case quality FAIL nếu đây là kết quả kiểm thử bình thường trong batch lớn. Summary/gate sẽ đánh giá chất lượng; error log nên tập trung vào sự cố thực thi.
+Levels are guidelines; service policy decides. Do not emit ERROR for every quality FAIL case when this is a normal test outcome in a large batch. Summaries/gates evaluate quality; error logs should focus on execution incidents.
 
-### 12.2. Không log exception message nguyên trạng nếu có thể chứa secrets
+### 12.2. Do Not Log Verbatim Exception Messages If They May Contain Secrets
 
-SDK exception có thể chứa URL query, request headers, body hoặc input. Chuẩn hóa error code/type; message hiển thị phải qua sanitizer. Stack trace có thể cần giữ trong sink hạn chế, nhưng phải kiểm tra thư viện có nhúng payload nhạy cảm hay không.
+SDK exceptions can contain URL queries, request headers, bodies, or inputs. Standardize error code/type; displayed messages must pass through a sanitizer. Stack traces may need to be kept in a restricted sink, and libraries must be checked for whether they embed sensitive payloads.
 
-### 12.3. Retry events cần có parent correlation
+### 12.3. Retry Events Need Parent Correlation
 
-Mỗi retry ghi attempt number, error code, backoff duration, provider, call ID và parent case attempt. Không ghi API key, raw header hoặc full request.
+Each retry logs attempt number, error code, backoff duration, provider, call ID, and parent case attempt. Do not log API keys, raw headers, or full requests.
 
-## 13. Logging an toàn: dữ liệu nào không được ghi mặc định
+## 13. Safe Logging: What Data Must Not Be Logged by Default
 
-AI request có thể chứa nội dung người dùng, tài liệu nội bộ, dữ liệu cá nhân, secrets hoặc kết quả tool. Một log tập trung có thể được nhiều hệ thống và nhóm truy cập; vì vậy log thường phải tối giản hơn evidence store.
+AI requests can contain user content, internal documents, personal data, secrets, or tool results. A centralized log may be accessible by many systems and teams; therefore logs must generally be more minimal than the evidence store.
 
-| Dữ liệu | Chính sách mặc định |
+| Data | Default Policy |
 | --- | --- |
-| API keys, bearer tokens, passwords | Không ghi |
-| Authorization/Cookie headers | Không ghi |
-| Raw prompt và conversation history | Không ghi mặc định |
-| Raw retrieved chunks/context | Không ghi mặc định |
-| Full model response | Lưu evidence có quyền nếu được phép |
-| Tool arguments | Allowlist/sanitize hoặc secure ref |
+| API keys, bearer tokens, passwords | Do not log |
+| Authorization/Cookie headers | Do not log |
+| Raw prompt and conversation history | Do not log by default |
+| Raw retrieved chunks/context | Do not log by default |
+| Full model response | Store in access-controlled evidence if permitted |
+| Tool arguments | Allowlist/sanitize or secure ref |
 | Email, phone, account identifiers | Redact/pseudonymize |
-| Document IDs | Đánh giá sensitivity; có thể pseudonymize |
-| Model/provider/version | Có thể ghi nếu không nhạy cảm |
-| Token counts/latency/status | Thường có thể ghi |
-| Evidence refs | Chỉ ghi opaque refs, không phải bearer URLs |
+| Document IDs | Evaluate sensitivity; may pseudonymize |
+| Model/provider/version | May log if non-sensitive |
+| Token counts/latency/status | Usually safe to log |
+| Evidence refs | Log only opaque refs, not bearer URLs |
 
-### 13.1. Allowlist tốt hơn blocklist
+### 13.1. Allowlist Is Better Than Blocklist
 
-Blocklist cố xóa một số trường nhạy cảm nhưng dễ bỏ sót field mới. Allowlist chỉ xuất các trường đã được duyệt cho event đó. Ví dụ model event chỉ nhận provider, model, token counts, duration, status và evidence ref.
+A blocklist tries to strip known sensitive fields but easily misses new ones. An allowlist emits only approved fields for that event. For example, a model event only accepts provider, model, token counts, duration, status, and evidence ref.
 
-### 13.2. Redaction trước khi serialize
+### 13.2. Redaction Before Serialization
 
-Thứ tự đúng:
+The correct order:
 
-1. Tạo event object từ trường đã được phê duyệt.
-2. Chuẩn hóa/sanitize các giá trị được phép.
-3. Áp redaction/pseudonymization.
-4. Serialize thành JSON.
-5. Gửi tới sink.
+1. Construct the event object from approved fields.
+2. Normalize/sanitize permitted values.
+3. Apply redaction/pseudonymization.
+4. Serialize to JSON.
+5. Send to the sink.
 
-Không serialize raw payload rồi hy vọng pipeline downstream xóa hết secrets. Một bản copy có thể đã được gửi tới collector trước redaction.
+Do not serialize a raw payload and hope a downstream pipeline strips all secrets. A copy may already have been sent to a collector before redaction.
 
-### 13.3. Redaction không chỉ là regex
+### 13.3. Redaction Is Not Just Regex
 
-Regex có thể bỏ sót token có định dạng mới hoặc nhầm dữ liệu bình thường. Dùng typed fields, schema allowlist và secret detection ở boundary. Pseudonymization phải dùng secret/key được quản lý an toàn; không dùng hash thường của email/phone làm định danh nếu có thể brute-force.
+Regex can miss newly formatted tokens or falsely match normal data. Use typed fields, schema allowlists, and secret detection at boundaries. Pseudonymization must use a securely managed secret/key; do not use a plain hash of an email/phone as an identifier if it can be brute-forced.
 
-### 13.4. Log injection
+### 13.4. Log Injection
 
-Serialize field theo JSON encoder chuẩn. Không nối chuỗi user input vào prefix/suffix log; loại bỏ hoặc encode control characters nếu message được render ở terminal. Không để input tạo dòng log giả hoặc markup thực thi trong viewer.
+Serialize fields using a standard JSON encoder. Do not concatenate user input into log prefixes/suffixes; strip or encode control characters if messages are rendered in a terminal. Prevent inputs from forging fake log lines or executable markup in viewers.
 
-## 14. SLF4J: ghi structured fields từ Java
+## 14. SLF4J: Emitting Structured Fields from Java
 
-Với SLF4J 2.x, fluent logging API cho phép thêm key-value pairs. Encoder/backend phải được cấu hình để xuất các key-value này thành JSON fields.
+With SLF4J 2.x, the fluent logging API allows adding key-value pairs. The encoder/backend must be configured to output these key-value pairs as JSON fields.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.slf4j.Logger;
@@ -585,30 +585,30 @@ public final class ModelCallLogger {
 }
 ~~~
 
-### 14.1. Vì sao token fields nullable?
+### 14.1. Why Are Token Fields Nullable?
 
-Nếu provider không trả usage, null hoặc NOT_PROVIDED thể hiện thiếu dữ liệu. Không truyền 0 vì 0 có nghĩa usage thực sự bằng không. Chọn một convention thống nhất cho schema.
+If the provider does not return usage, null or NOT_PROVIDED represents missing data. Do not pass 0 because 0 means usage was actually zero. Choose one consistent convention for the schema.
 
-### 14.2. Không đưa payload vào message
+### 14.2. Do Not Put Payloads in the Message
 
-Tránh:
+Avoid:
 
 ~~~java
 log.info("Model request: {}", request);
 log.debug("Model response: {}", response);
 ~~~
 
-Dùng event logger nhận metadata đã được allowlist. Nếu cần raw evidence, ghi qua evidence service có access control, rồi log artifact ref.
+Use an event logger that accepts allowlisted metadata. If raw evidence is needed, write it via an access-controlled evidence service, then log the artifact ref.
 
-### 14.3. Helper logger không nên nuốt lỗi ứng dụng
+### 14.3. Logger Helpers Should Not Swallow Application Errors
 
-Logging failure không nên làm mất business operation nếu policy cho phép fallback, nhưng cũng không nên âm thầm bỏ qua audit-critical event. Phân biệt operational log best-effort với audit event cần durability. Với audit-critical records, dùng durable event/outbox mechanism thay vì trông chờ một dòng application log.
+Logging failures should not fail a business operation if policy allows fallback, but audit-critical events must not be silently dropped either. Distinguish best-effort operational logs from audit events that require durability. For audit-critical records, use a durable event/outbox mechanism rather than relying on a single application log line.
 
-## 15. MDC và correlation context
+## 15. MDC and Correlation Context
 
-MDC (Mapped Diagnostic Context) giúp gắn một số trường vào các log events trong một scope, ví dụ request ID hoặc run ID.
+MDC (Mapped Diagnostic Context) helps attach fields to log events within a scope, such as a request ID or run ID.
 
-Ví dụ đồng bộ:
+Synchronous example:
 
 ~~~java
 import org.slf4j.MDC;
@@ -624,38 +624,38 @@ public final class EvaluationCaseRunner {
              var testCase = MDC.putCloseable("case.id", caseId);
              var attempt = MDC.putCloseable("attempt.id", attemptId)) {
 
-            // Các log trong scope có thể nhận correlation fields.
+            // Logs inside this scope can inherit correlation fields.
             processCase(caseId);
         }
     }
 
     private void processCase(String caseId) {
-        // Retrieval, model call, tool và evaluation.
+        // Retrieval, model call, tool, and evaluation.
     }
 }
 ~~~
 
-Đây là ví dụ scope đơn giản. Với nested MDC keys có giá trị cũ cần khôi phục, kiểm tra semantics của SLF4J version hoặc tự capture/restore context rõ ràng.
+This is a simple scope example. For nested MDC keys with previous values that need restoring, check the semantics of your SLF4J version or capture/restore context explicitly.
 
-### 15.1. MDC không tự truyền qua mọi thread
+### 15.1. MDC Does Not Propagate Automatically Across All Threads
 
-Khi task chuyển qua executor hoặc reactive scheduler, MDC có thể mất. Không khắc phục bằng cách dùng InheritableThreadLocal một cách tùy tiện; thread pool tái sử dụng thread và có thể rò context giữa requests.
+When a task switches to an executor or reactive scheduler, MDC can be lost. Do not fix this by casually using InheritableThreadLocal; thread pools reuse threads and can leak context between requests.
 
-Dùng context propagation được hỗ trợ bởi Micrometer Context Propagation/OpenTelemetry hoặc wrapper executor capture/restore. Test bằng cách thực sự đổi thread và xác nhận context không bị thiếu hoặc trộn.
+Use context propagation supported by Micrometer Context Propagation/OpenTelemetry or an executor wrapper that captures and restores context. Test by actually switching threads and verifying context is neither missing nor mixed.
 
-### 15.2. Dọn context sau mỗi request
+### 15.2. Clean Up Context After Each Request
 
-Context cũ sót lại có thể gắn nhầm case ID vào log của request tiếp theo. Luôn dùng scope/try-finally hoặc context snapshot restore. Không chỉ put mà quên remove.
+Leftover context can attach the wrong case ID to the next request's logs. Always use scopes/try-finally or context snapshot restoration. Never put values and forget to remove them.
 
-### 15.3. Trace context và MDC
+### 15.3. Trace Context and MDC
 
-Trace ID/span ID thường được bridge vào MDC bởi instrumentation/configuration. Không tự copy một trace ID giả. Kiểm tra logger pattern/JSON encoder đã xuất các trường trace correlation đúng tên và đúng format.
+Trace ID/span ID are typically bridged into MDC by instrumentation/configuration. Do not copy a fake trace ID yourself. Verify that the logger pattern/JSON encoder outputs trace correlation fields with the right names and format.
 
-## 16. Logback và JSON output
+## 16. Logback and JSON Output
 
-Một logger có key-value pairs chỉ hữu ích nếu backend xuất chúng thành field có cấu trúc. Nếu backend chỉ nối chúng vào chuỗi message, lợi ích truy vấn bị giảm.
+A logger with key-value pairs is only useful if the backend outputs them as structured fields. If the backend merely appends them to the message string, querying benefits are diminished.
 
-Một lựa chọn phổ biến là Logback kết hợp JSON encoder. Ví dụ cấu hình minh họa với Logstash Logback Encoder:
+A common choice is Logback combined with a JSON encoder. Illustrative configuration using Logstash Logback Encoder:
 
 ~~~xml
 <configuration>
@@ -672,83 +672,83 @@ Một lựa chọn phổ biến là Logback kết hợp JSON encoder. Ví dụ c
 </configuration>
 ~~~
 
-Thư viện encoder cần được thêm theo dependency management của dự án. Cấu hình thực tế nên đặt trong logback-spring.xml nếu cần Spring profile/property resolution.
+The encoder library must be added according to the project's dependency management. Actual configuration should be placed in logback-spring.xml if Spring profile/property resolution is needed.
 
-### 16.1. Kiểm tra JSON output thật
+### 16.1. Verify Actual JSON Output
 
-Không chỉ đọc XML và kết luận đã có structured logging. Chạy một event thử và xác nhận output là một JSON object, event.name là field riêng, duration/token giữ kiểu số và MDC fields được xuất đúng.
+Do not just read XML and assume structured logging is working. Emit a test event and verify that the output is a JSON object, event.name is a separate field, duration/tokens preserve numeric types, and MDC fields are output properly.
 
-### 16.2. Spring Boot structured logging
+### 16.2. Spring Boot Structured Logging
 
-Một số phiên bản Spring Boot mới hỗ trợ structured logging format tích hợp. Khả năng và property names phụ thuộc phiên bản. Kiểm tra tài liệu của đúng Spring Boot version trước khi dùng. Không cấu hình đồng thời nhiều encoder khiến một event bị serialize lồng hoặc field bị nhân đôi.
+Recent Spring Boot versions support built-in structured logging formats. Capabilities and property names depend on the version. Check the documentation for your exact Spring Boot version before using it. Do not configure multiple encoders simultaneously in a way that causes nested serialization or duplicated fields.
 
-### 16.3. Không log ra console production mà không có collector policy
+### 16.3. Do Not Log to Production Console Without a Collector Policy
 
-Console JSON thường được container platform thu thập, nhưng cần xác định retention, access, transport encryption, parsing failure và backpressure. Local development có thể dùng console; production cần sink/collector được quản trị.
+Console JSON is often collected by container platforms, but retention, access, transport encryption, parsing failures, and backpressure must be defined. Local development can use console; production requires a managed sink/collector.
 
-## 17. Sampling, volume và chi phí logging
+## 17. Sampling, Volume, and Logging Cost
 
-Một evaluation run có hàng nghìn cases; mỗi case có retrieval, model, tool và evaluator events. Ghi mọi event ở DEBUG cùng payload có thể tạo volume lớn và tăng chi phí lưu trữ/index.
+An evaluation run can have thousands of cases; each case has retrieval, model, tool, and evaluator events. Logging every event at DEBUG with payloads can produce huge volume and increase storage/indexing cost.
 
-### 17.1. Chọn event theo nhu cầu
+### 17.1. Choosing Events Based on Need
 
-| Event | Chính sách gợi ý |
+| Event | Suggested Policy |
 | --- | --- |
-| Run started/completed | Luôn ghi |
-| Case completed/failed | Ghi summary theo case hoặc report store |
-| Model call success | Ghi metadata; sampling theo traffic nếu volume cao |
-| Model call failure | Ghi đủ để điều tra, có rate limiting |
-| Retry event | Ghi attempt/reason, có thể aggregate khi burst |
-| Prompt/context raw | Không ghi mặc định |
-| Security/authorization denial | Ghi theo audit/security policy |
-| DEBUG internal details | Chỉ bật có thời hạn và scope |
+| Run started/completed | Always log |
+| Case completed/failed | Log case summary or write to report store |
+| Model call success | Log metadata; traffic sampling if volume is high |
+| Model call failure | Log enough to investigate, with rate limiting |
+| Retry event | Log attempt/reason, can aggregate during bursts |
+| Raw prompt/context | Do not log by default |
+| Security/authorization denial | Log according to audit/security policy |
+| DEBUG internal details | Enable only with bounded time and scope |
 
-### 17.2. Không sampling mất audit-critical events
+### 17.2. Do Not Sample Away Audit-Critical Events
 
-Sampling log thành công có thể giảm volume; nhưng audit/security events, release decisions, critical failures và durable evaluation outcomes có thể cần ghi đầy đủ. Định nghĩa rõ event nào được sample, event nào bắt buộc.
+Sampling success logs can reduce volume; however, audit/security events, release decisions, critical failures, and durable evaluation outcomes may need full capture. Clearly define which events are sampled and which are mandatory.
 
-### 17.3. Rate limiting và suppression
+### 17.3. Rate Limiting and Suppression
 
-Khi provider trả 429 hàng nghìn lần, log một stack trace đầy đủ cho mỗi request có thể làm hệ thống log quá tải. Có thể rate-limit repeated detail logs, nhưng vẫn cần counter/metric và summary event để không che quy mô sự cố.
+When a provider returns 429 thousands of times, logging a full stack trace per request can overload the logging system. Repeated detail logs can be rate-limited, while counters/metrics and summary events remain so the incident scale is not hidden.
 
-Ghi suppressed.count hoặc summary theo cửa sổ thời gian nếu áp dụng suppression. Không để suppression xóa mất first occurrence, recovery event hoặc tổng số lỗi.
+Record suppressed.count or periodic summaries if suppression is applied. Never let suppression hide the first occurrence, recovery event, or total error count.
 
-### 17.4. Log sampling khác trace sampling
+### 17.4. Log Sampling vs. Trace Sampling
 
-Một trace có thể bị drop trong khi error log vẫn được ghi. Một success log có thể bị sample trong khi metrics vẫn đếm đầy đủ. Ghi rõ sampling policy và không suy rằng thiếu log có nghĩa sự kiện không xảy ra.
+A trace may be dropped while error logs are still written. A success log may be sampled out while metrics still count everything. Document the sampling policy and do not infer that a missing log means an event did not occur.
 
-## 18. Retention, access control và audit
+## 18. Retention, Access Control, and Audit
 
-Log thường được sao chép sang collector, search index, archive và backup. Một khi dữ liệu nhạy cảm đã vào log, việc xóa hết bản sao rất khó.
+Logs are often replicated to collectors, search indexes, archives, and backups. Once sensitive data enters a log, purging all copies is very difficult.
 
-### 18.1. Tách lớp log
+### 18.1. Separating Log Tiers
 
-- Application operational logs: phục vụ debug/operation, retention theo nhu cầu.
-- Security/audit logs: ghi authorization, policy changes, access và release decisions.
-- Evaluation evidence: lưu answer/context/reference có quyền riêng.
-- Metrics/traces: retention và sampling theo observability backend.
+- Application operational logs: for debugging/operations, retained as needed.
+- Security/audit logs: record authorization, policy changes, access, and release decisions.
+- Evaluation evidence: stores answers/context/references with separate permissions.
+- Metrics/traces: retention and sampling managed by the observability backend.
 
-Không ép mọi loại dữ liệu vào cùng một index và cùng quyền truy cập.
+Do not force all data types into the same index with the same access permissions.
 
-### 18.2. Access control
+### 18.2. Access Control
 
-Giới hạn ai có thể tìm log theo environment/tenant và ai được mở evidence refs. Một log có artifact reference không được biến thành bearer URL có thể truy cập vô thời hạn.
+Restrict who can search logs by environment/tenant and who can open evidence refs. A log containing an artifact reference must not become an indefinitely accessible bearer URL.
 
-### 18.3. Retention và xóa dữ liệu
+### 18.3. Retention and Data Deletion
 
-Xác định retention theo mục đích và sensitivity. Khi evidence hết hạn, log có thể giữ metadata tối thiểu hợp lệ với trạng thái EXPIRED; không giữ raw content hoặc digest/ref nhằm né yêu cầu xóa. Nếu có legal hold/audit retention, phải theo policy được phê duyệt.
+Define retention based on purpose and sensitivity. When evidence expires, logs can retain minimal valid metadata with an EXPIRED status; do not retain raw content or digests/refs to circumvent deletion requirements. If a legal hold/audit retention applies, it must follow an approved policy.
 
-### 18.4. Clock và timestamp
+### 18.4. Clocks and Timestamps
 
-Dùng UTC, đồng bộ clock của host/container và lưu event timestamp cùng ingestion timestamp nếu pipeline có thể trễ. Chênh lệch clock giữa services có thể làm thứ tự event nhìn sai. Trace spans có thể giúp phân tích quan hệ parent-child nhưng không sửa được mọi clock skew.
+Use UTC, synchronize host/container clocks, and store both event timestamp and ingestion timestamp if pipelines can lag. Clock skew between services can make event ordering look wrong. Trace spans help analyze parent-child relationships but cannot fix all clock skew.
 
-## 19. Log schema và contract testing
+## 19. Log Schema and Contract Testing
 
-Logging là một phần của interface vận hành. Nếu field names thay đổi âm thầm, dashboard và alert có thể hỏng mà unit tests vẫn xanh.
+Logging is part of the operational interface. If field names change silently, dashboards and alerts can break while unit tests stay green.
 
-### 19.1. Schema registry hoặc JSON Schema
+### 19.1. Schema Registry or JSON Schema
 
-Có thể định nghĩa JSON Schema cho từng event type. Ví dụ rút gọn:
+A JSON Schema can be defined for each event type. Simplified example:
 
 ~~~json
 {
@@ -801,27 +801,27 @@ Có thể định nghĩa JSON Schema cho từng event type. Ví dụ rút gọn:
 }
 ~~~
 
-JSON Schema cho phép key có dấu chấm, nhưng trong Java map/object model có thể cần quy ước mapping. Tổ chức có thể chọn nested objects thay cho dotted keys; điều quan trọng là giữ contract thống nhất.
+JSON Schema allows dotted keys, though Java map/object models may require mapping conventions. Organizations may choose nested objects over dotted keys; what matters is keeping the contract consistent.
 
-### 19.2. Kiểm tra required fields và types
+### 19.2. Checking Required Fields and Types
 
-Một test cần xác nhận:
+A test should verify:
 
-- Event name/version đúng.
-- Timestamp parse được.
-- Duration và token counts là số.
-- Outcome thuộc enum.
-- IDs được gắn đúng case/attempt.
-- Secret/raw content không xuất hiện.
-- Evidence refs có format được chấp nhận.
+- Event name/version are correct.
+- Timestamp is parseable.
+- Duration and token counts are numeric.
+- Outcome belongs to the enum.
+- IDs are attached to the right case/attempt.
+- Secrets/raw content do not appear.
+- Evidence refs match an accepted format.
 
-### 19.3. Kiểm tra backward compatibility
+### 19.3. Checking Backward Compatibility
 
-Consumer có thể phụ thuộc field names. Thêm field optional thường ít rủi ro hơn đổi tên hoặc đổi type. Khi breaking change, tăng event version và hỗ trợ migration trong consumer.
+Consumers may depend on field names. Adding optional fields is usually less risky than renaming fields or changing types. For breaking changes, increment event version and support migration in consumers.
 
-## 20. Java: tạo event record có allowlist
+## 20. Java: Creating an Allowlisted Event Record
 
-Thay vì truyền một request object lớn vào logger, tạo event DTO chỉ chứa field đã được duyệt.
+Instead of passing a large request object to a logger, create an event DTO containing only approved fields.
 
 ~~~java
 import java.time.Instant;
@@ -863,9 +863,9 @@ public record ModelCallCompletedEvent(
 }
 ~~~
 
-DTO này không có prompt, answer, headers hoặc tool arguments. Đây là allowlist ở cấp kiểu dữ liệu. Thêm field nhạy cảm cần review schema/privacy trước khi thay đổi.
+This DTO has no prompt, answer, headers, or tool arguments. This is a type-level allowlist. Adding sensitive fields requires a schema/privacy review before changing it.
 
-### 20.1. Logger cho event DTO
+### 20.1. Logger for the Event DTO
 
 ~~~java
 import org.slf4j.Logger;
@@ -904,11 +904,11 @@ public final class AiStructuredEventLogger {
 }
 ~~~
 
-Đoạn code yêu cầu SLF4J 2.x fluent API và backend/encoder có hỗ trợ key-value pairs. Nếu dự án dùng SLF4J 1.7, dùng API tương thích hoặc nâng dependency theo Spring Boot BOM; không trộn nhiều phiên bản SLF4J.
+This snippet requires the SLF4J 2.x fluent API and a backend/encoder that supports key-value pairs. If the project uses SLF4J 1.7, use a compatible API or upgrade dependencies via the Spring Boot BOM; do not mix multiple SLF4J versions.
 
-## 21. JUnit: kiểm schema, redaction và correlation
+## 21. JUnit: Testing Schema, Redaction, and Correlation
 
-Test dưới đây minh họa kiểm event DTO. Nó chưa thay thế test JSON output của encoder thực tế.
+The test below illustrates testing the event DTO. It does not replace testing the actual JSON output of the encoder.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -998,9 +998,9 @@ class ModelCallCompletedEventTest {
 }
 ~~~
 
-### 30.1. Ví dụ test redaction trước khi log
+### 30.1. Example Test for Redaction Before Logging
 
-Nếu có sanitizer, kiểm bằng input chứa secret và xác nhận output đã che:
+If a sanitizer exists, test it with inputs containing secrets and verify the output is masked:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1020,26 +1020,26 @@ class SafeLogValueTest {
 }
 ~~~
 
-SafeLogValue là helper cần được triển khai theo allowlist/header policy của dự án. Không nên dùng một regex chung để sanitize mọi object.
+SafeLogValue is a helper that should be implemented according to the project's allowlist/header policy. You should not rely on a single generic regex to sanitize every object.
 
-## 22. Điều tra regression bằng structured logs
+## 22. Investigating Regressions with Structured Logs
 
-Giả sử factual correctness giảm sau khi nâng prompt. Hãy điều tra theo thứ tự:
+Suppose factual correctness drops after a prompt upgrade. Investigate in this order:
 
-1. Mở ai.evaluation.run.completed, kiểm tra dataset, rubric, counts và report ref.
-2. Tìm ai.evaluation.completed có quality.status=FAIL hoặc verdict FAIL.
-3. Lấy run.id, case.id, attempt.id.
-4. Tìm ai.prompt.assembled để biết prompt version/digest.
-5. Tìm ai.retrieval.completed và context assembly metadata.
-6. Tìm model call completed/failed theo attempt ID.
-7. Tìm tool events nếu case có tool.
-8. Mở evidence refs cho actual answer, effective context và reference.
-9. Dùng trace ID/span ID nếu có để phân tích latency.
-10. So sánh với baseline run của cùng case.
+1. Open ai.evaluation.run.completed and inspect the dataset, rubric, counts, and report ref.
+2. Find ai.evaluation.completed events with quality.status=FAIL or verdict FAIL.
+3. Grab run.id, case.id, and attempt.id.
+4. Look up ai.prompt.assembled to find the prompt version/digest.
+5. Look up ai.retrieval.completed and context assembly metadata.
+6. Look up model call completed/failed events by attempt ID.
+7. Look up tool events if the case uses tools.
+8. Open evidence refs for actual answer, effective context, and reference.
+9. Use trace ID/span ID if available to analyze latency.
+10. Compare against the baseline run for the same case.
 
-### 22.1. Query minh họa
+### 22.1. Illustrative Query
 
-Ngôn ngữ query phụ thuộc log backend. Logic lọc nên tương đương:
+Query syntax depends on the log backend. Filtering logic should be equivalent to:
 
 ~~~text
 event.name = "ai.evaluation.completed"
@@ -1048,156 +1048,156 @@ AND case.id = "POLICY-017"
 AND metric.status = "FAIL"
 ~~~
 
-Từ event đó, lấy attempt.id để tìm các event cùng attempt. Nếu log backend hỗ trợ nested JSON fields, query theo field; không tìm bằng cách match cả chuỗi message.
+From that event, grab attempt.id to find other events for the same attempt. If the log backend supports nested JSON fields, query by field; do not search by matching full message strings.
 
-### 22.2. Điều tra latency spike
+### 22.2. Investigating Latency Spikes
 
-- Tìm model call events có duration.ms cao.
-- Nhóm theo provider/model/operation.
-- Kiểm tra retry count và error code.
-- Mở trace để xem thời gian nằm ở model, retrieval hay tool.
-- Đối chiếu token input/output và prompt version.
-- So với baseline trong cùng điều kiện tải.
+- Find model call events with high duration.ms.
+- Group by provider/model/operation.
+- Check retry count and error code.
+- Open traces to see whether time was spent in the model, retrieval, or tool.
+- Cross-check input/output tokens and prompt version.
+- Compare against a baseline under the same load conditions.
 
-Log event cho từng call giúp điều tra một case; histogram metrics mới là nguồn phù hợp để tính p95/p99 toàn hệ thống.
+Per-call log events help investigate a single case; histogram metrics are the proper source for system-wide p95/p99 calculations.
 
-### 22.3. Khi log và trace không khớp
+### 22.3. When Logs and Traces Do Not Match
 
-Có thể log được ghi nhưng trace bị sampled out; hoặc trace có span nhưng log event bị sampling. Kiểm tra sampling/collector policy và correlation context. Không tự kết luận event chưa xảy ra chỉ vì không tìm thấy một trong hai.
+A log may be recorded while a trace is sampled out; or a trace may have spans while a log event is sampled. Check sampling/collector policies and correlation context. Never conclude an event did not occur simply because one of the two is missing.
 
-## 23. Những anti-pattern thường gặp
+## 23. Common Anti-Patterns
 
-**Log toàn bộ prompt/response ở DEBUG.** Log level không phải cơ chế bảo vệ dữ liệu.
+**Logging full prompts/responses at DEBUG.** Log levels are not a data protection mechanism.
 
-**Chỉ ghi message tự do.** Khó query và schema không ổn định.
+**Logging only free-form messages.** Hard to query and the schema is unstable.
 
-**Đưa case ID/trace ID vào metric labels.** Tạo cardinality cao và chi phí không cần thiết.
+**Putting case IDs/trace IDs into metric labels.** Causes high cardinality and unnecessary cost.
 
-**Tạo trace ID thủ công.** Phá semantics distributed tracing và không liên kết với spans thực.
+**Generating trace IDs manually.** Breaks distributed tracing semantics and fails to link with real spans.
 
-**Ghi success=false cho mọi loại thất bại.** Không phân biệt technical error, quality FAIL và expected authorization denial.
+**Logging success=false for every kind of failure.** Fails to distinguish technical errors, quality FAILs, and expected authorization denials.
 
-**Ghi token usage bằng 0 khi provider không trả.** Biến dữ liệu thiếu thành số liệu sai.
+**Logging token usage as 0 when the provider does not return it.** Turns missing data into incorrect metrics.
 
-**Log tool arguments bằng toString().** Có thể lộ dữ liệu cá nhân, token hoặc thông tin giao dịch.
+**Logging tool arguments via toString().** Can expose personal data, tokens, or transaction details.
 
-**Log document chunks trong retrieval event.** Tăng volume và lộ nội dung corpus.
+**Logging document chunks in retrieval events.** Increases volume and leaks corpus content.
 
-**Dùng MDC mà không restore.** Có thể gắn nhầm run/case vào log của request khác.
+**Using MDC without restoring it.** Can attach the wrong run/case to another request's logs.
 
-**Nuốt logging exception ở audit-critical path.** Mất dấu sự kiện cần kiểm toán.
+**Swallowing logging exceptions on audit-critical paths.** Loses audit trails for critical events.
 
-**Rate-limit mọi error mà không có summary.** Che mất quy mô sự cố.
+**Rate-limiting all errors without summaries.** Hides the scale of an incident.
 
-**Dùng log làm nguồn tính p95.** Log sampling và event loss khiến percentile sai; dùng histogram metrics.
+**Using logs to compute p95.** Log sampling and event loss skew percentiles; use histogram metrics.
 
-**Không version event schema.** Consumer có thể đọc sai field sau một lần deploy.
+**Not versioning event schemas.** Consumers may misread fields after a deployment.
 
-**Ghi signed URL vào log.** Có thể biến log search thành đường truy cập artifact ngoài ý muốn.
+**Logging signed URLs.** Can turn log search into an unintended artifact access path.
 
-## 24. Bài thực hành: xây structured logging cho pipeline Spring AI
+## 24. Lab: Building Structured Logging for a Spring AI Pipeline
 
-**Bối cảnh:** chatbot hỗ trợ chính sách dùng Spring AI, RAG và tool getOrderStatus. Evaluation run có 100 case. Nhóm muốn điều tra quality FAIL và latency mà không lưu raw prompt/context vào log index.
+**Scenario:** A policy support chatbot uses Spring AI, RAG, and the getOrderStatus tool. An evaluation run has 100 cases. The team wants to investigate quality FAILs and latency without storing raw prompts/context in the log index.
 
-### Phần A — Thiết kế event contract
+### Part A — Design the Event Contract
 
-Định nghĩa event names cho request, prompt assembly, retrieval, model call, tool, evaluation và run summary. Quy định field types, event version, required/optional fields và error taxonomy.
+Define event names for request, prompt assembly, retrieval, model call, tool, evaluation, and run summary. Specify field types, event version, required/optional fields, and error taxonomy.
 
-**Đầu ra:** event catalog và JSON Schema cho ít nhất model call, retrieval và evaluator events.
+**Output:** An event catalog and JSON Schema for at least model call, retrieval, and evaluator events.
 
-### Phần B — Thêm correlation IDs
+### Part B — Add Correlation IDs
 
-Truyền run/case/attempt IDs qua các stage. Liên kết modelCallId/toolCallId/evaluationId. Lấy trace/span IDs thật nếu có. Kiểm tra async boundaries không làm mất hoặc trộn MDC.
+Propagate run/case/attempt IDs across stages. Link modelCallId/toolCallId/evaluationId. Obtain real trace/span IDs if available. Verify async boundaries neither drop nor mix MDC.
 
-**Đầu ra:** log events có thể lọc theo một attempt.
+**Output:** Log events filterable by a single attempt.
 
-### Phần C — Logging an toàn
+### Part C — Safe Logging
 
-Tạo allowlist cho mỗi event. Không log prompt, answer, raw chunks, authorization headers hoặc tool arguments. Lưu evidence qua secure artifact store nếu policy cho phép, log opaque refs và digest. Kiểm tra log injection.
+Create an allowlist for each event. Do not log prompts, answers, raw chunks, authorization headers, or tool arguments. Store evidence in a secure artifact store if policy allows, and log opaque refs and digests. Test for log injection.
 
-**Đầu ra:** privacy policy và redaction tests.
+**Output:** A privacy policy and redaction tests.
 
-### Phần D — Structured JSON output
+### Part D — Structured JSON Output
 
-Cấu hình SLF4J/Logback encoder hoặc structured logging của Spring Boot version đang dùng. Phát một model event và một retrieval event, xác nhận JSON fields, types và correlation.
+Configure the SLF4J/Logback encoder or the structured logging of your Spring Boot version. Emit one model event and one retrieval event, and verify JSON fields, types, and correlation.
 
-**Đầu ra:** JSON logs có thể query theo event.name/provider/run.id.
+**Output:** JSON logs queryable by event.name/provider/run.id.
 
-### Phần E — Điều tra lỗi mô phỏng
+### Part E — Investigate Simulated Failures
 
-Mô phỏng:
+Simulate:
 
-- Model call 429 rồi retry thành công.
-- Retrieval trả empty result.
-- Tool authorization DENY đúng policy.
-- Evaluator hoàn thành với quality FAIL.
-- Judge timeout khiến NOT_EVALUATED.
-- Trace sampled out.
-- Provider usage không được cung cấp.
+- A model call returning 429 then succeeding on retry.
+- Retrieval returning an empty result.
+- A tool authorization DENY per policy.
+- An evaluator completing with quality FAIL.
+- A judge timeout resulting in NOT_EVALUATED.
+- A trace sampled out.
+- Missing provider usage.
 
-Kiểm tra event thể hiện đúng outcome, không gộp mọi tình huống vào ERROR.
+Verify events reflect the accurate outcome without lumping every situation into ERROR.
 
-**Đầu ra:** incident timeline và query hướng dẫn.
+**Output:** An incident timeline and investigation query guide.
 
-### Phần F — Kiểm thử và vận hành
+### Part F — Testing and Operations
 
-Kiểm event schema, required fields, numeric types, redaction, correlation, retention, sampling và suppression. Tạo dashboard metrics riêng cho latency/error/retry; dùng logs để drill-down.
+Test event schema, required fields, numeric types, redaction, correlation, retention, sampling, and suppression. Create separate metric dashboards for latency/errors/retries; use logs to drill down.
 
-**Đầu ra:** logging contract, JUnit tests và runbook điều tra.
+**Output:** A logging contract, JUnit tests, and an investigation runbook.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Event names ổn định và có version.
-- [ ] Log records có timestamp UTC, service, environment, level và event name.
-- [ ] Run/case/attempt IDs được truyền qua các stage.
-- [ ] Trace/span IDs lấy từ tracing context thực tế.
-- [ ] Prompt template version/digest được ghi mà không log raw prompt.
-- [ ] Retrieval results và effective context được phân biệt.
-- [ ] Model provider/model/usage/duration/status được ghi đúng.
-- [ ] Tool schema/authorization/result refs được ghi an toàn.
-- [ ] Evaluator execution status tách khỏi quality verdict.
-- [ ] Unknown usage không bị chuyển thành zero.
-- [ ] Secrets và raw sensitive payload không xuất hiện.
-- [ ] MDC/context được restore qua async/thread boundaries.
-- [ ] JSON encoder xuất field đúng kiểu.
-- [ ] Event schema có contract tests.
-- [ ] Sampling không loại audit-critical events.
-- [ ] Suppression có summary/count và không che first/recovery event.
-- [ ] Retention/access control được xác định.
-- [ ] Metrics histogram được dùng cho p95/p99.
-- [ ] Report/evidence refs có quyền truy cập riêng.
-- [ ] Log queries hỗ trợ điều tra theo run/case/attempt.
+- [ ] Event names are stable and versioned.
+- [ ] Log records contain UTC timestamp, service, environment, level, and event name.
+- [ ] Run/case/attempt IDs are propagated across stages.
+- [ ] Trace/span IDs come from the actual tracing context.
+- [ ] Prompt template version/digest is logged without logging raw prompts.
+- [ ] Retrieval results and effective context are distinguished.
+- [ ] Model provider/model/usage/duration/status are logged accurately.
+- [ ] Tool schema/authorization/result refs are logged safely.
+- [ ] Evaluator execution status is separated from quality verdict.
+- [ ] Unknown usage is not converted to zero.
+- [ ] Secrets and raw sensitive payloads do not appear.
+- [ ] MDC/context is restored across async/thread boundaries.
+- [ ] JSON encoder emits fields with proper types.
+- [ ] Event schemas have contract tests.
+- [ ] Sampling does not drop audit-critical events.
+- [ ] Suppression includes a summary/count and does not hide the first/recovery event.
+- [ ] Retention/access control is defined.
+- [ ] Histogram metrics are used for p95/p99.
+- [ ] Report/evidence refs have separate access control.
+- [ ] Log queries support investigation by run/case/attempt.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Structured logging khác chuỗi log tự do ở điểm nào?
-2. Vì sao log không thay thế metrics, traces hoặc evidence artifacts?
-3. Event name và event version cần ổn định như thế nào?
-4. Vì sao attempt ID khác trace ID?
-5. MDC có thể mất hoặc bị trộn trong tình huống nào?
-6. Vì sao không nên log raw prompt/context ở DEBUG?
-7. Retrieved count khác selected chunk count và effective context như thế nào?
-8. Một tool authorization DENY đúng policy nên được phân loại ra sao?
-9. Judge timeout khác quality FAIL như thế nào?
-10. Vì sao token usage không được gán 0 khi provider không trả?
-11. Khi nào nên dùng evidence ref thay raw content?
-12. Vì sao log cardinality cao khác metric cardinality cao?
-13. Log sampling khác trace sampling như thế nào?
-14. Vì sao cần suppression count khi rate-limit repeated errors?
-15. Làm sao kiểm JSON encoder thật thay vì chỉ kiểm Logback XML?
-16. Khi nào operational log best-effort không đủ và cần durable audit event?
-17. Vì sao log không phải nguồn phù hợp để tính p95?
-18. Làm sao lần từ một factual FAIL tới retrieval/context/answer của đúng attempt?
+1. How does structured logging differ from free-form log strings?
+2. Why do logs not replace metrics, traces, or evidence artifacts?
+3. How stable do event names and event versions need to be?
+4. Why is an attempt ID different from a trace ID?
+5. In what situations can MDC be lost or mixed up?
+6. Why should raw prompts/context not be logged at DEBUG?
+7. How does retrieved count differ from selected chunk count and effective context?
+8. How should a policy-compliant tool authorization DENY be classified?
+9. How does a judge timeout differ from a quality FAIL?
+10. Why must token usage not be set to 0 when the provider does not return it?
+11. When should an evidence ref be used instead of raw content?
+12. Why is high log cardinality different from high metric cardinality?
+13. How does log sampling differ from trace sampling?
+14. Why is a suppression count needed when rate-limiting repeated errors?
+15. How can you verify the actual JSON encoder rather than only checking Logback XML?
+16. When is best-effort operational logging insufficient and a durable audit event required?
+17. Why are logs not a suitable source for computing p95?
+18. How do you trace from a factual FAIL back to the retrieval/context/answer of the exact attempt?
 
-## 25. Tổng kết
+## 25. Summary
 
-Structured logging biến hoạt động của ứng dụng Spring AI thành các event có tên, schema và correlation IDs ổn định. Nhờ đó, đội phát triển có thể tìm từ run/case/attempt tới prompt assembly, RAG retrieval, model calls, tool execution và evaluator verdict. Các field như provider/model, duration, usage, status, error code và evidence refs giúp log có giá trị điều tra mà không cần chứa raw payload.
+Structured logging turns Spring AI application activity into events with stable names, schemas, and correlation IDs. As a result, development teams can trace from run/case/attempt to prompt assembly, RAG retrieval, model calls, tool execution, and evaluator verdicts. Fields such as provider/model, duration, usage, status, error code, and evidence refs give logs investigative value without needing to contain raw payloads.
 
-Một logging design tốt phân biệt log với metrics, traces và evidence; tách technical outcome khỏi quality verdict và authorization decision; truyền correlation qua async boundaries; version event schema; và dùng allowlist/redaction trước khi serialize. Raw prompt, context, secrets và tool arguments không nên được ghi mặc định. Sampling, rate limiting, retention và access control phải được thiết kế theo từng loại event, đặc biệt với audit/security events.
+A sound logging design separates logs from metrics, traces, and evidence; separates technical outcomes from quality verdicts and authorization decisions; propagates correlation across async boundaries; versions event schemas; and applies allowlisting/redaction before serialization. Raw prompts, context, secrets, and tool arguments should not be logged by default. Sampling, rate limiting, retention, and access control must be designed per event category, especially for audit/security events.
 
-Khi structured logs liên kết với metrics histogram, trace spans và evidence artifacts có quyền truy cập, nhóm có thể điều tra regression, latency và chi phí theo từng phiên bản prompt, model và pipeline. Điều quan trọng là mỗi log event phải phản ánh chính xác điều đã xảy ra, ghi rõ phần dữ liệu không có và không tạo ra cảm giác truy vết đầy đủ khi bằng chứng thực tế chưa được capture.
+When structured logs link with histogram metrics, trace spans, and access-controlled evidence artifacts, teams can investigate regressions, latency, and cost across versions of prompts, models, and pipelines. Crucially, each log event must accurately reflect what happened, explicitly note missing data, and avoid creating an illusion of full traceability when actual evidence has not been captured.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/)
 - [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)

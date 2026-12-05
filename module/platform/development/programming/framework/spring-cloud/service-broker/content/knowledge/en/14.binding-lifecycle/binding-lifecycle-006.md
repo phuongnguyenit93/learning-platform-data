@@ -1,24 +1,24 @@
-# Binding không tồn tại và quy tắc phản hồi khi hủy lặp lại
+# Non-existent bindings and response rules for repeated deletions
 
-## Bối cảnh
+## Context
 
-Trong Open Service Broker API (OSB API), service binding liên kết một service instance với ứng dụng hoặc consumer cần sử dụng tài nguyên đó. Khi Platform gửi yêu cầu unbind, broker phải thu hồi credential, principal, token, mapping hoặc tài nguyên phụ đã tạo cho binding. Sau khi thu hồi thành công, binding không còn tồn tại trong mô hình nghiệp vụ của broker.
+In the Open Service Broker API (OSB API), a service binding connects a service instance with an application or consumer that needs to use that resource. When the Platform sends an unbind request, the broker must revoke credentials, principals, tokens, mappings, or auxiliary resources created for the binding. After revocation succeeds, the binding no longer exists in the broker's business model.
 
-Platform có thể gửi lại cùng một yêu cầu DELETE vì timeout, mất kết nối hoặc retry từ hàng đợi nội bộ. Broker cũng có thể nhận yêu cầu hủy sau khi binding đã được xóa bởi một lần gọi trước. Vì vậy, xử lý unbind phải phân biệt được:
+The Platform may resend the same DELETE request due to a timeout, dropped connection, or retry from an internal queue. The broker may also receive a delete request after the binding was already deleted by an earlier call. Therefore, unbind handling must distinguish among:
 
-- Binding đang tồn tại và được xóa bởi request hiện tại.
-- Binding đã bị xóa trước đó hoặc chưa từng tồn tại.
-- Binding đang được xóa bất đồng bộ.
-- Binding đang bị một thao tác khác xử lý và chưa thể hủy.
-- Broker chưa xác định được kết quả do provider hoặc mạng gặp lỗi.
+- A binding that exists and is deleted by the current request.
+- A binding that was deleted earlier or never existed.
+- A binding currently being deleted asynchronously.
+- A binding currently being processed by another operation and unable to be deleted yet.
+- An undetermined outcome due to a provider or network error.
 
-OSB API quy định rõ phản hồi cho các trường hợp này. Với DELETE binding, broker trả 200 OK khi binding được xóa bởi request hiện tại; trả 202 Accepted nếu thao tác xóa vẫn đang chạy; và trả 410 Gone nếu binding không tồn tại. Nếu request DELETE được gửi lại trong khi lần xóa bất đồng bộ đầu tiên chưa hoàn tất, broker phải tiếp tục trả 202 Accepted với operation tương ứng. Khi binding đã bị xóa xong, một DELETE tiếp theo sẽ nhận 410 Gone.
+The OSB API clearly specifies responses for these cases. For DELETE binding, the broker returns 200 OK when the binding is deleted by the current request; returns 202 Accepted if the delete operation is still running; and returns 410 Gone if the binding does not exist. If a DELETE request is resent while the first asynchronous deletion has not completed, the broker must continue returning 202 Accepted with the corresponding operation. Once the binding has finished being deleted, a subsequent DELETE will receive 410 Gone.
 
-Sự khác nhau giữa 200 và 410 là quan trọng đối với Platform. Cả hai đều cho biết không còn binding đang hoạt động, nhưng 200 xác nhận request hiện tại đã thực hiện việc xóa, còn 410 xác nhận binding đã không còn tồn tại khi broker xử lý request.
+The distinction between 200 and 410 matters to the Platform. Both indicate that an active binding no longer exists, but 200 confirms that the current request performed the deletion, whereas 410 confirms that the binding no longer existed when the broker processed the request.
 
-## 1. Hợp đồng HTTP của thao tác unbind
+## 1. HTTP contract of the unbind operation
 
-Platform yêu cầu thu hồi binding qua endpoint:
+The Platform requests binding revocation via the endpoint:
 
 ~~~http
 DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}?service_id={service_id}&plan_id={plan_id}
@@ -26,28 +26,28 @@ X-Broker-API-Version: 2.17
 Authorization: Basic <broker-credentials>
 ~~~
 
-Trong đó:
+Where:
 
-- instance_id xác định service instance đã được provision.
-- binding_id xác định binding cần thu hồi trong instance đó.
-- service_id và plan_id là query parameter bắt buộc theo hợp đồng unbind.
-- accepts_incomplete=true có thể được gửi nếu Platform chấp nhận thao tác bất đồng bộ.
+- instance_id identifies the provisioned service instance.
+- binding_id identifies the binding to revoke within that instance.
+- service_id and plan_id are required query parameters under the unbind contract.
+- accepts_incomplete=true may be sent if the Platform accepts asynchronous operations.
 
-Binding ID phải được tra cứu trong phạm vi Platform và service instance tương ứng. Không được chỉ tìm theo binding_id toàn cục rồi xóa bản ghi có cùng ID thuộc instance hoặc tenant khác. Khóa tra cứu nghiệp vụ thường gồm Platform ID, instance ID và binding ID.
+The binding ID must be looked up within the corresponding Platform and service instance scope. Do not search globally by binding_id alone and delete a record with the same ID belonging to another instance or tenant. The business lookup key typically consists of Platform ID, instance ID, and binding ID.
 
-### Các response status chính
+### Main response statuses
 
-| HTTP status | Điều kiện | Ý nghĩa với Platform |
+| HTTP status | Condition | Meaning to the Platform |
 |---|---|---|
-| 200 OK | Binding được xóa do request hiện tại | Unbind đồng bộ hoàn tất |
-| 202 Accepted | Unbind đang được xử lý | Platform tiếp tục polling last_operation |
-| 400 Bad Request | Request sai định dạng hoặc thiếu dữ liệu bắt buộc | Request không hợp lệ |
-| 401 Unauthorized | Authentication thất bại | Kiểm tra credential của Platform |
-| 410 Gone | Binding không tồn tại | Platform có thể loại binding khỏi trạng thái quản lý |
-| 422 Unprocessable Entity | AsyncRequired hoặc ConcurrencyError | Cần chấp thuận async hoặc chờ thao tác xung đột |
-| 5xx | Broker/provider gặp lỗi thực thi | Platform phải coi thao tác chưa được xác nhận thành công |
+| 200 OK | Binding was deleted by the current request | Synchronous unbind completed |
+| 202 Accepted | Unbind is in progress | Platform continues polling last_operation |
+| 400 Bad Request | Malformed request or missing required data | Invalid request |
+| 401 Unauthorized | Authentication failed | Check Platform credentials |
+| 410 Gone | Binding does not exist | Platform can remove the binding from its managed state |
+| 422 Unprocessable Entity | AsyncRequired or ConcurrencyError | Requires async acceptance or waiting for conflicting operation |
+| 5xx | Broker/provider execution error | Platform must consider the operation not confirmed as succeeded |
 
-Khi unbind thành công đồng bộ, response body theo OSB API là JSON object rỗng:
+When synchronous unbind succeeds, the response body under the OSB API is an empty JSON object:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -56,7 +56,7 @@ Content-Type: application/json
 {}
 ~~~
 
-Khi binding không tồn tại:
+When the binding does not exist:
 
 ~~~http
 HTTP/1.1 410 Gone
@@ -68,24 +68,24 @@ Content-Type: application/json
 }
 ~~~
 
-BindingDoesNotExist là error code minh họa do broker lựa chọn; OSB API yêu cầu status 410 cho trường hợp binding không tồn tại, nhưng không bắt buộc broker dùng chính chuỗi error này. Nếu trả error body, trường error và description phải tuân theo cấu trúc lỗi OSB API, không tiết lộ thông tin của binding thuộc tenant khác.
+BindingDoesNotExist is an illustrative error code chosen by the broker; the OSB API requires status 410 when a binding does not exist, though it does not mandate this exact error string. If an error body is returned, the error and description fields must conform to the OSB API error structure and not leak information about bindings belonging to another tenant.
 
-## 2. Quy tắc khi hủy lặp lại
+## 2. Rules for repeated deletions
 
-DELETE có tính idempotent ở mức hiệu ứng tài nguyên: gửi cùng một yêu cầu xóa nhiều lần không được tạo ra nhiều hiệu ứng xóa khác nhau. Tuy nhiên, response status có thể khác nhau theo trạng thái binding tại thời điểm xử lý từng request.
+DELETE is idempotent at the resource-effect level: sending the same delete request multiple times must not produce multiple different deletion effects. However, the response status can differ depending on the binding's state at the time each request is processed.
 
-### Lần đầu xóa thành công, lần sau binding đã vắng mặt
+### First deletion succeeds, subsequent call finds binding absent
 
-Giả sử binding bind-api đang tồn tại:
+Suppose binding bind-api exists:
 
-1. Platform gửi DELETE bind-api.
-2. Broker thu hồi credential và tài nguyên gắn với binding.
-3. Broker xác minh credential không còn hiệu lực và cập nhật binding thành REVOKED/DELETED.
-4. Broker trả 200 OK vì binding được xóa do request hiện tại.
-5. Platform hoặc proxy gửi lại cùng DELETE sau khi lần đầu đã hoàn tất.
-6. Broker xác định binding không còn tồn tại và trả 410 Gone.
+1. Platform sends DELETE bind-api.
+2. Broker revokes credentials and resources attached to the binding.
+3. Broker verifies credentials are no longer valid and updates the binding to REVOKED/DELETED.
+4. Broker returns 200 OK because the binding was deleted by the current request.
+5. Platform or proxy resends the same DELETE after the first call completed.
+6. Broker determines the binding no longer exists and returns 410 Gone.
 
-Response 410 trong lần gọi sau không có nghĩa broker gặp lỗi. Nó biểu thị trạng thái mà Platform yêu cầu đã đạt được: binding không còn tồn tại.
+A 410 response on the subsequent call does not mean the broker encountered an error. It indicates that the state requested by the Platform has already been reached: the binding no longer exists.
 
 ~~~mermaid
 sequenceDiagram
@@ -95,37 +95,26 @@ sequenceDiagram
     participant I as Provider
 
     P->>B: DELETE binding bind-api
-    B->>DB: Tìm binding đang hoạt động
-    DB-->>B: Binding tồn tại
+    B->>DB: Find active binding
+    DB-->>B: Binding exists
     B->>I: Revoke credential / delete principal
-    I-->>B: Thu hồi thành công
-    B->>DB: Đánh dấu binding đã xóa
+    I-->>B: Revocation succeeds
+    B->>DB: Mark binding as deleted
     B-->>P: 200 OK {}
-    Note over P,B: Platform gửi lại DELETE sau khi hoàn tất
+    Note over P,B: Platform resends DELETE after completion
     P->>B: DELETE binding bind-api
-    B->>DB: Tra cứu binding
-    DB-->>B: Không còn binding
+    B->>DB: Look up binding
+    DB-->>B: Binding no longer exists
     B-->>P: 410 Gone
 ~~~
 
-Không nên trả 200 cho mọi DELETE lặp chỉ vì muốn làm cho response giống nhau. Hợp đồng OSB API phân biệt rõ trường hợp request hiện tại đã xóa binding với trường hợp binding không tồn tại; Platform dựa vào 410 để đồng bộ trạng thái đã mất khỏi cơ sở dữ liệu quản lý của nó.
+Do not return 200 for every repeated DELETE merely to make responses look uniform. The OSB API contract clearly distinguishes when the current request deleted the binding from when the binding does not exist; the Platform relies on 410 to synchronize the removed state out of its management database.
 
-### Lần xóa đầu tiên vẫn đang chạy
+### First deletion is still running
 
-Nếu broker xử lý unbind bất đồng bộ và request đầu tiên đã trả 202 Accepted, Platform có thể gửi lại DELETE trước khi worker hoàn tất. Trong trường hợp đó, OSB API yêu cầu broker tiếp tục trả 202 Accepted, không được trả 200 OK.
+If the broker handles unbind asynchronously and the first request returned 202 Accepted, the Platform may resend DELETE before the worker finishes. In that case, the OSB API requires the broker to keep returning 202 Accepted, not 200 OK.
 
-Operation trong response lặp phải khớp với operation đã trả cho request ban đầu. Điều này giúp Platform polling đúng công việc đang chạy, tránh tạo operation thứ hai cho cùng binding.
-
-~~~http
-HTTP/1.1 202 Accepted
-Content-Type: application/json
-
-{
-  "operation": "unbind-7f31a9"
-}
-~~~
-
-Nếu Platform gửi lại DELETE trong lúc operation này còn pending, broker trả lại 202 cùng operation ID:
+The operation in the repeated response must match the operation returned for the initial request. This helps the Platform poll the exact running job and avoids creating a second operation for the same binding.
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -136,75 +125,86 @@ Content-Type: application/json
 }
 ~~~
 
-Sau khi thao tác hoàn tất, một DELETE mới sẽ thấy binding không còn tồn tại và trả 410 Gone. Không trả 200 cho request lặp trong khi thao tác đầu tiên vẫn đang chạy, vì điều đó khiến Platform tin rằng việc xóa đã hoàn tất dù provider vẫn có thể đang giữ credential hoặc principal.
+If the Platform resends DELETE while this operation is still pending, the broker returns 202 again with the same operation ID:
 
-### Ma trận quyết định
+~~~http
+HTTP/1.1 202 Accepted
+Content-Type: application/json
 
-| Trạng thái broker khi nhận DELETE | Hành động | Response |
+{
+  "operation": "unbind-7f31a9"
+}
+~~~
+
+After the operation completes, a new DELETE sees that the binding no longer exists and returns 410 Gone. Do not return 200 for a repeated request while the first operation is still running, because that leads the Platform to believe deletion is complete even though the provider might still hold credentials or principals.
+
+### Decision matrix
+
+| Broker state when receiving DELETE | Action | Response |
 |---|---|---|
-| ACTIVE, xóa hoàn tất ngay | Thu hồi và xác minh tài nguyên | 200 OK |
-| ACTIVE, cần xử lý nền và Platform chấp thuận | Tạo operation và worker | 202 Accepted |
-| REVOKING, cùng operation đang chạy | Trả operation hiện có | 202 Accepted |
-| REVOKED/DELETED, không còn binding | Không tạo side effect mới | 410 Gone |
-| Đang có operation khác và không thể nhận unbind | Không sửa trạng thái | 422 ConcurrencyError |
-| Cần async nhưng request không chấp thuận | Không nhận công việc nền | 422 AsyncRequired |
-| Provider/network không xác định được kết quả | Reconcile hoặc báo lỗi tạm thời | 5xx phù hợp |
+| ACTIVE, deleted immediately | Revoke and verify resources | 200 OK |
+| ACTIVE, background processing needed and Platform accepts | Create operation and worker | 202 Accepted |
+| REVOKING, same operation running | Return existing operation | 202 Accepted |
+| REVOKED/DELETED, binding gone | Produce no new side effects | 410 Gone |
+| Another operation active and unbind cannot be accepted | Do not modify state | 422 ConcurrencyError |
+| Async required but request does not accept | Do not accept background work | 422 AsyncRequired |
+| Provider/network outcome unknown | Reconcile or report temporary error | Appropriate 5xx |
 
-## 3. Binding không tồn tại khác với lỗi provider
+## 3. Non-existent binding differs from provider error
 
-Một broker không nên coi mọi trường hợp không đọc được binding là binding đã bị xóa. Các nguyên nhân sau cần được phân biệt:
+A broker should not treat every failure to read a binding as meaning the binding has been deleted. The following causes must be distinguished:
 
-- **Không có bản ghi binding:** broker xác định binding không tồn tại trong phạm vi Platform/instance.
-- **Provider xác nhận principal đã bị xóa:** bước thu hồi có thể được xem là đã hoàn tất nếu broker đã xác minh các tài nguyên liên quan đều không còn.
-- **Provider timeout:** chưa biết lệnh xóa có được thực hiện hay không.
-- **Provider trả lỗi quyền:** broker chưa có quyền thu hồi; binding có thể vẫn đang hoạt động.
-- **Database broker tạm thời không truy cập được:** không thể xác định trạng thái nội bộ.
-- **Binding ID thuộc instance khác:** request không được phép xóa binding đó; không tiết lộ thông tin cross-tenant.
+- **No binding record:** the broker determines the binding does not exist within the Platform/instance scope.
+- **Provider confirms principal already deleted:** the revocation step can be considered complete once the broker verifies all related resources are gone.
+- **Provider timeout:** it is unknown whether the delete command was executed.
+- **Provider returns permission error:** the broker lacks permission to revoke; the binding may still be active.
+- **Broker database temporarily unreachable:** internal state cannot be determined.
+- **Binding ID belongs to another instance:** the request is not permitted to delete that binding; do not disclose cross-tenant information.
 
-Chỉ trả 410 khi broker có đủ căn cứ xác định binding không tồn tại. Nếu provider timeout hoặc trạng thái không rõ, không được suy diễn rằng tài nguyên đã biến mất. Hãy giữ trạng thái cần reconcile và trả lỗi phù hợp để Platform tiếp tục ghi nhận binding.
+Return 410 only when the broker has sufficient basis to determine the binding does not exist. If the provider times out or the state is unknown, do not infer that the resource has vanished. Preserve a state requiring reconciliation and return an appropriate error so the Platform continues tracking the binding.
 
-### Phân biệt các endpoint GET
+### Distinguishing GET endpoints
 
-OSB API có các ngữ cảnh khác nhau cho status 404 và 410:
+The OSB API defines different contexts for statuses 404 and 410:
 
-| Endpoint | Binding không tồn tại | Ý nghĩa |
+| Endpoint | Non-existent binding | Meaning |
 |---|---|---|
-| DELETE binding | 410 Gone | Binding cần xóa đã không tồn tại |
-| GET binding (nếu broker hỗ trợ fetch) | 404 Not Found | Không tìm thấy binding để đọc hoặc binding operation vẫn đang xử lý |
-| GET binding last_operation | 404 Not Found | Binding được yêu cầu polling không tồn tại |
-| GET binding last_operation cho async delete | Có thể trả 410 Gone | Chỉ dùng cho thao tác xóa bất đồng bộ; Platform phải coi là xóa thành công |
+| DELETE binding | 410 Gone | The binding to delete no longer exists |
+| GET binding (if broker supports fetch) | 404 Not Found | Binding not found to read, or binding operation is still processing |
+| GET binding last_operation | 404 Not Found | The binding requested for polling does not exist |
+| GET binding last_operation for async delete | May return 410 Gone | Used only for asynchronous delete; Platform must treat it as deletion succeeded |
 
-Không dùng status của GET fetch để thay thế status của DELETE. Đặc biệt, 404 ở endpoint retrieve không có cùng ý nghĩa hợp đồng với 410 ở endpoint unbind.
+Do not substitute the status of GET fetch for the status of DELETE. Specifically, 404 on the retrieve endpoint does not carry the same contractual meaning as 410 on the unbind endpoint.
 
-## 4. Hủy binding khi thao tác tạo binding đang chạy
+## 4. Deleting a binding while binding creation is running
 
-Có một tình huống đặc biệt: Platform gửi DELETE trong lúc broker vẫn đang tạo binding. Ví dụ, provider đã bắt đầu tạo database role nhưng response PUT chưa được trả về, hoặc worker đang phát hành token và lưu binding record.
+There is a special scenario: the Platform sends DELETE while the broker is still creating the binding. For example, the provider has started creating a database role but the PUT response has not yet been returned, or a worker is issuing a token and saving the binding record.
 
-OSB API quy định rằng nếu broker chấp nhận yêu cầu xóa binding trong lúc binding đang được tạo, broker phải dừng quá trình tạo hiện tại và bắt đầu xóa các tài nguyên liên quan đến binding đó. Mục tiêu là tránh để binding xuất hiện sau khi Platform đã yêu cầu hủy.
+The OSB API specifies that if a broker accepts a delete binding request while the binding is being created, the broker must stop the ongoing creation process and begin deleting the resources associated with that binding. The goal is to prevent a binding from appearing after the Platform has already requested its deletion.
 
-Broker cần:
+The broker must:
 
-1. Đánh dấu binding hoặc operation hiện tại ở trạng thái cancellation requested.
-2. Ngăn các bước tạo mới tiếp tục phát hành credential hoặc resource.
-3. Chờ hoặc phối hợp với worker đang tạo để xác định side effect đã thực hiện.
-4. Thu hồi mọi principal, token, mapping hoặc secret đã tạo.
-5. Xác minh không còn khả năng sử dụng binding.
-6. Hoàn tất thao tác hủy và lưu trạng thái cuối.
+1. Mark the binding or current operation as cancellation requested.
+2. Prevent subsequent creation steps from continuing to issue credentials or resources.
+3. Wait for or coordinate with the creation worker to determine what side effects occurred.
+4. Revoke any principals, tokens, mappings, or secrets already created.
+5. Verify the binding can no longer be used.
+6. Finalize the deletion operation and save the terminal state.
 
-Nếu unbind được xử lý bất đồng bộ, last_operation của binding nên phản ánh trạng thái delete request, trừ khi broker trả operation ID khác theo hợp đồng. Nếu hủy đồng bộ trong khi create đang chạy, last_operation nên phản ánh create request đã thất bại.
+If unbind is handled asynchronously, the binding's last_operation should reflect the delete request state, unless the broker returns a different operation ID per the contract. If cancelled synchronously while create is running, last_operation should reflect that the create request failed.
 
-Nếu binding đang bị một operation khác xử lý và broker không thể chấp nhận unbind ở thời điểm đó, broker trả 422 với error ConcurrencyError. Đây là điều kiện xung đột, khác với AsyncRequired:
+If the binding is being processed by another operation and the broker cannot accept unbind at that moment, the broker returns 422 with the ConcurrencyError error. This is a conflict condition, distinct from AsyncRequired:
 
-| Error | Nguyên nhân | Hành động Platform |
+| Error | Cause | Platform action |
 |---|---|---|
-| AsyncRequired | Broker chỉ có thể unbind bất đồng bộ nhưng request không có accepts_incomplete=true | Gửi lại request với accepts_incomplete=true nếu Platform hỗ trợ |
-| ConcurrencyError | Binding đang được operation khác xử lý và broker không thể nhận unbind lúc này | Chờ operation hiện tại kết thúc rồi thử lại |
+| AsyncRequired | Broker can only unbind asynchronously, but request lacks accepts_incomplete=true | Resend request with accepts_incomplete=true if Platform supports it |
+| ConcurrencyError | Binding is being processed by another operation and broker cannot accept unbind now | Wait for the current operation to finish, then retry |
 
-Không dùng ConcurrencyError để thay thế việc hủy create đang chạy nếu broker đã chấp nhận khả năng dừng create và thu hồi tài nguyên theo yêu cầu OSB API.
+Do not use ConcurrencyError to avoid cancelling an ongoing create if the broker has accepted the capability to halt creation and revoke resources per OSB API requirements.
 
-## 5. Xử lý unbind bất đồng bộ và polling
+## 5. Asynchronous unbind handling and polling
 
-Nếu thao tác thu hồi cần thời gian, Platform gửi accepts_incomplete=true. Broker ghi operation bền vững và trả 202 Accepted. Response có thể chứa operation ID:
+If revocation takes time, the Platform sends accepts_incomplete=true. The broker durably records the operation and returns 202 Accepted. The response may include an operation ID:
 
 ~~~http
 DELETE /v2/service_instances/db-42/service_bindings/app-17?service_id=postgres&plan_id=standard&accepts_incomplete=true HTTP/1.1
@@ -225,7 +225,7 @@ GET /v2/service_instances/db-42/service_bindings/app-17/last_operation?service_i
 X-Broker-API-Version: 2.17
 ~~~
 
-Response đang chạy:
+In-progress response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -238,7 +238,7 @@ Retry-After: 5
 }
 ~~~
 
-Response kết thúc:
+Terminal response:
 
 ~~~json
 {
@@ -247,23 +247,23 @@ Response kết thúc:
 }
 ~~~
 
-Last operation của binding có thể trả 410 Gone cho thao tác xóa bất đồng bộ. Trên endpoint polling này, 410 chỉ phù hợp với async delete; Platform phải coi response đó là thành công và xóa binding khỏi database quản lý. Không trả 410 cho polling của thao tác create binding, vì Platform có thể hiểu sai rằng binding đã bị xóa.
+The binding's last_operation may return 410 Gone for an asynchronous delete operation. On this polling endpoint, 410 is appropriate only for async delete; the Platform must treat that response as success and remove the binding from its management database. Do not return 410 when polling a create binding operation, as the Platform might misinterpret that the binding was deleted.
 
-Phân biệt:
+Distinction:
 
-- DELETE trả 410: binding không tồn tại tại thời điểm nhận yêu cầu xóa.
-- GET last_operation trả 410: broker dùng tín hiệu hoàn tất dành riêng cho async delete; Platform phải coi việc xóa là thành công.
-- GET last_operation trả 200 với state succeeded: operation hoàn tất và Platform dừng polling.
-- GET last_operation trả 200 với state in progress: Platform tiếp tục polling theo chính sách.
-- GET last_operation trả 200 với state failed: Platform dừng polling và có thể cần orphan mitigation.
+- DELETE returns 410: the binding did not exist at the time the delete request was received.
+- GET last_operation returns 410: the broker uses a completion signal dedicated to async delete; the Platform must consider the deletion successful.
+- GET last_operation returns 200 with state succeeded: the operation completed and the Platform stops polling.
+- GET last_operation returns 200 with state in progress: the Platform continues polling per policy.
+- GET last_operation returns 200 with state failed: the Platform stops polling and may require orphan mitigation.
 
-Nếu broker trả operation ID trong response 202, Platform phải gửi lại đúng operation trong query parameter của last_operation. Nếu broker không trả operation ID, chỉ một async operation được hỗ trợ tại một thời điểm cho binding theo quy tắc của OSB API. Vì vậy, trả ID ổn định thường giúp quản lý retry và polling rõ ràng hơn.
+If the broker returns an operation ID in the 202 response, the Platform must pass that exact operation back in the query parameter of last_operation. If the broker does not return an operation ID, only one async operation is supported at a time for the binding per OSB API rules. Returning a stable ID therefore usually makes retry and polling management clearer.
 
-## 6. Thiết kế trạng thái binding và tombstone
+## 6. Binding state and tombstone design
 
-Để xử lý request lặp, broker cần lưu vòng đời binding bền vững. Không nên xóa ngay mọi dấu vết trong database khi provider đã thu hồi credential, vì Platform có thể gửi lại DELETE hoặc polling operation sau đó.
+To handle repeated requests, the broker must durably persist the binding lifecycle. Do not immediately delete every trace from the database once the provider revokes credentials, because the Platform may resend DELETE or poll the operation afterward.
 
-Mô hình tham khảo:
+Reference model:
 
 ~~~text
 ServiceBinding
@@ -294,42 +294,42 @@ BindingOperation
   completedAt
 ~~~
 
-Các trạng thái có thể gồm:
+Possible states include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| CREATING | Đang tạo principal hoặc credential |
-| ACTIVE | Binding đã sẵn sàng sử dụng |
-| REVOKING | Đang thu hồi tài nguyên |
-| REVOKED | Credential và tài nguyên binding đã được thu hồi |
-| FAILED | Có lỗi chưa thể tự phục hồi |
-| RECONCILING | Đang đối chiếu trạng thái broker với provider |
+| CREATING | Creating principal or credentials |
+| ACTIVE | Binding is ready for use |
+| REVOKING | Revoking resources |
+| REVOKED | Credentials and binding resources have been revoked |
+| FAILED | Unrecovered error encountered |
+| RECONCILING | Reconciling broker state with provider |
 
-Tombstone là bản ghi tối thiểu cho binding đã xóa. Nó giữ binding ID, phạm vi Platform/instance, thời điểm xóa và operation cuối trong thời hạn phù hợp. Tombstone giúp:
+A tombstone is a minimal record for a deleted binding. It retains the binding ID, Platform/instance scope, deletion timestamp, and last operation for an appropriate retention period. Tombstones help:
 
-- Phân biệt binding đã bị xóa với bản ghi chưa từng được tạo.
-- Nhận diện request DELETE lặp.
-- Trả trạng thái nhất quán cho polling sau khi provider resource đã biến mất.
-- Ngăn một worker cũ tạo lại binding sau khi yêu cầu hủy đã được chấp nhận.
-- Hỗ trợ audit và điều tra sự cố.
+- Distinguish a deleted binding from a record that was never created.
+- Recognize repeated DELETE requests.
+- Return consistent state to polling after the provider resource is gone.
+- Prevent an old worker from recreating the binding after a delete request has been accepted.
+- Support auditing and incident investigation.
 
-Tombstone không được giữ secret đã thu hồi. Secret reference có thể được xóa hoặc vô hiệu hóa sau khi các bước audit/retention bắt buộc hoàn tất. Thời gian giữ tombstone phải đủ để xử lý retry và polling muộn, nhưng cũng cần giới hạn để tránh tăng dữ liệu vô hạn.
+Tombstones must not retain revoked secrets. The secret reference can be deleted or disabled once mandatory audit/retention steps finish. Tombstone retention must be long enough to handle retries and late polling, while bounded to avoid unbounded data growth.
 
-## 7. Idempotency và xử lý đồng thời
+## 7. Idempotency and concurrency handling
 
-Idempotency của unbind không chỉ là kiểm tra xem bản ghi có tồn tại hay không. Broker phải bảo đảm nhiều request đồng thời hoặc nhiều worker retry không cùng thu hồi, xóa hoặc ghi trạng thái mâu thuẫn.
+Unbind idempotency is not just checking whether a record exists. The broker must ensure concurrent requests or multiple retrying workers do not simultaneously revoke, delete, or write conflicting states.
 
-### Khóa nghiệp vụ
+### Business key
 
-Khóa duy nhất nên bao gồm:
+The unique key should include:
 
 - Platform ID.
 - Service instance ID.
 - Binding ID.
 
-Ràng buộc unique ở database ngăn hai binding record trùng trong cùng phạm vi. Mọi thao tác đọc, thu hồi và ghi trạng thái phải dùng cùng khóa này.
+A unique constraint in the database prevents two duplicate binding records within the same scope. Every read, revoke, and state write must use this same key.
 
-### Quy tắc theo trạng thái
+### State-based rules
 
 ~~~text
 unbind(platform, instance, binding):
@@ -357,11 +357,11 @@ unbind(platform, instance, binding):
     return OK
 ~~~
 
-Đây là pseudocode mô tả chính sách; triển khai thực tế phải xử lý riêng nhánh provider timeout và kết quả không xác định. Không được chuyển sang REVOKED chỉ vì worker đã gửi request tới provider.
+This pseudocode illustrates policy; a real implementation must explicitly handle the provider timeout and unknown-outcome branches. Never transition to REVOKED merely because a worker sent a request to the provider.
 
-### Compare-and-set và lease
+### Compare-and-set and leases
 
-Khi nhiều replica broker nhận cùng DELETE, chỉ một replica nên được quyền chuyển binding từ ACTIVE sang REVOKING. Có thể dùng optimistic locking với version column, row-level lock hoặc thao tác update có điều kiện:
+When multiple broker replicas receive the same DELETE, only one replica should earn the right to transition the binding from ACTIVE to REVOKING. You can use optimistic locking with a version column, row-level locking, or a conditional update:
 
 ~~~sql
 UPDATE service_binding
@@ -374,75 +374,75 @@ WHERE platform_id = :platform_id
   AND version = :expected_version;
 ~~~
 
-Nếu số hàng được cập nhật bằng 0, replica phải đọc lại trạng thái. Có thể binding đã bị xóa, đang được replica khác xử lý hoặc đã chuyển sang operation khác. Không gọi provider trước khi giành được quyền xử lý.
+If the updated row count is 0, the replica must re-read the state. The binding may already be deleted, being processed by another replica, or moved to another operation. Never call the provider before winning the right to process.
 
-Nếu dùng distributed lock có lease, nên có fencing token hoặc generation để worker cũ không thể ghi đè trạng thái sau khi lease hết hạn và worker mới đã tiếp quản.
+If using a distributed lock with a lease, include a fencing token or generation so an old worker cannot overwrite state after its lease expires and a new worker takes over.
 
-## 8. Thu hồi tài nguyên provider an toàn
+## 8. Safely revoking provider resources
 
-Một binding có thể tạo nhiều tài nguyên: database login, role, token, secret, network rule, service account hoặc mapping ở gateway. Unbind phải thu hồi toàn bộ tài nguyên mà broker đã tạo cho binding.
+A binding can create multiple resources: database login, role, token, secret, network rule, service account, or gateway mapping. Unbind must revoke all resources the broker created for the binding.
 
-Thứ tự có thể là:
+A possible order is:
 
-1. Đánh dấu binding REVOKING để ngăn cấp phát hoặc sử dụng thêm.
-2. Vô hiệu hóa credential/token để ngăn kết nối mới.
-3. Thu hồi mapping, role, user hoặc service account.
-4. Kết thúc session đang hoạt động nếu provider yêu cầu.
-5. Xóa network rule hoặc tài nguyên phụ thuộc.
-6. Xác minh credential không còn được chấp nhận.
-7. Xóa secret material hoặc vô hiệu hóa secret reference.
-8. Ghi tombstone và kết thúc operation.
+1. Mark the binding REVOKING to prevent further provisioning or usage.
+2. Disable credentials/tokens to block new connections.
+3. Revoke mappings, roles, users, or service accounts.
+4. Terminate active sessions if required by the provider.
+5. Delete network rules or dependent resources.
+6. Verify credentials are no longer accepted.
+7. Delete secret material or disable the secret reference.
+8. Write the tombstone and finish the operation.
 
-Thứ tự chính xác tùy provider. Với database, có thể cần revoke login trước, terminate session, chuyển ownership object rồi mới drop role. Với Kubernetes, có thể xóa Secret, RoleBinding, ServiceAccount hoặc custom resource theo dependency. Với gateway, có thể revoke token mapping trước khi thu hồi backend identity.
+Exact ordering depends on the provider. With databases, you may need to revoke login first, terminate sessions, transfer object ownership, and then drop the role. With Kubernetes, you may delete Secrets, RoleBindings, ServiceAccounts, or custom resources according to dependencies. With a gateway, you may revoke token mappings before revoking the backend identity.
 
-### Provider trả “not found”
+### Provider returns "not found"
 
-Nếu provider trả 404/NotFound cho principal mà broker định xóa, broker có thể xem bước xóa đó đã đạt trạng thái mong muốn sau khi xác minh đúng resource identity. Đây là tính idempotent của bước cleanup: xóa một principal đã không còn tồn tại không cần tạo ra lỗi vĩnh viễn.
+If the provider returns 404/NotFound for the principal the broker intends to delete, the broker can treat that deletion step as having reached the desired state after verifying the exact resource identity. This is the idempotency of the cleanup step: deleting a principal that no longer exists should not produce a permanent error.
 
-Tuy nhiên, không được coi mọi lỗi 404 từ provider là thành công. Cần xác minh:
+However, do not treat every 404 error from the provider as success. Verify:
 
-- Đúng provider account/cluster/project.
-- Đúng resource tag gắn với Platform, instance và binding.
-- Không có một principal khác cùng tên thuộc binding khác.
-- Không còn credential hoặc token phụ vẫn có hiệu lực.
+- The right provider account/cluster/project.
+- The right resource tag attached to Platform, instance, and binding.
+- No other principal with the same name belongs to another binding.
+- No secondary credentials or tokens remain valid.
 
 ### Provider timeout
 
-Nếu request xóa timeout, broker không biết provider đã xóa principal hay chưa. Hãy giữ REVOKING hoặc chuyển RECONCILING, sau đó truy vấn trạng thái provider. Nếu principal đã biến mất, hoàn tất tombstone. Nếu vẫn tồn tại, retry thao tác xóa theo idempotency policy. Nếu không xác định được trạng thái, không trả 410 chỉ để kết thúc retry.
+If the delete request times out, the broker does not know whether the provider deleted the principal. Keep REVOKING or transition to RECONCILING, then query provider state. If the principal is gone, finalize the tombstone. If it still exists, retry the delete operation per idempotency policy. If the state cannot be determined, do not return 410 merely to end retries.
 
-## 9. Binding không tồn tại và ranh giới bảo mật
+## 9. Non-existent bindings and security boundaries
 
-Broker thường phục vụ nhiều Platform và tenant. Một binding ID có thể trùng giữa hai Platform hoặc hai instance khác nhau. Vì vậy, phản hồi 410 phải dựa trên lookup trong đúng phạm vi.
+A broker typically serves multiple Platforms and tenants. A binding ID may collide between two different Platforms or two different instances. Therefore, a 410 response must be based on a lookup in the proper scope.
 
-Các nguyên tắc:
+Principles:
 
-- Xác thực caller trước khi tra cứu binding.
-- Kiểm tra Platform/tenant scope và quyền thao tác trên instance.
-- Dùng composite key khi tra cứu binding.
-- Không trả thông tin về principal, username hoặc consumer thuộc binding khác.
-- Không xóa tài nguyên chỉ dựa trên binding ID do request gửi nếu chưa xác minh owner tag.
-- Không đưa secret hoặc provider response thô vào error description.
-- Ghi audit request identity, binding ID đã che phù hợp, operation ID và kết quả thu hồi.
+- Authenticate the caller before looking up the binding.
+- Check Platform/tenant scope and permissions to operate on the instance.
+- Use the composite key when looking up the binding.
+- Do not return information about principals, usernames, or consumers belonging to another binding.
+- Do not delete resources based solely on a request-supplied binding ID without verifying the owner tag.
+- Do not include secrets or raw provider responses in error descriptions.
+- Audit request identity, appropriately masked binding ID, operation ID, and revocation outcome.
 
-Nếu caller đã xác thực nhưng binding không tồn tại trong phạm vi được phép, trả 410 theo hợp đồng unbind mà không tiết lộ liệu một binding cùng ID có tồn tại ở tenant khác hay không.
+If the caller is authenticated but the binding does not exist within the permitted scope, return 410 per the unbind contract without disclosing whether a binding with the same ID exists in another tenant.
 
-## 10. Tích hợp với Spring Cloud Open Service Broker
+## 10. Integrating with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction cho binding lifecycle. Ứng dụng triển khai service xử lý delete binding, nhận request model và điều phối application service. Tên method, exception và response type cần đối chiếu với phiên bản dependency đang dùng.
+Spring Cloud Open Service Broker provides abstractions for the binding lifecycle. The application implements the service handling delete binding, receives the request model, and orchestrates the application service. Exact method names, exceptions, and response types must be verified against the dependency version in use.
 
-Nên phân lớp:
+Recommended layering:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB binding service | Nhận delete request và chuyển dữ liệu sang use case |
-| Binding application service | Kiểm tra binding state, owner và operation hiện tại |
-| Revocation policy | Chọn thứ tự thu hồi và xử lý retry |
-| Binding repository | Lưu trạng thái, version và tombstone |
-| Operation repository/outbox | Lưu tiến trình bất đồng bộ bền vững |
-| Provider adapter | Revoke credential, principal và resource phụ |
-| Last operation service | Trả tiến trình unbind cho Platform |
+| OSB binding service | Receives delete requests and passes data to use cases |
+| Binding application service | Checks binding state, owner, and active operations |
+| Revocation policy | Chooses revocation order and handles retries |
+| Binding repository | Stores state, version, and tombstones |
+| Operation repository/outbox | Durably persists asynchronous progress |
+| Provider adapter | Revokes credentials, principals, and auxiliary resources |
+| Last operation service | Returns unbind progress to the Platform |
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 DeleteBindingResult unbind(UnbindCommand command) {
@@ -494,92 +494,92 @@ DeleteBindingResult unbind(UnbindCommand command) {
 }
 ~~~
 
-Đây là pseudocode mô tả quyết định nghiệp vụ, không phải chữ ký API chính xác của Spring Cloud Open Service Broker. Việc reserve và kiểm tra accepts_incomplete phải được tổ chức trong transaction để tránh hai request cùng tạo operation. Nếu async không được chấp thuận, rollback reservation và không để lại outbox event hay side effect.
+This is pseudocode illustrating business decisions, not exact Spring Cloud Open Service Broker API signatures. Reserving revocation and checking accepts_incomplete must be organized in a transaction to prevent two requests from creating operations concurrently. If async is not accepted, roll back the reservation and leave no outbox event or side effects.
 
-### Ánh xạ lỗi
+### Error mapping
 
-- Binding không tồn tại: ánh xạ sang HTTP 410 Gone theo hợp đồng unbind.
-- Đã xóa trước đó: vẫn là binding không tồn tại, trả 410.
-- Cùng operation đang chạy: trả 202 và cùng operation ID.
-- Chỉ hỗ trợ async nhưng request không chấp thuận: 422 với error AsyncRequired.
-- Operation khác khiến không thể unbind: 422 với error ConcurrencyError.
-- Provider timeout hoặc lỗi không xác định: trả lỗi thực thi phù hợp, giữ trạng thái để reconcile.
+- Binding does not exist: map to HTTP 410 Gone per the unbind contract.
+- Previously deleted: still a non-existent binding, return 410.
+- Same operation running: return 202 and the same operation ID.
+- Only async supported but request does not accept: 422 with error AsyncRequired.
+- Another operation prevents unbind: 422 with error ConcurrencyError.
+- Provider timeout or unknown error: return an appropriate execution error and preserve state for reconciliation.
 
-Không nên tự tạo controller trùng endpoint mà framework đã đăng ký. Dùng exception mapping hoặc response handling được hỗ trợ bởi phiên bản framework để status code và JSON error body tuân thủ OSB API.
+Do not create a custom controller duplicating endpoints already registered by the framework. Use the exception mapping or response handling supported by your framework version so status codes and JSON error bodies conform to the OSB API.
 
-## 11. Kiểm thử các trường hợp hủy lặp lại
+## 11. Testing repeated deletion scenarios
 
-Kiểm thử cần bao phủ status code, operation ID, trạng thái database và provider resource. Chỉ kiểm tra response HTTP là chưa đủ.
+Tests must cover status codes, operation IDs, database state, and provider resources. Checking only the HTTP response is insufficient.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Xóa binding đang ACTIVE, provider thành công | 200 OK, body {} và binding được đánh dấu REVOKED |
-| Xóa binding không tồn tại | 410 Gone |
-| DELETE lần hai sau khi xóa đồng bộ hoàn tất | 410 Gone, không gọi provider lần nữa |
-| DELETE lặp trong khi async unbind đang chạy | 202 Accepted với cùng operation ID |
-| DELETE sau khi async unbind hoàn tất | 410 Gone |
-| Async unbind nhưng thiếu accepts_incomplete=true | 422 AsyncRequired, không tạo operation hoặc side effect |
-| Binding đang có operation không tương thích | 422 ConcurrencyError |
-| Provider trả NotFound cho principal đã được xác minh | Cleanup step được coi là hoàn tất |
-| Provider timeout sau lệnh revoke | Giữ trạng thái chưa xác định và reconcile |
-| Broker restart khi REVOKING | Worker tiếp tục từ operation/checkpoint |
-| Hai replica nhận DELETE đồng thời | Chỉ một replica giành reservation và thực hiện cleanup |
-| Binding ID trùng ở hai tenant | Chỉ binding trong đúng scope bị ảnh hưởng |
-| GET last_operation cho async delete trả 410 | Platform coi là thành công và loại binding |
-| GET last_operation cho create trả 410 | Không dùng như tín hiệu thành công; xử lý theo contract |
-| Unbind trong lúc create đang chạy | Create bị dừng và tài nguyên đã tạo được thu hồi |
+| Delete ACTIVE binding, provider succeeds | 200 OK, body {} and binding marked REVOKED |
+| Delete non-existent binding | 410 Gone |
+| Second DELETE after synchronous deletion completes | 410 Gone, provider not called again |
+| Repeated DELETE while async unbind is running | 202 Accepted with the same operation ID |
+| DELETE after async unbind completes | 410 Gone |
+| Async unbind without accepts_incomplete=true | 422 AsyncRequired, no operation or side effects created |
+| Binding has an incompatible active operation | 422 ConcurrencyError |
+| Provider returns NotFound for verified principal | Cleanup step considered complete |
+| Provider times out after revoke command | Preserve unknown state and reconcile |
+| Broker restarts while REVOKING | Worker resumes from operation/checkpoint |
+| Two replicas receive DELETE concurrently | Only one replica wins reservation and executes cleanup |
+| Duplicate binding ID across two tenants | Only the binding in the proper scope is affected |
+| GET last_operation for async delete returns 410 | Platform treats as success and removes binding |
+| GET last_operation for create returns 410 | Not treated as success signal; handle per contract |
+| Unbind while create is running | Create is halted and created resources are revoked |
 
-### Kiểm thử không xóa nhầm binding
+### Testing against deleting the wrong binding
 
-Tạo hai binding có cùng binding ID nhưng khác Platform hoặc instance scope. Gửi DELETE cho một binding và xác nhận:
+Create two bindings with the same binding ID but different Platform or instance scopes. Send DELETE for one binding and confirm:
 
-1. Chỉ principal có owner tag đúng bị thu hồi.
-2. Binding còn lại vẫn hoạt động.
-3. Response không tiết lộ dữ liệu của binding còn lại.
-4. Tombstone được ghi dưới đúng composite key.
+1. Only the principal with the matching owner tag is revoked.
+2. The remaining binding continues operating.
+3. The response discloses no data from the remaining binding.
+4. The tombstone is written under the exact composite key.
 
-### Kiểm thử provider timeout
+### Testing provider timeouts
 
-Giả lập provider đã thực hiện revoke nhưng response bị mất. Khi worker retry, adapter phải đọc trạng thái provider, nhận diện principal đã biến mất và hoàn tất cleanup mà không tạo principal mới hoặc báo lỗi sai. Cũng cần kiểm thử trường hợp provider chưa thực hiện revoke để worker tiếp tục thử lại.
+Simulate the provider executing revocation while the response is lost. When the worker retries, the adapter must read provider state, detect that the principal is gone, and finish cleanup without creating a new principal or reporting a false error. Also test the case where the provider has not yet revoked so the worker continues retrying.
 
-## 12. Quan sát và vận hành
+## 12. Observability and operations
 
-Các metric và log nên giúp đội vận hành phân biệt binding đã xóa, binding đang chờ và binding bị kẹt:
+Metrics and logs should help operations teams distinguish deleted bindings, pending bindings, and stuck bindings:
 
-- Số lượng DELETE theo status 200, 202, 410, 422 và 5xx.
-- Số operation unbind đang REVOKING hoặc RECONCILING.
-- Thời gian từ lúc nhận DELETE đến lúc xác minh credential đã bị thu hồi.
-- Số retry provider và số principal mồ côi được phát hiện.
-- Số binding tombstone đang được giữ theo retention policy.
-- Tỷ lệ operation unbind thất bại theo provider/plan.
+- Count of DELETE requests by status 200, 202, 410, 422, and 5xx.
+- Count of unbind operations in REVOKING or RECONCILING.
+- Duration from receiving DELETE until confirming credentials are revoked.
+- Number of provider retries and orphaned principals detected.
+- Number of binding tombstones retained under retention policy.
+- Failure rate of unbind operations by provider/plan.
 
-Log có cấu trúc nên chứa request ID, operation ID, Platform scope, instance ID, binding ID đã bảo vệ phù hợp, provider resource reference và trạng thái trước/sau. Không log password, token, credential hoặc binding response đầy đủ.
+Structured logs should include request ID, operation ID, Platform scope, instance ID, properly protected binding ID, provider resource reference, and before/after state. Do not log passwords, tokens, credentials, or full binding responses.
 
-Nếu một binding ở REVOKING quá lâu, hệ thống cần cảnh báo và chạy reconciliation. Không tự động xóa tombstone hoặc đánh dấu REVOKED chỉ để giảm số operation pending; phải xác minh provider không còn cho phép truy cập.
+If a binding stays in REVOKING too long, the system must alert and run reconciliation. Do not automatically delete tombstones or mark REVOKED merely to reduce pending operations; you must verify the provider no longer permits access.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] DELETE binding dùng đúng endpoint và yêu cầu service_id/plan_id.
-- [ ] Binding lookup được giới hạn theo Platform, instance và binding ID.
-- [ ] 200 chỉ trả khi request hiện tại đã xóa binding.
-- [ ] 410 trả khi binding không tồn tại, kể cả DELETE lặp sau khi đã xóa xong.
-- [ ] DELETE lặp khi async operation còn chạy trả 202 với cùng operation ID.
-- [ ] 422 AsyncRequired được dùng khi cần async nhưng request không chấp thuận.
-- [ ] 422 ConcurrencyError được dùng khi operation khác ngăn unbind.
-- [ ] Không nhầm 410 của DELETE với 404 của GET binding hoặc GET last_operation.
-- [ ] 410 trên last_operation chỉ dùng cho async delete và Platform phải coi là thành công.
-- [ ] Unbind trong lúc create được điều phối để dừng create và thu hồi tài nguyên nếu broker chấp nhận.
-- [ ] Provider timeout được xử lý bằng reconcile, không suy diễn binding đã biến mất.
-- [ ] Binding state, operation và tombstone được lưu bền vững.
-- [ ] Compare-and-set/locking ngăn hai replica thu hồi cùng binding đồng thời.
-- [ ] Secret và credential bị vô hiệu hóa, không còn truy cập được sau khi báo thành công.
-- [ ] Có integration test cho 200, 202, 410, 422 và các tình huống retry.
+- [ ] DELETE binding uses the correct endpoint and requires service_id/plan_id.
+- [ ] Binding lookup is scoped by Platform, instance, and binding ID.
+- [ ] 200 is returned only when the current request deleted the binding.
+- [ ] 410 is returned when the binding does not exist, including repeated DELETE after deletion completes.
+- [ ] Repeated DELETE while an async operation is running returns 202 with the same operation ID.
+- [ ] 422 AsyncRequired is used when async is required but the request does not accept it.
+- [ ] 422 ConcurrencyError is used when another operation blocks unbind.
+- [ ] Do not confuse 410 on DELETE with 404 on GET binding or GET last_operation.
+- [ ] 410 on last_operation is used only for async delete and the Platform must treat it as success.
+- [ ] Unbind during create is coordinated to halt creation and revoke resources if accepted by the broker.
+- [ ] Provider timeouts are handled via reconciliation, not by inferring the binding vanished.
+- [ ] Binding state, operations, and tombstones are durably persisted.
+- [ ] Compare-and-set/locking prevents two replicas from revoking the same binding concurrently.
+- [ ] Secrets and credentials are invalidated and unusable after reporting success.
+- [ ] Integration tests exist for 200, 202, 410, 422, and retry scenarios.
 
-## Kết luận
+## Conclusion
 
-Khi unbind, broker phải phản ánh chính xác trạng thái binding tại thời điểm xử lý request. Nếu request hiện tại xóa binding thành công, trả 200 OK; nếu binding đã không còn tồn tại, trả 410 Gone; nếu thao tác vẫn đang chạy, trả 202 Accepted và giữ nguyên operation ID khi nhận DELETE lặp. Sau khi async delete hoàn tất, Platform có thể polling last_operation và nhận 200 với state cuối hoặc 410 Gone theo quy tắc riêng của endpoint polling. Thiết kế binding state, tombstone, idempotency và reconciliation giúp broker xử lý retry an toàn, thu hồi credential đúng phạm vi và giữ trạng thái giữa Platform, Spring Cloud và provider nhất quán.
+During unbind, the broker must accurately reflect the binding's state at the time the request is processed. If the current request deletes the binding successfully, return 200 OK; if the binding no longer exists, return 410 Gone; if the operation is still running, return 202 Accepted and keep the same operation ID on repeated DELETEs. After async delete finishes, the Platform can poll last_operation and receive 200 with a terminal state or 410 Gone under the polling endpoint's specific rules. Designing binding states, tombstones, idempotency, and reconciliation enables the broker to handle retries safely, revoke credentials in the right scope, and keep state consistent across the Platform, Spring Cloud, and the provider.
 
-## Tài liệu tham khảo
+## References
 
 - [Open Service Broker API specification — Unbinding](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#unbinding)
 - [Open Service Broker API specification — Polling Last Operation for Service Bindings](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#polling-last-operation-for-service-bindings)

@@ -1,12 +1,12 @@
-# Primary key gồm partition key và clustering columns
+# Primary key consists of partition key and clustering columns
 
-Trong Apache Cassandra, **primary key** xác định duy nhất một hàng (row) của bảng, nhưng còn có nhiệm vụ quan trọng hơn so với khóa chính thường gặp trong cơ sở dữ liệu quan hệ: nó quyết định **dữ liệu được phân vùng trên những replica nào** và **các hàng được sắp xếp ra sao bên trong mỗi partition**.
+In Apache Cassandra, the **primary key** uniquely identifies a table row, but it also serves a more critical role than a typical primary key in a relational database: it determines **which replicas hold the partitioned data** and **how rows are ordered inside each partition**.
 
-Đối với người dùng **Spring Data Cassandra**, việc hiểu chính xác cấu trúc này là nền tảng để thiết kế bảng theo truy vấn, ánh xạ entity, viết repository hoặc `CassandraTemplate`, phân trang và kiểm soát hiệu năng. Nếu mô hình khóa sai, việc viết thêm method trong repository hay tăng cache thường không giải quyết được truy vấn chậm hoặc không được Cassandra hỗ trợ.
+For **Spring Data Cassandra** users, understanding this exact structure is the foundation for query-driven table design, entity mapping, writing repositories or `CassandraTemplate`, pagination, and performance control. If the key model is wrong, adding more repository methods or increasing cache size usually will not fix slow queries or queries unsupported by Cassandra.
 
-## 1. Primary key có hai vai trò
+## 1. The two roles of a primary key
 
-Cú pháp khái quát của bảng Cassandra:
+General syntax of a Cassandra table:
 
 ```sql
 CREATE TABLE keyspace_name.table_name (
@@ -23,104 +23,104 @@ CREATE TABLE keyspace_name.table_name (
 );
 ```
 
-Trong đó:
+Where:
 
-- **Partition key** gồm một hoặc nhiều cột; giá trị của **toàn bộ partition key** quyết định partition chứa dữ liệu. Cassandra tính token từ partition key để xác định vị trí trên vòng token và tập replica theo chiến lược replication.
-- **Clustering columns** (có thể không có) xác định thứ tự các hàng **bên trong cùng một partition**. Chúng cũng tham gia định danh duy nhất hàng.
-- **Primary key đầy đủ** = partition key + tất cả clustering columns; hai hàng không thể cùng tồn tại với bộ giá trị primary key hoàn toàn giống nhau.
+- **Partition key** consists of one or more columns; the value of the **entire partition key** determines the partition that holds the data. Cassandra computes a token from the partition key to determine its position on the token ring and the replica set according to the replication strategy.
+- **Clustering columns** (optional) determine the order of rows **within the same partition**. They also participate in uniquely identifying the row.
+- **Full primary key** = partition key + all clustering columns; two rows cannot coexist with the exact same set of primary key values.
 
-Một partition có thể chứa nhiều hàng với cùng partition key, miễn là bộ clustering columns của chúng khác nhau. Khi bảng **không có clustering columns**, mỗi giá trị partition key tương ứng tối đa một hàng logic.
+A partition can contain multiple rows with the same partition key, as long as their clustering columns differ. When a table has **no clustering columns**, each partition key value corresponds to at most one logical row.
 
-### 1.1. Phân biệt ba cú pháp dễ nhầm
+### 1.1. Distinguishing three easily confused syntaxes
 
 ```sql
--- (A) Một partition key, không có clustering column
+-- (A) One partition key, no clustering column
 PRIMARY KEY (customer_id)
 
--- (B) customer_id là partition key; created_at là clustering column
+-- (B) customer_id is the partition key; created_at is a clustering column
 PRIMARY KEY (customer_id, created_at)
 
--- (C) customer_id và created_at CÙNG tạo partition key;
---     bảng này không có clustering column
+-- (C) customer_id and created_at TOGETHER form the partition key;
+--     this table has no clustering column
 PRIMARY KEY ((customer_id, created_at))
 ```
 
-Dấu ngoặc **đôi** quanh các cột trong `PRIMARY KEY ((...))` có ý nghĩa quyết định. Với (B), tất cả sự kiện của một khách hàng có thể nằm cùng partition và được sắp theo thời gian. Với (C), mỗi cặp khách hàng–thời gian là **một partition key khác nhau**.
+The **double** parentheses around the columns in `PRIMARY KEY ((...))` make a decisive difference. With (B), all events for a customer can reside in the same partition and be ordered by time. With (C), each customer–time pair is **a different partition key**.
 
-Có thể hình dung các lớp như sau:
+You can visualize the layers as follows:
 
 ```mermaid
 flowchart TD
-    A["PRIMARY KEY đầy đủ"] --> B["Partition key"]
+    A["Full PRIMARY KEY"] --> B["Partition key"]
     A --> C["Clustering columns (0..n)"]
-    B --> D["Hash thành token"]
-    D --> E["Replica của partition"]
-    C --> F["Thứ tự và định danh row trong partition"]
-    E --> G["Một partition có thể chứa nhiều row"]
+    B --> D["Hashed into a token"]
+    D --> E["Partition replicas"]
+    C --> F["Row ordering and identity within partition"]
+    E --> G["One partition can contain multiple rows"]
     F --> G
 ```
 
-**Không đánh đồng partition với replica.** Một partition là nhóm dữ liệu logic có cùng partition key; Cassandra thường lưu **nhiều bản sao** của partition trên các node, tùy replication factor, datacenter và cơ chế đặt replica. Clustering columns không tự chọn node lưu trữ.
+**Do not equate a partition with a replica.** A partition is a logical group of data sharing the same partition key; Cassandra typically stores **multiple copies** of a partition across nodes, depending on the replication factor, datacenter, and replica placement mechanism. Clustering columns do not select storage nodes by themselves.
 
-## 2. Từng thành phần trong khóa chính làm gì?
+## 2. What does each primary key component do?
 
-| Thành phần | Câu hỏi nó trả lời | Tác động lên truy vấn |
+| Component | Question it answers | Impact on queries |
 |---|---|---|
-| **Partition key** | Dữ liệu thuộc partition nào, nằm trên các replica nào? | Thường phải cung cấp đủ giá trị partition key để đọc có mục tiêu |
-| **Clustering column thứ nhất** | Các hàng trong partition được nhóm/sắp theo chiều nào trước tiên? | Cho phép giới hạn và sắp thứ tự theo cấu trúc khóa |
-| **Các clustering column tiếp theo** | Phân biệt, sắp thứ tự thêm các hàng trùng tiền tố clustering | Muốn lọc hiệu quả cột sau thường phải ràng buộc các cột trước |
-| **Cột thường (regular column)** | Dữ liệu nghiệp vụ của row là gì? | Không tự tạo đường truy cập theo giá trị; lọc/sắp tùy ý có thể không được hỗ trợ |
+| **Partition key** | Which partition does the data belong to, and which replicas hold it? | Usually must provide the full partition key value for targeted reads |
+| **First clustering column** | Along which dimension are rows in the partition grouped/ordered first? | Enables range bounds and ordering according to the key structure |
+| **Subsequent clustering columns** | Further distinguish and order rows sharing the clustering prefix | Filtering effectively on later columns usually requires constraining preceding columns |
+| **Regular column** | What is the business data of the row? | Does not automatically create an access path by value; arbitrary filtering/sorting may not be supported |
 
-### 2.1. Partition key: định tuyến và phân bố dữ liệu
+### 2.1. Partition key: routing and data distribution
 
-Giả sử bảng quản lý nhật ký dùng:
+Suppose a log management table uses:
 
 ```sql
 PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)
 ```
 
-Ở đây **`(tenant_id, event_day)` là một partition key kết hợp (composite partition key)**. Cassandra băm cả cặp giá trị để tạo token; chỉ `tenant_id` hoặc chỉ `event_day` không đủ xác định partition.
+Here, **`(tenant_id, event_day)` is a composite partition key**. Cassandra hashes the pair of values together to generate a token; `tenant_id` alone or `event_day` alone is not enough to identify the partition.
 
-Ví dụ:
+Example:
 
-| tenant_id | event_day | Partition logic | Ý nghĩa |
+| tenant_id | event_day | Logical partition | Meaning |
 |---|---|---|---|
-| T1 | 2026-11-25 | P(T1, 25/11) | Các sự kiện của T1 trong ngày 25/11 |
-| T1 | 2026-11-26 | P(T1, 26/11) | Partition khác với ngày 25/11 |
-| T2 | 2026-11-25 | P(T2, 25/11) | Partition khác dù cùng ngày |
+| T1 | 2026-11-25 | P(T1, 25/11) | Events for T1 on Nov 25 |
+| T1 | 2026-11-26 | P(T1, 26/11) | Different partition from Nov 25 |
+| T2 | 2026-11-25 | P(T2, 25/11) | Different partition even on the same day |
 
-Token có thể nằm gần nhau hay xa nhau, không thể suy ra vị trí vật lý hoặc thứ tự partition từ tên tenant hay ngày. Cassandra phân tán partition theo token và replication strategy; hệ thống không tự cân bằng một **partition quá nóng** chỉ vì cluster có nhiều node.
+Tokens may lie close together or far apart; physical location or partition ordering cannot be inferred from tenant name or date. Cassandra distributes partitions by token and replication strategy; the system does not automatically balance a **hot partition** just because the cluster has many nodes.
 
-### 2.2. Clustering columns: thứ tự trong partition
+### 2.2. Clustering columns: order within a partition
 
-Trong ví dụ trên, `occurred_at` và `event_id` là clustering columns. Ta có thể cấu hình:
+In the example above, `occurred_at` and `event_id` are clustering columns. We can configure:
 
 ```sql
 WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)
 ```
 
-Với cùng `(tenant_id, event_day)`, hàng có `occurred_at` mới hơn được sắp trước; `event_id` giúp định danh và sắp thứ tự các hàng cùng timestamp. **Thứ tự này chỉ có ý nghĩa bên trong từng partition**, không phải thứ tự toàn cluster.
+For the same `(tenant_id, event_day)`, rows with newer `occurred_at` are ordered first; `event_id` helps identify and order rows sharing the same timestamp. **This order is only meaningful within each partition**, not across the entire cluster.
 
-Nếu không cấu hình, clustering order mặc định là tăng dần (ASC). Chiều sắp xếp được khai báo theo các clustering columns, có thể hỗ trợ đọc theo chiều ngược phù hợp với quy tắc CQL; không thể tùy ý `ORDER BY` theo một regular column.
+If not configured, the default clustering order is ascending (ASC). The sort direction is declared on the clustering columns and can support reverse-order reads according to CQL rules; you cannot arbitrarily `ORDER BY` a regular column.
 
-### 2.3. Primary key đầy đủ: danh tính row
+### 2.3. Full primary key: row identity
 
-Nếu có hai lần ghi cùng partition key và cùng **tất cả** clustering columns, Cassandra xem đó là cùng một row; ghi mới có thể cập nhật các cell theo timestamp và quy tắc hòa giải xung đột. Nó không tạo thêm một row trùng khóa như một bảng lịch sử append-only.
+If two writes have the same partition key and the same **all** clustering columns, Cassandra treats them as the same row; the newer write can update cells according to timestamps and conflict resolution rules. It does not create an extra duplicate-key row like an append-only history table.
 
-Vì thế:
+Therefore:
 
-- Nếu `occurred_at` có thể trùng giữa nhiều sự kiện, cần thêm `event_id` để tránh hai sự kiện bị ghi chung một khóa.
-- Nếu cần thay đổi một giá trị thuộc primary key, cách thông thường là tạo row với khóa mới rồi xóa row cũ theo quy trình nhất quán của ứng dụng. Không `UPDATE` trực tiếp một thành phần primary key như regular column.
-- Mọi thành phần của primary key đều phải có giá trị hợp lệ khi tạo row; không dùng `NULL` cho partition/clustering key.
+- If `occurred_at` can collide across multiple events, you need to add `event_id` to prevent two events from writing to the same key.
+- If you need to change a value that is part of the primary key, the standard approach is to create a row with the new key and then delete the old row according to the application's consistency workflow. You cannot directly `UPDATE` a primary key component like a regular column.
+- Every primary key component must have a valid value when creating a row; `NULL` cannot be used for partition/clustering keys.
 
-## 3. Ví dụ thiết kế bảng theo truy vấn: đơn hàng gần nhất của khách
+## 3. Query-driven table design example: customer's latest orders
 
-Yêu cầu: hệ thống thương mại điện tử cần **lấy 20 đơn hàng gần nhất của một khách hàng trong một tháng**, với ngày tạo mới nhất lên trước.
+Requirement: an e-commerce system needs to **fetch the 20 most recent orders for a customer in a given month**, with the newest creation date first.
 
-Một thiết kế phù hợp là bucket theo tháng:
+A suitable design is monthly bucketing:
 
 ```sql
--- Giả sử keyspace shop đã được tạo và cấu hình trước
+-- Assume the shop keyspace has already been created and configured
 CREATE TABLE shop.orders_by_customer (
     customer_id uuid,
     order_month text,
@@ -137,17 +137,17 @@ CREATE TABLE shop.orders_by_customer (
 WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Phân tích khóa:
+Key breakdown:
 
-| Cột | Vai trò | Lý do |
+| Column | Role | Reason |
 |---|---|---|
-| `customer_id` | Thành phần partition key | Chỉ đọc dữ liệu của khách đang xem |
-| `order_month` | Thành phần partition key | Chia dữ liệu của khách thành các partition theo tháng |
-| `created_at` | Clustering column thứ nhất, DESC | Hiển thị đơn mới trước trong partition |
-| `order_id` | Clustering column thứ hai, ASC | Phân biệt đơn hàng có cùng timestamp |
-| `status`, `total` | Regular columns | Chứa thông tin nghiệp vụ, không quyết định nơi lưu hay thứ tự hàng |
+| `customer_id` | Partition key component | Read only data for the customer being viewed |
+| `order_month` | Partition key component | Split a customer's data into monthly partitions |
+| `created_at` | First clustering column, DESC | Display newest orders first within the partition |
+| `order_id` | Second clustering column, ASC | Distinguish orders with the same timestamp |
+| `status`, `total` | Regular columns | Store business attributes; do not determine storage location or row order |
 
-Dữ liệu minh họa:
+Sample data:
 
 | customer_id | order_month | created_at | order_id | status |
 |---|---|---|---|---|
@@ -157,9 +157,9 @@ Dữ liệu minh họa:
 | C1 | 2026-12 | 01/12 08:00 | O4 | CREATED |
 | C2 | 2026-11 | 25/11 11:45 | O5 | PAID |
 
-Ba hàng đầu thuộc cùng partition logic `(C1, 2026-11)` và được sắp theo `created_at DESC`. Hàng của C1 trong tháng 12 thuộc partition khác. C1/C2/O1/O2 chỉ là nhãn minh họa; trong schema thật, các cột `uuid` dùng giá trị UUID hợp lệ.
+The first three rows belong to the same logical partition `(C1, 2026-11)` and are ordered by `created_at DESC`. C1's row in December belongs to a different partition. C1/C2/O1/O2 are illustrative labels only; in a real schema, `uuid` columns use valid UUID values.
 
-### 3.1. Truy vấn hợp lệ nhờ đủ partition key
+### 3.1. Valid queries thanks to providing the full partition key
 
 ```sql
 SELECT customer_id, order_month, created_at, order_id, status, total
@@ -169,9 +169,9 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Vì đã xác định đủ `customer_id + order_month`, Cassandra biết partition đích. Các row trong partition đã có thứ tự clustering để phục vụ danh sách mới nhất. `LIMIT 20` giới hạn số row trả về, nhưng không bảo đảm mọi truy vấn có cùng chi phí vật lý nếu partition lớn, có nhiều tombstone hoặc dữ liệu nằm trong nhiều SSTable.
+Because both `customer_id + order_month` are specified, Cassandra knows the target partition. Rows in the partition are already in clustering order to serve the latest list. `LIMIT 20` caps the number of rows returned, though it does not guarantee identical physical cost across all queries if a partition is large, has many tombstones, or spans many SSTables.
 
-Một truy vấn theo khoảng thời gian trong cùng partition:
+A time-range query within the same partition:
 
 ```sql
 SELECT created_at, order_id, status, total
@@ -182,29 +182,29 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND created_at <  '2026-11-26T00:00:00Z';
 ```
 
-Ở đây `created_at` là clustering column **đầu tiên**, nên giới hạn theo khoảng trên nó phù hợp với khóa. Với truy vấn cần giới hạn clustering columns phía sau, thường phải ràng buộc các clustering columns phía trước bằng phép bằng hoặc điều kiện tương thích với quy tắc CQL.
+Here `created_at` is the **first** clustering column, so range filtering on it aligns with the key. For queries that need to filter on later clustering columns, preceding clustering columns typically must be restricted with equality or conditions compatible with CQL rules.
 
-### 3.2. Truy vấn không phù hợp với khóa này
+### 3.2. Queries unsuitable for this key
 
 ```sql
--- Thiếu order_month: không đủ composite partition key
+-- Missing order_month: incomplete composite partition key
 SELECT * FROM shop.orders_by_customer
 WHERE customer_id = 11111111-1111-1111-1111-111111111111;
 
--- Chỉ biết order_id nhưng nó không phải partition key
+-- Only order_id is known, but it is not the partition key
 SELECT * FROM shop.orders_by_customer
 WHERE order_id = 22222222-2222-2222-2222-222222222222;
 
--- Không thể ORDER BY tùy ý theo cột thường total
+-- Cannot arbitrarily ORDER BY regular column total
 SELECT * FROM shop.orders_by_customer
 WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND order_month = '2026-11'
 ORDER BY total DESC;
 ```
 
-Những câu trên **không có đường truy cập thông thường phù hợp** và bị Cassandra từ chối trong schema này khi không có chỉ mục/cơ chế đặc biệt. Thêm `ALLOW FILTERING` chỉ để CQL chạy được có thể khiến Cassandra quét dữ liệu lớn, phát sinh tải khó dự đoán; đây không phải phương án mặc định cho endpoint có nhiều request.
+These queries **do not have a suitable normal access path** and are rejected by Cassandra under this schema without special indexes/mechanisms. Adding `ALLOW FILTERING` just to make CQL execute can cause Cassandra to scan large amounts of data, creating unpredictable load; this is not a default option for high-traffic endpoints.
 
-Nếu nghiệp vụ cần tìm đơn bằng `order_id`, có thể tạo **bảng phục vụ truy vấn khác**, ví dụ:
+If business logic needs to look up an order by `order_id`, you can create **another query-serving table**, for example:
 
 ```sql
 CREATE TABLE shop.orders_by_id (
@@ -217,81 +217,81 @@ CREATE TABLE shop.orders_by_id (
 );
 ```
 
-Dữ liệu đơn hàng có thể được **phi chuẩn hóa** vào cả hai bảng. Đổi lại, ứng dụng phải quản lý việc ghi đồng bộ, retry và tính nhất quán giữa các bản sao dữ liệu nghiệp vụ; Cassandra không tự tạo giao dịch đa bảng theo cách quen thuộc của RDBMS.
+Order data can be **denormalized** into both tables. In return, the application must manage synchronized writes, retries, and consistency between copies of the business data; Cassandra does not automatically provide multi-table transactions in the way familiar from RDBMSs.
 
-## 4. Composite partition key khác gì nhiều clustering columns?
+## 4. How is a composite partition key different from multiple clustering columns?
 
-Đây là quyết định thiết kế ảnh hưởng trực tiếp đến phạm vi dữ liệu và khả năng truy vấn.
+This is a design decision that directly affects data scope and query capabilities.
 
-| Định nghĩa | Partition key | Clustering columns | Đọc dữ liệu |
+| Definition | Partition key | Clustering columns | Data reads |
 |---|---|---|---|
-| `PRIMARY KEY (user_id)` | `user_id` | Không có | Mỗi user tối đa một row |
-| `PRIMARY KEY (user_id, created_at)` | `user_id` | `created_at` | Nhiều row/user, sắp theo thời gian |
-| `PRIMARY KEY ((user_id, month))` | `user_id + month` | Không có | Một row cho mỗi cặp user–month |
-| `PRIMARY KEY ((user_id, month), created_at)` | `user_id + month` | `created_at` | Nhiều row trong mỗi bucket user–month |
-| `PRIMARY KEY ((tenant_id, day), created_at, event_id)` | `tenant_id + day` | `created_at, event_id` | Nhiều event trong mỗi ngày của tenant |
+| `PRIMARY KEY (user_id)` | `user_id` | None | At most one row per user |
+| `PRIMARY KEY (user_id, created_at)` | `user_id` | `created_at` | Multiple rows/user, ordered by time |
+| `PRIMARY KEY ((user_id, month))` | `user_id + month` | None | One row per user–month pair |
+| `PRIMARY KEY ((user_id, month), created_at)` | `user_id + month` | `created_at` | Multiple rows in each user–month bucket |
+| `PRIMARY KEY ((tenant_id, day), created_at, event_id)` | `tenant_id + day` | `created_at, event_id` | Multiple events per tenant per day |
 
-Một sai lầm thường gặp là tưởng thêm `created_at` bên trong ngoặc đôi tương đương tạo clustering column; thực tế nó **thay đổi cách chia partition**. Nếu người dùng muốn lấy nhiều hàng theo thời gian trong một partition, `created_at` thường nên ở **ngoài** ngoặc đôi, trong phần clustering.
+A common mistake is thinking that putting `created_at` inside double parentheses is equivalent to creating a clustering column; in reality it **changes how partitions are split**. If users want to retrieve multiple rows ordered by time within one partition, `created_at` should usually be **outside** the double parentheses, in the clustering section.
 
-Cũng cần phân biệt hai cụm từ thường gặp trong tài liệu: **composite partition key** là partition key nhiều cột; còn **compound primary key** có thể nói chung đến primary key có cả partition key và clustering columns. Nên luôn nhìn cú pháp CQL thay vì chỉ dựa vào thuật ngữ.
+It is also important to distinguish two terms commonly seen in documentation: **composite partition key** means a multi-column partition key; whereas **compound primary key** can refer generally to a primary key that has both a partition key and clustering columns. Always inspect the CQL syntax rather than relying solely on terminology.
 
-## 5. Quy tắc truy vấn CQL bắt nguồn từ primary key
+## 5. CQL query rules derived from the primary key
 
-Cassandra được tối ưu cho truy cập có thể xác định partition và đọc một dải liên tiếp theo clustering. Một số quy tắc thực hành:
+Cassandra is optimized for access patterns that can identify a partition and read a contiguous slice by clustering. Some practical rules:
 
-1. **Chỉ định đủ các thành phần partition key** cho truy vấn một partition. Với composite partition key, thiếu một thành phần thường không định tuyến truy vấn đọc đơn partition.
-2. **Lọc clustering theo thứ tự khóa.** Sau các điều kiện bằng trên tiền tố clustering, có thể sử dụng giới hạn phạm vi cho cột tiếp theo theo quy tắc của CQL; không tùy ý bỏ qua cột clustering phía trước.
-3. **Sắp xếp theo clustering columns**, không phải theo bất kỳ cột nào. `CLUSTERING ORDER BY` xác định thứ tự lưu trữ trong partition, hỗ trợ các mẫu đọc thuận/ngược được CQL cho phép.
-4. **Regular columns không tự có index.** Nếu cần tìm theo `status`, `email` hoặc `total`, phải thiết kế bảng cho truy vấn đó hoặc đánh giá các kiểu index phù hợp với phiên bản/workload.
-5. **`IN` không biến nhiều partition thành một danh sách có thứ tự toàn cục.** Truy vấn nhiều partition có thể tăng fan-out, công việc coordinator và độ trễ. Tránh dùng `IN` với danh sách partition lớn như cách giả lập scan.
+1. **Specify all partition key components** for a single-partition query. With a composite partition key, omitting a component usually prevents routing a single-partition read.
+2. **Filter clustering columns in key order.** After equality conditions on a clustering prefix, range bounds can be used on the next column according to CQL rules; you cannot arbitrarily skip preceding clustering columns.
+3. **Order by clustering columns**, not by arbitrary columns. `CLUSTERING ORDER BY` defines the storage order within a partition, supporting forward/reverse read patterns allowed by CQL.
+4. **Regular columns are not automatically indexed.** If you need to search by `status`, `email`, or `total`, you must design a table for that query or evaluate index types suitable for your version/workload.
+5. **`IN` does not turn multiple partitions into a globally ordered list.** Querying multiple partitions can increase fan-out, coordinator work, and latency. Avoid using `IN` with large partition lists as a way to simulate a scan.
 
-Một bảng Cassandra thường phục vụ **một tập mẫu truy vấn cụ thể**. Khác với cơ sở dữ liệu quan hệ, hệ thống Cassandra chấp nhận nhân bản dữ liệu sang nhiều bảng để đọc nhanh theo các khóa truy cập khác nhau.
+A Cassandra table typically serves **a specific set of query patterns**. Unlike relational databases, Cassandra systems embrace duplicating data across multiple tables for fast reads by different access keys.
 
-### 5.1. Partition key có quyết định uniqueness hay không?
+### 5.1. Does the partition key determine uniqueness?
 
-Có, nhưng **chỉ một phần**. Partition key xác định partition; **toàn bộ primary key** mới định danh duy nhất row. Trong ví dụ đơn hàng:
+Yes, but **only partially**. The partition key identifies the partition; the **entire primary key** uniquely identifies a row. In the order example:
 
-- Hai row có cùng `customer_id + order_month` vẫn hợp lệ nếu `created_at` hoặc `order_id` khác nhau.
-- Hai row có cùng `customer_id + order_month + created_at + order_id` thực chất cùng khóa; một lệnh `INSERT` lần sau là dạng **upsert**, không tạo bản ghi thứ hai với cùng khóa.
-- Nếu schema chỉ có `PRIMARY KEY (order_id)`, khi đó `order_id` vừa là toàn bộ primary key, vừa là partition key.
+- Two rows with the same `customer_id + order_month` are still valid if `created_at` or `order_id` differs.
+- Two rows with the same `customer_id + order_month + created_at + order_id` actually share the same key; a subsequent `INSERT` is an **upsert**, not creating a second record with the same key.
+- If the schema only has `PRIMARY KEY (order_id)`, then `order_id` is both the entire primary key and the partition key.
 
-Không có yêu cầu mọi partition key phải là một UUID; có thể dùng nhiều kiểu CQL được phép làm key. Quan trọng là **độ phân bố giá trị, kích thước partition và truy vấn**.
+There is no requirement that every partition key must be a UUID; many CQL types permitted as keys can be used. What matters is **value distribution, partition size, and query patterns**.
 
-### 5.2. Primary key và thứ tự dữ liệu không phải index quan hệ
+### 5.2. Primary key and data ordering are not relational indexes
 
-Trong RDBMS, có thể bắt đầu từ một bảng chuẩn hóa rồi thêm B-tree index cho nhiều bộ lọc. Trong Cassandra, **partition key và clustering** là cấu trúc vật lý của hàng và phân vùng, trực tiếp quyết định những truy vấn được thiết kế để chạy hiệu quả. Index thứ cấp, nếu có, có quy tắc và chi phí riêng; không nên coi là thay thế phổ quát cho mô hình bảng theo truy vấn.
+In an RDBMS, you can start from a normalized table and then add B-tree indexes for various filters. In Cassandra, the **partition key and clustering** are the physical structure of rows and partitioning, directly determining which queries are designed to run efficiently. Secondary indexes, if present, have their own rules and costs; they should not be treated as a universal substitute for query-driven table modeling.
 
-## 6. Khi nào nên dùng partition key nhiều cột?
+## 6. When should you use a multi-column partition key?
 
-Giả sử dùng `PRIMARY KEY (customer_id, created_at, order_id)` cho toàn bộ lịch sử đơn hàng. Mỗi khách hàng là một partition duy nhất; với khách có hàng triệu đơn, partition có thể trở nên quá lớn. Một cách giới hạn phạm vi là **bucketing**:
+Suppose you use `PRIMARY KEY (customer_id, created_at, order_id)` for the entire order history. Each customer is a single partition; for a customer with millions of orders, the partition can grow too large. One way to bound its size is **bucketing**:
 
 ```sql
 PRIMARY KEY ((customer_id, order_month), created_at, order_id)
 ```
 
-Bucketing đổi lấy sự cân bằng:
+Bucketing trades off balance:
 
-| Lựa chọn | Điểm thuận lợi | Đánh đổi |
+| Choice | Advantage | Trade-off |
 |---|---|---|
-| `customer_id` làm partition key | Đọc toàn bộ lịch sử khách từ một partition | Partition có thể phình to; khách rất hoạt động gây hotspot |
-| `(customer_id, order_month)` làm partition key | Giới hạn dữ liệu theo tháng, truy cập một tháng có mục tiêu | Truy vấn xuyên tháng phải đọc nhiều partition |
-| `(customer_id, order_month, shard)` làm partition key | Có thể phân tán tải của một bucket cực nóng | Cần logic ghi/chọn shard, truy vấn nhiều shard rồi gộp |
+| `customer_id` as partition key | Read a customer's entire history from a single partition | Partition can grow unbounded; very active customers cause hotspots |
+| `(customer_id, order_month)` as partition key | Bounds data by month, targeted access to a single month | Cross-month queries must read multiple partitions |
+| `(customer_id, order_month, shard)` as partition key | Can spread load for an extremely hot bucket | Requires write/shard-selection logic, reading multiple shards and merging |
 
-Không tồn tại kích thước partition tối ưu cho mọi hệ thống. Cần xét kích thước row, số row, TTL, số tombstone, chiến lược compaction, lưu lượng đọc/ghi và đặc điểm phần cứng. Chia bucket quá nhỏ có thể làm tăng fan-out của truy vấn; chia bucket quá lớn có thể gây I/O cao, hotspot và áp lực compaction.
+There is no single optimal partition size for every system. You must consider row size, row count, TTL, tombstone count, compaction strategy, read/write throughput, and hardware characteristics. Making buckets too small can increase query fan-out; making buckets too large can cause high I/O, hotspots, and compaction pressure.
 
-**Ví dụ nghiệp vụ:** endpoint «20 đơn mới nhất của khách trong **mọi tháng**» không thể chỉ truy vấn bucket tháng hiện tại rồi mặc nhiên kết luận đủ 20 đơn. Ứng dụng cần truy vấn thêm các tháng trước cho tới khi đủ dữ liệu, xử lý trường hợp bucket rỗng và gộp kết quả theo `created_at`. Khi dùng bucket tháng, hãy quy ước múi giờ nhất quán để tính `order_month` từ `created_at`.
+**Business example:** an endpoint for "a customer's 20 latest orders across **all months**" cannot simply query the current month's bucket and assume there are 20 orders. The application needs to query earlier months until enough data is collected, handle empty buckets, and merge results by `created_at`. When using monthly buckets, establish a consistent timezone convention for computing `order_month` from `created_at`.
 
-### 6.1. Partition key có cardinality cao chưa chắc đã tốt
+### 6.1. A high-cardinality partition key is not necessarily good
 
-Chọn key hoàn toàn duy nhất cho mọi row có thể tạo ra quá nhiều partition rất nhỏ và khiến truy vấn tập hợp kém hiệu quả. Ngược lại, key chỉ có vài giá trị (ví dụ `status = 'ACTIVE'`) dễ tạo partition lớn/hotspot. Composite partition key nên được thiết kế từ **access pattern + phân bố dữ liệu + mục tiêu kích thước/tải của partition**, không chỉ từ câu hỏi «cột này có unique không?».
+Choosing a key that is completely unique for every row can create too many tiny partitions and make collection queries inefficient. Conversely, a key with only a few values (e.g., `status = 'ACTIVE'`) easily creates huge partitions/hotspots. A composite partition key should be designed from **access patterns + data distribution + partition size/load targets**, not just from the question "is this column unique?".
 
-Nếu nhu cầu truy vấn là «toàn bộ đơn mới nhất của mọi khách», bảng `orders_by_customer` không trực tiếp đáp ứng; cần một read model khác với partition/bucket phù hợp và đánh đổi riêng.
+If the query requirement is "all latest orders across all customers", the `orders_by_customer` table cannot directly satisfy it; another read model with suitable partitioning/bucketing and its own trade-offs is needed.
 
-## 7. Ánh xạ khóa kết hợp trong Spring Data Cassandra
+## 7. Mapping composite keys in Spring Data Cassandra
 
-Spring Data Cassandra cung cấp `@Table`, `@PrimaryKey`, `@PrimaryKeyClass` và `@PrimaryKeyColumn` để biểu diễn primary key CQL. Ví dụ dưới đây dùng cấu trúc `orders_by_customer` đã tạo.
+Spring Data Cassandra provides `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, and `@PrimaryKeyColumn` to represent CQL primary keys. The example below uses the `orders_by_customer` structure created earlier.
 
-Lớp khóa kết hợp (tệp `OrderByCustomerKey.java`):
+Composite key class (file `OrderByCustomerKey.java`):
 
 ```java
 import java.io.Serializable;
@@ -366,7 +366,7 @@ public class OrderByCustomerKey implements Serializable {
 }
 ```
 
-Lớp entity (tệp `OrderByCustomer.java`):
+Entity class (file `OrderByCustomer.java`):
 
 ```java
 import java.math.BigDecimal;
@@ -408,7 +408,7 @@ public class OrderByCustomer {
 }
 ```
 
-Repository (tệp `OrderByCustomerRepository.java`):
+Repository (file `OrderByCustomerRepository.java`):
 
 ```java
 import java.util.List;
@@ -431,98 +431,98 @@ public interface OrderByCustomerRepository
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@PrimaryKeyClass` khai báo kiểu khóa kết hợp; `@PrimaryKeyColumn(type = PARTITIONED)` đánh dấu **hai cột partition key**, còn `type = CLUSTERED` đánh dấu hai cột clustering.
-- `ordinal` thể hiện thứ tự các cột trong từng cấu trúc khóa; không nên tùy tiện hoán đổi thứ tự mà không xem lại schema CQL.
-- `@PrimaryKey` đặt kiểu khóa lên entity; kiểu ID của `CassandraRepository` là **`OrderByCustomerKey`**, không phải chỉ `UUID` của `customer_id`.
-- `@Query` chỉ định cả hai thành phần partition key. Cassandra vẫn thực hiện đọc qua driver/coordinator; Spring Data không âm thầm sửa câu truy vấn thiếu khóa.
-- `@Table("orders_by_customer")` giả sử session Cassandra được cấu hình với keyspace `shop`. Nếu dùng keyspace khác, phải điều chỉnh cấu hình hoặc mapping tương ứng.
+- `@PrimaryKeyClass` declares a composite key type; `@PrimaryKeyColumn(type = PARTITIONED)` marks the **two partition key columns**, while `type = CLUSTERED` marks the two clustering columns.
+- `ordinal` represents the order of columns within each key structure; do not arbitrarily swap the order without reviewing the CQL schema.
+- `@PrimaryKey` places the key type on the entity; the ID type of `CassandraRepository` is **`OrderByCustomerKey`**, not just the `UUID` of `customer_id`.
+- `@Query` specifies both partition key components. Cassandra still executes reads via the driver/coordinator; Spring Data does not silently fix queries missing keys.
+- `@Table("orders_by_customer")` assumes the Cassandra session is configured with the `shop` keyspace. If using a different keyspace, adjust the configuration or mapping accordingly.
 
-> **Lưu ý về schema:** Các annotation Spring Data mô tả cách ánh xạ Java ↔ Cassandra; trong một hệ thống đang vận hành, hãy quản lý schema thực bằng CQL/migration phù hợp. Không nên giả định sửa thứ tự annotation sẽ tự di chuyển dữ liệu hoặc thay đổi primary key của bảng đã tồn tại.
+> **Schema note:** Spring Data annotations describe the Java ↔ Cassandra mapping; in a running system, manage the actual schema using appropriate CQL/migrations. Do not assume changing annotation order will automatically migrate data or alter the primary key of an existing table.
 
-Nếu truy vấn cần lọc động theo cột clustering, có thể dùng `CassandraTemplate` và xây `Query` với `Criteria`, nhưng ràng buộc partition/clustering của CQL **vẫn giữ nguyên**. Repository method có tên hấp dẫn cũng không biến một regular column thành index.
+If a query needs dynamic filtering on clustering columns, you can use `CassandraTemplate` and build a `Query` with `Criteria`, though CQL's partition/clustering constraints **still apply**. A repository method with an appealing name does not turn a regular column into an index either.
 
-### 7.1. Đọc theo nhiều partition với Spring Data
+### 7.1. Reading across multiple partitions with Spring Data
 
-Nếu muốn hiển thị 20 đơn mới nhất **trên nhiều tháng**, một hướng là dịch vụ đọc lần lượt vài bucket tháng gần nhất và dừng khi đủ 20 row. Cần giải quyết:
+If you want to display the 20 newest orders **across multiple months**, one approach is for the service to sequentially read a few recent monthly buckets and stop once 20 rows are collected. You must address:
 
-1. Quy tắc sinh `order_month` tương ứng với thời gian lưu dữ liệu.
-2. Trường hợp tháng hiện tại trống hoặc chỉ có ít bản ghi.
-3. Gộp kết quả có thể đến từ nhiều partition, giữ thứ tự ổn định bằng `created_at` và `order_id`.
-4. Chi phí truy vấn nhiều partition và paging state của từng truy vấn.
+1. The rule for generating `order_month` matching the stored timestamps.
+2. Cases where the current month is empty or has only a few records.
+3. Merging results that may come from multiple partitions while preserving stable ordering by `created_at` and `order_id`.
+4. Multi-partition query cost and paging state per query.
 
-Không tự tạo câu `OFFSET 10000` để phân trang như SQL quan hệ; Cassandra/driver dùng **paging state** (nếu cần phân trang kết quả). Paging chỉ giới hạn kích thước từng lần lấy kết quả, **không** đổi cách định tuyến partition hay biến truy vấn lọc toàn bảng thành truy vấn có mục tiêu.
+Do not invent `OFFSET 10000` for pagination as in relational SQL; Cassandra/the driver uses **paging state** (when result pagination is needed). Paging only limits the size of each fetch; it does **not** change partition routing or turn a full-table filter query into a targeted query.
 
-## 8. Primary key và consistency level: hai khái niệm khác nhau
+## 8. Primary key and consistency level: two different concepts
 
-**Partition key** xác định vị trí logic và các replica có dữ liệu; **consistency level** xác định điều kiện phản hồi của một thao tác đọc/ghi trong bối cảnh replication. Chẳng hạn, với replication factor phù hợp, đọc `LOCAL_QUORUM` cần nhận đủ phản hồi theo quy tắc quorum tại datacenter cục bộ. Nó có thể ảnh hưởng độ trễ và khả dụng, nhưng **không thay đổi primary key hoặc clustering order**.
+The **partition key** determines logical placement and which replicas hold the data; the **consistency level** determines the response condition for a read/write operation in the context of replication. For example, with an appropriate replication factor, a `LOCAL_QUORUM` read requires receiving enough responses according to the quorum rule in the local datacenter. It can affect latency and availability, but it **does not change the primary key or clustering order**.
 
-Những tình huống thường gặp:
+Common situations:
 
-- Cùng một key, coordinator có thể liên hệ nhiều replica để đáp ứng consistency level.
-- Một truy vấn thiếu partition key vẫn không trở thành truy vấn tốt chỉ vì tăng consistency level.
-- Clustering columns giúp tìm một dải hàng trong partition; chúng không bảo đảm kết quả đọc trên các replica luôn cập nhật như nhau trong mọi thời điểm.
+- For the same key, the coordinator may contact multiple replicas to satisfy the consistency level.
+- A query missing the partition key still does not become a good query just by raising the consistency level.
+- Clustering columns help locate a range of rows within a partition; they do not guarantee that read results across replicas are always equally up-to-date at every moment.
 
-Vì vậy, khi chọn khóa, hãy ưu tiên **kiểu truy vấn và phân bố dữ liệu**; khi chọn consistency level, đánh giá yêu cầu về độ mới, độ trễ, tính sẵn sàng và replication.
+Therefore, when choosing keys, prioritize **query patterns and data distribution**; when choosing consistency levels, evaluate freshness, latency, availability, and replication requirements.
 
-## 9. Chẩn đoán thiết kế primary key trong thực tế
+## 9. Diagnosing primary key design in practice
 
-Một số dấu hiệu thiết kế khóa cần xem lại:
+Some signs that a key design needs review:
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng điều tra |
+| Symptom | Possible cause | Investigation direction |
 |---|---|---|
-| CQL yêu cầu `ALLOW FILTERING` hoặc báo thiếu ràng buộc key | Query không khớp partition/clustering key | Xác định access pattern, thiết kế bảng đọc khác |
-| Một nhóm khách hàng làm node/replica quá tải | Partition nóng, skew theo giá trị key | Đo key distribution; cân nhắc bucket/shard và fan-out tương ứng |
-| Truy vấn một partition mất nhiều thời gian | Partition quá lớn, nhiều SSTable/tombstone | Kiểm tra kích thước partition, TTL, compaction, tracing |
-| Muốn `ORDER BY status` nhưng bị từ chối | `status` không phải clustering column | Thiết kế bảng theo thứ tự đọc mong muốn |
-| Có `LIMIT 20` nhưng API vẫn chậm | Đọc nhiều SSTable/partition, consistency, mạng, tombstone | Đo latency ở driver và node; rà soát query plan thực tế |
-| Trang tiếp theo đọc trùng/thiếu khi ghi liên tục | Dữ liệu thay đổi giữa các request hoặc paging không ổn định | Xem paging state, chiến lược hiển thị và trật tự khóa |
+| CQL requires `ALLOW FILTERING` or reports missing key constraints | Query does not match partition/clustering key | Identify access patterns, design another read table |
+| A group of customers overloads a node/replica | Hot partition, key value skew | Measure key distribution; consider bucketing/sharding and corresponding fan-out |
+| Querying a single partition takes a long time | Partition too large, many SSTables/tombstones | Check partition size, TTL, compaction, tracing |
+| Want `ORDER BY status` but rejected | `status` is not a clustering column | Design a table according to the desired read order |
+| Has `LIMIT 20` but API is still slow | Reading many SSTables/partitions, consistency, network, tombstones | Measure latency at driver and node; review actual query plan |
+| Next page reads duplicates/missing rows under continuous writes | Data changes between requests or unstable paging | Review paging state, display strategy, and key ordering |
 
-Lệnh quan sát hữu ích khi có quyền truy cập môi trường Cassandra:
+Useful observation command when you have access to the Cassandra environment:
 
 ```bash
 nodetool tablestats shop.orders_by_customer
 ```
 
-Kết hợp số lượng SSTable, độ trễ đọc, thống kê partition/tombstone và tracing của câu CQL đại diện. Không nên suy luận nguyên nhân chỉ từ một request chậm. Thêm log thời gian ứng dụng/driver giúp tách thời gian kết nối, gửi đến coordinator và xử lý trên replica.
+Combine SSTable counts, read latency, partition/tombstone statistics, and tracing of representative CQL queries. Do not infer causes from a single slow request. Adding application/driver timing logs helps separate connection time, sending to the coordinator, and processing on replicas.
 
-Một checklist thiết kế khóa trước khi tạo bảng:
+A key design checklist before creating a table:
 
-1. Ghi rõ **truy vấn cần chạy**: nhận những tham số nào? lấy một row, một dải thời gian hay nhiều partition?
-2. Chọn partition key để có thể **định tuyến trực tiếp** từ các tham số của truy vấn.
-3. Ước tính **số row và kích thước mỗi partition**, phân bố lưu lượng, các khóa nóng, TTL và tăng trưởng theo thời gian.
-4. Chọn clustering columns theo **lọc và thứ tự trả về**, thêm cột bảo đảm uniqueness khi cần.
-5. Nếu có truy vấn khác dùng bộ lọc khác, cân nhắc **bảng phi chuẩn hóa riêng** hoặc index phù hợp và chi phí cập nhật.
-6. Kiểm thử với dữ liệu, page size và tải gần thực tế; quan sát số partition được đọc, SSTable/tombstone và độ trễ.
+1. Write down the **queries to run**: what parameters do they take? do they fetch a single row, a time range, or multiple partitions?
+2. Choose a partition key so reads can **route directly** from the query parameters.
+3. Estimate **row count and size per partition**, traffic distribution, hot keys, TTL, and growth over time.
+4. Choose clustering columns according to **filtering and return order**, adding columns to guarantee uniqueness when needed.
+5. If another query uses different filters, consider a **separate denormalized table** or an appropriate index and its update cost.
+6. Test with realistic data, page size, and load; observe the number of partitions read, SSTables/tombstones, and latency.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-**Câu 1.** Với `PRIMARY KEY ((tenant_id, day), event_time, event_id)`, cột nào quyết định partition?
+**Question 1.** With `PRIMARY KEY ((tenant_id, day), event_time, event_id)`, which columns determine the partition?
 
-**Đáp án:** Toàn bộ cặp `tenant_id + day`. `event_time` và `event_id` là clustering columns.
+**Answer:** The entire `tenant_id + day` pair. `event_time` and `event_id` are clustering columns.
 
-**Câu 2.** Hai sự kiện cùng `tenant_id + day`, cùng `event_time` nhưng khác `event_id` có phải cùng hàng không?
+**Question 2.** Are two events with the same `tenant_id + day`, the same `event_time`, but different `event_id` the same row?
 
-**Đáp án:** Không. Chúng có primary key đầy đủ khác nhau, nên là hai hàng trong cùng partition.
+**Answer:** No. They have different full primary keys, so they are two rows in the same partition.
 
-**Câu 3.** `PRIMARY KEY (customer_id, created_at)` có tương đương `PRIMARY KEY ((customer_id, created_at))`?
+**Question 3.** Is `PRIMARY KEY (customer_id, created_at)` equivalent to `PRIMARY KEY ((customer_id, created_at))`?
 
-**Đáp án:** Không. Cú pháp đầu dùng `customer_id` làm partition key và `created_at` làm clustering; cú pháp sau dùng cả hai làm composite partition key và không có clustering.
+**Answer:** No. The first syntax uses `customer_id` as the partition key and `created_at` as a clustering column; the second uses both as a composite partition key with no clustering columns.
 
-**Câu 4.** Vì sao `SELECT ... WHERE order_id = ?` không phù hợp với bảng `orders_by_customer` nêu trên?
+**Question 4.** Why is `SELECT ... WHERE order_id = ?` unsuitable for the `orders_by_customer` table above?
 
-**Đáp án:** `order_id` chỉ là clustering column thứ hai, không đủ xác định partition và không có đường truy cập trực tiếp từ `order_id`. Cần một read model/index phù hợp nếu truy vấn này là yêu cầu thường xuyên.
+**Answer:** `order_id` is only the second clustering column, insufficient to identify the partition and lacking a direct access path from `order_id`. A suitable read model/index is needed if this query is a frequent requirement.
 
-**Câu 5.** Bucket theo tháng có bảo đảm đọc 20 đơn mới nhất của một khách trên mọi tháng chỉ bằng một truy vấn không?
+**Question 5.** Does monthly bucketing guarantee reading a customer's 20 newest orders across all months with just a single query?
 
-**Đáp án:** Không. Mỗi tháng là một partition riêng; ứng dụng phải xác định và đọc các bucket cần thiết rồi gộp kết quả.
+**Answer:** No. Each month is a separate partition; the application must determine and read the necessary buckets and then merge the results.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): cú pháp `PRIMARY KEY`, partition key, clustering order và tùy chọn bảng.
-- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): ràng buộc truy vấn, `WHERE`, `ORDER BY` và `LIMIT`.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): nguyên tắc thiết kế bảng theo access pattern và partition.
-- [Apache Cassandra — Dynamo Architecture](https://cassandra.apache.org/doc/stable/cassandra/architecture/dynamo.html): token, partitioner và replication.
-- [Spring Data for Apache Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/cassandra/mapping.html): mapping entity, `@PrimaryKeyClass` và `@PrimaryKeyColumn`.
-- [Spring Data for Apache Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/repositories.html): cơ chế repository và truy vấn.
+- [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): `PRIMARY KEY` syntax, partition key, clustering order, and table options.
+- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): query constraints, `WHERE`, `ORDER BY`, and `LIMIT`.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): principles for access-pattern-driven table and partition design.
+- [Apache Cassandra — Dynamo Architecture](https://cassandra.apache.org/doc/stable/cassandra/architecture/dynamo.html): tokens, partitioner, and replication.
+- [Spring Data for Apache Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/cassandra/mapping.html): entity mapping, `@PrimaryKeyClass`, and `@PrimaryKeyColumn`.
+- [Spring Data for Apache Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/repositories.html): repository mechanism and queries.

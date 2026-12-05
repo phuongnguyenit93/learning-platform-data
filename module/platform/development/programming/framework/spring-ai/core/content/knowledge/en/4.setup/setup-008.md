@@ -1,24 +1,24 @@
-# Chạy thử với mô hình cục bộ
+# Testing with a Local Model
 
-Spring AI có thể gọi mô hình AI chạy ngay trên máy phát triển hoặc trong mạng nội bộ. Cách thực hành thuận tiện là dùng **Ollama** làm runtime cục bộ: Ollama tải và quản lý model, mở API HTTP trên máy, còn ứng dụng Spring Boot kết nối qua Spring AI Ollama starter. Nhờ vậy, ta có thể thử `ChatModel` và `ChatClient` mà không cần API key của một dịch vụ AI cloud.
+Spring AI can call AI models running directly on a developer machine or inside an internal network. A convenient practice is to use **Ollama** as a local runtime: Ollama downloads and manages models and exposes a local HTTP API, while the Spring Boot application connects through the Spring AI Ollama starter. This lets you experiment with `ChatModel` and `ChatClient` without needing an API key for a cloud AI service.
 
-Bài này hướng dẫn chạy một model hội thoại cục bộ, kiểm tra runtime độc lập, kết nối từ Spring Boot, gửi prompt, quan sát lỗi thường gặp và xác định giới hạn khi đưa cấu hình local vào môi trường dùng chung. Ví dụ dùng `llama3.2`; có thể thay bằng model khác mà Ollama hỗ trợ nếu máy đủ tài nguyên.
+This lesson walks through running a local chat model, testing the runtime independently, connecting from Spring Boot, sending prompts, spotting common errors, and understanding the limits of bringing a local setup into shared environments. The example uses `llama3.2`; you can substitute another Ollama-supported model if your machine has sufficient resources.
 
-## 1. Kiến trúc của lần chạy thử
+## 1. Architecture of the Test Run
 
-Trong bài thực hành, có ba thành phần:
+In this hands-on setup, there are three components:
 
-- **Model**: bộ trọng số đã tải về, ví dụ `llama3.2`. Kích thước, lượng RAM/VRAM và khả năng của model phụ thuộc biến thể và lượng tử hóa.
-- **Ollama**: runtime quản lý model và cung cấp API HTTP. Mặc định API local thường lắng nghe tại `http://localhost:11434`.
-- **Ứng dụng Spring Boot**: dùng Spring AI Ollama integration để chuyển `ChatClient` hoặc `ChatModel` thành request gửi tới Ollama.
+- **Model**: the downloaded model weights, such as `llama3.2`. Size, RAM/VRAM consumption, and model capabilities depend on the variant and quantization.
+- **Ollama**: the runtime that manages models and exposes an HTTP API. By default, the local API listens on `http://localhost:11434`.
+- **Spring Boot application**: uses the Spring AI Ollama integration to translate `ChatClient` or `ChatModel` calls into requests sent to Ollama.
 
 ```mermaid
 flowchart LR
-    U[Client / người phát triển] --> APP[Ứng dụng Spring Boot]
+    U[Client / developer] --> APP[Spring Boot application]
     APP --> SA[Spring AI ChatClient / ChatModel]
     SA --> HTTP[HTTP API localhost:11434]
     HTTP --> O[Ollama runtime]
-    O --> M[Model cục bộ]
+    O --> M[Local model]
     M --> O
     O --> HTTP
     HTTP --> SA
@@ -26,77 +26,77 @@ flowchart LR
     APP --> U
 ```
 
-Model cục bộ ở đây có nghĩa là model được suy luận bởi runtime trên máy hoặc máy chủ mà ta kiểm soát. Đây không phải là huấn luyện model từ đầu. Việc tải model lần đầu vẫn có thể cần kết nối Internet; sau khi tải xong, lời gọi suy luận có thể chạy trong môi trường không kết nối dịch vụ AI cloud.
+Here, a local model means inference runs via a runtime on a machine or server under your control. This is not training a model from scratch. Pulling the model initially may still require Internet access; once downloaded, inference calls can run without connecting to a cloud AI service.
 
-## 2. Chuẩn bị môi trường
+## 2. Prepare the Environment
 
-### 2.1. Cài Ollama
+### 2.1. Install Ollama
 
-Tải và cài Ollama theo hệ điều hành từ [trang chủ Ollama](https://ollama.com/download). Sau khi cài đặt, mở terminal mới và kiểm tra CLI:
+Download and install Ollama for your operating system from the [Ollama website](https://ollama.com/download). After installation, open a new terminal and verify the CLI:
 
 ```powershell
 ollama --version
 ```
 
-Trên Windows và macOS, ứng dụng Ollama có thể tự khởi chạy runtime nền sau khi đăng nhập. Trên Linux hoặc môi trường cài đặt thủ công, có thể cần khởi động dịch vụ bằng:
+On Windows and macOS, the Ollama desktop app may automatically start the background runtime after login. On Linux or manual installations, you may need to start the service with:
 
 ```bash
 ollama serve
 ```
 
-Nếu runtime đã chạy, lệnh `ollama serve` có thể báo cổng đang được sử dụng. Khi đó hãy kiểm tra ứng dụng/dịch vụ hiện có trước khi khởi chạy thêm một tiến trình.
+If the runtime is already running, `ollama serve` may report that the port is already in use. In that case, check the existing application/service before starting another process.
 
-### 2.2. Kiểm tra tài nguyên máy
+### 2.2. Check Machine Resources
 
-Trước khi tải model, kiểm tra RAM, dung lượng ổ đĩa và GPU/VRAM nếu có. Model lớn hoặc context dài cần nhiều bộ nhớ hơn; nếu không đủ tài nguyên, runtime có thể chạy chậm, chuyển sang CPU hoặc không nạp được model.
+Before pulling a model, inspect available RAM, disk space, and GPU/VRAM if present. Larger models or longer contexts require more memory; with insufficient resources, the runtime may run slowly, fall back to CPU, or fail to load the model.
 
-Khi chọn model thử nghiệm, ưu tiên một biến thể nhỏ phù hợp với máy. Tên tag có thể chỉ rõ phiên bản hoặc lượng tử hóa; hãy xem thông tin model trên thư viện Ollama và kiểm tra giấy phép sử dụng trước khi đưa vào sản phẩm.
+When choosing a model for testing, prefer a smaller variant suited to your hardware. Tag names can indicate version or quantization; review model details in the Ollama library and check license terms before using a model in production.
 
-### 2.3. Tải model
+### 2.3. Pull a Model
 
-Tải ví dụ `llama3.2`:
+Pull the `llama3.2` example:
 
 ```powershell
 ollama pull llama3.2
 ```
 
-Lệnh tải model về máy và có thể mất thời gian tùy kích thước cùng tốc độ mạng. Kiểm tra model đã có:
+This command downloads the model locally and may take time depending on model size and network speed. List available models:
 
 ```powershell
 ollama list
 ```
 
-Có thể mở phiên hội thoại trực tiếp để xác nhận model chạy được:
+You can start an interactive chat session to confirm the model runs:
 
 ```powershell
 ollama run llama3.2
 ```
 
-Nhập một câu hỏi, quan sát câu trả lời rồi dùng `/bye` để thoát phiên tương tác. Nếu lệnh `ollama run` phải tải model trước khi chạy thì hãy đợi quá trình tải hoàn tất.
+Enter a question, observe the answer, and type `/bye` to exit the interactive session. If `ollama run` has to download the model first, wait for the download to finish.
 
-## 3. Xác minh Ollama trước khi cấu hình Spring Boot
+## 3. Verify Ollama Before Configuring Spring Boot
 
-Nên kiểm tra runtime độc lập trước. Như vậy, nếu ứng dụng không kết nối được, ta biết vấn đề có thể nằm ở cấu hình Spring AI hoặc mạng giữa hai tiến trình.
+Test the runtime independently first. That way, if the application fails to connect, you know the problem likely lies in Spring AI configuration or networking between the two processes.
 
-### 3.1. Kiểm tra API tags
+### 3.1. Check the Tags API
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 Invoke-RestMethod -Method Get -Uri 'http://localhost:11434/api/tags'
 ```
 
-Response JSON liệt kê các model mà Ollama nhận diện. Nếu không kết nối được, kiểm tra Ollama có đang chạy hay không và địa chỉ/cổng có đúng không.
+The JSON response lists the models recognized by Ollama. If you cannot connect, verify Ollama is running and that the host and port are correct.
 
-### 3.2. Gửi một chat request trực tiếp
+### 3.2. Send a Direct Chat Request
 
-Có thể kiểm tra API chat mà không qua Spring AI:
+You can test the chat API without going through Spring AI:
 
 ```powershell
 $body = @{
     model = 'llama3.2'
     messages = @(
-        @{ role = 'user'; content = 'Hãy giải thích Spring AI trong hai câu.' }
+        @{ role = 'user'; content = 'Explain Spring AI in two sentences.' }
     )
     stream = $false
 } | ConvertTo-Json -Depth 5
@@ -107,15 +107,15 @@ Invoke-RestMethod -Method Post `
     -Body $body
 ```
 
-Khi thành công, response có nội dung message do model sinh ra và thông tin trạng thái/usage tùy phiên bản runtime. Đặt `stream` thành `false` để nhận một response JSON hoàn chỉnh, thuận tiện cho lần kiểm tra đầu tiên.
+On success, the response includes the generated message content along with status/usage fields depending on the runtime version. Setting `stream` to `false` returns a single complete JSON response, which is convenient for an initial check.
 
-Nếu API tags hoạt động nhưng API chat báo không tìm thấy model, hãy đối chiếu tên model trong `ollama list` với trường `model` của request. Tên model phải khớp cả tag nếu model được tải với tag cụ thể.
+If the tags API works but the chat API reports model not found, compare the model name in `ollama list` with the request's `model` field. The model name must include the matching tag if pulled with a specific tag.
 
-## 4. Thêm Spring AI Ollama vào ứng dụng
+## 4. Add Spring AI Ollama to the Application
 
-### 4.1. Khai báo dependency
+### 4.1. Declare Dependencies
 
-Dùng Spring AI BOM để đồng bộ phiên bản các module Spring AI. Ví dụ Maven:
+Use the Spring AI BOM to align Spring AI module versions. Maven example:
 
 ```xml
 <properties>
@@ -142,9 +142,9 @@ Dùng Spring AI BOM để đồng bộ phiên bản các module Spring AI. Ví d
 </dependencies>
 ```
 
-Thay `YOUR_SPRING_AI_VERSION` bằng phiên bản Spring AI tương thích với phiên bản Spring Boot của dự án. Nên dùng Spring Initializr hoặc bảng tương thích trong tài liệu Spring AI để chọn release train; không trộn starter của các phiên bản khác nhau. Một số dự án cũ dùng tên starter khác, vì vậy hãy theo đúng hướng dẫn của phiên bản đang quản lý trong build.
+Replace `YOUR_SPRING_AI_VERSION` with a Spring AI version compatible with your project's Spring Boot version. Use Spring Initializr or the compatibility matrix in Spring AI documentation to select a release train; do not mix starters across versions. Some older projects used different starter names, so follow the guide for the exact version managed in your build.
 
-Nếu dự án dùng Gradle, dependency tương ứng thường được khai báo như sau sau khi đã import BOM bằng dependency management phù hợp:
+If the project uses Gradle, the corresponding dependency is typically declared as follows after importing the BOM via appropriate dependency management:
 
 ```kotlin
 dependencies {
@@ -152,9 +152,9 @@ dependencies {
 }
 ```
 
-### 4.2. Cấu hình địa chỉ và model
+### 4.2. Configure Address and Model
 
-Trong `application.yml`:
+In `application.yml`:
 
 ```yaml
 spring:
@@ -167,21 +167,21 @@ spring:
           temperature: 0.2
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `spring.ai.ollama.base-url` là địa chỉ runtime Ollama mà ứng dụng gọi.
-- `spring.ai.ollama.chat.options.model` chọn model đã được tải và có thể chạy trên runtime.
-- `temperature` là tùy chọn sinh nội dung; model/runtime có thể hỗ trợ các options khác nhau.
+- `spring.ai.ollama.base-url` is the address of the Ollama runtime called by the application.
+- `spring.ai.ollama.chat.options.model` selects a model already pulled and runnable on the runtime.
+- `temperature` is a generation option; models and runtimes may support different options.
 
-Tên model trong cấu hình Spring AI phải trùng với model Ollama đã tải. Nếu thay model, cập nhật cấu hình và xác minh model đó hỗ trợ tác vụ chat.
+The model name in Spring AI configuration must match the pulled Ollama model. If you change models, update the configuration and verify that the model supports chat tasks.
 
-Đối với bài thực hành, `localhost` phù hợp khi Spring Boot và Ollama chạy trên cùng máy. Nếu ứng dụng chạy trong Docker container, `localhost` bên trong container trỏ về chính container đó. Khi Ollama chạy trên máy host, thường cần dùng `host.docker.internal` trên Docker Desktop; nếu cả hai chạy trong cùng Docker Compose network, dùng tên service Ollama làm host. Kiểm tra network và cấu hình DNS của môi trường thực tế.
+For this hands-on exercise, `localhost` works when Spring Boot and Ollama run on the same machine. If the application runs inside a Docker container, `localhost` inside the container refers to that container itself. When Ollama runs on the host machine, you typically need `host.docker.internal` on Docker Desktop; if both run on the same Docker Compose network, use the Ollama service name as the host. Check the networking and DNS configuration of your actual environment.
 
-## 5. Tạo lời gọi đầu tiên từ Spring Boot
+## 5. Make the First Call from Spring Boot
 
-### 5.1. Tạo service dùng ChatClient
+### 5.1. Create a Service Using ChatClient
 
-Khi starter đã được nạp và auto-configuration tạo `ChatModel`, Spring AI có thể cung cấp `ChatClient.Builder`. Ta tạo một client và dùng nó trong service:
+Once the starter is loaded and auto-configuration creates `ChatModel`, Spring AI can provide `ChatClient.Builder`. Build a client and use it in a service:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -194,7 +194,7 @@ public class LocalAssistantService {
 
     public LocalAssistantService(ChatClient.Builder builder) {
         this.chatClient = builder
-            .defaultSystem("Bạn là trợ lý kỹ thuật. Trả lời bằng tiếng Việt, rõ ràng và súc tích.")
+            .defaultSystem("You are a technical assistant. Answer in English, clearly and concisely.")
             .build();
     }
 
@@ -207,11 +207,11 @@ public class LocalAssistantService {
 }
 ```
 
-`ChatClient` là API Java phía ứng dụng. Khi gọi `.call()`, client sử dụng `ChatModel` được cấu hình bởi Ollama integration. Provider integration chuyển prompt thành request HTTP tới Ollama và chuyển response về kiểu dữ liệu Spring AI.
+`ChatClient` is the application-side Java API. When `.call()` is invoked, the client uses the `ChatModel` configured by the Ollama integration. The provider integration converts the prompt into an HTTP request to Ollama and maps the response back to Spring AI types.
 
-### 5.2. Tạo REST endpoint để thử
+### 5.2. Create a REST Endpoint to Test
 
-Có thể thêm controller đơn giản để gửi câu hỏi từ HTTP client:
+You can add a simple controller to send questions from an HTTP client:
 
 ```java
 import org.springframework.web.bind.annotation.PostMapping;
@@ -239,10 +239,10 @@ public class LocalAssistantController {
 }
 ```
 
-Ví dụ request khi ứng dụng đang chạy ở cổng 8080:
+Example request while the application runs on port 8080:
 
 ```powershell
-$body = @{ question = 'Model cục bộ khác API cloud ở điểm nào?' } | ConvertTo-Json
+$body = @{ question = 'How do local models differ from cloud APIs?' } | ConvertTo-Json
 
 Invoke-RestMethod -Method Post `
     -Uri 'http://localhost:8080/api/local-ai' `
@@ -250,11 +250,11 @@ Invoke-RestMethod -Method Post `
     -Body $body
 ```
 
-Response sẽ có trường `answer` chứa nội dung do model cục bộ sinh ra. Lần gọi đầu tiên có thể chậm hơn do runtime cần nạp model vào bộ nhớ; các lần sau có thể nhanh hơn nếu model vẫn được giữ trong bộ nhớ.
+The response will contain an `answer` field with text generated by the local model. The first call may take longer because the runtime must load the model into memory; subsequent calls may be faster while the model remains loaded in memory.
 
-### 5.3. Gọi ChatModel trực tiếp khi cần response đầy đủ
+### 5.3. Call ChatModel Directly When the Full Response Is Needed
 
-Khi muốn đọc metadata thay vì chỉ lấy text, có thể inject `ChatModel` và làm việc với `Prompt` cùng `ChatResponse`:
+When you want to read metadata instead of only text, inject `ChatModel` and work with `Prompt` and `ChatResponse`:
 
 ```java
 import org.springframework.ai.chat.model.ChatModel;
@@ -277,11 +277,11 @@ public class LocalModelDiagnostics {
 }
 ```
 
-Giữ `ChatResponse` cho phép kiểm tra generation và metadata mà provider trả về, chẳng hạn usage hoặc finish reason nếu có. Những trường này có thể thiếu hoặc khác nhau theo model và phiên bản integration. `ChatClient` thuận tiện cho luồng nghiệp vụ thông thường; `ChatModel` phù hợp khi cần thao tác ở mức thấp hơn.
+Keeping `ChatResponse` lets you inspect the generation and metadata returned by the provider, such as usage or finish reason when available. These fields may be absent or differ by model and integration version. `ChatClient` is convenient for regular business flows; `ChatModel` fits when you need lower-level control.
 
-## 6. Streaming với model cục bộ
+## 6. Streaming with a Local Model
 
-Một số model và phiên bản Ollama integration hỗ trợ streaming. Với Spring AI, có thể dùng API streaming của `ChatClient` để nhận các phần nội dung dần dần:
+Some models and Ollama integration versions support streaming. With Spring AI, you can use `ChatClient`'s streaming API to receive content chunks incrementally:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -294,13 +294,13 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-Ứng dụng web có thể trả `Flux<String>` qua một endpoint streaming như Server-Sent Events, tùy cấu hình WebFlux hoặc MVC được dự án sử dụng. Hãy xác minh provider, model và starter đều hỗ trợ streaming trong phiên bản đang cài. Nếu chỉ cần kiểm tra tích hợp ban đầu, dùng `.call()` trước sẽ dễ chẩn đoán hơn.
+A web application can return `Flux<String>` over a streaming endpoint such as Server-Sent Events, depending on whether the project uses WebFlux or MVC. Verify that the provider, model, and starter all support streaming in your installed version. If you only need to validate the initial integration, using `.call()` first is easier to diagnose.
 
-Các chunk là phần nội dung chưa hoàn chỉnh. Chỉ xử lý kết quả cuối cùng sau khi luồng kết thúc; không thực thi tool call hoặc thay đổi dữ liệu nghiệp vụ dựa trên một phần output chưa được xác minh.
+Chunks are incomplete fragments of content. Process final outcomes only after the stream completes; never execute tool calls or mutate business data based on an unverified partial output.
 
-## 7. Cấu hình theo môi trường
+## 7. Environment-Specific Configuration
 
-Không nên buộc mọi môi trường dùng cùng một địa chỉ hoặc model. Có thể đặt cấu hình local trong file `application-local-ai.yml`:
+Do not force every environment to use the same address or model. You can place local configuration in `application-local-ai.yml`:
 
 ```yaml
 spring:
@@ -313,90 +313,90 @@ spring:
           temperature: 0.2
 ```
 
-Chạy ứng dụng với profile tương ứng, ví dụ:
+Run the application with the corresponding profile, for example:
 
 ```powershell
 .\mvnw spring-boot:run -Dspring-boot.run.profiles=local-ai
 ```
 
-Hoặc đặt biến môi trường `OLLAMA_BASE_URL` và `OLLAMA_MODEL` trong môi trường chạy. Cách này giúp chuyển giữa các model hoặc runtime mà không sửa mã nguồn.
+Or set the `OLLAMA_BASE_URL` and `OLLAMA_MODEL` environment variables in the runtime environment. This lets you switch models or runtimes without editing source code.
 
-Trong triển khai thật, cần xác định rõ profile nào được phép dùng runtime local, runtime nội bộ hay provider cloud. Tránh để cấu hình local vô tình được kích hoạt ở môi trường production.
+In real deployments, clearly define which profiles are permitted to use a local runtime, an internal runtime, or a cloud provider. Prevent local configuration from being accidentally activated in production.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Issues and How to Resolve Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Connection refused tới `localhost:11434` | Ollama chưa chạy hoặc sai host/port | Kiểm tra tiến trình Ollama và gọi `/api/tags` trực tiếp |
-| Model not found | Chưa tải model hoặc sai tag | Chạy `ollama list`, sau đó `ollama pull` đúng tên |
-| Spring Boot không tạo được `ChatModel` | Thiếu starter, dependency không đồng bộ hoặc auto-configuration không kích hoạt | Kiểm tra dependency tree, BOM và log khởi động |
-| Gọi được Ollama bằng CLI nhưng ứng dụng timeout | Sai `base-url`, khác network namespace hoặc model tải chậm | Gọi API từ cùng môi trường chạy ứng dụng; tăng timeout phù hợp và đo thời gian nạp model |
-| Model phản hồi rất chậm | Model quá lớn, thiếu RAM/VRAM, chạy CPU hoặc context dài | Thử model nhỏ hơn, giảm context và kiểm tra tài nguyên |
-| Output không đúng kỳ vọng | Prompt chưa rõ, model không phù hợp hoặc cấu hình sampling | Thử prompt có ràng buộc cụ thể và đánh giá bằng bộ câu hỏi đại diện |
-| Một số options không có tác dụng | Model hoặc Ollama không hỗ trợ tùy chọn đó | Đối chiếu options với tài liệu model/runtime và kiểm thử từng tham số |
+| Connection refused to `localhost:11434` | Ollama is not running or wrong host/port | Check the Ollama process and call `/api/tags` directly |
+| Model not found | Model not pulled or wrong tag | Run `ollama list`, then `ollama pull` with the exact name |
+| Spring Boot cannot create `ChatModel` | Missing starter, misaligned dependencies, or auto-configuration inactive | Check dependency tree, BOM, and startup logs |
+| CLI calls Ollama fine but app times out | Wrong `base-url`, different network namespace, or slow model loading | Call the API from the same environment running the app; raise timeout appropriately and measure model load time |
+| Model responds very slowly | Model too large, insufficient RAM/VRAM, running on CPU, or long context | Try a smaller model, reduce context length, and check system resources |
+| Output does not match expectations | Unclear prompt, unsuitable model, or sampling settings | Test prompts with explicit constraints and evaluate against a representative question set |
+| Certain options have no effect | Model or Ollama does not support that option | Cross-check options against model/runtime docs and test parameters individually |
 
-Khi chẩn đoán, đi theo thứ tự: kiểm tra model bằng CLI, kiểm tra Ollama HTTP API, kiểm tra kết nối từ môi trường Spring Boot, sau đó mới kiểm tra cấu hình Spring AI và prompt. Cách chia lớp này giúp xác định điểm lỗi nhanh hơn.
+When diagnosing, follow this order: test the model via CLI, test the Ollama HTTP API, test connectivity from the Spring Boot runtime environment, and only then inspect Spring AI configuration and prompts. This layered isolation pinpoints the failing boundary faster.
 
-Không retry liên tục khi runtime chưa sẵn sàng hoặc model không tồn tại. Với lỗi tạm thời, dùng retry có giới hạn và backoff; với lỗi cấu hình, sửa nguyên nhân trước.
+Do not retry continuously when the runtime is unavailable or the model does not exist. For transient failures, use bounded retries with backoff; for configuration errors, fix the root cause first.
 
-## 9. Bảo mật và giới hạn khi chạy local
+## 9. Security and Limitations of Running Locally
 
-Chạy model trên máy riêng có thể giúp kiểm soát nơi xử lý prompt, nhưng không tự động làm hệ thống an toàn hoặc đáp ứng mọi yêu cầu dữ liệu.
+Running models on your own machine helps control where prompts are processed, but it does not automatically make the system secure or satisfy every data requirement.
 
-- Giữ API Ollama trên loopback hoặc mạng nội bộ tin cậy. Không mở cổng runtime trực tiếp ra Internet nếu chưa có lớp xác thực, phân quyền và kiểm soát mạng phù hợp.
-- Kiểm tra nguồn tải, giấy phép, phiên bản và nguồn gốc model trước khi sử dụng trong tổ chức hoặc phân phối sản phẩm.
-- Không ghi prompt, response hoặc dữ liệu cá nhân vào log nếu không cần thiết; áp dụng che dữ liệu và thời hạn lưu phù hợp.
-- Kiểm tra quyền người dùng trước khi lấy dữ liệu đưa vào prompt. Model local vẫn có thể tạo nội dung sai hoặc làm lộ dữ liệu được cung cấp trong context.
-- Kiểm tra output và structured data theo schema cùng quy tắc nghiệp vụ trước khi lưu hoặc thực thi.
-- Theo dõi RAM, VRAM, CPU, dung lượng đĩa, latency và số request đồng thời. Một máy cá nhân có thể không đáp ứng tải nhiều người dùng.
+- Keep the Ollama API bound to loopback or a trusted internal network. Never expose the runtime port directly to the public Internet without proper authentication, authorization, and network controls.
+- Verify the download source, license, version, and provenance of a model before using it organization-wide or shipping products.
+- Do not log prompts, responses, or personal data unnecessarily; apply data masking and appropriate retention limits.
+- Verify user permissions before fetching data to inject into prompts. Local models can still fabricate content or leak data supplied in the context.
+- Validate outputs and structured data against schemas and business rules before persisting or executing them.
+- Monitor RAM, VRAM, CPU, disk usage, latency, and concurrent requests. A personal workstation may not handle multi-user concurrency.
 
-Cần phân biệt **local inference** với **hoàn toàn offline**. Tải model, cập nhật runtime hoặc lấy dependency Maven/Gradle có thể cần Internet. Nếu yêu cầu môi trường cách ly mạng, hãy chuẩn bị model, dependency, giấy phép và quy trình cập nhật trước khi ngắt kết nối.
+Distinguish **local inference** from **fully offline**. Downloading models, updating the runtime, or resolving Maven/Gradle dependencies may require Internet access. If an air-gapped environment is required, prepare models, dependencies, licenses, and update procedures before disconnecting.
 
-## 10. Kiểm thử tích hợp
+## 10. Integration Testing
 
-Không nên phụ thuộc vào Ollama đang chạy trong mọi unit test. Chia kiểm thử thành các lớp:
+Do not depend on a running Ollama instance in every unit test. Split tests into layers:
 
-- **Unit test service**: mock `ChatModel` hoặc lớp bao nghiệp vụ để kiểm tra prompt, validation, xử lý lỗi và fallback.
-- **Integration test với Ollama**: dùng profile riêng và runtime kiểm thử để xác minh starter, endpoint, model name và ánh xạ response.
-- **Evaluation test**: chạy một tập câu hỏi đại diện, đánh giá tính đúng dữ kiện, ngôn ngữ, cấu trúc và độ an toàn thay vì so sánh chính xác từng từ.
-- **Resilience test**: mô phỏng runtime dừng, timeout, model không tồn tại và response không hợp lệ.
+- **Service unit tests**: mock `ChatModel` or a business wrapper to test prompts, validation, error handling, and fallbacks.
+- **Ollama integration tests**: use a dedicated profile and test runtime to verify the starter, endpoint, model name, and response mapping.
+- **Evaluation tests**: run a representative set of questions and evaluate factual accuracy, language, structure, and safety rather than exact string matching.
+- **Resilience tests**: simulate stopped runtime, timeouts, missing models, and invalid responses.
 
-Một bài test tích hợp có thể được bật có điều kiện bằng biến môi trường hoặc profile riêng để CI không vô tình phụ thuộc vào model đã cài trên máy lập trình viên. Nếu CI cần chạy test này, pipeline phải chủ động khởi tạo Ollama và tải model đã chọn.
+An integration test can be conditionally enabled via an environment variable or dedicated profile so CI does not accidentally depend on models installed on a developer's machine. If CI must run these tests, the pipeline must explicitly start Ollama and pull the selected model.
 
-Đầu ra model có tính không tất định. Kể cả cùng prompt và model, câu trả lời có thể khác nhau do sampling, phiên bản model hoặc runtime. Nên kiểm tra các tiêu chí như response không rỗng, schema hợp lệ, chứa dữ kiện bắt buộc và không vi phạm quy tắc nghiệp vụ.
+Model output is non-deterministic. Even with the same prompt and model, answers can vary due to sampling, model version, or runtime. Assert criteria such as non-empty responses, valid schemas, presence of required facts, and compliance with business rules.
 
-## 11. Khi nào nên dùng model cục bộ?
+## 11. When Should You Use a Local Model?
 
-Model local hữu ích khi cần học cách tích hợp, phát triển offline sau khi đã chuẩn bị tài nguyên, thử prompt với dữ liệu mẫu hoặc kiểm soát môi trường suy luận. Nó cũng có thể phù hợp với hệ thống nội bộ nếu tổ chức có đủ năng lực vận hành và model đáp ứng chất lượng.
+Local models are useful for learning integrations, developing offline once assets are prepared, prototyping prompts on sample data, or controlling the inference environment. They can also fit internal systems if the organization has operational capacity and model quality meets requirements.
 
-Cần cân nhắc provider cloud khi cần model lớn hơn, năng lực chuyên biệt, throughput cao, SLA hoặc hạ tầng vận hành mà nhóm không muốn tự quản lý. Có thể thiết kế service nghiệp vụ phụ thuộc abstraction Spring AI để thay provider qua cấu hình/integration, nhưng phải đánh giá lại tính năng, chất lượng, chi phí, chính sách dữ liệu và cách xử lý lỗi.
+Consider a cloud provider when you need larger models, specialized capabilities, high throughput, SLAs, or managed infrastructure your team does not want to operate. You can design business services around Spring AI abstractions so providers can be swapped via configuration/integration, but you must re-evaluate features, quality, cost, data policies, and error handling.
 
-## 12. Checklist hoàn thành bài thực hành
+## 12. Hands-on Completion Checklist
 
-- [ ] Cài Ollama và xác nhận CLI hoạt động.
-- [ ] Tải một model phù hợp tài nguyên máy.
-- [ ] Chạy model bằng `ollama run` và nhận được câu trả lời.
-- [ ] Gọi thành công `GET /api/tags` và `POST /api/chat` của Ollama.
-- [ ] Thêm Spring AI Ollama starter và BOM tương thích.
-- [ ] Cấu hình đúng base URL và model name.
-- [ ] Gọi được model qua `ChatClient` từ service Spring Boot.
-- [ ] Kiểm tra response, lỗi kết nối và thời gian phản hồi.
-- [ ] Xác nhận cấu hình local không bị bật nhầm trong môi trường khác.
+- [ ] Installed Ollama and confirmed the CLI works.
+- [ ] Pulled a model appropriate for machine resources.
+- [ ] Ran the model with `ollama run` and received a response.
+- [ ] Successfully called Ollama's `GET /api/tags` and `POST /api/chat`.
+- [ ] Added the Spring AI Ollama starter and compatible BOM.
+- [ ] Configured the right base URL and model name.
+- [ ] Called the model via `ChatClient` from a Spring Boot service.
+- [ ] Verified responses, connection errors, and response times.
+- [ ] Confirmed local configuration is not accidentally enabled in other environments.
 
-## Tự kiểm tra kiến thức
+## Knowledge Check
 
-1. Ollama đảm nhiệm vai trò nào trong kiến trúc và model cục bộ nằm ở đâu?
-2. Vì sao nên kiểm tra `/api/tags` và `/api/chat` trước khi chạy ứng dụng Spring Boot?
-3. `spring.ai.ollama.base-url` và `spring.ai.ollama.chat.options.model` cấu hình hai thông tin gì?
-4. Vì sao `localhost` có thể không trỏ tới máy host khi ứng dụng chạy trong Docker?
-5. Khi CLI gọi được model nhưng Spring Boot timeout, bạn sẽ kiểm tra theo thứ tự nào?
-6. Chạy local có đồng nghĩa hệ thống hoàn toàn offline và dữ liệu tự động an toàn không? Giải thích.
+1. What role does Ollama play in the architecture, and where does the local model reside?
+2. Why should you test `/api/tags` and `/api/chat` before running the Spring Boot application?
+3. What two settings do `spring.ai.ollama.base-url` and `spring.ai.ollama.chat.options.model` configure?
+4. Why might `localhost` fail to reach the host machine when the application runs inside Docker?
+5. When the CLI can call the model but Spring Boot times out, in what order should you troubleshoot?
+6. Does running locally mean the system is completely offline and data is automatically safe? Explain.
 
-## Kết luận
+## Conclusion
 
-Để chạy thử Spring AI với model cục bộ, hãy chuẩn bị Ollama, tải model phù hợp, xác minh API runtime, sau đó cấu hình Spring AI Ollama starter và gọi qua `ChatClient` hoặc `ChatModel`. Việc kiểm tra từng lớp giúp tách lỗi runtime, model, network và ứng dụng. Khi mở rộng từ máy phát triển sang môi trường dùng chung, cần đánh giá tài nguyên, bảo mật, giấy phép, tải đồng thời và chất lượng đầu ra.
+To test Spring AI with a local model, set up Ollama, pull an appropriate model, verify the runtime API, then configure the Spring AI Ollama starter and call it through `ChatClient` or `ChatModel`. Testing layer by layer separates runtime, model, network, and application errors. When moving from a developer machine to a shared environment, evaluate resources, security, licensing, concurrency, and output quality.
 
-## Tài liệu tham khảo
+## References
 
 - [Ollama – Download](https://ollama.com/download)
 - [Ollama – Documentation](https://docs.ollama.com/)

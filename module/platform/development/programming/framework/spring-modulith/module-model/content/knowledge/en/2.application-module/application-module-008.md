@@ -1,20 +1,20 @@
-# Dependency tới bean, event listener và configuration property
+# Dependencies on Beans, Event Listeners, and Configuration Properties
 
-Một application module không chỉ có phần code mà nó sở hữu. Nó còn có những hợp đồng cung cấp cho module khác và những hợp đồng mà nó cần sử dụng. Trong Spring Modulith, các quan hệ đó thường xuất hiện qua ba hình thức: module gọi Spring bean của module khác, module đăng ký listener cho application event do module khác phát ra, và module công bố hoặc sử dụng cấu hình thông qua configuration properties.
+An application module does not only have the code it owns. It also has contracts it provides to other modules and contracts it needs to consume. In Spring Modulith, these relationships typically appear in three forms: a module calling a Spring bean of another module, a module registering a listener for an application event published by another module, and a module exposing or consuming configuration through configuration properties.
 
-Ba hình thức này đều ảnh hưởng đến cách hiểu về ranh giới module, nhưng chúng không có cùng cơ chế. Bean dependency là quan hệ gọi thành phần trực tiếp; event listener là quan hệ phản ứng với một sự kiện; configuration property là hợp đồng cấu hình. Hiểu sự khác biệt giúp đọc dependency graph đúng và tránh tạo những phụ thuộc khó thấy qua tên property hoặc cấu hình dùng chung.
+All three forms affect how module boundaries are understood, yet they do not share the same mechanism. A bean dependency is a direct component invocation relationship; an event listener is a reactive relationship to an event; a configuration property is a configuration contract. Understanding the difference helps you read the dependency graph accurately and avoid creating hidden coupling through property names or shared configuration.
 
-## 1. Provided interface và required interface
+## 1. Provided interface and required interface
 
-Spring Modulith mô tả một application module bằng ba phần:
+Spring Modulith describes an application module in three parts:
 
-1. **Provided interface:** API mà module cung cấp cho module khác. API này có thể gồm Spring bean được công bố và application event mà module phát ra.
-2. **Internal implementation:** các thành phần triển khai chỉ phục vụ bên trong module.
-3. **Required interface:** những hợp đồng module cần từ module khác, bao gồm Spring bean dependency, application event mà module lắng nghe và configuration properties được công bố.
+1. **Provided interface:** the API that a module offers to other modules. This API can include exposed Spring beans and application events that the module publishes.
+2. **Internal implementation:** implementation components serving only the inside of the module.
+3. **Required interface:** the contracts a module needs from other modules, including Spring bean dependencies, application events the module listens to, and exposed configuration properties.
 
-Ví dụ, module `inventory` cung cấp bean `InventoryManagement` để kiểm tra tồn kho và phát event `StockReserved` sau khi giữ hàng. Module `order` có thể gọi `InventoryManagement` trong quy trình tạo đơn. Module `shipping` có thể lắng nghe `OrderPlaced` để chuẩn bị giao hàng. Mỗi module cũng có thể công bố các cấu hình riêng như ngưỡng cảnh báo tồn kho.
+For example, the `inventory` module provides the `InventoryManagement` bean to check stock and publishes a `StockReserved` event after reserving inventory. The `order` module can call `InventoryManagement` during order creation. The `shipping` module can listen to `OrderPlaced` to prepare shipment. Each module can also expose its own configurations such as stock alert thresholds.
 
-Giả sử package gốc ứng dụng là `com.acme.shop`:
+Suppose the application's root package is `com.acme.shop`:
 
 ```text
 com.acme.shop
@@ -36,13 +36,13 @@ com.acme.shop
     └── ShippingOrderEvents.java
 ```
 
-Theo quy tắc phát hiện mặc định, `order`, `inventory` và `shipping` là các application module. Package gốc của từng module là API mặc định; package con như `internal` là phần nội bộ, trừ khi được công bố bằng Named Interface hoặc cấu hình phù hợp.
+Under the default detection rules, `order`, `inventory`, and `shipping` are application modules. Each module's root package is its default API; sub-packages such as `internal` are internal parts unless exposed via a Named Interface or appropriate configuration.
 
-## 2. Dependency tới Spring bean
+## 2. Dependencies on Spring beans
 
-Bean dependency xuất hiện khi một Spring bean trong module A cần một Spring bean do module B cung cấp. Đây là quan hệ gọi trực tiếp: module A biết một abstraction hoặc type của module B và yêu cầu Spring inject implementation tương ứng.
+A bean dependency arises when a Spring bean in module A requires a Spring bean provided by module B. This is a direct invocation relationship: module A knows an abstraction or type of module B and asks Spring to inject the corresponding implementation.
 
-Ví dụ, module `inventory` công bố một API kiểm tra tồn kho trong package gốc:
+For example, the `inventory` module exposes a stock-checking API in its root package:
 
 ```java
 package com.acme.shop.inventory;
@@ -53,7 +53,7 @@ public interface InventoryManagement {
 }
 ```
 
-Implementation nằm bên trong module `inventory`:
+The implementation resides inside the `inventory` module:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -67,13 +67,13 @@ class InventoryService implements InventoryManagement {
 
     @Override
     public boolean hasAvailableStock(Sku sku, int quantity) {
-        // Kiểm tra số lượng tồn kho.
+        // Check available stock quantity.
         return true;
     }
 }
 ```
 
-Module `order` sử dụng API đó qua constructor injection:
+The `order` module consumes that API via constructor injection:
 
 ```java
 package com.acme.shop.order.internal;
@@ -97,16 +97,16 @@ class OrderService {
 }
 ```
 
-Quan hệ kiến trúc có hướng `order -> inventory`: code trong `order` phụ thuộc vào bean/API của `inventory`. Spring Modulith phân loại quan hệ component này là `USES_COMPONENT`. Điều đó thể hiện module nguồn cần module đích được bootstrap để chạy module nguồn, vì Spring phải cung cấp component mà module nguồn đang sử dụng.
+The architectural relationship has direction `order -> inventory`: code in `order` depends on the bean/API of `inventory`. Spring Modulith classifies this component relationship as `USES_COMPONENT`. This indicates that the source module requires the target module to be bootstrapped in order to run the source module, because Spring must supply the component that the source module uses.
 
-Một số điểm cần chú ý:
+Several points to keep in mind:
 
-- Module tiêu thụ chỉ nên inject type thuộc package API hoặc Named Interface đã công bố của module cung cấp.
-- Không inject repository, service nội bộ hoặc adapter của module khác chỉ vì lớp đó đang được khai báo `public`.
-- Constructor injection giúp dependency nhìn thấy ngay trong chữ ký constructor và thuận tiện cho kiểm thử.
-- Dependency được tạo bởi bean wiring là quan hệ cấu trúc. Nó khác với việc hai module cùng đọc một giá trị trong `application.yml`.
+- Consuming modules should only inject types belonging to the providing module's API package or exposed Named Interfaces.
+- Do not inject repositories, internal services, or adapters of another module merely because the class is declared `public`.
+- Constructor injection makes dependencies immediately visible in the constructor signature and convenient for testing.
+- A dependency created by bean wiring is a structural relationship. It differs from two modules both reading a value in `application.yml`.
 
-Nếu muốn giới hạn module `order` chỉ được phụ thuộc vào `inventory`, khai báo trên package của `order`:
+If you want to restrict the `order` module to depend only on `inventory`, declare it on `order`'s package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -115,13 +115,13 @@ Nếu muốn giới hạn module `order` chỉ được phụ thuộc vào `inve
 package com.acme.shop.order;
 ```
 
-`allowedDependencies` làm rõ module nào được phép dùng. Khi kiểm tra kiến trúc, một dependency đến module không có trong danh sách sẽ bị xem là vi phạm.
+`allowedDependencies` clarifies which modules are permitted to be used. During architectural verification, a dependency on a module not in the list is treated as a violation.
 
-## 3. Dependency tới event listener
+## 3. Dependencies on event listeners
 
-Event listener tạo ra một quan hệ khác. Module phát event công bố một sự thật nghiệp vụ; module khác đăng ký listener để phản ứng với sự thật đó. Module phát không cần gọi trực tiếp listener hoặc biết danh sách consumer.
+An event listener creates a different kind of relationship. The publishing module announces a business fact; another module registers a listener to react to that fact. The publisher does not need to call the listener directly or know the list of consumers.
 
-Giả sử `order` phát event `OrderPlaced`:
+Suppose `order` publishes the `OrderPlaced` event:
 
 ```java
 package com.acme.shop.order.events;
@@ -133,14 +133,14 @@ public record OrderPlaced(UUID orderId, Instant occurredAt) {
 }
 ```
 
-Vì event nằm trong package con `order.events`, module `order` cần công bố package này nếu muốn module khác sử dụng nó. Tạo `package-info.java`:
+Because the event is in the sub-package `order.events`, the `order` module must expose this package if it wants other modules to use it. Create `package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.order.events;
 ```
 
-Module `shipping` đăng ký listener:
+The `shipping` module registers a listener:
 
 ```java
 package com.acme.shop.shipping;
@@ -165,11 +165,11 @@ class ShippingOrderEvents {
 }
 ```
 
-Quan hệ được biểu diễn theo hướng `shipping -> order`: module `shipping` cần hợp đồng event do `order` công bố. Spring Modulith phân loại nó là `EVENT_LISTENER`. Đây là dependency trong mô hình module, nhưng có semantics khác `USES_COMPONENT`: module đích không cần được bootstrap chỉ để chạy module nguồn, bởi module nguồn đang đăng ký phản ứng với event thay vì gọi component của module đích.
+The relationship is represented in the direction `shipping -> order`: the `shipping` module needs the event contract exposed by `order`. Spring Modulith classifies it as `EVENT_LISTENER`. This is a dependency in the module model, yet it has different semantics from `USES_COMPONENT`: the target module does not need to be bootstrapped just to run the source module, because the source module is registering a reaction to an event rather than calling a component of the target module.
 
-`@ApplicationModuleListener` là cách khai báo listener thường dùng cho giao tiếp giữa application module. Annotation này kết hợp xử lý bất đồng bộ, transactional event listener và transaction riêng cho listener. Spring Modulith cũng nhận diện các listener khai báo bằng Spring `@EventListener`, `@TransactionalEventListener` hoặc bean triển khai `ApplicationListener` khi xây dựng thông tin module.
+`@ApplicationModuleListener` is the standard way to declare a listener for communication between application modules. This annotation combines asynchronous handling, a transactional event listener, and a dedicated transaction for the listener. Spring Modulith also recognizes listeners declared with Spring's `@EventListener`, `@TransactionalEventListener`, or beans implementing `ApplicationListener` when building module metadata.
 
-Để giới hạn dependency của `shipping` vào Named Interface `events` của `order`, khai báo:
+To restrict `shipping`'s dependency to the `events` Named Interface of `order`, declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -178,30 +178,30 @@ Quan hệ được biểu diễn theo hướng `shipping -> order`: module `ship
 package com.acme.shop.shipping;
 ```
 
-Cú pháp `module :: interface` xác định rõ phần API được phép sử dụng. Nếu `shipping` còn cần một API khác ở package gốc của `order`, phải khai báo thêm dependency tương ứng.
+The `module :: interface` syntax specifies the exact portion of the API allowed for use. If `shipping` also needs another API in `order`'s root package, the corresponding dependency must be added to the declaration.
 
-## 4. So sánh bean dependency và event listener dependency
+## 4. Comparing bean dependencies and event listener dependencies
 
-Hai module có thể trao đổi thông tin nhưng mức độ ràng buộc khác nhau:
+Two modules can exchange information, yet the degree of coupling differs:
 
-| Đặc điểm | Bean dependency (`USES_COMPONENT`) | Event listener (`EVENT_LISTENER`) |
+| Characteristic | Bean dependency (`USES_COMPONENT`) | Event listener (`EVENT_LISTENER`) |
 | --- | --- | --- |
-| Cách tương tác | Module gọi method trên bean của module khác | Module nhận event và thực hiện phản ứng |
-| Hướng dependency | Module gọi phụ thuộc module cung cấp bean | Module lắng nghe phụ thuộc module công bố event |
-| Mức độ biết nhau | Consumer biết abstraction hoặc type bean | Consumer biết event contract |
-| Thời điểm | Thường theo luồng gọi trực tiếp | Theo cơ chế listener, có thể sau commit và bất đồng bộ |
-| Bootstrap | Module đích cần được bootstrap để cung cấp component cho module nguồn | Module đích không cần bootstrap chỉ vì module nguồn đăng ký listener |
-| Trường hợp phù hợp | Cần kết quả ngay để tiếp tục quyết định nghiệp vụ | Thông báo một sự thật để một hoặc nhiều module tự phản ứng |
+| Interaction style | Module invokes a method on another module's bean | Module receives an event and performs a reaction |
+| Dependency direction | Calling module depends on bean-providing module | Listening module depends on event-publishing module |
+| Coupling surface | Consumer knows the bean abstraction or type | Consumer knows the event contract |
+| Timing | Typically follows the direct call flow | Follows listener mechanism; can be after commit and asynchronous |
+| Bootstrap | Target module must be bootstrapped to supply the component to the source module | Target module does not need bootstrapping solely because the source module registers a listener |
+| Suitable scenario | Needs an immediate result to continue a business decision | Announces a fact so one or more modules can react independently |
 
-Ví dụ trong luồng tạo đơn: `order` có thể gọi `inventory.hasAvailableStock()` vì cần biết còn hàng trước khi xác nhận đơn. Sau khi đơn đã được lưu thành công, `order` phát `OrderPlaced` để `shipping` và `notification` tự xử lý công việc tiếp theo.
+For example, in an order placement flow: `order` can call `inventory.hasAvailableStock()` because it needs to know whether stock is available before confirming the order. After the order is saved successfully, `order` publishes `OrderPlaced` so `shipping` and `notification` handle their follow-up work independently.
 
-Không nên thay một lời gọi cần kết quả tức thời bằng event rồi giả định listener sẽ trả lời ngay. Cũng không cần tạo bean dependency chỉ để thông báo một sự thật mà nhiều module có thể quan tâm.
+Do not replace a call that needs an immediate result with an event and assume the listener will answer right away. Likewise, there is no need to create a bean dependency merely to announce a fact that multiple modules may care about.
 
-## 5. Configuration property là hợp đồng cấu hình của module
+## 5. Configuration properties as a module's configuration contract
 
-Configuration property thể hiện cách một module cho phép môi trường bên ngoài điều chỉnh hành vi của nó. Ví dụ, `inventory` có thể công bố ngưỡng tồn kho để quyết định khi nào cần phát cảnh báo.
+A configuration property expresses how a module allows the external environment to tune its behavior. For example, `inventory` can expose a stock threshold to decide when an alert should be raised.
 
-Khai báo lớp cấu hình có prefix riêng:
+Declare a configuration class with its own prefix:
 
 ```java
 package com.acme.shop.inventory.internal.config;
@@ -213,7 +213,7 @@ public record InventoryProperties(int restockThreshold) {
 }
 ```
 
-Đăng ký configuration properties trong module:
+Register configuration properties in the module:
 
 ```java
 package com.acme.shop.inventory.internal.config;
@@ -227,7 +227,7 @@ class InventoryConfiguration {
 }
 ```
 
-Module `inventory` sử dụng cấu hình của chính nó:
+The `inventory` module uses its own configuration:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -250,7 +250,7 @@ class InventoryService {
 }
 ```
 
-Giá trị có thể được đặt trong cấu hình Spring Boot:
+Values can be set in Spring Boot configuration:
 
 ```yaml
 acme:
@@ -259,26 +259,26 @@ acme:
       restock-threshold: 20
 ```
 
-Prefix `acme.shop.inventory` cho biết cấu hình thuộc module `inventory`. Module sở hữu prefix đó cần quản lý tên property, kiểu dữ liệu, giá trị mặc định, ý nghĩa và cách thay đổi của nó. Nhờ vậy, người vận hành có thể cấu hình module mà không phải sửa code nghiệp vụ.
+The prefix `acme.shop.inventory` indicates that the configuration belongs to the `inventory` module. The module owning that prefix must manage its property names, data types, default values, semantics, and changes. As a result, operators can configure the module without modifying business code.
 
-### Configuration property khác bean dependency như thế nào?
+### How do configuration properties differ from bean dependencies?
 
-Trong ví dụ trên, `InventoryService` inject `InventoryProperties`, nhưng đây là bean thuộc cùng module `inventory`. Nó không tạo ra dependency giữa hai application module. Các property được bind từ `Environment` hoặc file cấu hình của ứng dụng.
+In the example above, `InventoryService` injects `InventoryProperties`, but this is a bean belonging to the same `inventory` module. It does not create a dependency between two application modules. Properties are bound from the `Environment` or the application's configuration files.
 
-Spring Modulith xem configuration properties là một phần hợp đồng cấu hình được module công bố và có thể đưa vào Application Module Canvas. Tuy nhiên, property key không phải một loại `DependencyType` riêng tương đương `USES_COMPONENT` hay `EVENT_LISTENER`. Một module khác đọc chuỗi như `acme.shop.inventory.restock-threshold` bằng `Environment.getProperty()` có thể tạo ra coupling ngầm mà quan hệ bean hoặc event listener không thể hiện rõ trong dependency graph.
+Spring Modulith treats configuration properties as part of the configuration contract exposed by a module and can include them in the Application Module Canvas. However, a property key is not a separate `DependencyType` equivalent to `USES_COMPONENT` or `EVENT_LISTENER`. Another module reading a string like `acme.shop.inventory.restock-threshold` via `Environment.getProperty()` can create hidden coupling that bean or event listener relationships do not make visible in the dependency graph.
 
-Vì vậy:
+Therefore:
 
-- Mỗi module nên sở hữu prefix cấu hình của mình, chẳng hạn `acme.shop.order`, `acme.shop.inventory` và `acme.shop.shipping`.
-- Không dùng property nội bộ của module khác như một API để điều khiển nghiệp vụ của mình.
-- Nếu module khác cần dữ liệu hoặc hành vi từ `inventory`, hãy công bố bean API hoặc event phù hợp.
-- Chỉ dùng một property chung khi đó thực sự là cấu hình cấp ứng dụng có chủ sở hữu và ngữ nghĩa thống nhất.
+- Each module should own its own configuration prefix, such as `acme.shop.order`, `acme.shop.inventory`, and `acme.shop.shipping`.
+- Do not use another module's internal property as an API to drive your own business logic.
+- If another module needs data or behavior from `inventory`, expose an appropriate bean API or event.
+- Only use a shared property when it is genuinely an application-wide configuration with unified ownership and semantics.
 
-## 6. Ghi nhận configuration properties trong Application Module Canvas
+## 6. Documenting configuration properties in the Application Module Canvas
 
-Spring Modulith có thể tạo Application Module Canvas để mô tả module, Spring bean, event được phát, event được lắng nghe và configuration properties. Để trích xuất metadata của các property, cần thêm Spring Boot configuration processor vào build.
+Spring Modulith can generate an Application Module Canvas describing modules, Spring beans, published events, listened events, and configuration properties. To extract property metadata, add the Spring Boot configuration processor to the build.
 
-Ví dụ với Gradle:
+For example, with Gradle:
 
 ```kotlin
 dependencies {
@@ -286,9 +286,9 @@ dependencies {
 }
 ```
 
-Với Maven, khai báo `spring-boot-configuration-processor` như một annotation processor theo cấu hình build của dự án. Processor tạo metadata cho các lớp `@ConfigurationProperties`; Documenter sử dụng metadata đó để liệt kê property key, kiểu dữ liệu và mô tả trong Canvas.
+With Maven, declare `spring-boot-configuration-processor` as an annotation processor according to the project's build configuration. The processor generates metadata for `@ConfigurationProperties` classes; `Documenter` uses that metadata to list property keys, data types, and descriptions in the Canvas.
 
-Có thể tạo tài liệu module như sau:
+Module documentation can be generated as follows:
 
 ```java
 package com.acme.shop;
@@ -311,19 +311,19 @@ class ModuleDocumentationTests {
 }
 ```
 
-Component diagram cho thấy module nào phụ thuộc module nào. Canvas bổ sung thông tin cấu hình do module công bố, ví dụ:
+The component diagram shows which module depends on which module. The Canvas supplements this with configuration information exposed by modules, for example:
 
-| Module | Property | Ý nghĩa |
+| Module | Property | Meaning |
 | --- | --- | --- |
-| `inventory` | `acme.shop.inventory.restock-threshold` | Ngưỡng số lượng để quyết định cần bổ sung hàng |
-| `shipping` | `acme.shop.shipping.default-carrier` | Nhà vận chuyển mặc định |
-| `order` | `acme.shop.order.maximum-items` | Số mặt hàng tối đa trong một đơn |
+| `inventory` | `acme.shop.inventory.restock-threshold` | Quantity threshold for deciding when restocking is needed |
+| `shipping` | `acme.shop.shipping.default-carrier` | Default shipping carrier |
+| `order` | `acme.shop.order.maximum-items` | Maximum number of items in a single order |
 
-Những dòng trên là ví dụ minh họa cách đặt prefix. Canvas giúp người phát triển và vận hành thấy module nào sở hữu cấu hình nào, đồng thời phát hiện những key dùng chung không rõ chủ sở hữu.
+The rows above illustrate how to structure prefixes. The Canvas helps developers and operators see which module owns which configuration, while also spotting shared keys with unclear ownership.
 
-## 7. Kiểm tra dependency và boundary
+## 7. Verifying dependencies and boundaries
 
-Sau khi xác định bean, event và configuration contract, hãy kiểm tra dependency graph bằng `ApplicationModules.verify()`:
+After defining beans, events, and configuration contracts, verify the dependency graph with `ApplicationModules.verify()`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -338,54 +338,54 @@ class ModularityTests {
 }
 ```
 
-Việc kiểm tra bao gồm các quy tắc như:
+Verification covers rules such as:
 
-- Không có chu trình dependency giữa các application module.
-- Module chỉ truy cập API package hoặc Named Interface được công bố của module khác.
-- Nếu khai báo `allowedDependencies`, dependency thực tế phải nằm trong danh sách cho phép.
+- No dependency cycles exist between application modules.
+- Modules only access API packages or exposed Named Interfaces of other modules.
+- If `allowedDependencies` is declared, actual dependencies must be within the allowed list.
 
-Các dependency do component wiring và event listener tạo ra có thể được phân biệt trong mô hình. Trong các tính năng runtime hoặc actuator tương ứng, module arrangement cũng có thể hiển thị target module và loại dependency, ví dụ `USES_COMPONENT` hoặc `EVENT_LISTENER`.
+Dependencies created by component wiring and event listeners can be distinguished in the model. In corresponding runtime or actuator features, module arrangements can also display target modules and dependency types, such as `USES_COMPONENT` or `EVENT_LISTENER`.
 
-Configuration property cần được kiểm tra theo cách bổ sung: xem prefix có đúng owner không, có bị module khác đọc trực tiếp không, metadata có được tạo và Canvas có liệt kê đúng không. `verify()` không thay thế việc rà soát các chuỗi property được truy cập qua `Environment` hoặc cấu hình YAML; những tham chiếu kiểu này có thể không tạo ra type dependency rõ ràng.
+Configuration properties need to be checked complementarily: verify whether prefixes have clear owners, whether they are read directly by other modules, whether metadata is generated, and whether the Canvas lists them accurately. `verify()` does not replace reviewing property strings accessed through `Environment` or YAML configuration; such references may not produce an explicit type dependency.
 
-## 8. Một luồng nghiệp vụ kết hợp cả ba hình thức
+## 8. A business flow combining all three forms
 
-Giả sử khách hàng đặt một đơn hàng:
+Suppose a customer places an order:
 
-1. `order` gọi bean `InventoryManagement` của `inventory` để kiểm tra số lượng. Đây là bean dependency `order -> inventory`.
-2. `inventory` sử dụng `InventoryProperties` của chính nó để áp dụng ngưỡng tồn kho. Property prefix thuộc module `inventory`.
-3. Sau khi đơn hàng được tạo thành công, `order` phát `OrderPlaced`.
-4. `shipping` lắng nghe `OrderPlaced` qua `@ApplicationModuleListener`. Đây là event listener dependency `shipping -> order`.
-5. `shipping` sử dụng `ShippingProperties` do chính module sở hữu để chọn nhà vận chuyển mặc định.
+1. `order` calls `inventory`'s `InventoryManagement` bean to check stock quantity. This is a bean dependency `order -> inventory`.
+2. `inventory` uses its own `InventoryProperties` to apply the stock threshold. The property prefix belongs to the `inventory` module.
+3. After the order is created successfully, `order` publishes `OrderPlaced`.
+4. `shipping` listens to `OrderPlaced` via `@ApplicationModuleListener`. This is an event listener dependency `shipping -> order`.
+5. `shipping` uses `ShippingProperties` owned by itself to select the default carrier.
 
-Có thể biểu diễn các quan hệ module như sau:
+The module relationships can be represented as follows:
 
 ```text
 order -------- USES_COMPONENT --------> inventory
 shipping ----- EVENT_LISTENER --------> order
 ```
 
-Sơ đồ nhấn mạnh hai dependency edge giữa các module. Các hợp đồng cấu hình nằm bên trong module sở hữu chúng: `inventory` quản lý prefix `acme.shop.inventory`, còn `shipping` quản lý prefix `acme.shop.shipping`. Property prefix không phải một module hoặc một dependency edge độc lập; nó là một phần hợp đồng cấu hình của module.
+The diagram highlights the two dependency edges between modules. Configuration contracts stay inside their owning modules: `inventory` manages the `acme.shop.inventory` prefix, while `shipping` manages the `acme.shop.shipping` prefix. A property prefix is not an independent module or dependency edge; it is part of a module's configuration contract.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Claim | Accurate Understanding |
 | --- | --- |
-| Inject một bean bất kỳ từ module khác cũng giống lắng nghe event. | Bean dependency là `USES_COMPONENT`; event listener là `EVENT_LISTENER` với semantics bootstrap khác nhau. |
-| Module phát event phụ thuộc vào mọi listener. | Quan hệ được ghi nhận từ module listener tới module công bố event; module phát không cần biết các consumer. |
-| Mọi `@ConfigurationProperties` đều là dependency giữa hai module. | Đây là hợp đồng cấu hình được module sở hữu và có thể được tài liệu hóa; không phải một loại `DependencyType` riêng. |
-| Đặt property trong `application.yml` là đủ để Spring Modulith hiểu ownership. | Cần lớp `@ConfigurationProperties`, prefix rõ và metadata processor để Canvas trích xuất cấu hình. |
-| Module khác có thể đọc property prefix của module này vì mọi module dùng chung `Environment`. | Khả năng đọc được không đồng nghĩa với dependency được thiết kế; việc đọc key của module khác tạo coupling ngầm. |
-| `allowedDependencies` tự động phát hiện mọi chuỗi property được chia sẻ. | Allowlist kiểm tra các dependency mà mô hình nhận diện; cần rà soát thêm các property key truy cập qua chuỗi. |
-| Cứ chuyển mọi cấu hình vào một `CommonProperties` là giảm coupling. | Cấu hình nên được nhóm theo module sở hữu và chỉ dùng prefix chung cho chính sách cấp ứng dụng thực sự thống nhất. |
+| Injecting any bean from another module is the same as listening to an event. | A bean dependency is `USES_COMPONENT`; an event listener is `EVENT_LISTENER` with different bootstrap semantics. |
+| The event-publishing module depends on every listener. | The relationship is recorded from the listening module to the event-exposing module; the publisher does not need to know its consumers. |
+| Every `@ConfigurationProperties` class is a dependency between two modules. | It is a configuration contract owned by a module and can be documented; it is not a separate `DependencyType`. |
+| Putting a property in `application.yml` is enough for Spring Modulith to understand ownership. | A `@ConfigurationProperties` class, a clear prefix, and the metadata processor are needed for the Canvas to extract configuration. |
+| Another module can read this module's property prefix because all modules share the `Environment`. | Readability does not equal a designed dependency; reading another module's keys creates hidden coupling. |
+| `allowedDependencies` automatically detects all shared property strings. | The allowlist checks dependencies recognized by the model; property keys accessed via strings still require manual review. |
+| Moving all configuration into a single `CommonProperties` reduces coupling. | Configuration should be grouped by owning module, using a shared prefix only for genuinely unified application-level policies. |
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-Dependency tới bean, event listener và configuration property thể hiện ba cách module kết nối với hợp đồng của module khác. Bean dependency (`USES_COMPONENT`) là lời gọi trực tiếp đến component; event listener (`EVENT_LISTENER`) là phản ứng với sự kiện được công bố; configuration properties là hợp đồng cấu hình mà module sở hữu và có thể công bố cho môi trường vận hành.
+Dependencies on beans, event listeners, and configuration properties represent three ways a module connects to contracts of other modules or the environment. A bean dependency (`USES_COMPONENT`) is a direct call to a component; an event listener (`EVENT_LISTENER`) is a reaction to a published event; configuration properties are configuration contracts that a module owns and can expose for operational environments.
 
-Hãy công bố bean và event qua API hoặc Named Interface phù hợp, khai báo `allowedDependencies` để giới hạn module được phép sử dụng và chạy `ApplicationModules.verify()` để kiểm tra cấu trúc. Với configuration properties, đặt prefix theo module, bổ sung `spring-boot-configuration-processor` để tạo metadata và dùng Application Module Canvas để tài liệu hóa. Tránh đọc property key nội bộ của module khác như một cách giao tiếp ngầm.
+Expose beans and events through appropriate APIs or Named Interfaces, declare `allowedDependencies` to restrict allowed modules, and run `ApplicationModules.verify()` to check the structure. For configuration properties, prefix them per module, add `spring-boot-configuration-processor` to generate metadata, and use the Application Module Canvas to document them. Avoid reading internal property keys of other modules as a form of implicit communication.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

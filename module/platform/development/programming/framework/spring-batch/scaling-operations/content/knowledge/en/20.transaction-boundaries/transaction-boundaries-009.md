@@ -1,42 +1,42 @@
-# Phối hợp transaction với JobRepository trong Spring Batch
+# Coordinating Transactions with `JobRepository` in Spring Batch
 
-Một job nhập dữ liệu thanh toán xử lý 12 triệu bản ghi qua 32 partition. Mỗi worker ghi 500 giao dịch rồi commit. Một worker bị mất kết nối ngay khi ghi chunk thứ 80; khi khởi động lại, vài trăm kết quả xuất hiện trùng, dù SQL writer “đã chạy trong transaction”. Điều tra cho thấy **dữ liệu nghiệp vụ** nằm ở một PostgreSQL database, còn các bảng `BATCH_*` của **JobRepository** nằm ở database khác. Hai hệ thống dùng hai transaction manager độc lập, vì vậy checkpoint có thể không đồng bộ với business commit.
+A payment import job processes 12 million records across 32 partitions. Each worker writes 500 transactions and commits. One worker loses connectivity right as it writes the 80th chunk; on restart, several hundred outputs appear duplicated even though the SQL writer “ran inside a transaction”. Investigation reveals **business data** resides in one PostgreSQL database while **`JobRepository`'s `BATCH_*` tables** live in another database. The two systems use independent transaction managers, so checkpoints can drift out of sync with business commits.
 
-Bài **“Phối hợp transaction với JobRepository”**, thuộc chương **Transaction boundary** của module **SPRING_BATCH_SCALING_OPERATIONS**, giải quyết câu hỏi: **một chunk được xem là đã xử lý khi nào, metadata nào ghi nhận tiến độ, và điều gì xảy ra nếu commit dữ liệu cùng commit checkpoint không thực sự nguyên tử?**
+This lesson **“Coordinating Transactions with `JobRepository`”**, part of the **Transaction boundary** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, answers: **when is a chunk considered processed, what metadata records progress, and what happens if committing data and committing checkpoints are not truly atomic?**
 
-Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình xử lý phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và chọn kiến trúc theo tài nguyên thực tế. Nội dung dưới đây dùng Spring Batch **5.2.x**, Spring Framework **6.x** và Java **17+** làm hệ quy chiếu. Code là các mảnh cấu hình/logic có chú giải, không phải ứng dụng hoàn chỉnh với tất cả bean và schema khởi tạo.
+The module focuses on scaling Spring Batch for large workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing models while measuring bottlenecks, ensuring thread safety, handling retries/restarts, and selecting architectures based on real resources. The material below targets Spring Batch **5.2.x**, Spring Framework **6.x**, and Java **17+**. Code snippets are annotated configuration/logic fragments, not full standalone applications with every bean and schema initialization.
 
-**Nguyên tắc xuyên suốt:** `JobRepository` là nguồn metadata phục vụ điều phối và restart; **business database là nguồn hiệu ứng nghiệp vụ**. Chúng chỉ có thể commit cùng một local transaction khi được cấu hình thực sự chia sẻ tài nguyên và transaction, hoặc cần một cơ chế phối hợp khác. Nếu commit độc lập, phải thiết kế **idempotency, durable state, snapshot ổn định và reconciliation** cho các khoảng lỗi không thể loại bỏ bằng annotation.
+**Guiding principle:** `JobRepository` is the metadata store for orchestration and restarts; **the business database is the source of business effects**. They can commit within a single local transaction only when configured to actually share resources and transactions—or else another coordination mechanism is needed. When they commit independently, design **idempotency, durable state, stable snapshots, and reconciliation** for failure windows that annotations alone cannot eliminate.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt `JobRepository`, `JobExplorer`, `JobLauncher`, `JobOperator` với transaction của worker `Step`.
-2. Xác định quan hệ giữa `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext` và tiến độ chunk.
-3. Giải thích thời điểm `TaskletStep` cập nhật metadata và vì sao cập nhật “trước commit” **không tự bảo đảm atomicity** giữa hai datasource.
-4. Cấu hình `JobRepository` và chunk step dùng **cùng `DataSource`/`PlatformTransactionManager`** khi cần local atomicity.
-5. Cấu hình metadata datasource và business datasource khác nhau mà không nhầm `transactionManagerRef` của repository với `chunk(..., transactionManager)`.
-6. Phân tích các cửa sổ lỗi: business commit trước checkpoint, checkpoint tiến trước business commit, lỗi commit không xác định, worker crash.
-7. Thiết kế reader checkpoint đúng, writer idempotent và partition manifest bất biến để restart không bỏ sót hoặc tạo hiệu ứng nghiệp vụ lặp.
-8. Hiểu vai trò của isolation level cho `JobRepository.create*`, optimistic locking, transaction propagation và multi-process job launching.
-9. Lựa chọn giữa dùng chung local transaction, JTA/XA và outbox/inbox khi nhiều resource cần phối hợp.
-10. Viết kế hoạch fault-injection, SQL đối soát và runbook xử lý `STARTED`, `FAILED`, `UNKNOWN`, remote worker mất kết nối.
+1. Distinguish `JobRepository`, `JobExplorer`, `JobLauncher`, and `JobOperator` from worker `Step` transactions.
+2. Identify relationships among `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext`, and chunk progress.
+3. Explain when `TaskletStep` updates metadata and why updating “before commit” **does not automatically guarantee atomicity** across two datasources.
+4. Configure `JobRepository` and chunk steps to use **the same `DataSource`/`PlatformTransactionManager`** when local atomicity is required.
+5. Configure separate metadata and business datasources without confusing the repository's `transactionManagerRef` with `chunk(..., transactionManager)`.
+6. Analyze failure windows: business commits before checkpoint, checkpoint advances before business commit, uncertain commit outcomes, and worker crashes.
+7. Design accurate reader checkpoints, idempotent writers, and immutable partition manifests so restarts neither miss records nor repeat business effects.
+8. Understand isolation levels for `JobRepository.create*`, optimistic locking, transaction propagation, and multi-process job launching.
+9. Choose among shared local transactions, JTA/XA, and outbox/inbox when multiple resources must coordinate.
+10. Write fault-injection plans, reconciliation SQL, and runbooks for `STARTED`, `FAILED`, `UNKNOWN`, and disconnected remote workers.
 
-## 2. JobRepository quản lý gì và không quản lý gì?
+## 2. What Does `JobRepository` Manage, and What Does It Not Manage?
 
-`JobRepository` là thành phần persistence metadata trung tâm của Spring Batch. Nó lưu thông tin về định danh job, lần thực thi, step và state phục vụ restart.
+`JobRepository` is Spring Batch's central metadata persistence component. It stores job identity, execution runs, steps, and restart state.
 
-| Đối tượng | Ý nghĩa | Vai trò khi restart |
+| Object | Meaning | Role on restart |
 | --- | --- | --- |
-| `JobInstance` | Một lần chạy logic, định danh bởi job name + identifying `JobParameters` | Xác định lịch sử công việc cần phục hồi |
-| `JobExecution` | Một **lần thực thi** cụ thể của JobInstance | Ghi lần start/restart, status và timestamps |
-| `StepExecution` | Một lần thực thi step (bao gồm worker step của partition) | Counters, status, commit/rollback và lỗi |
-| `ExecutionContext` | Bản đồ trạng thái serializable của Job/Step | Reader offset, partition context và checkpoint |
-| `BatchStatus` | Trạng thái kỹ thuật như `STARTED`, `COMPLETED`, `FAILED` | Quyết định có thể restart và phải xử lý phần nào |
-| `ExitStatus` | Mã kết quả cho điều kiện flow | Không thay thế `BatchStatus` hoặc dữ liệu đã commit |
+| `JobInstance` | One logical run, identified by job name + identifying `JobParameters` | Identifies job history to recover |
+| `JobExecution` | One specific **execution attempt** of a `JobInstance` | Records start/restart, status, and timestamps |
+| `StepExecution` | One execution of a step (including partition worker steps) | Counters, status, commits/rollbacks, and errors |
+| `ExecutionContext` | Serializable state map for Job/Step | Reader offsets, partition context, and checkpoints |
+| `BatchStatus` | Technical state such as `STARTED`, `COMPLETED`, `FAILED` | Determines restart eligibility and what remains to run |
+| `ExitStatus` | Outcome code for flow transitions | Does not replace `BatchStatus` or committed data |
 
-Schema JDBC mặc định thường có các bảng:
+Default JDBC schemas typically include these tables:
 
 ~~~text
 BATCH_JOB_INSTANCE
@@ -46,23 +46,23 @@ BATCH_JOB_EXECUTION_CONTEXT
 BATCH_STEP_EXECUTION
 BATCH_STEP_EXECUTION_CONTEXT
 BATCH_JOB_SEQ / BATCH_JOB_EXECUTION_SEQ / BATCH_STEP_EXECUTION_SEQ
-  (hoặc cơ chế cấp ID khác theo DB)
+  (or another DB-specific ID generation mechanism)
 ~~~
 
-Tên bảng, sequence và cấu trúc chi tiết có thể khác theo vendor, table prefix và phiên bản. Không tự viết/đổi schema từ danh sách này; dùng schema tương thích với **đúng phiên bản Spring Batch** và kiểm tra migration.
+Exact table names, sequences, and details vary by vendor, table prefix, and version. Never hand-write or alter schemas from this list; use the schema matching your **exact Spring Batch version** and verify migrations.
 
-**JobRepository không phải business database transaction coordinator.** Nó biết Step nào `COMPLETED`, nhưng không tự biết một HTTP charge đã thành công, một file đã được publish hay một JDBC write ở datasource khác đã commit.
+**`JobRepository` is not a business database transaction coordinator.** It knows which Step is `COMPLETED`, yet it does not automatically know whether an HTTP charge succeeded, a file was published, or a JDBC write on another datasource committed.
 
-### 2.1. JobExplorer, JobLauncher và JobOperator
+### 2.1. `JobExplorer`, `JobLauncher`, and `JobOperator`
 
-- `JobLauncher` nhận Job, parameters rồi khởi động một `JobExecution`.
-- `JobExplorer` cung cấp khả năng **đọc** metadata lịch sử.
-- `JobOperator` cung cấp thao tác vận hành như start/stop/restart theo API/phiên bản.
-- `JobRepository` thực hiện CRUD metadata bền vững để các thành phần trên hoạt động.
+- `JobLauncher` accepts a Job and parameters, then starts a `JobExecution`.
+- `JobExplorer` provides **read-only** access to historical metadata.
+- `JobOperator` provides operational actions like start/stop/restart per API/version.
+- `JobRepository` performs durable metadata CRUD so the components above work.
 
-Một dashboard chỉ đọc `JobExplorer` có thể kết luận “framework hoàn tất”. Để công bố báo cáo tài chính, vẫn phải đối soát business output với tập nguồn được phê duyệt.
+A dashboard reading only `JobExplorer` can conclude “the framework finished”. Before publishing financial reports, you still must reconcile business outputs against the approved source dataset.
 
-### 2.2. Phân biệt metadata và dữ liệu nghiệp vụ
+### 2.2. Distinguishing Metadata from Business Data
 
 ~~~mermaid
 flowchart TB
@@ -75,33 +75,33 @@ flowchart TB
     S --> EC["ExecutionContext checkpoint"]
     EC --> JR
     S --> EXT["Message / HTTP / File"]
-    EXT -.-> N["Không tự thuộc JDBC TX"]
+    EXT -.-> N["Not automatically in JDBC TX"]
 ~~~
 
-Một hệ thống có thể dùng cùng database cho `META` và `DATA`, hoặc hai databases khác nhau. **Sơ đồ logic giống nhau không có nghĩa chúng dùng cùng transaction vật lý.**
+A system may use the same database for `META` and `DATA`, or two separate databases. **An identical logical diagram does not mean they share one physical transaction.**
 
-## 3. Bốn ranh giới transaction thường bị nhầm
+## 3. Four Transaction Boundaries Commonly Confused
 
-Trước khi xem code, hãy phân biệt:
+Before inspecting code, distinguish:
 
-1. **Repository CRUD transaction:** transaction do proxy/advice của `JobRepository` dùng để create/update metadata.
-2. **Chunk transaction:** transaction do `StepBuilder.chunk(commitInterval, transactionManager)` sử dụng cho một lượt read/process/write/checkpoint.
-3. **Job/step lifecycle updates:** tạo JobExecution/StepExecution, đánh dấu `STARTED`/`COMPLETED`/`FAILED`; không nên suy rằng tất cả lifecycle update nằm cùng một transaction kéo dài toàn Job.
-4. **External resource transaction:** Kafka/JMS/Rabbit local transaction, HTTP call, file/object write hoặc JDBC datasource khác.
+1. **Repository CRUD transactions:** transactions used by `JobRepository`'s proxy/advice to create/update metadata.
+2. **Chunk transactions:** transactions used by `StepBuilder.chunk(commitInterval, transactionManager)` for one read/process/write/checkpoint cycle.
+3. **Job/step lifecycle updates:** creating `JobExecution`/`StepExecution`, marking `STARTED`/`COMPLETED`/`FAILED`; never assume all lifecycle updates share one transaction spanning the entire Job.
+4. **External resource transactions:** Kafka/JMS/Rabbit local transactions, HTTP calls, file/object writes, or another JDBC datasource.
 
-| Ranh giới | Tài nguyên | Có bảo đảm bao cả JobInstance? |
+| Boundary | Resources | Guaranteed to cover entire `JobInstance`? |
 | --- | --- | --- |
-| `chunk(250, businessTxManager)` | Business datasource nếu writer tham gia đúng | Không; commit theo chunk |
-| `JobRepository` transactional methods | Metadata datasource của repository | Không; các method dùng transaction theo advice |
-| `@Transactional("auditTxManager")` | Audit datasource của manager này | Không tự gộp business và audit |
-| Broker send/ACK | Broker channel/producer/session | Không atomic với business DB theo mặc định |
-| HTTP charge | Remote service transaction của chính nó | Không rollback theo JDBC local transaction |
+| `chunk(250, businessTxManager)` | Business datasource if writer participates properly | No; commits per chunk |
+| `JobRepository` transactional methods | Repository's metadata datasource | No; methods use advised transactions |
+| `@Transactional("auditTxManager")` | That manager's audit datasource | Does not automatically merge business and audit |
+| Broker send/ACK | Broker channel/producer/session | Not atomic with business DB by default |
+| HTTP charge | Remote service's own transaction | Does not roll back with a local JDBC transaction |
 
-**Điểm nguy hiểm:** cùng gọi “transaction” nhưng resource và thời điểm commit khác nhau. Một `StepExecution` có thể `FAILED` dù nhiều chunk business đã commit; một message có thể đã tới broker dù chunk rollback.
+**Danger zone:** calling all of them “transactions” hides differing resources and commit times. A `StepExecution` can be `FAILED` even though many business chunks committed; a message can already reach a broker even though a chunk rolled back.
 
-## 4. Một chunk đi qua JobRepository như thế nào?
+## 4. How Does a Chunk Flow Through `JobRepository`?
 
-Với `TaskletStep` thông thường, framework chạy một vòng chunk trong transaction do **step transaction manager** quản lý. `ItemStream` có thể lưu state vào `StepExecution.ExecutionContext`; framework cập nhật metadata gần thời điểm commit.
+With a standard `TaskletStep`, the framework runs each chunk cycle inside a transaction managed by the **step transaction manager**. `ItemStream` can store state in `StepExecution.ExecutionContext`; the framework updates metadata near commit time.
 
 ~~~mermaid
 sequenceDiagram
@@ -116,41 +116,41 @@ sequenceDiagram
     S->>R: ItemStream.update(ExecutionContext)
     S->>M: updateExecutionContext / update StepExecution
     S->>T: COMMIT
-    Note over B,M: Chỉ atomic khi cùng transactional resource/coordination
+    Note over B,M: Atomic only with shared transactional resource/coordination
 ~~~
 
-Tài liệu Spring Batch 5.2 ghi rõ `JobRepository` lưu `StepExecution` và `ExecutionContext` định kỳ, **ngay trước commit**. Điều này không có nghĩa transaction manager của repository và business Step tự động là cùng một transaction. Nếu cùng local transaction, cập nhật metadata thường tham gia cùng commit; nếu hai managers khác nhau, có khoảng lỗi.
+Spring Batch 5.2 documentation states `JobRepository` persists `StepExecution` and `ExecutionContext` periodically, **right before commit**. This does not mean the repository's transaction manager and the business Step's transaction manager automatically form one transaction. If they share the same local transaction, metadata updates generally participate in the same commit; if two different managers are used, a failure window exists.
 
-### 4.1. Ví dụ 1.050 item và chunk size 100
+### 4.1. Example with 1,050 Items and Chunk Size 100
 
-Giả sử input là immutable snapshot, reader có thứ tự ID ổn định:
+Suppose the input is an immutable snapshot and the reader uses stable ID ordering:
 
-| Chu kỳ | Item logic | Business effect | Metadata/checkpoint |
+| Cycle | Logical items | Business effect | Metadata/checkpoint |
 | --- | --- | --- | --- |
-| Chunk 1 | 1–100 | Commit | Đánh dấu tiến qua chunk 1 |
-| Chunk 2 | 101–200 | Commit | Đánh dấu tiến qua chunk 2 |
-| Chunk 3 | 201–300 | Rollback vì deadlock | Không được giả định checkpoint đã tiến nếu metadata cùng TX |
-| Retry chunk 3 | Công việc chưa hoàn tất | Có thể commit sau retry | Tiến tiếp theo cơ chế ItemStream |
-| Chunk 4–11 | 301–1.050 | Commit nếu thành công | Hoàn tất Step |
+| Chunk 1 | 1–100 | Commit | Marks progress past chunk 1 |
+| Chunk 2 | 101–200 | Commit | Marks progress past chunk 2 |
+| Chunk 3 | 201–300 | Rollback due to deadlock | Do not assume checkpoint advanced if metadata shares TX |
+| Retry chunk 3 | Unfinished work | May commit after retry | Advances per `ItemStream` mechanics |
+| Chunks 4–11 | 301–1,050 | Commit if successful | Step finishes |
 
-Trong cấu hình **cùng local transaction**, rollback của chunk 3 bao gồm business updates và các metadata changes **tham gia đúng transaction đó**. Trong cấu hình **hai local transactions**, phải kiểm thử cả hai thứ tự lệch nhau; metadata có thể không khớp business output sau crash.
+In a **shared local transaction** setup, rolling back chunk 3 includes business updates and metadata changes **participating in that exact transaction**. In a **two-local-transaction** setup, test both skew directions; metadata may mismatch business outputs after a crash.
 
-**Không rollback toàn bộ Step đã chạy** khi một chunk lỗi; các chunk trước đã commit vẫn tồn tại.
+**The entire already-run Step does not roll back** when one chunk fails; previously committed chunks remain.
 
-### 4.2. ItemStream và checkpoint không phải chỉ là readCount
+### 4.2. `ItemStream` and Checkpoints Are More Than `readCount`
 
-`ItemStream.open(...)` khôi phục state; `ItemStream.update(...)` cung cấp trạng thái để checkpoint; `ItemStream.close()` giải phóng resource. `ExecutionContext` được lưu ở JobRepository để lần restart tìm lại tiến độ.
+`ItemStream.open(...)` restores state; `ItemStream.update(...)` provides checkpoint state; `ItemStream.close()` releases resources. `ExecutionContext` is persisted in `JobRepository` so restarts locate prior progress.
 
-- Reader file: offset/line number và khả năng nguồn file không đổi.
-- Reader JDBC cursor: vị trí đọc theo hợp đồng reader, query deterministic và snapshot nhất quán.
-- Paging reader: page/keyset state, sort key ổn định và lưu ý tập dữ liệu bị mutate.
-- Reader queue: redelivery và transaction/ACK theo transport, không tương đương file offset.
+- File readers: offset/line number and assumption that the source file has not changed.
+- JDBC cursor readers: read position per reader contract, deterministic queries, and consistent snapshots.
+- Paging readers: page/keyset state, stable sort keys, and awareness of mutating datasets.
+- Queue readers: redelivery and transport transactions/ACKs, not equivalent to file offsets.
 
-`readCount` là thống kê; nó **không thay thế** state reader, business key và snapshot. Nếu input thay đổi, checkpoint số dòng có thể trỏ sang item khác.
+`readCount` is a statistic; it **does not replace** reader state, business keys, and snapshots. If inputs change, a row-count checkpoint can point to a different record.
 
-## 5. Mô hình A: dùng chung một DataSource và transaction manager
+## 5. Model A: Sharing One `DataSource` and Transaction Manager
 
-Khi metadata và business data có thể cùng nằm trong **một transactional datasource**, đây thường là mô hình đơn giản nhất để giảm khoảng lỗi giữa chunk commit và checkpoint.
+When metadata and business data can reside together in **one transactional datasource**, this is usually the simplest model for closing the gap between chunk commits and checkpoints.
 
 ~~~text
 Single PostgreSQL database / one transaction domain
@@ -164,7 +164,7 @@ Shared JdbcTransactionManager bean
 JobRepository + Step chunk use shared transactional resource
 ~~~
 
-### 5.1. Cấu hình Spring Batch 5.2.x với một datasource
+### 5.1. Spring Batch 5.2.x Configuration with One DataSource
 
 ~~~java
 import javax.sql.DataSource;
@@ -187,8 +187,8 @@ import org.springframework.transaction.PlatformTransactionManager;
         transactionManagerRef = "transactionManager")
 public class SharedTransactionBatchConfig {
 
-    // DataSource bean tên "dataSource" được cung cấp ở nơi khác;
-    // gồm cả Spring Batch metadata tables và business tables.
+    // DataSource bean named "dataSource" is provided elsewhere;
+    // contains both Spring Batch metadata tables and business tables.
 
     @Bean("transactionManager")
     public PlatformTransactionManager transactionManager(
@@ -213,36 +213,36 @@ public class SharedTransactionBatchConfig {
 }
 ~~~
 
-`SnapshotRow`, `dataSource` và reader/writer là phần do ứng dụng định nghĩa. Code minh họa wiring, không phải runnable project hoàn chỉnh. `@EnableBatchProcessing` tương tác với Spring Boot auto-configuration; **không trộn nhiều cơ chế tạo JobRepository** rồi giả định Boot tạo đúng bean mong muốn. Trong Spring Batch 5.2, `dataSourceRef` chọn bean datasource của repository và `transactionManagerRef` chọn bean manager của repository.
+`SnapshotRow`, `dataSource`, and reader/writer are application-defined components. Code illustrates wiring, not a complete runnable project. `@EnableBatchProcessing` interacts with Spring Boot auto-configuration; **never mix multiple `JobRepository` creation mechanisms** and assume Boot picks the bean you intended. In Spring Batch 5.2, `dataSourceRef` selects the repository's datasource bean and `transactionManagerRef` selects the repository's manager bean.
 
-### 5.2. Vì sao “cùng database” vẫn chưa chắc cùng transaction?
+### 5.2. Why “Same Database” Still Does Not Guarantee Same Transaction
 
-| Điều quan sát | Có đủ chứng minh atomicity giữa metadata và writer? |
+| Observation | Sufficient to prove atomicity between metadata and writer? |
 | --- | --- |
-| Cùng hostname/DB URL | **Không**: hai connections/pools riêng vẫn có commits độc lập |
-| Cùng DB username | **Không**: credential không xác định transaction |
-| Hai `DataSource` beans trỏ cùng DB | **Không tự động**: có thể lấy hai physical connections |
-| Hai `JdbcTransactionManager` beans khác nhau | **Không tự động**: transaction resource binding có thể khác |
-| Cùng `DataSource` bean + cùng `PlatformTransactionManager`, writer dùng Spring-aware JDBC | Có cơ sở để cùng local TX **nếu resource thực sự tham gia**, cần integration test |
-| Writer gọi API/broker rồi commit JDBC | **Không**: API/broker không thuộc JDBC TX |
+| Same hostname/DB URL | **No**: two separate connections/pools still commit independently |
+| Same DB username | **No**: credentials do not define transactions |
+| Two `DataSource` beans pointing to the same DB | **Not automatically**: they may acquire two physical connections |
+| Two different `JdbcTransactionManager` beans | **Not automatically**: transaction resource binding can differ |
+| Same `DataSource` bean + same `PlatformTransactionManager`, writer uses Spring-aware JDBC | Basis for sharing one local TX **if resources truly participate**; needs integration tests |
+| Writer calls API/broker then commits JDBC | **No**: APIs/brokers are outside the JDBC TX |
 
-Với JDBC, `JdbcTemplate`/`JdbcBatchItemWriter` phải dùng **đúng datasource**. Tự gọi `DriverManager.getConnection()` hoặc một datasource proxy khác không tương thích có thể tạo connection ngoài transaction.
+For JDBC, `JdbcTemplate`/`JdbcBatchItemWriter` must use **the exact same datasource**. Manually calling `DriverManager.getConnection()` or an incompatible datasource proxy can open out-of-transaction connections.
 
-### 5.3. Test rollback end-to-end
+### 5.3. End-to-End Rollback Testing
 
-Không chỉ nhìn annotation. Một test có giá trị:
+Look beyond annotations. A meaningful test:
 
-1. Ghi hai bản ghi business trong chunk, cho writer ném exception **trước commit**.
-2. Xác minh business rows chưa commit **không tồn tại**.
-3. Xác minh checkpoint không nhảy qua chunk bị rollback.
-4. Sửa lỗi, restart cùng `JobInstance` và so tập business keys.
-5. Chạy thêm test lỗi sát thời điểm DB commit vì “kết quả commit không xác định” vẫn là trạng thái phải đối soát.
+1. Writes two business records inside a chunk, then has the writer throw an exception **before commit**.
+2. Verifies uncommitted business rows **do not exist**.
+3. Verifies the checkpoint did not jump past the rolled-back chunk.
+4. Fixes the error, restarts the same `JobInstance`, and compares business key sets.
+5. Also tests failures right around DB commit time, because “uncertain commit outcome” remains a state that must be reconciled.
 
-Ngay cả mô hình một DB, external API/file writes nằm ngoài JDBC TX vẫn có thể lặp khi chunk retry.
+Even in a single-DB model, external API/file writes outside the JDBC TX can still repeat on chunk retries.
 
-## 6. Mô hình B: JobRepository và business ở hai DataSource
+## 6. Model B: `JobRepository` and Business on Two DataSources
 
-Tách metadata DB khỏi dữ liệu nghiệp vụ hữu ích khi muốn cô lập vận hành, credentials hoặc throughput. Nhưng mô hình này **không tự giữ tính nguyên tử của chunk/checkpoint**.
+Separating the metadata DB from business data helps isolate operations, credentials, or throughput. However, this model **does not automatically preserve chunk/checkpoint atomicity**.
 
 ~~~mermaid
 flowchart LR
@@ -251,10 +251,10 @@ flowchart LR
     S --> JR["JobRepository"]
     JR --> MT["Repository TX Manager"]
     MT --> B[("Metadata Database B")]
-    A -.->|"Không có local atomic commit chung"| B
+    A -.->|"No shared local atomic commit"| B
 ~~~
 
-### 6.1. Cấu hình rõ tên và resource
+### 6.1. Explicit Naming and Resource Configuration
 
 ~~~java
 import javax.sql.DataSource;
@@ -277,9 +277,9 @@ import org.springframework.transaction.PlatformTransactionManager;
         transactionManagerRef = "batchTxManager")
 public class SplitDataSourceBatchConfig {
 
-    // Hai bean DataSource được cấu hình riêng tại nơi khác.
-    // Metadata tables dùng batchDataSource;
-    // business writer dùng businessDataSource.
+    // Both DataSource beans are configured separately elsewhere.
+    // Metadata tables use batchDataSource;
+    // business writer uses businessDataSource.
 
     @Bean("batchTxManager")
     public PlatformTransactionManager batchTxManager(
@@ -310,56 +310,56 @@ public class SplitDataSourceBatchConfig {
 }
 ~~~
 
-`dataSourceRef`/`transactionManagerRef` thuộc **repository configuration**. Tham số thứ hai của `chunk(250,businessTx)` thuộc **worker chunk transaction**. Đây là hai lựa chọn riêng biệt, phải ghi rõ trong tài liệu vận hành.
+`dataSourceRef`/`transactionManagerRef` belong to **repository configuration**. The second argument of `chunk(250,businessTx)` belongs to **worker chunk transactions**. These are two separate choices and must be documented clearly in operational docs.
 
-### 6.2. Bảng failure window khi hai local commits không atomic
+### 6.2. Failure Window Table When Two Local Commits Are Non-Atomic
 
-| Thời điểm sự cố | Business A | Checkpoint B | Nguy cơ |
+| Crash timing | Business A | Checkpoint B | Risk |
 | --- | --- | --- | --- |
-| Cả hai chưa commit | Không ghi chunk mới | Chưa tiến | Restart làm lại phần còn thiếu |
-| A commit nhưng B còn state cũ | Dữ liệu đã ghi | Chưa đánh dấu | **Xử lý lại item** đã có ở A |
-| B đã tiến nhưng A rollback | Dữ liệu còn thiếu | Có vẻ đã xử lý | **Bỏ sót** nếu reader resume sau chunk đó |
-| A và B commit | Đúng | Đúng | Trạng thái mong đợi |
-| Mất kết nối sát commit | Không chắc | Có thể không chắc | Phải xác minh từ hai hệ thống trước restart |
+| Neither committed | No new chunk written | Not advanced | Restart redoes unfinished portion |
+| A commits yet B has old state | Data written | Not marked | **Reprocesses items** already present in A |
+| B advances yet A rolls back | Data missing | Appears processed | **Skipped items** if reader resumes past that chunk |
+| A and B commit | Accurate | Accurate | Expected state |
+| Connection lost near commit | Uncertain | Possibly uncertain | Must inspect both systems before restarting |
 
-Thứ tự thực tế tùy transactional advice, propagation, commit phase và điểm lỗi. **Không giả định một thứ tự cố định rồi thiết kế hệ thống chỉ chống một nửa các trường hợp.**
+Exact order depends on transactional advice, propagation, commit phase, and failure point. **Never assume a fixed order and design defenses for only half the cases.**
 
-Spring Batch 5.2 mô tả rõ: transaction manager của Step được phép khác manager của JobRepository, nhưng khi đó **repository và processing database không ở cùng transaction**; nếu xử lý thành công rồi metadata chưa được cập nhật, restart có thể dẫn đến xử lý trùng. Phải phòng bằng **idempotent processing hoặc external transaction coordination**.
+Spring Batch 5.2 explicitly notes: the Step's transaction manager may differ from `JobRepository`'s manager, in which case **the repository and processing database are not in the same transaction**; if processing succeeds yet metadata fails to update, restarts can cause duplicate processing. Guard with **idempotent processing or external transaction coordination**.
 
-### 6.3. Repository transaction có phải một transaction phân tán?
+### 6.3. Is a Repository Transaction a Distributed Transaction?
 
-Không. Việc `JobRepository` và business writer cùng hoạt động trong một Java method/thread **không** tạo two-phase commit. `@Transactional` trên service chỉ chọn một manager/transaction domain theo quy tắc Spring; Spring Batch không tự enlist datasource khác vào transaction đó.
+No. `JobRepository` and a business writer executing within one Java method/thread **does not** create two-phase commit. `@Transactional` on a service selects a single manager/transaction domain per Spring rules; Spring Batch does not enlist another datasource into that transaction automatically.
 
-Nếu thật sự phải commit A và B cùng một atomic transaction, cần đánh giá `JtaTransactionManager` với **XA-capable resources** và coordinator/recovery được cấu hình, không chỉ hai local managers.
+If A and B truly must commit in a single atomic transaction, evaluate `JtaTransactionManager` with **XA-capable resources** and a configured coordinator/recovery—not merely two local managers.
 
-## 7. Chiến lược giảm rủi ro khi không thể dùng chung transaction
+## 7. Risk-Reduction Strategies When a Shared Transaction Is Not Possible
 
-Với hai databases độc lập, hướng thực dụng là **làm thao tác business an toàn khi replay** và tạo cơ chế phát hiện sai khác metadata/output.
+With two independent databases, the pragmatic approach is **making business operations safe under replay** and building detection for metadata/output discrepancies.
 
-1. Chốt **immutable snapshot** theo `snapshotId` và identifying JobParameters.
-2. Reader dùng deterministic ordering và phạm vi partition không chồng lấn.
-3. Writer có unique business key, upsert/version guard và logic phát hiện conflict.
-4. External side effects (payment, email, broker) có idempotency key hoặc outbox/inbox.
-5. Lưu audit/correlation đủ để tái dựng các item đã commit mà repository chưa xác nhận.
-6. Sau crash, so metadata với business output; không restart mù nếu trạng thái commit chưa chắc chắn.
-7. Trước publish dữ liệu downstream, thực hiện reconciliation theo business keys và aggregate values.
+1. Lock an **immutable snapshot** keyed by `snapshotId` and identifying `JobParameters`.
+2. Use deterministic reader ordering and non-overlapping partition ranges.
+3. Give writers unique business keys, upsert/version guards, and conflict-detection logic.
+4. Give external side effects (payments, emails, brokers) idempotency keys or outbox/inbox.
+5. Persist enough audit/correlation state to reconstruct committed items unconfirmed by the repository.
+6. After crashes, compare metadata against business outputs; never restart blindly while commit state is uncertain.
+7. Before publishing downstream, run reconciliation over business keys and aggregate totals.
 
-**Lưu ý:** idempotent writer chủ yếu làm an toàn tình huống **replay**. Nó **không tự sửa tình huống checkpoint đã tiến nhưng business rows chưa commit**. Với yêu cầu không bỏ sót, phải có reconciliation, durable work ledger/verification theo snapshot, hoặc kiến trúc transaction coordination phù hợp.
+**Note:** an idempotent writer primarily makes **replays** safe. It **does not fix the case where a checkpoint advanced while business rows never committed**. To guarantee no missing records, you need reconciliation, a durable work ledger/verification against the snapshot, or suitable transaction coordination.
 
-### 7.1. Đừng đánh đồng idempotency với bỏ qua lỗi
+### 7.1. Do Not Equate Idempotency with Ignoring Errors
 
-Nếu writer nhận lại một item cùng `event_id` và cùng source version:
+If a writer receives the same `event_id` and source version again:
 
-- Cùng payload: no-op idempotent có thể chấp nhận.
-- Khác payload với cùng version: đó là **conflict**; cần fail/audit, không im lặng bỏ qua.
-- Version mới hơn: upsert nếu business semantics cho phép.
-- Version cũ hơn: không ghi đè version mới, đồng thời ghi metric về stale replay.
+- Identical payload: idempotent no-op is acceptable.
+- Different payload at the same version: that is a **conflict**; fail/audit rather than silently ignoring.
+- Newer version: upsert if business semantics permit.
+- Older version: never overwrite the newer version, and emit a stale-replay metric.
 
-Một câu SQL `ON CONFLICT DO NOTHING` không đủ chứng minh kết quả cuối đúng nếu thiếu so sánh version/payload và reconciliation.
+A bare `ON CONFLICT DO NOTHING` SQL statement cannot prove final output accuracy without version/payload comparison and reconciliation.
 
-## 8. Schema ví dụ: dữ liệu nguồn bất biến và kết quả versioned
+## 8. Example Schema: Immutable Source Data and Versioned Results
 
-Với PostgreSQL, ví dụ một nguồn snapshot vật lý:
+In PostgreSQL, an example physical snapshot source:
 
 ~~~sql
 CREATE TABLE source_snapshot (
@@ -377,15 +377,15 @@ CREATE TABLE normalized_event (
 );
 ~~~
 
-Ràng buộc:
+Constraints:
 
-- `(snapshot_id,event_id)` là định danh duy nhất trong snapshot.
-- Một JobInstance cần xử lý **đúng một snapshot** với range/file partition plan ổn định.
-- Nếu đa tenant, `event_id` phải được mở rộng thành composite key `(tenant_id,event_id)` ở output.
-- `source_version` tăng đơn điệu theo quy tắc nghiệp vụ; không lấy version chỉ vì “timestamp trông mới hơn”.
-- Snapshot không được sửa trong lúc retry/restart; nếu thay đổi, phải có JobInstance/reprocess policy rõ ràng.
+- `(snapshot_id,event_id)` is the unique identifier within the snapshot.
+- One `JobInstance` should process **exactly one snapshot** with a stable range/file partition plan.
+- If multi-tenant, `event_id` must expand to composite key `(tenant_id,event_id)` in outputs.
+- `source_version` increases monotonically per business rules; never pick version merely because “a timestamp looks newer”.
+- Snapshots must not be altered during retries/restarts; if changes occur, enforce explicit `JobInstance`/reprocessing policies.
 
-### 8.1. Writer SQL idempotent với version guard
+### 8.1. Idempotent SQL Writer with Version Guard
 
 ~~~sql
 INSERT INTO normalized_event(event_id, source_version, amount)
@@ -397,9 +397,9 @@ DO UPDATE SET
 WHERE normalized_event.source_version < EXCLUDED.source_version;
 ~~~
 
-Nếu item same/older version được replay, PostgreSQL có thể ghi nhận **0 updated rows**. Đó là behavior hợp lệ nhưng không chứng minh payload same-version đã đúng. Cần kiểm tra conflict theo nghiệp vụ.
+When the same or older version is replayed, PostgreSQL may report **0 updated rows**. That is valid behavior, though it does not prove same-version payloads match. Check conflicts per business rules.
 
-### 8.2. JdbcBatchItemWriter dùng datasource của business transaction
+### 8.2. `JdbcBatchItemWriter` Using the Business Transaction's DataSource
 
 ~~~java
 @Bean
@@ -429,17 +429,17 @@ public JdbcBatchItemWriter<SnapshotRow> resultWriter(
 }
 ~~~
 
-`SnapshotRow` là record/class do ứng dụng cung cấp; imports `JdbcBatchItemWriter`, builder, `MapSqlParameterSource`, `@Bean` và `@Qualifier` phải có trong ứng dụng. `assertUpdates(false)` giúp chấp nhận no-op khi replay cùng version; nếu bật assert mặc định, item idempotent no-op có thể bị hiểu là lỗi writer. Sự tồn tại của writer này **không thay thế transaction manager đúng datasource** hoặc kiểm tra xung đột payload.
+`SnapshotRow` is an application-supplied record/class; imports for `JdbcBatchItemWriter`, builder, `MapSqlParameterSource`, `@Bean`, and `@Qualifier` must exist in the app. `assertUpdates(false)` permits no-ops when replaying the same version; with default assertions enabled, an idempotent no-op item can be flagged as a writer error. This writer's existence **does not replace a datasource-matched transaction manager** or payload-conflict checks.
 
-### 8.3. Vì sao upsert không giải quyết mọi case?
+### 8.3. Why Upsert Does Not Solve Every Case
 
-Một nguồn tiền tệ có nghiệp vụ “cộng amount vào balance”. Nếu retry và SQL dùng `UPDATE balance = balance + :amount`, replay sẽ **cộng hai lần**. Không được coi code cộng dồn là idempotent chỉ vì có transaction.
+A financial workflow requires “adding amount to balance”. If retries execute `UPDATE balance = balance + :amount`, replays will **add twice**. Never consider additive code idempotent simply because it runs in a transaction.
 
-Cách xử lý có thể là **ledger unique event_id** và cập nhật balance trong cùng business transaction có kiểm tra record đã áp dụng, hoặc tính kết quả xác định từ snapshot và upsert theo version. Khi business effect nằm ở HTTP service, cần stable idempotency key hoặc reconciliation với hệ thống đó.
+Solutions include a **unique `event_id` ledger** updating balance in the same business transaction after checking whether the record was already applied, or computing deterministic results from the snapshot and upserting by version. When business effects live in an HTTP service, use stable idempotency keys or reconciliation with that system.
 
-## 9. Reader checkpoint: snapshot, thứ tự và restart
+## 9. Reader Checkpoints: Snapshots, Ordering, and Restarts
 
-Một reader stateful phải được quản lý qua `ItemStream` nếu muốn Spring Batch lưu state phục vụ restart.
+A stateful reader must be managed via `ItemStream` for Spring Batch to persist restart state.
 
 ~~~java
 @Bean
@@ -479,38 +479,38 @@ public JdbcCursorItemReader<SnapshotRow> snapshotReader(
 }
 ~~~
 
-Ví dụ cần `SnapshotRow` record, Spring beans và import tương ứng. Nếu `sourceDataSource` khác business datasource, reader không tự tham gia business DB local transaction; input snapshot phải bền vững theo JobInstance.
+This example requires the `SnapshotRow` record, Spring beans, and imports. If `sourceDataSource` differs from the business datasource, the reader does not automatically join the business DB's local transaction; the input snapshot must remain stable per `JobInstance`.
 
-### 9.1. Vì sao cần range nửa mở?
+### 9.1. Why Half-Open Ranges Matter
 
-Hai worker dùng:
+Two workers use:
 
 ~~~text
 range-0000: [1,100001)
 range-0001: [100001,200001)
 ~~~
 
-Điều kiện `id >= start AND id < end` không trùng biên. Dùng `BETWEEN start AND end` sẽ làm ID ở biên thuộc cả hai partition vì `BETWEEN` thường gồm biên cuối.
+The predicate `id >= start AND id < end` avoids boundary overlap. Using `BETWEEN start AND end` puts boundary IDs in both partitions because `BETWEEN` is inclusive.
 
-Khi restart, đừng tính lại `MAX(event_id)`, đổi `gridSize`, thay tên worker step hoặc lấy danh sách file mới, làm plan khác lịch sử checkpoint.
+On restart, never recompute `MAX(event_id)`, change `gridSize`, rename the worker step, or pull a fresh file list that diverges from checkpoint history.
 
-### 9.2. ItemStream checkpoint không phải bảo đảm exactly-once
+### 9.2. `ItemStream` Checkpoints Do Not Guarantee Exactly-Once
 
-Reader có thể khôi phục offset đã lưu, nhưng:
+Readers can restore saved offsets, yet:
 
-- Business DB đã commit mà metadata chưa tiến: reader có thể phát lại item.
-- Metadata tiến nhưng business DB chưa commit: reader có thể bỏ qua item.
-- Source mutable: cùng offset có thể trỏ bản ghi khác.
-- Cursor/transaction semantics khác nhau giữa JDBC, file và broker readers.
-- Multi-threaded step dùng shared state và out-of-order commits có thể phức tạp hơn partitioned worker step.
+- Business DB committed while metadata lagged: reader may replay items.
+- Metadata advanced while business DB did not commit: reader may skip items.
+- Mutable source: the same offset can point to a different record.
+- Cursor/transaction semantics differ across JDBC, file, and broker readers.
+- Multi-threaded steps with shared state and out-of-order commits are trickier than partitioned worker steps.
 
-Checkpoint là cơ chế **phục hồi tiến độ kỹ thuật**, phải đi cùng business idempotency và kiểm chứng data completeness.
+Checkpoints are a **technical progress-recovery mechanism** that must pair with business idempotency and data-completeness checks.
 
-## 10. Isolation level và tạo JobInstance đồng thời
+## 10. Isolation Levels and Concurrent `JobInstance` Creation
 
-JobRepository cần tránh hai process vô tình tạo/chạy **cùng JobInstance** đồng thời. Cấu hình JDBC repository của Spring Batch dùng transaction advice quanh CRUD methods, với isolation dành riêng cho thao tác `create*`.
+`JobRepository` must prevent two processes from accidentally creating/running **the same `JobInstance`** concurrently. Spring Batch's JDBC repository uses transaction advice around CRUD methods, with dedicated isolation for `create*` operations.
 
-Ví dụ Spring Batch 5.2:
+Spring Batch 5.2 example:
 
 ~~~java
 @Configuration
@@ -519,26 +519,26 @@ Ví dụ Spring Batch 5.2:
         transactionManagerRef = "batchTxManager",
         isolationLevelForCreate = "SERIALIZABLE")
 public class RepositoryIsolationConfig {
-    // DataSource + PlatformTransactionManager beans được cấu hình riêng.
+    // DataSource + PlatformTransactionManager beans configured separately.
 }
 ~~~
 
-Tài liệu Spring Batch nêu default isolation cho repository `create*` thường là `SERIALIZABLE`. Trong một số database/workload, `READ_COMMITTED` có thể đủ nếu đã kiểm chứng cạnh tranh tạo JobInstance và unique constraints; **đổi isolation phải dựa trên test multi-launch đồng thời**, không chỉ giảm lock vì benchmark.
+Spring Batch documentation notes default isolation for repository `create*` is typically `SERIALIZABLE`. In some databases/workloads, `READ_COMMITTED` may suffice if concurrent `JobInstance` creation and unique constraints are verified; **changing isolation must be backed by concurrent multi-launch tests**, not just benchmark lock reduction.
 
-### 10.1. Isolation của repository create khác chunk isolation
+### 10.1. Repository Create Isolation Differs from Chunk Isolation
 
-| Tham số | Áp dụng | Ý nghĩa |
+| Parameter | Applies to | Purpose |
 | --- | --- | --- |
-| `isolationLevelForCreate` | Transaction repository khi tạo JobInstance/JobExecution | Tránh race khi hai launcher đồng thời tạo same instance |
-| `transactionAttribute(...isolation...)` trên Step | Transaction của chunk work | DB consistency/locks cho nghiệp vụ |
-| Isolation của remote worker database | Transaction của worker | Không thể suy từ manager repository |
-| `JobParameters` identifying | Danh tính logic JobInstance | Không phải transaction isolation |
+| `isolationLevelForCreate` | Repository transaction creating `JobInstance`/`JobExecution` | Prevents races when two launchers create the same instance simultaneously |
+| `transactionAttribute(...isolation...)` on Step | Chunk work transactions | DB consistency/locks for business operations |
+| Remote worker database isolation | Worker transactions | Cannot be inferred from manager repository |
+| Identifying `JobParameters` | Logical `JobInstance` identity | Not transaction isolation |
 
-Không tăng isolation toàn bộ chunk lên `SERIALIZABLE` chỉ vì repository create dùng mức đó; nhiều worker có thể tăng deadlock/serialization retry và giảm throughput.
+Never raise all chunk isolation to `SERIALIZABLE` merely because repository create uses it; multiple workers can suffer deadlocks/serialization retries and plummeting throughput.
 
-### 10.2. JobParameters: identifying và non-identifying
+### 10.2. `JobParameters`: Identifying vs. Non-Identifying
 
-Một JobInstance được định danh bởi job name cộng **identifying JobParameters**. Nếu thêm `run.id` mới rồi chạy lại, có thể tạo **JobInstance khác**, không phải restart JobInstance bị lỗi.
+A `JobInstance` is identified by job name plus **identifying `JobParameters`**. Adding a fresh `run.id` on rerun can create a **different `JobInstance`**, rather than restarting the failed `JobInstance`.
 
 ~~~text
 JobInstance A:
@@ -547,18 +547,18 @@ JobInstance A:
   businessDate = 2026-11-25 (identifying)
 
 JobExecution 1001: FAILED
-JobExecution 1002: RESTART -> cùng JobInstance A
+JobExecution 1002: RESTART -> same JobInstance A
 
-Nếu đổi snapshotId hoặc thêm identifying run.id:
-  JobInstance B -> không có lịch sử worker completed của A
+If snapshotId changes or an identifying run.id is added:
+  JobInstance B -> lacks A's completed-worker history
 ~~~
 
-Khi phục hồi, dùng API restart phù hợp của `JobOperator`/launcher và giữ identifying parameters. Không dùng một lần start mới để lách trạng thái `FAILED` nếu nó khiến toàn bộ dữ liệu được xử lý lại.
+During recovery, use `JobOperator`/launcher restart APIs and preserve identifying parameters. Never use a fresh start to bypass `FAILED` status if it causes the entire dataset to reprocess.
 
 
-## 11. Phối hợp JobRepository trong partitioned step
+## 11. Coordinating `JobRepository` in a Partitioned Step
 
-Một partitioned step có **manager StepExecution** và các **worker StepExecution**. Manager chia input thành partition keys và `ExecutionContext`; `PartitionHandler` thực thi workers. Mỗi worker có chunk transactions và checkpoint của riêng mình.
+A partitioned step has a **manager `StepExecution`** and **worker `StepExecution`s**. The manager splits inputs into partition keys and `ExecutionContext`s; `PartitionHandler` runs the workers. Each worker has its own chunk transactions and checkpoints.
 
 ~~~mermaid
 flowchart TB
@@ -567,18 +567,18 @@ flowchart TB
     PH --> W0["worker:range-0000"]
     PH --> W1["worker:range-0001"]
     PH --> W2["worker:range-0002"]
-    W0 --> C0["COMMIT các chunks riêng"]
-    W1 --> C1["COMMIT các chunks riêng"]
-    W2 --> C2["COMMIT các chunks riêng"]
+    W0 --> C0["COMMIT own chunks"]
+    W1 --> C1["COMMIT own chunks"]
+    W2 --> C2["COMMIT own chunks"]
     W0 --> JR[("JobRepository")]
     W1 --> JR
     W2 --> JR
     MS --> JR
 ~~~
 
-Một chunk ở `range-0001` rollback **không** rollback những chunk đã commit ở `range-0000` hay `range-0002`. Nếu worker `range-0001` cuối cùng `FAILED`, manager/job có thể fail dù các partition khác đã có kết quả bền vững.
+A chunk rolling back in `range-0001` **does not** roll back chunks already committed in `range-0000` or `range-0002`. If worker `range-0001` ultimately ends `FAILED`, the manager/job may fail even though other partitions hold durable outputs.
 
-### 11.1. Local partitioning với repository chung
+### 11.1. Local Partitioning with a Shared Repository
 
 ~~~java
 @Bean("workerStep")
@@ -612,11 +612,11 @@ public Step managerStep(
 }
 ~~~
 
-Đây là các bean methods minh họa; `Partitioner`, `TaskExecutor`, Spring imports và hạ tầng datasource cần được cung cấp. `gridSize(24)` là hint cho partitioner, **không nhất thiết có 24 threads**. Nếu immutable manifest tạo 40 partitions, số partition logic có thể khác hint.
+These are illustrative bean methods; `Partitioner`, `TaskExecutor`, Spring imports, and datasource setup must be supplied. `gridSize(24)` is a hint to the partitioner, **not necessarily 24 threads**. If an immutable manifest creates 40 partitions, logical partition count can differ from the hint.
 
-**Mấu chốt:** mỗi worker dùng `JobRepository` được inject để lưu checkpoint. Chunk business work dùng `businessTxManager`. Nếu repository nằm trên datasource khác, hai loại ghi **không tự atomic** chỉ vì cùng Java `JobRepository` object được truyền vào StepBuilder.
+**Key takeaway:** every worker uses the injected `JobRepository` to save checkpoints. Business chunk work uses `businessTxManager`. If the repository sits on a different datasource, the two writes **are not automatically atomic** just because the same Java `JobRepository` object was passed to `StepBuilder`.
 
-### 11.2. Identity của partition và PartitionNameProvider
+### 11.2. Partition Identity and `PartitionNameProvider`
 
 ~~~text
 snapshot=v42
@@ -625,15 +625,15 @@ snapshot=v42
   workerStep:range-0002 => [200001,300001)
 ~~~
 
-Khi restart, splitter đối chiếu tên worker step/partition với metadata lịch sử. Vì vậy:
+On restart, the splitter matches worker step/partition names against historical metadata. Therefore:
 
-- Dùng partition keys ổn định, không tạo UUID mới.
-- Giữ manifest nguồn và ranges không chồng lấn.
-- Không tính lại `MAX(id)` hoặc chia lại số partitions theo số pods mới.
-- `PartitionNameProvider#getPartitionNames(...)` có thể lấy **toàn bộ tên từ manifest cũ** để tối ưu restart; splitter mới quyết định partition nào cần chạy theo JobRepository.
-- Reader dùng `@StepScope` và `ExecutionContext` của worker riêng; tránh chia sẻ reader state giữa chunk threads.
+- Use stable partition keys; never generate fresh UUIDs.
+- Keep the source manifest and ranges non-overlapping.
+- Never recompute `MAX(id)` or re-split partition counts by new pod counts.
+- `PartitionNameProvider#getPartitionNames(...)` can retrieve **all names from the original manifest** to optimize restarts; the splitter decides which partitions need to run from `JobRepository`.
+- Readers use `@StepScope` and each worker's own `ExecutionContext`; avoid sharing reader state across chunk threads.
 
-### 11.3. Restart các partition chưa hoàn tất
+### 11.3. Restarting Incomplete Partitions
 
 ~~~text
 JobExecution #700:
@@ -641,47 +641,47 @@ JobExecution #700:
   workerStep:range-0001 FAILED
   workerStep:range-0002 COMPLETED
 
-JobExecution #701 (cùng JobInstance):
-  workerStep:range-0001 được xem xét chạy lại
-  range-0000 và range-0002 không chạy lại theo mặc định
+JobExecution #701 (same JobInstance):
+  workerStep:range-0001 is considered for re-execution
+  range-0000 and range-0002 do not rerun by default
 ~~~
 
-Điều kiện là metadata nhất quán, names không đổi, không bật chính sách ép completed step chạy lại và worker cũ không còn thực thi. Với repository khác DB writer, cần thêm reconciliation trước restart vì metadata có thể chậm hơn business commits.
+Conditions: consistent metadata, unchanged names, no policy forcing completed steps to rerun, and no old worker still running. When the repository uses a DB distinct from the writer, perform extra reconciliation before restart because metadata may lag behind business commits.
 
-## 12. Trạng thái repository sau crash không phản ánh đầy đủ business state
+## 12. Post-Crash Repository Status Does Not Fully Reflect Business State
 
-| Trạng thái | Ý nghĩa thường gặp | Hành động đúng |
+| Status | Common meaning | Right action |
 | --- | --- | --- |
-| `STARTING` | Execution đã được tạo nhưng chưa bắt đầu hoàn toàn | Kiểm tra launcher/worker |
-| `STARTED` | Metadata ghi nhận execution đang chạy | Không tự kết luận worker đã chết khi mất kết nối |
-| `COMPLETED` | Step/Job kết thúc thành công kỹ thuật | Đối soát business output trước publish |
-| `FAILED` | Framework ghi nhận thất bại | Kiểm tra checkpoint, dữ liệu commit và retry/restart |
-| `STOPPING` | Có yêu cầu dừng | Theo dõi graceful shutdown |
-| `STOPPED` | Đã dừng có điều phối | Đánh giá điều kiện restart |
-| `UNKNOWN` | Không xác định chắc trạng thái | Điều tra, không đổi metadata tùy tiện |
+| `STARTING` | Execution created but not fully started | Check launcher/worker |
+| `STARTED` | Metadata shows execution running | Never assume worker is dead just from lost connectivity |
+| `COMPLETED` | Step/Job finished technically | Reconcile business outputs before publishing |
+| `FAILED` | Framework recorded failure | Inspect checkpoints, committed data, and retry/restart |
+| `STOPPING` | Stop requested | Monitor graceful shutdown |
+| `STOPPED` | Coordinated stop completed | Evaluate restart preconditions |
+| `UNKNOWN` | State cannot be determined reliably | Investigate; never edit metadata arbitrarily |
 
-Khi remote worker bị `SIGKILL` hoặc node mất điện, nó **không có cơ hội** cập nhật StepExecution thành `FAILED`. JobRepository có thể giữ `STARTED` dù process đã chết.
+When a remote worker receives `SIGKILL` or its node loses power, it has **no chance** to update `StepExecution` to `FAILED`. `JobRepository` can keep showing `STARTED` even after the process died.
 
-### 12.1. Đừng sửa BATCH_* để ép completed
+### 12.1. Never Edit `BATCH_*` to Force Completed
 
 ~~~sql
--- ANTI-PATTERN, KHÔNG THỰC THI:
+-- ANTI-PATTERN, DO NOT EXECUTE:
 UPDATE BATCH_STEP_EXECUTION
 SET STATUS = 'COMPLETED'
 WHERE STEP_EXECUTION_ID = :id;
 ~~~
 
-Đổi status bằng SQL không làm business rows xuất hiện, không sửa reader checkpoint và có thể phá version optimistic locking. Khi metadata `STARTED`/`UNKNOWN`, phải kiểm tra worker liveness, DB commits, broker, logs và snapshot trước khi quyết định recovery.
+Changing status via SQL does not materialize missing business rows, does not fix reader checkpoints, and can break optimistic-locking versions. When metadata is `STARTED`/`UNKNOWN`, check worker liveness, DB commits, brokers, logs, and snapshots before deciding recovery.
 
-### 12.2. Optimistic locking không phải distributed fencing
+### 12.2. Optimistic Locking Is Not Distributed Fencing
 
-Spring Batch repository dùng các version fields và optimistic locking để phát hiện cập nhật metadata không nhất quán. Nhưng optimistic locking metadata **không tự ngăn worker cũ** tiếp tục gửi HTTP charge, ghi file hoặc commit JDBC writer ở một resource khác.
+Spring Batch repositories use version fields and optimistic locking to catch inconsistent metadata updates. However, metadata optimistic locking **does not stop a stale worker** from continuing to send HTTP charges, write files, or commit a JDBC writer on another resource.
 
-Nếu manager mất kết nối tới worker A nhưng A còn chạy, việc phát worker B cùng partition có thể tạo double execution. Cần liveness checks, lease/fencing khi cần, và business idempotency.
+If the manager loses contact with worker A while A is still running, launching worker B on the same partition can cause double execution. Use liveness checks, leases/fencing where needed, and business idempotency.
 
-## 13. Remote partitioning và metadata dùng chung
+## 13. Remote Partitioning and Shared Metadata
 
-Remote partitioning mở rộng worker StepExecutions qua nhiều JVM/pods. Manager gửi `StepExecutionRequest`; worker nhận và thực thi với repository/context phù hợp.
+Remote partitioning scales worker `StepExecution`s across multiple JVMs/pods. The manager sends `StepExecutionRequest`; workers receive and execute with the right repository/context.
 
 ~~~mermaid
 sequenceDiagram
@@ -696,55 +696,55 @@ sequenceDiagram
     W->>R: Load StepExecution / ExecutionContext
     W->>B: Process chunk + COMMIT
     W->>R: Update checkpoint/status
-    Note over W,Q: Worker crash trước reply hoặc ACK
-    W--xM: Reply không tới manager
-    Note over M,Q: Timeout không chứng minh business chưa commit
+    Note over W,Q: Worker crashes before reply or ACK
+    W--xM: Reply never reaches manager
+    Note over M,Q: Timeout does not prove business did not commit
 ~~~
 
-Nếu mỗi worker vô tình kết nối tới một JobRepository schema khác, nó có thể không tìm thấy StepExecution hoặc cập nhật sai metadata. Các worker phải nhất quán về:
+If any worker accidentally points to a different `JobRepository` schema, it may fail to find `StepExecution` or update the wrong metadata. Workers must agree on:
 
 1. Metadata JDBC URL/schema/table prefix.
-2. Transaction manager/isolation và resource policy.
-3. Version Spring Batch và serializer `ExecutionContext`.
-4. Tên Job/Step, identifying JobParameters và partition keys.
-5. Schema migrations, permissions và connection pool.
-6. Correlation IDs, broker request/reply contract.
-7. Graceful stop, retries và timeout.
+2. Transaction manager/isolation and resource policies.
+3. Spring Batch version and `ExecutionContext` serializer.
+4. Job/Step names, identifying `JobParameters`, and partition keys.
+5. Schema migrations, permissions, and connection pools.
+6. Correlation IDs and broker request/reply contracts.
+7. Graceful stop, retries, and timeouts.
 
-Một transaction local **không được truyền qua message**. Shared repository là persisted coordination, không phải một distributed transaction bao mọi remote worker.
+A local transaction **is not sent over messages**. A shared repository is persisted coordination, not a distributed transaction spanning all remote workers.
 
-### 13.1. Ba tín hiệu không thể thay thế nhau
+### 13.1. Three Signals That Cannot Substitute for Each Other
 
-| Tín hiệu | Cho biết | Không chứng minh |
+| Signal | Indicates | Does NOT prove |
 | --- | --- | --- |
-| Broker ACK | Message được xác nhận theo transport policy | Business DB đã commit hay manager nhận reply |
-| Worker reply success | Worker gửi kết quả thực thi | Downstream API side effect xảy ra đúng một lần |
-| `StepExecution.COMPLETED` | Repository lưu trạng thái thành công kỹ thuật | Business output độc lập đã được đối soát |
-| Business row có key/version | Writer đã ghi hiệu ứng nghiệp vụ | Checkpoint đã phản ánh commit |
-| Outbox marked SENT | Dispatcher ghi nhận gửi | Consumer chắc chắn áp dụng đúng duy nhất |
+| Broker ACK | Message acknowledged per transport policy | Business DB committed or manager got reply |
+| Worker reply success | Worker sent execution result | Downstream API side effect occurred once |
+| `StepExecution.COMPLETED` | Repository persisted technical completion | Independent business output reconciled |
+| Business row with key/version | Writer persisted business effect | Checkpoint reflects that commit |
+| Outbox marked `SENT` | Dispatcher recorded send | Consumer applied exactly once |
 
-Khi mất ACK/reply, không đơn giản phát lại worker request nếu có thể worker cũ vẫn hoạt động. Xác minh `StepExecution`, liveness và business data trước khi khôi phục.
+When ACKs/replies are lost, never blindly resend worker requests if the old worker could still be active. Verify `StepExecution`, liveness, and business data before recovering.
 
-### 13.2. Remote chunking có checkpoint khác
+### 13.2. Remote Chunking Has Different Checkpoints
 
-Trong **remote chunking**, manager đọc item và gửi chunk requests cho worker; trong **remote partitioning**, worker tự đọc shard. Cả hai có thể gặp redelivery sau broker/worker crash, nhưng nơi giữ reader state và cách lưu metadata khác nhau.
+In **remote chunking**, the manager reads items and sends chunk requests to workers; in **remote partitioning**, workers read their own shards. Both can experience redelivery after broker/worker crashes, yet where reader state lives and how metadata is saved differ.
 
-Không sao chép retry protocol giữa hai mô hình khi chưa xét transaction boundaries, request correlation, reply/ACK và ownership.
+Never copy retry protocols between the two models without inspecting transaction boundaries, request correlation, replies/ACKs, and ownership.
 
-## 14. @Transactional, propagation và sự tách biệt resource
+## 14. `@Transactional`, Propagation, and Resource Separation
 
-Một callback của reader/processor/writer thường chạy trong chunk transaction. Nếu callback gọi service có `@Transactional`, kết quả phụ thuộc **manager được chọn và propagation**.
+A reader/processor/writer callback normally runs inside the chunk transaction. If a callback calls a `@Transactional` service, the outcome depends on **selected manager and propagation**.
 
-| Service/callback | Khi chunk đang transactional | Rủi ro |
+| Service/callback | When chunk is transactional | Risk |
 | --- | --- | --- |
-| `@Transactional("businessTxManager")` + `REQUIRED` | Có thể tham gia cùng chunk TX | Phù hợp nếu resource giống nhau |
-| `REQUIRES_NEW` cùng manager | Mở TX mới, suspend outer | Inner commit tồn tại dù chunk rollback; có thể cần connection khác |
-| `@Transactional("auditTxManager")` | Có thể mở transaction domain khác | Audit commit độc lập với business |
-| `NOT_SUPPORTED` | Suspend TX phù hợp | Không tự nhả locks của outer transaction |
-| `@Async` | Thread mới không tự mang imperative TX | Side effect có thể xảy ra trước commit và mất sau crash |
-| Gửi broker trực tiếp từ writer | Broker ngoài JDBC transaction | Message có thể publish nhưng DB rollback |
+| `@Transactional("businessTxManager")` + `REQUIRED` | May join the same chunk TX | Suitable if resources match |
+| `REQUIRES_NEW` same manager | Opens new TX, suspends outer | Inner commit survives even if chunk rolls back; may need extra connection |
+| `@Transactional("auditTxManager")` | May open a different transaction domain | Audit commits independently of business |
+| `NOT_SUPPORTED` | Suspends matching TX | Does not automatically release outer transaction locks |
+| `@Async` | New thread does not inherit imperative TX | Side effect can happen before commit and be lost on crash |
+| Direct broker send from writer | Broker outside JDBC transaction | Message can publish while DB rolls back |
 
-### 14.1. Marker dedupe trong REQUIRES_NEW gây sai dữ liệu
+### 14.1. Dedupe Marker Inside `REQUIRES_NEW` Corrupts Data
 
 ~~~java
 @Transactional(
@@ -755,34 +755,34 @@ public void markApplied(long itemId) {
 }
 ~~~
 
-Nếu gọi trong writer của outer chunk, method này có thể commit marker độc lập. Sau đó outer chunk rollback, marker “đã áp dụng” **vẫn tồn tại** dù business data chưa được commit. Restart thấy marker và bỏ qua item sẽ **mất dữ liệu**.
+If invoked inside an outer chunk's writer, this method can commit the marker independently. If the outer chunk then rolls back, the “applied” marker **still persists** while business data never committed. A restart seeing the marker and skipping the item will **lose data**.
 
-Nếu marker dùng bảo vệ idempotency, nó nên commit **cùng transaction/resource với business write**, hoặc có một durable workflow được thiết kế rõ.
+If a marker protects idempotency, commit it **in the same transaction/resource as the business write**, or build an explicit durable workflow.
 
-### 14.2. Proxy boundary, exception và transaction timeout
+### 14.2. Proxy Boundaries, Exceptions, and Transaction Timeouts
 
-- Trong proxy mode mặc định, `this.helper()` cùng bean có thể bỏ qua `@Transactional` vì không qua Spring proxy.
-- Mặc định `@Transactional` rollback `RuntimeException`/`Error`; checked exception có thể cần `rollbackFor`.
-- Bắt rồi nuốt exception có thể khiến interceptor coi method thành công và commit.
-- Transaction timeout không mặc định cắt một HTTP call đang block; cần deadline của HTTP client.
-- Một `@Transactional` chọn nhầm manager có thể khiến writer trên datasource khác không rollback.
+- In default proxy mode, `this.helper()` within the same bean bypasses `@Transactional` because it skips the Spring proxy.
+- By default `@Transactional` rolls back on `RuntimeException`/`Error`; checked exceptions may need `rollbackFor`.
+- Catching and swallowing exceptions can make the interceptor treat the method as successful and commit.
+- Transaction timeouts do not abort blocking HTTP calls by default; configure HTTP client deadlines.
+- A `@Transactional` selecting the wrong manager can leave writers on another datasource uncommitted/unrolled-back.
 
-Không kiểm chứng chỉ bằng unit test mock manager; dùng integration tests trên resource thật.
+Never verify solely via unit tests with mocked managers; run integration tests against real resources.
 
-## 15. Ghi DB và publish broker: dùng outbox, không dùng checkpoint làm queue
+## 15. Writing DB and Publishing Broker: Use Outbox, Not Checkpoints as a Queue
 
-Gọi broker send ngay trong `ItemWriter` trước chunk commit là một **dual-write problem**:
+Calling broker send inside `ItemWriter` before chunk commit is a **dual-write problem**:
 
 ~~~text
 BEGIN business DB TX
 UPDATE order_projection
-broker.publish("ORDER_READY")   -- message có thể đã tới consumer
-ROLLBACK business DB            -- broker event không rollback theo JDBC
+broker.publish("ORDER_READY")   -- message may already have reached consumer
+ROLLBACK business DB            -- broker event does not roll back with JDBC
 ~~~
 
-Ngược lại, nếu DB commit rồi process crash **trước** khi publish, downstream có thể không nhận event.
+Conversely, if the DB commits and the process crashes **before** publishing, downstream may never receive the event.
 
-**Transactional outbox** làm ý định gửi và business write cùng một local DB transaction, rồi dispatcher publish sau commit:
+**Transactional outbox** places the intent to publish and the business write in the same local DB transaction, and a dispatcher publishes after commit:
 
 ~~~mermaid
 sequenceDiagram
@@ -798,10 +798,10 @@ sequenceDiagram
     X->>Q: Publish outside DB TX
     Q-->>X: Confirm
     X->>D: Mark SENT; COMMIT
-    Note over X,Q: Crash sau publish trước SENT => có thể gửi lại
+    Note over X,Q: Crash after publish before SENT => may resend
 ~~~
 
-### 15.1. Outbox SQL cùng business datasource
+### 15.1. Outbox SQL on the Same Business DataSource
 
 ~~~sql
 CREATE TABLE normalized_event_outbox (
@@ -813,7 +813,7 @@ CREATE TABLE normalized_event_outbox (
     PRIMARY KEY(event_id, source_version, event_type)
 );
 
--- Trong CÙNG business chunk transaction với normalized_event:
+-- Inside the SAME business chunk transaction as normalized_event:
 INSERT INTO normalized_event_outbox(
     event_id, source_version, event_type, payload)
 VALUES (
@@ -823,93 +823,93 @@ ON CONFLICT (event_id, source_version, event_type)
 DO NOTHING;
 ~~~
 
-Outbox ở datasource khác với business write **không atomic** chỉ vì cùng method Java. Dispatcher nên claim và commit trước network call; không giữ JDBC lock trong lúc chờ broker. Consumer phải có inbox/dedupe theo stable event ID vì publish có thể lặp sau crash.
+An outbox on a different datasource from the business write **is not atomic** just for being in the same Java method. The dispatcher should claim and commit prior to the network call rather than holding JDBC locks while waiting on the broker. Consumers need inbox/deduplication by stable event ID because publishing can repeat after crashes.
 
-### 15.2. AFTER_COMMIT callback có đủ không?
+### 15.2. Is an `AFTER_COMMIT` Callback Enough?
 
-`@TransactionalEventListener(phase=AFTER_COMMIT)` hoặc transaction synchronization giúp gọi handler sau DB commit khi JVM còn sống, nhưng **không đảm bảo durable delivery** nếu JVM chết ngay sau commit. Outbox row bền vững hoặc cơ chế tương đương mới bảo vệ khoảng lỗi này.
+`@TransactionalEventListener(phase=AFTER_COMMIT)` or transaction synchronization invokes handlers after DB commit while the JVM stays alive, yet **does not guarantee durable delivery** if the JVM dies right after commit. Only a durable outbox row or equivalent mechanism protects that failure window.
 
-`BATCH_STEP_EXECUTION_CONTEXT` không thay thế outbox. Nó lưu **checkpoint** của framework, không được thiết kế như business message queue để chứa hàng triệu events, retries/DLQ và payloads cho downstream.
+`BATCH_STEP_EXECUTION_CONTEXT` does not replace an outbox. It holds framework **checkpoints**, not a business message queue designed for millions of events, retries/DLQs, and downstream payloads.
 
 
-## 16. Một local transaction, JTA/XA hay eventual consistency?
+## 16. Single Local Transaction, JTA/XA, or Eventual Consistency?
 
-| Kiến trúc | Bảo đảm | Điểm mạnh | Chi phí/rủi ro |
+| Architecture | Guarantee | Strengths | Costs/risks |
 | --- | --- | --- | --- |
-| Repository + business cùng JDBC datasource/manager | Có thể commit cùng **local DB transaction** nếu cả hai tham gia đúng | Giảm khoảng lỗi checkpoint/business | Chung DB workload, metadata contention |
-| Repository DB riêng + business DB riêng | Hai local commits độc lập | Cô lập dữ liệu, permissions và vận hành | Replay/missing khi metadata và output lệch |
-| JTA/XA với XA-capable resources | Global two-phase commit khi enlist đúng | Atomicity mạnh hơn cho resources hỗ trợ | Coordinator/recovery, in-doubt, lock lâu và overhead |
-| Business DB + transactional outbox | Atomic business result + **ý định gửi** trong DB | Recovery event bền, phù hợp broker/API | Eventual delivery, consumer dedupe |
-| Durable work ledger + idempotency | Recovery theo từng business operation | Linh hoạt với HTTP/external services | State machine, lease, reconciliation |
-| Saga/compensation | Nhiều transactions độc lập với bước bù | Không bắt mọi resource dùng XA | Logic bù và trạng thái trung gian phức tạp |
+| Repository + business share JDBC datasource/manager | Can commit in **one local DB transaction** if both enlist properly | Shrinks checkpoint/business gap | Shared DB load, metadata contention |
+| Separate repository DB + separate business DB | Two independent local commits | Isolates data, permissions, and ops | Replay/missing items when metadata and output skew |
+| JTA/XA with XA-capable resources | Global two-phase commit when properly enlisted | Stronger atomicity across supported resources | Coordinator/recovery, in-doubt states, longer locks, overhead |
+| Business DB + transactional outbox | Atomic business result + **intent to send** in DB | Durable event recovery, fits brokers/APIs | Eventual delivery, consumer dedupe |
+| Durable work ledger + idempotency | Recovery per business operation | Flexible with HTTP/external services | State machines, leases, reconciliation |
+| Saga/compensation | Independent transactions with compensating steps | Avoids forcing XA on every resource | Complex compensation logic and intermediate states |
 
-### 16.1. JTA/XA không chỉ là thay bean
+### 16.1. JTA/XA Is More Than Swapping a Bean
 
-Nếu muốn metadata DB A và business DB B atomic:
+To make metadata DB A and business DB B atomic:
 
-1. Có **global transaction coordinator** thật với recovery logs.
-2. Cả hai datasources phải XA-capable và enlist trong **cùng global transaction**.
-3. JobRepository advice/Step transaction phải dùng transaction coordination tương ứng.
-4. Driver, connection pool, isolation và timeout phải hỗ trợ XA.
-5. Đã test coordinator crash, in-doubt và heuristic outcomes.
-6. Đã benchmark two-phase commit, lock duration và throughput ở peak load.
+1. Have a real **global transaction coordinator** with recovery logs.
+2. Both datasources must be XA-capable and enlisted in **the same global transaction**.
+3. `JobRepository` advice and Step transactions must use matching transaction coordination.
+4. Drivers, connection pools, isolation levels, and timeouts must support XA.
+5. Test coordinator crashes, in-doubt states, and heuristic outcomes.
+6. Benchmark two-phase commit, lock durations, and throughput at peak load.
 
-`JtaTransactionManager` không tự biến một JDBC DataSource thường thành XA resource. HTTP API, file output và nhiều broker deployments không tham gia XA, nên cần outbox/idempotency hoặc protocol khác.
+`JtaTransactionManager` does not automatically turn an ordinary JDBC `DataSource` into an XA resource. HTTP APIs, file outputs, and many broker setups do not participate in XA, still requiring outbox/idempotency or other protocols.
 
-### 16.2. ChainedTransactionManager không tạo atomicity
+### 16.2. `ChainedTransactionManager` Does Not Create Atomicity
 
-Một chain gọi commit manager A rồi manager B không có prepare phase. Nếu A đã commit mà B lỗi, A không thể rollback ngược đơn giản. Đừng coi chained local transactions hoặc transaction synchronization là thay thế XA khi nghiệp vụ đòi atomic cross-resource commit.
+A chain commits manager A and then manager B with no prepare phase. If A commits and B fails, A cannot simply be rolled back afterward. Never treat chained local transactions or transaction synchronization as an XA substitute when business rules require atomic cross-resource commits.
 
-**Quy tắc:** xác định resource nào bắt buộc commit cùng nhau, chúng có cùng local transaction/XA không, và mọi partial outcome còn lại được phục hồi bằng cách nào.
+**Rule:** identify which resources must commit together, whether they share a local transaction/XA, and how any remaining partial outcomes are recovered.
 
-## 17. JobRepository dưới tải lớn: locks và resource pools
+## 17. `JobRepository` Under Heavy Load: Locks and Resource Pools
 
-Tăng từ 4 lên 64 workers làm số StepExecutions/chunk commits tăng. Metadata DB có thể trở thành nút thắt do lock, connection acquisition hoặc IOPS, ngay cả khi business writer còn nhiều headroom.
+Scaling from 4 to 64 workers increases `StepExecution`s and chunk commits. The metadata DB can become a bottleneck via locks, connection acquisition, or IOPS even when the business writer has plenty of headroom.
 
-### 17.1. Ước lượng metadata update rate
+### 17.1. Estimating Metadata Update Rate
 
-Giả sử 32 worker StepExecutions đang chạy; mỗi worker commit trung bình 10 chunks/s:
+Suppose 32 worker `StepExecution`s run concurrently, each committing an average of 10 chunks/s:
 
 \[
 R_{\mathrm{chunk}}=32\times10=320\ \text{chunk commits/s}.
 \]
 
-**Không đồng nhất** 320 chunk commits/s với đúng 320 metadata SQL statements/s. Một chunk có thể cập nhật `StepExecution`, `ExecutionContext` khi dirty và các callback khác; số SQL phụ thuộc implementation. Cần đo JobRepository DB thật.
+**Do not equate** 320 chunk commits/s with exactly 320 metadata SQL statements/s. A single chunk can update `StepExecution`, `ExecutionContext` when dirty, and run other callbacks; exact SQL counts depend on implementation. Measure the real `JobRepository` DB.
 
-### 17.2. Chunk size và partition count khác nhau
+### 17.2. Chunk Size vs. Partition Count
 
-| Tăng tham số | Hiệu quả có thể có | Rủi ro |
+| Increasing parameter | Possible benefit | Risks |
 | --- | --- | --- |
-| Chunk size K | Ít commits/metadata updates | Transaction dài, lock, rollback scope, heap |
-| Partition count P | Giảm skew và tạo work units | StepExecution metadata, startup/reader overhead |
-| Worker concurrency C | Che I/O wait, thêm CPU utilization | Business/JobRepository pool contention, retry storm |
-| Repository JDBC pool | Giảm pending nếu DB còn headroom | DB lock/IOPS saturation nếu đã bão hòa |
-| Business JDBC pool | Giảm acquire wait có điều kiện | Tăng DB CPU, locks, contention |
-| Isolation của repository create | Kiểm soát job-launch races | Isolation quá mạnh tốn lock, quá yếu gây race |
+| Chunk size `K` | Fewer commits/metadata updates | Longer transactions, locks, rollback scope, heap |
+| Partition count `P` | Reduces skew and creates work units | `StepExecution` metadata, startup/reader overhead |
+| Worker concurrency `C` | Hides I/O waits, raises CPU utilization | Business/`JobRepository` pool contention, retry storms |
+| Repository JDBC pool | Lowers pending waits if DB has headroom | DB lock/IOPS saturation if already maxed |
+| Business JDBC pool | Conditionally lowers acquire waits | Raises DB CPU, locks, contention |
+| Repository create isolation | Controls job-launch races | Too strict hurts locks; too weak allows races |
 
-Ví dụ 20 triệu records với `chunk(200)` tương ứng khoảng **100.000 chunk commits** lý tưởng (chưa tính retry/skip/partial chunks). Tăng lên chunk 2.000 giảm commits lý tưởng khoảng 10 lần nhưng có thể giữ locks/heap lâu hơn. Phải benchmark với lỗi và restart, không chỉ clean run.
+For example, 20 million records with `chunk(200)` corresponds to roughly **100,000 ideal chunk commits** (excluding retries/skips/partial chunks). Raising to chunk 2,000 cuts ideal commits roughly tenfold while holding locks/heap longer. Benchmark with failures and restarts, not just clean runs.
 
-### 17.3. Connection budget toàn cluster
+### 17.3. Cluster-Wide Connection Budget
 
-Tám worker pods, mỗi pod Hikari tối đa 12 business connections; manager tối đa 8:
+Eight worker pods, each with a Hikari max of 12 business connections; manager max 8:
 
 \[
 C_{\mathrm{configured}}=8\times12+8=104.
 \]
 
-Đây là tổng trần cấu hình nhóm giả định, không phải active connections. Nếu metadata DB riêng, nó có connection budget riêng; nếu dùng chung server, tải CPU/IOPS vẫn cộng dồn. `JdbcCursorItemReader` có thể giữ cursor connection riêng với writer chunk connection tùy driver/config.
+This is the configured ceiling of the hypothetical group, not active connections. If the metadata DB is separate, it has its own connection budget; if sharing a server, CPU/IOPS load still adds up. `JdbcCursorItemReader` may hold a separate cursor connection alongside the writer chunk connection depending on driver/config.
 
-### 17.4. Tách metadata DB là thay đổi recovery contract
+### 17.4. Splitting the Metadata DB Alters the Recovery Contract
 
-Có thể giúp cô lập IOPS, backup, permissions và capacity, nhưng thay topology **từ same local transaction sang two local commits** nếu trước đó cùng resource.
+It can isolate IOPS, backups, permissions, and capacity, yet shifts the topology **from one shared local transaction to two local commits** if previously shared.
 
-Trước khi triển khai phải có idempotent writer, immutable source snapshot, fault tests tại business commit–metadata update, reconciliation detect missing keys và JobRepository HA/backup. Một metadata DB outage khi business DB còn khỏe **không được âm thầm bỏ qua checkpoint failures**.
+Before deploying, require idempotent writers, immutable source snapshots, fault tests between business commit and metadata update, reconciliation detecting missing keys, and `JobRepository` HA/backups. A metadata DB outage while the business DB stays healthy **must never silently ignore checkpoint failures**.
 
-## 18. SQL đọc metadata và đối soát business output
+## 18. SQL for Reading Metadata and Reconciling Business Outputs
 
-Các SQL dưới đây chỉ là **read-only diagnostics**. Không dùng SQL để tự sửa trạng thái `BATCH_*`.
+The SQL queries below are **read-only diagnostics** only. Never use SQL to manually alter `BATCH_*` statuses.
 
-### 18.1. Lịch sử StepExecutions trong một JobInstance
+### 18.1. `StepExecution` History Within a `JobInstance`
 
 ~~~sql
 SELECT
@@ -932,11 +932,11 @@ WHERE je.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY se.STEP_NAME, se.JOB_EXECUTION_ID, se.STEP_EXECUTION_ID;
 ~~~
 
-Với partitioning có thể thấy cùng logical partition name qua các JobExecutions. `VERSION` ở đây là optimistic-locking metadata, **không** phải source version nghiệp vụ.
+With partitioning, the same logical partition name can appear across `JobExecution`s. `VERSION` here is optimistic-locking metadata, **not** the business source version.
 
-Không cộng `READ_COUNT` qua mọi executions để tính unique items: retry/restart có thể đọc lại cùng record.
+Never sum `READ_COUNT` across all executions to count unique items: retries/restarts can re-read the same records.
 
-### 18.2. Xem JobExecutions và trạng thái
+### 18.2. Viewing `JobExecution`s and Statuses
 
 ~~~sql
 SELECT
@@ -952,9 +952,9 @@ WHERE JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY JOB_EXECUTION_ID;
 ~~~
 
-Nhiều JobExecutions cùng JobInstance có thể phản ánh restart. Nếu có nhiều JobInstances gần giống nhau, xem identifying `JobParameters`, đặc biệt `snapshotId` và `run.id`.
+Multiple `JobExecution`s under one `JobInstance` may reflect restarts. If similar `JobInstance`s exist, inspect identifying `JobParameters`, especially `snapshotId` and `run.id`.
 
-### 18.3. Reconciliation theo business key/version
+### 18.3. Reconciliation by Business Key and Version
 
 ~~~sql
 SELECT s.event_id, s.source_version
@@ -966,9 +966,9 @@ WHERE s.snapshot_id = :snapshotId
   AND o.event_id IS NULL;
 ~~~
 
-Query tìm source rows không có output cùng version. **Giới hạn:** nếu `normalized_event` chỉ lưu latest version từ một snapshot sau, query này có thể báo thiếu theo chính sách không phù hợp. Muốn kiểm tra từng snapshot chính xác, lưu output/audit theo `snapshot_id` hoặc ledger phiên bản.
+This query finds source rows lacking an output at the matching version. **Limitation:** if `normalized_event` stores only the latest version from a later snapshot, this query can flag false gaps under an unsuitable retention model. To verify individual snapshots accurately, store output/audit keyed by `snapshot_id` or a versioned ledger.
 
-### 18.4. Count và totals chỉ là một phần bằng chứng
+### 18.4. Counts and Totals Are Only Partial Evidence
 
 ~~~sql
 SELECT COUNT(*) AS expected_count,
@@ -985,226 +985,226 @@ WHERE event_id IN (
 );
 ~~~
 
-Count/tổng bằng nhau **chưa chứng minh** không thiếu/trùng; một missing và một duplicate có thể bù nhau. Cần kiểm tra unique business keys, source versions, domain invariants và aggregate độc lập.
+Matching counts/totals **do not prove** zero missing or duplicate records; one missing row and one duplicate can cancel out. Check unique business keys, source versions, domain invariants, and independent aggregates.
 
-### 18.5. Hai databases không join trực tiếp theo mặc định
+### 18.5. Two Databases Cannot Be Joined Directly by Default
 
-Khi metadata và business ở hai databases:
+When metadata and business reside in two databases:
 
-1. Đọc JobInstance/StepExecution metadata từ repository DB.
-2. Đọc output keys/versions/totals từ business DB.
-3. Đọc tập expected từ immutable source snapshot.
-4. Đối soát theo cùng `snapshotId` trong một công cụ read-only, có audit.
-5. Với mismatch, phân biệt checkpoint behind, ahead hay commit outcome chưa rõ.
-6. Không mark job `COMPLETED` chỉ vì count ở hai nơi “trông giống nhau”.
+1. Query `JobInstance`/`StepExecution` metadata from the repository DB.
+2. Query output keys/versions/totals from the business DB.
+3. Query the expected set from the immutable source snapshot.
+4. Reconcile by `snapshotId` inside an audited read-only tool.
+5. For mismatches, classify checkpoint behind, checkpoint ahead, or uncertain commit outcome.
+6. Never mark a job `COMPLETED` merely because counts on both sides “look similar”.
 
-## 19. Integration test: chứng minh contract ở resource thật
+## 19. Integration Testing: Proving Contracts Against Real Resources
 
-Không chỉ mock `PlatformTransactionManager` rồi assert rollback được gọi. Một test có giá trị phải kiểm tra **database output** và **JobRepository metadata** ở cả hai phía commit.
+Do not merely mock `PlatformTransactionManager` and assert rollback was called. Meaningful tests inspect **database outputs** and **`JobRepository` metadata** on both sides of the commit.
 
-| Kịch bản | Fault injection | Điều chứng minh |
+| Scenario | Fault injection | What it proves |
 | --- | --- | --- |
-| Shared datasource/manager | Throw giữa writer và commit | Business rows + checkpoint chưa commit cùng rollback |
-| Các chunks trước đã commit | Lỗi ở chunk thứ 6 | Chunk 1–5 còn, chunk 6 không partial commit |
-| Hai datasources | Kill ở business commit/metadata update | Detect crash windows; recovery đúng |
-| Commit outcome mơ hồ | Cắt JDBC connection sát commit | Business key reconciliation trước retry |
-| Repository DB mất kết nối | Block metadata DB | Step fail rõ, không đánh dấu completed giả |
-| Duplicate job launch | Hai launchers cùng identifying params | Repository isolation/uniqueness đúng |
-| Reader snapshot drift | Thay source giữa executions | Fail closed, không resume sai |
-| Partition plan drift | Đổi keys/ranges | Phát hiện hoặc từ chối plan khác |
-| Partition FAILED | Một worker fail, others COMPLETED | Restart chỉ phần cần |
-| Remote worker crash | Kill sau DB commit trước reply | Idempotent writer khi redelivery |
-| Remote worker A còn chạy | Start worker B cùng partition | Ownership/fencing hoặc protocol ngăn double effects |
-| Outbox dispatcher crash | Kill sau publish trước SENT | Consumer inbox/dedupe |
-| Wrong transaction manager | Writer datasource B, Step manager A | Integration test thấy rollback sai |
+| Shared datasource/manager | Throw between writer and commit | Uncommitted business rows + checkpoint roll back together |
+| Earlier chunks committed | Fail on 6th chunk | Chunks 1–5 remain; chunk 6 leaves no partial commit |
+| Two datasources | Kill at business commit/metadata update | Exposes crash windows; clean recovery |
+| Ambiguous commit outcome | Drop JDBC connection right at commit | Business key reconciliation before retry |
+| Repository DB disconnected | Block metadata DB | Step fails clearly; never falsely marked completed |
+| Duplicate job launch | Two launchers with identical identifying params | Repository isolation/uniqueness works |
+| Reader snapshot drift | Mutate source between executions | Fails closed; never resumes wrongly |
+| Partition plan drift | Change keys/ranges | Detects or rejects altered plan |
+| Partition `FAILED` | One worker fails, others `COMPLETED` | Only needed slice restarts |
+| Remote worker crash | Kill after DB commit before reply | Idempotent writer handles redelivery |
+| Remote worker A still running | Start worker B on same partition | Ownership/fencing or protocol prevents double effects |
+| Outbox dispatcher crash | Kill after publish before `SENT` | Consumer inbox/dedupe works |
+| Wrong transaction manager | Writer on datasource B, Step manager A | Integration test catches broken rollback |
 | Concurrency | 1/4/8/16 workers | Correctness + committed throughput + locks |
 
-### 19.1. Test một datasource chia sẻ transaction
+### 19.1. Testing a Single Shared-Transaction DataSource
 
 ~~~text
 Given:
-  snapshot v42 có 1.000 items, chunk size=100;
-  output rỗng; repository và writer cùng datasource/manager.
+  snapshot v42 has 1,000 items, chunk size=100;
+  output empty; repository and writer share datasource/manager.
 
 When:
-  chunk #1 và #2 commit;
-  chunk #3 ghi một phần rồi ném RuntimeException trước commit.
+  chunks #1 and #2 commit;
+  chunk #3 writes partially then throws RuntimeException before commit.
 
 Then:
-  output có đúng kết quả 2 chunks đã commit;
-  chunk #3 không còn partial rows;
-  checkpoint không nhảy qua chunk #3;
-  StepExecution có rollback/failure state phù hợp.
+  output contains exactly the 2 committed chunks;
+  chunk #3 leaves zero partial rows;
+  checkpoint does not advance past chunk #3;
+  StepExecution records proper rollback/failure state.
 ~~~
 
-### 19.2. Test two-datasource replay và missing
+### 19.2. Testing Two-DataSource Replay and Missing Rows
 
 ~~~text
 Given:
-  batchDataSource và businessDataSource tách biệt;
-  cùng immutable snapshot và writer upsert theo event_id/version.
+  batchDataSource and businessDataSource are separate;
+  same immutable snapshot and writer upserting by event_id/version.
 
 When:
-  mô phỏng business COMMIT nhưng checkpoint cũ,
-  sau đó restart cùng JobInstance.
+  simulate business COMMIT with stale checkpoint,
+  then restart the same JobInstance.
 
 Then:
-  item có thể được phát lại;
-  writer không tạo duplicate business effect;
-  output cuối == clean-run reference.
+  items may be replayed;
+  writer produces zero duplicate business effects;
+  final output == clean-run reference.
 
 Also test:
-  checkpoint đã tiến nhưng business output thiếu.
-  Reconciliation phát hiện missing business key,
-  recovery không được silently mark completed.
+  checkpoint advanced yet business output missing.
+  Reconciliation detects missing business keys,
+  recovery never silently marks completed.
 ~~~
 
-Test ở thời điểm commit thật có thể khó deterministic; cần fault-injection harness DB/network hoặc fault hooks kiểm soát điểm crash. Không tuyên bố đã kiểm thử khi mới chỉ có unit test mock services.
+Testing right at real commit boundaries can be hard to make deterministic; use a DB/network fault-injection harness or controlled hooks at crash points. Never claim full verification when you only have unit tests mocking services.
 
-### 19.3. Concurrent launch isolation
+### 19.3. Concurrent Launch Isolation
 
-Cho hai processes gọi start cùng Job name + identifying parameters gần như đồng thời. Repository/DB phải tránh duplicate active execution sai nghiệp vụ. Quan sát constraint/exception và transaction behavior trước khi thay default `SERIALIZABLE` bằng isolation nhẹ hơn.
+Have two processes launch the same Job name + identifying parameters nearly simultaneously. The repository/DB must prevent invalid duplicate active executions. Observe constraints/exceptions and transaction behavior before relaxing default `SERIALIZABLE` to a weaker isolation level.
 
 
-## 20. Runbook khi JobRepository và business data không khớp
+## 20. Runbook When `JobRepository` and Business Data Disagree
 
-Một runbook vận hành có thể theo trình tự:
+An operational runbook can follow this sequence:
 
-1. **Giữ publish output**: không gửi dữ liệu chưa được đối soát xuống hệ thống thanh toán/báo cáo.
-2. **Xác định identity**: ghi job name, JobInstanceId, JobExecutionId, StepExecutionId, snapshot ID và partition key.
-3. **Kiểm tra liveness**: manager/worker nào còn đang chạy, đặc biệt remote worker còn `STARTED`.
-4. **Khoanh vùng resource**: JobRepository và business writer dùng **datasource/transaction manager** nào, có cùng local TX không?
-5. **Đọc lịch sử metadata**: status, commit/rollback counters, checkpoint/ExecutionContext đã persist.
-6. **Xác minh business output**: các keys/versions đã commit, duplicate conflicts, incomplete chunks và side effects bên ngoài.
-7. **Phân loại failure window**: checkpoint behind business, checkpoint ahead business, commit unknown hay nguồn snapshot drift.
-8. **Kiểm tra lỗi gốc**: metadata DB outage, deadlock, JDBC timeout, stale StepExecution, broker redelivery hoặc misconfiguration.
-9. **Đối chiếu partition plan**: tên và phạm vi không đổi so với lần chạy đầu, không chồng lấn.
-10. **Chọn phương án phục hồi có kiểm chứng**: restart đúng JobInstance khi replay an toàn; với missing do checkpoint ahead cần repair/reprocess có kiểm soát theo business keys.
-11. **Không sửa BATCH_* trực tiếp** như cách che lỗi; cần thủ tục thay đổi có kiểm toán nếu việc sửa metadata là bất khả kháng.
-12. **Chạy fault test trên staging** cho kịch bản tương tự; kiểm tra cả worker generations và output.
-13. **Đối soát lại trước publish**: key set, source versions, totals và external operation IDs.
-14. **Cập nhật incident notes và alerts**: thêm metric detection thời gian commit/metadata lag và SLA headroom.
+1. **Hold output publication**: never push unreconciled data to billing or reporting systems.
+2. **Capture identity**: record job name, `JobInstanceId`, `JobExecutionId`, `StepExecutionId`, snapshot ID, and partition key.
+3. **Verify liveness**: check which manager/workers are still running, especially remote workers still `STARTED`.
+4. **Map resources**: identify which **datasource/transaction manager** `JobRepository` and the business writer use, and whether they share a local TX.
+5. **Inspect metadata history**: status, commit/rollback counters, persisted checkpoints/`ExecutionContext`.
+6. **Verify business output**: committed keys/versions, duplicate conflicts, incomplete chunks, and external side effects.
+7. **Classify failure window**: checkpoint behind business, checkpoint ahead of business, unknown commit, or source snapshot drift.
+8. **Find root cause**: metadata DB outage, deadlock, JDBC timeout, stale `StepExecution`, broker redelivery, or misconfiguration.
+9. **Verify partition plan**: names and ranges match the initial run without overlap.
+10. **Choose verified recovery**: restart the right `JobInstance` when replay is safe; for missing rows from checkpoint-ahead failures, run controlled repair/reprocessing by business keys.
+11. **Never edit `BATCH_*` directly** to hide errors; follow an audited change procedure if metadata repair is strictly unavoidable.
+12. **Reproduce with fault tests on staging** for similar scenarios; check worker generations and outputs.
+13. **Reconcile again before publishing**: key sets, source versions, totals, and external operation IDs.
+14. **Update incident notes and alerts**: add metrics tracking commit/metadata lag and SLA headroom.
 
-### 20.1. Ví dụ incident: metadata phía sau business
+### 20.1. Incident Example: Metadata Behind Business
 
 ~~~text
 snapshot=v42; partition=workerStep:range-0017
 
-09:00:00  Chunk A bắt đầu
-09:00:01  Business DB A ghi 250 items, COMMIT
-09:00:01  Repository DB B chưa bền checkpoint mới
+09:00:00  Chunk A begins
+09:00:01  Business DB A writes 250 items, COMMIT
+09:00:01  Repository DB B has not persisted new checkpoint yet
 09:00:01  JVM crash
-09:05:00  Restart cùng JobInstance
-09:05:01  Reader đọc lại 250 items
+09:05:00  Restart same JobInstance
+09:05:01  Reader re-reads 250 items
 ~~~
 
-Trong trạng thái này, **idempotent upsert** theo event ID/version có thể ngăn double writes khi reader replay. Đồng thời phải kiểm tra payload cùng version không mâu thuẫn, và kiểm tra các external side effects đã phát ra.
+In this state, **idempotent upserts** by event ID/version can prevent double writes on reader replay. Also check for conflicting payloads at the same version and inspect any emitted external side effects.
 
-### 20.2. Ví dụ incident: metadata phía trước business
+### 20.2. Incident Example: Metadata Ahead of Business
 
 ~~~text
 snapshot=v42; partition=workerStep:range-0017
 
-09:00:00  Chunk B bắt đầu
-09:00:01  Metadata DB B ghi state tiến qua item #500
-09:00:01  Business DB A rollback chunk vì connection failure
-09:05:00  Reader restart từ state sau #500
+09:00:00  Chunk B begins
+09:00:01  Metadata DB B records state advanced past item #500
+09:00:01  Business DB A rolls back chunk due to connection failure
+09:05:00  Reader restarts from state past #500
 ~~~
 
-Nếu không có reconciliation, các items chưa commit có thể bị bỏ sót. **Idempotent writer không tạo được row của item không bao giờ được đọc lại**. Cần durable audit/ledger hoặc reprocess strategy theo snapshot để phát hiện/sửa missing keys. Tránh tự sửa reader offset mà không đồng bộ output và repository state.
+Without reconciliation, uncommitted items can be missed. **An idempotent writer cannot materialize a row for an item that is never read again.** Use durable audits/ledgers or snapshot-based reprocessing strategies to detect and repair missing keys. Avoid manually patching reader offsets without aligning output and repository state.
 
-## 21. Những hiểu nhầm phổ biến
+## 21. Common Misconceptions
 
-| Nhận định | Điều cần sửa |
+| Claim | Correction |
 | --- | --- |
-| “Step có JobRepository là metadata và data atomic.” | Chỉ khi thật sự cùng transaction resource/coordination. |
-| “Hai datasources cùng trỏ một PostgreSQL server nghĩa cùng TX.” | Hai connections/managers có thể commit độc lập. |
-| “Step manager bằng repository manager theo mặc định mọi cấu hình.” | Hai dependency khác nhau; cần xem bean thực tế. |
-| “JobRepository.updateExecutionContext trước COMMIT luôn an toàn.” | Hai local transactions vẫn có crash window. |
-| “`readCount` bằng 1 triệu nghĩa đã xử lý duy nhất 1 triệu records.” | Retry/restart có thể đọc lại và rollback. |
-| “Commit business rồi metadata fail thì Spring Batch tự biết DB đã có.” | Repository không tự đối soát resource ngoài transaction. |
-| “Idempotent writer chữa được cả missing do checkpoint ahead.” | Nó ngăn duplicate khi replay, không tự sinh item bị bỏ qua. |
-| “Metadata `COMPLETED` nghĩa không có duplicate external effects.” | Cần đối soát business keys, broker/API operations. |
-| “Dùng `REQUIRES_NEW` trong writer làm checkpoint chắc hơn.” | Inner commit độc lập có thể phá atomicity chunk. |
-| “`@Async` mặc định chạy sau DB commit và bền qua crash.” | Không tự mang transaction, không durable. |
-| “Outbox row nên lưu trong JobRepository ExecutionContext.” | Context là checkpoint metadata, không phải business event queue. |
-| “JobInstance restart chỉ cần tăng run.id.” | Identifying params mới có thể tạo JobInstance khác. |
-| “`SERIALIZABLE` cho create* nghĩa chunks cũng SERIALIZABLE.” | Repository create isolation khác chunk isolation. |
-| “64 partitions nghĩa 64 worker threads và 64 JDBC connections.” | GridSize, worker count, pools là các giới hạn khác. |
-| “Worker mất reply nghĩa chưa commit.” | Worker có thể commit rồi ACK/reply bị mất. |
-| “Sửa status BATCH_STEP_EXECUTION thành COMPLETED là hồi phục.” | Không sửa business output, checkpoint và locking contract. |
-| “Có JTA bean tức cả hai DB đã XA.” | Cần XA factories, coordinator và enlistment thật. |
-| “Publisher confirm nghĩa consumer đã áp dụng đúng một lần.” | Publish/ACK khác business idempotency. |
+| “A Step with `JobRepository` makes metadata and data atomic.” | Only when they genuinely share transaction resources/coordination. |
+| “Two datasources pointing to one PostgreSQL server share one TX.” | Two connections/managers can commit independently. |
+| “Step manager equals repository manager by default in all setups.” | They are two separate dependencies; check actual beans. |
+| “`JobRepository.updateExecutionContext` before COMMIT is always safe.” | Two local transactions still have a crash window. |
+| “`readCount` of 1 million means 1 million unique records processed.” | Retries/restarts can re-read and roll back. |
+| “If business commits and metadata fails, Spring Batch sees the DB.” | Repository does not inspect out-of-transaction resources automatically. |
+| “Idempotent writers also fix missing rows from checkpoint-ahead.” | They prevent duplicates on replay; they do not synthesize skipped items. |
+| “Metadata `COMPLETED` means zero duplicate external effects.” | Reconcile business keys and broker/API operations. |
+| “Using `REQUIRES_NEW` in a writer makes checkpoints stronger.” | Independent inner commits can break chunk atomicity. |
+| “`@Async` runs after DB commit and survives crashes.” | Neither carries transactions nor provides durability. |
+| “Outbox rows belong in `JobRepository` `ExecutionContext`.” | Context holds framework checkpoints, not business event queues. |
+| “To restart a `JobInstance`, just increment `run.id`.” | New identifying params can create a different `JobInstance`. |
+| “`SERIALIZABLE` for `create*` means chunks are `SERIALIZABLE` too.” | Repository create isolation differs from chunk isolation. |
+| “64 partitions means 64 worker threads and 64 JDBC connections.” | `gridSize`, worker count, and pools are separate limits. |
+| “Worker lost reply means it did not commit.” | Worker may have committed before losing ACK/reply. |
+| “Updating `BATCH_STEP_EXECUTION` status to `COMPLETED` recovers it.” | Does not fix business output, checkpoints, or locking contracts. |
+| “Having a JTA bean means both DBs are XA.” | Requires XA factories, coordinator, and real enlistment. |
+| “Publisher confirm means the consumer applied once.” | Publish/ACK differs from business idempotency. |
 
-## 22. Checklist triển khai và vận hành
+## 22. Deployment and Operations Checklist
 
-- [ ] Đã xác định chính xác datasource và `PlatformTransactionManager` của JobRepository.
-- [ ] Đã xác định transaction manager của từng chunk/tasklet Step.
-- [ ] Business writer thực sự tham gia transaction manager đúng resource.
-- [ ] Biết rõ metadata và business nằm cùng local TX hay hai commits độc lập.
-- [ ] `@EnableBatchProcessing`/Spring Boot auto-configuration không tạo nhầm repository.
-- [ ] Schema, table prefix, serializer `ExecutionContext` và version Spring Batch phù hợp.
-- [ ] Reader có `ItemStream`/checkpoint ổn định và snapshot nguồn bất biến.
-- [ ] JobInstance identifying JobParameters được chốt trước lần chạy đầu.
-- [ ] Partition keys/ExecutionContext/manifest không đổi khi restart.
-- [ ] Worker remote chia sẻ đúng metadata repository và không có hai thế hệ ghi cùng partition.
-- [ ] Các callback `@Transactional` dùng đúng manager/proxy/propagation.
-- [ ] Writer idempotent với unique business key/version và conflict detection.
-- [ ] Có reconciliation phát hiện **duplicate và missing** giữa source/output.
-- [ ] External API/broker/file side effects có idempotency/outbox/inbox hoặc compensation.
-- [ ] `JobRepository.create*` isolation được test với concurrent launch.
-- [ ] Không dùng metadata tables làm message queue/payload store.
-- [ ] Chunk size và worker concurrency được benchmark với JobRepository contention.
-- [ ] Tính tổng JDBC connection pools trên mọi manager/worker pods.
-- [ ] Đã test rollback/commit failures trên database thật.
-- [ ] Đã test business commit–metadata lag và metadata ahead–business rollback.
-- [ ] Đã test remote redelivery, worker crash và lost reply.
-- [ ] Có dashboard JobRepository latency, pending pools, rollback count, committed throughput.
-- [ ] Có runbook xử lý `STARTED`/`UNKNOWN`, không tự sửa BATCH_*.
-- [ ] Business output chỉ được publish sau khi đối soát đạt.
-- [ ] SLA còn recovery buffer cho các tình huống metadata DB outage.
+- [ ] Identified exact `DataSource` and `PlatformTransactionManager` for `JobRepository`.
+- [ ] Identified transaction manager for every chunk/tasklet Step.
+- [ ] Business writers genuinely enlist in the resource-matched transaction manager.
+- [ ] Explicitly know whether metadata and business share one local TX or make two independent commits.
+- [ ] `@EnableBatchProcessing`/Spring Boot auto-configuration does not create unintended repository beans.
+- [ ] Schema, table prefix, `ExecutionContext` serializer, and Spring Batch version are aligned.
+- [ ] Readers have stable `ItemStream`/checkpoints and immutable source snapshots.
+- [ ] Identifying `JobParameters` for `JobInstance` are locked before the first run.
+- [ ] Partition keys/`ExecutionContext`/manifests never mutate on restart.
+- [ ] Remote workers share the right metadata repository and two generations never write the same partition.
+- [ ] `@Transactional` callbacks use the right manager, proxy, and propagation.
+- [ ] Writers are idempotent with unique business keys/versions and conflict detection.
+- [ ] Reconciliation detects **both duplicates and missing rows** between source and output.
+- [ ] External API/broker/file side effects use idempotency/outbox/inbox or compensation.
+- [ ] `JobRepository.create*` isolation tested under concurrent launches.
+- [ ] Metadata tables are never used as message queues/payload stores.
+- [ ] Chunk size and worker concurrency benchmarked with `JobRepository` contention.
+- [ ] Total JDBC connection pools summed across all manager/worker pods.
+- [ ] Tested rollback/commit failures on real databases.
+- [ ] Tested business commit–metadata lag and metadata ahead–business rollback.
+- [ ] Tested remote redelivery, worker crashes, and lost replies.
+- [ ] Dashboards monitor `JobRepository` latency, pending pools, rollback counts, and committed throughput.
+- [ ] Runbooks handle `STARTED`/`UNKNOWN` without manually editing `BATCH_*`.
+- [ ] Business outputs publish only after reconciliation passes.
+- [ ] SLAs include recovery buffer for metadata DB outages.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. `JobRepository` lưu những loại metadata nào, và vì sao không thể coi nó là business DB?
-2. Khi `StepBuilder.chunk(250, businessTx)` nhận một manager khác repository manager, có còn đảm bảo một local commit chung không?
-3. Tại sao metadata update “ngay trước commit” chưa đủ bảo đảm atomicity qua hai datasources?
-4. Nếu business DB commit nhưng repository checkpoint cũ, restart có thể làm gì?
-5. Nếu repository checkpoint tiến còn business DB rollback, tại sao upsert idempotent chưa đủ?
-6. Hai pools trỏ cùng JDBC URL có phải một transaction không?
-7. `@EnableBatchProcessing(dataSourceRef,transactionManagerRef)` định nghĩa manager của thành phần nào?
-8. Khi chọn `@Transactional("auditTxManager")` trong writer của một business chunk, điều gì cần lưu ý?
-9. `REQUIRES_NEW` có thể khiến marker dedupe commit nhưng business data rollback như thế nào?
-10. Vì sao JobInstance identifying parameters phải ổn định khi restart?
-11. Khi thay gridSize hoặc partition names giữa restart, splitter có nguy cơ gì?
-12. Repository `create*` isolation dùng để ngăn tình huống nào?
-13. Vì sao không nên dùng `READ_COUNT` qua các JobExecutions để tính unique source records?
-14. Worker remote commit DB rồi mất reply; có được suy rằng partition chưa xử lý không?
-15. `@TransactionalEventListener(AFTER_COMMIT)` có bảo đảm event không mất sau JVM crash không?
-16. Outbox phải nằm ở database nào để atomic với business writer?
-17. Vì sao outbox dispatcher và consumer vẫn cần dedupe?
-18. Khi nào cần cân nhắc XA thay vì outbox? Cần những resource và hạ tầng nào?
-19. Một JobExecution `COMPLETED` nhưng business source/version counts lệch: có công bố output được không?
-20. Test nào xác nhận cùng datasource/manager thực sự rollback metadata và writer cùng nhau?
-21. Metrics nào cảnh báo JobRepository đã thành bottleneck khi tăng worker?
-22. Vì sao không nên sửa thủ công `BATCH_STEP_EXECUTION.STATUS` để ép restart?
+1. What metadata does `JobRepository` store, and why cannot it be treated as the business DB?
+2. When `StepBuilder.chunk(250, businessTx)` takes a manager different from the repository manager, is a single shared local commit still guaranteed?
+3. Why is updating metadata “right before commit” insufficient to guarantee atomicity across two datasources?
+4. If the business DB commits yet the repository checkpoint stays old, what can a restart do?
+5. If the repository checkpoint advances while the business DB rolls back, why is an idempotent upsert insufficient?
+6. Do two pools pointing to the same JDBC URL form one transaction?
+7. Which component's manager does `@EnableBatchProcessing(dataSourceRef,transactionManagerRef)` configure?
+8. When using `@Transactional("auditTxManager")` inside a business chunk's writer, what must you watch out for?
+9. How can `REQUIRES_NEW` cause a dedupe marker to commit while business data rolls back?
+10. Why must `JobInstance` identifying parameters remain stable across restarts?
+11. When `gridSize` or partition names change between restarts, what risk does the splitter face?
+12. What scenario does repository `create*` isolation prevent?
+13. Why should you not sum `READ_COUNT` across `JobExecution`s to count unique source records?
+14. A remote worker commits to the DB and loses its reply; can you assume the partition was not processed?
+15. Does `@TransactionalEventListener(AFTER_COMMIT)` guarantee an event is never lost after a JVM crash?
+16. Which database must an outbox reside in to be atomic with the business writer?
+17. Why do outbox dispatchers and consumers still need deduplication?
+18. When should you consider XA instead of an outbox? What resources and infrastructure are needed?
+19. A `JobExecution` finishes `COMPLETED`, yet business source/version counts diverge: can you publish the output?
+20. Which test confirms a shared datasource/manager actually rolls back metadata and writer together?
+21. Which metrics warn that `JobRepository` has become a bottleneck as workers scale up?
+22. Why should you never manually edit `BATCH_STEP_EXECUTION.STATUS` to force a restart?
 
-**Gợi ý:** (1) Job/Step executions, contexts, statuses/counters, không quản lý toàn bộ business side effects. (2) Không, khi hai resources/managers khác nhau. (3) Trước commit về thứ tự callback không phải distributed atomic commit. (4) Reprocess chunk đã ghi, cần idempotency. (5) Reader có thể bỏ qua item còn thiếu. (6) Không tự động. (7) Repository datasource/manager. (8) Audit commit độc lập. (9) Inner TX commit trước outer rollback. (10) Giữ JobInstance và lịch sử checkpoint. (11) Mất mapping context/đọc trùng-bỏ sót. (12) Hai launchers cùng tạo same instance. (13) Retry/restart có thể đọc lại. (14) Không, DB có thể đã commit. (15) Không, cần durable outbox. (16) Cùng transactional datasource/manager với business output. (17) Publish có thể lặp sau crash trước mark SENT. (18) Resource XA-capable + coordinator/recovery. (19) Chưa, phải đối soát. (20) Inject writer failure rồi kiểm tra DB và checkpoint. (21) Repository latency, connection pending/lock, chunk commit p99, throughput. (22) Có thể phá context/version consistency, che mất dữ liệu.
+**Hints:** (1) Job/Step executions, contexts, statuses/counters; does not govern all business side effects. (2) No, when resources/managers differ. (3) Pre-commit callback ordering is not a distributed atomic commit. (4) Reprocesses already-written chunks; needs idempotency. (5) Reader may skip missing items. (6) Not automatically. (7) Repository datasource/manager. (8) Audit commits independently. (9) Inner TX commits before outer rollback. (10) Preserves `JobInstance` and checkpoint history. (11) Lost context mapping / duplicate or skipped reads. (12) Two launchers creating the same instance simultaneously. (13) Retries/restarts can re-read. (14) No; DB may already have committed. (15) No; needs a durable outbox. (16) Same transactional datasource/manager as business output. (17) Publishing can repeat after crashes before marking `SENT`. (18) XA-capable resources + coordinator/recovery. (19) No; must reconcile. (20) Inject a writer failure and inspect both DB and checkpoint. (21) Repository latency, pending/locked connections, chunk commit p99, throughput. (22) Can break context/version consistency and mask data issues.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Configuring a Step](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring.html): Step manager có thể khác repository manager; nguy cơ duplicate khi business processing và metadata không cùng transaction.
-- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): repository transaction advice, `@EnableBatchProcessing` và `isolationLevelForCreate`.
+- [Spring Batch 5.2 — Configuring a Step](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring.html): Step manager can differ from repository manager; duplicate risk when business processing and metadata do not share a transaction.
+- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): repository transaction advice, `@EnableBatchProcessing`, and `isolationLevelForCreate`.
 - [Spring Batch 5.2 — Commit Interval](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/commit-interval.html): chunk transaction boundary.
 - [Spring Batch 5.2 — Transaction Attributes](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/transaction-attributes.html): Step propagation/isolation/timeout.
-- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ItemStream`, `ExecutionContext` và restart.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): partition manager/worker và distributed patterns.
-- [Spring Batch 5.2 — TaskletStep API](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/step/tasklet/TaskletStep.html): chunk/transaction lifecycle và metadata state.
-- [Spring Batch 5.2 — JobRepository API](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/repository/JobRepository.html): `updateExecutionContext` và `update(StepExecution)`.
-- [Spring Framework — Transaction Strategies](https://docs.spring.io/spring-framework/reference/data-access/transaction/strategies.html): local vs JTA transaction managers.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): `@Transactional` và proxy boundaries.
-- [Spring Framework — JDBC Connection Management](https://docs.spring.io/spring-framework/reference/data-access/jdbc/connections.html): `JdbcTransactionManager`, `DataSourceTransactionManager` và resource binding.
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): local broker transactions và giới hạn XA.
-- [Spring Kafka — Transactions](https://docs.spring.io/spring-kafka/reference/kafka/transactions.html): producer transactions, synchronization và failure window.
+- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ItemStream`, `ExecutionContext`, and restarts.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): partition manager/worker and distributed patterns.
+- [Spring Batch 5.2 — TaskletStep API](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/step/tasklet/TaskletStep.html): chunk/transaction lifecycle and metadata state.
+- [Spring Batch 5.2 — JobRepository API](https://docs.spring.io/spring-batch/docs/5.2.2/api/org/springframework/batch/core/repository/JobRepository.html): `updateExecutionContext` and `update(StepExecution)`.
+- [Spring Framework — Transaction Strategies](https://docs.spring.io/spring-framework/reference/data-access/transaction/strategies.html): local vs. JTA transaction managers.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): `@Transactional` and proxy boundaries.
+- [Spring Framework — JDBC Connection Management](https://docs.spring.io/spring-framework/reference/data-access/jdbc/connections.html): `JdbcTransactionManager`, `DataSourceTransactionManager`, and resource binding.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): local broker transactions and XA limitations.
+- [Spring Kafka — Transactions](https://docs.spring.io/spring-kafka/reference/kafka/transactions.html): producer transactions, synchronization, and failure windows.
 
-**Điểm cốt lõi:** `JobRepository` lưu tiến độ để Spring Batch restart, nhưng **chỉ khi metadata và business operations thực sự cùng transaction domain** thì chunk commit và checkpoint mới có cơ sở atomic trong local database. Khi dùng các transaction managers/datasources độc lập, luôn tồn tại khả năng **business commit nhưng checkpoint chưa tiến** hoặc **checkpoint đã tiến nhưng business output thiếu**. Hãy giữ immutable snapshot và partition plan ổn định, thiết kế writer idempotent cùng reconciliation phát hiện cả duplicate lẫn missing, dùng outbox cho external events, và kiểm thử crash/restart ở đúng các ranh giới transaction. Chỉ scale workers và tối ưu pool sau khi đã chứng minh được tính đúng đắn của dữ liệu cuối.
+**Key takeaway:** `JobRepository` stores progress so Spring Batch can restart, yet **only when metadata and business operations genuinely share a transaction domain** do chunk commits and checkpoints have a basis for atomicity inside a local database. When independent transaction managers/datasources are used, the possibility always exists of **business committing while checkpoints lag** or **checkpoints advancing while business output is missing**. Keep immutable snapshots and stable partition plans, design idempotent writers alongside reconciliation that detects both duplicates and missing records, use outboxes for external events, and test crashes/restarts right across transaction boundaries. Scale workers and tune pools only after proving final data correctness.

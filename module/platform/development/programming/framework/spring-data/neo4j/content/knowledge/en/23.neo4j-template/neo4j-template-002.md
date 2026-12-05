@@ -1,26 +1,26 @@
-# Thực hiện CRUD mà không cần khai báo repository cho từng kiểu
+# Performing CRUD Without Declaring a Repository per Type
 
-Trong Spring Data Neo4j (SDN), repository là cách phổ biến để đóng gói thao tác dữ liệu theo từng domain type. Tuy nhiên, ứng dụng không bắt buộc phải khai báo một interface repository cho mọi lớp `@Node`. `Neo4jTemplate` cung cấp các thao tác CRUD trực tiếp trên entity đã được ánh xạ; interface `Neo4jOperations` định nghĩa API mà template triển khai. Nhờ vậy, một service dùng chung có thể lưu, đọc, đếm và xóa nhiều kiểu entity bằng cách truyền `Class<T>` tương ứng.
+In Spring Data Neo4j (SDN), repositories are a common way to encapsulate data operations per domain type. However, an application is not required to declare a repository interface for every `@Node` class. `Neo4jTemplate` provides CRUD operations directly on mapped entities; the `Neo4jOperations` interface defines the API that the template implements. As a result, a shared service can save, read, count, and delete multiple entity types by passing the corresponding `Class<T>`.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ta dùng `Person`, `Movie` và relationship `ACTED_IN` để thực hiện các thao tác CRUD qua `Neo4jOperations`, sau đó chọn lúc nào nên dùng truy vấn Cypher chuyên biệt.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer using node entities, relationships, repositories, and Cypher. We use `Person`, `Movie`, and the `ACTED_IN` relationship to perform CRUD operations via `Neo4jOperations`, and then decide when to use specialized Cypher queries.
 
-## 1. Neo4jTemplate là gì?
+## 1. What is Neo4jTemplate?
 
-`Neo4jTemplate` là lớp cung cấp các thao tác làm việc với domain object đã được SDN mapping. Template triển khai `Neo4jOperations` và các API fluent cho tìm kiếm, lưu dữ liệu. Các repository đơn giản của SDN cũng ủy quyền thao tác cho template này.
+`Neo4jTemplate` is the class that provides operations for working with domain objects mapped by SDN. The template implements `Neo4jOperations` and fluent APIs for finding and saving data. SDN's simple repositories also delegate operations to this template.
 
 ```mermaid
 flowchart TD
     A[Service / Use case] --> B[Neo4jOperations]
     B --> C[Neo4jTemplate]
-    C --> D[Mapping metadata và callbacks]
+    C --> D[Mapping metadata and callbacks]
     C --> E[Neo4jClient]
     E --> F[Neo4j database]
     D --> C
 ```
 
-`Neo4jOperations` là abstraction nên thường là kiểu nên inject vào service. Bean thực tế trong application context là `Neo4jTemplate` hoặc implementation tương ứng do cấu hình SDN cung cấp. Cách này giúp code phụ thuộc vào API operations thay vì khởi tạo hoặc quản lý trực tiếp template.
+`Neo4jOperations` is the abstraction and is therefore typically the type to inject into services. The actual bean in the application context is `Neo4jTemplate` or the corresponding implementation provided by SDN configuration. This approach keeps code depending on the operations API instead of instantiating or managing the template directly.
 
-Trong ứng dụng Spring Boot có cấu hình Spring Data Neo4j hợp lệ, hãy inject bean do Spring quản lý:
+In a Spring Boot application with valid Spring Data Neo4j configuration, inject the Spring-managed bean:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jOperations;
@@ -37,13 +37,13 @@ public class GraphService {
 }
 ```
 
-Không cần tự gọi `new Neo4jTemplate(...)` trong service. Template cần Neo4j client, mapping context, entity callbacks và cấu hình transaction phù hợp; Spring quản lý các thành phần đó trong application context.
+You do not need to call `new Neo4jTemplate(...)` manually in a service. The template requires the Neo4j client, mapping context, entity callbacks, and appropriate transaction configuration; Spring manages those components in the application context.
 
-## 2. Không cần repository riêng, nhưng entity vẫn cần mapping metadata
+## 2. No separate repository needed, yet entities still need mapping metadata
 
-Neo4jTemplate làm việc với các domain class đã được SDN ánh xạ. Việc bỏ repository không có nghĩa là bỏ `@Node`, `@Id`, `@Relationship` hoặc các quy tắc mapping.
+Neo4jTemplate works with domain classes already mapped by SDN. Skipping a repository does not mean omitting `@Node`, `@Id`, `@Relationship`, or mapping rules.
 
-Ví dụ node `Person`:
+Example `Person` node:
 
 ```java
 import java.util.ArrayList;
@@ -69,11 +69,11 @@ public class Person {
     @Relationship(type = "ACTED_IN", direction = Direction.OUTGOING)
     private List<Movie> actedIn = new ArrayList<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Node `Movie`:
+`Movie` node:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -91,15 +91,15 @@ public class Movie {
     private String title;
     private Integer released;
 
-    // Constructor không tham số, getter và setter được lược bỏ.
+    // No-arg constructor, getters, and setters omitted.
 }
 ```
 
-`Person` và `Movie` vẫn là entity SDN bình thường. Điểm khác là service thao tác trực tiếp qua `Neo4jOperations` thay vì gọi `PersonRepository` hoặc `MovieRepository`.
+`Person` and `Movie` remain ordinary SDN entities. The difference is that the service operates directly through `Neo4jOperations` instead of calling `PersonRepository` or `MovieRepository`.
 
-## 3. Lưu một entity với save()
+## 3. Saving an entity with save()
 
-`save(T instance)` lưu entity được truyền vào và bao gồm các entity liên quan theo mapping graph của đối tượng. Kiểu trả về là chính kiểu entity đã lưu; hãy dùng đối tượng trả về vì quá trình persistence có thể gán ID, cập nhật version hoặc áp dụng entity callback.
+`save(T instance)` saves the passed entity and includes related entities according to the object's graph mapping. The return type is the saved entity type itself; use the returned object because persistence may assign IDs, update versions, or apply entity callbacks.
 
 ```java
 Person person = new Person();
@@ -110,13 +110,13 @@ person.setBorn(1964);
 Person savedPerson = neo4jOperations.save(person);
 ```
 
-Không cần khai báo `PersonRepository` để thực hiện thao tác trên. `Neo4jOperations` suy ra domain type từ instance được truyền vào.
+There is no need to declare `PersonRepository` to perform the operation above. `Neo4jOperations` infers the domain type from the passed instance.
 
-Khi entity chứa relationship, `save()` có thể lưu cả phần graph liên quan được ánh xạ. Vì vậy, cần kiểm tra object graph trước khi gọi save: collection quan hệ đang rỗng, chưa tải hoặc chỉ chứa một phần dữ liệu có thể ảnh hưởng đến trạng thái relationship được ghi. Nếu chỉ muốn cập nhật một phần graph, hãy xác định rõ property nào được lưu và cân nhắc `saveAs` hoặc Cypher chuyên biệt.
+When an entity contains relationships, `save()` may persist the entire mapped related graph. Therefore, check the object graph before calling save: relationship collections that are empty, unloaded, or only partially populated can affect the relationship state written to the database. If you only want to update part of the graph, specify which properties are saved and consider `saveAs` or specialized Cypher.
 
-## 4. Lưu nhiều entity với saveAll()
+## 4. Saving multiple entities with saveAll()
 
-`saveAll(Iterable<T> instances)` lưu một tập entity cùng kiểu và trả về danh sách các entity đã lưu:
+`saveAll(Iterable<T> instances)` saves a collection of entities of the same type and returns a list of saved entities:
 
 ```java
 import java.util.List;
@@ -139,13 +139,13 @@ List<Movie> movies = List.of(
 List<Movie> savedMovies = neo4jOperations.saveAll(movies);
 ```
 
-Mỗi lần gọi `saveAll` chỉ cần truyền collection entity; không cần `MovieRepository`. Phương thức có generic type `T`, do đó một lần gọi xử lý các instance cùng kiểu. Nếu cần lưu các loại node khác nhau, có thể gọi `saveAll` riêng theo từng loại hoặc thiết kế một transaction bao quanh nhiều thao tác.
+Each call to `saveAll` only needs the entity collection; no `MovieRepository` is needed. The method uses generic type `T`, so one call processes instances of the same type. If you need to save different node types, you can call `saveAll` separately per type or wrap multiple operations in a transaction.
 
-`saveAll` cũng lưu các entity liên quan theo mapping. Đừng xem nó như lệnh chỉ ghi các property scalar của node gốc. Với dữ liệu lớn, hãy chia batch có kích thước hợp lý thay vì nạp một collection rất lớn vào bộ nhớ.
+`saveAll` also saves related entities according to the mapping. Do not treat it as a command that only writes scalar properties of the root node. For large datasets, split into reasonably sized batches rather than loading a huge collection into memory.
 
-## 5. Đọc entity theo ID với findById()
+## 5. Reading an entity by ID with findById()
 
-`findById(Object id, Class<T> domainType)` trả về `Optional<T>`. Tham số `domainType` cho biết SDN cần ánh xạ kết quả thành kiểu entity nào:
+`findById(Object id, Class<T> domainType)` returns `Optional<T>`. The `domainType` parameter tells SDN which entity type to map the result to:
 
 ```java
 Optional<Person> person = neo4jOperations.findById(42L, Person.class);
@@ -155,19 +155,19 @@ person.ifPresent(value ->
 );
 ```
 
-`Person.class` là thông tin cần thiết để mapping context xác định label, ID property và cấu trúc relationship. Kiểu ID truyền vào phải tương thích với property `@Id` của entity.
+`Person.class` is required so the mapping context can determine labels, ID property, and relationship structure. The passed ID type must be compatible with the entity's `@Id` property.
 
-Có thể dùng cùng một API để đọc loại entity khác:
+You can use the same API to read another entity type:
 
 ```java
 Optional<Movie> movie = neo4jOperations.findById(7L, Movie.class);
 ```
 
-Chỉ thay `id` và `Class<T>`; không cần tạo thêm repository interface.
+Simply change the `id` and `Class<T>`; there is no need to create another repository interface.
 
-## 6. Đọc nhiều entity theo ID hoặc theo domain type
+## 6. Reading multiple entities by ID or domain type
 
-`findAllById(ids, domainType)` đọc các entity có ID nằm trong danh sách:
+`findAllById(ids, domainType)` reads entities whose IDs are in the provided list:
 
 ```java
 import java.util.List;
@@ -178,17 +178,17 @@ List<Person> people = neo4jOperations.findAllById(
 );
 ```
 
-`findAll(domainType)` đọc tất cả entity của kiểu đã chỉ định:
+`findAll(domainType)` reads all entities of the specified type:
 
 ```java
 List<Movie> movies = neo4jOperations.findAll(Movie.class);
 ```
 
-Hai phương thức đều trả về `List<T>`. `findAll(Movie.class)` có thể tải một lượng dữ liệu lớn nếu label có nhiều node. Không dùng nó cho endpoint danh sách lớn mà không có giới hạn; hãy dùng fluent find API hoặc Cypher có `SKIP`/`LIMIT` phù hợp.
+Both methods return `List<T>`. `findAll(Movie.class)` can load a large amount of data if the label has many nodes. Do not use it for large list endpoints without limits; use the fluent find API or Cypher with appropriate `SKIP`/`LIMIT`.
 
-## 7. Kiểm tra tồn tại và đếm entity
+## 7. Checking existence and counting entities
 
-Template cung cấp `existsById(id, domainType)` và `count(domainType)`:
+The template provides `existsById(id, domainType)` and `count(domainType)`:
 
 ```java
 boolean exists = neo4jOperations.existsById(42L, Person.class);
@@ -197,11 +197,11 @@ long personCount = neo4jOperations.count(Person.class);
 long movieCount = neo4jOperations.count(Movie.class);
 ```
 
-`existsById` kiểm tra entity theo ID trong phạm vi domain type. `count(Class<?>)` đếm số entity thuộc kiểu đó. Nếu cần đếm theo điều kiện graph phức tạp, hãy dùng `count(cypherQuery, parameters)` với Cypher trả về một giá trị đếm.
+`existsById` checks for an entity by ID within the scope of the domain type. `count(Class<?>)` counts entities belonging to that type. If you need to count under complex graph conditions, use `count(cypherQuery, parameters)` with Cypher returning a count value.
 
-## 8. Xóa entity theo ID và theo domain type
+## 8. Deleting entities by ID and domain type
 
-`Neo4jOperations` cung cấp các thao tác xóa theo ID và theo kiểu entity:
+`Neo4jOperations` provides deletion operations by ID and by entity type:
 
 ```java
 import java.util.List;
@@ -214,21 +214,21 @@ neo4jOperations.deleteAllById(
 );
 ```
 
-`deleteById` và `deleteAllById` được API mô tả là xóa entity cùng các entity liên quan. Do đó, hãy xem xét cẩn thận graph mapping và node dùng chung trước khi gọi. Một node `Movie` có thể được nhiều `Person` tham chiếu; không nên giả định thao tác xóa entity sẽ luôn chỉ xóa một node gốc và một cạnh.
+`deleteById` and `deleteAllById` are documented in the API as deleting the entity along with related entities. Therefore, carefully inspect graph mappings and shared nodes before calling them. A `Movie` node may be referenced by multiple `Person` nodes; do not assume entity deletion will always delete only one root node and one edge.
 
-`deleteAll(domainType)` xóa toàn bộ entity của domain type được truyền vào:
+`deleteAll(domainType)` deletes all entities of the passed domain type:
 
 ```java
 neo4jOperations.deleteAll(Movie.class);
 ```
 
-Đây là thao tác phạm vi rộng, cần được bảo vệ bởi quyền nghiệp vụ và kiểm tra dữ liệu. Không nhầm nó với xóa toàn bộ database hoặc xóa mọi loại node trong graph.
+This is a broad-scope operation and must be guarded by business authorization and data checks. Do not confuse it with wiping the entire database or deleting every node type in the graph.
 
-Nếu yêu cầu chỉ xóa một relationship cụ thể mà giữ lại hai node ở hai đầu, hãy dùng Cypher tường minh qua `Neo4jClient` hoặc một truy vấn chuyên biệt. API CRUD theo entity không thay thế mọi thao tác graph-level.
+If the requirement is only to delete a specific relationship while keeping the two endpoint nodes, use explicit Cypher via `Neo4jClient` or a dedicated query. The entity-based CRUD API does not replace every graph-level operation.
 
-## 9. Một lớp CRUD dùng chung cho nhiều entity
+## 9. A shared CRUD class for multiple entities
 
-Vì các phương thức của `Neo4jOperations` nhận kiểu entity qua generic hoặc `Class<T>`, ta có thể viết một lớp tiện ích dùng chung:
+Because `Neo4jOperations` methods accept the entity type via generics or `Class<T>`, you can write a shared utility class:
 
 ```java
 import java.util.List;
@@ -285,7 +285,7 @@ public class GraphCrudOperations {
 }
 ```
 
-Service có thể dùng cùng bean cho nhiều loại entity:
+A service can use the same bean for multiple entity types:
 
 ```java
 Person savedPerson = graphCrudOperations.save(person);
@@ -293,15 +293,15 @@ Optional<Movie> movie = graphCrudOperations.findById(7L, Movie.class);
 long totalMovies = graphCrudOperations.count(Movie.class);
 ```
 
-`Class<T>` giúp phương thức đọc biết rõ kiểu entity cần trả về. Đây là một điểm quan trọng khi dùng API tổng quát: Java không thể suy ra domain type chỉ từ ID vì generic type bị xóa ở runtime.
+`Class<T>` lets read methods know the exact entity type to return. This is an important point when using a general API: Java cannot infer the domain type solely from the ID because generic types are erased at runtime.
 
-Lớp tiện ích này chỉ nên chứa thao tác CRUD thực sự dùng chung. Quy tắc nghiệp vụ như đăng ký người, kiểm tra quyền xóa phim hoặc cập nhật credit vẫn nên nằm trong service chuyên biệt theo use case.
+This utility class should only contain truly shared CRUD operations. Business rules such as registering a person, checking permission to delete a movie, or updating credits should still live in use-case-specific services.
 
-## 10. Dùng Cypher tùy chỉnh và vẫn ánh xạ thành entity
+## 10. Using custom Cypher while still mapping to entities
 
-Khi CRUD theo ID chưa đủ, `Neo4jOperations` có các phương thức nhận Cypher và tham số. `findAll(cypherQuery, parameters, domainType)` thực thi truy vấn rồi ánh xạ kết quả về domain type được chỉ định.
+When CRUD by ID is not enough, `Neo4jOperations` has methods accepting Cypher and parameters. `findAll(cypherQuery, parameters, domainType)` executes the query and maps the results back to the specified domain type.
 
-Ví dụ tìm người đã tham gia một phim:
+Example of finding people who acted in a movie:
 
 ```java
 import java.util.Map;
@@ -320,11 +320,11 @@ List<Person> actors = neo4jOperations.findAll(
 );
 ```
 
-`Person.class` yêu cầu SDN ánh xạ node được trả về thành `Person`. Vì vậy, truy vấn phải trả về node phù hợp, ví dụ `RETURN p`; nếu chỉ trả về `p.name`, kết quả là scalar chứ không còn là entity `Person`.
+`Person.class` tells SDN to map the returned node to `Person`. Therefore, the query must return an appropriate node, such as `RETURN p`; if it only returns `p.name`, the result is a scalar rather than a `Person` entity.
 
-Nếu entity có relationship cần sử dụng, đừng mặc định `RETURN p` sẽ hydrate mọi node và relationship liên quan ở mọi độ sâu. Custom query phải trả về cấu trúc graph phù hợp với mapping mà entity yêu cầu; hãy kiểm thử kết quả quan hệ, hoặc dùng thao tác đọc chuẩn khi cần graph theo mapping mặc định.
+If the entity has relationships that need to be used, do not assume `RETURN p` will hydrate all related nodes and relationships at every depth. Custom queries must return a graph structure matching the mapping required by the entity; test the relationship results, or use standard read operations when you need the graph according to the default mapping.
 
-Đọc một kết quả với `findOne`:
+Reading a single result with `findOne`:
 
 ```java
 Optional<Person> actor = neo4jOperations.findOne(
@@ -337,7 +337,7 @@ Optional<Person> actor = neo4jOperations.findOne(
 );
 ```
 
-Đếm kết quả theo điều kiện:
+Counting results by condition:
 
 ```java
 long actorCount = neo4jOperations.count(
@@ -350,11 +350,11 @@ long actorCount = neo4jOperations.count(
 );
 ```
 
-Luôn dùng tham số Cypher thay vì nối trực tiếp dữ liệu đầu vào vào chuỗi query. `DISTINCT` hữu ích khi một node `Person` có nhiều relationship khớp và không được xuất hiện lặp trong kết quả.
+Always use Cypher parameters instead of directly concatenating input data into the query string. `DISTINCT` is useful when a `Person` node has multiple matching relationships and should not appear repeatedly in the result.
 
-## 11. Giao dịch khi một use case có nhiều thao tác
+## 11. Transactions when a use case has multiple operations
 
-Nếu một nghiệp vụ cần nhiều lần đọc/ghi, hãy đặt ranh giới transaction ở service bằng `@Transactional`:
+If a business operation requires multiple reads/writes, place the transaction boundary on the service using `@Transactional`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -390,13 +390,13 @@ public class PersonRegistrationService {
 }
 ```
 
-Đây là ví dụ minh họa ranh giới transaction và kiểm tra nghiệp vụ; kiểu ID phải khớp với mapping thực tế của entity. Nếu hệ thống có nhiều request đồng thời cùng đăng ký một mã, thao tác kiểm tra rồi `save` không thay thế uniqueness constraint ở Neo4j. Hãy tạo constraint cho ID nghiệp vụ và xử lý xung đột ghi.
+This example illustrates transaction boundaries and business validation; the ID type must match the entity's actual mapping. If the system receives concurrent requests registering the same code, a check-then-`save` flow does not replace a uniqueness constraint in Neo4j. Create a constraint on the business ID and handle write conflicts.
 
-Khi một phương thức service được đánh dấu `@Transactional`, các thao tác Neo4j tham gia transaction manager tương ứng có thể cùng commit hoặc rollback. Đừng mở nhiều transaction độc lập nếu các bước cần tính nguyên tử.
+When a service method is annotated with `@Transactional`, Neo4j operations participating in the corresponding transaction manager can commit or roll back together. Do not open multiple independent transactions if the steps require atomicity.
 
-## 12. Giới hạn dữ liệu và thao tác theo phần graph
+## 12. Limiting data and operating on part of the graph
 
-`findAll(Class<T>)` tải toàn bộ entity của một loại vào `List`; phù hợp với tập dữ liệu nhỏ hoặc tác vụ quản trị có giới hạn, nhưng không phù hợp để trả toàn bộ dữ liệu lớn qua API. Có thể dùng `findAll` với Cypher chứa `ORDER BY`, `SKIP` và `LIMIT`:
+`findAll(Class<T>)` loads all entities of a type into a `List`; this is fine for small datasets or bounded admin tasks, but unsuitable for returning large datasets over an API. You can use `findAll` with Cypher containing `ORDER BY`, `SKIP`, and `LIMIT`:
 
 ```java
 import java.util.List;
@@ -420,65 +420,65 @@ List<Movie> movies = neo4jOperations.findAll(
 );
 ```
 
-Nếu cần kiểm soát property nào được lưu, API `saveAs` cho phép giới hạn graph theo predicate hoặc kiểu projection. Tuy nhiên, khi muốn cập nhật property của association, predicate phải bao gồm association đó. Đối tượng trả về có thể không được hydrate đầy đủ; không nên dùng nó làm input cho lần save tiếp theo nếu chưa hiểu rõ phần graph đã được chọn.
+If you need to control which properties are saved, the `saveAs` API allows restricting the graph using a predicate or projection type. However, when you want to update an association's properties, the predicate must include that association. The returned object may not be fully hydrated; do not use it as input for a subsequent save without clearly understanding which part of the graph was selected.
 
-Nếu use case cần xóa riêng một relationship, cập nhật một property trên cạnh hoặc thao tác graph không tương ứng với toàn bộ entity mapping, hãy dùng Cypher qua `Neo4jClient`. Chọn API theo đơn vị dữ liệu thực sự cần thay đổi.
+If a use case needs to delete a single relationship, update a property on an edge, or perform a graph operation that does not correspond to the full entity mapping, use Cypher via `Neo4jClient`. Choose the API according to the unit of data that actually needs to change.
 
-## 13. Neo4jOperations, Neo4jTemplate và repository
+## 13. Neo4jOperations, Neo4jTemplate, and repositories
 
-| Cách truy cập | Phù hợp khi | Đặc điểm |
+| Access approach | Suitable when | Characteristics |
 |---|---|---|
-| `Neo4jRepository<T, ID>` | Domain type có bộ truy vấn và CRUD riêng | Interface rõ theo aggregate; hỗ trợ derived query và custom query |
-| `Neo4jOperations` | Nhiều loại entity cần CRUD chung hoặc service muốn dùng API mapping trực tiếp | API tổng quát; truyền `Class<T>` khi đọc, đếm hoặc xóa |
-| `Neo4jTemplate` | Cần các fluent find/save operation do template triển khai | Lớp implementation kết hợp các operations và fluent API |
-| `Neo4jClient` | Cần kiểm soát Cypher, kết quả và mapping chi tiết | Làm việc gần với truy vấn và kết quả driver hơn |
+| `Neo4jRepository<T, ID>` | A domain type has its own set of queries and CRUD | Clear aggregate-oriented interface; supports derived queries and custom queries |
+| `Neo4jOperations` | Multiple entity types share CRUD or a service wants the direct mapping API | General API; pass `Class<T>` when reading, counting, or deleting |
+| `Neo4jTemplate` | You need fluent find/save operations implemented by the template | Implementation class combining operations and fluent API |
+| `Neo4jClient` | You need fine-grained control over Cypher, results, and mapping | Works closer to queries and driver results |
 
-Không cần loại bỏ repository khỏi mọi ứng dụng. Repository vẫn hữu ích khi mỗi aggregate có truy vấn nghiệp vụ riêng, method name diễn đạt rõ use case hoặc cần custom repository. Neo4jTemplate là lựa chọn phù hợp khi CRUD tổng quát đã đủ và không muốn tạo nhiều interface chỉ để gọi các thao tác cơ bản.
+You do not need to eliminate repositories from every application. Repositories remain useful when each aggregate has its own business queries, method names clearly express use cases, or custom repositories are needed. Neo4jTemplate is a suitable choice when general CRUD is sufficient and you do not want to create many interfaces just to call basic operations.
 
-## 14. Lỗi thường gặp
+## 14. Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Nghĩ rằng không cần `@Node` hoặc `@Id` khi dùng template | SDN không có mapping metadata cần thiết | Giữ entity mapping như khi dùng repository |
-| Truyền sai `Class<T>` vào `findById` | Mapping theo domain type không đúng | Dùng class tương ứng với node và ID |
-| Truyền ID không đúng kiểu | Không tìm được entity hoặc truy vấn không khớp | Kiểm tra kiểu `@Id` và kiểu ID đầu vào |
-| Gọi `findAll()` trên tập dữ liệu lớn | Tải quá nhiều dữ liệu vào bộ nhớ | Dùng Cypher có giới hạn hoặc fluent find phù hợp |
-| Cho rằng `save()` chỉ ghi node gốc | Relationship và entity liên quan cũng có thể được lưu | Kiểm tra toàn bộ object graph trước khi save |
-| Gọi `deleteById()` mà không xét node dùng chung | Có thể tác động tới các entity liên quan theo hợp đồng API | Kiểm tra mapping, shared node và thử nghiệm trên graph đại diện |
-| Dùng `deleteAll(Class)` trong luồng nghiệp vụ thông thường | Xóa toàn bộ entity của domain type | Chỉ dùng trong tác vụ có phạm vi rõ và được bảo vệ |
-| Nối chuỗi dữ liệu người dùng vào Cypher | Rủi ro injection và lỗi cú pháp | Dùng tham số có tên trong query |
-| Dùng `existsById` như bảo đảm chống trùng | Hai request đồng thời vẫn có thể cùng vượt qua bước kiểm tra | Tạo uniqueness constraint ở Neo4j |
-| Tự tạo `Neo4jTemplate` trong service | Bỏ qua cấu hình và bean lifecycle của Spring | Inject `Neo4jOperations` hoặc template do Spring quản lý |
+| Thinking `@Node` or `@Id` is not needed with template | SDN lacks required mapping metadata | Keep entity mapping just like when using repositories |
+| Passing wrong `Class<T>` to `findById` | Incorrect domain-type mapping | Use the class matching the node and ID |
+| Passing wrong ID type | Entity not found or query mismatch | Verify `@Id` type and input ID type |
+| Calling `findAll()` on a large dataset | Loads too much data into memory | Use bounded Cypher or appropriate fluent find |
+| Assuming `save()` only writes the root node | Relationships and related entities may also be saved | Inspect the entire object graph before saving |
+| Calling `deleteById()` without considering shared nodes | May affect related entities per the API contract | Check mapping, shared nodes, and test on a representative graph |
+| Using `deleteAll(Class)` in regular business flows | Deletes all entities of the domain type | Use only in clearly scoped and guarded tasks |
+| Concatenating user input strings into Cypher | Injection risk and syntax errors | Use named parameters in queries |
+| Using `existsById` as a duplicate-prevention guarantee | Two concurrent requests can still both pass the check | Create a uniqueness constraint in Neo4j |
+| Manually instantiating `Neo4jTemplate` in a service | Bypasses Spring configuration and bean lifecycle | Inject Spring-managed `Neo4jOperations` or template |
 
-## 15. Checklist sử dụng Neo4jTemplate
+## 15. Neo4jTemplate usage checklist
 
-- Entity vẫn có `@Node`, `@Id` và mapping relationship phù hợp.
-- Inject `Neo4jOperations` hoặc `Neo4jTemplate` từ Spring context.
-- Dùng `save`/`saveAll` và kiểm tra các relationship có trong object graph.
-- Truyền đúng ID và `Class<T>` cho `findById`, `findAllById`, `existsById`.
-- Chỉ gọi `findAll(Class)` khi số lượng kết quả phù hợp với bộ nhớ.
-- Dùng `count(Class)` cho tổng số entity theo domain type.
-- Xác nhận phạm vi trước khi gọi `deleteById`, `deleteAllById` hoặc `deleteAll`.
-- Dùng `@Transactional` khi một nghiệp vụ gồm nhiều thao tác cần commit/rollback cùng nhau.
-- Dùng Cypher có tham số khi cần lọc theo relationship hoặc thao tác graph chuyên biệt.
-- Tạo uniqueness constraint cho ID nghiệp vụ thay vì chỉ dựa vào `existsById`.
-- Kiểm thử với node được nhiều entity khác tham chiếu trước khi dùng thao tác xóa.
+- Entities still have `@Node`, `@Id`, and appropriate relationship mappings.
+- Inject `Neo4jOperations` or `Neo4jTemplate` from the Spring context.
+- Use `save`/`saveAll` and check relationships present in the object graph.
+- Pass the right ID and `Class<T>` to `findById`, `findAllById`, `existsById`.
+- Call `findAll(Class)` only when the result count fits comfortably in memory.
+- Use `count(Class)` for total entity count by domain type.
+- Verify scope before calling `deleteById`, `deleteAllById`, or `deleteAll`.
+- Use `@Transactional` when a business flow includes multiple operations that must commit/roll back together.
+- Use parameterized Cypher when filtering by relationships or performing specialized graph operations.
+- Create uniqueness constraints for business IDs rather than relying solely on `existsById`.
+- Test with nodes referenced by multiple other entities before using delete operations.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-1. Tạo entity `Person` và `Movie` có `@Node`, `@Id`, `@Relationship`; không khai báo repository cho hai kiểu này.
-2. Inject `Neo4jOperations` vào một service và lưu một `Person` bằng `save()`.
-3. Lưu một danh sách `Movie` bằng `saveAll()` và đọc lại bằng `findAllById()`.
-4. Dùng `findById`, `existsById` và `count` cho cả `Person` lẫn `Movie` bằng cách truyền `Class<T>`.
-5. Viết lớp `GraphCrudOperations` generic để dùng chung cho nhiều domain type.
-6. Dùng `findAll(cypher, params, Person.class)` tìm người tham gia một phim và dùng `count(cypher, params)` đếm số người duy nhất.
-7. Viết một service có `@Transactional` gồm bước kiểm tra ID và lưu entity; thêm uniqueness constraint để xử lý cạnh tranh ghi.
-8. Kiểm tra tác động của `deleteById` với graph có node liên quan được chia sẻ; so sánh với truy vấn Cypher chỉ xóa một relationship.
-9. Thay `findAll(Movie.class)` bằng truy vấn có `ORDER BY`, `SKIP`, `LIMIT` và so sánh số lượng kết quả tải về.
+1. Create `Person` and `Movie` entities with `@Node`, `@Id`, `@Relationship`; do not declare repositories for these two types.
+2. Inject `Neo4jOperations` into a service and save a `Person` using `save()`.
+3. Save a list of `Movie` entities using `saveAll()` and read them back with `findAllById()`.
+4. Use `findById`, `existsById`, and `count` for both `Person` and `Movie` by passing `Class<T>`.
+5. Write a generic `GraphCrudOperations` class shared across multiple domain types.
+6. Use `findAll(cypher, params, Person.class)` to find people who acted in a movie and use `count(cypher, params)` to count distinct people.
+7. Write a service with `@Transactional` including an ID check step and saving an entity; add a uniqueness constraint to handle write contention.
+8. Inspect the impact of `deleteById` on a graph with shared related nodes; compare with a Cypher query that only deletes one relationship.
+9. Replace `findAll(Movie.class)` with a query having `ORDER BY`, `SKIP`, `LIMIT` and compare the number of loaded results.
 
-Khi hoàn thành, bạn cần biết dùng `Neo4jOperations` như một API CRUD tổng quát, truyền `Class<T>` để chọn domain type và tận dụng mapping của SDN mà không phải khai báo repository riêng cho từng kiểu. Bạn cũng cần xác định lúc nào thao tác template đủ dùng và lúc nào cần Cypher để kiểm soát chính xác relationship hoặc phạm vi dữ liệu.
+Once completed, you should be able to use `Neo4jOperations` as a general CRUD API, pass `Class<T>` to select the domain type, and leverage SDN mapping without declaring a separate repository per type. You should also know when template operations suffice and when Cypher is needed to precisely control relationships or data scope.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — FAQ: Do I have to create repositories for each domain class?](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j — Neo4jTemplate API 8.1.x](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)

@@ -1,46 +1,46 @@
-# Kiểm tra thay đổi tên metric, span và thuộc tính semantic convention
+# Checking Metric Name, Span Name, and Semantic Convention Attribute Changes
 
-Sau khi nâng Spring AI, ứng dụng vẫn chạy và endpoint /actuator/prometheus vẫn trả dữ liệu, nhưng dashboard tool latency bỗng về zero. Một truy vấn khác không còn tìm thấy span `tool_call lookup_order`. Nguyên nhân có thể là instrumentation đã đổi `gen_ai.operation.name` từ `framework` sang `execute_tool`, đổi contextual span name, thêm tag mới, hoặc Spring Boot đổi cách xuất long-task timer.
+After upgrading Spring AI, the application still runs and the `/actuator/prometheus` endpoint still returns data, yet the tool latency dashboard suddenly drops to zero. Another query can no longer find the `tool_call lookup_order` span. The cause may be that instrumentation changed `gen_ai.operation.name` from `framework` to `execute_tool`, changed the contextual span name, added new tags, or Spring Boot changed how long-task timers are exported.
 
-Bài này hướng dẫn **kiểm tra thay đổi tên metric, span và thuộc tính semantic convention khi nâng Spring AI**. Ta sẽ phân biệt tên observation, tên span, metric name và tag; lập ma trận thay đổi từ Spring AI 1.x sang 2.x; cập nhật Prometheus/Grafana; kiểm tra OpenTelemetry conventions; rồi triển khai migration có kiểm soát để không làm mất tín hiệu vận hành.
+This lesson guides you through **checking metric name, span name, and semantic convention attribute changes when upgrading Spring AI**. We will distinguish observation names, span names, metric names, and tags; build a change matrix from Spring AI 1.x to 2.x; update Prometheus/Grafana; inspect OpenTelemetry conventions; and carry out a controlled migration without losing operational signals.
 
-Bài thuộc chương **Nâng cấp** của mô-đun **SPRING_AI_EVALUATION_OBSERVABILITY**. Mô-đun đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool workflow; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline. Việc nâng cấp observability cần bảo toàn khả năng theo dõi các luồng đó qua nhiều release.
+This lesson belongs to the **Upgrades** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module covers evaluating Spring AI application quality using datasets, relevancy, fact checking, and testing RAG/tool workflows; while measuring metrics, traces, cost, and latency to pinpoint regressions across prompt, model, and pipeline versions. Upgrading observability must preserve visibility into those flows across releases.
 
-> **Nguyên tắc:** không coi tên observation, tên span, tên metric backend và attribute là một thứ. Kiểm tra từng lớp trên đúng phiên bản Spring AI, Spring Boot, Micrometer và exporter đang chạy.
+> **Rule:** do not treat observation names, span names, backend metric names, and attributes as the same thing. Verify each layer against the exact versions of Spring AI, Spring Boot, Micrometer, and exporter currently running.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt observation name, contextual span name, metric name và attribute/tag.
-2. Đối chiếu observability conventions của Spring AI 1.0.x/1.1.x với 2.0.x/2.1.x.
-3. Nhận diện thay đổi tool span `tool_call` → `execute_tool`.
-4. Cập nhật giá trị `gen_ai.operation.name` và các thuộc tính tool mới.
-5. Nhận diện thuộc tính ChatClient/Advisor đã deprecated, được thay thế hoặc thay đổi cardinality.
-6. Hiểu vì sao Prometheus có thể đổi hậu tố active metric dù observation name không đổi.
-7. Phân biệt conventions riêng của Spring AI với OpenTelemetry GenAI semantic conventions.
-8. Cập nhật PromQL, Grafana dashboards, alerts và recording rules.
-9. Kiểm tra dữ liệu telemetry thực tế qua Actuator, Prometheus và trace backend.
-10. Xây dựng migration checklist và compatibility tests cho mỗi lần nâng cấp.
+1. Distinguish observation names, contextual span names, metric names, and attributes/tags.
+2. Compare observability conventions between Spring AI 1.0.x/1.1.x and 2.0.x/2.1.x.
+3. Identify the tool span change from `tool_call` to `execute_tool`.
+4. Update `gen_ai.operation.name` values and new tool attributes.
+5. Recognize ChatClient/Advisor attributes that were deprecated, replaced, or changed in cardinality.
+6. Understand why Prometheus may change active metric suffixes even when the observation name is unchanged.
+7. Distinguish Spring AI-specific conventions from OpenTelemetry GenAI semantic conventions.
+8. Update PromQL, Grafana dashboards, alerts, and recording rules.
+9. Verify live telemetry data via Actuator, Prometheus, and the trace backend.
+10. Build a migration checklist and compatibility tests for each upgrade.
 
-## 2. Bốn lớp tên cần phân biệt
+## 2. Four Naming Layers to Distinguish
 
-Một operation có thể mang bốn dạng tên khác nhau ở các lớp instrumentation và export.
+A single operation can carry four different name forms across instrumentation and export layers.
 
-| Lớp | Ví dụ | Được dùng ở đâu? |
+| Layer | Example | Where Is It Used? |
 |---|---|---|
-| **Observation name** | `spring.ai.tool` | Micrometer Observation; tên meter gốc |
-| **Contextual span name** | `tool_call lookup_order` hoặc `execute_tool lookup_order` | Span hiển thị trong trace backend |
-| **Prometheus metric name** | `spring_ai_tool_seconds_count` | Time series sau khi Micrometer chuẩn hóa tên |
-| **Attribute/tag** | `gen_ai.operation.name=execute_tool` | Phân loại span và dimension của metric |
+| **Observation name** | `spring.ai.tool` | Micrometer Observation; base meter name |
+| **Contextual span name** | `tool_call lookup_order` or `execute_tool lookup_order` | Span displayed in the trace backend |
+| **Prometheus metric name** | `spring_ai_tool_seconds_count` | Time series after Micrometer normalizes the name |
+| **Attribute/tag** | `gen_ai.operation.name=execute_tool` | Span classification and metric dimension |
 
-Tên observation có thể giữ nguyên trong khi span name hoặc tag value đổi. Tương tự, tên metric ở Prometheus có thể thay đổi do phiên bản Spring Boot/Micrometer, dù Spring AI vẫn phát cùng observation.
+The observation name can remain unchanged while the span name or tag value changes. Similarly, the Prometheus metric name can change due to the Spring Boot/Micrometer version even though Spring AI emits the same observation.
 
-### 2.1. Observation name
+### 2.1. Observation Name
 
-Observation là đơn vị instrumentation ở Spring ecosystem. Spring AI tạo observation quanh các operation như ChatClient, advisor, model, tool và vector store.
+An observation is the unit of instrumentation in the Spring ecosystem. Spring AI creates observations around operations such as ChatClient, advisor, model, tool, and vector store.
 
-Ví dụ:
+Examples:
 
 - `spring.ai.chat.client`
 - `spring.ai.advisor`
@@ -48,79 +48,79 @@ Ví dụ:
 - `spring.ai.tool`
 - `db.vector.client.operation`
 
-Observation name thường được dùng làm tên meter gốc. Nó không nhất thiết là tên span hiển thị trong trace.
+The observation name is typically used as the base meter name. It is not necessarily the span name displayed in traces.
 
-### 2.2. Contextual span name
+### 2.2. Contextual Span Name
 
-Micrometer Observation có thể tạo span name theo convention và context. Tool observation có tên gốc `spring.ai.tool`, nhưng contextual name chứa action và tool name. Đây là nơi Spring AI thay đổi `tool_call` thành `execute_tool` trong migration lên 2.0.
+Micrometer Observation can generate a span name based on convention and context. The tool observation has the base name `spring.ai.tool`, while its contextual name contains the action and tool name. This is where Spring AI changed `tool_call` to `execute_tool` during the migration to 2.0.
 
-Không viết dashboard hoặc trace search chỉ dựa trên một chuỗi span name nếu instrumentation có contextual name. Nên giữ thêm attribute ổn định để lọc operation.
+Do not build dashboards or trace searches solely on a span name string when instrumentation produces contextual names. Also keep stable attributes for filtering operations.
 
-### 2.3. Metric name và tag
+### 2.3. Metric Names and Tags
 
-Một Timer của Micrometer có thể được export thành nhiều series:
+A Micrometer `Timer` can be exported as multiple series:
 
-- `_seconds_count`: số operation hoàn tất;
-- `_seconds_sum`: tổng thời gian;
-- `_seconds_max`: thời gian lớn nhất trong cửa sổ đo;
-- active long-task timer: số lượng/thời gian operation đang chạy.
+- `_seconds_count`: number of completed operations;
+- `_seconds_sum`: total duration;
+- `_seconds_max`: maximum duration within the measurement window;
+- active long-task timer: count/duration of in-flight operations.
 
-Tag của Micrometer được export thành label. Ví dụ `gen_ai.operation.name` thành `gen_ai_operation_name` trong Prometheus.
+Micrometer tags are exported as labels. For example, `gen_ai.operation.name` becomes `gen_ai_operation_name` in Prometheus.
 
-Vì vậy, dashboard có thể hỏng khi **tag value** thay đổi dù metric name vẫn tồn tại. Hãy kiểm tra cả tên series lẫn label set.
+Therefore, dashboards can break when a **tag value** changes even if the metric name still exists. Inspect both series names and label sets.
 
-## 3. Ma trận thay đổi chính theo phiên bản
+## 3. Matrix of Key Changes by Version
 
-Bảng này tổng hợp các mốc được xác nhận từ Spring AI 1.0.9 reference, Javadocs 1.1.x, migration notes 2.0 và reference 2.1.0. Một số khác biệt nằm ở Spring Boot/Micrometer exporter chứ không phải Spring AI.
+This table summarizes changes confirmed from the Spring AI 1.0.9 reference, 1.1.x Javadocs, 2.0 migration notes, and 2.1.0 reference. Some differences stem from the Spring Boot/Micrometer exporter rather than Spring AI itself.
 
-| Thành phần | Spring AI 1.0.x/1.1.x | Spring AI 2.0.x/2.1.x | Ảnh hưởng |
+| Component | Spring AI 1.0.x/1.1.x | Spring AI 2.0.x/2.1.x | Impact |
 |---|---|---|---|
-| Tool observation name | `spring.ai.tool` | `spring.ai.tool` | Meter gốc vẫn là tool observation |
-| Tool span contextual name | `tool_call <tool-name>` | `execute_tool <tool-name>` | Trace search/grouping theo span name cần sửa |
-| Tool `gen_ai.operation.name` | `framework` | `execute_tool` | Prometheus label/filter thay đổi |
-| Tool `spring.ai.kind` | `tool_call` | `tool_call` | Giá trị này vẫn mô tả loại API của Spring AI |
-| Tool `spring.ai.tool.definition.name` | Có | Có | Tiếp tục dùng để group theo tool |
-| Tool `spring.ai.tool.type` | Chưa có trong convention cũ đã đối chiếu | Thêm mới, mặc định `function` | Có thêm label/dimension |
-| Tool `spring.ai.tool.call.id` | Chưa có trong convention cũ đã đối chiếu | Thêm span attribute | Liên kết proposal/callback; không dùng làm metric tag |
-| Advisor name | High-cardinality | Low-cardinality | Có thể thay đổi số metric series |
-| Advisor `spring.ai.advisor.type` | Deprecated | Không còn trong bảng convention hiện hành | Không dùng làm dimension mới |
-| Active timer Prometheus | `*_active_count` trong tài liệu Spring Boot 3/Spring AI 1.0 | `*_active_seconds_count/sum/max` trong metrics reference 2.1.1-SNAPSHOT | Cần cập nhật query theo Spring Boot/Micrometer |
-| GenAI provider key | Spring AI dùng `gen_ai.system` | Spring AI 2.1 vẫn tài liệu hóa `gen_ai.system` | Không tự đổi thành OTel `gen_ai.provider.name` nếu chưa đổi instrumentation |
+| Tool observation name | `spring.ai.tool` | `spring.ai.tool` | Base meter remains the tool observation |
+| Tool span contextual name | `tool_call <tool-name>` | `execute_tool <tool-name>` | Trace search/grouping by span name must be updated |
+| Tool `gen_ai.operation.name` | `framework` | `execute_tool` | Prometheus label/filter changes |
+| Tool `spring.ai.kind` | `tool_call` | `tool_call` | Still describes the Spring AI API kind |
+| Tool `spring.ai.tool.definition.name` | Present | Present | Continues to support grouping by tool |
+| Tool `spring.ai.tool.type` | Not in older verified conventions | Newly added, defaults to `function` | Adds a new label/dimension |
+| Tool `spring.ai.tool.call.id` | Not in older verified conventions | Added as a span attribute | Links proposal/callback; do not use as a metric tag |
+| Advisor name | High-cardinality | Low-cardinality | Can change the number of metric series |
+| Advisor `spring.ai.advisor.type` | Deprecated | Removed from current convention tables | Do not use as a new dimension |
+| Active timer in Prometheus | `*_active_count` in Spring Boot 3/Spring AI 1.0 docs | `*_active_seconds_count/sum/max` in 2.1.1-SNAPSHOT metrics reference | Update queries per Spring Boot/Micrometer |
+| GenAI provider key | Spring AI uses `gen_ai.system` | Spring AI 2.1 still documents `gen_ai.system` | Do not blindly rename to OTel `gen_ai.provider.name` without changing instrumentation |
 
-### 3.1. Điểm migration quan trọng nhất: tool calling
+### 3.1. Most Important Migration Point: Tool Calling
 
-Spring AI upgrade notes cho 2.0 ghi rõ bốn thay đổi:
+The Spring AI 2.0 upgrade notes explicitly list four changes:
 
-1. Span name: `tool_call <tool-name>` thành `execute_tool <tool-name>`;
-2. `gen_ai.operation.name`: `framework` thành `execute_tool`;
-3. Thêm `spring.ai.tool.type`, ví dụ `function`;
-4. Thêm `spring.ai.tool.call.id` vào span để giữ ID tool call do chat model nhận diện.
+1. Span name: `tool_call <tool-name>` changed to `execute_tool <tool-name>`;
+2. `gen_ai.operation.name`: `framework` changed to `execute_tool`;
+3. Added `spring.ai.tool.type`, e.g., `function`;
+4. Added `spring.ai.tool.call.id` to the span to hold the tool call ID identified by the chat model.
 
-Đây là thay đổi có thể làm dashboard và trace query mất kết quả mà không làm ứng dụng fail startup. Một truy vấn đang lọc `gen_ai_operation_name="framework"` để lấy tool calls sẽ không còn đúng sau migration.
+This is a change that can cause dashboards and trace queries to return empty results without failing application startup. Any query filtering `gen_ai_operation_name="framework"` for tool calls will stop matching after migration.
 
-### 3.2. Không nhầm `spring.ai.kind` với `gen_ai.operation.name`
+### 3.2. Do Not Confuse `spring.ai.kind` with `gen_ai.operation.name`
 
-Trong tool observation hiện hành:
+In the current tool observation:
 
-- `gen_ai.operation.name=execute_tool`: mô tả operation;
-- `gen_ai.system=spring_ai`: provider/framework tạo observation;
-- `spring.ai.kind=tool_call`: loại framework API;
+- `gen_ai.operation.name=execute_tool`: describes the operation;
+- `gen_ai.system=spring_ai`: framework/provider emitting the observation;
+- `spring.ai.kind=tool_call`: framework API kind;
 - `spring.ai.tool.definition.name`: canonical tool name;
-- `spring.ai.tool.type=function`: loại tool.
+- `spring.ai.tool.type=function`: tool type.
 
-Hai attribute đầu có ý nghĩa khác với `spring.ai.kind`. Đừng thay mọi filter `framework` thành `execute_tool` nếu filter đó đang dùng cho ChatClient hoặc Advisor. Với các observation framework-level này, `framework` vẫn là giá trị được tài liệu Spring AI 2.1 mô tả.
+The first two attributes have different semantics from `spring.ai.kind`. Do not replace every `framework` filter with `execute_tool` if that filter targets ChatClient or Advisor. For those framework-level observations, `framework` remains the value documented by Spring AI 2.1.
 
-## 4. Đối chiếu ChatClient và Advisor attributes
+## 4. Comparing ChatClient and Advisor Attributes
 
-Ngoài tool calling, một số thuộc tính của ChatClient/Advisor đã được đánh dấu deprecated hoặc thay đổi cardinality.
+Beyond tool calling, several ChatClient/Advisor attributes were deprecated or changed cardinality.
 
 ### 4.1. ChatClient
 
-Spring AI 1.0.9 reference liệt kê các high-cardinality attributes cũ:
+The Spring AI 1.0.9 reference lists legacy high-cardinality attributes:
 
-| Thuộc tính cũ | Trạng thái/ý nghĩa trong 1.0.9 | Thay thế được tài liệu chỉ ra |
+| Legacy Attribute | Status/Meaning in 1.0.9 | Documented Replacement |
 |---|---|---|
-| `spring.ai.chat.client.advisor.params` | Deprecated | Conversation ID chuyển sang `spring.ai.chat.client.conversation.id` |
+| `spring.ai.chat.client.advisor.params` | Deprecated | Conversation ID moved to `spring.ai.chat.client.conversation.id` |
 | `spring.ai.chat.client.system.params` | Deprecated | `gen_ai.prompt` |
 | `spring.ai.chat.client.system.text` | Deprecated | `gen_ai.prompt` |
 | `spring.ai.chat.client.user.params` | Deprecated | `gen_ai.prompt` |
@@ -128,139 +128,139 @@ Spring AI 1.0.9 reference liệt kê các high-cardinality attributes cũ:
 | `spring.ai.chat.client.tool.function.names` | Deprecated | `spring.ai.chat.client.tool.names` |
 | `spring.ai.chat.client.tool.function.callbacks` | Deprecated | `spring.ai.chat.client.tool.names` |
 
-Trong reference Spring AI 2.1, danh sách ChatClient high-cardinality keys hiện hành gồm:
+In the Spring AI 2.1 reference, the current list of ChatClient high-cardinality keys includes:
 
 - `spring.ai.chat.client.advisors`;
 - `spring.ai.chat.client.conversation.id`;
 - `spring.ai.chat.client.tool.names`.
 
-Trang hiện hành không còn liệt kê các trường deprecated nói trên. Khi nâng cấp, hãy chuyển dashboard sang các field được hỗ trợ hiện tại và kiểm tra trace thực tế trước khi xóa hoàn toàn tương thích với dữ liệu cũ.
+The current page no longer lists the deprecated fields above. When upgrading, migrate dashboards to the currently supported fields and inspect live traces before completely dropping compatibility with historical data.
 
 ### 4.2. Advisor
 
-| Thuộc tính | Spring AI 1.0.x | Spring AI 2.1 |
+| Attribute | Spring AI 1.0.x | Spring AI 2.1 |
 |---|---|---|
 | `gen_ai.operation.name` | Low-cardinality, `framework` | Low-cardinality, `framework` |
 | `gen_ai.system` | Low-cardinality, `spring_ai` | Low-cardinality, `spring_ai` |
-| `spring.ai.advisor.type` | Low-cardinality, deprecated | Không còn trong bảng convention hiện hành |
+| `spring.ai.advisor.type` | Low-cardinality, deprecated | Removed from current convention table |
 | `spring.ai.advisor.name` | High-cardinality | Low-cardinality |
 | `spring.ai.advisor.order` | High-cardinality | High-cardinality |
 
-Việc chuyển `spring.ai.advisor.name` từ high-cardinality sang low-cardinality có thể làm dimension này xuất hiện trên metrics. Chỉ nên giữ advisor names là tập hữu hạn, ổn định; không tạo tên advisor động theo user, request hay session.
+Moving `spring.ai.advisor.name` from high-cardinality to low-cardinality can cause this dimension to appear on metrics. Keep advisor names as a finite, stable set; do not generate dynamic advisor names per user, request, or session.
 
-### 4.3. Prompt và completion logging
+### 4.3. Prompt and Completion Logging
 
-Các property cần phân biệt với span attributes:
+Properties to distinguish from span attributes:
 
 - `spring.ai.chat.client.observations.log-prompt`;
 - `spring.ai.chat.client.observations.log-completion`;
 - `spring.ai.chat.observations.log-prompt`;
 - `spring.ai.chat.observations.log-completion`.
 
-Các property này kiểm soát việc ghi nội dung prompt/completion để debug. Chúng không phải metric names hoặc span names. Mặc định đều `false`; bật chúng có thể đưa dữ liệu nhạy cảm vào log/trace.
+These properties control logging prompt/completion content for debugging. They are neither metric names nor span names. All default to `false`; enabling them can expose sensitive data in logs/traces.
 
-## 5. Đối chiếu tên metric qua Micrometer và Prometheus
+## 5. Comparing Metric Names Across Micrometer and Prometheus
 
-Spring AI đăng ký meter bằng Micrometer với tên dạng lowercase dot notation. Registry/exporter chuyển tên sang format đích.
+Spring AI registers meters in Micrometer using lowercase dot notation. Registries/exporters convert names into target formats.
 
-Ví dụ:
+Examples:
 
-| Observation/meter name | Prometheus series cơ bản |
+| Observation/Meter Name | Basic Prometheus Series |
 |---|---|
-| `spring.ai.chat.client` | Reference stable 2.1.0 liệt kê `gen_ai_chat_client_operation_seconds_count`; metrics reference 2.1.1-SNAPSHOT dùng prefix `spring_ai_chat_client` |
+| `spring.ai.chat.client` | Stable 2.1.0 reference lists `gen_ai_chat_client_operation_seconds_count`; 2.1.1-SNAPSHOT metrics reference uses prefix `spring_ai_chat_client` |
 | `spring.ai.advisor` | `spring_ai_advisor_seconds_count`, `_sum`, `_max` |
 | `gen_ai.client.operation` | `gen_ai_client_operation_seconds_count`, `_sum`, `_max` |
 | `gen_ai.client.token.usage` | `gen_ai_client_token_usage_total` |
 | `spring.ai.tool` | `spring_ai_tool_seconds_count`, `_sum`, `_max` |
 | `db.vector.client.operation` | `db_vector_client_operation_seconds_count`, `_sum`, `_max` |
 
-Dấu `...` trong bảng suffix có nghĩa là phần prefix được giữ nguyên và hậu tố thay theo loại meter. Không ghép một chuỗi suffix vào tên gốc rồi giả định mọi registry đều xuất cùng một format.
+The `...` in suffix tables means the prefix stays intact and the suffix varies by meter type. Do not append a fixed suffix string to the base name assuming every registry exports the exact same format.
 
-### 5.1. Meter name và Prometheus name không giống nhau
+### 5.1. Meter Name and Prometheus Name Are Not Identical
 
-Với Micrometer:
+With Micrometer:
 
 ~~~java
 registry.timer("spring.ai.tool");
 ~~~
 
-Trong Prometheus, tên timer có thể được chuẩn hóa thành `spring_ai_tool_seconds_count`, `spring_ai_tool_seconds_sum` và `spring_ai_tool_seconds_max`.
+In Prometheus, the timer name may be normalized to `spring_ai_tool_seconds_count`, `spring_ai_tool_seconds_sum`, and `spring_ai_tool_seconds_max`.
 
-Trong khi đó, Actuator `/actuator/metrics` truy vấn theo meter name gốc có dấu chấm:
+Meanwhile, Actuator `/actuator/metrics` queries by the original dot-separated meter name:
 
 ~~~text
 /actuator/metrics/spring.ai.tool
 ~~~
 
-Không dùng `spring_ai_tool_seconds_count` làm selector cho endpoint Actuator metrics. Đây là tên sau khi Prometheus registry chuẩn hóa.
+Do not use `spring_ai_tool_seconds_count` as the selector for the Actuator metrics endpoint. That is the name after normalization by the Prometheus registry.
 
-### 5.2. Có khác biệt giữa metrics reference stable và snapshot
+### 5.2. Differences Between Stable and Snapshot Metrics References
 
-Tài liệu observability stable 2.1.0 liệt kê ChatClient series dạng `gen_ai_chat_client_operation_seconds_*`. Metrics reference của nhánh 2.1.1-SNAPSHOT lại mô tả timer prefix `spring_ai_chat_client`, được export thành `spring_ai_chat_client_seconds_*`. Đây là khác biệt giữa hai tài liệu/version line; không nên chọn một tên rồi áp dụng cho mọi bản 2.1.x.
+The stable 2.1.0 observability documentation lists ChatClient series as `gen_ai_chat_client_operation_seconds_*`. Meanwhile, the 2.1.1-SNAPSHOT metrics reference describes the timer prefix `spring_ai_chat_client`, exported as `spring_ai_chat_client_seconds_*`. This is a discrepancy between the two documentation/version lines; do not pick one name and assume it applies to every 2.1.x release.
 
-Khi nâng cấp, kiểm tra chính xác Spring AI artifact và Spring Boot/Micrometer đã resolve, rồi scrape `/actuator/prometheus` để xác nhận prefix thật. Ghi rõ version của metrics schema trong dashboard repository và tránh dùng trang SNAPSHOT làm contract cho bản stable.
+When upgrading, verify the exact Spring AI and Spring Boot/Micrometer artifacts resolved, then scrape `/actuator/prometheus` to confirm the actual prefix. Document the metrics schema version in the dashboard repository and avoid treating SNAPSHOT pages as a contract for stable releases.
 
-### 5.3. Active timer thay đổi theo Spring Boot
+### 5.3. Active Timers Vary with Spring Boot
 
-Tài liệu Spring AI 1.0 và reference observability stable 2.1.0 vẫn liệt kê long-task timer với hậu tố `active_count`. Metrics reference 2.1.1-SNAPSHOT minh họa các series active theo dạng:
+Spring AI 1.0 documentation and the stable 2.1.0 observability reference still list long-task timers with the `active_count` suffix. The 2.1.1-SNAPSHOT metrics reference illustrates active series as:
 
 - `gen_ai_client_operation_active_seconds_count`;
 - `gen_ai_client_operation_active_seconds_sum`;
 - `gen_ai_client_operation_active_seconds_max`.
 
-Đây là khác biệt giữa tài liệu stable và snapshot ở lớp Spring Boot/Micrometer export long-task timer. Không kết luận Spring AI đã đổi observation name chỉ vì active series có hậu tố mới. Kiểm tra Spring Boot và Micrometer version trong dependency tree, rồi xác nhận bằng scrape thực tế trước khi sửa query.
+This is a difference between the stable and snapshot docs at the Spring Boot/Micrometer long-task timer export layer. Do not conclude Spring AI changed the observation name merely because active series carry a new suffix. Check the Spring Boot and Micrometer versions in the dependency tree, then verify via a live scrape before updating queries.
 
-## 6. Thay đổi semantic convention của OpenTelemetry
+## 6. OpenTelemetry Semantic Convention Changes
 
-Spring AI sử dụng Micrometer Observation và các attribute mang tiền tố `gen_ai.*`. Các tên này có liên quan đến OpenTelemetry GenAI semantic conventions, nhưng không nên giả định mọi giá trị và operation đều tương đương 1:1.
+Spring AI uses Micrometer Observation and attributes prefixed with `gen_ai.*`. These names relate to OpenTelemetry GenAI semantic conventions, but you should not assume every value and operation maps 1:1.
 
-### 6.1. `gen_ai.system` và `gen_ai.provider.name`
+### 6.1. `gen_ai.system` vs. `gen_ai.provider.name`
 
-OpenTelemetry semantic convention registry hiện đánh dấu `gen_ai.system` là deprecated và giới thiệu `gen_ai.provider.name`. Tài liệu GenAI conventions mới đã chuyển sang repository riêng `open-telemetry/semantic-conventions-genai`; trang client inference hiện ghi trạng thái conventions là Development, vì vậy cần version hóa schema khi ingest/transform.
+The OpenTelemetry semantic convention registry currently marks `gen_ai.system` as deprecated and introduces `gen_ai.provider.name`. New GenAI convention docs have moved to a dedicated repository `open-telemetry/semantic-conventions-genai`; the client inference page currently lists conventions as Development status, so schema versioning is needed when ingesting/transforming.
 
-Trong khi đó, Spring AI 2.1 reference vẫn mô tả `gen_ai.system`:
+Meanwhile, the Spring AI 2.1 reference still documents `gen_ai.system`:
 
-- `spring_ai` cho các observation thuộc framework như ChatClient, Advisor và Tool;
-- Tên provider, ví dụ `openai`, cho model operation.
+- `spring_ai` for framework observations such as ChatClient, Advisor, and Tool;
+- Provider name, e.g., `openai`, for model operations.
 
-Điều này có nghĩa `gen_ai.system=spring_ai` ở một framework span không nhất thiết có nghĩa Spring AI là inference provider. Nó xác định instrumentation system của observation framework-level.
+This means `gen_ai.system=spring_ai` on a framework span does not mean Spring AI is an inference provider. It identifies the instrumentation system of the framework-level observation.
 
-**Không áp dụng transform toàn cục** `gen_ai.system` → `gen_ai.provider.name`. Với model inference span, có thể ánh xạ provider nếu semantics khớp và có quy tắc rõ. Với ChatClient/Advisor/Tool framework observation, cần giữ đúng ý nghĩa framework hoặc dùng namespace riêng.
+**Do not apply a global transform** `gen_ai.system` -> `gen_ai.provider.name`. On model inference spans, you can map the provider if semantics match and rules are explicit. On ChatClient/Advisor/Tool framework observations, preserve the framework meaning or use a separate namespace.
 
 ### 6.2. `gen_ai.operation.name`
 
-OpenTelemetry GenAI convention hiện dùng các operation như `chat`, `generate_content`, `embeddings`, `execute_tool` và nhiều operation khác. Spring AI có các observation framework-level dùng `framework`, chẳng hạn ChatClient và Advisor.
+OpenTelemetry GenAI conventions currently define operations such as `chat`, `generate_content`, `embeddings`, `execute_tool`, and several others. Spring AI has framework-level observations using `framework`, such as ChatClient and Advisor.
 
-Ví dụ:
+Examples:
 
-| Observation | `gen_ai.operation.name` trong Spring AI 2.1 |
+| Observation | `gen_ai.operation.name` in Spring AI 2.1 |
 |---|---|
 | ChatClient call/stream | `framework` |
 | Advisor execution | `framework` |
 | Chat model operation | `chat` |
-| Embedding model operation | `embeddings`/operation tương ứng |
+| Embedding model operation | `embeddings`/corresponding operation |
 | Tool execution | `execute_tool` |
 | Decision model | `decision` |
 
-Đừng thay mọi giá trị `framework` thành `chat`. Một ChatClient operation có thể bao gồm advisor, model calls, retrieval và tool calls; nó là operation ở tầng framework, không phải một inference call đơn lẻ.
+Do not replace every `framework` value with `chat`. A ChatClient operation can encompass advisors, model calls, retrieval, and tool calls; it is a framework-layer operation, not a single inference call.
 
-### 6.3. Metric/span names của OTel không phải Spring AI meter names
+### 6.3. OTel Metric/Span Names Are Not Spring AI Meter Names
 
-GenAI semantic conventions mới mô tả inference span `gen_ai.client.inference` và metric `gen_ai.client.inference.duration`, cùng token metrics riêng. Spring AI hiện dùng Micrometer observation `gen_ai.client.operation` và Prometheus series như `gen_ai_client_operation_seconds_count`.
+Recent GenAI semantic conventions describe the inference span `gen_ai.client.inference` and metric `gen_ai.client.inference.duration`, alongside separate token metrics. Spring AI currently uses the Micrometer observation `gen_ai.client.operation` and Prometheus series such as `gen_ai_client_operation_seconds_count`.
 
-Hai bộ tên này không thể hoán đổi chỉ bằng cách thay dấu chấm hoặc dấu gạch dưới. Chúng có thể đo các boundary khác nhau:
+These two naming sets cannot be swapped simply by replacing dots with underscores. They can measure different boundaries:
 
-- Spring AI model observation đo thời gian method `ChatModel.call()`/`stream()` theo instrumentation;
-- OTel client inference span định nghĩa logical client call tới GenAI service;
-- HTTP client span đo từng lần gửi HTTP, có thể bao gồm retry.
+- The Spring AI model observation measures the `ChatModel.call()`/`stream()` method duration per instrumentation;
+- The OTel client inference span defines a logical client call to a GenAI service;
+- An HTTP client span measures each individual HTTP request, which may include retries.
 
-Nếu tổ chức muốn chuẩn hóa toàn bộ telemetry theo OTel GenAI convention, hãy xác định boundary, attribute mapping, version và ownership trước; tránh phát đồng thời hai metric cùng ý nghĩa rồi cộng chúng thành số liệu gấp đôi.
+If your organization wants to standardize all telemetry on OTel GenAI conventions, establish boundaries, attribute mappings, versions, and ownership first; avoid emitting two metrics with the same meaning simultaneously and double-counting them.
 
-## 7. Ví dụ truy vấn Prometheus trước và sau nâng cấp
+## 7. Prometheus Query Examples Before and After Upgrading
 
-Giả sử dashboard cũ đo số tool calls theo tool name. Metric prefix `spring_ai_tool` vẫn có thể giữ nguyên, nhưng label `gen_ai_operation_name` thay đổi.
+Suppose an existing dashboard counts tool calls by tool name. The metric prefix `spring_ai_tool` may stay the same, while the `gen_ai_operation_name` label changes.
 
-### 7.1. Truy vấn cũ — Spring AI 1.x
+### 7.1. Legacy Query — Spring AI 1.x
 
 ~~~promql
 sum by (spring_ai_tool_definition_name) (
@@ -270,7 +270,7 @@ sum by (spring_ai_tool_definition_name) (
 )
 ~~~
 
-### 7.2. Truy vấn mới — Spring AI 2.x
+### 7.2. New Query — Spring AI 2.x
 
 ~~~promql
 sum by (spring_ai_tool_definition_name) (
@@ -280,9 +280,9 @@ sum by (spring_ai_tool_definition_name) (
 )
 ~~~
 
-### 7.3. Truy vấn tương thích khi chạy song song hai release
+### 7.3. Compatible Query During Dual-Release Rollout
 
-Trong giai đoạn rolling deployment, cả pod 1.x và 2.x có thể cùng gửi metrics. Có thể chấp nhận cả hai operation values:
+During a rolling deployment, both 1.x and 2.x pods may emit metrics simultaneously. You can accept both operation values:
 
 ~~~promql
 sum by (spring_ai_tool_definition_name) (
@@ -292,11 +292,11 @@ sum by (spring_ai_tool_definition_name) (
 )
 ~~~
 
-Đây là recording rule tạm thời cho migration window. Sau khi mọi instance đã nâng cấp và dữ liệu cũ hết retention, thu hẹp selector về `execute_tool` để phát hiện nếu một instance cũ quay lại.
+This is a temporary recording rule for the migration window. Once all instances are upgraded and old data passes retention, narrow the selector back to `execute_tool` so any stray legacy instance returning is detected.
 
-### 7.4. Tỷ lệ lỗi tool calls
+### 7.4. Tool Call Error Rate
 
-Metrics reference hiện dùng tag `error` với exception class khi lỗi và `none` khi thành công. Ví dụ:
+Current metrics reference docs use the `error` tag with the exception class on failure and `none` on success. Example:
 
 ~~~promql
 sum by (spring_ai_tool_definition_name) (
@@ -313,13 +313,13 @@ sum by (spring_ai_tool_definition_name) (
 )
 ~~~
 
-Nếu có thể chia cho zero khi không có call, bọc query bằng `clamp_min` hoặc chỉ hiển thị khi denominator lớn hơn zero. Không gộp exception classes thành một tag có cardinality không kiểm soát.
+If division by zero is possible when there are no calls, wrap the query with `clamp_min` or display it only when the denominator is greater than zero. Do not aggregate exception classes into a tag with unbounded cardinality.
 
-### 7.5. Token usage
+### 7.5. Token Usage
 
-Spring AI export token usage counter `gen_ai_client_token_usage_total` với label `gen_ai_token_type` có giá trị `input`, `output`, `total`.
+Spring AI exports the token usage counter `gen_ai_client_token_usage_total` with label `gen_ai_token_type` having values `input`, `output`, and `total`.
 
-Ví dụ tổng token input và output theo model:
+Example summing input and output tokens by model:
 
 ~~~promql
 sum by (gen_ai_request_model, gen_ai_token_type) (
@@ -329,15 +329,15 @@ sum by (gen_ai_request_model, gen_ai_token_type) (
 ) * 60
 ~~~
 
-Không cộng cả `input`, `output` và `total`, vì `total` đã bằng tổng hai loại còn lại. Làm như vậy sẽ đếm token hai lần.
+Do not sum `input`, `output`, and `total` together, because `total` already equals the sum of the other two. Doing so double-counts tokens.
 
-## 8. Tên span và trace search trước/sau
+## 8. Span Names and Trace Searches Before/After
 
-Một trace backend thường cho phép lọc theo span name và attributes.
+A trace backend typically allows filtering by span name and attributes.
 
-### 8.1. Trước nâng cấp
+### 8.1. Before Upgrade
 
-Ví dụ trace tool span trong Spring AI 1.x:
+Example tool span trace in Spring AI 1.x:
 
 ~~~text
 Span name: tool_call lookup_order
@@ -349,9 +349,9 @@ Attributes:
   spring.ai.tool.definition.name = lookup_order
 ~~~
 
-### 8.2. Sau nâng cấp
+### 8.2. After Upgrade
 
-Trong Spring AI 2.0+:
+In Spring AI 2.0+:
 
 ~~~text
 Span name: execute_tool lookup_order
@@ -365,79 +365,79 @@ Attributes:
   spring.ai.tool.call.id = call_abc123
 ~~~
 
-`spring.ai.tool.call.id` giúp nối tool span với proposal từ chat model. Đây là high-cardinality span attribute, hữu ích cho trace correlation; không đưa nó thành Prometheus label.
+`spring.ai.tool.call.id` links the tool span to the proposal from the chat model. This is a high-cardinality span attribute, useful for trace correlation; do not turn it into a Prometheus label.
 
-### 8.3. Cập nhật trace query
+### 8.3. Updating Trace Queries
 
-| Query cũ | Query mới |
+| Legacy Query | New Query |
 |---|---|
-| Span name bắt đầu bằng `tool_call ` | Span name bắt đầu bằng `execute_tool ` |
-| `gen_ai.operation.name = framework` trong tool span | `gen_ai.operation.name = execute_tool` |
-| Group theo `spring.ai.tool.definition.name` | Giữ group theo tool name |
-| Không có `spring.ai.tool.type` | Có thể filter/group theo tool type |
-| Không có `spring.ai.tool.call.id` | Có thể correlate proposal/result bằng call ID |
+| Span name starts with `tool_call ` | Span name starts with `execute_tool ` |
+| `gen_ai.operation.name = framework` on tool spans | `gen_ai.operation.name = execute_tool` |
+| Group by `spring.ai.tool.definition.name` | Keep grouping by tool name |
+| No `spring.ai.tool.type` | Can filter/group by tool type |
+| No `spring.ai.tool.call.id` | Can correlate proposal/result by call ID |
 
-Trong migration window, trace query có thể chấp nhận cả hai span name. Không dùng span name làm contract duy nhất cho application logic; trace adapter nên nhận diện tool spans bằng combination của operation attribute, kind và tool name.
+During the migration window, trace queries can accept both span names. Do not rely on span name as the sole contract for application logic; trace adapters should identify tool spans using a combination of operation attribute, kind, and tool name.
 
-## 9. Cardinality: tag nào được dùng cho metrics?
+## 9. Cardinality: Which Tags Are Used for Metrics?
 
-Spring AI phân biệt low-cardinality và high-cardinality key values:
+Spring AI distinguishes low-cardinality and high-cardinality key values:
 
-- Low-cardinality values được thêm vào metrics và traces;
-- High-cardinality values chỉ được thêm vào traces.
+- Low-cardinality values are added to both metrics and traces;
+- High-cardinality values are added only to traces.
 
-| Attribute | Dùng cho metrics? | Dùng cho traces? | Lý do |
+| Attribute | Used for Metrics? | Used for Traces? | Reason |
 |---|---:|---:|---|
-| `gen_ai.operation.name` | Có | Có | Tập operation hữu hạn |
-| `gen_ai.system` | Có | Có | Framework/provider hữu hạn |
-| `gen_ai.request.model` | Có | Có | Model names thường có tập triển khai hữu hạn |
-| `spring.ai.tool.definition.name` | Có | Có | Tool registry có tập tên hữu hạn |
-| `spring.ai.tool.type` | Có | Có | Loại tool có tập giá trị nhỏ |
-| `spring.ai.advisor.name` (2.1) | Có | Có | Chỉ an toàn nếu tên advisor ổn định |
-| `spring.ai.advisor.order` | Không | Có | Giá trị/order có thể thay đổi theo cấu hình |
-| `spring.ai.tool.call.id` | Không | Có | Mỗi lần gọi có ID riêng |
-| `spring.ai.chat.client.conversation.id` | Không | Có | ID theo hội thoại |
-| `spring.ai.tool.call.arguments` | Không | Chỉ khi opt-in và đã bảo vệ | Có thể chứa PII/secrets |
-| `spring.ai.tool.call.result` | Không | Chỉ khi opt-in và đã bảo vệ | Có thể chứa dữ liệu nghiệp vụ nhạy cảm |
+| `gen_ai.operation.name` | Yes | Yes | Finite set of operations |
+| `gen_ai.system` | Yes | Yes | Finite framework/provider set |
+| `gen_ai.request.model` | Yes | Yes | Model names usually form a finite deployment set |
+| `spring.ai.tool.definition.name` | Yes | Yes | Tool registry has a finite set of names |
+| `spring.ai.tool.type` | Yes | Yes | Tool types have a small value set |
+| `spring.ai.advisor.name` (2.1) | Yes | Yes | Safe only if advisor names are stable |
+| `spring.ai.advisor.order` | No | Yes | Values/order can vary by configuration |
+| `spring.ai.tool.call.id` | No | Yes | Each call gets a unique ID |
+| `spring.ai.chat.client.conversation.id` | No | Yes | Per-conversation ID |
+| `spring.ai.tool.call.arguments` | No | Only when opt-in and protected | May contain PII/secrets |
+| `spring.ai.tool.call.result` | No | Only when opt-in and protected | May contain sensitive business data |
 
-Một key có mặt trên span không có nghĩa nó nên trở thành metric label. Nếu đưa conversation ID hoặc tool call ID vào metrics, số time series có thể tăng theo traffic và gây áp lực lên Prometheus.
+Presence of a key on a span does not mean it should become a metric label. Putting conversation IDs or tool call IDs into metrics causes time series counts to grow with traffic and strains Prometheus.
 
-### 9.1. Advisor name chuyển từ high sang low cardinality
+### 9.1. Advisor Name Moved from High to Low Cardinality
 
-Trong Spring AI 1.0 reference, `spring.ai.advisor.name` nằm trong bảng high-cardinality. Trong Spring AI 2.1, nó nằm trong low-cardinality keys của Advisor observation. Điều này làm nó xuất hiện trên meter tags theo convention mới.
+In the Spring AI 1.0 reference, `spring.ai.advisor.name` is listed in the high-cardinality table. In Spring AI 2.1, it is listed in the low-cardinality keys of the Advisor observation. This causes it to appear on meter tags under the new convention.
 
-Trước khi tận dụng dimension mới, hãy kiểm tra advisor names có hữu hạn và ổn định không. Tránh tạo advisor name bằng cách nối user ID, request ID hoặc tenant ID.
+Before relying on the new dimension, verify that advisor names are finite and stable. Avoid constructing advisor names by appending user IDs, request IDs, or tenant IDs.
 
-## 10. Quy trình migration dashboard và alert
+## 10. Dashboard and Alert Migration Workflow
 
-Không sửa hàng loạt query ngay khi đọc release notes. Hãy xác định dữ liệu thực tế mà từng version phát ra.
+Do not bulk-edit queries immediately upon reading release notes. Verify the actual telemetry emitted by each version.
 
-### 10.1. Lập inventory trước nâng cấp
+### 10.1. Pre-Upgrade Inventory
 
-Ghi lại cho mỗi dashboard/alert:
+Record for every dashboard/alert:
 
-- Metric name hoặc observation name;
-- Label/tag đang dùng để lọc;
-- Span name và span attributes;
-- Backend/exporter và version;
-- Query owner, threshold và thời gian lưu dữ liệu;
-- Mục đích đo: ChatClient latency, model latency, tool count, tool failure, token usage hay vector-store latency.
+- Metric name or observation name;
+- Labels/tags used for filtering;
+- Span names and span attributes;
+- Backend/exporter and version;
+- Query owner, thresholds, and data retention window;
+- Measurement purpose: ChatClient latency, model latency, tool count, tool failure, token usage, or vector-store latency.
 
-Ví dụ inventory:
+Example inventory:
 
-| Dashboard panel | Dữ liệu hiện tại | Thay đổi cần kiểm tra |
+| Dashboard Panel | Current Data | Change to Verify |
 |---|---|---|
-| Tool calls/min | `spring_ai_tool_seconds_count`, `gen_ai_operation_name=framework` | Value thành `execute_tool` |
-| Tool latency | `spring_ai_tool_seconds_sum/count` | Metric prefix và label set |
-| Tool error rate | `error!="none"` | Giữ error tag, đổi operation filter |
-| Tool type breakdown | Chưa có | Thêm `spring_ai_tool_type` sau nâng cấp |
-| Trace search | Span `tool_call *` | Span `execute_tool *`, call ID mới |
-| Advisor latency | `spring_ai_advisor` | Advisor name nay là low-cardinality |
-| Model in-flight | `*_active_count` | Kiểm tra `*_active_seconds_count` theo Boot version |
+| Tool calls/min | `spring_ai_tool_seconds_count`, `gen_ai_operation_name=framework` | Value becomes `execute_tool` |
+| Tool latency | `spring_ai_tool_seconds_sum/count` | Metric prefix and label set |
+| Tool error rate | `error!="none"` | Keep error tag, update operation filter |
+| Tool type breakdown | Not yet present | Add `spring_ai_tool_type` after upgrade |
+| Trace search | Span `tool_call *` | Span `execute_tool *`, new call ID |
+| Advisor latency | `spring_ai_advisor` | Advisor name is now low-cardinality |
+| Model in-flight | `*_active_count` | Check `*_active_seconds_count` per Boot version |
 
-### 10.2. Chạy old và new query trong migration window
+### 10.2. Running Old and New Queries During the Migration Window
 
-Khi rolling deployment, Prometheus có thể thu thập series từ cả version cũ và mới. Dùng selector tương thích tạm thời:
+During a rolling deployment, Prometheus can scrape series from both old and new versions. Use a temporary compatible selector:
 
 ~~~promql
 sum by (spring_ai_tool_definition_name) (
@@ -447,11 +447,11 @@ sum by (spring_ai_tool_definition_name) (
 )
 ~~~
 
-Ghi rõ thời điểm bắt đầu/kết thúc migration. Sau khi mọi instance đã nâng cấp và retention đã xóa dữ liệu cũ, bỏ `framework` khỏi selector để phát hiện nếu một instance cũ quay lại.
+Document the migration start and end timestamps. After all instances have upgraded and retention has aged out old data, remove `framework` from the selector to detect if an old instance returns.
 
-### 10.3. Recording rule để ổn định dashboard
+### 10.3. Recording Rules to Stabilize Dashboards
 
-Nếu có nhiều dashboard, tạo recording rule dùng chung:
+If you maintain multiple dashboards, create a shared recording rule:
 
 ~~~yaml
 groups:
@@ -467,19 +467,19 @@ groups:
           )
 ~~~
 
-Dashboard dùng recording rule thay vì lặp lại filter theo từng version. Khi migration kết thúc, chỉ cần sửa rule một lần.
+Dashboards reference the recording rule instead of duplicating version-specific filters. Once migration completes, you only need to update the rule once.
 
-### 10.4. Không gộp active và completed duration
+### 10.4. Do Not Combine Active and Completed Durations
 
-Active long-task timer biểu diễn operation đang chạy. Timer completed biểu diễn operation đã kết thúc. Đừng cộng `active_seconds_sum` vào `seconds_sum` để tính tổng latency; hai series có lifecycle và ý nghĩa khác nhau.
+Active long-task timers represent in-flight operations. Completed timers represent finished operations. Do not add `active_seconds_sum` to `seconds_sum` to compute total latency; the two series have different lifecycles and meanings.
 
-## 11. Xác minh telemetry thực tế trong ứng dụng
+## 11. Verifying Live Telemetry in the Application
 
-Tài liệu cho biết convention dự kiến. Registry của ứng dụng cho biết dữ liệu đang được phát ra với dependency và cấu hình thực tế.
+Documentation tells you the expected conventions. Your application's registry tells you what is actually emitted with your resolved dependencies and configuration.
 
-### 11.1. Kiểm tra meter gốc qua Actuator
+### 11.1. Inspecting Base Meters via Actuator
 
-Nếu metrics endpoint đã được expose, kiểm tra meter name gốc:
+If the metrics endpoint is exposed, check the base meter names:
 
 ~~~text
 GET /actuator/metrics/spring.ai.tool
@@ -487,15 +487,15 @@ GET /actuator/metrics/gen_ai.client.operation
 GET /actuator/metrics/spring.ai.advisor
 ~~~
 
-Dùng tên có dấu chấm như Micrometer registry, không dùng tên Prometheus đã đổi thành underscore.
+Use the dot-separated names from the Micrometer registry, not the underscore-normalized Prometheus names.
 
-### 11.2. Kiểm tra series qua Prometheus endpoint
+### 11.2. Inspecting Series via the Prometheus Endpoint
 
 ~~~text
 GET /actuator/prometheus
 ~~~
 
-Tìm các series:
+Look for these series:
 
 ~~~text
 spring_ai_tool_seconds_count
@@ -505,7 +505,7 @@ gen_ai_client_operation_seconds_count
 gen_ai_client_token_usage_total
 ~~~
 
-Kiểm tra cả label names và values:
+Check both label names and values:
 
 - `gen_ai_operation_name`;
 - `gen_ai_system`;
@@ -514,23 +514,23 @@ Kiểm tra cả label names và values:
 - `spring_ai_tool_type`;
 - `error`.
 
-Nếu meter có nhưng series không có, kiểm tra registry/exporter, meter filter, metrics enablement và việc operation đã hoàn tất hay chưa.
+If the meter exists but the series does not, check the registry/exporter, meter filters, metrics enablement, and whether the operation has completed.
 
-### 11.3. Kiểm tra trace backend
+### 11.3. Checking the Trace Backend
 
-Thực hiện ít nhất một request có tool call thành công và một request có tool call lỗi. Xác nhận:
+Execute at least one request with a succeeding tool call and one with a failing tool call. Confirm:
 
-- Tool span có tên contextual đúng version;
-- Parent/child relation vẫn đúng trong trace;
-- `gen_ai.operation.name` có giá trị đúng;
-- `spring.ai.tool.definition.name` có canonical tool name;
-- `spring.ai.tool.type` và `spring.ai.tool.call.id` có mặt ở version mới;
-- Error span có status/error attributes phù hợp;
-- Arguments/result không bị export khi chưa bật filter.
+- The tool span has the contextual name matching the version;
+- Parent/child relationships remain intact in the trace;
+- `gen_ai.operation.name` has the expected value;
+- `spring.ai.tool.definition.name` carries the canonical tool name;
+- `spring.ai.tool.type` and `spring.ai.tool.call.id` appear on newer versions;
+- Error spans carry appropriate status/error attributes;
+- Arguments/results are not exported when content logging is not enabled.
 
-Spring AI mặc định không export tool arguments/result. Property `spring.ai.tools.observations.include-content` mặc định `false`; chỉ bật sau khi có policy redaction và kiểm tra quyền truy cập.
+Spring AI does not export tool arguments/results by default. The property `spring.ai.tools.observations.include-content` defaults to `false`; enable it only after establishing redaction policies and access controls.
 
-### 11.4. Kiểm tra dependency tree
+### 11.4. Checking the Dependency Tree
 
 Maven:
 
@@ -544,167 +544,166 @@ Gradle:
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Không suy luận active metric suffix chỉ từ Spring AI version. Spring Boot và Micrometer version ảnh hưởng cách timer được export.
+Do not infer active metric suffixes from the Spring AI version alone. Spring Boot and Micrometer versions affect how timers are exported.
 
-## 12. Kiểm thử compatibility cho metrics và spans
+## 12. Compatibility Testing for Metrics and Spans
 
-Hãy tạo integration fixture cho từng release line. Dùng tool callback stub và model provider test double nếu phù hợp; không cần gọi hệ thống production.
+Create integration fixtures for each release line. Use tool callback stubs and model provider test doubles where appropriate; there is no need to call production systems.
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Outcome |
 |---|---|---|
-| **TC01 — ChatClient observation** | Gọi `ChatClient.call()` | Có observation `spring.ai.chat.client` |
-| **TC02 — ChatClient streaming** | Gọi `ChatClient.stream()` | Có observation, stream tag đúng |
-| **TC03 — Model operation** | Gọi ChatModel | Có `gen_ai.client.operation` |
-| **TC04 — Token usage** | Provider trả usage metadata | Counter token có input/output/total |
-| **TC05 — Tool observation name** | Thực thi tool | Observation gốc `spring.ai.tool` |
-| **TC06 — 1.x tool operation** | Chạy fixture với Spring AI 1.0.x/1.1.x | `gen_ai.operation.name=framework` |
-| **TC07 — 1.x tool span name** | Trace tool call ở 1.x | Contextual name `tool_call <tool-name>` |
-| **TC08 — 2.x tool operation** | Chạy fixture với Spring AI 2.x | `gen_ai.operation.name=execute_tool` |
-| **TC09 — 2.x tool span name** | Trace tool call ở 2.x | Contextual name `execute_tool <tool-name>` |
-| **TC10 — Tool type** | Tool function được thực thi | Có `spring.ai.tool.type=function` |
-| **TC11 — Tool call ID** | Model trả tool call ID | Span có `spring.ai.tool.call.id` |
-| **TC12 — Tool name** | Nhiều tool khác nhau | Có `spring.ai.tool.definition.name` |
-| **TC13 — Error tag** | Tool callback ném exception | `error` khác `none` |
-| **TC14 — Tool content off** | Không bật include-content | Không có raw arguments/result |
-| **TC15 — Tool content on** | Bật trong fixture đã redact | Có content theo policy test |
-| **TC16 — Advisor name cardinality** | Chạy advisor có tên cố định | Tag behavior khớp version |
-| **TC17 — Advisor type** | Dùng 2.1 convention | Không phụ thuộc `spring.ai.advisor.type` |
-| **TC18 — Conversation ID** | Chat memory bật | ID chỉ nằm ở trace/high-cardinality |
-| **TC19 — Prometheus timer** | Scrape sau operation hoàn tất | Có count/sum/max |
-| **TC20 — Active timer** | Giữ operation chạy trong lúc scrape | Active series đúng Spring Boot version |
-| **TC21 — Mixed release labels** | Scrape pod 1.x và 2.x cùng lúc | Query compatibility đếm cả hai operation values |
-| **TC22 — OTel provider mapping** | Export span sang OTLP | Không đổi `gen_ai.system` toàn cục sai ngữ nghĩa |
-| **TC23 — No duplicate accounting** | Export cùng operation qua nhiều pipeline | Dashboard không cộng trùng series |
-| **TC24 — Regression dashboards** | Chạy sample traffic sau migration | Panel/alert không bị rỗng ngoài dự kiến |
+| **TC01 — ChatClient observation** | Call `ChatClient.call()` | Observation `spring.ai.chat.client` recorded |
+| **TC02 — ChatClient streaming** | Call `ChatClient.stream()` | Observation recorded with proper stream tag |
+| **TC03 — Model operation** | Call ChatModel | `gen_ai.client.operation` recorded |
+| **TC04 — Token usage** | Provider returns usage metadata | Token counter includes input/output/total |
+| **TC05 — Tool observation name** | Execute a tool | Base observation `spring.ai.tool` |
+| **TC06 — 1.x tool operation** | Run fixture on Spring AI 1.0.x/1.1.x | `gen_ai.operation.name=framework` |
+| **TC07 — 1.x tool span name** | Trace tool call on 1.x | Contextual name `tool_call <tool-name>` |
+| **TC08 — 2.x tool operation** | Run fixture on Spring AI 2.x | `gen_ai.operation.name=execute_tool` |
+| **TC09 — 2.x tool span name** | Trace tool call on 2.x | Contextual name `execute_tool <tool-name>` |
+| **TC10 — Tool type** | Function tool executed | `spring.ai.tool.type=function` present |
+| **TC11 — Tool call ID** | Model returns tool call ID | Span includes `spring.ai.tool.call.id` |
+| **TC12 — Tool name** | Multiple distinct tools | `spring.ai.tool.definition.name` recorded |
+| **TC13 — Error tag** | Tool callback throws exception | `error` differs from `none` |
+| **TC14 — Tool content off** | `include-content` disabled | No raw arguments/result exported |
+| **TC15 — Tool content on** | Enabled in redacted fixture | Content matches test redaction policy |
+| **TC16 — Advisor name cardinality** | Run advisor with fixed name | Tag behavior matches version |
+| **TC17 — Advisor type** | Using 2.1 conventions | Does not depend on `spring.ai.advisor.type` |
+| **TC18 — Conversation ID** | Chat memory enabled | ID appears only on traces/high-cardinality |
+| **TC19 — Prometheus timer** | Scrape after operation completes | count/sum/max exported |
+| **TC20 — Active timer** | Hold operation open during scrape | Active series match Spring Boot version |
+| **TC21 — Mixed release labels** | Scrape 1.x and 2.x pods concurrently | Compatibility query counts both operation values |
+| **TC22 — OTel provider mapping** | Export spans via OTLP | Does not globally rewrite `gen_ai.system` incorrectly |
+| **TC23 — No duplicate accounting** | Export same operation across pipelines | Dashboards do not double-count series |
+| **TC24 — Regression dashboards** | Replay sample traffic post-migration | Panels/alerts do not go unexpectedly empty |
 
-### 12.1. Assertion nên có trong CI
+### 12.1. Assertions to Include in CI
 
-- Kiểm tra observation name và tag values ở từng version line;
-- Kiểm tra span contextual name và parent-child relation;
-- Kiểm tra Prometheus series sau naming convention;
-- Kiểm tra active long-task timer theo Spring Boot version;
-- Kiểm tra high-cardinality values không trở thành metric tags;
-- Kiểm tra token usage không cộng input/output/total trùng nhau;
-- Kiểm tra recording rules xử lý dữ liệu 1.x và 2.x trong giai đoạn rolling deployment;
-- Kiểm tra trace content không bật ngoài ý muốn.
+- Verify observation names and tag values on each version line;
+- Verify contextual span names and parent-child relationships;
+- Verify Prometheus series follow naming conventions;
+- Verify active long-task timers per Spring Boot version;
+- Verify high-cardinality values do not become metric tags;
+- Verify token usage does not double-count input/output/total;
+- Verify recording rules handle both 1.x and 2.x data during rolling deployments;
+- Verify trace content logging is not unintentionally enabled.
 
-## 13. Quy trình nâng cấp observability trong CI/CD
+## 13. Observability Upgrade Workflow in CI/CD
 
-1. **Khóa baseline:** ghi Spring AI BOM, Spring Boot, Micrometer, tracing bridge và exporter.
-2. **Inventory dashboards:** xuất PromQL, labels, trace filters, alert rules và recording rules đang dùng.
-3. **Đối chiếu release notes:** xác định breaking changes của span name, attribute value, cardinality và metric export.
-4. **Tạo fixture:** một ChatClient call, model call, advisor, vector query, tool success và tool failure.
-5. **Chạy trên version cũ:** lưu metric exposition, trace snapshots và label sets.
-6. **Nâng dependency đồng bộ:** dùng BOM và giữ các module cùng release line.
-7. **Chạy trên version mới:** thu cùng fixture với cùng exporter/backend.
-8. **Diff telemetry:** so observation names, span names, attributes, metric names, units và cardinality.
-9. **Cập nhật query:** đổi operation filters, span search và active timer suffix.
-10. **Kiểm tra rolling deployment:** đảm bảo query tạm thời đọc được dữ liệu từ hai version.
-11. **Review cardinality/security:** không thêm IDs hoặc raw content vào metric labels.
-12. **Phát hành:** giữ recording rules tương thích trong thời gian retention dữ liệu cũ còn tồn tại.
+1. **Lock the baseline:** record Spring AI BOM, Spring Boot, Micrometer, tracing bridge, and exporter versions.
+2. **Inventory dashboards:** export existing PromQL queries, labels, trace filters, alert rules, and recording rules.
+3. **Review release notes:** identify breaking changes in span names, attribute values, cardinality, and metric exports.
+4. **Create fixtures:** a ChatClient call, model call, advisor, vector query, tool success, and tool failure.
+5. **Run on old version:** capture metric expositions, trace snapshots, and label sets.
+6. **Upgrade dependencies together:** use the BOM and keep modules on the same release line.
+7. **Run on new version:** capture the same fixtures with the same exporter/backend.
+8. **Diff telemetry:** compare observation names, span names, attributes, metric names, units, and cardinality.
+9. **Update queries:** change operation filters, span searches, and active timer suffixes.
+10. **Verify rolling deployment:** confirm temporary queries read data from both versions.
+11. **Review cardinality/security:** ensure no IDs or raw content leaked into metric labels.
+12. **Release:** keep compatible recording rules active while legacy data remains within retention.
 
-### Checklist trước khi merge
+### Pre-Merge Checklist
 
-- [ ] Đã phân biệt observation name, span name, metric name và attributes.
-- [ ] Đã cập nhật tool span `tool_call` → `execute_tool`.
-- [ ] Đã cập nhật `gen_ai.operation.name` cho tool span.
-- [ ] Đã kiểm tra `spring.ai.tool.type` và `spring.ai.tool.call.id`.
-- [ ] Đã rà các ChatClient/Advisor attributes deprecated.
-- [ ] Đã kiểm tra advisor name cardinality.
-- [ ] Đã kiểm tra active timer suffix theo Spring Boot/Micrometer.
-- [ ] Đã kiểm tra `/actuator/metrics` và `/actuator/prometheus`.
-- [ ] Đã kiểm tra trace backend với tool success/error fixtures.
-- [ ] Đã cập nhật PromQL, Grafana panels, alerts và recording rules.
-- [ ] Đã xác minh không có high-cardinality metric labels.
-- [ ] Đã tránh transform `gen_ai.system` toàn cục thành `gen_ai.provider.name`.
-- [ ] Đã chạy dashboard regression trong rolling deployment.
+- [ ] Distinguished observation names, span names, metric names, and attributes.
+- [ ] Updated tool span `tool_call` -> `execute_tool`.
+- [ ] Updated `gen_ai.operation.name` for tool spans.
+- [ ] Verified `spring.ai.tool.type` and `spring.ai.tool.call.id`.
+- [ ] Audited deprecated ChatClient/Advisor attributes.
+- [ ] Checked advisor name cardinality.
+- [ ] Verified active timer suffixes per Spring Boot/Micrometer.
+- [ ] Checked `/actuator/metrics` and `/actuator/prometheus`.
+- [ ] Verified trace backend with tool success/error fixtures.
+- [ ] Updated PromQL, Grafana panels, alerts, and recording rules.
+- [ ] Confirmed no high-cardinality metric labels exist.
+- [ ] Avoided globally transforming `gen_ai.system` into `gen_ai.provider.name`.
+- [ ] Tested dashboard regressions during rolling deployment.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ sửa metric name, không sửa tag value | Query vẫn rỗng | Kiểm tra label `gen_ai_operation_name` |
-| Nghĩ `spring.ai.tool` là span name | Trace search sai | Tách observation name và contextual span name |
-| Thay `framework` ở mọi observation | ChatClient/Advisor metrics bị lọc mất | Chỉ đổi filter tool sang `execute_tool` |
-| Coi `spring.ai.kind` và `gen_ai.operation.name` là một | Phân loại sai operation | Giữ hai semantics riêng |
-| Coi Prometheus series name là meter name | Actuator metrics endpoint không tìm thấy | Query bằng dot notation ở Actuator |
-| Gán active timer suffix cho Spring AI | Chẩn đoán sai version | Kiểm tra Spring Boot/Micrometer |
-| Đưa tool call ID vào metric label | Cardinality bùng nổ | Chỉ giữ ID trên span |
-| Group theo advisor name động | Metrics tốn bộ nhớ | Dùng tên advisor hữu hạn |
-| Cộng `input`, `output`, `total` token | Đếm token gấp đôi | Chỉ cộng input+output hoặc total |
-| Đổi `gen_ai.system` thành `gen_ai.provider.name` toàn cục | Mất ý nghĩa framework-level | Mapping theo từng loại observation |
-| Bật tool content để debug production | Lộ dữ liệu đầu vào/kết quả | Redact và kiểm soát access trước |
-| Không kiểm rolling deployment | Dashboard trống khi hai version chạy cùng lúc | Query tương thích có thời hạn |
+| Updating only metric name, not tag value | Query still returns empty | Check label `gen_ai_operation_name` |
+| Assuming `spring.ai.tool` is the span name | Trace search misses spans | Separate observation name and contextual span name |
+| Replacing `framework` on all observations | ChatClient/Advisor metrics get filtered out | Only change tool filter to `execute_tool` |
+| Treating `spring.ai.kind` and `gen_ai.operation.name` as identical | Misclassifies operations | Keep the two semantics separate |
+| Treating Prometheus series name as meter name | Actuator metrics endpoint returns not found | Query Actuator using dot notation |
+| Attributing active timer suffix to Spring AI | Misdiagnoses version change | Check Spring Boot/Micrometer |
+| Putting tool call ID in a metric label | Cardinality explosion | Keep ID on spans only |
+| Grouping by dynamic advisor names | Metrics consume excessive memory | Use finite advisor names |
+| Summing `input`, `output`, and `total` tokens | Double-counts tokens | Sum only input+output or query `total` alone |
+| Globally renaming `gen_ai.system` to `gen_ai.provider.name` | Loses framework-level meaning | Map per observation type |
+| Enabling tool content logging in production debug | Exposes inputs/results | Redact and enforce access controls first |
+| Skipping rolling deployment checks | Empty dashboards while two versions run | Use time-bounded compatibility queries |
 
-## 15. Bài luyện tập
+## 15. Practice Exercises
 
-### Bài 1 — Tool span không còn xuất hiện
+### Exercise 1 — Tool Span No Longer Appears
 
-Sau khi nâng Spring AI 1.1 lên 2.0, trace search `tool_call lookup_order` không trả kết quả. Hãy nêu tên span mới và attribute cần kiểm tra.
+After upgrading Spring AI 1.1 to 2.0, trace search `tool_call lookup_order` returns no results. State the new span name and attributes to check.
 
-### Bài 2 — Metric vẫn có nhưng dashboard về zero
+### Exercise 2 — Metric Exists but Dashboard Drops to Zero
 
-Series `spring_ai_tool_seconds_count` vẫn xuất hiện, nhưng panel lọc `gen_ai_operation_name="framework"` trả zero. Cần đổi điều kiện nào?
+The series `spring_ai_tool_seconds_count` still appears, yet a panel filtering `gen_ai_operation_name="framework"` returns zero. Which condition must be updated?
 
-### Bài 3 — Không thấy tool type ở dashboard
+### Exercise 3 — Tool Type Missing on Dashboard
 
-Spring AI 2.x đã có `spring.ai.tool.type`, nhưng dashboard vẫn không group được theo loại tool. Hãy kiểm tra những lớp nào: observation, meter tag, Prometheus label hay exporter.
+Spring AI 2.x includes `spring.ai.tool.type`, yet the dashboard still cannot group by tool type. Which layers should you inspect: observation, meter tag, Prometheus label, or exporter?
 
-### Bài 4 — Active metric đổi tên
+### Exercise 4 — Active Metric Renamed
 
-Ứng dụng nâng từ Spring Boot 3 lên Spring Boot 4 và query `gen_ai_client_operation_active_count` không còn dữ liệu. Bạn cần kiểm tra tên series nào và vì sao?
+An application upgrades from Spring Boot 3 to Spring Boot 4 and the query `gen_ai_client_operation_active_count` has no data. Which series name should you inspect and why?
 
-### Bài 5 — Advisor name xuất hiện trong metrics
+### Exercise 5 — Advisor Name Appears in Metrics
 
-Sau nâng cấp, số series tăng theo `spring_ai_advisor_name`. Bạn cần kiểm tra convention nào và giới hạn cardinality ra sao?
+After an upgrade, series count grows with `spring_ai_advisor_name`. Which convention change should you check and how do you bound cardinality?
 
-### Bài 6 — OpenTelemetry provider key
+### Exercise 6 — OpenTelemetry Provider Key
 
-Một collector rule đổi mọi `gen_ai.system` thành `gen_ai.provider.name`. Vì sao điều này có thể sai với span ChatClient của Spring AI?
+A collector rule converts every `gen_ai.system` into `gen_ai.provider.name`. Why can this be wrong for Spring AI ChatClient spans?
 
-### Bài 7 — Token usage
+### Exercise 7 — Token Usage
 
-Dashboard token cộng ba label `input`, `output`, `total`. Vì sao tổng bị cao hơn thực tế? Viết truy vấn đúng.
+A token dashboard sums the three labels `input`, `output`, and `total`. Why is the total higher than actual? Write the correct query.
 
-### Bài 8 — Tool call ID
+### Exercise 8 — Tool Call ID
 
-Nhóm vận hành muốn lọc metrics theo từng `spring.ai.tool.call.id`. Có nên thêm ID này thành Prometheus label không? Đề xuất cách truy vết.
+Operations wants to filter metrics by individual `spring.ai.tool.call.id`. Should this ID be added as a Prometheus label? Propose how to trace it instead.
 
-### Bài 9 — Mixed deployment
+### Exercise 9 — Mixed Deployment
 
-Một nửa pod dùng Spring AI 1.x và nửa còn lại dùng 2.x. Viết selector tạm thời để đếm tool calls từ cả hai nhóm.
+Half of the pods run Spring AI 1.x and the other half run 2.x. Write a temporary selector to count tool calls from both groups.
 
-### Bài 10 — Migration checklist
+### Exercise 10 — Migration Checklist
 
-Nêu các fixture tối thiểu phải chạy trước khi merge thay đổi Spring AI observability.
+List the minimum fixtures that must run before merging Spring AI observability changes.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Span mới là `execute_tool lookup_order`; kiểm tra `gen_ai.operation.name=execute_tool`, `spring.ai.tool.definition.name` và `spring.ai.tool.call.id`.
-2. Đổi filter tool sang `gen_ai_operation_name="execute_tool"`; chỉ áp dụng cho tool observation, không áp dụng cho ChatClient/Advisor.
-3. Kiểm tra low-cardinality key có được tạo, meter có đăng ký, Prometheus exposition có label `spring_ai_tool_type` và exporter không loại bỏ label.
-4. Kiểm tra `gen_ai_client_operation_active_seconds_count`; đây là khác biệt export long-task timer của Spring Boot/Micrometer, không nhất thiết là đổi observation name.
-5. `spring.ai.advisor.name` chuyển từ high sang low cardinality. Đảm bảo tên advisor hữu hạn, ổn định, không gắn user/request ID.
-6. `gen_ai.system=spring_ai` ở ChatClient biểu thị framework instrumentation. Không thể coi `spring_ai` là provider inference rồi đổi thành `gen_ai.provider.name` mà không xác định semantics.
-7. Không cộng cả ba. Dùng `gen_ai_token_type!="total"` để cộng input và output, hoặc lọc riêng `gen_ai_token_type="total"`.
-8. Không. Đây là high-cardinality ID. Dùng span attribute và trace search để mở đúng tool call.
-9. `gen_ai_operation_name=~"framework|execute_tool"` trong migration window; xóa `framework` sau khi hết dữ liệu cũ.
-10. ChatClient call/stream, model call, advisor, vector query, tool success, tool error, Prometheus scrape, active timer và trace correlation.
+1. The new span name is `execute_tool lookup_order`; check `gen_ai.operation.name=execute_tool`, `spring.ai.tool.definition.name`, and `spring.ai.tool.call.id`.
+2. Update the tool filter to `gen_ai_operation_name="execute_tool"`; apply this only to tool observations, not ChatClient/Advisor.
+3. Check whether the low-cardinality key is created, the meter is registered, the Prometheus exposition includes the `spring_ai_tool_type` label, and the exporter does not drop labels.
+4. Check `gen_ai_client_operation_active_seconds_count`; this is a Spring Boot/Micrometer long-task timer export difference, not necessarily an observation rename.
+5. `spring.ai.advisor.name` changed from high to low cardinality. Ensure advisor names are finite and stable, without embedding user/request IDs.
+6. `gen_ai.system=spring_ai` on ChatClient denotes framework instrumentation. You cannot treat `spring_ai` as an inference provider and rename it to `gen_ai.provider.name` without defining the semantics.
+7. Do not sum all three. Use `gen_ai_token_type!="total"` to sum input and output, or filter specifically for `gen_ai_token_type="total"`.
+8. No. It is a high-cardinality ID. Use span attributes and trace search to open the specific tool call.
+9. `gen_ai_operation_name=~"framework|execute_tool"` during the migration window; remove `framework` once old data expires.
+10. ChatClient call/stream, model call, advisor, vector query, tool success, tool error, Prometheus scrape, active timer, and trace correlation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 1.0 — Observability](https://docs.spring.io/spring-ai/reference/1.0/observability/index.html): observations, low/high-cardinality keys, tool calling và Prometheus metrics ở dòng 1.0.x.
-- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): convention hiện hành của ChatClient, Advisor, model, tool và vector store.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi tool span name, `gen_ai.operation.name`, `spring.ai.tool.type` và `spring.ai.tool.call.id` khi nâng lên 2.0.
-- [Spring AI 2.1-SNAPSHOT — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): cách observation được chuyển thành Prometheus series, active timers, token usage và query ví dụ; đây là tài liệu snapshot, cần xác minh theo bản Spring Boot đang resolve.
-- [Spring AI 1.1.1 — DefaultToolCallingObservationConvention Javadocs](https://docs.spring.io/spring-ai/docs/1.1.1/api/org/springframework/ai/tool/observation/DefaultToolCallingObservationConvention.html): convention và default observation name `spring.ai.tool`.
-- [Spring AI 1.1.1 — Constant Field Values](https://docs.spring.io/spring-ai/docs/1.1.1/api/constant-values.html): xác nhận `DefaultToolCallingObservationConvention.DEFAULT_NAME`.
-- [Micrometer — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): dot notation, backend naming conventions và tag naming.
-- [Spring Boot 3.5 — Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html): Actuator/Micrometer metrics và endpoint.
-- [Spring Boot 4.1 — Metrics](https://docs.spring.io/spring-boot/4.1/reference/actuator/metrics.html): metrics endpoint, registry và long-task timer trên dòng Boot 4.x.
-- [OpenTelemetry — GenAI Attribute Registry](https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/): trạng thái deprecated của `gen_ai.system` và replacement `gen_ai.provider.name`.
-- [OpenTelemetry GenAI — Client Inference](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-inference.md): inference span, span name và metric `gen_ai.client.inference.duration`.
-- [OpenTelemetry GenAI — Execute Tool](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md): conventions cho tool execution span và `gen_ai.tool.name`.
+- [Spring AI 1.0 — Observability](https://docs.spring.io/spring-ai/reference/1.0/observability/index.html): observations, low/high-cardinality keys, tool calling, and Prometheus metrics on 1.0.x.
+- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): current conventions for ChatClient, Advisor, model, tool, and vector store.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): tool span name, `gen_ai.operation.name`, `spring.ai.tool.type`, and `spring.ai.tool.call.id` changes when upgrading to 2.0.
+- [Spring AI 2.1-SNAPSHOT — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): how observations convert to Prometheus series, active timers, token usage, and example queries; this is snapshot documentation and must be verified against your resolved Spring Boot version.
+- [Spring AI 1.1.1 — DefaultToolCallingObservationConvention Javadocs](https://docs.spring.io/spring-ai/docs/1.1.1/api/org/springframework/ai/tool/observation/DefaultToolCallingObservationConvention.html): convention and default observation name `spring.ai.tool`.
+- [Spring AI 1.1.1 — Constant Field Values](https://docs.spring.io/spring-ai/docs/1.1.1/api/constant-values.html): confirms `DefaultToolCallingObservationConvention.DEFAULT_NAME`.
+- [Micrometer — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): dot notation, backend naming conventions, and tag naming.
+- [Spring Boot 3.5 — Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html): Actuator/Micrometer metrics and endpoints.
+- [Spring Boot 4.1 — Metrics](https://docs.spring.io/spring-boot/4.1/reference/actuator/metrics.html): metrics endpoint, registry, and long-task timers on Boot 4.x.
+- [OpenTelemetry — GenAI Attribute Registry](https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/): deprecated status of `gen_ai.system` and replacement `gen_ai.provider.name`.
+- [OpenTelemetry GenAI — Client Inference](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-inference.md): inference span, span name, and metric `gen_ai.client.inference.duration`.
+- [OpenTelemetry GenAI — Execute Tool](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md): conventions for tool execution spans and `gen_ai.tool.name`.
 
-**Kết luận:** nâng cấp observability cần kiểm tra riêng observation name, contextual span name, metric series và attributes. Spring AI 2.0 thay tool span `tool_call` bằng `execute_tool`, đổi `gen_ai.operation.name` từ `framework` sang `execute_tool`, đồng thời thêm tool type và tool call ID. Advisor name và một số ChatClient attributes cũng thay đổi cách sử dụng/cardinality; Spring Boot/Micrometer có thể đổi hậu tố active timer độc lập với Spring AI. Hãy kiểm tra telemetry thực tế, cập nhật query theo version, giữ high-cardinality IDs ở traces và chỉ chuẩn hóa sang OpenTelemetry conventions khi semantics đã được xác định. Khi làm được điều đó, dashboard, alerts và trace search sẽ tiếp tục phản ánh đúng chất lượng RAG/tool workflow qua các lần nâng cấp.
-
+**Conclusion:** Upgrading observability requires checking observation names, contextual span names, metric series, and attributes separately. Spring AI 2.0 replaces the `tool_call` tool span with `execute_tool`, changes `gen_ai.operation.name` from `framework` to `execute_tool`, and adds tool type and tool call ID. Advisor name and several ChatClient attributes also changed in usage/cardinality; Spring Boot/Micrometer can alter active timer suffixes independently of Spring AI. Inspect live telemetry, update queries per version, keep high-cardinality IDs in traces, and standardize on OpenTelemetry conventions only when semantics are clearly mapped. Doing so ensures dashboards, alerts, and trace searches continue to accurately reflect RAG/tool workflow quality across upgrades.

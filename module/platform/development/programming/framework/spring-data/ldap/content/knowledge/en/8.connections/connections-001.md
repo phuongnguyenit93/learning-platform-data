@@ -1,50 +1,50 @@
-# Cấu hình URL, base DN và tài khoản kết nối
+# Configuring URL, Base DN, and Connection Account
 
-Spring Data LDAP giúp ứng dụng Java làm việc với dịch vụ thư mục LDAP qua `LdapTemplate` hoặc repository, ánh xạ các entry phân cấp thành đối tượng Java và thực hiện truy vấn/CRUD. Trước khi viết repository, cần cấu hình **đúng máy chủ**, **đúng gốc tìm kiếm** và **đúng danh tính dùng để kết nối**. Ba nhóm thông tin này độc lập với nhau nhưng cùng quyết định ứng dụng có đọc được directory hay không.
+Spring Data LDAP helps Java applications work with an LDAP directory service via `LdapTemplate` or repositories, mapping hierarchical entries to Java objects and performing queries/CRUD operations. Before writing a repository, you need to configure the **right server**, the **right search root**, and the **right identity used to connect**. These three groups of information are independent of one another, yet together they determine whether the application can read the directory.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt URL LDAP, `base DN`, DN của entry và `bind DN` của tài khoản dịch vụ.
-- Cấu hình `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username` và `spring.ldap.password` trong Spring Boot.
-- Giải thích vì sao repository/`LdapTemplate` tìm kiếm ở đúng nhánh LDAP, cũng như cách nhận biết cấu hình sai.
-- Kiểm tra kết nối, xác thực và quyền truy cập bằng `ldapsearch`; áp dụng TLS, quản lý bí mật và filter an toàn.
+- Distinguish between LDAP URL, `base DN`, entry DN, and service account `bind DN`.
+- Configure `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username`, and `spring.ldap.password` in Spring Boot.
+- Explain why a repository/`LdapTemplate` searches in the right LDAP branch, as well as how to recognize misconfiguration.
+- Verify connectivity, authentication, and access permissions with `ldapsearch`; apply TLS, secret management, and safe filters.
 
-## 2. Bốn khái niệm dễ nhầm lẫn
+## 2. Four Easily Confused Concepts
 
-LDAP lưu dữ liệu dưới dạng **entry** có **distinguished name (DN)**. DN mô tả đường dẫn định danh của entry trong cây thư mục; mỗi thành phần như `dc`, `ou`, `uid`, `cn` là một *relative distinguished name* (RDN).
+LDAP stores data as an **entry** with a **distinguished name (DN)**. The DN describes the identifying path of an entry in the directory tree; each component such as `dc`, `ou`, `uid`, `cn` is a *relative distinguished name* (RDN).
 
-Giả sử directory minh họa có cấu trúc:
+Suppose the sample directory has the following structure:
 
 ~~~text
-dc=example,dc=org                       <- gốc dữ liệu
-├── ou=people                            <- nhánh người dùng
-│   └── uid=lan                          <- một entry người dùng
-└── ou=system                            <- nhánh tài khoản dịch vụ
-    └── cn=svc-reader                    <- tài khoản để ứng dụng bind
+dc=example,dc=org                       <- data root
+├── ou=people                           <- users branch
+│   └── uid=lan                         <- a user entry
+└── ou=system                           <- service accounts branch
+    └── cn=svc-reader                   <- account used by the application to bind
 ~~~
 
-DN đầy đủ của người dùng `lan` là:
+The full DN of user `lan` is:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| **LDAP URL** | `ldaps://ldap.example.org:636` | Địa chỉ máy chủ, giao thức và cổng kết nối. |
-| **Base DN** | `dc=example,dc=org` | Gốc tương đối mà các thao tác `LdapTemplate`/repository thường bắt đầu. |
-| **DN của entry** | `uid=lan,ou=people,dc=example,dc=org` | Định danh một entry cụ thể trong cây LDAP. |
-| **Bind DN** | `cn=svc-reader,ou=system,dc=example,dc=org` | Danh tính mà ứng dụng dùng để xác thực với máy chủ, kèm mật khẩu. |
+| **LDAP URL** | `ldaps://ldap.example.org:636` | Server address, protocol, and connection port. |
+| **Base DN** | `dc=example,dc=org` | Relative root from which `LdapTemplate`/repository operations typically start. |
+| **Entry DN** | `uid=lan,ou=people,dc=example,dc=org` | Identifies a specific entry in the LDAP tree. |
+| **Bind DN** | `cn=svc-reader,ou=system,dc=example,dc=org` | Identity used by the application to authenticate with the server, along with a password. |
 
-Ví dụ, nếu `base DN` là `dc=example,dc=org` và truy vấn dùng base tương đối `ou=people`, phạm vi tìm kiếm thực tế là nhánh `ou=people,dc=example,dc=org`. Đặt `base DN` không làm di chuyển entry trong directory.
+For example, if the `base DN` is `dc=example,dc=org` and a query uses the relative base `ou=people`, the actual search scope is the `ou=people,dc=example,dc=org` branch. Setting the `base DN` does not move entries in the directory.
 
-**Phân biệt quan trọng:** Bind DN có thể thuộc nhánh khác với nơi bạn tìm người dùng. Không dùng `uid=lan,...` làm tài khoản kết nối chỉ vì muốn đọc thông tin của người dùng `lan`. Trong nhiều ứng dụng, một tài khoản dịch vụ riêng có quyền đọc tối thiểu là đủ; nếu bài toán yêu cầu xác thực mật khẩu của từng người dùng, đó là một luồng xác thực riêng.
+**Important distinction:** The Bind DN can belong to a different branch from where you search for users. Do not use `uid=lan,...` as the connection account just because you want to read information about user `lan`. In many applications, a dedicated service account with minimal read permissions is sufficient; if the use case requires authenticating each user's password, that is a separate authentication flow.
 
-## 3. Chọn LDAP URL
+## 3. Choosing the LDAP URL
 
-URL chỉ tới endpoint của directory server:
+The URL points to the directory server endpoint:
 
 ~~~text
 ldap://ldap.example.org:389
@@ -52,16 +52,16 @@ ldaps://ldap.example.org:636
 ldap://localhost:1389
 ~~~
 
-- `ldap://` thường dùng cổng **389**. Kết nối này **không tự mã hóa**; muốn mã hóa bằng StartTLS phải cấu hình nâng cấp kết nối riêng và bảo đảm server hỗ trợ.
-- `ldaps://` thường dùng cổng **636** và thiết lập TLS ngay khi kết nối. Ứng dụng cần tin cậy chứng chỉ của máy chủ và xác minh hostname.
-- Cổng là cấu hình thực tế của server, không bắt buộc phải là cổng mặc định. `localhost:1389` thường là cổng thử nghiệm hoặc cổng được ánh xạ từ container.
-- `spring.ldap.urls` có thể khai báo nhiều endpoint trong một cấu hình; không nên xem đó là cơ chế tự động chia tải hay đảm bảo chuyển đổi dự phòng trong mọi trường hợp.
+- `ldap://` typically uses port **389**. This connection is **not encrypted by default**; to encrypt it with StartTLS, you must configure connection upgrade separately and ensure the server supports it.
+- `ldaps://` typically uses port **636** and establishes TLS immediately upon connection. The application must trust the server's certificate and verify its hostname.
+- The port depends on the actual server configuration and does not have to be the default port. `localhost:1389` is commonly a test port or a port mapped from a container.
+- `spring.ldap.urls` can declare multiple endpoints in a single configuration; it should not be assumed to automatically load-balance or guarantee failover in every case.
 
-Đối với cấu hình Spring Boot thông thường, đặt **endpoint** trong `urls` và đặt **gốc dữ liệu** trong `base`. Không trộn DN, filter tìm kiếm hoặc mật khẩu vào chuỗi URL máy chủ.
+For a typical Spring Boot configuration, place the **endpoint** in `urls` and the **data root** in `base`. Do not mix DNs, search filters, or passwords into the server URL string.
 
-## 4. Cấu hình Spring Boot bằng `application.yml`
+## 4. Configuring Spring Boot with `application.yml`
 
-Thêm Spring Data LDAP starter (ví dụ Gradle Kotlin DSL):
+Add the Spring Data LDAP starter (for example, Gradle Kotlin DSL):
 
 ~~~kotlin
 dependencies {
@@ -69,7 +69,7 @@ dependencies {
 }
 ~~~
 
-Sau đó khai báo `src/main/resources/application.yml`:
+Then declare `src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -81,27 +81,27 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các biến môi trường minh họa cho **một directory thử nghiệm**:
+Sample environment variables for **a test directory**:
 
 ~~~dotenv
 LDAP_URL=ldap://localhost:1389
 LDAP_BASE_DN=dc=example,dc=org
 LDAP_BIND_DN=cn=svc-reader,ou=system,dc=example,dc=org
-LDAP_BIND_PASSWORD=<mat-khau-duoc-cap-rieng>
+LDAP_BIND_PASSWORD=<separately-provisioned-password>
 ~~~
 
-Đây là **giá trị ví dụ**; chúng chỉ hoạt động nếu directory thực sự có base DN, tài khoản bind và mật khẩu tương ứng. Trong môi trường thật, ưu tiên `ldaps://` hoặc StartTLS đã cấu hình đúng. Cấp biến mật khẩu qua secret manager/cơ chế cấu hình bí mật của môi trường chạy; không commit bí mật vào Git hoặc đưa vào log.
+These are **example values**; they only work if the directory actually has the corresponding base DN, bind account, and password. In a production environment, prefer `ldaps://` or properly configured StartTLS. Supply the password variable via a secret manager or the runtime environment's secret mechanism; do not commit secrets to Git or print them in logs.
 
-| Thuộc tính | Ý nghĩa | Điều cần kiểm tra |
+| Property | Meaning | What to check |
 | --- | --- | --- |
-| `spring.ldap.urls` | Một hoặc nhiều URL của server LDAP. | Scheme, hostname, DNS, cổng, firewall và TLS. |
-| `spring.ldap.base` | Hậu tố DN làm gốc cho các thao tác LDAP. | Entry gốc tồn tại; nhánh cần tìm nằm dưới gốc này. |
-| `spring.ldap.username` | Danh tính dùng để bind. Ví dụ dùng DN đầy đủ. | Đúng tài khoản; dạng định danh được server chấp nhận. |
-| `spring.ldap.password` | Mật khẩu của danh tính bind. | Được cấp qua secret; không để trống ngoài ý muốn. |
+| `spring.ldap.urls` | One or more LDAP server URLs. | Scheme, hostname, DNS, port, firewall, and TLS. |
+| `spring.ldap.base` | DN suffix used as the root for LDAP operations. | Root entry exists; target branches are under this root. |
+| `spring.ldap.username` | Identity used to bind. Example uses a full DN. | Correct account; identifier format accepted by the server. |
+| `spring.ldap.password` | Password of the bind identity. | Provided via secret; not unintentionally left blank. |
 
-Spring Boot dùng các thuộc tính trên để tự cấu hình `LdapContextSource` và cung cấp `LdapTemplate`. Nếu repository nằm trong các package được Spring Boot quét tự động, có thể sử dụng repository LDAP mà không cần tự dựng lại kết nối. Khi đặt repository ở package khác, hãy cấu hình quét repository thích hợp, chẳng hạn `@EnableLdapRepositories`.
+Spring Boot uses these properties to auto-configure `LdapContextSource` and provide `LdapTemplate`. If repositories are in packages automatically scanned by Spring Boot, you can use LDAP repositories without manually rebuilding the connection. When placing repositories in another package, configure repository scanning appropriately, such as `@EnableLdapRepositories`.
 
-Bạn cũng có thể dùng `application.properties` tương đương:
+You can also use the equivalent `application.properties`:
 
 ~~~properties
 spring.ldap.urls=${LDAP_URL}
@@ -110,19 +110,19 @@ spring.ldap.username=${LDAP_BIND_DN}
 spring.ldap.password=${LDAP_BIND_PASSWORD}
 ~~~
 
-### Chọn `base DN` ở mức nào?
+### At what level should you choose `base DN`?
 
-- `dc=example,dc=org`: có thể truy cập các nhánh liên quan nếu ACL của tài khoản bind cho phép.
-- `ou=people,dc=example,dc=org`: phù hợp ứng dụng chỉ tìm người dùng trong nhánh này.
-- `ou=system,dc=example,dc=org`: thường không phù hợp để tìm `ou=people` vì nhánh người dùng nằm ngoài gốc tìm kiếm.
+- `dc=example,dc=org`: can access related branches if the bind account's ACL permits.
+- `ou=people,dc=example,dc=org`: suitable for applications that only search for users within this branch.
+- `ou=system,dc=example,dc=org`: usually unsuitable for searching `ou=people` because the users branch lies outside the search root.
 
-Chọn một gốc đủ hẹp cho bài toán nhưng bao phủ các entry cần thiết. Nếu đặt `spring.ldap.base=ou=people,dc=example,dc=org`, đừng tiếp tục cộng `ou=people` vào truy vấn/repository vì sẽ tạo đường dẫn tương đối sai.
+Choose a root narrow enough for the use case while still covering all required entries. If you set `spring.ldap.base=ou=people,dc=example,dc=org`, do not also add `ou=people` to queries/repositories, as that will construct an incorrect relative path.
 
-## 5. Base DN ảnh hưởng đến repository như thế nào?
+## 5. How Does Base DN Affect Repositories?
 
-Với `spring.ldap.base=dc=example,dc=org`, entry `uid=lan,ou=people,dc=example,dc=org` nằm trong nhánh tương đối `ou=people`.
+With `spring.ldap.base=dc=example,dc=org`, the entry `uid=lan,ou=people,dc=example,dc=org` resides in the relative branch `ou=people`.
 
-Một entity minh họa:
+An example entity:
 
 ~~~java
 import javax.naming.Name;
@@ -161,13 +161,13 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Khi gọi `personRepository.findByUid("lan")`, repository ánh xạ các thuộc tính LDAP sang `PersonEntry` và dùng cấu hình kết nối chung. `@Entry(base = "ou=people")` xác định nhánh entity tương đối với gốc đã cấu hình. `@Id` phải là DN kiểu `javax.naming.Name` và dùng annotation `org.springframework.ldap.odm.annotations.Id`; không thay bằng `org.springframework.data.annotation.Id`.
+When calling `personRepository.findByUid("lan")`, the repository maps LDAP attributes to `PersonEntry` and uses the shared connection configuration. `@Entry(base = "ou=people")` specifies the entity branch relative to the configured root. `@Id` must be a DN of type `javax.naming.Name` and use the `org.springframework.ldap.odm.annotations.Id` annotation; do not replace it with `org.springframework.data.annotation.Id`.
 
-Danh sách `objectClasses` và thuộc tính chỉ là mẫu cho directory dùng schema `inetOrgPerson`. Nếu máy chủ sử dụng Active Directory, schema tùy chỉnh hoặc các object class bổ sung, phải đối chiếu schema thực tế trước khi ánh xạ. `uid` cũng không được bảo đảm là duy nhất trên mọi directory; ứng dụng cần có quy tắc định danh/kiểm tra tính duy nhất phù hợp.
+The `objectClasses` list and attributes are only an example for a directory using the `inetOrgPerson` schema. If the server uses Active Directory, a custom schema, or additional object classes, you must inspect the actual schema before mapping. `uid` is also not guaranteed to be unique across every directory; the application needs appropriate identification/uniqueness checks.
 
-### Cùng kết nối đó với `LdapTemplate`
+### Using the Same Connection with `LdapTemplate`
 
-Khi cần kiểm soát phạm vi và điều kiện tìm kiếm trực tiếp:
+When you need direct control over search scope and criteria:
 
 ~~~java
 import java.util.List;
@@ -199,23 +199,23 @@ public class PeopleDirectory {
 }
 ~~~
 
-`.base("ou=people")` là phần **tương đối** so với `spring.ldap.base`. Khi giá trị `uid` đến từ đầu vào người dùng, dùng API tạo filter như `where("uid").is(uid)` để mã hóa giá trị đúng quy tắc LDAP. Tránh nối chuỗi thành `"(uid=" + uid + ")"` hoặc truyền dữ liệu không tin cậy vào filter thô. Nếu tự xây DN từ dữ liệu động, dùng API dựng `Name`/`LdapNameBuilder` để xử lý ký tự đặc biệt trong RDN.
+`.base("ou=people")` is **relative** to `spring.ldap.base`. When the `uid` value comes from user input, use the filter builder API such as `where("uid").is(uid)` to encode the value according to LDAP rules. Avoid string concatenation like `"(uid=" + uid + ")"` or passing untrusted data into raw filters. If constructing a DN from dynamic data, use the `Name`/`LdapNameBuilder` API to handle special characters in RDNs.
 
-## 6. Kiểm tra từ mạng đến quyền đọc
+## 6. Verifying from Network to Read Permissions
 
-Nên xác minh từng tầng: **server có thể truy cập → TLS hợp lệ → bind thành công → base DN tồn tại → tìm thấy entry → đủ quyền đọc thuộc tính**.
+You should verify each layer: **server reachable → valid TLS → bind succeeds → base DN exists → entry found → sufficient attribute read permissions**.
 
-Ví dụ dùng công cụ dòng lệnh `ldapsearch` trên máy có OpenLDAP client. Với server LDAPS:
+For example, using the `ldapsearch` command-line tool on a machine with OpenLDAP client. For an LDAPS server:
 
 ~~~bash
-# 1. Kiểm tra entry gốc và xác thực tài khoản dịch vụ
+# 1. Check the root entry and authenticate the service account
 ldapsearch -LLL -x \
   -H "ldaps://ldap.example.org:636" \
   -D "cn=svc-reader,ou=system,dc=example,dc=org" -W \
   -b "dc=example,dc=org" -s base \
   "(objectClass=*)" dn
 
-# 2. Tìm một người dùng dưới nhánh thực tế
+# 2. Search for a user under the actual branch
 ldapsearch -LLL -x \
   -H "ldaps://ldap.example.org:636" \
   -D "cn=svc-reader,ou=system,dc=example,dc=org" -W \
@@ -223,55 +223,55 @@ ldapsearch -LLL -x \
   "(uid=lan)" dn uid cn
 ~~~
 
-Tham số `-W` yêu cầu nhập mật khẩu tương tác, tránh để mật khẩu nằm trong lịch sử lệnh hoặc danh sách tiến trình. `-s base` chỉ kiểm tra entry gốc, còn `-s sub` tìm trong toàn bộ cây con. Khi dùng StartTLS trên kết nối `ldap://`, công cụ OpenLDAP thường dùng `-ZZ` để **bắt buộc** nâng cấp TLS; việc này không đồng nghĩa Spring Boot cũng đã được cấu hình StartTLS.
+The `-W` option prompts for the password interactively, avoiding storing the password in command history or process lists. `-s base` checks only the root entry, while `-s sub` searches the entire subtree. When using StartTLS over an `ldap://` connection, the OpenLDAP tool typically uses `-ZZ` to **require** a TLS upgrade; this does not mean Spring Boot is already configured for StartTLS either.
 
-Lưu ý: `ldapsearch` và JVM có thể dùng **kho chứng chỉ tin cậy khác nhau**. Lệnh dòng lệnh thành công không chứng minh Java đã tin cậy chứng chỉ LDAP.
+Note: `ldapsearch` and the JVM may use **different certificate truststores**. A successful CLI command does not prove Java trusts the LDAP certificate.
 
-### Ví dụ đọc kết quả
+### Example of Interpreting Results
 
-Nếu `ldapsearch` đọc được `uid=lan` trong `ou=people` nhưng `findByUid("lan")` trả về rỗng, kiểm tra `spring.ldap.base`, `@Entry(base=...)`, object class và tên thuộc tính `uid`. Nếu cả lệnh dòng lệnh không bind được, nên xử lý URL/TLS/tài khoản/quyền trước khi sửa code repository.
+If `ldapsearch` can read `uid=lan` in `ou=people` but `findByUid("lan")` returns empty, check `spring.ldap.base`, `@Entry(base=...)`, object classes, and the `uid` attribute name. If even the CLI command cannot bind, resolve URL/TLS/account/permissions before modifying repository code.
 
-## 7. Bảo mật kết nối và thông tin xác thực
+## 7. Securing Connections and Credentials
 
-1. **Mã hóa đường truyền:** dùng LDAPS với chứng chỉ hợp lệ hoặc StartTLS được cấu hình tường minh. `ldap://` đơn thuần không bảo vệ mật khẩu bind khỏi nghe lén trên đường truyền.
-2. **Kiểm tra chứng chỉ:** tin cậy CA qua truststore/SSL bundle thích hợp; kiểm tra tên máy chủ. Không tắt xác minh chứng chỉ để “chữa” lỗi kết nối.
-3. **Quyền tối thiểu:** dùng tài khoản dịch vụ chỉ được đọc những nhánh/thuộc tính cần thiết. Chỉ cấp quyền ghi khi ứng dụng có yêu cầu CRUD thực tế.
-4. **Quản lý bí mật:** nạp mật khẩu từ biến môi trường/secret manager, giới hạn truy cập và vòng đời của secret, không hardcode vào mã nguồn.
-5. **Filter và DN an toàn:** dùng query builder cho giá trị filter và builder DN cho dữ liệu động; không dựng filter/DN bằng nối chuỗi trực tiếp.
-6. **Giới hạn tài nguyên:** đặt timeout kết nối/đọc phù hợp (có thể dùng các tùy chọn JNDI qua `spring.ldap.base-environment`) và giới hạn phạm vi tìm kiếm, số kết quả theo yêu cầu hệ thống.
+1. **Transport encryption:** use LDAPS with a valid certificate or explicitly configured StartTLS. Plain `ldap://` does not protect the bind password from eavesdropping on the wire.
+2. **Certificate verification:** trust the CA via an appropriate truststore/SSL bundle; verify the hostname. Do not disable certificate verification to "fix" connection errors.
+3. **Least privilege:** use a service account permitted to read only the necessary branches/attributes. Grant write permissions only when the application actually requires CRUD operations.
+4. **Secret management:** load passwords from environment variables/secret managers, restrict secret access and lifecycle, and never hardcode them in source code.
+5. **Safe filters and DNs:** use query builders for filter values and DN builders for dynamic data; do not construct filters/DNs via direct string concatenation.
+6. **Resource limits:** set appropriate connection/read timeouts (you can use JNDI options via `spring.ldap.base-environment`) and restrict search scope and result counts according to system requirements.
 
-Trong các phiên bản Spring Boot có hỗ trợ cấu hình SSL cho LDAP, bạn có thể dùng `spring.ldap.ssl.bundle` cùng URL `ldaps://` để chỉ định trust material. Cơ chế SSL bundle không tự thiết lập StartTLS trên `ldap://`; StartTLS yêu cầu một chiến lược xác thực/kết nối được cấu hình riêng, ví dụ `DirContextAuthenticationStrategy` phù hợp.
+In Spring Boot versions that support SSL configuration for LDAP, you can use `spring.ldap.ssl.bundle` together with an `ldaps://` URL to specify trust material. The SSL bundle mechanism does not automatically set up StartTLS over `ldap://`; StartTLS requires a separately configured authentication/connection strategy, such as an appropriate `DirContextAuthenticationStrategy`.
 
-## 8. Bảng chẩn đoán nhanh
+## 8. Quick Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Connection refused/timeout | Sai hostname, cổng, mạng hoặc firewall. | Đối chiếu `spring.ldap.urls`, DNS, cổng LDAP và đường đi mạng. |
-| `SSLHandshakeException` | Không tin cậy CA, chứng chỉ sai hostname/hết hạn hoặc thiếu cấu hình TLS. | Kiểm tra chứng chỉ, truststore của JVM và URL `ldaps://`. |
-| LDAP result code **49** (`invalidCredentials`) | Bind DN/tài khoản/mật khẩu không hợp lệ, tài khoản bị khóa/hết hạn tùy server. | Thử bind độc lập bằng `ldapsearch -W`; kiểm tra secret thực sự được inject. |
-| LDAP result code **32** (`noSuchObject`) | DN/gốc tìm kiếm không tồn tại hoặc ghép nhánh tương đối sai. | Đọc lại cây DN; kiểm tra `spring.ldap.base` và base trong truy vấn. |
-| LDAP result code **50** (`insufficientAccessRights`) | Tài khoản bind thiếu ACL cho thao tác. | Kiểm tra quyền đọc/ghi của tài khoản tại nhánh liên quan. |
-| Bind được nhưng query rỗng | Sai nhánh, thuộc tính, filter hoặc object class của entity. | Dùng `ldapsearch` cùng base/filter; đối chiếu schema thực. |
-| `InvalidNameException` hoặc DN syntax error | DN sai cấu trúc, ký tự đặc biệt chưa escape. | Kiểm tra DN, dùng `LdapNameBuilder` hoặc `LdapName`. |
+| Connection refused/timeout | Wrong hostname, port, network, or firewall. | Verify `spring.ldap.urls`, DNS, LDAP port, and network path. |
+| `SSLHandshakeException` | Untrusted CA, wrong hostname/expired certificate, or missing TLS configuration. | Inspect the certificate, JVM truststore, and `ldaps://` URL. |
+| LDAP result code **49** (`invalidCredentials`) | Invalid bind DN/account/password, or account locked/expired depending on server. | Test binding independently with `ldapsearch -W`; check the actually injected secret. |
+| LDAP result code **32** (`noSuchObject`) | DN/search root does not exist or relative branch was joined incorrectly. | Review the DN tree; check `spring.ldap.base` and the query base. |
+| LDAP result code **50** (`insufficientAccessRights`) | Bind account lacks ACL permissions for the operation. | Check read/write permissions of the account on the relevant branch. |
+| Bind succeeds but query returns empty | Wrong branch, attribute, filter, or entity object class. | Run `ldapsearch` with the same base/filter; compare against the actual schema. |
+| `InvalidNameException` or DN syntax error | Malformed DN structure or unescaped special characters. | Inspect the DN; use `LdapNameBuilder` or `LdapName`. |
 
-Mã lỗi LDAP phản ánh phản hồi từ server; nội dung log và cách phân biệt tình huống cụ thể có thể khác nhau giữa OpenLDAP, Active Directory và các triển khai khác.
+LDAP error codes reflect responses from the server; log messages and specific error distinctions may vary between OpenLDAP, Active Directory, and other implementations.
 
-## 9. Bài tập thực hành
+## 9. Hands-on Exercise
 
-Giả sử ứng dụng cần đọc hồ sơ nhân sự dưới `ou=staff,dc=company,dc=internal` và tài khoản dịch vụ là `cn=app-reader,ou=services,dc=company,dc=internal`.
+Suppose the application needs to read personnel profiles under `ou=staff,dc=company,dc=internal` and the service account is `cn=app-reader,ou=services,dc=company,dc=internal`.
 
-1. Cấu hình URL `ldaps://directory.company.internal:636`, base DN và bind DN bằng các biến môi trường.
-2. Thiết kế entity `@Entry(base = "ou=staff")` nếu `spring.ldap.base` đặt tại `dc=company,dc=internal`. Nêu DN đầy đủ của entry `uid=an`.
-3. Kiểm tra bind và truy vấn người dùng bằng `ldapsearch -W`, rồi chạy một truy vấn `LdapTemplate` hoặc repository.
-4. Thử đổi nhầm `spring.ldap.base` thành `ou=services,dc=company,dc=internal`. Giải thích vì sao truy vấn nhân sự không còn tìm đúng nhánh.
+1. Configure the URL `ldaps://directory.company.internal:636`, base DN, and bind DN using environment variables.
+2. Design an entity `@Entry(base = "ou=staff")` if `spring.ldap.base` is set to `dc=company,dc=internal`. State the full DN of entry `uid=an`.
+3. Verify bind and user search using `ldapsearch -W`, then run an `LdapTemplate` or repository query.
+4. Try mistakenly changing `spring.ldap.base` to `ou=services,dc=company,dc=internal`. Explain why the personnel query no longer searches the right branch.
 
-**Đáp án gợi ý:** base của ứng dụng là `dc=company,dc=internal`; bind DN là `cn=app-reader,ou=services,dc=company,dc=internal`; DN đầy đủ của `an` là `uid=an,ou=staff,dc=company,dc=internal`. Nếu đổi base sang `ou=services,...`, `ou=staff` không nằm dưới base mới. Mật khẩu bind chỉ được lấy từ secret hợp lệ của môi trường.
+**Suggested answer:** the application's base is `dc=company,dc=internal`; the bind DN is `cn=app-reader,ou=services,dc=company,dc=internal`; the full DN of `an` is `uid=an,ou=staff,dc=company,dc=internal`. If you change the base to `ou=services,...`, `ou=staff` does not lie under the new base. The bind password must only be retrieved from a valid environment secret.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Khi một ứng dụng Spring Data LDAP “không tìm thấy người dùng”, đừng vội sửa repository. Hãy xác nhận theo thứ tự: **LDAP URL → TLS → bind DN/mật khẩu → base DN → nhánh truy vấn → filter/schema → ACL**. Cấu hình đúng ba đầu vào URL, base DN và tài khoản bind là nền tảng để ánh xạ entry, truy vấn và CRUD LDAP hoạt động ổn định.
+When a Spring Data LDAP application "cannot find a user", do not rush to modify the repository. Verify in order: **LDAP URL → TLS → bind DN/password → base DN → query branch → filter/schema → ACL**. Properly configuring the three inputs—URL, base DN, and bind account—is the foundation for reliable LDAP entry mapping, querying, and CRUD operations.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Boot — Working with NoSQL Technologies, LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)

@@ -1,48 +1,48 @@
-# Kiểm soát lưu lịch sử và nội dung log
+# Controlling History Persistence and Log Contents
 
-Spring Shell có thể lưu lại câu lệnh người dùng đã nhập để hỗ trợ gọi lại lệnh ở phiên sau. Spring Boot đồng thời ghi log vận hành của ứng dụng. Hai loại dữ liệu này có mục đích khác nhau, nhưng đều có thể chứa tên tài khoản, mã tài nguyên, đường dẫn, tham số hoặc thông tin nhạy cảm.
+Spring Shell can save commands entered by the user to support recalling them in later sessions. At the same time, Spring Boot writes operational application logs. These two types of data serve different purposes, yet both can contain account names, resource IDs, paths, parameters, or sensitive information.
 
-Kiểm soát lịch sử và log cần trả lời bốn câu hỏi:
+Controlling history and logs requires answering four questions:
 
-1. Ứng dụng đang lưu loại dữ liệu nào?
-2. Dữ liệu được lưu ở đâu và trong bao lâu?
-3. Ai có thể đọc, sửa hoặc xuất dữ liệu đó?
-4. Những trường nào phải loại bỏ, che hoặc chuẩn hóa trước khi ghi?
+1. What kind of data is the application storing?
+2. Where is the data stored and for how long?
+3. Who can read, modify, or export that data?
+4. Which fields must be removed, masked, or sanitized before writing?
 
-Bài học tập trung vào Spring Shell 3.x, các thuộc tính cấu hình history, lệnh tích hợp `history` và `stacktrace`, cách tách log khỏi output terminal, cùng quy tắc ghi log an toàn.
+This lesson focuses on Spring Shell 3.x, history configuration properties, the built-in `history` and `stacktrace` commands, separating logs from terminal output, and safe logging practices.
 
-## 1. Phân biệt command history, application log và terminal output
+## 1. Distinguishing command history, application logs, and terminal output
 
-Không nên gom mọi dữ liệu được ghi ra màn hình hoặc file vào một khái niệm chung. Spring Shell và Spring Boot có các kênh khác nhau:
+Do not lump all data written to the screen or files into a single concept. Spring Shell and Spring Boot have distinct channels:
 
-| Loại dữ liệu | Nội dung | Mục đích | Ví dụ |
+| Data type | Content | Purpose | Example |
 |---|---|---|---|
-| Command history | Dòng lệnh người dùng đã nhập | Gọi lại lệnh, tìm lệnh trước đó | `inventory list --warehouse HN` |
-| Application log | Sự kiện do ứng dụng và thư viện ghi | Chẩn đoán, vận hành, kiểm toán | `command.completed`, thời gian xử lý |
-| Terminal output | Kết quả command hiển thị cho người dùng | Phản hồi thao tác | `Đã cập nhật 12 sản phẩm.` |
-| Stack trace | Chuỗi exception và vị trí phát sinh lỗi | Chẩn đoán lỗi kỹ thuật | Tên class, method, cause chain |
-| Script file | Các command được lưu để chạy lại | Tự động hóa | `deploy.script` |
+| Command history | Command lines entered by the user | Recalling and searching prior commands | `inventory list --warehouse HN` |
+| Application log | Events emitted by the app and libraries | Diagnostics, operations, auditing | `command.completed`, processing duration |
+| Terminal output | Command results displayed to the user | Action feedback | `Updated 12 products.` |
+| Stack trace | Exception chain and failure site | Technical failure diagnostics | Class names, methods, cause chain |
+| Script file | Saved commands for replay | Automation | `deploy.script` |
 
-Command history thường chứa nguyên văn câu lệnh và đối số. Application log có thể chứa dữ liệu do code ghi qua SLF4J/Logback hoặc logging framework khác. Terminal output có thể bị lưu lại bởi terminal emulator, transcript, CI runner hoặc công cụ ghi màn hình.
+Command history usually stores the literal command line and arguments. Application logs may contain data written by code via SLF4J/Logback or another logging framework. Terminal output may be captured by terminal emulators, transcripts, CI runners, or screen-recording tools.
 
-**Tắt một kênh không tự động tắt các kênh còn lại.** Ví dụ, tắt history của Spring Shell không xóa command khỏi Bash history, PowerShell transcript hoặc log của pipeline đã gọi ứng dụng.
+**Disabling one channel does not automatically disable the others.** For example, disabling Spring Shell's history does not remove the command from Bash history, PowerShell transcripts, or the logs of a pipeline that invoked the application.
 
-## 2. Spring Shell lưu command history như thế nào?
+## 2. How does Spring Shell store command history?
 
-Trong Spring Shell 3.x, lịch sử command được bật mặc định và được lưu vào file. Lệnh tích hợp `history` hiển thị các command đã chạy; API của lệnh cũng hỗ trợ ghi history ra một file có thể đọc bởi lệnh `script`.
+In Spring Shell 3.x, command history is enabled by default and persisted to a file. The built-in `history` command displays previously executed commands; the command API also supports writing history to a file readable by the `script` command.
 
-Các thuộc tính chính:
+Key properties:
 
-| Thuộc tính | Tác dụng |
+| Property | Effect |
 |---|---|
-| `spring.shell.history.enabled` | Bật hoặc tắt việc lưu history ra file; mặc định bật |
-| `spring.shell.history.name` | Đặt tên file history |
-| `spring.shell.config.location` | Chỉ định thư mục cấu hình, bao gồm vị trí file history |
-| `spring.shell.command.history.enabled` | Bật hoặc tắt command tích hợp `history`; mặc định bật |
+| `spring.shell.history.enabled` | Enables or disables persisting history to a file; enabled by default |
+| `spring.shell.history.name` | Sets the history filename |
+| `spring.shell.config.location` | Specifies the config directory, including where the history file resides |
+| `spring.shell.command.history.enabled` | Enables or disables the built-in `history` command; enabled by default |
 
-Nếu không cấu hình, tên file được suy ra từ `spring.application.name`; mặc định là `spring-shell.log`. File được tạo trong thư mục làm việc hiện tại. Có thể đổi thư mục bằng `spring.shell.config.location`; giá trị này hỗ trợ placeholder `{userconfig}` để dùng thư mục cấu hình chung của người dùng.
+If unconfigured, the filename is derived from `spring.application.name`, defaulting to `spring-shell.log`. The file is created in the current working directory. You can change the directory with `spring.shell.config.location`; this property supports the `{userconfig}` placeholder to target the user's shared configuration directory.
 
-Ví dụ cấu hình cho ứng dụng quản lý kho:
+Example configuration for an inventory management application:
 
 ~~~yaml
 spring:
@@ -56,11 +56,11 @@ spring:
       location: "{userconfig}/inventory-shell"
 ~~~
 
-Với cấu hình này, Spring Shell giữ history trong file có tên `inventory-shell.history` dưới thư mục cấu hình được chỉ định. Khi triển khai trên nhiều máy, hãy xác định rõ thư mục này nằm trên ổ đĩa nào, người dùng hệ điều hành nào sở hữu file và chính sách backup có bao gồm file history hay không.
+With this configuration, Spring Shell keeps history in a file named `inventory-shell.history` under the specified config directory. When deploying across multiple machines, clearly identify which disk this directory lives on, which OS user owns the file, and whether backup policies include history files.
 
-## 3. Tắt lưu history và tắt lệnh history là hai việc khác nhau
+## 3. Disabling history storage vs. disabling the history command
 
-Khi ứng dụng xử lý dữ liệu nhạy cảm hoặc chạy trong môi trường dùng chung, có thể cần tắt lưu history:
+When the application handles sensitive data or runs in a shared environment, you may need to disable history persistence:
 
 ~~~yaml
 spring:
@@ -69,7 +69,7 @@ spring:
       enabled: false
 ~~~
 
-Thuộc tính trên điều khiển việc lưu history ra file. Nếu chỉ muốn ẩn lệnh tích hợp `history`, dùng:
+This property controls saving history to disk. If you only want to hide the built-in `history` command, use:
 
 ~~~yaml
 spring:
@@ -79,103 +79,103 @@ spring:
         enabled: false
 ~~~
 
-Hai thuộc tính có mục đích khác nhau:
+The two properties serve different purposes:
 
-| Cấu hình | Tác động |
+| Configuration | Impact |
 |---|---|
-| `spring.shell.history.enabled=false` | Tắt lưu command history ra file |
-| `spring.shell.command.history.enabled=false` | Không đăng ký command `history` |
-| Cả hai cùng `false` | Không lưu history ra file và không cung cấp command xem/xuất history |
+| `spring.shell.history.enabled=false` | Disables saving command history to a file |
+| `spring.shell.command.history.enabled=false` | Does not register the `history` command |
+| Both `false` | Neither persists history to disk nor provides the command to view/export history |
 
-Ẩn lệnh `history` không đồng nghĩa history không còn được lưu. Ngược lại, tắt lưu file không nhất thiết đồng nghĩa command `history` bị ẩn khỏi danh sách lệnh. Hãy chọn đúng cấu hình theo mục tiêu.
+Hiding the `history` command does not mean history is no longer saved. Conversely, disabling file persistence does not necessarily hide the `history` command from the command list. Choose the exact configuration for your objective.
 
-Nếu file history cũ đã được tạo trước khi tắt tính năng, thay đổi cấu hình không tự xóa file đó. Cần xử lý file cũ theo chính sách lưu giữ: xác định người sở hữu, giới hạn quyền đọc, xóa hoặc lưu trữ đúng thời hạn và kiểm tra cả bản sao lưu.
+If an older history file was already created before disabling the feature, changing configuration does not delete that file automatically. Handle legacy files according to retention policies: identify the owner, restrict read permissions, delete or archive on schedule, and inspect backups as well.
 
-## 4. Bảo vệ file history
+## 4. Protecting history files
 
-File history có thể chứa nhiều thông tin hơn dự kiến. Một dòng lệnh có thể chứa mã khách hàng, tên máy chủ, đường dẫn nội bộ, tên người dùng hoặc token được truyền trực tiếp dưới dạng đối số.
+A history file can hold more information than expected. A single command line might contain customer IDs, internal hostnames, internal paths, usernames, or tokens passed directly as arguments.
 
-Ví dụ không an toàn:
+Insecure examples:
 
 ~~~text
 shell:>auth login --username operator --password P@ssw0rd!
 shell:>cloud deploy --api-token eyJhbGciOi...
 ~~~
 
-Nếu các dòng này được lưu nguyên văn, người có quyền đọc file history có thể lấy được thông tin xác thực. Cần áp dụng các biện pháp sau:
+If these lines are stored verbatim, anyone with read access to the history file can extract credentials. Apply these measures:
 
-- Đặt file trong thư mục riêng của người dùng hoặc ứng dụng.
-- Chỉ cấp quyền đọc/ghi cho tài khoản vận hành cần thiết.
-- Không đặt file history trong thư mục chia sẻ, thư mục public hoặc thư mục phục vụ web.
-- Kiểm tra quyền của file sau khi cài đặt, nâng cấp và phục hồi backup.
-- Quy định thời hạn lưu giữ và quy trình xóa history cũ.
-- Nếu thiết bị hỗ trợ, dùng mã hóa ổ đĩa hoặc mã hóa vùng lưu trữ.
-- Hạn chế việc xuất history ra file khác; bảo vệ file export giống file history gốc.
+- Place the file inside a private user or application directory.
+- Grant read/write permissions only to the required operator account.
+- Never place history files in shared directories, public directories, or web-served folders.
+- Verify file permissions after installation, upgrades, and backup restores.
+- Define a retention period and procedure for purging old history.
+- Where hardware/OS supports it, use disk or volume encryption.
+- Restrict exporting history to external files; protect exported files like the original history file.
 
-Trên Linux, quyền `600` là một ví dụ giới hạn quyền đọc/ghi cho chủ sở hữu:
+On Linux, `600` permissions are an example of restricting read/write access to the owner:
 
 ~~~bash
 chmod 600 ~/.config/inventory-shell/inventory-shell.history
 ~~~
 
-Trên Windows, cấu hình ACL để chỉ tài khoản chạy ứng dụng và nhóm quản trị được phép đọc file. Không dựa vào việc thư mục có tên ẩn hoặc nằm dưới thư mục người dùng để thay thế kiểm soát quyền.
+On Windows, configure ACLs so only the account running the application and administrators can read the file. Never rely on a folder being hidden or located under a user home directory in place of access control.
 
-## 5. Không truyền secret trực tiếp trong command line
+## 5. Do not pass secrets directly on the command line
 
-Biện pháp hiệu quả nhất là thiết kế command sao cho secret không xuất hiện trong dòng lệnh được nhập. Ví dụ, thay vì nhận password hoặc API token như option, command có thể:
+The most effective measure is designing commands so secrets never appear in typed command lines. For example, instead of accepting a password or API token as an option, a command can:
 
-- Yêu cầu người dùng nhập secret qua một prompt riêng có che ký tự.
-- Đọc secret từ secret manager hoặc credential provider đã được cấu hình.
-- Dùng danh tính workload hoặc cơ chế xác thực của môi trường triển khai.
-- Nhận một tham chiếu đến secret, sau đó lấy giá trị thật từ kho bí mật ở phía service.
+- Prompt the user for the secret through a separate character-masked prompt.
+- Read the secret from a configured secret manager or credential provider.
+- Use workload identity or the deployment environment's authentication mechanism.
+- Accept a reference to a secret, then resolve the real value from the secret store in the service layer.
 
-Ví dụ cách gọi không đưa token vào command:
+Example invocation without placing a token on the command line:
 
 ~~~text
 shell:>cloud deploy --environment staging --credential-ref production-deployer
 ~~~
 
-Command chỉ nhận tham chiếu `production-deployer`; service lấy credential từ nơi lưu trữ được bảo vệ. Không ghi giá trị secret vào command history, application log, exception message hoặc output.
+The command receives only the reference `production-deployer`; the service retrieves the credential from protected storage. Never write the secret value to command history, application logs, exception messages, or output.
 
-Đối với command được gọi từ OS shell, còn có rủi ro từ history của Bash/PowerShell, process arguments, CI/CD command echo và script file. Tắt `spring.shell.history.enabled` không xử lý các kênh này. Hãy thiết kế cách truyền credential phù hợp với môi trường chạy và giới hạn quyền truy cập của tiến trình.
+For commands invoked from an OS shell, risks also include Bash/PowerShell history, process arguments, CI/CD command echo, and script files. Disabling `spring.shell.history.enabled` does not address those channels. Design secret delivery to fit the runtime environment and restrict process access permissions.
 
-### 5.1. Che input không đồng nghĩa với che history
+### 5.1. Masking input does not mean masking history
 
-Một prompt có thể che ký tự khi người dùng nhập password. Tuy nhiên, nếu command chính vẫn nhận secret như một đối số của dòng lệnh, giá trị đó có thể đã xuất hiện trong command history trước khi phần xử lý password bắt đầu.
+A prompt can mask characters while the user types a password. However, if the main command still takes a secret as a command-line argument, that value may already enter command history before password handling even starts.
 
-JLine có API `MaskingCallback` trong các phiên bản hỗ trợ, cho phép biến đổi nội dung hiển thị và nội dung được thêm vào history. Phương thức `display()` quyết định nội dung người dùng nhìn thấy; `history()` quyết định nội dung được lưu. Khi tích hợp trực tiếp JLine, callback có thể thay secret bằng dấu che hoặc trả về `null`/chuỗi rỗng để bỏ dòng khỏi history.
+JLine provides `MaskingCallback` in supported versions, allowing transformation of what is displayed and what is added to history. `display()` determines what the user sees; `history()` determines what gets saved. When integrating JLine directly, the callback can replace a secret with mask characters or return `null`/empty string to omit the line from history.
 
-Không giả định callback này tự động áp dụng cho mọi command của Spring Shell. Nó phải được gắn vào đúng `LineReader` đang nhận input; cần xác nhận phiên bản JLine và cách cấu hình reader của ứng dụng. Với ứng dụng Spring Shell thông thường, lựa chọn an toàn là không đặt secret trong command line.
+Do not assume this callback applies automatically to every Spring Shell command. It must be attached to the exact `LineReader` receiving input; verify your JLine version and how the application configures its reader. For typical Spring Shell applications, the safest choice is never placing secrets on the command line at all.
 
-## 6. Lệnh history có thể xuất dữ liệu
+## 6. The history command can export data
 
-Lệnh tích hợp `history` hiển thị những command đã chạy và có thể nhận file để lưu history. API `History.history(File file)` mô tả rõ chức năng hiển thị hoặc ghi history ra file có thể đọc bởi `Script`.
+The built-in `history` command displays executed commands and can accept a file to save history to. The `History.history(File file)` API explicitly describes displaying or writing history to a file readable by `Script`.
 
-Việc xuất history hữu ích khi cần tái hiện thao tác hoặc chuyển một chuỗi lệnh thành script. Nhưng file xuất có thể chứa nguyên văn các đối số nhạy cảm và được chia sẻ qua email, ticket, chat hoặc hệ thống lưu artifact.
+Exporting history is useful for reproducing operations or converting a sequence of commands into a script. However, the exported file can contain literal sensitive arguments and end up shared over email, tickets, chat, or artifact repositories.
 
-Trước khi chia sẻ file history:
+Before sharing a history file:
 
-1. Mở và kiểm tra nội dung.
-2. Loại bỏ password, token, session ID, thông tin cá nhân và dữ liệu nội bộ không cần thiết.
-3. Thay secret bằng placeholder hoặc tham chiếu secret.
-4. Xác nhận script sau khi làm sạch vẫn không vô tình thực hiện thao tác phá hủy.
-5. Lưu file trong kho có quyền truy cập và thời hạn lưu giữ phù hợp.
+1. Open and inspect its contents.
+2. Remove passwords, tokens, session IDs, personal data, and unnecessary internal details.
+3. Replace secrets with placeholders or secret references.
+4. Confirm the sanitized script will not accidentally execute destructive actions.
+5. Store the file in a repository with appropriate access controls and retention limits.
 
-Không dùng file history như một script triển khai chính thức nếu chưa rà soát. Lịch sử phản ánh thao tác đã nhập, không phải một quy trình tự động hóa đã được kiểm thử và phê duyệt.
+Never use a raw history file as an official deployment script without review. History reflects typed actions, not a tested and approved automation workflow.
 
-## 7. Kiểm soát command stacktrace
+## 7. Controlling the stacktrace command
 
-Khi command phát sinh exception, Spring Shell thường hiển thị một thông báo ngắn. Framework ghi nhớ exception gần nhất để người dùng có thể gọi command `stacktrace` và xem toàn bộ chi tiết.
+When a command throws an exception, Spring Shell normally prints a brief message. The framework remembers the most recent exception so the user can run the `stacktrace` command to inspect full details.
 
-Stack trace có thể chứa:
+A stack trace can expose:
 
-- Tên package, class, method và cấu trúc nội bộ.
-- Đường dẫn file hoặc máy chủ nội bộ.
-- Câu SQL, URL, query string hoặc tên bucket.
-- Giá trị được đưa vào exception message.
-- Dữ liệu từ hệ thống bên ngoài xuất hiện trong cause chain.
+- Package, class, and method names and internal structure.
+- Internal file paths or hostnames.
+- SQL statements, URLs, query strings, or bucket names.
+- Values embedded into exception messages.
+- Data from external systems appearing in the cause chain.
 
-Trong môi trường phát triển, command `stacktrace` hữu ích để chẩn đoán. Trong môi trường production dùng chung, có thể tắt command này:
+In development environments, the `stacktrace` command is helpful for diagnostics. In shared production environments, you can disable this command:
 
 ~~~yaml
 spring:
@@ -185,15 +185,15 @@ spring:
         enabled: false
 ~~~
 
-Tắt command `stacktrace` chỉ ngăn người dùng gọi lệnh tích hợp để in chi tiết lỗi. Nó không thay thế việc kiểm soát log, exception handler hoặc quyền đọc file log.
+Disabling the `stacktrace` command only prevents users from running the built-in command to print error details. It does not replace log controls, exception handlers, or log file read permissions.
 
-Spring Shell 3.x cũng có command tích hợp `history`; có thể tắt riêng từng command theo thuộc tính `spring.shell.command.<command>.enabled`. Hãy kiểm tra danh sách command thực tế bằng `help` sau khi cấu hình.
+Spring Shell 3.x also includes the built-in `history` command; individual built-in commands can be toggled using `spring.shell.command.<command>.enabled`. Verify the active command list using `help` after configuring.
 
-## 8. Tách log khỏi output của shell
+## 8. Separating logs from shell output
 
-Spring Boot mặc định ghi log ra console. Khi ứng dụng chạy REPL, log có thể chen vào prompt hoặc trộn với output của command, làm người dùng khó đọc và khiến script nhận dữ liệu không đúng định dạng.
+Spring Boot logs to the console by default. When running a REPL, logs can interleave with the prompt or mix with command output, making output hard to read and causing scripts to parse malformed data.
 
-Spring Shell 3.2.8 hướng dẫn có thể làm console log im lặng bằng cách đặt `logging.pattern.console` thành chuỗi rỗng và ghi log vào file bằng `logging.file.name`.
+Spring Shell 3.2.8 documents silencing console logs by setting `logging.pattern.console` to an empty string and directing logs to a file with `logging.file.name`.
 
 ~~~yaml
 logging:
@@ -206,9 +206,9 @@ logging:
     org.springframework.shell: INFO
 ~~~
 
-Với cấu hình này, log ứng dụng được ghi vào file, còn console không in pattern log mặc định. Command vẫn có thể trả kết quả cho người dùng qua cơ chế output của Spring Shell.
+With this configuration, application logs go to the file while the console suppresses the default log pattern. Commands can still return output to the user through Spring Shell's output mechanism.
 
-Trong quá trình phát triển, có thể tăng log level cho package cần kiểm tra:
+During development, you can raise log levels for specific packages under inspection:
 
 ~~~yaml
 logging:
@@ -217,57 +217,57 @@ logging:
     com.example.inventory: DEBUG
 ~~~
 
-Không để `DEBUG` hoặc `TRACE` rộng trên production nếu chưa kiểm tra nội dung mà các logger ghi ra. Thư viện hoặc code nội bộ có thể log payload, header, câu lệnh, tham số hoặc exception message.
+Do not leave broad `DEBUG` or `TRACE` logging enabled in production without checking what those loggers emit. Libraries or application code may log payloads, headers, queries, parameters, or exception messages.
 
-Khi bật file log, cần bảo vệ thư mục và file log bằng quyền hệ điều hành. Đặt đường dẫn lưu trữ rõ ràng, thiết lập rotation/giới hạn dung lượng và chính sách retention. Nếu file log nằm trên volume dùng chung, quyền truy cập cần được kiểm soát theo danh tính của ứng dụng.
+When enabling file logging, protect the log directory and files using OS permissions. Specify an explicit storage path, configure log rotation/size limits, and set a retention policy. If logs reside on a shared volume, access must be restricted to the application identity.
 
-## 9. Chọn nội dung log theo mục đích
+## 9. Choosing log content by purpose
 
-Log vận hành và log kiểm toán có thể cần mức chi tiết khác nhau. Log vận hành giúp chẩn đoán hiệu năng và lỗi; log kiểm toán ghi nhận ai đã thực hiện hành động quan trọng, trên đối tượng nào và kết quả ra sao.
+Operational logs and audit logs may require different levels of detail. Operational logs help diagnose performance and errors; audit logs record who performed significant actions, on which objects, and with what outcome.
 
-Nên ghi các sự kiện có ý nghĩa như:
+Log meaningful events such as:
 
-- Xác thực thành công hoặc thất bại.
-- Truy cập bị từ chối hoặc vi phạm quyền.
-- Thay đổi cấu hình, quyền truy cập hoặc thông tin quan trọng.
-- Xóa, xuất, nhập hoặc thay đổi hàng loạt dữ liệu.
-- Command thất bại do validation hoặc lỗi hệ thống.
-- Tác vụ chạy lâu, bị hủy hoặc hoàn tất với kết quả bất thường.
+- Successful or failed authentication.
+- Access denials or authorization violations.
+- Changes to configuration, access controls, or critical data.
+- Bulk deletion, export, import, or modification of data.
+- Command failures due to validation or system errors.
+- Long-running, cancelled, or abnormally completed tasks.
 
-Các trường log thường hữu ích:
+Commonly useful log fields:
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| `timestamp` | Thời điểm sự kiện | Dùng định dạng thống nhất và đồng bộ thời gian |
-| `event` | Tên sự kiện ổn định | Ví dụ `inventory.delete.completed` |
-| `command` | Command đã gọi | Dùng tên command cố định, không ghi raw command line |
-| `actorRef` | Tham chiếu người thực hiện | Dùng ID nội bộ hoặc giá trị giả danh phù hợp |
-| `resourceRef` | Đối tượng bị tác động | Chỉ ghi định danh cần thiết |
-| `outcome` | Kết quả | `SUCCESS`, `REJECTED`, `FAILED` |
-| `durationMs` | Thời gian xử lý | Hữu ích cho vận hành |
-| `correlationId` | Liên kết các log cùng một thao tác | Không dùng token hoặc session secret làm correlation ID |
+| `timestamp` | Time of event | Use consistent formatting and synchronized clocks |
+| `event` | Stable event name | For example `inventory.delete.completed` |
+| `command` | Invoked command | Use the fixed command name, not the raw command line |
+| `actorRef` | Reference to the actor | Use an internal ID or appropriate pseudonym |
+| `resourceRef` | Target object | Log only the necessary identifier |
+| `outcome` | Result | `SUCCESS`, `REJECTED`, `FAILED` |
+| `durationMs` | Processing duration | Useful for operations |
+| `correlationId` | Links logs belonging to one operation | Never use tokens or session secrets as a correlation ID |
 
-Không ghi toàn bộ object request, map tất cả option, raw command line hoặc payload chỉ vì chúng tiện lấy. Chọn trường theo mục đích điều tra và kiểm toán.
+Do not log entire request objects, full option maps, raw command lines, or payloads merely because they are convenient. Choose fields based on investigative and auditing needs.
 
-## 10. Dữ liệu không nên ghi vào log
+## 10. Data that should never be logged
 
-Không ghi trực tiếp các dữ liệu sau:
+Never log the following directly:
 
-- Password, PIN, API key, access token, refresh token và private key.
-- Cookie, session token và credential của dịch vụ.
-- Chuỗi kết nối cơ sở dữ liệu có chứa username/password.
-- Nội dung file, payload hoặc query có dữ liệu nhạy cảm nếu không cần thiết.
-- Thông tin cá nhân không phục vụ mục đích vận hành hoặc kiểm toán.
-- Dữ liệu thanh toán, định danh chính phủ hoặc dữ liệu thuộc nhóm phân loại cao.
-- Exception message có thể chứa secret hoặc payload do hệ thống ngoài cung cấp.
+- Passwords, PINs, API keys, access tokens, refresh tokens, and private keys.
+- Cookies, session tokens, and service credentials.
+- Database connection strings containing usernames/passwords.
+- File contents, payloads, or queries with sensitive data unless strictly justified.
+- Personal data that serves no operational or audit purpose.
+- Payment data, government identifiers, or highly classified data.
+- Exception messages that may contain secrets or payloads returned by external systems.
 
-Nếu cần liên kết các sự kiện mà không lưu dữ liệu gốc, cân nhắc dùng ID giả danh, hash có khóa hoặc mã tham chiếu. Hash không có khóa trên giá trị có miền nhỏ hoặc dễ đoán vẫn có thể bị dò ngược; không dùng hash thường để thay thế bảo vệ secret.
+If you need to correlate events without storing raw data, consider pseudonymous IDs, keyed hashes, or reference codes. Unkeyed hashes over small or predictable domains can still be reversed via guessing; never use plain hashes as a substitute for secret protection.
 
-Thông báo cho người dùng và log nội bộ cũng có mục đích khác nhau. Người dùng có thể nhận thông báo ngắn cùng mã tham chiếu lỗi; log được bảo vệ có thể chứa stack trace đã được rà soát để phục vụ chẩn đoán.
+User-facing messages and internal logs also serve different purposes. Users may receive a short message with an error reference code; protected logs may hold a reviewed stack trace for diagnostics.
 
-## 11. Ghi log an toàn trong Java
+## 11. Safe logging in Java
 
-Dùng logger có message template cố định và tham số riêng:
+Use loggers with fixed message templates and separate arguments:
 
 ~~~java
 private static final Logger log =
@@ -280,19 +280,19 @@ log.info(
         durationMs);
 ~~~
 
-Không nối chuỗi trực tiếp từ dữ liệu không tin cậy:
+Never concatenate strings directly from untrusted data:
 
 ~~~java
-// Không nên: dữ liệu đầu vào có thể chứa CR/LF.
+// Avoid: input data may contain CR/LF.
 log.warn("Command rejected: " + userSuppliedReason);
 
-// Tốt hơn: dùng message template cố định và chuẩn hóa dữ liệu.
+// Better: use a fixed message template and sanitize data.
 log.warn("command.rejected command={} reason={}",
         "inventory import",
         safeLogField(userSuppliedReason));
 ~~~
 
-Hàm chuẩn hóa ví dụ:
+Example sanitization helper:
 
 ~~~java
 private static String safeLogField(String value) {
@@ -311,15 +311,15 @@ private static String safeLogField(String value) {
 }
 ~~~
 
-Việc dùng placeholder của SLF4J giúp message template ổn định, nhưng tự nó không loại bỏ hoàn toàn log injection. Ký tự CR/LF trong dữ liệu vẫn có thể làm giả thêm dòng log ở một số formatter. Hãy chuẩn hóa dữ liệu không tin cậy và dùng encoder có escaping phù hợp với định dạng log.
+Using SLF4J placeholders keeps message templates stable, but does not by itself completely prevent log injection. CR/LF characters in data can still forge additional log lines in some formatters. Sanitize untrusted data and use an encoder with escaping suited to the log format.
 
-Nếu hệ thống hỗ trợ log có cấu trúc, ghi sự kiện thành các trường JSON riêng thay vì ghép thành một chuỗi tùy ý. Giữ tên trường ổn định, giới hạn độ dài input và tránh đưa nguyên văn dữ liệu người dùng vào message.
+If the system supports structured logging, emit events as distinct JSON fields rather than formatting an arbitrary string. Keep field names stable, bound input lengths, and avoid embedding verbatim user data in messages.
 
-## 12. Ghi nhận exception mà không làm lộ dữ liệu
+## 12. Logging exceptions without leaking data
 
-Khi log exception, cần cân nhắc cả message và cause chain. Exception có thể mang URL có query string, câu SQL, payload hoặc dữ liệu xác thực trong message.
+When logging exceptions, consider both the message and the cause chain. Exceptions can carry URLs with query strings, SQL statements, payloads, or authentication data inside their messages.
 
-Ví dụ ghi mã tham chiếu và loại lỗi:
+Example logging an error reference and error type:
 
 ~~~java
 try {
@@ -334,31 +334,31 @@ catch (InventoryAccessException ex) {
             itemRef,
             ex.getClass().getSimpleName());
 
-    return "Không thể xóa dữ liệu. Mã lỗi: " + errorRef;
+    return "Unable to delete data. Error reference: " + errorRef;
 }
 ~~~
 
-Nếu cần stack trace để điều tra, chỉ ghi nó vào log được bảo vệ sau khi xác định exception và dữ liệu trong cause chain không làm lộ secret. Không đưa `ex.getMessage()` hoặc `ex.toString()` vào output của người dùng nếu chưa kiểm soát nội dung.
+If a stack trace is required for investigation, log it only to protected logs after confirming the exception and cause chain do not expose secrets. Never return `ex.getMessage()` or `ex.toString()` in user output without controlling its contents.
 
-Một số sự kiện cần lưu stack trace đầy đủ; một số sự kiện chỉ cần loại lỗi và mã tham chiếu. Hãy chọn mức chi tiết theo loại sự kiện, không bật ghi toàn bộ stack trace cho mọi lỗi đầu vào.
+Some events require full stack traces; others need only an error type and reference ID. Choose the level of detail by event type rather than logging full stack traces for every input error.
 
-## 13. Quyền truy cập, tính toàn vẹn và thời hạn lưu giữ
+## 13. Access control, integrity, and retention
 
-Log và history đều là dữ liệu cần bảo vệ:
+Both logs and history are data requiring protection:
 
-**Tính bí mật:** giới hạn người đọc file, thư mục, bản sao lưu và hệ thống log tập trung. Tài khoản ứng dụng chỉ cần quyền ghi log thì không nhất thiết phải có quyền đọc toàn bộ log cũ.
+**Confidentiality:** restrict who can read files, directories, backups, and centralized log systems. An application account that only needs to append logs does not necessarily need permission to read all historical logs.
 
-**Tính toàn vẹn:** hạn chế quyền sửa/xóa log, theo dõi thao tác truy cập và thay đổi, cân nhắc lưu bản sao bất biến hoặc cơ chế phát hiện sửa đổi khi log phục vụ kiểm toán.
+**Integrity:** restrict permissions to modify/delete logs, monitor access and tampering, and consider immutable copies or tamper detection when logs serve audit purposes.
 
-**Tính sẵn sàng:** cấu hình rotation, giới hạn dung lượng và cảnh báo khi ghi log thất bại hoặc đĩa gần đầy. Log không được tăng vô hạn đến mức làm đầy ổ đĩa và khiến ứng dụng không thể hoạt động.
+**Availability:** configure log rotation, size limits, and alerts when log writes fail or disks approach capacity. Logs must never grow unbounded until they fill the disk and take down the application.
 
-**Retention:** xác định thời hạn lưu giữ theo nhu cầu vận hành, điều tra, hợp đồng và quy định pháp luật. Không giữ log mãi mãi; cũng không xóa log trước khi hết thời hạn bắt buộc.
+**Retention:** define retention periods based on operational, investigative, contractual, and legal requirements. Do not keep logs forever, and do not delete logs before mandatory retention expires.
 
-**Truyền log:** nếu gửi log qua mạng không tin cậy, dùng giao thức truyền an toàn và xác minh nguồn dữ liệu. Không gửi log có secret tới dịch vụ bên ngoài khi chưa có phê duyệt và đánh giá dữ liệu.
+**Log shipping:** when forwarding logs over untrusted networks, use secure transport protocols and verify data sources. Never send logs containing secrets to external services without approval and data review.
 
-## 14. Ví dụ cấu hình cho môi trường production
+## 14. Example production configuration
 
-Ví dụ sau giữ history theo thư mục cấu hình người dùng, đổi tên file history, ẩn hai command có thể xuất dữ liệu nhạy cảm và ghi application log ra file:
+The following example stores history in the user config directory, renames the history file, disables two commands that can expose sensitive data, and writes application logs to a file:
 
 ~~~yaml
 spring:
@@ -387,84 +387,84 @@ logging:
     com.example.inventory: INFO
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- History vẫn được lưu ra file theo tên và thư mục đã đặt.
-- Command tích hợp `history` không xuất hiện.
-- Command `stacktrace` không cho người dùng in đầy đủ exception ra terminal.
-- Log Spring Boot được chuyển vào file, tránh trộn với output của shell.
-- Log level mặc định là `INFO`.
+- History is still saved to a file under the configured name and directory.
+- The built-in `history` command does not appear.
+- The `stacktrace` command is unavailable to print full exceptions to the terminal.
+- Spring Boot logs are directed to a file, avoiding mixing with shell output.
+- The default log level is `INFO`.
 
-Nếu ứng dụng không cần lưu command history, đặt `spring.shell.history.enabled: false`. Nếu cần history để hỗ trợ vận hành, giữ file ở vị trí được bảo vệ và đảm bảo command không nhận secret trực tiếp.
+If the application does not need command history persistence, set `spring.shell.history.enabled: false`. If history is needed for operations, keep the file in a protected location and ensure commands never accept secrets directly.
 
-Đây là cấu hình mẫu; quyền file, rotation, backup và retention vẫn cần được thiết lập ở môi trường triển khai.
+This is a sample configuration; file permissions, rotation, backups, and retention still need to be configured in the deployment environment.
 
-## 15. Kiểm thử history và log
+## 15. Testing history and logging
 
-Kiểm thử không chỉ xác nhận file có được tạo hay không. Cần xác minh nội dung, quyền truy cập, hành vi khi tắt tính năng và dữ liệu nhạy cảm không xuất hiện.
+Testing should verify more than whether a file was created. Verify contents, permissions, disabled behavior, and that sensitive data never appears.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Chạy command thông thường | History ghi command theo cấu hình |
-| Đặt `spring.shell.history.enabled=false` | Không tạo hoặc cập nhật file history persistence |
-| Đặt `spring.shell.command.history.enabled=false` | Command `history` không còn trong danh sách |
-| Đặt `spring.shell.command.stacktrace.enabled=false` | Command `stacktrace` không còn trong danh sách |
-| Cấu hình `spring.shell.history.name` | File history dùng tên đã đặt |
-| Cấu hình `spring.shell.config.location` | File được tạo trong thư mục đã chỉ định |
-| Xuất history | File export được kiểm tra và bảo vệ như history gốc |
-| Nhập secret | Secret không xuất hiện trong history, log, exception hoặc output |
-| Console logging bị tắt | Log không chen vào prompt hoặc output command |
-| File logging được bật | Sự kiện cần thiết vẫn được ghi vào file |
-| Input có CR/LF | Log không bị tách dòng hoặc giả mạo event |
-| Log vượt giới hạn dung lượng | Rotation/retention hoạt động và ứng dụng xử lý phù hợp |
-| Người dùng không có quyền đọc log | Hệ điều hành từ chối truy cập file |
+| Running normal commands | History records commands according to configuration |
+| Setting `spring.shell.history.enabled=false` | No history persistence file is created or updated |
+| Setting `spring.shell.command.history.enabled=false` | The `history` command no longer appears in the command list |
+| Setting `spring.shell.command.stacktrace.enabled=false` | The `stacktrace` command no longer appears in the command list |
+| Configuring `spring.shell.history.name` | History file uses the configured filename |
+| Configuring `spring.shell.config.location` | File is created inside the specified directory |
+| Exporting history | Exported file is reviewed and protected like the original history |
+| Entering secrets | Secret never appears in history, logs, exceptions, or output |
+| Console logging disabled | Logs do not interleave into the prompt or command output |
+| File logging enabled | Required events are still written to the file |
+| Input containing CR/LF | Logs cannot be split across lines or forge events |
+| Logs exceeding size limits | Rotation/retention works and the application handles it properly |
+| User lacking log read access | Operating system denies file access |
 
-Nên dùng một chuỗi canary giả lập như `TEST_SECRET_DO_NOT_LOG_123` trong test. Sau khi chạy command và đóng ứng dụng, kiểm tra history, file log, output và file export để chắc chắn chuỗi canary không xuất hiện ở nơi không được phép.
+Use a dummy canary string such as `TEST_SECRET_DO_NOT_LOG_123` in tests. After running commands and shutting down the application, inspect history, log files, output, and exported files to confirm the canary never appears where forbidden.
 
-## 16. Lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ tắt command `history` | History vẫn có thể được lưu ra file | Tắt thêm `spring.shell.history.enabled` nếu cần |
-| Chỉ tắt history file | Người dùng vẫn có thể gọi command `history` trong phiên | Tắt riêng `spring.shell.command.history.enabled` |
-| Nghĩ tắt history Spring Shell là đủ | Bash, PowerShell, CI hoặc terminal transcript vẫn có thể lưu lệnh | Thiết kế cách truyền secret và cấu hình các kênh bên ngoài |
-| Lưu password trong option | Password xuất hiện trong history hoặc process arguments | Dùng prompt riêng hoặc secret provider |
-| Xuất history rồi gửi nguyên file | Lộ tham số và thông tin nội bộ | Rà soát, làm sạch và bảo vệ file export |
-| In stack trace trong môi trường dùng chung | Lộ package, đường dẫn và dữ liệu trong exception | Tắt command stacktrace; ghi chẩn đoán vào log được bảo vệ |
-| Log toàn bộ command line | Ghi cả secret và dữ liệu cá nhân | Log tên command và các trường đã allow-list |
-| Chỉ dùng SLF4J placeholder | Vẫn có nguy cơ log injection qua CR/LF | Chuẩn hóa input và dùng encoder có escaping |
-| Không giới hạn kích thước log | Có thể làm đầy đĩa hoặc tăng chi phí lưu trữ | Cấu hình rotation, giới hạn dung lượng và retention |
-| Đặt log file trong thư mục dùng chung | Người dùng khác có thể đọc dữ liệu vận hành | Dùng thư mục riêng và ACL/quyền tối thiểu |
-| Tắt console log nhưng quên file log | Mất thông tin chẩn đoán cần thiết | Xác minh file logging hoạt động trước khi triển khai |
+| Disabling only the `history` command | History may still be persisted to a file | Also disable `spring.shell.history.enabled` if needed |
+| Disabling only the history file | Users can still invoke the `history` command during the session | Separately disable `spring.shell.command.history.enabled` |
+| Thinking disabling Spring Shell history is enough | Bash, PowerShell, CI, or terminal transcripts may still record commands | Redesign secret delivery and configure external channels |
+| Passing passwords in options | Passwords appear in history or process arguments | Use a dedicated masked prompt or secret provider |
+| Exporting history and sending the raw file | Leaks internal parameters and details | Review, sanitize, and protect exported files |
+| Printing stack traces in shared environments | Exposes packages, paths, and data inside exceptions | Disable stacktrace command; write diagnostics to protected logs |
+| Logging the entire command line | Logs secrets and personal data | Log command name and allowlisted fields only |
+| Relying only on SLF4J placeholders | Still vulnerable to log injection via CR/LF | Sanitize input and use an escaping encoder |
+| Leaving log sizes unbounded | Can fill disks or inflate storage costs | Configure rotation, size limits, and retention |
+| Placing log files in shared folders | Other users can read operational data | Use a dedicated folder and least-privilege ACLs/permissions |
+| Disabling console logs but forgetting file logs | Loss of essential diagnostic information | Verify file logging works before deploying |
 
-## 17. Quy trình triển khai
+## 17. Implementation workflow
 
-1. Liệt kê các kênh có thể lưu command hoặc output: Spring Shell history, OS history, script, CI log, terminal transcript và application log.
-2. Xác định command nào có thể nhận dữ liệu nhạy cảm; chuyển secret sang prompt riêng hoặc secret provider.
-3. Chọn chính sách history: tắt persistence hoặc lưu trong thư mục riêng có quyền hạn chế.
-4. Cấu hình `spring.shell.history.name` và `spring.shell.config.location` nếu cần đổi vị trí.
-5. Quyết định có cung cấp command `history` và `stacktrace` trong production hay không.
-6. Tách log khỏi output terminal bằng cấu hình console/file phù hợp.
-7. Thiết kế event schema và allow-list các trường được ghi.
-8. Chuẩn hóa dữ liệu không tin cậy, giới hạn độ dài và dùng structured encoder khi có thể.
-9. Thiết lập quyền file, rotation, backup và thời hạn lưu giữ.
-10. Kiểm thử bằng canary secret, CR/LF, file export và người dùng không có quyền.
+1. Inventory every channel that can record commands or output: Spring Shell history, OS history, scripts, CI logs, terminal transcripts, and application logs.
+2. Identify commands that may accept sensitive data; move secrets to masked prompts or secret providers.
+3. Choose a history policy: disable persistence or store in a private directory with restricted permissions.
+4. Configure `spring.shell.history.name` and `spring.shell.config.location` if changing the location.
+5. Decide whether to expose the `history` and `stacktrace` commands in production.
+6. Separate logs from terminal output via appropriate console/file configuration.
+7. Design an event schema and allowlist of logged fields.
+8. Sanitize untrusted data, bound lengths, and use a structured encoder when available.
+9. Configure file permissions, rotation, backups, and retention periods.
+10. Test with a canary secret, CR/LF inputs, file exports, and unprivileged users.
 
-## 18. Tổng kết
+## 18. Summary
 
-Command history và application log là hai loại dữ liệu riêng. Spring Shell 3.x bật lưu history ra file theo mặc định; dùng `spring.shell.history.enabled` để kiểm soát persistence, `spring.shell.history.name` để đổi tên file và `spring.shell.config.location` để đổi thư mục. Thuộc tính `spring.shell.command.history.enabled` chỉ điều khiển command `history`, còn `spring.shell.command.stacktrace.enabled` điều khiển command in chi tiết exception.
+Command history and application logs are two separate data streams. Spring Shell 3.x enables file-based history persistence by default; use `spring.shell.history.enabled` to control persistence, `spring.shell.history.name` to rename the file, and `spring.shell.config.location` to change the directory. `spring.shell.command.history.enabled` controls only the `history` command, while `spring.shell.command.stacktrace.enabled` controls the command that prints exception details.
 
-Không truyền secret trực tiếp trong command line, vì giá trị có thể xuất hiện trong history, process arguments, script hoặc CI log. Log ứng dụng chỉ nên ghi sự kiện và các trường cần thiết; loại bỏ hoặc che credential, giới hạn dữ liệu người dùng, chuẩn hóa CR/LF và bảo vệ file log bằng quyền truy cập, rotation và retention. Kiểm thử cả nội dung lẫn quyền truy cập để đảm bảo history và log hỗ trợ vận hành mà không làm lộ dữ liệu.
+Never pass secrets directly on the command line, because values can surface in history, process arguments, scripts, or CI logs. Application logs should record only events and necessary fields; remove or mask credentials, bound user data, sanitize CR/LF characters, and protect log files with access controls, rotation, and retention. Test both contents and access permissions to ensure history and logs support operations without leaking data.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 — History](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/history.html) — bật/tắt history persistence, tên file và vị trí lưu.
-- [Spring Shell 3.2.8 — Logging](https://docs.spring.io/spring-shell/reference/3.2/customization/logging.html) — tắt console log và chuyển log sang file bằng thuộc tính Spring Boot.
-- [Spring Shell 3.3.0 History API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.html) — command history và khả năng xuất ra file.
-- [Spring Shell 3.3.0 History.Command API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.Command.html) — marker interface để thay thế command history và thuộc tính tắt command.
-- [Spring Shell 3.3.0 StandardCommandsAutoConfiguration API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/StandardCommandsAutoConfiguration.html) — điều kiện đăng ký các command tích hợp như history và stacktrace.
-- [Spring Shell 3.3 — Stacktrace](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/stacktrace.html) — cách Spring Shell lưu exception gần nhất và hiển thị stack trace.
-- [Spring Boot Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) — cấu hình logging framework, console và file output.
-- [JLine 3.x History](https://jline.org/versions/3.x/docs/history/) — cơ chế history, lọc và quản lý dữ liệu lệnh đã nhập.
-- [JLine 3.30.6 LineReader API](https://javadoc.io/static/org.jline/jline/3.30.6/org/jline/reader/LineReader.html) — overload `readLine(...)` nhận `MaskingCallback`.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — dữ liệu cần loại bỏ, log injection, quyền truy cập, tính toàn vẹn và retention.
+- [Spring Shell 3.3 — History](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/history.html) — enabling/disabling history persistence, filenames, and storage locations.
+- [Spring Shell 3.2.8 — Logging](https://docs.spring.io/spring-shell/reference/3.2/customization/logging.html) — silencing console logs and routing logs to a file with Spring Boot properties.
+- [Spring Shell 3.3.0 History API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.html) — the history command and file export support.
+- [Spring Shell 3.3.0 History.Command API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.Command.html) — marker interface for replacing the history command and properties to disable it.
+- [Spring Shell 3.3.0 StandardCommandsAutoConfiguration API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/StandardCommandsAutoConfiguration.html) — registration conditions for built-in commands such as history and stacktrace.
+- [Spring Shell 3.3 — Stacktrace](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/stacktrace.html) — how Spring Shell stores the last exception and displays stack traces.
+- [Spring Boot Logging](https://docs.spring.io/spring-boot/reference/features/logging.html) — configuring logging frameworks, console output, and file output.
+- [JLine 3.x History](https://jline.org/versions/3.x/docs/history/) — history mechanism, filtering, and managing entered command data.
+- [JLine 3.30.6 LineReader API](https://javadoc.io/static/org.jline/jline/3.30.6/org/jline/reader/LineReader.html) — `readLine(...)` overload accepting `MaskingCallback`.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — data to exclude, log injection, access control, integrity, and retention.

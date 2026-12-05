@@ -1,12 +1,12 @@
-# Thứ tự processor
+# Processor Ordering
 
-Trong Spring HATEOAS, `RepresentationModelProcessor<T>` cho phép bổ sung hoặc điều chỉnh một representation sau khi controller hoặc assembler đã tạo model. Một ứng dụng có thể đăng ký nhiều processor cùng áp dụng lên một kiểu model, chẳng hạn một processor thêm link đến khách hàng, một processor thêm link thanh toán và một processor bổ sung hành động theo trạng thái đơn hàng. Khi đó, **thứ tự processor** quyết định thứ tự các bước hậu xử lý được thực hiện.
+In Spring HATEOAS, `RepresentationModelProcessor<T>` lets you enrich or adjust a representation after the controller or assembler creates the model. An application can register multiple processors that apply to the same model type—for example, one processor adds a customer link, another adds a payment link, and a third adds actions based on order status. In such cases, **processor ordering** determines the sequence in which those post-processing steps run.
 
-Spring HATEOAS sử dụng cơ chế ordering của Spring để sắp xếp các processor. Có thể khai báo thứ tự bằng annotation `@Order` hoặc triển khai `Ordered`. Giá trị order càng nhỏ thì processor được gọi càng sớm. Nếu thứ tự giữa các processor có ảnh hưởng đến kết quả, hãy khai báo các giá trị khác nhau và kiểm thử chuỗi xử lý thực tế.
+Spring HATEOAS uses Spring's ordering mechanism to sort processors. You can declare the order using the `@Order` annotation or by implementing `Ordered`. Smaller order values mean the processor runs earlier. If the order between processors affects the outcome, assign distinct values and test the actual processing chain.
 
-## 1. RepresentationModelProcessor hoạt động ở đâu?
+## 1. Where Does RepresentationModelProcessor Run?
 
-`RepresentationModelProcessor<T>` thuộc package `org.springframework.hateoas.server`. Kiểu `T` phải kế thừa `RepresentationModel<?>`. Interface có một phương thức:
+`RepresentationModelProcessor<T>` belongs to the `org.springframework.hateoas.server` package. Type `T` must extend `RepresentationModel<?>`. The interface has a single method:
 
 ```java
 public interface RepresentationModelProcessor<T extends RepresentationModel<?>> {
@@ -15,15 +15,15 @@ public interface RepresentationModelProcessor<T extends RepresentationModel<?>> 
 }
 ```
 
-Processor nhận một representation model, thực hiện bước hậu xử lý rồi trả về model để tiếp tục được serialize theo media type của response. Nó có thể thêm link, thay đổi dữ liệu representation hoặc trả về một instance khác cùng kiểu khai báo.
+A processor receives a representation model, performs a post-processing step, and returns the model so it can continue to be serialized into the response's media type. It can add links, alter representation data, or return another instance of the declared type.
 
-Trong tích hợp Spring MVC, Spring HATEOAS đăng ký cơ chế gọi các `RepresentationModelProcessor` phù hợp trên model controller trả về trước khi chuyển response cho bước serialize. Vì vậy, controller không cần gọi từng processor bằng tay.
+In Spring MVC integration, Spring HATEOAS registers a mechanism to invoke matching `RepresentationModelProcessor` beans on models returned by controllers before passing the response to serialization. As a result, controllers do not need to call each processor manually.
 
-Ví dụ, controller và assembler đã tạo `EntityModel<OrderRepresentation>` gồm dữ liệu đơn hàng và link `self`. Một processor riêng có thể thêm link đến thanh toán mà không đưa chi tiết `PaymentController` vào `OrderController` hoặc assembler đơn hàng.
+For example, the controller and assembler create an `EntityModel<OrderRepresentation>` containing order data and a `self` link. A separate processor can add a payment link without putting `PaymentController` details into `OrderController` or the order assembler.
 
-## 2. Processor chỉ áp dụng cho kiểu model phù hợp
+## 2. Processors Only Apply to Matching Model Types
 
-Generic type của processor xác định loại representation mà nó xử lý. Ví dụ:
+The processor's generic type specifies which representation type it handles. For example:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -37,17 +37,17 @@ class OrderProcessor
     @Override
     public EntityModel<OrderRepresentation> process(
             EntityModel<OrderRepresentation> model) {
-        // Bổ sung thông tin cho representation của OrderRepresentation.
+        // Enrich the representation of OrderRepresentation.
         return model;
     }
 }
 ```
 
-Processor này được đăng ký cho `EntityModel<OrderRepresentation>`. Nó không phải processor dùng chung cho mọi `EntityModel` bất kể kiểu content. Cơ chế của Spring HATEOAS phân tích generic type để chọn processor phù hợp với model đang được xử lý.
+This processor is registered for `EntityModel<OrderRepresentation>`. It is not a general processor for every `EntityModel` regardless of content type. Spring HATEOAS's mechanism inspects generic types to select processors matching the model being processed.
 
-Điều này có ý nghĩa khi một ứng dụng có nhiều representation khác nhau, ví dụ `EntityModel<OrderRepresentation>`, `EntityModel<CustomerRepresentation>` và `CollectionModel<EntityModel<OrderRepresentation>>`. Hãy khai báo generic type đúng với model cần hậu xử lý để tránh áp dụng logic của resource này sang resource khác.
+This matters when an application has multiple distinct representations, such as `EntityModel<OrderRepresentation>`, `EntityModel<CustomerRepresentation>`, and `CollectionModel<EntityModel<OrderRepresentation>>`. Declare the exact generic type for the model you want to post-process so logic for one resource is not applied to another.
 
-Trong các ví dụ bên dưới, `OrderRepresentation` là DTO được công bố trong response:
+In the examples below, `OrderRepresentation` is the DTO exposed in responses:
 
 ```java
 import java.util.UUID;
@@ -56,11 +56,11 @@ public record OrderRepresentation(UUID id, String status) {
 }
 ```
 
-Với `CollectionModel`, Java type erasure khiến runtime không phải lúc nào cũng biết kiểu phần tử từ generic declaration. Spring HATEOAS có thể xem các phần tử bên trong collection để xác định kiểu. Vì vậy, mặc định processor có thể không được gọi cho collection rỗng. Nếu cần xử lý cả collection rỗng, hãy cung cấp fallback type phù hợp với payload type mà processor khai báo, ví dụ `CollectionModel.empty(OrderRepresentation.class)` khi collection trực tiếp chứa `OrderRepresentation`, hoặc gọi `withFallbackType(...)` trên collection đã tạo.
+With `CollectionModel`, Java type erasure means the runtime cannot always determine the element type from a generic declaration alone. Spring HATEOAS can inspect the elements inside the collection to determine the type. Therefore, by default, a processor may not be invoked for an empty collection. If you need to process empty collections as well, supply a fallback type matching the payload type declared by the processor—such as `CollectionModel.empty(OrderRepresentation.class)` when the collection directly contains `OrderRepresentation`, or by calling `withFallbackType(...)` on the created collection.
 
-## 3. Khai báo thứ tự bằng @Order
+## 3. Declaring Order with @Order
 
-Cách đơn giản nhất là gắn `@Order` lên lớp processor:
+The simplest approach is placing `@Order` on the processor class:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -84,7 +84,7 @@ class OrderIdentityProcessor
 }
 ```
 
-Một processor khác có thể chạy sau:
+Another processor can run afterward:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -112,28 +112,28 @@ class OrderActionProcessor
 }
 ```
 
-Trong ví dụ, `OrderIdentityProcessor` có order `10` và được chạy trước `OrderActionProcessor` có order `20`. Mỗi processor nhận kết quả từ bước trước, nên processor thứ hai có thể quan sát model đã được processor thứ nhất bổ sung.
+In this example, `OrderIdentityProcessor` has order `10` and runs before `OrderActionProcessor` with order `20`. Each processor receives the result of the previous step, so the second processor observes the model already enriched by the first.
 
-Các class `OrderRepresentation` và cấu trúc URI là ví dụ minh họa. Ứng dụng thực tế nên tạo link từ mapping controller bằng `WebMvcLinkBuilder` hoặc `EntityLinks` khi phù hợp, thay vì ghép chuỗi URI cố định.
+The `OrderRepresentation` class and URI structure are illustrative examples. Real applications should build links from controller mappings using `WebMvcLinkBuilder` or `EntityLinks` where appropriate, rather than concatenating fixed URI strings.
 
-## 4. Quy tắc giá trị order
+## 4. Rules for Order Values
 
-Spring sử dụng thứ tự số để sắp xếp các processor:
+Spring uses numeric ordering to sort processors:
 
-| Giá trị | Ý nghĩa tương đối |
+| Value | Relative Meaning |
 | --- | --- |
-| `@Order(0)` | Ưu tiên chạy sớm hơn `@Order(10)` |
-| `@Order(10)` | Chạy trước `@Order(20)` |
-| `@Order(20)` | Chạy sau processor có giá trị nhỏ hơn |
-| Không khai báo order | Mặc định có độ ưu tiên thấp nhất (`Ordered.LOWEST_PRECEDENCE`) |
+| `@Order(0)` | Higher priority, runs earlier than `@Order(10)` |
+| `@Order(10)` | Runs before `@Order(20)` |
+| `@Order(20)` | Runs after processors with smaller values |
+| No order declared | Defaults to the lowest priority (`Ordered.LOWEST_PRECEDENCE`) |
 
-Giá trị nhỏ hơn có độ ưu tiên cao hơn và được xử lý trước. Giá trị lớn hơn được xử lý sau. Có thể để khoảng trống như `10`, `20`, `30` để dễ chèn processor mới vào giữa khi hệ thống phát triển.
+Smaller values have higher priority and run first. Larger values run later. You can leave gaps such as `10`, `20`, `30` to make it easy to insert new processors in between as the system evolves.
 
-Nếu nhiều processor có cùng order value, không nên dựa vào thứ tự đăng ký bean hoặc thứ tự tên class để suy ra thứ tự chạy. Khi kết quả phụ thuộc vào processor nào chạy trước, hãy gán các giá trị khác nhau. Nếu chúng độc lập, việc cùng mức ưu tiên có thể chấp nhận được, nhưng vẫn nên tránh tạo phụ thuộc ngầm.
+If multiple processors share the same order value, do not rely on bean registration order or class name alphabetical order to infer execution order. When the result depends on which processor runs first, assign different values. If they are independent, sharing a priority level is acceptable, though implicit dependencies should still be avoided.
 
-## 5. Dùng Ordered thay cho @Order
+## 5. Using Ordered Instead of @Order
 
-Ngoài annotation, processor có thể triển khai `org.springframework.core.Ordered` và trả về giá trị từ `getOrder()`:
+In addition to the annotation, a processor can implement `org.springframework.core.Ordered` and return a value from `getOrder()`:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -161,35 +161,35 @@ class OrderAuditProcessor
 }
 ```
 
-`Ordered` phù hợp khi giá trị ưu tiên cần được tính động hoặc được cung cấp bởi cấu hình của đối tượng. Với thứ tự cố định, `@Order` thường ngắn gọn và dễ đọc hơn.
+`Ordered` is suitable when the priority value must be computed dynamically or supplied by an object's configuration. For a fixed order, `@Order` is usually shorter and easier to read.
 
-Không cần triển khai đồng thời cả hai cách nếu không có lý do rõ ràng. Nếu một processor vừa triển khai `Ordered` vừa mang `@Order`, quy tắc ưu tiên của Spring có thể khiến giá trị từ `Ordered` được dùng trước metadata annotation. Hãy chọn một nguồn cấu hình order để tránh người đọc hiểu nhầm.
+Do not implement both mechanisms at once without a clear reason. If a processor both implements `Ordered` and carries `@Order`, Spring's precedence rules may cause the `Ordered` value to take precedence over annotation metadata. Pick a single source of order configuration to avoid confusing readers.
 
-## 6. Thứ tự áp dụng và kết quả của nhiều processor
+## 6. Execution Order and Combined Results of Multiple Processors
 
-Giả sử một representation được xử lý bởi ba processor:
+Suppose a representation is processed by three processors:
 
 ```mermaid
 flowchart TD
-    A[Controller / assembler tạo EntityModel] --> B[Processor order 10: thêm link history]
-    B --> C[Processor order 20: thêm link submit theo trạng thái]
-    C --> D[Processor order 30: thêm link audit]
-    D --> E[HAL serializer tạo response]
+    A[Controller / assembler creates EntityModel] --> B[Processor order 10: adds history link]
+    B --> C[Processor order 20: adds submit link by status]
+    C --> D[Processor order 30: adds audit link]
+    D --> E[HAL serializer builds response]
 ```
 
-Thứ tự này hữu ích khi một processor phụ thuộc vào kết quả của processor trước. Ví dụ:
+This ordering is useful when one processor depends on the output of an earlier one. For example:
 
-- Processor thứ nhất chuẩn hóa dữ liệu hoặc thêm link nền tảng.
-- Processor thứ hai kiểm tra model sau chuẩn hóa để quyết định thêm link hành động.
-- Processor thứ ba bổ sung link kiểm toán hoặc metadata dùng chung.
+- The first processor normalizes data or adds foundational links.
+- The second processor inspects the normalized model to decide whether to add action links.
+- The third processor adds audit links or shared metadata.
 
-Processor sau nhìn thấy cùng model đã được processor trước sửa đổi nếu các processor cùng chỉnh sửa instance đó. Nếu processor trả về một instance mới, processor sau nhận instance được trả về. Vì vậy, luôn trả về model đã xử lý; đừng chỉ sửa một object rồi trả về `null` hoặc một kiểu representation không tương thích.
+A later processor sees the model modified by an earlier one if they mutate the same instance. If a processor returns a new instance, the next processor receives that returned instance. Therefore, always return the processed model; do not mutate an object and return `null` or an incompatible representation type.
 
-Không nên tạo phụ thuộc phức tạp giữa nhiều processor. Nếu một bước chỉ có ý nghĩa khi bước khác đã chạy, hãy ghi rõ thứ tự, đặt các giá trị `@Order` riêng biệt và kiểm thử kết quả cuối. Nếu logic có quan hệ chặt chẽ và chỉ dùng cho một resource, có thể đặt chung trong assembler thay vì tách thành nhiều processor.
+Avoid creating complex dependencies across many processors. If a step only makes sense after another step has run, document the order explicitly, assign distinct `@Order` values, and test the final output. If logic is tightly coupled and only used for one resource, consider keeping it together in the assembler rather than splitting it across multiple processors.
 
-## 7. Đăng ký processor trong Spring
+## 7. Registering Processors in Spring
 
-Processor phải được Spring quản lý để hạ tầng Spring HATEOAS có thể phát hiện và gọi. Có thể dùng `@Component`:
+Processors must be managed by Spring so the Spring HATEOAS infrastructure can discover and invoke them. You can use `@Component`:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -214,9 +214,9 @@ class PaymentLinkProcessor
 }
 ```
 
-Hoặc đăng ký bằng `@Bean`:
+Or register via `@Bean`:
 
-Khi dùng cách này, bỏ `@Component` khỏi lớp `PaymentLinkProcessor` để Spring chỉ đăng ký một bean.
+When using this approach, remove `@Component` from `PaymentLinkProcessor` so Spring registers only one bean.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -234,24 +234,24 @@ class ModelProcessorConfiguration {
 }
 ```
 
-Chọn một cách đăng ký cho mỗi processor. Nếu một class vừa được component scan qua `@Component` vừa được tạo thêm bằng `@Bean`, có thể vô tình đăng ký hai instance và processor bị gọi hai lần.
+Choose one registration approach per processor. If a class is both component-scanned via `@Component` and created again via `@Bean`, you may accidentally register two instances and run the processor twice.
 
-## 8. Processor và assembler có trách nhiệm khác nhau
+## 8. Processors and Assemblers Have Different Responsibilities
 
-`RepresentationModelAssembler` và `RepresentationModelProcessor` đều có thể tác động đến representation, nhưng được dùng ở những giai đoạn và phạm vi khác nhau:
+`RepresentationModelAssembler` and `RepresentationModelProcessor` can both affect a representation, but they are used at different stages and scopes:
 
-| Thành phần | Vai trò chính | Phạm vi phù hợp |
+| Component | Primary Role | Appropriate Scope |
 | --- | --- | --- |
-| `RepresentationModelAssembler` | Chuyển domain object/DTO thành model và tạo link cơ bản | Logic biểu diễn riêng cho một loại resource |
-| `RepresentationModelProcessor` | Hậu xử lý model đã được tạo, bổ sung link hoặc điều chỉnh nội dung | Logic dùng chung, tích hợp ngang giữa nhiều controller hoặc resource |
+| `RepresentationModelAssembler` | Converts domain objects/DTOs into models and creates core links | Presentation logic specific to one resource type |
+| `RepresentationModelProcessor` | Post-processes already-created models, adds links, or adjusts content | Shared logic, cross-cutting integration across multiple controllers or resources |
 
-Ví dụ, assembler của đơn hàng có thể tạo `self`, `customer` và `items`. Một processor thanh toán có thể bổ sung link `payments` cho mọi `EntityModel<OrderRepresentation>` có trạng thái chờ thanh toán. Cách này giữ chi tiết thanh toán tách khỏi assembler đơn hàng.
+For example, the order assembler may create `self`, `customer`, and `items`. A payment processor can add a `payments` link to every `EntityModel<OrderRepresentation>` awaiting payment. This keeps payment details decoupled from the order assembler.
 
-Processor không nên thay thế service nghiệp vụ. Nó có thể đọc trạng thái có sẵn trong model hoặc dùng dependency để xác định link phù hợp, nhưng không nên thực hiện giao dịch như thanh toán, hủy hoặc xóa resource trong lúc response đang được dựng.
+Processors should not replace business services. They may read state already present in the model or use a dependency to determine appropriate links, but they should not execute transactions such as charging payments, cancelling, or deleting resources while building the response.
 
-## 9. Kiểm thử thứ tự processor
+## 9. Testing Processor Order
 
-Để kiểm tra thứ tự thực tế, có thể tạo một representation giữ danh sách các bước đã chạy:
+To verify actual execution order, you can create a representation that records the list of executed steps:
 
 ```java
 import java.util.ArrayList;
@@ -273,7 +273,7 @@ class ProcessorTraceModel extends RepresentationModel<ProcessorTraceModel> {
 }
 ```
 
-Hai processor thêm dấu vết theo thứ tự được khai báo:
+Two processors append trace markers in their declared order:
 
 ```java
 import org.springframework.core.annotation.Order;
@@ -303,7 +303,7 @@ class SecondTraceProcessor implements RepresentationModelProcessor<ProcessorTrac
 }
 ```
 
-Một controller test trả về model mới:
+A test controller returns a fresh model:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -319,7 +319,7 @@ class ProcessorProbeController {
 }
 ```
 
-Với Spring MVC và `MockMvc`, kiểm tra response chứa `steps` theo đúng thứ tự:
+With Spring MVC and `MockMvc`, verify the response contains `steps` in the expected order:
 
 ```java
 mockMvc.perform(get("/processor-probe"))
@@ -328,53 +328,53 @@ mockMvc.perform(get("/processor-probe"))
         .andExpect(jsonPath("$.steps[1]").value("second"));
 ```
 
-Đây là ví dụ minh họa; test thực tế cần các processor và controller được đăng ký trong cùng Spring test context, cùng các import Spring MVC/JUnit phù hợp. Điểm quan trọng là kiểm thử qua hạ tầng controller để xác nhận processor được tự động gọi, chứ không chỉ gọi từng `process(...)` thủ công.
+This is an illustrative example; real tests need the processors and controller registered in the same Spring test context along with the proper Spring MVC/JUnit imports. The key point is testing through the controller infrastructure to confirm processors are invoked automatically, rather than only calling `process(...)` manually.
 
-## 10. Những trường hợp cần kiểm thử thêm
+## 10. Additional Cases to Test
 
-- Processor có generic type phù hợp được gọi cho model mục tiêu.
-- Processor dành cho một kiểu model không bị áp dụng nhầm cho kiểu khác.
-- Giá trị `@Order` thấp hơn được thực thi trước giá trị cao hơn.
-- Processor không khai báo order không được dùng làm bước có phụ thuộc thứ tự rõ ràng.
-- Nhiều processor cùng thay đổi relation không tạo link trùng ngoài ý muốn.
-- Processor sau nhận đúng model do processor trước trả về.
-- Processor trả về đúng kiểu model khai báo.
-- Collection rỗng được xử lý đúng nếu processor nhắm đến `CollectionModel`; cung cấp fallback type khi cần suy ra kiểu phần tử.
-- Processor chỉ thêm link khi điều kiện representation phù hợp.
-- Response cuối cùng serialize đúng content, link và media type.
+- Processors with matching generic types are invoked for the target model.
+- A processor for one model type is not mistakenly applied to another type.
+- Lower `@Order` values execute before higher values.
+- Unordered processors are not relied upon for steps with explicit ordering dependencies.
+- Multiple processors modifying relations do not create unintended duplicate links.
+- Subsequent processors receive the exact model returned by previous processors.
+- Processors return the exact declared model type.
+- Empty collections are handled properly if a processor targets `CollectionModel`; supply a fallback type when element type inference is needed.
+- Processors only add links when representation conditions are met.
+- The final response serializes content, links, and media type accurately.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-**Cho rằng thứ tự bean đăng ký là thứ tự processor:** Spring dùng ordering metadata để sắp xếp processor. Hãy khai báo `@Order` hoặc `Ordered` khi trình tự có ý nghĩa.
+**Assuming bean registration order equals processor order:** Spring uses ordering metadata to sort processors. Declare `@Order` or `Ordered` when sequence matters.
 
-**Đảo ngược ý nghĩa giá trị:** `@Order(10)` chạy trước `@Order(20)`, không phải sau. Số càng nhỏ thì độ ưu tiên càng cao.
+**Reversing the meaning of order values:** `@Order(10)` runs before `@Order(20)`, not after. Smaller numbers mean higher priority.
 
-**Dùng cùng order value cho các bước phụ thuộc:** nếu hai processor có cùng giá trị, không nên dựa vào thứ tự tương đối. Hãy gán các giá trị khác nhau.
+**Using the same order value for dependent steps:** if two processors share the same value, do not rely on relative ordering. Assign distinct values.
 
-**Nghĩ mọi processor đều chạy với mọi representation:** generic type quyết định phạm vi áp dụng. Khai báo đúng `EntityModel<T>` hoặc `CollectionModel<T>`.
+**Thinking every processor runs for every representation:** generic type determines applicability scope. Declare the exact `EntityModel<T>` or `CollectionModel<T>`.
 
-**Quên trả về model:** phương thức `process(...)` phải trả representation đã xử lý để pipeline tiếp tục.
+**Forgetting to return the model:** `process(...)` must return the processed representation so the pipeline can continue.
 
-**Đăng ký processor hai lần:** component scan và `@Bean` cùng tạo một processor có thể khiến logic chạy lặp. Chỉ đăng ký một instance.
+**Registering a processor twice:** component scanning via `@Component` combined with a `@Bean` method can run the logic twice. Register only a single instance.
 
-**Dùng processor thay cho logic nghiệp vụ:** processor nên tập trung hậu xử lý representation. Giao dịch và kiểm tra điều kiện nghiệp vụ thuộc service/domain.
+**Using processors in place of business logic:** processors should focus on post-processing representations. Transactions and business rule checks belong in the service/domain layer.
 
-## 12. Checklist thiết kế thứ tự processor
+## 12. Processor Ordering Design Checklist
 
-- Xác định chính xác kiểu representation mà từng processor xử lý.
-- Đăng ký processor như một Spring bean.
-- Dùng `@Order` cho thứ tự cố định hoặc `Ordered` cho thứ tự được tính từ code.
-- Nhớ rằng số nhỏ chạy trước và giá trị mặc định là `Ordered.LOWEST_PRECEDENCE`.
-- Dùng giá trị order riêng biệt khi các bước phụ thuộc nhau.
-- Giữ processor độc lập khi có thể; gom logic phụ thuộc chặt vào cùng assembler hoặc processor.
-- Trả về đúng kiểu model sau khi xử lý.
-- Xử lý trường hợp collection rỗng bằng fallback type khi cần.
-- Kiểm thử thứ tự qua Spring MVC integration và kiểm tra representation sau cùng.
-- Tránh đăng ký trùng processor và tránh side effect nghiệp vụ trong bước dựng response.
+- Identify the exact representation type each processor handles.
+- Register each processor as a Spring bean.
+- Use `@Order` for fixed ordering or `Ordered` for programmatically computed ordering.
+- Remember that smaller numbers run first and the default value is `Ordered.LOWEST_PRECEDENCE`.
+- Use distinct order values when steps depend on one another.
+- Keep processors independent when possible; group tightly coupled logic into the same assembler or processor.
+- Return the proper model type after processing.
+- Handle empty collections with a fallback type when necessary.
+- Test ordering via Spring MVC integration and verify the final representation.
+- Avoid duplicate processor registrations and business side effects during response assembly.
 
-Thứ tự processor giúp tổ chức các bước hậu xử lý hypermedia theo một chuỗi có thể dự đoán. Khi chọn đúng generic type, đăng ký mỗi processor một lần và dùng `@Order` hoặc `Ordered` một cách rõ ràng, ứng dụng có thể bổ sung link xuyên suốt nhiều resource mà vẫn kiểm soát được kết quả representation trước khi serialize.
+Processor ordering helps organize hypermedia post-processing steps into a predictable sequence. By choosing the right generic type, registering each processor once, and using `@Order` or `Ordered` explicitly, an application can add links across multiple resources while maintaining control over the representation before serialization.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference — Representation Model Processors](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#representation-model-processors)
 - [RepresentationModelProcessor API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelProcessor.html)

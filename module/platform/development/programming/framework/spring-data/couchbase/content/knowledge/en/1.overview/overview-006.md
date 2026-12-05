@@ -1,49 +1,49 @@
-# Ánh xạ đối tượng khác gì ORM và persistence context của JPA?
+# How Object Mapping Differs from JPA ORM and Persistence Context
 
-## 1. Mục tiêu và câu hỏi trọng tâm
+## 1. Objectives and Core Question
 
-Khi chuyển từ **Spring Data JPA** sang **Spring Data Couchbase**, lập trình viên dễ nhận ra các khái niệm quen thuộc: entity Java, `@Id`, `@Version`, Repository, `save` và `findById`. Tuy nhiên, **cú pháp giống nhau không có nghĩa vòng đời đối tượng và cách lưu thay đổi giống nhau**.
+When moving from **Spring Data JPA** to **Spring Data Couchbase**, developers immediately recognize familiar elements: Java entities, `@Id`, `@Version`, Repositories, `save`, and `findById`. However, **similar syntax does not mean identical object lifecycles or change-persistence behavior**.
 
-Trong JPA, ORM ánh xạ Java object với bảng/hàng và hoạt động cùng **persistence context**: một vùng quản lý các entity đang được theo dõi, hỗ trợ identity map, dirty checking và đồng bộ thay đổi thông qua flush. Spring Data Couchbase ánh xạ Java object với **JSON document** và dựa trên Couchbase Java SDK; một entity vừa đọc bằng Repository thường là đối tượng Java bình thường, **không tự động được theo dõi để ghi lại mọi thay đổi**.
+In JPA, ORM maps Java objects to tables/rows and works alongside a **persistence context**: a managed scope tracking active entities, providing an identity map, dirty checking, and change synchronization on flush. Spring Data Couchbase maps Java objects to **JSON documents** on top of the Couchbase Java SDK; an entity just read from a Repository is an ordinary Java object and **is not automatically tracked to persist every field mutation**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **Object–Relational Mapping (ORM)** và **Object–Document Mapping (ODM)** trong Couchbase.
-- Phân biệt vòng đời entity JPA `managed` / `detached` với vòng đời entity ở Spring Data Couchbase.
-- Hiểu vì sao ở JPA có dirty checking/flush, còn khi sửa document qua Spring Data Couchbase thường phải **gọi thao tác lưu rõ ràng**.
-- So sánh quan hệ bảng và JSON lồng nhau; truy cập theo key và SQL++ so với SQL quan hệ.
-- Chọn chiến lược CAS, TTL, chỉ mục, transaction và API reactive mà không mang các giả định của JPA sang Couchbase.
+- Explain the difference between **Object–Relational Mapping (ORM)** and **Object–Document Mapping (ODM)** in Couchbase.
+- Distinguish JPA's `managed` / `detached` entity lifecycle from entity lifecycles in Spring Data Couchbase.
+- Understand why JPA has dirty checking/flush, whereas modifying a document via Spring Data Couchbase generally requires **an explicit save operation**.
+- Compare relational table associations with nested JSON, and key-based access plus SQL++ with relational SQL.
+- Choose CAS, TTL, index, transaction, and reactive API strategies without carrying JPA assumptions into Couchbase.
 
-Bài học thuộc chương **Tổng quan** của module **SPRING_DATA_COUCHBASE**, đặt nền cho việc xây tầng truy cập Couchbase bằng document mapping, Repository, CouchbaseTemplate và SQL++.
+This lesson belongs to the **Overview** chapter of the **SPRING_DATA_COUCHBASE** module, laying the groundwork for building a Couchbase data access layer with document mapping, Repositories, `CouchbaseTemplate`, and SQL++.
 
-## 2. ORM và object–document mapping: cùng ánh xạ, khác mô hình dữ liệu
+## 2. ORM vs. Object–Document Mapping: Both Map Objects, Different Data Models
 
-**ORM** thường ánh xạ một đồ thị đối tượng Java sang mô hình quan hệ gồm bảng, hàng, khóa chính, khóa ngoại và quan hệ. Với JPA, `@Entity` có thể ánh xạ tới một bảng; `@ManyToOne` hoặc `@OneToMany` mô tả association giữa các entity. ORM xử lý nhiều chi tiết chuyển đổi giữa object và relational model.
+**ORM** typically maps a Java object graph to a relational model of tables, rows, primary keys, foreign keys, and relationships. In JPA, `@Entity` can map to a table; `@ManyToOne` or `@OneToMany` describes associations between entities. ORM handles the translation details between objects and the relational model.
 
-**Object–Document Mapping** của Spring Data Couchbase ánh xạ object Java sang document JSON được truy cập bằng **document ID** trong một collection thuộc bucket/scope. Document có thể chứa object hoặc array lồng nhau ngay trong cùng body JSON.
+Spring Data Couchbase's **Object–Document Mapping** maps Java objects to JSON documents accessed by **document ID** inside a collection under a bucket/scope. A document can contain nested objects or arrays right inside the same JSON body.
 
-| Góc nhìn | Spring Data JPA / ORM | Spring Data Couchbase / document mapping |
+| Perspective | Spring Data JPA / ORM | Spring Data Couchbase / Document Mapping |
 | --- | --- | --- |
-| Đơn vị lưu dữ liệu phổ biến | Hàng của bảng | JSON document có khóa riêng |
-| Nhận diện | Khóa chính (primary key) | Document ID metadata trong collection |
-| Mô hình liên kết | Khóa ngoại, JOIN, association mapping | Embed dữ liệu hoặc tham chiếu ID do ứng dụng thiết kế; SQL++ cũng hỗ trợ JOIN theo điều kiện phù hợp |
-| Mapping Java | `@Entity`, `@Table`, `@Column`… | `@Document`, `@Id`, `@Field`… |
-| API đặc trưng | `EntityManager`, JPA Repository | Couchbase Repository, `CouchbaseTemplate` |
-| Cơ chế truy cập phổ biến | SQL qua JDBC/JPA provider | KV theo ID, SQL++ qua Query/Index Service |
-| Theo dõi thay đổi của object đã đọc | Có với entity đang `managed` trong persistence context | Không có persistence context JPA và dirty checking tương ứng |
-| Concurrency | JPA `@Version` thường dùng version column | Spring Data Couchbase `@Version` gắn với CAS metadata |
-| Giao dịch | JPA flush/persistence context gắn với transaction manager | Couchbase có khả năng transaction riêng; không có dirty checking JPA nhờ transaction |
-| Tính linh hoạt schema | Schema quan hệ và migrations | Document JSON có thể có field khác nhau; vẫn cần quản lý schema evolution |
+| Typical storage unit | Table row | JSON document with its own key |
+| Identity | Primary key | Metadata Document ID within a collection |
+| Relationship model | Foreign keys, JOINs, association mapping | Embed data or reference by application-designed IDs; SQL++ also supports JOINs under appropriate conditions |
+| Java mapping | `@Entity`, `@Table`, `@Column`… | `@Document`, `@Id`, `@Field`… |
+| Typical APIs | `EntityManager`, JPA Repository | Couchbase Repository, `CouchbaseTemplate` |
+| Common access mechanism | SQL via JDBC/JPA provider | KV by ID, SQL++ via Query/Index Service |
+| Tracking changes on loaded objects | Yes, for `managed` entities in persistence context | No JPA persistence context or corresponding dirty checking |
+| Concurrency | JPA `@Version` typically uses a version column | Spring Data Couchbase `@Version` binds to CAS metadata |
+| Transactions | JPA flush/persistence context tied to transaction manager | Couchbase has its own transaction model; no JPA dirty checking via transactions |
+| Schema flexibility | Relational schema and migrations | JSON documents can vary in fields; schema evolution still must be managed |
 
-Điểm không nên kết luận quá mức: **Couchbase có SQL++ và hỗ trợ JOIN**, nên “document database thì không có truy vấn” là sai. Khác biệt quan trọng là cách thiết kế dữ liệu, đường truy cập và vòng đời của các Java object được framework quản lý.
+Do not overgeneralize: **Couchbase has SQL++ and supports JOINs**, so claiming "document databases have no queries" is wrong. The key difference lies in data modeling, access paths, and the lifecycle of framework-managed Java objects.
 
-## 3. Một nghiệp vụ: hai cách biểu diễn dữ liệu
+## 3. One Business Domain: Two Ways to Represent Data
 
-Giả sử hệ thống lưu hồ sơ khách hàng cùng một vài tùy chọn hiển thị và danh sách địa chỉ.
+Suppose a system stores a customer profile along with display preferences and a list of addresses.
 
-### 3.1. Trong cơ sở dữ liệu quan hệ
+### 3.1. In a Relational Database
 
-Có thể thiết kế ba bảng:
+You might design three tables:
 
 ~~~text
 customers
@@ -64,11 +64,11 @@ customer_preferences
   theme
 ~~~
 
-Một đối tượng `Customer` có thể liên kết `addresses` và `preferences` bằng các association JPA. Khi cần hiển thị trang hồ sơ, ORM phải tổ chức việc đọc các bảng phù hợp qua JOIN hoặc các truy vấn phụ tùy fetch strategy.
+A `Customer` object can link `addresses` and `preferences` via JPA associations. When rendering a profile page, the ORM coordinates reading the relevant tables via JOINs or secondary queries depending on fetch strategy.
 
-### 3.2. Trong Couchbase
+### 3.2. In Couchbase
 
-Một lựa chọn là lưu toàn bộ dữ liệu có vòng đời gần nhau vào JSON document trong `shop.crm.customers`, metadata ID `customer::c-1001`:
+One option is storing data with tightly coupled lifecycles in one JSON document under `shop.crm.customers`, with metadata ID `customer::c-1001`:
 
 ~~~json
 {
@@ -86,34 +86,34 @@ Một lựa chọn là lưu toàn bộ dữ liệu có vòng đời gần nhau v
 }
 ~~~
 
-Trong ví dụ này, document key nằm **ngoài JSON body**. Spring Data Couchbase ánh xạ trường Java có `@Id` thành metadata ID; không nên nhầm với một field `"id"` tình cờ có trong JSON.
+In this example, the document key lives **outside the JSON body**. Spring Data Couchbase maps the Java field annotated with `@Id` to the metadata ID; do not confuse it with an `"id"` field that happens to appear inside JSON.
 
 ~~~mermaid
 flowchart TB
     A["Java Customer object"] --> B{"Mapping?"}
     B -->|JPA ORM| C["customers row"]
-    C --> D["customer_addresses rows qua FK"]
-    C --> E["customer_preferences row qua FK"]
-    B -->|Spring Data Couchbase| F["Một JSON document"]
+    C --> D["customer_addresses rows via FK"]
+    C --> E["customer_preferences row via FK"]
+    B -->|Spring Data Couchbase| F["One JSON document"]
     F --> G["preferences object"]
     F --> H["addresses array"]
     F --> I["Document ID metadata"]
 ~~~
 
-Embed giúp đọc cùng lúc các phần thường dùng chung, nhưng không phù hợp với mọi dữ liệu. Ví dụ, **tất cả đơn hàng lịch sử** của một khách hàng có thể tăng không giới hạn; không nên nhồi toàn bộ vào một document hồ sơ. Khi quan hệ có vòng đời độc lập hoặc khối lượng lớn, tách thành document riêng và tham chiếu bằng ID thường dễ vận hành hơn.
+Embedding lets you read co-accessed parts together, but it does not fit all data. For example, **all historical orders** of a customer can grow without bound; do not stuff them all into one profile document. When related items have independent lifecycles or high cardinality, splitting them into separate documents referenced by ID is usually easier to operate.
 
-## 4. Persistence context của JPA thực sự làm gì?
+## 4. What Does a JPA Persistence Context Actually Do?
 
-**Persistence context** là môi trường quản lý một tập entity instance theo định danh trong phạm vi quản lý của JPA `EntityManager`. Nó có các đặc tính thường gặp:
+A **persistence context** is an environment that manages a set of entity instances by identity within the scope of a JPA `EntityManager`. Its typical characteristics include:
 
-1. **Identity map:** trong cùng persistence context, khi lấy cùng một entity theo primary key qua các thao tác phù hợp, JPA bảo đảm identity của managed entity.
-2. **Managed state:** entity được đưa vào context có trạng thái được JPA theo dõi.
-3. **Dirty checking:** khi thuộc tính của managed entity thay đổi, provider phát hiện khác biệt để phát lệnh cập nhật khi flush.
-4. **Flush:** đồng bộ thay đổi pending từ persistence context xuống database vào những thời điểm theo quy tắc flush mode/transaction.
-5. **Lifecycle transitions:** entity có thể `new`, `managed`, `detached`, `removed`. `persist`, `merge`, `detach`, `remove` tương tác với trạng thái này.
-6. **Association handling:** JPA có thể xử lý cascading, fetch strategy và lazy proxies theo mapping và phạm vi persistence context.
+1. **Identity map:** within the same persistence context, fetching the same entity by primary key through standard operations guarantees Java object identity for the managed entity.
+2. **Managed state:** entities attached to the context have their state tracked by JPA.
+3. **Dirty checking:** when properties of a managed entity change, the provider detects differences and emits update statements on flush.
+4. **Flush:** synchronizes pending changes from the persistence context to the database at points governed by flush mode and transaction boundaries.
+5. **Lifecycle transitions:** an entity can be `new`, `managed`, `detached`, or `removed`. `persist`, `merge`, `detach`, and `remove` operate on these states.
+6. **Association handling:** JPA can handle cascading, fetch strategies, and lazy proxies based on mappings and persistence context scope.
 
-Ví dụ đơn giản với Spring Data JPA:
+Simple example with Spring Data JPA:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -169,18 +169,18 @@ public class JpaCustomerService {
 
         customer.setEmail(newEmail);
 
-        // Không nhất thiết gọi repository.save(customer):
-        // customer đang managed trong persistence context.
-        // JPA provider dirty-check và flush thay đổi.
+        // Not strictly necessary to call repository.save(customer):
+        // customer is managed in the persistence context.
+        // The JPA provider dirty-checks and flushes the change.
     }
 }
 ~~~
 
-Trong đoạn code, `@Transactional` thiết lập một phạm vi transaction có hỗ trợ JPA persistence context phù hợp. Sau `findById`, `customer` là managed entity trong context đó. Việc gọi setter thay đổi trạng thái managed; khi flush (thường trước khi transaction hoàn tất), JPA provider có thể phát lệnh `UPDATE`.
+In this snippet, `@Transactional` establishes a transaction scope backed by an active JPA persistence context. After `findById`, `customer` is a managed entity within that context. Calling the setter alters managed state; upon flush (typically before transaction commit), the JPA provider can issue an `UPDATE`.
 
-**Giới hạn cần hiểu:** Không phải mọi Java object kiểu `@Entity` luôn được tự động lưu. Nếu entity đã `detached` hoặc bạn sửa một object được tạo ngoài persistence context, thay đổi không được dirty checking theo cách trên. `save` của Spring Data JPA vẫn có vai trò với entity mới/đã detach tùy trường hợp.
+**Boundary to understand:** Not every `@Entity` Java object is automatically saved. If an entity is `detached` or you mutate an object constructed outside the persistence context, changes are not dirty-checked this way. Spring Data JPA's `save` still matters for new/detached entities depending on the case.
 
-### 4.1. Dirty checking khác với một lần gọi update
+### 4.1. Dirty Checking Differs from an Immediate Update Call
 
 ~~~mermaid
 sequenceDiagram
@@ -188,28 +188,28 @@ sequenceDiagram
     participant PC as JPA Persistence Context
     participant DB as RDBMS
     S->>PC: findById(id)
-    PC->>DB: SELECT nếu cần
+    PC->>DB: SELECT if needed
     DB-->>PC: Row
     PC-->>S: Managed entity
     S->>S: customer.setEmail(...)
-    Note over PC: Theo dõi trạng thái / dirty checking
-    S->>PC: Hoàn tất transaction / flush
-    PC->>DB: UPDATE khi có thay đổi cần ghi
+    Note over PC: State tracking / dirty checking
+    S->>PC: End transaction / flush
+    PC->>DB: UPDATE when changes need to be written
 ~~~
 
-Không nên suy rằng Java setter gọi SQL ngay. Thường JPA gom hoặc trì hoãn thao tác đến flush; hành vi cụ thể tùy provider và cấu hình flush mode. Việc dùng transaction và persistence context cũng không đồng nghĩa mọi bài toán cập nhật đồng thời tự động an toàn: cần isolation, locking và ràng buộc dữ liệu phù hợp.
+Never assume a Java setter immediately fires SQL. JPA typically batches or defers writes until flush; exact timing depends on the provider and flush mode. Likewise, using transactions and a persistence context does not automatically make all concurrent updates safe: appropriate isolation, locking, and database constraints are still required.
 
-## 5. Spring Data Couchbase không có persistence context kiểu JPA
+## 5. Spring Data Couchbase Has No JPA-Style Persistence Context
 
-Với Spring Data Couchbase, thao tác đọc document chuyển JSON thành Java object; object nhận được **không được JPA EntityManager theo dõi**. Do đó:
+In Spring Data Couchbase, reading a document deserializes JSON into a Java object; the returned object **is not tracked by a JPA EntityManager**. Consequently:
 
-- Đổi một field của object đã đọc **không tự ghi trở lại Couchbase**.
-- Không có vòng đời `managed/detached` của JPA cho object Couchbase thông thường.
-- Không có identity map cấp persistence context bảo đảm hai lần đọc cùng key trả đúng một Java instance.
-- Không có `flush()` kiểu JPA để tự gom các object đã sửa rồi đồng bộ toàn bộ lúc transaction kết thúc.
-- Annotation `@Transactional` **không tự đem dirty checking của JPA sang Couchbase**, kể cả khi một transaction Couchbase đã được cấu hình.
+- Mutating a field on a loaded object **does not automatically write back to Couchbase**.
+- There is no JPA `managed/detached` lifecycle for ordinary Couchbase entities.
+- There is no persistence-context identity map guaranteeing that two reads of the same key return the exact same Java instance.
+- There is no JPA-style `flush()` collecting modified objects to sync at transaction end.
+- The `@Transactional` annotation **does not bring JPA dirty checking to Couchbase**, even when Couchbase transactions are configured.
 
-Ví dụ entity cho Spring Data Couchbase:
+Entity example for Spring Data Couchbase:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -281,15 +281,15 @@ public class CouchbaseCustomerService {
 
         customer.setEmail(newEmail);
 
-        // Thao tác ghi explicit: cần gọi save.
+        // Explicit write operation: must call save.
         return repository.save(customer);
     }
 }
 ~~~
 
-**Điểm quyết định là `repository.save(customer)`**. Nếu service chỉ gọi `customer.setEmail(newEmail)` rồi trả về mà không lưu, bộ nhớ Java đã đổi nhưng Couchbase không tự nhận biết thay đổi để ghi. Khi muốn update có điều kiện, sử dụng CAS/optimistic locking hoặc operation cụ thể phù hợp.
+**The decisive step is `repository.save(customer)`**. If the service calls `customer.setEmail(newEmail)` and returns without saving, Java memory changed, yet Couchbase has no awareness of the mutation to persist it. For conditional updates, use CAS/optimistic locking or an appropriate specific operation.
 
-Sơ đồ vòng đời tối giản:
+Minimal lifecycle diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -301,45 +301,45 @@ sequenceDiagram
     DB-->>R: JSON + metadata (CAS)
     R-->>S: CustomerDocument POJO
     S->>S: setEmail(newEmail)
-    Note over S: Chưa có ghi dữ liệu
+    Note over S: No database write yet
     S->>R: save(customer)
-    R->>DB: KV write theo mapping/version
-    DB-->>R: Kết quả ghi
-    R-->>S: Entity kết quả
+    R->>DB: KV write per mapping/version
+    DB-->>R: Write result
+    R-->>S: Resulting entity
 ~~~
 
-Khi Spring Data ánh xạ entity, có thể xuất hiện metadata phân biệt loại object (ví dụ field `_class` tùy cấu hình). Đây không phải tính năng dirty checking. Cả Repository và `CouchbaseTemplate` sử dụng cơ chế mapping trên các thao tác tương ứng.
+When Spring Data maps an entity, type-discriminator metadata (such as a `_class` field depending on configuration) may appear. This is not dirty checking. Both Repository and `CouchbaseTemplate` apply this mapping mechanism on their respective operations.
 
-## 6. Năm khác biệt dễ gây lỗi khi chuyển từ JPA sang Couchbase
+## 6. Five Differences That Cause Bugs When Moving from JPA to Couchbase
 
-| Giả định mang từ JPA | Điều xảy ra với Couchbase | Cách viết đúng hơn |
+| Assumption Carried from JPA | What Happens in Couchbase | Better Practice |
 | --- | --- | --- |
-| “Đã sửa entity trong transaction thì tự lưu” | Không có JPA persistence context/dirty checking | Gọi `save` hoặc operation update cụ thể |
-| “Đọc cùng ID hai lần luôn là cùng object trong Unit of Work” | Không có identity map JPA mặc định | Đừng dựa vào tham chiếu Java trùng nhau; thiết kế cache riêng nếu cần |
-| “`@OneToMany` sẽ tự JOIN/lazy load” | Không có association handling giống JPA | Embed hoặc tham chiếu ID; thiết kế truy cập bằng KV/SQL++ |
-| “`@Version` là một cột version tăng số” | Trong Couchbase version liên quan tới CAS metadata | Hiểu rõ CAS và xử lý optimistic locking |
-| “`@Transactional` đương nhiên bao mọi `save` trong một đơn vị JPA” | Transaction semantics khác; không có JPA flush | Kiểm tra khả năng transaction của stack và thiết kế ranh giới rõ |
-| “Đã query được bằng ID thì lọc theo field cũng không cần index” | KV và SQL++ là hai đường truy cập khác nhau | Thiết kế secondary index cho query theo field |
-| “Vừa save xong, query index chắc chắn thấy ngay” | Secondary index có thể cập nhật trễ | Cấu hình query consistency theo yêu cầu |
+| "Modifying an entity inside a transaction saves automatically" | No JPA persistence context/dirty checking | Call `save` or an explicit update operation |
+| "Reading the same ID twice always returns the same object in a Unit of Work" | No default JPA identity map | Do not rely on Java reference equality; design explicit caching if needed |
+| "`@OneToMany` will automatically JOIN/lazy-load" | No JPA-style association handling | Embed or reference IDs; design KV/SQL++ access paths |
+| "`@Version` is an incrementing numeric version column" | In Couchbase, version ties to CAS metadata | Understand CAS and handle optimistic locking |
+| "`@Transactional` wraps every `save` into a JPA-like unit" | Different transaction semantics; no JPA flush | Check stack transaction support and define clear boundaries |
+| "If lookup by ID works, filtering by fields needs no index" | KV and SQL++ are separate access paths | Design secondary indexes for field queries |
+| "Right after `save`, index queries definitely see it immediately" | Secondary indexes can lag behind writes | Configure query consistency to match requirements |
 
-Những nhầm lẫn này thường gây ra **mất cập nhật**, truy vấn chậm, dữ liệu không phản ánh thay đổi hoặc một hành vi transaction khác mong đợi.
+These misconceptions frequently cause **lost updates**, slow queries, stale search views, or unexpected transaction behavior.
 
-## 7. Quan hệ và aggregate: không nên sao chép nguyên mapping JPA
+## 7. Relationships and Aggregates: Do Not Copy JPA Mappings Verbatim
 
-Trong JPA, một quan hệ có thể được biểu diễn bằng annotation, ví dụ:
+In JPA, a relationship can be expressed via annotations such as:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private CustomerJpa customer;
 ~~~
 
-Một association như vậy có thể được JPA provider giải quyết khi cần trong persistence context, tùy cách tải và trạng thái kết nối. Nếu code chạm thuộc tính lazy sau khi context đã đóng, có thể gặp lỗi hoặc cần fetch strategy khác. Đây là phần cốt lõi của ORM quan hệ.
+Such an association can be resolved on demand by the JPA provider inside a persistence context, depending on fetch settings and connection state. Touching a lazy property after the context closes can fail or require a different fetch strategy. That is central to relational ORM.
 
-Với Couchbase, bạn phải quyết định ranh giới document: dữ liệu nào **nên nằm chung** để đọc/cập nhật cùng nhau, dữ liệu nào **nên tách riêng** và tham chiếu bằng document ID.
+In Couchbase, you decide document boundaries: which data **belongs together** for co-reading/co-updating, and which data **should be split** and referenced by document ID.
 
-### 7.1. Embed khi các phần thường được đọc và thay đổi cùng nhau
+### 7.1. Embed When Parts Are Read and Updated Together
 
-Ví dụ giỏ hàng theo ID `cart::customer-42`:
+Example cart under ID `cart::customer-42`:
 
 ~~~json
 {
@@ -352,13 +352,13 @@ Ví dụ giỏ hàng theo ID `cart::customer-42`:
 }
 ~~~
 
-Màn hình giỏ hàng có thể lấy toàn bộ dữ liệu bằng một KV get. Các dòng `items` thường thuộc một aggregate cập nhật cùng giỏ; embed thường tự nhiên nếu số phần tử có giới hạn.
+The cart screen can fetch all needed data with one KV get. `items` belong to one aggregate updated alongside the cart; embedding feels natural when item counts stay bounded.
 
-**Đổi lại:** khi nhiều tab cùng cập nhật một document, cần giải quyết contention. Document phình to khi danh sách không giới hạn có thể làm tăng chi phí đọc/ghi.
+**Trade-off:** when multiple browser tabs update one document concurrently, contention must be resolved. Bloated documents with unbounded arrays increase read/write overhead.
 
-### 7.2. Tham chiếu ID khi vòng đời độc lập
+### 7.2. Reference by ID When Lifecycles Are Independent
 
-Ví dụ tài khoản khách hàng có hàng chục nghìn đơn hàng theo thời gian. Thay vì embed lịch sử đơn hàng vào document khách hàng, mỗi đơn hàng có ID riêng:
+Suppose a customer account accumulates tens of thousands of orders over time. Instead of embedding order history inside the customer document, each order gets its own ID:
 
 ~~~json
 {
@@ -369,7 +369,7 @@ Ví dụ tài khoản khách hàng có hàng chục nghìn đơn hàng theo th�
 }
 ~~~
 
-Metadata key của document đơn hàng có thể là `order::ord-2049`. Trường `customerId` giúp query các đơn của khách hàng, nhưng bản thân nó **không phải một ràng buộc khóa ngoại do Couchbase tự thực thi**. Nếu cần list đơn theo khách hàng, thường dùng SQL++ với index phù hợp.
+The order document's metadata key might be `order::ord-2049`. The `customerId` field allows querying a customer's orders, though it is **not a foreign-key constraint enforced automatically by Couchbase**. Listing orders by customer typically uses SQL++ with an appropriate index.
 
 ~~~sql
 SELECT META(o).id AS documentId, o.customerId, o.createdAt, o.status
@@ -379,34 +379,34 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Index khởi đầu minh họa:
+Illustrative starter index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_date
 ON `shop`.`sales`.`orders`(customerId, createdAt DESC);
 ~~~
 
-Cú pháp và query plan cuối cùng cần xác nhận theo phiên bản Couchbase, dữ liệu và workload. Query sinh bởi Spring Data có thể bổ sung điều kiện phân biệt loại entity và projection riêng.
+Final syntax and query plans should be verified against your Couchbase version, data, and workload. Queries generated by Spring Data may add entity-type predicates and specific projections.
 
-### 7.3. Vì sao nên thiết kế từ access pattern?
+### 7.3. Why Design from Access Patterns?
 
-| Nhu cầu | Quan hệ/ORM thường nghĩ đến | Document modeling thường cân nhắc |
+| Need | Relational/ORM Instinct | Document Modeling Consideration |
 | --- | --- | --- |
-| Xem chi tiết đơn cùng dòng hàng | JOIN/fetch hàng và order items | Embed item snapshot có giới hạn |
-| Liệt kê đơn theo khách hàng và ngày | SQL filter, join/index | SQL++ + index theo `customerId`/`createdAt` |
-| Thay địa chỉ hiện tại của người dùng | UPDATE bảng địa chỉ | Update document hồ sơ |
-| Giữ địa chỉ giao hàng lịch sử | Tham chiếu/snapshot theo model | Embed snapshot vào document đơn |
-| Dữ liệu tăng liên tục | Bảng con riêng | Document riêng, tham chiếu và phân trang |
+| View order details with line items | JOIN/fetch order and order items | Embed bounded item snapshots |
+| List orders by customer and date | SQL filter, join/index | SQL++ + index on `customerId`/`createdAt` |
+| Change user's current address | UPDATE address table | Update profile document |
+| Preserve historical shipping address | Reference/snapshot per model | Embed snapshot inside order document |
+| Continuously growing data | Separate child table | Separate documents, ID references, and pagination |
 
-Document modeling không nhất thiết “đơn giản hơn ORM” trong mọi trường hợp. Nó chuyển trọng tâm sang **đường đọc/ghi, kích thước document, cập nhật đồng thời và tính nhất quán** thay vì chỉ lập sơ đồ quan hệ.
+Document modeling is not necessarily "simpler than ORM" in all cases. It shifts focus toward **read/write paths, document size, concurrent updates, and consistency** rather than relational diagrams alone.
 
-## 8. @Id và @Version: giống tên, khác ý nghĩa lưu trữ
+## 8. `@Id` and `@Version`: Same Names, Different Storage Semantics
 
 ### 8.1. `@Id`
 
-Trong JPA, `@Id` thường ánh xạ thuộc tính Java đến cột khóa chính trong bảng. Trong Spring Data Couchbase, `@Id` biểu diễn **document ID metadata**, thuộc một collection cụ thể.
+In JPA, `@Id` typically maps a Java property to a table's primary key column. In Spring Data Couchbase, `@Id` represents **document ID metadata** belonging to a specific collection.
 
-Ví dụ:
+Example:
 
 ~~~text
 JPA:
@@ -420,48 +420,48 @@ Couchbase:
   JSON body: { "email": "an@example.com", ... }
 ~~~
 
-Cùng chuỗi key ở hai collection Couchbase khác nhau vẫn có thể là hai document khác nhau. Tiền tố `customer::` chỉ là quy ước ứng dụng, không phải yêu cầu của Couchbase.
+The same key string in two different Couchbase collections still refers to two distinct documents. The `customer::` prefix is only an application convention, not a Couchbase requirement.
 
-### 8.2. `@Version` và optimistic locking
+### 8.2. `@Version` and Optimistic Locking
 
-Trong JPA, `@Version` thường là một trường được ánh xạ thành cột version. Provider dùng nó để phát hiện concurrent update: lệnh `UPDATE` có điều kiện theo version cũ và tăng version theo cơ chế optimistic locking.
+In JPA, `@Version` is typically a field mapped to a version column. The provider uses it to detect concurrent updates via conditional `UPDATE` statements matching the old version and incrementing it for optimistic locking.
 
-Trong Spring Data Couchbase, `@Version` được dùng để hỗ trợ optimistic locking dựa trên **Compare-And-Swap (CAS)** của document. CAS là metadata do Couchbase quản lý; không nên coi nó là một trường phiên bản số tăng tuần tự do ứng dụng tự duy trì trong JSON.
+In Spring Data Couchbase, `@Version` enables optimistic locking backed by the document's **Compare-And-Swap (CAS)** value. CAS is server-managed metadata in Couchbase; do not treat it as an application-maintained sequential integer inside JSON.
 
 ~~~text
-T0: A đọc customer::c-1001, CAS=C1
-T1: B đọc customer::c-1001, CAS=C1
-T2: A đổi email, save -> thành công, document nhận CAS=C2
-T3: B đổi tier trên bản cũ, save với CAS=C1 -> conflict
+T0: A reads customer::c-1001, CAS=C1
+T1: B reads customer::c-1001, CAS=C1
+T2: A changes email, save -> succeeds, document gets CAS=C2
+T3: B changes tier on stale copy, save with CAS=C1 -> conflict
 ~~~
 
-Spring Data có thể chuyển xung đột version thành ngoại lệ tương ứng. Ứng dụng phải quyết định cách xử lý: báo conflict, yêu cầu tải lại hoặc đọc mới rồi thử lại **có giới hạn**. Không retry mù quáng nếu thao tác có tác dụng phụ, đặc biệt với thanh toán, cấp quyền hoặc thông báo.
+Spring Data can translate version conflicts into corresponding exceptions. The application must decide how to handle them: return a conflict error, ask the user to reload, or re-read and perform a **bounded retry**. Never retry blindly if the action has external side effects, especially payments, permissions, or notifications.
 
-CAS phù hợp để phát hiện cập nhật đua nhau trên một document. Nó **không tạo nguyên tử đa document** và cũng không thay thế cơ chế transaction cho nhiều document.
+CAS is suited for detecting competing writes on a single document. It **does not provide multi-document atomicity** and does not replace transactions across multiple documents.
 
-## 9. Transaction JPA khác transaction Couchbase ở đâu?
+## 9. How Do JPA Transactions Differ from Couchbase Transactions?
 
-Một ranh giới `@Transactional` thường gắn với JPA transaction và persistence context, nơi managed entities có thể được flush cùng transaction. Nhưng Couchbase không dùng JPA EntityManager và không tự gom những sửa đổi vào Java object chưa `save`.
+A `@Transactional` boundary typically ties to a JPA transaction and persistence context where managed entities flush together. Couchbase does not use a JPA EntityManager and does not collect mutations made to unsaved Java objects.
 
-Điều đó không có nghĩa Couchbase “không có giao dịch”: Couchbase có khả năng transaction đa document, và hệ sinh thái SDK/Spring Data có cơ chế tích hợp tùy **phiên bản, cấu hình và API**. Tuy nhiên, cú pháp annotation hoặc tên phương thức tương tự không bảo đảm semantics và phạm vi hỗ trợ giống JPA.
+That does not mean Couchbase "has no transactions": Couchbase supports multi-document transactions, and the SDK/Spring Data ecosystem provides integrations depending on **version, configuration, and API**. Still, similar annotation syntax or method names do not guarantee identical semantics or scope to JPA.
 
-| Câu hỏi | JPA | Spring Data Couchbase / SDK |
+| Question | JPA | Spring Data Couchbase / SDK |
 | --- | --- | --- |
-| Sửa managed entity rồi thoát transaction có phát sinh ghi? | Có thể, qua dirty checking và flush | Không, nếu chỉ sửa POJO mà không gọi ghi |
-| Một `save` đại diện cho cả transaction? | Không | Không |
-| Một thao tác cập nhật một document có ranh giới nguyên tử? | Theo database transaction và lệnh SQL | KV mutation trên một document có tính nguyên tử theo semantics thao tác |
-| Cập nhật nhiều entity/document phải cùng thành công? | Cần transaction phù hợp | Cần transaction Couchbase phù hợp hoặc workflow bù trừ |
-| Giao dịch có tự bảo đảm query index thấy dữ liệu mới tức thì? | Phụ thuộc isolation, flush và query semantics | Không được suy ra từ commit; phải hiểu consistency của SQL++/Search index |
+| Mutating a managed entity and exiting transaction writes to DB? | Potentially, via dirty checking and flush | No, if only mutating a POJO without calling a write |
+| Does a single `save` represent a whole transaction? | No | No |
+| Does a single-document update have an atomic boundary? | Per database transaction and SQL statement | Single-document KV mutation is atomic per operation semantics |
+| Must multiple entity/document updates succeed together? | Requires an appropriate transaction | Requires Couchbase transactions or a compensating workflow |
+| Do transactions guarantee query indexes reflect writes instantaneously? | Depends on isolation, flush, and query semantics | Do not infer from commit; account for SQL++/Search index consistency |
 
-Ví dụ nghiệp vụ tạo đơn hàng và giảm tồn kho trên hai document: đọc tồn kho, kiểm tra còn đủ, ghi đơn, cập nhật tồn kho. Đây là bài toán nhiều đối tượng, có race condition và yêu cầu commit/rollback. Không nên chỉ dùng `repository.save(order)` rồi `repository.save(stock)` và gọi đó là một giao dịch mà không xác minh transaction manager/API đã được cấu hình đúng.
+Consider creating an order and decrementing stock across two documents: read stock, verify sufficiency, write order, update stock. That involves multiple objects, race conditions, and commit/rollback requirements. Do not simply invoke `repository.save(order)` followed by `repository.save(stock)` and call it transactional without verifying proper transaction manager/API setup.
 
-Với hệ thống phân tán nhiều service, còn cần xem xét idempotency, retry và cơ chế bù trừ; chúng không được giải quyết chỉ bằng việc chọn JPA hay Couchbase.
+In distributed multi-service architectures, also account for idempotency, retries, and compensation; choosing JPA or Couchbase alone does not solve distributed consistency.
 
-## 10. Query SQL++ và index cũng không giống JPA query mặc định
+## 10. SQL++ Queries and Indexes Differ from Default JPA Queries Too
 
-Ở JPA, developer có thể dùng JPQL/Criteria; provider tạo SQL truy cập các bảng theo mapping. Ở Spring Data Couchbase, derived query hoặc `@Query` có thể sinh **SQL++** truy cập JSON fields và secondary indexes.
+In JPA, developers write JPQL/Criteria, and the provider generates SQL against mapped tables. In Spring Data Couchbase, derived queries or `@Query` can generate **SQL++** accessing JSON fields and secondary indexes.
 
-Ví dụ Repository:
+Repository example:
 
 ~~~java
 import java.util.List;
@@ -474,37 +474,37 @@ public interface CustomerDocumentRepository
 }
 ~~~
 
-- `findById(id)` thường dùng KV, không cần secondary index.
-- `findByEmail(email)` tìm theo thuộc tính JSON, thường chạy SQL++ với index.
-- `@Query` hoặc `CouchbaseTemplate` có thể diễn đạt query phức tạp hơn.
-- SDK trực tiếp có thể thực thi SQL++/Search khi cần các tùy chọn đặc thù.
+- `findById(id)` typically uses KV and needs no secondary index.
+- `findByEmail(email)` searches a JSON attribute and typically runs SQL++ with an index.
+- `@Query` or `CouchbaseTemplate` can express more complex queries.
+- Direct SDK calls can run SQL++/Search when specialized options are required.
 
-Ví dụ index theo email trong `shop.crm.customers`:
+Example email index in `shop.crm.customers`:
 
 ~~~sql
 CREATE INDEX ix_customers_email
 ON `shop`.`crm`.`customers`(email);
 ~~~
 
-**Lưu ý về generated query:** Spring Data có thể thêm điều kiện phân biệt kiểu entity và metadata cần cho mapping. Query/index phải được kiểm tra dựa trên truy vấn **thực tế** bằng `EXPLAIN` và số liệu chạy, không chỉ dựa vào tên method. Nếu bộ lọc email phải là duy nhất theo nghiệp vụ, một secondary index thông thường **không mặc nhiên áp đặt ràng buộc unique email**.
+**Note on generated queries:** Spring Data may add entity-type discriminator predicates and mapping metadata. Queries and indexes must be verified against the **actual** query using `EXPLAIN` and runtime metrics, not guessed from method names alone. If email must be unique per business rules, an ordinary secondary index **does not automatically enforce email uniqueness**.
 
-### 10.1. Vấn đề vừa ghi vừa query
+### 10.1. Write-Then-Query Freshness
 
 ~~~text
-repository.save(customer)      -> ghi document
-repository.findById(id)        -> đọc qua KV
-repository.findByEmail(email)  -> đọc qua SQL++/index
+repository.save(customer)      -> writes document
+repository.findById(id)        -> reads via KV
+repository.findByEmail(email)  -> reads via SQL++/index
 ~~~
 
-Secondary index có thể cập nhật trễ so với mutation. Vì thế ngay sau khi lưu, `findById` có thể cho dữ liệu mới nhưng `findByEmail` với chính sách consistency mặc định có thể tạm thời không thấy kết quả. Khi cần read-your-writes ở query, phải xét scan consistency như `request_plus` hoặc mức nhất quán theo mutation token nếu stack hỗ trợ, và đo chi phí chờ index.
+Secondary indexes can lag behind mutations. Thus, immediately after saving, `findById` can return the newest data while `findByEmail` under default consistency may temporarily miss it. When read-your-writes is required in queries, evaluate scan consistency options like `request_plus` or mutation-token consistency if supported by your stack, and measure the index-wait latency cost.
 
-Đây là vấn đề **index/query consistency**, không liên quan đến JPA persistence context hay việc entity Java có được dirty checking hay không.
+This is an **index/query consistency** concern, unrelated to JPA persistence contexts or entity dirty checking.
 
-## 11. CouchbaseTemplate và Java SDK nằm ở đâu khi không có EntityManager?
+## 11. Where Do `CouchbaseTemplate` and the Java SDK Sit Without an `EntityManager`?
 
-Khi dự án JPA cần can thiệp sâu, lập trình viên thường nghĩ đến `EntityManager`. Trong Spring Data Couchbase, lớp thao tác linh hoạt tương ứng về **vai trò sử dụng** thường là `CouchbaseTemplate`. Tuy nhiên, **Template không phải phiên bản đổi tên của EntityManager**.
+When a JPA project needs deeper control, developers reach for `EntityManager`. In Spring Data Couchbase, the roughly analogous flexible layer in terms of **usage role** is `CouchbaseTemplate`. However, **Template is not a renamed `EntityManager`**.
 
-Ví dụ đọc document với Template:
+Example reading a document with Template:
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -525,11 +525,11 @@ public class CustomerLookup {
 }
 ~~~
 
-Template giữ các lợi ích như mapper, converter và operations trên entity, nhưng không có context theo dõi entity và flush dirty changes như JPA. Sau `findOne`, nếu đổi thuộc tính và muốn lưu, vẫn phải gọi một thao tác ghi thích hợp.
+Template retains benefits such as mappers, converters, and entity operations, but it has no tracking context that flushes dirty changes like JPA. After `findOne`, if you mutate properties and want them persisted, you still must call an explicit write operation.
 
-### 11.1. Khi nào cần Java SDK trực tiếp?
+### 11.1. When Is the Direct Java SDK Needed?
 
-Couchbase Java SDK có API KV, SQL++, Search và các thao tác chuyên biệt như sub-document, CAS options, expiry options hoặc durability options. Có thể sử dụng SDK trong một gateway mà Spring quản lý, ví dụ:
+The Couchbase Java SDK provides KV, SQL++, Search, and specialized operations such as sub-document, CAS options, expiry options, and durability options. You can wrap the SDK in a Spring-managed gateway, for example:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -553,39 +553,39 @@ public class CustomerRawGateway {
 }
 ~~~
 
-SDK trả JSON body thực tế; nó **không tự dùng mọi annotation mapping và converter Spring Data**. Nếu Repository lưu metadata loại entity như `_class`, một SDK `upsert` chỉ với vài field có thể làm mất metadata và các field còn lại.
+The SDK returns raw JSON bodies; it **does not automatically run all Spring Data mapping annotations and converters**. If a Repository stores entity-type metadata such as `_class`, an SDK `upsert` with only a subset of fields can wipe out that metadata and remaining fields.
 
-Tránh tạo `Cluster.connect` cho từng request. Trong ứng dụng Spring, tái sử dụng client/cluster được cấu hình và quản lý vòng đời tập trung. Cả Repository lẫn Template sử dụng SDK bên dưới; việc đổi API không thay thế tối ưu query/index.
+Avoid calling `Cluster.connect` per request. In Spring applications, reuse the centrally configured and lifecycle-managed client/cluster. Both Repository and Template use the SDK underneath; switching APIs does not replace query/index optimization.
 
-## 12. TTL, CAS và schema evolution khi không có dirty checking
+## 12. TTL, CAS, and Schema Evolution Without Dirty Checking
 
-Document mapping không tự giải quyết tất cả hành vi dữ liệu. Hãy phân biệt:
+Document mapping does not automatically solve every data behavior. Distinguish:
 
-| Cơ chế | Cần để làm gì | Có tự xuất hiện khi gắn `@Document`? |
+| Mechanism | Purpose | Included Automatically with `@Document`? |
 | --- | --- | --- |
-| `@Id` | Xác định document key | Cần khai báo/chiến lược tạo ID |
-| `@Version` / CAS | Tránh lost update giữa request cạnh tranh | Phải chọn cơ chế và xử lý conflict |
-| TTL/expiry | Document tự hết hạn | Không; cần cấu hình expiry phù hợp |
-| Durability | Quy định mức xác nhận ghi bền | Phải chọn mức phù hợp cho mutation |
-| Secondary index | Tìm theo field JSON bằng SQL++ | Không tự có index tối ưu |
-| Transaction | Nhiều document cần atomicity/rollback | Không suy từ việc dùng Repository |
-| Schema evolution | Đọc được document của phiên bản cũ | Cần quy ước, validation và migration |
+| `@Id` | Identify document key | Requires declaring an ID field and generation strategy |
+| `@Version` / CAS | Prevent lost updates between competing requests | Must enable mechanism and handle conflicts |
+| TTL/expiry | Auto-expire documents | No; must configure expiry appropriately |
+| Durability | Define write persistence acknowledgment level | Must select appropriate level per mutation |
+| Secondary index | Search JSON fields via SQL++ | Optimal indexes are not created automatically |
+| Transactions | Multiple documents needing atomicity/rollback | Cannot be assumed merely from using a Repository |
+| Schema evolution | Read documents written by older versions | Requires conventions, validation, and migrations |
 
-### 12.1. TTL không phải một trường JSON `expiresAt`
+### 12.1. TTL Is Not a JSON `expiresAt` Field
 
-Ví dụ lưu session có field `"expiresAt"` trong body không có nghĩa Couchbase sẽ tự xóa document. **Expiry là metadata/cấu hình vòng đời document**, được thiết lập qua API hỗ trợ. Khi nhiều code path dùng Repository, Template hoặc SDK cập nhật cùng session, cần xác định cách giữ hoặc làm mới TTL; tránh vô tình khiến session hết hạn sai.
+Storing a session with an `"expiresAt"` field in its body does not make Couchbase delete the document automatically. **Expiry is document lifecycle metadata** set through supported APIs. When multiple code paths use Repository, Template, or the SDK to update the same session, align on whether TTL is preserved or refreshed so sessions do not expire prematurely or linger indefinitely.
 
-### 12.2. Schema linh hoạt vẫn cần hợp đồng
+### 12.2. Flexible Schemas Still Need Contracts
 
-Hai document cùng collection có thể khác field. Một phiên bản cũ có `phoneNumber`, phiên bản mới đổi thành `phone`; nếu code Java chỉ đọc `phone`, document cũ có thể không chứa giá trị mong đợi. Khác với một migration DDL quan hệ, với document database có thể cần migration theo lô hoặc cơ chế đọc tương thích nhiều phiên bản.
+Two documents in the same collection can differ in fields. An older version may have `phoneNumber` while a newer version uses `phone`; if Java code only reads `phone`, older documents will miss expected values. Unlike relational DDL migrations, document databases may require batch migrations or multi-version tolerant readers.
 
-Không nên dựa vào việc không có persistence context để bỏ qua kiểm thử mapping. Các thay đổi về tên trường, kiểu dữ liệu, enum, nested object và metadata discriminator có thể ảnh hưởng Repository, Template, query và SDK gateway.
+Never skip mapping tests just because there is no persistence context. Changes to field names, data types, enums, nested objects, and type discriminators affect Repositories, Templates, queries, and SDK gateways.
 
-## 13. Reactive không bổ sung persistence context
+## 13. Reactive Does Not Add a Persistence Context
 
-Spring Data Couchbase còn có `ReactiveCouchbaseRepository` và `ReactiveCouchbaseTemplate`. Các API này trả Publisher dạng Reactor `Mono` và `Flux`, hữu ích khi xây dựng pipeline I/O không chặn.
+Spring Data Couchbase also provides `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate`. These APIs return Reactor publishers `Mono` and `Flux`, useful for building non-blocking I/O pipelines.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -598,16 +598,16 @@ public interface ReactiveCustomerRepository
 }
 ~~~
 
-Nếu email **không duy nhất**, phương thức trên có thể không phải hợp đồng kết quả phù hợp; hãy dùng `Flux<CustomerDocument>` khi có thể có nhiều document và xử lý số lượng kết quả rõ ràng.
+If email is **not unique**, the signature above is not a safe result contract; use `Flux<CustomerDocument>` when multiple documents can match and handle cardinality explicitly.
 
-Reactive không thay đổi các nguyên tắc:
+Reactive does not alter the core rules:
 
-- Sau khi nhận object qua `Mono<CustomerDocument>`, setter **không tự lưu**; cần compose thao tác `save` khi muốn ghi.
-- Một query SQL++ thiếu index vẫn chậm dù kết quả là `Flux`.
-- CAS/TTL/transaction vẫn theo Couchbase API và quy tắc nghiệp vụ.
-- Không gọi `block()` trong pipeline WebFlux; thiết kế reactive xuyên suốt khi muốn tối ưu hiệu quả chờ I/O.
+- After receiving an object from `Mono<CustomerDocument>`, calling a setter **does not save automatically**; compose a `save` step to persist changes.
+- An unindexed SQL++ query remains slow even when wrapped in a `Flux`.
+- CAS/TTL/transactions still follow Couchbase APIs and business rules.
+- Never call `block()` inside a WebFlux pipeline; keep the entire flow reactive to maximize I/O efficiency.
 
-Ví dụ minh họa cách ghi tường minh:
+Example illustrating explicit reactive writes:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -626,33 +626,33 @@ public Mono<CustomerDocument> changeEmail(
 }
 ~~~
 
-`flatMap` nối tiếp thao tác ghi bất đồng bộ; không có persistence context JPA đứng sau để tự động flush thay đổi của object.
+`flatMap` chains the asynchronous write; there is no JPA persistence context behind the scenes to auto-flush object mutations.
 
-## 14. Thực hành: chuyển một service JPA sang Couchbase
+## 14. Practice: Migrating a JPA Service to Couchbase
 
-Ứng dụng có một đoạn service JPA:
+An application has a JPA service method:
 
 ~~~java
 @Transactional
 public void updateProfile(String id, String email) {
     CustomerJpa customer = jpaRepository.findById(id).orElseThrow();
     customer.setEmail(email);
-    // JPA dirty checking trong persistence context.
+    // JPA dirty checking within the persistence context.
 }
 ~~~
 
-Khi chuyển sang Couchbase, các bước không chỉ là đổi `JpaRepository` thành `CouchbaseRepository`:
+When migrating to Couchbase, the work goes beyond swapping `JpaRepository` for `CouchbaseRepository`:
 
-1. **Thiết kế aggregate:** hồ sơ nên là document nào, preferences/addresses embed hay tham chiếu?
-2. **Thiết kế keyspace:** bucket/scope/collection nào lưu customer, ID có thể suy từ business key không?
-3. **Đổi model mapping:** dùng `@Document`, `@Id`, `@Field`, `@Version` phù hợp.
-4. **Đổi semantics ghi:** gọi `save` hoặc operation update rõ ràng; không chờ JPA flush.
-5. **Đổi concurrency:** chọn `@Version`/CAS và chính sách giải quyết xung đột.
-6. **Thiết kế query:** `findByEmail` cần SQL++/secondary index; phân biệt với `findById` dùng KV.
-7. **Xem xét transaction:** nếu có nhiều document phải cùng thành công, thiết kế transaction Couchbase phù hợp với stack thực tế.
-8. **Kiểm soát vận hành:** TTL, durability, timeout, retry, metric, query plan và quyền truy cập.
+1. **Redesign aggregates:** Which document represents a profile, and should preferences/addresses be embedded or referenced?
+2. **Design keyspace:** Which bucket/scope/collection stores customers, and can IDs derive from business keys?
+3. **Update mapping annotations:** Use `@Document`, `@Id`, `@Field`, and `@Version` properly.
+4. **Update write semantics:** Call `save` or an explicit update operation; do not wait for JPA flush.
+5. **Update concurrency handling:** Choose `@Version`/CAS and a conflict resolution strategy.
+6. **Design queries:** `findByEmail` needs SQL++/secondary indexes, distinct from KV-based `findById`.
+7. **Evaluate transactions:** If multiple documents must succeed atomically, design Couchbase transactions supported by your stack.
+8. **Operational controls:** TTL, durability, timeouts, retries, metrics, query plans, and access control.
 
-Ví dụ service Couchbase sau khi đổi:
+Converted Couchbase service example:
 
 ~~~java
 public CustomerDocument updateProfile(String id, String email) {
@@ -665,49 +665,49 @@ public CustomerDocument updateProfile(String id, String email) {
 }
 ~~~
 
-Đoạn này giả định `couchbaseRepository` có kiểu `CustomerDocumentRepository` và đã được inject trong service. Với `@Version`, nếu có xung đột khi lưu, service nên xử lý lỗi optimistic locking hoặc retry có kiểm soát tùy nghiệp vụ. Việc lưu thành công không tự nghĩa rằng mọi query SQL++ qua index sẽ thấy thay đổi ngay ở chính sách consistency mặc định.
+This snippet assumes `couchbaseRepository` is an injected `CustomerDocumentRepository`. With `@Version`, if a conflict occurs on save, the service should handle the optimistic locking failure or apply bounded retries per business rules. A successful save also does not mean every index-backed SQL++ query sees the change immediately under default consistency.
 
-### 14.1. Những lỗi điển hình
+### 14.1. Typical Mistakes
 
-| Lỗi | Vì sao xảy ra | Cách xử lý |
+| Mistake | Why It Happens | How to Fix |
 | --- | --- | --- |
-| Cập nhật Java object nhưng database không đổi | Tưởng Couchbase có JPA dirty checking | Gọi save/update operation |
-| Hai request ghi đè dữ liệu nhau | Không dùng CAS/optimistic locking | `@Version` hoặc SDK CAS với xử lý conflict |
-| Đọc qua Repository thiếu field sau khi SDK ghi | SDK upsert body không đầy đủ hoặc mất metadata mapping | Thống nhất converter/schema và cách ghi |
-| Truy vấn theo email chậm | Thiếu secondary index hoặc query plan không phù hợp | Xem SQL++ sinh ra, `EXPLAIN` và index |
-| Mới ghi xong query chưa thấy | Secondary index chưa cập nhật tới mutation | Chọn query consistency phù hợp |
-| Lỗi khi tách association từ JPA | Mong JPA fetch/cascade vẫn tồn tại | Thiết kế embed/tham chiếu và luồng đọc rõ |
-| Session không hết hạn | Chỉ có JSON field `expiresAt` | Thiết lập expiry metadata bằng API tương ứng |
-| Thay API thành reactive vẫn chậm | Query/index hoặc blocking I/O vẫn là nút thắt | Phân tích query plan và pipeline end-to-end |
+| Java object mutated, database unchanged | Assuming Couchbase has JPA dirty checking | Call `save` or an explicit update operation |
+| Two requests overwrite each other | No CAS/optimistic locking | Use `@Version` or SDK CAS with conflict handling |
+| Repository read misses fields after SDK write | Incomplete SDK upsert body or lost mapping metadata | Align converters, schema, and write logic |
+| Slow email query | Missing secondary index or poor query plan | Inspect generated SQL++, `EXPLAIN`, and indexes |
+| Query misses newly written record | Secondary index has not caught up with mutation | Choose appropriate query consistency |
+| Bugs after splitting JPA associations | Expecting JPA fetch/cascade to remain | Design explicit embed/reference boundaries and read flows |
+| Sessions never expire | Only added an `expiresAt` JSON field | Set expiry metadata via the proper API |
+| Still slow after switching to reactive | Query/index or blocking I/O remains the bottleneck | Analyze query plans and end-to-end pipeline |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Ở JPA, vì sao setter trên managed entity có thể khiến database được cập nhật mà không cần gọi `save`?
+**Question 1.** In JPA, why can calling a setter on a managed entity update the database without calling `save`?
 
-*Gợi ý:* Persistence context theo dõi managed state, dirty checking và flush.
+*Hint:* The persistence context tracks managed state, performs dirty checking, and flushes changes.
 
-**Câu 2.** Trong Spring Data Couchbase, nếu lấy entity bằng `findById`, đổi email và không gọi `save` thì chuyện gì xảy ra?
+**Question 2.** In Spring Data Couchbase, if you load an entity with `findById`, change its email, and never call `save`, what happens?
 
-*Gợi ý:* Chỉ object trong bộ nhớ đổi; không có JPA dirty checking để tự ghi document.
+*Hint:* Only the in-memory Java object changes; there is no JPA dirty checking to write the document automatically.
 
-**Câu 3.** `@Version` của hai hệ thống có hoàn toàn cùng định dạng lưu trữ không?
+**Question 3.** Does `@Version` have the exact same storage representation in both systems?
 
-*Gợi ý:* JPA thường dùng version column; Couchbase dùng CAS metadata qua cơ chế mapping phù hợp.
+*Hint:* JPA typically uses a version column; Couchbase uses CAS metadata through the mapping layer.
 
-**Câu 4.** Vì sao không nên embed hàng trăm nghìn đơn hàng vào document khách hàng?
+**Question 4.** Why should you not embed hundreds of thousands of orders inside a customer document?
 
-*Gợi ý:* Kích thước tăng không giới hạn, cập nhật nóng và vòng đời độc lập. Nên tách document và dùng ID/query.
+*Hint:* Unbounded growth, write hotspots, and independent lifecycles. Split into separate documents and use IDs/queries.
 
-**Câu 5.** Dùng `@Transactional` có khiến Couchbase thay đổi mọi POJO đã đọc rồi bị sửa setter trở nên tự ghi được không?
+**Question 5.** Does adding `@Transactional` cause Couchbase to auto-save every loaded POJO modified via setters?
 
-*Gợi ý:* Không. Transaction Couchbase và JPA persistence context là hai khái niệm khác nhau.
+*Hint:* No. Couchbase transactions and JPA persistence contexts are separate concepts.
 
-**Câu 6.** `findById` và `findByEmail` có sử dụng cùng index không?
+**Question 6.** Do `findById` and `findByEmail` use the same index?
 
-*Gợi ý:* Lookup theo key thường dùng KV, còn query field JSON thường dùng SQL++/secondary index.
+*Hint:* Key lookups typically use KV, whereas JSON field queries typically use SQL++/secondary indexes.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Spring Data Couchbase thực hiện object–document mapping; nó không phải JPA ORM với persistence context.** Repository và `CouchbaseTemplate` giúp ứng dụng thao tác với Java entity, converter và JSON document, nhưng object được đọc không có dirty checking/flush kiểu JPA. Khi muốn ghi thay đổi, phải gọi thao tác lưu/cập nhật rõ ràng và kiểm soát CAS, TTL cùng quy tắc transaction tương ứng.
+**Spring Data Couchbase performs object–document mapping; it is not a JPA ORM with a persistence context.** Repositories and `CouchbaseTemplate` let applications work with Java entities, converters, and JSON documents, but loaded objects do not receive JPA-style dirty checking or flush. To persist changes, invoke an explicit save/update operation and manage CAS, TTL, and transaction rules deliberately.
 
-Khi thiết kế tầng dữ liệu, hãy bắt đầu từ **bucket/scope/collection, document ID, cấu trúc JSON và mẫu truy cập**: biết ID thì dùng KV; lọc theo field thì dùng SQL++ với index; cập nhật đồng thời thì cần CAS; nhiều document đòi hỏi giao dịch hoặc workflow thích hợp; ứng dụng nhiều I/O có thể chọn reactive API. Hiểu đúng ranh giới giữa mapping và persistence context giúp tránh mang các giả định JPA sang Couchbase và xây được tầng truy cập có hiệu năng, tính nhất quán và khả năng vận hành tốt.
+When designing the data layer, start with **bucket/scope/collection, document IDs, JSON structure, and access patterns**: use KV when the ID is known, SQL++ with indexes when filtering by fields, CAS for concurrent updates, transactions or workflows for multi-document invariants, and reactive APIs for high-I/O non-blocking pipelines. Understanding the boundary between mapping and persistence context keeps JPA assumptions out of Couchbase and leads to a performant, consistent, and operable data access layer.

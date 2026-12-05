@@ -1,60 +1,60 @@
-# Giới hạn mutator giả lập đối với máy chủ chạy ngoài tiến trình test
+# Limits of Mock Mutators Against an Out-of-Process Running Server
 
-Khi kiểm thử Spring Security trên **Spring WebFlux**, `WebTestClient` có thể gửi request tới ứng dụng ngay trong test context hoặc tới một máy chủ HTTP đang chạy trên cổng thật. Cả hai cùng dùng API `get()`, `post()`, `exchange()` và `expectStatus()`, nhưng cách **giả lập danh tính** rất khác nhau.
+When testing Spring Security on **Spring WebFlux**, `WebTestClient` can send requests to the application inside the test context or to an HTTP server running on a real port. Both use the same `get()`, `post()`, `exchange()`, and `expectStatus()` APIs, but how they **simulate identity** differs fundamentally.
 
-Các mutator trong **spring-security-test**, ví dụ `mockUser()`, `mockJwt()`, `mockOAuth2Login()` và `mockOpaqueToken()`, có thể đưa một `Authentication` giả lập vào môi trường **mock server do test kiểm soát**. Khi `WebTestClient` dùng `bindToServer()` để kết nối qua HTTP tới một ứng dụng đang chạy độc lập, test **không có quyền sửa trực tiếp `SecurityContext` ở phía máy chủ**. Để kiểm tra máy chủ đó, request phải mang chứng thực thực sự mà ứng dụng chấp nhận: HTTP Basic, Bearer JWT, opaque token, session cookie hoặc luồng OAuth2/OIDC thật.
+Mutators in **spring-security-test**, such as `mockUser()`, `mockJwt()`, `mockOAuth2Login()`, and `mockOpaqueToken()`, can inject a mock `Authentication` into a **test-controlled mock server** environment. When `WebTestClient` uses `bindToServer()` to connect over HTTP to an independently running application, the test **has no ability to directly modify the server-side `SecurityContext`**. To test that server, requests must carry real credentials accepted by the application: HTTP Basic, Bearer JWT, opaque tokens, session cookies, or a real OAuth2/OIDC flow.
 
-Đây là bài trong chương **Thiết lập WebTestClient** của module **SPRING_SECURITY_TESTING**. Mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên Servlet/Reactive mà không nhầm một principal giả lập với một người dùng đã được server từ xa xác thực. Ví dụ chính dùng WebFlux và WebTestClient; phần cuối đối chiếu với MockMvc ở Servlet.
+This lesson is in the **WebTestClient Setup** chapter of the **SPRING_SECURITY_TESTING** module. The goal is to verify authentication, authorization, and HTTP protection on Servlet/Reactive without confusing a mock principal with a user authenticated by a remote server. The main examples use WebFlux and WebTestClient; the end compares with MockMvc on Servlet.
 
-## 1. Ranh giới quyết định: ai sở hữu quá trình xử lý HTTP?
+## 1. The Decision Boundary: Who Owns HTTP Request Processing?
 
-WebTestClient có ba cách thiết lập thường gặp:
+WebTestClient has three common setup styles:
 
-| Cách tạo client | Đích xử lý request | Test có trực tiếp gắn mock SecurityContext phía server? | Mục đích phù hợp |
+| Client Creation Method | Request Processing Target | Does Test Directly Attach Server-Side Mock SecurityContext? | Appropriate Purpose |
 | --- | --- | --- | --- |
-| `bindToController(...)` hoặc `bindToRouterFunction(...)` | WebFlux mock server dựng từ controller/router | Có thể, nếu áp dụng các configurer và bộ lọc Spring Security phù hợp | Test hành vi controller/router với principal giả |
-| `bindToApplicationContext(context)` | WebFlux handler chain của ứng dụng ngay trong test context | **Có**, khi dùng `springSecurity()` và mock security mutator tương ứng | Test SecurityWebFilterChain, authentication giả và authorization trong context |
-| `bindToServer().baseUrl("http://...")` | Request đi qua HTTP tới server đang nghe cổng | **Không**, HTTP không truyền được đối tượng SecurityContext từ test JVM | Test giao thức thực, filter chain và cách server chấp nhận credentials |
+| `bindToController(...)` or `bindToRouterFunction(...)` | WebFlux mock server built from controller/router | Possibly, if matching Spring Security configurers and filters are applied | Testing controller/router behavior with a mock principal |
+| `bindToApplicationContext(context)` | Application's WebFlux handler chain inside the test context | **Yes**, when using `springSecurity()` and corresponding mock security mutators | Testing `SecurityWebFilterChain`, mock authentication, and authorization in context |
+| `bindToServer().baseUrl("http://...")` | Requests travel over HTTP to a port-listening server | **No**, HTTP cannot serialize a `SecurityContext` object from the test JVM | Testing real protocols, filter chains, and how the server accepts credentials |
 
-Một `@SpringBootTest(webEnvironment = RANDOM_PORT)` vẫn có thể chạy **cùng JVM** với test, nhưng khi client dùng `bindToServer()`, request đi qua HTTP thật. Ranh giới quan trọng là cách kết nối và đối tượng server mà test có thể điều khiển, không chỉ là hai tiến trình có chung JVM hay không. Nếu server thực sự ở một container, một máy khác hoặc môi trường staging, ranh giới này càng rõ.
+A `@SpringBootTest(webEnvironment = RANDOM_PORT)` test may still run in **the same JVM** as the test, yet when the client uses `bindToServer()`, requests go over real HTTP. The decisive boundary is the connection method and what server object the test controls, not merely whether two processes share a JVM. When the server actually runs in a container, another machine, or a staging environment, this boundary is even clearer.
 
 ```mermaid
 flowchart TD
-    A["WebTestClient trong test"] --> B{"Cách bind"}
-    B -->|"bindToApplicationContext"| C["Mock WebFlux handler trong test"]
+    A["WebTestClient in test"] --> B{"Bind mode"}
+    B -->|"bindToApplicationContext"| C["Mock WebFlux handler in test"]
     C --> D["springSecurity + mockUser / mockJwt"]
-    D --> E["Authentication giả được đưa vào SecurityContext của mock request"]
-    B -->|"bindToServer"| F["HTTP request qua mạng"]
-    F --> G["Server thật: SecurityWebFilterChain"]
-    G --> H{"Credential hợp lệ từ header / cookie / OAuth2?"}
-    H -->|"Không"| I["401 hoặc chuyển hướng đăng nhập"]
-    H -->|"Có"| J["Kiểm tra quyền: 200 hoặc 403"]
+    D --> E["Mock Authentication placed in mock request SecurityContext"]
+    B -->|"bindToServer"| F["HTTP request over network"]
+    F --> G["Real server: SecurityWebFilterChain"]
+    G --> H{"Valid credentials from header / cookie / OAuth2?"}
+    H -->|"No"| I["401 or login redirect"]
+    H -->|"Yes"| J["Permission check: 200 or 403"]
 ```
 
-**Không được coi `mutateWith(mockJwt())` là cách ký JWT và gửi Bearer token tới server xa.** Tương tự, `mockUser("alice")` không tạo username/password, `mockOAuth2Login()` không chạy Authorization Code flow, và `mockOpaqueToken()` không gọi introspection endpoint thật.
+**Never treat `mutateWith(mockJwt())` as a way to sign a JWT and send a Bearer token to a remote server.** Likewise, `mockUser("alice")` does not create a username/password, `mockOAuth2Login()` does not run the Authorization Code flow, and `mockOpaqueToken()` does not call a real introspection endpoint.
 
-## 2. Mutator giả lập thực sự làm gì?
+## 2. What Do Mock Mutators Actually Do?
 
-Trong test có mock server WebFlux được Spring Security tích hợp, các configurer của `SecurityMockServerConfigurers` hỗ trợ những tình huống sau:
+In tests with a Spring Security-integrated WebFlux mock server, `SecurityMockServerConfigurers` configurers support these scenarios:
 
-- `mockUser("alice")`: mô phỏng người dùng đã xác thực và các role/authority tương ứng.
-- `mockJwt()`: mô phỏng `JwtAuthenticationToken` để kiểm thử quyền truy cập theo claim/authority. Nó **không** ký JWT hoặc gọi `ReactiveJwtDecoder` để xác minh chữ ký.
-- `mockOpaqueToken()`: mô phỏng principal/authorities của một opaque token đã được chấp nhận. Nó **không** gọi `ReactiveOpaqueTokenIntrospector`.
-- `mockOAuth2Login()` và `mockOidcLogin()`: mô phỏng người dùng OAuth2/OIDC đã đăng nhập. Chúng **không** chứng minh redirect, callback, token exchange, nonce hoặc ID-token validation.
-- `csrf()`: hỗ trợ mô phỏng CSRF token hợp lệ trong mock server test. Nó **không** thay thế việc lấy và gửi CSRF token/cookie hợp lệ theo giao thức với server từ xa.
+- `mockUser("alice")`: simulates an authenticated user and corresponding roles/authorities.
+- `mockJwt()`: simulates a `JwtAuthenticationToken` to test claim/authority-based access rules. It **does not** sign a JWT or call `ReactiveJwtDecoder` to verify signatures.
+- `mockOpaqueToken()`: simulates the principal/authorities of an accepted opaque token. It **does not** call `ReactiveOpaqueTokenIntrospector`.
+- `mockOAuth2Login()` and `mockOidcLogin()`: simulate logged-in OAuth2/OIDC users. They **do not** prove redirects, callbacks, token exchange, nonces, or ID-token validation.
+- `csrf()`: helps simulate a valid CSRF token in mock server tests. It **does not** replace obtaining and sending a valid CSRF token/cookie per protocol with a remote server.
 
-Các công cụ này có giá trị lớn vì giúp kiểm tra nhanh quy tắc truy cập, ví dụ một endpoint yêu cầu role `AUDITOR` hay scope `reports:read`. Nhưng kết quả test chỉ chứng minh behavior **khi đã có Authentication được test gắn sẵn**.
+These utilities are highly valuable for quickly testing access rules, such as an endpoint requiring role `AUDITOR` or scope `reports:read`. However, test results only prove behavior **once an Authentication has been pre-attached by the test**.
 
-Hãy phân biệt hai câu hỏi:
+Distinguish two questions:
 
-1. **Authorization:** “Với principal đã xác thực có những authority này, server cho phép hay từ chối endpoint?” — mock mutator rất phù hợp.
-2. **Authentication:** “Server có thực sự chấp nhận password, JWT signature/issuer/audience, opaque-token introspection hay OAuth2 login callback không?” — cần gửi chứng thực và chạy cơ chế xác thực thật.
+1. **Authorization:** "Given an authenticated principal with these authorities, does the server allow or deny the endpoint?" — mock mutators are ideal.
+2. **Authentication:** "Does the server actually accept passwords, JWT signature/issuer/audience, opaque-token introspection, or OAuth2 login callbacks?" — you must send real credentials and execute the real authentication mechanism.
 
-## 3. Ứng dụng WebFlux làm ví dụ
+## 3. Sample WebFlux Application
 
-Để quan sát rõ cả hai kiểu test, ta dùng một WebFlux API thực tế được bảo vệ bằng **HTTP Basic**. Cơ chế này đơn giản để tạo request HTTP có credential thật, đồng thời giúp thấy rằng mutator giả vẫn có thể cấp Authentication trong test nội bộ. Trong module **SPRING_SECURITY_TESTING**, tư duy tương tự được áp dụng cho JWT/OAuth2/OIDC, nhưng lúc đó credential và bộ xác minh khác.
+To clearly observe both test styles, we use a realistic WebFlux API protected by **HTTP Basic**. This mechanism makes it simple to build HTTP requests with real credentials while also showing that mock mutators still supply Authentication in in-process tests. In **SPRING_SECURITY_TESTING**, the same reasoning applies to JWT/OAuth2/OIDC, though the credentials and verifiers differ.
 
-Dependency Spring Boot 3.x minh họa:
+Illustrative Spring Boot 3.x dependencies:
 
 ```gradle
 dependencies {
@@ -66,7 +66,7 @@ dependencies {
 }
 ```
 
-Cấu hình sau là **chính sách ứng dụng minh họa**, không phải cấu hình nới lỏng riêng cho test. `/health` công khai, `/api/me` cần đăng nhập và `/api/reports` cần role `AUDITOR`:
+The following configuration is the **illustrative application policy**, not a relaxed config made just for tests. `/health` is public, `/api/me` requires login, and `/api/reports` requires role `AUDITOR`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -113,9 +113,9 @@ class WebFluxSecurityConfig {
 }
 ```
 
-Trong ví dụ, `{noop}` chỉ nhằm giữ tài khoản dễ quan sát trong một ứng dụng huấn luyện; môi trường thật cần `PasswordEncoder` thích hợp như BCrypt và secret management phù hợp. Phần `formLogin(...disable)` phản ánh chủ đích API dùng HTTP Basic, không phải thao tác tắt bảo vệ để test qua được. CSRF vẫn do SecurityWebFilterChain quản lý theo cấu hình, nên nếu mở rộng sang POST/PUT/DELETE phải kiểm thử CSRF tương ứng.
+In the example, `{noop}` is solely to keep accounts easy to observe in a training application; real environments require a proper `PasswordEncoder` such as BCrypt and proper secret management. `formLogin(...disable)` reflects an intentional HTTP Basic API design, not disabling protection so tests pass. CSRF is still managed by `SecurityWebFilterChain` per config, so extending to POST/PUT/DELETE requires corresponding CSRF tests.
 
-Controller mẫu:
+Sample controller:
 
 ```java
 import java.security.Principal;
@@ -144,11 +144,11 @@ class ExampleApiController {
 }
 ```
 
-Ứng dụng có `@SpringBootApplication` thông thường và quét được các lớp này. Để tập trung vào WebTestClient, các ví dụ test dưới đây sử dụng chính `WebFluxSecurityConfig` và `ExampleApiController`, không tạo thêm filter chain thay thế chỉ dành cho test.
+The application has a standard `@SpringBootApplication` and scans these classes. To keep the focus on WebTestClient, the test examples below use `WebFluxSecurityConfig` and `ExampleApiController` directly without adding an alternate test-only filter chain.
 
-## 4. Kiểu A: WebTestClient gắn vào ApplicationContext — mock mutator hoạt động
+## 4. Style A: WebTestClient Bound to ApplicationContext — Mock Mutators Work
 
-Đây là kiểu kiểm thử phù hợp nếu ta cần câu trả lời: “Principal với role cụ thể có được vào endpoint không?”
+This testing style is appropriate when we need the answer to: "Is a principal with a specific role allowed into the endpoint?"
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -203,25 +203,25 @@ class InProcessSecurityTests {
 }
 ```
 
-Các điểm đáng chú ý:
+Key points:
 
-- `bindToApplicationContext(context)` cho phép test sử dụng WebFlux handler chain **trong context**, không mở cổng mạng.
-- `.apply(springSecurity())` tích hợp các filter bảo mật tương ứng với mock server.
-- `.mutateWith(mockUser(...))` đưa authentication giả vào **ngữ cảnh yêu cầu mock**. Không có HTTP Basic `Authorization` header trong request, nên bài test **không kiểm tra mật khẩu**.
-- Test `403` chứng minh `hasRole("AUDITOR")` chặn người đã xác thực nhưng thiếu role.
-- `WebTestClient` có thể được tạo lại sau mỗi test để tránh vô tình giữ mutator đã áp dụng vào client dùng ở ca khác.
+- `bindToApplicationContext(context)` lets the test use the WebFlux handler chain **within the context**, without opening a network port.
+- `.apply(springSecurity())` integrates the security filters corresponding to the mock server.
+- `.mutateWith(mockUser(...))` injects mock authentication into **the mock request context**. There is no HTTP Basic `Authorization` header in the request, so the test **does not check passwords**.
+- The `403` test proves `hasRole("AUDITOR")` blocks an authenticated user who lacks the role.
+- `WebTestClient` can be rebuilt before each test to avoid accidentally carrying an applied mutator to another case.
 
-Một phép thử thành công với `mockUser("auditor")` chưa chắc chứng minh `MapReactiveUserDetailsService` chấp nhận mật khẩu của auditor. Ta có thể thay mật khẩu trong user store thành giá trị khác mà ca mockUser vẫn 200 — vì nó đã bỏ qua bước HTTP Basic authentication.
+A passing test with `mockUser("auditor")` does not prove `MapReactiveUserDetailsService` accepts auditor's password. You could change the password in the user store to another value and the mockUser case would still return 200 — because it bypassed the HTTP Basic authentication step.
 
-### Ví dụ mockJwt() còn làm lộ rõ hơn giới hạn
+### The mockJwt() example highlights the limitation even more clearly
 
-Ngay cả khi SecurityWebFilterChain **chỉ bật HTTP Basic** như ứng dụng mẫu, một test trong context vẫn có thể tạo Authentication JWT giả để kiểm tra authorization:
+Even when `SecurityWebFilterChain` **only enables HTTP Basic** like the sample application, an in-context test can still create a mock JWT Authentication to check authorization:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
 
-// Đặt trong lớp InProcessSecurityTests ở trên.
+// Placed inside the InProcessSecurityTests class above.
 @Test
 void mockJwtProvesOnlyRoleBasedAuthorization() {
     client.mutateWith(mockJwt()
@@ -232,11 +232,11 @@ void mockJwtProvesOnlyRoleBasedAuthorization() {
 }
 ```
 
-Kết quả 200 ở đây **không chứng minh API đã hỗ trợ xác thực Bearer JWT**. Ứng dụng mẫu không có `oauth2ResourceServer().jwt()`; mock mutator cung cấp Authentication giả và đi qua phần phân quyền. Nếu gửi chuỗi `Authorization: Bearer xxx` vào ứng dụng Basic-only đang chạy thật, nó không tự trở thành JWT đã được xác minh.
+A 200 result here **does not prove the API supports Bearer JWT authentication**. The sample application has no `oauth2ResourceServer().jwt()`; the mock mutator provides a simulated Authentication and passes through authorization. Sending `Authorization: Bearer xxx` to the real running Basic-only application will not magically become a verified JWT.
 
-## 5. Kiểu B: bindToServer() — HTTP request phải có credential thực
+## 5. Style B: bindToServer() — HTTP Requests Must Carry Real Credentials
 
-Bài test tiếp theo khởi động ứng dụng trên cổng ngẫu nhiên rồi dùng WebTestClient tạo **HTTP connection thật**. Vì client không bind vào mock WebFlux handler, ta không có kênh đưa `mockUser()` vào server-side SecurityContext. Hãy dùng HTTP Basic credentials mà server biết:
+The next test starts the application on a random port and uses `WebTestClient` to make a **real HTTP connection**. Because the client does not bind to a mock WebFlux handler, we have no channel to inject `mockUser()` into the server-side `SecurityContext`. Use HTTP Basic credentials known to the server:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -307,7 +307,7 @@ class RealHttpSecurityTests {
 }
 ```
 
-`@LocalServerPort` cung cấp cổng của web server thật. `setBasicAuth()` tạo một header HTTP Basic từ username/password, để **server tự xác thực** qua cấu hình bảo mật hiện hữu. Đây là bằng chứng có giá trị hơn cho luồng HTTP Basic so với `mockUser()`.
+`@LocalServerPort` provides the port of the real web server. `setBasicAuth()` constructs an HTTP Basic header from username/password so **the server authenticates itself** through the existing security configuration. This is stronger evidence for the HTTP Basic flow than `mockUser()`.
 
 ```text
 @Test                          HTTP                         WebFlux server
@@ -321,29 +321,29 @@ class RealHttpSecurityTests {
   | 200 "alice"                                              |
 ```
 
-Dù server đang ở cùng JVM với `@SpringBootTest(RANDOM_PORT)`, request vẫn đi qua HTTP socket. Không có cơ chế chuẩn nào cho việc truyền một `SecurityContext` Java object qua HTTP chỉ vì client và server nằm gần nhau. Một server chạy **ngoài tiến trình test** trong Docker, Kubernetes hoặc staging cũng nhận đúng kiểu HTTP request này.
+Even though the server is in the same JVM under `@SpringBootTest(RANDOM_PORT)`, requests still go through an HTTP socket. There is no standard mechanism to transmit a Java `SecurityContext` object over HTTP simply because client and server are close together. A server running **outside the test process** in Docker, Kubernetes, or staging receives the exact same kind of HTTP request.
 
-### Những gì không nên làm với remote client
+### What not to do with a remote client
 
-Đoạn sau dễ gây hiểu nhầm:
+The following is misleading:
 
 ```java
 WebTestClient remote = WebTestClient.bindToServer()
     .baseUrl("https://staging.example.test")
     .build();
 
-// KHÔNG dùng như một cách “đăng nhập” vào staging:
+// DO NOT use as a way to "log in" to staging:
 // remote.mutateWith(mockUser("auditor"))
 // remote.mutateWith(mockJwt())
 ```
 
-Các mock security configurer của Spring Security Test được thiết kế cho **mock server cùng test**, không phải API có khả năng đăng nhập xuyên tiến trình. Với client dùng `bindToServer`, một mock mutator có thể bị từ chối bởi cách thiết lập client hoặc không mang lại Authentication phía server; không nên phụ thuộc vào một thông báo lỗi cố định cho mọi phiên bản. Điều quyết định là **server không nhận được credential hợp lệ chỉ từ một mock principal trên máy test**.
+Spring Security Test's mock security configurers are designed for **an in-test mock server**, not an API capable of logging in across process boundaries. On a `bindToServer` client, a mock mutator may be rejected by the client setup or fail to establish server-side Authentication; do not rely on a specific error message across all versions. The decisive point is that **the server never receives valid credentials merely from a mock principal in the test process**.
 
-Một `exchangeFilterFunction` hoặc `defaultHeader` đặt ở client **có thể sửa HTTP request thực**; đó là cơ chế khác với việc cài Authentication giả vào server. Ví dụ `headers.setBearerAuth(validToken)` thêm header bearer thật, còn `mockJwt()` thì không ký ra `validToken`.
+An `exchangeFilterFunction` or `defaultHeader` set on the client **can modify real HTTP requests**; that is a different mechanism from injecting a fake Authentication into the server. For example, `headers.setBearerAuth(validToken)` adds a real bearer header, whereas `mockJwt()` does not sign and emit `validToken`.
 
-## 6. Khi máy chủ từ xa dùng JWT thay cho HTTP Basic
+## 6. When the Remote Server Uses JWT Instead of HTTP Basic
 
-Với Resource Server Reactive, production thường có cấu hình tương tự:
+For a Reactive Resource Server, production typically has a configuration like:
 
 ```java
 @Bean
@@ -359,13 +359,13 @@ SecurityWebFilterChain jwtSecurity(ServerHttpSecurity http) {
 }
 ```
 
-Đây là **cấu hình thay thế** cho ví dụ HTTP Basic, không đăng ký hai filter chain trùng phạm vi trong cùng ứng dụng mẫu. Resource Server phải có `ReactiveJwtDecoder` tin cậy khóa ký và kiểm tra issuer, thời hạn, audience khi chính sách yêu cầu.
+This is an **alternative configuration** to the HTTP Basic example, not two overlapping filter chains registered in the same sample app. The Resource Server must have a `ReactiveJwtDecoder` that trusts the signing key and checks issuer, expiration, and audience as required by policy.
 
-WebTestClient remote sẽ gửi JWT có chữ ký thật qua HTTP:
+A remote `WebTestClient` will send a genuinely signed JWT over HTTP:
 
 ```java
-// signedJwt lấy từ test issuer/JWT fixture mà server tin cậy;
-// đó là JWT đã ký, chưa hết hạn, đúng audience và issuer.
+// signedJwt is obtained from a test issuer/JWT fixture trusted by the server;
+// it is a signed, unexpired JWT with matching audience and issuer.
 String signedJwt = tokenFixture.validJwtFor("alice", "reports:read");
 
 WebTestClient remote = WebTestClient.bindToServer()
@@ -378,45 +378,45 @@ remote.get().uri("/api/reports")
     .expectStatus().isOk();
 ```
 
-`tokenFixture` trong đoạn này là phụ thuộc test cần được triển khai (ví dụ fixture ký RSA bằng private key, decoder của server dùng public key tương ứng); đoạn mã minh họa **cách gửi token** chứ không giả vờ tạo JWT thật từ một mock mutator. Không dùng chuỗi `"alice"` hoặc payload Base64URL chưa ký làm Bearer token hợp lệ.
+`tokenFixture` in this snippet is a test dependency to implement (for example, a fixture signing with an RSA private key while the server's decoder uses the matching public key); the code shows **how to send the token** rather than pretending to mint a real JWT from a mock mutator. Do not use the string `"alice"` or an unsigned Base64URL payload as a valid Bearer token.
 
-Bộ kiểm thử từ xa nên có ít nhất các ca đối chứng:
+A remote test suite should include at least these control cases:
 
-| Request | Kết quả thông thường | Khẳng định đúng |
+| Request | Typical Outcome | Valid Assertion |
 | --- | --- | --- |
-| Không có `Authorization` | 401 | Endpoint cần authentication |
-| Token ký hợp lệ, đúng issuer/audience, có scope cần thiết | 200 | Xác thực và phân quyền cùng đạt |
-| Token sai chữ ký hoặc sai issuer | 401 | JWT bị từ chối tại decoder/validator |
-| Token hợp lệ nhưng thiếu `reports:read` | 403 | Xác thực được nhưng thiếu authority |
-| Token hết hạn | 401 | Thời hạn được thực thi |
+| No `Authorization` | 401 | Endpoint requires authentication |
+| Validly signed token, right issuer/audience, required scope | 200 | Both authentication and authorization pass |
+| Wrong signature or wrong issuer token | 401 | JWT rejected by decoder/validator |
+| Valid token missing `reports:read` | 403 | Authenticated but missing authority |
+| Expired token | 401 | Expiration is enforced |
 
-Cần giữ token sai issuer **đúng chữ ký và còn hạn** để biết nguyên nhân từ chối đến từ issuer, thay vì từ một lỗi khác. Không gỡ validator hoặc tắt kiểm tra issuer trong production chỉ để fixture test qua được; hãy tạo token từ issuer test đã cấu hình tương ứng.
+Keep the wrong-issuer token **validly signed and unexpired** so you know the rejection comes from the issuer check rather than another error. Do not remove validators or disable issuer checks in production just to let a test fixture pass; generate tokens from a correspondingly configured test issuer.
 
-### Opaque token và OAuth2/OIDC
+### Opaque tokens and OAuth2/OIDC
 
-- Với **opaque token**, gửi chuỗi bearer thực; server tự gọi introspection endpoint. `mockOpaqueToken()` không chứng minh response `active=false` bị từ chối. Có thể cấu hình test Authorization Server với introspection endpoint HTTP cục bộ.
-- Với **OAuth2 Login/OIDC**, server cần trải qua redirect, authorization response, token exchange và session/cookie thực. `mockOAuth2Login()`/`mockOidcLogin()` không tạo phiên đăng nhập ở server ngoài. Đối với remote E2E, test cần hoàn tất flow bằng browser/test IdP hoặc lấy cookie từ phiên đăng nhập được tạo hợp lệ.
-- Với **HTTP Basic**, `setBasicAuth()` là đủ để tạo credential HTTP; nhưng test vẫn chỉ chứng minh server chấp nhận user/password theo cấu hình cụ thể, không chứng minh các cơ chế JWT/OIDC khác.
+- For **opaque tokens**, send a real bearer string; the server calls the introspection endpoint itself. `mockOpaqueToken()` does not prove an `active=false` response is rejected. You can configure a test Authorization Server with a local HTTP introspection endpoint.
+- For **OAuth2 Login/OIDC**, the server must go through redirects, authorization responses, token exchange, and real sessions/cookies. `mockOAuth2Login()`/`mockOidcLogin()` do not create a login session on an external server. For remote E2E, tests must complete the flow via browser/test IdP or obtain cookies from a validly established login session.
+- For **HTTP Basic**, `setBasicAuth()` is enough to produce the HTTP credential; however, the test still only proves the server accepts username/password per its specific config, not JWT/OIDC mechanisms.
 
-Đừng chuyển một `@WithMockUser` ở phía test JVM thành giả định rằng request remote đã đăng nhập. Annotation này tạo ngữ cảnh thử nghiệm phù hợp với hệ test tích hợp của Spring Security, không phải một giao thức xác thực truyền qua mạng.
+Do not turn an `@WithMockUser` on the test JVM into an assumption that a remote request is logged in. That annotation creates a test context suited to Spring Security's integrated test support, not an authentication protocol transmitted over the network.
 
-## 7. Kiểm thử session và CSRF từ xa: cần cookie/token thật
+## 7. Testing Remote Sessions and CSRF: Real Cookies/Tokens Are Needed
 
-Nếu remote app dùng form login thay vì HTTP Basic/Bearer, trạng thái xác thực có thể được lưu trong session. Để gọi endpoint được bảo vệ, WebTestClient phải gửi **cookie phiên đã nhận từ server**. Một chuỗi tự đặt `"SESSION=fake"` không tự tạo `SecurityContext` hợp lệ.
+If a remote app uses form login instead of HTTP Basic/Bearer, authentication state may be stored in a session. To call protected endpoints, `WebTestClient` must send **the session cookie received from the server**. A manually invented string `"SESSION=fake"` does not automatically create a valid `SecurityContext`.
 
-Với CSRF, điều quan trọng không chỉ là tên header mà còn là token hợp lệ **gắn với session hoặc repository của server**:
+For CSRF, what matters is not only the header name but also a valid token **bound to the server's session or repository**:
 
 ```text
-(1) Client gửi GET /login hoặc GET /form
-(2) Server cấp session và thông tin CSRF theo cấu hình
-(3) Client giữ cookie phiên và CSRF token hợp lệ
-(4) Client gửi POST cùng cookie và CSRF token ở vị trí server chờ
-(5) Server kiểm tra CSRF rồi mới xử lý hành động
+(1) Client sends GET /login or GET /form
+(2) Server issues session and CSRF info per configuration
+(3) Client retains session cookie and valid CSRF token
+(4) Client sends POST with cookie and CSRF token where the server expects it
+(5) Server validates CSRF before processing the action
 ```
 
-Cách phân phối CSRF khác nhau tùy `ServerCsrfTokenRepository` và front-end. Nếu server dùng `CookieServerCsrfTokenRepository`, browser có thể gửi cookie XSRF-TOKEN và header X-XSRF-TOKEN; nếu dùng repository dựa trên session, test cần lấy token theo cách ứng dụng thực sự xuất ra. Hãy kiểm tra contract của ứng dụng, đừng giả định một header mặc định luôn đúng.
+How CSRF is distributed depends on `ServerCsrfTokenRepository` and the front-end. If the server uses `CookieServerCsrfTokenRepository`, a browser may send an XSRF-TOKEN cookie and X-XSRF-TOKEN header; if it uses a session-based repository, the test must extract the token the way the application actually renders it. Check the application's contract rather than assuming one default header always works.
 
-Trong test nội bộ có thể dùng:
+In in-process tests you can use:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
@@ -427,76 +427,75 @@ client.mutateWith(csrf())
     .expectStatus().is2xxSuccessful();
 ```
 
-Ví dụ chỉ minh họa cách gọi mock CSRF mutator, giả định `/api/action` có tồn tại và được phép với authentication hiện tại. Test remote muốn xác minh CSRF thật phải tự thu thập cookie/token server cấp rồi gửi chúng qua HTTP, hoặc dùng một test browser tương ứng. Không sửa production `ServerHttpSecurity` để `.csrf(...disable)` chỉ vì test chưa gửi đúng token.
+This example only illustrates calling the mock CSRF mutator, assuming `/api/action` exists and is permitted for the current authentication. Remote tests verifying real CSRF must collect the server-issued cookie/token and send them over HTTP, or use a corresponding test browser. Do not edit production `ServerHttpSecurity` to `.csrf(...disable)` simply because the test has not sent the right token yet.
 
-## 8. Ma trận chọn cách kiểm thử
+## 8. Matrix for Choosing the Testing Approach
 
-| Điều muốn kiểm chứng | Kiểu client đề xuất | Dữ liệu thử |
+| What You Want to Verify | Suggested Client Style | Test Data |
 | --- | --- | --- |
-| User role `USER` không được vào tài nguyên `AUDITOR` | `bindToApplicationContext` + `mockUser()` | Principal/authorities giả |
-| API phân quyền dựa trên claim JWT đã xác thực | Mock server + `mockJwt()` | JWT claims giả, không ký |
-| JwtDecoder từ chối token sai issuer/chữ ký | `bindToServer` hoặc integration server chạy decoder thật | JWT đã ký, header Bearer |
-| Opaque introspection `active=false` bị từ chối | HTTP server + mock introspection endpoint | Bearer opaque token thực, phản hồi upstream |
-| OAuth2/OIDC callback và session được tạo đúng | Integration HTTP/browser và Authorization Server test | State, code, token, cookie thực |
-| Mật khẩu HTTP Basic đúng/sai | `bindToServer` | HTTP Basic header thật |
-| CSRF request POST được bảo vệ | Mock server để kiểm tra rule; HTTP/browser để kiểm tra giao thức | Mock `csrf()` hoặc token/cookie do server cấp |
-| Staging đã deploy có cùng chính sách 401/403 | `bindToServer` trỏ URL staging | Credentials test có thật, kiểm soát scope/role |
+| User with role `USER` cannot access `AUDITOR` resource | `bindToApplicationContext` + `mockUser()` | Mock principal/authorities |
+| API authorization based on authenticated JWT claims | Mock server + `mockJwt()` | Mock JWT claims, unsigned |
+| `JwtDecoder` rejects wrong issuer/signature | `bindToServer` or integration server running real decoder | Signed JWT, Bearer header |
+| Opaque introspection `active=false` is rejected | HTTP server + mock introspection endpoint | Real opaque bearer token, upstream response |
+| OAuth2/OIDC callback and session created properly | Integration HTTP/browser and test Authorization Server | Real state, code, token, cookies |
+| Valid/invalid HTTP Basic passwords | `bindToServer` | Real HTTP Basic header |
+| POST request CSRF protection | Mock server for rules; HTTP/browser for protocol | Mock `csrf()` or server-issued token/cookie |
+| Deployed staging has matching 401/403 policy | `bindToServer` pointing to staging URL | Real test credentials, controlled scope/roles |
 
-Khi test remote, những assertion `expectStatus().isUnauthorized()`, `isForbidden()` và `isOk()` vẫn hoạt động như khi bind vào context. Phần khác nhau là **cách tạo điều kiện authentication** cho server. Một assertion 200 duy nhất không chứng minh toàn bộ hệ thống an toàn; nên có cả trường hợp bị từ chối.
+In remote tests, `expectStatus().isUnauthorized()`, `isForbidden()`, and `isOk()` assertions still work just as when bound to a context. What differs is **how the authentication condition is established** for the server. A single 200 assertion does not prove the entire system is secure; include rejection cases too.
 
-## 9. Những lỗi dễ gặp và cách nhận biết
+## 9. Common Mistakes and How to Spot Them
 
-### Lỗi 1: Có mockJwt nhưng remote vẫn trả 401
+### Mistake 1: Using mockJwt yet remote still returns 401
 
-Nguyên nhân điển hình: `mockJwt()` không gửi JWT thật tới server. Hãy tạo token đã ký phù hợp với issuer/public key mà Resource Server tin cậy, rồi dùng `setBearerAuth(token)`.
+Typical cause: `mockJwt()` does not send a real JWT to the server. Generate a signed token matching the issuer/public key trusted by the Resource Server, then use `setBearerAuth(token)`.
 
-### Lỗi 2: Test trong context trả 200 nhưng staging trả 403
+### Mistake 2: In-context test returns 200 but staging returns 403
 
-Có thể quyền trong mock principal khác authority server thực sinh từ token. Ví dụ test cấp thẳng `SCOPE_reports:read` trong khi production token chỉ có `reports:view`. Kiểm tra claim, authority mapping, scope và policy thật; không nới rule production để khớp giả định sai trong test.
+Authorities in the mock principal may differ from what the server actually produces from a token. For instance, the test grants `SCOPE_reports:read` directly while the production token only carries `reports:view`. Check claims, authority mapping, scopes, and real policy; do not relax production rules to match a wrong test assumption.
 
-### Lỗi 3: Cấu hình `springSecurity()` bị thiếu ở mock server
+### Mistake 3: Missing `springSecurity()` in the mock server setup
 
-Khi tự xây WebTestClient bằng `bindToApplicationContext`, cần áp dụng đúng test configurer của Spring Security để filter chain và security mock mutator tham gia request. Nếu bỏ bước này, test có thể không phản ánh đúng cách SecurityWebFilterChain xử lý. Kiểm tra test setup và thứ tự áp dụng configurer trước khi sửa business code.
+When manually building `WebTestClient` with `bindToApplicationContext`, you must apply the Spring Security test configurer so the filter chain and security mock mutators participate in requests. If omitted, tests may not reflect how `SecurityWebFilterChain` handles requests. Check test setup and configurer order before modifying business code.
 
-### Lỗi 4: Dùng `@WithMockUser` nhưng chờ Authentication trên một service khác
+### Mistake 4: Using `@WithMockUser` and expecting Authentication on another service
 
-`@WithMockUser` không phân phối SecurityContext tới container, máy khác hay HTTP server khác. Chỉ những gì được mã hóa vào HTTP request và được máy chủ xử lý theo giao thức mới ảnh hưởng tới authentication của server đó.
+`@WithMockUser` does not distribute a `SecurityContext` to another container, machine, or HTTP server. Only what is encoded into the HTTP request and processed by that server according to protocol affects its authentication.
 
-### Lỗi 5: Cookie/CSRF tự tạo không khớp server
+### Mistake 5: Self-constructed cookie/CSRF does not match the server
 
-Cookie phiên hết hạn, CSRF token sai repository hoặc token thuộc phiên khác có thể tạo 401, 403 hoặc redirect. Ghi lại cặp request/response test sau khi loại bỏ thông tin nhạy cảm để xác định đúng bước lỗi.
+An expired session cookie, CSRF token from the wrong repository, or token from another session can yield 401, 403, or a redirect. Log the test request/response pair after redacting sensitive values to pinpoint the exact failing step.
 
-### Lỗi 6: Dùng `@SpringBootTest(RANDOM_PORT)` nhưng nghĩ mutator sẽ tự chạy
+### Mistake 6: Using `@SpringBootTest(RANDOM_PORT)` and expecting mutators to run automatically
 
-`RANDOM_PORT` chỉ bảo đảm khởi động web server trên cổng thật. Nó không cho phép client network gửi Java Authentication object xuyên HTTP. Muốn mock SecurityContext, dùng setup mock server gắn vào ApplicationContext. Muốn test xác thực thực, dùng credentials trên network.
+`RANDOM_PORT` only guarantees starting the web server on a real port. It does not let a network client ship a Java `Authentication` object over HTTP. To mock `SecurityContext`, use a mock server bound to `ApplicationContext`. To test real authentication, send credentials over the network.
 
-### Lỗi 7: Thay cấu hình bảo mật để các test pass
+### Mistake 7: Changing security configuration so tests pass
 
-Ví dụ bỏ resource server/JWT validation, tắt CSRF hoặc đặt `permitAll()` cho protected endpoint. Khi làm vậy, suite đang kiểm tra một cấu hình khác production. Hãy cấu hình test fixture (khóa ký, JWT, IDP, cookies, session) để đi qua chính sách bảo mật thực sự.
+For example, removing resource server/JWT validation, disabling CSRF, or setting `permitAll()` on a protected endpoint. Doing so makes the suite test a configuration different from production. Configure test fixtures (signing keys, JWTs, IdPs, cookies, sessions) to pass through the real security policy.
 
-### Đối chiếu với MockMvc trên Servlet
+### Comparison with MockMvc on Servlet
 
-Trong ứng dụng Servlet, `MockMvc` có request postprocessor `SecurityMockMvcRequestPostProcessors.user()` và `jwt()` để đặt danh tính giả lập vào mock request. Chúng có cùng giới hạn khái niệm: chỉ kiểm tra hành vi sau khi đã được gắn `Authentication`, không chứng minh một server HTTP độc lập đã chấp nhận thông tin đăng nhập. Muốn kiểm thử Servlet server qua mạng, hãy dùng HTTP client thật và gửi Basic/Bearer/cookie hợp lệ như với WebTestClient `bindToServer()`.
+In Servlet applications, `MockMvc` has request post-processors `SecurityMockMvcRequestPostProcessors.user()` and `jwt()` to place a mock identity into the mock request. They share the same conceptual limitation: they only test behavior after an `Authentication` is attached, and do not prove an independent HTTP server accepted login credentials. To test a Servlet server over the network, use a real HTTP client and send valid Basic/Bearer/cookies just as with `WebTestClient.bindToServer()`.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercises
 
-1. Tạo ứng dụng WebFlux Basic như mục 3. Dùng `bindToApplicationContext` và `mockUser("auditor")` để gọi `/api/reports`. Chứng minh test 200 dù không gửi header Basic.
-2. Với chính ứng dụng đó, dùng `bindToServer` và `setBasicAuth("auditor","audit-pass")`. Giải thích tại sao phép thử này kiểm tra thêm `ReactiveUserDetailsService` và mật khẩu.
-3. Thử đổi password thành `"wrong-pass"`. Kiểm chứng HTTP 401 và phân biệt với HTTP 403 khi Alice xác thực đúng nhưng thiếu role `AUDITOR`.
-4. Trong test mock server, cấp `ROLE_AUDITOR` thông qua `mockJwt()`. Nêu vì sao test có thể 200 dù ứng dụng chỉ bật HTTP Basic, chưa cấu hình JWT Resource Server.
-5. Tạo Resource Server JWT test tin khóa RSA cục bộ. Gửi JWT đúng issuer/đủ scope qua `setBearerAuth()`, rồi lần lượt sửa issuer, exp và scope để kiểm chứng 401/403.
-6. Trỏ WebTestClient tới một server test khác tiến trình. Viết assertion cho anonymous 401, credential thật 200, thiếu quyền 403. Không sử dụng `@WithMockUser` như điều kiện xác thực cho server xa.
-7. Với một endpoint POST có CSRF, so sánh `mutateWith(csrf())` ở mock server với luồng lấy token/cookie của server thực. Giải thích vì sao có thể không dùng cùng một fixture.
-8. Nếu server dùng OAuth2/OIDC, thiết kế hai nhóm test: `mockOAuth2Login()` kiểm tra authorization nội bộ và flow HTTP thật kiểm tra redirect/state/callback/token; nêu bằng chứng mỗi nhóm thu được.
+1. Build the Basic WebFlux application as in section 3. Use `bindToApplicationContext` and `mockUser("auditor")` to call `/api/reports`. Demonstrate that the test gets 200 even without sending a Basic header.
+2. With that same application, use `bindToServer` and `setBasicAuth("auditor","audit-pass")`. Explain why this test additionally verifies `ReactiveUserDetailsService` and the password.
+3. Try changing the password to `"wrong-pass"`. Verify HTTP 401 and contrast it with HTTP 403 when Alice authenticates validly but lacks role `AUDITOR`.
+4. In a mock server test, grant `ROLE_AUDITOR` via `mockJwt()`. Explain why the test can return 200 even though the app only enables HTTP Basic and has not configured a JWT Resource Server.
+5. Create a test JWT Resource Server trusting a local RSA key. Send a JWT with valid issuer/sufficient scope via `setBearerAuth()`, then modify issuer, exp, and scope one by one to verify 401/403.
+6. Point `WebTestClient` to a test server in another process. Write assertions for anonymous 401, real credentials 200, and insufficient permissions 403. Do not use `@WithMockUser` as the authentication mechanism for the remote server.
+7. For a POST endpoint with CSRF, compare `mutateWith(csrf())` on a mock server with the real server's token/cookie retrieval flow. Explain why the same fixture may not apply.
+8. If the server uses OAuth2/OIDC, design two test groups: `mockOAuth2Login()` testing internal authorization and a real HTTP flow testing redirect/state/callback/token; state the evidence obtained from each group.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Mock security mutator thao tác trên môi trường test có mock server**, không phải một giao thức đăng nhập từ xa.
-- **`bindToApplicationContext` và `bindToServer` có cùng API assertion nhưng khác ranh giới authentication.** Với server HTTP thật, hãy gửi credential mà server biết xác minh.
-- **`mockUser()`, `mockJwt()`, `mockOpaqueToken()`, `mockOAuth2Login()` giúp kiểm chứng authorization nhanh.** Chúng không tự xác minh password, JWT signature, introspection hoặc OAuth2 callback.
-- **HTTP 401 và 403 có ý nghĩa khác nhau.** 401 thường biểu thị request chưa được xác thực; 403 thường biểu thị principal đã xác thực nhưng thiếu quyền. Cần đối chiếu exception handling và authentication entry point của ứng dụng.
-- **Giữ nguyên chính sách production trong integration test.** Tạo đúng JWT đã ký, tài khoản test, test Identity Provider và cookie/CSRF hợp lệ để quan sát hành vi thật.
-- **Biết chính xác “ai xử lý request” trước khi dùng mutator.** Đây là câu hỏi quyết định giá trị của phép thử bảo mật.
+- **Mock security mutators operate in a test environment with a mock server**, not as a remote login protocol.
+- **`bindToApplicationContext` and `bindToServer` share the same assertion API but differ in authentication boundaries.** Against a real HTTP server, send credentials the server knows how to verify.
+- **`mockUser()`, `mockJwt()`, `mockOpaqueToken()`, and `mockOAuth2Login()` provide fast authorization verification.** They do not themselves verify passwords, JWT signatures, introspection, or OAuth2 callbacks.
+- **HTTP 401 and 403 have different meanings.** 401 typically indicates an unauthenticated request; 403 typically indicates an authenticated principal lacking permissions. Cross-check the application's exception handling and authentication entry point.
+- **Keep production policies intact in integration tests.** Build proper signed JWTs, test accounts, test Identity Providers, and valid cookies/CSRF to observe real behavior.
+- **Know exactly "who processes the request" before using a mutator.** That question determines the validity of the security test.
 
-Trong **SPRING_SECURITY_TESTING**, khi một phép thử WebTestClient cho kết quả 200, hãy xác định liệu **server đã tự xác thực chứng thực từ HTTP** hay **test đã gắn sẵn Authentication trong mock context**. Hai kết quả phục vụ những mục tiêu khác nhau và cần được trình bày rõ ràng trong bộ kiểm thử.
-
+In **SPRING_SECURITY_TESTING**, when a `WebTestClient` test returns 200, determine whether **the server authenticated credentials from HTTP** or **the test pre-populated Authentication in a mock context**. Both outcomes serve distinct goals and must be clearly distinguished in the test suite.

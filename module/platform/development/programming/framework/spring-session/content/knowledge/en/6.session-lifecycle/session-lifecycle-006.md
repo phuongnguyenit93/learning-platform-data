@@ -1,65 +1,65 @@
-# Đổi định danh bằng changeSessionId và quan hệ với dữ liệu đang lưu
+# Changing the Identifier with changeSessionId and Its Relationship to Stored Data
 
-Session ID là mã định danh mà trình duyệt gửi trong mỗi request để máy chủ tìm đúng phiên HTTP. Khi người dùng đăng nhập thành công, ứng dụng cần đổi ID để ngăn session fixation: kẻ tấn công không thể chuẩn bị trước một ID rồi tiếp tục dùng ID đó sau khi nạn nhân đăng nhập. Với Servlet 3.1 trở lên, API `HttpServletRequest.changeSessionId()` đổi định danh của phiên hiện tại.
+The session ID is the identifier a browser sends on each request so the server can locate the right HTTP session. When a user logs in successfully, the application must change the ID to prevent session fixation: an attacker cannot prepare an ID in advance and keep using that ID after the victim logs in. With Servlet 3.1 and above, the `HttpServletRequest.changeSessionId()` API changes the identifier of the current session.
 
-Điểm quan trọng là `changeSessionId()` đổi mã định danh, còn phiên về mặt logic vẫn là phiên đang tồn tại. Các thuộc tính đã lưu trong `HttpSession` được giữ lại, chẳng hạn giỏ hàng hoặc lựa chọn ngôn ngữ. Spring Session tích hợp thao tác này với repository như Redis hoặc JDBC để phiên được nhận diện bằng ID mới và các instance khác có thể tiếp tục đọc dữ liệu. Hiểu sự khác biệt giữa ID, nội dung phiên và bản ghi lưu trữ giúp tránh mất dữ liệu, giữ đúng chính sách bảo mật và xử lý được các request đồng thời.
+The key point is that `changeSessionId()` changes the identifier, while logically the session remains the existing session. Attributes already stored in `HttpSession` are preserved, such as a shopping cart or language preference. Spring Session integrates this operation with repositories such as Redis or JDBC so the session is recognized under the new ID and other instances can continue reading its data. Understanding the distinction between the ID, session content, and storage record helps avoid data loss, enforce security policy, and handle concurrent requests.
 
-## 1. Session ID và dữ liệu phiên là hai phần khác nhau
+## 1. Session ID and Session Data Are Two Different Parts
 
-Một phiên HTTP có thể hình dung gồm hai thành phần:
+An HTTP session can be viewed as consisting of two parts:
 
-- **Định danh phiên (session ID):** giá trị opaque được trình duyệt gửi qua cookie hoặc cơ chế truyền ID đã cấu hình. Máy chủ dùng nó để tìm phiên tương ứng.
-- **Dữ liệu phiên (session attributes và metadata):** các thuộc tính ứng dụng, thời điểm tạo, thời điểm truy cập gần nhất, thời gian không hoạt động tối đa và dữ liệu bảo mật được lưu trong phiên.
+- **Session identifier (session ID):** an opaque value sent by the browser via a cookie or configured ID transport mechanism. The server uses it to locate the corresponding session.
+- **Session data (session attributes and metadata):** application attributes, creation time, last accessed time, maximum inactive interval, and security data stored in the session.
 
-Với Spring Session, repository lưu trạng thái phiên bên ngoài bộ nhớ của một Servlet container, ví dụ trong Redis hoặc JDBC. `SessionRepositoryFilter` bọc request và response để các thành phần vẫn dùng `HttpSession` như thông thường, trong khi thao tác đọc/ghi được chuyển tới repository. Nhiều instance có thể dùng chung kho dữ liệu và cùng xử lý một phiên.
+With Spring Session, the repository stores session state outside the memory of a single Servlet container, for example in Redis or JDBC. `SessionRepositoryFilter` wraps the request and response so components still use `HttpSession` normally, while read/write operations are routed to the repository. Multiple instances can share the data store and process the same session together.
 
-Ví dụ, một người dùng chưa đăng nhập đã thêm sản phẩm vào giỏ hàng. Ứng dụng có thể lưu giỏ hàng trong phiên ẩn danh. Khi người dùng đăng nhập, ứng dụng muốn giữ giỏ hàng nhưng cần thay ID để bảo vệ ranh giới xác thực. `changeSessionId()` thực hiện đúng mục tiêu đó: ID thay đổi, dữ liệu thuộc phiên hiện tại tiếp tục được dùng.
+For example, an unauthenticated user adds a product to a shopping cart. The application can store the cart in the anonymous session. When the user logs in, the application wants to keep the cart but needs to rotate the ID to protect the authentication boundary. `changeSessionId()` achieves that exact goal: the ID changes, and the current session's data continues to be used.
 
-| Thành phần | Trước khi đổi ID | Sau `changeSessionId()` |
+| Component | Before ID Change | After `changeSessionId()` |
 | --- | --- | --- |
-| Session ID | ID cũ | ID mới do container/session integration tạo |
-| Đối tượng phiên về mặt logic | Phiên hiện tại | Tiếp tục là phiên hiện tại |
-| Session attributes | Giỏ hàng, locale, CSRF hoặc dữ liệu khác | Được giữ lại theo ngữ nghĩa đổi ID |
-| Thời điểm tạo phiên | Đã được ghi nhận | Không phải một phiên mới chỉ vì ID đổi |
-| Thời hạn không hoạt động | Theo cấu hình hiện tại | Tiếp tục theo metadata và chính sách repository |
-| ID cũ | Đang trỏ tới phiên | Không còn là ID hợp lệ của phiên sau khi thao tác hoàn tất |
+| Session ID | Old ID | New ID generated by container/session integration |
+| Logical session object | Current session | Continues to be the current session |
+| Session attributes | Cart, locale, CSRF, or other data | Preserved per ID-change semantics |
+| Session creation time | Already recorded | Does not become a new session merely because ID changed |
+| Inactive interval | Per current configuration | Continues per metadata and repository policy |
+| Old ID | Pointing to the session | No longer a valid ID for the session after completion |
 
-Đổi ID không mã hóa dữ liệu phiên, không làm sạch các thuộc tính và không tự thay thế chính sách hết hạn. Nó thay đổi định danh dùng để truy cập phiên. Vì dữ liệu được giữ lại, ứng dụng cần quyết định thuộc tính nào từ giai đoạn ẩn danh được phép tồn tại sau khi đăng nhập.
+Changing the ID does not encrypt session data, wipe attributes, or replace expiration policy on its own. It changes the identifier used to access the session. Because data is preserved, the application must decide which attributes from the anonymous phase are permitted to survive after login.
 
-## 2. Session fixation và thời điểm cần đổi ID
+## 2. Session Fixation and When to Change the ID
 
-Session fixation xảy ra khi kẻ tấn công khiến nạn nhân sử dụng một session ID mà kẻ tấn công đã biết hoặc có thể dự đoán. Nếu ứng dụng giữ nguyên ID đó sau khi xác thực, kẻ tấn công có thể dùng ID đã biết để truy cập phiên đã đăng nhập.
+Session fixation occurs when an attacker tricks a victim into using a session ID that the attacker already knows or can predict. If the application keeps that same ID after authentication, the attacker can use the known ID to access the authenticated session.
 
-Luồng rủi ro và cách bảo vệ:
+Risk flow and protection:
 
-1. Trình duyệt bắt đầu bằng phiên ẩn danh có ID `old-id`.
-2. Kẻ tấn công tìm cách khiến trình duyệt sử dụng ID đó hoặc biết được ID đó.
-3. Nạn nhân đăng nhập thành công.
-4. Nếu ứng dụng giữ nguyên ID, phiên đã xác thực vẫn có thể được truy cập bằng ID cũ.
-5. Khi đổi ID thành `new-id`, ứng dụng gửi ID mới về trình duyệt; ID cũ không còn dùng để truy cập phiên đã xác thực.
+1. The browser starts with an anonymous session having ID `old-id`.
+2. The attacker finds a way to make the browser use that ID or learns that ID.
+3. The victim logs in successfully.
+4. If the application keeps the same ID, the authenticated session can still be accessed with the old ID.
+5. When changing the ID to `new-id`, the application sends the new ID to the browser; the old ID can no longer be used to access the authenticated session.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
-    participant App as Ứng dụng Spring
-    participant Store as Redis hoặc JDBC
-    Browser->>App: Request ẩn danh với old-id
-    App->>Store: Tải phiên theo old-id
-    Store-->>App: Phiên và dữ liệu ẩn danh
-    Browser->>App: Gửi thông tin đăng nhập
-    App->>App: Xác thực thành công
+    participant Browser as Browser
+    participant App as Spring Application
+    participant Store as Redis or JDBC
+    Browser->>App: Anonymous request with old-id
+    App->>Store: Load session by old-id
+    Store-->>App: Session and anonymous data
+    Browser->>App: Submit login credentials
+    App->>App: Authentication succeeds
     App->>App: changeSessionId()
-    App->>Store: Lưu phiên dưới new-id và loại bỏ ánh xạ old-id
-    Store-->>App: Hoàn tất lưu phiên
-    App-->>Browser: Response gửi new-id
-    Browser->>App: Request tiếp theo với new-id
-    App->>Store: Tải phiên theo new-id
-    Store-->>App: Dữ liệu phiên đã xác thực
+    App->>Store: Save session under new-id and remove old-id mapping
+    Store-->>App: Session save complete
+    App-->>Browser: Response sends new-id
+    Browser->>App: Next request with new-id
+    App->>Store: Load session by new-id
+    Store-->>App: Authenticated session data
 ```
 
-Với Spring Security, bảo vệ session fixation được tích hợp vào quy trình quản lý phiên sau xác thực. Trên Servlet 3.1 trở lên, chiến lược `changeSessionId` thường là lựa chọn mặc định. Có thể khai báo rõ ràng để người đọc cấu hình hiểu ý định:
+With Spring Security, session fixation protection is built into the post-authentication session management flow. On Servlet 3.1 and above, the `changeSessionId` strategy is typically the default choice. It can be declared explicitly so configuration readers understand the intent:
 
 ```java
 @Bean
@@ -78,37 +78,37 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Khi dùng cơ chế xác thực dựng sẵn như form login, Spring Security gọi chiến lược session fixation trong quy trình xác thực. Không cần gọi thêm `request.changeSessionId()` một lần nữa nếu chiến lược này đã thực hiện việc đổi ID. Gọi lặp có thể tạo thêm một lần đổi ID không cần thiết và khiến việc theo dõi ID trở nên khó hiểu.
+When using a built-in authentication mechanism such as form login, Spring Security invokes the session fixation strategy during authentication. There is no need to call `request.changeSessionId()` a second time if that strategy has already changed the ID. Calling it repeatedly can trigger an unnecessary extra ID rotation and make ID tracking confusing.
 
-Nếu ứng dụng tự triển khai luồng đăng nhập ngoài các cơ chế xác thực của Spring Security, hãy chỉ đổi ID sau khi thông tin xác thực đã được xác minh thành công và trước khi trả response đăng nhập. Đảm bảo request đã đi qua `SessionRepositoryFilter` để thao tác với phiên Spring Session.
+If the application implements its own login flow outside Spring Security's built-in authentication mechanisms, change the ID only after credentials have been verified successfully and before returning the login response. Ensure the request has passed through `SessionRepositoryFilter` so it operates on the Spring Session session.
 
-## 3. Cách gọi changeSessionId trong Servlet API
+## 3. How to Call changeSessionId in the Servlet API
 
-`changeSessionId()` là phương thức của `HttpServletRequest`, không phải phương thức của `HttpSession`. Phương thức trả về ID mới. Nó yêu cầu request đang gắn với một phiên hợp lệ; vì vậy, nếu cần kiểm tra trước, dùng `getSession(false)` để tránh tạo phiên ngoài ý muốn.
+`changeSessionId()` is a method on `HttpServletRequest`, not on `HttpSession`. The method returns the new ID. It requires the request to currently be associated with a valid session; therefore, if checking beforehand, use `getSession(false)` to avoid unintentionally creating a session.
 
 ```java
 HttpSession session = request.getSession(false);
 if (session == null) {
-    throw new IllegalStateException("Không có phiên hiện tại để đổi ID");
+    throw new IllegalStateException("No current session available to change ID");
 }
 
 String oldId = session.getId();
 String newId = request.changeSessionId();
 
-// Đọc lại session sau thao tác để làm việc với ID hiện tại.
+// Re-read the session after the operation to work with the current ID.
 HttpSession currentSession = request.getSession(false);
 Object cart = currentSession.getAttribute("cart");
 ```
 
-Sau khi đổi ID, `currentSession.getId()` phản ánh định danh mới. Biến `oldId` trong mã vẫn chỉ là chuỗi cũ đã được lưu trước thao tác; đổi ID không tự cập nhật những chuỗi ID mà ứng dụng đã sao chép vào biến, cache hoặc cơ sở dữ liệu riêng.
+After changing the ID, `currentSession.getId()` reflects the new identifier. The `oldId` variable in code remains just the old string saved prior to the operation; changing the ID does not automatically update ID strings that the application copied into variables, caches, or separate databases.
 
-Với Spring Session, `SessionRepositoryFilter` cung cấp request wrapper để các thao tác Servlet session được chuyển qua repository. Do đó, lời gọi `request.changeSessionId()` trong chuỗi filter đã tích hợp Spring Session sẽ tác động tới phiên do repository quản lý. Nếu một filter chạy trước `SessionRepositoryFilter`, nó có thể đang thao tác với phiên của container; đây là lý do thứ tự filter rất quan trọng.
+With Spring Session, `SessionRepositoryFilter` provides a request wrapper so Servlet session operations are forwarded through the repository. Consequently, calling `request.changeSessionId()` inside the Spring Session-integrated filter chain affects the session managed by the repository. If a filter runs before `SessionRepositoryFilter`, it may be operating on the container's session instead; this is why filter ordering is critical.
 
-Không tự tạo một chuỗi ID rồi gán vào cookie để thay thế `changeSessionId()`. Session ID phải được sinh bởi cơ chế quản lý phiên có đủ entropy và được repository nhận diện. Việc chỉ sửa cookie ở trình duyệt không đổi định danh bản ghi phía máy chủ và có thể làm mất khả năng truy cập phiên hoặc tạo ra một ID không hợp lệ.
+Do not generate an ID string yourself and write it to a cookie as a substitute for `changeSessionId()`. Session IDs must be generated by a session management mechanism with sufficient entropy and recognized by the repository. Merely editing the browser cookie does not change the server-side record identifier and can break session access or produce an invalid ID.
 
-## 4. Dữ liệu nào được giữ lại sau khi đổi ID?
+## 4. What Data Is Preserved After Changing the ID?
 
-Vì `changeSessionId()` thay ID của phiên đang tồn tại, các session attributes thông thường được giữ lại. Ví dụ:
+Because `changeSessionId()` replaces the ID of an existing session, ordinary session attributes are preserved. For example:
 
 ```java
 HttpSession session = request.getSession();
@@ -118,34 +118,34 @@ session.setAttribute("preferredLanguage", "vi");
 String previousId = session.getId();
 String currentId = request.changeSessionId();
 
-// Các thuộc tính của phiên hiện tại vẫn có thể được đọc.
+// Current session attributes can still be read.
 ShoppingCart savedCart = (ShoppingCart) session.getAttribute("cart");
 String language = (String) session.getAttribute("preferredLanguage");
 ```
 
-Đây là khác biệt đáng kể so với chiến lược tạo phiên mới. Trong Spring Security, các lựa chọn session fixation thường được hiểu như sau:
+This is a significant difference compared to strategies that create a new session. In Spring Security, session fixation options are generally understood as follows:
 
-| Chiến lược | Cách xử lý | Quan hệ với dữ liệu phiên |
+| Strategy | How It Handles the Session | Relationship to Session Data |
 | --- | --- | --- |
-| `changeSessionId()` | Đổi ID của phiên hiện tại bằng Servlet API | Giữ phiên và các thuộc tính đang có |
-| `migrateSession()` | Tạo phiên mới, chuyển các thuộc tính từ phiên cũ rồi vô hiệu hóa phiên cũ | Dữ liệu được sao chép sang phiên mới theo chiến lược |
-| `newSession()` | Tạo phiên sạch cho trạng thái sau xác thực | Không mang toàn bộ thuộc tính ứng dụng từ phiên cũ; các thuộc tính cần thiết cho Spring Security được xử lý theo chiến lược |
+| `changeSessionId()` | Changes the current session's ID via the Servlet API | Keeps the session and existing attributes |
+| `migrateSession()` | Creates a new session, copies attributes from the old session, then invalidates the old session | Data is copied to the new session per strategy |
+| `newSession()` | Creates a clean session for post-authentication state | Does not carry over all application attributes from the old session; attributes required by Spring Security are handled per strategy |
 
-`changeSessionId()` thường phù hợp khi ứng dụng muốn giữ giỏ hàng, lựa chọn giao diện hoặc dữ liệu điều hướng qua thời điểm đăng nhập. `newSession()` có thể phù hợp với chính sách cần loại bỏ dữ liệu phiên trước xác thực. Lựa chọn phải dựa trên yêu cầu bảo mật và trải nghiệm, không chỉ dựa vào việc chiến lược nào có tên ngắn hơn.
+`changeSessionId()` is usually appropriate when the application wants to preserve a shopping cart, UI preferences, or navigation state across login. `newSession()` may fit policies that require discarding pre-authentication session data. The choice must be driven by security and user experience requirements, not merely which strategy has a shorter name.
 
-Việc giữ thuộc tính không đồng nghĩa mọi dữ liệu cũ đều đáng tin cậy. Ví dụ, một thuộc tính `isAdmin` do ứng dụng tự đặt trong giai đoạn ẩn danh là thiết kế nguy hiểm; quyền quản trị phải được suy ra từ `Authentication` và authorities đã được xác thực. Không dùng các cờ nghiệp vụ từ phiên ẩn danh để quyết định quyền truy cập sau đăng nhập. Kiểm tra và xác thực lại dữ liệu do client tác động trước khi sử dụng trong thao tác nhạy cảm.
+Preserving attributes does not mean all old data is trustworthy. For instance, an `isAdmin` attribute set by the application during the anonymous phase is a dangerous design; administrative rights must be derived from the authenticated `Authentication` and authorities. Do not use business flags from an anonymous session to make authorization decisions after login. Inspect and revalidate client-influenced data before using it in sensitive operations.
 
-Một số thành phần bảo mật có thể chủ động làm mới hoặc xóa token/thuộc tính riêng tại ranh giới xác thực. Vì vậy, hãy kiểm tra vòng đời CSRF token, request cache, remember-me và dữ liệu bảo mật theo cấu hình Spring Security đang dùng. Việc `changeSessionId()` giữ session attributes không có nghĩa mọi cơ chế bảo mật đều giữ nguyên mọi giá trị theo cùng một cách.
+Some security components may actively refresh or clear specific tokens/attributes at the authentication boundary. Therefore, check the lifecycle of CSRF tokens, request caches, remember-me data, and security metadata under your Spring Security configuration. The fact that `changeSessionId()` preserves session attributes does not mean every security mechanism keeps every value in the exact same way.
 
-## 5. ID mới được lưu trong repository và gửi tới trình duyệt
+## 5. Saving the New ID in the Repository and Sending It to the Browser
 
-Ở mức ứng dụng, có thể xem thao tác đổi ID như một cập nhật định danh cho phiên đang tồn tại. Repository phải bảo đảm ID mới có thể tìm được phiên cùng dữ liệu, đồng thời ID cũ không còn là định danh hợp lệ của phiên đó. Chi tiết lưu trữ vật lý phụ thuộc implementation.
+At the application level, you can think of changing the ID as an identifier update for an existing session. The repository must ensure the new ID resolves to the session and its data, while the old ID is no longer a valid identifier for that session. Physical storage details depend on the implementation.
 
-Với Redis, implementation có thể cần tạo/cập nhật dữ liệu theo ID mới, cập nhật cấu trúc index liên quan và xóa dữ liệu gắn với ID cũ. Với JDBC, repository cần cập nhật bản ghi hoặc khóa tương ứng theo schema của Spring Session. Ứng dụng không nên tự `RENAME` key Redis, tự sửa bảng Spring Session hoặc tự sao chép các cột nội bộ để đổi ID. Các cấu trúc này là chi tiết triển khai và có thể thay đổi theo phiên bản.
+With Redis, the implementation may need to create/update data under the new ID, update related index structures, and delete data bound to the old ID. With JDBC, the repository must update the corresponding record or key according to Spring Session's schema. Applications should not manually `RENAME` Redis keys, edit Spring Session tables directly, or copy internal columns to change the ID. Those structures are implementation details and can change between versions.
 
-Việc gửi ID mới cho trình duyệt được thực hiện thông qua cơ chế phân giải session ID (`HttpSessionIdResolver`). Với cấu hình cookie thông thường, Spring Session ghi cookie session trong response. Nếu ứng dụng dùng header resolver hoặc cơ chế tùy chỉnh, ID mới phải được trả về đúng cách mà client sẽ gửi lại trong request tiếp theo.
+Sending the new ID to the browser is handled through the session ID resolution mechanism (`HttpSessionIdResolver`). With typical cookie configuration, Spring Session writes the session cookie in the response. If the application uses a header resolver or custom mechanism, the new ID must be returned in the exact manner the client will send back in the next request.
 
-Ví dụ cấu hình cookie cơ bản:
+Example basic cookie configuration:
 
 ```properties
 server.servlet.session.cookie.name=SESSION
@@ -154,70 +154,70 @@ server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-`HttpOnly` giúp JavaScript phía trình duyệt không đọc cookie; `Secure` giới hạn cookie ở kết nối HTTPS; `SameSite` cần được chọn theo luồng điều hướng và tích hợp liên miền. Những thuộc tính cookie bảo vệ cách truyền ID, còn `changeSessionId()` bảo vệ việc thay ID tại ranh giới xác thực. Hai lớp bảo vệ này bổ sung cho nhau.
+`HttpOnly` prevents browser JavaScript from reading the cookie; `Secure` restricts the cookie to HTTPS connections; `SameSite` should be chosen according to navigation flows and cross-site integrations. These cookie attributes protect how the ID is transmitted, while `changeSessionId()` protects ID rotation at the authentication boundary. These two protection layers complement each other.
 
-ID cũ có thể vẫn xuất hiện trong log cũ hoặc audit record, nhưng không được dùng lại làm credential. Không ghi session ID đầy đủ vào log, URL, analytics hoặc thông tin hỗ trợ. Nếu cần liên kết các sự kiện trước và sau khi đổi ID, dùng correlation ID riêng và tuân thủ chính sách dữ liệu nhạy cảm.
+The old ID may still appear in historical logs or audit records, but must never be reused as a credential. Do not log full session IDs in logs, URLs, analytics, or support diagnostics. If you need to correlate events before and after an ID change, use a separate correlation ID and follow sensitive-data policies.
 
-## 6. TTL, thời điểm tạo và thời gian truy cập
+## 6. TTL, Creation Time, and Access Times
 
-Đổi session ID không đồng nghĩa tạo một phiên mới về mặt nghiệp vụ. Vì vậy, không nên xem thao tác này là cách tự động gia hạn vô hạn phiên đăng nhập hoặc khởi động lại mọi bộ đếm thời gian.
+Changing the session ID is not equivalent to creating a logically new business session. Therefore, this operation should not be treated as a way to automatically extend login sessions indefinitely or reset every timer.
 
-Các mốc thời gian cần phân biệt:
+Timestamps to distinguish:
 
-- **Creation time:** thời điểm phiên được tạo. Đổi ID không phải là tạo phiên mới, vì vậy không nên coi lần đổi ID là thời điểm tạo lại phiên.
-- **Last accessed time:** thời điểm truy cập gần nhất, được repository cập nhật theo quy trình request và lưu phiên.
-- **Max inactive interval:** khoảng thời gian không hoạt động tối đa trước khi phiên hết hạn.
-- **Absolute session lifetime:** giới hạn tuổi thọ tổng thể tính từ một mốc như lúc đăng nhập. Đây là chính sách bổ sung; idle timeout không tự thay thế giới hạn này.
+- **Creation time:** when the session was created. Changing the ID is not creating a new session, so ID rotation should not be treated as session recreation.
+- **Last accessed time:** the most recent access timestamp, updated by the repository during the request and session-save flow.
+- **Max inactive interval:** maximum inactivity duration before the session expires.
+- **Absolute session lifetime:** overall lifetime cap measured from a baseline such as login time. This is an additional policy; idle timeout does not replace this cap automatically.
 
-Redis thường biểu diễn thời hạn bằng TTL của key; JDBC lưu metadata hết hạn và có cơ chế dọn dữ liệu hết hạn. Khi ID thay đổi, implementation cần duy trì thời hạn phù hợp với phiên hiện tại. Hành vi TTL chính xác và thời điểm ghi dữ liệu phụ thuộc repository, flush mode và phiên bản Spring Session. Không giả định đổi ID sẽ reset TTL hoặc giữ nguyên TTL vật lý tới từng mili giây nếu chưa kiểm thử implementation.
+Redis typically represents expiration via key TTL; JDBC stores expiration metadata and uses an expired-session cleanup mechanism. When the ID changes, the implementation must maintain an appropriate lifetime for the current session. Exact TTL behavior and write timing depend on the repository, flush mode, and Spring Session version. Do not assume changing the ID resets TTL or preserves physical TTL to the millisecond without testing the implementation.
 
-Nếu nghiệp vụ yêu cầu absolute timeout, lưu mốc đăng nhập đã được xác thực và kiểm tra nó ở các request tiếp theo. Có thể buộc người dùng đăng nhập lại sau một khoảng thời gian tối đa ngay cả khi session vẫn hoạt động. Khi đổi ID, giữ nguyên hoặc cập nhật mốc này theo chính sách đã định; không dùng riêng `getCreationTime()` nếu yêu cầu của nghiệp vụ là tuổi thọ kể từ lần xác thực gần nhất.
+If business rules require an absolute timeout, store the authenticated login timestamp and check it on subsequent requests. You can force the user to log in again after a maximum period even while the session stays active. When changing the ID, preserve or update this timestamp according to defined policy; do not rely solely on `getCreationTime()` if business rules require lifetime measured from the most recent authentication.
 
-## 7. Quan hệ với cache, index và dữ liệu phụ thuộc session ID
+## 7. Relationship to Caches, Indexes, and Session-ID-Dependent Data
 
-Một số hệ thống lưu tham chiếu tới session ID ở ngoài repository: cache, bảng audit, registry WebSocket, hệ thống quản lý thiết bị hoặc bản ghi tác vụ nền. Khi ID đổi, các tham chiếu đó có thể trở nên cũ. Thiết kế tốt là hạn chế lưu session ID thô ở nhiều nơi và dùng một định danh nghiệp vụ ổn định cho thiết bị hoặc phiên đăng nhập nếu cần theo dõi lâu dài.
+Some systems store references to the session ID outside the repository: caches, audit tables, WebSocket registries, device management systems, or background job records. When the ID changes, those references can become stale. A sound design minimizes storing raw session IDs in many places and uses a stable business identifier for the device or login session if long-term tracking is required.
 
-Nếu repository có index theo principal, implementation phải giữ cho index tiếp tục trỏ tới phiên sau khi ID đổi. Ví dụ, tìm các phiên của principal sau đăng nhập vẫn phải trả về phiên đó với ID mới. Không tự cập nhật cấu trúc index nội bộ bằng lệnh Redis hoặc SQL; dùng API Spring Session và kiểm thử implementation thực tế.
+If the repository maintains a principal index, the implementation must keep the index pointing to the session after the ID changes. For example, looking up sessions for a principal after login must still return that session under the new ID. Do not manually update internal index structures with Redis or SQL commands; use the Spring Session API and test the actual implementation.
 
-Nếu ứng dụng có bảng riêng lưu ánh xạ `sessionId -> device`, cần xác định cách cập nhật khi ID đổi. Một phương án là dùng sự kiện hoặc hook được hỗ trợ trong phiên bản Spring Session đang dùng; phương án khác là không dùng session ID làm khóa nghiệp vụ mà tạo `deviceSessionKey` riêng. Dù chọn cách nào, không để lỗi cập nhật một hệ thống phụ trợ khiến ứng dụng chấp nhận lại ID cũ.
+If the application has a separate table mapping `sessionId -> device`, define how it is updated when the ID changes. One option is using supported lifecycle events or hooks in your Spring Session version; another is not using the session ID as a business key and instead generating a dedicated `deviceSessionKey`. Either way, do not let a failure to update an auxiliary system cause the application to accept the old ID again.
 
-WebSocket là trường hợp cần thiết kế riêng: kết nối đã mở có thể giữ principal hoặc thông tin phiên tại thời điểm handshake. Đổi ID trong HTTP session không tự động đóng mọi WebSocket đã kết nối hoặc cập nhật mọi state nằm trong bộ nhớ. Nếu chính sách bảo mật yêu cầu thu hồi ngay, cần cơ chế quản lý kết nối và xác thực lại phù hợp.
+WebSockets require dedicated design: an already-open connection may retain the principal or session info captured at handshake time. Changing the HTTP session ID does not automatically close all connected WebSockets or update all in-memory state. If security policy requires immediate revocation, implement appropriate connection management and re-authentication mechanisms.
 
-## 8. Request đồng thời và tính nhất quán trong hệ thống nhiều instance
+## 8. Concurrent Requests and Consistency in Multi-Instance Systems
 
-Trong trình duyệt, nhiều request có thể được gửi gần như đồng thời. Một request đang dùng ID cũ có thể vẫn xử lý khi request đăng nhập đổi ID. Ví dụ, request A tải giỏ hàng với `old-id`; request B xác thực thành công và đổi sang `new-id`; request A có thể hoàn tất sau request B.
+In a browser, multiple requests may be sent nearly simultaneously. A request using the old ID may still be processing while the login request rotates the ID. For example, request A loads the cart with `old-id`; request B authenticates successfully and rotates to `new-id`; request A may finish after request B.
 
-Đổi ID không tự hủy những request đang chạy. Hành vi lưu cuối cùng khi hai request cùng sửa session phụ thuộc repository, thời điểm commit, cơ chế đồng bộ và cách implementation xử lý phiên đã đổi ID. Do đó:
+Changing the ID does not automatically abort in-flight requests. Last-write behavior when two requests modify the session concurrently depends on the repository, commit timing, synchronization mechanisms, and how the implementation handles a rotated session ID. Therefore:
 
-1. Không giả định mọi request đang bay với ID cũ tự động bị dừng ngay tại thời điểm đăng nhập.
-2. Tránh để các request đồng thời ghi đè toàn bộ session attributes dựa trên một snapshot cũ.
-3. Lưu các cập nhật nghiệp vụ quan trọng bằng giao dịch hoặc cơ chế nguyên tử ở database/dịch vụ chuyên trách, không dựa vào session như kho giao dịch.
-4. Kiểm thử hai request đồng thời quanh thời điểm đăng nhập và đổi ID với repository thật.
-5. Với nhiều instance, xác minh mọi node dùng cùng repository, namespace và cấu hình serializer.
+1. Do not assume every in-flight request with the old ID is automatically halted at login time.
+2. Avoid letting concurrent requests overwrite all session attributes from an old snapshot.
+3. Persist critical business updates with transactions or atomic mechanisms in a dedicated database or service, rather than relying on the session as a transactional store.
+4. Test two concurrent requests around login and ID rotation against a real repository.
+5. With multiple instances, verify all nodes use the same repository, namespace, and serializer configuration.
 
-Trong hệ thống có replication hoặc cache phía trước repository, cần đánh giá độ trễ nhất quán. Nếu một node vẫn đọc được dữ liệu cũ theo ID cũ trong một khoảng thời gian, ranh giới thu hồi có thể không đạt kỳ vọng bảo mật. Hãy kiểm tra cách repository đảm bảo ID cũ không còn được chấp nhận, và cấu hình kho dữ liệu để thao tác đổi ID phù hợp với yêu cầu consistency của hệ thống.
+In systems with replication or caches in front of the repository, evaluate consistency lag. If one node can still read stale data under the old ID for a period of time, the revocation boundary may fail security expectations. Verify how the repository ensures the old ID is no longer accepted, and configure the data store so ID rotation meets the system's consistency requirements.
 
-## 9. Kiểm thử hành vi changeSessionId
+## 9. Testing changeSessionId Behavior
 
-Một kiểm thử tốt cần xác minh đồng thời ba điều: ID thay đổi, dữ liệu cần giữ vẫn tồn tại và ID cũ không còn truy cập được. Kiểm tra chỉ `Set-Cookie` là chưa đủ vì cookie có thể đổi trong khi repository chưa được cập nhật đúng.
+A good test must verify three things simultaneously: the ID changes, data that should be kept remains intact, and the old ID is no longer accessible. Checking `Set-Cookie` alone is insufficient because the cookie could change while the repository was not updated properly.
 
-Ví dụ các điều kiện cần kiểm tra:
+Example conditions to verify:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Tạo phiên và lưu attribute | Có thể đọc lại attribute bằng session ID hiện tại |
-| Gọi `changeSessionId()` | ID trả về khác ID cũ |
-| Đọc session sau đổi ID | Các attribute cần giữ vẫn còn |
-| Tìm theo ID cũ | Không khôi phục được phiên đã đổi ID |
-| Tìm theo ID mới | Repository trả về phiên và dữ liệu tương ứng |
-| Request tiếp theo từ client | Client gửi ID mới và tiếp tục được nhận diện |
-| Tra cứu index principal | Phiên xuất hiện dưới ID mới nếu implementation hỗ trợ index đó |
-| Chờ tới timeout | Phiên hết hạn theo chính sách đã cấu hình |
+| Create session and store attribute | Attribute can be read back using the current session ID |
+| Call `changeSessionId()` | Returned ID differs from old ID |
+| Read session after ID change | Preserved attributes remain present |
+| Look up by old ID | Rotated session cannot be retrieved |
+| Look up by new ID | Repository returns the session and corresponding data |
+| Next request from client | Client sends new ID and continues to be recognized |
+| Query principal index | Session appears under the new ID if the implementation supports that index |
+| Wait until timeout | Session expires according to configured policy |
 
-Ví dụ kiểm thử tích hợp ở mức Servlet có thể mô tả bằng các bước sau:
+A Servlet-level integration test can be described with the following steps:
 
 ```java
-// Pseudocode: chạy trong integration test với Servlet container thật.
+// Pseudocode: run in an integration test with a real Servlet container.
 HttpSession before = request.getSession(true);
 before.setAttribute("cart", expectedCart);
 String oldId = before.getId();
@@ -232,32 +232,32 @@ assertNull(sessionRepository.findById(oldId));
 assertNotNull(sessionRepository.findById(newId));
 ```
 
-Đoạn trên là pseudocode để thể hiện các khẳng định cần kiểm tra; trong kiểm thử thực tế, `HttpServletRequest` thường được thao tác qua endpoint test hoặc filter tùy chỉnh, còn `SessionRepository` có thể trả kiểu reactive nếu dùng repository reactive. Không gọi `.block()` trên event-loop của ứng dụng WebFlux khi kiểm thử hoặc xử lý request reactive.
+The snippet above is pseudocode illustrating the assertions to check; in real tests, `HttpServletRequest` is typically exercised via a test endpoint or custom filter, and `SessionRepository` may return reactive types if using a reactive repository. Do not call `.block()` on the event loop of a WebFlux application when testing or handling reactive requests.
 
-Với Spring Security, kiểm thử đăng nhập qua endpoint thật để xác nhận session fixation strategy được gọi. Có thể dùng MockMvc để kiểm tra hành vi bảo mật, nhưng khi cần xác minh việc lưu Redis/JDBC, TTL, index hoặc tương tác nhiều instance, hãy dùng repository thật trong môi trường kiểm thử tích hợp. Một kịch bản hữu ích là đăng nhập qua instance A, lấy cookie mới, gửi request tới instance B, rồi gửi lại cookie cũ và xác minh nó không còn được chấp nhận.
+With Spring Security, test login through a real endpoint to confirm the session fixation strategy is invoked. MockMvc can be used to verify security behavior, but when verifying Redis/JDBC persistence, TTL, indexes, or multi-instance interaction, use a real repository in an integration test environment. A useful scenario is logging in via instance A, capturing the new cookie, sending a request to instance B, then re-sending the old cookie and verifying it is no longer accepted.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Issues and Troubleshooting
 
-**Đổi ID xong mất giỏ hàng hoặc thuộc tính phiên.** Xác minh ứng dụng đang dùng `changeSessionId()` thay vì tự invalidate rồi tạo phiên mới. Kiểm tra filter order để request đã được Spring Session bọc, và xem có code nào xóa thuộc tính hoặc tạo session mới trong cùng luồng đăng nhập không.
+**Cart or session attributes lost after changing ID.** Verify the application is using `changeSessionId()` rather than manually invalidating and creating a new session. Check filter ordering so the request is wrapped by Spring Session, and check whether any code clears attributes or creates a new session in the same login flow.
 
-**Cookie đổi nhưng request sau vẫn không đăng nhập.** Kiểm tra response có gửi đúng ID mới, trình duyệt có lưu cookie với đúng `Path`, `Domain`, `Secure` và `SameSite`, repository có lưu phiên theo ID mới, và `SecurityContext` đã được lưu vào session. Kiểm tra cả request đi tới instance khác.
+**Cookie changes but subsequent requests appear unauthenticated.** Check whether the response sent the right new ID, whether the browser stored the cookie with the right `Path`, `Domain`, `Secure`, and `SameSite`, whether the repository saved the session under the new ID, and whether `SecurityContext` was saved into the session. Also test requests routed to a different instance.
 
-**ID cũ vẫn truy cập được.** Kiểm tra repository implementation, thao tác lưu/xóa, replica/cache và các node đang chạy. Thử gửi cookie cũ trực tiếp tới mọi instance. Không chỉ xóa cookie ở trình duyệt; cần xác nhận ID cũ không còn được repository chấp nhận.
+**Old ID remains accessible.** Check the repository implementation, save/delete operations, replicas/caches, and running nodes. Try sending the old cookie directly to every instance. Do not only delete the cookie in the browser; verify the old ID is no longer accepted by the repository.
 
-**Phiên bị đổi ID nhiều lần.** Kiểm tra Spring Security đã tự áp dụng session fixation strategy chưa và custom login handler có gọi `changeSessionId()` thêm lần nữa không. Chỉ có một thành phần chịu trách nhiệm đổi ID tại mỗi ranh giới xác thực.
+**Session ID changes multiple times.** Check whether Spring Security already applied its session fixation strategy and whether a custom login handler is calling `changeSessionId()` an extra time. Only one component should be responsible for rotating the ID at each authentication boundary.
 
-**Dữ liệu phiên bị ghi đè trong lúc đăng nhập.** Kiểm tra request đồng thời đang dùng ID cũ và có cập nhật session attributes sau khi ID đổi hay không. Di chuyển dữ liệu nghiệp vụ quan trọng sang nơi có kiểm soát giao dịch; giảm số request cùng ghi các cấu trúc session lớn.
+**Session data overwritten during login.** Check whether concurrent requests using the old ID are updating session attributes after the ID changed. Move critical business data to transaction-controlled storage; reduce concurrent requests writing large session structures.
 
-**Ứng dụng phụ thuộc ID cũ trong cache hoặc WebSocket.** Tìm các nơi lưu session ID ngoài repository. Thay bằng định danh ổn định hơn nếu có thể; nếu phải cập nhật tham chiếu, dùng cơ chế vòng đời được hỗ trợ và kiểm thử cả khi cập nhật phụ trợ thất bại.
+**Application depends on the old ID in caches or WebSockets.** Locate everywhere session IDs are stored outside the repository. Replace with a more stable identifier if possible; if references must be updated, use supported lifecycle mechanisms and test auxiliary update failures as well.
 
-## 11. Quy trình áp dụng trong production
+## 11. Production Deployment Checklist
 
-- Bật session fixation protection trong Spring Security; dùng `changeSessionId()` khi Servlet container hỗ trợ và chính sách yêu cầu giữ dữ liệu phiên.
-- Bảo đảm `SessionRepositoryFilter` chạy trước Spring Security và mọi filter cần thao tác `HttpSession`.
-- Chọn rõ dữ liệu ẩn danh nào được phép mang sang phiên đã xác thực; không dùng thuộc tính do client tác động làm căn cứ phân quyền.
-- Xác nhận cookie hoặc resolver gửi ID mới về client và cookie có thuộc tính bảo mật phù hợp.
-- Không tự sửa ID, cookie, Redis key hoặc bảng Spring Session bằng mã ứng dụng.
-- Kiểm thử ID cũ/ID mới, dữ liệu attributes, TTL, index, logout, request đồng thời và request qua nhiều instance.
-- Theo dõi lỗi lưu repository và thao tác đổi ID; không ghi session ID hoặc cookie đầy đủ vào log.
+- Enable session fixation protection in Spring Security; use `changeSessionId()` when supported by the Servlet container and when policy requires retaining session data.
+- Ensure `SessionRepositoryFilter` runs before Spring Security and every filter that accesses `HttpSession`.
+- Explicitly decide which anonymous data may carry over to the authenticated session; never use client-influenced attributes for authorization decisions.
+- Confirm the cookie or resolver sends the new ID back to the client and that cookies have appropriate security attributes.
+- Never manually alter IDs, cookies, Redis keys, or Spring Session tables in application code.
+- Test old ID/new ID, attribute data, TTL, indexes, logout, concurrent requests, and cross-instance requests.
+- Monitor repository save errors and ID rotation operations; never log full session IDs or cookies.
 
-`changeSessionId()` bảo vệ ranh giới xác thực bằng cách thay ID của phiên hiện tại trong khi giữ lại dữ liệu phiên theo ngữ nghĩa Servlet. Khi repository, filter order, cookie resolver và chính sách bảo mật được cấu hình nhất quán, ứng dụng có thể duy trì trạng thái cần thiết cho người dùng mà vẫn vô hiệu hóa định danh đã được dùng trước khi đăng nhập.
+`changeSessionId()` protects the authentication boundary by replacing the current session's ID while preserving session data according to Servlet semantics. When the repository, filter order, cookie resolver, and security policy are configured consistently, the application can retain needed user state while invalidating the identifier used prior to login.

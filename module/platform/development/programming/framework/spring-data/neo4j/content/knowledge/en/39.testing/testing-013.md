@@ -1,20 +1,20 @@
-# Kiểm thử reactive cùng phạm vi commit và cleanup tường minh
+# Testing Reactive Code with Explicit Commit Scope and Cleanup
 
-Trong Spring Data Neo4j (SDN) reactive, một thao tác ghi chỉ thực sự chạy khi publisher được subscribe. Nếu service trả về một Mono hoặc Flux có transaction, Spring quản lý transaction theo vòng đời subscription và lưu transaction resource trong Reactor Context. Vì vậy, test phải chờ publisher hoàn tất rồi mới kết luận dữ liệu đã commit hoặc rollback.
+In reactive Spring Data Neo4j (SDN), a write operation executes only when its publisher is subscribed to. When a service returns a transactional `Mono` or `Flux`, Spring manages the transaction along the subscription lifecycle and stores transaction resources inside the Reactor Context. Therefore, tests must wait for the publisher to complete before concluding that data has committed or rolled back.
 
-Một test reactive đáng tin cậy cần chứng minh ba điều: mọi thao tác thuộc nghiệp vụ đã nằm trong cùng publisher/transaction; trạng thái graph được kiểm tra sau khi transaction kết thúc; và fixture được dọn bằng publisher cleanup riêng, có chờ hoàn tất. Gọi subscribe() rời rạc hoặc xóa dữ liệu bằng một lệnh cleanup không được chờ có thể khiến test pass giả, rò rỉ dữ liệu giữa test hoặc che giấu lỗi transaction.
+A reliable reactive test must prove three things: all operations belonging to the business flow run inside the same publisher/transaction; graph state is inspected after the transaction finishes; and fixtures are cleaned up by a separate cleanup publisher that is awaited to completion. Calling `subscribe()` ad hoc or firing an unawaited cleanup command can produce false-positive passes, leak data across tests, or mask transaction bugs.
 
-## 1. Vòng đời publisher quyết định thời điểm test chạy
+## 1. Publisher Lifecycle Determines When Tests Execute
 
-Mono và Flux là publisher lazy trong các thao tác reactive thông thường. Khi gọi một method trả Mono, code thường mới xây dựng pipeline; truy vấn database được thực thi khi có subscription.
+`Mono` and `Flux` are lazy publishers for regular reactive operations. Calling a method returning a `Mono` typically only assembles the pipeline; database queries run upon subscription.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Person> result = personRepository.save(person);
 ~~~
 
-Dòng lệnh trên chưa đủ để kết luận Person đã được ghi. Test phải subscribe và chờ publisher kết thúc:
+That line alone is not enough to conclude `Person` was written. The test must subscribe and wait for the publisher to finish:
 
 ~~~java
 StepVerifier.create(result)
@@ -22,17 +22,17 @@ StepVerifier.create(result)
     .verifyComplete();
 ~~~
 
-verifyComplete() subscribe publisher, kiểm tra chuỗi signal và chờ publisher hoàn tất. Khi method transactional trả về reactive type, transaction manager có thể commit sau khi publisher complete bình thường hoặc rollback khi publisher kết thúc bằng error theo rollback rules.
+`verifyComplete()` subscribes to the publisher, asserts the signal sequence, and waits for completion. When a transactional method returns a reactive type, the transaction manager commits when the publisher completes normally or rolls back when the publisher terminates with an error according to rollback rules.
 
-Đừng assert trạng thái graph ngay sau khi chỉ tạo publisher. Nếu test không subscribe, thao tác ghi có thể chưa chạy. Nếu test chỉ gọi expectNext mà không gọi verify hoặc verifyComplete, subscription cũng chưa được thực thi.
+Never assert graph state right after merely constructing a publisher. Without subscribing, the write has not run yet. If a test calls `expectNext` without calling `verify` or `verifyComplete`, the subscription has not been executed either.
 
-## 2. Reactive transaction gắn với Reactor Context
+## 2. Reactive Transactions Attach to the Reactor Context
 
-Transaction imperative thường gắn với thread hiện tại. Reactive transaction dùng Reactor Context để truyền transaction resource xuyên suốt pipeline. Các operator Reactor chuẩn giữ context theo subscription; việc đổi scheduler không tự làm mất transaction.
+Imperative transactions are typically bound to the current thread. Reactive transactions use the Reactor Context to propagate transaction resources across the pipeline. Standard Reactor operators preserve context per subscription; switching schedulers does not automatically drop the transaction.
 
-Trong SDN reactive, transaction thường được quản lý bằng ReactiveNeo4jTransactionManager. Có thể đặt ranh giới bằng @Transactional trên service trả Mono/Flux hoặc bằng TransactionalOperator.
+In reactive SDN, transactions are typically managed by `ReactiveNeo4jTransactionManager`. You can define boundaries via `@Transactional` on services returning `Mono`/`Flux` or via `TransactionalOperator`.
 
-Ví dụ service dùng annotation:
+Example service using annotation:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -55,9 +55,9 @@ public class PersonService {
 }
 ~~~
 
-Phương thức phải được gọi qua Spring proxy để transaction interceptor áp dụng. Test nên inject PersonService từ ApplicationContext, sau đó subscribe publisher được trả về.
+The method must be invoked through the Spring proxy for the transaction interceptor to apply. Tests should inject `PersonService` from the `ApplicationContext`, then subscribe to the returned publisher.
 
-Nếu dùng TransactionalOperator, bọc toàn bộ công việc cần nguyên tử:
+If using `TransactionalOperator`, wrap the entire atomic unit of work:
 
 ~~~java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -71,13 +71,13 @@ public Mono<Person> create(Person person) {
 }
 ~~~
 
-TransactionalOperator tạo transaction cho publisher work. Không cần thêm một @Transactional bao quanh cùng pipeline nếu không có chủ đích propagation cụ thể.
+`TransactionalOperator` creates a transaction for the `work` publisher. There is no need to add an outer `@Transactional` around the same pipeline unless specific propagation behavior is intended.
 
-## 3. Không dùng transaction imperative của test để giả lập reactive transaction
+## 3. Do Not Use Imperative Test Transactions to Simulate Reactive Transactions
 
-Spring TestContext có hỗ trợ transaction cho test method. Tuy nhiên, một JUnit method đồng bộ được đánh dấu @Transactional thường dùng transaction manager imperative và transaction gắn với thread. Không giả định annotation đó tự tạo reactive transaction trong Reactor Context; hỗ trợ test-managed reactive transaction còn phụ thuộc phiên bản Spring và cách test method khai báo publisher.
+Spring TestContext supports transactions on test methods. However, a synchronous JUnit method annotated with `@Transactional` normally uses the imperative transaction manager and thread-bound transactions. Do not assume that annotation automatically creates a reactive transaction in the Reactor Context; test-managed reactive transaction support also depends on the Spring version and how the test method declares the publisher.
 
-Một test như sau không phải cách đáng tin cậy để kiểm tra reactive transaction:
+A test like this is not a reliable way to test reactive transactions:
 
 ~~~java
 @Transactional
@@ -87,37 +87,37 @@ void savesReactiveEntity() {
 }
 ~~~
 
-Ở đây test tự subscribe publisher, trong khi transaction của test method không nhất thiết là reactive transaction mà publisher cần. Test có thể kết thúc trước khi publisher hoàn thành và trạng thái commit/rollback không còn đúng với điều cần kiểm tra.
+Here the test subscribes to the publisher manually, while the test method's transaction is not necessarily the reactive transaction the publisher requires. The test can finish before the publisher completes, and commit/rollback state will no longer match what needs testing.
 
-Thay vào đó:
+Instead:
 
-- Đặt @Transactional trên service reactive được gọi qua Spring proxy; hoặc
-- Dùng TransactionalOperator để bọc publisher trong service/test harness.
-- Để StepVerifier subscribe và chờ publisher kết thúc.
-- Đọc lại graph sau khi transaction kết thúc bằng một publisher mới.
+- Place `@Transactional` on a reactive service called through a Spring proxy; or
+- Use `TransactionalOperator` to wrap the publisher in the service/test harness.
+- Let `StepVerifier` subscribe and await publisher completion.
+- Read the graph back after the transaction ends using a fresh publisher.
 
-Test method có thể là phương thức JUnit đồng bộ; StepVerifier.verifyComplete() là điểm chờ có chủ đích trong test. Điều cần tránh là tự gọi subscribe() hoặc block() trong code ứng dụng đang được kiểm tra.
+The test method itself can be a synchronous JUnit method; `StepVerifier.verifyComplete()` is the deliberate wait point inside the test. What to avoid is calling `subscribe()` or `block()` inside the application code under test.
 
-## 4. Chọn ranh giới test: repository, service hay transaction
+## 4. Choosing the Test Boundary: Repository, Service, or Transaction
 
-Không phải mọi test reactive đều cần cùng phạm vi:
+Not every reactive test needs the same scope:
 
-| Mục tiêu | Cách kiểm thử | Phạm vi |
+| Goal | Testing Approach | Scope |
 | --- | --- | --- |
-| Repository reactive lưu/đọc đúng entity | StepVerifier + Neo4j thật | Một hoặc vài thao tác repository |
-| Cypher qua ReactiveNeo4jClient trả đúng dữ liệu | StepVerifier + Neo4j thật | Một query |
-| Repository và client cùng tham gia transaction | Gọi service reactive qua Spring proxy | Một use case nhiều thao tác |
-| Rollback khi một thao tác giữa pipeline lỗi | Gây lỗi sau một lần ghi rồi đọc lại graph | Một transaction hoàn chỉnh |
-| Cleanup fixture không chạy đua với test | StepVerifier chờ cleanup publisher | Vòng đời fixture |
-| Retry hoặc cancellation | Kiểm tra signal, số lần subscription và trạng thái graph | Hành vi reactive cụ thể |
+| Reactive repository saves/loads entity properly | `StepVerifier` + real Neo4j | One or a few repository operations |
+| Cypher via `ReactiveNeo4jClient` returns right data | `StepVerifier` + real Neo4j | Single query |
+| Repository and client participate in the same transaction | Call reactive service via Spring proxy | Multi-operation use case |
+| Rollback when an intermediate pipeline operation fails | Trigger error after a write then re-read graph | Complete transaction |
+| Fixture cleanup does not race with tests | `StepVerifier` awaits cleanup publisher | Fixture lifecycle |
+| Retry or cancellation | Assert signals, subscription count, and graph state | Specific reactive behavior |
 
-Repository test chứng minh mapping và query. Integration test với service bean chứng minh transaction boundary và wiring. Nếu chỉ mock repository, không thể chứng minh hai lần ghi thật sự thuộc cùng Neo4j transaction.
+Repository tests prove mapping and queries. Integration tests with service beans prove transaction boundaries and wiring. Mocking repositories cannot prove that two writes actually belong to the same Neo4j transaction.
 
-## 5. Thiết lập Neo4j thật cho reactive test
+## 5. Setting Up Real Neo4j for Reactive Tests
 
-Dùng Neo4j Testcontainers để test chạy trên database cùng loại với ứng dụng. Pin image tag tương thích với phiên bản Neo4j và Driver mà dự án sử dụng; không dùng latest trong test ổn định.
+Use Neo4j Testcontainers so tests run against the same database type as the application. Pin an image tag compatible with the project's Neo4j and Driver versions; avoid `latest` in stable test suites.
 
-Dependency thường cần:
+Commonly needed dependencies:
 
 ~~~xml
 <dependency>
@@ -137,9 +137,9 @@ Dependency thường cần:
 </dependency>
 ~~~
 
-Nếu dự án quản lý dependency bằng BOM, dùng phiên bản đã được BOM quản lý. Test reactive phải chạy với reactive SDN stack và reactive Driver configuration của ứng dụng.
+If the project manages dependencies via a BOM, use the BOM-managed versions. Reactive tests must run with the application's reactive SDN stack and reactive Driver configuration.
 
-Ví dụ cấu hình integration test dùng singleton container:
+Example integration test configuration using a singleton container:
 
 ~~~java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -170,29 +170,29 @@ abstract class ReactiveNeo4jTestBase {
 }
 ~~~
 
-Đây là test base cho ví dụ integration. Container có vòng đời dài hơn các ApplicationContext được Spring TestContext cache tái sử dụng, tránh trường hợp context vẫn trỏ tới container đã dừng. Trong dự án thực tế có thể dùng cơ chế quản lý container chung của test suite; điều quan trọng là container không được dừng trước khi context còn sử dụng nó.
+This serves as the base class for integration examples. The container outlives `ApplicationContext` instances cached and reused by Spring TestContext, avoiding contexts pointing to a stopped container. In real projects, you can use your suite's shared container management mechanism; the key rule is that the container must not stop while a context still uses it.
 
-Nếu chỉ kiểm tra repository reactive, dùng test slice Neo4j phù hợp với phiên bản Spring Boot và reactive dependencies của dự án. Nếu slice không nạp reactive configuration hoặc custom bean cần thiết, dùng @SpringBootTest hoặc import cấu hình rõ ràng.
+If testing only reactive repositories, use the Neo4j test slice matching your Spring Boot version and reactive dependencies. If the slice does not load needed reactive configuration or custom beans, use `@SpringBootTest` or import the configurations explicitly.
 
-## 6. Gắn fixture ID riêng cho từng test
+## 6. Attaching a Dedicated Fixture ID Per Test
 
-Test chạy song song hoặc chạy lặp nhiều lần không nên dùng chung ID cố định. Tạo một testRunId duy nhất cho mỗi test method và gắn nó lên mọi node, relationship do fixture tạo.
+Tests running in parallel or repeatedly should not share fixed IDs. Generate a unique `testRunId` for each test method and attach it to every node and relationship created by that fixture.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.UUID;
 
 class ReactiveGraphIntegrationTest extends ReactiveNeo4jTestBase {
 
-    // JUnit mặc định tạo test instance mới cho mỗi test method.
+    // JUnit creates a new test instance per test method by default.
     private final String testRunId = UUID.randomUUID().toString();
 
-    // Repository, ReactiveNeo4jClient và service được inject.
+    // Repository, ReactiveNeo4jClient, and service are injected.
 }
 ~~~
 
-Trong fixture, dùng ID chứa testRunId hoặc property testRunId:
+In the fixture, embed `testRunId` in the ID or as a `testRunId` property:
 
 ~~~cypher
 CREATE (person:Person {
@@ -202,7 +202,7 @@ CREATE (person:Person {
 })
 ~~~
 
-Nếu tạo relationship, gắn cùng testRunId lên relationship:
+When creating relationships, attach the same `testRunId` to the relationship:
 
 ~~~cypher
 MATCH (person:Person {testRunId: $testRunId, id: $personId})
@@ -210,15 +210,15 @@ MATCH (team:Team {testRunId: $testRunId, id: $teamId})
 CREATE (person)-[:MEMBER_OF {testRunId: $testRunId}]->(team)
 ~~~
 
-Marker giúp truy vấn kiểm tra và cleanup chỉ nhắm vào dữ liệu của test hiện tại. Không dùng một marker chung cho toàn bộ test suite nếu nhiều test có thể chạy đồng thời.
+The marker ensures verification queries and cleanup target only the current test's data. Never share a single marker across the entire test suite if multiple tests can run concurrently.
 
-Với test cần mô phỏng node global hoặc dữ liệu dùng chung, tạo fixture global riêng và không xóa nó trong cleanup của từng test. Các node thuộc fixture test nên được cô lập để cleanup không ảnh hưởng graph của test khác.
+For tests needing simulated global nodes or shared immutable data, create a separate global fixture and omit it from per-test cleanup. Test fixture nodes should remain isolated so cleanup never impacts another test's graph.
 
-## 7. Cleanup phải là một reactive publisher được chờ hoàn tất
+## 7. Cleanup Must Be a Reactive Publisher Awaited to Completion
 
-Không gọi subscribe() trong @BeforeEach hoặc @AfterEach rồi để test tiếp tục. Cleanup phải trả publisher và test phải chờ publisher complete.
+Never call `subscribe()` inside `@BeforeEach` or `@AfterEach` and let the test proceed immediately. Cleanup must return a publisher and the test must wait for that publisher to complete.
 
-Ví dụ dùng ReactiveNeo4jClient:
+Example using `ReactiveNeo4jClient`:
 
 ~~~java
 import org.springframework.data.neo4j.core.ReactiveNeo4jClient;
@@ -247,11 +247,11 @@ private Mono<Void> cleanupFixture(String testRunId) {
 }
 ~~~
 
-Đầu tiên xóa relationship có marker, sau đó xóa node fixture. DETACH DELETE là lớp bảo vệ cuối để node test không còn relationship treo. Cách này giả định fixture được cô lập và không nối tới node dùng chung. Nếu test tạo relationship tới dữ liệu global, hãy xóa đúng relationship do test sở hữu và kiểm tra kỹ phạm vi node trước khi dùng DETACH DELETE.
+First delete marked relationships, then delete fixture nodes. `DETACH DELETE` acts as a final safety net so test nodes leave no dangling relationships. This assumes fixtures are isolated and not linked to shared nodes. If a test creates relationships to global data, delete only test-owned relationships and check node scope carefully before using `DETACH DELETE`.
 
-Nếu database schema cho phép nhiều loại relationship khác nhau, truy vấn MATCH ()-[relationship]-() không giới hạn type sẽ tìm mọi relationship rồi lọc theo marker. Với graph lớn, có thể dùng các relationship type đã biết để giới hạn phạm vi. Dù chọn cách nào, marker phải được gắn nhất quán khi tạo fixture.
+If the database schema allows diverse relationship types, `MATCH ()-[relationship]-()` without a type filter finds every relationship and filters by marker. On large graphs, you can specify known relationship types to narrow the scan. Either way, attach the marker consistently when creating fixtures.
 
-Có thể dùng cleanup trước và sau mỗi test:
+You can run cleanup before and after each test:
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -271,15 +271,15 @@ void cleanAfter() {
 }
 ~~~
 
-verifyComplete() chờ publisher cleanup kết thúc. Với test có thể bị treo do kết nối hoặc publisher không complete, đặt verify timeout phù hợp, ví dụ StepVerifier.create(cleanupFixture(testRunId)).verify(Duration.ofSeconds(10)). Nếu cleanup phát lỗi, test phải thất bại để lộ vấn đề dọn fixture. Không nuốt lỗi cleanup bằng onErrorResume(error -> Mono.empty()) vì dữ liệu sót lại có thể làm sai kết quả các test tiếp theo.
+`verifyComplete()` waits for the cleanup publisher to finish. For tests that could hang due to connections or an incomplete publisher, supply an appropriate verify timeout, such as `StepVerifier.create(cleanupFixture(testRunId)).verify(Duration.ofSeconds(10))`. If cleanup emits an error, the test must fail to expose the fixture cleanup issue. Never swallow cleanup errors with `onErrorResume(error -> Mono.empty())` because leftover data can corrupt subsequent tests.
 
-Cleanup trước test giúp test có thể chạy lại sau lần chạy bị gián đoạn. Cleanup sau test giải phóng dữ liệu ngay cả khi assertion của test thất bại. Cả hai dùng cùng testRunId riêng nên không đụng fixture của test khác.
+Cleanup before a test helps tests rerun cleanly after an interrupted run. Cleanup after a test frees data even when test assertions fail. Both use the same unique `testRunId`, leaving other tests' fixtures untouched.
 
-## 8. Kiểm tra một thao tác reactive đã commit
+## 8. Verifying That a Reactive Operation Committed
 
-Sau khi service publisher complete, kiểm tra dữ liệu bằng một publisher đọc riêng. Vì publisher ghi đã kết thúc, transaction của use case đã hoàn tất trước khi truy vấn xác minh bắt đầu.
+After the service publisher completes, inspect data using a separate read publisher. Because the write publisher has already finished, the use case's transaction has completed before the verification query begins.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 @Transactional
@@ -313,15 +313,15 @@ void commitsPersonAfterPublisherCompletes() {
 }
 ~~~
 
-Ví dụ giả định Person có ID và testRunId phù hợp với constructor, getter và mapping của ứng dụng. Điểm quan trọng là test xác minh sau khi verifyComplete() của publisher ghi đã trả về. Không bọc toàn bộ test method trong một transaction ngoài khiến thao tác đọc có thể tham gia cùng transaction test.
+This example assumes `Person` has an ID and `testRunId` matching the application's constructor, getters, and mapping. The key point is that the test verifies after `verifyComplete()` of the write publisher returns. Never wrap the whole test method in an outer transaction that would allow the read operation to participate in the same test transaction.
 
-Nếu test dùng TransactionalOperator thay vì @Transactional, quy tắc tương tự: verify publisher đã được bọc operator và kết thúc trước khi đọc dữ liệu.
+If the test uses `TransactionalOperator` instead of `@Transactional`, the same rule applies: verify the operator-wrapped publisher completes before reading data back.
 
-## 9. Kiểm tra rollback sau lỗi ở giữa pipeline
+## 9. Verifying Rollback After a Mid-Pipeline Failure
 
-Một transaction nhiều thao tác cần test cả trường hợp thao tác đầu thành công nhưng thao tác sau thất bại. Tạo lỗi sau khi cả repository và client đã phát lệnh ghi, rồi xác minh không còn dữ liệu nào sau transaction.
+A multi-operation transaction needs tests for the case where the first operation succeeds yet a later operation fails. Trigger an error after both the repository and client have issued write statements, then verify no data remains after the transaction.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -385,23 +385,23 @@ void rollsBackRepositoryAndClientWritesTogether() {
 }
 ~~~
 
-countFixtureNodes là helper dùng ReactiveNeo4jClient để đếm node có testRunId. Truy vấn xác minh phải chạy sau khi verify() đã chờ error signal và transaction đã rollback.
+`countFixtureNodes` is a helper using `ReactiveNeo4jClient` to count nodes with `testRunId`. The verification query must run after `verify()` has awaited the error signal and the transaction has rolled back.
 
-Điều kiện để test này chứng minh được atomicity:
+Conditions for this test to prove atomicity:
 
-- Service được inject từ Spring ApplicationContext và gọi qua proxy.
-- Method trả về Mono để Spring dùng reactive transaction management.
-- Repository và ReactiveNeo4jClient dùng cùng reactive Driver/database selection và transaction manager.
-- Lệnh tạo AuditEvent được nối vào publisher bằng flatMap/then.
-- Error signal đi ra khỏi publisher transactional, không bị chuyển thành complete trước ranh giới transaction.
+- The service is injected from the Spring `ApplicationContext` and invoked via its proxy.
+- The method returns `Mono` so Spring applies reactive transaction management.
+- The repository and `ReactiveNeo4jClient` share the same reactive Driver/database selection and transaction manager.
+- The `AuditEvent` creation statement is chained onto the publisher via `flatMap`/`then`.
+- The error signal escapes the transactional publisher rather than being converted into completion before the transaction boundary.
 
-Nếu đặt onErrorResume để biến lỗi thành Mono.empty() bên trong transaction, transaction có thể thấy complete bình thường và commit. Khi cần trả response dự phòng, hãy xử lý error ở phía ngoài transaction boundary.
+If `onErrorResume` turns an error into `Mono.empty()` inside the transaction, the transaction may see normal completion and commit. When a fallback response is needed, handle the error outside the transaction boundary.
 
-## 10. Kiểm tra commit của nhiều thao tác repository/client
+## 10. Verifying Commit of Multiple Repository/Client Operations
 
-Rollback test chứng minh lỗi ở giữa pipeline có thể hoàn tác các ghi trước đó. Cũng nên có test thành công để xác nhận mọi thay đổi cùng tồn tại sau commit.
+Rollback tests prove mid-pipeline errors undo earlier writes. You also need a success test confirming all changes coexist after commit.
 
-Ví dụ một service lưu Person rồi tạo AuditEvent:
+Example of a service saving `Person` and creating an `AuditEvent`:
 
 ~~~java
 @Transactional
@@ -421,7 +421,7 @@ public Mono<Person> createWithAudit(Person person, String testRunId) {
 }
 ~~~
 
-Sau khi publisher complete, test truy vấn độc lập để xác nhận có đúng một Person và một AuditEvent:
+After the publisher completes, the test runs an independent query to confirm there is exactly one `Person` and one `AuditEvent`:
 
 ~~~java
 private Mono<Long> countFixtureNodes(String testRunId) {
@@ -439,7 +439,7 @@ private Mono<Long> countFixtureNodes(String testRunId) {
 }
 ~~~
 
-Test thành công có thể xác minh cả hai ghi đã commit:
+The success test can verify both writes committed:
 
 ~~~java
 @Test
@@ -458,104 +458,103 @@ void commitsPersonAndAuditEventTogether() {
 }
 ~~~
 
-Nếu test muốn phân biệt từng loại node, viết query count theo label hoặc trả hai count riêng. Không chỉ assert tổng số node nếu một loại node bị thiếu nhưng loại khác lại bị tạo trùng.
+If the test wants to distinguish each node type, write a count query by label or return two separate counts. Do not assert only total node count if one node type could be missing while another was duplicated.
 
-## 11. Cancellation, timeout và retry cũng là kết thúc subscription
+## 11. Cancellation, Timeout, and Retry Are Also Subscription Terminations
 
-Reactive publisher có thể kết thúc bằng complete, error hoặc cancellation. Cancellation không phải commit thành công. Khi subscriber hủy trước khi pipeline hoàn tất, transaction manager có thể rollback transaction đang mở; hành vi cụ thể cần được kiểm thử với transaction manager và phiên bản framework đang dùng.
+A reactive publisher can terminate via completion, error, or cancellation. Cancellation is not a successful commit. When a subscriber cancels before the pipeline finishes, the transaction manager may roll back the open transaction; exact behavior must be tested against your transaction manager and framework version.
 
-Không dùng StepVerifier.thenCancel() rồi giả định dữ liệu đã commit. Nếu use case có timeout hoặc client disconnect, hãy xác định nghiệp vụ chấp nhận rollback, retry hay trạng thái không xác định như thế nào.
+Never call `StepVerifier.thenCancel()` and assume data committed. If a use case involves timeouts or client disconnects, define whether business logic expects rollback, retry, or indeterminate state.
 
-Retry cũng có thể tạo subscription lại hoặc thực thi lại transaction callback. Khi test retry:
+Retries can also re-subscribe or re-execute the transaction callback. When testing retries:
 
-- Dùng command có idempotency key ổn định.
-- Kiểm tra số lần gọi bằng counter hoặc spy ở ranh giới thích hợp.
-- Xác minh không tạo node/event trùng.
-- Dùng retry budget nhỏ và thời gian backoff có kiểm soát.
-- Không dùng sleep trong test; với backoff theo thời gian, cân nhắc Reactor virtual time nếu operator hỗ trợ.
+- Use commands with stable idempotency keys.
+- Verify invocation counts using a counter or spy at the right boundary.
+- Verify no duplicate nodes/events are created.
+- Use a small retry budget and controlled backoff durations.
+- Never use sleep in tests; for time-based backoff, consider Reactor virtual time if supported by the operators.
 
-Test cancellation và retry nên tách khỏi test commit/rollback cơ bản để mỗi test chỉ chứng minh một hành vi.
+Keep cancellation and retry tests separate from basic commit/rollback tests so each test proves one behavior.
 
-## 12. Cô lập test khi chạy song song
+## 12. Isolating Tests When Running in Parallel
 
-Khi nhiều test dùng chung Neo4j container hoặc database, cleanup toàn cục như MATCH (n) DETACH DELETE n có thể xóa fixture của test khác. Đây là lỗi đặc biệt dễ gặp khi CI chạy test song song.
+When multiple tests share a Neo4j container or database, global cleanup such as `MATCH (n) DETACH DELETE n` can delete another test's fixtures. This bug is especially likely when CI runs tests in parallel.
 
-Các nguyên tắc cô lập:
+Isolation principles:
 
-1. Mỗi test method có testRunId duy nhất.
-2. Mọi node và relationship fixture đều mang marker.
-3. Cleanup chỉ xóa dữ liệu có marker của test hiện tại.
-4. Không dùng ID cố định chung giữa các test chạy song song.
-5. Không chia sẻ node fixture giữa test nếu cleanup của từng test có thể detach relationship của node đó.
-6. Với test cần schema/database riêng, dùng database hoặc container riêng theo suite/worker.
-7. Nếu test thay đổi constraint/index hoặc cấu hình DBMS, không chạy song song trên cùng database trừ khi đã cô lập được.
-8. Cleanup phải hoàn tất trước khi test tiếp theo sử dụng lại fixture hoặc ID.
+1. Every test method gets a unique `testRunId`.
+2. Every fixture node and relationship carries the marker.
+3. Cleanup deletes only data carrying the current test's marker.
+4. Never share fixed IDs across tests running in parallel.
+5. Do not share fixture nodes across tests if per-test cleanup might detach relationships on those nodes.
+6. For tests needing dedicated schemas/databases, use separate databases or containers per suite/worker.
+7. If tests modify constraints/indexes or DBMS configuration, do not run them in parallel against the same database unless isolated.
+8. Cleanup must finish before a subsequent test reuses any fixture or ID.
 
-Một testRunId ngẫu nhiên giảm xung đột ID nhưng không tự giải quyết việc hai test cùng sửa một node global. Hãy cô lập graph fixture và chỉ chia sẻ dữ liệu bất biến.
+A random `testRunId` prevents ID collisions but does not solve two tests mutating the same global node simultaneously. Isolate graph fixtures and share only immutable data.
 
-## 13. Cleanup khi test thất bại hoặc bị hủy
+## 13. Cleanup When Tests Fail or Are Cancelled
 
-@AfterEach vẫn là nơi phù hợp để dọn fixture sau assertion thất bại thông thường. Nếu tiến trình bị kill hoặc container dừng đột ngột, cleanup trong test có thể không chạy. Vì vậy, container/database riêng cho test suite là lớp cô lập quan trọng.
+`@AfterEach` remains the proper place to clean up fixtures after ordinary assertion failures. If the process is killed or the container stops abruptly, test cleanup might not execute. Thus, a dedicated container/database per test suite provides an essential isolation layer.
 
-Có thể thêm một bước cleanup theo namespace trước khi chạy suite để xử lý dữ liệu còn sót từ lần chạy trước, nhưng namespace đó phải dành riêng cho suite và không được dùng bởi môi trường khác. Không chạy lệnh xóa toàn bộ graph trên database dùng chung.
+You can add a namespace-scoped cleanup step before running the suite to clear remnants from a previous run, provided that namespace is exclusive to the suite and unused by any other environment. Never run whole-graph deletion commands on a shared database.
 
-Nếu cleanup cần nhiều query, ghép chúng tuần tự trong một publisher và verify publisher đó complete. Nếu cleanup query phát lỗi, giữ lỗi để test fail và điều tra. Không chuyển lỗi cleanup thành success chỉ để báo cáo test xanh.
+If cleanup requires multiple queries, chain them sequentially into a single publisher and verify that publisher completes. If a cleanup query emits an error, let the error fail the test so it gets investigated. Never turn a cleanup error into success just to report green tests.
 
-## 14. Những lỗi thường gặp khi kiểm thử reactive
+## 14. Common Mistakes When Testing Reactive Code
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Resolution |
 | --- | --- | --- |
-| Tạo publisher nhưng không subscribe | Query chưa được thực thi | Dùng StepVerifier và verify |
-| Gọi subscribe() trong service | Tạo subscription tách khỏi transaction của caller | Trả publisher và ghép bằng flatMap/then |
-| Đặt @Transactional lên test method rồi gọi reactive repository | Transaction test imperative không tự tạo reactive context | Đặt transaction ở reactive service hoặc TransactionalOperator |
-| Assert graph ngay sau khi gọi service | Transaction có thể chưa complete | Chờ verifyComplete/verify rồi mới đọc |
-| Dùng một transaction cho cả test và cleanup | Cleanup có thể chưa độc lập với thao tác được kiểm tra | Chạy cleanup sau transaction và chờ riêng |
-| Cleanup bằng MATCH toàn bộ graph | Xóa fixture của test khác | Dùng testRunId và phạm vi dữ liệu riêng |
-| Cleanup subscribe rồi bỏ qua | Test tiếp theo có thể bắt đầu trước khi xóa xong | Trả Mono<Void> và verifyComplete |
-| Nuốt lỗi cleanup | Dữ liệu sót lại làm sai kết quả về sau | Để cleanup error làm test thất bại |
-| Mock repository để chứng minh rollback | Mock không có transaction Neo4j | Dùng Neo4j thật và gọi service qua Spring proxy |
-| Đọc lại trong cùng transaction | Chưa chứng minh commit ra database | Đọc sau khi transactional publisher kết thúc |
+| Creating a publisher without subscribing | Query never executes | Use `StepVerifier` and verify |
+| Calling `subscribe()` inside a service | Creates a subscription detached from the caller's transaction | Return the publisher and chain via `flatMap`/`then` |
+| Placing `@Transactional` on test method and calling reactive repository | Imperative test transaction does not create a reactive context | Put transaction on reactive service or `TransactionalOperator` |
+| Asserting graph immediately after calling service | Transaction may not have completed yet | Wait for `verifyComplete`/`verify` before reading |
+| Using one transaction for both test and cleanup | Cleanup may not be independent of the operation under test | Run cleanup after the transaction and await separately |
+| Cleanup using `MATCH` over whole graph | Deletes other tests' fixtures | Use `testRunId` and dedicated data scope |
+| Fire-and-forget cleanup `subscribe()` | Next test may start before deletion completes | Return `Mono<Void>` and call `verifyComplete` |
+| Swallowing cleanup errors | Leftover data corrupts later results | Let cleanup errors fail the test |
+| Mocking repository to prove rollback | Mocks have no Neo4j transaction | Use real Neo4j and call service through Spring proxy |
+| Reading back inside the same transaction | Does not prove commit to the database | Read after the transactional publisher finishes |
 
-## 15. Quy trình viết một reactive integration test
+## 15. Workflow for Writing a Reactive Integration Test
 
-1. Xác định hành vi cần chứng minh: commit, rollback, thứ tự thao tác hay cleanup.
-2. Chọn Neo4j thật có phiên bản tương thích với ứng dụng.
-3. Cấu hình reactive SDN, Driver và ReactiveNeo4jTransactionManager.
-4. Inject service/repository/client từ Spring context.
-5. Tạo testRunId riêng cho test method.
-6. Dọn fixture cũ bằng cleanup publisher và chờ complete.
-7. Tạo fixture bằng publisher được ghép trong pipeline.
-8. Dùng StepVerifier subscribe và chờ complete hoặc error.
-9. Sau transaction, đọc graph bằng publisher mới để xác minh trạng thái đã commit/rollback.
-10. Dọn fixture trong @AfterEach bằng publisher riêng và chờ complete.
-11. Chạy test song song để phát hiện cleanup hoặc ID bị chia sẻ.
-12. Nếu test dùng retry/cancellation, kiểm tra số subscription và idempotency riêng.
+1. Define the behavior to prove: commit, rollback, operation ordering, or cleanup.
+2. Choose a real Neo4j version compatible with the application.
+3. Configure reactive SDN, Driver, and `ReactiveNeo4jTransactionManager`.
+4. Inject services/repositories/clients from the Spring context.
+5. Generate a dedicated `testRunId` for the test method.
+6. Clean up prior fixtures with the cleanup publisher and await completion.
+7. Build fixtures via publishers chained into the pipeline.
+8. Use `StepVerifier` to subscribe and wait for completion or error.
+9. After the transaction, read the graph with a new publisher to verify committed/rolled-back state.
+10. Clean up fixtures in `@AfterEach` using a dedicated publisher and await completion.
+11. Run tests in parallel to expose shared cleanup or shared IDs.
+12. If tests use retry/cancellation, verify subscription counts and idempotency separately.
 
-Một reactive test tốt không chỉ xác nhận giá trị Mono phát ra. Nó còn chứng minh transaction kết thúc đúng thời điểm, dữ liệu graph có trạng thái đúng sau commit/rollback và cleanup đã hoàn tất trước khi test kết thúc.
+A strong reactive test verifies more than the value emitted by a `Mono`. It proves the transaction terminates at the right point, graph state matches commit/rollback expectations afterward, and cleanup finishes before the test exits.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Vì sao gọi repository reactive mà không subscribe chưa làm query chạy?
-2. Transaction reactive được truyền qua Reactor Context như thế nào?
-3. Vì sao @Transactional trên test method JUnit không mặc nhiên tạo reactive transaction?
-4. Khi nào nên dùng @Transactional và khi nào nên dùng TransactionalOperator?
-5. Vì sao cần chờ StepVerifier.verifyComplete() trước khi đọc lại graph?
-6. Làm thế nào để kiểm tra repository và ReactiveNeo4jClient cùng rollback?
-7. Vì sao error signal cần đi qua transactional boundary để kích hoạt rollback?
-8. onErrorResume đặt bên trong và bên ngoài transaction có thể tạo khác biệt gì?
-9. Vì sao cleanup phải trả publisher và được chờ hoàn tất?
-10. testRunId giúp cô lập fixture khi chạy song song ra sao?
-11. Vì sao DETACH DELETE cần được giới hạn vào node do test sở hữu?
-12. Cancellation khác complete như thế nào đối với transaction?
-13. Cần kiểm tra điều gì khi retry có thể thực thi lại một reactive transaction?
+1. Why does calling a reactive repository without subscribing not execute the query?
+2. How are reactive transactions propagated through the Reactor Context?
+3. Why does `@Transactional` on a JUnit test method not automatically create a reactive transaction?
+4. When should you use `@Transactional` versus `TransactionalOperator`?
+5. Why must you wait for `StepVerifier.verifyComplete()` before re-reading the graph?
+6. How can you test that a repository and `ReactiveNeo4jClient` roll back together?
+7. Why must the error signal cross the transactional boundary to trigger rollback?
+8. What difference does placing `onErrorResume` inside versus outside the transaction make?
+9. Why must cleanup return a publisher and be awaited to completion?
+10. How does `testRunId` isolate fixtures during parallel execution?
+11. Why must `DETACH DELETE` be restricted to nodes owned by the test?
+12. How does cancellation differ from completion with respect to transactions?
+13. What must be verified when retries can re-execute a reactive transaction?
 
-Khi hoàn thành bài học, bạn cần viết được reactive test chờ đúng vòng đời publisher, chứng minh các thao tác repository/client cùng commit hoặc rollback, đọc trạng thái graph sau transaction và cleanup fixture tường minh. Đây là nền tảng để kiểm thử SDN reactive ổn định ngay cả khi test chạy lặp, song song hoặc gặp lỗi giữa pipeline.
+Upon completing this lesson, you should be able to write reactive tests that properly await publisher lifecycles, prove repository/client operations commit or roll back together, inspect graph state after transactions finish, and perform explicit fixture cleanup. This foundation keeps reactive SDN tests reliable even under repeated runs, parallel execution, and mid-pipeline failures.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Transactions](https://docs.spring.io/spring-data/neo4j/reference/transactions.html)
 - [Spring Framework – Reactive Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
 - [Project Reactor – Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
 - [Project Reactor – Context](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html)
 - [Testcontainers – Neo4j Module](https://java.testcontainers.org/modules/databases/neo4j/)
-

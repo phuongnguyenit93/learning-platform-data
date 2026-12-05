@@ -1,26 +1,26 @@
-# When: Kích hoạt hành động
+# When: Triggering the action
 
-Trong một bài kiểm thử theo kịch bản, pha **When** mô tả hành động làm thay đổi trạng thái hệ thống hoặc khởi phát một luồng xử lý. Với Spring Modulith, `Scenario` cung cấp cách biểu diễn hành động này bằng `stimulate(...)`. Sau khi hành động được thực hiện, test có thể chờ application event được phát và xác minh kết quả bằng các bước tiếp theo của kịch bản.
+In a scenario test, the **When** phase describes the action that mutates system state or initiates a processing flow. With Spring Modulith, `Scenario` provides a way to express this action using `stimulate(...)`. After the action is executed, the test can wait for an application event to be published and verify the outcome in the subsequent steps of the scenario.
 
-Pha When cần thể hiện đúng hành vi mà người dùng hoặc module khác có thể yêu cầu: gọi một use case qua API ứng dụng, thực hiện một command hoặc phát một event đầu vào khi mục tiêu là kiểm tra listener. Chọn đúng loại hành động giúp test kiểm tra đúng ranh giới và tránh bỏ qua phần code cần được xác minh.
+The When phase should represent the exact behavior that a user or another module can request: invoking a use case via the application API, executing a command, or publishing an input event when the goal is to test a listener. Choosing the right kind of action ensures the test exercises the proper boundary and avoids skipping code that needs verification.
 
-## 1. When nằm ở đâu trong Given-When-Then?
+## 1. Where does When fit in Given-When-Then?
 
-Given-When-Then là cách tổ chức test theo ba phần:
+Given-When-Then organizes a test into three parts:
 
-- **Given:** chuẩn bị trạng thái ban đầu, dữ liệu và dependency cần thiết.
-- **When:** thực hiện một hành động cụ thể làm phát sinh hành vi cần kiểm tra.
-- **Then:** chờ kết quả, xác minh event, trạng thái hoặc tác dụng phụ mong đợi.
+- **Given:** prepare the initial state, data, and required dependencies.
+- **When:** execute a specific action that triggers the behavior under test.
+- **Then:** wait for the outcome and verify the expected event, state, or side effects.
 
-Ví dụ với module đơn hàng:
+Example with an orders module:
 
-| Pha | Nội dung |
+| Phase | Content |
 | --- | --- |
-| Given | Khách hàng tồn tại và có thể đặt hàng; dữ liệu sản phẩm hợp lệ. |
-| When | Gọi `OrderManagement.placeOrder(command)`. |
-| Then | Có `OrderPlaced` với đúng mã đơn và dữ liệu nghiệp vụ. |
+| Given | Customer exists and is eligible to place an order; product data is valid. |
+| When | Call `OrderManagement.placeOrder(command)`. |
+| Then | `OrderPlaced` arrives with the expected order ID and business data. |
 
-Trong `Scenario`, pha When thường được biểu diễn bằng `scenario.stimulate(() -> ...)`. `stimulate` nhận hành động cần kích hoạt; sau đó test nối với bước chờ event hoặc trạng thái mong đợi.
+In `Scenario`, the When phase is typically expressed with `scenario.stimulate(() -> ...)`. `stimulate` accepts the action to trigger; the test then chains the step that waits for the expected event or state.
 
 ```java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
@@ -29,11 +29,11 @@ scenario.stimulate(() -> orderManagement.placeOrder(command))
                 assertThat(event.orderId()).isNotNull());
 ```
 
-Đoạn code cho thấy hành động được thực hiện trước, rồi test chờ event. Không cần tự gọi listener hoặc gọi trực tiếp phương thức publish bên trong module nguồn nếu mục tiêu là kiểm tra use case có phát event đúng hay không.
+This snippet shows that the action runs first, and then the test waits for the event. There is no need to invoke listeners manually or call internal publish methods in the source module when the goal is verifying whether the use case publishes the right event.
 
-## 2. Khởi tạo Scenario trong module test
+## 2. Setting up Scenario in a module test
 
-`Scenario` thuộc test support của Spring Modulith. Có thể inject nó vào test class được đánh dấu `@ApplicationModuleTest`:
+`Scenario` is part of Spring Modulith's test support. It can be injected into a test class annotated with `@ApplicationModuleTest`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -52,10 +52,10 @@ class OrderScenarioTests {
 
     @Test
     void publishesOrderPlacedWhenOrderIsCreated() {
-        // Given: dữ liệu đầu vào đã được chuẩn bị.
+        // Given: input data has been prepared.
         PlaceOrder command = TestOrders.validCommand();
 
-        // When và Then được mô tả bằng Scenario.
+        // When and Then are described using Scenario.
         scenario.stimulate(() -> orderManagement.placeOrder(command))
                 .andWaitForEventOfType(OrderPlaced.class)
                 .toArriveAndVerify(event ->
@@ -64,21 +64,21 @@ class OrderScenarioTests {
 }
 ```
 
-`OrderManagement` và `TestOrders` là API/factory minh họa của ứng dụng. Test cần dùng dữ liệu hợp lệ theo mô hình thực tế và đặt class trong package của module đang kiểm thử để Spring Modulith xác định đúng module.
+`OrderManagement` and `TestOrders` are illustrative application APIs/factories. Tests should use valid data matching the real domain model and place the class in the package of the module under test so Spring Modulith resolves the module properly.
 
-Dependency test support phải cùng dòng phiên bản với Spring Modulith mà ứng dụng sử dụng. Trong dự án Spring Modulith, test support thường được cung cấp qua starter test tương ứng. Không thêm một phiên bản test artifact khác với phiên bản runtime chỉ để có `Scenario`.
+The test support dependency must match the Spring Modulith version line used by the application. In a Spring Modulith project, test support is typically provided through the corresponding test starter. Do not add a test artifact whose version differs from the runtime version just to get `Scenario`.
 
-## 3. Dùng `stimulate` khi muốn kiểm tra use case
+## 3. Using `stimulate` to test a use case
 
-`stimulate(...)` phù hợp khi test cần bắt đầu từ hành động nghiệp vụ mà module công khai. Ví dụ:
+`stimulate(...)` is appropriate when a test needs to start from a business action exposed by the module. For example:
 
-- Đặt hàng.
-- Xác nhận thanh toán.
-- Hủy đăng ký.
-- Hoàn tất một quy trình.
-- Cập nhật thông tin khách hàng.
+- Placing an order.
+- Confirming a payment.
+- Cancelling a subscription.
+- Completing a workflow.
+- Updating customer details.
 
-Hành động nên gọi API ứng dụng hoặc service nghiệp vụ mà caller thực tế sử dụng. Điều này giúp test bao phủ validation, transaction, lưu dữ liệu và phát event của use case.
+The action should invoke the application API or business service used by real callers. This ensures the test covers validation, transactions, data persistence, and event publication of the use case.
 
 ```java
 @Test
@@ -94,28 +94,28 @@ void publishesOrderPlacedAfterSuccessfulPlacement() {
 }
 ```
 
-Không nên gọi phương thức nghiệp vụ trước rồi mới truyền một lambda rỗng cho `stimulate`. Khi đó hành động đã xảy ra ngoài kịch bản và test không còn thể hiện đúng thứ tự Given-When-Then.
+Do not call the business method beforehand and then pass an empty lambda to `stimulate`. In that case, the action already happened outside the scenario and the test no longer reflects the proper Given-When-Then order.
 
 ```java
-// Không nên: hành động xảy ra trước khi Scenario bắt đầu theo dõi.
+// Avoid: the action happens before Scenario begins observing.
 orderManagement.placeOrder(command);
 scenario.stimulate(() -> { })
         .andWaitForEventOfType(OrderPlaced.class)
         .toArriveAndVerify(event -> assertThat(event.orderId()).isNotNull());
 ```
 
-Đặt toàn bộ lời gọi cần kiểm tra bên trong callback của `stimulate`. Nếu hành động gồm nhiều bước nghiệp vụ bắt buộc, hãy cân nhắc gom chúng thành một use case rõ nghĩa thay vì đưa nhiều thao tác rời rạc vào lambda của test.
+Place the entire call under test inside the `stimulate` callback. If the action involves multiple mandatory business steps, consider grouping them into a clearly named coordinating use case rather than putting several disjoint operations inside the test lambda.
 
-## 4. Phân biệt `stimulate` và `publish`
+## 4. Distinguishing `stimulate` and `publish`
 
-`Scenario` có hai cách bắt đầu kịch bản thường dùng:
+`Scenario` has two common ways to start a scenario:
 
-| Cách bắt đầu | Ý nghĩa | Dùng khi |
+| Starting method | Meaning | When to use |
 | --- | --- | --- |
-| `scenario.stimulate(() -> ...)` | Thực hiện một hành động trong ứng dụng. | Muốn kiểm tra use case phát event hoặc gây ra một thay đổi nghiệp vụ. |
-| `scenario.publish(event)` | Phát trực tiếp một event làm đầu vào cho kịch bản. | Muốn kiểm tra phản ứng của listener với event đã có. |
+| `scenario.stimulate(() -> ...)` | Executes an action inside the application. | You want to verify that a use case publishes an event or causes a business change. |
+| `scenario.publish(event)` | Directly publishes an event as input to the scenario. | You want to verify how a listener reacts to an existing event. |
 
-Ví dụ `stimulate` kiểm tra publisher:
+Example using `stimulate` to test a publisher:
 
 ```java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
@@ -124,7 +124,7 @@ scenario.stimulate(() -> orderManagement.placeOrder(command))
                 assertThat(event.orderId()).isEqualTo(expectedOrderId));
 ```
 
-Ví dụ `publish` kiểm tra consumer/listener:
+Example using `publish` to test a consumer/listener:
 
 ```java
 scenario.publish(new OrderPlaced(eventId, orderId, occurredAt))
@@ -133,15 +133,15 @@ scenario.publish(new OrderPlaced(eventId, orderId, occurredAt))
                 assertThat(event.orderId()).isEqualTo(orderId));
 ```
 
-Nếu test dùng `publish` để phát `OrderPlaced`, test đang kiểm tra module nhận xử lý event đó. Nó không chứng minh use case của module `orders` tự phát `OrderPlaced` đúng. Muốn xác minh publisher, hãy gọi use case bằng `stimulate`.
+If a test uses `publish` to emit `OrderPlaced`, it is testing how the receiving module handles that event. It does not prove that the `orders` module's use case publishes `OrderPlaced` properly. To verify the publisher, invoke the use case with `stimulate`.
 
-Ngược lại, nếu mục tiêu chỉ là xác minh listener của module `inventory`, không cần khởi động toàn bộ module `orders` hoặc chạy toàn bộ use case tạo đơn. Có thể dùng `publish` với một event fixture hợp lệ để cô lập hành vi consumer.
+Conversely, if the goal is solely to verify a listener in the `inventory` module, there is no need to bootstrap the entire `orders` module or run the full order-creation use case. You can use `publish` with a valid event fixture to isolate consumer behavior.
 
-## 5. Chuẩn bị Given trước khi kích hoạt hành động
+## 5. Preparing Given state before triggering the action
 
-Given nên tạo trạng thái ban đầu cần thiết và làm rõ điều kiện để hành động thành công. Dữ liệu chuẩn bị có thể được tạo qua fixture, repository hoặc API setup phù hợp với mục tiêu test.
+Given should establish the required initial state and make clear the preconditions for the action to succeed. Setup data can be created via fixtures, repositories, or setup APIs suited to the test's goal.
 
-Ví dụ, khi xác nhận đơn hàng cần một khách hàng tồn tại:
+For example, confirming an order requires an existing customer:
 
 ```java
 @Test
@@ -156,31 +156,31 @@ void confirmsAnExistingOrder() {
 }
 ```
 
-Đây là ví dụ minh họa; repository và API setup cần tuân theo quyền sở hữu dữ liệu của module. Nếu test đang kiểm tra hành vi public API, ưu tiên tạo dữ liệu qua API module hoặc fixture được thiết kế cho test. Tránh sửa trực tiếp nhiều bảng nội bộ của module khác chỉ để chuẩn bị một trạng thái.
+This is an illustrative example; repository and API setup should respect module data ownership. When testing public API behavior, prefer creating data through module APIs or test-specific fixtures. Avoid directly modifying multiple internal tables belonging to another module just to set up a state.
 
-Given nên độc lập giữa các test. Mỗi test phải tạo dữ liệu mà nó cần, không dựa vào thứ tự chạy hoặc dữ liệu còn lại từ test trước. Với dữ liệu có ID, dùng ID riêng cho từng test để tránh va chạm khi test chạy song song.
+Given should be isolated between tests. Each test must create the data it needs without relying on execution order or leftover data from previous tests. For entities with IDs, use dedicated IDs per test to prevent collisions when tests run in parallel.
 
-## 6. Khi hành động cần transaction commit
+## 6. When the action requires a transaction commit
 
-Với application event được xử lý sau commit, hành động trong `stimulate` cần tạo ra transaction nguồn thực sự commit trước khi listener after-commit chạy.
+For application events processed after commit, the action inside `stimulate` must produce a source transaction that actually commits before after-commit listeners execute.
 
-`@ApplicationModuleListener` thường được dùng cho listener bất đồng bộ sau commit và chạy trong transaction riêng. Nếu test method bị bọc trong `@Transactional` và framework rollback transaction ở cuối test, transaction nguồn chưa commit; listener có thể không được kích hoạt như kỳ vọng.
+`@ApplicationModuleListener` is commonly used for asynchronous after-commit listeners running in their own transaction. If a test method is wrapped in `@Transactional` and the framework rolls back the transaction at the end of the test, the source transaction never commits; listeners may not trigger as expected.
 
-Khi kiểm tra luồng after-commit:
+When testing after-commit flows:
 
-- Để use case chạy qua transaction boundary thật của Spring.
-- Tránh một transaction test bao ngoài luôn rollback nếu cần xác minh after-commit.
-- Gọi hành động bên trong `stimulate`.
-- Chờ event hoặc kết quả của listener bằng Scenario với timeout phù hợp.
-- Chỉ đọc dữ liệu do listener tạo sau khi có tín hiệu listener đã hoàn tất.
+- Let the use case run through Spring's real transaction boundary.
+- Avoid an outer test transaction that always rolls back when verifying after-commit behavior.
+- Invoke the action inside `stimulate`.
+- Wait for the event or listener outcome using Scenario with an appropriate timeout.
+- Read data created by the listener only after receiving a signal that the listener has finished.
 
-Nếu cần kiểm soát transaction rõ ràng, có thể dùng `TransactionTemplate` để tạo transaction commit trong pha When. Tuy nhiên, phải kết hợp với bước chờ bất đồng bộ; việc transaction commit không đồng nghĩa listener đã hoàn tất.
+If explicit transaction control is needed, `TransactionTemplate` can be used to create a committed transaction during the When phase. However, pair it with an asynchronous wait step; transaction commit alone does not mean the listener has finished.
 
-## 7. Khi hành động không phát event
+## 7. When the action does not publish an event
 
-Không phải mọi hành động đều phải phát event. Một use case có thể chỉ cập nhật trạng thái nội bộ hoặc trả lỗi nghiệp vụ. Khi test không mong đợi event, hãy tập trung xác minh kết quả của hành động qua exception, return value hoặc trạng thái được công khai.
+Not every action must publish an event. A use case may simply update internal state or return a business error. When a test expects no event, focus on verifying the action's outcome via exceptions, return values, or exposed state.
 
-Ví dụ hành động bị từ chối do dữ liệu không hợp lệ:
+Example of an action rejected due to invalid input:
 
 ```java
 @Test
@@ -192,15 +192,15 @@ void rejectsAnOrderWithoutItems() {
 }
 ```
 
-Test trên kiểm tra hành vi đồng bộ của use case. Nếu cần chứng minh một event không được phát, hãy dùng cơ chế kiểm tra event absence được hỗ trợ bởi phiên bản Scenario đang dùng hoặc một test listener/probe phù hợp. Không suy ra “không có event” chỉ vì một listener khác không được nạp trong bootstrap mode hiện tại.
+The test above verifies synchronous use case behavior. If you need to prove that an event was not published, use the event-absence verification mechanism supported by your Scenario version or an appropriate test listener/probe. Do not infer "no event" merely because another listener was not loaded under the current bootstrap mode.
 
-Với hành động thất bại trước commit, cần xác minh transaction rollback và không để lại publication đã commit cho event của nghiệp vụ chưa xảy ra. Đây là kiểm tra transaction/publication riêng, không chỉ là assertion exception.
+For actions that fail before commit, verify that the transaction rolled back and left no committed publication for an event representing an uncommitted business change. That is a separate transaction/publication check, not just an exception assertion.
 
-## 8. Kích hoạt chuỗi hành động và event
+## 8. Triggering a chain of actions and events
 
-Một hành động có thể kích hoạt event, listener xử lý event rồi phát event tiếp theo. Khi kiểm thử chuỗi này, hãy xác định rõ event đầu vào, hành động khởi phát và event kết quả mà test cần quan sát.
+An action can trigger an event, which a listener processes and responds to by publishing a follow-up event. When testing this chain, clearly define the input event, the initiating action, and the resulting event the test must observe.
 
-Ví dụ luồng đơn hàng:
+Example order flow:
 
 ```mermaid
 sequenceDiagram
@@ -218,7 +218,7 @@ sequenceDiagram
     R-->>T: Scenario observes event
 ```
 
-Test có thể bắt đầu bằng hành động public của module nguồn rồi chờ event kết quả từ listener:
+The test can start with the public action of the source module and then wait for the resulting event from the listener:
 
 ```java
 @Test
@@ -232,13 +232,13 @@ void placesOrderAndReservesInventory() {
 }
 ```
 
-Test này xác minh kết quả cuối của chuỗi event ở mức quan sát được. Nếu cần biết riêng `OrderPlaced` có được phát với payload đúng hay không, viết một test riêng chờ `OrderPlaced`. Một test nên có mục tiêu rõ để khi thất bại dễ xác định bước bị lỗi.
+This test verifies the observable end result of the event chain. If you specifically need to verify whether `OrderPlaced` itself was published with the right payload, write a separate test waiting for `OrderPlaced`. Each test should have one clear focus so failures pinpoint the broken step easily.
 
-## 9. Không đặt quá nhiều hành động trong một When
+## 9. Avoiding too many actions in a single When
 
-Một pha When nên mô tả một hành động nghiệp vụ chính. Nếu lambda thực hiện nhiều command không liên quan, test khó xác định event nào là kết quả của command nào.
+A single When phase should describe one primary business action. If the lambda executes multiple unrelated commands, the test struggles to tell which event resulted from which command.
 
-Ví dụ khó đọc:
+Hard-to-read example:
 
 ```java
 scenario.stimulate(() -> {
@@ -250,13 +250,13 @@ scenario.stimulate(() -> {
 .toArriveAndVerify(event -> assertThat(event.orderId()).isNotNull());
 ```
 
-Ở đây có ba hành động với các transaction và event khác nhau. Nếu test thất bại, không rõ hành động nào cần chịu trách nhiệm. Hãy tách thành các scenario hoặc tạo một use case điều phối có tên và hợp đồng rõ ràng nếu ba bước thực sự tạo thành một nghiệp vụ.
+Here there are three actions with different transactions and events. If the test fails, it is unclear which action is responsible. Split them into separate scenarios or introduce a coordinating use case with a clear name and contract if those three steps genuinely form a single business operation.
 
-Một hành động có thể gọi nhiều phương thức nội bộ nếu đó là cách triển khai của một use case. Test không cần mô phỏng từng lời gọi private; nó cần gọi đúng điểm vào nghiệp vụ.
+One action may call several internal methods if that is how the use case is implemented. The test does not need to mimic every private call; it needs to invoke the proper business entry point.
 
-## 10. Giá trị trả về của hành động và dữ liệu Then
+## 10. Action return values and Then data
 
-Trong nhiều test, hành động tạo ra một định danh hoặc kết quả cần dùng ở pha Then. Có thể giữ kết quả đó trong biến dùng chung bên ngoài lambda:
+In many tests, the action produces an identifier or result needed in the Then phase. You can capture that result in a shared variable outside the lambda:
 
 ```java
 @Test
@@ -272,23 +272,23 @@ void emitsEventForCreatedOrder() {
 }
 ```
 
-Đây là cách minh họa khi hành động trả về giá trị nhưng callback của Scenario được biểu diễn bằng `Runnable`. Nếu API use case trả về ID, hãy giữ kết quả trong biến phù hợp và đảm bảo hành động được thực hiện đúng một lần. Không gọi use case lần thứ hai chỉ để lấy ID dùng trong assertion.
+This illustrates a case where the action returns a value while Scenario's callback takes a `Runnable`. When a use case API returns an ID, capture it in an appropriate variable and ensure the action runs exactly once. Never invoke the use case a second time just to obtain an ID for assertions.
 
-Nếu phiên bản API Scenario cung cấp cách truyền hoặc giữ kết quả khác, hãy theo đúng API của dependency đang dùng. Mục tiêu vẫn là không lặp hành động nghiệp vụ và không tạo thêm event ngoài ý muốn.
+If your Scenario API version provides another way to pass or capture the return value, follow the API of your dependency. The goal remains avoiding duplicate business actions and unintended extra events.
 
-## 11. Xác minh event là kết quả của đúng hành động
+## 11. Verifying the event resulted from the right action
 
-Test cần tránh nhận nhầm event do một test khác, một tác vụ nền hoặc dữ liệu còn sót lại phát ra. Hãy dùng dữ liệu định danh riêng cho scenario và kiểm tra event khớp với dữ liệu đó.
+Tests must avoid picking up events emitted by another test, a background job, or leftover data. Use scenario-specific identifiers and assert that the event matches them.
 
-Các trường nên xác minh tùy hợp đồng:
+Fields to verify depending on the contract:
 
-- Aggregate ID hoặc business ID.
-- Event ID nếu event contract có định danh.
-- Giá trị nghiệp vụ được thay đổi bởi hành động.
-- Thời điểm hoặc version nếu thuộc yêu cầu nghiệp vụ.
-- Correlation ID nếu ứng dụng truyền correlation context.
+- Aggregate ID or business ID.
+- Event ID if the event contract defines one.
+- Business values modified by the action.
+- Timestamp or version if part of business requirements.
+- Correlation ID if the application propagates correlation context.
 
-Ví dụ:
+Example:
 
 ```java
 scenario.stimulate(() -> orderManagement.placeOrder(command))
@@ -300,84 +300,84 @@ scenario.stimulate(() -> orderManagement.placeOrder(command))
         });
 ```
 
-Không chỉ xác minh event “đã đến”. Hãy kiểm tra các trường thể hiện hợp đồng nghiệp vụ mà consumer sẽ dựa vào. Tuy nhiên, tránh assert các chi tiết triển khai không thuộc hợp đồng, chẳng hạn tên thread, thời điểm chính xác đến từng mili giây hoặc thứ tự giữa các listener độc lập.
+Do not just verify that the event "arrived." Check the fields representing the business contract that consumers rely on. However, avoid asserting implementation details outside the contract, such as thread names, millisecond-exact timestamps, or relative ordering between independent listeners.
 
-## 12. Khi hành động phát nhiều event
+## 12. When an action publishes multiple events
 
-Một use case có thể phát nhiều event cùng loại hoặc nhiều loại khác nhau. Ví dụ, nhập kho có thể phát `StockReceived` cho từng sản phẩm và `GoodsReceiptCompleted` khi toàn bộ phiếu nhập hoàn tất.
+A single use case can publish multiple events of the same type or different types. For example, goods receipt might emit `StockReceived` per product and `GoodsReceiptCompleted` once the whole receipt finishes.
 
-Test cần xác định event nào là điều kiện thành công chính. Nếu hành động phát nhiều event cùng loại, dữ liệu nhận diện như aggregate ID, receipt ID hoặc event ID giúp phân biệt đúng event cần kiểm tra.
+The test must identify which event serves as the primary success condition. When an action publishes multiple events of the same type, identifying data such as aggregate ID, receipt ID, or event ID helps distinguish the exact event to verify.
 
-Không giả định event được phát đồng bộ theo một thứ tự toàn cục nếu listener bất đồng bộ hoặc nhiều publication chạy song song. Nếu thứ tự là một phần của hợp đồng nghiệp vụ, hãy biểu diễn nó bằng version/sequence và kiểm tra theo quy tắc đó.
+Do not assume events are emitted synchronously in a global order if listeners are asynchronous or multiple publications run concurrently. If ordering is part of the business contract, express it via version/sequence numbers and test against that rule.
 
-Với scenario phức tạp, tách test theo từng hành vi:
+For complex scenarios, split tests by behavior:
 
-- Test một event đầu vào dẫn tới một event kết quả.
-- Test use case phát event chính.
-- Test listener xử lý một loại event cụ thể.
-- Test tích hợp rộng hơn cho một chuỗi nhiều module thực sự cần được xác minh.
+- Test one input event leading to one resulting event.
+- Test the use case emitting the primary event.
+- Test a listener handling a specific event type.
+- Write broader integration tests only for multi-module chains that genuinely need end-to-end verification.
 
-## 13. Khi hành động có lỗi hoặc timeout
+## 13. When an action errors or times out
 
-Nếu hành động trong `stimulate` ném exception đồng bộ, test nên xác minh exception theo hợp đồng của use case. Không nên tiếp tục chờ event thành công nếu hành động đã thất bại trước khi transaction commit.
+If the action in `stimulate` throws a synchronous exception, the test should verify the exception according to the use case contract. Do not keep waiting for a success event if the action already failed before transaction commit.
 
-Nếu hành động hoàn tất nhưng listener bất đồng bộ thất bại, đó là một tình huống khác: command nguồn có thể đã commit, còn publication tới listener chưa hoàn tất. Test cần phân biệt lỗi của command với lỗi của listener và có thể kiểm tra publication/recovery bằng một integration test chuyên biệt.
+If the action completes but an asynchronous listener fails, that is a different situation: the source command may have committed while the publication to the listener remains incomplete. Tests must distinguish command failures from listener failures and can verify publication/recovery with a dedicated integration test.
 
-Khi chờ event hoặc kết quả listener, dùng timeout hữu hạn và đủ lớn cho môi trường test. Timeout nên giúp test thất bại nhanh với thông tin hữu ích, không kéo dài vô hạn. Tránh tăng timeout rất lớn để che giấu listener bị treo hoặc executor không được cấu hình.
+When waiting for an event or listener outcome, use a finite timeout large enough for the test environment. Timeouts should fail fast with useful diagnostics rather than hanging indefinitely. Avoid cranking up huge timeouts to mask a hung listener or misconfigured executor.
 
-Nếu test không thấy event:
+If the test never sees the event:
 
-1. Kiểm tra action có thực sự được gọi trong `stimulate` không.
-2. Kiểm tra transaction nguồn đã commit chưa.
-3. Kiểm tra bootstrap mode có nạp publisher/listener cần thiết không.
-4. Kiểm tra điều kiện nghiệp vụ có cho phép phát event không.
-5. Kiểm tra listener hoặc executor có lỗi, bị từ chối hay đang chờ không.
-6. Kiểm tra test có chờ đúng loại event và đúng dữ liệu nhận diện không.
+1. Check whether the action inside `stimulate` was actually invoked.
+2. Check whether the source transaction committed.
+3. Check whether the bootstrap mode loaded the required publisher/listener.
+4. Check whether business conditions allowed publishing the event.
+5. Check whether the listener or executor errored, rejected the task, or is blocked waiting.
+6. Check whether the test is waiting on the right event type and identifying data.
 
-## 14. Tránh `Thread.sleep` trong pha When
+## 14. Avoiding `Thread.sleep` in the When phase
 
-Không dùng `Thread.sleep` để cố tình tạo khoảng chờ giữa hành động và event. Thời gian listener phụ thuộc tải, executor và môi trường; một khoảng ngủ ngắn có thể làm test chập chờn, còn một khoảng ngủ dài làm suite chậm.
+Do not use `Thread.sleep` to artificially introduce a delay between the action and the event. Listener timing depends on load, executors, and the environment; a short sleep makes tests flaky, while a long sleep slows down the suite.
 
-`Scenario` cung cấp bước chờ event và xác minh để test đồng bộ với điều kiện cần quan sát. Hãy để pha When chỉ kích hoạt hành động, còn việc chờ và assertion nằm ở pha Then của scenario.
+`Scenario` provides wait and verification steps so the test synchronizes on the observable condition. Keep the When phase focused strictly on triggering the action, and place waiting and assertions in the Then phase of the scenario.
 
-Nếu cần chờ một trạng thái database thay đổi mà không có event kết quả, dùng cơ chế chờ điều kiện được hỗ trợ bởi phiên bản test framework hoặc Awaitility với timeout hữu hạn. Không đọc trạng thái ngay sau khi `stimulate` rồi giả định listener bất đồng bộ đã hoàn tất.
+If you need to wait for a database state change without a resulting event, use the conditional wait mechanism supported by your test framework version or Awaitility with a finite timeout. Never read state immediately after `stimulate` and assume an asynchronous listener has finished.
 
-## 15. Phân biệt kiểm thử publisher, listener và toàn bộ luồng
+## 15. Distinguishing publisher, listener, and full-flow tests
 
-Ba mục tiêu kiểm thử thường bị trộn lẫn:
+Three testing goals are frequently conflated:
 
-| Mục tiêu | Pha When nên làm gì? | Điều Then cần xác minh |
+| Goal | What should When do? | What should Then verify? |
 | --- | --- | --- |
-| Publisher | Gọi use case qua `stimulate`. | Event đúng được phát với payload hợp lệ. |
-| Listener | Dùng `publish(event)` để đưa event đầu vào. | Listener tạo kết quả hoặc trạng thái đúng. |
-| Luồng liên module | Gọi use case nguồn bằng `stimulate`. | Kết quả quan sát được ở module đích hoặc event cuối. |
+| Publisher | Invoke the use case via `stimulate`. | The right event is published with a valid payload. |
+| Listener | Use `publish(event)` to feed the input event. | The listener produces the right outcome or state. |
+| Cross-module flow | Invoke the source use case with `stimulate`. | Observable outcome in the target module or final event. |
 
-Giữ test publisher và listener riêng giúp xác định trách nhiệm khi lỗi. Một số test end-to-end theo module có thể kiểm tra luồng xuyên module, nhưng không nên dùng chúng thay cho test tập trung của từng module.
+Keeping publisher and listener tests separate helps pinpoint responsibility on failure. A few module-level end-to-end tests can verify cross-module flows, but they should not replace focused per-module tests.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-- Gọi use case trước `scenario.stimulate`, khiến Scenario không bao quanh hành động cần kiểm tra.
-- Dùng `scenario.publish` nhưng lại kết luận publisher nghiệp vụ đã phát event đúng.
-- Dùng `stimulate` để gọi trực tiếp listener và bỏ qua API module.
-- Đặt nhiều command không liên quan trong một pha When.
-- Chờ listener after-commit trong test transaction luôn rollback.
-- Dùng `Thread.sleep` thay cho chờ event hoặc trạng thái.
-- Xác minh event chỉ bằng kiểu mà không kiểm tra aggregate ID hoặc payload quan trọng.
-- Giả định một listener bất đồng bộ hoàn tất ngay khi action trả về.
-- Chọn bootstrap mode quá rộng làm test che giấu dependency ngoài ý muốn.
-- Không phân biệt lỗi command đồng bộ với lỗi listener sau commit.
+- Calling the use case before `scenario.stimulate`, leaving Scenario outside the action under test.
+- Using `scenario.publish` yet concluding that the business publisher emits the event properly.
+- Using `stimulate` to call a listener directly and bypass the module API.
+- Placing multiple unrelated commands inside a single When phase.
+- Waiting for after-commit listeners inside an always-rolling-back test transaction.
+- Using `Thread.sleep` instead of waiting for events or state.
+- Verifying an event by type alone without checking aggregate ID or key payload fields.
+- Assuming an asynchronous listener finishes as soon as the action returns.
+- Choosing an overly broad bootstrap mode that hides unintended dependencies.
+- Failing to distinguish synchronous command errors from post-commit listener errors.
 
-## Checklist cho pha When
+## Checklist for the When phase
 
-- [ ] Hành động được gọi bên trong callback của `scenario.stimulate(...)`.
-- [ ] Hành động đi qua API nghiệp vụ mà caller thực tế sử dụng.
-- [ ] Dữ liệu Given đã được chuẩn bị và độc lập với test khác.
-- [ ] Chọn `stimulate` cho use case hoặc `publish` cho event đầu vào của listener.
-- [ ] Pha When chỉ có một hành động nghiệp vụ chính, dễ hiểu.
-- [ ] Transaction nguồn commit thật nếu kiểm tra listener after-commit.
-- [ ] Event được kiểm tra có định danh liên kết với dữ liệu của scenario.
-- [ ] Test không giả định listener bất đồng bộ đã hoàn tất ngay khi action trả về.
-- [ ] Pha Then dùng Scenario để chờ event hoặc kết quả cần xác minh.
-- [ ] Không dùng `Thread.sleep` hoặc gọi lặp use case để lấy dữ liệu assertion.
+- [ ] The action is invoked inside the `scenario.stimulate(...)` callback.
+- [ ] The action goes through the business API used by real callers.
+- [ ] Given data has been prepared independently from other tests.
+- [ ] `stimulate` is chosen for use cases or `publish` for listener input events.
+- [ ] The When phase contains one clear, primary business action.
+- [ ] The source transaction actually commits when testing after-commit listeners.
+- [ ] Verified events include identifiers tied to the scenario's data.
+- [ ] The test does not assume async listeners complete the moment the action returns.
+- [ ] The Then phase uses Scenario to wait for the event or outcome under verification.
+- [ ] No `Thread.sleep` or repeated use case invocations just to obtain assertion data.
 
-Pha When là điểm bắt đầu có chủ đích của một scenario. Khi hành động được kích hoạt qua đúng API, transaction có ranh giới rõ ràng và test phân biệt được use case với event đầu vào, `Scenario` giúp xác minh publisher, listener và luồng liên module một cách ổn định, dễ đọc và sát hành vi thực tế.
+The When phase is the deliberate starting point of a scenario. When actions are triggered through the proper API, transaction boundaries are clear, and tests distinguish use cases from input events, `Scenario` verifies publishers, listeners, and cross-module flows reliably, readably, and faithfully to real behavior.

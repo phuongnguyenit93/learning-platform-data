@@ -1,50 +1,50 @@
-# Gia cố bảo mật, đo lường vận hành và kiểm tra điều kiện triển khai
+# Hardening Security, Measuring Operations, and Checking Deployment Readiness
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, một broker chỉ được xem là sẵn sàng cho production khi không chỉ xử lý đúng Open Service Broker API (OSB API), mà còn bảo vệ được tenant và credentials, phục hồi được sau lỗi provider, cung cấp telemetry đủ để vận hành và có bằng chứng kiểm thử trước khi nhận traffic thật.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, a broker is considered production-ready only when it not only implements the Open Service Broker API (OSB API) correctly, but also protects tenants and credentials, recovers from provider failures, provides sufficient telemetry for operations, and has test evidence before receiving live traffic.
 
-Capstone này kết hợp ba nhóm công việc thường bị tách rời: **security hardening**, **operational observability** và **deployment readiness**. Bạn sẽ hoàn thiện một service broker quản lý PostgreSQL service instance và binding, chạy trên Kubernetes, lưu trạng thái trong PostgreSQL, xử lý operation bất đồng bộ qua queue và gọi provider adapter. Broker cần xác thực platform, kiểm tra quyền theo tenant, bảo vệ secret, chống lặp side effect, phát log/metric/trace có thể truy vấn và chỉ được triển khai khi các điều kiện an toàn đã đạt.
+This capstone combines three workstreams that are often separated: **security hardening**, **operational observability**, and **deployment readiness**. You will finalize a service broker managing PostgreSQL service instances and bindings, running on Kubernetes, persisting state in PostgreSQL, processing asynchronous operations via a queue, and calling a provider adapter. The broker must authenticate platforms, enforce tenant-scoped authorization, protect secrets, prevent duplicate side effects, emit queryable logs/metrics/traces, and deploy only when safety gates pass.
 
-Bài thực hành được thiết kế như một nhiệm vụ triển khai có thể review. Kết quả cuối cần cho thấy ai có thể gọi broker, tài nguyên nào thuộc tenant nào, cách phát hiện và phục hồi lỗi, cách đo chất lượng dịch vụ và những kiểm tra nào chặn một release không an toàn.
+This hands-on exercise is structured as a reviewable deployment task. The final deliverable must demonstrate who can call the broker, which resources belong to which tenant, how failures are detected and recovered, how service quality is measured, and which checks block an unsafe release.
 
-## 1. Bối cảnh và mục tiêu capstone
+## 1. Context and Capstone Objectives
 
-Một tổ chức vận hành broker dùng chung cho Cloud Foundry và Kubernetes. Broker công bố PostgreSQL service với các plan small và standard. Platform gửi request provision, update, bind, unbind và deprovision. Broker lưu instance/binding/operation trong PostgreSQL, phát event cho worker, tạo resource thông qua provider adapter và lưu credentials trong secret manager.
+An organization operates a shared broker for Cloud Foundry and Kubernetes. The broker publishes a PostgreSQL service with small and standard plans. Platforms send provision, update, bind, unbind, and deprovision requests. The broker persists instances/bindings/operations in PostgreSQL, emits events for workers, creates resources through a provider adapter, and stores credentials in a secret manager.
 
-Hệ thống hiện đã có các lifecycle path cơ bản. Nhiệm vụ capstone là gia cố và chứng minh khả năng vận hành production.
+The system already has the basic lifecycle paths. The capstone task is to harden it and prove operational readiness for production.
 
-Các mục tiêu:
+Objectives:
 
-1. Xác thực platform client và giới hạn quyền truy cập theo platform/tenant/resource.
-2. Bảo vệ originating identity, context, parameters và provider credentials qua trust boundaries.
-3. Bảo đảm instance, binding và operation có idempotency cùng state transition an toàn.
-4. Thiết lập structured logs, metrics, distributed traces và audit events.
-5. Định nghĩa SLI/SLO, alert và dashboard cho lifecycle quan trọng.
-6. Triển khai broker trên Kubernetes với TLS, RBAC, resource limits, probes và secret injection.
-7. Tạo CI/CD gates dựa trên test, security scan, migration validation và rollout health.
-8. Chuẩn bị runbook cho provider outage, queue backlog, credential exposure và rollback.
+1. Authenticate platform clients and restrict access by platform/tenant/resource.
+2. Protect originating identity, context, parameters, and provider credentials across trust boundaries.
+3. Guarantee idempotency and safe state transitions for instances, bindings, and operations.
+4. Establish structured logs, metrics, distributed traces, and audit events.
+5. Define SLIs/SLOs, alerts, and dashboards for critical lifecycles.
+6. Deploy the broker on Kubernetes with TLS, RBAC, resource limits, probes, and secret injection.
+7. Build CI/CD gates based on tests, security scans, migration validation, and rollout health.
+8. Prepare runbooks for provider outages, queue backlogs, credential exposure, and rollbacks.
 
 
-### 1.1. Phạm vi nghiệp vụ
+### 1.1. Business Scope
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB HTTP API | Catalog và lifecycle endpoints |
-| Authentication | Xác thực platform client |
-| Authorization | Kiểm tra tenant, instance, binding và operation scope |
-| Instance registry | Lưu service ID, plan ID, tenant, provider mapping và state |
-| Binding registry | Lưu consumer, principal và secret reference |
-| Operation store | Lưu async operation, attempts và terminal result |
-| Outbox/queue | Phát và xử lý công việc bất đồng bộ |
-| Provider adapter | Tạo, đọc, cập nhật, revoke và xóa resource |
-| Secret manager | Lưu credential và certificate an toàn |
-| Telemetry | Log, metric, trace và audit |
-| Deployment platform | Chạy broker và worker trên Kubernetes |
+| OSB HTTP API | Catalog and lifecycle endpoints |
+| Authentication | Authenticates platform clients |
+| Authorization | Validates tenant, instance, binding, and operation scope |
+| Instance registry | Stores service ID, plan ID, tenant, provider mapping, and state |
+| Binding registry | Stores consumer, principal, and secret reference |
+| Operation store | Stores async operations, attempts, and terminal results |
+| Outbox/queue | Emits and processes asynchronous work |
+| Provider adapter | Creates, reads, updates, revokes, and deletes resources |
+| Secret manager | Securely stores credentials and certificates |
+| Telemetry | Logs, metrics, traces, and audits |
+| Deployment platform | Runs broker and workers on Kubernetes |
 
-### 1.2. Ngoài phạm vi
+### 1.2. Out of Scope
 
-Capstone không yêu cầu xây dựng cloud provider mới hoặc triển khai một hệ thống billing đầy đủ. Provider có thể được thay bằng sandbox hoặc adapter giả lập có contract rõ ràng. Tuy nhiên, test phải xác minh request/response và side effect ở ranh giới provider; không được chỉ mock mọi thứ rồi kết luận broker đã sẵn sàng.
+The capstone does not require building a new cloud provider or implementing a full billing system. The provider may be replaced by a sandbox or mock adapter with an explicit contract. However, tests must verify requests/responses and side effects at the provider boundary; you must not mock everything and conclude the broker is ready.
 
-## 2. Kiến trúc mục tiêu
+## 2. Target Architecture
 
 ~~~mermaid
 flowchart TD
@@ -67,111 +67,111 @@ flowchart TD
     OTEL --> OBS["Observability platform"]
 ~~~
 
-Request đi qua ingress đã được tin cậy, authentication và authorization trước khi chạm vào lifecycle. Application service lưu state và outbox event trong transaction phù hợp. Worker claim operation, gọi provider ngoài transaction dài, sau đó lưu kết quả và phát telemetry. Credentials chỉ được đọc từ secret manager khi có nhu cầu và đúng quyền.
+Requests traverse a trusted ingress, authentication, and authorization before reaching lifecycle logic. Application services persist state and outbox events within appropriate transactions. Workers claim operations, call the provider outside long-running transactions, then persist results and emit telemetry. Credentials are read from the secret manager only on demand and with proper permissions.
 
-### 2.1. Các trust boundaries
+### 2.1. Trust Boundaries
 
-- Platform tới ingress: TLS, client authentication và giới hạn request.
-- Ingress tới broker: xác định proxy được tin cậy và header được phép chuyển tiếp.
-- API tới application service: chỉ truyền actor, tenant và platform scope đã chuẩn hóa.
-- Broker tới database/queue: workload identity, network policy và credential tối thiểu.
-- Worker tới provider: provider identity riêng, scope hẹp và timeout có giới hạn.
-- Broker/worker tới secret manager: quyền đọc đúng secret reference, có audit.
-- Telemetry tới log platform: loại bỏ secret/PII trước khi xuất dữ liệu.
+- Platform to ingress: TLS, client authentication, and request limits.
+- Ingress to broker: identify trusted proxies and allowed forwarded headers.
+- API to application service: pass only normalized actor, tenant, and platform scope.
+- Broker to database/queue: workload identity, network policies, and least-privilege credentials.
+- Worker to provider: dedicated provider identity, narrow scope, and bounded timeouts.
+- Broker/worker to secret manager: read access strictly scoped to authorized secret references, with auditing.
+- Telemetry to logging platform: strip secrets/PII before exporting data.
 
-## 3. Chốt security baseline trước khi triển khai
+## 3. Locking Down the Security Baseline Before Deployment
 
-Hãy viết một security baseline có thể kiểm tra được, không chỉ ghi các nguyên tắc chung. Mỗi yêu cầu cần có cấu hình, test hoặc bằng chứng vận hành.
+Write a verifiable security baseline, not just generic principles. Every requirement needs configuration, tests, or operational evidence.
 
-| Kiểm soát | Baseline yêu cầu | Bằng chứng |
+| Control | Required Baseline | Evidence |
 |---|---|---|
-| Transport | TLS cho platform-to-broker và broker-to-provider khi hỗ trợ | TLS test, certificate inventory |
-| Platform authentication | Credential riêng theo platform hoặc trust identity tương đương | Negative auth tests |
-| Authorization | Tenant/resource ownership được kiểm tra trên mọi lifecycle endpoint | Cross-tenant tests |
-| Secret handling | Không log hoặc serialize secret; dùng secret manager | Redaction tests, secret access audit |
-| Provider identity | Least privilege, tách credential theo môi trường | IAM/RBAC review |
-| Input validation | Validate header, path, query, parameters và context | Contract tests |
-| Replay/idempotency | Resource identity và request intent được kiểm tra | Concurrent retry tests |
-| Audit | Lifecycle và quyền truy cập có actor, resource, decision | Audit event tests |
-| Supply chain | Dependency/image scan và artifact provenance | CI reports |
-| Runtime | Non-root, read-only filesystem nếu phù hợp, seccomp/capabilities tối thiểu | Pod security checks |
+| Transport | TLS for platform-to-broker and broker-to-provider where supported | TLS tests, certificate inventory |
+| Platform authentication | Dedicated credentials per platform or equivalent trusted identity | Negative auth tests |
+| Authorization | Tenant/resource ownership checked on every lifecycle endpoint | Cross-tenant tests |
+| Secret handling | Never log or serialize secrets; use secret manager | Redaction tests, secret access audits |
+| Provider identity | Least privilege, separate credentials per environment | IAM/RBAC review |
+| Input validation | Validate headers, path, query, parameters, and context | Contract tests |
+| Replay/idempotency | Resource identity and request intent verified | Concurrent retry tests |
+| Audit | Lifecycle and access checks record actor, resource, decision | Audit event tests |
+| Supply chain | Dependency/image scans and artifact provenance | CI reports |
+| Runtime | Non-root, read-only filesystem where appropriate, minimal seccomp/capabilities | Pod security checks |
 
-Baseline phải ghi rõ owner, nơi cấu hình và cách xác minh. Một mục không có bằng chứng kiểm tra được chưa nên được đánh dấu hoàn tất.
+The baseline must record the owner, configuration location, and verification method. No item lacking verifiable evidence should be marked complete.
 
-## 4. Xác thực platform và bảo vệ trust boundary
+## 4. Platform Authentication and Protecting Trust Boundaries
 
-Broker cần xác định platform client trước khi tin originating identity hoặc context. Cơ chế có thể là Basic Authentication qua TLS, mTLS hoặc integration-specific identity. Chọn cơ chế tương thích với platform nhưng không dùng một credential quản trị chung cho mọi foundation nếu có thể tách riêng.
+The broker must authenticate the platform client before trusting originating identity or context. Mechanisms can be Basic Authentication over TLS, mTLS, or integration-specific identities. Choose a mechanism compatible with the platform, and avoid sharing a single administrative credential across all foundations when they can be separated.
 
-Các bước ở API boundary:
+Steps at the API boundary:
 
-1. Xác thực platform principal.
-2. Kiểm tra OSB API version header.
-3. Xác định platform instance được principal đó phép đại diện.
-4. Parse originating identity theo adapter được hỗ trợ.
-5. Resolve context thành tenant/platform scope.
-6. Tải resource và đối chiếu ownership đã lưu.
-7. Kiểm tra quyền operation.
-8. Chỉ sau đó mới tạo reservation hoặc gọi application service.
+1. Authenticate the platform principal.
+2. Validate the OSB API version header.
+3. Determine which platform instances that principal is allowed to represent.
+4. Parse the originating identity using the supported adapter.
+5. Resolve context into tenant/platform scope.
+6. Load the resource and compare against stored ownership.
+7. Check operation permissions.
+8. Only then create a reservation or invoke the application service.
 
-Header X-Broker-API-Originating-Identity là thông tin platform chuyển tiếp, không phải access token. Base64 payload không phải encryption hoặc chữ ký. Ingress phải loại bỏ header cùng tên do client tự gửi trước khi platform assertion được thêm; broker chỉ tin header khi request đến từ đường đi đã xác thực.
+The X-Broker-API-Originating-Identity header is information forwarded by the platform, not an access token. A Base64 payload is neither encryption nor a signature. The ingress must strip any client-supplied header of the same name before the platform assertion is added; the broker trusts the header only when the request arrives over an authenticated path.
 
-### 4.1. Phân biệt identity, context và provider principal
+### 4.1. Distinguishing Identity, Context, and Provider Principal
 
-| Giá trị | Dùng để | Không được dùng thay |
+| Value | Used For | Must Not Substitute For |
 |---|---|---|
-| Platform principal | Xác thực foundation/client | Actor cuối hoặc tenant owner |
-| Originating identity | Audit và policy theo actor | HTTP authentication |
-| Context | Resolve platform scope/tenant | Bằng chứng quyền sở hữu |
-| Tenant ID đã lưu | Ownership của instance | Platform authentication |
-| Provider principal | Gọi cloud/Kubernetes API | User identity từ platform |
+| Platform principal | Authenticating the foundation/client | End actor or tenant owner |
+| Originating identity | Auditing and per-actor policies | HTTP authentication |
+| Context | Resolving platform scope/tenant | Proof of ownership |
+| Stored Tenant ID | Instance ownership | Platform authentication |
+| Provider principal | Calling cloud/Kubernetes APIs | User identity from platform |
 
-Không lấy tenant ID trực tiếp từ parameters hoặc context rồi tin cậy. Resolve tenant qua platform registry và so sánh với owner đã lưu trên instance.
+Never take a tenant ID directly from parameters or context and trust it blindly. Resolve the tenant via the platform registry and compare against the owner persisted on the instance.
 
-## 5. Authorization theo tenant và resource
+## 5. Tenant- and Resource-Scoped Authorization
 
-Mọi endpoint truy cập instance hoặc binding phải kiểm tra scope. Không đủ nếu chỉ bảo vệ provision và deprovision; retrieve, last_operation, bind và unbind cũng có thể làm lộ dữ liệu hoặc tác động resource khác.
+Every endpoint accessing an instance or binding must enforce scope checks. Securing only provision and deprovision is not enough; retrieve, last_operation, bind, and unbind can also leak data or mutate another tenant's resources.
 
-Một policy có thể đánh giá:
+A policy can evaluate:
 
-- Platform principal được phép dùng platformInstanceId này không?
-- Tenant đã resolve có khớp owner của instance không?
-- Actor có quyền thực hiện operation không?
-- Instance đang ở state cho phép thao tác không?
-- Binding có thuộc đúng instance và tenant không?
-- Operation token có thuộc platform/resource được yêu cầu không?
+- Is the platform principal permitted to use this platformInstanceId?
+- Does the resolved tenant match the instance owner?
+- Does the actor have permission to perform the operation?
+- Is the instance in a state that allows the operation?
+- Does the binding belong to the right instance and tenant?
+- Does the operation token belong to the requested platform/resource?
 
-Ví dụ bảng authorization matrix:
+Example authorization matrix:
 
-| Operation | Kiểm tra tối thiểu |
+| Operation | Minimum Checks |
 |---|---|
-| GET catalog | Platform principal hợp lệ |
+| GET catalog | Valid platform principal |
 | Provision | Platform access, tenant entitlement, service/plan policy |
 | Update | Instance owner, plan/update policy, state |
 | Bind | Instance owner, bindable, consumer scope, permission profile |
-| Retrieve binding | Instance + binding ownership và capability |
+| Retrieve binding | Instance + binding ownership and capability |
 | Unbind | Instance + binding ownership |
-| Deprovision | Instance owner và lifecycle state |
+| Deprovision | Instance owner and lifecycle state |
 | Last operation | Platform + instance + operation ownership |
 
-Nếu không muốn tiết lộ resource có tồn tại ở tenant khác, policy có thể trả 404 thay vì 403. Dù chọn cách nào, behavior phải nhất quán và có test chống enumeration.
+To avoid disclosing whether a resource exists in another tenant, policy may return 404 instead of 403. Whichever approach is chosen, behavior must be consistent and covered by anti-enumeration tests.
 
-## 6. Bảo vệ credentials và secrets
+## 6. Protecting Credentials and Secrets
 
-Broker xử lý nhiều loại secret: platform client credentials, provider API tokens, database passwords, binding credentials, certificates và secret-manager access. Mỗi loại cần lifecycle riêng.
+A broker handles multiple secret types: platform client credentials, provider API tokens, database passwords, binding credentials, certificates, and secret-manager access. Each type needs its own lifecycle.
 
-Nguyên tắc:
+Principles:
 
-- Không commit secret vào source code, Docker image hoặc manifest plaintext.
-- Không log Authorization header, password, token, private key hoặc raw binding response.
-- Lưu secret trong vault hoặc external secret manager.
-- Database chỉ lưu secret reference hoặc ciphertext theo thiết kế đã review.
-- Tách secret theo environment, provider account và tenant khi cần.
-- Giới hạn quyền đọc secret cho API/worker đúng use case.
-- Có rotation, expiry và revoke process.
-- Audit truy cập secret nhưng không ghi secret value.
-- Không truyền secret qua queue message hoặc trace attribute.
+- Never commit secrets to source code, Docker images, or plaintext manifests.
+- Never log Authorization headers, passwords, tokens, private keys, or raw binding responses.
+- Store secrets in a vault or external secret manager.
+- Store only secret references or reviewed ciphertext in the database.
+- Isolate secrets per environment, provider account, and tenant when needed.
+- Scope secret-reading permissions strictly to the API/worker use case.
+- Maintain rotation, expiration, and revocation procedures.
+- Audit secret access without recording secret values.
+- Never pass secrets in queue messages or trace attributes.
 
-Ví dụ binding record:
+Example binding record:
 
 ~~~json
 {
@@ -184,24 +184,24 @@ Ví dụ binding record:
 }
 ~~~
 
-Nếu provider không cho đọc lại password sau khi tạo, broker cần lưu secret an toàn để retry binding có thể trả đúng credential. Nếu secret không thể khôi phục, phải có quy trình rotation/recovery có kiểm soát; không âm thầm tạo principal mới mỗi lần retry.
+If the provider does not allow reading a password back after creation, the broker must store the secret securely so binding retries can return the exact same credential. If a secret cannot be recovered, use a controlled rotation/recovery procedure; never silently create a new principal on each retry.
 
-## 7. Bảo vệ provider adapter và Kubernetes permissions
+## 7. Protecting the Provider Adapter and Kubernetes Permissions
 
-Provider adapter nên dùng workload identity hoặc service account riêng với quyền tối thiểu. Tách quyền đọc inventory, tạo resource, cập nhật và xóa nếu provider hỗ trợ phân quyền chi tiết.
+The provider adapter should use a dedicated workload identity or service account with least privilege. Separate permissions for inventory reads, resource creation, updates, and deletions if the provider supports fine-grained permissions.
 
-Với Kubernetes:
+For Kubernetes:
 
-- Tách namespace chạy broker khỏi namespace tenant resources.
-- Dùng service account riêng cho API và worker nếu quyền khác nhau.
-- Ưu tiên Role/RoleBinding theo namespace khi có thể.
-- Không cấp cluster-admin cho broker chỉ để đơn giản hóa.
-- Chỉ cấp quyền đọc Secret nếu broker thật sự cần.
-- Giới hạn egress tới Kubernetes API, provider endpoint, database, queue và vault.
-- Dùng NetworkPolicy nếu CNI hỗ trợ.
-- Ghi audit provider operation và actor nội bộ đã thực hiện.
+- Separate the broker's runtime namespace from tenant resource namespaces.
+- Use separate service accounts for the API and workers if their permissions differ.
+- Prefer namespace-scoped Roles/RoleBindings whenever possible.
+- Never grant cluster-admin to the broker merely for convenience.
+- Grant Secret read access only if the broker genuinely needs it.
+- Restrict egress to the Kubernetes API, provider endpoints, database, queue, and vault.
+- Use NetworkPolicies if supported by the CNI.
+- Audit provider operations and the internal actor that initiated them.
 
-Một Role ví dụ:
+An example Role:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -215,36 +215,36 @@ rules:
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ~~~
 
-Quyền thực tế cần giới hạn theo resource types và namespaces mà broker quản lý. Không copy manifest mẫu vào production mà chưa review scope và nhu cầu.
+Actual permissions must be restricted to the resource types and namespaces managed by the broker. Never copy sample manifests into production without reviewing scope and requirements.
 
-## 8. Input validation và error safety
+## 8. Input Validation and Error Safety
 
-Validate mọi dữ liệu đến từ platform:
+Validate all inputs arriving from the platform:
 
-- Path IDs: giới hạn độ dài và ký tự.
-- Query parameters: parse đúng kiểu, reject duplicate hoặc malformed nếu contract yêu cầu.
-- X-Broker-API-Version: parse major/minor và kiểm tra dải hỗ trợ.
-- Originating identity: giới hạn header size, Base64 decode có kiểm soát, JSON depth/size limit.
-- Context: schema theo platform adapter và allowlist field.
-- Parameters: schema theo service/plan/operation.
-- Content-Type và request body: validate trước side effect.
+- Path IDs: enforce length and character constraints.
+- Query parameters: parse strict types, reject duplicates or malformed inputs if required by contract.
+- X-Broker-API-Version: parse major/minor and check against the supported range.
+- Originating identity: enforce header size limits, controlled Base64 decoding, and JSON depth/size limits.
+- Context: schema per platform adapter and field allowlists.
+- Parameters: schema per service/plan/operation.
+- Content-Type and request body: validate before side effects.
 
-Error response cần tuân theo OSB contract. Không trả stack trace, SQL, provider raw body hoặc secret. Dùng status code đúng nguyên nhân: 400 cho request không hợp lệ, 409 cho conflict trạng thái/intent, 412 cho precondition không thỏa như API version không hỗ trợ khi contract yêu cầu, và lỗi downstream theo policy đã định nghĩa.
+Error responses must comply with the OSB contract. Never return stack traces, SQL, raw provider bodies, or secrets. Use status codes matching the cause: 400 for invalid requests, 409 for state/intent conflicts, 412 for unmet preconditions such as unsupported API versions when required by contract, and downstream errors per defined policy.
 
-Không map mọi exception thành 500 hoặc mọi duplicate-key thành 409. Khi có duplicate key, đọc lại record và fingerprint để phân biệt retry cùng ý định với conflict.
+Never map every exception to 500 or every duplicate-key error to 409. On duplicate keys, re-read the record and fingerprint to distinguish identical-intent retries from conflicts.
 
-## 9. Idempotency và state transition
+## 9. Idempotency and State Transitions
 
-Mỗi lifecycle resource cần identity ổn định:
+Every lifecycle resource needs a stable identity:
 
 - Instance: platform scope + instance ID.
 - Binding: platform scope + instance ID + binding ID.
-- Operation: operation token trong platform/resource scope.
+- Operation: operation token within platform/resource scope.
 - Provider resource: provider account + external resource key.
 
-Cùng ID và cùng request intent phải trả hoặc tiếp tục kết quả hiện có. Cùng ID nhưng payload khác phải được phát hiện là conflict. Database unique constraints, optimistic locking và provider-side idempotency cần phối hợp.
+Same ID and same request intent must return or resume the existing result. Same ID with a different payload must be detected as a conflict. Database unique constraints, optimistic locking, and provider-side idempotency must work together.
 
-State machine instance:
+Instance state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -259,52 +259,52 @@ stateDiagram-v2
     DEPROVISIONING --> FAILED
 ~~~
 
-Không thực hiện provider call khi request đã bị authorization hoặc validation từ chối. Không chuyển instance sang ACTIVE trước khi provider state được xác nhận. Retry worker phải kiểm tra terminal state và provider inventory trước khi lặp side effect.
+Never execute provider calls when a request is rejected by authorization or validation. Never transition an instance to ACTIVE before provider state is confirmed. Retry workers must check terminal state and provider inventory before repeating side effects.
 
-## 10. Asynchronous operations và recovery
+## 10. Asynchronous Operations and Recovery
 
-Provision/update/deprovision có thể cần xử lý bất đồng bộ. Broker cần lưu operation token, state, attempt count, provider request ID và timestamps. HTTP 202 chỉ thể hiện request đã được chấp nhận theo contract; platform poll last_operation để biết tiến trình.
+Provision/update/deprovision may require asynchronous execution. The broker must persist the operation token, state, attempt count, provider request ID, and timestamps. HTTP 202 only indicates the request was accepted per contract; the platform polls last_operation for progress.
 
-Dùng transactional outbox để ghi operation và event trong cùng transaction. Publisher có thể gửi event nhiều lần; worker phải idempotent. Worker claim operation bằng lease hoặc compare-and-set, gọi provider ngoài transaction dài, sau đó cập nhật resource/operation trong transaction mới.
+Use a transactional outbox to write the operation and event in the same transaction. Publishers may emit events multiple times; workers must be idempotent. Workers claim operations via leases or compare-and-set, call the provider outside long transactions, and then update resources/operations in a fresh transaction.
 
-Các failure windows cần xử lý:
+Failure windows to handle:
 
-| Failure window | Recovery |
+| Failure Window | Recovery |
 |---|---|
-| Commit DB nhưng publish queue lỗi | Outbox publisher gửi lại |
-| Queue giao message nhiều lần | Worker kiểm tra operation state và idempotency |
-| Provider tạo resource nhưng timeout | Tra cứu external key/provider request ID |
-| Provider success nhưng broker crash trước commit | Reconcile provider rồi hoàn tất mapping |
-| Worker chết khi giữ lease | Lease hết hạn và worker khác claim |
-| Secret retrieval thất bại | Không tạo credential mới; retry hoặc đánh dấu cần điều tra |
+| DB commit succeeds, queue publish fails | Outbox publisher re-emits |
+| Queue delivers message multiple times | Worker checks operation state and idempotency |
+| Provider creates resource, call times out | Look up by external key/provider request ID |
+| Provider succeeds, broker crashes before commit | Reconcile provider then complete mapping |
+| Worker dies while holding lease | Lease expires and another worker claims |
+| Secret retrieval fails | Do not create new credentials; retry or flag for investigation |
 
-Last operation GET chỉ đọc state. Polling nhiều lần không được tạo job hoặc gọi provider.
+Last operation GET only reads state. Repeated polling must never create jobs or call the provider.
 
-## 11. Thiết kế telemetry có thể vận hành
+## 11. Designing Actionable Telemetry
 
-Mỗi lifecycle event nên có schema ổn định. Field chung gợi ý:
+Every lifecycle event should follow a stable schema. Suggested common fields:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| timestamp, level | Thời điểm và mức độ |
+| timestamp, level | Event time and severity |
 | service.name, service.version | Broker build |
-| event.name | Hành động nghiệp vụ |
+| event.name | Business action |
 | request.id | HTTP request |
 | trace_id, span_id | Distributed trace |
-| platform.id | Foundation/cluster đã xác thực |
-| tenant.id | Tenant đã resolve |
+| platform.id | Authenticated foundation/cluster |
+| tenant.id | Resolved tenant |
 | service.instance.id | OSB instance |
 | service.binding.id | OSB binding |
 | operation.id, operation.type | Async operation |
 | provider.name, provider.request.id | Provider interaction |
-| outcome, duration_ms, retry_count | Kết quả và hiệu năng |
-| error.type, error.code | Lỗi đã chuẩn hóa |
+| outcome, duration_ms, retry_count | Outcome and performance |
+| error.type, error.code | Normalized error |
 
-Không log raw request/response body. Không đưa credentials, private key, Authorization header hoặc secret vào MDC. ID có cardinality cao có thể nằm trong log, nhưng không nên làm metric label.
+Never log raw request/response bodies. Never put credentials, private keys, Authorization headers, or secrets into MDC. High-cardinality IDs can live in logs, but never as metric labels.
 
-### 11.1. Event names theo lifecycle
+### 11.1. Lifecycle Event Names
 
-Ví dụ event names ổn định:
+Example stable event names:
 
 - osb.request.received
 - osb.request.rejected
@@ -318,85 +318,85 @@ Ví dụ event names ổn định:
 - osb.deprovision.completed
 - osb.operation.failed
 
-Không nhúng instance ID hoặc tenant ID vào event name. Đặt chúng trong field riêng để query.
+Never embed instance IDs or tenant IDs in event names. Place them in dedicated fields for querying.
 
-### 11.2. Correlation qua worker
+### 11.2. Correlation Across Workers
 
-Request ID nối một HTTP request; operation ID nối lifecycle kéo dài; trace ID nối span trong một trace. Worker có thể chạy ở pod khác và sau khi HTTP request kết thúc, vì vậy cần lưu operation/correlation metadata trong database hoặc queue message.
+Request IDs link a single HTTP request; operation IDs link long-running lifecycles; trace IDs link spans within a trace. Workers may run in another pod after the HTTP request has finished, so operation/correlation metadata must be persisted in the database or queue message.
 
-MDC dựa trên ThreadLocal không tự động an toàn qua executor hoặc message listener. Dùng TaskDecorator/context propagation phù hợp và luôn clear/restore context sau task. Với reactive pipeline, dùng Reactor context propagation tương thích thay vì giả định ThreadLocal.
+ThreadLocal-based MDC is not automatically safe across executors or message listeners. Use an appropriate TaskDecorator/context propagation and always clear/restore context after tasks. For reactive pipelines, use compatible Reactor context propagation rather than assuming ThreadLocal.
 
-## 12. Metrics, SLI và SLO
+## 12. Metrics, SLIs, and SLOs
 
-Chọn metrics trả lời câu hỏi vận hành, không chỉ đếm số request.
+Choose metrics that answer operational questions, not merely request counts.
 
-| SLI | Cách đo | Ví dụ mục tiêu SLO |
+| SLI | Measurement | Example SLO Target |
 |---|---|---|
-| API availability | Request hợp lệ không bị lỗi broker nội bộ / tổng request hợp lệ | 99,9% theo tháng |
-| Provision completion | Provision thành công trong ngưỡng thời gian / provision được chấp nhận | 95% trong 5 phút |
-| Binding latency | Thời gian từ accept đến ACTIVE | p95 dưới 10 giây |
-| Async operation age | Tuổi operation chưa terminal | Không operation bình thường vượt 15 phút |
-| Provider error rate | Provider failures / provider calls | Theo từng provider |
-| Queue lag | Tuổi message lâu nhất chưa xử lý | p95 dưới 60 giây |
-| Secret retrieval success | Secret reads thành công / tổng reads hợp lệ | Theo vault dependency |
+| API availability | Valid requests without internal broker errors / total valid requests | 99.9% monthly |
+| Provision completion | Provisions succeeding within threshold / accepted provisions | 95% within 5 minutes |
+| Binding latency | Time from accept to ACTIVE | p95 under 10 seconds |
+| Async operation age | Age of non-terminal operations | No normal operation exceeds 15 minutes |
+| Provider error rate | Provider failures / provider calls | Per provider |
+| Queue lag | Age of oldest unprocessed message | p95 under 60 seconds |
+| Secret retrieval success | Successful secret reads / total valid reads | Per vault dependency |
 
-Các con số trên là mục tiêu minh họa, cần điều chỉnh theo provider, plan và cam kết sản phẩm. Không gộp 4xx do client gửi sai vào availability numerator/denominator như lỗi broker nếu SLO định nghĩa không tính client error.
+These numbers are illustrative targets and must be tuned to your provider, plans, and product commitments. Do not count client-caused 4xx errors in the availability numerator/denominator as broker failures if the SLO excludes client errors.
 
-### 12.1. RED và USE signals
+### 12.1. RED and USE Signals
 
-Với API/service, theo dõi:
+For APIs/services, monitor:
 
-- **Rate:** số request theo endpoint và status.
-- **Errors:** tỷ lệ lỗi, phân nhóm validation, conflict, provider và internal.
-- **Duration:** latency p50/p95/p99.
+- **Rate:** request rate by endpoint and status.
+- **Errors:** error rate broken down by validation, conflict, provider, and internal.
+- **Duration:** p50/p95/p99 latency.
 
-Với dependency/hạ tầng, theo dõi:
+For dependencies/infrastructure, monitor:
 
-- **Utilization:** CPU, memory, connection pool.
-- **Saturation:** queue backlog, thread pool queue, DB pool wait.
-- **Errors:** DB, queue, vault và provider failures.
+- **Utilization:** CPU, memory, connection pools.
+- **Saturation:** queue backlog, thread pool queues, DB pool waits.
+- **Errors:** DB, queue, vault, and provider failures.
 
-Không dùng instance ID, binding ID hoặc operation ID làm metric labels vì cardinality cao. Dùng platform, operation type, provider và status class nếu tập giá trị hữu hạn.
+Never use instance ID, binding ID, or operation ID as metric labels due to high cardinality. Use platform, operation type, provider, and status class when values are bounded.
 
-## 13. Distributed tracing và audit
+## 13. Distributed Tracing and Auditing
 
-Trace nên nối API request, application service, database, outbox publisher, worker và provider adapter. Propagate trace context qua queue theo chuẩn instrumentation. Khi operation kéo dài qua nhiều trace, operation ID vẫn là khóa nghiệp vụ bền vững.
+Traces should connect API requests, application services, databases, outbox publishers, workers, and provider adapters. Propagate trace context through queues using standard instrumentation. When an operation spans multiple traces, the operation ID remains the durable business key.
 
-Audit cần trả lời: ai thực hiện hành động, trên tenant/resource nào, hành động gì, được phép hay bị từ chối, khi nào và kết quả ra sao. Audit có thể lưu riêng hoặc dùng sink append-only với quyền truy cập hạn chế.
+Audits must answer: who performed an action, on which tenant/resource, what action, whether allowed or denied, when, and with what outcome. Audits can be stored separately or written to an append-only sink with restricted access.
 
-Không coi application log là audit trail bất biến. Không lưu raw identity payload hoặc secret trong audit. Ghi actor subject đã chuẩn hóa, platform, tenant, resource ID, decision, correlation ID và timestamp.
+Never treat application logs as an immutable audit trail. Never store raw identity payloads or secrets in audits. Record normalized actor subject, platform, tenant, resource ID, decision, correlation ID, and timestamp.
 
-## 14. Dashboard và alert tối thiểu
+## 14. Minimum Dashboards and Alerts
 
-Dashboard nên có các nhóm:
+Dashboards should cover these groups:
 
 1. API health: request rate, status distribution, latency.
-2. Lifecycle: provision/update/bind/unbind/deprovision success và duration.
-3. Async: queue lag, active operations, retry, terminal failures.
-4. Provider: latency, timeout, throttling và error rate theo provider.
-5. Security: authentication failures, authorization denials, tenant mismatch, secret access anomalies.
-6. Runtime: CPU, memory, restart count, DB pool, thread pool.
-7. Data integrity: orphan resource, duplicate mapping, stuck reservation và reconciliation drift.
+2. Lifecycle: provision/update/bind/unbind/deprovision success and duration.
+3. Async: queue lag, active operations, retries, terminal failures.
+4. Provider: latency, timeouts, throttling, and error rate by provider.
+5. Security: authentication failures, authorization denials, tenant mismatches, secret access anomalies.
+6. Runtime: CPU, memory, restart counts, DB pools, thread pools.
+7. Data integrity: orphaned resources, duplicate mappings, stuck reservations, and reconciliation drift.
 
-Alert nên gắn với hành động:
+Alerts should tie directly to action:
 
-| Alert | Điều kiện ví dụ | Hành động đầu tiên |
+| Alert | Example Condition | First Action |
 |---|---|---|
-| Broker availability thấp | SLO burn rate vượt ngưỡng | Kiểm tra ingress, pod readiness và dependency |
-| Queue backlog tăng | Oldest message vượt threshold | Kiểm tra worker, provider latency và consumer errors |
-| Provider timeout tăng | Tỷ lệ timeout vượt baseline | Kiểm tra provider health, quota và network |
-| Operation stuck | Operation không đổi state quá ngưỡng | Tra provider state và worker lease |
-| Tenant mismatch | Có request scope mismatch | Kiểm tra platform identity/context và audit |
-| Secret access denied | Lỗi vault tăng | Kiểm tra workload identity, policy và rotation |
-| Pod restart tăng | CrashLoop/OOM | Kiểm tra logs, memory, startup dependency |
+| Low broker availability | SLO burn rate exceeds threshold | Check ingress, pod readiness, and dependencies |
+| Rising queue backlog | Oldest message exceeds threshold | Check workers, provider latency, and consumer errors |
+| Rising provider timeouts | Timeout rate exceeds baseline | Check provider health, quotas, and network |
+| Stuck operation | Operation state unchanged past threshold | Inspect provider state and worker lease |
+| Tenant mismatch | Scope mismatch requests detected | Inspect platform identity/context and audits |
+| Secret access denied | Vault errors increasing | Check workload identity, policies, and rotation |
+| Rising pod restarts | CrashLoop/OOM | Inspect logs, memory, and startup dependencies |
 
-Không tạo alert cho mọi exception đơn lẻ. Dùng rate, duration, severity và burn rate để tránh alert noise.
+Do not alert on every individual exception. Use rates, durations, severities, and burn rates to prevent alert fatigue.
 
-## 15. Kubernetes deployment baseline
+## 15. Kubernetes Deployment Baseline
 
-Broker nên chạy với image bất biến, non-root user, resource requests/limits, probes và security context phù hợp. API và worker có thể là hai deployment riêng để scale độc lập và cấp quyền khác nhau.
+The broker should run with immutable images, a non-root user, resource requests/limits, probes, and an appropriate security context. API and worker components can be separate deployments to scale independently and grant distinct permissions.
 
-Ví dụ Deployment rút gọn:
+Abbreviated Deployment example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -452,298 +452,298 @@ spec:
             periodSeconds: 20
 ~~~
 
-Manifest là ví dụ khởi đầu. Production cần image digest, TLS ingress, NetworkPolicy, pod security settings, service account permissions, secret injection và probe configuration phù hợp. Không đưa password vào env literal hoặc commit Secret manifest plaintext.
+This manifest is a starting example. Production requires image digests, TLS ingress, NetworkPolicies, pod security settings, service account permissions, secret injection, and tuned probe settings. Never put passwords into literal env vars or commit plaintext Secret manifests.
 
-### 15.1. Readiness khác liveness
+### 15.1. Readiness vs. Liveness
 
-- **Liveness** trả lời process có cần restart vì không còn hoạt động đúng không.
-- **Readiness** trả lời pod có thể nhận traffic mới không.
-- **Startup probe** có thể bảo vệ ứng dụng khởi động chậm khỏi liveness restart quá sớm.
+- **Liveness** answers whether the process needs restarting because it is no longer functioning properly.
+- **Readiness** answers whether the pod can receive new traffic.
+- **Startup probes** protect slow-starting applications from premature liveness restarts.
 
-Readiness có thể kiểm tra dependency tối thiểu cần cho API, nhưng tránh làm mọi pod unready chỉ vì một provider phụ trợ tạm thời lỗi nếu broker vẫn có thể phục vụ catalog hoặc các operation khác. Liveness không nên phụ thuộc provider hoặc thực hiện side effect.
+Readiness may check minimal dependencies required by the API, while avoiding marking all pods unready simply because a secondary provider has a transient outage if the broker can still serve the catalog or other operations. Liveness must never depend on providers or perform side effects.
 
-## 16. CI/CD gates trước khi deploy
+## 16. CI/CD Gates Before Deployment
 
-Pipeline cần tạo bằng chứng trước khi thay đổi production.
+The pipeline must generate evidence before modifying production.
 
-| Gate | Kiểm tra | Điều kiện đạt |
+| Gate | Check | Pass Condition |
 |---|---|---|
-| Compile/package | Build ứng dụng | Build thành công |
-| Unit tests | Domain policy, state machine, validators | Không test fail |
-| Integration tests | PostgreSQL/queue/provider test dependencies | Test và migration pass |
-| Contract tests | OSB request/response và catalog | Contract tương thích |
+| Compile/package | Build application | Build succeeds |
+| Unit tests | Domain policies, state machines, validators | Zero failing tests |
+| Integration tests | PostgreSQL/queue/provider test dependencies | Tests and migrations pass |
+| Contract tests | OSB requests/responses and catalog | Contract compatible |
 | Security tests | Auth, tenant isolation, redaction | Negative tests pass |
-| Dependency scan | CVE và license policy | Không còn finding vượt policy |
-| Image scan | OS packages và application layers | Không có critical/high bị chặn |
-| SBOM/provenance | Artifact inventory và nguồn build | Được tạo và lưu |
-| Migration validation | Upgrade schema từ phiên bản đang chạy | Expand migration pass |
-| Deployment smoke | Readiness, catalog, một flow test | Smoke pass |
-| Rollout health | Error rate, latency, restart, queue lag | Không vượt rollback threshold |
+| Dependency scan | CVEs and license policies | No findings violating policy |
+| Image scan | OS packages and application layers | No blocked critical/high findings |
+| SBOM/provenance | Artifact inventory and build source | Generated and stored |
+| Migration validation | Upgrade schema from currently running version | Expand migration passes |
+| Deployment smoke | Readiness, catalog, one flow test | Smoke passes |
+| Rollout health | Error rate, latency, restarts, queue lag | Within rollback thresholds |
 
-Không bỏ qua test thất bại chỉ vì unit test pass. Nếu integration test không chạy do Docker unavailable, pipeline cần đánh dấu không đạt hoặc explicit skipped có policy; không coi skipped là pass.
+Never ignore failing tests simply because unit tests passed. If integration tests cannot run because Docker is unavailable, the pipeline must fail or explicitly mark skipped per policy; never treat skipped as passed.
 
-### 16.1. Expand-and-contract database migration
+### 16.1. Expand-and-Contract Database Migrations
 
-Khi deployment rolling, pod cũ và mới có thể chạy cùng lúc. Migration nên theo trình tự:
+During rolling deployments, old and new pods may run simultaneously. Migrations should follow this sequence:
 
-1. Expand: thêm bảng/cột/index tương thích với code cũ.
-2. Deploy code mới có thể đọc cả dạng cũ và mới.
-3. Backfill dữ liệu theo batch có thể chạy lại.
-4. Chuyển read/write sang schema mới.
-5. Theo dõi và xác minh.
-6. Contract: chỉ xóa cột/constraint cũ sau khi không còn consumer.
+1. Expand: add tables/columns/indexes compatible with old code.
+2. Deploy new code capable of reading both old and new shapes.
+3. Backfill data in repeatable batches.
+4. Switch reads/writes to the new schema.
+5. Monitor and verify.
+6. Contract: drop old columns/constraints only after zero consumers remain.
 
-Không chạy migration destructive trước khi code mới sẵn sàng và rollback plan đã được đánh giá.
+Never run destructive migrations before new code is ready and rollback plans are evaluated.
 
-## 17. Release readiness checklist
+## 17. Release Readiness Checklist
 
-Trước khi cho broker nhận traffic production, cần xác minh:
+Before letting the broker receive production traffic, verify:
 
-- [ ] Platform authentication đã bật và test credential sai bị từ chối.
-- [ ] Tenant isolation đã test trên instance, binding và operation endpoints.
-- [ ] Originating identity/context được validate và không thay thế authentication.
-- [ ] TLS, ingress và trusted proxy configuration đã review.
-- [ ] Provider credential có least privilege.
-- [ ] Secrets không xuất hiện trong logs, traces, error response hoặc queue payload.
-- [ ] Idempotency và concurrent lifecycle tests pass.
-- [ ] Async operation có outbox, retry, lease và reconciliation.
-- [ ] Database migration tương thích với rolling deployment.
-- [ ] Catalog và plan IDs tương thích với platform đang dùng.
-- [ ] Structured log có platform/instance/binding/operation fields.
-- [ ] Metrics, traces, dashboard và alert đã hoạt động.
-- [ ] SLO và error budget được owner chấp thuận.
-- [ ] Kubernetes requests/limits, probes, RBAC và NetworkPolicy đã review.
-- [ ] Dependency/image scan và SBOM gates pass.
-- [ ] Backup/restore đã được kiểm chứng.
-- [ ] Runbook và on-call ownership đã rõ.
-- [ ] Canary và rollback criteria đã định nghĩa.
-- [ ] Có smoke test sau deploy và reconciliation sau rollout.
+- [ ] Platform authentication is enabled and invalid test credentials are rejected.
+- [ ] Tenant isolation is tested across instance, binding, and operation endpoints.
+- [ ] Originating identity/context is validated and does not replace authentication.
+- [ ] TLS, ingress, and trusted proxy configurations are reviewed.
+- [ ] Provider credentials adhere to least privilege.
+- [ ] Secrets never appear in logs, traces, error responses, or queue payloads.
+- [ ] Idempotency and concurrent lifecycle tests pass.
+- [ ] Async operations have outbox, retries, leases, and reconciliation.
+- [ ] Database migrations are compatible with rolling deployments.
+- [ ] Catalog and plan IDs align with the active platform.
+- [ ] Structured logs include platform/instance/binding/operation fields.
+- [ ] Metrics, traces, dashboards, and alerts are operational.
+- [ ] SLOs and error budgets are approved by owners.
+- [ ] Kubernetes requests/limits, probes, RBAC, and NetworkPolicies are reviewed.
+- [ ] Dependency/image scans and SBOM gates pass.
+- [ ] Backup/restore has been verified.
+- [ ] Runbooks and on-call ownership are clear.
+- [ ] Canary and rollback criteria are defined.
+- [ ] Post-deploy smoke tests and post-rollout reconciliation exist.
 
-Một release không nên được đánh dấu ready chỉ vì Deployment có đủ replicas. Cần xác nhận application contract, dependency, security và vận hành đều đạt.
+A release should never be marked ready merely because the Deployment has all replicas up. Application contracts, dependencies, security, and operations must all be verified.
 
-## 18. Runbook: provider outage
+## 18. Runbook: Provider Outage
 
-Khi provider timeout hoặc trả lỗi hàng loạt:
+When a provider times out or returns mass errors:
 
-1. Xem provider error rate và latency theo provider/region.
-2. Kiểm tra network, credential expiry, provider quota và rate limit.
-3. Xác định operation đang RUNNING/RETRYING và queue lag.
-4. Tạm giảm concurrency hoặc mở circuit breaker theo policy nếu provider quá tải.
-5. Không xóa reservation hoặc đánh dấu FAILED chỉ dựa trên timeout.
-6. Reconcile provider resource theo external key/provider request ID.
-7. Khi provider phục hồi, cho worker retry theo exponential backoff và jitter.
-8. Xác nhận operation terminal và không có duplicate resource.
+1. Check provider error rates and latency by provider/region.
+2. Check networking, credential expiration, provider quotas, and rate limits.
+3. Identify operations in RUNNING/RETRYING states and queue lag.
+4. Temporarily reduce concurrency or trip a circuit breaker per policy if the provider is overloaded.
+5. Never delete reservations or mark FAILED based solely on timeouts.
+6. Reconcile provider resources by external key/provider request ID.
+7. Once the provider recovers, let workers retry with exponential backoff and jitter.
+8. Verify operations reach terminal states with zero duplicate resources.
 
-Không retry không giới hạn. Retry budget và maximum age cần được cấu hình theo operation type.
+Never retry indefinitely. Retry budgets and maximum ages must be configured per operation type.
 
-## 19. Runbook: queue backlog hoặc worker failure
+## 19. Runbook: Queue Backlog or Worker Failure
 
-Khi backlog tăng:
+When backlog grows:
 
-- Kiểm tra consumer count, worker restarts và dead-letter queue.
-- Phân biệt message chờ xử lý với poison message.
-- Kiểm tra DB connection pool và provider latency.
-- Kiểm tra lease hết hạn và operation bị claim quá lâu.
-- Scale worker trong giới hạn provider concurrency.
-- Không purge queue để giảm backlog nếu chưa hiểu message ownership.
-- Với message lỗi schema, quarantine và lưu event ID để điều tra.
-- Sau khi khôi phục, đối chiếu operation store với provider inventory.
+- Check consumer count, worker restarts, and the dead-letter queue.
+- Distinguish pending messages from poison messages.
+- Check DB connection pools and provider latency.
+- Check expired leases and operations held too long.
+- Scale workers within provider concurrency limits.
+- Never purge queues to reduce backlog without understanding message ownership.
+- For schema-broken messages, quarantine them and record event IDs for investigation.
+- After recovery, reconcile the operation store against provider inventory.
 
-Nếu worker crash sau provider success, reconciliation phải xác định resource đã tồn tại trước khi chạy lại create.
+If a worker crashes after provider success, reconciliation must identify the existing resource before rerunning create.
 
-## 20. Runbook: nghi ngờ credential bị lộ
+## 20. Runbook: Suspected Credential Exposure
 
-Nếu log, trace hoặc response có thể đã chứa secret:
+If logs, traces, or responses may have contained a secret:
 
-1. Xác định secret type, secret reference, thời gian và phạm vi exposure.
-2. Hạn chế quyền truy cập log/trace có liên quan.
-3. Xác định binding hoặc provider account chịu ảnh hưởng.
-4. Rotate/revoke credential theo thứ tự không làm mất quyền quản lý resource.
-5. Cập nhật secret reference và kiểm tra consumer connectivity.
-6. Xóa hoặc hạn chế bản sao dữ liệu theo incident policy và retention rules.
-7. Kiểm tra log pipeline, debug level và code path gây rò rỉ.
-8. Thêm regression test để ngăn tái diễn.
-9. Ghi audit incident và xác nhận credential cũ không còn hiệu lực.
+1. Identify the secret type, secret reference, timeframe, and exposure scope.
+2. Restrict access to the affected logs/traces.
+3. Identify affected bindings or provider accounts.
+4. Rotate/revoke credentials in an order that preserves management access to resources.
+5. Update secret references and verify consumer connectivity.
+6. Delete or restrict copies of the data per incident policy and retention rules.
+7. Inspect log pipelines, debug levels, and code paths causing the leak.
+8. Add regression tests to prevent recurrence.
+9. Audit the incident and confirm old credentials no longer work.
 
-Không xóa audit evidence cần cho điều tra trước khi incident owner xác định cách bảo toàn bằng chứng.
+Never delete audit evidence needed for investigation before the incident owner specifies how evidence must be preserved.
 
-## 21. Runbook: rollback release
+## 21. Runbook: Release Rollback
 
-Rollback chỉ an toàn khi phiên bản cũ tương thích với database và state đã được phiên bản mới ghi.
+Rollback is safe only when the old version is compatible with the database and state already written by the new version.
 
-Trước rollback:
+Before rolling back:
 
-- Xác định schema changes đã chạy.
-- Kiểm tra operation đang chạy và worker queue.
-- Xác định có field/state mới mà code cũ không hiểu không.
-- Dừng mutation nếu cần để tránh split-brain.
-- Giữ một writer duy nhất cho mỗi resource.
-- Nếu schema đã expand, code cũ có thể tiếp tục chạy; nếu schema đã contract/destructive, không tự động rollback.
-- Kiểm tra secret rotation và provider mapping.
-- Chuyển traffic theo routing policy.
-- Theo dõi SLO, queue và lifecycle smoke test sau rollback.
+- Identify which schema changes ran.
+- Check in-flight operations and worker queues.
+- Determine whether new fields/states exist that old code does not understand.
+- Pause mutations if needed to prevent split-brain.
+- Maintain a single writer per resource.
+- If the schema was expanded only, old code can keep running; if contracted/destructive, do not auto-rollback.
+- Check secret rotations and provider mappings.
+- Shift traffic according to routing policy.
+- Monitor SLOs, queues, and lifecycle smoke tests after rollback.
 
-Nếu phiên bản mới đã tạo state không tương thích, forward fix thường an toàn hơn rollback mù quáng.
+If the new version already wrote incompatible state, a forward fix is usually safer than a blind rollback.
 
-## 22. Kịch bản thực hành capstone
+## 22. Capstone Practice Scenario
 
-Thực hiện các giai đoạn sau trong một môi trường test/staging có provider sandbox.
+Execute the following phases in a test/staging environment with a provider sandbox.
 
-### Giai đoạn A — Threat model và baseline
+### Phase A — Threat Model and Baseline
 
-1. Vẽ data flow từ Cloud Foundry/Kubernetes tới broker, database, queue, vault và provider.
-2. Liệt kê tài sản cần bảo vệ: platform credentials, binding secrets, provider tokens, tenant mappings và operation records.
-3. Xác định trust boundary và attacker scenarios: spoofed identity, cross-tenant access, replay, secret leakage, provider abuse.
-4. Viết security baseline và map mỗi control tới một test hoặc configuration.
-5. Review provider IAM/RBAC theo least privilege.
+1. Draw data flows from Cloud Foundry/Kubernetes to the broker, database, queue, vault, and provider.
+2. List assets to protect: platform credentials, binding secrets, provider tokens, tenant mappings, and operation records.
+3. Identify trust boundaries and attacker scenarios: spoofed identity, cross-tenant access, replay, secret leakage, provider abuse.
+4. Write the security baseline and map each control to a test or configuration.
+5. Review provider IAM/RBAC for least privilege.
 
-**Deliverable:** threat model ngắn, security control matrix và danh sách risk owner.
+**Deliverable:** concise threat model, security control matrix, and list of risk owners.
 
-### Giai đoạn B — Hardening application
+### Phase B — Hardening the Application
 
-1. Bật platform authentication.
-2. Validate OSB API version, originating identity và context.
-3. Implement tenant/resource authorization cho tất cả endpoint.
-4. Bảo vệ secret bằng vault reference.
-5. Chuẩn hóa error mapping và redaction.
-6. Kiểm tra idempotency, unique constraints và state transitions.
-7. Thêm audit event cho allow/deny và lifecycle mutation.
+1. Enable platform authentication.
+2. Validate OSB API version, originating identity, and context.
+3. Implement tenant/resource authorization on all endpoints.
+4. Protect secrets using vault references.
+5. Standardize error mapping and redaction.
+6. Verify idempotency, unique constraints, and state transitions.
+7. Add audit events for allow/deny decisions and lifecycle mutations.
 
-**Deliverable:** cấu hình bảo mật, code path đã harden và test report.
+**Deliverable:** security configuration, hardened code paths, and test report.
 
-### Giai đoạn C — Observability
+### Phase C — Observability
 
-1. Chuẩn hóa structured log schema.
-2. Propagate request ID, trace context và operation ID.
-3. Thêm metrics cho API, lifecycle, provider và queue.
-4. Định nghĩa SLI/SLO.
-5. Tạo dashboard và alert.
-6. Kiểm tra không có secret hoặc high-cardinality metric labels.
-7. Viết truy vấn tìm lifecycle theo platform + instance + operation.
+1. Standardize the structured log schema.
+2. Propagate request IDs, trace context, and operation IDs.
+3. Add metrics for API, lifecycle, providers, and queues.
+4. Define SLIs/SLOs.
+5. Create dashboards and alerts.
+6. Verify no secrets or high-cardinality metric labels exist.
+7. Write queries to trace a lifecycle by platform + instance + operation.
 
-**Deliverable:** telemetry schema, dashboard screenshot/export và alert rules.
+**Deliverable:** telemetry schema, dashboard screenshots/exports, and alert rules.
 
-### Giai đoạn D — Kubernetes và CI/CD
+### Phase D — Kubernetes and CI/CD
 
-1. Build image bất biến và tạo SBOM.
-2. Cấu hình non-root, resource limits, probes, service account và RBAC.
-3. Cấu hình TLS ingress, network policy và secret injection.
-4. Thêm integration/contract/security tests vào pipeline.
-5. Chạy dependency và image scan.
-6. Validate database migration theo expand-and-contract.
-7. Deploy canary và smoke test.
-8. Chỉ mở rộng rollout khi health gate pass.
+1. Build an immutable image and generate an SBOM.
+2. Configure non-root, resource limits, probes, service accounts, and RBAC.
+3. Configure TLS ingress, network policies, and secret injection.
+4. Add integration/contract/security tests to the pipeline.
+5. Run dependency and image scans.
+6. Validate expand-and-contract database migrations.
+7. Deploy canary and run smoke tests.
+8. Expand rollout only when health gates pass.
 
-**Deliverable:** deployment manifests, pipeline configuration, gate results và rollout record.
+**Deliverable:** deployment manifests, pipeline configuration, gate results, and rollout record.
 
-### Giai đoạn E — Incident simulation
+### Phase E — Incident Simulation
 
-Mô phỏng ít nhất ba tình huống:
+Simulate at least three scenarios:
 
-- Provider timeout sau khi đã tạo resource.
-- Worker bị restart khi queue có message.
-- Tenant gửi request truy cập binding của tenant khác.
+- Provider timeout after creating a resource.
+- Worker restarted while messages are in the queue.
+- Tenant sends a request accessing another tenant's binding.
 
-Với mỗi tình huống, ghi nhận detection signal, log/trace cần truy vấn, hành động runbook, recovery result và regression test.
+For each scenario, record the detection signal, logs/traces queried, runbook actions, recovery outcome, and regression tests.
 
-**Deliverable:** incident timeline, runbook execution record và test bổ sung.
+**Deliverable:** incident timeline, runbook execution record, and additional tests.
 
-## 23. Acceptance criteria
+## 23. Acceptance Criteria
 
-Capstone được xem là hoàn thành khi reviewer có thể xác minh các điều kiện:
+The capstone is considered complete when a reviewer can verify these conditions:
 
-| Nhóm | Tiêu chí chấp nhận |
+| Area | Acceptance Criterion |
 |---|---|
-| Security | Request không xác thực bị từ chối trước side effect |
-| Tenant isolation | Không truy cập chéo instance/binding/operation |
-| Secret safety | Không có secret trong log, trace, error response hoặc message |
-| Idempotency | Retry/concurrent request không tạo resource trùng |
-| Async recovery | Provider timeout/worker restart có thể phục hồi |
-| Observability | Truy vấn được một lifecycle bằng platform, instance và operation |
-| SLO | Có SLI, SLO, dashboard và alert có owner |
-| Kubernetes | Probes, resources, RBAC, TLS và secret injection được kiểm tra |
-| CI/CD | Test, scan, migration và smoke gates có kết quả lưu lại |
-| Rollout | Canary, go/no-go và rollback criteria rõ |
-| Operations | Có runbook cho provider outage, queue backlog, secret incident và rollback |
+| Security | Unauthenticated requests are rejected before side effects |
+| Tenant isolation | Zero cross-tenant access to instances/bindings/operations |
+| Secret safety | Zero secrets in logs, traces, error responses, or messages |
+| Idempotency | Retries/concurrent requests create no duplicate resources |
+| Async recovery | Provider timeouts/worker restarts recover cleanly |
+| Observability | A lifecycle can be queried by platform, instance, and operation |
+| SLO | SLIs, SLOs, dashboards, and alerts have assigned owners |
+| Kubernetes | Probes, resources, RBAC, TLS, and secret injection verified |
+| CI/CD | Test, scan, migration, and smoke gates have saved results |
+| Rollout | Canary, go/no-go, and rollback criteria are explicit |
+| Operations | Runbooks exist for provider outages, queue backlogs, secret incidents, and rollbacks |
 
-Reviewer nên yêu cầu bằng chứng thực tế: test output, policy/configuration, telemetry query, deployment state và runbook record. Một tài liệu mô tả rằng hệ thống “đã bảo mật” mà không có negative tests hoặc configuration evidence chưa đủ để đạt.
+Reviewers should require concrete evidence: test output, policies/configurations, telemetry queries, deployment state, and runbook records. Documentation stating that the system is "secure" without negative tests or configuration evidence is insufficient.
 
-## 24. Bộ test tối thiểu cần có
+## 24. Minimum Required Test Suite
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| Platform credential sai | 401, không có provider call |
-| Tenant context mismatch | Bị từ chối, không đọc/ghi resource |
-| Cross-tenant binding retrieve | Không lộ credentials |
-| Originating identity spoof | Không được tin nếu không qua trust boundary |
-| Malformed parameters | 400 theo contract, không side effect |
-| Unsupported OSB API version | Precondition error theo contract |
-| Duplicate provision cùng intent | Một instance/provider resource |
-| Duplicate provision khác intent | Conflict |
-| Concurrent bind | Một binding/principal |
-| Provider timeout sau create | Reconciliation tìm resource đã tạo |
-| Worker redelivery | Operation không tạo side effect lần hai |
-| Secret redaction | Output không chứa canary secret |
-| MDC cleanup | Request sau không nhận context cũ |
-| Migration compatibility | Code cũ/mới không phá schema trong rollout |
-| Readiness | Pod chỉ nhận traffic khi dependency bắt buộc sẵn sàng |
-| Rollback | Không tạo hai writer hoặc làm mất mapping |
+| Invalid platform credentials | 401, zero provider calls |
+| Tenant context mismatch | Rejected, no resource read/write |
+| Cross-tenant binding retrieve | No credentials leaked |
+| Spoofed originating identity | Untrusted unless traversing trust boundary |
+| Malformed parameters | 400 per contract, zero side effects |
+| Unsupported OSB API version | Precondition error per contract |
+| Duplicate provision with same intent | Single instance/provider resource |
+| Duplicate provision with different intent | Conflict |
+| Concurrent bind | Single binding/principal |
+| Provider timeout after create | Reconciliation finds the created resource |
+| Worker redelivery | Operation does not repeat side effects |
+| Secret redaction | Output contains no canary secrets |
+| MDC cleanup | Subsequent requests do not inherit stale context |
+| Migration compatibility | Old/new code does not break schema during rollout |
+| Readiness | Pod receives traffic only when mandatory dependencies are ready |
+| Rollback | Never creates dual writers or loses mappings |
 
-Dùng Testcontainers cho database/queue/Redis khi cần kiểm tra behavior thật. Dùng HTTP stub cho provider failure scenarios xác định; dùng sandbox test cho behavior cloud không được emulator mô phỏng đầy đủ.
+Use Testcontainers for databases/queues/Redis when real behavior needs verification. Use HTTP stubs for deterministic provider failure scenarios; use sandbox tests for cloud behaviors not fully modeled by emulators.
 
-## 25. Những lỗi thường làm release không an toàn
+## 25. Common Mistakes That Make Releases Unsafe
 
-| Lỗi | Tác động | Biện pháp |
+| Mistake | Impact | Remedy |
 |---|---|---|
-| Chỉ bật authentication mà không kiểm tra tenant ownership | Cross-tenant access | Authorization trên từng resource |
-| Tin originating identity như token | Identity spoofing | Platform auth và trusted ingress |
-| Log toàn bộ binding response | Credential exposure | Allowlist fields và redaction |
-| Retry provider không idempotent | Resource/principal trùng | External key và reconciliation |
-| Worker nhận message nhưng không persist operation state | Mất khả năng recovery | Outbox và operation store |
-| Liveness phụ thuộc provider | Pod restart dây chuyền khi provider outage | Tách liveness/readiness |
-| Không có queue lag alert | Operation bị kẹt lâu | SLO/alert cho backlog và operation age |
-| Metric label chứa instance ID | Cardinality bùng nổ | Đưa ID vào log/trace |
-| Chỉ test H2 khi production dùng PostgreSQL | Bỏ sót migration/transaction bug | Testcontainers với engine thật |
-| Rollback sau destructive migration | Broker cũ không đọc được state | Expand-and-contract và forward-fix plan |
-| CI bỏ qua security scan | Artifact rủi ro được phát hành | Release gate có policy |
-| Không có runbook | Phục hồi tùy hứng, kéo dài incident | Diễn tập và cập nhật runbook |
+| Enabling authentication without checking tenant ownership | Cross-tenant access | Per-resource authorization |
+| Trusting originating identity as a token | Identity spoofing | Platform auth and trusted ingress |
+| Logging full binding responses | Credential exposure | Field allowlists and redaction |
+| Non-idempotent provider retries | Duplicate resources/principals | External keys and reconciliation |
+| Worker consuming messages without persisting operation state | Loss of recoverability | Outbox and operation store |
+| Liveness depending on providers | Cascading pod restarts during provider outages | Separate liveness and readiness |
+| Missing queue lag alerts | Operations stay stuck indefinitely | SLOs/alerts for backlog and operation age |
+| Metric labels containing instance IDs | Cardinality explosion | Put IDs in logs/traces |
+| Testing only H2 when production uses PostgreSQL | Missed migration/transaction bugs | Testcontainers with real engine |
+| Rolling back after destructive migration | Old broker cannot read state | Expand-and-contract and forward-fix plan |
+| CI skipping security scans | Vulnerable artifacts released | Policy-enforced release gates |
+| Missing runbooks | Ad-hoc recovery, prolonged incidents | Practice and update runbooks |
 
-## 26. Hồ sơ bàn giao cho production owner
+## 26. Handover Package for Production Owners
 
-Tập hợp các artefact sau để reviewer và on-call có thể tiếp nhận:
+Assemble the following artifacts for reviewers and on-call engineers:
 
-1. Sơ đồ kiến trúc và trust boundaries.
-2. Threat model và security control matrix.
-3. Authentication/authorization policy và provider permission review.
-4. Secret inventory, rotation owner và recovery procedure.
-5. OSB lifecycle state machine và idempotency design.
-6. Structured logging schema và event catalog.
-7. Metric definitions, SLI/SLO, dashboards và alert rules.
-8. Kubernetes manifests và deployment configuration.
-9. CI/CD pipeline gates, SBOM và scan reports.
-10. Database migration plan và rollback compatibility notes.
+1. Architecture diagrams and trust boundaries.
+2. Threat model and security control matrix.
+3. Authentication/authorization policies and provider permission review.
+4. Secret inventory, rotation owners, and recovery procedures.
+5. OSB lifecycle state machines and idempotency design.
+6. Structured logging schema and event catalog.
+7. Metric definitions, SLIs/SLOs, dashboards, and alert rules.
+8. Kubernetes manifests and deployment configuration.
+9. CI/CD pipeline gates, SBOMs, and scan reports.
+10. Database migration plan and rollback compatibility notes.
 11. Integration/contract/security test results.
-12. Runbook và incident simulation records.
-13. Release decision, approver và go/no-go evidence.
+12. Runbooks and incident simulation records.
+13. Release decision, approvers, and go/no-go evidence.
 
-Không đưa credential hoặc private key vào handoff package. Các secret chỉ được tham chiếu bằng secret reference và owner/quy trình truy cập.
+Never include credentials or private keys in the handoff package. Secrets are referenced strictly by secret reference and access owner/procedure.
 
-## 27. Checklist cuối cùng
+## 27. Final Checklist
 
-- [ ] Platform identity được xác thực và ràng buộc với platform scope.
-- [ ] Originating identity/context được parse, validate và dùng đúng mục đích.
-- [ ] Tenant/resource authorization bao phủ mọi endpoint.
-- [ ] Provider adapter dùng least-privilege identity.
-- [ ] Secrets có vault reference, rotation và audit.
-- [ ] Structured logs không chứa secret/PII thừa.
-- [ ] Metrics không dùng ID cardinality cao làm label.
-- [ ] Trace và operation ID nối được async lifecycle.
-- [ ] SLI/SLO có mục tiêu, owner và alert.
-- [ ] Idempotency và recovery được kiểm tra bằng integration tests.
-- [ ] Kubernetes deployment có TLS, RBAC, probes, resources và network controls.
-- [ ] CI/CD có unit, integration, contract, security, image và migration gates.
-- [ ] Backup/restore và rollback được diễn tập.
-- [ ] Runbook có thể thực hiện bởi on-call.
-- [ ] Reviewer có bằng chứng cho từng acceptance criterion.
+- [ ] Platform identity is authenticated and bound to platform scope.
+- [ ] Originating identity/context is parsed, validated, and used appropriately.
+- [ ] Tenant/resource authorization covers every endpoint.
+- [ ] Provider adapters use least-privilege identities.
+- [ ] Secrets have vault references, rotation, and auditing.
+- [ ] Structured logs contain no unnecessary secrets/PII.
+- [ ] Metrics do not use high-cardinality IDs as labels.
+- [ ] Traces and operation IDs link the async lifecycle.
+- [ ] SLIs/SLOs have targets, owners, and alerts.
+- [ ] Idempotency and recovery are verified by integration tests.
+- [ ] Kubernetes deployments have TLS, RBAC, probes, resources, and network controls.
+- [ ] CI/CD has unit, integration, contract, security, image, and migration gates.
+- [ ] Backup/restore and rollback have been rehearsed.
+- [ ] Runbooks are executable by on-call engineers.
+- [ ] Reviewers have evidence for every acceptance criterion.
 
-Một service broker production-ready là hệ thống vừa thực thi đúng contract OSB, vừa bảo vệ quyền sở hữu tài nguyên, phục hồi được khi provider hoặc worker lỗi và cung cấp tín hiệu đủ rõ để người vận hành ra quyết định. Capstone này kết nối security hardening, telemetry, Kubernetes deployment và release gates thành một quy trình có thể review. Khi mỗi tiêu chí đều gắn với test, cấu hình hoặc bằng chứng vận hành, Spring Cloud Service Broker có cơ sở để triển khai an toàn và duy trì chất lượng sau khi production traffic bắt đầu.
+A production-ready service broker is a system that faithfully implements the OSB contract, protects resource ownership, recovers when providers or workers fail, and provides clear signals for operators to make decisions. This capstone connects security hardening, telemetry, Kubernetes deployment, and release gates into a reviewable workflow. When every criterion is backed by tests, configuration, or operational evidence, Spring Cloud Service Broker has a solid foundation for safe deployment and sustained quality once production traffic begins.

@@ -1,60 +1,60 @@
-# DelegatingFilterProxy và ứng dụng không dùng Spring Boot
+# DelegatingFilterProxy and Applications Without Spring Boot
 
-Trong ứng dụng Spring MVC chạy trên Servlet container mà không dùng Spring Boot, Spring Session vẫn có thể thay thế session mặc định của container và lưu phiên trong Redis hoặc JDBC. Điểm cần cấu hình thủ công là kết nối filter của Spring Session với vòng đời filter do Servlet container quản lý. `DelegatingFilterProxy` đảm nhiệm cầu nối đó: container gọi proxy, còn proxy chuyển request đến filter bean do Spring quản lý trong `WebApplicationContext`.
+In a Spring MVC application running on a Servlet container without Spring Boot, Spring Session can still replace the container's default session and store sessions in Redis or JDBC. The part that requires manual configuration is connecting Spring Session's filter to the filter lifecycle managed by the Servlet container. `DelegatingFilterProxy` acts as that bridge: the container invokes the proxy, and the proxy forwards requests to the Spring-managed filter bean in `WebApplicationContext`.
 
-Hiểu đúng cơ chế này giúp ứng dụng truyền cùng một session qua nhiều instance, giữ `HttpSession` API trong controller và bảo đảm Spring Security nhìn thấy session đã được tải. Các bước cốt lõi là khai báo repository trong Spring context, đăng ký `DelegatingFilterProxy` với Servlet container, đặt filter đúng vị trí trong chuỗi filter và kiểm tra cấu hình trong môi trường triển khai thực tế.
+Understanding this mechanism properly helps the application share the same session across multiple instances, preserve the `HttpSession` API in controllers, and ensure Spring Security sees the loaded session. The core steps are declaring the repository in the Spring context, registering `DelegatingFilterProxy` with the Servlet container, placing the filter at the right position in the filter chain, and verifying the configuration in an actual deployment environment.
 
-## 1. Vì sao cần `DelegatingFilterProxy`?
+## 1. Why Is `DelegatingFilterProxy` Needed?
 
-Servlet container chỉ biết các đối tượng triển khai `jakarta.servlet.Filter` đã được đăng ký trong ứng dụng web. Trong khi đó, Spring Session tạo filter như một bean Spring có tên chuẩn `springSessionRepositoryFilter`. Bean này cần các thành phần Spring như `SessionRepository`, cấu hình Redis/JDBC và các dependency khác. Việc tạo filter trực tiếp trong `web.xml` không cung cấp đầy đủ cơ chế dependency injection và vòng đời của Spring.
+A Servlet container only knows about objects implementing `jakarta.servlet.Filter` registered in the web application. Meanwhile, Spring Session creates its filter as a Spring bean with the standard name `springSessionRepositoryFilter`. This bean requires Spring components such as `SessionRepository`, Redis/JDBC configuration, and other dependencies. Instantiating the filter directly in `web.xml` does not provide Spring's dependency injection and lifecycle management.
 
-`DelegatingFilterProxy` là một Servlet filter thật được container khởi tạo. Khi nhận request, nó tìm một bean Spring có kiểu tương thích với `Filter` rồi chuyển lời gọi `doFilter` đến bean đó. Nhờ vậy, Servlet container quản lý proxy còn Spring quản lý filter đích.
+`DelegatingFilterProxy` is a real Servlet filter instantiated by the container. When receiving a request, it looks up a Spring bean compatible with `Filter` and delegates the `doFilter` call to that bean. In this way, the Servlet container manages the proxy while Spring manages the target filter.
 
 ```mermaid
 flowchart TD
-    C[Servlet container] -->|Gọi doFilter| P[DelegatingFilterProxy]
-    P -->|Tìm bean theo targetBeanName| W[Root WebApplicationContext]
+    C[Servlet container] -->|Calls doFilter| P[DelegatingFilterProxy]
+    P -->|Looks up bean by targetBeanName| W[Root WebApplicationContext]
     W -->|springSessionRepositoryFilter| F[SessionRepositoryFilter]
     F --> R[SessionRepository]
-    R --> D[(Redis hoặc JDBC)]
-    F --> H[HttpServletRequest / HttpSession đã bọc]
-    H --> S[Spring Security và ứng dụng]
+    R --> D[(Redis or JDBC)]
+    F --> H[Wrapped HttpServletRequest / HttpSession]
+    H --> S[Spring Security and application]
 ```
 
-Các thành phần có vai trò khác nhau:
+Each component has a distinct role:
 
-- **Servlet container** đăng ký và gọi `DelegatingFilterProxy` theo URL pattern và dispatcher type.
-- **`DelegatingFilterProxy`** tìm filter bean trong Spring context rồi chuyển request đến filter đó.
-- **`SessionRepositoryFilter`** đọc session ID, tải session, bọc Servlet request/response và lưu thay đổi về repository.
-- **`SessionRepository`** tạo, tìm, lưu và xóa session trong Redis, JDBC hoặc kho được hỗ trợ.
+- **Servlet container** registers and invokes `DelegatingFilterProxy` according to URL patterns and dispatcher types.
+- **`DelegatingFilterProxy`** finds the filter bean in the Spring context and delegates the request to that filter.
+- **`SessionRepositoryFilter`** reads the session ID, loads the session, wraps the Servlet request/response, and saves changes back to the repository.
+- **`SessionRepository`** creates, finds, saves, and deletes sessions in Redis, JDBC, or another supported store.
 
-`DelegatingFilterProxy` không phải repository và cũng không tự lưu session. Nó chỉ kết nối vòng đời filter của Servlet với bean filter trong Spring.
+`DelegatingFilterProxy` is neither a repository nor does it store sessions itself. It solely connects the Servlet filter lifecycle to the filter bean in Spring.
 
-## 2. Tên filter và bean đích phải khớp
+## 2. Filter Name and Target Bean Name Must Match
 
-Khi Spring Session được bật bằng cấu hình Servlet như `@EnableRedisHttpSession` hoặc `@EnableJdbcHttpSession`, hạ tầng Spring Session đăng ký một filter bean có tên mặc định `springSessionRepositoryFilter`. Đây là bean mà `DelegatingFilterProxy` cần tìm.
+When Spring Session is enabled via Servlet configuration such as `@EnableRedisHttpSession` or `@EnableJdbcHttpSession`, Spring Session infrastructure registers a filter bean with the default name `springSessionRepositoryFilter`. This is the bean that `DelegatingFilterProxy` must locate.
 
-`DelegatingFilterProxy` có thể lấy tên bean đích từ tham số khởi tạo `targetBeanName`. Nếu không cấu hình tham số này, proxy thường dùng tên filter đăng ký trong Servlet container làm tên bean đích. Vì vậy cách cấu hình dễ đọc nhất là dùng cùng tên `springSessionRepositoryFilter` ở cả hai nơi.
+`DelegatingFilterProxy` can obtain the target bean name from the `targetBeanName` init parameter. If this parameter is not configured, the proxy typically uses the filter name registered in the Servlet container as the target bean name. Therefore, the most readable configuration uses the same name `springSessionRepositoryFilter` in both places.
 
-| Thành phần | Giá trị cần dùng |
+| Component | Required value |
 |---|---|
-| Tên filter trong Servlet container | `springSessionRepositoryFilter` |
-| `targetBeanName` của proxy | `springSessionRepositoryFilter` |
-| Tên bean Spring Session | `springSessionRepositoryFilter` |
-| URL pattern thường dùng | `/*` |
+| Filter name in the Servlet container | `springSessionRepositoryFilter` |
+| Proxy's `targetBeanName` | `springSessionRepositoryFilter` |
+| Spring Session bean name | `springSessionRepositoryFilter` |
+| Common URL pattern | `/*` |
 
-Nếu ứng dụng chủ động dùng tên khác, phải đặt `targetBeanName` trỏ chính xác đến bean filter. Một proxy đăng ký thành công nhưng không tìm thấy bean đích sẽ gây lỗi khi khởi tạo hoặc khi xử lý request đầu tiên, tùy thời điểm proxy phân giải delegate.
+If the application deliberately uses a different name, `targetBeanName` must be set to point accurately to the filter bean. A proxy that registers successfully but cannot find its target bean will fail at initialization or on the first request, depending on when the proxy resolves its delegate.
 
-## 3. Đặt cấu hình session trong root `WebApplicationContext`
+## 3. Placing Session Configuration in the Root `WebApplicationContext`
 
-Ứng dụng Spring MVC truyền thống thường có hai tầng context:
+Traditional Spring MVC applications typically have two context tiers:
 
-- **Root `WebApplicationContext`** được tạo bởi `ContextLoaderListener`, chứa các bean dùng chung như service, repository, cấu hình bảo mật và hạ tầng session.
-- **Context của `DispatcherServlet`** là context con, thường chứa controller, handler mapping, view resolver và cấu hình web MVC.
+- **Root `WebApplicationContext`** created by `ContextLoaderListener`, containing shared beans such as services, repositories, security configuration, and session infrastructure.
+- **`DispatcherServlet` context** is a child context, typically containing controllers, handler mappings, view resolvers, and web MVC configuration.
 
-Theo mặc định, `DelegatingFilterProxy` tìm root web application context thông qua thuộc tính Servlet context chuẩn. Vì vậy, cấu hình tạo bean `springSessionRepositoryFilter` nên được đặt trong root context. Nếu chỉ khai báo cấu hình Spring Session trong context con của `DispatcherServlet`, proxy tìm ở root context có thể không thấy bean đó.
+By default, `DelegatingFilterProxy` searches the root web application context via the standard Servlet context attribute. Therefore, the configuration creating the `springSessionRepositoryFilter` bean should be placed in the root context. If Spring Session configuration is declared only in the `DispatcherServlet` child context, a proxy searching the root context may fail to find the bean.
 
-Ví dụ cấu hình Redis không phụ thuộc Spring Boot:
+Example of Redis configuration independent of Spring Boot:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -63,13 +63,13 @@ import org.springframework.session.data.redis.config.annotation.web.http.EnableR
 @Configuration
 @EnableRedisHttpSession(maxInactiveIntervalInSeconds = 1800)
 public class SessionConfiguration {
-    // RedisConnectionFactory phải được khai báo trong root context.
-    // Có thể cấu hình Lettuce/Jedis và thông tin kết nối tại đây
-    // hoặc import một lớp cấu hình hạ tầng Redis riêng.
+    // RedisConnectionFactory must be declared in the root context.
+    // You can configure Lettuce/Jedis and connection details here
+    // or import a separate Redis infrastructure configuration class.
 }
 ```
 
-Nếu chọn JDBC, dùng cấu hình tương ứng và cung cấp `DataSource` trong root context:
+If choosing JDBC, use the corresponding configuration and provide a `DataSource` in the root context:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -78,17 +78,17 @@ import org.springframework.session.jdbc.config.annotation.web.http.EnableJdbcHtt
 @Configuration
 @EnableJdbcHttpSession(maxInactiveIntervalInSeconds = 1800)
 public class JdbcSessionConfiguration {
-    // DataSource và schema Spring Session phải sẵn sàng trong root context.
+    // DataSource and the Spring Session schema must be available in the root context.
 }
 ```
 
-Hai ví dụ trên là hai lựa chọn thay thế; một ứng dụng thường chọn một repository chính cho session. `@EnableRedisHttpSession` cần `RedisConnectionFactory`, còn `@EnableJdbcHttpSession` cần `DataSource` và schema phù hợp với phiên bản Spring Session. Các dependency Spring Session, Spring Data tương ứng và driver/client của kho dữ liệu phải có trên classpath.
+The two examples above are alternatives; an application typically chooses one primary session repository. `@EnableRedisHttpSession` requires a `RedisConnectionFactory`, while `@EnableJdbcHttpSession` requires a `DataSource` and a schema compatible with your Spring Session version. The corresponding Spring Session, Spring Data dependencies, and datastore driver/client must be on the classpath.
 
-Giữ `SessionConfiguration` trong root context cũng giúp filter và Spring Security sử dụng cùng một repository. Không cần đưa cấu hình session vào từng controller hoặc gọi Redis/JDBC trực tiếp từ mã xử lý request.
+Keeping `SessionConfiguration` in the root context also ensures the filter and Spring Security use the same repository. There is no need to place session configuration inside individual controllers or call Redis/JDBC directly from request-handling code.
 
-## 4. Đăng ký proxy bằng `web.xml`
+## 4. Registering the Proxy via `web.xml`
 
-Với ứng dụng WAR dùng `web.xml`, cần khai báo root context, `ContextLoaderListener`, filter proxy và mapping của filter. Ví dụ dưới đây dùng Java config cho root context:
+For a WAR application using `web.xml`, you need to declare the root context, `ContextLoaderListener`, the filter proxy, and the filter mapping. The example below uses Java config for the root context:
 
 ```xml
 <web-app>
@@ -130,21 +130,21 @@ Với ứng dụng WAR dùng `web.xml`, cần khai báo root context, `ContextLo
         <url-pattern>/*</url-pattern>
     </filter-mapping>
 
-    <!-- Các filter khác, ví dụ springSecurityFilterChain, được map sau filter session. -->
+    <!-- Other filters, e.g. springSecurityFilterChain, are mapped after the session filter. -->
 </web-app>
 ```
 
-Trong ví dụ, `targetBeanName` được khai báo tường minh để người đọc thấy rõ proxy trỏ đến bean nào. Khi tên filter và tên bean giống nhau, có thể bỏ init-param này. `contextConfigLocation` phải trỏ đến các lớp cấu hình hợp lệ trong ứng dụng; nếu dùng XML context thay cho Java config, hãy khai báo `XmlWebApplicationContext` và các file cấu hình XML tương ứng.
+In the example, `targetBeanName` is declared explicitly so readers clearly see which bean the proxy points to. When the filter name and bean name are identical, this init-param can be omitted. `contextConfigLocation` must point to valid configuration classes in the application; if using an XML context instead of Java config, declare `XmlWebApplicationContext` and the corresponding XML configuration files.
 
-Thứ tự các phần tử `<filter-mapping>` rất quan trọng. Mapping của `springSessionRepositoryFilter` cần xuất hiện trước mapping của `springSecurityFilterChain` và trước các filter khác có đọc hoặc tạo session. Thứ tự khai báo bean trong Spring không quyết định thứ tự filter do Servlet container gọi; thứ tự mapping mới là yếu tố cần kiểm tra.
+The order of `<filter-mapping>` elements is critical. The mapping for `springSessionRepositoryFilter` needs to appear before the mapping for `springSecurityFilterChain` and before other filters that read or create sessions. Bean declaration order in Spring does not determine the filter order invoked by the Servlet container; mapping order is what must be checked.
 
-Nếu muốn cấu hình `contextAttribute` của `DelegatingFilterProxy`, tham số này phải trỏ đến thuộc tính chứa đúng `WebApplicationContext`. Mặc định proxy tìm root context. Hãy ưu tiên root context cho hạ tầng session thay vì chuyển filter sang context con chỉ để khắc phục lỗi đặt cấu hình sai tầng.
+If you want to configure `contextAttribute` on `DelegatingFilterProxy`, that parameter must point to the attribute holding the intended `WebApplicationContext`. By default, the proxy looks up the root context. Prefer keeping session infrastructure in the root context instead of pointing the filter to a child context merely to work around a misconfigured context tier.
 
-## 5. Đăng ký proxy bằng Java Servlet initializer
+## 5. Registering the Proxy via Java Servlet Initializer
 
-Ứng dụng không dùng `web.xml` có thể dùng `WebApplicationInitializer` hoặc lớp kế thừa `AbstractAnnotationConfigDispatcherServletInitializer`. Đây là cách đăng ký ứng dụng Servlet bằng Java config, vẫn không yêu cầu Spring Boot.
+Applications without `web.xml` can use `WebApplicationInitializer` or a subclass of `AbstractAnnotationConfigDispatcherServletInitializer`. This registers the Servlet application with Java config, still without requiring Spring Boot.
 
-Ví dụ dùng `AbstractAnnotationConfigDispatcherServletInitializer`:
+Example using `AbstractAnnotationConfigDispatcherServletInitializer`:
 
 ```java
 import jakarta.servlet.Filter;
@@ -182,21 +182,21 @@ public class ApplicationInitializer
 }
 ```
 
-Initializer tạo root context từ `getRootConfigClasses()` và context MVC con từ `getServletConfigClasses()`. Cấu hình session nằm trong root context, còn `getServletFilters()` cung cấp proxy để Spring đăng ký với Servlet container. Cách này thay cho việc khai báo `web.xml`; không cần đăng ký cùng một proxy bằng cả hai cơ chế.
+The initializer creates the root context from `getRootConfigClasses()` and the child MVC context from `getServletConfigClasses()`. Session configuration lives in the root context, while `getServletFilters()` provides the proxy for Spring to register with the Servlet container. This replaces `web.xml` declarations; do not register the same proxy via both mechanisms.
 
-Nếu Spring Security được đăng ký bằng một initializer riêng, cần kiểm tra thứ tự đăng ký thực tế giữa proxy session và `springSecurityFilterChain`. Khi tự quản lý cả hai filter trong cùng cơ chế đăng ký, đặt proxy session trước proxy bảo mật. Với cấu hình dùng initializer bảo mật riêng, hãy dùng điểm mở rộng/thứ tự đăng ký phù hợp của ứng dụng và xác minh bằng integration test hoặc log khởi tạo filter. Đừng giả định thứ tự bean trong context tự động quyết định thứ tự filter.
+If Spring Security is registered through a separate initializer, check the actual registration order between the session proxy and `springSecurityFilterChain`. When managing both filters in the same registration mechanism, place the session proxy before the security proxy. When using a separate security initializer, use the application's appropriate extension point/registration order and verify via integration tests or filter startup logs. Do not assume bean order in the context automatically dictates filter order.
 
-## 6. Điều khiển vòng đời delegate và context lookup
+## 6. Controlling Delegate Lifecycle and Context Lookup
 
-`DelegatingFilterProxy` cung cấp một số thuộc tính quan trọng:
+`DelegatingFilterProxy` exposes several important properties:
 
-- **`targetBeanName`** xác định tên bean Spring được gọi. Nên cấu hình tường minh khi tên filter container khác tên bean.
-- **`contextAttribute`** chỉ định thuộc tính Servlet context chứa `WebApplicationContext` cần tra cứu. Mặc định proxy dùng root web application context.
-- **`targetFilterLifecycle`** quyết định có chuyển các lời gọi vòng đời `init` và `destroy` của Servlet container đến filter đích hay không.
+- **`targetBeanName`** specifies the Spring bean name to invoke. Should be configured explicitly when the container filter name differs from the bean name.
+- **`contextAttribute`** specifies the Servlet context attribute containing the `WebApplicationContext` to look up. By default, the proxy uses the root web application context.
+- **`targetFilterLifecycle`** determines whether to forward the Servlet container's `init` and `destroy` lifecycle calls to the target filter.
 
-Mặc định, `targetFilterLifecycle` là `false`: Spring quản lý vòng đời bean đích, còn Servlet container quản lý proxy. Đây thường là lựa chọn phù hợp vì filter đích là bean Spring và có thể dùng dependency injection, `InitializingBean`, `DisposableBean` hoặc các callback lifecycle của Spring. Chỉ bật chế độ container quản lý lifecycle của delegate khi có lý do cụ thể và đã hiểu rõ tác động; tránh để cả Spring và container cùng quản lý vòng đời một đối tượng theo cách không nhất quán.
+By default, `targetFilterLifecycle` is `false`: Spring manages the target bean's lifecycle, while the Servlet container manages the proxy. This is usually the right choice because the target filter is a Spring bean and can use dependency injection, `InitializingBean`, `DisposableBean`, or Spring lifecycle callbacks. Only enable container management of the delegate lifecycle when there is a specific reason and you understand the impact; avoid letting both Spring and the container manage the same object's lifecycle inconsistently.
 
-Trong `web.xml`, các thuộc tính có thể được truyền qua init-param. Ví dụ, khi cần trỏ đến bean có tên tùy chỉnh:
+In `web.xml`, properties can be passed via init-params. For example, when pointing to a bean with a custom name:
 
 ```xml
 <filter>
@@ -209,70 +209,70 @@ Trong `web.xml`, các thuộc tính có thể được truyền qua init-param. 
 </filter>
 ```
 
-Ở đây tên filter container là `sessionProxy`, còn bean đích vẫn là `springSessionRepositoryFilter`. Cách này hợp lệ nhưng cần giữ nhất quán giữa cấu hình và log vận hành; nếu không có nhu cầu đổi tên, dùng cùng tên ở cả hai phía sẽ giảm nhầm lẫn.
+Here the container filter name is `sessionProxy`, while the target bean remains `springSessionRepositoryFilter`. This is valid, though configuration and operational logs should stay consistent; if there is no need to rename, using the same name on both sides reduces confusion.
 
-## 7. Thứ tự filter và tích hợp Spring Security
+## 7. Filter Order and Spring Security Integration
 
-Spring Session cần chạy trước filter nào cần đọc hoặc tạo `HttpSession`. Trường hợp quan trọng nhất là Spring Security: filter bảo mật tải `SecurityContext` và có thể lưu trạng thái xác thực vào session. Nếu `springSecurityFilterChain` chạy trước `springSessionRepositoryFilter`, Security có thể nhìn thấy session mặc định của container thay vì session được quản lý bởi Spring Session.
+Spring Session needs to run before any filter that reads or creates an `HttpSession`. The most important case is Spring Security: the security filter loads `SecurityContext` and may store authentication state in the session. If `springSecurityFilterChain` runs before `springSessionRepositoryFilter`, Security may see the container's default session instead of the session managed by Spring Session.
 
-Với `web.xml`, hãy đặt mapping theo thứ tự:
+With `web.xml`, place mappings in this order:
 
 1. `springSessionRepositoryFilter`.
 2. `springSecurityFilterChain`.
-3. Các filter ứng dụng khác tùy theo nhu cầu.
+3. Other application filters as needed.
 
-Không phải mọi filter đều cần truy cập session. Chỉ thêm các filter cần thiết và đặt thứ tự dựa trên trách nhiệm thực tế. Khi có filter xử lý encoding, CORS, logging hoặc tracing, hãy xem xét filter đó có đọc request body, response hay session không để chọn vị trí phù hợp.
+Not every filter needs access to the session. Only add necessary filters and order them according to their actual responsibilities. When there are filters handling encoding, CORS, logging, or tracing, consider whether they read the request body, response, or session to choose the right position.
 
-Ngoài thứ tự, URL pattern cũng phải bao phủ các endpoint cần session. Mapping `/*` thường được dùng để filter session xử lý request web của ứng dụng. Nếu ứng dụng có nhiều servlet hoặc tài nguyên được phục vụ theo mapping riêng, cần kiểm tra mọi đường đi đến servlet có sử dụng session.
+Besides ordering, URL patterns must cover endpoints requiring sessions. A `/*` mapping is commonly used so the session filter processes the application's web requests. If the application has multiple servlets or resources served under separate mappings, verify every path leading to a servlet that uses sessions.
 
-Với async request hoặc các dispatcher type như `ASYNC`, `ERROR`, `FORWARD`, cấu hình mapping và khả năng async của toàn bộ chuỗi filter cần phù hợp với cách ứng dụng thực sự dispatch request. Không bật async cho một filter riêng lẻ nếu các filter khác trong chain không hỗ trợ. Kiểm tra hành vi cụ thể theo phiên bản Spring Session và Servlet container mà ứng dụng triển khai.
+For async requests or dispatcher types such as `ASYNC`, `ERROR`, and `FORWARD`, the mapping configuration and async support across the entire filter chain must match how the application actually dispatches requests. Do not enable async on a single filter in isolation if other filters in the chain do not support it. Verify exact behavior for your deployed Spring Session version and Servlet container.
 
-## 8. Cấu hình cookie và kho lưu trữ trong ứng dụng truyền thống
+## 8. Cookie and Repository Configuration in Traditional Applications
 
-Việc dùng `DelegatingFilterProxy` không thay đổi cách Spring Session quản lý cookie hoặc repository. Nếu dùng trình duyệt, có thể cấu hình `HttpSessionIdResolver` và `CookieSerializer` trong root context để chọn tên cookie, path, domain, `HttpOnly`, `Secure` và `SameSite`. Nếu dùng API client tự quản lý header, có thể thay resolver bằng `HeaderHttpSessionIdResolver`.
+Using `DelegatingFilterProxy` does not change how Spring Session manages cookies or repositories. For browser clients, you can configure `HttpSessionIdResolver` and `CookieSerializer` in the root context to choose cookie name, path, domain, `HttpOnly`, `Secure`, and `SameSite`. For API clients managing headers directly, you can replace the resolver with `HeaderHttpSessionIdResolver`.
 
-Cookie cần được cấu hình theo môi trường triển khai. Production thường dùng HTTPS và cookie `Secure`; `HttpOnly` giúp JavaScript không đọc được cookie theo API thông thường; `SameSite` cần phù hợp với cách frontend và backend tương tác. Nếu ứng dụng chạy sau reverse proxy, cấu hình forwarded headers phải tin cậy để Spring và Servlet container nhận diện đúng scheme HTTPS.
+Cookies must be configured for the deployment environment. Production typically uses HTTPS and `Secure` cookies; `HttpOnly` prevents standard JavaScript APIs from reading the cookie; `SameSite` must suit how the frontend and backend interact. If the application runs behind a reverse proxy, forwarded headers must be trusted so Spring and the Servlet container recognize the HTTPS scheme properly.
 
-Repository cũng phải được cấu hình cho nhiều instance dùng chung. Với Redis, các instance cần kết nối cùng cụm/namespace và cấu hình serialization tương thích. Với JDBC, chúng cần dùng cùng schema và cơ sở dữ liệu session. `DelegatingFilterProxy` không đồng bộ dữ liệu giữa các instance; nhiệm vụ đó thuộc repository dùng chung.
+The repository must also be configured for sharing across multiple instances. With Redis, instances must connect to the same cluster/namespace and use compatible serialization configuration. With JDBC, they must use the same schema and session database. `DelegatingFilterProxy` does not synchronize data across instances; that is the responsibility of the shared repository.
 
-TTL của session phía máy chủ là chính sách repository. Tuổi thọ cookie là chính sách phía trình duyệt. Hai giá trị nên được thiết kế nhất quán với trải nghiệm đăng nhập và yêu cầu bảo mật. Khi người dùng đăng xuất, ứng dụng phải invalidate session qua API và bảo đảm resolver hết hạn cookie hoặc client xóa header ID. Chỉ xóa cookie mà không xóa session phía server có thể để lại dữ liệu cho đến khi TTL dọn dẹp.
+Server-side session TTL is a repository policy. Cookie lifetime is a browser-side policy. Both values should be designed consistently with the login experience and security requirements. When a user logs out, the application must invalidate the session via the API and ensure the resolver expires the cookie or the client removes the header ID. Deleting only the cookie without deleting the server-side session can leave data behind until TTL cleanup runs.
 
-## 9. Những lỗi cấu hình thường gặp
+## 9. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Không tìm thấy bean `springSessionRepositoryFilter` | Cấu hình session không được nạp, đặt trong context con hoặc tên bean sai | Kiểm tra root context, `@EnableRedisHttpSession`/`@EnableJdbcHttpSession` và `targetBeanName` |
-| Proxy báo không tìm thấy `WebApplicationContext` | `ContextLoaderListener` chưa cấu hình, context khởi tạo thất bại hoặc `contextAttribute` sai | Kiểm tra listener, log khởi động và thuộc tính context |
-| Ứng dụng chạy nhưng mỗi request có session mới | Filter chưa map vào URL, client không gửi cookie/header hoặc resolver không khớp | Kiểm tra mapping `/*`, response cookie/header và request kế tiếp |
-| Spring Security không giữ đăng nhập | Security filter chạy trước session filter | Kiểm tra thứ tự `<filter-mapping>` hoặc thứ tự đăng ký filter bằng Java |
-| Session có ở instance A nhưng mất ở instance B | Các instance dùng repository cục bộ hoặc cấu hình Redis/JDBC khác nhau | Kiểm tra connection, database/schema, namespace và serialization |
-| Filter chạy hai lần | Đăng ký proxy trùng bằng `web.xml` và initializer hoặc nhiều cơ chế cấu hình cùng tạo filter | Kiểm tra toàn bộ nơi đăng ký Servlet filter |
-| Lỗi tuần tự hóa sau khi deploy | Attribute không tương thích giữa các phiên bản ứng dụng | Giữ attribute đơn giản, có chiến lược chuyển đổi/xóa session cũ |
+| Bean `springSessionRepositoryFilter` not found | Session configuration not loaded, placed in child context, or wrong bean name | Check root context, `@EnableRedisHttpSession`/`@EnableJdbcHttpSession`, and `targetBeanName` |
+| Proxy reports `WebApplicationContext` not found | `ContextLoaderListener` not configured, context failed to start, or wrong `contextAttribute` | Check listener, startup logs, and context attributes |
+| App runs, but every request gets a new session | Filter not mapped to URL, client not sending cookie/header, or resolver mismatch | Check `/*` mapping, response cookie/header, and subsequent requests |
+| Spring Security does not preserve login | Security filter runs before session filter | Check `<filter-mapping>` order or Java filter registration order |
+| Session exists on instance A but is missing on instance B | Instances use local repositories or different Redis/JDBC configurations | Check connections, database/schema, namespace, and serialization |
+| Filter runs twice | Duplicate proxy registration via `web.xml` and initializer, or multiple config mechanisms creating the filter | Inspect all Servlet filter registration points |
+| Serialization error after deployment | Incompatible attributes across application versions | Keep attributes simple and have a migration/cleanup strategy for old sessions |
 
-Khi điều tra, không ghi giá trị session ID đầy đủ vào log. Có thể ghi request ID, tên filter, trạng thái tìm thấy session và mã định danh đã che một phần để đối chiếu an toàn.
+When investigating, do not log full session ID values. You can log the request ID, filter name, session-found status, and a partially masked identifier for safe correlation.
 
-## 10. Kiểm thử ứng dụng không dùng Spring Boot
+## 10. Testing Applications Without Spring Boot
 
-Kiểm thử đơn vị riêng `SessionRepository` không xác nhận proxy đã được đăng ký đúng trong Servlet container. Cần có ít nhất một bài kiểm thử tích hợp chạy cấu hình gần với môi trường triển khai:
+Unit testing `SessionRepository` alone does not verify that the proxy is properly registered in the Servlet container. You need at least one integration test running a configuration close to the deployment environment:
 
-1. Khởi động ứng dụng và xác nhận root context tạo được bean `springSessionRepositoryFilter`.
-2. Gửi request đến endpoint tạo session; xác nhận filter chạy và response phát hành cookie hoặc header theo resolver.
-3. Gửi request tiếp theo với cùng định danh; xác nhận controller đọc được attribute đã lưu.
-4. Xác nhận Spring Security đọc được `SecurityContext` qua session sau khi đăng nhập.
-5. Đăng xuất hoặc invalidate session; xác nhận request sau không còn khôi phục phiên cũ và client nhận chỉ thị hết hạn cookie/header.
-6. Gửi request qua hai instance cùng dùng Redis/JDBC; xác nhận session tạo ở instance thứ nhất có thể được đọc ở instance thứ hai.
+1. Start the application and confirm the root context creates the `springSessionRepositoryFilter` bean.
+2. Send a request to an endpoint that creates a session; confirm the filter runs and the response issues a cookie or header per the resolver.
+3. Send a follow-up request with the same identifier; confirm the controller reads the saved attribute.
+4. Verify Spring Security reads `SecurityContext` through the session after login.
+5. Log out or invalidate the session; confirm subsequent requests no longer restore the old session and the client receives the cookie/header expiration directive.
+6. Send requests across two instances sharing Redis/JDBC; confirm a session created on the first instance can be read on the second instance.
 
-Trong kiểm thử, cần phân biệt lỗi cấu hình proxy với lỗi repository. Nếu filter không chạy, kiểm tra Servlet mapping và thứ tự. Nếu filter chạy nhưng không tải được phiên, kiểm tra resolver và session ID. Nếu ID được đọc đúng nhưng repository không tìm thấy phiên, kiểm tra TTL, kho dữ liệu và namespace. Phân tách các bước này giúp tìm nguyên nhân nhanh hơn.
+During testing, distinguish proxy configuration errors from repository errors. If the filter does not run, check Servlet mapping and ordering. If the filter runs but fails to load a session, check the resolver and session ID. If the ID is read properly but the repository cannot find the session, check TTL, the data store, and the namespace. Separating these steps speeds up root-cause analysis.
 
-## 11. Danh sách kiểm tra trước khi triển khai
+## 11. Pre-Deployment Checklist
 
-- Có đúng một cấu hình repository session được bật và các dependency tương ứng đã có trên classpath.
-- `SessionRepositoryFilter` được tạo thành bean Spring có tên `springSessionRepositoryFilter`.
-- `DelegatingFilterProxy` được đăng ký đúng một lần trong Servlet container và trỏ đến bean filter chính xác.
-- Cấu hình session nằm trong root `WebApplicationContext`, hoặc `contextAttribute` được đặt rõ nếu có lý do dùng context khác.
-- Filter được map đến các URL cần session và chạy trước Spring Security cùng các filter cần đọc `HttpSession`.
-- Cookie/header resolver, TLS, `Secure`, `HttpOnly`, `SameSite`, domain và path phù hợp với môi trường.
-- Các instance ứng dụng dùng cùng repository và cấu hình serialization tương thích.
-- Đã kiểm thử tạo, đọc, cập nhật, hết hạn, đăng xuất và request qua nhiều instance.
+- Exactly one session repository configuration is enabled and the corresponding dependencies are on the classpath.
+- `SessionRepositoryFilter` is created as a Spring bean named `springSessionRepositoryFilter`.
+- `DelegatingFilterProxy` is registered exactly once in the Servlet container and points to the correct filter bean.
+- Session configuration lives in the root `WebApplicationContext`, or `contextAttribute` is explicitly set if there is a reason to use another context.
+- The filter is mapped to URLs requiring sessions and runs before Spring Security and other filters needing `HttpSession`.
+- Cookie/header resolver, TLS, `Secure`, `HttpOnly`, `SameSite`, domain, and path match the environment.
+- Application instances use the same repository and compatible serialization configuration.
+- Creation, reading, updating, expiration, logout, and cross-instance requests have been tested.
 
-Không dùng Spring Boot không làm thay đổi mô hình session của Spring Session; ứng dụng chỉ phải tự đảm nhiệm việc đăng ký filter với Servlet container. Khi root context chứa đúng repository và `SessionRepositoryFilter`, còn `DelegatingFilterProxy` được map đúng thứ tự, controller tiếp tục sử dụng `HttpSession` quen thuộc trong khi Redis hoặc JDBC cung cấp trạng thái phiên dùng chung cho nhiều instance.
+Not using Spring Boot does not change Spring Session's session model; the application simply handles registering the filter with the Servlet container itself. When the root context holds the right repository and `SessionRepositoryFilter`, and `DelegatingFilterProxy` is mapped in the right order, controllers continue using familiar `HttpSession` APIs while Redis or JDBC provides shared session state across multiple instances.

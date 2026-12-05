@@ -1,58 +1,58 @@
-# Theo dõi phiên bản cấu hình được áp dụng trên từng Pod
+# Tracking Applied Configuration Versions on Each Pod
 
-Trong chương **Vận hành cấu hình** của **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn xác định cấu hình mà từng Pod thực sự đang dùng. Mục tiêu là có bằng chứng tại ứng dụng, đối chiếu được với phiên bản mong muốn và phát hiện replica chưa cập nhật.
+In the **Configuration Operations** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson teaches how to determine which configuration each Pod is actually using. The goal is to produce application-level evidence, reconcile it against the desired version, and detect replicas that have not yet updated.
 
-Một ConfigMap đã đổi không chứng minh mọi Pod đã đọc bản mới. Một lời gọi refresh thành công cũng chưa chứng minh mọi thành phần nghiệp vụ đã áp dụng thay đổi. Với nhiều replica, cần theo dõi riêng từng tiến trình và kiểm tra trạng thái hội tụ của cả tập Pod.
+A changed ConfigMap does not prove every Pod has read the new version. A successful refresh call also does not prove every business component has applied the change. With multiple replicas, you must track each process individually and verify the convergence state of the entire Pod set.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phiên bản nguồn, phiên bản mong muốn và phiên bản đã áp dụng.
-- Thiết kế bản ghi trạng thái có định danh Pod, phạm vi cấu hình và bằng chứng runtime.
-- Công bố trạng thái qua endpoint nội bộ mà không làm lộ Secret.
-- Kiểm tra rollout, refresh, rollback và tình huống thiếu dữ liệu quan sát trên từng replica.
+- Distinguish between source version, desired version, and applied version.
+- Design a status record containing Pod identity, configuration scope, and runtime evidence.
+- Expose status via an internal endpoint without leaking Secrets.
+- Verify rollout, refresh, rollback, and missing-observability scenarios on each replica.
 
-## 1. Ba lớp phiên bản cần phân biệt
+## 1. Three Version Layers to Distinguish
 
-| Lớp | Câu hỏi trả lời | Ví dụ |
+| Layer | Question answered | Example |
 | --- | --- | --- |
-| Desired | Đợt triển khai muốn cohort này dùng cấu hình nào? | Pipeline chọn `cfg-r2` |
-| Observed | Tiến trình đã nhìn thấy dữ liệu nào? | File mount hoặc nguồn cấu hình đã chứa r2 |
-| Applied | Mã nghiệp vụ hoặc tài nguyên runtime đang sử dụng bản nào? | Bộ quy tắc đang phục vụ request là r2 |
+| Desired | Which configuration does this deployment expect the cohort to use? | Pipeline selects `cfg-r2` |
+| Observed | What data has the process seen? | Mounted file or config source already contains r2 |
+| Applied | Which version is business code or the runtime resource using? | The rule set serving requests is r2 |
 
-Có thể cần thêm bước `Validated`: dữ liệu đã được parse và kiểm tra nhưng chưa thay trạng thái đang hoạt động.
+An intermediate `Validated` step may also be needed: data has been parsed and validated, but has not yet replaced the active state.
 
-Ví dụ ba Pod của ứng dụng `orders`:
+Example with three Pods of the `orders` application:
 
-| Pod | Nguồn đã thấy | Cấu hình đang dùng | Diễn giải |
+| Pod | Observed source | Active configuration | Interpretation |
 | --- | --- | --- | --- |
-| orders-a | cfg-r2 | cfg-r2 | Đã áp dụng |
-| orders-b | cfg-r2 | cfg-r1 | Đã nhận nhưng chưa áp dụng hoặc áp dụng thất bại |
-| orders-c | cfg-r1 | cfg-r1 | Chưa nhận nguồn mới |
+| orders-a | cfg-r2 | cfg-r2 | Applied |
+| orders-b | cfg-r2 | cfg-r1 | Received but not yet applied, or apply failed |
+| orders-c | cfg-r1 | cfg-r1 | Has not received the new source yet |
 
-Nếu endpoint chỉ đọc `Environment.getProperty("config.revision")`, nó có thể báo r2 trong khi một bean hoặc connection pool vẫn dùng giá trị r1. Vì thế, bản ghi Applied phải gắn với đối tượng hoặc tài nguyên đang được dùng thật.
+If an endpoint only reads `Environment.getProperty("config.revision")`, it might report r2 while a bean or connection pool still uses r1 values. Therefore, the Applied record must be bound to the object or resource actually in use.
 
-Trong bài, phạm vi minh họa là **order-policy**, có quy tắc giới hạn số mặt hàng trong một đơn. Đây là cấu hình không bí mật, thuận tiện để kiểm tra hành vi trước và sau thay đổi.
+In this lesson, the illustrative scope is **order-policy**, which defines rules limiting the number of items in an order. This is non-secret configuration, convenient for testing behavior before and after changes.
 
-## 2. Chọn định danh phiên bản và phạm vi
+## 2. Choosing Version Identifiers and Scope
 
-### 2.1. Không dùng nhầm metadata làm bằng chứng
+### 2.1. Do Not Misuse Metadata as Evidence
 
-| Giá trị | Hữu ích cho | Chưa chứng minh |
+| Value | Useful for | Does not prove |
 | --- | --- | --- |
-| ConfigMap `resourceVersion` | Truy vết thay đổi ở Kubernetes API | Bean đã áp dụng dữ liệu |
-| `metadata.generation` nếu loại tài nguyên có sử dụng | Theo dõi thế hệ đặc tả theo cơ chế tài nguyên | Cấu hình runtime của ứng dụng |
-| Git commit hoặc mã release | Nối với quy trình phát hành | Dữ liệu sau merge/override thực tế của từng Pod |
-| Annotation checksum trên Pod template | Gắn một nội dung với Pod template và kích hoạt rollout khi template đổi | Tiến trình đã áp dụng nội dung |
-| Deployment revision | Truy vết lịch sử Pod template | Phiên bản ConfigMap đang được dùng |
-| Mã phiên bản do runtime công bố | Đối chiếu trạng thái ứng dụng | Toàn bộ hệ thống đã hội tụ nếu mới đọc một replica |
+| ConfigMap `resourceVersion` | Tracing changes in the Kubernetes API | Beans have applied the data |
+| `metadata.generation` if the resource type uses it | Tracking spec generation per resource mechanics | Application runtime configuration |
+| Git commit or release ID | Linking to the release workflow | Actual post-merge/override data in each Pod |
+| Checksum annotation on Pod template | Tying content to the Pod template and triggering rollout when template changes | The process has applied the content |
+| Deployment revision | Tracing Pod template history | Which ConfigMap version is in use |
+| Version ID published by runtime | Reconciling application state | Whole system has converged if only one replica was read |
 
-`resourceVersion` là giá trị opaque; giữ nó làm dữ liệu đối chiếu, không so sánh như số thứ tự nghiệp vụ hoặc dùng làm mã release toàn hệ thống. [Kubernetes API và resource versions](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions).
+`resourceVersion` is an opaque value; keep it as reference data, do not compare it as a business sequence number or use it as a system-wide release ID. [Kubernetes API and resource versions](https://kubernetes.io/docs/reference/using-api/api-concepts/#resource-versions).
 
-Deployment tạo revision khi Pod template thay đổi. Rollback Deployment chỉ đưa Pod template về bản trước; nó không tự đưa nội dung một ConfigMap cùng tên về dữ liệu cũ. [Deployment revision và rollback](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
+A Deployment creates a revision when the Pod template changes. Rolling back a Deployment only reverts the Pod template to the previous version; it does not automatically revert the contents of a same-named ConfigMap to old data. [Deployment revisions and rollback](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
 
-### 2.2. Một mã release gắn với một nội dung
+### 2.2. One Release ID Bound to One Content Set
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 apiVersion: v1
@@ -68,35 +68,35 @@ data:
     max-items=20
 ```
 
-Quy ước của bài:
+Conventions in this lesson:
 
-- `release-id` do quy trình phát hành cấp.
-- Không dùng lại cùng một ID cho nội dung khác trong cùng phạm vi.
-- Giữ ID và dữ liệu policy trong cùng một tài liệu được đọc nhất quán.
-- Phân biệt release mới với bản cũ được chọn lại khi rollback.
+- `release-id` is issued by the release process.
+- Never reuse the same ID for different content within the same scope.
+- Keep the ID and policy data in the same consistently read document.
+- Distinguish a new release from an old version re-selected during rollback.
 
-Nếu rollback về nội dung r1, hệ thống có thể chọn lại ID r1 hoặc tạo release mới ghi rõ quan hệ rollback. Dù chọn cách nào, quy trình phải đối chiếu với mục tiêu hiện tại; không kết luận ID có vẻ “nhỏ hơn” là sai.
+If rolling back to r1 content, the system may re-select ID r1 or create a new release explicitly recording the rollback relationship. Either way, the workflow must compare against the current target; do not conclude an ID that looks "smaller" is wrong.
 
-### 2.3. Fingerprint cần phản ánh đúng phạm vi
+### 2.3. Fingerprints Must Reflect the Exact Scope
 
-Ngoài release ID, có thể tính fingerprint trên cấu hình hiệu lực đã chuẩn hóa. Với policy của bài:
+In addition to the release ID, a fingerprint can be computed over normalized effective configuration. For this lesson's policy:
 
 ```text
 order-policy/v1
 maxItems=20
 ```
 
-Fingerprint không bao gồm release ID, nên hai release có cùng hành vi có thể có cùng fingerprint. Khi kiểm tra mục tiêu phát hành, vẫn đối chiếu cả ID và fingerprint nếu hợp đồng yêu cầu.
+The fingerprint excludes the release ID, so two releases with identical behavior can share the same fingerprint. When checking a release target, still compare both ID and fingerprint if the contract requires it.
 
-Chuẩn hóa rõ tên key, thứ tự, kiểu dữ liệu và giá trị mặc định. Không hash nguyên YAML rồi coi thay đổi khoảng trắng là thay đổi hành vi.
+Clearly normalize key names, ordering, data types, and default values. Do not hash raw YAML and treat whitespace changes as behavioral changes.
 
-Với nhiều nguồn, bản ghi cần thể hiện phạm vi hoặc tập phiên bản thành phần, chẳng hạn `order-policy`, `http-client`, `db-credentials`. Không lấy revision của một ConfigMap để đại diện cho toàn bộ cấu hình ứng dụng.
+With multiple sources, the record must express scope or a set of component versions, such as `order-policy`, `http-client`, `db-credentials`. Do not take one ConfigMap's revision to represent all application configuration.
 
-Đối với Secret, dùng mã phiên bản không nhạy cảm được cấp riêng và bằng chứng áp dụng phù hợp. Không xuất hash mật khẩu hoặc toàn bộ nội dung Secret để tạo fingerprint quan sát.
+For Secrets, use a separately issued non-sensitive version ID and appropriate application evidence. Never output password hashes or full Secret contents to compute an observability fingerprint.
 
-## 3. Định nghĩa hợp đồng trạng thái của từng Pod
+## 3. Defining the Per-Pod Status Contract
 
-Một báo cáo minh họa:
+An illustrative report:
 
 ```json
 {
@@ -115,29 +115,29 @@ Một báo cáo minh họa:
 }
 ```
 
-Giá trị UID, process ID và fingerprint trong JSON chỉ minh họa cấu trúc. Khi chạy thật, lấy định danh và fingerprint thật từ ứng dụng.
+UID, process ID, and fingerprint values in the JSON merely illustrate structure. In real runs, obtain genuine identifiers and fingerprints from the application.
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `podUid` | Phân biệt Pod bị xóa rồi tạo lại cùng tên |
-| `processInstanceId` | Phân biệt lần chạy mới của container trong cùng Pod |
-| `scope` | Nói rõ phần cấu hình đang được xác nhận |
-| `releaseId` | Phiên bản đã được cài vào trạng thái hoạt động |
-| `effectiveFingerprint` | Phát hiện cùng ID nhưng nội dung hiệu lực khác |
-| `appliedAt` | Thời điểm tiến trình này áp dụng trạng thái |
-| `observedAt` | Thời điểm tạo báo cáo để hỗ trợ kiểm tra tính mới |
+| `podUid` | Distinguishes Pods deleted and recreated with the same name |
+| `processInstanceId` | Distinguishes a new container run within the same Pod |
+| `scope` | Clarifies which part of configuration is being attested |
+| `releaseId` | Version installed into the active state |
+| `effectiveFingerprint` | Detects same ID with differing effective content |
+| `appliedAt` | Timestamp when this process applied the state |
+| `observedAt` | Timestamp when the report was generated to aid freshness checks |
 
-Một Pod UID có thể không đổi khi container restart. Vì vậy, cache báo cáo chỉ theo tên Pod hoặc UID có thể giữ nhầm bằng chứng từ tiến trình trước.
+A Pod UID can remain unchanged when a container restarts. Therefore, caching reports solely by Pod name or UID can mistakenly retain evidence from a previous process.
 
-Không để ứng dụng lấy “desired” từ chính giá trị nó đang dùng rồi tự kết luận khớp mục tiêu. Desired phải đến từ hồ sơ release hoặc bên điều phối độc lập; ứng dụng cung cấp bằng chứng Applied.
+Do not let the application derive "desired" from the very value it is using and self-declare a match. Desired must come from the release record or an independent orchestrator; the application supplies Applied evidence.
 
-Nếu chưa áp dụng được cấu hình bắt buộc, báo chưa có trạng thái hợp lệ hoặc lỗi rõ ràng. Không trả một ID mặc định như `latest` rồi cho phép hệ thống quan sát coi đó là thành công.
+If required configuration has not yet been applied, report no valid state yet or an explicit error. Never return a default ID like `latest` and allow the observability system to treat it as success.
 
-## 4. Cấp định danh Pod bằng Downward API
+## 4. Providing Pod Identity via the Downward API
 
-Trích đoạn để ghép vào container của Deployment đã có:
+Snippet to merge into an existing Deployment container:
 
 ```yaml
 env:
@@ -155,19 +155,19 @@ env:
         fieldPath: metadata.uid
 ```
 
-Downward API cung cấp các trường Pod này cho container mà ứng dụng không cần gọi Kubernetes API chỉ để tự nhận diện. [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
+The Downward API supplies these Pod fields to the container without requiring the application to call the Kubernetes API just to identify itself. [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
 
-Có thể đưa revision mong muốn vào annotation của Pod template để truy vết ý định triển khai. Tuy nhiên, annotation không tự trở thành xác nhận Applied. Với hot refresh, bản annotation tĩnh còn có thể giữ nguyên trong suốt đời Pod.
+You can put the desired revision in a Pod template annotation to trace deployment intent. However, an annotation does not automatically become Applied confirmation. With hot refresh, a static annotation may also remain unchanged throughout the Pod's lifetime.
 
-Bên quan sát phải đối chiếu `podUid` trong báo cáo với inventory Kubernetes đang có. Kết nối tới một địa chỉ IP được tái sử dụng không được phép nhận lại bằng chứng của Pod cũ.
+The observer must match `podUid` in the report against live Kubernetes inventory. Connecting to a recycled IP address must never inherit evidence from an old Pod.
 
-## 5. Gắn bằng chứng với đúng trạng thái runtime
+## 5. Binding Evidence to Actual Runtime State
 
-Phần Java dưới là thiết kế minh họa dành cho Java 17 trở lên. Các lớp đặt trong cùng package `demo.config`, trong ứng dụng Spring Boot có web, Actuator và tích hợp Spring Cloud Context phù hợp release.
+The Java section below is an illustrative design for Java 17 and above. Classes are placed in the same `demo.config` package, inside a Spring Boot application with web, Actuator, and Spring Cloud Context integration matching the release.
 
-Ứng dụng dùng một đối tượng bất biến chứa cả policy và bằng chứng. Việc thay policy và công bố Applied diễn ra qua một lần đổi tham chiếu.
+The application uses an immutable object holding both the policy and evidence. Swapping the policy and publishing Applied occur through a single reference swap.
 
-### 5.1. Thành phần giữ policy đang hoạt động
+### 5.1. Component Holding the Active Policy
 
 ```java
 package demo.config;
@@ -262,19 +262,19 @@ public final class RuntimePolicy {
 }
 ```
 
-Ở đây:
+Here:
 
-- Dữ liệu sai bị từ chối trước khi thay `active`.
-- Policy và Evidence được giữ cùng một snapshot.
-- Một request đọc snapshot một lần, nên release ID trong kết quả khớp policy dùng cho quyết định đó.
-- Nhận lại cùng ID và cùng nội dung không làm thay đổi `appliedAt`.
-- Cùng ID nhưng nội dung khác bị phát hiện khi so với trạng thái hiện tại.
+- Invalid data is rejected before replacing `active`.
+- Policy and Evidence are kept in the same snapshot.
+- A request reads the snapshot once, so the release ID in the result matches the policy used for that decision.
+- Receiving the same ID and same content again does not alter `appliedAt`.
+- Same ID with different content is caught when compared against current state.
 
-Quy trình phát hành vẫn phải kiểm soát việc dùng lại ID trên toàn lịch sử; thành phần nhỏ này không phải kho lưu lịch sử release.
+The release process must still control ID reuse across full history; this small component is not a release history store.
 
-Đừng đặt riêng một biến `lastRefreshSucceeded=true` rồi xem nó là bằng chứng cho tất cả bean. Với database pool hoặc HTTP client, phải công bố Applied sau khi tài nguyên mới được chuẩn bị, kiểm tra và chuyển vào sử dụng đúng cách.
+Never maintain a separate `lastRefreshSucceeded=true` flag and treat it as evidence for all beans. For database pools or HTTP clients, publish Applied only after the new resource has been prepared, verified, and switched into active use properly.
 
-### 5.2. Đường nghiệp vụ dùng chính snapshot đó
+### 5.2. Business Path Using the Exact Same Snapshot
 
 ```java
 package demo.config;
@@ -300,15 +300,15 @@ public final class OrderPolicyController {
 }
 ```
 
-Với `max-items=20`, yêu cầu 30 mặt hàng trả `accepted=false`. Với `max-items=50`, cùng yêu cầu trả `accepted=true`. Đường API này là của ứng dụng minh họa, không phải endpoint mặc định của Spring.
+With `max-items=20`, a request for 30 items returns `accepted=false`. With `max-items=50`, the same request returns `accepted=true`. This API path belongs to the illustrative application, not a built-in Spring endpoint.
 
-Kết quả gồm release ID mà request đã dùng. Điều này có ích khi chuyển cấu hình trong lúc vẫn có request đang xử lý: một request bắt đầu với snapshot cũ có thể hoàn tất với snapshot đó dù endpoint quan sát đã thấy bản mới.
+The result includes the release ID the request used. This helps when switching configuration while requests are in flight: a request starting on the old snapshot can finish with that snapshot even if the observability endpoint already shows the new version.
 
-## 6. Nạp cùng một tài liệu rồi mới công bố Applied
+## 6. Load the Same Document Before Publishing Applied
 
-Để ví dụ có một đường dữ liệu rõ ràng, ứng dụng tự đọc `policy.properties` từ ConfigMap volume. Nó không giả định Spring tự nhận biết một file tùy ý trong ConfigMap.
+To give the example a clear data path, the application reads `policy.properties` directly from the ConfigMap volume. It does not assume Spring automatically recognizes an arbitrary file inside a ConfigMap.
 
-Loader chạy khi ứng dụng khởi động và khi nhận sự kiện refresh đã chọn:
+The loader runs at application startup and when receiving the selected refresh event:
 
 ```java
 package demo.config;
@@ -360,21 +360,21 @@ public final class MountedPolicyLoader implements ApplicationRunner {
 }
 ```
 
-Loader đọc một tài liệu vào bộ nhớ, parse candidate rồi gọi `apply()`. Một lần đọc lỗi hoặc candidate không hợp lệ không làm thay snapshot hoạt động trước đó. Khi khởi động chưa có policy hợp lệ, lỗi từ runner phải được xử lý như lỗi khởi động, không tự tạo một phiên bản thành công giả.
+The loader reads a single document into memory, parses the candidate, and calls `apply()`. A failed read or invalid candidate does not alter the previously active snapshot. When no valid policy exists at startup, runner failure must be handled as a startup failure, not by fabricating a fake successful version.
 
-`reload()` được tuần tự hóa trong loader. Với một implementation tải nguồn bất đồng bộ, cũng cần giữ thứ tự áp dụng, tránh bản tải cũ hoàn tất muộn rồi ghi đè bản mới. Mã release opaque không đủ để tự sắp xếp; có thể dùng thế hệ do bên điều phối quản lý hoặc đọc lại nguồn hiện tại qua một hàng đợi có chủ sở hữu.
+`reload()` is serialized within the loader. For an asynchronous source-loading implementation, apply ordering must also be preserved to prevent an older load finishing late and overwriting a newer one. Opaque release IDs are insufficient for self-ordering; use an orchestrator-managed generation or re-read the current source through a single-owner queue.
 
-`RefreshScopeRefreshedEvent` là sự kiện của Spring Cloud Context. Mã nguồn RefreshScope cho thấy việc refresh có phát sự kiện liên quan; ứng dụng vẫn phải lựa chọn adapter và xác minh hành vi với release thực tế. [RefreshScope](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
+`RefreshScopeRefreshedEvent` is a Spring Cloud Context event. RefreshScope source code shows that refreshing emits the corresponding event; the application must still choose the adapter and verify behavior on the actual release. [RefreshScope](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-context/src/main/java/org/springframework/cloud/context/scope/refresh/RefreshScope.java).
 
-Trong ví dụ, listener chủ động gọi loader. Điều này không có nghĩa một sự kiện Spring bất kỳ tự chứng minh mọi bean đã tạo lại hoặc mọi tài nguyên đã chuyển phiên bản.
+In this example, the listener proactively invokes the loader. This does not mean an arbitrary Spring event automatically proves every bean was recreated or every resource switched versions.
 
-Không đặt `RuntimePolicy` vào `@RefreshScope` trong thiết kế này: nó là nơi giữ trạng thái đang hoạt động và bằng chứng qua các lần refresh. Nếu dùng cơ chế bean khác, phải bảo đảm nơi ghi nhận Applied có cùng vòng đời và hợp đồng với tài nguyên được giám sát.
+Do not place `RuntimePolicy` in `@RefreshScope` in this design: it is the holder of active state and evidence across refreshes. If using another bean mechanism, ensure the Applied recorder shares the same lifecycle and contract as the monitored resource.
 
-Ví dụ chỉ giữ bằng chứng áp dụng thành công. Hệ thống vận hành nên ghi thêm lần thử gần nhất, mã lỗi đã che dữ liệu và trạng thái candidate bị từ chối, nhưng không thay `applied.releaseId` khi lần thử thất bại.
+The example only retains successful application evidence. A production operations system should also record the latest attempt, redacted error code, and rejected candidate status, while leaving `applied.releaseId` unchanged when an attempt fails.
 
-## 7. Công bố endpoint quan sát riêng
+## 7. Exposing a Dedicated Observability Endpoint
 
-### 7.1. Endpoint đọc từ runtime, không đọc lại nguồn
+### 7.1. Endpoint Reads from Runtime, Not by Re-reading the Source
 
 ```java
 package demo.config;
@@ -422,13 +422,13 @@ public final class ConfigRevisionEndpoint {
 }
 ```
 
-`processInstanceId` được tạo cho lần chạy của thành phần quan sát và không đổi theo từng request. Trong thiết kế này, endpoint cũng không nằm trong RefreshScope.
+`processInstanceId` is generated per run of the observability component and remains constant across requests. In this design, the endpoint is also not inside RefreshScope.
 
-Spring Boot hỗ trợ custom Actuator endpoint với `@Endpoint` và `@ReadOperation`. Với base path mặc định, ID trên có đường HTTP `/actuator/configrevision` khi được phép truy cập và được expose. Đây là endpoint do ứng dụng tự xây, không có sẵn trong Spring Cloud Kubernetes. [Custom Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.implementing-custom).
+Spring Boot supports custom Actuator endpoints via `@Endpoint` and `@ReadOperation`. With the default base path, the ID above exposes `/actuator/configrevision` when permitted and exposed. This is an application-built endpoint, not built into Spring Cloud Kubernetes. [Custom Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.implementing-custom).
 
-### 7.2. Cấu hình và bảo vệ đường quản trị
+### 7.2. Configuring and Securing the Management Path
 
-Ví dụ cấu hình tối thiểu cho đường quan sát và refresh của bài:
+Minimal configuration example for this lesson's observability and refresh paths:
 
 ```yaml
 spring:
@@ -447,22 +447,22 @@ management:
         time-to-live: 0ms
 ```
 
-Cần dependency và auto-configuration của Spring Cloud Context để cung cấp endpoint refresh phù hợp. Dòng exposure không tự tạo endpoint nếu tính năng tương ứng chưa có.
+Spring Cloud Context dependencies and auto-configuration are required to provide the appropriate refresh endpoint. The exposure line does not create the endpoint if the underlying feature is missing.
 
-Trong môi trường thực hành, dùng cơ chế xác thực đã cấu hình để:
+In a practice environment, use configured authentication so that:
 
-- Bên quan sát chỉ được GET trạng thái.
-- Bên điều phối được POST refresh khi cần.
-- Không công khai đường quản trị qua ingress nghiệp vụ.
-- Không dump toàn bộ `Environment`, `/env` hoặc `/configprops` làm báo cáo phiên bản.
+- Observers can only GET status.
+- Orchestrators can POST refresh when needed.
+- Management paths are not exposed via business ingress.
+- Full `Environment`, `/env`, or `/configprops` are never dumped as version reports.
 
-Exposure là lựa chọn đưa endpoint lên giao thức, không thay thế phân quyền HTTP. Cần cấu hình Spring Security, mTLS hoặc lớp bảo vệ tương ứng với kiến trúc thực tế.
+Exposure controls which endpoints are bound to the protocol; it does not replace HTTP authorization. Configure Spring Security, mTLS, or an equivalent protection layer matching the real architecture.
 
-Cache trên proxy hoặc collector cũng phải phù hợp. Một JSON đúng nhưng được cache từ tiến trình đã chết không phải bằng chứng hiện tại. Lưu thời điểm collector nhận báo cáo; không chỉ tin timestamp do ứng dụng tự khai báo.
+Caching on proxies or collectors must also be handled properly. Valid JSON cached from a dead process is not current evidence. Record the timestamp when the collector receives the report; do not solely trust the application's self-reported timestamp.
 
-## 8. Gắn ConfigMap volume và nhận diện Pod
+## 8. Mounting the ConfigMap Volume and Identifying the Pod
 
-Phần sau là trích đoạn Deployment để ghép với image, selector và cấu hình sẵn có. Nó không phải manifest đủ để triển khai ứng dụng từ đầu.
+The following is a Deployment snippet to merge with your existing image, selector, and configuration. It is not a complete manifest to deploy an application from scratch.
 
 ```yaml
 spec:
@@ -504,87 +504,87 @@ spec:
                 path: policy.properties
 ```
 
-ConfigMap mount thông thường được cập nhật theo cơ chế lan truyền của Kubernetes. Dữ liệu lấy qua biến môi trường không tự đổi cho container đang chạy; mount bằng `subPath` cũng không nhận cập nhật ConfigMap theo cách đó. [Cập nhật ConfigMap trong Pod](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+Standard ConfigMap mounts update via Kubernetes propagation mechanics. Data injected via environment variables does not automatically change for a running container; `subPath` mounts likewise do not receive ConfigMap updates that way. [Updating ConfigMaps in Pods](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-Với ví dụ, volume đổi chỉ là mốc Observed. Loader phải chạy và candidate phải được chấp nhận để mốc Applied đổi.
+In this example, the volume changing is only the Observed milestone. The loader must run and the candidate must be accepted for the Applied milestone to change.
 
-Nếu dùng environment cho policy, hãy chọn rollout thay vì kỳ vọng hot refresh cập nhật giá trị environment. Nếu dùng cấu hình immutable theo tên phiên bản, đối chiếu cả tham chiếu nguồn trong Pod template và bằng chứng ứng dụng.
+If using environment variables for policy, choose rollout rather than expecting hot refresh to rewrite environment variables. If using immutable versioned ConfigMap names, reconcile both the source reference in the Pod template and application evidence.
 
-Đừng đưa một revision mong muốn qua environment rồi trả nguyên environment đó làm Applied. Hai đại lượng có cùng chuỗi ký tự không tạo ra bằng chứng về bước áp dụng.
+Never pass a desired revision via an environment variable and return that exact environment variable as Applied. Two quantities having the same character string do not constitute evidence of the apply step.
 
-## 9. Configuration Watcher là đường kích hoạt, không phải xác nhận cuối
+## 9. Configuration Watcher Is a Trigger Path, Not Final Confirmation
 
-Đường cập nhật có thể được mô tả như sau:
+The update flow can be illustrated as follows:
 
 ```mermaid
 sequenceDiagram
-    participant P as Bên phát hành
+    participant P as Releaser
     participant K as Kubernetes
     participant W as Configuration Watcher
-    participant A as Ứng dụng của từng Pod
-    participant O as Bên quan sát
+    participant A as Application per Pod
+    participant O as Observer
 
-    P->>K: Công bố ConfigMap và mục tiêu release
-    K-->>A: Lan truyền dữ liệu volume
-    K-->>W: Thay đổi nguồn được theo dõi
-    W->>A: Thông báo refresh theo cấu hình
-    A->>A: Đọc, kiểm tra và thay snapshot
-    O->>A: Đọc configrevision theo từng Pod
-    A-->>O: UID, process ID và Applied
-    O->>O: Đối chiếu mục tiêu và inventory
+    P->>K: Publish ConfigMap and release target
+    K-->>A: Propagate volume data
+    K-->>W: Watched source changed
+    W->>A: Send refresh notification per config
+    A->>A: Read, validate, and swap snapshot
+    O->>A: Read configrevision per Pod
+    A-->>O: UID, process ID, and Applied
+    O->>O: Reconcile target and inventory
 ```
 
-Hai nhánh lan truyền volume và thông báo watcher có thể chạy với thời gian khác nhau. Nếu listener đọc file trước khi volume có r2, nó có thể đọc lại r1 hợp lệ. Một lần refresh hoàn tất vẫn chưa đưa Pod đó tới r2.
+Volume propagation and watcher notification branches can execute on different timelines. If the listener reads the file before the volume contains r2, it may validly re-read r1. A completed refresh still has not brought that Pod to r2.
 
-Configuration Watcher hỗ trợ thông báo qua HTTP hoặc Spring Cloud Bus; tài liệu có cấu hình chờ trước khi refresh cho nguồn mount. Phải kiểm tra namespace, nhãn, tên ứng dụng, cổng quản trị và cơ chế gửi của release đang dùng. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher supports notifications over HTTP or Spring Cloud Bus; documentation covers configuring a delay before refreshing for mounted sources. Verify namespace, labels, application name, management port, and delivery mechanism for your active release. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Khoảng delay cố định chỉ là một cách phối hợp thời gian, không phải chứng minh mọi Pod đã nhận dữ liệu. Với yêu cầu vận hành chặt hơn, cần đối soát và retry có giới hạn cho Pod chưa khớp mục tiêu, hoặc chọn một đường đọc nguồn phù hợp hơn.
+A fixed delay is merely a timing coordination aid, not proof that kubelet has finished projecting data on every node. For stricter operational requirements, reconcile and perform bounded retries for Pods not yet matching target, or choose a more suitable source-reading path.
 
-Mã loader của bài **không tự có vòng retry khi file đến muộn**. Phép thực hành bên dưới sẽ kiểm tra nguồn trước rồi kích hoạt lại refresh khi cần. Nếu đưa mẫu vào hệ thống thực, phải thiết kế cơ chế đối soát đó và giới hạn tốc độ theo ngân sách.
+This lesson's loader code **does not include its own retry loop when files arrive late**. The hands-on procedure below checks the source first and re-triggers refresh when needed. When adapting this pattern to a real system, design that reconciliation loop and rate-limit it within budget.
 
-Nếu watcher dùng cổng khám phá 8080 nhưng Actuator nằm ở 9090, phải cấu hình đúng đường quản trị theo cơ chế của phiên bản watcher. HTTP 404, 401, 403 hoặc timeout ở bước này không phải bằng chứng candidate đã bị từ chối bởi validation.
+If the watcher uses discovery port 8080 while Actuator listens on 9090, configure the proper management path according to the watcher version's mechanism. HTTP 404, 401, 403, or timeout at this step is not evidence that the candidate was rejected by validation.
 
-Spring Cloud Context còn có đặc điểm riêng về refresh bean: một bean trong RefreshScope có thể chỉ được tạo lại khi được gọi tiếp, và một số tài nguyên không hỗ trợ refresh theo cách mong đợi. Với tài nguyên có trạng thái như pool, đặt điểm xác nhận Applied sau bước thực sự chuyển vào sử dụng. [Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+Spring Cloud Context also has specific behaviors for bean refresh: a bean in RefreshScope may only be recreated on next invocation, and some resources do not support refresh as expected. For stateful resources like pools, place the Applied confirmation point after the step that actually switches them into use. [Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Nếu ứng dụng chỉ đọc file mount và nhận thông báo HTTP, không nhất thiết phải được cấp quyền đọc ConfigMap hoặc Secret qua API. Configuration Watcher và bên quan sát dùng danh tính, RBAC riêng theo chức năng của chúng.
+If the application only reads mounted files and receives HTTP notifications, it does not necessarily need API permissions to read ConfigMaps or Secrets. Configuration Watcher and the observer use separate identities and RBAC according to their functions.
 
-## 10. Đối soát toàn bộ Pod và định nghĩa hội tụ
+## 10. Reconciling All Pods and Defining Convergence
 
-### 10.1. Lấy inventory độc lập với endpoint ứng dụng
+### 10.1. Fetching Inventory Independently of the Application Endpoint
 
-Nguồn danh sách Pod phải đến từ Kubernetes hoặc hệ thống điều phối đáng tin cậy. Không lấy mẫu nhiều lần qua Service rồi xem số response là số replica đã kiểm tra: load balancing, keep-alive hoặc affinity có thể đưa nhiều request tới cùng một Pod.
+The Pod list source must come from Kubernetes or a trusted orchestrator. Do not sample repeatedly through a Service and treat the response count as the number of verified replicas: load balancing, keep-alive, or affinity can route many requests to the same Pod.
 
-Với từng mục inventory, giữ namespace, Pod name, UID, owner/cohort, readiness, trạng thái terminating và danh tính tiến trình nhận được từ endpoint. Xác định trước cách xử lý Pod cũ đang drain, Pod mới chưa sẵn sàng và các cohort canary.
+For each inventory item, retain namespace, Pod name, UID, owner/cohort, readiness, terminating status, and process identity received from the endpoint. Define upfront how to handle draining old Pods, not-ready new Pods, and canary cohorts.
 
-Ví dụ mục tiêu của cohort stable là `cfg-r2/H2`:
+Example where the stable cohort target is `cfg-r2/H2`:
 
-| Pod | Ready | Báo cáo Applied | Trạng thái đối soát |
+| Pod | Ready | Applied report | Reconciliation status |
 | --- | --- | --- | --- |
-| a | Có | cfg-r2/H2 | Khớp mục tiêu |
-| b | Có | cfg-r1/H1 | Chưa khớp |
-| c | Có | cfg-r2/H1 | ID khớp nhưng fingerprint sai |
-| d | Chưa | Không lấy được | Chưa có bằng chứng |
+| a | Yes | cfg-r2/H2 | Matches target |
+| b | Yes | cfg-r1/H1 | Not matched yet |
+| c | Yes | cfg-r2/H1 | ID matches but fingerprint differs |
+| d | No | Unreachable | Missing evidence |
 
-Không được bỏ d khỏi kết quả rồi tuyên bố “mọi Pod trả lời đều đúng”. Tập mục tiêu, số replica cần có và các trường hợp thiếu dữ liệu phải được thể hiện cùng nhau.
+Never drop d from results and declare "every responding Pod is correct." The target set, expected replica count, and missing-data cases must be presented together.
 
-### 10.2. Điều kiện hoàn tất của một đợt cập nhật
+### 10.2. Completion Criteria for an Update Batch
 
-Ví dụ chính sách của bài:
+Example policy for this lesson:
 
-1. Mục tiêu release và fingerprint của mỗi cohort đã được cố định cho vòng kiểm tra.
-2. Số replica và trạng thái workload đáp ứng yêu cầu triển khai.
-3. Tất cả Pod thuộc tập phải xác nhận có báo cáo mới, đúng UID và đúng phạm vi.
-4. Mỗi báo cáo khớp mục tiêu của cohort đó.
-5. Không có Pod chưa được tính tới do lỗi truy cập hoặc thay đổi inventory.
-6. Điều kiện giữ ổn định qua ít nhất ba lần kiểm tra cách nhau năm giây.
+1. Target release and fingerprint for each cohort are pinned for the check cycle.
+2. Replica count and workload status meet deployment requirements.
+3. Every Pod in the set confirms a fresh report, matching UID, and matching scope.
+4. Each report matches its cohort's target.
+5. No Pods are unaccounted for due to access errors or inventory changes.
+6. Conditions hold steady across at least three checks spaced five seconds apart.
 
-Ba lần kiểm tra trên bao phủ một khoảng mười giây giữa lần đầu và lần cuối; đây là chính sách thực hành, không phải bảo đảm nhất quán toàn cluster hay một chuẩn mặc định.
+Those three checks cover a ten-second span between first and last; this is a practice policy, not a cluster-wide consistency guarantee or universal default.
 
-Không cho phép tập mục tiêu rỗng tự làm điều kiện “tất cả đều khớp” trở thành thành công. Deployment mong muốn ba replica nhưng không có Pod quan sát được là một trường hợp thiếu năng lực hoặc thiếu bằng chứng.
+Never allow an empty target set to make "all match" evaluate to success. A Deployment expecting three replicas with zero observable Pods is a capacity or missing-evidence failure.
 
-Trong canary, stable và canary có thể cố ý dùng release khác nhau. Đối chiếu theo cohort đã khai báo; đếm hai revision toàn hệ thống không đủ kết luận có lỗi.
+In a canary rollout, stable and canary may intentionally run different releases. Reconcile per declared cohort; simply counting two revisions system-wide is insufficient to conclude an error.
 
-### 10.3. Vòng kiểm tra có thời hạn
+### 10.3. Time-Bounded Verification Loop
 
 ```text
 target = captureReleaseContract()
@@ -618,31 +618,31 @@ while now < deadline:
 return FAIL_WITH_PER_POD_EVIDENCE
 ```
 
-Giới hạn concurrency, timeout và retry để việc quan sát không làm quá tải endpoint quản trị. Tập Pod thay đổi thì lấy lại inventory và đánh giá lại; chỉ bỏ một UID khỏi tập khi xác nhận đúng vòng đời và chính sách cohort.
+Bound concurrency, timeouts, and retries so observation does not overload management endpoints. If the Pod set changes, refresh inventory and re-evaluate; only drop a UID from the set after confirming lifecycle completion and cohort policy.
 
-Nếu HPA thay đổi số replica trong đợt này, các Pod mới cũng phải được gắn với đúng mục tiêu. Không đóng băng danh sách ba Pod ban đầu rồi bỏ sót replica thứ tư vừa tham gia phục vụ.
+If HPA changes the replica count during this batch, new Pods must also be bound to the right target. Do not freeze the initial list of three Pods and miss the fourth replica that just joined service.
 
-Đo thời gian hội tụ trên đồng hồ của bên điều phối: từ mốc công bố mục tiêu tới lần quan sát đủ điều kiện. `appliedAt` của ứng dụng hữu ích cho chẩn đoán, nhưng chênh lệch giữa các đồng hồ không đồng bộ có thể làm phép trừ timestamp sai.
+Measure convergence duration on the orchestrator's clock: from target publication to the qualifying observation. The application's `appliedAt` is useful for diagnostics, but skew between unsynchronized clocks can distort timestamp subtraction.
 
-## 11. Thực hành quan sát theo từng Pod
+## 11. Hands-On Per-Pod Observation
 
-### 11.1. Điều kiện môi trường
+### 11.1. Environment Prerequisites
 
-Chuẩn bị ứng dụng thử `orders` với các lớp minh họa, package được component scan, ba replica trong namespace `config-lab`, ConfigMap ở phần 2 và volume ở phần 8.
+Prepare the test application `orders` with the illustrative classes, a component-scanned package, three replicas in namespace `config-lab`, the ConfigMap from section 2, and the volume from section 8.
 
-Đường quản trị cần được bảo vệ bằng cơ chế có sẵn của môi trường. Bài dùng ví dụ bearer token đã được cấp riêng cho quyền đọc và quyền refresh; không nhúng token vào mã nguồn hoặc lịch sử lệnh. Nếu môi trường dùng mTLS hay cơ chế khác, thay phần xác thực tương ứng.
+The management path must be protected by the environment's available mechanism. This lesson uses examples with separately provisioned bearer tokens for read and refresh permissions; never embed tokens in source code or command history. If the environment uses mTLS or another mechanism, adjust authentication accordingly.
 
-Readiness của ứng dụng phải phù hợp với yêu cầu đã có policy hợp lệ. Các lệnh dưới là hướng dẫn thực hành, không triển khai đầy đủ image, Service, security hay Configuration Watcher.
+Application readiness must match the requirement of already having a valid policy. The commands below are practice guides and do not deploy the full image, Service, security, or Configuration Watcher.
 
-### 11.2. Lập danh sách Pod
+### 11.2. Listing Pods
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $ns = 'config-lab'
 $inventoryJson = kubectl -n $ns get pods -l app=orders -o json
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không đọc được inventory Pod'
+    throw 'Failed to read Pod inventory'
 }
 
 $inventory = $inventoryJson | ConvertFrom-Json
@@ -659,7 +659,7 @@ $selectedPod = $inventory.items |
     Select-Object -First 1
 
 if ($null -eq $selectedPod) {
-    throw 'Không có Pod để quan sát'
+    throw 'No Pod available to observe'
 }
 
 $podName = $selectedPod.metadata.name
@@ -668,17 +668,17 @@ $selectedPod.metadata.uid
 kubectl -n $ns port-forward ("pod/" + $podName) 19090:9090 18080:8080
 ```
 
-Trong môi trường thực hành, xác minh selector chỉ chọn workload cần kiểm tra; môi trường dùng selector rộng cần đối chiếu cả quan hệ sở hữu.
+In a practice environment, verify the selector selects only the target workload; environments with broad selectors must also verify owner relationships.
 
-Giữ cửa sổ này chạy để tunnel tới đúng Pod được chọn. Đây là đường chẩn đoán theo Pod, không phải cách phát tải benchmark.
+Keep this window running to tunnel to the selected Pod. This is a per-Pod diagnostic path, not a way to generate benchmark load.
 
-### 11.3. Đọc bằng chứng của tiến trình
+### 11.3. Reading Process Evidence
 
-Ở cửa sổ thứ hai:
+In a second window:
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:CONFIG_READ_TOKEN)) {
-    throw 'Cần credential đọc đã được cấp cho môi trường thử'
+    throw 'Read credential provisioned for the test environment is required'
 }
 
 $readHeaders = @{
@@ -689,19 +689,19 @@ $report = Invoke-RestMethod -Uri 'http://127.0.0.1:19090/actuator/configrevision
 $report | ConvertTo-Json -Depth 5
 ```
 
-Đối chiếu `podUid` với Pod đã chọn. Ghi cả `processInstanceId`; nếu container restart, không tái dùng báo cáo cũ cho tiến trình mới.
+Match `podUid` against the selected Pod. Also record `processInstanceId`; if the container restarts, never reuse the old report for the new process.
 
-Với r1, API nghiệp vụ minh họa cần trả `accepted=false` khi `items=30`:
+With r1, the illustrative business API should return `accepted=false` when `items=30`:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:18080/orders/eligibility?items=30' -Headers $readHeaders -TimeoutSec 5
 ```
 
-Credential đọc của môi trường thực hành cần có quyền truy cập API thử tương ứng. Nếu hệ thống dùng quyền riêng cho nghiệp vụ, sử dụng credential thích hợp thay cho token quan sát.
+The test environment's read credential needs permission to access the corresponding test API. If the system uses separate credentials for business APIs, use the appropriate credential instead of the observation token.
 
-### 11.4. Công bố r2 bằng dữ liệu không bí mật
+### 11.4. Publishing r2 with Non-Secret Data
 
-Ví dụ PowerShell giữ nguyên nhãn dùng cho watcher:
+PowerShell example preserving the label used by the watcher:
 
 ```powershell
 $policyDocument = @'
@@ -726,31 +726,31 @@ $updatedConfig = @{
 
 $updatedConfig | ConvertTo-Json -Depth 5 | kubectl apply -f -
 if ($LASTEXITCODE -ne 0) {
-    throw 'Chưa công bố được ConfigMap'
+    throw 'Failed to publish ConfigMap'
 }
 ```
 
-Trong hệ thống do GitOps quản lý, thay đổi nguồn có thẩm quyền theo quy trình của hệ thống, tránh hai bên cùng ghi. Manifest trên chỉ là cách cập nhật cho môi trường thực hành riêng.
+In a GitOps-managed system, modify the authoritative source following the system's workflow to avoid two actors writing concurrently. The manifest above is solely an update method for an isolated practice environment.
 
-Ghi mục tiêu đợt này là cfg-r2 với max-items=50. Công bố ConfigMap thành công mới hoàn tất bước thay nguồn.
+Record this batch's target as cfg-r2 with max-items=50. Publishing the ConfigMap only completes the source change step.
 
-### 11.5. Tách Observed khỏi Applied
+### 11.5. Separating Observed from Applied
 
-Với quyền chẩn đoán được cho phép trong môi trường thử, đọc file policy không bí mật ở đúng container:
+With permitted diagnostic permissions in the test environment, read the non-secret policy file in the right container:
 
 ```powershell
 kubectl -n config-lab exec $podName -c orders -- cat /etc/orders-policy/policy.properties
 ```
 
-Lệnh này dùng biến `podName` từ cửa sổ lập inventory; nếu chạy cửa sổ khác, chọn lại đúng Pod. Không dùng cùng cách để dump Secret.
+This command uses the `podName` variable from the inventory window; if running in another window, select the exact Pod again. Never use this same method to dump Secrets.
 
-Nếu file đã là r2 nhưng endpoint vẫn báo r1, Pod đã nhận nguồn nhưng chưa áp dụng. Nếu file còn r1, điều tra đường lan truyền thay vì lập tức kết luận runtime từ chối r2.
+If the file is already r2 while the endpoint still reports r1, the Pod has received the source but has not applied it yet. If the file is still r1, investigate propagation rather than immediately concluding the runtime rejected r2.
 
-Khi chưa có watcher tự động, hoặc cần kiểm tra lại sau lúc file đến muộn, bên có quyền ghi thực hiện:
+When no automatic watcher exists, or when re-checking after a delayed file arrival, an actor with write permission executes:
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:CONFIG_REFRESH_TOKEN)) {
-    throw 'Cần credential refresh đã được cấp cho môi trường thử'
+    throw 'Refresh credential provisioned for the test environment is required'
 }
 
 $refreshHeaders = @{
@@ -768,13 +768,13 @@ $refreshRequest = @{
 Invoke-RestMethod @refreshRequest
 ```
 
-Sau đó đọc lại configrevision và API nghiệp vụ. Với snapshot r2, quyết định cho 30 mặt hàng cần có `releaseId=cfg-r2` và `accepted=true`.
+Then re-read configrevision and the business API. With snapshot r2, the decision for 30 items should have `releaseId=cfg-r2` and `accepted=true`.
 
-Một lần POST tới Pod đang port-forward chỉ kiểm tra Pod đó. Watcher tự động cũng cần được kiểm chứng về phạm vi đích; không suy rộng thành mọi replica đã hoàn tất.
+A single POST to the port-forwarded Pod tests only that Pod. An automatic watcher must also be verified for target coverage; never extrapolate that all replicas have completed.
 
-### 11.6. So cả ID và fingerprint
+### 11.6. Comparing Both ID and Fingerprint
 
-Với quy tắc chuẩn hóa của mẫu Java, có thể tính fingerprint mục tiêu bằng PowerShell:
+Following the Java sample's normalization rules, you can compute the target fingerprint in PowerShell:
 
 ```powershell
 $expectedRevision = 'cfg-r2'
@@ -804,118 +804,118 @@ $fingerprintMatches = $report.applied.effectiveFingerprint -ceq $expectedFingerp
 }
 ```
 
-Trong thực tế, quy trình phát hành nên tạo hợp đồng fingerprint bằng cùng quy tắc đã quản lý phiên bản. Đừng để mỗi collector tự đoán cách chuẩn hóa.
+In practice, the release pipeline should generate the fingerprint contract using the same version-controlled rules. Do not let each collector guess normalization rules independently.
 
-Dừng tunnel bằng `Ctrl+C`, chọn Pod tiếp theo và lặp lại. Lập bảng đầy đủ theo inventory, kể cả Pod lỗi hoặc không trả lời. Việc tự động hóa dùng nguyên tắc vòng đối soát ở phần 10.
+Stop the tunnel with `Ctrl+C`, pick the next Pod, and repeat. Build a complete table against inventory, including failed or unresponsive Pods. Automation follows the reconciliation loop principles in section 10.
 
-### 11.7. Thử candidate sai, restart và rollback
+### 11.7. Testing Invalid Candidates, Restarts, and Rollback
 
-Các tình huống cần xác minh:
+Scenarios to verify:
 
-| Thao tác trong môi trường thử | Kết quả mong đợi |
+| Action in test environment | Expected result |
 | --- | --- |
-| Công bố cfg-r3 với max-items=0 rồi kích hoạt loader | Candidate bị từ chối; Applied vẫn là bản hợp lệ trước đó |
-| Gửi lại r2 cùng nội dung | Không đổi hành vi hoặc đặt lại appliedAt chỉ vì thông báo lặp |
-| Đổi nội dung nhưng giữ nguyên ID của bản đang dùng | Phát hiện vi phạm hợp đồng ID |
-| Restart một container | Bằng chứng được tạo lại cho processInstanceId mới |
-| Xóa và tạo lại Pod | Inventory có UID mới; báo cáo UID cũ không được tính |
-| Rollback có kiểm soát về policy 20 mặt hàng | Mọi Pod mục tiêu áp dụng đúng nội dung đã chọn và hành vi quay về từ chối 30 mặt hàng |
-| Chặn quyền đọc endpoint của một Pod | Pod đó ở trạng thái UNKNOWN, không bị bỏ khỏi phép kiểm |
+| Publish cfg-r3 with max-items=0 then trigger loader | Candidate rejected; Applied remains the previous valid version |
+| Resend r2 with identical content | Behavior unchanged and appliedAt not reset merely due to duplicate notification |
+| Change content while keeping the active release ID | ID contract violation detected |
+| Restart a container | Evidence regenerated for the new processInstanceId |
+| Delete and recreate a Pod | Inventory has a new UID; reports from old UID are excluded |
+| Controlled rollback to 20-item policy | Every target Pod applies the selected content and behavior reverts to rejecting 30 items |
+| Block read permission to one Pod's endpoint | That Pod enters UNKNOWN state and is not dropped from checks |
 
-Khi chọn một release mới cho rollback, ví dụ cfg-r4 chứa max-items=20, hồ sơ phát hành cần ghi nó là bản hoàn tác. Đối chiếu với mục tiêu cfg-r4, không tiếp tục chờ cfg-r2.
+When choosing a new release for rollback, e.g. cfg-r4 containing max-items=20, the release record should mark it as a rollback release. Reconcile against target cfg-r4, rather than continuing to wait for cfg-r2.
 
-## 12. Metric và cảnh báo về sai khác cấu hình
+## 12. Metrics and Alerting on Configuration Drift
 
-Các tên dưới là gợi ý tự thiết kế, không phải metric mặc định được bảo đảm bởi Spring Cloud Kubernetes:
+The names below are custom design suggestions, not default metrics guaranteed by Spring Cloud Kubernetes:
 
-| Metric hoặc tín hiệu | Nơi tính phù hợp |
+| Metric or signal | Appropriate place to compute |
 | --- | --- |
-| `app_config_apply_total{scope,result}` | Ứng dụng, với nhóm kết quả có giới hạn |
-| `app_config_last_success_timestamp_seconds{scope}` | Ứng dụng |
-| `app_config_target_match{namespace,pod,scope}` | Collector có cả target và bằng chứng ứng dụng |
-| Thời điểm nhận báo cáo gần nhất | Collector |
-| Pod thiếu báo cáo hoặc sai UID | Collector đối chiếu inventory |
-| Thời gian hội tụ theo cohort | Bên điều phối release |
+| `app_config_apply_total{scope,result}` | Application, with a bounded set of result values |
+| `app_config_last_success_timestamp_seconds{scope}` | Application |
+| `app_config_target_match{namespace,pod,scope}` | Collector holding both target and application evidence |
+| Latest report reception timestamp | Collector |
+| Pod missing reports or mismatched UID | Collector reconciling against inventory |
+| Convergence duration by cohort | Release orchestrator |
 
-Không dùng `last_success` đã lâu làm điều kiện cảnh báo duy nhất: cấu hình có thể không đổi suốt nhiều tuần và vẫn đúng. Cảnh báo phải xem mục tiêu đã thay chưa, độ mới báo cáo và trạng thái đối soát.
+Do not use an old `last_success` timestamp as the sole alert condition: configuration can remain unchanged for weeks and still be valid. Alerts must account for whether the target changed, report freshness, and reconciliation status.
 
-Các điều kiện cảnh báo minh họa:
+Illustrative alert conditions:
 
-- Có Pod thuộc cohort không khớp target sau ngân sách 60 giây.
-- Có báo cáo cùng release ID nhưng fingerprint khác.
-- Có Pod cần xác nhận mà endpoint không truy cập được.
-- Replica hoặc tiến trình mới chưa có bằng chứng áp dụng hợp lệ.
-- Tỷ lệ candidate bị từ chối tăng trong một đợt phát hành.
+- A Pod in the cohort does not match target after a 60-second budget.
+- Reports show the same release ID with different fingerprints.
+- A Pod requiring verification has an unreachable endpoint.
+- A new replica or process lacks valid applied evidence.
+- Candidate rejection rate rises during a release.
 
-Sáu mươi giây là ngân sách ví dụ, cần chọn theo phương thức phân phối và yêu cầu nghiệp vụ.
+Sixty seconds is an example budget and must be chosen based on delivery mechanism and business requirements.
 
-Phân biệt `match=0` với không có series hoặc không scrape được. Nếu chỉ kiểm tra các series đang tồn tại, Pod bị mất dữ liệu có thể biến mất khỏi cảnh báo. Dùng inventory và trạng thái thu thập để phát hiện trường hợp này.
+Distinguish `match=0` from missing series or scrape failures. If you only check existing series, a Pod losing telemetry can vanish from alerts. Use inventory and collection status to catch that case.
 
-Giữ chi tiết revision và fingerprint ở endpoint hoặc kho bằng chứng phù hợp. Mỗi tổ hợp label tạo một time series; thêm mọi revision, hash, request ID hoặc process ID vào label có thể làm số series tăng nhanh. [Nhãn metric và cardinality](https://prometheus.io/docs/practices/naming/#labels).
+Keep detailed revision and fingerprint data in the endpoint or an appropriate evidence store. Every label combination creates a time series; putting every revision, hash, request ID, or process ID into labels can rapidly explode cardinality. [Metric labels and cardinality](https://prometheus.io/docs/practices/naming/#labels).
 
-## 13. Bảo mật, readiness và điều tra sai khác
+## 13. Security, Readiness, and Drift Investigation
 
-Bản ghi phiên bản cần whitelist trường được công bố. Không trả toàn bộ cấu hình, Secret, connection string chứa credential hoặc nội dung nguồn chỉ để tiện so sánh.
+Version records must whitelist exposed fields. Never return full configuration, Secrets, connection strings containing credentials, or raw source contents merely for convenient comparison.
 
-Quyền của các thành phần nên tách theo chức năng:
+Component permissions should be separated by function:
 
-- **Ứng dụng:** nhận cấu hình và tự báo runtime; không cần quyền sửa annotation Pod để chứng minh đã áp dụng.
-- **Watcher:** đọc/theo dõi nguồn cần thiết và gửi thông báo tới đích được phép.
-- **Collector:** lấy inventory và đọc endpoint trạng thái; không mặc nhiên được POST refresh hoặc đọc Secret.
-- **Bên phát hành:** công bố mục tiêu và thay nguồn theo quy trình được cấp quyền.
+- **Application:** receives configuration and self-reports runtime state; needs no permission to patch Pod annotations to prove application.
+- **Watcher:** reads/watches required sources and sends notifications to authorized targets.
+- **Collector:** reads inventory and queries status endpoints; should not automatically be permitted to POST refresh or read Secrets.
+- **Releaser:** publishes targets and updates sources via authorized workflows.
 
-Không sao chép toàn bộ quyền của Configuration Watcher sang ServiceAccount ứng dụng hoặc collector. DiscoveryClient và Spring Cloud LoadBalancer có thể hỗ trợ tìm instance, nhưng danh sách discovery không nhất thiết bao gồm Pod chưa Ready cần điều tra; inventory Kubernetes vẫn cần được đối chiếu theo mục tiêu.
+Do not copy all Configuration Watcher permissions onto the application or collector ServiceAccount. DiscoveryClient and Spring Cloud LoadBalancer can help locate instances, but discovery lists do not necessarily include not-Ready Pods needing investigation; Kubernetes inventory must still be reconciled against the target.
 
-Readiness cần phản ánh hợp đồng phục vụ. Nếu không có policy hợp lệ, ứng dụng chưa nên nhận công việc cần policy. Nếu còn policy cũ hợp lệ và đang cập nhật, có thể tiếp tục phục vụ trong cửa sổ chuyển đổi đã cho phép. Yêu cầu đồng bộ tức thì hoặc cấu hình bảo mật đặc biệt có thể đòi hỏi chính sách chặt hơn.
+Readiness must reflect the serving contract. Without a valid policy, the application should not accept work requiring that policy. If an old valid policy remains active during an update, it may continue serving within the allowed transition window. Strict instant-sync or special security configurations may require tighter rules.
 
-Đừng tự động biến mỗi sai khác quan sát thành liveness thất bại. Restart đồng loạt có thể làm mất năng lực và che mất nguyên nhân gốc.
+Never automatically turn every observed drift into a liveness failure. Mass restarts can cause capacity loss and mask the root cause.
 
-| Dấu hiệu | Nhánh điều tra |
+| Symptom | Investigation branch |
 | --- | --- |
-| ConfigMap đổi, file chưa đổi | Volume projection, mount, subPath và phạm vi nguồn |
-| File đổi, Applied chưa đổi | Loader chưa chạy, refresh đến sớm, validation hoặc lỗi áp dụng |
-| Environment có r2, tài nguyên vẫn dùng r1 | Binding, vòng đời bean, cache hoặc tài nguyên chưa được chuyển |
-| POST refresh lỗi 401/403 | Xác thực và quyền trên đường quản trị |
-| POST refresh lỗi 404 hoặc timeout | Endpoint có tồn tại/expose không, base path, cổng và mạng |
-| Applied đúng nhưng hành vi sai | Điểm xác nhận đặt sai, code còn đường dùng trạng thái cũ hoặc scope chưa bao quát |
-| Cùng ID, khác fingerprint giữa Pod | Override khác nhau, nội dung không đồng nhất hoặc tái sử dụng ID |
-| Một Pod không có báo cáo | Tách lỗi ứng dụng, lỗi mạng, quyền quan sát và inventory đã thay đổi |
-| Dashboard còn báo bản cũ sau restart | Cache báo cáo, process identity hoặc dữ liệu quan sát cũ |
-| Rollback Deployment nhưng policy không quay lại | ConfigMap cùng tên chưa được hoàn tác hoặc nguồn hiện tại vẫn ưu tiên cao hơn |
+| ConfigMap changed, file unchanged | Volume projection, mount, subPath, and source scope |
+| File changed, Applied unchanged | Loader did not run, refresh arrived early, validation or apply error |
+| Environment has r2, resource still uses r1 | Binding, bean lifecycle, caches, or resource not yet transitioned |
+| POST refresh returns 401/403 | Authentication and authorization on management path |
+| POST refresh returns 404 or timeout | Whether endpoint exists/is exposed, base path, port, and networking |
+| Applied matches but behavior is wrong | Confirmation hook placed wrong, code paths still reading old state, or incomplete scope |
+| Same ID, different fingerprints across Pods | Different overrides, inconsistent content, or ID reuse |
+| One Pod has no report | Separate application failure, network error, observation permissions, and inventory changes |
+| Dashboard still reports old version after restart | Report cache, process identity, or stale observation data |
+| Deployment rolled back but policy did not revert | Same-named ConfigMap was not reverted or current source still holds higher precedence |
 
-## 14. Hồ sơ hoàn tất một đợt cập nhật
+## 14. Completion Record for an Update Batch
 
-Báo cáo nên lưu đủ để giải thích kết luận sau này:
+Reports should store enough detail to explain conclusions later:
 
 ```text
-Mã đợt phát hành và cohort:
-Phạm vi cấu hình:
-Revision và fingerprint mục tiêu:
-Tham chiếu nguồn, namespace và phiên bản nguồn nếu có:
-Thời điểm công bố mục tiêu:
-Số replica cần có và chính sách readiness:
+Release batch ID and cohort:
+Configuration scope:
+Target revision and fingerprint:
+Source reference, namespace, and source version if any:
+Target publication timestamp:
+Expected replica count and readiness policy:
 
-Theo từng Pod:
+Per Pod:
     name / UID / processInstanceId
-    revision / fingerprint đã áp dụng
-    appliedAt / thời điểm collector nhận
-    trạng thái MATCH / MISMATCH / UNKNOWN
-    kết quả kiểm tra hành vi hoặc tài nguyên liên quan
+    applied revision / fingerprint
+    appliedAt / collector reception timestamp
+    status MATCH / MISMATCH / UNKNOWN
+    functional check or related resource results
 
-Thời điểm hội tụ:
-Cửa sổ ổn định đã quan sát:
-Pod còn lỗi hoặc bị loại theo chính sách nào:
-Giới hạn bằng chứng và hành động tiếp theo:
+Convergence timestamp:
+Observed stability window:
+Remaining failing Pods or policy-excluded Pods:
+Evidence limitations and follow-up actions:
 ```
 
-Chỉ kết luận hoàn tất trong phạm vi đã xác minh: đúng cohort, đúng tập Pod, đúng policy và đúng thời điểm. Đối với tài nguyên có vòng đời phức tạp, bổ sung bằng chứng sử dụng thực tế của tài nguyên đó.
+Conclude completion only within the verified scope: the right cohort, right Pod set, right policy, and right timestamp. For resources with complex lifecycles, include evidence of actual usage of that resource.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Vì sao `kubectl get configmap` không đủ chứng minh mọi Pod đang dùng bản mới?
-- Nếu đọc qua Service mười lần đều thấy r2, đã xác minh được bao nhiêu Pod?
-- Vì sao cần processInstanceId bên cạnh Pod UID?
-- Cùng release ID nhưng khác fingerprint nói lên những khả năng nào?
-- Trong lúc refresh, request giữ snapshot r1 còn endpoint đã báo r2 có luôn là lỗi không?
-- Nếu endpoint của một Pod không truy cập được, điều kiện hội tụ nên xử lý nó thế nào?
-- Khi rollback, làm sao phân biệt quay về cấu hình cũ hợp lệ với một Pod bị tụt lại ngoài ý muốn?
+- Why is `kubectl get configmap` insufficient to prove all Pods are using the new version?
+- If reading via a Service ten times all shows r2, how many Pods have been verified?
+- Why is `processInstanceId` needed alongside Pod UID?
+- What possibilities are indicated by the same release ID with different fingerprints?
+- During a refresh, is a request holding snapshot r1 while the endpoint already reports r2 always an error?
+- If one Pod's endpoint is unreachable, how should the convergence criteria handle it?
+- When rolling back, how do you distinguish returning to a valid old configuration from a Pod unintentionally lagging behind?

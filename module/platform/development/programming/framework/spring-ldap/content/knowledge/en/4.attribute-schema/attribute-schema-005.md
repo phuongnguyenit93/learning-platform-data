@@ -1,55 +1,55 @@
-# Attribute alias, display name và định danh chuẩn trong LDAP
+# Attribute Aliases, Display Names, and Canonical Identifiers in LDAP
 
-Trong LDAP, thuộc tính như `cn`, `uid`, `mail` hoặc `displayName` xuất hiện trong entry, bộ lọc tìm kiếm và code Spring LDAP. Tuy nhiên, **tên thuộc tính nhìn thấy trong ứng dụng chưa chắc là định danh nền tảng của thuộc tính đó**. Schema LDAP định nghĩa mỗi **attribute type** bằng một **Object Identifier (OID)**, có thể gắn thêm một hoặc nhiều tên dễ đọc (descriptor). Người dùng giao diện còn có thể thấy một nhãn khác, chẳng hạn “Tên hiển thị”, không nhất thiết trùng với tên trong schema.
+In LDAP, attributes like `cn`, `uid`, `mail`, or `displayName` appear in entries, search filters, and Spring LDAP code. However, **the attribute name seen in an application is not necessarily the underlying identifier of that attribute**. An LDAP schema defines each **attribute type** using an **Object Identifier (OID)**, optionally accompanied by one or more human-readable names (descriptors). UI users may also see yet another label, such as "Display Name", which does not necessarily match the schema name.
 
-Bài học thuộc chương **Attribute và schema**, tập trung phân biệt ba lớp thông tin:
+This lesson belongs to the **Attributes and Schema** chapter, focusing on distinguishing three layers of information:
 
-1. **Định danh chuẩn của attribute type:** OID trong schema.
-2. **Tên và alias của attribute type:** các descriptor được khai báo trong trường `NAME` của schema.
-3. **Display name:** có thể là **nhãn trên giao diện** hoặc là thuộc tính LDAP có tên thật là `displayName`. Hai ý nghĩa này hoàn toàn khác nhau.
+1. **Canonical identifier of the attribute type:** the OID in the schema.
+2. **Name and aliases of the attribute type:** the descriptors declared in the schema's `NAME` field.
+3. **Display name:** either a **UI label** or the actual LDAP attribute named `displayName`. These two meanings are completely different.
 
-Nắm vững các khái niệm trên giúp đọc schema chính xác, thiết kế ánh xạ dữ liệu ổn định và sử dụng `LdapTemplate`, `LdapClient` hoặc ODM trong Spring LDAP mà không nhầm giữa tên kỹ thuật với tên hiển thị.
+Mastering these concepts helps you read schemas accurately, design stable data mappings, and use `LdapTemplate`, `LdapClient`, or ODM in Spring LDAP without confusing technical names with display labels.
 
-## 1. Định danh attribute type: OID và descriptor
+## 1. Attribute Type Identifiers: OID and Descriptor
 
-LDAP schema định nghĩa các loại thuộc tính. Một loại thuộc tính có **OID** là chuỗi số phân cấp, chẳng hạn:
+An LDAP schema defines attribute types. An attribute type has an **OID** as a hierarchical numeric string, such as:
 
 ```text
 2.5.4.3
 ```
 
-OID này định danh attribute type chuẩn **Common Name**, thường được gọi bằng descriptor `cn`. Định nghĩa schema có thể được biểu diễn gần như sau (rút gọn):
+This OID identifies the standard **Common Name** attribute type, commonly referenced by the descriptor `cn`. Its schema definition can be represented roughly as follows (abbreviated):
 
 ```text
 ( 2.5.4.3 NAME 'cn' SUP name )
 ```
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `2.5.4.3` | OID định danh attribute type | OID của `cn` |
-| `NAME 'cn'` | Descriptor dễ đọc để tham chiếu attribute type | `cn` |
-| `SUP name` | Kế thừa thuộc tính cha theo schema | Loại thuộc tính `name` |
-| `DESC '...'`, nếu có | Lời mô tả dành cho người đọc schema | Một câu giải thích ý nghĩa thuộc tính |
+| `2.5.4.3` | OID identifying the attribute type | OID of `cn` |
+| `NAME 'cn'` | Human-readable descriptor to reference the attribute type | `cn` |
+| `SUP name` | Inherits from a parent attribute type in the schema | Attribute type `name` |
+| `DESC '...'`, if present | Description intended for schema readers | A sentence explaining the attribute's meaning |
 
-**OID là định danh ổn định của loại thuộc tính**, còn descriptor là tên tiện dụng để viết bộ lọc, truy xuất attribute và cấu hình ứng dụng. Trên một server, descriptor phải được định nghĩa và không được mơ hồ giữa các loại thuộc tính; hai tên cùng trỏ về một OID chỉ khi schema khai báo chúng là tên của cùng attribute type.
+**The OID is the stable identifier of the attribute type**, while the descriptor is a convenient name for writing filters, retrieving attributes, and configuring applications. On a server, a descriptor must be defined and unambiguous across attribute types; two names point to the same OID only when the schema declares them as names of the same attribute type.
 
-Một số định danh quen thuộc:
+Some familiar identifiers:
 
-| Attribute type | OID tiêu chuẩn | Vai trò thường gặp |
+| Attribute Type | Standard OID | Common Role |
 | --- | --- | --- |
 | `cn` | `2.5.4.3` | Common name |
 | `sn` | `2.5.4.4` | Surname |
 | `uid` | `0.9.2342.19200300.100.1.1` | User identifier |
-| `mail` | `0.9.2342.19200300.100.1.3` | Địa chỉ email |
-| `displayName` | `2.16.840.1.113730.3.1.241` | Tên hiển thị, khi schema hỗ trợ |
+| `mail` | `0.9.2342.19200300.100.1.3` | Email address |
+| `displayName` | `2.16.840.1.113730.3.1.241` | Display name, when supported by schema |
 
-Danh sách là các định danh trong schema chuẩn phổ biến; **một server có thể không nạp hoặc không cho phép dùng tất cả loại thuộc tính này**. Khi tích hợp hệ thống thật, phải đối chiếu với schema và các object class server đang áp dụng.
+This list shows identifiers in common standard schemas; **a server may not load or allow all of these attribute types**. When integrating with a real system, cross-check against the server's active schema and object classes.
 
-## 2. Attribute alias là gì?
+## 2. What Is an Attribute Alias?
 
-Một attribute type có thể được khai báo với **nhiều descriptor** trong cùng mục `NAME`:
+An attribute type can be declared with **multiple descriptors** within the same `NAME` clause:
 
 ```text
 ( 1.3.6.1.4.1.99999.1.17
@@ -60,21 +60,21 @@ Một attribute type có thể được khai báo với **nhiều descriptor** t
   SINGLE-VALUE )
 ```
 
-> Đây là định nghĩa **giả định dùng để học**, bao gồm một OID minh họa. Không sử dụng OID này để triển khai schema thật. Khi tạo attribute type riêng cho doanh nghiệp, cần dùng nhánh OID được cấp hoặc được quản lý hợp lệ.
+> This is a **hypothetical definition for learning**, including an illustrative OID. Do not use this OID in a real schema deployment. When creating custom attribute types for an organization, use an assigned or validly managed OID arc.
 
-Trong ví dụ, `personCode` và `staffCode` là **hai tên của cùng một attribute type**, không phải hai trường khác nhau. Chúng có chung OID, syntax, matching rule và ràng buộc `SINGLE-VALUE`.
+In this example, `personCode` and `staffCode` are **two names for the exact same attribute type**, not two separate fields. They share the same OID, syntax, matching rule, and `SINGLE-VALUE` constraint.
 
 ```text
              OID: 1.3.6.1.4.1.99999.1.17
                            │
-              Một attribute type
+               One attribute type
                   ┌────────┴────────┐
                   │                 │
           NAME personCode     NAME staffCode
           (descriptor)        (alias descriptor)
 ```
 
-Nếu server nạp schema trên, những điều kiện sau tham chiếu cùng **loại thuộc tính**:
+If the server loads this schema, the following conditions reference the same **attribute type**:
 
 ```ldap
 (personCode=HR-042)
@@ -84,44 +84,44 @@ Nếu server nạp schema trên, những điều kiện sau tham chiếu cùng *
 (staffCode=HR-042)
 ```
 
-Theo giao thức LDAP, có thể tham chiếu loại thuộc tính bằng OID tương ứng:
+Per the LDAP protocol, you can also reference the attribute type using its OID:
 
 ```ldap
 (1.3.6.1.4.1.99999.1.17=HR-042)
 ```
 
-Ba cách biểu đạt dùng cùng loại thuộc tính nếu server hỗ trợ đúng schema. Quy tắc so khớp giá trị vẫn do **matching rule** quyết định.
+All three expressions target the same attribute type if the server supports that schema. Value comparison rules are still governed by the **matching rule**.
 
-Điểm cần ghi nhớ:
+Key points to remember:
 
-- **Alias không tạo thêm attribute hoặc giá trị.** Với ví dụ `SINGLE-VALUE`, không thể có một giá trị `personCode` và một giá trị `staffCode` khác nhau để lách giới hạn một giá trị.
-- **Alias phải được đăng ký trong schema.** Không thể tự đặt tên khác trong code Spring LDAP rồi mong LDAP server hiểu tên mới.
-- **Descriptor không nhất thiết là tên “đầy đủ”.** Các tên dạng `commonName` hoặc `surname` không tự động là alias chỉ vì giống cách diễn đạt bằng tiếng Anh; phải kiểm tra định nghĩa `NAME` của server.
-- **Tên ưu tiên trong tài liệu và code cần nhất quán.** Dùng một descriptor phổ biến, đã xác nhận có trong schema. Việc server trả về tên nào trong kết quả có thể phụ thuộc implementation và tham số yêu cầu thuộc tính.
-- **Không nhầm với LDAP alias entry.** Object class `alias` và attribute `aliasedObjectName` dùng cho cơ chế entry alias/định hướng tên khác; chúng không phải “attribute alias” được khai báo bằng nhiều descriptor trong `NAME`.
+- **Aliases do not create extra attributes or values.** With `SINGLE-VALUE` in the example, you cannot store one value under `personCode` and a different value under `staffCode` to bypass the single-value limit.
+- **Aliases must be registered in the schema.** You cannot invent a new name in Spring LDAP code and expect the LDAP server to recognize it.
+- **A descriptor is not necessarily the "full English name".** Names like `commonName` or `surname` are not automatically aliases just because they resemble English phrasing; check the server's `NAME` declaration.
+- **Preferred names in docs and code should be consistent.** Pick one common descriptor verified in the schema. Which name a server returns in results can depend on the implementation and attribute selection parameters.
+- **Do not confuse with LDAP alias entries.** The `alias` object class and `aliasedObjectName` attribute serve entry aliasing/name redirection; they are not "attribute aliases" declared via multiple descriptors in `NAME`.
 
-## 3. Display name có hai nghĩa thường gặp
+## 3. "Display Name" Has Two Common Meanings
 
-### 3.1. Display name là nhãn giao diện
+### 3.1. Display Name as a UI Label
 
-Trong màn hình quản trị tài khoản, ứng dụng có thể hiển thị:
+In an account administration screen, an application might display:
 
-| Nhãn người dùng nhìn thấy | Attribute kỹ thuật ứng dụng đọc | Định danh schema |
+| Label Seen by User | Technical Attribute Read by Application | Schema Identifier |
 | --- | --- | --- |
-| “Mã đăng nhập” | `uid` | `0.9.2342.19200300.100.1.1` |
-| “Họ” | `sn` | `2.5.4.4` |
-| “Email công việc” | `mail` | `0.9.2342.19200300.100.1.3` |
-| “Tên hiển thị” | `displayName` *hoặc quy tắc ứng dụng* | Tùy nguồn dữ liệu |
+| "Login ID" | `uid` | `0.9.2342.19200300.100.1.1` |
+| "Last Name" | `sn` | `2.5.4.4` |
+| "Work Email" | `mail` | `0.9.2342.19200300.100.1.3` |
+| "Display Name" | `displayName` *or application rule* | Depends on data source |
 
-Các nhãn như “Mã đăng nhập” hoặc “Email công việc” là **UI labels**, do ứng dụng quyết định để phù hợp ngôn ngữ và nghiệp vụ. Đổi nhãn “Email công việc” thành “Work email” **không đổi** tên attribute `mail`, OID hay dữ liệu LDAP.
+Labels such as "Login ID" or "Work Email" are **UI labels**, chosen by the application for language and business presentation. Changing the label "Work Email" to "Corporate Email" **does not change** the `mail` attribute name, OID, or LDAP data.
 
-Trong định nghĩa schema, trường `DESC` cũng là mô tả con người đọc được; nó **không có vai trò** tạo alias hoặc đặt nhãn mặc định bắt buộc cho mọi giao diện.
+In a schema definition, the `DESC` field is likewise a human-readable description; it **does not** create aliases or dictate mandatory default labels for every UI.
 
-### 3.2. `displayName` là một attribute type cụ thể
+### 3.2. `displayName` as a Specific Attribute Type
 
-LDAP cũng có attribute type chuẩn mang tên **`displayName`** (OID `2.16.840.1.113730.3.1.241`). Với schema hỗ trợ `inetOrgPerson`, thuộc tính này thường được dùng cho tên mà người dùng muốn nhìn thấy.
+LDAP also has a standard attribute type named **`displayName`** (OID `2.16.840.1.113730.3.1.241`). In schemas supporting `inetOrgPerson`, this attribute is commonly used for the name the user prefers to have displayed.
 
-Ví dụ một entry:
+Example entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -136,25 +136,25 @@ mail: lan@example.org
 displayName: Lan N. (Engineering)
 ```
 
-Ở đây:
+Here:
 
-- `cn` và `displayName` là **hai attribute type khác nhau**, mỗi loại có OID và quy tắc schema riêng.
-- `displayName: Lan N. (Engineering)` là **giá trị LDAP thật**, khác với việc ứng dụng tự gán nhãn “Tên hiển thị” cho `cn`.
-- `uid=lan` trong DN dùng để định danh entry trong nhánh `ou=people`; sửa `displayName` **không tự động đổi DN**.
-- Ứng dụng có thể chọn lấy `displayName` để hiển thị, rồi fallback sang `cn` nếu thuộc tính đó không có. Đây là **quy tắc của ứng dụng**, không phải hành vi tự động của LDAP.
+- `cn` and `displayName` are **two distinct attribute types**, each with its own OID and schema rules.
+- `displayName: Lan N. (Engineering)` is a **real LDAP value**, distinct from an application labeling `cn` as "Display Name" in the UI.
+- `uid=lan` in the DN identifies the entry under `ou=people`; editing `displayName` **does not automatically change the DN**.
+- An application may choose to display `displayName` and fall back to `cn` if absent. That is an **application rule**, not automatic LDAP behavior.
 
-Một bảng so sánh:
+Comparison table:
 
-| Khái niệm | Là thuộc tính lưu trong LDAP? | Có OID attribute type? | Có thể đổi độc lập? |
+| Concept | Stored as an LDAP Attribute? | Has an Attribute Type OID? | Independently Changeable? |
 | --- | --- | --- | --- |
-| Nhãn UI “Tên hiển thị” | Không bắt buộc | Không | Có, bằng cấu hình giao diện |
-| `displayName` | Có, nếu schema/object class cho phép | Có | Có thể sửa theo ACL và schema |
-| Descriptor alias `staffCode` | Là tên tham chiếu một attribute type | Dùng chung OID của loại đó | Thay schema có thể ảnh hưởng client |
-| DN `uid=lan,ou=people,...` | Định danh vị trí entry | Không phải attribute type đơn lẻ | Đổi bằng thao tác rename/move phù hợp |
+| UI label "Display Name" | Not required | No | Yes, via UI configuration |
+| `displayName` | Yes, if allowed by schema/object class | Yes | Modifiable subject to ACLs and schema |
+| Alias descriptor `staffCode` | A name referencing an attribute type | Shares that type's OID | Schema changes can impact clients |
+| DN `uid=lan,ou=people,...` | Identifies entry position | Not a single attribute type | Changed via appropriate rename/move operations |
 
-## 4. Trường `NAME`, `DESC`, `OID` và `SINGLE-VALUE` không thay thế nhau
+## 4. `NAME`, `DESC`, `OID`, and `SINGLE-VALUE` Do Not Replace Each Other
 
-Khi đọc định nghĩa schema, hãy tách rõ vai trò:
+When reading a schema definition, keep each role separate:
 
 ```text
 ( 1.3.6.1.4.1.99999.1.17
@@ -165,53 +165,53 @@ Khi đọc định nghĩa schema, hãy tách rõ vai trò:
   SINGLE-VALUE )
 ```
 
-| Thành phần | Quy định điều gì? | Không nên hiểu thành |
+| Element | What It Governs | What Not to Confuse It With |
 | --- | --- | --- |
-| OID | Định danh attribute type | Giá trị thuộc tính của một người |
-| `NAME` | Một hay nhiều descriptor, gồm tên thay thế | Danh sách các giá trị thuộc tính |
-| `DESC` | Mô tả schema cho người đọc | Alias hay tên UI bắt buộc |
-| `SYNTAX` | Dạng dữ liệu được chấp nhận | Nhãn của trường |
-| `EQUALITY` | Quy tắc so sánh khi kiểm tra bằng nhau | Ràng buộc số lượng giá trị |
-| `SINGLE-VALUE` | Giới hạn tối đa một giá trị cho attribute type | Giới hạn số descriptor trong `NAME` |
+| OID | Identifies the attribute type | An attribute value of a specific person |
+| `NAME` | One or more descriptors, including alternate names | A list of attribute values |
+| `DESC` | Schema description for human readers | An alias or mandatory UI label |
+| `SYNTAX` | Accepted data format | A field label |
+| `EQUALITY` | Comparison rule for equality matching | A cardinality constraint |
+| `SINGLE-VALUE` | Limits the attribute type to at most one value | Limits the number of descriptors in `NAME` |
 
-**Object class** là ràng buộc khác: một loại entry có được sử dụng attribute type này hay không phụ thuộc các danh sách `MUST`/`MAY` trong object class hiệu lực. Dù tên descriptor và OID hợp lệ, việc thêm attribute vẫn có thể bị từ chối vì schema entry không cho phép, thiếu quyền hoặc vi phạm syntax.
+**Object classes** are a separate constraint: whether an entry type can use this attribute type depends on the `MUST`/`MAY` lists of its effective object classes. Even with a valid descriptor and OID, adding the attribute can still be rejected if the entry's schema disallows it, permissions are missing, or syntax is violated.
 
-**Attribute option không phải alias.** Ví dụ `cn;lang-vi` là một *attribute description* có option ngôn ngữ; `cn` vẫn là attribute type. Các option được server hỗ trợ theo schema và khả năng triển khai. Đừng dùng phần sau dấu chấm phẩy như tên thay thế tùy ý.
+**Attribute options are not aliases.** For instance, `cn;lang-vi` is an *attribute description* with a language option; `cn` remains the attribute type. Options are supported by the server according to its schema and implementation. Do not use the part after the semicolon as an arbitrary alternate name.
 
-## 5. Kiểm tra định danh và alias trên LDAP server
+## 5. Inspecting Identifiers and Aliases on the LDAP Server
 
-Không nên suy đoán alias từ tên tài liệu, cách hiển thị của LDAP browser hoặc cách API trả key. Cách đáng tin là **đọc subschema** mà server công bố, khi server cho phép.
+Do not guess aliases from documentation names, how an LDAP browser displays fields, or how an API returns keys. The reliable approach is **reading the subschema** published by the server, when permitted.
 
-Quy trình phổ biến:
+Common procedure:
 
-1. Đọc operational attribute `subschemaSubentry` từ một entry (hoặc Root DSE nếu server công bố) để biết DN của subschema áp dụng.
-2. Tra cứu entry subschema đó và yêu cầu operational attribute `attributeTypes`.
-3. Tìm định nghĩa theo OID hoặc descriptor, đọc danh sách `NAME`, `DESC`, `SYNTAX`, `EQUALITY` và `SINGLE-VALUE`.
-4. Kiểm tra object class tương ứng xem thuộc tính thuộc `MUST` hay `MAY`, rồi thử đọc với bind account đủ quyền.
+1. Read the `subschemaSubentry` operational attribute from an entry (or the Root DSE if published by the server) to discover the applicable subschema DN.
+2. Query that subschema entry and request the `attributeTypes` operational attribute.
+3. Find the definition by OID or descriptor and read `NAME`, `DESC`, `SYNTAX`, `EQUALITY`, and `SINGLE-VALUE`.
+4. Check the corresponding object classes to see whether the attribute is `MUST` or `MAY`, then test reading with an appropriately authorized bind account.
 
-Ví dụ minh họa bằng `ldapsearch` (thay hostname, DN và subschema DN theo môi trường):
+Illustrative `ldapsearch` example (adapt hostname, DN, and subschema DN to your environment):
 
 ```bash
-# Hỏi Root DSE về vị trí subschema nếu server có công bố.
+# Query the Root DSE for the subschema location if published by the server.
 ldapsearch -x -H ldaps://ldap.example.org:636 \
   -D "cn=readonly,ou=system,dc=example,dc=org" -W \
   -b "" -s base subschemaSubentry
 
-# Đọc định nghĩa attribute type trên subschema DN trả về.
+# Read attribute type definitions on the returned subschema DN.
 ldapsearch -x -H ldaps://ldap.example.org:636 \
   -D "cn=readonly,ou=system,dc=example,dc=org" -W \
   -b "cn=subschema" -s base attributeTypes
 ```
 
-`cn=subschema` chỉ là **giá trị ví dụ**: phải dùng DN thật do server cung cấp. `attributeTypes` có thể trả nhiều định nghĩa lớn; một số server triển khai cơ chế khám phá schema khác, chẳng hạn thông qua vùng schema riêng và quyền đặc biệt. Khi thiếu quyền truy cập schema, cần trao đổi với người quản trị thay vì đoán tên hoặc OID.
+`cn=subschema` is only an **example value**: always use the actual DN returned by your server. `attributeTypes` can return a large number of definitions; some servers implement schema discovery differently, such as through dedicated schema trees and special permissions. When lacking schema read access, coordinate with the directory administrator rather than guessing names or OIDs.
 
-Trong môi trường production, nên dùng LDAPS hoặc StartTLS được kiểm chứng chứng chỉ, không đưa mật khẩu vào dòng lệnh; `-W` cho phép nhập mật khẩu khi được yêu cầu.
+In production environments, use LDAPS or StartTLS with certificate verification, and never pass passwords on the command line; `-W` prompts for the password interactively.
 
-## 6. Sử dụng định danh đã xác nhận trong Spring LDAP
+## 6. Using Verified Identifiers in Spring LDAP
 
-Giả sử `ContextSource` đã có base DN `dc=example,dc=org`, và entry người dùng nằm dưới `ou=people`. Một cách phổ biến là dùng **descriptor ổn định được server hỗ trợ** trong query và mapping.
+Assume `ContextSource` already has base DN `dc=example,dc=org` and user entries reside under `ou=people`. A common practice is using **a stable descriptor supported by the server** in queries and mappings.
 
-Ví dụ Java 17+ với `LdapTemplate`:
+Java 17+ example with `LdapTemplate`:
 
 ```java
 import java.util.Arrays;
@@ -256,19 +256,19 @@ public class UserDirectory {
 }
 ```
 
-Giải thích từng lựa chọn:
+Explanation of each choice:
 
-- `where("uid").is(uid)` xây điều kiện lọc theo thuộc tính `uid`. Dùng query builder xử lý giá trị đầu vào thay vì nối filter trực tiếp.
-- `attributes("uid", "cn", "displayName")` yêu cầu các thuộc tính ứng dụng cần, theo các descriptor đã xác nhận trong schema.
-- `getStringAttributes("cn")` giữ **tất cả** giá trị của `cn`; LDAP không cam kết thứ tự value trong một multi-valued attribute.
-- `getStringAttribute("displayName")` đọc riêng attribute `displayName`; nó **không tự lấy** giá trị `cn` và cũng không biến thành nhãn UI.
-- Nếu `displayName` không có trong entry, giá trị có thể là `null`. Ứng dụng cần quyết định fallback và trường hợp thiếu dữ liệu theo nghiệp vụ.
+- `where("uid").is(uid)` builds a filter condition on the `uid` attribute. Use the query builder to handle input values safely rather than concatenating filter strings.
+- `attributes("uid", "cn", "displayName")` requests the attributes needed by the application using descriptors verified in the schema.
+- `getStringAttributes("cn")` preserves **all** values of `cn`; LDAP does not guarantee value ordering in a multi-valued attribute.
+- `getStringAttribute("displayName")` reads the `displayName` attribute specifically; it **does not fall back** to `cn` automatically and does not turn into a UI label.
+- If `displayName` is absent from the entry, the value may be `null`. The application should define fallback behavior and missing-data handling per business rules.
 
-Ví dụ trên giả định server có schema `inetOrgPerson` hỗ trợ `displayName`, dữ liệu là chuỗi và tài khoản kết nối có quyền đọc. Nếu server không hỗ trợ attribute type, phải sửa projection và mapping theo schema thực tế, thay vì tạo alias trong code.
+This example assumes the server's `inetOrgPerson` schema supports `displayName`, values are strings, and the bind account has read permissions. If the server does not support an attribute type, adjust your projection and mapping to match the real schema instead of inventing aliases in code.
 
-### 6.1. Hiển thị tên cho người dùng
+### 6.1. Displaying a User's Name
 
-Một quy tắc hiển thị đơn giản ở tầng ứng dụng có thể là:
+A simple display rule at the application layer might look like:
 
 ```java
 public static String labelFor(DirectoryUser user) {
@@ -276,18 +276,18 @@ public static String labelFor(DirectoryUser user) {
         return user.displayName();
     }
     if (!user.commonNames().isEmpty()) {
-        // Ví dụ chọn giá trị đầu tiên chỉ khi ứng dụng chấp nhận quy tắc này.
+        // For example, pick the first value only if the application accepts this rule.
         return user.commonNames().get(0);
     }
     return user.uid();
 }
 ```
 
-**Chú ý:** `cn` có thể có nhiều giá trị và không có thứ tự ưu tiên được LDAP bảo đảm. Nếu cần một tên chính thức, phải có quy tắc dữ liệu riêng (chẳng hạn luôn cung cấp `displayName`), không coi phần tử đầu tiên của `cn` là “tên chính” theo đặc tả LDAP.
+**Note:** `cn` can have multiple values and has no priority order guaranteed by LDAP. If an authoritative name is required, enforce a dedicated data rule (such as always populating `displayName`), rather than treating the first element of `cn` as a "primary name" under the LDAP spec.
 
-### 6.2. Điều gì xảy ra khi dùng alias trong truy vấn?
+### 6.2. What Happens When Using Aliases in Queries?
 
-Trong schema giả định tại phần 2, server hiểu `personCode` và `staffCode` là hai descriptor cùng type. Truy vấn:
+In the hypothetical schema from Section 2, the server recognizes `personCode` and `staffCode` as two descriptors for the same type. The query:
 
 ```java
 ldapTemplate.search(
@@ -297,47 +297,47 @@ ldapTemplate.search(
 );
 ```
 
-về mặt schema tham chiếu cùng thuộc tính như filter viết bằng `personCode`. Nhưng **không nên giả định** key trong đối tượng kết quả luôn được server/JNDI trả về dưới đúng alias bạn nhập. Một số server trả descriptor khác hoặc OID; các thư viện client có thể xử lý tên thay thế khác nhau. Với hệ thống ổn định, hãy chọn descriptor chuẩn hóa tại ranh giới truy vấn/ánh xạ và kiểm thử với LDAP server thực tế.
+references the same attribute at the schema level as a filter written with `personCode`. However, **do not assume** the keys in the returned result object will always come back from the server/JNDI under the exact alias you supplied. Some servers return a different descriptor or OID; client libraries may also handle alternate names differently. For stable systems, standardize on one canonical descriptor at the query/mapping boundary and test against the actual LDAP server.
 
-### 6.3. Khi nào dùng OID thay cho tên?
+### 6.3. When to Use an OID Instead of a Name
 
-OID hữu ích khi đọc schema, so sánh định nghĩa giữa server và kiểm tra hai descriptor có cùng attribute type hay không. LDAP cho phép dùng OID làm định danh attribute type trong bộ lọc khi type đã được server nhận biết.
+OIDs are useful when reading schemas, comparing definitions across servers, and checking whether two descriptors refer to the same attribute type. LDAP allows using an OID as the attribute type identifier in filters when the type is recognized by the server.
 
-Tuy nhiên, **OID không vượt qua ràng buộc schema hay quyền truy cập**. Nếu client dùng một OID chưa được server định nghĩa, thao tác vẫn có thể thất bại. Với các thuộc tính phổ biến trong Spring LDAP, dùng descriptor được xác nhận thường dễ đọc và bảo trì hơn; với thuộc tính tùy biến, cần lưu giữ tài liệu ánh xạ descriptor ↔ OID và kiểm thử tương thích khi thay schema.
+However, **an OID does not bypass schema constraints or access controls**. If a client sends an OID not defined on the server, the operation will still fail. For common attributes in Spring LDAP, using verified descriptors is usually easier to read and maintain; for custom attributes, maintain clear descriptor ↔ OID mapping documentation and test compatibility whenever the schema changes.
 
-## 7. Thiết kế ứng dụng và thay đổi schema an toàn
+## 7. Application Design and Safe Schema Changes
 
-Giả sử ban đầu một hệ thống dùng `personCode`, sau đó đội vận hành muốn đổi cách gọi thành `staffCode`. Nếu hai descriptor cùng được khai báo cho một OID, hai hệ thống có thể tham chiếu cùng loại thuộc tính. Tuy vậy, có một số điều kiện:
+Suppose a system initially uses `personCode`, and operations later want to refer to it as `staffCode`. If both descriptors are declared for the same OID, two systems can reference the same attribute type. Still, several conditions apply:
 
-| Việc thay đổi | Có làm đổi attribute type? | Điều cần kiểm tra |
+| Change | Does It Change the Attribute Type? | What to Check |
 | --- | --- | --- |
-| Đổi nhãn giao diện “Mã nhân sự” → “Mã nhân viên” | Không | Giao diện, nội dung và bản dịch |
-| Dùng descriptor alias khác đã có trong schema | Không | Server có đăng ký alias và client có hỗ trợ |
-| Thêm descriptor alias vào `NAME` của schema hiện tại | Không đổi OID, nhưng **thay schema** | Quyền quản trị, khả năng triển khai, client cũ |
-| Đổi `displayName` của một entry | Không đổi OID hay DN do thao tác này | ACL, syntax, dữ liệu và quy tắc hiển thị |
-| Tạo attribute type mới với OID khác | Có | Schema, object class, dữ liệu, migration và truy vấn |
-| Xóa alias cũ khỏi schema | Không tự thay dữ liệu, nhưng có thể làm hỏng client | Tìm mọi filter, mapping và tích hợp đang dùng tên cũ |
+| Changing UI label "Staff ID" → "Employee ID" | No | UI, copy, and localization |
+| Using another alias descriptor already in the schema | No | Whether the server registers the alias and the client supports it |
+| Adding an alias descriptor to `NAME` in the existing schema | Does not change OID, but **changes the schema** | Admin approval, rollout capability, older clients |
+| Changing an entry's `displayName` | Does not change OID or DN via this operation | ACLs, syntax, data, and display rules |
+| Creating a new attribute type with a different OID | Yes | Schema, object classes, data, migration, and queries |
+| Removing an old alias from the schema | Does not alter stored data by itself, but can break clients | Audit every filter, mapping, and integration using the old name |
 
-Một cách tổ chức code dễ bảo trì là tập trung các tên LDAP ở lớp truy cập thư mục, thay vì sao chép literal `"displayName"`, `"uid"` và các descriptor tùy biến khắp ứng dụng. Cần ưu tiên mô tả rõ tại lớp đó tên nào là **attribute LDAP**, tên nào là **trường DTO**, và tên nào là **nhãn hiển thị**.
+A maintainable code structure centralizes LDAP names in the directory access layer instead of scattering literals like `"displayName"`, `"uid"`, and custom descriptors throughout the application. Clearly distinguish at that layer which names are **LDAP attributes**, which are **DTO fields**, and which are **display labels**.
 
-Khi cập nhật schema trên directory server, hãy kiểm tra tác động lên entry hiện hữu, matching rule, object class, dữ liệu nhị phân, quyền ACL và các hệ thống tiêu thụ trước khi triển khai. Việc bổ sung alias không thay thế quy trình quản lý schema.
+When updating schemas on a directory server, review the impact on existing entries, matching rules, object classes, binary data, ACLs, and downstream consumers before deployment. Adding an alias does not replace proper schema governance.
 
-## 8. Các nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Tên dài tiếng Anh” của attribute luôn là alias hợp lệ | Chỉ những descriptor nằm trong `NAME` của schema mới là tên được định nghĩa |
-| `NAME ( 'personCode' 'staffCode' )` tạo hai cột dữ liệu | Đó là hai tên của **một** attribute type |
-| `DESC` là display name bắt buộc trên giao diện | `DESC` chỉ mô tả schema; giao diện có quyền đặt nhãn riêng |
-| `displayName` chỉ là nhãn của `cn` | `displayName` là attribute type độc lập, có OID riêng |
-| Sửa `displayName` sẽ đổi DN của người dùng | DN được xác định bởi RDN/đường dẫn entry; muốn đổi tên entry cần thao tác phù hợp |
-| Dùng OID luôn giải quyết được lỗi “unknown attribute” | Server vẫn phải nhận biết OID trong schema |
-| Alias cho phép vượt qua `SINGLE-VALUE` | Ràng buộc cardinality áp dụng cho **attribute type**, bất kể descriptor nào được dùng |
-| Spring LDAP tự hiểu tên trường DTO là alias schema | Ánh xạ Java và schema LDAP là hai hệ thống đặt tên riêng, phải cấu hình rõ ràng |
+| The "long English name" of an attribute is always a valid alias | Only descriptors listed in the schema's `NAME` clause are defined names |
+| `NAME ( 'personCode' 'staffCode' )` creates two data columns | Those are two names for **one** attribute type |
+| `DESC` is the mandatory display name in the UI | `DESC` only documents the schema; the UI defines its own labels |
+| `displayName` is just a label for `cn` | `displayName` is an independent attribute type with its own OID |
+| Editing `displayName` changes the user's DN | The DN is determined by the RDN/entry path; renaming an entry requires a proper rename operation |
+| Using an OID always fixes "unknown attribute" errors | The server must still recognize that OID in its schema |
+| Aliases let you bypass `SINGLE-VALUE` | Cardinality constraints apply to the **attribute type**, regardless of which descriptor is used |
+| Spring LDAP automatically treats DTO field names as schema aliases | Java mappings and LDAP schemas are separate naming systems and must be explicitly configured |
 
-## 9. Bài thực hành tự kiểm tra
+## 9. Self-Check Practice Exercise
 
-Cho định nghĩa schema giả định:
+Given the hypothetical schema definition:
 
 ```text
 ( 1.3.6.1.4.1.99999.1.17
@@ -348,7 +348,7 @@ Cho định nghĩa schema giả định:
   SINGLE-VALUE )
 ```
 
-Và entry giả định:
+And the hypothetical entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -363,33 +363,33 @@ displayName: Lan N. (Engineering)
 personCode: HR-042
 ```
 
-*Giả sử object class của entry đã được mở rộng hợp lệ để cho phép `personCode`, và schema này được nạp trên server.*
+*Assume the entry's object class has been validly extended to allow `personCode`, and this schema is loaded on the server.*
 
-1. Định danh chuẩn của `personCode` là gì? `staffCode` có phải một attribute type khác không?
-2. Tìm theo `(staffCode=HR-042)` có thể khớp entry không?
-3. Có thể thêm `staffCode: HR-999` như “một trường thứ hai” bên cạnh `personCode: HR-042` không?
-4. Nếu giao diện đổi nhãn “Mã nhân viên” thành “Employee code”, định nghĩa LDAP có cần sửa không?
-5. Nếu ứng dụng đổi `displayName` thành `Lan Nguyen`, DN của entry có tự đổi không?
-6. Vì sao nên đọc thuộc tính `attributeTypes` của subschema thay vì đoán rằng `commonName` luôn là alias của `cn`?
+1. What is the canonical identifier of `personCode`? Is `staffCode` a different attribute type?
+2. Can searching by `(staffCode=HR-042)` match the entry?
+3. Can you add `staffCode: HR-999` as a "second field" alongside `personCode: HR-042`?
+4. If the UI changes the label "Mã nhân viên" to "Employee code", does the LDAP definition need to be edited?
+5. If the application changes `displayName` to `Lan Nguyen`, does the entry's DN change automatically?
+6. Why should you read the `attributeTypes` attribute of the subschema instead of assuming `commonName` is always an alias for `cn`?
 
-**Đáp án và giải thích:**
+**Answers and Explanations:**
 
-1. OID `1.3.6.1.4.1.99999.1.17` trong **ví dụ học tập**. `staffCode` là một descriptor alias, cùng OID với `personCode`.
-2. Có thể, khi server hỗ trợ schema giả định, entry cho phép loại thuộc tính này và quyền truy vấn phù hợp.
-3. Không theo mô hình hai trường độc lập: cả hai descriptor chỉ một attribute type có `SINGLE-VALUE`; ghi thêm giá trị khác sẽ vi phạm ràng buộc.
-4. Không. Đây là thay đổi nhãn UI, không phải thay attribute type.
-5. Không. Đổi giá trị `displayName` không đồng nghĩa đổi RDN/đường dẫn entry.
-6. Tên alias phải được chứng minh bởi danh sách `NAME` server đang dùng; một cách gọi quen thuộc trong tài liệu không bảo đảm được server đăng ký.
+1. OID `1.3.6.1.4.1.99999.1.17` in this **learning example**. `staffCode` is an alias descriptor sharing the same OID as `personCode`.
+2. Yes, when the server supports the hypothetical schema, the entry permits this attribute type, and query permissions are sufficient.
+3. Not as two independent fields: both descriptors refer to a single attribute type with `SINGLE-VALUE`; adding another value violates the constraint.
+4. No. That is a UI label change, not an attribute type change.
+5. No. Modifying `displayName` does not change the RDN/entry path.
+6. Aliases must be verified in the `NAME` list active on the server; a familiar phrasing in documentation does not guarantee the server registers it.
 
-## 10. Tổng kết và tài liệu tham khảo
+## 10. Summary and References
 
-Trong LDAP, **OID** định danh attribute type; các descriptor trong `NAME` là tên được schema công nhận, có thể gồm nhiều alias. **Nhãn UI** là cách ứng dụng trình bày dữ liệu và không có vai trò định danh schema. Riêng **`displayName`** là tên của một attribute type thực sự, độc lập với `cn` và với nhãn “Tên hiển thị”.
+In LDAP, an **OID** identifies an attribute type; descriptors in `NAME` are names recognized by the schema, which may include multiple aliases. A **UI label** is how an application presents data and plays no role in schema identification. Separately, **`displayName`** is the name of an actual attribute type, independent of `cn` and independent of UI "Display Name" labels.
 
-Khi làm việc với Spring LDAP, hãy xác nhận schema trên server, thống nhất descriptor trong truy vấn và ánh xạ, xử lý attribute tùy chọn và multi-valued đúng cách, đồng thời phân biệt việc **đổi nhãn giao diện**, **đổi descriptor schema** và **đổi giá trị attribute**. Những phân biệt này giúp tránh lỗi tìm kiếm, mapping và triển khai schema trong hệ thống LDAP thực tế.
+When working with Spring LDAP, verify the server's schema, standardize descriptors across queries and mappings, handle optional and multi-valued attributes properly, and distinguish between **changing a UI label**, **changing a schema descriptor**, and **changing an attribute value**. These distinctions help prevent search, mapping, and schema deployment issues in real LDAP systems.
 
-Tham khảo thêm:
+Further reading:
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute type, OID, descriptor, subschema và định nghĩa schema.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): các thuộc tính chuẩn như `cn`, `sn` và `uid`.
-- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): định nghĩa `displayName` và `inetOrgPerson`.
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): sử dụng `ContextSource`, `LdapTemplate`, query API và ánh xạ attribute.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute types, OIDs, descriptors, subschema, and schema definitions.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): standard attributes such as `cn`, `sn`, and `uid`.
+- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): definitions of `displayName` and `inetOrgPerson`.
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): using `ContextSource`, `LdapTemplate`, query APIs, and attribute mapping.

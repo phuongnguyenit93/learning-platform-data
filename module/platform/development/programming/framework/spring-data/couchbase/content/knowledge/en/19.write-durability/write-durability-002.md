@@ -1,24 +1,24 @@
-# DurabilityLevel và các mức xác nhận được hỗ trợ trong Couchbase
+# DurabilityLevel and Supported Acknowledgment Levels in Couchbase
 
-> **Chương:** Độ bền ghi  
-> **Học phần:** `SPRING_DATA_COUCHBASE` — xây dựng tầng truy cập dữ liệu bằng Spring Data Couchbase, document mapping, repository, `CouchbaseTemplate` và SQL++; phối hợp durability với CAS, TTL, transaction, index và API reactive để đáp ứng yêu cầu hiệu năng, tính nhất quán và khả năng vận hành.
+> **Chapter:** Write Durability  
+> **Module:** `SPRING_DATA_COUCHBASE` — building the data access layer with Spring Data Couchbase, document mapping, repositories, `CouchbaseTemplate`, and SQL++; coordinating durability with CAS, TTL, transactions, indexes, and reactive APIs to meet performance, consistency, and operational requirements.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **`DurabilityLevel`** là yêu cầu của một mutation đối với **điều kiện xác nhận ghi**, không phải chế độ đọc hay bảo đảm backup.
-2. Phân biệt đúng bốn lựa chọn phổ biến trong Couchbase Java SDK: **`NONE`**, **`MAJORITY`**, **`MAJORITY_AND_PERSIST_TO_ACTIVE`** và **`PERSIST_TO_MAJORITY`**.
-3. Nêu khác biệt giữa **nhận mutation trên active**, **xác nhận từ replica** và **persistence xuống storage**.
-4. Tính majority trong mô hình active/replica đơn giản, đồng thời nhận biết giới hạn của phép tính khi cluster suy giảm.
-5. Áp dụng `DurabilityLevel` trong `insert`, `upsert`, `replace` và những mutation API hỗ trợ, không nhầm với `@Version`/CAS.
-6. Xử lý đúng lỗi **durability impossible/not available**, timeout và **durability ambiguous** bằng idempotency/reconciliation.
-7. Quyết định mức yêu cầu theo **RPO, SLO latency, giá trị nghiệp vụ, loại bucket và topology**, thay vì chọn “mạnh nhất” cho mọi thao tác.
-8. Xác định những việc cần kiểm tra tại tầng Spring Data Couchbase, Java SDK và Couchbase Server/Capella trước khi đưa vào production.
+1. Explain that **`DurabilityLevel`** is a mutation's requirement for **write acknowledgment conditions**, not a read mode or backup guarantee.
+2. Correctly distinguish the four common options in the Couchbase Java SDK: **`NONE`**, **`MAJORITY`**, **`MAJORITY_AND_PERSIST_TO_ACTIVE`**, and **`PERSIST_TO_MAJORITY`**.
+3. State the difference between **mutation acceptance on active**, **acknowledgment from replicas**, and **persistence to storage**.
+4. Calculate majority in a simple active/replica model, while recognizing the limits of this calculation when a cluster is degraded.
+5. Apply `DurabilityLevel` in `insert`, `upsert`, `replace`, and supported mutation APIs without confusing it with `@Version`/CAS.
+6. Properly handle **durability impossible/not available** errors, timeouts, and **durability ambiguous** outcomes using idempotency/reconciliation.
+7. Decide the required level based on **RPO, latency SLOs, business value, bucket type, and topology**, instead of choosing the "strongest" option for every operation.
+8. Identify what needs to be verified across Spring Data Couchbase, the Java SDK, and Couchbase Server/Capella before going to production.
 
-## 2. DurabilityLevel trả lời câu hỏi gì?
+## 2. What Question Does DurabilityLevel Answer?
 
-Giả sử người dùng nhấn **Thanh toán** và ứng dụng ghi document:
+Suppose a user clicks **Pay** and the application writes a document:
 
 ~~~text
 Bucket: commerce
@@ -34,40 +34,40 @@ JSON:
 }
 ~~~
 
-Ngay khi SDK nhận kết quả thành công từ Data Service, ta muốn biết: **mutation này đã được xác nhận ở bao nhiêu bản dữ liệu và đã được lưu bền ở đâu?**
+As soon as the SDK receives a success result from the Data Service, we want to know: **how many data copies have acknowledged this mutation, and where has it been persisted?**
 
-`DurabilityLevel` diễn tả **mức xác nhận** mà một thao tác ghi yêu cầu. Couchbase sử dụng cơ chế **synchronous durability** (*Sync Writes*, khi được hỗ trợ) để điều phối mutation sao cho những điều kiện của mức đã chọn được đáp ứng trước khi hoàn tất thao tác thành công.
+`DurabilityLevel` expresses the **acknowledgment level** that a write operation requests. Couchbase uses the **synchronous durability** mechanism (*Sync Writes*, where supported) to coordinate the mutation so that the conditions of the chosen level are satisfied before completing the operation with success.
 
-Điều quan trọng: “server ghi thành công” có thể mang nhiều ý nghĩa nếu client **không** hoặc **có** yêu cầu durability đồng bộ. Không được suy ra độ bền của một ghi chỉ từ việc nhận HTTP 200 ở API ứng dụng.
+Crucially, "the server wrote successfully" can carry different meanings depending on whether the client **did not** or **did** request synchronous durability. You must not infer the durability of a write merely from receiving HTTP 200 from an application API.
 
-### Ba mốc tách biệt
+### Three separate milestones
 
 ~~~mermaid
 flowchart LR
     App["Spring Data / Java SDK"]
-    Active["Active vBucket trên Data node A"]
-    Replica["Replica vBucket trên Data node B"]
+    Active["Active vBucket on Data node A"]
+    Replica["Replica vBucket on Data node B"]
     DiskA[("Storage node A")]
     DiskB[("Storage node B")]
     App -->|"KV mutation"| Active
-    Active -->|"Sao chép"| Replica
+    Active -->|"Replicate"| Replica
     Active -->|"Persist"| DiskA
     Replica -->|"Persist"| DiskB
-    Active -.->|"Thành công khi đạt level đã yêu cầu"| App
+    Active -.->|"Success when requested level is met"| App
 ~~~
 
-- **Active accepted / acknowledged:** Data node đang giữ active vBucket đã tiếp nhận/xử lý mutation theo giao thức.
-- **Replicated / acknowledged:** các bản sao liên quan đã nhận và xác nhận mutation đến mốc yêu cầu.
-- **Persisted:** dữ liệu được ghi bền theo cơ chế storage engine/bucket của môi trường.
+- **Active accepted / acknowledged:** the Data node holding the active vBucket has accepted/processed the mutation per the protocol.
+- **Replicated / acknowledged:** the relevant replicas have received and acknowledged the mutation up to the required milestone.
+- **Persisted:** data is durably written according to the environment's storage engine/bucket mechanism.
 
-Các công việc có thể tiến triển đồng thời, không phải một chuỗi cứng “ghi RAM → replica → disk”. Durability level quy định **những điều kiện nào phải đạt**, không cung cấp đồng hồ thời gian hay bản sao lưu độc lập.
+These tasks can progress concurrently, rather than a rigid chain of "write RAM → replica → disk." The durability level specifies **which conditions must be met**; it does not provide a wall-clock guarantee or an independent backup.
 
-## 3. Active vBucket không phải “master node” của toàn cluster
+## 3. Active vBucket Is Not a Cluster-Wide "Master Node"
 
-Couchbase phân phối document dựa trên document ID vào các **vBucket**. Mỗi vBucket có một **active** và có thể có các **replica**, phân bố trên Data node khác theo topology.
+Couchbase distributes documents based on document ID into **vBuckets**. Each vBucket has one **active** and may have **replicas**, distributed across other Data nodes according to topology.
 
 ~~~text
-Ví dụ minh họa (không phải phép băm vBucket thật):
+Illustrative example (not the actual vBucket hash):
 
               Node A        Node B        Node C
 vBucket V7    active        replica       replica
@@ -75,164 +75,164 @@ vBucket V9    replica       active        replica
 vBucket V21   replica       replica       active
 ~~~
 
-Vì vậy, “ghi vào active” nghĩa là ghi tới **active của vBucket chứa ID cụ thể**, không phải mọi thao tác ghi trong cluster đều phải qua một máy chủ chính duy nhất.
+Therefore, "writing to active" means writing to the **active of the vBucket containing that specific ID**, not that every write operation in the cluster goes through a single primary server.
 
-SDK Couchbase định tuyến thao tác KV bằng cluster/vBucket map. Lập trình viên Spring Data **không** tự xác định node đích từ tên tenant hoặc tiền tố ID.
+The Couchbase SDK routes KV operations using the cluster/vBucket map. Spring Data developers **do not** determine the target node manually from a tenant name or ID prefix.
 
-### Liên quan tới durability
+### Relevance to durability
 
-Yêu cầu `MAJORITY` hoặc `PERSIST_TO_MAJORITY` được đánh giá đối với những bản dữ liệu tham gia durable write cho **vBucket liên quan**. Nút tham gia và khả năng đáp ứng có thể khác khi node failover, replica không khả dụng hoặc cluster đang rebalance.
+A request for `MAJORITY` or `PERSIST_TO_MAJORITY` is evaluated against the data copies participating in the durable write for the **relevant vBucket**. Participating nodes and ability to satisfy the condition can differ during node failover, replica unavailability, or cluster rebalance.
 
-Do vậy, số Data node toàn cluster không phải cứ càng nhiều thì riêng một document có càng nhiều bản. Điều quan trọng là **replica configuration và trạng thái các bản dành cho vBucket đó**.
+Thus, having more Data nodes cluster-wide does not mean an individual document automatically has more copies. What matters is the **replica configuration and the state of the copies for that vBucket**.
 
-## 4. Bốn giá trị DurabilityLevel cần nắm
+## 4. Four DurabilityLevel Values to Know
 
-Trong Java SDK hiện đại, các lựa chọn thường gặp là:
+In the modern Java SDK, the common choices are:
 
-| Giá trị | Điều kiện cốt lõi | Điều **không** được mặc nhiên bảo đảm |
+| Value | Core condition | What is **not** automatically guaranteed |
 |---|---|---|
-| **`NONE`** | Không yêu cầu thêm điều kiện synchronous durability của các mức bên dưới | Không suy ra đa số replica đã xác nhận hoặc majority đã persist |
-| **`MAJORITY`** | Mutation đạt xác nhận từ **đa số** bản dữ liệu liên quan | Không yêu cầu riêng persistence của active/đa số theo level này |
-| **`MAJORITY_AND_PERSIST_TO_ACTIVE`** | Đạt majority **và** active persist mutation | Không yêu cầu mọi replica đều persist |
-| **`PERSIST_TO_MAJORITY`** | Mutation đạt persistence ở **đa số** bản liên quan | Không có nghĩa mọi bản, mọi vùng hay backup độc lập đều đã cập nhật |
+| **`NONE`** | Requests no additional synchronous durability conditions from the levels below | Do not infer that a majority of replicas acknowledged or a majority persisted |
+| **`MAJORITY`** | Mutation receives acknowledgment from a **majority** of relevant data copies | Does not separately require active/majority persistence at this level |
+| **`MAJORITY_AND_PERSIST_TO_ACTIVE`** | Majority reached **and** active persists the mutation | Does not require every replica to persist |
+| **`PERSIST_TO_MAJORITY`** | Mutation reaches persistence on a **majority** of relevant copies | Does not mean every copy, every region, or an independent backup is updated |
 
-**Lưu ý:** Bảng mô tả cam kết tối thiểu. Hệ thống có thể sao chép hoặc persist **nhiều hơn** điều kiện level yêu cầu. Không diễn giải “không bắt buộc” thành “không xảy ra”.
+**Note:** The table describes minimum commitments. The system may replicate or persist **more** than the requested level requires. Do not interpret "not required" as "does not happen."
 
 ### 4.1. `NONE`
 
-`NONE` không yêu cầu các điều kiện synchronous durability bổ sung. Điều đó **không có nghĩa** database tắt replication hay không bao giờ ghi xuống đĩa. Nó chỉ nói operation không đòi chờ những mốc đồng bộ mạnh hơn trước khi trả kết quả thành công, trừ các chính sách hiệu lực khác của bucket/server.
+`NONE` does not request additional synchronous durability conditions. That **does not mean** the database disables replication or never writes to disk. It only states that the operation does not require waiting for stronger synchronous milestones before returning success, subject to any other active bucket/server policies.
 
-Những tình huống có thể cân nhắc: cache có thể tái tạo, dữ liệu tạm hoặc thao tác có thể chịu mất mát gần thời điểm sự cố theo RPO đã thống nhất.
+Cases to consider: regenerable caches, temporary data, or operations that can tolerate loss near the time of an incident per an agreed RPO.
 
-Không chọn `NONE` chỉ vì muốn API nhanh hơn nếu việc mất một mutation gây thiệt hại lớn và khó hòa giải.
+Do not choose `NONE` just because you want a faster API if losing a mutation causes major damage and is hard to reconcile.
 
 ### 4.2. `MAJORITY`
 
-Mutation cần đạt xác nhận từ đa số các bản dữ liệu liên quan. Mức này hướng tới sự hiện diện của mutation trên đủ bản theo giao thức, nhưng **không** bắt buộc ghi bền xuống storage của active hay các replica theo level này.
+The mutation must receive acknowledgment from a majority of the relevant data copies. This level aims for the presence of the mutation on enough copies per the protocol, but **does not** mandate persisting to storage on active or replicas at this level.
 
-Nếu một Data node lỗi trước khi số bản xác nhận đủ, operation có thể không hoàn tất mức yêu cầu. Không coi việc active đã nhận request là thành công durable.
+If a Data node fails before enough copies acknowledge, the operation may fail to meet the requested level. Do not treat active receiving the request as a durable success.
 
 ### 4.3. `MAJORITY_AND_PERSIST_TO_ACTIVE`
 
-Mutation cần thỏa hai điều kiện:
+The mutation must satisfy two conditions:
 
-1. Đã đạt xác nhận **majority**.
-2. Đã **persist trên active** theo semantics của server.
+1. **Majority** acknowledgment reached.
+2. **Persisted on active** per server semantics.
 
-Đây là lựa chọn khác với `MAJORITY` vì có yêu cầu lưu bền cụ thể tại active. Tuy nhiên không tự kết luận các replica đều đã persist.
+This differs from `MAJORITY` because it includes a specific persistence requirement at active. However, do not conclude that replicas have all persisted.
 
 ### 4.4. `PERSIST_TO_MAJORITY`
 
-Mutation phải đạt **persistence tại đa số** bản dữ liệu theo cơ chế được hỗ trợ. Như vậy có thêm ràng buộc lưu bền trên nhiều bản so với chỉ đợi bản sao xác nhận.
+The mutation must achieve **persistence on a majority** of data copies per supported mechanisms. This adds a storage persistence constraint across multiple copies compared to merely waiting for replica acknowledgments.
 
-Ở một môi trường disk I/O chậm, mức này có thể làm write latency tăng rõ rệt. Dù vậy nó không bảo đảm mọi node, mọi failure domain, mọi vùng địa lý hoặc mọi backup đã có dữ liệu.
+In environments with slow disk I/O, this level can noticeably increase write latency. Even so, it does not guarantee every node, every failure domain, every geographic region, or every backup has the data.
 
-### 4.5. Tránh xếp hạng quá đơn giản
+### 4.5. Avoid overly simplistic rankings
 
-Có thể nói mức có điều kiện persistence **thường đắt hơn** mức chỉ yêu cầu majority acknowledgement, nhưng không nên suy diễn rằng mọi mức luôn tạo cùng một thứ tự latency trong tất cả workload, hoặc `PERSIST_TO_MAJORITY` đồng nghĩa “persist trên mọi node”.
+It is fair to say levels with persistence conditions are **generally more expensive** than levels requiring only majority acknowledgment, but you should not assume every level always produces the same latency ordering across all workloads, or that `PERSIST_TO_MAJORITY` means "persisted on every node."
 
-Cần đọc **điều kiện cụ thể** chứ không chỉ ghi nhớ danh sách enum theo một trật tự mạnh/yếu.
+Read the **specific conditions** rather than merely memorizing the enum list in a strong/weak order.
 
-## 5. “Majority” được tính như thế nào?
+## 5. How Is "Majority" Calculated?
 
-Để học khái niệm quorum, giả sử một vBucket có `N` bản dữ liệu tham gia:
+To learn the quorum concept, assume a vBucket has `N` participating data copies:
 
 ~~~text
 majority(N) = floor(N / 2) + 1
 ~~~
 
-Ví dụ trong điều kiện mọi thành viên dự kiến đều khả dụng:
+Examples when all expected members are available:
 
-| Cấu hình minh họa | Tổng số bản N | Ngưỡng majority |
+| Illustrative configuration | Total copies N | Majority threshold |
 |---|---:|---:|
 | 1 active + 1 replica | 2 | 2 |
-| 1 active + 2 replica | 3 | 2 |
-| 1 active + 3 replica | 4 | 3 |
+| 1 active + 2 replicas | 3 | 2 |
+| 1 active + 3 replicas | 4 | 3 |
 
-Ví dụ `1 active + 2 replica` có majority là **2 bản**. Không cần cả ba bản cùng đáp ứng nếu mức đang yêu cầu chỉ đặt điều kiện majority tương ứng.
+For example, `1 active + 2 replicas` has a majority of **2 copies**. All three copies do not need to respond if the requested level only requires the corresponding majority.
 
-Tuy nhiên, đây là **mô hình toán học giải thích**, không phải cách lập trình viên tự tính server đã hoàn tất durable write. Trong thực tế phải xét phiên bản Couchbase, replica configuration, membership, trạng thái vBucket và failure/recovery protocol.
+However, this is an **explanatory mathematical model**, not a way for developers to calculate on their own whether the server completed a durable write. In practice, you must account for Couchbase version, replica configuration, membership, vBucket state, and failure/recovery protocols.
 
-### 5.1. Một replica không đủ để “thoải mái mất một node” trong mọi trường hợp
+### 5.1. One replica is not enough to "comfortably lose a node" in all cases
 
-Với `1 active + 1 replica`, majority theo bảng là **2**. Nếu replica không liên lạc được, một durable write yêu cầu majority có thể không đạt mức mong muốn trong khi lỗi chưa được xử lý.
+With `1 active + 1 replica`, majority per the table is **2**. If the replica becomes unreachable, a durable write requiring majority may be unable to meet the desired level while the failure remains unresolved.
 
-Chỉ vì application vẫn kết nối được active không có nghĩa một request với `MAJORITY` luôn phải được ack.
+Merely because the application can still connect to active does not mean a request with `MAJORITY` must always be acked.
 
-### 5.2. Hai replica không có nghĩa tất cả lỗi đều an toàn
+### 5.2. Two replicas do not mean all failures are safe
 
-Với N=3, majority=2 là ngưỡng toán học, nhưng mức bảo vệ thực tế phụ thuộc:
+With N=3, majority=2 is the mathematical threshold, but actual protection depends on:
 
-- Node nào bị lỗi và active còn khả dụng hay không.
-- Replica nào đã nhận/persist mutation.
-- Cách các bản phân bố theo failure domain.
-- Trạng thái failover và membership sau sự cố.
-- Điều kiện timeout hoặc durable write chưa commit.
+- Which node failed and whether active remains available.
+- Which replicas have received/persisted the mutation.
+- How copies are distributed across failure domains.
+- Failover and membership state after the incident.
+- Timeouts or uncommitted durable writes.
 
-Không chuyển “majority 2/3” thành câu hứa “mọi ghi an toàn sau mọi kiểu hai node lỗi”.
+Do not turn "2/3 majority" into a promise that "all writes are safe against any kind of two-node failure."
 
-## 6. Bảng lựa chọn theo điều kiện xác nhận
+## 6. Selection Table by Acknowledgment Condition
 
-Để tránh nhầm giữa **replication acknowledgement** và **persistence**, có thể tóm tắt như sau:
+To avoid confusing **replication acknowledgment** with **persistence**, we can summarize as follows:
 
-| DurabilityLevel | Majority acknowledgement | Persistence trên active | Persistence theo majority |
+| DurabilityLevel | Majority acknowledgment | Persistence on active | Majority persistence |
 |---|---|---|---|
-| `NONE` | Không bắt buộc bởi level | Không bắt buộc bởi level | Không bắt buộc bởi level |
-| `MAJORITY` | Bắt buộc | Không bắt buộc bởi level | Không bắt buộc bởi level |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Bắt buộc | Bắt buộc | Không bắt buộc bởi level |
-| `PERSIST_TO_MAJORITY` | Theo yêu cầu persistence majority | Không nên tự tách thành giả định ngoài semantics cụ thể | Bắt buộc |
+| `NONE` | Not required by level | Not required by level | Not required by level |
+| `MAJORITY` | Required | Not required by level | Not required by level |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Required | Required | Not required by level |
+| `PERSIST_TO_MAJORITY` | Per majority persistence requirement | Do not separate into assumptions outside specific semantics | Required |
 
-Bảng trình bày sự khác biệt **logic**; không phải hướng dẫn giám sát trực tiếp từng replica bằng cách tự đọc số ack. Khi SDK trả một `MutationResult` thành công, ứng dụng nên tin vào API contract của level **đã được áp dụng**; nếu nhận timeout hoặc lỗi, không được tự chuyển trạng thái sang thành công.
+The table presents **logical** differences; it is not a guide for directly monitoring individual replicas by counting acks yourself. When the SDK returns a successful `MutationResult`, the application should trust the API contract of the **effective** level; if it receives a timeout or error, it must not unilaterally transition state to success.
 
-### Ví dụ chọn mức
+### Level selection examples
 
-- Một lần cập nhật cache tạm có nguồn dữ liệu khác để dựng lại: có thể không cần synchronous durability bổ sung.
-- Tạo đơn cần tồn tại khi một Data node hỏng: xem xét replica, `MAJORITY` và kịch bản lỗi đã định nghĩa.
-- Mutation quan trọng cần persistence trên active: cân nhắc `MAJORITY_AND_PERSIST_TO_ACTIVE`.
-- Trường hợp yêu cầu storage persistence ở đa số bản: đánh giá `PERSIST_TO_MAJORITY` với chi phí latency.
+- Updating a temporary cache that has another data source to rebuild from: no extra synchronous durability may be needed.
+- Creating an order that must survive a Data node failure: review replicas, `MAJORITY`, and defined failure scenarios.
+- Critical mutations requiring persistence on active: consider `MAJORITY_AND_PERSIST_TO_ACTIVE`.
+- Cases requiring storage persistence across a majority of copies: evaluate `PERSIST_TO_MAJORITY` alongside its latency cost.
 
-Không thể xác định mức đúng chỉ từ tên “order” hoặc “payment”. **RPO, SLO và quy trình khôi phục** mới là đầu vào quyết định.
+You cannot determine the right level solely from a name like "order" or "payment." **RPO, SLOs, and recovery processes** are the deciding inputs.
 
-## 7. Giao thức durable write nhìn từ phía ứng dụng
+## 7. The Durable Write Protocol from the Application's Perspective
 
-Với synchronous durability, Couchbase có cơ chế điều phối mutation tới các bản liên quan và hoàn tất khi đủ điều kiện. Chi tiết nội bộ có thể gồm giai đoạn prepare, replication, persistence và commit/abort theo phiên bản server.
+With synchronous durability, Couchbase has a mechanism to coordinate mutations to relevant copies and complete when conditions are met. Internal details may include prepare, replication, persistence, and commit/abort phases depending on server version.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant SDK as Couchbase Java SDK
     participant A as Active vBucket
     participant B as Replica vBucket
     App->>SDK: INSERT + DurabilityLevel.MAJORITY
-    SDK->>A: Mutation và yêu cầu durability
-    A->>B: Điều phối mutation theo durable write protocol
-    B-->>A: Xác nhận tiến độ
-    Note over A,B: Chỉ hoàn tất khi điều kiện majority đạt
-    A-->>SDK: Thành công hoặc lỗi theo semantics
-    SDK-->>App: MutationResult hoặc exception
+    SDK->>A: Mutation and durability request
+    A->>B: Coordinate mutation per durable write protocol
+    B-->>A: Progress acknowledgment
+    Note over A,B: Completes only when majority condition is met
+    A-->>SDK: Success or error per semantics
+    SDK-->>App: MutationResult or exception
 ~~~
 
-Trong mức yêu cầu persistence, điều kiện persistence tương ứng phải đạt **trước khi SDK nhận kết quả thành công**. Không diễn giải sơ đồ thành thứ tự gói tin bắt buộc cho mọi phiên bản hoặc mọi topology.
+At levels requiring persistence, the corresponding persistence condition must be satisfied **before the SDK receives a success result**. Do not interpret the diagram as a mandatory packet ordering for every version or every topology.
 
-### 7.1. Điều gì xảy ra khi level không thể đạt?
+### 7.1. What happens when a level cannot be reached?
 
-Ví dụ replica offline, đĩa thiếu khả năng phục vụ hoặc cluster đang thay đổi topology. Operation có thể gặp lỗi **durability impossible/not available**, timeout hoặc kết quả ambiguous tùy tình huống.
+For example, a replica is offline, disks lack serving capacity, or the cluster is changing topology. The operation may encounter **durability impossible/not available** errors, timeouts, or ambiguous outcomes depending on the situation.
 
-Điểm cần nhớ: client yêu cầu một level thì không nên kỳ vọng server âm thầm báo thành công ở level yếu hơn chỉ vì có sự cố. Thực tế cần kiểm tra mức hiệu lực tại bucket và loại lỗi SDK.
+Key point: when the client requests a level, it should not expect the server to silently report success at a weaker level just because an incident occurred. In practice, verify the effective level on the bucket and the SDK error type.
 
-### 7.2. Vì sao không dùng code ứng dụng tự “chờ replica”?
+### 7.2. Why not have application code manually "wait for replicas"?
 
-Tự thêm `Thread.sleep(200)` sau mutation không chứng minh replica đã nhận hoặc dữ liệu đã persist. Dùng durability level chính thức để nêu **điều kiện cần đạt**; khi không đáp ứng, nhận lỗi rõ ràng hoặc trạng thái ambiguous cần xử lý, thay vì chờ theo thời gian cảm tính.
+Adding `Thread.sleep(200)` after a mutation does not prove replicas received it or data persisted. Use an official durability level to state **the required condition**; when unmet, receive an explicit error or an ambiguous state to handle, rather than waiting for an arbitrary duration.
 
-## 8. Java SDK: package, enum và các thao tác ghi
+## 8. Java SDK: Package, Enum, and Write Operations
 
-Với Couchbase Java SDK 3.x, `DurabilityLevel` được sử dụng từ package:
+In Couchbase Java SDK 3.x, `DurabilityLevel` is imported from the package:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
 ~~~
 
-Tên các enum value:
+Enum value names:
 
 ~~~java
 DurabilityLevel.NONE
@@ -241,23 +241,23 @@ DurabilityLevel.MAJORITY_AND_PERSIST_TO_ACTIVE
 DurabilityLevel.PERSIST_TO_MAJORITY
 ~~~
 
-Đây là **enum option**, không phải Java annotation dùng để tự động bảo vệ tất cả entity. Mỗi operation hoặc một chính sách cấu hình phù hợp cần nêu rõ mức durability được áp dụng.
+This is an **enum option**, not a Java annotation used to automatically protect every entity. Each operation or an appropriate configuration policy must specify the applied durability level.
 
-### 8.1. Chuẩn bị một Collection
+### 8.1. Preparing a Collection
 
 ~~~java
 import com.couchbase.client.java.Bucket;
 import com.couchbase.client.java.Cluster;
 import com.couchbase.client.java.Collection;
 
-// Giả định Cluster đã cấu hình credentials, TLS và timeout đúng môi trường.
+// Assumes Cluster is already configured with credentials, TLS, and environment timeouts.
 Bucket bucket = cluster.bucket("commerce");
 Collection orders = bucket.scope("sales").collection("orders");
 ~~~
 
-Đoạn này giả định đã có biến `cluster` là `Cluster` được kết nối và keyspace tồn tại. Không tạo `Cluster.connect` mới cho mỗi HTTP request; nên tái sử dụng lifecycle của SDK/Spring.
+This snippet assumes a connected `Cluster` variable `cluster` and an existing keyspace. Do not create a new `Cluster.connect` per HTTP request; reuse the SDK/Spring lifecycle.
 
-### 8.2. `insert` với `MAJORITY`
+### 8.2. `insert` with `MAJORITY`
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -282,9 +282,9 @@ MutationResult inserted = orders.insert(
 System.out.println("CAS = " + inserted.cas());
 ~~~
 
-`insert` có lợi thế cho workflow tạo mới: nếu ID đã tồn tại, thao tác không tùy tiện ghi đè document. Kết hợp ID ổn định với `MAJORITY` giúp vừa kiểm soát duplicate vừa yêu cầu mức xác nhận ghi. **Hai cơ chế giải quyết hai vấn đề khác nhau.**
+`insert` is advantageous for creation workflows: if the ID already exists, the operation will not arbitrarily overwrite the document. Combining a stable ID with `MAJORITY` controls duplicates while requesting the write acknowledgment level. **Two mechanisms solve two different problems.**
 
-### 8.3. `replace` với CAS và `MAJORITY_AND_PERSIST_TO_ACTIVE`
+### 8.3. `replace` with CAS and `MAJORITY_AND_PERSIST_TO_ACTIVE`
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -307,13 +307,13 @@ var result = orders.replace(
 System.out.println(result.cas());
 ~~~
 
-- **CAS** yêu cầu document vẫn đúng phiên bản đã đọc.
-- **Durability** yêu cầu mutation được chấp nhận phải đạt majority và active persistence.
-- **Business validation** vẫn phải kiểm tra phép chuyển trạng thái trước ghi.
+- **CAS** requires that the document still matches the version that was read.
+- **Durability** requires that the accepted mutation achieve majority and active persistence.
+- **Business validation** must still verify the state transition before writing.
 
-Nếu `replace` thất bại vì CAS mismatch, đó là xung đột cập nhật **chứ không phải** bằng chứng cluster không đạt mức durability.
+If `replace` fails due to a CAS mismatch, that is an update conflict—**not** proof that the cluster failed to meet the durability level.
 
-### 8.4. `upsert` với `PERSIST_TO_MAJORITY`
+### 8.4. `upsert` with `PERSIST_TO_MAJORITY`
 
 ~~~java
 import static com.couchbase.client.java.kv.UpsertOptions.upsertOptions;
@@ -333,9 +333,9 @@ checkpoints.upsert(
 );
 ~~~
 
-Ví dụ giả định `checkpoints` là collection đã cấu hình. `upsert` tạo mới hoặc thay body của ID hiện có; nếu dùng cho nghiệp vụ cần ngăn ghi đè, cần CAS/phiên bản hoặc một lệnh phù hợp hơn. Durability cao **không tự biến upsert thành insert-only**.
+This example assumes `checkpoints` is a configured collection. `upsert` creates a new document or replaces the body of an existing ID; if used for business logic that must prevent overwrites, CAS/versioning or a more suitable command is required. High durability **does not automatically turn upsert into insert-only**.
 
-### 8.5. `NONE`: không yêu cầu durability đồng bộ bổ sung
+### 8.5. `NONE`: no extra synchronous durability requested
 
 ~~~java
 import static com.couchbase.client.java.kv.UpsertOptions.upsertOptions;
@@ -348,136 +348,136 @@ cache.upsert(
 );
 ~~~
 
-Thí dụ này giải thích giá trị `NONE`, không khuyến khích lạm dụng để hạ yêu cầu của hệ thống. Nếu bucket có minimum durability level, cần kiểm tra **semantics hiệu lực**; việc truyền `NONE` không được hiểu là có thể vượt qua chính sách tối thiểu của server.
+This example illustrates the `NONE` value, not encouragement to overuse it to lower system requirements. If the bucket has a minimum durability level, verify the **effective semantics**; passing `NONE` must not be understood as bypassing the server's minimum policy.
 
-### 8.6. API mutation khác
+### 8.6. Other mutation APIs
 
-Những API như `remove`, `mutateIn` hoặc asynchronous/reactive variants có thể hỗ trợ durability options theo phiên bản SDK. Không gán mặc định rằng một method/overload luôn có option giống nhau: xem documentation theo **SDK 3.x minor version**, loại thao tác và server compatibility.
+APIs such as `remove`, `mutateIn`, or asynchronous/reactive variants may support durability options depending on the SDK version. Do not assume by default that one method/overload always has the same options: check documentation for your **SDK 3.x minor version**, operation type, and server compatibility.
 
-## 9. DurabilityLevel và chính sách minimum durability của bucket
+## 9. DurabilityLevel and Bucket Minimum Durability Policy
 
-Bên cạnh mức đặt từ operation, một số Couchbase Server/Capella version cho phép thiết lập **minimum durability level** ở bucket. Khi đó lựa chọn hiệu lực có thể bị ràng buộc bởi chính sách tối thiểu.
+Alongside per-operation levels, some Couchbase Server/Capella versions allow setting a **minimum durability level** on a bucket. In that case, the effective choice may be constrained by the minimum policy.
 
 ~~~text
-Ví dụ chính sách thiết kế:
+Example policy design:
 
 Bucket commerce:
-  minimum durability = MAJORITY (giả định)
+  minimum durability = MAJORITY (assumed)
 Order service:
-  insert order   -> yêu cầu MAJORITY
+  insert order   -> requests MAJORITY
 Cache service:
-  upsert cache   -> gửi NONE
+  upsert cache   -> sends NONE
 ~~~
 
-Nếu hai workload có yêu cầu khác nhau nhưng cùng bucket, cần kiểm tra liệu minimum durability có khiến workload cache bị áp mức mạnh hơn hay thao tác có cấu hình không phù hợp. Hành vi xử lý mức không đạt policy phải xác minh theo server/SDK thực tế.
+If two workloads have different requirements yet share a bucket, check whether minimum durability causes the cache workload to receive a stronger level or causes misconfigured operations. How non-compliant levels are handled must be verified against the actual server/SDK.
 
-Không suy đoán rằng mọi request sẽ được “nâng tự động”, hoặc “bị lỗi ngay” trong tất cả version. Điều đúng là: **app code và bucket policy phải được kiểm tra cùng nhau**, không đọc chỉ một bên.
+Do not guess that every request will be "automatically upgraded" or "immediately rejected" across all versions. The right approach is: **app code and bucket policy must be checked together**, rather than reading only one side.
 
-### 9.1. Trách nhiệm giữa ứng dụng và vận hành
+### 9.1. Responsibilities between application and operations
 
-| Quyết định | Thường do ai dẫn dắt? | Cần đối chiếu |
+| Decision | Usually led by whom? | What to cross-check |
 |---|---|---|
-| Mutation nào quan trọng? | Nhóm ứng dụng/product | RPO và chi phí mất dữ liệu |
-| Durability level per-operation | Nhóm ứng dụng | SDK API, bucket policy, latency |
-| Bucket minimum durability | DBA/SRE/platform + ứng dụng | Workload dùng chung, support matrix |
-| Replica count/placement | DBA/SRE | Khả năng hoàn tất majority khi node lỗi |
-| Timeout/alerting | Phối hợp | SLO endpoint, failure scenarios |
+| Which mutations are critical? | Application/product team | RPO and cost of data loss |
+| Per-operation durability level | Application team | SDK API, bucket policy, latency |
+| Bucket minimum durability | DBA/SRE/platform + application | Shared workloads, support matrix |
+| Replica count/placement | DBA/SRE | Ability to complete majority during node loss |
+| Timeouts/alerting | Joint | Endpoint SLOs, failure scenarios |
 
-Một quyết định per-operation có thể không đủ nếu bucket thiếu replica hoặc môi trường không hỗ trợ persistence mode.
+A per-operation decision may be insufficient if the bucket lacks replicas or the environment does not support persistence modes.
 
-## 10. Những giới hạn hỗ trợ phải kiểm tra
+## 10. Support Constraints You Must Verify
 
-`DurabilityLevel` là enum ở SDK nhưng **không đồng nghĩa mọi deployment đều thực hiện được mọi mức**.
+`DurabilityLevel` is an enum in the SDK, but **it does not mean every deployment can execute every level**.
 
-Các điều kiện cần kiểm tra:
+Conditions to verify:
 
-1. **Couchbase Server version:** tính năng synchronous durability có trong phiên bản đang dùng không?
-2. **Java SDK version:** method và overload hiện tại có nhận durability option không?
-3. **Bucket type:** Couchbase bucket có persistence, Ephemeral bucket hoặc loại bucket khác có các khả năng khác nhau.
-4. **Storage engine:** mức persistence yêu cầu phải tương thích với loại storage.
-5. **Replica configuration:** có đủ thành viên theo semantics majority và failure tolerance mục tiêu không?
-6. **Trạng thái cluster:** replica offline, rebalance, disk pressure, network split ảnh hưởng khả năng hoàn tất.
-7. **Tầng framework:** Spring Data/CouchbaseTemplate có truyền durability option hay chỉ dùng default/configured policy?
-8. **Managed deployment:** Capella có những giới hạn/tùy chọn riêng theo loại cluster, cloud, tier và version.
+1. **Couchbase Server version:** is synchronous durability present in the version in use?
+2. **Java SDK version:** do the current method and overload accept durability options?
+3. **Bucket type:** Couchbase buckets with persistence, Ephemeral buckets, or other bucket types have different capabilities.
+4. **Storage engine:** requested persistence levels must be compatible with the storage type.
+5. **Replica configuration:** are there enough members per majority semantics and target fault tolerance?
+6. **Cluster state:** offline replicas, rebalance, disk pressure, and network splits affect completion capability.
+7. **Framework layer:** does Spring Data/`CouchbaseTemplate` pass the durability option or only use default/configured policy?
+8. **Managed deployment:** Capella has specific constraints/options depending on cluster type, cloud, tier, and version.
 
-### 10.1. Bucket không có persistence thông thường
+### 10.1. Buckets without conventional persistence
 
-Không nên đặt một level có yêu cầu persist lên một bucket/engine **không hỗ trợ mốc persistence đó**. Một mức không được hỗ trợ cần được coi là lỗi thiết kế/cấu hình, không cố retry vô hạn.
+Do not apply a level requiring persistence onto a bucket/engine **that does not support that persistence milestone**. An unsupported level should be treated as a design/configuration error rather than retried indefinitely.
 
-Không khẳng định mọi bucket không persist đều từ chối tất cả synchronous durability: từng mức có điều kiện khác nhau. Hãy xác minh support matrix trên môi trường thật.
+Do not claim every non-persistent bucket rejects all synchronous durability: each level has different conditions. Verify the support matrix on the real environment.
 
-### 10.2. Replica thiếu hoặc chưa sẵn sàng
+### 10.2. Missing or unready replicas
 
-Nếu majority chưa thể đạt, mutation yêu cầu level liên quan có thể gặp timeout hoặc lỗi không thể đáp ứng. Đừng âm thầm chuyển sang `NONE` ngay trong incident mà không chấp nhận thay đổi rủi ro mất dữ liệu.
+If majority cannot be reached, mutations requesting the corresponding level may time out or fail as impossible to satisfy. Do not silently switch to `NONE` in the middle of an incident without accepting the change in data-loss risk.
 
-### 10.3. Nâng cấp hoặc di chuyển môi trường
+### 10.3. Environment upgrades or migrations
 
-Khi chuyển từ Couchbase Server tự quản lý sang Capella hoặc nâng cấp server, cần kiểm thử lại những thao tác write quan trọng với **đúng level hiệu lực**, timeouts, replica status và readback.
+When migrating from self-managed Couchbase Server to Capella or upgrading the server, re-test critical write operations with **the exact effective levels**, timeouts, replica status, and readbacks.
 
-Chỉ đổi connection string không chứng minh minimum bucket durability, số replica và tính năng storage đã tương đương môi trường cũ.
+Merely changing a connection string does not prove minimum bucket durability, replica count, and storage capabilities match the old environment.
 
-## 11. Chi phí: durability mạnh hơn làm thay đổi đường ghi
+## 11. Cost: Stronger Durability Changes the Write Path
 
-Synchronous durability có thể khiến mutation chờ nhiều điều kiện hơn trước khi phản hồi. Vì vậy cần đánh giá tác động lên:
+Synchronous durability can cause a mutation to wait for more conditions before responding. Therefore, assess the impact on:
 
-- **Write latency p50/p95/p99**, nhất là khi replica/disk/network chậm.
-- **Throughput** khi có nhiều mutation đồng thời.
-- **Availability của thao tác ghi** khi một thành viên quan trọng không sẵn sàng.
-- **Timeout và retry rate** khi ứng dụng có deadline ngắn hơn thời gian server có thể hoàn tất.
-- **Tải disk/network** với level có persistence ở active hoặc majority.
-- **Tail latency của endpoint** nếu một HTTP request thực hiện nhiều mutation nối tiếp.
+- **Write latency p50/p95/p99**, especially when replicas/disks/networks are slow.
+- **Throughput** under high concurrent mutations.
+- **Write availability** when a critical member is unavailable.
+- **Timeout and retry rates** when the application has a deadline shorter than the time the server can complete in.
+- **Disk/network load** for levels with persistence on active or majority.
+- **Endpoint tail latency** if a single HTTP request performs multiple sequential mutations.
 
 ~~~mermaid
 flowchart LR
-    W["Yêu cầu KV mutation"]
-    D["DurabilityLevel được áp dụng"]
+    W["KV mutation request"]
+    D["Applied DurabilityLevel"]
     N["Replica / network health"]
     P["Persistence / disk I/O"]
     L["Latency + timeout"]
-    R["RPO / khả năng chịu lỗi"]
+    R["RPO / fault tolerance"]
     W --> D
     D --> N --> L
     D --> P --> L
     D --> R
 ~~~
 
-Đây là **quan hệ phụ thuộc**, không phải biểu đồ định lượng. Không thể kết luận một level cụ thể luôn chậm gấp bao nhiêu lần mà không đo workload thật.
+This is a **dependency relationship**, not a quantitative chart. You cannot conclude how many times slower a specific level will always be without measuring real workloads.
 
-### 11.1. Cách benchmark hợp lý
+### 11.1. How to benchmark sensibly
 
-Cần giữ các yếu tố tương đương:
+Keep variables comparable:
 
-| Biến | Ví dụ cần cố định |
+| Variable | Examples to hold constant |
 |---|---|
-| Keyspace | Cùng bucket/scope/collection, cùng chính sách |
-| Document | Kích thước trung bình và phân bố kích thước |
-| Workload | Tỷ lệ insert/upsert/replace/remove, hot key |
-| Topology | Node, replica, failure domain |
-| Tải đồng thời | Request/s và số request in-flight |
-| Network | Ứng dụng cùng vùng và cấu hình |
+| Keyspace | Same bucket/scope/collection, same policies |
+| Documents | Average size and size distribution |
+| Workload | Ratio of insert/upsert/replace/remove, hot keys |
+| Topology | Nodes, replicas, failure domains |
+| Concurrency | Requests/s and in-flight requests |
+| Network | Application in the same region and configuration |
 | SDK | Version, connection reuse, retry policy |
 | SLO | p95/p99 latency, timeout rate, throughput |
 
-Đo `NONE`, `MAJORITY` và persistence levels bằng cùng benchmark rồi **kết hợp kết quả với yêu cầu mất dữ liệu**, không chỉ chọn level có thời gian thấp nhất.
+Measure `NONE`, `MAJORITY`, and persistence levels with the same benchmark and then **combine results with data-loss requirements**, rather than picking whichever level has the lowest latency.
 
-### 11.2. Khi p99 tăng đột biến
+### 11.2. When p99 spikes suddenly
 
-Trước khi thay level:
+Before changing levels:
 
-1. Kiểm tra có node failure/rebalance hoặc replica backlog không.
-2. Đo disk I/O, saturation, CPU/memory, network.
-3. Xác định tăng latency ở mutation có persistence hay mọi operation.
-4. Kiểm tra timeouts/deadlines có quá ngắn.
-5. Kiểm tra concurrency/retry storm của ứng dụng.
-6. Nếu cần đổi level, cùng nghiệp vụ đánh giá RPO/availability mới.
+1. Check for node failure/rebalance or replica backlog.
+2. Measure disk I/O, saturation, CPU/memory, and network.
+3. Identify whether the latency spike hits persistence mutations or all operations.
+4. Check whether timeouts/deadlines are too short.
+5. Check application concurrency/retry storms.
+6. If a level change is needed, evaluate the new RPO/availability together with the business.
 
-## 12. Lỗi xác định và kết quả ambiguous
+## 12. Deterministic Errors and Ambiguous Outcomes
 
-Một trong những nguyên nhân duplicate nghiệp vụ nghiêm trọng là suy diễn:
+One of the most serious causes of business duplicates is the assumption:
 
-> “Client bị timeout, vậy mutation chắc chắn chưa ghi.”
+> "The client timed out, so the mutation definitely was not written."
 
-Điều này sai trong hệ thống phân tán. Server có thể hoàn tất durable write nhưng response bị mất do mạng hoặc deadline của client.
+This is false in distributed systems. The server may complete the durable write while the response is lost due to the network or the client deadline.
 
 ~~~mermaid
 sequenceDiagram
@@ -486,163 +486,163 @@ sequenceDiagram
     participant A as Active Data node
     participant R as Replica
     App->>SDK: insert(orderId, body, MAJORITY)
-    SDK->>A: Mutation KV
+    SDK->>A: KV Mutation
     A->>R: Replicate/confirm
-    R-->>A: Đạt điều kiện
-    Note over A,R: Durable write có thể đã hoàn tất
-    A--xSDK: Response mất do sự cố mạng
+    R-->>A: Condition satisfied
+    Note over A,R: Durable write may have completed
+    A--xSDK: Response lost due to network failure
     SDK-->>App: Timeout / ambiguous outcome
 ~~~
 
-### 12.1. Những nhóm kết quả khác nhau
+### 12.1. Distinct outcome categories
 
-| Kết quả | Điều suy ra được | Hành động ứng dụng |
+| Outcome | What can be inferred | Application action |
 |---|---|---|
-| `MutationResult` success | Operation hoàn tất theo contract và mức hiệu lực | Ghi nhận, tiếp tục workflow |
-| Duplicate ID khi `insert` | Có document cùng ID | Đối chiếu payload/idempotency, không thay ID bừa |
-| CAS mismatch khi `replace` | Phiên bản document đã đổi | Đọc lại và kiểm tra business rule |
-| Durability impossible/unavailable | Level không thể đáp ứng trong tình trạng cụ thể | Ghi nhận, phân tích bucket/replica, phối hợp vận hành |
-| Timeout / durability ambiguous | Không chắc request đã commit hay chưa | Kiểm tra theo ID, reconciliation, retry có điều kiện |
-| Query SQL++ chưa thấy document | Có thể index lag, query/filter sai | Kiểm tra KV và scan consistency, không quy ngay cho durability |
+| `MutationResult` success | Operation completed per contract and effective level | Record, continue workflow |
+| Duplicate ID on `insert` | A document with the same ID exists | Reconcile payload/idempotency; do not blindly swap IDs |
+| CAS mismatch on `replace` | Document version changed | Re-read and check business rules |
+| Durability impossible/unavailable | Level cannot be satisfied in current state | Log, analyze bucket/replicas, coordinate with operations |
+| Timeout / durability ambiguous | Uncertain whether the request committed | Check by ID, reconcile, conditional retry |
+| SQL++ query does not see document yet | Possibly index lag, wrong query/filter | Check KV and scan consistency; do not immediately blame durability |
 
-Tên exception cụ thể ở SDK có thể gồm các nhóm như `DurabilityAmbiguousException`, `DurabilityImpossibleException` hoặc lỗi không hỗ trợ level, tùy phiên bản. **Không viết một catch cho tất cả exception rồi retry vô hạn.**
+Specific SDK exception names may include categories like `DurabilityAmbiguousException`, `DurabilityImpossibleException`, or unsupported-level errors, depending on version. **Do not write a single catch-all exception handler that retries indefinitely.**
 
-### 12.2. Một retry không idempotent nguy hiểm
+### 12.2. A dangerous non-idempotent retry
 
 ~~~text
 POST /checkout (requestId=checkout-abc)
 
-Lần 1:
-  insert("order::random-001") -> server hoàn tất,
-  response bị mất -> client timeout
+Attempt 1:
+  insert("order::random-001") -> server completes,
+  response lost -> client timeout
 
-Lần 2:
+Attempt 2:
   insert("order::random-002") -> success
 
-Kết quả có thể có hai đơn cho cùng một checkout.
+Result may be two orders for the same checkout.
 ~~~
 
-Việc đặt `PERSIST_TO_MAJORITY` **không** ngăn duplicate ở ví dụ trên. Cần ID/idempotency ổn định.
+Setting `PERSIST_TO_MAJORITY` **does not** prevent duplicates in the example above. A stable ID/idempotency is required.
 
-## 13. Idempotency khi ghi với DurabilityLevel
+## 13. Idempotency When Writing with DurabilityLevel
 
-Một thiết kế cơ bản:
+A basic design:
 
 ~~~text
 idempotencyKey = tenantId + "::" + checkoutId
 orderId = "order::" + idempotencyKey
 
-Mọi retry của cùng checkout đều sử dụng orderId đó.
+Every retry of the same checkout uses that orderId.
 ~~~
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request + Idempotency-Key"]
-    B["Tính document ID ổn định"]
-    C["INSERT với DurabilityLevel phù hợp"]
+    A["Receive request + Idempotency-Key"]
+    B["Compute stable document ID"]
+    C["INSERT with appropriate DurabilityLevel"]
     D{"Outcome"}
-    E["Success → trả kết quả"]
-    F["Duplicate → đọc/đối chiếu"]
-    G["Ambiguous → kiểm tra trạng thái"]
-    H{"Document khớp request?"}
-    I["Trả kết quả đã tồn tại"]
-    J["Retry có kiểm soát hoặc chờ reconciliation"]
+    E["Success → return result"]
+    F["Duplicate → read/reconcile"]
+    G["Ambiguous → check state"]
+    H{"Document matches request?"}
+    I["Return existing result"]
+    J["Controlled retry or wait for reconciliation"]
     A --> B --> C --> D
     D -->|"Success"| E
     D -->|"Duplicate"| F
     D -->|"Ambiguous"| G
     F --> H
     G --> H
-    H -->|"Có"| I
-    H -->|"Không/chưa rõ"| J
+    H -->|"Yes"| I
+    H -->|"No/unclear"| J
 ~~~
 
-Một ID ổn định là điều kiện quan trọng nhưng chưa đủ cho mọi hệ thống. Cần thêm:
+A stable ID is an important condition, though not enough for every system. Also needed:
 
-- So sánh **request fingerprint**: cùng key phải ứng với cùng dữ liệu nghiệp vụ.
-- Không tạo ID mới khi xử lý retry cùng một checkout.
-- Không coi một document tồn tại là bằng chứng thanh toán bên ngoài đã hoàn tất.
-- Lưu trạng thái `PENDING/CONFIRMED/FAILED` hoặc workflow tương đương để đối soát nếu cần.
-- Giới hạn retry và có dead-letter/reconciliation cho những request kết quả không xác định.
+- Compare **request fingerprint**: the same key must correspond to the same business data.
+- Do not generate a new ID when retrying the same checkout.
+- Do not treat the existence of a document as proof that external payment has completed.
+- Store `PENDING/CONFIRMED/FAILED` or an equivalent workflow state for reconciliation if needed.
+- Cap retries and maintain a dead-letter/reconciliation path for requests with undetermined outcomes.
 
-### 13.1. Khi retry `replace` với CAS
+### 13.1. When retrying `replace` with CAS
 
-Không thể chỉ lấy CAS mới rồi ghi lại nội dung đã tính từ bản cũ. Cần **đọc lại và tính toán business rule từ trạng thái mới**. Nếu trạng thái đã là `PAID`, có thể trả idempotent success sau khi đối chiếu; nếu trạng thái bất hợp lệ, phải từ chối.
+You cannot simply fetch the new CAS and overwrite with content computed from the old version. You must **re-read and evaluate business rules from the new state**. If the state is already `PAID`, you may return an idempotent success after reconciliation; if the state is invalid, you must reject.
 
-### 13.2. Durability failure có nên tự hạ level?
+### 13.2. Should a durability failure auto-downgrade the level?
 
-Không nên mặc định. Hạ từ `PERSIST_TO_MAJORITY` về `NONE` là một quyết định thay đổi RPO/điều kiện bảo vệ dữ liệu. Chỉ thực hiện khi policy nghiệp vụ và quy trình vận hành cho phép, có metric/ghi nhận rõ ràng.
+Not by default. Downgrading from `PERSIST_TO_MAJORITY` to `NONE` is a decision that changes RPO/data protection guarantees. Only do this when business policy and operational procedures allow it, with clear metrics/logging.
 
-## 14. Synchronous durability và CAS: hai bảo đảm độc lập
+## 14. Synchronous Durability and CAS: Two Independent Guarantees
 
-`CAS` giúp kiểm tra document còn đúng phiên bản mà ứng dụng đã đọc hay không. Durability level giúp kiểm tra mutation **được chấp nhận** có đạt điều kiện replication/persistence hay không.
+`CAS` verifies whether the document is still at the exact version the application read. Durability level verifies whether the **accepted** mutation meets replication/persistence conditions.
 
-| Tình huống | CAS | Durability |
+| Scenario | CAS | Durability |
 |---|---|---|
-| Hai request cùng sửa một order | Phát hiện bản đọc cũ | Không quyết định ai được phép sửa |
-| Active node lỗi ngay sau write | Không bảo vệ dữ liệu tự thân | Level và replica/persistence ảnh hưởng khả năng tồn tại |
-| Cùng ID insert lại sau timeout | `insert`/ID ổn định, đối chiếu | Không giải quyết duplicate bằng durability riêng |
-| Query theo field chưa thấy document | CAS không ép GSI mới ngay | Durability cũng không ép GSI mới ngay |
+| Two requests concurrently modify an order | Detects stale reads | Does not decide who is allowed to edit |
+| Active node fails right after write | Does not protect data by itself | Level and replicas/persistence affect survival |
+| Re-inserting the same ID after timeout | `insert`/stable ID, reconciliation | Durability alone does not solve duplicates |
+| Field query does not see document yet | CAS does not force fresh GSI immediately | Durability also does not force fresh GSI immediately |
 
-Một hệ thống thanh toán có thể cần **cả CAS và durability** vì phải bảo vệ trạng thái nghiệp vụ lẫn trạng thái dữ liệu sau node failure.
+A payment system may need **both CAS and durability** because it must protect both business state and data state after node failures.
 
-## 15. Synchronous durability và transaction nhiều document
+## 15. Synchronous Durability and Multi-Document Transactions
 
-Một KV mutation trên một document có ranh giới nguyên tử của chính nó. Nếu nghiệp vụ phải cập nhật **orders** và **inventory** như một đơn vị, cần cân nhắc **Couchbase Transactions**.
+A single KV mutation on one document has its own atomic boundary. If the business must update **orders** and **inventory** as one unit, consider **Couchbase Transactions**.
 
 ~~~text
-Workflow tạo đơn:
+Order creation workflow:
   - insert order::1001
   - replace inventory::sku-A1
   - insert payment-record::1001
 ~~~
 
-Ba mutation riêng biệt, dù tất cả có level `PERSIST_TO_MAJORITY`, **không tạo thành transaction đa document**. Nếu mutation thứ hai lỗi sau mutation thứ nhất thành công, có thể vẫn tồn tại trạng thái một phần.
+Three separate mutations, even if all use `PERSIST_TO_MAJORITY`, **do not form a multi-document transaction**. If the second mutation fails after the first succeeds, partial state can still exist.
 
-### 15.1. Transaction có cấu hình durability riêng
+### 15.1. Transactions have their own durability configuration
 
-API transaction trong Couchbase SDK có cách cấu hình/tính toán durability và retry theo phiên bản. Không tự thêm operation-level option ngoài transaction rồi suy rằng toàn bộ transaction có cùng contract.
+Transaction APIs in the Couchbase SDK have their own way of configuring/handling durability and retries depending on version. Do not simply add an operation-level option outside a transaction and assume the entire transaction shares that contract.
 
-Cần kiểm tra:
+Verify:
 
-1. Transaction manager/API nào đang được dùng trong Spring Data hoặc Java SDK?
-2. Mức durability hiệu lực của transaction là gì?
-3. Server/bucket có hỗ trợ không?
-4. Callback retry có thể chạy lại bao nhiêu lần, side effects được xử lý thế nào?
-5. Timeout/conflict được chuyển thành trạng thái API nào?
+1. Which transaction manager/API is used in Spring Data or the Java SDK?
+2. What is the effective durability level of the transaction?
+3. Do the server/bucket support it?
+4. How many times can the callback retry, and how are side effects handled?
+5. Which API statuses are timeouts/conflicts mapped to?
 
-### 15.2. Không gọi hệ thống ngoài trong transaction callback
+### 15.2. Do not call external systems inside a transaction callback
 
-Giao dịch Couchbase không tự bao gồm email, Kafka hay payment gateway. Callback có thể được thử lại theo SDK. Hãy dùng idempotency/saga/outbox cho side effect ngoài theo yêu cầu hệ thống.
+Couchbase transactions do not automatically include email, Kafka, or payment gateways. The callback can be retried by the SDK. Use idempotency/saga/outbox patterns for external side effects per system requirements.
 
-**Durability không thay thế atomicity đa document, và transaction không tự tạo backup/DR.**
+**Durability does not replace multi-document atomicity, and transactions do not create backups/DR automatically.**
 
-## 16. Durability và độ mới của SQL++/GSI
+## 16. Durability and SQL++/GSI Freshness
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: insert order::1001 với PERSIST_TO_MAJORITY → success
-T1: SQL++ WHERE status = "PAID" → chưa có order
-T2: Index Service cập nhật GSI
-T3: SQL++ sau đó thấy order
+T0: insert order::1001 with PERSIST_TO_MAJORITY → success
+T1: SQL++ WHERE status = "PAID" → order not present yet
+T2: Index Service updates GSI
+T3: Subsequent SQL++ sees the order
 ~~~
 
-Điều này có thể do **GSI cập nhật bất đồng bộ**, không phải durability thất bại. Đọc KV theo ID qua Data Service không phụ thuộc Index Service để tìm document.
+This can happen due to **asynchronous GSI updates**, not durability failure. KV reads by ID via the Data Service do not depend on the Index Service to locate the document.
 
-### Ba lựa chọn query scan consistency
+### Three query scan consistency options
 
-| Mức query | Khi phù hợp | Liên quan gì tới durability? |
+| Query level | When appropriate | Any relation to durability? |
 |---|---|---|
-| `not_bounded` | Danh sách chấp nhận cập nhật trễ | Không thay đổi điều kiện durable write |
-| `request_plus` | Cần index theo kịp những mutation trước request | Chờ index, **không** tăng durability |
-| `consistentWith(MutationState)` | Cần thấy mutation cụ thể đã biết | Chờ index đạt token, **không** thay sync-write level |
+| `not_bounded` | Lists tolerating delayed updates | Does not change durable write conditions |
+| `request_plus` | Index needs to catch up to mutations prior to request | Waits for index, does **not** increase durability |
+| `consistentWith(MutationState)` | Need to see specific known mutations | Waits for index token, does **not** replace sync-write level |
 
-Vì vậy đừng dùng `request_plus` để bù cho write yếu, hoặc bật durability mạnh chỉ để “fix” một query chưa thấy document vừa ghi.
+So do not use `request_plus` to compensate for weak writes, or turn on strong durability just to "fix" a query that hasn't seen a newly written document yet.
 
-## 17. Durability và TTL: dữ liệu bền vẫn có thể hết hạn
+## 17. Durability and TTL: Durable Data Can Still Expire
 
-`TTL/expiry` là **chính sách vòng đời**. Một session được ghi với `MAJORITY` và TTL 30 phút vẫn sẽ hết hạn theo TTL. Level mạnh không biến session thành dữ liệu vĩnh viễn.
+`TTL/expiry` is a **lifecycle policy**. A session written with `MAJORITY` and a 30-minute TTL will still expire per its TTL. A strong level does not turn a session into permanent data.
 
 ~~~java
 import static com.couchbase.client.java.kv.UpsertOptions.upsertOptions;
@@ -657,19 +657,19 @@ sessions.upsert(
 );
 ~~~
 
-Các điều kiện khác nhau:
+Different concerns:
 
-- `expiry`: document sống bao lâu.
-- `durability`: ghi được xác nhận theo mức nào.
-- `preserveExpiry`/`touch` (khi API hỗ trợ): thay đổi hoặc giữ hạn hết hạn.
-- `CAS`: tránh ghi từ phiên bản đã cũ.
-- Backup/restore: khôi phục dữ liệu độc lập khi có sự cố ngoài phạm vi replica.
+- `expiry`: how long the document lives.
+- `durability`: at what level the write is acknowledged.
+- `preserveExpiry`/`touch` (when API-supported): modifies or preserves expiration.
+- `CAS`: avoids overwriting from a stale version.
+- Backup/restore: independent data recovery for incidents beyond replica scope.
 
-Không dùng durability level thay backup, cũng không dùng trường JSON `expiresAt` thay metadata expiry của Couchbase.
+Do not use durability levels instead of backups, and do not use a JSON `expiresAt` field instead of Couchbase expiry metadata.
 
-## 18. Spring Data Couchbase: repository có tự đặt DurabilityLevel không?
+## 18. Spring Data Couchbase: Does the Repository Set DurabilityLevel Automatically?
 
-Spring Data cung cấp abstraction entity/repository:
+Spring Data provides entity/repository abstractions:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -693,7 +693,7 @@ public class OrderDocument {
     private String status;
     private Long total;
 
-    // Constructors và accessors được lược bỏ.
+    // Constructors and accessors omitted.
 }
 ~~~
 
@@ -709,48 +709,48 @@ public interface OrderRepository
 OrderDocument stored = orderRepository.save(order);
 ~~~
 
-Cần hiểu:
+Understand that:
 
-1. `@Id` phục vụ định danh document.
-2. `@Version` thường được Spring Data Couchbase ánh xạ tới **CAS/optimistic locking**, **không phải durability level**.
-3. `repository.save` không tự cho biết “level đã dùng là `PERSIST_TO_MAJORITY`” chỉ vì trả một entity.
-4. Cấu hình bucket minimum durability, phiên bản Spring Data/SDK và options hiện tại quyết định **mức hiệu lực**.
-5. Nếu cần mức riêng cho một operation, xác định phương thức Spring Data/`CouchbaseTemplate` hoặc Java SDK có hỗ trợ truyền durability option.
+1. `@Id` serves as document identification.
+2. `@Version` is typically mapped by Spring Data Couchbase to **CAS/optimistic locking**, **not durability level**.
+3. `repository.save` does not imply "the level used was `PERSIST_TO_MAJORITY`" just because it returned an entity.
+4. Bucket minimum durability configuration, Spring Data/SDK versions, and current options determine the **effective level**.
+5. If a specific level is needed for an operation, verify which Spring Data/`CouchbaseTemplate` or Java SDK method supports passing a durability option.
 
-### 18.1. Dùng Java SDK cho đường ghi cần option cụ thể
+### 18.1. Using the Java SDK for write paths needing specific options
 
-Một kiến trúc thực dụng:
+A pragmatic architecture:
 
 ~~~text
 OrderRepository / CouchbaseTemplate:
-  - CRUD entity và tìm theo ID
+  - Entity CRUD and lookup by ID
   - Derived queries / SQL++
 
-Java SDK Collection (khi cần):
-  - insert order với DurabilityLevel.MAJORITY
-  - replace order với CAS + MAJORITY_AND_PERSIST_TO_ACTIVE
-  - write checkpoint với PERSIST_TO_MAJORITY
+Java SDK Collection (when needed):
+  - insert order with DurabilityLevel.MAJORITY
+  - replace order with CAS + MAJORITY_AND_PERSIST_TO_ACTIVE
+  - write checkpoint with PERSIST_TO_MAJORITY
 ~~~
 
-Không bắt buộc mọi project dùng SDK trực tiếp; có thể có API/cấu hình Spring Data tương ứng theo phiên bản. Quan trọng là **không tự suy diễn một annotation hoặc property chưa kiểm chứng**.
+Not every project must use the SDK directly; corresponding Spring Data APIs/configurations may exist depending on the version. What matters is **never assuming an unverified annotation or property**.
 
-### 18.2. Cẩn thận khi trộn entity mapping và JSON SDK
+### 18.2. Be careful when mixing entity mapping and SDK JSON
 
-Nếu repository lưu field loại entity hoặc mapping conventions đặc biệt, trực tiếp `upsert` một `JsonObject` không tương đương tuyệt đối với `repository.save`. Hãy kiểm thử:
+If the repository stores entity-typed fields or special mapping conventions, directly calling `upsert` on a `JsonObject` is not strictly equivalent to `repository.save`. Test:
 
 - Document keyspace/id.
-- Trường `_class` hoặc discriminator do framework quản lý khi có.
-- Field conversion, naming, date/time và schemaVersion.
-- CAS và expiry.
-- Truy vấn SQL++ sinh từ repository.
+- `_class` field or framework-managed discriminator, if present.
+- Field conversion, naming, date/time, and schemaVersion.
+- CAS and expiry.
+- Repository-generated SQL++ queries.
 
-Mục tiêu là dùng được durability options mà vẫn giữ **hợp đồng dữ liệu** thống nhất.
+The goal is to leverage durability options while preserving a consistent **data contract**.
 
-## 19. Reactive SDK và DurabilityLevel
+## 19. Reactive SDK and DurabilityLevel
 
-Reactive programming giúp quản lý I/O đồng thời bằng `Mono`/`Flux`, nhưng server vẫn phải thực hiện các điều kiện durability giống nhau.
+Reactive programming helps manage concurrent I/O with `Mono`/`Flux`, yet the server still must enforce the same durability conditions.
 
-Ví dụ định hướng với reactive Java SDK:
+Illustrative example with the reactive Java SDK:
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -766,78 +766,78 @@ Mono<MutationResult> write =
         );
 ~~~
 
-Lệnh chỉ thực hiện khi publisher được subscribe theo cơ chế Reactor. Đoạn ví dụ giả định `orders`, `orderId` và `body` đã được tạo ở phần trước và API tương thích phiên bản SDK.
+The command executes only when the publisher is subscribed to per Reactor mechanics. The snippet assumes `orders`, `orderId`, and `body` were created earlier and the API matches the SDK version.
 
-### 19.1. Resubscription là một mutation mới có thể xảy ra
+### 19.1. Resubscription means a new mutation can happen
 
-Nếu một subscriber timeout và pipeline có `retryWhen(...)`, publisher có side effect có thể được subscribe lại. Nếu mutation trước đã commit nhưng response mất, lần thử lại không được tự nhận định “chưa có order”.
+If a subscriber times out and the pipeline has `retryWhen(...)`, the side-effecting publisher may be re-subscribed. If the prior mutation committed but the response was lost, the retry must not assume "no order exists."
 
-Chiến lược:
+Strategy:
 
-- Dùng ID ổn định và `insert` cho create-once.
-- Phân loại lỗi duplicate, CAS và ambiguous.
-- Hạn chế retry/backoff, có deadline rõ ràng.
-- Đối soát document và trạng thái nghiệp vụ khi cần.
-- Giới hạn concurrency để tránh quá nhiều durable writes đang chờ.
+- Use a stable ID and `insert` for create-once semantics.
+- Classify duplicate, CAS, and ambiguous errors.
+- Limit retries/backoff with a clear deadline.
+- Reconcile document and business state when needed.
+- Bound concurrency to avoid too many pending durable writes.
 
-**Reactive không làm durability mạnh hơn và cũng không khiến write hoàn tất trước khi điều kiện được đáp ứng.**
+**Reactive does not make durability stronger, nor does it cause writes to finish before conditions are met.**
 
-## 20. DurabilityLevel và các mức timeout
+## 20. DurabilityLevel and Timeout Layers
 
-Một thao tác durable write có thể chịu nhiều nguồn deadline:
+A durable write operation can be affected by multiple deadline sources:
 
-- **Timeout phía SDK/operation**.
-- **Thời gian tối đa mà server cho phép để đáp ứng durable write** theo protocol/configuration.
-- **HTTP/API deadline** ở tầng service.
-- **Timeout mạng, proxy và các cơ chế retry**.
-- **Transaction timeout** nếu mutation thuộc transaction.
+- **SDK/operation-side timeout**.
+- **Maximum time allowed by the server to satisfy the durable write** per protocol/configuration.
+- **HTTP/API deadline** at the service layer.
+- **Network, proxy timeouts, and retry mechanisms**.
+- **Transaction timeout** if the mutation belongs to a transaction.
 
-Không nên đặt HTTP deadline ngắn hơn một cách tùy tiện rồi nghĩ rằng server đã hủy mutation ngay khi caller bỏ chờ. Client có thể mất khả năng biết trạng thái cuối.
+Do not arbitrarily set an HTTP deadline shorter and think the server canceled the mutation as soon as the caller stopped waiting. The client may lose visibility into the final state.
 
-### Ví dụ ngân sách độ trễ
+### Example latency budget
 
 ~~~text
-API POST /checkout: SLO p99 < 800 ms (ví dụ minh họa)
+API POST /checkout: SLO p99 < 800 ms (illustrative example)
   validate request:      ~20 ms
   business checks:       ~60 ms
-  durable KV mutation:   cần đo p99 thật
+  durable KV mutation:   must measure real p99
   serialize response:    ~10 ms
-  network + headroom:    phần còn lại
+  network + headroom:    remainder
 ~~~
 
-Đây chỉ là mô hình phân bổ, không phải thông số Couchbase. Cần quan sát request thật, tránh đặt durability timeout giống nhau cho mọi endpoint mà không tính số mutation nối tiếp.
+This is only an allocation model, not Couchbase figures. Observe real requests and avoid setting identical durability timeouts for every endpoint without accounting for sequential mutations.
 
-### Khi có lỗi timeout
+### When a timeout error occurs
 
-1. Ghi nhận operation, level, requestId và latency.
-2. Phân biệt lỗi chắc chắn với ambiguous.
-3. Không tự tạo record mới trước khi xác minh idempotency key.
-4. Nếu cluster đang thiếu replica hoặc disk quá tải, chuyển nhóm vận hành với bằng chứng.
-5. Theo dõi reconciliation sau khi hệ thống phục hồi.
+1. Record operation, level, requestId, and latency.
+2. Distinguish deterministic errors from ambiguous ones.
+3. Do not create a new record before verifying the idempotency key.
+4. If the cluster lacks replicas or disk is overloaded, escalate to operations with evidence.
+5. Track reconciliation after the system recovers.
 
-## 21. Quan sát và cảnh báo ở tầng ứng dụng và cluster
+## 21. Observability and Alerting at Application and Cluster Layers
 
-### 21.1. Metrics phía ứng dụng
+### 21.1. Application-side metrics
 
-- Số mutation theo `DurabilityLevel` và keyspace.
-- Write p50/p95/p99, timeout/ambiguous outcome rate.
-- CAS mismatch, duplicate ID và retry count.
-- Deadline budget còn lại khi caller kết thúc.
-- Số checkout/order chưa xác minh được kết quả sau timeout.
-- Business metrics: đơn trùng, trạng thái không hợp lệ, double charge.
+- Mutation counts by `DurabilityLevel` and keyspace.
+- Write p50/p95/p99, timeout/ambiguous outcome rates.
+- CAS mismatches, duplicate IDs, and retry counts.
+- Remaining deadline budget when caller finishes.
+- Number of checkouts/orders with unverified outcomes after timeout.
+- Business metrics: duplicate orders, invalid states, double charges.
 
-### 21.2. Metrics phía cluster
+### 21.2. Cluster-side metrics
 
 - Data Service health, active/replica vBucket availability.
-- Replica replication health và những tình trạng thiếu redundancy.
-- Disk write latency/IOPS, CPU, memory và network.
+- Replica replication health and under-replicated/missing redundancy states.
+- Disk write latency/IOPS, CPU, memory, and network.
 - Failover, recovery, rebalance, node replacement.
-- Durability-related errors/timeouts khi có telemetry.
-- Backup/restore và DR readiness.
+- Durability-related errors/timeouts where telemetry exists.
+- Backup/restore and DR readiness.
 
-Tên metric, API và nguồn telemetry thực tế tùy Couchbase Server/Capella version. Không suy ra rằng chỉ một metric “cluster healthy” là đủ chứng minh mọi request đã đạt mức durability đã yêu cầu.
+Actual metric names, APIs, and telemetry sources depend on Couchbase Server/Capella version. Do not infer that a single "cluster healthy" metric alone proves every request achieved its requested durability level.
 
-### 21.3. Mẫu structured log
+### 21.3. Structured log template
 
 ~~~text
 timestamp=2026-11-25T03:10:00Z
@@ -853,155 +853,155 @@ elapsedMs=...
 sdkException=...
 ~~~
 
-Không ghi password, session token, payment credentials hoặc document body nhạy cảm. Nếu cần correlation với server, sử dụng context/trace hợp lệ theo SDK và hệ thống log của tổ chức.
+Do not log passwords, session tokens, payment credentials, or sensitive document bodies. If server correlation is needed, use valid context/tracing per the SDK and your organization's logging standards.
 
-## 22. Triage: chọn lỗi nào cần sửa ở code, lỗi nào chuyển vận hành
+## 22. Triage: Which Errors to Fix in Code, Which to Escalate to Operations
 
-| Dấu hiệu | Hướng kiểm tra tại app | Khi cần DBA/SRE |
+| Symptom | Application-side check | When DBA/SRE is needed |
 |---|---|---|
-| `insert` duplicate | ID/idempotency, payload mismatch | Khi nhiều duplicate không giải thích được bởi business traffic |
-| CAS conflict | Concurrent writers, business transition | Nếu contention/hot key gây bão retry |
-| Durability impossible | Level, bucket type, replica constraints | Xác minh topology/replica và khả năng phục vụ |
-| Durability ambiguous | Timeout budget, network, reconciliation | Có sự cố node/network hoặc pending writes lớn |
-| Write p99 tăng khi bật persist | Workload, concurrency, client timeout | Disk/network saturation hoặc replica backlog |
-| KV ghi success, SQL++ chưa thấy | GSI/index lag và scan consistency | Nếu index backlog hoặc node lỗi |
-| Dữ liệu đã hết TTL | Expiry metadata, update làm reset TTL? | Bucket/collection policy bất thường |
-| Dữ liệu không có sau restore | Restore point, RPO | Backup/DR runbook và phạm vi sự cố |
+| `insert` duplicate | ID/idempotency, payload mismatch | When spikes in duplicates cannot be explained by business traffic |
+| CAS conflict | Concurrent writers, business transitions | If hot-key contention triggers retry storms |
+| Durability impossible | Level, bucket type, replica constraints | Verify topology/replicas and serving capability |
+| Durability ambiguous | Timeout budget, network, reconciliation | Node/network issues or high pending writes |
+| Write p99 spikes when persist enabled | Workload, concurrency, client timeout | Disk/network saturation or replica backlog |
+| KV write succeeds, SQL++ doesn't see it | GSI/index lag and scan consistency | If index backlog or node failure |
+| Data past TTL | Expiry metadata, did updates reset TTL? | Abnormal bucket/collection policy |
+| Data missing after restore | Restore point, RPO | Backup/DR runbook and incident scope |
 
-**Không xử lý bằng cách tăng timeout vô hạn**, cũng không giảm durability mà không xem lại RPO. Chỉ tăng tài nguyên khi đã biết bottleneck ở Data/replica/storage/network.
+**Do not resolve this by increasing timeouts indefinitely**, nor by lowering durability without reviewing RPO. Scale resources only after identifying the bottleneck in Data/replicas/storage/network.
 
-## 23. Kiểm thử DurabilityLevel
+## 23. Testing DurabilityLevel
 
-Các test cần chạy trong môi trường **được phép mô phỏng lỗi**, không thực hiện hard failover production chỉ để hoàn thành bài tập.
+Tests must run in an environment **authorized for fault injection**—never perform a production hard failover just to complete an exercise.
 
-| Test | Thiết lập | Kỳ vọng đúng |
+| Test | Setup | Expected behavior |
 |---|---|---|
-| `NONE` | Ghi vào bucket hợp lệ | Operation theo semantics mặc định; không khẳng định majority persist |
-| `MAJORITY` | Replica/topology lành mạnh | Có thể hoàn tất khi đạt majority; đo latency |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Có persistence được hỗ trợ | Xác minh thành công theo level hoặc lỗi có phân loại |
-| `PERSIST_TO_MAJORITY` | Bucket/engine hỗ trợ và đủ bản | Thành công/timeout theo policy; đo disk I/O |
-| Bucket không hỗ trợ level | Cấu hình test không tương thích | Fail rõ ràng, không silent downgrade |
-| Replica tạm không sẵn sàng | Thử trên test cluster có kế hoạch | Lỗi/delay phù hợp; không suy ra success sai |
-| CAS + durability | Hai writer cùng đọc CAS cũ | Xung đột được phát hiện, không ghi đè dữ liệu mới |
-| Timeout ambiguous | Giả lập mất response sau commit | Một idempotency key không tạo hai đơn |
-| SQL++ sau durable write | Query mặc định và request_plus | Phân biệt index freshness với persistence |
-| Reactive retry | Resubscribe pipeline mutation | Không tạo duplicate nhờ ID ổn định |
-| Backup/restore | Khôi phục vào môi trường tách biệt | Đo RPO/RTO, không coi replica là backup |
+| `NONE` | Write to valid bucket | Operation follows default semantics; do not assert majority persistence |
+| `MAJORITY` | Healthy replicas/topology | Can complete when majority is met; measure latency |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Persistence supported | Verify success per level or categorized error |
+| `PERSIST_TO_MAJORITY` | Supported bucket/engine and sufficient copies | Success/timeout per policy; measure disk I/O |
+| Bucket does not support level | Incompatible test config | Fail clearly, no silent downgrade |
+| Replica temporarily unavailable | Run on planned test cluster | Appropriate error/delay; no false success |
+| CAS + durability | Two writers read the same stale CAS | Conflict detected, newer data not overwritten |
+| Ambiguous timeout | Simulate dropped response after commit | One idempotency key does not create two orders |
+| SQL++ after durable write | Default query and `request_plus` | Distinguish index freshness from persistence |
+| Reactive retry | Resubscribe mutation pipeline | No duplicate thanks to stable ID |
+| Backup/restore | Restore into isolated environment | Measure RPO/RTO; do not treat replicas as backups |
 
-### 23.1. Đừng dùng sleep để chứng minh durability
+### 23.1. Do not use sleep to prove durability
 
-Một test kiểu “insert → sleep(500 ms) → query SQL++ → có row” **không chứng minh** đã persist trên đa số node. Nó còn có thể pass/fail do GSI cập nhật bất đồng bộ.
+A test like "insert → sleep(500 ms) → SQL++ query → row exists" **does not prove** persistence across a majority of nodes. It can even pass/fail due to asynchronous GSI updates.
 
-Durability được xác minh trước hết qua **operation contract/result**, hỗ trợ của môi trường và failure testing có kiểm soát.
+Durability is verified primarily through **operation contracts/results**, environment support, and controlled failure testing.
 
-## 24. Tình huống thực tế 1 — tạo đơn nhưng mất replica
+## 24. Real-World Scenario 1 — Creating an Order When a Replica Is Lost
 
-**Bối cảnh:** bucket có một active và một replica cho vBucket của order. API tạo đơn với `MAJORITY`. Một replica không liên lạc được.
+**Context:** a bucket has one active and one replica for the order's vBucket. The API creates orders with `MAJORITY`. The replica becomes unreachable.
 
-Cần hỏi:
+Questions to ask:
 
-1. Điều kiện majority có đạt được khi chỉ active còn phản hồi không?
-2. Nếu SDK nhận lỗi durability, ứng dụng có được trả HTTP 201 không?
-3. Có nên chuyển ngay sang `NONE` để giữ throughput?
-4. Khi cluster phục hồi, những request ambiguous được xử lý thế nào?
+1. Can the majority condition be met when only active is responding?
+2. If the SDK receives a durability error, may the application return HTTP 201?
+3. Should you immediately switch to `NONE` to preserve throughput?
+4. When the cluster recovers, how are ambiguous requests handled?
 
-**Hướng phân tích:** Khi điều kiện yêu cầu không thể đáp ứng, trả success là sai contract. App cần ghi nhận lỗi, đối soát ID và bảo vệ idempotency. Vận hành cần khôi phục replica/capacity. Hạ level là **thay đổi yêu cầu nghiệp vụ**, không phải biện pháp retry mặc định.
+**Analysis:** When the requested condition cannot be satisfied, returning success violates the contract. The app must log the error, reconcile IDs, and protect idempotency. Operations must restore replicas/capacity. Lowering the level is **a business requirement change**, not a default retry tactic.
 
-## 25. Tình huống thực tế 2 — ghi bền nhưng danh sách không thấy
+## 25. Real-World Scenario 2 — Durable Write Succeeds, Yet List View Misses It
 
-**Bối cảnh:** order được ghi `PERSIST_TO_MAJORITY` thành công. Trang danh sách lọc `status="PAID"` qua SQL++ không thấy document mới, nhưng KV `get(id)` thấy.
+**Context:** an order is written with `PERSIST_TO_MAJORITY` successfully. A list page filtering `status="PAID"` via SQL++ does not see the new document, whereas KV `get(id)` finds it.
 
-Đây có thể là **index lag**: GSI cập nhật bất đồng bộ so với Data Service. Chẩn đoán bằng:
+This can be **index lag**: GSI updates asynchronously relative to the Data Service. Diagnose by:
 
-1. Kiểm tra document ID/keyspace và body qua KV.
-2. Kiểm tra SQL++ predicate, quyền và GSI.
-3. Thử query với `request_plus` hoặc `consistentWith(MutationState)` khi hỗ trợ.
-4. Đo Query/Index Service latency, không sửa `DurabilityLevel` chỉ để “làm mới query”.
+1. Checking document ID/keyspace and body via KV.
+2. Checking SQL++ predicates, permissions, and GSI.
+3. Testing queries with `request_plus` or `consistentWith(MutationState)` when supported.
+4. Measuring Query/Index Service latency; do not alter `DurabilityLevel` just to "refresh the query."
 
-**Kết luận:** durability và SQL++ freshness là hai trục khác nhau.
+**Conclusion:** durability and SQL++ freshness are two different axes.
 
-## 26. Tình huống thực tế 3 — thanh toán gọi hai lần
+## 26. Real-World Scenario 3 — Payment Charged Twice
 
-**Bối cảnh:** API thanh toán gửi mutation `PERSIST_TO_MAJORITY`, nhận timeout, sau đó gọi lại payment gateway và insert order mới dưới ID khác.
+**Context:** the payment API sends a `PERSIST_TO_MAJORITY` mutation, receives a timeout, then calls the payment gateway again and inserts a new order under a different ID.
 
-Nguy cơ **double charge** không được giải quyết bởi durability mạnh:
+The **double charge** risk is not solved by strong durability:
 
-- Mutation đầu có thể đã hoàn tất nhưng response thất lạc.
-- Lần retry với ID khác tạo document thứ hai.
-- External payment API không nằm trong transaction Couchbase.
+- The first mutation may have completed while its response was lost.
+- The retry with a different ID created a second document.
+- The external payment API is not inside a Couchbase transaction.
 
-Thiết kế lại:
+Redesign:
 
-1. Dùng idempotency key cố định ở cả order service và payment gateway theo khả năng gateway.
-2. Tách trạng thái order/payment workflow để xác minh.
-3. Dùng ID ổn định, `insert` và đối chiếu duplicate.
-4. Khi kết quả ambiguous, đưa workflow vào reconciliation.
-5. Không phát payment side effect thêm cho tới khi đã có quy tắc retry xác định.
+1. Use a fixed idempotency key in both the order service and the payment gateway as supported by the gateway.
+2. Separate order/payment workflow states for verification.
+3. Use a stable ID, `insert`, and duplicate reconciliation.
+4. When the outcome is ambiguous, route the workflow to reconciliation.
+5. Do not emit additional payment side effects until deterministic retry rules are in place.
 
-## 27. Bài tập thực hành
+## 27. Practice Exercises
 
-### Bài tập A — đọc bảng mức xác nhận
+### Exercise A — Reading the acknowledgment level table
 
-Một mutation `MAJORITY` đã thành công. Có thể kết luận active đã persist không? Nếu mutation `MAJORITY_AND_PERSIST_TO_ACTIVE` thành công, có thể kết luận mọi replica đã persist không? Giải thích.
+A `MAJORITY` mutation succeeded. Can you conclude that active persisted? If a `MAJORITY_AND_PERSIST_TO_ACTIVE` mutation succeeded, can you conclude that all replicas persisted? Explain.
 
-### Bài tập B — tính quorum
+### Exercise B — Calculating quorum
 
-Một vBucket có 1 active và 2 replica. Majority trong mô hình đơn giản là mấy bản? Khi một replica không khả dụng, còn có thể thỏa majority về mặt toán học không? Vì sao vẫn phải kiểm tra trạng thái cluster thực tế?
+A vBucket has 1 active and 2 replicas. What is the majority in the simple model? When one replica becomes unavailable, can majority still be satisfied mathematically? Why must you still check actual cluster state?
 
-### Bài tập C — code Java SDK
+### Exercise C — Java SDK code
 
-Viết `orders.insert(...)` với `DurabilityLevel.MAJORITY` và `orders.replace(...)` có cả CAS + `MAJORITY_AND_PERSIST_TO_ACTIVE`. Giải thích hai tham số bảo vệ hai điều gì khác nhau.
+Write `orders.insert(...)` with `DurabilityLevel.MAJORITY` and `orders.replace(...)` with both CAS + `MAJORITY_AND_PERSIST_TO_ACTIVE`. Explain the two different things the two parameters protect.
 
-### Bài tập D — chọn level theo dữ liệu
+### Exercise D — Choosing levels by data type
 
-Hãy phân tích lựa chọn cho cache giá sản phẩm, session đăng nhập, order confirmed, ledger nghiệp vụ và audit event. Với mỗi loại, nêu RPO, khả năng tái tạo, latency SLO và backup/retention; không chọn chỉ dựa trên tên loại document.
+Analyze choices for product price caches, login sessions, confirmed orders, business ledgers, and audit events. For each, state RPO, regenerability, latency SLO, and backup/retention; do not choose solely from document type names.
 
-### Bài tập E — sai lầm trong retry
+### Exercise E — Retry mistake
 
-Một service gặp timeout, đổi ID rồi `upsert` lần hai. Vì sao có thể tạo hai record? Đề xuất một idempotency key và quy trình đối soát.
+A service hits a timeout, changes the ID, and calls `upsert` a second time. Why can this create two records? Propose an idempotency key and reconciliation process.
 
-### Bài tập F — Spring Data repository
+### Exercise F — Spring Data repository
 
-Lệnh `orderRepository.save(order)` trả về entity. Có đủ cơ sở kết luận `PERSIST_TO_MAJORITY` được áp dụng không? Nêu những điểm cần kiểm tra ở Spring Data version, SDK và bucket policy.
+Calling `orderRepository.save(order)` returns an entity. Is there sufficient basis to conclude `PERSIST_TO_MAJORITY` was applied? List what to check in Spring Data version, SDK, and bucket policy.
 
-### Bài tập G — môi trường không tương thích
+### Exercise G — Incompatible environment
 
-Application yêu cầu `PERSIST_TO_MAJORITY` trên bucket không hỗ trợ persistence tương ứng. Nêu kết quả cần mong đợi và cách xử lý đúng, thay vì retry vô hạn hoặc tự hạ level.
+The application requests `PERSIST_TO_MAJORITY` on a bucket that does not support the corresponding persistence. State the expected result and proper handling, instead of infinite retries or auto-downgrading levels.
 
-### Bài tập H — reactive retry
+### Exercise H — Reactive retry
 
-Vì sao `retryWhen` có thể thực thi lại một mutation có side effect? Làm thế nào phân biệt duplicate, CAS conflict và timeout ambiguous trong một workflow checkout?
+Why can `retryWhen` re-execute a side-effecting mutation? How do you distinguish duplicates, CAS conflicts, and ambiguous timeouts in a checkout workflow?
 
-### Bài tập I — durability vs query consistency
+### Exercise I — Durability vs. query consistency
 
-Một order ghi bền thành công nhưng SQL++ mặc định chưa thấy. Hãy đề xuất đường KV theo ID, `request_plus` hoặc MutationState theo từng nhu cầu UI mà không đổi durability level.
+An order writes durably with success, yet default SQL++ does not see it. Propose KV-by-ID, `request_plus`, or MutationState paths per UI need without changing the durability level.
 
-### Bài tập J — failure drill
+### Exercise J — Failure drill
 
-Thiết kế một test trên cluster thử nghiệm có thể cô lập một replica và đo write p99, timeout, ambiguous outcomes với `MAJORITY`. Nêu điều kiện an toàn, rollback và metric cần quan sát.
+Design a test on a staging cluster that isolates a replica and measures write p99, timeouts, and ambiguous outcomes with `MAJORITY`. Specify safety preconditions, rollback, and metrics to observe.
 
-## 28. Checklist triển khai
+## 28. Implementation Checklist
 
-- [ ] Phân biệt `NONE`, `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE` và `PERSIST_TO_MAJORITY` bằng điều kiện thực tế.
-- [ ] Xác định nghiệp vụ nào cần durability cao dựa trên RPO và chi phí mất dữ liệu.
-- [ ] Kiểm tra SDK/Server/bucket type/storage engine có hỗ trợ level mong muốn.
-- [ ] Đối chiếu minimum durability level ở bucket và option của từng mutation.
-- [ ] Xác nhận số replica, placement, failure domain và khả năng chịu lỗi.
-- [ ] Dùng `insert` + ID ổn định cho nghiệp vụ create-once; không dùng upsert vô điều kiện để che duplicate.
-- [ ] Dùng CAS/`@Version` cho update có cạnh tranh; không xem durability là cách chống lost update.
-- [ ] Dùng transaction khi cần nguyên tử nhiều document; không gọi side effect ngoài transaction callback.
-- [ ] Với timeout ambiguous, có idempotency và reconciliation, không tự giả định write thất bại.
-- [ ] Với reactive, kiểm soát subscribe/retry, concurrency và deadline.
-- [ ] Đo p50/p95/p99, throughput, durability errors, replica/storage health.
-- [ ] Không dùng `Thread.sleep` hay SQL++ query để “chứng minh” mutation đã persist.
-- [ ] Phân biệt durability với TTL, scan consistency và backup/restore.
-- [ ] Không tự hạ durability khi replica lỗi nếu chưa được chấp nhận thay đổi RPO.
-- [ ] Có quy trình kiểm thử failover/recovery trên môi trường được phép và phối hợp DBA/SRE.
+- [ ] Distinguish `NONE`, `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, and `PERSIST_TO_MAJORITY` by actual conditions.
+- [ ] Identify which business flows need high durability based on RPO and cost of data loss.
+- [ ] Verify SDK/Server/bucket type/storage engine support the desired level.
+- [ ] Cross-check bucket minimum durability level against per-mutation options.
+- [ ] Confirm replica count, placement, failure domains, and fault-tolerance capability.
+- [ ] Use `insert` + stable ID for create-once flows; do not use unconditional upsert to mask duplicates.
+- [ ] Use CAS/`@Version` for concurrent updates; do not treat durability as lost-update prevention.
+- [ ] Use transactions when multi-document atomicity is needed; do not call external side effects inside transaction callbacks.
+- [ ] For ambiguous timeouts, implement idempotency and reconciliation; do not assume the write failed.
+- [ ] For reactive flows, control subscribe/retry, concurrency, and deadlines.
+- [ ] Measure p50/p95/p99, throughput, durability errors, and replica/storage health.
+- [ ] Do not use `Thread.sleep` or SQL++ queries to "prove" a mutation persisted.
+- [ ] Distinguish durability from TTL, scan consistency, and backup/restore.
+- [ ] Do not auto-downgrade durability during replica failures without RPO change approval.
+- [ ] Maintain failover/recovery testing procedures in authorized environments in coordination with DBA/SRE.
 
-## 29. Tổng kết
+## 29. Summary
 
-`DurabilityLevel` diễn đạt **điều kiện xác nhận mà một mutation Couchbase yêu cầu**. `NONE` không yêu cầu synchronous durability bổ sung; `MAJORITY` yêu cầu majority acknowledgement; `MAJORITY_AND_PERSIST_TO_ACTIVE` cần thêm active persistence; còn `PERSIST_TO_MAJORITY` yêu cầu persistence theo majority. Khả năng sử dụng và mức hiệu lực phụ thuộc Couchbase Server/Capella, bucket type, storage engine, replica topology, SDK và bucket policy.
+`DurabilityLevel` expresses the **acknowledgment condition requested by a Couchbase mutation**. `NONE` requires no extra synchronous durability; `MAJORITY` requires majority acknowledgment; `MAJORITY_AND_PERSIST_TO_ACTIVE` adds active persistence; and `PERSIST_TO_MAJORITY` requires persistence across a majority. Availability and effective behavior depend on Couchbase Server/Capella, bucket type, storage engine, replica topology, SDK, and bucket policy.
 
-Trong **Spring Data Couchbase**, hãy phân biệt `@Version`/CAS với durability, kiểm tra cấu hình thực tế của repository/`CouchbaseTemplate` và dùng Java SDK option khi cần mức per-operation được hỗ trợ. Một write có durability mạnh vẫn có thể gặp timeout ambiguous; vì vậy **ID ổn định, idempotency, reconciliation, retry đúng loại lỗi và giám sát** là phần không thể thiếu.
+In **Spring Data Couchbase**, distinguish `@Version`/CAS from durability, check the actual configuration of repositories/`CouchbaseTemplate`, and use Java SDK options when supported per-operation levels are needed. Even a strongly durable write can still encounter ambiguous timeouts; therefore **stable IDs, idempotency, reconciliation, error-aware retries, and observability** are essential.
 
-**Chọn DurabilityLevel đúng nghĩa là biết mình đang đợi xác nhận ở đâu, sẵn sàng trả giá latency nào và muốn bảo vệ dữ liệu trước loại lỗi nào** — không phải chỉ thêm một enum vào thao tác ghi rồi coi mọi vấn đề nhất quán, giao dịch và khôi phục đã được giải quyết.
+**Choosing the right DurabilityLevel means knowing where you are waiting for acknowledgment, what latency price you are willing to pay, and which failures you want to protect data against** — not just adding an enum to a write operation and assuming all consistency, transaction, and recovery concerns are solved.

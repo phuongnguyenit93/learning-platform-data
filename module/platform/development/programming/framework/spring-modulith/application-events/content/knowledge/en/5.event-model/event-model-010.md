@@ -1,38 +1,38 @@
-# Nguồn phát sinh sự kiện trong Spring Modulith
+# Event Origin and Source in Spring Modulith
 
-Khi thiết kế hệ thống giao tiếp bằng application events, biết **sự kiện gì đã xảy ra** mới là một nửa của vấn đề. Cần xác định: **sự kiện phát sinh từ đâu, module nào có thẩm quyền xác nhận nó, điều gì kích hoạt nghiệp vụ và khi nào được phép công bố sự kiện?**
+When designing a system communicating via application events, knowing **what event occurred** is only half the problem. You must also determine: **where does the event originate, which module has authority to confirm it, what triggers the business logic, and when is publishing the event permitted?**
 
-Ví dụ, khách hàng gửi request đặt hàng là **nguồn kích hoạt** xử lý, nhưng sự kiện `OrderPlaced` phải do nghiệp vụ đặt hàng thuộc module `orders` xác nhận. Controller, module gửi email hoặc consumer của message broker không nên tự khẳng định rằng đơn hàng đã tạo thành công trước khi `orders` thực sự tạo đơn.
+For example, a customer submitting an order request is the **trigger**, whereas the `OrderPlaced` event must be confirmed by order-placement business logic inside the `orders` module. Neither a controller, an email module, nor a message broker consumer should assert that an order was created successfully before `orders` actually creates it.
 
-Bài học thuộc chương **Mô hình sự kiện** của Spring Modulith Application Events, tập trung vào **nguồn phát sinh (event origin/source)**: nguồn nghiệp vụ, nguồn kích hoạt, điểm publish, transaction, metadata truy vết, adapter nhận thông điệp ngoài, listener, độ tin cậy và kiểm thử.
+This lesson belongs to the **Event Model** chapter of Spring Modulith Application Events and focuses on **event origin/source**: business authority, triggers, publication points, transactions, tracing metadata, adapters receiving external messages, listeners, reliability, and testing.
 
-## 1. Ba lớp nghĩa của “nguồn phát sinh”
+## 1. Three Meanings of "Origin / Source"
 
-Cụm từ *nguồn phát sinh sự kiện* có ba lớp nghĩa cần phân biệt:
+The phrase *event origin* carries three distinct meanings that must be separated:
 
-1. **Nguồn nghiệp vụ (business authority):** module hoặc aggregate có thẩm quyền xác nhận sự thật đã xảy ra.
-2. **Nguồn kích hoạt (trigger):** tác nhân hoặc hoạt động khiến use case bắt đầu, chẳng hạn HTTP request, scheduled job, một application event khác hoặc message từ broker.
-3. **Điểm công bố (publication point):** vị trí trong mã thực hiện `ApplicationEventPublisher.publishEvent(...)` hoặc cơ chế Spring tương đương.
+1. **Business authority:** the module or aggregate authorized to confirm that the fact occurred.
+2. **Trigger:** the actor or action initiating the use case, such as an HTTP request, scheduled job, another application event, or broker message.
+3. **Publication point:** the location in code calling `ApplicationEventPublisher.publishEvent(...)` or an equivalent Spring mechanism.
 
-Các lớp này thường khác nhau trong cùng một use case.
+These layers often differ within a single use case.
 
-| Lớp nghĩa | Ví dụ | Câu hỏi |
+| Layer | Example | Question |
 | --- | --- | --- |
-| Nguồn nghiệp vụ | Module `orders` | Ai có quyền khẳng định đơn đã được đặt? |
-| Nguồn kích hoạt | `POST /orders` | Điều gì khiến nghiệp vụ bắt đầu? |
-| Điểm công bố | `PlaceOrderService` | Mã nào chuyển kết quả thành event? |
-| Hạ tầng phân phối | Spring `ApplicationEventPublisher` | Event đến listener bằng cách nào? |
-| Nơi tiêu thụ | `billing` và `notifications` | Ai cần phản ứng với sự thật đó? |
+| Business authority | `orders` module | Who has authority to assert the order was placed? |
+| Trigger | `POST /orders` | What caused the business logic to start? |
+| Publication point | `PlaceOrderService` | Which code turns the outcome into an event? |
+| Dispatch infrastructure | Spring `ApplicationEventPublisher` | How does the event reach listeners? |
+| Consumers | `billing` and `notifications` | Who needs to react to that fact? |
 
-**Publisher là nơi phát thông báo, không nhất thiết là tác nhân khởi tạo yêu cầu.** HTTP có thể kích hoạt đặt hàng, còn module `orders` vẫn sở hữu sự thật `OrderPlaced`.
+**The publisher is where the announcement is emitted, not necessarily the actor that initiated the request.** HTTP may trigger order placement, yet the `orders` module still owns the `OrderPlaced` fact.
 
-### Nguồn sự kiện khác Event Sourcing
+### Event Origin Differs from Event Sourcing
 
-*Event sourcing* là phương pháp lưu trạng thái bằng chuỗi sự kiện. Ở bài này, nguồn phát sinh là **chủ sở hữu và vị trí phát event nghiệp vụ**. Spring Modulith application events không bắt buộc dùng Event Sourcing: bạn có thể lưu aggregate bằng JPA và phát event sau khi nghiệp vụ chuyển trạng thái hợp lệ.
+*Event sourcing* is a persistence approach that stores state as a sequence of events. In this lesson, event origin refers to **the owner and emission point of a business event**. Spring Modulith application events do not require Event Sourcing: you can persist aggregates with JPA and publish events after valid domain state transitions.
 
-## 2. Nguồn nghiệp vụ là module sở hữu sự thật
+## 2. Business Authority Belongs to the Fact-Owning Module
 
-Xét một ứng dụng bán hàng:
+Consider an e-commerce application:
 
 ```text
 com.example.shop
@@ -56,41 +56,41 @@ com.example.shop
         └── OrderPlacedListener.java
 ```
 
-Theo cách nhận diện mặc định của Spring Modulith, các package con trực tiếp của package ứng dụng là application modules. Package gốc của module là API công khai mặc định; `internal` được giữ làm chi tiết triển khai.
+Under Spring Modulith's default detection, direct subpackages of the application package are application modules. A module's root package forms its default public API; `internal` keeps implementation details hidden.
 
-| Module sở hữu | Trạng thái và quyết định | Event do module phát |
+| Owning Module | State and Decisions | Events Emitted by Module |
 | --- | --- | --- |
-| `orders` | Vòng đời đơn: đặt, hủy, xác nhận | `OrderPlaced`, `OrderCancelled` |
-| `inventory` | Tồn khả dụng, giữ hoặc trả hàng | `StockReserved`, `StockReleased` |
-| `billing` | Hóa đơn và trạng thái chứng từ | `InvoiceIssued` |
-| `notifications` | Trạng thái gửi thông báo | `NotificationSent` khi thực sự cần công bố |
+| `orders` | Order lifecycle: place, cancel, confirm | `OrderPlaced`, `OrderCancelled` |
+| `inventory` | Available stock, reservations, releases | `StockReserved`, `StockReleased` |
+| `billing` | Invoices and billing document status | `InvoiceIssued` |
+| `notifications` | Notification delivery status | `NotificationSent` when publishing is genuinely needed |
 
-Nếu `orders` yêu cầu `inventory` giữ hàng, `orders` **không được tự phát** `StockReserved` chỉ vì đã gửi command. Chỉ `inventory` có đủ quyền và thông tin để quyết định việc giữ hàng thành công hay không.
+If `orders` asks `inventory` to reserve stock, `orders` **must not emit** `StockReserved` itself just because it sent the command. Only `inventory` holds the authority and data to decide whether reservation succeeded.
 
-### Command mô tả ý định; event mô tả sự thật
+### Commands Describe Intent; Events Describe Facts
 
-| Câu nghiệp vụ | Thông điệp | Chủ thể xử lý/xác nhận |
+| Business Statement | Message | Executing / Confirming Party |
 | --- | --- | --- |
-| Hãy tạo đơn hàng | Command `PlaceOrder` | `orders` thực thi |
-| Đơn hàng đã được đặt | Event `OrderPlaced` | `orders` xác nhận |
-| Hãy giữ ba sản phẩm | Command `ReserveStock` | `inventory` thực thi |
-| Ba sản phẩm đã được giữ | Event `StockReserved` | `inventory` xác nhận |
-| Hãy gửi email xác nhận | Command `SendConfirmation` | `notifications` thực thi |
-| Email đã gửi thành công | Event `ConfirmationSent` | `notifications` xác nhận |
+| Create an order | Command `PlaceOrder` | `orders` executes |
+| The order has been placed | Event `OrderPlaced` | `orders` confirms |
+| Reserve three items | Command `ReserveStock` | `inventory` executes |
+| Three items were reserved | Event `StockReserved` | `inventory` confirms |
+| Send confirmation email | Command `SendConfirmation` | `notifications` executes |
+| Email was sent successfully | Event `ConfirmationSent` | `notifications` confirms |
 
-Một command có thể bị từ chối; nhận được command không chứng minh event thành công đã xảy ra.
+A command can be rejected; receiving a command does not prove a success event occurred.
 
-## 3. Một nghiệp vụ có thể có nhiều nguồn kích hoạt
+## 3. One Business Operation Can Have Multiple Triggers
 
-Nhiều đầu vào khác nhau có thể dẫn đến **cùng một use case**:
+Different entry points can feed into **the same use case**:
 
-| Nguồn kích hoạt | Ví dụ | Cách tổ chức hợp lý |
+| Trigger | Example | Sensible Organization |
 | --- | --- | --- |
-| HTTP API | Người dùng nhấn “Đặt hàng” | Controller gọi public/application service của `orders` |
-| Scheduled job | Tự hủy đơn hết hạn | Job gọi use case của `orders` |
-| Message broker | ERP gửi yêu cầu tạo đơn | Adapter xác thực rồi gọi application service của `orders` |
-| Application event | `PaymentCaptured` có thể kích hoạt xác nhận đơn | Listener gọi use case của `orders`, module này quyết định có phát `OrderConfirmed` |
-| CLI/batch | Nhập đơn từ file | Import adapter gọi cùng use case |
+| HTTP API | User clicks "Place Order" | Controller calls `orders`' public/application service |
+| Scheduled job | Auto-cancel expired orders | Job calls `orders`' use case |
+| Message broker | ERP sends order creation request | Adapter validates and calls `orders`' application service |
+| Application event | `PaymentCaptured` triggers order confirmation | Listener calls `orders`' use case; `orders` decides whether to emit `OrderConfirmed` |
+| CLI/batch | Importing orders from a file | Import adapter calls the same use case |
 
 ```mermaid
 flowchart TB
@@ -109,29 +109,29 @@ flowchart TB
     X --> S
     L --> S
     S --> D
-    S -->|Trạng thái hợp lệ| P
+    S -->|Valid state| P
     P --> E
     E -.-> B
     E -.-> N
 ```
 
-**Không nên** để từng controller, scheduled job và message adapter trực tiếp tự phát `OrderPlaced`. Nếu mỗi đầu vào định nghĩa điều kiện thành công khác nhau, cùng một tên event sẽ mang những sự thật mâu thuẫn.
+**Never** let each controller, scheduled job, and message adapter emit `OrderPlaced` directly on its own. If each entry point defines different success conditions, the same event name ends up carrying contradictory truths.
 
-Đặt logic ở một use case thuộc module sở hữu giúp tất cả đường vào dùng chung validation, transaction và quy tắc phát sự kiện.
+Placing logic inside a single use case in the owning module ensures every entry point shares validation, transactions, and event emission rules.
 
-## 4. Chọn điểm công bố event
+## 4. Choosing the Event Publication Point
 
-Ba lựa chọn thường gặp:
+Three common options:
 
-| Vị trí | Khi thích hợp | Điều cần chú ý |
+| Location | When Appropriate | Things to Watch Out For |
 | --- | --- | --- |
-| Domain aggregate ghi nhận domain event | Domain phong phú; sự kiện gắn chặt với invariant | Aggregate nên giữ độc lập khỏi infrastructure Spring |
-| Application service gọi publisher | Luồng use case và transaction cần dễ quan sát | Cần bảo đảm các đường vào dùng cùng service |
-| Adapter chuyển đổi thông điệp ngoài | Hệ thống nhận integration event/command từ bên ngoài | Adapter không nên tự xác nhận domain event chưa qua nghiệp vụ |
+| Domain aggregate records domain events | Rich domain; events tightly tied to invariants | Keep aggregates independent of Spring infrastructure |
+| Application service calls publisher | Use case flow and transactions should stay explicit | Ensure all entry points route through the same service |
+| Adapter converts external messages | System receives external integration events/commands | Adapters must not confirm domain events without business processing |
 
-Trong nhiều dự án Spring Modulith, lựa chọn dễ hiểu là **aggregate quyết định trạng thái, application service quản lý transaction và publisher**.
+In many Spring Modulith projects, a clean choice is **aggregates decide state transitions, while application services manage transactions and publishing**.
 
-### 4.1. Public event dưới dạng record
+### 4.1. Public Event as a Record
 
 ```java
 // com.example.shop.orders.OrderPlaced.java
@@ -148,16 +148,16 @@ public record OrderPlaced(
 ) {}
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `eventId`: định danh một sự kiện đã tạo; giúp tracing/idempotency theo event.
-- `orderId`: khóa nghiệp vụ của aggregate phát sinh.
-- `occurredAt`: thời điểm ghi nhận sự kiện, **không mặc nhiên là thời điểm transaction commit**.
-- `correlationId`: liên kết các hoạt động trong cùng một luồng, nếu ứng dụng có chiến lược truyền/gắn ID nhất quán.
+- `eventId`: identifies one created event; enables per-event tracing/idempotency.
+- `orderId`: business key of the originating aggregate.
+- `occurredAt`: timestamp when the event was recorded, **not automatically the transaction commit time**.
+- `correlationId`: links operations across a flow, assuming a consistent propagation strategy.
 
-Record có trường không gán lại được, thích hợp làm thông điệp giữa các module. Không đưa nguyên JPA entity mutable hoặc entity có lazy relations vào public event.
+Records have non-reassignable fields, making them well suited as cross-module messages. Never put mutable JPA entities or entities with lazy associations into public events.
 
-### 4.2. Application service phát event sau chuyển trạng thái
+### 4.2. Application Service Publishing an Event After State Transition
 
 ```java
 // com.example.shop.orders.PlaceOrder.java
@@ -204,7 +204,7 @@ public class PlaceOrderService {
 
     @Transactional
     public UUID place(PlaceOrder command) {
-        // Order là aggregate của module orders.
+        // Order is an aggregate in the orders module.
         Order order = Order.place(
                 command.customerId(),
                 command.sku(),
@@ -225,24 +225,24 @@ public class PlaceOrderService {
 }
 ```
 
-Ví dụ này dùng `Order` và `OrderRepository` giả định, cần cài đặt trong project thật. Cũng phải cấu hình bean `Clock`, ví dụ `Clock.systemUTC()`, và kiểm tra dữ liệu/validation nghiệp vụ phù hợp.
+This example uses assumed `Order` and `OrderRepository` types that must be implemented in a real project. You must also configure a `Clock` bean, such as `Clock.systemUTC()`, and appropriate business validation.
 
-Luồng có ý nghĩa:
+Meaningful sequence:
 
-1. Caller gửi command, chưa thể khẳng định `OrderPlaced`.
-2. Aggregate `Order` tạo chuyển trạng thái hợp lệ.
-3. Repository đưa thay đổi vào transaction.
-4. Application service phát `OrderPlaced`.
-5. Transaction kết thúc; listener sau commit chỉ chạy khi commit thành công.
+1. Caller submits command; `OrderPlaced` cannot yet be asserted.
+2. The `Order` aggregate performs a valid state transition.
+3. The repository writes the change inside the transaction.
+4. The application service publishes `OrderPlaced`.
+5. The transaction ends; post-commit listeners run only if commit succeeds.
 
-**Lưu ý kỹ thuật:** Trong đoạn mã, `publishEvent(...)` chạy **trước khi transaction commit**. Một `@EventListener` đồng bộ thông thường có thể chạy ngay lúc publish, khi dữ liệu còn chưa commit. Để người nghe chỉ phản ứng với trạng thái đã commit, phải chọn cơ chế listener tương ứng.
+**Technical note:** In this code, `publishEvent(...)` executes **before the transaction commits**. A regular synchronous `@EventListener` may run immediately at publish time while data is still uncommitted. To ensure listeners react only to committed state, choose the appropriate listener mechanism.
 
-### 4.3. Domain aggregate giữ pending events
+### 4.3. Domain Aggregate Holding Pending Events
 
-Một thiết kế domain phong phú có thể để aggregate ghi nhận event tại điểm kiểm tra bất biến:
+A rich domain design can let the aggregate record events right where invariants are checked:
 
 ```java
-// Pseudocode trong domain aggregate Order.
+// Pseudocode inside the Order domain aggregate.
 void confirm() {
     if (!canConfirm()) {
         throw new IllegalStateException("Cannot confirm order");
@@ -252,21 +252,21 @@ void confirm() {
 }
 ```
 
-Application layer hoặc infrastructure sẽ thu thập danh sách pending events rồi publish. Nhờ đó nguồn sự thật vẫn gần domain, trong khi aggregate không cần biết `ApplicationEventPublisher`.
+The application layer or infrastructure then collects pending events and publishes them. That keeps the origin of truth close to the domain while keeping the aggregate unaware of `ApplicationEventPublisher`.
 
-Spring Data cũng cung cấp `@DomainEvents` và `@AfterDomainEventPublication` để công bố và dọn event từ aggregate khi thực hiện những thao tác repository được hỗ trợ. Nếu chọn cơ chế Spring Data, phải hiểu rõ callback nào phát event và tránh **publish thủ công cùng một event thêm lần nữa**, gây trùng lặp.
+Spring Data also provides `@DomainEvents` and `@AfterDomainEventPublication` to publish and clear aggregate-registered events during supported repository operations. If you choose Spring Data's mechanism, understand exactly which callbacks emit events and avoid **manually publishing the same event a second time**, which causes duplicates.
 
-## 5. Nguồn phát sinh và transaction phải nhất quán
+## 5. Event Origin and Transactions Must Be Consistent
 
-Giả sử tạo đơn và phát `OrderPlaced` trong transaction. Nếu transaction rollback, listener của `billing` không được coi đơn đã lưu bền vững.
+Suppose an order is created and `OrderPlaced` is published inside a transaction. If the transaction rolls back, `billing`'s listener must not treat the order as durably persisted.
 
-| Listener | Mốc xử lý điển hình | Hệ quả |
+| Listener | Typical Execution Point | Consequence |
 | --- | --- | --- |
-| `@EventListener` | Mặc định xử lý đồng bộ ngay khi publish | Có thể thấy dữ liệu chưa commit; lỗi listener có thể ảnh hưởng transaction nguồn |
-| `@TransactionalEventListener` | Mặc định `AFTER_COMMIT` | Xử lý sau khi commit thành công; event phát ngoài transaction mặc định không được xử lý |
-| `@ApplicationModuleListener` | Sau commit, bất đồng bộ, trong transaction mới | Thích hợp cho phản ứng của module khác có thể hoàn tất sau |
+| `@EventListener` | Synchronous at publish time by default | Can see uncommitted data; listener errors can affect the source transaction |
+| `@TransactionalEventListener` | Defaults to `AFTER_COMMIT` | Processes after successful commit; events outside transactions do not run by default |
+| `@ApplicationModuleListener` | After commit, asynchronous, in a new transaction | Suitable for other modules' reactions that may complete later |
 
-Ví dụ module `notifications`:
+Example in `notifications`:
 
 ```java
 // com.example.shop.notifications.internal.OrderNotificationListener.java
@@ -295,7 +295,7 @@ class OrderNotificationListener {
 }
 ```
 
-`NotificationService.sendConfirmationOnce(...)` là implementation nghiệp vụ giả định của module thông báo, cần bảo vệ chống gửi trùng và chịu trách nhiệm lưu trạng thái gửi.
+`NotificationService.sendConfirmationOnce(...)` is an assumed business implementation in the notifications module that must protect against duplicate sends and persist delivery status.
 
 ```mermaid
 sequenceDiagram
@@ -305,36 +305,36 @@ sequenceDiagram
     participant P as ApplicationEventPublisher
     participant N as notifications Listener
     U->>A: PlaceOrder
-    A->>DB: Lưu Order trong transaction
+    A->>DB: Save Order in transaction
     A->>P: publishEvent(OrderPlaced)
-    Note over A,P: Event công bố trước commit
-    alt Commit thành công
+    Note over A,P: Event published before commit
+    alt Commit succeeds
         A->>DB: Commit
         P-->>N: Trigger AFTER_COMMIT
-        N->>N: Gửi xác nhận trong xử lý riêng
+        N->>N: Send confirmation in separate processing
     else Rollback
         A->>DB: Rollback
-        Note over P,N: Listener AFTER_COMMIT không chạy
+        Note over P,N: AFTER_COMMIT listener does not run
     end
 ```
 
-Sơ đồ mô tả lifecycle chứ không bảo đảm thứ tự tuyệt đối giữa HTTP response và listener bất đồng bộ.
+The diagram depicts lifecycle semantics rather than guaranteeing strict ordering between the HTTP response and the asynchronous listener.
 
-**Hai điểm dễ sai:**
+**Two common pitfalls:**
 
-- Ghi `occurredAt` trước commit **không biến timestamp thành bằng chứng commit**. Nếu cần thời điểm commit thực tế, phải thiết kế riêng.
-- `@TransactionalEventListener` mặc định phụ thuộc transaction đang hoạt động. Nếu publish ngoài transaction, listener thường không chạy trừ khi bật `fallbackExecution`. Self-invocation đi vòng Spring proxy cũng có thể làm `@Transactional` không có hiệu lực như mong đợi.
+- Recording `occurredAt` before commit **does not turn that timestamp into proof of commit**. If you need the actual commit time, design for it separately.
+- `@TransactionalEventListener` by default requires an active transaction. If published outside a transaction, the listener normally does not run unless `fallbackExecution` is enabled. Self-invocation bypassing the Spring proxy can also stop `@Transactional` from taking effect as expected.
 
-## 6. Một event khác có thể kích hoạt nguồn nghiệp vụ mới
+## 6. One Event Can Trigger a New Business Origin
 
-Phản ứng với một sự kiện có thể khiến module nhận thực hiện nghiệp vụ riêng và tạo ra một sự kiện mới.
+Reacting to an event can lead the receiving module to execute its own business logic and produce a new event.
 
-Ví dụ:
+For example:
 
-1. `orders` phát `OrderPlaced` sau khi đặt hàng.
-2. `billing` nghe `OrderPlaced` rồi phát hành hóa đơn.
-3. Khi hóa đơn phát hành thành công, `billing` phát `InvoiceIssued`.
-4. `notifications` nghe `InvoiceIssued` và gửi email hóa đơn.
+1. `orders` publishes `OrderPlaced` after order placement.
+2. `billing` listens to `OrderPlaced` and issues an invoice.
+3. Once the invoice is issued, `billing` publishes `InvoiceIssued`.
+4. `notifications` listens to `InvoiceIssued` and sends the invoice email.
 
 ```mermaid
 flowchart LR
@@ -343,10 +343,10 @@ flowchart LR
     BS -->|InvoiceIssued| NL[notifications listener]
 ```
 
-**Nguồn nghiệp vụ của `InvoiceIssued` là `billing`**, dù yêu cầu ban đầu đến từ thao tác đặt hàng. Để biết mối quan hệ nhân quả, có thể truyền metadata:
+**The business origin of `InvoiceIssued` is `billing`**, even though the initial trigger came from placing an order. To trace causal relationships, propagate metadata:
 
-- **Correlation ID:** định danh chung cho toàn bộ chuỗi nghiệp vụ.
-- **Causation ID:** trỏ đến command/event trực tiếp gây ra event tiếp theo.
+- **Correlation ID:** shared identifier across the entire business chain.
+- **Causation ID:** points to the command/event that directly caused the next event.
 
 ```text
 HTTP PlaceOrder, correlationId=C-100
@@ -357,111 +357,111 @@ HTTP PlaceOrder, correlationId=C-100
          causationId=E-2, correlationId=C-100
 ```
 
-Đây là **quy ước ứng dụng**; Spring Modulith không tự tạo các field `causationId`/`correlationId` trong mọi record event. Ứng dụng phải định nghĩa và truyền chúng nếu cần.
+This is an **application convention**; Spring Modulith does not automatically add `causationId`/`correlationId` fields to every event record. Applications define and propagate them as needed.
 
-### Chặn event loop
+### Preventing Event Loops
 
-Một anti-pattern là listener nhận `OrderPlaced` rồi phát `OrderPlaced` thêm lần nữa, hoặc `orders`/`billing` phát qua lại sự kiện khi không có chuyển trạng thái thực. Hậu quả là vòng lặp, retry vô hạn hoặc tạo dữ liệu trùng.
+An anti-pattern is a listener receiving `OrderPlaced` and publishing `OrderPlaced` again, or `orders`/`billing` bouncing events back and forth without real state changes. That causes infinite loops, endless retries, or duplicate data.
 
-Khi nhận event, chỉ publish event tiếp nếu:
+When handling an event, emit a follow-up event only if:
 
-1. Use case của module nhận thực sự đã thay đổi trạng thái đúng nghĩa.
-2. Sự kiện mới thuộc quyền xác nhận của module nhận.
-3. Handler có quy tắc idempotency và không phát lại cùng sự thật khi trạng thái đã hoàn tất.
+1. The receiving module's use case genuinely performed a meaningful state transition.
+2. The new event falls under the receiving module's confirmation authority.
+3. The handler enforces idempotency rules and never re-emits the same fact when the state is already complete.
 
-## 7. Nguồn bên ngoài: adapter chỉ là điểm vào
+## 7. External Sources: An Adapter Is Only an Entry Point
 
-Giả sử cổng thanh toán gửi webhook `payment_succeeded`. Đây là thông báo của hệ thống ngoài, không tự động đồng nghĩa hệ thống nội bộ đã ghi nhận thanh toán hợp lệ.
+Suppose a payment gateway sends a `payment_succeeded` webhook. That is an external system notification; it does not automatically mean the internal system has recorded a valid payment.
 
-Phải phân biệt:
+Distinguish:
 
-- **External event:** nhà cung cấp báo giao dịch thành công theo hợp đồng của họ.
-- **Internal domain event:** module `payments` đã xác thực message, kiểm tra giao dịch và cập nhật trạng thái hợp lệ, sau đó có thể phát `PaymentRecorded`.
+- **External event:** provider reporting transaction success under its own contract.
+- **Internal domain event:** `payments` module validated the message, verified the transaction, updated valid state, and then emitted `PaymentRecorded`.
 
 ```mermaid
 flowchart LR
     W[Payment Webhook] --> A[payments adapter]
-    A --> V[Kiểm tra chữ ký và trùng lặp]
+    A --> V[Verify signature and duplicates]
     V --> S[payments application service]
-    S --> D[Cập nhật trạng thái hợp lệ]
+    S --> D[Update valid state]
     D --> E[PaymentRecorded]
     E --> O[orders listener]
 ```
 
-Adapter cần áp dụng xác thực chữ ký, đối chiếu mã giao dịch, chống message trùng, xử lý message đến sai thứ tự theo hợp đồng nhà cung cấp. Module `payments` mới sở hữu sự thật về trạng thái nội bộ của thanh toán.
+The adapter must verify signatures, reconcile transaction IDs, deduplicate messages, and handle out-of-order arrivals per the provider's contract. Only `payments` owns the truth about internal payment state.
 
-Nếu một ứng dụng chỉ chuyển tiếp external event mà không thay đổi nghiệp vụ, nên đặt tên sự kiện thể hiện đúng nguồn như `ProviderPaymentSucceeded`, tránh gán ngữ nghĩa “đã hạch toán nội bộ” khi hệ thống chưa thực hiện.
+If an application merely forwards an external event without business processing, name the event accurately after its origin—such as `ProviderPaymentSucceeded`—to avoid implying "internally accounted for" when no internal validation occurred.
 
-## 8. Metadata giúp truy vết nguồn phát sinh
+## 8. Metadata Helps Trace Event Origins
 
-Các trường thường hữu ích:
+Commonly useful fields:
 
-| Metadata | Ý nghĩa | Ghi chú |
+| Metadata | Meaning | Notes |
 | --- | --- | --- |
-| `eventId` | ID của một event | Tạo một lần khi sự kiện hình thành |
-| `aggregateId`/`orderId` | Đối tượng nghiệp vụ liên quan | Dùng khóa ổn định |
-| `eventType` | Loại sự kiện | Thường có thể suy từ class |
-| `occurredAt` | Thời điểm sự kiện được ghi nhận | Có thể dùng `Clock` để test |
-| `sourceModule` | Module phát event | Không bắt buộc nếu kiểu event đã rõ |
-| `correlationId` | Liên kết chuỗi tác vụ | Cần quy ước truyền xuyên adapter/listener |
-| `causationId` | Event/command trực tiếp dẫn đến event mới | Hữu ích trong tracing |
-| `schemaVersion` | Phiên bản hợp đồng dữ liệu | Đặc biệt hữu ích khi externalize event |
+| `eventId` | ID of a single event | Generated once when the event is formed |
+| `aggregateId`/`orderId` | Related business entity | Use a stable key |
+| `eventType` | Event category | Often inferable from the class |
+| `occurredAt` | Timestamp when the event was recorded | Can use `Clock` for testing |
+| `sourceModule` | Module emitting the event | Optional when the event type makes it clear |
+| `correlationId` | Links a chain of operations | Requires propagation convention across adapters/listeners |
+| `causationId` | Event/command directly causing a new event | Helpful in tracing |
+| `schemaVersion` | Data contract version | Especially useful when externalizing events |
 
-Không nên đưa nguyên `HttpServletRequest`, `SecurityContext`, `EntityManager` hoặc entity có lazy relationships vào public event. Các đối tượng này gắn với thread/transaction và dễ không còn hợp lệ khi listener chạy bất đồng bộ.
+Never place raw `HttpServletRequest`, `SecurityContext`, `EntityManager`, or entities with lazy relationships inside public events. Those objects are tied to threads/transactions and often become invalid when listeners run asynchronously.
 
-Tên field `sourceModule="orders"` không tự chứng minh `orders` đã kiểm tra đúng invariant. **Nguồn nghiệp vụ được bảo đảm bằng kiến trúc và use case**, metadata phục vụ quan sát.
+Setting `sourceModule="orders"` does not by itself prove `orders` checked invariants properly. **Business authority is enforced by architecture and use cases**; metadata supports observability.
 
-## 9. Nguồn hợp lệ chưa bảo đảm giao sự kiện tin cậy
+## 9. A Valid Origin Alone Does Not Guarantee Reliable Delivery
 
-Cần phân biệt bốn giai đoạn:
+Distinguish four stages:
 
-1. **Hình thành:** module sở hữu ghi nhận `OrderPlaced`.
-2. **Publish:** `ApplicationEventPublisher` phát event vào Spring.
-3. **Xử lý:** listener của từng module phản ứng và thực hiện nghiệp vụ riêng.
-4. **Theo dõi/khôi phục:** ghi nhận publication còn chờ, thành công hoặc cần resubmit.
+1. **Formation:** the owning module records `OrderPlaced`.
+2. **Publish:** `ApplicationEventPublisher` dispatches the event inside Spring.
+3. **Processing:** each module's listener reacts and runs its own business logic.
+4. **Tracking/recovery:** recording pending, succeeded, or resubmittable publications.
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi publication tới transactional listeners khi có cấu hình lưu trữ phù hợp (như JDBC, JPA hoặc MongoDB). Registry hỗ trợ xác định event chưa hoàn tất và cơ chế phục hồi/resubmit theo chính sách ứng dụng.
+Spring Modulith provides the **Event Publication Registry** to track publications to transactional listeners when an appropriate persistence store (such as JDBC, JPA, or MongoDB) is configured. The registry helps identify incomplete events and supports recovery/resubmission according to application policy.
 
-| Câu hỏi | Trách nhiệm |
+| Question | Responsibility |
 | --- | --- |
-| Đơn thật sự được đặt chưa? | `orders` và transaction nguồn |
-| Event đã phải gửi đến listener nào? | Hạ tầng application events/registry đã cấu hình |
-| Hóa đơn đã tạo xong chưa? | `billing` và side effect của nó |
-| Event được giao hai lần thì sao? | Listener phải có idempotency |
-| Publication chưa hoàn tất được xử lý ra sao? | Chính sách vận hành/recovery của ứng dụng |
+| Was the order really placed? | `orders` and the source transaction |
+| Which listeners were targeted? | Configured application events/registry infrastructure |
+| Has the invoice been created? | `billing` and its side effects |
+| What if the event is delivered twice? | Listeners must be idempotent |
+| How are incomplete publications handled? | Application operational/recovery policies |
 
-Registry không tự tạo bảo đảm **exactly once** cho các tác vụ ngoài database, không làm listener idempotent và cũng không tự chuyển application event thành Kafka/RabbitMQ message. Muốn externalize event ra broker cần thiết kế tích hợp và hợp đồng dữ liệu tương ứng.
+The registry does not automatically provide **exactly-once** guarantees for external non-DB tasks, make listeners idempotent, or automatically send application events to Kafka/RabbitMQ. Externalizing events to a broker requires designing the corresponding integration adapter and data contract.
 
-### Idempotency ở cả nguồn và người nhận
+### Idempotency at Both Origin and Receiver
 
-- **Nguồn:** nếu cùng request nghiệp vụ được gọi lại với idempotency key, cần tránh tạo chuyển trạng thái và event nghiệp vụ trùng khi hợp đồng yêu cầu.
-- **Người nhận:** event được giao lại do retry/resubmit phải không gây side effect lặp; ví dụ `billing` có unique constraint theo `orderId`.
-- **Hạ tầng:** ghi nhận publication và hỗ trợ khôi phục, nhưng không thay thế kiểm tra nghiệp vụ của hai đầu.
+- **Origin:** if the same business request arrives again with an idempotency key, avoid duplicating state transitions and business events when the contract requires it.
+- **Receiver:** redelivered events from retries/resubmissions must not cause duplicate side effects; for example, `billing` maintains a unique constraint on `orderId`.
+- **Infrastructure:** records publications and aids recovery, without replacing business checks on either side.
 
-`eventId` duy nhất không tự làm xử lý idempotent. Listener phải có cơ chế ghi nhận/đối chiếu khóa phù hợp và chống race condition bằng transaction, unique constraint hoặc dịch vụ ngoài có hỗ trợ idempotency.
+A unique `eventId` does not automatically make processing idempotent. Listeners must record/check deduplication keys and prevent race conditions using transactions, unique constraints, or external idempotency support.
 
-## 10. Những cách phát sai nguồn
+## 10. Wrong-Origin Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Controller phát `OrderPlaced` trước khi gọi service | Chưa có bằng chứng tạo đơn thành công | Controller gọi use case; module `orders` phát event khi hợp lệ |
-| `notifications` tự phát `OrderPlaced` cho `billing` | Không đúng module sở hữu sự thật | `orders` phát; consumer tự xử lý hệ quả |
-| Cả HTTP, batch và webhook tự publish | Mỗi đường vào có quy tắc phát khác nhau | Dồn nghiệp vụ về application service |
-| Listener đồng bộ xử lý side effect trước khi commit | Có thể chạy trên trạng thái chưa commit hoặc làm rollback nguồn | Chọn transactional listener sau commit khi thích hợp |
-| Vừa dùng `@DomainEvents` vừa publish thủ công cùng event | Có thể phát trùng một sự kiện | Chọn một chiến lược phát, kiểm tra số lần |
-| Webhook ngoài trực tiếp phát domain event nội bộ chưa kiểm chứng | Có thể bị giả mạo, sai trạng thái, trùng message | Xác thực, đối chiếu rồi gọi module sở hữu |
-| Event mang JPA entity mutable | Coupling nội bộ, lỗi lazy loading sau transaction | Immutable event/DTO công khai |
-| Nghe event rồi phát lại event vô điều kiện | Vòng lặp và trùng side effect | Chỉ phát khi có chuyển trạng thái mới |
-| Cho rằng có registry thì không bao giờ nhận lại event | Retry có thể giao lại | Idempotency và unique constraint |
-| Coi `occurredAt` là thời điểm commit | Diễn giải sai timestamp | Mô tả rõ nghĩa thời gian trong hợp đồng |
+| Controller emits `OrderPlaced` before calling service | No proof order creation succeeded | Controller calls the use case; `orders` emits when valid |
+| `notifications` emits `OrderPlaced` for `billing` | Wrong module owning the fact | `orders` emits; consumers handle their own consequences |
+| HTTP, batch, and webhook each publish separately | Entry points enforce inconsistent emission rules | Centralize logic in the application service |
+| Sync listener runs side effects before commit | Can act on uncommitted state or roll back the source | Choose post-commit transactional listeners where appropriate |
+| Using both `@DomainEvents` and manual publish for one event | Risk of emitting duplicates | Pick one emission strategy and assert emission counts |
+| External webhook directly emits unverified internal domain events | Vulnerable to spoofing, invalid state, duplicate messages | Authenticate, reconcile, then invoke the owning module |
+| Event holds a mutable JPA entity | Internal coupling, post-transaction lazy-loading errors | Use immutable public events/DTOs |
+| Listening and unconditionally re-emitting the event | Loops and duplicate side effects | Emit only on new state transitions |
+| Assuming the registry prevents redelivery | Retries can still redeliver events | Enforce idempotency and unique constraints |
+| Treating `occurredAt` as commit time | Misinterprets timestamps | Clarify time semantics in the contract |
 
-Tiêu chí tốt để kiểm tra mô hình sự kiện: **“Nếu listener nhìn thấy event này, nó được phép tin điều gì đã xảy ra?”** Câu trả lời phải dựa trên module sở hữu và lifecycle transaction, không chỉ trên tên class.
+A great sanity check for any event model: **"If a listener sees this event, what is it entitled to believe happened?"** The answer must rest on the owning module and transaction lifecycle, not just the class name.
 
-## 11. Kiểm thử đúng nguồn và thời điểm phát
+## 11. Testing Accurate Origin and Emission Timing
 
-Kiểm thử cần chứng minh **đúng điều kiện, đúng event, đúng số lần và đúng module sở hữu**, ngoài việc kiểm tra publisher có được gọi.
+Tests must prove **the right condition, right event, right count, and right owning module**, beyond merely checking that a publisher was called.
 
-### 11.1. Xác minh event công bố bằng Spring Modulith
+### 11.1. Verifying Published Events with Spring Modulith
 
 ```java
 package com.example.shop.orders;
@@ -493,22 +493,22 @@ class PlaceOrderEventsTest {
 }
 ```
 
-Ví dụ giả định đã có public API `Orders.place(PlaceOrder)`, persistence test phù hợp và dữ liệu hợp lệ. Test chứng minh **publisher đã phát đúng event**, chưa chứng minh listener `AFTER_COMMIT` đã hoàn tất. Nếu test transaction được rollback sau test, việc ghi nhận bởi `PublishedEvents` cũng không đồng nghĩa event được xử lý sau commit.
+The example assumes a public `Orders.place(PlaceOrder)` API, proper test persistence, and valid test data. The test proves **the publisher emitted the right event**; it does not prove `AFTER_COMMIT` listeners finished. If the test transaction rolls back after the test, `PublishedEvents` observing the event also does not mean post-commit processing occurred.
 
-### 11.2. Các ca lỗi cần kiểm tra
+### 11.2. Failure Cases to Test
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| `PlaceOrder` sai dữ liệu hoặc bị từ chối | Không tạo `OrderPlaced` |
-| Transaction lưu đơn rollback | Listener `AFTER_COMMIT` không thực hiện side effect |
-| HTTP và batch cùng gọi nghiệp vụ | Hai đường vào đều áp dụng cùng quy tắc use case |
-| Command có idempotency key bị gọi lặp | Không tạo cùng chuyển trạng thái hai lần theo hợp đồng |
-| Listener fail và event được retry | Không tạo hai hóa đơn hoặc hai thông báo |
-| `billing` nhận `OrderPlaced` nhưng phát hành hóa đơn thất bại | Không phát `InvoiceIssued` khi hóa đơn chưa phát hành |
-| Webhook sai chữ ký hoặc trùng | Không xác nhận domain event nội bộ sai |
-| Sự kiện có correlation/causation | Có thể truy lại luồng event trước và sau |
+| `PlaceOrder` has invalid data or is rejected | `OrderPlaced` is not created |
+| Order-saving transaction rolls back | `AFTER_COMMIT` listener produces no side effects |
+| HTTP and batch both invoke the operation | Both entry points enforce the exact same use-case rules |
+| Command with idempotency key called repeatedly | Does not produce the same state transition twice per contract |
+| Listener fails and event is retried | Does not create two invoices or two notifications |
+| `billing` receives `OrderPlaced` but invoicing fails | Does not emit `InvoiceIssued` when no invoice was issued |
+| Webhook has invalid signature or is duplicated | Does not confirm erroneous internal domain events |
+| Events carry correlation/causation | Can trace upstream and downstream event chains |
 
-### 11.3. Kiểm tra boundary
+### 11.3. Checking Boundaries
 
 ```java
 package com.example.shop;
@@ -525,20 +525,20 @@ class ModuleStructureTest {
 }
 ```
 
-`verify()` kiểm tra những ràng buộc cấu trúc được Spring Modulith hỗ trợ, ví dụ import package nội bộ hoặc phụ thuộc vòng. Nó không tự chứng minh `OrderPlaced` xuất phát từ use case hợp lệ, hay listener được xử lý sau commit; các điều này cần test hành vi/transaction.
+`verify()` checks structural constraints supported by Spring Modulith, such as internal package imports or dependency cycles. It does not by itself prove `OrderPlaced` originated from a valid use case or that listeners run after commit; those require behavioral/transaction tests.
 
-## 12. Quan sát nguồn sự kiện lúc vận hành
+## 12. Observing Event Origins in Production
 
-Khi người dùng báo “đơn đã tạo mà chưa có hóa đơn”, hệ thống cần trả lời:
+When a user reports "my order was created, where is the invoice?", the system must answer:
 
-- Event nào khởi đầu luồng? `eventId` là gì?
-- Module nào công bố sự kiện và aggregate nào thay đổi?
-- Event được tạo lúc nào? Transaction nguồn đã commit chưa?
-- Listener nào hoàn thành, lỗi hoặc đang chờ retry?
-- `correlationId` và `causationId` liên quan đến event nào?
-- Side effect như ghi hóa đơn/email đã xảy ra lần nào chưa?
+- Which event started the flow? What is its `eventId`?
+- Which module published it and which aggregate changed?
+- When was the event created? Did the source transaction commit?
+- Which listeners succeeded, failed, or are awaiting retry?
+- Which events share the `correlationId` and `causationId`?
+- Have side effects like invoicing or emailing happened yet?
 
-Ví dụ log có cấu trúc **minh họa** (không phải schema mặc định của Spring Modulith):
+**Illustrative** structured log example (not a default Spring Modulith schema):
 
 ```json
 {
@@ -553,42 +553,42 @@ Ví dụ log có cấu trúc **minh họa** (không phải schema mặc định 
 }
 ```
 
-Cần phân biệt `processingStatus` của **listener** với trạng thái nghiệp vụ nguồn: `OrderPlaced` vẫn có thể là sự thật đã commit dù listener của `billing` đang lỗi. Không đưa toàn bộ payload khách hàng hoặc dữ liệu nhạy cảm vào log; chỉ ghi các ID và trường cần thiết cho vận hành.
+Distinguish the **listener's** `processingStatus` from source business state: `OrderPlaced` can remain a committed fact even while `billing`'s listener is failing. Never dump full customer payloads or sensitive data into logs; record only the IDs and fields needed for operations.
 
-Nếu dùng Event Publication Registry, theo dõi publication chưa hoàn thành, cảnh báo tồn đọng và thiết kế quy trình resubmit phù hợp với cấu hình lưu trữ/version framework. Registry bổ trợ cho logging, metrics và tracing, không thay thế chúng.
+When using the Event Publication Registry, monitor incomplete publications, alert on backlogs, and design resubmission procedures matching your storage configuration and framework version. The registry complements logging, metrics, and tracing rather than replacing them.
 
-## 13. Bài tập nhận diện nguồn phát sinh
+## 13. Exercise: Identifying Event Origins
 
-Một ứng dụng có REST API, webhook thanh toán và scheduled job. Hãy đánh giá:
+An application has a REST API, a payment webhook, and a scheduled job. Evaluate:
 
-**Tình huống A:** REST controller nhận `POST /orders`, tạo `OrderPlaced` rồi gọi `publisher.publishEvent` trước khi service lưu đơn.
+**Scenario A:** The REST controller receives `POST /orders`, constructs `OrderPlaced`, and calls `publisher.publishEvent` before the service saves the order.
 
-**Tình huống B:** Webhook báo thanh toán thành công; adapter xác thực chữ ký, khử trùng message và gọi `payments.recordSuccess(...)`. Module `payments` cập nhật dữ liệu rồi phát `PaymentRecorded`.
+**Scenario B:** A webhook reports payment success; the adapter verifies the signature, deduplicates the message, and calls `payments.recordSuccess(...)`. The `payments` module updates its data and emits `PaymentRecorded`.
 
-**Tình huống C:** Job quét đơn hết hạn, gọi application service của `orders`. Service kiểm tra từng đơn và chỉ phát `OrderExpired` cho đơn thực sự chuyển sang hết hạn.
+**Scenario C:** A job scans expired orders and invokes an application service in `orders`. The service checks each order and emits `OrderExpired` only for orders that actually transitioned to expired.
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Suggested Answers</summary>
 
-- **A không đúng:** controller là trigger, chưa có thẩm quyền xác nhận sự thật. Cần phát từ logic của `orders` sau chuyển trạng thái hợp lệ, kết hợp transaction/listener đúng.
-- **B hợp lý:** external provider là nguồn kích hoạt; module `payments` mới là nguồn sự thật nội bộ `PaymentRecorded` sau validation và cập nhật.
-- **C hợp lý:** scheduler chỉ gọi use case; module `orders` kiểm tra trạng thái và phát event khi có chuyển trạng thái mới.
+- **A is wrong:** the controller is a trigger without authority to confirm the business fact. Emission must happen from `orders`' business logic after a valid state transition, paired with proper transactions and listeners.
+- **B is sound:** the external provider is the trigger; the `payments` module is the internal origin of `PaymentRecorded` after validation and state update.
+- **C is sound:** the scheduler merely triggers the use case; `orders` checks state and emits events only when a new transition occurs.
 
 </details>
 
-**Câu hỏi mở rộng:** Nếu `notifications` nhận cùng `OrderPlaced` hai lần do retry và gửi hai email, sự kiện phát từ `orders` có nhất thiết sai không? **Không.** Giao lại event có thể hợp lệ; module nhận phải xử lý idempotent theo business key/eventId và tình trạng side effect.
+**Follow-up question:** If `notifications` receives the same `OrderPlaced` twice due to a retry and sends two emails, was the event emitted by `orders` necessarily wrong? **No.** Redelivering an event can be valid; the receiving module must process idempotently using a business key/`eventId` and side-effect state.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Nguồn nghiệp vụ**, **nguồn kích hoạt** và **điểm công bố** là ba vai trò khác nhau.
-- **Module sở hữu sự thật** mới có quyền công bố domain event tương ứng; controller, scheduler và external adapter nên gọi use case của module đó.
-- Có thể ghi nhận event ở aggregate và publish qua infrastructure, hoặc publish trong application service; quan trọng là **chuyển trạng thái hợp lệ và đường phát nhất quán**.
-- `ApplicationEventPublisher.publishEvent(...)` không tự chứng minh transaction commit. Với tác vụ phụ chỉ xử lý khi dữ liệu đã bền vững, dùng listener sau commit theo yêu cầu.
-- External event cần được xác thực, đối chiếu và chuyển đổi trước khi khẳng định sự thật nghiệp vụ nội bộ.
-- `eventId`, `occurredAt`, `correlationId` và `causationId` hỗ trợ truy vết; chúng không thay thế ownership hoặc nghiệp vụ.
-- Event Publication Registry, retry, idempotency và quan sát publication giúp giao tiếp giữa module đáng tin cậy khi có lỗi.
+- **Business authority**, **trigger**, and **publication point** are three distinct roles.
+- Only the **fact-owning module** has authority to publish the corresponding domain event; controllers, schedulers, and external adapters should invoke that module's use cases.
+- Events can be registered on aggregates and published via infrastructure, or published in application services; what matters is **valid state transitions and consistent emission paths**.
+- `ApplicationEventPublisher.publishEvent(...)` does not prove transaction commit. For side effects valid only on durable data, use post-commit listeners as required.
+- External events must be verified, reconciled, and translated before asserting internal business facts.
+- `eventId`, `occurredAt`, `correlationId`, and `causationId` support tracing; they do not replace ownership or business rules.
+- The Event Publication Registry, retries, idempotency, and publication observability make inter-module communication reliable when failures occur.
 
-**Tài liệu tham khảo:**
+**References:**
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Application Modules and Public Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

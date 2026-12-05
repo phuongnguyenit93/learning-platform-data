@@ -1,46 +1,46 @@
-# ServiceInstance ID, host, port và URI
+# ServiceInstance ID, host, port, and URI
 
-> Chương: ServiceInstance và cổng  
+> Chapter: ServiceInstance and Ports  
 > Module: SPRING_CLOUD_KUBERNETES
 
-Khi gọi `discoveryClient.getInstances("catalog")`, ứng dụng nhận một danh sách `ServiceInstance`. Mỗi phần tử mô tả một đích mà cơ chế discovery cung cấp: định danh instance, định danh dịch vụ, host, cổng và URI. Đọc đúng các trường này giúp giải thích vì sao một Service công bố cổng 80 nhưng caller lại kết nối tới cổng 8080 trên IP Pod.
+When calling `discoveryClient.getInstances("catalog")`, the application receives a list of `ServiceInstance` objects. Each element describes a target provided by the discovery mechanism: instance identifier, service identifier, host, port, and URI. Reading these fields accurately helps explain why a Service exposes port 80 while the caller connects to port 8080 on a Pod IP.
 
-Bài học dùng tình huống `orders` khám phá `catalog` trong namespace `ports-lab`. Trọng tâm là diễn giải dữ liệu và tạo địa chỉ yêu cầu chính xác khi tích hợp Spring với Kubernetes; từ đó biết khi nào cần DiscoveryClient và Spring Cloud LoadBalancer, khi nào chỉ cần gọi qua Service.
+This lesson uses the scenario where `orders` discovers `catalog` in the `ports-lab` namespace. The focus is on interpreting the data and constructing accurate request addresses when integrating Spring with Kubernetes; from there, you will know when DiscoveryClient and Spring Cloud LoadBalancer are needed, and when calling through a Service alone is sufficient.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `instanceId` với `serviceId`, tên Pod và địa chỉ mạng.
-- Đọc `host`, `port` trong bối cảnh đường gọi trực tiếp tới Pod hoặc qua Service.
-- Diễn giải `getUri()`, `getScheme()` và `isSecure()` mà không nhầm với một lần kiểm tra kết nối.
-- Ghép path và query của yêu cầu vào URI instance.
-- Đối chiếu kết quả discovery với Service, Pod và EndpointSlice khi điều tra lỗi.
+- Distinguish `instanceId` from `serviceId`, Pod name, and network address.
+- Read `host` and `port` in the context of calling a Pod directly versus calling via a Service.
+- Interpret `getUri()`, `getScheme()`, and `isSecure()` without mistaking them for a connectivity check.
+- Combine request path and query parameters with the instance URI.
+- Cross-check discovery results against the Service, Pod, and EndpointSlice when troubleshooting errors.
 
-Ví dụ Java dùng Java 17 trở lên, các API phổ biến của Spring Cloud Commons và một bộ Spring Boot/Spring Cloud tương thích do BOM quản lý. Ví dụ Kubernetes giả định cluster có API `discovery.k8s.io/v1`. Các đoạn mã, địa chỉ IP, UID và kết quả JSON trong bài là minh họa, không phải dữ liệu đã đo từ một cluster thực.
+The Java examples use Java 17 or later, standard Spring Cloud Commons APIs, and a compatible Spring Boot/Spring Cloud set managed by the BOM. The Kubernetes examples assume the cluster has the `discovery.k8s.io/v1` API. Code snippets, IP addresses, UIDs, and JSON outputs in this lesson are illustrative, not measurements from a real cluster.
 
-Phần thực hành chính dùng Fabric8 DiscoveryClient, Service có selector và backend HTTP. Các trường hợp ExternalName, nhiều namespace và IPv6 được nêu riêng để tránh suy rộng kết luận của ví dụ đơn giản.
+The main hands-on section uses Fabric8 DiscoveryClient, a Service with a selector, and an HTTP backend. Cases such as ExternalName, multiple namespaces, and IPv6 are called out separately to avoid overgeneralizing from the simple example.
 
-## 2. ServiceInstance là một mô tả đích truy cập
+## 2. ServiceInstance is a target access descriptor
 
-### 2.1. Các phương thức quan trọng
+### 2.1. Key methods
 
-| Phương thức | Kiểu trả về | Ý nghĩa cần đọc |
+| Method | Return Type | Meaning to Read |
 | --- | --- | --- |
-| `getInstanceId()` | `String` | Định danh instance do triển khai discovery cung cấp |
-| `getServiceId()` | `String` | Định danh nhóm dịch vụ được khám phá |
-| `getHost()` | `String` | Hostname hoặc địa chỉ IP của đích |
-| `getPort()` | `int` | Cổng gắn với instance |
-| `isSecure()` | `boolean` | Thông tin về việc dùng HTTPS cho đích |
-| `getUri()` | `URI` | URI của instance |
-| `getScheme()` | `String` | Scheme nếu triển khai cung cấp |
-| `getMetadata()` | `Map<String, String>` | Metadata hỗ trợ diễn giải và lựa chọn |
+| `getInstanceId()` | `String` | Instance identifier provided by the discovery implementation |
+| `getServiceId()` | `String` | Identifier of the discovered service group |
+| `getHost()` | `String` | Hostname or IP address of the target |
+| `getPort()` | `int` | Port associated with the instance |
+| `isSecure()` | `boolean` | Information on whether HTTPS is used for the target |
+| `getUri()` | `URI` | URI of the instance |
+| `getScheme()` | `String` | Scheme if provided by the implementation |
+| `getMetadata()` | `Map<String, String>` | Metadata supporting interpretation and selection |
 
-Interface cho phép `getInstanceId()` và `getScheme()` trả null qua triển khai mặc định. Không buộc mọi DiscoveryClient có cùng cách sinh ID hoặc cùng dữ liệu bổ sung. Xem [hợp đồng ServiceInstance của Spring Cloud Commons](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/ServiceInstance.java).
+The interface allows `getInstanceId()` and `getScheme()` to return null via default implementations. Not every DiscoveryClient is required to generate IDs or additional data in the same way. See the [Spring Cloud Commons ServiceInstance contract](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/ServiceInstance.java).
 
-### 2.2. Ví dụ nhìn từ ứng dụng
+### 2.2. Example from the application's perspective
 
-Một bản chụp dữ liệu có thể được biểu diễn như sau:
+A data snapshot can be represented as follows:
 
 ```json
 {
@@ -55,57 +55,57 @@ Một bản chụp dữ liệu có thể được biểu diễn như sau:
 }
 ```
 
-Cách đọc:
+How to read it:
 
-- `catalog` là dịch vụ mà caller muốn tìm.
-- ID nhận diện phần tử theo triển khai discovery; nó không phải tên DNS.
-- `10.42.1.17:8080` là đích mạng trong ví dụ.
-- URI thể hiện scheme cùng đích truy cập.
-- Namespace bổ sung ngữ cảnh, không tự xuất hiện trong mọi tên dịch vụ.
+- `catalog` is the service the caller wants to find.
+- The ID identifies the element according to the discovery implementation; it is not a DNS name.
+- `10.42.1.17:8080` is the network target in this example.
+- The URI represents the scheme together with the access target.
+- The namespace adds context and does not automatically appear in every service name.
 
-Không có trường nào trong JSON này chứng minh một yêu cầu nghiệp vụ vừa thực hiện thành công. Một địa chỉ đúng về cú pháp vẫn có thể bị chặn bởi NetworkPolicy, trỏ tới tiến trình đã dừng hoặc đang nằm trong dữ liệu discovery chưa kịp cập nhật.
+Nothing in this JSON proves that a business request has just succeeded. A syntactically valid address can still be blocked by a NetworkPolicy, point to a stopped process, or sit in stale discovery data that has not yet been updated.
 
-## 3. instanceId: định danh phần tử, không phải địa chỉ để gọi
+## 3. instanceId: an element identifier, not an address to call
 
-### 3.1. Phân biệt các loại tên và ID
+### 3.1. Distinguishing types of names and IDs
 
-| Giá trị | Ví dụ | Dùng để làm gì |
+| Value | Example | What it is used for |
 | --- | --- | --- |
-| Service name | `catalog` | Tìm dịch vụ trong Kubernetes |
-| Service ID trong discovery | `catalog` | Tham số logic cho discovery hoặc LoadBalancer |
-| Pod name | `catalog-7d8f6b95cf-q2h7m` | Xác định Pod để xem log, mô tả và vận hành |
-| Pod UID | `e3a9a88e-...` | Phân biệt vòng đời của đối tượng Pod |
-| Instance ID | Giá trị do discovery trả về | Đối chiếu một phần tử trong dữ liệu discovery |
-| Đích mạng | `10.42.1.17:8080` | Thiết lập kết nối tới host và cổng |
+| Service name | `catalog` | Finding the service in Kubernetes |
+| Service ID in discovery | `catalog` | Logical parameter for discovery or LoadBalancer |
+| Pod name | `catalog-7d8f6b95cf-q2h7m` | Identifying a Pod for logs, describe, and operations |
+| Pod UID | `e3a9a88e-...` | Distinguishing the lifecycle of a Pod object |
+| Instance ID | Value returned by discovery | Matching an element in discovery data |
+| Network target | `10.42.1.17:8080` | Establishing a connection to a host and port |
 
-Không gọi HTTP tới `http://<instanceId>` chỉ vì ID trông giống một chuỗi hostname. Việc tạo địa chỉ phải dựa trên dữ liệu kết nối và URI của instance.
+Do not make HTTP calls to `http://<instanceId>` just because the ID looks like a hostname string. Address construction must rely on the instance's connection data and URI.
 
-### 3.2. Instance ID trong một triển khai Kubernetes cụ thể
+### 3.2. Instance ID in a specific Kubernetes implementation
 
-Trong mã nguồn Fabric8 dùng API Endpoints được tham chiếu dưới đây, ID được lấy từ UID của `targetRef` nếu có; khi thiếu, triển khai dùng UID của Service làm giá trị dự phòng. Host của endpoint thông thường được lấy từ IP của endpoint.
+In the referenced Fabric8 source code using the Endpoints API, the ID is taken from the `targetRef` UID if present; when missing, the implementation falls back to the Service UID. The endpoint host is normally taken from the endpoint IP.
 
-Đây là chi tiết của nhánh triển khai được xem, không phải cam kết rằng mọi client, mọi API endpoint và mọi phiên bản đều sinh ID giống nhau. Xem [bộ cung cấp ID và host của Fabric8](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/Fabric8InstanceIdHostPodNameSupplier.java).
+This is a detail of the inspected implementation branch, not a guarantee that every client, every endpoint API, and every version generates IDs the same way. See [Fabric8's ID and host supplier](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/Fabric8InstanceIdHostPodNameSupplier.java).
 
-Hệ quả thực tế là không nên tự tách một ID theo dấu gạch ngang để lấy namespace, Pod name hoặc port. Nếu cần những dữ liệu đó, hãy đọc trường hoặc metadata tương ứng.
+A practical consequence is that you should not split an ID by hyphens to extract the namespace, Pod name, or port. If you need those values, read the corresponding field or metadata instead.
 
-### 3.3. Vòng đời của ID
+### 3.3. Lifecycle of an ID
 
-Kubernetes cấp UID cho từng đối tượng. Tạo lại một Pod cùng tên tạo ra đối tượng có UID khác; khởi động lại container bên trong cùng Pod không đồng nghĩa tạo Pod mới. Xem [tên và UID của đối tượng Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
+Kubernetes assigns a UID to each object. Recreating a Pod with the same name produces an object with a different UID; restarting a container inside the same Pod does not mean creating a new Pod. See [Kubernetes object names and UIDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
 
-Nếu triển khai discovery dùng Pod UID làm instance ID, một lần thay Pod có thể làm ID thay đổi. Vì thế:
+If the discovery implementation uses the Pod UID as the instance ID, a Pod replacement can change the ID. Therefore:
 
-- Không dùng instance ID làm định danh khách hàng, đơn hàng hoặc khóa nghiệp vụ.
-- Không lưu lâu dài IP và ID của một Pod để thay cho việc khám phá lại dịch vụ.
-- Khi log lỗi, ghi cả service ID, instance ID, host và port để có ngữ cảnh.
-- Khi dùng nhiều cluster hoặc namespace, lưu thêm phạm vi quan sát.
+- Do not use the instance ID as a customer ID, order ID, or business key.
+- Do not persist a Pod's IP and ID long-term as a substitute for re-discovering the service.
+- When logging errors, include the service ID, instance ID, host, and port for context.
+- When using multiple clusters or namespaces, also record the observation scope.
 
-Instance ID cũng không nên được mặc định là khóa duy nhất cho mọi tổ hợp dịch vụ và cổng. Một Pod có thể thuộc nhiều Service; một giá trị dự phòng có thể được dùng cho nhiều endpoint. Nếu cần khóa cho bản chụp chẩn đoán, có thể dùng tổ hợp phạm vi, service ID, instance ID, host và port.
+The instance ID should also not be assumed to be a unique key across every combination of service and port. One Pod can belong to multiple Services; a fallback value may be shared across multiple endpoints. If a key is needed for diagnostic snapshots, you can use the combination of scope, service ID, instance ID, host, and port.
 
-## 4. serviceId: nhóm dịch vụ mà caller đang tìm
+## 4. serviceId: the service group the caller is looking for
 
-Trong Spring Cloud Kubernetes, service ID thông thường tương ứng `metadata.name` của Service. Nó không bắt buộc bằng `spring.application.name` của backend.
+In Spring Cloud Kubernetes, the service ID normally corresponds to the Service's `metadata.name`. It does not have to match the backend's `spring.application.name`.
 
-Ví dụ backend có thể chạy với:
+For example, the backend might run with:
 
 ```yaml
 spring:
@@ -113,22 +113,22 @@ spring:
     name: catalog-backend
 ```
 
-nhưng được đặt sau Service tên `catalog`. Khi đó, tên cần truy vấn trong ví dụ vẫn là:
+yet sit behind a Service named `catalog`. In that case, the name to query in the example is still:
 
 ```java
 List<ServiceInstance> instances =
         discoveryClient.getInstances("catalog");
 ```
 
-Không suy ra rằng việc đặt `spring.application.name` đã tạo một Kubernetes Service hoặc đăng ký một Pod vào Service. Kubernetes vẫn cần selector, nhãn Pod và dữ liệu endpoint phù hợp.
+Do not assume that setting `spring.application.name` creates a Kubernetes Service or registers a Pod with a Service. Kubernetes still requires a matching selector, Pod labels, and endpoint data.
 
-Nếu discovery đọc nhiều namespace, tên `catalog` có thể xuất hiện ở nhiều nơi. Để giữ nghĩa rõ ràng cho bài thực hành, caller chỉ khám phá namespace `ports-lab`. Trong hệ thống nhiều namespace, phải xác định quy tắc phạm vi trước khi coi service ID là đủ để nhận diện một đích.
+If discovery reads across multiple namespaces, the name `catalog` may appear in multiple places. To keep the meaning unambiguous for the hands-on lab, the caller only discovers the `ports-lab` namespace. In multi-namespace systems, you must define scoping rules before treating the service ID as sufficient to identify a target.
 
-## 5. host: địa chỉ thuộc đúng đường gọi
+## 5. host: the address belonging to the right call path
 
-### 5.1. Host không chứa scheme, path hoặc port ghép sẵn
+### 5.1. Host does not contain an embedded scheme, path, or port
 
-Các giá trị host hợp lý có thể là:
+Valid host values can look like:
 
 ```text
 10.42.1.17
@@ -137,7 +137,7 @@ catalog.partner.example
 fd00:10:42::17
 ```
 
-Các chuỗi sau là URI hoặc authority, không phải host thuần:
+The following strings are URIs or authorities, not plain hosts:
 
 ```text
 http://10.42.1.17
@@ -145,41 +145,41 @@ http://10.42.1.17
 http://10.42.1.17:8080/api/products
 ```
 
-Nếu tự tạo `DefaultServiceInstance` hoặc một triển khai riêng, không nhét toàn bộ URL vào `host`. Với dữ liệu nhận từ thư viện, cần hiểu hợp đồng của đúng loại instance thay vì tự sửa chuỗi tùy ý.
+If you construct `DefaultServiceInstance` yourself or write a custom implementation, do not put an entire URL into `host`. For data received from a library, understand the contract of that exact instance type instead of rewriting the string arbitrarily.
 
-### 5.2. IP Pod khác với địa chỉ Service
+### 5.2. Pod IP differs from Service address
 
-Khi discovery trả endpoint của Pod, host thường là IP Pod. IP này khác:
+When discovery returns Pod endpoints, the host is usually a Pod IP. This IP is different from:
 
-- `spec.clusterIP` của Service.
-- IP node đang chạy Pod.
-- Địa chỉ LoadBalancer bên ngoài cluster.
-- Hostname ingress mà người dùng trình duyệt truy cập.
+- The Service's `spec.clusterIP`.
+- The IP of the node running the Pod.
+- An external LoadBalancer address outside the cluster.
+- The ingress hostname accessed by browser users.
 
-Một máy cá nhân có thể đọc được dữ liệu discovery nhưng không có route tới IP Pod. Thành công khi truy cập ingress từ máy cá nhân không chứng minh có thể kết nối trực tiếp tới `10.42.1.17`.
+A personal workstation might be able to read discovery data without having a route to Pod IPs. Succeeding when accessing the ingress from a personal machine does not prove you can connect directly to `10.42.1.17`.
 
-Với ExternalName, đích có thể là tên miền ngoài cluster. Chức năng khám phá loại Service này cần được bật riêng theo khả năng của phiên bản; cách biểu diễn port và URI cũng có thể có quy ước đặc biệt. Phần lab giữ `include-external-name-services: false` để chỉ khảo sát endpoint Pod thông thường.
+With ExternalName, the target may be a domain name outside the cluster. Discovery of this Service type must be enabled explicitly depending on the version's capabilities; port and URI representation may also follow special conventions. The lab keeps `include-external-name-services: false` to examine only regular Pod endpoints.
 
-### 5.3. Đường đi của một yêu cầu
+### 5.3. Request path
 
 ```mermaid
 flowchart LR
-    A["orders muốn gọi catalog"] --> B{"Cách xác định đích"}
-    B --> C["DNS của Kubernetes Service"]
-    C --> D["ClusterIP và cổng Service"]
-    D --> E["Pod và cổng backend"]
-    B --> F["DiscoveryClient trả ServiceInstance"]
-    F --> G["LoadBalancer chọn instance"]
+    A["orders wants to call catalog"] --> B{"How the target is resolved"}
+    B --> C["Kubernetes Service DNS"]
+    C --> D["ClusterIP and Service port"]
+    D --> E["Pod and backend port"]
+    B --> F["DiscoveryClient returns ServiceInstance"]
+    F --> G["LoadBalancer selects instance"]
     G --> E
 ```
 
-Hai nhánh có thể kết thúc tại cùng backend, nhưng địa chỉ caller kết nối ở mỗi nhánh khác nhau. Muốn giải thích host và port, trước hết phải xác định đang nhìn nhánh nào.
+Both branches can end at the same backend, but the address the caller connects to differs in each branch. To explain host and port, first determine which branch you are looking at.
 
-## 6. port: đọc cùng host để biết đích kết nối
+## 6. port: read alongside host to know the connection target
 
-### 6.1. Ví dụ Service cổng 80 chuyển tới Pod cổng 8080
+### 6.1. Example of Service port 80 forwarding to Pod port 8080
 
-Service minh họa:
+Illustrative Service:
 
 ```yaml
 apiVersion: v1
@@ -202,7 +202,7 @@ spec:
       targetPort: management
 ```
 
-Pod của backend có các cổng mang tên:
+The backend Pod defines named ports:
 
 ```yaml
 ports:
@@ -212,22 +212,22 @@ ports:
     containerPort: 9090
 ```
 
-Các khai báo `containerPort` mô tả cổng; ứng dụng vẫn phải thực sự lắng nghe trên các cổng đó. Đường gọi HTTP nghiệp vụ trong ví dụ:
+`containerPort` declarations describe the ports; the application must still actually listen on those ports. The business HTTP call path in the example is:
 
 ```text
-Qua Service:
+Via Service:
 catalog.ports-lab.svc.cluster.local:80
     -> Pod 10.42.1.17:8080
 
-Qua ServiceInstance là endpoint Pod:
+Via ServiceInstance as a Pod endpoint:
 10.42.1.17:8080
 ```
 
-Kubernetes dùng `port` cho cổng Service và `targetPort` cho cổng đích. Nếu `targetPort` là tên, tên đó được phân giải theo cổng trên Pod. Xem [ánh xạ cổng của Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+Kubernetes uses `port` for the Service port and `targetPort` for the target port. If `targetPort` is a name, that name is resolved against the ports on the Pod. See [Kubernetes Service port mapping](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-### 6.2. Đối chiếu với EndpointSlice
+### 6.2. Cross-checking with EndpointSlice
 
-Một phần dữ liệu EndpointSlice có thể trông như sau:
+An EndpointSlice snippet might look like this:
 
 ```yaml
 metadata:
@@ -252,17 +252,17 @@ endpoints:
       uid: e3a9a88e-19e1-4567-8a45-4d41e3d9a101
 ```
 
-Đây là dữ liệu để đọc, không phải manifest cần tự áp vào slice do controller quản lý. Cổng của slice là cổng backend. Một Service có thể có nhiều slice, nên phải lấy toàn bộ slice có nhãn Service tương ứng để đối chiếu. Xem [cấu trúc và cách nhóm EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+This is data to inspect, not a manifest to apply manually to controller-managed slices. The port in the slice is the backend port. A Service can have multiple slices, so you must retrieve all slices carrying the corresponding Service label when cross-checking. See [EndpointSlice structure and grouping](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Trong đường discovery dựa trên endpoint, kết quả chọn cổng `http` của ví dụ là 8080. Không thay nó bằng 80 chỉ vì Service công bố 80: giữ IP Pod nhưng đổi sang cổng Service có thể tạo một đích hoàn toàn sai.
+In the endpoint-based discovery path, the selected `http` port in the example is 8080. Do not replace it with 80 just because the Service exposes 80: keeping the Pod IP while switching to the Service port can produce a completely wrong target.
 
-### 6.3. Một instance có một cổng được chọn
+### 6.3. One instance has one selected port
 
-Một Service có nhiều cổng không có nghĩa mỗi `ServiceInstance` tự chứa nhiều URI nghiệp vụ. `getPort()` là một số nguyên; discovery cần chọn một cổng cho phần tử đó.
+A Service having multiple ports does not mean each `ServiceInstance` carries multiple business URIs. `getPort()` returns a single integer; discovery must select one port for that element.
 
-Với nhiều cổng, Spring Cloud Kubernetes có cơ chế chọn qua nhãn Service `primary-port-name` hoặc thuộc tính `spring.cloud.kubernetes.discovery.primary-port-name`, sau đó có các quy tắc dự phòng. Nhãn Service được ưu tiên hơn cấu hình chung. Nên đặt tên cổng và lựa chọn rõ ràng thay vì dựa vào thứ tự phần tử. Xem [logic chọn cổng trong DiscoveryClientUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DiscoveryClientUtils.java).
+When there are multiple ports, Spring Cloud Kubernetes provides a selection mechanism via the Service label `primary-port-name` or the property `spring.cloud.kubernetes.discovery.primary-port-name`, followed by fallback rules. The Service label takes precedence over the global configuration. You should name ports and configure selection explicitly rather than relying on element ordering. See [port selection logic in DiscoveryClientUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DiscoveryClientUtils.java).
 
-Cấu hình caller có thể đặt:
+Caller configuration can specify:
 
 ```yaml
 spring:
@@ -272,15 +272,15 @@ spring:
         primary-port-name: http
 ```
 
-Với Service ở mục 6.1, nhãn `primary-port-name: http` cũng biểu đạt lựa chọn đó. Nếu hai nơi mâu thuẫn, phải xem thứ tự ưu tiên; đừng chỉ đọc cấu hình caller rồi kết luận kết quả sai.
+In the Service in section 6.1, the label `primary-port-name: http` also expresses that choice. If the two places conflict, check the precedence order; do not just read the caller configuration and conclude the result is wrong.
 
-Trường hợp không có cổng có thể dẫn đến giá trị đặc biệt như 0 theo triển khai. Không mặc định một port bằng 0 là cổng mà HTTP backend đang lắng nghe, cũng không tự thay bằng 8080 để che lỗi dữ liệu.
+Cases with no port can result in a special value such as 0 depending on the implementation. Do not assume port 0 is the port the HTTP backend is listening on, and do not hardcode 8080 to mask data errors.
 
-## 7. URI, scheme và secure
+## 7. URI, scheme, and secure
 
-### 7.1. URI instance là địa chỉ cơ sở
+### 7.1. The instance URI is a base address
 
-Ví dụ:
+Example:
 
 ```text
 http://10.42.1.17:8080
@@ -288,45 +288,45 @@ http://10.42.1.17:8080
 scheme host       port
 ```
 
-URI này chưa chứa path nghiệp vụ. Để đọc sản phẩm `SP-01`, caller có thể cần:
+This URI does not yet contain a business path. To fetch product `SP-01`, the caller might need:
 
 ```text
 http://10.42.1.17:8080/api/products/SP-01?currency=VND
 ```
 
-`getUri()` không tự biết path controller, context path, API version hay query của yêu cầu. Những thông tin đó thuộc hợp đồng API giữa caller và backend.
+`getUri()` does not know controller paths, context paths, API versions, or request queries. Those details belong to the API contract between caller and backend.
 
-Trong triển khai `DefaultKubernetesServiceInstance` được tham chiếu, scheme được suy ra từ secure cho trường hợp HTTP/HTTPS thông thường. Các port đặc biệt có nhánh xử lý riêng; vì vậy không coi phép ghép `scheme + host + ":" + port` là công thức áp dụng cho mọi loại instance. Xem [triển khai URI của KubernetesServiceInstance](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DefaultKubernetesServiceInstance.java).
+In the referenced `DefaultKubernetesServiceInstance` implementation, the scheme is derived from `secure` for standard HTTP/HTTPS cases. Special ports have separate handling branches; therefore, do not treat `scheme + host + ":" + port` as a universal formula for every instance type. See [URI implementation of KubernetesServiceInstance](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DefaultKubernetesServiceInstance.java).
 
-### 7.2. secure mô tả lựa chọn giao thức
+### 7.2. secure describes protocol selection
 
-Thông tin `secure` có thể chịu ảnh hưởng của nhãn/annotation `secured`, danh sách `known-secure-ports` và tên cổng `https` theo triển khai. Đây là cơ chế diễn giải metadata/cổng, không phải một lần bắt tay TLS để xác minh backend. Xem [ServicePortSecureResolver](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/ServicePortSecureResolver.java).
+The `secure` flag can be influenced by the `secured` label/annotation, the `known-secure-ports` list, and the port name `https` depending on the implementation. This is a metadata/port interpretation mechanism, not a TLS handshake verifying the backend. See [ServicePortSecureResolver](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/ServicePortSecureResolver.java).
 
-Ví dụ ingress cung cấp `https://shop.example` nhưng kết nối nội bộ đến Pod dùng HTTP 8080. Trong trường hợp đó, URI endpoint Pod có scheme `http` là điều có thể đúng. Scheme của ingress không tự áp dụng cho mọi chặng phía sau.
+For example, the ingress may serve `https://shop.example` while internal connections to Pods use HTTP 8080. In that case, an `http` scheme on the Pod endpoint URI can be completely valid. The ingress scheme does not automatically apply to every downstream hop.
 
-Ngược lại, nếu URI instance là HTTPS, caller còn phải đáp ứng trust store, chứng thư và tên đích mà TLS kiểm tra. Đổi nhãn thành `secured: "true"` không tự bật TLS trên tiến trình backend.
+Conversely, if the instance URI is HTTPS, the caller must also satisfy the trust store, certificates, and target hostname verified by TLS. Changing a label to `secured: "true"` does not automatically enable TLS on the backend process.
 
-### 7.3. Port trong URI có thể không được ghi tường minh
+### 7.3. Port in the URI may be omitted
 
-Với Java `URI`, `getPort()` trả -1 khi URI không ghi thành phần port. `http://catalog.example` và `http://catalog.example:80` đều có thể mô tả truy cập HTTP nhưng không có cùng giá trị `URI.getPort()`.
+In Java `URI`, `getPort()` returns -1 when the URI does not include an explicit port component. Both `http://catalog.example` and `http://catalog.example:80` can describe HTTP access, yet they do not return the same `URI.getPort()` value.
 
-Bởi vậy, khi so sánh `ServiceInstance.getPort()` với `ServiceInstance.getUri().getPort()`, cần xét scheme và quy ước của triển khai. Không kết luận dữ liệu hỏng chỉ từ một phép so sánh số nguyên. Xem [các thành phần URI trong Java](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URI.html).
+Therefore, when comparing `ServiceInstance.getPort()` with `ServiceInstance.getUri().getPort()`, you must consider the scheme and the implementation's conventions. Do not conclude data is corrupted from a bare integer comparison alone. See [URI components in Java](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URI.html).
 
-### 7.4. IPv6 và việc tự ghép chuỗi
+### 7.4. IPv6 and manual string concatenation
 
-Một URI IPv6 cần dạng như:
+An IPv6 URI requires a form such as:
 
 ```text
 http://[fd00:10:42::17]:8080
 ```
 
-Tự nối host bằng dấu hai chấm có thể tạo URI khó phân tích hoặc không hợp lệ. Nên dùng URI thư viện cung cấp và công cụ xử lý các thành phần URI. Nếu phiên bản discovery tạo URI IPv6 không đúng, hãy ghi nhận cả host, port và lỗi tạo URI để xử lý ở đúng phiên bản, thay vì sửa bằng phép tách chuỗi theo `":"`.
+Concatenating a host manually using colons can produce a URI that is hard to parse or invalid. Use library-provided URIs and URI component utilities. If a discovery version builds an IPv6 URI incorrectly, record the host, port, and URI construction error to address it at the proper version level rather than patching it by splitting on `":"`.
 
-## 8. Tạo URI yêu cầu từ một instance
+## 8. Building a request URI from an instance
 
-### 8.1. Ví dụ bằng DefaultServiceInstance
+### 8.1. Example with DefaultServiceInstance
 
-Ví dụ sau tạo dữ liệu trong bộ nhớ để hiểu API; nó không thực hiện khám phá Kubernetes:
+The following example creates in-memory data to understand the API; it does not perform Kubernetes discovery:
 
 ```java
 import org.springframework.cloud.client.ServiceInstance;
@@ -347,7 +347,7 @@ System.out.println(instance.getPort());
 System.out.println(instance.getUri());
 ```
 
-Kết quả minh họa tương ứng:
+Corresponding illustrative output:
 
 ```text
 demo-instance-a
@@ -357,11 +357,11 @@ catalog
 http://10.42.1.17:8080
 ```
 
-`DefaultServiceInstance` là một triển khai thuận tiện của abstraction, không phải bằng chứng rằng instance thực từ Kubernetes luôn có cùng cấu trúc nội bộ. Xem [mã nguồn DefaultServiceInstance](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/DefaultServiceInstance.java).
+`DefaultServiceInstance` is a convenient implementation of the abstraction, not proof that a real instance from Kubernetes always shares the same internal structure. See [DefaultServiceInstance source code](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-commons/src/main/java/org/springframework/cloud/client/DefaultServiceInstance.java).
 
-### 8.2. Ghép path và query bằng builder
+### 8.2. Appending path and query with a builder
 
-Lớp sau dùng cho phạm vi HTTP/HTTPS endpoint Pod thông thường của bài:
+The following class applies to the lesson's scope of standard HTTP/HTTPS Pod endpoints:
 
 ```java
 package example.orders;
@@ -380,7 +380,7 @@ public final class CatalogUris {
     public static URI product(ServiceInstance instance, String sku) {
         if (instance.getPort() < 1 || instance.getPort() > 65535) {
             throw new IllegalArgumentException(
-                    "Instance không có cổng backend hợp lệ");
+                    "Instance does not have a valid backend port");
         }
 
         URI base = instance.getUri();
@@ -391,7 +391,7 @@ public final class CatalogUris {
                 || !("http".equalsIgnoreCase(scheme)
                     || "https".equalsIgnoreCase(scheme))) {
             throw new IllegalArgumentException(
-                    "Instance không có URI HTTP/HTTPS phù hợp");
+                    "Instance does not have a suitable HTTP/HTTPS URI");
         }
 
         return UriComponentsBuilder.fromUri(base)
@@ -406,39 +406,39 @@ public final class CatalogUris {
 }
 ```
 
-Với `sku = "SP 01"` và URI instance của ví dụ, kết quả là:
+With `sku = "SP 01"` and the example instance URI, the result is:
 
 ```text
 http://10.42.1.17:8080/api/products/SP%2001?currency=VND
 ```
 
-Dùng biến URI giúp encode dữ liệu như một giá trị, thay vì coi ký tự đặc biệt trong SKU là cấu trúc của URL. Không encode trước SKU rồi lại encode lần nữa. Xem [cách xây dựng và encode URI trong Spring Framework](https://docs.spring.io/spring-framework/reference/web/webflux/uri-building.html).
+Using URI variables encodes data as values instead of treating special characters in the SKU as URL structure. Do not pre-encode the SKU and then encode it a second time. See [URI building and encoding in Spring Framework](https://docs.spring.io/spring-framework/reference/web/webflux/uri-building.html).
 
-Hàm trên giả định API nằm dưới đường dẫn được khai báo. Nếu backend có context path, cần đưa context path vào quy ước tạo URI; discovery không tự suy ra đường dẫn đó từ controller.
+The method above assumes the API resides under the declared path. If the backend has a context path, include that context path in the URI-building convention; discovery does not infer that path from controllers automatically.
 
-### 8.3. getUri không chọn instance
+### 8.3. getUri does not select an instance
 
-Đọc URI từ một phần tử không làm cân bằng tải cho cả danh sách. Một đoạn `instances.get(0)` lặp lại ở mọi yêu cầu có thể dồn lưu lượng vào phần tử đầu tiên và lỗi khi danh sách rỗng.
+Reading the URI from one element does not load-balance across the list. Calling `instances.get(0)` on every request can concentrate traffic on the first element and fail when the list is empty.
 
-Nếu cần chọn ở phía ứng dụng, hãy dùng LoadBalancer phù hợp, xử lý trường hợp không có instance rồi dùng HTTP client tương ứng. Nếu đã chọn một URI vật lý, tránh đưa URI đó vào một HTTP client đang diễn giải host như service ID.
+If client-side selection is needed, use an appropriate LoadBalancer, handle the empty-instance case, and use the corresponding HTTP client. Once a physical URI has been chosen, avoid passing that URI into an HTTP client that interprets hosts as service IDs.
 
-Ví dụ phân biệt địa chỉ:
+Example distinguishing address formats:
 
-| Cách dùng client | Địa chỉ đầu vào |
+| Client usage | Input address |
 | --- | --- |
-| Client tích hợp Spring Cloud LoadBalancer | `http://catalog/api/products/SP-01`, trong đó `catalog` là service ID |
-| Client HTTP thông thường, sau khi đã chọn instance | `http://10.42.1.17:8080/api/products/SP-01` |
-| Client HTTP thông thường gọi qua Service | `http://catalog.ports-lab.svc.cluster.local/api/products/SP-01` |
+| Client integrated with Spring Cloud LoadBalancer | `http://catalog/api/products/SP-01`, where `catalog` is the service ID |
+| Standard HTTP client, after selecting an instance | `http://10.42.1.17:8080/api/products/SP-01` |
+| Standard HTTP client calling via Service | `http://catalog.ports-lab.svc.cluster.local/api/products/SP-01` |
 
-Một chuỗi giống URL chưa đủ cho biết host sẽ được xử lý như DNS hay service ID; điều đó còn phụ thuộc client và interceptor/filter được cấu hình. Xem [tích hợp HTTP client với Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html).
+A URL-like string alone does not tell you whether the host will be treated as DNS or as a service ID; that also depends on the configured client and interceptors/filters. See [HTTP client integration with Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html).
 
-## 9. Thực hành chụp đầy đủ các trường của instance
+## 9. Practice: capturing all instance fields
 
-### 9.1. Cấu hình và dependency của orders
+### 9.1. Configuration and dependencies for orders
 
-Caller cần starter web của Spring Boot và `spring-cloud-starter-kubernetes-fabric8`. Nếu thực hiện cân bằng tải phía ứng dụng, thêm `spring-cloud-starter-loadbalancer` theo BOM tương thích; việc chỉ đọc danh sách instance chưa yêu cầu gọi LoadBalancer.
+The caller requires the Spring Boot web starter and `spring-cloud-starter-kubernetes-fabric8`. If performing client-side load balancing, add `spring-cloud-starter-loadbalancer` under a compatible BOM; merely reading the instance list does not require calling LoadBalancer.
 
-Ứng dụng chính:
+Main application:
 
 ```java
 package example.orders;
@@ -457,7 +457,7 @@ public class OrdersApplication {
 }
 ```
 
-Cấu hình minh họa của `orders`:
+Illustrative configuration for `orders`:
 
 ```yaml
 server:
@@ -479,11 +479,11 @@ spring:
         primary-port-name: http
 ```
 
-Phạm vi này giữ đối tượng khảo sát là các endpoint Pod sẵn sàng trong một namespace. Tùy phiên bản và loại DiscoveryClient, vị trí áp dụng cấu hình có thể khác; với HTTP DiscoveryClient qua DiscoveryServer, cần kiểm tra cấu hình ở phía server. Xem [hướng dẫn DiscoveryClient cho Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+This scope restricts inspection to ready Pod endpoints within a single namespace. Depending on the version and DiscoveryClient type, where configuration is applied may differ; with HTTP DiscoveryClient via DiscoveryServer, check configuration on the server side. See the [DiscoveryClient guide for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-### 9.2. Endpoint quan sát dùng DTO riêng
+### 9.2. Observation endpoint using a dedicated DTO
 
-Không cần trả nguyên object triển khai discovery hoặc toàn bộ metadata ra HTTP. DTO sau chỉ trình bày dữ liệu liên quan đến bài học:
+There is no need to expose the raw discovery implementation object or all metadata over HTTP. The following DTO presents only the data relevant to this lesson:
 
 ```java
 package example.orders;
@@ -553,11 +553,11 @@ public class InstanceSnapshotController {
 }
 ```
 
-Bật profile `ports-lab` cho caller. Controller này chỉ đọc dữ liệu discovery; không gửi yêu cầu đến từng URI. `uriError` giúp nhìn thấy trường hợp tạo URI không hợp lệ mà vẫn giữ lại host và port để đối chiếu.
+Enable the `ports-lab` profile for the caller. This controller only reads discovery data; it does not send requests to each URI. `uriError` lets you observe invalid URI construction cases while keeping the host and port for comparison.
 
-### 9.3. RBAC cho ví dụ trong một namespace
+### 9.3. RBAC for the single-namespace example
 
-Dùng ServiceAccount riêng cho `orders`:
+Use a dedicated ServiceAccount for `orders`:
 
 ```yaml
 apiVersion: v1
@@ -594,11 +594,11 @@ roleRef:
   name: orders-discovery-reader
 ```
 
-Deployment caller phải dùng `serviceAccountName: orders-discovery`. Quyền Pod đáp ứng những truy vấn Pod của triển khai; cần đối chiếu lại khi thay client hoặc bật metadata bổ sung. Ví dụ không cấp quyền ConfigMap hay Secret vì việc đọc ID, host, port và URI không cần hai tài nguyên đó.
+The caller Deployment must specify `serviceAccountName: orders-discovery`. Pod permissions satisfy the implementation's Pod queries; re-check permissions if you switch clients or enable additional metadata. The example does not grant ConfigMap or Secret permissions because reading ID, host, port, and URI does not require those two resources.
 
-### 9.4. Chuẩn bị backend và Service để đối chiếu
+### 9.4. Preparing the backend and Service for comparison
 
-Backend `catalog` trong lab dùng starter web và Actuator, cấu hình:
+The `catalog` backend in the lab uses the web starter and Actuator, configured as:
 
 ```yaml
 server:
@@ -617,7 +617,7 @@ management:
         enabled: true
 ```
 
-Ứng dụng có thể cung cấp một API mẫu:
+The application can provide a sample API:
 
 ```java
 package example.catalog;
@@ -646,7 +646,7 @@ public class ProductController {
 }
 ```
 
-Đặt controller dưới package gốc của một ứng dụng Spring Boot. Sau khi đã tạo image, dùng Deployment minh họa sau; thay `CATALOG_IMAGE` bằng image thực của môi trường:
+Place the controller under the root package of a Spring Boot application. Once the image is built, use the following illustrative Deployment, replacing `CATALOG_IMAGE` with your environment's actual image:
 
 ```yaml
 apiVersion: apps/v1
@@ -681,15 +681,15 @@ spec:
             failureThreshold: 3
 ```
 
-Namespace `ports-lab` phải có sẵn. Dùng Service ở mục 6.1. Probe ở đây nhằm tạo backend sẵn sàng cho quan sát; không diễn giải cổng quản trị thành cổng API sản phẩm.
+The `ports-lab` namespace must already exist. Use the Service from section 6.1. The probe here provides a ready backend for observation; do not interpret the management port as the product API port.
 
-Nếu có Spring Security hoặc đổi base path Actuator, cấu hình probe phải khớp đường truy cập thực tế. Không cần đưa phần health check vào logic ghép URI sản phẩm.
+If Spring Security is present or the Actuator base path is changed, the probe configuration must match the actual access path. You do not need to include the health check path in the product URI construction logic.
 
-## 10. Đối chiếu kết quả trong cluster
+## 10. Comparing results in the cluster
 
-Các lệnh sau dùng PowerShell và là hướng dẫn thực hành.
+The following commands use PowerShell and serve as a hands-on guide.
 
-### 10.1. Đọc Service, Pod và EndpointSlice
+### 10.1. Reading Service, Pod, and EndpointSlice
 
 ```powershell
 kubectl get service catalog -n ports-lab -o yaml
@@ -697,145 +697,145 @@ kubectl get pods -n ports-lab -l app=catalog -o wide
 kubectl get endpointslices -n ports-lab -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Ghi lại:
+Record:
 
-1. Tên và namespace Service.
-2. Cổng Service cùng `targetPort` tương ứng.
-3. IP của từng Pod.
-4. Cổng backend trong từng slice.
-5. `targetRef.name`, `targetRef.uid` và readiness của endpoint.
+1. Service name and namespace.
+2. Service port and its corresponding `targetPort`.
+3. IP of each Pod.
+4. Backend port in each slice.
+5. `targetRef.name`, `targetRef.uid`, and endpoint readiness.
 
-Nếu cluster hoặc thư viện đang dùng API Endpoints cũ, đọc đúng tài nguyên mà client theo dõi. Không so một nguồn dữ liệu với client dùng nguồn khác rồi mặc định kết quả phải trùng ở mọi thời điểm.
+If the cluster or library uses the legacy Endpoints API, read the exact resource the client watches. Do not compare one data source against a client reading a different source and assume they must match at every instant.
 
-### 10.2. Đọc snapshot từ orders
+### 10.2. Reading the snapshot from orders
 
-Giả định Deployment `orders` đã chứa controller và cấu hình bên trên, chạy trong `ports-lab`, dùng đúng ServiceAccount và profile:
+Assuming the `orders` Deployment includes the controller and configuration above, runs in `ports-lab`, and uses the proper ServiceAccount and profile:
 
 ```powershell
 kubectl port-forward -n ports-lab deployment/orders 18081:8080
 ```
 
-Ở cửa sổ khác:
+In another window:
 
 ```powershell
 curl.exe -s http://127.0.0.1:18081/internal/lab/catalog-instances
 ```
 
-Kỳ vọng sau khi dữ liệu hội tụ:
+Expected values once the data converges:
 
-| Trường | Kết quả cần đối chiếu |
+| Field | Value to verify |
 | --- | --- |
 | `serviceId` | `catalog` |
 | `namespace` | `ports-lab` |
-| `host` | Địa chỉ endpoint backend, trong ví dụ là IP Pod |
-| `port` | 8080 do chọn cổng `http` |
-| `secure` | false nếu không có cấu hình làm cổng này được coi là HTTPS |
-| `uri` | URI HTTP với host backend và cổng 8080 |
-| `instanceId` | Giá trị do triển khai cung cấp; đối chiếu UID khi phù hợp |
-| `uriError` | null trong trường hợp URI tạo thành công |
+| `host` | Backend endpoint address, which in this example is the Pod IP |
+| `port` | 8080 because the `http` port is selected |
+| `secure` | false if no configuration marks this port as HTTPS |
+| `uri` | HTTP URI with the backend host and port 8080 |
+| `instanceId` | Value provided by the implementation; cross-check against UID when appropriate |
+| `uriError` | null when the URI is constructed successfully |
 
-Port-forward tới caller giúp đọc snapshot từ máy cá nhân. Nó không tự tạo route từ máy cá nhân tới mọi IP Pod được trả về. Việc kiểm tra kết nối trực tiếp backend cần thực hiện từ nơi có đường mạng phù hợp.
+Port-forwarding to the caller lets you read the snapshot from a personal workstation. It does not create a route from your personal machine to every returned Pod IP. Direct backend connectivity checks must be performed from a location with an appropriate network path.
 
-### 10.3. Thử thay cổng ưu tiên của Service
+### 10.3. Testing a change to the Service's preferred port
 
-Trong môi trường lab, đổi nhãn cổng ưu tiên:
+In the lab environment, change the preferred port label:
 
 ```powershell
 kubectl label service catalog -n ports-lab primary-port-name=management --overwrite
 ```
 
-Chờ cơ chế theo dõi tài nguyên cập nhật rồi đọc lại snapshot. Với ví dụ này, thay đổi cần quan sát là port chuyển sang 9090 và URI dùng cổng đó. Host có thể giữ nguyên; instance ID cũng có thể giữ nguyên vì việc chọn cổng không tạo lại Pod.
+Wait for the resource watch mechanism to update, then read the snapshot again. In this example, the observed change is that the port switches to 9090 and the URI uses that port. The host may remain unchanged; the instance ID may also remain unchanged because port selection does not recreate Pods.
 
-Lúc này, gửi yêu cầu sản phẩm vào URI đó có thể nhận lỗi 404 hoặc phản hồi của cổng quản trị. Đây là lỗi chọn đích API, dù URI vẫn hợp lệ và cổng vẫn truy cập được.
+At this point, sending a product request to that URI may return 404 or a management-port response. This is an API target selection error, even though the URI is valid and the port is reachable.
 
-Khôi phục ngay sau thí nghiệm:
+Restore immediately after the experiment:
 
 ```powershell
 kubectl label service catalog -n ports-lab primary-port-name=http --overwrite
 ```
 
-Thí nghiệm cũng cho thấy thuộc tính chung `primary-port-name: http` của caller không thắng nhãn Service. Khi điều tra, phải đọc cả hai nơi.
+This experiment also shows that the caller's global `primary-port-name: http` property does not override the Service label. When investigating, check both places.
 
-### 10.4. Thử thay vòng đời Pod
+### 10.4. Testing a Pod lifecycle change
 
-Trong lab, có thể thực hiện một rolling restart đã được chủ động lên kế hoạch rồi chụp snapshot trước và sau. Không cần giữ lại một Pod IP cố định để làm thí nghiệm thành công.
+In the lab, you can perform a planned rolling restart and capture snapshots before and after. You do not need to preserve a fixed Pod IP for the experiment to succeed.
 
-Sau khi thay Pod, hãy so sánh các trường thay vì chỉ đếm số phần tử. Số instance có thể vẫn là hai, nhưng ID và địa chỉ đã khác. Đừng giả định thứ tự danh sách phản ánh tuổi Pod, độ khỏe hoặc thứ tự được ưu tiên.
+After Pods are replaced, compare the fields instead of only counting elements. The instance count may still be two, while the IDs and addresses have changed. Do not assume list ordering reflects Pod age, health, or priority order.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-| Nhầm lẫn | Hậu quả | Cách xử lý |
+| Misconception | Consequence | How to handle |
 | --- | --- | --- |
-| Dùng instance ID như hostname | Lỗi phân giải hoặc gọi sai địa chỉ | Dùng URI/host/port của instance |
-| Coi service ID bằng application name trong mọi trường hợp | Truy vấn nhầm tên | Đối chiếu Service thực tế |
-| Ghép IP Pod với cổng Service | Kết nối tới cổng backend không lắng nghe | Đọc cổng endpoint và `targetPort` |
-| Chọn cổng quản trị cho API nghiệp vụ | Có thể kết nối nhưng nhận 404/sai nội dung | Đặt tên cổng và chọn cổng rõ ràng |
-| Thêm `https` vì ingress dùng HTTPS | Lỗi TLS ở chặng nội bộ HTTP | Kiểm tra giao thức của chính backend |
-| Dùng `getScheme()` mà không xử lý null | Lỗi khi đổi triển khai discovery | Đọc hợp đồng client và URI thực tế |
-| Chỉ lưu URI một lần lúc khởi động | Giữ địa chỉ của Pod đã bị thay | Dùng cơ chế discovery/cân bằng tải phù hợp |
-| Cho rằng URI hợp lệ đồng nghĩa backend khỏe | Bỏ sót lỗi mạng hoặc readiness | Kiểm tra trạng thái và kết nối riêng |
-| Dùng IP vật lý với client xử lý host như service ID | Bị khám phá lại bằng một tên sai | Tách rõ cách dùng client logic và client trực tiếp |
-| Tách URI bằng dấu hai chấm | Sai với scheme, IPv6 và port vắng mặt | Dùng `URI` hoặc URI builder |
+| Using instance ID as a hostname | Resolution failure or calling the wrong address | Use the instance's URI/host/port |
+| Assuming service ID always equals application name | Querying the wrong name | Cross-check against the actual Service |
+| Combining Pod IP with Service port | Connecting to a backend port that is not listening | Read the endpoint port and `targetPort` |
+| Selecting the management port for business APIs | Connection succeeds but returns 404 or wrong content | Name ports and configure port selection explicitly |
+| Adding `https` because the ingress uses HTTPS | TLS error on an internal HTTP hop | Check the protocol of the backend itself |
+| Using `getScheme()` without handling null | Failures when switching discovery implementations | Check the client contract and actual URI |
+| Caching the URI once at startup | Retaining the address of a replaced Pod | Use appropriate discovery/load-balancing mechanisms |
+| Assuming a valid URI means a healthy backend | Missing network or readiness errors | Check health status and connectivity separately |
+| Passing a physical IP to a client that treats host as service ID | Re-discovery using an invalid name | Separate logical client usage from direct client usage |
+| Splitting a URI by colons | Breaks with schemes, IPv6, and omitted ports | Use `URI` or a URI builder |
 
-Khi nhận một lỗi thực tế, hãy thu thập cùng lúc service ID, namespace, instance ID, host, port, secure, URI và thời điểm. Sau đó phân loại lỗi theo việc tìm dịch vụ, chọn endpoint, tạo URI, kết nối, TLS hay xử lý HTTP.
+When a real error occurs, collect the service ID, namespace, instance ID, host, port, secure flag, URI, and timestamp together. Then classify the issue by service lookup, endpoint selection, URI construction, connection, TLS, or HTTP handling.
 
-## 12. Giới hạn của dữ liệu ServiceInstance
+## 12. Limitations of ServiceInstance data
 
-Một snapshot là góc nhìn của discovery tại một thời điểm. Nó không cam kết:
+A snapshot is discovery's view at a single point in time. It does not guarantee that:
 
-- Pod vẫn tồn tại tới khi caller kết nối.
-- Readiness vừa đổi đã truyền tới mọi cache.
-- Địa chỉ được trả về truy cập được từ mọi máy.
-- URI instance đã chứa path nghiệp vụ.
-- Instance ID ổn định qua mọi lần thay Pod.
-- `secure` chứng minh chứng thư hợp lệ.
+- The Pod still exists when the caller connects.
+- A recent readiness change has propagated to all caches.
+- The returned address is reachable from every machine.
+- The instance URI already includes business paths.
+- The instance ID remains stable across Pod replacements.
+- `secure` proves the certificate is valid.
 
-Với starter LoadBalancer riêng của Spring Cloud Kubernetes, mode `POD` và `SERVICE` còn ảnh hưởng việc dùng endpoint Pod hay địa chỉ Service. Luôn đọc mode và đường gọi đang dùng trước khi so host/port. Xem [các mode của Spring Cloud Kubernetes LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+With Spring Cloud Kubernetes's own LoadBalancer starter, `POD` and `SERVICE` modes also affect whether Pod endpoints or the Service address are used. Always check the active mode and call path before comparing host/port. See [Spring Cloud Kubernetes LoadBalancer modes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Nếu chỉ cần gọi một dịch vụ nội bộ qua DNS và không cần chọn instance hay metadata ở phía ứng dụng, gọi qua Kubernetes Service có thể đáp ứng nhu cầu. Khi cần dữ liệu instance, DiscoveryClient đem lại góc nhìn chi tiết hơn và cần đi kèm RBAC, xử lý dữ liệu thay đổi cùng chính sách lỗi rõ ràng.
+If you only need to call an internal service via DNS and do not need client-side instance selection or metadata, calling through the Kubernetes Service can meet your needs. When instance data is needed, DiscoveryClient provides finer visibility and must be accompanied by RBAC, handling of changing data, and a clear error policy.
 
-ConfigMap và Secret có thể cấp cấu hình cho caller, còn Configuration Watcher hỗ trợ luồng cập nhật cấu hình trong kiến trúc phù hợp. Chúng không thay thế ý nghĩa của instance ID, không biến địa chỉ ngoài cluster thành IP Pod và không tự làm một URI nghiệp vụ trở nên đúng.
+ConfigMap and Secret can supply configuration to the caller, while Configuration Watcher supports configuration refresh flows in suitable architectures. They do not alter the meaning of instance IDs, do not turn external addresses into Pod IPs, and do not automatically make a business URI valid.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-### Tình huống 1: Service cổng 80, instance cổng 8080
+### Scenario 1: Service port 80, instance port 8080
 
-Service `catalog` có `port: 80`, `targetPort: http`; Pod có cổng `http` là 8080. Discovery trả host `10.42.1.17` và port 8080.
+Service `catalog` has `port: 80`, `targetPort: http`; the Pod has port `http` at 8080. Discovery returns host `10.42.1.17` and port 8080.
 
-Bạn có nên đổi URI thành `http://10.42.1.17:80` để “khớp Service” không?
+Should you change the URI to `http://10.42.1.17:80` to "match the Service"?
 
-**Gợi ý:** Không. Địa chỉ đang là IP Pod nên phải dùng cổng backend tương ứng. Nếu muốn dùng cổng Service, cần dùng đúng địa chỉ và đường gọi qua Service.
+**Hint:** No. The address is a Pod IP, so you must use the corresponding backend port. If you want to use the Service port, use the Service address and call path.
 
-### Tình huống 2: Instance ID không đổi nhưng port đổi
+### Scenario 2: Instance ID unchanged while port changes
 
-Sau khi thay nhãn cổng ưu tiên từ `http` sang `management`, ID và host giữ nguyên nhưng port chuyển từ 8080 sang 9090.
+After changing the preferred port label from `http` to `management`, the ID and host stay the same while the port switches from 8080 to 9090.
 
-Điều này có nhất thiết là lỗi discovery không?
+Is this necessarily a discovery bug?
 
-**Gợi ý:** Không. Một instance có thể vẫn đại diện cùng đối tượng nền trong khi cổng được chọn thay đổi. Cần kiểm tra nhãn và cấu hình chọn cổng.
+**Hint:** No. An instance can still represent the same underlying object while the selected port changes. Check the labels and port selection configuration.
 
-### Tình huống 3: URI là HTTP trong khi người dùng truy cập HTTPS
+### Scenario 3: URI is HTTP while users access HTTPS
 
-Người dùng truy cập ingress bằng HTTPS, còn snapshot cho biết `http://10.42.1.17:8080`.
+Users reach the ingress over HTTPS, while the snapshot reports `http://10.42.1.17:8080`.
 
-Có thể chỉ từ thông tin đó kết luận URI sai không?
+Can you conclude from that information alone that the URI is wrong?
 
-**Gợi ý:** Không. Phải kiểm tra giao thức của chặng caller tới backend; TLS có thể kết thúc tại ingress.
+**Hint:** No. Check the protocol used on the caller-to-backend hop; TLS may terminate at the ingress.
 
-### Tình huống 4: Địa chỉ đúng nhưng máy cá nhân không gọi được
+### Scenario 4: Address is correct but personal machine cannot connect
 
-Snapshot trả URI đúng với EndpointSlice, nhưng `curl` từ máy cá nhân bị timeout.
+The snapshot returns a URI matching EndpointSlice, yet `curl` from a personal machine times out.
 
-Bạn cần kiểm tra điều gì trước khi thay host?
+What should you check before changing the host?
 
-**Gợi ý:** Kiểm tra đường mạng từ nơi gửi yêu cầu tới IP Pod, sau đó mới xét NetworkPolicy, cổng lắng nghe và trạng thái backend. Dữ liệu discovery không tự tạo kết nối mạng xuyên cluster.
+**Hint:** Check the network path from the request origin to the Pod IP, and then examine NetworkPolicy, the listening port, and backend status. Discovery data does not create cross-cluster network routes.
 
-### Tình huống 5: Có hai namespace cùng Service catalog
+### Scenario 5: Two namespaces both have a catalog Service
 
-Discovery được mở cho hai namespace, cả hai đều có Service tên `catalog`.
+Discovery is enabled for two namespaces, and both contain a Service named `catalog`.
 
-Chỉ log `serviceId=catalog` có đủ để đối chiếu lỗi không?
+Is logging only `serviceId=catalog` enough to trace an error?
 
-**Gợi ý:** Chưa đủ. Cần phạm vi namespace/cluster cùng instance ID và đích mạng. Phạm vi tìm kiếm là một phần của việc diễn giải dữ liệu.
+**Hint:** Not enough. You need the namespace/cluster scope together with the instance ID and network target. The search scope is part of interpreting the data.
 
-Đọc một `ServiceInstance` hiệu quả là ghép ba lớp thông tin: định danh để biết đang quan sát phần tử nào, host/port để biết đích kết nối, và URI cùng hợp đồng API để biết yêu cầu được gửi tới đâu.
+Reading a `ServiceInstance` effectively means combining three layers of information: identifiers to know which element is being observed, host/port to know the connection target, and the URI together with the API contract to know where the request is sent.

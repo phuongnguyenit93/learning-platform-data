@@ -1,61 +1,61 @@
-# Skip listener ghi nhận item trong Spring Batch
+# Skip Listener for Recording Items in Spring Batch
 
-> **Chương:** Skip và recovery
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán; đo nút thắt, đảm bảo thread safety, retry/restart và vận hành theo tài nguyên thực tế.
+> **Chapter:** Skip and Recovery
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads with multi-threaded steps, parallel steps, partitioning, and distributed models; measuring bottlenecks, ensuring thread safety, retry/restart, and operating within real resource constraints.
 
-Trong một job xử lý hàng triệu bản ghi, **cho phép skip không có nghĩa là được phép đánh mất dấu vết của bản ghi bị bỏ qua**. `SkipListener` giúp ghi nhận nguyên nhân và nhận diện item đã bị bỏ qua trong giai đoạn đọc, xử lý hoặc ghi. Muốn sử dụng an toàn, ta còn phải hiểu lifecycle callback, ranh giới transaction, nguy cơ callback lặp khi restart và cách kiểm toán tập dữ liệu cuối cùng.
+In a job processing millions of records, **allowing skips does not mean losing track of skipped records**. `SkipListener` helps record the cause and identity of an item skipped during the read, process, or write phase. To use it safely, you must also understand callback lifecycles, transaction boundaries, the risk of repeated callbacks upon restart, and how to audit the final dataset.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `onSkipInRead`, `onSkipInProcess` và `onSkipInWrite`, đặc biệt là trường hợp lỗi đọc **chưa tạo được item**.
-2. Cấu hình `SkipListener` với fault-tolerant chunk step Spring Batch 5.x, whitelist exception và `skipLimit`.
-3. Thiết kế bản ghi audit/quarantine có định danh item bền vững, mã lỗi và trạng thái xử lý lại.
-4. Hiểu lời gọi listener liên quan ra sao tới commit, rollback, retry, restart, `ExecutionContext` và writer có side effect bên ngoài transaction.
-5. Kiểm thử listener trên nhiều partition/worker mà không làm lẫn dữ liệu, không tạo bản ghi lỗi trùng và không che giấu sự cố.
+1. Distinguish `onSkipInRead`, `onSkipInProcess`, and `onSkipInWrite`, especially read failures where **an item has not yet been created**.
+2. Configure `SkipListener` with a Spring Batch 5.x fault-tolerant chunk step, exception allowlist, and `skipLimit`.
+3. Design an audit/quarantine record with a durable item identifier, error code, and replay status.
+4. Understand how listener invocations relate to commits, rollbacks, retries, restarts, `ExecutionContext`, and writers with external non-transactional side effects.
+5. Test listeners across multiple partitions/workers without cross-polluting data, creating duplicate error records, or masking incidents.
 
-## 1. Bài toán: job chạy tiếp nhưng bản ghi lỗi đi đâu?
+## 1. Problem: The Job Continues, Where Do Faulty Records Go?
 
-Giả sử hệ thống nhập 500.000 đơn hàng từ một file CSV. Trong quá trình chạy có ba trường hợp:
+Suppose a system imports 500,000 orders from a CSV file. During execution, three cases arise:
 
-| Giai đoạn | Ví dụ lỗi | Thông tin có thể có tại thời điểm lỗi |
+| Phase | Error Example | Information Available When Error Occurs |
 | --- | --- | --- |
-| **Read** | Dòng 127 không parse được ngày giao dịch | Exception, tên file và số dòng; **chưa chắc có `InputOrder`** |
-| **Process** | `InputOrder` có số tiền âm | `InputOrder` gốc và exception |
-| **Write** | Writer từ chối `OutputOrder` vì quy tắc nghiệp vụ của đích | `OutputOrder` dự kiến ghi và exception |
+| **Read** | Line 127 has an unparseable transaction date | Exception, file name, and line number; **`InputOrder` may not exist yet** |
+| **Process** | `InputOrder` has a negative amount | Original `InputOrder` and exception |
+| **Write** | Writer rejects `OutputOrder` due to a destination business rule | Intended `OutputOrder` and exception |
 
-Nếu exception đó được cấu hình là *skippable*, `skipLimit` còn ngân sách và quá trình fault-tolerant xác định item có thể bỏ qua, Spring Batch sẽ tiếp tục xử lý phần dữ liệu khác.
+If the exception is configured as *skippable*, `skipLimit` still has budget, and fault-tolerant processing determines the item can be skipped, Spring Batch continues processing the remaining data.
 
-Tuy nhiên, nếu không có nhật ký lỗi có thể truy vết, nhóm vận hành sẽ không biết:
+However, without a traceable error log, the operations team will not know:
 
-- Bản ghi nguồn nào không được đưa vào output?
-- Nó lỗi ở bước nào, vì quy tắc gì?
-- Nó thuộc file/snapshot/tenant/partition nào?
-- Sau khi sửa dữ liệu, cần replay những bản ghi nào?
-- Có phải cùng một item đã bị ghi nhận nhiều lần sau rollback hoặc restart không?
+- Which source records were excluded from the output?
+- At which step did they fail, and due to which rule?
+- Which file/snapshot/tenant/partition did they belong to?
+- After fixing the data, which records need to be replayed?
+- Was the same item recorded multiple times after a rollback or restart?
 
-`SkipListener` giải quyết phần **quan sát item đã skip**; chính sách skip, độ bền audit, khả năng replay và đối soát phải được thiết kế bổ sung.
+`SkipListener` solves the **observing skipped items** part; skip policies, audit durability, replay capability, and reconciliation must be designed on top of it.
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn CSV / Database"] --> R["ItemReader"]
+    A["CSV / Database source"] --> R["ItemReader"]
     R --> P["ItemProcessor"]
     P --> W["ItemWriter"]
-    R -- "Lỗi skippable" --> S["Cơ chế skip / retry của chunk"]
-    P -- "Lỗi skippable" --> S
-    W -- "Lỗi skippable" --> S
+    R -- "Skippable error" --> S["Chunk skip / retry mechanism"]
+    P -- "Skippable error" --> S
+    W -- "Skippable error" --> S
     S --> L["SkipListener<br/>read / process / write"]
     L --> Q[("Quarantine / Audit")]
     W --> D[("Business output")]
-    Q --> X["Sửa dữ liệu → replay có kiểm soát"]
+    Q --> X["Fix data → controlled replay"]
 ~~~
 
-Sơ đồ là luồng nghiệp vụ, không thể hiện đầy đủ rollback và các lần retry mà framework có thể thực hiện trước khi xác nhận một skip.
+This diagram shows the business flow and does not depict all rollbacks and retries the framework may perform before confirming a skip.
 
-## 2. Hợp đồng SkipListener
+## 2. The `SkipListener` Contract
 
-Trong Spring Batch, interface `SkipListener<I, O>` có ba callback:
+In Spring Batch, the `SkipListener<I, O>` interface has three callbacks:
 
 ~~~java
 public interface SkipListener<I, O> {
@@ -65,39 +65,39 @@ public interface SkipListener<I, O> {
 }
 ~~~
 
-Trong các phiên bản Spring Batch hiện đại, các method có triển khai mặc định; class implement interface chỉ cần override những callback liên quan.
+In modern Spring Batch versions, these methods have default implementations; an implementing class only needs to override the relevant callbacks.
 
-| Callback | Item nhận được? | Khi nào cần ghi nhận? | Chú ý |
+| Callback | Item Received? | When to Record? | Notes |
 | --- | --- | --- | --- |
-| `onSkipInRead(Throwable)` | **Không** có item tham số | Reader không thể trả về item hợp lệ từ input | Lấy file/line hoặc source position từ exception hay metadata reader |
-| `onSkipInProcess(I, Throwable)` | Có **item đầu vào** | Processor lỗi và item được skip | Dùng business/source ID ổn định của input |
-| `onSkipInWrite(O, Throwable)` | Có **item đầu ra** | Writer lỗi và item được skip | Giữ correlation từ output trở về source ID |
+| `onSkipInRead(Throwable)` | **No** item parameter | Reader cannot return a valid item from input | Extract file/line or source position from the exception or reader metadata |
+| `onSkipInProcess(I, Throwable)` | Has **input item** | Processor fails and item is skipped | Use a stable business/source ID from the input |
+| `onSkipInWrite(O, Throwable)` | Has **output item** | Writer fails and item is skipped | Preserve correlation from output back to source ID |
 
-**Phân biệt quan trọng:** Callback chỉ dành cho những item **đã được quyết định skip**, không phải mọi lần ném exception. Lỗi transient retry thành công không nên xuất hiện như một item bị skip. Item bị processor lọc bằng cách trả về `null` cũng **không** kích hoạt `SkipListener`.
+**Important distinction:** Callbacks apply only to items **definitively decided to be skipped**, not every thrown exception. A transient error that succeeds on retry must not appear as a skipped item. Items filtered by the processor returning `null` also **do not** trigger `SkipListener`.
 
-### Tại sao onSkipInRead không có item?
+### Why Does `onSkipInRead` Have No Item?
 
-Nếu reader đang phân tích chuỗi `"2026-99-55;ORDER-123"` và tokenizer/mapper thất bại, nó có thể chưa tạo được `InputOrder`. Do đó API chỉ truyền `Throwable`. Với `FlatFileItemReader`, `FlatFileParseException` thường cung cấp **số dòng** và thông tin dòng nguồn; không nên giả định mọi reader hay mọi exception đều có số dòng.
+If the reader is parsing `"2026-99-55;ORDER-123"` and the tokenizer/mapper fails, it may not have constructed an `InputOrder` yet. Therefore, the API only passes `Throwable`. With `FlatFileItemReader`, `FlatFileParseException` usually provides the **line number** and source line details; do not assume every reader or exception provides a line number.
 
-Không tạo một business key giả như `"UNKNOWN"` cho mọi lỗi đọc: điều đó sẽ khiến các lỗi khác nhau bị gộp thành một item và đánh mất khả năng replay.
+Do not generate a dummy business key like `"UNKNOWN"` for all read errors: that merges distinct failures into one item and destroys replayability.
 
-### Listener khác gì bộ xử lý exception tổng quát?
+### How Does a Listener Differ from General Exception Handling?
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 | --- | --- |
-| `skip(...)` / `noSkip(...)` | Phân loại exception được phép bỏ qua |
-| `skipLimit(...)` | Giới hạn tổng số skip được chấp nhận trong `StepExecution` |
-| `retry(...)` / `retryLimit(...)` | Thử lại lỗi có thể tạm thời |
-| `SkipPolicy` | Tùy biến quyết định có được skip khi gặp exception và count hiện tại |
-| **`SkipListener`** | **Quan sát và ghi nhận item thực sự bị skip** |
-| `ItemReadListener` / `ItemProcessListener` / `ItemWriteListener` | Quan sát các thao tác read/process/write, không chỉ skip |
-| `StepExecutionListener` | Quan sát lifecycle và kết quả chung của step |
+| `skip(...)` / `noSkip(...)` | Classify which exceptions are allowed to be skipped |
+| `skipLimit(...)` | Cap total accepted skips in a `StepExecution` |
+| `retry(...)` / `retryLimit(...)` | Retry potentially transient errors |
+| `SkipPolicy` | Customize the skip decision given an exception and current count |
+| **`SkipListener`** | **Observe and record items actually skipped** |
+| `ItemReadListener` / `ItemProcessListener` / `ItemWriteListener` | Observe read/process/write operations, not just skips |
+| `StepExecutionListener` | Observe overall step lifecycle and outcome |
 
-Không nên đặt logic “quyết định skip hay không” vào `SkipListener`. Việc listener tự ném exception có thể khiến step thất bại, nhưng đó không thay thế policy có thể kiểm thử của `faultTolerant()`.
+Do not put "should this be skipped?" decision logic into `SkipListener`. Having a listener throw an exception can fail the step, but it is no substitute for a testable policy on `faultTolerant()`.
 
-## 3. Thời điểm gọi callback và ranh giới transaction
+## 3. Callback Timing and Transaction Boundaries
 
-Trong fault-tolerant chunk processing, Spring Batch thiết kế các skip callbacks để được thông báo khi skip đã được xử lý thành công trong chu kỳ chunk; với luồng xử lý chuẩn, chúng được gọi **gần thời điểm commit** nhằm hỗ trợ lưu dấu vết cùng transaction. Không nên hiểu điều đó thành một cam kết “mọi phương thức audit bên ngoài đều được commit đúng một lần”.
+In fault-tolerant chunk processing, Spring Batch designs skip callbacks to fire once a skip has been processed within the chunk cycle; in the standard flow, they are invoked **near commit time** to support persisting audit trails in the same transaction. Do not misinterpret this as a guarantee that "every external audit call is committed exactly once."
 
 ~~~mermaid
 sequenceDiagram
@@ -106,45 +106,45 @@ sequenceDiagram
     participant L as SkipListener
     participant A as Transactional audit store
     participant D as Business database
-    R->>B: Gặp exception có thể skip
-    B->>B: Retry / rollback / cô lập item nếu cần
-    B->>L: Callback skip tương ứng
-    L->>A: Ghi audit idempotent
-    B->>D: Commit kết quả chunk phù hợp
-    Note over A,D: Cùng transaction chỉ khi thực sự được cấu hình chung
+    R->>B: Encounters skippable exception
+    B->>B: Retry / rollback / isolate item if needed
+    B->>L: Corresponding skip callback
+    L->>A: Write idempotent audit
+    B->>D: Commit chunk results accordingly
+    Note over A,D: Same transaction only if genuinely configured together
 ~~~
 
-Những điểm phải nhớ:
+Points to keep in mind:
 
-1. **Retry attempt không phải skip event.** Không nên ghi một bản quarantine mới cho mỗi exception trước khi biết item đã bị skip.
-2. Một callback có thể phát sinh trong một giao dịch sau đó **rollback**. Nếu audit tham gia transaction đó, ghi nhận chưa commit có thể bị rollback theo.
-3. Nếu listener gửi trực tiếp HTTP, email, Kafka hoặc ghi sang database khác, side effect đó **có thể đã xảy ra trước khi transaction chính commit**.
-4. Giữa nhiều lần chạy/restart, cùng item có thể xuất hiện lại. Cơ chế callback trong **một lượt xử lý** không thay thế idempotency **xuyên lượt chạy**.
-5. Nếu bản ghi audit là bắt buộc về mặt pháp lý/nghiệp vụ, lỗi ghi audit cần được xử lý theo chính sách fail-closed phù hợp; không được chỉ nuốt exception rồi để job tiếp tục “xanh”.
+1. **A retry attempt is not a skip event.** Do not insert a new quarantine row on every exception before knowing the item was skipped.
+2. A callback may run inside a transaction that subsequently **rolls back**. If the audit store participates in that transaction, uncommitted audit writes roll back with it.
+3. If the listener directly sends HTTP requests, emails, Kafka messages, or writes to a separate database, those side effects **may already happen before the main transaction commits**.
+4. Across multiple runs/restarts, the same item may appear again. Callback mechanics within **a single run** do not replace idempotency **across runs**.
+5. If audit records are legally/business mandatory, audit write failures must be handled under an appropriate fail-closed policy; never swallow exceptions just to keep the job "green."
 
-### Một ví dụ lỗi thực tế
+### A Realistic Failure Scenario
 
 ~~~text
-Worker xử lý ORDER-882
+Worker processes ORDER-882
   ↓
-Validation phát hiện dữ liệu sai, quyết định skip
+Validation detects bad data, decides to skip
   ↓
-SkipListener gửi sự kiện "ORDER-882 bị skip" tới API audit
+SkipListener sends "ORDER-882 skipped" event to audit API
   ↓
-API nhận thành công
+API returns success
   ↓
-Transaction chunk rollback do lỗi khác
+Chunk transaction rolls back due to another error
   ↓
-Worker retry / job restart
+Worker retries / job restarts
   ↓
-API audit có thể nhận sự kiện lần nữa
+Audit API may receive the event a second time
 ~~~
 
-Để chống ghi nhận trùng, audit store phải hiểu **identity của bản ghi lỗi** thay vì dựa vào số lần callback được gọi.
+To prevent duplicate records, the audit store must understand the **identity of the faulty record** rather than relying on how many times the callback fired.
 
-## 4. Cấu hình fault-tolerant step và listener
+## 4. Configuring a Fault-Tolerant Step and Listener
 
-Ví dụ Spring Batch 5.x nhập đơn hàng bằng chunk size 200:
+Spring Batch 5.x example importing orders with chunk size 200:
 
 ~~~java
 import org.springframework.batch.core.SkipListener;
@@ -181,19 +181,19 @@ Step importOrdersStep(
 }
 ~~~
 
-`InputOrder`, `OutputOrder` và `InvalidOrderRecordException` là các kiểu do ứng dụng khai báo; ví dụ chưa bao gồm cấu hình reader/writer, `@Configuration` và dependency cho database.
+`InputOrder`, `OutputOrder`, and `InvalidOrderRecordException` are application-defined types; the example omits reader/writer configuration, `@Configuration`, and database dependencies.
 
-Ở đây:
+Here:
 
-- `skip(FlatFileParseException.class)` cho phép skip các record lỗi parse đã được kiểm soát.
-- `skip(InvalidOrderRecordException.class)` cho phép bỏ qua item vi phạm quy tắc dữ liệu đã xác định.
-- `skipLimit(10)` là **một giới hạn chung** cho read/process/write skips trong `StepExecution`, không phải mười skip cho mỗi callback.
-- `listener(skipListener)` đăng ký callback ghi nhận item đã skip.
-- Không khai báo `skip(Exception.class)` rộng vì có thể che các lỗi database, bug lập trình, lỗi kết nối hoặc invariant nghiệp vụ.
+- `skip(FlatFileParseException.class)` allows skipping controlled parse-error records.
+- `skip(InvalidOrderRecordException.class)` allows skipping items violating defined data rules.
+- `skipLimit(10)` is **one combined limit** for read/process/write skips in the `StepExecution`, not ten skips per callback.
+- `listener(skipListener)` registers the callback that records skipped items.
+- Broad `skip(Exception.class)` is not declared because it could mask database errors, programming bugs, connection failures, or business invariants.
 
-**Trường hợp write skip:** Nếu muốn bỏ qua một lỗi do writer phát hiện, phải phân loại exception **cụ thể, có chủ đích** và thiết kế writer an toàn khi bị rollback/chạy lại. Ví dụ `DestinationRecordRejectedException` chỉ biểu thị một item không đạt quy tắc của đích, không phải `DataAccessException` bất kỳ. Không mặc định lỗi ghi database là skippable.
+**Write skip case:** If you want to skip an error detected by the writer, classify a **specific, intentional** exception and design the writer to be safe under rollback/re-execution. For example, `DestinationRecordRejectedException` represents only an item failing a target rule, not an arbitrary `DataAccessException`. Never assume database write errors are skippable by default.
 
-### Đối tượng dùng trong ví dụ
+### Objects Used in the Example
 
 ~~~java
 import java.math.BigDecimal;
@@ -216,13 +216,13 @@ public final class InvalidOrderRecordException
 }
 ~~~
 
-`sourceId` là định danh bản ghi trong **snapshot input** và được bảo tồn khi chuyển từ input sang output. Nếu nguồn không có ID, thiết kế identity ổn định như `sourceVersion + fileId + lineNumber`; không sinh `UUID.randomUUID()` mỗi lần listener được gọi.
+`sourceId` is the record identifier within the **input snapshot** and is preserved when mapping from input to output. If the source lacks an ID, design a stable identity such as `sourceVersion + fileId + lineNumber`; do not generate `UUID.randomUUID()` every time the listener runs.
 
-## 5. Cách viết SkipListener không làm lẫn item
+## 5. Writing a `SkipListener` Without Mixing Up Items
 
-Một listener tốt không chỉ gọi `log.warn(...)`. Nó nên tạo **sự kiện audit có cấu trúc** với identity, lỗi và ngữ cảnh partition rõ ràng.
+A good listener does more than call `log.warn(...)`. It should produce **structured audit events** with clear identity, error details, and partition context.
 
-### 5.1. Mô hình sự kiện audit
+### 5.1. Audit Event Model
 
 ~~~java
 public record SkipAuditEvent(
@@ -234,15 +234,15 @@ public record SkipAuditEvent(
         String exceptionType) {}
 
 public interface SkipAuditSink {
-    // Implementation phải được thiết kế idempotent và transactional
-    // khi dùng trong listener production.
+    // Implementations must be designed to be idempotent and transactional
+    // when used in production listeners.
     void record(SkipAuditEvent event);
 }
 ~~~
 
-Đây là **một contract mẫu**, không phải implementation lưu database hoàn chỉnh. Nên tách trường audit được phép công khai và dữ liệu gốc có thể chứa PII. Nếu cần lưu raw record để sửa, nên đặt ở vùng quarantine bảo mật, kiểm soát quyền và thời gian lưu.
+This is a **sample contract**, not a complete database persistence implementation. Separate public-safe audit fields from raw payloads that may contain PII. If raw records must be stored for fixing, place them in a secured quarantine store with access control and retention policies.
 
-### 5.2. Implement ba callback
+### 5.2. Implementing the Three Callbacks
 
 ~~~java
 import org.springframework.batch.core.SkipListener;
@@ -270,9 +270,9 @@ public final class OrderSkipAuditListener
     @Override
     public void onSkipInRead(Throwable error) {
         if (!(error instanceof FlatFileParseException parse)) {
-            // Không tự gộp mọi lỗi đọc không rõ identity thành UNKNOWN.
+            // Do not merge unidentifiable read errors into UNKNOWN.
             throw new IllegalStateException(
-                    "Không xác định được source record của read skip",
+                    "Cannot identify source record for read skip",
                     error);
         }
 
@@ -297,7 +297,7 @@ public final class OrderSkipAuditListener
             String key, String phase, String reason, Throwable error) {
         if (key == null || key.isBlank()) {
             throw new IllegalArgumentException(
-                    "Không có source key ổn định cho skipped item");
+                    "No stable source key for skipped item");
         }
         return new SkipAuditEvent(
                 sourceVersion, partitionName, key,
@@ -306,13 +306,13 @@ public final class OrderSkipAuditListener
 }
 ~~~
 
-Các `reasonCode` trên là mã ví dụ. Trong hệ thống thật, mapping từ exception sang mã lỗi cần **đầy đủ và có version**; không tự dán nhãn mọi lỗi writer thành `DESTINATION_REJECTED` nếu có nhiều loại lỗi khác nhau.
+The `reasonCode` values above are example codes. In production systems, exception-to-error-code mapping should be **comprehensive and versioned**; do not label all writer errors `DESTINATION_REJECTED` if distinct error types exist.
 
-**Lưu ý về `onSkipInRead`:** Trong ví dụ, read skip chỉ được thiết kế cho `FlatFileParseException`. Việc ném lỗi khi không có identity là lựa chọn **fail-closed** có chủ đích. Với JDBC, JSON streaming hoặc message reader, cần cách lấy record ID/offset tương ứng; không thể giả định mọi source đều có `lineNumber`.
+**Note on `onSkipInRead`:** In this example, read skips are designed exclusively for `FlatFileParseException`. Throwing an error when no identity can be determined is an intentional **fail-closed** choice. For JDBC, JSON streaming, or message readers, you need an appropriate way to extract a record ID/offset; you cannot assume every source has a `lineNumber`.
 
-### 5.3. Đăng ký listener theo worker StepExecution
+### 5.3. Registering the Listener Per Worker `StepExecution`
 
-Một listener có field chứa `partitionName`/`fileId` riêng từng worker không nên là singleton mutable dùng chung khi partitioning:
+A listener holding per-worker `partitionName`/`fileId` fields must not be a shared mutable singleton when partitioning:
 
 ~~~java
 import org.springframework.batch.core.SkipListener;
@@ -335,28 +335,28 @@ SkipListener<InputOrder, OutputOrder> ordersSkipListener(
 }
 ~~~
 
-`@StepScope` cho phép target listener giữ metadata **bất biến cho từng `StepExecution`**; không dùng field `currentPartition` và cập nhật từ nhiều worker trên cùng một singleton. Ví dụ giả định manager/partitioner cung cấp `fileId`, job có tham số `sourceVersion` và step-scoped proxy được đăng ký qua `.listener(skipListener)`.
+`@StepScope` lets the target listener hold **immutable metadata per `StepExecution`**; do not use a `currentPartition` field updated by multiple workers on the same singleton. The example assumes the manager/partitioner supplies `fileId`, the job has a `sourceVersion` parameter, and the step-scoped proxy is registered via `.listener(skipListener)`.
 
-Không phải listener nào cũng cần `@StepScope`. Một listener hoàn toàn **stateless, thread-safe**, nhận identity từ item/error và giao cho một sink an toàn có thể dùng singleton. Nhưng không được dùng `@JobScope` như cơ chế cách ly state riêng của từng partition.
+Not every listener requires `@StepScope`. A completely **stateless, thread-safe** listener that derives identity from the item/error and delegates to a safe sink can be a singleton. However, never use `@JobScope` to isolate per-partition state.
 
-## 6. Quarantine phải có identity bền vững và chống trùng
+## 6. Quarantine Must Have Durable Identity and Deduplication
 
-Một log warning chỉ là **tín hiệu điều tra**; nó chưa chắc là kho lỗi đáng tin cậy. Với pipeline quan trọng, xây bảng/quarantine store có thể tìm, sửa, replay và đối soát.
+A warning log is only an **investigation signal**; it is not necessarily a reliable error store. For critical pipelines, build a quarantine table/store that supports search, remediation, replay, and reconciliation.
 
-Ví dụ một schema logic:
+Example logical schema:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `source_version` | `import-2026-11-26-v2` | Snapshot hoặc manifest input |
-| `source_key` | `orders.csv:127` hoặc `ORD-885` | Định danh ổn định của record |
-| `phase` | `READ`, `PROCESS`, `WRITE` | Giai đoạn bị skip |
-| `reason_code` | `INVALID_DATE` | Mã lỗi rõ ràng, có thể phân loại |
-| `exception_type` | `FlatFileParseException` | Thông tin kỹ thuật tối giản |
-| `partition_name` | `worker:range-0001` | Phạm vi phát hiện |
-| `first_seen_at` / `last_seen_at` | Thời gian UTC | Audit và retry |
-| `status` | `NEW`, `TRIAGED`, `FIXED`, `REPLAYED` | Quy trình xử lý |
+| `source_version` | `import-2026-11-26-v2` | Input snapshot or manifest |
+| `source_key` | `orders.csv:127` or `ORD-885` | Stable record identifier |
+| `phase` | `READ`, `PROCESS`, `WRITE` | Phase where skipped |
+| `reason_code` | `INVALID_DATE` | Explicit, classifiable error code |
+| `exception_type` | `FlatFileParseException` | Minimal technical detail |
+| `partition_name` | `worker:range-0001` | Detection scope |
+| `first_seen_at` / `last_seen_at` | UTC timestamp | Auditing and retry |
+| `status` | `NEW`, `TRIAGED`, `FIXED`, `REPLAYED` | Remediation workflow |
 
-Một ràng buộc ví dụ ở database:
+Example database constraint:
 
 ~~~sql
 CREATE TABLE skipped_records (
@@ -372,83 +372,83 @@ CREATE TABLE skipped_records (
 );
 ~~~
 
-Đây là **schema minh họa**: cách tạo timestamp, index và thao tác upsert phụ thuộc database. Khóa `(source_version, source_key, phase)` được chọn để một item/stage chỉ có một bản quarantine hiện hành trong snapshot. Nếu cần lưu **nhiều lý do lỗi của cùng item ở một stage**, hãy tách bảng **lịch sử attempt/reason** hoặc thiết kế khóa khác; không âm thầm ghi đè mất các nguyên nhân cũ.
+This is an **illustrative schema**: timestamp generation, indexing, and upsert syntax depend on your database. The key `(source_version, source_key, phase)` ensures an item/stage has a single current quarantine entry within a snapshot. If you need to keep **multiple failure reasons for the same item in one stage**, use a separate **attempt/reason history** table or a different key design; do not silently overwrite earlier causes.
 
-### Chọn idempotency key theo nguồn
+### Choosing an Idempotency Key by Source
 
-| Nguồn | Identity có thể dùng | Cần chú ý |
+| Source | Usable Identity | Considerations |
 | --- | --- | --- |
-| CSV cố định | `snapshotId + fileId + lineNumber` | File và thứ tự dòng phải cố định khi restart |
-| Database | `snapshotId + primaryKey` | Bản ghi thay đổi giữa các lần chạy cần version/cutoff |
-| Kafka/message | `topic + partition + offset` | Xác định phiên bản stream và chính sách retention/replay |
-| API pagination | `sourceVersion + businessId` | Offset trang không ổn định nếu nguồn thêm/xóa record |
-| Multi-tenant | `tenantId + sourceVersion + recordId` | Identity phải bao gồm namespace tenant |
+| Immutable CSV | `snapshotId + fileId + lineNumber` | File and line order must stay fixed across restarts |
+| Database | `snapshotId + primaryKey` | Rows changing between runs require versioning/cutoffs |
+| Kafka/message | `topic + partition + offset` | Track stream version and retention/replay policy |
+| API pagination | `sourceVersion + businessId` | Page offsets drift if the source adds/deletes records |
+| Multi-tenant | `tenantId + sourceVersion + recordId` | Identity must include tenant namespace |
 
-Không dùng `StepExecutionId` làm **khóa duy nhất của item**: khi restart, cùng partition có thể có StepExecution mới. Nên lưu `StepExecutionId` để truy dấu attempt, còn dedupe phải dựa vào identity dữ liệu **không đổi giữa các lần chạy**.
+Do not use `StepExecutionId` as the **unique item key**: on restart, the same partition can get a new `StepExecution`. Store `StepExecutionId` for tracing attempts, while deduplication must rely on data identity that **remains constant across runs**.
 
-## 7. Ghi quarantine cùng transaction hay gửi sang hệ thống khác?
+## 7. Write Quarantine in the Same Transaction or Send to Another System?
 
-### Lựa chọn A — Cùng database và cùng transaction phù hợp
+### Option A — Same Database and Same Matching Transaction
 
-Nếu sink ghi vào bảng quarantine bằng cùng connection/transaction boundary phù hợp với chunk, khi transaction rollback, audit chưa commit cũng bị rollback. Điều này giúp giảm trạng thái “có audit nhưng chunk chưa commit”.
+If the sink writes to the quarantine table using the same connection/transaction boundary as the chunk, when the transaction rolls back, uncommitted audit rows also roll back. This reduces "audit exists without committed chunk" inconsistencies.
 
-**Nhưng:** Chỉ dùng cùng một `PlatformTransactionManager` không tự chứng minh mọi datasource khác nhau đều nằm trong một transaction atomic. Cần xác nhận reader/writer/audit thực sự dùng tài nguyên và transaction được điều phối đúng.
+**However:** Merely sharing a `PlatformTransactionManager` does not prove different datasources are coordinated in a single atomic transaction. Verify that reader/writer/audit truly share resources and properly coordinated transactions.
 
-### Lựa chọn B — Ghi vào hệ thống bên ngoài
+### Option B — Writing to an External System
 
-Gửi skip audit trực tiếp qua HTTP/queue/Kafka từ listener có thể hữu ích nhưng không phải mặc nhiên transactional với job:
+Sending skip audits directly over HTTP/queue/Kafka from a listener can be useful, but it is not automatically transactional with the job:
 
 ~~~text
-Listener gửi event tới audit API
-  ↳ API báo thành công
-Chunk ở business DB rollback
-  ↳ audit event đã phát ra có thể không bị thu hồi
+Listener sends event to audit API
+  ↳ API reports success
+Chunk in business DB rolls back
+  ↳ emitted audit event may not be retracted
 Retry / restart
-  ↳ cùng item có thể được phát lại
+  ↳ the same item may be emitted again
 ~~~
 
-Nếu downstream bắt buộc nhận sự kiện, cân nhắc **transactional outbox**: ghi sự kiện vào outbox cùng transaction phù hợp, rồi một dispatcher phát ra kênh ngoài với idempotency. Consumer audit cũng nên chống nhận trùng.
+If downstream must reliably receive events, consider a **transactional outbox**: write the event to an outbox table in the same transaction, then have a dispatcher publish externally with idempotency. Audit consumers should also deduplicate.
 
-### Lựa chọn C — Chỉ log để theo dõi, đối soát ở bước cuối
+### Option C — Log Only for Monitoring, Reconcile in the Final Step
 
-Đối với các pipeline thử nghiệm hoặc dữ liệu có thể tái tạo, log có thể đủ để debug; nhưng **không** nên gọi đó là cơ chế quarantine có khả năng replay đáng tin cậy. Chốt rõ mức chấp nhận mất log, thời gian giữ log, quyền truy cập và chiến lược phát hiện item bị mất.
+For experimental pipelines or reproducible data, logs may suffice for debugging; however, they should **not** be called a reliable replay-capable quarantine mechanism. Define acceptable log loss, retention, access permissions, and missing-item detection strategies explicitly.
 
-| Yêu cầu | Cách tiếp cận |
+| Requirement | Approach |
 | --- | --- |
-| Cần xử lý bù từng item sau khi job chạy | Durable quarantine + source key + trạng thái |
-| Cần atomic với transaction chunk | Audit/outbox cùng transaction phù hợp |
-| Gửi event ra xa | Outbox hoặc delivery có dedupe/reconciliation |
-| Chỉ cần debug ngắn hạn | Log có cấu trúc, có giới hạn tốc độ và không lộ PII |
-| Yêu cầu không được mất dữ liệu audit | Listener hoặc bước kiểm toán phải **fail** khi không thể ghi audit đúng chuẩn |
+| Need item-by-item compensation after the job runs | Durable quarantine + source key + status |
+| Need atomicity with chunk transaction | Audit/outbox in the matching transaction |
+| Send events remotely | Outbox or delivery with dedupe/reconciliation |
+| Short-term debugging only | Structured, rate-limited logs without PII |
+| Zero audit data loss allowed | Listener or audit step must **fail** if audit cannot be persisted properly |
 
-## 8. Tại sao write skip cần được kiểm thử kỹ hơn?
+## 8. Why Does Write Skip Need Closer Testing?
 
-`ItemWriter` thường nhận **cả chunk**, không chỉ một item. Khi writer ném exception, framework có thể cần rollback chunk và thử lại ở dạng giúp xác định item gây lỗi. Vì vậy, việc writer hoặc processor được gọi **nhiều lần** không đồng nghĩa nhiều item đã được skip.
+`ItemWriter` typically receives an **entire chunk**, not just a single item. When the writer throws an exception, the framework may need to roll back the chunk and retry in a mode that pinpoints the offending item. Consequently, the writer or processor being called **multiple times** does not mean multiple items were skipped.
 
-Ví dụ:
+Example:
 
 ~~~text
-Chunk có 5 item: A, B, C, D, E
-Writer batch phát hiện C vi phạm quy tắc
+Chunk has 5 items: A, B, C, D, E
+Batch writer detects C violates a rule
       ↓
-Giao dịch rollback
+Transaction rolls back
       ↓
-Framework thử/cô lập item theo cơ chế fault-tolerant
+Framework retries/isolates items via fault-tolerant handling
       ↓
-Chỉ C được xác định skippable
+Only C is classified as skippable
       ↓
-onSkipInWrite(C, error) ghi nhận C
+onSkipInWrite(C, error) records C
       ↓
-Các item còn lại được commit theo chính sách step
+Remaining items commit per step policy
 ~~~
 
-Đó là mô hình khái niệm. Hành vi thực tế phụ thuộc writer, transaction manager, exception classifier, `skipLimit` và chính sách retry/no-rollback. Với writer có side effect ngoài transaction, thử lại cả chunk có thể gây phát lại request; cần idempotency cho từng business item.
+This is a conceptual model. Actual behavior depends on the writer, transaction manager, exception classifier, `skipLimit`, and retry/no-rollback policies. For writers with external non-transactional side effects, retrying a whole chunk may replay requests; per-business-item idempotency is required.
 
-**Không cấu hình `skip(DataAccessException.class)` hay `skip(Exception.class)` chỉ để listener “bắt được nhiều item lỗi”**. Lỗi deadlock, mất kết nối hoặc vi phạm schema cần chiến lược retry/fail và điều tra riêng.
+**Do not configure `skip(DataAccessException.class)` or `skip(Exception.class)` just so the listener "catches more bad items."** Deadlocks, connection drops, or schema violations require separate retry/fail strategies and investigation.
 
-## 9. SkipListener trong partitioning và remote workers
+## 9. `SkipListener` in Partitioning and Remote Workers
 
-Khi tăng tốc bằng partitioning, manager chia việc thành nhiều `StepExecution`; listener được đăng ký trong **worker step** sẽ ghi nhận lỗi **tại worker đang xử lý item**.
+When scaling with partitioning, the manager splits work across multiple `StepExecution` instances; a listener registered on the **worker step** records errors **on the worker processing that item**.
 
 ~~~mermaid
 flowchart TB
@@ -458,7 +458,7 @@ flowchart TB
     A --> LA["SkipListener A"]
     B --> LB["SkipListener B"]
     C --> LC["SkipListener C"]
-    LA --> Q[("Quarantine store dùng chung")]
+    LA --> Q[("Shared quarantine store")]
     LB --> Q
     LC --> Q
     A --> R[("JobRepository")]
@@ -466,88 +466,88 @@ flowchart TB
     C --> R
 ~~~
 
-### Ba rủi ro khi nhiều worker chạy cùng lúc
+### Three Risks When Multiple Workers Run Concurrently
 
-**1. Cross-talk do bean singleton mutable.** Một listener giữ field `currentFileId` được `beforeStep` của nhiều worker ghi vào có thể ghi nhầm tên file. Dùng `@StepScope` hoặc thiết kế stateless với context/identity rõ ràng.
+**1. Cross-talk from mutable singleton beans.** A listener holding a `currentFileId` field assigned in `beforeStep` by multiple workers can log the wrong filename. Use `@StepScope` or a stateless design with explicit context/identity.
 
-**2. Cạnh tranh ghi audit.** Hai worker có thể cùng gặp một source key vì dữ liệu overlap, retry hoặc message được phát lại. Quarantine store phải có unique constraint/upsert và logic xử lý conflict đúng nghiệp vụ.
+**2. Contention when writing audits.** Two workers may encounter the same source key due to overlapping data, retries, or message redelivery. The quarantine store must enforce unique constraints/upserts and business-appropriate conflict handling.
 
-**3. Skip limit không phải ngân sách toàn job.** Với 8 worker và `skipLimit(10)` mỗi worker, về lý thuyết có thể có đến 80 item skip được chấp nhận trong một lượt chạy nếu mỗi worker dùng đủ ngân sách. Listener không tự tạo giới hạn lỗi chung toàn job.
+**3. Skip limit is not a job-wide budget.** With 8 workers and `skipLimit(10)` per worker, theoretically up to 80 skipped items could be accepted in one run if every worker exhausts its budget. The listener does not automatically impose a job-wide error cap.
 
-### Local và remote có gì khác?
+### How Do Local and Remote Differ?
 
-| Yếu tố | Local partitioning | Remote partitioning |
+| Factor | Local Partitioning | Remote Partitioning |
 | --- | --- | --- |
-| Listener ở đâu? | Trong worker thread cùng JVM | Trong JVM/container worker từ xa |
-| Mutable singleton có thể chia sẻ trực tiếp? | Có, giữa các partition trong cùng context | Trong mỗi worker JVM nếu nó chạy nhiều partition; **không** chia Java heap giữa các JVM |
-| Quarantine chung | Có thể là database cùng ứng dụng | Cần store chia sẻ/transport và quyền truy cập phù hợp |
-| Giao lại yêu cầu | Chủ yếu qua lỗi/restart | Có thêm broker retry, redelivery, mất reply |
-| Định danh bền vững | `sourceVersion + recordId` | Tương tự, đồng thời xét message identity và partition ID |
+| Where is the listener? | In worker threads within the same JVM | In remote worker JVMs/containers |
+| Can mutable singletons be shared directly? | Yes, across partitions in the same context | Within each worker JVM if it runs multiple partitions; **not** shared Java heap across JVMs |
+| Shared quarantine | Can be the same application database | Needs a shared store/transport and appropriate permissions |
+| Redelivery of work | Mainly via failures/restarts | Also includes broker retries, redelivery, lost replies |
+| Durable identity | `sourceVersion + recordId` | Same, while also accounting for message identity and partition ID |
 
-Trong remote partitioning, đừng giả định message chỉ được giao **đúng một lần**. Hệ thống cần đối soát `JobRepository`, trạng thái worker và audit store trước khi quyết định replay.
+In remote partitioning, never assume messages are delivered **exactly once**. The system must reconcile `JobRepository`, worker state, and the audit store before deciding to replay.
 
-## 10. Theo dõi SkipListener bằng số liệu và log
+## 10. Monitoring `SkipListener` with Metrics and Logs
 
-Trong `StepExecution`, Spring Batch lưu các counter:
+In `StepExecution`, Spring Batch stores these counters:
 
-- `readSkipCount`: skip từ reader;
-- `processSkipCount`: skip từ processor;
-- `writeSkipCount`: skip từ writer;
-- `skipCount`: tổng skip của execution.
+- `readSkipCount`: skips from the reader;
+- `processSkipCount`: skips from the processor;
+- `writeSkipCount`: skips from the writer;
+- `skipCount`: total skips for the execution.
 
-Listener giúp ghi **identity của item**, còn counters giúp biết **có bao nhiêu skip** theo execution. Hai nguồn dữ liệu có thể khác nhau nếu audit bị rollback, duplicate đã được dedupe hoặc lỗi audit xảy ra. Không nên lấy số record quarantine mới bằng tổng callback raw một cách máy móc.
+The listener captures **item identities**, while counters show **how many skips occurred** per execution. These two data sources can diverge if audits roll back, duplicates are deduplicated, or audit writes fail. Never mechanically equate new quarantine rows with raw callback counts.
 
-### Phép đối soát nên thực hiện
+### Recommended Reconciliations
 
-| Điều cần so sánh | Vì sao |
+| What to Compare | Why |
 | --- | --- |
-| `readSkipCount` ↔ record lỗi đọc có source position | Read skip có thể chưa có business object |
-| `processSkipCount` ↔ item nguồn lỗi validation | Kiểm tra item ID và reason code |
-| `writeSkipCount` ↔ item output bị đích từ chối | Đảm bảo còn correlation về source ID |
-| `skipCount` theo từng worker và tổng job | Phát hiện partition bất thường |
-| Quarantine **unique item IDs** theo snapshot | Phân biệt item lỗi thật với nhiều attempt |
-| Business output + filter hợp lệ + quarantine | Phát hiện missing/duplicate khi đầu vào có thể đối soát |
+| `readSkipCount` ↔ read-error records with source position | Read skips may not have a business object |
+| `processSkipCount` ↔ source items failing validation | Verify item ID and reason code |
+| `writeSkipCount` ↔ output items rejected by destination | Ensure correlation back to source ID remains intact |
+| `skipCount` per worker and job total | Detect anomalous partitions |
+| Quarantine **unique item IDs** per snapshot | Distinguish true faulty items from multiple attempts |
+| Business output + valid filters + quarantine | Detect missing/duplicate items when inputs are reconcilable |
 
-Với phép đối soát tập dữ liệu đơn giản một-input-một-output, có thể kiểm tra bằng tập business keys:
+For simple one-input-one-output dataset reconciliation, you can verify using business key sets:
 
 ~~~text
-Input IDs dự kiến
-  = Output IDs thành công
-    ∪ IDs filter hợp lệ
-    ∪ IDs quarantine
+Expected Input IDs
+  = Succeeded Output IDs
+    ∪ Validly Filtered IDs
+    ∪ Quarantined IDs
 
-Các tập cần không giao nhau nếu quy tắc nghiệp vụ yêu cầu
-mỗi input có đúng một trạng thái kết thúc.
+Sets must be disjoint if business rules require
+each input to end in exactly one terminal state.
 ~~~
 
-Không áp dụng đẳng thức này mù quáng cho pipeline một-nhiều, aggregate, dedupe, multi-line records hoặc nguồn biến đổi; hãy định nghĩa invariant riêng.
+Do not blindly apply this identity to one-to-many, aggregating, deduplicating, multi-line record pipelines, or mutating sources; define tailored invariants instead.
 
-### Logging có cấu trúc
+### Structured Logging
 
-Nên ghi: `JobInstance`, `JobExecutionId`, `StepExecutionId`, partition, source version, source key, phase, reason code. Không log toàn bộ raw dòng CSV hoặc exception chứa PII. Với volume lớn, tránh ghi stack trace cho từng validation item; có thể thống kê theo mã lỗi và lưu chi tiết cần thiết trong quarantine store.
+Log: `JobInstance`, `JobExecutionId`, `StepExecutionId`, partition, source version, source key, phase, reason code. Do not log raw CSV lines or exceptions containing PII. At high volume, avoid logging stack traces for every validation item; aggregate by error code and store necessary details in the quarantine store.
 
-Khi xuất metric time series, đừng gắn `sourceKey`/`StepExecutionId` vào mọi label Prometheus dài hạn: cardinality có thể tăng rất mạnh. Dùng số liệu tổng hợp theo job, partition group và reason code; điều tra item cụ thể qua audit/log.
+When exporting time-series metrics, do not attach `sourceKey`/`StepExecutionId` to long-lived Prometheus labels: cardinality can explode. Use aggregated counts by job, partition group, and reason code; investigate specific items through audits/logs.
 
-## 11. Listener và retry/restart: những trường hợp dễ nhầm
+## 11. Listeners and Retry/Restart: Common Misconceptions
 
-| Tình huống | Điều có thể xảy ra | Nguyên tắc an toàn |
+| Situation | What Can Happen | Safety Principle |
 | --- | --- | --- |
-| Validation exception được skip trong chunk commit | Listener ghi nhận item | Kiểm tra audit và business output đúng trạng thái |
-| Lỗi transient retry thành công | **Không phải skipped item** | Không tạo quarantine chỉ vì từng có exception |
-| Chunk rollback sau callback | Audit cùng transaction có thể rollback; external audit thì không | Cân nhắc transaction/outbox và dedupe |
-| Worker fail sau khi đã commit các chunk trước | Các skip trước đó vẫn thuộc lịch sử | Giữ audit, dùng checkpoint phù hợp |
-| Restart cùng `JobInstance` | Worker cần chạy lại có `StepExecution` mới | Không tạo identity item dựa trên StepExecutionId |
-| Partition đã `COMPLETED` có item skip | Restart thường không chạy lại partition đó | Replay các item quarantined theo quy trình riêng |
-| Broker giao lại remote partition request | Có thể gặp lại cùng item | Unique constraint và idempotency tại sink/đích |
-| Input snapshot thay đổi | Source key theo line/offset có thể chỉ item khác | Cố định snapshot hoặc thêm source version |
+| Validation exception skipped in committed chunk | Listener records the item | Verify audit and business output states match |
+| Transient error retried and succeeds | **Not a skipped item** | Do not create a quarantine entry just because an exception occurred |
+| Chunk rolls back after callback | Same-transaction audit rolls back; external audit does not | Design transaction/outbox and dedupe carefully |
+| Worker fails after committing prior chunks | Earlier skips remain in history | Retain audits, use proper checkpoints |
+| Restart same `JobInstance` | Rerun worker gets a new `StepExecution` | Do not base item identity on `StepExecutionId` |
+| `COMPLETED` partition had skipped items | Restart usually does not rerun that partition | Replay quarantined items via a separate workflow |
+| Broker redelivers remote partition request | Same item may be encountered again | Unique constraints and idempotency at sink/target |
+| Input snapshot changes | Line/offset source key may point to a different item | Pin snapshot or include source version |
 
-**Phân biệt “replay item đã skip” với “restart job”.** Nếu một partition đã hoàn tất sau khi skip 5 item, và job sau đó lỗi ở partition khác, restart thường chỉ xử lý những partition chưa hoàn tất. Năm item lỗi thuộc partition đã hoàn tất không tự được xử lý lại. Quarantine phải hỗ trợ **một luồng sửa dữ liệu và replay riêng**.
+**Distinguish "replaying skipped items" from "restarting the job."** If a partition completes after skipping 5 items and the job later fails in another partition, restarting usually only processes incomplete partitions. The five faulty items from the completed partition will not automatically be reprocessed. Quarantine must support **a separate data-fix and replay flow**.
 
-## 12. Kiểm thử SkipListener
+## 12. Testing `SkipListener`
 
-### 12.1. Unit test callback và payload
+### 12.1. Unit Testing Callbacks and Payloads
 
-Một test nhỏ có thể gọi trực tiếp listener bằng fake sink để xác minh record ID, phase, reason code và định dạng source key. Ví dụ:
+A small test can invoke the listener directly with a fake sink to verify record ID, phase, reason code, and source key formatting. Example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -559,7 +559,7 @@ import org.junit.jupiter.api.Test;
 class OrderSkipAuditListenerTest {
 
     @Test
-    void processSkipGhiDungItem() {
+    void processSkipRecordsCorrectItem() {
         List<SkipAuditEvent> saved = new ArrayList<>();
         SkipAuditSink sink = saved::add;
 
@@ -570,7 +570,7 @@ class OrderSkipAuditListenerTest {
         InputOrder bad = new InputOrder(
                 "ORDER-882", "ORD-882", null);
         listener.onSkipInProcess(
-                bad, new InvalidOrderRecordException("Dữ liệu sai"));
+                bad, new InvalidOrderRecordException("Invalid data"));
 
         assertEquals(1, saved.size());
         SkipAuditEvent audit = saved.get(0);
@@ -582,92 +582,92 @@ class OrderSkipAuditListenerTest {
 }
 ~~~
 
-Test này chỉ kiểm tra **mapping callback → audit event**. Nó không kiểm tra framework có thực sự gọi callback đúng thời điểm hay không, không kiểm tra rollback và cũng không chứng minh độ bền của database audit.
+This test only verifies **callback → audit event mapping**. It does not verify whether the framework invokes the callback at the right time, nor does it test rollbacks or database audit durability.
 
-### 12.2. Integration test với SkipLimit và writer thật
+### 12.2. Integration Testing with `SkipLimit` and a Real Writer
 
-Dùng `spring-batch-test`, `@SpringBatchTest` và `JobLauncherTestUtils` hoặc cách khởi chạy job tương đương:
+Use `spring-batch-test`, `@SpringBatchTest`, and `JobLauncherTestUtils` or an equivalent job launcher:
 
-1. Chuẩn bị snapshot input có **một dòng CSV parse lỗi**, **một item validation lỗi**, và các item hợp lệ.
-2. Cấu hình whitelist skip, `skipLimit`, transaction manager và listener/quarantine sink test.
-3. Chạy job với `JobParameters` xác định; assert `BatchStatus.COMPLETED` khi số skip chưa vượt ngưỡng.
-4. Đọc `StepExecution` và kiểm tra `readSkipCount`, `processSkipCount`, `writeSkipCount` đúng kỳ vọng.
-5. Đọc quarantine store và xác nhận **đúng source key, phase, reason**; kiểm tra **không có** bản ghi audit cho item chỉ bị retry rồi thành công.
-6. So sánh tập business IDs của output, filter và quarantine, tránh chỉ nhìn số item đã viết.
+1. Prepare an input snapshot with **one CSV parse error line**, **one validation error item**, and valid items.
+2. Configure skip allowlist, `skipLimit`, transaction manager, and test listener/quarantine sink.
+3. Launch the job with explicit `JobParameters`; assert `BatchStatus.COMPLETED` when skips are within the threshold.
+4. Read `StepExecution` and verify expected `readSkipCount`, `processSkipCount`, and `writeSkipCount`.
+5. Query the quarantine store and confirm **accurate source key, phase, and reason**; verify **no** audit record exists for items that only retried and succeeded.
+6. Compare sets of business IDs across output, filters, and quarantine rather than only checking written item counts.
 
-Để test `onSkipInWrite`, dùng writer test có khả năng ném **exception riêng cho một item xác định**, transaction được cấu hình đúng và `skip(...)` whitelist exception đó. Đừng dùng lỗi database không ổn định để kỳ vọng thứ tự callback cố định.
+To test `onSkipInWrite`, use a test writer capable of throwing a **dedicated exception for a specific item**, with transactions properly configured and `skip(...)` allowlisting that exception. Do not rely on unstable database errors to expect deterministic callback order.
 
-### 12.3. Kiểm thử biên, đồng thời và restart
+### 12.3. Boundary, Concurrency, and Restart Testing
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to Prove |
 | --- | --- |
-| `skipLimit(3)`, chính xác 3 item lỗi | Các item được skip và ghi audit đủ; step có thể hoàn thành |
-| `skipLimit(3)`, item lỗi thứ 4 | Step thất bại vì hết ngân sách, không xem item thứ 4 là skip được chấp nhận |
-| Exception không thuộc whitelist | Step thất bại, không sinh quarantine như item được skip |
-| Processor trả `null` | Filter, **không** gọi skip listener |
-| Lỗi transient được retry rồi thành công | Không ghi bản quarantine giả |
-| Chunk rollback làm item được thử lại | Sink không sinh record trùng không kiểm soát |
-| Hai partition xử lý khác tenant | Listener không rò partition/file/source ID của nhau |
-| Pool tái sử dụng thread | Metadata từ worker trước không còn trong worker sau |
-| Worker bị lỗi rồi restart | Audit item unique không tăng giả do attempt mới |
-| Worker đã hoàn tất sau khi skip item | Có runbook replay riêng để sửa những item đó |
-| Remote broker phát lại request | Quarantine và business output có cơ chế idempotency |
-| Audit store không ghi được | Step xử lý theo chính sách bắt buộc: fail-closed hoặc cơ chế bù đáng tin cậy |
+| `skipLimit(3)`, exactly 3 faulty items | Items skipped and audited completely; step can complete |
+| `skipLimit(3)`, 4th faulty item | Step fails due to exhausted budget; 4th item is not counted as an accepted skip |
+| Exception not in allowlist | Step fails; no skip quarantine record created |
+| Processor returns `null` | Filtered, **does not** invoke skip listener |
+| Transient error retried and succeeds | No bogus quarantine record written |
+| Chunk rollback causes item retry | Sink does not produce uncontrolled duplicate rows |
+| Two partitions processing different tenants | Listeners do not leak each other's partition/file/source IDs |
+| Thread pool reuses threads | Metadata from prior worker does not bleed into the next worker |
+| Worker fails and restarts | Unique audit item count does not inflate due to new attempts |
+| Worker completes after skipping items | Dedicated replay runbook exists to remediate those items |
+| Remote broker redelivers request | Quarantine and business output enforce idempotency |
+| Audit store fails to write | Step handles per mandatory policy: fail-closed or reliable compensation |
 
-### 12.4. Không nên kiểm thử bằng cách đếm số lần writer được gọi
+### 12.4. Do Not Test by Counting Writer Invocations
 
-Trong fault-tolerant step, writer có thể bị gọi lại sau rollback để xác định item lỗi. Vì vậy, “writer được gọi ba lần” không có nghĩa “ba item đã bị skip”. Hãy assert **skip counters**, **quarantine records unique**, **business output** và trạng thái transaction.
+In a fault-tolerant step, the writer can be re-invoked after rollback to isolate faulty items. Thus, "writer invoked three times" does not mean "three items were skipped." Assert **skip counters**, **unique quarantine records**, **business output**, and transaction states.
 
-## 13. Runbook vận hành khi số skip tăng đột biến
+## 13. Operations Runbook When Skips Spike
 
-1. **Xác định phạm vi:** JobInstance, JobExecution, StepExecution, partition key, input snapshot, số skip đọc/xử lý/ghi.
-2. **Kiểm tra loại lỗi:** Có một mã lỗi mới do schema/parser hoặc toàn bộ worker đều lỗi như nhau không?
-3. **Đọc audit/quarantine:** Đủ source key và phase hay có nhiều lỗi `UNKNOWN` không xác định được item?
-4. **Đối chiếu transaction:** Listener ghi ở cùng transaction hay gửi ra hệ thống ngoài? Có rollback/retry gần thời điểm lỗi không?
-5. **Kiểm tra trạng thái nguồn:** File/manifest có bị thay đổi sau khi job bắt đầu không?
-6. **Đánh giá ngân sách:** `skipLimit` là mỗi worker `StepExecution`, không tự đặt giới hạn tổng cho toàn job.
-7. **Ngăn publish nếu cần:** Với pipeline quan trọng, ghi vào staging và kiểm toán chất lượng trước khi phát hành downstream.
-8. **Khắc phục lỗi gốc:** Sửa dữ liệu, parser, validation hoặc writer; không tăng ngưỡng skip một cách phản xạ.
-9. **Phục hồi có kiểm soát:** Restart phần việc chưa hoàn tất theo metadata; item đã skip trong partition hoàn tất cần replay riêng.
-10. **Đối soát sau khôi phục:** Tập business keys không thiếu/trùng; quarantine thay đổi trạng thái chính xác; cảnh báo trở lại ngưỡng bình thường.
+1. **Identify scope:** `JobInstance`, `JobExecution`, `StepExecution`, partition key, input snapshot, read/process/write skip counts.
+2. **Check error type:** Is there a new schema/parser error code, or are all workers failing identically?
+3. **Inspect audit/quarantine:** Are source keys and phases populated, or are there many unidentifiable `UNKNOWN` errors?
+4. **Check transaction behavior:** Does the listener write in the same transaction or send to an external system? Were there rollbacks/retries near the failure?
+5. **Verify source state:** Was the file/manifest modified after the job started?
+6. **Review budget:** `skipLimit` is per worker `StepExecution`, not an automatic global job limit.
+7. **Block publish if needed:** For critical pipelines, write to staging and run quality audits before releasing downstream.
+8. **Fix the root cause:** Fix data, parser, validation, or writer; do not reflexively increase the skip threshold.
+9. **Controlled recovery:** Restart incomplete work per metadata; skipped items in completed partitions require separate replay.
+10. **Post-recovery reconciliation:** Confirm no missing/duplicate business keys; quarantine statuses update accurately; alerts return to normal levels.
 
-### Cần theo dõi những gì?
+### What Should Be Monitored?
 
-| Metric/quan sát | Mục tiêu |
+| Metric/Observation | Goal |
 | --- | --- |
-| `readSkipCount` / `processSkipCount` / `writeSkipCount` | Phân biệt loại skip đang tăng |
-| Số item lỗi **unique** theo snapshot và reason code | Không nhầm item với số attempt/callback |
-| Số bản quarantine `NEW` và thời gian chờ sửa | Theo dõi backlog xử lý bù |
-| `rollbackCount`, transaction latency | Phát hiện writer lỗi/lặp do transaction |
-| Throughput, CPU, log volume | Đo overhead khi exception tăng |
-| Tỷ lệ lỗi theo tenant/file/partition | Phát hiện lỗi cục bộ bị che bởi tổng |
-| Số item replay thành công và vẫn lỗi | Đánh giá hiệu quả phục hồi |
+| `readSkipCount` / `processSkipCount` / `writeSkipCount` | Distinguish which skip category is rising |
+| **Unique** faulty items per snapshot and reason code | Avoid confusing items with attempts/callbacks |
+| `NEW` quarantine rows and time waiting for fix | Track remediation backlog |
+| `rollbackCount`, transaction latency | Detect writer failures/loops caused by transactions |
+| Throughput, CPU, log volume | Measure overhead when exceptions spike |
+| Error rate by tenant/file/partition | Catch localized failures masked by totals |
+| Items replayed successfully vs. still failing | Evaluate recovery effectiveness |
 
-## 14. Bài tập tình huống
+## 14. Case Study Exercise
 
-Một job dùng 6 worker partition nhập dữ liệu khách hàng từ các file CSV, mỗi worker có `skipLimit(10)`. Listener được viết là singleton và giữ hai field mutable `currentFile`, `currentPartition`, được gán trong `beforeStep()`. Callback `onSkipInRead` luôn lưu `sourceKey = currentFile + ":" + lineNumber` vào database audit **khác transaction** của writer.
+A job uses 6 worker partitions to import customer data from CSV files, each worker having `skipLimit(10)`. The listener is written as a singleton holding two mutable fields, `currentFile` and `currentPartition`, set in `beforeStep()`. The `onSkipInRead` callback always writes `sourceKey = currentFile + ":" + lineNumber` to an audit database **in a different transaction** from the writer.
 
-Trong lúc chạy, hai worker báo cùng một file trong audit; sau retry xuất hiện ba bản audit cho cùng dòng nguồn. Một worker hoàn thành dù đã skip 8 dòng. Hôm sau, nhóm vận hành restart job và kỳ vọng tám dòng đó tự được xử lý lại.
+During execution, two workers report the same file in the audit log; after a retry, three audit rows appear for the same source line. One worker completes despite skipping 8 lines. The next day, operations restarts the job expecting those eight lines to automatically reprocess.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao listener có thể ghi nhầm tên file giữa các worker?
-2. Vì sao audit ở database khác transaction có thể trùng với rollback/retry?
-3. Nên thiết kế khóa nào để chống ghi nhận một dòng CSV nhiều lần?
-4. Có thể dùng `StepExecutionId` làm khóa dedupe chính không?
-5. Vì sao restart job không tự sửa tám dòng đã skip ở worker `COMPLETED`?
-6. Bạn sẽ bổ sung những bài test nào trước khi đưa job trở lại production?
+1. Why can the listener log the wrong filename across workers?
+2. Why can an audit in a separate database transaction produce duplicates on rollback/retry?
+3. What key should be designed to prevent recording the same CSV line multiple times?
+4. Can `StepExecutionId` be used as the primary deduplication key?
+5. Why does restarting the job fail to automatically fix the eight skipped lines from the `COMPLETED` worker?
+6. What tests would you add before returning this job to production?
 
-**Định hướng trả lời:** Mutable singleton tạo **cross-talk**; dùng listener stateless hoặc `@StepScope` bind file/partition per worker. Audit ngoài transaction cần idempotency/upsert và có thể dùng outbox để bảo đảm giao sự kiện. Identity bền vững nên là `sourceVersion + fileId + lineNumber (+ phase)`; `StepExecutionId` thay đổi theo attempt nên chỉ dùng để truy dấu. Một partition đã hoàn tất thường không chạy lại khi restart; cần sửa input và replay từ quarantine bằng một workflow được phê duyệt. Test tối thiểu: đồng thời hai file, rollback, retry, restart, audit failure, duplicate source key và đối soát output.
+**Answer Guidance:** A mutable singleton causes **cross-talk**; use a stateless listener or `@StepScope` binding file/partition per worker. Off-transaction audits require idempotency/upserts and can use an outbox to guarantee event delivery. A durable identity should be `sourceVersion + fileId + lineNumber (+ phase)`; `StepExecutionId` changes across attempts so it is only for tracing. A completed partition typically does not rerun on restart; you must fix the input and replay from quarantine via an approved workflow. Minimum tests: concurrent two-file execution, rollback, retry, restart, audit failure, duplicate source keys, and output reconciliation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): các listener trong chunk-oriented step và ý nghĩa callback.
-- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): skip policy, skip limit và phân loại exception.
-- [Spring Batch API — SkipListener](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/SkipListener.html): chữ ký `onSkipInRead`, `onSkipInProcess`, `onSkipInWrite`.
-- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retry và lỗi transient.
-- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` và truyền metadata theo worker.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, multi-threaded steps và remote processing.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint, restart và item replay.
+- [Spring Batch Reference — Intercepting Step Execution](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/intercepting-execution.html): listeners in chunk-oriented steps and callback semantics.
+- [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): skip policy, skip limit, and exception classification.
+- [Spring Batch API — SkipListener](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/SkipListener.html): signatures of `onSkipInRead`, `onSkipInProcess`, and `onSkipInWrite`.
+- [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retries and transient errors.
+- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` and passing per-worker metadata.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, multi-threaded steps, and remote processing.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoints, restarts, and item replay.
 
-> **Ghi nhớ:** `SkipListener` là nơi nhận diện **item thực sự bị skip** và lý do của nó, không phải nơi quyết định skip hay thay thế idempotency. Muốn dùng an toàn trên workload lớn, hãy ghi audit có **source key bền vững, phase, reason**, bảo đảm transaction/dedupe phù hợp, tách state theo worker, kiểm thử rollback/restart và có workflow xử lý lại từ quarantine.
+> **Key Takeaway:** `SkipListener` is where you identify **items actually skipped** and their reasons—not where you decide whether to skip or replace idempotency. To use it safely at scale, record audits with a **durable source key, phase, and reason**, ensure proper transaction/deduplication handling, isolate state per worker, test rollbacks/restarts, and establish a replay workflow from quarantine.

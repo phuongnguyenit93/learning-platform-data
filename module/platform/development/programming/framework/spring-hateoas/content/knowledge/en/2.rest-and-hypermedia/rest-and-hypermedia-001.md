@@ -1,145 +1,145 @@
-# Các ràng buộc REST
+# REST Constraints
 
-REST (Representational State Transfer) là một kiểu kiến trúc cho hệ thống phân tán. REST mô tả cách các thành phần giao tiếp thông qua tài nguyên, biểu diễn tài nguyên và một giao diện thống nhất. Một API dùng HTTP, trả JSON và có các endpoint CRUD chưa chắc đã là REST theo đúng nghĩa. Điểm quyết định là API có tuân thủ các ràng buộc kiến trúc REST hay không.
+REST (Representational State Transfer) is an architectural style for distributed systems. REST describes how components communicate through resources, resource representations, and a uniform interface. An API that uses HTTP, returns JSON, and exposes CRUD endpoints is not necessarily REST in the true sense. What determines this is whether the API conforms to the REST architectural constraints.
 
-Trong Spring HATEOAS, các ràng buộc này đặc biệt quan trọng vì thư viện giúp ứng dụng đưa hypermedia vào biểu diễn tài nguyên. Thay vì yêu cầu client tự ghép URL theo quy ước nội bộ của server, response có thể cung cấp những liên kết mô tả các bước tiếp theo mà client được phép thực hiện.
+In Spring HATEOAS, these constraints are especially important because the library helps applications include hypermedia in resource representations. Instead of requiring clients to assemble URLs based on internal server conventions, responses can provide links describing the next steps the client is permitted to perform.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sáu ràng buộc REST và mục đích của từng ràng buộc.
-- Phân biệt tài nguyên, biểu diễn tài nguyên và trạng thái tương tác của client.
-- Giải thích vì sao giao diện thống nhất và HATEOAS có vai trò trung tâm trong REST.
-- Nhận biết Spring HATEOAS hỗ trợ phần nào của kiến trúc và phần nào vẫn là trách nhiệm thiết kế của ứng dụng.
-- Kiểm tra response hypermedia ở mức hợp đồng API.
+- Explain the six REST constraints and the purpose of each constraint.
+- Distinguish between a resource, a resource representation, and client interaction state.
+- Explain why the uniform interface and HATEOAS play a central role in REST.
+- Identify which parts of the architecture Spring HATEOAS supports and which remain the application's design responsibility.
+- Test hypermedia responses at the API contract level.
 
-## REST giải quyết vấn đề gì?
+## What problem does REST solve?
 
-Trong một hệ thống phân tán, client và server có thể được phát triển, triển khai và nâng cấp độc lập. Nếu client phải biết cấu trúc URL nội bộ, cách server lưu dữ liệu hoặc thứ tự cố định của mọi bước nghiệp vụ, hai phía sẽ phụ thuộc chặt vào nhau. Một thay đổi nhỏ ở server có thể buộc nhiều client phải phát hành phiên bản mới.
+In a distributed system, clients and servers can be developed, deployed, and upgraded independently. If clients must know internal URL structures, how the server stores data, or a fixed sequence of every business step, the two sides become tightly coupled. A small change on the server could force multiple clients to release new versions.
 
-REST giảm sự phụ thuộc đó bằng cách đặt ra các quy tắc giao tiếp có thể áp dụng rộng rãi:
+REST reduces that coupling by establishing communication rules that can be applied broadly:
 
-- Tài nguyên được nhận diện bằng định danh, thường là URI.
-- Client và server trao đổi các biểu diễn của tài nguyên.
-- Thông điệp mang đủ thông tin để bên nhận hiểu cách xử lý.
-- Client khám phá các chuyển tiếp khả dụng thông qua hypermedia.
-- Các thành phần được tách biệt và có thể giao tiếp qua những lớp trung gian.
+- Resources are identified by identifiers, typically URIs.
+- Clients and servers exchange representations of resources.
+- Messages carry sufficient information for the recipient to understand how to process them.
+- Clients discover available transitions through hypermedia.
+- Components are separated and can communicate through intermediary layers.
 
-Ví dụ, một hệ thống đơn hàng có thể cung cấp tài nguyên `/orders/42`. URI nhận diện đơn hàng số 42; JSON trả về là biểu diễn của đơn hàng tại thời điểm response được tạo. Khi đơn hàng đang chờ thanh toán, response có thể chứa liên kết `payment`. Khi đơn hàng đã thanh toán, liên kết đó có thể biến mất và một liên kết khác như `shipment` có thể xuất hiện. Client dựa vào các liên kết được cung cấp để khám phá bước tiếp theo.
+For example, an order system might expose the resource `/orders/42`. The URI identifies order number 42; the returned JSON is a representation of the order at the time the response was generated. When the order is awaiting payment, the response may contain a `payment` link. Once the order is paid, that link may disappear and another link such as `shipment` may appear. Clients rely on the provided links to discover the next step.
 
-REST là kiểu kiến trúc, không phải tên gọi khác của JSON, HTTP hay CRUD. JSON là một định dạng biểu diễn; HTTP là một giao thức có thể dùng để triển khai giao diện REST; CRUD chỉ mô tả một số thao tác dữ liệu và không tự bảo đảm có hypermedia.
+REST is an architectural style, not another name for JSON, HTTP, or CRUD. JSON is a representation format; HTTP is a protocol that can be used to implement a REST interface; CRUD only describes certain data operations and does not by itself guarantee hypermedia.
 
-## Sáu ràng buộc của REST
+## The six constraints of REST
 
-REST gồm sáu ràng buộc. Năm ràng buộc đầu tạo nên nền tảng kiến trúc; ràng buộc cuối là tùy chọn.
+REST consists of six constraints. The first five form the architectural foundation; the last constraint is optional.
 
-| Ràng buộc | Ý nghĩa | Lợi ích chính |
+| Constraint | Meaning | Key benefit |
 | --- | --- | --- |
-| Client–server | Tách trách nhiệm giao diện người dùng khỏi lưu trữ và xử lý dữ liệu | Hai phía có thể phát triển độc lập |
-| Stateless | Mỗi request chứa đủ ngữ cảnh để server xử lý; server không giữ trạng thái phiên tương tác của client giữa các request | Dễ mở rộng và phục hồi request |
-| Cacheable | Response phải chỉ rõ có thể cache hay không | Giảm độ trễ và tải lên server |
-| Uniform interface | Các thành phần giao tiếp qua một giao diện thống nhất, có ngữ nghĩa rõ ràng | Giảm phụ thuộc vào cách triển khai cụ thể |
-| Layered system | Client không cần biết request đi qua bao nhiêu lớp trung gian | Dễ bổ sung gateway, proxy, cache và lớp bảo mật |
-| Code-on-demand (tùy chọn) | Server có thể gửi mã thực thi cho client | Có thể mở rộng hành vi client khi cần |
+| Client–server | Separates user interface responsibilities from data storage and processing | Both sides can evolve independently |
+| Stateless | Each request contains enough context for the server to process it; the server does not retain client session interaction state between requests | Easier scaling and request recovery |
+| Cacheable | Responses must explicitly indicate whether they can be cached | Reduces latency and server load |
+| Uniform interface | Components communicate through a consistent interface with clear semantics | Reduces coupling to specific implementations |
+| Layered system | Clients do not need to know how many intermediary layers a request passes through | Easy to add gateways, proxies, caches, and security layers |
+| Code-on-demand (optional) | The server can send executable code to the client | Can extend client behavior when needed |
 
 ### 1. Client–server
 
-Client chịu trách nhiệm trình bày thông tin và tương tác với người dùng. Server chịu trách nhiệm quản lý tài nguyên, áp dụng quy tắc nghiệp vụ và lưu trữ dữ liệu. Hai phía chỉ cần thống nhất hợp đồng giao tiếp.
+The client is responsible for presenting information and interacting with the user. The server is responsible for managing resources, applying business rules, and storing data. Both sides only need to agree on the communication contract.
 
-Nhờ sự tách biệt này, có thể thay giao diện web bằng ứng dụng di động mà không phải viết lại toàn bộ nghiệp vụ server. Ngược lại, server có thể thay đổi cách lưu trữ hoặc triển khai nội bộ mà không buộc client thay đổi, miễn là hợp đồng giao tiếp vẫn được giữ.
+Thanks to this separation, a web UI can be replaced with a mobile app without rewriting the entire server business logic. Conversely, the server can change its internal storage or implementation without forcing clients to change, provided the communication contract is preserved.
 
-Spring HATEOAS hỗ trợ tạo biểu diễn tài nguyên có liên kết, nhưng không tự tạo ra sự tách biệt kiến trúc. Ứng dụng vẫn cần giữ controller, service, domain và lớp giao diện ở các vai trò phù hợp.
+Spring HATEOAS helps build resource representations with links, but it does not create architectural separation on its own. The application still needs to keep controllers, services, domain logic, and the UI layer in their appropriate roles.
 
 ### 2. Stateless
 
-Mỗi request phải mang đủ thông tin để server hiểu và xử lý request đó. Server không dựa vào một phiên hội thoại được lưu riêng cho client để đoán request hiện tại thuộc bước nào.
+Each request must carry enough information for the server to understand and process that request. The server does not rely on a conversation session stored specifically for a client to guess which step the current request belongs to.
 
-Ví dụ, request lấy đơn hàng có thể gửi thông tin xác thực trong header `Authorization`. Server xác thực request, đọc dữ liệu đơn hàng và trả response. Request kế tiếp cũng phải tự mang thông tin cần thiết.
+For example, a request to fetch an order can send authentication credentials in the `Authorization` header. The server authenticates the request, reads the order data, and returns a response. The next request must also carry the necessary information on its own.
 
-Stateless không có nghĩa server không được lưu dữ liệu. Server vẫn lưu đơn hàng, tài khoản, trạng thái thanh toán và các dữ liệu nghiệp vụ lâu dài. Điều bị hạn chế là trạng thái phiên tương tác của client được dùng ngầm giữa các request.
+Stateless does not mean the server cannot store data. The server still persists orders, accounts, payment statuses, and long-lived business data. What is restricted is client interaction session state being relied upon implicitly between requests.
 
-Lợi ích của stateless:
+Benefits of statelessness:
 
-- Bất kỳ instance server phù hợp nào cũng có thể xử lý request tiếp theo.
-- Có thể mở rộng số instance mà ít phụ thuộc vào session affinity.
-- Request dễ được thử lại và kiểm tra độc lập hơn.
+- Any suitable server instance can handle the next request.
+- The number of instances can be scaled with minimal reliance on session affinity.
+- Requests are easier to retry and test independently.
 
-Đổi lại, request có thể phải gửi lại một phần ngữ cảnh và server cần xác thực mỗi request. Vì vậy, cần cân nhắc kích thước request, cơ chế xác thực và tính an toàn khi retry.
+In return, requests may need to resend part of the context and the server needs to authenticate each request. Therefore, request size, authentication mechanisms, and retry safety should be considered.
 
 ### 3. Cacheable
 
-Response phải cho biết dữ liệu có thể được lưu cache hay không. Client, proxy hoặc cache trung gian có thể dùng response đã lưu thay vì gửi request mới đến server, nếu các chỉ thị HTTP cho phép.
+Responses must indicate whether the data can be cached. Clients, proxies, or intermediary caches can reuse a stored response instead of sending a new request to the server, if HTTP directives allow it.
 
-HTTP cung cấp các header thường dùng:
+HTTP provides commonly used headers:
 
-- `Cache-Control: max-age=60` cho phép cache response trong khoảng thời gian được chỉ định.
-- `Cache-Control: no-store` yêu cầu không lưu response vào cache.
-- `ETag` cung cấp mã nhận diện một phiên bản biểu diễn; client có thể gửi `If-None-Match` để kiểm tra phiên bản.
-- `Last-Modified` và `If-Modified-Since` hỗ trợ kiểm tra thay đổi dựa trên thời điểm.
-- `Vary` cho biết những header request nào làm thay đổi response và cần được xét khi chọn bản cache.
+- `Cache-Control: max-age=60` allows caching the response for the specified duration.
+- `Cache-Control: no-store` instructs not to store the response in any cache.
+- `ETag` provides an identifier for a specific version of a representation; clients can send `If-None-Match` to validate the version.
+- `Last-Modified` and `If-Modified-Since` support timestamp-based change validation.
+- `Vary` indicates which request headers affect the response and must be considered when selecting a cached copy.
 
-Cache cần được thiết kế theo tính chất dữ liệu. Danh mục công khai ít thay đổi có thể phù hợp với cache lâu hơn. Dữ liệu cá nhân hoặc response có liên kết phụ thuộc quyền của người dùng cần chính sách cache thận trọng; không nên để cache dùng chung trả biểu diễn của người này cho người khác.
+Caching must be designed according to the nature of the data. Public catalogs that rarely change may be suitable for longer caching. Personal data or responses with links that depend on user permissions require cautious caching policies; a shared cache must never serve one user's representation to another user.
 
-Spring HATEOAS tập trung vào mô hình tài nguyên và liên kết. Chính sách cache vẫn được quyết định bằng HTTP và cấu hình của ứng dụng, chẳng hạn qua header response, ETag hoặc cơ chế cache ở tầng phù hợp.
+Spring HATEOAS focuses on resource models and links. Cache policies are still determined via HTTP and application configuration, such as through response headers, ETags, or caching mechanisms at the appropriate layer.
 
-### 4. Uniform interface — giao diện thống nhất
+### 4. Uniform interface
 
-Đây là ràng buộc có ảnh hưởng trực tiếp nhất đến cách thiết kế API REST. Các thành phần tương tác thông qua một giao diện nhất quán thay vì dựa vào chi tiết triển khai riêng của từng server. Giao diện thống nhất có bốn khía cạnh.
+This is the constraint with the most direct impact on how REST APIs are designed. Components interact through a consistent interface rather than relying on implementation details specific to each server. The uniform interface has four aspects.
 
-**Nhận diện tài nguyên.** Mỗi tài nguyên có định danh, thường là URI. Ví dụ `/orders/42` nhận diện một đơn hàng. URI nhận diện tài nguyên; nó không nhất thiết là tên của một bảng cơ sở dữ liệu hay đường dẫn đến một đối tượng nội bộ.
+**Resource identification.** Each resource has an identifier, typically a URI. For example, `/orders/42` identifies an order. A URI identifies a resource; it is not necessarily the name of a database table or a path to an internal object.
 
-**Thao tác trên tài nguyên thông qua biểu diễn.** Client nhận biểu diễn tài nguyên và gửi biểu diễn phù hợp để yêu cầu thay đổi. Với HTTP, các method như `GET`, `POST`, `PUT`, `PATCH` và `DELETE` thể hiện ngữ nghĩa thao tác. Server có thể thay đổi cấu trúc lưu trữ mà không cần để client biết.
+**Manipulation of resources through representations.** Clients receive resource representations and send appropriate representations to request changes. With HTTP, methods such as `GET`, `POST`, `PUT`, `PATCH`, and `DELETE` express operation semantics. The server can change its storage structure without the client needing to know.
 
-**Thông điệp tự mô tả.** Request và response phải mang thông tin để bên nhận hiểu cách xử lý. Method, URI, status code, header `Content-Type`, `Accept` và các metadata liên quan đều góp phần tạo nên ý nghĩa của thông điệp. Chẳng hạn, `Content-Type: application/hal+json` cho biết body dùng định dạng HAL JSON.
+**Self-descriptive messages.** Requests and responses must carry information so the recipient knows how to process them. Methods, URIs, status codes, `Content-Type`, `Accept` headers, and related metadata all contribute to the message's meaning. For instance, `Content-Type: application/hal+json` indicates that the body uses the HAL JSON format.
 
-**HATEOAS — hypermedia là động cơ của trạng thái ứng dụng.** Response cung cấp liên kết để client khám phá các chuyển tiếp có thể thực hiện tiếp theo. Client hiểu ý nghĩa của quan hệ liên kết (link relation), sau đó theo URL được server cung cấp thay vì tự tạo URL từ một quy tắc đường dẫn ngầm định.
+**HATEOAS — hypermedia as the engine of application state.** Responses provide links so clients can discover the transitions that can be performed next. Clients understand the meaning of a link relation, then follow the URL provided by the server instead of constructing URLs from an implicit path convention.
 
-HATEOAS giúp giảm phụ thuộc vào cấu trúc URI. Nếu server thay đổi đường dẫn của tài nguyên nhưng vẫn cung cấp liên kết đúng quan hệ, client được thiết kế để đi theo liên kết có thể tiếp tục hoạt động mà không cần biết đường dẫn mới từ trước.
+HATEOAS helps reduce coupling to URI structures. If the server changes a resource's path while continuing to provide links with the right relations, clients designed to follow links can keep working without knowing the new path in advance.
 
-### 5. Layered system — hệ thống phân lớp
+### 5. Layered system
 
-Client giao tiếp với giao diện của hệ thống và không cần biết request được xử lý trực tiếp bởi ứng dụng hay đi qua một số lớp trung gian. Các lớp đó có thể gồm reverse proxy, API gateway, bộ cân bằng tải, cache, lớp xác thực hoặc dịch vụ trung gian.
+Clients communicate with the system's interface and do not need to know whether a request is handled directly by the application or passes through several intermediary layers. Those layers may include a reverse proxy, API gateway, load balancer, cache, authentication layer, or intermediary services.
 
-Mỗi lớp có thể bổ sung một trách nhiệm riêng. Ví dụ, gateway xác thực token và giới hạn tốc độ; cache phục vụ response còn hiệu lực; ứng dụng nghiệp vụ xử lý đơn hàng. Client vẫn sử dụng cùng hợp đồng HTTP.
+Each layer can add a distinct responsibility. For example, a gateway validates tokens and enforces rate limits; a cache serves still-valid responses; the business application processes orders. The client still uses the same HTTP contract.
 
-Ràng buộc này giúp hệ thống dễ tổ chức và mở rộng. Tuy nhiên, mỗi lớp trung gian có thể làm tăng độ trễ và tạo thêm điểm cần quan sát, cấu hình hoặc xử lý lỗi. Các lớp cũng phải giữ đúng ngữ nghĩa của HTTP và không làm sai lệch hợp đồng response.
+This constraint makes systems easier to organize and scale. However, each intermediary layer can increase latency and introduce additional points for observability, configuration, or error handling. Layers must also preserve HTTP semantics and not alter the response contract improperly.
 
-### 6. Code-on-demand — mã theo yêu cầu (tùy chọn)
+### 6. Code-on-demand (optional)
 
-Server có thể gửi mã thực thi để client tải và chạy, qua đó mở rộng hành vi của client. JavaScript được tải từ server về trình duyệt là ví dụ quen thuộc.
+The server can send executable code for the client to download and run, thereby extending client behavior. JavaScript downloaded from a server to a browser is a familiar example.
 
-Đây là ràng buộc tùy chọn. Nhiều API REST không sử dụng code-on-demand mà vẫn có thể tuân thủ REST. Với API doanh nghiệp, việc gửi mã thực thi thường không cần thiết và phải được cân nhắc về bảo mật, quyền thực thi cũng như khả năng kiểm soát phiên bản.
+This is an optional constraint. Many REST APIs do not use code-on-demand and can still conform to REST. For enterprise APIs, sending executable code is often unnecessary and must be weighed against security, execution permissions, and version control considerations.
 
-## HATEOAS và Spring HATEOAS
+## HATEOAS and Spring HATEOAS
 
-HATEOAS là phần của giao diện thống nhất cho phép client khám phá trạng thái tương tác thông qua hypermedia. Một response không chỉ mang dữ liệu mà còn có thể mô tả các liên kết có ý nghĩa trong ngữ cảnh hiện tại.
+HATEOAS is the part of the uniform interface that allows clients to discover interaction state through hypermedia. A response does not only carry data; it can also describe links that are meaningful in the current context.
 
-Ví dụ, một đơn hàng có thể có các quan hệ:
+For example, an order might have the following relations:
 
-| Quan hệ liên kết | Ý nghĩa |
+| Link relation | Meaning |
 | --- | --- |
-| `self` | Liên kết đến chính tài nguyên đơn hàng |
-| `orders` | Liên kết đến tập hợp đơn hàng |
-| `payment` | Bước thanh toán hiện khả dụng |
-| `cancel` | Hành động hủy hiện khả dụng |
-| `shipment` | Thông tin hoặc bước tiếp theo về giao hàng |
+| `self` | Link to the order resource itself |
+| `orders` | Link to the collection of orders |
+| `payment` | Currently available payment step |
+| `cancel` | Currently available cancel action |
+| `shipment` | Shipping information or next shipping step |
 
-Các liên kết nghiệp vụ như `payment` hay `cancel` chỉ nên xuất hiện khi hành động tương ứng khả dụng trong trạng thái hiện tại. Server vẫn phải kiểm tra quyền và điều kiện nghiệp vụ khi nhận request; việc client nhìn thấy một liên kết không thay thế kiểm tra bảo mật ở server.
+Business links such as `payment` or `cancel` should only appear when the corresponding action is available in the current state. The server must still check permissions and business conditions when receiving a request; the client seeing a link does not replace server-side security checks.
 
-Spring HATEOAS cung cấp các kiểu dữ liệu và công cụ để xây dựng biểu diễn hypermedia:
+Spring HATEOAS provides data types and utilities to build hypermedia representations:
 
-- `RepresentationModel` là lớp cơ sở cho mô hình có thể chứa liên kết.
-- `EntityModel<T>` bọc một tài nguyên hoặc DTO cùng các liên kết.
-- `CollectionModel<T>` biểu diễn một tập hợp tài nguyên.
-- `PagedModel<T>` hỗ trợ biểu diễn tập hợp có phân trang.
-- `Link` biểu diễn một liên kết cùng quan hệ của nó.
-- `WebMvcLinkBuilder`, `linkTo` và `methodOn` giúp tạo liên kết dựa trên mapping của controller.
-- `RepresentationModelAssembler` giúp tập trung việc chuyển đổi đối tượng miền thành representation model.
+- `RepresentationModel` is the base class for models that can contain links.
+- `EntityModel<T>` wraps a resource or DTO together with its links.
+- `CollectionModel<T>` represents a collection of resources.
+- `PagedModel<T>` supports representing paginated collections.
+- `Link` represents a link along with its relation.
+- `WebMvcLinkBuilder`, `linkTo`, and `methodOn` help create links based on controller mappings.
+- `RepresentationModelAssembler` helps centralize converting domain objects into representation models.
 
-Thêm dependency `spring-boot-starter-hateoas` vào ứng dụng Spring Boot để tích hợp Spring HATEOAS. Khi cấu hình HAL được sử dụng, tài nguyên có liên kết thường được trả về dưới dạng `application/hal+json`.
+Add the `spring-boot-starter-hateoas` dependency to a Spring Boot application to integrate Spring HATEOAS. When HAL configuration is used, resources with links are typically returned as `application/hal+json`.
 
-### Ví dụ: tạo liên kết cho tài nguyên đơn hàng
+### Example: creating links for an order resource
 
-Giả sử ứng dụng có DTO đơn hàng và service cung cấp dữ liệu:
+Suppose the application has an order DTO and a service providing data:
 
 ```java
 import java.util.List;
@@ -153,7 +153,7 @@ public interface OrderService {
 }
 ```
 
-Controller có thể dùng `EntityModel` và `CollectionModel` để trả về dữ liệu kèm liên kết:
+The controller can use `EntityModel` and `CollectionModel` to return data along with links:
 
 ```java
 import java.util.List;
@@ -203,14 +203,14 @@ class OrderController {
 }
 ```
 
-`linkTo(methodOn(...))` lấy mapping từ chữ ký controller để tạo URI. Cách này giúp tránh lặp lại chuỗi đường dẫn trong nhiều nơi của ứng dụng. `withSelfRel()` tạo quan hệ chuẩn `self`; `withRel("orders")` tạo quan hệ có tên `orders`.
+`linkTo(methodOn(...))` reads the mapping from the controller method signature to build the URI. This approach avoids repeating path strings in multiple places across the application. `withSelfRel()` creates the standard `self` relation; `withRel("orders")` creates a relation named `orders`.
 
-Với HAL JSON, response cho `GET /orders/42` có dạng khái quát như sau (host và port phụ thuộc môi trường chạy):
+With HAL JSON, the response for `GET /orders/42` has the following general shape (host and port depend on the runtime environment):
 
 ```json
 {
   "id": 42,
-  "description": "Bàn phím cơ",
+  "description": "Mechanical keyboard",
   "status": "PENDING_PAYMENT",
   "_links": {
     "self": {
@@ -223,23 +223,23 @@ Với HAL JSON, response cho `GET /orders/42` có dạng khái quát như sau (h
 }
 ```
 
-Client có thể đọc `_links.self.href` để truy cập lại đơn hàng và `_links.orders.href` để đi đến tập hợp. Client không cần tự ghép chuỗi `/orders/` với mã đơn hàng.
+Clients can read `_links.self.href` to access the order again and `_links.orders.href` to navigate to the collection. Clients do not need to manually concatenate `/orders/` with the order ID.
 
-### Liên kết và mô tả hành động
+### Links and action descriptions
 
-Một liên kết HAL thông thường gồm URI và quan hệ liên kết. Nó cho client biết có một đích đến với ý nghĩa nhất định, nhưng bản thân liên kết HAL cơ bản không mô tả đầy đủ HTTP method hay các trường đầu vào của một biểu mẫu.
+A typical HAL link consists of a URI and a link relation. It tells the client there is a destination with a specific meaning, but a basic HAL link alone does not fully describe the HTTP method or input fields of a form.
 
-Khi hợp đồng cần mô tả rõ hành động, method và dữ liệu đầu vào, Spring HATEOAS hỗ trợ affordances. Affordance gắn mô tả khả năng tương tác với một liên kết. Các định dạng như HAL-FORMS có thể biểu diễn template, method và các thuộc tính đầu vào để client hiểu cách thực hiện hành động.
+When the contract needs to clearly describe actions, methods, and input data, Spring HATEOAS supports affordances. An affordance attaches interaction capability metadata to a link. Formats such as HAL-FORMS can represent templates, methods, and input properties so clients understand how to execute an action.
 
-Ví dụ, response của một đơn hàng đang chờ thanh toán có thể công bố affordance `pay` với phương thức `POST` và thông tin cần thiết cho thao tác thanh toán. Khi đơn hàng đã thanh toán, server có thể không công bố affordance đó nữa. Cách biểu diễn cụ thể phụ thuộc media type và cấu hình hypermedia mà API lựa chọn.
+For example, the response for an order awaiting payment can advertise a `pay` affordance with the `POST` method and the information required for the payment operation. Once the order is paid, the server may no longer advertise that affordance. The exact representation depends on the media type and hypermedia configuration chosen by the API.
 
-Không nên gắn một liên kết `cancel` cố định vào mọi đơn hàng nếu có đơn hàng không thể hủy. Liên kết hoặc affordance nên phản ánh trạng thái hiện tại. Dù vậy, server phải xác minh lại trạng thái, quyền truy cập và dữ liệu đầu vào tại thời điểm xử lý lệnh vì trạng thái có thể thay đổi sau khi response được gửi.
+You should not attach a fixed `cancel` link to every order if some orders cannot be canceled. Links or affordances should reflect the current state. Even so, the server must re-verify state, access permissions, and input data at the time the command is processed because the state may have changed after the response was sent.
 
-## Kiểm thử hợp đồng hypermedia
+## Testing hypermedia contracts
 
-Kiểm thử API hypermedia cần xác minh cả dữ liệu và liên kết. Nếu chỉ kiểm tra mã trạng thái hoặc các trường JSON, test có thể bỏ sót việc server vô tình xóa hoặc đổi quan hệ liên kết mà client đang sử dụng.
+Testing hypermedia APIs requires verifying both data and links. If tests only check status codes or JSON fields, they may miss cases where the server accidentally removes or renames a link relation that clients depend on.
 
-Ví dụ với Spring MVC Test:
+Example with Spring MVC Test:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -273,33 +273,33 @@ class OrderControllerTest {
 }
 ```
 
-Test trên giả định dữ liệu đơn hàng mã 42 đã được chuẩn bị trong môi trường test. Trong dự án thực tế, nên bổ sung test cho các trạng thái nghiệp vụ khác nhau, chẳng hạn liên kết `cancel` chỉ xuất hiện khi đơn hàng có thể hủy, hoặc affordance thanh toán chỉ xuất hiện khi đơn hàng đang chờ thanh toán.
+The test above assumes that order ID 42 has been prepared in the test environment. In a real project, you should add tests for different business states, such as ensuring the `cancel` link only appears when the order can be canceled, or the payment affordance only appears when the order is awaiting payment.
 
-Một bộ kiểm thử hợp đồng hypermedia nên xem xét:
+A hypermedia contract test suite should verify:
 
-1. Response có đúng media type mà API công bố hay không.
-2. Mỗi tài nguyên có liên kết `self` phù hợp hay không.
-3. Các quan hệ liên kết quan trọng có mặt và trỏ đến đúng tài nguyên hay không.
-4. Liên kết hoặc affordance có phản ánh trạng thái nghiệp vụ và quyền hiện tại hay không.
-5. Client có thể đi theo liên kết để thực hiện luồng nghiệp vụ mà không phải tự dựng URI hay không.
-6. Những thay đổi về URI có giữ nguyên quan hệ liên kết và ngữ nghĩa hợp đồng mà client phụ thuộc hay không.
+1. Whether the response has the exact media type advertised by the API.
+2. Whether each resource has an appropriate `self` link.
+3. Whether key link relations are present and point to the correct resources.
+4. Whether links or affordances reflect the current business state and permissions.
+5. Whether clients can follow links to execute business flows without manually constructing URIs.
+6. Whether URI changes preserve the link relations and contract semantics that clients depend on.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-**Dùng HTTP và JSON đồng nghĩa với REST.** HTTP và JSON là công nghệ thường gặp khi triển khai API REST, nhưng một API chỉ trả JSON tại các endpoint cố định có thể thiếu giao diện thống nhất và HATEOAS.
+**Using HTTP and JSON means it is REST.** HTTP and JSON are common technologies when implementing REST APIs, but an API that simply returns JSON at fixed endpoints may lack a uniform interface and HATEOAS.
 
-**Stateless nghĩa là server không lưu dữ liệu.** Server vẫn lưu trạng thái nghiệp vụ. Stateless nói về việc mỗi request phải tự mang ngữ cảnh cần thiết, không dựa vào trạng thái phiên client được lưu ngầm.
+**Stateless means the server stores no data.** The server still stores business state. Statelessness refers to each request carrying the required context itself, without relying on implicitly stored client session state.
 
-**Có URL trong response là đã có HATEOAS.** Liên kết cần có quan hệ và ngữ nghĩa để client hiểu mục đích. Nếu client vẫn phải biết trước mọi đường dẫn và tự quyết định cách ghép URL, hypermedia chưa thực sự điều khiển quá trình khám phá.
+**Having URLs in the response means you have HATEOAS.** Links need relations and semantics so the client understands their purpose. If clients still have to know all paths in advance and decide how to construct URLs themselves, hypermedia is not truly driving discovery.
 
-**Link tự mô tả đầy đủ một lệnh.** Link HAL cơ bản chủ yếu cung cấp đích đến và quan hệ. Khi cần mô tả method và dữ liệu đầu vào, hãy xem xét affordances và media type phù hợp như HAL-FORMS.
+**A link alone fully describes a command.** A basic HAL link primarily provides a destination and a relation. When you need to describe the method and input data, consider affordances and an appropriate media type such as HAL-FORMS.
 
-**Có affordance là server đã bảo đảm quyền thực hiện.** Affordance mô tả khả năng được công bố trong response. Server vẫn phải kiểm tra xác thực, phân quyền, trạng thái và quy tắc nghiệp vụ khi nhận request.
+**Having an affordance means the server has guaranteed permission to execute.** An affordance describes capabilities advertised in the response. The server must still validate authentication, authorization, state, and business rules when receiving a request.
 
-**Spring HATEOAS tự động làm API trở thành REST.** Thư viện cung cấp công cụ tạo representation model, link và affordance. Kiến trúc chỉ đạt được mục tiêu khi ứng dụng thiết kế đúng các ràng buộc REST và client thực sự sử dụng hypermedia.
+**Spring HATEOAS automatically makes an API RESTful.** The library provides tools to create representation models, links, and affordances. The architecture achieves its goals only when the application properly designs the REST constraints and clients actually use hypermedia.
 
-## Kết luận
+## Conclusion
 
-Sáu ràng buộc REST tạo nên một kiến trúc giao tiếp có tính phân tách, khả năng mở rộng và hợp đồng rõ ràng. Trong đó, giao diện thống nhất và HATEOAS giúp client khám phá tài nguyên cũng như các chuyển tiếp nghiệp vụ từ response của server. Spring HATEOAS hỗ trợ hiện thực hóa phần này bằng representation model, link builder, assembler và affordance.
+The six REST constraints establish a communication architecture with decoupling, scalability, and clear contracts. Among them, the uniform interface and HATEOAS enable clients to discover resources and business transitions from server responses. Spring HATEOAS supports implementing this part through representation models, link builders, assemblers, and affordances.
 
-Khi thiết kế API, hãy bắt đầu từ tài nguyên và ngữ nghĩa nghiệp vụ, xác định biểu diễn cùng quan hệ liên kết cần công bố, rồi kiểm thử các liên kết như một phần của hợp đồng API. Cách tiếp cận này giúp client phụ thuộc vào ý nghĩa của API thay vì phụ thuộc vào cấu trúc URL và chi tiết triển khai của server.
+When designing an API, start from resources and business semantics, define the representations and link relations to expose, and then test the links as part of the API contract. This approach keeps clients coupled to the meaning of the API rather than to URL structures and server implementation details.

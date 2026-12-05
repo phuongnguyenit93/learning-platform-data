@@ -1,20 +1,20 @@
-# Phân biệt phiên bản framework, Spring Boot và OSB API
+# Distinguishing Framework, Spring Boot, and OSB API Versions
 
-Khi nâng cấp một service broker dùng Spring Cloud Open Service Broker, có ít nhất ba trục phiên bản cần theo dõi độc lập: phiên bản thư viện/framework, phiên bản Spring Boot và phiên bản giao thức Open Service Broker API (OSB API). Ba trục này có quan hệ tương thích nhưng không đồng nghĩa với nhau.
+When upgrading a service broker that uses Spring Cloud Open Service Broker, there are at least three version axes to track independently: the library/framework version, the Spring Boot version, and the Open Service Broker API (OSB API) protocol version. These three axes have compatibility relationships, but they are not synonymous.
 
-Ví dụ, ứng dụng có thể dùng Spring Cloud Open Service Broker 4.4.1, chạy trên một phiên bản Spring Boot tương thích và giao tiếp với Cloud Foundry bằng OSB API 2.17. Nâng cấp thư viện lên bản mới không tự động có nghĩa broker đã chuyển sang protocol version mới; đổi Spring Boot cũng không tự thay đổi request/response mà platform gửi; và cấu hình OSB API version không quyết định Java runtime hay dependency framework.
+For example, an application can use Spring Cloud Open Service Broker 4.4.1, run on a compatible Spring Boot version, and communicate with Cloud Foundry using OSB API 2.17. Upgrading the library to a new release does not automatically mean the broker has moved to a new protocol version; changing Spring Boot does not automatically alter the requests/responses sent by the platform; and configuring the OSB API version does not determine the Java runtime or framework dependencies.
 
-Nếu gộp ba khái niệm thành một, quá trình nâng cấp dễ gây lỗi ở nhiều lớp: ứng dụng không khởi động vì dependency không tương thích, auto-configuration thay đổi, controller xử lý request khác trước hoặc platform không chấp nhận API contract. Bài học này giúp lập ma trận tương thích và nâng cấp từng trục có kiểm soát.
+Conflating these three concepts into one easily causes failures across multiple layers during an upgrade: the application fails to start due to incompatible dependencies, auto-configuration changes, controllers handle requests differently than before, or the platform rejects the API contract. This lesson helps you build a compatibility matrix and upgrade each axis in a controlled manner.
 
-## 1. Ba trục phiên bản độc lập
+## 1. Three Independent Version Axes
 
-| Trục | Phiên bản đại diện cho | Ví dụ | Ai kiểm soát? |
+| Axis | What the version represents | Example | Who controls it? |
 |---|---|---|---|
-| Framework/library | API Java, auto-configuration, service interfaces và dependency của Spring Cloud Open Service Broker | `spring-cloud-starter-open-service-broker:4.4.1` | Build/dependency management của ứng dụng |
-| Spring Boot | Runtime application, auto-configuration, embedded server, Actuator, cấu hình và integration test | Một phiên bản Spring Boot 3.x tương thích với thư viện | Build/dependency management và runtime |
-| OSB API | Contract HTTP giữa platform và broker: endpoint, header, request/response, status code và semantics | OSB API `2.17` trong `X-Broker-API-Version` | Platform và broker configuration/implementation |
+| Framework/library | Java APIs, auto-configuration, service interfaces, and dependencies of Spring Cloud Open Service Broker | `spring-cloud-starter-open-service-broker:4.4.1` | Application build/dependency management |
+| Spring Boot | Application runtime, auto-configuration, embedded server, Actuator, configuration, and integration testing | A Spring Boot 3.x version compatible with the library | Build/dependency management and runtime |
+| OSB API | HTTP contract between the platform and broker: endpoints, headers, request/response, status codes, and semantics | OSB API `2.17` in `X-Broker-API-Version` | Platform and broker configuration/implementation |
 
-Ngoài ba trục chính, broker còn phụ thuộc vào Java runtime, Spring Framework, Spring Security, Reactor, database driver, provider SDK, schema database và các extension của platform như Cloud Foundry profile. Những yếu tố này tạo thành một ma trận tương thích rộng hơn.
+Beyond these three main axes, the broker also depends on the Java runtime, Spring Framework, Spring Security, Reactor, database drivers, provider SDKs, database schemas, and platform extensions such as the Cloud Foundry profile. Together, these factors form a broader compatibility matrix.
 
 ```mermaid
 flowchart TD
@@ -38,20 +38,20 @@ flowchart TD
     APP --> DB
 ```
 
-Các mối liên hệ trong sơ đồ không có nghĩa các phiên bản phải giống nhau. Chúng phải tương thích theo contract và ma trận hỗ trợ của từng thành phần.
+The relationships in the diagram do not mean the versions must have the same number. They must be compatible according to each component's contract and support matrix.
 
-## 2. Phiên bản Spring Cloud Open Service Broker
+## 2. Spring Cloud Open Service Broker Version
 
-Spring Cloud Open Service Broker là thư viện/framework giúp xây dựng broker theo OSB API. Phiên bản của artifact như `spring-cloud-starter-open-service-broker` quyết định những gì ứng dụng có thể dùng ở tầng Java và Spring:
+Spring Cloud Open Service Broker is the library/framework for building brokers according to the OSB API. The version of an artifact such as `spring-cloud-starter-open-service-broker` determines what the application can use at the Java and Spring layers:
 
-- Interface service cho service instance và service binding.
-- Request/response model và validation.
-- Controller cho Spring MVC hoặc Spring WebFlux.
-- Auto-configuration và bean mặc định.
-- Event flow registry và operation handling.
-- Tích hợp với Spring Boot, Reactor và các thư viện liên quan.
+- Service interfaces for service instances and service bindings.
+- Request/response models and validation.
+- Controllers for Spring MVC or Spring WebFlux.
+- Auto-configuration and default beans.
+- Event flow registry and operation handling.
+- Integration with Spring Boot, Reactor, and related libraries.
 
-Ví dụ khai báo dependency Gradle:
+Example Gradle dependency declaration:
 
 ```groovy
 dependencies {
@@ -59,64 +59,64 @@ dependencies {
 }
 ```
 
-Số `4.4.1` là phiên bản thư viện, không phải OSB API version. Nó không có nghĩa platform phải gửi `X-Broker-API-Version: 4.4.1`.
+The number `4.4.1` is the library version, not the OSB API version. It does not mean the platform must send `X-Broker-API-Version: 4.4.1`.
 
-Khi nâng cấp framework, cần đọc release notes và API docs của đúng phiên bản để kiểm tra:
+When upgrading the framework, read the release notes and API docs for the exact version to check:
 
-1. Interface hoặc method có đổi tên, thêm tham số hoặc thay kiểu trả về không.
-2. Request/response model có thay đổi constructor, builder, field hoặc validation không.
-3. Auto-configuration có thêm/bỏ bean mặc định hoặc đổi điều kiện không.
-4. Event flow registry có đổi thứ tự hoặc semantics không.
-5. Spring MVC/WebFlux controller mapping có thay đổi không.
-6. Dependency Spring Boot, Spring Framework, Reactor và Java tối thiểu có thay đổi không.
-7. Các lỗi và HTTP status được ánh xạ khác trước không.
+1. Whether interfaces or methods changed names, added parameters, or changed return types.
+2. Whether request/response models changed constructors, builders, fields, or validation.
+3. Whether auto-configuration added/removed default beans or changed conditions.
+4. Whether the event flow registry changed ordering or semantics.
+5. Whether Spring MVC/WebFlux controller mappings changed.
+6. Whether minimum Spring Boot, Spring Framework, Reactor, and Java dependencies changed.
+7. Whether errors and HTTP statuses are mapped differently than before.
 
-Một nâng cấp patch có thể chỉ sửa bug, nhưng không nên mặc định mọi patch đều không ảnh hưởng hành vi. Cần xem release notes, dependency changes và test broker thực tế.
+A patch upgrade might only fix bugs, but you should not assume every patch has zero behavioral impact. Review release notes, dependency changes, and test the broker in practice.
 
-## 3. Phiên bản Spring Boot
+## 3. Spring Boot Version
 
-Spring Boot quản lý vòng đời ứng dụng Spring: auto-configuration, embedded web server, logging, Actuator, configuration binding, dependency management và test support.
+Spring Boot manages the Spring application lifecycle: auto-configuration, embedded web server, logging, Actuator, configuration binding, dependency management, and test support.
 
-Phiên bản Spring Boot ảnh hưởng đến:
+The Spring Boot version affects:
 
-- Phiên bản Spring Framework nền tảng.
-- Java baseline và runtime compatibility.
-- Namespace API như `javax.*` hoặc `jakarta.*` ở các thế hệ Spring tương ứng.
-- Cách xử lý configuration properties và auto-configuration.
-- Security defaults, embedded server và HTTP stack.
-- Micrometer, Actuator và observation APIs.
-- Test framework và test slices.
+- The underlying Spring Framework version.
+- The Java baseline and runtime compatibility.
+- API namespaces such as `javax.*` or `jakarta.*` across corresponding Spring generations.
+- How configuration properties and auto-configuration are processed.
+- Security defaults, embedded server, and HTTP stack.
+- Micrometer, Actuator, and observation APIs.
+- Test framework and test slices.
 
-Ví dụ, một lần chuyển từ Spring Boot 2 sang Spring Boot 3 thường đi kèm Spring Framework 6 và Jakarta namespace. Các import Java EE cũ như `javax.servlet.*` trong phần servlet có thể phải đổi sang `jakarta.servlet.*`. Đây là thay đổi ở tầng nền tảng Spring/Java API, không phải thay đổi OSB protocol.
+For example, moving from Spring Boot 2 to Spring Boot 3 typically comes with Spring Framework 6 and the Jakarta namespace. Legacy Java EE imports such as `javax.servlet.*` in servlet code may need to change to `jakarta.servlet.*`. This is a change at the Spring/Java API foundation layer, not an OSB protocol change.
 
-Khi nâng Boot, kiểm tra tối thiểu:
+When upgrading Boot, check at a minimum:
 
-| Thành phần | Câu hỏi tương thích |
+| Component | Compatibility question |
 |---|---|
-| Java | Runtime/build tool có đáp ứng Java baseline của Boot không? |
-| Spring Framework | Các bean, lifecycle, web configuration và API có còn tương thích không? |
-| Spring Cloud Open Service Broker | Phiên bản thư viện có hỗ trợ Boot version đích không? |
-| Web stack | MVC hay WebFlux; server adapter và security chain có đúng không? |
-| Spring Security | DSL, filter chain, authentication provider và defaults có thay đổi không? |
-| Actuator/Micrometer | Tên metric, health group, endpoint exposure và observation có đổi không? |
-| Persistence | Spring Data, Hibernate/JPA, JDBC driver và migration tool có tương thích không? |
-| Build plugin | Maven/Gradle plugin và compiler target có hỗ trợ JDK mới không? |
+| Java | Do the runtime/build tools meet Boot's Java baseline? |
+| Spring Framework | Are beans, lifecycle, web configuration, and APIs still compatible? |
+| Spring Cloud Open Service Broker | Does the library version support the target Boot version? |
+| Web stack | MVC or WebFlux; are the server adapter and security chain correct? |
+| Spring Security | Have the DSL, filter chain, authentication providers, and defaults changed? |
+| Actuator/Micrometer | Have metric names, health groups, endpoint exposure, and observation changed? |
+| Persistence | Are Spring Data, Hibernate/JPA, JDBC drivers, and migration tools compatible? |
+| Build plugin | Do Maven/Gradle plugins and compiler targets support the new JDK? |
 
-Không nâng riêng `spring-boot-starter-*` lên một version tùy ý trong khi các module Spring Boot khác vẫn ở version khác. Nên để Spring Boot parent hoặc BOM quản lý các dependency thuộc Boot.
+Do not upgrade an individual `spring-boot-starter-*` to an arbitrary version while other Spring Boot modules remain on a different version. Let the Spring Boot parent or BOM manage Boot-owned dependencies.
 
-## 4. Phiên bản OSB API
+## 4. OSB API Version
 
-OSB API version là phiên bản contract HTTP giữa platform và service broker. Nó quy định cách platform gọi broker và cách broker trả kết quả, bao gồm:
+The OSB API version is the HTTP contract version between the platform and the service broker. It defines how the platform calls the broker and how the broker returns results, including:
 
-- Endpoint catalog, provision, update, deprovision, bind và unbind.
-- Header `X-Broker-API-Version`.
-- Cấu trúc JSON request/response.
-- Các field optional/required và semantics của context/parameters.
-- HTTP status code và error response.
-- Hành vi asynchronous operation và last-operation polling.
-- Capability như binding retrieval, instance retrieval, plan updateability và context update.
+- Catalog, provision, update, deprovision, bind, and unbind endpoints.
+- The `X-Broker-API-Version` header.
+- JSON request/response structures.
+- Optional/required fields and semantics of context/parameters.
+- HTTP status codes and error responses.
+- Asynchronous operation behavior and last-operation polling.
+- Capabilities such as binding retrieval, instance retrieval, plan updateability, and context updates.
 
-Ví dụ request có header:
+Example request with the header:
 
 ```http
 PUT /v2/service_instances/pg-orders-01 HTTP/1.1
@@ -126,80 +126,80 @@ X-Broker-API-Version: 2.17
 Authorization: Basic <redacted>
 ```
 
-Header `X-Broker-API-Version` thể hiện phiên bản protocol platform sử dụng. Nó không phải version của Spring Boot, Spring Cloud Open Service Broker, Java hoặc provider SDK.
+The `X-Broker-API-Version` header represents the protocol version used by the platform. It is not the version of Spring Boot, Spring Cloud Open Service Broker, Java, or the provider SDK.
 
-Một thư viện framework có thể hỗ trợ nhiều OSB API versions hoặc một tập semantics của protocol; broker cần xác định version mà platform gửi và behavior mà ứng dụng thực sự triển khai. Chỉ đặt header/version config không tự động bổ sung business behavior cho một capability.
+A framework library may support multiple OSB API versions or a set of protocol semantics; the broker needs to identify the version the platform sends and the behavior the application actually implements. Simply setting a header/version configuration does not automatically add business behavior for a capability.
 
-### 4.1. OSB API version không phải endpoint version
+### 4.1. OSB API Version Is Not the Endpoint Version
 
-Path `/v2/...` là version segment của API route. Header `X-Broker-API-Version` mang protocol version cụ thể, ví dụ `2.17`. Không nên suy luận rằng mọi request đến `/v2` đều dùng cùng một feature set chỉ dựa vào path.
+The path `/v2/...` is the API route version segment. The `X-Broker-API-Version` header carries the specific protocol version, such as `2.17`. Do not infer that every request to `/v2` uses the same feature set based solely on the path.
 
-Trong OSB API, version header giúp platform và broker thống nhất contract. Broker cần kiểm tra header theo chính sách tương thích mà mình công bố và framework hỗ trợ. Nếu bật strict version validation, request gửi version không được chấp nhận có thể bị trả `412 Precondition Failed` theo implementation/framework configuration. Cần kiểm thử behavior thực tế thay vì giả định mọi broker đều validate theo cùng một cách.
+In the OSB API, the version header helps the platform and broker agree on a contract. The broker needs to validate the header according to its published compatibility policy and what the framework supports. If strict version validation is enabled, a request sending an unaccepted version may receive `412 Precondition Failed` depending on implementation/framework configuration. Test actual behavior rather than assuming every broker validates identically.
 
-### 4.2. OSB API version và Cloud Foundry profile
+### 4.2. OSB API Version and Cloud Foundry Profile
 
-Cloud Foundry bổ sung profile-specific fields và behavior, ví dụ context chứa organization/space GUID, service plan access, service instance sharing và originating identity. Những extension này không biến phiên bản thư viện Spring Cloud Open Service Broker thành một phiên bản Cloud Foundry.
+Cloud Foundry adds profile-specific fields and behavior, such as context containing organization/space GUIDs, service plan access, service instance sharing, and originating identity. These extensions do not turn a Spring Cloud Open Service Broker library version into a Cloud Foundry version.
 
-Broker cần kiểm tra riêng:
+A broker must verify separately:
 
-- OSB API version mà platform gửi.
-- Cloud Foundry profile fields mà foundation thực tế cung cấp.
-- Cloud Controller version và khả năng hỗ trợ các field/feature liên quan.
-- Cách broker xử lý optional metadata khi platform cũ không gửi.
+- The OSB API version sent by the platform.
+- The Cloud Foundry profile fields actually provided by the foundation.
+- The Cloud Controller version and support for the relevant fields/features.
+- How the broker handles optional metadata when an older platform does not send it.
 
-Một broker có thể hỗ trợ OSB API version nhưng không triển khai mọi extension của Cloud Foundry profile. Tương tự, Cloud Foundry có thể hỗ trợ một feature nhưng broker chưa công bố hoặc chưa triển khai feature đó.
+A broker may support an OSB API version without implementing every Cloud Foundry profile extension. Likewise, Cloud Foundry may support a feature that the broker has not yet advertised or implemented.
 
-## 5. Bảng so sánh: thay đổi phiên bản nào ảnh hưởng điều gì?
+## 5. Comparison Table: Which Version Change Affects What?
 
-| Thay đổi | Tầng chịu ảnh hưởng trực tiếp | Có tự đổi OSB contract không? | Ví dụ rủi ro |
+| Change | Directly affected layer | Automatically changes OSB contract? | Example risk |
 |---|---|---|---|
-| Spring Cloud Open Service Broker 4.4.1 → bản mới | Java API, controller, auto-configuration, dependency | Không tự động | Service interface hoặc bean condition đổi |
-| Spring Boot 3.x → bản mới tương thích | Runtime, Spring Framework, web/security, Actuator | Không tự động | Security chain hoặc health endpoint thay đổi |
-| OSB API 2.16 → 2.17 | HTTP contract và semantics platform/broker | Có, nếu broker chọn hỗ trợ behavior mới | Request field hoặc capability mới |
-| Java 17 → Java runtime mới | Runtime, compiler và dependency compatibility | Không | Bytecode, TLS provider hoặc library behavior |
-| Provider SDK/API version | Broker-to-provider integration | Không đổi OSB protocol trực tiếp | Provider response/error schema thay đổi |
-| Database schema migration | Persistence và recovery | Không đổi HTTP contract trực tiếp | Operation cũ không đọc được sau deploy |
-| Cloud Foundry foundation upgrade | Platform profile, context và control plane behavior | Có thể tác động integration | Field context/feature availability thay đổi |
+| Spring Cloud Open Service Broker 4.4.1 → newer release | Java API, controllers, auto-configuration, dependencies | Not automatically | Service interface or bean condition changes |
+| Spring Boot 3.x → compatible newer release | Runtime, Spring Framework, web/security, Actuator | Not automatically | Security chain or health endpoints change |
+| OSB API 2.16 → 2.17 | Platform/broker HTTP contract and semantics | Yes, if the broker chooses to support new behavior | New request fields or capabilities |
+| Java 17 → newer Java runtime | Runtime, compiler, and dependency compatibility | No | Bytecode, TLS provider, or library behavior |
+| Provider SDK/API version | Broker-to-provider integration | Does not change OSB protocol directly | Provider response/error schema changes |
+| Database schema migration | Persistence and recovery | Does not change HTTP contract directly | Old operations cannot be read after deploy |
+| Cloud Foundry foundation upgrade | Platform profile, context, and control plane behavior | Can impact integration | Context fields or feature availability change |
 
-Khi review một pull request nâng cấp, hãy ghi rõ trục nào đang được thay đổi. Một pull request nâng Spring Boot không nên được mô tả là “upgrade OSB API” nếu không có thay đổi protocol contract.
+When reviewing an upgrade pull request, clearly state which axis is being changed. A pull request upgrading Spring Boot should not be described as "upgrade OSB API" if there is no protocol contract change.
 
-## 6. Lập ma trận tương thích trước khi nâng cấp
+## 6. Building a Compatibility Matrix Before Upgrading
 
-Không chọn version chỉ vì nó là bản mới nhất. Trước tiên, lập compatibility matrix cho các thành phần đang dùng và version mục tiêu.
+Do not pick a version simply because it is the latest. First, build a compatibility matrix for the components currently in use and the target versions.
 
-Ví dụ ma trận minh họa:
+Illustrative matrix example:
 
-| Thành phần | Hiện tại | Mục tiêu | Điều kiện cần xác minh |
+| Component | Current | Target | Conditions to verify |
 |---|---|---|---|
-| Java runtime | Java 17 | Java 21 | Tất cả plugin và provider SDK hỗ trợ runtime đích |
-| Spring Boot | 3.x minor hiện tại | Minor/patch mới tương thích | Release notes, Java baseline, Spring Framework |
-| Spring Cloud Open Service Broker | 4.4.1 | Bản tương thích với Boot mục tiêu | API docs, auto-config và dependency graph |
-| Spring Security | BOM-managed | BOM-managed cùng Boot | Authentication chain và test security |
-| OSB API | 2.17 | 2.17 hoặc version mới được platform hỗ trợ | Protocol contract, header validation và capabilities |
-| Provider SDK | Version đang dùng | Version tương thích | API behavior, retry và error mapping |
-| Database schema | Schema N | Schema N+1 | Migration tương thích rolling deployment |
-| Platform | Cloud Foundry foundation hiện tại | Foundation target | Context profile, service access và sharing |
+| Java runtime | Java 17 | Java 21 | All plugins and provider SDKs support the target runtime |
+| Spring Boot | Current 3.x minor | Compatible newer minor/patch | Release notes, Java baseline, Spring Framework |
+| Spring Cloud Open Service Broker | 4.4.1 | Version compatible with target Boot | API docs, auto-config, and dependency graph |
+| Spring Security | BOM-managed | BOM-managed with Boot | Authentication chain and security tests |
+| OSB API | 2.17 | 2.17 or newer version supported by platform | Protocol contract, header validation, and capabilities |
+| Provider SDK | Current version | Compatible version | API behavior, retries, and error mapping |
+| Database schema | Schema N | Schema N+1 | Migration compatible with rolling deployment |
+| Platform | Current Cloud Foundry foundation | Target foundation | Context profile, service access, and sharing |
 
-Đây không phải ma trận phiên bản khuyến nghị cho mọi project. Các ô phải được điền bằng version thật từ build và platform đang chạy. Nếu chưa xác minh được một quan hệ, đánh dấu `unknown` và không coi là tương thích.
+This is not a recommended version matrix for every project. Cells must be populated with real versions from your active build and running platform. If a relationship has not been verified yet, mark it `unknown` and do not treat it as compatible.
 
-### 6.1. Phân loại mức độ tương thích
+### 6.1. Classifying Compatibility Levels
 
-Có thể đánh giá từng quan hệ theo các lớp:
+Each relationship can be evaluated across these layers:
 
-- **Source compatibility:** code có compile sau nâng cấp không?
-- **Binary compatibility:** artifact đã compile có chạy được với dependency mới không?
-- **Runtime compatibility:** application context, server và provider client có khởi động/chạy đúng không?
-- **Protocol compatibility:** platform và broker hiểu cùng request/response semantics không?
-- **Data compatibility:** phiên bản mới đọc được state, operation và schema do phiên bản cũ tạo ra không?
-- **Operational compatibility:** health check, metrics, logs, secrets, rolling deployment và rollback có hoạt động không?
+- **Source compatibility:** does the code compile after the upgrade?
+- **Binary compatibility:** do compiled artifacts run against the new dependencies?
+- **Runtime compatibility:** do the application context, server, and provider clients start/run properly?
+- **Protocol compatibility:** do the platform and broker understand the same request/response semantics?
+- **Data compatibility:** can the new version read state, operations, and schemas created by the old version?
+- **Operational compatibility:** do health checks, metrics, logs, secrets, rolling deployments, and rollbacks work?
 
-Build thành công chỉ chứng minh một phần source compatibility. Nó không chứng minh protocol, data hoặc operational compatibility.
+A successful build only partially proves source compatibility. It does not prove protocol, data, or operational compatibility.
 
-## 7. Quản lý dependency bằng BOM và dependency management
+## 7. Managing Dependencies with BOMs and Dependency Management
 
-Spring Boot BOM quản lý các dependency thuộc hệ sinh thái Boot. Spring Cloud có release train/BOM riêng để quản lý các module Spring Cloud có liên quan. Ứng dụng nên dùng các BOM tương thích thay vì tự chọn version cho từng Spring library.
+The Spring Boot BOM manages Boot ecosystem dependencies. Spring Cloud has its own release train/BOM to manage related Spring Cloud modules. Applications should use compatible BOMs instead of picking versions for individual Spring libraries manually.
 
-Ví dụ Gradle dùng Spring Boot plugin và Spring Cloud BOM:
+Gradle example using the Spring Boot plugin and Spring Cloud BOM:
 
 ```groovy
 plugins {
@@ -220,13 +220,13 @@ dependencies {
 }
 ```
 
-Các placeholder phải được thay bằng version tương thích được xác minh từ tài liệu release train và release notes. Không sao chép một bộ version ví dụ từ project khác mà không kiểm tra ma trận Boot/Cloud tương ứng.
+Placeholders must be replaced with compatible versions verified from release train documentation and release notes. Do not copy a set of example versions from another project without checking the corresponding Boot/Cloud matrix.
 
-Nếu BOM không quản lý artifact Spring Cloud Open Service Broker trong cấu hình cụ thể, cần pin version artifact rõ ràng. Không xóa version một cách máy móc và cũng không giả định mọi release train quản lý mọi Spring Cloud subproject.
+If the BOM does not manage the Spring Cloud Open Service Broker artifact in your specific configuration, pin the artifact version explicitly. Neither remove versions mechanically nor assume every release train manages every Spring Cloud subproject.
 
-### 7.1. Maven dependency management
+### 7.1. Maven Dependency Management
 
-Với Maven, có thể import BOM trong `dependencyManagement`:
+With Maven, you can import BOMs under `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -249,11 +249,11 @@ Với Maven, có thể import BOM trong `dependencyManagement`:
 </dependencyManagement>
 ```
 
-Khi parent POM đã là `spring-boot-starter-parent`, một phần dependency management của Boot đã được kế thừa. Tránh khai báo BOM/parent lặp lại không cần thiết. Nếu import nhiều BOM, hiểu rõ thứ tự và precedence của dependency management để tránh version bị override ngoài ý muốn.
+When the parent POM is already `spring-boot-starter-parent`, part of Boot's dependency management is already inherited. Avoid redundant BOM/parent declarations. When importing multiple BOMs, understand dependency management ordering and precedence to avoid unintended version overrides.
 
-### 7.2. Không trộn version tùy ý
+### 7.2. Do Not Mix Versions Arbitrarily
 
-Ví dụ cấu hình rủi ro:
+Risky configuration example:
 
 ```groovy
 dependencies {
@@ -263,13 +263,13 @@ dependencies {
 }
 ```
 
-Các version Spring Framework không đồng bộ có thể tạo `NoSuchMethodError`, `ClassNotFoundException` hoặc lỗi khởi tạo context. Hãy để BOM quản lý các module cùng release train trừ khi có override được kiểm chứng và ghi rõ lý do.
+Mismatched Spring Framework versions can cause `NoSuchMethodError`, `ClassNotFoundException`, or context initialization failures. Let the BOM manage modules from the same release train unless an override is verified and documented.
 
-## 8. Kiểm tra dependency graph thực tế
+## 8. Inspecting the Actual Dependency Graph
 
-Khai báo dependency trong build file không cho biết đầy đủ version cuối cùng được resolve. Dependency bắc cầu có thể kéo một version khác với dự kiến.
+Dependency declarations in a build file do not show the full final resolved versions. Transitive dependencies can pull in a different version than expected.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -278,7 +278,7 @@ Với Gradle:
 ./gradlew dependencyInsight --dependency spring-framework --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw dependency:tree
@@ -287,23 +287,23 @@ Với Maven:
 ./mvnw help:effective-pom
 ```
 
-Kiểm tra:
+Check:
 
-- Có nhiều version Spring Framework trong runtime classpath không?
-- Spring Boot modules có cùng version không?
-- Spring Security có được BOM quản lý đúng không?
-- Reactor và Netty có version tương thích không?
-- Spring Cloud Open Service Broker kéo dependency nào và version nào?
-- Có dependency cũ dùng `javax.*` trong ứng dụng đã chuyển sang Jakarta không?
-- Provider SDK có kéo logging, Jackson hoặc HTTP client version gây conflict không?
+- Are there multiple Spring Framework versions on the runtime classpath?
+- Do Spring Boot modules share the same version?
+- Is Spring Security properly managed by the BOM?
+- Are Reactor and Netty on compatible versions?
+- Which dependencies and versions does Spring Cloud Open Service Broker pull in?
+- Are there legacy dependencies using `javax.*` in an application that has moved to Jakarta?
+- Does the provider SDK pull in logging, Jackson, or HTTP client versions that cause conflicts?
 
-Nếu có override, ghi rõ dependency nào cần override, vì sao, phạm vi ảnh hưởng và test nào chứng minh an toàn.
+If an override exists, document which dependency needs overriding, why, its scope of impact, and which tests prove it is safe.
 
-## 9. Quản lý OSB API version trong broker
+## 9. Managing the OSB API Version in the Broker
 
-Protocol version phải được xem là một cấu hình/contract riêng. Platform gửi `X-Broker-API-Version`; broker xác định các version được hỗ trợ và cách xử lý request.
+The protocol version must be treated as a separate configuration/contract. The platform sends `X-Broker-API-Version`; the broker defines the supported versions and how requests are handled.
 
-Ví dụ cấu hình framework:
+Framework configuration example:
 
 ```yaml
 spring:
@@ -312,7 +312,7 @@ spring:
       api-version: 2.17
 ```
 
-Trong Spring Cloud Open Service Broker, có thể cấu hình `BrokerApiVersion` bean để điều khiển version check theo API của phiên bản framework đang dùng:
+In Spring Cloud Open Service Broker, you can configure a `BrokerApiVersion` bean to control version checking according to the API of the framework version in use:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -325,265 +325,265 @@ public class BrokerProtocolConfiguration {
 }
 ```
 
-Property và bean API cần được đối chiếu với đúng version Spring Cloud Open Service Broker trong project. Khi cấu hình version cụ thể, framework có thể kiểm tra header platform và từ chối version không khớp theo behavior của phiên bản đó. Nếu không cấu hình strict version, behavior mặc định có thể khác; không dựa vào mặc định mà không kiểm thử.
+Properties and bean APIs must be verified against the exact Spring Cloud Open Service Broker version in the project. When a specific version is configured, the framework can check the platform header and reject mismatched versions according to that version's behavior. If strict version checking is not configured, default behavior may differ; do not rely on defaults without testing.
 
-### 9.1. Version check không phải feature implementation
+### 9.1. Version Checking Is Not Feature Implementation
 
-Giả sử broker cấu hình version `2.17`. Điều đó không tự động có nghĩa:
+Suppose the broker configures version `2.17`. That does not automatically mean:
 
-- Broker hỗ trợ mọi optional field của OSB 2.17.
-- Catalog đã công bố đúng capabilities.
-- Provision/update/bind xử lý đúng mọi request mới.
-- Async operation tuân thủ mọi semantics.
-- Platform đã bật hoặc hỗ trợ extension riêng.
+- The broker supports every optional field of OSB 2.17.
+- The catalog advertises the right capabilities.
+- Provision/update/bind properly handle all new requests.
+- Async operations comply with all semantics.
+- The platform has enabled or supports proprietary extensions.
 
-Ứng dụng phải implement và kiểm thử behavior tương ứng trước khi chấp nhận protocol version. Nếu chỉ hỗ trợ một tập con, cần công bố capabilities và xử lý unsupported feature đúng contract.
+The application must implement and test the corresponding behavior before accepting a protocol version. If only a subset is supported, advertise capabilities accurately and handle unsupported features per the contract.
 
-### 9.2. Chấp nhận nhiều protocol version
+### 9.2. Accepting Multiple Protocol Versions
 
-Nếu broker phục vụ nhiều platform hoặc platform nâng cấp không đồng thời, có thể cần hỗ trợ nhiều OSB API versions trong một giai đoạn chuyển tiếp. Cần xác định rõ:
+If the broker serves multiple platforms or platforms upgrade asynchronously, you may need to support multiple OSB API versions during a transition period. Clearly determine:
 
-1. Framework có hỗ trợ version negotiation/range hay chỉ exact version check.
-2. Request model có giữ được khác biệt field giữa các version không.
-3. Broker có thể xử lý request cũ và mới bằng cùng domain model không.
-4. Response có tương thích với từng platform version không.
-5. Khi nào ngừng hỗ trợ version cũ và cách thông báo platform owner.
+1. Whether the framework supports version negotiation/ranges or only exact version checks.
+2. Whether request models preserve field differences across versions.
+3. Whether the broker can handle old and new requests using the same domain model.
+4. Whether responses are compatible with each platform version.
+5. When to deprecate old version support and how to notify platform owners.
 
-Không tự viết version parser bằng so sánh chuỗi như `"2.9" > "2.17"`. Nếu cần so sánh version, dùng parser/version type có semantics rõ ràng. Protocol compatibility cũng không chỉ là so sánh số; cần kiểm tra feature và semantics.
+Do not write a custom version parser using string comparison such as `"2.9" > "2.17"`. If version comparison is needed, use a parser/version type with clear semantics. Protocol compatibility is also not just numeric comparison; feature and semantic checks are required.
 
-## 10. OSB protocol compatibility khi thêm hoặc đổi field
+## 10. OSB Protocol Compatibility When Adding or Changing Fields
 
-Khi nâng OSB API version hoặc hỗ trợ platform profile mới, đánh giá từng field:
+When upgrading the OSB API version or supporting a new platform profile, evaluate each field:
 
-| Thay đổi | Khả năng tương thích | Hướng xử lý |
+| Change | Compatibility impact | Handling approach |
 |---|---|---|
-| Thêm field optional trong request | Thường tương thích nếu broker bỏ qua field chưa biết và platform cũ không gửi | Deserialize/validate linh hoạt, thêm test với field vắng mặt |
-| Thêm field required | Có thể phá platform cũ | Chỉ yêu cầu khi protocol version/capability bảo đảm platform gửi |
-| Đổi tên field hoặc kiểu dữ liệu | Breaking change | Duy trì compatibility adapter hoặc version-specific mapping |
-| Bỏ field response platform đang dùng | Có thể phá consumer | Deprecate, quan sát usage và có kế hoạch loại bỏ |
-| Đổi HTTP status semantics | Có thể làm platform retry hoặc polling sai | Contract test và migration theo platform |
-| Thay async behavior | Ảnh hưởng operation polling và timeout | Test `accepts_incomplete`, operation ID và last operation |
-| Đổi catalog capability | Thay đổi hành vi platform | Cập nhật catalog có kiểm soát và test platform |
+| Adding an optional request field | Usually compatible if the broker ignores unknown fields and older platforms omit it | Deserialize/validate flexibly; add tests with the field absent |
+| Adding a required field | Can break older platforms | Require only when the protocol version/capability guarantees the platform sends it |
+| Renaming a field or changing its data type | Breaking change | Maintain compatibility adapters or version-specific mappings |
+| Removing a response field used by the platform | Can break consumers | Deprecate, observe usage, and plan removal |
+| Changing HTTP status semantics | Can cause wrong platform retries or polling | Contract tests and coordinated platform migration |
+| Changing async behavior | Affects operation polling and timeouts | Test `accepts_incomplete`, operation IDs, and last operation |
+| Changing catalog capabilities | Alters platform behavior | Update catalog in a controlled way and test against the platform |
 
-Với Cloud Foundry profile, field như annotations có thể optional và chỉ xuất hiện ở foundation/Cloud Controller version hỗ trợ. Broker nên xử lý field vắng mặt theo compatibility policy thay vì giả định mọi foundation đều gửi đầy đủ.
+With the Cloud Foundry profile, fields such as annotations may be optional and only appear on supporting foundation/Cloud Controller versions. The broker should handle absent fields according to its compatibility policy rather than assuming every foundation sends everything.
 
-## 11. Nâng cấp Spring Boot và thư viện mà không đổi OSB contract
+## 11. Upgrading Spring Boot and Libraries Without Changing the OSB Contract
 
-Một chiến lược an toàn là giữ nguyên OSB API version trong khi nâng runtime/framework. Khi đó, nếu test contract vẫn pass, ta có thể quy nguyên nhân regression cho thay đổi Java/Spring/dependency dễ hơn.
+A safe strategy is to keep the OSB API version unchanged while upgrading the runtime/framework. That way, if contract tests still pass, regressions can be attributed more easily to Java/Spring/dependency changes.
 
-Trình tự gợi ý:
+Recommended sequence:
 
-1. Chọn Spring Boot version đích được hỗ trợ bởi Java runtime và Spring Cloud Open Service Broker.
-2. Chọn Spring Cloud release train/BOM tương thích.
-3. Chọn Spring Cloud Open Service Broker artifact version tương ứng.
-4. Giữ OSB API version và catalog contract không đổi trong lần nâng cấp đầu.
-5. Cập nhật code cho API deprecation, namespace hoặc auto-configuration changes.
-6. Chạy unit, context, integration và OSB contract tests.
-7. Deploy staging với cùng catalog và protocol version.
-8. Canary/rolling deploy và quan sát operation failure, latency, provider errors.
-9. Sau khi runtime ổn định, mới xem xét nâng OSB API version hoặc bật capability mới trong thay đổi riêng.
+1. Choose a target Spring Boot version supported by the Java runtime and Spring Cloud Open Service Broker.
+2. Choose a compatible Spring Cloud release train/BOM.
+3. Choose the corresponding Spring Cloud Open Service Broker artifact version.
+4. Keep the OSB API version and catalog contract unchanged in the first upgrade.
+5. Update code for API deprecations, namespaces, or auto-configuration changes.
+6. Run unit, context, integration, and OSB contract tests.
+7. Deploy to staging with the same catalog and protocol version.
+8. Perform canary/rolling deployment and monitor operation failures, latency, and provider errors.
+9. Only after the runtime is stable, consider upgrading the OSB API version or enabling new capabilities in a separate change.
 
-Tách thay đổi runtime và protocol giúp giảm số biến số trong một lần release.
+Separating runtime and protocol changes reduces the number of variables in a single release.
 
-## 12. Nâng OSB API version có kiểm soát
+## 12. Controlled OSB API Version Upgrades
 
-Khi cần nâng protocol version, hãy làm theo quy trình riêng:
+When a protocol version upgrade is needed, follow a dedicated process:
 
-1. Đọc spec/release notes của OSB API version mục tiêu.
-2. Xác định field, endpoint, header, status code và behavior mới/thay đổi.
-3. Xác định platform đang chạy version nào và có thể nâng ở thời điểm nào.
-4. Kiểm tra framework version có model/controller hỗ trợ contract cần thiết không.
-5. Bổ sung adapter cho request cũ/mới nếu cần.
-6. Cập nhật catalog capability chỉ khi implementation hoàn tất.
-7. Thêm contract test cho version cũ và mới.
-8. Rollout broker trước hoặc theo trình tự platform hỗ trợ.
-9. Theo dõi header version thực tế và request compatibility.
-10. Chỉ ngừng hỗ trợ version cũ sau khi platform owner xác nhận migration hoàn tất.
+1. Read the spec/release notes for the target OSB API version.
+2. Identify new or changed fields, endpoints, headers, status codes, and behaviors.
+3. Identify which version the platform currently runs and when it can upgrade.
+4. Verify the framework version has models/controllers supporting the required contract.
+5. Add adapters for old/new requests if necessary.
+6. Update catalog capabilities only after implementation is complete.
+7. Add contract tests for both old and new versions.
+8. Roll out the broker first or in the sequence supported by the platform.
+9. Monitor actual version headers and request compatibility.
+10. Deprecate old version support only after platform owners confirm migration is complete.
 
-Không nâng version header/config chỉ để “theo kịp số mới”. Cần có lý do về feature, security, interoperability hoặc platform support.
+Do not bump version headers/configs just to "keep up with newer numbers." There should be a clear reason around features, security, interoperability, or platform support.
 
-## 13. Database schema và operation compatibility
+## 13. Database Schema and Operation Compatibility
 
-Broker lưu state lâu dài qua nhiều phiên bản ứng dụng. Nâng framework hoặc protocol có thể làm thay đổi cách serialize request, operation state, provider metadata hoặc catalog snapshot. Cần bảo đảm phiên bản mới đọc được dữ liệu do phiên bản cũ ghi.
+Brokers persist state across multiple application versions. Upgrading the framework or protocol can change how requests, operation state, provider metadata, or catalog snapshots are serialized. Ensure the new version can read data written by the previous version.
 
-Ví dụ schema có thể chứa:
+Examples of data a schema may store:
 
-| Dữ liệu | Rủi ro khi nâng cấp |
+| Data | Upgrade risk |
 |---|---|
-| Service instance state | Enum mới/đổi tên khiến deserialize thất bại |
-| Binding credentials reference | Secret store path hoặc key version thay đổi |
-| Operation record | State mới không được worker cũ hiểu |
-| Request fingerprint | Canonicalization thay đổi làm retry cũ bị nhận nhầm là request mới |
-| Provider resource metadata | SDK mới đổi response model hoặc ID mapping |
-| Catalog snapshot | Plan/service ID hoặc capability thay đổi |
+| Service instance state | New/renamed enums cause deserialization failures |
+| Binding credentials reference | Secret store path or key version changes |
+| Operation record | New state is not understood by older workers |
+| Request fingerprint | Changed canonicalization causes old retries to be treated as new requests |
+| Provider resource metadata | New SDK changes response models or ID mappings |
+| Catalog snapshot | Plan/service IDs or capabilities change |
 
-### 13.1. Expand-and-contract migration
+### 13.1. Expand-and-Contract Migration
 
-Một quy trình an toàn:
+A safe process:
 
-1. **Expand:** thêm cột/bảng/field mới ở trạng thái tương thích với code cũ.
-2. **Dual read/write hoặc backfill:** code mới đọc dữ liệu cũ và mới, ghi theo format tương thích trong giai đoạn chuyển tiếp.
-3. **Migrate:** chuyển dữ liệu cũ theo batch và xác minh kết quả.
-4. **Switch:** chuyển mọi replica sang format mới.
-5. **Contract:** chỉ xóa field cũ sau khi không còn code/worker nào cần nó.
+1. **Expand:** add new columns/tables/fields in a state compatible with old code.
+2. **Dual read/write or backfill:** new code reads both old and new data and writes in a compatible format during the transition.
+3. **Migrate:** convert old data in batches and verify results.
+4. **Switch:** move all replicas to the new format.
+5. **Contract:** remove old fields only after no code/worker still needs them.
 
-Không deploy schema breaking trước khi phiên bản ứng dụng cũ đã được loại khỏi cluster. Với broker có async worker, phải tính cả worker cũ đang xử lý operation trước khi bỏ state format cũ.
+Do not deploy breaking schema changes before old application versions are removed from the cluster. For brokers with async workers, account for older workers still processing operations before dropping old state formats.
 
-### 13.2. Giữ tương thích idempotency
+### 13.2. Preserving Idempotency Compatibility
 
-Nếu thay đổi thuật toán fingerprint hoặc idempotency scope, request retry từ platform có thể không còn khớp record cũ. Nên lưu `fingerprint_version` và giữ logic đọc version cũ trong thời gian retention của operation. Không thay đổi canonicalization mà không có migration hoặc compatibility adapter.
+If the fingerprint algorithm or idempotency scope changes, retry requests from the platform may no longer match old records. Store a `fingerprint_version` and keep reader logic for old versions throughout the operation retention period. Do not change canonicalization without a migration or compatibility adapter.
 
-## 14. Kiểm thử tương thích theo nhiều lớp
+## 14. Multi-Layer Compatibility Testing
 
-Một chiến lược kiểm thử cần xác nhận cả dependency/runtime lẫn OSB protocol.
+A testing strategy must verify both dependencies/runtime and the OSB protocol.
 
-| Lớp kiểm thử | Nội dung | Phát hiện |
+| Test layer | Scope | What it catches |
 |---|---|---|
-| Dependency resolution | Kiểm tra BOM và runtimeClasspath | Version conflict, dependency bắc cầu ngoài dự kiến |
-| Compile/source | Compile toàn bộ module | API bị xóa/đổi chữ ký, namespace mismatch |
-| Application context | Khởi động Spring context và kiểm tra bean | Auto-configuration back-off, missing bean, duplicate bean |
-| Unit | Test service/use case và mapper | Thay đổi business behavior |
-| OSB contract | Gửi request/response theo spec version | Endpoint, JSON field, status code và async semantics |
-| Platform integration | Chạy với Cloud Foundry hoặc platform test harness | Profile fields, authentication, plan access và binding |
-| Persistence compatibility | Đọc record cũ, migration và rollback | Schema/state không tương thích |
-| Runtime smoke | Startup, health, catalog và provider sandbox | Lỗi config, TLS, secret hoặc provider SDK |
-| Load/resilience | Retry, timeout, concurrent request và multi-replica | Regression latency, duplicate side effect, deadlock |
+| Dependency resolution | Inspect BOM and `runtimeClasspath` | Version conflicts, unexpected transitive dependencies |
+| Compile/source | Compile all modules | Removed/changed API signatures, namespace mismatches |
+| Application context | Boot Spring context and inspect beans | Auto-configuration back-offs, missing beans, duplicate beans |
+| Unit | Test services/use cases and mappers | Business behavior changes |
+| OSB contract | Send requests/responses per spec version | Endpoints, JSON fields, status codes, and async semantics |
+| Platform integration | Run with Cloud Foundry or platform test harness | Profile fields, authentication, plan access, and binding |
+| Persistence compatibility | Read old records, migrations, and rollbacks | Schema/state incompatibilities |
+| Runtime smoke | Startup, health, catalog, and provider sandbox | Config, TLS, secret, or provider SDK errors |
+| Load/resilience | Retries, timeouts, concurrent requests, and multi-replica | Latency regressions, duplicate side effects, deadlocks |
 
-### 14.1. Contract test cho protocol version
+### 14.1. Contract Tests for Protocol Versions
 
-Một test nên xác minh:
+A test suite should verify:
 
-- Request có `X-Broker-API-Version` được hỗ trợ được chấp nhận.
-- Version không được hỗ trợ bị xử lý theo policy đã công bố.
-- Request field optional vắng mặt không làm broker crash.
-- Request field mới không làm mất dữ liệu khi mapping vào domain model.
-- HTTP status và error body phù hợp OSB semantics.
-- Async response trả operation ID và last operation có thể polling.
-- Catalog chỉ công bố capability mà broker thực sự hỗ trợ.
+- Requests with a supported `X-Broker-API-Version` are accepted.
+- Unsupported versions are handled according to the published policy.
+- Absent optional request fields do not crash the broker.
+- New request fields do not drop data when mapping into the domain model.
+- HTTP statuses and error bodies match OSB semantics.
+- Async responses return an operation ID and last-operation polling works.
+- The catalog advertises only capabilities the broker actually supports.
 
-### 14.2. Test ma trận phiên bản
+### 14.2. Version Matrix Testing
 
-Khi có nhiều platform version, có thể chạy contract suite theo ma trận:
+When multiple platform versions exist, run the contract suite across a matrix:
 
-| Broker build | Platform OSB version | Kết quả cần xác minh |
+| Broker build | Platform OSB version | Outcome to verify |
 |---|---|---|
-| Build hiện tại | Version đang production | Baseline không regression |
-| Build mới | Version đang production | Nâng framework không phá protocol cũ |
-| Build mới | Version mục tiêu | Protocol mới hoạt động |
-| Build rollback | Version đang production | Rollback vẫn đọc được state và operation |
+| Current build | Production version | Baseline without regression |
+| New build | Production version | Framework upgrade does not break the old protocol |
+| New build | Target version | New protocol works |
+| Rollback build | Production version | Rollback can still read state and operations |
 
-Không cần kiểm thử mọi tổ hợp có thể tưởng tượng. Ưu tiên các version đang production, version mục tiêu và phiên bản rollback thực tế.
+You do not need to test every imaginable combination. Prioritize the current production versions, target versions, and realistic rollback versions.
 
-## 15. Quy trình nâng cấp từng bước
+## 15. Step-by-Step Upgrade Process
 
-Một lần nâng cấp có thể chia thành các giai đoạn:
+An upgrade can be divided into phases:
 
 ```mermaid
 flowchart TD
-    INVENTORY[Kiểm kê Java, Boot, Cloud, OSB API, provider, schema]
-    MATRIX[Lập compatibility matrix]
-    TARGET[Chọn target versions từ release notes]
-    DEP[Align BOM và dependency graph]
-    CODE[Cập nhật API/namespace/deprecated code]
-    TEST[Compile, context, unit, contract và integration tests]
-    STAGING[Deploy staging với protocol contract giữ ổn định]
-    OBS[Theo dõi latency, errors và operation state]
+    INVENTORY[Inventory Java, Boot, Cloud, OSB API, provider, schema]
+    MATRIX[Build compatibility matrix]
+    TARGET[Select target versions from release notes]
+    DEP[Align BOM and dependency graph]
+    CODE[Update API/namespace/deprecated code]
+    TEST[Compile, context, unit, contract, and integration tests]
+    STAGING[Deploy staging with protocol contract kept stable]
+    OBS[Monitor latency, errors, and operation state]
     PROMOTE[Promote / rolling production deploy]
-    VERIFY[Smoke test và xác minh rollback]
+    VERIFY[Smoke test and verify rollback]
 
     INVENTORY --> MATRIX --> TARGET --> DEP --> CODE --> TEST
     TEST -->|Fail| CODE
     TEST -->|Pass| STAGING --> OBS
     OBS -->|Regression| CODE
-    OBS -->|Ổn định| PROMOTE --> VERIFY
+    OBS -->|Stable| PROMOTE --> VERIFY
 ```
 
-### 15.1. Trước khi nâng cấp
+### 15.1. Before Upgrading
 
-- Ghi lại version hiện tại từ build và runtime, không suy từ tên module.
-- Lưu dependency tree/effective POM làm baseline.
-- Xác định platform OSB API version qua cấu hình và request log đã redact.
-- Ghi lại catalog, service IDs, plan IDs và capabilities đang công bố.
-- Kiểm tra schema, active operation và queue backlog.
-- Xác nhận backup/restore và rollback artifact.
-- Đọc breaking changes và deprecation notes của từng thành phần.
+- Record current versions from the build and runtime, not inferred from module names.
+- Save the dependency tree/effective POM as a baseline.
+- Identify the platform OSB API version via configuration and redacted request logs.
+- Record the currently advertised catalog, service IDs, plan IDs, and capabilities.
+- Check schema state, active operations, and queue backlog.
+- Verify backups/restores and rollback artifacts.
+- Read breaking changes and deprecation notes for every component.
 
-### 15.2. Trong khi nâng cấp
+### 15.2. During the Upgrade
 
-- Nâng từng nhóm dependency có quan hệ rõ ràng.
-- Không đồng thời thay protocol behavior nếu mục tiêu chỉ là nâng framework/runtime.
-- Sửa deprecated API và namespace theo compile errors.
-- Kiểm tra auto-configuration condition và bean graph.
-- Chạy contract test sau mỗi thay đổi có thể tác động endpoint.
-- Giữ schema tương thích với phiên bản ứng dụng cũ trong rolling deploy.
+- Upgrade clearly related dependency groups together.
+- Do not simultaneously change protocol behavior if the goal is only a framework/runtime upgrade.
+- Fix deprecated APIs and namespaces according to compiler errors.
+- Inspect auto-configuration conditions and the bean graph.
+- Run contract tests after every change that could impact endpoints.
+- Keep the schema compatible with the old application version during rolling deployments.
 
-### 15.3. Sau khi nâng cấp
+### 15.3. After Upgrading
 
-- Kiểm tra startup, readiness và dependency health.
-- Gọi catalog bằng platform credential/test client.
-- Thử provision/bind/unbind/deprovision trên sandbox.
-- Thử async operation và polling.
-- Quan sát HTTP 4xx/5xx, operation failure và provider latency.
-- Kiểm tra request version header thực tế.
-- Xác minh các replica cùng chạy đúng image/dependency version.
-- Lưu kết quả test và compatibility matrix đã cập nhật.
+- Check startup, readiness, and dependency health.
+- Query the catalog using platform credentials/test client.
+- Test provision/bind/unbind/deprovision in a sandbox.
+- Test async operations and polling.
+- Monitor HTTP 4xx/5xx responses, operation failures, and provider latency.
+- Check actual incoming request version headers.
+- Verify all replicas are running the intended image/dependency versions.
+- Save test results and the updated compatibility matrix.
 
-## 16. Deprecation và chính sách hỗ trợ version
+## 16. Deprecation and Version Support Policy
 
-Một service broker nên công bố rõ các version đang hỗ trợ và thời điểm ngừng hỗ trợ. Chính sách có thể gồm:
+A service broker should clearly publish supported versions and end-of-support timelines. The policy may cover:
 
-- Framework version được build và kiểm thử.
-- Spring Boot/Java runtime được hỗ trợ.
-- OSB API versions được chấp nhận.
-- Platform versions đã integration test.
-- Provider API/SDK versions được xác nhận.
+- Built and tested framework versions.
+- Supported Spring Boot/Java runtimes.
+- Accepted OSB API versions.
+- Integration-tested platform versions.
+- Validated provider API/SDK versions.
 - Database schema migration compatibility window.
 
-Khi loại bỏ một protocol version hoặc capability:
+When retiring a protocol version or capability:
 
-1. Xác định consumer/platform nào còn dùng.
-2. Ghi nhận version header và request patterns không chứa dữ liệu nhạy cảm.
-3. Thông báo platform owner và lịch migration.
-4. Có thời gian chạy song song hoặc compatibility adapter nếu cần.
-5. Chỉ loại bỏ khi đã xác minh không còn consumer phụ thuộc.
+1. Identify which consumers/platforms still use it.
+2. Record version headers and request patterns without sensitive data.
+3. Notify platform owners and publish the migration schedule.
+4. Provide a parallel-run period or compatibility adapter if needed.
+5. Remove support only after verifying no consumers still depend on it.
 
-Không dùng một version number duy nhất trong tài liệu phát hành để đại diện cho toàn bộ compatibility matrix.
+Do not use a single version number in release documentation to represent the entire compatibility matrix.
 
-## 17. Lỗi thường gặp
+## 17. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Nhầm Spring Cloud Open Service Broker version với OSB API version | Cấu hình header sai hoặc hiểu sai contract | Ghi rõ tên artifact và protocol version riêng |
-| Nghĩ nâng Boot tự nâng OSB API | Platform có thể vẫn gửi version cũ; behavior không đổi như kỳ vọng | Quản lý protocol version riêng |
-| Chọn Boot và Cloud version độc lập | Dependency conflict hoặc context không khởi động | Dùng release train/BOM tương thích |
-| Ghi đè Spring Framework module lẻ | `NoSuchMethodError`, `ClassNotFoundException` | Để BOM quản lý, override có lý do và test |
-| Chỉ compile sau nâng cấp | Runtime hoặc protocol có thể vẫn lỗi | Context, integration và contract tests |
-| Chỉ đổi `api-version` property | Không tự implement field/capability mới | Bổ sung behavior và test trước khi công bố |
-| So sánh version bằng chuỗi | So sánh sai `2.9` và `2.17` | Dùng version parser và semantics rõ ràng |
-| Bỏ qua Cloud Foundry profile | Thiếu context hoặc sharing behavior | Test foundation/CAPI version và optional fields |
-| Migration schema breaking trong rolling deploy | Replica cũ không đọc được dữ liệu mới | Expand-and-contract |
-| Đổi fingerprint không version hóa | Retry cũ có thể tạo side effect trùng | Lưu fingerprint version và hỗ trợ đọc format cũ |
-| Bỏ API version cũ quá sớm | Platform chưa nâng cấp không gọi được broker | Deprecation window và telemetry |
+| Confusing Spring Cloud Open Service Broker version with OSB API version | Misconfigured headers or misunderstood contract | List artifact names and protocol versions separately |
+| Assuming upgrading Boot upgrades the OSB API | Platform may still send old versions; behavior does not change as expected | Manage the protocol version separately |
+| Choosing Boot and Cloud versions independently | Dependency conflicts or context fails to start | Use a compatible release train/BOM |
+| Overriding individual Spring Framework modules | `NoSuchMethodError`, `ClassNotFoundException` | Let the BOM manage them; document and test any justified override |
+| Only compiling after an upgrade | Runtime or protocol may still fail | Run context, integration, and contract tests |
+| Only changing the `api-version` property | Does not implement new fields/capabilities automatically | Implement behavior and test before advertising |
+| Comparing versions as strings | Incorrectly compares `2.9` and `2.17` | Use a version parser with clear semantics |
+| Ignoring the Cloud Foundry profile | Missing context or sharing behavior | Test foundation/CAPI versions and optional fields |
+| Breaking schema migration during rolling deploy | Old replicas cannot read new data | Use expand-and-contract |
+| Changing fingerprint without versioning | Old retries may cause duplicate side effects | Store fingerprint version and support reading old formats |
+| Dropping an old API version too early | Un-upgraded platforms cannot call the broker | Maintain a deprecation window and telemetry |
 
-## 18. Checklist tương thích
+## 18. Compatibility Checklist
 
-- [ ] Ghi riêng phiên bản Java, Spring Boot, Spring Cloud Open Service Broker và OSB API.
-- [ ] Ghi cả Spring Cloud release train/BOM và provider SDK/database schema version.
-- [ ] Xác minh Java baseline và Boot/Cloud compatibility matrix.
-- [ ] Để BOM quản lý dependency cùng hệ sinh thái; tránh override version rời rạc.
-- [ ] Kiểm tra runtime dependency graph sau khi resolve.
-- [ ] Đọc release notes, migration guide và deprecation notes của từng version.
-- [ ] Xác minh OSB API version qua `X-Broker-API-Version` và broker policy.
-- [ ] Không coi version check là bằng chứng broker đã implement mọi capability.
-- [ ] Kiểm tra Cloud Foundry profile và platform-specific fields riêng với OSB core version.
-- [ ] Giữ protocol contract ổn định khi chỉ nâng framework/Boot.
-- [ ] Dùng contract tests cho version cũ và version mục tiêu.
-- [ ] Giữ database và operation state tương thích trong rolling deployment.
-- [ ] Version hóa fingerprint nếu thay đổi idempotency semantics.
-- [ ] Có staging, canary, monitoring và rollback plan.
-- [ ] Công bố support matrix và deprecation window rõ ràng.
+- [ ] Record Java, Spring Boot, Spring Cloud Open Service Broker, and OSB API versions separately.
+- [ ] Record the Spring Cloud release train/BOM, provider SDK, and database schema versions as well.
+- [ ] Verify the Java baseline and Boot/Cloud compatibility matrix.
+- [ ] Let the BOM manage ecosystem dependencies; avoid ad-hoc version overrides.
+- [ ] Inspect the resolved runtime dependency graph.
+- [ ] Read release notes, migration guides, and deprecation notes for every version.
+- [ ] Verify the OSB API version via `X-Broker-API-Version` and broker policy.
+- [ ] Do not treat version checking as proof that the broker implements every capability.
+- [ ] Verify the Cloud Foundry profile and platform-specific fields separately from the core OSB version.
+- [ ] Keep the protocol contract stable when upgrading only the framework/Boot.
+- [ ] Use contract tests for both old and target versions.
+- [ ] Keep database and operation state compatible during rolling deployments.
+- [ ] Version fingerprints if idempotency semantics change.
+- [ ] Have staging, canary, monitoring, and rollback plans in place.
+- [ ] Publish a clear support matrix and deprecation window.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - [Open Service Broker API v2.17 Specification](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md)
 - [Spring Cloud Open Service Broker 4.4.1 — Reference Guide](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/)
@@ -594,4 +594,4 @@ Không dùng một version number duy nhất trong tài liệu phát hành để
 - [Spring Cloud — Release Train Reference](https://docs.spring.io/spring-cloud-release/reference/)
 - [Spring Framework — Upgrading](https://docs.spring.io/spring-framework/reference/overview.html)
 
-Các version `4.4.1` và `2.17` trong ví dụ chỉ minh họa hai trục độc lập. Khi chọn version thật, cần đối chiếu release notes, system requirements, Spring Cloud compatibility matrix và khả năng của platform đang vận hành. Không nâng một trục chỉ dựa vào số version của trục còn lại.
+Versions `4.4.1` and `2.17` in the examples only illustrate two independent axes. When choosing real versions, cross-check release notes, system requirements, the Spring Cloud compatibility matrix, and your running platform's capabilities. Never upgrade one axis based solely on the version number of another.

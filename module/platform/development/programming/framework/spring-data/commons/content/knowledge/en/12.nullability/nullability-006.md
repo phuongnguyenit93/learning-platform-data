@@ -1,33 +1,33 @@
-# Phạm vi package, type use và kế thừa annotation
+# Package Scope, Type Use, and Annotation Inheritance
 
-Một annotation nullability chỉ có ý nghĩa khi xác định được nó thuộc bộ annotation nào, áp dụng ở vị trí nào và nằm trong phạm vi mặc định nào. Cùng một tên ngắn `@Nullable` có thể có cách dùng khác nhau nếu import từ các thư viện khác nhau.
+A nullability annotation is meaningful only when you know which annotation set it belongs to, which position it applies to, and which default scope is active. The same short name `@Nullable` can behave differently if imported from different libraries.
 
-Trong chương **Null và nullability** của Spring Data Commons (`SPRING_DATA_COMMONS`), bài này giải thích ba vấn đề: phạm vi package, annotation trên từng lần sử dụng kiểu và hợp đồng khi kế thừa hoặc override. Mục tiêu là đọc đúng chữ ký repository, projection và adapter, đồng thời giữ hợp đồng null rõ ràng khi refactor.
+In the **Null and nullability** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson explains three topics: package scope, annotations on each type usage, and contracts during inheritance or overriding. The goal is to read repository, projection, and adapter signatures accurately while keeping null contracts clear during refactoring.
 
-## 1. Xác định bộ annotation trước khi đọc ý nghĩa
+## 1. Identify the Annotation Set Before Reading Meaning
 
-Có hai cách khai báo thường gặp trong các thế hệ Spring:
+There are two common declaration styles across Spring generations:
 
-| Cách khai báo | Annotation tiêu biểu | Đặc điểm cần nhớ |
+| Declaration style | Representative annotations | Key characteristics to remember |
 | --- | --- | --- |
-| JSpecify | `org.jspecify.annotations.NullMarked`, `Nullable`, `NonNull`, `NullUnmarked` | Có annotation phạm vi và annotation type use, diễn đạt được các thành phần của kiểu. |
-| Spring nullability trước đây | `org.springframework.lang.NonNullApi`, `NonNullFields`, `Nullable`, `NonNull` | Mặc định package cho API/field và annotation trên khai báo; không có cùng khả năng biểu đạt generic element như JSpecify. |
+| JSpecify | `org.jspecify.annotations.NullMarked`, `Nullable`, `NonNull`, `NullUnmarked` | Provides scope annotations and type-use annotations, able to express type components. |
+| Earlier Spring nullability | `org.springframework.lang.NonNullApi`, `NonNullFields`, `Nullable`, `NonNull` | Package defaults for API/fields and declaration-level annotations; lacks the same generic-element expressiveness as JSpecify. |
 
-Spring Framework 7 và Spring Data 4 dùng JSpecify trong cách khai báo nullability mới; bộ annotation `org.springframework.lang` trước đây được định hướng thay bằng JSpecify. Với dự án dùng phiên bản khác, cần áp dụng cách mà phiên bản đó hỗ trợ. Xem [Spring Data Commons — Null Handling](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
+Spring Framework 7 and Spring Data 4 adopt JSpecify in the newer nullability declaration approach; the older `org.springframework.lang` annotation set is directed toward replacement by JSpecify. For projects on other versions, apply the approach supported by that version. See [Spring Data Commons — Null Handling](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
 
-Các ví dụ type use trong bài dùng import:
+The type-use examples in this lesson use the import:
 
 ```java
 import org.jspecify.annotations.Nullable;
 ```
 
-Không thay bằng `org.springframework.lang.Nullable` rồi mặc định cú pháp generic và array vẫn có cùng nghĩa.
+Do not replace it with `org.springframework.lang.Nullable` and assume generic and array syntax still carry the same meaning.
 
-Bài không yêu cầu mọi dự án phải đổi phiên bản. Khi đọc một codebase, hãy bắt đầu bằng import và cấu hình nullability hiện có.
+This lesson does not require every project to change versions. When reading a codebase, start with the existing imports and nullability configuration.
 
-## 2. Annotation package áp dụng cho đúng package được khai báo
+## 2. Package Annotations Apply to the Exact Declared Package
 
-Với JSpecify, có thể đặt mặc định trong `package-info.java`:
+With JSpecify, you can set a default in `package-info.java`:
 
 ```java
 @NullMarked
@@ -36,42 +36,42 @@ package com.example.ticket.repository;
 import org.jspecify.annotations.NullMarked;
 ```
 
-Đoạn khai báo áp dụng mặc định cho các type usage thuộc phạm vi package `com.example.ticket.repository`, trừ khi có khai báo gần hơn thay đổi phạm vi.
+This declaration applies a default to type usages within the `com.example.ticket.repository` package scope, unless a closer declaration changes the scope.
 
-Nó không tự phủ mọi package có cùng tiền tố tên.
+It does not automatically cover every package sharing a name prefix.
 
-Giả sử không có annotation mặc định nào khác ở module, type hoặc method:
+Assuming no other default annotations exist on the module, type, or method:
 
-| Package của một interface | Có được mặc định từ đoạn trên không? |
+| Package of an interface | Covered by the snippet's default? |
 | --- | --- |
-| `com.example.ticket.repository` | Có. |
-| `com.example.ticket.repository.internal` | Không. |
-| `com.example.ticket.repository.custom` | Không. |
-| `com.example.ticket.service` | Không. |
+| `com.example.ticket.repository` | Yes. |
+| `com.example.ticket.repository.internal` | No. |
+| `com.example.ticket.repository.custom` | No. |
+| `com.example.ticket.service` | No. |
 
-Trong Java, các package có quan hệ tên gọi kiểu cha/con không tạo ra sự kế thừa annotation. Nếu muốn subpackage có cùng mặc định, cần khai báo phạm vi phù hợp cho subpackage đó hoặc dùng một phạm vi bao trùm khác được công cụ hỗ trợ.
+In Java, parent/child-like package naming relationships do not create annotation inheritance. If you want a subpackage to share the same default, declare the appropriate scope for that subpackage or use another enclosing scope supported by your tooling.
 
-Quy tắc package và các phạm vi của `@NullMarked` được giải thích trong [JSpecify Nullness User Guide](https://jspecify.dev/docs/user-guide/).
+Package rules and `@NullMarked` scopes are explained in the [JSpecify Nullness User Guide](https://jspecify.dev/docs/user-guide/).
 
-### Di chuyển file có thể đổi hợp đồng mà chữ ký vẫn nhìn giống nhau
+### Moving a File Can Change the Contract While the Signature Looks Identical
 
-Xét:
+Consider:
 
 ```java
 Ticket lookup(String externalRef);
 ```
 
-Trong package được null-marked, với kiểu cụ thể này, chữ ký mặc định nói rằng đầu vào và giá trị trả về không null.
+In a null-marked package, for this concrete type, the default signature states that both the input and return value are non-null.
 
-Nếu chuyển interface sang package chưa đánh dấu và không có annotation phạm vi khác, cùng dòng mã không còn cung cấp cùng mặc định đó. Nullness có thể trở thành chưa được chỉ định.
+If the interface is moved to an unmarked package with no other scope annotation, that exact line of code no longer provides the same default. Nullness can become unspecified.
 
-Vì thế, refactor package không chỉ là thay tên import. Cần xem lại `package-info.java`, annotation trên type/method và những lời hứa mà phía gọi đang dựa vào.
+Therefore, package refactoring is not merely updating import names. Inspect `package-info.java`, type/method annotations, and the guarantees callers rely on.
 
-## 3. Phạm vi gần hơn và NullUnmarked
+## 3. Closer Scopes and NullUnmarked
 
-JSpecify cho phép khai báo phạm vi trên type hoặc method, bên cạnh package. Trong các phạm vi bao quanh, khai báo `NullMarked` hoặc `NullUnmarked` gần nhất quyết định ngữ cảnh mặc định.
+JSpecify allows declaring scopes on types or methods in addition to packages. Among enclosing scopes, the nearest `NullMarked` or `NullUnmarked` declaration determines the default context.
 
-Ví dụ một interface Java làm gateway, không phải danh sách query method để framework suy diễn tên:
+Example of a Java interface acting as a gateway, rather than a list of query methods for framework name derivation:
 
 ```java
 import org.jspecify.annotations.NullMarked;
@@ -90,36 +90,36 @@ public interface TicketGateway {
 }
 ```
 
-Cách đọc:
+How to read it:
 
-| Method | Tham số externalRef | Giá trị trả về |
+| Method | externalRef parameter | Return value |
 | --- | --- | --- |
-| `require` | Không null theo mặc định của type. | Không null theo mặc định của type. |
-| `lookup` | Không null theo mặc định của type. | Có thể null do annotation tường minh. |
-| `legacyLookup` | Chưa chỉ định bởi mặc định JSpecify tại method này. | Chưa chỉ định bởi mặc định JSpecify tại method này. |
+| `require` | Non-null by the type's default. | Non-null by the type's default. |
+| `lookup` | Non-null by the type's default. | May be null due to explicit annotation. |
+| `legacyLookup` | Unspecified by JSpecify defaults on this method. | Unspecified by JSpecify defaults on this method. |
 
-`@NullUnmarked` không có nghĩa “mọi thứ đều được khai báo nullable”. Nó đưa phạm vi về trạng thái chưa chỉ định nullness cho những vị trí không có thông tin tường minh.
+`@NullUnmarked` does not mean “everything is declared nullable”. It returns the scope to unspecified nullness for positions lacking explicit information.
 
-Sự khác biệt này có ích khi tiếp nhận code cũ từng phần: chưa biết hợp đồng khác với đã hứa rằng caller được phép truyền null.
+This distinction helps when adopting legacy code incrementally: an unknown contract differs from a promise that callers are allowed to pass null.
 
-Cũng không cần đặt `@NonNull` lên mọi kiểu cụ thể đã được mặc định non-null. Dùng annotation tường minh khi nó làm rõ một trường hợp cần thiết, thay vì lặp lại mặc định ở mọi dòng.
+There is also no need to place `@NonNull` on every concrete type already covered by a non-null default. Use explicit annotations when they clarify a necessary case, rather than repeating the default on every line.
 
-Chi tiết về phạm vi gần nhất được mô tả trong [khai báo NullMarked của JSpecify](https://github.com/jspecify/jspecify/blob/main/src/main/java/org/jspecify/annotations/NullMarked.java).
+Details on nearest enclosing scopes are described in the [JSpecify NullMarked declaration](https://github.com/jspecify/jspecify/blob/main/src/main/java/org/jspecify/annotations/NullMarked.java).
 
-## 4. Type use: nullable ở container khác nullable ở phần tử
+## 4. Type Use: Nullable on Container Differs from Nullable on Element
 
-Annotation type use gắn vào một lần sử dụng kiểu cụ thể. Với generic, một chữ ký có nhiều vị trí kiểu cần đọc riêng.
+Type-use annotations attach to a specific use of a type. With generics, one signature has multiple type positions that must be read independently.
 
-Trong ngữ cảnh `@NullMarked`, xét các dạng dùng làm kiểu trả về, tham số hoặc field:
+In a `@NullMarked` context, consider these forms used as return types, parameters, or fields:
 
-| Dạng kiểu | Tham chiếu List | Phần tử Ticket trong List |
+| Type form | List reference | Ticket element in List |
 | --- | --- | --- |
-| `List<Ticket>` | Không null. | Không null. |
-| `@Nullable List<Ticket>` | Có thể null. | Không null. |
-| `List<@Nullable Ticket>` | Không null. | Có thể có phần tử null. |
-| `@Nullable List<@Nullable Ticket>` | Có thể null. | Có thể có phần tử null. |
+| `List<Ticket>` | Non-null. | Non-null. |
+| `@Nullable List<Ticket>` | May be null. | Non-null. |
+| `List<@Nullable Ticket>` | Non-null. | May contain null elements. |
+| `@Nullable List<@Nullable Ticket>` | May be null. | May contain null elements. |
 
-Ví dụ interface phục vụ dữ liệu nhập từ một nguồn ngoài:
+Example interface serving data imported from an external source:
 
 ```java
 import java.util.List;
@@ -138,36 +138,36 @@ interface ImportedTicketSource {
 }
 ```
 
-Ba method có ba hợp đồng:
+The three methods have three contracts:
 
-- `readValidated`: có một List và mỗi phần tử là một Ticket không null.
-- `readOptionalBatch`: bản thân batch có thể vắng mặt.
-- `readBatchWithMissingSlots`: batch tồn tại nhưng một số vị trí có thể null.
+- `readValidated`: a List is present and each element is a non-null Ticket.
+- `readOptionalBatch`: the batch itself may be absent.
+- `readBatchWithMissingSlots`: the batch exists, but some slots may be null.
 
-Phía gọi `readBatchWithMissingSlots` không cần kiểm tra List có null theo hợp đồng, nhưng cần xử lý null khi lấy từng phần tử.
+Callers of `readBatchWithMissingSlots` do not need to check whether the List is null per the contract, yet they must handle null when reading individual elements.
 
-Một annotation đặt trên List không tự đi vào mọi kiểu bên trong List. Ngược lại, annotation trên Ticket trong dấu `<...>` không làm bản thân List trở thành nullable.
+An annotation placed on List does not automatically penetrate every type inside List. Conversely, an annotation on Ticket inside `<...>` does not make the List itself nullable.
 
-### Áp dụng vào query method
+### Applying to Query Methods
 
-Một query trả `List<Ticket>` không cần đổi thành `List<@Nullable Ticket>` chỉ vì có thể không tìm thấy bản ghi. Không có bản ghi thường được biểu đạt bằng List rỗng, không phải một List chứa phần tử null.
+A query returning `List<Ticket>` does not need to change to `List<@Nullable Ticket>` just because no records might match. Having no records is normally represented by an empty List, not a List containing null elements.
 
-Nếu custom adapter thật sự có khái niệm “vị trí trống”, hãy ghi hợp đồng riêng như ví dụ nguồn nhập. Đừng nhập ý nghĩa đó vào query collection một cách vô tình.
+If a custom adapter genuinely has a notion of “empty slots”, document that separate contract like the import-source example. Do not accidentally carry that meaning into query collections.
 
-## 5. Mảng và kiểu viết đầy đủ cần chú ý vị trí annotation
+## 5. Arrays and Qualified Type Names Require Attention to Annotation Position
 
-### Null của mảng và null của phần tử
+### Null on the Array vs. Null on the Element
 
-Trong ngữ cảnh null-marked:
+In a null-marked context:
 
-| Dạng kiểu | Mảng có thể null? | Phần tử có thể null? |
+| Type form | Can the array be null? | Can an element be null? |
 | --- | --- | --- |
-| `Ticket[]` | Không. | Không. |
-| `@Nullable Ticket[]` | Không. | Có. |
-| `Ticket @Nullable []` | Có. | Không. |
-| `@Nullable Ticket @Nullable []` | Có. | Có. |
+| `Ticket[]` | No. | No. |
+| `@Nullable Ticket[]` | No. | Yes. |
+| `Ticket @Nullable []` | Yes. | No. |
+| `@Nullable Ticket @Nullable []` | Yes. | Yes. |
 
-Có thể thể hiện trong chữ ký:
+This can be expressed in signatures:
 
 ```java
 import org.jspecify.annotations.NullMarked;
@@ -184,35 +184,35 @@ interface ImportedTicketArrays {
 }
 ```
 
-Ở dòng đầu, `@Nullable` đứng trước `Ticket`, nên nói về kiểu phần tử. Ở dòng thứ hai, annotation đứng trước cặp ngoặc mảng, nên nói về tham chiếu mảng.
+On the first line, `@Nullable` stands before `Ticket`, so it applies to the element type. On the second line, the annotation stands before the array brackets, so it applies to the array reference.
 
-Vì thế, đọc `@Nullable Ticket[]` thành “mảng có thể null” sẽ làm sai hợp đồng trong ví dụ này.
+Therefore, reading `@Nullable Ticket[]` as “a nullable array” misreads the contract in this example.
 
-### Kiểu có tên đầy đủ
+### Fully Qualified Type Names
 
-Với một kiểu viết đầy đủ, annotation type use của kiểu cần nằm sau dấu chấm cuối:
+With a fully qualified type name, the type-use annotation for the type must appear after the final dot:
 
 ```java
 java.util.@Nullable List<Ticket> legacyRead();
 ```
 
-Tương tự, với nested type, dạng vị trí là:
+Similarly, for a nested type, the placement form is:
 
 ```text
 Outer.@Nullable Inner
 ```
 
-Điểm quan trọng là annotation phải gắn vào type muốn mô tả, không gắn nhầm vào tên package hoặc kiểu bao ngoài.
+The key point is that the annotation must attach to the type you want to describe, not accidentally to the package name or outer enclosing type.
 
-Cú pháp generic, array và tên kiểu đầy đủ được minh họa trong [Spring Framework — Null-safety](https://docs.spring.io/spring-framework/reference/core/null-safety.html).
+Generic, array, and fully qualified type syntax is illustrated in [Spring Framework — Null-safety](https://docs.spring.io/spring-framework/reference/core/null-safety.html).
 
-Các ví dụ ở bài đặt annotation vào chữ ký hoặc vị trí type được JSpecify nhận diện. Đừng mặc định mọi vị trí Java cho phép viết annotation, chẳng hạn kiểu gốc của local variable hay một cast, đều có ngữ nghĩa JSpecify tương tự.
+The examples in this lesson place annotations in signatures or type positions recognized by JSpecify. Do not assume every position where Java syntax allows an annotation—such as the base type of a local variable or a cast—carries identical JSpecify semantics.
 
-## 6. Type variable cần được đọc theo bound và type argument
+## 6. Type Variables Must Be Read Through Bounds and Type Arguments
 
-Với generic tự định nghĩa, không thể luôn rút gọn quy tắc thành “mọi T trong null-marked đều chắc chắn không null”.
+With custom generics, you cannot always simplify the rule to “every T in null-marked code is guaranteed non-null”.
 
-Ví dụ:
+Example:
 
 ```java
 import org.jspecify.annotations.NullMarked;
@@ -225,36 +225,36 @@ interface ValueBox<T extends @Nullable Object> {
 }
 ```
 
-Bound cho phép type argument có nullness nullable. Kiểu trả về `T` giữ thông tin từ type argument được sử dụng.
+The bound permits type arguments with nullable nullness. The return type `T` retains the nullness information from the type argument supplied.
 
-Hai cách dùng có ý nghĩa khác nhau:
+Two usages carry different meanings:
 
 ```text
 ValueBox<Ticket>
 ValueBox<@Nullable Ticket>
 ```
 
-Trong dạng thứ hai, giá trị lấy ra có thể null. Việc interface có `@NullMarked` không xóa thông tin nullable của type argument.
+In the second form, the retrieved value may be null. The interface having `@NullMarked` does not erase the nullable information of the type argument.
 
-Đây là **parametric nullness**: thông tin nullness đi theo kiểu được thay vào type variable. Khi thiết kế base repository hoặc wrapper generic, cần xét cả bound, type argument và những annotation tường minh, thay vì chỉ nhìn annotation trên package.
+This is **parametric nullness**: nullness information follows the type substituted into the type variable. When designing base repositories or generic wrappers, inspect bounds, type arguments, and explicit annotations rather than looking solely at package annotations.
 
-Quy tắc type variable và các thành phần của kiểu được định nghĩa trong [JSpecify Nullness Specification](https://jspecify.dev/docs/spec/).
+Rules for type variables and type components are defined in the [JSpecify Nullness Specification](https://jspecify.dev/docs/spec/).
 
-## 7. Kế thừa hợp đồng không đồng nghĩa sao chép annotation
+## 7. Inheriting Contracts Does Not Mean Copying Annotations
 
-Cần phân biệt ba việc:
+Distinguish three things:
 
-1. Một class hoặc interface được khai báo trong phạm vi null-marked.
-2. Một type thừa hưởng member từ type khác.
-3. Một method mới override hoặc redeclare method trước đó.
+1. A class or interface declared inside a null-marked scope.
+2. A type inheriting members from another type.
+3. A new method overriding or redeclaring a previous method.
 
-Một lớp lồng bên trong có thể nằm trong phạm vi khai báo của lớp bao ngoài. Một lớp con ở file khác không tự nằm trong phạm vi lexical của lớp cha chỉ vì có từ khóa `extends`.
+An inner nested class can lie within the lexical scope of its enclosing class. A subclass in a separate file does not automatically lie within the lexical scope of its parent class merely because of the `extends` keyword.
 
-Nếu không redeclare method, member được thừa hưởng vẫn có khai báo gốc để đọc hợp đồng. Khi override, khai báo mới cần thể hiện hợp đồng đúng theo annotation và mặc định tại vị trí mới.
+If a method is not redeclared, the inherited member still has its original declaration from which to read the contract. When overriding, the new declaration must express the proper contract via annotations and defaults at the new location.
 
-### Ví dụ giữ nguyên hợp đồng nullable khi override
+### Example: Preserving a Nullable Contract When Overriding
 
-Giả sử gateway công bố rằng không tìm thấy ticket có thể trả null:
+Suppose a gateway declares that not finding a ticket may return null:
 
 ```java
 import org.jspecify.annotations.NullMarked;
@@ -267,7 +267,7 @@ interface TicketLookup {
 }
 ```
 
-Adapter dùng repository trả Optional:
+An adapter using an Optional-returning repository:
 
 ```java
 import org.jspecify.annotations.NullMarked;
@@ -290,50 +290,50 @@ final class TicketLookupAdapter implements TicketLookup {
 }
 ```
 
-Annotation `@Nullable` được ghi lại trên kiểu trả về của method override. Nếu bỏ nó trong class null-marked, dòng khai báo mới sẽ có mặc định non-null cho kiểu Ticket, trong khi phần thân vẫn có thể trả null.
+The `@Nullable` annotation is restated on the return type of the overriding method. If omitted inside the null-marked class, the new declaration receives a non-null default for Ticket, even though the body can still return null.
 
-Đó là sự không nhất quán cần được phát hiện và sửa, không phải điều annotation trên interface sẽ tự sao chép để cứu.
+That is an inconsistency to detect and fix, not something annotations on the interface will copy over to rescue.
 
-Spring hướng dẫn giữ annotation JSpecify trên method override khi muốn bảo toàn cùng ngữ nghĩa nullability. Khả năng suy luận hoặc kiểm tra quan hệ override còn tùy công cụ phân tích đang dùng.
+Spring advises preserving JSpecify annotations on overriding methods when you want to maintain the same nullability semantics. Whether override relationships are inferred or checked also depends on the analysis tools in use.
 
-### Inherited của Java không giải quyết việc này
+### Java's Inherited Does Not Solve This
 
-`java.lang.annotation.Inherited` là meta-annotation với cơ chế tra cứu annotation trên class qua superclass. Nó không tự sao chép annotation của parameter hay return type sang method override, và không làm annotation trên interface tự truyền sang class triển khai.
+`java.lang.annotation.Inherited` is a meta-annotation for looking up class annotations via superclasses. It does not copy parameter or return-type annotations onto overriding methods, and it does not propagate annotations from interfaces to implementing classes.
 
-Xem [Java API — Inherited](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/annotation/Inherited.html).
+See [Java API — Inherited](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/annotation/Inherited.html).
 
-Không coi chữ “kế thừa” trong thiết kế API là bằng chứng rằng metadata annotation đã xuất hiện nguyên vẹn trên mọi khai báo mới.
+Do not treat the word “inheritance” in API design as proof that annotation metadata appears intact on every new declaration.
 
-## 8. Khi override, giữ khả năng thay thế của hợp đồng
+## 8. When Overriding, Preserve Contract Substitutability
 
-Người gọi thông qua interface cha cần tiếp tục sử dụng được implementation con theo hợp đồng đã công bố.
+Callers using the parent interface must be able to continue using child implementations according to the published contract.
 
-Đối với cùng một kiểu dữ liệu cơ sở:
+For the same base data type:
 
-| Hợp đồng ở method gốc | Thay đổi tại method override | Đánh giá về khả năng thay thế |
+| Contract on base method | Change on overriding method | Substitutability assessment |
 | --- | --- | --- |
-| Tham số chấp nhận null. | Tham số mới từ chối null. | Thu hẹp đầu vào, có thể phá hợp đồng. |
-| Tham số yêu cầu không null. | Implementation xử lý được cả null. | Nới đầu vào, có thể tương thích. |
-| Kết quả bảo đảm không null. | Kết quả mới có thể null. | Làm yếu lời hứa với caller. |
-| Kết quả có thể null. | Implementation luôn trả không null. | Làm mạnh lời hứa, có thể tương thích. |
+| Parameter accepts null. | New parameter rejects null. | Narrows input; can break the contract. |
+| Parameter requires non-null. | Implementation also handles null. | Widens input; can remain compatible. |
+| Result guaranteed non-null. | New result may be null. | Weakens promise to callers. |
+| Result may be null. | Implementation always returns non-null. | Strengthens promise; can remain compatible. |
 
-Đây là cách đánh giá hợp đồng, không có nghĩa chỉ dùng trình biên dịch Java thông thường là mọi sai lệch nullability đều bị từ chối.
+This is a contract assessment, not a statement that standard Java compilation rejects all nullability mismatches.
 
-Ví dụ, nếu interface cho phép:
+For example, if an interface permits:
 
 ```java
 List<Ticket> search(@Nullable String query);
 ```
 
-thì implementation không nên mặc nhiên dereference `query` như chắc chắn không null. Một caller hợp lệ theo interface có quyền truyền null.
+an implementation must not blindly dereference `query` as guaranteed non-null. A valid caller under the interface has the right to pass null.
 
-Ngược lại, nếu interface hứa trả List không null, implementation không nên trả null khi không có kết quả; một List rỗng giữ được hợp đồng đó.
+Conversely, if an interface promises a non-null List return, an implementation must not return null when there are no results; an empty List preserves that contract.
 
-Annotation tường minh, công cụ phân tích và kiểm chứng hành vi cần thống nhất. Việc một override có thể biên dịch không chứng minh nó giữ đúng hợp đồng null.
+Explicit annotations, analysis tools, and behavioral verification must align. Compiling cleanly as an override does not prove it preserves the null contract.
 
-## 9. Một repository có hợp đồng null rõ ràng
+## 9. A Repository with an Explicit Null Contract
 
-Ví dụ sau dùng JSpecify với phiên bản Spring Data hỗ trợ phù hợp:
+The following example uses JSpecify with a Spring Data version that supports it:
 
 ```java
 package com.example.ticket.repository;
@@ -356,22 +356,22 @@ public interface TicketRepository extends CrudRepository<Ticket, Long> {
 }
 ```
 
-Giả sử `Ticket` đã được mapping, có `externalRef`, `status`, và query một kết quả đáp ứng kỳ vọng số lượng.
+Assume `Ticket` is mapped, has `externalRef` and `status`, and single-result queries satisfy cardinality expectations.
 
-Cách đọc:
+How to read it:
 
-- Các tham số String và TicketStatus cụ thể có mặc định không null.
-- `findByExternalRef` trả một Optional không null; không tìm thấy được biểu đạt bằng Optional empty.
-- `findTicketByExternalRef` cho phép giá trị trả về là null.
-- `findByStatus` trả List không null, với kiểu phần tử Ticket không null theo khai báo JSpecify.
+- Concrete String and TicketStatus parameters default to non-null.
+- `findByExternalRef` returns a non-null Optional; not found is expressed by Optional empty.
+- `findTicketByExternalRef` permits the return value to be null.
+- `findByStatus` returns a non-null List, with non-null Ticket element type per the JSpecify declaration.
 
-Hai method tìm theo externalRef dùng hai tên khác nhau để minh họa hai dạng hợp đồng. Không thể khai báo hai method chỉ khác kiểu trả về nhưng có cùng tên và danh sách tham số Java.
+The two lookup-by-externalRef methods use distinct names to illustrate two contract forms. You cannot declare two methods in Java differing only by return type with the same name and parameter list.
 
-Annotation trên kết quả không tự thay đổi điều kiện truy vấn. `@Nullable` trên một tham số cũng không tự có nghĩa “bỏ qua điều kiện nếu nhận null”; ý nghĩa query còn thuộc module và cách định nghĩa truy vấn.
+Annotations on results do not alter query conditions. `@Nullable` on a parameter likewise does not mean “skip the condition when receiving null”; query meaning still belongs to the module and query definition.
 
-### Projection và kiểu của getter
+### Projections and Getter Types
 
-Với một projection được module hỗ trợ, có thể biểu đạt một thuộc tính vắng mặt tại getter:
+For a projection supported by the module, you can express a missing property on a getter:
 
 ```java
 import org.jspecify.annotations.NullMarked;
@@ -386,11 +386,11 @@ interface TicketSummary {
 }
 ```
 
-Đây là hợp đồng getter có thể trả null. Nó không tự tạo mapping, không bảo đảm mọi store hỗ trợ cùng cơ chế projection và không làm mọi trường khác trong đối tượng trở thành nullable.
+This is a getter contract permitted to return null. It does not create mappings automatically, does not guarantee every store supports the same projection mechanism, and does not make every other field on the object nullable.
 
-## 10. Nếu dự án dùng bộ annotation Spring trước đây
+## 10. If a Project Uses the Earlier Spring Annotation Set
 
-Với mô hình `org.springframework.lang`, một package có thể đặt:
+With the `org.springframework.lang` model, a package may declare:
 
 ```java
 @NonNullApi
@@ -399,9 +399,9 @@ package com.example.ticket.repository;
 import org.springframework.lang.NonNullApi;
 ```
 
-`@NonNullApi` đặt mặc định cho tham số và giá trị trả về của API. Nó không tự là mặc định non-null cho mọi field; `@NonNullFields` là annotation riêng cho mục đích đó.
+`@NonNullApi` sets defaults for API parameters and return values. It is not automatically a non-null default for fields; `@NonNullFields` is a separate annotation for that purpose.
 
-Ví dụ method với bộ annotation này:
+Example method with this annotation set:
 
 ```java
 import org.springframework.lang.Nullable;
@@ -410,82 +410,82 @@ import org.springframework.lang.Nullable;
 Ticket findTicketByExternalRef(String externalRef);
 ```
 
-Trong cách khai báo cũ, annotation mô tả return value của method. Không lấy cú pháp `List<@Nullable Ticket>` từ ví dụ JSpecify rồi giữ import `org.springframework.lang.Nullable`: bộ annotation cũ không cung cấp cùng khả năng type use cho generic argument.
+In this older declaration style, the annotation describes the method's return value. Do not take `List<@Nullable Ticket>` syntax from a JSpecify example while keeping `import org.springframework.lang.Nullable`: the older annotation set does not provide the same type-use capability for generic arguments.
 
-Những giới hạn này được nêu trong [Spring Framework 6.2 — Null-safety](https://docs.spring.io/spring-framework/reference/6.2/core/null-safety.html).
+These limitations are noted in [Spring Framework 6.2 — Null-safety](https://docs.spring.io/spring-framework/reference/6.2/core/null-safety.html).
 
-Khi chuyển bộ annotation, cần đọc lại hợp đồng ở từng vị trí:
+When switching annotation sets, re-read the contract at every position:
 
-- Mặc định đang áp dụng cho API hay cả field?
-- Annotation trước array đang nói về array hay phần tử?
-- Generic argument có được mô tả tường minh trước đây không?
-- Method override có cần ghi lại annotation?
-- Công cụ và hạ tầng runtime có nhận diện bộ annotation mới không?
+- Does the default currently apply to APIs or also fields?
+- Does an annotation before an array refer to the array or its elements?
+- Were generic arguments previously described explicitly?
+- Do overriding methods need annotations restated?
+- Do tooling and runtime infrastructure recognize the new annotation set?
 
-Không coi đổi import là một phép thay thế chuỗi luôn giữ nguyên ngữ nghĩa.
+Do not treat changing imports as a text replacement that always preserves semantics.
 
-## 11. Tách hợp đồng Java, kiểm tra runtime và ràng buộc lưu trữ
+## 11. Separating Java Contracts, Runtime Checks, and Storage Constraints
 
-Ba lớp sau có thể phối hợp nhưng không thay thế nhau:
+The following three layers can work together, yet do not replace one another:
 
-| Lớp | Vai trò |
+| Layer | Role |
 | --- | --- |
-| Annotation nullability | Mô tả kiểu và hợp đồng cho người đọc, công cụ và framework có hỗ trợ. |
-| Kiểm tra static hoặc runtime | Phát hiện một số hành vi vi phạm hợp đồng theo cấu hình và phạm vi công cụ. |
-| Mapping/ràng buộc tại store | Quy định dữ liệu có thể được lưu hoặc truy vấn như thế nào. |
+| Nullability annotations | Describe types and contracts for readers, tooling, and supporting frameworks. |
+| Static or runtime checks | Detect certain contract violations according to configuration and tool scope. |
+| Store mapping / constraints | Govern how data can be stored or queried. |
 
-`@NullMarked` không tự tạo migration NOT NULL. `@Nullable` không tự đổi schema thành cho phép null.
+`@NullMarked` does not generate a NOT NULL migration. `@Nullable` does not alter a schema to allow null.
 
-Tương tự, retention runtime của annotation chỉ làm metadata có thể được đọc ở runtime; nó không tự chèn một câu kiểm tra null vào mọi method Java.
+Likewise, runtime retention of an annotation only makes metadata readable at runtime; it does not inject a null check into every Java method.
 
-Spring Data có cơ chế kiểm tra nullability cho query method trong các cấu hình được hỗ trợ. Không suy từ đó rằng mọi custom fragment, getter projection hoặc mọi phần tử lồng trong collection đều được kiểm tra đệ quy giống nhau.
+Spring Data provides nullability checking mechanisms for query methods in supported configurations. Do not infer from that that every custom fragment, projection getter, or nested collection element is recursively checked the same way.
 
-Công cụ phân tích cũng có mức hỗ trợ khác nhau cho generic, array và override. Cần xác định công cụ đang dùng cùng chế độ cấu hình, thay vì xem việc không có cảnh báo là bằng chứng duy nhất.
+Analysis tools also vary in their support for generics, arrays, and overrides. Identify the tool in use together with its configuration mode, rather than treating the absence of warnings as sole proof.
 
-## 12. Kiểm tra hợp đồng khi đổi package hoặc redeclare method
+## 12. Checking Contracts When Moving Packages or Redeclaring Methods
 
-Giả sử một interface được chuyển từ package `repository` sang `repository.custom`. Một trình tự kiểm tra nội dung hợp đồng hợp lý là:
+Suppose an interface is moved from package `repository` to `repository.custom`. A sensible order to audit the contract is:
 
-1. Xác định bộ annotation và phiên bản framework mà dự án sử dụng.
-2. Xác định mặc định ở package mới, không suy từ tiền tố tên package.
-3. Xem annotation gần hơn ở type hoặc method.
-4. Đọc từng vị trí type use: container, phần tử, array, generic bound.
-5. Nếu redeclare/override, đối chiếu với hợp đồng gốc.
-6. Xác minh phần triển khai trả đúng biểu diễn vắng mặt đã công bố.
-7. Phân biệt phần công cụ kiểm tra được với hành vi cần kiểm chứng qua repository thực tế.
+1. Identify the annotation set and framework version the project uses.
+2. Identify the default in the new package without inferring from package name prefixes.
+3. Inspect closer annotations on types or methods.
+4. Read each type-use position: container, element, array, generic bound.
+5. When redeclaring/overriding, compare against the original contract.
+6. Verify implementations return the published absence representation.
+7. Separate what tools can check from behavior that must be verified against a real repository.
 
-Các lỗi dễ gặp:
+Common pitfalls:
 
-| Thay đổi | Hệ quả cần xem xét |
+| Change | Consequence to consider |
 | --- | --- |
-| Chuyển interface sang subpackage chưa đánh dấu | Mặc định null-marked từ package cũ không tự theo sang. |
-| Bỏ Nullable ở override trong scope null-marked | Có thể vô tình công bố kết quả không null dù thân method còn trả null. |
-| Đổi import Nullable sang bộ khác | Có thể đổi vị trí hợp lệ hoặc ngữ nghĩa type use. |
-| Chỉ đánh dấu List nullable | Chưa biểu đạt phần tử nullable. |
-| Chỉ đánh dấu phần tử nullable | Chưa cho phép tham chiếu List null. |
-| Thêm NullUnmarked vào adapter | Chuyển mặc định thành chưa chỉ định, không tự kiểm chứng code cũ an toàn. |
+| Moving interface to an unmarked subpackage | The null-marked default from the old package does not follow automatically. |
+| Omitting Nullable on override inside a null-marked scope | Can inadvertently advertise a non-null result while the method body still returns null. |
+| Switching Nullable import to another set | Can change valid positions or type-use semantics. |
+| Marking only List nullable | Does not express nullable elements. |
+| Marking only elements nullable | Does not permit a null List reference. |
+| Adding NullUnmarked to an adapter | Switches default to unspecified; does not prove legacy code is safe. |
 
-## 13. Thực hành đọc đúng vị trí
+## 13. Practice Reading Exact Positions
 
-Giả sử các chữ ký sau nằm trong một interface `@NullMarked` và dùng JSpecify:
+Assume the following signatures live in a `@NullMarked` interface using JSpecify:
 
-| Chữ ký rút gọn | Hợp đồng cần đọc |
+| Short signature | Contract to read |
 | --- | --- |
-| `List<Ticket> read()` | List không null, phần tử Ticket không null. |
-| `@Nullable List<Ticket> read()` | List có thể null, phần tử không null khi có List. |
-| `List<@Nullable Ticket> read()` | List không null, có thể chứa phần tử null. |
-| `@Nullable Ticket[] read()` | Mảng không null, có thể chứa phần tử null. |
-| `Ticket @Nullable [] read()` | Mảng có thể null, phần tử không null khi có mảng. |
-| `Optional<Ticket> find(String ref)` | Optional không null; ref cụ thể không null theo mặc định. |
+| `List<Ticket> read()` | Non-null List, non-null Ticket elements. |
+| `@Nullable List<Ticket> read()` | List may be null, elements non-null when List is present. |
+| `List<@Nullable Ticket> read()` | Non-null List, may contain null elements. |
+| `@Nullable Ticket[] read()` | Non-null array, may contain null elements. |
+| `Ticket @Nullable [] read()` | Array may be null, elements non-null when array is present. |
+| `Optional<Ticket> find(String ref)` | Non-null Optional; concrete ref non-null by default. |
 
-Tiếp tục với hai tình huống:
+Continue with two scenarios:
 
-**Tình huống A:** interface nằm trong `com.example.ticket.repository.custom`, còn chỉ `com.example.ticket.repository` có package annotation.
+**Scenario A:** The interface is in `com.example.ticket.repository.custom`, while only `com.example.ticket.repository` has a package annotation.
 
-Không được tự gán mặc định của package kia cho interface này. Cần xem có annotation tại chính package, type, method hoặc phạm vi khác bao trùm hay không.
+You must not assign the other package's default to this interface. Check whether annotations exist on this exact package, the type, the method, or another enclosing scope.
 
-**Tình huống B:** method gốc trả `@Nullable Ticket`, implementation mới nằm trong class null-marked và vẫn dùng `orElse(null)`.
+**Scenario B:** The base method returns `@Nullable Ticket`; the new implementation lives inside a null-marked class and still uses `orElse(null)`.
 
-Nếu muốn giữ nguyên hợp đồng, ghi lại `@Nullable` trên kiểu trả về của override. Nếu muốn công bố non-null, phải thay đổi phần triển khai và bảo đảm thay đổi đó tương thích với use case, thay vì chỉ xóa annotation.
+If you want to keep the original contract, restate `@Nullable` on the override's return type. If you want to declare non-null, change the implementation and ensure that change is compatible with the use case, rather than merely deleting the annotation.
 
-Với mỗi chữ ký, hãy xác định rõ ba thông tin: phạm vi mặc định đang có hiệu lực, vị trí type mà annotation gắn vào và hợp đồng gốc cần giữ khi có kế thừa.
+For each signature, identify three facts explicitly: the active default scope, the exact type position to which the annotation attaches, and the base contract to preserve under inheritance.

@@ -1,105 +1,105 @@
-# Chọn template, factory và transaction manager đúng mô-đun
+# Choosing the Right Template, Factory, and Transaction Manager for Each Module
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong ứng dụng nhiều store, nhận diện đúng repository mới giải quyết một phần cấu hình. Repository còn phải sử dụng đúng cơ chế thực thi, đúng nguồn dữ liệu và đúng transaction manager.
+In a multi-store application, properly identifying a repository solves only part of the configuration. The repository must also use the right execution mechanism, the right data source, and the right transaction manager.
 
-Một repository JPA có thể được nhận diện chính xác nhưng vẫn nối nhầm entity manager factory. Một MongoTemplate có thể truy cập đúng database nhưng không tham gia transaction mà service mong đợi nếu transaction manager dùng một database factory khác.
+A JPA repository can be identified accurately and still connect to the wrong entity manager factory. A MongoTemplate can access the right database yet fail to participate in the transaction expected by a service if the transaction manager uses a different database factory.
 
-Bài học thuộc chương **Nhiều store** của module SPRING_DATA_COMMONS. Sau bài học, bạn có thể:
+This lesson belongs to the **Multiple Stores** chapter of the SPRING_DATA_COMMONS module. After this lesson, you will be able to:
 
-- Phân biệt factory tạo repository với factory cung cấp hạ tầng lưu trữ.
-- Chọn API truy cập dữ liệu phù hợp với module.
-- Liên kết repository JPA với entity manager factory và transaction manager cụ thể.
-- Liên kết repository MongoDB với MongoTemplate cụ thể.
-- Đảm bảo code tùy biến sử dụng cùng hạ tầng với repository.
-- Nhận diện giới hạn của transaction cục bộ và sự khác nhau giữa imperative với reactive.
+- Distinguish a factory that creates repositories from a factory that provides storage infrastructure.
+- Choose the data access API appropriate for the module.
+- Bind a JPA repository to a specific entity manager factory and transaction manager.
+- Bind a MongoDB repository to a specific MongoTemplate.
+- Ensure custom code uses the same infrastructure as the repository.
+- Recognize the limits of local transactions and differences between imperative and reactive models.
 
-Commons cung cấp abstraction và hạ tầng chung. Các lựa chọn kết nối, mapping và transaction vẫn cần tuân theo cơ chế của từng module lưu trữ.
+Commons provides shared abstractions and infrastructure. Connection, mapping, and transaction choices must still follow the mechanisms of each storage module.
 
-## 1. Theo dõi một chuỗi liên kết hoàn chỉnh
+## 1. Tracing a Complete Binding Chain
 
-Có thể phân tích một repository theo chuỗi:
+You can analyze a repository along the chain:
 
 ~~~text
-Interface repository
-    -> factory repository của module
-    -> API thực thi hoặc template
-    -> factory/kết nối của nguồn dữ liệu
-    -> database thực tế
+Repository interface
+    -> module repository factory
+    -> execution API or template
+    -> data source factory/connection
+    -> actual database
 
-Method service có transaction
-    -> transaction manager được chọn
-    -> tài nguyên mà manager đó quản lý
+Transactional service method
+    -> selected transaction manager
+    -> resource managed by that manager
 ~~~
 
-Hai nhánh phải gặp nhau ở đúng tài nguyên nếu muốn các thao tác tham gia transaction mong đợi.
+Both branches must meet at the right resource if operations are to participate in the expected transaction.
 
-Ví dụ:
+For example:
 
 ~~~mermaid
 flowchart TD
-    A["OrderRepository"] --> B["Factory repository JPA"]
+    A["OrderRepository"] --> B["JPA repository factory"]
     B --> C["EntityManager"]
     C --> D["ordersEntityManagerFactory"]
     D --> E["ordersDataSource"]
     F["ordersTransactionManager"] --> D
-    G["AuditRecordRepository"] --> H["Factory repository MongoDB"]
+    G["AuditRecordRepository"] --> H["MongoDB repository factory"]
     H --> I["auditMongoTemplate"]
     I --> J["auditMongoDatabaseFactory"]
     K["auditMongoTransactionManager"] --> J
 ~~~
 
-Mũi tên thể hiện liên kết trách nhiệm. Nó không phải cam kết về thứ tự tạo bean hoặc toàn bộ các interceptor nội bộ.
+Arrows represent responsibility links. They are not a commitment regarding bean creation order or all internal interceptors.
 
-Tên bean rõ ràng giúp người đọc theo dõi, nhưng chỉ tên không đủ. Phải kiểm tra đối tượng được tham chiếu và nguồn dữ liệu mà nó thực sự đại diện.
+Clear bean names help human readers trace links, but names alone are not enough. You must verify the referenced object and the data source it actually represents.
 
-## 2. Có nhiều loại factory khác nhau
+## 2. Different Kinds of Factories Exist
 
-| Khái niệm | Ví dụ | Trách nhiệm |
+| Concept | Example | Responsibility |
 | --- | --- | --- |
-| Factory/factory bean tạo repository | JpaRepositoryFactory, JpaRepositoryFactoryBean | Xây dựng repository JPA và cơ chế xử lý lời gọi. |
-| Factory/factory bean tạo repository | MongoRepositoryFactory, MongoRepositoryFactoryBean | Xây dựng repository MongoDB. |
-| Hạ tầng persistence JPA | EntityManagerFactory | Tạo hoặc cung cấp EntityManager cho một persistence unit. |
-| Hạ tầng MongoDB | MongoDatabaseFactory | Cung cấp database và hỗ trợ tài nguyên/session theo cơ chế MongoDB. |
-| FactoryBean của Spring tạo hạ tầng JPA | LocalContainerEntityManagerFactoryBean | Tích hợp quá trình xây dựng EntityManagerFactory vào container. |
+| Repository creation factory/factory bean | JpaRepositoryFactory, JpaRepositoryFactoryBean | Builds JPA repositories and call-handling mechanisms. |
+| Repository creation factory/factory bean | MongoRepositoryFactory, MongoRepositoryFactoryBean | Builds MongoDB repositories. |
+| JPA persistence infrastructure | EntityManagerFactory | Creates or supplies EntityManagers for a persistence unit. |
+| MongoDB infrastructure | MongoDatabaseFactory | Provides the database and supports resources/sessions under MongoDB mechanisms. |
+| Spring FactoryBean building JPA infrastructure | LocalContainerEntityManagerFactoryBean | Integrates EntityManagerFactory construction into the container. |
 
-Cùng có chữ “factory” nhưng các đối tượng này không thay thế nhau.
+Even though they share the word "factory," these objects are not interchangeable.
 
-Trong JPA:
+In JPA:
 
-- `entityManagerFactoryRef` trỏ tới bean sản phẩm kiểu EntityManagerFactory.
-- `repositoryFactoryBeanClass` là lựa chọn lớp factory bean để tạo repository.
-- Hai cấu hình đó giải quyết hai nhu cầu khác nhau.
+- `entityManagerFactoryRef` points to the EntityManagerFactory product bean.
+- `repositoryFactoryBeanClass` selects the factory bean class used to create repositories.
+- Those two configurations solve two different needs.
 
-Thông thường, để chuyển một tập repository JPA sang một datasource khác, bạn cấu hình entity manager factory và transaction manager phù hợp. Không cần tự viết factory repository mới chỉ vì có nhiều cơ sở dữ liệu.
+Typically, to point a group of JPA repositories at another datasource, you configure the matching entity manager factory and transaction manager. You do not need to write a new repository factory just because there are multiple databases.
 
-Trong MongoDB, chọn template khác cũng không có nghĩa phải thay MongoRepositoryFactoryBean bằng một implementation tùy biến.
+In MongoDB, choosing another template likewise does not mean replacing MongoRepositoryFactoryBean with a custom implementation.
 
-## 3. Chọn đúng API truy cập dữ liệu của module
+## 3. Choosing the Module's Proper Data Access API
 
-| Module/cơ chế | API hoặc template thường dùng | Tài nguyên và transaction liên quan |
+| Module/mechanism | Commonly used API or template | Related resource and transaction |
 | --- | --- | --- |
-| JPA | EntityManager | EntityManagerFactory; thường dùng JpaTransactionManager cho transaction cục bộ JPA. |
-| MongoDB imperative | MongoTemplate hoặc MongoOperations | MongoDatabaseFactory; MongoTransactionManager khi dùng transaction MongoDB phù hợp. |
-| Spring Data JDBC | JdbcAggregateTemplate và hạ tầng JDBC tương ứng | DataSource; transaction manager JDBC phù hợp. |
-| R2DBC | R2dbcEntityTemplate hoặc R2dbcEntityOperations | ConnectionFactory; R2dbcTransactionManager. |
-| MongoDB reactive | ReactiveMongoTemplate hoặc ReactiveMongoOperations | ReactiveMongoDatabaseFactory; ReactiveMongoTransactionManager. |
+| JPA | EntityManager | EntityManagerFactory; typically JpaTransactionManager for local JPA transactions. |
+| Imperative MongoDB | MongoTemplate or MongoOperations | MongoDatabaseFactory; MongoTransactionManager when using compatible MongoDB transactions. |
+| Spring Data JDBC | JdbcAggregateTemplate and matching JDBC infrastructure | DataSource; appropriate JDBC transaction manager. |
+| R2DBC | R2dbcEntityTemplate or R2dbcEntityOperations | ConnectionFactory; R2dbcTransactionManager. |
+| Reactive MongoDB | ReactiveMongoTemplate or ReactiveMongoOperations | ReactiveMongoDatabaseFactory; ReactiveMongoTransactionManager. |
 
-Không có một template của Commons tự hiểu mọi mapping, query và transaction của tất cả các store.
+There is no single Commons template that automatically understands every mapping, query, and transaction across all stores.
 
-JPA repository sử dụng EntityManager theo cơ chế JPA. Không cần tìm một template chung tên tương tự MongoTemplate để cấu hình JPA.
+JPA repositories use EntityManager via JPA mechanisms. There is no need to search for a generic template named like MongoTemplate to configure JPA.
 
-Các module có thể cùng sử dụng Pageable, Sort, projection hoặc metadata repository, nhưng đó là sự dùng chung hợp đồng, không phải khả năng hoán đổi những đối tượng thực thi bên dưới.
+Modules can share Pageable, Sort, projections, or repository metadata, yet that is contract sharing, not interchangeability of the underlying execution objects.
 
-## 4. Chuẩn bị ví dụ JPA và MongoDB
+## 4. Preparing the JPA and MongoDB Example
 
-Ví dụ có hai phần dữ liệu:
+This example contains two pieces of data:
 
-- Đơn hàng lưu ở cơ sở dữ liệu quan hệ.
-- Bản ghi kiểm toán lưu ở MongoDB.
+- Orders stored in a relational database.
+- Audit records stored in MongoDB.
 
-Bố cục package:
+Package layout:
 
 ~~~text
 com.example.multistore
@@ -121,18 +121,18 @@ com.example.multistore
         AuditService
 ~~~
 
-Giả định dự án đã có bộ dependency tương thích và hai bean kết nối nền:
+Assume the project has a compatible dependency set and two foundational connection beans:
 
-| Bean đã được chuẩn bị | Kiểu | Ý nghĩa |
+| Prepared bean | Type | Meaning |
 | --- | --- | --- |
-| ordersDataSource | DataSource | Kết nối tới cơ sở dữ liệu đơn hàng. |
-| auditMongoDatabaseFactory | MongoDatabaseFactory | Kết nối và database dùng cho dữ liệu kiểm toán. |
+| ordersDataSource | DataSource | Connection to the orders database. |
+| auditMongoDatabaseFactory | MongoDatabaseFactory | Connection and database used for audit data. |
 
-Cấu hình kết nối được cung cấp theo môi trường. Các đoạn mã tiếp theo tập trung vào việc liên kết repository, tài nguyên và transaction.
+Connection configuration is supplied per environment. The following snippets focus on wiring repositories, resources, and transactions.
 
-Ví dụ JPA dùng Jakarta Persistence cùng Hibernate. Schema đơn hàng được chuẩn bị trước; cấu hình minh họa sẽ kiểm tra schema thay vì tự tạo dữ liệu hoặc bảng.
+The JPA example uses Jakarta Persistence with Hibernate. The order schema is prepared beforehand; the illustrative configuration validates the schema rather than auto-creating data or tables.
 
-### 4.1. Entity đơn hàng
+### 4.1. Order Entity
 
 File `order/domain/PurchaseOrder.java`:
 
@@ -174,9 +174,9 @@ public class PurchaseOrder {
 }
 ~~~
 
-Chiến lược sinh ID phải phù hợp với database thực tế. Mapping này không tự trở thành mapping MongoDB.
+The ID generation strategy must match the actual database. This mapping does not automatically become a MongoDB mapping.
 
-### 4.2. Document kiểm toán
+### 4.2. Audit Document
 
 File `audit/document/AuditRecord.java`:
 
@@ -218,9 +218,9 @@ public class AuditRecord {
 }
 ~~~
 
-OrderNumber là dữ liệu nghiệp vụ dùng để liên hệ hai phía. Việc hai model có cùng thuộc tính đó không tự tạo join hoặc giao dịch xuyên store.
+OrderNumber is business data used to link the two sides. Having that same property on both models does not automatically create cross-store joins or transactions.
 
-### 4.3. Hai repository
+### 4.3. Two Repositories
 
 File `order/repository/OrderRepository.java`:
 
@@ -248,9 +248,9 @@ public interface AuditRecordRepository
 }
 ~~~
 
-Interface và mapping đều thể hiện đúng module. Bước tiếp theo là gắn chúng với đúng hạ tầng cụ thể.
+Both interfaces and mappings properly reflect their modules. The next step is binding them to the right concrete infrastructure.
 
-## 5. Liên kết repository JPA với persistence unit và transaction manager
+## 5. Binding JPA Repositories to a Persistence Unit and Transaction Manager
 
 File `config/OrdersJpaConfiguration.java`:
 
@@ -314,23 +314,23 @@ public class OrdersJpaConfiguration {
 }
 ~~~
 
-Những liên kết quan trọng:
+Key bindings:
 
-1. Package của OrderRepository thuộc vùng repository JPA này.
-2. Repository dùng EntityManagerFactory có tên ordersEntityManagerFactory.
-3. Factory đó quản lý entity ở package của PurchaseOrder.
-4. Factory đó dùng ordersDataSource.
-5. ordersTransactionManager được xây trên chính EntityManagerFactory đó.
+1. OrderRepository's package belongs to this JPA repository region.
+2. The repository uses the EntityManagerFactory named ordersEntityManagerFactory.
+3. That factory manages entities in PurchaseOrder's package.
+4. That factory uses ordersDataSource.
+5. ordersTransactionManager is built on that exact EntityManagerFactory.
 
-`@EnableTransactionManagement` kích hoạt hạ tầng proxy cho transaction annotation trong cấu hình ví dụ. Một ứng dụng Boot có thể đã tự cấu hình phần này; không phải mọi dự án đều cần thêm lại annotation.
+`@EnableTransactionManagement` enables proxy infrastructure for transaction annotations in this example configuration. A Boot application may already configure this part automatically; not every project needs to re-add the annotation.
 
-Bean method trả LocalContainerEntityManagerFactoryBean nhưng container cung cấp sản phẩm EntityManagerFactory khi dependency yêu cầu kiểu đó. Tham chiếu entityManagerFactoryRef cần hướng đến sản phẩm persistence factory, không phải thay bằng tên repository factory.
+The bean method returns LocalContainerEntityManagerFactoryBean, while the container supplies the EntityManagerFactory product when a dependency requests that type. The entityManagerFactoryRef reference must point to the persistence factory product, not be replaced with a repository factory name.
 
-Vì ví dụ tự xây EntityManagerFactory, các property provider cần được thiết lập có chủ đích. Không mặc định mọi cấu hình `spring.jpa.*` của Boot đều tự động được áp vào một factory tự tạo theo bất kỳ cách nào.
+Because this example builds EntityManagerFactory manually, provider properties must be configured intentionally. Do not assume all of Boot's `spring.jpa.*` properties automatically apply to a manually constructed factory in every setup.
 
-Nếu có thêm một datasource JPA, hãy tạo một nhóm liên kết tương ứng và một vùng repository riêng. Đổi tên transaction manager mà vẫn giữ nhầm EntityManagerFactory không tạo được sự tách biệt mong muốn.
+If there is another JPA datasource, create a matching group of bindings and a separate repository region. Renaming the transaction manager while keeping the wrong EntityManagerFactory will not achieve the desired isolation.
 
-## 6. Liên kết Mongo repository với template cụ thể
+## 6. Binding Mongo Repositories to a Specific Template
 
 File `config/AuditMongoConfiguration.java`:
 
@@ -371,27 +371,27 @@ public class AuditMongoConfiguration {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Repository MongoDB được tạo với auditMongoTemplate.
-- Template sử dụng auditMongoDatabaseFactory.
-- Transaction manager MongoDB cũng dùng chính bean database factory đó.
+- The MongoDB repository is created with auditMongoTemplate.
+- The template uses auditMongoDatabaseFactory.
+- The MongoDB transaction manager also uses that exact database factory bean.
 
-Việc dùng cùng factory là điều quan trọng để template tham gia cơ chế session/transaction mà manager quản lý. Hai factory được tạo riêng dù có cấu hình URI giống nhau chưa phải cùng một tài nguyên được liên kết theo cách mà ứng dụng cần.
+Using the same factory is essential so the template participates in the session/transaction mechanism managed by the manager. Two separately constructed factories, even with identical URI settings, are not the same linked resource required by the application.
 
-`mongoTemplateRef` là liên kết tới template, không phải tên transaction manager. Không suy từ các thuộc tính của @EnableJpaRepositories rồi gán một thuộc tính transactionManagerRef tương tự cho @EnableMongoRepositories trong API đang dùng.
+`mongoTemplateRef` is a link to the template, not a transaction manager name. Do not extrapolate from `@EnableJpaRepositories` attributes and assume an identical `transactionManagerRef` attribute for `@EnableMongoRepositories` in the API used here.
 
-Đăng ký MongoTransactionManager cũng chưa có nghĩa mọi lời gọi Mongo repository mặc nhiên chạy trong một transaction nhiều thao tác. Cần ranh giới transaction được mở theo cơ chế tương ứng.
+Registering MongoTransactionManager also does not mean every Mongo repository call runs inside a multi-operation transaction by default. Transaction boundaries must be opened using the corresponding mechanism.
 
-MongoDB server và topology phải hỗ trợ transaction cần sử dụng; một standalone server thông thường không cung cấp cùng khả năng transaction nhiều document như cấu hình replica set hoặc sharded cluster phù hợp.
+The MongoDB server and topology must support the transactions being used; a typical standalone server does not provide the same multi-document transaction capability as an appropriately configured replica set or sharded cluster.
 
-Nếu không có yêu cầu transaction MongoDB nhiều thao tác, ứng dụng vẫn có thể dùng template/repository với cơ chế bảo đảm riêng của các thao tác MongoDB. Đừng coi việc luôn tạo transaction manager là điều kiện bắt buộc cho mọi lần truy cập MongoDB.
+If multi-operation MongoDB transactions are not required, the application can still use templates/repositories with MongoDB's per-operation guarantees. Do not treat always creating a transaction manager as mandatory for every MongoDB access.
 
-## 7. Chọn transaction manager tại ranh giới service
+## 7. Selecting the Transaction Manager at the Service Boundary
 
-Trong ứng dụng có nhiều manager, khai báo tên rõ giúp service thể hiện tài nguyên mà nghiệp vụ đang điều phối.
+In an application with multiple managers, declaring the name explicitly helps the service express which resource the business logic coordinates.
 
-### 7.1. Service ghi đơn hàng
+### 7.1. Order Write Service
 
 ~~~java
 package com.example.multistore.service;
@@ -421,9 +421,9 @@ public class OrderService {
 }
 ~~~
 
-Ranh giới service và cấu hình repository đều trỏ về hệ JPA đơn hàng.
+Both the service boundary and the repository configuration point to the order JPA stack.
 
-### 7.2. Service ghi kiểm toán
+### 7.2. Audit Write Service
 
 ~~~java
 package com.example.multistore.service;
@@ -456,19 +456,19 @@ public class AuditService {
 }
 ~~~
 
-Hai service dùng annotation `org.springframework.transaction.annotation.Transactional`. Nếu dùng một annotation cùng tên từ namespace khác, cần kiểm tra API của annotation đó; không mặc định nó có thuộc tính chọn manager tương tự.
+Both services use `org.springframework.transaction.annotation.Transactional`. If you use a similarly named annotation from another namespace, check that annotation's API; do not assume it has an equivalent manager-selection attribute.
 
-Transaction annotation có hiệu lực theo cơ chế interception đã cấu hình. Với proxy thông thường, gọi một method có annotation từ một method khác ngay trong cùng instance không tự đi qua proxy để mở transaction mới.
+Transaction annotations take effect according to the configured interception mechanism. With standard proxies, calling an annotated method from another method within the same instance does not pass through the proxy to start a new transaction.
 
-Nên đánh giá transaction trên lời gọi thật sự đi qua bean Spring, không chỉ dựa vào việc source code có một annotation.
+Evaluate transactions on calls that actually pass through the Spring bean, not merely from the presence of an annotation in source code.
 
-## 8. Code tùy biến phải dùng đúng tài nguyên như repository
+## 8. Custom Code Must Use the Same Resource as the Repository
 
-Repository có thể được liên kết đúng nhưng một fragment hoặc adapter tùy biến lại inject template mặc định. Khi đó, các method trong cùng một API có thể truy cập nguồn khác nhau ngoài ý định.
+A repository may be wired properly while a custom fragment or adapter injects the default template. Then methods on the same API can unintentionally hit different sources.
 
-### 8.1. Chọn EntityManager của đúng persistence unit
+### 8.1. Selecting the EntityManager of the Right Persistence Unit
 
-Một thành phần JPA tùy biến có thể dùng:
+A custom JPA component can use:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -495,15 +495,15 @@ public class OrderStatistics {
 }
 ~~~
 
-`ordersUnit` là tên persistence unit đã đặt trong cấu hình factory, không phải tên bean transaction manager.
+`ordersUnit` is the persistence unit name set in the factory configuration, not the transaction manager bean name.
 
-Đừng hoán đổi tùy ý:
+Do not swap them arbitrarily:
 
-- ordersEntityManagerFactory: tên bean hạ tầng persistence.
-- ordersUnit: tên persistence unit.
-- ordersTransactionManager: tên manager điều phối transaction.
+- ordersEntityManagerFactory: persistence infrastructure bean name.
+- ordersUnit: persistence unit name.
+- ordersTransactionManager: transaction-coordinating manager name.
 
-### 8.2. Chọn MongoTemplate bằng qualifier
+### 8.2. Selecting MongoTemplate with a Qualifier
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -523,149 +523,149 @@ public class AuditQueries {
 }
 ~~~
 
-Trong một fragment, nguyên tắc chọn template cũng như vậy. Fragment không tự thừa hưởng mọi lựa chọn injection chỉ vì được ghép vào repository đã có mongoTemplateRef.
+In a fragment, the template selection principle is the same. A fragment does not automatically inherit all injection choices solely because it is composed into a repository that has mongoTemplateRef.
 
-Nếu đoạn code tùy biến cần tham gia transaction MongoDB, nó phải được gọi trong ranh giới phù hợp và dùng template nối với đúng database factory mà manager đó quản lý.
+If custom code needs to participate in a MongoDB transaction, it must be invoked within the appropriate boundary and use a template connected to the exact database factory managed by that manager.
 
-## 9. @Primary, @Qualifier và các thuộc tính Ref giải quyết việc khác nhau
+## 9. @Primary, @Qualifier, and Ref Attributes Solve Different Tasks
 
-| Cơ chế | Điều nó xác định |
+| Mechanism | What it determines |
 | --- | --- |
-| @Primary | Ứng viên ưu tiên trong những tình huống phân giải dependency mặc định có liên quan. |
-| @Qualifier | Bean cụ thể được chọn tại điểm injection phù hợp. |
-| entityManagerFactoryRef | Persistence factory dùng cho nhóm repository JPA. |
-| transactionManagerRef trong cấu hình JPA | Manager được cấu hình cho nhóm repository JPA. |
-| mongoTemplateRef | Template dùng để tạo nhóm Mongo repository. |
-| @Transactional(transactionManager = ...) | Manager dùng để mở ranh giới transaction của lời gọi được xử lý. |
+| @Primary | Preferred candidate in relevant default dependency-resolution situations. |
+| @Qualifier | Specific bean selected at a matching injection point. |
+| entityManagerFactoryRef | Persistence factory used for a JPA repository group. |
+| transactionManagerRef in JPA configuration | Manager configured for a JPA repository group. |
+| mongoTemplateRef | Template used to create a Mongo repository group. |
+| @Transactional(transactionManager = ...) | Manager used to open the transaction boundary of the intercepted call. |
 
-Đặt @Primary lên một template hoặc manager không tự viết lại tất cả những thuộc tính Ref đã cấu hình.
+Putting @Primary on a template or manager does not rewrite all configured Ref attributes.
 
-Ngược lại, một thuộc tính Ref đúng ở repository không tự sửa mọi injection trong code tùy biến hoặc mọi annotation transaction ở service.
+Conversely, a right Ref attribute on a repository does not automatically fix every injection in custom code or every transaction annotation on services.
 
-Khi dự án có nhiều bean cùng kiểu, dùng tên và qualifier có chủ đích. Không coi “không còn lỗi nhiều bean” là bằng chứng chắc chắn rằng đã chọn đúng nguồn dữ liệu.
+When a project has multiple beans of the same type, use names and qualifiers deliberately. Do not treat "no more multiple-bean errors" as conclusive proof that the right data source was selected.
 
-Một cấu hình có thể chọn được một bean hợp lệ về kiểu nhưng sai tài nguyên. Lỗi đó có thể không xuất hiện ngay lúc khởi động.
+A configuration can select a bean of valid type yet wrong resource. That error may not appear at startup.
 
-## 10. Khi nào cần thay repository factory?
+## 10. When Do You Need to Replace the Repository Factory?
 
-Phần lớn cấu hình nhiều store chỉ cần:
+Most multi-store configurations only require:
 
-- Chọn interface và mapping đúng module.
-- Tách vùng repository.
-- Liên kết đúng template hoặc persistence factory.
-- Chọn transaction manager tương ứng.
+- Choosing interfaces and mappings matching the module.
+- Separating repository regions.
+- Wiring the right template or persistence factory.
+- Selecting the corresponding transaction manager.
 
-`repositoryFactoryBeanClass` hữu ích khi thực sự mở rộng cơ chế tạo repository theo yêu cầu và hợp đồng của module. Nó không phải công tắc đổi JPA repository thành Mongo repository.
+`repositoryFactoryBeanClass` is useful when genuinely extending repository creation mechanisms according to the module's requirements and contracts. It is not a switch that turns a JPA repository into a Mongo repository.
 
-Dùng một factory bean của module khác có thể làm metadata, constructor, mapping và chiến lược query không tương thích. Commons cung cấp nền tảng chung không có nghĩa những factory cụ thể trở thành các thành phần thay thế tùy ý.
+Using a factory bean from another module can make metadata, constructors, mappings, and query strategies incompatible. Commons providing a shared foundation does not make concrete factories arbitrarily swappable components.
 
-Cũng phân biệt thay repository factory với thay base implementation. Một yêu cầu thêm hành vi chung có thể dùng fragment hoặc base class phù hợp mà không cần tự xây toàn bộ factory.
+Also distinguish replacing a repository factory from replacing a base implementation. A requirement to add shared behavior can use a fragment or suitable base class without rebuilding the entire factory.
 
-Khi mở rộng, vẫn phải giữ đúng liên kết tài nguyên. Một factory tùy biến không tự giải quyết vấn đề transaction manager hoặc template bị chọn sai.
+When extending, still preserve proper resource bindings. A custom factory does not fix a misselected transaction manager or template on its own.
 
-## 11. Một transaction manager không tạo giao dịch nguyên tử xuyên hai store
+## 11. One Transaction Manager Does Not Create an Atomic Cross-Store Transaction
 
-Xét một method được mở bởi ordersTransactionManager nhưng bên trong vừa lưu đơn hàng vừa gọi MongoTemplate ghi kiểm toán.
+Consider a method opened by ordersTransactionManager that internally both saves an order and calls MongoTemplate to write an audit record.
 
-Annotation chỉ chọn manager JPA cho ranh giới đó. Nó không tự biến hai kho dữ liệu thành một transaction chung.
+The annotation only selects the JPA manager for that boundary. It does not automatically turn two data stores into a single shared transaction.
 
-Những kết quả có thể xảy ra tùy đường thực thi và cấu hình:
+Possible outcomes depending on execution path and configuration:
 
-| Tình huống | Hệ quả cần đánh giá |
+| Situation | Consequence to evaluate |
 | --- | --- |
-| Mongo ghi thành công nhưng JPA rollback sau đó. | Có bản ghi kiểm toán cho một đơn hàng chưa được commit. |
-| JPA đã hoàn tất ở một ranh giới trước, Mongo ghi thất bại. | Đơn hàng tồn tại nhưng thiếu dữ liệu kiểm toán. |
-| Hai manager mở hai transaction cục bộ. | Có hai phạm vi commit/rollback; chưa có bảo đảm nguyên tử toàn cục. |
+| Mongo writes successfully, then JPA rolls back later. | An audit record exists for an order that was not committed. |
+| JPA completed in an earlier boundary, Mongo write fails. | Order exists, yet audit data is missing. |
+| Two managers open two local transactions. | Two commit/rollback scopes exist; no global atomic guarantee. |
 
-Chuyển lần ghi thứ hai sang REQUIRES_NEW cũng không tự tạo nguyên tử xuyên store. Nó thay đổi ranh giới của một transaction được hỗ trợ, không cung cấp một cơ chế commit chung cho mọi hệ thống.
+Moving the second write to REQUIRES_NEW also does not create cross-store atomicity. It changes the boundary of a supported transaction, rather than providing a unified commit mechanism across systems.
 
-Nếu nghiệp vụ yêu cầu phối hợp nhiều store, cần thiết kế nhất quán dữ liệu và xử lý thất bại. Tùy yêu cầu, ứng dụng có thể dùng một nguồn dữ liệu chuẩn rồi đồng bộ, outbox hoặc cơ chế điều phối thích hợp.
+If business logic requires coordinating multiple stores, design data consistency and failure handling. Depending on requirements, the application may use a primary source of truth followed by synchronization, an outbox, or an appropriate orchestration mechanism.
 
-Lựa chọn cụ thể thuộc thiết kế hệ thống. Việc chọn manager đúng vẫn cần thiết, nhưng chỉ chứng minh transaction cục bộ đang quản lý đúng tài nguyên của nó.
+The specific choice belongs to system design. Choosing the right manager remains necessary, yet only proves that a local transaction manages its own resource properly.
 
-## 12. Giữ nhất quán imperative và reactive
+## 12. Keeping Imperative and Reactive Models Consistent
 
-Trong bảng lựa chọn module, các manager reactive không phải tên khác của manager imperative.
+In the module selection table, reactive managers are not alternative names for imperative managers.
 
-- JPA thường sử dụng API đồng bộ, EntityManager và transaction theo mô hình thread-bound tương ứng.
-- R2DBC dùng API reactive và transaction gắn với reactive context.
-- MongoDB có các template và transaction manager riêng cho hai mô hình.
+- JPA typically uses synchronous APIs, EntityManager, and corresponding thread-bound transactions.
+- R2DBC uses reactive APIs and transactions bound to the reactive context.
+- MongoDB has separate templates and transaction managers for both models.
 
-Không chọn R2dbcTransactionManager cho một luồng JPA chỉ vì cả hai cùng truy cập cơ sở dữ liệu quan hệ.
+Do not pick R2dbcTransactionManager for a JPA flow solely because both access a relational database.
 
-Tương tự, một reactive Mongo repository cần hạ tầng reactive phù hợp. Chọn MongoTemplate imperative rồi kỳ vọng reactive transaction tự bao bọc các thao tác đó là cấu hình không nhất quán.
+Similarly, a reactive Mongo repository needs matching reactive infrastructure. Picking an imperative MongoTemplate and expecting a reactive transaction to automatically wrap those operations is an inconsistent configuration.
 
-Dùng `block()` để lấy giá trị từ publisher không tự làm tài nguyên reactive tham gia một transaction JPA. Những bước chuyển mô hình thực thi cần được thiết kế, không được suy ra từ abstraction repository chung.
+Calling `block()` to extract a value from a publisher does not make a reactive resource join a JPA transaction. Execution model transitions must be designed, not inferred from shared repository abstractions.
 
-## 13. Phân tích các lỗi thường gặp
+## 13. Analyzing Common Errors
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Repository JPA báo domain không được quản lý. | Repository đang dùng EntityManagerFactory nào; factory đó quét đúng entity không? |
-| Không tìm thấy một bean hạ tầng mặc định. | Tên Ref có khớp tên bean đã khai báo không? |
-| Mongo repository truy cập nhầm database. | mongoTemplateRef trỏ tới template nào; template dùng database factory nào? |
-| Code tùy biến có dữ liệu khác method CRUD. | Fragment/adapter có inject nhầm template hoặc EntityManager không? |
-| Có nhiều transaction manager và lời gọi không rõ manager. | Annotation transaction, cấu hình mặc định và transactionManagerRef của nhóm repository. |
-| Một thao tác không rollback như mong đợi. | Đúng tài nguyên, manager, đường gọi proxy và ranh giới commit chưa? |
-| Mongo transaction không hoạt động. | Template và manager có dùng cùng factory; server/topology và session có phù hợp không? |
-| Không lỗi khi khởi động nhưng truy cập sai dữ liệu. | Bean được chọn đúng kiểu nhưng có thể sai nguồn; đối chiếu đích thực tế. |
-| Thay factory rồi phát sinh lỗi metadata hoặc query. | Factory tùy biến có đúng module và tương thích bộ dependency không? |
+| JPA repository reports domain is not managed. | Which EntityManagerFactory is the repository using; does that factory scan the right entities? |
+| Default infrastructure bean not found. | Do Ref names match declared bean names? |
+| Mongo repository accesses the wrong database. | Which template does mongoTemplateRef point to; which database factory does the template use? |
+| Custom code sees different data than CRUD methods. | Did a fragment/adapter inject the wrong template or EntityManager? |
+| Multiple transaction managers exist and call's manager is unclear. | Transaction annotations, default configurations, and transactionManagerRef of the repository group. |
+| An operation fails to roll back as expected. | Are the resource, manager, proxy call path, and commit boundary right? |
+| Mongo transaction does not work. | Do template and manager use the same factory; are server/topology and session suitable? |
+| No startup error, yet accesses wrong data. | Bean of right type may point to wrong source; cross-check the actual target. |
+| Metadata or query errors after swapping factory. | Does the custom factory match the module and dependency set? |
 
-Một lỗi manager có thể không xuất hiện dưới dạng “không tìm thấy transaction manager”. Nếu bean được chọn có tồn tại nhưng quản lý tài nguyên khác, lời gọi có thể không tham gia phạm vi transaction bạn tưởng, hoặc một phần thao tác mở phạm vi khác theo cơ chế của module.
+A manager error may not appear as "transaction manager not found." If the chosen bean exists yet manages a different resource, the call may fail to join the transaction scope you assumed, or some operations may open another scope under the module's mechanisms.
 
-Vì vậy, cần theo dõi liên kết tài nguyên đến cùng, không chỉ kiểm tra có bean cùng tên.
+Therefore, trace resource bindings all the way through rather than only checking for a bean with a matching name.
 
-## 14. Bảng đối chiếu cấu hình cho ví dụ
+## 14. Configuration Cross-Check Table for the Example
 
-| Thành phần | Đơn hàng JPA | Kiểm toán MongoDB |
+| Component | JPA Orders | MongoDB Audits |
 | --- | --- | --- |
 | Repository | OrderRepository | AuditRecordRepository |
 | Domain | PurchaseOrder | AuditRecord |
-| Factory repository | Cơ chế JPA mặc định. | Cơ chế MongoDB mặc định. |
-| API thực thi | EntityManager. | auditMongoTemplate. |
-| Factory tài nguyên | ordersEntityManagerFactory. | auditMongoDatabaseFactory. |
-| Đích kết nối | ordersDataSource và database của nó. | Database mà factory MongoDB cung cấp. |
-| Transaction manager | ordersTransactionManager. | auditMongoTransactionManager khi nghiệp vụ dùng transaction MongoDB. |
-| Code tùy biến | EntityManager của ordersUnit. | Template được qualifier auditMongoTemplate. |
+| Repository factory | Default JPA mechanism. | Default MongoDB mechanism. |
+| Execution API | EntityManager. | auditMongoTemplate. |
+| Resource factory | ordersEntityManagerFactory. | auditMongoDatabaseFactory. |
+| Connection target | ordersDataSource and its database. | Database supplied by the MongoDB factory. |
+| Transaction manager | ordersTransactionManager. | auditMongoTransactionManager when business logic uses MongoDB transactions. |
+| Custom code | EntityManager of ordersUnit. | Template qualified with auditMongoTemplate. |
 
-Khi kiểm chứng trong một ứng dụng thực hành, nên quan sát riêng:
+When verifying in a practical application, observe separately:
 
-1. Repository được đăng ký vào đúng module.
-2. Những bean Ref tồn tại và trỏ đúng đối tượng.
-3. Một thao tác dữ liệu đi tới đúng nguồn.
-4. Một tình huống rollback tác động đúng tài nguyên cục bộ.
-5. Yêu cầu liên quan hai store có chính sách xử lý thất bại riêng.
+1. Repositories are registered into the right module.
+2. Ref beans exist and point to the right objects.
+3. A data operation reaches the right source.
+4. A rollback scenario affects the right local resource.
+5. Requirements spanning two stores have their own failure-handling policy.
 
-Một lời gọi thành công chưa tự kiểm chứng rollback. Một lần rollback ở JPA cũng chưa chứng minh MongoDB được rollback cùng nó.
+A succeeding call does not automatically test rollback. A rollback in JPA also does not prove MongoDB rolled back alongside it.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài tập 1: Tìm liên kết sai
+### Exercise 1: Finding the Broken Link
 
-OrderRepository được cấu hình dùng ordersEntityManagerFactory nhưng ordersTransactionManager lại được tạo từ một EntityManagerFactory của kho báo cáo.
+OrderRepository is configured to use ordersEntityManagerFactory, yet ordersTransactionManager was created from a reporting store's EntityManagerFactory.
 
-Hãy xác định chuỗi liên kết bị lệch và đề xuất cấu hình nhất quán. Giải thích vì sao chỉ đổi tên bean manager không giải quyết được vấn đề.
+Identify the misaligned binding chain and propose a consistent configuration. Explain why merely renaming the manager bean does not solve the problem.
 
-### Bài tập 2: Hai MongoTemplate
+### Exercise 2: Two MongoTemplates
 
-Ứng dụng có auditMongoTemplate và archiveMongoTemplate. Repository kiểm toán đã chọn đúng auditMongoTemplate nhưng một fragment inject MongoTemplate không có qualifier.
+An application has auditMongoTemplate and archiveMongoTemplate. The audit repository properly picks auditMongoTemplate, yet a fragment injects MongoTemplate without a qualifier.
 
-Hãy xác định thông tin cần bổ sung ở điểm injection và điều kiện để fragment tham gia cùng transaction MongoDB với phần còn lại.
+Identify the information needed at the injection point and the condition for the fragment to participate in the same MongoDB transaction as the rest.
 
-### Bài tập 3: Phân biệt ba tên JPA
+### Exercise 3: Distinguishing Three JPA Names
 
-Giải thích vai trò khác nhau của:
+Explain the distinct roles of:
 
 - ordersEntityManagerFactory.
 - ordersUnit.
 - ordersTransactionManager.
 
-Chỉ ra tên nào dùng trong entityManagerFactoryRef, tên nào dùng trong @PersistenceContext và tên nào dùng trong @Transactional.
+Indicate which name is used in entityManagerFactoryRef, which in @PersistenceContext, and which in @Transactional.
 
-### Bài tập 4: Đánh giá yêu cầu xuyên store
+### Exercise 4: Evaluating a Cross-Store Requirement
 
-Một service phải lưu đơn hàng và ghi audit ở MongoDB. Người viết cho rằng chọn ordersTransactionManager trên method sẽ bảo đảm cả hai cùng rollback.
+A service must save an order and write an audit in MongoDB. The author assumes choosing ordersTransactionManager on the method guarantees both roll back together.
 
-Hãy chỉ ra phạm vi thực tế của manager đó và những kết quả không nhất quán có thể xảy ra. Sau đó xác định loại chính sách phối hợp dữ liệu mà nghiệp vụ cần, trước khi chọn giải pháp triển khai.
+Point out the actual scope of that manager and the inconsistent outcomes that can occur. Then identify the type of data coordination policy the business needs before selecting an implementation solution.
 
-Một cấu hình đúng không chỉ có đủ template, factory và transaction manager. Các thành phần đó phải được nối thành một chuỗi nhất quán cho từng module, và service phải thể hiện đúng phạm vi tài nguyên mà mỗi transaction thực sự quản lý.
+A correct configuration does not just have enough templates, factories, and transaction managers. Those components must be connected into a consistent chain for each module, and services must reflect the exact resource scope each transaction actually manages.

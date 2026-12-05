@@ -1,76 +1,76 @@
-# Đổi namespace javax sang jakarta theo thế hệ ứng dụng
+# Switching the javax Namespace to jakarta by Application Generation
 
-Một lỗi thường xuất hiện khi nâng cấp Spring Security không nằm trong quy tắc `hasRole()` hay `@WithMockUser`, mà nằm ở **kiểu Servlet mà ứng dụng và thư viện test đang sử dụng**. Ví dụ, một custom filter được viết với `javax.servlet.http.HttpServletRequest` cho Spring Boot 2.x không thể đơn giản được đưa nguyên bản vào ứng dụng Spring Boot 3.x đang dùng `jakarta.servlet.http.HttpServletRequest`. Dù hai tên class có cùng phần sau, chúng thuộc **hai namespace và hai kiểu Java khác nhau**.
+A common error during a Spring Security upgrade does not lie in `hasRole()` rules or `@WithMockUser`, but in **the Servlet types used by the application and test libraries**. For example, a custom filter written with `javax.servlet.http.HttpServletRequest` for Spring Boot 2.x cannot simply be dropped unchanged into a Spring Boot 3.x application using `jakarta.servlet.http.HttpServletRequest`. Even though both class names share the same suffix, they belong to **two different namespaces and Java types**.
 
-Bài thuộc chương **Di chuyển và nâng cấp** của module **SPRING_SECURITY_TESTING**. Mục tiêu là giúp người học kiểm chứng xác thực, phân quyền và HTTP protection bằng `spring-security-test` trong cả Servlet và Reactive, đặc biệt khi nâng cấp làm thay đổi dependency, filter chain, API và các annotation. Nội dung tập trung vào câu hỏi: **ở thế hệ ứng dụng nào thì dùng `javax`, khi nào chuyển sang `jakarta`, và dùng các test nào để bảo đảm chính sách bảo mật vẫn hoạt động?**
+This lesson belongs to the **Migration and Upgrades** chapter of the **SPRING_SECURITY_TESTING** module. The goal is to help learners verify authentication, authorization, and HTTP protection using `spring-security-test` in both Servlet and Reactive applications, especially when upgrades alter dependencies, filter chains, APIs, and annotations. The content focuses on: **which application generation uses `javax`, when to switch to `jakarta`, and which tests ensure security policies continue to hold?**
 
-## 1. Vì sao có hai namespace?
+## 1. Why are there two namespaces?
 
-Các đặc tả Java EE từng dùng package `javax.*`. Khi Jakarta EE phát triển các thế hệ API mới, nhiều namespace thuộc Java EE được đổi thành `jakarta.*`. Spring Framework 6 và Spring Boot 3 chuyển sang các API Jakarta EE tương thích, vì thế ứng dụng Servlet cần các kiểu `jakarta.servlet.*`, `jakarta.validation.*`, `jakarta.persistence.*` và những namespace Jakarta liên quan.
+Java EE specifications historically used `javax.*` packages. As Jakarta EE evolved newer API generations, many Java EE namespaces were renamed to `jakarta.*`. Spring Framework 6 and Spring Boot 3 adopted compatible Jakarta EE APIs, so Servlet applications require `jakarta.servlet.*`, `jakarta.validation.*`, `jakarta.persistence.*`, and related Jakarta namespaces.
 
-Điều quan trọng:
+Important distinctions:
 
-- **Không phải mọi `javax.*` đều đổi.** `javax.crypto`, `javax.net.ssl`, `javax.security.auth`, `javax.xml.parsers`, `javax.sql` thuộc Java SE vẫn giữ nguyên trong các ứng dụng Java hiện đại.
-- Package của **Spring Security Test** như `org.springframework.security.test.context.support.WithMockUser` **không đổi thành** `jakarta.security.test.*`. Các helper `user()`, `jwt()`, `csrf()`, `oauth2Login()` cũng vẫn ở package Spring Security Test.
-- Thay import không tự giải quyết mọi vấn đề nâng cấp: cấu hình `SecurityFilterChain`, cách matcher HTTP, method security, phiên bản thư viện và cách tạo mock request cũng cần được kiểm chứng.
-- Một project có thể cùng lúc có package Java SE `javax.*` hợp lệ và Jakarta EE `jakarta.*` hợp lệ; **không chạy một lệnh replace toàn repository**.
+- **Not every `javax.*` package changes.** `javax.crypto`, `javax.net.ssl`, `javax.security.auth`, `javax.xml.parsers`, and `javax.sql` belong to Java SE and remain unchanged in modern Java applications.
+- **Spring Security Test** packages such as `org.springframework.security.test.context.support.WithMockUser` **do not change to** `jakarta.security.test.*`. Helpers such as `user()`, `jwt()`, `csrf()`, and `oauth2Login()` also stay in Spring Security Test packages.
+- Changing imports does not solve every upgrade issue by itself: `SecurityFilterChain` configuration, HTTP matchers, method security, library versions, and mock request construction also require verification.
+- A single project can legitimately contain both Java SE `javax.*` packages and Jakarta EE `jakarta.*` packages at the same time; **do not run a repository-wide search-and-replace**.
 
-Sơ đồ tư duy:
+Mental model:
 
 ```mermaid
 flowchart TD
-    A["Chọn thế hệ ứng dụng"] --> B{"Spring Boot / Spring Framework"}
-    B -->|"Boot 2.x / Framework 5.x"| C["Servlet và EE API kiểu javax.*"]
-    B -->|"Boot 3.x / Framework 6.x"| D["Servlet và EE API kiểu jakarta.*"]
-    C --> E["Spring Security 5.x + spring-security-test cùng thế hệ"]
-    D --> F["Spring Security 6.x + spring-security-test cùng thế hệ"]
+    A["Choose application generation"] --> B{"Spring Boot / Spring Framework"}
+    B -->|"Boot 2.x / Framework 5.x"| C["Servlet and EE APIs in javax.*"]
+    B -->|"Boot 3.x / Framework 6.x"| D["Servlet and EE APIs in jakarta.*"]
+    C --> E["Spring Security 5.x + matching spring-security-test"]
+    D --> F["Spring Security 6.x + matching spring-security-test"]
     E --> G["MockMvc + filter chain + test security contract"]
     F --> G
     A --> H["Java SE javax.crypto / javax.net / javax.security.auth"]
-    H --> I["Giữ nguyên theo API Java SE"]
+    H --> I["Keep unchanged per Java SE API"]
 ```
 
-## 2. Bảng quyết định theo thế hệ
+## 2. Generational decision table
 
-| Hệ ứng dụng điển hình | Namespace Servlet / Validation / JPA | Spring Security Test | Java tối thiểu liên quan | Lưu ý |
+| Typical application stack | Servlet / Validation / JPA namespace | Spring Security Test | Relevant minimum Java | Notes |
 | --- | --- | --- | --- | --- |
-| Spring Boot 2.7, Spring Framework 5.3, Spring Security 5.x | `javax.servlet`, `javax.validation`, `javax.persistence` | `spring-security-test` thuộc dòng Spring Security 5.x tương thích | Boot 2.7 có thể chạy trên Java 8+ trong phạm vi hỗ trợ | Phù hợp codebase **chưa nâng lên Spring Framework 6** |
-| Spring Boot 3.x, Spring Framework 6.x, Spring Security 6.x | `jakarta.servlet`, `jakarta.validation`, `jakarta.persistence` | `spring-security-test` thuộc dòng Spring Security 6.x tương thích | **Java 17 trở lên** | Cần Servlet container và dependency đã hỗ trợ Jakarta |
-| Các thế hệ Spring Boot/Spring Security mới hơn dựa trên Jakarta | Tiếp tục dùng Jakarta EE API theo dependency được quản lý | Chọn bản được BOM/Boot quản lý và kiểm tra migration guide của phiên bản mục tiêu | Theo tài liệu của phiên bản đang dùng | Không suy đoán mọi API đều giữ nguyên giữa các major release |
+| Spring Boot 2.7, Spring Framework 5.3, Spring Security 5.x | `javax.servlet`, `javax.validation`, `javax.persistence` | Compatible `spring-security-test` from the Spring Security 5.x line | Boot 2.7 can run on Java 8+ within supported ranges | Suits codebases **not yet upgraded to Spring Framework 6** |
+| Spring Boot 3.x, Spring Framework 6.x, Spring Security 6.x | `jakarta.servlet`, `jakarta.validation`, `jakarta.persistence` | Compatible `spring-security-test` from the Spring Security 6.x line | **Java 17 or higher** | Requires Jakarta-capable Servlet container and dependencies |
+| Newer Jakarta-based Spring Boot/Spring Security generations | Continue using Jakarta EE APIs via managed dependencies | Choose the version managed by BOM/Boot and read the target version's migration guide | Per documentation of the active version | Do not assume all APIs stay unchanged across major releases |
 
-**Cách chọn:** xem version Spring Boot, Spring Framework, Spring Security và starter đang được dùng trong **chính ứng dụng**, rồi chọn import theo thế hệ đó. Không chọn import vì một đoạn code trên mạng “mới hơn”. Nếu project đang ở Boot 2.7 và chưa nâng cấp runtime, đổi riêng `javax.servlet` thành `jakarta.servlet` thường là **sai hướng**.
+**How to choose:** check the Spring Boot, Spring Framework, Spring Security, and starter versions used by **your actual application**, then pick imports for that generation. Do not pick imports because an online snippet looks "newer." If a project is on Boot 2.7 and has not upgraded its runtime, changing `javax.servlet` to `jakarta.servlet` alone is usually **the wrong direction**.
 
-Khi nâng Spring Boot 2.7 lên 3.x, đừng cố giữ một thư viện filter đã biên dịch với Servlet `javax` rồi bổ sung `javax.servlet-api` cạnh `jakarta.servlet-api` để “hết báo lỗi”: việc có cả hai classpath không làm chúng trở thành cùng interface.
+When upgrading Spring Boot 2.7 to 3.x, do not try to keep a filter library compiled against `javax` Servlet and add `javax.servlet-api` alongside `jakarta.servlet-api` to "silence errors": having both on the classpath does not make them the same interface.
 
-### Spring Security 5.8 là bước đệm, không phải Jakarta Servlet
+### Spring Security 5.8 is a stepping stone, not Jakarta Servlet
 
-Trong kế hoạch nâng cấp, Spring Security 5.8 thường được dùng làm **bước chuẩn bị** các thay đổi API/configuration trước khi chuyển lên Spring Security 6. Tuy nhiên, dòng 5.x vẫn thuộc nền Spring Framework 5/`javax.servlet`. Đừng hiểu “đã nâng Security lên 5.8” có nghĩa code Servlet đã có thể nhập `jakarta.servlet.Filter`.
+In upgrade plans, Spring Security 5.8 is often used as a **preparatory step** for API/configuration changes before moving to Spring Security 6. However, the 5.x line still sits on Spring Framework 5/`javax.servlet`. Do not assume "we upgraded Security to 5.8" means Servlet code can already import `jakarta.servlet.Filter`.
 
-## 3. Những import cần đổi và những import phải giữ
+## 3. Which imports change and which must stay
 
-Bảng dưới đây mô tả các chuyển đổi thường gặp khi **nâng toàn ứng dụng Servlet từ nền Boot 2/Security 5 sang Boot 3/Security 6**:
+The table below lists common conversions when **upgrading an entire Servlet application from Boot 2/Security 5 to Boot 3/Security 6**:
 
-| Trước nâng cấp | Sau nâng cấp | Bối cảnh |
+| Before upgrade | After upgrade | Context |
 | --- | --- | --- |
-| `javax.servlet.Filter` | `jakarta.servlet.Filter` | Servlet filter tùy chỉnh |
-| `javax.servlet.FilterChain` | `jakarta.servlet.FilterChain` | Phương thức `doFilter` |
-| `javax.servlet.ServletException` | `jakarta.servlet.ServletException` | Chữ ký method filter |
-| `javax.servlet.http.HttpServletRequest` | `jakarta.servlet.http.HttpServletRequest` | Request trong filter/controller |
-| `javax.servlet.http.HttpServletResponse` | `jakarta.servlet.http.HttpServletResponse` | Response trong filter/controller |
-| `javax.servlet.http.Cookie` | `jakarta.servlet.http.Cookie` | Cookie của Servlet |
+| `javax.servlet.Filter` | `jakarta.servlet.Filter` | Custom Servlet filter |
+| `javax.servlet.FilterChain` | `jakarta.servlet.FilterChain` | `doFilter` method |
+| `javax.servlet.ServletException` | `jakarta.servlet.ServletException` | Filter method signature |
+| `javax.servlet.http.HttpServletRequest` | `jakarta.servlet.http.HttpServletRequest` | Request in filter/controller |
+| `javax.servlet.http.HttpServletResponse` | `jakarta.servlet.http.HttpServletResponse` | Response in filter/controller |
+| `javax.servlet.http.Cookie` | `jakarta.servlet.http.Cookie` | Servlet cookie |
 | `javax.validation.Valid` | `jakarta.validation.Valid` | Bean Validation |
 | `javax.validation.constraints.NotBlank` | `jakarta.validation.constraints.NotBlank` | Validation annotation |
-| `javax.persistence.Entity` | `jakarta.persistence.Entity` | JPA/Hibernate đời mới |
+| `javax.persistence.Entity` | `jakarta.persistence.Entity` | Modern JPA/Hibernate |
 | `javax.annotation.PostConstruct` | `jakarta.annotation.PostConstruct` | Lifecycle annotation |
 | `javax.annotation.security.RolesAllowed` | `jakarta.annotation.security.RolesAllowed` | JSR-250 method security |
-| `javax.transaction.Transactional` | `jakarta.transaction.Transactional` | Jakarta Transactions (nếu đang dùng) |
+| `javax.transaction.Transactional` | `jakarta.transaction.Transactional` | Jakarta Transactions (if used) |
 
-Đối với transactional service theo Spring, thường ưu tiên `org.springframework.transaction.annotation.Transactional`, vì API đó vẫn ở package Spring và hỗ trợ các tùy chọn `propagation`, `isolation`, `readOnly`. Không đổi import Spring này thành `jakarta.transaction.Transactional` chỉ vì thấy từ khóa “transaction”.
+For Spring transactional services, `org.springframework.transaction.annotation.Transactional` is usually preferred, as that API stays in a Spring package and supports `propagation`, `isolation`, and `readOnly`. Do not change that Spring import to `jakarta.transaction.Transactional` merely because you see the word "transaction."
 
-Những import **không** đổi:
+Imports that **do not** change:
 
 ```java
-// Java SE: vẫn là javax, không đổi máy móc sang jakarta.
+// Java SE: remains javax, do not mechanically convert to jakarta.
 import javax.crypto.Cipher;
 import javax.net.ssl.SSLContext;
 import javax.security.auth.Subject;
@@ -78,20 +78,20 @@ import javax.security.auth.x500.X500Principal;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.sql.DataSource;
 
-// Spring Security / Spring Test: tên package vẫn ở org.springframework...
+// Spring Security / Spring Test: package names remain under org.springframework...
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 ```
 
-Nếu một IDE gợi ý đổi `javax.security.auth.Subject` sang `jakarta.security.auth.Subject`, hãy kiểm tra lại: đó không phải phép đổi tên hợp lệ cho Java SE. **Chỉ di chuyển API Java EE/Jakarta EE được hệ ứng dụng mục tiêu sử dụng**.
+If an IDE suggests changing `javax.security.auth.Subject` to `jakarta.security.auth.Subject`, double-check: that is not a valid rename for Java SE. **Migrate only the Java EE/Jakarta EE APIs used by the target application stack.**
 
-## 4. Custom filter Servlet trước và sau nâng cấp
+## 4. Custom Servlet filter before and after upgrade
 
-Giả sử ứng dụng có filter kiểm tra một header bổ trợ `X-Request-Marker` trước khi đi tới controller. Header này **không cấp danh tính**, chỉ được dùng như ví dụ để minh họa việc chuyển signature Servlet đúng cách. Việc xác thực và phân quyền vẫn do `SecurityFilterChain` đảm nhiệm.
+Suppose an application has a filter validating an auxiliary header `X-Request-Marker` before reaching controllers. This header **grants no identity**; it serves purely as an example showing how to migrate Servlet signatures properly. Authentication and authorization remain the responsibility of `SecurityFilterChain`.
 
-### Trên Spring Boot 2.x / Spring Security 5.x
+### On Spring Boot 2.x / Spring Security 5.x
 
 ```java
 import java.io.IOException;
@@ -121,9 +121,9 @@ public class RequestMarkerFilter extends OncePerRequestFilter {
 }
 ```
 
-### Trên Spring Boot 3.x / Spring Security 6.x
+### On Spring Boot 3.x / Spring Security 6.x
 
-Logic và package của `OncePerRequestFilter` không đổi, nhưng **toàn bộ các kiểu Servlet trong method signature** phải là `jakarta`:
+The logic and `OncePerRequestFilter` package stay the same, but **every Servlet type in the method signature** must be `jakarta`:
 
 ```java
 import java.io.IOException;
@@ -153,45 +153,45 @@ public class RequestMarkerFilter extends OncePerRequestFilter {
 }
 ```
 
-Điểm kiểm chứng quan trọng: trên Spring Framework 6, `OncePerRequestFilter.doFilterInternal` nhận **`jakarta.servlet.http.HttpServletRequest`, `jakarta.servlet.http.HttpServletResponse` và `jakarta.servlet.FilterChain`**. Nếu subclass còn dùng `javax.servlet.*`, `@Override` có thể báo không override được method; đó là tín hiệu đúng của lỗi không tương thích API.
+Key verification point: on Spring Framework 6, `OncePerRequestFilter.doFilterInternal` accepts **`jakarta.servlet.http.HttpServletRequest`, `jakarta.servlet.http.HttpServletResponse`, and `jakarta.servlet.FilterChain`**. If a subclass still uses `javax.servlet.*`, `@Override` will report that it does not override a superclass method; that is a clear signal of an API mismatch.
 
-### Tránh “sửa” bằng classpath trộn hai thế hệ
+### Avoid "fixing" by mixing two generations on the classpath
 
-Không khắc phục lỗi filter bằng cách thêm cả:
+Do not work around filter errors by adding both:
 
 ```text
 javax.servlet:javax.servlet-api
 jakarta.servlet:jakarta.servlet-api
 ```
 
-vào cùng một module Boot 3 rồi tiếp tục truyền `javax.servlet.http.HttpServletRequest` cho Spring Framework 6. Đây là hai kiểu riêng biệt. Phương án đúng là nâng **source và các thư viện tích hợp tương ứng**. Nếu thư viện của bên thứ ba vẫn dùng `javax.servlet`, hãy tìm bản tương thích Jakarta hoặc thay thư viện; không tự cast hai request type với nhau.
+into the same Boot 3 module and passing `javax.servlet.http.HttpServletRequest` to Spring Framework 6. They are two distinct types. The right fix is upgrading **your source code and corresponding integration libraries**. If a third-party library still relies on `javax.servlet`, find a Jakarta-compatible release or replace the library; do not attempt to cast between the two request types.
 
-Một custom `Filter` được đăng ký cả như `@Component` **và** thêm qua `.addFilterBefore(...)` có thể bị gọi hai lần nếu còn được container đăng ký độc lập. Khi muốn filter chỉ thuộc Spring Security, tạo instance qua cấu hình `SecurityFilterChain` có chủ đích; viết test đếm số lần chạy nếu cần.
+A custom `Filter` registered both as a `@Component` **and** added via `.addFilterBefore(...)` can be invoked twice if also auto-registered by the Servlet container. When a filter should belong exclusively to Spring Security, instantiate it intentionally in the `SecurityFilterChain` configuration; write a test counting invocations if needed.
 
-## 5. Cấu hình Spring Security thay đổi ngoài namespace
+## 5. Spring Security configuration changes beyond the namespace
 
-Nâng cấp Security 5 sang 6 còn ảnh hưởng API cấu hình và method security. Không coi mọi lỗi nâng cấp là do `javax`:
+Upgrading Security 5 to 6 also affects configuration APIs and method security. Do not attribute every upgrade failure to `javax`:
 
-| Thiết kế cũ thường gặp | Hướng dùng trong Security 6 | Điều test cần bảo đảm |
+| Common legacy pattern | Security 6 direction | What tests must verify |
 | --- | --- | --- |
-| Kế thừa `WebSecurityConfigurerAdapter` | Khai báo bean `SecurityFilterChain` | Mỗi endpoint vẫn qua đúng filter chain |
-| `authorizeRequests()`, `antMatchers(...)` | `authorizeHttpRequests()`, `requestMatchers(...)` | Matching path/method đúng với policy |
-| `@EnableGlobalMethodSecurity(...)` | `@EnableMethodSecurity(...)` | Method security thực sự được kích hoạt |
-| `javax.annotation.security.RolesAllowed` | `jakarta.annotation.security.RolesAllowed` | Quy tắc JSR-250 còn áp dụng |
-| Security config bị mock/tắt trong test | Giữ bean cấu hình thật khi integration test | Không có endpoint bị `permitAll()` ngoài ý muốn |
-| Thay matcher mà không xét khác biệt ngữ nghĩa | Xem xét đường dẫn, servlet path, path pattern/matcher | Test cả đường hợp lệ, đường gần giống và HTTP method khác |
+| Extending `WebSecurityConfigurerAdapter` | Declaring a `SecurityFilterChain` bean | Every endpoint still passes through the right filter chain |
+| `authorizeRequests()`, `antMatchers(...)` | `authorizeHttpRequests()`, `requestMatchers(...)` | Path/method matching still aligns with policy |
+| `@EnableGlobalMethodSecurity(...)` | `@EnableMethodSecurity(...)` | Method security is actually active |
+| `javax.annotation.security.RolesAllowed` | `jakarta.annotation.security.RolesAllowed` | JSR-250 rules still apply |
+| Security config mocked/disabled in tests | Keep real configuration beans during integration tests | No endpoint becomes `permitAll()` unintentionally |
+| Swapping matchers without checking semantic differences | Review paths, servlet path, path patterns/matchers | Test valid paths, similar paths, and other HTTP methods |
 
-Trong các phiên bản Spring Security, API DSL và cách khớp matcher có thể tiếp tục thay đổi. Khi nâng cấp, tra migration guide **đúng phiên bản nguồn và đích**, không copy một snippet DSL chỉ vì nó đã biên dịch.
+Across Spring Security releases, DSL APIs and matcher behavior can continue to evolve. When upgrading, consult the migration guide for the **exact source and target versions**, rather than copying a DSL snippet simply because it compiles.
 
-## 6. Ứng dụng Boot 3 mẫu: filter Jakarta và method security
+## 6. Sample Boot 3 application: Jakarta filter and method security
 
-Ta xây dựng một ứng dụng Servlet với ba chức năng:
+Let us build a Servlet application with three features:
 
-- `GET /api/profile`: dành cho bất kỳ người dùng đã xác thực, trả tên principal.
-- `GET /api/reports`: được bảo vệ **ở service method** bằng `@RolesAllowed("ADMIN")`.
-- `POST /api/items`: dành cho người đã xác thực, đồng thời phải thỏa CSRF mặc định.
+- `GET /api/profile`: accessible to any authenticated user, returning the principal name.
+- `GET /api/reports`: protected **at the service method** using `@RolesAllowed("ADMIN")`.
+- `POST /api/items`: accessible to authenticated users, while also requiring default CSRF.
 
-Phần cấu hình Spring Security 6:
+Spring Security 6 configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -223,9 +223,9 @@ class MigratedSecurityConfig {
 }
 ```
 
-`@EnableMethodSecurity(jsr250Enabled = true)` là điều kiện cho `@RolesAllowed` được thực thi theo cấu hình này. Nếu bỏ nó trong quá trình nâng cấp, ứng dụng có thể vẫn cho request đi tới service nhưng **quyết định phân quyền ở method bị mất**.
+`@EnableMethodSecurity(jsr250Enabled = true)` is required for `@RolesAllowed` to be enforced in this setup. If it is omitted during an upgrade, the application can let requests reach the service while **method-level authorization silently disappears**.
 
-Service với annotation Jakarta:
+Service with Jakarta annotation:
 
 ```java
 import jakarta.annotation.security.RolesAllowed;
@@ -280,9 +280,9 @@ class MigratedApiController {
 }
 ```
 
-Ví dụ này **không gán `ROLE_ADMIN` từ header**; quyền chỉ được cấp qua Authentication do Spring Security tạo. `RequestMarkerFilter` chỉ kiểm header và cho request tiếp tục, không thay thế cơ chế authentication.
+This example **does not grant `ROLE_ADMIN` from a header**; authorities are granted solely through the Authentication created by Spring Security. `RequestMarkerFilter` only validates the header and passes the request along—it does not replace authentication.
 
-### Dependency căn bản cho Boot 3
+### Core dependencies for Boot 3
 
 ```gradle
 dependencies {
@@ -294,11 +294,11 @@ dependencies {
 }
 ```
 
-Dự án dùng Spring Boot plugin/BOM để quản lý version tương thích; không cần gắn version riêng cho `spring-security-test`. Nếu dùng `@Valid`/Jakarta Bean Validation, cần thêm starter validation tương ứng. Với code JPA, cần starter data-jpa tương thích với Jakarta Persistence.
+The project uses the Spring Boot plugin/BOM to manage compatible versions; no separate version is needed for `spring-security-test`. If using `@Valid`/Jakarta Bean Validation, add the validation starter accordingly. For JPA code, use a data-jpa starter compatible with Jakarta Persistence.
 
-## 7. MockMvc xác minh hành vi sau nâng cấp
+## 7. MockMvc verifying behavior after upgrade
 
-Một số project nâng cấp **biên dịch thành công** nhưng security filter/method rule không còn được áp dụng vì cấu hình hoặc slice test đã thay đổi. Bộ test sau bảo vệ ba điểm: filter Jakarta được chạy, request authentication đúng và `@RolesAllowed` tiếp tục chặn role không phù hợp.
+Some upgraded projects **compile cleanly**, yet security filters or method rules stop running because configuration or slice tests changed. The following test suite protects three areas: the Jakarta filter runs, request authentication works, and `@RolesAllowed` continues blocking unauthorized roles.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -383,17 +383,17 @@ class JakartaMigrationSecurityContractTests {
 }
 ```
 
-Các test dùng `user()`/ `csrf()` của `spring-security-test` để cung cấp dữ liệu request; chúng không kiểm tra mật khẩu HTTP Basic thật. Test `malformedMarker_whenReadingProfile_isBadRequest` đảm bảo `RequestMarkerFilter` **đang nằm trong SecurityFilterChain**: nếu filter vô tình bị bỏ khỏi cấu hình, test có khả năng nhận 200 và thất bại.
+These tests use `user()` and `csrf()` from `spring-security-test` to supply request state; they do not test real HTTP Basic passwords. `malformedMarker_whenReadingProfile_isBadRequest` confirms `RequestMarkerFilter` **is active in the SecurityFilterChain**: if the filter is accidentally dropped from config, that test is likely to receive 200 and fail.
 
-Hai test role là **cặp đối chứng** cho `@RolesAllowed("ADMIN")`. Nếu method security không được bật hoặc annotation chuyển sai namespace, request với `ROLE_USER` có nguy cơ nhận 200. Chỉ kiểm tra ca admin thành công sẽ không bắt được lỗi ấy.
+The two role tests form a **control pair** for `@RolesAllowed("ADMIN")`. If method security is disabled or the annotation uses the wrong namespace, a request with `ROLE_USER` could receive 200. Testing only the admin success case will miss that regression.
 
-Hai test POST tương tự kiểm chứng rằng CSRF vẫn được áp dụng, thay vì toàn bộ POST bị `.csrf(...disable)` trong lúc nâng cấp.
+Similarly, the two POST tests confirm CSRF remains enforced rather than every POST being bypassed via `.csrf(...disable)` during the upgrade.
 
-**Lưu ý phạm vi:** `@SpringBootTest + @AutoConfigureMockMvc` sử dụng ApplicationContext và SecurityFilterChain thật của ứng dụng. Nếu đổi sang `MockMvcBuilders.standaloneSetup(controller)` mà không tích hợp security filter, các test có thể không còn đo được chính sách trên; không đổi chiến lược test khi di chuyển namespace mà không đánh giá khác biệt.
+**Scope note:** `@SpringBootTest + @AutoConfigureMockMvc` uses the application's real `ApplicationContext` and `SecurityFilterChain`. Switching to `MockMvcBuilders.standaloneSetup(controller)` without integrating security filters prevents tests from verifying those policies; do not change test strategy during a namespace migration without evaluating the difference.
 
-## 8. Những API spring-security-test nào đổi và không đổi?
+## 8. Which spring-security-test APIs change and which do not?
 
-Trọng tâm migration `javax` → `jakarta` **không nằm ở việc đổi tên các helper Spring Security Test**:
+The focus of a `javax` → `jakarta` migration **is not renaming Spring Security Test helpers**:
 
 ```java
 import org.springframework.security.test.context.support.WithMockUser;
@@ -402,9 +402,9 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 ```
 
-Các API như `@WithMockUser`, `SecurityContextHolder`, `MockMvc`, `MockHttpServletRequest`, `MockMvcRequestBuilders` vẫn ở package `org.springframework...` tương ứng. Nhưng các class Mock Servlet trong Spring Framework 6 sử dụng type **Jakarta Servlet** bên dưới.
+APIs like `@WithMockUser`, `SecurityContextHolder`, `MockMvc`, `MockHttpServletRequest`, and `MockMvcRequestBuilders` stay in their respective `org.springframework...` packages. However, the Mock Servlet classes in Spring Framework 6 implement **Jakarta Servlet** types underneath.
 
-Khi test có code tự xây request, filter hoặc Servlet listener:
+When test code constructs requests, filters, or Servlet listeners directly:
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -415,11 +415,11 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 ```
 
-Không viết `javax.servlet.http.HttpServletRequest request = new MockHttpServletRequest();` trong Boot 3. Mặc dù tên `MockHttpServletRequest` vẫn là package Spring, object này thực thi API Jakarta Servlet và **không** là `javax.servlet.http.HttpServletRequest`.
+Do not write `javax.servlet.http.HttpServletRequest request = new MockHttpServletRequest();` in Boot 3. Although `MockHttpServletRequest` keeps its Spring package name, it implements the Jakarta Servlet API and is **not** a `javax.servlet.http.HttpServletRequest`.
 
-### @WithMockUser không kiểm chứng namespace Servlet hoặc login thật
+### @WithMockUser does not verify the Servlet namespace or real login
 
-Một test đơn giản:
+A simple test:
 
 ```java
 @Test
@@ -430,91 +430,91 @@ void alice_whenReadingProfile_isAllowed() throws Exception {
 }
 ```
 
-giúp kiểm tra policy trên một request đã được gắn Authentication giả. Nó **không** chứng minh custom `javax` filter cũ đã được di chuyển đúng; test `malformedMarker...` ở mục 7 mới kiểm tra sự hiện diện filter. Nó cũng không kiểm tra HTTP Basic password, JWT signature hay OAuth2/OIDC callback.
+checks policy on a request populated with a simulated Authentication. It **does not** prove a legacy `javax` filter migrated properly; the `malformedMarker...` test in section 7 checks filter presence. Nor does it verify HTTP Basic passwords, JWT signatures, or OAuth2/OIDC callbacks.
 
-Do đó, sau nâng cấp cần tổ chức **nhiều loại test có mục tiêu rõ**, không chỉ giữ lại các `@WithMockUser` happy-path tests.
+Therefore, after an upgrade, organize **multiple targeted test types**, rather than keeping only `@WithMockUser` happy-path tests.
 
-## 9. Bean Validation, JPA và JSR-250 liên quan gì đến security tests?
+## 9. How do Bean Validation, JPA, and JSR-250 affect security tests?
 
-Lỗi namespace không chỉ nằm ở Servlet filter; các annotation đi qua controller, service và persistence cũng liên quan.
+Namespace issues do not stop at Servlet filters; annotations across controllers, services, and persistence are also affected.
 
 ### Bean Validation
 
-Trước nâng cấp:
+Before upgrade:
 
 ```java
 import javax.validation.Valid;
 import javax.validation.constraints.NotBlank;
 ```
 
-Sau nâng cấp Boot 3:
+After Boot 3 upgrade:
 
 ```java
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 ```
 
-Nếu DTO dùng validation constraint nhưng project thiếu `spring-boot-starter-validation`, test `POST` với dữ liệu rỗng có thể không bị từ chối như mong đợi. Không kết luận rằng security đã chặn hoặc cho qua chỉ từ status 400/403; cần cô lập CSRF, authentication và validation input trong test. Một test kiểm tra DTO invalid nên gửi authentication + CSRF **hợp lệ** để request đi đến Bean Validation.
+If a DTO uses validation constraints yet the project lacks `spring-boot-starter-validation`, a `POST` test with empty data may not be rejected as expected. Do not conclude security blocked or allowed a request solely from a 400/403 status; isolate CSRF, authentication, and input validation in tests. A test checking an invalid DTO should send **valid** authentication + CSRF so the request reaches Bean Validation.
 
-### Jakarta Persistence và transaction
+### Jakarta Persistence and transactions
 
-Trước:
+Before:
 
 ```java
 import javax.persistence.Entity;
 import javax.persistence.Id;
 ```
 
-Sau:
+After:
 
 ```java
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 ```
 
-JPA có thể ảnh hưởng test authorization dựa trên owner/tenant. Nếu repository/service không khởi tạo đúng do annotation sai namespace, HTTP 500 chưa phải là bằng chứng rằng user thiếu quyền. Hãy kiểm tra datasource/JPA schema, sau đó viết các test 401/403/200 tương ứng.
+JPA can affect owner/tenant-based authorization tests. If repositories/services fail to initialize due to wrong-namespace annotations, HTTP 500 is not evidence that the user lacks permissions. Verify datasource/JPA schema first, then write the corresponding 401/403/200 tests.
 
 ### JSR-250 RolesAllowed
 
-Trước:
+Before:
 
 ```java
 import javax.annotation.security.RolesAllowed;
 ```
 
-Sau:
+After:
 
 ```java
 import jakarta.annotation.security.RolesAllowed;
 ```
 
-Đồng thời cần `@EnableMethodSecurity(jsr250Enabled = true)` ở cấu hình phù hợp. Một bài test `admin_whenReadingAdminReport_isAllowed()` **không đủ**: thiếu test `regularUser_whenReadingAdminReport_isForbidden()` có thể che việc `@RolesAllowed` không còn được đánh giá.
+You also need `@EnableMethodSecurity(jsr250Enabled = true)` on the appropriate configuration. A single `admin_whenReadingAdminReport_isAllowed()` test **is insufficient**: omitting `regularUser_whenReadingAdminReport_isForbidden()` can hide the fact that `@RolesAllowed` is no longer evaluated.
 
-## 10. JWT, OAuth2/OIDC và SAML2: namespace đúng không có nghĩa flow đúng
+## 10. JWT, OAuth2/OIDC, and SAML2: right namespace does not guarantee right flow
 
-Khi nâng cấp một ứng dụng Resource Server hoặc OAuth2 Client, nhiều helper của `spring-security-test` vẫn hoạt động với cùng tên nhưng **giới hạn của chúng không thay đổi**:
+When upgrading a Resource Server or OAuth2 Client application, many `spring-security-test` helpers continue working under the same names, yet **their limitations remain unchanged**:
 
-| Test giả lập | Kiểm tra tốt | Không tự chứng minh |
+| Simulated test | Good at testing | Does NOT prove on its own |
 | --- | --- | --- |
-| Servlet `with(jwt())` | Authority/scope của `JwtAuthenticationToken` đã giả | Decoder xác minh chữ ký, issuer, audience, hết hạn |
-| `with(opaqueToken())` | Quy tắc phân quyền với principal đã introspect giả | HTTP introspection và `active=false` thật |
-| `with(oauth2Login())` | Controller sau OAuth2 login với `OAuth2User` | Authorization Code, state, token exchange |
-| `with(oidcLogin())` | Controller sau OIDC login với `OidcUser` | ID token signature, issuer, nonce, JWKS |
-| `with(oauth2Client("catalog"))` | `@RegisteredOAuth2AuthorizedClient` được cấp client giả | Cấp/refresh token từ Authorization Server |
-| `@WithMockUser` | Rule role/authenticated trong test context | Password thật, Basic/form login hoặc Servlet filter tùy chỉnh |
+| Servlet `with(jwt())` | Authorities/scopes on a simulated `JwtAuthenticationToken` | Decoder verifying signature, issuer, audience, expiry |
+| `with(opaqueToken())` | Authorization rules with a simulated introspected principal | Real HTTP introspection and `active=false` |
+| `with(oauth2Login())` | Post-OAuth2-login controllers with `OAuth2User` | Authorization Code, state, token exchange |
+| `with(oidcLogin())` | Post-OIDC-login controllers with `OidcUser` | Real ID token signature, issuer, nonce, JWKS |
+| `with(oauth2Client("catalog"))` | `@RegisteredOAuth2AuthorizedClient` given a simulated client | Token issuance/refresh from Authorization Server |
+| `@WithMockUser` | Role/authenticated rules in test context | Real passwords, Basic/form login, or custom Servlet filters |
 
-Một migration test ở mức authentication mechanism cần gửi request qua **filter/decoder/provider thực**, ví dụ:
+An authentication-mechanism migration test must send requests through **real filters/decoders/providers**, for example:
 
-- Resource Server: gửi `Authorization: Bearer <JWT đã ký>` và kiểm thử chữ ký đúng/sai, issuer, audience, expiration; dùng khóa test phù hợp với decoder.
-- Opaque token: mock introspection endpoint cục bộ để kiểm tra `active=true/false`, scope và failure handling.
-- OAuth2/OIDC: dùng mock Authorization Server hoặc IdP test để kiểm tra redirect, callback, state, token endpoint, JWT/OIDC claims và session.
-- SAML2: kiểm tra ACS, assertion chữ ký và điều kiện qua IdP/fixture test đã ký hợp lệ, không thay bằng `@WithMockUser`.
+- Resource Server: send `Authorization: Bearer <signed JWT>` and test valid/invalid signature, issuer, audience, and expiration; use test keys matching the decoder.
+- Opaque token: mock a local introspection endpoint to test `active=true/false`, scopes, and failure handling.
+- OAuth2/OIDC: use a mock Authorization Server or test IdP to test redirects, callbacks, state, token endpoint, JWT/OIDC claims, and sessions.
+- SAML2: verify ACS, assertion signatures, and conditions with a properly signed test IdP/fixture rather than replacing with `@WithMockUser`.
 
-Nếu chỉ thay `javax.servlet` bằng `jakarta.servlet` rồi thấy `with(jwt())` vẫn cho HTTP 200, không thể kết luận **JWT verification của production** còn đúng sau nâng cấp. Cần có negative test dùng token thật đi qua decoder.
+If you merely replace `javax.servlet` with `jakarta.servlet` and observe `with(jwt())` still returning HTTP 200, you cannot conclude **production JWT verification** works after the upgrade. Include negative tests using real tokens routed through the decoder.
 
-## 11. Reactive / WebTestClient có cần đổi servlet namespace không?
+## 11. Does Reactive / WebTestClient need Servlet namespace changes?
 
-Ứng dụng **WebFlux thuần Reactive** dùng `ServerWebExchange`, `SecurityWebFilterChain`, `ReactiveSecurityContextHolder` và `WebTestClient`. Những API Spring này **không phải Servlet API**, vì thế không tự chuyển:
+A **pure Reactive WebFlux** application uses `ServerWebExchange`, `SecurityWebFilterChain`, `ReactiveSecurityContextHolder`, and `WebTestClient`. These Spring APIs **are not Servlet APIs**, so do not rename:
 
 ```text
 org.springframework.web.server.ServerWebExchange
@@ -523,9 +523,9 @@ org.springframework.security.core.context.ReactiveSecurityContextHolder
 org.springframework.test.web.reactive.server.WebTestClient
 ```
 
-thành tên `jakarta.servlet.*`.
+to `jakarta.servlet.*`.
 
-Ví dụ kiểm thử Reactive authorization vẫn dùng helper:
+A Reactive authorization test still uses helpers like:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -564,95 +564,94 @@ class ReactiveAuthorizationMigrationTests {
 }
 ```
 
-Đoạn trên **giả định một ứng dụng WebFlux riêng** có `SecurityWebFilterChain` và controller `GET /api/reports` chấp nhận `ROLE_READER`; không thể chạy nguyên xi trong ứng dụng Servlet mẫu ở mục 6. Trong WebFlux, nếu ứng dụng dùng Bean Validation/JPA qua thư viện tương thích Jakarta hoặc có Servlet adapter/gateway, dependency ngoài reactive security vẫn có thể cần migration. Không dùng việc “không import `javax.servlet` trực tiếp” để kết luận toàn bộ dependency tree tương thích.
+The snippet above **assumes a separate WebFlux application** with a `SecurityWebFilterChain` and a `GET /api/reports` controller accepting `ROLE_READER`; it cannot run as-is inside the Servlet sample from section 6. In WebFlux, if the app uses Bean Validation/JPA via Jakarta-compatible libraries or has Servlet adapters/gateways, dependencies outside reactive security may still require migration. Do not assume the entire dependency tree is compatible simply because `javax.servlet` is not imported directly.
 
-`WebTestClient.bindToServer()` gửi HTTP thật; `mockUser()` và `mockJwt()` là mock mutator dành cho mock WebFlux server **không** gửi Authentication object xuyên mạng. Khi nâng cấp remote server, cần kiểm chứng bằng credential HTTP thật tương ứng.
+`WebTestClient.bindToServer()` sends real HTTP requests; `mockUser()` and `mockJwt()` are mock mutators for a mock WebFlux server and **do not** transmit `Authentication` objects over the network. When upgrading a remote server, verify using actual HTTP credentials.
 
-## 12. Chẩn đoán lỗi thường gặp
+## 12. Diagnosing common errors
 
-| Hiện tượng | Khả năng nguyên nhân | Điều cần làm |
+| Symptom | Likely cause | What to do |
 | --- | --- | --- |
-| `package javax.servlet does not exist` trong Boot 3 | Source vẫn import Java EE Servlet | Đổi toàn bộ signature custom filter sang `jakarta.servlet` |
-| `method does not override or implement` ở `doFilterInternal` | Subclass nhận `javax.servlet` nhưng superclass yêu cầu `jakarta.servlet` | Đồng bộ kiểu request/response/chain/exception |
-| `ClassCastException` giữa `javax.servlet...` và `jakarta.servlet...` | Có hai thế hệ Servlet API cùng classpath/integration | Nâng thư viện hoặc bỏ adapter sai, không cast |
-| `NoClassDefFoundError: javax/servlet/Filter` | JAR bên thứ ba biên dịch với Servlet cũ | Chọn bản tương thích Jakarta hoặc thay lib |
-| `NoSuchMethodError`/lỗi linkage ở Spring/Security/Test | Trộn version không tương thích giữa Spring Boot, Framework, Security | Dùng BOM, dependency management và kiểm tra dependency tree |
-| MockMvc trả 200 cho request đáng lẽ bị 403 | Mất method security, `@RolesAllowed` sai namespace hoặc chain bị bypass | Test thiếu quyền, kiểm `@EnableMethodSecurity(jsr250Enabled=true)` |
-| MockMvc không chạy custom filter | Filter không còn được đăng ký hoặc test dùng `standaloneSetup` không apply filter | Thử request marker sai, kiểm tra chain thực |
-| POST bị 403 dù có role | Thiếu CSRF chứ không phải authorization | Cung cấp `csrf()` ở mock request và test riêng CSRF |
-| Test dùng `@WithMockUser` pass nhưng HTTP Basic/JWT thật fail | Mock bỏ qua cơ chế xác thực | Bổ sung test đăng nhập/decoder thực |
-| Bean Validation không chạy | Thiếu starter validation hoặc dùng annotation sai thế hệ | Dùng `jakarta.validation`, kiểm dependency và negative test |
-| JPA không nhận Entity | Entity annotation sai thế hệ hoặc provider không tương thích | Dùng `jakarta.persistence`, nâng Hibernate/JPA adapter theo BOM |
-| Hành vi matcher khác sau nâng | Thay `antMatchers` sang `requestMatchers` mà không kiểm path semantics | Test path, HTTP method, trailing slash và servlet mapping |
+| `package javax.servlet does not exist` in Boot 3 | Source still imports Java EE Servlet | Migrate all custom filter signatures to `jakarta.servlet` |
+| `method does not override or implement` on `doFilterInternal` | Subclass uses `javax.servlet` while superclass requires `jakarta.servlet` | Align request/response/chain/exception types |
+| `ClassCastException` between `javax.servlet...` and `jakarta.servlet...` | Two Servlet API generations on the classpath/integration | Upgrade library or remove mismatched adapter, do not cast |
+| `NoClassDefFoundError: javax/servlet/Filter` | Third-party JAR compiled against legacy Servlet | Choose a Jakarta-compatible release or replace the lib |
+| `NoSuchMethodError`/linkage error in Spring/Security/Test | Incompatible versions mixed across Spring Boot, Framework, Security | Use BOM, dependency management, and inspect dependency tree |
+| MockMvc returns 200 for a request that should be 403 | Lost method security, wrong `@RolesAllowed` namespace, or bypassed chain | Add insufficient-permission test, check `@EnableMethodSecurity(jsr250Enabled=true)` |
+| MockMvc skips custom filter | Filter no longer registered or test uses `standaloneSetup` without filters | Test malformed marker header, check real chain |
+| POST gets 403 despite having role | Missing CSRF rather than authorization | Provide `csrf()` in mock request and test CSRF separately |
+| `@WithMockUser` test passes yet real HTTP Basic/JWT fails | Mock bypasses authentication mechanism | Add real login/decoder tests |
+| Bean Validation does not run | Missing validation starter or wrong-generation annotation | Use `jakarta.validation`, check dependencies and negative test |
+| JPA does not recognize Entity | Wrong-generation Entity annotation or incompatible provider | Use `jakarta.persistence`, align Hibernate/JPA adapter via BOM |
+| Different matcher behavior after upgrade | Changed `antMatchers` to `requestMatchers` without checking path semantics | Test paths, HTTP methods, trailing slashes, and servlet mapping |
 
-Không coi một request trả **500** là một test security thành công chỉ vì người dùng không lấy được dữ liệu. Security regression tests nên khẳng định **HTTP decision đúng** (401/403/redirect/200) với tiền điều kiện xác thực và CSRF có kiểm soát.
+Do not count a **500** response as a passing security test merely because the user did not retrieve data. Security regression tests should assert the **correct HTTP decision** (401/403/redirect/200) under controlled authentication and CSRF preconditions.
 
-## 13. Quy trình nâng cấp an toàn cho codebase và CI
+## 13. Safe upgrade workflow for codebase and CI
 
-Hãy nâng cấp theo các giai đoạn có kết quả kiểm chứng rõ:
+Upgrade in stages with clear verification milestones:
 
-1. **Chụp baseline trên phiên bản cũ.** Ghi lại test kết quả anonymous, role đủ/thiếu, CSRF, session và JWT/OAuth2/OIDC flow thật nếu có. Không bắt đầu bằng việc xóa những test đang thất bại.
-2. **Phân loại các import `javax.*`.** Nhóm Servlet, Validation, JPA, Annotation, Transactions (Jakarta EE) riêng với Crypto/SSL/Security Auth/XML/SQL của Java SE.
-3. **Đồng bộ dependency theo thế hệ.** Nâng Spring Boot, Spring Framework, Spring Security, `spring-security-test`, Servlet container và thư viện tích hợp; không đặt nhiều version Spring khác nhau trừ khi có lý do tương thích được xác minh.
-4. **Sửa source chính.** Thay import thuộc Jakarta EE, cập nhật signature custom filter/listener và cấu hình SecurityFilterChain/method security đúng API phiên bản đích.
-5. **Sửa test code.** Tất cả mock `HttpServletRequest`, `FilterChain`, `Cookie`, exception Servlet phải cùng thế hệ `jakarta`; giữ nguyên package test helper Spring.
-6. **Kiểm thử negative paths trước.** Anonymous không được vào route bảo vệ; thiếu role trả 403; thiếu CSRF bị chặn; custom filter vẫn từ chối malformed request. Những ca này phát hiện trường hợp nâng cấp vô tình mở rộng quyền.
-7. **Kiểm chứng authentication thật.** Nếu dùng Basic/JWT/OAuth2/OIDC/SAML2, cho cơ chế tương ứng chạy với fixture được kiểm soát, không chỉ dùng mock principal.
-8. **Kiểm tra môi trường chạy.** Servlet container Jakarta-compatible, Java toolchain, Testcontainers/mock IdP (nếu có), reverse proxy và cookie/header behavior.
-9. **Chạy CI và so sánh baseline.** Giữ JUnit XML/HTML reports, xác định lỗi do namespace, config hay policy; không loại bỏ test vì flakiness khi chưa điều tra.
-10. **Bảo đảm rollback kế hoạch nâng cấp**, không phải chỉ `@Transactional` rollback dữ liệu test: có thể cần lộ trình revert dependency/config và tương thích deployment khi còn service cũ.
+1. **Capture a baseline on the old version.** Record test outcomes for anonymous access, sufficient/insufficient roles, CSRF, sessions, and real JWT/OAuth2/OIDC flows if present. Do not start by deleting failing tests.
+2. **Classify `javax.*` imports.** Separate Servlet, Validation, JPA, Annotations, and Transactions (Jakarta EE) from Java SE Crypto/SSL/Security Auth/XML/SQL.
+3. **Align dependencies by generation.** Upgrade Spring Boot, Spring Framework, Spring Security, `spring-security-test`, the Servlet container, and integration libraries together; do not mix multiple Spring versions unless a verified compatibility reason exists.
+4. **Update main source code.** Replace Jakarta EE imports, update custom filter/listener signatures, and update `SecurityFilterChain`/method security configuration to match the target version API.
+5. **Update test code.** All mock `HttpServletRequest`, `FilterChain`, `Cookie`, and Servlet exception types must use the `jakarta` generation; keep Spring test helper packages as-is.
+6. **Test negative paths first.** Anonymous users cannot reach protected routes; missing roles return 403; missing CSRF is blocked; custom filters still reject malformed requests. These catch upgrades that accidentally widen access.
+7. **Verify real authentication.** If using Basic/JWT/OAuth2/OIDC/SAML2, run the corresponding mechanism against controlled fixtures instead of relying solely on mock principals.
+8. **Verify the runtime environment.** Jakarta-compatible Servlet container, Java toolchain, Testcontainers/mock IdP (if used), reverse proxy, and cookie/header behavior.
+9. **Run CI and compare against baseline.** Retain JUnit XML/HTML reports, determine whether failures come from namespace, config, or policy; never remove tests as "flaky" before investigating.
+10. **Maintain an upgrade rollback plan**, not just `@Transactional` test data rollback: keep a path to revert dependencies/configuration and maintain deployment compatibility while older services still run.
 
-Ví dụ câu lệnh kiểm tra dependency **để người học chạy trong môi trường dự án**, không phải lệnh đã thực thi trong bài viết:
+Example dependency inspection commands **for learners to run in their project environment**, not commands executed within this article:
 
 ```bash
-# Xem thư viện và các version được resolve cho test.
+# View resolved libraries and versions for tests.
 ./gradlew dependencies --configuration testRuntimeClasspath
 
-# Lần theo dependency cũ nếu còn trong classpath.
+# Trace legacy dependencies if still present on the classpath.
 ./gradlew dependencyInsight --dependency javax.servlet --configuration testRuntimeClasspath
 ./gradlew dependencyInsight --dependency jakarta.servlet --configuration testRuntimeClasspath
 
-# Chạy test hiện có và xuất báo cáo JUnit.
+# Run existing tests and generate JUnit reports.
 ./gradlew test
 ```
 
-Trong CI dùng Java toolchain đúng với major release đích (Boot 3 cần Java 17+), đồng thời kiểm tra code ở các module phụ; một adapter cũ trong module ít chạy vẫn có thể kéo `javax.servlet` trở lại runtime.
+In CI, configure the Java toolchain required by the target major release (Boot 3 requires Java 17+), and inspect sub-modules as well; an old adapter in a rarely used module can still pull `javax.servlet` back into runtime.
 
-### Không đổi mã nguồn production chỉ để test pass
+### Do not weaken production code just to make tests pass
 
-Nếu các test MockMvc cũ lỗi vì thay `WebSecurityConfigurerAdapter`, cách sửa đúng không phải đổi mọi endpoint thành `permitAll()`, bỏ CSRF hoặc tắt method security. Hãy xây dựng `SecurityFilterChain` tương đương về chính sách, đổi mock setup theo API mới và giữ các assertion **cả được phép lẫn bị từ chối**.
+If legacy MockMvc tests fail because `WebSecurityConfigurerAdapter` was replaced, the proper fix is not making every endpoint `permitAll()`, disabling CSRF, or turning off method security. Build a policy-equivalent `SecurityFilterChain`, update mock setup to the new API, and keep assertions for **both allowed and denied paths**.
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercises
 
-1. Trong một codebase Boot 2.7/Security 5.x, thống kê `javax.servlet`, `javax.persistence`, `javax.validation`, `javax.annotation.security` và `javax.crypto`. Giải thích vì sao không được thay tất cả cùng lúc.
-2. Chuyển `RequestMarkerFilter` ở mục 4 từ `javax.servlet` sang `jakarta.servlet`, giữ nguyên logic. Kiểm tra toàn bộ các kiểu trong chữ ký method, kể cả `ServletException`.
-3. Tạo Boot 3 app có `SecurityFilterChain` từ mục 6. Gửi request GET có `X-Request-Marker` chứa khoảng trắng và xác minh nhận 400, không phải 200.
-4. Cấu hình `@EnableMethodSecurity(jsr250Enabled=true)` và `jakarta.annotation.security.RolesAllowed`. Viết hai test: user thiếu `ROLE_ADMIN` nhận 403 và admin nhận 200.
-5. Bỏ `jsr250Enabled=true` trong một nhánh thử nghiệm. Quan sát negative test ở mục 7 phát hiện `@RolesAllowed` không còn được thực thi ra sao.
-6. Gọi `POST /api/items` bằng `user("alice")` nhưng thiếu `csrf()`, rồi thêm `csrf()`. Đặt tên test nói rõ danh tính, hành động và quyết định dự kiến.
-7. Tạo hai test cho JWT: một test `with(jwt())` kiểm tra scope, một test gửi JWT ký thật sai issuer qua decoder thật. Nêu vì sao hai bài kiểm thử chứng minh hai điều khác nhau.
-8. Chạy `dependencyInsight` cho các dependency Servlet và giải thích vì sao chỉ thêm `javax.servlet-api` vào Boot 3 không giải quyết được binary incompatibility.
-9. Viết một controller WebFlux và WebTestClient test cho role `READER`. Xác định package Spring không cần đổi, package Jakarta nào có thể vẫn xuất hiện ở tầng validation/persistence.
-10. Lập bảng trước/sau nâng cấp cho anonymous, user, admin, CSRF, JWT sai chữ ký, OAuth2 callback sai state. Mỗi row ghi code HTTP, loại test, fixture và hành vi mong đợi.
+1. In a Boot 2.7/Security 5.x codebase, inventory `javax.servlet`, `javax.persistence`, `javax.validation`, `javax.annotation.security`, and `javax.crypto`. Explain why you must not replace all of them indiscriminately.
+2. Migrate `RequestMarkerFilter` in section 4 from `javax.servlet` to `jakarta.servlet` while keeping its logic intact. Check every type in the method signature, including `ServletException`.
+3. Create a Boot 3 app with the `SecurityFilterChain` from section 6. Send a GET request with `X-Request-Marker` containing spaces and verify you receive 400, not 200.
+4. Configure `@EnableMethodSecurity(jsr250Enabled=true)` and `jakarta.annotation.security.RolesAllowed`. Write two tests: a user lacking `ROLE_ADMIN` receives 403 and an admin receives 200.
+5. Remove `jsr250Enabled=true` on an experimental branch. Observe how the negative test in section 7 detects that `@RolesAllowed` is no longer enforced.
+6. Call `POST /api/items` with `user("alice")` without `csrf()`, then with `csrf()`. Name tests clearly to state identity, action, and expected decision.
+7. Write two JWT tests: one using `with(jwt())` to verify scope, and one sending a real signed JWT with the wrong issuer through the real decoder. Explain why the two tests prove different things.
+8. Run `dependencyInsight` on Servlet dependencies and explain why merely adding `javax.servlet-api` to Boot 3 does not resolve binary incompatibility.
+9. Write a WebFlux controller and a WebTestClient test for role `READER`. Identify which Spring packages need no change and which Jakarta packages might still appear in validation/persistence layers.
+10. Build a pre-/post-upgrade comparison table for anonymous, user, admin, CSRF, invalid-signature JWT, and bad-state OAuth2 callback. For each row record HTTP code, test type, fixture, and expected behavior.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- **Chọn namespace theo nền ứng dụng và dependency đồng bộ:** Boot 2/Framework 5/Security 5 thường đi với `javax.servlet`; Boot 3/Framework 6/Security 6 dùng `jakarta.servlet`.
-- **Không replace toàn bộ `javax.*`.** Nhiều package Java SE như `javax.crypto`, `javax.net.ssl` và `javax.security.auth` phải giữ nguyên.
-- **Custom filter, servlet request và test doubles phải dùng cùng một API Servlet.** `javax.servlet.Filter` và `jakarta.servlet.Filter` không thể được coi là một.
-- **Các helper spring-security-test vẫn ở `org.springframework.security.test...`.** Thay Servlet import không đồng nghĩa phải đổi `@WithMockUser`, `MockMvc` hay `SecurityContextHolder`.
-- **Nâng cấp không chỉ là rename package.** Cần xem `SecurityFilterChain`, `requestMatchers`, `@EnableMethodSecurity`, JSR-250 và behavior filter.
-- **Kiểm thử các đường bị chặn quan trọng hơn việc chỉ thấy 200.** Anonymous, thiếu quyền, thiếu CSRF, header/filter sai và token thật không hợp lệ phải tiếp tục bị từ chối.
-- **Mock principal không thay thế integration test xác thực.** Các helper JWT/OAuth2/OIDC giả lập có phạm vi rõ; muốn đo chữ ký/callback cần cho bộ xác minh thật chạy.
-- **WebFlux không dựa vào Servlet API**, nhưng ứng dụng Reactive vẫn có thể cần Jakarta EE namespace ở validation/JPA hoặc những adapter khác.
-- **Dùng CI để đo tính tương đương về chính sách, không chỉ tình trạng biên dịch.** Những test báo lỗi 401/403, xác thực thật và cấu hình startup là hàng rào bảo vệ sau migration.
+- **Choose the namespace based on the application stack and aligned dependencies:** Boot 2/Framework 5/Security 5 typically use `javax.servlet`; Boot 3/Framework 6/Security 6 use `jakarta.servlet`.
+- **Do not replace all `javax.*` blindly.** Many Java SE packages such as `javax.crypto`, `javax.net.ssl`, and `javax.security.auth` must remain unchanged.
+- **Custom filters, servlet requests, and test doubles must use the same Servlet API.** `javax.servlet.Filter` and `jakarta.servlet.Filter` cannot be treated as the same type.
+- **`spring-security-test` helpers remain in `org.springframework.security.test...`.** Changing Servlet imports does not mean renaming `@WithMockUser`, `MockMvc`, or `SecurityContextHolder`.
+- **Upgrading is more than renaming packages.** Check `SecurityFilterChain`, `requestMatchers`, `@EnableMethodSecurity`, JSR-250, and filter behavior.
+- **Testing denied paths matters more than seeing 200.** Anonymous requests, insufficient roles, missing CSRF, malformed filter headers, and invalid real tokens must remain rejected.
+- **Mock principals do not replace authentication integration tests.** Simulated JWT/OAuth2/OIDC helpers have clear boundaries; to verify signatures or callbacks, run the real verifier.
+- **WebFlux does not rely on the Servlet API**, yet Reactive applications may still need Jakarta EE namespaces in validation/JPA or adapter layers.
+- **Use CI to verify policy equivalence, not just compilation.** Tests asserting 401/403 denials, real authentication, and startup configuration form the safety net after migration.
 
-Trong **SPRING_SECURITY_TESTING**, việc thay `javax` bằng `jakarta` chỉ hoàn tất khi **mã nguồn, dependency, runtime và các phép kiểm thử bảo mật cùng dùng đúng thế hệ API**, và khi chính sách cho phép hoặc từ chối HTTP **vẫn được thực thi đúng như trước nâng cấp**.
+In **SPRING_SECURITY_TESTING**, migrating `javax` to `jakarta` is complete only when **source code, dependencies, runtime, and security tests all use the right API generation**, and HTTP allow/deny policies **continue to be enforced exactly as before the upgrade**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Boot 3.0 Migration Guide — Jakarta EE](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-3.0-Migration-Guide)
 - [Spring Security — Migrate to Spring Security 6](https://docs.spring.io/spring-security/reference/migration/index.html)
 - [Spring Security — Testing Servlet applications](https://docs.spring.io/spring-security/reference/servlet/test/index.html)
 - [Spring Security — Testing WebFlux applications](https://docs.spring.io/spring-security/reference/reactive/test/index.html)
-

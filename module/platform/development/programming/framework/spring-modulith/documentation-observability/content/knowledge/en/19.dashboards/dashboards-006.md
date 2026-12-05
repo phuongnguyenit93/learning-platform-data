@@ -1,53 +1,53 @@
-# Panel lỗi và tỷ lệ lỗi theo module
+# Error and Error Rate Panels by Module
 
-## 1. Mục tiêu của dashboard
+## 1. Dashboard Goals
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, một yêu cầu nghiệp vụ có thể đi qua nhiều application module như **ordering**, **inventory**, **payment** và **notification**. Khi một module gặp exception, đội vận hành cần trả lời nhanh:
+In a Spring Boot application using **Spring Modulith**, a business request can traverse multiple application modules such as **ordering**, **inventory**, **payment**, and **notification**. When a module throws an exception, operations teams need quick answers to:
 
-- Module nào đang phát sinh lỗi?
-- Lỗi tăng bao nhiêu lần mỗi giây?
-- Tỷ lệ lỗi trên tổng số lần gọi module là bao nhiêu phần trăm?
-- Lỗi tập trung ở một loại invocation (bean hay event listener) hay xuất hiện rộng khắp?
-- Lỗi bắt đầu từ thời điểm nào và có liên quan đến đợt triển khai gần nhất không?
+- Which module is generating errors?
+- How many errors per second are occurring?
+- What is the error percentage out of total module calls?
+- Are errors concentrated in one invocation type (`bean` or `event listener`) or spread broadly?
+- When did the errors start, and are they correlated with the latest deployment?
 
-Một dashboard tốt cần cho thấy **số lỗi**, **tổng lưu lượng** và **tỷ lệ lỗi** theo cùng một chiều phân loại. Chỉ hiển thị số exception có thể khiến module có lưu lượng lớn luôn đứng đầu; chỉ hiển thị phần trăm lại dễ làm một lỗi đơn lẻ trên một request trông như sự cố nghiêm trọng.
+A good dashboard should display **error count**, **total traffic**, and **error rate** along the same grouping dimension. Showing only exception counts makes high-traffic modules always appear at the top; showing only percentages makes a single error on a single request look like a severe incident.
 
-Bài này xây dựng các panel Grafana dựa trên **module invocation metrics** do Spring Modulith instrument qua Micrometer. Ví dụ dùng Prometheus làm nguồn dữ liệu, nhưng các nguyên tắc về numerator, denominator và chiều module cũng áp dụng cho hệ thống metrics khác.
+This lesson builds Grafana panels based on **module invocation metrics** instrumented by Spring Modulith via Micrometer. Examples use Prometheus as the data source, though the principles regarding numerator, denominator, and the module dimension apply to other metrics systems as well.
 
-> **Phạm vi:** dashboard đo lỗi của các lời gọi application module đã được instrument. Nó không tự động đại diện cho mọi lỗi trong ứng dụng, mọi HTTP response 5xx hoặc mọi event publication thất bại. Những loại lỗi đó cần panel và nguồn dữ liệu riêng.
+> **Scope:** the dashboard measures errors on instrumented application module calls. It does not automatically represent every error in the application, every HTTP 5xx response, or every failed event publication. Those failure types require dedicated panels and data sources.
 
-## 2. Nguồn dữ liệu: module invocation observation
+## 2. Data Source: Module Invocation Observation
 
-### 2.1. Spring Modulith instrument điểm vào module
+### 2.1. Spring Modulith Instruments Module Entry Points
 
-Khi bật observability, Spring Modulith trang trí các Spring component thuộc API của application module bằng interceptor. Lời gọi đi qua điểm vào module tạo một **Micrometer Observation** có tên mặc định:
+When observability is enabled, Spring Modulith decorates Spring components belonging to an application module's API with an interceptor. A call crossing a module entry point creates a **Micrometer Observation** with the default name:
 
 ```text
 module.invocations
 ```
 
-Tên này được khai báo bởi `ModulithContext.DEFAULT_CONVENTION_NAME`. Observation cung cấp metadata về module và invocation, sau đó Micrometer Observation handlers có thể chuyển metadata thành spans và metrics.
+This name is declared by `ModulithContext.DEFAULT_CONVENTION_NAME`. The observation supplies metadata about the module and invocation, and Micrometer Observation handlers can then turn that metadata into spans and metrics.
 
-Các low-cardinality keys mặc định của module invocation:
+Default low-cardinality keys for module invocations:
 
-| Key trong Observation | Giá trị minh họa | Ý nghĩa |
+| Observation Key | Illustrative Value | Meaning |
 | --- | --- | --- |
-| `module.identifier` | `inventory` | Identifier kỹ thuật của application module |
-| `module.name` | `Inventory` | Tên hiển thị của module |
-| `module.invocation-type` | `bean` hoặc `event listener` | Kiểu điểm vào module |
+| `module.identifier` | `inventory` | Technical identifier of the application module |
+| `module.name` | `Inventory` | Display name of the module |
+| `module.invocation-type` | `bean` or `event listener` | Type of module entry point |
 
-`module.method` là high-cardinality key. Key này hữu ích khi xem span/traces, nhưng **không được đưa vào metric tags mặc định**. Vì vậy dashboard tổng hợp theo module; khi cần tìm method cụ thể, hãy drill down sang trace.
+`module.method` is a high-cardinality key. This key is useful when inspecting spans/traces, but **is not included in default metric tags**. Therefore, the dashboard aggregates by module; when you need to find a specific method, drill down to traces.
 
-### 2.2. Micrometer tạo Timer và error tag
+### 2.2. Micrometer Creates a Timer and the `error` Tag
 
-Spring Boot tự đăng ký `DefaultMeterObservationHandler` trên `ObservationRegistry`. Handler này tạo một **Timer** khi observation kết thúc:
+Spring Boot automatically registers `DefaultMeterObservationHandler` on `ObservationRegistry`. This handler creates a **Timer** when an observation finishes:
 
-- Timer có tên observation, ở đây là `module.invocations`.
-- Timer mang tất cả low-cardinality key-values của observation.
-- Timer có thêm tag `error`: tên class exception nếu observation ghi nhận lỗi, hoặc giá trị `none` nếu không có lỗi.
-- High-cardinality keys như `module.method` không trở thành metric tags.
+- The Timer takes the observation name, here `module.invocations`.
+- The Timer carries all low-cardinality key-values of the observation.
+- The Timer adds an `error` tag: the exception class name if the observation recorded an error, or `none` if there was no error.
+- High-cardinality keys such as `module.method` do not become metric tags.
 
-Do đó, một tập series minh họa có thể trông như:
+Thus, an illustrative set of series might look like:
 
 ```text
 module.invocations{
@@ -65,42 +65,42 @@ module.invocations{
 }
 ```
 
-Tên label ở trên được trình bày để dễ đọc. Prometheus registry chuẩn hóa tên metric và tag keys; khi scrape thường thấy `module_identifier`, `module_name`, `module_invocation_type`. Giá trị `error` là tên class exception theo convention của Micrometer; ví dụ dùng simple class name để minh họa. Hãy xác minh cả key lẫn value bằng output thực tế của `/actuator/prometheus` trước khi lưu query vào dashboard.
+The label names above are shown for readability. The Prometheus registry normalizes metric names and tag keys; when scraped, you typically see `module_identifier`, `module_name`, and `module_invocation_type`. The `error` value is the exception class name following Micrometer's convention; the example uses the simple class name for illustration. Verify both keys and values against actual `/actuator/prometheus` output before saving queries into a dashboard.
 
-**Điều kiện để lỗi được tính:** exception phải được ghi nhận vào Observation. Lỗi thoát khỏi lời gọi được instrument thường được Observation ghi lại; nếu code bắt exception rồi xử lý như kết quả bình thường, metric có thể không mang tag lỗi. Hãy kiểm tra semantics xử lý exception của chính module.
+**Condition for an error to be counted:** the exception must be recorded on the Observation. Errors escaping an instrumented invocation are typically recorded by the Observation; if code catches an exception and handles it as a normal result, the metric may not carry an error tag. Verify your module's own exception-handling semantics.
 
-### 2.3. Prometheus biểu diễn Timer như thế nào?
+### 2.3. How Does Prometheus Represent the Timer?
 
-Với Prometheus registry của Micrometer, Timer `module.invocations` thường tạo các time series:
+With Micrometer's Prometheus registry, the `module.invocations` Timer typically produces these time series:
 
-| Series | Ý nghĩa |
+| Series | Meaning |
 | --- | --- |
-| `module_invocations_seconds_count` | Tổng số lần invocation đã kết thúc |
-| `module_invocations_seconds_sum` | Tổng thời gian của các invocation, tính bằng giây |
-| `module_invocations_seconds_max` | Thời gian lớn nhất trong cửa sổ cấu hình |
-| `module_invocations_seconds_bucket` | Chỉ xuất hiện khi bật percentile histogram |
+| `module_invocations_seconds_count` | Total number of completed invocations |
+| `module_invocations_seconds_sum` | Total duration of invocations, in seconds |
+| `module_invocations_seconds_max` | Maximum duration within the configured window |
+| `module_invocations_seconds_bucket` | Appears only when percentile histograms are enabled |
 
-Dashboard lỗi sử dụng `_seconds_count`: đây là tổng số invocation đã hoàn tất, được chia theo các labels như module và `error`. Nó cho phép tính throughput, error rate và tổng số lỗi bằng `rate()` hoặc `increase()`.
+The error dashboard uses `_seconds_count`: this is the total number of completed invocations, broken down by labels such as module and `error`. It lets you calculate throughput, error rate, and total error counts using `rate()` or `increase()`.
 
-## 3. Phân biệt module invocation errors với các lỗi khác
+## 3. Distinguishing Module Invocation Errors from Other Errors
 
-Không nên gộp mọi loại lỗi thành một panel rồi gọi chung là “module error”. Các tín hiệu có ý nghĩa khác nhau:
+Do not lump every error category into one panel and call it "module error". Different signals have distinct meanings:
 
-| Nguồn | Đo lường | Không thể tự kết luận |
+| Source | Measures | Cannot Conclude on Its Own |
 | --- | --- | --- |
-| `module.invocations` Timer | Lỗi thoát khỏi invocation đã được Spring Modulith instrument tại ranh giới module | Mọi exception bên trong private method hoặc mọi lỗi ứng dụng |
-| `module.events.published` | Số event được công bố, có thể phân nhóm theo event type và module | Listener đã xử lý thành công hay thất bại |
-| Event Publication Registry | Trạng thái publication/listener như đang chờ, đang xử lý, hoàn tất hoặc lỗi theo cơ chế registry | Trace của một request đã được export |
-| `http.server.requests` | Metrics của request HTTP, bao gồm status/outcome theo instrumentation | Module nào bên trong request đã gây lỗi |
-| Traces/spans | Đường đi của một lần thực thi và exception gắn với span | Tổng tỷ lệ lỗi của toàn hệ thống nếu trace bị sampling |
+| `module.invocations` Timer | Errors escaping invocations instrumented by Spring Modulith at module boundaries | Every exception inside private methods or every application error |
+| `module.events.published` | Number of events published, groupable by event type and module | Whether listeners succeeded or failed |
+| Event Publication Registry | Publication/listener state such as pending, processing, completed, or failed per registry mechanism | Whether a request trace was exported |
+| `http.server.requests` | HTTP request metrics, including status/outcome per instrumentation | Which internal module in the request caused the error |
+| Traces/spans | Execution path of a single call and exceptions attached to spans | System-wide error rate if traces are sampled |
 
-Ví dụ: `ordering` công bố `OrderPlaced`, listener ở `inventory` ném exception. Counter `module.events.published` vẫn có thể tăng vì event đã được công bố. Để biết listener publication có thất bại hay không, hãy kiểm tra Event Publication Registry. Panel `module.invocations` chỉ tính lỗi của invocation đã được instrument và ghi nhận exception.
+For example: `ordering` publishes `OrderPlaced`, and a listener in `inventory` throws an exception. The `module.events.published` counter can still increment because the event was published. To find out whether the listener publication failed, inspect the Event Publication Registry. The `module.invocations` panel only counts errors of invocations that were instrumented and recorded an exception.
 
-## 4. Bật module metrics và Prometheus endpoint
+## 4. Enabling Module Metrics and the Prometheus Endpoint
 
 ### 4.1. Dependencies
 
-Cách thuận tiện để bật Spring Modulith actuator và observability là Insight starter:
+A convenient way to enable Spring Modulith Actuator and observability is the Insight starter:
 
 ```kotlin
 dependencies {
@@ -109,13 +109,13 @@ dependencies {
 }
 ```
 
-`spring-modulith-starter-insight` bao gồm hỗ trợ actuator và observability của Spring Modulith cùng phần actuator cần thiết của Spring Boot. `micrometer-registry-prometheus` thêm registry để Prometheus scrape metrics. Dùng BOM/dependency management tương thích với phiên bản Spring Boot và Spring Modulith của dự án; không tự ghim version ví dụ nếu dự án đã quản lý qua BOM.
+`spring-modulith-starter-insight` includes Spring Modulith's actuator and observability support along with the required Spring Boot actuator parts. `micrometer-registry-prometheus` adds the registry so Prometheus can scrape metrics. Use a BOM/dependency management compatible with your project's Spring Boot and Spring Modulith versions; do not pin example versions manually if the project already manages them via a BOM.
 
-Nếu ứng dụng đã dùng `spring-modulith-observability-core` và `spring-modulith-actuator` riêng, không cần thêm Insight starter trùng lặp.
+If the application already uses `spring-modulith-observability-core` and `spring-modulith-actuator` separately, do not add a duplicate Insight starter.
 
-### 4.2. Expose endpoint
+### 4.2. Exposing Endpoints
 
-Ví dụ `application.yml` cho môi trường monitoring:
+Example `application.yml` for a monitoring environment:
 
 ```yaml
 management:
@@ -125,17 +125,17 @@ management:
         include: health,metrics,prometheus,modulith
 ```
 
-Endpoint quan trọng:
+Key endpoints:
 
-- `/actuator/prometheus`: định dạng scrape cho Prometheus.
-- `/actuator/metrics`: kiểm tra meter names và tags trong registry của instance.
-- `/actuator/modulith`: xem cấu trúc application module và dependency.
+- `/actuator/prometheus`: scrape format for Prometheus.
+- `/actuator/metrics`: inspect meter names and tags in the instance's registry.
+- `/actuator/modulith`: view application module structure and dependencies.
 
-Chỉ expose endpoint quản trị qua mạng nội bộ hoặc lớp bảo vệ phù hợp. Không mở toàn bộ Actuator endpoints ra Internet công khai.
+Only expose management endpoints over an internal network or behind appropriate protection. Do not expose all Actuator endpoints to the public Internet.
 
-### 4.3. Prometheus scrape
+### 4.3. Prometheus Scraping
 
-Một `scrape_config` tối giản:
+A minimal `scrape_config`:
 
 ```yaml
 scrape_configs:
@@ -147,39 +147,39 @@ scrape_configs:
           - app-host-2:8080
 ```
 
-Nếu chạy Kubernetes, thường dùng service discovery thay vì khai báo static targets. Điều quan trọng là mỗi instance được scrape riêng; Prometheus sẽ gắn labels như `job` và `instance` để phân biệt chúng.
+In Kubernetes, service discovery is normally used instead of static target declarations. What matters is that each instance is scraped individually; Prometheus attaches labels such as `job` and `instance` to distinguish them.
 
-## 5. Kiểm tra metric trước khi tạo dashboard
+## 5. Verifying Metrics Before Creating the Dashboard
 
-Đừng viết PromQL dựa trên tên metric đoán từ code. Hãy kiểm tra registry thực tế sau khi ứng dụng đã chạy một vài module invocation.
+Do not write PromQL based on metric names guessed from code. Inspect the real registry after the application has executed a few module invocations.
 
-### 5.1. Liệt kê meter names
+### 5.1. Listing Meter Names
 
 ```bash
 curl -sS http://localhost:8080/actuator/metrics
 ```
 
-Tìm `module.invocations`, sau đó xem meter:
+Find `module.invocations`, then inspect the meter:
 
 ```bash
 curl -sS http://localhost:8080/actuator/metrics/module.invocations
 ```
 
-Response Actuator có `measurements` và `availableTags`. Kiểm tra các tags như `module.identifier`, `module.name`, `module.invocation-type` và `error`. Có thể drill down bằng query parameters:
+The Actuator response contains `measurements` and `availableTags`. Inspect tags such as `module.identifier`, `module.name`, `module.invocation-type`, and `error`. You can drill down with query parameters:
 
 ```bash
 curl -G http://localhost:8080/actuator/metrics/module.invocations --data-urlencode "tag=module.identifier:inventory" --data-urlencode "tag=error:none"
 ```
 
-Tên tag trong `/actuator/metrics` dùng theo Meter ID của Micrometer, có dấu chấm như `module.identifier`. Đừng thay bằng dạng Prometheus `module_identifier` khi truy vấn endpoint này.
+Tag names in `/actuator/metrics` follow Micrometer's Meter ID, with dots such as `module.identifier`. Do not substitute Prometheus's `module_identifier` form when querying this endpoint.
 
-### 5.2. Xem series Prometheus
+### 5.2. Inspecting Prometheus Series
 
 ```bash
 curl -sS http://localhost:8080/actuator/prometheus | grep '^module_invocations_seconds_count'
 ```
 
-Một dòng minh họa:
+An illustrative line:
 
 ```text
 module_invocations_seconds_count{
@@ -192,21 +192,21 @@ module_invocations_seconds_count{
 } 125
 ```
 
-Tên label và các label hạ tầng trong ví dụ chỉ minh họa. Output thực tế phụ thuộc phiên bản Micrometer, Prometheus registry và common tags của ứng dụng. Nếu không thấy series:
+Label names and infrastructure labels in the example are illustrative only. Actual output depends on the Micrometer version, Prometheus registry, and application common tags. If you do not see any series:
 
-1. Gọi một API bean thuộc module đã được expose.
-2. Kiểm tra observability dependency và module detection.
-3. Xác nhận ObservationRegistry có meter handler.
-4. Xem `/actuator/metrics/module.invocations` trước khi kiểm tra Prometheus.
-5. Kiểm tra exception có thoát khỏi invocation và được Observation ghi nhận hay không.
+1. Call an exposed API bean belonging to a module.
+2. Check observability dependencies and module detection.
+3. Confirm `ObservationRegistry` has a meter handler.
+4. Check `/actuator/metrics/module.invocations` before checking Prometheus.
+5. Check whether exceptions actually escape the invocation and get recorded by the Observation.
 
-## 6. Các panel chính trong Grafana
+## 6. Core Panels in Grafana
 
-Nên đặt các panel theo thứ tự: **lưu lượng tổng**, **lỗi tuyệt đối**, **tỷ lệ lỗi**, sau đó mới đến top modules. Người xem sẽ hiểu tỷ lệ phần trăm trong bối cảnh số lần gọi.
+Order panels as: **total traffic**, **absolute errors**, **error rate**, and then top modules. Viewers will then understand percentages in the context of call volume.
 
-### 6.1. Panel A — Invocation throughput theo module
+### 6.1. Panel A — Invocation Throughput by Module
 
-**Mục đích:** cho biết mỗi module đang xử lý bao nhiêu invocation mỗi giây.
+**Purpose:** shows how many invocations per second each module is handling.
 
 ```promql
 sum by (module_identifier) (
@@ -214,18 +214,18 @@ sum by (module_identifier) (
 )
 ```
 
-| Cấu hình | Giá trị gợi ý |
+| Setting | Suggested Value |
 | --- | --- |
 | Visualization | Time series |
 | Unit | calls/sec |
 | Legend | `{{module_identifier}}` |
-| Window | 5 phút |
+| Window | 5 minutes |
 
-Panel này là **denominator** cho error ratio. Khi module có lưu lượng rất thấp, phần trăm lỗi có thể dao động mạnh.
+This panel serves as the **denominator** for the error ratio. When a module has very low traffic, the error percentage can swing wildly.
 
-### 6.2. Panel B — Số lỗi theo module (errors/sec)
+### 6.2. Panel B — Errors by Module (errors/sec)
 
-**Mục đích:** đo tốc độ phát sinh invocation errors.
+**Purpose:** measures the rate at which invocation errors occur.
 
 ```promql
 sum by (module_identifier) (
@@ -238,16 +238,16 @@ sum by (module_identifier) (
 )
 ```
 
-Điều kiện `error=~".+"` chỉ chọn label error có giá trị; `error!="none"` loại các invocation không lỗi. Kết quả là số lỗi mỗi giây, đã cộng qua các instance.
+The `error=~".+"` condition selects only non-empty `error` labels; `error!="none"` excludes non-error invocations. The result is errors per second, summed across instances.
 
-| Cấu hình | Giá trị gợi ý |
+| Setting | Suggested Value |
 | --- | --- |
-| Visualization | Time series hoặc bar gauge |
+| Visualization | Time series or bar gauge |
 | Unit | errors/sec |
 | Legend | `{{module_identifier}}` |
-| Reduce | Không cộng thêm theo instance ở Grafana nếu PromQL đã `sum by` |
+| Reduce | Do not aggregate again by instance in Grafana if PromQL already uses `sum by` |
 
-Nếu muốn xem **số lỗi trong 1 giờ** thay vì tốc độ:
+If you want to view **error count over 1 hour** instead of a rate:
 
 ```promql
 sum by (module_identifier) (
@@ -260,11 +260,11 @@ sum by (module_identifier) (
 )
 ```
 
-`rate()` phù hợp time series và alert theo tốc độ. `increase()` phù hợp thống kê số lần tăng trong một cửa sổ thời gian; cả hai đều xử lý counter reset tốt hơn phép trừ hai giá trị counter thô.
+`rate()` is suited for time series and rate-based alerts. `increase()` is suited for counting increases over a time window; both handle counter resets much better than subtracting two raw counter values.
 
-### 6.3. Panel C — Tỷ lệ lỗi theo module (%)
+### 6.3. Panel C — Error Rate by Module (%)
 
-**Mục đích:** so sánh mức độ lỗi giữa các module có lưu lượng khác nhau.
+**Purpose:** compares error severity across modules with different traffic levels.
 
 ```promql
 100 *
@@ -282,7 +282,7 @@ sum by (module_identifier) (
 )
 ```
 
-Công thức:
+Formula:
 
 \[
 \text{Error rate (\%)} =
@@ -291,21 +291,21 @@ Công thức:
 \times 100
 \]
 
-Numerator và denominator dùng cùng metric, cùng cửa sổ 5 phút và cùng nhóm `module_identifier`. Phép `sum by` loại chiều `instance` để tổng hợp toàn bộ replicas của cùng module.
+Both numerator and denominator use the same metric, the same 5-minute window, and the same `module_identifier` grouping. `sum by` drops the `instance` dimension to aggregate across all replicas of the same module.
 
-| Cấu hình | Giá trị gợi ý |
+| Setting | Suggested Value |
 | --- | --- |
-| Visualization | Time series hoặc bar gauge |
+| Visualization | Time series or bar gauge |
 | Unit | Percent (0–100) |
 | Legend | `{{module_identifier}}` |
-| Decimals | 1 hoặc 2 |
-| Window | 5 phút; có thể cung cấp lựa chọn 15 phút |
+| Decimals | 1 or 2 |
+| Window | 5 minutes; optionally offer a 15-minute option |
 
-Nếu module không có invocation trong cửa sổ, denominator bằng 0 và tỷ lệ không xác định (Prometheus có thể trả `NaN`, Grafana có thể hiển thị `No data` tùy cấu hình). Đừng thay giá trị này thành 0%; không có traffic không đồng nghĩa module đang khỏe.
+If a module has no invocations in the window, the denominator is 0 and the ratio is undefined (Prometheus may return `NaN`, and Grafana may display `No data` depending on configuration). Do not replace this value with 0%; having no traffic does not mean the module is healthy.
 
-### 6.4. Panel D — Top 5 module theo error rate
+### 6.4. Panel D — Top 5 Modules by Error Rate
 
-**Mục đích:** nhanh chóng tìm module có tỷ lệ lỗi cao nhất.
+**Purpose:** quickly identifies the modules with the highest error rates.
 
 ```promql
 topk(
@@ -326,11 +326,11 @@ topk(
 )
 ```
 
-Top 5 chỉ xếp hạng các series có dữ liệu. Với lưu lượng rất thấp, một lỗi trên một invocation có thể tạo 100%; vì thế nên đọc cùng panel throughput hoặc đặt điều kiện lưu lượng tối thiểu cho cảnh báo.
+Top 5 ranks only series that have data. At very low traffic, one error out of one invocation yields 100%; therefore read it alongside the throughput panel or enforce a minimum traffic condition for alerts.
 
-### 6.5. Panel E — Phân tách lỗi theo invocation type
+### 6.5. Panel E — Splitting Errors by Invocation Type
 
-Spring Modulith phân loại invocation thành `bean` và `event listener`. Nếu cần xem lỗi đến từ kiểu tương tác nào:
+Spring Modulith classifies invocations as `bean` or `event listener`. When you need to see which interaction type errors come from:
 
 ```promql
 sum by (module_identifier, module_invocation_type) (
@@ -343,11 +343,11 @@ sum by (module_identifier, module_invocation_type) (
 )
 ```
 
-Panel này giúp nhận ra module lỗi chủ yếu ở lời gọi bean đồng bộ hay event listener. Giá trị label thực tế cần xác nhận trong `/actuator/prometheus`; tên key có thể được chuẩn hóa thành `module_invocation_type`.
+This panel helps reveal whether a module is failing mostly in synchronous bean calls or event listeners. Actual label values should be confirmed in `/actuator/prometheus`; the key name may be normalized to `module_invocation_type`.
 
-### 6.6. Panel F — Phân loại exception
+### 6.6. Panel F — Error Breakdown by Exception Class
 
-Để điều tra sâu hơn, có thể nhóm lỗi theo exception class:
+For deeper investigation, you can group errors by exception class:
 
 ```promql
 sum by (module_identifier, error) (
@@ -360,13 +360,13 @@ sum by (module_identifier, error) (
 )
 ```
 
-Panel này chỉ nên dùng để drill down. Exception class có thể tạo thêm series; không nhóm theo exception message, stack trace, request ID hoặc dữ liệu động. Nếu dashboard tổng quan bị quá nhiều series, giữ panel theo module và chuyển phân tích exception sang logs/traces.
+This panel should only be used for drill-down. Exception classes can add extra series; never group by exception message, stack trace, request ID, or dynamic data. If an overview dashboard generates too many series, keep panels grouped by module and move exception analysis to logs/traces.
 
-## 7. Cấu hình latency panel bổ trợ
+## 7. Configuring a Complementary Latency Panel
 
-Panel lỗi cho biết invocation thất bại, nhưng không cho biết module nào đang chậm dần trước khi lỗi xuất hiện. Có thể bật histogram cho Timer `module.invocations` để tính p95/p99 bằng Prometheus.
+Error panels show failed invocations, but do not show which module is slowing down before errors start appearing. You can enable histograms for the `module.invocations` Timer to calculate p95/p99 in Prometheus.
 
-Ví dụ:
+Example:
 
 ```yaml
 management:
@@ -376,7 +376,7 @@ management:
         "module.invocations": true
 ```
 
-Sau khi bật histogram, Prometheus registry có thể xuất series `_seconds_bucket`. Query p95 theo module:
+After enabling histograms, the Prometheus registry can export `_seconds_bucket` series. Query p95 by module:
 
 ```promql
 histogram_quantile(
@@ -387,22 +387,22 @@ histogram_quantile(
 )
 ```
 
-Đây là p95 xấp xỉ từ histogram buckets. Cần xác nhận series `_seconds_bucket` xuất hiện sau khi cấu hình và chọn bucket/SLO phù hợp với thời gian xử lý thực tế. Histogram làm tăng số time series; chỉ bật khi dashboard latency thực sự cần.
+This is an approximate p95 from histogram buckets. Verify that `_seconds_bucket` series appear after configuration and choose buckets/SLOs matching real processing times. Histograms increase the number of time series; enable them only when a latency dashboard genuinely needs them.
 
-## 8. Biến lọc và bố cục dashboard
+## 8. Filter Variables and Dashboard Layout
 
-### 8.1. Các biến nên có
+### 8.1. Recommended Variables
 
-| Variable | Nguồn | Mục đích |
+| Variable | Source | Purpose |
 | --- | --- | --- |
-| `job` | Label scrape của Prometheus | Chọn application/job |
-| `environment` | Common tag nếu ứng dụng đã gắn | Chọn dev, staging hoặc prod |
-| `module_identifier` | Label của module invocation | Chọn một hoặc nhiều module |
-| `module_invocation_type` | Label invocation type | Chọn bean hoặc event listener |
+| `job` | Prometheus scrape label | Select application/job |
+| `environment` | Common tag if attached by application | Select `dev`, `staging`, or `prod` |
+| `module_identifier` | Module invocation label | Select one or multiple modules |
+| `module_invocation_type` | Invocation type label | Select `bean` or `event listener` |
 
-Không tự tạo variable từ label chưa tồn tại. Trước tiên xác minh labels trong Prometheus, sau đó mới cấu hình Grafana variable query.
+Do not create variables from labels that do not exist. Verify labels in Prometheus first, then configure Grafana variable queries.
 
-Nếu dùng filter `job` hoặc `environment`, hãy áp dụng **cùng selector** cho numerator và denominator. Ví dụ:
+When using `job` or `environment` filters, apply the **same selector** to both numerator and denominator. For example:
 
 ```promql
 sum by (module_identifier) (
@@ -417,9 +417,9 @@ sum by (module_identifier) (
 )
 ```
 
-Nếu `environment` không được gắn làm common tag, bỏ selector này. Filter chỉ có trong numerator sẽ làm tỷ lệ bị sai.
+If `environment` is not attached as a common tag, omit that selector. Putting a filter only in the numerator will produce an inaccurate ratio.
 
-### 8.2. Bố cục đề xuất
+### 8.2. Recommended Layout
 
 ```text
 ┌──────────────────────────────────────────────────────────────┐
@@ -435,26 +435,26 @@ Nếu `environment` không được gắn làm common tag, bỏ selector này. F
 └──────────────────────────────────────────────────────────────┘
 ```
 
-Panel tỷ lệ lỗi nên rộng nhất vì đây là chỉ số tổng quan chính. Throughput và errors/sec cung cấp bối cảnh để tránh diễn giải sai tỷ lệ.
+The error rate panel should be widest since it is the primary overview indicator. Throughput and errors/sec provide context to prevent misinterpreting percentages.
 
-## 9. Đặt ngưỡng và cảnh báo
+## 9. Setting Thresholds and Alerts
 
-Ngưỡng cảnh báo phụ thuộc SLO và lưu lượng của hệ thống. Một cấu hình khởi đầu có thể:
+Alert thresholds depend on your system's SLOs and traffic. A starting configuration might look like:
 
-| Mức | Điều kiện minh họa | Phản ứng |
+| Level | Illustrative Condition | Response |
 | --- | --- | --- |
-| Theo dõi | Error rate vượt ngưỡng cảnh báo trong cửa sổ 5 phút | Hiển thị trên dashboard, kiểm tra module liên quan |
-| Warning | Error rate tăng liên tục và throughput đủ lớn | Gửi thông báo cho nhóm sở hữu module |
-| Critical | Error rate cao kéo dài, số lỗi tuyệt đối tăng và ảnh hưởng SLO | Kích hoạt quy trình incident |
+| Watch | Error rate exceeds warning threshold in a 5-minute window | Highlight on dashboard, inspect related module |
+| Warning | Error rate climbs continuously with sufficient throughput | Notify the team owning the module |
+| Critical | Sustained high error rate, rising absolute error count, and SLO impact | Trigger incident process |
 
-Không đặt cảnh báo chỉ dựa vào phần trăm nếu module ít traffic. Kết hợp:
+Do not alert on percentage alone if a module has low traffic. Combine:
 
-1. **Error ratio:** phần trăm invocation lỗi.
-2. **Error throughput:** lỗi mỗi giây hoặc số lỗi trong cửa sổ.
-3. **Minimum traffic:** chỉ đánh giá tỷ lệ khi có đủ invocation.
-4. **Duration:** yêu cầu điều kiện kéo dài một khoảng thời gian để giảm false positive.
+1. **Error ratio:** percentage of failed invocations.
+2. **Error throughput:** errors per second or error count in the window.
+3. **Minimum traffic:** evaluate the ratio only when enough invocations exist.
+4. **Duration:** require the condition to persist for a time period to reduce false positives.
 
-Ví dụ rule logic:
+Example rule logic:
 
 ```text
 error_rate_percent > configured_threshold
@@ -462,119 +462,119 @@ AND total_invocations_per_second > minimum_traffic
 FOR 10m
 ```
 
-Các giá trị threshold và minimum traffic phải lấy từ SLO, baseline và lưu lượng thực tế của ứng dụng; không dùng số ví dụ như một chuẩn production chung.
+Threshold and minimum traffic values must come from your SLOs, baselines, and actual application traffic; do not treat example numbers as a universal production standard.
 
-## 10. Đọc dashboard trong một tình huống thực tế
+## 10. Reading the Dashboard in a Realistic Scenario
 
-Giả sử dashboard hiển thị:
+Suppose the dashboard shows:
 
-| Module | Invocation/s | Error/s | Error rate |
+| Module | Invocations/s | Errors/s | Error rate |
 | --- | ---: | ---: | ---: |
 | `ordering` | 120 | 0.2 | 0.17% |
 | `inventory` | 80 | 4 | 5.0% |
 | `payment` | 15 | 0.1 | 0.67% |
 | `notification` | 2 | 0.2 | 10.0% |
 
-`notification` có tỷ lệ lỗi cao nhất, nhưng lưu lượng rất thấp. `inventory` có tỷ lệ thấp hơn nhưng số lỗi tuyệt đối và tốc độ lỗi cao hơn đáng kể. Đội vận hành nên ưu tiên điều tra inventory trước, đồng thời kiểm tra notification vì tỷ lệ của module này cũng đáng chú ý.
+`notification` has the highest error rate, but very low traffic. `inventory` has a lower percentage yet a substantially higher absolute error count and error rate velocity. Operations should prioritize investigating `inventory` first while also checking `notification` since its percentage is notable.
 
-Quy trình drill down:
+Drill-down workflow:
 
-1. Chọn `inventory` trên panel error rate.
-2. Xem panel error/s để xác định lỗi tăng đột ngột hay kéo dài.
-3. Lọc theo `module_invocation_type` để biết lỗi tập trung ở bean hay event listener.
-4. Chuyển sang panel exception class để xác định nhóm exception.
-5. Mở trace mẫu đã được sample để xem method và dependency liên quan.
-6. Đối chiếu logs theo `traceId`/`spanId`, rồi kiểm tra Event Publication Registry nếu lỗi liên quan listener publication.
+1. Select `inventory` on the error rate panel.
+2. Inspect the errors/s panel to see whether errors spiked suddenly or persisted.
+3. Filter by `module_invocation_type` to see whether errors concentrate in beans or event listeners.
+4. Switch to the exception class panel to identify the exception group.
+5. Open sampled traces to inspect the involved method and dependencies.
+6. Correlate logs by `traceId`/`spanId`, then check the Event Publication Registry if the error involves listener publication.
 
-Dashboard chỉ cho thấy **xu hướng tổng hợp**. Logs và traces cung cấp ngữ cảnh của từng lần thực thi; publication registry giúp kiểm tra vòng đời event.
+The dashboard shows only **aggregated trends**. Logs and traces supply the context of individual executions; the publication registry helps inspect the event lifecycle.
 
-## 11. Cardinality và độ tin cậy của số liệu
+## 11. Cardinality and Metric Reliability
 
-Các dimension mặc định của module observation được thiết kế ở mức low cardinality: identifier, name và invocation type. Tuy vậy, dashboard có thể tăng series nếu thêm common tags hoặc custom convention.
+Default module observation dimensions are designed to stay low-cardinality: identifier, name, and invocation type. However, a dashboard can grow series if common tags or custom conventions are added.
 
-Thực hành nên theo:
+Recommended practices:
 
-- Dùng `module_identifier` làm chiều group chính vì ổn định và ngắn gọn.
-- Chỉ thêm `environment`, `region`, `cluster` hoặc `instance` nếu có nhu cầu vận hành.
-- Không thêm `orderId`, `customerId`, request ID, exception message hoặc stack trace làm metric labels.
-- Không group dashboard tổng quan theo `module.method`; key này là high-cardinality metadata để điều tra trong traces.
-- Khi dùng exception class trong tag `error`, chỉ drill down ở panel phụ nếu số class thực tế được kiểm soát.
-- Nếu custom `ModulithObservationConvention`, giữ lại module identifier và các tags cần cho dashboard hoặc cập nhật đồng bộ query.
+- Use `module_identifier` as the primary grouping dimension because it is stable and concise.
+- Add `environment`, `region`, `cluster`, or `instance` only when operationally needed.
+- Never add `orderId`, `customerId`, request ID, exception message, or stack trace as metric labels.
+- Do not group overview dashboards by `module.method`; that key is high-cardinality metadata for investigating in traces.
+- When using exception classes in the `error` tag, drill down only in a secondary panel if the actual number of classes is controlled.
+- If customizing `ModulithObservationConvention`, preserve `module.identifier` and tags required by dashboards, or update queries in sync.
 
-Một thay đổi tên module/identifier hoặc convention có thể khiến series mới xuất hiện và dashboard cũ không còn dữ liệu. Khi refactor module, cần kiểm tra dashboard variables, alert rules và recording rules.
+Changing a module name/identifier or convention can cause new series to appear and old dashboards to go blank. When refactoring modules, review dashboard variables, alert rules, and recording rules.
 
-## 12. Chẩn đoán khi panel không có dữ liệu
+## 12. Diagnosing Panels with No Data
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không có `module_invocations_seconds_count` | Chưa có invocation, observability core chưa chạy hoặc meter handler không có | Kiểm tra Insight starter, `/actuator/metrics/module.invocations` và gọi API module |
-| Có timer nhưng không có tag `error` | Registry/version/handler khác cấu hình kỳ vọng hoặc output đang xem không đầy đủ | Kiểm tra `/actuator/metrics` và một dòng scrape hoàn chỉnh |
-| Tất cả invocation đều có `error="none"` dù ứng dụng có lỗi | Exception được catch/handled bên trong method hoặc lỗi không đi qua module entry instrumentation | Kiểm tra nơi exception phát sinh và trace/log |
-| Có error series nhưng error rate bằng 0 | Query sai tên label, selector `job`/`environment` không khớp hoặc window quá ngắn | Kiểm tra label thực tế và thử query tổng không filter |
-| Tỷ lệ lỗi rất cao khi chỉ có vài request | Denominator nhỏ | Hiển thị throughput, tăng cửa sổ và áp dụng minimum traffic cho alert |
-| Module bị lặp nhiều dòng | Query chưa aggregate qua `instance` hoặc group thêm label không cần thiết | Dùng `sum by (module_identifier)` |
-| Dashboard không có `module.method` | Đây là high-cardinality key, không xuất thành metric tag mặc định | Drill down bằng traces |
-| Event counter tăng nhưng module error panel không đổi | Publication counter và module invocation Timer đo hai việc khác nhau | Kiểm tra Event Publication Registry và listener traces |
-| Histogram p95 không có dữ liệu | Chưa bật histogram hoặc Prometheus chưa scrape series bucket | Kiểm tra `module_invocations_seconds_bucket` |
-| Metric name khác ví dụ | Naming convention hoặc phiên bản registry khác | Xem `/actuator/prometheus` và sửa query theo output thật |
+| No `module_invocations_seconds_count` | No invocations yet, observability core not running, or missing meter handler | Check Insight starter, `/actuator/metrics/module.invocations`, and call module APIs |
+| Timer exists without `error` tag | Registry/version/handler differs from expectation or viewing partial output | Check `/actuator/metrics` and a complete scrape line |
+| All invocations show `error="none"` despite app errors | Exceptions caught/handled inside methods or errors did not cross module entry instrumentation | Check where exceptions originate and inspect traces/logs |
+| Error series exist yet error rate is 0 | Query uses wrong label name, `job`/`environment` selector mismatch, or window too short | Check actual labels and test unfiltered total query |
+| Very high error rate with only a few requests | Small denominator | Display throughput, widen window, and enforce minimum traffic on alerts |
+| Modules repeat across multiple rows | Query does not aggregate across `instance` or groups by extra unnecessary labels | Use `sum by (module_identifier)` |
+| Dashboard lacks `module.method` | It is a high-cardinality key, not exported as a default metric tag | Drill down using traces |
+| Event counter rises yet module error panel doesn't change | Publication counter and module invocation Timer measure two different things | Check Event Publication Registry and listener traces |
+| Histogram p95 has no data | Histogram not enabled or Prometheus has not scraped bucket series | Check `module_invocations_seconds_bucket` |
+| Metric name differs from examples | Different naming convention or registry version | Inspect `/actuator/prometheus` and update queries to match real output |
 
-### 12.1. Thứ tự kiểm tra ngắn
+### 12.1. Short Verification Sequence
 
 ```mermaid
 flowchart TD
-    A["Panel không có dữ liệu"] --> B["/actuator/metrics/module.invocations có meter?"]
-    B -->|"Không"| C["Kiểm tra dependency, module call và ObservationRegistry"]
-    B -->|"Có"| D["/actuator/prometheus có module_invocations_seconds_count?"]
-    D -->|"Không"| E["Kiểm tra Prometheus registry và endpoint exposure"]
-    D -->|"Có"| F["Kiểm tra labels module_identifier và error"]
-    F --> G["Chạy query không filter"]
-    G --> H["Thêm selector từng bước"]
-    H --> I["Kiểm tra scrape target và dashboard time range"]
+    A["Panel has no data"] --> B["Does /actuator/metrics/module.invocations have the meter?"]
+    B -->|"No"| C["Check dependencies, module calls, and ObservationRegistry"]
+    B -->|"Yes"| D["Does /actuator/prometheus have module_invocations_seconds_count?"]
+    D -->|"No"| E["Check Prometheus registry and endpoint exposure"]
+    D -->|"Yes"| F["Check module_identifier and error labels"]
+    F --> G["Run unfiltered query"]
+    G --> H["Add selectors step by step"]
+    H --> I["Check scrape target and dashboard time range"]
 ```
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài tập 1.** `module_invocations_seconds_count` có 1.000 invocation trong 5 phút, trong đó 20 invocation mang `error` khác `none`. Error ratio là bao nhiêu?
+**Exercise 1.** `module_invocations_seconds_count` records 1,000 invocations in 5 minutes, of which 20 invocations carry an `error` value other than `none`. What is the error ratio?
 
-**Gợi ý:** \(20 / 1000 \times 100 = 2\%\).
+**Hint:** \(20 / 1000 \times 100 = 2\%\).
 
-**Bài tập 2.** Module `notification` có error rate 25% với 4 invocation, còn `inventory` có 3% với 10.000 invocation. Module nào cần điều tra trước?
+**Exercise 2.** The `notification` module has a 25% error rate with 4 invocations, while `inventory` has 3% with 10,000 invocations. Which module should be investigated first?
 
-**Gợi ý:** So sánh cả error ratio và error throughput. Notification có tỷ lệ cao nhưng sample rất nhỏ; inventory có thể tạo nhiều lỗi tuyệt đối hơn. Xem thêm mức độ ảnh hưởng nghiệp vụ.
+**Hint:** Compare both error ratio and error throughput. `notification` has a high percentage but a tiny sample; `inventory` likely produces far more absolute errors. Also factor in business impact.
 
-**Bài tập 3.** Vì sao không dùng `module.method` làm label trên dashboard tổng quan?
+**Exercise 3.** Why should `module.method` not be used as a label on an overview dashboard?
 
-**Gợi ý:** Đây là high-cardinality key; đưa vào metric labels có thể tạo quá nhiều time series. Dùng module identifier trong metrics và method trong traces.
+**Hint:** It is a high-cardinality key; turning it into metric labels can generate too many time series. Use module identifier in metrics and method in traces.
 
-**Bài tập 4.** `module.events.published` tăng nhưng panel lỗi module không tăng. Có phải dashboard sai?
+**Exercise 4.** `module.events.published` increases while the module error panel stays flat. Is the dashboard broken?
 
-**Gợi ý:** Chưa chắc. Counter publication đo event được công bố, còn module invocation Timer đo lỗi ở điểm vào module được instrument. Hãy xem publication status và listener traces.
+**Hint:** Not necessarily. The publication counter measures published events, whereas the module invocation Timer measures errors at instrumented module entry points. Check publication status and listener traces.
 
-**Bài tập 5.** Một module không có invocation trong 5 phút. Có nên hiển thị error rate bằng 0%?
+**Exercise 5.** A module has zero invocations over 5 minutes. Should the dashboard show an error rate of 0%?
 
-**Gợi ý:** Không. Không có denominator thì tỷ lệ không xác định. Hiển thị No data hoặc N/A để phân biệt với module có traffic nhưng không lỗi.
+**Hint:** No. Without a denominator, the ratio is undefined. Display `No data` or `N/A` to distinguish it from a module with traffic and zero errors.
 
-## 14. Tổng kết
+## 14. Summary
 
-Để xây dựng **panel lỗi và tỷ lệ lỗi theo module**, hãy dùng Timer `module.invocations` do Spring Modulith instrument và Micrometer chuyển thành metrics. Tag `error` phân biệt invocation có exception với invocation bình thường; `module.identifier` là chiều group chính.
+To build **error and error rate panels by module**, use the `module.invocations` Timer instrumented by Spring Modulith and converted into metrics by Micrometer. The `error` tag distinguishes invocations with exceptions from normal ones; `module.identifier` serves as the primary grouping dimension.
 
-Các panel quan trọng:
+Key panels:
 
-- **Invocation throughput:** tổng invocation mỗi giây theo module.
-- **Errors/sec:** tốc độ invocation lỗi.
-- **Error rate (%):** số invocation lỗi chia tổng invocation trong cùng cửa sổ thời gian.
-- **Top modules:** xếp hạng module theo error ratio nhưng luôn đọc kèm throughput.
-- **Invocation type / exception drill-down:** hỗ trợ tìm nơi lỗi tập trung.
-- **Latency p95:** panel bổ trợ khi histogram đã được bật.
+- **Invocation throughput:** total invocations per second by module.
+- **Errors/sec:** rate of failed invocations.
+- **Error rate (%):** failed invocations divided by total invocations over the same time window.
+- **Top modules:** ranking modules by error ratio while always reading alongside throughput.
+- **Invocation type / exception drill-down:** helps pinpoint where errors concentrate.
+- **p95 latency:** complementary panel when histograms are enabled.
 
-Hãy xác minh tên metric và labels từ `/actuator/prometheus`, dùng cùng selectors cho numerator và denominator, giữ cardinality ở mức kiểm soát và kết hợp dashboard với traces, logs cùng Event Publication Registry. Nhờ đó, đội phát triển có thể xác định module đang lỗi, mức độ ảnh hưởng và hướng điều tra tiếp theo mà không nhầm lỗi invocation với lỗi publication event.
+Verify metric names and labels from `/actuator/prometheus`, use matching selectors for numerator and denominator, keep cardinality under control, and combine the dashboard with traces, logs, and the Event Publication Registry. That enables the development team to identify failing modules, assess impact, and pick the right investigation path without confusing invocation errors with event publication errors.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, module invocation observations, tags và event publication metrics.
-- [Spring Modulith — ModulithContext API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithContext.html): tên observation mặc định và metadata module invocation.
-- [Spring Boot — Metrics and Prometheus](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): DefaultMeterObservationHandler, /actuator/metrics, /actuator/prometheus và registry.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): Timer được tạo từ observation, error tag và low/high cardinality.
-- [Micrometer — Prometheus Registry](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Timer series _seconds_count, _seconds_sum, _seconds_max và histogram buckets.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): count, total time và phân phối thời gian.
-- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): label selectors, range vectors và PromQL.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, module invocation observations, tags, and event publication metrics.
+- [Spring Modulith — ModulithContext API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithContext.html): default observation name and module invocation metadata.
+- [Spring Boot — Metrics and Prometheus](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `DefaultMeterObservationHandler`, `/actuator/metrics`, `/actuator/prometheus`, and registries.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): Timer created from observation, `error` tag, and low/high cardinality.
+- [Micrometer — Prometheus Registry](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Timer series `_seconds_count`, `_seconds_sum`, `_seconds_max`, and histogram buckets.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): count, total time, and time distributions.
+- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): label selectors, range vectors, and PromQL.

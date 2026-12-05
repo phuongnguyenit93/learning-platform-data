@@ -1,29 +1,29 @@
-# ExecutionContext của Step trong Spring Batch
+# Step ExecutionContext in Spring Batch
 
-> **Chương:** ExecutionContext
+> **Chapter:** ExecutionContext
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán; đồng thời bảo đảm thread safety, retry/restart và vận hành theo tài nguyên thực tế. Bài này đi sâu vào **ExecutionContext thuộc StepExecution**: nơi lưu tham số phạm vi công việc, checkpoint và state phục vụ khôi phục.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads with multi-threaded steps, parallel steps, partitioning, and distributed processing; while ensuring thread safety, retry/restart, and resource-aware operations. This lesson dives deep into **`ExecutionContext` belonging to `StepExecution`**: where work-scope parameters, checkpoints, and recovery state are stored.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Step ExecutionContext** với **Job ExecutionContext**, `JobParameters` và bộ nhớ Java tạm thời.
-2. Đọc/ghi `StepExecution.getExecutionContext()` và hiểu khi nào framework lưu context vào `JobRepository`.
-3. Kết hợp `@StepScope`, `stepExecutionContext` và `ItemStream` để truyền ranh giới dữ liệu và checkpoint cho từng worker.
-4. Giải thích vì sao các context riêng trong partitioning hỗ trợ restart, nhưng không tự cung cấp thread safety hoặc exactly-once side effect.
-5. Thiết kế dữ liệu context gọn, có thể serialize, ổn định qua phiên bản và kiểm thử phục hồi sau lỗi.
+1. Distinguish **Step ExecutionContext** from **Job ExecutionContext**, `JobParameters`, and temporary Java memory.
+2. Read/write `StepExecution.getExecutionContext()` and understand when the framework persists the context to `JobRepository`.
+3. Combine `@StepScope`, `stepExecutionContext`, and `ItemStream` to pass data boundaries and checkpoints to each worker.
+4. Explain why isolated contexts in partitioning support restart, but do not automatically provide thread safety or exactly-once side effects.
+5. Design compact, serializable, version-stable context data and test recovery after failure.
 
-## 1. Step ExecutionContext là gì?
+## 1. What is Step ExecutionContext?
 
-Trong Spring Batch, `ExecutionContext` là một tập **key–value có thể lưu bền vững** gắn với vòng đời execution. Một `StepExecution` có **ExecutionContext của chính nó**, dùng để lưu các giá trị như:
+In Spring Batch, `ExecutionContext` is a **persistable key–value** collection attached to an execution lifecycle. A `StepExecution` has **its own ExecutionContext**, used to store values such as:
 
-- Ranh giới dữ liệu được giao: `minIdInclusive`, `maxIdExclusive`, `fileId` hoặc `tenantId`.
-- Vị trí đã xử lý để restart: số dòng, index, checkpoint của reader hoặc writer.
-- State nhỏ của một bước xử lý: watermark, trạng thái cần phục hồi, phiên bản input.
-- Thông tin kỹ thuật hữu ích, có thể ghi lại qua `JobRepository`.
+- Assigned data boundaries: `minIdInclusive`, `maxIdExclusive`, `fileId`, or `tenantId`.
+- Processed position for restart: line number, index, reader or writer checkpoint.
+- Small state for a processing step: watermark, state needed for recovery, input version.
+- Useful technical metadata that can be recorded via `JobRepository`.
 
-Ví dụ worker partition có:
+Example of a worker partition having:
 
 ~~~text
 StepExecution: ordersWorkerStep:range-0002
@@ -31,25 +31,25 @@ ExecutionContext:
   minIdInclusive = 50001
   maxIdExclusive = 75001
   sourceVersion = "orders-snapshot-v4"
-  ordersReader.read.count = 12000   (tên key minh họa)
+  ordersReader.read.count = 12000   (illustrative key name)
 ~~~
 
-Ở đây, ba key đầu mô tả **công việc cần làm**, còn key cuối minh họa **tiến độ đã lưu**. Tên checkpoint thực tế do reader/`ItemStream` và phiên bản thư viện quyết định; không nên xây logic nghiệp vụ dựa trên tên key nội bộ nếu không kiểm soát implementation.
+Here, the first three keys describe **the work to be done**, while the last key illustrates **persisted progress**. Actual checkpoint key names are determined by the reader/`ItemStream` and library version; you should not build business logic around internal key names if you do not control the implementation.
 
-### Bốn loại thông tin dễ bị nhầm
+### Four Easily Confused Types of Information
 
-| Đối tượng | Phạm vi | Điển hình chứa gì? | Có phải nơi lưu checkpoint của step? |
+| Object | Scope | Typically Contains | Is it the Step's checkpoint store? |
 | --- | --- | --- | --- |
-| `JobParameters` | Định danh và cấu hình một lần khởi chạy; identifying parameters xác định `JobInstance` | Ngày xử lý, mã nguồn, input version | **Không**; tham số đầu vào không phải state mutable để cập nhật khi xử lý |
-| `JobExecution.getExecutionContext()` | Một lần `JobExecution` ở cấp job | Giá trị cần chuyển giữa các step, kết quả trung gian nhỏ | Không phải checkpoint riêng của mỗi worker |
-| `StepExecution.getExecutionContext()` | **Một lần `StepExecution` cụ thể** | Phạm vi partition, reader/writer checkpoint | **Có**, thường là vị trí lưu state restart của step |
-| Field Java / `ThreadLocal` | Instance hoặc thread hiện tại | Biến tạm thời khi chương trình chạy | **Không**; có thể mất khi tiến trình kết thúc |
+| `JobParameters` | Identifies and configures a single launch; identifying parameters define `JobInstance` | Processing date, source code, input version | **No**; input parameters are not mutable state updated during processing |
+| `JobExecution.getExecutionContext()` | A single `JobExecution` at the job level | Values to pass between steps, small intermediate results | Not an individual worker's checkpoint |
+| `StepExecution.getExecutionContext()` | **One specific `StepExecution`** | Partition range, reader/writer checkpoint | **Yes**, typically where step restart state is stored |
+| Java fields / `ThreadLocal` | Current instance or thread | Temporary variables while the program runs | **No**; can be lost when the process terminates |
 
-`ExecutionContext` không phải một database nghiệp vụ, một cache phân tán hay một hàng đợi message. Nó chủ yếu phục vụ **vòng đời, recovery và phối hợp execution** trong Spring Batch.
+`ExecutionContext` is not a business database, a distributed cache, or a message queue. It primarily serves **lifecycle, recovery, and execution coordination** in Spring Batch.
 
-## 2. Một StepExecution có context riêng như thế nào?
+## 2. How Does Each StepExecution Have Its Own Context?
 
-Một job có thể gồm nhiều step tuần tự, hai parallel steps hoặc nhiều partition của một worker step. Mỗi execution có context riêng, dù các worker dùng cùng một định nghĩa `Step`:
+A job can consist of multiple sequential steps, two parallel steps, or multiple partitions of a worker step. Each execution has its own context, even though the workers share the same `Step` definition:
 
 ~~~mermaid
 flowchart TB
@@ -67,23 +67,23 @@ flowchart TB
     PM --> R
 ~~~
 
-Không nên nhầm **một bean worker `Step`** với **một `StepExecution`**. Trong partitioning, framework có thể chạy cùng worker definition nhiều lần, mỗi lần với một partition name và context khác nhau:
+Do not confuse **a worker `Step` bean** with **a `StepExecution`**. In partitioning, the framework can execute the same worker definition multiple times, each with a different partition name and context:
 
-| Worker execution | Partition key | Context đầu vào |
+| Worker execution | Partition key | Input context |
 | --- | --- | --- |
 | `importWorker:range-0000` | `range-0000` | `[1, 25001)` |
 | `importWorker:range-0001` | `range-0001` | `[25001, 50001)` |
 | `importWorker:range-0002` | `range-0002` | `[50001, 75001)` |
 
-Việc context riêng cho phép worker A restart từ checkpoint của A mà không lấy nhầm checkpoint của B, **miễn là** tên partition, phạm vi input và cách lưu checkpoint được duy trì nhất quán.
+Having separate contexts allows worker A to restart from A's checkpoint without accidentally reading B's checkpoint, **as long as** partition names, input ranges, and checkpoint persistence are kept consistent.
 
-### ExecutionContext khác StepContext
+### ExecutionContext vs. StepContext
 
-`StepExecution.getExecutionContext()` trả về đối tượng `ExecutionContext` chứa dữ liệu. Còn các expression như `#{stepExecutionContext['key']}` được resolve trong **step scope** của Spring Batch. Đừng nhầm `StepContext` (đối tượng hỗ trợ binding/điều phối scope) với `ExecutionContext` (dữ liệu trạng thái lưu trong repository).
+`StepExecution.getExecutionContext()` returns the `ExecutionContext` object holding the data. Meanwhile, expressions like `#{stepExecutionContext['key']}` are resolved inside Spring Batch's **step scope**. Do not confuse `StepContext` (the object supporting scope binding/coordination) with `ExecutionContext` (the state data persisted in the repository).
 
-## 3. Đọc và ghi Step ExecutionContext
+## 3. Reading and Writing Step ExecutionContext
 
-Từ một `StepExecution` đã được framework cung cấp:
+From a `StepExecution` provided by the framework:
 
 ~~~java
 import org.springframework.batch.core.StepExecution;
@@ -95,7 +95,7 @@ void inspectStep(StepExecution stepExecution) {
     long minId = ctx.getLong("minIdInclusive");
     long maxId = ctx.getLong("maxIdExclusive");
 
-    // Lưu một giá trị tiến độ nhỏ, thuộc riêng StepExecution này.
+    // Store a small progress value belonging exclusively to this StepExecution.
     ctx.putLong("lastValidatedId", minId);
 
     System.out.printf("step=%s range=[%d, %d)%n",
@@ -103,35 +103,35 @@ void inspectStep(StepExecution stepExecution) {
 }
 ~~~
 
-API thường dùng:
+Commonly used APIs:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `getString(key)`, `getLong(key)`, `getInt(key)`, `getDouble(key)` | Đọc giá trị với kiểu tương ứng |
-| `putString(key, value)`, `putLong(...)`, `putInt(...)` | Lưu giá trị theo kiểu rõ ràng |
-| `containsKey(key)` | Kiểm tra sự tồn tại của khóa trước khi đọc |
-| `remove(key)` | Xóa state khi thật sự cần; cần xét ảnh hưởng restart |
-| `isDirty()` | Cho biết context đã được thay đổi thông qua API của nó |
-| `clearDirtyFlag()` | Phục vụ quản lý cờ thay đổi; thường để framework xử lý |
+| `getString(key)`, `getLong(key)`, `getInt(key)`, `getDouble(key)` | Read a value with its corresponding type |
+| `putString(key, value)`, `putLong(...)`, `putInt(...)` | Store a value with an explicit type |
+| `containsKey(key)` | Check key existence before reading |
+| `remove(key)` | Remove state when truly necessary; consider restart impact |
+| `isDirty()` | Indicates whether the context has been modified through its API |
+| `clearDirtyFlag()` | Manages the dirty flag; normally left to the framework |
 
-**Không tự cập nhật progress tùy tiện trên mỗi item rồi coi nó đã được commit.** Nếu state cần an toàn khi restart, nên để một `ItemStream` ghi checkpoint bằng `update(ExecutionContext)` ở vòng đời chunk hoặc thiết kế cơ chế cập nhật phù hợp với transaction.
+**Do not arbitrarily update progress on every item and assume it is committed.** If state needs to be safe across restarts, let an `ItemStream` write checkpoints via `update(ExecutionContext)` in the chunk lifecycle or design an update mechanism aligned with transactions.
 
-### Cẩn thận khi ghi giá trị mutable
+### Be Careful When Writing Mutable Values
 
-Một trường hợp dễ lỗi:
+An error-prone case:
 
 ~~~java
-// Không nên lấy một List mutable từ context rồi thêm item và
-// mặc định việc thay đổi sâu đó luôn được framework phát hiện.
+// Do not retrieve a mutable List from the context, add items to it, and
+// assume deep mutations are always detected by the framework.
 List<String> ids = (List<String>) ctx.get("ids");
 ids.add("A-123");
 ~~~
 
-Nếu bạn sửa nội dung của đối tượng mà **không gọi lại `put(...)`**, dirty flag có thể không được đánh dấu như mong đợi. Hơn nữa, việc lưu một danh sách tăng mãi còn khiến serialized context phình to. Nên lưu **vị trí/checkpoint nhỏ** (ví dụ last committed sequence) hoặc ghi dữ liệu nghiệp vụ vào bảng/đích phù hợp, thay vì tích lũy hàng triệu item trong `ExecutionContext`.
+If you mutate an object's contents **without calling `put(...)` again**, the dirty flag may not be marked as expected. Furthermore, storing an ever-growing list causes the serialized context to bloat. Store a **small position/checkpoint** (e.g., last committed sequence) or write business data to an appropriate table/destination instead of accumulating millions of items in `ExecutionContext`.
 
-## 4. Khi nào ExecutionContext được lưu bền vững?
+## 4. When Is ExecutionContext Persisted?
 
-Với `JobRepository` dùng database quan hệ, Spring Batch lưu metadata của step và serialized context theo vòng đời execution. Trong **chunk-oriented step**, `ItemStream.update(...)` và việc lưu step context thường được phối hợp tại **ranh giới commit chunk**; state chưa commit không nên được xem là checkpoint bền vững.
+With a relational-database `JobRepository`, Spring Batch persists step metadata and the serialized context according to the execution lifecycle. In a **chunk-oriented step**, `ItemStream.update(...)` and step context persistence are typically coordinated at **chunk commit boundaries**; uncommitted state should not be considered a durable checkpoint.
 
 ~~~mermaid
 sequenceDiagram
@@ -139,49 +139,49 @@ sequenceDiagram
     participant W as ItemWriter
     participant S as StepExecution
     participant J as JobRepository
-    R->>R: open(ExecutionContext) lúc bắt đầu
+    R->>R: open(ExecutionContext) at start
     loop Chunk processing
-        R->>R: read() nhiều item
+        R->>R: read() multiple items
         R->>W: write(chunk)
         R->>S: update(ExecutionContext)
-        S->>J: Lưu context/counters theo ranh giới commit
-        Note over J: Metadata bền vững sau commit phù hợp
+        S->>J: Save context/counters at commit boundary
+        Note over J: Metadata durable after successful commit
     end
     R->>R: close()
-    S->>J: Lưu trạng thái cuối của step
+    S->>J: Save final step state
 ~~~
 
-Sơ đồ là **mô hình khái niệm**. Thứ tự cập nhật chi tiết, thời điểm transaction bắt đầu và mức độ atomic phụ thuộc `TaskletStep`, transaction manager, reader/writer, repository và cấu hình hạ tầng.
+This diagram is a **conceptual model**. The exact update sequence, transaction start timing, and level of atomicity depend on `TaskletStep`, the transaction manager, reader/writer, repository, and infrastructure configuration.
 
-### Ví dụ checkpoint
+### Checkpoint Example
 
-Job xử lý ID `[1, 1001)` bằng chunk size 100:
+A job processes IDs `[1, 1001)` with chunk size 100:
 
 ~~~text
-Chunk 1: xử lý 1..100      -> commit -> checkpoint "nextId = 101"
-Chunk 2: xử lý 101..200    -> commit -> checkpoint "nextId = 201"
-Chunk 3: đọc 201..300      -> lỗi, transaction rollback
+Chunk 1: process 1..100    -> commit -> checkpoint "nextId = 101"
+Chunk 2: process 101..200  -> commit -> checkpoint "nextId = 201"
+Chunk 3: read 201..300     -> error, transaction rollback
 
 Restart:
-  - trạng thái bền vững cuối có thể là nextId = 201
-  - đọc lại 201..300 (không coi chunk lỗi đã hoàn thành)
+  - last durable state may be nextId = 201
+  - re-read 201..300 (do not treat the failed chunk as completed)
 ~~~
 
-Nếu reader là stateful nhưng không lưu checkpoint, restart có thể đọc lại từ đầu hoặc cần logic phục hồi riêng. Nếu input thay đổi trong thời gian dừng, checkpoint dựa trên **vị trí** có thể không còn chỉ tới cùng dữ liệu. Vì vậy cần snapshot, manifest, watermark hoặc stable sort key khi công việc yêu cầu tính nhất quán cao.
+If a reader is stateful without saving checkpoints, a restart may re-read from the beginning or require custom recovery logic. If the input changes during downtime, a **position-based** checkpoint may no longer point to the same data. That is why snapshots, manifests, watermarks, or stable sort keys are needed when strict consistency is required.
 
-### Transaction giữa metadata và đích dữ liệu
+### Transactions Between Metadata and Data Destination
 
-Không được mặc định rằng `JobRepository` và hệ thống đích luôn dùng **cùng transaction**:
+Never assume `JobRepository` and the target system always share **the same transaction**:
 
-- Nếu metadata và business write tham gia cùng transaction có tính atomic phù hợp, chunk rollback có thể trả cả tiến độ và dữ liệu chưa commit về trạng thái trước đó.
-- Nếu worker ghi sang **datasource khác** không cùng transaction, checkpoint có thể khác trạng thái ghi nghiệp vụ khi lỗi xảy ra.
-- Nếu writer gọi HTTP, gửi message hoặc email, side effect ở bên nhận thường **không** rollback theo transaction database của Batch.
+- If metadata and business writes participate in the same properly atomic transaction, a chunk rollback can revert both progress and uncommitted data to the previous state.
+- If the worker writes to a **different datasource** outside the same transaction, the checkpoint can diverge from business write state when an error occurs.
+- If the writer makes HTTP calls, sends messages, or sends emails, side effects on the receiving side usually do **not** roll back with the Batch database transaction.
 
-Do đó, **Step ExecutionContext không tự cung cấp exactly-once processing/effect**. Cần unique business key, idempotency key, transaction/outbox hoặc đối soát tùy yêu cầu.
+Therefore, **Step ExecutionContext does not automatically provide exactly-once processing/effects**. Unique business keys, idempotency keys, transactions/outbox, or reconciliation are still required depending on requirements.
 
-## 5. Ví dụ: dùng ItemStream để lưu checkpoint vào Step Context
+## 5. Example: Using ItemStream to Save Checkpoints in Step Context
 
-Khi tự viết một reader có state, cách chuẩn là triển khai `ItemStream` để framework biết **open/update/close**. Ví dụ đơn giản dưới đây tạo một reader trả về ID tăng dần trong một range, giúp nhìn rõ checkpoint; nó không thực hiện truy vấn database.
+When writing a custom stateful reader, the standard approach is to implement `ItemStream` so the framework knows **open/update/close**. The simple example below creates a reader that returns ascending IDs within a range to clearly illustrate checkpointing; it does not query a database.
 
 ~~~java
 import org.springframework.batch.item.ExecutionContext;
@@ -196,7 +196,7 @@ public final class RangeIdReader implements ItemStreamReader<Long> {
 
     public RangeIdReader(long startInclusive, long endExclusive) {
         if (startInclusive >= endExclusive) {
-            throw new IllegalArgumentException("Khoảng ID phải không rỗng");
+            throw new IllegalArgumentException("ID range must be non-empty");
         }
         this.startInclusive = startInclusive;
         this.endExclusive = endExclusive;
@@ -208,14 +208,14 @@ public final class RangeIdReader implements ItemStreamReader<Long> {
                 ? context.getLong(NEXT_ID_KEY)
                 : startInclusive;
         if (nextId < startInclusive || nextId > endExclusive) {
-            throw new IllegalStateException("Checkpoint nằm ngoài range");
+            throw new IllegalStateException("Checkpoint is out of range");
         }
     }
 
     @Override
     public Long read() {
         if (nextId >= endExclusive) {
-            return null; // Hết dữ liệu theo hợp đồng ItemReader.
+            return null; // End of data per ItemReader contract.
         }
         return nextId++;
     }
@@ -227,27 +227,27 @@ public final class RangeIdReader implements ItemStreamReader<Long> {
 
     @Override
     public void close() {
-        // Không có resource cần đóng trong ví dụ.
+        // No resources to close in this example.
     }
 }
 ~~~
 
-Vòng đời cần hiểu:
+Lifecycle to understand:
 
-1. `open()` đọc checkpoint đã lưu hoặc bắt đầu từ `startInclusive`.
-2. `read()` trả item và cập nhật vị trí **trong RAM của reader instance**.
-3. `update()` chép vị trí vào `ExecutionContext`; framework lưu state phù hợp với chu kỳ commit.
-4. Khi chunk rollback và worker cần restart, vị trí bền vững cuối cùng mới là cơ sở khôi phục.
+1. `open()` reads the saved checkpoint or starts from `startInclusive`.
+2. `read()` returns items and updates the position **in the reader instance's RAM**.
+3. `update()` copies the position into `ExecutionContext`; the framework persists the state aligned with the commit cycle.
+4. When a chunk rolls back and the worker must restart, the last durable position serves as the recovery point.
 
-**Ràng buộc của mẫu này:** Khi nhiều reader `RangeIdReader` cùng tồn tại trong **một StepExecution**, chúng phải dùng tên key checkpoint khác nhau để tránh đè state. Khi chạy **mỗi partition là một StepExecution riêng**, cùng `NEXT_ID_KEY` có thể tồn tại trong các context riêng biệt. Reader có state như trên **không thread-safe** nếu nhiều thread cùng gọi `read()` trên *cùng instance*.
+**Constraints of this pattern:** When multiple `RangeIdReader` instances coexist in **the same StepExecution**, they must use different checkpoint key names to avoid overwriting each other's state. When running **each partition as a separate StepExecution**, the same `NEXT_ID_KEY` can exist in separate contexts. A stateful reader like the one above is **not thread-safe** if multiple threads concurrently call `read()` on the *same instance*.
 
-Với database hoặc file thật, ưu tiên dùng reader có sẵn của Spring Batch như `JdbcPagingItemReader`, `FlatFileItemReader` và kiểm tra tùy chọn checkpoint/`saveState` của từng implementation. Mã custom chỉ minh họa hợp đồng `ItemStream`.
+For real databases or files, prefer Spring Batch's built-in readers such as `JdbcPagingItemReader` or `FlatFileItemReader`, and verify each implementation's checkpoint/`saveState` options. Custom code only illustrates the `ItemStream` contract.
 
-## 6. Lấy giá trị Step Context với @StepScope
+## 6. Retrieving Step Context Values with @StepScope
 
-`@StepScope` tạo một **target bean theo `StepExecution`**. Khi manager tạo các worker partition, mỗi worker có thể được cấp `minIdInclusive`/`maxIdExclusive` khác nhau và dùng **cùng một cấu hình reader**.
+`@StepScope` creates a **target bean per `StepExecution`**. When the manager creates worker partitions, each worker can be given different `minIdInclusive`/`maxIdExclusive` values while sharing **the same reader configuration**.
 
-Ví dụ Spring Batch 5.x với một reader JDBC được bind theo range:
+Spring Batch 5.x example with a range-bound JDBC reader:
 
 ~~~java
 import java.util.Map;
@@ -285,23 +285,23 @@ JdbcPagingItemReader<OrderRow> ordersReader(
 }
 ~~~
 
-`OrderRow` là record/POJO nghiệp vụ của ứng dụng; cần khai báo/import tương ứng. `orders.id` được giả định là **sort key duy nhất, ổn định** để paging và restart có ý nghĩa. Câu SQL và tên cột là ví dụ, không phải bảng metadata của Batch.
+`OrderRow` is an application domain record/POJO; declare/import it accordingly. `orders.id` is assumed to be a **unique, stable sort key** so paging and restarts remain meaningful. The SQL query and column names are illustrative examples, not Batch metadata tables.
 
-**Điểm then chốt:**
+**Key points:**
 
-- `stepExecutionContext['minIdInclusive']` và `['maxIdExclusive']` được resolve khi **step scope của worker** hoạt động.
-- Reader không dựa vào một field singleton `currentMinId` có thể bị worker khác sửa.
-- Tên reader `ordersReader` có thể giống nhau giữa các worker vì `ExecutionContext` của từng `StepExecution` riêng biệt.
-- Trả về kiểu `JdbcPagingItemReader<OrderRow>` giúp scoped proxy thể hiện rõ các giao diện cần thiết, gồm lifecycle `ItemStream`.
-- `saveState(true)` cho phép reader lưu state phù hợp. Cần test restart, không chỉ test chạy thành công lần đầu.
+- `stepExecutionContext['minIdInclusive']` and `['maxIdExclusive']` are resolved when the **worker's step scope** is active.
+- The reader does not rely on a singleton `currentMinId` field that could be overwritten by another worker.
+- The reader name `ordersReader` can be identical across workers because each `StepExecution` has a separate `ExecutionContext`.
+- Returning the concrete type `JdbcPagingItemReader<OrderRow>` allows the scoped proxy to expose all required interfaces, including the `ItemStream` lifecycle.
+- `saveState(true)` lets the reader save state properly. You must test restarts, not just first-run success.
 
-### Step scope không phải thread scope
+### Step Scope Is Not Thread Scope
 
-Nếu bạn gắn `TaskExecutor` vào **chính worker chunk step** để nhiều thread xử lý chunk trong cùng `StepExecution`, các thread đó có thể dùng chung **một target `@StepScope`** và **một ExecutionContext**. Đừng suy rằng có scope là reader stateful tự thread-safe. Với multi-threaded step, phải đánh giá concurrency của reader/writer và thiết kế checkpoint riêng.
+If you attach a `TaskExecutor` to **the worker chunk step itself** so multiple threads process chunks within the same `StepExecution`, those threads may share **one `@StepScope` target** and **one ExecutionContext**. Do not assume having a scope makes a stateful reader automatically thread-safe. For multi-threaded steps, you must evaluate reader/writer concurrency and design checkpointing carefully.
 
-## 7. ExecutionContext trong partitioning
+## 7. ExecutionContext in Partitioning
 
-Ở mô hình partitioning, `Partitioner.partition(gridSize)` trả `Map<String, ExecutionContext>`. Mỗi entry định danh một phần việc và cung cấp context đầu vào của nó.
+In the partitioning model, `Partitioner.partition(gridSize)` returns a `Map<String, ExecutionContext>`. Each entry identifies a unit of work and supplies its input context.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -317,7 +317,7 @@ public class OrderPartitioner implements Partitioner {
     public Map<String, ExecutionContext> partition(int gridSize) {
         Map<String, ExecutionContext> result = new LinkedHashMap<>();
 
-        // Kế hoạch cố định cho ví dụ: 4 partition, ID từ 1 đến 100000.
+        // Fixed plan for example: 4 partitions, IDs from 1 to 100000.
         for (int index = 0; index < 4; index++) {
             long min = 1L + index * 25_000L;
             long maxExclusive = min + 25_000L;
@@ -329,7 +329,7 @@ public class OrderPartitioner implements Partitioner {
             context.putString("sourceVersion", "snapshot-2026-11-26");
 
             if (result.putIfAbsent(key, context) != null) {
-                throw new IllegalStateException("Trùng partition key: " + key);
+                throw new IllegalStateException("Duplicate partition key: " + key);
             }
         }
         return result;
@@ -337,25 +337,25 @@ public class OrderPartitioner implements Partitioner {
 }
 ~~~
 
-Mã cố định các biên để tập trung vào cách context được giao. Ở production, phải tạo và **lưu kế hoạch phân vùng ổn định** theo `JobInstance`; không đổi một key cũ sang phạm vi khác khi restart.
+The code hardcodes boundaries to focus on how contexts are assigned. In production, you must create and **persist a stable partition plan** per `JobInstance`; never remap an existing key to a different range on restart.
 
-| Thành phần | Trách nhiệm đối với context |
+| Component | Responsibility Toward Context |
 | --- | --- |
-| `Partitioner` | Tạo context **khởi đầu** của mỗi partition |
-| `StepExecutionSplitter` | Tạo/chọn worker executions dựa trên kế hoạch và lịch sử trong repository |
-| `PartitionHandler` | Điều phối worker tại chỗ hoặc từ xa; không tự sửa dữ liệu partition |
-| Worker `ItemStream` | Đọc checkpoint đã lưu và cập nhật state trước commit |
-| `JobRepository` | Lưu execution metadata và serialized context phục vụ restart |
+| `Partitioner` | Creates the **initial** context for each partition |
+| `StepExecutionSplitter` | Creates/selects worker executions based on the plan and repository history |
+| `PartitionHandler` | Coordinates workers locally or remotely; does not alter partition data itself |
+| Worker `ItemStream` | Reads saved checkpoints and updates state prior to commit |
+| `JobRepository` | Persists execution metadata and serialized context for restart |
 
-### Hai bất biến quan trọng
+### Two Crucial Invariants
 
-**Một: phạm vi dữ liệu không giao nhau và bao phủ đầy đủ.** Tên partition `range-0000`, `range-0001` khác nhau chưa đủ nếu reader của cả hai cùng đọc `SELECT * FROM orders`. Reader phải dùng đúng predicate `id >= :minId AND id < :maxId`.
+**One: non-overlapping and complete data ranges.** Different partition names `range-0000` and `range-0001` are not enough if both readers execute `SELECT * FROM orders`. Readers must apply the exact predicate `id >= :minId AND id < :maxId`.
 
-**Hai: tên partition → phạm vi dữ liệu ổn định khi restart.** Một worker đã checkpoint ở ID 39.000 cho `range-0001` không thể an toàn tiếp tục nếu lần sau chính key đó đại diện `[40001, 80001)`.
+**Two: partition name → data range stability across restarts.** A worker that checkpointed at ID 39,000 for `range-0001` cannot safely resume if on the next run that same key represents `[40001, 80001)`.
 
-## 8. Step Context và restart cùng JobInstance
+## 8. Step Context and Restarting the Same JobInstance
 
-Ví dụ một job có 4 partition, trong đó A và C `COMPLETED`; B `FAILED` sau khi commit một phần, D `STOPPED`.
+Consider a job with 4 partitions, where A and C are `COMPLETED`; B is `FAILED` after committing partially, and D is `STOPPED`.
 
 ~~~mermaid
 sequenceDiagram
@@ -363,44 +363,44 @@ sequenceDiagram
     participant S as StepExecutionSplitter
     participant J as JobRepository
     participant W as Worker partition B
-    M->>S: Restart cùng JobInstance
-    S->>J: Đọc worker history / ExecutionContext
+    M->>S: Restart same JobInstance
+    S->>J: Read worker history / ExecutionContext
     J-->>S: A,C COMPLETED; B FAILED; D STOPPED
-    S-->>M: Các worker execution cần chạy
-    M->>W: Thực thi lại B khi được chọn
-    W->>J: open(checkpoint của B)
-    W->>W: Tiếp tục hoặc replay theo reader
-    W->>J: update(context) và status
+    S-->>M: Worker executions to run
+    M->>W: Re-execute B when selected
+    W->>J: open(B's checkpoint)
+    W->>W: Resume or replay per reader
+    W->>J: update(context) and status
 ~~~
 
-Trên restart, `JobExecution` và worker `StepExecution` được tạo mới khi cần; **ID của lần thực thi có thể khác**, nhưng partition key và input logic cần giữ nguyên. Spring Batch thường bỏ qua các partition đã `COMPLETED` theo chính sách restart thông thường, đồng thời xét những partition chưa hoàn tất. Quyết định cụ thể còn tùy `BatchStatus`, `allowStartIfComplete` và cấu hình job.
+On restart, `JobExecution` and worker `StepExecution` instances are newly created as needed; **the execution IDs may differ**, while the partition keys and logical inputs must remain consistent. Spring Batch typically skips partitions already `COMPLETED` under standard restart policy while evaluating incomplete partitions. Exact behavior depends on `BatchStatus`, `allowStartIfComplete`, and job configuration.
 
-**Không nhầm restart với JobInstance mới:** Nếu đổi identifying `JobParameters`, Spring Batch thường tạo một `JobInstance` khác. Context/checkpoint của job cũ không tự được tái sử dụng như một lần restart, dù nguồn đầu vào trùng nhau. Nếu muốn reprocess, cần chính sách idempotency/đối soát.
+**Do not confuse a restart with a new JobInstance:** If you change identifying `JobParameters`, Spring Batch typically creates a different `JobInstance`. Context/checkpoints from the old job are not automatically reused as a restart, even if the input source overlaps. If reprocessing is intended, you need an idempotency/reconciliation policy.
 
-### Vì sao không nên lưu “last processed ID” tùy tiện?
+### Why Shouldn't You Arbitrarily Store “last processed ID”?
 
-Nếu reader đọc các bản ghi không theo ID tăng dần, nhưng worker lại ghi `lastProcessedId` vào context dựa trên **item được xử lý gần nhất**, một chunk có thể hoàn tất out-of-order, đặc biệt khi dùng nhiều thread. Dùng ID lớn nhất để restart theo `WHERE id > lastProcessedId` khi chưa có bảo đảm về thứ tự commit có thể **bỏ sót item**.
+If a reader reads records out of ascending ID order, yet the worker writes `lastProcessedId` to the context based on the **most recently processed item**, a chunk can finish out-of-order, especially when multiple threads are used. Using the highest ID to restart via `WHERE id > lastProcessedId` without commit-order guarantees can **skip items**.
 
-Chỉ thiết kế checkpoint theo cách có thể chứng minh:
+Design checkpoints only in a provably sound way:
 
-- Thứ tự dữ liệu ổn định, có unique sort key.
-- Vị trí được lưu tương ứng với **phần đã commit**, không chỉ phần đã đọc trong RAM.
-- Retry/skip/filter được xử lý đúng theo hợp đồng reader.
-- Reader và checkpoint phù hợp với mô hình một thread hay nhiều thread thực tế.
+- Stable data ordering with a unique sort key.
+- Saved position corresponds to **committed work**, not merely items read into RAM.
+- Retry/skip/filter are handled strictly per the reader contract.
+- Reader and checkpoint align with the actual single-thread or multi-thread model.
 
-## 9. Metadata của Step ExecutionContext trong JobRepository
+## 9. Step ExecutionContext Metadata in JobRepository
 
-Trong schema database **mặc định** của Spring Batch:
+In Spring Batch's **default** database schema:
 
-| Bảng | Nội dung |
+| Table | Contents |
 | --- | --- |
-| `BATCH_JOB_INSTANCE` | Định danh `JobInstance` |
-| `BATCH_JOB_EXECUTION` | Các lần chạy/restart của job |
-| `BATCH_STEP_EXECUTION` | Mỗi manager/worker `StepExecution`: ID, status, read/write/skip/rollback counters |
-| `BATCH_STEP_EXECUTION_CONTEXT` | Serialized `ExecutionContext` **riêng theo `STEP_EXECUTION_ID`** |
-| `BATCH_JOB_EXECUTION_CONTEXT` | Context cấp job, không phải context của từng worker |
+| `BATCH_JOB_INSTANCE` | Identifies `JobInstance` |
+| `BATCH_JOB_EXECUTION` | Job runs/restarts |
+| `BATCH_STEP_EXECUTION` | Each manager/worker `StepExecution`: ID, status, read/write/skip/rollback counters |
+| `BATCH_STEP_EXECUTION_CONTEXT` | Serialized `ExecutionContext` **keyed by `STEP_EXECUTION_ID`** |
+| `BATCH_JOB_EXECUTION_CONTEXT` | Job-level context, not individual worker contexts |
 
-Tra metadata theo một `JobExecution`:
+Query metadata for a `JobExecution`:
 
 ~~~sql
 SELECT
@@ -418,21 +418,21 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.STEP_EXECUTION_ID;
 ~~~
 
-Lưu ý:
+Notes:
 
-- Tên bảng phụ thuộc table prefix; mặc định chỉ được sử dụng nếu repository dùng schema mặc định.
-- `SHORT_CONTEXT` và `SERIALIZED_CONTEXT` được tạo bằng **serializer của repository**. Không giả định các cột luôn là JSON thuần hoặc có thể chỉnh sửa thủ công.
-- Query trả cả manager execution nếu nó có trong `JobExecution`; không gộp nhầm với các worker.
-- `JobExplorer` là API chỉ đọc được khuyến nghị khi ứng dụng muốn tra lịch sử/metadata mà không tự phụ thuộc định dạng SQL.
+- Table names depend on the table prefix; defaults apply only if the repository uses the default schema.
+- `SHORT_CONTEXT` and `SERIALIZED_CONTEXT` are produced by the **repository's serializer**. Do not assume these columns are always plain JSON or safely editable by hand.
+- The query also returns the manager execution if present in the `JobExecution`; do not mix it up with worker executions.
+- `JobExplorer` is the recommended read-only API when applications want to inspect history/metadata without coupling directly to SQL schemas.
 
-**Tránh sửa `ExecutionContext`/`STATUS` trực tiếp bằng SQL để “ép” job tiếp tục.** Điều đó có thể phá versioning, tính nhất quán checkpoint và cơ chế restart. Nếu đổi serializer/schema hoặc nâng cấp Spring Batch, cần kiểm thử khả năng đọc lại metadata của các job chưa hoàn tất trước khi rollout.
+**Avoid editing `ExecutionContext`/`STATUS` directly via SQL to “force” a job to continue.** Doing so can break versioning, checkpoint consistency, and restart mechanics. If you change the serializer/schema or upgrade Spring Batch, test reading metadata of incomplete jobs before rollout.
 
-## 10. Job Context và Step Context: chuyển dữ liệu giữa các step
+## 10. Job Context and Step Context: Passing Data Between Steps
 
-Ví dụ job có bước 1 xác định watermark, bước 2 nhập dữ liệu theo watermark đó. Nếu cần chuyển một giá trị nhỏ từ step trước sang step sau, có thể dùng `ExecutionContextPromotionListener` hoặc chuyển vào job context theo cơ chế có kiểm soát.
+For example, a job has step 1 determine a watermark and step 2 import data up to that watermark. If a small value needs to pass from an earlier step to a later step, you can use `ExecutionContextPromotionListener` or move it to the job context via a controlled mechanism.
 
 ~~~java
-// Minh họa: cấu hình listener để promote một key lên JobExecutionContext.
+// Illustration: configuring a listener to promote a key to JobExecutionContext.
 @Bean
 ExecutionContextPromotionListener watermarkPromotionListener() {
     ExecutionContextPromotionListener listener =
@@ -442,63 +442,63 @@ ExecutionContextPromotionListener watermarkPromotionListener() {
 }
 ~~~
 
-Listener được đăng ký trên **step tạo ra giá trị**, còn step sau có thể bind `#{jobExecutionContext['acceptedWatermark']}`. Giá trị nên được ghi vào Step ExecutionContext trước thời điểm promotion, và cách promote theo `ExitStatus`/policy cần được kiểm chứng trên job thật.
+The listener is registered on the **step that produces the value**, and the subsequent step can bind `#{jobExecutionContext['acceptedWatermark']}`. The value should be written to Step ExecutionContext before promotion runs, and promotion behavior by `ExitStatus`/policy must be verified on a real job.
 
-**Không promote vô tội vạ từ nhiều partition cùng một key.** Nếu worker A và B đều có `acceptedWatermark` nhưng giá trị khác nhau, việc đẩy chúng lên **một job context dùng chung** có nguy cơ mâu thuẫn dữ liệu, nhất là khi các worker hoàn tất khác thứ tự. Thay vì mỗi worker tùy tiện ghi cùng key ở cấp job, manager nên **tổng hợp kết quả một cách xác định** (ví dụ watermark an toàn là min/max theo quy tắc nghiệp vụ) sau khi thu đủ worker executions.
+**Do not promote the same key indiscriminately from multiple partitions.** If workers A and B both hold `acceptedWatermark` with different values, pushing them up to **a shared job context** risks data conflicts, especially when workers finish in unpredictable order. Instead of letting every worker overwrite the same job-level key, the manager should **deterministically aggregate results** (e.g., choosing a safe min/max watermark per business rules) after all worker executions finish.
 
-## 11. Thiết kế dữ liệu context an toàn và hiệu quả
+## 11. Designing Safe and Efficient Context Data
 
-### Nên lưu gì?
+### What to Store?
 
-| Nên lưu | Không nên lưu |
+| Should Store | Should Not Store |
 | --- | --- |
-| ID file/partition, range ID, snapshot version | Toàn bộ dữ liệu file hoặc một danh sách hàng triệu item |
-| Offset/index/checkpoint nhỏ và có kiểu rõ ràng | `DataSource`, cursor, HTTP client, socket, stream đang mở |
-| Watermark và state đủ để phục hồi | Mật khẩu, token, dữ liệu nhạy cảm không cần thiết |
-| Các số đếm/lũy kế nhỏ thực sự cần restart | Cache mutable chia sẻ không có phân vùng |
-| Giá trị tương thích serializer của ứng dụng | Object phức tạp không ổn định giữa các phiên bản deploy |
+| File/partition ID, range ID, snapshot version | Entire file contents or a list of millions of items |
+| Small, strongly typed offset/index/checkpoint | `DataSource`, cursor, HTTP client, socket, open stream |
+| Watermark and state sufficient for recovery | Passwords, tokens, unnecessary sensitive data |
+| Small counters/accumulators truly needed for restart | Unpartitioned shared mutable caches |
+| Values compatible with the application serializer | Complex objects unstable across deployment versions |
 
-**Mẫu đặt key:** sử dụng tên có namespace như `ordersReader.nextId`, `invoiceWriter.lastBatchId` để tránh va chạm với component khác cùng một step. Một key nên có mục đích rõ ràng, ý nghĩa ổn định và được thay đổi có kiểm soát khi nâng cấp.
+**Key naming pattern:** use namespaced names such as `ordersReader.nextId` or `invoiceWriter.lastBatchId` to prevent collisions with other components in the same step. Each key should have a clear purpose, stable semantics, and controlled changes during upgrades.
 
-### Serialization và tương thích phiên bản
+### Serialization and Version Compatibility
 
-`JobRepository` lưu context bằng serializer đã cấu hình. Vì vậy:
+`JobRepository` stores contexts using its configured serializer. Therefore:
 
-1. Ưu tiên primitive/string và giá trị nhỏ; nếu lưu custom object phải hiểu rõ format và khả năng khôi phục.
-2. Không mặc định một phiên bản class/serializer mới đọc được state do phiên bản cũ ghi.
-3. Duy trì khả năng restart của job đang dở trong kế hoạch nâng cấp; kiểm tra migration trước khi thay đổi kiểu dữ liệu/key.
-4. Giới hạn kích thước context: context lớn làm tăng overhead cập nhật metadata ở nhiều chunk/partition.
-5. Không ghi toàn bộ context ra log hoặc dashboard nếu có dữ liệu nội bộ cần bảo vệ.
+1. Prefer primitives/strings and small values; if storing custom objects, understand the format and deserialization behavior thoroughly.
+2. Never assume a newer class/serializer version can read state written by an older version.
+3. Preserve restartability of in-flight jobs in your upgrade plan; test migration before changing data types or keys.
+4. Bound context size: large contexts increase metadata update overhead across many chunks/partitions.
+5. Do not dump entire contexts to logs or dashboards if they contain internal data requiring protection.
 
-## 12. Concurrency: context riêng chưa đủ bảo đảm thread safety
+## 12. Concurrency: Separate Contexts Alone Do Not Guarantee Thread Safety
 
-### Partitioning: mỗi worker một context
+### Partitioning: One Context per Worker
 
-Khi manager chia dữ liệu thành nhiều worker `StepExecution`, mỗi worker có context riêng. Reader `@StepScope` nhận range riêng giúp giảm nguy cơ **cross-talk** khi các worker cùng chạy trong một JVM.
+When the manager splits data into multiple worker `StepExecution`s, each worker gets its own context. A `@StepScope` reader receiving its own range reduces the risk of **cross-talk** when workers run in the same JVM.
 
-Tuy nhiên:
+However:
 
-- Một **singleton processor** có mutable field `currentTenant` vẫn có thể bị nhiều worker cùng sửa.
-- Hai worker có context khác nhau nhưng SQL predicate trùng vẫn đọc cùng dữ liệu.
-- Writer của nhiều worker vẫn có thể cạnh tranh cùng bảng/aggregate/unique constraint.
+- A **singleton processor** with a mutable `currentTenant` field can still be overwritten concurrently by multiple workers.
+- Two workers with separate contexts but overlapping SQL predicates will still read the same data.
+- Writers from multiple workers can still contend on the same table/aggregate/unique constraint.
 
-### Multi-threaded step: nhiều thread cùng StepExecution
+### Multi-Threaded Step: Multiple Threads Sharing One StepExecution
 
-Trong mô hình **multi-threaded step** (nhiều chunk thread của **một** `StepExecution`), các thread thường dùng chung `ExecutionContext` và target `@StepScope`. `ExecutionContext` không được thiết kế như một bộ đếm concurrent tổng quát cho việc gọi `putLong` từ nhiều thread mà không kiểm soát. Nếu hai thread cùng đọc–sửa–ghi cùng key, có thể mất cập nhật; checkpoint theo thứ tự không bảo đảm an toàn.
+In a **multi-threaded step** (multiple chunk threads within **one** `StepExecution`), threads typically share `ExecutionContext` and the `@StepScope` target. `ExecutionContext` is not designed as a general concurrent counter for uncoordinated `putLong` calls from multiple threads. If two threads read–modify–write the same key, updates can be lost; ordered checkpointing is not safely preserved.
 
-Không sửa race bằng cách mỗi thread tự lưu “last item seen” vào cùng một key. Cần chọn kiến trúc nhất quán (partitioning để tách StepExecution; reader thread-safe/synchronized khi thật sự phù hợp; hoặc checkpoint theo cơ chế được hỗ trợ).
+Do not work around races by having each thread store “last item seen” into the same key. Choose a consistent architecture (partitioning to isolate `StepExecution`s; thread-safe/synchronized readers where genuinely appropriate; or a supported checkpointing strategy).
 
-### Remote partitioning: khác JVM
+### Remote Partitioning: Different JVMs
 
-Remote worker thường dùng chung `JobRepository` để đọc/cập nhật metadata tương ứng. Mỗi worker xử lý context theo đúng `StepExecution` được điều phối. Nhưng khi broker gửi lại request hoặc worker cũ chưa thật sự dừng, có nguy cơ **hai tiến trình cố thực hiện cùng partition**; context riêng không phải distributed lock hay bằng chứng side effect chưa xảy ra.
+Remote workers typically share a `JobRepository` to read/update their respective metadata. Each worker processes the context belonging to its assigned `StepExecution`. However, if a broker redelivers a request or an old worker has not fully stopped, **two processes may attempt to execute the same partition**; separate contexts are neither a distributed lock nor proof that side effects have not yet occurred.
 
-Cần kiểm soát lifecycle worker/ack/retry và đảm bảo idempotency tại hệ thống đích, đặc biệt với API hoặc message không cùng transaction với metadata.
+You must control worker/ack/retry lifecycles and enforce idempotency at the target system, especially for APIs or messages outside the metadata transaction.
 
-## 13. Kiểm thử Step ExecutionContext
+## 13. Testing Step ExecutionContext
 
-### 13.1. Unit test vòng đời ItemStream
+### 13.1. Unit Testing the ItemStream Lifecycle
 
-Với `RangeIdReader` ở phần 5, không cần database để kiểm tra checkpoint:
+For `RangeIdReader` from section 5, no database is needed to test checkpointing:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -516,7 +516,7 @@ class RangeIdReaderTest {
 
         assertEquals(Long.valueOf(1L), first.read());
         assertEquals(Long.valueOf(2L), first.read());
-        first.update(saved); // Giả lập state được ghi ở commit boundary.
+        first.update(saved); // Simulate state persisted at commit boundary.
         first.close();
 
         RangeIdReader restarted = new RangeIdReader(1, 6);
@@ -527,11 +527,11 @@ class RangeIdReaderTest {
 }
 ~~~
 
-Trong test này, `saved` mô phỏng context đã ghi bền vững; đây **chưa** là integration test transaction/`JobRepository`. Ngoài ca thành công, nên thử missing key, checkpoint ngoài range, input thay đổi và khi reader được tạo lại theo tên khác.
+In this test, `saved` simulates a persisted context; it is **not yet** a transaction/`JobRepository` integration test. Beyond the happy path, test missing keys, out-of-range checkpoints, mutated inputs, and recreating the reader under a different name.
 
-### 13.2. Test late binding theo StepExecution
+### 13.2. Testing Late Binding per StepExecution
 
-Với Spring Batch Test, `StepScopeTestUtils.doInStepScope(...)` giúp gọi logic dưới một `StepExecution` giả lập:
+With Spring Batch Test, `StepScopeTestUtils.doInStepScope(...)` lets you invoke logic under a simulated `StepExecution`:
 
 ~~~java
 JobExecution job = new JobExecution(42L);
@@ -546,8 +546,8 @@ StepExecution workerB =
 workerB.getExecutionContext().putLong("minIdInclusive", 101L);
 workerB.getExecutionContext().putLong("maxIdExclusive", 201L);
 
-// Giả định workerScopedProbe là bean @StepScope trong Spring test context,
-// đã inject dưới dạng scoped proxy.
+// Assume workerScopedProbe is a @StepScope bean in the Spring test context,
+// injected as a scoped proxy.
 Long aStart = StepScopeTestUtils.doInStepScope(
         workerA, () -> workerScopedProbe.getMinId());
 Long bStart = StepScopeTestUtils.doInStepScope(
@@ -557,68 +557,68 @@ assertEquals(1L, aStart);
 assertEquals(101L, bStart);
 ~~~
 
-Ví dụ là **đoạn test tích hợp với bean có sẵn**, không phải class hoàn chỉnh có thể chạy độc lập; cần JUnit, `spring-batch-test` và `@StepScope` probe phù hợp. Mục tiêu là xác minh bean nhận đúng context theo worker, không phụ thuộc singleton mutable.
+This snippet is an **integration fragment against an existing bean**, not a standalone runnable class; it requires JUnit, `spring-batch-test`, and an appropriate `@StepScope` probe. Its goal is to verify that the bean receives the right context per worker without relying on mutable singletons.
 
-### 13.3. Integration test restart trên JobRepository thật
+### 13.3. Restart Integration Tests on a Real JobRepository
 
-| Kịch bản | Kết quả cần kiểm tra |
+| Scenario | Expected Outcome to Verify |
 | --- | --- |
-| Một worker fail sau vài chunk commit | Context lưu checkpoint hợp lệ; chunk lỗi có thể được xử lý lại |
-| Hai worker có key khác nhau | Context/checkpoint không đè lẫn nhau |
-| Restart cùng JobInstance | Partition `COMPLETED` thường không chạy lại; partition lỗi được xử lý theo policy |
-| Thay key/range của partition | Test phải phát hiện kế hoạch không khớp, tránh reuse checkpoint sai |
-| Reader/writer dùng resource ngoài transaction | Dedupe/idempotency tránh side effect trùng dù checkpoint chưa lưu |
-| Nhiều thread trong cùng step | Không mất cập nhật/race trên context; hoặc không dùng chiến lược checkpoint không an toàn |
-| Thay serializer sau nâng cấp | Context cũ vẫn được đọc hoặc migration có kế hoạch |
-| Hàng đợi/broker phát lại request remote | Không tạo tác dụng phụ trùng/worker chồng nhau không kiểm soát |
+| A worker fails after several chunk commits | Context persists a valid checkpoint; the failed chunk can be reprocessed |
+| Two workers have different keys | Contexts/checkpoints do not overwrite each other |
+| Restart of the same JobInstance | `COMPLETED` partitions normally do not re-run; failed partitions are handled per policy |
+| Changing partition key/range | Test must catch the mismatched plan and avoid reusing a wrong checkpoint |
+| Reader/writer uses non-transactional resources | Dedupe/idempotency prevents duplicate side effects even if checkpoint wasn't saved |
+| Multiple threads within the same step | No lost updates/races on context; or unsafe checkpointing strategies are avoided |
+| Changing serializer after an upgrade | Old context can still be read or migration is handled intentionally |
+| Queue/broker redelivers a remote request | No duplicate side effects or uncontrolled overlapping workers |
 
-Integration test cần `JobRepository` và transaction thật hoặc tương đương gần production, không chỉ mocked map. Ngoài việc assert `BatchStatus`, phải đối soát **business key đầu vào/đầu ra** và số hàng thật sự thay đổi.
+Integration tests require a real `JobRepository` and real transactions—or close production equivalents—rather than just mocked maps. Beyond asserting `BatchStatus`, reconcile **input/output business keys** and actual row counts changed.
 
-## 14. Runbook khi nghi ngờ Step Context bị sai
+## 14. Runbook When Suspecting Corrupted Step Context
 
-Nếu một partition restart sai vị trí hoặc job báo `COMPLETED` nhưng mất dữ liệu:
+If a partition restarts at the wrong position or a job reports `COMPLETED` with missing data:
 
-1. **Xác định identity:** Ghi lại `JobInstance`, `JobExecution`, `StepExecutionId`, step/partition name, identifying parameters và input snapshot/version.
-2. **Đọc lịch sử metadata:** Kiểm tra `BATCH_STEP_EXECUTION` và `BATCH_STEP_EXECUTION_CONTEXT` hoặc dùng `JobExplorer`; không tự sửa serialized context.
-3. **Đối chiếu partition plan:** Key → range/file có còn đúng như lượt đầu không? Có thay đổi `gridSize`, sort key hoặc câu SQL không?
-4. **Kiểm tra ItemStream:** Reader có `open/update/close` và `saveState` đúng? Key checkpoint có va chạm với reader khác không?
-5. **Kiểm tra transaction:** Metadata và dữ liệu đích có commit/rollback cùng cơ chế phù hợp không? Có side effect ngoài transaction không?
-6. **Kiểm tra concurrency:** Reader/processor có mutable singleton, shared cursor, `ThreadLocal` không cleanup hoặc nhiều chunk thread cùng ghi một key không?
-7. **Đối soát nghiệp vụ:** So sánh tập business key nguồn–đích, duplicate/no-op, skip/filter, tổng tiền/checksum khi cần.
-8. **Khôi phục có kiểm soát:** Dùng restart API/policy được hỗ trợ, giữ partition identity và kế hoạch nguồn; nếu phải reprocess, tạo kế hoạch mới và bảo đảm idempotency.
+1. **Establish identity:** Record `JobInstance`, `JobExecution`, `StepExecutionId`, step/partition name, identifying parameters, and input snapshot/version.
+2. **Inspect metadata history:** Check `BATCH_STEP_EXECUTION` and `BATCH_STEP_EXECUTION_CONTEXT` or use `JobExplorer`; do not manually edit serialized contexts.
+3. **Verify the partition plan:** Does key → range/file still match the initial run? Did `gridSize`, sort key, or the SQL query change?
+4. **Inspect ItemStream:** Does the reader implement `open/update/close` and `saveState` properly? Could checkpoint keys collide with another reader?
+5. **Inspect transactions:** Do metadata and destination data commit/rollback under an aligned mechanism? Are there out-of-transaction side effects?
+6. **Inspect concurrency:** Does the reader/processor have a mutable singleton, shared cursor, uncleaned `ThreadLocal`, or multiple chunk threads writing the same key?
+7. **Reconcile business data:** Compare source–target business key sets, duplicates/no-ops, skips/filters, and totals/checksums as needed.
+8. **Recover safely:** Use supported restart APIs/policies while preserving partition identity and source plan; if reprocessing is necessary, create a new plan and guarantee idempotency.
 
-### Các metric và cảnh báo nên có
+### Recommended Metrics and Alerts
 
-| Metric/Quan sát | Mục tiêu |
+| Metric / Observation | Goal |
 | --- | --- |
-| `readCount`, `writeCount`, skip/rollback theo worker | Xem tiến độ và phát hiện lỗi, nhưng không thay thế đối soát |
-| Thời gian commit/context persistence | Tìm bottleneck ở repository hoặc transaction |
-| Số partition `FAILED` / `STOPPED` / `COMPLETED` | Xác định phạm vi restart |
-| Kích thước serialized context, thời gian lưu metadata | Ngăn context quá lớn, metadata DB bão hòa |
-| Partition key, input range, checkpoint version trong log có kiểm soát | Điều tra restart sai phạm vi |
-| Số unique business key và duplicate/no-op tại đích | Phát hiện mất/trùng dữ liệu dù counters trông hợp lý |
+| `readCount`, `writeCount`, skip/rollback per worker | Monitor progress and detect errors, though not a substitute for reconciliation |
+| Commit / context persistence duration | Locate bottlenecks in the repository or transactions |
+| Count of `FAILED` / `STOPPED` / `COMPLETED` partitions | Determine restart scope |
+| Serialized context size, metadata save latency | Prevent oversized contexts and metadata DB saturation |
+| Partition key, input range, checkpoint version in controlled logs | Investigate mis-scoped restarts |
+| Unique business key count and target duplicates/no-ops | Catch missing/duplicate data even when counters look normal |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Tình huống:** Job nhập 1 triệu đơn hàng bằng 8 partition. Worker `range-0003` có context `minId=375001`, `maxIdExclusive=500001` và checkpoint tới ID 410.000 sau một số chunk đã commit. Job lỗi vì database timeout. Khi restart, kỹ sư đổi `gridSize` từ 8 xuống 4 nhưng giữ tên `range-0003`; đồng thời writer gửi API mà không có idempotency key.
+**Scenario:** A job imports 1 million orders using 8 partitions. Worker `range-0003` has context `minId=375001`, `maxIdExclusive=500001` and checkpoints up to ID 410,000 after several committed chunks. The job fails due to a database timeout. Upon restart, an engineer changes `gridSize` from 8 to 4 while keeping the name `range-0003`; meanwhile, the writer calls an API without an idempotency key.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao checkpoint của `range-0003` có nguy cơ không còn hợp lệ?
-2. `@StepScope` có tự bảo đảm dữ liệu không trùng hay không?
-3. Nếu API đã nhận thành công nhưng worker rollback trước khi lưu checkpoint, điều gì xảy ra khi retry?
-4. Nên kiểm thử và vận hành thế nào để khôi phục an toàn?
+1. Why is `range-0003`'s checkpoint at risk of becoming invalid?
+2. Does `@StepScope` by itself guarantee no duplicate data?
+3. If the API call succeeded but the worker rolled back before saving the checkpoint, what happens on retry?
+4. How should you test and operate this job to ensure safe recovery?
 
-**Định hướng trả lời:** Khi kế hoạch key → input thay đổi, checkpoint cũ có thể nằm trong miền dữ liệu khác và gây thiếu/trùng item. `@StepScope` chỉ tách target bean theo `StepExecution`; không bảo đảm range không giao nhau hoặc side effect exactly-once. API không idempotent có thể nhận lệnh lặp khi retry/replay. Cần giữ partition plan/snapshot theo JobInstance, kiểm tra transaction và checkpoint, dùng idempotency key ở đích và đối soát business key sau restart.
+**Answer guidance:** When the key → input mapping changes, an old checkpoint may point into a different data slice and cause missing or duplicate items. `@StepScope` only isolates target beans per `StepExecution`; it does not guarantee non-overlapping ranges or exactly-once side effects. A non-idempotent API can receive duplicate requests on retry/replay. You must preserve the partition plan/snapshot per JobInstance, verify transactions and checkpoints, enforce idempotency keys at the destination, and reconcile business keys after restart.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — ExecutionContext](https://docs.spring.io/spring-batch/reference/domain.html#executioncontext): vai trò state và vòng đời Step/Job context.
-- [Spring Batch API — ExecutionContext](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/ExecutionContext.html): API key–value và dirty flag.
-- [Spring Batch API — ItemStream](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/ItemStream.html): `open`, `update`, `close` và checkpoint.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): restart và persistent state.
-- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope`, `stepExecutionContext` và `@Value`.
-- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `BATCH_STEP_EXECUTION_CONTEXT` và bảng liên quan.
+- [Spring Batch Reference — ExecutionContext](https://docs.spring.io/spring-batch/reference/domain.html#executioncontext): role of state and Step/Job context lifecycle.
+- [Spring Batch API — ExecutionContext](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/ExecutionContext.html): key–value API and dirty flag.
+- [Spring Batch API — ItemStream](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/ItemStream.html): `open`, `update`, `close`, and checkpointing.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): restart and persistent state.
+- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope`, `stepExecutionContext`, and `@Value`.
+- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `BATCH_STEP_EXECUTION_CONTEXT` and related tables.
 - [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, concurrency, remote workers.
 
-> **Ghi nhớ:** Step `ExecutionContext` là **trạng thái bền vững của một `StepExecution`**, không phải biến singleton hay kho dữ liệu nghiệp vụ. Trong partitioning, nó giữ ranh giới và checkpoint **riêng cho từng worker**; để restart chính xác, còn cần identity ổn định, transaction/`ItemStream` phù hợp, thread safety và idempotency của kết quả ghi.
+> **Remember:** Step `ExecutionContext` is **persistent state for a single `StepExecution`**, not a singleton variable or business datastore. In partitioning, it holds boundaries and checkpoints **isolated per worker**; accurate restarts still require stable identity, proper transactions/`ItemStream`, thread safety, and idempotent writes.

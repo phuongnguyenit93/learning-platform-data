@@ -1,38 +1,38 @@
-# Relation dạng URI
+# URI-Based Relations
 
-Trong Spring HATEOAS, link relation cho biết tài nguyên đích có ý nghĩa gì đối với tài nguyên hiện tại. IANA cung cấp một tập relation đã đăng ký như `self`, `next`, `collection` và `profile`. Khi API cần một quan hệ riêng của miền nghiệp vụ mà chưa có relation IANA phù hợp, có thể dùng extension relation type dưới dạng URI tuyệt đối.
+In Spring HATEOAS, a link relation indicates what the target resource means in relation to the current resource. IANA provides a set of registered relations such as `self`, `next`, `collection`, and `profile`. When an API needs a domain-specific relationship for which no IANA relation is suitable, an extension relation type can be used as an absolute URI.
 
-Ví dụ, representation của đơn hàng có thể công bố một link tới quy trình phê duyệt. Relation `https://api.example.com/rels/approval` định danh ý nghĩa của quan hệ đó; `href` của link mới là URI endpoint để client gọi. Hai URI này có vai trò khác nhau: relation URI mô tả mối quan hệ, còn `href` xác định đích điều hướng.
+For example, an order representation may publish a link to an approval workflow. The relation `https://api.example.com/rels/approval` identifies the meaning of that relationship; the link's `href` is the endpoint URI for the client to call. These two URIs play different roles: the relation URI describes the relationship, whereas `href` specifies the navigation target.
 
-Spring HATEOAS biểu diễn relation bằng `LinkRelation`. Có thể tạo relation URI bằng `LinkRelation.of(...)`, sau đó gắn nó vào `Link` hoặc `RepresentationModel`. Khi dùng HAL, relation URI có thể được serialize đầy đủ hoặc rút gọn bằng CURIE để response dễ đọc hơn.
+Spring HATEOAS represents relations using `LinkRelation`. You can create a relation URI with `LinkRelation.of(...)` and attach it to a `Link` or `RepresentationModel`. When using HAL, the relation URI can be serialized in full or shortened with a CURIE to make the response easier to read.
 
-## Registered relation và extension relation
+## Registered Relations and Extension Relations
 
-RFC 8288 phân biệt hai loại link relation:
+RFC 8288 distinguishes two types of link relations:
 
-| Loại | Cách định danh | Khi nên dùng |
+| Type | How It Is Identified | When to Use |
 |---|---|---|
-| Registered relation | Tên token đã đăng ký trong IANA Link Relation Registry, ví dụ `self`, `next`, `first` | Quan hệ phổ biến, có ngữ nghĩa dùng chung giữa nhiều ứng dụng |
-| Extension relation | URI tuyệt đối định danh duy nhất quan hệ, ví dụ `https://api.example.com/rels/approval` | Quan hệ riêng của miền nghiệp vụ hoặc giao thức của một ứng dụng |
+| Registered relation | Token name registered in the IANA Link Relation Registry, e.g. `self`, `next`, `first` | Common relationships with shared semantics across many applications |
+| Extension relation | Absolute URI uniquely identifying the relation, e.g. `https://api.example.com/rels/approval` | Relationships specific to a business domain or an application's protocol |
 
-Nếu relation IANA hiện có đã diễn đạt đúng ý nghĩa, hãy dùng relation chuẩn đó. Không tạo một URI riêng chỉ để viết lại relation chuẩn, vì các ứng dụng khác sẽ không xem hai giá trị đó là cùng một relation. Ví dụ, `https://api.example.com/rels/next` không tương đương với relation chuẩn `next`.
+If an existing IANA relation already expresses the right meaning, use that standard relation. Do not create a custom URI just to rewrite a standard relation, because other applications will not treat the two values as the same relation. For instance, `https://api.example.com/rels/next` is not equivalent to the standard `next` relation.
 
-Extension relation phù hợp khi ý nghĩa quá chuyên biệt để đăng ký thành một relation dùng chung. Ví dụ:
+Extension relations are appropriate when the meaning is too specialized to be registered as a general-purpose relation. Examples:
 
-- `https://api.example.com/rels/approval`: link tới tài nguyên hoặc quy trình phê duyệt liên quan tới đơn hàng.
-- `https://api.example.com/rels/approver`: link tới người hoặc nhóm chịu trách nhiệm phê duyệt.
-- `https://api.example.com/rels/invoice`: link tới hóa đơn của giao dịch hiện tại.
-- `https://api.example.com/rels/retry-payment`: link tới endpoint cho phép thử lại thanh toán.
+- `https://api.example.com/rels/approval`: link to the approval resource or workflow associated with an order.
+- `https://api.example.com/rels/approver`: link to the person or group responsible for approval.
+- `https://api.example.com/rels/invoice`: link to the invoice of the current transaction.
+- `https://api.example.com/rels/retry-payment`: link to the endpoint allowing payment retry.
 
-Tên relation cần mô tả rõ quan hệ giữa tài nguyên nguồn và đích. Đừng chọn tên chỉ vì nó trùng với tên method hoặc URL của controller; một relation tốt mô tả ý nghĩa ổn định mà client cần hiểu.
+The relation name should clearly describe the relationship between the source resource and the target. Do not choose a name simply because it matches a controller method name or URL; a good relation describes the stable meaning that clients need to understand.
 
-## Vì sao extension relation phải là URI?
+## Why Must an Extension Relation Be a URI?
 
-Tên relation ngắn như `approval` có thể có ý nghĩa khác nhau trong hai hệ thống. Một client dùng `approval` trong API quản lý đơn hàng có thể hiểu khác với client dùng cùng tên trong API quản lý tài liệu. URI tạo không gian tên toàn cục, giúp tránh va chạm giữa các ứng dụng.
+A short relation name such as `approval` can have different meanings across two systems. A client using `approval` in an order management API might interpret it differently from a client using the same name in a document management API. URIs create a global namespace, avoiding collisions between applications.
 
-RFC 8288 quy định extension relation type là URI. Với HTTP Link header, extension relation phải là URI tuyệt đối. Do đó, nên dùng URI tuyệt đối ngay từ đầu để giữ khả năng tương thích giữa các cách serialize link.
+RFC 8288 specifies that extension relation types are URIs. For HTTP Link headers, an extension relation must be an absolute URI. Therefore, use absolute URIs from the beginning to maintain compatibility across link serialization formats.
 
-Ví dụ:
+Examples:
 
 ```text
 https://api.example.com/rels/approval
@@ -40,7 +40,7 @@ https://api.example.com/rels/approver
 https://api.example.com/rels/retry-payment
 ```
 
-Các giá trị trên là URI nhận diện relation. Chúng không phải URL endpoint của hành động. Endpoint đích được cung cấp riêng trong `href`:
+These values are URIs that identify relations. They are not endpoint URLs for actions. The target endpoint is provided separately in `href`:
 
 ```json
 {
@@ -52,49 +52,49 @@ Các giá trị trên là URI nhận diện relation. Chúng không phải URL e
 }
 ```
 
-Ở đây:
+Here:
 
-- Key trong `_links` là relation URI, nghĩa là “quan hệ phê duyệt của đơn hàng”.
-- `href` là đường dẫn endpoint mà client có thể theo để truy cập quy trình phê duyệt.
+- The key in `_links` is the relation URI, meaning "the order's approval relationship".
+- `href` is the endpoint path that the client can follow to access the approval workflow.
 
-Không dùng URI relation làm `href` chỉ vì hai giá trị đều có dạng URI. Chúng trả lời hai câu hỏi khác nhau: “liên kết này có ý nghĩa gì?” và “tôi phải đi tới đâu?”.
+Do not use the relation URI as `href` just because both values look like URIs. They answer two different questions: "What does this link mean?" and "Where should I go?".
 
-## Chọn URI relation bền vững
+## Choosing Durable Relation URIs
 
-URI relation là định danh công khai trong hợp đồng API. Khi client đã dựa vào nó, việc đổi URI có thể làm client không còn nhận ra quan hệ. Vì vậy, hãy thiết kế URI theo các nguyên tắc sau:
+A relation URI is a public identifier in the API contract. Once clients rely on it, changing the URI can prevent clients from recognizing the relationship. Therefore, design the URI according to the following principles:
 
-1. **Dùng domain do tổ chức kiểm soát.** Chọn hostname mà tổ chức có thể duy trì lâu dài hoặc được ủy quyền rõ ràng.
-2. **Dùng HTTPS và chữ thường.** RFC 8288 khuyến nghị URI extension viết chữ thường để so sánh dễ nhất quán.
-3. **Giữ URI ổn định.** Không đưa hostname môi trường dev, port cục bộ, tên pod, ID người dùng hoặc phiên bản triển khai tạm thời vào relation.
-4. **Định nghĩa ngữ nghĩa một lần và giữ nhất quán.** Không tái sử dụng URI cũ cho một ý nghĩa khác.
-5. **Tách relation khỏi endpoint.** Có thể đổi đường dẫn endpoint trong `href` mà không cần đổi relation URI nếu ý nghĩa quan hệ vẫn giữ nguyên.
-6. **Cân nhắc cung cấp tài liệu tại URI.** URI có thể trỏ tới trang mô tả relation để con người tra cứu, nhưng client không nên tự động dereference mỗi relation URI trong lúc xử lý response.
+1. **Use a domain controlled by your organization.** Choose a hostname that the organization can maintain long-term or is explicitly delegated.
+2. **Use HTTPS and lowercase.** RFC 8288 recommends lowercase extension URIs for consistent comparison.
+3. **Keep the URI stable.** Do not include dev environment hostnames, local ports, pod names, user IDs, or temporary deployment versions in the relation.
+4. **Define the semantics once and stay consistent.** Do not reuse an old URI for a different meaning.
+5. **Decouple the relation from the endpoint.** The endpoint path in `href` can change without changing the relation URI as long as the relationship's meaning remains the same.
+6. **Consider hosting documentation at the URI.** The URI can point to a page describing the relation for humans to look up, though clients should not automatically dereference every relation URI while processing responses.
 
-Một quy ước dễ quản lý là đặt relation dưới một namespace riêng:
+A manageable convention is placing relations under a dedicated namespace:
 
 ```text
 https://api.example.com/rels/{relation-name}
 ```
 
-Ví dụ, `https://api.example.com/rels/approval`. Khi thiết kế cần phân biệt giữa link tới một tài nguyên phê duyệt (`approval`) và link thực hiện thao tác phê duyệt (`approve`). Tên phải diễn đạt đúng target: tài nguyên quy trình, người phê duyệt hay endpoint hành động.
+For example, `https://api.example.com/rels/approval`. During design, distinguish between a link to an approval resource (`approval`) and a link that executes an approval action (`approve`). The name must accurately express the target: a workflow resource, an approver, or an action endpoint.
 
-### URI relation có cần truy cập được không?
+### Does a Relation URI Need to Be Accessible?
 
-RFC 8288 cho phép extension relation URI trỏ tới tài nguyên chứa định nghĩa ngữ nghĩa. Tuy nhiên, client không nên tự động truy cập URI đó chỉ để xử lý link; hành vi này có thể tạo nhiều request không cần thiết và gây tải cho máy chủ tài liệu.
+RFC 8288 allows an extension relation URI to point to a resource containing its semantic definition. However, clients should not automatically fetch that URI just to process a link; doing so can generate unnecessary requests and load the documentation server.
 
-Việc cung cấp tài liệu tại URI vẫn hữu ích cho nhà phát triển, người vận hành và các công cụ kiểm tra hợp đồng. Trang tài liệu nên giải thích:
+Serving documentation at the URI is still useful for developers, operators, and contract-checking tools. The documentation page should explain:
 
-- Tài nguyên nguồn nào thường công bố relation.
-- Tài nguyên đích đại diện cho điều gì.
-- Khi nào relation xuất hiện hoặc bị lược bỏ.
-- Client có thể mong đợi những thao tác hoặc trạng thái nào ở đích.
-- Các thay đổi ngữ nghĩa và chính sách tương thích.
+- Which source resources typically publish the relation.
+- What the target resource represents.
+- When the relation appears or is omitted.
+- Which operations or states the client can expect at the target.
+- Semantic changes and compatibility policies.
 
-Nếu URI không được dereference, nó vẫn có thể là định danh hợp lệ miễn là URI tuyệt đối, duy nhất và được kiểm soát. Dù vậy, một URL tài liệu có thể truy cập lâu dài thường giúp con người khám phá hợp đồng dễ hơn.
+If the URI is not dereferenceable, it can still be a valid identifier as long as it is an absolute, unique, and controlled URI. Even so, a durable, accessible documentation URL generally makes the contract easier for humans to discover.
 
-## Tạo custom relation bằng LinkRelation
+## Creating Custom Relations with LinkRelation
 
-Spring HATEOAS cung cấp `LinkRelation` để biểu diễn relation dưới dạng kiểu giá trị thay vì truyền chuỗi rời rạc ở nhiều nơi.
+Spring HATEOAS provides `LinkRelation` to represent relations as a value type rather than passing raw strings in multiple places.
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -114,9 +114,9 @@ public final class ApiRelations {
 }
 ```
 
-Đặt các relation dùng chung ở một nơi giúp tránh lỗi chính tả và giữ nguyên định danh khi nhiều assembler hoặc controller cùng tạo link. Các hằng này không thay thế tài liệu hợp đồng; chúng chỉ giúp code sử dụng cùng một giá trị.
+Putting shared relations in one place prevents typos and keeps identifiers consistent when multiple assemblers or controllers build links. These constants do not replace contract documentation; they simply ensure the code uses the same value.
 
-Tạo link với relation URI:
+Creating a link with a relation URI:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -127,18 +127,18 @@ Link approvalLink = Link.of(
 );
 ```
 
-Hoặc thêm relation vào link đã tạo:
+Or adding a relation to an already created link:
 
 ```java
 Link approvalLink = Link.of("/api/orders/ORD-2048/approval")
         .withRel(ApiRelations.APPROVAL);
 ```
 
-`Link.of(href)` mặc định dùng relation `self`, vì vậy khi link trỏ tới tài nguyên liên quan, hãy chỉ định relation tường minh. `withRel(...)` trả về một `Link` mới vì `Link` là kiểu immutable.
+`Link.of(href)` defaults to the `self` relation, so when a link points to a related resource, specify the relation explicitly. `withRel(...)` returns a new `Link` because `Link` is immutable.
 
-## Tạo link từ controller mapping
+## Creating Links from Controller Mappings
 
-Khi `href` trỏ tới endpoint Spring MVC, nên dùng `WebMvcLinkBuilder` để lấy URI từ mapping controller. Relation URI vẫn được khai báo riêng:
+When `href` points to a Spring MVC endpoint, use `WebMvcLinkBuilder` to derive the URI from the controller mapping. The relation URI is still declared separately:
 
 ```java
 import java.util.UUID;
@@ -171,7 +171,7 @@ public class OrderModelAssembler {
 }
 ```
 
-Controller có thể khai báo endpoint đích như sau:
+The controller can declare the target endpoint as follows:
 
 ```java
 @RestController
@@ -180,19 +180,19 @@ public class OrderController {
 
     @GetMapping("/{id}")
     public EntityModel<OrderResponse> one(@PathVariable UUID id) {
-        // Đọc đơn hàng và tạo representation.
+        // Read the order and build the representation.
     }
 
     @GetMapping("/{id}/approval")
     public EntityModel<ApprovalResponse> approval(@PathVariable UUID id) {
-        // Trả trạng thái và thông tin quy trình phê duyệt.
+        // Return the status and details of the approval workflow.
     }
 }
 ```
 
-`methodOn(...)` cung cấp mapping để tạo `href`; `ApiRelations.APPROVAL` cung cấp ngữ nghĩa relation. Khi đổi mapping từ `/api/orders/{id}/approval` sang đường dẫn khác, Spring HATEOAS cập nhật `href` theo controller trong khi relation URI vẫn giữ nguyên.
+`methodOn(...)` provides the mapping to build `href`; `ApiRelations.APPROVAL` supplies the relation semantics. When the mapping changes from `/api/orders/{id}/approval` to another path, Spring HATEOAS updates `href` from the controller while the relation URI remains unchanged.
 
-Nếu link chỉ xuất hiện khi đơn hàng có thể phê duyệt, hãy thêm link theo capability hoặc trạng thái nghiệp vụ:
+If the link should appear only when the order is eligible for approval, add the link conditionally based on capability or business state:
 
 ```java
 if (order.canBeApproved()) {
@@ -202,11 +202,11 @@ if (order.canBeApproved()) {
 }
 ```
 
-Sự vắng mặt của link chỉ mô tả khả năng server đang công bố trong representation. Endpoint đích vẫn phải xác thực, phân quyền và kiểm tra trạng thái khi nhận request.
+The absence of a link only describes the capabilities the server is currently advertising in the representation. The target endpoint must still authenticate, authorize, and validate state when receiving a request.
 
-## Custom relation trong HAL
+## Custom Relations in HAL
 
-HAL sử dụng relation làm tên khóa bên trong `_links`. Nếu không cấu hình CURIE, relation URI có thể được serialize đầy đủ:
+HAL uses relations as key names inside `_links`. Without CURIE configuration, the relation URI may be serialized in full:
 
 ```json
 {
@@ -222,25 +222,25 @@ HAL sử dụng relation làm tên khóa bên trong `_links`. Nếu không cấu
 }
 ```
 
-Client có thể tìm đúng khóa relation URI đã thỏa thuận và đọc `href`. Cách này thể hiện định danh đầy đủ, nhưng khóa JSON dài có thể làm response khó đọc và khó thao tác trong client.
+Clients can look up the agreed relation URI key and read `href`. This approach shows the full identifier, but long JSON keys can make responses harder to read and more cumbersome to work with in clients.
 
-HAL cho phép dùng CURIE (Compact URI) để rút gọn extension relation. CURIE không tạo một relation mới; nó là cách serialize ngắn của URI relation gốc. Ví dụ:
+HAL allows using CURIEs (Compact URIs) to shorten extension relations. A CURIE does not create a new relation; it is a compact serialization form of the original relation URI. For example:
 
 ```text
 acme:approval
 ```
 
-có thể đại diện cho:
+can represent:
 
 ```text
 https://api.example.com/rels/approval
 ```
 
-Khi dùng CURIE, response phải công bố định nghĩa prefix trong scope thông qua relation `curies`. Client có thể mở rộng CURIE dựa trên URI template được cung cấp.
+When using CURIEs, the response must advertise the prefix definition in scope via the `curies` relation. Clients can expand the CURIE based on the provided URI template.
 
-## Cấu hình CurieProvider
+## Configuring CurieProvider
 
-Spring HATEOAS cung cấp `CurieProvider` và `DefaultCurieProvider` để rút gọn extension relation trong HAL. Khai báo một bean như sau:
+Spring HATEOAS provides `CurieProvider` and `DefaultCurieProvider` to shorten extension relations in HAL. Declare a bean as follows:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -265,11 +265,11 @@ public class HypermediaConfiguration {
 }
 ```
 
-`DefaultCurieProvider` nhận prefix `acme` và URI template có đúng một biến `{rel}`. Với extension relation URI thuộc namespace đó, Spring HATEOAS có thể serialize relation dưới dạng `acme:approval` và tự thêm link `curies` vào HAL document.
+`DefaultCurieProvider` takes the prefix `acme` and a URI template containing a single `{rel}` variable. For extension relation URIs in that namespace, Spring HATEOAS can serialize the relation as `acme:approval` and automatically add the `curies` link to the HAL document.
 
-Trong ứng dụng Spring Boot đã bật hypermedia auto-configuration, hãy kiểm tra cấu hình hiện có trước khi thêm `@EnableHypermediaSupport` lần nữa. Mục tiêu là đăng ký `CurieProvider` trong application context; không tạo nhiều bean CurieProvider cạnh tranh. Spring HATEOAS hỗ trợ một CurieProvider trong mỗi application scope.
+In a Spring Boot application that already has hypermedia auto-configuration enabled, check the existing configuration before adding `@EnableHypermediaSupport` again. The goal is to register a `CurieProvider` in the application context; do not create multiple competing `CurieProvider` beans. Spring HATEOAS supports one `CurieProvider` per application scope.
 
-Response HAL sau khi cấu hình có thể trông như sau:
+The HAL response after configuration may look like this:
 
 ```json
 {
@@ -290,33 +290,33 @@ Response HAL sau khi cấu hình có thể trông như sau:
 }
 ```
 
-Prefix `acme` giúp response gọn hơn. Link `curies` giải thích cách mở rộng relation rút gọn. Nếu client không biết prefix, nó có thể đọc `name` và `href` của CURIE để xác định URI đầy đủ theo template.
+The `acme` prefix makes the response cleaner. The `curies` link explains how to expand shortened relations. If a client does not know the prefix ahead of time, it can read the `name` and `href` of the CURIE to determine the full URI from the template.
 
-## CURIE và URI relation đầy đủ
+## CURIEs and Full Relation URIs
 
-Khi xử lý relation trong HAL, client cần hiểu rằng `acme:approval` là dạng compact của URI, không phải một chuỗi nghiệp vụ hoàn toàn độc lập. Hãy dùng `curies` để mở rộng khi cần so sánh hoặc lưu trữ relation dưới dạng đầy đủ.
+When processing relations in HAL, clients need to understand that `acme:approval` is the compact form of a URI, not a completely independent business string. Use `curies` to expand it when comparing or storing relations in full form.
 
-| Dạng | Ví dụ | Vai trò |
+| Form | Example | Role |
 |---|---|---|
-| URI relation đầy đủ | `https://api.example.com/rels/approval` | Định danh chuẩn của extension relation |
-| CURIE | `acme:approval` | Dạng rút gọn khi serialize trong HAL |
-| Link target | `/api/orders/ORD-2048/approval` | URI mà client gọi để truy cập tài nguyên đích |
+| Full relation URI | `https://api.example.com/rels/approval` | Canonical identifier of the extension relation |
+| CURIE | `acme:approval` | Shortened form when serialized in HAL |
+| Link target | `/api/orders/ORD-2048/approval` | URI the client calls to access the target resource |
 
-Không nhầm CURIE với `href`. CURIE rút gọn relation; nó không rút gọn hoặc thay thế URI đích. Ngoài ra, CURIE là cơ chế của định dạng HAL; các media type khác có thể serialize extension relation theo cách khác.
+Do not confuse a CURIE with `href`. A CURIE shortens the relation; it does not shorten or replace the target URI. Furthermore, CURIE is a mechanism of the HAL format; other media types may serialize extension relations differently.
 
-## Khi nào nên dùng custom relation dạng URI?
+## When Should URI-Based Custom Relations Be Used?
 
-Dùng extension relation khi quan hệ có ngữ nghĩa đặc thù của domain và chưa có relation chuẩn phù hợp. Ví dụ, một đơn hàng có thể liên kết tới “đề nghị hoàn tiền”, “kết quả đối soát” hoặc “quy trình phê duyệt”. Đây là những khái niệm riêng của API bán hàng và không nhất thiết phù hợp với một relation dùng chung toàn Internet.
+Use extension relations when a relationship has domain-specific semantics and no suitable standard relation exists. For example, an order may link to a "refund request", "reconciliation result", or "approval workflow". These are concepts specific to a sales API and are not necessarily suited to a universal Internet-wide relation.
 
-Không nên tạo custom relation cho mọi link. Các quan hệ phổ biến như `self`, `next`, `prev`, `first`, `last`, `collection`, `item`, `profile` nên sử dụng relation IANA khi đúng ngữ nghĩa. Việc dùng relation chuẩn giúp client tổng quát có thể nhận diện các quan hệ thông dụng.
+Do not create custom relations for every link. Common relationships such as `self`, `next`, `prev`, `first`, `last`, `collection`, `item`, and `profile` should use IANA relations when the semantics match. Using standard relations allows generic clients to recognize common relationships.
 
-Một custom relation cũng không nhất thiết cần một endpoint mới. Nó định danh ý nghĩa của một link; target có thể là endpoint đã có hoặc một tài nguyên khác. Ngược lại, nhiều link có thể dùng cùng relation nếu chúng biểu diễn cùng một loại quan hệ tới nhiều target.
+A custom relation also does not necessarily require a new endpoint. It identifies the meaning of a link; the target can be an existing endpoint or another resource. Conversely, multiple links can share the same relation if they represent the same kind of relationship to multiple targets.
 
-## Kiểm thử custom relation
+## Testing Custom Relations
 
-Kiểm thử cần xác nhận relation đúng, `href` đúng và cách serialize HAL phù hợp với chính sách CURIE của ứng dụng.
+Tests should verify that the relation is correct, `href` is accurate, and HAL serialization matches the application's CURIE policy.
 
-### Unit test cho model
+### Unit Test for the Model
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -341,11 +341,11 @@ class OrderRelationTest {
 }
 ```
 
-Factory `OrderFixtures.pendingOrder()` đại diện cho dữ liệu test của ứng dụng. Nếu link phụ thuộc trạng thái, thêm test cho đơn hàng không thể phê duyệt để xác nhận relation không xuất hiện.
+The factory `OrderFixtures.pendingOrder()` represents application test data. If the link depends on state, add a test for an order that cannot be approved to verify the relation does not appear.
 
-### Integration test với HAL và CURIE
+### Integration Test with HAL and CURIE
 
-Khi `CurieProvider` được cấu hình, test HTTP xác nhận prefix và target:
+When `CurieProvider` is configured, HTTP tests verify the prefix and target:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -379,42 +379,42 @@ class CustomRelationHalTest {
 }
 ```
 
-Nếu không cấu hình CURIE, test nên tìm key bằng URI relation đầy đủ thay vì `acme:approval`. Nếu API thay đổi prefix CURIE, đó là thay đổi serialization cần kiểm tra cùng client; URI relation gốc vẫn phải giữ nguyên.
+If CURIEs are not configured, tests should check for the key using the full relation URI instead of `acme:approval`. If the API changes its CURIE prefix, that is a serialization change to verify with clients; the underlying relation URI must remain unchanged.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Dùng chuỗi ngắn `approval` làm extension relation | Có thể không tuân thủ yêu cầu URI và dễ va chạm | Dùng URI tuyệt đối do tổ chức kiểm soát |
-| Tạo URI relation riêng cho một relation IANA đã có | Client không xem đó là relation chuẩn | Dùng `IanaLinkRelations` khi ngữ nghĩa đã phù hợp |
-| Dùng relation URI làm `href` | Client đi tới URI định nghĩa thay vì endpoint đích | Tách relation và link target |
-| Đưa hostname dev hoặc port vào relation | Relation thay đổi giữa các môi trường | Dùng namespace URI ổn định |
-| Thay đổi ý nghĩa của URI cũ | Client cũ hiểu sai quan hệ | Giữ ngữ nghĩa hoặc tạo relation URI mới |
-| Nghĩ client phải GET URI relation | Phát sinh request không cần thiết | Cung cấp tài liệu cho người phát triển; client không tự động dereference |
-| Dùng CURIE mà không công bố `curies` | Client không thể mở rộng relation rút gọn | Cấu hình `CurieProvider` để HAL thêm link định nghĩa prefix |
-| Truyền `acme:approval` như relation gốc trong code | Phụ thuộc cách serialize của HAL | Lưu URI relation đầy đủ trong `LinkRelation` |
-| Tạo nhiều CurieProvider trong cùng scope | Cấu hình relation prefix không rõ ràng | Dùng một CurieProvider nhất quán cho application scope |
+| Using the short string `approval` as an extension relation | May violate URI requirements and easily collide | Use an absolute URI controlled by the organization |
+| Creating a custom relation URI for an existing IANA relation | Clients do not recognize it as a standard relation | Use `IanaLinkRelations` when the semantics already match |
+| Using the relation URI as `href` | Clients navigate to the definition URI instead of the target endpoint | Separate the relation from the link target |
+| Including dev hostnames or ports in the relation | The relation changes across environments | Use a stable URI namespace |
+| Changing the meaning of an old URI | Existing clients misinterpret the relationship | Preserve semantics or create a new relation URI |
+| Assuming clients must GET the relation URI | Generates unnecessary requests | Provide documentation for developers; clients do not auto-dereference |
+| Using CURIEs without publishing `curies` | Clients cannot expand shortened relations | Configure `CurieProvider` so HAL adds the prefix definition link |
+| Passing `acme:approval` as the canonical relation in code | Coupled to HAL serialization | Store the full relation URI in `LinkRelation` |
+| Creating multiple `CurieProvider` beans in the same scope | Ambiguous relation prefix configuration | Use one consistent `CurieProvider` per application scope |
 
-## Quy trình thiết kế và triển khai
+## Design and Implementation Workflow
 
-1. Tìm relation IANA phù hợp trước khi tạo relation riêng.
-2. Nếu không có relation phù hợp, định nghĩa extension relation bằng URI tuyệt đối.
-3. Chọn namespace thuộc quyền kiểm soát của tổ chức và giữ URI ổn định, viết chữ thường.
-4. Viết rõ ngữ nghĩa relation, tài nguyên nguồn, tài nguyên đích và điều kiện công bố.
-5. Khai báo `LinkRelation` dùng chung trong code.
-6. Tạo `Link` bằng relation URI đầy đủ và `href` trỏ tới endpoint/tài nguyên đích.
-7. Nếu dùng HAL và muốn relation ngắn gọn, cấu hình `CurieProvider` và kiểm tra link `curies`.
-8. Kiểm thử relation, `href`, điều kiện xuất hiện và dạng CURIE/URI trong response.
-9. Giữ tài liệu relation cùng vòng đời và chính sách tương thích của API.
+1. Look for a suitable IANA relation before creating a custom relation.
+2. If no suitable relation exists, define an extension relation using an absolute URI.
+3. Choose a namespace under the organization's control and keep the URI stable and lowercase.
+4. Clearly document the relation's semantics, source resources, target resources, and publishing conditions.
+5. Declare shared `LinkRelation` constants in code.
+6. Create `Link` instances with the full relation URI and an `href` pointing to the target endpoint/resource.
+7. If using HAL and wanting shorter relations, configure `CurieProvider` and verify the `curies` link.
+8. Test the relation, `href`, appearance conditions, and CURIE/URI form in responses.
+9. Keep relation documentation aligned with the API's lifecycle and compatibility policy.
 
-## Kết luận
+## Conclusion
 
-Relation dạng URI cho phép Spring HATEOAS công bố các quan hệ hypermedia riêng của miền nghiệp vụ mà không xung đột với tên relation của ứng dụng khác. Theo RFC 8288, extension relation được định danh bằng URI; URI nên tuyệt đối, duy nhất, ổn định và thuộc quyền kiểm soát của bên định nghĩa. Trong code, `LinkRelation.of(...)` giữ relation URI đầy đủ, còn `Link` chứa `href` riêng để điều hướng tới target. Với HAL, `CurieProvider` và `DefaultCurieProvider` có thể rút gọn URI thành CURIE và tự công bố cách mở rộng prefix. Khi tách rõ relation khỏi target, ưu tiên relation IANA khi phù hợp và kiểm thử serialization, API có thể mở rộng vocabulary mà vẫn giữ hợp đồng dễ khám phá.
+URI-based relations allow Spring HATEOAS to publish domain-specific hypermedia relationships without colliding with relation names from other applications. Under RFC 8288, extension relations are identified by URIs; the URI should be absolute, unique, stable, and controlled by the defining party. In code, `LinkRelation.of(...)` holds the full relation URI, while `Link` carries a separate `href` to navigate to the target. With HAL, `CurieProvider` and `DefaultCurieProvider` can shorten URIs into CURIEs and automatically advertise how to expand the prefix. By cleanly separating relations from targets, preferring IANA relations when appropriate, and testing serialization, an API can expand its vocabulary while keeping its contract discoverable.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 8288 – Web Linking, Section 2.1](https://www.rfc-editor.org/rfc/rfc8288.html#section-2.1): registered relation types và extension relation types.
-- [IANA Link Relation Registry](https://www.iana.org/assignments/link-relations/): danh sách relation đã đăng ký.
-- [Spring HATEOAS Reference – Link relations](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.link-relations): `LinkRelation` và relation chuẩn IANA.
-- [Spring HATEOAS Reference – CurieProvider](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal.curie-provider): cấu hình CURIE trong HAL.
-- [DefaultCurieProvider API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/DefaultCurieProvider.html): cấu hình prefix và URI template.
+- [RFC 8288 – Web Linking, Section 2.1](https://www.rfc-editor.org/rfc/rfc8288.html#section-2.1): registered relation types and extension relation types.
+- [IANA Link Relation Registry](https://www.iana.org/assignments/link-relations/): list of registered relations.
+- [Spring HATEOAS Reference – Link relations](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.link-relations): `LinkRelation` and standard IANA relations.
+- [Spring HATEOAS Reference – CurieProvider](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal.curie-provider): configuring CURIEs in HAL.
+- [DefaultCurieProvider API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/DefaultCurieProvider.html): configuring prefix and URI template.

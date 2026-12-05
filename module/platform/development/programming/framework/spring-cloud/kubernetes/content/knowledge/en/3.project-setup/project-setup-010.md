@@ -1,21 +1,21 @@
-# Tạo dự án tối thiểu và xác minh kết nối đầu tiên
+# Creating a Minimal Project and Verifying Initial Connectivity
 
-## 1. Mục tiêu
+## 1. Objective
 
-Một dự án Spring Cloud Kubernetes nên bắt đầu bằng một đường đi nhỏ có thể kiểm chứng:
+A Spring Cloud Kubernetes project should start with a small, verifiable path:
 
-1. Ứng dụng Spring khởi động được.
-2. Ứng dụng cung cấp HTTP endpoint và health endpoint.
-3. Kubernetes Service cung cấp tên truy cập ổn định.
-4. Một client trong cluster gọi được Service qua DNS.
-5. Người học phân biệt được lỗi ứng dụng, Service, DNS và mạng.
+1. The Spring application starts up cleanly.
+2. The application exposes an HTTP endpoint and a health endpoint.
+3. A Kubernetes Service provides a stable access name.
+4. A client inside the cluster calls the Service via DNS.
+5. Learners can distinguish application, Service, DNS, and network failures.
 
-Sau khi đường cơ bản hoạt động, mới quyết định có cần DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer hoặc Configuration Watcher. Cách này giúp dependency, manifest và RBAC có lý do rõ ràng.
+Only after the baseline works should you decide whether `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer, or Configuration Watcher are needed. This keeps dependencies, manifests, and RBAC grounded in clear rationale.
 
-Ví dụ dùng hai workload:
+Example using two workloads:
 
-- orders cung cấp API HTTP;
-- checkout gọi orders bằng tên Service.
+- `orders` provides an HTTP API;
+- `checkout` calls `orders` by Service name.
 
 ~~~text
 +-------------------+       http://orders:8080       +------------------+
@@ -31,30 +31,30 @@ Ví dụ dùng hai workload:
                                                     +---------------+
 ~~~
 
-DNS phân giải tên Service; Service chuyển kết nối đến Pod sẵn sàng. checkout không cần liệt kê Pod để gửi request.
+DNS resolves the Service name; the Service routes connections to ready Pods. `checkout` does not need to list Pods to send requests.
 
-## 2. Chọn dependency với phạm vi nhỏ
+## 2. Keeping Initial Dependency Scope Small
 
-| Khả năng | Thành phần cần cân nhắc | Bắt buộc ở bước đầu? |
+| Capability | Component to Consider | Required at Initial Step? |
 | --- | --- | --- |
-| HTTP server | Spring Web hoặc starter tương đương | Có |
-| Health endpoint | Spring Boot Actuator | Nên có |
-| HTTP client | RestClient, WebClient hoặc client tương đương | Có cho checkout |
-| Gọi Service qua DNS | DNS Kubernetes và HTTP client | Có |
-| Discovery bằng Kubernetes API | Spring Cloud Kubernetes Discovery | Chưa |
-| Đọc ConfigMap/Secret qua API | Spring Cloud Kubernetes Config | Chưa |
-| Client-side load balancing | Spring Cloud LoadBalancer | Chưa |
-| Theo dõi cấu hình runtime | Watcher hoặc reload integration | Chưa |
+| HTTP server | Spring Web or equivalent starter | Yes |
+| Health endpoint | Spring Boot Actuator | Recommended |
+| HTTP client | RestClient, WebClient, or equivalent client | Yes for checkout |
+| Call Service via DNS | Kubernetes DNS and HTTP client | Yes |
+| Discovery via Kubernetes API | Spring Cloud Kubernetes Discovery | Not yet |
+| Read ConfigMap/Secret via API | Spring Cloud Kubernetes Config | Not yet |
+| Client-side load balancing | Spring Cloud LoadBalancer | Not yet |
+| Watch runtime configuration | Watcher or reload integration | Not yet |
 
-Tên starter và version phải khớp với Spring Boot, Spring Cloud và Spring Cloud Kubernetes được quản lý trong dự án. Không sao chép version ngẫu nhiên giữa các release train.
+Starter names and versions must align with the Spring Boot, Spring Cloud, and Spring Cloud Kubernetes lines managed by your project. Never copy random versions across release trains.
 
-Nếu checkout chỉ gọi http://orders:8080, thêm discovery sẽ tăng dependency, cấu hình và quyền RBAC mà chưa tạo ra giá trị tương ứng. Kubernetes Service và DNS đã giải quyết việc định địa chỉ.
+If `checkout` only calls `http://orders:8080`, adding discovery increases dependencies, configuration, and RBAC permissions without delivering corresponding value. Kubernetes Services and DNS already solve addressing.
 
-## 3. Tạo ứng dụng orders
+## 3. Creating the `orders` Application
 
-### 3.1. Lớp khởi động và controller
+### 3.1. Main Class and Controller
 
-Cấu trúc logic tối thiểu:
+Minimal logical structure:
 
 ~~~text
 orders/
@@ -63,7 +63,7 @@ orders/
   src/main/resources/application.yml
 ~~~
 
-Lớp khởi động:
+Main application class:
 
 ~~~java
 package com.example.orders;
@@ -79,7 +79,7 @@ public class OrdersApplication {
 }
 ~~~
 
-Controller dùng để kiểm tra đường kết nối:
+Controller used to test connectivity:
 
 ~~~java
 package com.example.orders;
@@ -103,9 +103,9 @@ public class OrdersController {
 }
 ~~~
 
-Endpoint này chỉ là điểm kiểm tra. Ứng dụng thật cần DTO, validation, authentication và xử lý lỗi theo hợp đồng API.
+This endpoint is purely a verification point. A real application requires DTOs, validation, authentication, and error handling according to its API contract.
 
-### 3.2. Cổng và health endpoint
+### 3.2. Port and Health Endpoint
 
 ~~~yaml
 server:
@@ -122,26 +122,26 @@ management:
         enabled: true
 ~~~
 
-Khi dùng Actuator readiness và liveness, cần kiểm tra endpoint thật sự được cung cấp và không bị security config chặn. Nếu management server chạy cổng riêng, phải khai báo đúng cổng trong container và probe.
+When using Actuator readiness and liveness, verify that the endpoints are actually exposed and not blocked by security configuration. If the management server listens on a separate port, declare the right port in both the container and probes.
 
-Khai báo containerPort không tự làm process listen trên cổng. Ứng dụng Spring vẫn phải bind đúng server.port hoặc cổng management.
+Declaring `containerPort` does not automatically make a process listen on that port. The Spring application must still bind to the matching `server.port` or management port.
 
-## 4. Tạo ứng dụng checkout
+## 4. Creating the `checkout` Application
 
-### 4.1. Cấu hình URL
+### 4.1. URL Configuration
 
-Checkout nhận URL orders từ property:
+`checkout` receives the `orders` URL from a property:
 
 ~~~yaml
 orders:
   base-url: http://orders:8080
 ~~~
 
-Trong manifest, có thể map biến ORDERS_BASE_URL vào property theo quy tắc binding của Spring Boot. Không ghi IP Pod vào cấu hình vì IP có thể đổi khi rollout, reschedule hoặc scale. Tên Service là địa chỉ ổn định hơn.
+In manifests, you can map the `ORDERS_BASE_URL` environment variable to this property following Spring Boot binding rules. Never hardcode Pod IPs in configuration because IPs change on rollouts, rescheduling, or scaling. The Service name is the stable address.
 
-### 4.2. Cấu hình type-safe và HTTP client
+### 4.2. Type-Safe Configuration and HTTP Client
 
-Dùng Configuration Properties để tránh ràng buộc vào một placeholder cụ thể:
+Use Configuration Properties to avoid coupling to raw placeholders:
 
 ~~~java
 package com.example.checkout;
@@ -153,7 +153,7 @@ public record OrdersProperties(String baseUrl) {
 }
 ~~~
 
-Cần đăng ký record này bằng cơ chế enable configuration properties phù hợp với dự án. Tạo RestClient:
+Register this record using your project's configuration properties enablement mechanism. Create the `RestClient`:
 
 ~~~java
 package com.example.checkout;
@@ -174,7 +174,7 @@ public class OrdersClientConfiguration {
 }
 ~~~
 
-Gateway gọi orders:
+Gateway calling `orders`:
 
 ~~~java
 package com.example.checkout;
@@ -202,7 +202,7 @@ public class OrdersGateway {
 }
 ~~~
 
-Controller để kiểm tra từ bên ngoài checkout:
+Controller to test `checkout` externally:
 
 ~~~java
 package com.example.checkout;
@@ -227,11 +227,11 @@ public class CheckoutController {
 }
 ~~~
 
-Ví dụ này không dùng service ID qua LoadBalancer. Host orders được xử lý như hostname thông thường bởi DNS trong Pod.
+This example does not use a service ID through LoadBalancer. The host `orders` is resolved as a standard hostname by DNS inside the Pod.
 
-Client thật cần timeout kết nối, timeout đọc response, giới hạn thời gian nghiệp vụ, xử lý status code và retry có điều kiện. Retry thao tác tạo dữ liệu có thể gây trùng nếu API không idempotent.
+A production client needs connect timeouts, read timeouts, business time budgets, status code handling, and conditional retries. Retrying write operations can cause duplicates if the API is not idempotent.
 
-## 5. Manifest cho orders
+## 5. Manifests for `orders`
 
 ### 5.1. Deployment
 
@@ -273,7 +273,7 @@ spec:
             failureThreshold: 3
 ~~~
 
-Image là placeholder và phải được thay bằng image thực tế. Readiness giúp Service tránh gửi traffic đến Pod chưa sẵn sàng. Liveness chỉ nên kiểm tra trạng thái mà restart có khả năng cải thiện. Nếu ứng dụng khởi động lâu, cân nhắc startupProbe thay vì đặt liveness quá gắt.
+The image is a placeholder and must be replaced with a real image. Readiness prevents the Service from sending traffic to an unready Pod. Liveness should only check states that a restart can recover from. If the app takes a long time to start, consider `startupProbe` instead of making liveness overly aggressive.
 
 ### 5.2. Service
 
@@ -293,17 +293,17 @@ spec:
       targetPort: http
 ~~~
 
-Quan hệ cần kiểm tra:
+Relationships to verify:
 
-- Service selector app: orders phải khớp label trong Pod template.
-- port 8080 là cổng client gọi trên Service.
-- targetPort http tham chiếu cổng container có tên http.
-- Service name orders tạo tên DNS trong namespace.
-- Pod chưa Ready không nên là backend sẵn sàng cho traffic thông thường.
+- The Service selector `app: orders` must match the Pod template labels.
+- `port: 8080` is the port clients call on the Service.
+- `targetPort: http` references the container port named `http`.
+- The Service name `orders` creates the DNS entry in the namespace.
+- An unready Pod must not serve as a ready backend for normal traffic.
 
-Selector sai có thể làm DNS vẫn phân giải được nhưng Service không có endpoint.
+A mismatched selector can allow DNS to resolve while the Service has zero endpoints.
 
-## 6. Manifest cho checkout
+## 6. Manifests for `checkout`
 
 ~~~yaml
 apiVersion: apps/v1
@@ -338,7 +338,7 @@ spec:
             timeoutSeconds: 2
 ~~~
 
-Nếu cần gọi checkout từ một client trong cluster:
+If `checkout` needs to be called by another client inside the cluster:
 
 ~~~yaml
 apiVersion: v1
@@ -356,13 +356,13 @@ spec:
       targetPort: http
 ~~~
 
-Client trong namespace shop có thể gọi http://checkout:8080. Client ở namespace khác có thể dùng tên có namespace nếu DNS và NetworkPolicy cho phép.
+Clients in the `shop` namespace can call `http://checkout:8080`. Clients in other namespaces can use the namespace-qualified name if DNS and NetworkPolicy permit it.
 
-## 7. Xác minh từng lớp
+## 7. Verifying Each Layer
 
-Các lệnh sau là ví dụ cho người vận hành có quyền phù hợp. Bài không chạy các lệnh này.
+The commands below are examples for operators with appropriate permissions. This lesson does not execute these commands.
 
-### 7.1. Kiểm tra Pod, Service và endpoint
+### 7.1. Checking Pods, Service, and Endpoints
 
 ~~~bash
 kubectl -n shop get pods -l app=orders
@@ -370,79 +370,79 @@ kubectl -n shop get service orders
 kubectl -n shop get endpointslices -l kubernetes.io/service-name=orders
 ~~~
 
-Kiểm tra:
+Check:
 
-- Pod có Running và Ready không?
-- Service selector có khớp label không?
-- EndpointSlice có địa chỉ backend không?
-- Cổng endpoint có khớp targetPort không?
+- Is the Pod `Running` and `Ready`?
+- Does the Service selector match the labels?
+- Does the EndpointSlice contain backend addresses?
+- Does the endpoint port match `targetPort`?
 
-Nếu Pod Running nhưng không Ready, tập endpoint có thể rỗng hoặc không dùng Pod đó cho traffic.
+If a Pod is `Running` yet not `Ready`, the endpoint set may be empty or exclude that Pod from traffic.
 
-### 7.2. Kiểm tra DNS từ checkout
+### 7.2. Checking DNS from `checkout`
 
-Nếu image có nslookup:
+If the image includes `nslookup`:
 
 ~~~bash
 kubectl -n shop exec deploy/checkout -- nslookup orders
 ~~~
 
-Phải kiểm tra từ context của Pod checkout; kết quả DNS trên laptop không đại diện cho DNS nội bộ cluster. Image tối giản có thể không có nslookup. Khi đó dùng công cụ debug phù hợp hoặc Pod chẩn đoán riêng.
+Test from inside the `checkout` Pod's context; DNS results on a laptop do not represent in-cluster DNS. Minimal images may lack `nslookup`; in that case, use an appropriate debug utility or dedicated diagnostic Pod.
 
-### 7.3. Kiểm tra HTTP
+### 7.3. Checking HTTP
 
-Nếu container có curl:
+If the container includes `curl`:
 
 ~~~bash
 kubectl -n shop exec deploy/checkout -- curl --connect-timeout 2 --max-time 5 http://orders:8080/orders/123
 ~~~
 
-HTTP 404 vì order không tồn tại vẫn chứng minh request đã đến ứng dụng. Nó khác với lỗi DNS, timeout hoặc connection refused.
+An HTTP `404` because an order doesn't exist still proves the request reached the application. That differs completely from DNS failures, timeouts, or connection refused.
 
-Kiểm tra gateway của checkout:
+Test `checkout`'s gateway:
 
 ~~~bash
 kubectl -n shop exec deploy/checkout -- curl --connect-timeout 2 --max-time 5 http://localhost:8080/checkout/orders/123
 ~~~
 
-Sau đó đối chiếu log orders để xác nhận request downstream.
+Then cross-check `orders` logs to confirm the downstream request arrived.
 
-## 8. Phân loại lỗi kết nối đầu tiên
+## 8. Classifying Initial Connectivity Errors
 
-| Hiện tượng | Ý nghĩa có thể có | Kiểm tra đầu tiên |
+| Symptom | Possible Meaning | First Check |
 | --- | --- | --- |
-| Không phân giải được orders | Sai tên, namespace hoặc DNS | Service name, namespace, DNS policy |
-| DNS có kết quả nhưng timeout | Mạng, policy, endpoint hoặc backend | EndpointSlice, NetworkPolicy, readiness |
-| Connection refused | Sai cổng hoặc không có process listen | targetPort, server.port và log |
-| HTTP 404 từ orders | Request đã tới server nhưng path hoặc dữ liệu sai | Controller mapping và id |
-| HTTP 401/403 | API yêu cầu xác thực | Token, credentials và security config |
-| HTTP 5xx | Ứng dụng đích hoặc dependency lỗi | Log, health và trace |
-| Checkout lỗi trước downstream | Binding property hoặc gateway lỗi | orders.base-url và exception |
-| Lúc được lúc lỗi | Replica không đồng nhất hoặc rollout | Image, config và readiness từng Pod |
+| Cannot resolve `orders` | Wrong name, namespace, or DNS | Service name, namespace, DNS policy |
+| DNS resolves yet request times out | Network, policy, endpoints, or backend | EndpointSlice, NetworkPolicy, readiness |
+| Connection refused | Wrong port or no listening process | `targetPort`, `server.port`, and logs |
+| HTTP `404` from `orders` | Request reached server yet path or data is wrong | Controller mapping and ID |
+| HTTP `401`/`403` | API requires authentication | Tokens, credentials, and security config |
+| HTTP `5xx` | Target app or downstream dependency failed | Logs, health, and traces |
+| `checkout` fails before downstream call | Property binding or gateway error | `orders.base-url` and exception |
+| Intermittent failures | Inconsistent replicas or ongoing rollout | Image, config, and readiness per Pod |
 
-Không sửa RBAC khi lỗi chỉ là sai port. RBAC liên quan đến Kubernetes API; nó không làm HTTP client hoặc DNS tự đúng.
+Do not tweak RBAC when the failure is just a wrong port. RBAC governs the Kubernetes API; it will not fix HTTP clients or DNS.
 
-## 9. Khi nào thêm Spring Cloud Kubernetes?
+## 9. When to Add Spring Cloud Kubernetes?
 
 ### DiscoveryClient
 
-Thêm khi ứng dụng cần liệt kê service, biết instance và metadata, hoặc cần một abstraction discovery cho nhiều môi trường. Nếu discovery dựa trên Kubernetes API, cần ServiceAccount và quyền resource đúng. Không cấp quyền toàn cluster chỉ để gọi một Service.
+Add when the application needs to list services, inspect instances and metadata, or use a unified discovery abstraction across environments. If discovery relies on the Kubernetes API, configure a ServiceAccount and proper resource permissions. Never grant cluster-wide permissions just to call one Service.
 
-### Config integration
+### Config Integration
 
-Thêm khi ứng dụng cần đọc ConfigMap hoặc Secret trực tiếp theo integration, thay vì chỉ inject environment hoặc volume. Cần quyết định cấu hình được đọc lúc startup hay runtime, cấu hình sai xử lý thế nào và Secret có thể xuất hiện ở log hoặc actuator hay không.
+Add when the application needs to read ConfigMaps or Secrets directly via the integration instead of injecting environment variables or volumes. Decide whether configuration loads at startup or runtime, how invalid config is handled, and whether Secrets could appear in logs or Actuator.
 
 ### Spring Cloud LoadBalancer
 
-Thêm khi client phải chọn instance theo policy riêng. Cần biết nguồn instance trả về địa chỉ Pod, Service, gateway hay danh sách cache. Nếu chỉ gọi một ClusterIP ổn định, LoadBalancer có thể là lớp dư thừa.
+Add when the client must select instances using its own policy. Know whether the instance source returns Pod addresses, Service addresses, gateways, or cached lists. If calling a single stable ClusterIP, LoadBalancer may be redundant overhead.
 
 ### Configuration Watcher
 
-Thêm khi thay đổi cấu hình phải có hiệu lực trong process đang chạy. Cần thiết kế validation, refresh, reconnect, rollback và behavior khi watcher mất kết nối. Nếu rollout là cách cập nhật được chấp nhận, watcher chưa chắc cần.
+Add when configuration changes must take effect inside already-running processes. Design validation, refresh, reconnects, rollback, and behavior when the watcher disconnects. If rollouts are an acceptable update path, a watcher may not be necessary.
 
-## 10. ConfigMap, Secret và RBAC
+## 10. ConfigMap, Secret, and RBAC
 
-ConfigMap phù hợp dữ liệu không nhạy cảm:
+ConfigMaps suit non-sensitive data:
 
 ~~~yaml
 apiVersion: v1
@@ -455,9 +455,9 @@ data:
   CHECKOUT_TIMEOUT_MS: "800"
 ~~~
 
-Có thể inject bằng envFrom hoặc key cụ thể. Environment của process không tự đổi khi ConfigMap thay đổi; cần rollout hoặc cơ chế đọc lại.
+You can inject them via `envFrom` or individual keys. A running process's environment does not update automatically when a ConfigMap changes; a rollout or reload mechanism is needed.
 
-Secret dành cho credential hoặc token:
+Secrets are for credentials or tokens:
 
 ~~~yaml
 env:
@@ -468,51 +468,51 @@ env:
         key: token
 ~~~
 
-Không đưa Secret vào image, log hoặc endpoint actuator. Rotation cần được thiết kế; giá trị mới không tự thay đổi trong process nếu không có cơ chế reload hoặc rollout.
+Never bake Secrets into images, logs, or Actuator endpoints. Plan for rotation; new values do not automatically change inside a running process without a reload mechanism or rollout.
 
-Nếu checkout chỉ gọi http://orders:8080, không cần đọc Service hay Pod qua Kubernetes API để gửi HTTP. Có thể không cấp quyền list/watch Pod cho ServiceAccount của checkout. Chỉ khi bật discovery, config integration hoặc watcher dựa trên API mới cần RBAC tương ứng.
+If `checkout` only calls `http://orders:8080`, it does not need to read Services or Pods via the Kubernetes API to send HTTP requests. You can withhold `list/watch` Pod permissions from `checkout`'s ServiceAccount. Only when enabling API-backed discovery, config integration, or a watcher is corresponding RBAC required.
 
-RBAC và NetworkPolicy là hai lớp khác nhau: có quyền đọc Service không bảo đảm mở được TCP đến backend; có network access không đồng nghĩa đọc được resource qua API.
+RBAC and NetworkPolicy are two distinct layers: having permission to read a Service does not guarantee TCP reachability to the backend; having network reachability does not grant permission to read resources via the API.
 
-## 11. Kiểm tra nhiều replica
+## 11. Testing with Multiple Replicas
 
-Sau khi baseline với một replica hoạt động, tăng orders lên ba:
+Once the single-replica baseline works, scale `orders` to three replicas:
 
 ~~~yaml
 spec:
   replicas: 3
 ~~~
 
-Giữ nguyên URL checkout và quan sát:
+Keep `checkout`'s URL unchanged and observe:
 
-- tên Service không đổi;
-- IP Pod có thể thay đổi;
-- EndpointSlice thay đổi theo readiness;
-- rollout không đưa Pod chưa Ready vào traffic thông thường;
-- request có thể phân bố lệch do connection pool và keep-alive.
+- the Service name stays unchanged;
+- Pod IPs can change;
+- EndpointSlices update according to readiness;
+- rollouts keep unready Pods out of normal traffic;
+- requests may distribute unevenly due to connection pooling and keep-alive.
 
-Không kết luận mỗi request sẽ chia đều tuyệt đối. Service cân bằng trên đường dữ liệu và kết nối; client HTTP có thể tái sử dụng connection.
+Do not expect every individual request to split evenly in strict proportion. Services balance at the connection/dataplane level; HTTP clients may reuse persistent connections.
 
-## 12. Checklist dự án tối thiểu
+## 12. Minimal Project Checklist
 
-- Ứng dụng orders khởi động và health endpoint hoạt động.
-- Deployment label khớp Service selector.
-- Probe trỏ đúng path, port và scheme.
-- Service có đúng port và targetPort.
-- checkout nhận đúng base URL orders.
-- DNS được kiểm tra từ Pod checkout.
-- Lỗi DNS, kết nối và HTTP status được phân biệt.
-- HTTP client có timeout và retry phù hợp.
-- ConfigMap và Secret có chính sách cập nhật.
-- Đường gọi DNS không có RBAC thừa.
-- Discovery, config, load balancing hoặc watcher chỉ được thêm khi có nhu cầu cụ thể.
+- `orders` starts cleanly and its health endpoint works.
+- Deployment labels match the Service selector.
+- Probes point to the exact path, port, and scheme.
+- The Service defines the right `port` and `targetPort`.
+- `checkout` receives the right `orders` base URL.
+- DNS resolution is verified from inside the `checkout` Pod.
+- DNS, connection, and HTTP status failures are cleanly distinguished.
+- HTTP clients configure appropriate timeouts and retries.
+- ConfigMaps and Secrets have clear update policies.
+- The DNS call path carries no unnecessary RBAC permissions.
+- Discovery, config, load balancing, or watcher are added only for specific needs.
 
-Checklist tạo baseline có thể lặp lại. Khi thêm một integration làm hỏng baseline, phạm vi chẩn đoán nhỏ hơn.
+A checklist creates a repeatable baseline. When adding a new integration breaks that baseline, the diagnostic scope stays small.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Dự án Spring Cloud Kubernetes tối thiểu nên bắt đầu bằng HTTP endpoint, health endpoint, Deployment, Service và một client gọi Service qua DNS. Đường đi này xác minh được nền tảng Kubernetes mà chưa cần bật mọi integration.
+A minimal Spring Cloud Kubernetes project should begin with HTTP endpoints, health endpoints, a Deployment, a Service, and a client calling the Service via DNS. This path verifies the Kubernetes foundation before enabling every integration.
 
-DiscoveryClient dành cho nhu cầu thông tin service hoặc instance. ConfigMap và Secret có thể đi qua environment hoặc volume nếu cấu hình lúc startup là đủ; Config integration và Configuration Watcher dành cho nhu cầu đọc hoặc cập nhật runtime cụ thể. Spring Cloud LoadBalancer chỉ cần khi client phải chọn instance theo policy riêng.
+`DiscoveryClient` serves needs for service or instance metadata. ConfigMaps and Secrets can flow through environment variables or volumes when startup configuration suffices; Config integration and Configuration Watcher address concrete runtime reading or refresh needs. Spring Cloud LoadBalancer is only required when the client must select instances using a custom policy.
 
-Tạo dự án nhỏ, kiểm tra từng lớp và giữ RBAC tối thiểu giúp quá trình tích hợp Spring Cloud Kubernetes dễ giải thích, dễ chẩn đoán và dễ mở rộng.
+Starting small, verifying layer by layer, and keeping RBAC minimal make Spring Cloud Kubernetes adoption easier to explain, diagnose, and extend.

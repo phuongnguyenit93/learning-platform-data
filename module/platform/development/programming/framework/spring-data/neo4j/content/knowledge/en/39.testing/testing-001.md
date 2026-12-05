@@ -1,41 +1,41 @@
-# Chọn unit test, repository test và integration test theo mục tiêu
+# Choosing Unit Tests, Repository Tests, and Integration Tests by Goal
 
-Một ứng dụng Spring Data Neo4j (SDN) có nhiều lớp cần kiểm thử: quy tắc domain, service điều phối nghiệp vụ, ánh xạ entity thành node/relationship, truy vấn Cypher, transaction và cấu hình toàn bộ ứng dụng. Không phải mọi test đều cần khởi động Spring hoặc kết nối Neo4j. Chọn đúng cấp độ giúp test chạy nhanh, chỉ ra lỗi ở đúng lớp và vẫn kiểm chứng được những hành vi chỉ database thật mới thể hiện.
+A Spring Data Neo4j (SDN) application has multiple layers that need testing: domain rules, services that orchestrate business logic, mapping entities to nodes/relationships, Cypher queries, transactions, and full-application configuration. Not every test needs to start Spring or connect to Neo4j. Choosing the right level keeps tests fast, pinpoints failures at the right layer, and still verifies behaviors that only a real database can demonstrate.
 
-Ba cấp độ thường dùng là unit test, repository test và integration test. Unit test tập trung vào logic Java; repository test chạy các thao tác persistence trên Neo4j thật; integration test khởi tạo phần lớn hoặc toàn bộ application context để xác nhận các thành phần phối hợp đúng.
+The three commonly used levels are unit tests, repository tests, and integration tests. Unit tests focus on Java logic; repository tests run persistence operations against a real Neo4j instance; integration tests initialize most or all of the application context to verify that components work together properly.
 
-## 1. Chọn cấp độ kiểm thử theo câu hỏi cần trả lời
+## 1. Choosing the Test Level Based on the Question to Answer
 
-Trước khi viết test, hãy xác định điều cần chứng minh:
+Before writing a test, determine what needs to be proven:
 
-| Câu hỏi | Cấp độ phù hợp | Có cần Neo4j thật? |
+| Question | Appropriate Level | Real Neo4j Needed? |
 | --- | --- | --- |
-| Quy tắc xác nhận/hủy Order có đúng không? | Unit test | Không |
-| Service có gọi collaborator đúng theo luồng nghiệp vụ không? | Unit test | Thường không |
-| Node và relationship được lưu/đọc đúng không? | Repository test | Có |
-| Derived query hoặc custom Cypher trả đúng graph không? | Repository test | Có |
-| Custom converter, callback hoặc repository fragment có được SDN gọi đúng không? | Repository test | Có |
-| Nhiều thao tác repository/client có commit hoặc rollback cùng nhau không? | Integration test | Có |
-| Spring wiring, transaction manager và cấu hình ứng dụng có hoạt động cùng nhau không? | Integration test | Có |
-| API, security, service và Neo4j phối hợp đúng không? | Integration/end-to-end test | Có |
+| Are the Order confirmation/cancellation rules correct? | Unit test | No |
+| Does the service call collaborators according to the business flow? | Unit test | Usually no |
+| Are nodes and relationships saved and loaded correctly? | Repository test | Yes |
+| Does a derived query or custom Cypher query return the right graph? | Repository test | Yes |
+| Are custom converters, callbacks, or repository fragments invoked properly by SDN? | Repository test | Yes |
+| Do multiple repository/client operations commit or roll back together? | Integration test | Yes |
+| Do Spring wiring, transaction manager, and application configuration work together? | Integration test | Yes |
+| Do the API, security, services, and Neo4j coordinate properly? | Integration/end-to-end test | Yes |
 
-Không cần dùng @SpringBootTest cho mọi trường hợp. Nếu đang kiểm tra một quy tắc domain thuần Java, khởi động cả Spring context chỉ làm test chậm và tăng số nguyên nhân có thể khiến test thất bại.
+There is no need to use @SpringBootTest for every case. If you are testing a pure Java domain rule, starting the entire Spring context only slows down the test and increases the number of reasons a test might fail.
 
-Ngược lại, mock repository không thể chứng minh SDN ánh xạ relationship đúng, Cypher chạy được hoặc Neo4j rollback dữ liệu như mong đợi. Những hành vi đó cần database thật.
+Conversely, mocking a repository cannot prove that SDN maps relationships correctly, that Cypher executes cleanly, or that Neo4j rolls back data as expected. Those behaviors require a real database.
 
-## 2. Unit test: kiểm tra logic domain và service
+## 2. Unit Tests: Testing Domain and Service Logic
 
-Unit test chạy một lớp hoặc một nhóm nhỏ lớp Java mà không cần khởi động Spring ApplicationContext hay kết nối Neo4j. JUnit Jupiter dùng để tổ chức test; Mockito có thể tạo collaborator giả khi service phụ thuộc repository, clock hoặc gateway bên ngoài.
+Unit tests run a single Java class or a small group of classes without starting a Spring ApplicationContext or connecting to Neo4j. JUnit Jupiter is used to structure tests; Mockito can create fake collaborators when a service depends on repositories, a clock, or external gateways.
 
-Các mục tiêu phù hợp:
+Suitable targets:
 
-- Quy tắc chuyển trạng thái của aggregate.
-- Validation và invariant của domain.
-- Tính toán giá trị, phân quyền nghiệp vụ hoặc quyết định workflow.
-- Cách service phản ứng khi collaborator trả dữ liệu hoặc ném exception.
-- Mapping thuần Java từ command sang object domain nếu không phụ thuộc SDN mapping.
+- Aggregate state transition rules.
+- Domain validation and invariants.
+- Value calculations, business authorization, or workflow decisions.
+- How a service reacts when a collaborator returns data or throws an exception.
+- Pure Java mapping from commands to domain objects when it does not depend on SDN mapping.
 
-Ví dụ kiểm tra quy tắc của Order:
+Example testing Order rules:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -66,9 +66,9 @@ class OrderTest {
 }
 ~~~
 
-Test này kiểm tra hành vi domain trực tiếp. Nó không cần mock Neo4j vì trạng thái hợp lệ của Order phải được quyết định bởi domain model.
+This test verifies domain behavior directly. It does not need to mock Neo4j because the valid states of an Order should be decided by the domain model.
 
-Nếu service phối hợp repository và notification gateway, có thể mock các collaborator:
+If a service coordinates a repository and a notification gateway, you can mock those collaborators:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -111,41 +111,41 @@ class OrderApplicationServiceTest {
 }
 ~~~
 
-Ví dụ giả định service phát yêu cầu notification theo hợp đồng của ứng dụng. Unit test xác nhận service gọi collaborator; nó không chứng minh notification đã được gửi hoặc transaction Neo4j đã commit.
+This example assumes the service issues a notification request according to the application's contract. The unit test confirms the service calls the collaborator; it does not prove that the notification was actually sent or that the Neo4j transaction committed.
 
-### 2.1. Điều không nên kiểm tra bằng unit test
+### 2.1. What Not to Test with Unit Tests
 
-Không dùng mock để kết luận các hành vi sau đã đúng:
+Do not use mocks to conclude that the following behaviors are correct:
 
-- SDN có ghi đúng label và property hay không.
-- Relationship direction, relationship properties và graph hydration có đúng không.
-- Derived query hoặc Cypher có cú pháp hợp lệ không.
-- Custom converter có được mapping context sử dụng không.
-- @Transactional có rollback transaction Neo4j thật không.
+- Whether SDN writes the right labels and properties.
+- Whether relationship direction, relationship properties, and graph hydration are correct.
+- Whether a derived query or Cypher query has valid syntax.
+- Whether a custom converter is used by the mapping context.
+- Whether @Transactional rolls back a real Neo4j transaction.
 
-Các hành vi này phụ thuộc mapper, Driver, database và Spring infrastructure. Hãy dành chúng cho repository test hoặc integration test.
+These behaviors depend on the mapper, Driver, database, and Spring infrastructure. Reserve them for repository tests or integration tests.
 
-## 3. Repository test: kiểm thử mapping và truy vấn trên Neo4j thật
+## 3. Repository Tests: Testing Mapping and Queries Against Real Neo4j
 
-Repository test tập trung vào ranh giới persistence. Với Spring Boot, @DataNeo4jTest là test slice dành cho ứng dụng Neo4j. Slice này cấu hình các thành phần dữ liệu cần thiết như Neo4jTemplate, repository và mapping cho entity; các component ứng dụng thông thường không được tự động nạp như trong full application context.
+Repository tests focus on the persistence boundary. With Spring Boot, @DataNeo4jTest is the test slice designed for Neo4j applications. This slice configures the necessary data components such as Neo4jTemplate, repositories, and entity mapping; regular application components are not automatically loaded as in a full application context.
 
-Dùng repository test để xác minh:
+Use repository tests to verify:
 
-- @Node, @Id và property mapping.
-- @Relationship, hướng relationship và relationship properties.
-- Lưu rồi đọc lại entity graph.
-- Derived query, @Query, projection và custom result mapping.
-- Custom repository fragment.
-- Neo4jConversions, converter và entity callback.
-- Constraint và hành vi database mà repository phụ thuộc.
+- @Node, @Id, and property mapping.
+- @Relationship, relationship direction, and relationship properties.
+- Saving and reloading entity graphs.
+- Derived queries, @Query, projections, and custom result mapping.
+- Custom repository fragments.
+- Neo4jConversions, converters, and entity callbacks.
+- Constraints and database behaviors that repositories rely on.
 
-Neo4j là graph database. H2 hoặc database quan hệ giả lập không thể thay thế việc kiểm tra Cypher, traversal và mapping graph. Một Neo4j thật trong container là lựa chọn phù hợp cho repository test có tính lặp lại.
+Neo4j is a graph database. H2 or an embedded relational database cannot replace testing Cypher, traversals, and graph mapping. A real Neo4j instance in a container is a suitable choice for repeatable repository tests.
 
-## 4. Khởi động Neo4j bằng Testcontainers
+## 4. Starting Neo4j with Testcontainers
 
-Testcontainers tạo Neo4j trong container dành riêng cho test và tự dọn container khi test kết thúc. Dùng image tag cụ thể tương thích với phiên bản Neo4j/Driver của dự án; tránh dùng latest vì phiên bản database có thể thay đổi ngoài ý muốn.
+Testcontainers creates a dedicated Neo4j instance in a container for tests and automatically cleans up the container when tests finish. Use a specific image tag compatible with the project's Neo4j/Driver version; avoid using `latest` because the database version could change unexpectedly.
 
-Các dependency test thường cần:
+Typical test dependencies needed:
 
 ~~~xml
 <dependency>
@@ -160,9 +160,9 @@ Các dependency test thường cần:
 </dependency>
 ~~~
 
-Nếu dự án quản lý phiên bản qua Testcontainers BOM, không khai báo version riêng cho từng dependency. Dùng phiên bản đã được dự án quản lý và tương thích với JUnit/Spring Boot hiện tại.
+If the project manages versions through the Testcontainers BOM, do not declare an individual version for each dependency. Use the version managed by the project that is compatible with the current JUnit/Spring Boot setup.
 
-Ví dụ repository test:
+Repository test example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -213,15 +213,15 @@ class PersonRepositoryTest {
 }
 ~~~
 
-Ví dụ giả định Person có constructor nhận ID và name, được đánh dấu @Node, và PersonRepository kế thừa Neo4jRepository<Person, String>. Hãy thay image tag bằng phiên bản Neo4j mà dự án hỗ trợ. Các property kết nối trong @DynamicPropertySource ghi đè cấu hình để Spring kết nối vào container đang chạy.
+This example assumes Person has a constructor taking an ID and name, is annotated with @Node, and PersonRepository extends Neo4jRepository<Person, String>. Replace the image tag with the Neo4j version supported by your project. The connection properties in @DynamicPropertySource override configuration so Spring connects to the running container.
 
-@DataNeo4jTest giúp giới hạn ApplicationContext ở phần dữ liệu. Nếu cần thêm converter, callback hoặc bean cấu hình riêng, import cấu hình tương ứng bằng @Import thay vì biến mọi repository test thành full application test.
+@DataNeo4jTest helps restrict the ApplicationContext to the data layer. If you need additional converters, callbacks, or custom configuration beans, import the corresponding configuration with @Import instead of turning every repository test into a full application test.
 
-## 5. Kiểm thử relationship và graph hydration
+## 5. Testing Relationships and Graph Hydration
 
-Một entity có thể được lưu đúng như một node nhưng association lại không được hydrate theo mong đợi. Vì vậy, cần có test kiểm tra cả hai đầu relationship và hướng của nó.
+An entity might be saved properly as a node while its associations fail to hydrate as expected. Therefore, you need tests that verify both ends of a relationship and its direction.
 
-Ví dụ domain rút gọn:
+Simplified domain example:
 
 ~~~java
 import java.util.Set;
@@ -283,7 +283,7 @@ public class Team {
 }
 ~~~
 
-Repository test nên lưu Person cùng Team, sau đó đọc lại Person và xác nhận association:
+A repository test should save Person along with Team, then load Person back and verify the association:
 
 ~~~java
 @Test
@@ -307,15 +307,15 @@ void persistsAndHydratesMembershipRelationship() {
 }
 ~~~
 
-Test này cần được điều chỉnh theo constructor, accessor và aggregate mapping thực tế của dự án. Nếu relationship có property riêng như joinedAt, hãy kiểm tra cả giá trị đó bằng @RelationshipProperties, không chỉ kiểm tra node ở hai đầu.
+This test should be adapted to the project's actual constructors, accessors, and aggregate mapping. If the relationship has its own properties such as joinedAt, also verify those values via @RelationshipProperties rather than only checking the nodes on both ends.
 
-Đừng chỉ kiểm tra findById trả về một entity. Hãy xác minh graph có đúng cấu trúc mà use case yêu cầu.
+Do not merely assert that findById returns an entity. Verify that the graph has the exact structure required by the use case.
 
-## 6. Kiểm thử custom Cypher và repository method
+## 6. Testing Custom Cypher and Repository Methods
 
-Derived query có thể kiểm tra bằng repository test thông thường. Với @Query, hãy tạo dữ liệu có quan hệ và property đủ để phân biệt kết quả đúng/sai, sau đó gọi method repository như code ứng dụng.
+Derived queries can be tested with standard repository tests. For @Query, create data with enough relationships and properties to distinguish right results from wrong ones, then call the repository method just as application code does.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -337,45 +337,45 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Test nên tạo ít nhất hai Team và nhiều Person, trong đó chỉ một nhóm Person tham gia Team được truy vấn. Điều này phát hiện trường hợp query bỏ sót predicate, sai relationship direction hoặc trả dữ liệu quá rộng.
+The test should create at least two Teams and multiple Persons, with only a subset of Persons belonging to the queried Team. This catches cases where the query misses a predicate, uses the wrong relationship direction, or returns overly broad data.
 
-Với custom Cypher trả DTO, kiểm tra tên alias, kiểu dữ liệu và nullability của từng cột. Nếu query dùng aggregation, OPTIONAL MATCH, collect() hoặc UNWIND, hãy chuẩn bị fixture phản ánh cả trường hợp có và không có kết quả.
+For custom Cypher returning a DTO, check the alias names, data types, and nullability of each column. If the query uses aggregations, OPTIONAL MATCH, collect(), or UNWIND, prepare fixtures that reflect both matching and non-matching cases.
 
-Nếu method trả entity có relationship mapping, xác nhận custom query trả đủ các node/relationship mà mapping cần để hydrate graph. Việc chỉ RETURN một node có thể không cung cấp đủ dữ liệu để dựng toàn bộ association như khi dùng repository load thông thường.
+If a method returns an entity with relationship mappings, confirm that the custom query returns enough nodes/relationships for the mapper to hydrate the graph. Returning only a single node might not provide sufficient data to reconstruct all associations as a regular repository load does.
 
-Không chỉ assert số lượng kết quả. Hãy assert ID hoặc business key cụ thể để test không vô tình pass khi trả nhầm entity.
+Do not assert only the result count. Assert specific IDs or business keys so the test cannot accidentally pass when returning the wrong entity.
 
-## 7. Kiểm thử converter, callback và repository fragment
+## 7. Testing Converters, Callbacks, and Repository Fragments
 
-Các phần mở rộng SDN cần được kiểm tra thông qua mapping context hoặc repository proxy thực tế:
+SDN extensions need to be tested through the actual mapping context or repository proxy:
 
-| Thành phần | Kiểm thử cần có |
+| Component | Required Test |
 | --- | --- |
-| Custom converter | Lưu value object rồi đọc lại, xác nhận round-trip |
-| BeforeBindCallback | Lưu entity và xác nhận giá trị đã chuẩn hóa trong graph |
-| AfterConvertCallback | Đọc entity và xác nhận field dẫn xuất đã được thiết lập |
-| ReactiveBeforeBindCallback | Subscribe thao tác reactive và xác nhận callback chạy trong pipeline |
-| Repository fragment | Gọi method qua repository bean, không gọi implementation bằng new |
-| Custom result mapping | Chạy Cypher thật và kiểm tra DTO/record nhận đúng alias, kiểu và null |
+| Custom converter | Save a value object and read it back to verify round-trip |
+| BeforeBindCallback | Save an entity and verify the normalized value in the graph |
+| AfterConvertCallback | Load an entity and verify the derived field is populated |
+| ReactiveBeforeBindCallback | Subscribe to the reactive operation and verify the callback runs in the pipeline |
+| Repository fragment | Call the method through the repository bean, not by instantiating the implementation with new |
+| Custom result mapping | Execute real Cypher and verify the DTO/record receives the right aliases, types, and nulls |
 
-Unit test riêng converter vẫn hữu ích để kiểm tra các trường hợp null hoặc dữ liệu không hợp lệ. Nhưng một integration test qua repository mới chứng minh converter đã được đăng ký và SDN thực sự dùng nó.
+Isolated unit tests for a converter remain useful for checking null cases or invalid data. However, an integration test through the repository is what proves the converter is registered and actually used by SDN.
 
-Tương tự, gọi trực tiếp new PersonSearchImpl(...) chỉ kiểm tra class implementation. Nó không kiểm tra fragment discovery, naming convention hoặc repository composition.
+Similarly, calling `new PersonSearchImpl(...)` directly only tests the implementation class. It does not test fragment discovery, naming conventions, or repository composition.
 
-## 8. Integration test: kiểm tra toàn bộ application context
+## 8. Integration Tests: Testing the Entire Application Context
 
-Repository test không nạp toàn bộ service, security, controller hoặc cấu hình ứng dụng. Khi cần xác minh các thành phần này phối hợp, dùng @SpringBootTest với Neo4j thật.
+Repository tests do not load all services, security, controllers, or application configuration. When you need to verify that these components work together, use @SpringBootTest with a real Neo4j instance.
 
-Integration test phù hợp để kiểm tra:
+Integration tests are suitable for checking:
 
-- Service gọi nhiều repository và Neo4jClient trong một transaction.
-- Transaction manager và cấu hình Driver được chọn đúng.
-- Spring phát hiện custom repository fragment.
-- Event listener hoặc callback được đăng ký trong ApplicationContext.
-- Converter và cấu hình mapping hoạt động cùng service.
-- Cấu hình database, security hoặc web layer phối hợp với persistence.
+- A service calling multiple repositories and Neo4jClient within a single transaction.
+- That the transaction manager and Driver configuration are selected properly.
+- That Spring discovers custom repository fragments.
+- That event listeners or callbacks are registered in the ApplicationContext.
+- That converters and mapping configuration work alongside services.
+- That database configuration, security, or the web layer coordinates properly with persistence.
 
-Ví dụ cấu hình container có thể tái sử dụng trong lớp integration test:
+Example of a reusable container configuration in a base integration test class:
 
 ~~~java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -404,15 +404,15 @@ abstract class Neo4jIntegrationTestBase {
         registry.add("spring.data.neo4j.database", () -> "neo4j");
     }
 
-    // Autowire service và repository cần kiểm tra.
+    // Autowire services and repositories under test.
 }
 ~~~
 
-Đây là lớp test base trừu tượng dùng singleton container: container được khởi động một lần và Testcontainers dọn dẹp khi JVM kết thúc. Cách này tránh tình huống Spring TestContext cache tái sử dụng ApplicationContext sau khi container gắn với một test class đã dừng. Nếu chọn vòng đời container theo từng class, cần bảo đảm context không được tái sử dụng sau khi container đã đóng.
+This is an abstract base test class using a singleton container: the container starts once, and Testcontainers cleans it up when the JVM exits. This avoids the situation where Spring's TestContext cache reuses an ApplicationContext after the container bound to one test class has stopped. If you choose a per-class container lifecycle, ensure the context is not reused after the container has closed.
 
-### 8.1. Kiểm thử transaction rollback
+### 8.1. Testing Transaction Rollback
 
-Giả sử một service tạo Order, ghi Audit và ném unchecked exception sau thao tác ghi. Integration test gọi service bean từ Spring context rồi kiểm tra graph không còn các thay đổi thuộc transaction đó:
+Suppose a service creates an Order, writes an Audit record, and throws an unchecked exception after the write operations. An integration test calls the service bean from the Spring context and checks that the graph no longer contains the changes from that transaction:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -443,17 +443,17 @@ class OrderWorkflowIntegrationTest extends Neo4jIntegrationTestBase {
 }
 ~~~
 
-Neo4jIntegrationTestBase đại diện cho lớp test base cung cấp cấu hình @SpringBootTest, container và dynamic properties ở trên. createThenFail phải là public method có @Transactional, ghi Order rồi ném IllegalStateException; test không được tự mở transaction bao ngoài nếu muốn xác minh commit/rollback ở ranh giới service.
+Neo4jIntegrationTestBase represents the base test class providing the @SpringBootTest configuration, container, and dynamic properties shown above. createThenFail must be a public method annotated with @Transactional that writes the Order and then throws IllegalStateException; the test itself must not open an outer transaction if it wants to verify commit/rollback at the service boundary.
 
-Nếu service bắt exception rồi trả về bình thường, kết quả rollback sẽ phụ thuộc trạng thái rollback-only và rollback rule. Hãy tạo test riêng cho đúng nhánh xử lý exception mà ứng dụng sử dụng.
+If the service catches the exception and returns normally, the rollback outcome depends on the rollback-only state and rollback rules. Write dedicated tests for the exact exception-handling branches your application uses.
 
-Rollback Neo4j không hoàn tác email, HTTP call hoặc message đã gửi ra ngoài. Nếu use case có side effect, test phải xác minh outbox hoặc cơ chế bù trừ tương ứng.
+A Neo4j rollback does not undo emails, HTTP calls, or messages already sent externally. If a use case has side effects, tests must verify the corresponding outbox or compensation mechanism.
 
-## 9. Kiểm thử reactive repository và transaction
+## 9. Testing Reactive Repositories and Transactions
 
-Với SDN reactive, dùng ReactiveNeo4jRepository, ReactiveNeo4jClient và Reactor Test. StepVerifier subscribe publisher và kiểm tra signal; không gọi block() chỉ để tiện viết assertion trong test reactive.
+For reactive SDN, use ReactiveNeo4jRepository, ReactiveNeo4jClient, and Reactor Test. StepVerifier subscribes to the publisher and asserts signals; do not call block() merely to write assertions more conveniently in reactive tests.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -483,31 +483,31 @@ class ReactivePersonRepositoryTest extends ReactiveNeo4jIntegrationTestBase {
 }
 ~~~
 
-Test base cần cấu hình reactive SDN và Neo4j container tương ứng. Ví dụ minh họa một chuỗi save rồi find; test transaction nhiều thao tác cần xác minh mọi publisher được nối trong cùng pipeline và dùng reactive transaction manager.
+The base test class needs to configure reactive SDN and the corresponding Neo4j container. The example illustrates a save-then-find chain; tests for multi-operation transactions must verify that all publishers are chained in the same pipeline and use the reactive transaction manager.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Trả publisher từ service và subscribe bằng StepVerifier.
-- Không gọi subscribe() bên trong service hoặc callback.
-- Không tạo một subscription độc lập cho thao tác cần tham gia transaction.
-- Kiểm tra cả onNext, onComplete và onError.
-- Nếu kiểm tra rollback, truy vấn graph sau khi publisher transactional kết thúc để xác minh dữ liệu thực tế.
+- Return publishers from services and subscribe using StepVerifier.
+- Do not call subscribe() inside a service or callback.
+- Do not create an independent subscription for an operation that needs to participate in a transaction.
+- Verify onNext, onComplete, and onError signals.
+- When testing rollback, query the graph after the transactional publisher completes to verify the actual data.
 
-## 10. Chuẩn bị fixture và cô lập dữ liệu test
+## 10. Preparing Fixtures and Isolating Test Data
 
-Test có thể chạy độc lập trên máy phát triển nhưng thất bại khi chạy song song hoặc khi một test để lại dữ liệu cho test sau. Cần thiết kế fixture có định danh riêng và cleanup rõ ràng.
+Tests might pass when run individually on a developer machine but fail when run in parallel or when one test leaves data behind for the next test. Design fixtures with distinct identifiers and explicit cleanup.
 
-Một số nguyên tắc:
+Key principles:
 
-1. Dùng ID test riêng, ví dụ person-test-<case> thay vì ID nghiệp vụ phổ biến.
-2. Tạo đúng graph tối thiểu mà test cần.
-3. Xóa dữ liệu theo ID hoặc namespace của test.
-4. Nếu dùng DETACH DELETE, giới hạn pattern theo ID test; không xóa toàn bộ database dùng chung.
-5. Không phụ thuộc thứ tự chạy test.
-6. Dùng database/container riêng cho test suite hoặc test worker khi chạy song song.
-7. Không tái sử dụng dữ liệu từ môi trường phát triển hoặc production.
+1. Use dedicated test IDs, such as `person-test-<case>`, instead of common business IDs.
+2. Create only the minimal graph needed by the test.
+3. Delete data by test ID or test namespace.
+4. If using DETACH DELETE, restrict the pattern to test IDs; do not wipe an entire shared database.
+5. Do not depend on test execution order.
+6. Use dedicated databases/containers per test suite or test worker when running in parallel.
+7. Do not reuse data from development or production environments.
 
-Ví dụ cleanup theo ID:
+Example of cleanup by ID:
 
 ~~~java
 @AfterEach
@@ -522,46 +522,46 @@ void cleanup() {
 }
 ~~~
 
-Ví dụ giả định entity dùng property id được lưu trong graph, test dùng đúng các ID này và đã import java.util.List. Danh sách ID phải chỉ chứa node do fixture hiện tại tạo ra; không dùng cleanup này với ID dữ liệu dùng chung.
+This example assumes entities use an id property stored in the graph, the test uses these exact IDs, and java.util.List is imported. The ID list must contain only nodes created by the current fixture; do not use this cleanup with shared data IDs.
 
-Một container riêng cho class hoặc suite thường đơn giản hơn việc chia sẻ một Neo4j database giữa nhiều test process. Nếu dùng container tĩnh được tái sử dụng qua nhiều test class, cần kiểm soát database và cleanup kỹ hơn.
+A dedicated container per class or suite is usually simpler than sharing a single Neo4j database across multiple test processes. If using a static container reused across multiple test classes, manage the database and cleanup more carefully.
 
-## 11. Không thay Neo4j bằng mock hoặc database quan hệ
+## 11. Do Not Replace Neo4j with Mocks or Relational Databases
 
-Mock repository phù hợp khi unit test service cần kiểm tra điều phối. Nó không thể mô phỏng đầy đủ:
+Mocking a repository is appropriate when unit testing a service that needs orchestration verified. It cannot adequately simulate:
 
-- Cypher parser và planner.
-- Node/relationship identity và traversal.
-- Neo4j constraint, index và transaction semantics.
-- SDN mapping context và entity hydration.
-- Driver behavior và database selection.
+- The Cypher parser and planner.
+- Node/relationship identity and traversal.
+- Neo4j constraints, indexes, and transaction semantics.
+- The SDN mapping context and entity hydration.
+- Driver behavior and database selection.
 
-H2 hoặc PostgreSQL cũng không thể xác nhận Cypher chạy đúng. Không dùng database quan hệ thay thế Neo4j trong repository test chỉ để test nhanh hơn.
+H2 or PostgreSQL also cannot verify that Cypher runs correctly. Do not use a relational database in place of Neo4j in repository tests just to make tests run faster.
 
-Có thể dùng mock cho các collaborator bên ngoài graph như email gateway, payment client hoặc clock. Giữ Neo4j thật cho test kiểm tra persistence. Cách phân chia này giúp test nhanh ở nơi phù hợp và đáng tin cậy ở ranh giới database.
+You can mock collaborators outside the graph such as an email gateway, payment client, or clock. Keep a real Neo4j instance for tests verifying persistence. This split keeps tests fast where appropriate and reliable at the database boundary.
 
-## 12. Test dữ liệu, transaction và schema cần tách mục tiêu
+## 12. Data, Transaction, and Schema Tests Should Have Separate Goals
 
-Không nên gom tất cả vào một test lớn. Tách test theo điều cần chứng minh:
+Do not cram everything into one giant test. Separate tests by what needs to be proven:
 
-| Nhóm test | Ví dụ assertion |
+| Test Group | Example Assertions |
 | --- | --- |
-| Entity mapping | Property, ID, label được lưu và đọc đúng |
-| Relationship mapping | Type, direction, target node và relationship properties đúng |
-| Query behavior | Điều kiện, sort, pagination và projection trả đúng kết quả |
-| Constraint | Duplicate key bị database từ chối |
-| Converter/callback | Giá trị được chuyển đổi hoặc chuẩn hóa đúng |
-| Transaction | Nhiều thao tác cùng commit hoặc rollback |
-| Database selection | Request tenant chọn đúng database |
-| Performance | Query plan và latency đáp ứng mục tiêu trên dữ liệu đại diện |
+| Entity mapping | Properties, IDs, and labels are saved and loaded properly |
+| Relationship mapping | Type, direction, target nodes, and relationship properties are correct |
+| Query behavior | Predicates, sorting, pagination, and projections return expected results |
+| Constraints | Duplicate keys are rejected by the database |
+| Converters/callbacks | Values are converted or normalized properly |
+| Transactions | Multiple operations commit or roll back together |
+| Database selection | Tenant requests select the right database |
+| Performance | Query plans and latency meet targets on representative data |
 
-Performance test không nên chỉ dựa vào một repository integration test với vài node. Hãy dùng dataset có quy mô, phân bố degree và cardinality gần production, đo bằng PROFILE hoặc benchmark riêng.
+Performance tests should not rely solely on a repository integration test with a handful of nodes. Use a dataset with production-like scale, degree distribution, and cardinality, and measure with PROFILE or dedicated benchmarks.
 
-Schema migration cũng cần test theo quy trình migration của dự án: tạo database sạch, chạy migration, xác nhận constraint/index và kiểm tra dữ liệu tương thích. Không giả định test slice tự kiểm tra toàn bộ migration pipeline.
+Schema migrations also need testing according to the project's migration workflow: create a clean database, run migrations, verify constraints/indexes, and check data compatibility. Do not assume test slices automatically verify the entire migration pipeline.
 
-## 13. Tổ chức test source set và đặt tên
+## 13. Organizing Test Source Sets and Naming
 
-Một cấu trúc đơn giản:
+A simple structure:
 
 ~~~text
 src/
@@ -583,7 +583,7 @@ src/
         ReactiveOrderIntegrationTest.java
 ~~~
 
-Tên test nên thể hiện hành vi và điều kiện, chẳng hạn:
+Test names should express the behavior and condition, for example:
 
 - confirmsPendingOrder
 - rejectsConfirmationForCancelledOrder
@@ -591,45 +591,44 @@ Tên test nên thể hiện hành vi và điều kiện, chẳng hạn:
 - findsPeopleByTenantAndEmail
 - rollsBackOrderAndAuditWhenWorkflowFails
 
-Tránh tên chung chung như testSave, test1 hoặc works. Khi test thất bại, tên test nên giúp người đọc hiểu ngay hợp đồng nào bị vi phạm.
+Avoid generic names such as testSave, test1, or works. When a test fails, its name should immediately tell the reader which contract was violated.
 
-## 14. Quy trình chọn và viết test
+## 14. Process for Selecting and Writing Tests
 
-1. Viết rõ hành vi cần chứng minh bằng một câu.
-2. Nếu hành vi chỉ phụ thuộc logic Java, chọn unit test.
-3. Nếu cần xác minh mapping, Cypher hoặc repository, chọn @DataNeo4jTest với Neo4j thật.
-4. Nếu cần xác minh nhiều bean, transaction hoặc cấu hình ứng dụng, chọn @SpringBootTest.
-5. Dùng Testcontainers với image Neo4j được pin phiên bản tương thích.
-6. Tạo fixture tối thiểu, có ID riêng và cleanup theo phạm vi test.
-7. Assert cả nội dung và cấu trúc graph cần thiết, không chỉ số lượng kết quả.
-8. Kiểm tra lỗi và rollback tại ranh giới transaction thật.
-9. Giữ side effect bên ngoài database ở mock hoặc kiểm tra qua outbox.
-10. Chạy unit test thường xuyên; chạy repository/integration test trong pipeline CI phù hợp với môi trường container.
-11. Khi test thất bại, phân biệt lỗi domain, mapping, Cypher, database, cấu hình và môi trường Docker.
-12. Bổ sung regression test cho lỗi đã từng xảy ra.
+1. State the behavior to be proven in a single sentence.
+2. If the behavior depends only on Java logic, choose a unit test.
+3. If you need to verify mapping, Cypher, or repositories, choose @DataNeo4jTest with a real Neo4j instance.
+4. If you need to verify multiple beans, transactions, or application configuration, choose @SpringBootTest.
+5. Use Testcontainers with a Neo4j image pinned to a compatible version.
+6. Create minimal fixtures with dedicated IDs and test-scoped cleanup.
+7. Assert both the content and the required graph structure, not just result counts.
+8. Test errors and rollbacks at real transaction boundaries.
+9. Keep side effects outside the database mocked or verify them via an outbox.
+10. Run unit tests frequently; run repository/integration tests in a CI pipeline suited for containers.
+11. When a test fails, distinguish between domain, mapping, Cypher, database, configuration, and Docker environment errors.
+12. Add regression tests for bugs that have previously occurred.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-1. Khi nào một unit test nên dùng mock repository?
-2. Vì sao mock repository không chứng minh được @Relationship mapping đúng?
-3. @DataNeo4jTest khác @SpringBootTest ở phạm vi ApplicationContext như thế nào?
-4. Vì sao repository test cần Neo4j thật thay vì H2?
-5. Testcontainers giúp kiểm soát phiên bản và vòng đời database test ra sao?
-6. Khi nào cần kiểm tra @Query bằng integration test?
-7. Làm thế nào để chứng minh hai thao tác repository rollback cùng nhau?
-8. Vì sao phải gọi service qua Spring bean khi kiểm tra @Transactional?
-9. StepVerifier có vai trò gì khi kiểm thử reactive repository?
-10. Làm thế nào để cleanup fixture mà không xóa dữ liệu của test khác?
-11. Vì sao custom converter nên được kiểm tra cả độc lập và qua repository?
-12. Performance test khác repository correctness test ở mục tiêu nào?
+1. When should a unit test use a mocked repository?
+2. Why can a mocked repository not prove that @Relationship mapping is correct?
+3. How does @DataNeo4jTest differ from @SpringBootTest in terms of ApplicationContext scope?
+4. Why do repository tests need a real Neo4j instance instead of H2?
+5. How does Testcontainers help control the version and lifecycle of the test database?
+6. When is it necessary to test @Query with an integration test?
+7. How can you prove that two repository operations roll back together?
+8. Why must you call a service through a Spring bean when testing @Transactional?
+9. What role does StepVerifier play when testing reactive repositories?
+10. How can you clean up fixtures without deleting data from other tests?
+11. Why should a custom converter be tested both in isolation and through a repository?
+12. How do performance tests differ from repository correctness tests in their goals?
 
-Khi hoàn thành bài học, bạn cần chọn được cấp độ kiểm thử theo hành vi cần chứng minh: unit test cho logic domain/service, repository test cho mapping và Cypher trên Neo4j thật, integration test cho transaction và wiring toàn ứng dụng. Cách phân tầng này giúp test suite của Spring Data Neo4j vừa nhanh, vừa kiểm tra đúng những ranh giới mà mock không thể đại diện.
+Upon completing this lesson, you should be able to choose the testing level based on the behavior you need to prove: unit tests for domain/service logic, repository tests for mapping and Cypher on a real Neo4j instance, and integration tests for transactions and full-application wiring. This layering keeps a Spring Data Neo4j test suite both fast and faithful at the boundaries that mocks cannot represent.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot – DataNeo4jTest](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/autoconfigure/data/neo4j/DataNeo4jTest.html)
 - [Spring Boot – Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/index.html)
 - [Spring Data Neo4j – Testing](https://docs.spring.io/spring-data/neo4j/reference/testing.html)
 - [Testcontainers – Neo4j Module](https://java.testcontainers.org/modules/databases/neo4j/)
 - [Project Reactor – Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
-

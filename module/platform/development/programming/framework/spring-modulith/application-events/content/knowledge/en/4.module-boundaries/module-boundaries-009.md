@@ -1,14 +1,14 @@
-# Vi phạm boundary trong Spring Modulith: nhận diện, kiểm chứng và sửa đúng ranh giới
+# Boundary Violations in Spring Modulith: Identifying, Verifying, and Fixing Boundaries Properly
 
-Trong một hệ thống Spring Modulith, việc chia mã nguồn thành nhiều package mới chỉ là bước đầu. **Ranh giới module (module boundary)** thực sự được giữ vững khi mỗi module có trách nhiệm nghiệp vụ rõ ràng, sở hữu dữ liệu và quy tắc của mình, đồng thời chỉ tương tác với module khác qua những hợp đồng công khai được chủ ý thiết kế.
+In a Spring Modulith system, splitting source code into multiple packages is only the first step. **Module boundaries** truly hold only when each module has a clear business responsibility, owns its data and rules, and interacts with other modules solely through intentionally designed public contracts.
 
-Một **vi phạm boundary** xảy ra khi module vượt qua ranh giới này: tham chiếu cấu trúc nội bộ của module khác, tạo vòng phụ thuộc, gọi sang module không được phép hoặc chia sẻ quyền sửa dữ liệu trái với chủ sở hữu. Một số vi phạm phát hiện được tự động bằng Spring Modulith; một số khác chỉ lộ ra khi xem xét transaction, event, quyền sở hữu dữ liệu và hành vi thực tế.
+A **boundary violation** happens when a module crosses this boundary: referencing internal structures of another module, forming a dependency cycle, calling a disallowed module, or sharing write access to data against ownership rules. Some violations are caught automatically by Spring Modulith; others only surface when examining transactions, events, data ownership, and runtime behavior.
 
-Bài học thuộc chương **Ranh giới module**, lấy ví dụ ứng dụng bán hàng có các module `orders`, `inventory`, `billing` và `notifications`. Trọng tâm là cách nhận ra *vi phạm ở đâu*, *vì sao nguy hiểm*, *công cụ kiểm tra được gì* và *refactor thế nào để vẫn giữ đúng nghiệp vụ*. Spring Modulith application events được dùng để minh họa cách giảm phụ thuộc giữa các module, xử lý sau commit và phối hợp tin cậy.
+This lesson belongs to the **Module boundaries** chapter, using an e-commerce application with `orders`, `inventory`, `billing`, and `notifications` modules as an example. The focus is on how to spot *where the violation is*, *why it is dangerous*, *what tooling can verify*, and *how to refactor while keeping business semantics intact*. Spring Modulith application events illustrate how to reduce coupling between modules, process post-commit, and coordinate reliably.
 
-## 1. Boundary bảo vệ điều gì?
+## 1. What do boundaries protect?
 
-Giả sử project có cấu trúc:
+Suppose the project has this structure:
 
 ```text
 com.example.shop
@@ -34,47 +34,47 @@ com.example.shop
         └── OrderConfirmationListener.java
 ```
 
-Theo cấu hình mặc định, Spring Modulith xem các **package trực tiếp dưới package ứng dụng** là application modules. Ở đây `orders`, `inventory`, `billing`, `notifications` là các module. Package gốc của mỗi module đóng vai trò API công khai; các subpackage như `orders.internal` là phần triển khai, trừ khi được công bố rõ ràng qua named interface.
+Under default configuration, Spring Modulith treats **direct packages under the application package** as application modules. Here `orders`, `inventory`, `billing`, and `notifications` are the modules. Each module's root package serves as its public API; sub-packages such as `orders.internal` are implementation parts unless explicitly exposed via a named interface.
 
-Boundary có bốn loại trách nhiệm cần bảo vệ:
+Boundaries protect four kinds of responsibilities:
 
-| Trách nhiệm | Ví dụ | Cách bảo vệ |
+| Responsibility | Example | How to protect |
 | --- | --- | --- |
-| **Quy tắc nghiệp vụ** | `orders` quyết định đơn có được hủy không | Hành vi đi qua application/domain service của `orders` |
-| **Dữ liệu** | `inventory` tính và sửa tồn khả dụng | Module khác không ghi thẳng bảng hoặc repository của kho |
-| **API mã nguồn** | `Orders.place(...)` và `OrderPlaced` là public contract | Không import type dưới `orders.internal` |
-| **Hướng phụ thuộc** | `notifications` biết `OrderPlaced`, `orders` không biết email sender | Giữ đồ thị phụ thuộc có hướng và không có chu trình |
+| **Business rules** | `orders` decides whether an order may be cancelled | Behavior goes through application/domain services of `orders` |
+| **Data** | `inventory` computes and mutates available stock | Other modules do not directly write to inventory's tables or repositories |
+| **Source-code API** | `Orders.place(...)` and `OrderPlaced` are public contracts | Do not import types under `orders.internal` |
+| **Dependency direction** | `notifications` knows `OrderPlaced`, `orders` does not know the email sender | Keep the dependency graph directed and acyclic |
 
-Một module có thể public Java class mà vẫn là **API nội bộ về mặt kiến trúc**. Từ khóa `public` chỉ cho phép Java compiler truy cập; nó không có nghĩa class ấy được công bố cho module khác theo quy ước của Spring Modulith.
+A module can have a `public` Java class that is still **architecturally internal**. The `public` keyword only grants access to the Java compiler; it does not mean the class is exposed to other modules under Spring Modulith conventions.
 
-## 2. Phân loại vi phạm boundary
+## 2. Classifying boundary violations
 
-Các lỗi thường gặp được chia thành nhóm sau:
+Common defects fall into the following categories:
 
-| Nhóm lỗi | Triệu chứng | Công cụ có thể bắt |
+| Error group | Symptom | What tooling can catch |
 | --- | --- | --- |
-| Truy cập implementation nội bộ | `billing` import `orders.internal.OrderRepository` | `ApplicationModules.verify()` với cấu trúc module phù hợp |
-| Phụ thuộc vòng | `orders → inventory → orders` | `ApplicationModules.verify()` |
-| Vượt `allowedDependencies` | Module được giới hạn chỉ phụ thuộc `orders` lại gọi `inventory` | `ApplicationModules.verify()` nếu khai báo giới hạn |
-| Lạm dụng public API | Export entity hoặc mở named interface quá rộng | Cần đánh giá thiết kế; công cụ không tự biết API nào quá rộng |
-| Xâm phạm dữ liệu của module khác | Dùng `JdbcTemplate` sửa trực tiếp bảng hóa đơn từ `orders` | Chủ yếu qua review, test nghiệp vụ, policy DB |
-| Sai ownership qua event | Listener của `billing` cập nhật trạng thái đơn, hoặc event sai ngữ nghĩa | Chủ yếu qua review và test |
-| Ghép transaction ngoài ý muốn | Listener phụ làm rollback transaction đặt hàng | Test và kiểm tra cách dùng listener/transaction |
-| Không bảo đảm retry/idempotency | Event xử lý hai lần tạo hai hóa đơn | Test và kiểm soát persistence, không phải verify cấu trúc |
+| Accessing internal implementation | `billing` imports `orders.internal.OrderRepository` | `ApplicationModules.verify()` with appropriate module structure |
+| Cyclic dependency | `orders → inventory → orders` | `ApplicationModules.verify()` |
+| Exceeding `allowedDependencies` | A module restricted to `orders` calls `inventory` | `ApplicationModules.verify()` when restrictions are declared |
+| Public API abuse | Exporting entities or opening overly broad named interfaces | Requires design review; tooling cannot judge which API is too broad |
+| Violating another module's data | Using `JdbcTemplate` from `orders` to update the invoices table directly | Primarily via review, business tests, DB policies |
+| Wrong ownership via events | A `billing` listener updates order status, or an event has misleading semantics | Primarily via review and tests |
+| Unintended transaction coupling | A secondary listener rolls back the order placement transaction | Tests and reviewing listener/transaction usage |
+| Missing retry/idempotency guarantees | Processing an event twice creates two invoices | Tests and persistence controls, not structural verification |
 
-**Rất quan trọng:** Kiểm tra thành công bằng Spring Modulith có nghĩa cấu trúc phụ thuộc thỏa các quy tắc mà công cụ biết. Nó **không chứng minh** mọi quy tắc nghiệp vụ, quyền cập nhật dữ liệu, transaction hoặc giao event đều đúng.
+**Very important:** Passing Spring Modulith verification means the dependency structure obeys the rules the tool knows about. It **does not prove** that all business rules, data update permissions, transactions, or event deliveries are correct.
 
-## 3. Vi phạm loại 1: truy cập package nội bộ của module khác
+## 3. Violation type 1: accessing another module's internal package
 
-### 3.1. Ví dụ sai
+### 3.1. Invalid example
 
-Module `billing` muốn lấy thông tin một đơn hàng để lập hóa đơn. Lập trình viên chọn cách ngắn nhất:
+The `billing` module wants to fetch order details to generate an invoice. The developer takes the shortest path:
 
 ```java
-// Trong com.example.shop.billing.internal
+// Inside com.example.shop.billing.internal
 package com.example.shop.billing.internal;
 
-import com.example.shop.orders.internal.OrderRepository; // Sai boundary
+import com.example.shop.orders.internal.OrderRepository; // Boundary violation
 import org.springframework.stereotype.Service;
 
 @Service
@@ -86,25 +86,25 @@ class InvoicePreparationService {
         this.orderRepository = orderRepository;
     }
 
-    // ... truy vấn Order entity nội bộ để tạo hóa đơn
+    // ... queries internal Order entity to create an invoice
 }
 ```
 
-Đoạn mã này giả định `OrderRepository` được khai báo `public`, do đó Java compiler có thể cho import. Tuy vậy, đây vẫn là **phụ thuộc vào implementation của module orders**.
+This snippet assumes `OrderRepository` is declared `public`, so the Java compiler allows the import. Even so, it is still a **dependency on the `orders` module's implementation**.
 
-Hậu quả:
+Consequences:
 
-- `billing` phụ thuộc schema và entity `Order` của `orders`.
-- Thay đổi persistence bên `orders` có thể khiến `billing` hỏng dù hợp đồng nghiệp vụ không đổi.
-- Logic đọc dữ liệu có thể bỏ qua validation, security hoặc quy tắc tại service.
-- Nếu cho phép cập nhật, module sở hữu đơn không còn kiểm soát invariant của mình.
+- `billing` depends on `orders`'s schema and `Order` entity.
+- Persistence changes inside `orders` can break `billing` even when business contracts have not changed.
+- Data-reading logic may bypass validation, security, or rules in services.
+- If updates are allowed, the order-owning module loses control over its invariants.
 
-### 3.2. Cách sửa: public query API hoặc event snapshot
+### 3.2. How to fix: public query API or event snapshot
 
-Một lựa chọn là công bố API đọc nhỏ:
+One option is exposing a small read API:
 
 ```java
-// Trong com.example.shop.orders
+// Inside com.example.shop.orders
 package com.example.shop.orders;
 
 import java.util.UUID;
@@ -115,7 +115,7 @@ public interface OrderQueries {
 ```
 
 ```java
-// Trong com.example.shop.orders
+// Inside com.example.shop.orders
 package com.example.shop.orders;
 
 import java.math.BigDecimal;
@@ -128,21 +128,21 @@ public record OrderSummary(
 ) {}
 ```
 
-Bây giờ `billing` phụ thuộc `OrderQueries` và `OrderSummary` ở package API công khai của `orders`. `orders.internal` chịu trách nhiệm chuyển entity thành DTO.
+Now `billing` depends on `OrderQueries` and `OrderSummary` in `orders`'s public API package. `orders.internal` is responsible for mapping entities into DTOs.
 
-Nếu `billing` cần **dữ liệu tại thời điểm sự kiện** thay vì dữ liệu hiện tại, event `OrderPlaced` có thể mang snapshot bất biến cần thiết. Cần chọn dựa trên nghiệp vụ: tra cứu trạng thái hiện tại và nhận bản chụp lịch sử là hai hợp đồng khác nhau.
+If `billing` needs **data as of the time of the event** rather than current live data, the `OrderPlaced` event can carry the required immutable snapshot. Choose based on business needs: querying current state and receiving a historical snapshot are two distinct contracts.
 
-### 3.3. Khi nào package con được truy cập?
+### 3.3. When is a sub-package accessible?
 
-Nếu có một subpackage thực sự là hợp đồng dùng chung giữa các module, Spring Modulith hỗ trợ **named interface** để công bố có chọn lọc. Đó phải là quyết định có chủ đích, không phải cách hợp thức hóa mọi import dưới `internal`.
+If a sub-package genuinely represents a shared contract between modules, Spring Modulith supports **named interfaces** for selective exposure. That must be an intentional decision, not a way to legalize every import under `internal`.
 
-## 4. Vi phạm loại 2: vòng phụ thuộc giữa các module
+## 4. Violation type 2: cyclic dependencies between modules
 
-Xét chuỗi:
+Consider this chain:
 
-- `orders` gọi `inventory` để giữ hàng.
-- `inventory` gọi ngược `orders` để kiểm tra trạng thái đơn.
-- Một thay đổi nhỏ ở một phía dễ kéo theo thay đổi phía còn lại.
+- `orders` calls `inventory` to reserve stock.
+- `inventory` calls back to `orders` to check order status.
+- A small change on one side easily forces changes on the other.
 
 ```mermaid
 flowchart LR
@@ -150,16 +150,16 @@ flowchart LR
     I -->|getOrderStatus| O
 ```
 
-Đây là **chu trình phụ thuộc module**. Nó khiến việc kiểm thử, cô lập thay đổi và định nghĩa ai sở hữu điều phối trở nên khó khăn.
+This is a **module dependency cycle**. It makes testing, isolating changes, and defining orchestration ownership difficult.
 
-### Sửa vòng phụ thuộc theo quyền quyết định
+### Fixing cyclic dependencies by decision authority
 
-Có vài hướng tùy nghiệp vụ:
+Several approaches exist depending on business needs:
 
-**Cách A — Truyền dữ liệu cần thiết cùng command.** Khi yêu cầu giữ kho, `orders` cung cấp `orderId`, `sku`, `quantity`. Nếu `inventory` chỉ cần các giá trị này, nó không nên gọi `orders` để lấy thêm thông tin không liên quan.
+**Option A — Pass required data alongside the command.** When requesting a stock reservation, `orders` supplies `orderId`, `sku`, and `quantity`. If `inventory` only needs those values, it should not call back to `orders` for unrelated information.
 
 ```java
-// Public API của inventory
+// Public API of inventory
 package com.example.shop.inventory;
 
 import java.util.UUID;
@@ -171,19 +171,19 @@ public interface InventoryOperations {
 }
 ```
 
-`ReservationResult` là DTO kết quả nghiệp vụ cần được định nghĩa trong public API của `inventory`; phần implement quyết định đủ hàng hay không.
+`ReservationResult` is a business outcome DTO that should be defined in `inventory`'s public API; the implementation decides whether stock is sufficient.
 
-**Cách B — Đưa luồng phối hợp vào module điều phối rõ ràng.** Nếu nhiều module liên tiếp phải thực hiện các bước phụ thuộc nhau, một workflow/application service ở module phù hợp có thể điều phối qua các API công khai, giữ hướng phụ thuộc không vòng.
+**Option B — Place coordination flow into an explicit orchestrator module.** If multiple modules must execute interdependent steps in sequence, a workflow/application service in an appropriate module can coordinate via public APIs while keeping dependencies acyclic.
 
-**Cách C — Dùng domain event cho thông tin đã xảy ra.** Nếu `inventory` chỉ cần được báo “đơn đã hủy”, nó có thể đăng ký listener nhận `OrderCancelled` mà `orders` phát; `orders` không cần gọi trực tiếp service nội bộ của `inventory`.
+**Option C — Use domain events for facts that occurred.** If `inventory` only needs to be notified "the order was cancelled", it can register a listener for `OrderCancelled` published by `orders`; `orders` does not need to call `inventory`'s internal services directly.
 
-Lưu ý: sử dụng event **không tự động** giải quyết mọi chu trình. Nếu `orders` cũng import class thuộc `inventory` và `inventory` import class event thuộc `orders`, đồ thị compile-time vẫn có thể tạo vòng. Phải xác định lại hướng phụ thuộc hoặc dùng hợp đồng/điều phối hợp lý.
+Note: using events **does not automatically** eliminate every cycle. If `orders` also imports classes from `inventory` while `inventory` imports event classes from `orders`, the compile-time graph can still form a cycle. Re-establish dependency direction or use proper contracts/orchestration.
 
-## 5. Vi phạm loại 3: phụ thuộc vào module không được cho phép
+## 5. Violation type 3: depending on a disallowed module
 
-Spring Modulith hỗ trợ khai báo danh sách module mà một module được phép phụ thuộc qua `@ApplicationModule`.
+Spring Modulith supports declaring the list of modules a module is permitted to depend on via `@ApplicationModule`.
 
-Ví dụ team quy định module `billing` chỉ được phụ thuộc vào các API thuộc `orders`:
+For example, the team stipulates that the `billing` module may depend only on APIs belonging to `orders`:
 
 ```java
 // com/example/shop/billing/package-info.java
@@ -193,9 +193,9 @@ Ví dụ team quy định module `billing` chỉ được phụ thuộc vào cá
 package com.example.shop.billing;
 ```
 
-Khi cấu trúc module và dependency được phát hiện đúng, nếu `billing` import API của `inventory`, `ApplicationModules.verify()` có thể báo vi phạm giới hạn đó. Ý nghĩa của `allowedDependencies` là **ràng buộc module-level** do nhóm đặt ra, không phải danh sách các package Java compiler cho phép theo cơ chế ngôn ngữ.
+When module structure and dependencies are properly detected, if `billing` imports an API from `inventory`, `ApplicationModules.verify()` can report a violation of that restriction. `allowedDependencies` expresses a **module-level constraint** established by the team, not the list of packages the Java compiler permits under language rules.
 
-Cũng có thể giới hạn chi tiết hơn bằng named interface:
+You can also restrict at finer granularity with named interfaces:
 
 ```java
 // com/example/shop/orders/events/package-info.java
@@ -211,27 +211,27 @@ package com.example.shop.orders.events;
 package com.example.shop.billing;
 ```
 
-Ví dụ này dành cho hệ thống đặt các event dùng chung trong `orders.events`. Khi áp dụng, listener của `billing` phải import type từ chính package đã được export và chỉ dùng các giao diện đã được cho phép. Nếu event đang ở package gốc `orders`, không cần chuyển mọi event sang subpackage chỉ để thêm named interface.
+This example fits a system placing shared events in `orders.events`. When applied, `billing`'s listener must import types from that exported package and use only the permitted interfaces. If events live in the root `orders` package, do not move every event into a sub-package just to add a named interface.
 
-**Sai lầm thường gặp:** sửa `allowedDependencies` thành cho phép tất cả module chỉ để test qua. Làm như vậy bỏ mất ý nghĩa của quy tắc thiết kế. Cần hỏi dependency phát sinh có phải yêu cầu nghiệp vụ hợp lý hay là biểu hiện của việc đặt sai trách nhiệm.
+**Common mistake:** changing `allowedDependencies` to allow all modules just to make tests pass. Doing so defeats the purpose of the design rule. Ask whether the emerging dependency is a valid business need or a symptom of misplaced responsibility.
 
-## 6. Vi phạm loại 4: public API quá rộng, làm rò rỉ domain model
+## 6. Violation type 4: overly broad public API leaking the domain model
 
-Ngay cả khi không import `*.internal`, boundary vẫn có thể yếu nếu module xuất toàn bộ entity và repository trong package API.
+Even without importing `*.internal`, boundaries remain weak if a module exposes entire entities and repositories in its API package.
 
-Ví dụ không nên công khai:
+Example that should not be exposed:
 
 ```java
-// API của orders phơi toàn bộ entity có thể thay đổi
+// Orders API exposing an entire mutable entity
 public interface Orders {
     OrderJpaEntity findOrder(long id);
     void save(OrderJpaEntity order);
 }
 ```
 
-Caller có thể thao tác đối tượng persistence mà không đi qua các use case được kiểm soát. Code có thể vượt qua xác minh cấu trúc nhưng vẫn chứa **rò rỉ hợp đồng nghiệp vụ**.
+Callers can manipulate persistence objects without going through controlled use cases. The code can pass structural verification while still suffering from **business contract leakage**.
 
-Một API lành mạnh nên mô tả hành vi hoặc dữ liệu đọc:
+A healthy API should express behaviors or read models:
 
 ```java
 public interface Orders {
@@ -241,23 +241,23 @@ public interface Orders {
 }
 ```
 
-Các type `OrderId`, `PlaceOrder`, `CancelOrder`, `OrderView` trong ví dụ là hợp đồng nghiệp vụ công khai cần được định nghĩa tương ứng. Không bắt buộc phải tạo tất cả type trong một dự án nhỏ; mục tiêu là bảo đảm module bên ngoài không có quyền thực hiện mọi thay đổi trên entity nội bộ.
+The types `OrderId`, `PlaceOrder`, `CancelOrder`, and `OrderView` in the example are public business contracts that must be defined accordingly. A small project does not have to create every type; the goal is ensuring external modules cannot perform arbitrary mutations on internal entities.
 
-Tiêu chí thiết kế:
+Design criteria:
 
-- Mỗi thao tác ghi mô tả rõ ý định như `cancel`, `reserve`, `issue`.
-- Kiểu trả về không cho caller sửa ngầm trạng thái.
-- API đủ nhỏ để có thể thay thế implementation mà ít ảnh hưởng các module khác.
-- Không công khai repository/JPA entity chỉ vì cần tái sử dụng.
+- Each write operation clearly states intent such as `cancel`, `reserve`, or `issue`.
+- Return types do not let callers silently mutate internal state.
+- The API is small enough that implementations can be replaced with minimal impact on other modules.
+- Never expose repositories/JPA entities solely for reuse.
 
-## 7. Vi phạm loại 5: module khác sửa dữ liệu mà mình không sở hữu
+## 7. Violation type 5: another module mutating data it does not own
 
-Đây là loại vi phạm rất nguy hiểm vì đôi khi **không xuất hiện dưới dạng dependency Java**.
+This is a very dangerous violation because sometimes **it does not appear as a Java dependency**.
 
-Ví dụ `billing` tự cập nhật bảng của `orders`:
+For example, `billing` updates `orders`'s table on its own:
 
 ```java
-// Trong billing - sai ownership dù không import class orders nào
+// Inside billing - wrong ownership even without importing any orders class
 jdbcTemplate.update(
     "UPDATE orders SET status = ? WHERE id = ?",
     "INVOICED",
@@ -265,31 +265,31 @@ jdbcTemplate.update(
 );
 ```
 
-Spring Modulith kiểm tra đồ thị type/package, không hiểu tự động rằng câu SQL trên đang vượt ranh giới dữ liệu. Nếu chỉ chạy `ApplicationModules.verify()`, dạng lỗi này có thể lọt qua.
+Spring Modulith checks the type/package graph and does not automatically know that the SQL statement above crosses data boundaries. Running only `ApplicationModules.verify()` can let this kind of defect slip through.
 
-Cách thiết kế đúng tùy yêu cầu:
+The proper design depends on requirements:
 
-- `billing` tự quản lý hóa đơn và phát `InvoiceIssued` khi hóa đơn thật sự được tạo.
-- `orders` có thể nhận `InvoiceIssued` và tự quyết định có cập nhật trạng thái đơn hay không.
-- Nếu cần kết quả tức thì và cùng luồng, `billing` gọi một API công khai thích hợp của `orders`, đi qua quy tắc và transaction của module sở hữu.
-- Nếu có tích hợp khác đọc dữ liệu, chỉ công bố query/read model cần thiết hoặc event chứa dữ liệu được định nghĩa trong hợp đồng.
+- `billing` manages invoices itself and emits `InvoiceIssued` when an invoice is genuinely created.
+- `orders` can listen to `InvoiceIssued` and decide on its own whether to update order status.
+- If an immediate, in-flow result is needed, `billing` calls an appropriate public API of `orders`, passing through the owning module's rules and transaction.
+- If another integration reads data, expose only required queries/read models or events containing contract-defined data.
 
-Không nên dùng tên event “OrderStatusChanged” chung chung để module khác ra lệnh đổi trạng thái đơn: **module sở hữu** vẫn phải quyết định chuyển trạng thái nào được phép.
+Do not use a generic event name like "OrderStatusChanged" to let another module command order status changes: **the owning module** must still decide which state transitions are permitted.
 
-## 8. Vi phạm boundary trong thiết kế application events
+## 8. Boundary violations in application event design
 
-Application events là công cụ quan trọng để Spring Modulith giảm phụ thuộc giữa module. Nhưng cách đặt event, listener và xử lý giao dịch không đúng vẫn làm hỏng ranh giới.
+Application events are a key tool for Spring Modulith to reduce inter-module coupling. Yet placing events, listeners, and transaction handling poorly still breaks boundaries.
 
-### 8.1. Event được đặt trong package private/internal
+### 8.1. Events placed in a private/internal package
 
-Ví dụ module `orders` đặt `OrderPlaced` dưới `orders.internal`, rồi module `notifications` phải import nó:
+For example, `orders` puts `OrderPlaced` under `orders.internal`, and `notifications` then has to import it:
 
 ```java
-// Trong notifications - sai vì event nằm trong package nội bộ
+// Inside notifications - wrong because the event is in an internal package
 import com.example.shop.orders.internal.OrderPlaced;
 ```
 
-Sửa bằng cách đưa public event vào package API `orders`, hoặc một named interface công khai có chủ đích. Event là **hợp đồng**, không phải implementation detail.
+Fix it by placing public events in the `orders` API package or an intentionally exposed named interface. An event is a **contract**, not an implementation detail.
 
 ```java
 // com.example.shop.orders.OrderPlaced
@@ -305,23 +305,23 @@ public record OrderPlaced(
 ) {}
 ```
 
-Không nên phát toàn bộ entity `Order`, đặc biệt entity JPA mutable/lazy-loaded. Subscriber sẽ phụ thuộc vào representation nội bộ và có thể không truy cập được lazy fields sau khi transaction đóng.
+Do not emit entire `Order` entities, especially mutable/lazy-loaded JPA entities. Subscribers become coupled to internal representations and may fail to access lazy fields after the transaction closes.
 
-### 8.2. Publisher biết quá nhiều subscriber
+### 8.2. Publisher knowing too many subscribers
 
-Ví dụ `orders` có những import:
+For example, `orders` has imports like:
 
 ```java
 import com.example.shop.billing.internal.InvoiceService;
 import com.example.shop.notifications.internal.EmailSender;
 ```
 
-Rồi mỗi lần đặt hàng, `orders` gọi trực tiếp `InvoiceService` và `EmailSender`. Khi bổ sung module mới cần phản ứng với đơn hàng, ta phải sửa logic đặt hàng dù quy tắc của `orders` không đổi.
+Then every time an order is placed, `orders` calls `InvoiceService` and `EmailSender` directly. When adding a new module that reacts to orders, order-placement logic has to be modified even though `orders`'s rules have not changed.
 
-Nếu hai tác vụ thực sự là hệ quả sau khi đơn đã đặt, phương án là module sở hữu sự thật phát event:
+If those two tasks are truly consequences after an order is placed, the solution is for the module owning the business fact to publish an event:
 
 ```java
-// Trong implementation của orders, sau khi lập trạng thái hợp lệ
+// Inside orders's implementation, after establishing valid state
 publisher.publishEvent(new OrderPlaced(
     eventId,
     order.id(),
@@ -329,7 +329,7 @@ publisher.publishEvent(new OrderPlaced(
 ));
 ```
 
-Listener nằm ở từng module nhận:
+Listeners reside in each receiving module:
 
 ```java
 // com.example.shop.billing.internal.OrderPlacedListener
@@ -355,28 +355,28 @@ class OrderPlacedListener {
 }
 ```
 
-Ở ví dụ, `InvoiceService.createIfAbsent` là API nội bộ giả định của `billing`. Cần hiện thực khóa nghiệp vụ duy nhất, chẳng hạn unique constraint trên `order_id`, để tránh tạo hóa đơn trùng khi giao lại event.
+In the example, `InvoiceService.createIfAbsent` is a hypothetical internal API of `billing`. Implement a unique business key, such as a unique constraint on `order_id`, to avoid creating duplicate invoices when events are redelivered.
 
-Mũi tên dependency code trong trường hợp này là **billing → public event của orders**, vì listener của `billing` import `OrderPlaced`. `orders` không phải import module `billing`.
+The code dependency arrow in this case is **billing → orders's public event**, because `billing`'s listener imports `OrderPlaced`. `orders` does not have to import the `billing` module.
 
 ```mermaid
 flowchart TD
-    O[orders<br/>Phát OrderPlaced]
-    E[OrderPlaced<br/>Public API của orders]
-    B[billing<br/>Listener & xử lý hóa đơn]
-    N[notifications<br/>Listener & gửi thông báo]
+    O[orders<br/>Publishes OrderPlaced]
+    E[OrderPlaced<br/>Public API of orders]
+    B[billing<br/>Listener & invoice handling]
+    N[notifications<br/>Listener & notification delivery]
     O --> E
-    B -.->|Import event contract| E
-    N -.->|Import event contract| E
+    B -.->|Imports event contract| E
+    N -.->|Imports event contract| E
 ```
 
-### 8.3. Dùng event để che một command cần kết quả ngay
+### 8.3. Using an event to disguise a command needing immediate results
 
-Giả sử quy tắc của hệ thống là “đặt hàng chỉ được xác nhận khi giữ kho thành công”. Nếu `orders` phát `ReserveStockRequested` rồi lập tức trả kết quả “đã đặt hàng”, caller có thể nhận thành công dù kho hết hàng.
+Suppose the system rule is "an order is confirmed only when stock reservation succeeds". If `orders` publishes `ReserveStockRequested` and immediately returns "order placed", the caller can receive a success response even when stock is depleted.
 
-Đây là **vi phạm hợp đồng nghiệp vụ giữa các module**. Không nhất thiết bị `ApplicationModules.verify()` phát hiện.
+This is a **violation of the business contract between modules**. It is not necessarily detected by `ApplicationModules.verify()`.
 
-Khi cần quyết định ngay, dùng command qua public API của `inventory`:
+When an immediate decision is required, send a command via `inventory`'s public API:
 
 ```java
 ReservationResult result = inventory.reserve(
@@ -387,40 +387,40 @@ if (!result.successful()) {
     throw new OutOfStockException(sku);
 }
 
-// Chỉ tiếp tục xác nhận đơn khi điều kiện nghiệp vụ được đáp ứng.
+// Continue confirming the order only when business conditions are met.
 ```
 
-Các type `ReservationResult`, `ReserveStock` và `OutOfStockException` là minh họa cần khai báo phù hợp trong ứng dụng. Lưu ý transaction xuyên module vẫn cần thiết kế: lưu kho và lưu đơn cùng transaction hay dùng cơ chế bù trừ tùy mức đảm bảo, không nên dựa vào tên command để suy ra tính nguyên tử.
+`ReservationResult`, `ReserveStock`, and `OutOfStockException` are illustrative types to declare appropriately in the application. Note that cross-module transactions still require deliberate design: reserving stock and saving the order in the same transaction vs. using compensation depends on required consistency guarantees; never infer atomicity from a command's name.
 
-### 8.4. Listener cùng transaction gây lan truyền thất bại
+### 8.4. Same-transaction listeners propagating failures
 
-Với `@EventListener` mặc định, listener thường chạy đồng bộ tại thời điểm publish. Nếu listener gửi email chậm hoặc ném exception trong cùng transaction, việc đặt hàng có thể bị chậm hoặc rollback.
+With a default `@EventListener`, the listener typically runs synchronously at publish time. If a listener sends email slowly or throws an exception within the same transaction, order placement can slow down or roll back.
 
-Khi tác vụ phụ trợ được phép thực hiện **sau khi đơn đã commit**, cân nhắc listener transactional:
+When secondary work is allowed to execute **after the order commits**, consider transactional listeners:
 
-| Annotation | Mốc xử lý điển hình | Hệ quả |
+| Annotation | Typical execution point | Consequence |
 | --- | --- | --- |
-| `@EventListener` | Ngay khi publish, mặc định cùng thread | Exception có thể ảnh hưởng publisher/transaction |
-| `@TransactionalEventListener` | Mặc định sau commit của transaction nguồn | Không tự chạy async; event không có transaction thường bị bỏ qua nếu không bật fallback |
-| `@ApplicationModuleListener` | Sau commit, bất đồng bộ, trong transaction mới | Giúp cô lập xử lý module nhận khỏi transaction nguồn |
+| `@EventListener` | Immediately on publish, same thread by default | Exceptions can affect the publisher/transaction |
+| `@TransactionalEventListener` | After source transaction commit by default | Does not run asynchronously on its own; events outside a transaction are skipped by default unless fallback is enabled |
+| `@ApplicationModuleListener` | After commit, asynchronously, in a new transaction | Helps isolate receiving module execution from the source transaction |
 
-Không có cơ chế listener nào tự hiểu nhiệm vụ nào cần nhất quán đồng bộ. Việc chọn phase, async và transaction phải dựa vào hợp đồng nghiệp vụ thực tế.
+No listener mechanism automatically knows which tasks require synchronous consistency. Choosing phase, async execution, and transactions must be grounded in actual business contracts.
 
-### 8.5. Dùng event nhưng bỏ qua độ tin cậy và retry
+### 8.5. Using events while ignoring reliability and retries
 
-Nếu `orders` đã commit đơn nhưng tiến trình gặp lỗi trước khi listener xử lý, side effect có thể chưa diễn ra. Spring Modulith hỗ trợ **Event Publication Registry** để lưu trạng thái các publication cho transactional listener khi cấu hình một implementation persistence phù hợp (ví dụ JDBC/JPA/MongoDB).
+If `orders` commits an order yet the process fails before the listener executes, side effects may not have occurred. Spring Modulith supports the **Event Publication Registry** to persist publication state for transactional listeners when an appropriate persistence implementation (such as JDBC/JPA/MongoDB) is configured.
 
-Cần phân biệt:
+Keep these distinct:
 
-- **Boundary cấu trúc:** module nghe chỉ phụ thuộc vào public event.
-- **Boundary transaction:** listener sau commit không nằm trong transaction đặt hàng đã hoàn tất.
-- **Boundary vận hành:** publication thất bại phải được quan sát, resubmit/retry hợp lệ và xử lý trùng an toàn.
+- **Structural boundary:** the listening module depends only on the public event.
+- **Transaction boundary:** post-commit listeners are outside the already-completed order-placement transaction.
+- **Operational boundary:** failed publications must be observable, validly resubmitted/retried, and safely deduplicated.
 
-Registry hỗ trợ tracking và recovery khi được cấu hình đúng. Nó không làm listener tự idempotent, không bảo đảm event chỉ được xử lý đúng một lần và không tự biến application event nội bộ thành message broker. Đây là điều kiện vận hành để module có thể độc lập về vòng đời xử lý.
+The registry supports tracking and recovery when properly configured. It does not make listeners automatically idempotent, does not guarantee exactly-once processing, and does not turn internal application events into a message broker. These are the operational preconditions for modules to have independent processing lifecycles.
 
-## 9. Cách phát hiện vi phạm bằng ApplicationModules.verify()
+## 9. Detecting violations with ApplicationModules.verify()
 
-Spring Modulith cung cấp API `ApplicationModules` để nhận diện cấu trúc module và **kiểm chứng ranh giới**. Trong một ứng dụng sử dụng starter/dependencies Spring Modulith phù hợp, có thể viết test:
+Spring Modulith provides the `ApplicationModules` API to recognize module structure and **verify boundaries**. In an application using appropriate Spring Modulith starters/dependencies, you can write a test:
 
 ```java
 package com.example.shop;
@@ -437,20 +437,20 @@ class ModuleBoundaryTests {
 }
 ```
 
-Đoạn test trên giả định ứng dụng có root class `ShopApplication` tại `com.example.shop` và các module nằm trực tiếp dưới root package. Việc xác định module có thể thay đổi nếu ứng dụng dùng cấu hình detection strategy khác.
+The test snippet assumes the application has root class `ShopApplication` in `com.example.shop` and modules reside directly beneath the root package. Module detection can change if the application uses a different detection strategy configuration.
 
-Khi chạy, `verify()` có thể báo:
+When run, `verify()` can report:
 
-1. **Vòng phụ thuộc** giữa các application module.
-2. **Truy cập package nội bộ** của module khác thay vì API được expose.
-3. **Vi phạm `allowedDependencies`** nếu module khai báo ràng buộc đó.
-4. Các kiểm tra kiến trúc bổ sung phù hợp với những thư viện/quy tắc tích hợp đã được cấu hình (nếu có).
+1. **Cyclic dependencies** between application modules.
+2. **Accessing internal packages** of another module instead of exposed APIs.
+3. **`allowedDependencies` violations** when a module declares that restriction.
+4. Additional architectural checks corresponding to configured integrated libraries/rules (if any).
 
-Lỗi thường chứa tên module và quan hệ type/package liên quan. Cách xử lý nên bắt đầu từ **dependency được chỉ ra**, kiểm tra xem đó là một nhu cầu nghiệp vụ hợp lệ hay rò rỉ implementation.
+Errors usually include the module names and involved type/package relationships. Resolution should start from **the flagged dependency**, examining whether it represents a valid business need or an implementation leak.
 
-### Trước và sau một lỗi điển hình
+### Before and after a typical violation
 
-Trước khi sửa:
+Before fixing:
 
 ```text
 billing.internal.InvoiceService
@@ -458,7 +458,7 @@ billing.internal.InvoiceService
     -> orders.internal.Order
 ```
 
-Sau khi sửa:
+After fixing:
 
 ```text
 billing.internal.InvoiceService
@@ -466,9 +466,9 @@ billing.internal.InvoiceService
     -> orders.OrderSummary
 ```
 
-Spring Modulith có thể cho phép quan hệ thứ hai nếu `orders` là dependency được phép. Team vẫn cần xác minh rằng API mới không phơi thông tin nhạy cảm hoặc trao cho `billing` quyền cập nhật trái quy tắc.
+Spring Modulith can allow the second relationship if `orders` is a permitted dependency. The team still needs to verify that the new API does not expose sensitive data or grant `billing` unauthorized update permissions.
 
-### Ví dụ giới hạn allowedDependencies
+### Example of `allowedDependencies` restriction
 
 ```java
 // com/example/shop/notifications/package-info.java
@@ -478,31 +478,31 @@ Spring Modulith có thể cho phép quan hệ thứ hai nếu `orders` là depen
 package com.example.shop.notifications;
 ```
 
-Khi có constraint trên, một lần import `billing.internal.InvoiceRepository` vào `notifications` vi phạm **cả hai** vấn đề: truy cập implementation nội bộ và phụ thuộc sang module không được allow.
+With that constraint in place, importing `billing.internal.InvoiceRepository` inside `notifications` violates **both** rules: accessing an internal implementation and depending on a disallowed module.
 
-Không sửa lỗi bằng cách bỏ test, tắt verify hoặc thêm tất cả tên module vào allowlist. Hãy loại bỏ dependency không cần thiết hoặc công bố một hợp đồng có chủ đích.
+Do not fix errors by deleting the test, disabling verify, or adding every module name to the allowlist. Remove the unnecessary dependency or expose an intentional contract instead.
 
-## 10. Các lỗi mà kiểm tra cấu trúc không đủ để phát hiện
+## 10. Defects that structural checks alone cannot catch
 
-`ApplicationModules.verify()` rất hữu ích nhưng không thay thế review code, domain modeling hoặc integration tests.
+`ApplicationModules.verify()` is highly useful, yet does not replace code reviews, domain modeling, or integration tests.
 
-| Hành vi | Vì sao khó bắt bằng kiểm tra dependency | Cách kiểm chứng bổ sung |
+| Behavior | Why dependency checks struggle to catch it | Additional verification |
 | --- | --- | --- |
-| Viết SQL vào bảng module khác | Không nhất thiết có dependency tới class Java | Review query, policy database, integration test |
-| Dùng reflection/string-based API để gọi implementation module khác | Reference không thể hiện trực tiếp trong đồ thị kiểu | Static analysis chuyên biệt, integration test |
-| Listener gửi thông báo hai lần do retry | Cấu trúc module vẫn hợp lệ | Idempotency test, unique constraint, test failure/recovery |
-| Publish `OrderPlaced` khi giao dịch thực tế rollback | Cần xét lifecycle transaction | Test commit/rollback và listener phase |
-| Module khác diễn giải sai ngữ nghĩa event | Tên/type vẫn có thể hợp lệ | Contract test, domain review, kiểm thử tiêu thụ event |
-| Shared `common` chứa toàn bộ nghiệp vụ | Có thể vẫn là dependency DAG hợp lệ | Đánh giá ownership, mô hình package, cohesion |
-| Listener chậm làm timeout | Vấn đề runtime và resource | Tracing, metrics, test tải và transaction timing |
+| Writing SQL into another module's tables | Need not have any dependency on Java classes | Query review, DB policies, integration tests |
+| Using reflection/string-based APIs to invoke another module's internals | References do not appear directly in the type graph | Specialized static analysis, integration tests |
+| Listener sends notifications twice due to retries | Module structure remains valid | Idempotency tests, unique constraints, failure/recovery tests |
+| Publishing `OrderPlaced` when the actual transaction rolls back | Requires evaluating transaction lifecycle | Commit/rollback and listener-phase tests |
+| Another module misinterprets event semantics | Names/types can still be valid | Contract tests, domain review, event consumption tests |
+| Shared `common` holds all business logic | Can still form a valid dependency DAG | Ownership assessment, package modeling, cohesion checks |
+| Slow listener causes timeouts | Runtime and resource issue | Tracing, metrics, load tests, and transaction timing tests |
 
-Khi thiết lập bảo vệ boundary, kết hợp **test cấu trúc** (compile-time dependencies), **test hành vi** (business use cases) và **quan sát vận hành** (event processing/retry/errors).
+When establishing boundary protection, combine **structural tests** (compile-time dependencies), **behavioral tests** (business use cases), and **operational observability** (event processing/retries/errors).
 
-## 11. Phân tích tình huống thực tế: đơn hàng và hóa đơn
+## 11. Real-world scenario analysis: orders and invoices
 
-### Trạng thái đầu: coupling chặt
+### Initial state: tight coupling
 
-Ở một codebase cũ, khi nhận `PlaceOrder`, `orders` thực hiện tuần tự:
+In a legacy codebase, upon receiving `PlaceOrder`, `orders` executes sequentially:
 
 ```text
 OrderService.place()
@@ -512,20 +512,20 @@ OrderService.place()
     -> EmailSender.send(order)
 ```
 
-Vấn đề:
+Problems:
 
-- `orders` thay đổi dữ liệu `inventory` và `billing` không qua hợp đồng công khai.
-- Business rule của các module bị trộn trong một transaction khó quản lý.
-- Nếu gửi email lỗi, luồng chính có thể chịu tác động dù đơn đã được lưu.
-- Thay đổi hóa đơn buộc sửa `OrderService`, khiến module không còn độc lập.
+- `orders` mutates `inventory` and `billing` data without going through public contracts.
+- Business rules from multiple modules are tangled into one hard-to-manage transaction.
+- If sending email fails, the main flow may be affected even after saving the order.
+- Invoicing changes force edits to `OrderService`, preventing modules from being independent.
 
-### Thiết kế lại theo ownership
+### Redesigning by ownership
 
-Giả định doanh nghiệp yêu cầu **giữ kho thành công** trước khi xác nhận đơn, còn hóa đơn và email được phép xử lý sau:
+Assume the business requires **successful stock reservation** before confirming the order, whereas invoicing and email are allowed to run afterward:
 
 ```mermaid
 sequenceDiagram
-    actor C as Khách hàng
+    actor C as Customer
     participant O as orders
     participant I as inventory
     participant E as Application Events
@@ -535,57 +535,57 @@ sequenceDiagram
     C->>O: PlaceOrder
     O->>I: ReserveStock (public command API)
     I-->>O: ReservationResult
-    alt Kho không đủ
-        O-->>C: Từ chối đặt hàng
-    else Kho đủ
-        O->>O: Lưu đơn và publish OrderPlaced
-        O-->>C: Đơn được đặt thành công (sau commit)
-        Note over O,E: Event được dispatch theo lifecycle transaction
+    alt Insufficient stock
+        O-->>C: Reject order
+    else Sufficient stock
+        O->>O: Persist order and publish OrderPlaced
+        O-->>C: Order placed successfully (after commit)
+        Note over O,E: Events dispatched per transaction lifecycle
         E-->>B: OrderPlaced
         E-->>N: OrderPlaced
-        B->>B: Tạo hóa đơn idempotent
-        N->>N: Gửi thông báo
+        B->>B: Create invoice idempotently
+        N->>N: Send notification
     end
 ```
 
-Lưu ý sơ đồ mô tả nghiệp vụ ở mức ý tưởng. Nếu giữ tồn và lưu đơn ở hai transaction không được phối hợp phù hợp, có thể xảy ra giữ hàng thành công nhưng lưu đơn thất bại. Cần chiến lược compensation, timeout và kiểm thử lỗi khi hợp đồng đòi hỏi tính nhất quán mạnh.
+Note that the diagram describes the business flow conceptually. If reserving stock and saving the order happen in two uncoordinated transactions, stock reservation can succeed while saving the order fails. Compensation strategies, timeouts, and failure tests are needed when contracts demand strong consistency.
 
-Hướng dependency hợp lệ dự kiến:
+Expected valid dependency directions:
 
-- `orders → inventory` qua public command API vì cần kết quả trước khi hoàn tất.
-- `billing → orders` qua public event `OrderPlaced`.
-- `notifications → orders` qua public event `OrderPlaced`.
-- Không có import trực tiếp `billing.internal` hoặc `notifications.internal` từ `orders`.
+- `orders → inventory` via a public command API because a result is needed before completing.
+- `billing → orders` via the public `OrderPlaced` event.
+- `notifications → orders` via the public `OrderPlaced` event.
+- No direct imports of `billing.internal` or `notifications.internal` from `orders`.
 
-**Điểm cần chú ý:** nếu module `inventory` cũng import event/API của `orders`, ta lại có nguy cơ `orders ↔ inventory`. Đồ thị type dependency phải được xem toàn cục; event chỉ giảm coupling khi đặt đúng nơi, không bảo đảm miễn nhiễm chu trình.
+**Watch out:** if `inventory` also imports events/APIs from `orders`, you risk `orders ↔ inventory`. Inspect the type dependency graph globally; events reduce coupling only when placed properly, without making you immune to cycles.
 
-## 12. Quy trình sửa một boundary violation
+## 12. Workflow for fixing a boundary violation
 
-Khi test kiến trúc báo lỗi, có thể theo thứ tự:
+When architectural tests report an error, follow these steps in order:
 
-1. **Định vị liên kết sai:** chỉ ra module phát sinh dependency, package/type bị import, ranh giới nội bộ hay allowedDependencies nào bị vượt.
-2. **Xác định nhu cầu nghiệp vụ:** module gọi cần dữ liệu đọc, cần command có kết quả, hay chỉ cần biết sự kiện đã xảy ra?
-3. **Chốt ownership:** module nào có quyền quyết định và thay đổi trạng thái? Không chuyển quyền sở hữu chỉ để xóa lỗi import.
-4. **Chọn hợp đồng phù hợp:** API/DTO công khai, named interface có chọn lọc, event mang sự thật nghiệp vụ, hoặc module điều phối.
-5. **Refactor dependency:** thay import implementation bằng hợp đồng; loại bỏ đường gọi và update dữ liệu trực tiếp cũ.
-6. **Đánh giá transaction:** xác định luồng nào cần kết quả ngay; tác vụ nào dùng listener sau commit; xử lý rollback, retry và idempotency.
-7. **Xác minh:** chạy `ApplicationModules.verify()`, test nghiệp vụ, test lỗi transaction và kiểm tra publication chưa hoàn thành nếu dùng registry.
+1. **Locate the invalid link:** pinpoint the module introducing the dependency, the imported package/type, and which internal boundary or `allowedDependencies` rule was violated.
+2. **Identify the business need:** does the caller need read data, a command returning a result, or merely to know an event happened?
+3. **Lock down ownership:** which module has authority to decide and mutate state? Never shift ownership just to silence an import error.
+4. **Choose the right contract:** public API/DTO, selective named interface, event carrying a business fact, or an orchestrator module.
+5. **Refactor dependencies:** replace implementation imports with the contract; remove old direct calls and direct data updates.
+6. **Evaluate transactions:** identify which flows need immediate outcomes, which tasks use post-commit listeners, and how to handle rollbacks, retries, and idempotency.
+7. **Verify:** run `ApplicationModules.verify()`, business tests, transaction failure tests, and check incomplete publications if using the registry.
 
-### Bảng quyết định nhanh
+### Quick decision table
 
-| Câu hỏi | Hướng xử lý |
+| Question | Direction to take |
 | --- | --- |
-| “Tôi cần gọi repository internal của module khác để lấy dữ liệu.” | Tạo query API/read DTO hoặc event snapshot phù hợp |
-| “Hai module đều gọi implementation của nhau.” | Làm rõ hướng điều phối và quyền sở hữu, giảm vòng phụ thuộc |
-| “Tôi chỉ muốn phản ứng khi nghiệp vụ khác hoàn thành.” | Dùng application event công khai, listener ở module nhận |
-| “Tôi phải biết kết quả trước khi trả thành công.” | Gọi public command API hoặc thiết kế workflow trạng thái |
-| “Tôi muốn mở cả subpackage internal để test pass.” | Chỉ expose named interface hẹp nếu đó thực sự là hợp đồng |
-| “Verify xanh nhưng dữ liệu vẫn trùng sau retry.” | Kiểm tra listener idempotency, unique constraint, recovery |
-| “Verify xanh nhưng module khác update thẳng bảng của tôi.” | Tăng cường review dữ liệu, kiểm soát quyền ghi và integration test |
+| "I need to call another module's internal repository to fetch data." | Create an appropriate query API/read DTO or event snapshot |
+| "Two modules call each other's implementations." | Clarify orchestration direction and ownership, eliminating the dependency cycle |
+| "I only want to react when another business operation finishes." | Use a public application event with a listener in the receiving module |
+| "I must know the result before returning success." | Call a public command API or design a stateful workflow |
+| "I want to open an entire internal subpackage just to pass tests." | Expose only a narrow named interface if it is genuinely a contract |
+| "Verify passes, yet data still duplicates after retries." | Check listener idempotency, unique constraints, and recovery |
+| "Verify passes, yet another module updates my table directly." | Strengthen data reviews, write access controls, and integration tests |
 
-## 13. Bài tập thực hành: tìm và sửa boundary violation
+## 13. Hands-on exercise: finding and fixing a boundary violation
 
-Xét class giả định sau trong `notifications.internal`:
+Consider the following hypothetical class inside `notifications.internal`:
 
 ```java
 package com.example.shop.notifications.internal;
@@ -605,33 +605,33 @@ class OrderEmailJob {
 
     void send(UUID orderId) {
         Order order = orders.findById(orderId).orElseThrow();
-        // Lấy địa chỉ email và gửi thông báo...
+        // Fetch email address and send notification...
     }
 }
 ```
 
-Giả sử có import `java.util.UUID` và các type nội bộ được khai báo public để snippet Java biên dịch được. Hãy trả lời:
+Assume `java.util.UUID` is imported and internal types are declared `public` so the Java snippet compiles. Answer:
 
-1. Class này vi phạm boundary cụ thể nào?
-2. Có cách nào cung cấp thông tin cần gửi email mà không cho `notifications` biết `OrderRepository` và entity `Order`?
-3. Nếu gửi email có thể thất bại sau khi đơn đã được tạo, nên tổ chức xử lý như thế nào?
-4. Nếu nhận lại cùng `OrderPlaced` hai lần, phải xử lý thế nào?
-5. Test nào phát hiện lỗi import internal? Test nào phát hiện email gửi trùng?
+1. Which specific boundary does this class violate?
+2. How can email-sending information be provided without letting `notifications` know about `OrderRepository` and the `Order` entity?
+3. If email sending can fail after an order has been created, how should execution be structured?
+4. If the same `OrderPlaced` event arrives twice, how must it be handled?
+5. Which test detects the internal import violation? Which test detects duplicate email delivery?
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Suggested solution</summary>
 
-1. `notifications` import `orders.internal`, vi phạm API boundary mặc định của Spring Modulith.
-2. Cung cấp public query API trả DTO đọc, hoặc bổ sung snapshot ổn định và phù hợp về quyền truy cập vào event `OrderPlaced`.
-3. Đặt listener `@ApplicationModuleListener` trong `notifications` để xử lý sau commit và bất đồng bộ; dùng Event Publication Registry nếu muốn quản lý sự kiện chưa hoàn thành một cách bền vững.
-4. Sử dụng khóa thông báo/idempotency, lưu trạng thái và xem xét hành vi của nhà cung cấp email; tránh coi mỗi lần nhận event là một email mới phải gửi.
-5. `ApplicationModules.of(ShopApplication.class).verify()` kiểm tra truy cập internal. Integration test với cùng `eventId`/`orderId` giao hai lần kiểm tra idempotency; test failure/retry xác minh cơ chế recovery.
+1. `notifications` imports `orders.internal`, violating Spring Modulith's default API boundary.
+2. Provide a public query API returning a read DTO, or include a stable, access-appropriate snapshot in the `OrderPlaced` event.
+3. Place an `@ApplicationModuleListener` listener inside `notifications` to run asynchronously after commit; use the Event Publication Registry if incomplete events need durable management.
+4. Use a notification/idempotency key, persist delivery status, and account for email provider behavior; avoid treating every event delivery as a brand-new email to send.
+5. `ApplicationModules.of(ShopApplication.class).verify()` checks internal access. An integration test delivering the same `eventId`/`orderId` twice checks idempotency; failure/retry tests verify recovery mechanisms.
 
 </details>
 
-### Bài tập mở rộng: đồ thị phụ thuộc
+### Extension exercise: dependency graph
 
-Đồ thị sau có vấn đề gì?
+What is wrong with the following graph?
 
 ```text
 orders        -> inventory
@@ -640,20 +640,20 @@ billing       -> orders
 notifications -> orders
 ```
 
-Cặp `orders ↔ inventory` tạo chu trình. Hãy thử chuyển dữ liệu kho cần nhận từ `orders` vào command `ReserveStock` để `inventory` không cần gọi lại `orders`, hoặc xây dựng một module điều phối phù hợp. Sau refactor, kiểm tra việc bỏ import ngược bằng `ApplicationModules.verify()` và xác minh use case giữ kho vẫn đúng khi thiếu hàng.
+The `orders ↔ inventory` pair forms a cycle. Try passing the stock data needed from `orders` into a `ReserveStock` command so `inventory` does not need to call back into `orders`, or build an appropriate orchestrator module. After refactoring, verify removal of the reverse import with `ApplicationModules.verify()` and verify the stock-reservation use case remains correct when stock is insufficient.
 
-## 14. Kết luận và điểm nhớ
+## 14. Conclusion and key takeaways
 
-- **Boundary violation** là phụ thuộc hoặc hành vi vượt quá hợp đồng và quyền sở hữu đã xác định của module.
-- Lỗi **import implementation internal**, **vòng phụ thuộc** và **vượt allowedDependencies** có thể được Spring Modulith phát hiện tự động bằng `ApplicationModules.verify()` khi mô hình module và quy tắc được cấu hình đúng.
-- Không phải mọi lỗi nghiệp vụ đều là dependency lỗi. SQL trực tiếp, public API quá rộng, event sai ngữ nghĩa, retry gây trùng hoặc transaction sai cần được bảo vệ bằng review, test và giám sát.
-- **Public API, named interface và application events** là công cụ thiết kế hợp đồng. Chọn cách nào phụ thuộc vào việc module nhận cần **ra lệnh và nhận kết quả** hay **phản ứng với sự thật đã xảy ra**.
-- Với listener sau commit, cần suy nghĩ thêm về **Event Publication Registry, retry, idempotency và quan sát publication** để sự độc lập giữa các module có ý nghĩa trong thực tế.
-- Khi sửa vi phạm, luôn bắt đầu bằng **quyền sở hữu nghiệp vụ**, sau đó mới chỉnh code và chạy test.
+- A **boundary violation** is a dependency or behavior exceeding a module's defined contracts and ownership.
+- **Internal implementation imports**, **cyclic dependencies**, and **`allowedDependencies` violations** can be detected automatically by Spring Modulith via `ApplicationModules.verify()` when the module model and rules are configured properly.
+- Not every business defect is a dependency violation. Raw SQL, overly broad public APIs, misleading event semantics, duplicate retries, or misconfigured transactions must be guarded through reviews, tests, and monitoring.
+- **Public APIs, named interfaces, and application events** are contract design tools. Which one to choose depends on whether the receiving module needs to **issue a command and get a result** or **react to a fact that occurred**.
+- For post-commit listeners, also think through the **Event Publication Registry, retries, idempotency, and publication observability** so module independence holds up in practice.
+- When fixing violations, always start from **business ownership**, then adjust code and run tests.
 
-**Tài liệu tham khảo chính thức:**
+**Official reference documentation:**
 
-- [Spring Modulith — Fundamentals: Application Modules và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals: Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

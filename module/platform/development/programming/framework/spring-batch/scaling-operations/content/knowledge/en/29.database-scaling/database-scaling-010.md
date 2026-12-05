@@ -1,57 +1,57 @@
-# Database replica và giới hạn consistency
+# Database Replicas and Consistency Limits
 
-## 1. Tại sao tăng replica vẫn có thể làm batch sai?
+## 1. Why Adding Replicas Can Still Make a Batch Job Wrong
 
-Một hệ thống Spring Batch phải tổng hợp **80 triệu đơn hàng** mỗi đêm. Primary database tiếp nhận giao dịch trực tuyến; đội vận hành tạo ba read replicas để giảm tải và cho 12 worker đọc song song. Throughput tăng, nhưng báo cáo đôi khi thiếu đơn hàng đã được xác nhận vài giây trước khi job bắt đầu. Một partition đọc thấy bản ghi mới, partition khác lại chưa thấy; job vẫn `COMPLETED` vì không có exception nào.
+A Spring Batch system must aggregate **80 million orders** every night. The primary database handles live online transactions; operations adds three read replicas to offload reads and launches 12 parallel workers. Throughput climbs, yet reports occasionally miss orders confirmed seconds before the job started. One partition sees a newly committed record while another misses it; the job still finishes `COMPLETED` because zero exceptions occurred.
 
-Đây là giới hạn của **replication consistency**: replica tăng **năng lực phục vụ truy vấn đọc**, nhưng không tự bảo đảm mọi worker đều thấy **cùng một thời điểm dữ liệu** hoặc thấy ngay những transaction đã commit trên primary.
+This is a **replication consistency** limit: replicas scale **read query capacity**, yet they do not automatically guarantee every worker sees **the same point-in-time dataset** or immediately observes transactions committed on the primary.
 
-Bài **“Database replica và giới hạn consistency”** thuộc chương **Database scaling** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module tập trung mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và mô hình phân tán, nhưng throughput chỉ có giá trị khi kiểm soát thread safety, retry/restart và tính đúng nghiệp vụ.
+This lesson, **"Database Replicas and Consistency Limits,"** belongs to the **Database scaling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module scales Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed architectures—yet throughput means nothing without controlling thread safety, retries/restarts, and business correctness.
 
-> **Quy tắc quan trọng:** một truy vấn `SELECT` chạy thành công trên replica chỉ chứng minh **replica trả lời được truy vấn**, không chứng minh replica đã nhận và replay toàn bộ các commit mà business batch cần nhìn thấy.
+> **Golden rule:** a `SELECT` succeeding on a replica proves only that **the replica answered the query**—it does not prove the replica has received and replayed every commit your business batch needs to see.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt primary, read replica, read scaling, high availability và consistency.
-2. Hiểu replication lag, WAL `receive/flush/replay`, read-after-write và các giới hạn của snapshot đa worker.
-3. Chọn đọc primary, đọc replica có **LSN readiness barrier**, hoặc đọc một **snapshot/staging bất biến**.
-4. Cấu hình Spring Batch để **reader có thể dùng replica**, nhưng `JobRepository` và writer dùng database/transaction manager phù hợp.
-5. Thiết kế `Partitioner`, `@StepScope`, checkpoint và nguồn cố định cho restart.
-6. Đo replica saturation, standby query conflicts, failover và đối soát dữ liệu thay vì chỉ đo số rows/giây.
+1. Distinguish primary, read replica, read scaling, high availability, and consistency.
+2. Understand replication lag, WAL `receive/flush/replay`, read-after-write, and multi-worker snapshot limits.
+3. Choose between reading the primary, reading a replica gated by an **LSN readiness barrier**, or reading an **immutable snapshot/staging set**.
+4. Configure Spring Batch so **readers can target replicas** while `JobRepository` and writers use databases/transaction managers with proper consistency.
+5. Design `Partitioner`, `@StepScope`, checkpoints, and frozen sources for safe restarts.
+6. Measure replica saturation, standby query conflicts, failovers, and data reconciliation rather than rows/sec alone.
 
-## 2. Primary và replica khác vai trò
+## 2. Primary and Replicas Have Different Roles
 
-| Thành phần | Vai trò chính | Rủi ro cần quản lý |
+| Component | Primary role | Risks to manage |
 | --- | --- | --- |
-| **Primary** | Nhận giao dịch đọc/ghi của ứng dụng và tạo WAL | CPU, connections, write I/O, cạnh tranh OLTP |
-| **Physical streaming replica / hot standby** | Replay WAL, cho phép truy vấn đọc khi `hot_standby` bật | Chậm replay, bị hủy query khi xung đột recovery |
-| **Logical replica/subscriber** | Nhận một tập thay đổi theo logical publication/subscription | Khác biệt schema/DDL, scope dữ liệu, delay và ordering |
-| **Application read router** | Quyết định query tới primary hay replica | Route sai transaction, đọc stale hoặc ghi vào readonly node |
-| **Spring Batch JobRepository** | Lưu `JobInstance`/`JobExecution`/`StepExecution`/`ExecutionContext` | Metadata phải bền vững và update được |
-| **Business writer/sink** | Ghi dữ liệu kết quả và publish | Idempotency, transaction boundary, retry/restart |
+| **Primary** | Serves application reads/writes and generates WAL | CPU, connections, write I/O, OLTP contention |
+| **Physical streaming replica / hot standby** | Replays WAL; serves reads when `hot_standby` is enabled | Replay lag, query cancellation from recovery conflicts |
+| **Logical replica / subscriber** | Receives change sets via logical publication/subscription | Schema/DDL divergence, partial scope, delay, ordering |
+| **Application read router** | Decides whether queries hit primary or replica | Misrouted transactions, stale reads, writing to read-only node |
+| **Spring Batch `JobRepository`** | Persists `JobInstance`/`JobExecution`/`StepExecution`/`ExecutionContext` | Metadata must be durable and writable |
+| **Business writer / sink** | Writes output records and publishes results | Idempotency, transaction boundaries, retries/restarts |
 
-**Read replica không phải sharding.** Một physical replica thường chứa một bản sao của cùng dataset; ba replicas không có nghĩa dữ liệu được chia làm ba shard. Nếu mỗi worker đều truy vấn **toàn bộ bảng** từ một replica khác nhau mà không có range/ownership, bạn chỉ nhân số lần đọc và có thể nhân dữ liệu đầu ra.
+**A read replica is not sharding.** A physical replica holds a full copy of the same dataset; three replicas do not split data into three shards. If every worker scans **the whole table** from a different replica without range or key ownership, you simply multiply redundant reads and risk duplicating outputs.
 
-**Read scaling không đồng nghĩa write scaling.** Replication làm tăng năng lực đọc ở một số tình huống, còn writes vẫn phải theo kiến trúc primary/topology của database. Thêm read replicas có thể tăng tải WAL/replication slots, network và storage, nên lợi ích không tuyến tính.
+**Read scaling is not write scaling.** Replication expands read capacity in many workloads, while writes remain governed by your primary database topology. Adding read replicas also increases WAL sender, replication slot, network, and storage overhead, so gains are nonlinear.
 
-### 2.1. Mô hình triển khai tham khảo
+### 2.1. Reference Deployment Topology
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng OLTP"] --> P[("Primary PostgreSQL")]
+    APP["OLTP Application"] --> P[("Primary PostgreSQL")]
     P -->|"WAL streaming"| R1[("Read replica A")]
     P -->|"WAL streaming"| R2[("Read replica B")]
     P -->|"WAL streaming"| R3[("Read replica C")]
-    M["Spring Batch manager"] --> JR[("JobRepository trên primary hoặc primary riêng")]
+    M["Spring Batch manager"] --> JR[("JobRepository on primary or dedicated primary")]
     M --> MAN["Frozen manifest / snapshot marker"]
     MAN --> W1["Worker partition 1"]
     MAN --> W2["Worker partition 2"]
     MAN --> W3["Worker partition 3"]
-    W1 -->|"SELECT sau readiness check"| R1
-    W2 -->|"SELECT sau readiness check"| R2
-    W3 -->|"SELECT sau readiness check"| R3
+    W1 -->|"SELECT after readiness check"| R1
+    W2 -->|"SELECT after readiness check"| R2
+    W3 -->|"SELECT after readiness check"| R3
     W1 -->|"idempotent write"| OUT[("Business sink primary")]
     W2 -->|"idempotent write"| OUT
     W3 -->|"idempotent write"| OUT
@@ -60,49 +60,49 @@ flowchart TB
     W3 --> JR
 ```
 
-Sơ đồ **minh họa** ba read replicas và một business sink. Trong production, `JobRepository` có thể dùng một **database primary riêng**, hoặc cùng primary nghiệp vụ theo nhu cầu. Điểm không được thay đổi là metadata **không được vô tình route đến một replica chỉ đọc hoặc có replication lag**.
+This diagram **illustrates** three read replicas and a business sink. In production, `JobRepository` may run on a **dedicated metadata primary** or share the business primary depending on needs. What must never change is that metadata **must never accidentally route to a read-only or lagging replica**.
 
-## 3. Những mức consistency cần phân biệt
+## 3. Consistency Models You Must Distinguish
 
-| Khái niệm | Câu hỏi | Trên replica bất đồng bộ |
+| Concept | Question answered | On an asynchronous replica |
 | --- | --- | --- |
-| **Eventual consistency** | Replica có hội tụ về primary sau một thời gian không? | Có nếu replication hoạt động và không mất dữ liệu ngoài chính sách |
-| **Read-your-writes** | Vừa ghi thành công trên primary, lần đọc sau có thấy không? | **Không mặc định** |
-| **Monotonic reads** | Đã thấy version 8, lần đọc kế có thể quay về version 7? | Có thể khi chuyển sang replica chậm hơn |
-| **Consistent snapshot trong một transaction** | Hai câu query trong cùng transaction có cùng ảnh chụp không? | Phụ thuộc isolation và thời điểm lấy snapshot |
-| **Consistent snapshot đa worker** | Mọi worker có thấy chính xác cùng trạng thái nguồn không? | **Không tự có** chỉ vì cùng query/cutoff |
-| **Linearizable read** | Mỗi read phản ánh tất cả writes đã hoàn tất trước đó theo thứ tự thời gian thực? | Không suy ra từ async replica |
-| **Durability/failover** | Commit có sống sót khi primary mất không? | Tùy sync mode, failover target và WAL đã nhận/flush |
-| **Batch completeness** | Mọi record thuộc manifest/snapshot đã tạo ra output đúng? | Cần hợp đồng nguồn + đối soát |
+| **Eventual consistency** | Will the replica converge toward the primary over time? | Yes, while replication stays healthy without unrecovered loss |
+| **Read-your-writes** | After committing on primary, does the next read see it? | **Not by default** |
+| **Monotonic reads** | After observing version 8, can the next read revert to version 7? | Yes, if routed to a slower replica |
+| **Consistent snapshot within one transaction** | Do two queries in the same transaction share a snapshot? | Depends on isolation level and snapshot timing |
+| **Consistent snapshot across multiple workers** | Do all workers observe the exact same source state? | **Not automatically**, even with identical queries/cutoffs |
+| **Linearizable reads** | Does every read reflect all earlier completed writes in real-time order? | Cannot be assumed from async replicas |
+| **Durability / failover** | Does a commit survive primary loss? | Depends on sync mode, failover target, and received/flushed WAL |
+| **Batch completeness** | Did every record in the manifest/snapshot produce accurate output? | Requires a source contract plus reconciliation |
 
-Không dùng “replica đồng bộ” như một cam kết tuyệt đối “mọi query đọc đều nhất quán như primary”. Cần biết **synchronous mode nào**, bao nhiêu standby được chờ, replica nào là target, các transactions có cùng semantics hay không.
+Never treat "synchronous replica" as an absolute guarantee that "every read query is as fresh as the primary." You must verify **which synchronous mode**, how many standbys are waited on, which replica receives the query, and whether transactions share consistent semantics.
 
-### 3.1. Timeline lỗi read-after-write
+### 3.1. Read-After-Write Failure Timeline
 
 ```text
 10:00:00.000  Primary COMMIT order_id=502, version=8.
-10:00:00.020  API trả "đã tạo đơn hàng".
-10:00:00.100  Spring Batch worker A đọc replica A (đã replay).
-10:00:00.110  Worker A thấy order_id=502.
-10:00:00.120  Worker B đọc replica B (chưa replay).
-10:00:00.130  Worker B chưa thấy order_id=502.
-10:00:05.000  Replica B mới replay được commit.
+10:00:00.020  API returns "order created".
+10:00:00.100  Spring Batch worker A reads replica A (already replayed).
+10:00:00.110  Worker A sees order_id=502.
+10:00:00.120  Worker B reads replica B (not yet replayed).
+10:00:00.130  Worker B does not see order_id=502.
+10:00:05.000  Replica B finally replays the commit.
 ```
 
-Cùng câu SQL có thể trả tập hàng khác nhau. Nếu worker B đã kết thúc vùng ID của nó và ghi `COMPLETED`, năm giây sau replica bắt kịp **không tự kích hoạt Spring Batch chạy lại** phần dữ liệu đã bỏ lỡ.
+Identical SQL can return different rows. Once worker B finishes its ID slice and marks `COMPLETED`, replica B catching up five seconds later **will not automatically trigger Spring Batch to re-scan** the missed record.
 
-### 3.2. Monotonic reads bị phá khi load balancer đổi backend
+### 3.2. Monotonic Reads Breaking When Load Balancers Switch Backends
 
 ```text
 Request 1 -> replica A: customer.balanceVersion = 12
 Request 2 -> replica B: customer.balanceVersion = 11
 ```
 
-Không có write mới nào làm version giảm; chỉ vì hai replicas đang ở **hai vị trí replay**. Với job cần kiểm tra phiên bản trạng thái, lần đọc thứ hai có thể “lùi thời gian”. Có thể pin worker vào một replica đã xác minh, dùng session/LSN guard hoặc đọc primary cho query cần strong freshness.
+No write reduced the version; two replicas simply sit at **different replay positions**. For jobs inspecting entity versions, the second read appears to "travel backward in time." Pin workers to a verified replica, apply session/LSN guards, or read the primary when strong freshness is mandatory.
 
-## 4. Replication lag: receive, flush và replay khác nhau
+## 4. Replication Lag: Receive, Flush, and Replay Are Different
 
-Với PostgreSQL physical streaming replication, primary ghi **WAL**, standby nhận WAL rồi replay để phản ánh thay đổi trong dữ liệu truy vấn được.
+In PostgreSQL physical streaming replication, the primary writes **WAL**, and the standby receives, flushes, and replays WAL to make changes visible to queries.
 
 ```mermaid
 flowchart LR
@@ -111,89 +111,89 @@ flowchart LR
     SEND --> REC["Standby RECEIVE"]
     REC --> FLUSH["Standby FLUSH"]
     FLUSH --> APPLY["Standby REPLAY/APPLY"]
-    APPLY --> VIS["Query trên standby có thể thấy commit"]
+    APPLY --> VIS["Queries on standby can observe commit"]
 ```
 
-Khi hỏi “replica đã bắt kịp chưa?”, phải hỏi **bắt kịp tới pha nào**.
+When asking "has the replica caught up?", specify **caught up to which stage**:
 
-| Pha | Ý nghĩa | Đủ để query thấy dữ liệu? |
+| Stage | Meaning | Sufficient for query visibility? |
 | --- | --- | --- |
-| `sent_lsn` | Primary đã gửi WAL đến đâu | **Không** |
-| `write_lsn` / `flush_lsn` | Standby đã ghi/flush WAL đến đâu theo status | **Không nhất thiết** |
-| `replay_lsn` | Standby đã replay đến đâu | **Có thể** đọc được transaction đã replay nếu snapshot query được lấy phù hợp |
-| `pg_last_wal_receive_lsn()` | Standby đã nhận WAL đến đâu | **Không đủ** |
-| `pg_last_wal_replay_lsn()` | Standby đã apply WAL đến đâu | Tín hiệu cần cho freshness barrier |
-| `pg_last_xact_replay_timestamp()` | Timestamp của transaction replay mới nhất | Không phải chứng cứ lag đã về 0 |
+| `sent_lsn` | How far primary has shipped WAL | **No** |
+| `write_lsn` / `flush_lsn` | How far standby has written/flushed WAL | **Not necessarily** |
+| `replay_lsn` | How far standby has replayed WAL | **Potentially** visible if query snapshot opens afterward |
+| `pg_last_wal_receive_lsn()` | WAL received by standby | **Insufficient** |
+| `pg_last_wal_replay_lsn()` | WAL applied by standby | Essential signal for freshness barriers |
+| `pg_last_xact_replay_timestamp()` | Timestamp of latest replayed transaction | Not proof that lag is zero |
 
-**Quan trọng:** đo thời gian `now() - pg_last_xact_replay_timestamp()` không phải replication lag tuyệt đối. Nếu primary **không có giao dịch mới**, timestamp vẫn cũ và số chênh lệch cứ tăng dù replica đã bắt kịp hoàn toàn. Nếu không có transaction nào được replay, hàm còn có thể trả `NULL`.
+**Important:** `now() - pg_last_xact_replay_timestamp()` is not true replication lag. When the primary is **idle with no new writes**, that timestamp stays static and the elapsed difference climbs even though the replica is completely caught up. If no transactions have replayed yet, the function can return `NULL`.
 
-### 4.1. Ví dụ độ trễ theo bytes
+### 4.1. Byte Lag Example
 
-Giả sử primary current WAL location là `0/50000000`, replica replay tới `0/4F000000`. Trong cùng timeline, khoảng cách WAL xấp xỉ:
+Suppose the primary's current WAL location is `0/50000000` and the replica has replayed to `0/4F000000`. On the same timeline, WAL distance is roughly:
 
 ```text
 0x50000000 - 0x4F000000 = 0x01000000 = 16 MiB WAL
 ```
 
-**16 MiB WAL ≠ 16 MiB business rows**, và cũng không tương đương **16 giây**. Tốc độ replay thay đổi theo I/O, query conflicts, transaction sizes và workload. Dùng **bytes lag + time/age + trend + end-to-end freshness**, không chỉ một số duy nhất.
+**16 MiB of WAL ≠ 16 MiB of business rows**, nor does it equal **16 seconds**. Replay speed varies with I/O, query conflicts, transaction sizes, and workload. Track **byte lag + time/age + trends + end-to-end freshness**, not a single isolated number.
 
-## 5. PostgreSQL synchronous replication có những mức cam kết nào?
+## 5. PostgreSQL Synchronous Replication Guarantees
 
-Ở PostgreSQL, `synchronous_commit` phối hợp với `synchronous_standby_names` và cấu hình standby để xác định primary phải chờ đến đâu trước khi trả COMMIT thành công.
+In PostgreSQL, `synchronous_commit` works with `synchronous_standby_names` and standby state to define how far the primary waits before acknowledging `COMMIT`.
 
-| Chế độ | Cam kết chính (khi có synchronous standby cấu hình đúng) | Có bảo đảm transaction đã visible cho read trên standby đang được chờ? |
+| Mode | Core guarantee (with a properly configured sync standby) | Guarantees commit is visible to reads on the waited-on standby? |
 | --- | --- | --- |
-| `local` | Primary flush WAL local; không chờ standby | Không |
-| `remote_write` | Chờ standby nhận và ghi WAL vào filesystem của nó | Không |
-| `on` | Chờ standby flush WAL bền vững theo cấu hình | **Không nhất thiết replay** |
-| `remote_apply` | Chờ standby được chọn replay/apply tới commit | **Có** trên standby được xác nhận, theo điều kiện thiết lập |
-| `off` | Không chờ local WAL flush theo mức thường lệ | Không; thay đổi cả durability tradeoff |
+| `local` | Primary flushes WAL locally; does not wait on standby | No |
+| `remote_write` | Waits for standby to receive and write WAL to its OS filesystem | No |
+| `on` | Waits for standby to flush WAL durably per configuration | **Not necessarily replayed** |
+| `remote_apply` | Waits for chosen standby to replay/apply up to commit | **Yes**, on that confirmed standby per settings |
+| `off` | Skips normal local WAL flush wait | No; also alters durability trade-offs |
 
-**Hai giới hạn dễ bị bỏ qua:**
+**Two commonly overlooked limits:**
 
-1. Nếu `synchronous_standby_names` không cấu hình, các mode `remote_apply`/`remote_write` không tự tạo một synchronous standby. Phải kiểm tra cấu hình thực, không đọc một tham số riêng lẻ rồi kết luận.
-2. `remote_apply` áp cho **tập synchronous standby theo chính sách**, không bảo đảm mọi replica khác sau load balancer đã cùng vị trí replay. Cascaded replicas hoặc async replicas vẫn có lag.
+1. If `synchronous_standby_names` is unset, `remote_apply` or `remote_write` does not magically create a synchronous standby. Inspect the full cluster config rather than reading one setting in isolation.
+2. `remote_apply` covers **the configured synchronous standby set**, not every other replica behind a load balancer. Cascaded or asynchronous replicas can still lag.
 
-**Tradeoff:** mức nhất quán/durability mạnh hơn có thể tăng **COMMIT latency** và coupling availability với standby. Không tự đổi `synchronous_commit` trong production chỉ để giúp một nightly batch: tác động tới toàn bộ OLTP, latency, availability và RPO phải được đánh giá với DBA.
+**Trade-off:** stronger consistency/durability raises **COMMIT latency** and couples availability to standby health. Never alter `synchronous_commit` in production just for a nightly batch without DBA review of OLTP latency, availability, and RPO.
 
-## 6. Cần consistency đến mức nào cho từng loại batch?
+## 6. How Much Consistency Does Each Batch Workload Need?
 
-| Công việc | Tính nhất quán yêu cầu | Gợi ý |
+| Workload | Consistency requirement | Recommendation |
 | --- | --- | --- |
-| Dashboard dự báo chấp nhận chậm 2–5 phút | Eventual/staleness bounded | Replica có lag monitoring và correction |
-| Đối soát tài chính cuối kỳ | Tập record/số tiền **chính xác** tới mốc chốt | Sealed snapshot/manifest, barrier hoặc primary |
-| Import dữ liệu có thể chạy lại và dedup | At-least-once với hợp đồng rõ | Replica + immutable staging + idempotent sink |
-| Đọc và cập nhật trạng thái cùng entity trong một workflow | Read-your-writes/transaction coherence | Thường ưu tiên primary hoặc transaction phù hợp |
-| Phát hiện bản ghi mới nhất theo `MAX(id)` | Cần commit-complete boundary | Không dựa vào một replica lagging hoặc ID sequence đơn thuần |
-| Xử lý CDC thay đổi liên tục | Theo offset/commit order | CDC log + immutable micro-batch/staging |
-| Query phân tích lịch sử không đổi | Historical immutable dataset | Replica thường rất phù hợp nếu có retention |
-| Cleanup/xóa dữ liệu theo giá trị vừa được ghi | Mức nhất quán cao | Không dùng replica stale để quyết định xóa |
+| Analytics dashboard tolerating 2–5 min lag | Bounded eventual/stale reads | Replica with lag monitoring and corrections |
+| Period-end financial reconciliation | **Exact** records/totals up to cutoff | Sealed snapshot/manifest, LSN barrier, or primary |
+| Rerunnable deduplicated ingestion | At-least-once with strict contract | Replica + immutable staging + idempotent sink |
+| Read-and-update workflow on same entity | Read-your-writes / transaction coherence | Prefer primary or explicit transactions |
+| Detecting newest rows via `MAX(id)` | Commit-complete boundary required | Avoid lagging replicas or bare sequence IDs |
+| Continuous CDC stream | Offset/commit ordering | CDC log + immutable micro-batches/staging |
+| Immutable historical analytics | Historical frozen dataset | Replicas work great if retention aligns |
+| Purge/delete based on recent writes | High freshness required | Never decide deletions from a stale replica |
 
-Một batch đọc replica có thể phù hợp **nếu snapshot đầu vào đã đóng và replication catch-up được chứng minh**. Ngược lại, query “đọc toàn bộ các đơn hàng mới nhất tại thời điểm bấm Run” không có giao thức chốt nguồn sẽ khó kiểm chứng ngay cả khi replica lag chỉ vài milliseconds.
+Reading a replica works cleanly **when the input snapshot is sealed and replication catch-up is verified**. Conversely, "read all newest orders at the instant someone clicks Run" without a formal sealing protocol is unreliable even with single-digit millisecond lag.
 
-## 7. Thiết kế an toàn: sealed snapshot trước khi chia partition
+## 7. Safe Design: Seal the Snapshot Before Partitioning
 
-Cách dễ kiểm chứng nhất là tách nguồn đang thay đổi khỏi input của job:
+The cleanest verifiable pattern separates live mutating OLTP from job inputs:
 
-1. Nguồn OLTP tiếp tục write trên primary.
-2. Quy trình ingest tạo `snapshotId` hoặc `businessBatchId` cho dữ liệu batch.
-3. Ghi dữ liệu vào **staging có thể seal** trên primary; tất cả rows phải commit xong trước khi seal.
-4. Commit một **seal marker**/manifest chỉ khi staging đầy đủ; ngăn INSERT/UPDATE/DELETE vào snapshot sau seal.
-5. Sau seal, lấy **LSN marker sau COMMIT** trên primary; chỉ triển khai đọc replica đã apply tới marker đó.
-6. `Partitioner` phát các range cố định của sealed snapshot.
-7. Worker đọc replica có predicate `snapshot_id + range`, writer idempotent.
-8. Sau mọi partition thành công, đối soát output và publish.
+1. OLTP keeps writing to the primary.
+2. An ingestion process assigns a `snapshotId` or `businessBatchId` for batch data.
+3. Rows are written to a **sealable staging table** on the primary; every row commits before sealing.
+4. Commit a **seal marker**/manifest only once staging is complete; block further `INSERT`/`UPDATE`/`DELETE` into that snapshot after sealing.
+5. After sealing, capture the **post-COMMIT WAL LSN** on the primary; allow replica reads only on nodes replayed past that marker.
+6. `Partitioner` emits fixed ranges of the sealed snapshot.
+7. Workers read replicas filtering `snapshot_id + range`, writing via idempotent writers.
+8. Once all partitions finish, reconcile outputs and publish.
 
 ```mermaid
 flowchart TB
-    OLTP["Primary ingest liên tục"] --> ST["Staging per snapshot"]
-    ST --> SEAL["Commit seal marker trên primary"]
-    SEAL --> LSN["Capture WAL barrier sau commit"]
+    OLTP["Continuous primary ingest"] --> ST["Staging per snapshot"]
+    ST --> SEAL["Commit seal marker on primary"]
+    SEAL --> LSN["Capture WAL barrier after commit"]
     LSN --> MF[("Frozen manifest: snapshot, ranges, LSN")]
-    MF --> GUARD{"Replica đã replay LSN?"}
-    GUARD -->|Chưa| WAIT["Bounded wait / safe fallback"]
+    MF --> GUARD{"Has replica replayed LSN?"}
+    GUARD -->|No| WAIT["Bounded wait / safe fallback"]
     WAIT --> GUARD
-    GUARD -->|Rồi| P["Spring Batch Partitioner"]
+    GUARD -->|Yes| P["Spring Batch Partitioner"]
     P --> W1["StepExecution range-1"]
     P --> W2["StepExecution range-2"]
     W1 --> R[("Read replica")]
@@ -201,12 +201,12 @@ flowchart TB
     W1 --> SINK[("Primary business sink")]
     W2 --> SINK
     SINK --> REC["Reconcile + publish"]
-    OLTP --> NEXT["Dữ liệu mới → snapshot tiếp theo"]
+    OLTP --> NEXT["New data → next snapshot"]
 ```
 
-**Sealed marker phải có nghĩa nghiệp vụ thật:** mọi worker ghi staging đã hoàn tất và commit, không còn transaction “đến muộn” sẽ insert thêm vào snapshot đó. Chỉ một cột `snapshot.status='READY'` không tự bảo vệ invariant nếu hệ thống vẫn cho phép writer khác bổ sung rows sau READY.
+**A seal marker must carry real operational enforcement:** all snapshot writers have finished and committed, with zero "straggler" transactions still inserting into that snapshot. Merely flipping `snapshot.status = 'READY'` does not enforce immutability if other writers can still append rows afterward.
 
-### 7.1. Schema minh họa
+### 7.1. Illustrative Schema
 
 ```sql
 CREATE TABLE invoice_snapshot (
@@ -227,38 +227,38 @@ CREATE TABLE snapshot_registry (
 );
 ```
 
-Một producer/ingester **phải giữ quyền kiểm soát** chuyển `PREPARING → READY` sau khi đã xử lý hết input và commit; không dùng cùng `snapshot_id` cho dữ liệu đang tiếp tục thay đổi. Bảng trên **không tự ngăn update** của một snapshot READY; cần service permissions, transaction protocol, triggers hoặc immutable tables/storage phù hợp.
+One producer/ingester **must own** the `PREPARING → READY` transition after all input writes commit; never reuse a `snapshot_id` for continuously mutating rows. The DDL above **does not by itself block updates** to a `READY` snapshot; enforce immutability via permissions, transaction protocols, triggers, or append-only storage.
 
-### 7.2. Sự thật quan trọng về snapshot đa worker
+### 7.2. Crucial Fact About Multi-Worker Snapshots
 
-`REPEATABLE READ` trong PostgreSQL tạo ảnh chụp nhất quán **trong một transaction** ở một connection, nhưng **không** tự tạo **cùng một snapshot** cho nhiều worker connections độc lập, nhất là ở các replicas với WAL replay khác nhau.
+PostgreSQL `REPEATABLE READ` freezes a snapshot **within one transaction** on one connection—it does **not** synchronize **one shared snapshot** across independent worker connections, especially across replicas at different WAL replay positions:
 
-- Worker A có thể bắt đầu transaction khi replica đã replay tới LSN X.
-- Worker B bắt đầu sau đó, replica đã replay tới X+Y.
-- Cả hai có thể giữ snapshot ổn định riêng, nhưng **không đồng nhất** nếu nguồn vẫn mutate.
+- Worker A opens its transaction when its replica is at LSN `X`.
+- Worker B starts slightly later when its replica is at `X + Y`.
+- Both hold locally consistent snapshots, yet **they observe different datasets** if the source mutates.
 
-Để batch có kết quả xác định qua nhiều worker và qua restart, ưu tiên **dataset đã materialize và bất biến** thay vì chỉ tăng isolation của từng reader connection.
+For deterministic results across workers and restarts, rely on **materialized immutable datasets** rather than hoping higher isolation on individual connections unifies them.
 
-## 8. WAL replay barrier: chờ đúng mốc trên replica
+## 8. WAL Replay Barrier: Waiting for the Exact Point on the Replica
 
-Nếu dùng PostgreSQL physical streaming replicas, có thể yêu cầu **read-after-seal visibility** bằng một **WAL LSN barrier**.
+With PostgreSQL physical streaming replicas, enforce **read-after-seal visibility** using a **WAL LSN barrier**.
 
-### 8.1. Lấy LSN sau khi seal transaction đã COMMIT
+### 8.1. Capturing LSN After the Seal Transaction Commits
 
 ```sql
--- Thực thi trên PRIMARY, trong một statement/transaction mới
--- SAU KHI giao dịch ghi snapshot + seal marker đã COMMIT.
+-- Execute on PRIMARY in a new statement/transaction
+-- AFTER the transaction writing the snapshot + seal marker has COMMITted.
 SELECT pg_current_wal_lsn() AS required_replay_lsn;
 ```
 
-LSN lấy **sau commit** đại diện một vị trí **không sớm hơn** WAL commit record cần nhìn thấy (có thể chậm hơn một chút nếu có writes khác). Không lấy `pg_current_wal_lsn()` **trước** khi transaction seal commit rồi giả rằng mốc đó đã bao trùm commit.
+Capturing LSN **post-commit** yields a WAL position **no earlier than** the seal commit record (possibly slightly later if concurrent writes occurred). Never capture `pg_current_wal_lsn()` **before** committing the seal transaction and assume it covers the commit.
 
-**Không nhầm với `MAX(invoice_id)`:** sequence IDs và thứ tự commit không nhất thiết đồng nhất, nên MAX ID không cho phép suy ra replica đã thấy mọi transaction trong dải.
+**Do not confuse with `MAX(invoice_id)`:** sequence allocations and commit order can diverge, so `MAX(id)` cannot prove a replica has replayed all transactions in a range.
 
-### 8.2. Kiểm tra trên chính replica worker sẽ đọc
+### 8.2. Checking the Exact Replica the Worker Will Read
 
 ```sql
--- Trên READ REPLICA được chọn, trong context thích hợp:
+-- On the selected READ REPLICA, in the appropriate context:
 SELECT
     pg_is_in_recovery() AS is_standby,
     pg_last_wal_receive_lsn() AS received_lsn,
@@ -267,89 +267,89 @@ SELECT
         AS replay_ready;
 ```
 
-Điều kiện triển khai:
+Operational requirements:
 
-- **Bắt buộc `is_standby=true`** nếu đường đọc này được thiết kế chỉ đọc từ standby; nếu standby đã được promote, phải đánh giá lại routing.
-- `replayed_lsn` có thể là `NULL` khi chưa replay; coi `NULL` là **not ready**, không coi là bằng 0.
-- Chỉ so sánh LSN trong **cùng lineage/timeline** của PostgreSQL cluster. Sau failover/promotion, phải xác minh lại topology, không dùng số LSN trần để so giữa hai timeline độc lập.
-- Kiểm tra **đúng replica cụ thể**. Nếu query guard chạy trên A nhưng reader pool lại được load balancer sang B đang chậm, barrier đã bị vô hiệu.
-- Sau khi đủ replay, reader nên mở **transaction/snapshot mới** phù hợp. Một transaction `REPEATABLE READ` đã lấy snapshot trước readiness check có thể tiếp tục nhìn trạng thái cũ.
-- Đây là guard **freshness tại một mốc**, **không** tự tạo global point-in-time snapshot nếu dữ liệu vẫn được update sau seal.
+- **Require `is_standby = true`** if this path is strictly intended for standbys; if promoted, re-evaluate routing.
+- `replayed_lsn` can be `NULL` before any replay; treat `NULL` as **not ready**, never as zero.
+- Compare LSNs only within **the same PostgreSQL cluster lineage/timeline**. After a failover/promotion, re-verify topology rather than comparing raw LSNs across unrelated timelines.
+- Check **the exact target replica**. Checking A while a load balancer routes the reader pool to lagging B invalidates the barrier.
+- Once replay passes the barrier, open a **fresh transaction/snapshot** for reading; a `REPEATABLE READ` transaction opened before readiness retains its stale pre-barrier snapshot.
+- This is a **point-in-time freshness gate**, **not** a global freeze if rows keep changing after sealing.
 
-### 8.3. Bounded wait với timeout và fallback rõ
+### 8.3. Bounded Wait with Explicit Timeout and Fallback
 
 ```text
 input:
-  requiredLSN = LSN lấy sau snapshot seal COMMIT
-  replicaId   = replica cụ thể của worker
-  timeout     = 30 giây (chỉ minh họa)
-  pollPeriod  = 250 ms (chỉ minh họa)
+  requiredLSN = LSN captured after snapshot seal COMMIT
+  replicaId   = worker's specific replica
+  timeout     = 30 seconds (illustrative only)
+  pollPeriod  = 250 ms (illustrative only)
 
-while còn thời gian:
-    check replica identity, timeline và replay LSN
-    if replica đang recovery AND replayLSN >= requiredLSN:
-        mới cho reader bắt đầu từ snapshot chưa mở
+while time remaining:
+    check replica identity, timeline, and replay LSN
+    if replica is in recovery AND replayLSN >= requiredLSN:
+        allow reader to start from fresh snapshot
         return READY
-    if replica lỗi/promoted/timeline không khớp:
-        break và tái đánh giá
-    sleep với backoff nhỏ
+    if replica failed/promoted/timeline mismatched:
+        break and re-evaluate
+    sleep with small backoff
 
-khi hết hạn:
-    fail rõ / chọn replica khác đã verify / đọc primary theo policy
+on timeout:
+    fail explicitly / pick another verified replica / read primary per policy
 ```
 
-**Không poll vô hạn** vì một replica tắt replication hoặc bị giữ replay bởi long-running query sẽ không bắt kịp trong SLA. **Fallback sang primary** có thể làm job đúng hơn về freshness nhưng làm tăng tải OLTP: cần concurrency cap/admission control và thông báo vận hành, không fallback cả trăm workers cùng lúc.
+**Never poll forever**, as a disconnected replica or one stalled by recovery conflicts will miss SLAs indefinitely. **Falling back to the primary** preserves freshness at the cost of OLTP load: apply concurrency caps/admission control and operational alerts rather than dumping a hundred workers onto the primary at once.
 
-### 8.4. Cơ chế PostgreSQL version mới
+### 8.4. Newer PostgreSQL Features
 
-Ở các phiên bản PostgreSQL mới (ví dụ PostgreSQL 19), tài liệu mô tả thêm phương thức chờ WAL/LSN như lệnh `WAIT` với `standby_replay`. Không assume lệnh này có trên PostgreSQL 15/16/17/18; với hạ tầng nhiều phiên bản, cách poll `pg_last_wal_replay_lsn()` sau khi xác minh target và timeout vẫn là phương án khái niệm dễ hiểu. Kiểm chứng quyền thực thi, semantics và version trước khi áp dụng bất kỳ API chờ nào.
+Newer PostgreSQL documentation (e.g., PostgreSQL 19) introduces explicit WAL/LSN waiting commands such as `WAIT` for `standby_replay`. Do not assume availability on PostgreSQL 15/16/17/18; across mixed fleets, polling `pg_last_wal_replay_lsn()` after verifying target identity and timeout remains portable and straightforward. Verify privileges, exact semantics, and engine version before adopting any wait command.
 
-## 9. LSN readiness không đồng nghĩa exactly-once hoặc global snapshot
+## 9. LSN Readiness Does Not Mean Exactly-Once or a Global Snapshot
 
-Một số điều **LSN barrier không giải quyết**:
+Things an **LSN barrier does not solve**:
 
-| Vấn đề | Vì sao còn tồn tại |
+| Issue | Why it persists |
 | --- | --- |
-| Hàng mới insert **sau** seal marker | Replica vẫn có thể replay chúng trước/during reader; cần snapshot ID bất biến |
-| Hai queries đọc ở hai thời điểm | Nếu nguồn mutable, mỗi query có thể thấy state khác |
-| Read replica load balancer đổi node | Guard trên A không bảo vệ B |
-| Failover với timeline mới | LSN comparison có thể không còn cùng lineage |
-| Worker restart | Cần giữ lại cùng input snapshot và partition mapping, không chỉ một LSN |
-| Ghi output thành công rồi crash | LSN nguồn không thay thế idempotent writer |
-| Replication logical lọc bảng | Physical WAL barrier không áp nguyên xi cho mọi logical subscriber |
-| Business cutoff theo event time | WAL LSN là vị trí apply log, không phải event-time watermark |
+| Rows inserted **after** the seal marker | Replicas can replay them before/during reads; require immutable `snapshotId` |
+| Two queries reading at different times | On mutable tables, each query sees a different state |
+| Replica load balancer shifts nodes | Guarding A does not protect B |
+| Failover creates a new timeline | LSN comparisons across timelines break |
+| Worker restart | Must preserve the exact snapshot and partition mapping, not just an LSN |
+| Output committed then worker crashes | Source LSN does not replace an idempotent writer |
+| Filtered logical replication | Physical WAL barriers do not apply identically to logical subscribers |
+| Business cutoff by `event_time` | WAL LSN tracks log replay position, not event-time watermarks |
 
-### 9.1. Một ví dụ dễ nhầm: status READY nhưng rows chưa commit
+### 9.1. A Subtle Bug: `READY` Status Published Before All Rows Committed
 
 ```text
-T1: ingest worker đang chờ, đã được cấp invoice_id=100.
-T2: commit status READY, ghi seal marker.
-Manager lấy requiredLSN sau T2.
-Replica replay tới requiredLSN, bắt đầu đọc.
-T1: cuối cùng mới COMMIT invoice_id=100.
+T1: ingest worker pending, already assigned invoice_id=100.
+T2: commits READY status, writes seal marker.
+Manager captures requiredLSN after T2.
+Replica replays up to requiredLSN, reads begin.
+T1: finally COMMITs invoice_id=100.
 
-=> Barrier đạt nhưng invoice 100 vẫn vắng mặt tại thời điểm đọc.
+=> Barrier passed, yet invoice 100 is still missing at read time.
 ```
 
-Sai ở **seal protocol**, không ở replica barrier. Một snapshot chỉ thật sự đóng khi mọi writers của snapshot đã commit hoặc bị từ chối và `READY` được publish **sau đó**, với cơ chế ownership và transaction đúng.
+The bug lies in the **sealing protocol**, not the replica barrier. A snapshot is truly sealed only after every snapshot writer has either committed or aborted, and `READY` is published **strictly afterward** under proper ownership and transaction controls.
 
-## 10. Routing DataSource an toàn cho Spring Batch
+## 10. Safe `DataSource` Routing for Spring Batch
 
-Một hệ thống Spring Batch thường có ít nhất **ba loại truy cập DB**:
+A Spring Batch application typically has at least **three distinct DB access roles**:
 
-1. **JobRepository metadata:** phải ghi và đọc trạng thái đúng cho lifecycle/restart.
-2. **Input reader:** có thể đọc từ replica **nếu consistency contract cho phép**.
-3. **Business writer:** ghi vào primary/sink có transaction và idempotency phù hợp.
+1. **`JobRepository` metadata:** must read and write strongly consistent state for lifecycle and restarts.
+2. **Input reader:** may read from a replica **when the consistency contract allows**.
+3. **Business writer:** writes to the primary/sink with proper transactions and idempotency.
 
-**Không chọn replica chỉ vì SQL bắt đầu bằng `SELECT`.** `JobExplorer`, `JobRepository`, constraint checks, read-modify-write và quyết định publish có thể đọc metadata cần **freshness cao**. Một `AbstractRoutingDataSource` đơn giản route toàn bộ transaction `readOnly=true` sang replica có thể làm **JobRepository/JobExplorer đọc stale** hoặc khiến job đánh giá trạng thái sai.
+**Never route to a replica merely because SQL starts with `SELECT`.** `JobExplorer`, `JobRepository`, uniqueness checks, read–modify–write flows, and publish gates read metadata needing **high freshness**. A naive `AbstractRoutingDataSource` sending all `readOnly = true` transactions to replicas risks **stale `JobRepository`/`JobExplorer` reads** and broken state transitions.
 
-### 10.1. Cách đơn giản và dễ kiểm chứng: explicit DataSource
+### 10.1. Simplest and Safest Pattern: Explicit `DataSource`s
 
 ```java
-// Các DataSource đã được cấu hình riêng, với quyền tối thiểu:
-// primaryBatchDataSource: database PRIMARY chứa JobRepository
-// replicaDataSource: replica được phép SELECT snapshot
-// businessWriteDataSource: database PRIMARY nhận output
+// Dedicated DataSources configured with least-privilege permissions:
+// primaryBatchDataSource: PRIMARY database hosting JobRepository
+// replicaDataSource: replica permitted to SELECT snapshots
+// businessWriteDataSource: PRIMARY database receiving output
 
 @Bean("replicaInvoiceReader")
 @StepScope
@@ -384,7 +384,7 @@ JdbcPagingItemReader<InvoiceRow> replicaInvoiceReader(
 }
 ```
 
-`InvoiceRow` là record/domain type do ứng dụng định nghĩa:
+`InvoiceRow` is an application domain record:
 
 ```java
 record InvoiceRow(
@@ -393,13 +393,13 @@ record InvoiceRow(
         BigDecimal amount) {}
 ```
 
-Ví dụ dựa trên **Spring Batch 5.x**; phần imports, bean `DataSource`/pool, cấu hình `JobRepository`, phiên bản Postgres driver và thiết lập routing/failover cụ thể được lược bỏ. Trên Spring Batch 6.x, một số builder API khác; phải kiểm tra dependency chính xác.
+This targets **Spring Batch 5.x**; imports, `DataSource`/pool beans, `JobRepository` config, PostgreSQL driver versions, and routing/failover wiring are omitted. For Spring Batch 6.x, check exact builder APIs.
 
-### 10.2. Guard phải chạy trước reader mở snapshot
+### 10.2. The Guard Must Run Before the Reader Opens Its Snapshot
 
-`@StepScope` cung cấp reader riêng cho từng `StepExecution`. Tuy nhiên **không bảo đảm** guard LSN chạy trước khi reader đã mở JDBC connection và tạo snapshot. Có thể đặt **preflight trong manager trước dispatch** nếu mọi workers dùng cùng replica đã pin, hoặc thêm startup guard trong worker trước `ItemStream.open` của reader.
+`@StepScope` isolates the reader per `StepExecution`, yet it **does not guarantee** the LSN guard runs before the reader borrows a JDBC connection and begins reading. Run either a **manager preflight prior to dispatch** (when all workers read one pinned replica) or a worker startup guard prior to `ItemStream.open`.
 
-**Hợp đồng startup worker:**
+**Worker startup contract:**
 
 ```text
 partition context -> snapshotId/range/requiredLsn
@@ -420,9 +420,9 @@ read immutable snapshot rows
 write sink with idempotency; checkpoint
 ```
 
-Nếu `replicaDataSource` là pool sau endpoint tự load-balance, phải xác nhận **connection được guard và reader sử dụng có cùng target/được bảo vệ cùng policy**. Đừng đọc endpoint A rồi query endpoint B mà không biết.
+If `replicaDataSource` points to a load-balanced endpoint, verify **both the guard and the reader hit the exact same target node/policy**. Never check readiness on node A and read from node B unknowingly.
 
-### 10.3. Worker Step dùng transaction manager cho writer
+### 10.3. Worker Step Using the Writer's Transaction Manager
 
 ```java
 @Bean("replicaReadWorkerStep")
@@ -443,34 +443,34 @@ Step replicaReadWorkerStep(
 }
 ```
 
-**Cực kỳ quan trọng về transaction:**
+**Critical transaction facts:**
 
-- Reader dùng connection từ **replicaDataSource**, writer dùng **business primary DataSource**. Một local `DataSourceTransactionManager` cho primary **không tự bao trùm** connection replica vào cùng một transaction.
-- Nếu `JobRepository` ở một DB khác business sink, commit writer và commit metadata có thể **không nguyên tử**. Crash giữa hai lần commit có thể làm một chunk được replay.
-- Dù metadata và writer cùng primary, side effects HTTP, message broker và filesystem vẫn không tự nằm trong cùng transaction.
-- Vì vậy **snapshot nguồn phải ổn định và writer phải idempotent**; không khẳng định “đã dùng `chunk(...)` nên exactly-once”.
-- `readOnly=true` trên transaction không phải security boundary để ngăn writer route nhầm; phải dùng account/permissions và DataSource topology rõ.
+- The reader borrows connections from **`replicaDataSource`**, while the writer uses **`businessWriteDataSource`** (primary). A local `DataSourceTransactionManager` on the primary **does not enlist** replica connections into one transaction.
+- When `JobRepository` sits on a separate DB from the business sink, writer commits and metadata commits are **not atomic**. A crash between them can replay a chunk on restart.
+- Even when metadata and writer share the primary, HTTP calls, broker messages, and file writes do not automatically roll back with DB transactions.
+- Therefore, **source snapshots must be immutable and writers must be idempotent**; never claim "`chunk(...)` guarantees exactly-once."
+- `readOnly = true` on a transaction is not a security boundary preventing accidental writes—enforce separate DB roles/permissions and explicit `DataSource` topology.
 
-### 10.4. JobRepository không được định tuyến vào replica
+### 10.4. Never Route `JobRepository` to a Read Replica
 
-Một failure nguy hiểm:
+A dangerous failure sequence:
 
 ```text
-manager create JobExecution -> PRIMARY
-worker read StepExecution metadata -> lagging REPLICA
-worker thấy metadata chưa có / trạng thái cũ
-worker retry sai hoặc lỗi "execution not found"
+manager creates JobExecution -> PRIMARY
+worker reads StepExecution metadata -> lagging REPLICA
+worker sees missing metadata / stale status
+worker retries wrongly or fails with "execution not found"
 ```
 
-Trong distributed partitioning, manager và workers phải thấy metadata lifecycle đúng; một `JobRepository` dùng database bền vững có quyền ghi và consistency phù hợp. **Đừng cấu hình `JobRepository` vào read replica chỉ để giảm tải SELECT**.
+In distributed partitioning, manager and workers must share consistent metadata visibility; `JobRepository` needs a durable, writable, strongly consistent database. **Never point `JobRepository` at a read replica just to offload `SELECT`s.**
 
-Nếu muốn tăng năng lực metadata, đo `JobRepository` workload, tối ưu connection pool, số StepExecutions và database capacity riêng; không đánh đổi correctness lấy route stale.
+To scale metadata capacity, profile `JobRepository` workload, tune its pool, adjust `StepExecution` granularity, and scale metadata DB resources directly—never sacrifice correctness for stale routing.
 
-## 11. Partitioner: chia range logic không phụ thuộc replica
+## 11. `Partitioner`: Splitting Logical Ranges Independently of Replica Count
 
-Việc có **ba replicas** không có nghĩa nên tạo đúng **ba partitions**. Partition count quyết định granularity xử lý/restart; replica count là một yếu tố năng lực I/O.
+Having **three replicas** does not mean you should create exactly **three partitions**. Partition count controls execution/restart granularity; replica count is an I/O capacity dimension.
 
-Giả sử manifest đóng băng gồm:
+Example frozen manifest:
 
 ```json
 {
@@ -486,9 +486,9 @@ Giả sử manifest đóng băng gồm:
 }
 ```
 
-**Đây là dữ liệu minh họa:** ranges phải được tính từ snapshot thật, kiểm tra không overlap và bao phủ đúng tập record nghiệp vụ. `requiredReplayLsn` không được sinh ngẫu nhiên; phải ghi lại mốc sau commit của seal transaction và giữ đúng timeline/source cluster.
+**Illustrative data:** ranges must be computed from the real snapshot, verified disjoint, and confirmed to cover all eligible business records. `requiredReplayLsn` must be recorded post-commit from the seal transaction on the active cluster timeline.
 
-### 11.1. Java Partitioner mẫu
+### 11.1. Sample Java `Partitioner`
 
 ```java
 record InvoiceSlice(String name, long fromId, long toId) {}
@@ -529,16 +529,16 @@ final class SealedInvoicePartitioner implements Partitioner {
 }
 ```
 
-Code không tự triển khai manifest repository hay validate toàn bộ gap/overlap. Trong production cần một preflight kiểm tra business slice coverage, snapshot completeness, current replication lineage và tồn tại của staging data.
+This snippet omits manifest persistence and full gap/overlap validation. Production setups need a preflight verifying slice coverage, snapshot completeness, replication lineage, and staging presence.
 
-**Điểm then chốt:**
+**Key takeaways:**
 
-- `gridSize` là **hint** cho `Partitioner`, không ép implementation này trả đúng `gridSize` entries.
-- Partition name/range/`snapshotId` không thay đổi trong mọi restart của **cùng JobInstance**.
-- Có thể đổi **replica phục vụ** một partition sau sự cố **chỉ khi** replica thay thế đã được xác minh có cùng snapshot/lineage và đạt barrier; không đổi nội dung partition.
-- Không lưu credential, raw SQL hoặc object JDBC Connection trong `ExecutionContext`.
+- `gridSize` is a **hint** to `Partitioner`, not an obligation to emit exactly `gridSize` entries.
+- Partition names, ranges, and `snapshotId` stay fixed across every restart of **the same `JobInstance`**.
+- You may switch **which replica serves** a partition after an outage **only if** the replacement replica holds the exact snapshot/lineage and passes the LSN barrier—never change partition contents.
+- Never store credentials, raw SQL, or JDBC `Connection` objects inside `ExecutionContext`.
 
-### 11.2. Pool executor không phải replica traffic controller toàn cụm
+### 11.2. Executor Pool Is Not a Cluster-Wide Replica Traffic Controller
 
 ```java
 @Bean("replicaPartitionExecutor")
@@ -567,83 +567,83 @@ Step replicaPartitionManager(
 }
 ```
 
-Đây là **local partitioned step** trong Spring Batch 5.x. Khi dùng remote partitioning, manager và worker ở các process khác, có message transport và reply/correlation riêng; vẫn phải có guard replica ở worker node thật.
+This configures a **local partitioned step** in Spring Batch 5.x. With remote partitioning, manager and workers run in separate processes with messaging transport and reply correlation; each worker node still enforces its replica readiness guard.
 
-Pool `core=max=4` giới hạn **tasks của pool đó**. Với bốn pods đều có pool riêng, có thể có tới 16 tasks hoạt động. Dùng **replica admission quotas** nếu cần đảm bảo không quá N heavy readers trên mỗi database instance; `gridSize` không phải giới hạn toàn cụm.
+Setting `core = max = 4` bounds **only that pool's tasks**. Across four pods with independent pools, up to 16 tasks run concurrently. Enforce **replica admission quotas** to cap heavy readers per DB instance; `gridSize` is not a cluster-wide limit.
 
-## 12. Read-only replica có thể làm hủy truy vấn dài
+## 12. Read-Only Replicas Can Cancel Long-Running Queries
 
-Một read replica PostgreSQL cần replay WAL để bắt kịp primary. Truy vấn dài trên hot standby có thể giữ snapshot hoặc xung đột với replay của các thao tác cleanup/DDL, dẫn đến **recovery conflicts**.
+A PostgreSQL read replica must continuously replay WAL to stay caught up with the primary. Long-running queries on a hot standby can hold snapshots or conflict with cleanup/DDL WAL replay, triggering **recovery conflicts**.
 
-Những triệu chứng thường thấy:
+Common symptoms:
 
-- Query batch bị cancel với thông báo liên quan đến recovery conflict.
-- `pg_stat_database_conflicts` tăng.
-- `replay_lag`/WAL bytes behind tăng khi standby bị chậm apply.
-- Truy vấn lâu hơn do I/O contention với WAL replay.
-- Một replica chậm hơn các replica khác vì CPU, disk, network hoặc workload analytic.
+- Batch queries canceled with recovery-conflict errors.
+- Rising `pg_stat_database_conflicts`.
+- Climbing `replay_lag` / WAL bytes behind as apply stalls.
+- Slower queries due to I/O contention against WAL replay.
+- One replica falling behind peers due to CPU, disk, network, or ad-hoc analytics load.
 
-### 12.1. Hai nhóm cấu hình có tradeoff
+### 12.1. Two Configuration Groups and Their Trade-Offs
 
-| Thiết lập PostgreSQL | Có thể giúp gì? | Chi phí/rủi ro |
+| PostgreSQL setting | What it helps with | Cost / risk |
 | --- | --- | --- |
-| `max_standby_streaming_delay` | Cho standby chờ một khoảng trước khi cancel query xung đột với WAL replay | Chờ nhiều gây replication lag; giới hạn **không** là timeout của từng query |
-| `max_standby_archive_delay` | Tương tự khi replay WAL từ archive | Phụ thuộc trạng thái replay và archive |
-| `hot_standby_feedback` | Giảm cleanup conflicts bằng cách báo nhu cầu snapshot từ standby | Có thể làm primary giữ dead tuples lâu, **table bloat** |
-| Query `statement_timeout` | Chặn query quá dài | Đặt quá thấp gây fail/retry storm |
-| Giảm chunk/query transaction duration | Hạ thời gian giữ resources và snapshot | Tăng overhead commit/read paging |
-| Dedicated analytic replica | Cô lập một phần workload đọc | Vẫn có lag/maintenance và chi phí vận hành |
+| `max_standby_streaming_delay` | Lets standby wait briefly before canceling conflicting queries | Long waits build replication lag; **not** a per-query timeout |
+| `max_standby_archive_delay` | Same for archive-mode WAL replay | Depends on replay/archive state |
+| `hot_standby_feedback` | Reduces cleanup conflicts by reporting standby snapshot needs | Primary retains dead tuples longer, causing **table bloat** |
+| Query `statement_timeout` | Bounds overly long queries | Too low triggers failures/retry storms |
+| Shorter chunk/query transactions | Releases resources and snapshots sooner | Slightly higher commit/paging overhead |
+| Dedicated analytic replica | Isolates heavy read workloads | Still carries lag, maintenance, and infra cost |
 
-Không tự đặt `max_standby_streaming_delay=-1` để “không bị cancel”: standby có thể **tụt replay rất xa**. Với job cần freshness, “query được chạy xong” nhưng dữ liệu quá cũ vẫn là failure nghiệp vụ. Cần chọn tradeoff dưới sự phối hợp với DBA.
+Never blindly set `max_standby_streaming_delay = -1` just to "avoid cancellations": the standby can **fall drastically behind on replay**. For jobs needing freshness, "the query finished" with hours-stale data is still a business failure. Coordinate trade-offs with DBAs.
 
-### 12.2. Timeout và retry đúng tầng
+### 12.2. Layered Timeouts and Retries
 
-- Một query bị cancel do standby recovery conflict là **lỗi truy vấn ở replica**, không nhất thiết là dữ liệu invalid.
-- Không retry vô hạn ngay lập tức cùng query 30 phút trên replica đang lag; có thể làm replay càng tệ.
-- Dùng bounded retry, backoff và replica fallback **sau guard**, hoặc đọc primary với admission limit.
-- Khi chuyển replica, phải giữ `snapshotId`/partition range và checkpoint tương thích.
-- Nếu source mutable, retry trên replica khác có thể thấy dữ liệu khác: **không thể gọi đó là restart an toàn**.
+- A query canceled due to standby recovery conflict is a **replica query error**, not necessarily corrupt input.
+- Never infinitely retry the exact same 30-minute query immediately against a lagging replica; you risk worsening replay stalls.
+- Use bounded retries, backoff, and guarded replica fallback (or primary fallback under admission limits).
+- When switching replicas, preserve compatible `snapshotId`, partition range, and checkpoints.
+- If the source is mutable, retrying on another replica may observe shifted data—**never call that a safe restart**.
 
-## 13. Replication lag và throughput không phải cùng một vấn đề
+## 13. Replication Lag and Throughput Are Not the Same Problem
 
-Tăng số worker đọc replica có thể:
+Adding more workers reading a replica can:
 
-- Tăng CPU/query I/O trên replica, khiến **WAL replay chậm**.
-- Tăng disk/cache contention giữa reader và apply process.
-- Tăng network traffic của client, nhưng không tăng write capacity primary.
-- Dùng nhiều connections hơn, gây connection saturation.
-- Tăng metadata/JobRepository writes do quá nhiều StepExecutions nhỏ.
-- Làm replica B chậm hơn A, gây dữ liệu quan sát không đồng đều.
+- Raise replica CPU and read I/O, **slowing WAL replay**.
+- Increase disk/cache contention between readers and the WAL apply process.
+- Increase client network traffic without increasing primary write capacity.
+- Exhaust connection slots.
+- Increase `JobRepository` metadata writes from overly tiny `StepExecution`s.
+- Cause Replica B to lag behind Replica A, creating uneven data views.
 
-### 13.1. Ví dụ scaling (số giả định)
+### 13.1. Scaling Illustration (Hypothetical Numbers)
 
-Giả sử đọc 400 GB sealed snapshot:
+Suppose we read a 400 GB sealed snapshot:
 
-| Concurrent readers | Job runtime | Replica replay lag P95 | Nhận xét |
+| Concurrent readers | Job runtime | Replica replay lag P95 | Notes |
 | ---: | ---: | ---: | --- |
-| 1 | 220 phút | 0,3 giây | Baseline |
-| 2 | 130 phút | 0,5 giây | Tăng tốc |
-| 4 | 78 phút | 1 giây | Còn headroom |
-| 8 | 65 phút | 6 giây | Storage gần bão hòa |
-| 16 | 72 phút | 25 giây | Query contention và lag tăng |
-| 32 | 90 phút | 90 giây | Có thể vượt freshness SLA |
+| 1 | 220 min | 0.3 sec | Baseline |
+| 2 | 130 min | 0.5 sec | Strong speedup |
+| 4 | 78 min | 1 sec | Headroom remains |
+| 8 | 65 min | 6 sec | Storage nears saturation |
+| 16 | 72 min | 25 sec | Query contention and lag rise |
+| 32 | 90 min | 90 sec | Risks breaching freshness SLA |
 
-**Các số hoàn toàn minh họa**, không phải benchmark PostgreSQL. Không kết luận replica “chịu được 16 threads” chỉ vì CPU còn 60%; storage IOPS, WAL replay, query conflicts và cache có thể là bottleneck trước.
+**All figures are purely illustrative**, not an official PostgreSQL benchmark. Never declare a replica "handles 16 threads easily" simply because CPU sits at 60%; storage IOPS, WAL replay, query conflicts, and cache pressure bottleneck first.
 
-### 13.2. Khác biệt capacity giữa replicas
+### 13.2. Unequal Capacity Across Replicas
 
-Không chia đều 12 worker thành “4+4+4” nếu:
+Do not split 12 workers evenly "4 + 4 + 4" if:
 
-- Replica A cùng availability zone với workers, B/C ở cross-zone.
-- Một replica có storage/CPU yếu hơn, đang bảo trì hoặc chạy analytics.
-- Replica C đang bắt kịp WAL sau network outage.
-- Query/data skew khiến partition lớn dồn vào một node.
+- Replica A sits in the same availability zone as workers while B/C sit cross-zone.
+- One replica has weaker disk/CPU, ongoing maintenance, or analytics traffic.
+- Replica C is catching up on WAL after a network blip.
+- Query/data skew piles large partitions onto one node.
 
-Một scheduler có thể chọn **read replica readiness + current capacity** trước khi dispatch, nhưng phải có **ổn định source identity và error handling**. Nếu backpressure xảy ra, giảm admission hoặc tạm pause dispatch; không tự đổi snapshot/range để “cân bằng lại” JobInstance đang restart.
+A scheduler can weigh **replica readiness + available capacity** at dispatch time while preserving **stable source identity and error handling**. Under backpressure, throttle admission or pause dispatch—never alter snapshots or ranges mid-restart to "rebalance" a failed `JobInstance`.
 
-## 14. Truy vấn giám sát replication trên PostgreSQL
+## 14. PostgreSQL Replication Monitoring Queries
 
-### 14.1. Trên PRIMARY: xem từng streaming standby
+### 14.1. On PRIMARY: Inspect Each Streaming Standby
 
 ```sql
 SELECT
@@ -666,13 +666,13 @@ FROM pg_stat_replication
 ORDER BY application_name;
 ```
 
-- `pg_stat_replication` là view trên **primary**, đại diện các WAL sender connections.
-- `replay_bytes_behind` dựa trên **LSN primary hiện tại so với replay LSN được standby báo lại** và có thể `NULL`. Đây là tín hiệu độ trễ, không là một global consistency guarantee.
-- `write_lag`, `flush_lag`, `replay_lag` là các phép đo liên quan WAL synchronization/response theo tài liệu PostgreSQL; **`NULL` không đồng nghĩa zero lag**.
-- Quyền nhìn thấy toàn bộ statistics có thể cần role/privileges phù hợp.
-- Nếu primary có nhiều timelines/failover, đừng so sánh LSN cũ của một cluster với LSN mới từ node không cùng lineage.
+- `pg_stat_replication` is a **primary** view listing active WAL sender connections.
+- `replay_bytes_behind` compares **current primary LSN against standby-reported `replay_lsn`** and may be `NULL`. It is a lag indicator, not a global consistency guarantee.
+- `write_lag`, `flush_lag`, and `replay_lag` reflect WAL sync/response intervals per PostgreSQL docs; **`NULL` does not mean zero lag**.
+- Full statistics visibility requires appropriate roles/privileges.
+- Across failovers/timelines, never compare old-cluster LSNs against nodes on a different lineage.
 
-### 14.2. Trên REPLICA: xác minh receive và replay
+### 14.2. On REPLICA: Verify Receive and Replay
 
 ```sql
 SELECT
@@ -692,9 +692,9 @@ SELECT
 FROM pg_stat_wal_receiver;
 ```
 
-**Lưu ý về version:** các cột `pg_stat_wal_receiver` có thể khác giữa các major PostgreSQL versions; ví dụ query thứ hai cần đối chiếu hệ quản trị thực. Với một số version, columns như `written_lsn`/`flushed_lsn` được định nghĩa, nhưng không nên copy mù vào môi trường cũ mà không kiểm tra. Để giám sát nền tảng, query `pg_last_wal_receive_lsn`/`pg_last_wal_replay_lsn` ở trên dễ di chuyển hơn.
+**Version note:** `pg_stat_wal_receiver` columns vary across PostgreSQL major versions; check the second query against your engine before deploying. Functions like `pg_last_wal_receive_lsn` and `pg_last_wal_replay_lsn` are far more portable for platform monitoring.
 
-### 14.3. Recovery conflicts trên standby
+### 14.3. Standby Recovery Conflicts
 
 ```sql
 SELECT
@@ -708,78 +708,78 @@ FROM pg_stat_database_conflicts
 ORDER BY datname;
 ```
 
-Đây là các counters tích lũy theo database; cần quan sát **delta theo thời gian** chứ không chỉ giá trị tuyệt đối. Nếu `confl_snapshot` tăng mạnh trong giờ batch, kiểm tra long-running reader queries, WAL replay và vacuum cleanup conflicts.
+These are cumulative per-database counters; track **deltas over time** rather than raw totals. If `confl_snapshot` spikes during batch hours, inspect long-running reader queries, WAL replay, and vacuum cleanup conflicts.
 
-### 14.4. Không lấy timestamp “last replay” làm một SLA duy nhất
+### 14.4. Never Treat "Last Replay" Age as a Standalone SLA
 
 ```sql
 SELECT now() - pg_last_xact_replay_timestamp()
     AS time_since_last_replayed_transaction;
 ```
 
-Nếu primary ít transaction, số này có thể tăng dù replica đã apply mọi WAL hiện có. Nó hữu ích như tín hiệu phụ về độ tuổi transaction cuối được replay, **không phải replication delay chuẩn**; cần đối chiếu LSN lag và producer activity.
+When primary traffic is quiet, this value grows even though the replica applied all available WAL. Use it only as a secondary signal of the latest replayed transaction's age—**not true replication delay**—paired with LSN lag and producer activity.
 
-## 15. Tối ưu connection và query routing
+## 15. Optimizing Connections and Query Routing
 
-### 15.1. Tính ngân sách connection
+### 15.1. Budgeting Connections
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- Ba replica nodes, mỗi node cho phép **tối đa 50 application connections** cho batch sau khi trừ phần dành cho ứng dụng khác/maintenance.
-- 12 worker pods, mỗi pod có một Hikari pool `maximumPoolSize=20`.
-- Nếu không có giới hạn điều phối, tổng connection capacity lý thuyết từ 12 pools là **240**, vượt xa 150 connection budget của ba replicas.
+- Three replica nodes, each allowing **at most 50 batch connections** after reserving headroom for other apps/maintenance.
+- 12 worker pods, each with a Hikari pool `maximumPoolSize = 20`.
+- Uncoordinated, theoretical max capacity across 12 pools hits **240**, far exceeding the 150-connection budget across all three replicas.
 
-Không có nghĩa 240 connections đều active mọi lúc, nhưng đó là rủi ro **oversubscription**. Mỗi replica cần quota/routing capacity riêng; ngoài pool input còn có connections cho primary sink và JobRepository.
+While all 240 connections may not be active simultaneously, **oversubscription risk** is real. Enforce per-replica quotas/routing limits alongside budgets for the primary sink and `JobRepository`.
 
-### 15.2. Tách rõ read pool và write/metadata pool
+### 15.2. Separate Read Pools from Write/Metadata Pools
 
 | Pool | DB endpoint | Policy |
 | --- | --- | --- |
-| Input reader pool | Replica được pin hoặc router có readiness guard | Read-only SQL quyền hạn, latency/lag threshold |
-| Business writer pool | Primary/sink | Transaction, idempotency, commit timeouts |
-| JobRepository pool | Primary metadata DB | Write/read-consistent, không route stale |
-| Admin/monitoring pool | Primary + replicas | Quyền tối thiểu, low-frequency queries |
+| Input reader pool | Pinned replica or readiness-guarded router | Read-only permissions, latency/lag caps |
+| Business writer pool | Primary / sink | Transactions, idempotency, commit timeouts |
+| `JobRepository` pool | Primary metadata DB | Read/write-consistent, never stale-routed |
+| Admin / monitoring pool | Primary + replicas | Least privilege, low-frequency queries |
 
-Đừng gộp mọi `DataSource` vào một bean `@Primary` rồi hy vọng qualifier của reader/writer luôn hoạt động khi refactor. Test bằng query `pg_is_in_recovery()` trên từng pool để chứng minh endpoint đích đúng trong mọi môi trường.
+Never lump all `DataSource`s under one `@Primary` bean and assume reader/writer qualifiers survive refactors intact. Assert `pg_is_in_recovery()` per pool in startup/integration tests to verify endpoints in every environment.
 
-### 15.3. Query read-only không bảo đảm consistency
+### 15.3. Read-Only Queries Do Not Guarantee Consistency
 
-`Connection.setReadOnly(true)` hoặc `@Transactional(readOnly=true)` có thể là hint hoặc cấu hình transaction; chúng **không quyết định** replica đã replay tới mốc cần thiết. Trên một hệ thống có routing theo readOnly, một transaction đọc Job metadata có thể bị chuyển sang stale replica. **Routing và freshness guard là hai tầng riêng**.
+`Connection.setReadOnly(true)` or `@Transactional(readOnly = true)` are transaction hints/configurations; they **do not check** whether a replica has replayed up to a required marker. In `readOnly`-based routing setups, `JobRepository` metadata reads can accidentally hit stale replicas. **Routing and freshness guards are two separate layers.**
 
-## 16. Restart, replay và tính đúng khi replica bị lag
+## 16. Restarts, Replays, and Correctness Under Replica Lag
 
-### 16.1. Lỗi khi chia partition theo dữ liệu live
+### 16.1. Failure When Partitioning Live Mutable Data
 
 ```text
 JobInstance A:
     partition-000: id [0, 1000000)
     partition-001: id [1000000, 2000000)
 
-Worker partition-001 đọc replica B lúc 01:01:
-    replica chưa replay record id=1500001 (primary đã COMMIT).
-    worker quét xong vùng id và báo COMPLETED.
+Worker partition-001 reads replica B at 01:01:
+    replica has not yet replayed record id=1500001 (committed on primary).
+    worker finishes scanning its ID range and reports COMPLETED.
 
-01:02 replica B mới bắt kịp.
-01:10 job lỗi ở partition-000, restart JobInstance A.
+01:02 replica B catches up.
+01:10 job fails in partition-000, restarts JobInstance A.
 
-Spring Batch thường bỏ qua partition-001 đã COMPLETED.
-=> Record id=1500001 có thể vĩnh viễn không vào output của A.
+Spring Batch typically skips already-COMPLETED partition-001.
+=> Record id=1500001 may be permanently missing from A's output.
 ```
 
-Đây là **lỗi completeness**, không phải Spring Batch bị lỗi `JobRepository`. Framework chỉ biết worker hoàn tất query của nó, không thể suy ra replica đã chứa mọi transaction cần thiết.
+This is a **completeness failure**, not a `JobRepository` bug. The framework sees only that the worker finished its query; it cannot know the replica lacked committed records.
 
-### 16.2. Hai nguyên tắc bắt buộc
+### 16.2. Two Mandatory Rules
 
-1. **Frozen snapshot/manifest:** không thay đổi dữ liệu nguồn và không tái gán partition names/ranges khi restart.
-2. **Readiness của đúng replica:** trước khi worker quét, xác nhận replica đã apply mốc seal, hoặc chọn primary/replica khác đã verify.
+1. **Frozen snapshot/manifest:** never mutate source data or reassign partition names/ranges across restarts.
+2. **Per-replica readiness:** before any worker scans, confirm that exact replica applied the seal marker, or route to a verified primary/replica.
 
-Nếu snapshot không thể bất biến, có thể phải dùng CDC/offset + micro-batch, overlap/reconciliation hoặc một snapshot-consistent export thay vì giả định mỗi worker đọc live replica cùng lúc sẽ cho tập dữ liệu hoàn chỉnh.
+When snapshots cannot be frozen, consider CDC/offsets + micro-batches, overlap/reconciliation windows, or consistent exports rather than assuming concurrent live-replica reads yield a complete set.
 
-### 16.3. LSN guard phải được áp lại sau reconnect
+### 16.3. Re-Apply the LSN Guard After Reconnects
 
-Một kết nối replica có thể mất sau khi worker đã bắt đầu. Nếu pool tự reconnect tới một node khác, worker **không được mặc định node mới cũng đã đạt barrier**. Phải tái xác minh target, replay position, timeline và reader snapshot/offset trước khi tiếp tục. Nếu không thể tái tạo đúng nguồn và checkpoint, **fail an toàn** để operator xử lý.
+A replica connection can drop mid-run. If the pool silently reconnects to a different node, the worker **must not assume the new node already passed the barrier**. Re-verify target identity, replay position, timeline, and reader snapshot/offset before resuming. If source identity and checkpoint alignment cannot be restored, **fail safely** for operator intervention.
 
-### 16.4. Writer idempotent minh họa
+### 16.4. Illustrative Idempotent Writer
 
 ```sql
 CREATE TABLE invoice_projection (
@@ -803,276 +803,276 @@ DO UPDATE SET
 WHERE invoice_projection.invoice_version < EXCLUDED.invoice_version;
 ```
 
-Replay **cùng hoặc cũ hơn** không làm giảm version; nhưng nếu cùng `invoice_version` mà amount khác, dữ liệu nguồn đang vi phạm invariant và cần fail/đối soát. SQL này không bảo vệ notification/email, HTTP payment hoặc broker publish; external side effects cần dedup/outbox riêng.
+**Identical or older** replays will not downgrade versions; however, receiving the same `invoice_version` with a differing amount violates source invariants and warrants failing/reconciling. This SQL does not guard emails, HTTP payments, or broker messages—external side effects still need dedicated deduplication or outboxes.
 
-### 16.5. JobRepository và business sink có transaction khác nhau
+### 16.5. `JobRepository` and Business Sink Use Separate Transactions
 
-Nếu writer commit thành công ở primary sink nhưng job metadata checkpoint chưa kịp persist, một chunk có thể được đọc và ghi lại khi restart. Replica lag chỉ làm rủi ro phức tạp hơn; giải pháp vẫn cần **idempotent writer** và reconciliation.
+If the writer commits to the primary sink before metadata checkpoints persist, a chunk can replay on restart. Replica lag complicates recovery further; **idempotent writers** and reconciliation remain mandatory.
 
-**Không** tự sửa `BATCH_*` để đánh dấu completed, không fake remote replies và không tăng identifying `run.id` để gọi đó là restart. Một JobInstance mới thường xử lý lại toàn bộ từ đầu theo flow của nó.
+**Never** edit `BATCH_*` tables to force completion, fake remote replies, or bump identifying `run.id` and call it a restart—a fresh `JobInstance` re-runs from scratch per job flow.
 
-## 17. Failover: replica có thể được promote thành primary
+## 17. Failover: A Replica Can Be Promoted to Primary
 
-Failover làm thay đổi một loạt giả định:
+Failovers invalidate several assumptions at once:
 
-- Endpoint trước đây là read replica có thể trở thành **new primary**.
-- Primary cũ có thể bị demote hoặc tách khỏi cluster.
-- Replicas được xây dựng lại có thể cần catch-up từ nguồn/timeline khác.
-- LSN values không nên được so giữa **hai lịch sử WAL không cùng lineage**.
-- Connection pools có thể giữ các connections cũ và báo lỗi khi role thay đổi.
-- Synchronous commit policy và tập synchronous standbys có thể đổi sau failover.
-- Nếu dùng asynchronous replication và promotion trước khi replica nhận hết WAL, **RPO có thể khác 0**, tùy thời điểm failover.
+- A former read replica may become the **new primary**.
+- The old primary may be demoted or fenced off.
+- Rebuilt replicas may catch up from a new source/timeline.
+- LSN values cannot be compared across **unrelated WAL histories/timelines**.
+- Connection pools may hold stale connections failing as roles flip.
+- `synchronous_commit` and sync standby lists may shift post-failover.
+- Under async replication, promoting before all WAL arrives means **RPO may be non-zero**, depending on failover timing.
 
-### 17.1. Runbook khi failover xảy ra giữa job
+### 17.1. Mid-Job Failover Runbook
 
-1. Tạm dừng dispatch/fallback tự động nếu chưa rõ topology.
-2. Xác minh primary mới bằng cơ chế chính thức của HA system và role query.
-3. Xác minh JobRepository metadata có còn nhất quán và cùng lịch sử JobInstance.
-4. Xác minh sealed snapshot/manifest đã được replicate đầy đủ trên topology mới; nếu mất WAL/dữ liệu thì **không được gọi đó là cùng snapshot** chỉ vì ID giống.
-5. Drain/quiesce workers cũ hoặc đảm bảo fencing để tránh hai generations ghi.
-6. Tái xác định replay barrier cho đúng cluster/timeline; không so LSN một cách máy móc.
-7. Restart **cùng JobInstance** khi source/checkpoint/batch metadata còn đúng; nếu không, cần correction/rerun với business recovery plan.
-8. Đối soát unique output và publish marker, không chỉ status job.
+1. Pause automatic dispatch and fallback while topology settles.
+2. Confirm the new primary via HA control plane and role queries.
+3. Verify `JobRepository` metadata consistency and `JobInstance` history.
+4. Confirm sealed snapshots/manifests replicated cleanly onto the new topology; if WAL loss occurred, **never treat it as the identical snapshot** merely because IDs match.
+5. Drain/fence old workers to prevent dual-generation writes.
+6. Re-establish replay barriers for the active cluster/timeline; never compare old LSNs blindly.
+7. Restart **the same `JobInstance`** only if sources, checkpoints, and metadata align; otherwise run a formal correction/rerun plan.
+8. Reconcile unique outputs and publish markers, not merely job status.
 
-### 17.2. Read replica failover ≠ transaction distributed atomic
+### 17.2. Read Replica Failover ≠ Distributed Atomic Transaction
 
-Giữa source replica, sink primary, JobRepository và middleware thường **không có một transaction XA chung**. Sự cố giữa các hệ thống có thể gây replay, ack/reply timeout hoặc đẩy lại chunk. Hãy xử lý bằng bounded retries, transaction boundary minh bạch, idempotency và runbook, không hứa exactly-once end-to-end từ replication.
+Source replica, sink primary, `JobRepository`, and messaging middleware rarely share **one XA distributed transaction**. Failures across boundaries cause replays, reply timeouts, or redeliveries. Handle them with bounded retries, clear transaction boundaries, idempotency, and runbooks—never promise end-to-end exactly-once from replication alone.
 
-## 18. Kiểm thử consistency và lag có chủ đích
+## 18. Deliberately Testing Consistency and Lag
 
-Chỉ benchmark trong trạng thái replica khỏe không đủ. Phải tạo lag để chứng minh batch **không silently complete với dữ liệu thiếu**.
+Benchmarking only when replicas are healthy proves nothing. Induce lag to prove batches **never silently complete with missing data**.
 
-| Test | Cách dựng tình huống | Kết quả cần chứng minh |
+| Test | How to stage it | Outcome to prove |
 | --- | --- | --- |
-| **A. Commit trước replay** | Commit invoice mới trên primary, giữ replica chưa apply | Worker chờ barrier/fallback; không quét thiếu rồi COMPLETED |
-| **B. Hai replicas khác lag** | A apply trước, B apply chậm | Worker chọn B phải guard riêng; không reuse check của A |
-| **C. Load balancer chuyển node** | Chuyển reader sang replica chưa đạt barrier | Revalidate hoặc fail, không âm thầm đọc |
-| **D. Snapshot READY quá sớm** | Một writer commit sau seal | Preflight phát hiện contract sai hoặc test fail coverage |
-| **E. Long query trên standby** | Tạo cleanup/replay conflict trong môi trường test | Bounded retry/timeout, metrics conflict và không mất dữ liệu |
-| **F. Replay lag tăng do load** | Tăng workers và OLTP WAL generation | Admission control thay vì mở thêm vô hạn |
-| **G. Worker crash giữa chunk** | Kill trước commit rồi restart | Checkpoint/transaction đúng, output unique |
-| **H. Sink commit, metadata fail** | Chặn JobRepository sau sink commit | Replay idempotent, đối soát đúng |
-| **I. Primary failover** | Promote standby theo test topology | Topology/LSN guard không dùng sai timeline |
-| **J. Replica promote trong khi query** | Thay role/endpoint giữa worker | Connection/transaction xử lý đúng, không skip |
-| **K. Snapshot dữ liệu bị sửa** | UPDATE/DELETE một row sau seal | Bị ngăn hoặc fingerprint mismatch |
-| **L. Backfill late arrival** | Commit một record event-time cũ sau batch | Đi vào correction/next batch theo contract |
-| **M. Concurrent OLTP + batch** | Read query nặng cùng workload primary | Primary SLA, replica lag và throughput trong budget |
+| **A. Commit before replay** | Commit new invoice on primary; hold replica before apply | Worker waits at barrier/fallback; never scans short and marks `COMPLETED` |
+| **B. Two replicas with unequal lag** | A applies first; B lags | Worker targeting B enforces its own guard rather than reusing A's check |
+| **C. Load balancer shifts node** | Route reader to a lagging replica | Revalidates or fails cleanly instead of reading stale data silently |
+| **D. Snapshot marked `READY` early** | One writer commits after seal | Preflight catches contract violation or coverage check fails |
+| **E. Long query on standby** | Trigger cleanup/replay conflict in test env | Bounded retry/timeout, conflict metrics recorded, zero data loss |
+| **F. Load-induced replay lag** | Scale workers alongside OLTP WAL writes | Admission control throttles load instead of opening unbounded workers |
+| **G. Worker crash mid-chunk** | Kill pre-commit then restart | Clean checkpoints/transactions; unique output |
+| **H. Sink commits, metadata fails** | Block `JobRepository` post-sink commit | Idempotent replay; clean reconciliation |
+| **I. Primary failover** | Promote standby in test topology | Topology/LSN guard rejects stale timeline comparisons |
+| **J. Replica promoted mid-query** | Flip role/endpoint mid-worker | Connection/transaction handled cleanly without skips |
+| **K. Snapshot mutated post-seal** | `UPDATE`/`DELETE` a row after seal | Blocked or flagged by fingerprint mismatch |
+| **L. Late arrival backfill** | Commit older event-time row after batch | Routed to correction/next batch per contract |
+| **M. Concurrent OLTP + batch** | Heavy read queries alongside primary load | Primary SLA, replica lag, and throughput stay within budget |
 
-### 18.1. Tạo lag có kiểm soát trong test environment
+### 18.1. Inducing Controlled Lag in Test Environments
 
-Trong môi trường PostgreSQL staging có quyền quản trị, một cách là **tạm dừng WAL replay** hoặc làm gián đoạn replication/network để tạo lag, sau đó quan sát barrier timeout và resume. PostgreSQL có các công cụ điều khiển replay nhưng **không dùng trên production để thử bài học**. Thời gian giữ pause phải ngắn, kiểm soát dung lượng WAL, replication slots và retention; không làm đầy disk.
+In staging PostgreSQL with admin privileges, **pausing WAL replay** or throttling replication/network induces lag cleanly to test barrier timeouts and recovery. PostgreSQL provides replay control functions, though **never run them in production for testing**. Keep pauses brief while monitoring WAL retention, replication slots, and disk space.
 
-Không dựa vào `Thread.sleep(100)` để “hy vọng replica chưa kịp” vì test dễ flaky; test harness cần biết khi nào commit hoàn tất và when replay đã bị chặn. Dùng latches/chaos proxy/replication observability và timeouts xác định.
+Never rely on `Thread.sleep(100)` "hoping the replica still lags"—that breeds flaky tests. Coordinate tests with latches, chaos proxies, replication telemetry, and deterministic timeouts.
 
-### 18.2. Assertions bắt buộc
+### 18.2. Mandatory Assertions
 
-- **Một JobInstance** với identifying `manifestId` ổn định qua restart.
-- `requiredReplayLsn` đã được đạt trên **đúng replica** trước reader transaction.
-- Không partition nào quét dữ liệu cần thiết khi node chưa sẵn sàng.
-- `JobExecution` cuối `COMPLETED` chỉ sau khi business reconciliation thành công.
-- Mỗi record nguồn đúng một output theo business key/version; không có hàng thiếu hoặc duplicate side effects.
-- Không có primary/replica routing sai role, kể cả sau failover.
-- Long-running standby read không khiến `replay_lag` vượt policy mà không được alert.
-- Retries/reader reopens không làm bỏ qua records do checkpoint nằm trên input snapshot khác.
-- Khi guard timeout, hành vi rõ ràng: fail, chờ với giới hạn, hoặc fallback có kiểm soát; không report success giả.
+- **Single `JobInstance`** with stable identifying `manifestId` across restarts.
+- `requiredReplayLsn` confirmed on **the exact target replica** before opening the reader transaction.
+- Zero partitions scan required slices while a node isn't ready.
+- Final `JobExecution` becomes `COMPLETED` only after business reconciliation passes.
+- Every source record produces exactly one output per business key/version; zero missing rows or duplicate side effects.
+- Zero role-misrouted primary/replica connections, even post-failover.
+- Long-running standby reads never push `replay_lag` past policy unalerted.
+- Retries/reader reopens never skip rows due to checkpoints spanning mismatched snapshots.
+- On guard timeouts, behavior is explicit—fail, bounded wait, or controlled fallback—never silent false success.
 
-## 19. Quan sát hệ thống và cảnh báo
+## 19. System Observability and Alerting
 
-### 19.1. Metric tối thiểu
+### 19.1. Minimum Metrics
 
-| Metric đề xuất | Mục đích |
+| Suggested metric | Purpose |
 | --- | --- |
-| `replica_replay_bytes_behind` | Khoảng cách WAL apply đến primary |
-| `replica_replay_lag_seconds` (theo provider semantics) | Lag gần đúng và trend |
-| `replica_readiness_wait_seconds` | Worker mất bao lâu chờ mốc seal |
-| `replica_readiness_timeouts_total` | Số lần guard không đạt trong SLA |
-| `replica_identity_mismatch_total` | Sai node/role/timeline hoặc load balancer đổi |
-| `replica_conflict_cancellations_total` | Query bị cancel do recovery conflicts |
-| `replica_read_connections_active` | Pool pressure trên từng replica |
+| `replica_replay_bytes_behind` | WAL apply distance from primary |
+| `replica_replay_lag_seconds` (per provider semantics) | Approximate lag and trend |
+| `replica_readiness_wait_seconds` | Time workers spend waiting for seal marker |
+| `replica_readiness_timeouts_total` | Guard timeouts exceeding SLA |
+| `replica_identity_mismatch_total` | Wrong node/role/timeline or load-balancer shift |
+| `replica_conflict_cancellations_total` | Queries canceled by recovery conflicts |
+| `replica_read_connections_active` | Pool pressure per replica |
 | `replica_query_duration_seconds` | P95/P99 query latency |
-| `primary_wal_generation_bytes_per_second` | Tốc độ WAL từ OLTP/staging |
-| `batch_partition_duration_seconds` | Skew và tail latency từng partition |
-| `batch_unique_output_rows` | Kết quả nghiệp vụ không trùng |
-| `batch_reconciliation_mismatch_total` | Chênh lệch nguồn/đích |
-| `batch_primary_fallback_total` | Số worker phải đọc primary |
-| `batch_job_restart_total` | Theo dõi RTO và recovery load |
+| `primary_wal_generation_bytes_per_second` | WAL emission rate from OLTP/staging |
+| `batch_partition_duration_seconds` | Partition skew and tail latency |
+| `batch_unique_output_rows` | Deduplicated business outputs |
+| `batch_reconciliation_mismatch_total` | Source/target discrepancies |
+| `batch_primary_fallback_total` | Workers falling back to primary |
+| `batch_job_restart_total` | Tracks RTO and recovery load |
 
-Tên metric là **đề xuất**, không phải tất cả đều có sẵn mặc định trong Spring Batch/Prometheus. Tránh nhét `invoiceId` hoặc từng `JobExecutionId` làm metric label cardinality cao; dùng structured logs/traces cho ID chi tiết.
+These metric names are **illustrative suggestions**, not all built into Spring Batch or Prometheus out of the box. Avoid high-cardinality labels like `invoiceId` or `JobExecutionId` on metrics; use structured logs and traces for per-item/per-execution forensics.
 
-### 19.2. Cảnh báo không chỉ nhìn replay lag
+### 19.2. Alert Beyond Raw Replay Lag
 
-- `replay_lag` tăng cùng `oldest_batch_wait_age` và readiness timeouts.
-- Lag trung bình thấp nhưng **một replica** có lag cao; scheduler đang dispatch tới node ấy.
-- `pg_stat_database_conflicts` tăng khi batch có queries dài.
-- Replica connections/CPU/IOPS cao trong khi apply rate giảm.
-- Có source snapshot READY nhưng một replica không bao giờ đạt required LSN.
-- Primary fallback tăng đột ngột, làm OLTP response time xấu.
-- Worker đã completed nhưng sink reconciliation mismatch.
-- Sau failover có reader connection trỏ wrong role/timeline.
-- Replication slot/WAL retention tăng, nguy cơ đầy storage.
+- `replay_lag` rising alongside `oldest_batch_wait_age` and readiness timeouts.
+- Low average lag while **one specific replica** lags badly and still receives dispatches.
+- `pg_stat_database_conflicts` climbing during long batch queries.
+- High replica connections/CPU/IOPS paired with falling apply rate.
+- Source snapshot is `READY`, yet one replica never reaches `requiredLsn`.
+- Sudden spike in primary fallbacks degrading OLTP latency.
+- Workers marked `COMPLETED` yet sink reconciliation fails.
+- Post-failover reader connections pointing at the wrong role/timeline.
+- Growing replication slot/WAL retention threatening disk exhaustion.
 
-`replay_lag` trả `NULL` không nhất thiết là “0”; khi idle có thể không có giá trị đo gần đây. Phải xử lý **UNKNOWN** một cách minh bạch trong alert và readiness decision.
+`replay_lag` returning `NULL` does not necessarily mean "0"—idle primaries can leave no recent measurement. Handle **`UNKNOWN`** explicitly in alerts and readiness gates.
 
-## 20. Runbook chọn nơi đọc theo yêu cầu nhất quán
+## 20. Runbook: Choosing Read Targets by Consistency Requirement
 
-### Bước 1 — Chốt business consistency contract
+### Step 1 — Lock the Business Consistency Contract
 
-Nguồn cho phép stale bao lâu? Có bắt mọi giao dịch tới mốc chốt không? Job có được chạy correction/backfill không? Dữ liệu có mutable không?
+How much staleness is permitted? Must every transaction up to a cutoff be included? Are corrections/backfills allowed? Is source data mutable?
 
-### Bước 2 — Xác định topology thật
+### Step 2 — Map Real Topology
 
-Primary nào, replicas nào, physical hay logical replication, async hay sync? Replica nào đang nhận/replay WAL, có failover nào mới xảy ra?
+Which node is primary, which are replicas, physical vs. logical replication, async vs. sync? Which replicas are actively receiving/replaying WAL, and did any recent failover occur?
 
-### Bước 3 — Đóng snapshot và manifest
+### Step 3 — Seal Snapshot and Manifest
 
-Nếu là batch quan trọng, tạo snapshot/manifest đã seal, mốc WAL sau COMMIT và range ownership bất biến.
+For critical batches, create a sealed snapshot/manifest, capture post-COMMIT WAL LSN, and freeze partition range ownership.
 
-### Bước 4 — Chọn replica theo readiness và resource headroom
+### Step 4 — Select Replicas by Readiness and Headroom
 
-Với mỗi target, kiểm tra role/timeline, replay LSN ≥ barrier, DB connection/CPU/IOPS; chỉ dispatch nếu đạt. Tránh load balancer đổi target trong khi reader chưa được revalidate.
+For each target, verify role/timeline, `replay_lsn >= barrier`, and DB connection/CPU/IOPS headroom before dispatching. Prevent load balancers from silently switching targets without revalidation.
 
-### Bước 5 — Ràng buộc các transaction
+### Step 5 — Enforce Transaction Boundaries
 
-JobRepository dùng primary metadata phù hợp, business writer dùng sink primary, reader dùng replica pin; xác định rõ các nguồn commit không đồng nhất và idempotency.
+Bind `JobRepository` to a consistent primary metadata DB, writers to the primary sink, and readers to verified pinned replicas; document non-atomic commit boundaries and idempotency.
 
-### Bước 6 — Giám sát khi chạy
+### Step 6 — Monitor During Execution
 
-Per-replica lag, query conflicts, partition progress, pool wait, primary fallback, JobRepository health và business reconciliation.
+Watch per-replica lag, query conflicts, partition progress, pool waits, primary fallbacks, `JobRepository` health, and business reconciliation.
 
-### Bước 7 — Phục hồi đúng JobInstance
+### Step 7 — Recover the Exact `JobInstance`
 
-Khi worker lỗi, xác minh nguồn vẫn cùng snapshot, replica sau reconnect đã đạt barrier, partition ID/range và checkpoint ổn định. Không tăng `run.id` để tạo JobInstance khác như một cách “retry”.
+On worker failure, confirm the source snapshot is intact, reconnected replicas pass the barrier, and partition IDs/ranges/checkpoints match. Never increment `run.id` to spawn a brand-new `JobInstance` as a disguised "retry."
 
-### Bước 8 — Publish sau đối soát
+### Step 8 — Publish Only After Reconciliation
 
-Sau khi mọi partition hoàn tất theo policy, so expected record count/unique keys/totals, rồi publish version. Nếu dữ liệu sai, fail/correction workflow; không tuyên bố hoàn thành chỉ vì không còn exception.
+Once required partitions finish per policy, verify expected record counts, unique keys, and monetary totals before publishing. On mismatches, trigger failure/correction workflows—never declare success merely because zero exceptions fired.
 
-## 21. Case study: báo cáo doanh thu đa replica
+## 21. Case Study: Multi-Replica Revenue Reporting
 
-Một doanh nghiệp thương mại điện tử xử lý **120 triệu orders/ngày**. Primary ghi orders 24/7; ba read replicas phục vụ analytics. Nightly Spring Batch chạy lúc 00:05, chia 24 partitions theo giờ `created_at` của ngày trước.
+An e-commerce platform processes **120 million orders/day**. The primary ingests orders 24/7 while three read replicas serve analytics. A nightly Spring Batch job launches at 00:05, splitting 24 hourly partitions by `created_at` for the prior day.
 
-**Thiết kế ban đầu:**
+**Initial design:**
 
-1. Mỗi worker query một replica bất kỳ qua read load balancer.
-2. Manager chốt `MAX(order_id)` trên primary lúc 00:05.
-3. Các worker đọc theo `created_at` và `order_id <= highWatermark`.
-4. Partition đọc trên replica lag 20 giây, không thấy một số đơn đã commit trước 00:05.
-5. Worker báo `COMPLETED`; job hoàn tất nhưng tổng tiền thiếu.
-6. Hôm sau replica đã bắt kịp, song JobInstance cũ không tự đọc lại những rows thiếu.
+1. Each worker queries any replica behind a read load balancer.
+2. Manager captures `MAX(order_id)` on the primary at 00:05.
+3. Workers filter `created_at` and `order_id <= highWatermark`.
+4. A partition hits a replica lagging 20 seconds, missing orders committed right before 00:05.
+5. Worker reports `COMPLETED`; the job finishes with understated revenue totals.
+6. The next day the replica has caught up, yet the completed `JobInstance` never automatically re-reads the missed rows.
 
-**Phương án cải thiện:**
+**Improved design:**
 
-1. Nguồn tạo một **staging/snapshot** theo business day có quy tắc late arrival và correction.
-2. Đợi mọi ingest transaction của snapshot commit, seal manifest và ghi expected counts/totals.
-3. Chốt WAL LSN **sau seal COMMIT** trên primary.
-4. Manager tạo 24 logical partitions theo fixed ranges trong snapshot, ID ổn định.
-5. Worker chọn replica với capacity phù hợp và chờ **chính replica đó** replay ≥ required LSN.
-6. Reader `@StepScope` đọc `snapshot_id` + range qua replica, writer UPSERT vào business sink với business key/version.
-7. Giám sát `pg_stat_replication`, conflict cancels, query duration, pool saturation và phân bố work per replica.
-8. Nếu một node lag, giới hạn wait, chọn replica khác đã verify hoặc fallback primary với admission budget; không silently skip.
-9. Khi worker crash, restart **cùng JobInstance/manifest**; replay writer idempotent.
-10. Đối soát total orders, total amount và số unique invoice/order IDs trước khi publish dashboard.
-11. Late arrivals thuộc ngày đã đóng đi theo **correction/backfill** riêng thay vì lén thêm vào manifest cũ.
+1. Upstream builds a per-business-day **staging/snapshot** with explicit late-arrival and correction rules.
+2. Wait for all snapshot ingest transactions to commit, seal the manifest, and record expected counts/totals.
+3. Capture post-seal-COMMIT WAL LSN on the primary.
+4. Manager emits 24 deterministic logical partitions from fixed snapshot ranges.
+5. Each worker selects a replica with capacity and waits for **that specific replica** to reach `replay_lsn >= requiredLsn`.
+6. `@StepScope` readers query `snapshot_id + range` on the replica; writers `UPSERT` into the primary sink using business keys/versions.
+7. Monitor `pg_stat_replication`, conflict cancellations, query durations, pool saturation, and per-replica work skew.
+8. If a node lags, bound waits and switch to another verified replica or fall back to primary under admission caps—never silently skip.
+9. On worker crash, restart **the same `JobInstance`/manifest** with idempotent writer replay.
+10. Reconcile total orders, total revenue, and unique order IDs before publishing dashboards.
+11. Late arrivals for a closed day enter a separate **correction/backfill** batch rather than mutating the sealed manifest.
 
-**Kết quả cần đo:** runtime, P95 replay wait, số fallback, primary latency, replica I/O/CPU, số recovery conflict, output unique count và tổng doanh thu. Tăng throughput mà doanh thu sai **không phải scaling thành công**.
+**Metrics to evaluate:** runtime, P95 replay wait, fallback counts, primary latency, replica I/O/CPU, recovery conflicts, unique output counts, and total revenue. Higher throughput with wrong revenue is **not successful scaling**.
 
-## 22. Những hiểu lầm thường gặp
+## 22. Common Misconceptions
 
-| Nhận định | Điều đúng |
+| Claim | Reality |
 | --- | --- |
-| “Replica chỉ đọc nên dữ liệu luôn nhất quán.” | Nó có thể stale so với primary; readonly không đồng nghĩa fresh. |
-| “Có ba replica tức là ba shards.” | Replica sao chép dữ liệu, sharding phân vùng dữ liệu. |
-| “Primary COMMIT thì mọi replica thấy ngay.” | Async replicas có receive/replay lag. |
-| “`synchronous_commit=on` bảo đảm standby đã apply.” | Khi có sync standby, `on` chờ WAL flush, không nhất thiết replay. |
-| “`remote_apply` làm mọi replica trên cluster đồng bộ.” | Chỉ đáp ứng các synchronous standby được chọn; node khác có thể lag. |
-| “`pg_last_wal_receive_lsn` đủ để đọc dữ liệu mới.” | Receive chưa phải replay. |
-| “`now() - pg_last_xact_replay_timestamp()` luôn là lag thực.” | Idle primary có thể làm số này lớn dù standby bắt kịp. |
-| “`replay_lag = NULL` nghĩa bằng 0.” | NULL có thể không có measurement gần đây. |
-| “`MAX(id)` phản ánh thứ tự commit.” | Sequence allocation và commit order có thể khác. |
-| “Đạt LSN barrier là có global snapshot.” | Nó bảo đảm mốc replay, không đóng băng updates về sau. |
-| “Một `REPEATABLE READ` trên từng worker bảo đảm cùng snapshot.” | Transactions ở các connections/replicas có snapshot khác nhau. |
-| “JobRepository read-only query có thể route replica.” | Có nguy cơ đọc metadata stale, phá lifecycle/restart. |
-| “`@Transactional(readOnly=true)` luôn bảo đảm consistent read.” | Đó là cấu hình read-only, không là replica freshness check. |
-| “Tăng worker càng nhiều càng nhanh.” | Replica IOPS/replay/query conflicts có thể bão hòa. |
-| “Đổi replica sau failover không cần kiểm tra.” | Phải validate role, topology/timeline, barrier và dữ liệu. |
-| “`gridSize(4)` nghĩa bốn replicas hoặc bốn partitions.” | Nó là hint, khác số replicas và worker concurrency. |
-| “Partition COMPLETED sẽ tự làm lại khi replica bắt kịp.” | Spring Batch không biết đã bỏ sót dữ liệu vì stale read. |
-| “DB UPSERT giúp exactly-once cho HTTP/API.” | API/broker/email cần idempotency riêng. |
-| “Tắt hot standby feedback không có tradeoff.” | Tùy workload: cancellation vs primary bloat. |
-| “Replica failover chỉ là đổi JDBC URL.” | Metadata, snapshot, WAL lineage và RPO có thể thay đổi. |
+| "Replicas are read-only, so data is always consistent." | They can lag the primary; read-only ≠ fresh. |
+| "Three replicas equal three shards." | Replicas duplicate data; sharding partitions data. |
+| "Once primary commits, every replica sees it immediately." | Async replicas have receive and replay lag. |
+| "`synchronous_commit=on` guarantees standby apply." | With a sync standby, `on` waits for WAL flush—not necessarily replay. |
+| "`remote_apply` keeps every cluster replica in sync." | Applies only to chosen sync standbys; other nodes can still lag. |
+| "`pg_last_wal_receive_lsn` suffices for reading new data." | Received WAL is not yet replayed. |
+| "`now() - pg_last_xact_replay_timestamp()` always equals true lag." | Idle primaries inflate this even when standbys are caught up. |
+| "`replay_lag = NULL` means zero lag." | `NULL` may mean no recent measurement exists. |
+| "`MAX(id)` reflects commit order." | Sequence allocation and commit order can diverge. |
+| "Passing an LSN barrier gives a global snapshot." | It guarantees a minimum replay point, not future write freeze. |
+| "`REPEATABLE READ` per worker gives a shared snapshot." | Independent connections/replicas take separate snapshots. |
+| "`JobRepository` read-only queries can hit replicas." | Risks stale metadata reads breaking lifecycle and restarts. |
+| "`@Transactional(readOnly=true)` guarantees consistent reads." | It configures read-only mode, not replica freshness checks. |
+| "More workers always run faster." | Replica IOPS, WAL replay, and query conflicts can saturate. |
+| "Switching replicas post-failover needs no validation." | Must verify role, timeline/lineage, barrier, and data intactness. |
+| "`gridSize(4)` means four replicas or four partitions." | It is a partition hint, distinct from replica count and concurrency. |
+| "A `COMPLETED` partition re-runs automatically once replica catches up." | Spring Batch cannot tell a stale read skipped rows. |
+| "DB UPSERT makes HTTP/APIs exactly-once." | APIs, brokers, and emails need independent idempotency. |
+| "Disabling `hot_standby_feedback` has zero trade-offs." | Trades primary bloat against standby query cancellations. |
+| "Replica failover is just swapping a JDBC URL." | Metadata, snapshots, WAL lineage, and RPO can all shift. |
 
-## 23. Tự kiểm tra
+## 23. Self-Check
 
-**Câu 1.** Một transaction commit trên primary, replica đã `receive_lsn` vượt commit LSN nhưng `replay_lsn` còn thấp hơn. Worker có nên bắt đầu đọc dữ liệu cần transaction đó không?
+**Q1.** A transaction commits on the primary; the replica's `receive_lsn` passes the commit LSN while `replay_lsn` remains behind. Should a worker start reading data needing that transaction?
 
-*Gợi ý:* Không. Đã nhận WAL chưa đồng nghĩa đã apply và visible; cần replay barrier hoặc đọc primary/snapshot phù hợp.
+*Hint:* No. Receiving WAL does not make changes applied or query-visible; wait for a replay barrier or read primary/appropriate snapshot.
 
-**Câu 2.** Vì sao `synchronous_commit=on` có synchronous standby vẫn không giống `remote_apply`?
+**Q2.** Why is `synchronous_commit=on` with a synchronous standby still different from `remote_apply`?
 
-*Gợi ý:* `on` chờ standby flush WAL; `remote_apply` chờ standby được chọn replay commit cho query visibility.
+*Hint:* `on` waits for standby WAL flush; `remote_apply` waits for the selected standby to replay the commit for query visibility.
 
-**Câu 3.** Job chốt `MAX(id)=1000`, nhưng transaction id=999 chưa commit khi worker đọc. Sau đó transaction commit và batch kế tiếp chỉ query `id>1000`. Có thể xảy ra gì?
+**Q3.** A job captures `MAX(id)=1000` while transaction `id=999` is uncommitted during reads. Later `id=999` commits, and the next batch queries `id > 1000`. What happens?
 
-*Gợi ý:* Record 999 bị bỏ sót; cần sealed snapshot/commit-aware watermark hoặc CDC, không dựa vào sequence ID.
+*Hint:* Record 999 is permanently skipped; use sealed snapshots, commit-aware watermarks, or CDC instead of raw sequence IDs.
 
-**Câu 4.** Worker A kiểm tra replica A đã replay tới LSN X; JDBC pool của reader đổi sang replica B đang lag. Guard còn hợp lệ không?
+**Q4.** Worker A checks Replica A replayed LSN X, then the reader's JDBC pool routes to lagging Replica B. Is the guard still valid?
 
-*Gợi ý:* Không. Readiness phải ràng buộc đúng node/lineage được đọc hoặc kiểm tra lại.
+*Hint:* No. Readiness must bind to the exact node/lineage being read, or re-verify before reading.
 
-**Câu 5.** Một replica query bị cancel khi standby áp WAL cleanup, làm gì trước khi tăng `max_standby_streaming_delay` lên vô hạn?
+**Q5.** A replica query cancels due to standby WAL cleanup conflicts. What should you do before setting `max_standby_streaming_delay` to unlimited?
 
-*Gợi ý:* Đo recovery conflicts, latency và lag; tối ưu query/chunk, retry bounded và đánh giá primary bloat/hot_standby_feedback với DBA.
+*Hint:* Measure recovery conflicts, latency, and lag; tune queries/chunks, apply bounded retries, and evaluate primary bloat vs. `hot_standby_feedback` with DBAs.
 
-**Câu 6.** `JobRepository` đang ở primary nhưng một `AbstractRoutingDataSource` tự route mọi transaction `readOnly` sang replica. Nguy cơ?
+**Q6.** `JobRepository` lives on primary, yet an `AbstractRoutingDataSource` routes every `readOnly` transaction to a replica. What is the risk?
 
-*Gợi ý:* Job metadata reads có thể stale, gây lỗi state/StepExecution; dùng metadata pool primary rõ ràng.
+*Hint:* Metadata reads can go stale, corrupting `StepExecution` state; dedicate an explicit primary metadata pool.
 
-**Câu 7.** Sau khi một job failed và restart, có thể chuyển worker sang replica mới không?
+**Q7.** After a job fails and restarts, can you route workers to a different replica?
 
-*Gợi ý:* Chỉ khi input snapshot và partition identity giữ nguyên, node mới cùng dữ liệu/topology hợp lệ, đạt barrier và checkpoint còn tương thích.
+*Hint:* Only when input snapshot and partition identities remain fixed, the new node holds valid data/lineage and passes the LSN barrier, and checkpoints stay compatible.
 
-## 24. Checklist production
+## 24. Production Checklist
 
-- [ ] Có contract consistency theo từng loại business batch, không mặc định stale-read luôn chấp nhận.
-- [ ] Phân biệt primary, physical replica, logical subscriber, sharding và read routing.
-- [ ] Đã xác định replication async/sync mode và synchronous standby policy thật.
-- [ ] Không coi `receive/flush` là `replay` hay `remote_apply` của một node là của mọi replica.
-- [ ] Có immutable snapshot/manifest/partition ranges cho các job cần completeness.
-- [ ] Seal được thực hiện **sau khi tất cả writes thuộc snapshot commit**; không thêm rows sau seal.
-- [ ] Mốc `requiredReplayLsn` được chốt **sau seal COMMIT** từ primary đúng cluster.
-- [ ] Worker guard trên đúng replica/timeline trước khi reader mở snapshot.
-- [ ] Guard có timeout, fallback/admission policy và phát hiện replica promote/role change.
-- [ ] Reader `@StepScope` có unique deterministic sort key và source dataset bất biến.
-- [ ] `JobRepository` dùng read/write-consistent primary metadata, không route stale.
-- [ ] Business writer dùng sink primary, transaction và business idempotency rõ.
-- [ ] Hiểu nhiều DataSources thường có transaction boundaries khác nhau; không claim exactly-once mặc định.
-- [ ] Partition IDs, reader state và identifying JobParameters không đổi qua restart.
-- [ ] Không dùng `gridSize` làm giới hạn tài nguyên toàn cluster hoặc số replicas.
-- [ ] Đã đo per-replica WAL replay lag bytes/time, CPU/IOPS, connections và conflict cancellations.
-- [ ] Đã test hot standby query cancellation, replay slowdown và backpressure.
-- [ ] Đã test replica lag chủ động, load balancer đổi node và fallback đúng ngữ nghĩa.
-- [ ] Đã test primary failover, timeline/LSN validation và source snapshot recovery.
-- [ ] Đã test worker crash sau sink COMMIT nhưng trước metadata/reply, writer replay idempotent.
-- [ ] RPO/RTO, snapshot retention và quyền metadata/replica rõ ràng với DBA/SRE.
-- [ ] Có metric alerts khi `replay_lag` UNKNOWN hoặc readiness wait quá SLA.
-- [ ] Publish output chỉ sau khi source coverage, unique business rows và totals được đối soát.
-- [ ] Có correction/backfill cho late arrivals hoặc dữ liệu mới sau snapshot seal.
-- [ ] Đã benchmark worker count/replica count dưới peak OLTP và WAL generation thực tế.
+- [ ] Defined consistency contracts per batch workload rather than assuming stale reads are always fine.
+- [ ] Separated primary, physical replica, logical subscriber, sharding, and read routing concepts.
+- [ ] Verified actual async/sync replication mode and synchronous standby policies.
+- [ ] Never conflated `receive/flush` with `replay`, or one node's `remote_apply` with all replicas.
+- [ ] Enforced immutable snapshots/manifests/partition ranges for completeness-critical jobs.
+- [ ] Executed seal **strictly after all snapshot writes committed**; blocked post-seal mutations.
+- [ ] Captured `requiredReplayLsn` **post-seal COMMIT** from the authoritative cluster primary.
+- [ ] Enforced worker readiness guard on the exact target replica/timeline before opening reader snapshots.
+- [ ] Guard implements timeouts, bounded fallback/admission control, and role/promotion detection.
+- [ ] `@StepScope` readers use unique deterministic sort keys over immutable datasets.
+- [ ] `JobRepository` uses a read/write-consistent primary metadata pool, never stale replicas.
+- [ ] Business writers target the primary sink with explicit transactions and idempotency.
+- [ ] Recognized multiple `DataSource`s have separate transaction boundaries; never assumed free exactly-once.
+- [ ] Partition IDs, reader state, and identifying `JobParameters` stay fixed across restarts.
+- [ ] Never treated `gridSize` as a cluster-wide concurrency cap or replica count.
+- [ ] Monitored per-replica WAL replay lag (bytes/time), CPU/IOPS, connections, and conflict cancellations.
+- [ ] Tested hot standby query cancellations, replay slowdowns, and backpressure.
+- [ ] Tested deliberate replica lag, load-balancer node switches, and fallback semantics.
+- [ ] Tested primary failovers, timeline/LSN validation, and snapshot recovery.
+- [ ] Tested worker crashes post-sink commit pre-metadata/reply with idempotent writer replay.
+- [ ] Aligned RPO/RTO, snapshot retention, and metadata/replica privileges with DBA/SRE.
+- [ ] Alerting handles `UNKNOWN` `replay_lag` and readiness SLA breaches.
+- [ ] Outputs publish only after reconciling source coverage, unique business rows, and totals.
+- [ ] Backfill/correction path handles late arrivals outside sealed snapshots.
+- [ ] Benchmarked worker and replica counts under realistic peak OLTP and WAL generation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, multi-threaded/remote steps và worker metadata.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): Java partitioned step, `Partitioner` và `TaskExecutor`.
-- [Spring Batch — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata persistence/transactions và restartability.
-- [Spring Batch — Database ItemReaders and ItemWriters](https://docs.spring.io/spring-batch/reference/readers-and-writers/database.html): `JdbcPagingItemReader` và sort key unique.
-- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope`, `ExecutionContext` và JobParameters.
-- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): ItemStream checkpoint và restart.
-- [PostgreSQL — Log-Shipping Standby Servers](https://www.postgresql.org/docs/current/warm-standby.html): streaming replication, synchronous standby và `remote_apply`.
-- [PostgreSQL — Replication Configuration](https://www.postgresql.org/docs/current/runtime-config-replication.html): hot standby, delay, recovery conflicts và feedback.
-- [PostgreSQL — WAL Configuration](https://www.postgresql.org/docs/current/runtime-config-wal.html): `synchronous_commit` và durability/apply semantics.
-- [PostgreSQL — Monitoring Statistics](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_replication`, `pg_stat_wal_receiver` và lag fields.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, multi-threaded/remote steps, and worker metadata.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): Java partitioned steps, `Partitioner`, and `TaskExecutor`.
+- [Spring Batch — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata persistence, transactions, and restartability.
+- [Spring Batch — Database ItemReaders and ItemWriters](https://docs.spring.io/spring-batch/reference/readers-and-writers/database.html): `JdbcPagingItemReader` and unique sort keys.
+- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope`, `ExecutionContext`, and `JobParameters`.
+- [Spring Batch — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ItemStream` checkpoints and restarts.
+- [PostgreSQL — Log-Shipping Standby Servers](https://www.postgresql.org/docs/current/warm-standby.html): streaming replication, synchronous standbys, and `remote_apply`.
+- [PostgreSQL — Replication Configuration](https://www.postgresql.org/docs/current/runtime-config-replication.html): hot standby, delays, recovery conflicts, and feedback.
+- [PostgreSQL — WAL Configuration](https://www.postgresql.org/docs/current/runtime-config-wal.html): `synchronous_commit` and durability/apply semantics.
+- [PostgreSQL — Monitoring Statistics](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_replication`, `pg_stat_wal_receiver`, and lag fields.
 - [PostgreSQL — System Administration Functions](https://www.postgresql.org/docs/current/functions-admin.html): `pg_current_wal_lsn`, `pg_last_wal_replay_lsn`, `pg_is_in_recovery`.
-- [PostgreSQL — Hot Standby](https://www.postgresql.org/docs/current/hot-standby.html): read queries trên standby, recovery conflicts và `hot_standby_feedback`.
-- [PostgreSQL 19 — WAIT](https://www.postgresql.org/docs/current/sql-wait.html): ví dụ version-specific WAL visibility waiting; không dùng trên phiên bản chưa hỗ trợ.
+- [PostgreSQL — Hot Standby](https://www.postgresql.org/docs/current/hot-standby.html): standby queries, recovery conflicts, and `hot_standby_feedback`.
+- [PostgreSQL 19 — WAIT](https://www.postgresql.org/docs/current/sql-wait.html): version-specific WAL visibility wait syntax; do not use on unsupported releases.
 
-**Ghi nhớ:** database replica **mở rộng khả năng đọc**, nhưng **không tự cung cấp một snapshot nhất quán cho toàn bộ Spring Batch job**. Để vừa nhanh vừa đúng, hãy chốt input bất biến, đặt **WAL replay barrier trên đúng replica**, giữ `JobRepository` và writer ở database có consistency phù hợp, giới hạn concurrency theo lag/IOPS, kiểm thử failover/restart và **đối soát output nghiệp vụ**. Một job báo `COMPLETED` sau khi đọc dữ liệu stale vẫn có thể là một job **thiếu dữ liệu**.
+**Remember:** database replicas **scale read capacity**, yet they **do not automatically give a Spring Batch job a globally consistent snapshot**. To be both fast and right, freeze immutable inputs, enforce a **WAL replay barrier on the exact target replica**, keep `JobRepository` and writers on strongly consistent databases, cap concurrency against lag and IOPS, test failovers/restarts, and **reconcile business outputs**. A job reporting `COMPLETED` after reading stale data can still be a **data-missing** job.

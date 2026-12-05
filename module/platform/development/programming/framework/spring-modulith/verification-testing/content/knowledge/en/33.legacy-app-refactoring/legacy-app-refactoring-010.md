@@ -1,39 +1,39 @@
-# Giữ hành vi khi di chuyển lớp giữa module
+# Preserving Behavior When Moving Classes Between Modules
 
-> **Tình huống:** Ứng dụng Spring Boot đang có phép tính giá nằm trong module order. Sau khi tách module pricing, lớp tính giá sẽ được chuyển sang nơi sở hữu đúng nghiệp vụ. Spring Modulith có thể kiểm tra hướng phụ thuộc mới, nhưng **test kiến trúc xanh không có nghĩa hành vi cũ được giữ nguyên**. Bài này hướng dẫn khóa hợp đồng nghiệp vụ trước, chuyển lớp theo từng bước, rồi chứng minh kết quả, Spring bean wiring và tác dụng phụ vẫn tương đương.
+> **Scenario:** A Spring Boot application currently keeps pricing logic inside the `order` module. After extracting a `pricing` module, the pricing class moves to its rightful business owner. Spring Modulith can verify the new dependency direction, yet **green architecture tests do not mean legacy behavior was preserved**. This lesson guides locking the business contract first, moving classes step by step, and proving results, Spring bean wiring, and side effects remain equivalent.
 
-## 1. Định nghĩa thế nào là “giữ hành vi”
+## 1. Define what "preserving behavior" means
 
-Một phép di chuyển lớp chỉ an toàn khi các quan sát quan trọng của caller không thay đổi. Đừng chỉ so sánh chữ ký method hoặc việc test compile:
+Moving a class is safe only when everything callers care about stays unchanged. Never settle for matching method signatures or green compilation alone:
 
-| Quan sát của consumer | Cần giữ gì sau khi chuyển | Cách lấy bằng chứng |
+| Caller observation | What must stay intact after moving | How to gather evidence |
 |---|---|---|
-| Dữ liệu trả về | Giá trị, độ chính xác decimal, thứ tự/sắp xếp nếu có | Characterization test với input đã khóa |
-| Ngoại lệ | Loại exception, điều kiện lỗi, thông điệp nếu có trong hợp đồng | JUnit assertThrows + assert message nếu thuộc API |
-| Tác dụng phụ | Bản ghi DB, số lần gọi external service, event phát ra | Integration test hoặc test adapter |
-| Transaction | Commit/rollback, thời điểm flush, isolation cần thiết | Test cùng transaction manager và DB |
-| Thời điểm | Đồng bộ/bất đồng bộ, retry, idempotency, độ trễ có thể chấp nhận | Event/Scenario test với điều kiện chờ |
-| Kết nối runtime | Đúng Spring bean, scope/proxy/qualifier, component scan | @ApplicationModuleTest hoặc context test |
-| Hợp đồng dữ liệu | JSON field, HTTP status, message schema, table/column names | API/serialization/schema contract tests |
+| Return values | Values, decimal precision, ordering/sorting if any | Characterization tests with locked inputs |
+| Exceptions | Exception types, failure conditions, messages if part of contract | JUnit `assertThrows` + message assertion if API-bound |
+| Side effects | DB rows, external call counts, emitted events | Integration tests or test adapters |
+| Transactions | Commit/rollback, flush timing, required isolation | Tests using the same transaction manager and DB |
+| Timing | Sync/async, retries, idempotency, acceptable latency | Event/scenario tests with await conditions |
+| Runtime wiring | Right Spring beans, scopes/proxies/qualifiers, component scan | `@ApplicationModuleTest` or context tests |
+| Data contracts | JSON fields, HTTP statuses, message schemas, table/column names | API/serialization/schema contract tests |
 
-Để tránh đánh đồng, viết trước một **phiếu bất biến** cho phần đang di chuyển: “Với unitPrice=19.99, quantity=2, discountRate=0.10, tổng tiền trả về 35.98; tỷ lệ làm tròn HALF_UP ở 2 chữ số; cùng điều kiện lỗi khi null; lời gọi hiện chạy đồng bộ”. Đây là acceptance criteria cụ thể cho PR.
+To avoid ambiguity, write an **invariant sheet** upfront for the code being moved: "Given `unitPrice=19.99`, `quantity=2`, `discountRate=0.10`, total returns `35.98`; `HALF_UP` rounding to 2 decimals; identical exception conditions on null; call executes synchronously." This serves as concrete acceptance criteria for the PR.
 
-## 2. Chọn đường cắt ít rủi ro theo loại lớp
+## 2. Choose low-risk cut lines by class type
 
-Trước khi chuyển một file, xem nó thuộc loại nào:
+Before moving a file, classify what kind of component it is:
 
-1. **Lớp tính toán thuần Java:** ít phụ thuộc và không I/O; dễ chuyển nhất, thích hợp là bước đầu tiên.
-2. **Spring @Component/@Service:** phải tính tới constructor injection, @Qualifier, scope, proxy và component scan.
-3. **@Transactional service:** di chuyển có thể thay điểm gọi qua Spring proxy hoặc transaction boundary.
-4. **JPA @Entity/@Repository:** có rủi ro entity scan, mapping table, identifier, cascade và schema migration.
-5. **@EventListener/@ApplicationModuleListener:** có ngữ nghĩa giao dịch, thời điểm nhận event, retry, thứ tự; cần test khác với method đồng bộ.
-6. **DTO/event/public class đã xuất ra ngoài:** có thể là hợp đồng qua JSON, reflection hoặc binary compatibility với consumer.
+1. **Pure Java calculation class:** minimal dependencies and zero I/O; easiest to move, ideal as step one.
+2. **Spring `@Component`/`@Service`:** requires checking constructor injection, `@Qualifier`, scopes, proxies, and component scanning.
+3. **`@Transactional` service:** moving can alter Spring proxy boundaries or transaction boundaries.
+4. **JPA `@Entity`/`@Repository`:** carries risks around entity scanning, table mappings, identifiers, cascades, and schema migrations.
+5. **`@EventListener`/`@ApplicationModuleListener`:** involves transaction semantics, event timing, retries, and ordering; requires different tests than synchronous methods.
+6. **Public DTOs/events/exported classes:** may constitute contracts over JSON, reflection, or binary compatibility with consumers.
 
-Ưu tiên **tách hợp đồng nhỏ trước, chuyển implementation sau**. Không lấy thành công của một phép di chuyển calculator thuần Java làm bằng chứng rằng di chuyển repository hoặc event listener cũng an toàn.
+Prefer **extracting a small contract first and moving the implementation second**. Never treat a clean move of a pure Java calculator as proof that moving repositories or event listeners is equally safe.
 
-## 3. Khóa hành vi bằng characterization test trước refactor
+## 3. Lock behavior with characterization tests before refactoring
 
-Ví dụ trước khi chuyển:
+Example before moving:
 
 ~~~text
 com.acme.shop/
@@ -45,7 +45,7 @@ com.acme.shop/
     ...
 ~~~
 
-Lớp đang nằm sai owner nghiệp vụ nhưng có phép tính đã được khách hàng sử dụng:
+This class sits under the wrong business owner, yet its calculation is already relied upon by customers:
 
 ~~~java
 // src/main/java/com/acme/shop/order/internal/OrderPriceCalculator.java
@@ -67,10 +67,10 @@ public class OrderPriceCalculator {
 }
 ~~~
 
-OrderManagement là đầu vào của caller:
+`OrderManagement` is the caller entry point:
 
 ~~~java
-// src/main/java/com/acme/shop/order/OrderManagement.java (trước chuyển)
+// src/main/java/com/acme/shop/order/OrderManagement.java (before move)
 package com.acme.shop.order;
 
 import java.math.BigDecimal;
@@ -93,7 +93,7 @@ public class OrderManagement {
 }
 ~~~
 
-Thêm characterization test **đi qua OrderManagement**, vì đây là điểm giao tiếp cần bảo vệ sau refactor:
+Add characterization tests **going through `OrderManagement`**, because that is the entry point to protect after refactoring:
 
 ~~~java
 // src/test/java/com/acme/shop/order/OrderPricingContractTest.java
@@ -141,13 +141,13 @@ class OrderPricingContractTest {
 }
 ~~~
 
-Ở ví dụ legacy đang có vi phạm khác, tạm dùng verifyAutomatically=false để test hành vi không bị thất bại bởi quy tắc toàn ứng dụng **chưa được xử lý**; giữ test kiến trúc riêng chạy trong CI. Khi module sạch, trả về verifyAutomatically=true (mặc định). DIRECT_DEPENDENCIES chạy order và các module order phụ thuộc trực tiếp; phù hợp trước và sau khi order phụ thuộc pricing.
+In this legacy example with other pre-existing violations, temporarily use `verifyAutomatically=false` so behavioral tests do not fail due to **unresolved** app-wide rules; keep dedicated architecture tests running in CI. Once the module is clean, restore `verifyAutomatically=true` (the default). `DIRECT_DEPENDENCIES` boots `order` and its direct dependencies, fitting both before and after `order` depends on `pricing`.
 
-Chạy test trước khi sửa và lưu kết quả PASS làm mốc. Nếu thực tế hệ thống cho phép quantity=0, quantity âm hay discount ngoài [0,1], phải thêm các tình huống đó theo đúng hành vi **đang tồn tại**; không lén thay validation hoặc rounding trong cùng PR di chuyển.
+Run the tests before editing and save the PASS output as your baseline. If the real system permits `quantity=0`, negative quantities, or discounts outside `[0,1]`, include those cases matching **existing** behavior; never sneak validation or rounding changes into the same move PR.
 
-## 4. Thiết kế API công khai trước khi chuyển implementation
+## 4. Design the public API before moving the implementation
 
-Mục tiêu mới:
+New target:
 
 ~~~mermaid
 flowchart LR
@@ -156,7 +156,7 @@ flowchart LR
     PricingAPI --> PricingImpl["pricing.internal: DefaultPricingOperations"]
 ~~~
 
-Trong Spring Modulith, package gốc của pricing là API mặc định; pricing.internal là chi tiết triển khai. Định nghĩa interface ở biên, giữ hợp đồng nhỏ:
+In Spring Modulith, `pricing`'s root package is its default API; `pricing.internal` is implementation detail. Define the interface at the boundary, keeping the contract small:
 
 ~~~java
 // src/main/java/com/acme/shop/pricing/PricingOperations.java
@@ -171,11 +171,11 @@ public interface PricingOperations {
 }
 ~~~
 
-Giữ chữ ký tương ứng với yêu cầu hiện tại giúp tránh đổi đồng thời request DTO, format tiền và logic tính giá. Chỉ thêm DTO chuyên biệt khi có lý do kiến trúc cụ thể và có characterization test bao phủ chuyển đổi dữ liệu. Interface của module **không** nên trả về order.internal.OrderEntity hoặc pricing.internal.JpaPriceRow vì như vậy tái tạo lỗi phụ thuộc vào chi tiết nội bộ.
+Keeping signatures aligned with current requirements avoids changing request DTOs, currency formatting, and pricing logic all at once. Introduce dedicated DTOs only when there is a specific architectural reason plus characterization tests covering conversions. Module interfaces must **never** return `order.internal.OrderEntity` or `pricing.internal.JpaPriceRow`, as doing so reintroduces coupling to internal persistence details.
 
-## 5. Chuyển implementation và cập nhật constructor injection
+## 5. Move the implementation and update constructor injection
 
-Tạo implementation trong module mới, giữ nguyên biểu thức, RoundingMode và thời điểm tính:
+Create the implementation inside the new module, preserving the exact expression, `RoundingMode`, and execution timing:
 
 ~~~java
 // src/main/java/com/acme/shop/pricing/internal/DefaultPricingOperations.java
@@ -199,10 +199,10 @@ public class DefaultPricingOperations implements PricingOperations {
 }
 ~~~
 
-OrderManagement sau di chuyển chỉ tham chiếu API của pricing:
+After moving, `OrderManagement` references only `pricing`'s API:
 
 ~~~java
-// src/main/java/com/acme/shop/order/OrderManagement.java (sau chuyển)
+// src/main/java/com/acme/shop/order/OrderManagement.java (after move)
 package com.acme.shop.order;
 
 import java.math.BigDecimal;
@@ -225,9 +225,9 @@ public class OrderManagement {
 }
 ~~~
 
-Sau khi tất cả caller đã chuyển, xóa bean OrderPriceCalculator cũ; không để hai bean cùng đảm nhận một chức năng rồi dựa vào @Primary để test đi qua bean mới một cách tình cờ. Cũng không dùng component-scan ngoài package ứng dụng để “cứu” một bean bị thiếu: sửa package ownership hoặc cấu hình scan đúng với thiết kế mới.
+Once all callers have migrated, delete the old `OrderPriceCalculator` bean; never leave two beans implementing the same responsibility and rely on `@Primary` so tests hit the new bean by coincidence. Also never widen component scanning outside the application package to "rescue" a missing bean—fix package ownership or scan settings to fit the new design.
 
-Nếu pricing cần khai báo quyền phụ thuộc rõ ràng, xem lại hướng order → pricing. Ví dụ chỉ order được gọi pricing thì package-info.java thuộc **order** phải phản ánh dependency được cho phép; khai báo trong pricing sẽ kiểm soát dependency **pricing → module khác**, không thay thế khai báo của order.
+If `pricing` requires explicit dependency permissions, check the direction `order → pricing`. When `order` calls `pricing`, `package-info.java` in **`order`** must declare the allowed dependency; declarations inside `pricing` govern **`pricing → other modules`**, not `order`'s dependencies.
 
 ~~~java
 // src/main/java/com/acme/shop/order/package-info.java
@@ -237,11 +237,11 @@ Nếu pricing cần khai báo quyền phụ thuộc rõ ràng, xem lại hướn
 package com.acme.shop.order;
 ~~~
 
-Nếu order còn phụ thuộc hợp lệ vào inventory, liệt kê cả inventory trong allowedDependencies; thay đổi danh sách phải theo thực tế dependency đã được chấp thuận. Cấu trúc cuối mong đợi là order → pricing, không có vòng ngược pricing → order.
+If `order` also legitimately depends on `inventory`, include `inventory` in `allowedDependencies`; list updates must reflect approved real dependencies. The expected final shape is `order → pricing`, with no reverse cycle `pricing → order`.
 
-## 6. Chạy lại architecture verification để chứng minh ranh giới mới
+## 6. Re-run architectural verification to prove the new boundary
 
-Sau khi sửa code, bổ sung một bài test cho kiến trúc **đích**:
+After modifying code, add a test targeting the **target** architecture:
 
 ~~~java
 package com.acme.shop;
@@ -258,16 +258,16 @@ class ModulithBoundaryTest {
 }
 ~~~
 
-Nếu ứng dụng đã sạch vi phạm, test trên phải PASS. Nếu còn nợ kiến trúc được duyệt từ phần legacy khác, kiểm tra bằng legacy gate của bài baseline thay vì bật verify() nghiêm ngặt trong pipeline rồi kỳ vọng toàn bộ ứng dụng xanh. Điều bắt buộc cho phép chuyển lớp này là **không phát sinh vi phạm mới**, đồng thời dependency order → pricing được phép và pricing không truy cập order.internal.
+If the app is already violation-free, this test must PASS. If approved architectural debt remains in other legacy areas, verify via the baseline lesson's legacy gate rather than turning on strict `verify()` in CI expecting everything to be green immediately. What is mandatory for this class move is **zero new violations introduced**, while `order → pricing` is permitted and `pricing` never touches `order.internal`.
 
-Một lỗi điển hình là chuyển OrderPriceCalculator sang pricing.internal rồi để OrderManagement import trực tiếp DefaultPricingOperations. Ứng dụng vẫn compile và vẫn cho ra 35.98, nhưng verify() báo truy cập package nội bộ. Sửa bằng cách inject PricingOperations tại package gốc pricing. Điều này cho thấy hai bộ bằng chứng đo hai thứ khác nhau: **behavior test** giữ kết quả, **architecture test** giữ ranh giới.
+A classic mistake is moving `OrderPriceCalculator` to `pricing.internal` and having `OrderManagement` directly import `DefaultPricingOperations`. The app still compiles and still returns `35.98`, yet `verify()` flags internal package access. Fix it by injecting `PricingOperations` from `pricing`'s root package. This illustrates how two suites verify two distinct properties: **behavioral tests** guard results, while **architecture tests** guard boundaries.
 
-## 7. Xác minh Spring bean wiring và module bootstrap
+## 7. Verify Spring bean wiring and module bootstrap
 
-Không bỏ qua kiểm thử runtime chỉ vì Java compile. Lớp mới có thể không được scan, có thể bị tạo trùng bean, hoặc một cấu hình @Qualifier có thể tiếp tục trỏ tới tên bean cũ. @ApplicationModuleTest từ mục 3 sẽ tạo Spring context cho order cùng dependency trực tiếp:
+Never skip runtime checks just because Java compiles. The moved class could miss component scanning, create duplicate beans, or leave a `@Qualifier` pointing at an old bean name. `@ApplicationModuleTest` from section 3 boots the Spring context for `order` with its direct dependencies:
 
 ~~~java
-// Một test chuyên biệt để biết đã inject đúng implementation mới
+// A dedicated test to verify the new implementation is injected
 package com.acme.shop.order;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -292,53 +292,53 @@ class PricingWiringTest {
 }
 ~~~
 
-Một bean PricingOperations được resolve chỉ khẳng định wiring tồn tại; OrderPricingContractTest vẫn cần chạy để bảo vệ phép tính thực tế. Nếu test STANDALONE thất bại vì thiếu PricingOperations, đó là tín hiệu dependency trực tiếp đã xuất hiện. Có thể dùng DIRECT_DEPENDENCIES để khởi động module pricing thật, hoặc mock PricingOperations nếu muốn test độc lập hoàn toàn hành vi order; không mở ALL_DEPENDENCIES theo quán tính nếu không cần.
+Resolving a `PricingOperations` bean proves wiring exists; `OrderPricingContractTest` is still required to verify actual calculations. If `STANDALONE` fails due to a missing `PricingOperations`, that signals a direct dependency now exists. Use `DIRECT_DEPENDENCIES` to start the real `pricing` module, or mock `PricingOperations` when testing `order` behavior completely in isolation—never flip on `ALL_DEPENDENCIES` out of habit when unnecessary.
 
-## 8. Với class có side effect, khóa transaction, dữ liệu và event
+## 8. For classes with side effects, lock transactions, data, and events
 
-Ví dụ calculator là pure function, nhưng trong thực tế lớp cần di chuyển có thể vừa tính vừa ghi DB hoặc phát event. Trước khi đổi owner module, lập ma trận rủi ro:
+The calculator example is a pure function, yet in practice a moved class may compute, write to DB, and emit events. Before changing module ownership, build a risk matrix:
 
-| Thành phần đi kèm | Thất bại thường gặp sau khi move | Ca kiểm chứng tối thiểu |
+| Accompanying feature | Common post-move failures | Minimum verification test |
 |---|---|---|
-| @Transactional | Self-invocation không đi qua proxy; chuyển method transactional sang private; rollback khác | Gây exception sau bước ghi, xác nhận DB rollback |
-| JPA @Entity | Entity scan bỏ sót package mới; default table naming khác; lazy relation lỗi | Boot context, đọc/ghi entity, xác nhận schema/table và cascade |
-| @Repository | Không được tạo bean, hoặc dùng sai datasource/entity manager | Integration test gọi method trên DB kiểm thử |
-| Domain event | Đổi synchronous call sang async listener làm thay đổi thời điểm cập nhật | Kiểm tra event payload, giao dịch, thứ tự và eventual consistency |
-| @Cacheable/@Async/@Scheduled | Thay bean name hoặc proxy, job chạy hai lần | Kiểm tra số lần gọi, thread, cache key/TTL hoặc job registration |
-| Serialized DTO/event | Đổi tên package/class làm consumer không giải mã được | Golden JSON/schema contract; compatibility test qua serializer |
+| `@Transactional` | Self-invocation bypasses proxy; transactional method made private; altered rollback rules | Throw exception after write, confirm DB rolls back |
+| JPA `@Entity` | Entity scan misses new package; different default table naming; lazy relation failures | Boot context, read/write entity, verify schema/tables and cascades |
+| `@Repository` | Bean not created, or bound to wrong datasource/entity manager | Integration test invoking methods against test DB |
+| Domain events | Switching sync call to async listener alters update timing | Verify event payload, transactions, ordering, and eventual consistency |
+| `@Cacheable`/`@Async`/`@Scheduled` | Bean name or proxy changes; scheduled job runs twice | Verify call count, thread, cache key/TTL, or job registration |
+| Serialized DTO/event | Renaming package/class breaks consumer deserialization | Golden JSON/schema contracts; serializer compatibility tests |
 
-Với service transactional, ví dụ đang có OrderManagement.placeOrder() mở transaction rồi tính giá và ghi OrderEntity. Chuyển **phần tính toán** sang pricing là an toàn hơn chuyển cả phương thức placeOrder() sang pricing: transaction owner vẫn là order, repository không bị kéo qua module. Nếu muốn di chuyển transaction boundary thật, cần nêu rõ owner mới và test rollback; Spring proxy chỉ áp dụng khi lời gọi đi qua bean proxy thích hợp.
+For transactional services, suppose `OrderManagement.placeOrder()` opens a transaction, computes price, and persists `OrderEntity`. Moving **only the calculation** to `pricing` is safer than moving all of `placeOrder()` to `pricing`: `order` remains the transaction owner and repositories are not dragged across modules. If you truly want to move the transaction boundary, explicitly declare the new owner and test rollback; Spring proxies apply only when calls cross an injected bean proxy.
 
-Không mặc nhiên chuyển lời gọi đồng bộ thành @ApplicationModuleListener để giảm coupling. Listener kiểu này tích hợp xử lý event theo ngữ nghĩa riêng; consumer có thể không thấy kết quả ngay trong cùng transaction. Nếu nghiệp vụ đòi “gửi đơn hàng xong là giá đã tính và DB đã cập nhật”, đổi sang async là thay đổi behavior cần một thiết kế/migration riêng, kể cả verify() đã xanh.
+Never casually convert a synchronous call into `@ApplicationModuleListener` just to lower coupling. Such listeners run with their own event/transaction semantics; callers will not see results inside the same transaction. If business requirements demand "when placing an order finishes, price is calculated and DB is updated," switching to async is a behavioral change needing dedicated design and migration—even if `verify()` passes.
 
-## 9. Rollout từng bước và kiểm soát tương thích
+## 9. Incremental rollout and compatibility control
 
-Một chuỗi commit/PR giúp lỗi dễ khoanh vùng:
+A sequence of commits/PRs makes isolating faults easy:
 
-1. **Commit 1 – Characterize:** Thêm OrderPricingContractTest, chụp bằng chứng PASS trước khi đụng code.
-2. **Commit 2 – Expose API:** Thêm PricingOperations ở pricing; giữ caller vẫn dùng calculator cũ cho đến khi cấu hình mới sẵn sàng.
-3. **Commit 3 – Move implementation:** Chuyển phép tính nguyên văn sang pricing.internal.DefaultPricingOperations; đổi OrderManagement sang inject interface.
-4. **Commit 4 – Remove old path:** Xóa OrderPriceCalculator, xử lý import và cấu hình bean cũ; chạy regression tests và architecture verification.
-5. **Commit 5 – Clean up:** Xóa ngoại lệ kiến trúc đã hết hiệu lực; cập nhật tài liệu hợp đồng và ownership của pricing.
+1. **Commit 1 – Characterize:** Add `OrderPricingContractTest` and record PASS evidence before touching code.
+2. **Commit 2 – Expose API:** Add `PricingOperations` in `pricing`; leave callers on the old calculator until new wiring is ready.
+3. **Commit 3 – Move implementation:** Copy calculation verbatim into `pricing.internal.DefaultPricingOperations`; update `OrderManagement` to inject the interface.
+4. **Commit 4 – Remove old path:** Delete `OrderPriceCalculator`, clean up old imports and bean configs; run regression tests and architecture verification.
+5. **Commit 5 – Clean up:** Remove obsolete architectural debt entries; update contract docs and `pricing` ownership records.
 
-Từng commit có thể không hoàn toàn deploy được nếu tạm có hai implementation; điều kiện merge/deploy là **trạng thái cuối được kiểm chứng**. Với repository nhiều ứng dụng hoặc consumer deploy độc lập, cần làm rõ binary/source compatibility: đổi package của public class có thể làm hỏng client đang compile theo FQCN cũ. Khi đó giữ một adapter công khai có lịch deprecate hoặc phát hành API phiên bản mới, và kiểm chứng vòng đời hỗ trợ consumer.
+Intermediate commits might not be independently deployable if two implementations coexist briefly; the merge/deploy milestone is the **verified final state**. For multi-app repositories or independently deployed consumers, verify binary/source compatibility: renaming a public class's package can break clients compiling against the old FQCN. In that case, keep a public adapter with a deprecation schedule or publish a versioned API, and test consumer compatibility lifecycles.
 
-Để tránh hai implementation trả kết quả khác nhau, không copy công thức sang nơi mới rồi sửa một bên; di chuyển đúng một đường thực thi. Chỉ đặt adapter mỏng ở nơi cũ nếu có consumer ngoài phạm vi cần thời gian chuyển đổi, kèm test cho cả adapter và API mới.
+To prevent two implementations from drifting, never duplicate the formula in the new location and keep editing one side; migrate a single execution path. Keep a thin adapter at the old location only when external consumers need transition time, covered by tests on both the adapter and the new API.
 
-## 10. Bài tập kiểm chứng và tiêu chí hoàn thành
+## 10. Verification exercise and completion criteria
 
-**Đề bài:** OrderManagement đang dùng trực tiếp một calculator trong order.internal. Nhóm muốn chuyển calculator sang pricing, giữ chính xác phép tính hiện tại và cấm order gọi pricing.internal.
+**Scenario:** `OrderManagement` directly uses a calculator in `order.internal`. The team wants to move the calculator to `pricing`, preserve exact current math, and forbid `order` from calling `pricing.internal`.
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. Viết bảng ít nhất 6 input/output hiện hữu, gồm rounding, quantity biên và các lỗi đầu vào đang được caller nhận.
-2. Đặt JUnit characterization test tại điểm gọi công khai OrderManagement; chạy PASS trước khi di chuyển.
-3. Thêm PricingOperations ở root package pricing; di chuyển implementation sang pricing.internal; xóa implementation cũ sau khi caller đã cập nhật.
-4. Chạy lại **nguyên test**, không sửa expected value chỉ để xanh.
-5. Chạy @ApplicationModuleTest(mode = DIRECT_DEPENDENCIES) để phát hiện sai bean wiring.
-6. Chạy kiểm chứng Spring Modulith; thử import DefaultPricingOperations từ order để xác nhận rule cấm internal thực sự phát hiện được.
-7. Nếu có DB/event, thêm bằng chứng rollback/payload/thời điểm xử lý trước và sau.
+1. Build a table of at least 6 existing input/output pairs, covering rounding, boundary quantities, and input errors callers currently observe.
+2. Place JUnit characterization tests at the public entry point `OrderManagement`; run and observe PASS before moving code.
+3. Add `PricingOperations` in `pricing`'s root package; move the implementation to `pricing.internal`; delete the old implementation once callers update.
+4. Re-run **the exact same tests** without altering expected values just to turn green.
+5. Run `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` to catch broken bean wiring.
+6. Run Spring Modulith verification; temporarily import `DefaultPricingOperations` from `order` to confirm the internal-access rule actually catches it.
+7. If DB/events are involved, add before/after evidence for rollbacks, payloads, and execution timing.
 
-**Kết quả đạt:** Tất cả case hành vi trước và sau khớp; Spring context chỉ dùng bean pricing mới; không có truy cập internal trái phép; không có phụ thuộc vòng; bản diff xác định được đường caller đã chuyển. Nếu chỉ có verify() PASS mà thiếu characterization test, bài chưa đạt yêu cầu “giữ hành vi”.
+**Completion criteria:** Every before/after behavioral case matches; Spring context resolves only the new `pricing` bean; zero unauthorized `internal` accesses remain; zero cycles exist; and the diff shows callers migrated cleanly. Passing `verify()` without characterization tests fails the requirement to "preserve behavior."
 
-**Tài liệu tham khảo:** [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html), [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html), [ApplicationModuleTest API và BootstrapMode](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html), [Spring Framework – Transaction declarative semantics](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html).
+**References:** [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html), [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html), [ApplicationModuleTest API and BootstrapMode](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html), [Spring Framework – Declarative Transaction Semantics](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html).

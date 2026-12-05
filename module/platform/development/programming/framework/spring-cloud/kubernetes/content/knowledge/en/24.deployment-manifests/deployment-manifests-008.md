@@ -1,85 +1,85 @@
-# Kustomize hoặc Helm để quản lý khác biệt giữa môi trường
+# Kustomize or Helm for Managing Environment Differences
 
-Trong chương **Manifest triển khai** của module **SPRING_CLOUD_KUBERNETES**, bài học này trình bày hai cách quản lý manifest khi cùng một ứng dụng Spring chạy ở dev, staging và production: **Kustomize** với base và overlay, hoặc **Helm** với chart và values.
+In the **Deployment Manifests** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson presents two ways to manage manifests when the same Spring application runs across dev, staging, and production: **Kustomize** with bases and overlays, or **Helm** with charts and values.
 
-Mục tiêu là giữ được một cấu trúc triển khai có thể kiểm tra, trong khi các khác biệt về namespace, replica, tài nguyên và cấu hình được khai báo rõ ràng. Với Spring Cloud Kubernetes, còn phải giữ đúng tên Service, nguồn ConfigMap hoặc Secret, phạm vi discovery, ServiceAccount và Configuration Watcher khi chuyển môi trường.
+The goal is to keep a verifiable deployment structure while clearly declaring differences in namespace, replicas, resources, and configuration. With Spring Cloud Kubernetes, you must also keep Service names, ConfigMap or Secret sources, discovery scope, ServiceAccounts, and Configuration Watcher aligned when moving across environments.
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Objectives and principles
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn Kustomize hoặc Helm dựa trên nhu cầu tái sử dụng thực tế.
-- Tách phần chung của workload khỏi những khác biệt giữa dev và production.
-- Render manifest trước khi triển khai và kiểm tra các liên kết giữa tài nguyên.
-- Giải thích khi nào đổi ConfigMap tạo rollout và khi nào ứng dụng vẫn giữ giá trị cũ.
-- Quản lý các tính năng Spring Cloud Kubernetes cùng quyền RBAC theo đúng môi trường.
+- Choose Kustomize or Helm based on actual reuse requirements.
+- Separate the shared workload definition from differences between dev and production.
+- Render manifests before deployment and verify links between resources.
+- Explain when changing a ConfigMap triggers a rollout and when the application keeps old values.
+- Manage Spring Cloud Kubernetes features along with RBAC permissions per environment.
 
-Ba nguyên tắc xuyên suốt:
+Three guiding principles:
 
-1. **Promote cùng artifact:** image đã kiểm chứng ở dev có thể được đưa sang production bằng cùng digest.
-2. **Khai báo khác biệt có chủ đích:** tăng replica hoặc đổi timeout là lựa chọn vận hành, không phải hệ quả của việc sao chép một thư mục cũ.
-3. **Đọc manifest đầu ra:** Kubernetes nhận tài nguyên đã render, không hiểu ý định trong một overlay hoặc một key values chưa được template sử dụng.
+1. **Promote the same artifact:** an image verified in dev can be promoted to production using the exact same digest.
+2. **Declare differences deliberately:** raising replicas or changing timeouts is an operational choice, not a byproduct of copying an old directory.
+3. **Inspect rendered manifests:** Kubernetes receives rendered resources, not the intent inside an overlay or an unused values key ignored by templates.
 
-Các đoạn mã dưới đây là ví dụ để người học tạo trong dự án thực hành, không phải thông báo rằng chúng đã được tạo hoặc triển khai trong module này. Hai phương án là **lựa chọn thay thế**, không dùng đồng thời để quản lý cùng bộ Deployment và Service.
+The snippets below are examples for learners to create in a practice project, not statements that they already exist or are deployed in this module. The two approaches are **alternatives**, not meant to manage the same Deployment and Service simultaneously.
 
-## 2. Xác định khác biệt trước khi chọn công cụ
+## 2. Identify differences before choosing a tool
 
-Giả sử ứng dụng tên `orders-service`, phục vụ HTTP trên `8080` và được đưa ra trong cluster qua Service port `80`.
+Suppose the application is named `orders-service`, serves HTTP on `8080`, and is exposed in-cluster via Service port `80`.
 
-| Nội dung | Dev | Production | Nơi quản lý phù hợp |
+| Item | Dev | Production | Appropriate place to manage |
 | --- | --- | --- | --- |
-| Image của một đợt phát hành | Digest đã kiểm chứng | Cùng digest khi promote | Overlay hoặc values phát hành |
-| Namespace | `training-dev` | `training-prod` | Đích triển khai |
-| Replica | 1 | 3 | Overlay hoặc values môi trường |
-| Requests và limits | Mức dùng thử | Mức đã đo cho tải thực | Manifest workload |
-| Lời chào minh họa | `Dev` | `Production` | ConfigMap |
-| Timeout minh họa | 3000 ms | 1500 ms | ConfigMap và kiểm chứng nghiệp vụ |
-| Thông tin xác thực | Secret riêng của dev | Secret riêng của production | Hệ quản lý bí mật và tham chiếu Secret |
-| Discovery qua API | Chỉ bật khi cần | Chỉ bật khi cần | Cấu hình ứng dụng và RBAC tương ứng |
+| Release image | Verified digest | Same digest upon promotion | Release overlay or values |
+| Namespace | `training-dev` | `training-prod` | Deployment target |
+| Replicas | 1 | 3 | Environment overlay or values |
+| Requests and limits | Trial levels | Levels measured for real load | Workload manifest |
+| Illustrative greeting | `Dev` | `Production` | ConfigMap |
+| Illustrative timeout | 3000 ms | 1500 ms | ConfigMap and business verification |
+| Credentials | Dev-specific Secret | Production-specific Secret | Secrets management system and Secret references |
+| Discovery via API | Enabled only when needed | Enabled only when needed | App config and corresponding RBAC |
 
-Không lấy bảng này làm cấu hình tối ưu cho mọi ứng dụng. Đặc biệt, production không mặc nhiên phải có timeout ngắn hơn dev; các con số chỉ giúp nhìn thấy nơi khai báo khác biệt.
+Do not treat this table as optimal settings for every application. In particular, production does not automatically need a shorter timeout than dev; the numbers simply illustrate where differences are declared.
 
-Tách namespace giúp tái sử dụng tên Service giữa các môi trường trong cùng cluster. Namespace không tự tạo ra đầy đủ cách ly mạng hoặc quyền truy cập; các chính sách đó vẫn phải được thiết kế riêng.
+Separating namespaces lets you reuse Service names across environments in the same cluster. A namespace does not by itself provide full network or access isolation; those policies must still be designed separately.
 
-## 3. Kustomize và Helm khác nhau ở đâu?
+## 3. Where do Kustomize and Helm differ?
 
-| Tiêu chí | Kustomize | Helm |
+| Criterion | Kustomize | Helm |
 | --- | --- | --- |
-| Cách biểu diễn phần chung | Manifest Kubernetes thông thường | Template kết hợp values |
-| Cách biểu diễn khác biệt | Overlay, patch, generator, transformer | Values và logic trong template |
-| Phù hợp khi | Các môi trường có cấu trúc tài nguyên gần nhau | Cần một gói triển khai có giao diện cấu hình cho nhiều bên |
-| Mức độ lập trình | Thường ít logic sinh tài nguyên hơn | Có điều kiện, vòng lặp và helper trong template |
-| Kiểm tra đầu ra | `kubectl kustomize` hoặc `kustomize build` | `helm template`, `helm lint` |
-| Quản lý phiên bản triển khai | Thường dựa vào Git và công cụ điều phối | Có khái niệm chart version và release revision khi dùng Helm quản lý release |
-| Rủi ro thường gặp | Patch nhầm đích, đổi selector ngoài ý muốn, tham chiếu tên chưa được biến đổi | Values không được dùng, kiểu YAML sai, template khó đọc, ghi đè cấu hình không rõ nguồn |
+| How shared parts are represented | Standard Kubernetes manifests | Templates combined with values |
+| How differences are represented | Overlays, patches, generators, transformers | Values and template logic |
+| Best suited when | Environments share closely aligned resource structures | A deployable package with a configurable interface for multiple teams is needed |
+| Degree of programming | Typically less resource-generation logic | Conditionals, loops, and helpers inside templates |
+| Output inspection | `kubectl kustomize` or `kustomize build` | `helm template`, `helm lint` |
+| Deployment version management | Usually relies on Git and orchestration tools | Has chart version and release revision concepts when Helm manages releases |
+| Common risks | Patch targeting wrong object, unintended selector change, untransformed name references | Unused values, wrong YAML types, hard-to-read templates, unclear config overrides |
 
-Kustomize không phải phép tìm và thay chuỗi toàn bộ YAML. Helm cũng không tự hiểu một key có tên `production` nghĩa là phải tăng bảo mật hoặc cấp đúng RBAC.
+Kustomize is not a global YAML string find-and-replace. Nor does Helm automatically infer that a key named `production` means raising security or granting the right RBAC.
 
-Một lựa chọn thực dụng:
+A pragmatic choice:
 
-- Dùng Kustomize khi nhóm muốn giữ manifest gần dạng Kubernetes và chỉ có một số khác biệt rõ ràng giữa môi trường.
-- Dùng Helm khi cần phân phối một bộ tài nguyên thành gói, công bố tập tham số và quản lý các release của gói đó.
-- Chỉ kết hợp hai công cụ khi có ranh giới và người chịu trách nhiệm rõ ràng cho từng bước render; không thêm nhiều tầng chỉ vì cả hai đều sẵn có.
+- Use Kustomize when your team wants manifests close to plain Kubernetes YAML with a few clear differences across environments.
+- Use Helm when you need to distribute a resource bundle as a package, publish a parameter interface, and manage package releases.
+- Combine both tools only when boundaries and ownership for each render step are clear; do not add extra layers just because both tools are available.
 
-## 4. Chuẩn bị ứng dụng dùng chung cho hai phương án
+## 4. Preparing a shared application for both approaches
 
-Ví dụ giả định:
+Illustrative assumptions:
 
-- Ứng dụng web Spring Boot có Actuator, lắng nghe `0.0.0.0:8080`.
-- Health probe dùng các path `/actuator/health/liveness` và `/actuator/health/readiness`.
-- Ứng dụng đọc `demo.greeting` và `demo.request-timeout-ms` qua cơ chế cấu hình ngoài của Spring Boot.
-- Các biến `DEMO_GREETING` và `DEMO_REQUEST_TIMEOUT_MS` được ánh xạ vào các thuộc tính đó.
-- Ứng dụng được cấu hình và kiểm thử để chạy không cần trực tiếp gọi Kubernetes API trong ví dụ cơ sở.
+- A Spring Boot web application with Actuator, listening on `0.0.0.0:8080`.
+- Health probes use `/actuator/health/liveness` and `/actuator/health/readiness`.
+- The application reads `demo.greeting` and `demo.request-timeout-ms` via Spring Boot externalized configuration.
+- `DEMO_GREETING` and `DEMO_REQUEST_TIMEOUT_MS` map to those properties.
+- In the baseline example, the application is configured and tested to run without calling the Kubernetes API directly.
 
-Các thuộc tính health dùng trong ví dụ phù hợp với Spring Boot dòng `3.5.x`. Dự án phải chốt phiên bản Spring Boot, Spring Cloud và Spring Cloud Kubernetes tương thích, không suy từ phiên bản của công cụ manifest.
+Health properties in the example match the Spring Boot `3.5.x` line. Projects must pin compatible Spring Boot, Spring Cloud, and Spring Cloud Kubernetes versions rather than inferring them from manifest tool versions.
 
-Ví dụ cơ sở dùng ConfigMap qua `envFrom` và gọi dịch vụ qua DNS. Vì vậy Pod không cần ServiceAccount token hoặc quyền đọc ConfigMap bằng API. Nếu image đã chứa các integration bắt buộc gọi API, phải cấu hình chúng phù hợp trước; manifest không tự loại dependency khỏi image.
+The baseline example injects a ConfigMap via `envFrom` and calls services via DNS. Thus Pods do not need a ServiceAccount token or API permissions to read ConfigMaps. If the image already contains integrations that require API calls, configure them appropriately upfront; manifests do not strip dependencies out of an image.
 
-Các giá trị `REPLACE_WITH_VERIFIED_DIGEST` phải được thay bằng digest thật dạng `sha256:` theo sau bởi đủ 64 ký tự hex. Repository `registry.example.com` cũng phải được thay bằng registry thực. Namespace `training-dev` và `training-prod` cần được chuẩn bị trong cluster đích.
+Replace `REPLACE_WITH_VERIFIED_DIGEST` with an actual `sha256:` digest followed by 64 hex characters. Also replace `registry.example.com` with a real registry. The `training-dev` and `training-prod` namespaces must be prepared in the target cluster.
 
-## 5. Phương án A: Kustomize với base và overlay
+## 5. Approach A: Kustomize with base and overlays
 
-### 5.1. Cấu trúc thư mục thực hành
+### 5.1. Practice directory structure
 
 ```text
 deploy/
@@ -95,11 +95,11 @@ deploy/
       resources.yaml
 ```
 
-Base chứa cấu trúc ứng dụng dùng chung. Overlay mô tả khác biệt của môi trường, không sao chép lại toàn bộ Deployment.
+Base holds the shared application structure. Overlays describe environment differences without duplicating the entire Deployment.
 
-### 5.2. Deployment dùng chung
+### 5.2. Shared Deployment
 
-Nội dung `deploy/base/deployment.yaml`:
+Contents of `deploy/base/deployment.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -163,11 +163,11 @@ spec:
               memory: 1Gi
 ```
 
-`orders-image:placeholder` là tên đầu vào để overlay thay image; không dùng nguyên base này làm bản phát hành. Các giá trị tài nguyên và thời gian probe cần được đo lại theo ứng dụng thật.
+`orders-image:placeholder` is an input name for overlays to replace; do not deploy this base directly as a release. Resource values and probe timings must be measured against the real application.
 
-### 5.3. Service dùng chung
+### 5.3. Shared Service
 
-Nội dung `deploy/base/service.yaml`:
+Contents of `deploy/base/service.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -187,11 +187,11 @@ spec:
       targetPort: http
 ```
 
-Selector khớp nhãn trong Pod template. Nó không chứa môi trường hoặc version image; danh tính này được giữ ổn định trong mỗi namespace.
+The selector matches labels in the Pod template. It excludes environment or image version; this identity stays stable within each namespace.
 
-### 5.4. Kustomization của base
+### 5.4. Base kustomization
 
-Nội dung `deploy/base/kustomization.yaml`:
+Contents of `deploy/base/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -206,13 +206,13 @@ configMapGenerator:
       - DEMO_REQUEST_TIMEOUT_MS=2000
 ```
 
-Kustomize sinh ConfigMap từ các literal và mặc định thêm hậu tố hash theo nội dung. Tham chiếu `configMapRef.name` thuộc các trường được công cụ nhận biết sẽ được cập nhật sang tên đã sinh.
+Kustomize generates the ConfigMap from literals and appends a content-based hash suffix by default. Known `configMapRef.name` references recognized by the tool are updated to the generated name.
 
-Đây là trường hợp biến đổi có cấu trúc; đừng suy mọi chuỗi chứa `orders-config` ở bất kỳ đâu cũng được cập nhật. Xem [Kubernetes: Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+This is a structured transformation; do not assume every occurrence of the string `orders-config` anywhere gets updated. See [Kubernetes: Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
-### 5.5. Overlay dev
+### 5.5. Dev overlay
 
-Nội dung `deploy/overlays/dev/kustomization.yaml`:
+Contents of `deploy/overlays/dev/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -235,13 +235,13 @@ configMapGenerator:
       - DEMO_REQUEST_TIMEOUT_MS=3000
 ```
 
-`behavior: merge` có chủ đích cập nhật generator đã có ở base. Nếu tạo trùng tên mà không chọn hành vi phù hợp, quá trình build có thể báo lỗi thay vì tự hiểu phải ghi đè.
+`behavior: merge` intentionally updates the generator defined in base. Creating a duplicate name without choosing an explicit behavior can fail the build rather than silently overriding.
 
-`namespace` gán namespace vào tài nguyên liên quan; nó không tự tạo đối tượng Namespace.
+`namespace` sets the namespace on relevant resources; it does not create the Namespace object itself.
 
-### 5.6. Overlay production
+### 5.6. Production overlay
 
-Nội dung `deploy/overlays/prod/kustomization.yaml`:
+Contents of `deploy/overlays/prod/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -271,7 +271,7 @@ patches:
     path: resources.yaml
 ```
 
-Nội dung `deploy/overlays/prod/resources.yaml`:
+Contents of `deploy/overlays/prod/resources.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -292,13 +292,13 @@ spec:
               memory: 1536Mi
 ```
 
-Patch nhắm đúng Deployment và container `orders`. Với tài nguyên Kubernetes chuẩn này, cách merge theo cấu trúc giúp giữ lại image, probe và các trường không cần đổi. Không suy mọi danh sách trong mọi CRD đều có cùng quy tắc merge.
+The patch targets the Deployment and container `orders` precisely. For this standard Kubernetes resource, strategic/structural merge keeps the image, probes, and unchanged fields intact. Do not assume every list in every CRD follows the same merge rules.
 
-Digest production phải là digest đã được chấp nhận để promote. Khi dev đang thử một release mới còn production giữ release cũ, hai overlay có thể tạm thời khác digest một cách có chủ đích.
+The production digest must be an approved promotion digest. While dev tests a new release and production keeps the older release, the two overlays may intentionally differ in digest temporarily.
 
-### 5.7. Render và kiểm tra
+### 5.7. Rendering and verification
 
-Tại thư mục chứa `deploy`:
+From the directory containing `deploy`:
 
 ```shell
 kubectl kustomize deploy/overlays/dev
@@ -307,43 +307,43 @@ kubectl apply --dry-run=server -k deploy/overlays/dev
 kubectl diff -k deploy/overlays/prod
 ```
 
-Kiểm tra đầu ra trước khi triển khai:
+Check the output before deploying:
 
-- Đúng namespace và image digest.
-- Deployment và Service vẫn khớp selector.
-- Đúng replica, resources và các path probe.
-- ConfigMap có dữ liệu mong đợi, còn `configMapRef` trỏ đúng tên có hash.
-- Không xuất hiện ServiceAccount token hoặc RBAC ngoài nhu cầu của ví dụ.
+- Right namespace and image digest.
+- Deployment and Service selectors still match.
+- Right replicas, resources, and probe paths.
+- ConfigMap has expected data, and `configMapRef` points to the hashed name.
+- No ServiceAccount token or RBAC appears beyond what the example needs.
 
-Sau khi chọn đúng context và namespace thực hành, lệnh triển khai là:
+Once you select the right practice context and namespace, the deploy command is:
 
 ```shell
 kubectl apply -k deploy/overlays/dev
 kubectl -n training-dev rollout status deployment/orders-service
 ```
 
-Kustomize tích hợp trong kubectl có thể khác phiên bản bản standalone. CI cần chốt công cụ sử dụng; đừng render bằng một bản khác rồi mặc nhiên coi đầu ra giống nhau.
+The Kustomize built into `kubectl` may differ in version from standalone `kustomize`. CI should pin the tool used; do not render with one version and assume another produces identical output.
 
-## 6. Hậu tố hash của ConfigMap có tác dụng gì?
+## 6. What does the ConfigMap hash suffix do?
 
-Giả sử ConfigMap thay từ `orders-config-OLD_HASH` thành `orders-config-NEW_HASH`. Kustomize cập nhật tên trong `envFrom` của Pod template. Khi Deployment nhận template mới, nó có cơ sở tạo rollout; Pod mới đọc các biến môi trường mới.
+Suppose the ConfigMap changes from `orders-config-OLD_HASH` to `orders-config-NEW_HASH`. Kustomize updates the name in the Pod template's `envFrom`. When the Deployment sees a new template, it triggers a rollout; new Pods read the new environment variables.
 
-Điều đó khác với việc sửa nội dung của một ConfigMap tên ổn định trong khi Pod template không đổi.
+That differs from editing the contents of a stably named ConfigMap while the Pod template stays unchanged.
 
-| Cách đưa cấu hình vào | Khi dữ liệu nguồn đổi | Điều cần làm rõ |
+| How config is supplied | When source data changes | What to clarify |
 | --- | --- | --- |
-| ConfigMap có hash, tên tham chiếu trong Pod template đổi | Deployment nhận template mới khi apply | Theo dõi rollout và readiness |
-| ConfigMap tên ổn định qua `envFrom` | Tiến trình đang chạy giữ biến môi trường cũ | Cần Pod mới để nhận giá trị mới |
-| ConfigMap mount thành file | File có thể được cập nhật theo cơ chế Kubernetes | Ứng dụng có đọc lại và áp dụng không? |
-| Spring Cloud Kubernetes đọc qua API | Phụ thuộc nguồn cấu hình, phiên bản và cơ chế reload | Cần quyền API và chiến lược refresh hoặc restart phù hợp |
+| Hashed ConfigMap; reference name in Pod template changes | Deployment gets a new template on apply | Monitor rollout and readiness |
+| Stably named ConfigMap via `envFrom` | Running process keeps old environment variables | Needs new Pods to pick up new values |
+| ConfigMap mounted as files | Files may update via Kubernetes sync | Does the app re-read and apply them? |
+| Spring Cloud Kubernetes reading via API | Depends on config source, version, and reload mechanism | Needs API permissions and appropriate refresh or restart strategy |
 
-Không bật `disableNameSuffixHash: true` chỉ để rút ngắn tên mà bỏ qua cơ chế đưa cấu hình mới vào tiến trình. Nếu chọn tên ổn định vì yêu cầu đọc qua API hoặc Watcher, phải thiết kế chiến lược cập nhật tương ứng.
+Do not set `disableNameSuffixHash: true` just to shorten names while ignoring how new configuration reaches the process. If you choose stable names for API reading or Watcher requirements, design the corresponding update strategy.
 
-Khi dùng hash, ConfigMap cũ có thể còn tồn tại sau `kubectl apply -k`. Cần chính sách thu hồi theo công cụ triển khai và khoảng rollback; xóa ConfigMap cũ quá sớm có thể làm một bản Pod template cũ không còn khởi động được. Không áp dụng prune rộng mà chưa xác định quyền sở hữu tài nguyên.
+When using hashes, old ConfigMaps may remain after `kubectl apply -k`. You need a cleanup policy aligned with your deployment tool and rollback window; deleting old ConfigMaps too soon can prevent an older Pod template revision from starting. Do not apply broad pruning without establishing resource ownership.
 
-## 7. Phương án B: Helm với chart và values
+## 7. Approach B: Helm with chart and values
 
-### 7.1. Cấu trúc thư mục thực hành
+### 7.1. Practice directory structure
 
 ```text
 chart/
@@ -358,24 +358,24 @@ environments/
   values-prod.yaml
 ```
 
-Ví dụ CLI dưới đây dùng cách gọi của Helm 3. Khi dùng major khác, cần đối chiếu các tùy chọn quản lý release của phiên bản đó. `apiVersion: v2` trong Chart.yaml là phiên bản định dạng chart, không phải Helm CLI 2 hay phiên bản Kubernetes API của Deployment.
+The CLI examples below use Helm 3 invocations. When using another major version, verify the release management flags of that version. `apiVersion: v2` in `Chart.yaml` is the chart format version, not Helm CLI 2 or the Deployment's Kubernetes API version.
 
-Nội dung `chart/Chart.yaml`:
+Contents of `chart/Chart.yaml`:
 
 ```yaml
 apiVersion: v2
 name: orders
-description: Trien khai orders-service theo moi truong
+description: Environment-specific deployment for orders-service
 type: application
 version: 0.1.0
 appVersion: "1.0.0"
 ```
 
-`version` định danh gói chart. `appVersion` là metadata về ứng dụng; nó không tự chọn image nếu template không dùng nó. Image digest vẫn được khai báo rõ trong values.
+`version` identifies the chart package. `appVersion` is metadata about the application; it does not select an image unless templates reference it. The image digest is still declared explicitly in values.
 
-### 7.2. Values mặc định
+### 7.2. Default values
 
-Nội dung `chart/values.yaml`:
+Contents of `chart/values.yaml`:
 
 ```yaml
 replicaCount: 1
@@ -399,11 +399,11 @@ resources:
     memory: 1Gi
 ```
 
-Giữ toàn bộ image reference thành một giá trị giúp tránh kết hợp nhầm repository, tag và digest từ các nguồn ghi đè khác nhau. Giá trị placeholder phải được thay trước khi phát hành.
+Keeping the entire image reference as a single value avoids accidentally mixing repository, tag, and digest across override sources. Placeholder values must be replaced before release.
 
-### 7.3. Template ConfigMap
+### 7.3. ConfigMap template
 
-Nội dung `chart/templates/configmap.yaml`:
+Contents of `chart/templates/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -416,11 +416,11 @@ data:
   DEMO_REQUEST_TIMEOUT_MS: {{ .Values.config.requestTimeoutMs | quote }}
 ```
 
-Trong phương án Helm, ConfigMap giữ tên theo release. Các giá trị trong `data` phải là chuỗi, nên template dùng `quote`, kể cả timeout có ý nghĩa là một con số.
+In the Helm approach, the ConfigMap is named after the release. Values in `data` must be strings, so the template uses `quote`, even though the timeout represents a number.
 
-### 7.4. Template Deployment
+### 7.4. Deployment template
 
-Nội dung `chart/templates/deployment.yaml`:
+Contents of `chart/templates/deployment.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -482,19 +482,19 @@ spec:
 {{ toYaml .Values.resources | indent 12 }}
 ```
 
-Giải thích các điểm quan trọng:
+Key details explained:
 
-- Release name được dùng nhất quán cho Deployment, ConfigMap, Service và tên ứng dụng.
-- Chart name và release name tạo cặp selector ổn định; không đưa chart version hoặc image version vào selector quản lý.
-- `required` chỉ bắt giá trị rỗng, không xác minh registry có image đó hoặc digest hợp lệ.
-- `checksum/config` nằm trong Pod template. Khi nội dung ConfigMap đã render đổi, checksum đổi và Deployment có template mới để rollout.
-- `resources` được chuyển thành YAML với đúng mức thụt lề. Chỉ một lỗi whitespace trong template cũng có thể làm đầu ra sai.
+- The release name is used consistently for the Deployment, ConfigMap, Service, and application name.
+- Chart name and release name form a stable selector pair; do not include chart version or image version in the management selector.
+- `required` only catches empty values; it does not verify that the registry holds that image or that the digest is valid.
+- `checksum/config` sits in the Pod template. When the rendered ConfigMap content changes, the checksum changes and the Deployment gets a new template to roll out.
+- `resources` is converted to YAML with exact indentation. Even a single whitespace error in a template can break the rendered output.
 
-Checksum không phải cơ chế refresh trực tiếp trong JVM. Nó cũng không tự phát hiện một Secret bên ngoài chart vừa được đổi nội dung. Xem [Helm: Chart Development Tips and Tricks](https://helm.sh/docs/v3/howto/charts_tips_and_tricks/).
+A checksum is not a direct refresh mechanism inside the JVM. Nor does it automatically detect an external Secret outside the chart whose content changed. See [Helm: Chart Development Tips and Tricks](https://helm.sh/docs/v3/howto/charts_tips_and_tricks/).
 
-### 7.5. Template Service
+### 7.5. Service template
 
-Nội dung `chart/templates/service.yaml`:
+Contents of `chart/templates/service.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -515,13 +515,13 @@ spec:
       targetPort: http
 ```
 
-`port` và `replicas` cần là số trong manifest đầu ra; các giá trị của biến môi trường cần là chuỗi. Không thêm `quote` cho mọi thứ chỉ để template render được.
+`port` and `replicas` must be numbers in the rendered manifest; environment variable values must be strings. Do not add `quote` to everything just to make templates render.
 
-Nếu đổi tên chart trong một release đã tồn tại, selector sử dụng `.Chart.Name` cũng có thể đổi. Vì Deployment selector có ràng buộc bất biến, phải xem đây là thay đổi danh tính cần kế hoạch riêng, không phải đổi nhãn trang trí thông thường.
+If you rename the chart in an existing release, selectors using `.Chart.Name` can change too. Because Deployment selectors are immutable, treat this as a planned identity change rather than a routine cosmetic label edit.
 
-### 7.6. Values dev và production
+### 7.6. Dev and production values
 
-Nội dung `environments/values-dev.yaml`:
+Contents of `environments/values-dev.yaml`:
 
 ```yaml
 replicaCount: 1
@@ -530,7 +530,7 @@ config:
   requestTimeoutMs: 3000
 ```
 
-Nội dung `environments/values-prod.yaml`:
+Contents of `environments/values-prod.yaml`:
 
 ```yaml
 replicaCount: 3
@@ -546,30 +546,30 @@ resources:
     memory: 1536Mi
 ```
 
-Trong ví dụ này, image được giữ ở cấu hình phát hành chung của chart, nên hai môi trường dùng cùng image reference. Với pipeline promote độc lập, có thể tách image reference thành một values phát hành được quản lý riêng và truyền rõ thứ tự các file.
+In this example, the image stays in the chart's shared release configuration, so both environments share the same image reference. With independent promotion pipelines, you can split image reference into a separately managed release values file and pass files in explicit order.
 
-Không cần đặt namespace trong values chỉ để lặp lại tham số `--namespace`. Template đang dùng `.Release.Namespace`, giúp có một nguồn xác định đích triển khai.
+There is no need to put namespace in values just to repeat the `--namespace` flag. The templates use `.Release.Namespace`, keeping a single source of truth for the deployment target.
 
-### 7.7. Thứ tự ghi đè phải có thể giải thích
+### 7.7. Override order must be explainable
 
-Với cách gọi thông thường của ví dụ:
+With the standard invocation in the example:
 
 ```text
-values mặc định của chart
-    -> file -f thứ nhất
-    -> file -f thứ hai nếu có
-    -> tham số --set liên quan
+chart default values
+    -> first -f file
+    -> second -f file if present
+    -> relevant --set flags
 ```
 
-Nguồn phía sau có ưu tiên cao hơn cho giá trị cùng key. Map được hợp nhất theo cấu trúc, trong khi không nên giả định list được nối tự động. Ví dụ một file ghi đè `extraEnv` dạng list có thể thay toàn bộ list trước đó.
+Later sources take higher precedence for matching keys. Maps are merged structurally, whereas lists should not be assumed to append automatically. For example, a file overriding a list like `extraEnv` can replace the entire previous list.
 
-Một key có trong values nhưng không được template sử dụng sẽ không thay đổi tài nguyên. Chẳng hạn, thêm `discovery.enabled: true` vào một file không tự cài starter hoặc cấp quyền API. Xem [Helm: Values Files](https://helm.sh/docs/v3/chart_template_guide/values_files/).
+A key present in values but unused by templates does not alter any resource. For instance, adding `discovery.enabled: true` to a file does not automatically install starters or grant API permissions. See [Helm: Values Files](https://helm.sh/docs/v3/chart_template_guide/values_files/).
 
-Khi giao chart cho nhiều nhóm sử dụng, bổ sung `values.schema.json` để ràng buộc kiểu dữ liệu, miền giá trị và các trường bắt buộc. Schema của chart kiểm tra dữ liệu values; nó không thay thế việc kiểm tra manifest với Kubernetes API. Xem [Helm: Charts và Schema Files](https://helm.sh/docs/topics/charts/).
+When sharing charts across teams, add `values.schema.json` to enforce data types, value ranges, and required fields. A chart schema validates values data; it does not replace validating manifests against the Kubernetes API. See [Helm: Charts and Schema Files](https://helm.sh/docs/topics/charts/).
 
-### 7.8. Render, lint và triển khai
+### 7.8. Render, lint, and deploy
 
-Kiểm tra từng môi trường:
+Validate each environment:
 
 ```shell
 helm lint ./chart -f environments/values-dev.yaml
@@ -578,81 +578,81 @@ helm template orders-service ./chart --namespace training-dev -f environments/va
 helm template orders-service ./chart --namespace training-prod -f environments/values-prod.yaml
 ```
 
-Có thể đưa manifest đã render qua server dry-run:
+You can pipe rendered manifests through server dry-run:
 
 ```shell
 helm template orders-service ./chart --namespace training-dev -f environments/values-dev.yaml | kubectl apply --dry-run=server -f -
 ```
 
-Lệnh pipeline trên dùng context của kubectl. Nếu cấu hình Helm và kubectl nhắm các context khác nhau, kết quả kiểm tra không đại diện cho đích phát hành.
+The pipeline command above uses kubectl's context. If Helm and kubectl point to different contexts, the validation result does not represent the release target.
 
-Khi triển khai bằng Helm vào namespace đã chuẩn bị:
+When deploying with Helm into a prepared namespace:
 
 ```shell
 helm upgrade --install orders-service ./chart --namespace training-dev -f environments/values-dev.yaml --wait --timeout 5m
 helm status orders-service --namespace training-dev
 ```
 
-`--wait` giúp chờ điều kiện tài nguyên mà Helm kiểm tra; nó không tự kiểm thử nghiệp vụ hoặc xác nhận mọi giá trị cấu hình đã được bean ứng dụng sử dụng đúng.
+`--wait` waits for the resource conditions Helm checks; it does not run business tests or verify that application beans use every config value properly.
 
-Nếu cần xem một lần upgrade mô phỏng với Helm 3:
+If you need to simulate an upgrade with Helm 3:
 
 ```shell
 helm upgrade --install orders-service ./chart --namespace training-prod -f environments/values-prod.yaml --dry-run=server --hide-secret
 ```
 
-Dry-run vẫn có thể in dữ liệu cấu hình nhạy cảm ở các vị trí khác; `--hide-secret` không phải cơ chế che mọi bí mật tùy ý trong manifest. Cần quản lý log và đầu vào render theo dữ liệu thực sự chứa. Xem [Helm 3: helm upgrade](https://helm.sh/docs/v3/helm/helm_upgrade/).
+Dry-run may still print sensitive config data in other locations; `--hide-secret` does not mask arbitrary secrets across manifests. Manage logs and render inputs according to the data they actually contain. See [Helm 3: helm upgrade](https://helm.sh/docs/v3/helm/helm_upgrade/).
 
-## 8. Những liên kết Spring Cloud Kubernetes phải giữ đúng
+## 8. Spring Cloud Kubernetes links that must stay intact
 
-### 8.1. Tên Service và tên ứng dụng
+### 8.1. Service name and application name
 
-Nếu dùng `namePrefix` hoặc release name để đổi tên Service, cần xem các thành phần khác đang dùng tên đó:
+If you use `namePrefix` or release name to rename a Service, check other components relying on that name:
 
-- Client gọi DNS hoặc tên dịch vụ trong DiscoveryClient.
-- `spring.application.name` khi thành phần cần xác định local service instance.
-- Tên nguồn ConfigMap được quy ước theo ứng dụng.
-- Annotation hoặc cấu hình đích của Configuration Watcher.
+- Clients calling DNS or service names in DiscoveryClient.
+- `spring.application.name` when components need to identify the local service instance.
+- ConfigMap source names chosen by convention around the application.
+- Annotations or target configuration of Configuration Watcher.
 
-Kustomize không tự thay mọi chuỗi bên trong dữ liệu `application.yaml`, còn Helm chỉ thay những vị trí thực sự được template hóa. Một Service đã đổi tên không có nghĩa tất cả chuỗi tham chiếu trong ứng dụng cũng đổi theo.
+Kustomize does not automatically replace strings inside `application.yaml` payloads, and Helm only substitutes locations that are actually templated. A renamed Service does not mean all reference strings inside the application changed with it.
 
-Ví dụ Kustomize giữ cùng tên `orders-service` ở hai namespace để giảm số liên kết cần đổi. Ví dụ Helm dùng release name `orders-service` nhất quán trong từng namespace.
+The Kustomize example keeps the same name `orders-service` in both namespaces to minimize links that need updating. The Helm example uses release name `orders-service` consistently across namespaces.
 
-### 8.2. ConfigMap qua env hoặc volume khác với đọc qua API
+### 8.2. ConfigMap via env or volume differs from reading via API
 
-Hai phương án ở bài dùng Kubernetes đưa ConfigMap vào biến môi trường. JVM không cần gọi API để làm việc đó.
+Both approaches in this lesson rely on Kubernetes injecting the ConfigMap into environment variables. The JVM does not need to call the API to do so.
 
-Nếu chuyển sang Spring Cloud Kubernetes Config đọc qua API, cần khai báo hoặc quy ước đúng tên nguồn. Tên ConfigMap có hậu tố hash của Kustomize không mặc nhiên khớp tên mà ứng dụng tìm qua `spring.cloud.kubernetes.config.name` hoặc `config.sources`.
+If switching to Spring Cloud Kubernetes Config reading via the API, declare or agree on the exact source name. A Kustomize ConfigMap name with a hash suffix does not automatically match the name the application searches for via `spring.cloud.kubernetes.config.name` or `config.sources`.
 
-Có thể chọn tên ổn định và chiến lược refresh phù hợp, hoặc truyền tham chiếu đã biến đổi bằng một cơ chế rõ ràng. Không dựa vào việc `configMapRef` được sửa đúng để kết luận chuỗi tên bên trong cấu hình Spring cũng đã được sửa. Xem [Spring Cloud Kubernetes: ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+You can choose stable names with a suitable refresh strategy, or pass transformed references via an explicit mechanism. Do not rely on `configMapRef` being updated to assume name strings inside Spring configuration were updated too. See [Spring Cloud Kubernetes: ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-### 8.3. Bật tính năng phải đi cùng danh tính và quyền
+### 8.3. Enabling features must come with identity and permissions
 
-Khi một môi trường thực sự cần DiscoveryClient gọi Kubernetes API hoặc đọc nguồn cấu hình qua API, bổ sung đồng bộ:
+When an environment genuinely needs DiscoveryClient calling the Kubernetes API or reading config sources via the API, add in sync:
 
-1. Dependency và cấu hình tính năng trong ứng dụng.
-2. ServiceAccount riêng cho workload.
-3. Cấu hình nhận token hoặc danh tính phù hợp với client.
-4. Role và RoleBinding trong phạm vi tài nguyên, namespace cần dùng.
-5. Kiểm chứng request API bằng đúng danh tính của ứng dụng.
+1. Dependencies and feature configuration in the application.
+2. A dedicated ServiceAccount for the workload.
+3. Token or identity configuration suitable for the client.
+4. Role and RoleBinding scoped to the needed resources and namespaces.
+5. API request verification using the application's exact identity.
 
-Ví dụ cơ sở đặt `automountServiceAccountToken: false` và chưa tạo các tài nguyên RBAC này. Chỉ đổi boolean đó sang `true` chưa làm một tính năng hoạt động; cấp quyền cho default ServiceAccount của cả namespace cũng không phải cách thay thế thiết kế danh tính riêng.
+The baseline example sets `automountServiceAccountToken: false` and creates no RBAC resources. Flipping that boolean to `true` alone does not make a feature work; granting permissions to a namespace's `default` ServiceAccount is also no substitute for dedicated identity design.
 
-Nếu tạo RoleBinding, kiểm tra namespace của RoleBinding và namespace của subject ServiceAccount sau render. Quyền của bên deploy manifest khác với quyền runtime của Pod.
+If creating a RoleBinding, verify both the RoleBinding's namespace and the subject ServiceAccount's namespace after rendering. Deployer permissions differ from Pod runtime permissions.
 
-### 8.4. Configuration Watcher là một lựa chọn cập nhật riêng
+### 8.4. Configuration Watcher is a separate update option
 
-ConfigMap thay tên theo hash để rollout và Watcher gọi refresh vào instance là hai chiến lược có hành vi khác nhau.
+Renaming a ConfigMap by hash to trigger a rollout and Watcher calling refresh on instances are two strategies with different behaviors.
 
-Nếu dùng Watcher, cần kiểm tra nhãn cấu hình được theo dõi, namespace, RBAC, cách tìm instance, cổng quản trị và quyền gọi endpoint refresh. Đổi một key values tên `watcherEnabled` không tự thiết lập những liên kết đó.
+If using Watcher, verify watched config labels, namespaces, RBAC, instance discovery, management port, and permission to call refresh endpoints. Changing a values key named `watcherEnabled` does not wire up those links automatically.
 
-Ví dụ cơ sở không triển khai Watcher vì đã chọn nạp biến môi trường lúc Pod khởi động và rollout khi cấu hình thay đổi. Khi có nhu cầu refresh tại chỗ, cần kiểm chứng cả loại bean và nguồn cấu hình hỗ trợ, không chỉ sự kiện ConfigMap đã đổi. Xem [Spring Cloud Kubernetes: Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+The baseline example does not deploy Watcher because it loads env vars at Pod startup and rolls out when configuration changes. When in-place refresh is required, verify both bean types and supported config sources, not just ConfigMap change events. See [Spring Cloud Kubernetes: Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-## 9. Quản lý Secret theo môi trường
+## 9. Managing Secrets across environments
 
-Không đưa mật khẩu production vào `values-prod.yaml` hoặc literal của `secretGenerator` trong Git thông thường. Base64 trong manifest Secret không phải mã hóa.
+Do not put production passwords in `values-prod.yaml` or `secretGenerator` literals inside regular Git repositories. Base64 in Secret manifests is not encryption.
 
-Một cách tổ chức phù hợp là để hệ quản lý bí mật tạo Secret ở từng namespace, còn manifest ứng dụng chỉ tham chiếu tên và key. Ví dụ trường env trong container:
+A sound structure lets a secrets management system create Secrets per namespace, while application manifests reference only the name and key. Example container env entry:
 
 ```yaml
 env:
@@ -663,125 +663,125 @@ env:
         key: password
 ```
 
-Secret `orders-db` có thể tồn tại ở cả dev và production với nội dung khác nhau. Trong cấu trúc khác, tên Secret có thể là tham số môi trường; phải xác nhận nó nằm cùng namespace với Pod cần tham chiếu.
+The `orders-db` Secret can exist in both dev and production with different contents. In another setup, the Secret name may be an environment parameter; confirm it resides in the same namespace as the referencing Pod.
 
-Nếu đưa bí mật trực tiếp vào values rồi render thành Secret, chúng có thể xuất hiện trong đầu vào CI, output render hoặc dữ liệu release Helm. `quote`, `b64enc` và hậu tố hash không làm thông tin đó biến thành dữ liệu an toàn để công khai.
+If secrets are placed directly into values and rendered into Secrets, they can leak into CI inputs, render outputs, or Helm release data. `quote`, `b64enc`, and hash suffixes do not make that information safe to expose.
 
-Secret ngoài chart đổi nội dung cũng không làm checksum của ConfigMap trong ví dụ thay đổi. Với secret qua biến môi trường, cần cơ chế đưa Pod mới vào hoạt động hoặc chiến lược xoay vòng đã được kiểm chứng. Xem [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+An external Secret outside the chart changing content also does not alter the ConfigMap checksum in the example. For secrets passed as environment variables, you need a verified mechanism to roll out new Pods or a proven rotation strategy. See [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-## 10. Render thành công chưa đủ để phát hành
+## 10. Successful rendering is not enough to release
 
-Có thể chia quy trình thành các lớp:
+The workflow can be divided into layers:
 
 ```mermaid
 flowchart LR
-    A[Base hoặc chart và đầu vào đã chốt] --> B[Render từng môi trường]
-    B --> C[Đọc diff và kiểm tra liên kết]
-    C --> D[Kiểm tra Kubernetes API]
-    D --> E[Triển khai bởi bên sở hữu tài nguyên]
-    E --> F[Rollout và readiness]
-    F --> G[Smoke test và tính năng Spring cần dùng]
+    A[Base or chart and locked inputs] --> B[Render each environment]
+    B --> C[Review diff and verify links]
+    C --> D[Validate against Kubernetes API]
+    D --> E[Deploy by resource owner]
+    E --> F[Rollout and readiness]
+    F --> G[Smoke test and needed Spring features]
 ```
 
-| Lớp kiểm chứng | Phát hiện được ví dụ nào? | Điều chưa bảo đảm |
+| Verification layer | Example issues caught | What is not yet guaranteed |
 | --- | --- | --- |
-| Render | Patch không tìm đúng đích hoặc template sai cú pháp | Tài nguyên chạy được |
-| Lint hoặc schema values | Thiếu giá trị, sai kiểu theo ràng buộc của chart | Mọi trường Kubernetes hợp lệ |
-| Server dry-run | API không chấp nhận tài nguyên hoặc policy liên quan từ chối | Image pull, endpoint hoặc nghiệp vụ hoạt động |
-| Diff | Selector, quyền hoặc image đổi ngoài ý định | Bản cập nhật chắc chắn an toàn khi chạy |
-| Rollout và readiness | Pod mới không khởi động hoặc chưa sẵn sàng | Client nhận đúng kết quả nghiệp vụ |
-| Smoke test | Đường gọi quan trọng và cấu hình thực sự được dùng | Mọi tình huống tải và lỗi đều đã được kiểm thử |
+| Render | Patch fails to match target or template syntax error | That resources can run |
+| Lint or values schema | Missing values or wrong types per chart constraints | That all Kubernetes fields are valid |
+| Server dry-run | API rejects resources or admission policy denies | That image pulls, endpoints, or business logic work |
+| Diff | Unintended changes to selector, permissions, or image | That the update is definitely safe at runtime |
+| Rollout and readiness | New Pods fail to start or stay unready | That clients receive accurate business results |
+| Smoke test | Critical call paths and config are actually used | That every load and failure case has been tested |
 
-Với manifest đầu ra của cả hai phương án, kiểm tra ít nhất:
+On rendered manifests from either approach, check at minimum:
 
-- Service selector khớp Pod template trong đúng namespace.
-- Named targetPort và các probe trỏ đúng listener.
-- Không đổi selector bất biến của Deployment do một label môi trường hoặc version.
-- Replica, resources và image reference đúng với đầu vào đã chốt.
-- Tên ConfigMap, Secret và ServiceAccount được tham chiếu tồn tại hoặc sẽ được tạo bởi bên được xác định.
-- Không mở toàn namespace discovery hoặc tăng RBAC ngoài nhu cầu.
-- Dev và production không vô tình trỏ chung hệ thống dữ liệu hoặc nguồn bí mật.
+- Service selector matches Pod template in the right namespace.
+- Named `targetPort` and probes point to the right listener.
+- Immutable Deployment selector did not change due to an environment or version label.
+- Replicas, resources, and image reference match locked inputs.
+- Referenced ConfigMap, Secret, and ServiceAccount names exist or will be created by a designated owner.
+- Cluster-wide namespace discovery or excess RBAC is not opened unnecessarily.
+- Dev and production do not accidentally point to the same database or secret source.
 
-Nếu có HPA quản lý replica, tránh để nhiều bên liên tục ghi đè cùng trường `replicas`. Giao diện overlay hoặc chart phải thể hiện rõ bên nào sở hữu quy mô workload.
+If HPA manages replicas, avoid having multiple actors repeatedly overwrite `spec.replicas`. The overlay or chart interface must make clear who owns workload scale.
 
-## 11. Quyền sở hữu tài nguyên và rollback
+## 11. Resource ownership and rollback
 
-### 11.1. Chọn một bên quản lý trạng thái mong muốn
+### 11.1. Pick one owner for desired state
 
-Nếu Deployment được một Helm release quản lý, không dùng `kubectl apply -k` để cập nhật cùng Deployment đó bằng một định nghĩa khác. Nếu dùng GitOps, thay đổi cần đi qua nguồn trạng thái mà bộ điều khiển theo dõi.
+If a Deployment is managed by a Helm release, do not run `kubectl apply -k` to update that same Deployment with a different definition. If using GitOps, changes must flow through the state source watched by the controller.
 
-`helm template` chỉ render chart; nếu lấy output rồi apply bằng kubectl, thao tác đó không tự tạo một Helm release để dùng lịch sử hoặc rollback Helm sau này. Dùng chart làm renderer và dùng Helm quản lý release là hai cách vận hành khác nhau.
+`helm template` only renders the chart; applying its output with `kubectl` does not create a Helm release for future Helm history or rollbacks. Using a chart as a renderer and using Helm for release management are two different operating models.
 
-### 11.2. Rollback phải gồm cả artifact và cấu hình cần thiết
+### 11.2. Rollback must include both artifacts and required configuration
 
-Với Kustomize, thường quay lại commit hoặc bộ đầu vào được chấp nhận, render lại và triển khai theo quy trình sở hữu. Công cụ không tự tạo lịch sử release giống Helm.
+With Kustomize, you typically revert to an approved commit or input set, re-render, and deploy through the owning workflow. The tool does not maintain release history like Helm.
 
-Với Helm release, có thể xem lịch sử rồi chọn revision:
+With a Helm release, you can inspect history and pick a revision:
 
 ```shell
 helm history orders-service --namespace training-dev
 helm rollback orders-service REVISION --namespace training-dev --wait --timeout 5m
 ```
 
-Thay `REVISION` bằng revision thực đã kiểm tra. Chart version, release revision và image digest là ba định danh khác nhau.
+Replace `REVISION` with an inspected revision number. Chart version, release revision, and image digest are three distinct identifiers.
 
-Rollback không tự đảo dữ liệu database, thay đổi ở hệ thống ngoài hoặc Secret được một bên khác quản lý. `kubectl rollout undo` cũng không khôi phục toàn bộ Service, RBAC và mọi ConfigMap của một đợt phát hành. Cần giữ bộ đầu vào phát hành và phụ thuộc cần thiết theo khoảng rollback đã chọn.
+Rollback does not automatically revert database data, external system changes, or externally managed Secrets. `kubectl rollout undo` also does not restore the entire Service, RBAC, and every ConfigMap from a release. Retain release inputs and required dependencies for the chosen rollback window.
 
-### 11.3. Lưu bằng chứng phát hành
+### 11.3. Record release evidence
 
-Một bản phát hành có thể được mô tả bằng:
+A release can be described by:
 
 ```text
-commit mã nguồn ứng dụng
+application source commit
 + image digest
-+ commit manifest hoặc chart version
-+ đầu vào môi trường và thứ tự ghi đè
-+ phiên bản công cụ render
-+ đích cluster/namespace
-+ kết quả rollout và kiểm tra nghiệp vụ
++ manifest commit or chart version
++ environment inputs and override order
++ render tool version
++ target cluster/namespace
++ rollout and business check results
 ```
 
-Không đưa nội dung bí mật vào bản ghi này. Lưu định danh hoặc phiên bản của nguồn bí mật theo cơ chế môi trường cho phép.
+Do not include secret contents in this record. Record identifiers or versions of secret sources as permitted by environment policies.
 
-## 12. Lỗi thường gặp và hướng điều tra
+## 12. Common errors and investigation guide
 
-| Hiện tượng | Điểm cần kiểm tra | Cách xử lý theo nguyên nhân |
+| Symptom | What to inspect | Cause-based fix |
 | --- | --- | --- |
-| Sửa overlay nhưng output không đổi | Đúng đường overlay chưa, patch có nhắm đúng kind/name/container không? | Render đúng đích và sửa selector của patch |
-| Service mất backend sau khi thêm label môi trường | Transformer hoặc template đã đổi selector ra sao? | Đối chiếu selector với nhãn Pod trong output |
-| App vẫn dùng timeout cũ | Nguồn thực là env, file hay API; Pod đã thay chưa? | Kiểm tra chiến lược nạp và rollout/refresh |
-| ConfigMap đã có nhưng Spring không tìm được qua API | Tên có hash, namespace và tên nguồn Spring | Thống nhất cơ chế đặt tên và tham chiếu |
-| Helm nhận key nhưng tài nguyên không đổi | Template có sử dụng key không? | Sửa giao diện chart hoặc bỏ tham số gây hiểu nhầm |
-| Values đúng ở dev nhưng sai ở prod | Thứ tự các file và tham số dòng lệnh | Ghi rõ bộ đầu vào cuối cùng được render |
-| API từ chối replicas hoặc env.value | Sai kiểu số/chuỗi hoặc thụt lề | Đọc YAML đã render, không chỉ template |
-| Discovery trả `403` sau khi đổi môi trường | ServiceAccount, token, RoleBinding và namespace | Sửa quyền runtime theo nhu cầu thực |
-| Rollback image xong app vẫn lỗi cấu hình | ConfigMap/Secret cũ còn không, cấu hình có tương thích không? | Khôi phục bộ phát hành cần thiết, không chỉ image |
-| Helm upgrade và GitOps liên tục ghi đè nhau | Có nhiều bên sở hữu cùng tài nguyên | Thống nhất nguồn trạng thái mong muốn |
-| Prod dùng image khác dù cùng tag | Tag có bị đổi nội dung không? | So sánh và promote theo digest đã chấp nhận |
+| Edited overlay yet output unchanged | Right overlay path? Does patch target right kind/name/container? | Render the right target and fix patch selector |
+| Service loses backends after adding env label | How did transformer or template alter selector? | Compare selector against Pod labels in rendered output |
+| App still uses old timeout | Is actual source env, file, or API; were Pods replaced? | Verify loading strategy and rollout/refresh |
+| ConfigMap exists yet Spring fails via API | Hashed name, namespace, and Spring source name | Unify naming and referencing mechanism |
+| Helm accepts key yet resources unchanged | Do templates actually use the key? | Fix chart interface or remove misleading parameter |
+| Values right in dev yet wrong in prod | File order and CLI flags | Explicitly record the final rendered input set |
+| API rejects replicas or `env.value` | Wrong number/string type or indentation | Read rendered YAML, not only templates |
+| Discovery returns `403` after env switch | ServiceAccount, token, RoleBinding, and namespace | Fix runtime permissions per real requirements |
+| Rolled back image yet app still has config error | Do old ConfigMap/Secret still exist; is config compatible? | Restore the full required release set, not just the image |
+| Helm upgrade and GitOps overwrite each other | Multiple owners managing the same resource | Unify on one desired-state owner |
+| Prod runs different image despite same tag | Was the tag overwritten? | Compare and promote by approved digest |
 
-Nếu kiểm tra manifest thấy đúng nhưng Pod vẫn không hoạt động, chuyển sang log, events, readiness, EndpointSlice và request từ client thật. Không tiếp tục thêm patch để chữa một vấn đề thực tế nằm ở ứng dụng hoặc hệ thống phụ thuộc.
+If manifest checks pass yet Pods still fail, move on to logs, events, readiness, EndpointSlices, and requests from a real client. Do not keep piling on patches to fix an issue that actually lives in the application or a dependent system.
 
-## 13. Thực hành và tự đánh giá
+## 13. Practice and self-assessment
 
-Chọn **một** phương án, chuẩn bị namespace thử nghiệm và thay mọi placeholder:
+Choose **one** approach, prepare test namespaces, and replace all placeholders:
 
-1. Render dev và production; lập danh sách các khác biệt đúng theo bảng ở phần 2.
-2. Xác nhận cùng một đợt phát hành dùng cùng image digest khi promote.
-3. Triển khai dev và kiểm tra Service có backend ready.
-4. Chỉ đổi `greeting` hoặc timeout. Render lại và chỉ ra thay đổi nào trong Pod template dẫn tới rollout.
-5. Xác nhận ứng dụng thực sự đọc giá trị mới, không chỉ ConfigMap đã chứa dữ liệu mới.
-6. Nếu bật một tính năng Spring Cloud Kubernetes qua API, bổ sung danh tính và quyền riêng rồi kiểm chứng bằng request thực.
-7. Diễn tập quay lại một bộ đầu vào trước đó và ghi rõ các thành phần không được tự động khôi phục.
+1. Render dev and production; list differences matching the table in section 2.
+2. Confirm the same release uses the exact same image digest upon promotion.
+3. Deploy dev and verify the Service has ready backends.
+4. Change only `greeting` or timeout. Re-render and pinpoint which change in the Pod template causes a rollout.
+5. Confirm the application actually reads the new value, not just that the ConfigMap holds new data.
+6. If enabling a Spring Cloud Kubernetes API feature, add dedicated identity and permissions and verify with live requests.
+7. Rehearse reverting to a prior input set and note which components are not automatically restored.
 
-Bạn nắm được bài khi trả lời được:
+You have mastered the lesson when you can answer:
 
-- Vì sao sao chép cả thư mục dev sang production dễ tạo khác biệt ngoài ý định?
-- Khi nào overlay đơn giản rõ ràng hơn một chart nhiều điều kiện?
-- Một key values chưa được template dùng có tác dụng gì?
-- Vì sao Kustomize sửa được `configMapRef` nhưng chưa chắc sửa được tên ConfigMap nằm trong dữ liệu cấu hình Spring?
-- Vì sao ConfigMap tên ổn định cần thêm chiến lược cập nhật cho Pod dùng `envFrom`?
-- Checksum trong Pod template làm gì, và nó không làm gì đối với Secret ngoài chart?
-- Vì sao bật discovery phải xét cả dependency, namespace, token và RBAC?
-- Khi dùng Helm chỉ để render rồi apply bằng công cụ khác, lịch sử release thuộc về bên nào?
+- Why does copying the entire dev directory to production easily introduce unintended differences?
+- When is a simple overlay clearer than a chart full of conditionals?
+- What effect does a values key unused by templates have?
+- Why can Kustomize update `configMapRef` yet fail to update a ConfigMap name inside Spring configuration data?
+- Why does a stably named ConfigMap need an extra update strategy for Pods using `envFrom`?
+- What does a checksum in the Pod template do, and what does it fail to do for external Secrets?
+- Why must enabling discovery consider dependencies, namespaces, tokens, and RBAC together?
+- When using Helm solely to render and applying via another tool, who owns release history?
 
-Kết quả cần có là một bộ manifest có thể render lại từ đầu vào rõ ràng, thể hiện đúng khác biệt môi trường và giữ các liên kết của ứng dụng Spring hoạt động. Công cụ được chọn phải giúp nhóm đọc, kiểm chứng và duy trì những khác biệt đó trong suốt quá trình phát hành.
+The required outcome is a manifest set reproducible from explicit inputs, accurately expressing environment differences while keeping Spring application links operational. The chosen tool should help the team read, verify, and maintain those differences throughout the release lifecycle.

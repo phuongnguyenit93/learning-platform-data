@@ -1,49 +1,49 @@
-# Bảo vệ chức năng quản lý phiên và hạn chế công bố thông tin thiết bị
+# Securing Session Management and Minimizing Exposed Device Information
 
-Chức năng “Thiết bị đang đăng nhập” hoặc “Quản lý phiên” cho phép người dùng xem các phiên còn hoạt động và thu hồi phiên mà họ không nhận ra. Đây là một chức năng nhạy cảm vì nó truy cập danh sách session, có thể kết thúc phiên xác thực và hiển thị thông tin về thiết bị hoặc hoạt động đăng nhập. Nếu endpoint nhận một session ID tùy ý rồi xóa trực tiếp, kẻ tấn công có thể khai thác lỗi IDOR để thao tác lên phiên của người khác. Nếu trả session ID, cookie, địa chỉ IP hoặc User-Agent thô, giao diện quản lý phiên có thể vô tình làm lộ dữ liệu dùng để chiếm quyền hoặc theo dõi người dùng.
+The "Logged-in Devices" or "Session Management" feature lets users view active sessions and revoke sessions they do not recognize. This is a sensitive feature because it accesses the session list, can terminate authenticated sessions, and displays information about devices or login activity. If an endpoint accepts an arbitrary session ID and deletes it directly, an attacker can exploit an IDOR vulnerability to act on someone else's session. If it returns raw session IDs, cookies, IP addresses, or User-Agents, the session management UI may inadvertently expose data usable for hijacking or tracking users.
 
-Spring Session cung cấp repository dùng chung để tìm và thu hồi session trên nhiều instance Spring. Spring Security xác định principal và quyền truy cập. Ứng dụng phải kết hợp hai phần này để chỉ cho phép người dùng quản lý phiên thuộc danh tính của họ, đồng thời chỉ công bố lượng thông tin thiết bị thực sự cần thiết.
+Spring Session provides a shared repository to find and revoke sessions across multiple Spring instances. Spring Security identifies the principal and access permissions. The application must combine these two parts to only allow users to manage sessions belonging to their own identity while disclosing only the strictly necessary amount of device information.
 
-Trong phạm vi `SPRING_SESSION`, bài học này tập trung vào bảo vệ endpoint liệt kê/thu hồi session, chống truy cập chéo người dùng, giữ session ID ở phía server và giảm dữ liệu thiết bị được hiển thị. Mục tiêu là xây dựng chức năng quản lý phiên an toàn khi nhiều máy chủ cùng dùng Redis hoặc JDBC làm session store.
+Within the scope of `SPRING_SESSION`, this lesson focuses on securing session listing/revocation endpoints, preventing cross-user access, keeping session IDs server-side, and minimizing displayed device data. The goal is to build safe session management when multiple servers share Redis or JDBC as the session store.
 
-## 1. Mô hình đe dọa của chức năng quản lý phiên
+## 1. Threat model of session management
 
-Chức năng quản lý phiên thường có các thao tác:
+Session management typically includes these operations:
 
-- Liệt kê những phiên còn hoạt động của tài khoản hiện tại.
-- Nhận diện phiên đang dùng trên trình duyệt hiện tại.
-- Đổi nhãn thiết bị hoặc xem thời điểm hoạt động gần nhất.
-- Thu hồi một phiên cụ thể.
-- Đăng xuất khỏi tất cả thiết bị khác.
-- Trong một số hệ thống, quản trị viên hỗ trợ người dùng hoặc điều tra phiên đáng ngờ.
+- Listing active sessions of the current account.
+- Identifying the session currently used on the current browser.
+- Renaming a device label or viewing the last activity timestamp.
+- Revoking a specific session.
+- Logging out of all other devices.
+- In some systems, administrators assisting users or investigating suspicious sessions.
 
-Các rủi ro chính:
+Key risks:
 
-| Rủi ro | Ví dụ | Tác động |
+| Risk | Example | Impact |
 |---|---|---|
-| IDOR / Broken Object Level Authorization | User A gửi session ID thuộc User B tới endpoint revoke | A có thể đăng xuất B hoặc xem thông tin phiên B |
-| Session ID disclosure | API trả `HttpSession.getId()` trong JSON | Session ID bị dùng như bearer credential nếu lộ ở log, browser storage hoặc analytics |
-| Device fingerprint over-collection | Lưu IP đầy đủ, User-Agent thô, vị trí và đặc điểm trình duyệt không cần thiết | Theo dõi người dùng quá mức, tăng tác động khi dữ liệu bị lộ |
-| CSRF | Trình duyệt tự gửi cookie và một trang khác kích hoạt thao tác revoke | Người dùng bị đăng xuất ngoài ý muốn |
-| Session enumeration | API cho biết một handle có thuộc tài khoản khác hay không | Kẻ tấn công dò thông tin phiên hoặc tài khoản |
-| Quyền quản trị quá rộng | Endpoint nhận principal tùy ý mà không kiểm tra role | Nhân viên hoặc tài khoản bị chiếm có thể thu hồi phiên hàng loạt |
-| Revocation không đầy đủ | Xóa Spring Session nhưng quên refresh token hoặc remember-me token riêng | Người dùng vẫn có thể được xác thực qua cơ chế khác |
-| Audit log chứa bí mật | Ghi cookie hoặc session ID đầy đủ khi revoke | Log trở thành nguồn rò rỉ credential |
+| IDOR / Broken Object Level Authorization | User A sends a session ID belonging to User B to the revoke endpoint | A can log B out or view B's session information |
+| Session ID disclosure | API returns `HttpSession.getId()` in JSON | Session ID can be used as a bearer credential if leaked in logs, browser storage, or analytics |
+| Device fingerprint over-collection | Storing full IP, raw User-Agent, location, and unnecessary browser traits | Excessive user tracking, increasing impact if data is breached |
+| CSRF | Browser automatically sends cookies and another site triggers a revoke action | User is logged out unexpectedly |
+| Session enumeration | API reveals whether a handle belongs to another account | Attackers probe session or account information |
+| Overly broad admin privileges | Endpoint accepts arbitrary principals without checking roles | Staff or compromised accounts can revoke sessions in bulk |
+| Incomplete revocation | Deleting the Spring Session while forgetting separate refresh tokens or remember-me tokens | User can still authenticate through other mechanisms |
+| Secrets in audit logs | Logging cookies or full session IDs during revocation | Logs become a credential leakage source |
 
-Thiết kế endpoint phải giả định người gọi có thể sửa mọi ID, handle, principal và dữ liệu thiết bị gửi lên. Mọi quyền sở hữu phải được xác định ở server từ `Authentication` đáng tin cậy và repository.
+Endpoint design must assume the caller can tamper with every ID, handle, principal, and device payload submitted. All ownership must be determined server-side from trusted `Authentication` and the repository.
 
-## 2. Chỉ quản lý session của principal hiện tại
+## 2. Managing only the current principal's sessions
 
-Với Spring Session có index theo principal, ứng dụng có thể dùng `FindByIndexNameSessionRepository` để tìm các phiên của một người dùng. Repository trả về map với session ID làm khóa và session làm giá trị.
+With principal-indexed Spring Session, the application can use `FindByIndexNameSessionRepository` to locate a user's sessions. The repository returns a map with the session ID as key and the session as value.
 
 ```java
 Map<String, ? extends Session> sessions =
         sessionRepository.findByPrincipalName(principalName);
 ```
 
-`principalName` phải lấy từ danh tính đã xác thực ở server. Không lấy principal từ query parameter, request body hoặc header do client tự đặt rồi dùng nó để tìm session.
+`principalName` must come from the server-side authenticated identity. Never take a principal from query parameters, request body, or client-set headers and use it to look up sessions.
 
-Ví dụ, endpoint self-service nên xác định danh tính như sau:
+For example, a self-service endpoint should determine identity as follows:
 
 ```java
 @GetMapping("/api/me/sessions")
@@ -58,17 +58,17 @@ public List<SessionView> mySessions(
 }
 ```
 
-`principalIdentity` là hàm của ứng dụng, trả về định danh canonical đã được dùng khi lập chỉ mục. Với cấu hình đơn giản, giá trị có thể là `authentication.getName()`. Nếu hệ thống hỗ trợ nhiều issuer, tenant hoặc nhiều phương thức đăng nhập, nên ánh xạ về internal user ID ổn định thay vì dùng một username/email có thể thay đổi.
+`principalIdentity` is an application function returning the canonical identifier used during indexing. In simple setups, the value may be `authentication.getName()`. If the system supports multiple issuers, tenants, or login methods, map to a stable internal user ID instead of a mutable username/email.
 
-`@PreAuthorize("isAuthenticated()")` là lớp kiểm soát truy cập ban đầu. Service vẫn phải giới hạn truy vấn theo principal đã xác thực; chỉ bảo vệ URL bằng authentication không đủ nếu request có thể chỉ định một người dùng khác.
+`@PreAuthorize("isAuthenticated()")` is the initial access control layer. The service must still scope queries to the authenticated principal; merely protecting the URL with authentication is insufficient if a request can specify another user.
 
-## 3. Không dùng session ID làm ID công khai
+## 3. Do not use the session ID as a public ID
 
-Session ID là một bearer credential: ai sở hữu giá trị hợp lệ có thể gửi nó trong cookie để yêu cầu server khôi phục session. Vì vậy, không đưa session ID vào response API, HTML, URL, log, analytics hoặc thông báo email.
+A session ID is a bearer credential: anyone possessing a valid value can send it in a cookie to ask the server to restore the session. Therefore, never place the session ID in API responses, HTML, URLs, logs, analytics, or email notifications.
 
-API quản lý phiên nên trả về một handle công khai riêng, ngẫu nhiên và không mang ý nghĩa xác thực. Handle này chỉ dùng để chọn mục trong giao diện; server vẫn phải kiểm tra nó thuộc principal hiện tại trước khi thực hiện thao tác.
+The session management API should return a separate, random public handle with no authentication meaning. This handle is used solely to select an item in the UI; the server must still verify it belongs to the current principal before performing any operation.
 
-Ví dụ DTO an toàn hơn:
+Safer DTO example:
 
 ```java
 public record SessionView(
@@ -80,13 +80,13 @@ public record SessionView(
 }
 ```
 
-DTO không có trường `sessionId`, cookie value, CSRF token, `SecurityContext`, authorities hoặc toàn bộ session attributes. `handle` có thể được tạo bằng UUID ngẫu nhiên lúc đăng nhập và lưu trong một session attribute riêng, ví dụ `app.session.public-handle`.
+The DTO has no `sessionId`, cookie value, CSRF token, `SecurityContext`, authorities, or raw session attributes. `handle` can be generated as a random UUID at login and stored in a dedicated session attribute, such as `app.session.public-handle`.
 
-Handle không phải bằng chứng quyền sở hữu. Nếu client gửi handle của phiên khác, server phải tìm trong danh sách session của principal hiện tại và chỉ thao tác nếu tìm thấy handle trong tập đó. Không tìm toàn bộ Redis keyspace theo handle do client cung cấp.
+A handle is not proof of ownership. If a client submits another session's handle, the server must search within the current principal's session list and act only if the handle is found in that set. Never search the entire Redis keyspace by a client-supplied handle.
 
-### 3.1. Ví dụ tạo handle khi đăng nhập
+### 3.1. Example generating a handle on login
 
-Sau khi authentication thành công và session đã được tạo, ứng dụng có thể đăng ký metadata tối thiểu:
+After authentication succeeds and the session is created, the application can register minimal metadata:
 
 ```java
 public void registerCurrentSession(
@@ -109,36 +109,36 @@ public void registerCurrentSession(
 }
 ```
 
-Đây là ví dụ cho Servlet stack; gọi nó từ authentication success handler hoặc một bước đăng ký session sau khi danh tính đã được xác minh. Không tạo handle dựa trên session ID và không dùng một giá trị do client gửi làm handle mà không kiểm tra. `sanitizeDeviceLabel` cần giới hạn độ dài, loại bỏ ký tự điều khiển và mã hóa đầu ra khi hiển thị.
+This is a Servlet-stack example; call it from an authentication success handler or a session registration step after identity has been verified. Do not derive the handle from the session ID, and never accept a client-supplied value as a handle without validation. `sanitizeDeviceLabel` must enforce length limits, strip control characters, and encode output when rendered.
 
-Spring Session sẽ lưu các thuộc tính qua repository theo vòng đời request. Nếu ứng dụng dùng custom authentication flow, cần bảo đảm filter order và `SecurityContextRepository` được cấu hình đúng để session, principal index và metadata được lưu trong cùng quy trình.
+Spring Session will persist attributes through the repository per the request lifecycle. If the application uses a custom authentication flow, ensure filter order and `SecurityContextRepository` are properly configured so the session, principal index, and metadata are saved in the same workflow.
 
-### 3.2. Handle ngẫu nhiên vẫn cần kiểm tra quyền
+### 3.2. Random handles still require authorization checks
 
-UUID khó đoán giúp giảm khả năng dò handle, nhưng không thay thế authorization. Một lỗi IDOR vẫn tồn tại nếu endpoint chỉ kiểm tra handle có hợp lệ về định dạng rồi gọi `deleteById` trên session ID được ánh xạ từ nguồn không được kiểm soát.
+An unguessable UUID reduces handle enumeration, yet does not replace authorization. An IDOR vulnerability still exists if an endpoint merely validates handle format and calls `deleteById` on a session ID mapped from an unchecked source.
 
-Quy tắc bắt buộc: **tra cứu trong phạm vi principal hiện tại, xác nhận handle thuộc một session của principal đó, rồi mới thực hiện thao tác**. Không dùng độ khó đoán của UUID làm ranh giới bảo mật.
+Mandatory rule: **look up within the current principal's scope, confirm the handle belongs to one of that principal's sessions, and only then execute the action**. Never treat UUID unguessability as a security boundary.
 
-## 4. Liệt kê session mà không làm lộ thông tin nhạy cảm
+## 4. Listing sessions without exposing sensitive information
 
-Một màn hình quản lý phiên thường chỉ cần các thông tin:
+A session management screen typically only needs:
 
-- Nhãn dễ hiểu như “Chrome trên Windows” hoặc “Điện thoại của tôi”.
-- Thời điểm tạo hoặc lần hoạt động gần nhất, có thể hiển thị tương đối.
-- Dấu hiệu phiên hiện tại.
-- Có thể có loại client ở mức khái quát như browser hoặc mobile app.
-- Hành động thu hồi phiên.
+- A human-friendly label such as "Chrome on Windows" or "My Phone".
+- Creation time or last activity time, which can be displayed in relative form.
+- An indicator for the current session.
+- Optionally a coarse client type such as browser or mobile app.
+- An action to revoke the session.
 
-Không cần trả về:
+Do not return:
 
-- Session ID hoặc cookie value.
-- Raw `SecurityContext`, principal object, authorities hoặc authentication details.
-- Toàn bộ User-Agent header.
-- Địa chỉ IP đầy đủ nếu không có nhu cầu bảo mật rõ ràng.
-- Tọa độ, vị trí chính xác hoặc fingerprint trình duyệt chi tiết.
-- Tất cả session attributes, CSRF token, refresh token hoặc dữ liệu nghiệp vụ.
+- Session ID or cookie value.
+- Raw `SecurityContext`, principal object, authorities, or authentication details.
+- The full User-Agent header.
+- Full IP address unless there is a clear security need.
+- Coordinates, precise location, or detailed browser fingerprints.
+- All session attributes, CSRF tokens, refresh tokens, or business data.
 
-Ví dụ service dùng principal index và chỉ tạo DTO:
+Example service using the principal index and constructing DTOs only:
 
 ```java
 public List<SessionView> listSessions(
@@ -177,63 +177,63 @@ public List<SessionView> listSessions(
 }
 ```
 
-Đây là mẫu cho repository đồng bộ triển khai `FindByIndexNameSessionRepository`; kiểu generic và cách lấy attribute cần khớp phiên bản Spring Session. `entry.getKey()` là session ID chỉ được dùng nội bộ để xác định phiên hiện tại, không được đưa vào `SessionView`. Trong ứng dụng thực tế, nên xử lý session đã hết hạn hoặc metadata thiếu theo cách an toàn và không làm lộ chi tiết repository.
+This is a pattern for synchronous repositories implementing `FindByIndexNameSessionRepository`; generic types and attribute access should match your Spring Session version. `entry.getKey()` is the session ID used internally only to identify the current session, never placed into `SessionView`. In real applications, handle expired sessions or missing metadata safely without leaking repository details.
 
-Nếu repository không hỗ trợ principal index, cần một registry riêng được thiết kế và đồng bộ theo lifecycle. Không thay thế index bằng cách quét toàn bộ key Redis trong mỗi request quản lý phiên.
+If the repository does not support principal indexing, a dedicated registry designed and synchronized with the lifecycle is needed. Never replace indexing by scanning all Redis keys on every session management request.
 
-## 5. Hạn chế dữ liệu thiết bị được thu thập
+## 5. Limiting collected device data
 
-Thông tin thiết bị giúp người dùng nhận ra phiên lạ, nhưng thu thập càng nhiều càng tăng rủi ro riêng tư và hậu quả khi dữ liệu bị lộ.
+Device details help users recognize unfamiliar sessions, yet collecting more data increases privacy risk and breach impact.
 
-### 5.1. User-Agent không phải danh tính thiết bị
+### 5.1. User-Agent is not a device identity
 
-User-Agent do client gửi, có thể giả mạo hoặc bị giảm chi tiết bởi trình duyệt. Nó không chứng minh một thiết bị cụ thể và không nên dùng làm yếu tố duy nhất để cho phép đăng nhập, bỏ qua MFA hoặc xác nhận phiên quen thuộc.
+User-Agent is sent by the client and can be spoofed or reduced in detail by browsers. It does not prove a specific device and should never be used as the sole factor to allow login, bypass MFA, or confirm a familiar session.
 
-Nếu cần hiển thị, parse thành thông tin khái quát như:
+If display is needed, parse into coarse info such as:
 
-- Họ trình duyệt: Chrome, Firefox, Safari, Edge hoặc Unknown.
-- Họ hệ điều hành: Windows, macOS, Linux, Android, iOS hoặc Unknown.
-- Loại thiết bị ở mức tổng quát: desktop, mobile hoặc tablet nếu thư viện nhận diện đủ tin cậy.
+- Browser family: Chrome, Firefox, Safari, Edge, or Unknown.
+- OS family: Windows, macOS, Linux, Android, iOS, or Unknown.
+- High-level device type: desktop, mobile, or tablet if the detection library is sufficiently reliable.
 
-Không trả raw header về client. Không dùng toàn bộ User-Agent làm fingerprint ổn định; nó có thể chứa phiên bản, chi tiết thiết bị và thay đổi theo cập nhật trình duyệt.
+Never return the raw header to the client. Never use the full User-Agent as a stable fingerprint; it can contain version numbers and device details and changes across browser updates.
 
-### 5.2. Địa chỉ IP và vị trí
+### 5.2. IP address and location
 
-IP có thể hỗ trợ phát hiện đăng nhập bất thường, nhưng là dữ liệu nhạy cảm theo ngữ cảnh và không định danh chính xác một cá nhân. Người dùng có thể dùng VPN, mạng di động, NAT hoặc proxy khiến IP thay đổi thường xuyên.
+IP can help detect unusual logins, yet it is contextually sensitive data and does not accurately identify an individual. Users may use VPNs, mobile networks, NAT, or proxies causing IPs to change frequently.
 
-Nếu nghiệp vụ thật sự cần lưu IP:
+If the business genuinely needs to store IPs:
 
-- Xác định mục đích, thời hạn lưu và ai được phép xem.
-- Chỉ lấy địa chỉ từ nguồn request đã được cấu hình tin cậy; không tin `X-Forwarded-For` do client tự gửi nếu request không đi qua proxy được tin cậy.
-- Cân nhắc rút gọn subnet hoặc dùng HMAC có khóa để so sánh phục vụ phát hiện bất thường, nhưng lưu ý dữ liệu đã băm vẫn có thể là dữ liệu cá nhân.
-- Không hiển thị IP đầy đủ trong màn hình self-service nếu chỉ cần dấu hiệu “mạng gần đây” hoặc cảnh báo thay đổi.
-- Không suy ra vị trí chính xác từ IP và không hiển thị thành phố/quốc gia nếu độ tin cậy không đủ hoặc không có nhu cầu.
+- Define the purpose, retention period, and who is permitted to view them.
+- Only extract addresses from a trusted, configured request source; never trust client-sent `X-Forwarded-For` if requests do not pass through a trusted proxy.
+- Consider truncating to a subnet or using a keyed HMAC for anomaly-detection comparisons, noting that hashed data can still constitute personal data.
+- Do not display the full IP in self-service screens if only a "recent network" indicator or change alert is needed.
+- Do not infer exact location from IP and do not display city/country if accuracy is insufficient or unnecessary.
 
-### 5.3. Không xây dựng fingerprint quá mức
+### 5.3. Do not build excessive fingerprints
 
-Kết hợp canvas, font, độ phân giải, timezone, danh sách plugin và nhiều thuộc tính trình duyệt để tạo fingerprint có thể theo dõi người dùng trên nhiều phiên. Chức năng quản lý phiên thường không cần mức thu thập này.
+Combining canvas, fonts, resolution, timezone, plugin lists, and numerous browser attributes to build a fingerprint can track users across sessions. Session management features generally do not require this level of collection.
 
-Ưu tiên metadata tối thiểu do server suy ra từ request lúc đăng nhập, thời điểm tạo, last access và nhãn người dùng tự đặt. Nếu cần phát hiện bất thường, dùng một hệ thống risk assessment có mục đích, retention, quyền truy cập và quy trình giải thích rõ ràng; không biến màn hình quản lý phiên thành công cụ theo dõi chi tiết.
+Prefer minimal server-derived metadata from the login request, creation time, last access, and user-assigned labels. If anomaly detection is required, use a risk assessment system with defined purpose, retention, access controls, and clear user explanations; do not turn the session management screen into a detailed tracking tool.
 
-## 6. Nhãn thiết bị do người dùng đặt
+## 6. User-defined device labels
 
-Người dùng có thể đặt tên như “Laptop công ty” hoặc “Điện thoại cá nhân”. Đây là dữ liệu đầu vào không đáng tin cậy và phải được xử lý như nội dung do người dùng kiểm soát.
+Users may assign names like "Company Laptop" or "Personal Phone". This is untrusted input and must be handled as user-controlled content.
 
-Quy tắc:
+Rules:
 
-1. Giới hạn độ dài, ví dụ 40–80 ký tự theo UI.
-2. Loại bỏ ký tự điều khiển và khoảng trắng dư.
-3. Không cho phép nhãn chứa markup hoặc script được render như HTML.
-4. Mã hóa theo ngữ cảnh khi đưa vào HTML; không dựa riêng vào việc lọc ký tự lúc lưu.
-5. Có giá trị mặc định trung tính nếu nhãn trống.
-6. Không dùng nhãn để xác thực thiết bị hoặc quyết định quyền.
+1. Limit length, e.g., 40–80 characters per UI constraints.
+2. Strip control characters and excess whitespace.
+3. Disallow labels containing markup or scripts from being rendered as HTML.
+4. Contextually encode when embedding in HTML; do not rely solely on input filtering at save time.
+5. Provide a neutral default value if the label is blank.
+6. Never use labels to authenticate devices or make authorization decisions.
 
-Ví dụ hàm chuẩn hóa đơn giản:
+Simple sanitization helper example:
 
 ```java
 public String sanitizeDeviceLabel(String input) {
     if (input == null || input.isBlank()) {
-        return "Thiết bị chưa đặt tên";
+        return "Unnamed device";
     }
 
     String normalized = input
@@ -245,29 +245,29 @@ public String sanitizeDeviceLabel(String input) {
     }
 
     return normalized.isBlank()
-            ? "Thiết bị chưa đặt tên" : normalized;
+            ? "Unnamed device" : normalized;
 }
 ```
 
-Hàm trên chỉ chuẩn hóa độ dài và ký tự điều khiển; template/API client vẫn phải escape đầu ra. Không dùng regex này như bộ lọc HTML tổng quát.
+The function above only normalizes length and control characters; templates/API clients must still escape output. Never use this regex as a general HTML sanitizer.
 
-## 7. Bảo vệ endpoint liệt kê và thu hồi session
+## 7. Protecting session listing and revocation endpoints
 
-Thiết kế API nên thể hiện rõ phạm vi “của tôi”:
+API design should clearly express the "mine" scope:
 
-| Endpoint minh họa | Phương thức | Quyền và tác động |
+| Illustrative endpoint | Method | Permissions and impact |
 |---|---|---|
-| `/api/me/sessions` | `GET` | Người dùng đã xác thực xem phiên của chính họ |
-| `/api/me/sessions/{handle}` | `PATCH` | Đổi nhãn một phiên thuộc người dùng hiện tại |
-| `/api/me/sessions/{handle}` | `DELETE` | Thu hồi một phiên thuộc người dùng hiện tại |
-| `/api/me/sessions/others` | `DELETE` | Thu hồi mọi phiên khác, giữ phiên hiện tại nếu chính sách yêu cầu |
-| `/api/admin/users/{userId}/sessions` | `GET`/`DELETE` | Chỉ vai trò hỗ trợ/quản trị được cấp quyền cụ thể |
+| `/api/me/sessions` | `GET` | Authenticated user views their own sessions |
+| `/api/me/sessions/{handle}` | `PATCH` | Renames a session belonging to the current user |
+| `/api/me/sessions/{handle}` | `DELETE` | Revokes a session belonging to the current user |
+| `/api/me/sessions/others` | `DELETE` | Revokes all other sessions, keeping the current session if policy requires |
+| `/api/admin/users/{userId}/sessions` | `GET`/`DELETE` | Only support/admin roles granted explicit permissions |
 
-Các thao tác thay đổi trạng thái không nên dùng GET. Với ứng dụng xác thực bằng cookie session, giữ CSRF protection cho `PATCH`/`DELETE`/`POST`. CORS không thay thế CSRF. Nếu API dùng bearer token không tự động gửi bởi trình duyệt, đánh giá CSRF theo cách credentials được truyền thay vì tắt theo tên gọi “REST API”.
+State-changing operations should never use GET. For applications authenticating via session cookies, keep CSRF protection enabled for `PATCH`/`DELETE`/`POST`. CORS does not replace CSRF. If an API uses bearer tokens not sent automatically by the browser, evaluate CSRF based on how credentials are transmitted rather than disabling it just because the endpoint is called a "REST API".
 
-### 7.1. Liệt kê phiên của người dùng hiện tại
+### 7.1. Listing the current user's sessions
 
-Endpoint lấy principal từ `Authentication`:
+The endpoint obtains the principal from `Authentication`:
 
 ```java
 @GetMapping("/api/me/sessions")
@@ -281,11 +281,11 @@ public List<SessionView> listMySessions(
 }
 ```
 
-Client không truyền `principalName`. Điều này tránh một lớp lỗi IDOR phổ biến: endpoint `/api/users/{username}/sessions` vô tình cho phép mọi người dùng đã đăng nhập thay username trong URL.
+The client does not pass `principalName`. This prevents a common class of IDOR bugs: endpoints like `/api/users/{username}/sessions` accidentally letting any logged-in user swap the username in the URL.
 
-### 7.2. Thu hồi một phiên theo handle
+### 7.2. Revoking a session by handle
 
-Service tìm trong danh sách session của principal hiện tại rồi mới xóa:
+The service searches within the current principal's session list before deleting:
 
 ```java
 public boolean revokeOwnSession(
@@ -307,7 +307,7 @@ public boolean revokeOwnSession(
 
             if (internalSessionId.equals(currentSessionId)) {
                 throw new IllegalArgumentException(
-                        "Dùng luồng logout hiện tại để kết thúc phiên này");
+                        "Use the current logout flow to end this session");
             }
 
             sessionRepository.deleteById(internalSessionId);
@@ -319,13 +319,13 @@ public boolean revokeOwnSession(
 }
 ```
 
-Đây là mẫu Servlet/repository đồng bộ. `internalSessionId` chỉ tồn tại trong server code và không được trả về. Trước khi gọi service, controller lấy principal từ `Authentication` và current session ID từ `request.getSession(false)`. Nếu handle không thuộc principal hiện tại, trả kết quả không tìm thấy hoặc phản hồi thống nhất theo chính sách API; không tiết lộ handle có tồn tại ở tài khoản khác hay không.
+This is a synchronous Servlet/repository pattern. `internalSessionId` exists only in server code and is never returned. Before calling the service, the controller obtains the principal from `Authentication` and the current session ID from `request.getSession(false)`. If the handle does not belong to the current principal, return not-found or a uniform response per API policy; never disclose whether the handle exists on another account.
 
-`deleteById` xóa session ở repository. Nó không thể xóa cookie khỏi trình duyệt từ xa vì server không kiểm soát response của trình duyệt đó. Cookie cũ có thể vẫn còn, nhưng session ID không còn ánh xạ tới session hợp lệ. Khi trình duyệt gửi cookie cũ, ứng dụng sẽ xử lý như session không tồn tại và có thể phát session mới theo cấu hình.
+`deleteById` removes the session from the repository. It cannot clear cookies from a remote browser because the server does not control responses to that browser. The old cookie may remain, yet its session ID no longer maps to a valid session. When that browser sends the old cookie, the application treats it as a non-existent session and may issue a new session as configured.
 
-### 7.3. Thu hồi mọi phiên khác
+### 7.3. Revoking all other sessions
 
-“Đăng xuất khỏi tất cả thiết bị khác” cần xác định phiên hiện tại một cách nội bộ và giữ nó lại nếu người dùng đang yêu cầu thao tác từ phiên hiện tại:
+"Log out of all other devices" must identify the current session internally and preserve it if the user triggers the action from the current session:
 
 ```java
 public int revokeOtherSessions(
@@ -346,60 +346,60 @@ public int revokeOtherSessions(
 }
 ```
 
-Ví dụ chỉ minh họa thao tác đồng bộ và có thể cần xử lý session hết hạn, lỗi repository hoặc race với request khác. Không trả danh sách session ID đã xóa về client. Có thể trả số lượng tổng quát hoặc thông báo thành công mà không tiết lộ dữ liệu thiết bị cụ thể.
+The example only illustrates synchronous behavior and may need to handle expired sessions, repository errors, or races with other requests. Never return the list of deleted session IDs to the client. You can return a total count or success message without disclosing specific device details.
 
-Với hành động có tác động lớn như revoke all, yêu cầu xác thực lại gần đây hoặc MFA step-up là phù hợp. Nếu session hiện tại cũng cần kết thúc, dùng logout flow sau khi thao tác thu hồi hoàn tất.
+For high-impact actions like revoke-all, requiring recent re-authentication or MFA step-up is appropriate. If the current session must also end, invoke the logout flow after the revocation operation finishes.
 
-## 8. IDOR và kiểm soát quyền ở server
+## 8. IDOR and server-side authorization
 
-IDOR xuất hiện khi ứng dụng nhận một định danh đối tượng từ client rồi thao tác mà không kiểm tra quyền sở hữu. Đổi tên tham số từ `sessionId` thành `deviceId` không sửa được lỗi nếu backend vẫn dùng nó để xóa bất kỳ session nào.
+IDOR occurs when an application accepts an object identifier from a client and acts on it without verifying ownership. Renaming the parameter from `sessionId` to `deviceId` does not fix the bug if the backend still uses it to delete any session.
 
-Kiểm soát quyền cần được thực hiện ở từng lớp:
+Authorization must be enforced at every layer:
 
-1. Endpoint yêu cầu authentication.
-2. Principal được lấy từ `SecurityContext` đã xác minh.
-3. Repository query chỉ tìm session theo principal đó.
-4. Handle phải khớp với một session trong kết quả.
-5. Thao tác revoke dùng session ID nội bộ từ entry đã xác minh.
-6. Nếu có admin flow, role/permission cụ thể và audit được kiểm tra riêng.
+1. The endpoint requires authentication.
+2. The principal is obtained from the verified `SecurityContext`.
+3. The repository query searches only sessions for that principal.
+4. The handle must match a session in that result.
+5. The revocation operation uses the internal session ID from the verified entry.
+6. If an admin flow exists, specific roles/permissions and auditing are checked separately.
 
-Không viết service dạng:
+Never write a service like:
 
 ```java
-// Không an toàn: client có thể chỉ định session của người khác.
+// Unsafe: client can specify someone else's session.
 sessionRepository.deleteById(request.getSessionId());
 ```
 
-Ngay cả khi endpoint có `@PreAuthorize("isAuthenticated()")`, đoạn code trên vẫn có IDOR. Authentication chỉ xác nhận người gọi đã đăng nhập; nó không xác nhận người gọi sở hữu session ID được gửi lên.
+Even when the endpoint has `@PreAuthorize("isAuthenticated()")`, the snippet above still has an IDOR vulnerability. Authentication only proves the caller is logged in; it does not prove the caller owns the submitted session ID.
 
-Với endpoint admin, không tái sử dụng logic self-service bằng cách nhận `principalName` tùy ý. Tách rõ service method có quyền quản trị, kiểm tra role như `SESSION_ADMIN`, giới hạn tenant, ghi audit và có thể yêu cầu lý do thao tác. Không cho phép role hỗ trợ xem raw token hoặc cookie.
+For admin endpoints, never reuse self-service logic by accepting an arbitrary `principalName`. Separate an explicitly privileged service method, verify roles such as `SESSION_ADMIN`, enforce tenant bounds, record audit entries, and optionally require an operation reason. Do not allow support roles to view raw tokens or cookies.
 
-## 9. CSRF, xác thực lại và giới hạn tốc độ
+## 9. CSRF, re-authentication, and rate limiting
 
-Vì session cookie thường được trình duyệt gửi tự động, thao tác revoke có thể bị kích hoạt bởi một trang khác nếu không có CSRF protection. Giữ CSRF cho các endpoint thay đổi trạng thái trong ứng dụng browser/session-based.
+Because session cookies are typically sent automatically by browsers, revocation actions can be triggered by another site without CSRF protection. Keep CSRF enabled for state-changing endpoints in browser/session-based applications.
 
-Các biện pháp bổ sung:
+Additional safeguards:
 
-- Yêu cầu CSRF token hợp lệ cho `DELETE`, `PATCH` và `POST`.
-- Không thay đổi trạng thái qua `GET`.
-- Yêu cầu nhập lại mật khẩu hoặc xác thực MFA gần đây cho “revoke all”, đổi mật khẩu, đổi email bảo mật hoặc thu hồi phiên quản trị.
-- Rate-limit endpoint quản lý phiên để giảm dò handle và lạm dụng logout hàng loạt.
-- Không phân biệt response quá chi tiết giữa handle không tồn tại và handle thuộc người khác.
-- Ghi audit sự kiện revoke với actor, thời điểm, kết quả và lý do, nhưng không ghi session ID/cookie.
-- Bảo vệ endpoint bằng HTTPS và cookie flags phù hợp.
+- Require valid CSRF tokens for `DELETE`, `PATCH`, and `POST`.
+- Never mutate state over `GET`.
+- Require password re-entry or recent MFA verification for "revoke all", password changes, security email changes, or admin session revocation.
+- Rate-limit session management endpoints to mitigate handle probing and bulk logout abuse.
+- Do not produce overly detailed response differences between non-existent handles and handles belonging to other users.
+- Audit revocation events with actor, timestamp, outcome, and reason, without logging session IDs/cookies.
+- Protect endpoints with HTTPS and appropriate cookie flags.
 
-CSRF token không thay thế authorization. Một request có CSRF token hợp lệ vẫn phải bị từ chối nếu handle không thuộc principal hiện tại.
+A CSRF token does not replace authorization. A request with a valid CSRF token must still be rejected if the handle does not belong to the current principal.
 
-## 10. Hạn chế công bố thông tin thiết bị trong API
+## 10. Limiting device information disclosed in the API
 
-Thiết kế response theo nguyên tắc dữ liệu tối thiểu. Ví dụ:
+Design responses following data minimization principles. Example:
 
 ```json
 {
   "sessions": [
     {
       "handle": "a3a4c8a0-opaque-example",
-      "deviceLabel": "Chrome trên Windows",
+      "deviceLabel": "Chrome on Windows",
       "createdAt": "2026-11-20T08:30:00Z",
       "lastSeenAt": "2026-11-26T09:15:00Z",
       "current": true
@@ -408,145 +408,145 @@ Thiết kế response theo nguyên tắc dữ liệu tối thiểu. Ví dụ:
 }
 ```
 
-Payload minh họa không chứa session ID, IP đầy đủ, raw User-Agent, cookie, principal ID nội bộ hoặc các thuộc tính session. Dùng nhãn khái quát để người dùng nhận ra thiết bị; tránh cung cấp chi tiết kỹ thuật không cần thiết.
+The illustrative payload contains no session ID, full IP, raw User-Agent, cookie, internal principal ID, or session attributes. Use coarse labels so users recognize devices; avoid supplying unnecessary technical details.
 
-### 10.1. Không trả toàn bộ Session object
+### 10.1. Never return the full Session object
 
-Không serialize trực tiếp `Session`, `MapSession`, `WebSession` hoặc `Authentication` thành response JSON. Những object này có thể chứa session ID, attributes nội bộ, dữ liệu xác thực hoặc cấu trúc thay đổi theo phiên bản. Hãy ánh xạ sang DTO allowlist như `SessionView`.
+Never serialize `Session`, `MapSession`, `WebSession`, or `Authentication` directly into JSON responses. These objects can contain session IDs, internal attributes, authentication data, or structures that change across versions. Map to an allowlist DTO like `SessionView`.
 
-Không trả `session.getAttributes()` rồi hy vọng client chỉ hiển thị vài trường. Việc trả toàn bộ map có thể vô tình làm lộ `SPRING_SECURITY_CONTEXT`, CSRF state, saved request hoặc dữ liệu nghiệp vụ.
+Never return `session.getAttributes()` hoping the client will only display a few fields. Returning the entire map can inadvertently expose `SPRING_SECURITY_CONTEXT`, CSRF state, saved requests, or business data.
 
-### 10.2. Thông tin thời gian
+### 10.2. Timestamp information
 
-`lastSeenAt` có thể dựa trên `Session.getLastAccessedTime()`. Đây là thời điểm repository ghi nhận lần truy cập theo semantics của nó, không nhất thiết chính xác tới từng request hoặc từng mili giây. Có thể hiển thị “Hoạt động gần đây” thay vì cung cấp timestamp quá chi tiết nếu không cần.
+`lastSeenAt` can rely on `Session.getLastAccessedTime()`. This is the access timestamp recorded by the repository per its semantics, not necessarily exact to every single request or millisecond. You can display "Recently active" instead of overly granular timestamps if not needed.
 
-Không nhầm `createdAt` của session với thời điểm người dùng xác thực thành công. Session có thể được tạo trước login bởi request cache hoặc CSRF. Nếu cần thời điểm login, lưu một trường riêng sau authentication success.
+Do not confuse a session's `createdAt` with the exact moment the user successfully authenticated. A session may be created prior to login by request caching or CSRF. If login time is needed, store a separate field upon authentication success.
 
-## 11. Quản lý principal index và session registry
+## 11. Managing the principal index and session registry
 
-`FindByIndexNameSessionRepository` hỗ trợ tìm session theo principal name. `SpringSessionBackedSessionRegistry` có thể tích hợp với Spring Security để quản lý giới hạn phiên đăng nhập đồng thời.
+`FindByIndexNameSessionRepository` supports finding sessions by principal name. `SpringSessionBackedSessionRegistry` can integrate with Spring Security to manage concurrent login limits.
 
-Hai mục đích cần được phân biệt:
+Two purposes must be distinguished:
 
-- **Session inventory:** giao diện cho người dùng xem và thu hồi các phiên của họ.
-- **Concurrent session control:** chính sách giới hạn số phiên, từ chối login mới hoặc đánh dấu phiên cũ hết hiệu lực.
+- **Session inventory:** UI for users to view and revoke their sessions.
+- **Concurrent session control:** policy limiting session counts, rejecting new logins, or expiring old sessions.
 
-`maximumSessions(1)` không tự tạo giao diện thiết bị, không quyết định thông tin nào được hiển thị và không tự giải quyết IDOR ở endpoint quản lý phiên. Ngược lại, một trang session inventory cũng không tự giới hạn số phiên đăng nhập.
+`maximumSessions(1)` does not automatically create a device UI, decide which information is shown, or solve IDOR bugs on session management endpoints. Conversely, a session inventory page does not automatically limit login counts.
 
-Để principal index hoạt động:
+For the principal index to work:
 
-1. Dùng indexed repository phù hợp, ví dụ Redis indexed HTTP session hoặc JDBC indexed repository.
-2. Đảm bảo `Authentication.getName()` hoặc canonical principal resolver trả cùng giá trị khi ghi và truy vấn.
-3. Nếu dùng custom authentication, lưu principal name trong session theo cơ chế được repository/index resolver hỗ trợ.
-4. Dùng internal user ID bất biến nếu username/email có thể đổi.
-5. Kiểm thử nhiều session cùng principal và session được tạo từ nhiều instance.
+1. Use a suitable indexed repository, such as Redis indexed HTTP session or JDBC indexed repository.
+2. Ensure `Authentication.getName()` or the canonical principal resolver returns the exact same value on write and query.
+3. If using custom authentication, store the principal name in the session via a mechanism supported by the repository/index resolver.
+4. Use an immutable internal user ID if usernames/emails can change.
+5. Test multiple sessions for the same principal and sessions created across multiple instances.
 
-Không giả định mọi repository đều hỗ trợ principal index. Nếu implementation chỉ có `SessionRepository` cơ bản, cần thiết kế registry riêng hoặc chọn indexed repository phù hợp.
+Do not assume every repository supports principal indexing. If the implementation only offers basic `SessionRepository`, design a separate registry or switch to an appropriate indexed repository.
 
-## 12. Thu hồi session từ xa có giới hạn gì?
+## 12. What are the limits of remote session revocation?
 
-Khi ứng dụng gọi `SessionRepository.deleteById(sessionId)`, session được xóa khỏi kho chia sẻ theo semantics của repository. Request tiếp theo dùng cookie cũ sẽ không thể khôi phục session đó. Tuy nhiên, có một số giới hạn:
+When an application calls `SessionRepository.deleteById(sessionId)`, the session is removed from the shared store per the repository's semantics. Subsequent requests carrying the old cookie cannot restore that session. However, there are several limitations:
 
-- Request đã tải `SecurityContext` vào bộ nhớ trước thời điểm revoke có thể tiếp tục chạy tới khi request kết thúc.
-- Một giao dịch nghiệp vụ đã commit không bị rollback chỉ vì session bị xóa.
-- Cookie session trong trình duyệt từ xa không thể bị server xóa ngay nếu trình duyệt không gửi request nhận header xóa cookie.
-- Access token, refresh token, remember-me token hoặc session ở hệ thống identity provider có thể có vòng đời riêng và không tự bị thu hồi chỉ bằng cách xóa Spring Session.
-- Cache xác thực riêng của ứng dụng có thể giữ trạng thái cũ nếu không được đồng bộ hoặc invalidated.
+- Requests that already loaded `SecurityContext` into memory prior to revocation may finish running until request completion.
+- An already-committed business transaction is not rolled back merely because the session was deleted.
+- Session cookies in a remote browser cannot be deleted immediately by the server if that browser does not send a request receiving cookie-deletion headers.
+- Access tokens, refresh tokens, remember-me tokens, or sessions at an identity provider may have separate lifecycles and are not automatically revoked solely by deleting the Spring Session.
+- Application-specific authentication caches may hold stale state if not synchronized or invalidated.
 
-Vì vậy, revoke session là biện pháp thu hồi credential session-based. Nếu người dùng chọn “đăng xuất mọi nơi” và ứng dụng còn phát hành refresh token hoặc remember-me token, phải gọi thêm cơ chế thu hồi tương ứng. Với hành động nhạy cảm, kiểm tra trạng thái tài khoản và token revocation ở nguồn dữ liệu chính.
+Therefore, session revocation revokes session-based credentials. If the user selects "log out everywhere" and the application also issues refresh tokens or remember-me tokens, invoke the corresponding revocation mechanisms as well. For sensitive actions, check account status and token revocation at the primary datastore.
 
-## 13. Không phụ thuộc event listener như một bảo đảm duy nhất
+## 13. Do not rely on event listeners as the sole guarantee
 
-Spring Session có thể phát sự kiện như `SessionDeletedEvent` hoặc `SessionExpiredEvent` tùy repository và cấu hình. Listener hữu ích cho audit, metrics hoặc dọn dữ liệu phụ. Nhưng không nên dựa vào event listener đơn lẻ để bảo đảm revoke có hiệu lực tức thời trên mọi hệ thống.
+Spring Session can emit events such as `SessionDeletedEvent` or `SessionExpiredEvent` depending on repository and configuration. Listeners are helpful for auditing, metrics, or cleaning up secondary data. However, do not rely on a single event listener alone to guarantee instantaneous revocation across all systems.
 
-Nếu cần audit bền vững cho thao tác revoke:
+If durable auditing is needed for revocation operations:
 
-1. Ghi nhận yêu cầu revoke và actor vào audit store có độ bền phù hợp.
-2. Thực hiện xóa session qua repository.
-3. Ghi kết quả thành công/thất bại và correlation ID.
-4. Nếu phải phát thông báo cho hệ thống khác, dùng outbox/queue bền vững hoặc cơ chế retry có idempotency.
-5. Không ghi session ID, cookie, CSRF token hoặc serialized attributes vào audit event.
+1. Record the revocation request and actor in an audit store with suitable durability.
+2. Execute session deletion via the repository.
+3. Record success/failure outcomes and correlation IDs.
+4. If external systems must be notified, use a durable outbox/queue or an idempotent retry mechanism.
+5. Never log session IDs, cookies, CSRF tokens, or serialized attributes in audit events.
 
-Nếu repository xóa session thành công nhưng event listener lỗi, trạng thái session đã bị thu hồi không nên bị đảo ngược. Listener cần được thiết kế để lỗi hậu kỳ không làm sống lại session.
+If the repository deletes the session successfully while an event listener fails, the revoked session state should not be rolled back. Listeners should be designed so post-processing failures never revive a session.
 
-## 14. Bảo vệ dữ liệu trong audit log và telemetry
+## 14. Protecting data in audit logs and telemetry
 
-Audit log nên trả lời ai đã làm gì, vào lúc nào và kết quả ra sao, không cần chứa credential.
+Audit logs should answer who did what, when, and with what outcome, without needing to contain credentials.
 
-Thông tin có thể ghi:
+Information safe to record:
 
-- User ID nội bộ hoặc subject đã được bảo vệ theo chính sách log.
-- Actor: người dùng tự thu hồi hay admin được ủy quyền.
-- Hành động: revoke one, revoke others, revoke all.
-- Thời điểm, kết quả, lý do và correlation ID.
-- Mã handle đã được băm hoặc mã tương quan ngắn hạn nếu cần nối sự kiện, tránh log raw handle nếu handle có thể được dùng để chọn phiên.
+- Internal user ID or subject protected per logging policy.
+- Actor: self-revoking user or authorized administrator.
+- Action: revoke one, revoke others, revoke all.
+- Timestamp, outcome, reason, and correlation ID.
+- A hashed handle or short-lived correlation code if events need linking; avoid logging raw handles if handles can be used to select sessions.
 
-Không ghi:
+Do not log:
 
-- Session ID hoặc cookie value.
-- `Authorization` header, access token hoặc refresh token.
-- CSRF token.
-- Raw `SecurityContext` hoặc serialized session payload.
-- Raw User-Agent/IP nếu không có mục đích, quyền truy cập và retention được xác định.
+- Session IDs or cookie values.
+- `Authorization` headers, access tokens, or refresh tokens.
+- CSRF tokens.
+- Raw `SecurityContext` or serialized session payloads.
+- Raw User-Agent/IP unless purpose, access control, and retention are explicitly defined.
 
-Metrics nên dùng nhãn có cardinality thấp như action, outcome, repository type và error category. Không dùng session ID, device handle hoặc user ID làm metric label.
+Metrics should use low-cardinality labels such as action, outcome, repository type, and error category. Never use session IDs, device handles, or user IDs as metric labels.
 
-## 15. Kiểm thử bảo mật endpoint quản lý phiên
+## 15. Security testing for session management endpoints
 
-Kiểm thử cần xác minh cả quyền và dữ liệu trả về:
+Tests must verify both permissions and returned data:
 
-| Trường hợp | Cách kiểm thử | Kết quả mong đợi |
+| Case | How to test | Expected result |
 |---|---|---|
-| Anonymous list | Gọi GET list khi chưa đăng nhập | Bị yêu cầu xác thực |
-| User A list | Tạo session cho A và gọi list bằng A | Chỉ trả các phiên của A |
-| User B list | Gọi cùng endpoint bằng B | Không thấy handle hoặc metadata của A |
-| IDOR revoke | B gửi handle của A tới endpoint revoke | Không xóa session A; response không tiết lộ quyền sở hữu |
-| Handle ngẫu nhiên không tồn tại | Gửi handle không khớp | Không xóa dữ liệu và không làm lộ session khác |
-| Raw session ID injection | Thử gửi session ID trong field handle | Không được xem như handle hợp lệ |
-| Revoke một phiên khác | A thu hồi handle thuộc một phiên A khác | Session bị xóa; request tiếp theo của phiên đó phải xác thực lại |
-| Revoke current | A yêu cầu xóa phiên đang dùng | Chuyển qua logout flow hoặc từ chối theo chính sách rõ ràng |
-| Revoke others | A gọi chức năng giữ phiên hiện tại | Các phiên khác bị xóa, phiên hiện tại còn hiệu lực |
-| CSRF thiếu/sai | Gửi DELETE/PATCH không có token hợp lệ | Bị từ chối |
-| Re-auth/MFA | Revoke all khi xác thực cũ | Yêu cầu step-up theo chính sách |
-| Data minimization | Kiểm tra JSON response | Không có session ID, cookie, raw UA, IP hoặc session attributes |
-| Output encoding | Đặt device label chứa HTML/script | Hiển thị như text, không thực thi |
-| Rate limiting | Gửi nhiều yêu cầu handle ngẫu nhiên | Bị giới hạn và ghi nhận an toàn |
-| Multi-instance | Tạo session trên A, list/revoke trên B | Cùng repository và principal index được dùng nhất quán |
-| External tokens | Revoke Spring Session khi có refresh token | Token ngoài session được xử lý theo chính sách riêng |
+| Anonymous list | Call GET list while unauthenticated | Authentication required |
+| User A list | Create sessions for A and call list as A | Returns only A's sessions |
+| User B list | Call same endpoint as B | Does not see A's handles or metadata |
+| IDOR revoke | B sends A's handle to revoke endpoint | A's session is not deleted; response does not leak ownership |
+| Non-existent random handle | Send non-matching handle | Deletes no data and reveals no other sessions |
+| Raw session ID injection | Try sending session ID in handle field | Not accepted as a valid handle |
+| Revoke another session | A revokes handle belonging to another session of A | Session is deleted; next request of that session must re-authenticate |
+| Revoke current | A requests deleting active session | Routes through logout flow or rejects per explicit policy |
+| Revoke others | A triggers keep-current-session action | Other sessions are deleted; current session remains valid |
+| Missing/invalid CSRF | Send DELETE/PATCH without valid token | Rejected |
+| Re-auth/MFA | Revoke all with stale authentication | Step-up required per policy |
+| Data minimization | Inspect JSON response | No session ID, cookie, raw UA, IP, or session attributes |
+| Output encoding | Set device label containing HTML/script | Rendered as plain text, not executed |
+| Rate limiting | Send many requests with random handles | Throttled and safely recorded |
+| Multi-instance | Create session on A, list/revoke on B | Same repository and principal index used consistently |
+| External tokens | Revoke Spring Session when refresh token exists | Out-of-session tokens handled per dedicated policy |
 
-Integration test nên dùng Redis/JDBC thật hoặc Testcontainers và hai application instance. Unit test service không đủ để xác minh principal index, session deletion, cookie và khả năng chia sẻ trạng thái. Dùng test account và dữ liệu giả; không thử revoke trên session production.
+Integration tests should use real Redis/JDBC or Testcontainers and two application instances. Service unit tests alone are insufficient to verify principal indexing, session deletion, cookies, and shared state. Use test accounts and synthetic data; never test revocations on production sessions.
 
-## 16. Lỗi thường gặp và cách khắc phục
+## 16. Common errors and fixes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| User có thể revoke session người khác | Backend dùng session ID client gửi mà không kiểm tra principal | Tra cứu theo principal hiện tại rồi xác minh handle thuộc tập kết quả |
-| API trả session ID | Serialize trực tiếp Session hoặc dùng entity nội bộ làm DTO | Tạo DTO allowlist, bỏ session ID và credential |
-| Màn hình hiển thị IP/UA quá chi tiết | Thu thập raw request headers và trả nguyên dữ liệu | Chỉ lưu/hiển thị metadata khái quát có mục đích |
-| Thiết bị được nhận diện sai | Tin User-Agent như định danh chắc chắn | Ghi rõ đây chỉ là nhãn gợi ý, không dùng làm yếu tố xác thực |
-| CSRF vẫn có thể kích hoạt revoke | Endpoint dùng cookie session nhưng thiếu CSRF | Bật CSRF cho thao tác thay đổi trạng thái |
-| Revoke hiện tại làm request lỗi khó hiểu | Xóa session đang phục vụ request revoke | Dùng logout flow riêng hoặc giữ current session theo semantics rõ ràng |
-| Revoke thành công nhưng thiết bị cũ vẫn còn cookie | Server không thể xóa cookie trên browser từ xa | Session server-side đã vô hiệu; xử lý cookie khi browser gửi request kế tiếp |
-| Người dùng vẫn truy cập bằng refresh token | Chỉ xóa Spring Session | Thu hồi refresh/remember-me/API tokens ở hệ thống tương ứng |
-| Danh sách phiên thiếu session | Principal index chưa được thiết lập hoặc resolver khác nhau | Kiểm tra canonical principal và indexed repository |
-| Audit log lộ credential | Ghi request headers/session ID hoặc payload | Redact secret và ghi event tối thiểu |
-| Event listener lỗi làm revoke bị báo thất bại | Gộp side effect hậu kỳ vào cùng kết quả mà không phân biệt | Tách trạng thái revoke khỏi xử lý hậu kỳ và dùng outbox khi cần |
+| User can revoke another user's session | Backend uses client-supplied session ID without principal check | Query by current principal and verify handle belongs to result set |
+| API returns session ID | Directly serializing Session or using internal entity as DTO | Create allowlist DTO excluding session ID and credentials |
+| Screen displays overly detailed IP/UA | Collecting raw request headers and returning verbatim | Store/display only purposeful coarse metadata |
+| Device misidentified | Trusting User-Agent as a hard identifier | Clearly mark it as a suggestive label only; never use for auth |
+| CSRF can still trigger revocation | Endpoint uses cookie session without CSRF | Enable CSRF for state-changing actions |
+| Revoking current session causes confusing errors | Deleting the session serving the revoke request | Use dedicated logout flow or keep current session per clear semantics |
+| Revoke succeeds yet old device keeps cookie | Server cannot clear remote browser cookies | Server-side session is invalid; handle cookie on browser's next request |
+| User still accesses via refresh token | Only Spring Session was deleted | Revoke refresh/remember-me/API tokens in their respective systems |
+| Session list misses sessions | Principal index not set up or mismatched resolvers | Check canonical principal and indexed repository |
+| Audit log leaks credentials | Logging request headers/session IDs or payloads | Redact secrets and log minimal events |
+| Event listener failure causes revoke to report failure | Coupling post-processing side effects into revoke outcome | Separate revocation state from post-processing and use outbox if needed |
 
-## 17. Quy trình triển khai an toàn
+## 17. Secure implementation workflow
 
-Khi xây chức năng quản lý nhiều phiên đăng nhập, thực hiện theo trình tự:
+When building multi-login session management, follow this sequence:
 
-1. Dùng Spring Security xác định principal đã xác thực; chọn canonical user ID ổn định.
-2. Dùng indexed Spring Session repository hoặc registry riêng được kiểm thử để tìm session theo principal.
-3. Tạo public handle ngẫu nhiên riêng; giữ session ID ở server và không trả ra API.
-4. Lưu metadata thiết bị tối thiểu: nhãn, thời điểm tạo, last access và browser/OS family nếu thực sự cần.
-5. Không lưu hoặc công bố raw cookie, raw User-Agent, IP đầy đủ hay fingerprint chi tiết nếu không có mục đích rõ ràng.
-6. Tạo endpoint `/api/me/...` lấy principal từ `Authentication`, không nhận principal tùy ý từ client.
-7. Khi revoke, tìm handle trong danh sách session của principal hiện tại rồi xóa bằng ID nội bộ.
-8. Bảo vệ thay đổi bằng CSRF, rate limit và xác thực lại/MFA cho hành động có tác động lớn.
-9. Tách self-service khỏi admin operations; kiểm tra quyền quản trị và audit riêng.
-10. Thu hồi refresh token, remember-me hoặc credential ngoài Spring Session nếu nghiệp vụ yêu cầu logout mọi nơi.
-11. Ghi audit không chứa credential; thiết kế listener và side effect hậu kỳ có thể retry.
-12. Kiểm thử IDOR, data minimization, cookie, index, revoke và nhiều instance bằng datastore thật.
+1. Use Spring Security to determine the authenticated principal; select a stable canonical user ID.
+2. Use a suitable indexed Spring Session repository or a tested custom registry to look up sessions by principal.
+3. Generate separate random public handles; keep session IDs on the server and never return them in APIs.
+4. Store minimal device metadata: label, creation time, last access, and browser/OS family if genuinely needed.
+5. Never store or expose raw cookies, raw User-Agents, full IPs, or detailed fingerprints without a clear purpose.
+6. Expose `/api/me/...` endpoints obtaining the principal from `Authentication`, never accepting arbitrary principals from clients.
+7. On revocation, find the handle in the current principal's session list and delete using the internal ID.
+8. Protect mutations with CSRF, rate limiting, and re-authentication/MFA for high-impact actions.
+9. Separate self-service from admin operations; enforce admin permissions and dedicated auditing.
+10. Revoke refresh tokens, remember-me tokens, or credentials outside Spring Session if the business requires logging out everywhere.
+11. Record credential-free audits; design listeners and post-processing side effects to be retryable.
+12. Test IDOR, data minimization, cookies, indexing, revocation, and multiple instances with a real datastore.
 
-Chức năng quản lý phiên an toàn cần bảo vệ cả quyền thao tác lẫn thông tin được hiển thị. Dùng principal từ server, tra cứu session trong phạm vi người dùng đó, giữ session ID nội bộ và chỉ trả handle cùng metadata tối thiểu sẽ giảm nguy cơ IDOR và rò rỉ credential. Khi kết hợp CSRF, step-up authentication, audit có kiểm soát và kiểm thử trên nhiều instance, người dùng có thể nhận diện và thu hồi phiên đáng ngờ mà không biến giao diện thiết bị thành nguồn tiết lộ dữ liệu nhạy cảm.
+Secure session management must protect both operation authorization and displayed information. Using a server-derived principal, querying sessions scoped to that user, keeping session IDs internal, and returning only handles with minimal metadata reduces IDOR and credential leakage risks. Combined with CSRF, step-up authentication, controlled auditing, and multi-instance testing, users can identify and revoke suspicious sessions without turning the device UI into a source of sensitive data disclosure.

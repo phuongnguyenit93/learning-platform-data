@@ -1,21 +1,21 @@
-# Luồng đồng bộ danh mục và quản lý vòng đời qua bộ điều khiển OSB
+# Catalog Sync Flow and Lifecycle Management via an OSB Controller
 
-Kubernetes quản lý workload thông qua các API resource và controller liên tục đối chiếu trạng thái mong muốn với trạng thái thực tế. Khi tích hợp Open Service Broker API (OSB API), một bộ điều khiển phía platform có thể dùng cùng mô hình đó để đồng bộ catalog của service broker và quản lý vòng đời service instance, binding. Controller đọc cấu hình broker, gọi endpoint OSB, lưu kết quả vào các Kubernetes resource và tiếp tục reconcile khi có thay đổi hoặc lỗi.
+Kubernetes manages workloads through API resources and controllers that continuously reconcile desired state with actual state. When integrating the Open Service Broker API (OSB API), a platform-side controller can use the same model to synchronize a service broker's catalog and manage the lifecycle of service instances and bindings. The controller reads broker configuration, calls OSB endpoints, saves results into Kubernetes resources, and continues reconciling when changes or errors occur.
 
-Trong kiến trúc này, Spring Cloud Service Broker là phía cung cấp API OSB. Kubernetes-side controller là client của broker: nó đăng ký hoặc cấu hình broker, đọc catalog, chuyển service/plan thành đối tượng mà người dùng Kubernetes có thể chọn, rồi gọi provision, update, bind, unbind và deprovision theo vòng đời resource. Hai thành phần có trách nhiệm khác nhau: broker quản lý nghiệp vụ và tài nguyên phía sau; controller quản lý desired state của Kubernetes và đồng bộ nó với broker.
+In this architecture, Spring Cloud Service Broker serves the OSB API. The Kubernetes-side controller is the broker's client: it registers or configures the broker, reads the catalog, turns services/plans into selectable Kubernetes objects, and invokes provision, update, bind, unbind, and deprovision according to the resource lifecycle. The two components have distinct responsibilities: the broker manages business logic and backing resources; the controller manages Kubernetes desired state and synchronizes it with the broker.
 
-## 1. Kiến trúc tổng thể
+## 1. Overall Architecture
 
-Một luồng tích hợp điển hình có các thành phần:
+A typical integration flow includes these components:
 
-- **Kubernetes API server:** lưu custom resources, trạng thái và metadata.
-- **OSB controller:** theo dõi resource, đồng bộ catalog và gọi broker.
-- **ServiceBroker configuration resource:** mô tả URL, thông tin xác thực và phiên bản API của broker.
-- **Catalog resources:** biểu diễn service offering và plan được broker công bố.
-- **ServiceInstance resource:** mô tả service instance mà người dùng muốn tạo hoặc cập nhật.
-- **ServiceBinding resource:** mô tả liên kết giữa service instance với ứng dụng hoặc consumer.
-- **Spring Cloud Service Broker:** cung cấp endpoint OSB và điều phối provider.
-- **Provider:** database, message broker, dịch vụ cloud hoặc tài nguyên Kubernetes mà broker quản lý.
+- **Kubernetes API server:** stores custom resources, status, and metadata.
+- **OSB controller:** watches resources, syncs the catalog, and calls the broker.
+- **ServiceBroker configuration resource:** describes the broker's URL, authentication credentials, and API version.
+- **Catalog resources:** represent service offerings and plans published by the broker.
+- **ServiceInstance resource:** describes a service instance that a user wants to create or update.
+- **ServiceBinding resource:** describes a binding between a service instance and an application or consumer.
+- **Spring Cloud Service Broker:** exposes OSB endpoints and orchestrates providers.
+- **Provider:** a database, message broker, cloud service, or Kubernetes resource managed by the broker.
 
 ```mermaid
 flowchart TD
@@ -33,26 +33,26 @@ flowchart TD
     C -->|status, conditions, Secret refs| API
 ```
 
-Kubernetes không có sẵn một OSB controller trong mọi bản phân phối. Mô hình này cần một extension, operator hoặc controller được cài đặt riêng. Một số implementation Service Catalog trước đây dùng các resource như `ServiceBroker`, `ServiceClass`, `ServicePlan`, `ServiceInstance` và `ServiceBinding`; đó là API mở rộng/CRD của implementation, không phải resource core Kubernetes. Các operator mới có thể dùng tên và schema CRD khác nhau.
+Kubernetes does not include an OSB controller out of the box in all distributions. This model requires a separately installed extension, operator, or controller. Some earlier Service Catalog implementations used resources such as `ServiceBroker`, `ServiceClass`, `ServicePlan`, `ServiceInstance`, and `ServiceBinding`; those are extension/CRD APIs of the implementation, not core Kubernetes resources. Newer operators may use different CRD names and schemas.
 
-## 2. Phân biệt catalog, service instance và binding
+## 2. Distinguishing Catalog, Service Instance, and Binding
 
-OSB catalog mô tả những dịch vụ broker có thể cung cấp. Service instance và binding là các tài nguyên cụ thể được tạo theo catalog đó.
+The OSB catalog describes the services a broker can offer. Service instances and bindings are specific resources created based on that catalog.
 
-| Đối tượng | Nguồn dữ liệu | Mục đích |
+| Object | Data source | Purpose |
 |---|---|---|
-| Service catalog | `GET /v2/catalog` của broker | Liệt kê service offering và plan |
-| Service class | Controller tạo từ service trong catalog | Đại diện một loại dịch vụ có thể chọn |
-| Service plan | Controller tạo từ plan trong catalog | Đại diện cấu hình/giới hạn của service |
-| Service instance | Custom resource do người dùng tạo | Yêu cầu một tài nguyên dịch vụ cụ thể |
-| Service binding | Custom resource do người dùng tạo | Yêu cầu kết nối một consumer với instance |
-| Kubernetes Secret | Controller tạo sau binding | Lưu credentials/connection details để workload sử dụng |
+| Service catalog | Broker `GET /v2/catalog` | Lists service offerings and plans |
+| Service class | Created by controller from a catalog service | Represents a selectable service type |
+| Service plan | Created by controller from a catalog plan | Represents a configuration/limit tier of the service |
+| Service instance | Custom resource created by user | Requests a specific service resource |
+| Service binding | Custom resource created by user | Requests connecting a consumer to an instance |
+| Kubernetes Secret | Created by controller after binding | Stores credentials/connection details for workloads to use |
 
-Không nhầm OSB service definition với Kubernetes `Service`. Kubernetes Service là đối tượng network để truy cập Pod; OSB service là một loại dịch vụ mà broker có thể provision, ví dụ PostgreSQL hoặc Redis. Một OSB service instance có thể được broker triển khai bằng database bên ngoài, một workload trong cluster hoặc dịch vụ managed cloud.
+Do not confuse an OSB service definition with a Kubernetes `Service`. A Kubernetes Service is a networking object for accessing Pods; an OSB service is a type of service a broker can provision, such as PostgreSQL or Redis. An OSB service instance may be backed by an external database, an in-cluster workload, or a managed cloud service.
 
-## 3. Cấu hình broker trong Kubernetes
+## 3. Configuring a Broker in Kubernetes
 
-Controller cần biết địa chỉ broker, phiên bản OSB API và credential dùng để gọi broker. Có thể biểu diễn bằng một CRD cấu hình:
+The controller needs to know the broker address, OSB API version, and credentials for calling the broker. This can be represented with a configuration CRD:
 
 ```yaml
 apiVersion: broker.example.io/v1alpha1
@@ -70,24 +70,24 @@ spec:
   catalogRefreshInterval: 10m
 ```
 
-Đây là schema minh họa, không phải CRD chuẩn của Kubernetes hoặc OSB. Tên field và scope phụ thuộc controller đang triển khai. Secret được tham chiếu có thể chứa username/password Basic Authentication; không đưa password trực tiếp vào spec, annotation hoặc Git manifest.
+This is an illustrative schema, not a standard Kubernetes or OSB CRD. Field names and scope depend on the controller implementation. The referenced Secret can contain a Basic Authentication username/password; do not put passwords directly in specs, annotations, or Git manifests.
 
-Controller cần:
+The controller must:
 
-1. Validate URL và cấu hình TLS.
-2. Đọc Secret qua Kubernetes API bằng service account có quyền tối thiểu.
-3. Xác thực kết nối broker và gọi endpoint catalog.
-4. Ghi điều kiện trạng thái như `Ready`, `CatalogSynced` hoặc `AuthenticationFailed`.
-5. Không log Authorization header hay secret.
-6. Theo dõi thay đổi URL, Secret reference và API version để đồng bộ lại khi cấu hình thay đổi.
+1. Validate the URL and TLS configuration.
+2. Read the Secret via the Kubernetes API using a least-privilege service account.
+3. Authenticate the broker connection and call the catalog endpoint.
+4. Record status conditions such as `Ready`, `CatalogSynced`, or `AuthenticationFailed`.
+5. Never log Authorization headers or secrets.
+6. Watch for changes to the URL, Secret reference, and API version to re-sync when configuration changes.
 
-Khi broker nằm ngoài cluster, URL phải trỏ đến endpoint HTTPS có certificate hợp lệ. Không tắt certificate verification để xử lý lỗi CA hoặc hostname. Nếu dùng private CA, cấu hình trust bundle cho controller.
+When the broker resides outside the cluster, the URL must point to an HTTPS endpoint with a valid certificate. Do not disable certificate verification to bypass CA or hostname errors. If using a private CA, configure a trust bundle for the controller.
 
-## 4. Đồng bộ catalog từ OSB broker
+## 4. Syncing the Catalog from an OSB Broker
 
-### 4.1. Gọi endpoint catalog
+### 4.1. Calling the catalog endpoint
 
-Sau khi cấu hình broker hợp lệ, controller gọi:
+Once the broker configuration is valid, the controller calls:
 
 ```http
 GET /v2/catalog HTTP/1.1
@@ -96,7 +96,7 @@ X-Broker-API-Version: 2.17
 Authorization: Basic <broker-credentials>
 ```
 
-Broker trả catalog JSON. Một phần response minh họa:
+The broker returns the catalog JSON. An illustrative partial response:
 
 ```json
 {
@@ -120,20 +120,20 @@ Broker trả catalog JSON. Một phần response minh họa:
 }
 ```
 
-Các ID `service.id` và `plan.id` là định danh ổn định mà controller phải giữ khi tạo OSB request. Tên service/plan phục vụ hiển thị, không nên dùng thay cho ID trong request lifecycle. Controller cũng cần đọc các capability như `bindable`, `plan_updateable` và `bindings_retrievable` để quyết định tính năng nào được phép.
+The `service.id` and `plan.id` fields are stable identifiers that the controller must retain when constructing OSB requests. Service/plan names are for display and should not be used in place of IDs during the request lifecycle. The controller also needs to inspect capabilities such as `bindable`, `plan_updateable`, and `bindings_retrievable` to determine which operations are allowed.
 
-### 4.2. Chuyển catalog thành Kubernetes resources
+### 4.2. Converting the catalog into Kubernetes resources
 
-Controller có thể tạo một resource service class cho mỗi service definition và một resource service plan cho mỗi plan. Các trường cần giữ gồm:
+The controller can create one service class resource per service definition and one service plan resource per plan. Fields to retain include:
 
-- Broker reference và broker identity.
-- Service ID, name, description.
-- Binding capability và các capability update/retrieve.
-- Plan ID, name, description.
-- Metadata cần thiết để người dùng chọn plan.
-- Thời điểm đồng bộ và catalog generation/hash.
+- Broker reference and broker identity.
+- Service ID, name, and description.
+- Binding capability and update/retrieve capabilities.
+- Plan ID, name, and description.
+- Metadata needed for users to select a plan.
+- Sync timestamp and catalog generation/hash.
 
-Ví dụ một service class resource:
+Example service class resource:
 
 ```yaml
 apiVersion: catalog.example.io/v1alpha1
@@ -151,30 +151,30 @@ spec:
       name: standard
 ```
 
-Schema này chỉ minh họa cách biểu diễn. Một controller có thể tạo ServiceClass và ServicePlan thành hai CRD riêng, hoặc lưu chúng trong cache nội bộ. Người dùng chỉ nên tham chiếu đến class/plan đã được controller xác nhận là thuộc broker tương ứng.
+This schema merely illustrates representation. A controller may model ServiceClass and ServicePlan as two separate CRDs, or store them in an internal cache. Users should only reference classes/plans verified by the controller as belonging to the corresponding broker.
 
-### 4.3. Đồng bộ định kỳ và thay đổi catalog
+### 4.3. Periodic sync and catalog changes
 
-Catalog có thể thay đổi khi broker thêm plan, sửa mô tả hoặc retire một service. Controller cần hỗ trợ:
+The catalog can change when the broker adds plans, updates descriptions, or retires a service. The controller must support:
 
-- Đồng bộ lần đầu khi broker được đăng ký.
-- Làm mới theo chu kỳ cấu hình.
-- Làm mới khi URL, credential hoặc API version thay đổi.
-- Retry khi broker tạm thời không truy cập được.
-- Ghi nhận thời điểm đồng bộ thành công gần nhất.
-- Phát hiện service/plan mới, thay đổi và bị loại khỏi catalog.
+- Initial sync when the broker is registered.
+- Refresh on a configurable schedule.
+- Refresh when URL, credentials, or API version change.
+- Retries when the broker is temporarily unreachable.
+- Recording the timestamp of the last successful sync.
+- Detecting new, modified, and removed services/plans in the catalog.
 
-Không nên xóa ngay service class hoặc plan chỉ vì nó biến mất khỏi lần catalog refresh mới. Service instance đang tồn tại có thể vẫn cần plan ID cũ để update, retrieve hoặc deprovision. Nên đánh dấu class/plan là unavailable hoặc deprecated cho yêu cầu mới, đồng thời giữ metadata cần thiết cho lifecycle của instance cũ.
+Do not immediately delete a service class or plan just because it disappears from a newer catalog refresh. Existing service instances may still need the old plan ID for update, retrieve, or deprovision operations. Mark the class/plan as unavailable or deprecated for new requests while retaining metadata needed for existing instance lifecycles.
 
-Controller không được tự ý thay đổi service ID hoặc plan ID khi tên hiển thị thay đổi. Nếu broker thay ID, đó thường là một định danh mới; cần xử lý migration hoặc retire theo policy thay vì coi hai ID là cùng một plan.
+The controller must never arbitrarily alter a service ID or plan ID when a display name changes. If the broker changes an ID, that usually represents a new identifier; handle migration or retirement by policy rather than treating two IDs as the same plan.
 
-### 4.4. Catalog refresh thất bại
+### 4.4. Catalog refresh failures
 
-Nếu broker tạm thời không khả dụng, controller nên giữ catalog snapshot cuối cùng đã đồng bộ thành công và ghi điều kiện `CatalogSynced=False` cùng thời điểm lỗi. Không xóa catalog cũ chỉ vì một lần GET timeout. Tuy nhiên, snapshot cũ không đồng nghĩa broker hiện tại chắc chắn còn hỗ trợ provision mới; controller có thể chặn thao tác mới theo freshness policy trong khi vẫn giữ thông tin để quản lý instance cũ.
+If the broker is temporarily unavailable, the controller should keep the last successfully synced catalog snapshot and record `CatalogSynced=False` along with the failure timestamp. Do not wipe out the old catalog because of a single GET timeout. However, a stale snapshot does not guarantee the broker still supports new provisioning; the controller can block new provisions based on a freshness policy while preserving metadata to manage existing instances.
 
-## 5. Biểu diễn service instance bằng custom resource
+## 5. Representing a Service Instance with a Custom Resource
 
-Người dùng tạo một custom resource mô tả service instance mong muốn:
+Users create a custom resource describing the desired service instance:
 
 ```yaml
 apiVersion: services.example.io/v1alpha1
@@ -191,9 +191,9 @@ spec:
     backup_retention_days: 14
 ```
 
-Controller đọc spec và gọi OSB provision. Nó có thể tạo một OSB service instance ID ổn định từ Kubernetes object UID hoặc lưu ID đã cấp trong status/annotation được quản lý. Không dùng tên resource đơn lẻ làm ID toàn cục vì hai namespace có thể có cùng tên.
+The controller reads the spec and calls OSB provision. It can derive a stable OSB service instance ID from the Kubernetes object UID or store the assigned ID in a managed status/annotation. Do not use the resource name alone as a global ID, because two namespaces can share the same name.
 
-Một status minh họa:
+An illustrative status:
 
 ```yaml
 status:
@@ -208,21 +208,21 @@ status:
       message: Provider is provisioning the service.
 ```
 
-`status` là dữ liệu controller ghi, không phải phần người dùng dùng để khai báo desired state. `observedGeneration` cho biết controller đã xử lý đến generation nào của spec. Tên phase và condition cụ thể tùy CRD implementation.
+`status` is data written by the controller, not where users declare desired state. `observedGeneration` indicates which spec generation the controller has processed. Exact phase and condition names vary by CRD implementation.
 
-## 6. Provision: từ ServiceInstance đến OSB PUT
+## 6. Provision: From ServiceInstance to OSB PUT
 
-Khi controller phát hiện ServiceInstance mới, nó:
+When the controller detects a new ServiceInstance, it:
 
-1. Kiểm tra broker reference và catalog entry.
-2. Kiểm tra service ID, plan ID và capability.
-3. Validate parameters theo schema broker công bố nếu controller có schema.
-4. Tạo hoặc lấy stable OSB instance ID.
-5. Gọi endpoint provision.
-6. Lưu kết quả đồng bộ hoặc operation ID vào status.
-7. Reconcile tiếp cho đến khi instance sẵn sàng hoặc thất bại.
+1. Checks the broker reference and catalog entry.
+2. Checks the service ID, plan ID, and capabilities.
+3. Validates parameters against the broker-published schema if the controller holds the schema.
+4. Generates or retrieves a stable OSB instance ID.
+5. Calls the provision endpoint.
+6. Saves the synchronous result or operation ID to status.
+7. Continues reconciling until the instance is ready or fails.
 
-Request OSB minh họa:
+Illustrative OSB request:
 
 ```http
 PUT /v2/service_instances/7f8b...stable-id?accepts_incomplete=true
@@ -243,25 +243,25 @@ Content-Type: application/json
 }
 ```
 
-Controller có thể gửi `accepts_incomplete=true` nếu implementation hỗ trợ asynchronous provisioning. Nếu broker trả 201 Created, controller ghi nhận instance đã provision thành công. Nếu broker trả 202 Accepted, controller lưu `operation` rồi polling `last_operation`.
+The controller can send `accepts_incomplete=true` if the implementation supports asynchronous provisioning. If the broker returns `201 Created`, the controller records the instance as provisioned successfully. If the broker returns `202 Accepted`, the controller saves `operation` and polls `last_operation`.
 
-Broker cần đảm bảo idempotency cho cùng service instance ID. Nếu controller restart sau khi broker đã tạo tài nguyên nhưng trước khi status được cập nhật, controller gửi lại cùng instance ID và cùng dữ liệu nghiệp vụ; broker phải nhận diện request lặp theo hợp đồng OSB thay vì tạo một resource mới. Nếu request cùng ID nhưng service/plan/parameters xung đột, controller phải xử lý lỗi conflict thay vì tự sinh ID mới để che lỗi.
+The broker must guarantee idempotency for the same service instance ID. If the controller restarts after the broker created the resource but before status was updated, the controller resends the same instance ID and identical business payload; the broker must recognize the repeated request per the OSB contract instead of creating a new resource. If a request uses the same ID with conflicting service/plan/parameters, the controller must handle the conflict error rather than generating a new ID to mask the error.
 
-## 7. Theo dõi operation bất đồng bộ
+## 7. Tracking Asynchronous Operations
 
-OSB provision, update và deprovision có thể chạy bất đồng bộ khi platform chấp nhận incomplete operation. Controller lưu operation ID và truy vấn:
+OSB provision, update, and deprovision can run asynchronously when the platform accepts incomplete operations. The controller stores the operation ID and queries:
 
 ```http
 GET /v2/service_instances/{instance_id}/last_operation?service_id={service_id}&plan_id={plan_id}&operation={operation_id}
 ```
 
-Response có state:
+The response contains a state:
 
-- `in progress`: broker vẫn đang thực hiện hoặc chờ retry.
-- `succeeded`: operation đã hoàn tất.
-- `failed`: operation đã kết thúc thất bại.
+- `in progress`: the broker is still executing or waiting to retry.
+- `succeeded`: the operation completed.
+- `failed`: the operation terminated in failure.
 
-Khi nhận `in progress`, controller không nên polling liên tục. Nó requeue resource sau một khoảng delay, có backoff và jitter. Khi `succeeded`, cập nhật phase và condition `Ready=True`. Khi `failed`, cập nhật condition lỗi với message an toàn và giữ đủ metadata để người vận hành xử lý.
+When receiving `in progress`, the controller must not poll in a tight loop. It requeues the resource after a delay, with backoff and jitter. On `succeeded`, it updates the phase and condition `Ready=True`. On `failed`, it records an error condition with a safe message and retains sufficient metadata for operators to investigate.
 
 ```mermaid
 sequenceDiagram
@@ -287,11 +287,11 @@ sequenceDiagram
     C->>K: Update status: Ready
 ```
 
-Khi controller không truy cập được broker trong lúc polling, nó giữ operation ID và retry. Không xóa operation ID hoặc gửi một provision mới với ID khác chỉ vì một lần GET timeout.
+When the controller cannot reach the broker during polling, it retains the operation ID and retries. Do not clear the operation ID or send a new provision with a different ID just because a single GET timed out.
 
-## 8. Update service instance
+## 8. Updating a Service Instance
 
-Người dùng có thể thay đổi plan hoặc parameters trong spec của ServiceInstance nếu broker và plan hỗ trợ. Controller so sánh spec mới với trạng thái đã quan sát và tạo OSB PATCH:
+Users can change the plan or parameters in the ServiceInstance spec if supported by the broker and plan. The controller compares the new spec against the observed state and issues an OSB PATCH:
 
 ```http
 PATCH /v2/service_instances/{instance_id}?accepts_incomplete=true
@@ -311,21 +311,21 @@ Content-Type: application/json
 }
 ```
 
-Trước khi PATCH, controller kiểm tra:
+Before sending PATCH, the controller checks:
 
-- Broker catalog công bố khả năng update plan nếu plan thay đổi.
-- Plan đích còn khả dụng cho yêu cầu mới.
-- Parameters hợp lệ với plan đích.
-- Instance không có operation mutation khác đang chạy.
-- Spec generation mới chưa được xử lý trước đó.
+- The broker catalog advertises plan updatability if the plan changed.
+- The target plan is still available for new requests.
+- Parameters are valid for the target plan.
+- The instance has no other mutation operation currently running.
+- The new spec generation has not already been processed.
 
-Nếu broker trả 202, controller lưu operation ID và theo dõi như provision. Chỉ cập nhật status plan đã áp dụng sau khi operation thành công. Nếu PATCH bị conflict do operation khác đang chạy, controller requeue sau khi operation hiện tại hoàn tất; không tạo thêm mutation cạnh tranh.
+If the broker returns `202`, the controller saves the operation ID and tracks it like a provision. Only update the applied plan in status after the operation succeeds. If PATCH returns a conflict because another operation is running, the controller requeues after the current operation completes; do not issue competing concurrent mutations.
 
-Controller nên định nghĩa rõ semantics của parameters. Nếu field bị lược bỏ nghĩa là giữ nguyên, không được tự gửi object rỗng như thể người dùng yêu cầu reset toàn bộ cấu hình. Với các field không thể cập nhật sau provision, CRD validation hoặc controller phải trả condition rõ ràng thay vì lặp PATCH vô hạn.
+The controller should clearly define parameter semantics. If omitted fields mean "keep unchanged", do not automatically send an empty object as if the user requested resetting the entire configuration. For fields that cannot be updated after provisioning, CRD validation or the controller must surface a clear condition instead of looping PATCH requests infinitely.
 
-## 9. Binding và Kubernetes Secret
+## 9. Binding and Kubernetes Secrets
 
-Sau khi service instance sẵn sàng, người dùng có thể tạo ServiceBinding custom resource tham chiếu instance và consumer:
+Once the service instance is ready, users can create a ServiceBinding custom resource referencing the instance and consumer:
 
 ```yaml
 apiVersion: services.example.io/v1alpha1
@@ -340,7 +340,7 @@ spec:
   secretName: orders-db-credentials
 ```
 
-Controller xác minh instance Ready và service bindable, sau đó gọi OSB binding endpoint:
+The controller verifies the instance is Ready and the service is bindable, then calls the OSB binding endpoint:
 
 ```http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}
@@ -356,27 +356,27 @@ Content-Type: application/json
 }
 ```
 
-Với application binding, broker có thể trả `credentials` chứa hostname, port, database, username và password. Controller tạo Kubernetes Secret để workload mount hoặc đọc qua environment/configuration. Secret data phải được ghi dưới dạng bytes/base64 theo Kubernetes API; Base64 trong Secret manifest không phải mã hóa. Cần bật encryption at rest ở etcd và giới hạn RBAC.
+For application bindings, the broker may return `credentials` containing hostname, port, database, username, and password. The controller creates a Kubernetes Secret for the workload to mount or read via environment/configuration. Secret data must be written as bytes/base64 per the Kubernetes API; Base64 in a Secret manifest is not encryption. Encryption at rest in etcd and strict RBAC must be enabled.
 
-Với route binding, request có thể chứa `bind_resource.route` và response có thể chứa `route_service_url`. Controller chỉ hỗ trợ kiểu binding mà platform integration và broker thực sự công bố.
+For route bindings, the request may include `bind_resource.route` and the response may include `route_service_url`. The controller should only support binding types actually advertised by the platform integration and broker.
 
-Không đưa credentials vào `ServiceBinding.status`, event message, log hoặc annotation. Status chỉ nên chứa tên Secret và condition. Khi Secret đã tồn tại, controller cần tránh ghi đè thủ công do người dùng quản lý nếu CRD cho phép chỉ định Secret name; có thể dùng owner reference và ownership label để phân biệt Secret do controller tạo.
+Do not place credentials into `ServiceBinding.status`, event messages, logs, or annotations. Status should only contain the Secret name and conditions. When a Secret already exists, the controller must avoid overwriting user-managed Secrets if the CRD allows specifying a Secret name; owner references and ownership labels can distinguish controller-created Secrets.
 
-OSB binding thường được xử lý đồng bộ theo contract mà broker công bố; không mặc định áp dụng async polling cho mọi binding request. Controller phải tuân theo khả năng và response thực tế của API version/implementation.
+OSB bindings are typically handled synchronously according to the broker's published contract; do not assume async polling applies by default to all binding requests. The controller must adhere to the actual capabilities and responses of the API version/implementation.
 
-## 10. Unbind và deprovision khi Kubernetes resource bị xóa
+## 10. Unbind and Deprovision When Kubernetes Resources Are Deleted
 
-Khi ServiceBinding bị xóa, controller cần gọi OSB DELETE binding để thu hồi principal hoặc route registration. Khi service instance bị xóa, controller phải bảo đảm các binding phụ thuộc đã được gỡ theo lifecycle policy trước khi gọi deprovision instance.
+When a ServiceBinding is deleted, the controller must call OSB DELETE binding to revoke principals or route registrations. When a service instance is deleted, the controller must ensure dependent bindings have been removed according to lifecycle policy before calling instance deprovision.
 
-Kubernetes finalizer giúp controller hoàn tất cleanup trước khi API server xóa hẳn custom resource:
+Kubernetes finalizers help the controller finish cleanup before the API server completely removes the custom resource:
 
-1. Controller thêm finalizer khi bắt đầu quản lý resource.
-2. Người dùng xóa object; API server đặt `deletionTimestamp` nhưng giữ object vì finalizer còn tồn tại.
-3. Controller nhận biết deletion và gọi OSB DELETE.
-4. Nếu broker xử lý async, controller lưu operation ID và polling đến khi `succeeded`.
-5. Controller xóa Secret do binding quản lý sau khi unbind hoàn tất.
-6. Khi cleanup được xác nhận, controller gỡ finalizer.
-7. Kubernetes mới xóa object hoàn toàn.
+1. The controller adds a finalizer when it begins managing the resource.
+2. The user deletes the object; the API server sets `deletionTimestamp` but keeps the object because the finalizer is still present.
+3. The controller detects deletion and calls OSB DELETE.
+4. If the broker processes asynchronously, the controller saves the operation ID and polls until `succeeded`.
+5. The controller deletes the Secret managed by the binding after unbind completes.
+6. Once cleanup is confirmed, the controller removes the finalizer.
+7. Only then does Kubernetes delete the object completely.
 
 ```mermaid
 flowchart TD
@@ -396,13 +396,13 @@ flowchart TD
     I -- No --> L
 ```
 
-Nếu broker unavailable, finalizer vẫn được giữ và controller retry theo backoff. Điều này có nghĩa object sẽ ở trạng thái Terminating lâu hơn, nhưng tránh xóa record Kubernetes trong khi tài nguyên provider còn tồn tại. Không tự động gỡ finalizer chỉ để làm object biến mất nếu chưa xác minh cleanup; hành động force-finalize có thể để lại tài nguyên mồ côi và cần quy trình vận hành có audit.
+If the broker is unavailable, the finalizer remains and the controller retries with backoff. This means the object stays in `Terminating` longer, but prevents deleting the Kubernetes record while provider resources still exist. Do not automatically remove the finalizer just to make the object disappear without verifying cleanup; force-finalizing can leave orphaned resources and requires an audited operational procedure.
 
-## 11. Reconciliation loop và idempotency
+## 11. Reconciliation Loop and Idempotency
 
-Kubernetes controller hoạt động theo mô hình level-based reconciliation: mỗi lần reconcile đọc trạng thái hiện tại của object, so sánh spec mong muốn với status và trạng thái bên ngoài, sau đó thực hiện bước tiếp theo. Event chỉ là tín hiệu để reconcile; không nên xem mỗi event là một lệnh OSB độc lập.
+Kubernetes controllers follow level-based reconciliation: each reconcile reads the current state of the object, compares desired spec against status and external state, and performs the next step. Events are only signals to reconcile; each event should not be treated as an independent OSB command.
 
-Một reconcile function cho service instance có thể theo logic:
+A reconcile function for a service instance can follow this logic:
 
     reconcile(instance):
       if instance is deleting:
@@ -423,146 +423,146 @@ Một reconcile function cho service instance có thể theo logic:
       else:
         verify or refresh observed status
 
-Đây là pseudocode mô tả trách nhiệm, không phải controller framework API cụ thể. Mọi side effect phải có khóa ổn định và được ghi nhận trước hoặc ngay sau khi gửi request theo một quy trình phục hồi rõ ràng.
+This is pseudocode describing responsibilities, not a specific controller framework API. Every side effect must carry a stable key and be recorded before or immediately after sending the request under a clear recovery procedure.
 
-Các nguyên tắc:
+Principles:
 
-- Cùng một object UID phải dùng cùng OSB instance ID qua retry và restart.
-- Cùng một binding UID phải dùng cùng OSB binding ID.
-- Lưu operation ID trước khi chuyển sang bước tiếp theo.
-- Nếu response bị mất, tra cứu trạng thái broker hoặc gửi lại cùng request identity nghiệp vụ theo semantics idempotency.
-- Không tạo resource mới chỉ vì status update bị conflict.
-- Dùng `resourceVersion`, optimistic concurrency hoặc patch status có điều kiện.
-- Dùng work queue có rate limiter để tránh retry quá nhanh.
-- Dùng leader election hoặc claim/lease nếu controller có nhiều replica; vẫn phải bảo đảm idempotency vì event có thể giao nhiều lần.
+- The same object UID must use the same OSB instance ID across retries and restarts.
+- The same binding UID must use the same OSB binding ID.
+- Persist the operation ID before moving to the next step.
+- If a response is lost, look up broker state or resend with the same business request identity under idempotency semantics.
+- Do not create a new resource merely because a status update conflicted.
+- Use `resourceVersion`, optimistic concurrency, or conditional status patches.
+- Use a rate-limited work queue to avoid overly aggressive retries.
+- Use leader election or claim/lease if the controller runs multiple replicas; idempotency must still be enforced because events can be delivered multiple times.
 
-OSB broker cũng phải hỗ trợ idempotency. Controller và broker cùng cần bảo vệ side effect: controller giữ ID ổn định, broker kiểm tra instance/binding đã tồn tại và trả kết quả nhất quán cho request lặp.
+The OSB broker must also support idempotency. Both controller and broker must guard side effects: the controller keeps IDs stable, and the broker checks existing instances/bindings and returns consistent results for repeated requests.
 
-## 12. Status, condition và quan sát vận hành
+## 12. Status, Conditions, and Operational Observability
 
-Không nên biểu diễn toàn bộ vòng đời chỉ bằng một chuỗi phase. Conditions giúp người vận hành biết nguyên nhân:
+Do not represent the entire lifecycle solely with a single phase string. Conditions help operators understand the reason:
 
-| Condition | Ý nghĩa |
+| Condition | Meaning |
 |---|---|
-| `CatalogSynced` | Catalog đã được tải và chuyển đổi thành công |
-| `Ready` | Service instance hoặc binding đã sẵn sàng |
-| `Provisioning` | Provision operation đang chạy |
-| `Updating` | Update operation đang chạy |
-| `Deprovisioning` | Cleanup instance đang chạy |
-| `CredentialsAvailable` | Secret đã được tạo và có thể dùng |
-| `BrokerReachable` | Controller kết nối broker thành công |
+| `CatalogSynced` | Catalog was fetched and converted successfully |
+| `Ready` | Service instance or binding is ready |
+| `Provisioning` | Provision operation is in progress |
+| `Updating` | Update operation is in progress |
+| `Deprovisioning` | Instance cleanup is in progress |
+| `CredentialsAvailable` | Secret was created and is ready for use |
+| `BrokerReachable` | Controller successfully reached the broker |
 
-Các condition type có thể khác giữa implementation. Nên ghi `reason`, message an toàn, `lastTransitionTime` và `observedGeneration`. Message không chứa password, token, raw provider response hoặc endpoint nội bộ nhạy cảm.
+Condition types may differ across implementations. Record `reason`, a safe message, `lastTransitionTime`, and `observedGeneration`. Messages must not contain passwords, tokens, raw provider responses, or sensitive internal endpoints.
 
-Metric vận hành nên theo dõi:
+Operational metrics to monitor:
 
-- Thời gian catalog sync và thời điểm sync thành công gần nhất.
-- Số ServiceInstance ở Provisioning, Updating, Deprovisioning hoặc Failed.
-- Tuổi operation chưa terminal.
-- Số lần retry và lỗi broker/provider theo nhóm.
-- Số object Terminating do finalizer.
-- Số Secret binding được tạo hoặc cleanup.
-- Queue depth và thời gian reconcile.
+- Catalog sync duration and timestamp of the last successful sync.
+- Count of ServiceInstances in Provisioning, Updating, Deprovisioning, or Failed states.
+- Age of non-terminal operations.
+- Retry counts and broker/provider errors by category.
+- Number of objects stuck in Terminating due to finalizers.
+- Count of binding Secrets created or cleaned up.
+- Queue depth and reconcile duration.
 
-Không dùng tên instance hoặc binding làm metric label có cardinality cao. Dùng log và event để truy vấn chi tiết, metric tổng hợp theo broker, operation type và error category.
+Do not use instance or binding names as high-cardinality metric labels. Use logs and events for detailed inspection, and aggregate metrics by broker, operation type, and error category.
 
-## 13. Bảo mật và phân quyền
+## 13. Security and Authorization
 
-Controller có quyền gọi broker và tạo Secret nên cần được cấp quyền tối thiểu:
+Because the controller has permissions to call brokers and create Secrets, it must operate with least privilege:
 
-- RBAC chỉ cho phép đọc CRD broker/catalog và quản lý status/finalizer của resource cần thiết.
-- Chỉ cho phép đọc Secret chứa broker credentials và ghi Secret binding trong namespace được quản lý.
-- Không cấp quyền đọc toàn bộ Secret cluster nếu không cần.
-- Dùng HTTPS và xác minh certificate của broker.
-- Hạn chế broker URL theo policy để tránh controller bị lợi dụng gọi endpoint tùy ý (SSRF).
-- Không log Authorization header, credentials, raw binding response hoặc Secret data.
-- Giới hạn parameters và kiểm tra dữ liệu trước khi gửi broker.
-- Áp dụng namespace/tenant scope để một namespace không thể tham chiếu service instance của namespace khác nếu không được phép.
-- Bảo vệ CRD spec/status bằng Kubernetes RBAC và admission policy.
+- RBAC should only grant read access to broker/catalog CRDs and management of status/finalizers on required resources.
+- Only allow reading Secrets containing broker credentials and writing binding Secrets in managed namespaces.
+- Do not grant cluster-wide Secret read permissions if unnecessary.
+- Use HTTPS and verify the broker's certificate.
+- Restrict broker URLs by policy to prevent the controller from being abused to call arbitrary endpoints (SSRF).
+- Never log `Authorization` headers, credentials, raw binding responses, or Secret data.
+- Constrain and validate parameters before sending them to the broker.
+- Enforce namespace/tenant scope so one namespace cannot reference another namespace's service instances unless permitted.
+- Protect CRD specs/status with Kubernetes RBAC and admission policies.
 
-Nếu broker credentials được lưu trong Secret, cần có quy trình rotation. Controller phải phát hiện Secret version/resourceVersion thay đổi, cập nhật client và kiểm tra kết nối lại mà không làm lộ credential. Nếu credential mới không hợp lệ, giữ catalog snapshot cuối cùng và báo `BrokerReachable=False`; không xóa service instance đang tồn tại.
+If broker credentials are stored in a Secret, establish a rotation process. The controller must detect Secret version/`resourceVersion` changes, refresh its client, and re-verify connectivity without exposing credentials. If new credentials are invalid, preserve the last catalog snapshot and report `BrokerReachable=False`; do not delete existing service instances.
 
-## 14. Xử lý lỗi và phục hồi
+## 14. Error Handling and Recovery
 
-| Tình huống | Hành vi controller |
+| Scenario | Controller behavior |
 |---|---|
-| Broker trả 401/403 | Kiểm tra Secret credentials và quyền; không retry nhanh vô hạn |
-| Broker timeout khi GET catalog | Giữ catalog snapshot cuối, đánh dấu sync lỗi và retry |
-| Broker trả catalog sai schema | Không publish catalog một phần; ghi condition lỗi |
-| Provision trả 202 | Lưu operation ID và poll last_operation |
-| Provision response bị mất | Dùng lại stable instance ID, kiểm tra broker state trước khi tạo lại |
-| Update trả 409 ConcurrencyError | Chờ operation hiện tại và reconcile lại |
-| Provider lỗi sau khi broker nhận async | Broker quản lý retry; controller tiếp tục polling |
-| Binding Secret write thất bại | Giữ trạng thái binding chưa sẵn sàng, retry tạo Secret từ dữ liệu được lưu an toàn |
-| Unbind/deprovision broker unavailable | Giữ finalizer, backoff và báo condition |
-| Controller restart | Đọc spec/status hiện tại và tiếp tục từ operation ID đã lưu |
-| Catalog bỏ một plan đang được dùng | Không xóa metadata cần cho instance hiện hữu; chặn tạo mới theo policy |
+| Broker returns 401/403 | Check Secret credentials and permissions; do not retry rapidly forever |
+| Broker times out on GET catalog | Keep last catalog snapshot, mark sync failed, and retry |
+| Broker returns malformed catalog schema | Do not publish partial catalog; record error condition |
+| Provision returns 202 | Save operation ID and poll `last_operation` |
+| Provision response lost | Reuse stable instance ID, check broker state before recreating |
+| Update returns 409 ConcurrencyError | Wait for current operation and reconcile again |
+| Provider fails after broker accepted async | Broker manages retries; controller continues polling |
+| Binding Secret write fails | Keep binding not ready, retry creating Secret from securely held data |
+| Unbind/deprovision broker unavailable | Retain finalizer, backoff, and report condition |
+| Controller restarts | Read current spec/status and resume from stored operation ID |
+| Catalog drops a plan still in use | Retain metadata needed for existing instances; block new provisions per policy |
 
-Không đánh dấu `Ready=True` chỉ vì broker trả HTTP 202. 202 nghĩa là broker đã nhận operation; controller chỉ đánh dấu Ready khi last_operation trả succeeded và các điều kiện cần thiết khác đã được xác nhận.
+Do not mark `Ready=True` just because the broker returned HTTP 202. 202 means the broker accepted the operation; the controller marks Ready only when `last_operation` returns `succeeded` and all other required conditions are confirmed.
 
-## 15. Kiểm thử catalog sync và lifecycle controller
+## 15. Testing Catalog Sync and the Lifecycle Controller
 
-Các kiểm thử quan trọng:
+Key tests:
 
-1. Broker mới được cấu hình; controller gọi GET catalog và tạo service/plan resources tương ứng.
-2. Catalog có nhiều service và plan; ID được giữ nguyên, tên chỉ dùng để hiển thị.
-3. Catalog refresh thêm plan mới; controller publish plan mà không làm thay đổi instance đang hoạt động.
-4. Plan bị retire; instance cũ vẫn có thể deprovision bằng plan ID đã lưu.
-5. Broker GET catalog timeout; snapshot cũ không bị xóa.
-6. ServiceInstance mới tạo; controller gửi OSB PUT đúng service ID, plan ID, context và parameters.
-7. Broker trả 201; status instance chuyển Ready.
-8. Broker trả 202; controller lưu operation ID, poll có backoff và chỉ chuyển Ready sau succeeded.
-9. Controller restart giữa provision và status update; cùng instance ID được dùng lại và không tạo tài nguyên trùng.
-10. Spec thay đổi plan/parameters; controller gửi PATCH nếu capability cho phép.
-11. Update khi operation khác đang chạy; controller xử lý ConcurrencyError và không tạo mutation song song.
-12. ServiceBinding tạo thành công; credentials được ghi vào Secret và không xuất hiện trong status/log.
-13. Xóa ServiceBinding; controller unbind trước khi xóa Secret và gỡ finalizer.
-14. Xóa ServiceInstance khi còn binding; controller xử lý dependency theo thứ tự.
-15. Deprovision async; finalizer được giữ đến khi operation succeeded.
-16. Broker outage trong lúc delete; object ở Terminating và retry được sau khi broker phục hồi.
-17. Hai controller replica nhận cùng event; chỉ một side effect nghiệp vụ được tạo.
-18. RBAC ngăn namespace không được phép đọc Secret hoặc quản lý instance khác.
-19. Broker certificate không hợp lệ; controller báo lỗi TLS thay vì tắt xác minh.
-20. Catalog schema không hợp lệ; controller không publish catalog dở dang.
+1. New broker configured; controller calls GET catalog and creates corresponding service/plan resources.
+2. Catalog has multiple services and plans; IDs are preserved, names are used only for display.
+3. Catalog refresh adds a new plan; controller publishes the plan without disrupting running instances.
+4. Plan is retired; existing instances can still deprovision using their stored plan ID.
+5. Broker GET catalog times out; old snapshot is not deleted.
+6. New ServiceInstance created; controller sends OSB PUT with exact service ID, plan ID, context, and parameters.
+7. Broker returns 201; instance status transitions to Ready.
+8. Broker returns 202; controller saves operation ID, polls with backoff, and transitions to Ready only after `succeeded`.
+9. Controller restarts between provision and status update; the same instance ID is reused and no duplicate resource is created.
+10. Spec changes plan/parameters; controller sends PATCH if capability allows.
+11. Update while another operation is running; controller handles `ConcurrencyError` and avoids concurrent mutations.
+12. ServiceBinding succeeds; credentials are written to a Secret and do not appear in status/logs.
+13. Delete ServiceBinding; controller unbinds before deleting the Secret and removing the finalizer.
+14. Delete ServiceInstance while bindings remain; controller handles dependencies in order.
+15. Async deprovision; finalizer is retained until the operation `succeeded`.
+16. Broker outage during delete; object stays in Terminating and retries once broker recovers.
+17. Two controller replicas receive the same event; only one business side effect is produced.
+18. RBAC prevents unauthorized namespaces from reading Secrets or managing other instances.
+19. Invalid broker certificate; controller reports a TLS error instead of disabling verification.
+20. Invalid catalog schema; controller does not publish a partial catalog.
 
-Nên kết hợp unit test cho catalog mapper/state machine, fake Kubernetes client cho reconcile logic và contract/integration test với broker giả lập. Broker giả lập cần tạo được response 201, 202, 409, 4xx/5xx, timeout và trạng thái last_operation khác nhau.
+Combine unit tests for catalog mappers/state machines, fake Kubernetes clients for reconcile logic, and contract/integration tests with a mock broker. The mock broker should simulate `201`, `202`, `409`, `4xx`/`5xx`, timeouts, and varied `last_operation` states.
 
-## 16. Lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Coi OSB service là Kubernetes Service | Nhầm service offering với network Service | Tách catalog service khỏi core Service object |
-| Giả định Kubernetes có OSB controller mặc định | Manifest không có CRD hoặc controller xử lý | Cài và kiểm tra extension/operator phù hợp |
-| Dùng tên service/plan thay ID | Request lifecycle sai khi tên đổi | Lưu service ID và plan ID từ catalog |
-| Xóa plan ngay khi catalog không còn trả về | Instance cũ không thể update/deprovision | Retire metadata nhưng giữ reference cho instance hiện hữu |
-| Tạo OSB instance ID mới sau mỗi retry | Tạo resource trùng | Dùng ID ổn định theo Kubernetes object UID |
-| Coi 202 là Ready | Workload dùng service trước khi provision xong | Poll last_operation đến succeeded |
-| Xóa CR trước khi gọi deprovision | Tài nguyên provider bị mồ côi | Dùng finalizer và cleanup có retry |
-| Xóa Secret trước khi unbind hoàn tất | Mất dữ liệu cần cho cleanup hoặc ứng dụng đang dùng | Thu hồi binding rồi mới cleanup Secret theo policy |
-| Poll last_operation liên tục | Tăng tải broker | Requeue với backoff và jitter |
-| Ghi credentials vào status hoặc log | Rò rỉ secret | Chỉ lưu trong Secret và giới hạn RBAC |
-| Dùng event làm lệnh OSB không idempotent | Event trùng tạo side effect trùng | Reconcile theo level state và stable identity |
-| Force-remove finalizer khi broker lỗi | Để lại resource provider không được quản lý | Chỉ force-finalize theo quy trình có xác minh và audit |
+| Treating an OSB service as a Kubernetes Service | Confuses service offerings with network Services | Separate catalog services from core Service objects |
+| Assuming Kubernetes includes a built-in OSB controller | Manifests lack CRDs or a controller to process them | Install and verify a suitable extension/operator |
+| Using service/plan names instead of IDs | Lifecycle requests break when names change | Store service ID and plan ID from the catalog |
+| Deleting a plan immediately when missing from catalog | Existing instances cannot update/deprovision | Retire metadata while preserving references for existing instances |
+| Generating a new OSB instance ID on each retry | Creates duplicate resources | Use a stable ID derived from Kubernetes object UID |
+| Treating 202 as Ready | Workloads consume the service before provisioning finishes | Poll `last_operation` until `succeeded` |
+| Deleting CR before calling deprovision | Orphaned provider resources | Use finalizers and cleanup with retries |
+| Deleting Secret before unbind finishes | Loses data needed for cleanup or active apps | Revoke binding first, then clean up Secret per policy |
+| Polling `last_operation` continuously | Overloads the broker | Requeue with backoff and jitter |
+| Writing credentials into status or logs | Secret leakage | Store only in Secrets and restrict RBAC |
+| Treating events as non-idempotent OSB commands | Duplicate events cause duplicate side effects | Reconcile by level-based state and stable identities |
+| Force-removing finalizers on broker errors | Leaves unmanaged provider resources | Only force-finalize through a verified, audited procedure |
 
-## 17. Quy trình thực hành tổng thể
+## 17. End-to-End Implementation Workflow
 
-Một quy trình triển khai có thể thực hiện theo thứ tự:
+An implementation workflow can follow these steps in order:
 
-1. Cài CRD và OSB controller tương thích với Kubernetes cluster.
-2. Tạo Secret chứa broker credentials trong namespace quản trị.
-3. Tạo ServiceBroker resource với HTTPS URL, Secret reference và API version.
-4. Chờ condition catalog sync thành công.
-5. Kiểm tra service class và plan được tạo từ catalog.
-6. Tạo ServiceInstance resource tham chiếu đúng service/plan ID.
-7. Theo dõi status và operation đến khi instance Ready.
-8. Tạo ServiceBinding resource cho workload.
-9. Kiểm tra Kubernetes Secret chứa credentials và mount vào ứng dụng.
-10. Thay đổi spec để update plan/parameters nếu capability cho phép.
-11. Xóa binding để unbind và xác nhận Secret được cleanup.
-12. Xóa instance; controller deprovision provider resource rồi mới gỡ finalizer.
+1. Install CRDs and an OSB controller compatible with your Kubernetes cluster.
+2. Create a Secret containing broker credentials in an administrative namespace.
+3. Create the ServiceBroker resource with an HTTPS URL, Secret reference, and API version.
+4. Wait for the catalog sync condition to succeed.
+5. Verify the service classes and plans created from the catalog.
+6. Create a ServiceInstance resource referencing the exact service/plan IDs.
+7. Monitor status and operations until the instance is Ready.
+8. Create a ServiceBinding resource for the workload.
+9. Verify the Kubernetes Secret contains credentials and mount it into the application.
+10. Modify the spec to update plan/parameters if capabilities permit.
+11. Delete the binding to unbind and verify the Secret is cleaned up.
+12. Delete the instance; the controller deprovisions the provider resource before removing the finalizer.
 
-Với Spring Cloud Service Broker, phía broker cần triển khai catalog và các service lifecycle endpoint, bảo đảm operation bền vững, idempotency, authorization và provider adapter. Phía Kubernetes controller cần quản lý catalog snapshot, custom resources, status, Secret và finalizer. Hai phía cùng tuân thủ OSB API giúp người dùng thao tác dịch vụ bằng Kubernetes declarative workflow mà không cần biết chi tiết provider.
+With Spring Cloud Service Broker, the broker side implements the catalog and service lifecycle endpoints while ensuring durable operations, idempotency, authorization, and provider adapters. The Kubernetes controller manages catalog snapshots, custom resources, status, Secrets, and finalizers. Both sides adhering to the OSB API enable users to manage services through a Kubernetes declarative workflow without needing to know provider details.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Bộ điều khiển OSB kết nối mô hình declarative của Kubernetes với service catalog và lifecycle API của broker. Controller đồng bộ catalog bằng GET /v2/catalog, chuyển service/plan thành tài nguyên có thể chọn, rồi reconcile ServiceInstance và ServiceBinding với các endpoint OSB. Provision, update và deprovision có thể bất đồng bộ nên controller phải lưu operation ID, polling last_operation với backoff và cập nhật status theo kết quả đã xác nhận. Finalizer bảo đảm unbind/deprovision hoàn tất trước khi Kubernetes xóa object; stable IDs, idempotency và concurrency control giúp phục hồi sau restart hoặc event trùng. Khi bảo vệ broker credentials, binding Secret và RBAC đúng cách, mô hình này cho phép quản lý dịch vụ qua Kubernetes một cách có thể quan sát, lặp lại và an toàn.
+An OSB controller bridges Kubernetes' declarative model with a broker's service catalog and lifecycle API. The controller syncs the catalog via `GET /v2/catalog`, turns services/plans into selectable resources, and reconciles `ServiceInstance` and `ServiceBinding` against OSB endpoints. Provision, update, and deprovision can be asynchronous, so the controller must persist operation IDs, poll `last_operation` with backoff, and update status based on confirmed outcomes. Finalizers guarantee unbind/deprovision completes before Kubernetes removes objects; stable IDs, idempotency, and concurrency control enable recovery across restarts or duplicate events. When broker credentials, binding Secrets, and RBAC are properly secured, this model makes managing services via Kubernetes observable, repeatable, and safe.

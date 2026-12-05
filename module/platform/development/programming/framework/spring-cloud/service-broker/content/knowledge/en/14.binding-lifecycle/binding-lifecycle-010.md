@@ -1,27 +1,27 @@
-# Phân phối credentials mới và kết thúc thời gian chuyển tiếp an toàn
+# Distributing new credentials and ending the transition window safely
 
-Credentials của một service binding cho phép ứng dụng truy cập database, cache, message broker hoặc một tài nguyên được quản lý. Theo thời gian, credentials có thể cần được thay mới vì đến hạn xoay vòng, nhân sự thay đổi, nghi ngờ bị lộ, chính sách bảo mật thay đổi hoặc nhà cung cấp yêu cầu thu hồi khóa cũ. Nếu thu hồi credentials đang dùng trước khi ứng dụng nhận và xác minh credentials mới, ứng dụng có thể mất kết nối và gián đoạn dịch vụ.
+Credentials for a service binding allow an application to access a database, cache, message broker, or other managed resource. Over time, credentials may need to be replaced due to scheduled rotation, personnel changes, suspected exposure, security policy updates, or provider requirements to revoke old keys. Revoking active credentials before the application receives and verifies the new credentials can cause the application to lose connectivity and disrupt service.
 
-Một quy trình xoay vòng an toàn cần tạo ra khoảng thời gian chuyển tiếp có kiểm soát: credentials mới được cấp và phân phối, consumer chuyển sang sử dụng, broker xác minh kết nối mới, rồi credentials cũ mới bị thu hồi. Thời gian chuyển tiếp phải đủ cho việc triển khai và làm mới connection pool, nhưng cũng cần có giới hạn để credentials cũ không tiếp tục tồn tại vô thời hạn.
+A safe rotation workflow must establish a controlled transition window: new credentials are issued and distributed, consumers switch over to using them, the broker verifies the new connection, and only then are the old credentials revoked. The transition window must be long enough for rollout and connection pool refresh, yet bounded so old credentials do not remain active indefinitely.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, credentials thường được tạo khi thực hiện service binding và trả về trong response của OSB API. Broker quản lý vòng đời binding và tích hợp với backing service; platform phân phối thông tin binding cho ứng dụng theo cơ chế riêng. Bài học này trình bày cách phối hợp các thành phần đó để xoay vòng credentials mà không làm mất khả năng truy cập của consumer.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, credentials are typically generated during service binding and returned in the OSB API response. The broker manages the binding lifecycle and integrates with the backing service; the platform distributes binding details to applications through its own mechanism. This lesson shows how to coordinate those components to rotate credentials without breaking consumer access.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao cần xoay vòng credentials và vì sao phải có thời gian chuyển tiếp.
-- Phân biệt credentials của ứng dụng, credentials quản trị của broker và thông tin xác thực platform.
-- Thiết kế quy trình cấp credentials mới song song với credentials cũ.
-- Phân phối và xác minh credentials mới trước khi thu hồi credentials cũ.
-- Chọn thời gian grace period dựa trên rollout, connection pool, token TTL và đặc điểm consumer.
-- Xử lý lỗi, retry, rollback và reconciliation trong quá trình rotation.
-- Tổ chức logic rotation trong Spring Cloud Service Broker và tích hợp secret manager.
-- Hiểu ranh giới của OSB API khi cần cập nhật thông tin binding đã tồn tại.
+- Explain why credential rotation is needed and why a transition window is required.
+- Distinguish application credentials, broker administrative credentials, and platform authentication details.
+- Design a workflow that issues new credentials concurrently with old credentials.
+- Distribute and verify new credentials before revoking old credentials.
+- Choose a grace period based on rollout, connection pools, token TTL, and consumer characteristics.
+- Handle errors, retries, rollbacks, and reconciliation during rotation.
+- Organize rotation logic in Spring Cloud Service Broker and integrate a secret manager.
+- Understand the boundaries of the OSB API when updating existing binding information.
 
-## 1. Credentials của binding và lý do phải xoay vòng
+## 1. Binding credentials and reasons to rotate
 
-Khi platform gọi bind cho một service instance, broker có thể tạo một principal hoặc credential riêng ở backing service rồi trả thông tin truy cập cho platform. Ví dụ, một binding PostgreSQL có thể chứa URI, username, password và chế độ TLS:
+When the platform calls bind for a service instance, the broker may create a dedicated principal or credential on the backing service and return access details to the platform. For example, a PostgreSQL binding might contain a URI, username, password, and TLS mode:
 
 ```json
 {
@@ -34,102 +34,102 @@ Khi platform gọi bind cho một service instance, broker có thể tạo một
 }
 ```
 
-`<secret>` chỉ là placeholder minh họa. Credentials thực tế phải được tạo ngẫu nhiên hoặc lấy từ cơ chế cấp phát an toàn của provider. Không ghi password thật vào tài liệu, source code, log hoặc ví dụ dùng chung.
+`<secret>` is merely an illustrative placeholder. Real credentials must be randomly generated or obtained from the provider's secure provisioning mechanism. Never put real passwords into documentation, source code, logs, or shared examples.
 
-Credentials có thể cần xoay vòng vì nhiều lý do:
+Credentials may need rotation for many reasons:
 
-- **Đến hạn:** chính sách yêu cầu thay password, token hoặc certificate theo chu kỳ.
-- **Nghi ngờ bị lộ:** secret xuất hiện trong log, ticket, shell history hoặc hệ thống không đáng tin cậy.
-- **Thay đổi quyền:** ứng dụng cần giảm quyền, đổi role hoặc giới hạn phạm vi truy cập.
-- **Thay đổi nhân sự hoặc hệ thống:** tài khoản cũ cần được thu hồi khi consumer hoặc chủ sở hữu thay đổi.
-- **Yêu cầu provider:** nhà cung cấp buộc thay khóa, certificate hoặc thông tin xác thực.
-- **Khôi phục sau sự cố:** credentials cũ có thể đã bị vô hiệu hóa hoặc không còn đáp ứng chính sách.
+- **Scheduled expiration:** policy requires rotating passwords, tokens, or certificates periodically.
+- **Suspected exposure:** a secret appeared in logs, tickets, shell history, or an untrusted system.
+- **Permission changes:** the application needs reduced privileges, a role change, or narrowed access scope.
+- **Personnel or system changes:** old accounts must be revoked when consumers or owners change.
+- **Provider requirements:** the provider forces replacement of keys, certificates, or authentication details.
+- **Incident recovery:** old credentials may have been disabled or no longer satisfy policy.
 
-### 1.1. Phân biệt ba loại thông tin xác thực
+### 1.1. Distinguishing three types of credentials
 
-Trong broker có thể tồn tại nhiều credentials với quyền và vòng đời khác nhau:
+Inside a broker, multiple credentials with different permissions and lifecycles can coexist:
 
-| Loại | Chủ thể sử dụng | Ví dụ | Cách quản lý |
+| Type | Principal using it | Examples | Management approach |
 |---|---|---|---|
-| Binding credentials | Ứng dụng hoặc consumer | Database user/password, token truy cập queue | Xoay vòng theo binding; cấp quyền tối thiểu và thu hồi theo consumer. |
-| Provider credentials | Broker dùng để gọi hệ thống cung cấp dịch vụ | API token quản trị database hoặc cloud | Lưu trong secret manager; không trả cho ứng dụng. |
-| Platform-to-broker credentials | Platform dùng để xác thực khi gọi broker | HTTP Basic credentials hoặc cơ chế xác thực broker đã cấu hình | Quản lý độc lập với credentials của từng binding. |
+| Binding credentials | Application or consumer | Database user/password, queue access token | Rotate per binding; grant least privilege and revoke per consumer. |
+| Provider credentials | Used by broker to call the backing service system | Database or cloud admin API token | Store in a secret manager; never return to applications. |
+| Platform-to-broker credentials | Used by platform to authenticate when calling the broker | HTTP Basic credentials or configured broker auth mechanism | Manage independently from individual binding credentials. |
 
-Không dùng provider admin credential làm binding credential. Nếu ứng dụng nhận được thông tin xác thực quản trị mà broker dùng để tạo database, ứng dụng có thể tác động tới nhiều tenant hoặc tài nguyên ngoài phạm vi của nó.
+Never use a provider admin credential as a binding credential. If an application receives the administrative credentials the broker uses to provision databases, the application could affect multiple tenants or resources outside its scope.
 
-## 2. Vì sao cần thời gian chuyển tiếp?
+## 2. Why is a transition window needed?
 
-Giả sử ứng dụng `orders-api` đang sử dụng database user `orders_app_v1`. Broker tạo user mới `orders_app_v2` và thu hồi user cũ ngay lập tức. Nếu ứng dụng vẫn đang giữ password cũ trong environment, secret store, connection pool hoặc process chưa restart, các kết nối mới có thể bị từ chối.
+Suppose the `orders-api` application is using the database user `orders_app_v1`. The broker creates a new user `orders_app_v2` and revokes the old user immediately. If the application still holds the old password in environment variables, secret stores, connection pools, or un-restarted processes, new connections may be rejected.
 
-Một quy trình an toàn giữ cả hai credentials hợp lệ trong thời gian chuyển tiếp:
+A safe workflow keeps both credentials valid during the transition window:
 
 ```mermaid
 flowchart LR
-    A[Credentials cũ còn hiệu lực] --> B[Cấp credentials mới]
-    B --> C[Phân phối secret mới]
-    C --> D[Consumer chuyển sang secret mới]
-    D --> E[Xác minh kết nối mới]
+    A[Old credentials remain valid] --> B[Issue new credentials]
+    B --> C[Distribute new secret]
+    C --> D[Consumer switches to new secret]
+    D --> E[Verify new connection]
     E --> F[Grace period]
-    F --> G[Thu hồi credentials cũ]
-    G --> H[Chỉ credentials mới còn hiệu lực]
+    F --> G[Revoke old credentials]
+    G --> H[Only new credentials remain valid]
 ```
 
-Trong khoảng giao nhau, ứng dụng cũ vẫn có thể hoàn tất rollout, trong khi instance mới đã sử dụng credentials mới. Sau khi có đủ bằng chứng consumer đã chuyển đổi, broker thu hồi credentials cũ và kết thúc rotation.
+During the overlap, older application instances can finish rolling out while newer instances already use the new credentials. Once sufficient evidence shows consumers have switched over, the broker revokes the old credentials and ends the rotation.
 
-### 2.1. Nguyên tắc hai bộ credentials cùng tồn tại
+### 2.1. Principle of two coexisting credential sets
 
-Nếu provider hỗ trợ nhiều principal hoặc nhiều secret đồng thời, hãy tạo một bộ credentials mới độc lập. Không ghi đè password của user cũ ngay khi bắt đầu rotation. Cách làm song song giúp broker có thể:
+If the provider supports multiple principals or multiple concurrent secrets, create an independent new credential set. Do not overwrite the old user's password right when starting rotation. A parallel approach lets the broker:
 
-- Giữ ứng dụng đang chạy tiếp tục kết nối bằng credentials cũ.
-- Phân phối credentials mới cho phiên bản ứng dụng tiếp theo.
-- Kiểm tra quyền và khả năng kết nối của credentials mới trước khi chuyển traffic.
-- Quay lại cấu hình cũ nếu rollout thất bại trong lúc credentials cũ vẫn còn hiệu lực.
+- Keep running applications connected using the old credentials.
+- Distribute the new credentials to the next application version.
+- Verify permissions and connectivity of the new credentials before shifting traffic.
+- Fall back to the old configuration if rollout fails while old credentials remain valid.
 
-Không phải provider nào cũng hỗ trợ hai credentials đồng thời. Nếu chỉ có một secret có thể thay thế tại chỗ, broker cần phối hợp maintenance window hoặc cơ chế rotate riêng của provider, và phải thông báo rõ nguy cơ gián đoạn. Không thể hứa zero-downtime khi backing service không hỗ trợ overlap.
+Not every provider supports two concurrent credentials. If only one secret can be replaced in place, the broker must coordinate a maintenance window or provider-specific rotation mechanism, and clearly communicate disruption risk. Zero downtime cannot be promised when the backing service does not support overlap.
 
-### 2.2. Grace period không phải thời gian vô hạn
+### 2.2. A grace period is not infinite time
 
-Grace period là khoảng thời gian credentials cũ vẫn được phép sử dụng sau khi credentials mới được cấp hoặc phân phối. Khoảng này cần có thời điểm bắt đầu, thời điểm hết hạn, chủ sở hữu và điều kiện kết thúc rõ ràng.
+A grace period is the interval during which old credentials remain permitted after new credentials have been issued or distributed. This interval must have a clear start time, expiration time, owner, and termination condition.
 
-Nếu để credentials cũ hoạt động vô thời hạn, lợi ích bảo mật của rotation giảm đáng kể. Nếu kết thúc quá sớm, consumer chưa cập nhật xong có thể mất kết nối. Vì vậy, grace period cần dựa trên đặc điểm triển khai và được giới hạn bằng deadline.
+Leaving old credentials active indefinitely significantly reduces the security benefit of rotation. Ending too soon can disconnect consumers that have not finished updating. Therefore, the grace period must be grounded in deployment characteristics and bounded by a deadline.
 
-## 3. Ranh giới của OSB API khi xoay vòng credentials
+## 3. Boundaries of the OSB API during credential rotation
 
-OSB API định nghĩa các thao tác chuẩn như catalog, provision, update service instance, deprovision, bind và unbind. Trong đó, `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` tạo binding và broker trả credentials trong response binding khi thao tác hoàn tất.
+The OSB API defines standard operations such as catalog, provision, update service instance, deprovision, bind, and unbind. In particular, `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` creates a binding and the broker returns credentials in the binding response when the operation finishes.
 
-OSB API không định nghĩa một endpoint chuẩn riêng kiểu “rotate credentials” hoặc “update credentials của binding hiện có”. Vì vậy, broker không nên tự giả định rằng platform sẽ tự động nhận secret mới chỉ vì broker đã đổi password ở provider hoặc thay dữ liệu trong database nội bộ.
+The OSB API does not define a dedicated standard endpoint like "rotate credentials" or "update credentials of an existing binding." Therefore, the broker must not assume the platform will automatically receive new secrets simply because the broker changed a password at the provider or updated its internal database.
 
-Một số cách triển khai thường gặp:
+Common implementation approaches:
 
-1. **Tạo binding mới:** tạo credentials mới dưới một `binding_id` khác, phân phối cho consumer, xác minh rồi unbind binding cũ. Cách này phù hợp khi provider hỗ trợ nhiều principal và platform cho phép nhiều binding cùng instance.
-2. **Dùng cơ chế rotation của provider:** provider tạo secret version mới hoặc cho phép nhiều key cùng hoạt động. Broker điều phối việc cập nhật consumer qua cơ chế riêng của platform hoặc secret manager.
-3. **Xoay vòng tại chỗ:** provider thay credentials của một principal hiện có. Cách này chỉ an toàn khi consumer có thể được cập nhật đồng bộ hoặc có một cơ chế overlap do provider hỗ trợ.
+1. **Create a new binding:** generate new credentials under a different `binding_id`, distribute to the consumer, verify, and then unbind the old binding. This fits when the provider supports multiple principals and the platform allows multiple bindings on the same instance.
+2. **Use the provider's rotation mechanism:** the provider creates a new secret version or allows multiple active keys. The broker coordinates consumer updates through the platform's own mechanism or secret manager.
+3. **In-place rotation:** the provider replaces the credentials of an existing principal. This is safe only when consumers can update synchronously or the provider supports an overlap mechanism.
 
-OSB API có capability `bindings_retrievable` để platform truy xuất lại thông tin binding qua endpoint fetch khi cần. Capability này hỗ trợ khôi phục dữ liệu binding theo hợp đồng; không nên coi nó là một cơ chế push notification hoặc cam kết rằng mọi platform sẽ tự động cập nhật environment của ứng dụng ngay khi credentials thay đổi.
+The OSB API includes the `bindings_retrievable` capability so the platform can re-fetch binding details via the fetch endpoint when needed. This capability supports recovering binding data per contract; it should not be treated as a push notification mechanism or a guarantee that every platform will automatically refresh application environments as soon as credentials change.
 
-Platform có thể cần restart/re-stage ứng dụng, cập nhật secret reference hoặc dùng một cơ chế refresh riêng. Broker phải xác định rõ cách platform nhận thông tin mới trước khi thu hồi credentials cũ.
+The platform may need to restart/re-stage applications, update secret references, or use a dedicated refresh mechanism. The broker must clearly establish how the platform receives new details before revoking old credentials.
 
-## 4. Mô hình trạng thái rotation
+## 4. Rotation state model
 
-Rotation là một quy trình nhiều bước, vì vậy nên lưu trạng thái riêng thay vì chỉ thay một password field trong binding record.
+Rotation is a multi-step workflow, so store dedicated state rather than simply overwriting a password field in the binding record.
 
-Một state model nội bộ tham khảo:
+A reference internal state model:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `ACTIVE_OLD` | Binding hiện tại đang dùng credentials cũ. |
-| `ROTATION_REQUESTED` | Có yêu cầu xoay vòng và đã qua kiểm tra ban đầu. |
-| `NEW_CREDENTIALS_ISSUED` | Provider đã tạo credentials mới. |
-| `NEW_CREDENTIALS_STORED` | Secret mới đã được lưu an toàn và có version/reference. |
-| `DISTRIBUTING` | Platform hoặc secret distribution mechanism đang cập nhật consumer. |
-| `VERIFYING_NEW` | Broker/consumer đang xác minh kết nối và quyền bằng credentials mới. |
-| `GRACE_PERIOD` | Credentials cũ và mới cùng còn hiệu lực trong thời hạn đã định. |
-| `OLD_CREDENTIALS_REVOKED` | Credentials cũ đã bị thu hồi ở provider. |
-| `COMPLETED` | Rotation hoàn tất và chỉ credentials mới còn hiệu lực. |
-| `FAILED` | Rotation kết thúc thất bại; trạng thái thực tế và hành động tiếp theo đã được ghi nhận. |
-| `RECONCILIATION_REQUIRED` | Broker chưa xác định chắc provider hoặc consumer đã chuyển đổi tới đâu. |
+| `ACTIVE_OLD` | The current binding is using the old credentials. |
+| `ROTATION_REQUESTED` | A rotation request was received and passed initial validation. |
+| `NEW_CREDENTIALS_ISSUED` | The provider created the new credentials. |
+| `NEW_CREDENTIALS_STORED` | The new secret is securely stored with a version/reference. |
+| `DISTRIBUTING` | The platform or secret distribution mechanism is updating consumers. |
+| `VERIFYING_NEW` | The broker/consumer is verifying connectivity and permissions with the new credentials. |
+| `GRACE_PERIOD` | Both old and new credentials remain valid within the defined window. |
+| `OLD_CREDENTIALS_REVOKED` | Old credentials have been revoked at the provider. |
+| `COMPLETED` | Rotation finished and only the new credentials remain valid. |
+| `FAILED` | Rotation ended in failure; actual state and next actions are recorded. |
+| `RECONCILIATION_REQUIRED` | The broker is uncertain how far the provider or consumer has transitioned. |
 
-Các trạng thái trên là trạng thái nội bộ, không phải giá trị chuẩn của OSB API. Có thể biểu diễn luồng chuyển trạng thái như sau:
+These are internal states, not standard OSB API values. The state transitions can be represented as follows:
 
 ```mermaid
 stateDiagram-v2
@@ -139,59 +139,59 @@ stateDiagram-v2
     NEW_CREDENTIALS_ISSUED --> NEW_CREDENTIALS_STORED
     NEW_CREDENTIALS_STORED --> DISTRIBUTING
     DISTRIBUTING --> VERIFYING_NEW
-    VERIFYING_NEW --> GRACE_PERIOD: Consumer dùng secret mới
-    VERIFYING_NEW --> FAILED: Không xác minh được
-    GRACE_PERIOD --> OLD_CREDENTIALS_REVOKED: Hết hạn và đủ điều kiện
+    VERIFYING_NEW --> GRACE_PERIOD: Consumer uses new secret
+    VERIFYING_NEW --> FAILED: Verification failed
+    GRACE_PERIOD --> OLD_CREDENTIALS_REVOKED: Expired and conditions met
     OLD_CREDENTIALS_REVOKED --> COMPLETED
-    DISTRIBUTING --> RECONCILIATION_REQUIRED: Kết quả không rõ
+    DISTRIBUTING --> RECONCILIATION_REQUIRED: Outcome unknown
     VERIFYING_NEW --> RECONCILIATION_REQUIRED: Consumer/provider timeout
-    RECONCILIATION_REQUIRED --> DISTRIBUTING: Tiếp tục phân phối
-    RECONCILIATION_REQUIRED --> GRACE_PERIOD: Xác minh được consumer mới
-    RECONCILIATION_REQUIRED --> FAILED: Không thể phục hồi
+    RECONCILIATION_REQUIRED --> DISTRIBUTING: Resume distribution
+    RECONCILIATION_REQUIRED --> GRACE_PERIOD: New consumer verified
+    RECONCILIATION_REQUIRED --> FAILED: Cannot recover
     FAILED --> [*]
     COMPLETED --> [*]
 ```
 
-Không chuyển sang `COMPLETED` chỉ vì provider đã tạo secret mới. Rotation chỉ hoàn tất khi consumer đã chuyển sang secret mới, credentials cũ đã được thu hồi và broker đã ghi nhận trạng thái cuối.
+Do not transition to `COMPLETED` merely because the provider created a new secret. Rotation completes only when the consumer has switched to the new secret, old credentials have been revoked, and the broker has recorded the terminal state.
 
-## 5. Quy trình xoay vòng an toàn từng bước
+## 5. Step-by-step safe rotation workflow
 
-### Bước 1: Xác định binding và consumer bị ảnh hưởng
+### Step 1: Identify the affected binding and consumer
 
-Broker cần biết binding nào đang dùng credentials sắp hết hạn hoặc cần thay thế. Tối thiểu cần xác định:
+The broker needs to know which binding uses credentials that are expiring or need replacement. At minimum, identify:
 
-- `instance_id` và `binding_id`.
-- Service, plan và provider resource liên quan.
-- Consumer/application hoặc secret reference đang sử dụng binding.
-- Version hiện tại của credentials.
-- Quyền của credentials cũ và các tài nguyên mà nó có thể truy cập.
-- Những consumer khác có thể dùng chung principal hay không.
+- `instance_id` and `binding_id`.
+- Service, plan, and associated provider resource.
+- Consumer/application or secret reference using the binding.
+- Current credential version.
+- Permissions of the old credentials and resources they can access.
+- Whether other consumers share the same principal.
 
-Ưu tiên credentials riêng cho từng binding. Nếu nhiều ứng dụng cùng chia sẻ một database user, broker khó xác định consumer nào đã chuyển đổi và việc thu hồi secret có thể làm gián đoạn nhiều ứng dụng cùng lúc.
+Prefer dedicated credentials per binding. If multiple applications share a single database user, it is hard for the broker to know which consumers have switched over, and revoking the secret can disrupt multiple applications at once.
 
-### Bước 2: Kiểm tra điều kiện rotation
+### Step 2: Check rotation preconditions
 
-Trước khi tạo secret mới, kiểm tra:
+Before creating a new secret, check:
 
-- Provider có hỗ trợ nhiều credentials hoặc overlap hay không.
-- Binding hiện tại còn active và consumer còn hoạt động không.
-- Có operation update, unbind hoặc rotation khác đang chạy trên cùng binding không.
-- Consumer có cơ chế nhận secret mới và reload/restart hay không.
-- Secret manager còn khả dụng và có quyền ghi version mới không.
-- Có đủ quota hoặc giới hạn số principal của provider không.
-- Grace period và deadline có phù hợp với lịch triển khai không.
+- Whether the provider supports multiple credentials or overlap.
+- Whether the current binding is active and the consumer is still operating.
+- Whether another update, unbind, or rotation operation is running on the same binding.
+- Whether the consumer has a mechanism to receive the new secret and reload/restart.
+- Whether the secret manager is available and has permission to write a new version.
+- Whether provider quotas or principal limits allow another principal.
+- Whether the grace period and deadline fit the deployment schedule.
 
-Nếu không có cách phân phối hoặc xác minh credentials mới, không nên thu hồi credentials cũ theo lịch tự động. Hãy chuyển sang quy trình vận hành có kiểm soát hoặc lên lịch thay đổi có downtime.
+If there is no way to distribute or verify new credentials, do not revoke old credentials on an automated schedule. Switch to a controlled operational procedure or schedule a change with downtime.
 
-### Bước 3: Cấp credentials mới
+### Step 3: Issue new credentials
 
-Provider adapter tạo principal hoặc secret mới với quyền tối thiểu cần thiết. Ví dụ, thay vì đổi password của `orders_app_v1`, broker tạo `orders_app_v2` và cấp quyền trên đúng database/schema mà ứng dụng cần.
+The provider adapter creates a new principal or secret with the minimum required permissions. For example, instead of changing the password of `orders_app_v1`, the broker creates `orders_app_v2` and grants permissions on the exact database/schema the application needs.
 
-Nếu provider hỗ trợ secret versioning, có thể giữ nguyên principal nhưng tạo password/key version mới theo cơ chế provider. Tuy nhiên, phải xác minh rằng version cũ vẫn hoạt động trong thời gian chuyển tiếp. Không tự giả định việc tạo version mới sẽ tự động duy trì hiệu lực version cũ.
+If the provider supports secret versioning, you can keep the same principal and create a new password/key version per the provider's mechanism. However, verify that the old version stays active during the transition window. Do not assume creating a new version automatically preserves the validity of the old version.
 
-### Bước 4: Lưu secret mới an toàn
+### Step 4: Store the new secret securely
 
-Broker lưu secret vào secret manager hoặc kho lưu trữ được mã hóa. Binding record chỉ nên giữ reference/version cần thiết, ví dụ:
+The broker stores the secret in a secret manager or encrypted store. The binding record should keep only the required reference/version, for example:
 
 ```json
 {
@@ -202,146 +202,146 @@ Broker lưu secret vào secret manager hoặc kho lưu trữ được mã hóa. 
 }
 ```
 
-Đây là metadata nội bộ minh họa, không phải response OSB API. Không lưu password thô trong operation table, log, event payload hoặc database không được bảo vệ. Nếu worker cần đọc secret, nó nên lấy từ secret manager bằng quyền tối thiểu và chỉ trong thời gian cần thiết.
+This is illustrative internal metadata, not an OSB API response. Never store raw passwords in operation tables, logs, event payloads, or unprotected databases. If a worker needs to read the secret, it should fetch it from the secret manager using least privilege and only for as long as needed.
 
-### Bước 5: Phân phối credentials mới
+### Step 5: Distribute the new credentials
 
-Phân phối là bước đưa secret mới đến consumer thông qua cơ chế mà platform hỗ trợ. Có thể là:
+Distribution delivers the new secret to the consumer via a mechanism supported by the platform. This can be:
 
-- Tạo binding mới và để platform cung cấp credentials mới cho ứng dụng.
-- Cập nhật secret reference trong secret manager mà ứng dụng hoặc deployment system sử dụng.
-- Gửi sự kiện/version mới đến controller hoặc agent chịu trách nhiệm cập nhật workload.
-- Thực hiện rollout/restart theo quy trình triển khai của platform.
+- Creating a new binding and letting the platform supply the new credentials to the application.
+- Updating the secret reference in the secret manager used by the application or deployment system.
+- Emitting an event/new version to the controller or agent responsible for updating workloads.
+- Performing a rollout/restart following the platform's deployment process.
 
-Không gửi password qua email, chat, log hoặc một event bus không bảo vệ. Event nên chứa secret reference/version, không chứa secret thô.
+Never send passwords via email, chat, logs, or an unprotected event bus. Events should contain the secret reference/version, not the raw secret.
 
-### Bước 6: Xác minh consumer đã dùng credentials mới
+### Step 6: Verify the consumer uses the new credentials
 
-Kiểm tra từ phía consumer hoặc một health probe có quyền tương đương:
+Verify from the consumer side or via an equivalently scoped health probe:
 
-- Kết nối tới đúng endpoint bằng credentials mới thành công.
-- Quyền đọc/ghi hoặc quyền truy cập queue đúng với yêu cầu.
-- TLS và certificate validation hoạt động.
-- Connection pool đã tạo kết nối mới và không còn phụ thuộc vào secret cũ.
-- Các replica hoặc instance của ứng dụng đã hoàn tất rollout.
-- Error rate, authentication failure và latency không tăng bất thường.
+- Connection to the right endpoint succeeds using the new credentials.
+- Read/write or queue access permissions match requirements.
+- TLS and certificate validation work.
+- Connection pools have established new connections and no longer depend on the old secret.
+- Application replicas or instances have finished rolling out.
+- Error rates, authentication failures, and latency do not spike abnormally.
 
-Chỉ kiểm tra rằng secret đã được ghi vào secret manager là chưa đủ. Consumer có thể vẫn giữ biến môi trường cũ hoặc connection pool cũ. Broker cần một tín hiệu xác minh có ý nghĩa trước khi bắt đầu thu hồi.
+Checking only that the secret was written to the secret manager is insufficient. Consumers may still hold old environment variables or old connection pools. The broker needs a meaningful verification signal before starting revocation.
 
-### Bước 7: Bắt đầu và giám sát grace period
+### Step 7: Start and monitor the grace period
 
-Sau khi xác minh consumer mới, broker ghi `grace_period_started_at` và `grace_period_ends_at`. Trong thời gian này:
+After verifying the new consumer, the broker records `grace_period_started_at` and `grace_period_ends_at`. During this time:
 
-- Credentials mới được sử dụng cho kết nối mới.
-- Credentials cũ vẫn hoạt động để consumer còn sót lại có thể hoàn tất chuyển đổi.
-- Broker theo dõi lỗi xác thực bằng secret cũ nếu provider có thể cung cấp audit.
-- Không gia hạn grace period vô hạn mà không có lý do và người chịu trách nhiệm.
+- New credentials are used for new connections.
+- Old credentials keep working so any straggling consumers can finish switching over.
+- The broker monitors authentication events using the old secret if the provider supplies auditing.
+- Do not extend the grace period indefinitely without justification and an accountable owner.
 
-Nếu có nhiều consumer, chỉ bắt đầu tính grace period sau khi consumer cuối cùng đã nhận secret mới hoặc sau một mốc rollout được xác nhận. Cần có deadline tổng thể để một consumer mất liên lạc không giữ credentials cũ hoạt động mãi.
+If there are multiple consumers, start the grace period clock only after the last consumer has received the new secret or after a confirmed rollout milestone. An overall deadline is required so an unreachable consumer does not keep old credentials active forever.
 
-### Bước 8: Thu hồi credentials cũ
+### Step 8: Revoke the old credentials
 
-Khi hết grace period và tất cả điều kiện kết thúc đạt yêu cầu, broker gọi provider để thu hồi principal/key cũ. Sau đó xác minh:
+When the grace period ends and all termination conditions are satisfied, the broker calls the provider to revoke the old principal/key. Then verify:
 
-- Credentials cũ không thể tạo kết nối mới.
-- Credentials mới vẫn hoạt động.
-- Các binding/consumer khác không bị ảnh hưởng.
-- Provider không còn principal hoặc secret version cũ ở trạng thái active.
-- Secret cũ được xóa hoặc giữ theo chính sách retention/forensics.
+- Old credentials cannot establish new connections.
+- New credentials continue working.
+- Other bindings/consumers are unaffected.
+- The provider no longer has the old principal or secret version in an active state.
+- The old secret is deleted or retained per retention/forensics policy.
 
-Chỉ sau khi xác minh thu hồi thành công mới đánh dấu rotation `COMPLETED`.
+Only after verifying successful revocation should rotation be marked `COMPLETED`.
 
-## 6. Xác định grace period hợp lý
+## 6. Determining a reasonable grace period
 
-Không có một thời lượng grace period đúng cho mọi hệ thống. Thời gian cần dựa trên thời gian lâu nhất mà consumer có thể cần để nhận và bắt đầu sử dụng secret mới.
+There is no single grace period duration that fits every system. Duration should be based on the longest time a consumer may need to receive and start using the new secret.
 
-| Yếu tố | Vì sao ảnh hưởng? |
+| Factor | Why it matters |
 |---|---|
-| Thời gian rollout | Các replica có thể được cập nhật theo từng đợt và không cùng khởi động lại. |
-| Connection pool | Kết nối hiện tại có thể tiếp tục tồn tại sau khi cấu hình secret đã đổi. |
-| Token TTL | Token đã phát hành có thể còn hiệu lực đến khi hết TTL dù secret ký token đã đổi. |
-| Job chạy dài | Worker hoặc batch job có thể giữ kết nối cũ trong thời gian dài. |
-| Consumer offline | Một workload tạm ngừng có thể chưa nhận secret mới. |
-| Cache secret | Secret có thể được cache trong process, sidecar hoặc agent. |
-| Lịch triển khai | Một số môi trường chỉ cho phép rollout trong maintenance window. |
+| Rollout duration | Replicas may update in waves and not restart simultaneously. |
+| Connection pools | Existing connections may stay open after secret configuration changes. |
+| Token TTL | Already issued tokens may remain valid until TTL expiry even after signing secret changes. |
+| Long-running jobs | Workers or batch jobs may hold old connections for extended durations. |
+| Offline consumers | A paused workload may not yet have received the new secret. |
+| Secret caching | Secrets may be cached in processes, sidecars, or agents. |
+| Deployment schedule | Some environments allow rollouts only inside maintenance windows. |
 
-Ví dụ, ứng dụng có 8 replica, rollout tối đa 15 phút, connection pool có thể giữ kết nối 20 phút và job nền chạy tối đa 30 phút. Grace period phải tính đến các khoảng thời gian này cùng thời gian dự phòng, thay vì chỉ dựa trên thời điểm secret được cập nhật trong kho.
+For example, an application has 8 replicas, rollout takes up to 15 minutes, connection pools can hold connections for 20 minutes, and background jobs run up to 30 minutes. The grace period must account for these durations plus buffer time, rather than relying only on when the secret was updated in the store.
 
-### 6.1. Đặt cả thời hạn tối thiểu và tối đa
+### 6.1. Setting both minimum and maximum bounds
 
-Một chính sách có thể định nghĩa:
+A policy may define:
 
-- **Thời gian tối thiểu:** không thu hồi credentials cũ trước khi consumer mới được xác minh và các kết nối cũ có cơ hội kết thúc.
-- **Thời gian tối đa:** sau deadline, nếu consumer chưa chuyển đổi, phát cảnh báo và yêu cầu quyết định vận hành; không âm thầm gia hạn vô hạn.
-- **Điều kiện kết thúc sớm:** nếu credentials cũ bị nghi ngờ xâm phạm, có thể cần thu hồi sớm theo quy trình incident response, chấp nhận ảnh hưởng dịch vụ đã được đánh giá.
+- **Minimum duration:** do not revoke old credentials before the new consumer is verified and old connections have had a chance to finish.
+- **Maximum duration:** past the deadline, if consumers still have not switched over, raise an alert and require an operational decision; do not silently extend indefinitely.
+- **Early termination condition:** if old credentials are suspected compromised, immediate revocation under incident response may be required, accepting an evaluated service impact.
 
-### 6.2. Không chỉ dựa vào đồng hồ
+### 6.2. Do not rely on the clock alone
 
-Thời gian trôi qua không chứng minh consumer đã chuyển đổi. Nếu có thể, kết hợp deadline với tín hiệu xác minh: version secret đang dùng, kết quả health check, audit log của provider hoặc trạng thái rollout của platform. Nếu không thể thu thập tín hiệu consumer, ghi rõ mức độ không chắc chắn và dùng chính sách thời gian có người chịu trách nhiệm phê duyệt.
+Elapsed time does not prove consumers have switched over. Whenever possible, combine the deadline with verification signals: active secret version in use, health check results, provider audit logs, or platform rollout status. If consumer signals cannot be collected, document the level of uncertainty and apply a time policy approved by an accountable owner.
 
-## 7. Xử lý lỗi và rollback trong thời gian chuyển tiếp
+## 7. Error handling and rollback during transition
 
-Rotation có thể thất bại ở bất kỳ bước nào. Hành vi khôi phục phụ thuộc credentials mới đã được cấp, phân phối hoặc sử dụng hay chưa.
+Rotation can fail at any step. Recovery behavior depends on whether the new credentials have been issued, distributed, or used.
 
-| Điểm lỗi | Hành động an toàn |
+| Failure point | Safe action |
 |---|---|
-| Provider không tạo được credentials mới | Giữ credentials cũ; kết thúc attempt hoặc retry theo phân loại lỗi. |
-| Secret manager không lưu được secret mới | Không phân phối; xác minh provider secret có cần xóa/bù trừ hay không. |
-| Platform không phân phối được secret mới | Giữ secret cũ; retry phân phối hoặc chuyển sang quy trình triển khai thủ công. |
-| Consumer không kết nối được bằng secret mới | Giữ secret cũ; kiểm tra quyền, endpoint, TLS và format secret. |
-| Chỉ một số replica đã chuyển đổi | Tiếp tục rollout hoặc rollback các replica đã chuyển đổi; chưa thu hồi secret cũ. |
-| Provider timeout khi thu hồi secret cũ | Tra cứu trạng thái thực tế trước khi retry; không giả định secret đã bị thu hồi. |
-| Secret cũ bị lộ trong lúc grace period | Kích hoạt incident response; đánh giá rút ngắn overlap và phương án giảm gián đoạn. |
+| Provider fails to create new credentials | Keep old credentials; terminate attempt or retry per error classification. |
+| Secret manager fails to save new secret | Do not distribute; check whether provider secret needs deletion/compensation. |
+| Platform fails to distribute new secret | Keep old secret; retry distribution or switch to manual deployment procedure. |
+| Consumer fails to connect with new secret | Keep old secret; inspect permissions, endpoint, TLS, and secret format. |
+| Only some replicas switched over | Continue rollout or roll back switched replicas; do not revoke old secret yet. |
+| Provider times out revoking old secret | Query actual state before retrying; do not assume secret is revoked. |
+| Old secret exposed during grace period | Trigger incident response; evaluate shortening overlap and impact mitigation options. |
 
-### 7.1. Rollback trước khi thu hồi credentials cũ
+### 7.1. Rollback before revoking old credentials
 
-Nếu consumer mới không hoạt động và credentials cũ vẫn còn hiệu lực, broker có thể yêu cầu platform quay lại secret reference/version cũ. Sau khi xác minh consumer cũ hoạt động, broker có thể thu hồi credentials mới nếu không còn sử dụng và đánh dấu rotation thất bại.
+If the new consumer fails to work and old credentials remain valid, the broker can ask the platform to revert to the old secret reference/version. After verifying the old consumer works, the broker can revoke the unused new credentials and mark the rotation failed.
 
-Không xóa secret mới trước khi xác định không còn consumer nào đang dùng nó. Nếu một phần workload đã chuyển đổi, cần phối hợp rollout ngược hoặc hoàn tất sửa lỗi thay vì thu hồi ngay.
+Do not delete the new secret before confirming no consumer is using it. If part of the workload already switched over, coordinate a rollback rollout or fix forward rather than revoking immediately.
 
-### 7.2. Không thể rollback sau khi credentials cũ đã bị thu hồi
+### 7.2. Cannot roll back after old credentials are revoked
 
-Sau khi provider đã vô hiệu hóa credentials cũ, không nên giả định có thể khôi phục chúng. Nếu credentials mới gặp lỗi, cần sửa hoặc cấp một bộ credentials khác, phân phối lại và xác minh. Đây là một rotation mới hoặc recovery operation mới, không phải chỉ đổi trạng thái rotation cũ về ban đầu.
+Once the provider has invalidated the old credentials, do not assume they can be restored. If the new credentials fail, fix or issue another credential set, redistribute, and verify. That is a new rotation or new recovery operation, not merely resetting the old rotation state back to the start.
 
-### 7.3. Kết quả không xác định cần reconciliation
+### 7.3. Unknown outcomes require reconciliation
 
-Nếu broker timeout khi gọi provider để tạo hoặc thu hồi secret, kết quả có thể chưa rõ. Broker cần truy vấn provider bằng principal ID, key ID hoặc operation ID đã lưu. Nếu secret mới đã được tạo nhưng broker chưa lưu reference, cần tìm và gắn lại resource đó hoặc thu hồi có kiểm soát. Nếu lệnh revoke đã thành công nhưng response bị mất, không được tiếp tục coi credentials cũ còn hoạt động.
+If the broker times out calling the provider to create or revoke a secret, the outcome may be unknown. The broker must query the provider using the stored principal ID, key ID, or operation ID. If the new secret was created but the broker failed to save the reference, locate and re-attach that resource or revoke it cleanly. If the revoke command succeeded but the response was lost, do not continue treating the old credentials as active.
 
-## 8. Idempotency và đồng bộ nhiều lần rotation
+## 8. Idempotency and synchronizing multiple rotations
 
-Một binding có thể nhận nhiều yêu cầu rotation do lịch định kỳ, sự cố hoặc retry. Broker phải tránh chạy hai quy trình đồng thời làm consumer nhận các secret version không nhất quán.
+A binding may receive multiple rotation requests due to schedules, incidents, or retries. The broker must avoid running two concurrent workflows that cause consumers to receive inconsistent secret versions.
 
-### 8.1. Khóa theo binding và version
+### 8.1. Locking by binding and version
 
-Mỗi rotation cần có `rotation_id`, `binding_id`, `old_credential_version` và `new_credential_version`. Version mới tăng đơn điệu hoặc dùng ID duy nhất do secret manager cấp.
+Each rotation needs a `rotation_id`, `binding_id`, `old_credential_version`, and `new_credential_version`. New versions increase monotonically or use unique IDs issued by the secret manager.
 
-Broker nên đảm bảo chỉ một rotation đang hoạt động trên một binding, bằng transaction, unique constraint hoặc optimistic locking. Nếu request lặp cùng `rotation_id`, trả trạng thái của rotation hiện tại thay vì cấp secret mới lần nữa.
+The broker should ensure at most one active rotation per binding via transactions, unique constraints, or optimistic locking. If a request repeats the same `rotation_id`, return the state of the current rotation instead of issuing another new secret.
 
-### 8.2. Idempotency ở provider adapter
+### 8.2. Idempotency in the provider adapter
 
-Nếu provider hỗ trợ idempotency key, truyền một key ổn định gắn với bước tạo hoặc revoke. Nếu không, adapter phải tra cứu principal/key trước khi tạo lại. Ví dụ, khi worker restart sau khi provider đã tạo user `orders_app_v2`, worker phải tìm user đó thay vì tạo một user thứ ba.
+If the provider supports idempotency keys, pass a stable key tied to the creation or revocation step. Otherwise, the adapter must look up the principal/key before creating again. For example, when a worker restarts after the provider already created user `orders_app_v2`, the worker must find that user rather than creating a third user.
 
-### 8.3. Không trộn version credentials
+### 8.3. Do not mix credential versions
 
-Secret reference mới phải gắn với version rõ ràng. Không ghi đè một secret path chung mà không giữ lịch sử hoặc không có cơ chế atomic switch. Nếu consumer đọc hai field username/password từ hai version khác nhau, nó có thể tạo cặp credentials không hợp lệ. Nên phân phối một secret object/version nguyên tử chứa toàn bộ thông tin cần thiết.
+New secret references must tie to an explicit version. Do not overwrite a shared secret path without retaining history or having an atomic switch mechanism. If a consumer reads username and password fields from two different versions, it can construct an invalid credential pair. Distribute an atomic secret object/version containing all required fields.
 
-## 9. Tích hợp với Spring Cloud Service Broker
+## 9. Integration with Spring Cloud Service Broker
 
-Spring Cloud Open Service Broker cung cấp model cho binding request/response và các service interface để triển khai bind/unbind. Việc xoay vòng credentials thường là nghiệp vụ bổ sung của broker hoặc provider adapter, vì OSB API không có thao tác rotate binding chuẩn.
+Spring Cloud Open Service Broker provides models for binding requests/responses and service interfaces to implement bind/unbind. Credential rotation is usually additional broker or provider-adapter business logic, because the OSB API lacks a standard rotate binding operation.
 
-Một kiến trúc có thể gồm:
+An architecture may include:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `BindingRepository` | Lưu binding ID, consumer, secret reference/version và trạng thái. |
-| `CredentialRotationService` | Điều phối quy trình rotation và kiểm soát state transition. |
-| `ProviderCredentialAdapter` | Tạo, kiểm tra và thu hồi credentials ở backing service. |
-| `SecretManagerClient` | Lưu và đọc secret version an toàn. |
-| `DistributionAdapter` | Cập nhật secret reference hoặc yêu cầu platform/controller rollout. |
-| `CredentialHealthChecker` | Xác minh kết nối và quyền bằng credentials mới. |
-| `RotationWorker` | Thực hiện các bước nền, retry và reconciliation. |
+| `BindingRepository` | Stores binding ID, consumer, secret reference/version, and state. |
+| `CredentialRotationService` | Orchestrates the rotation workflow and controls state transitions. |
+| `ProviderCredentialAdapter` | Creates, verifies, and revokes credentials on the backing service. |
+| `SecretManagerClient` | Securely stores and reads secret versions. |
+| `DistributionAdapter` | Updates secret references or requests platform/controller rollout. |
+| `CredentialHealthChecker` | Verifies connectivity and permissions using new credentials. |
+| `RotationWorker` | Executes background steps, retries, and reconciliation. |
 
-Ví dụ một model nội bộ:
+Example internal model:
 
 ```java
 public record CredentialRotation(
@@ -354,11 +354,11 @@ public record CredentialRotation(
 ) {}
 ```
 
-Model này chỉ là cấu trúc nội bộ minh họa. Không phải request/response class chuẩn của Spring Cloud Open Service Broker.
+This model is solely an illustrative internal structure. It is not a standard request/response class of Spring Cloud Open Service Broker.
 
-### 9.1. Điều phối quy trình
+### 9.1. Orchestrating the workflow
 
-Một service nghiệp vụ có thể triển khai logic theo chuỗi:
+A business service can implement logic as a pipeline:
 
 ```java
 public Mono<RotationResult> rotate(BindingRecord binding) {
@@ -370,108 +370,108 @@ public Mono<RotationResult> rotate(BindingRecord binding) {
 }
 ```
 
-Đây là pseudocode minh họa các bước, không phải API cụ thể của Spring Cloud Open Service Broker. Triển khai thực tế cần lưu trạng thái sau mỗi bước, không giữ secret thô trong closure/log và xử lý lỗi từng giai đoạn. Không gộp toàn bộ chuỗi thành một transaction database duy nhất vì provider, secret manager và platform là các hệ thống độc lập.
+This is pseudocode illustrating the steps, not exact Spring Cloud Open Service Broker APIs. A real implementation must persist state after each step, avoid holding raw secrets in closures/logs, and handle errors at each stage. Do not wrap the entire pipeline in a single database transaction because the provider, secret manager, and platform are independent systems.
 
-### 9.2. Worker, operation và tính bền vững
+### 9.2. Workers, operations, and durability
 
-Rotation có thể kéo dài qua nhiều lần rollout và grace period, vì vậy không nên giữ một HTTP request mở trong suốt quá trình. Dùng job/worker hoặc scheduler bền vững để tiếp tục các bước theo thời gian. Lưu `next_action_at`, trạng thái, attempt, provider request ID và deadline.
+Rotation can span multiple rollouts and a grace period, so do not keep an HTTP request open for the entire duration. Use durable jobs/workers or schedulers to continue steps over time. Persist `next_action_at`, state, attempts, provider request ID, and deadlines.
 
-OSB API có async operation tracking cho các thao tác mà hợp đồng quy định. Nếu rotation được khởi tạo qua một cơ chế riêng của broker, không tự tạo endpoint OSB không chuẩn rồi giả định mọi platform hiểu được. Hãy dùng API quản trị/automation riêng hoặc cơ chế của platform đã được thống nhất. Nếu rotation gắn với một bind mới, tuân theo hợp đồng binding và khả năng async thực tế của phiên bản OSB API được triển khai.
+The OSB API provides async operation tracking for operations defined by the contract. If rotation is initiated via a broker-specific mechanism, do not invent a non-standard OSB endpoint and assume every platform understands it. Use a dedicated administrative/automation API or an agreed platform mechanism. If rotation is tied to a new bind, follow the binding contract and actual async capabilities of the implemented OSB API version.
 
-### 9.3. Phân phối không đồng nghĩa consumer đã reload
+### 9.3. Distribution does not mean consumers reloaded
 
-Broker có thể ghi secret version mới thành công nhưng process ứng dụng vẫn đang dùng cấu hình cũ. Ví dụ:
+The broker may write a new secret version successfully while application processes still use old configuration. For example:
 
-- Environment variable thường chỉ được đọc khi process khởi động; cập nhật biến môi trường không tự thay giá trị trong process đang chạy.
-- Secret volume có thể được cập nhật bởi nền tảng, nhưng ứng dụng phải đọc lại file hoặc được restart theo cơ chế triển khai.
-- Connection pool có thể giữ kết nối đã xác thực bằng credentials cũ cho đến khi pool tạo connection mới hoặc hết tuổi thọ.
+- Environment variables are usually read only at process startup; updating environment variables does not automatically change values inside a running process.
+- Secret volumes may be updated by the platform, but the application must re-read the file or be restarted per deployment mechanics.
+- Connection pools may hold connections authenticated with old credentials until the pool creates new connections or reaches max lifetime.
 
-Vì vậy, `DistributionAdapter` cần báo rõ trạng thái đã gửi, đã rollout hay đã xác minh. Chỉ dùng tín hiệu “secret đã cập nhật” để bắt đầu grace period nếu chính sách đã xác định rằng tín hiệu đó đủ tin cậy.
+Therefore, `DistributionAdapter` must explicitly report whether the update was sent, rolled out, or verified. Use a "secret updated" signal to start the grace period only if policy has determined that signal is sufficiently reliable.
 
-## 10. Ví dụ thực tế: xoay vòng user PostgreSQL
+## 10. Practical example: rotating a PostgreSQL user
 
-Ứng dụng `orders-api` hiện dùng user `orders_app_v1` với quyền trên database `orders`. Broker cần xoay vòng password do đến hạn.
+The `orders-api` application currently uses user `orders_app_v1` with permissions on the `orders` database. The broker needs to rotate the password due to expiration.
 
-1. Broker đọc binding hiện tại và xác nhận không có rotation khác đang chạy.
-2. Provider adapter tạo user `orders_app_v2` với quyền tối thiểu tương đương.
-3. Secret manager lưu một version mới gồm URI, username và password của user mới.
-4. Platform/deployment controller cập nhật secret reference cho các replica của `orders-api`.
-5. Các replica được rollout; health checker thử kết nối và chạy truy vấn kiểm tra quyền bằng user mới.
-6. Broker ghi nhận toàn bộ consumer đã chuyển sang version mới và bắt đầu grace period.
-7. Trong thời gian chuyển tiếp, audit của PostgreSQL được theo dõi để phát hiện kết nối còn dùng user cũ.
-8. Khi grace period kết thúc và điều kiện đạt, broker revoke hoặc drop user `orders_app_v1`.
-9. Broker xác minh user cũ không còn đăng nhập được, user mới vẫn hoạt động, rồi đánh dấu rotation hoàn tất.
+1. The broker reads the current binding and confirms no other rotation is running.
+2. The provider adapter creates user `orders_app_v2` with equivalent least-privilege permissions.
+3. The secret manager saves a new version containing the new user's URI, username, and password.
+4. The platform/deployment controller updates the secret reference for `orders-api` replicas.
+5. Replicas roll out; the health checker attempts connections and runs a permission check query with the new user.
+6. The broker records that all consumers switched to the new version and begins the grace period.
+7. During the transition window, PostgreSQL audits are monitored to detect connections still using the old user.
+8. Once the grace period ends and conditions are met, the broker revokes or drops user `orders_app_v1`.
+9. The broker verifies the old user can no longer log in, the new user continues working, and marks rotation complete.
 
-Nếu một replica chưa rollout, broker giữ user cũ trong grace period và phát cảnh báo. Nếu rollout thất bại, có thể đưa deployment về secret version cũ trong khi user cũ vẫn còn hiệu lực. Nếu user cũ bị nghi ngờ đã bị lộ, người vận hành có thể quyết định thu hồi sớm và chấp nhận downtime được kiểm soát.
+If a replica has not rolled out yet, the broker keeps the old user during the grace period and raises an alert. If rollout fails, deployment can revert to the old secret version while the old user remains valid. If the old user is suspected compromised, operators can decide to revoke early and accept controlled downtime.
 
-## 11. Bảo mật và audit trong suốt rotation
+## 11. Security and auditing throughout rotation
 
-Rotation là thao tác nhạy cảm vì nó tạo và thu hồi quyền truy cập. Cần bảo đảm:
+Rotation is sensitive because it creates and revokes access permissions. Ensure:
 
-- Chỉ principal/worker được phân quyền mới có thể khởi tạo hoặc phê duyệt rotation.
-- Secret được tạo bằng entropy phù hợp và không tái sử dụng giữa các binding.
-- Secret mới được lưu trong secret manager hoặc kho mã hóa có kiểm soát truy cập.
-- Event, queue message và operation record chỉ chứa secret reference/version, không chứa password/token.
-- Không log request body, response provider hoặc `credentials` đầy đủ.
-- Có audit cho người khởi tạo, binding bị tác động, version cũ/mới, thời điểm phân phối và thu hồi.
-- Việc revoke được xác minh ở provider; không chỉ đánh dấu `REVOKED` trong database broker.
-- Secret cũ được xóa theo retention policy sau khi hoàn tất và không còn cần cho điều tra sự cố.
-- Credentials có quyền tối thiểu và không dùng chung giữa các consumer nếu có thể tránh.
+- Only authorized principals/workers can initiate or approve rotation.
+- Secrets are generated with sufficient entropy and never reused across bindings.
+- New secrets are stored in a secret manager or encrypted store with access controls.
+- Events, queue messages, and operation records contain only secret references/versions, never passwords/tokens.
+- Request bodies, provider responses, and full `credentials` are never logged.
+- Auditing captures the initiator, affected binding, old/new versions, distribution time, and revocation time.
+- Revocation is verified at the provider; do not merely mark `REVOKED` in the broker database.
+- Old secrets are purged per retention policy after completion and once no longer needed for incident investigation.
+- Credentials follow least privilege and are not shared across consumers when avoidable.
 
-Nếu phát hiện secret bị lộ, quy trình incident response có thể ưu tiên thu hồi ngay thay vì duy trì overlap. Cần ghi nhận quyết định, đánh giá consumer bị ảnh hưởng và cung cấp phương án khôi phục; không tự động kéo dài grace period chỉ để tránh lỗi ứng dụng.
+If a secret exposure is detected, incident response may prioritize immediate revocation over maintaining overlap. Record the decision, evaluate affected consumers, and provide a recovery path; never automatically extend the grace period merely to avoid application errors.
 
-## 12. Quan sát và cảnh báo
+## 12. Observability and alerting
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số binding sắp hết hạn credentials.
-- Số rotation theo trạng thái `DISTRIBUTING`, `VERIFYING_NEW` hoặc `GRACE_PERIOD`.
-- Tuổi của rotation và số lần vượt deadline.
-- Tỷ lệ xác minh kết nối mới thành công.
-- Số lỗi authentication theo credential version.
-- Số credentials cũ còn hoạt động sau grace period.
-- Số lần retry, provider timeout và reconciliation cần can thiệp.
+- Number of bindings with expiring credentials.
+- Number of rotations by state: `DISTRIBUTING`, `VERIFYING_NEW`, or `GRACE_PERIOD`.
+- Rotation age and count of deadline breaches.
+- Success rate of new connection verification.
+- Authentication failure counts by credential version.
+- Number of old credentials still active past the grace period.
+- Retry counts, provider timeouts, and reconciliations requiring intervention.
 
-Log nên có `binding_id`, `rotation_id`, provider resource ID đã được phép ghi, version và correlation ID. Không đưa secret hoặc token vào metric label vì metric thường được lưu lâu và có thể được nhiều nhóm truy cập.
+Logs should include `binding_id`, `rotation_id`, permitted provider resource ID, version, and correlation ID. Never put secrets or tokens in metric labels because metrics are typically retained long-term and accessible by many teams.
 
-Cảnh báo cần phát khi rotation gần hết grace period nhưng consumer chưa xác minh, khi credentials cũ vẫn được sử dụng sau deadline, hoặc khi provider revoke không thành công. Một rotation ở trạng thái trung gian quá lâu phải có người chịu trách nhiệm và hành động tiếp theo rõ ràng.
+Alert when a rotation nears the end of its grace period without consumer verification, when old credentials are still in use past the deadline, or when provider revocation fails. A rotation stuck in an intermediate state too long must have an accountable owner and clear next action.
 
-## 13. Kiểm thử quy trình rotation
+## 13. Testing the rotation workflow
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Provider tạo credentials mới thành công | Secret mới được lưu thành version riêng; secret cũ còn hiệu lực. |
-| Secret manager lỗi | Không phân phối secret chưa lưu an toàn; giữ credentials cũ. |
-| Distribution thành công nhưng consumer chưa reload | Không đánh dấu đã xác minh; chưa revoke secret cũ. |
-| Một replica rollout thất bại | Giữ overlap, retry hoặc rollback theo chính sách. |
-| Consumer kết nối bằng secret mới | Xác minh quyền và health trước khi bắt đầu grace period. |
-| Grace period hết hạn | Chỉ revoke credentials cũ khi mọi điều kiện đã đạt. |
-| Provider timeout khi revoke | Tra cứu trạng thái trước khi retry; không giả định revoke thành công. |
-| Worker restart giữa hai bước | Tiếp tục từ trạng thái bền vững, không tạo thêm credential ngoài ý muốn. |
-| Hai rotation đồng thời cho cùng binding | Chỉ một rotation được claim; rotation còn lại nhận trạng thái/conflict phù hợp. |
-| Credentials cũ bị thu hồi | Kết nối bằng secret cũ thất bại, secret mới vẫn hoạt động. |
-| Provider không hỗ trợ overlap | Chuyển sang maintenance window hoặc quy trình có downtime được công bố. |
+| Provider creates new credentials successfully | New secret stored as a separate version; old secret remains valid. |
+| Secret manager failure | Unsafely stored secret is not distributed; old credentials preserved. |
+| Distribution succeeds but consumer has not reloaded | Not marked verified; old secret not revoked yet. |
+| One replica rollout fails | Keep overlap, retry, or roll back per policy. |
+| Consumer connects with new secret | Verify permissions and health before starting grace period. |
+| Grace period expires | Revoke old credentials only when all conditions are met. |
+| Provider times out on revoke | Query state before retrying; do not assume revoke succeeded. |
+| Worker restarts between steps | Resume from durable state without creating extra unintended credentials. |
+| Two concurrent rotations for same binding | Only one rotation is claimed; the other receives appropriate state/conflict. |
+| Old credentials revoked | Connections with old secret fail; new secret keeps working. |
+| Provider does not support overlap | Switch to maintenance window or workflow with announced downtime. |
 
-Nên kiểm thử cả kết quả của provider giả lập, secret manager, trạng thái binding và hành vi consumer. Một test chỉ xác nhận hàm `storeVersion()` trả về thành công chưa đủ chứng minh ứng dụng đã chuyển sang credentials mới.
+Test simulated provider results, secret manager behavior, binding state, and consumer behavior. A test that only verifies `storeVersion()` returns success is insufficient to prove the application switched to the new credentials.
 
-## 14. Checklist kết thúc thời gian chuyển tiếp
+## 14. Checklist for ending the transition window
 
-Trước khi thu hồi credentials cũ, hãy xác nhận:
+Before revoking old credentials, confirm:
 
-- [ ] Credentials mới đã được cấp và lưu trong secret manager.
-- [ ] Secret version mới đã được phân phối tới đúng consumer.
-- [ ] Tất cả replica/job cần thiết đã reload hoặc rollout xong.
-- [ ] Kết nối bằng credentials mới thành công.
-- [ ] Quyền của credentials mới đáp ứng đúng nhu cầu ứng dụng.
-- [ ] Connection pool và các phiên làm việc cũ đã có thời gian chuyển đổi phù hợp.
-- [ ] Grace period đã đạt điều kiện kết thúc và chưa vượt chính sách deadline.
-- [ ] Không còn consumer hợp lệ nào cần credentials cũ, hoặc đã có quyết định incident response rõ ràng.
-- [ ] Provider xác nhận có thể revoke credentials cũ.
-- [ ] Sau revoke, credentials cũ không thể tạo kết nối mới.
-- [ ] Credentials mới vẫn hoạt động sau khi credentials cũ bị thu hồi.
-- [ ] Binding record, secret reference, audit và trạng thái rotation đã được cập nhật.
-- [ ] Secret cũ được xử lý theo retention policy và không còn trong log/event.
+- [ ] New credentials have been issued and stored in the secret manager.
+- [ ] The new secret version has been distributed to the exact consumer.
+- [ ] All required replicas/jobs have reloaded or rolled out.
+- [ ] Connections using the new credentials succeed.
+- [ ] Permissions of the new credentials satisfy application needs.
+- [ ] Connection pools and existing sessions have had adequate time to switch over.
+- [ ] The grace period met termination criteria and has not exceeded policy deadlines.
+- [ ] No valid consumer still requires the old credentials, or an explicit incident response decision exists.
+- [ ] The provider confirms the old credentials can be revoked.
+- [ ] After revocation, old credentials cannot establish new connections.
+- [ ] New credentials continue working after old credentials are revoked.
+- [ ] Binding record, secret reference, auditing, and rotation state are updated.
+- [ ] Old secret is handled per retention policy and absent from logs/events.
 
-## Kết luận
+## Conclusion
 
-Xoay vòng credentials an toàn cần tạo khoảng giao nhau có kiểm soát giữa secret cũ và secret mới. Broker cấp và lưu credentials mới, phân phối qua cơ chế platform, xác minh consumer đã chuyển đổi, duy trì grace period có giới hạn rồi mới thu hồi credentials cũ. OSB API chuẩn hóa bind/unbind và khả năng truy xuất binding, nhưng không định nghĩa một endpoint rotate credentials chung; vì vậy broker phải phối hợp provider adapter, secret manager và cơ chế rollout của platform. Khi có state bền vững, idempotency, reconciliation và bằng chứng xác minh trước khi revoke, service broker có thể giảm rủi ro gián đoạn mà vẫn kết thúc thời gian chuyển tiếp đúng hạn.
+Safe credential rotation requires establishing a controlled overlap between the old secret and the new secret. The broker issues and stores new credentials, distributes them through platform mechanisms, verifies that consumers switched over, maintains a bounded grace period, and only then revokes old credentials. The OSB API standardizes bind/unbind and binding retrieval, but does not define a generic rotate-credentials endpoint; thus, the broker must coordinate the provider adapter, secret manager, and platform rollout mechanics. With durable state, idempotency, reconciliation, and verification evidence prior to revocation, a service broker can reduce disruption risk while ending the transition window on time.

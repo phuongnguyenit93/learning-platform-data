@@ -1,23 +1,23 @@
-# Phối hợp chính sách ứng dụng với CDN, proxy và gateway
+# Coordinating Application Policy with CDNs, Proxies, and Gateways
 
-Trong chương **Vận hành và giám sát** của **SPRING_SECURITY_HTTP_PROTECTION**, bài học này tập trung vào một nguyên nhân thường gặp của sự cố bảo mật sau triển khai: **mỗi tầng xử lý HTTP hiểu hoặc áp dụng chính sách theo một cách khác nhau**. Ứng dụng Spring Security có thể đã cấu hình đúng CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session; tuy nhiên CDN, reverse proxy, load balancer hoặc API gateway vẫn có thể thay đổi URL, cache response, chèn header hoặc chặn request trước khi ứng dụng nhìn thấy.
+In the **Operations and Monitoring** chapter of **SPRING_SECURITY_HTTP_PROTECTION**, this lesson focuses on a frequent cause of post-deployment security incidents: **each HTTP processing layer interprets or enforces policy differently**. A Spring Security app may already have CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection properly configured; yet a CDN, reverse proxy, load balancer, or API gateway can still rewrite URLs, cache responses, inject headers, or block requests before the application sees them.
 
-Mục tiêu không phải dồn mọi quy tắc về một tầng, mà là xác định **ai sở hữu từng chính sách, đâu là ranh giới tin cậy, dữ liệu nào phải được truyền nguyên vẹn, và cách kiểm chứng response cuối cùng tại trình duyệt**. Các nguyên tắc áp dụng cho cả ứng dụng Spring MVC/Servlet và Spring WebFlux/Reactive, dù API cấu hình và hành vi của từng hạ tầng có thể khác nhau.
+The goal is not cramming every rule into one layer, but defining **who owns each policy, where trust boundaries lie, what metadata must pass through intact, and how to verify the final response at the browser**. These principles apply to both Spring MVC/Servlet and Spring WebFlux/Reactive applications, even though configuration APIs and infrastructure behavior differ.
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Lập bảng phân quyền giữa CDN, proxy, gateway và Spring Security cho TLS, forwarding, CORS, CSP, HSTS, cache, cookie, CSRF và rate limiting.
-2. Giải thích tác động của `Forwarded`/`X-Forwarded-*` tới nhận diện HTTPS, redirect, cookie và quyết định bảo mật; thiết lập ranh giới proxy đáng tin cậy.
-3. Tránh sự cố cache rò dữ liệu, CORS preflight bị chặn, security headers bị ghi đè và request path bị diễn giải khác nhau giữa các tầng.
-4. Kiểm thử đường đi từ browser đến origin và xây dựng log/metric để chẩn đoán lỗi theo đúng tầng phát sinh.
+1. Build an ownership matrix across CDN, proxy, gateway, and Spring Security for TLS, forwarding, CORS, CSP, HSTS, caching, cookies, CSRF, and rate limiting.
+2. Explain the impact of `Forwarded`/`X-Forwarded-*` on HTTPS detection, redirects, cookies, and security decisions, and establish a trusted-proxy boundary.
+3. Prevent shared-cache data leaks, blocked CORS preflights, overwritten security headers, and inconsistent path interpretation across layers.
+4. Test the full browser-to-origin path and design logs/metrics to diagnose failures at the exact originating layer.
 
-## 1. Một request đi qua những tầng nào?
+## 1. Which Layers Does a Request Traverse?
 
-Xét cổng quản trị `https://app.example.com`, giao diện gọi API tại `https://api.example.com`. Đường đi thường gặp:
+Consider an admin portal at `https://app.example.com` whose frontend calls an API at `https://api.example.com`. A typical path looks like:
 
 ```mermaid
 flowchart LR
-    B["Trình duyệt"] --> C["CDN / Edge WAF"]
+    B["Browser"] --> C["CDN / Edge WAF"]
     C --> P["Reverse proxy / Load balancer"]
     P --> G["API Gateway"]
     G --> S["Spring Security (Servlet / Reactive)"]
@@ -29,16 +29,16 @@ flowchart LR
     C --> B
 ```
 
-Đây là một kiến trúc minh họa, không phải hệ thống nào cũng có đủ bốn tầng trung gian. CDN có thể tự trả response từ cache hoặc WAF; gateway có thể xử lý xác thực và trả `401` trước khi request đi tới Spring Security; proxy có thể đổi scheme hoặc host; browser chỉ quan sát **response cuối cùng sau mọi tầng**.
+This is an illustrative topology; not every system has all four intermediary tiers. A CDN may respond directly from cache or WAF; a gateway may enforce authentication and return `401` before reaching Spring Security; a proxy may alter scheme or host; the browser observes only the **final response after every hop**.
 
-Ví dụ một request login ban đầu:
+Example initial login request:
 
 ```http
 GET /login HTTP/2
 Host: app.example.com
 ```
 
-Nhưng Spring Boot phía sau proxy có thể nhận được:
+Yet Spring Boot behind a proxy may receive:
 
 ```http
 GET /login HTTP/1.1
@@ -47,39 +47,39 @@ X-Forwarded-Host: app.example.com
 X-Forwarded-Proto: https
 ```
 
-Nếu ứng dụng **không hiểu** thông tin được proxy xác thực này, nó có thể tạo redirect sang `http://app-internal:8080/login`, không nhận diện request là HTTPS, hoặc xử lý sai cookie. Nếu ứng dụng **tin vào header do người dùng tự cung cấp**, kẻ tấn công có thể giả mạo host, scheme hoặc địa chỉ IP. Cả hai phía đều phải được cấu hình đồng bộ.
+If the application **ignores** this proxy-verified metadata, it may generate redirects to `http://app-internal:8080/login`, fail to recognize HTTPS, or misconfigure cookie attributes. If the application **trusts client-supplied headers**, attackers can spoof host, scheme, or IP address. Both sides must be configured in sync.
 
-## 2. Bảng phân quyền: mỗi chính sách có một nơi chịu trách nhiệm chính
+## 2. Ownership Matrix: Every Policy Has One Primary Owner
 
-| Chính sách | Đầu mối chịu trách nhiệm chính được đề xuất | Vai trò các tầng còn lại |
+| Policy | Suggested Primary Owner | Role of Remaining Layers |
 |---|---|---|
-| TLS, HTTPS redirect, chứng chỉ | Edge/proxy nhận kết nối công khai | Ứng dụng nhận đúng external scheme và bảo vệ link/redirect; kết nối nội bộ có TLS/mTLS nếu mô hình đe dọa yêu cầu. |
-| HSTS | Một đầu mối quản lý response HTTPS công khai (thường edge) | Spring Security chỉ phát HSTS nếu được giao quyền; hai bên đối chiếu chính sách thống nhất. |
-| CORS | Một đầu mối cho từng API/path (Spring hoặc gateway) | Các tầng còn lại phải chuyển tiếp preflight, giữ đúng `Origin` và `Vary`, không chèn trùng `Access-Control-Allow-Origin`. |
-| CSRF | Ứng dụng quản lý session và thay đổi trạng thái | Gateway/proxy truyền đủ cookie, request method, token header/body; không tắt xác thực ở backend chỉ vì edge có quy tắc. |
-| Authorization/method security | Spring Security cùng dịch vụ nghiệp vụ | Gateway có thể xác thực sơ bộ nhưng không thay quyết định quyền trên tài nguyên riêng tư. |
-| CSP, frame policy, security headers | Ứng dụng sở hữu giao diện HTML; edge sở hữu các header được phân công rõ | Không chèn hoặc sửa vô điều kiện; đặc biệt giữ nonce CSP động, đối chiếu các header trùng lặp. |
-| Cache dữ liệu đã xác thực | Ứng dụng phân loại dữ liệu và gửi `Cache-Control`; CDN thực thi chính sách bypass | CDN có quy tắc loại trừ path, cookie, Authorization; kiểm tra response công khai có thực sự được cache đúng. |
-| Session/cookie và logout | Backend/IdP sở hữu xác thực | Edge giữ `Set-Cookie`, `Cookie`, `SameSite`, `Secure`, `Domain`, `Path`; không cache các response đăng nhập/đăng xuất. |
-| Kiểm tra URL, method và WAF | Edge lọc sớm; Spring `HttpFirewall` kiểm soát đầu vào tới filter chain | Hai tầng thống nhất cách decode/normalize path và HTTP method; các quyền cuối vẫn được kiểm tra trong ứng dụng. |
-| Rate limit/bảo vệ DDoS | Edge/gateway trên lưu lượng diện rộng; ứng dụng cho hạn mức nghiệp vụ | Chỉ tin IP từ đường proxy xác thực; theo dõi `429` và lỗi bị chặn theo từng tầng. |
-| Trace ID, log, cảnh báo | Quy ước vận hành dùng chung | Mỗi tầng nối cùng định danh, bổ sung `decision_source`; không ghi token, cookie hoặc dữ liệu nhạy cảm. |
+| TLS, HTTPS redirects, certificates | Edge/proxy receiving public connections | App receives true external scheme and protects links/redirects; internal hops use TLS/mTLS if threat model requires. |
+| HSTS | One owner managing public HTTPS responses (usually edge) | Spring Security emits HSTS only if delegated; both reconcile a single consistent policy. |
+| CORS | One owner per API/path (Spring or gateway) | Other layers forward preflight, preserve `Origin` and `Vary`, and never inject duplicate `Access-Control-Allow-Origin`. |
+| CSRF | Application managing sessions and state mutations | Gateway/proxy forwards cookies, request method, and token headers/bodies intact; never disable backend checks due to edge rules. |
+| Authorization/method security | Spring Security alongside business services | Gateway may pre-authenticate yet never replaces fine-grained authorization on private resources. |
+| CSP, framing policy, security headers | App owning HTML UI; edge owns explicitly delegated headers | Never inject or overwrite unconditionally; preserve dynamic CSP nonces and reconcile duplicates. |
+| Caching authenticated data | App classifies data and emits `Cache-Control`; CDN enforces bypass | CDN excludes private paths, cookies, and `Authorization`; test public responses for unintended caching. |
+| Sessions/cookies and logout | Backend/IdP owning authentication | Edge preserves `Set-Cookie`, `Cookie`, `SameSite`, `Secure`, `Domain`, `Path`; never caches login/logout responses. |
+| URL/method checks and WAF | Edge filters early; Spring `HttpFirewall` guards filter-chain entry | Both agree on path decoding/normalization and HTTP methods; final permissions remain enforced in-app. |
+| Rate limiting/DDoS protection | Edge/gateway for broad traffic; app for business limits | Trust client IPs only from verified proxy hops; track `429` and blocks per layer. |
+| Trace IDs, logs, alerts | Shared operational convention | Each layer propagates the same correlation ID and adds `decision_source`; never log tokens, cookies, or sensitive data. |
 
-**Nguyên tắc vận hành:** chủ sở hữu chính sách chịu trách nhiệm duy trì cấu hình nguồn, kiểm thử và rollback. Một tầng khác có thể thêm lớp kiểm soát, nhưng phải chứng minh không thay đổi ý nghĩa của quyết định gốc.
+**Operational principle:** the policy owner maintains source configuration, tests, and rollbacks. Another layer may add defense-in-depth controls, provided it proves it does not alter the original decision semantics.
 
-## 3. Ranh giới tin cậy của `Forwarded` và `X-Forwarded-*`
+## 3. Trust Boundary for `Forwarded` and `X-Forwarded-*`
 
-### 3.1. Header nào quan trọng?
+### 3.1. Which Headers Matter?
 
-| Header | Thông tin truyền tải | Sai sót có thể dẫn đến |
+| Header | Information Carried | Misconfiguration Consequences |
 |---|---|---|
-| `Forwarded` (RFC 7239) | `for`, `proto`, `host` theo cú pháp chuẩn | Giả mạo scheme/host/client nếu tin dữ liệu do client tự nhập. |
-| `X-Forwarded-Proto` | Scheme công khai, ví dụ `https` | Redirect HTTP, thiếu HSTS hoặc cookie có thuộc tính không đúng. |
-| `X-Forwarded-Host` / `X-Forwarded-Port` | Host và port ở phía người dùng | Tạo absolute URL/reset-password URL/OAuth redirect URI sai. |
-| `X-Forwarded-For` | Chuỗi IP client và các proxy đã đi qua | Rate limit, audit và allowlist IP có thể bị qua mặt nếu chọn IP giả mạo. |
-| `X-Forwarded-Prefix` | Tiền tố path khi gateway mount ứng dụng dưới `/portal` | Link, redirect hoặc cookie path không khớp đường dẫn công khai. |
+| `Forwarded` (RFC 7239) | `for`, `proto`, `host` in standard syntax | Scheme/host/client spoofing if client-supplied values are trusted. |
+| `X-Forwarded-Proto` | Public scheme, e.g., `https` | HTTP redirects, missing HSTS, or wrong cookie attributes. |
+| `X-Forwarded-Host` / `X-Forwarded-Port` | Client-facing host and port | Broken absolute URLs, password-reset links, or OAuth redirect URIs. |
+| `X-Forwarded-For` | Client IP and traversed proxy chain | Rate limits, audits, and IP allowlists bypassed if a spoofed IP is picked. |
+| `X-Forwarded-Prefix` | Path prefix when gateway mounts app under `/portal` | Links, redirects, or cookie paths mismatch public URLs. |
 
-`Forwarded` và `X-Forwarded-*` là **dữ liệu khai báo trong request**, tự chúng không có chữ ký hay bằng chứng nguồn gốc. Một người dùng có thể gửi:
+`Forwarded` and `X-Forwarded-*` are **declarative request headers** carrying no built-in signature or proof of origin. Any user can send:
 
 ```http
 X-Forwarded-Proto: https
@@ -87,43 +87,43 @@ X-Forwarded-Host: attacker.example
 X-Forwarded-For: 127.0.0.1
 ```
 
-Nếu một backend mở trực tiếp ra Internet hoặc proxy giữ nguyên header tùy ý của client rồi backend dùng giá trị đầu tiên, mọi cơ chế dựa vào scheme, host hay IP có thể bị đánh lừa.
+If a backend is exposed directly to the internet, or a proxy passes arbitrary client headers through and the backend reads the first value, every scheme, host, or IP-based control can be tricked.
 
-**Hợp đồng ở ranh giới tin cậy** nên gồm:
+A **trust-boundary contract** should include:
 
-1. Chặn truy cập trực tiếp vào origin, chỉ cho các proxy/gateway đã biết kết nối tới backend.
-2. Tại điểm đầu tiên **đáng tin cậy**, xóa/ghi đè các header forwarding có thể do client cung cấp; nếu có nhiều proxy, xác định cụ thể proxy nào thêm bước nào.
-3. Chọn đúng cách suy ra client IP từ chuỗi proxy tin cậy; không mặc định lấy IP bên trái cùng của `X-Forwarded-For`.
-4. Cho Spring xử lý forwarded headers chỉ sau khi đường đi vào ứng dụng đã được giới hạn và chuẩn hóa.
-5. Giữ `Host` công khai thuộc danh sách host được phép; không dùng `X-Forwarded-Host` tự do để tạo liên kết nhạy cảm.
+1. Block direct internet access to the origin; permit connections only from known proxies/gateways.
+2. At the first **trusted** boundary, strip or overwrite client-supplied forwarding headers; with chained proxies, define explicitly which proxy appends what.
+3. Derive client IP cleanly from trusted proxy hops; never blindly pick the leftmost IP in `X-Forwarded-For`.
+4. Enable Spring forwarded-header processing only after ingress paths into the app are restricted and normalized.
+5. Restrict public `Host` values to an allowlist; never use arbitrary `X-Forwarded-Host` values to construct sensitive links.
 
-### 3.2. Cấu hình Spring Boot phụ thuộc phiên bản
+### 3.2. Version-Dependent Spring Boot Configuration
 
-Với **Spring Boot 3.x**, nếu hạ tầng đã bảo đảm forwarded headers đáng tin cậy, có thể chọn cơ chế của Spring Framework:
+In **Spring Boot 3.x**, once infrastructure guarantees trustworthy forwarded headers, enable Spring Framework's handler:
 
 ```properties
 # Spring Boot 3.x
 server.forward-headers-strategy=framework
 ```
 
-Trong cách này, Spring Framework dùng `ForwardedHeaderFilter` cho Servlet hoặc `ForwardedHeaderTransformer` cho Reactive. Một lựa chọn khác là `native` để container/web server xử lý khi nó hỗ trợ đầy đủ.
+With this setting, Spring Framework uses `ForwardedHeaderFilter` on Servlet or `ForwardedHeaderTransformer` on Reactive. Alternatively, `native` lets the container/web server handle it when fully supported.
 
-Với **Spring Boot 4.x**, nhóm thuộc tính đã thay đổi:
+In **Spring Boot 4.x**, the property key changed:
 
 ```properties
 # Spring Boot 4.x
 server.request.header.forwarded.strategy=framework
 ```
 
-Boot 4.x cũng có lựa chọn `web-server` khi web server hỗ trợ. **Không copy khóa cấu hình của Boot 3.x sang Boot 4.x mà không xác minh phiên bản**. Dù chọn phương án nào, không nên đăng ký filter thủ công trùng với cơ chế Boot đang tự tạo, vì có thể xử lý forwarded headers hai lần.
+Boot 4.x also provides `web-server` where supported by the web server. **Never copy Boot 3.x property keys into Boot 4.x without verifying the version.** Regardless of choice, never manually register a duplicate filter alongside Boot's auto-configured mechanism, or forwarded headers get processed twice.
 
-Ví dụ trong **Spring MVC/Servlet** có reverse proxy kết thúc TLS: `request.getScheme()`, `request.isSecure()`, redirect URL và các `HeaderWriter` của Spring Security phải nhìn thấy scheme công khai `https` sau khi request được xử lý đúng. **Spring WebFlux** cần kiểm tra tương ứng qua `ServerWebExchange.getRequest().getURI()` và thông tin request sau khi `ForwardedHeaderTransformer` áp dụng.
+For example, in **Spring MVC/Servlet** behind a TLS-terminating reverse proxy: `request.getScheme()`, `request.isSecure()`, redirect URLs, and Spring Security `HeaderWriter`s must observe the public `https` scheme once handled properly. In **Spring WebFlux**, verify analogously via `ServerWebExchange.getRequest().getURI()` and request metadata after `ForwardedHeaderTransformer` runs.
 
-> **Chú ý:** đặt `server.forward-headers-strategy=framework` hoặc cấu hình tương ứng trong Boot 4 **không biến một proxy chưa đáng tin thành proxy an toàn**. Việc loại bỏ/ghi đè header giả mạo phải được bảo đảm ở ingress và quyền truy cập mạng.
+> **Note:** Setting `server.forward-headers-strategy=framework` or its Boot 4 equivalent **does not turn an untrusted proxy into a safe one**. Stripping/overwriting spoofed headers must be enforced at ingress and network access controls.
 
-### 3.3. Ví dụ proxy một tầng ở biên công khai
+### 3.3. Single-Tier Public Edge Proxy Example
 
-Đoạn NGINX dưới đây chỉ minh họa proxy **nhận kết nối trực tiếp từ client tại HTTPS**, không nằm sau CDN khác:
+The NGINX snippet below illustrates only a proxy **receiving HTTPS connections directly from clients**, not sitting behind another CDN:
 
 ```nginx
 location / {
@@ -137,52 +137,52 @@ location / {
 }
 ```
 
-`$remote_addr` khi này là IP peer kết nối vào proxy; ghi đè `X-Forwarded-For` giúp tránh tin giá trị client tự gửi. Khi **CDN đứng phía trước NGINX**, `$remote_addr` sẽ là IP của CDN. Lúc đó phải cấu hình NGINX nhận diện IP client từ **dải IP CDN được tin cậy** và header phù hợp, rồi mới chuyển tiếp; không sao chép cấu hình trên như thể luôn thu được client IP thực. Các chỉ thị này cũng chưa thay thế cấu hình TLS, upstream, timeout hay giới hạn mạng cần có ở deployment thực.
+Here `$remote_addr` is the peer IP connecting to the proxy; overwriting `X-Forwarded-For` prevents trusting client-injected values. When a **CDN sits in front of NGINX**, `$remote_addr` becomes the CDN's IP. In that topology, configure NGINX to extract the client IP from **trusted CDN IP ranges** and the appropriate header before forwarding; do not copy the snippet above assuming it always yields the real client IP. These directives also do not replace TLS, upstream, timeout, or network-limit configs needed in production.
 
-## 4. HSTS, HTTPS và cookie khi TLS được kết thúc ở proxy
+## 4. HSTS, HTTPS, and Cookies When TLS Terminates at a Proxy
 
-### 4.1. HSTS có hiệu lực ở phía trình duyệt
+### 4.1. HSTS Takes Effect in the Browser
 
-Ví dụ policy HSTS:
+Example HSTS policy:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-Trình duyệt chỉ ghi nhớ HSTS qua **response HTTPS hợp lệ**; gửi header trên HTTP không làm HTTP trở nên an toàn. Nếu edge đã quản lý HSTS cho hostname công khai, ứng dụng có thể không cần viết lại cùng header. Nếu giao cho Spring Security viết HSTS, proxy phải chuyển tiếp response và Spring phải nhận diện đúng HTTPS, bởi HSTS writer mặc định của Spring Security chỉ phát header cho request được xem là secure.
+Browsers remember HSTS only from **valid HTTPS responses**; sending it over HTTP does not make HTTP secure. If the edge already manages HSTS for the public hostname, the app may not need to emit it again. If Spring Security emits HSTS, the proxy must pass responses through and Spring must detect HTTPS accurately, because Spring Security's default HSTS writer emits the header only on requests considered secure.
 
-Không tự thêm `includeSubDomains` hoặc `preload` chỉ vì muốn “bật bảo mật mạnh nhất”. Trước hết phải xác nhận tất cả subdomain liên quan đều cung cấp HTTPS phù hợp, có quyền vận hành chung và có kế hoạch thay đổi lâu dài. Tránh các chính sách HSTS khác nhau cùng xuất hiện ở CDN và ứng dụng.
+Never add `includeSubDomains` or `preload` reflexively just to "turn security up to max". First verify all covered subdomains serve valid HTTPS, share operational control, and have a long-term transition plan. Avoid conflicting HSTS policies emitted simultaneously by CDN and application.
 
-### 4.2. Đối chiếu cookie sau khi đi qua mọi tầng
+### 4.2. Verifying Cookies After Passing Every Layer
 
-Ứng dụng dùng session thường tạo response:
+A session-based app typically responds with:
 
 ```http
 Set-Cookie: JSESSIONID=...; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Giá trị cookie chỉ mang tính minh họa, không bao giờ ghi session ID thật vào log hoặc tài liệu. Khi kiểm tra:
+Cookie values are illustrative only — never write real session IDs into logs or docs. When verifying:
 
-- `Secure`: cookie xác thực chỉ được gửi qua HTTPS; quy tắc tạo cookie phải phản ánh kết nối công khai.
-- `HttpOnly`: script trên trang không đọc được cookie xác thực, nhưng không thay cơ chế CSRF.
-- `SameSite`: lựa chọn phải theo luồng đăng nhập, callback, POST cross-site và yêu cầu sản phẩm; `SameSite=None` đòi hỏi `Secure` trong trình duyệt hiện đại.
-- `Domain`/`Path`: giới hạn nơi trình duyệt gửi cookie. Proxy rewrite prefix từ `/portal` về `/` có thể làm sai phạm vi nếu cookie path không được thiết kế theo URL công khai.
-- Cookie tiền tố `__Host-` cần `Secure`, `Path=/` và không có `Domain`; không thể “sửa cho hoạt động” bằng việc thêm `Domain` tùy ý.
+- `Secure`: authentication cookies travel only over HTTPS; cookie generation must reflect the public connection.
+- `HttpOnly`: page scripts cannot read the auth cookie, though this does not replace CSRF protection.
+- `SameSite`: choice must match login flows, callbacks, cross-site POSTs, and product needs; `SameSite=None` requires `Secure` in modern browsers.
+- `Domain`/`Path`: restricts where browsers send cookies. A proxy rewriting a `/portal` prefix to `/` can break scope if cookie paths aren't designed around public URLs.
+- `__Host-`-prefixed cookies require `Secure`, `Path=/`, and **no `Domain`**; you cannot "fix" them by arbitrarily adding `Domain`.
 
-Không dùng quy tắc edge tự động bỏ `Set-Cookie` trên response login/logout. Đồng thời không coi sự xuất hiện của `Set-Cookie` là điều kiện cache bypass duy nhất: quy tắc CDN có thể được cấu hình bỏ qua mặc định của nhà cung cấp.
+Never configure edge rules that strip `Set-Cookie` on login/logout responses. Also never assume `Set-Cookie` alone guarantees cache bypass: CDN rules can override provider defaults.
 
-### 4.3. CSRF, callback và logout không đi qua cùng một chính sách
+### 4.3. CSRF, Callbacks, and Logout Must Follow Consistent Policy
 
-CDN/proxy cần truyền đúng HTTP method, cookie và các header như `X-CSRF-TOKEN` hoặc `X-XSRF-TOKEN` nếu ứng dụng sử dụng. Các POST thay đổi trạng thái vẫn phải được Spring Security bảo vệ bằng CSRF trong mô hình dựa trên cookie/session. Không nên mở `permitAll` cho `POST /logout` hoặc vô hiệu CSRF chỉ để vượt qua một quy tắc WAF.
+CDNs/proxies must forward HTTP methods, cookies, and headers such as `X-CSRF-TOKEN` or `X-XSRF-TOKEN` intact when used. State-changing POSTs remain protected by Spring Security CSRF in cookie/session architectures. Never `permitAll` `POST /logout` or disable CSRF simply to get past a WAF rule.
 
-Với đăng nhập OAuth2/OIDC, redirect URI công khai và scheme/host sau proxy phải nhất quán với cấu hình của Identity Provider. Callback dùng state/nonce và cookie có chính sách SameSite phù hợp. Nếu có lỗi login loop, cần kiểm tra cả việc giữ cookie, `X-Forwarded-Proto`, redirect URI và path rewriting trước khi sửa cấu hình authentication.
+For OAuth2/OIDC logins, public redirect URIs and scheme/host behind the proxy must match Identity Provider settings. Callbacks use `state`/`nonce` and cookies with matching `SameSite` policies. On login loops, inspect cookie retention, `X-Forwarded-Proto`, redirect URIs, and path rewrites before changing authentication code.
 
-## 5. Phối hợp CORS giữa browser, gateway và Spring Security
+## 5. Coordinating CORS Across Browser, Gateway, and Spring Security
 
-### 5.1. CORS không phải cơ chế phân quyền backend
+### 5.1. CORS Is Not a Backend Authorization Mechanism
 
-Frontend `https://app.example.com` gọi API `https://api.example.com` là **cross-origin**. Trình duyệt có thể gửi preflight trước request thật:
+A frontend at `https://app.example.com` calling `https://api.example.com` is **cross-origin**. Browsers may send a preflight ahead of the actual request:
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -192,7 +192,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Response hợp lệ khi origin được phép có thể là:
+A valid response when the origin is permitted:
 
 ```http
 HTTP/1.1 200 OK
@@ -204,24 +204,24 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Preflight thường **không mang cookie đăng nhập**; nếu gateway/Spring yêu cầu xác thực nó như request dữ liệu thông thường, kết quả có thể là `401`/`403` trước khi browser gửi POST. Spring Security cung cấp tích hợp CORS trước bước xác thực để xử lý tình huống này.
+Preflights typically **carry no login cookie**; if the gateway or Spring tries to authenticate them like regular data requests, the browser gets `401`/`403` before ever sending POST. Spring Security integrates CORS before authentication specifically to handle this.
 
-Khi dùng credential (cookie, Authorization hoặc client certificate), phản hồi không được dùng `Access-Control-Allow-Origin: *` kết hợp `Access-Control-Allow-Credentials: true`. Chỉ cho phép các origin cụ thể; với giá trị origin được chọn động, cần `Vary: Origin`. Nếu cache preflight ở CDN, quy tắc cache key còn phải tính đến **requested method** và **requested headers** khi chính sách thay đổi theo chúng.
+When credentials (cookies, `Authorization`, or client certs) are used, responses must never pair `Access-Control-Allow-Origin: *` with `Access-Control-Allow-Credentials: true`. Allow only explicit origins; when reflecting an approved dynamic origin, emit `Vary: Origin`. If preflights are cached at a CDN, cache keys must also incorporate **requested method** and **requested headers** whenever policies vary by them.
 
-**CORS không thay thế authentication, authorization hay CSRF.** `Origin` không phải bằng chứng định danh người dùng; một HTTP client ngoài browser có thể gửi request không chịu ràng buộc CORS của trình duyệt.
+**CORS does not replace authentication, authorization, or CSRF.** `Origin` is not proof of user identity; non-browser HTTP clients ignore browser CORS constraints completely.
 
-### 5.2. Chọn một tầng sở hữu response CORS
+### 5.2. Choose One Layer to Own CORS Responses
 
-Có hai mô hình thường gặp:
+Two common patterns:
 
-1. **Spring Security sở hữu CORS:** gateway chuyển tiếp `OPTIONS` và các header cần thiết; Spring kiểm tra origin/method/header; proxy không thêm các `Access-Control-Allow-*` mâu thuẫn.
-2. **Gateway sở hữu CORS:** gateway xác thực allowlist và trả lời preflight ngay tại biên; Spring vẫn xác thực/ủy quyền **request thật**. Cần đảm bảo quy tắc gateway bao phủ chính xác mọi path/method/tenant, và không tạo một bộ header CORS thứ hai từ backend.
+1. **Spring Security owns CORS:** gateway forwards `OPTIONS` and required headers; Spring validates origin/method/headers; proxies never inject conflicting `Access-Control-Allow-*` headers.
+2. **Gateway owns CORS:** gateway checks the allowlist and answers preflights at the edge; Spring still authenticates and authorizes **actual requests**. Ensure gateway rules cover every path/method/tenant accurately and backend does not emit a second CORS header set.
 
-Trộn cả hai nguồn bằng cách `add_header Access-Control-Allow-Origin *` tại proxy trong khi ứng dụng trả origin cụ thể có thể khiến browser thấy **hai giá trị `Access-Control-Allow-Origin`** và từ chối response.
+Mixing both — e.g., `add_header Access-Control-Allow-Origin *` on a proxy while the app returns a specific origin — causes browsers to see **two `Access-Control-Allow-Origin` values** and reject the response.
 
-### 5.3. Ví dụ CORS ở Spring Security Servlet
+### 5.3. CORS Example in Spring Security Servlet
 
-Nếu Spring làm chủ chính sách cho `/api/**`, một cấu hình Java DSL cho ứng dụng có sẵn cơ chế xác thực có thể dùng:
+If Spring owns the policy for `/api/**`, a Java DSL setup alongside existing authentication might look like:
 
 ```java
 import java.util.List;
@@ -259,17 +259,17 @@ class ApiCorsSecurityConfig {
                 .requestMatchers("/actuator/health").permitAll()
                 .anyRequest().authenticated());
 
-        // Giữ cơ chế xác thực và CSRF phù hợp với ứng dụng thực tế.
+        // Keep authentication and CSRF mechanisms appropriate for the real application.
         return http.build();
     }
 }
 ```
 
-Với `CorsConfigurationSource` trên, Spring xử lý preflight ở đúng vị trí mà Spring Security hỗ trợ. Trong ứng dụng có nhiều `SecurityFilterChain`, cần xác định source CORS theo chain hoặc dùng `cors.configurationSource(...)` rõ ràng; đừng mặc định Spring sẽ tự chọn giữa nhiều bean.
+With the `CorsConfigurationSource` above, Spring handles preflights at the exact point supported by Spring Security. In apps with multiple `SecurityFilterChain`s, bind CORS sources explicitly per chain or via `cors.configurationSource(...)`; never assume Spring auto-picks cleanly among multiple beans.
 
-### 5.4. Nguyên tắc tương đương trong Reactive/WebFlux
+### 5.4. Reactive/WebFlux Equivalent
 
-Với WebFlux, `ServerHttpSecurity` dùng API Reactive khác Servlet; ví dụ rút gọn:
+In WebFlux, `ServerHttpSecurity` uses Reactive APIs distinct from Servlet; condensed example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -312,67 +312,67 @@ class ReactiveCorsSecurityConfig {
 }
 ```
 
-Ví dụ thể hiện **điểm tích hợp CORS**; authentication, session và CSRF cần được bổ sung theo kiến trúc cụ thể. Với gateway tự xử lý preflight, không nhất thiết phải lặp lại chính sách CORS tại ứng dụng, nhưng phải chứng minh request thường vẫn đi vào filter chain được bảo vệ.
+This illustrates only the **CORS integration point**; add authentication, session, and CSRF per your architecture. If the gateway handles preflights, the app need not duplicate CORS headers, yet you must still prove real requests pass through the protected filter chain.
 
-## 6. Cache của CDN và dữ liệu người dùng
+## 6. CDN Caching and User Data
 
-**Rò dữ liệu qua cache dùng chung** là lỗi nghiêm trọng trong hệ thống có CDN. Ví dụ:
+**Data leakage via shared caches** is a severe defect in CDN-backed systems. Example:
 
-1. Alice đăng nhập và gọi `GET /api/me`.
-2. Origin trả thông tin cá nhân của Alice.
-3. Một quy tắc `cache everything` hoặc cache key thiếu thông tin phân biệt làm CDN lưu response đó dưới `/api/me`.
-4. Bob gọi cùng URL và nhận bản sao của Alice từ edge, có thể không có request nào đi tới Spring Security.
+1. Alice logs in and calls `GET /api/me`.
+2. The origin returns Alice's personal data.
+3. A `cache everything` rule or incomplete cache key makes the CDN store that response under `/api/me`.
+4. Bob requests the same URL and receives Alice's copy from the edge without any request ever reaching Spring Security.
 
-Ở tình huống này, `@PreAuthorize`, `SecurityFilterChain` hoặc session validation phía ứng dụng **không có cơ hội thực thi** trên cache hit. Cần bảo vệ cả chính sách cache tại origin lẫn quy tắc edge.
+Here `@PreAuthorize`, `SecurityFilterChain`, and app-side session validation **never get a chance to run** on a cache hit. Protect both origin cache headers and edge cache rules.
 
-### 6.1. Phân loại response trước khi đặt TTL
+### 6.1. Classifying Responses Before Setting TTLs
 
-| Loại response | Header gợi ý | Cách xử lý ở CDN |
+| Response Type | Suggested Header | CDN Handling |
 |---|---|---|
-| HTML/JSON chứa dữ liệu xác thực, trang tài khoản, `/api/me` | `Cache-Control: no-store` | Bypass; không có shared cache hit cho nội dung riêng tư. |
-| Login, logout, callback OAuth2, token refresh, response có CSRF token | `Cache-Control: no-store` | Không cache; giữ đầy đủ cookie và redirect. |
-| Asset tĩnh có tên chứa content hash (`app.8bc123.js`) | `Cache-Control: public, max-age=31536000, immutable` nếu pipeline thay tên khi cập nhật | Cho phép cache dài, purge/rollout theo phiên bản. |
-| HTML shell của SPA | Thường `no-cache` hoặc TTL ngắn theo cơ chế deploy | Không dùng cache dài khiến người dùng giữ HTML tham chiếu asset đã gỡ. |
-| API công khai thật sự không phụ thuộc cookie/Authorization | Cache theo TTL và cache key được thiết kế | Kiểm tra `Vary`, query, method, host và khả năng có dữ liệu theo tenant. |
+| HTML/JSON with authenticated data, account pages, `/api/me` | `Cache-Control: no-store` | Bypass; zero shared-cache hits for private content. |
+| Login, logout, OAuth2 callbacks, token refresh, CSRF-token responses | `Cache-Control: no-store` | Never cache; preserve full cookies and redirects. |
+| Content-hashed static assets (`app.8bc123.js`) | `Cache-Control: public, max-age=31536000, immutable` when filenames change per build | Long cache allowed; purge/roll out by version. |
+| SPA HTML shell | Typically `no-cache` or short TTL matching deploy mechanics | Avoid long caching that leaves users holding HTML referencing deleted assets. |
+| Truly public APIs independent of cookies/`Authorization` | Cache per designed TTL and cache key | Audit `Vary`, queries, methods, hosts, and any tenant-specific data. |
 
-Phân biệt các directive:
+Distinguish directives carefully:
 
-- `no-store`: yêu cầu cache **không lưu** response (phù hợp dữ liệu nhạy cảm).
-- `private`: chỉ cho phép **private cache** lưu; không phù hợp nếu yêu cầu không để dữ liệu trên browser disk cache.
-- `no-cache`: **vẫn có thể lưu** response, nhưng phải revalidate trước khi dùng lại.
-- `public`/`s-maxage`: có thể cho phép shared cache lưu nội dung mà lẽ ra không được dùng chung; chỉ bật khi đã xác nhận dữ liệu công khai.
+- `no-store`: instructs caches **never to store** the response (suited for sensitive data).
+- `private`: permits only **private caches** to store; unsuitable if policy forbids disk caching in browsers.
+- `no-cache`: **may still store** the response, requiring revalidation before reuse.
+- `public`/`s-maxage`: permits shared caches to store content that must not be shared; enable only after confirming data is public.
 
-Spring Security mặc định ghi các header chống cache cho response ứng dụng, nhưng khi ứng dụng đã ghi `Cache-Control` riêng hoặc gateway/CDN override, cần kiểm tra lại kết quả cuối. **Không thể dựa riêng vào header** nếu CDN có rule buộc cache bất chấp chỉ thị origin. Cũng không mặc định rằng request có `Authorization` hoặc response có `Set-Cookie` luôn khiến mọi CDN tự bypass: hành vi phụ thuộc cấu hình dịch vụ.
+Spring Security writes anti-cache headers by default for app responses, yet whenever the app emits custom `Cache-Control` or a gateway/CDN overrides it, verify the final result. **Never rely on headers alone** if a CDN rule forces caching regardless of origin directives. Also never assume `Authorization` requests or `Set-Cookie` responses cause every CDN to auto-bypass: behavior depends on vendor config.
 
-### 6.2. `Vary` và cache key phải nhất quán
+### 6.2. `Vary` and Cache Keys Must Align
 
-Khi response có `Access-Control-Allow-Origin` thay đổi theo `Origin`:
+When `Access-Control-Allow-Origin` varies by `Origin`:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ```
 
-Điều này báo cho cache rằng response của request `Origin: https://app.example.com` có thể khác response của một origin khác. Với preflight thay đổi theo method và header, có thể dùng:
+This tells caches that a response for `Origin: https://app.example.com` may differ from another origin's. For preflights varying by method and headers, use:
 
 ```http
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Một số CDN có **cache key tùy chỉnh hoặc giới hạn hỗ trợ `Vary`**. Cần cấu hình cache key thực tế phù hợp, không chỉ nhìn thấy `Vary` là cho rằng hệ thống đã an toàn. Với dữ liệu đã xác thực, ưu tiên bypass shared cache hơn là cố cache theo `Cookie` hoặc `Authorization` trừ khi có thiết kế phân vùng rất chặt và đã được đánh giá.
+Some CDNs have **custom cache keys or limited `Vary` support**. Configure actual cache keys appropriately rather than assuming `Vary` alone keeps things safe. For authenticated data, prefer bypassing shared caches altogether over attempting to partition caches by `Cookie` or `Authorization` unless tightly designed and reviewed.
 
-### 6.3. Các nhóm response đặc biệt
+### 6.3. Special Response Groups
 
-- **CSP có nonce sinh theo request:** không cache HTML gắn nonce theo cách để nhiều người dùng nhận lại nonce cũ; kiểm tra chính sách cache và cách tạo nonce.
-- **`Set-Cookie` trên response cacheable:** kiểm tra rõ CDN có cache body, bỏ header hoặc phát lại `Set-Cookie` không; tránh lộ session hoặc gián tiếp tạo session chung.
-- **`Clear-Site-Data` sau logout:** không để CDN cache hoặc phát lại response có header dọn dữ liệu; có thể vô tình xóa storage của người dùng không thực hiện logout.
-- **Response lỗi `401`/`403`/`429`:** cần quyết định rõ TTL và cache key; không cache chung một response chứa thông tin theo user.
+- **CSP with per-request nonces:** never cache nonce-bearing HTML in a way that serves one user's nonce to others; verify cache policies and nonce generation.
+- **`Set-Cookie` on cacheable responses:** check explicitly whether the CDN caches bodies, strips headers, or replays `Set-Cookie`; avoid session leaks or shared sessions.
+- **`Clear-Site-Data` after logout:** never let a CDN cache or replay a response carrying storage-clearing headers, or unrelated users' storage could be wiped.
+- **Error responses `401`/`403`/`429`:** define explicit TTLs and cache keys; never shared-cache responses carrying user-specific details.
 
-## 7. Header bảo mật: thống nhất giá trị nhìn thấy ở browser
+## 7. Security Headers: Standardize What the Browser Sees
 
-### 7.1. Không kiểm tra chỉ tại origin
+### 7.1. Never Check Only at the Origin
 
-Ví dụ ứng dụng phát:
+Suppose the app emits:
 
 ```http
 Content-Security-Policy: default-src 'self'; object-src 'none'; frame-ancestors 'none'
@@ -380,29 +380,29 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-CDN có thể xóa CSP, thay `frame-ancestors` hoặc thêm CSP thứ hai. Với **nhiều CSP header**, trình duyệt thực thi các policy cùng lúc; thêm policy chặt hơn có thể khiến script, style hoặc iframe hợp lệ bị chặn. Không giả định policy cuối sẽ “ghi đè” policy trước như biến cấu hình thông thường.
+A CDN might strip CSP, change `frame-ancestors`, or append a second CSP. With **multiple CSP headers**, browsers enforce all policies concurrently; an extra stricter policy can break legitimate scripts, styles, or iframes. Never assume the last policy "overwrites" earlier ones like an ordinary config variable.
 
-Nên chọn một nơi phát **CSP cho HTML động** vì ứng dụng biết script, nonce, hash và frame integration cần thiết. Edge có thể phụ trách header ổn định toàn hệ thống nếu đã có hợp đồng rõ ràng. `X-Frame-Options` cần thống nhất với `frame-ancestors`: ví dụ `DENY` có thể chặn nhu cầu embed trong hệ thống cũ, còn CSP cho phép cụ thể, gây khác biệt theo browser.
+Pick one place to emit **CSP for dynamic HTML**, since the app knows the required scripts, nonces, hashes, and frame integrations. The edge may manage system-wide static headers under a clear contract. `X-Frame-Options` must align with `frame-ancestors`: for example, `DENY` blocks legacy embedding even when CSP specifically allows it, causing cross-browser discrepancies.
 
-### 7.2. Phân biệt header theo loại tài nguyên
+### 7.2. Distinguishing Headers by Resource Type
 
-| Header | Thường đặt ở đâu? | Lưu ý khi có CDN/gateway |
+| Header | Typical Placement | CDN/Gateway Considerations |
 |---|---|---|
-| `Strict-Transport-Security` | Tầng phát response HTTPS công khai | Bảo đảm không có giá trị mâu thuẫn giữa edge và app; đánh giá subdomain. |
-| `Content-Security-Policy` | Ứng dụng web phát HTML | Cân nhắc nonce/hash, iframe, CDN domain; tránh policy thứ hai vô tình làm chặt hơn. |
-| `X-Content-Type-Options` | Ứng dụng hoặc edge | `nosniff` cần kèm `Content-Type` đúng, nhất là JavaScript/CSS. |
-| `X-Frame-Options` / CSP `frame-ancestors` | Ứng dụng sở hữu chính sách embed | Không tự mở cho mọi domain; kiểm tra logic tương thích. |
-| `Referrer-Policy` | Ứng dụng hoặc edge | Đồng nhất với yêu cầu điều hướng và dữ liệu URL. |
-| `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`, `Cross-Origin-Resource-Policy` | Ứng dụng hiểu quan hệ tài nguyên | Có thể ảnh hưởng popup, iframe, OAuth và CDN assets; thử toàn bộ luồng. |
-| `Permissions-Policy` | Ứng dụng/web platform | Kiểm tra camera, microphone, geolocation, iframe được cấp quyền có chủ đích. |
+| `Strict-Transport-Security` | Layer emitting public HTTPS responses | Ensure no conflicting values between edge and app; evaluate subdomains. |
+| `Content-Security-Policy` | Web app serving HTML | Account for nonces/hashes, iframes, CDN domains; avoid accidental second tightening policy. |
+| `X-Content-Type-Options` | App or edge | `nosniff` needs accurate `Content-Type`, especially for JS/CSS. |
+| `X-Frame-Options` / CSP `frame-ancestors` | App owning embedding policy | Never open to all domains; verify compatibility logic. |
+| `Referrer-Policy` | App or edge | Align with navigation requirements and URL sensitivity. |
+| `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`, `Cross-Origin-Resource-Policy` | App understanding resource relationships | Can affect popups, iframes, OAuth, and CDN assets; test full flows. |
+| `Permissions-Policy` | App/web platform | Verify camera, microphone, geolocation, and iframe permissions are intentional. |
 
-**Kiểm chứng đúng:** so sánh header tại origin (kiểm thử trong mạng nội bộ) với header **trên URL công khai** khi đi qua CDN và gateway. Header browser nhìn thấy mới là dữ liệu quyết định các chính sách phía browser.
+**Proper verification:** compare origin headers (tested on the internal network) against headers **on public URLs** after CDN and gateway traversal. Headers observed by the browser are what govern browser-side policies.
 
-## 8. WAF, gateway routing và `StrictHttpFirewall`
+## 8. WAF, Gateway Routing, and `StrictHttpFirewall`
 
-### 8.1. Không nhất quán decode/normalize URL
+### 8.1. Inconsistent URL Decoding and Normalization
 
-Một URL có thể thay đổi khi đi qua các tầng:
+A URL can mutate across layers:
 
 ```text
 /api/admin%2Fusers
@@ -411,108 +411,108 @@ Một URL có thể thay đổi khi đi qua các tầng:
 /api/%2e%2e/admin
 ```
 
-CDN có thể decode `%2F`, proxy chuẩn hóa `//`, gateway rewrite path prefix, Spring Servlet container diễn giải `servletPath` khác với chuỗi mà WAF đã kiểm tra. Nếu **tầng kiểm tra quyền** và **tầng xử lý request** không nhìn thấy cùng một tài nguyên, có nguy cơ bypass rule theo path.
+A CDN might decode `%2F`, a proxy might collapse `//`, a gateway might rewrite prefixes, and the Spring Servlet container might derive a `servletPath` differing from what the WAF inspected. Whenever the **authorization layer** and **request-handling layer** see different paths, path-based rule bypasses arise.
 
-Spring Security Servlet sử dụng `HttpFirewall` để kiểm tra request vào `FilterChainProxy`. `StrictHttpFirewall` mặc định từ chối nhiều kiểu URL không bình thường như encoded slash, semicolon hoặc path không chuẩn hóa. Khi nhận `RequestRejectedException`, điều tra request thô và từng lần rewrite trước khi nới lỏng firewall. Đừng chọn `setAllowUrlEncodedSlash(true)` hoặc cho phép dấu chấm phẩy chỉ để “hết lỗi 400” mà chưa chứng minh tất cả tầng hiểu URL giống nhau.
+Spring Security Servlet uses `HttpFirewall` to inspect requests entering `FilterChainProxy`. `StrictHttpFirewall` rejects anomalous URLs by default, such as encoded slashes, semicolons, or unnormalized paths. When encountering `RequestRejectedException`, inspect the raw request and every rewrite before loosening the firewall. Never enable `setAllowUrlEncodedSlash(true)` or semicolons just to "stop 400s" without proving every layer interprets URLs identically.
 
-**Nguyên tắc triển khai:**
+**Implementation principles:**
 
-- Định nghĩa một đường dẫn công khai và phép rewrite chính xác tới backend; trong mọi log truy vết, giữ thông tin path **công khai** và path **sau rewrite** theo định dạng an toàn.
-- Không để edge cho phép `/admin` theo biểu thức khác biệt với matcher ở Spring.
-- Kiểm tra HTTP method đầu vào: WAF, gateway và `StrictHttpFirewall` phải thống nhất `GET/POST/PATCH/DELETE/OPTIONS` cần thiết.
-- Nếu route có yêu cầu đặc biệt như matrix variable hoặc encoded path, thiết kế API để loại bỏ sự mơ hồ trước khi cân nhắc tùy chỉnh firewall.
-- Duy trì kiểm tra quyền tại tầng service/method cho tài nguyên nhạy cảm, kể cả khi gateway đã xác thực.
+- Define one canonical public path and exact backend rewrite; in trace logs, record both **public** and **post-rewrite** paths in a safe format.
+- Never let the edge match `/admin` with a different expression than Spring's matcher.
+- Check incoming HTTP methods: WAF, gateway, and `StrictHttpFirewall` must agree on required `GET/POST/PATCH/DELETE/OPTIONS`.
+- If a route needs special features like matrix variables or encoded paths, redesign the API to eliminate ambiguity before considering firewall customization.
+- Keep service/method-level authorization active for sensitive resources even when the gateway pre-authenticates.
 
-### 8.2. Rate limit và IP thực
+### 8.2. Rate Limiting and Real Client IPs
 
-Edge có thể giới hạn lưu lượng theo IP, gateway giới hạn theo API key, ứng dụng giới hạn theo tài khoản hoặc thao tác nghiệp vụ. Đây là **ba khóa khác nhau**; chúng không loại trừ nhau.
+The edge may rate-limit by IP, the gateway by API key, and the app by account or business operation. These are **three distinct keys** and are not mutually exclusive.
 
-Ví dụ nếu Spring dùng `X-Forwarded-For` giả mạo để tính rate limit, kẻ tấn công có thể đổi header liên tục để tránh giới hạn. Chỉ dùng client IP sau khi proxy tin cậy đã chuẩn hóa và mạng đã khóa truy cập trực tiếp origin. Trong log, ghi nhận quyết định chặn của từng tầng cùng mã response (thường `429`) và request ID; không mặc định mọi `403` đều do Spring Security.
+For instance, if Spring reads spoofed `X-Forwarded-For` values for rate limiting, attackers can rotate the header to evade limits. Use client IPs only after trusted proxies normalize them and direct origin access is blocked at the network level. In logs, record each layer's block decision alongside response status (typically `429`) and request ID; never assume every `403` came from Spring Security.
 
-### 8.3. Các giao thức sử dụng HTTP upgrade
+### 8.3. Protocols Using HTTP Upgrades
 
-Nếu hệ thống có **WebSocket/STOMP**, gateway phải hỗ trợ `Upgrade` và chuyển tiếp những header/cookie cần cho handshake; chính sách `Origin` của WebSocket và xác thực STOMP cần được xem xét riêng, không dựa vào CORS browser như cơ chế bảo vệ đầy đủ. Với SSE/streaming, timeout/response buffering ở proxy có thể ảnh hưởng kết nối dài và trạng thái session. Cần kiểm thử lưu lượng đặc thù này qua đúng tuyến công khai.
+For **WebSocket/STOMP**, the gateway must support `Upgrade` and forward handshake headers/cookies; WebSocket `Origin` policies and STOMP authentication require separate verification rather than treating browser CORS as sufficient protection. For SSE/streaming, proxy timeouts and response buffering can disrupt long-lived connections and session state. Test these specialized flows over the real public path.
 
-## 9. Phiên đăng nhập trong kiến trúc nhiều instance
+## 9. Login Sessions in Multi-Instance Architectures
 
-Ngay cả khi tất cả header đều đúng, hệ thống vẫn có thể lỗi khi load balancer chuyển request giữa các node:
+Even when all headers are right, load balancers shifting requests across nodes can still break flows:
 
 ```mermaid
 flowchart TB
     B["Browser + JSESSIONID"] --> L["Gateway / Load balancer"]
     L --> A["Spring instance A"]
     L --> C["Spring instance B"]
-    A <--> D["Session store chia sẻ (nếu dùng)"]
+    A <--> D["Shared session store (if used)"]
     C <--> D
 ```
 
-Nếu dùng HTTP session lưu **trong bộ nhớ của từng instance**, request tiếp theo tới instance khác có thể không tìm thấy phiên. Có thể sử dụng sticky session trong phạm vi phù hợp, hoặc Spring Session và kho lưu session dùng chung nếu cần khả năng failover và scale ngang. Thiết kế session phải thống nhất với cơ chế revoke/logout, rotation session ID khi login và chính sách cookie trên hostname công khai.
+If HTTP sessions live **in-memory per instance**, the next request landing on another node loses the session. Use sticky sessions where appropriate, or Spring Session with a shared session store when failover and horizontal scaling are needed. Session design must align with revocation/logout, login session ID rotation, and cookie policies on public hostnames.
 
-Khi backend dùng JWT stateless, chuyển node ít phụ thuộc session store hơn, nhưng vẫn cần phân biệt access token, refresh token, TTL và cách thu hồi. Gateway xác minh chữ ký JWT không thay thế kiểm tra quyền dữ liệu ở service. Không để shared cache ghi lại response của một tài khoản chỉ vì endpoint được bảo vệ bởi Bearer token.
+With stateless JWTs, node hops depend less on session stores, yet you must still manage access tokens, refresh tokens, TTLs, and revocation. Gateway JWT signature verification does not replace service-level data authorization. Never let shared caches store one account's response simply because the endpoint uses Bearer tokens.
 
-Đối với CSRF token, cần đảm bảo token gắn với phiên hoặc cookie tương ứng, được chuyển nguyên vẹn qua proxy; những lỗi như mất `X-CSRF-TOKEN` hoặc client nhận token từ session node A rồi gửi tới node B có thể dẫn tới `403` khó chẩn đoán.
+For CSRF tokens, ensure tokens stay bound to their corresponding session or cookie and pass intact through proxies; dropped `X-CSRF-TOKEN` headers or clients getting a token from node A and posting to node B produce hard-to-diagnose `403`s.
 
-## 10. Quan sát và chẩn đoán theo từng tầng
+## 10. Layer-by-Layer Observability and Diagnostics
 
-### 10.1. Bộ dữ liệu cần có trong log
+### 10.1. Core Fields Needed in Logs
 
-Mỗi tầng nên dùng một định danh xuyên suốt như `traceparent` (W3C Trace Context) hoặc request ID nội bộ có kiểm soát, đồng thời ghi:
+Every layer should propagate a unified identifier such as `traceparent` (W3C Trace Context) or a controlled internal request ID, recording:
 
-| Nhóm dữ liệu | Ví dụ | Mục đích |
+| Data Group | Examples | Purpose |
 |---|---|---|
-| Request | timestamp, method, public host, public path, normalized/rewritten route | Tìm request có đi đúng route không. |
-| Quyết định tầng | `layer=edge`, `layer=gateway`, `layer=app` và `decision=allow/deny/cache` | Biết ai thực sự trả response. |
-| Kết quả | status, latency, upstream status, cache status, retry count | Phân biệt WAF `403`, auth `401`, CSRF `403`, upstream `502`. |
-| Header chính sách | policy version/ID, CORS origin **đã chuẩn hóa**, CSP report ID, cache policy ID | Tìm version thay đổi gây regression. |
-| Xác thực an toàn | auth scheme, authenticated yes/no, principal ID đã hạn chế hoặc băm nếu cần | Kết nối lỗi với phiên mà không lộ bí mật. |
-| Tương quan | trace ID, edge request ID, gateway request ID, app request ID | Truy vết qua nhiều hệ thống. |
+| Request | timestamp, method, public host, public path, normalized/rewritten route | Confirm requests hit intended routes. |
+| Layer decision | `layer=edge`, `layer=gateway`, `layer=app` and `decision=allow/deny/cache` | Know which layer actually emitted the response. |
+| Outcome | status, latency, upstream status, cache status, retry count | Separate WAF `403`, auth `401`, CSRF `403`, and upstream `502`. |
+| Policy headers | policy version/ID, **normalized** CORS origin, CSP report ID, cache policy ID | Catch policy version changes causing regressions. |
+| Safe auth metadata | auth scheme, authenticated yes/no, bounded/hashed principal ID if needed | Tie failures to sessions without leaking secrets. |
+| Correlation | trace ID, edge request ID, gateway request ID, app request ID | Trace across distributed tiers. |
 
-Không ghi trực tiếp `Authorization`, `Cookie`, `Set-Cookie`, CSRF token, raw session ID, access token, refresh token hoặc nội dung nhạy cảm. Nếu cần điều tra CORS, lưu host/origin đã kiểm soát và loại bỏ query/userinfo không cần thiết.
+Never log raw `Authorization`, `Cookie`, `Set-Cookie`, CSRF tokens, raw session IDs, access tokens, refresh tokens, or sensitive payloads. When investigating CORS, log controlled hosts/origins and strip unneeded queries/userinfo.
 
-Các metric hữu ích gồm: tỷ lệ preflight thành công/thất bại theo origin và method; `401/403/429` theo tầng; `RequestRejectedException` theo nhóm nguyên nhân; cache HIT cho path động cần bypass; HTTPS redirect loop; tỷ lệ login thành công; lỗi CSRF; báo cáo CSP; và số response không có HSTS trên hostname được chính sách yêu cầu.
+Useful metrics include: preflight pass/fail rates by origin and method; `401/403/429` by layer; `RequestRejectedException` by reason category; cache HITs on dynamic bypass paths; HTTPS redirect loops; login success rates; CSRF errors; CSP reports; and responses missing HSTS on policy-covered hostnames.
 
-### 10.2. Bảng chẩn đoán nhanh
+### 10.2. Quick Diagnostics Table
 
-| Triệu chứng | Nghi ngờ đầu tiên | Cách xác minh |
+| Symptom | First Suspect | How to Verify |
 |---|---|---|
-| Browser báo CORS, `OPTIONS` trả `401/403` | Gateway yêu cầu auth trước preflight hoặc Spring CORS sai vị trí | So sánh response OPTIONS ở edge và app; kiểm tra `Access-Control-Request-*`. |
-| Browser báo “multiple values” cho CORS | Proxy và Spring cùng thêm `Access-Control-Allow-Origin` | Xem toàn bộ header response thực, xác định tầng chèn trùng. |
-| Login redirect sang HTTP hoặc host nội bộ | Sai `X-Forwarded-Proto/Host`, Boot chưa bật xử lý forwarded | Kiểm tra location, scheme/host tại Spring và bản ghi ở ingress. |
-| Login loop, session biến mất | Cookie `Secure`/`SameSite`/`Domain`/`Path`, cookie bị proxy bỏ, session node khác | Kiểm tra cookie browser và session store/load balancer. |
-| Người B thấy dữ liệu người A | CDN cache dữ liệu cá nhân | Đối chiếu `Age`, `Via`, `X-Cache` hoặc header cache của nhà cung cấp; audit cache key và bypass. |
-| CSP hoạt động tại origin nhưng fail trên public URL | Edge ghi đè/thêm CSP, nonce bị cache | So sánh CSP origin/edge và kiểm tra nonce/response cache. |
-| Request hợp lệ bị `400` trước controller | WAF, gateway rewrite hoặc `StrictHttpFirewall` | Trace đến tầng cuối đã nhận request; kiểm tra path thô và path sau rewrite. |
-| `403` chỉ xảy ra sau thêm proxy | CSRF token/cookie/header bị mất, origin/host thay đổi | Đối chiếu request headers và thông tin CSRF ở Spring, không tắt CSRF. |
-| HSTS chỉ thiếu ở production | TLS termination và forwarded config không đúng, edge bỏ header | Kiểm tra response HTTPS công khai và trạng thái secure của backend. |
-| `429` xảy ra cho nhiều user sau cùng một IP | Gateway nhìn CDN IP thay client IP | Kiểm tra chuỗi proxy tin cậy và khóa rate limit được sử dụng. |
+| Browser reports CORS, `OPTIONS` returns `401/403` | Gateway requires auth before preflight or Spring CORS misplaced | Compare `OPTIONS` responses at edge and app; check `Access-Control-Request-*`. |
+| Browser reports "multiple values" for CORS | Both proxy and Spring add `Access-Control-Allow-Origin` | Inspect full actual response headers to find the duplicate injector. |
+| Login redirects to HTTP or internal host | Wrong `X-Forwarded-Proto/Host`, Boot forwarding disabled | Check `Location`, scheme/host inside Spring, and ingress records. |
+| Login loop, disappearing sessions | Cookie `Secure`/`SameSite`/`Domain`/`Path`, stripped by proxy, wrong node | Check browser cookies and session store/load balancer. |
+| User B sees User A's data | CDN caching personal data | Inspect `Age`, `Via`, `X-Cache` or vendor cache headers; audit cache keys and bypass rules. |
+| CSP works at origin yet fails on public URL | Edge overwrites/adds CSP, or nonce cached | Compare origin vs edge CSP and inspect nonce/response caching. |
+| Valid request gets `400` before controller | WAF, gateway rewrite, or `StrictHttpFirewall` | Trace to the last layer receiving the request; compare raw vs rewritten paths. |
+| `403` occurs only after adding a proxy | CSRF token/cookie/header stripped, or origin/host changed | Compare incoming headers and Spring CSRF state; never disable CSRF. |
+| HSTS missing only in production | Wrong TLS termination/forwarded config, or edge strips header | Check public HTTPS responses and backend secure state. |
+| `429` hits multiple users behind one IP | Gateway sees CDN IP instead of client IP | Audit trusted proxy chain and rate-limit key. |
 
-### 10.3. Tránh suy diễn từ status code
+### 10.3. Avoid Guessing from Status Codes Alone
 
-Cùng mã `403` có thể được tạo bởi WAF, gateway authentication, Spring Security authorization, CSRF filter hoặc yêu cầu firewall bị chuyển đổi thành response tùy cấu hình. `401` có thể đến từ IdP hoặc backend; `502` có thể do proxy không kết nối được upstream. Để phân biệt, cần kết hợp **request ID, log từng tầng, response headers và đường đi thực**, thay vì đổi code Spring ngay khi thấy `403`.
+The same `403` can come from a WAF, gateway auth, Spring Security authorization, the CSRF filter, or a customized firewall handler. `401` can come from an IdP or backend; `502` can mean the proxy failed to reach upstream. Combine **request IDs, per-layer logs, response headers, and real path tracing** before touching Spring code on a `403`.
 
-## 11. Kiểm thử xuyên tầng và smoke test sau triển khai
+## 11. Cross-Layer and Post-Deployment Smoke Testing
 
-### 11.1. Kiểm tra URL công khai trước
+### 11.1. Check Public URLs First
 
-Chạy các lệnh dưới đây trong môi trường kiểm thử có domain ví dụ được thay bằng hostname thực. `curl` cho thấy response/redirect; kiểm chứng tính năng trình duyệt như CSP, HSTS, CORS enforcement cần chạy trên browser thật.
+Run these commands in a test environment substituting real hostnames for example domains. `curl` reveals headers/redirects; browser-enforced behaviors like CSP, HSTS, and CORS still require real browser testing.
 
 ```bash
-# Xem header của trang công khai qua CDN/proxy/gateway
+# Inspect headers of a public page through CDN/proxy/gateway
 curl -sS -D - -o /dev/null https://app.example.com/login
 
-# Xem một redirect, tránh tự động đi theo để biết scheme/host đích
+# Inspect a redirect without auto-following to see the target scheme/host
 curl -sS -D - -o /dev/null --max-redirs 0 https://app.example.com/protected
 
-# Mô phỏng preflight CORS
+# Simulate CORS preflight
 curl -sS -i -X OPTIONS https://api.example.com/api/orders \
   -H 'Origin: https://app.example.com' \
   -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: content-type,x-csrf-token'
 ```
 
-Đối chiếu `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options`, `Cache-Control`, `Location`, `Access-Control-Allow-Origin` và `Vary`. Với `HEAD`, lưu ý một số ứng dụng/edge xử lý khác `GET`; lệnh trên dùng `GET` và bỏ body để quan sát response thật.
+Verify `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options`, `Cache-Control`, `Location`, `Access-Control-Allow-Origin`, and `Vary`. For `HEAD`, note that some apps/edges handle it differently from `GET`; the commands above use `GET` while discarding the body to observe real responses.
 
-### 11.2. Kiểm thử CORS với origin không được phép
+### 11.2. Testing CORS with a Disallowed Origin
 
 ```bash
 curl -sS -i -X OPTIONS https://api.example.com/api/orders \
@@ -521,79 +521,79 @@ curl -sS -i -X OPTIONS https://api.example.com/api/orders \
   -H 'Access-Control-Request-Headers: content-type,x-csrf-token'
 ```
 
-Kỳ vọng: **không có CORS policy cho phép `https://evil.example` đọc API**. Status cụ thể có thể là `403`, `200` hoặc `204` tùy hệ thống, vì điều cốt lõi là browser không nhận được một bộ header cho phép origin không được duyệt. Đồng thời request thật vào endpoint đã xác thực vẫn phải kiểm tra credentials và quyền ở server.
+Expectation: **no CORS policy permits `https://evil.example` to read the API**. The status code may be `403`, `200`, or `204` depending on the system — what matters is that browsers never receive headers authorizing the unapproved origin. Meanwhile, actual requests to authenticated endpoints must still verify credentials and permissions server-side.
 
-### 11.3. Kiểm thử cache với hai người dùng
+### 11.3. Two-User Cache Testing
 
-Trong một môi trường thử nghiệm cô lập:
+In an isolated test environment:
 
-1. Tạo tài khoản A và B với hai bản ghi `/api/me` khác nhau; dùng hai browser profile hoặc session độc lập.
-2. Gọi GET dữ liệu riêng của A; ghi lại response và cache status ở edge.
-3. Gọi đúng URL bằng phiên B; B chỉ nhận dữ liệu của B, tuyệt đối không nhận dữ liệu A; lặp lại khi cache đã ấm.
-4. Đảm bảo endpoint cá nhân có `Cache-Control: no-store` trên public URL và rule CDN thực sự bypass.
-5. Ghi lại kết quả cả khi `Authorization` hoặc cookie có/không có, và trường hợp response `401/403`.
+1. Create accounts A and B with distinct `/api/me` records using two separate browser profiles or sessions.
+2. `GET` A's private data and record the response and edge cache status.
+3. Request the exact same URL with B's session; B must receive only B's data and never A's — repeat once caches are warm.
+4. Confirm personal endpoints return `Cache-Control: no-store` on public URLs and CDN rules actually bypass.
+5. Verify outcomes both with and without `Authorization`/cookies, as well as `401/403` responses.
 
-Không đưa token thật vào shell history hoặc log của CI. Nên sử dụng môi trường kiểm thử và dữ liệu giả.
+Never put real tokens into shell history or CI logs. Use test environments and synthetic data.
 
-### 11.4. Ma trận kiểm tra trước khi chuyển traffic
+### 11.4. Pre-Traffic-Shift Verification Matrix
 
-| Kịch bản | Kỳ vọng quan sát được |
+| Scenario | Observable Expectation |
 |---|---|
-| HTTP sang HTTPS | Redirect không trỏ host nội bộ, không lặp và không tạo mixed content. |
-| HSTS public HTTPS | Một chính sách thống nhất trên host cần bảo vệ; quyết định includeSubDomains có phê duyệt. |
-| `POST /logout` có CSRF hợp lệ | Session bị hủy, cookie/redirect phù hợp, response không bị cache. |
-| `POST /logout` thiếu CSRF | Bị từ chối theo chính sách, không vì gateway mà vượt qua xác thực. |
-| Preflight từ origin được phép và không được phép | Chỉ origin cho phép nhận CORS headers thích hợp; không có header trùng. |
-| Đường dẫn mã hóa bất thường | WAF/gateway/firewall xử lý nhất quán; không bypass quyền. |
-| Bản ghi cá nhân và static asset | Nội dung cá nhân bypass cache; asset có hash được cache đúng TTL. |
-| OAuth2 redirect/callback | External URL, cookie, state/nonce, session cùng hoạt động qua proxy. |
-| Nhiều instance | Session hoặc token hoạt động đúng qua load balancing, logout vô hiệu hóa phiên cần thiết. |
-| Reactivity/WebSocket/SSE | Header, origin, timeout và upgrade/streaming qua proxy hoạt động đúng nếu ứng dụng dùng các giao thức này. |
+| HTTP to HTTPS | Redirect never targets an internal host, never loops, and creates no mixed content. |
+| Public HTTPS HSTS | One consistent policy across protected hostnames; `includeSubDomains` explicitly approved. |
+| `POST /logout` with valid CSRF | Session invalidated, cookies/redirects valid, response uncached. |
+| `POST /logout` missing CSRF | Rejected per policy; gateway never bypasses validation. |
+| Preflights from allowed and disallowed origins | Only approved origins receive matching CORS headers; zero duplicate headers. |
+| Anomalously encoded paths | WAF/gateway/firewall act consistently; zero permission bypasses. |
+| Personal records vs static assets | Private content bypasses cache; hashed assets cache per TTL. |
+| OAuth2 redirects/callbacks | External URLs, cookies, `state`/`nonce`, and sessions work cleanly through proxies. |
+| Multiple instances | Sessions or tokens work across load balancing; logout invalidates required sessions. |
+| Reactive/WebSocket/SSE | Headers, origins, timeouts, and upgrades/streaming work through proxies when used. |
 
-## 12. Quy trình thay đổi và rollback chính sách vận hành
+## 12. Operational Policy Change and Rollback Workflow
 
-Một thay đổi ở CDN hoặc gateway có thể ảnh hưởng toàn bộ ứng dụng mà không cần phát hành artifact Spring. Vì thế nên quản lý **policy như một phần của cấu hình hệ thống**:
+A CDN or gateway edit can impact the entire application without releasing a Spring artifact. Manage **policies as part of system configuration**:
 
-1. **Ghi rõ mục tiêu:** ví dụ thêm CDN cache cho asset tĩnh, cho phép origin SPA mới hoặc điều chỉnh HSTS. Xác định endpoint và hostname bị tác động.
-2. **Cập nhật ma trận ownership:** chủ sở hữu policy, nơi lưu cấu hình, phiên bản triển khai, bộ test và người chịu trách nhiệm rollback.
-3. **Thử nghiệm trên đường đi thật:** kiểm tra public URL qua TLS/CDN/gateway; không chỉ chạy unit test với MockMvc/WebTestClient vì chúng không mô phỏng hạ tầng ngoài ứng dụng.
-4. **Triển khai theo giai đoạn:** một hostname hoặc nhóm traffic nếu hạ tầng cho phép; theo dõi `403/429`, preflight, cache hit, CSP report và login success.
-5. **Rollback đúng tầng:** nếu thêm `Access-Control-Allow-Origin` ở edge gây trùng, rollback edge rule thay vì tắt CORS hoặc CSRF trong Spring. Với HSTS đã được browser ghi nhớ, rollback header không lập tức xóa policy khỏi browser; thiết kế chuyển đổi phải tính đến thời gian `max-age`.
-6. **Lưu bằng chứng:** request/response mẫu đã lược bỏ bí mật, trace ID, policy version và kết quả kiểm thử hai người dùng.
+1. **State the goal clearly:** e.g., adding CDN caching for static assets, permitting a new SPA origin, or tuning HSTS. Identify affected endpoints and hostnames.
+2. **Update the ownership matrix:** policy owner, config storage location, deployment revision, test suite, and rollback owner.
+3. **Test on the real path:** hit public URLs through TLS/CDN/gateway; never rely solely on `MockMvc`/`WebTestClient` unit tests since they exclude external infrastructure.
+4. **Roll out in stages:** per hostname or traffic slice where supported; watch `403/429`, preflights, cache hits, CSP reports, and login success.
+5. **Roll back at the right layer:** if an edge `Access-Control-Allow-Origin` rule caused duplicates, roll back the edge rule rather than disabling CORS or CSRF in Spring. For browser-cached HSTS, rolling back the header does not immediately clear browser memory; plan transitions around `max-age`.
+6. **Archive evidence:** scrubbed sample requests/responses, trace IDs, policy versions, and two-user test results.
 
-Đừng đánh đồng `Cache-Control: no-store` trong source code với việc CDN chắc chắn không lưu: cần quan sát **hành vi thực** trên public URL. Cũng không coi một `200` ở preflight là bằng chứng request thật đã vượt qua authorization một cách hợp lệ.
+Never equate `Cache-Control: no-store` in source code with a guarantee that the CDN won't cache: observe **actual behavior** on public URLs. Likewise, never treat a `200` on preflight as proof that actual requests passed authorization properly.
 
-## 13. Bài tập tình huống tổng hợp
+## 13. Comprehensive Case Study Exercise
 
-**Bối cảnh:** một đội triển khai Spring Boot sau CDN và gateway. Frontend ở `https://portal.example.com`, API ở `https://api.example.com`; Spring Security bảo vệ API bằng session cookie và CSRF. Sau khi bật cache HTML, route rewrite và chuyển TLS termination sang gateway, hệ thống xuất hiện đồng thời:
+**Context:** A team deploys Spring Boot behind a CDN and gateway. Frontend is at `https://portal.example.com`, API at `https://api.example.com`; Spring Security protects the API with session cookies and CSRF. After enabling HTML caching, route rewrites, and moving TLS termination to the gateway, five issues appear simultaneously:
 
-- Khi đăng nhập, browser có lúc chuyển sang `http://api-internal:8080`.
-- Preflight cho `POST /api/orders` trả `401`.
-- Hai người dùng thử nghiệm đôi khi nhận cùng nội dung `GET /api/me`.
-- Browser báo có hai giá trị `Access-Control-Allow-Origin`.
-- Lệnh `GET /api/admin%2Fusers` bị chặn `400` dù request thông thường hoạt động.
+- During login, browsers sometimes redirect to `http://api-internal:8080`.
+- Preflight for `POST /api/orders` returns `401`.
+- Two test users occasionally receive identical bodies from `GET /api/me`.
+- Browsers report two `Access-Control-Allow-Origin` values.
+- `GET /api/admin%2Fusers` is blocked with `400` even though normal requests work.
 
-**Yêu cầu:** nêu tầng cần kiểm tra trước, bằng chứng cần thu và sửa đổi đề xuất cho từng triệu chứng.
+**Task:** Identify which layer to inspect first, what evidence to collect, and the proposed fix for each symptom.
 
-**Gợi ý phân tích:**
+**Analysis hints:**
 
-| Triệu chứng | Vị trí cần điều tra | Hướng xử lý |
+| Symptom | Where to Investigate | Remediation Direction |
 |---|---|---|
-| Redirect ra HTTP và host nội bộ | Forwarded headers, trusted ingress, config Boot 3/4 | Chuyển đúng external scheme/host và để Spring dùng header đã được xác thực. |
-| Preflight `401` | Gateway auth policy và xử lý Spring CORS | Cho preflight hợp lệ được xử lý trước authentication, nhưng request thật vẫn phải xác thực. |
-| Hai user cùng `/api/me` | CDN cache policy, cache key, response headers | Bypass shared cache cho dữ liệu riêng tư và dùng `Cache-Control: no-store`. |
-| Hai `Access-Control-Allow-Origin` | Gateway/edge rule và Spring CORS filter | Chọn một nơi làm chủ CORS, bỏ cấu hình chèn trùng. |
-| Encoded slash bị `400` | WAF/proxy/gateway path rewrite, `StrictHttpFirewall` | Tìm nơi từ chối và đối chiếu path; giữ rule chặn URL mơ hồ khi không có yêu cầu nghiệp vụ rõ ràng. |
+| Redirect to HTTP and internal host | Forwarded headers, trusted ingress, Boot 3/4 config | Forward accurate external scheme/host and configure Spring to trust verified headers. |
+| Preflight `401` | Gateway auth policy and Spring CORS handling | Allow valid preflights before authentication while keeping actual requests authenticated. |
+| Two users share `/api/me` | CDN cache policy, cache keys, response headers | Bypass shared caches for private data and enforce `Cache-Control: no-store`. |
+| Duplicate `Access-Control-Allow-Origin` | Gateway/edge rules and Spring CORS filter | Designate one CORS owner and remove duplicate injection. |
+| Encoded slash returns `400` | WAF/proxy/gateway path rewrites, `StrictHttpFirewall` | Locate rejecting layer and reconcile paths; keep blocking ambiguous URLs unless clearly required by business contract. |
 
-Kết quả mong đợi là một **bảng quyết định có thể vận hành**: mỗi lỗi có một policy owner, một kiểm thử trên đường đi công khai và một điều kiện rollback quan sát được.
+The expected deliverable is an **actionable decision table**: each defect has a policy owner, a public-path test, and an observable rollback criterion.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — CORS cho Servlet](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html) và [CORS cho Reactive](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): vị trí xử lý preflight.
-- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): Cache-Control, HSTS và các header bảo vệ trình duyệt.
-- [Spring Security — HttpFirewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): hành vi mặc định và yêu cầu với path.
+- [Spring Security — CORS for Servlet](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html) and [CORS for Reactive](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): preflight placement.
+- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): `Cache-Control`, HSTS, and browser defense headers.
+- [Spring Security — HttpFirewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): default behavior and path rules.
 - [Spring Boot 3.5 — Running Behind a Front-end Proxy Server](https://docs.spring.io/spring-boot/3.5/how-to/webserver.html): `server.forward-headers-strategy`.
 - [Spring Boot 4.x — Running Behind a Front-end Proxy Server](https://docs.spring.io/spring-boot/how-to/webserver.html): `server.request.header.forwarded.strategy`.
-- [Spring Framework — Forwarded Header Filter](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html): ranh giới tin cậy và sử dụng forwarded headers trong Servlet.
-- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS), [Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control), [X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For): cú pháp và rủi ro kết hợp với shared cache/proxy.
-- [Cloudflare — Cache responses](https://developers.cloudflare.com/cache/concepts/cache-responses/): ví dụ về việc các quy tắc CDN có thể thay đổi hành vi cache, `BYPASS` và `Age`.
+- [Spring Framework — Forwarded Header Filter](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html): trust boundaries and forwarded headers in Servlet.
+- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS), [Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control), [X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For): syntax and shared cache/proxy risks.
+- [Cloudflare — Cache responses](https://developers.cloudflare.com/cache/concepts/cache-responses/): examples of how CDN rules alter caching, `BYPASS`, and `Age`.

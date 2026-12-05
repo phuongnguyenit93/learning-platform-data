@@ -1,15 +1,15 @@
-# Cluster, control plane, node và Kubernetes API
+# Cluster, Control Plane, Nodes, and the Kubernetes API
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Kubernetes là hệ thống điều phối container. Người dùng khai báo trạng thái mong muốn, Kubernetes lưu trạng thái đó, quan sát trạng thái thực tế và liên tục điều chỉnh để hai trạng thái tiến gần nhau.
+Kubernetes is a container orchestration system. Users declare the desired state, and Kubernetes stores that state, observes the actual state, and continuously reconciles to bring the two states closer together.
 
-Một cluster gồm hai nhóm vai trò:
+A cluster consists of two role groups:
 
-1. **Control plane** tiếp nhận yêu cầu, lưu trạng thái và điều khiển các thay đổi.
-2. **Node** cung cấp CPU, memory, mạng và container runtime để chạy Pod.
+1. **Control plane** receives requests, stores state, and drives changes.
+2. **Nodes** provide CPU, memory, networking, and a container runtime to run Pods.
 
-Ranh giới này là ranh giới logic. Cluster nhỏ có thể dùng một máy cho cả control plane và workload; môi trường sản xuất thường tách chúng để giảm tranh chấp tài nguyên và giảm tác động dây chuyền khi workload gặp sự cố.
+This boundary is a logical boundary. A small cluster can use a single machine for both the control plane and workloads; production environments usually separate them to reduce resource contention and limit cascading impact when a workload fails.
 
 ~~~text
                          Kubernetes cluster
@@ -27,91 +27,91 @@ Ranh giới này là ranh giới logic. Cluster nhỏ có thể dùng một máy
        +--------------------------------------------------+
 ~~~
 
-Một lệnh kubectl apply có thể thành công trước khi container thực sự chạy. API server chấp nhận đối tượng, controller tạo tài nguyên con, scheduler chọn node, kubelet khởi chạy container và readiness probe xác nhận khả năng phục vụ là các bước khác nhau.
+A `kubectl apply` command can succeed before the container actually runs. The API server accepting the object, controllers creating child resources, the scheduler selecting a node, the kubelet starting the container, and the readiness probe confirming serving readiness are separate steps.
 
-Hiểu chuỗi này là nền tảng để tích hợp ứng dụng Spring với DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher. Mỗi integration có thể dùng Kubernetes API, nhưng gọi Kubernetes API là một nhu cầu khác với gọi một HTTP Service trong cluster.
+Understanding this chain is foundational for integrating Spring applications with `DiscoveryClient`, `ConfigMap`, `Secret`, Spring Cloud LoadBalancer, and Configuration Watcher. Each integration may use the Kubernetes API, but calling the Kubernetes API is a different requirement from calling an HTTP Service in the cluster.
 
-## 2. Cluster, control plane và node
+## 2. Cluster, Control Plane, and Nodes
 
 ### 2.1. Cluster
 
-Cluster là tập hợp các máy được Kubernetes quản lý như một môi trường thống nhất. Cluster cung cấp API, cơ chế điều phối, mạng Pod, DNS và các tài nguyên để chạy workload.
+A cluster is a set of machines managed by Kubernetes as a unified environment. The cluster provides the API, scheduling mechanisms, Pod networking, DNS, and resources for running workloads.
 
-Cluster không phải một máy chủ duy nhất. Pod có thể được lập lịch trên nhiều node, trong khi trạng thái của chúng được điều khiển từ control plane. Khi một Pod bị lỗi, Kubernetes có thể tạo Pod thay thế trên node khác nếu các ràng buộc và tài nguyên cho phép.
+A cluster is not a single server. Pods can be scheduled across multiple nodes, while their state is controlled from the control plane. When a Pod fails, Kubernetes can create a replacement Pod on another node if constraints and resources allow.
 
-### 2.2. Control plane
+### 2.2. Control Plane
 
-Control plane duy trì trạng thái của cluster. Các thành phần chính thường có vai trò sau:
+The control plane maintains the state of the cluster. The main components typically have the following roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| kube-apiserver | Cổng HTTP của Kubernetes API; xác thực, phân quyền, admission và phục vụ resource |
-| Kho dữ liệu control plane | Lưu trạng thái resource và thông tin cần cho việc điều khiển cluster |
-| kube-scheduler | Chọn node cho Pod chưa được gán node |
-| Controller manager | Chạy các vòng lặp reconciliation để đưa trạng thái thực tế về trạng thái mong muốn |
+| kube-apiserver | HTTP gateway of the Kubernetes API; handles authentication, authorization, admission, and serving resources |
+| Control plane datastore | Stores resource state and information needed for cluster control |
+| kube-scheduler | Selects a node for Pods that have not been assigned a node |
+| Controller manager | Runs reconciliation loops to drive the actual state toward the desired state |
 
-Tên và cách đóng gói các thành phần có thể khác giữa các bản phân phối, nhưng mô hình trách nhiệm vẫn tương tự.
+Component names and packaging may differ across distributions, but the responsibility model remains similar.
 
-### 2.3. Node
+### 2.3. Nodes
 
-Node là máy có thể chạy Pod. Các thành phần quan trọng gồm:
+A node is a machine that can run Pods. Key components include:
 
-- **Kubelet** nhận Pod được gán cho node, yêu cầu runtime tạo container, thực hiện probe và cập nhật status.
-- **Container runtime** kéo image, tạo sandbox, khởi chạy và dừng container.
-- **Thành phần mạng** cung cấp kết nối Pod, Service và DNS theo cách triển khai của cluster.
+- **Kubelet** receives Pods assigned to the node, asks the runtime to create containers, runs probes, and updates status.
+- **Container runtime** pulls images, creates sandboxes, and starts and stops containers.
+- **Networking components** provide Pod connectivity, Service routing, and DNS according to the cluster's implementation.
 
-Kubelet không phải scheduler. Nó không tự chọn Pod nào thuộc node nào. Kubelet cũng không biến container đang chạy thành Service; Service là một resource API và đường dữ liệu của Service do các thành phần mạng của cluster cung cấp.
+The kubelet is not the scheduler. It does not decide which Pod belongs to which node. Nor does the kubelet turn a running container into a Service; a Service is an API resource, and the Service data path is provided by the cluster's networking components.
 
-Ứng dụng Spring nên dựa trên hợp đồng ổn định như tên DNS của Service, cổng Service và trạng thái readiness. Ứng dụng không nên phụ thuộc vào cách một bản phân phối cụ thể hiện thực proxy hoặc dataplane.
+Spring applications should rely on stable contracts such as Service DNS names, Service ports, and readiness state. Applications should not depend on how a specific distribution implements its proxy or dataplane.
 
-## 3. Vai trò của control plane
+## 3. Role of the Control Plane
 
 ### 3.1. kube-apiserver
 
-kube-apiserver cung cấp Kubernetes API qua HTTP. kubectl, scheduler, controller và các ứng dụng được cấp quyền đều trao đổi với cluster qua API server.
+`kube-apiserver` exposes the Kubernetes API over HTTP. `kubectl`, the scheduler, controllers, and authorized applications all communicate with the cluster through the API server.
 
-Một request thường trải qua các lớp:
+A request typically passes through these layers:
 
-1. Xác thực danh tính, chẳng hạn certificate hoặc token.
-2. Phân quyền bằng RBAC và các authorizer được cấu hình.
-3. Admission để kiểm tra, mặc định hóa hoặc biến đổi đối tượng.
-4. Đọc hoặc ghi trạng thái qua kho dữ liệu control plane.
-5. Trả kết quả hoặc giữ watch để client nhận thay đổi.
+1. Authentication of identity, such as certificates or tokens.
+2. Authorization via RBAC and configured authorizers.
+3. Admission to validate, default, or mutate objects.
+4. Reading or writing state via the control plane datastore.
+5. Returning the result or keeping a watch open so clients receive changes.
 
-Ứng dụng Spring nhìn thấy API server không có nghĩa là được phép đọc mọi resource. ServiceAccount có danh tính và quyền riêng. Quyền get một ConfigMap trong một namespace khác với quyền list mọi Secret trong toàn cluster.
+A Spring application being able to reach the API server does not mean it is allowed to read every resource. A ServiceAccount has its own identity and permissions. Permission to `get` a ConfigMap in one namespace is different from permission to `list` all Secrets across the entire cluster.
 
-### 3.2. Kho dữ liệu
+### 3.2. Datastore
 
-Trong cluster Kubernetes chuẩn, etcd thường giữ trạng thái resource phía sau API server. Ứng dụng không nên truy cập trực tiếp kho dữ liệu này. Mọi thao tác cần đi qua API server để được xác thực, phân quyền và áp dụng chính sách.
+In a standard Kubernetes cluster, etcd typically stores resource state behind the API server. Applications should not access this datastore directly. Every operation should go through the API server so that authentication, authorization, and policies are enforced.
 
-API server lưu một Deployment chưa có nghĩa container đã chạy. Deployment controller và ReplicaSet controller mới biến khai báo đó thành Pod; scheduler gán Pod vào node; kubelet và runtime khởi chạy container.
+The API server storing a Deployment does not mean the container is already running. The Deployment controller and ReplicaSet controller turn that declaration into Pods; the scheduler assigns Pods to nodes; and the kubelet and runtime start the containers.
 
 ### 3.3. Scheduler
 
-Scheduler theo dõi Pod chưa được gán node và tìm node phù hợp dựa trên:
+The scheduler watches unassigned Pods and finds suitable nodes based on:
 
-- CPU và memory yêu cầu;
-- taint của node và toleration của Pod;
-- nodeSelector hoặc node affinity;
-- topology spread và anti-affinity;
-- các ràng buộc tài nguyên hoặc policy khác.
+- requested CPU and memory;
+- node taints and Pod tolerations;
+- `nodeSelector` or node affinity;
+- topology spread and anti-affinity;
+- other resource constraints or policies.
 
-Scheduler chỉ đưa ra quyết định gán node. Nó không trực tiếp kéo image và không chạy process trong container. Quyết định được ghi qua API, sau đó kubelet trên node tương ứng tiếp nhận Pod.
+The scheduler only makes the node assignment decision. It does not directly pull images or run processes inside containers. The decision is written via the API, and then the kubelet on the corresponding node picks up the Pod.
 
-### 3.4. Controller
+### 3.4. Controllers
 
-Controller quan sát resource rồi thực hiện reconciliation. Ví dụ:
+Controllers observe resources and perform reconciliation. For example:
 
-- Deployment controller quản lý ReplicaSet.
-- ReplicaSet controller duy trì số lượng Pod.
-- Node controller phản ứng khi node mất liên lạc.
-- Job controller theo dõi số lần chạy hoàn thành.
+- The Deployment controller manages ReplicaSets.
+- The ReplicaSet controller maintains the desired number of Pods.
+- The Node controller reacts when a node loses contact.
+- The Job controller tracks completed runs.
 
-Controller không phải script chạy một lần sau khi apply. Nếu một Pod bị xóa trong khi Deployment vẫn yêu cầu hai replica, controller sẽ thấy trạng thái thực tế thiếu Pod và yêu cầu tạo Pod thay thế.
+A controller is not a one-off script that runs once after apply. If a Pod is deleted while the Deployment still requires two replicas, the controller observes that the actual state is missing a Pod and requests a replacement Pod to be created.
 
-## 4. Pod và vòng đời workload
+## 4. Pods and Workload Lifecycle
 
-Pod là đơn vị nhỏ nhất Kubernetes lập lịch. Một Pod có thể có một hoặc nhiều container dùng chung network namespace và có thể dùng chung volume. Mẫu phổ biến cho ứng dụng Spring là một container ứng dụng trong mỗi Pod.
+A Pod is the smallest unit that Kubernetes schedules. A Pod can contain one or more containers that share a network namespace and can share volumes. The common pattern for Spring applications is one application container per Pod.
 
 ~~~yaml
 apiVersion: v1
@@ -130,9 +130,9 @@ spec:
           containerPort: 8080
 ~~~
 
-Trong triển khai thực tế, Deployment thường được dùng để tạo Pod, mở rộng replica và cập nhật theo rollout. Pod có IP riêng nhưng IP có thể đổi khi Pod bị thay thế. Client không nên lưu IP Pod làm địa chỉ lâu dài; Service cung cấp tên và điểm truy cập ổn định hơn.
+In real deployments, a Deployment is typically used to create Pods, scale replicas, and perform rolling updates. A Pod has its own IP, but that IP can change when the Pod is replaced. Clients should not store Pod IPs as long-lived addresses; a Service provides a more stable name and access point.
 
-Với Deployment sau:
+With the following Deployment:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -162,24 +162,24 @@ spec:
               port: http
 ~~~
 
-Luồng chính là:
+The main flow is:
 
-1. Client gửi Deployment đến API server.
-2. API server xác thực, phân quyền, chạy admission nếu có rồi lưu đối tượng.
-3. Deployment controller tạo hoặc cập nhật ReplicaSet.
-4. ReplicaSet controller tạo hai Pod theo template.
-5. Scheduler chọn node cho các Pod chưa được gán.
-6. Kubelet yêu cầu runtime kéo image và khởi chạy container.
-7. Kubelet chạy readiness probe và cập nhật status.
-8. Khi Pod sẵn sàng, EndpointSlice của Service có thể nhận Pod làm backend.
+1. The client sends the Deployment to the API server.
+2. The API server authenticates, authorizes, runs admission if applicable, and stores the object.
+3. The Deployment controller creates or updates the ReplicaSet.
+4. The ReplicaSet controller creates two Pods according to the template.
+5. The scheduler selects nodes for the unassigned Pods.
+6. The kubelet instructs the runtime to pull the image and start the container.
+7. The kubelet runs the readiness probe and updates status.
+8. When the Pod becomes ready, the Service's EndpointSlice can include the Pod as a backend.
 
-kubectl apply thành công thường chỉ xác nhận API server đã chấp nhận object. Nó không bảo đảm endpoint HTTP đã sẵn sàng.
+A successful `kubectl apply` usually only confirms that the API server accepted the object. It does not guarantee that the HTTP endpoint is ready.
 
-## 5. Kubernetes API và resource
+## 5. Kubernetes API and Resources
 
-### 5.1. Cấu trúc resource
+### 5.1. Resource Structure
 
-Một object API thường có apiVersion, kind, metadata và phần đặc tả riêng. Deployment thuộc nhóm apps; Service và ConfigMap thuộc core API.
+An API object typically has `apiVersion`, `kind`, `metadata`, and its specific specification. Deployment belongs to the `apps` group; Service and ConfigMap belong to the core API.
 
 ~~~yaml
 apiVersion: v1
@@ -191,81 +191,81 @@ data:
   catalog.timeout-ms: "800"
 ~~~
 
-metadata.name xác định tên trong namespace. metadata.namespace chỉ có ở resource namespaced. Node là ví dụ resource cấp cluster và không thuộc một namespace.
+`metadata.name` identifies the name within a namespace. `metadata.namespace` applies only to namespaced resources. Node is an example of a cluster-scoped resource and does not belong to a namespace.
 
-### 5.2. Spec và status
+### 5.2. Spec and Status
 
-spec biểu đạt trạng thái mong muốn. status phản ánh quan sát hiện tại. Deployment có thể yêu cầu hai replica trong spec nhưng status tạm thời cho biết chỉ một replica Available.
+`spec` expresses the desired state. `status` reflects current observations. A Deployment may request two replicas in `spec` while `status` temporarily reports only one Available replica.
 
-Khi chẩn đoán, cần xem cả hai phía. Selector không khớp label của Pod template sẽ khiến controller quản lý sai. Spec đúng nhưng status chưa đạt có thể dẫn đến scheduler, image, runtime, probe, mạng hoặc ứng dụng.
+When diagnosing issues, inspect both sides. A selector that does not match the Pod template labels causes the controller to manage the wrong set of Pods. A valid `spec` whose `status` has not converged may point to the scheduler, image, runtime, probe, networking, or the application itself.
 
-### 5.3. Get, list và watch
+### 5.3. Get, List, and Watch
 
-Client có thể:
+Clients can:
 
-- get một object;
-- list một tập object;
-- watch sự kiện thay đổi.
+- `get` a single object;
+- `list` a set of objects;
+- `watch` change events.
 
-Watch giúp controller và integration component phản ứng với thay đổi mà không phải liên tục tải lại toàn bộ danh sách. Tuy nhiên, watch có thể bị đóng do kết nối, resource version hoặc lỗi API. Component cần reconnect và xử lý trạng thái nhất quán.
+Watch allows controllers and integration components to react to changes without repeatedly reloading the entire list. However, a watch can close due to connection drops, resource version expiration, or API errors. Components must reconnect and handle state consistently.
 
-Khi Spring Cloud Kubernetes dùng API cho discovery, ConfigMap, Secret hoặc Configuration Watcher, mỗi thao tác là request có danh tính và quyền. Có quyền get một ConfigMap không tự động có quyền watch mọi ConfigMap trong namespace.
+When Spring Cloud Kubernetes uses the API for discovery, ConfigMap, Secret, or Configuration Watcher, each operation is a request with an identity and permissions. Having permission to `get` one ConfigMap does not automatically grant permission to `watch` all ConfigMaps in the namespace.
 
-## 6. Kubernetes API khác với đường gọi Service
+## 6. Kubernetes API vs. the Service Call Path
 
-Hai đường sau cần được phân biệt:
+These two paths must be distinguished:
 
-| Nhu cầu | Đường đi chính | Thành phần hoặc quyền |
+| Need | Primary path | Components or permissions |
 | --- | --- | --- |
-| checkout gọi HTTP đến orders | DNS nội bộ → ClusterIP → endpoint Pod | Service, readiness, mạng và API nghiệp vụ |
-| Đọc danh sách Service hoặc Pod | Ứng dụng → Kubernetes API | Authentication và RBAC |
-| Đọc cấu hình bằng API | Ứng dụng → Kubernetes API | get, list hoặc watch trên ConfigMap/Secret |
-| Theo dõi resource thay đổi | Ứng dụng → Kubernetes API bằng watch | watch, reconnect và xử lý resource version |
-| Gọi API để chẩn đoán | kubectl → Kubernetes API | Quyền của người vận hành |
+| `checkout` calls HTTP to `orders` | Internal DNS → ClusterIP → Pod endpoint | Service, readiness, networking, and business API |
+| Read list of Services or Pods | Application → Kubernetes API | Authentication and RBAC |
+| Read configuration via API | Application → Kubernetes API | `get`, `list`, or `watch` on ConfigMap/Secret |
+| Track resource changes | Application → Kubernetes API via watch | `watch`, reconnect, and resource version handling |
+| Call API for diagnostics | `kubectl` → Kubernetes API | Operator permissions |
 
-Nếu checkout chỉ gọi http://orders:8080 thì không cần liệt kê Pod để tìm IP. Service và DNS đã đảm nhiệm việc định địa chỉ. Nếu ứng dụng cần chọn instance theo metadata hoặc cần biết các endpoint riêng lẻ, khi đó mới đánh giá DiscoveryClient và quyền API phù hợp.
+If `checkout` only calls `http://orders:8080`, it does not need to list Pods to find IPs. Service and DNS already handle addressing. Only if the application needs to select instances by metadata or inspect individual endpoints should you evaluate `DiscoveryClient` and appropriate API permissions.
 
-Phân biệt này ảnh hưởng trực tiếp đến bảo mật. Không cấp list và watch Pod cho mọi ứng dụng chỉ vì ứng dụng chạy trong Kubernetes. Bắt đầu bằng câu hỏi: ứng dụng có thật sự gọi Kubernetes API không, nó cần resource nào và cần verb nào?
+This distinction directly affects security. Do not grant `list` and `watch` on Pods to every application just because it runs in Kubernetes. Start by asking: does the application actually call the Kubernetes API, which resources does it need, and which verbs does it need?
 
-## 7. Service, DNS và trạng thái Pod
+## 7. Service, DNS, and Pod State
 
-Service cung cấp điểm truy cập ổn định cho một tập Pod. Selector chọn Pod theo label; EndpointSlice biểu diễn các endpoint được phát hiện. Readiness probe ảnh hưởng đến việc Pod có được xem là backend sẵn sàng hay không.
+A Service provides a stable access point for a set of Pods. Its selector matches Pods by labels; EndpointSlice represents the discovered endpoints. Readiness probes affect whether a Pod is considered a ready backend.
 
 ~~~text
 checkout Pod
     |
     | http://orders.shop:8080
     v
-DNS Service trong cluster
+Cluster DNS Service
     |
     v
 orders ClusterIP
     |
     v
-EndpointSlice của Service orders
+EndpointSlice of Service orders
     |
     +--> orders Pod A (Ready)
     +--> orders Pod B (Ready)
     +--> orders Pod C (NotReady)
 ~~~
 
-Kubernetes API cung cấp thông tin về Service, Pod và EndpointSlice; DNS và dataplane thực hiện đường gọi runtime. Một HTTP client không cần đọc API cho mỗi request.
+The Kubernetes API provides information about Services, Pods, and EndpointSlices; DNS and the dataplane handle the runtime call path. An HTTP client does not need to read the API for every request.
 
-Các lỗi thường bị trộn lẫn:
+Common errors that are often conflated:
 
-- Không phân giải được tên: kiểm tra tên Service, namespace, DNS policy và đường đến DNS.
-- DNS phân giải được nhưng timeout: kiểm tra NetworkPolicy, endpoint, route và backend.
-- Kết nối bị từ chối: kiểm tra cổng Service, targetPort và ứng dụng có lắng nghe không.
-- HTTP 503: xem log, endpoint và khả năng API đích không có backend sẵn sàng.
-- Pod Running nhưng chưa Ready: container đang chạy nhưng chưa đủ điều kiện phục vụ.
+- Name resolution failure: check Service name, namespace, DNS policy, and path to DNS.
+- DNS resolves but times out: check NetworkPolicy, endpoints, routes, and backend.
+- Connection refused: check Service port, `targetPort`, and whether the application is listening.
+- HTTP 503: inspect logs, endpoints, and whether the target API has any ready backends.
+- Pod `Running` but not `Ready`: the container is running, but it does not yet meet serving conditions.
 
-Running là trạng thái vòng đời Pod hoặc container. Ready là tín hiệu phục vụ traffic theo probe và điều kiện workload. Không dùng một trạng thái để suy ra trạng thái kia.
+`Running` is a Pod or container lifecycle state. `Ready` is a signal for serving traffic based on probes and workload conditions. Do not infer one state from the other.
 
-## 8. ServiceAccount và RBAC
+## 8. ServiceAccount and RBAC
 
-### 8.1. Danh tính của Pod
+### 8.1. Pod Identity
 
-Pod có thể chạy với ServiceAccount. Token hoặc thông tin định danh được cung cấp theo cấu hình cluster; client Kubernetes trong ứng dụng có thể dùng danh tính này để gọi API.
+A Pod can run with a `ServiceAccount`. Tokens or identity credentials are provided according to cluster configuration; Kubernetes clients inside the application can use this identity to call the API.
 
 ~~~yaml
 apiVersion: v1
@@ -288,11 +288,11 @@ spec:
           image: registry.example.com/catalog:1.0.0
 ~~~
 
-ServiceAccount là danh tính, chưa tự cấp quyền. Quyền được tạo bằng Role hoặc ClusterRole và gắn vào danh tính qua RoleBinding hoặc ClusterRoleBinding.
+A `ServiceAccount` is an identity; it does not grant permissions on its own. Permissions are created via a `Role` or `ClusterRole` and bound to the identity via a `RoleBinding` or `ClusterRoleBinding`.
 
-### 8.2. Role giới hạn namespace
+### 8.2. Namespace-Scoped Role
 
-Nếu ứng dụng chỉ đọc ConfigMap trong namespace shop:
+If the application only reads ConfigMaps in the `shop` namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -320,31 +320,31 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-apiGroups: [""] là nhóm core API, nơi có ConfigMap và Secret. Quyền đọc Secret cần được giới hạn vì có thể cho phép tiếp cận dữ liệu nhạy cảm.
+`apiGroups: [""]` is the core API group, where ConfigMap and Secret live. Permission to read Secrets should be tightly restricted because it can expose sensitive data.
 
-Không thêm create, update, patch hoặc delete nếu component chỉ cần đọc. Không dùng ClusterRoleBinding khi phạm vi đúng chỉ là một namespace.
+Do not add `create`, `update`, `patch`, or `delete` if the component only needs to read. Do not use a `ClusterRoleBinding` when the proper scope is a single namespace.
 
-### 8.3. Quyền cho Discovery và watcher
+### 8.3. Permissions for Discovery and Watchers
 
-DiscoveryClient dựa trên Kubernetes có thể cần đọc Service và EndpointSlice hoặc resource tương đương, tùy cách triển khai. Component đọc ConfigMap cần quyền trên ConfigMap. Configuration Watcher cần quyền watch resource mà nó theo dõi. Quyền thực tế phải khớp với cách thư viện và phiên bản dependency truy cập API.
+A Kubernetes-based `DiscoveryClient` may need to read Services and EndpointSlices or equivalent resources, depending on the implementation. A component reading ConfigMaps needs permissions on ConfigMaps. Configuration Watcher needs `watch` permissions on the resources it monitors. Actual permissions must match how the library and dependency version access the API.
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 | --- | --- |
-| Đọc loại resource nào? | ConfigMap trong namespace shop |
-| Đọc object hay danh sách? | get một tên cụ thể hoặc list/watch theo phạm vi |
-| Phạm vi ở đâu? | Một namespace hay toàn cluster |
-| Vì sao cần quyền? | Nạp cấu hình, discovery hoặc theo dõi thay đổi |
-| API tạm thời không truy cập được? | Dùng giá trị đã nạp, retry có giới hạn hoặc fail startup |
+| Which resource type is read? | ConfigMap in namespace `shop` |
+| Reading one object or a list? | `get` a specific name or `list`/`watch` within scope |
+| What is the scope? | Single namespace or entire cluster |
+| Why is the permission needed? | Load configuration, discovery, or watch changes |
+| What if the API is temporarily unreachable? | Use already loaded values, bounded retry, or fail startup |
 
-RBAC kiểm soát gọi Kubernetes API. Nó không tự mở cổng mạng đến Service và không thay thế xác thực của API nghiệp vụ giữa hai ứng dụng.
+RBAC controls calls to the Kubernetes API. It does not automatically open network ports to a Service and does not replace business API authentication between two applications.
 
-## 9. Ví dụ tích hợp Spring Cloud Kubernetes
+## 9. Spring Cloud Kubernetes Integration Example
 
-Giả sử ứng dụng catalog cần đọc một ConfigMap chứa thời gian timeout và phản ứng khi cấu hình đổi. Thiết kế nên tách:
+Suppose the `catalog` application needs to read a ConfigMap containing a timeout duration and react when configuration changes. The design should separate:
 
-1. Cấu hình Kubernetes: ConfigMap, ServiceAccount, Role và RoleBinding.
-2. Cấu hình Spring Cloud Kubernetes: bật đúng integration và xác định namespace.
-3. Chính sách ứng dụng: bean nào được cập nhật, request đang chạy xử lý ra sao và cấu hình sai được rollback hay làm ứng dụng dừng.
+1. Kubernetes configuration: `ConfigMap`, `ServiceAccount`, `Role`, and `RoleBinding`.
+2. Spring Cloud Kubernetes configuration: enabling the right integration and specifying the namespace.
+3. Application policy: which beans are refreshed, how in-flight requests are handled, and whether invalid configuration is rolled back or stops the application.
 
 ~~~yaml
 apiVersion: v1
@@ -357,9 +357,9 @@ data:
   catalog.feature-recommendation: "true"
 ~~~
 
-Ứng dụng có thể nhận dữ liệu qua environment hoặc volume mà không cần tự gọi Kubernetes API. Nếu dùng integration dựa trên API để đọc và watch ConfigMap, ServiceAccount phải có quyền tương ứng. Hai mô hình có khác biệt về thời điểm cập nhật và cách ứng dụng nạp lại.
+An application can receive data via environment variables or mounted volumes without calling the Kubernetes API itself. If an API-based integration is used to read and watch ConfigMaps, the ServiceAccount must have matching permissions. The two models differ in when updates arrive and how the application reloads them.
 
-Ví dụ cấu hình ở mức khái niệm:
+Conceptual configuration example:
 
 ~~~yaml
 spring:
@@ -374,98 +374,98 @@ spring:
         name: catalog-settings
 ~~~
 
-Đây là ví dụ kiến trúc. Tên property, starter và cơ chế reload phải khớp phiên bản Spring Cloud Kubernetes của dự án. Khi chỉ cần gọi Service qua DNS, không cần bật discovery chỉ để phân giải tên orders.
+This is a conceptual example. Property names, starters, and reload mechanisms must match your project's Spring Cloud Kubernetes version. When you only need to call a Service via DNS, there is no need to enable discovery just to resolve the `orders` name.
 
-Nếu cần DiscoveryClient, hãy xác định ứng dụng cần danh sách Service, endpoint hay metadata nào. Nếu cần Spring Cloud LoadBalancer, hãy xác định nguồn instance và xem việc chọn ở client có kiểm soát backend cuối cùng hay không. Nếu cần Configuration Watcher, hãy thiết kế reconnect, validation và hành vi khi cấu hình mới không hợp lệ.
+If `DiscoveryClient` is needed, determine what Services, endpoints, or metadata the application requires. If Spring Cloud LoadBalancer is needed, determine the instance source and whether client-side selection controls the final backend. If Configuration Watcher is needed, design reconnection, validation, and behavior when new configuration is invalid.
 
-## 10. Vòng đời thay đổi từ API đến ứng dụng
+## 10. Lifecycle of a Change from API to Application
 
-Khi đổi số replica từ hai lên ba:
+When increasing replicas from two to three:
 
 ~~~text
-Thay đổi spec Deployment
+Change Deployment spec
         |
         v
-API server lưu trạng thái mới
+API server stores new state
         |
         v
-Deployment và ReplicaSet controller reconciliation
+Deployment and ReplicaSet controller reconciliation
         |
         v
-Pod mới được tạo và scheduler gán Node
+New Pod created and scheduler assigns Node
         |
         v
-kubelet và runtime khởi chạy container
+kubelet and runtime start container
         |
         v
-readiness probe đạt
+readiness probe passes
         |
         v
-EndpointSlice và Service có thể nhận backend
+EndpointSlice and Service can accept backend
         |
         v
-Client thấy khả năng phục vụ thay đổi
+Client observes changed serving capacity
 ~~~
 
-Mỗi bước có độ trễ và có thể thất bại. Configuration Watcher cũng có chuỗi tương tự: resource được sửa, watch nhận sự kiện, component xử lý dữ liệu và ứng dụng áp dụng cấu hình. API đã lưu giá trị mới không có nghĩa mọi request đang chạy đã dùng giá trị đó.
+Each step introduces latency and can fail. Configuration Watcher follows a similar chain: a resource is edited, the watch receives the event, the component processes the data, and the application applies the configuration. The API having saved the new value does not mean every in-flight request is already using it.
 
-Khi triển khai cấu hình mới, cần biết:
+When rolling out new configuration, you need to know:
 
-- phiên bản cấu hình nào đang được áp dụng;
-- component nào nhận thay đổi;
-- giá trị không hợp lệ bị từ chối ở đâu;
-- việc áp dụng có nguyên tử với toàn bộ request không;
-- cách quan sát và khôi phục khi cập nhật thất bại.
+- which configuration version is currently active;
+- which components receive the change;
+- where invalid values are rejected;
+- whether application of the change is atomic across requests;
+- how to observe and recover when an update fails.
 
-## 11. Chẩn đoán theo lớp
+## 11. Layer-by-Layer Diagnostics
 
-| Triệu chứng | Lớp kiểm tra trước | Câu hỏi |
+| Symptom | Layer to inspect first | Question |
 | --- | --- | --- |
-| Không tạo được Pod | API, admission, controller | Manifest có hợp lệ và controller có tạo Pod không? |
-| Pod Pending lâu | Scheduler và tài nguyên | Có Node phù hợp và đủ tài nguyên không? |
-| ImagePullBackOff | Runtime và registry | Image, credentials và mạng tới registry có đúng không? |
-| CrashLoopBackOff | Ứng dụng và cấu hình | Process thoát vì lỗi gì, Secret và environment có đúng không? |
-| Running nhưng NotReady | Probe và ứng dụng | Endpoint readiness có phản ánh khả năng phục vụ không? |
-| Không gọi được Service | DNS, Service, endpoint, mạng | Tên, cổng, selector, EndpointSlice và policy có khớp không? |
-| Discovery hoặc config không hoạt động | API client, RBAC, namespace | ServiceAccount có đúng quyền không? |
-| Watch dừng cập nhật | API connection và reconnect | Có lỗi kết nối hoặc resource version không? |
+| Pod fails to be created | API, admission, controller | Is the manifest valid and did the controller create the Pod? |
+| Pod stuck in `Pending` | Scheduler and resources | Is there a matching Node with sufficient resources? |
+| `ImagePullBackOff` | Runtime and registry | Are the image, credentials, and network path to the registry correct? |
+| `CrashLoopBackOff` | Application and configuration | Why did the process exit, and are Secrets and environment variables correct? |
+| `Running` but `NotReady` | Probes and application | Does the readiness endpoint reflect actual serving readiness? |
+| Cannot call Service | DNS, Service, endpoint, network | Do the name, port, selector, EndpointSlice, and policies match? |
+| Discovery or config not working | API client, RBAC, namespace | Does the ServiceAccount have the right permissions? |
+| Watch stops updating | API connection and reconnect | Are there connection errors or resource version issues? |
 
-Quyền của người vận hành để chẩn đoán không nên bị nhầm với quyền cần cấp cho ứng dụng runtime. Việc tăng quyền RBAC không chữa được lỗi selector, DNS, cổng Service hoặc readiness.
+Operator permissions for diagnostics must not be confused with runtime permissions granted to the application. Broadening RBAC permissions will not fix a broken selector, DNS issue, Service port mismatch, or readiness failure.
 
-## 12. Chọn đúng tính năng Spring Cloud Kubernetes
+## 12. Choosing the Right Spring Cloud Kubernetes Features
 
-| Tính năng | Câu hỏi quyết định | Tác động |
+| Feature | Decision question | Impact |
 | --- | --- | --- |
-| Service và DNS | Chỉ cần gọi API nội bộ bằng tên ổn định? | Không cần gọi Kubernetes API để tìm Pod |
-| DiscoveryClient | Cần danh sách Service hoặc instance theo metadata? | Cần API access và xử lý thay đổi danh sách |
-| ConfigMap | Cần đưa cấu hình vào Pod? | Có thể dùng env, volume hoặc integration API |
-| Secret | Cần phân phối dữ liệu nhạy cảm? | Giới hạn RBAC, bảo vệ log và đường truyền |
-| Spring Cloud LoadBalancer | Cần chọn instance phía client? | Cần nguồn instance và chính sách chọn |
-| Configuration Watcher | Cần phản ứng khi resource đổi lúc runtime? | Cần watch, reconnect và quy tắc áp dụng |
+| Service and DNS | Only need to call an internal API by a stable name? | No need to call the Kubernetes API to find Pods |
+| `DiscoveryClient` | Need a list of Services or instances by metadata? | Requires API access and handling list changes |
+| `ConfigMap` | Need to pass configuration into Pods? | Can use env vars, volumes, or API integration |
+| `Secret` | Need to distribute sensitive data? | Restrict RBAC, protect logs, and secure transport |
+| Spring Cloud LoadBalancer | Need client-side instance selection? | Requires instance source and selection policy |
+| Configuration Watcher | Need to react when resources change at runtime? | Requires watch, reconnect, and application rules |
 
-Nguyên tắc quyền tối thiểu là cấp đúng verb, resource, namespace và thời điểm cần thiết. Ứng dụng chỉ gọi Service không tự động cần quyền đọc Pod. Ứng dụng đọc ConfigMap không tự động cần quyền đọc Secret. Watcher theo namespace không tự động cần quyền toàn cluster.
+The principle of least privilege is to grant only the necessary verbs, resources, namespaces, and timing. An application that only calls a Service does not automatically need Pod read permissions. An application that reads ConfigMaps does not automatically need Secret read permissions. A namespace-scoped watcher does not automatically need cluster-wide permissions.
 
-## 13. Bài tập tư duy
+## 13. Thought Exercise
 
-Xét ứng dụng Spring checkout có yêu cầu:
+Consider a Spring `checkout` application with these requirements:
 
-- gọi API orders trong cùng namespace;
-- nhận cờ tính năng từ ConfigMap;
-- không cần chọn Pod cụ thể;
-- khi ConfigMap đổi, áp dụng sau một chu kỳ kiểm tra hoặc rollout có kiểm soát.
+- call the `orders` API in the same namespace;
+- receive feature flags from a `ConfigMap`;
+- no need to select a specific Pod;
+- when the `ConfigMap` changes, apply it after a verification cycle or controlled rollout.
 
-Phân tích:
+Analysis:
 
-1. Đường gọi checkout đến orders có thể dùng Service và DNS; chưa có lý do dùng DiscoveryClient.
-2. Cờ tính năng có thể được đưa vào Pod bằng ConfigMap. Nếu cần đọc và watch qua Kubernetes API, phải thêm ServiceAccount cùng Role hoặc RoleBinding.
-3. Khi cấu hình đổi, cần chọn env, volume, API integration hoặc rollout. Biến môi trường của process đang chạy không tự đổi.
-4. Readiness của orders ảnh hưởng khả năng nhận request; nó không xác nhận cấu hình của checkout.
-5. Khi lỗi, tách đường gọi HTTP khỏi đường gọi Kubernetes API để xác định lớp lỗi và quyền cần thiết.
+1. The call path from `checkout` to `orders` can use a Service and DNS; there is no reason yet to use `DiscoveryClient`.
+2. Feature flags can be delivered to the Pod via a `ConfigMap`. If reading and watching via the Kubernetes API is needed, a `ServiceAccount` along with a `Role` or `RoleBinding` must be added.
+3. When configuration changes, choose between env vars, volumes, API integration, or rollout. Environment variables of an already running process do not update automatically.
+4. The readiness of `orders` affects its ability to accept requests; it does not validate `checkout`'s configuration.
+5. On errors, separate the HTTP call path from the Kubernetes API call path to identify the failing layer and required permissions.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Cluster là môi trường điều phối. Control plane lưu và điều khiển trạng thái qua Kubernetes API; node chạy kubelet, container runtime và thành phần mạng để biến trạng thái đó thành Pod hoạt động. Scheduler chọn Node, controller duy trì workload, còn kubelet thực thi Pod được giao.
+A cluster is an orchestration environment. The control plane stores and drives state via the Kubernetes API; nodes run kubelet, the container runtime, and networking components to turn that state into active Pods. The scheduler selects Nodes, controllers maintain workloads, and the kubelet executes assigned Pods.
 
-Kubernetes API là ranh giới giao tiếp và bảo mật quan trọng. kubectl, controller và các integration như DiscoveryClient, ConfigMap hoặc Configuration Watcher có thể gọi API, nhưng mỗi caller phải có danh tính và quyền phù hợp. Gọi Service qua DNS là đường khác với đọc resource qua API.
+The Kubernetes API is an important communication and security boundary. `kubectl`, controllers, and integrations such as `DiscoveryClient`, `ConfigMap`, or Configuration Watcher can call the API, but each caller must have an appropriate identity and permissions. Calling a Service via DNS is a different path from reading resources via the API.
 
-Hiểu các lớp này giúp thiết kế ứng dụng Spring Cloud Kubernetes với RBAC vừa đủ, chẩn đoán theo nguyên nhân và chọn tính năng theo nhu cầu. Khi chỉ cần endpoint ổn định, Service và DNS có thể đã đủ. Khi cần metadata, danh sách instance, cấu hình động hoặc watch, hãy bổ sung integration tương ứng và mô tả rõ resource, verb, namespace cùng hành vi khi trạng thái thay đổi.
+Understanding these layers helps you design Spring Cloud Kubernetes applications with right-sized RBAC, diagnose issues by root cause, and select features according to actual needs. When only a stable endpoint is required, Service and DNS may already be enough. When metadata, instance lists, dynamic configuration, or watches are needed, add the corresponding integration and clearly specify the resources, verbs, namespaces, and state-change behavior.

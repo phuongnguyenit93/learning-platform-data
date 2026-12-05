@@ -1,39 +1,39 @@
-# Cô lập network và dữ liệu giữa test
+# Network and Data Isolation Between Tests
 
-## 1. Hợp đồng cô lập: hai test không được làm thay đổi kết luận của nhau
+## 1. The Isolation Contract: Tests Must Never Alter Each Other's Outcomes
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, các bài `@ApplicationModuleTest` kiểm chứng hành vi của từng Spring application module, cùng các phép kiểm `ApplicationModules.verify()` bảo vệ ranh giới và luật phụ thuộc kiến trúc. Khi dùng Testcontainers để đưa PostgreSQL, Kafka, RabbitMQ hay Redis thật vào test, **một container hoạt động chính xác chưa đồng nghĩa các test đã độc lập**.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, `@ApplicationModuleTest` suites verify the behavior of individual Spring application modules, alongside `ApplicationModules.verify()` protecting architectural boundaries and dependency rules. When Testcontainers brings real PostgreSQL, Kafka, RabbitMQ, or Redis into tests, **a properly working container does not automatically mean tests are isolated**.
 
-Xét hai test chạy đồng thời:
+Consider two concurrently running tests:
 
-- Test A phát `OrderPaid(orderA)`, listener shipping ghi `Shipment(orderA, READY)`.
-- Test B phát `OrderPaid(orderB)` và chờ shipment của B.
-- Cả hai chia sẻ PostgreSQL container, cùng bảng `shipments`, cùng Spring `ApplicationContext`.
+- Test A publishes `OrderPaid(orderA)`, and the shipping listener inserts `Shipment(orderA, READY)`.
+- Test B publishes `OrderPaid(orderB)` and waits for B's shipment.
+- Both share the PostgreSQL container, the `shipments` table, and the Spring `ApplicationContext`.
 
-Nếu callback của A gọi `DELETE FROM shipments` không có điều kiện, nó có thể xóa row B. Nếu B chỉ assert “có ít nhất một shipment”, B có thể pass nhờ row A, dù listener B không chạy. **Kết quả test phụ thuộc vào lịch chạy**, không còn kiểm chứng đúng nghiệp vụ.
+If A's callback executes an unconditional `DELETE FROM shipments`, it can delete B's row. If B merely asserts "at least one shipment exists," B can pass because of A's row even when B's listener never ran. **Test outcomes depend on scheduling**, no longer verifying actual business behavior.
 
-**Hợp đồng cô lập có thể kiểm chứng** là:
+**A verifiable isolation contract requires:**
 
-1. **Địa chỉ:** Một client của môi trường A chỉ phân giải alias và endpoint thuộc A, trừ những dependency được chia sẻ có chủ đích.
-2. **Dữ liệu:** Query/assertion của A không đọc nhầm bản ghi, message hoặc cache entry của B.
-3. **Ghi/xóa:** Setup và cleanup của A không sửa hoặc xóa fixture thuộc B.
-4. **Thời gian:** Task bất đồng bộ và retry từ A không làm sai kết quả B sau khi A kết thúc.
-5. **Vòng đời:** A không dừng network/container/connection pool mà B vẫn đang sử dụng.
-6. **Tái lập:** Chạy một test riêng, chạy cả suite, đảo thứ tự và chạy song song đều phải cho cùng kết luận đối với contract.
+1. **Addressing:** A client in environment A resolves only aliases and endpoints belonging to A, except for intentionally shared dependencies.
+2. **Data:** Queries/assertions in A never mistakenly read records, messages, or cache entries belonging to B.
+3. **Writes/deletes:** Setup and cleanup in A never modify or delete fixtures belonging to B.
+4. **Timing:** Async tasks and retries from A never corrupt B's outcome after A completes.
+5. **Lifecycle:** A never stops a network, container, or connection pool that B is still using.
+6. **Reproducibility:** Running a test alone, running the full suite, reversing order, and running in parallel must all yield the same verdict against the contract.
 
-| Tầng cô lập | Cơ chế thường dùng | Điều **không** tự được bảo đảm |
+| Isolation Layer | Common Mechanism | What Is **Not** Automatically Guaranteed |
 | --- | --- | --- |
-| **Network** | `Network.newNetwork()`, `withNetwork(...)`, alias riêng theo network | Database bên ngoài network có dữ liệu riêng |
-| **Container/process** | Instance/container riêng cho test hoặc suite | Dữ liệu bị bind mount hay external service đã được tách |
-| **Database/schema** | Database/schema riêng hoặc fixture theo business ID | Spring singleton, broker offset, async task độc lập |
-| **Message/cache** | Topic/queue/group/key prefix, event ID/correlation ID | Listener đã commit DB, chính xác một lần end-to-end |
-| **Scheduling** | Không chia sẻ mutable globals; `@ResourceLock` khi thật cần | Network isolation hoặc khóa giữa **hai CI jobs** |
+| **Network** | `Network.newNetwork()`, `withNetwork(...)`, per-network aliases | External databases outside the network having separate data |
+| **Container/process** | Dedicated instances/containers per test or suite | Bind-mounted data or external services being separated |
+| **Database/schema** | Dedicated databases/schemas or business-ID-scoped fixtures | Spring singletons, broker offsets, independent async tasks |
+| **Message/cache** | Topic/queue/group/key prefixes, event IDs/correlation IDs | Listeners having committed to DB, end-to-end exactly-once |
+| **Scheduling** | No shared mutable globals; `@ResourceLock` when truly needed | Network isolation or locking across **two CI jobs** |
 
-**Không có một annotation duy nhất đảm bảo cả sáu điều kiện.** Thiết kế phải xuất phát từ tài nguyên nào được dùng chung, test nào được chạy song song và bằng chứng cần quan sát.
+**No single annotation guarantees all six conditions.** Design must start from which resources are shared, which tests run in parallel, and which evidence must be observed.
 
-## 2. Docker network: alias và hostname thuộc phạm vi nào?
+## 2. Docker Networks: What Scope Do Aliases and Hostnames Belong To?
 
-Testcontainers hỗ trợ Docker user-defined networks:
+Testcontainers supports Docker user-defined networks:
 
 ```java
 Network network = Network.newNetwork();
@@ -44,43 +44,43 @@ GenericContainer<?> redis =
                 .withNetworkAliases("cache");
 ```
 
-Ở đây `Network` là `org.testcontainers.containers.Network`; `GenericContainer` và `DockerImageName` cũng thuộc Testcontainers. Đây là đoạn cấu hình, cần start container và close network đúng vòng đời.
+Here `Network` is `org.testcontainers.containers.Network`; `GenericContainer` and `DockerImageName` also belong to Testcontainers. This is a configuration snippet; containers must be started and networks closed along the proper lifecycle.
 
-Có **hai đường kết nối khác nhau**:
+There are **two distinct connection paths**:
 
-| Đường đi | Endpoint đúng | Khi nào sử dụng |
+| Path | Right Endpoint | When Used |
 | --- | --- | --- |
-| **JVM/JUnit trên host → container** | `container.getHost()` + `container.getMappedPort(port)` hoặc `postgres.getJdbcUrl()` | Spring `DataSource`, test HTTP/JDBC chạy trên máy/runner |
-| **Container A → container B cùng Docker network** | `<network-alias>:<internal-port>` | App container gọi Redis `cache:6379`, DB `db:5432` |
+| **JVM/JUnit on host → container** | `container.getHost()` + `container.getMappedPort(port)` or `postgres.getJdbcUrl()` | Spring `DataSource`, HTTP/JDBC tests running on the machine/runner |
+| **Container A → Container B on the same Docker network** | `<network-alias>:<internal-port>` | App container calling Redis `cache:6379`, DB `db:5432` |
 
-Từ **container khác trong cùng network**, `cache` là tên DNS/alias. Từ **JVM trên host**, `cache` thường **không** phải một hostname có thể resolve trực tiếp. Ngược lại, mapped port của JVM không phải địa chỉ nên hard-code cho giao tiếp container-to-container.
+From **another container on the same network**, `cache` is a DNS name/alias. From the **JVM on the host**, `cache` is normally **not** a directly resolvable hostname. Conversely, the JVM's mapped port should not be hardcoded for container-to-container communication.
 
-### Cách tạo network riêng cho mỗi nhóm
+### Creating a Dedicated Network per Group
 
 ```java
 try (Network networkA = Network.newNetwork();
      Network networkB = Network.newNetwork()) {
-    // Khởi động container thuộc từng network trong scope này.
+    // Start containers belonging to each network within this scope.
 }
 ```
 
-Hai network có DNS scope riêng, nên alias `cache` có thể tồn tại ở **cả A lẫn B** mà không xung đột. Một client gắn vào A tìm `cache` của A; client gắn vào B tìm `cache` của B.
+The two networks have separate DNS scopes, so the `cache` alias can exist in **both A and B** without conflict. A client attached to A resolves A's `cache`; a client attached to B resolves B's `cache`.
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- Theo tài liệu Testcontainers Java hiện hành, container được gắn tối đa **một** custom network qua API mạng này.
-- User-defined network không thay thế authentication/authorization của PostgreSQL, Kafka hoặc Redis.
-- Nếu container đồng thời **publish port lên host**, client có quyền truy cập host có thể đi qua đường host/mapped port; đừng hiểu network riêng là tường bảo mật tuyệt đối.
-- Nếu hai test vẫn dùng **cùng một PostgreSQL bên ngoài** hoặc cùng một Kafka cluster bên ngoài, tạo network riêng cho những container client không tự tách dữ liệu ở server đó.
-- Với `Testcontainers.exposeHostPorts(...)` hoặc host access đặc biệt, bạn đang chủ động mở thêm đường nối; chỉ bật khi contract test thật sự yêu cầu.
+- Per current Testcontainers Java documentation, a container attaches to at most **one** custom network via this networking API.
+- User-defined networks do not replace authentication/authorization on PostgreSQL, Kafka, or Redis.
+- If a container also **publishes ports to the host**, clients with host access can connect via the host/mapped port; never treat a private network as an absolute security firewall.
+- If two tests still hit the **same external PostgreSQL** or external Kafka cluster, putting client containers on separate networks does not isolate data on that server.
+- With `Testcontainers.exposeHostPorts(...)` or special host access, you intentionally open an extra path; enable only when the contract test genuinely requires it.
 
-**Quy tắc:** network isolation giải quyết *ai nhìn thấy endpoint qua Docker DNS*, còn data isolation giải quyết *ai được nhìn thấy/đổi trạng thái nghiệp vụ*.
+**Rule:** network isolation governs *who resolves which endpoint via Docker DNS*, whereas data isolation governs *who can see or mutate business state*.
 
-## 3. JUnit kiểm chứng hai network cùng alias nhưng không lẫn dữ liệu
+## 3. JUnit Verifying Two Networks Sharing an Alias Without Data Cross-Talk
 
-Ví dụ chạy độc lập dưới đây tạo **hai Redis servers**, một ở network A và một ở network B. Cả hai đều mang alias `cache`. Mỗi network có một container “probe” riêng, dùng `redis-cli` để truy vấn alias trong **network của nó**.
+The standalone runnable example below creates **two Redis servers**, one on network A and one on network B. Both carry the `cache` alias. Each network gets its own "probe" container using `redis-cli` to query the alias within **its own network**.
 
-Không cần publish cổng Redis lên host; mọi lệnh truy vấn được thực thi bên trong probe container qua `execInContainer(...)`. Đây là phép kiểm **network + data path thực**, không phải chỉ so sánh chuỗi cấu hình.
+There is no need to publish Redis ports to the host; every query runs inside the probe containers via `execInContainer(...)`. This verifies the **real network + data path**, rather than just comparing configuration strings.
 
 ```java
 package com.acme.testing;
@@ -167,100 +167,100 @@ class DockerNetworkIsolationTests {
 }
 ```
 
-### Điều gì được kiểm chứng?
+### What Is Verified?
 
-1. `Network.newNetwork()` tạo hai Docker networks có ID khác nhau.
-2. `redisA` và `redisB` đều dùng alias `cache` nhưng trên **hai network khác**.
-3. `SET shared-key alpha` và `SET shared-key beta` ghi vào **hai Redis process** riêng.
-4. Probe A truy vấn `cache` qua DNS ở network A và nhận `alpha`; probe B nhận `beta`.
-5. Hai dữ liệu **không bị đọc chéo** dù cùng key và cùng alias.
-6. `try-with-resources` đóng container trước network, kể cả khi assertion ném exception.
+1. `Network.newNetwork()` creates two Docker networks with distinct IDs.
+2. `redisA` and `redisB` both use the `cache` alias, but on **two different networks**.
+3. `SET shared-key alpha` and `SET shared-key beta` write to **two separate Redis processes**.
+4. Probe A resolves `cache` via DNS on network A and reads `alpha`; probe B reads `beta`.
+5. Neither dataset **crosses into the other** despite identical keys and aliases.
+6. `try-with-resources` closes containers before networks, even if an assertion throws.
 
-**Không suy rộng quá mức:** test này không chứng minh Docker network chống được tác nhân có quyền truy cập Docker daemon, và không chứng minh hai Redis servers dùng chung một external persistence volume sẽ an toàn. Nó kiểm tra chính xác *đường đi và state* mà test thiết lập.
+**Do not overgeneralize:** this test does not prove Docker networks block an actor with Docker daemon access, nor does it prove two Redis servers sharing an external persistence volume would be safe. It verifies the exact *path and state* the test sets up.
 
-### Điều kiện chạy và cách đọc lỗi
+### Run Conditions and Interpreting Failures
 
-- Cần JUnit 5, AssertJ, Testcontainers Core và Docker-compatible runtime; dùng Java hỗ trợ `var` và `try-with-resources`.
-- Redis image `redis:7.4-alpine` cần có `redis-cli`, `sh` và lệnh `sleep`; đó là lý do dùng cùng image cho probe.
-- `Wait.forLogMessage(...)` chờ log khởi động; nếu nâng image làm thay đổi log, cần thay wait strategy có ý nghĩa tương đương. Timeout ở bước start là lỗi **readiness**, không phải lỗi Redis key isolation.
-- Nếu cả hai probe đều trả cùng một giá trị, kiểm tra network attachment/alias, đừng vội tăng timeout.
-- Nếu Docker runtime trên CI có hạn chế network creation, test fail trước bước assert; phải sửa quyền và hạ tầng runner.
+- Requires JUnit 5, AssertJ, Testcontainers Core, and a Docker-compatible runtime; uses Java with `var` and `try-with-resources`.
+- Redis image `redis:7.4-alpine` includes `redis-cli`, `sh`, and `sleep`; that is why the same image serves as the probe.
+- `Wait.forLogMessage(...)` waits for startup logs; if upgrading the image changes log output, switch to an equivalent readiness strategy. A timeout at startup is a **readiness** failure, not a Redis key isolation bug.
+- If both probes return the same value, inspect network attachment/aliases instead of blindly raising timeouts.
+- If the CI Docker runtime restricts network creation, the test fails before assertions; fix runner permissions and infrastructure.
 
-Một kiểm thử **cô lập network có bằng chứng** nên quan sát được hành vi từ cả hai phía như ở đây, thay vì chỉ assert rằng đã gọi `withNetwork(...)`.
+An **evidence-backed network isolation test** should observe behavior from both sides like this, rather than merely asserting `withNetwork(...)` was called.
 
-## 4. Phạm vi network và vòng đời cleanup không được lệch
+## 4. Network Scope and Cleanup Lifecycle Must Stay Aligned
 
-Các tài nguyên network, container và Spring context có thể sống trong những phạm vi khác nhau.
+Networks, containers, and Spring contexts can live across different scopes.
 
-| Phạm vi mong muốn | Cách quản lý phù hợp | Điều cần tránh |
+| Desired Scope | Appropriate Management | What to Avoid |
 | --- | --- | --- |
-| **Một JUnit method** | `try (Network n = Network.newNetwork(); GenericContainer<?> ... )` | Đóng network trước khi container ngừng sử dụng |
-| **Một JUnit class** | Tạo network trong setup lớp; quản lý container/teardown cùng lớp | Để `@AfterEach` đóng network giữa các method |
-| **Một Spring `ApplicationContext`** | Cấu hình các container là bean Spring hoặc import container config có lifecycle tương ứng | JUnit `static @Container` dừng trước context đang cache |
-| **Nhiều test class trong cùng JVM** | Network/container sở hữu bởi một scope dùng chung rõ ràng | Một lớp tự gọi `network.close()` khi lớp khác còn cần |
-| **Một CI job** | Runner/daemon được cô lập, tài nguyên gắn với job | Xóa Docker network/container của job khác |
+| **One JUnit method** | `try (Network n = Network.newNetwork(); GenericContainer<?> ... )` | Closing the network before containers finish using it |
+| **One JUnit class** | Create network in class setup; manage containers/teardown in the same class | Letting `@AfterEach` close the network between methods |
+| **One Spring `ApplicationContext`** | Declare containers as Spring beans or import matching lifecycle configs | JUnit `static @Container` stopping before a cached context closes |
+| **Multiple test classes in one JVM** | Network/containers owned by an explicit shared scope | One class calling `network.close()` while another class still needs it |
+| **One CI job** | Isolated runner/daemon, resources tagged to the job | Deleting Docker networks/containers from another job |
 
-`Network` implements `AutoCloseable`; `GenericContainer` cũng có cơ chế close/stop. Trong ví dụ ở mục 3, tài nguyên được khai báo theo thứ tự **network trước, container sau**, nên Java đóng container trước khi gọi `Network.close()`.
+`Network` implements `AutoCloseable`; `GenericContainer` also provides close/stop. In Section 3's example, resources are declared **network first, containers second**, so Java closes the containers before calling `Network.close()`.
 
-### Không nhầm “port exposed” với “network riêng”
+### Do Not Confuse "Exposed Port" with "Private Network"
 
-Nếu chỉ cần Redis A nói chuyện với probe A trên **cùng Docker network**, việc publish `6379` ra host là không bắt buộc. Khi test Java/JDBC **chạy từ host**, lại cần endpoint mapped port và container host được Testcontainers trả về.
+If Redis A only needs to talk to probe A on **the same Docker network**, publishing `6379` to the host is unnecessary. When Java/JDBC tests **run from the host**, they need the mapped port and container host returned by Testcontainers.
 
-Không hard-code `localhost:5432`/`localhost:6379` vì:
+Never hardcode `localhost:5432`/`localhost:6379` because:
 
-- Testcontainers thường cấp mapped port động để tránh xung đột giữa test processes.
-- Trên remote Docker/CI, host của container có thể khác `localhost`.
-- Địa chỉ host không tương đương alias trong user-defined Docker network.
+- Testcontainers assigns dynamic mapped ports to avoid collisions between test processes.
+- On remote Docker/CI setups, the container host may not be `localhost`.
+- A host address is not equivalent to an alias inside a user-defined Docker network.
 
-### Không dùng network để che lỗi dữ liệu
+### Do Not Use Networks to Mask Data Bugs
 
-Nếu hai test dùng **chung server Redis** nhưng có hai Docker networks client khác nhau (qua một đường host hoặc gateway), cả hai vẫn có thể thao tác cùng key `shared-key`. Muốn dữ liệu độc lập, phải dùng **Redis instance khác**, key prefix riêng, hoặc database/namespace theo contract.
+If two tests hit the **same Redis server** from two separate client Docker networks (via a host route or gateway), both still mutate the same `shared-key`. To keep data independent, use **distinct Redis instances**, distinct key prefixes, or separate databases/namespaces per contract.
 
-## 5. PostgreSQL: chọn mức cô lập từ khóa nghiệp vụ đến container riêng
+## 5. PostgreSQL: Choosing Isolation Levels from Business Keys to Dedicated Containers
 
-Phần lớn flaky tests trong `@ApplicationModuleTest` xuất phát từ **dữ liệu dùng chung**, không phải việc thiếu Docker network riêng.
+Most flaky tests in `@ApplicationModuleTest` come from **shared data**, not from lacking a dedicated Docker network.
 
-| Mức cô lập | Chiến lược | Hợp với | Giới hạn / rủi ro |
+| Isolation Level | Strategy | Best For | Limits / Risks |
 | --- | --- | --- | --- |
-| **Row/business key** | `UUID.randomUUID()`; query và `DELETE WHERE order_id = ?` | CRUD/event-flow tests cùng DB, chạy song song | Global queries, triggers, sequences, retry vẫn có thể tác động |
-| **Test transaction rollback** | `@Transactional` với Spring TestContext | Repository test chỉ ghi trong transaction test | **Không rollback** transaction độc lập do `Scenario`/async listener commit |
-| **Schema riêng** | Schema theo suite/test context + datasource/migration tương ứng | Nhiều bảng, SQL names và data cần tách | `search_path`/default schema/connection pool phải cấu hình đúng; thay schema của datasource chung rất nguy hiểm |
-| **Database riêng** | Database name + credentials/migration riêng | Suite/phân vùng integration lớn | Cùng PostgreSQL process vẫn chia CPU/locks cấp instance và một số global config |
-| **Container riêng** | `PostgreSQLContainer` cho test class/suite/method | Test migration, retry/recovery, destructive DDL | Chi phí startup, RAM, Docker resource cao hơn |
+| **Row/business key** | `UUID.randomUUID()`; query and `DELETE WHERE order_id = ?` | Concurrent CRUD/event-flow tests on a shared DB | Global queries, triggers, sequences, retries can still interact |
+| **Test transaction rollback** | `@Transactional` with Spring TestContext | Repository tests writing only inside the test transaction | **Does not roll back** independent transactions committed by `Scenario`/async listeners |
+| **Dedicated schema** | Schema per suite/test context + matching datasource/migrations | Multiple tables, SQL names, and datasets needing separation | `search_path`/default schema/connection pools must match; switching schemas on a shared datasource is risky |
+| **Dedicated database** | Separate database name + credentials/migrations | Large integration suites/partitions | Shared PostgreSQL process still shares instance CPU/locks and certain globals |
+| **Dedicated container** | `PostgreSQLContainer` per test class/suite/method | Migration tests, retry/recovery, destructive DDL | Higher startup, RAM, and Docker resource cost |
 
-**Lựa chọn mặc định thực tế:** nếu test chỉ thêm/đọc/xóa shipment theo `orderId`, dùng ID riêng, predicate đúng ID và cleanup có điều kiện thường đủ. Khi test kiểm chứng **migration từ trạng thái trống**, lỗi schema/global DDL hoặc recovery không kiểm soát, hãy dùng **database/container riêng**.
+**Practical default:** if tests only insert/read/delete shipments by `orderId`, unique IDs, ID-scoped predicates, and conditional cleanup usually suffice. When tests verify **migrations from an empty state**, destructive schema/global DDL, or uncontrolled recovery, use a **dedicated database/container**.
 
-### Anti-pattern: cleanup global
+### Anti-Pattern: Global Cleanup
 
 ```sql
--- Nguy hiểm trong shared database nếu các test đang song song:
+-- Dangerous in a shared database when tests run in parallel:
 DELETE FROM shipments;
 TRUNCATE TABLE shipments CASCADE;
 ```
 
-Test A có thể xóa row test B trước khi B assert. `TRUNCATE ... CASCADE` còn có thể tác động nhiều bảng liên quan.
+Test A can wipe Test B's row before B asserts. `TRUNCATE ... CASCADE` can also wipe multiple related tables.
 
-**Cleanup theo phạm vi test:**
+**Test-scoped cleanup:**
 
 ```sql
 DELETE FROM shipments WHERE order_id = ?;
 ```
 
-Nếu nghiệp vụ tạo thêm `shipment_items`, `audit_entries` hay outbox, dọn **theo cùng correlation/business key** và thứ tự FK chính xác. Những bảng không có correlation ID cần một chiến lược fixture/test namespace khác.
+If business logic also writes `shipment_items`, `audit_entries`, or outbox rows, clean up **by the same correlation/business key** in proper foreign-key order. Tables lacking a correlation ID need a different fixture/test-namespace strategy.
 
-### Vì sao `@Transactional` không đủ?
+### Why Is `@Transactional` Insufficient?
 
-`Scenario.publish(...)` tạo stimulus trong transaction mới để hỗ trợ transactional listeners, còn `@ApplicationModuleListener` xử lý **sau commit, bất đồng bộ, trong transaction riêng**. Dữ liệu từ transaction này **không tự rollback** khi JUnit rollback transaction của test.
+`Scenario.publish(...)` creates its stimulus in a new transaction to trigger transactional listeners, and `@ApplicationModuleListener` runs **after commit, asynchronously, in its own transaction**. Data from those transactions **does not automatically roll back** when JUnit rolls back the test transaction.
 
-Với Given cần listener ở transaction khác nhìn thấy, phải bảo đảm setup **đã commit** trước khi publish. Dùng `TransactionTemplate` khi test không có outer transaction; nếu có, cần tách setup/transaction propagation rõ ràng.
+For Given state that an async listener in another transaction must read, ensure setup **committed** before publishing. Use `TransactionTemplate` when the test has no outer transaction; if it does, separate setup or transaction propagation explicitly.
 
-## 6. `@ApplicationModuleTest`: dữ liệu shipment độc lập dù dùng chung PostgreSQL
+## 6. `@ApplicationModuleTest`: Independent Shipment Data Despite Sharing PostgreSQL
 
-Ví dụ này dùng PostgreSQL thật, Spring-managed Testcontainer và hai test method cùng cấu hình context. Nó kiểm tra rằng mỗi `OrderPaid(id)` chỉ tạo shipment của **id hiện tại**, kết quả được đọc **sau commit**, và cleanup không xóa dữ liệu của method khác.
+This example uses real PostgreSQL, a Spring-managed Testcontainer, and two test methods sharing the same context configuration. It verifies that each `OrderPaid(id)` creates a shipment only for the **current ID**, reads the result **after commit**, and cleans up without deleting another method's data.
 
-### 6.1. Cấu hình container theo Spring context
+### 6.1. Container Configuration per Spring Context
 
-Dành cho **Testcontainers Java 2.x**:
+For **Testcontainers Java 2.x**:
 
 ```java
 package com.acme.shipping;
@@ -284,11 +284,11 @@ class ShippingPostgresTestConfig {
 }
 ```
 
-Cần tương thích Spring Boot/Spring Modulith/Testcontainers BOM, `spring-boot-testcontainers`, `testcontainers-postgresql`, JDBC driver và starter JDBC/JPA của ứng dụng. **Không** gắn `@Testcontainers`/`@Container` lên bean này: container được Spring quản lý, sống cùng `ApplicationContext` có thể được cache.
+Requires compatible Spring Boot / Spring Modulith / Testcontainers BOMs, `spring-boot-testcontainers`, `testcontainers-postgresql`, the JDBC driver, and the application's JDBC/JPA starter. **Do not** annotate this bean with `@Testcontainers`/`@Container`: the container is Spring-managed and lives alongside a potentially cached `ApplicationContext`.
 
-### 6.2. Schema và implementation mục tiêu
+### 6.2. Target Schema and Implementation
 
-Migration PostgreSQL minh họa (phải dùng version migration thực tế không trùng trong dự án):
+Illustrative PostgreSQL migration (must use a non-conflicting real migration version in your project):
 
 ```sql
 CREATE TABLE shipments (
@@ -297,7 +297,7 @@ CREATE TABLE shipments (
 );
 ```
 
-Event ở API công khai của module order:
+Event in the `order` module's public API:
 
 ```java
 package com.acme.order;
@@ -307,7 +307,7 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId) {}
 ```
 
-Repository ở module shipping:
+Repository in the `shipping` module:
 
 ```java
 package com.acme.shipping;
@@ -358,7 +358,7 @@ class ShipmentRepository {
 }
 ```
 
-Listener thuộc module shipping:
+Listener in the `shipping` module:
 
 ```java
 package com.acme.shipping;
@@ -383,9 +383,9 @@ class ShippingHandler {
 }
 ```
 
-`ON CONFLICT` giảm nguy cơ duplicate **row** khi event được gửi lại. Nó không chứng minh exactly-once cho những side effect khác (Kafka, email, external carrier).
+`ON CONFLICT` reduces the risk of duplicate **rows** when an event is re-sent. It does not prove exactly-once semantics for external side effects (Kafka, email, external carriers).
 
-### 6.3. Hai JUnit methods, một nguyên tắc cô lập
+### 6.3. Two JUnit Methods, One Isolation Principle
 
 ```java
 package com.acme.shipping;
@@ -445,24 +445,24 @@ class ShippingDataIsolationTests {
 }
 ```
 
-**Điều test kiểm tra:**
+**What the test verifies:**
 
-1. Mỗi invocation tạo `UUID` khác nhau; test không phụ thuộc thứ tự JUnit chạy A/B.
-2. `Scenario.publish` phát input event **một lần**, không lặp stimulus trong supplier polling.
-3. `forStateChange(...)` truy vấn database lại đến khi đúng `READY` cho `id`; không pass do `Optional.of("PENDING")` hoặc row test khác.
-4. `andVerify(...)` kiểm chứng đúng row, không assert toàn bảng.
-5. `andCleanup(...)` xóa row **của id hiện tại** qua transaction riêng. Callback được gọi sau Scenario dù thành công hay thất bại, khi nó đã được đăng ký.
-6. Assert cuối kiểm tra cleanup ở **happy path**. Khi Scenario ném exception, statement cuối không chạy — vì vậy nó không kiểm chứng được callback trong failure path.
+1. Each invocation generates a different `UUID`; tests do not depend on JUnit running A/B in a specific order.
+2. `Scenario.publish` emits the input event **once**, without repeating the stimulus inside the polling supplier.
+3. `forStateChange(...)` re-queries the database until `READY` appears for `id`; it will not pass on `Optional.of("PENDING")` or another test's row.
+4. `andVerify(...)` asserts that exact row rather than asserting over the whole table.
+5. `andCleanup(...)` deletes **the current ID's** row in a separate transaction. The callback executes after `Scenario` finishes—whether succeeding or failing—once registered.
+6. The final assertion verifies cleanup on the **happy path**. If `Scenario` throws, the trailing statement does not execute—so do not treat that line as proof of failure-path cleanup.
 
-Đây là ví dụ có thể triển khai trong Spring Boot project **đã có migration, datasource và transaction manager**. Không thể chạy chỉ bằng copy mỗi class test mà thiếu application/DB setup.
+This example can be implemented inside a Spring Boot project that **already has migrations, a datasource, and a transaction manager**. It cannot run simply by copying the test class alone without application/DB setup.
 
-**Lưu ý quan trọng:** nếu Scenario timeout nhưng listener còn chạy hoặc có retry sau đó, callback cleanup có thể thực thi **trước** side effect đến muộn. Trong những test recovery/async có retry không dự đoán được, chọn isolation mạnh hơn (database/container riêng, chặn task đúng contract hoặc dọn theo lifecycle cuối được kiểm soát).
+**Important note:** if `Scenario` times out while the listener is still running or later retries occur, the cleanup callback can run **before** late side effects appear. In recovery/async tests with unpredictable retries, choose stronger isolation (a dedicated database/container, awaiting explicit task completion, or controlled end-of-lifecycle cleanup).
 
-## 7. Cô lập event và transaction: correlation ID phải có mặt trong mọi phép chờ
+## 7. Event and Transaction Isolation: Correlation IDs Must Be in Every Wait
 
-Một Docker network riêng **không ngăn** Spring application event của các test trong cùng `ApplicationContext` bị nhận nhầm. Test Context có thể được cache; executor, singleton bean và event publisher có thể được chia sẻ.
+A dedicated Docker network **does not prevent** Spring application events from tests sharing an `ApplicationContext` from being misread. TestContexts can be cached; executors, singleton beans, and event publishers can be shared.
 
-### Trường hợp pass giả
+### False-Pass Case
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -470,9 +470,9 @@ scenario.publish(new OrderPaid(orderId))
         .toArrive();
 ```
 
-Nếu test khác vừa phát `ShipmentPrepared` của một đơn khác, test này có thể hoàn tất dù shipment của `orderId` hiện tại chưa xử lý xong.
+If another test just published `ShipmentPrepared` for a different order, this test can pass even before the current `orderId`'s shipment finishes processing.
 
-### Chờ đúng event instance
+### Waiting for the Exact Event Instance
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -482,43 +482,43 @@ scenario.publish(new OrderPaid(orderId))
                 assertThat(event.orderId()).isEqualTo(orderId));
 ```
 
-`ShipmentPrepared` là event output **do dự án định nghĩa**; listener ví dụ ở mục 6 chỉ ghi DB, nên đoạn event-based này là **biến thể hợp đồng** khi application thực sự phát event `ShipmentPrepared`.
+`ShipmentPrepared` is a **project-defined** output event; Section 6's example listener only writes to the DB, so this event-based snippet is a **contract variant** for applications that actually emit `ShipmentPrepared`.
 
-**Ba tầng correlation nên trùng khớp:**
+**Three correlation layers should align:**
 
 - Stimulus: `OrderPaid(orderId)`.
-- Observation: predicate DB `WHERE order_id = ?` hoặc matcher `event.orderId()`.
-- Cleanup: `DELETE ... WHERE order_id = ?` hoặc xóa publication/fixture theo ID thích hợp.
+- Observation: DB predicate `WHERE order_id = ?` or matcher `event.orderId()`.
+- Cleanup: `DELETE ... WHERE order_id = ?` or deleting publications/fixtures by the matching ID.
 
-### Event registry và task đến muộn
+### Event Registry and Late Tasks
 
-Khi bật Spring Modulith Event Publication Registry có persistence, một publication failed/pending có thể được retry/resubmit sau lúc test đầu tiên kết thúc. Event handler cần **idempotency** và test recovery nên có database/registry fixture riêng. Không xóa toàn bộ bảng registry nếu nhiều test đang dùng cùng DB.
+When Spring Modulith's persistent Event Publication Registry is enabled, a failed/pending publication can be retried/resubmitted after the first test finishes. Event handlers need **idempotency**, and recovery tests should use isolated database/registry fixtures. Never wipe the entire registry table if multiple tests share the same DB.
 
-**Quan sát event chưa đồng nghĩa DB đã commit:** một listener có thể phát Spring event **trước khi transaction của nó commit**. Khi contract là “DB đã sẵn sàng”, ưu tiên `andWaitForStateChange(...)` query trạng thái đã commit, rồi mới cleanup.
+**Observing an event does not mean the DB committed:** a listener might emit a Spring event **before its transaction commits**. When the contract is "DB is ready," prefer `andWaitForStateChange(...)` querying committed state before cleaning up.
 
-### Vì sao rollback không bảo vệ event flow tự động?
+### Why Doesn't Rollback Automatically Protect Event Flows?
 
-`@Transactional` trên JUnit test chỉ rollback transaction do TestContext quản lý. Transaction độc lập của `Scenario` và `@ApplicationModuleListener` đã commit thì **không tự bị rollback**. Do đó:
+`@Transactional` on a JUnit test only rolls back the TestContext-managed transaction. Independent transactions committed by `Scenario` and `@ApplicationModuleListener` are **not automatically rolled back**. Therefore:
 
-- Given cần listener async đọc phải commit trước stimulus.
-- Assertion phải chờ đúng state cuối.
-- Cleanup dữ liệu commit phải dùng transaction riêng hoặc test database độc lập.
-- Nếu handler phát Kafka/AMQP, DB rollback không “thu hồi” message đã ra broker.
+- Given data needed by an async listener must commit before the stimulus.
+- Assertions must wait for the true final state.
+- Cleaning up committed data requires a separate transaction or an isolated test database.
+- If a handler publishes to Kafka/AMQP, DB rollback cannot "recall" a message already sent to the broker.
 
-## 8. Broker, cache và namespace: network riêng chưa đủ
+## 8. Brokers, Caches, and Namespaces: A Separate Network Is Not Enough
 
-Một Kafka broker hay RabbitMQ server **có thể được nhiều test truy cập qua các đường network khác nhau**. Khi cùng dùng server, các loại state bên trong vẫn chia sẻ.
+A single Kafka broker or RabbitMQ server **can be reached by multiple tests over different network paths**. When sharing the server, internal state is still shared.
 
-| Công nghệ | State có thể giao thoa | Chiến lược cô lập |
+| Technology | State That Can Interfere | Isolation Strategy |
 | --- | --- | --- |
-| **Kafka** | Topic, consumer group, offsets, messages còn retention | Topic riêng theo suite khi cần topology sạch; group riêng cho probe; record key/eventId theo test |
-| **RabbitMQ** | Exchange, queue, binding, unacked/redelivered message | Queue/exchange namespace riêng; routing key/correlation ID; cleanup queue có owner |
-| **Redis** | Key, TTL, lock, session, rate limit | Key prefix `it:<runId>:<id>`; xóa đúng prefix hoặc Redis/container riêng |
-| **PostgreSQL** | Rows, sequences, locks, schema, event registry | Business key + cleanup; schema/database riêng cho global state |
+| **Kafka** | Topics, consumer groups, offsets, retained messages | Dedicated topics per suite when clean topology is needed; dedicated probe groups; per-test record keys/`eventId` |
+| **RabbitMQ** | Exchanges, queues, bindings, unacked/redelivered messages | Dedicated queue/exchange namespaces; routing keys/correlation IDs; owner-scoped queue cleanup |
+| **Redis** | Keys, TTLs, locks, sessions, rate limits | Key prefixes `it:<runId>:<id>`; prefix-scoped cleanup or dedicated Redis/container |
+| **PostgreSQL** | Rows, sequences, locks, schemas, event registry | Business keys + cleanup; dedicated schemas/databases for global state |
 
-### Kafka: topic, group và key là ba mục tiêu khác nhau
+### Kafka: Topic, Group, and Key Are Three Separate Targets
 
-Ví dụ tên được tạo theo **suite run**:
+Example names generated per **suite run**:
 
 ```java
 String runId = UUID.randomUUID().toString().replace("-", "");
@@ -527,45 +527,45 @@ String consumerGroup = "shipping-probe-" + runId;
 String recordKey = orderId.toString();
 ```
 
-Trong một test thực tế, `topic` và `consumerGroup` phải được đưa vào **cấu hình producer, consumer, admin/topic declaration** trước khi Spring client/listener khởi động. Chỉ sinh ba chuỗi trong test method **không** làm `@KafkaListener` đổi topic đã đăng ký.
+In a real test, `topic` and `consumerGroup` must be wired into **producer, consumer, and admin/topic declarations** before Spring clients/listeners start. Simply generating three strings inside a test method **does not** make `@KafkaListener` switch its registered topic.
 
-Kiểm chứng record phải so cả **topic, key, payload/eventId**, không chỉ “đã đọc được một message”. Với test cần xác nhận consumer đã xử lý nghiệp vụ, kiểm tra state DB đã commit, không chỉ Spring `PublishedEvents`.
+Record verification must check **topic, key, and payload/`eventId`**, not merely "some message arrived." For tests proving the business consumer processed the event, check committed DB state rather than Spring `PublishedEvents` alone.
 
-**Consumer group riêng không xóa record cũ:** group mới có thể đọc record còn retention khi dùng `auto.offset.reset=earliest`. Vì vậy vẫn cần correlation ID/record key và chiến lược offset/topology.
+**A dedicated consumer group does not erase old records:** a fresh group using `auto.offset.reset=earliest` reads retained records from earlier tests. Hence correlation IDs/record keys and offset/topology strategies are still essential.
 
-### RabbitMQ: đừng purge queue chung
+### RabbitMQ: Never Purge a Shared Queue
 
-Nếu test A purge queue `shipping.requests` trong `@AfterEach` còn test B đang chờ delivery, B có thể timeout. Nếu từng suite cần topology sạch, tạo queue riêng theo run ID, thiết lập binding đúng, rồi xóa **queue thuộc suite đó** khi consumer đã ngừng.
+If Test A purges `shipping.requests` in `@AfterEach` while Test B is waiting for delivery, B can time out. If each suite needs clean topology, create dedicated queues per run ID, configure bindings properly, and delete **only that suite's queues** after consumers stop.
 
-Với custom exchange, phải kiểm tra exchange + binding + routing key; việc broker ready không chứng minh message đã route tới đúng queue.
+With custom exchanges, check exchange + binding + routing key; a healthy broker does not prove messages routed to the right queue.
 
-### Redis: không chỉ randomize key trong assertion
+### Redis: Never Randomize Keys Only in Assertions
 
-Nếu cùng Redis container, cấu hình application thực phải dùng prefix theo test/suite cho **mọi lệnh ghi**, không chỉ test query. Ví dụ:
+When sharing a Redis container, actual application code must use the test/suite prefix for **every write**, not just test queries. For example:
 
 ```java
 String key = "it:" + runId + ":" + orderId + ":shipment";
 ```
 
-Khi handler production hard-code key `shipment:<orderId>`, một biến `key` trong test không làm handler dùng prefix đó. Hoặc inject namespace bằng configuration có chủ đích, hoặc cấp Redis instance/database riêng.
+When production handlers hardcode `shipment:<orderId>`, a local `key` variable inside a test won't make the handler adopt that prefix. Either inject the namespace via explicit configuration or provision dedicated Redis instances/databases.
 
-## 9. Parallel tests, Spring Context cache và kịch bản chẩn đoán
+## 9. Parallel Tests, Spring Context Cache, and Diagnostic Scenarios
 
-Network và DB isolation đúng vẫn có thể bị phá bởi **vòng đời** không khớp.
+Even sound network and DB isolation can be broken by mismatched **lifecycles**.
 
-### Static container của JUnit khác bean container của Spring
+### JUnit Static Containers Differ from Spring Bean Containers
 
-- `@Testcontainers` + **instance `@Container`**: JUnit extension start/stop theo **method**.
-- `@Testcontainers` + **static `@Container`**: start/stop theo **class**.
-- `@TestConfiguration @Bean @ServiceConnection`: Spring Boot start/stop theo **`ApplicationContext`**, có thể được cache giữa các lớp.
+- `@Testcontainers` + **instance `@Container`**: JUnit extension starts/stops per **method**.
+- `@Testcontainers` + **static `@Container`**: starts/stops per **class**.
+- `@TestConfiguration @Bean @ServiceConnection`: Spring Boot starts/stops per **`ApplicationContext`**, which may be cached across classes.
 
-Nếu JUnit dừng `static @Container` sau lớp A nhưng Spring tiếp tục dùng cached context chứa datasource của A trong lớp B, B có thể gặp `Connection refused`. Với nhiều `@ApplicationModuleTest` chia sẻ context, container do **Spring quản lý** thường phù hợp hơn.
+If JUnit stops a `static @Container` after Class A while Spring keeps reusing the cached context containing A's datasource in Class B, B can hit `Connection refused`. Across multiple `@ApplicationModuleTest` classes sharing a context, **Spring-managed** containers are usually a better fit.
 
-**Testcontainers JUnit Jupiter extension được tài liệu mô tả là đã kiểm thử với thực thi tuần tự; chạy parallel bằng extension không được hỗ trợ chính thức.** Khi cần parallel module tests, không nên mặc định mọi kết hợp lifecycle đều an toàn chỉ vì test của bạn có UUID riêng.
+**The Testcontainers JUnit Jupiter extension is documented as tested for sequential execution; parallel execution with the extension is not officially supported.** When running module tests in parallel, never assume all lifecycle combinations are safe simply because your tests use unique UUIDs.
 
-### Khóa những thao tác global không thể namespace
+### Locking Global Operations That Cannot Be Namespaced
 
-Một test thực sự cần thay đổi schema chung có thể dùng JUnit Jupiter `@ResourceLock`:
+A test that genuinely must alter a shared schema can use JUnit Jupiter `@ResourceLock`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -577,36 +577,36 @@ import org.junit.jupiter.api.parallel.ResourceLock;
         mode = ResourceAccessMode.READ_WRITE)
 @Test
 void migratesSharedSchema() {
-    // Thao tác DDL/schema chung có chủ đích.
+    // Intentional shared DDL/schema operation.
 }
 ```
 
-Lock được JUnit engine tôn trọng giữa các test **cùng khai báo resource key đó**; nó không khóa một CI process khác hoặc một tool kết nối DB bên ngoài. Không dùng lock làm lý do để bỏ cleanup theo ID trong các test CRUD.
+The lock is enforced by the JUnit engine across tests **declaring that same resource key**; it does not lock another CI process or external DB client. Never use locks as an excuse to skip ID-scoped cleanup in CRUD tests.
 
-### Runbook: test pass một mình, fail khi chạy cùng suite
+### Runbook: Test Passes Alone, Fails in the Full Suite
 
-| Biểu hiện | Tầng cần kiểm tra | Cách chứng minh nguyên nhân |
+| Symptom | Layer to Check | How to Prove Root Cause |
 | --- | --- | --- |
-| Probe ở network A đọc giá trị B | Docker network/alias | Log `Network.getId()`, container attachment và truy vấn từ **hai** probe |
-| Test B `Connection refused` sau A | Container/context lifecycle | Kiểm tra ai stop container; Spring context có được cache không |
-| Duplicate key trên PostgreSQL | Fixture/state | Xác định `orderId` cố định hoặc row test trước chưa cleanup |
-| B pass dù listener B bị tắt | Assertion quá rộng | Buộc query/matcher đúng ID, không dùng `count(*) > 0` |
-| B timeout khi A chạy song song | Cleanup/race | Tìm `deleteAll()`, `TRUNCATE` hoặc schema reset từ A |
-| Kafka consumer không thấy message | Group/offset/assignment | Kiểm tra group, assignment, `auto.offset.reset` và key |
-| RabbitMQ nhận sai payload | Queue/routing | Kiểm tra queue/binding namespace và correlation ID |
-| Row đã xóa lại xuất hiện | Async retry/event registry | Correlate transaction, retry logs và post-cleanup writes |
-| CI khác bị mất container | Docker runner/resource owner | Kiểm tra resource labels, network/volume ownership; không chạy global prune |
+| Probe on network A reads B's value | Docker network/alias | Log `Network.getId()`, container attachments, and query from **both** probes |
+| Test B gets `Connection refused` after A | Container/context lifecycle | Check who stops the container; check whether Spring cached the context |
+| Duplicate key on PostgreSQL | Fixtures/state | Find hardcoded `orderId` or uncleaned rows from a prior test |
+| B passes even with listener B disabled | Overly broad assertion | Force ID-scoped queries/matchers; never use `count(*) > 0` |
+| B times out while A runs concurrently | Cleanup/race | Look for `deleteAll()`, `TRUNCATE`, or schema resets from A |
+| Kafka consumer misses messages | Groups/offsets/assignments | Check group, assignment, `auto.offset.reset`, and key |
+| RabbitMQ receives wrong payload | Queues/routing | Check queue/binding namespaces and correlation IDs |
+| Deleted row reappears | Async retries/event registry | Correlate transactions, retry logs, and post-cleanup writes |
+| Another CI job loses its container | Docker runner/resource owner | Check resource labels, network/volume ownership; never run global prune |
 
-**Chẩn đoán theo thứ tự:** kiểm tra network endpoint → actual datasource/broker → fixture ID → transaction commit → assertion predicate → cleanup → listener async/retry → lifecycle và CI concurrency. Đừng tăng `Thread.sleep` hoặc timeout khi chưa xác định đúng tầng.
+**Diagnose in order:** check network endpoints → actual datasource/broker → fixture IDs → transaction commits → assertion predicates → cleanup → async listeners/retries → lifecycle and CI concurrency. Never increase `Thread.sleep` or timeouts before identifying the exact layer.
 
-## 10. Kiểm chứng trên CI, checklist và bài tập
+## 10. CI Verification, Checklist, and Practice Exercises
 
-Một bộ kiểm thử có ý nghĩa nên gồm **hai phép chứng minh độc lập**:
+A meaningful test suite should include **two independent proofs**:
 
-- **Network isolation test:** hai Docker networks có alias `cache` giống nhau; Redis A/B giữ hai giá trị khác nhau; probe bên A/B đọc đúng giá trị.
-- **Data isolation/module test:** hai invocation `Scenario` có `orderId` riêng; query DB chờ `READY` đúng ID; cleanup không xóa fixture của invocation khác.
+- **Network isolation test:** two Docker networks share the `cache` alias; Redis A/B hold distinct values; probes on A/B read their own values.
+- **Data isolation / module test:** two `Scenario` invocations use distinct `orderId`s; DB queries wait for `READY` for the exact ID; cleanup never deletes the other invocation's fixtures.
 
-Bên cạnh đó, chạy:
+Alongside those, run:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -621,58 +621,58 @@ class ModuleArchitectureTests {
 }
 ```
 
-`Application.class` phải được thay bằng Spring Boot application class thật. Phép kiểm `verify()` không cần Docker, không thay thế network/data tests; ngược lại, hai container Redis riêng không tự phát hiện việc module shipping import `order.internal.*`.
+`Application.class` must be replaced with the real Spring Boot application class. `ApplicationModules.verify()` needs no Docker and does not replace network/data tests; conversely, two isolated Redis containers will not catch `shipping` importing `order.internal.*`.
 
-### Ma trận chạy đề xuất
+### Recommended Execution Matrix
 
-| Cách chạy | Mục tiêu phát hiện |
+| Run Mode | Defects Targeted |
 | --- | --- |
-| Chạy test A riêng nhiều lần | Ổn định cơ bản, không phụ thuộc fixture cũ |
-| Chạy A rồi B, sau đó đảo thứ tự | State leakage và thứ tự chạy |
-| Chạy nguyên suite có context cache | Container lifecycle và singleton leakage |
-| Chạy parallel theo cấu hình được hỗ trợ | Cleanup đua nhau, shared groups/locks |
-| Chạy trên runner sạch | Migration/bootstrap thực tế và network permissions |
-| Chạy failure/retry có DB/broker riêng | Side effect đến muộn và idempotency |
+| Run Test A alone repeatedly | Baseline stability, no reliance on stale fixtures |
+| Run A then B, then reverse order | State leakage and order dependency |
+| Run full suite with context caching | Container lifecycle and singleton leakage |
+| Run in parallel under supported configuration | Cleanup races, shared groups/locks |
+| Run on a clean runner | Real migrations/bootstrap and network permissions |
+| Run failure/retry tests with dedicated DB/broker | Late side effects and idempotency |
 
-**Checklist trước khi đánh dấu module test đạt:**
+**Checklist before marking a module test complete:**
 
-- [ ] Mỗi nhóm cần cách ly có `Network.newNetwork()` hoặc giải pháp network tương đương; không dùng alias toàn cục vô ý.
-- [ ] Đường JVM → container lấy `getHost()/getMappedPort()` hoặc typed connection URL; đường container → container dùng network alias/internal port.
-- [ ] Không publish host port nếu không cần; không xem network là security boundary tuyệt đối.
-- [ ] Network và các container có lifecycle/owner rõ ràng; đóng container **trước** network.
-- [ ] Mỗi test có business ID riêng; mọi query, event matcher và cleanup dùng đúng ID.
-- [ ] Không dọn toàn bảng/topic/queue đang được test khác sử dụng.
-- [ ] Given đã commit khi listener bất đồng bộ cần đọc; không phụ thuộc rollback JUnit cho `Scenario`.
-- [ ] Chờ state đã commit bằng predicate rõ ràng; không dùng delay tùy ý.
-- [ ] Event/outbox/retry có chiến lược idempotency và cách ly mạnh hơn khi cần.
-- [ ] Spring TestContext cache và container lifecycle không xung đột.
-- [ ] Với broker, phân biệt topic/queue, consumer group, offset và correlation ID.
-- [ ] Có test migration/schema mới khi kiểm chứng bootstrap sạch; không dựa vào DB reuse tình cờ.
-- [ ] CI dùng runtime có quyền tạo network, đủ resources và không xóa resource của job khác.
-- [ ] `ApplicationModules.verify()` vẫn thuộc quality gate kiến trúc.
+- [ ] Every group requiring isolation has `Network.newNetwork()` or equivalent network separation; no accidental global aliases.
+- [ ] JVM → container paths use `getHost()/getMappedPort()` or typed connection URLs; container → container paths use network aliases/internal ports.
+- [ ] Host ports are not published unnecessarily; networks are not treated as an absolute security boundary.
+- [ ] Networks and containers have clear lifecycles/owners; containers close **before** networks.
+- [ ] Every test uses its own business ID; every query, event matcher, and cleanup uses that ID.
+- [ ] No wiping whole tables/topics/queues while other tests use them.
+- [ ] Given data is committed when async listeners must read it; never rely on JUnit rollback for `Scenario`.
+- [ ] Committed state awaited via explicit predicates; no arbitrary delays.
+- [ ] Events/outbox/retries have idempotency strategies and stronger isolation where required.
+- [ ] Spring TestContext cache and container lifecycles do not conflict.
+- [ ] For brokers, topics/queues, consumer groups, offsets, and correlation IDs are kept distinct.
+- [ ] Dedicated clean-DB migration/schema tests exist rather than relying on accidental DB reuse.
+- [ ] CI runtime allows network creation, provides ample resources, and never deletes another job's resources.
+- [ ] `ApplicationModules.verify()` remains in the architectural quality gate.
 
-### Bài tập có đáp án gợi ý
+### Practice Exercises with Answer Hints
 
-1. **Hai alias trùng:** Dựng hai Docker network, mỗi network có Redis alias `cache`. Viết một probe trên từng network và chứng minh giá trị `shared-key` không bị đọc chéo. *Gợi ý:* `Network.newNetwork()`, `withNetworkAliases(...)`, `execInContainer(...)`.
-2. **Host vs network:** Một container app gọi `cache:6379` thành công, nhưng test Java trên host không resolve được `cache`. Vì sao? *Gợi ý:* DNS alias có phạm vi Docker network; JVM dùng `getHost()/getMappedPort()` nếu đã publish port.
-3. **Cleanup global:** Test A gọi `DELETE FROM shipments` sau khi B đã lưu shipment. Vì sao B timeout? *Gợi ý:* xóa theo `orderId`.
-4. **Rollback sai kỳ vọng:** Test dùng `@Transactional` và `Scenario.publish`. Vì sao row listener commit vẫn có sau test? *Gợi ý:* transaction mới/async listener.
-5. **Event không cùng ID:** Test B nhận `ShipmentPrepared` của A và pass. Sửa matcher như thế nào? *Gợi ý:* `event.orderId().equals(orderIdB)`.
-6. **Kafka cũ:** Hai consumer groups khác nhau nhưng cùng topic vẫn thấy record cũ. Cần thêm gì? *Gợi ý:* offset strategy và event ID/key; group riêng không xóa retention.
-7. **Context cache:** JUnit `static @Container` dừng sau lớp A, Spring context vẫn cache. Sửa lifecycle như thế nào? *Gợi ý:* Spring-managed container bean.
-8. **Schema migration:** Một test thay đổi `public` schema và không thể chạy song song. Giải pháp cô lập mạnh hơn row-level là gì? *Gợi ý:* schema/database/container riêng, hoặc `@ResourceLock` nếu bắt buộc.
-9. **Async cleanup:** `Scenario` timeout, cleanup đã xóa row, nhưng retry tái tạo nó. Test cần thay đổi gì? *Gợi ý:* chờ lifecycle cuối có ý nghĩa, idempotency, database riêng cho recovery tests.
-10. **Quality gate:** Vì sao hai network cô lập đúng không chứng minh ứng dụng tuân thủ module dependencies? *Gợi ý:* thêm `ApplicationModules.verify()`.
+1. **Two identical aliases:** Spin up two Docker networks, each with a Redis instance aliased `cache`. Write a probe on each network and prove `shared-key` values do not cross-read. *Hint:* `Network.newNetwork()`, `withNetworkAliases(...)`, `execInContainer(...)`.
+2. **Host vs. network:** An app container calls `cache:6379` successfully, yet a host Java test cannot resolve `cache`. Why? *Hint:* DNS aliases are scoped to the Docker network; the JVM uses `getHost()/getMappedPort()` if ports are published.
+3. **Global cleanup:** Test A runs `DELETE FROM shipments` after B saved its shipment. Why does B time out? *Hint:* delete by `orderId`.
+4. **Misguided rollback expectation:** A test uses `@Transactional` with `Scenario.publish`. Why does the listener-committed row remain after the test? *Hint:* new transactions / async listener.
+5. **Mismatched event ID:** Test B receives A's `ShipmentPrepared` and passes. How do you fix the matcher? *Hint:* `event.orderId().equals(orderIdB)`.
+6. **Stale Kafka records:** Two distinct consumer groups on the same topic still see old records. What else is needed? *Hint:* offset strategy and event IDs/keys; separate groups do not clear retention.
+7. **Context cache:** JUnit `static @Container` stops after Class A while the Spring context stays cached. How do you fix the lifecycle? *Hint:* Spring-managed container bean.
+8. **Schema migrations:** A test alters the `public` schema and cannot run in parallel. What isolation is stronger than row-level? *Hint:* dedicated schema/database/container, or `@ResourceLock` if unavoidable.
+9. **Async cleanup:** `Scenario` times out, cleanup deletes the row, then a retry recreates it. What should change in the test? *Hint:* await meaningful final lifecycle, enforce idempotency, dedicated DB for recovery tests.
+10. **Quality gate:** Why do two properly isolated networks still fail to prove the app obeys module dependencies? *Hint:* add `ApplicationModules.verify()`.
 
-## Tài liệu tham khảo
+## References
 
-- [Testcontainers Java — Networking and communicating with containers](https://java.testcontainers.org/features/networking/): `Network.newNetwork()`, alias, host/mapped port, custom network và cleanup qua `AutoCloseable`.
-- [Testcontainers Java — JUnit 5 integration](https://java.testcontainers.org/test_framework_integration/junit_5/): instance/static `@Container`, lifecycle và giới hạn khi chạy parallel.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): Spring-managed container beans, `@ServiceConnection` và tương tác với Spring TestContext cache.
-- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache keys, eviction và context lifecycle.
-- [Spring Framework — Transaction Management in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): test-managed transaction và giới hạn rollback.
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, state/event waiting và transaction mới.
-- [Spring Modulith — Scenario.When Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andCleanup(...)` sau hoàn tất Scenario.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, publication registry và retry.
-- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và luật phụ thuộc.
-- [JUnit Jupiter — ResourceLock](https://docs.junit.org/5.14.4/api/org.junit.jupiter.api/org/junit/jupiter/api/parallel/ResourceLock.html): khóa tài nguyên dùng chung giữa những test cùng tham gia JUnit engine.
+- [Testcontainers Java — Networking and communicating with containers](https://java.testcontainers.org/features/networking/): `Network.newNetwork()`, aliases, host/mapped ports, custom networks, and cleanup via `AutoCloseable`.
+- [Testcontainers Java — JUnit 5 integration](https://java.testcontainers.org/test_framework_integration/junit_5/): instance/static `@Container`, lifecycles, and parallel execution caveats.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): Spring-managed container beans, `@ServiceConnection`, and interactions with Spring TestContext caching.
+- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache keys, eviction, and context lifecycles.
+- [Spring Framework — Transaction Management in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): test-managed transactions and rollback boundaries.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, state/event waiting, and new transactions.
+- [Spring Modulith — Scenario.When Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andCleanup(...)` after Scenario completion.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, publication registry, and retries.
+- [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and dependency rules.
+- [JUnit Jupiter — ResourceLock](https://docs.junit.org/5.14.4/api/org.junit.jupiter.api/org/junit/jupiter/api/parallel/ResourceLock.html): locking shared resources across tests inside the JUnit engine.

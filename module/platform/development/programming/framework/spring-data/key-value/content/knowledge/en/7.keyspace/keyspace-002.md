@@ -1,18 +1,18 @@
-# Keyspace mặc định suy ra từ tên lớp
+# Default Keyspace Derived from Class Name
 
-## Bối cảnh
+## Context
 
-Trong Spring Data KeyValue, dữ liệu được tổ chức thành các nhóm logic gọi là keyspace. Mỗi entity được lưu trong một keyspace và được định vị bằng key, thường là giá trị của thuộc tính được đánh dấu `@Id`. Khi một entity không khai báo keyspace tường minh, Spring Data KeyValue cần một quy tắc để xác định nhóm dữ liệu mà entity đó thuộc về.
+In Spring Data KeyValue, data is organized into logical groups called keyspaces. Each entity is stored in a keyspace and located by a key, typically the value of the property annotated with `@Id`. When an entity does not explicitly declare a keyspace, Spring Data KeyValue needs a rule to determine which data group the entity belongs to.
 
-Với cấu hình mặc định, keyspace được suy ra từ tên lớp entity thông qua cơ chế phân giải keyspace. Vì vậy, tên lớp không chỉ ảnh hưởng cách mã nguồn được tổ chức; nó còn có thể trở thành một phần của namespace dữ liệu. Hiểu quy tắc này giúp tránh nhầm lẫn khi đọc dữ liệu, đổi tên lớp hoặc tổ chức nhiều loại entity trong cùng một ứng dụng.
+With the default configuration, the keyspace is derived from the entity class name through the keyspace resolution mechanism. Therefore, the class name does not only affect how source code is organized; it can also become part of the data namespace. Understanding this rule helps avoid confusion when reading data, renaming classes, or organizing multiple entity types within the same application.
 
-Module `SPRING_DATA_KEY_VALUE` sử dụng entity, keyspace, `KeyValueTemplate` và repository để làm việc với dữ liệu dạng khóa–giá trị. Bài này tập trung vào keyspace mặc định, cách nó được sử dụng khi thao tác dữ liệu và cách cố định tên keyspace khi muốn namespace ổn định qua các lần refactor.
+The `SPRING_DATA_KEY_VALUE` module uses entities, keyspaces, `KeyValueTemplate`, and repositories to work with key-value data. This article focuses on the default keyspace, how it is used when performing data operations, and how to pin the keyspace name when you want a stable namespace across refactorings.
 
-## 1. Keyspace và key khác nhau như thế nào?
+## 1. How Do Keyspace and Key Differ?
 
-Keyspace là tên không gian logic chứa các phần tử cùng loại hoặc cùng mục đích. Key là định danh của một phần tử bên trong keyspace đó. Value là đối tượng được lưu tại vị trí tương ứng.
+A keyspace is the name of a logical space containing elements of the same type or purpose. A key is the identifier of an element within that keyspace. A value is the object stored at the corresponding location.
 
-Có thể hình dung cấu trúc như sau:
+You can visualize the structure as follows:
 
 ```text
 Keyspace: Customer
@@ -23,21 +23,21 @@ Keyspace: PurchaseOrder
     Key: order-9001   -> Value: PurchaseOrder(id=order-9001, ...)
 ```
 
-Keyspace tách các nhóm dữ liệu. Vì vậy, cùng một chuỗi key có thể xuất hiện trong hai keyspace khác nhau mà vẫn đại diện cho hai phần tử khác nhau. Ví dụ, `customer-42` trong `Customer` và `customer-42` trong `PurchaseOrder` không phải cùng một vị trí dữ liệu.
+Keyspaces separate data groups. Therefore, the same key string can appear in two different keyspaces while still representing two different elements. For example, `customer-42` in `Customer` and `customer-42` in `PurchaseOrder` do not point to the same data location.
 
-| Thành phần | Câu hỏi được trả lời | Ví dụ |
+| Component | Question Answered | Example |
 | --- | --- | --- |
-| Keyspace | Dữ liệu thuộc nhóm nào? | `Customer` |
-| Key | Phần tử nào trong nhóm? | `customer-42` |
-| Value | Nội dung được lưu là gì? | Đối tượng `Customer` |
+| Keyspace | Which group does the data belong to? | `Customer` |
+| Key | Which element within the group? | `customer-42` |
+| Value | What content is stored? | `Customer` object |
 
-Keyspace không phải là thuộc tính `id`, cũng không phải tên package Java. Nó là namespace do tầng mapping và adapter sử dụng để nhóm dữ liệu.
+A keyspace is neither the `id` property nor the Java package name. It is a namespace used by the mapping layer and the adapter to group data.
 
-## 2. Quy tắc keyspace mặc định
+## 2. Default Keyspace Rule
 
-Khi entity không khai báo `@KeySpace`, Spring Data KeyValue sử dụng resolver mặc định dựa trên tên lớp. Trong cách phân giải theo tên lớp mặc định, keyspace thường là tên đơn giản của lớp entity (`Class.getSimpleName()`), giữ nguyên cách viết hoa/thường của tên đó.
+When an entity does not declare `@KeySpace`, Spring Data KeyValue uses the default resolver based on the class name. In the default class-name-based resolution, the keyspace is typically the simple name of the entity class (`Class.getSimpleName()`), preserving its capitalization.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -49,11 +49,11 @@ public class Customer {
 
     private String fullName;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Với entity `Customer` không có `@KeySpace`, keyspace mặc định được suy ra là `Customer`. Một entity khác tên `PurchaseOrder` sẽ có keyspace mặc định là `PurchaseOrder`.
+For the `Customer` entity without `@KeySpace`, the derived default keyspace is `Customer`. Another entity named `PurchaseOrder` will have the default keyspace `PurchaseOrder`.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -65,19 +65,19 @@ public class PurchaseOrder {
 
     private String status;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Tên keyspace được xác định từ kiểu entity, không phải từ giá trị ID. Thay đổi `customer-42` thành `customer-99` chỉ thay đổi key của bản ghi; đổi tên lớp `Customer` thành `Client` có thể làm thay đổi keyspace mặc định.
+The keyspace name is determined from the entity type, not from the ID value. Changing `customer-42` to `customer-99` only changes the record's key; renaming the `Customer` class to `Client` can change the default keyspace.
 
-Quy tắc cụ thể thuộc về `KeySpaceResolver` được mapping context sử dụng. Nếu ứng dụng thay resolver mặc định bằng một resolver tùy chỉnh, kết quả phân giải có thể khác. Khi cần hiểu chính xác namespace trong một cấu hình cụ thể, hãy kiểm tra resolver được cấu hình cùng adapter và phiên bản Spring Data đang dùng.
+The exact rule belongs to the `KeySpaceResolver` used by the mapping context. If the application replaces the default resolver with a custom resolver, the resolved result may differ. When you need to understand the exact namespace in a specific configuration, check the resolver configured alongside the adapter and the Spring Data version in use.
 
-## 3. Keyspace mặc định được dùng khi nào?
+## 3. When Is the Default Keyspace Used?
 
-Khi repository thao tác với entity, Spring Data biết kiểu miền dữ liệu từ khai báo repository. Từ metadata của entity, framework xác định keyspace rồi sử dụng ID để đọc hoặc ghi value.
+When a repository operates on an entity, Spring Data knows the domain type from the repository declaration. From the entity metadata, the framework determines the keyspace and then uses the ID to read or write the value.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -87,16 +87,16 @@ public interface CustomerRepository
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 customerRepository.save(customer);
 customerRepository.findById("customer-42");
 ```
 
-repository sử dụng metadata của `Customer` để xác định keyspace mặc định `Customer`, sau đó sử dụng ID của entity làm key. Mã gọi repository không cần truyền tên keyspace trong từng thao tác CRUD.
+the repository uses `Customer` metadata to determine the default keyspace `Customer`, and then uses the entity's ID as the key. Code calling the repository does not need to pass the keyspace name in each CRUD operation.
 
-Với `KeyValueTemplate` hoặc `KeyValueOperations`, kiểu entity cũng được truyền vào các thao tác cần xác định loại dữ liệu:
+With `KeyValueTemplate` or `KeyValueOperations`, the entity type is also passed to operations that need to identify the data type:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -119,44 +119,44 @@ public class CustomerStore {
 }
 ```
 
-Trong các lời gọi này, `Customer.class` cung cấp kiểu entity để Spring Data xác định metadata và keyspace. ID là key của value. Nếu gọi cùng API với `PurchaseOrder.class`, framework sẽ sử dụng keyspace tương ứng với `PurchaseOrder`.
+In these calls, `Customer.class` provides the entity type so Spring Data can determine the metadata and keyspace. The ID is the key of the value. If you call the same API with `PurchaseOrder.class`, the framework will use the keyspace corresponding to `PurchaseOrder`.
 
-## 4. Sơ đồ phân giải keyspace
+## 4. Keyspace Resolution Diagram
 
-Luồng khái quát khi lưu một entity không khai báo keyspace tường minh:
+Overview of the flow when saving an entity without an explicit keyspace declaration:
 
 ```mermaid
 flowchart TD
-    A[Repository hoặc KeyValueTemplate] --> B[Nhận kiểu entity]
-    B --> C[Đọc metadata entity]
-    C --> D{Có @KeySpace?}
-    D -->|Có| E[Lấy tên keyspace từ annotation]
-    D -->|Không| F[KeySpaceResolver mặc định]
-    F --> G[Suy ra từ tên lớp entity]
-    E --> H[Xác định keyspace]
+    A[Repository or KeyValueTemplate] --> B[Receive entity type]
+    B --> C[Read entity metadata]
+    C --> D{Has @KeySpace?}
+    D -->|Yes| E[Get keyspace name from annotation]
+    D -->|No| F[Default KeySpaceResolver]
+    F --> G[Derive from entity class name]
+    E --> H[Determine keyspace]
     G --> H
-    H --> I[Lấy ID làm key]
-    I --> J[Adapter đọc hoặc ghi value]
+    H --> I[Use ID as key]
+    I --> J[Adapter reads or writes value]
 ```
 
-Đây là luồng khái niệm. Adapter thực tế chịu trách nhiệm lưu trữ và truy xuất dữ liệu; keyspace chỉ là namespace được truyền qua tầng truy cập dữ liệu.
+This is a conceptual flow. The actual adapter is responsible for storing and retrieving data; the keyspace is simply the namespace passed through the data access layer.
 
-## 5. Lợi ích của keyspace mặc định
+## 5. Benefits of the Default Keyspace
 
-Keyspace suy ra từ tên lớp giúp bắt đầu nhanh vì entity không cần khai báo thêm một tên namespace. Với ứng dụng nhỏ hoặc ví dụ học tập, quy tắc này giúp giảm cấu hình và làm rõ mối liên hệ giữa kiểu entity với nhóm dữ liệu.
+Deriving the keyspace from the class name makes it quick to get started because the entity does not need an extra namespace declaration. For small applications or learning examples, this rule reduces configuration and makes the relationship between the entity type and the data group clear.
 
-Một số lợi ích cụ thể:
+Some specific benefits:
 
-- **Ít cấu hình ban đầu:** tạo entity và đánh dấu `@Id` là đã có thể sử dụng quy tắc keyspace mặc định.
-- **Dễ nhận diện:** tên keyspace gắn với loại entity, thuận tiện khi đọc log hoặc quan sát cấu trúc dữ liệu của adapter.
-- **Nhất quán theo kiểu:** các thao tác repository cùng kiểu entity sử dụng cùng metadata keyspace.
-- **Phù hợp cho thử nghiệm:** không cần quyết định namespace riêng cho từng entity trong ví dụ nhỏ.
+- **Minimal initial setup:** creating an entity and annotating `@Id` is enough to use the default keyspace rule.
+- **Easy to recognize:** the keyspace name is tied to the entity type, which is convenient when reading logs or inspecting the adapter's data structure.
+- **Type consistency:** repository operations for the same entity type share the same keyspace metadata.
+- **Suitable for prototyping:** no need to decide on a separate namespace for every entity in small examples.
 
-Tuy nhiên, sự tiện lợi này đi kèm phụ thuộc vào tên lớp. Khi tên lớp thay đổi vì refactor, namespace có thể thay đổi theo.
+However, this convenience comes with a dependency on the class name. When the class name changes during refactoring, the namespace can change along with it.
 
-## 6. Ảnh hưởng khi đổi tên lớp
+## 6. Impact of Renaming a Class
 
-Giả sử ban đầu ứng dụng có entity:
+Suppose an application initially has an entity:
 
 ```java
 public class Customer {
@@ -165,7 +165,7 @@ public class Customer {
 }
 ```
 
-Với resolver mặc định, dữ liệu được lưu trong keyspace `Customer`. Sau đó nhóm phát triển đổi tên lớp thành `Client`:
+With the default resolver, data is stored in the `Customer` keyspace. Later, the development team renames the class to `Client`:
 
 ```java
 public class Client {
@@ -174,22 +174,22 @@ public class Client {
 }
 ```
 
-Nếu không có cấu hình keyspace tường minh, resolver mặc định có thể tạo namespace mới là `Client`. Dữ liệu cũ vẫn có thể nằm trong keyspace `Customer`, trong khi các thao tác mới tìm kiếm ở `Client`. Kết quả là ứng dụng không tìm thấy các bản ghi đã lưu trước đó dù ID không thay đổi.
+Without an explicit keyspace configuration, the default resolver may create a new namespace `Client`. Old data may still remain in the `Customer` keyspace, while new operations search in `Client`. As a result, the application cannot find previously saved records even though the ID has not changed.
 
-Đây là rủi ro quan trọng khi dùng keyspace mặc định cho dữ liệu cần tồn tại lâu dài. Refactor tên lớp cần được xem như một thay đổi có thể ảnh hưởng tới định danh namespace, không chỉ là thay đổi cú pháp trong mã nguồn.
+This is a significant risk when using the default keyspace for long-lived data. Refactoring a class name should be treated as a change that can affect namespace identity, not merely a syntactic change in source code.
 
-Trước khi đổi tên entity, hãy xác định:
+Before renaming an entity, determine:
 
-1. Keyspace hiện tại được resolver phân giải thành tên gì.
-2. Dữ liệu hiện hữu còn được lưu dưới namespace cũ hay không.
-3. Các ứng dụng hoặc phiên bản code khác có đang đọc namespace đó không.
-4. Cần giữ namespace cũ, chuyển dữ liệu sang namespace mới hay hỗ trợ đọc cả hai trong giai đoạn chuyển đổi.
+1. What name the current keyspace resolves to via the resolver.
+2. Whether existing data is still stored under the old namespace.
+3. Whether other applications or code versions are reading from that namespace.
+4. Whether to keep the old namespace, migrate data to the new namespace, or support reading from both during the transition period.
 
-Không nên đổi tên lớp rồi kỳ vọng dữ liệu tự động được di chuyển. Việc di chuyển cần một quy trình riêng, có kiểm tra số lượng bản ghi và khả năng đọc lại sau khi ghi.
+Do not rename a class and expect data to be migrated automatically. Migration requires a dedicated process that verifies record counts and readability after writing.
 
-## 7. Cố định keyspace bằng `@KeySpace`
+## 7. Pinning the Keyspace with `@KeySpace`
 
-Nếu muốn namespace ổn định khi đổi tên lớp, có thể khai báo tên keyspace tường minh bằng `@KeySpace`:
+If you want the namespace to remain stable when renaming a class, you can declare the keyspace name explicitly using `@KeySpace`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -203,24 +203,24 @@ public class Customer {
 
     private String fullName;
 
-    // Constructor, getter và setter được lược bớt.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Trong ví dụ này, keyspace là `customers`. Nếu lớp được đổi tên thành `Client` và annotation vẫn giữ `@KeySpace("customers")`, namespace vẫn là `customers` theo metadata được khai báo.
+In this example, the keyspace is `customers`. If the class is renamed to `Client` and the annotation remains `@KeySpace("customers")`, the namespace stays `customers` according to the declared metadata.
 
-Tên tường minh phù hợp khi:
+Explicit naming is appropriate when:
 
-- Dữ liệu có vòng đời dài và tên namespace cần ổn định qua refactor.
-- Nhiều entity cần tuân theo quy ước đặt tên namespace của miền nghiệp vụ.
-- Cần tránh va chạm giữa các entity có cùng tên đơn giản.
-- Muốn namespace trong code dễ đọc và gần với khái niệm nghiệp vụ hơn tên lớp Java.
+- Data has a long lifecycle and the namespace name must remain stable across refactorings.
+- Multiple entities need to follow the business domain's namespace naming conventions.
+- Collisions between entities sharing the same simple class name must be avoided.
+- You want the namespace in code to be more readable and closer to the business concept than a Java class name.
 
-Annotation tường minh cũng tạo ra trách nhiệm quản lý tên. Tránh thay đổi giá trị `@KeySpace` tùy tiện sau khi đã có dữ liệu. Nếu cần đổi, hãy lên kế hoạch migration như khi thay đổi keyspace mặc định.
+An explicit annotation also brings naming management responsibility. Avoid changing the `@KeySpace` value arbitrarily after data already exists. If a change is necessary, plan a migration just as you would when changing the default keyspace.
 
-## 8. Rủi ro trùng tên lớp
+## 8. Risk of Class Name Collisions
 
-Giả sử một ứng dụng có hai entity ở hai package khác nhau:
+Suppose an application has two entities in two different packages:
 
 ```java
 package com.example.crm.model;
@@ -240,9 +240,9 @@ public class Customer {
 }
 ```
 
-Nếu resolver mặc định chỉ dùng tên lớp đơn giản, cả hai kiểu có thể được phân giải thành cùng keyspace `Customer`. Khi đó, các key giống nhau có nguy cơ xung đột hoặc dữ liệu của hai miền bị trộn trong cùng namespace, tùy adapter.
+If the default resolver uses only the simple class name, both types can resolve to the same `Customer` keyspace. In that case, identical keys risk colliding or data from both domains may be mixed in the same namespace, depending on the adapter.
 
-Để tránh vấn đề, hãy đặt tên keyspace khác nhau:
+To avoid this issue, assign distinct keyspace names:
 
 ```java
 @KeySpace("crm-customers")
@@ -258,60 +258,60 @@ public class Customer {
 }
 ```
 
-Tên namespace nên phản ánh miền sở hữu dữ liệu. Package Java không nhất thiết được dùng làm namespace mặc định, vì vậy không nên dựa vào việc hai lớp nằm ở package khác nhau để giả định keyspace sẽ khác nhau.
+The namespace name should reflect the domain that owns the data. The Java package is not necessarily used as part of the default namespace, so do not rely on two classes being in different packages to assume their keyspaces will differ.
 
-## 9. Chọn tên keyspace ổn định
+## 9. Choosing Stable Keyspace Names
 
-Khi dùng `@KeySpace`, nên áp dụng quy tắc đặt tên nhất quán. Một số gợi ý:
+When using `@KeySpace`, apply a consistent naming convention. Some suggestions:
 
-- Dùng danh từ số nhiều hoặc danh từ miền nghiệp vụ có quy ước rõ ràng, ví dụ `customers`, `orders`, `inventory-items`.
-- Dùng cùng một kiểu chữ và dấu phân cách trong toàn module.
-- Tránh tên chung chung như `data`, `items` nếu có thể gây nhầm lẫn với namespace khác.
-- Không đưa thông tin môi trường như `dev` hoặc `prod` vào tên keyspace nếu adapter và cấu hình môi trường đã quản lý phần phân tách đó.
-- Không dùng tên lớp Java làm hợp đồng namespace lâu dài nếu lớp có khả năng được đổi tên thường xuyên.
+- Use plural nouns or domain nouns with a clear convention, such as `customers`, `orders`, `inventory-items`.
+- Use the same casing and separator style across the entire module.
+- Avoid generic names such as `data` or `items` if they could be confused with other namespaces.
+- Do not include environment details such as `dev` or `prod` in the keyspace name if the adapter and environment configuration already manage that separation.
+- Do not treat a Java class name as a long-term namespace contract if the class is likely to be renamed frequently.
 
-Ví dụ một mô hình có tên namespace tường minh:
+Example of a model with explicit namespace names:
 
-| Entity | Keyspace | Key ví dụ |
+| Entity | Keyspace | Example Key |
 | --- | --- | --- |
 | `Customer` | `customers` | `customer-42` |
 | `PurchaseOrder` | `orders` | `order-9001` |
 | `InventoryItem` | `inventory-items` | `sku-1007` |
 
-Quy tắc đặt tên chỉ giúp tổ chức namespace. Nó không tự tạo ràng buộc duy nhất cho ID ngoài phạm vi mà adapter cung cấp và cũng không thay thế việc xác thực dữ liệu ở tầng nghiệp vụ.
+Naming conventions only help organize namespaces. They do not automatically enforce ID uniqueness beyond what the adapter provides, nor do they replace data validation at the business layer.
 
-## 10. Keyspace và vòng đời dữ liệu
+## 10. Keyspace and Data Lifecycle
 
-Keyspace có thể được xem như một ranh giới logic để quản lý các value của một kiểu entity. Khi xóa một entity theo ID, adapter xóa value trong keyspace tương ứng. Khi xóa hoặc đổi tên một keyspace, ứng dụng cần biết chính xác adapter hỗ trợ thao tác nào và dữ liệu được quản lý ra sao.
+A keyspace can be viewed as a logical boundary for managing values of an entity type. When deleting an entity by ID, the adapter deletes the value in the corresponding keyspace. When deleting or renaming a keyspace, the application needs to know exactly which operations the adapter supports and how the data is managed.
 
-Với Map adapter, các keyspace được biểu diễn qua cấu trúc Map trong bộ nhớ. Dữ liệu không tự tồn tại sau khi tiến trình dừng. Tên keyspace ổn định không làm cho dữ liệu trở nên bền vững; độ bền vẫn phụ thuộc backend.
+With the Map adapter, keyspaces are represented via in-memory Map structures. Data does not automatically persist after the process stops. A stable keyspace name does not make data durable; durability still depends on the backend.
 
-Nếu ứng dụng cần thay đổi namespace, có thể triển khai migration theo hướng:
+If the application needs to change a namespace, a migration can be implemented along these lines:
 
-1. Xác định keyspace nguồn và keyspace đích.
-2. Đọc các value từ namespace nguồn bằng cơ chế mà adapter hỗ trợ.
-3. Ghi value sang namespace đích, giữ nguyên hoặc chuyển đổi key theo quy tắc đã định.
-4. Đọc lại dữ liệu đích và so sánh số lượng, ID cùng các trường quan trọng.
-5. Chuyển luồng đọc/ghi sang namespace mới sau khi xác minh.
-6. Chỉ dọn namespace cũ khi đã có kế hoạch rollback và xác nhận không còn consumer sử dụng.
+1. Identify the source keyspace and target keyspace.
+2. Read values from the source namespace using the mechanism supported by the adapter.
+3. Write values to the target namespace, preserving or transforming keys according to defined rules.
+4. Read back the target data and compare counts, IDs, and important fields.
+5. Switch read/write traffic to the new namespace after verification.
+6. Only clean up the old namespace once a rollback plan is in place and no consumers remain.
 
-Các bước trên là quy trình thiết kế tổng quát. API di chuyển cụ thể phụ thuộc adapter; không phải adapter nào cũng cung cấp thao tác liệt kê hoặc đổi tên keyspace giống nhau.
+The steps above represent a general design workflow. Specific migration APIs depend on the adapter; not every adapter provides the same operations for listing or renaming keyspaces.
 
-## 11. Kiểm tra keyspace trong ứng dụng
+## 11. Verifying Keyspaces in the Application
 
-Khi điều tra dữ liệu không được tìm thấy, nên kiểm tra keyspace trước khi kết luận ID bị mất:
+When investigating missing data, check the keyspace before concluding that an ID was lost:
 
-- Xác nhận kiểu entity truyền vào `findById` hoặc được khai báo trong repository.
-- Kiểm tra entity có `@KeySpace` hay không.
-- Nếu không có annotation, xác định resolver nào đang được dùng và tên lớp được phân giải thành namespace nào.
-- Nếu có annotation, kiểm tra giá trị annotation có khớp với namespace lúc ghi hay không.
-- Kiểm tra ID có đúng kiểu và giá trị đã được lưu hay không.
-- Xác nhận repository và `KeyValueTemplate` đang dùng cùng adapter/store nếu ứng dụng dùng cả hai.
+- Confirm the entity type passed to `findById` or declared in the repository.
+- Check whether the entity has `@KeySpace`.
+- If there is no annotation, determine which resolver is in use and what namespace the class name resolves to.
+- If there is an annotation, verify that the annotation value matches the namespace used at write time.
+- Check that the ID has the exact type and value that was saved.
+- Confirm that the repository and `KeyValueTemplate` use the same adapter/store if the application uses both.
 
-Một tình huống thường gặp là repository đọc dữ liệu được ghi bởi template nhưng hai thành phần đã được cấu hình với hai Map store riêng. Khi đó, keyspace và ID có thể đều đúng nhưng dữ liệu vẫn không xuất hiện vì hai API không chia sẻ cùng vùng lưu trữ.
+A common situation is when a repository reads data written by a template, but the two components were configured with two separate Map stores. In that case, both the keyspace and the ID may be correct, yet the data still does not appear because the two APIs do not share the same storage region.
 
-## 12. Tổng kết
+## 12. Summary
 
-Khi entity không khai báo `@KeySpace`, Spring Data KeyValue sử dụng cơ chế phân giải mặc định dựa trên tên lớp entity; với resolver mặc định dựa trên class name, namespace thường là tên đơn giản của lớp. Repository và `KeyValueTemplate` dựa vào metadata của kiểu entity để xác định keyspace, còn `@Id` xác định key của từng value.
+When an entity does not declare `@KeySpace`, Spring Data KeyValue uses a default resolution mechanism based on the entity class name; with the default class-name-based resolver, the namespace is typically the simple name of the class. Repositories and `KeyValueTemplate` rely on entity type metadata to determine the keyspace, while `@Id` determines the key of each value.
 
-Quy tắc mặc định thuận tiện cho thử nghiệm và mô hình nhỏ, nhưng tạo phụ thuộc giữa tên lớp và namespace dữ liệu. Đổi tên lớp có thể khiến ứng dụng chuyển sang keyspace mới và không đọc được dữ liệu cũ. Với dữ liệu dài hạn, namespace nghiệp vụ hoặc nhiều entity có thể trùng tên đơn giản, nên khai báo `@KeySpace` tường minh và giữ tên ổn định. Luôn kiểm tra resolver, adapter và store thực tế trước khi thay đổi namespace.
+The default rule is convenient for prototyping and small models, but it creates a coupling between class names and data namespaces. Renaming a class can cause the application to switch to a new keyspace and fail to read old data. For long-lived data, business namespaces, or cases where multiple entities might share the same simple name, declare `@KeySpace` explicitly and keep names stable. Always verify the actual resolver, adapter, and store before changing a namespace.

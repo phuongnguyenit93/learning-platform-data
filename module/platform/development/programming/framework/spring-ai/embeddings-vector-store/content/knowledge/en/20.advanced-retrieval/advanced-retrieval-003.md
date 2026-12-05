@@ -1,22 +1,22 @@
-# Gộp thứ hạng bằng Reciprocal Rank Fusion và kiểm soát khác biệt điểm số
+# Merging Rankings with Reciprocal Rank Fusion and Controlling Score Differences
 
-Trong hệ thống tìm kiếm ngữ nghĩa, một truy vấn có thể được xử lý bởi nhiều bộ truy xuất: dense vector search hiểu ý nghĩa, BM25 tìm từ khóa chính xác, sparse vector search bắt thuật ngữ hiếm, hoặc một bộ truy xuất chuyên biệt theo tiêu đề và metadata. Mỗi bộ truy xuất trả về danh sách tài liệu đã xếp hạng cùng một loại điểm số riêng.
+In a semantic search system, a single query can be handled by multiple retrievers: dense vector search to capture meaning, BM25 for exact keywords, sparse vector search for rare terms, or a specialized retriever targeting titles and metadata. Each retriever returns a ranked list of documents with its own scoring scheme.
 
-Không thể mặc định cộng trực tiếp các điểm đó. Cosine similarity có thể nằm trong một miền hẹp, BM25 có thể lớn hơn nhiều và thay đổi theo corpus, còn khoảng cách vector có thể càng nhỏ càng tốt. Reciprocal Rank Fusion (RRF) giải quyết khác biệt này bằng cách kết hợp **vị trí xếp hạng** của tài liệu trong từng danh sách thay vì cộng raw score.
+You cannot simply add those scores together by default. Cosine similarity may fall in a narrow range, BM25 scores can be much larger and vary by corpus, and vector distance may follow a "lower is better" scale. Reciprocal Rank Fusion (RRF) resolves these differences by combining the **rank position** of each document across lists rather than adding raw scores.
 
-Trong Spring AI, có thể lấy kết quả từ nhiều retriever rồi hợp nhất ở tầng ứng dụng. Một số backend như Qdrant còn cung cấp fusion native. Cần hiểu công thức, cách đánh số rank, candidate window, trọng số và giới hạn của từng cách triển khai để tránh làm giảm chất lượng retrieval.
+In Spring AI, you can collect results from multiple retrievers and merge them at the application layer. Some backends such as Qdrant also offer native fusion. Understanding the formula, rank numbering, candidate windows, weights, and limitations of each implementation helps avoid degrading retrieval quality.
 
-## 1. Vì sao cần hợp nhất nhiều danh sách kết quả?
+## 1. Why merge multiple result lists?
 
-Một retriever chỉ nhìn dữ liệu qua một tín hiệu. Dense retrieval có thể tìm được đoạn diễn đạt lại câu hỏi dù không có từ khóa trùng khớp. Lexical retrieval như BM25 lại rất hữu ích khi truy vấn chứa mã lỗi, tên class, tên sản phẩm, số hiệu chính sách hoặc thuật ngữ hiếm.
+A single retriever looks at data through one signal only. Dense retrieval can find a passage that paraphrases the question even without overlapping keywords. Lexical retrieval like BM25 is invaluable when queries contain error codes, class names, product names, policy numbers, or rare terminology.
 
-Ví dụ người dùng hỏi:
+For example, suppose a user asks:
 
-> Cách xử lý lỗi VECTOR_DIMENSION_MISMATCH trong lúc nạp dữ liệu?
+> How to handle VECTOR_DIMENSION_MISMATCH error during data ingestion?
 
-Dense retrieval có thể xếp tài liệu giải thích lỗi vector dimension ở vị trí cao dù tài liệu không chứa đúng mã lỗi. BM25 có thể tìm chính xác trang có chuỗi VECTOR_DIMENSION_MISMATCH. Kết hợp hai danh sách giúp hệ thống tận dụng cả ý nghĩa và từ khóa.
+Dense retrieval may rank documentation explaining vector dimension errors highly even if the page does not contain that exact error code. BM25 can locate the exact page containing the string `VECTOR_DIMENSION_MISMATCH`. Combining both lists lets the system benefit from both meaning and exact terms.
 
-Một pipeline hybrid thường có dạng:
+A typical hybrid pipeline looks like this:
 
 ~~~mermaid
 flowchart TD
@@ -34,60 +34,60 @@ flowchart TD
     R --> K["Top-K context for RAG"]
 ~~~
 
-Mỗi retriever có thể dùng một embedding model, index hoặc công cụ tìm kiếm khác nhau. RRF tạo một danh sách chung từ các kết quả đó.
+Each retriever may use a different embedding model, index, or search engine. RRF produces a unified list from those results.
 
-## 2. Vì sao raw score không thể cộng trực tiếp?
+## 2. Why raw scores cannot be added directly
 
-Điểm số chỉ có ý nghĩa trong phạm vi thuật toán tạo ra nó.
+A score only has meaning within the algorithm that produced it.
 
-| Nguồn | Tín hiệu | Đặc điểm điểm số |
+| Source | Signal | Score Characteristics |
 |---|---|---|
-| Dense cosine similarity | Góc giữa query vector và document vector | Thường nằm trong miền giới hạn; cao hơn thường tốt hơn |
-| Cosine distance | Khoảng cách góc | Thấp hơn thường tốt hơn |
-| BM25 | Mức độ khớp từ khóa và tần suất từ | Không có miền cố định chung; phụ thuộc corpus và query |
-| Sparse vector similarity | Tích vô hướng hoặc metric của vector thưa | Phụ thuộc cách tạo sparse vector và metric |
-| Search score từ engine khác | Điểm nội bộ của engine | Có thể dùng công thức và thang điểm riêng |
+| Dense cosine similarity | Angle between query vector and document vector | Usually bounded; higher is generally better |
+| Cosine distance | Angular distance | Lower is generally better |
+| BM25 | Keyword match degree and term frequency | No fixed universal range; depends on corpus and query |
+| Sparse vector similarity | Dot product or sparse vector metric | Depends on sparse vector generation and metric |
+| Search score from another engine | Engine's internal score | May use a proprietary formula and scale |
 
-Giả sử dense retriever trả về tài liệu A với cosine similarity 0,82, còn BM25 trả về tài liệu B với score 12,4. Không thể kết luận B liên quan hơn chỉ vì 12,4 lớn hơn 0,82. Ngược lại, cũng không thể nhân một hệ số tùy ý rồi cộng hai điểm mà không hiệu chỉnh.
+Suppose the dense retriever returns document A with cosine similarity 0.82, while BM25 returns document B with score 12.4. You cannot conclude B is more relevant just because 12.4 is greater than 0.82. Conversely, you cannot multiply by an arbitrary constant and sum the two scores without calibration.
 
-Có ba cách tiếp cận phổ biến:
+There are three common approaches:
 
-- **Rank fusion:** chuyển mỗi kết quả thành thứ hạng rồi hợp nhất. RRF thuộc nhóm này.
-- **Score normalization:** chuẩn hóa điểm từng danh sách về một thang chung rồi kết hợp.
-- **Learned fusion:** dùng dữ liệu relevance đã gán nhãn để học cách kết hợp các tín hiệu.
+- **Rank fusion:** convert each result into a rank and merge them. RRF belongs to this category.
+- **Score normalization:** normalize scores from each list onto a common scale before combining.
+- **Learned fusion:** use labeled relevance data to learn how to combine signals.
 
-RRF thường là điểm bắt đầu tốt khi các retriever dùng score không tương thích.
+RRF is usually a strong starting point when retrievers emit incompatible scores.
 
-## 3. Công thức Reciprocal Rank Fusion
+## 3. Reciprocal Rank Fusion formula
 
-Với tài liệu d và nhiều danh sách kết quả, RRF tính:
+Given a document `d` and multiple result lists, RRF computes:
 
 \[
 RRF(d) = \sum_{i=1}^{m} \frac{1}{k + rank_i(d)}
 \]
 
-Trong đó:
+Where:
 
-- m là số retriever/danh sách được hợp nhất.
-- rank_i(d) là vị trí của tài liệu d trong danh sách i.
-- k là rank constant, giúp điều chỉnh mức chênh lệch đóng góp giữa các vị trí.
-- Nếu tài liệu không xuất hiện trong danh sách i, danh sách đó đóng góp 0.
+- `m` is the number of retrievers/lists being merged.
+- `rank_i(d)` is the position of document `d` in list `i`.
+- `k` is the rank constant, adjusting how sharply contributions drop across positions.
+- If a document does not appear in list `i`, that list contributes 0.
 
-Công thức trên dùng **rank bắt đầu từ 1**: kết quả đầu tiên có rank 1, kết quả thứ hai có rank 2. Đây là quy ước thường dùng trong mô tả RRF gốc và ví dụ code ứng dụng.
+The formula above uses **1-based ranking**: the first result has rank 1, the second has rank 2. This is the standard convention in the original RRF paper and application code examples.
 
-Một biến thể có trọng số là:
+A weighted variant is:
 
 \[
 WeightedRRF(d) = \sum_{i=1}^{m} \frac{w_i}{k + rank_i(d)}
 \]
 
-Trong đó w_i là trọng số của retriever i. Trọng số lớn hơn làm thứ hạng từ retriever đó đóng góp nhiều hơn vào điểm cuối.
+Where `w_i` is the weight of retriever `i`. A higher weight increases the contribution of ranks from that retriever to the final score.
 
-Không có một rank constant duy nhất đúng cho mọi backend. Elasticsearch thường dùng rank_constant mặc định 60 và rank bắt đầu từ 1. Qdrant dùng rank zero-based trong fusion native và tài liệu hiện hành mô tả k mặc định là 2. Khi chuyển công thức giữa các hệ thống, phải kiểm tra cách đánh số rank và định nghĩa k trước khi so sánh kết quả.
+No single rank constant fits every backend. Elasticsearch commonly uses a default `rank_constant` of 60 with 1-based ranks. Qdrant uses zero-based ranks in native fusion and current documentation describes a default `k` of 2. When porting formulas across systems, verify the rank numbering convention and definition of `k` before comparing results.
 
-## 4. Ví dụ tính RRF bằng tay
+## 4. Hand-worked RRF example
 
-Giả sử hai retriever trả về:
+Suppose two retrievers return:
 
 | Rank | Dense retrieval | BM25 retrieval |
 |---:|---|---|
@@ -96,17 +96,17 @@ Giả sử hai retriever trả về:
 | 3 | C | A |
 | 4 | D | E |
 
-Chọn k = 60 và dùng rank bắt đầu từ 1.
+Choose k = 60 and use 1-based ranks.
 
-| Document | Dense rank | BM25 rank | Điểm RRF |
+| Document | Dense rank | BM25 rank | RRF Score |
 |---|---:|---:|---:|
-| A | 1 | 3 | 1/61 + 1/63 = 0,03227 |
-| B | 2 | 1 | 1/62 + 1/61 = 0,03252 |
-| C | 3 | Không có | 1/63 = 0,01587 |
-| D | 4 | 2 | 1/64 + 1/62 = 0,03175 |
-| E | Không có | 4 | 1/64 = 0,01563 |
+| A | 1 | 3 | 1/61 + 1/63 = 0.03227 |
+| B | 2 | 1 | 1/62 + 1/61 = 0.03252 |
+| C | 3 | None | 1/63 = 0.01587 |
+| D | 4 | 2 | 1/64 + 1/62 = 0.03175 |
+| E | None | 4 | 1/64 = 0.01563 |
 
-Thứ hạng sau hợp nhất:
+Post-fusion ranking:
 
 1. B
 2. A
@@ -114,115 +114,115 @@ Thứ hạng sau hợp nhất:
 4. C
 5. E
 
-B đứng đầu vì có mặt ở vị trí rất cao trong cả hai danh sách. A cũng có mặt trong hai danh sách nhưng xếp thấp hơn ở BM25. C và E chỉ được một retriever tìm thấy nên điểm thấp hơn các tài liệu được cả hai retriever cùng đề xuất.
+B takes the top spot because it appears very high in both lists. A also appears in both lists, though lower in BM25. C and E are found by only one retriever, so their scores fall below documents endorsed by both retrievers.
 
-Điểm RRF không phải xác suất tài liệu đúng và cũng không phải cosine similarity. Nó chỉ là điểm tổng hợp phục vụ xếp hạng trong tập kết quả hiện tại.
+An RRF score is neither a probability that a document is correct nor a cosine similarity. It is purely an aggregate score for ordering the current result set.
 
-## 5. Ý nghĩa của rank constant k
+## 5. Role of the rank constant k
 
-k điều chỉnh độ ảnh hưởng tương đối giữa các vị trí.
+`k` adjusts the relative influence between top and lower ranks.
 
-- k nhỏ làm chênh lệch giữa rank đầu và các rank sau rõ hơn; retriever ưu tiên mạnh kết quả đứng đầu.
-- k lớn làm đóng góp giữa các vị trí gần nhau hơn; tài liệu ở sâu trong danh sách vẫn có ảnh hưởng đáng kể.
-- k không sửa được một retriever có kết quả kém hoặc một candidate window quá ngắn.
-- k phải được chọn bằng validation query set, không chọn chỉ vì một backend dùng mặc định đó.
+- Small `k` accentuates the gap between top ranks and lower ranks; retrievers strongly favor leading results.
+- Large `k` makes contributions across positions closer; documents deeper in the list still retain noticeable influence.
+- `k` cannot fix a poor retriever or an overly short candidate window.
+- `k` must be chosen using a validation query set, not copied blindly just because one backend defaults to it.
 
-Ví dụ với rank one-based:
+Example with 1-based ranks:
 
 | Rank | k = 10 | k = 60 |
 |---:|---:|---:|
-| 1 | 1/11 = 0,09091 | 1/61 = 0,01639 |
-| 2 | 1/12 = 0,08333 | 1/62 = 0,01613 |
-| 5 | 1/15 = 0,06667 | 1/65 = 0,01538 |
-| 10 | 1/20 = 0,05000 | 1/70 = 0,01429 |
-| 50 | 1/60 = 0,01667 | 1/110 = 0,00909 |
+| 1 | 1/11 = 0.09091 | 1/61 = 0.01639 |
+| 2 | 1/12 = 0.08333 | 1/62 = 0.01613 |
+| 5 | 1/15 = 0.06667 | 1/65 = 0.01538 |
+| 10 | 1/20 = 0.05000 | 1/70 = 0.01429 |
+| 50 | 1/60 = 0.01667 | 1/110 = 0.00909 |
 
-Bảng cho thấy k nhỏ tạo khác biệt tương đối lớn giữa vị trí đầu và vị trí sâu. k lớn làm các vị trí gần nhau hơn về đóng góp.
+The table shows that small `k` creates a relatively large gap between top and deep positions, while large `k` brings contributions across positions closer together.
 
-Không so sánh trực tiếp k=60 của một triển khai one-based với k=60 của backend zero-based nếu chưa quy đổi. Ví dụ, rank one-based 1 tương ứng rank zero-based 0; muốn cùng mẫu số thì hằng số trong hai công thức phải lệch một đơn vị.
+Do not compare `k=60` from a 1-based implementation directly with `k=60` in a zero-based backend without converting. For instance, 1-based rank 1 corresponds to zero-based rank 0; to get the same denominator, the constants in the two formulas must differ by 1.
 
 ## 6. Weighted RRF
 
-RRF không trọng số giả định mọi retriever có đóng góp ngang nhau. Giả định này có thể không đúng với dữ liệu thực tế.
+Unweighted RRF assumes all retrievers contribute equally. That assumption may not hold for real-world data.
 
-Ví dụ:
+For example:
 
-- Dense search tốt với câu hỏi diễn đạt tự nhiên.
-- BM25 tốt với mã lỗi, tên class và số hiệu tài liệu.
-- Sparse retrieval tốt với thuật ngữ hiếm hoặc từ khóa chuyên ngành.
-- Một retriever theo tiêu đề có thể tốt với truy vấn tên tài liệu.
+- Dense search works well for naturally phrased questions.
+- BM25 works well for error codes, class names, and document numbers.
+- Sparse retrieval works well for rare terms or domain jargon.
+- A title-focused retriever can work well for document-name queries.
 
-Weighted RRF cho phép điều chỉnh tầm ảnh hưởng:
+Weighted RRF lets you adjust influence:
 
 \[
 Score(d) = \frac{w_{dense}}{k + rank_{dense}(d)}
 + \frac{w_{bm25}}{k + rank_{bm25}(d)}
 \]
 
-Ví dụ đặt dense weight = 1,0 và BM25 weight = 1,5 khi validation set cho thấy BM25 đáng tin cậy hơn đối với workload có nhiều mã định danh. Trọng số chỉ là tham số thực nghiệm; không có giá trị chung cho mọi corpus.
+For example, set dense weight = 1.0 and BM25 weight = 1.5 when a validation set shows BM25 is more reliable for identifier-heavy workloads. Weights are empirical parameters; no single value applies to every corpus.
 
-Khi tune weight:
+When tuning weights:
 
-1. Chạy từng retriever riêng và lưu ranked results.
-2. Xác định nhóm query mà từng retriever hoạt động tốt.
-3. Bắt đầu với weight bằng nhau.
-4. Thay đổi một weight tại một thời điểm trên development set.
-5. Đánh giá nDCG@k, Recall@k và MRR.
-6. Kiểm tra các nhóm query khác để tránh cải thiện một nhóm nhưng làm giảm mạnh nhóm còn lại.
-7. Khóa cấu hình trước khi chạy test set.
+1. Run each retriever individually and save ranked results.
+2. Identify query categories where each retriever excels.
+3. Start with equal weights.
+4. Vary one weight at a time on the development set.
+5. Evaluate nDCG@k, Recall@k, and MRR.
+6. Check other query groups so improving one group does not severely degrade another.
+7. Lock the configuration before running the test set.
 
-Một số backend định nghĩa weighted RRF bằng cách thay đổi mẫu số theo weight thay vì nhân trực tiếp đóng góp. Vì vậy, nếu cần tái tạo kết quả giữa ứng dụng và database, hãy dùng đúng công thức của backend hoặc triển khai cùng một công thức ở cả hai nơi.
+Some backends define weighted RRF by adjusting the denominator by the weight rather than multiplying the contribution directly. Therefore, if you need reproducible results between the application and the database, use the backend's exact formula or implement the same formula in both places.
 
-## 7. Candidate window và topK
+## 7. Candidate window and topK
 
-RRF chỉ hợp nhất các tài liệu mà ít nhất một retriever đã trả về. Nếu một tài liệu liên quan không xuất hiện trong bất kỳ danh sách đầu vào nào, RRF không thể tự tìm ra tài liệu đó.
+RRF only merges documents returned by at least one retriever. If a relevant document does not appear in any input list, RRF cannot discover it on its own.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Candidate window:** số kết quả lấy từ mỗi retriever trước khi fusion.
-- **Final topK:** số kết quả giữ lại sau fusion.
-- **Reranker window:** số kết quả đưa vào bước reranking sau fusion.
+- **Candidate window:** number of results fetched from each retriever before fusion.
+- **Final topK:** number of results retained after fusion.
+- **Reranker window:** number of results passed to the post-fusion reranking step.
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
-| Tham số | Giá trị |
+| Parameter | Value |
 |---|---:|
 | Dense candidate window | 50 |
 | BM25 candidate window | 50 |
 | Sparse candidate window | 30 |
-| Candidate union tối đa | 130 |
+| Maximum candidate union | 130 |
 | Final RRF topK | 20 |
 | Reranker output | 8 |
 
-Candidate window quá nhỏ có thể loại mất tài liệu liên quan trước khi fusion. Candidate window quá lớn tăng latency, bộ nhớ, chi phí truy xuất và số lượng tài liệu phải xử lý.
+Too small a candidate window can drop relevant documents before fusion. Too large a candidate window increases latency, memory, retrieval cost, and the number of documents to process.
 
-Một nguyên tắc thực hành là lấy candidate window lớn hơn final topK, sau đó đo hiệu quả theo nhiều mức. Không tăng window vô hạn; nếu retriever gốc không tìm được tài liệu, cần cải thiện query, index, chunking hoặc filter.
+A practical guideline is to choose a candidate window larger than `final topK`, then measure effectiveness across several levels. Do not increase the window indefinitely; if the underlying retriever fails to surface a document, improve the query, index, chunking, or filters.
 
-## 8. Chuẩn hóa identity và loại bỏ duplicate
+## 8. Normalizing identity and removing duplicates
 
-Hai retriever có thể trả cùng một chunk nhưng ID lưu trữ khác nhau. Nếu không chuẩn hóa identity, RRF sẽ coi đó là hai tài liệu khác nhau và không cộng đóng góp của chúng.
+Two retrievers might return the same chunk under different stored IDs. Without identity normalization, RRF treats them as two distinct documents and fails to sum their contributions.
 
-Nên dùng một định danh ổn định:
+Use a stable identifier:
 
-- chunk_id nếu đơn vị retrieval là chunk.
-- source_id nếu kết quả được hợp nhất ở mức tài liệu nguồn.
-- canonical_id nếu nhiều hệ thống có ID nội bộ khác nhau.
+- `chunk_id` if the retrieval unit is a chunk.
+- `source_id` if results are merged at the source-document level.
+- `canonical_id` if multiple systems assign different internal IDs.
 
-Không nên deduplicate chỉ dựa trên nội dung text vì hai đoạn giống nhau có thể thuộc hai nguồn, tenant hoặc phiên bản khác nhau.
+Do not deduplicate based solely on text content, because two identical passages may belong to different sources, tenants, or versions.
 
-Nếu cùng một document xuất hiện nhiều lần trong một danh sách do lỗi paging hoặc join, chỉ tính đóng góp một lần cho retriever đó. Vị trí rank của lần xuất hiện đầu tiên nên được giữ lại.
+If the same document appears multiple times within a single list due to paging or join bugs, count its contribution only once for that retriever. Keep the rank position of its first occurrence.
 
-Nếu hợp nhất theo source document trong khi retriever trả nhiều chunk của cùng source, cần quy định rõ cách gộp rank của các chunk, ví dụ dùng rank tốt nhất của source. Không cộng mọi chunk vào source score vì một tài liệu có nhiều chunk có thể được thưởng quá mức.
+If merging by source document while a retriever returns multiple chunks from the same source, define clearly how chunk ranks are combined—for example, taking the source's best rank. Do not sum every chunk into the source score, or a long document with many chunks will be unfairly over-rewarded.
 
-## 9. Triển khai RRF ở tầng ứng dụng với Spring AI
+## 9. Implementing RRF in the application layer with Spring AI
 
-Spring AI cung cấp VectorStoreRetriever để thực hiện retrieval chỉ đọc. API chung nhận SearchRequest và trả danh sách Document. API portable này không định nghĩa một phương thức RRF chung cho mọi vector store.
+Spring AI provides `VectorStoreRetriever` for read-only retrieval. Its portable API accepts a `SearchRequest` and returns a list of `Document` objects. This portable API does not define a universal RRF method across all vector stores.
 
-Vì vậy, một cách triển khai là gọi các retriever riêng, chuẩn hóa kết quả về cùng Document identity rồi chạy RRF trong service. BM25 có thể đến từ search engine hoặc một lexical retriever adapter riêng; không giả định mọi VectorStore đều cung cấp BM25.
+Consequently, one implementation pattern is to call separate retrievers, normalize results to a shared `Document` identity, and run RRF in a service. BM25 can come from a search engine or a dedicated lexical retriever adapter; do not assume every `VectorStore` provides BM25.
 
-### 9.1. Khai báo các retriever
+### 9.1. Declaring the retrievers
 
-Ví dụ service có một dense retriever và một lexical retriever:
+Example service with a dense retriever and a lexical retriever:
 
 ~~~java
 import java.util.List;
@@ -281,11 +281,11 @@ public class HybridCandidateService {
 }
 ~~~
 
-Đây là cấu trúc minh họa; cần triển khai LexicalRetriever theo backend được chọn. Dense và lexical retriever phải dùng cùng query scope, tenant/ACL filter, đơn vị document và quy tắc ID. Nếu một retriever bỏ filter bảo mật, fusion không thể sửa được lỗi đó.
+This is an illustrative structure; implement `LexicalRetriever` according to your chosen backend. Both dense and lexical retrievers must share the same query scope, tenant/ACL filters, document granularity, and ID conventions. If one retriever drops a security filter, fusion cannot fix that bug.
 
-### 9.2. Cài đặt thuật toán RRF
+### 9.2. Implementing the RRF algorithm
 
-Ví dụ sau dùng rank bắt đầu từ 1 và trọng số nhân ở tử số:
+The following example uses 1-based ranks and weights multiplied in the numerator:
 
 ~~~java
 import java.util.ArrayList;
@@ -371,7 +371,7 @@ public final class ReciprocalRankFusion {
                         "Every candidate needs a stable fusion ID");
                 }
 
-                // Một candidate chỉ đóng góp một lần cho mỗi retriever.
+                // A candidate contributes only once per retriever.
                 if (!seenInSource.add(id)) {
                     continue;
                 }
@@ -415,18 +415,18 @@ public final class ReciprocalRankFusion {
 }
 ~~~
 
-Điểm cần lưu ý:
+Key points to note:
 
-- Hàm không đọc raw score của retriever; nó chỉ dùng vị trí trong danh sách.
-- Mỗi document cần ID ổn định. Nếu các index dùng ID khác nhau, đặt metadata fusion_id bằng canonical ID trước khi gọi hàm.
-- Một document chỉ đóng góp một lần trong mỗi danh sách.
-- Document không xuất hiện ở retriever nào sẽ không có trong candidate union.
-- Tie được xử lý ổn định bằng rank tốt nhất rồi đến canonical ID.
-- Ví dụ giữ Document từ lần xuất hiện đầu tiên. Nếu metadata/content giữa các backend khác nhau, nên chuẩn hóa Document trước khi fusion.
+- The method does not read raw retriever scores; it uses list positions only.
+- Each document needs a stable ID. If indexes use different IDs, set `fusion_id` metadata to the canonical ID before calling this method.
+- Each document contributes at most once per list.
+- Documents absent from all retrievers do not enter the candidate union.
+- Ties are broken deterministically by best rank, then by canonical ID.
+- This example keeps the `Document` from its first appearance. If metadata or content varies across backends, normalize `Document` objects before fusion.
 
-### 9.3. Lưu thông tin giải thích thứ hạng
+### 9.3. Recording ranking explanations
 
-Trong production, có thể lưu RRF score và rank từng nguồn trong một DTO nội bộ:
+In production, you can record the RRF score and per-source ranks in an internal DTO:
 
 ~~~java
 public record RetrievalExplanation(
@@ -437,13 +437,13 @@ public record RetrievalExplanation(
 ) {}
 ~~~
 
-RRF không cần raw score để tính toán, nhưng giữ raw score riêng hữu ích cho debug, dashboard và so sánh với score normalization. Không trả các trường nội bộ hoặc dữ liệu nhạy cảm cho client nếu không cần thiết.
+RRF does not need raw scores for calculation, yet keeping raw scores separately is valuable for debugging, dashboards, and comparing against score normalization. Do not expose internal fields or sensitive data to clients unnecessarily.
 
-## 10. RRF native trong Qdrant
+## 10. Native RRF in Qdrant
 
-Qdrant hỗ trợ hybrid query với nhiều prefetch, sau đó hợp nhất bằng RRF hoặc DBSF. Cách này thực hiện fusion ngay trong query engine và tránh phải gửi nhiều danh sách kết quả về ứng dụng chỉ để hợp nhất.
+Qdrant supports hybrid queries with multiple `prefetch` stages fused via RRF or DBSF. This executes fusion directly inside the query engine and avoids sending multiple result lists back to the application solely for merging.
 
-Ví dụ query gồm dense vector và sparse vector:
+Example query combining dense vectors and sparse vectors:
 
 ~~~json
 {
@@ -470,71 +470,71 @@ Ví dụ query gồm dense vector và sparse vector:
 }
 ~~~
 
-Qdrant dùng rank zero-based cho fusion native: kết quả đầu tiên có rank 0. Tài liệu Qdrant hiện hành mô tả RRF constant mặc định là 2; có thể chỉ định k trong query RRF khi phiên bản server hỗ trợ. Weighted RRF được hỗ trợ từ Qdrant 1.17.0. Kiểm tra phiên bản server trước khi sử dụng các tính năng mới.
+Qdrant uses zero-based ranking in native fusion: the first result has rank 0. Current Qdrant documentation specifies a default RRF constant of 2; you can pass `k` inside the RRF query when supported by the server version. Weighted RRF is supported starting in Qdrant 1.17.0. Check your server version before relying on newer features.
 
-Qdrant native fusion phù hợp khi dense và sparse vectors nằm trong cùng collection và đã được cấu hình đúng vector name. Nếu một nhánh retrieval đến từ hệ thống ngoài Qdrant, ứng dụng có thể cần lấy ranked list về rồi hợp nhất ở service.
+Qdrant native fusion fits well when dense and sparse vectors live in the same collection with properly configured vector names. If one retrieval branch comes from an external system outside Qdrant, the application may need to fetch ranked lists and merge them in a service.
 
-Spring AI QdrantVectorStore cung cấp API VectorStore chung cho add và similarity search, đồng thời có thể truy cập native QdrantClient. API VectorStore portable không định nghĩa tham số fusion RRF chung. Khi cần prefetch nhiều nhánh và fusion native, dùng Qdrant Query API qua native client hoặc adapter riêng; đừng giả định gọi một lần similaritySearch sẽ tự kết hợp dense và BM25.
+Spring AI `QdrantVectorStore` provides the common `VectorStore` API for adding and similarity search, while also allowing access to the native `QdrantClient`. The portable `VectorStore` API does not define generic RRF fusion parameters. When multi-branch prefetch and native fusion are required, use the Qdrant Query API via the native client or a dedicated adapter; do not assume a single `similaritySearch` call automatically combines dense and BM25.
 
-## 11. RRF và các phương pháp score fusion khác
+## 11. RRF vs. other score fusion methods
 
-RRF không phải phương pháp fusion duy nhất. Cần chọn dựa trên đặc điểm score và chất lượng từng retriever.
+RRF is not the only fusion method. Choose based on score characteristics and individual retriever quality.
 
-| Phương pháp | Cách hoạt động | Ưu điểm | Hạn chế |
+| Method | How it works | Pros | Cons |
 |---|---|---|---|
-| RRF | Cộng reciprocal rank | Không cần score cùng thang; dễ triển khai | Bỏ qua độ lớn chênh lệch score |
-| Weighted RRF | Gắn trọng số cho từng ranked list | Thể hiện retriever đáng tin cậy hơn | Cần tune weight trên dữ liệu |
-| Min-max score fusion | Chuẩn hóa từng list về khoảng 0–1 rồi cộng | Giữ thông tin score tương đối | Nhạy với outlier và phân phối score |
-| Z-score fusion | Chuẩn hóa theo mean và standard deviation | Có thể xử lý score có phân phối khác nhau | Phụ thuộc giả định phân phối và độ ổn định |
-| DBSF | Chuẩn hóa score theo phân phối từng prefetch rồi hợp nhất | Giữ được một phần chênh lệch score | Phụ thuộc phân phối của từng truy vấn |
-| Learned fusion | Học trọng số hoặc mô hình xếp hạng từ relevance labels | Có thể tối ưu theo domain | Cần dữ liệu gán nhãn và vận hành mô hình |
+| RRF | Sums reciprocal ranks | Does not require comparable score scales; easy to implement | Ignores magnitude of score gaps |
+| Weighted RRF | Assigns weights to each ranked list | Reflects more reliable retrievers | Requires tuning weights on data |
+| Min-max score fusion | Normalizes each list to 0–1 then sums | Preserves relative score differences | Sensitive to outliers and score distributions |
+| Z-score fusion | Normalizes by mean and standard deviation | Can handle scores with differing distributions | Depends on distributional assumptions and stability |
+| DBSF | Normalizes scores per prefetch distribution before merging | Preserves part of score margins | Depends on per-query distributions |
+| Learned fusion | Learns weights or ranking model from relevance labels | Can optimize for the domain | Requires labeled data and model operations |
 
-### 11.1. RRF bỏ qua độ lớn chênh lệch score
+### 11.1. RRF ignores the magnitude of score gaps
 
-Giả sử BM25 có:
+Suppose BM25 produces:
 
-- Document A score 25,0, rank 1.
-- Document B score 24,9, rank 2.
+- Document A score 25.0, rank 1.
+- Document B score 24.9, rank 2.
 
-Ở danh sách này, RRF chỉ thấy A đứng trước B một bậc. Nó không biết khoảng cách score giữa hai tài liệu rất nhỏ.
+In this list, RRF sees only that A precedes B by one rank. It does not know the score gap between the two documents is tiny.
 
-Ở một truy vấn khác:
+In another query:
 
-- Document C score 25,0, rank 1.
-- Document D score 2,0, rank 2.
+- Document C score 25.0, rank 1.
+- Document D score 2.0, rank 2.
 
-RRF vẫn chỉ thấy C đứng trước D một bậc. Đây là chủ đích của rank fusion: tránh so sánh score không tương thích, đổi lại mất thông tin về khoảng cách relevance trong từng retriever.
+RRF still sees only that C precedes D by one rank. This is by design in rank fusion: avoiding incompatible score comparisons at the cost of discarding intra-retriever relevance margin information.
 
 ### 11.2. Min-max normalization
 
-Một công thức phổ biến:
+A common formula is:
 
 \[
 s' = \frac{s - s_{min}}{s_{max} - s_{min}}
 \]
 
-Nếu danh sách chỉ có một score hoặc tất cả score bằng nhau, mẫu số bằng 0; cần quy định fallback. Với distance mà giá trị thấp hơn tốt hơn, cần đảo chiều hoặc chuyển thành relevance trước khi chuẩn hóa.
+If a list contains only one score or all scores are equal, the denominator is zero; define a fallback. For distances where lower values are better, invert or convert to relevance before normalizing.
 
-Min-max có thể bị một outlier kéo giãn thang điểm, khiến các tài liệu còn lại có score gần nhau. Việc chuẩn hóa theo từng query cũng làm score thay đổi khi candidate window thay đổi.
+Min-max can be stretched by a single outlier, compressing the remaining documents into nearly identical scores. Per-query normalization also causes scores to shift whenever the candidate window changes.
 
 ### 11.3. DBSF
 
-Distribution-Based Score Fusion chuẩn hóa score theo phân phối của từng danh sách, thường dựa trên mean và độ phân tán, rồi cộng các score đã chuẩn hóa. Phương pháp này giữ lại thông tin về khoảng cách score nhiều hơn RRF.
+Distribution-Based Score Fusion normalizes scores according to each list's distribution, typically using mean and spread, before summing normalized scores. This method preserves more score-gap information than RRF.
 
-DBSF có thể hoạt động tốt nếu phân phối score của các retriever ổn định và có ý nghĩa. Tuy nhiên, không mặc định DBSF luôn tốt hơn RRF; cần đánh giá trên cùng query set có nhãn.
+DBSF can perform well if retriever score distributions are stable and meaningful. However, never assume DBSF always beats RRF; evaluate both on the same labeled query set.
 
-### 11.4. Khi nào chọn phương pháp nào?
+### 11.4. When to choose which method?
 
-- Chọn RRF khi score từ các retriever không cùng thang hoặc khó hiệu chỉnh.
-- Chọn weighted RRF khi có bằng chứng một retriever đáng tin cậy hơn trên workload cụ thể.
-- Thử DBSF hoặc score normalization khi khoảng cách score mang thông tin relevance hữu ích và phân phối ổn định.
-- Chọn learned fusion khi có đủ query, relevance labels và quy trình đánh giá để huấn luyện, kiểm soát overfit.
+- Choose RRF when retriever scores use incompatible scales or are hard to calibrate.
+- Choose weighted RRF when evidence shows one retriever is more dependable for a specific workload.
+- Test DBSF or score normalization when score gaps carry useful relevance signal and distributions are stable.
+- Choose learned fusion when you have sufficient queries, relevance labels, and an evaluation pipeline to train and prevent overfitting.
 
-Không cộng trực tiếp cosine similarity với BM25 score khi chưa có bước calibration hoặc normalization được kiểm chứng.
+Never add cosine similarity directly to BM25 scores without a verified calibration or normalization step.
 
-## 12. Kết hợp RRF với reranking
+## 12. Combining RRF with reranking
 
-RRF thường là bước hợp nhất candidate, không nhất thiết là bước xếp hạng cuối cùng. Có thể đưa top-N sau RRF qua cross-encoder hoặc reranker để đánh giá mức liên quan sâu hơn giữa query và từng document.
+RRF is typically a candidate-merging step, not necessarily the final ranking step. You can pass the top-N after RRF through a cross-encoder or reranker to score deeper query-document relevance.
 
 ~~~mermaid
 flowchart LR
@@ -547,115 +547,115 @@ flowchart LR
     F --> G["RAG context"]
 ~~~
 
-RRF có chi phí thấp vì chỉ thao tác trên rank và ID. Reranker thường tốn thêm model inference, nhưng có thể cải thiện precision khi candidate set đã đủ recall.
+RRF is inexpensive because it operates solely on ranks and IDs. A reranker typically incurs additional model inference, but it can boost precision once the candidate set achieves sufficient recall.
 
-Không đưa hàng nghìn candidate vào reranker nếu không cần thiết. Hãy đo số candidate phù hợp, latency p95 và chất lượng cuối của RAG.
+Avoid sending thousands of candidates to a reranker unnecessarily. Measure the right candidate count, p95 latency, and end-to-end RAG quality.
 
-## 13. Xử lý filter, tenant và quyền truy cập
+## 13. Handling filters, tenants, and access permissions
 
-Mọi retriever phải dùng cùng phạm vi dữ liệu:
+Every retriever must enforce the exact same data scope:
 
-- Tenant ID và ACL filter.
-- Trạng thái phát hành, phiên bản tài liệu và thời gian hiệu lực.
-- Collection hoặc namespace tương ứng.
-- Quy tắc loại tài liệu bị xóa hoặc thu hồi quyền.
+- Tenant ID and ACL filters.
+- Publication status, document version, and effective dates.
+- Corresponding collection or namespace.
+- Rules excluding deleted or permission-revoked documents.
 
-Nếu dense retrieval đã lọc tenant A nhưng BM25 retrieval tìm trên toàn bộ corpus, RRF có thể đưa document của tenant B vào kết quả. Fusion không phải lớp authorization.
+If dense retrieval filters for tenant A while BM25 searches the entire corpus, RRF can inject tenant B's documents into the results. Fusion is not an authorization layer.
 
-Nên áp dụng filter trước khi tạo ranked list. Sau fusion vẫn có thể kiểm tra lại quyền trên candidate, nhưng kiểm tra sau không thay thế filter tại nguồn vì dữ liệu sai phạm vi có thể đã đi qua log, cache hoặc reranker.
+Apply filters before generating ranked lists. You can still re-verify permissions on candidates after fusion, but post-checks do not replace source-level filtering because out-of-scope data may already pass through logs, caches, or rerankers.
 
-## 14. Đánh giá chất lượng fusion
+## 14. Evaluating fusion quality
 
-Không đánh giá RRF chỉ bằng một vài ví dụ đẹp. Tạo query set có relevance labels và so sánh các cấu hình trên cùng corpus.
+Never evaluate RRF based on a handful of cherry-picked examples. Build a query set with relevance labels and compare configurations on the same corpus.
 
-Các baseline nên có:
+Recommended baselines:
 
 1. Dense-only.
 2. BM25-only.
-3. Sparse-only nếu có.
-4. RRF không trọng số.
+3. Sparse-only if available.
+4. Unweighted RRF.
 5. Weighted RRF.
-6. DBSF hoặc score normalization nếu backend hỗ trợ.
-7. RRF kết hợp reranker.
+6. DBSF or score normalization if supported by the backend.
+7. RRF combined with a reranker.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Recall@k | Candidate set có tìm được các tài liệu liên quan không |
-| Precision@k | Bao nhiêu kết quả đầu là liên quan |
-| MRR | Kết quả liên quan đầu tiên xuất hiện sớm đến đâu |
-| nDCG@k | Chất lượng thứ hạng khi có graded relevance |
-| Hit Rate@k | Query có ít nhất một kết quả đúng trong top-k không |
-| p50/p95 latency | Chi phí thời gian của pipeline |
-| Candidate union size | Số document duy nhất trước và sau fusion |
-| Duplicate rate | Tỷ lệ ID trùng giữa các retriever |
-| Empty result rate | Tỷ lệ query không có candidate |
+| Recall@k | Whether the candidate set captures relevant documents |
+| Precision@k | How many top results are relevant |
+| MRR | How early the first relevant result appears |
+| nDCG@k | Ranking quality under graded relevance |
+| Hit Rate@k | Whether a query has at least one correct result in top-k |
+| p50/p95 latency | Time cost of the pipeline |
+| Candidate union size | Unique documents before and after fusion |
+| Duplicate rate | Rate of duplicate IDs across retrievers |
+| Empty result rate | Rate of queries returning zero candidates |
 
-Phân tích theo loại query:
+Break down by query type:
 
-- Câu hỏi diễn đạt tự nhiên.
-- Tên class, API, mã lỗi và identifier.
-- Tên tài liệu hoặc heading.
-- Query ngắn và query dài.
-- Tiếng Việt, tiếng Anh và truy vấn pha ngôn ngữ.
-- Query có metadata filter.
-- Query ngoài phạm vi corpus.
+- Naturally phrased questions.
+- Class names, APIs, error codes, and identifiers.
+- Document titles or headings.
+- Short queries and long queries.
+- Vietnamese, English, and mixed-language queries.
+- Queries with metadata filters.
+- Out-of-corpus queries.
 
-Nếu RRF cải thiện Recall@50 nhưng giảm nDCG@10, có thể candidate set rộng hơn nhưng thứ hạng đầu chưa tốt. Khi đó có thể thử reranking hoặc điều chỉnh weight, thay vì chỉ tăng candidate window.
+If RRF improves Recall@50 yet lowers nDCG@10, the candidate set is broader, but top-level ordering is suboptimal. In that case, test reranking or weight tuning rather than merely enlarging the candidate window.
 
-## 15. Quy trình tune tham số
+## 15. Parameter tuning workflow
 
-Một quy trình thực nghiệm dễ tái lập:
+A reproducible experimental workflow:
 
-1. Chạy dense-only và lexical-only trên cùng tập query.
-2. Kiểm tra chất lượng từng retriever trước khi fusion.
-3. Cố định candidate window ban đầu, ví dụ 50 cho mỗi nhánh.
-4. Chạy RRF với weight bằng nhau.
-5. Thử một vài rank constant phù hợp với quy ước rank của implementation.
-6. Thay đổi weight dựa trên nhóm query và validation metric.
-7. Thử candidate window lớn hơn nếu Recall@k thấp do candidate cutoff.
-8. So sánh RRF với DBSF hoặc normalization nếu raw score có ý nghĩa và phân phối ổn định.
-9. Đánh giá thêm reranker nếu precision ở top-k chưa đạt yêu cầu.
-10. Khóa cấu hình rồi chạy test set độc lập.
+1. Run dense-only and lexical-only on the same query set.
+2. Verify each individual retriever's quality before fusion.
+3. Fix an initial candidate window, such as 50 per branch.
+4. Run RRF with equal weights.
+5. Test several rank constants aligned with your implementation's rank convention.
+6. Adjust weights based on query categories and validation metrics.
+7. Try a larger candidate window if Recall@k suffers from candidate cutoff.
+8. Compare RRF with DBSF or normalization if raw scores are meaningful and stably distributed.
+9. Evaluate adding a reranker if top-k precision falls short.
+10. Lock the configuration and run an independent test set.
 
-Không thay đồng thời rank constant, weight, candidate window và reranker nếu muốn biết yếu tố nào làm kết quả thay đổi.
+Do not change rank constant, weights, candidate window, and reranker simultaneously if you want to isolate what drove a change in results.
 
-## 16. Các lỗi thường gặp
+## 16. Common pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Kết quả BM25 lấn át dense | Cộng raw score không cùng thang | Dùng RRF hoặc score normalization có đánh giá |
-| Một tài liệu xuất hiện hai lần | ID khác nhau giữa retriever | Chuẩn hóa canonical ID trước fusion |
-| Tài liệu liên quan không xuất hiện | Candidate window quá nhỏ hoặc retriever bỏ sót | Kiểm tra từng nhánh, tăng candidate depth có kiểm soát |
-| RRF giảm chất lượng | Một retriever có kết quả nhiễu | Cải thiện retriever hoặc tune weight |
-| Kết quả thay đổi khi đổi backend | Khác zero-based/one-based rank hoặc rank constant | Chuẩn hóa quy ước rank và công thức |
-| Một source document chiếm nhiều vị trí | Nhiều chunk của cùng nguồn | Xác định fusion ở chunk-level hay source-level |
-| Query của tenant này thấy tài liệu tenant khác | Một nhánh retrieval thiếu filter | Áp dụng tenant/ACL filter ở mọi retriever |
-| RRF score bị hiểu nhầm là xác suất | Diễn giải sai ý nghĩa score | Ghi rõ đây là điểm tổng hợp thứ hạng |
-| Tie thay đổi giữa các lần chạy | Không có tie-break ổn định | Dùng rank tốt nhất rồi ID ổn định |
-| Latency tăng mạnh | Candidate window quá lớn hoặc gọi retriever tuần tự | Đo từng nhánh, chạy song song có giới hạn và tối ưu backend |
+| BM25 results overwhelm dense results | Raw scores added on incompatible scales | Use RRF or evaluated score normalization |
+| One document appears twice | Different IDs across retrievers | Normalize to canonical ID before fusion |
+| Relevant document missing | Candidate window too small or missed by retriever | Inspect each branch, increase candidate depth carefully |
+| RRF degrades quality | One retriever returns noisy results | Improve that retriever or tune weights |
+| Results change when switching backends | Different zero-based/1-based ranks or rank constant | Standardize rank convention and formula |
+| One source document occupies many slots | Multiple chunks from the same source | Decide on chunk-level vs. source-level fusion |
+| One tenant's query sees another tenant's docs | One retrieval branch lacks filters | Enforce tenant/ACL filters in every retriever |
+| RRF score mistaken for probability | Misinterpreting score semantics | Document clearly that it is an aggregate rank score |
+| Tie ordering varies across runs | No deterministic tie-breaker | Break ties by best rank, then stable ID |
+| Latency spikes sharply | Candidate window too large or sequential calls | Profile each branch, run bounded parallel calls, optimize backend |
 
-## 17. Checklist triển khai production
+## 17. Production deployment checklist
 
-1. Xác định các retrieval signals cần kết hợp và mục tiêu của từng nhánh.
-2. Đảm bảo từng retriever trả về danh sách đã sắp xếp đúng chiều relevance.
-3. Chuẩn hóa chunk/document identity trước fusion.
-4. Dùng cùng tenant, ACL, version và metadata filter ở mọi nhánh.
-5. Chọn rank convention và rank constant rõ ràng.
-6. Xác định candidate window cho từng retriever và final topK.
-7. Chọn RRF hoặc weighted RRF trước khi thử score fusion phức tạp.
-8. Lưu rank từng nguồn để giải thích và debug.
-9. Đánh giá Recall@k, MRR, nDCG@k, latency và duplicate rate.
-10. So sánh với dense-only và lexical-only baseline.
-11. Nếu dùng Qdrant native fusion, kiểm tra phiên bản server và semantics zero-based/weighted RRF.
-12. Nếu dùng Spring AI portable API, triển khai fusion trong service hoặc dùng native backend adapter; không giả định VectorStore tự cung cấp RRF.
-13. Theo dõi chất lượng theo query type sau khi phát hành.
-14. Giữ cấu hình có version để rollback khi chất lượng retrieval suy giảm.
+1. Identify which retrieval signals to combine and the goal of each branch.
+2. Ensure every retriever returns lists ordered consistently by relevance.
+3. Normalize chunk/document identity before fusion.
+4. Apply identical tenant, ACL, version, and metadata filters across all branches.
+5. Establish an explicit rank convention and rank constant.
+6. Define the candidate window per retriever and the final topK.
+7. Start with RRF or weighted RRF before attempting complex score fusion.
+8. Log per-source ranks for explainability and debugging.
+9. Evaluate Recall@k, MRR, nDCG@k, latency, and duplicate rate.
+10. Compare against dense-only and lexical-only baselines.
+11. If using Qdrant native fusion, verify server version and zero-based/weighted RRF semantics.
+12. If using the portable Spring AI API, implement fusion in a service or dedicated native adapter; never assume `VectorStore` provides RRF out of the box.
+13. Monitor quality by query type after release.
+14. Keep versioned configurations to roll back if retrieval quality regresses.
 
-RRF là cách hợp nhất hữu ích khi các retriever có thang điểm khác nhau. Phương pháp này tận dụng sự đồng thuận về thứ hạng, dễ giải thích và không cần hiệu chỉnh raw score giữa dense với BM25. Chất lượng cuối cùng vẫn phụ thuộc candidate set, identity, filter, rank convention và dữ liệu đánh giá. Trong Spring AI, hãy coi fusion là một bước retrieval riêng có cấu hình và metric rõ ràng; dùng native fusion khi backend hỗ trợ đầy đủ, hoặc hợp nhất ở tầng ứng dụng khi cần phối hợp nhiều hệ thống.
+RRF is a practical fusion method when retrievers operate on different score scales. It exploits rank consensus, is straightforward to explain, and avoids calibrating raw scores between dense retrieval and BM25. Final quality still depends on candidate sets, identity mapping, filters, rank conventions, and evaluation data. In Spring AI, treat fusion as a distinct retrieval step with explicit configuration and metrics—using native fusion where the backend fully supports it, or application-layer fusion when coordinating multiple systems.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – Vector Databases and VectorStoreRetriever](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI – Qdrant Vector Store and Native Client](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html)

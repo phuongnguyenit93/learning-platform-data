@@ -1,26 +1,26 @@
-# Định dạng nội dung đưa vào embeddings bằng ContentFormatter và MetadataMode
+# Formatting Content for Embeddings Using ContentFormatter and MetadataMode
 
-Một `Document` trong Spring AI có thể chứa phần văn bản chính cùng metadata như tiêu đề, nguồn tài liệu, loại nội dung, phòng ban hoặc phiên bản. Khi tạo embedding, ứng dụng phải quyết định chuỗi văn bản nào sẽ được gửi đến mô hình. Chỉ dùng phần text có thể làm mất ngữ cảnh hữu ích; đưa toàn bộ metadata vào cũng có thể thêm mã kỹ thuật, dữ liệu nhạy cảm hoặc những giá trị không giúp tìm kiếm tốt hơn.
+A `Document` in Spring AI can contain main text content along with metadata such as title, document source, content type, department, or version. When generating embeddings, the application must decide which text string is sent to the model. Using only the raw text may lose useful context; including all metadata may inject technical IDs, sensitive data, or values that do not improve search.
 
-Spring AI cung cấp `ContentFormatter` để chuyển nội dung và metadata của `Document` thành một biểu diễn văn bản phù hợp cho AI. `MetadataMode` chọn nhóm metadata được phép tham gia vào biểu diễn đó. Hai thành phần này giúp ứng dụng kiểm soát cách tài liệu được đưa vào embedding và cách tài liệu được trình bày khi đưa vào ngữ cảnh suy luận.
+Spring AI provides `ContentFormatter` to convert a `Document`'s content and metadata into a text representation suitable for AI. `MetadataMode` selects which group of metadata is allowed into that representation. Together, these two components help applications control how documents are formatted for embeddings and how documents are presented when passed into inference context.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, cần nắm rõ `ContentFormatter`, `DefaultContentFormatter` và `MetadataMode` để tạo embedding có ngữ cảnh, giữ metadata phục vụ lọc trong `VectorStore`, và đảm bảo quy trình nạp tài liệu cùng truy vấn sử dụng cách định dạng nhất quán.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, you need to understand `ContentFormatter`, `DefaultContentFormatter`, and `MetadataMode` to create context-rich embeddings, keep metadata available for filtering in `VectorStore`, and ensure ingestion and querying apply consistent formatting.
 
-## 1. Từ Document đến chuỗi văn bản được embedding
+## 1. From Document to the Embedded Text String
 
-`Document` là đối tượng mang dữ liệu qua pipeline xử lý tài liệu của Spring AI. Với tài liệu dạng văn bản, nó thường có ba thành phần chính:
+`Document` is the object that carries data through Spring AI's document processing pipeline. For text documents, it usually has three main parts:
 
-- **ID:** định danh tài liệu hoặc đoạn tài liệu, dùng để cập nhật, xóa và truy vết.
-- **Text:** nội dung chính cần xử lý, thường là văn bản của một chunk.
-- **Metadata:** các cặp khóa/giá trị mô tả tài liệu, ví dụ `title`, `source`, `category`, `page`, `tenant_id` hoặc `chunk_id`.
+- **ID:** identifier of the document or segment, used for updating, deleting, and traceability.
+- **Text:** main content to process, typically the text of a chunk.
+- **Metadata:** key/value pairs describing the document, such as `title`, `source`, `category`, `page`, `tenant_id`, or `chunk_id`.
 
-Ví dụ, một đoạn trong chính sách nghỉ phép có thể được biểu diễn như sau:
+For example, a paragraph in a leave policy might be represented as follows:
 
 ```java
 Document document = Document.builder()
     .id("leave-policy-0007")
-    .text("Nhân viên gửi yêu cầu nghỉ phép cho quản lý trực tiếp.")
-    .metadata("title", "Chính sách nghỉ phép")
+    .text("Employees submit leave requests to their direct manager.")
+    .metadata("title", "Leave Policy")
     .metadata("source", "hr/leave-policy.pdf")
     .metadata("department", "hr")
     .metadata("page", 7)
@@ -28,44 +28,44 @@ Document document = Document.builder()
     .build();
 ```
 
-Phần text trả lời câu hỏi “đoạn tài liệu nói gì?”. Metadata bổ sung thông tin để định vị, lọc, phân quyền hoặc trình bày kết quả. Không phải metadata nào cũng nên trở thành một phần của chuỗi embedding.
+The text answers the question “what does this document segment say?” Metadata adds information for locating, filtering, authorizing, or presenting results. Not every metadata field belongs in the embedded string.
 
-Để tương thích với nhiều vector database, metadata của `Document` nên dùng các giá trị đơn giản như chuỗi, số nguyên, số thực hoặc boolean. Với cấu trúc lồng nhau hoặc dữ liệu phức tạp, hãy chuyển đổi có chủ đích sang kiểu được backend hỗ trợ trước khi lưu.
+For compatibility across multiple vector databases, `Document` metadata should use simple values such as strings, integers, floating-point numbers, or booleans. For nested structures or complex data, intentionally convert them to backend-supported types before storing.
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
     A[Document: text + metadata] --> B[ContentFormatter]
     C[MetadataMode] --> B
-    B --> D[Chuỗi văn bản đã định dạng]
+    B --> D[Formatted text string]
     D --> E[EmbeddingModel]
-    E --> F[Vector embedding]
-    A --> G[VectorStore lưu ID và metadata]
+    E --> F[Embedding vector]
+    A --> G[VectorStore stores ID and metadata]
     F --> G
 ```
 
-`ContentFormatter` tạo ra chuỗi đầu vào cho mô hình. `VectorStore` vẫn có thể lưu metadata như những trường riêng để lọc hoặc trả về kết quả; việc đưa một metadata vào embedding không đồng nghĩa với việc metadata đó bị chuyển thành vector riêng.
+`ContentFormatter` produces the input string for the model. `VectorStore` still stores metadata as separate fields for filtering or returning with results; including a metadata field in the embedding does not mean that metadata is turned into a separate vector.
 
-## 2. ContentFormatter và DefaultContentFormatter
+## 2. ContentFormatter and DefaultContentFormatter
 
-`ContentFormatter` là interface trong package `org.springframework.ai.document`. Nó định nghĩa phương thức:
+`ContentFormatter` is an interface in the `org.springframework.ai.document` package. It defines the method:
 
 ```java
 String format(Document document, MetadataMode mode);
 ```
 
-Phương thức nhận một `Document` và chế độ metadata, sau đó trả về chuỗi văn bản đã định dạng. Spring AI cung cấp `DefaultContentFormatter` làm implementation mặc định. Lớp này cho phép cấu hình cách trình bày metadata, dấu phân cách giữa các metadata và nội dung chính, cùng các khóa metadata cần loại trừ cho từng mục đích.
+This method takes a `Document` and a metadata mode, then returns the formatted text string. Spring AI provides `DefaultContentFormatter` as the default implementation. This class lets you configure how metadata is rendered, the separators between metadata entries and main content, and which metadata keys to exclude for each purpose.
 
-Các điểm cấu hình thường dùng:
+Common configuration options:
 
-- `withMetadataTemplate(...)`: định dạng từng cặp metadata gồm khóa và giá trị.
-- `withMetadataSeparator(...)`: đặt chuỗi phân cách giữa các cặp metadata.
-- `withTextTemplate(...)`: định dạng kết hợp chuỗi metadata với phần text của tài liệu.
-- `withExcludedEmbedMetadataKeys(...)`: loại các khóa không muốn đưa vào nội dung embedding.
-- `withExcludedInferenceMetadataKeys(...)`: loại các khóa không muốn đưa vào nội dung gửi cho mô hình khi suy luận.
+- `withMetadataTemplate(...)`: formats each metadata pair consisting of key and value.
+- `withMetadataSeparator(...)`: sets the separator string between metadata pairs.
+- `withTextTemplate(...)`: formats the combination of the metadata string and the document's text.
+- `withExcludedEmbedMetadataKeys(...)`: excludes keys that should not appear in embedding content.
+- `withExcludedInferenceMetadataKeys(...)`: excludes keys that should not appear in content sent to the model during inference.
 
-Ví dụ cấu hình formatter:
+Example configuring a formatter:
 
 ```java
 import org.springframework.ai.document.DefaultContentFormatter;
@@ -83,28 +83,28 @@ DefaultContentFormatter formatter = DefaultContentFormatter.builder()
     .build();
 ```
 
-Trong các template trên, `%s` là placeholder theo thứ tự tham số của `String.format`: template metadata nhận khóa rồi giá trị; template text nhận chuỗi metadata đã ghép rồi phần text. Với cấu hình này, mỗi metadata được trình bày thành một dòng `key: value`, các dòng cách nhau bằng newline và phần nội dung chính nằm sau một dòng trống.
+In the templates above, `%s` is a placeholder in `String.format` argument order: the metadata template receives the key followed by the value; the text template receives the joined metadata string followed by the text body. With this configuration, each metadata entry renders as a `key: value` line, lines are separated by newlines, and the main content follows a blank line.
 
-Nếu không cần tùy biến, có thể dùng `DefaultContentFormatter.defaultConfig()`. Khi thay template, cần kiểm tra chuỗi đầu ra thực tế để chắc chắn cả metadata lẫn nội dung chính đều được giữ lại theo đúng thứ tự mong muốn.
+If no customization is needed, you can use `DefaultContentFormatter.defaultConfig()`. When changing templates, inspect the actual output string to verify that both metadata and main content are preserved in the intended order.
 
-## 3. MetadataMode điều khiển metadata nào được đưa vào
+## 3. MetadataMode Controls Which Metadata Is Included
 
-`MetadataMode` là enum trong package `org.springframework.ai.document`. Nó xác định cách formatter lọc metadata trước khi tạo chuỗi đầu ra. Các giá trị gồm:
+`MetadataMode` is an enum in the `org.springframework.ai.document` package. It specifies how the formatter filters metadata before generating the output string. The values are:
 
-| Chế độ | Cách xử lý metadata | Trường hợp sử dụng |
+| Mode | How Metadata Is Handled | Use Case |
 |---|---|---|
-| `EMBED` | Đưa metadata vào biểu diễn embedding, trừ các khóa nằm trong danh sách loại trừ dành cho embedding | Tạo vector có ngữ cảnh từ tiêu đề, chủ đề hoặc loại tài liệu |
-| `INFERENCE` | Đưa metadata vào biểu diễn phục vụ suy luận, trừ các khóa loại trừ dành cho inference | Trình bày nguồn, tiêu đề hoặc thông tin liên quan trong ngữ cảnh gửi LLM |
-| `ALL` | Bao gồm toàn bộ metadata theo formatter | Kiểm tra hoặc tạo biểu diễn nội bộ khi thực sự cần mọi trường |
-| `NONE` | Không đưa metadata vào chuỗi; chỉ còn nội dung chính theo text template | Khi muốn embedding chỉ dựa trên nội dung văn bản |
+| `EMBED` | Includes metadata in the embedding representation, excluding keys in the embedding exclusion list | Creating context-aware vectors using title, topic, or document type |
+| `INFERENCE` | Includes metadata in the inference representation, excluding keys in the inference exclusion list | Presenting source, title, or relevant info in the context sent to the LLM |
+| `ALL` | Includes all metadata per the formatter | Inspecting or producing an internal representation when every field is genuinely needed |
+| `NONE` | Excludes metadata from the string; keeps only main content per the text template | When embeddings should be based solely on text content |
 
-Ví dụ, nếu metadata có `title`, `department`, `chunk_id` và `tenant_id`, formatter có thể cho phép `title` và `department` tham gia embedding, trong khi loại `chunk_id` và `tenant_id`. Những trường bị loại khỏi chuỗi embedding vẫn có thể nằm trong metadata của `Document` để `VectorStore` sử dụng cho filter hoặc truy vết.
+For example, if metadata contains `title`, `department`, `chunk_id`, and `tenant_id`, the formatter can allow `title` and `department` into the embedding while excluding `chunk_id` and `tenant_id`. Fields excluded from the embedding string still remain in `Document` metadata for `VectorStore` filtering or traceability.
 
-`MetadataMode` là lựa chọn về cách tạo nội dung gửi tới mô hình. Nó không phải cơ chế phân quyền và không thay thế điều kiện lọc tenant ở phía truy vấn. Nếu một người dùng chỉ được xem tài liệu của phòng ban mình, ứng dụng vẫn phải xác thực và áp dụng metadata filter đáng tin cậy khi tìm kiếm.
+`MetadataMode` is a choice about how content sent to the model is constructed. It is not an authorization mechanism and does not replace query-time tenant filtering. If a user may only view documents from their own department, the application must still authenticate and apply reliable metadata filters when searching.
 
-## 4. Xem trước nội dung sau khi định dạng
+## 4. Previewing Formatted Content
 
-`Document` cung cấp các phương thức `getFormattedContent(...)` để lấy chuỗi sau định dạng. Có thể dùng formatter tùy chỉnh trực tiếp hoặc gắn formatter vào document.
+`Document` provides `getFormattedContent(...)` methods to retrieve the formatted string. You can apply a custom formatter directly or attach the formatter to the document.
 
 ```java
 import org.springframework.ai.document.Document;
@@ -119,7 +119,7 @@ System.out.println("Embedding input:\n" + embeddingText);
 System.out.println("Inference context:\n" + inferenceText);
 ```
 
-Nếu muốn kiểm tra một formatter mà không thay formatter gắn với document, có thể truyền formatter vào helper:
+If you want to test a formatter without replacing the formatter attached to the document, pass the formatter to the helper overload:
 
 ```java
 String preview = document.getFormattedContent(
@@ -128,26 +128,26 @@ String preview = document.getFormattedContent(
 );
 ```
 
-Lưu ý: `document.getFormattedContent()` không truyền mode sẽ dùng `MetadataMode.ALL`, tức đưa toàn bộ metadata vào biểu diễn. Khi nội dung được gửi tới embedding provider hoặc LLM bên ngoài, nên chọn mode tường minh để tránh vô tình đưa các trường nội bộ vào request.
+Note: `document.getFormattedContent()` with no mode argument uses `MetadataMode.ALL`, which includes all metadata in the output. When content is sent to an external embedding provider or LLM, specify the mode explicitly to avoid accidentally sending internal fields in the request.
 
-Giả sử formatter không loại `title` và `department`, nhưng loại `chunk_id` và `tenant_id` khi embedding. Chuỗi đầu ra có thể có dạng:
+Suppose the formatter keeps `title` and `department`, while excluding `chunk_id` and `tenant_id` for embeddings. The output string might look like:
 
 ```text
-title: Chính sách nghỉ phép
+title: Leave Policy
 source: hr/leave-policy.pdf
 department: hr
 page: 7
 
-Nhân viên gửi yêu cầu nghỉ phép cho quản lý trực tiếp.
+Employees submit leave requests to their direct manager.
 ```
 
-Ví dụ đầu ra trên minh họa cấu trúc; thứ tự metadata phụ thuộc thứ tự dữ liệu được formatter xử lý và template đang cấu hình. Hãy xem trước nội dung thực tế trong môi trường phát triển, đặc biệt khi metadata được lấy từ nhiều nguồn hoặc có giá trị do người dùng cung cấp.
+The output example above illustrates the structure; metadata order depends on the order in which entries are processed by the formatter and the configured template. Preview actual output in your development environment, especially when metadata comes from multiple sources or contains user-supplied values.
 
-## 5. Đưa ContentFormatter vào luồng embedding của VectorStore
+## 5. Integrating ContentFormatter into the VectorStore Embedding Flow
 
-Khi gọi `VectorStore.add(documents)`, vector store yêu cầu `EmbeddingModel` tạo vector cho các `Document` rồi lưu vector cùng tài liệu và metadata. Với những embedding model hỗ trợ `MetadataMode`, model có thể định dạng nội dung tài liệu trước khi gửi tới provider.
+When `VectorStore.add(documents)` is called, the vector store asks `EmbeddingModel` to generate vectors for the `Document` objects and stores the vectors alongside the documents and metadata. For embedding models that support `MetadataMode`, the model can format document content before sending it to the provider.
 
-Ví dụ với tích hợp OpenAI trong Spring Boot:
+Example with OpenAI integration in Spring Boot:
 
 ```yaml
 spring:
@@ -159,7 +159,7 @@ spring:
         metadata-mode: EMBED
 ```
 
-`metadata-mode: EMBED` yêu cầu tích hợp sử dụng chế độ metadata dành cho embedding. Ứng dụng có thể gắn formatter tùy chỉnh vào từng `Document`, xem trước nội dung rồi thêm document vào vector store:
+`metadata-mode: EMBED` instructs the integration to use the embedding metadata mode. The application can attach a custom formatter to each `Document`, preview the content, and add the document to the vector store:
 
 ```java
 import java.util.List;
@@ -177,8 +177,8 @@ DefaultContentFormatter formatter = DefaultContentFormatter.builder()
 
 Document document = Document.builder()
     .id("leave-policy-0007")
-    .text("Nhân viên gửi yêu cầu nghỉ phép cho quản lý trực tiếp.")
-    .metadata("title", "Chính sách nghỉ phép")
+    .text("Employees submit leave requests to their direct manager.")
+    .metadata("title", "Leave Policy")
     .metadata("department", "hr")
     .metadata("chunk_id", "leave-policy-0007")
     .metadata("tenant_id", "internal")
@@ -189,26 +189,26 @@ String preview = document.getFormattedContent(
     org.springframework.ai.document.MetadataMode.EMBED
 );
 
-// vectorStore là bean đã được cấu hình với EmbeddingModel tương ứng.
+// vectorStore is a bean configured with the corresponding EmbeddingModel.
 vectorStore.add(List.of(document));
 ```
 
-Trong luồng này, `preview` giúp kiểm tra chuỗi dự kiến. `vectorStore.add(...)` vẫn nhận `Document` gốc với metadata của nó; embedding model hỗ trợ metadata mode sẽ lấy nội dung theo `getEmbeddingContent(Document)` và formatter gắn với document. Vì vậy, `chunk_id` và `tenant_id` vẫn có thể được lưu làm metadata dù không xuất hiện trong chuỗi gửi tới embedding provider.
+In this flow, `preview` lets you inspect the expected string. `vectorStore.add(...)` still receives the original `Document` with its metadata; an embedding model that supports metadata mode retrieves content via `getEmbeddingContent(Document)` and the formatter attached to the document. Thus, `chunk_id` and `tenant_id` are still stored as metadata even though they do not appear in the string sent to the embedding provider.
 
-Tên property, cơ chế auto-configuration và khả năng hỗ trợ `MetadataMode` phụ thuộc phiên bản Spring AI cùng provider. Cần kiểm tra đúng integration mà ứng dụng đang dùng, vì không phải mọi `EmbeddingModel` đều hỗ trợ định dạng metadata giống nhau.
+Property names, auto-configuration mechanisms, and `MetadataMode` support depend on the Spring AI version and provider. Check the exact integration your application uses, as not every `EmbeddingModel` supports metadata formatting identically.
 
-## 6. Metadata cho embedding và metadata cho inference
+## 6. Metadata for Embedding vs. Metadata for Inference
 
-Một metadata hữu ích cho embedding chưa chắc hữu ích khi đưa nội dung truy xuất vào prompt. Ví dụ:
+Metadata that helps embeddings is not necessarily helpful when placing retrieved content into a prompt. For example:
 
-- `title`, `section`, `product_category` có thể giúp vector biểu diễn chủ đề và ngữ cảnh tốt hơn.
-- `source_uri`, `page_number` có thể hữu ích khi hiển thị nguồn hoặc tạo trích dẫn sau khi truy xuất.
-- `chunk_id`, `internal_id`, `tenant_id` thường cần cho quản lý, truy vấn hoặc phân quyền; không nhất thiết giúp mô hình hiểu ý nghĩa nội dung.
-- `embedding_profile`, `vector_dimensions`, `ingested_at` thường phục vụ vận hành và kiểm toán; thường không cần gửi vào embedding hoặc prompt.
+- `title`, `section`, `product_category` can help vectors represent topics and context better.
+- `source_uri`, `page_number` can help display sources or generate citations after retrieval.
+- `chunk_id`, `internal_id`, `tenant_id` are usually needed for management, querying, or authorization; they do not necessarily help the model understand content meaning.
+- `embedding_profile`, `vector_dimensions`, `ingested_at` usually serve operations and auditing; they rarely need to go into embeddings or prompts.
 
-Vì vậy, `withExcludedEmbedMetadataKeys(...)` và `withExcludedInferenceMetadataKeys(...)` cho phép định nghĩa hai chính sách độc lập. Có thể một trường được giữ trong chuỗi embedding nhưng bị loại khỏi prompt, hoặc ngược lại, tùy mục tiêu ứng dụng.
+Therefore, `withExcludedEmbedMetadataKeys(...)` and `withExcludedInferenceMetadataKeys(...)` let you define two independent policies. A field may be kept in the embedding string while excluded from the prompt, or vice versa, depending on application goals.
 
-Ví dụ cấu hình hai danh sách loại trừ:
+Example configuring both exclusion lists:
 
 ```java
 DefaultContentFormatter formatter = DefaultContentFormatter.builder()
@@ -221,74 +221,74 @@ DefaultContentFormatter formatter = DefaultContentFormatter.builder()
     .build();
 ```
 
-Danh sách trên chỉ minh họa. Nếu ứng dụng cần hiển thị nguồn tài liệu, có thể giữ `source_uri` trong nội dung inference hoặc trả về nó như metadata riêng để lớp trình bày tạo liên kết. Không nên nhúng mọi trường vào prompt chỉ vì chúng tồn tại trong metadata.
+The lists above are illustrative. If the application needs to display document sources, you can keep `source_uri` in the inference content or return it as separate metadata so the presentation layer can build links. Never dump every field into the prompt simply because it exists in metadata.
 
-## 7. MetadataMode không thay thế metadata filter
+## 7. MetadataMode Does Not Replace Metadata Filters
 
-Có hai thao tác khác nhau thường bị nhầm lẫn:
+Two distinct operations are often confused:
 
-1. **Định dạng nội dung:** `ContentFormatter` và `MetadataMode` quyết định metadata nào được chuyển thành văn bản gửi tới embedding model hoặc LLM.
-2. **Lọc kết quả:** metadata filter của `VectorStore` giới hạn tập tài liệu có thể được tìm kiếm dựa trên các trường metadata đã lưu.
+1. **Content formatting:** `ContentFormatter` and `MetadataMode` determine which metadata is rendered into text sent to the embedding model or LLM.
+2. **Result filtering:** `VectorStore` metadata filters restrict which documents can be searched based on stored metadata fields.
 
-Ví dụ, `tenant_id` có thể bị loại khỏi nội dung embedding để tránh làm vector bị chi phối bởi mã định danh tenant. Tuy nhiên, trường `tenant_id` vẫn cần được lưu và dùng trong điều kiện lọc khi truy vấn để tách dữ liệu giữa các tenant. Không được bỏ filter truy vấn với lý do đã loại metadata đó khỏi embedding.
+For example, `tenant_id` may be excluded from embedding content to keep vectors from being skewed by tenant identifiers. However, the `tenant_id` field still needs to be stored and used in query filter conditions to isolate data across tenants. Never omit query filters on the assumption that the metadata was already excluded from embeddings.
 
-Tương tự, `source_uri` có thể không cần tham gia vector nhưng vẫn cần để hiển thị nguồn. Hãy quyết định riêng trường nào tham gia embedding, trường nào tham gia inference và trường nào được giữ làm metadata để filter hoặc trình bày.
+Similarly, `source_uri` may not need to participate in vectors while still being required for displaying sources. Decide independently which fields enter embeddings, which enter inference, and which are retained as metadata for filtering or display.
 
-## 8. Chọn metadata có ích cho chất lượng embedding
+## 8. Selecting Metadata That Helps Embedding Quality
 
-Việc thêm metadata có thể cải thiện khả năng phân biệt nội dung, nhưng cũng làm tăng số token đầu vào và có thể đưa nhiễu vào vector. Trước khi đưa một trường vào embedding, hãy tự hỏi:
+Adding metadata can improve content disambiguation, but it also increases input token counts and can inject noise into vectors. Before adding a field to embeddings, ask yourself:
 
-- Giá trị này có giúp xác định chủ đề hoặc ngữ cảnh của đoạn văn không?
-- Nó có ổn định giữa các lần nạp lại dữ liệu không?
-- Nó có trùng lặp với nội dung text đã có không?
-- Giá trị có thể rất dài, thay đổi thường xuyên hoặc chứa mã ngẫu nhiên không?
-- Có dữ liệu bí mật, dữ liệu cá nhân hoặc thông tin không nên gửi ra provider không?
-- Việc đưa trường này vào embedding có làm tăng khả năng tìm đúng tài liệu trong tập đánh giá không?
+- Does this value help clarify the topic or context of the passage?
+- Is it stable across data re-ingestion runs?
+- Does it duplicate text already present in the body?
+- Could the value be very long, change frequently, or contain random IDs?
+- Does it contain secrets, personal data, or information that must not be sent to external providers?
+- Does including this field in embeddings improve retrieval accuracy on your evaluation set?
 
-Metadata như tiêu đề, tên mục hoặc loại sản phẩm thường có thể cung cấp ngữ cảnh hữu ích. Các trường như ID ngẫu nhiên, timestamp, đường dẫn kỹ thuật hoặc tenant key thường phù hợp hơn với filter và provenance. Không nên giả định một trường có ích chỉ vì nó có tên mô tả rõ ràng.
+Metadata such as titles, section names, or product categories often adds useful context. Fields like random IDs, timestamps, technical paths, or tenant keys are usually better suited for filtering and provenance. Never assume a field is helpful just because it has a descriptive name.
 
-Đối với metadata do người dùng hoặc nguồn bên ngoài cung cấp, cần kiểm tra kiểu dữ liệu, độ dài và nội dung. `ContentFormatter` chỉ định dạng dữ liệu; nó không xác thực nguồn gốc, làm sạch dữ liệu độc hại hay bảo vệ khỏi prompt injection. Nếu metadata được đưa vào ngữ cảnh LLM, hãy xem nó như dữ liệu không đáng tin cậy và xử lý theo chính sách của ứng dụng.
+For metadata provided by users or external sources, validate data types, lengths, and content. `ContentFormatter` only formats data; it does not verify origin, sanitize malicious input, or defend against prompt injection. If metadata enters LLM context, treat it as untrusted data and handle it according to application policy.
 
-## 9. Tác động đến token và chi phí
+## 9. Impact on Tokens and Cost
 
-Embedding provider tính giới hạn hoặc chi phí theo lượng input, thường dựa trên token. Khi thêm metadata vào văn bản embedding, tổng input của mỗi chunk tăng lên. Điều này có thể:
+Embedding providers enforce limits or charge based on input volume, typically measured in tokens. Adding metadata to embedding text increases the total input per chunk. This can:
 
-- Tăng chi phí tạo embedding khi nạp dữ liệu và khi cập nhật tài liệu.
-- Làm một số batch vượt giới hạn token hoặc kích thước request.
-- Làm giảm tỷ lệ nội dung chính trong một cửa sổ token cố định.
-- Tạo ra vector nhấn mạnh metadata lặp lại thay vì nội dung có ý nghĩa.
+- Increase embedding generation costs during initial ingestion and document updates.
+- Cause batches to exceed token or request size limits.
+- Shrink the proportion of main content inside a fixed token window.
+- Produce vectors that emphasize repeated metadata rather than meaningful content.
 
-Hãy đo số token trước và sau khi định dạng, kiểm tra giới hạn batch của provider và đánh giá chất lượng truy xuất. Nếu nhiều chunk của cùng một tài liệu đều lặp lại metadata dài như mô tả toàn bộ nguồn, hãy cân nhắc chỉ đưa các trường ngắn và có ích vào embedding.
+Measure token counts before and after formatting, check provider batch limits, and evaluate retrieval quality. If many chunks from the same document repeat lengthy metadata such as a full source description, consider including only short, high-signal fields in embeddings.
 
-## 10. Lưu ý tương thích theo phiên bản Spring AI
+## 10. Compatibility Notes Across Spring AI Versions
 
-API `ContentFormatter`, `DefaultContentFormatter` và `MetadataMode` đã có trong các nhánh Spring AI 1.x và 2.x, nhưng hành vi của đường gọi embedding theo batch và cách tích hợp provider có thể thay đổi giữa các phiên bản.
+The `ContentFormatter`, `DefaultContentFormatter`, and `MetadataMode` APIs exist across Spring AI 1.x and 2.x branches, but batched embedding path behavior and provider integrations can vary between versions.
 
-Đường `VectorStore.add(List<Document>)` thường dùng phương thức embedding theo batch. Ở một bản milestone sớm của Spring AI 2.0, đã có vấn đề khiến đường batch lấy trực tiếp `Document.getText()` và bỏ qua `MetadataMode`, trong khi đường embedding một `Document` lại định dạng metadata. API Spring AI hiện tại mô tả `EmbeddingModel.getEmbeddingContent(Document)` là điểm trích xuất nội dung và xác nhận đường batch mà vector store sử dụng gọi phương thức này. Khi dùng bản cũ hoặc một embedding provider tùy chỉnh, cần kiểm tra implementation có thực sự dùng `getEmbeddingContent(Document)` hay không.
+The `VectorStore.add(List<Document>)` path typically invokes batched embedding methods. In an early Spring AI 2.0 milestone, an issue caused the batch path to read `Document.getText()` directly and ignore `MetadataMode`, whereas the single-`Document` embedding path formatted metadata. Current Spring AI API docs describe `EmbeddingModel.getEmbeddingContent(Document)` as the content extraction point and confirm that the batch path used by vector stores calls this method. When using older releases or a custom embedding provider, verify whether the implementation actually calls `getEmbeddingContent(Document)`.
 
-Có thể kiểm tra bằng một tài liệu thử có text dễ nhận biết và metadata như `title=TEST_TITLE`. Ghi nhận chuỗi đầu vào thực tế được gửi tới embedding provider khi gọi riêng `embed(document)` và khi gọi `vectorStore.add(...)`. Hai đường đi cần tuân theo cùng chính sách định dạng nếu ứng dụng kỳ vọng kết quả nhất quán.
+You can test with a sample document having easily recognizable text and metadata such as `title=TEST_TITLE`. Inspect the actual input string sent to the embedding provider when calling `embed(document)` directly versus calling `vectorStore.add(...)`. Both paths should follow the same formatting policy if the application expects consistent results.
 
-Ngoài ra, nếu tự viết `EmbeddingModel`, hãy triển khai `getEmbeddingContent(Document)` theo chính sách metadata của model và bảo đảm phương thức embedding theo batch dùng kết quả đó. Không chỉ kiểm tra trường hợp gọi đơn lẻ.
+Additionally, if you implement a custom `EmbeddingModel`, implement `getEmbeddingContent(Document)` according to the model's metadata policy and ensure the batched embedding method uses that result. Do not test only the single-document call path.
 
-## 11. Quy trình kiểm tra formatter
+## 11. Formatter Verification Workflow
 
-Trước khi đưa formatter vào pipeline, có thể thực hiện các bước sau:
+Before rolling a formatter out to your pipeline, you can perform these steps:
 
-1. Tạo một `Document` mẫu có text, metadata hữu ích và một số trường cần loại trừ.
-2. Gọi `getFormattedContent(MetadataMode.EMBED)` để xem chuỗi dành cho embedding.
-3. Gọi `getFormattedContent(MetadataMode.INFERENCE)` để xem chuỗi dành cho prompt.
-4. Xác nhận các trường bị loại khỏi chuỗi vẫn có trong `Document.getMetadata()` khi ứng dụng cần lưu hoặc filter.
-5. Thử `VectorStore.add(...)` và xác nhận embedding provider nhận đúng chuỗi đã định dạng.
-6. Thử truy vấn với metadata filter để chắc chắn việc loại trường khỏi embedding không làm mất khả năng lọc.
-7. Đo token, độ trễ và chất lượng truy xuất trước/sau khi thay đổi template hoặc danh sách loại trừ.
+1. Create a sample `Document` with text, useful metadata, and several fields to exclude.
+2. Call `getFormattedContent(MetadataMode.EMBED)` to inspect the string intended for embedding.
+3. Call `getFormattedContent(MetadataMode.INFERENCE)` to inspect the string intended for prompts.
+4. Confirm that fields excluded from the string are still present in `Document.getMetadata()` when the application needs to store or filter on them.
+5. Run `VectorStore.add(...)` and verify that the embedding provider receives the expected formatted string.
+6. Run queries with metadata filters to confirm that excluding fields from embeddings does not break filtering.
+7. Measure tokens, latency, and retrieval quality before and after changing templates or exclusion lists.
 
-Những lỗi thường gặp gồm cấu hình nhầm `MetadataMode`, dùng sai danh sách excluded keys, template làm rơi phần text, thêm metadata quá dài, hoặc nghĩ rằng metadata bị loại khỏi embedding cũng bị xóa khỏi vector store. Hãy kiểm tra cả chuỗi đầu vào mô hình và metadata được lưu để xác định chính xác vấn đề nằm ở bước nào.
+Common mistakes include misconfiguring `MetadataMode`, using the wrong exclusion key list, templates dropping the text body, adding overly long metadata, or assuming metadata excluded from embeddings is also removed from the vector store. Inspect both the string passed to the model and the stored metadata to pinpoint which step has the issue.
 
-## 12. Kết luận
+## 12. Conclusion
 
-`ContentFormatter` chuyển `Document` thành chuỗi văn bản phù hợp cho AI; `DefaultContentFormatter` cung cấp template, separator và danh sách metadata loại trừ; `MetadataMode` chọn metadata được đưa vào nội dung embedding hoặc inference. Khi tích hợp với Spring AI `EmbeddingModel` và `VectorStore`, cần kiểm tra đường gọi theo batch để bảo đảm formatter được áp dụng nhất quán. Hãy chọn metadata dựa trên giá trị ngữ nghĩa, giữ riêng các trường phục vụ filter và provenance, đồng thời kiểm soát token, dữ liệu nhạy cảm và chất lượng truy xuất.
+`ContentFormatter` converts a `Document` into a text string suitable for AI; `DefaultContentFormatter` provides templates, separators, and metadata exclusion lists; `MetadataMode` chooses which metadata enters embedding or inference content. When integrating with Spring AI `EmbeddingModel` and `VectorStore`, verify the batched call path to ensure the formatter is applied consistently. Choose metadata for semantic value, keep filtering and provenance fields separate, and monitor tokens, sensitive data, and retrieval quality.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AI Document API — ContentFormatter](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/document/ContentFormatter.html)
 - [Spring AI Document API — DefaultContentFormatter](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/document/DefaultContentFormatter.html)

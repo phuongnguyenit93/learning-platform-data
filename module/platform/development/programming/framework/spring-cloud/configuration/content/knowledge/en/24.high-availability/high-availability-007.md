@@ -1,125 +1,125 @@
-# Tránh đồng loạt retry và refresh sau khi hạ tầng phục hồi
+# Avoiding Synchronized Retry and Refresh Storms After Infrastructure Recovery
 
-## 1. Vì sao hệ thống có thể quá tải ngay sau khi đã phục hồi?
+## 1. Why Can a System Overload Right After Recovering?
 
-Khi Config Server, Consul, message broker hoặc mạng nội bộ gặp sự cố, nhiều ứng dụng Spring Boot cùng nhận lỗi. Nếu tất cả instance dùng cùng chính sách retry cố định, chúng có thể thử lại vào cùng thời điểm. Khi hạ tầng bắt đầu hoạt động trở lại, lượng request dồn đến có thể vượt quá khả năng xử lý vừa được khôi phục.
+When Config Server, Consul, a message broker, or the internal network fails, many Spring Boot applications encounter errors simultaneously. If every instance uses the same fixed retry schedule, they can retry at the exact same moment. Once infrastructure begins coming back online, the sudden burst of incoming requests can overwhelm the newly restored capacity.
 
-Hiện tượng này thường được gọi là *thundering herd* hoặc retry storm. Nó có thể khiến một sự cố ngắn kéo dài thành sự cố lớn hơn:
+This phenomenon is commonly known as a *thundering herd* or retry storm. It can turn a brief outage into a much larger incident:
 
-- Config Server vừa khởi động lại phải nhận hàng trăm request bootstrap cùng lúc.
-- Consul agent phục hồi khiến nhiều Config Watch cùng phát hiện thay đổi và phát refresh event.
-- Một lệnh Spring Cloud Bus broadcast làm tất cả client gọi lại Config Server trong cùng khoảng thời gian.
-- Kubernetes khởi động lại đồng loạt các Pod đã crash trong lúc dependency unavailable.
-- Các lớp retry ở ứng dụng, HTTP client, gateway và service mesh chồng lên nhau, nhân số request.
+- A freshly restarted Config Server is hit with hundreds of bootstrap requests at once.
+- A recovering Consul agent causes many Config Watches to detect changes simultaneously and emit refresh events.
+- A Spring Cloud Bus broadcast command triggers all clients to call Config Server within the same time window.
+- Kubernetes simultaneously restarts Pods that crashed while the dependency was unavailable.
+- Retry layers in the application, HTTP client, gateway, and service mesh stack up, multiplying the request count.
 
-Mục tiêu của thiết kế high availability không chỉ là thử lại cho đến khi thành công. Hệ thống phải phân tán thời điểm retry, giới hạn lượng công việc phát sinh, phục hồi theo từng nhóm và chỉ đưa instance trở lại nhận traffic khi nó thực sự sẵn sàng.
+The goal of high-availability design is not simply to keep retrying until success. The system must spread out retry timing, cap generated work, recover in cohorts, and admit an instance back into traffic only when it is genuinely ready.
 
-## 2. Retry storm và refresh storm khác nhau thế nào?
+## 2. How Do Retry Storms and Refresh Storms Differ?
 
-Hai hiện tượng có liên quan nhưng xảy ra ở các giai đoạn khác nhau:
+These two phenomena are related but occur at different stages:
 
-| Hiện tượng | Tác nhân | Request/công việc tăng đột biến ở đâu? |
+| Phenomenon | Trigger | Where Do Requests/Work Spike? |
 |---|---|---|
-| Retry storm | Các request thất bại được thử lại đồng bộ. | Config Server, Consul, broker, database hoặc dịch vụ phụ thuộc. |
-| Startup storm | Nhiều instance cùng khởi động lại sau outage. | Bootstrap Config Client, service registration, cache warm-up và dependency initialization. |
-| Refresh storm | Nhiều instance cùng nhận sự kiện refresh hoặc watch notification. | Config Server, Consul KV, bean recreation, connection pool và downstream service. |
-| Recovery traffic surge | Lượng traffic người dùng quay lại cùng lúc với retry/refresh. | Toàn bộ chuỗi dịch vụ, đặc biệt các dependency vừa phục hồi. |
+| Retry storm | Failed requests are retried synchronously. | Config Server, Consul, broker, database, or dependent services. |
+| Startup storm | Many instances restart together after an outage. | Config Client bootstrap, service registration, cache warm-up, and dependency initialization. |
+| Refresh storm | Many instances receive refresh events or watch notifications together. | Config Server, Consul KV, bean recreation, connection pools, and downstream services. |
+| Recovery traffic surge | User traffic returns alongside retries/refreshes. | The entire service chain, especially recently recovered dependencies. |
 
-Ví dụ có 400 instance `order-service`. Config Server ngừng hoạt động trong 30 giây. Khi server trở lại, cả 400 instance cùng gửi request bootstrap hoặc retry. Nếu một lần retry thất bại lại kích hoạt thêm nhiều lần retry ở các lớp khác, tải thực tế có thể lớn hơn nhiều so với số instance.
+Suppose there are 400 `order-service` instances. Config Server goes down for 30 seconds. When the server returns, all 400 instances send bootstrap or retry requests together. If one failed retry triggers multiple retries at other layers, actual load can far exceed the number of instances.
 
-Không nên xem việc server đã trả HTTP 200 là dấu hiệu toàn hệ thống đã phục hồi. Server có thể đang hoạt động nhưng CPU, connection pool, Git backend hoặc broker vẫn chưa đủ khả năng nhận tải bình thường.
+Do not treat the server returning HTTP 200 as proof that the entire system has recovered. The server may be up while CPU, connection pools, the Git backend, or the broker still lack capacity for normal load.
 
-## 3. Backoff giảm tần suất, jitter phân tán thời điểm
+## 3. Backoff Reduces Frequency, Jitter Spreads Timing
 
 ### Exponential backoff
 
-Exponential backoff tăng thời gian chờ sau mỗi lần thất bại. Một công thức phổ biến:
+Exponential backoff increases the wait duration after each failure. A common formula:
 
 \[
   d_n = \min(d_{max}, d_0 \times m^{n-1})
 \]
 
-Trong đó:
+Where:
 
-- `d0` là thời gian chờ ban đầu.
-- `m` là hệ số nhân, thường lớn hơn 1.
-- `dmax` là thời gian chờ tối đa.
-- `n` là số thứ tự lần thử tiếp theo.
+- `d0` is the initial wait time.
+- `m` is the multiplier, typically greater than 1.
+- `dmax` is the maximum wait time.
+- `n` is the sequence number of the next attempt.
 
-Ví dụ với `d0 = 1 giây`, `m = 2` và `dmax = 16 giây`, lịch chờ xác định là 1, 2, 4, 8, 16, 16 giây. Cách này giảm số request so với retry liên tục.
+For example, with `d0 = 1 second`, `m = 2`, and `dmax = 16 seconds`, the deterministic schedule is 1, 2, 4, 8, 16, 16 seconds. This reduces request frequency compared to continuous immediate retries.
 
-### Vì sao chỉ backoff vẫn chưa đủ?
+### Why is backoff alone still not enough?
 
-Nếu tất cả 400 instance nhận lỗi gần như cùng lúc và đều dùng lịch 1, 2, 4, 8 giây, chúng vẫn có thể gửi request theo từng đợt đồng bộ. Backoff giảm tần suất nhưng không phá được sự đồng bộ.
+If all 400 instances fail at nearly the same time and share the 1, 2, 4, 8-second schedule, they still send requests in synchronized waves. Backoff reduces frequency, yet fails to break synchronization.
 
 ### Jitter
 
-Jitter thêm độ ngẫu nhiên vào thời gian chờ để các instance không cùng retry tại một thời điểm. Một lựa chọn là *full jitter*:
+Jitter adds randomness to wait times so instances do not retry at the exact same instant. One option is *full jitter*:
 
 \[
   d_n = U(0, \min(d_{max}, d_0 \times m^{n-1}))
 \]
 
-`U(0, x)` là một giá trị ngẫu nhiên phân bố đều từ 0 đến `x`. Ví dụ, nếu cửa sổ chờ của lần thử là 8 giây, các instance có thể retry tại những thời điểm khác nhau trong khoảng 0–8 giây.
+`U(0, x)` is a uniformly distributed random value between 0 and `x`. For instance, if the retry wait window is 8 seconds, instances can retry at distinct moments spread across 0–8 seconds.
 
-Một lựa chọn khác là *equal jitter*, giới hạn thời gian chờ trong khoảng một nửa đến toàn bộ cửa sổ backoff. Dù chọn biến thể nào, cần có trần thời gian và giới hạn tổng số lần thử.
+Another option is *equal jitter*, which bounds the wait time between half and the full backoff window. Whichever variant you pick, enforce a time cap and a limit on total attempts.
 
 ```mermaid
 flowchart TD
-    F[Request thất bại] --> C{Lỗi có thể phục hồi?}
-    C -->|Không| X[Dừng retry và báo lỗi]
-    C -->|Có| B[Tính exponential backoff]
-    B --> J[Thêm jitter theo từng instance]
-    J --> D{Còn retry budget và deadline?}
-    D -->|Không| X
-    D -->|Có| W[Chờ đến thời điểm đã phân tán]
-    W --> R[Thử lại với timeout giới hạn]
-    R --> S{Thành công?}
-    S -->|Có| OK[Tiếp tục bootstrap hoặc xử lý]
-    S -->|Không| F
+    F[Request fails] --> C{Recoverable error?}
+    C -->|No| X[Stop retrying and report error]
+    C -->|Yes| B[Calculate exponential backoff]
+    B --> J[Add per-instance jitter]
+    J --> D{Retry budget and deadline remaining?}
+    D -->|No| X
+    D -->|Yes| W[Wait until jittered timestamp]
+    W --> R[Retry with bounded timeout]
+    R --> S{Succeeded?}
+    S -->|Yes| OK[Continue bootstrap or processing]
+    S -->|No| F
 ```
 
-Backoff và jitter nên đi cùng timeout, giới hạn số lần thử và phân loại lỗi. Retry không giới hạn có thể giữ tài nguyên của client quá lâu và tiếp tục làm quá tải dependency.
+Backoff and jitter should be paired with timeouts, attempt limits, and error classification. Unbounded retries can tie up client resources for too long and keep overloading the dependency.
 
-## 4. Chỉ retry lỗi tạm thời
+## 4. Retry Only Transient Errors
 
-Không phải mọi lỗi đều có thể giải quyết bằng thử lại.
+Not every failure can be fixed by trying again.
 
-| Lỗi | Có nên retry? | Lý do/hành động |
+| Error | Should You Retry? | Reason/Action |
 |---|---|---|
-| Connection reset, connect timeout | Có giới hạn | Có thể do mạng hoặc server đang phục hồi. Dùng timeout và backoff có jitter. |
-| HTTP 502, 503, 504 | Thường có giới hạn | Gateway hoặc server có thể đang quá tải/tạm thời unavailable. Tôn trọng `Retry-After` nếu có. |
-| HTTP 429 | Có giới hạn | Tuân theo rate limit và `Retry-After`; không tăng tốc retry. |
-| HTTP 401, 403 | Không retry lặp lại | Credential sai hoặc thiếu quyền; sửa token/authorization. |
-| Certificate/hostname validation failure | Không retry liên tục | Sửa trust chain, certificate hoặc hostname. |
-| YAML sai cú pháp, property không hợp lệ | Không retry | Đây là lỗi dữ liệu cấu hình, cần sửa revision. |
-| Application/profile/label không tồn tại | Thường không retry | Xác minh tên và revision; phân biệt 404 do Git backend lỗi với 404 do không có cấu hình. |
-| Dependency quá tải | Tạm dừng hoặc giảm retry | Retry có thể làm quá tải nặng hơn; dùng circuit breaker, rate limit và backpressure. |
+| Connection reset, connect timeout | Bounded | Likely network blip or recovering server. Use timeouts and backoff with jitter. |
+| HTTP 502, 503, 504 | Usually bounded | Gateway or server may be overloaded/temporarily unavailable. Honor `Retry-After` if present. |
+| HTTP 429 | Bounded | Respect rate limits and `Retry-After`; do not accelerate retries. |
+| HTTP 401, 403 | Do not retry repeatedly | Wrong credentials or missing permissions; fix token/authorization. |
+| Certificate/hostname validation failure | Do not retry continuously | Fix trust chain, certificate, or hostname. |
+| Invalid YAML syntax, invalid property | Do not retry | This is a configuration data bug; fix the revision. |
+| Non-existent application/profile/label | Usually do not retry | Verify names and revision; distinguish 404 caused by a broken Git backend from 404 due to missing config. |
+| Overloaded dependency | Pause or reduce retries | Retries can worsen overload; use circuit breakers, rate limits, and backpressure. |
 
-Với Config Server, cần phân biệt HTTP 404 do cấu hình không tồn tại với 404 phát sinh khi backend Git không truy cập được. Đọc log và nguyên nhân từ server trước khi đưa status code vào retry policy.
+With Config Server, distinguish an HTTP 404 caused by missing configuration from a 404 raised when the Git backend is unreachable. Inspect server logs and root causes before encoding a status code into retry policies.
 
-## 5. Đặt retry budget và tổng thời gian chờ
+## 5. Set a Retry Budget and Total Wait Deadline
 
-Một retry policy cần ít nhất bốn giới hạn:
+A retry policy needs at least four bounds:
 
-1. **Số lần thử tối đa**: giới hạn số request cho một lần bootstrap hoặc thao tác.
-2. **Timeout mỗi request**: tránh giữ thread/connection vô thời hạn.
-3. **Backoff tối đa**: giới hạn khoảng chờ giữa hai lần thử.
-4. **Deadline tổng**: giới hạn tổng thời gian ứng dụng chờ dependency.
+1. **Maximum attempts**: limits requests per bootstrap or operation.
+2. **Per-request timeout**: prevents holding threads/connections indefinitely.
+3. **Maximum backoff**: caps the wait interval between two attempts.
+4. **Total deadline**: bounds total time the application waits for the dependency.
 
-Tổng thời gian có thể ước tính:
+Total duration can be estimated as:
 
 \[
   T_{total} \approx \sum_{i=1}^{N}(T_{request,i} + T_{delay,i})
 \]
 
-Trong đó `N` gồm lần gọi đầu và các lần retry. Deadline cần tương thích với startup timeout, deployment rollout và SLA của ứng dụng. Đừng chỉ tăng `max-attempts` mà không tính tổng thời gian chờ.
+Where `N` includes the initial call plus retries. The deadline must align with startup timeouts, deployment rollouts, and application SLAs. Never simply raise `max-attempts` without calculating total wait time.
 
-Nếu một ứng dụng có ba lớp retry lồng nhau — HTTP client, service layer và gateway — mỗi lớp cho phép ba lần thử, một thao tác logic có thể tạo tối đa `3 × 3 × 3 = 27` lần gọi ở tầng dưới. Hãy chọn một lớp chịu trách nhiệm retry chính và hạn chế retry ở các lớp còn lại.
+If an application has three nested retry layers—HTTP client, service layer, and gateway—each allowing three attempts, a single logical operation can trigger up to `3 × 3 × 3 = 27` calls at the lowest layer. Choose one primary layer responsible for retries and restrict retries in the other layers.
 
-## 6. Cấu hình retry cho Spring Cloud Config Client
+## 6. Configuring Retries for Spring Cloud Config Client
 
-Spring Cloud Config Client hỗ trợ retry khi Config Server tạm thời không sẵn sàng lúc khởi động. Với cấu hình hiện hành, cần bật fail-fast và retry:
+Spring Cloud Config Client supports retrying when Config Server is temporarily unavailable at startup. In current configuration, enable fail-fast and retry:
 
 ```yaml
 spring:
@@ -134,9 +134,9 @@ spring:
         multiplier: 2.0
 ```
 
-`max-attempts` của Config Client tính cả lần gọi đầu tiên. Ví dụ `6` nghĩa là một lần gọi đầu và tối đa năm lần retry. Các giá trị trên chỉ là ví dụ; hãy chọn timeout, deadline và backoff dựa trên số instance, năng lực Config Server và ngân sách startup.
+Config Client's `max-attempts` includes the initial call. For example, `6` means one initial call and up to five retries. The values above are illustrative; choose timeouts, deadlines, and backoff based on instance count, Config Server capacity, and startup budget.
 
-Với Spring Boot Config Data import, có thể khai báo nguồn bắt buộc:
+With Spring Boot Config Data import, you can declare a mandatory source:
 
 ```yaml
 spring:
@@ -144,7 +144,7 @@ spring:
     import: "configserver:https://config.internal"
 ```
 
-Nếu import nằm trong file profile-specific, ví dụ `application-prod.yml`, các thuộc tính retry có thể cần đặt thành query parameters ngay trong import URL để có sẵn ở thời điểm Config Data xử lý:
+If the import lives in a profile-specific file such as `application-prod.yml`, retry properties may need to be placed as query parameters directly in the import URL so they are available when Config Data processes it:
 
 ```yaml
 spring:
@@ -152,13 +152,13 @@ spring:
     import: "configserver:https://config.internal?fail-fast=true&max-attempts=6&initial-interval=1000&max-interval=10000&multiplier=2.0"
 ```
 
-Tài liệu Spring Cloud Config 5.1 hiện hành ghi nhận `spring.cloud.config.retry.useRandomPolicy` đã deprecated và sẽ bị loại trong tương lai. Các phiên bản trước có thể hỗ trợ random exponential policy theo thuộc tính này. Không nên dựa vào thuộc tính deprecated cho thiết kế mới; cần bổ sung jitter ở lớp điều phối hoặc cơ chế retry tùy chỉnh phù hợp với phiên bản đang dùng.
+Current Spring Cloud Config 5.1 documentation notes that `spring.cloud.config.retry.useRandomPolicy` is deprecated and slated for removal. Earlier versions may support a random exponential policy via this property. Do not rely on deprecated properties for new designs; add jitter at the orchestration layer or via a custom retry mechanism compatible with your version.
 
-Với release train trước 5.1, cách bật retry và dependency có thể khác. Hãy đối chiếu tài liệu đúng phiên bản BOM thay vì sao chép cấu hình mới vào ứng dụng cũ.
+For release trains prior to 5.1, how retries are enabled and required dependencies may differ. Cross-check documentation for your exact BOM version instead of copying newer config into older applications.
 
-## 7. Retry cho Spring Cloud Consul Config
+## 7. Retries for Spring Cloud Consul Config
 
-Spring Cloud Consul có nhóm cấu hình retry dùng cho Config và Discovery registration:
+Spring Cloud Consul provides retry properties used for Config and Discovery registration:
 
 ```yaml
 spring:
@@ -172,22 +172,22 @@ spring:
         multiplier: 2.0
 ```
 
-Theo tài liệu Spring Cloud Consul 5.1, retry startup dùng `spring-retry` và `spring-boot-starter-aspectj`; mặc định là sáu lần thử, thời gian chờ ban đầu 1000 ms và multiplier 1.1. Có thể cung cấp `RetryOperationsInterceptor` với bean ID `consulRetryInterceptor` để kiểm soát retry chi tiết hơn.
+Per Spring Cloud Consul 5.1 documentation, startup retries use `spring-retry` and `spring-boot-starter-aspectj`; defaults are six attempts, an initial interval of 1000 ms, and a multiplier of 1.1. You can supply a `RetryOperationsInterceptor` bean with ID `consulRetryInterceptor` for finer-grained retry control.
 
-Các thuộc tính chuẩn trên mô tả exponential backoff xác định. Không nên giả định chúng tự thêm jitter. Nếu nhiều instance khởi động cùng lúc, cần thêm một trong các cơ chế:
+The standard properties above describe deterministic exponential backoff. Do not assume they automatically add jitter. If many instances start simultaneously, add one of these mechanisms:
 
-- Tùy chỉnh retry interceptor để dùng backoff ngẫu nhiên theo phiên bản Spring Retry.
-- Thêm độ trễ khởi động ngẫu nhiên ở nền tảng triển khai.
-- Giới hạn số instance được khởi động đồng thời.
-- Chia đợt rollout và chờ readiness trước khi mở rộng.
+- Customize the retry interceptor to use randomized backoff per your Spring Retry version.
+- Add randomized startup delays at the deployment platform layer.
+- Limit how many instances start concurrently.
+- Roll out in waves and wait for readiness before expanding.
 
-Retry không sửa được ACL token sai, policy thiếu quyền, TLS certificate không hợp lệ hoặc hostname mismatch. Những lỗi này cần dừng retry sớm và sửa cấu hình.
+Retries cannot fix an invalid ACL token, a policy lacking permissions, an invalid TLS certificate, or a hostname mismatch. Fail retries early on those errors and fix the configuration.
 
-## 8. Dùng Resilience4j cho các lời gọi do ứng dụng kiểm soát
+## 8. Using Resilience4j for Application-Controlled Calls
 
-Khi ứng dụng tự gọi một endpoint cấu hình hoặc dependency khác trong runtime, Resilience4j cho phép định nghĩa retry theo số lần thử, loại exception và hàm tính khoảng chờ.
+When an application calls a configuration endpoint or other dependency itself at runtime, Resilience4j lets you define retries by attempt count, exception types, and interval function.
 
-Ví dụ Java dùng exponential backoff có randomization:
+Java example using exponential backoff with randomization:
 
 ```java
 import io.github.resilience4j.core.IntervalFunction;
@@ -213,102 +213,102 @@ RetryConfig config = RetryConfig.custom()
     .build();
 ```
 
-Ví dụ minh họa cách cấu hình một Retry của Resilience4j; `maxAttempts` bao gồm lần gọi đầu tiên. Hãy bổ sung predicate phù hợp với loại response và exception thực tế của ứng dụng.
+This example illustrates configuring a Resilience4j Retry; `maxAttempts` includes the initial call. Add predicates suited to your application's actual response types and exceptions.
 
-Đoạn code này không tự thay thế retry bootstrap bên trong Spring Cloud Config Client hoặc Spring Cloud Consul. Muốn tùy chỉnh retry của bootstrap cần dùng extension point mà đúng phiên bản Spring Cloud cung cấp, hoặc điều phối từ nền tảng khởi động.
+This code does not automatically replace bootstrap retries inside Spring Cloud Config Client or Spring Cloud Consul. To customize bootstrap retries, use the extension points provided by your Spring Cloud version or orchestrate from the startup platform.
 
-## 9. Circuit breaker và giới hạn retry khi dependency đang quá tải
+## 9. Circuit Breakers and Retry Caps When a Dependency Is Overloaded
 
-Backoff và jitter vẫn có thể tạo ra lượng request đáng kể nếu số client lớn. Circuit breaker giúp dừng gọi dependency trong một khoảng thời gian khi tỷ lệ lỗi vượt ngưỡng.
+Backoff and jitter can still generate substantial request volume when client counts are large. A circuit breaker pauses calls to a dependency for a period when error rates cross a threshold.
 
-Vòng đời thường gồm:
+The lifecycle typically includes:
 
-- **Closed**: request được phép đi qua; lỗi được ghi nhận.
-- **Open**: tạm chặn request để dependency có thời gian phục hồi.
-- **Half-open**: chỉ cho một số ít probe đi qua để kiểm tra dependency đã phục hồi chưa.
-- **Closed trở lại**: khi probe thành công đủ điều kiện.
+- **Closed**: requests are allowed through; failures are recorded.
+- **Open**: requests are temporarily blocked to give the dependency time to recover.
+- **Half-open**: only a few probes are allowed through to check whether the dependency has recovered.
+- **Back to Closed**: once probes succeed sufficiently.
 
-Không nên để mọi instance cùng chuyển sang half-open tại cùng một thời điểm. Cần phân tán thời điểm probe, giới hạn số probe đồng thời và có jitter cho thời gian mở lại circuit nếu thư viện hỗ trợ.
+Do not let all instances transition to half-open at the exact same moment. Spread out probe timing, limit concurrent probes, and add jitter to circuit reopen timers if supported by the library.
 
-Các biện pháp bổ sung:
+Additional safeguards:
 
-- **Retry budget**: giới hạn tỷ lệ request retry so với request gốc trong một cửa sổ thời gian.
-- **Rate limiting**: giới hạn tốc độ request đến Config Server hoặc Consul.
-- **Bulkhead/concurrency limit**: giới hạn số request đang chờ dependency.
-- **Queue/backpressure**: điều tiết công việc thay vì để mọi instance gửi ngay.
-- **Load shedding**: từ chối công việc không thiết yếu khi hệ thống đang quá tải.
+- **Retry budget**: cap the ratio of retry requests to original requests within a time window.
+- **Rate limiting**: limit request rates to Config Server or Consul.
+- **Bulkhead/concurrency limit**: limit requests concurrently waiting on the dependency.
+- **Queue/backpressure**: pace work rather than letting all instances send immediately.
+- **Load shedding**: reject non-essential work while the system is overloaded.
 
-Circuit breaker không thay thế timeout và retry budget. Nó là một lớp bảo vệ để dependency không bị tiếp tục dồn tải khi đang ở trạng thái lỗi.
+A circuit breaker does not replace timeouts and retry budgets. It is a protective layer preventing a failing dependency from being hammered with continued load.
 
-## 10. Tránh refresh storm từ Spring Cloud Bus
+## 10. Avoiding Refresh Storms from Spring Cloud Bus
 
-Spring Cloud Bus có thể phát sự kiện refresh đến nhiều client. Nếu broadcast một sự kiện sau khi Config Server vừa phục hồi, tất cả client có thể đồng thời:
+Spring Cloud Bus can broadcast refresh events to many clients. If you broadcast an event right after Config Server recovers, all clients may simultaneously:
 
-1. Nhận event.
-2. Gọi lại Config Server để lấy property sources.
+1. Receive the event.
+2. Call Config Server to fetch property sources.
 3. Rebind `@ConfigurationProperties`.
-4. Invalidate `RefreshScope` cache.
-5. Tạo lại bean và kết nối tới downstream service ở lần truy cập tiếp theo.
+4. Invalidate the `RefreshScope` cache.
+5. Recreate beans and reconnect to downstream services on next access.
 
-Một event duy nhất vì thế có thể tạo ra nhiều request và công việc khởi tạo. Bus phân phối sự kiện; nó không tự đảm bảo các client refresh theo lịch ngẫu nhiên hoặc theo từng đợt.
+A single event can therefore trigger heavy request and initialization load. Bus delivers events; it does not guarantee clients refresh on randomized schedules or in waves.
 
-Chiến lược giảm tải:
+Load-reduction strategies:
 
-- Dùng destination để nhắm một service hoặc nhóm instance thay vì broadcast toàn Bus.
-- Chia refresh theo nhóm dịch vụ và chờ nhóm trước ổn định.
-- Coalesce nhiều thay đổi cấu hình gần nhau thành một refresh cho cùng revision.
-- Thêm delay/jitter phía client trước khi thực hiện refresh nếu kiến trúc có custom event handler phù hợp.
-- Tránh phát nhiều event cho cùng một commit/revision.
-- Theo dõi số client đã xử lý event thay vì chỉ dựa vào HTTP response từ endpoint phát event.
+- Use destinations to target a single service or instance group rather than broadcasting across the whole Bus.
+- Roll out refreshes by service cohort and wait for the previous cohort to stabilize.
+- Coalesce rapid configuration changes into one refresh for the same revision.
+- Add client-side delay/jitter before executing refresh if your architecture has an appropriate custom event handler.
+- Avoid emitting multiple events for the same commit/revision.
+- Track how many clients processed the event rather than relying solely on the HTTP response from the publishing endpoint.
 
-Ví dụ lệnh nhắm đến service:
+Example command targeting a service:
 
 ```bash
 curl -X POST http://config-admin:8080/actuator/busrefresh/order-service:**
 ```
 
-Sau khi xác nhận nhóm `order-service` ổn định, mới phát event đến nhóm tiếp theo. Nếu cần refresh toàn bộ hệ thống, dùng các đợt có giới hạn concurrency thay vì broadcast không kiểm soát.
+Confirm the `order-service` group is stable before dispatching the event to the next group. If a full-system refresh is required, use concurrency-limited waves instead of an uncontrolled broadcast.
 
-## 11. Phân tán Config Watch và refresh theo chu kỳ
+## 11. Spreading Config Watch and Periodic Refreshes
 
-Với Consul Config Watch, nhiều client có thể cùng theo dõi KV index. Khi Consul phục hồi hoặc một thay đổi KV được áp dụng, nhiều blocking query có thể hoàn tất gần nhau và phát `RefreshEvent`.
+With Consul Config Watch, multiple clients may watch the same KV index. When Consul recovers or a KV change is applied, many blocking queries can complete around the same time and emit `RefreshEvent`.
 
-Để giảm burst:
+To reduce bursts:
 
-- Chọn `watch.delay` và `watch.wait-time` phù hợp với tải Consul, không cấu hình polling quá ngắn.
-- Nếu có custom scheduler/watch wrapper, thêm độ lệch khởi động ổn định theo instance và jitter khi reconnect.
-- Gộp nhiều thay đổi KV liên tiếp thành một lần refresh nếu nghiệp vụ cho phép.
-- Chỉ watch những context ứng dụng thực sự cần.
-- Theo dõi số lần refresh và số lần bean recreation sau mỗi index change.
+- Choose `watch.delay` and `watch.wait-time` aligned with Consul load; avoid overly short polling.
+- If using a custom scheduler/watch wrapper, add a stable per-instance startup offset and jitter on reconnect.
+- Coalesce consecutive KV edits into a single refresh when business rules allow.
+- Watch only the application contexts that genuinely need watching.
+- Monitor refresh counts and bean recreation counts after each index change.
 
-Không nên thêm random sleep vào mọi request nghiệp vụ. Jitter chỉ nên áp dụng ở thời điểm retry, reconnect, scheduled refresh hoặc event handling cần phân tán; không làm tăng latency không cần thiết cho đường đi bình thường.
+Do not inject random sleeps into ordinary business requests. Apply jitter only to retries, reconnects, scheduled refreshes, or event handling that needs spreading; avoid adding unnecessary latency to normal request paths.
 
-## 12. Phục hồi theo từng lớp hạ tầng
+## 12. Recovering Layer by Layer
 
-Sau một outage lớn, khôi phục toàn bộ thành phần cùng lúc có thể tạo thêm tải chéo. Hãy xác định thứ tự dependency:
+After a major outage, bringing every component back simultaneously can create cascading cross-load. Follow the dependency order:
 
-1. **Network/DNS/TLS**: xác nhận routing, name resolution, certificate và kết nối giữa các vùng.
-2. **Consul/Config Server**: khôi phục quorum/agent, Git backend, cache và endpoint health.
-3. **Message broker**: khôi phục broker, consumer group và queue lag nếu refresh dùng Bus.
-4. **Ứng dụng canary**: khởi động hoặc refresh một số ít instance để xác nhận cấu hình mới.
-5. **Mở rộng theo đợt**: tăng số instance và traffic khi metrics cho thấy dependency còn capacity.
-6. **Hoàn tất rollout**: chỉ mở toàn bộ traffic sau khi lỗi, latency và backlog đã ổn định.
+1. **Network/DNS/TLS**: verify routing, name resolution, certificates, and cross-zone connectivity.
+2. **Consul/Config Server**: restore quorum/agents, Git backend, caches, and endpoint health.
+3. **Message broker**: restore broker, consumer groups, and queue lag if refreshes use Bus.
+4. **Canary applications**: start or refresh a small number of instances to verify the new configuration.
+5. **Wave expansion**: scale up instances and traffic as metrics show remaining dependency capacity.
+6. **Complete rollout**: open full traffic only once errors, latency, and backlogs stabilize.
 
-Config Server có thể đã trả health UP nhưng Git backend vẫn chậm. Broker có thể đã nhận kết nối nhưng consumer lag còn lớn. Consul agent có thể trả health endpoint nhưng KV request vẫn bị ACL từ chối. Vì vậy, readiness cần phản ánh khả năng thực hiện tác vụ cần thiết, không chỉ kiểm tra process đang sống.
+Config Server may already return health UP while the Git backend remains slow. The broker may accept connections while consumer lag remains high. A Consul agent may answer health endpoints while KV requests are still rejected by ACLs. Readiness must therefore reflect actual ability to perform required work, not just process liveness.
 
-## 13. Dùng readiness, startup và liveness đúng mục đích
+## 13. Using Readiness, Startup, and Liveness Probes Correctly
 
-Trong Kubernetes, ba probe có vai trò khác nhau:
+In Kubernetes, the three probes serve distinct roles:
 
-| Probe | Câu hỏi | Cách dùng trong sự cố Config/Consul |
+| Probe | Question | Usage During Config/Consul Outages |
 |---|---|---|
-| Startup | Ứng dụng đã hoàn thành giai đoạn khởi tạo chưa? | Cho phép bootstrap/retry trong khoảng thời gian được giới hạn. |
-| Readiness | Instance có đủ điều kiện nhận traffic không? | Có thể giữ Pod khỏi Service khi cấu hình bắt buộc hoặc dependency thiết yếu chưa sẵn sàng. |
-| Liveness | Process có bị deadlock hoặc không thể tự phục hồi không? | Không nên thất bại chỉ vì Config Server/Consul tạm thời unavailable nếu process vẫn khỏe. |
+| Startup | Has the application finished initialization? | Allows bounded bootstrap/retry duration. |
+| Readiness | Is the instance fit to receive traffic? | Can keep a Pod out of the Service while mandatory configuration or critical dependencies are not ready. |
+| Liveness | Is the process deadlocked or unrecoverable? | Should not fail solely because Config Server/Consul is temporarily unavailable if the process itself is healthy. |
 
-Nếu liveness probe phụ thuộc trực tiếp vào Config Server và Config Server gặp outage, Kubernetes có thể restart hàng loạt Pod đang chạy. Những lần restart này tạo thêm bootstrap request đúng lúc dependency đang yếu. Dùng readiness để điều khiển traffic và startup probe để cho phép khởi động có giới hạn; chỉ dùng liveness cho lỗi thực sự cần restart process.
+If the liveness probe depends directly on Config Server and Config Server goes down, Kubernetes may mass-restart running Pods. Those restarts generate extra bootstrap requests right when the dependency is weak. Use readiness to control traffic and startup probes to allow bounded startup; reserve liveness for failures that genuinely require restarting the process.
 
-Ví dụ Deployment giới hạn tốc độ rollout:
+Example Deployment limiting rollout rate:
 
 ```yaml
 apiVersion: apps/v1
@@ -324,162 +324,162 @@ spec:
       maxSurge: 2
 ```
 
-`maxUnavailable` và `maxSurge` giới hạn số Pod bị thay thế hoặc được tạo thêm trong rollout. Chúng giúp rollout phân đợt, nhưng không tự tạo jitter cho retry của ứng dụng. Cần phối hợp với retry policy và readiness probe.
+`maxUnavailable` and `maxSurge` cap how many Pods are replaced or added during a rollout. They pace rollouts, yet do not automatically add jitter to application retries. Combine them with retry policies and readiness probes.
 
-## 14. Dùng last-known-good config và fallback có kiểm soát
+## 14. Using Last-Known-Good Config and Controlled Fallbacks
 
-Một instance đang chạy thường giữ các property source đã nạp trong Spring `Environment`. Khi Config Server tạm thời mất kết nối, instance có thể tiếp tục dùng cấu hình trong bộ nhớ nếu các dependency nghiệp vụ vẫn hoạt động. Một instance mới khởi động lại có thể không có cấu hình đó và thất bại nếu Config Data import là bắt buộc.
+A running instance typically retains loaded property sources in the Spring `Environment`. When Config Server briefly loses connectivity, the instance can keep using in-memory configuration while business dependencies remain healthy. A newly started instance may lack that configuration and fail if the Config Data import is mandatory.
 
-Các phương án:
+Options:
 
-- Duy trì số instance đang chạy đủ để phục vụ trong khi sửa dependency.
-- Dùng cấu hình local/default đã được kiểm tra cho các giá trị thực sự có thể fallback.
-- Nếu lưu snapshot last-known-good, gắn revision/label, thời điểm, checksum và chính sách hết hạn rõ ràng.
-- Không dùng stale secret hoặc credential đã bị revoke chỉ để duy trì availability.
-- Validate property bắt buộc trước khi instance nhận traffic.
+- Preserve enough running instances to serve traffic while fixing the dependency.
+- Use tested local/default configuration for values that can genuinely fall back safely.
+- If storing a last-known-good snapshot, attach explicit revision/label, timestamp, checksum, and expiration policies.
+- Never reuse stale secrets or revoked credentials merely to keep availability up.
+- Validate mandatory properties before allowing an instance to receive traffic.
 
-`optional:configserver:` hoặc `optional:consul:` cho phép một nguồn cấu hình không có sẵn trong một số trường hợp Config Data. Nó không tự cung cấp bản cấu hình gần nhất và không chứng minh các giá trị local đủ an toàn. Fallback phải được thiết kế riêng.
+`optional:configserver:` or `optional:consul:` permits a configuration source to be unavailable in certain Config Data scenarios. It does not supply a recent snapshot on its own and does not prove local values are safe. Fallbacks must be engineered explicitly.
 
-## 15. Kiểm soát tải Config Server và Consul trong thời gian phục hồi
+## 15. Controlling Config Server and Consul Load During Recovery
 
-Ngay cả khi client đã phân tán retry, server vẫn cần giới hạn lượng công việc nhận vào.
+Even when clients jitter retries, servers still need to cap incoming work.
 
-- Chạy nhiều Config Server instance sau load balancer nếu kiến trúc cho phép.
-- Đảm bảo Git backend/cache không fetch remote quá thường xuyên do từng client.
-- Dùng connection pool có giới hạn và timeout hợp lý.
-- Giới hạn concurrency của endpoint cấu hình và endpoint refresh.
-- Bảo vệ Consul bằng capacity planning cho KV reads, blocking queries và ACL checks.
-- Theo dõi broker queue depth/consumer lag trước khi phát thêm refresh event.
-- Tránh cache stampede bằng cách coalesce cache miss và phân tán refresh cache.
-- Dành capacity cho health check, traffic quản trị và các request quan trọng.
+- Run multiple Config Server instances behind a load balancer where architecture allows.
+- Ensure the Git backend/cache does not fetch remotes overly frequently on every client call.
+- Use bounded connection pools and reasonable timeouts.
+- Cap concurrency on configuration and refresh endpoints.
+- Protect Consul with capacity planning for KV reads, blocking queries, and ACL checks.
+- Check broker queue depth/consumer lag before dispatching additional refresh events.
+- Prevent cache stampedes by coalescing cache misses and staggering cache refreshes.
+- Reserve capacity for health checks, administrative traffic, and critical requests.
 
-Không tăng số replica của Config Server vô hạn khi backend Git/Consul là nút thắt. Tăng tầng trước mà không kiểm tra capacity tầng sau có thể chỉ chuyển điểm quá tải.
+Do not scale Config Server replicas indefinitely when the Git/Consul backend is the bottleneck. Scaling the front tier without checking downstream capacity can merely shift the overload point.
 
-## 16. Ví dụ tính tải retry khi nhiều client phục hồi
+## 16. Example Retry Load Calculation When Many Clients Recover
 
-Giả sử có 600 client cùng bootstrap sau outage. Mỗi client được phép tối đa 6 lần gọi trong 30 giây.
+Suppose 600 clients bootstrap together after an outage. Each client is allowed up to 6 calls within 30 seconds.
 
-- Tổng số request tối đa trong cửa sổ đó là `600 × 6 = 3.600` request.
-- Nếu phân bố đều, tải trung bình là khoảng `3.600 / 30 = 120` request/giây.
-- Nếu mọi client dùng lịch retry giống nhau, tải có thể dồn thành các burst lớn quanh từng mốc backoff; tải đỉnh có thể cao hơn nhiều so với trung bình.
-- Nếu thêm full jitter và rollout theo từng nhóm, request được phân tán theo thời gian và giảm concurrency đỉnh.
+- Maximum total requests in that window is `600 × 6 = 3,600` requests.
+- If evenly distributed, average load is about `3,600 / 30 = 120` requests/second.
+- If all clients share the same retry schedule, load concentrates into sharp bursts around each backoff mark; peak load can far exceed the average.
+- Adding full jitter and rolling out by cohort spreads requests over time and lowers peak concurrency.
 
-Đây là ví dụ tính toán minh họa, không phải benchmark cho Config Server. Khi thiết kế thực tế, hãy đo thời gian xử lý, connection pool, Git/Consul latency, tỷ lệ lỗi và capacity của từng dependency.
+This is an illustrative calculation, not a benchmark for Config Server. In real designs, measure processing time, connection pools, Git/Consul latency, error rates, and each dependency's capacity.
 
-## 17. Quan sát quá trình phục hồi
+## 17. Observing Recovery Progress
 
-Đừng chỉ đo tỷ lệ request thành công. Cần biết retry và refresh đang tạo ra bao nhiêu tải.
+Do not measure only request success rate. Track how much load retries and refreshes are generating.
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to Observe |
 |---|---|
-| Config fetch request rate | Số request đến Config Server theo giây và theo application/profile. |
-| Retry attempt count | Số lần thử lại, phân bố theo attempt number và client instance. |
-| Retry delay histogram | Thời gian chờ thực tế; xác nhận jitter đã phân tán lịch retry. |
-| HTTP 429/5xx/timeout | Dấu hiệu server đang bị quá tải hoặc backend chưa ổn định. |
-| Config Server latency | p50/p95/p99 và số request đang xử lý. |
-| Consul KV latency/watch errors | Khả năng phục hồi của config store và watch loop. |
-| Bus queue depth/consumer lag | Sự kiện refresh đang bị dồn hay được xử lý đều. |
-| Refresh count per instance | Phát hiện client refresh lặp hoặc nhận event trùng. |
-| Ready replica count | Số instance thực sự nhận traffic được. |
-| Config revision/label | Xác nhận tất cả client đã dùng đúng revision mong muốn. |
-| Bean recreation errors | Phát hiện target `@RefreshScope` không tạo lại được sau refresh. |
+| Config fetch request rate | Requests per second reaching Config Server, broken down by application/profile. |
+| Retry attempt count | Number of retries, distributed by attempt number and client instance. |
+| Retry delay histogram | Actual wait times; confirms jitter is spreading retry schedules. |
+| HTTP 429/5xx/timeouts | Signs that the server is overloaded or the backend remains unstable. |
+| Config Server latency | p50/p95/p99 and in-flight request count. |
+| Consul KV latency/watch errors | Recovery health of the config store and watch loops. |
+| Bus queue depth/consumer lag | Whether refresh events are queuing up or draining smoothly. |
+| Refresh count per instance | Detects clients repeatedly refreshing or receiving duplicate events. |
+| Ready replica count | Instances genuinely eligible to receive traffic. |
+| Config revision/label | Confirms all clients use the intended revision. |
+| Bean recreation errors | Detects `@RefreshScope` targets failing to reinitialize after refresh. |
 
-Log nên chứa application name, instance ID, revision/label, attempt number, delay và correlation/event ID. Không log secret hoặc toàn bộ cấu hình nhạy cảm.
+Logs should include application name, instance ID, revision/label, attempt number, delay, and correlation/event ID. Never log secrets or full sensitive configuration.
 
-## 18. Quy trình phục hồi sau outage
+## 18. Post-Outage Recovery Procedure
 
-Một playbook có thể áp dụng cho Config Server, Consul hoặc broker:
+A playbook applicable to Config Server, Consul, or the broker:
 
-1. **Ngăn khuếch đại**: tạm dừng rollout/restart tự động không cần thiết; giảm hoặc chặn retry không giới hạn.
-2. **Ổn định dependency**: xác nhận network, DNS, TLS, Consul, Git backend, Config Server và broker đã sẵn sàng.
-3. **Kiểm tra cấu hình**: gọi endpoint bằng một client canary; xác nhận application/profile/label và property source đúng.
-4. **Cho một nhóm nhỏ thử lại**: bật một vài instance hoặc một service trước; quan sát latency, error rate và tài nguyên.
-5. **Mở rộng theo đợt**: tăng số client sau khi nhóm trước ổn định; giữ giới hạn concurrency và khoảng chờ có jitter.
-6. **Refresh có phạm vi**: dùng destination của Bus hoặc cơ chế refresh theo service thay vì broadcast toàn hệ thống ngay lập tức.
-7. **Xác nhận hành vi**: kiểm tra bean rebind, `@RefreshScope`, kết nối database/API và health nghiệp vụ.
-8. **Mở traffic dần**: tăng tỷ lệ traffic khi readiness và dependency capacity ổn định.
-9. **Đóng sự cố**: lưu timeline, peak request rate, retry count, revision và các thay đổi đã thực hiện.
-10. **Cải thiện**: điều chỉnh backoff, jitter, retry budget, rollout policy, alert và bài diễn tập.
+1. **Stop amplification**: pause unnecessary automated rollouts/restarts; reduce or block unbounded retries.
+2. **Stabilize dependencies**: confirm network, DNS, TLS, Consul, Git backend, Config Server, and broker are ready.
+3. **Verify configuration**: call the endpoint from one canary client; confirm application/profile/label and property sources match expectations.
+4. **Let a small cohort retry**: start a few instances or one service first; observe latency, error rates, and resources.
+5. **Expand in waves**: increase client count once the prior wave stabilizes; maintain concurrency caps and jittered intervals.
+6. **Scoped refreshes**: use Bus destinations or per-service refreshes instead of an immediate system-wide broadcast.
+7. **Verify behavior**: check bean rebinding, `@RefreshScope`, database/API connections, and business health.
+8. **Ramp traffic gradually**: increase traffic share as readiness and dependency capacity stabilize.
+9. **Close the incident**: record timeline, peak request rate, retry counts, revisions, and changes made.
+10. **Improve**: refine backoff, jitter, retry budgets, rollout policies, alerts, and game-day drills.
 
-Nếu tải tăng trở lại, quay về bước giảm tải và mở rộng theo đợt. Đừng phát thêm một broadcast refresh chỉ để thử xem hệ thống đã khỏe hay chưa.
+If load spikes again, step back to load shedding and wave-based expansion. Do not send another broadcast refresh just to test whether the system is healthy yet.
 
-## 19. Lỗi thường gặp
+## 19. Common Errors
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | How to Handle |
 |---|---|---|
-| Config Server vừa lên đã quá tải | Tất cả client retry cùng thời điểm. | Thêm jitter, giới hạn retry, rollout theo đợt và rate limit. |
-| Exponential backoff nhưng vẫn có spike | Các client dùng cùng lịch deterministic. | Dùng full/equal jitter hoặc phân tán thời điểm khởi động. |
-| Refresh broadcast làm tăng 5xx | Tất cả client cùng fetch Config Server và recreate bean. | Nhắm destination theo service, chia cohort và coalesce event. |
-| Pod restart liên tục khi Config Server down | Liveness probe phụ thuộc Config Server. | Tách readiness/liveness và dùng startup probe có deadline. |
-| Client retry mãi với 401/403 | Retry mọi lỗi mà không phân loại. | Dừng retry lỗi xác thực/authorization và sửa credential/policy. |
-| Nhiều tầng retry tạo lượng request lớn | Retry lồng ở app, HTTP client, gateway và mesh. | Chọn một lớp retry chính, giới hạn tổng attempt và deadline. |
-| Consul phục hồi nhưng Config Watch vẫn gây burst | Nhiều watch request cùng nhận index update. | Phân tán watch scheduling/reconnect và giới hạn refresh concurrency. |
-| Instance cũ chạy được nhưng instance mới không lên | Process cũ giữ config trong memory; startup mới cần nguồn bắt buộc. | Giữ capacity hiện có, phục hồi Config Server và dùng fallback đã kiểm tra nếu phù hợp. |
-| Retry tăng nhưng tỷ lệ thành công không tăng | Dependency vẫn quá tải hoặc lỗi không tạm thời. | Mở circuit, giảm tải và điều tra nguyên nhân gốc. |
+| Config Server overloads as soon as it starts | All clients retry at the exact same time. | Add jitter, cap retries, roll out in waves, and apply rate limits. |
+| Exponential backoff still produces spikes | Clients follow the same deterministic schedule. | Use full/equal jitter or stagger startup times. |
+| Refresh broadcast increases 5xx errors | All clients fetch Config Server and recreate beans simultaneously. | Target destinations by service, split into cohorts, and coalesce events. |
+| Pods restart continuously while Config Server is down | Liveness probe depends on Config Server. | Separate readiness/liveness and use a startup probe with a deadline. |
+| Clients keep retrying 401/403 forever | Retrying all errors without classification. | Stop retrying auth/authorization errors and fix credentials/policies. |
+| Multiple retry layers generate huge request volume | Nested retries across app, HTTP client, gateway, and mesh. | Pick one primary retry layer, cap total attempts and deadlines. |
+| Consul recovers yet Config Watch still causes bursts | Many watch requests receive index updates together. | Stagger watch scheduling/reconnects and cap refresh concurrency. |
+| Existing instances run while new instances fail to start | Running processes keep in-memory config; new startups need the mandatory source. | Preserve existing capacity, restore Config Server, and use tested fallbacks if appropriate. |
+| Retries climb while success rate stays flat | Dependency remains overloaded or error is permanent. | Open circuit breaker, shed load, and investigate root cause. |
 
-## 20. Bài thực hành
+## 20. Hands-On Lab
 
-### Bước 1: Tạo mô phỏng nhiều client cùng lỗi
+### Step 1: Simulate synchronized client failures
 
-Chạy nhiều instance client trong môi trường lab, trỏ về Config Server thử nghiệm. Tạm dừng server trong thời gian ngắn và ghi lại thời điểm các request thất bại.
+Run multiple client instances in a lab environment pointing to a test Config Server. Briefly stop the server and record the timestamps of failed requests.
 
-**Kết quả cần đạt:** quan sát các client bắt đầu retry gần nhau khi dùng lịch cố định.
+**Expected result:** observe clients beginning retries nearly simultaneously under a fixed schedule.
 
-### Bước 2: Thêm exponential backoff
+### Step 2: Add exponential backoff
 
-Cấu hình số lần thử, initial interval, multiplier và max interval cho Config Client hoặc Consul Config theo phiên bản đang dùng.
+Configure max attempts, initial interval, multiplier, and max interval for Config Client or Consul Config per your active version.
 
-**Kết quả cần đạt:** giảm tần suất request so với retry liên tục.
+**Expected result:** lower request frequency compared to constant-interval retries.
 
-### Bước 3: Thêm jitter
+### Step 3: Add jitter
 
-Dùng Resilience4j hoặc custom retry interceptor cho thao tác phù hợp, hoặc thêm jitter vào lịch khởi động ở nền tảng. So sánh histogram thời điểm retry của từng instance.
+Use Resilience4j or a custom retry interceptor for appropriate calls, or add jitter to platform startup schedules. Compare per-instance retry timestamp histograms.
 
-**Kết quả cần đạt:** request được phân tán thay vì tập trung vào một số mốc cố định.
+**Expected result:** requests spread out instead of clustering around fixed timestamps.
 
-### Bước 4: Thử giới hạn retry và circuit breaker
+### Step 4: Test retry caps and circuit breakers
 
-Đặt max attempts/deadline, phân loại lỗi retryable và non-retryable, sau đó mô phỏng 503, 403 và timeout.
+Set max attempts/deadlines, classify retryable vs. non-retryable errors, then simulate 503, 403, and timeouts.
 
-**Kết quả cần đạt:** 503/timeout được retry có giới hạn; 403 dừng sớm và được xử lý như lỗi quyền.
+**Expected result:** 503/timeouts are retried within limits; 403 stops early and is handled as a permission error.
 
-### Bước 5: Thử refresh theo cohort
+### Step 5: Test cohort-based refresh
 
-Chạy nhiều client tham gia Bus. Gửi `busrefresh` đến một service hoặc nhóm instance trước, theo dõi Config Server request rate và refresh count. Sau đó thử broadcast để so sánh.
+Run multiple clients connected to Bus. Send `busrefresh` to one service or instance group first, observing Config Server request rate and refresh count. Then test a broadcast for comparison.
 
-**Kết quả cần đạt:** hiểu tác động tải của refresh toàn Bus và refresh có phạm vi.
+**Expected result:** understand the load impact of Bus-wide vs. scoped refreshes.
 
-### Bước 6: Diễn tập phục hồi theo đợt
+### Step 6: Practice wave-based recovery
 
-Khôi phục Config Server, chỉ cho một nhóm nhỏ client bootstrap/refresh, xác nhận readiness và mở rộng sang nhóm tiếp theo. Thử cấu hình liveness không phụ thuộc Config Server.
+Restore Config Server, allow only a small group of clients to bootstrap/refresh, confirm readiness, and expand to the next group. Test configuring liveness without depending on Config Server.
 
-**Kết quả cần đạt:** có playbook phục hồi có kiểm soát và tránh restart storm.
+**Expected result:** establish a controlled recovery playbook and avoid restart storms.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Retry storm và refresh storm khác nhau ở điểm nào?
-2. Vì sao exponential backoff đơn thuần vẫn có thể tạo burst đồng bộ?
-3. Jitter làm thay đổi lịch retry như thế nào?
-4. Full jitter khác equal jitter ra sao?
-5. Vì sao cần retry budget, request timeout và tổng deadline?
-6. `max-attempts` của Spring Cloud Config Client tính lần gọi đầu như thế nào?
-7. Cần lưu ý gì về `useRandomPolicy` ở Spring Cloud Config 5.1?
-8. Spring Cloud Consul retry có tự đảm bảo jitter không?
-9. Vì sao không retry vô hạn lỗi 401/403 hoặc certificate invalid?
-10. Retry lồng ở nhiều lớp có thể nhân số request như thế nào?
-11. Vì sao `busrefresh` broadcast có thể tạo tải lớn ngay sau outage?
-12. Làm thế nào phân tán Config Watch và refresh event?
-13. Readiness, startup và liveness probe có vai trò gì trong recovery?
-14. Vì sao process cũ có thể tiếp tục chạy trong khi instance mới không bootstrap được?
-15. Những metrics nào cho biết hệ thống đang phục hồi ổn định?
+1. How do a retry storm and a refresh storm differ?
+2. Why can plain exponential backoff still produce synchronized bursts?
+3. How does jitter alter a retry schedule?
+4. How does full jitter differ from equal jitter?
+5. Why are retry budgets, request timeouts, and total deadlines necessary?
+6. How does Spring Cloud Config Client's `max-attempts` count the initial call?
+7. What should be noted about `useRandomPolicy` in Spring Cloud Config 5.1?
+8. Does Spring Cloud Consul retry automatically guarantee jitter?
+9. Why should 401/403 or invalid certificate errors never be retried indefinitely?
+10. How can nested retries across multiple layers multiply request volume?
+11. Why can a `busrefresh` broadcast create heavy load right after an outage?
+12. How can Config Watch and refresh events be staggered?
+13. What roles do readiness, startup, and liveness probes play during recovery?
+14. Why can an existing process keep running while a new instance fails to bootstrap?
+15. Which metrics indicate the system is recovering steadily?
 
-Khi hoàn thành bài thực hành, người học có thể thiết kế retry có giới hạn và jitter, kiểm soát refresh theo từng nhóm, dùng readiness và rollout để phục hồi dần, đồng thời quan sát tải để tránh biến một outage ngắn thành retry storm kéo dài.
+Upon completing this lab, learners can design bounded retries with jitter, control refreshes by cohort, use readiness and wave rollouts for gradual recovery, and monitor load to prevent turning a brief outage into a prolonged retry storm.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config Client – Retry](https://docs.spring.io/spring-cloud-config/reference/client.html): fail-fast, retry properties, max attempts và random policy theo phiên bản.
-- [Spring Cloud Consul – Retry](https://docs.spring.io/spring-cloud-consul/reference/retry.html): retry khi Consul unavailable, default backoff và custom `consulRetryInterceptor`.
-- [Resilience4j – Retry](https://resilience4j.readme.io/docs/retry): retry predicates, giới hạn attempt và `IntervalFunction`.
-- [AWS Builders' Library – Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/): timeout, backoff, jitter và tránh retry đồng bộ.
-- [Kubernetes – Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): phân biệt probe và nguy cơ cascading restart.
-- [Kubernetes – Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): `maxUnavailable`, `maxSurge` và rolling update.
+- [Spring Cloud Config Client – Retry](https://docs.spring.io/spring-cloud-config/reference/client.html): fail-fast, retry properties, max attempts, and version-specific random policy.
+- [Spring Cloud Consul – Retry](https://docs.spring.io/spring-cloud-consul/reference/retry.html): retrying when Consul is unavailable, default backoff, and custom `consulRetryInterceptor`.
+- [Resilience4j – Retry](https://resilience4j.readme.io/docs/retry): retry predicates, attempt limits, and `IntervalFunction`.
+- [AWS Builders' Library – Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/): timeouts, backoff, jitter, and avoiding synchronized retries.
+- [Kubernetes – Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): distinguishing probes and cascading restart risks.
+- [Kubernetes – Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): `maxUnavailable`, `maxSurge`, and rolling updates.

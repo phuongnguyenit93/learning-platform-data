@@ -1,52 +1,52 @@
-# Phân trang danh mục và xử lý cursor khi liệt kê khả năng của server
+# Catalog Pagination and Cursor Handling When Listing Server Capabilities
 
-Trong chương **Hợp đồng giao thức và tương thích phiên bản**, chúng ta tìm hiểu cách một **MCP Client** khám phá đầy đủ danh mục **tools, resources, resource templates và prompts** mà **MCP Server** công bố. Khi danh mục lớn, server có thể trả về nhiều trang. Client phải tiếp tục yêu cầu bằng **cursor** cho đến khi nhận hết các trang, nếu không ứng dụng AI có nguy cơ bỏ sót công cụ, tài nguyên hoặc mẫu prompt.
+In the **Protocol Contract and Version Compatibility** chapter, we examine how an **MCP Client** discovers the full catalog of **tools, resources, resource templates, and prompts** exposed by an **MCP Server**. When a catalog is large, the server may return multiple pages. The client must continue requesting pages with a **cursor** until all pages are received; otherwise, the AI application risks missing tools, resources, or prompt templates.
 
-Đây là một phần quan trọng của **Spring AI MCP**: Spring AI triển khai Model Context Protocol để ứng dụng AI sử dụng công cụ, tài nguyên và prompt thông qua một hợp đồng chung; ứng dụng còn phải kết nối MCP Server/Client, tích hợp `ChatClient`, chọn transport, bảo vệ quyền truy cập và kiểm thử tình huống lỗi. **Phân trang danh mục** nằm ở bước *khám phá khả năng*, trước khi host quyết định đưa công cụ nào vào `ChatClient` hoặc đọc tài nguyên và prompt nào.
+This is a key part of **Spring AI MCP**: Spring AI implements the Model Context Protocol so AI applications can use tools, resources, and prompts through a shared contract; the application must also connect MCP Server/Client, integrate `ChatClient`, choose a transport, protect access permissions, and test failure scenarios. **Catalog pagination** sits at the *capability discovery* step, before the host decides which tools to supply to `ChatClient` or which resources and prompts to read.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu lý do cần phân trang danh mục MCP và xác định đúng những phương thức liệt kê có hỗ trợ cursor.
-2. Đọc cấu trúc `params.cursor` và `result.nextCursor` trong thông điệp JSON-RPC.
-3. Cài đặt vòng lặp lấy hết trang mà không bỏ sót dữ liệu, lặp vô hạn hoặc ghép nhầm kết quả của các server.
-4. Phân biệt trách nhiệm của MCP Server, MCP Client, MCP Java SDK và Spring AI trong việc duyệt trang.
-5. Xử lý cursor hết hạn, danh mục thay đổi, mất kết nối, quyền truy cập và các khác biệt phiên bản.
-6. Thiết kế kiểm thử tích hợp để bảo đảm toàn bộ danh mục được khám phá trước khi cung cấp công cụ cho mô hình.
+1. Explain why MCP catalog pagination is needed and accurately identify which listing methods support cursors.
+2. Read the structure of `params.cursor` and `result.nextCursor` in JSON-RPC messages.
+3. Implement a loop that fetches every page without dropping items, looping infinitely, or mixing results across servers.
+4. Distinguish the responsibilities of the MCP Server, MCP Client, MCP Java SDK, and Spring AI in page traversal.
+5. Handle expired cursors, changing catalogs, disconnections, access permissions, and version differences.
+6. Design integration tests ensuring the entire catalog is discovered before exposing tools to the model.
 
-## 2. Tại sao danh mục MCP cần phân trang?
+## 2. Why Do MCP Catalogs Need Pagination?
 
-Một MCP Server có thể công bố vài công cụ đơn giản hoặc hàng trăm công cụ của nhiều nghiệp vụ. Resource có thể đại diện cho tài liệu, chính sách, biểu mẫu, báo cáo; prompt có thể được tổ chức theo nhiều tình huống. Gửi toàn bộ metadata trong một phản hồi có thể làm tăng kích thước payload, tiêu tốn bộ nhớ, kéo dài thời gian khởi tạo và gây khó khăn cho client khi danh mục còn thay đổi.
+An MCP Server may expose a few simple tools or hundreds of tools across multiple business domains. Resources may represent documents, policies, forms, or reports; prompts may be organized across many scenarios. Returning all metadata in a single response can inflate payload sizes, consume excessive memory, lengthen startup time, and complicate client handling while the catalog changes.
 
-**Phân trang** chia danh mục thành nhiều lần phản hồi. Sau khi trả một phần kết quả, server có thể cung cấp `nextCursor`; client dùng giá trị đó để yêu cầu trang tiếp theo. Giá trị cursor do server phát hành, client chỉ chuyển nguyên vẹn qua các lượt gọi.
+**Pagination** splits the catalog across multiple responses. After returning a portion of the results, the server may provide `nextCursor`; the client uses that value to request the next page. The cursor value is issued by the server, and the client merely passes it back verbatim across calls.
 
-Ví dụ một ứng dụng trợ lý bán hàng sử dụng MCP Server tên `commerce-mcp`:
+For example, consider a sales assistant application using an MCP Server named `commerce-mcp`:
 
-- Trang công cụ đầu tiên chứa `lookup_order` và `check_inventory`.
-- Trang thứ hai chứa `calculate_shipping` và `create_return_request`.
-- Nếu ứng dụng chỉ đọc trang đầu, mô hình sẽ không nhìn thấy `calculate_shipping` dù server thực sự có công bố nó.
+- The first tool page contains `lookup_order` and `check_inventory`.
+- The second page contains `calculate_shipping` and `create_return_request`.
+- If the application only reads the first page, the model will never see `calculate_shipping` even though the server actually exposes it.
 
-**Phân trang danh mục khác với phân trang dữ liệu nghiệp vụ.** `tools/list` liệt kê *định nghĩa công cụ*, còn `tools/call` có thể trả *dữ liệu nghiệp vụ* do công cụ truy vấn. Nếu công cụ `search_orders` cần phân trang kết quả đơn hàng, đó là hợp đồng riêng của công cụ này, không phải `nextCursor` của `tools/list`.
+**Catalog pagination differs from business-data pagination.** `tools/list` lists *tool definitions*, whereas `tools/call` may return *business data* queried by a tool. If the `search_orders` tool needs to paginate order results, that is that tool's own contract, not the `nextCursor` of `tools/list`.
 
-### Bốn phương thức cần quan tâm
+### Four Methods to Pay Attention To
 
-| Phương thức MCP | Dữ liệu được liệt kê | Trường mảng trong `result` | Cursor dùng để làm gì? |
+| MCP Method | Data Listed | Array Field in `result` | What Is the Cursor Used For? |
 |---|---|---|---|
-| `tools/list` | Định nghĩa các công cụ server cung cấp | `tools` | Lấy thêm công cụ |
-| `resources/list` | Tài nguyên cụ thể có URI | `resources` | Lấy thêm tài nguyên |
-| `resources/templates/list` | Mẫu URI dành cho tài nguyên có tham số | `resourceTemplates` | Lấy thêm resource templates |
-| `prompts/list` | Định nghĩa mẫu prompt và đối số | `prompts` | Lấy thêm prompt |
+| `tools/list` | Definitions of tools provided by the server | `tools` | Fetch more tools |
+| `resources/list` | Concrete resources with URIs | `resources` | Fetch more resources |
+| `resources/templates/list` | URI templates for parameterized resources | `resourceTemplates` | Fetch more resource templates |
+| `prompts/list` | Prompt template definitions and arguments | `prompts` | Fetch more prompts |
 
-Các phương thức này thuộc **danh mục do server công bố**. Không đánh đồng với `roots/list`: roots là khả năng do **client** có thể cung cấp cho server, nên hướng giao tiếp và mục đích khác. Cũng không được dùng cursor của `tools/list` để gọi `resources/list`.
+These methods belong to the **catalog exposed by the server**. Do not conflate them with `roots/list`: roots are capabilities that the **client** can provide to the server, so the communication direction and purpose are different. Also never reuse a cursor from `tools/list` to call `resources/list`.
 
-## 3. Hợp đồng phân trang trong JSON-RPC
+## 3. Pagination Contract in JSON-RPC
 
-MCP sử dụng **JSON-RPC 2.0** làm cấu trúc lời gọi. Với các phương thức liệt kê có hỗ trợ phân trang, trường `cursor` trong `params` được dùng để tiếp tục, và `nextCursor` trong `result` chỉ tới trang kế tiếp nếu còn dữ liệu.
+MCP uses **JSON-RPC 2.0** as its invocation structure. For listing methods that support pagination, the `cursor` field in `params` is used to continue, and `nextCursor` in `result` points to the next page if more data remains.
 
-### 3.1. Lần gọi đầu tiên: chưa có cursor
+### 3.1. First Call: No Cursor Yet
 
-Client có thể gửi yêu cầu `tools/list` mà không kèm cursor:
+The client can send a `tools/list` request without a cursor:
 
 ```json
 {
@@ -57,7 +57,7 @@ Client có thể gửi yêu cầu `tools/list` mà không kèm cursor:
 }
 ```
 
-Server có thể trả trang đầu:
+The server can return the first page:
 
 ```json
 {
@@ -67,7 +67,7 @@ Server có thể trả trang đầu:
     "tools": [
       {
         "name": "lookup_order",
-        "description": "Tra cứu thông tin đơn hàng theo mã",
+        "description": "Look up order details by order ID",
         "inputSchema": {
           "type": "object",
           "properties": { "orderId": { "type": "string" } },
@@ -76,7 +76,7 @@ Server có thể trả trang đầu:
       },
       {
         "name": "check_inventory",
-        "description": "Kiểm tra tồn kho theo mã sản phẩm",
+        "description": "Check inventory by product SKU",
         "inputSchema": {
           "type": "object",
           "properties": { "sku": { "type": "string" } },
@@ -89,11 +89,11 @@ Server có thể trả trang đầu:
 }
 ```
 
-Mảng `tools` trong phản hồi **chưa phải toàn bộ danh mục**. Chính sự hiện diện của `nextCursor` báo cho client rằng vẫn còn trang khác; không dùng số phần tử trong mảng để suy đoán đã hết hay chưa.
+The `tools` array in the response **is not yet the entire catalog**. It is specifically the presence of `nextCursor` that tells the client another page remains; do not use the number of elements in the array to guess whether the list has ended.
 
-### 3.2. Yêu cầu trang tiếp theo
+### 3.2. Requesting the Next Page
 
-Client dùng **đúng chuỗi** nhận ở `nextCursor`:
+The client uses the **exact string** received in `nextCursor`:
 
 ```json
 {
@@ -106,7 +106,7 @@ Client dùng **đúng chuỗi** nhận ở `nextCursor`:
 }
 ```
 
-Server trả các công cụ tiếp theo:
+The server returns the next tools:
 
 ```json
 {
@@ -116,7 +116,7 @@ Server trả các công cụ tiếp theo:
     "tools": [
       {
         "name": "calculate_shipping",
-        "description": "Tính phí vận chuyển dự kiến",
+        "description": "Calculate estimated shipping fee",
         "inputSchema": {
           "type": "object",
           "properties": { "postalCode": { "type": "string" } },
@@ -125,7 +125,7 @@ Server trả các công cụ tiếp theo:
       },
       {
         "name": "create_return_request",
-        "description": "Tạo yêu cầu đổi trả sau khi đã xác thực và xác nhận",
+        "description": "Create a return request after authentication and confirmation",
         "inputSchema": {
           "type": "object",
           "properties": { "orderId": { "type": "string" } },
@@ -137,13 +137,13 @@ Server trả các công cụ tiếp theo:
 }
 ```
 
-Phản hồi không còn `nextCursor`, vì vậy client biết đã đến **cuối danh mục tại thời điểm truy vấn**. Tổng cộng client tìm được bốn công cụ, mặc dù mỗi trang chỉ có hai.
+The response no longer includes `nextCursor`, so the client knows it has reached the **end of the catalog as of query time**. In total, the client discovered four tools, even though each page contained only two.
 
-> **Quy tắc cốt lõi:** Khi `nextCursor` có mặt, tiếp tục yêu cầu với `params.cursor` tương ứng. Khi `nextCursor` vắng mặt, hoàn tất lượt liệt kê. Không tự chế cursor, không suy đoán trang cuối từ số lượng phần tử và không yêu cầu thêm trang chỉ bằng cách tăng một số thứ tự.
+> **Core rule:** When `nextCursor` is present, continue requesting with the corresponding `params.cursor`. When `nextCursor` is absent, the listing pass is complete. Never fabricate a cursor, guess the last page from item counts, or request additional pages by incrementing a sequence number.
 
-### 3.3. Trường hợp server không phân trang
+### 3.3. When the Server Does Not Paginate
 
-Một server nhỏ có thể trả toàn bộ danh mục ngay ở lần đầu:
+A small server may return its entire catalog on the very first call:
 
 ```json
 {
@@ -153,113 +153,113 @@ Một server nhỏ có thể trả toàn bộ danh mục ngay ở lần đầu:
     "prompts": [
       {
         "name": "reply_customer",
-        "description": "Soạn trả lời cho khách hàng"
+        "description": "Draft a reply to the customer"
       }
     ]
   }
 }
 ```
 
-Phản hồi **không có `nextCursor`** và vẫn hoàn toàn phù hợp với client có hỗ trợ phân trang. Client cần hoạt động tốt ở cả hai trường hợp: danh mục trả một trang hoặc nhiều trang.
+The response **has no `nextCursor`** and is still completely valid for a pagination-aware client. Clients must work cleanly in both cases: single-page and multi-page catalogs.
 
-### 3.4. Không có `limit`, `offset` và `total` chuẩn trong lời gọi liệt kê cơ bản
+### 3.4. No Standard `limit`, `offset`, and `total` in Basic Listing Calls
 
-Trong hợp đồng phân trang danh mục MCP, client dùng **cursor do server cấp**; không có yêu cầu bắt buộc rằng client phải truyền `page`, `offset`, `pageSize` hoặc nhận `totalCount`. Do đó:
+In the MCP catalog pagination contract, clients use a **server-issued cursor**; there is no mandatory requirement for clients to pass `page`, `offset`, `pageSize`, or receive `totalCount`. Therefore:
 
-- **Server** có thể tự chọn số phần tử trong mỗi trang theo giới hạn của nó.
-- **Client** không nên gửi `pageSize` rồi giả định mọi server đều hiểu, trừ khi một phần mở rộng được hai bên thỏa thuận rõ ràng.
-- **Giao diện người dùng** không nên giả định biết tổng số trang khi server chưa cung cấp cơ chế riêng để tính tổng.
-- **Ứng dụng** không thể suy ra “đã hết” chỉ vì trang cuối có ít phần tử hơn trang trước.
+- **The server** may choose the number of items per page based on its own limits.
+- **The client** should not send `pageSize` assuming every server understands it, unless an extension is explicitly agreed upon by both sides.
+- **The user interface** should not assume it knows the total page count when the server has provided no separate mechanism for totals.
+- **The application** cannot infer "done" simply because the latest page has fewer items than the previous one.
 
-Một trang rỗng vẫn cần được xử lý theo `nextCursor` của nó. Nếu server trả `tools: []` **và còn `nextCursor`**, client có thể vẫn phải tiếp tục, đồng thời áp dụng giới hạn phòng tránh vòng lặp bất thường.
+An empty page must still be handled according to its `nextCursor`. If the server returns `tools: []` **and still includes `nextCursor`**, the client may still need to continue, while applying bounds to guard against abnormal loops.
 
-## 4. Cursor là token mờ (opaque token)
+## 4. A Cursor Is an Opaque Token
 
-Cursor là dữ liệu **server phát hành để tiếp tục một lượt liệt kê**. Client không cần và không nên biết cấu trúc bên trong. Chuỗi `cursor-tools-b7f2` trong ví dụ chỉ nhằm minh họa; trong thực tế token có thể là giá trị ngẫu nhiên, tham chiếu phiên hoặc dữ liệu đã ký.
+A cursor is data **issued by the server to resume a listing pass**. The client does not need and should not rely on its internal structure. The string `cursor-tools-b7f2` in the example is purely illustrative; in practice, the token may be a random value, a session reference, or signed data.
 
 ```mermaid
 sequenceDiagram
     participant C as MCP Client
     participant S as MCP Server
-    C->>S: tools/list (không cursor)
+    C->>S: tools/list (no cursor)
     S-->>C: tools A, B + nextCursor c1
     C->>S: tools/list (cursor c1)
     S-->>C: tools C, D + nextCursor c2
     C->>S: tools/list (cursor c2)
-    S-->>C: tools E, F (không nextCursor)
-    Note over C: Danh mục hoàn chỉnh: A, B, C, D, E, F
+    S-->>C: tools E, F (no nextCursor)
+    Note over C: Complete catalog: A, B, C, D, E, F
 ```
 
-### Client không được làm gì với cursor?
+### What Must the Client Never Do with a Cursor?
 
-1. Không giải mã, phân tích hoặc thay đổi ký tự trong cursor để tính trang tiếp theo.
-2. Không trộn cursor giữa `tools/list`, `resources/list`, `resources/templates/list` và `prompts/list`.
-3. Không tái sử dụng cursor của MCP Server A cho MCP Server B, kể cả hai server có công cụ trùng tên.
-4. Không dùng cursor cũ sau khi đã thay đổi định danh truy cập, tenant, bộ lọc riêng của server hoặc ngữ cảnh kết nối, trừ khi server nêu rõ cho phép.
-5. Không mặc định cursor tồn tại vĩnh viễn, ổn định giữa các phiên hoặc có thể dùng để phân trang ngược.
+1. Never decode, parse, or modify characters in the cursor to compute the next page.
+2. Never mix cursors across `tools/list`, `resources/list`, `resources/templates/list`, and `prompts/list`.
+3. Never reuse a cursor from MCP Server A on MCP Server B, even if both servers have identically named tools.
+4. Never reuse an old cursor after access identity, tenant, server-side filters, or connection context changes, unless the server explicitly permits it.
+5. Never assume a cursor lasts forever, remains stable across sessions, or can paginate backward.
 
-**Cursor có thể là dữ liệu nhạy cảm về phiên.** Nếu token mang thông tin trạng thái hoặc truy cập, không nên in nguyên văn vào log công khai, URL chia sẻ hoặc thông điệp gửi mô hình. Bảo vệ cursor như một giá trị giao thức, dù không đồng nghĩa nó là thông tin xác thực.
+**Cursors may carry session-sensitive data.** If a token embeds state or access context, do not print it verbatim into public logs, shared URLs, or messages sent to the model. Protect the cursor as a protocol value, even though it is not equivalent to a credential.
 
-### Server lưu trạng thái theo cách nào?
+### How Does the Server Store State?
 
-Đây là **lựa chọn triển khai của server**, không phải cấu trúc cursor được MCP bắt buộc:
+This is a **server implementation choice**, not a cursor format mandated by MCP:
 
-| Cách triển khai | Ý tưởng | Điểm cần kiểm soát |
+| Implementation Approach | Idea | What to Control |
 |---|---|---|
-| Cursor có trạng thái | Server lưu snapshot/vị trí, cursor là khóa tra cứu | TTL, giới hạn bộ nhớ, dọn phiên hết hạn |
-| Cursor tự chứa, có kiểm tra toàn vẹn | Token mang thông tin trang, phiên bản dữ liệu hoặc khóa vị trí | Ký token, kiểm tra hạn dùng, ngữ cảnh quyền truy cập |
-| Keyset trên dữ liệu có thứ tự | Cursor liên hệ đến khóa của phần tử cuối và thứ tự ổn định | Khóa sắp xếp duy nhất, xử lý thay đổi dữ liệu giữa các trang |
+| Stateful cursor | Server stores a snapshot/position; cursor is a lookup key | TTL, memory limits, cleanup of expired sessions |
+| Self-contained cursor with integrity check | Token encodes page info, data version, or position key | Sign token, enforce expiration, bind to access context |
+| Keyset over ordered data | Cursor references the last item's key and a deterministic sort order | Unique sort key, handling data mutations between pages |
 
-Chẳng hạn server duyệt tool theo `(name, id)` hoặc định danh nội bộ có thứ tự ổn định, rồi phát cursor tới vị trí cuối trang. Client chỉ nhìn thấy chuỗi cursor, **không dựa vào thứ tự hoặc định dạng nội bộ đó để tính trang kế tiếp**.
+For example, a server may iterate tools ordered by `(name, id)` or a stable internal identifier, then issue a cursor pointing to the last item on the page. The client only sees the cursor string and **must not rely on that internal order or format to compute the next page**.
 
-## 5. Duyệt cursor đúng cách trên MCP Client
+## 5. Traversing Cursors Properly on the MCP Client
 
-### 5.1. Thuật toán tham chiếu
+### 5.1. Reference Algorithm
 
-Client nên thực hiện vòng lặp tuần tự đối với **mỗi danh mục**:
+The client should execute a sequential loop for **each catalog**:
 
 ```text
-cursor = chưa có
-seenCursors = tập rỗng
-items = danh sách rỗng
+cursor = absent
+seenCursors = empty set
+items = empty list
 
-lặp:
-    response = gọi phương thức list(cursor nếu có)
-    kiểm tra phản hồi JSON-RPC và cấu trúc result
-    thêm các item hợp lệ vào items
+loop:
+    response = call list method(cursor if present)
+    validate JSON-RPC response and result structure
+    append valid items to items
 
-    nếu result không có nextCursor:
-        trả về toàn bộ items
+    if result has no nextCursor:
+        return all items
 
-    nếu nextCursor đã xuất hiện trước đó:
-        báo lỗi vòng lặp cursor
+    if nextCursor has been seen before:
+        report cursor loop error
 
-    lưu nextCursor vào seenCursors
+    add nextCursor to seenCursors
     cursor = nextCursor
 
-    nếu vượt giới hạn trang, số item hoặc thời gian:
-        báo lỗi danh mục chưa hoàn tất
+    if page limit, item limit, or time limit exceeded:
+        report incomplete catalog error
 ```
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu, cursor vắng mặt] --> B[Gửi yêu cầu list]
-    B --> C{Phản hồi hợp lệ?}
-    C -- Không --> X[Báo lỗi hoặc retry có giới hạn]
-    C -- Có --> D[Thu thập phần tử, kiểm tra trùng]
-    D --> E{Có nextCursor?}
-    E -- Không --> F[Hoàn tất danh mục]
-    E -- Có --> G{Cursor lặp hoặc vượt giới hạn?}
-    G -- Có --> H[Báo lỗi, không coi là đã đủ]
-    G -- Không --> I[Lưu cursor và gọi trang tiếp]
+    A[Start, cursor absent] --> B[Send list request]
+    B --> C{Valid response?}
+    C -- No --> X[Report error or bounded retry]
+    C -- Yes --> D[Collect items, check duplicates]
+    D --> E{Has nextCursor?}
+    E -- No --> F[Catalog complete]
+    E -- Yes --> G{Repeated cursor or limit exceeded?}
+    G -- Yes --> H[Report error, do not treat as complete]
+    G -- No --> I[Save cursor and fetch next page]
     I --> B
 ```
 
-**Điều kiện kết thúc chính xác là `nextCursor` không xuất hiện**, không phải `items.length == 0`. Nếu gặp lỗi giữa chừng, cần đánh dấu danh mục **chưa hoàn chỉnh**, tránh đưa một tập công cụ bị thiếu cho mô hình mà vẫn khẳng định đã khám phá hết server.
+**The exact termination condition is the absence of `nextCursor`**, not `items.length == 0`. If an error occurs midway, mark the catalog **incomplete** rather than feeding a partial tool set to the model while claiming the server was fully discovered.
 
-### 5.2. Mẫu Java thu thập nhiều trang có kiểm soát
+### 5.2. Controlled Multi-Page Collection Pattern in Java
 
-Đoạn mã sau là một thành phần Java thuần dùng được trong ứng dụng Spring AI. Nó cố ý tách **cách gọi SDK** khỏi **cách duyệt cursor**, vì chữ ký phương thức Java SDK có thể khác giữa các phiên bản. Adapter của ứng dụng chỉ cần chuyển phản hồi `tools/list` (hoặc danh mục tương tự) thành `Page<T>`:
+The following snippet is a pure Java component usable in a Spring AI application. It intentionally decouples **how the SDK is called** from **how cursors are traversed**, because Java SDK method signatures can vary across releases. The application's adapter only needs to map a `tools/list` (or similar catalog) response into a `Page<T>`:
 
 ```java
 import java.util.ArrayList;
@@ -276,7 +276,7 @@ public final class McpCatalogPager {
 
     @FunctionalInterface
     public interface PageLoader<T> {
-        // cursor == null nghĩa là gọi lần đầu, không gửi params.cursor.
+        // cursor == null means initial call, do not send params.cursor.
         Page<T> load(String cursor);
     }
 
@@ -322,42 +322,42 @@ public final class McpCatalogPager {
 }
 ```
 
-Để dùng mã này, một **adapter gắn với phiên bản MCP Java SDK cụ thể** phải gọi phương thức list tương ứng, truyền `cursor` nếu có, rồi ánh xạ mảng kết quả và `nextCursor` sang `McpCatalogPager.Page<T>`. Adapter cũng cần chuyển lỗi JSON-RPC, lỗi xác thực và timeout thành ngoại lệ có thể xử lý được. Đoạn `collectAll` chưa tự thêm retry, timeout, kiểm tra trùng định danh hoặc xử lý cache; đó là các chính sách bổ sung ở lớp gọi.
+To use this code, an **adapter bound to a specific MCP Java SDK version** must call the appropriate list method, pass `cursor` if present, and map the result array and `nextCursor` to `McpCatalogPager.Page<T>`. The adapter must also translate JSON-RPC errors, auth errors, and timeouts into handleable exceptions. `collectAll` above does not itself add retries, timeouts, identifier deduplication, or caching; those belong as policies in the calling layer.
 
-Ví dụ cách kết nối ý tưởng với danh mục công cụ:
+Example illustrating how the idea connects to a tool catalog:
 
 ```java
-// Đây là ví dụ cách sử dụng một adapter của ứng dụng, không phải API SDK.
-// toolsPageLoader phải được hiện thực qua MCP Java SDK đang sử dụng.
+// This illustrates how to use an application adapter, not an SDK API.
+// toolsPageLoader must be implemented via the MCP Java SDK in use.
 McpCatalogPager.PageLoader<ToolInfo> toolsPageLoader = /* adapter */ null;
 
 List<ToolInfo> allTools = McpCatalogPager.collectAll(
     toolsPageLoader,
-    100,     // tối đa 100 trang trong một lần khám phá
-    10_000   // tối đa 10.000 định nghĩa tool
+    100,     // maximum 100 pages in one discovery pass
+    10_000   // maximum 10,000 tool definitions
 );
 ```
 
-`ToolInfo` và `toolsPageLoader` ở ví dụ cuối là **kiểu/biến do ứng dụng tự định nghĩa** nhằm minh họa điểm tích hợp; không sao chép đoạn này như chương trình độc lập. Khi thiết kế thực tế, nên cung cấp adapter thực, dùng kiểu schema của SDK đang cài và đóng gói quá trình duyệt trang trong một service có timeout cụ thể.
+`ToolInfo` and `toolsPageLoader` in this final snippet are **application-defined types/variables** illustrating the integration point; do not copy this snippet as a standalone program. In a real design, provide a concrete adapter using the schema types of your installed SDK and wrap page traversal in a service with an explicit timeout.
 
-### 5.3. Danh mục trùng và sắp xếp
+### 5.3. Duplicate Items and Ordering
 
-Phân trang có thể làm xuất hiện hai định nghĩa trùng khi dữ liệu thay đổi giữa các lần gọi hoặc do lỗi phía server. Client nên có chính sách rõ ràng:
+Pagination can produce two identical definitions when data changes between calls or due to a server bug. Clients should enforce a clear policy:
 
-- Trong **một MCP Server**, `tool.name` hoặc `prompt.name` là khóa định danh thích hợp để phát hiện trùng trong cùng danh mục. Với resources, cân nhắc `uri`; với resource templates, cân nhắc `uriTemplate`.
-- Khi hợp nhất **nhiều MCP Server**, dùng cặp `(serverId, itemId)` hoặc namespace tương đương. Hai server khác nhau có thể cùng công bố `lookup_order` nhưng mang quyền hạn và ý nghĩa khác nhau.
-- Khi hai trang có cùng định danh nhưng nội dung khác, không nên im lặng lấy bản sau và coi danh mục nhất quán. Ghi nhận xung đột, thử khám phá lại hoặc báo lỗi theo chính sách hệ thống.
-- Không giả định thứ tự trả về theo tên, mức ưu tiên hay thời điểm cập nhật nếu server không cam kết; client có thể sắp xếp riêng cho giao diện **sau khi** đã thu thập đủ.
+- Within **one MCP Server**, `tool.name` or `prompt.name` is an appropriate key for detecting duplicates inside the same catalog. For resources, consider `uri`; for resource templates, consider `uriTemplate`.
+- When aggregating **multiple MCP Servers**, use a `(serverId, itemId)` pair or equivalent namespace. Two different servers may both expose `lookup_order` with different permissions and semantics.
+- When two pages contain the same identifier with different definitions, do not silently take the later one and treat the catalog as consistent. Log the conflict, retry discovery, or fail per system policy.
+- Never assume return order by name, priority, or update time unless the server guarantees it; the client can sort separately for display **after** full collection.
 
-Việc loại bỏ trùng cần thực hiện **sau** bước đảm bảo tính đầy đủ và tính hợp lệ; không thể dùng thao tác khử trùng để che lỗi cursor lặp.
+Deduplication should run **after** ensuring completeness and validity; never use deduplication to mask a repeating-cursor bug.
 
-## 6. Phân trang resources, resource templates và prompts
+## 6. Paginating Resources, Resource Templates, and Prompts
 
-Cùng một quy tắc cursor được áp dụng cho các danh mục khác nhau, nhưng **trường mảng kết quả khác nhau**.
+The same cursor rule applies across different catalogs, though the **result array field differs**.
 
 ### 6.1. Resources
 
-Yêu cầu trang tiếp theo:
+Requesting the next page:
 
 ```json
 {
@@ -368,7 +368,7 @@ Yêu cầu trang tiếp theo:
 }
 ```
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
@@ -378,12 +378,12 @@ Phản hồi minh họa:
     "resources": [
       {
         "uri": "policy://returns/v1",
-        "name": "Chính sách đổi trả",
+        "name": "Return Policy",
         "mimeType": "text/markdown"
       },
       {
         "uri": "policy://shipping/v1",
-        "name": "Chính sách giao hàng",
+        "name": "Shipping Policy",
         "mimeType": "text/markdown"
       }
     ],
@@ -392,11 +392,11 @@ Phản hồi minh họa:
 }
 ```
 
-Sau khi danh mục hoàn chỉnh, client có thể **chọn một URI** để gọi `resources/read`. Liệt kê resource chỉ lấy metadata; không đồng nghĩa đã đọc nội dung mỗi resource hoặc tự đưa chúng vào context của LLM.
+Once the catalog is complete, the client can **select a URI** to call `resources/read`. Listing resources retrieves metadata only; it does not mean every resource's content has been read or injected into the LLM context.
 
-### 6.2. Resource templates
+### 6.2. Resource Templates
 
-Tài nguyên có URI động có thể được giới thiệu qua `resources/templates/list`:
+Resources with dynamic URIs can be advertised via `resources/templates/list`:
 
 ```json
 {
@@ -415,7 +415,7 @@ Tài nguyên có URI động có thể được giới thiệu qua `resources/te
     "resourceTemplates": [
       {
         "uriTemplate": "policy://products/{category}",
-        "name": "Chính sách theo nhóm hàng",
+        "name": "Category Policy",
         "mimeType": "text/markdown"
       }
     ]
@@ -423,11 +423,11 @@ Tài nguyên có URI động có thể được giới thiệu qua `resources/te
 }
 ```
 
-Trường hợp này không có `nextCursor`, nghĩa là danh mục template đã kết thúc. Nếu server có thêm template và trả `nextCursor`, client xử lý theo cùng vòng lặp. **Resource template khác với resource cụ thể**; chỉ duyệt `resources/list` có thể khiến host bỏ lỡ tài nguyên được khai báo qua template.
+In this case there is no `nextCursor`, meaning the template catalog is finished. If the server has more templates and returns `nextCursor`, the client handles it with the same loop. **Resource templates differ from concrete resources**; traversing only `resources/list` can cause the host to miss resources declared through templates.
 
 ### 6.3. Prompts
 
-Prompt được liệt kê qua `prompts/list`:
+Prompts are listed via `prompts/list`:
 
 ```json
 {
@@ -446,7 +446,7 @@ Prompt được liệt kê qua `prompts/list`:
     "prompts": [
       {
         "name": "reply_customer",
-        "description": "Soạn phản hồi cho khách hàng",
+        "description": "Draft a response for the customer",
         "arguments": [
           { "name": "topic", "required": true }
         ]
@@ -457,39 +457,39 @@ Prompt được liệt kê qua `prompts/list`:
 }
 ```
 
-Client phải tiếp tục `prompts/list` với cursor trên để xem còn mẫu nào khác. Sau đó, khi ứng dụng/người dùng chọn một mẫu, host mới gọi `prompts/get` với đối số thích hợp. **`prompts/list` không tự thực thi prompt** và cũng không có nghĩa prompt đã được gửi cho mô hình.
+The client must continue `prompts/list` with the cursor above to see what other templates exist. Afterward, when the application/user selects a template, the host calls `prompts/get` with appropriate arguments. **`prompts/list` does not execute prompts** and does not mean a prompt has been sent to the model.
 
-## 7. Vai trò của Spring AI và MCP Java SDK
+## 7. Roles of Spring AI and the MCP Java SDK
 
-Trong hệ sinh thái Spring AI, thường có ba lớp trách nhiệm:
+In the Spring AI ecosystem, there are typically three layers of responsibility:
 
 ```mermaid
 flowchart LR
     H[Spring AI Host / ChatClient] --> A[Spring AI MCP Client integration]
     A --> J[MCP Java SDK client]
-    J <-->|JSON-RPC qua transport| S[MCP Server]
-    A --> T[Tool callbacks được đăng ký]
-    H --> R[Luồng chọn và đọc resources]
-    H --> P[Luồng chọn và lấy prompts]
+    J <-->|JSON-RPC over transport| S[MCP Server]
+    A --> T[Registered tool callbacks]
+    H --> R[Resource selection and reading flow]
+    H --> P[Prompt selection and retrieval flow]
 ```
 
-**MCP Server** quyết định danh mục, thứ tự thực tế, kích thước mỗi trang, cách phát và xác thực cursor. **MCP Java SDK** thực hiện lời gọi giao thức theo API của phiên bản đang dùng. **Spring AI MCP integration** kết nối SDK vào cấu hình Spring Boot và có thể xuất tool callback cho `ChatClient`. Cuối cùng, **host** chịu trách nhiệm chọn những công cụ/tài nguyên/prompt được phép tham gia tương tác với mô hình.
+**The MCP Server** determines the catalog, actual ordering, page size, and how cursors are issued and validated. **The MCP Java SDK** executes protocol calls according to the API of the version in use. **The Spring AI MCP integration** hooks the SDK into Spring Boot configuration and can export tool callbacks for `ChatClient`. Finally, **the host** is responsible for choosing which tools/resources/prompts are allowed to participate in model interactions.
 
-### 7.1. Không đồng nhất một lời gọi SDK với việc đã duyệt hết danh mục
+### 7.1. Do Not Equate One SDK Call with Full Catalog Traversal
 
-Ở nhiều phiên bản MCP Java SDK, người lập trình có thể bắt đầu bằng các thao tác như `listTools()`, `listResources()` hoặc `listPrompts()`. Tuy nhiên, **không nên mặc định** một lời gọi luôn tự duyệt toàn bộ các trang. Cần xác minh:
+In many MCP Java SDK versions, developers start with operations such as `listTools()`, `listResources()`, or `listPrompts()`. However, **never assume** a single call automatically traverses all pages. Verify:
 
-1. API phiên bản đang sử dụng **trả `nextCursor`** cho caller hay đã tự phân trang bên trong.
-2. Có phương thức/đối tượng request nào để **truyền cursor** vào lần gọi tiếp theo.
-3. Các lớp tích hợp tự động của Spring AI khi tạo `ToolCallbackProvider` có **thu thập đủ mọi trang** hay không.
-4. Đường đi dành cho resources và prompts có xử lý phân trang tương tự tools không.
-5. Khi SDK, starter hoặc server đổi phiên bản, hành vi nào thay đổi cần được kiểm thử lại.
+1. Whether the API version in use **returns `nextCursor`** to the caller or paginates internally.
+2. Which method or request object exists to **pass `cursor`** into the next call.
+3. Whether Spring AI's auto-configuration classes **collect every page** when building `ToolCallbackProvider`.
+4. Whether the paths for resources and prompts handle pagination the same way tools do.
+5. When the SDK, starter, or server changes version, which behaviors changed and need re-testing.
 
-Nếu SDK chỉ đưa ra một trang mà ứng dụng tưởng đó là toàn bộ catalog, `ChatClient` có thể thiếu tool mà không báo lỗi rõ ràng. Cách xác minh trực tiếp nhất là dùng **MCP Server giả lập có tối thiểu hai trang**, sau đó so sánh số lượng và tên công cụ được đăng ký trong Spring AI.
+If the SDK returns only one page while the application assumes it is the full catalog, `ChatClient` may miss tools without raising a clear error. The most direct verification is using a **mock MCP Server with at least two pages**, then comparing the count and names of tools registered in Spring AI.
 
-### 7.2. Tích hợp ChatClient sau khi khám phá
+### 7.2. Integrating `ChatClient` After Discovery
 
-Một ứng dụng có thể dùng `ToolCallbackProvider` do Spring AI MCP client cung cấp để đưa công cụ vào `ChatClient`:
+An application can use the `ToolCallbackProvider` supplied by the Spring AI MCP client to wire tools into `ChatClient`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -505,38 +505,38 @@ class AssistantConfiguration {
             ChatClient.Builder builder,
             ToolCallbackProvider mcpToolCallbacks) {
         return builder
-            .defaultSystem("Chỉ gọi công cụ đã được ứng dụng cho phép.")
+            .defaultSystem("Only invoke tools authorized by the application.")
             .defaultToolCallbacks(mcpToolCallbacks)
             .build();
     }
 }
 ```
 
-Ví dụ trên giả định ứng dụng đã cấu hình MCP client và chọn được đúng bean `mcpToolCallbacks`. Nó minh họa **vị trí sử dụng danh mục tool trong Spring AI**, không chứng minh provider đã tự phân trang. Nếu có nhiều provider, phải xác định provider nào cần dùng; nếu catalog thay đổi, ứng dụng cần cơ chế cập nhật tool callback cho các phiên mới phù hợp với vòng đời của `ChatClient`.
+The example above assumes the application has configured the MCP client and resolved the intended `mcpToolCallbacks` bean. It illustrates **where the tool catalog is consumed in Spring AI**, not proof that the provider auto-paginates. If multiple providers exist, explicitly select which one to use; if the catalog changes, the application needs a mechanism to update tool callbacks for new turns consistent with `ChatClient`'s lifecycle.
 
-Lời gọi `defaultToolCallbacks(...)` cũng **không tự tải resources hoặc prompts**. Host vẫn phải gọi các API đọc/lấy nội dung tương ứng và quyết định cách đưa nội dung đã kiểm tra vào hội thoại.
+Calling `defaultToolCallbacks(...)` also **does not automatically load resources or prompts**. The host must still call the corresponding read/get APIs and decide how to place verified content into the conversation.
 
-### 7.3. Transport không làm thay đổi quy tắc cursor
+### 7.3. Transports Do Not Change Cursor Rules
 
-| Transport | Ứng dụng thường gặp | Ảnh hưởng đến cursor |
+| Transport | Common Use Case | Impact on Cursors |
 |---|---|---|
-| `stdio` | Host khởi chạy MCP Server như tiến trình cục bộ | Cursor vẫn truyền trong `params` của JSON-RPC; tiến trình thoát có thể làm mất trạng thái phiên |
-| Streamable HTTP | MCP Server phục vụ nhiều client qua mạng | Cursor vẫn là giá trị giao thức; cần xét phiên, xác thực, cân bằng tải và vòng đời kết nối |
-| HTTP+SSE kiểu cũ | Tích hợp tương thích ngược khi hai đầu còn hỗ trợ | Ngữ nghĩa danh mục phụ thuộc phiên bản MCP/SDK; cần kiểm thử khả năng phân trang thực tế |
+| `stdio` | Host launches MCP Server as a local process | Cursor is still passed in JSON-RPC `params`; process exit may lose session state |
+| Streamable HTTP | MCP Server serves multiple clients over the network | Cursor remains a protocol value; must consider sessions, auth, load balancing, and connection lifecycle |
+| Legacy HTTP+SSE | Backward-compatible integration when both ends support it | Catalog semantics depend on MCP/SDK version; must test actual pagination support |
 
-Với server có trạng thái chạy sau nhiều instance, hệ thống phải bảo đảm token của trang kế tiếp được xử lý đúng, ví dụ bằng kho phiên dùng chung hoặc cursor tự chứa đã kiểm tra toàn vẹn. Với server qua stdio, khi tiến trình khởi động lại, cursor cũ có thể không còn hiệu lực; host nên có cách khám phá lại từ đầu.
+For a stateful server running behind multiple instances, the system must ensure next-page tokens are handled properly, e.g., via shared session storage or integrity-checked self-contained cursors. For stdio servers, when the process restarts, old cursors may no longer be valid; the host should know how to re-discover from the beginning.
 
-## 8. Tương thích phiên bản: ba thứ phải kiểm tra riêng
+## 8. Version Compatibility: Three Things to Check Separately
 
-**Phiên bản giao thức MCP**, **phiên bản MCP Java SDK** và **phiên bản Spring AI/starter** là ba yếu tố liên quan nhưng khác nhau:
+**MCP protocol version**, **MCP Java SDK version**, and **Spring AI/starter version** are three related but distinct factors:
 
-| Thành phần | Ảnh hưởng trực tiếp | Câu hỏi cần xác minh |
+| Component | Direct Impact | Question to Verify |
 |---|---|---|
-| MCP protocol version | Phương thức, schema, capability và hành vi giao thức mà hai đầu thống nhất | Hai bên đã thương lượng một phiên bản cùng hỗ trợ chưa? |
-| MCP Java SDK version | Các class, phương thức client/server, chuyển đổi thông điệp và xử lý phân trang | Có thể đọc `nextCursor` và gửi `params.cursor` không? |
-| Spring AI/starter version | Autoconfiguration, bean, tool callback integration, cấu hình transport | Có gom đủ catalog và chuyển tool vào `ChatClient` như mong đợi không? |
+| MCP protocol version | Methods, schemas, capabilities, and protocol behavior agreed upon by both ends | Have both sides negotiated a mutually supported version? |
+| MCP Java SDK version | Classes, client/server methods, message marshalling, and pagination handling | Can it read `nextCursor` and send `params.cursor`? |
+| Spring AI/starter version | Autoconfiguration, beans, tool callback integration, transport config | Does it collect the full catalog and pass tools into `ChatClient` as expected? |
 
-Trước khi liệt kê, hai bên khởi tạo kết nối qua `initialize`, trao đổi `protocolVersion` và thông tin về khả năng. Ví dụ thông điệp khởi tạo **minh họa** (giá trị phiên bản phải thay theo phiên bản thực tế được hỗ trợ):
+Before listing, both sides initialize the connection via `initialize`, exchanging `protocolVersion` and capability info. **Illustrative** initialization message example (replace the version value with one actually supported):
 
 ```json
 {
@@ -551,7 +551,7 @@ Trước khi liệt kê, hai bên khởi tạo kết nối qua `initialize`, tra
 }
 ```
 
-Ví dụ phản hồi server:
+Example server response:
 
 ```json
 {
@@ -569,48 +569,48 @@ Ví dụ phản hồi server:
 }
 ```
 
-Client tiếp tục bước hoàn tất khởi tạo theo giao thức khi hai bên chấp nhận phiên bản. **Không được mặc định** một SDK mới sẽ hoạt động với mọi server cũ hoặc một server có `tools` capability sẽ tự xử lý cursor theo cùng cách trong mọi phiên bản.
+The client completes initialization per the protocol once both sides accept the version. **Never assume** a new SDK will work with every legacy server or that a server with the `tools` capability handles cursors identically across every version.
 
-**Hành vi tương thích cần thử cụ thể:**
+**Compatibility behaviors to test explicitly:**
 
-1. Server trả toàn bộ danh mục trong một trang và **không có `nextCursor`** → client phải kết thúc bình thường.
-2. Server trả `nextCursor` → client phải có cách yêu cầu trang tiếp theo; nếu SDK không hỗ trợ, báo giới hạn tương thích thay vì âm thầm dùng danh mục thiếu.
-3. Server công bố `tools` nhưng không công bố `resources`/`prompts` → không gọi bừa các phương thức chưa hỗ trợ.
-4. Client và server không thống nhất được `protocolVersion` → xử lý lỗi khởi tạo theo giao thức, không tiếp tục gọi list bằng giả định cũ.
-5. Server gửi trường mở rộng hoặc khác biệt schema → dùng chính sách parse và khả năng tương thích của phiên bản đang dùng, không âm thầm bỏ qua trường quan trọng như `nextCursor`.
+1. Server returns the entire catalog in one page with **no `nextCursor`** → client must finish normally.
+2. Server returns `nextCursor` → client must have a way to request the next page; if the SDK lacks support, report a compatibility limitation rather than silently using an incomplete catalog.
+3. Server advertises `tools` but not `resources`/`prompts` → do not blindly call unsupported methods.
+4. Client and server fail to agree on `protocolVersion` → handle the initialization error per protocol; do not continue calling list methods under stale assumptions.
+5. Server sends extension fields or schema differences → apply the parsing policy and compatibility rules of your active version, never silently dropping critical fields like `nextCursor`.
 
-### Quản lý phiên bản trong dự án Spring AI
+### Managing Versions in a Spring AI Project
 
-Đối với Maven hoặc Gradle, sử dụng bộ dependency được quản lý và tương thích theo phiên bản Spring AI đã chọn; tránh ghép tùy tiện SDK và starter lệch thế hệ. Trong quá trình nâng cấp, lưu lại các thông tin: phiên bản Spring AI, SDK, server, phiên bản MCP thương lượng được và kết quả kiểm thử catalog hai trang. Đây là dữ liệu hữu ích hơn việc chỉ kiểm tra “kết nối thành công”.
+For Maven or Gradle, use the managed, compatible dependency set aligned with your chosen Spring AI version; avoid arbitrarily mixing SDKs and starters from mismatched generations. During upgrades, record: Spring AI version, SDK version, server version, negotiated MCP version, and two-page catalog test results. This provides far better evidence than merely checking "connected successfully".
 
-Không có một bảng tương thích duy nhất áp dụng cho mọi bản Spring AI và mọi MCP Server; việc chọn phiên bản phải dựa trên tài liệu phát hành và kiểm thử đúng tổ hợp đang chạy.
+No single compatibility table applies universally to every Spring AI release and every MCP Server; version selection must rely on release documentation and tests against the exact combination you run.
 
-## 9. Danh mục biến động, hết hạn cursor và cache
+## 9. Mutating Catalogs, Cursor Expiration, and Caching
 
-Trong lúc client đang duyệt trang, server có thể thêm/xóa tool, thay đổi quyền truy cập hoặc triển khai phiên bản mới. Vì vậy, cursor hợp lệ ở trang đầu **không tự bảo đảm** kết quả nhất quán mãi mãi.
+While the client is traversing pages, the server may add/remove tools, change permissions, or deploy a new release. Therefore, a valid cursor on the first page **does not guarantee** consistent results forever.
 
-### 9.1. Hai chiến lược nhất quán phía server
+### 9.1. Two Server-Side Consistency Strategies
 
-- **Snapshot ổn định:** server gắn cursor với ảnh chụp danh mục trong một khoảng thời gian. Mọi trang của lượt liệt kê dùng cùng một snapshot, giảm nguy cơ bỏ sót hoặc lặp do thay đổi dữ liệu. Cần quản lý TTL và tài nguyên cho snapshot.
-- **Danh mục đang hoạt động:** server phân trang trên tập dữ liệu thay đổi liên tục. Có thể tiết kiệm trạng thái, nhưng client phải chuẩn bị xử lý trùng/mất phần tử khi thứ tự hoặc dữ liệu thay đổi.
+- **Stable snapshot:** the server binds the cursor to a point-in-time snapshot of the catalog for a bounded window. Every page in that listing pass reads from the same snapshot, reducing the risk of missing or duplicate items due to mutations. Snapshot TTL and resources must be managed.
+- **Live catalog:** the server paginates over a continuously changing dataset. This can save server state, but clients must be prepared to handle duplicates or missing items when order or data mutates.
 
-MCP không cho phép client tự suy ra chắc chắn server dùng chiến lược nào chỉ từ tên cursor. Nếu tính nhất quán quan trọng, server nên có chính sách rõ ràng và kiểm thử cho việc thay đổi danh mục giữa các trang.
+MCP does not allow a client to reliably deduce which strategy the server uses from the cursor string alone. When consistency matters, the server should have a clear policy and tests for mid-pagination catalog changes.
 
-### 9.2. Khi cursor hết hạn hoặc không hợp lệ
+### 9.2. When a Cursor Expires or Becomes Invalid
 
-Giả sử sau khi có trang 1, `tools/list` trang 2 trả lỗi vì cursor hết hạn:
+Suppose after page 1, page 2 of `tools/list` fails because the cursor expired:
 
-1. **Không** tự chế cursor mới bằng cách tăng số trang hoặc chỉnh chuỗi.
-2. Đánh dấu lượt liệt kê đang dở là **chưa hoàn chỉnh**.
-3. Nếu có thể, bắt đầu **lại từ trang đầu** và bỏ tập kết quả dở của lần cũ; giới hạn số lần làm mới để tránh retry vô hạn.
-4. Nếu lỗi đến từ thiếu quyền hoặc phiên xác thực không hợp lệ, xử lý xác thực trước khi làm mới danh mục.
-5. Nếu vẫn thất bại, trả lỗi có ý nghĩa cho host và tránh khai báo rằng toàn bộ catalog đã sẵn sàng.
+1. **Do not** fabricate a new cursor by incrementing page numbers or editing strings.
+2. Mark the in-progress listing pass as **incomplete**.
+3. If possible, restart **from page 1** and discard the partial results from the failed pass; bound the refresh count to prevent infinite retries.
+4. If the error stems from missing permissions or an invalid auth session, resolve authentication before refreshing the catalog.
+5. If it still fails, return a meaningful error to the host and avoid claiming the full catalog is ready.
 
-Lỗi không kết nối được hoặc timeout ở một phương thức list **chỉ đọc** thường cho phép thử lại cùng request có giới hạn. Tuy nhiên, nếu catalog thay đổi giữa lần thử, kết quả có thể không trùng tuyệt đối; khi phát hiện mâu thuẫn, cách an toàn hơn là khởi động lượt khám phá mới.
+Connection failures or timeouts on a **read-only** list method usually permit bounded retries of the same request. However, if the catalog mutated between attempts, results may not align cleanly; when inconsistencies are detected, starting a fresh discovery pass is safer.
 
-### 9.3. Khi server thông báo danh mục thay đổi
+### 9.3. When the Server Notifies of Catalog Changes
 
-Một số server công bố `listChanged` và có thể phát các notification tương ứng:
+Some servers advertise `listChanged` and can emit the corresponding notifications:
 
 ```text
 notifications/tools/list_changed
@@ -618,106 +618,106 @@ notifications/resources/list_changed
 notifications/prompts/list_changed
 ```
 
-Notification là tín hiệu để client **làm mới danh mục liên quan** nếu server và SDK thực sự hỗ trợ; nó không mang mặc nhiên toàn bộ định nghĩa công cụ mới. Đối với resource templates, client cũng phải xem xét cập nhật danh mục `resources/templates/list` khi nội dung thuộc nhóm resources thay đổi.
+A notification is a signal for the client to **refresh the relevant catalog** if both server and SDK actually support it; it does not carry the full new tool definitions by default. For resource templates, the client must also consider updating `resources/templates/list` when resources-group contents change.
 
-Một chiến lược cache khả thi:
+A practical caching strategy:
 
-- Khóa cache theo **server/endpoint + danh mục + ngữ cảnh phiên và quyền + phiên bản hoặc thế hệ cấu hình phù hợp**.
-- Chỉ đánh dấu cache **hoàn chỉnh** sau khi đã đến phản hồi không có `nextCursor`.
-- Vô hiệu hóa cache khi nhận thông báo thay đổi, thay đổi quyền hoặc kết nối tới phiên server mới.
-- Dùng TTL/lần làm mới theo chính sách ứng dụng nếu không có notification đáng tin cậy.
-- Nếu danh mục thay đổi ngay trong lúc duyệt, có thể hủy lượt cũ và chạy lại; đặt giới hạn để tránh vòng lặp thay đổi liên tục.
+- Key cache entries by **server/endpoint + catalog + session/permission context + relevant version or config generation**.
+- Only mark a cache entry **complete** after reaching a response with no `nextCursor`.
+- Invalidate the cache upon receiving a change notification, permission change, or connecting to a new server session.
+- Use a TTL/refresh policy per application requirements when reliable notifications are unavailable.
+- If the catalog mutates mid-traversal, abort the stale pass and restart; cap retries to prevent endless churn loops.
 
-Không dùng cursor như khóa cache độc lập giữa các phiên. Cache giúp giảm chi phí khám phá nhưng không thay cho kiểm tra quyền khi **thực thi tool** hoặc **đọc resource**.
+Do not use the cursor itself as a standalone cache key across sessions. Caching reduces discovery overhead but never replaces permission checks during **tool execution** or **resource reads**.
 
-## 10. An toàn và kiểm soát quyền truy cập khi liệt kê
+## 10. Security and Access Control During Listing
 
-Danh mục MCP là metadata, nhưng có thể tiết lộ tên công cụ nhạy cảm, URI nội bộ hoặc chức năng mà người dùng không được phép gọi. Vì vậy phân trang cần giữ nguyên ranh giới tin cậy từ đầu đến cuối:
+MCP catalogs are metadata, yet they can expose sensitive tool names, internal URIs, or functions a user is not authorized to invoke. Therefore, pagination must preserve trust boundaries end to end:
 
-| Điểm kiểm soát | Yêu cầu thực tế |
+| Control Point | Practical Requirement |
 |---|---|
-| `initialize` và kết nối | Xác định server, transport, thông tin xác thực và phiên giao thức hợp lệ |
-| `tools/list`, `resources/list`, `prompts/list` | Nếu danh mục tùy quyền, chỉ công bố item mà principal/tenant được phép khám phá |
-| `params.cursor` | Ràng buộc cursor với phạm vi danh mục và ngữ cảnh quyền, kiểm tra tính hợp lệ/hết hạn; không chấp nhận cursor từ người khác |
-| Tổng hợp catalog | Gắn item với server nguồn; lọc và đối chiếu quyền của host trước khi đưa công cụ cho LLM |
-| `tools/call`, `resources/read`, `prompts/get` | Tiếp tục kiểm tra quyền tại thời điểm thao tác; biết tên item không đồng nghĩa được phép sử dụng |
-| Logging và giám sát | Ghi server, phương thức, số trang, độ trễ, số phần tử và mã lỗi; tránh lộ nguyên văn cursor hoặc thông tin nhạy cảm |
+| `initialize` and connection | Verify server, transport, credentials, and valid protocol version |
+| `tools/list`, `resources/list`, `prompts/list` | If catalogs are permission-scoped, only expose items the principal/tenant is allowed to discover |
+| `params.cursor` | Bind the cursor to the catalog scope and permission context, validate integrity/expiration; reject another user's cursor |
+| Catalog aggregation | Tag items with their source server; filter and apply host policies before passing tools to the LLM |
+| `tools/call`, `resources/read`, `prompts/get` | Re-check permissions at invocation time; knowing an item's name does not grant permission to use it |
+| Logging and monitoring | Log server, method, page count, latency, item count, and error codes; avoid leaking raw cursors or sensitive data |
 
-**Mô tả tool và prompt cũng là dữ liệu từ server.** Nếu server không đáng tin cậy mô tả công cụ có thể chứa chỉ dẫn gây nhiễu, còn resource có thể chứa prompt injection. Host phải chọn nguồn đáng tin, giới hạn dữ liệu đưa vào mô hình và không biến mô tả nhận được thành chỉ dẫn hệ thống vượt quyền.
+**Tool and prompt descriptions are also untrusted data from the server.** From an untrusted server, tool descriptions can carry misleading instructions, and resources can contain prompt injection. The host must select trusted sources, bound data fed to the model, and never elevate received descriptions into privileged system instructions.
 
-Ngoài giới hạn số trang và số item, cần đặt timeout tổng, giới hạn kích thước phản hồi, giới hạn bộ nhớ, giới hạn số server được truy vấn song song. Một server lỗi hoặc cố ý gửi `nextCursor` không kết thúc có thể khiến ứng dụng treo khi khởi động nếu client không có điểm dừng.
+Beyond page and item limits, enforce an overall timeout, response size limits, memory limits, and limits on concurrent server queries. A buggy or malicious server sending an endless `nextCursor` can hang application startup if the client has no stopping guard.
 
-## 11. Những lỗi khó thấy và cách xử lý
+## 11. Subtle Bugs and How to Handle Them
 
-| Tình huống | Triệu chứng | Cách xử lý phù hợp |
+| Scenario | Symptom | Appropriate Handling |
 |---|---|---|
-| Chỉ lấy trang đầu | Một số tool không có trong `ChatClient` | Duyệt đến khi vắng `nextCursor`; kiểm tra bằng catalog nhiều trang |
-| Dùng `items.size()` làm điều kiện dừng | Dừng sớm khi trang ít item/rỗng | Dựa trên sự hiện diện của `nextCursor` |
-| Cursor lặp (`c1 → c2 → c1`) | Vòng lặp vô hạn | Ghi nhận cursor đã dùng, giới hạn trang và báo catalog chưa hoàn chỉnh |
-| Cursor thuộc server hoặc danh mục khác | Lỗi cursor hoặc kết quả không liên quan | Gắn cursor với đúng server, phương thức, phiên và quyền |
-| Cursor hết hạn giữa hai trang | `tools/list`/`resources/list` trả lỗi | Bỏ kết quả dở, làm mới từ đầu có giới hạn |
-| Server thay đổi danh mục khi đang duyệt | Item trùng hoặc biến mất giữa các trang | Snapshot phía server, phát hiện trùng, xử lý notification và refresh |
-| Hai server cùng có `lookup_order` | Tool bị ghi đè hoặc gọi nhầm | Định danh bằng namespace nguồn; quyết định xung đột có chủ đích |
-| API SDK không expose cursor | Danh mục bị cắt cụt dù không có exception | Nâng cấp tương thích hoặc dùng adapter có khả năng gọi list với cursor |
-| Server báo listChanged liên tục | Cache làm mới không dừng | Debounce/throttle hoặc giới hạn lượt refresh; giữ trạng thái chưa hoàn chỉnh khi cần |
-| Response quá lớn/cố ý kéo dài | Tốn RAM, timeout, treo luồng | Max pages, max items, timeout, giới hạn bytes và kiểm soát truy cập |
-| Mất xác thực giữa các trang | Danh mục nửa cũ nửa mới | Làm mới xác thực rồi chạy lại lượt khám phá mới |
+| Fetching only the first page | Some tools missing from `ChatClient` | Loop until `nextCursor` is absent; test with multi-page catalogs |
+| Using `items.size()` as stop condition | Stops early on sparse/empty pages | Rely on the presence of `nextCursor` |
+| Repeating cursor (`c1 → c2 → c1`) | Infinite loop | Track seen cursors, enforce page limits, and report incomplete catalog |
+| Cursor from another server or catalog | Cursor error or unrelated results | Bind cursors to the exact server, method, session, and permission context |
+| Cursor expires between pages | `tools/list`/`resources/list` errors | Discard partial results; bounded refresh from the start |
+| Server mutates catalog mid-traversal | Duplicate or missing items across pages | Server-side snapshots, duplicate detection, notification handling, and refresh |
+| Two servers both have `lookup_order` | Tool overwritten or misrouted | Namespace by source server; resolve collisions intentionally |
+| SDK API does not expose cursor | Catalog silently truncated without exceptions | Upgrade to compatible version or use an adapter capable of passing cursors |
+| Server emits `listChanged` continuously | Cache refreshes nonstop | Debounce/throttle or cap refreshes; hold incomplete state when needed |
+| Oversized response / endless pagination | High RAM, timeouts, thread starvation | Max pages, max items, timeouts, byte limits, and access control |
+| Auth lost between pages | Half-stale, half-fresh catalog | Refresh authentication and run a new discovery pass |
 
-Trong giao diện, nếu kết quả chỉ mới được tải một phần, hãy thể hiện trạng thái **đang tải hoặc chưa đầy đủ**. Với ứng dụng AI, công cụ thiếu do phân trang còn nguy hiểm hơn lỗi hiển thị vì mô hình có thể trả lời sai rằng *“không có công cụ phù hợp”* dù server có công bố.
+In the UI, if results are only partially loaded, show a **loading or incomplete** status. For AI applications, missing tools due to pagination are even more dangerous than UI glitches because the model may falsely answer *"no suitable tool exists"* even when the server exposes one.
 
-## 12. Kế hoạch kiểm thử hợp đồng và tích hợp
+## 12. Contract and Integration Testing Plan
 
-### 12.1. Ma trận kiểm thử tối thiểu
+### 12.1. Minimum Test Matrix
 
-| Mã | Dữ liệu mô phỏng | Kết quả mong đợi |
+| ID | Simulated Data | Expected Outcome |
 |---|---|---|
-| P01 | Trang đầu có toàn bộ item, không `nextCursor` | Gọi list đúng một lần, danh mục hoàn chỉnh |
-| P02 | Hai trang `tools/list`, trang đầu có `nextCursor` | Lấy đủ tất cả tool, không mất tool trang 2 |
-| P03 | Ba trang `resources/list`, một trang rỗng vẫn có `nextCursor` | Tiếp tục đúng cursor, không dừng sớm |
-| P04 | Hai trang `resources/templates/list` | Thu đủ templates, không nhầm với `resources` |
-| P05 | Hai trang `prompts/list` | Thu đủ prompt, biết đối số qua metadata |
-| P06 | Server trả lại cùng `nextCursor` | Dừng với lỗi phát hiện lặp, không lặp vô hạn |
-| P07 | Cursor hết hạn ở trang 2 | Không phát catalog dở như hoàn chỉnh; refresh có giới hạn |
-| P08 | Server đổi danh mục khi client đang duyệt | Phát hiện xung đột hoặc làm mới theo chính sách |
-| P09 | Hai server có tên tool giống nhau | Vẫn phân biệt nguồn và quyền của từng tool |
-| P10 | Thiếu capability `prompts` | Không cố gọi `prompts/list` vô điều kiện |
-| P11 | Phiên bản giao thức/SDK không tương thích | Báo lỗi rõ, không âm thầm bỏ các trang |
-| P12 | Phản hồi rất nhiều trang hoặc cursor không kết thúc | Chạm giới hạn và thất bại có kiểm soát |
+| P01 | First page contains all items, no `nextCursor` | Call list exactly once; catalog complete |
+| P02 | Two pages of `tools/list`, first page has `nextCursor` | Collect all tools without dropping page 2 tools |
+| P03 | Three pages of `resources/list`, one empty page still has `nextCursor` | Continue properly with cursor, do not stop early |
+| P04 | Two pages of `resources/templates/list` | Collect all templates without mixing with `resources` |
+| P05 | Two pages of `prompts/list` | Collect all prompts and retain argument metadata |
+| P06 | Server returns the same `nextCursor` again | Stop with loop-detection error; no infinite loop |
+| P07 | Cursor expires on page 2 | Do not expose partial catalog as complete; bounded refresh |
+| P08 | Server mutates catalog while client traverses | Detect conflict or refresh per policy |
+| P09 | Two servers expose identical tool names | Keep source and permissions distinct per tool |
+| P10 | Missing `prompts` capability | Do not unconditionally call `prompts/list` |
+| P11 | Incompatible protocol/SDK version | Report clear error; do not silently drop pages |
+| P12 | Very high page count or non-terminating cursor | Hit configured limit and fail safely |
 
-### 12.2. Kiểm thử thực tế cho Spring AI `ChatClient`
+### 12.2. Practical Testing for Spring AI `ChatClient`
 
-1. Dựng MCP Server giả lập công bố bốn tool chia thành hai trang; server ghi nhận các request list nhận được nhưng **không log nguyên token cursor** trong môi trường thực.
-2. Khởi tạo Spring AI MCP Client bằng transport dự kiến (stdio hoặc Streamable HTTP) và xác nhận client đã thương lượng phiên bản giao thức.
-3. Quan sát request đầu tiên không có `cursor`, request thứ hai mang đúng `nextCursor` của phản hồi trước và quá trình kết thúc khi không có cursor nữa.
-4. Kiểm tra danh sách `ToolCallback` được truyền vào `ChatClient` có đủ bốn tên công cụ; dùng thử tình huống cần công cụ chỉ xuất hiện ở trang 2.
-5. Lặp lại tương tự cho resources và prompts ở lớp MCP Client; xác nhận host chỉ đọc resource hoặc lấy prompt khi thực sự cần.
-6. Chạy lại với server trả cursor sai, hết hạn, timeout và danh mục thay đổi; xác nhận hệ thống báo thiếu danh mục, giới hạn retry và không tự gán quyền cho công cụ mới.
+1. Spin up a mock MCP Server exposing four tools split across two pages; have the server record received list requests without **logging raw cursor tokens** in production-like logs.
+2. Initialize the Spring AI MCP Client using the target transport (stdio or Streamable HTTP) and confirm the client negotiated the protocol version.
+3. Observe that the first request omits `cursor`, the second request sends the exact `nextCursor` from the previous response, and traversal stops once no cursor remains.
+4. Verify that the `ToolCallback` list passed to `ChatClient` includes all four tool names; test a scenario requiring a tool that appears only on page 2.
+5. Repeat similarly for resources and prompts at the MCP Client layer; verify the host only reads resources or retrieves prompts when genuinely needed.
+6. Re-run with the server returning invalid cursors, expired cursors, timeouts, and changing catalogs; verify the system flags incomplete catalogs, bounds retries, and never auto-grants permissions to new tools.
 
-Trong kiểm thử này, **đếm lời gọi giao thức và so sánh tập item cuối** là bằng chứng mạnh hơn việc chỉ kiểm tra phản hồi HTTP 200 hoặc thấy kết nối MCP thành công. Một phiên có kết nối tốt vẫn có thể trả catalog bị thiếu do client dừng ở trang đầu.
+In this test, **counting protocol calls and comparing the final item set** is stronger evidence than merely checking HTTP 200 or seeing an MCP connection succeed. A healthy connection can still yield a truncated catalog if the client stops at page 1.
 
-## 13. Bài thực hành: hoàn thành khám phá công cụ nhiều trang
+## 13. Hands-On Exercise: Completing Multi-Page Tool Discovery
 
-**Bối cảnh:** ứng dụng chăm sóc khách hàng dùng Spring AI MCP Client kết nối tới `commerce-mcp` và dùng `ChatClient` để trả lời. Server có bốn tool: `lookup_order`, `check_inventory`, `calculate_shipping`, `create_return_request`, chia đều thành hai trang. Server đồng thời công bố chính sách đổi trả qua resources và mẫu trả lời qua prompts.
+**Context:** A customer care application uses Spring AI MCP Client to connect to `commerce-mcp` and `ChatClient` to answer users. The server has four tools: `lookup_order`, `check_inventory`, `calculate_shipping`, `create_return_request`, split evenly across two pages. The server also exposes return policies via resources and reply templates via prompts.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Thiết lập MCP Server (hoặc mock server) trả `tools/list` trang đầu có hai tool và `nextCursor`; trang sau có hai tool còn lại, không có `nextCursor`.
-2. Thêm resource `policy://returns/v1` qua `resources/list` và prompt `reply_customer` qua `prompts/list`; thử thêm trang thứ hai cho mỗi loại.
-3. Viết adapter hoặc cấu hình SDK tương thích để thu thập đủ các trang. Với `McpCatalogPager` ở mục 5, ánh xạ đúng mảng trả về, truyền cursor nguyên vẹn và áp dụng giới hạn trang.
-4. Trước khi đăng ký công cụ cho `ChatClient`, kiểm tra bốn tool đã được khám phá; phân biệt nguồn và quyền của từng tool.
-5. Thử lỗi cursor lặp, lỗi timeout ở trang 2, danh mục bị thay đổi và trường hợp server trả một trang duy nhất.
-6. Ghi lại phiên bản Spring AI, MCP Java SDK, protocol đã thương lượng, transport và kết quả kiểm thử; giải thích điều gì có thể xảy ra nếu nâng cấp riêng SDK nhưng giữ nguyên server cũ.
+1. Set up an MCP Server (or mock server) returning page 1 of `tools/list` with two tools and `nextCursor`; page 2 with the remaining two tools and no `nextCursor`.
+2. Add resource `policy://returns/v1` via `resources/list` and prompt `reply_customer` via `prompts/list`; test adding a second page for each type.
+3. Write an adapter or configure a compatible SDK to collect all pages. With `McpCatalogPager` from Section 5, map returned arrays properly, pass cursors verbatim, and enforce page limits.
+4. Before registering tools with `ChatClient`, verify all four tools were discovered; keep each tool's source and permissions distinct.
+5. Test repeating cursors, page-2 timeouts, catalog mutations, and a single-page server response.
+6. Record the Spring AI version, MCP Java SDK version, negotiated protocol, transport, and test results; explain what can happen if you upgrade only the SDK while keeping an older server.
 
-**Tiêu chí đạt:** ứng dụng không bỏ sót tool trang cuối; danh mục resources/prompts được duyệt đúng cách; mọi vòng lặp cursor có điểm dừng; cache không được coi là hoàn chỉnh khi xảy ra lỗi giữa chừng; `ChatClient` chỉ nhận công cụ đã được host cho phép.
+**Completion criteria:** The application does not miss tools on the last page; resource/prompt catalogs traverse properly; every cursor loop has a stopping bound; caches are never marked complete when an error occurs mid-way; `ChatClient` receives only tools authorized by the host.
 
-## 14. Tóm lược cần ghi nhớ
+## 14. Summary Takeaways
 
-- **`params.cursor`** gửi lại cursor của trang trước; **`result.nextCursor`** báo còn trang tiếp theo.
-- Vắng `nextCursor` là tín hiệu hoàn tất; không suy đoán dựa vào trang rỗng, số item hoặc tên item.
-- Cursor là **opaque token**: chuyển nguyên vẹn trong đúng danh mục, server, phiên và ngữ cảnh quyền.
-- `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list` dùng chung ý tưởng phân trang nhưng trả **các mảng khác nhau**.
-- Spring AI và MCP Java SDK có thể tự động hóa việc khám phá, nhưng ứng dụng vẫn phải **kiểm chứng khả năng duyệt trang của đúng phiên bản đang chạy**.
-- Catalog có thể thay đổi; cần chống cursor lặp, giới hạn truy vấn, kiểm tra trùng, chiến lược refresh và đánh dấu kết quả chưa hoàn chỉnh khi lỗi.
-- Phân trang danh mục là bước khám phá. **Quyền gọi tool, đọc resource và sử dụng prompt** luôn phải được kiểm tra tại bước thao tác thực tế.
+- **`params.cursor`** sends back the previous page's cursor; **`result.nextCursor`** signals another page remains.
+- Absence of `nextCursor` is the completion signal; never infer it from empty pages, item counts, or item names.
+- A cursor is an **opaque token**: pass it verbatim within the exact catalog, server, session, and permission context.
+- `tools/list`, `resources/list`, `resources/templates/list`, and `prompts/list` share the same pagination pattern but return **different array fields**.
+- Spring AI and the MCP Java SDK can automate discovery, yet applications must still **verify pagination support in the exact version they run**.
+- Catalogs can mutate; guard against cursor loops, enforce query bounds, check for duplicates, define refresh strategies, and flag incomplete results on error.
+- Catalog pagination is a discovery step. **Permissions to call tools, read resources, and use prompts** must always be enforced at actual invocation time.
 
-**Câu hỏi tự kiểm tra:** Một MCP Server trả `tools: []` cùng `nextCursor: "c-next"`. Client có được kết luận hết công cụ không? **Không.** Client vẫn phải gọi `tools/list` với `cursor: "c-next"` và chỉ coi danh mục hoàn tất khi phản hồi không còn `nextCursor`, hoặc báo lỗi rõ nếu vòng lặp, giới hạn hay kết nối có vấn đề.
+**Self-check question:** An MCP Server returns `tools: []` together with `nextCursor: "c-next"`. Can the client conclude there are no more tools? **No.** The client must still call `tools/list` with `cursor: "c-next"` and consider the catalog complete only when a response lacks `nextCursor`, or report a clear error if loops, limits, or connection issues arise.

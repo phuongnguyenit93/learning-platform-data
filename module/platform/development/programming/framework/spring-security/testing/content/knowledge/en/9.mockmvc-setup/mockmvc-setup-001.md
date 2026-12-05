@@ -1,22 +1,22 @@
-# MockMvc và giới hạn của việc không chạy máy chủ HTTP thật
+# MockMvc and the Limitations of Not Running a Real HTTP Server
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong mô-đun **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và các cơ chế bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào nhánh **Servlet/Spring MVC**: hiểu `MockMvc` đi qua những thành phần nào, thiết lập bộ lọc Spring Security đúng cách và xác định khi nào phải kiểm thử qua một máy chủ HTTP thật. `WebTestClient` dành cho ứng dụng Reactive hoặc cho các phép thử HTTP tương ứng sẽ được nhắc đến để phân biệt phạm vi.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection mechanisms using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on the **Servlet/Spring MVC** branch: understanding which components `MockMvc` passes through, setting up the Spring Security filter chain properly, and determining when testing against a real HTTP server is required. `WebTestClient` for Reactive applications or corresponding HTTP tests will be mentioned to distinguish scope.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `MockMvc` kiểm thử được `DispatcherServlet` và chuỗi lọc bảo mật mà không cần mở cổng HTTP.
-2. Thiết lập `MockMvc` để Spring Security thực sự tham gia xử lý yêu cầu.
-3. Viết ca kiểm thử khách ẩn danh, người dùng có/không có quyền và yêu cầu thiếu CSRF token.
-4. Phân biệt **giả lập danh tính** với **kiểm chứng quy trình đăng nhập hoặc xác thực token thật**.
-5. Chọn đúng mức kiểm thử khi cần xác minh TLS, servlet container, reverse proxy, cookie và đường truyền mạng.
+1. Explain why `MockMvc` can test `DispatcherServlet` and the security filter chain without opening an HTTP port.
+2. Set up `MockMvc` so that Spring Security actually participates in request processing.
+3. Write test cases for anonymous users, authorized/unauthorized users, and requests missing a CSRF token.
+4. Distinguish between **mocking an identity** and **verifying a real login flow or token validation**.
+5. Choose the right testing level when you need to verify TLS, servlet containers, reverse proxies, cookies, and network transport.
 
-## 1. MockMvc thực sự chạy những gì?
+## 1. What Does MockMvc Actually Run?
 
-`MockMvc` là công cụ kiểm thử Spring MVC ở **trong cùng tiến trình JVM**. Lệnh `mockMvc.perform(...)` tạo các đối tượng `MockHttpServletRequest` và `MockHttpServletResponse`, cho yêu cầu đi qua các thành phần MVC trong ứng dụng thử nghiệm và cung cấp kết quả để đối chiếu. Nó **không khởi động máy chủ đang lắng nghe trên một cổng TCP** và **không truyền request qua mạng**.
+`MockMvc` is an **in-process JVM** testing tool for Spring MVC. Calling `mockMvc.perform(...)` creates `MockHttpServletRequest` and `MockHttpServletResponse` objects, passes the request through the MVC components in the test application, and provides the result for assertions. It **does not start a server listening on a TCP port** and **does not send requests over the network**.
 
-Với cấu hình đầy đủ, hành trình điển hình là:
+With a complete setup, the typical journey is:
 
 ~~~mermaid
 flowchart LR
@@ -28,26 +28,26 @@ flowchart LR
     F --> G["andExpect(...)"]
 ~~~
 
-Đây là mô hình của một lần xử lý yêu cầu trong bộ kiểm thử, không phải một sơ đồ triển khai HTTP ngoài đời. `MockMvc` có thể thực thi logic ánh xạ endpoint, binding, validation, xử lý ngoại lệ, serialization, `HandlerInterceptor` và các `Filter` **đã được đăng ký với bản dựng MockMvc**. Đặc biệt, nếu có `springSecurityFilterChain`, các luật trong `SecurityFilterChain` có thể chặn yêu cầu *trước khi* controller được gọi.
+This is a model of a single request execution in the test suite, not a real-world HTTP deployment diagram. `MockMvc` can execute endpoint mapping logic, binding, validation, exception handling, serialization, `HandlerInterceptor`s, and `Filter`s **that have been registered with the MockMvc build**. In particular, if `springSecurityFilterChain` is present, rules in `SecurityFilterChain` can block a request *before* the controller is invoked.
 
-Trên máy chủ thật, phía trước chuỗi lọc còn các bước khác:
+On a real server, there are additional steps ahead of the filter chain:
 
 ~~~text
 HTTP client
-  -> DNS / kết nối TCP / TLS / HTTP framing
-  -> máy chủ hoặc servlet container (Tomcat, Jetty, ...)
+  -> DNS / TCP connection / TLS / HTTP framing
+  -> server or servlet container (Tomcat, Jetty, ...)
   -> servlet filters, Spring Security
   -> DispatcherServlet -> controller
-  -> phản hồi qua kết nối mạng
+  -> response over network connection
 ~~~
 
-`MockMvc` bỏ qua phần mạng và hạ tầng máy chủ ở đầu/cuối luồng nhưng vẫn kiểm tra được nhiều quy tắc bảo mật thuộc tầng ứng dụng. Vì thế, phát biểu “MockMvc không kiểm thử được Spring Security vì không có máy chủ HTTP” là **sai**; điều cần kiểm tra là **chuỗi lọc bảo mật có thực sự được nối vào MockMvc hay chưa**.
+`MockMvc` bypasses the networking and server infrastructure at the start and end of the flow while still testing many application-layer security rules. Therefore, the claim that "MockMvc cannot test Spring Security because there is no HTTP server" is **false**; what needs to be verified is **whether the security filter chain is actually wired into MockMvc**.
 
-## 2. Thiết lập MockMvc có Spring Security
+## 2. Setting Up MockMvc with Spring Security
 
-### 2.1. Với Spring Boot
+### 2.1. With Spring Boot
 
-Trong ứng dụng Servlet dùng Spring Boot, cách phổ biến là tải application context và yêu cầu Boot cấu hình `MockMvc`:
+In a Servlet application using Spring Boot, the common approach is to load the application context and let Boot configure `MockMvc`:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -58,11 +58,11 @@ class SecurityMvcTest {
 }
 ~~~
 
-`WebEnvironment.MOCK` dựng một môi trường web giả lập; không có server socket được mở. `@AutoConfigureMockMvc` đăng ký `MockMvc` và mặc định đưa các bộ lọc từ context vào pipeline, bao gồm Spring Security nếu ứng dụng cấu hình bảo mật phù hợp. Giữ mặc định này khi kiểm thử bảo mật; `@AutoConfigureMockMvc(addFilters = false)` sẽ bỏ qua filters và có thể làm kết quả kiểm thử phân quyền sai lệch.
+`WebEnvironment.MOCK` sets up a mock web environment; no server socket is opened. `@AutoConfigureMockMvc` registers `MockMvc` and by default includes filters from the context in the pipeline, including Spring Security if the application configures security appropriately. Keep this default when testing security; `@AutoConfigureMockMvc(addFilters = false)` skips filters and can produce misleading authorization test results.
 
-Nếu chỉ muốn tải phần MVC, có thể cân nhắc `@WebMvcTest`. Đây là *slice test*: chỉ một phần bean được tải, nên cần bảo đảm cấu hình `SecurityFilterChain` liên quan có mặt trong context và những phụ thuộc của controller được cung cấp trong test. Không nên suy ra từ một ca `@WebMvcTest` thành công rằng toàn bộ cấu hình bảo mật production đã được kiểm thử.
+If you only want to load the MVC layer, you can consider `@WebMvcTest`. This is a *slice test*: only a subset of beans is loaded, so you must ensure the relevant `SecurityFilterChain` configuration is present in the context and that controller dependencies are provided in the test. You should not infer from a passing `@WebMvcTest` case that the entire production security configuration has been tested.
 
-Phụ thuộc kiểm thử thường dùng với Spring Boot và Gradle:
+Commonly used test dependencies with Spring Boot and Gradle:
 
 ~~~kotlin
 dependencies {
@@ -71,11 +71,11 @@ dependencies {
 }
 ~~~
 
-Ứng dụng còn cần các starter runtime phù hợp, ví dụ `spring-boot-starter-web` và `spring-boot-starter-security`. Với Maven, thêm `spring-security-test` ở phạm vi `test` cùng Spring Boot Starter Test.
+The application also needs the appropriate runtime starters, such as `spring-boot-starter-web` and `spring-boot-starter-security`. With Maven, add `spring-security-test` in the `test` scope alongside Spring Boot Starter Test.
 
-### 2.2. Tự dựng MockMvc với WebApplicationContext
+### 2.2. Manually Building MockMvc with WebApplicationContext
 
-Nếu tự tạo `MockMvc` bằng builder, hãy gắn tích hợp Spring Security:
+If you create `MockMvc` manually using a builder, attach the Spring Security integration:
 
 ~~~java
 @Autowired
@@ -87,19 +87,19 @@ MockMvc mockMvc = MockMvcBuilders
     .build();
 ~~~
 
-`springSecurity()` là bộ cấu hình từ `SecurityMockMvcConfigurers`; nó kết nối `springSecurityFilterChain` với `MockMvc` và hỗ trợ tích hợp `SecurityContext` trong kiểm thử. Cần import tĩnh:
+`springSecurity()` is a configurer from `SecurityMockMvcConfigurers`; it connects `springSecurityFilterChain` to `MockMvc` and enables `SecurityContext` integration in tests. A static import is required:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 ~~~
 
-`MockMvcBuilders.standaloneSetup(controller)` hữu ích khi chỉ cần thử một controller, nhưng không tự mang vào toàn bộ cấu hình bảo mật của ứng dụng. Nếu dùng nó để khẳng định một route “an toàn”, kết quả có thể là **dương tính giả** vì request chưa đi qua `SecurityFilterChain`. Với ca kiểm thử quy tắc bảo mật, ưu tiên `webAppContextSetup(...).apply(springSecurity())` hoặc cấu hình Boot có filters.
+`MockMvcBuilders.standaloneSetup(controller)` is useful when you only need to test a single controller, but it does not automatically bring in the application's full security configuration. Using it to assert that a route is "secure" can yield a **false positive** because the request never passes through `SecurityFilterChain`. For tests covering security rules, prefer `webAppContextSetup(...).apply(springSecurity())` or a Boot configuration with filters enabled.
 
-## 3. Ví dụ hoàn chỉnh: quyền truy cập và CSRF
+## 3. Complete Example: Access Control and CSRF
 
-Giả sử ứng dụng có API đọc công khai, API đọc hồ sơ yêu cầu đăng nhập và API tạo đơn hàng yêu cầu quyền `EDITOR`. Ví dụ cố ý giữ **CSRF bật** (mặc định trong Spring Security), nên một request `POST` phải có CSRF token hợp lệ ngay cả khi người dùng đã được giả lập đăng nhập.
+Suppose an application has a public read API, a profile read API requiring login, and an order creation API requiring the `EDITOR` role. The example intentionally keeps **CSRF enabled** (the default in Spring Security), so a `POST` request must include a valid CSRF token even when the user is already mocked as logged in.
 
-Trong một dự án Spring Boot Servlet, tệp `src/main/java/demo/DemoApplication.java`:
+In a Spring Boot Servlet project, the file `src/main/java/demo/DemoApplication.java`:
 
 ~~~java
 package demo;
@@ -155,7 +155,7 @@ class DemoController {
 }
 ~~~
 
-Tệp `src/test/java/demo/DemoSecurityTest.java`:
+The file `src/test/java/demo/DemoSecurityTest.java`:
 
 ~~~java
 package demo;
@@ -213,29 +213,29 @@ class DemoSecurityTest {
 }
 ~~~
 
-Những điểm cần quan sát:
+Points to observe:
 
-- `permitAll()` cho phép `GET /api/public` khi không có danh tính.
-- `anyRequest().authenticated()` yêu cầu xác thực đối với `GET /api/profile`. Vì cấu hình ví dụ bật HTTP Basic, người dùng ẩn danh nhận **401 Unauthorized**.
-- `hasRole("EDITOR")` kiểm tra authority `ROLE_EDITOR`. `@WithMockUser(roles = "EDITOR")` tạo authority này; `VIEWER` không đủ quyền nên nhận **403 Forbidden**.
-- `with(csrf())` cung cấp CSRF token hợp lệ cho mock request. Một người có quyền `EDITOR` nhưng thiếu CSRF token vẫn bị chặn **403** trước khi logic controller chạy.
-- Mỗi `andExpect(...)` kiểm tra **kết quả bảo mật quan sát được ở tầng HTTP**, không đơn thuần gọi trực tiếp phương thức controller.
+- `permitAll()` allows `GET /api/public` without an identity.
+- `anyRequest().authenticated()` requires authentication for `GET /api/profile`. Because the example configuration enables HTTP Basic, an anonymous user receives **401 Unauthorized**.
+- `hasRole("EDITOR")` checks for the `ROLE_EDITOR` authority. `@WithMockUser(roles = "EDITOR")` creates this authority; `VIEWER` lacks sufficient permissions and receives **403 Forbidden**.
+- `with(csrf())` supplies a valid CSRF token for the mock request. A user with the `EDITOR` role but missing a CSRF token is still blocked with **403** before controller logic runs.
+- Each `andExpect(...)` verifies the **observable security outcome at the HTTP layer**, rather than simply calling the controller method directly.
 
-> **Lưu ý về mã trạng thái:** 401, 403 hay 302 phụ thuộc cơ chế đăng nhập, `AuthenticationEntryPoint`, `AccessDeniedHandler` và vị trí request bị chặn. Trong ứng dụng bật form login, một request chưa xác thực có thể nhận **302 redirect** đến trang đăng nhập thay vì 401. Ví dụ trên bật HTTP Basic để kỳ vọng 401 rõ ràng.
+> **Note on status codes:** Whether 401, 403, or 302 is returned depends on the login mechanism, `AuthenticationEntryPoint`, `AccessDeniedHandler`, and where the request is intercepted. In an application with form login enabled, an unauthenticated request may receive a **302 redirect** to the login page instead of 401. The example above enables HTTP Basic so that 401 is clearly expected.
 
-## 4. Giả lập người dùng không đồng nghĩa với kiểm thử xác thực thật
+## 4. Mocking a User Is Not the Same as Testing Real Authentication
 
-`spring-security-test` cung cấp nhiều cách thiết lập trạng thái bảo mật cho một request. Mỗi cách trả lời một câu hỏi khác nhau:
+`spring-security-test` provides multiple ways to set up security state for a request. Each approach answers a different question:
 
-| Cách dùng | Điều được kiểm chứng tốt | Điều **chưa** được kiểm chứng |
+| Usage | What is well verified | What is **not** verified |
 | --- | --- | --- |
-| `@WithMockUser(username = "alice", roles = "EDITOR")` | Phân quyền, xử lý request với một `SecurityContext` đã có người dùng | Password encoder, lookup người dùng, quy trình login |
-| `with(user("alice").roles("EDITOR"))` | Phân quyền theo người dùng riêng cho từng request | Xác thực username/password thật |
-| `with(httpBasic("alice", "secret"))` | Đường đi HTTP Basic qua filter và cơ chế xác thực **được cấu hình trong test** | TLS hoặc vận chuyển HTTP thật |
-| `with(jwt())` | Quy tắc resource server dựa trên claims/authorities của JWT giả lập | Xác minh chữ ký, issuer, audience, expiry của bearer token thật |
-| `with(oauth2Login())` / `with(oidcLogin())` | Quyền truy cập sau khi đã có OAuth2/OIDC principal | Redirect/callback với nhà cung cấp danh tính, trao đổi authorization code |
+| `@WithMockUser(username = "alice", roles = "EDITOR")` | Authorization, request handling with an already-populated `SecurityContext` user | Password encoder, user lookup, login flow |
+| `with(user("alice").roles("EDITOR"))` | Per-request user-specific authorization | Real username/password authentication |
+| `with(httpBasic("alice", "secret"))` | HTTP Basic path through the filter and the authentication mechanism **configured in the test** | TLS or real HTTP transport |
+| `with(jwt())` | Resource server rules based on mocked JWT claims/authorities | Verification of signature, issuer, audience, and expiry of a real bearer token |
+| `with(oauth2Login())` / `with(oidcLogin())` | Access permissions once an OAuth2/OIDC principal is present | Redirect/callback with the identity provider, authorization code exchange |
 
-Ví dụ đặt danh tính trên từng request (đã cấu hình `MockMvc` có Security):
+Example of setting an identity per request (with `MockMvc` configured with Security):
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -245,11 +245,11 @@ mockMvc.perform(get("/api/profile")
     .andExpect(status().isOk());
 ~~~
 
-Với ứng dụng **OAuth2 Resource Server** đã bật JWT, có thể dựng một principal mang scope tùy ý để kiểm tra luật phân quyền:
+For an **OAuth2 Resource Server** application with JWT enabled, you can construct a principal carrying arbitrary scopes to test authorization rules:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
-import static org.springframework.security.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 mockMvc.perform(get("/api/reports")
@@ -258,42 +258,42 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ~~~
 
-Đoạn JWT trên **chỉ là ví dụ cho một route `/api/reports` và cấu hình resource server tương ứng**, không thuộc `DemoApplication` của mục 3; cần thêm import `org.springframework.security.core.authority.SimpleGrantedAuthority`. Với `jwt()`, Spring Security Test gắn một `JwtAuthenticationToken` giả lập; request không chứng minh được một JWT được ký đúng hoặc bộ giải mã (`JwtDecoder`) chấp nhận token.
+The JWT snippet above **is only an example for a `/api/reports` route and its corresponding resource server configuration**, and does not belong to `DemoApplication` in section 3; you need to add the import `org.springframework.security.core.authority.SimpleGrantedAuthority`. With `jwt()`, Spring Security Test attaches a mock `JwtAuthenticationToken`; the request does not prove that a properly signed JWT or the configured decoder (`JwtDecoder`) accepts the token.
 
-Ngược lại, vẫn có thể dùng **MockMvc** để kiểm tra validation token thật **ở tầng ứng dụng**: gửi header `Authorization: Bearer <token>`, để chuỗi filter thật gọi `JwtDecoder` đã cấu hình và assert kết quả. Điểm giới hạn ở đây nằm ở **cách giả lập `jwt()`**, không phải bản thân MockMvc bắt buộc phải bỏ qua JWT validation. Tương tự, `httpBasic(...)` có thể kiểm tra thông tin đăng nhập thực tế qua `AuthenticationProvider` nếu provider và kho người dùng thật/kiểm thử được cấu hình trong context.
+Conversely, you can still use **MockMvc** to test real token validation **at the application layer**: send an `Authorization: Bearer <token>` header, let the real filter chain invoke the configured `JwtDecoder`, and assert the result. The limitation here lies in **the `jwt()` mock helper**, not that MockMvc itself is forced to skip JWT validation. Similarly, `httpBasic(...)` can test actual credentials through `AuthenticationProvider` if a real or test provider and user store are configured in the context.
 
-## 5. Những giới hạn khi không chạy máy chủ HTTP thật
+## 5. Limitations of Not Running a Real HTTP Server
 
-| Vấn đề cần kiểm chứng | MockMvc làm được đến đâu? | Khi nào cần phép thử qua HTTP thật? |
+| Concern to verify | How far can MockMvc go? | When is testing over real HTTP needed? |
 | --- | --- | --- |
-| Security filters, endpoint rules, `@PreAuthorize`, CSRF | Chạy và kiểm tra được khi filter chain và method security được cấu hình đúng | Khi cần thêm bằng chứng về toàn tuyến triển khai |
-| Status, header, cookie theo logic Spring MVC | Kiểm tra response được tạo trong mock Servlet API | Khi quan tâm cách container/proxy/browser nhận và xử lý header, cookie |
-| TLS, HTTP/2, TCP, socket timeout, connection reuse | Không tạo kết nối mạng hoặc thực hiện TLS handshake | Khi yêu cầu phụ thuộc giao thức hoặc cấu hình web server |
-| Servlet container và cấu hình triển khai | Không tái hiện đầy đủ hành vi thực của Tomcat/Jetty hay các tùy chọn connector | Khi lỗi chỉ xuất hiện sau deploy hoặc do container |
-| Reverse proxy, gateway, forwarded headers | Có thể giả lập header đầu vào để kiểm thử logic ứng dụng | Khi phải xác minh proxy thực sự chuẩn hóa/chuyển tiếp header đúng |
-| CORS và CSRF | Có thể thử logic CORS filter, `OPTIONS` preflight giả lập và CSRF trong Spring Security | Khi muốn xác minh luồng browser → proxy → server thực sự |
-| Streaming, SSE, WebSocket, backpressure và tải cao | Không mô phỏng đầy đủ đường truyền, tốc độ mạng hoặc hành vi nhiều kết nối thực | Khi đánh giá streaming, nâng cấp giao thức, hiệu năng/độ ổn định |
-| OAuth2/OIDC với nhà cung cấp ngoài | Có thể thử phân quyền bằng principal giả lập hoặc mock các thành phần tích hợp | Khi cần xác minh redirect URI, cookie, callback và trao đổi token qua các bên |
+| Security filters, endpoint rules, `@PreAuthorize`, CSRF | Can run and verify when the filter chain and method security are properly configured | When additional evidence across the full deployment path is needed |
+| Status, headers, cookies from Spring MVC logic | Checks responses produced in the mock Servlet API | When concerned with how containers/proxies/browsers receive and handle headers and cookies |
+| TLS, HTTP/2, TCP, socket timeout, connection reuse | Does not open network connections or perform TLS handshakes | When requirements depend on protocol or web server configuration |
+| Servlet container and deployment configuration | Does not fully reproduce actual Tomcat/Jetty behavior or connector options | When bugs only appear after deployment or due to the container |
+| Reverse proxy, gateway, forwarded headers | Can simulate incoming headers to test application logic | When you must verify that the proxy actually normalizes/forwards headers correctly |
+| CORS and CSRF | Can test CORS filter logic, simulated `OPTIONS` preflight, and CSRF in Spring Security | When you want to verify the actual browser → proxy → server flow |
+| Streaming, SSE, WebSocket, backpressure, and high load | Does not fully simulate network transport, link speed, or real multi-connection behavior | When evaluating streaming, protocol upgrades, performance, or stability |
+| OAuth2/OIDC with external providers | Can test authorization using a mock principal or mocked integration components | When you need to verify redirect URIs, cookies, callbacks, and cross-party token exchanges |
 
-Hai ranh giới thường bị hiểu sai:
+Two commonly misunderstood boundaries:
 
-**Thứ nhất, không có server không có nghĩa là không có filter.** Nếu cấu hình MockMvc đúng, Spring Security vẫn có thể thực thi xác thực, từ chối truy cập, kiểm tra CSRF, ghi security headers và chuyển request tới controller. Việc filter chạy hay không là đặc tính **của cấu hình test**.
+**First, no server does not mean no filters.** When MockMvc is configured properly, Spring Security can still execute authentication, deny access, check CSRF, write security headers, and forward requests to controllers. Whether filters run is a property **of the test configuration**.
 
-**Thứ hai, một MockMvc test “xanh” không bảo đảm đường truyền thật an toàn.** Ví dụ, một test có thể xác nhận ứng dụng đặt `Secure` cho session cookie nhưng không thể xác minh reverse proxy ngoài production thực sự dùng HTTPS hoặc chuyển tiếp `X-Forwarded-Proto` đúng. Có thể viết thêm bài kiểm tra cấu hình proxy ở môi trường tích hợp.
+**Second, a "green" MockMvc test does not guarantee that real transport is secure.** For example, a test can confirm that the application sets `Secure` on a session cookie, but it cannot verify that the production reverse proxy actually uses HTTPS or forwards `X-Forwarded-Proto` properly. Additional proxy configuration tests can be written in an integration environment.
 
-### Lựa chọn mức kiểm thử
+### Choosing the Testing Level
 
 ~~~mermaid
 flowchart TD
-    A["Cần kiểm chứng điều gì?"] --> B{"Luật MVC / SecurityFilterChain<br/>trong ứng dụng?"}
-    B -->|Có| C["MockMvc + spring-security-test"]
-    B -->|Không| D{"Cần giao tiếp HTTP thật<br/>với container?"}
-    D -->|Có| E["@SpringBootTest(RANDOM_PORT)<br/>+ HTTP client"]
-    D -->|Không| F["Chọn test nhỏ hơn:<br/>unit test / method security test"]
-    C --> G["Bổ sung integration test khi<br/>có rủi ro hạ tầng hoặc cấu hình deploy"]
+    A["What needs to be verified?"] --> B{"MVC rules / SecurityFilterChain<br/>inside the application?"}
+    B -->|Yes| C["MockMvc + spring-security-test"]
+    B -->|No| D{"Need real HTTP communication<br/>with the container?"}
+    D -->|Yes| E["@SpringBootTest(RANDOM_PORT)<br/>+ HTTP client"]
+    D -->|No| F["Choose a smaller test:<br/>unit test / method security test"]
+    C --> G["Add integration tests when<br/>infrastructure or deployment config carries risk"]
 ~~~
 
-Để thật sự mở cổng HTTP, có thể dùng:
+To actually open an HTTP port, you can use:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -311,43 +311,43 @@ class HttpIntegrationTest {
 }
 ~~~
 
-Đoạn ví dụ giả định các import tương ứng của JUnit, Spring Boot, `ResponseEntity`, `HttpStatus` và AssertJ; `TestRestTemplate` thuộc `org.springframework.boot.test.web.client.TestRestTemplate`. Khác với `MockMvc`, client trong ví dụ này gửi request tới server ở cổng ngẫu nhiên do Spring Boot khởi động. Cũng có thể dùng `WebTestClient.bindToServer()`; cần phân biệt với `WebTestClient` gắn vào application context hoặc `MockMvcWebTestClient`, vì các cách gắn context đó cũng **không thực hiện HTTP qua mạng**.
+The example assumes the corresponding imports for JUnit, Spring Boot, `ResponseEntity`, `HttpStatus`, and AssertJ; `TestRestTemplate` belongs to `org.springframework.boot.test.web.client.TestRestTemplate`. Unlike `MockMvc`, the client in this example sends requests to the server on a random port started by Spring Boot. You can also use `WebTestClient.bindToServer()`; distinguish this from `WebTestClient` bound to the application context or `MockMvcWebTestClient`, because those context-bound approaches also **do not perform HTTP over the network**.
 
-Nếu đang kiểm thử ứng dụng **Reactive/WebFlux**, không dùng `MockMvc` để giả lập pipeline WebFlux: hãy sử dụng `WebTestClient` cùng công cụ `spring-security-test` phù hợp cho reactive security. Nguyên tắc phân biệt “được bind vào context” và “được bind vào server” vẫn tương tự.
+If you are testing a **Reactive/WebFlux** application, do not use `MockMvc` to simulate the WebFlux pipeline: use `WebTestClient` with the appropriate `spring-security-test` tools for reactive security. The principle of distinguishing between "bound to context" and "bound to server" remains similar.
 
-## 6. Những lỗi làm kiểm thử bảo mật mất ý nghĩa
+## 6. Mistakes That Render Security Tests Meaningless
 
-**Bỏ filter rồi kết luận endpoint đã được bảo vệ.** Ví dụ `@AutoConfigureMockMvc(addFilters = false)` hay `standaloneSetup(...)` không tích hợp Spring Security có thể trả 200/201 khi user ẩn danh. Kiểm tra việc filters được nạp và viết ít nhất một ca truy cập **bị từ chối** cho cùng endpoint.
+**Disabling filters and concluding an endpoint is protected.** For example, `@AutoConfigureMockMvc(addFilters = false)` or `standaloneSetup(...)` without Spring Security integration can return 200/201 for an anonymous user. Verify that filters are loaded and write at least one **access-denied** test case for the same endpoint.
 
-**Nhầm 401 với 403.** 401 thường biểu thị chưa xác thực và cần cơ chế đăng nhập; 403 thường biểu thị đã xác thực nhưng không đủ quyền, hoặc bị chặn bởi CSRF. Tuy vậy, thứ tự filter và entry point quyết định kết quả cụ thể; không gán cứng một status cho mọi kiểu login.
+**Confusing 401 with 403.** 401 typically indicates unauthenticated access requiring a login mechanism; 403 typically indicates authenticated access lacking sufficient permissions, or a request blocked by CSRF. However, filter order and the entry point determine the exact outcome; do not hardcode one status for every login type.
 
-**Quên CSRF rồi đổ lỗi cho phân quyền.** Một `POST` với `@WithMockUser(roles = "EDITOR")` vẫn có thể nhận 403 nếu thiếu CSRF token. Thêm `with(csrf())` để cô lập quy tắc phân quyền; làm riêng một ca thiếu/CSRF token không hợp lệ để kiểm tra cơ chế bảo vệ.
+**Forgetting CSRF and blaming authorization.** A `POST` with `@WithMockUser(roles = "EDITOR")` can still receive 403 if the CSRF token is missing. Add `with(csrf())` to isolate the authorization rule; write a separate case with a missing or invalid CSRF token to test the protection mechanism.
 
-**Dùng `@WithMockUser` để chứng minh mật khẩu đúng.** Annotation này cấp một danh tính đã được xác thực trong context; nó không đi qua login endpoint, password encoder hoặc user lookup. Muốn thử xác thực, gửi credentials thực sự qua cơ chế đã cấu hình.
+**Using `@WithMockUser` to prove a password is correct.** This annotation provides an already-authenticated identity in the context; it does not pass through the login endpoint, password encoder, or user lookup. To test authentication, send actual credentials through the configured mechanism.
 
-**Dùng `with(jwt())` để chứng minh JWT có chữ ký hợp lệ.** Processor này được thiết kế cho phép thử phân quyền nhanh với một authentication giả lập. Muốn thử bảo vệ chữ ký/expiry/issuer/audience, gửi bearer token thật và cấu hình decoder, hoặc tạo ca kiểm thử chuyên biệt cho decoder.
+**Using `with(jwt())` to prove a JWT has a valid signature.** This processor is designed for fast authorization testing with a mock authentication. To test signature/expiry/issuer/audience protection, send a real bearer token and configure the decoder, or write a dedicated test case for the decoder.
 
-**Đồng nhất `@SpringBootTest` với “đang chạy HTTP thật”.** `WebEnvironment.MOCK` không mở HTTP port. Ngay cả trong test dùng `RANDOM_PORT`, một request gửi qua đối tượng `MockMvc` vẫn không đi qua cổng; chỉ request từ HTTP client hướng đến cổng server mới thực sự làm điều đó.
+**Equating `@SpringBootTest` with "running real HTTP".** `WebEnvironment.MOCK` does not open an HTTP port. Even in a test using `RANDOM_PORT`, a request sent through a `MockMvc` object still does not go through the port; only requests from an HTTP client targeting the server port actually do so.
 
-## 7. Bảng ca kiểm thử tối thiểu nên có
+## 7. Minimum Checklist of Test Cases to Include
 
-Với endpoint cần xác thực, phân quyền và CSRF, một bộ ca có giá trị nên bao phủ cả thành công và thất bại:
+For an endpoint requiring authentication, authorization, and CSRF, a worthwhile test suite should cover both success and failure:
 
-| Tình huống | Request / danh tính | Kỳ vọng trong cấu hình ở mục 3 |
+| Scenario | Request / identity | Expected in section 3 config |
 | --- | --- | --- |
-| Public | `GET /api/public`, ẩn danh | 200 |
-| Đường dẫn riêng tư | `GET /api/profile`, ẩn danh | 401 (HTTP Basic) |
-| Đủ quyền, CSRF hợp lệ | `POST /api/orders`, `EDITOR` và `csrf()` | 201 |
-| Sai quyền, CSRF hợp lệ | `POST /api/orders`, `VIEWER` và `csrf()` | 403 |
-| Đủ quyền, thiếu CSRF | `POST /api/orders`, `EDITOR` nhưng không có `csrf()` | 403 |
+| Public | `GET /api/public`, anonymous | 200 |
+| Private path | `GET /api/profile`, anonymous | 401 (HTTP Basic) |
+| Sufficient role, valid CSRF | `POST /api/orders`, `EDITOR` and `csrf()` | 201 |
+| Wrong role, valid CSRF | `POST /api/orders`, `VIEWER` and `csrf()` | 403 |
+| Sufficient role, missing CSRF | `POST /api/orders`, `EDITOR` without `csrf()` | 403 |
 
-Khi hệ thống có JWT/OIDC, bổ sung các phép thử tương ứng cho thiếu scope, token hết hạn, chữ ký sai, sai issuer/audience và callback không hợp lệ. Phân tách rõ nhóm dùng **authentication giả lập** để thử *authorization* với nhóm gửi **credentials/token thực** để thử *authentication*.
+When the system uses JWT/OIDC, add corresponding tests for missing scopes, expired tokens, invalid signatures, wrong issuer/audience, and invalid callbacks. Clearly separate the group using **mocked authentication** to test *authorization* from the group sending **real credentials/tokens** to test *authentication*.
 
-## 8. Tự luyện tập
+## 8. Self-Practice
 
-1. Thêm endpoint `DELETE /api/orders/{id}` chỉ cho `ADMIN`. Viết ba test: `EDITOR` bị 403, `ADMIN` có CSRF token thành công, `ADMIN` thiếu CSRF token bị 403.
-2. Bỏ tích hợp security filters khỏi cấu hình test, chạy lại các phép thử từ chối truy cập và giải thích vì sao kết quả thay đổi. Khôi phục filters trước khi hoàn thành.
-3. Đổi cấu hình từ HTTP Basic sang form login và quan sát trạng thái của request ẩn danh. Giải thích khi nào nhận 302 thay vì 401.
-4. Bổ sung một integration test chạy trên `RANDOM_PORT`, gửi request bằng HTTP client thật và so sánh phạm vi kiểm thử với test `MockMvc` tương ứng.
+1. Add a `DELETE /api/orders/{id}` endpoint accessible only to `ADMIN`. Write three tests: `EDITOR` gets 403, `ADMIN` with a CSRF token succeeds, and `ADMIN` without a CSRF token gets 403.
+2. Remove security filters integration from the test configuration, re-run the access-denied tests, and explain why the results change. Restore the filters before finishing.
+3. Switch the configuration from HTTP Basic to form login and observe the status of an anonymous request. Explain when 302 is returned instead of 401.
+4. Add an integration test running on `RANDOM_PORT`, send a request with a real HTTP client, and compare the test coverage scope with the corresponding `MockMvc` test.
 
-**Điểm cần nhớ:** `MockMvc` là công cụ rất phù hợp để kiểm chứng các quy tắc Spring MVC/Spring Security trong tiến trình test, miễn là bộ lọc và context được thiết lập chính xác. Nó không thay thế các phép thử có máy chủ và đường truyền HTTP thật khi yêu cầu bảo mật phụ thuộc container, TLS, proxy hay luồng giao tiếp với hệ thống bên ngoài.
+**Key Takeaway:** `MockMvc` is well-suited for verifying Spring MVC/Spring Security rules inside the test process, provided the filters and context are set up accurately. It does not replace tests with a real HTTP server and transport when security requirements depend on the container, TLS, proxies, or communication flows with external systems.

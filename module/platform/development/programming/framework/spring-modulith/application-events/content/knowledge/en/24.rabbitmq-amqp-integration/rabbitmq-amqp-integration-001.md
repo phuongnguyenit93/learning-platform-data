@@ -1,23 +1,23 @@
-# Event và AMQP
+# Events and AMQP
 
-Spring Modulith giúp các module trong cùng ứng dụng trao đổi sự kiện qua application events. Khi một sự kiện cần được chuyển tới một tiến trình hoặc hệ thống khác, message broker tạo ra ranh giới giao tiếp mới. AMQP và RabbitMQ cung cấp mô hình exchange, queue, binding và routing key để định tuyến message tới các consumer phù hợp.
+Spring Modulith enables modules within the same application to exchange events via application events. When an event needs to be transferred to another process or system, a message broker establishes a new communication boundary. AMQP and RabbitMQ provide a model of exchanges, queues, bindings, and routing keys to route messages to the appropriate consumers.
 
-Tích hợp broker cần giữ rõ hai hợp đồng: event nội bộ phản ánh điều đã xảy ra trong miền nghiệp vụ; integration message là dữ liệu được công bố cho hệ thống bên ngoài. Adapter chuyển đổi giữa hai hợp đồng này, chọn exchange và routing key, định dạng payload, đồng thời xử lý xác nhận gửi, retry và lỗi. Nếu event phải được giao đáng tin cậy cùng transaction nghiệp vụ, cần dùng outbox hoặc cơ chế externalization bền vững tương thích với phiên bản Spring Modulith đang triển khai.
+Broker integration must keep two contracts distinct: an internal event reflects what happened in the business domain; an integration message is the data published to external systems. An adapter translates between these two contracts, selects the exchange and routing key, formats the payload, and handles delivery confirms, retries, and errors. If an event must be delivered reliably alongside the business transaction, an outbox or a durable externalization mechanism compatible with the deployed Spring Modulith version should be used.
 
-Bài này giới thiệu mô hình AMQP, cách thiết kế event contract, cấu hình topology RabbitMQ bằng Spring AMQP, xây dựng publisher và listener, kết hợp với ranh giới module, và vận hành luồng message có thể phục hồi.
+This lesson introduces the AMQP model, how to design event contracts, configure RabbitMQ topology using Spring AMQP, build publishers and listeners, combine them with module boundaries, and operate resilient message flows.
 
-## 1. AMQP trong kiến trúc event-driven
+## 1. AMQP in event-driven architecture
 
-AMQP là giao thức messaging. RabbitMQ thường được sử dụng với AMQP 0-9-1 và cung cấp các thành phần chính:
+AMQP is a messaging protocol. RabbitMQ is commonly used with AMQP 0-9-1 and provides the following core components:
 
-- **Producer** tạo và publish message.
-- **Exchange** nhận message từ producer và quyết định định tuyến.
-- **Binding** liên kết exchange với queue cùng quy tắc routing.
-- **Queue** lưu message chờ consumer nhận.
-- **Consumer** nhận và xử lý message.
-- **Acknowledgement** xác nhận message đã được xử lý theo semantics của broker.
+- **Producer** creates and publishes messages.
+- **Exchange** receives messages from producers and decides how to route them.
+- **Binding** links an exchange to a queue along with a routing rule.
+- **Queue** stores messages waiting to be received by consumers.
+- **Consumer** receives and processes messages.
+- **Acknowledgement** confirms that a message has been processed according to the broker's semantics.
 
-Producer thường gửi message tới exchange, không gửi trực tiếp tới queue. Exchange sử dụng loại exchange, routing key và/hoặc header để chọn queue đích. Một message có thể được route tới một queue, nhiều queue hoặc không queue nào, tùy topology.
+Producers typically send messages to an exchange rather than directly to a queue. The exchange uses the exchange type, routing key, and/or headers to select target queues. A message can be routed to one queue, multiple queues, or no queue, depending on the topology.
 
 ~~~mermaid
 flowchart LR
@@ -28,15 +28,15 @@ flowchart LR
     Q2 --> C2[Consumer B]
 ~~~
 
-Điều này tách producer khỏi danh sách consumer cụ thể. Producer biết hợp đồng message và exchange/routing convention; topology quyết định queue nào nhận message. Khi thêm consumer mới, có thể thêm queue và binding mà không cần thay đổi producer nếu event contract và routing convention đã ổn định.
+This decouples the producer from the specific list of consumers. The producer knows the message contract and exchange/routing convention; the topology determines which queues receive the message. When adding a new consumer, you can add a queue and binding without changing the producer if the event contract and routing convention are already stable.
 
-## 2. Phân biệt application event và integration message
+## 2. Distinguishing application events and integration messages
 
-Trong Spring Modulith, application event là cơ chế giao tiếp giữa các module trong cùng ứng dụng. Event thường mô tả một sự kiện nghiệp vụ đã xảy ra, chẳng hạn OrderPlaced hoặc PaymentCaptured. Event Publication Registry có thể theo dõi publication tới từng listener nội bộ và hỗ trợ phục hồi publication chưa hoàn tất.
+In Spring Modulith, an application event is a communication mechanism between modules within the same application. An event typically describes a business event that has occurred, such as OrderPlaced or PaymentCaptured. The Event Publication Registry can track publications to each internal listener and support recovering incomplete publications.
 
-Integration message là hợp đồng được công bố qua ranh giới tiến trình. Nó cần ổn định, có version và chỉ chứa dữ liệu mà consumer bên ngoài được phép sử dụng. Không nên gửi trực tiếp entity JPA hoặc class nội bộ có cấu trúc thay đổi theo implementation.
+An integration message is a contract published across process boundaries. It needs to be stable, versioned, and contain only the data that external consumers are permitted to use. You should not directly send JPA entities or internal classes whose structure changes with implementation details.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderPlaced(
@@ -52,9 +52,9 @@ public record OrderPlacedIntegrationV1(
 ) {}
 ~~~
 
-OrderPlaced có thể là event nội bộ dùng trong module hoặc giữa các module. OrderPlacedIntegrationV1 là hợp đồng bên ngoài có event ID, correlation ID và schema version được xác định rõ.
+OrderPlaced can be an internal event used within a module or between modules. OrderPlacedIntegrationV1 is an external contract with a clearly defined event ID, correlation ID, and schema version.
 
-Một adapter chuyển đổi từ event nội bộ sang integration message:
+An adapter converts from the internal event to the integration message:
 
 ~~~java
 @Component
@@ -75,43 +75,43 @@ class OrderEventMapper {
 }
 ~~~
 
-Trong thực tế, event nội bộ có thể đã chứa eventId và correlationId. Khi đó adapter giữ nguyên các định danh này. Không tạo event ID mới mỗi lần retry hoặc replay vì consumer cần một định danh ổn định để deduplicate.
+In practice, the internal event may already contain eventId and correlationId. In that case, the adapter preserves these identifiers. Do not generate a new event ID on every retry or replay because consumers need a stable identifier to deduplicate.
 
-## 3. Exchange, queue, binding và routing key
+## 3. Exchange, queue, binding, and routing key
 
-### 3.1. Các loại exchange
+### 3.1. Exchange types
 
-RabbitMQ cung cấp một số loại exchange phổ biến:
+RabbitMQ provides several common exchange types:
 
-| Loại exchange | Quy tắc định tuyến | Trường hợp sử dụng |
+| Exchange type | Routing rule | Use case |
 |---|---|---|
-| Direct | Routing key phải khớp chính xác với binding key | Định tuyến theo loại event hoặc đích cố định |
-| Topic | Routing key được so khớp theo các segment, hỗ trợ wildcard | Định tuyến theo domain, event type hoặc vùng nghiệp vụ |
-| Fanout | Broadcast tới mọi queue được bind | Phát thông báo tới nhiều consumer mà không lọc theo routing key |
-| Headers | So khớp theo message headers và binding arguments | Định tuyến dựa trên metadata thay vì routing key |
+| Direct | Routing key must match the binding key exactly | Routing by event type or fixed destination |
+| Topic | Routing key is matched by segments, supporting wildcards | Routing by domain, event type, or business area |
+| Fanout | Broadcasts to all bound queues | Broadcasting notifications to multiple consumers without filtering by routing key |
+| Headers | Matches on message headers and binding arguments | Routing based on metadata instead of routing key |
 
-Với topic exchange, routing key thường có dạng các segment phân cách bằng dấu chấm, ví dụ:
+With a topic exchange, routing keys usually consist of dot-separated segments, for example:
 
 - order.placed
 - order.cancelled
 - payment.captured
 - inventory.reserved
 
-Wildcard * khớp đúng một segment; # khớp không hoặc nhiều segment. Binding order.* nhận order.placed và order.cancelled nhưng không nhận order.payment.failed. Binding order.# có thể nhận các routing key sâu hơn.
+The wildcard * matches exactly one segment; # matches zero or more segments. A binding of order.* receives order.placed and order.cancelled, but does not receive order.payment.failed. A binding of order.# can receive deeper routing keys.
 
-Hãy chọn loại exchange theo quy tắc định tuyến mà consumer cần. Không nên tạo một exchange cho từng consumer nếu các consumer chỉ cần lọc những event type khác nhau trong cùng một domain.
+Choose the exchange type based on the routing rules that consumers need. Do not create a separate exchange for each consumer if consumers only need to filter different event types within the same domain.
 
-### 3.2. Queue và binding
+### 3.2. Queues and bindings
 
-Queue là nơi message chờ consumer. Queue có thể durable hoặc transient. Với message nghiệp vụ cần tồn tại qua restart, thường cần durable queue cùng message persistent và cấu hình durability phù hợp của broker.
+A queue is where messages wait for consumers. Queues can be durable or transient. For business messages that must survive restarts, a durable queue along with persistent messages and appropriate broker durability configuration are typically required.
 
-Binding xác định cách message từ exchange đi vào queue. Một exchange có thể bind tới nhiều queue; một queue cũng có thể bind từ nhiều exchange. Khi một message khớp nhiều binding, queue nhận message theo topology và semantics của RabbitMQ.
+A binding defines how messages from an exchange enter a queue. An exchange can bind to multiple queues; a queue can also bind from multiple exchanges. When a message matches multiple bindings, the queue receives messages according to RabbitMQ's topology and semantics.
 
-Routing key không phải partition key của Kafka. RabbitMQ sử dụng exchange và binding để định tuyến message tới queue; việc consumer xử lý song song, thứ tự và redelivery phụ thuộc queue type, consumer concurrency, prefetch và acknowledgement.
+A routing key is not a Kafka partition key. RabbitMQ uses exchanges and bindings to route messages to queues; parallel consumer processing, ordering, and redelivery depend on queue type, consumer concurrency, prefetch, and acknowledgement.
 
-### 3.3. Ví dụ topology cho đơn hàng
+### 3.3. Order topology example
 
-Một topic exchange có thể định tuyến event đơn hàng tới queue kho và queue thông báo:
+A topic exchange can route order events to an inventory queue and a notification queue:
 
 ~~~text
 Exchange: business.events (topic)
@@ -127,13 +127,13 @@ exchange = business.events
 routingKey = order.placed
 ~~~
 
-Khi OrderPlaced được publish, cả hai queue nhận bản sao message theo binding tương ứng. Consumer kho giữ hàng; consumer thông báo gửi xác nhận cho khách hàng. Mỗi queue có trạng thái, retry và acknowledgement riêng. Một consumer lỗi không ngăn consumer khác tiếp tục xử lý message đã nhận ở queue của nó.
+When OrderPlaced is published, both queues receive a copy of the message according to their respective bindings. The inventory consumer reserves stock; the notification consumer sends a confirmation to the customer. Each queue has its own state, retries, and acknowledgements. One failing consumer does not prevent the other consumer from continuing to process messages received in its queue.
 
-## 4. Khai báo topology bằng Spring AMQP
+## 4. Declaring topology with Spring AMQP
 
-Spring AMQP cung cấp các abstraction như Exchange, Queue, Binding, RabbitTemplate và @RabbitListener. Với Spring Boot, các bean topology có thể được khai báo trong cấu hình ứng dụng để RabbitAdmin tự động khai báo với broker khi kết nối.
+Spring AMQP provides abstractions such as Exchange, Queue, Binding, RabbitTemplate, and @RabbitListener. With Spring Boot, topology beans can be declared in the application configuration so that RabbitAdmin automatically declares them on the broker upon connection.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration
@@ -186,30 +186,30 @@ class OrderRabbitTopology {
 }
 ~~~
 
-Ví dụ minh họa hai queue cùng một exchange. Trong ứng dụng thực tế, nên đặt tên bean rõ ràng và tách topology theo bounded context hoặc adapter để tránh phụ thuộc vào tên bean chung như queue/exchange khi có nhiều module.
+This example illustrates two queues sharing one exchange. In a real application, you should give beans clear names and separate topology by bounded context or adapter to avoid relying on generic bean names like queue/exchange when multiple modules exist.
 
-Topology cần được quản lý nhất quán giữa các môi trường. Nếu queue đã tồn tại với tham số khác, broker có thể từ chối khai báo lại. Các thay đổi như queue type, durability hoặc argument cần migration có kế hoạch; không tùy tiện xóa queue production để ứng dụng khai báo lại.
+Topology must be managed consistently across environments. If a queue already exists with different parameters, the broker may reject re-declaration. Changes such as queue type, durability, or arguments require a planned migration; do not arbitrarily delete production queues just to let the application re-declare them.
 
-## 5. Định dạng message và event contract
+## 5. Message format and event contract
 
-Message cần có payload và metadata đủ để consumer hiểu, xác thực và truy vết.
+A message must have sufficient payload and metadata for consumers to understand, validate, and trace it.
 
-Các trường hữu ích:
+Useful fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| eventId | Định danh ổn định để deduplicate |
-| eventType | Loại event, ví dụ OrderPlaced |
-| schemaVersion | Phiên bản cấu trúc payload |
-| occurredAt | Thời điểm sự kiện xảy ra |
-| aggregateId | Định danh đối tượng nghiệp vụ |
-| correlationId | Liên kết các bước của một luồng |
-| causationId | Event/command dẫn tới event hiện tại |
-| tenantId | Phân vùng nghiệp vụ nếu hệ thống multi-tenant |
+| eventId | Stable identifier for deduplication |
+| eventType | Event type, e.g., OrderPlaced |
+| schemaVersion | Payload structure version |
+| occurredAt | Timestamp when the event occurred |
+| aggregateId | Identifier of the business object |
+| correlationId | Links steps of a workflow |
+| causationId | Event/command that led to the current event |
+| tenantId | Business partitioning if the system is multi-tenant |
 
-Có thể đặt metadata trong payload envelope hoặc AMQP message headers. Chọn một quy ước nhất quán và ghi rõ trường nào là bắt buộc. Không để consumer phải đoán event type từ tên queue hoặc cấu trúc JSON.
+Metadata can be placed in a payload envelope or in AMQP message headers. Choose a consistent convention and document which fields are required. Do not force consumers to guess the event type from the queue name or JSON structure.
 
-Ví dụ payload JSON:
+Example JSON payload:
 
 ~~~json
 {
@@ -225,11 +225,11 @@ Ví dụ payload JSON:
 }
 ~~~
 
-Không đưa thông tin bí mật, token, dữ liệu cá nhân không cần thiết hoặc toàn bộ aggregate vào message. Consumer cần đủ dữ liệu để thực hiện hợp đồng; các dữ liệu khác có thể được truy vấn qua API có kiểm soát nếu kiến trúc cho phép.
+Do not include secrets, tokens, unnecessary personal data, or the entire aggregate in a message. Consumers need enough data to fulfill the contract; other data can be queried via controlled APIs if the architecture allows.
 
 ### 5.1. JSON message converter
 
-Spring AMQP có thể dùng message converter để chuyển object Java sang JSON và ngược lại. Ví dụ cấu hình Jackson converter:
+Spring AMQP can use a message converter to convert Java objects to JSON and vice versa. Example configuring a Jackson converter:
 
 ~~~java
 @Configuration
@@ -244,13 +244,13 @@ class RabbitMessageConfiguration {
 }
 ~~~
 
-Producer và consumer cần thống nhất content type, type metadata và cách ánh xạ class. Trong môi trường nhiều service, tránh yêu cầu consumer phải deserialize một class Java nằm trong package của producer. Dùng DTO/contract độc lập và cấu hình type mapping hoặc converter theo schema đã công bố.
+Producers and consumers need to agree on content type, type metadata, and class mapping. In a multi-service environment, avoid requiring consumers to deserialize a Java class located in the producer's package. Use independent DTOs/contracts and configure type mappings or converters according to the published schema.
 
-Tên class, package Java và cấu trúc entity nội bộ không nên trở thành hợp đồng bắt buộc của hệ thống bên ngoài. Khi đổi schema, thêm version và chiến lược tương thích ngược; không âm thầm đổi kiểu hoặc ý nghĩa trường đang được consumer sử dụng.
+Class names, Java packages, and internal entity structures should not become mandatory contracts for external systems. When changing a schema, add versioning and a backward-compatibility strategy; do not silently change the type or meaning of fields currently used by consumers.
 
-## 6. Publish message bằng RabbitTemplate
+## 6. Publishing messages with RabbitTemplate
 
-RabbitTemplate là abstraction phổ biến để gửi message tới exchange và routing key.
+RabbitTemplate is the common abstraction for sending messages to an exchange with a routing key.
 
 ~~~java
 @Component
@@ -287,13 +287,13 @@ class RabbitOrderEventPublisher {
 }
 ~~~
 
-Message ID và correlation header giúp quan sát và deduplicate. Nếu đã đặt metadata trong envelope, có thể lặp lại một số trường trong AMQP headers để phục vụ routing, tracing hoặc broker tooling; cần giữ chúng đồng bộ.
+Message ID and correlation headers aid observability and deduplication. If metadata is already placed in the envelope, some fields can be duplicated in AMQP headers for routing, tracing, or broker tooling; they must be kept in sync.
 
-Gọi convertAndSend không tự chứng minh broker đã lưu message. Với luồng quan trọng, cần cấu hình publisher confirms và xử lý kết quả confirm. Nếu bật mandatory publish và publisher returns, ứng dụng cũng có thể phát hiện message không được route tới queue nào. Confirm ACK và returned message là hai tín hiệu cần được xem cùng nhau: broker có thể xác nhận publish nhưng message không được định tuyến như mong muốn.
+Calling convertAndSend does not by itself prove the broker has stored the message. For critical flows, publisher confirms must be configured and confirm results handled. If mandatory publishing and publisher returns are enabled, the application can also detect messages that were not routed to any queue. Confirm ACKs and returned messages are two signals that must be evaluated together: the broker can confirm a publish while the message was not routed as intended.
 
-## 7. Nhận message bằng @RabbitListener
+## 7. Receiving messages with @RabbitListener
 
-Consumer có thể dùng @RabbitListener để đăng ký phương thức nhận message từ queue:
+Consumers can use @RabbitListener to register a method to receive messages from a queue:
 
 ~~~java
 @Component
@@ -312,9 +312,9 @@ class InventoryOrderEventsListener {
 }
 ~~~
 
-Container listener quản lý việc nhận message và acknowledgement theo cấu hình. Với chế độ AUTO thường dùng trong Spring AMQP, container ack khi listener kết thúc bình thường; exception được xử lý theo error handler và retry/requeue policy. Cần hiểu rõ cấu hình thực tế, không mặc định rằng mọi exception đều đưa message vào dead-letter queue.
+The listener container manages message reception and acknowledgement according to configuration. With the AUTO mode commonly used in Spring AMQP, the container acks when the listener finishes normally; exceptions are handled according to the error handler and retry/requeue policy. You must understand the actual configuration rather than assuming every exception sends the message to a dead-letter queue.
 
-Nghiệp vụ consumer nên nằm trong service có transaction và idempotency:
+Consumer business logic should reside in a service with transactions and idempotency:
 
 ~~~java
 @Service
@@ -340,13 +340,13 @@ class InventoryApplicationService {
 }
 ~~~
 
-Thao tác đăng ký event ID cần dựa trên unique constraint và cùng transaction với cập nhật tồn kho. Nếu listener bị gọi lại sau khi DB đã commit nhưng broker chưa nhận ack, lần giao lại sẽ được deduplicate.
+Registering the event ID must rely on a unique constraint and occur in the same transaction as the inventory update. If the listener is invoked again after the DB has committed but before the broker received the ack, the redelivery will be deduplicated.
 
-## 8. Kết hợp event nội bộ Spring Modulith với RabbitMQ
+## 8. Combining Spring Modulith internal events with RabbitMQ
 
-### 8.1. Giữ ranh giới module
+### 8.1. Keeping module boundaries
 
-Module nghiệp vụ không nên phụ thuộc trực tiếp vào RabbitTemplate hoặc tên queue của RabbitMQ. Module công bố application event; adapter ở lớp tích hợp chuyển event thành message bên ngoài.
+Business modules should not depend directly on RabbitTemplate or RabbitMQ queue names. A module publishes an application event; an adapter at the integration layer converts the event into an external message.
 
 ~~~mermaid
 flowchart LR
@@ -358,17 +358,17 @@ flowchart LR
     F --> G[Consumer queues]
 ~~~
 
-Cách tổ chức này giữ module nghiệp vụ tập trung vào domain event và cho phép thay broker mà không phải thay đổi logic nghiệp vụ. Adapter chịu trách nhiệm mapping event, routing key, headers, serialization và xử lý lỗi vận chuyển.
+This organization keeps business modules focused on domain events and allows replacing the broker without changing business logic. The adapter is responsible for event mapping, routing keys, headers, serialization, and transport error handling.
 
-### 8.2. Gửi trực tiếp sau commit và giới hạn của nó
+### 8.2. Direct sending after commit and its limitations
 
-Có thể dùng @ApplicationModuleListener để gọi adapter sau khi transaction nghiệp vụ commit. Tuy nhiên, việc listener được gọi sau commit không tự tạo atomic commit giữa database và RabbitMQ. Nếu ứng dụng dừng sau DB commit nhưng trước khi publish, message có thể không được gửi. Nếu RabbitTemplate trả về trước khi publisher confirm hoàn tất, listener có thể được xem là hoàn tất trước khi broker xác nhận.
+You can use @ApplicationModuleListener to invoke the adapter after the business transaction commits. However, invoking a listener after commit does not automatically create an atomic commit between the database and RabbitMQ. If the application stops after the DB commit but before publishing, the message may not be sent. If RabbitTemplate returns before the publisher confirm completes, the listener may be considered complete before the broker confirms.
 
-Với thông báo best-effort, có thể chấp nhận giới hạn này và bổ sung metric/alert. Với integration event bắt buộc không được mất, hãy dùng transactional outbox hoặc cơ chế externalization có persistence/retry được hỗ trợ bởi phiên bản Spring Modulith đang dùng.
+For best-effort notifications, this limitation may be acceptable with added metrics/alerts. For integration events that must not be lost, use a transactional outbox or an externalization mechanism with persistence/retry supported by the Spring Modulith version in use.
 
-### 8.3. Ghi outbox cùng transaction nghiệp vụ
+### 8.3. Writing to the outbox in the same business transaction
 
-Trong transactional outbox, service ghi dữ liệu aggregate và outbox record trong cùng transaction. Outbox record lưu payload, exchange và routing key cần gửi.
+In a transactional outbox, the service writes aggregate data and the outbox record in the same transaction. The outbox record stores the payload, exchange, and routing key to send.
 
 ~~~java
 @Transactional
@@ -400,140 +400,140 @@ public UUID place(PlaceOrderCommand command) {
 }
 ~~~
 
-Outbox repository phải dùng cùng database transaction manager với dữ liệu nghiệp vụ. Khi transaction rollback, cả aggregate và outbox record rollback. Khi commit, relay có thể gửi record ngay cả khi tiến trình dừng sau đó.
+The outbox repository must use the same database transaction manager as the business data. When the transaction rolls back, both the aggregate and the outbox record roll back. When it commits, the relay can send the record even if the process stops afterward.
 
-Relay claim record trong transaction ngắn, gửi RabbitMQ ngoài transaction, chờ publisher confirm và kiểm tra returned message nếu mandatory routing được bật. Chỉ sau confirm thành công và không có lỗi routing, relay mới đánh dấu record SENT. Nếu kết quả không rõ hoặc relay dừng trước khi cập nhật SENT, record có thể được gửi lại; consumer phải idempotent.
+The relay claims records in a short transaction, sends to RabbitMQ outside the transaction, waits for the publisher confirm, and checks for returned messages if mandatory routing is enabled. Only after a successful confirm and no routing error does the relay mark the record SENT. If the outcome is unknown or the relay stops before updating to SENT, the record may be re-sent; consumers must be idempotent.
 
-Spring Modulith có cơ chế theo dõi publication nội bộ qua Event Publication Registry. Một số phiên bản và cấu hình cung cấp khả năng externalize event thông qua module tích hợp tương ứng. Khi chọn cơ chế externalization có sẵn, cần xác minh artifact, API, persistence và semantics confirm của đúng phiên bản; không giả định rằng listener completion đồng nghĩa broker đã xử lý message.
+Spring Modulith has a mechanism to track internal publications via the Event Publication Registry. Some versions and configurations provide the ability to externalize events through the corresponding integration module. When choosing a built-in externalization mechanism, verify the artifact, API, persistence, and confirm semantics of the exact version; do not assume that listener completion means the broker has processed the message.
 
-## 9. Reliability: durability, confirms và acknowledgements
+## 9. Reliability: durability, confirms, and acknowledgements
 
-Độ tin cậy của RabbitMQ phụ thuộc nhiều lớp:
+RabbitMQ reliability depends on multiple layers:
 
-- Exchange và queue topology được khai báo đúng.
-- Queue có durability phù hợp.
-- Message được publish với delivery mode persistent khi cần.
-- Broker được cấu hình replication phù hợp, ví dụ quorum queue cho yêu cầu HA.
-- Producer sử dụng publisher confirms và phát hiện unroutable message.
-- Consumer acknowledgement sau khi xử lý thành công.
-- Consumer có idempotency để chịu được redelivery.
+- Exchange and queue topology are declared properly.
+- Queues have appropriate durability.
+- Messages are published with persistent delivery mode when needed.
+- The broker is configured with appropriate replication, such as quorum queues for HA requirements.
+- Producers use publisher confirms and detect unroutable messages.
+- Consumers send acknowledgements after successful processing.
+- Consumers are idempotent to tolerate redelivery.
 
-Durable queue không tự làm message persistent. Persistent message cũng không thay thế publisher confirms. Publisher confirm không chứng minh consumer đã xử lý. Consumer ack không bảo đảm side effect bên ngoài transaction database đã hoàn tất.
+A durable queue does not automatically make messages persistent. Persistent messages also do not replace publisher confirms. A publisher confirm does not prove the consumer has processed the message. A consumer ack does not guarantee that side effects outside the database transaction have completed.
 
-Với message quan trọng, hãy đánh giá các thuộc tính trên cùng nhau. Mức durability thực tế phụ thuộc loại queue, số replica, tình trạng quorum và cấu hình broker; không thể suy ra chỉ từ một flag durable.
+For critical messages, evaluate these properties together. Actual durability depends on queue type, replica count, quorum health, and broker configuration; it cannot be inferred from a single durable flag alone.
 
-## 10. Retry, dead-letter và poison message
+## 10. Retries, dead-lettering, and poison messages
 
-Lỗi consumer thường được chia thành hai nhóm:
+Consumer errors are typically divided into two groups:
 
-- Lỗi tạm thời: database timeout, dịch vụ phụ thuộc tạm dừng, giới hạn tốc độ. Có thể retry với backoff.
-- Lỗi vĩnh viễn: payload không hợp lệ, schema không hỗ trợ, dữ liệu không thỏa hợp đồng. Nên quarantine hoặc dead-letter để điều tra.
+- Transient errors: database timeouts, dependent service pauses, rate limits. Can be retried with backoff.
+- Permanent errors: invalid payload, unsupported schema, data violating the contract. Should be quarantined or dead-lettered for investigation.
 
-RabbitMQ hỗ trợ dead-letter exchange (DLX) để định tuyến message bị reject, hết TTL hoặc vượt một số điều kiện queue sang nơi xử lý khác. Có thể khai báo DLX bằng queue arguments hoặc policy ở broker. Policy thường thuận tiện hơn cho vận hành vì có thể thay đổi mà không cần sửa code khai báo queue.
+RabbitMQ supports dead-letter exchanges (DLX) to route rejected messages, messages whose TTL expired, or messages exceeding certain queue conditions to another destination for handling. A DLX can be declared via queue arguments or broker policies. Policies are often more convenient operationally because they can be changed without modifying queue declaration code.
 
-Một luồng retry có kiểm soát:
+A controlled retry flow:
 
-1. Listener thất bại và container áp dụng retry policy.
-2. Retry có backoff và giới hạn số lần.
-3. Nếu vẫn thất bại, message được dead-letter hoặc chuyển sang quarantine.
-4. Operator xem event ID, lỗi cuối và schema version.
-5. Sau khi sửa nguyên nhân, replay message theo phạm vi được duyệt.
+1. The listener fails and the container applies the retry policy.
+2. Retries occur with backoff and a maximum attempt limit.
+3. If it still fails, the message is dead-lettered or moved to quarantine.
+4. Operators inspect the event ID, last error, and schema version.
+5. After fixing the root cause, replay messages within the approved scope.
 
-Tránh requeue tức thì vô hạn. Message lỗi có thể quay lại liên tục, chiếm worker và gây ảnh hưởng tới message tốt. Dead-letter queue cần được giám sát như một phần của luồng nghiệp vụ.
+Avoid infinite immediate requeue. Failing messages can loop continuously, hogging workers and impacting healthy messages. Dead-letter queues should be monitored as part of the business flow.
 
-## 11. Thứ tự và concurrency ở RabbitMQ
+## 11. Ordering and concurrency in RabbitMQ
 
-RabbitMQ không có partition theo cách Kafka dùng. Một queue có thể có nhiều consumer; khi prefetch lớn hơn một hoặc có xử lý bất đồng bộ, thứ tự hoàn tất nghiệp vụ có thể khác thứ tự nhận.
+RabbitMQ does not have partitions the way Kafka does. A queue can have multiple consumers; when prefetch is greater than one or asynchronous processing is used, the business completion order may differ from the delivery order.
 
-Nếu cần tuần tự theo aggregate, có thể:
+If per-aggregate ordering is needed, you can:
 
-- Dùng queue riêng cho luồng cần thứ tự và một consumer xử lý tuần tự.
-- Dùng routing key và exchange để chia queue theo nhóm nghiệp vụ, nếu số nhóm được quản lý rõ.
-- Dùng aggregate version/sequence ở consumer để phát hiện event cũ hoặc event bị thiếu.
-- Giới hạn prefetch và concurrency phù hợp với yêu cầu ordering.
-- Dùng một cơ chế serialization theo aggregate ở application layer.
+- Use a dedicated queue for the flow requiring ordering and a single consumer processing sequentially.
+- Use routing keys and exchanges to split queues by business group, if the number of groups is clearly managed.
+- Use an aggregate version/sequence on the consumer to detect stale or missing events.
+- Limit prefetch and concurrency in line with ordering requirements.
+- Use a per-aggregate serialization mechanism at the application layer.
 
-Không dùng một queue duy nhất với concurrency cao rồi giả định mọi event của cùng aggregate sẽ hoàn tất theo thứ tự. Cần kiểm tra cả thứ tự giao, redelivery, consumer concurrency và transaction commit.
+Do not use a single queue with high concurrency and assume all events for the same aggregate will complete in order. You must check delivery order, redelivery, consumer concurrency, and transaction commits.
 
-## 12. Quan sát và vận hành
+## 12. Observability and operations
 
-Các metric hữu ích:
+Useful metrics:
 
-**Producer và relay**
-- Số message publish, publisher confirm ACK/NACK và timeout.
-- Số message returned do không route được.
-- Tuổi outbox record PENDING lâu nhất.
-- Số lần retry và số record SENT/FAILED.
+**Producer and relay**
+- Number of published messages, publisher confirm ACK/NACKs, and timeouts.
+- Number of returned messages due to being unroutable.
+- Age of the oldest PENDING outbox record.
+- Retry counts and SENT/FAILED record counts.
 
 **RabbitMQ**
-- Queue depth, publish/ack rate và unacked message.
-- Consumer count, consumer capacity và channel errors.
-- Redelivery rate, dead-letter rate và queue availability.
-- Memory/disk alarm, connection và channel churn.
+- Queue depth, publish/ack rates, and unacked messages.
+- Consumer count, consumer capacity, and channel errors.
+- Redelivery rate, dead-letter rate, and queue availability.
+- Memory/disk alarms, connection and channel churn.
 
 **Consumer**
-- Số event nhận, xử lý thành công, deduplicate và lỗi.
-- Thời gian xử lý theo event type.
-- Số message đang in-flight và số lần redelivery.
-- Số event bị quarantine theo schema hoặc lỗi nghiệp vụ.
+- Number of received, successfully processed, deduplicated, and failed events.
+- Processing duration by event type.
+- Number of in-flight messages and redelivery counts.
+- Number of events quarantined due to schema or business errors.
 
-Log nên có eventId, aggregateId, eventType, schemaVersion, exchange, routingKey, queue, correlationId và consumer name. Không ghi payload nhạy cảm. Dùng correlation ID để nối log từ module nguồn, relay, broker adapter và consumer.
+Logs should include eventId, aggregateId, eventType, schemaVersion, exchange, routingKey, queue, correlationId, and consumer name. Do not log sensitive payloads. Use the correlation ID to link logs across the source module, relay, broker adapter, and consumer.
 
-Đặt cảnh báo theo tuổi message lâu nhất, queue depth tăng liên tục, confirm NACK/timeout, tỷ lệ redelivery và DLQ growth. Một queue có ít message nhưng message cũ không được xử lý có thể báo hiệu lỗi nghiêm trọng hơn một queue lớn đang giảm đều.
+Set alerts on the oldest message age, continuously growing queue depth, confirm NACK/timeouts, redelivery rate, and DLQ growth. A queue with few messages where an old message goes unprocessed can indicate a more serious issue than a large queue that is steadily draining.
 
-## 13. Kiểm thử tích hợp AMQP
+## 13. AMQP integration testing
 
-Unit test có thể kiểm tra mapper, routing key và logic tạo envelope. Integration test với RabbitMQ cần xác minh topology, converter, routing và acknowledgement.
+Unit tests can verify mappers, routing keys, and envelope construction logic. Integration tests with RabbitMQ should verify topology, converters, routing, and acknowledgements.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Publish event hợp lệ | Message tới đúng queue theo binding |
-| Routing key không khớp | Message được trả về hoặc xử lý theo chính sách unroutable |
-| Consumer xử lý thành công | Listener kết thúc và message được ack theo cấu hình |
-| Consumer ném exception | Retry/requeue/DLX diễn ra theo policy |
-| Message không deserialize được | Được quarantine hoặc dead-letter, không retry vô hạn |
-| Producer timeout sau khi broker nhận | Retry không tạo side effect trùng |
-| Relay dừng sau confirm, trước mark SENT | Message có thể gửi lại và consumer deduplicate |
-| Queue/binding thay đổi | Topology được khai báo/migrate đúng |
-| Consumer restart | Message chưa ack được redeliver |
-| Event schema version cũ | Consumer hỗ trợ hoặc từ chối có kiểm soát |
-| Hai consumer cùng queue | Concurrency và ordering phù hợp yêu cầu |
+| Publish valid event | Message reaches the right queue according to bindings |
+| Unmatched routing key | Message is returned or handled according to unroutable policy |
+| Consumer succeeds | Listener finishes and message is acked per configuration |
+| Consumer throws exception | Retry/requeue/DLX behaves according to policy |
+| Un-deserializable message | Quarantined or dead-lettered, not retried infinitely |
+| Producer timeout after broker receipt | Retry does not create duplicate side effects |
+| Relay stops after confirm, before marking SENT | Message can be resent and consumer deduplicates |
+| Queue/binding changes | Topology is declared/migrated properly |
+| Consumer restart | Unacked messages are redelivered |
+| Older event schema version | Consumer supports or rejects in a controlled manner |
+| Two consumers on the same queue | Concurrency and ordering match requirements |
 
-Test cần xác minh failure window thực tế. Chỉ mock RabbitTemplate và kiểm tra convertAndSend được gọi chưa chứng minh broker đã nhận, route đúng hoặc consumer đã ack.
+Tests must verify actual failure windows. Merely mocking RabbitTemplate and verifying convertAndSend was called does not prove the broker received, routed properly, or the consumer acked.
 
-## 14. Lỗi thiết kế thường gặp
+## 14. Common design pitfalls
 
-**Module nghiệp vụ phụ thuộc RabbitTemplate.** Logic domain bị gắn với broker và topology. Dùng application event và adapter ở ranh giới tích hợp.
+**Business modules depending on RabbitTemplate.** Domain logic becomes coupled to the broker and topology. Use application events and adapters at the integration boundary.
 
-**Gửi entity trực tiếp làm payload.** Consumer bị phụ thuộc cấu trúc persistence nội bộ. Dùng integration DTO có schema version.
+**Sending entities directly as payloads.** Consumers become coupled to internal persistence structures. Use versioned integration DTOs.
 
-**Dùng routing key như partition key.** RabbitMQ định tuyến qua exchange/binding; ordering phụ thuộc queue và consumer. Xác định đúng semantics của broker.
+**Using routing keys like partition keys.** RabbitMQ routes through exchanges/bindings; ordering depends on queues and consumers. Understand the broker's semantics accurately.
 
-**Coi convertAndSend là publish thành công.** Cần publisher confirm và xử lý returned message khi routing bắt buộc.
+**Treating convertAndSend as a successful publish.** Publisher confirms and handling returned messages when routing is mandatory are required.
 
-**Coi publisher confirm là consumer ack.** Confirm chỉ xác nhận broker xử lý publish theo semantics của nó. Consumer cần acknowledgement riêng.
+**Treating a publisher confirm as a consumer ack.** A confirm only verifies the broker handled the publish per its semantics. Consumers need separate acknowledgements.
 
-**Gửi trực tiếp sau commit cho event bắt buộc không mất.** Có thể mất event ở khoảng trống sau commit. Dùng outbox hoặc externalization bền vững.
+**Sending directly after commit for events that must not be lost.** Events can be lost in the post-commit window. Use an outbox or durable externalization.
 
-**Ack trước khi commit side effect.** Message có thể bị loại khỏi queue dù database rollback. Commit nghiệp vụ trước khi ack.
+**Acking before committing side effects.** The message may be removed from the queue even if the database rolls back. Commit business changes before acking.
 
-**Retry vô hạn không backoff.** Poison message có thể làm nghẽn queue. Dùng retry có giới hạn và DLX.
+**Infinite retries without backoff.** Poison messages can clog the queue. Use bounded retries and DLX.
 
-**Không idempotent consumer.** Redelivery là hành vi bình thường. Deduplicate theo event ID trong cùng transaction với side effect.
+**Non-idempotent consumers.** Redelivery is normal behavior. Deduplicate by event ID in the same transaction as the side effect.
 
-## 15. Quy trình thiết kế một AMQP adapter
+## 15. Workflow for designing an AMQP adapter
 
-Khi tích hợp một module Spring Modulith với RabbitMQ, hãy thực hiện theo trình tự:
+When integrating a Spring Modulith module with RabbitMQ, follow this sequence:
 
-1. Xác định event nghiệp vụ và integration contract độc lập.
-2. Xác định consumer, exchange, queue và binding cần thiết.
-3. Chọn exchange type và routing convention theo nhu cầu định tuyến.
-4. Khai báo durable topology và message converter phù hợp.
-5. Viết adapter publish, thêm event ID, schema version và correlation metadata.
-6. Cấu hình publisher confirms, mandatory returns và xử lý lỗi gửi.
-7. Viết listener với transaction và idempotency rõ ràng.
-8. Chọn retry, dead-letter và quy trình replay.
-9. Nếu event bắt buộc không được mất, ghi outbox cùng transaction và chỉ mark SENT sau confirm.
-10. Kiểm thử routing, ack, redelivery, duplicate và restart với RabbitMQ.
+1. Identify the business event and an independent integration contract.
+2. Identify the required consumers, exchanges, queues, and bindings.
+3. Choose the exchange type and routing convention based on routing needs.
+4. Declare durable topology and an appropriate message converter.
+5. Write the publish adapter, adding event ID, schema version, and correlation metadata.
+6. Configure publisher confirms, mandatory returns, and send error handling.
+7. Write the listener with clear transactions and idempotency.
+8. Choose retry, dead-letter, and replay procedures.
+9. If the event must not be lost, write to an outbox in the same transaction and only mark SENT after confirm.
+10. Test routing, acks, redelivery, duplicates, and restarts with RabbitMQ.
 
-Spring Modulith quản lý ranh giới module và publication nội bộ; Spring AMQP cung cấp abstraction để giao tiếp với RabbitMQ. Adapter kết nối hai lớp bằng integration contract rõ ràng. Khi topology, publisher confirm, consumer acknowledgement, outbox và idempotency được thiết kế cùng nhau, event có thể đi qua ranh giới tiến trình với khả năng phục hồi và quan sát phù hợp với yêu cầu nghiệp vụ.
+Spring Modulith manages module boundaries and internal publications; Spring AMQP provides abstractions for communicating with RabbitMQ. The adapter connects the two layers with a clear integration contract. When topology, publisher confirms, consumer acknowledgements, outbox, and idempotency are designed together, events can cross process boundaries with resilience and observability aligned to business requirements.

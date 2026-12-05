@@ -1,139 +1,139 @@
-# External TLS authentication strategy
+# External TLS Authentication Strategy
 
-## 1. Bài toán: xác thực LDAP bằng chứng chỉ ứng dụng
+## 1. Problem Statement: Authenticating LDAP with an Application Certificate
 
-Trong một dịch vụ Java dùng **Spring LDAP**, `LdapTemplate`, `LdapClient` hoặc ODM thực hiện tìm kiếm, xác thực và cập nhật entry bằng những kết nối do `ContextSource` cung cấp. Cách cấu hình quen thuộc là kết nối LDAPS hoặc StartTLS, sau đó **simple bind** bằng DN và mật khẩu tài khoản dịch vụ.
+In a Java service using **Spring LDAP**, `LdapTemplate`, `LdapClient`, or ODM performs searches, authentication, and entry updates using connections supplied by a `ContextSource`. The familiar setup connects via LDAPS or StartTLS and then executes a **simple bind** with a service account DN and password.
 
-Một số tổ chức muốn xác thực ứng dụng theo **chứng chỉ client TLS** thay vì phân phối mật khẩu LDAP cho từng dịch vụ. Máy chủ thư mục kiểm tra chứng chỉ client và gắn danh tính chứng chỉ với danh tính LDAP có quyền truy cập phù hợp. Với mô hình này, Spring LDAP cung cấp `ExternalTlsDirContextAuthenticationStrategy`, một chiến lược xác thực sử dụng **StartTLS và SASL EXTERNAL**.
+Some organizations prefer authenticating applications via **TLS client certificates** instead of distributing LDAP passwords to each service. The directory server verifies the client certificate and maps the certificate identity to an LDAP identity with appropriate access permissions. For this model, Spring LDAP provides `ExternalTlsDirContextAuthenticationStrategy`, an authentication strategy that uses **StartTLS and SASL EXTERNAL**.
 
-Ví dụ, dịch vụ quản lý nhân sự cần tìm `uid`, `mail` và `memberOf` trong thư mục LDAP. Tổ chức cấp chứng chỉ client riêng cho dịch vụ, rồi quy định máy chủ LDAP ánh xạ chứng chỉ đó tới tài khoản chỉ đọc. Ứng dụng thực hiện StartTLS, trình bày chứng chỉ client trong quá trình bắt tay theo yêu cầu máy chủ, tiếp đến dùng **SASL EXTERNAL bind** để LDAP server nhận diện danh tính ứng dụng. Nếu bất kỳ bước nào thất bại, ứng dụng phải ngừng thao tác LDAP.
+For example, an HR service needs to look up `uid`, `mail`, and `memberOf` in the LDAP directory. The organization issues a dedicated client certificate to the service and configures the LDAP server to map that certificate to a read-only account. The application performs StartTLS, presents the client certificate during the handshake as requested by the server, and then uses a **SASL EXTERNAL bind** so the LDAP server recognizes the application’s identity. If any step fails, the application must abort LDAP operations.
 
-Trong chương **TLS và bảo mật kết nối**, bài học này giúp người học:
+In the **TLS and Connection Security** chapter, this lesson helps learners:
 
-- Phân biệt **TLS mã hóa đường truyền**, **mTLS xác thực client ở tầng TLS** và **SASL EXTERNAL xác thực danh tính LDAP**.
-- Hiểu cách `ExternalTlsDirContextAuthenticationStrategy` tham gia vòng đời `LdapContextSource`.
-- Cấu hình keystore chứa chứng chỉ/khóa client, truststore chứa CA đáng tin và chính sách xác minh máy chủ.
-- Xác minh quyền LDAP thực tế, xử lý lỗi và kiểm thử các trường hợp TLS hoặc SASL EXTERNAL bị từ chối.
+- Distinguish **TLS transport encryption**, **mTLS client authentication at the TLS layer**, and **SASL EXTERNAL LDAP identity authentication**.
+- Understand how `ExternalTlsDirContextAuthenticationStrategy` fits into the `LdapContextSource` lifecycle.
+- Configure a keystore containing the client certificate/key, a truststore containing trusted CAs, and server verification policies.
+- Verify actual LDAP permissions, handle errors, and test cases where TLS or SASL EXTERNAL is rejected.
 
-## 2. Hiểu đúng mTLS và SASL EXTERNAL
+## 2. Understanding mTLS and SASL EXTERNAL
 
-Ba cơ chế có liên quan nhưng thực hiện những công việc khác nhau:
+These three mechanisms are related but perform distinct tasks:
 
-| Cơ chế | Tầng xử lý | Trả lời câu hỏi gì? |
+| Mechanism | Processing Layer | Question It Answers |
 | --- | --- | --- |
-| TLS (LDAPS/StartTLS) | Kết nối mạng | Nội dung LDAP có được truyền trên kênh bảo mật và client có xác minh đúng máy chủ không? |
-| Mutual TLS (mTLS) | Bắt tay TLS | Máy chủ có yêu cầu, kiểm tra và chấp nhận **chứng chỉ client** không? |
-| SASL EXTERNAL | Xác thực LDAP | Máy chủ có chấp nhận dùng danh tính do lớp ngoài (ví dụ TLS client certificate) cung cấp để gán quyền LDAP không? |
+| TLS (LDAPS/StartTLS) | Network connection | Is LDAP content transmitted over a secure channel, and did the client verify the right server? |
+| Mutual TLS (mTLS) | TLS handshake | Did the server request, verify, and accept the **client certificate**? |
+| SASL EXTERNAL | LDAP authentication | Does the server accept using the identity provided by an outer layer (e.g., TLS client certificate) to assign LDAP privileges? |
 
-Đây là các bước riêng. **Có TLS không đồng nghĩa có mTLS**: TLS thông thường chỉ yêu cầu máy chủ trình bày chứng chỉ. **Có mTLS cũng chưa đồng nghĩa đã LDAP bind**: máy chủ thư mục vẫn phải hỗ trợ cơ chế SASL EXTERNAL và ánh xạ danh tính được TLS xác thực tới danh tính LDAP.
+These are separate steps. **Having TLS does not imply mTLS**: standard TLS only requires the server to present a certificate. **Having mTLS also does not imply an LDAP bind has occurred**: the directory server must still support SASL EXTERNAL and map the TLS-verified identity to an LDAP identity.
 
-Ngược lại, SASL EXTERNAL không bảo đảm tài khoản có quyền sửa entry. Quyền đọc/ghi do **ACL và chính sách của LDAP server** quyết định.
+Conversely, SASL EXTERNAL does not guarantee an account can modify entries. Read/write permissions are governed by **LDAP server ACLs and policies**.
 
-### 2.1. So sánh hai chiến lược TLS của Spring LDAP
+### 2.1. Comparing the Two Spring LDAP TLS Strategies
 
-| Tiêu chí | `DefaultTlsDirContextAuthenticationStrategy` | `ExternalTlsDirContextAuthenticationStrategy` |
+| Criterion | `DefaultTlsDirContextAuthenticationStrategy` | `ExternalTlsDirContextAuthenticationStrategy` |
 | --- | --- | --- |
-| Thiết lập kênh an toàn | Nâng cấp LDAP sang TLS qua StartTLS | Nâng cấp LDAP sang TLS qua StartTLS |
-| Cách LDAP bind | SIMPLE, sử dụng DN và mật khẩu | SASL EXTERNAL, sử dụng danh tính do lớp TLS cung cấp |
-| Thông tin cần cho xác thực LDAP | Bind DN và password | Chứng chỉ client cùng khóa riêng, cấu hình mapping phía máy chủ; thường không cần mật khẩu LDAP |
-| Yêu cầu server | Hỗ trợ StartTLS và SIMPLE bind trên TLS | Hỗ trợ StartTLS, client-certificate TLS và SASL EXTERNAL |
-| Sai sót điển hình | Gửi simple bind trên kết nối chưa được TLS bảo vệ | Có chứng chỉ client nhưng thiếu SASL EXTERNAL/mapping, hoặc dùng nhầm SIMPLE bind |
+| Secure channel setup | Upgrades LDAP to TLS via StartTLS | Upgrades LDAP to TLS via StartTLS |
+| LDAP bind method | SIMPLE, using DN and password | SASL EXTERNAL, using the identity provided by the TLS layer |
+| Info needed for LDAP auth | Bind DN and password | Client certificate with private key, server-side mapping config; usually no LDAP password |
+| Server requirements | Supports StartTLS and SIMPLE bind over TLS | Supports StartTLS, TLS client certificates, and SASL EXTERNAL |
+| Typical mistake | Sending simple bind over an unprotected connection | Having a client cert without SASL EXTERNAL/mapping, or mistakenly using SIMPLE bind |
 
-Trong Java, hai lớp trên cùng kế thừa `AbstractTlsDirContextAuthenticationStrategy` và được gắn qua `LdapContextSource#setAuthenticationStrategy(...)`. Việc lựa chọn phụ thuộc **phương thức xác thực** mà LDAP server hỗ trợ, không chỉ phụ thuộc nhu cầu mã hóa.
+In Java, both classes extend `AbstractTlsDirContextAuthenticationStrategy` and are attached via `LdapContextSource#setAuthenticationStrategy(...)`. The choice depends on the **authentication method** supported by the LDAP server, not merely the need for encryption.
 
-**Phạm vi chính của chiến lược External TLS:** mở kết nối `ldap://`, yêu cầu **StartTLS**, thương lượng TLS và áp dụng SASL EXTERNAL. URL `ldaps://` đã thiết lập TLS ngay từ đầu; không nên mặc định ghép `ldaps://` với chiến lược *có bước StartTLS* mà chưa kiểm chứng tương thích. Nếu hạ tầng muốn SASL EXTERNAL trên LDAPS, cần kiểm tra cơ chế hỗ trợ của client/JNDI và cấu hình riêng phù hợp.
+**Primary scope of the External TLS strategy:** opening an `ldap://` connection, requesting **StartTLS**, negotiating TLS, and applying SASL EXTERNAL. An `ldaps://` URL already establishes TLS from the start; do not blindly pair `ldaps://` with a strategy that *has a StartTLS step* without verifying compatibility. If infrastructure requires SASL EXTERNAL over LDAPS, verify client/JNDI support and apply an appropriate dedicated configuration.
 
-## 3. Luồng hoạt động từ ContextSource đến LDAP server
+## 3. Flow from ContextSource to LDAP Server
 
 ~~~mermaid
 sequenceDiagram
     participant App as LdapTemplate/LdapClient
     participant CS as LdapContextSource
     participant Dir as LDAP server
-    App->>CS: Yêu cầu LDAP context
-    CS->>Dir: Mở TCP ldap://:389
+    App->>CS: Request LDAP context
+    CS->>Dir: Open TCP ldap://:389
     CS->>Dir: StartTLS ExtendedRequest
-    Dir-->>CS: Chấp nhận StartTLS
-    CS->>Dir: TLS handshake; client xác minh server certificate
-    Dir->>CS: TLS CertificateRequest (khi cấu hình mTLS)
-    CS->>Dir: Chứng chỉ client và bằng chứng sở hữu private key
-    Dir->>Dir: Kiểm tra chứng chỉ client theo chính sách
-    Note over CS,Dir: Kênh TLS đã thiết lập và xác minh
+    Dir-->>CS: Accept StartTLS
+    CS->>Dir: TLS handshake; client verifies server certificate
+    Dir->>CS: TLS CertificateRequest (when mTLS is configured)
+    CS->>Dir: Client certificate and proof of private key possession
+    Dir->>Dir: Validate client certificate per policy
+    Note over CS,Dir: TLS channel established and verified
     CS->>Dir: LDAP SASL bind: EXTERNAL
-    Dir->>Dir: Ánh xạ TLS identity sang LDAP authorization identity
-    Dir-->>CS: BindResponse thành công
-    CS-->>App: Context đã xác thực
-    App->>Dir: SearchRequest hoặc thao tác entry qua TLS
-    Dir-->>App: Kết quả theo ACL LDAP
+    Dir->>Dir: Map TLS identity to LDAP authorization identity
+    Dir-->>CS: Successful BindResponse
+    CS-->>App: Authenticated context
+    App->>Dir: SearchRequest or entry operations over TLS
+    Dir-->>App: Results per LDAP ACLs
 ~~~
 
-Sơ đồ rút gọn các bước của TLS handshake; thứ tự thông điệp chi tiết còn phụ thuộc phiên bản TLS và server. Điều kiện quan trọng là **server certificate được client xác minh, client certificate được server chấp nhận nếu chính sách yêu cầu, và SASL EXTERNAL bind thành công trước khi dùng quyền truy cập thư mục**.
+The diagram abbreviates TLS handshake steps; exact message ordering also depends on the TLS version and server. The critical condition is that **the server certificate is verified by the client, the client certificate is accepted by the server when policy requires it, and the SASL EXTERNAL bind succeeds before using directory access permissions**.
 
-Trong thực tế, máy chủ có thể từ chối một chứng chỉ client hợp lệ ở tầng TLS vì không có quy tắc ánh xạ danh tính LDAP phù hợp; cũng có thể chấp nhận EXTERNAL nhưng cấp quyền hạn chế. Cần kiểm tra cả hai lớp xác thực và ACL, thay vì suy đoán từ kết quả bắt tay TLS.
+In practice, a server may reject an otherwise valid client certificate at the TLS layer if no matching LDAP identity mapping rule exists; or it may accept EXTERNAL yet grant restricted permissions. Check both authentication layers and ACLs rather than inferring from TLS handshake results alone.
 
-### 3.1. Lớp bảo mật nào phát hiện lỗi nào?
+### 3.1. Which Security Layer Detects Which Error?
 
-| Tình huống | Lớp phát hiện thường gặp | Kết quả mong đợi |
+| Situation | Typical Detecting Layer | Expected Outcome |
 | --- | --- | --- |
-| Chứng chỉ LDAP server không đáng tin | Java TLS trust manager | Không thiết lập phiên TLS |
-| Chứng chỉ server sai hostname/SAN | Java/JNDI hostname verification | Từ chối endpoint |
-| Client không có private key/chứng chỉ phù hợp | TLS handshake, hoặc server policy | Không xác thực mTLS thành công |
-| Server không hỗ trợ SASL EXTERNAL | LDAP SASL bind | Báo lỗi xác thực/cơ chế không hỗ trợ |
-| Server không ánh xạ được client certificate | Server mapping/SASL authorization | Từ chối hoặc không cấp danh tính dự kiến |
-| Mapping đúng nhưng không được đọc `ou=people` | LDAP access control | Search bị từ chối hoặc không trả dữ liệu theo chính sách |
+| Untrusted LDAP server certificate | Java TLS trust manager | TLS session not established |
+| Server certificate wrong hostname/SAN | Java/JNDI hostname verification | Endpoint rejected |
+| Client lacks matching private key/certificate | TLS handshake, or server policy | mTLS authentication does not succeed |
+| Server does not support SASL EXTERNAL | LDAP SASL bind | Reports authentication/unsupported mechanism error |
+| Server cannot map client certificate | Server mapping / SASL authorization | Rejects or does not grant intended identity |
+| Mapping correct, but denied reading `ou=people` | LDAP access control | Search rejected or filtered per policy |
 
-## 4. Chuẩn bị máy chủ và danh tính trước khi viết Java
+## 4. Preparing the Server and Identities Before Writing Java
 
-`ExternalTlsDirContextAuthenticationStrategy` **không tự cấu hình server**. Trước khi triển khai, người quản trị phải bảo đảm:
+`ExternalTlsDirContextAuthenticationStrategy` **does not configure the server itself**. Before deployment, administrators must ensure:
 
-1. LDAP endpoint hỗ trợ **StartTLS** và có chứng chỉ server hợp lệ cho đúng hostname, với chuỗi CA đáng tin.
-2. TLS server được cấu hình **yêu cầu hoặc chấp nhận chứng chỉ client**, đồng thời kiểm tra CA phát hành chứng chỉ client, hiệu lực và ràng buộc sử dụng phù hợp.
-3. Máy chủ có cơ chế **SASL EXTERNAL**, cho phép dùng danh tính do TLS đã xác thực để bind.
-4. Có quy tắc chuyển chứng chỉ client/identity từ tầng TLS sang một **authorization identity LDAP** hợp lệ. Cách ánh xạ phụ thuộc sản phẩm (ví dụ OpenLDAP, 389 Directory Server hoặc máy chủ khác).
-5. Authorization identity được cấp đúng quyền theo nguyên tắc **least privilege**, ví dụ chỉ tìm kiếm người dùng/nhóm cần thiết.
-6. Có quy trình cấp phát, thu hồi và thay mới chứng chỉ client, bảo vệ khóa riêng, và thử nghiệm khi chứng chỉ hết hạn.
+1. The LDAP endpoint supports **StartTLS** and has a valid server certificate for the exact hostname, with a trusted CA chain.
+2. The TLS server is configured to **request or require client certificates**, validating the issuing CA, validity dates, and appropriate usage constraints.
+3. The server enables **SASL EXTERNAL**, allowing the identity authenticated by TLS to be used for binding.
+4. There is a rule converting the client certificate/identity from the TLS layer into a valid **LDAP authorization identity**. Mapping syntax depends on the product (e.g., OpenLDAP, 389 Directory Server, or another server).
+5. The authorization identity is granted only the required permissions under **least privilege**, such as searching only necessary users/groups.
+6. Processes exist for issuing, revoking, and rotating client certificates, protecting private keys, and testing certificate expiration.
 
-Không phải LDAP server nào cũng triển khai cùng cách ánh xạ chủ thể X.509 sang DN. Một số máy chủ yêu cầu cấu hình nhận diện chứng chỉ client ở tầng TLS, một số dùng quy tắc mapping định danh SASL. Không thể “sửa” lỗi mapping chỉ bằng thay DN trong `LdapContextSource`, vì danh tính EXTERNAL được suy ra từ cơ chế xác thực bên ngoài.
+Not every LDAP server implements X.509 subject-to-DN mapping the same way. Some servers require client certificate recognition at the TLS layer, while others use SASL identity mapping rules. You cannot “fix” mapping errors simply by changing the DN in `LdapContextSource`, because the EXTERNAL identity is derived from the external authentication mechanism.
 
-### 4.1. Quy tắc quyền hạn rõ ràng
+### 4.1. Clear Permission Rules
 
-Ví dụ máy chủ ánh xạ chứng chỉ của dịch vụ `people-lookup` thành một authorization identity có quyền tìm kiếm `ou=people,dc=example,dc=org` nhưng không có quyền sửa thành viên nhóm. Khi ấy:
+For example, the server maps the `people-lookup` service certificate to an authorization identity that can search `ou=people,dc=example,dc=org` but cannot modify group memberships. Then:
 
-- Thao tác `search` hợp lệ có thể thành công.
-- Thao tác `modify` trên `memberOf` phải bị ACL từ chối.
-- Nếu chứng chỉ đã bị thu hồi hoặc thay bằng chứng chỉ không được phép, client phải mất quyền kết nối/xác thực theo chính sách.
+- Valid `search` operations can succeed.
+- `modify` operations on `memberOf` must be rejected by ACLs.
+- If the certificate is revoked or swapped for an unauthorized one, the client must lose connection/authentication access per policy.
 
-Lưu ý: **chứng chỉ client không được dùng làm “quyền quản trị” mặc định**. Server phải kiểm tra cả danh tính và quyền truy cập cụ thể.
+Note: **client certificates must not be treated as default “admin privileges.”** The server must verify both identity and specific access rights.
 
-## 5. Chuẩn bị Java keystore và truststore
+## 5. Preparing the Java Keystore and Truststore
 
-Trong trường hợp TLS hai chiều, ứng dụng Java có hai nhu cầu khác nhau:
+In two-way TLS, the Java application has two distinct needs:
 
-| Cấu hình phía ứng dụng | Thường chứa | Vai trò |
+| Application-Side Configuration | Typically Contains | Role |
 | --- | --- | --- |
-| `javax.net.ssl.keyStore` | Khóa riêng client cùng chuỗi chứng chỉ client | Cung cấp danh tính TLS của ứng dụng khi server yêu cầu |
-| `javax.net.ssl.trustStore` | CA/trust anchor được phép tin | Xác minh certificate chain của LDAP server |
+| `javax.net.ssl.keyStore` | Client private key and client certificate chain | Supplies the application’s TLS identity when requested by the server |
+| `javax.net.ssl.trustStore` | Allowed trusted CAs / trust anchors | Verifies the LDAP server’s certificate chain |
 
-**Keystore không thay thế truststore.** Việc client có chứng chỉ riêng không có nghĩa nó tự động tin đúng server. Tương tự, truststore chứa CA server không làm máy chủ tự động chấp nhận chứng chỉ client.
+**A keystore does not replace a truststore.** A client having its own certificate does not automatically mean it trusts the right server. Likewise, a truststore containing the server’s CA does not make the server automatically accept the client certificate.
 
-### 5.1. Chứng chỉ client cần phù hợp mục đích
+### 5.1. Client Certificates Must Match Intended Usage
 
-Thông thường tổ chức/PKI sẽ cấp private key và chứng chỉ client với `Extended Key Usage` phù hợp, chẳng hạn `clientAuth` khi chính sách yêu cầu. Chứng chỉ client phải thuộc một CA mà LDAP server chấp nhận, còn khóa riêng phải được bảo vệ với quyền truy cập hạn chế.
+Typically, the organization/PKI issues a private key and client certificate with an appropriate `Extended Key Usage`, such as `clientAuth` when policy requires it. The client certificate must chain to a CA accepted by the LDAP server, and the private key must be protected with restricted file permissions.
 
-Nếu được bàn giao dưới dạng PKCS#12 (`.p12`/`.pfx`), có thể kiểm tra **thông tin không nhạy cảm** của keystore:
+If delivered as PKCS#12 (`.p12`/`.pfx`), you can inspect **non-sensitive details** of the keystore:
 
 ~~~bash
-# Kiểm tra alias/chứng chỉ; keytool sẽ hỏi mật khẩu store.
+# Inspect alias/certificates; keytool will prompt for the store password.
 keytool -list -v \
   -keystore /etc/app/security/ldap-client.p12 \
   -storetype PKCS12
 ~~~
 
-Tệp này có thể chứa **private key**, vì vậy không đưa vào kho mã nguồn, artifact công khai, ảnh chụp lỗi hoặc file đính kèm để chia sẻ tùy tiện. Nếu dùng HSM hoặc kho secret của môi trường, cách tích hợp key material có thể khác với JVM system properties; phải kiểm tra socket factory/SSLContext sử dụng thực tế.
+This file may contain a **private key**, so never place it in source repositories, public artifacts, error screenshots, or casual file attachments. When using an HSM or environment secret store, key material integration may differ from JVM system properties; verify the actual socket factory / `SSLContext` in use.
 
-### 5.2. Truststore cho certificate server
+### 5.2. Truststore for the Server Certificate
 
-Giả sử tổ chức cấp tệp CA đáng tin `directory-root-ca.pem` qua kênh đã xác minh:
+Suppose the organization provides a trusted CA file `directory-root-ca.pem` via a verified channel:
 
 ~~~bash
 keytool -importcert \
@@ -148,11 +148,11 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-Trước khi nhập, đối chiếu fingerprint và thông tin CA với bản ghi từ quản trị PKI. Không nhập chứng chỉ từ một endpoint khả nghi chỉ để tắt lỗi xác minh. Đồng thời kiểm tra **hostname/SAN** của LDAP server; chain hợp lệ nhưng hostname sai vẫn phải bị từ chối.
+Before importing, verify the fingerprint and CA details against records from PKI administration. Never import a certificate from a suspect endpoint just to silence verification errors. Also check the **hostname/SAN** of the LDAP server; a valid chain with a wrong hostname must still be rejected.
 
-### 5.3. Truyền cấu hình cho JVM
+### 5.3. Passing Configuration to the JVM
 
-Có thể dùng các thuộc tính JSSE khi khởi chạy ứng dụng, thay đường dẫn theo môi trường:
+You can pass JSSE properties when launching the application, adjusting paths for your environment:
 
 ~~~text
 -Djavax.net.ssl.keyStore=/etc/app/security/ldap-client.p12
@@ -161,15 +161,15 @@ Có thể dùng các thuộc tính JSSE khi khởi chạy ứng dụng, thay đ�
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Mật khẩu keystore/truststore, nếu được yêu cầu, cần cung cấp bằng cách quản lý bí mật phù hợp với hệ thống triển khai. Tránh gõ secret trực tiếp trong dòng lệnh được lưu lịch sử, log CI hoặc tệp cấu hình công khai. Các thuộc tính `javax.net.ssl.keyStorePassword` và `javax.net.ssl.trustStorePassword` là những thiết lập JSSE có thể liên quan, nhưng **đường phân phối giá trị** phải được thiết kế phù hợp chính sách bảo vệ bí mật.
+Keystore/truststore passwords, if required, should be supplied using secret management appropriate for the deployment platform. Avoid typing secrets directly on command lines saved to shell history, CI logs, or public config files. `javax.net.ssl.keyStorePassword` and `javax.net.ssl.trustStorePassword` are relevant JSSE settings, but **the value delivery path** must align with secret protection policy.
 
-Nếu sử dụng `SSLSocketFactory` hoặc `SSLContext` tùy biến, hãy xác minh nó nạp đúng key material và trust anchors. Không mặc định cấu hình JVM luôn có hiệu lực cho mọi library tùy biến.
+If using a custom `SSLSocketFactory` or `SSLContext`, verify that it loads the proper key material and trust anchors. Never assume JVM properties always take effect for every custom library.
 
-## 6. Cấu hình ExternalTlsDirContextAuthenticationStrategy
+## 6. Configuring ExternalTlsDirContextAuthenticationStrategy
 
-### 6.1. Spring LDAP với LdapContextSource
+### 6.1. Spring LDAP with LdapContextSource
 
-Ví dụ sau tập trung vào cấu hình **StartTLS và SASL EXTERNAL**. Chứng chỉ client/khóa riêng và truststore được cung cấp qua cấu hình TLS của JVM trong môi trường triển khai.
+The following example focuses on configuring **StartTLS and SASL EXTERNAL**. Client certificate/private key and truststore are supplied via JVM TLS configuration in the deployment environment.
 
 ~~~yaml
 # application.yml
@@ -199,7 +199,7 @@ public class ExternalTlsLdapConfiguration {
         source.setUrl(url);                 // ldap://...:389
         source.setBase(base);
         source.setAnonymousReadOnly(false);
-        source.setPooled(false);           // Không dùng JNDI native pooling với StartTLS
+        source.setPooled(false);           // Disable native JNDI pooling with StartTLS
 
         source.setAuthenticationStrategy(
             new ExternalTlsDirContextAuthenticationStrategy()
@@ -214,13 +214,13 @@ public class ExternalTlsLdapConfiguration {
 }
 ~~~
 
-Trong cấu hình này, ứng dụng không khai báo `setUserDn` và `setPassword` cho simple bind, vì mục tiêu là **SASL EXTERNAL với chứng chỉ client**. Chính máy chủ LDAP quyết định authorization identity dựa trên danh tính bên ngoài đã xác thực; điều đó không có nghĩa `LdapContextSource` tự tạo chứng chỉ client hoặc tự cấu hình mapping của server.
+In this configuration, the application does not declare `setUserDn` or `setPassword` for simple bind because the goal is **SASL EXTERNAL with a client certificate**. The LDAP server itself determines the authorization identity from the verified external identity; that does not mean `LdapContextSource` generates client certificates or configures server mappings on its own.
 
-Spring quản lý lifecycle khởi tạo bean `LdapContextSource`. Nếu khởi tạo trực tiếp bên ngoài container, cần thực hiện đúng lifecycle của Spring LDAP trước khi lấy context. Ví dụ định nghĩa bean trên chỉ minh họa cấu hình; để chạy được, môi trường còn cần endpoint LDAP hỗ trợ StartTLS, chứng chỉ client/CA hợp lệ, SASL EXTERNAL và quy tắc ánh xạ server.
+Spring manages the `LdapContextSource` bean initialization lifecycle. If instantiating it directly outside the container, invoke Spring LDAP’s lifecycle properly before obtaining contexts. The bean example above only illustrates configuration; to run, the environment also needs an LDAP endpoint supporting StartTLS, valid client/CA certificates, SASL EXTERNAL, and server mapping rules.
 
-### 6.2. Vì sao không dùng riêng cấu hình spring.ldap.urls?
+### 6.2. Why Not Use spring.ldap.urls Alone?
 
-Ví dụ sau **chưa đủ** để xác thực SASL EXTERNAL:
+The following example is **not sufficient** for SASL EXTERNAL authentication:
 
 ~~~yaml
 spring:
@@ -228,39 +228,39 @@ spring:
     urls: ldap://directory.example.org:389
 ~~~
 
-URI `ldap://` chỉ xác định điểm kết nối LDAP ban đầu. Nó không tự kích hoạt StartTLS, không trình bày chứng chỉ client và không tự chuyển sang EXTERNAL bind. Cần bảo đảm bean `LdapContextSource` mà `LdapTemplate`/`LdapClient` sử dụng **thực sự có** `ExternalTlsDirContextAuthenticationStrategy`.
+The `ldap://` URI only defines the initial LDAP connection point. It does not trigger StartTLS, does not present a client certificate, and does not switch to EXTERNAL bind. Ensure the `LdapContextSource` bean used by `LdapTemplate`/`LdapClient` **actually has** `ExternalTlsDirContextAuthenticationStrategy`.
 
-Nếu ứng dụng Spring Boot vừa dùng auto-configuration vừa khai báo context source thủ công, hãy kiểm tra bean được inject vào mỗi đường truy cập. Nhiều `ContextSource`, kết nối JNDI trực tiếp, endpoint dự phòng hoặc referral có thể dẫn đến những đường kết nối không dùng chiến lược đã định.
+If a Spring Boot application mixes auto-configuration with manual context source declarations, verify which bean is injected into every access path. Multiple `ContextSource` beans, direct JNDI calls, backup endpoints, or referrals can lead to paths not using the intended strategy.
 
-### 6.3. Thay đổi hành vi xác minh TLS
+### 6.3. Customizing TLS Verification Behavior
 
-`ExternalTlsDirContextAuthenticationStrategy` kế thừa các tùy chọn của `AbstractTlsDirContextAuthenticationStrategy`, trong đó có:
+`ExternalTlsDirContextAuthenticationStrategy` inherits options from `AbstractTlsDirContextAuthenticationStrategy`, including:
 
-| API | Vai trò | Khuyến nghị |
+| API | Role | Recommendation |
 | --- | --- | --- |
-| `setHostnameVerifier(...)` | Đặt verifier tùy biến cho chứng chỉ server ở bước StartTLS | Giữ mặc định khi phù hợp; nếu tùy biến phải xác minh danh tính thật, **không** luôn trả về `true` |
-| `setSslSocketFactory(...)` | Đặt socket factory cho StartTLS handshake | Chỉ tùy biến khi có nhu cầu quản lý SSLContext/key/trust rõ ràng; kiểm thử mTLS thực tế |
-| `setShutdownTlsGracefully(...)` | Chọn có thực hiện kết thúc TLS rõ ràng trước khi đóng context | Mặc định `false`; cần kiểm thử vì server LDAP khác nhau về cách đóng StartTLS |
+| `setHostnameVerifier(...)` | Sets a custom verifier for the server certificate during StartTLS | Keep default when suitable; if customized, verify actual identity and **never** return `true` unconditionally |
+| `setSslSocketFactory(...)` | Sets the socket factory for the StartTLS handshake | Customize only when explicit SSLContext/key/trust management is required; test actual mTLS |
+| `setShutdownTlsGracefully(...)` | Chooses whether to explicitly tear down TLS before closing the context | Defaults to `false`; test because LDAP servers vary in StartTLS shutdown behavior |
 
-Ví dụ khi cần thay đổi hành vi đóng TLS:
+Example when TLS shutdown behavior needs adjustment:
 
 ~~~java
 ExternalTlsDirContextAuthenticationStrategy strategy =
     new ExternalTlsDirContextAuthenticationStrategy();
 
-// Chỉ bật khi server LDAP hỗ trợ đóng StartTLS theo cách này.
+// Enable only if the LDAP server supports closing StartTLS this way.
 strategy.setShutdownTlsGracefully(true);
 
 source.setAuthenticationStrategy(strategy);
 ~~~
 
-Đoạn mã rút gọn này giả định biến `source` đã tồn tại. Không bật `setShutdownTlsGracefully(true)` tùy tiện: một số server không hỗ trợ hành vi shutdown được yêu cầu. Dùng mặc định `false` khi chưa có nhu cầu hoặc bằng chứng vận hành rõ ràng.
+This abbreviated snippet assumes `source` already exists. Do not enable `setShutdownTlsGracefully(true)` arbitrarily: some servers do not support the required shutdown behavior. Leave it at the default `false` unless there is a clear need and operational evidence.
 
-**Không thiết lập hostname verifier bỏ qua chứng chỉ**, không tự hạ cấp sang LDAP không TLS sau lỗi và không suy đoán rằng xác thực client certificate là thành công chỉ vì kết nối TCP mở được.
+**Never configure a hostname verifier that ignores certificates**, never downgrade to non-TLS LDAP on error, and never assume client certificate authentication succeeded just because a TCP connection opened.
 
-## 7. Truy vấn thư mục sau khi SASL EXTERNAL bind
+## 7. Querying the Directory After SASL EXTERNAL Bind
 
-Sau khi source tạo context đã xác thực, mã truy vấn bằng `LdapTemplate` vẫn có hình thức quen thuộc. Ví dụ tìm tên hiển thị của một người dùng:
+Once the source provides an authenticated context, query code using `LdapTemplate` keeps its familiar shape. For example, finding a user’s display name:
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -286,21 +286,21 @@ public class PeopleDirectory {
 }
 ~~~
 
-Đoạn mã `search` không có logic liên quan đến chứng chỉ: việc thương lượng TLS, SASL EXTERNAL bind và mở context phải được xử lý ở `LdapContextSource`. Tương tự, `LdapClient` và ODM phải sử dụng context source được cấu hình đúng.
+The `search` code contains no certificate logic: TLS negotiation, SASL EXTERNAL bind, and context creation must be handled in `LdapContextSource`. Likewise, `LdapClient` and ODM must use the properly configured context source.
 
-Kết quả tìm kiếm phụ thuộc **ACL của authorization identity** trên server. Nếu server ánh xạ client certificate sang danh tính không có quyền đọc `displayName`, truy vấn sẽ thất bại hoặc bị lọc theo chính sách dù TLS và EXTERNAL bind đã hoạt động.
+Search results depend on **the authorization identity’s ACLs** on the server. If the server maps the client certificate to an identity lacking permission to read `displayName`, the query will fail or be filtered by policy even though TLS and EXTERNAL bind succeeded.
 
-### 7.1. Phân biệt client identity và người dùng nghiệp vụ
+### 7.1. Distinguishing Client Identity from Business End Users
 
-Chứng chỉ dịch vụ dùng để xác thực **ứng dụng gọi thư mục**. Nó không tự xác thực người dùng cuối của một phiên web hay cấp quyền LDAP riêng theo từng người dùng đó. Nếu ứng dụng cần xác minh mật khẩu người dùng cuối, phải thiết kế quy trình riêng (ví dụ LDAP bind theo người dùng trên TLS) và bảo đảm quyền ứng dụng không bị lạm dụng để vượt qua kiểm tra nghiệp vụ.
+A service certificate authenticates **the application calling the directory**. It does not authenticate the end user of a web session or grant separate per-user LDAP privileges. If the application needs to verify an end user’s password, design a dedicated flow (such as per-user LDAP bind over TLS) and ensure application privileges are not misused to bypass business checks.
 
-Không dùng cùng một chứng chỉ client/khóa riêng cho mọi dịch vụ nếu tổ chức cần phân tách danh tính và thu hồi theo ứng dụng; cấp chứng chỉ/identity theo phạm vi và chính sách thích hợp.
+Do not share the same client certificate/private key across all services if the organization requires per-application identity separation and revocation; issue certificates/identities according to appropriate scope and policy.
 
-## 8. Kiểm tra với công cụ LDAP và Java
+## 8. Testing with LDAP Tools and Java
 
-### 8.1. Phân biệt kiểm tra TLS và kiểm tra SASL
+### 8.1. Separating TLS Checks from SASL Checks
 
-Kiểm tra TLS có thể dùng OpenSSL:
+TLS verification can be checked with OpenSSL:
 
 ~~~bash
 openssl s_client \
@@ -314,127 +314,127 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Trong lệnh thử nghiệm này, `-cert` và `-key` chỉ định chứng chỉ và private key **giả/lab** của client, còn `-CAfile` là nguồn CA tin server LDAP. Nếu server không yêu cầu chứng chỉ client trong TLS handshake, việc truyền hai tham số này chưa chứng minh server đã xác thực mTLS. OpenSSL kiểm tra TLS, **không thực hiện SASL EXTERNAL bind**.
+In this test command, `-cert` and `-key` point to the **dummy/lab** client certificate and private key, while `-CAfile` is the CA source trusted for the LDAP server. If the server does not request a client certificate during the TLS handshake, passing these two flags does not prove the server authenticated mTLS. OpenSSL tests TLS; **it does not perform a SASL EXTERNAL bind**.
 
-Chỉ chạy các lệnh với tài khoản và certificate thử nghiệm được phép; private key cần được bảo vệ, không đưa lên repository, log hay hệ thống chia sẻ công khai.
+Run commands only with authorized test accounts and certificates; protect private keys and never commit them to repositories, logs, or public shares.
 
-### 8.2. Thử SASL EXTERNAL với ldapwhoami
+### 8.2. Testing SASL EXTERNAL with ldapwhoami
 
-Với công cụ OpenLDAP, có thể dùng `ldapwhoami` để xem authorization identity sau khi EXTERNAL bind:
+With OpenLDAP tools, `ldapwhoami` can display the authorization identity after an EXTERNAL bind:
 
 ~~~bash
-# Cấu hình CA và client certificate/key qua cấu hình OpenLDAP client
-# trong lab, sau đó thực hiện StartTLS và SASL EXTERNAL.
+# Configure CA and client certificate/key via OpenLDAP client settings
+# in the lab, then execute StartTLS and SASL EXTERNAL.
 ldapwhoami \
   -H ldap://directory.example.org:389 \
   -ZZ \
   -Y EXTERNAL
 ~~~
 
-`-ZZ` yêu cầu StartTLS thành công; `-Y EXTERNAL` yêu cầu SASL EXTERNAL. Công cụ OpenLDAP dùng **cấu hình TLS riêng của nó** (CA, chứng chỉ client và khóa riêng), không tự đọc JVM keystore. Xem kết quả và log server để xác minh server đã ánh xạ chứng chỉ client tới đúng authorization identity dự kiến.
+`-ZZ` requires StartTLS to succeed; `-Y EXTERNAL` requests SASL EXTERNAL. OpenLDAP tools use **their own TLS configuration** (CA, client certificate, and private key) and do not read the JVM keystore automatically. Check both the output and server logs to verify the server mapped the client certificate to the expected authorization identity.
 
-Nếu chỉ dùng `ldapwhoami -Y EXTERNAL` mà không có TLS client certificate thực sự được server xác minh, thao tác có thể bị từ chối. Một số LDAP server không hỗ trợ EXTERNAL trên giao thức/kênh đã chọn hoặc có chính sách ánh xạ riêng.
+Running `ldapwhoami -Y EXTERNAL` without a TLS client certificate actually verified by the server may be rejected. Some LDAP servers do not support EXTERNAL on the selected protocol/channel or apply specific mapping policies.
 
-### 8.3. Kiểm thử qua Spring LDAP/JVM thực tế
+### 8.3. Testing via Real Spring LDAP / JVM
 
-Khi đã xác minh server và công cụ bên ngoài, chạy cùng thao tác `search` bằng bean `LdapContextSource` của ứng dụng Java. Có thể bật JSSE debug **tạm thời trong môi trường lab** để xem quá trình chọn certificate:
+Once the server and external tools are verified, run the same `search` operation using the Java application’s `LdapContextSource` bean. You can enable JSSE debug **temporarily in a lab environment** to inspect certificate selection:
 
 ~~~text
 -Djavax.net.debug=ssl,handshake,keymanager,trustmanager
 ~~~
 
-Tìm bằng chứng cho các bước:
+Look for evidence of each step:
 
-1. Client mở đúng endpoint `ldap://` và phát StartTLS request.
-2. Java xác minh server certificate chain và hostname.
-3. Khi server yêu cầu, JSSE chọn chứng chỉ client và chứng minh sở hữu private key phù hợp.
-4. TLS handshake thành công, sau đó LDAP SASL EXTERNAL bind thành công.
-5. Máy chủ xác định authorization identity/ACL đúng; thao tác `LdapTemplate` trả kết quả theo quyền.
+1. Client connects to the right `ldap://` endpoint and issues a StartTLS request.
+2. Java verifies the server certificate chain and hostname.
+3. When requested by the server, JSSE selects the client certificate and proves possession of the corresponding private key.
+4. TLS handshake succeeds, followed by a successful LDAP SASL EXTERNAL bind.
+5. Server resolves the right authorization identity/ACLs; `LdapTemplate` returns results per permissions.
 
-Các bản ghi debug có thể chứa metadata kết nối và thông tin chứng chỉ; không bật thường trực trong production hoặc chia sẻ log chưa kiểm soát.
+Debug output can contain connection metadata and certificate details; never leave it permanently enabled in production or share logs without control.
 
-## 9. Pooling, vòng đời TLS và sai lệch danh tính
+## 9. Pooling, TLS Lifecycle, and Identity Mismatch
 
-Cả `DefaultTlsDirContextAuthenticationStrategy` và `ExternalTlsDirContextAuthenticationStrategy` đều dùng StartTLS, vì vậy phải quan tâm vòng đời kết nối:
+Both `DefaultTlsDirContextAuthenticationStrategy` and `ExternalTlsDirContextAuthenticationStrategy` use StartTLS, so connection lifecycle matters:
 
-- **Tắt native JNDI LDAP connection pooling** đối với StartTLS. Trong ví dụ, `source.setPooled(false)` thể hiện chủ đích đó. Pooling mặc định của Spring LDAP/JNDI không được tùy tiện bật chỉ vì handshake TLS tốn tài nguyên.
-- Nếu cần tối ưu kết nối, cân nhắc **Spring LDAP pooling support** và kiểm thử đầy đủ việc cấp phát, kiểm tra, thu hồi, đóng context cùng phiên TLS.
-- Nếu thay đổi chứng chỉ client hoặc truststore, các kết nối TLS đã mở có thể đang dùng danh tính/chính sách cũ. Cần có cách quản lý vòng đời pool, giải phóng kết nối và xác minh chứng chỉ mới đã có hiệu lực.
-- Nếu server trả referral dẫn sang LDAP endpoint khác, mỗi kết nối mới phải đáp ứng chính sách StartTLS, chứng chỉ và ánh xạ danh tính; không tự thừa kế quyền/phiên TLS cũ.
-- Nếu có nhiều môi trường hoặc tenant, không tái sử dụng nhầm context được xác thực bằng chứng chỉ của tenant này cho tenant khác.
+- **Disable native JNDI LDAP connection pooling** for StartTLS. In the example, `source.setPooled(false)` expresses that intent. Default Spring LDAP/JNDI pooling must not be enabled blindly just because TLS handshakes consume resources.
+- If connection optimization is needed, consider **Spring LDAP pooling support** and thoroughly test allocation, validation, eviction, and closing contexts together with their TLS sessions.
+- When rotating client certificates or truststores, already-open TLS connections may still hold old identities/policies. Manage pool lifecycles, drain connections, and verify new certificates take effect.
+- If the server returns referrals pointing to other LDAP endpoints, each new connection must satisfy StartTLS, certificate, and identity mapping policies; never assume old TLS sessions/permissions carry over.
+- Across multiple environments or tenants, never mistakenly reuse a context authenticated with one tenant’s certificate for another tenant.
 
-`setShutdownTlsGracefully` có mặc định `false`. Khi muốn thay đổi, kiểm thử với LDAP server cụ thể; việc kết thúc TLS có thể phụ thuộc cách server đóng kết nối. Pool phải hủy context lỗi và không cho mượn lại phiên thiếu TLS hoặc xác thực sai danh tính.
+`setShutdownTlsGracefully` defaults to `false`. Before changing it, test against the specific LDAP server; TLS teardown can depend on how the server closes connections. Pools must discard failed contexts and never loan out sessions lacking TLS or bound to the wrong identity.
 
-## 10. Chẩn đoán lỗi
+## 10. Troubleshooting
 
-| Triệu chứng | Nhóm nguyên nhân thường gặp | Cách kiểm tra đúng |
+| Symptom | Common Cause Group | Proper Diagnostic Step |
 | --- | --- | --- |
-| `PKIX path building failed` | Client không tin certificate chain của server hoặc server thiếu intermediate | Kiểm tra Java truststore, chain server, CA đáng tin |
-| Hostname/SAN mismatch | URL client không khớp SAN của server | Kiểm tra tên endpoint; sửa certificate/DNS đúng, không tắt verifier |
-| TLS báo thiếu `client certificate` hoặc handshake alert | Server yêu cầu certificate mà client không cung cấp hoặc cung cấp certificate không hợp lệ | Kiểm tra client keystore, alias, key password, CA/EKU được server chấp nhận |
-| OpenSSL bắt tay thành công nhưng Spring LDAP thất bại | OpenSSL và JVM dùng cấu hình/CA/key material khác nhau | Kiểm tra `javax.net.ssl.*`, JSSE debug và socket factory thực tế |
-| `SASL(-) EXTERNAL` / `authMethodNotSupported` | Server không hỗ trợ EXTERNAL hoặc chính sách xác thực khác | Xem LDAP capabilities, cấu hình SASL và log server |
-| EXTERNAL bind thất bại dù TLS thành công | Mapping client identity sang LDAP identity lỗi, không được phép hoặc server không nhận client cert | Phân biệt bằng log TLS, LDAP bind và server mapping |
-| EXTERNAL bind thành công nhưng search bị từ chối | Authorization identity không có ACL cần thiết | Kiểm tra danh tính ánh xạ và quyền LDAP cụ thể |
-| Hết hạn chứng chỉ client | Certificate client không còn hiệu lực hoặc bị từ chối | Gia hạn qua PKI, cập nhật keystore và kết nối mới |
-| Hạ tầng chỉ cho LDAPS, không hỗ trợ StartTLS | Chiến lược cố gửi StartTLS trên endpoint không tương thích | Chọn phương thức và client phù hợp; không xóa xác thực để bỏ qua lỗi |
+| `PKIX path building failed` | Client does not trust server cert chain or server lacks intermediate | Check Java truststore, server chain, trusted CAs |
+| Hostname/SAN mismatch | Client URL does not match server SAN | Check endpoint name; fix cert/DNS properly, do not disable verifier |
+| TLS reports missing `client certificate` or handshake alert | Server requires certificate that client fails to send or sends invalidly | Check client keystore, alias, key password, server-accepted CAs/EKU |
+| OpenSSL handshake succeeds but Spring LDAP fails | OpenSSL and JVM use different configs/CAs/key material | Check `javax.net.ssl.*`, JSSE debug, and actual socket factory |
+| `SASL(-) EXTERNAL` / `authMethodNotSupported` | Server lacks EXTERNAL support or different auth policy | Inspect LDAP capabilities, SASL config, and server logs |
+| EXTERNAL bind fails despite successful TLS | Client identity to LDAP identity mapping error, unauthorized, or server did not receive client cert | Distinguish using TLS logs, LDAP bind logs, and server mapping rules |
+| EXTERNAL bind succeeds but search is denied | Authorization identity lacks required ACLs | Verify mapped identity and specific LDAP permissions |
+| Client certificate expired | Client certificate no longer valid or rejected | Renew via PKI, update keystore, and establish fresh connections |
+| Infrastructure only provides LDAPS, no StartTLS | Strategy attempts StartTLS on an incompatible endpoint | Choose matching method and client config; never strip auth to bypass errors |
 
-Phân tích chuỗi nguyên nhân (cause chain) vì Spring LDAP có thể bọc ngoại lệ JNDI/TLS bằng exception của riêng thư viện. Không kết luận lỗi nào cũng là “sai mật khẩu LDAP”: **EXTERNAL không dùng mật khẩu simple bind làm định danh chính**.
+Inspect the cause chain because Spring LDAP may wrap JNDI/TLS exceptions in its own library exceptions. Never assume every error means “wrong LDAP password”: **EXTERNAL does not use a simple bind password as its primary credential**.
 
-### Ba trường hợp cần xử lý dứt điểm
+### Three Cases Requiring Definitive Resolution
 
-**Trường hợp A — server không yêu cầu chứng chỉ client.** TLS có thể thành công ở chế độ xác thực máy chủ một chiều. Sang bước EXTERNAL, server không có danh tính TLS client để ánh xạ và có thể từ chối bind. Sửa cấu hình mTLS phía server/client; không biến ví dụ sang SIMPLE bind trên kết nối rõ.
+**Case A — server does not request a client certificate.** TLS may succeed in one-way server-authentication mode. At the EXTERNAL step, the server has no TLS client identity to map and may reject the bind. Fix mTLS configuration on server/client; do not convert the setup to SIMPLE bind over a cleartext connection.
 
-**Trường hợp B — client certificate hợp lệ nhưng quyền sai.** SASL EXTERNAL thành công, nhưng ACL chỉ cho phép đọc một nhánh thư mục khác. Cần sửa mapping/ACL theo quy trình và quyền tối thiểu, không cấp quyền quản trị chung để “thử cho nhanh”.
+**Case B — valid client certificate, wrong permissions.** SASL EXTERNAL succeeds, but ACLs only allow reading a different directory branch. Fix the mapping/ACLs via proper change process and least privilege; never grant broad admin rights “for a quick test.”
 
-**Trường hợp C — certificate được gia hạn nhưng pool dùng phiên cũ.** Một số context tồn tại từ trước khi thay key material và vẫn phản ánh kết nối/danh tính cũ. Cần quản lý khởi tạo lại SSLContext/pool/kết nối theo kiến trúc và xác minh server nhận chứng chỉ mới.
+**Case C — certificate rotated, but pool holds old sessions.** Contexts created before updating key material still reflect old connections/identities. Reinitialize the `SSLContext`/pool/connections according to architecture and confirm the server sees the new certificate.
 
-## 11. Bài thực hành: dịch vụ đọc nhóm bằng client certificate
+## 11. Practice Exercise: Group-Lookup Service with Client Certificate
 
-**Bối cảnh:** Một ứng dụng quản lý truy cập nội bộ dùng Spring LDAP để đọc `mail` và `memberOf` từ `ou=people,dc=example,dc=org`. Nhóm vận hành không muốn quản lý mật khẩu bind chung. Tổ chức đã cấp `ldap-client.p12` cho dịch vụ cùng `ldap-trust.p12` chứa CA tin cậy của server. LDAP server hỗ trợ StartTLS, TLS client certificate và SASL EXTERNAL, đồng thời có mapping tới tài khoản dịch vụ chỉ đọc.
+**Scenario:** An internal access-management application uses Spring LDAP to read `mail` and `memberOf` from `ou=people,dc=example,dc=org`. Operations does not want to manage shared bind passwords. The organization issued `ldap-client.p12` for the service along with `ldap-trust.p12` containing the server’s trusted CA. The LDAP server supports StartTLS, TLS client certificates, and SASL EXTERNAL, with a mapping to a read-only service account.
 
-Hãy trả lời:
+Answer the following:
 
-1. Phải dùng chiến lược Spring LDAP nào? Vì sao `DefaultTlsDirContextAuthenticationStrategy` không thể thay thế trực tiếp?
-2. Vì sao ứng dụng cần cả keystore và truststore?
-3. Trình tự bắt buộc trước khi `LdapTemplate` được phép tìm kiếm là gì?
-4. Nếu TLS handshake thành công nhưng `ldapwhoami -ZZ -Y EXTERNAL` thất bại, cần kiểm tra lớp nào?
-5. Nếu kết nối thành công mà `modify` entry bị từ chối, đó có chắc chắn là lỗi TLS không?
-6. Thiết kế ít nhất ba kiểm thử âm tính nhằm chứng minh ứng dụng từ chối kết nối/xác thực sai.
+1. Which Spring LDAP strategy must be used? Why cannot `DefaultTlsDirContextAuthenticationStrategy` be substituted directly?
+2. Why does the application need both a keystore and a truststore?
+3. What is the mandatory sequence before `LdapTemplate` is permitted to run a search?
+4. If the TLS handshake succeeds but `ldapwhoami -ZZ -Y EXTERNAL` fails, which layer should be inspected?
+5. If the connection succeeds but `modify` on an entry is rejected, is it definitely a TLS error?
+6. Design at least three negative tests proving the application rejects invalid connections/authentications.
 
-**Gợi ý lời giải:**
+**Suggested Solution:**
 
-1. Dùng `ExternalTlsDirContextAuthenticationStrategy` qua `LdapContextSource` dùng `ldap://`, vì đây là chiến lược thực hiện StartTLS rồi LDAP SASL EXTERNAL. `DefaultTlsDirContextAuthenticationStrategy` dùng simple bind theo DN/mật khẩu.
-2. Keystore cung cấp chứng chỉ client và private key cho mTLS; truststore chứa CA để client xác minh server. Hai phía cần kiểm tra danh tính đối tác riêng.
-3. Mở LDAP, StartTLS thành công, bắt tay TLS và xác minh server, server chấp nhận chứng chỉ client, SASL EXTERNAL bind thành công, sau đó mới gửi search.
-4. Kiểm tra server có thực sự yêu cầu/nhận client certificate không, SASL EXTERNAL có được bật và mapping authorization identity có hợp lệ không.
-5. Không. Nếu bind đã thành công, việc từ chối modify thường liên quan ACL hoặc quyền của danh tính được ánh xạ; cần điều tra quyền riêng.
-6. Ví dụ: truststore không tin CA server, server certificate sai hostname, client certificate không được tin/hết hạn, server không hỗ trợ SASL EXTERNAL, mapping không tồn tại, hoặc StartTLS bị từ chối. Kỳ vọng không có fallback sang kết nối rõ.
+1. Use `ExternalTlsDirContextAuthenticationStrategy` on an `LdapContextSource` using `ldap://`, because it performs StartTLS followed by LDAP SASL EXTERNAL. `DefaultTlsDirContextAuthenticationStrategy` uses DN/password simple bind.
+2. The keystore provides the client certificate and private key for mTLS; the truststore holds CAs so the client can verify the server. Each side must independently verify the peer’s identity.
+3. Open LDAP, succeed with StartTLS, complete TLS handshake and verify the server, server accepts the client certificate, SASL EXTERNAL bind succeeds, and only then send the search.
+4. Check whether the server truly requests/receives the client certificate, whether SASL EXTERNAL is enabled, and whether the authorization identity mapping is valid.
+5. No. Once bind succeeds, a rejected modify usually stems from ACLs or permissions of the mapped identity; investigate authorization separately.
+6. Examples: truststore does not trust server CA, server cert has wrong hostname, client cert is untrusted/expired, server lacks SASL EXTERNAL, mapping does not exist, or StartTLS is rejected. Expect zero fallback to cleartext connections.
 
-### Ma trận kiểm thử đề xuất
+### Recommended Test Matrix
 
-| Phép thử | Điều phải quan sát |
+| Test | What Must Be Observed |
 | --- | --- |
-| Server certificate hợp lệ; client cert được phép; mapping đúng | SASL EXTERNAL bind và read theo ACL thành công |
-| Server certificate có SAN sai | Client từ chối TLS trước LDAP bind |
-| Server không hỗ trợ StartTLS | Không chuyển sang simple bind trên kết nối rõ |
-| Client cert bị từ chối hoặc thiếu private key | mTLS/EXTERNAL không được coi là thành công |
-| Mapping SASL EXTERNAL không tồn tại | Xác thực LDAP bị từ chối, không tự dùng quyền khác |
-| Mapping chỉ có quyền đọc | Search hợp lệ; Modify bị từ chối theo ACL |
-| Node dự phòng thiếu cấu hình mTLS/SASL | Không tự hạ cấp phương thức xác thực |
-| Keystore được thay mới | Kết nối mới dùng đúng certificate và quyền dự kiến |
+| Valid server certificate; permitted client cert; correct mapping | SASL EXTERNAL bind and ACL-permitted read succeed |
+| Server certificate with wrong SAN | Client rejects TLS before LDAP bind |
+| Server does not support StartTLS | No switch to simple bind over cleartext connection |
+| Client cert rejected or missing private key | mTLS/EXTERNAL is not treated as successful |
+| SASL EXTERNAL mapping missing | LDAP authentication rejected; no unintended fallback privileges |
+| Mapping has read-only permissions | Search succeeds; Modify rejected per ACL |
+| Backup node lacks mTLS/SASL config | No automatic downgrade of authentication method |
+| Keystore rotated | New connections use the updated certificate and expected permissions |
 
-## 12. Ghi nhớ và nguồn tra cứu
+## 12. Key Takeaways and References
 
-- `ExternalTlsDirContextAuthenticationStrategy` là chiến lược **StartTLS + SASL EXTERNAL** của Spring LDAP; nó khác với cơ chế **StartTLS + SIMPLE bind** trong `DefaultTlsDirContextAuthenticationStrategy`.
-- **TLS mã hóa**, **mTLS nhận diện client ở tầng TLS**, còn **SASL EXTERNAL gắn danh tính ngoài vào xác thực LDAP**. Cả ba cần hoạt động đúng khi dùng mô hình này.
-- Chứng chỉ client và private key được quản lý trong **keystore**; CA tin cậy để xác minh LDAP server nằm trong **truststore**. Luôn kiểm tra chain, SAN/hostname và chính sách TLS.
-- Không mặc định mọi LDAP server đều hỗ trợ SASL EXTERNAL hoặc có mapping chứng chỉ. **Bind thành công không đồng nghĩa có mọi quyền LDAP**.
-- Tắt native JNDI pooling với StartTLS, kiểm thử vòng đời TLS, pool riêng, nhiều context source, referral và certificate rotation.
-- Khi TLS hay EXTERNAL thất bại, **dừng kết nối và báo lỗi**, không fallback sang bind không mã hóa hoặc bỏ kiểm tra danh tính.
+- `ExternalTlsDirContextAuthenticationStrategy` is Spring LDAP’s **StartTLS + SASL EXTERNAL** strategy; it differs from **StartTLS + SIMPLE bind** in `DefaultTlsDirContextAuthenticationStrategy`.
+- **TLS encrypts**, **mTLS identifies the client at the TLS layer**, and **SASL EXTERNAL binds an external identity into LDAP authentication**. All three must work properly when using this model.
+- Client certificates and private keys are managed in a **keystore**; trusted CAs for verifying the LDAP server reside in a **truststore**. Always verify chains, SAN/hostname, and TLS policy.
+- Do not assume every LDAP server supports SASL EXTERNAL or has certificate mappings. **A successful bind does not imply full LDAP permissions.**
+- Disable native JNDI pooling with StartTLS, and test TLS lifecycles, dedicated pools, multiple context sources, referrals, and certificate rotation.
+- When TLS or EXTERNAL fails, **abort the connection and report an error**; never fall back to unencrypted binds or bypass identity checks.
 
-**Tài liệu tham khảo chính thức:**
+**Official Documentation:**
 
-- [Spring LDAP — Configuration, mục TLS và các authentication strategy](https://docs.spring.io/spring-ldap/reference/configuration.html)
+- [Spring LDAP — Configuration, TLS and Authentication Strategies section](https://docs.spring.io/spring-ldap/reference/configuration.html)
 - [Javadoc — ExternalTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/core/support/ExternalTlsDirContextAuthenticationStrategy.html)
-- [Javadoc — AbstractTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractTlsDirContextAuthenticationStrategy.html)
+- [Javadoc — AbstractTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/docs/3.3.x/api/java/org/springframework/ldap/core/support/AbstractTlsDirContextAuthenticationStrategy.html)

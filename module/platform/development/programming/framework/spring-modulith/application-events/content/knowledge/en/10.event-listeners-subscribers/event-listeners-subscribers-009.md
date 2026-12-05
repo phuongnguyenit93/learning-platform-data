@@ -1,34 +1,34 @@
-# Phạm vi bean listener trong Spring Modulith
+# Listener Bean Scope in Spring Modulith
 
-## 1. Vì sao phải hiểu phạm vi của listener?
+## 1. Why must we understand listener scope?
 
-Trong một ứng dụng Spring Modulith, module **Orders** có thể phát sự kiện `OrderConfirmed`, còn module **Notifications** và **Reporting** đăng ký listener để xử lý hậu quả. Vì Spring dùng bean để quản lý listener, cách bean được đăng ký, tạo ra, chia sẻ và hủy ảnh hưởng trực tiếp đến độ tin cậy của giao tiếp giữa các module.
+In a Spring Modulith application, the **Orders** module may publish an `OrderConfirmed` event, while **Notifications** and **Reporting** register listeners to handle downstream work. Because Spring uses beans to manage listeners, how a bean is registered, instantiated, shared, and destroyed directly affects the reliability of cross-module communication.
 
-Cụm từ **“phạm vi bean listener”** dễ bị hiểu theo một nghĩa duy nhất. Trên thực tế, có ít nhất ba chiều cần tách bạch:
+The phrase **"listener bean scope"** is easily interpreted as a single concept. In practice, at least three dimensions must be separated:
 
-1. **Bean scope:** Spring tạo và sử dụng instance của listener theo vòng đời nào: `singleton`, `prototype`, request, session hay scope tùy chỉnh?
-2. **ApplicationContext scope:** Listener nằm trong Spring context nào, và nó có thể nhận sự kiện được phát ở context nào?
-3. **Module boundary:** Bean/listener thuộc module nghiệp vụ nào, contract event nằm ở API công khai nào và module khác được phép phụ thuộc những gì?
+1. **Bean scope:** What lifecycle does Spring use to create and reuse listener instances—`singleton`, `prototype`, `request`, `session`, or a custom scope?
+2. **ApplicationContext scope:** Which Spring context does the listener live in, and which contexts can publish events it receives?
+3. **Module boundary:** Which business module owns the bean/listener, which public API exposes the event contract, and what dependencies may other modules declare?
 
-Ba chiều này liên quan nhưng không đồng nghĩa. Một singleton listener có thể nhận nhiều event; một event được gửi tới nhiều singleton listener; một listener nằm ở package `notifications.internal` vẫn có thể lắng nghe contract công khai `orders.OrderConfirmed` khi các bean cùng được khởi tạo trong ứng dụng.
+These three dimensions relate to one another yet are not synonymous. A singleton listener can receive many events; one event is dispatched to multiple singleton listeners; a listener in `notifications.internal` can still subscribe to the public contract `orders.OrderConfirmed` when the beans initialize together in the application.
 
-Trong **SPRING_MODULITH_APPLICATION_EVENTS**, hiểu đúng phạm vi bean giúp giảm coupling giữa các module mà không tạo lỗi khi dùng listener bất đồng bộ, giao dịch sau commit, Event Publication Registry và retry.
+In **SPRING_MODULITH_APPLICATION_EVENTS**, understanding bean scope accurately reduces coupling between modules without introducing bugs under asynchronous listeners, post-commit transactions, the Event Publication Registry, and retries.
 
-### Mục tiêu bài học
+### Lesson objectives
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Giải thích tại sao singleton là lựa chọn phổ biến cho event listener.
-- Nhận diện tác hại của mutable state trong singleton listener khi có nhiều event hoặc nhiều luồng.
-- Đánh giá rủi ro khi dùng `prototype`, `request` hoặc `session` scope cho listener.
-- Xác minh listener được phát hiện qua component scanning và được đăng ký trong `ApplicationContext`.
-- Phân biệt scope của bean với ranh giới application module.
-- Thiết kế `@EventListener`, `@TransactionalEventListener` và `@ApplicationModuleListener` phù hợp transaction và asynchronous execution.
-- Kiểm thử trường hợp listener thiếu, bị đăng ký hai lần, lỗi do scope và xử lý trùng.
+- Explain why singleton is the standard choice for event listeners.
+- Identify the hazards of mutable state in a singleton listener across multiple events or threads.
+- Evaluate the risks of using `prototype`, `request`, or `session` scope for listeners.
+- Verify that a listener is discovered via component scanning and registered in the `ApplicationContext`.
+- Distinguish bean scope from application module boundaries.
+- Design `@EventListener`, `@TransactionalEventListener`, and `@ApplicationModuleListener` in line with transactions and asynchronous execution.
+- Test scenarios involving missing listeners, doubly registered listeners, scope errors, and duplicate handling.
 
-## 2. Mô hình ba lớp phạm vi
+## 2. Three-layer scope model
 
-Hãy hình dung một ứng dụng có các module:
+Picture an application with these modules:
 
 ~~~text
 com.acme.shop
@@ -46,7 +46,7 @@ com.acme.shop
         └── OrderReportingListener.java
 ~~~
 
-Cả hai listener đều có thể nhận `OrderConfirmed` khi được đăng ký trong cùng ứng dụng, dù mỗi listener thuộc một module khác nhau.
+Both listeners can receive `OrderConfirmed` when registered in the same application, even though each listener belongs to a different module.
 
 ~~~mermaid
 flowchart TB
@@ -59,19 +59,19 @@ flowchart TB
     R --> RS["Reporting-owned state"]
 ~~~
 
-| Lớp phạm vi | Câu hỏi cần trả lời | Cơ chế chính |
+| Scope layer | Question to answer | Primary mechanism |
 | --- | --- | --- |
-| **Bean** | Một instance listener tồn tại trong bao lâu, có được chia sẻ không? | `@Scope`, bean definition và container lifecycle |
-| **Context** | Event phát ở đâu được giao cho listener nào? | `ApplicationContext` và `ApplicationEventMulticaster` |
-| **Module** | Listener được phép import type nào từ module khác? | Spring Modulith module model, API package và `@NamedInterface` |
+| **Bean** | How long does a listener instance live, and is it shared? | `@Scope`, bean definitions, and container lifecycle |
+| **Context** | Events published where are delivered to which listeners? | `ApplicationContext` and `ApplicationEventMulticaster` |
+| **Module** | Which types may a listener import from other modules? | Spring Modulith module model, API packages, and `@NamedInterface` |
 
-**Điểm mấu chốt:** annotation `@Scope("singleton")` không biến listener thành toàn cục trên nhiều JVM. Tương tự, đặt listener trong một module Spring Modulith không tạo một event bus riêng biệt cho module đó nếu tất cả dùng chung Spring application context.
+**Key point:** `@Scope("singleton")` does not make a listener global across multiple JVMs. Likewise, placing a listener in a Spring Modulith module does not create a separate event bus for that module when everything shares the same Spring application context.
 
-## 3. Singleton: scope mặc định và phổ biến nhất
+## 3. Singleton: the default and most common scope
 
-Trong Spring, bean không khai báo scope thường có scope **singleton**. Container duy trì một instance cho **mỗi bean definition trong mỗi container**; tất cả những nơi phụ thuộc cùng bean definition sẽ thường dùng chung instance đó.
+In Spring, a bean without an explicit scope usually defaults to **singleton** scope. The container maintains one instance **per bean definition per container**; all dependents referencing that bean definition typically share that instance.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.acme.shop.notifications.internal;
@@ -96,22 +96,22 @@ class OrderConfirmedListener {
 }
 ~~~
 
-Listener này thường chỉ có một instance trong ứng dụng. Nó có thể được gọi **nhiều lần** cho nhiều đơn hàng; số lần gọi không đồng nghĩa số instance được tạo. Annotation `@EventListener` không tự tạo một bean cho mỗi event.
+This listener normally has a single instance in the application. It can be invoked **many times** for many orders; invocation count does not mean instance count. `@EventListener` does not spawn a new bean per event.
 
-### 3.1. Vì sao singleton phù hợp?
+### 3.1. Why does singleton fit?
 
-Một listener lý tưởng là thành phần điều phối **không giữ state nghiệp vụ riêng trong field mutable**:
+An ideal listener is an orchestration adapter **holding no business state in mutable fields**:
 
-- Dependency như `NotificationService` và repository được inject khi khởi tạo.
-- Dữ liệu của mỗi event nằm trong **biến cục bộ** của lời gọi phương thức.
-- Trạng thái xử lý bền vững được lưu trong cơ sở dữ liệu của module nhận.
-- Transaction được gắn với từng lần xử lý thay vì gắn với cả vòng đời bean.
+- Dependencies like `NotificationService` and repositories are injected at creation time.
+- Per-event data lives in **local variables** inside the method invocation.
+- Durable processing state is stored in the receiving module's database.
+- Transactions bind to each invocation rather than the bean's whole lifetime.
 
-Một singleton listener có thể nhận và ủy quyền rất nhiều sự kiện mà không cần tạo bean mới liên tục.
+A single singleton listener can receive and delegate huge volumes of events without repeatedly allocating beans.
 
-### 3.2. Singleton không tự đồng nghĩa thread-safe
+### 3.2. Singleton does not automatically mean thread-safe
 
-Ví dụ dễ gây lỗi:
+Error-prone example:
 
 ~~~java
 @Component
@@ -124,15 +124,15 @@ class UnsafeOrderListener {
     void on(OrderConfirmed event) {
         currentOrderId = event.orderId();
         processedCount++;
-        // Một invocation khác có thể ghi đè currentOrderId ngay lúc này.
+        // Another invocation could overwrite currentOrderId right here.
         performWork(currentOrderId);
     }
 }
 ~~~
 
-`currentOrderId` và `processedCount` được chia sẻ giữa mọi invocation của cùng instance. Khi listener chạy bất đồng bộ hoặc publisher hoạt động từ nhiều thread, có thể xảy ra race condition, lost update hoặc đọc sai order ID. Kể cả khi listener đồng bộ theo mặc định, **nhiều publisher thread có thể cùng gọi vào một singleton listener**.
+`currentOrderId` and `processedCount` are shared across every invocation of the same instance. When the listener runs asynchronously or publishers emit from multiple threads, race conditions, lost updates, or reading the wrong order ID can occur. Even with synchronous default listeners, **multiple publisher threads can invoke one singleton listener concurrently**.
 
-Cách an toàn hơn:
+Safer approach:
 
 ~~~java
 @Component
@@ -146,17 +146,17 @@ class OrderConfirmedListener {
 
     @EventListener
     void on(OrderConfirmed event) {
-        UUID orderId = event.orderId();  // Biến cục bộ theo invocation.
+        UUID orderId = event.orderId();  // Invocation-local variable.
         notifications.scheduleConfirmation(orderId);
     }
 }
 ~~~
 
-Không nên biến `processedCount++` thành `AtomicInteger` rồi xem đó là giải pháp idempotency. Đếm an toàn trong một JVM vẫn không bảo vệ được xử lý trùng khi ứng dụng restart hoặc chạy nhiều instance. Trạng thái xử lý event cần được quản lý theo quy tắc nghiệp vụ ở nơi lưu trữ phù hợp.
+Do not turn `processedCount++` into an `AtomicInteger` and treat it as idempotency. Thread-safe counting inside one JVM still offers no duplicate protection across restarts or multiple instances. Event processing state must be managed per business rules in durable storage.
 
-## 4. Prototype: instance mới không phải lời giải mặc định
+## 4. Prototype: new instances are not a default solution
 
-Spring hỗ trợ `prototype` scope: mỗi lần yêu cầu bean từ container, Spring có thể tạo instance mới. Có thể khai báo:
+Spring supports `prototype` scope: each request for the bean from the container can produce a new instance. You can declare:
 
 ~~~java
 @Component
@@ -165,22 +165,22 @@ class PrototypeOrderListener {
 
     @EventListener
     void on(OrderConfirmed event) {
-        // Minh họa scope; không phải mô hình khuyến nghị.
+        // Illustrates scope; not a recommended pattern.
     }
 }
 ~~~
 
-Cần hiểu một số giới hạn trước khi dùng:
+Understand several limitations before using it:
 
-- `@Scope("prototype")` không định nghĩa một hàng đợi hoặc một worker riêng cho từng event.
-- Nó **không bảo đảm** event chỉ được xử lý một lần, theo thứ tự hay trong transaction riêng.
-- Khi một prototype được inject trực tiếp vào singleton, dependency thường được resolve tại thời điểm tạo singleton, nên không tự động tạo instance mới mỗi lần singleton dùng dependency.
-- Việc một listener method được phát hiện và Spring resolve bean instance lúc phân phối event còn phụ thuộc cơ chế adapter/proxy của listener; không nên thiết kế business logic dựa trên giả định “mỗi event chắc chắn có một listener object mới”.
-- Spring không tự quản lý trọn vòng đời hủy của prototype như với singleton; tài nguyên mở trong instance có thể cần quản lý rõ.
+- `@Scope("prototype")` does not define a per-event queue or dedicated worker.
+- It **does not guarantee** events are handled once, in order, or in separate transactions.
+- When a prototype is injected directly into a singleton, the dependency is usually resolved once when the singleton is created, so a fresh instance is not automatically created on every use.
+- How a listener method is detected and when Spring resolves the bean instance during dispatch depends on the listener adapter/proxy mechanism; never design business logic assuming "each event definitely gets a fresh listener object".
+- Spring does not manage full destruction callbacks for prototypes the way it does for singletons; resources opened inside an instance may require explicit cleanup.
 
-**Khuyến nghị thực hành:** giữ listener singleton và chuyển công việc có state theo từng lần xử lý vào method-local state, transactional service hoặc một job/worker chuyên trách. `prototype` chỉ nên dùng khi có lý do kỹ thuật rõ ràng và đã kiểm chứng lifecycle theo cấu hình của phiên bản Spring sử dụng.
+**Practical recommendation:** keep listeners singletons and push per-invocation state into method-local variables, transactional services, or dedicated jobs/workers. Use `prototype` only with a clear technical reason and verified lifecycle behavior for your Spring version.
 
-### Một lỗi phổ biến khi inject prototype
+### A common mistake when injecting prototypes
 
 ~~~java
 @Component
@@ -189,22 +189,22 @@ class HandlerCoordinator {
     private final PrototypeHandler handler;
 
     HandlerCoordinator(PrototypeHandler handler) {
-        this.handler = handler; // Prototype này được resolve khi coordinator tạo.
+        this.handler = handler; // Resolved once when the coordinator is created.
     }
 
     void process(OrderConfirmed event) {
-        handler.handle(event); // Không tự động đổi handler cho từng event.
+        handler.handle(event); // Does not automatically swap handlers per event.
     }
 }
 ~~~
 
-Nếu thật sự cần một object mới mỗi lần xử lý, có thể sử dụng factory hoặc `ObjectProvider<PrototypeHandler>` để yêu cầu instance mới theo ý định. Nhưng đó là chiến lược vòng đời object, **không thay thế** transaction và cơ chế giao event của Spring Modulith.
+If you genuinely need a new object per execution, use a factory or `ObjectProvider<PrototypeHandler>` to request a new instance explicitly. Even then, that is an object-lifecycle strategy—**not a substitute** for Spring Modulith transactions and event delivery guarantees.
 
-## 5. Request và session scope: vì sao thường không phù hợp?
+## 5. Request and session scope: why are they usually unsuitable?
 
-Trong ứng dụng web, Spring có thể cung cấp các bean mang scope như `request` hoặc `session`. Chúng hữu ích với dữ liệu gắn với một HTTP request hoặc phiên người dùng, nhưng thường là lựa chọn **rủi ro** cho event listener chạy sau commit hoặc bất đồng bộ.
+In web applications, Spring provides scopes like `request` or `session`. While helpful for data tied to an HTTP request or user session, they are usually **risky** for post-commit or asynchronous event listeners.
 
-Ví dụ không khuyến nghị:
+Discouraged example:
 
 ~~~java
 @Component
@@ -213,24 +213,24 @@ class RequestOrderListener {
 
     @EventListener
     void on(OrderConfirmed event) {
-        // Xử lý event phụ thuộc vào HTTP request đang hoạt động.
+        // Event handling depends on an active HTTP request.
     }
 }
 ~~~
 
-Các vấn đề có thể xuất hiện:
+Problems that arise:
 
-1. Event có thể được phát từ scheduled job, message consumer hoặc batch processing, **không có HTTP request**.
-2. `@ApplicationModuleListener` thường chạy trên thread bất đồng bộ sau commit; request context gắn với thread web ban đầu không tự tồn tại ở thread listener.
-3. Khi request kết thúc, bean request-scoped không còn vòng đời phù hợp để xử lý event có thể được retry sau đó.
-4. Scoped proxy có thể giúp inject type vào singleton nhưng **không tạo một request scope đang hoạt động** lúc method được gọi.
-5. Session scope không phù hợp nếu event nghiệp vụ cần chạy độc lập với phiên đăng nhập, hoặc được xử lý trong backend worker.
+1. Events may be published from scheduled jobs, message consumers, or batch jobs **with no HTTP request**.
+2. `@ApplicationModuleListener` usually runs on an async thread after commit; the request context bound to the original web thread does not survive onto the listener thread.
+3. Once the request finishes, a request-scoped bean no longer has a valid lifecycle for events retried later.
+4. A scoped proxy may allow injecting the type into a singleton, yet **does not create an active request scope** when the method executes.
+5. Session scope fails if business events run independently of user login sessions or inside background workers.
 
-Một lỗi điển hình là `ScopeNotActiveException` khi Spring cố resolve bean request-scoped mà không có request attributes phù hợp.
+A classic failure is `ScopeNotActiveException` when Spring tries to resolve a request-scoped bean without active request attributes.
 
-### Thay thế bằng dữ liệu event hoặc service độc lập request
+### Replace with event data or request-independent services
 
-Nếu listener cần nhận dạng actor thao tác, hãy công bố **metadata nghiệp vụ được phép truyền** theo contract:
+If a listener needs to identify the acting user, expose **permitted business metadata** in the contract:
 
 ~~~java
 public record OrderConfirmed(
@@ -241,59 +241,59 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Sau đó listener dùng `confirmedByUserId` để kiểm tra quyền hoặc truy vấn qua API phù hợp nếu cần. Tránh mang `HttpServletRequest`, `HttpSession`, `SecurityContext` mutable hay đối tượng servlet vào payload.
+The listener then uses `confirmedByUserId` to check authorization or query an appropriate API if needed. Never put `HttpServletRequest`, `HttpSession`, mutable `SecurityContext`, or servlet objects into the payload.
 
-Không gửi thông tin nhạy cảm không cần thiết như session token, access token hoặc toàn bộ request header. Trường dữ liệu actor phải có lý do nghiệp vụ và phù hợp quy tắc bảo mật.
+Never send unnecessary sensitive information such as session tokens, access tokens, or raw request headers. Actor fields must have a clear business reason and comply with security policies.
 
-## 6. ApplicationContext là phạm vi phân phối event
+## 6. ApplicationContext is the event dispatch scope
 
-Spring `ApplicationEventPublisher` phát sự kiện qua cơ chế của Spring application context. Với ứng dụng có một context duy nhất, các listener hợp lệ được đăng ký trong context đó có thể nhận event tương ứng với type/condition.
+Spring's `ApplicationEventPublisher` emits events through the Spring application context mechanism. In a single-context application, valid listeners registered in that context receive matching events per type and condition.
 
-Nhưng một hệ thống có thể có **nhiều context**:
+Yet a system may have **multiple contexts**:
 
-- Context cha và con trong một số cấu hình web hoặc test.
-- Một context khác được tạo riêng cho một phần ứng dụng.
-- Nhiều application instance chạy ở những JVM khác nhau.
-- Context khởi tạo để thực thi test thay vì toàn bộ production application.
+- Parent and child contexts in certain web or test configurations.
+- A separate context created specifically for part of an application.
+- Multiple application instances running in different JVMs.
+- Contexts spun up for isolated test runs rather than the full production application.
 
-**Sự kiện trong một context không tự truyền qua mạng tới context trong JVM khác.** Với quan hệ cha-con của Spring, event phát ở child context có thể được propagate lên parent context; hướng ngược lại không được bảo đảm tương tự. Điều này có thể dẫn tới một listener parent nhận event từ child ngoài dự kiến nếu kiến trúc dùng context hierarchy.
+**Events in one context do not automatically cross the network to contexts in other JVMs.** In a Spring parent-child hierarchy, events published in a child context can propagate up to the parent context; the reverse is not similarly guaranteed. This can cause a parent listener to unexpectedly receive child events when context hierarchies are used.
 
 ~~~mermaid
 flowchart LR
-    C["Child ApplicationContext"] -->|"Có thể propagate lên"| P["Parent ApplicationContext"]
-    P -.->|"Không tự propagate xuống"| C
-    A["Instance A JVM"] -.->|"Không có transport mặc định"| B["Instance B JVM"]
+    C["Child ApplicationContext"] -->|"May propagate up"| P["Parent ApplicationContext"]
+    P -.->|"Does not auto-propagate down"| C
+    A["Instance A JVM"] -.->|"No default transport"| B["Instance B JVM"]
 ~~~
 
-### 6.1. Bean singleton cũng chỉ singleton theo context
+### 6.1. Singleton beans are only singletons per context
 
-Hai Spring contexts khác nhau có thể tạo hai instance độc lập cho cùng loại `OrderConfirmedListener` nếu mỗi context có bean definition tương ứng. Vì vậy, câu “listener là singleton” **không có nghĩa** chỉ có đúng một listener trong toàn deployment.
+Two different Spring contexts can instantiate two independent instances of `OrderConfirmedListener` if each context has that bean definition. Thus saying "the listener is a singleton" **does not mean** only one listener exists across the entire deployment.
 
-Nếu ứng dụng chạy 3 instance, mỗi instance có context và bean listener riêng. Với Spring application events thuần túy, mỗi publisher phát event **trong instance của nó**; các listener trong instance khác không tự nhận event đó.
+If an application runs 3 instances, each instance has its own context and listener bean. With plain Spring application events, each publisher emits events **within its own instance**; listeners in other instances do not receive them automatically.
 
-Muốn consumer liên tiến trình cần thêm broker, outbox hoặc event externalization phù hợp với kiến trúc tích hợp.
+Cross-process consumers require a broker, outbox, or event externalization suited to your integration architecture.
 
-### 6.2. Listener có thực sự được đăng ký?
+### 6.2. Was the listener actually registered?
 
-Spring phát hiện bean theo component scanning, `@Bean` definitions, auto-configuration và điều kiện kích hoạt. `@EventListener` thường được xử lý ở giai đoạn Spring chuẩn bị context bằng cơ chế đăng ký listener method.
+Spring discovers beans via component scanning, `@Bean` definitions, auto-configuration, and activation conditions. `@EventListener` is typically processed while Spring prepares the context via listener-method registration infrastructure.
 
-Những tình huống khiến listener không được gọi:
+Reasons a listener is never invoked:
 
-- Class chưa được quét vì nằm ngoài package scan.
-- Thiếu `@Component`, `@Bean` hoặc một cơ chế đăng ký bean khác.
-- Bean bị loại bởi `@Profile` hoặc `@ConditionalOnProperty`.
-- Event được publish trong context khác hoặc trước khi listener sẵn sàng.
-- Event type, method signature hoặc condition không khớp.
-- Transactional listener chờ `AFTER_COMMIT`, nhưng event được phát ngoài transaction hoặc transaction bị rollback.
-- Listener đang chờ asynchronous execution, nhưng người kiểm thử kiểm tra state quá sớm.
+- Class was never scanned because it lies outside the scan package.
+- Missing `@Component`, `@Bean`, or other bean registration mechanism.
+- Bean excluded by `@Profile` or `@ConditionalOnProperty`.
+- Event was published in a different context or before the listener was ready.
+- Mismatch in event type, method signature, or `condition`.
+- Transactional listener waiting for `AFTER_COMMIT`, while the event was published outside a transaction or the transaction rolled back.
+- Listener waiting on async execution, while tests inspect state too early.
 
-Không nên kết luận “event bus hỏng” khi thực tế **không có listener bean** hoặc event chưa đến giai đoạn xử lý.
+Never conclude "the event bus is broken" when in reality **no listener bean exists** or the event has not reached its processing phase.
 
-## 7. Spring Modulith module boundary không phải bean scope
+## 7. Spring Modulith module boundaries are not bean scopes
 
-Spring Modulith khuyến khích mỗi module nghiệp vụ có API công khai rõ ràng. Bean của Notifications có thể là singleton và nằm trong `notifications.internal`; điều này **không đồng nghĩa** Orders được phép gọi thẳng bean đó.
+Spring Modulith encourages each business module to define a clear public API. A Notifications bean may be a singleton inside `notifications.internal`; that **does not mean** Orders is allowed to call that bean directly.
 
-Ví dụ:
+Example:
 
 ~~~text
 com.acme.shop
@@ -309,35 +309,35 @@ com.acme.shop
         └── OrderReportingListener.java
 ~~~
 
-- Orders phát `OrderConfirmed` và không phụ thuộc trực tiếp vào internal service của Notifications.
-- Notifications import `com.acme.shop.orders.OrderConfirmed` để lắng nghe một event contract hợp lệ.
-- Listener nhận event rồi cập nhật state **do Notifications sở hữu**.
-- Nếu event contract nằm trong subpackage `orders.events`, có thể công bố package đó bằng `@NamedInterface` tùy cấu trúc module.
+- Orders publishes `OrderConfirmed` and has no direct dependency on Notifications internal services.
+- Notifications imports `com.acme.shop.orders.OrderConfirmed` to listen to a valid event contract.
+- The listener receives the event and updates state **owned by Notifications**.
+- If the event contract resides in subpackage `orders.events`, expose that package via `@NamedInterface` per module structure.
 
-Ví dụ đặt annotation cho package công khai có tên:
+Example annotation on a named public package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ~~~
 
-Quyền truy cập Java qua `public` không đủ để chứng minh dependency đúng kiến trúc Spring Modulith. Hãy dùng kiểm tra mô hình module để xác định phụ thuộc được cho phép.
+Java `public` visibility is not enough to prove a dependency complies with Spring Modulith architecture. Use module verification tests to enforce allowed dependencies.
 
-### 7.1. Event không cần listener bean ở module publisher
+### 7.1. Events do not need a listener bean in the publishing module
 
-Một publisher không phải tự inject listener hoặc tạo bean consumer:
+A publisher never injects listeners or instantiates consumer beans:
 
 ~~~java
 events.publishEvent(new OrderConfirmed(eventId, orderId, occurredAt));
 ~~~
 
-Nếu thêm một module mới quan tâm `OrderConfirmed`, module đó chỉ cần đăng ký listener phù hợp khi được đưa vào ứng dụng. Publisher không cần thay đổi code để gọi thêm consumer.
+If a new module becomes interested in `OrderConfirmed`, it simply registers its own listener when included in the application. The publisher needs zero code changes to notify additional consumers.
 
-Việc subscription là quan hệ giữa **contract event** và **listener method**, không phải quan hệ gọi trực tiếp tới một đối tượng service cụ thể.
+Subscription is a relationship between **an event contract** and **a listener method**, not a direct call to a specific service object.
 
-## 8. Ví dụ đầy đủ: từ publisher tới singleton listener
+## 8. Complete example: from publisher to singleton listener
 
-Giả sử type event được công bố trong module Orders:
+Suppose the event type is exposed in the Orders module:
 
 ~~~java
 package com.acme.shop.orders;
@@ -352,7 +352,7 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Application service trong Orders quản lý transaction và phát event:
+The application service in Orders manages transactions and publishes the event:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -391,7 +391,7 @@ public class OrderApplicationService {
             return;
         }
 
-        order.confirm(); // Kiểm tra quy tắc domain, đổi state hợp lệ.
+        order.confirm(); // Checks domain rules, performs valid state transition.
         orders.save(order);
 
         events.publishEvent(new OrderConfirmed(
@@ -403,9 +403,9 @@ public class OrderApplicationService {
 }
 ~~~
 
-Ví dụ giả định đã có `Order`, `OrderRepository` và bean `Clock`. Với transaction JPA, ứng dụng cần thiết lập entity/state đúng để tránh phát event cho một lần chuyển trạng thái bị từ chối; nếu có request đồng thời cần optimistic locking, khóa hoặc constraint theo quy tắc nghiệp vụ.
+The example assumes `Order`, `OrderRepository`, and a `Clock` bean exist. Under JPA transactions, configure entities/state properly to avoid emitting events for rejected transitions; under concurrent requests, apply optimistic locking, locks, or database constraints per business rules.
 
-Notifications đăng ký listener:
+Notifications registers its listener:
 
 ~~~java
 package com.acme.shop.notifications.internal;
@@ -433,72 +433,72 @@ public class OrderConfirmedListener {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `@Component` tạo bean trong context khi class được quét.
-- Không khai báo `@Scope` nên bean mặc định singleton.
-- `@ApplicationModuleListener` cung cấp cơ chế listener sau commit, bất đồng bộ, với transaction xử lý mới.
-- `notifications` là dependency ổn định; sự kiện cụ thể được truyền qua tham số method.
-- `scheduleConfirmationIfAbsent` là phương thức nghiệp vụ giả định, cần triển khai idempotency và lưu trữ có constraint phù hợp.
+- `@Component` creates the bean in the context when the class is scanned.
+- Without `@Scope`, the bean defaults to singleton.
+- `@ApplicationModuleListener` provides post-commit, asynchronous execution with a fresh processing transaction.
+- `notifications` is a stable dependency; each concrete event is passed through the method parameter.
+- `scheduleConfirmationIfAbsent` is an assumed business method that must implement idempotency and persistent constraints.
 
-Trong ví dụ, class và method được khai báo `public` để việc áp dụng proxy/AOP cho `@Async` và `@Transactional` rõ ràng, tránh phụ thuộc vào chi tiết proxy hoặc visibility của từng phiên bản Spring. Có thể giữ implementation ở package `notifications.internal` để bảo vệ ranh giới module.
+In this example, the class and method are `public` so proxy/AOP application for `@Async` and `@Transactional` is unambiguous without depending on proxy or visibility nuances of specific Spring versions. Keep the implementation inside `notifications.internal` to protect module boundaries.
 
-**Phạm vi singleton không làm event trở thành synchronous hoặc asynchronous.** Chính annotation, cấu hình executor và phase transaction quyết định thời điểm listener xử lý.
+**Singleton scope does not make events synchronous or asynchronous.** Annotations, executor configuration, and transaction phases determine when listeners execute.
 
-## 9. Bean scope và thời điểm thực thi là hai vấn đề riêng
+## 9. Bean scope and execution timing are two separate concerns
 
-Ba kiểu lắng nghe quan trọng:
+Three important listener styles:
 
-| Cách lắng nghe | Thời điểm điển hình | Ảnh hưởng đến listener singleton |
+| Listening style | Typical timing | Effect on singleton listener |
 | --- | --- | --- |
-| `@EventListener` | Với multicaster mặc định, gọi đồng bộ khi `publishEvent` | Cùng một instance có thể được gọi bởi các thread publisher khác nhau |
-| `@TransactionalEventListener` | Mặc định `AFTER_COMMIT` của transaction | Thường chạy sau commit; annotation không tự tạo transaction ghi mới và không tự async |
-| `@ApplicationModuleListener` | Sau commit, bất đồng bộ và transaction riêng theo Spring Modulith | Cùng một bean singleton có thể nhận nhiều invocation trên executor threads |
+| `@EventListener` | With default multicaster, invoked synchronously on `publishEvent` | The same instance can be invoked concurrently by different publisher threads |
+| `@TransactionalEventListener` | Defaults to transaction `AFTER_COMMIT` | Typically runs after commit; the annotation does not open a new write transaction or enable async |
+| `@ApplicationModuleListener` | Post-commit, asynchronous, dedicated transaction per Spring Modulith | The same singleton bean can receive multiple invocations on executor threads |
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     actor Client
     participant O as Orders
-    participant DB as DB Orders
+    participant DB as Orders DB
     participant P as Publisher
     participant N as Singleton listener
     Client->>O: confirm(orderId)
-    O->>DB: Change Order = CONFIRMED (TX)
+    O->>DB: Set Order = CONFIRMED (TX)
     O->>P: publish OrderConfirmed
     O->>DB: COMMIT
     P-->>N: AFTER_COMMIT + asynchronous
     N->>N: Process event (new TX)
 ~~~
 
-### 9.1. Một instance, nhiều invocation
+### 9.1. One instance, multiple invocations
 
-Hãy tưởng tượng hai đơn hàng được xác nhận gần như đồng thời:
+Imagine two orders confirmed nearly simultaneously:
 
 ~~~text
 Thread executor-1: listener.on(OrderConfirmed(A))
 Thread executor-2: listener.on(OrderConfirmed(B))
                  \_______________________/
-                     cùng singleton bean
+                     same singleton bean
 ~~~
 
-Nếu listener chỉ dùng dependency stateless và biến cục bộ, việc xử lý có thể song song mà không ghi đè state riêng. Nếu lưu `currentOrderId` trong field, hai lời gọi có thể làm hỏng dữ liệu. Dù có `synchronized` để chặn race, việc serialize tất cả event có thể gây nghẽn và không giải quyết duplicate giữa nhiều instance.
+If the listener only uses stateless dependencies and local variables, executions run concurrently without overwriting state. If it stores `currentOrderId` in a field, two calls corrupt each other's data. Even adding `synchronized` to avoid races serializes all events, causing bottlenecks and still failing to prevent duplicates across instances.
 
-### 9.2. Request context không theo listener thread
+### 9.2. Request context does not follow the listener thread
 
-Một listener bất đồng bộ không nên gọi trực tiếp `RequestContextHolder.currentRequestAttributes()` hoặc giả định `SecurityContextHolder` trên thread request đã được truyền sang thread xử lý. Nếu cần context propagation, phải cấu hình và kiểm thử cơ chế cụ thể, đồng thời phân biệt thông tin nghiệp vụ phải lưu bền với thông tin request chỉ có hiệu lực trong một HTTP call.
+An async listener must not call `RequestContextHolder.currentRequestAttributes()` directly or assume the request thread's `SecurityContextHolder` carried over to the worker thread. If context propagation is needed, configure and test an explicit propagation mechanism, while separating durable business facts from ephemeral HTTP-request data.
 
-### 9.3. Phase sau commit và ghi dữ liệu
+### 9.3. Post-commit phase and writing data
 
-`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` được kích hoạt sau commit, nhưng transaction resources của publisher có thể vẫn còn gắn trong một phần vòng đời callback. Khi listener cần ghi dữ liệu độc lập, dùng transaction mới phù hợp. `@ApplicationModuleListener` hỗ trợ kiểu xử lý này.
+`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` triggers after commit, yet publisher transaction resources may still linger during part of the callback lifecycle. When the listener must write independent data, use an appropriate new transaction. `@ApplicationModuleListener` supports this pattern.
 
-Không nên dùng `@EventListener` đồng bộ để gửi email hoặc gọi API không thể rollback khi publisher chưa commit, nếu email chỉ có ý nghĩa sau một thay đổi DB đã xác nhận.
+Do not use synchronous `@EventListener` to send emails or call non-rollbackable APIs before publisher commit when those actions are only valid after confirmed database changes.
 
-## 10. Đăng ký một listener: @Component, @Bean và cấu hình điều kiện
+## 10. Registering a listener: @Component, @Bean, and conditional activation
 
-Hai phương thức đăng ký bean phổ biến là dùng stereotype annotation hoặc factory method. Chỉ nên chọn **một cách** cho một listener logic.
+Two common bean registration mechanisms are stereotype annotations and factory methods. Choose **only one** per logical listener.
 
-### 10.1. Đăng ký bằng @Component
+### 10.1. Registering with @Component
 
 ~~~java
 @Component
@@ -511,7 +511,7 @@ class OrderConfirmedListener {
 }
 ~~~
 
-### 10.2. Đăng ký bằng @Bean
+### 10.2. Registering with @Bean
 
 ~~~java
 @Configuration
@@ -526,13 +526,13 @@ class NotificationListenerConfiguration {
 }
 ~~~
 
-Ở phương án `@Bean`, class `OrderConfirmedListener` không cần thêm `@Component`. Nếu vô tình khai báo cả hai, có thể tồn tại nhiều bean definition/listener độc lập và mỗi event bị xử lý nhiều lần, tùy cách đặt tên và cấu hình bean của ứng dụng.
+In the `@Bean` approach, `OrderConfirmedListener` does not need `@Component`. Accidentally declaring both can create multiple independent bean definitions/listeners and process every event multiple times, depending on bean naming and application configuration.
 
-Bean được đăng ký không có nghĩa mọi listener logic đều chỉ được gọi một lần: có thể có nhiều bean cùng loại hoặc nhiều phương thức `@EventListener` phù hợp với cùng event.
+Having a single registered bean also does not guarantee logic executes once: multiple beans of the same type or multiple `@EventListener` methods can still match the same event.
 
-### 10.3. Điều kiện kích hoạt bean
+### 10.3. Conditional bean activation
 
-Ví dụ muốn chỉ bật listener tại môi trường có tính năng thông báo:
+Suppose you want to enable the listener only in environments with notifications enabled:
 
 ~~~java
 @Component
@@ -547,38 +547,38 @@ class OrderConfirmedListener {
 }
 ~~~
 
-Khi property không thỏa, Spring có thể **không tạo bean này**, do đó sẽ không có subscriber tương ứng. Không nên coi đó là “listener tồn tại nhưng đang tạm ngừng” trong mô hình publication registry: publication tracking gắn với listener thực sự được đăng ký tại thời điểm phát event.
+When the property does not match, Spring **never creates the bean**, so no corresponding subscriber exists. Never treat this as "the listener exists but is paused" in a publication registry model: publication tracking binds to listeners actually registered when an event is published.
 
-Nếu bật lại listener sau này, Spring application events thông thường **không tự phát lại tất cả event cũ**. Cần quy trình backfill/replay riêng khi đó là yêu cầu nghiệp vụ.
+If you later re-enable the listener, plain Spring application events **do not automatically replay all old events**. Implement an explicit backfill/replay process when that is a business requirement.
 
-`@Profile` và các điều kiện configuration khác có tác động tương tự: việc triển khai một module mới không bảo đảm bean listener sẽ được kích hoạt trong mọi profile.
+`@Profile` and other configuration conditions have the same effect: deploying a module does not guarantee its listener bean is active across all profiles.
 
-## 11. Lazy initialization và vòng đời ApplicationContext
+## 11. Lazy initialization and ApplicationContext lifecycle
 
-Cơ chế phát hiện `@EventListener` hoạt động thông qua Spring container khi context được dựng và các bean definitions được xử lý. Điều này khác việc tự gọi một phương thức Java trên object.
+`@EventListener` discovery runs through the Spring container while the context builds and bean definitions are processed. This differs from manually calling a Java method on an object.
 
-Một số điều cần lưu ý:
+Key points to keep in mind:
 
-- **Bean definition có tồn tại** không đồng nghĩa bean instance đã được tạo xong theo cách bạn tưởng. Với lazy bean, Spring có thể trì hoãn khởi tạo instance.
-- **Listener method registration** và **instance resolution khi gọi** là hai giai đoạn khác nhau; proxy, scope và AOP có thể làm vòng đời thực tế phức tạp.
-- Không nên tự tay tạo `new OrderConfirmedListener(...)` rồi mong object đó được `@EventListener` tự đăng ký. Nó cần được Spring quản lý và được event infrastructure phát hiện.
-- Đăng ký bean động sau khi context đã refresh không mặc nhiên khiến mọi annotated listener method được quét lại. Với trường hợp plugin runtime động, cần thiết kế explicit registration hoặc bootstrap riêng và kiểm thử hành vi.
-- Không coi event là cơ chế lưu trữ lịch sử mặc định. Listener khởi tạo sau khi event đã phát không tự được bù mọi event đã bỏ lỡ.
+- **A bean definition existing** does not mean the bean instance has already been instantiated. For lazy beans, Spring can defer instantiation.
+- **Listener method registration** and **instance resolution at invocation time** are two separate stages; proxies, scopes, and AOP can make the runtime lifecycle subtle.
+- Never manually construct `new OrderConfirmedListener(...)` expecting `@EventListener` to auto-register it. It must be Spring-managed and discovered by the event infrastructure.
+- Dynamically registering beans after context refresh does not automatically re-scan every annotated listener method. For dynamic runtime plugins, design explicit registration or separate bootstrapping and test the behavior.
+- Never treat events as an automatic historical log. A listener activated after an event was emitted does not automatically receive missed historical events.
 
-### Khởi động và tắt ứng dụng
+### Application startup and shutdown
 
-Nếu phát event rất sớm trong bootstrap hoặc trong quá trình shutdown, một số listener có thể chưa đăng ký hoặc dependency có thể đang đóng. Event nghiệp vụ cần tính bền vững thường nên được phát trong transaction khi ứng dụng đã sẵn sàng, với cơ chế registry/outbox phù hợp; còn nhu cầu “run at startup” có thể dùng lifecycle hook phù hợp như `ApplicationReadyEvent`, `ApplicationRunner` hoặc cơ chế riêng.
+If an event is published very early during bootstrap or during shutdown, some listeners may not be registered yet or dependencies may already be closing. Durable business events should be emitted inside transactions once the application is ready, backed by an appropriate registry/outbox; for "run at startup" needs, use lifecycle hooks such as `ApplicationReadyEvent`, `ApplicationRunner`, or dedicated startup logic.
 
-Các hook lifecycle không thay thế event contract nghiệp vụ, và một listener cho `ApplicationReadyEvent` không tự là một consumer của `OrderConfirmed`.
+Lifecycle hooks do not replace business event contracts, and an `ApplicationReadyEvent` listener is not a consumer of `OrderConfirmed`.
 
-## 12. Phân biệt phạm vi bean và phạm vi transaction
+## 12. Distinguishing bean scope from transaction scope
 
-Một listener singleton tồn tại qua nhiều transaction; transaction không phải thuộc tính “gắn vĩnh viễn” vào bean đó.
+A singleton listener lives across many transactions; a transaction is not a property "permanently attached" to that bean.
 
-Ví dụ:
+Example:
 
 ~~~text
-listener singleton
+singleton listener
    |
    +-- on(event A) -> transaction A -> commit
    |
@@ -587,63 +587,63 @@ listener singleton
    +-- on(event C) -> transaction C -> commit
 ~~~
 
-Với `@ApplicationModuleListener`, mỗi lần xử lý được tổ chức theo chính sách transaction của listener. Nếu event A và B chạy đồng thời, chúng phải quản lý trạng thái riêng và đồng bộ qua database khi cần.
+With `@ApplicationModuleListener`, each execution follows the listener's transaction policy. If events A and B run concurrently, they must manage independent state and synchronize via the database when required.
 
-Các tình huống quan trọng:
+Important cases:
 
-| Trường hợp | Điều gì xảy ra? |
+| Case | What happens? |
 | --- | --- |
-| Publisher transaction rollback | Listener `AFTER_COMMIT` không xử lý như một lần commit thành công |
-| Publisher commit, listener thất bại | Commit của publisher không bị đảo ngược |
-| Listener được retry | Cùng bean singleton có thể được gọi lại; không tự nhớ lần xử lý trước theo cách bền vững |
-| Publisher không có transaction | `@TransactionalEventListener` mặc định bỏ qua event, trừ khi cấu hình `fallbackExecution` |
-| Listener cần lưu state | Dùng transaction ghi phù hợp của module nhận; không giữ state trong field singleton |
+| Publisher transaction rolls back | `AFTER_COMMIT` listener does not treat it as a successful commit |
+| Publisher commits, listener fails | Publisher's commit is not undone |
+| Listener is retried | The same singleton bean may be invoked again; it has no durable memory of prior runs |
+| Publisher has no transaction | `@TransactionalEventListener` skips the event by default unless `fallbackExecution` is enabled |
+| Listener needs to save state | Use an appropriate write transaction in the receiving module; never store state in singleton fields |
 
-Đừng gộp “scope của bean” với “scope của transaction”. Một bean singleton vẫn có thể tham gia hàng nghìn transaction độc lập và nhận nhiều event bị retry.
+Do not conflate "bean scope" with "transaction scope". A singleton bean can participate in thousands of independent transactions and receive retried events.
 
-## 13. Event Publication Registry theo dõi publication, không theo bean instance
+## 13. Event Publication Registry tracks publications, not bean instances
 
-Spring Modulith **Event Publication Registry** giúp theo dõi việc phân phối event tới transactional listener khi ứng dụng cấu hình backend publication phù hợp. Publication chưa hoàn thành có thể được quan sát và xử lý lại theo cơ chế được cấu hình.
+Spring Modulith's **Event Publication Registry** tracks event delivery to transactional listeners when an appropriate publication backend is configured. Incomplete publications can be inspected and reprocessed according to configured mechanisms.
 
-Registry có thể hỗ trợ sự tin cậy trong các tình huống:
+The registry improves reliability in cases such as:
 
-- Orders đã commit `OrderConfirmed` nhưng Notifications gặp lỗi.
-- Tiến trình bị dừng khi listener đang xử lý.
-- Listener cần được gọi lại sau sự cố.
-- Các module phải biết publication nào tồn đọng để theo dõi vận hành.
+- Orders commits `OrderConfirmed` while Notifications fails.
+- The process stops while a listener is executing.
+- A listener needs to be retried after an outage.
+- Modules need operational visibility into backlogged publications.
 
-Điều được theo dõi là **publication cần xử lý bởi một listener đích** theo cơ chế đăng ký, chứ không phải “instance của singleton đã từng thấy event”. Sau khi ứng dụng restart, instance bean cũ đã mất nhưng publication chưa hoàn thành vẫn có thể được khôi phục từ storage.
+What is tracked is **a publication to be processed by a target listener** per registration rules, not "whether a singleton instance has seen the event". After an application restart, the old bean instance is gone, yet incomplete publications remain recoverable from storage.
 
-### 13.1. Vì sao vẫn cần idempotency?
+### 13.1. Why is idempotency still required?
 
-Một tình huống điển hình:
+Typical scenario:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant R as Registry
-    participant N as Listener singleton
+    participant N as Singleton listener
     participant DB as Notifications DB
     R->>N: OrderConfirmed(E1)
-    N->>DB: Tạo email job và COMMIT
-    Note over N,R: Ứng dụng lỗi trước khi publication được đánh dấu completed
+    N->>DB: Create email job and COMMIT
+    Note over N,R: Application fails before publication is marked completed
     R-->>N: Retry OrderConfirmed(E1)
-    N->>DB: Kiểm tra E1 / business key, không tạo job trùng
+    N->>DB: Check E1 / business key, do not create duplicate job
 ~~~
 
-Nếu listener lưu một `Set<UUID> processedEvents` trong field singleton để ghi nhớ ID đã xử lý, tập hợp đó sẽ **mất khi restart**, không được chia sẻ giữa các instance và không đảm bảo transaction với dữ liệu nghiệp vụ. Nó không phải cơ chế deduplication đáng tin cậy.
+If the listener kept a `Set<UUID> processedEvents` in a singleton field to remember processed IDs, that set would be **lost on restart**, unshared across instances, and non-transactional with business data. It is not a reliable deduplication mechanism.
 
-Hãy đặt unique constraint trên event ID hoặc business key thích hợp; ghi nhận việc đã xử lý cùng thay đổi state của consumer trong một transaction. Với email/API ngoài DB, có thể cần idempotency key hoặc durable job/outbox để giảm nguy cơ side effect trùng.
+Place unique constraints on the event ID or an appropriate business key; record processing status in the same transaction as consumer state changes. For external email or API calls, use idempotency keys or durable jobs/outboxes to minimize duplicate side effects.
 
-### 13.2. Không có listener bean thì sao?
+### 13.2. What if the listener bean is missing?
 
-Khi listener chưa được register do thiếu component scan hoặc property bị tắt, registry không tự suy đoán “ở tương lai sẽ có một subscriber mới” để tạo publication cho nó. Vì vậy, feature flag và khả năng bật/tắt listener là **quyết định phân phối dữ liệu**, không chỉ là tối ưu khởi tạo bean.
+When a listener is not registered due to missing component scanning or disabled properties, the registry does not guess "a subscriber might appear in the future" and create a publication for it. Therefore, feature flags and toggling listeners are **data distribution decisions**, not just bean-startup optimizations.
 
-Khi thay đổi tên bean/listener method hoặc loại bỏ listener đang có pending publication, cần đánh giá khả năng khôi phục và tương thích theo cách registry nhận dạng listener của phiên bản Spring Modulith đang sử dụng. Không nên đổi tên bừa rồi giả định mọi publication cũ tự được xử lý đúng.
+When renaming beans/listener methods or removing a listener that still has pending publications, evaluate recovery and compatibility based on how your Spring Modulith version identifies listeners. Never rename arbitrarily while assuming old publications will automatically match.
 
-## 14. Phạm vi bean trong triển khai nhiều instance
+## 14. Bean scope in multi-instance deployments
 
-Giả sử ứng dụng Spring Modulith được scale lên ba pod:
+Suppose a Spring Modulith application scales to three pods:
 
 ~~~text
 Pod A: ApplicationContext A -> singleton OrderConfirmedListener A
@@ -651,44 +651,44 @@ Pod B: ApplicationContext B -> singleton OrderConfirmedListener B
 Pod C: ApplicationContext C -> singleton OrderConfirmedListener C
 ~~~
 
-Có **ba singleton instance**, mỗi instance thuộc container của pod đó. Spring application event trong Pod A không tự broadcast sang Pod B/C. Nếu mỗi pod có nhiều executor threads, mỗi singleton còn phải chịu xử lý đồng thời trong pod của mình.
+There are **three singleton instances**, each belonging to its own pod's container. Spring application events in Pod A do not automatically broadcast to Pods B/C. If each pod has multiple executor threads, each singleton also faces concurrent calls within its own pod.
 
-Khi một hệ thống dùng persistence của publication registry và nhiều instance cùng truy cập, các chính sách chọn/claim/khôi phục pending publication phải được thiết kế theo phiên bản thư viện và storage cụ thể để tránh hai instance xử lý cùng một publication không mong muốn. Kể cả có coordination, listener vẫn nên idempotent.
+When a system uses a persistent publication registry accessed by multiple instances, policies for selecting, claiming, and recovering pending publications must be designed for the specific library version and storage to avoid two instances unintentionally processing the same publication. Even with coordination, listeners should remain idempotent.
 
-Nếu muốn một consumer ngoài ứng dụng nhận thông tin, cần **integration event** qua cơ chế externalization, outbox và/hoặc broker phù hợp. Bean scope không tạo được đảm bảo giao event giữa các máy chủ.
+To reach consumers outside the application, use **integration events** via appropriate externalization, outbox, and/or message brokers. Bean scope cannot create cross-server delivery guarantees.
 
-## 15. Các lỗi phổ biến liên quan đến listener bean scope
+## 15. Common mistakes related to listener bean scope
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Event được publish nhưng listener không chạy | Bean không được scan, property/profile tắt, context khác | Kiểm tra bean definition, component scan, context và condition |
-| Listener chạy hai lần cho một lần publish | Hai bean definitions, hai method đăng ký hoặc xử lý retry | Kiểm tra số bean và method; thêm idempotency |
-| Lỗi `ScopeNotActiveException` | Dùng request-scoped dependency trong async listener không có HTTP request | Dùng singleton listener và truyền metadata cần thiết qua event |
-| Sai `orderId` khi chạy tải cao | Singleton listener giữ mutable field | Dùng biến cục bộ và state bền vững |
-| Listener không chạy trong integration test | Transaction test tự rollback; phase `AFTER_COMMIT` | Dùng transaction thực sự commit và chờ điều kiện |
-| Chỉ lỗi khi deploy nhiều instance | Dựa vào field/cache trong một singleton JVM | Dùng database constraint, idempotency, coordination |
-| Listener mới không nhận event cũ | Event chưa được lưu như lịch sử cho listener mới | Backfill/replay có kiểm soát |
-| Listener chạy trước khi dữ liệu Orders commit | Dùng `@EventListener` đồng bộ trong transaction publisher | Dùng transactional listener khi cần phản ứng sau commit |
-| Listener fail nhưng Orders vẫn thành công | Listener chạy sau commit trong transaction riêng | Thiết kế eventual consistency, retry và theo dõi publication |
-| Dùng `@Scope("prototype")` nhưng vẫn trùng side effect | Scope object không giải quyết duplicate event | Dedup theo event ID/business key tại persistence |
+| Event published yet listener does not run | Bean not scanned, disabled property/profile, different context | Check bean definitions, component scan, context, and condition |
+| Listener runs twice per publish | Duplicate bean definitions, two registered methods, or retry processing | Inspect bean and method counts; add idempotency |
+| `ScopeNotActiveException` error | Request-scoped dependency used in async listener without HTTP request | Use a singleton listener and pass needed metadata via event |
+| Wrong `orderId` under high load | Singleton listener holds mutable fields | Use local variables and durable persisted state |
+| Listener does not run in integration tests | Test transaction auto-rolls back; `AFTER_COMMIT` phase | Use a real committing transaction and conditional waiting |
+| Fails only in multi-instance deployment | Relying on in-memory fields/caches in a JVM singleton | Use database constraints, idempotency, and coordination |
+| Newly added listener misses old events | Events were not retained as history for new listeners | Perform controlled backfill/replay |
+| Listener runs before Orders data commits | Synchronous `@EventListener` inside publisher transaction | Use a transactional listener for post-commit reactions |
+| Listener fails yet Orders still succeeds | Post-commit listener runs in a separate transaction | Design eventual consistency, retries, and publication monitoring |
+| Using `@Scope("prototype")` still duplicates side effects | Object scope does not solve duplicate events | Deduplicate by event ID/business key in persistence |
 
-### Quy trình chẩn đoán
+### Diagnostic checklist
 
-1. Xác nhận đúng loại event và method signature listener.
-2. Xác nhận bean listener thật sự có trong context được dùng để publish.
-3. Xác nhận bean definition duy nhất theo ý định; kiểm tra component scan, `@Bean` và auto-configuration.
-4. Xác nhận transaction phase, rollback và executor nếu bất đồng bộ.
-5. Xác nhận scope/proxy của các dependency được inject vào listener.
-6. Xác nhận publication registry nếu cần khôi phục; kiểm tra trạng thái pending/failed.
-7. Xác nhận logic xử lý có idempotent và không giữ state nghiệp vụ trong field.
+1. Confirm the exact event type and listener method signature.
+2. Confirm the listener bean actually exists in the context used for publishing.
+3. Confirm only the intended bean definition exists; check component scans, `@Bean`s, and auto-configuration.
+4. Confirm transaction phase, rollback behavior, and executor if asynchronous.
+5. Confirm scopes/proxies of dependencies injected into the listener.
+6. Confirm the publication registry if recovery is needed; inspect pending/failed states.
+7. Confirm processing logic is idempotent and keeps no business state in fields.
 
-## 16. Kiểm thử phạm vi bean và đăng ký listener
+## 16. Testing bean scope and listener registration
 
-Cần kiểm thử **cả wiring** lẫn **hành vi qua transaction**, vì kiểm tra bean tồn tại chưa đủ chứng minh listener được nhận event đúng.
+Test **both wiring** and **transactional behavior**, because verifying a bean exists does not prove the listener receives events properly.
 
-### 16.1. Kiểm tra module boundary
+### 16.1. Checking module boundaries
 
-Spring Modulith cung cấp mô hình phân tích module:
+Spring Modulith provides module analysis:
 
 ~~~java
 import com.acme.shop.ShopApplication;
@@ -704,11 +704,11 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-Bài test này kiểm tra các quy tắc dependency mà Spring Modulith hỗ trợ; nó không xác minh bean scope hoặc xử lý event đúng nghiệp vụ.
+This test verifies dependency rules supported by Spring Modulith; it does not verify bean scope or correct business event processing.
 
-### 16.2. Kiểm tra bean hiện diện
+### 16.2. Checking bean presence
 
-Ví dụ trong một integration test có đầy đủ Spring context:
+Example in a full-context integration test:
 
 ~~~java
 @SpringBootTest
@@ -728,37 +728,37 @@ class ListenerWiringTest {
 }
 ~~~
 
-Đoạn test giả định các import JUnit, Spring Boot Test và AssertJ đã có; class listener có thể đặt package visibility thích hợp để test truy cập. Một bean tồn tại **chưa đủ** chứng minh `@EventListener` đã được nhận diện; test tiếp theo nên publish event và quan sát side effect.
+This snippet assumes JUnit, Spring Boot Test, and AssertJ imports; the listener class can have appropriate package visibility for the test. A bean existing **does not prove** `@EventListener` was wired; follow-up tests should publish events and observe side effects.
 
-### 16.3. Kiểm tra xử lý sau commit
+### 16.3. Testing post-commit execution
 
-Một kịch bản phù hợp:
+A suitable scenario:
 
-1. Trong transaction Orders, xác nhận đơn và publish `OrderConfirmed`.
-2. **Commit transaction** thay vì để test rollback mặc định.
-3. Chờ có một notification job trong DB bằng điều kiện kiểm tra với timeout hữu hạn.
-4. Publish lại cùng `eventId` hoặc mô phỏng retry và xác minh vẫn có đúng một job.
-5. Cho listener ném lỗi một lần, kiểm tra publication chưa hoàn thành theo backend registry đã cấu hình.
-6. Retry/republication; xác minh job và trạng thái publication cuối cùng nhất quán.
+1. In an Orders transaction, confirm the order and publish `OrderConfirmed`.
+2. **Commit the transaction** instead of letting the test roll back by default.
+3. Wait for one notification job in the DB using a bounded-timeout check.
+4. Republish the same `eventId` or simulate retry and verify only one job still exists.
+5. Force the listener to throw once; verify the incomplete publication in the configured registry backend.
+6. Retry/republish; verify the final job and publication status are consistent.
 
-`@ApplicationModuleTest` và hỗ trợ `Scenario` có thể hữu ích khi kiểm thử module và listener bất đồng bộ. Cần chọn bootstrap mode/dependencies phù hợp để listener và publisher cần thiết nằm trong test application context.
+`@ApplicationModuleTest` and `Scenario` support can be helpful when testing modules and asynchronous listeners. Choose bootstrap mode and dependencies carefully so both publisher and required listeners are present in the test application context.
 
-### 16.4. Kiểm tra luồng concurrency
+### 16.4. Testing concurrency
 
-Chạy hai lời gọi xác nhận cho hai đơn khác nhau, hoặc publish nhiều event đồng thời, rồi kiểm tra kết quả cuối:
+Run two confirmation calls for two different orders, or publish multiple events concurrently, then assert final outcomes:
 
-- Mọi job phải gắn đúng `orderId`.
-- Không có dữ liệu của event A xuất hiện trong job của event B.
-- Không có side effect trùng cho cùng event ID.
-- Lỗi riêng của một listener không ghi đè state các event khác.
+- Every job carries the right `orderId`.
+- No data from event A leaks into event B's job.
+- No duplicate side effects occur for the same event ID.
+- A failure in one listener invocation does not corrupt state for other events.
 
-Không nên dùng `Thread.sleep(...)` cố định để giả lập tính bất đồng bộ. Chờ điều kiện đầu ra với timeout, dùng fixture có tính cô lập và kiểm tra kết quả được lưu bền.
+Never use fixed `Thread.sleep(...)` to wait for async work. Wait on output conditions with a timeout, use isolated fixtures, and assert persisted results.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-### Bài tập 1 — Phân tích listener có field mutable
+### Exercise 1 — Analyzing a listener with mutable fields
 
-Cho đoạn code:
+Given the code:
 
 ~~~java
 @Component
@@ -774,48 +774,48 @@ class AuditListener {
 }
 ~~~
 
-Hãy giải thích vì sao `lastId` không an toàn khi hai event được xử lý đồng thời và viết lại method sao cho không giữ state theo event ở field. Nếu cần audit bền vững, thiết kế transaction và unique constraint theo event ID.
+Explain why `lastId` is unsafe when two events are processed concurrently, and rewrite the method so it holds no per-event state in fields. If durable auditing is needed, design the transaction and unique constraint by event ID.
 
-### Bài tập 2 — Chọn bean scope
+### Exercise 2 — Choosing bean scope
 
-Đội phát triển đề xuất ba cách cho listener gửi email:
+A team proposes three options for an email-sending listener:
 
-- `@Scope("singleton")` với injected `NotificationService`.
-- `@Scope("prototype")` và field mutable chứa request đang xử lý.
-- `@RequestScope` để lấy thông tin user từ `HttpServletRequest`.
+- `@Scope("singleton")` with an injected `NotificationService`.
+- `@Scope("prototype")` with a mutable field holding the in-flight request.
+- `@RequestScope` to read user info from `HttpServletRequest`.
 
-Chọn cách phù hợp nhất cho listener sau commit, giải thích lỗi có thể xảy ra với hai cách còn lại và nêu cách truyền thông tin user an toàn qua event contract.
+Select the best fit for a post-commit listener, explain the failures possible with the other two options, and describe how to pass user info safely via the event contract.
 
-### Bài tập 3 — Chẩn đoán listener không chạy
+### Exercise 3 — Diagnosing a listener that never runs
 
-Trong test, `events.publishEvent(new OrderConfirmed(...))` trả về bình thường nhưng không tạo notification job. Hãy kiểm tra lần lượt bean registration, context, transaction phase, transaction có commit không, executor, profile và publication status.
+In a test, `events.publishEvent(new OrderConfirmed(...))` returns normally yet creates no notification job. Inspect bean registration, context, transaction phase, whether the transaction commits, executor, profiles, and publication status in order.
 
-### Bài tập 4 — Hai pod, một publication
+### Exercise 4 — Two pods, one publication
 
-Application chạy hai pod. Sau khi Orders commit event, pod đầu bị crash sau khi ghi notification job nhưng trước khi publication completed. Pod khác khôi phục event. Hãy thiết kế idempotency sao cho vẫn chỉ có một job, không dựa vào biến `Set<UUID>` trong singleton bean.
+The application runs two pods. After Orders commits an event, the first pod crashes after writing the notification job yet before marking the publication complete. The other pod recovers the event. Design idempotency so only one job is created without relying on a `Set<UUID>` in a singleton bean.
 
-### Bài tập 5 — Di chuyển event contract
+### Exercise 5 — Moving an event contract
 
-Ban đầu `OrderConfirmed` nằm trong `orders.internal` và Notifications import trực tiếp. Hãy chuyển event sang API công khai của Orders hoặc `@NamedInterface` phù hợp, giữ listener trong module Notifications và viết kiểm tra `ApplicationModules.verify()`.
+Originally `OrderConfirmed` lived in `orders.internal` and Notifications imported it directly. Move the event to Orders's public API or an appropriate `@NamedInterface`, keep the listener in Notifications, and write an `ApplicationModules.verify()` test.
 
-## 18. Checklist trước khi đưa listener vào production
+## 18. Pre-production checklist for listeners
 
-- [ ] Class listener được Spring quản lý và đăng ký trong đúng `ApplicationContext`.
-- [ ] Bean scope được chọn có chủ đích; singleton listener không giữ mutable state theo event.
-- [ ] Mọi dependency request/session-scoped có được đánh giá với async listener không có HTTP request.
-- [ ] Event contract thuộc API module phù hợp, không rò rỉ entity hoặc repository nội bộ.
-- [ ] Phân biệt rõ `@EventListener`, `@TransactionalEventListener` và `@ApplicationModuleListener`.
-- [ ] Listener cập nhật state trong transaction thích hợp và có quy tắc xử lý khi publisher rollback.
-- [ ] Có idempotency bền vững theo `eventId` hoặc business key; không dựa vào cache field trong JVM.
-- [ ] Đã xác minh listener không bị khai báo trùng hoặc vô tình bị loại bởi profile/property.
-- [ ] Nếu dùng registry, đã xác định cách quan sát và khôi phục publication chưa hoàn thành.
-- [ ] Integration test commit transaction, chờ kết quả bất đồng bộ và kiểm tra duplicate/concurrency.
-- [ ] Có log/metrics giúp nhận biết listener nào nhận event, lỗi ở đâu và trạng thái publication ra sao.
+- [ ] Listener class is Spring-managed and registered in the right `ApplicationContext`.
+- [ ] Bean scope is chosen intentionally; singleton listeners keep no mutable per-event state.
+- [ ] All request/session-scoped dependencies are evaluated against async listeners lacking an HTTP request.
+- [ ] Event contract lives in the appropriate module API without leaking internal entities or repositories.
+- [ ] Clear distinction between `@EventListener`, `@TransactionalEventListener`, and `@ApplicationModuleListener`.
+- [ ] Listener updates state in an appropriate transaction with defined behavior when the publisher rolls back.
+- [ ] Durable idempotency exists by `eventId` or business key; never rely on JVM in-memory fields.
+- [ ] Verified the listener is neither doubly registered nor unintentionally excluded by profiles/properties.
+- [ ] If using a registry, procedures exist to monitor and recover incomplete publications.
+- [ ] Integration tests commit transactions, wait on async outcomes, and check duplicates/concurrency.
+- [ ] Logs/metrics identify which listener received the event, where errors occurred, and publication status.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-**Phạm vi bean listener** quyết định vòng đời object; **ApplicationContext** quyết định phạm vi phân phối sự kiện; **module boundary** quyết định hợp đồng và dependency hợp lệ. Ba khía cạnh này phải được thiết kế cùng nhau để giao tiếp event giữa các module Spring Modulith vừa tách biệt vừa đáng tin cậy.
+**Listener bean scope** governs object lifecycle; **ApplicationContext** governs event dispatch reach; **module boundaries** govern contracts and valid dependencies. These three aspects must be designed together so Spring Modulith cross-module event communication stays both decoupled and reliable.
 
-Singleton là lựa chọn mặc định phù hợp cho đa số listener khi bean không giữ mutable state theo event. Event được truyền qua tham số method, các tác vụ có state giao cho service/repository của module nhận. `@ApplicationModuleListener` giúp xử lý bất đồng bộ sau commit trong transaction riêng; Event Publication Registry hỗ trợ theo dõi và khôi phục publication, còn idempotency, retry và quan sát vận hành bảo đảm kết quả nghiệp vụ không bị nhân đôi khi listener được gọi lại.
+Singleton is the right default scope for most listeners as long as beans hold no mutable per-event state. Events arrive via method parameters, while stateful work is delegated to the receiving module's services and repositories. `@ApplicationModuleListener` supports asynchronous post-commit execution in a dedicated transaction; the Event Publication Registry supports tracking and recovering publications, while idempotency, retries, and operational observability ensure business outcomes are never duplicated when listeners are re-invoked.
 
-Một listener được khởi tạo thành công chưa đủ để chứng minh luồng sự kiện chính xác. Cần xác nhận wiring, phase transaction, module boundary, concurrency, rollback và trạng thái cuối cùng qua test.
+A successfully instantiated listener is not enough to prove an event flow is correct. Verify wiring, transaction phases, module boundaries, concurrency, rollbacks, and final state through tests.

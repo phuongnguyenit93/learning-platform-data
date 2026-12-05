@@ -1,12 +1,12 @@
-# Chuyển từ driver thuần sang client/template/repository theo từng ca sử dụng
+# Migrating from Raw Driver Usage to Client/Template/Repository by Use Case
 
-Một ứng dụng dùng Neo4j có thể đã có nhiều lớp gọi trực tiếp Neo4j Java Driver: mở session, chạy Cypher, đọc record, tự tạo DTO và quản lý transaction. Khi đưa Spring Data Neo4j (SDN) vào, không cần thay toàn bộ các lời gọi này trong một lần. Có thể chuyển từng ca sử dụng sang `Neo4jClient`, `Neo4jTemplate` hoặc repository, giữ Driver cho những thao tác thực sự cần API mức thấp.
+An application using Neo4j may already have many classes calling the Neo4j Java Driver directly: opening sessions, running Cypher, reading records, manually constructing DTOs, and managing transactions. When introducing Spring Data Neo4j (SDN), you do not need to replace all of these calls at once. You can migrate use case by use case to `Neo4jClient`, `Neo4jTemplate`, or repositories, while keeping the Driver for operations that genuinely require low-level APIs.
 
-Điểm quan trọng nhất là hiểu ranh giới giữa các abstraction. Java Driver vẫn là nền tảng kết nối. `Neo4jClient` bổ sung tích hợp với transaction của Spring và cung cấp cách chạy Cypher có bind parameter. `Neo4jTemplate` bổ sung mapping theo domain model. Repository cung cấp API persistence ổn định theo aggregate/domain. Chọn abstraction theo hình dạng dữ liệu và trách nhiệm của từng ca sử dụng, sau đó chuyển từng luồng và xác minh lại hành vi.
+The most important step is understanding the boundaries between abstractions. The Java Driver remains the connection foundation. `Neo4jClient` adds Spring transaction integration and a parameterized Cypher execution API. `Neo4jTemplate` adds domain-model mapping. Repositories provide a stable aggregate/domain persistence API. Choose the abstraction based on the data shape and responsibility of each use case, then migrate one flow at a time and re-verify behavior.
 
-## 1. Hiểu các lớp truy cập dữ liệu trong SDN
+## 1. Understanding Data Access Layers in SDN
 
-SDN xây dựng trên Neo4j Java Driver và cung cấp các lớp có mức trừu tượng tăng dần:
+SDN builds on top of the Neo4j Java Driver and provides layers of increasing abstraction:
 
 ~~~mermaid
 flowchart TB
@@ -19,20 +19,20 @@ flowchart TB
     D --> E
 ~~~
 
-| Thành phần | Vai trò | Chọn khi |
+| Component | Role | Choose When |
 |---|---|---|
-| Neo4j Java Driver | API kết nối Bolt mức thấp; quản lý session, transaction, routing, retry và records | Cần tính năng Driver cụ thể, điều khiển session/transaction trực tiếp hoặc thao tác ngoài mô hình mapping của SDN |
-| `Neo4jClient` | Chạy Cypher, bind parameter và ánh xạ kết quả theo cách ứng dụng chỉ định; tham gia Spring transaction | Query tùy chỉnh, projection/DTO, báo cáo hoặc kết quả không cần hydrate entity |
-| `Neo4jTemplate` | Thao tác với domain object qua mapping context của SDN, không cần tạo repository riêng | Cần save/find/delete hoặc query domain động trong một service |
-| Spring Data repository | API persistence theo entity/aggregate, CRUD, derived query và custom `@Query` | Nghiệp vụ có thao tác dữ liệu ổn định, có thể diễn đạt bằng phương thức domain rõ ràng |
+| Neo4j Java Driver | Low-level Bolt connection API; manages sessions, transactions, routing, retries, and records | You need specific Driver features, direct session/transaction control, or operations outside SDN's mapping model |
+| `Neo4jClient` | Runs Cypher, binds parameters, and maps results as specified by the application; joins Spring transactions | Custom queries, projections/DTOs, reports, or results that do not require entity hydration |
+| `Neo4jTemplate` | Operates on domain objects via SDN's mapping context without creating a dedicated repository | Dynamic domain save/find/delete or queries in a service |
+| Spring Data repository | Entity/aggregate persistence API, CRUD, derived queries, and custom `@Query` | Business flows with stable data operations expressible through clear domain methods |
 
-Các lớp này có thể cùng tồn tại trong một ứng dụng. Repository và template sử dụng mapping của SDN; Neo4jClient không tự hiểu domain model và không tự hydrate entity. Java Driver vẫn có thể được inject từ Spring Boot, nhưng transaction mở trực tiếp bằng Driver không tự tham gia Spring-managed transaction.
+These layers can coexist in a single application. Repositories and template use SDN mapping; `Neo4jClient` does not understand domain models and does not automatically hydrate entities. The Java Driver can still be injected from Spring Boot, but transactions opened directly via the Driver do not automatically participate in Spring-managed transactions.
 
-## 2. Giữ nguyên Driver làm nền tảng kết nối
+## 2. Keeping the Driver as the Connection Foundation
 
-Khi dùng Spring Boot với Neo4j starter, Driver thường được auto-configure từ namespace `spring.neo4j`. SDN client, template và repository được cấu hình từ hạ tầng này. Hãy inject bean hiện có thay vì tạo một `GraphDatabase.driver(...)` mới trong từng service.
+When using Spring Boot with the Neo4j starter, the Driver is typically auto-configured from the `spring.neo4j` namespace. SDN client, template, and repositories are configured on top of this infrastructure. Inject the existing bean rather than creating a new `GraphDatabase.driver(...)` inside each service.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -46,9 +46,9 @@ spring:
       database: appdb
 ~~~
 
-Thuộc tính chọn database của SDN là `spring.data.neo4j.database`. Namespace `spring.neo4j.*` cấu hình Driver như URI và authentication; không nhầm hai nhóm thuộc tính này khi chuyển cấu hình từ code Driver sang Spring Boot.
+SDN's property for selecting the database is `spring.data.neo4j.database`. The `spring.neo4j.*` namespace configures the Driver such as URI and authentication; do not confuse these two property groups when migrating configuration from raw Driver code to Spring Boot.
 
-Trong ứng dụng Spring:
+In a Spring application:
 
 ~~~java
 @Service
@@ -62,31 +62,31 @@ public class LegacyGraphReader {
 }
 ~~~
 
-Driver bean vẫn hữu ích trong giai đoạn chuyển đổi. Tuy nhiên, một Driver tự tạo trong service sẽ có connection pool riêng và không được SDN transaction manager quản lý. Nếu tạo `Neo4jClient` thủ công, hãy truyền cùng Driver instance mà transaction manager đang dùng. Starter Spring Boot thường đã cung cấp sẵn client phù hợp, nên không cần tự tạo nếu không có yêu cầu cấu hình đặc biệt.
+The `Driver` bean remains useful during the transition phase. However, a `Driver` created manually inside a service will maintain its own connection pool and will not be managed by SDN's transaction manager. If creating `Neo4jClient` manually, pass the same `Driver` instance used by the transaction manager. The Spring Boot starter usually provides a properly wired client already, so there is no need to instantiate one manually without special configuration requirements.
 
-Với ứng dụng không dùng Spring Boot, cần cấu hình hạ tầng SDN thủ công, thường thông qua `AbstractNeo4jConfig`, `@EnableNeo4jRepositories` và transaction management. Khi đó, bảo đảm Driver được dùng chung cho client, template, repository và `Neo4jTransactionManager`.
+For applications without Spring Boot, configure SDN infrastructure manually, typically via `AbstractNeo4jConfig`, `@EnableNeo4jRepositories`, and transaction management. Ensure the same `Driver` is shared across client, template, repositories, and `Neo4jTransactionManager`.
 
-## 3. Phân loại ca sử dụng trước khi thay code
+## 3. Classifying Use Cases Before Changing Code
 
-Đừng chuyển một lớp truy cập dữ liệu chỉ theo tên API. Hãy phân loại từng thao tác hiện tại theo mục tiêu và kết quả cần trả:
+Do not migrate a data access layer based solely on API names. Classify each existing operation by its purpose and required output:
 
-| Ca sử dụng hiện tại | Hướng chuyển phù hợp | Lý do |
+| Existing Use Case | Suitable Migration Target | Reason |
 |---|---|---|
-| Tìm một Person theo ID hoặc thuộc tính đơn giản | Repository derived query | API thể hiện ý nghĩa nghiệp vụ, dễ dùng lại |
-| CRUD cho aggregate Person và relationship đã mapping | Repository hoặc `Neo4jTemplate` | SDN quản lý entity mapping và graph persistence |
-| Cypher tùy chỉnh trả DTO cho màn hình/báo cáo | `Neo4jClient` | Tự kiểm soát Cypher và mapping DTO |
-| Query phức tạp cần trả domain entity đã mapping | Repository `@Query` hoặc `Neo4jTemplate` | Tận dụng mapping context của SDN |
-| Query động cho nhiều domain type, không muốn tạo nhiều repository | `Neo4jTemplate` | Dùng chung thao tác domain-aware |
-| Quản lý session, bookmark hoặc transaction Driver đặc thù | Driver | Cần quyền điều khiển thấp hơn abstraction của SDN |
-| Nhiều thao tác repository/client cần atomic | Spring `@Transactional` với SDN transaction manager | Các thao tác qua SDN cùng tham gia Spring-managed transaction |
+| Find a `Person` by ID or simple attribute | Repository derived query | Expresses domain intent, easy to reuse |
+| CRUD for the `Person` aggregate and mapped relationships | Repository or `Neo4jTemplate` | SDN manages entity mapping and graph persistence |
+| Custom Cypher returning a DTO for a screen/report | `Neo4jClient` | Explicit control over Cypher and DTO mapping |
+| Complex query needing a mapped domain entity | Repository `@Query` or `Neo4jTemplate` | Leverages SDN's mapping context |
+| Dynamic queries across multiple domain types without creating many repositories | `Neo4jTemplate` | Shared domain-aware operations |
+| Specialized Driver session, bookmark, or transaction management | Driver | Needs lower-level control than SDN abstractions provide |
+| Multiple repository/client operations needing atomicity | Spring `@Transactional` with SDN transaction manager | Operations through SDN participate together in Spring-managed transactions |
 
-Một use case có thể dùng nhiều abstraction. Ví dụ, service dùng repository để lấy aggregate, `Neo4jClient` để đọc projection phục vụ báo cáo và vẫn gọi Driver trực tiếp cho một thao tác đặc thù. Hãy đặt các thao tác này sau service boundary rõ ràng và tránh để controller phụ thuộc trực tiếp vào Driver hoặc Cypher.
+One use case can combine multiple abstractions. For example, a service might use a repository to load an aggregate, `Neo4jClient` to read a reporting projection, and still call the Driver directly for one specialized operation. Place these operations behind clear service boundaries and avoid letting controllers depend directly on the Driver or Cypher.
 
-## 4. Chuyển từ Driver sang Neo4jClient khi cần giữ Cypher
+## 4. Migrating from Driver to Neo4jClient When Keeping Cypher
 
-Đây thường là bước chuyển ít thay đổi nhất. Cypher có thể giữ nguyên, nhưng việc bind parameter và đọc kết quả chuyển sang fluent API của client.
+This is usually the least disruptive migration step. Cypher can remain unchanged while parameter binding and result reading move to the client's fluent API.
 
-### Trước khi chuyển: dùng Driver trực tiếp
+### Before Migration: Using the Driver Directly
 
 ~~~java
 import java.util.Map;
@@ -115,7 +115,7 @@ public Optional<PersonSummary> findSummary(String personId) {
 }
 ~~~
 
-### Sau khi chuyển: dùng Neo4jClient
+### After Migration: Using Neo4jClient
 
 ~~~java
 import java.util.Optional;
@@ -150,21 +150,21 @@ public record PersonSummary(String personId, String name) {
 }
 ~~~
 
-Cypher và tên parameter vẫn được giữ. Phần mapping được đặt trong `mappedBy`, còn `one()` trả về `Optional` cho kết quả đơn. Nếu query có thể trả nhiều record, dùng `all()` hoặc `first()` theo đúng hợp đồng kết quả. `one()` phù hợp khi query phải trả đúng một record nếu có; đừng dùng nó cho query có thể trả nhiều kết quả.
+Both Cypher and parameter names are preserved. Mapping logic moves into `mappedBy`, while `one()` returns an `Optional` for a single result. If a query can return multiple records, use `all()` or `first()` matching the result contract. `one()` is appropriate when the query must return at most one record; do not use it for queries that may return multiple rows.
 
-Các lợi ích khi chuyển:
+Benefits of migrating:
 
-- Client tham gia Spring-managed transaction khi được cấu hình với Driver của SDN.
-- Không cần tự mở và đóng session trong mỗi phương thức.
-- Parameter được bind riêng khỏi câu Cypher, tránh nối chuỗi dữ liệu đầu vào.
-- Có thể tự định nghĩa mapping sang DTO mà không cần tạo entity chỉ để nhận kết quả.
-- Có API imperative và reactive tương ứng.
+- The client joins Spring-managed transactions when configured with SDN's `Driver`.
+- No need to manually open and close sessions in every method.
+- Parameters are bound separately from the Cypher string, avoiding string concatenation of input data.
+- You can define custom DTO mapping without creating entities solely to receive results.
+- Matching imperative and reactive APIs are available.
 
-`Neo4jClient` là mapping-agnostic. Nó không tự hiểu `@Node`, `@Relationship` hay constructor của entity. Nếu kết quả là domain entity, hãy cân nhắc repository `@Query` hoặc template thay vì tự viết lại toàn bộ entity mapper.
+`Neo4jClient` is mapping-agnostic. It does not understand `@Node`, `@Relationship`, or entity constructors. If the result is a domain entity, consider repository `@Query` or `Neo4jTemplate` rather than rewriting a full entity mapper by hand.
 
-## 5. Dùng Neo4jClient cho projection và Cypher tùy chỉnh
+## 5. Using Neo4jClient for Projections and Custom Cypher
 
-Một ca sử dụng đọc báo cáo thường không cần toàn bộ graph. Có thể trả một DTO phẳng:
+A reporting read use case rarely needs the full graph. It can return a flat DTO:
 
 ~~~java
 import java.util.List;
@@ -191,9 +191,9 @@ public List<TeamMemberCount> countMembersByTeam() {
 }
 ~~~
 
-Đây là trường hợp phù hợp với client: kết quả là dữ liệu báo cáo, không cần hydrate graph entity. Việc mapping DTO do code ứng dụng chịu trách nhiệm, nên hãy kiểm tra alias, kiểu dữ liệu và khả năng null của từng cột trả về.
+This is an ideal fit for the client: the output is reporting data and does not need graph entity hydration. DTO mapping is the application code's responsibility, so verify aliases, data types, and nullability for each returned column.
 
-Nếu không cần records mà chỉ cần summary/counters của lệnh ghi, dùng `run()`:
+If you do not need records and only want the summary/counters of a write command, use `run()`:
 
 ~~~java
 var summary = client.query("""
@@ -207,13 +207,13 @@ var summary = client.query("""
 long propertiesSet = summary.counters().propertiesSet();
 ~~~
 
-Ở client imperative, `run()` thực thi query ngay và trả summary. Với client reactive, `run()` trả publisher; query chỉ chạy khi publisher được subscribe. Không gọi `subscribe()` bên trong service để kích hoạt một thao tác reactive rồi bỏ publisher đi.
+In the imperative client, `run()` executes the query immediately and returns the summary. In the reactive client, `run()` returns a publisher; the query executes only when the publisher is subscribed to. Do not call `subscribe()` inside a service just to fire off a reactive operation and discard the publisher.
 
-## 6. Chuyển sang Neo4jTemplate khi muốn giữ domain mapping
+## 6. Migrating to Neo4jTemplate When Preserving Domain Mapping
 
-Nếu code Driver hiện tại đọc hoặc ghi graph rồi tự chuyển thành domain object, `Neo4jTemplate` có thể thay phần mapping thủ công. Template biết mapping metadata của SDN và có thể thao tác với entity được đánh dấu bằng `@Node`.
+If existing Driver code reads or writes the graph and manually translates records into domain objects, `Neo4jTemplate` can replace that manual mapping. The template knows SDN's mapping metadata and operates on entities annotated with `@Node`.
 
-Ví dụ đọc và lưu domain object:
+Example reading and saving a domain object:
 
 ~~~java
 import java.util.Optional;
@@ -239,20 +239,20 @@ public class PersonGraphService {
 }
 ~~~
 
-`findById` nhận cả ID và kiểu domain vì template không bị ràng buộc vào một entity type như repository. `save` dùng metadata SDN để lưu entity cùng các relationship được khai báo trong mapping. Hãy đảm bảo domain type có `@Node`, ID được khai báo đúng và các relationship phản ánh đúng graph model.
+`findById` takes both the ID and the domain class because the template is not bound to a single entity type like a repository. `save` uses SDN metadata to persist the entity along with relationships declared in the mapping. Ensure the domain type has `@Node`, the ID is properly declared, and relationships match the graph model.
 
-Template phù hợp khi:
+The template fits well when:
 
-- Service thao tác với nhiều loại entity mà không muốn có một repository riêng cho từng loại.
-- Query cần xây dựng động nhưng kết quả vẫn cần mapping thành domain object.
-- Cần lưu hoặc đọc graph object qua mapping context mà không cần repository abstraction.
-- Cần sử dụng các thao tác fluent của SDN.
+- A service works across multiple entity types without wanting a separate repository per type.
+- Queries must be built dynamically while results still need mapping into domain objects.
+- You need to save or read graph objects via the mapping context without a repository abstraction.
+- You want to use SDN's fluent operations.
 
-Khi cần một API ổn định, giàu ý nghĩa nghiệp vụ cho một aggregate cụ thể, repository thường dễ hiểu và dễ kiểm thử hơn việc gọi template trực tiếp từ mọi service.
+When you need a stable, domain-expressive API for a specific aggregate, a repository is usually easier to understand and test than calling the template directly from every service.
 
-## 7. Chuyển CRUD thông thường sang repository
+## 7. Migrating Standard CRUD to Repositories
 
-Với các thao tác lặp lại theo domain, repository giúp loại bỏ phần lớn code truy cập dữ liệu:
+For repetitive domain operations, repositories eliminate most data-access boilerplate:
 
 ~~~java
 import java.util.Optional;
@@ -265,7 +265,7 @@ public interface PersonRepository
 }
 ~~~
 
-Service chỉ cần dùng ngôn ngữ nghiệp vụ:
+The service uses pure domain vocabulary:
 
 ~~~java
 @Service
@@ -284,7 +284,7 @@ public class PersonService {
 }
 ~~~
 
-Repository derived query phù hợp khi điều kiện tìm kiếm có thể diễn đạt rõ bằng tên method. Nếu Cypher phức tạp hoặc cần kiểm soát projection, có thể khai báo `@Query`:
+Repository derived queries work well when search criteria are clearly expressible via method names. If Cypher is complex or needs projection control, declare `@Query`:
 
 ~~~java
 import java.util.Optional;
@@ -301,13 +301,13 @@ public interface PersonRepository
 }
 ~~~
 
-Với custom query trả domain object có relationship, cần thiết kế result shape theo yêu cầu mapping của SDN. Thường mỗi root node cần một record, các relationship và node liên quan được `collect()` thành collection trong record đó. Trả nhiều record lặp cùng root node có thể khiến mapping tạo entity trùng hoặc không tái dựng đúng graph.
+For custom queries returning domain objects with relationships, design the result shape according to SDN mapping requirements. Typically, each root node needs one record, with related nodes and relationships aggregated via `collect()` into collections within that record. Returning multiple rows repeating the same root node can cause mapping to produce duplicate entities or fail to reconstruct the graph accurately.
 
-Repository cũng có thể mở rộng bằng custom repository fragment. Đây là cách kết hợp API CRUD và một số query đặc thù dùng `Neo4jClient` hoặc `Neo4jTemplate`, trong khi service vẫn chỉ phụ thuộc vào một repository interface.
+Repositories can also be extended with custom repository fragments. This lets you combine standard CRUD APIs with specialized queries powered by `Neo4jClient` or `Neo4jTemplate` while keeping services dependent on a single repository interface.
 
-## 8. Kết hợp repository với custom fragment
+## 8. Combining Repositories with Custom Fragments
 
-Khi repository đã là điểm truy cập chính của aggregate nhưng có một truy vấn báo cáo đặc thù, không nhất thiết tạo thêm một service persistence công khai khác:
+When a repository is already the primary entry point for an aggregate but one specialized reporting query is needed, you do not have to create another public persistence service:
 
 ~~~java
 import java.util.List;
@@ -322,7 +322,7 @@ public interface PersonRepository
 }
 ~~~
 
-Phần triển khai fragment dùng client:
+The fragment implementation uses the client:
 
 ~~~java
 import java.util.List;
@@ -359,13 +359,13 @@ public class PersonSearchImpl implements PersonSearch {
 }
 ~~~
 
-Tên class triển khai theo convention của repository fragment, ở đây là `PersonSearchImpl`. Nhờ đó, người gọi dùng `PersonRepository` cho cả thao tác CRUD lẫn truy vấn đặc thù. Nếu custom logic lớn, có thể tách fragment thành nhiều interface nhỏ để tránh một repository trở thành nơi tập trung mọi query.
+The implementation class follows the repository fragment naming convention—here `PersonSearchImpl`. Callers then use `PersonRepository` for both CRUD operations and specialized queries. If custom logic grows large, split fragments into smaller interfaces to avoid turning one repository into a dumping ground for every query.
 
-## 9. Giữ transaction nhất quán trong quá trình chuyển đổi
+## 9. Keeping Transactions Consistent During Migration
 
-Đây là điểm cần chú ý nhất khi một service dùng đồng thời Driver thuần và SDN.
+This is the most critical area to watch when a service uses both raw Driver calls and SDN.
 
-`Neo4jClient`, `Neo4jTemplate` và repository được cấu hình bởi SDN có thể tham gia Spring-managed transaction. Ví dụ:
+`Neo4jClient`, `Neo4jTemplate`, and repositories configured by SDN can participate in Spring-managed transactions. For example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -403,22 +403,22 @@ public class TeamMembershipService {
 }
 ~~~
 
-Repository và client dùng cùng hạ tầng Driver/transaction manager của SDN nên hai thao tác có thể nằm trong cùng transaction Neo4j. Nếu một thao tác ném exception khiến transaction rollback, thay đổi của cả hai được hoàn tác.
+Because the repository and client share SDN's Driver and transaction manager infrastructure, both operations execute within the same Neo4j transaction. If either operation throws an exception triggering rollback, changes from both are rolled back.
 
-Ngược lại, một lời gọi `driver.session()` trực tiếp bên trong method `@Transactional` không tự tham gia transaction của Spring. Nếu code gọi `session.executeWrite()` riêng, thao tác đó có transaction và commit/rollback riêng. Khi transaction Spring bên ngoài rollback, transaction Driver riêng đã commit không tự hoàn tác theo.
+Conversely, a direct `driver.session()` call inside a `@Transactional` method does not automatically participate in the Spring transaction. If code calls `session.executeWrite()` separately, that operation has its own independent transaction and commit/rollback lifecycle. When the outer Spring transaction rolls back, an already-committed separate Driver transaction will not automatically undo its changes.
 
-Vì vậy:
+Therefore:
 
-- Dùng client/template/repository cho các thao tác cần chung transaction với service SDN.
-- Giữ Driver trực tiếp ở một boundary độc lập nếu cần quản lý transaction riêng.
-- Không giả định hai transaction manager tự phối hợp atomic chỉ vì cùng kết nối một Neo4j DBMS.
-- Nếu buộc phải dùng Driver trực tiếp trong một quy trình nhiều bước, thiết kế rõ thứ tự commit, bù trừ hoặc idempotency.
+- Use client/template/repositories for operations that must share a transaction with SDN services.
+- Keep direct Driver calls behind an independent boundary if they need separate transaction management.
+- Do not assume two transaction managers automatically coordinate atomically just because they connect to the same Neo4j DBMS.
+- If you must use the Driver directly in a multi-step flow, explicitly design commit ordering, compensation, or idempotency.
 
-Nếu code cũ dùng Driver managed transaction như `executeRead` hoặc `executeWrite`, hãy lưu ý Driver có thể tự retry callback khi gặp lỗi transient. Chuyển sang `@Transactional` của Spring không tự động giữ nguyên chính sách retry đó. Hãy xác định retry có còn cần thiết không, đặt nó ở đúng boundary và bảo đảm thao tác có thể chạy lại an toàn.
+If legacy code uses Driver-managed transactions such as `executeRead` or `executeWrite`, note that the Driver can automatically retry callbacks on transient failures. Moving to Spring `@Transactional` does not automatically preserve that retry policy. Decide whether retries are still required, place them at the right boundary, and ensure the operation can be retried safely.
 
-## 10. Phân biệt imperative và reactive khi chuyển API
+## 10. Distinguishing Imperative and Reactive When Migrating APIs
 
-SDN có hai bộ API tương ứng:
+SDN provides two corresponding API sets:
 
 | Imperative | Reactive |
 |---|---|
@@ -426,47 +426,47 @@ SDN có hai bộ API tương ứng:
 | `Neo4jTemplate` | `ReactiveNeo4jTemplate` |
 | `Neo4jRepository` | `ReactiveNeo4jRepository` |
 | `Optional<T>`, `List<T>` | `Mono<T>`, `Flux<T>` |
-| Thực thi khi gọi terminal method | Thực thi khi publisher được subscribe |
+| Executes when terminal method is called | Executes when publisher is subscribed to |
 
-Hai client có vocabulary tương tự nhưng không API-compatible. Với reactive client, query không chạy cho tới khi publisher được subscribe; publisher thường chỉ được subscribe một lần. Hãy compose publisher bằng `map`, `flatMap`, `then` và trả nó cho caller.
+The two clients share a similar vocabulary but are not API-compatible. With the reactive client, queries do not execute until the publisher is subscribed to, and publishers are typically subscribed to only once. Compose publishers using `map`, `flatMap`, `then`, and return them to the caller.
 
-Không gọi `block()` hoặc tự `subscribe()` để làm reactive code trông giống imperative. Không nên trộn imperative và reactive database access trong cùng một ứng dụng nếu không có lý do kiến trúc rõ ràng; hãy chọn một programming model nhất quán cho service và transaction boundary.
+Do not call `block()` or manually invoke `subscribe()` to make reactive code look imperative. Avoid mixing imperative and reactive database access in the same application without a clear architectural reason; pick one consistent programming model for services and transaction boundaries.
 
-## 11. Bảo toàn hành vi Cypher và mapping khi chuyển đổi
+## 11. Preserving Cypher and Mapping Behavior During Migration
 
-Chuyển từ Driver sang SDN không chỉ là thay tên class. Hãy kiểm tra những khác biệt về dữ liệu và hành vi:
+Migrating from the Driver to SDN is more than renaming classes. Verify differences in data and behavior:
 
-### ID và domain mapping
+### IDs and Domain Mapping
 
-- Giữ nguyên business key hoặc internal ID mà code cũ đang dùng.
-- Xác nhận `@Id`, `@GeneratedValue` và `@Property` ánh xạ đúng property trên node.
-- Kiểm tra label và relationship type có khớp graph hiện tại không.
-- Nếu có relationship properties, xác nhận model dùng `@RelationshipProperties`, `@RelationshipId` và `@TargetNode` phù hợp.
+- Keep the same business keys or internal IDs used by legacy code.
+- Confirm `@Id`, `@GeneratedValue`, and `@Property` map the right node properties.
+- Verify labels and relationship types match the existing graph.
+- If relationship properties exist, verify the model uses `@RelationshipProperties`, `@RelationshipId`, and `@TargetNode` properly.
 
-### Kết quả query
+### Query Results
 
-- Driver trả record và code cũ tự chọn cột; client cũng có thể map thủ công sang DTO.
-- Template/repository dùng mapping context của SDN, nên cần result shape đúng để dựng entity graph.
-- Với custom query trả aggregate có nhiều relationship, tránh nhiều record lặp cùng root node; dùng `collect()` cho các node/relationship liên quan khi phù hợp.
-- Xác nhận null, collection rỗng, kiểu số, temporal và spatial value không bị thay đổi ngoài dự kiến.
+- The Driver returns records and legacy code picks columns manually; the client can likewise map manually to DTOs.
+- Template/repositories use SDN's mapping context, so they require the proper result shape to construct entity graphs.
+- For custom queries returning aggregates with multiple relationships, avoid repeating the same root node across multiple records; use `collect()` for related nodes/relationships where appropriate.
+- Verify nulls, empty collections, numeric types, temporal values, and spatial values do not change unexpectedly.
 
-### Ghi dữ liệu
+### Data Writes
 
-- So sánh chính xác `MERGE`, `CREATE`, `SET`, `DELETE` và điều kiện lọc cũ.
-- Không giả định `template.save(entity)` tương đương với mọi câu `MERGE` viết tay. Save theo entity mapping có thể ghi các relationship thuộc graph được mô tả bởi object.
-- Với lệnh cập nhật chuyên biệt hoặc tác động đến dữ liệu ngoài aggregate mapping, giữ Cypher tường minh trong `Neo4jClient` hoặc repository `@Query`.
-- Xác nhận query counters, số node/relationship/property thay đổi và tính idempotent của thao tác.
+- Compare exact `MERGE`, `CREATE`, `SET`, `DELETE`, and filter conditions against legacy code.
+- Do not assume `template.save(entity)` is equivalent to every handwritten `MERGE` query. Entity-mapped saves can write relationships belonging to the graph described by the object.
+- For specialized updates or operations touching data outside the aggregate mapping, keep explicit Cypher in `Neo4jClient` or repository `@Query`.
+- Verify query counters, counts of created/updated/deleted nodes, relationships, properties, and idempotency.
 
-## 12. Bind parameter và xử lý phần query động an toàn
+## 12. Binding Parameters and Handling Dynamic Query Parts Safely
 
-Khi chuyển code, tránh nối dữ liệu đầu vào trực tiếp vào Cypher:
+When migrating code, avoid concatenating input data directly into Cypher:
 
 ~~~java
-// Không nên: ghép input vào câu query
+// Not recommended: concatenating input into the query
 String cypher = "MATCH (p:Person {name: '" + name + "'}) RETURN p";
 ~~~
 
-Dùng named parameter:
+Use named parameters:
 
 ~~~java
 client.query("""
@@ -478,73 +478,73 @@ client.query("""
     .all();
 ~~~
 
-Parameter hóa giá trị không đồng nghĩa với parameter hóa được label, relationship type hoặc tên property. Nếu query cần chọn label/type động, dùng allowlist các giá trị hợp lệ và cơ chế literal/query builder phù hợp của SDN/Cypher DSL. Không nhận trực tiếp tên label hoặc relationship type tùy ý từ request.
+Parameterizing values does not mean labels, relationship types, or property names can be parameterized. If a query needs dynamic labels or types, use an allowlist of valid values and an appropriate literal/query builder mechanism from SDN/Cypher DSL. Never accept arbitrary label or relationship type names directly from requests.
 
-## 13. Lộ trình chuyển đổi từng bước
+## 13. Step-by-Step Migration Roadmap
 
-Một lộ trình an toàn có thể chia thành các đợt nhỏ:
+A safe roadmap can be broken into small waves:
 
-1. **Lập danh sách lời gọi Driver:** ghi lại Cypher, parameters, database, kết quả, transaction boundary, retry, bookmark và các tính năng Driver đặc thù.
-2. **Xác định domain model:** chọn entity nào cần `@Node`, ID nào cần giữ, relationship nào cần mapping và đâu là aggregate root.
-3. **Phân loại theo use case:** CRUD/derived query sang repository; query Cypher trả DTO sang client; thao tác domain mapping động sang template; tính năng thấp cấp giữ Driver.
-4. **Chọn một luồng đọc đơn giản:** chuyển sang repository hoặc client, giữ nguyên query semantics và so sánh dữ liệu trả về.
-5. **Chuyển luồng ghi:** kiểm tra `CREATE`/`MERGE`/`SET`, transaction, rollback và query counters trước khi bật cho traffic thật.
-6. **Đưa transaction boundary về service:** gom repository/client/template trong Spring-managed transaction khi cần atomic.
-7. **Chuyển các ca còn lại theo nhóm:** ưu tiên nhóm có cùng mapping và query shape; không đổi toàn bộ API cùng một đợt.
-8. **Theo dõi sau mỗi lần chuyển:** latency, lỗi, số connection, transaction rollback, dữ liệu tạo/cập nhật và query plan.
-9. **Loại bỏ code cũ sau khi xác nhận:** chỉ xóa session helper, mapper hoặc repository wrapper Driver khi không còn caller.
+1. **Inventory Driver calls:** document Cypher, parameters, database names, results, transaction boundaries, retries, bookmarks, and specialized Driver features.
+2. **Define the domain model:** choose which entities need `@Node`, which IDs to retain, which relationships to map, and where aggregate roots lie.
+3. **Categorize by use case:** CRUD/derived queries to repositories; Cypher queries returning DTOs to client; dynamic domain mapping operations to template; low-level features kept on Driver.
+4. **Pick a simple read flow:** migrate to a repository or client, keeping query semantics identical and comparing returned data.
+5. **Migrate write flows:** verify `CREATE`/`MERGE`/`SET`, transactions, rollbacks, and query counters before enabling for live traffic.
+6. **Move transaction boundaries to services:** group repository/client/template calls inside Spring-managed transactions where atomicity is required.
+7. **Migrate remaining use cases in batches:** prioritize groups sharing mappings and query shapes; do not swap the entire API in one batch.
+8. **Monitor after each migration:** latency, errors, connection counts, transaction rollbacks, created/updated data, and query plans.
+9. **Remove legacy code after verification:** delete session helpers, mappers, or Driver repository wrappers only once no callers remain.
 
-Không chạy song song hai luồng ghi lên cùng dữ liệu chỉ để so sánh kết quả; có thể tạo node/relationship trùng hoặc side effect kép. Nếu cần shadow comparison, chỉ chạy query đọc an toàn và giới hạn tải.
+Do not run two write flows in parallel against the same data just to compare results; doing so can create duplicate nodes/relationships or double side effects. If shadow comparison is needed, run only safe read queries and throttle load.
 
-## 14. Kiểm thử trước và sau khi chuyển
+## 14. Testing Before and After Migration
 
-Với mỗi ca sử dụng, giữ lại một bộ dữ liệu kiểm thử đại diện và xác nhận:
+For each use case, keep a representative test dataset and verify:
 
-| Nhóm kiểm thử | Điều cần so sánh |
+| Test Group | What to Compare |
 |---|---|
-| Read semantics | Số kết quả, thứ tự nếu có, null/empty, relationship được hydrate |
-| Write semantics | Node/relationship/property được tạo, cập nhật hoặc xóa |
-| Transaction | Commit khi thành công, rollback khi lỗi ở bước giữa |
-| Concurrency | Hai request đồng thời, cập nhật cùng node và retry |
-| Mapping | ID, enum, temporal, spatial, collection và relationship properties |
-| Performance | p50/p95, records, payload size, DB hits và allocation nếu cần |
-| Operational | Logs, metrics, timeout, pool usage và database selection |
+| Read semantics | Result count, ordering if applicable, null/empty values, hydrated relationships |
+| Write semantics | Created, updated, or deleted nodes/relationships/properties |
+| Transactions | Commit on success, rollback when an intermediate step fails |
+| Concurrency | Two concurrent requests updating the same node and retries |
+| Mapping | IDs, enums, temporal, spatial, collections, and relationship properties |
+| Performance | p50/p95, records, payload size, DB hits, and allocations if needed |
+| Operational | Logs, metrics, timeouts, pool usage, and database selection |
 
-Nếu dùng repository `@Query`, kiểm tra query trả đúng record shape cho SDN. Nếu dùng `Neo4jClient`, kiểm tra mapping function với giá trị null và kiểu dữ liệu thật. Nếu giữ Driver, xác nhận session và transaction được đóng đúng cách.
+If using repository `@Query`, verify the query returns the right record shape for SDN. If using `Neo4jClient`, test the mapping function with null values and real data types. If keeping the Driver, confirm sessions and transactions are closed properly.
 
-## 15. Những lỗi thường gặp khi chuyển đổi
+## 15. Common Mistakes During Migration
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle It |
 |---|---|---|
-| Tạo Driver mới trong mỗi service | Nhiều connection pool và không đồng bộ transaction với SDN | Inject Driver bean do Spring quản lý |
-| Nghĩ Driver session trực tiếp tham gia `@Transactional` | Giao dịch Driver có thể commit độc lập | Dùng client/template/repository cho thao tác cần Spring transaction |
-| Dùng Neo4jClient rồi kỳ vọng tự map `@Node` | DTO/entity không được hydrate theo mapping context | Tự `mappedBy` hoặc dùng template/repository |
-| Dùng repository cho mọi query dù kết quả chỉ là báo cáo | Tạo entity và abstraction không cần thiết | Dùng client với projection |
-| Dùng template cho mọi thao tác đơn giản | Service phải biết nhiều chi tiết persistence | Dùng repository cho API domain ổn định |
-| Chuyển query nhưng thay đổi result shape | Mapping relationship sai hoặc lặp entity | Trả một record cho mỗi root node, collect nhánh liên quan |
-| Nối chuỗi input vào Cypher | Nguy cơ Cypher injection và lỗi escaping | Bind parameter, allowlist identifier động |
-| Dùng `save` như thể nó luôn tương đương `MERGE` cũ | Graph có thể thay đổi theo mapping của entity | So sánh write semantics và relationship được lưu |
-| Dùng reactive client nhưng không subscribe/compose publisher | Query không được thực thi | Trả publisher cuối và để caller quản lý subscription |
-| Gọi `block()` trong reactive service | Chặn thread và làm sai transaction context | Dùng reactive chain xuyên suốt |
-| Shadow-write hai implementation cùng lúc | Side effect kép và dữ liệu trùng | Shadow-read hoặc so sánh trên môi trường thử nghiệm |
-| Xóa Driver code trước khi kiểm thử transaction | Mất tính năng đặc thù hoặc thay đổi rollback | Chuyển từng use case, kiểm thử và theo dõi trước khi dọn code |
+| Creating a new `Driver` in every service | Multiple connection pools and transactions out of sync with SDN | Inject the Spring-managed `Driver` bean |
+| Assuming direct Driver sessions join `@Transactional` | Driver transactions can commit independently | Use client/template/repositories for operations needing Spring transactions |
+| Using `Neo4jClient` and expecting automatic `@Node` mapping | DTOs/entities are not hydrated via mapping context | Provide `mappedBy` manually or use template/repositories |
+| Using repositories for every query even when output is just a report | Unnecessary entities and abstractions | Use client with projections |
+| Using template for every simple operation | Services become coupled to persistence details | Use repositories for stable domain APIs |
+| Migrating a query while altering its result shape | Broken relationship mapping or duplicate entities | Return one record per root node, collect related branches |
+| Concatenating input strings into Cypher | Cypher injection risk and escaping bugs | Bind parameters and allowlist dynamic identifiers |
+| Using `save` as if it always equals legacy `MERGE` | Graph can mutate according to entity mapping | Compare write semantics and persisted relationships |
+| Using reactive client without subscribing/composing the publisher | Query never executes | Return the final publisher and let the caller manage subscription |
+| Calling `block()` inside a reactive service | Blocks threads and corrupts transaction context | Use reactive chains end to end |
+| Shadow-writing two implementations concurrently | Double side effects and duplicate data | Use shadow reads or compare in a test environment |
+| Deleting Driver code before testing transactions | Loss of specialized behavior or changed rollback semantics | Migrate use case by use case, test, and monitor before cleanup |
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Neo4jClient khác Neo4jTemplate ở mức mapping domain như thế nào?
-2. Vì sao repository phù hợp với CRUD và derived query theo aggregate?
-3. Khi nào nên giữ Java Driver thuần trong ứng dụng Spring?
-4. Vì sao phải dùng cùng Driver instance cho SDN client và transaction manager?
-5. Điều gì xảy ra nếu gọi `driver.session()` trực tiếp bên trong method `@Transactional`?
-6. Vì sao query trả entity graph cần chú ý một record cho mỗi root node?
-7. Làm thế nào chuyển query Driver trả DTO sang `Neo4jClient` mà giữ nguyên Cypher?
-8. Vì sao `template.save(entity)` không mặc nhiên tương đương với mọi câu `MERGE` viết tay?
-9. Reactive client thực thi query tại thời điểm nào?
-10. Vì sao shadow-write không phải cách an toàn để so sánh hai implementation?
+1. How does `Neo4jClient` differ from `Neo4jTemplate` at the domain-mapping level?
+2. Why are repositories suited for aggregate CRUD and derived queries?
+3. When should you keep raw Java Driver usage in a Spring application?
+4. Why must the same `Driver` instance be used for the SDN client and transaction manager?
+5. What happens if you call `driver.session()` directly inside a `@Transactional` method?
+6. Why should queries returning an entity graph pay attention to returning one record per root node?
+7. How do you migrate a Driver query returning a DTO to `Neo4jClient` while preserving the Cypher?
+8. Why is `template.save(entity)` not automatically equivalent to every handwritten `MERGE` statement?
+9. When does the reactive client actually execute a query?
+10. Why is shadow-writing unsafe for comparing two implementations?
 
-Chuyển từ Driver thuần sang SDN nên diễn ra theo từng ca sử dụng. Dùng repository cho persistence theo domain, template cho thao tác domain mapping linh hoạt, client cho Cypher tùy chỉnh và projection, còn Driver cho những trường hợp cần API mức thấp. Giữ một Driver do Spring quản lý, đưa các thao tác cần atomic vào đúng transaction boundary và xác minh lại read/write semantics trước khi loại bỏ code cũ.
+Migrating from raw Driver usage to SDN should proceed use case by use case. Use repositories for domain persistence, template for flexible domain-mapped operations, client for custom Cypher and projections, and the Driver where low-level APIs are required. Keep a single Spring-managed `Driver`, place operations needing atomicity inside proper transaction boundaries, and verify read/write semantics before removing legacy code.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Data Neo4j – Building blocks](https://docs.spring.io/spring-data/neo4j/reference/introduction-and-preface/building-blocks.html)
 - [Spring Data Neo4j – Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)

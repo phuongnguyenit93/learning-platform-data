@@ -1,54 +1,54 @@
-# `DeferredCsrfToken` và thời điểm tải hoặc tạo token
+# `DeferredCsrfToken` and When Tokens Are Loaded or Generated
 
-Trong Spring Security Servlet, **`DeferredCsrfToken`** là cơ chế cho phép **trì hoãn việc đọc hoặc tạo CSRF token cho đến khi request thực sự cần token**. Một HTTP request đi qua `CsrfFilter` không nhất thiết phải truy cập `HttpSession`, tạo session mới hay phát cookie `XSRF-TOKEN` ngay lập tức. Khác biệt về *thời điểm* này vừa ảnh hưởng hiệu năng vừa giải thích nhiều lỗi thực tế: `GET` trả `200` nhưng frontend chưa nhận token; một `POST` đầu tiên trả `403` đồng thời lại tạo session; hoặc SPA nhận lỗi sau login/logout vì token cũ đã bị xóa mà token mới chưa được yêu cầu.
+In Spring Security Servlet, **`DeferredCsrfToken`** is the mechanism that allows **deferring the loading or generation of a CSRF token until a request actually needs the token**. An HTTP request passing through `CsrfFilter` does not necessarily touch `HttpSession`, create a new session, or emit an `XSRF-TOKEN` cookie immediately. This difference in *timing* impacts both performance and explains many real-world bugs: a `GET` returns `200` yet the frontend never receives a token; a first `POST` returns `403` while simultaneously creating a session; or an SPA fails after login/logout because the old token was cleared and a new one was never requested.
 
-Bài học thuộc chương **CSRF trên Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**. Module nghiên cứu các lớp phòng vệ HTTP/trình duyệt — CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, bảo vệ session — và yêu cầu cấu hình, kiểm thử cả Servlet lẫn Reactive. Phạm vi bài này là **API Servlet** (`HttpServletRequest`, `HttpServletResponse`, `CsrfFilter`); WebFlux sử dụng cơ chế và kiểu dữ liệu Reactive riêng.
+This lesson belongs to the **CSRF on Servlet** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module examines HTTP and browser defense layers—CSRF, CORS, security headers, CSP, HSTS, the HTTP firewall, and session protection—and covers configuring and testing both Servlet and Reactive stacks. The scope of this lesson is the **Servlet API** (`HttpServletRequest`, `HttpServletResponse`, `CsrfFilter`); WebFlux uses its own Reactive mechanisms and data types.
 
-**Mục tiêu học tập:** Phân biệt *chuẩn bị khả năng lấy token* với *thực sự đọc, sinh và lưu token*; hiểu `get()` và `isGenerated()`; xác định khi nào `HttpSessionCsrfTokenRepository` tạo session hoặc `CookieCsrfTokenRepository` phát `Set-Cookie`; cấu hình cấp token chủ động cho MVC/SPA; viết kiểm thử để chứng minh hành vi lazy và chẩn đoán HTTP 403.
+**Learning goals:** Distinguish *preparing the ability to fetch a token* from *actually reading, generating, and saving a token*; understand `get()` and `isGenerated()`; identify when `HttpSessionCsrfTokenRepository` creates a session or `CookieCsrfTokenRepository` emits `Set-Cookie`; configure proactive token issuance for MVC/SPAs; write tests proving lazy behavior; and diagnose HTTP 403 errors.
 
-## 1. Vấn đề: mọi request có cần CSRF token ngay không?
+## 1. The Problem: Does Every Request Need a CSRF Token Immediately?
 
-Giả sử cùng một ứng dụng phục vụ:
+Suppose a single application serves:
 
-- `GET /health`: endpoint kiểm tra sức khỏe, chỉ trả trạng thái.
-- `GET /catalog`: trang công khai không chứa form hay JavaScript cần token.
-- `GET /checkout`: trang HTML có form `POST` để đặt hàng.
-- `POST /checkout`: request thay đổi trạng thái, cần kiểm tra CSRF.
+- `GET /health`: health-check endpoint, returning status only.
+- `GET /catalog`: public page containing no form or JavaScript needing a token.
+- `GET /checkout`: HTML page with a `POST` form for placing an order.
+- `POST /checkout`: state-changing request requiring CSRF verification.
 
-Nếu Spring Security **đọc token và tạo session mới ngay cho mọi GET**, kể cả health check hoặc trang công khai, hệ thống có thể phát sinh nhiều session/cookie không cần thiết. Điều này làm tăng truy cập kho session, lưu trữ trạng thái và chi phí vận hành.
+If Spring Security **loaded a token and created a new session eagerly on every GET**, including health checks or public pages, the system could churn out unnecessary sessions/cookies. That increases session store traffic, state retention, and operational cost.
 
-`DeferredCsrfToken` tách hai hành động:
+`DeferredCsrfToken` separates two actions:
 
-1. **Chuẩn bị:** `CsrfFilter` yêu cầu repository cung cấp *khả năng lấy token khi cần*.
-2. **Thực thi:** khi view, controller, custom handler hoặc chính `CsrfFilter` cần giá trị thật, đối tượng deferred mới đọc token đã lưu; nếu thiếu thì tạo và lưu token.
+1. **Preparation:** `CsrfFilter` asks the repository for *the ability to obtain a token when needed*.
+2. **Execution:** when a view, controller, custom handler, or `CsrfFilter` itself needs the actual value, the deferred object reads the stored token; if missing, it generates and saves one.
 
 ```text
 GET /health
-  CsrfFilter: "Đây là khả năng lấy CSRF token nếu ai đó cần."
-  Endpoint: không dùng _csrf
-  Kết quả: không nhất thiết đọc session hay phát token.
+  CsrfFilter: "Here is the ability to get a CSRF token if anyone needs it."
+  Endpoint: never uses _csrf
+  Result: no need to read the session or issue a token.
 
 GET /checkout
-  CsrfFilter: chuẩn bị khả năng lấy token.
-  View: đọc _csrf.token để render form.
-  Kết quả: repository lấy token; thiếu thì tạo và lưu.
+  CsrfFilter: prepares ability to get the token.
+  View: reads _csrf.token to render the form.
+  Result: repository fetches the token; generates and saves if missing.
 
 POST /checkout
-  CsrfFilter: request unsafe phải xác minh.
-  Kết quả: bắt buộc lấy token kỳ vọng để so sánh.
+  CsrfFilter: unsafe request must be verified.
+  Result: forced to retrieve the expected token for comparison.
 ```
 
-**Deferred không đồng nghĩa CSRF bị tắt.** Các request unsafe vẫn phải qua luật kiểm tra như trước. Cơ chế này chỉ thay đổi *khi nào* token được nạp, chứ không thay đổi *request nào* cần token.
+**Deferred does not mean CSRF is turned off.** Unsafe requests still go through the exact same verification rules as before. This mechanism changes *when* the token is loaded, not *which requests* require a token.
 
-## 2. API: `DeferredCsrfToken` và `CsrfTokenRepository`
+## 2. API: `DeferredCsrfToken` and `CsrfTokenRepository`
 
-Trong Spring Security Servlet, giao diện `DeferredCsrfToken` thuộc package:
+In Spring Security Servlet, the `DeferredCsrfToken` interface lives in package:
 
 ```java
 org.springframework.security.web.csrf.DeferredCsrfToken
 ```
 
-Về mặt hợp đồng, hai phương thức đáng chú ý là:
+In its contract, two methods are noteworthy:
 
 ```java
 public interface DeferredCsrfToken {
@@ -57,14 +57,14 @@ public interface DeferredCsrfToken {
 }
 ```
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `get()` | Trả `CsrfToken` kỳ vọng, kích hoạt đọc token từ repository nếu chưa nạp; có thể dẫn tới tạo và lưu token mới khi chưa có |
-| `isGenerated()` | Cho biết trong lần giải quyết deferred token đó có phải tạo token mới hay không; truy vấn này cũng có thể khiến deferred token phải được giải quyết |
+| `get()` | Returns the expected `CsrfToken`, triggering repository loading if not yet loaded; may generate and save a new token if absent |
+| `isGenerated()` | Indicates whether resolving that deferred token required generating a new token; querying this can also force the deferred token to be resolved |
 
-`CsrfToken` trả về từ `get()` chứa **token gốc** và metadata như `getToken()`, `getHeaderName()`, `getParameterName()`. Đây là đối tượng repository cung cấp; **không mặc nhiên giống biểu diễn masked** mà request handler đưa vào form HTML.
+The `CsrfToken` returned by `get()` holds **the raw token** and metadata such as `getToken()`, `getHeaderName()`, and `getParameterName()`. This is the object supplied by the repository; **it is not automatically the masked representation** that a request handler places into HTML forms.
 
-Repository có phương thức:
+The repository exposes the method:
 
 ```java
 DeferredCsrfToken loadDeferredToken(
@@ -72,7 +72,7 @@ DeferredCsrfToken loadDeferredToken(
     HttpServletResponse response);
 ```
 
-Giao diện `CsrfTokenRepository` còn có ba phương thức cốt lõi:
+`CsrfTokenRepository` also retains its three core methods:
 
 ```java
 CsrfToken generateToken(HttpServletRequest request);
@@ -85,10 +85,10 @@ void saveToken(
 CsrfToken loadToken(HttpServletRequest request);
 ```
 
-Với hành vi repository mặc định thông dụng, quá trình **giải quyết** một deferred token có thể hình dung:
+With typical default repository behavior, **resolving** a deferred token can be pictured as:
 
 ```java
-// MÃ GIẢ giải thích nguyên tắc, không phải source code của Spring Security.
+// PSEUDOCODE explaining the principle, not Spring Security source code.
 CsrfToken token = repository.loadToken(request);
 boolean generated = false;
 
@@ -98,145 +98,145 @@ if (token == null) {
     generated = true;
 }
 
-// get() trả token; isGenerated() cho biết nhánh tạo mới.
+// get() returns token; isGenerated() indicates the creation branch.
 ```
 
-**Không tự sao chép mã giả trên vào mỗi controller.** `CsrfFilter` và repository đã điều phối việc nạp token. Với repository tùy biến, cần xem xét hợp đồng `loadDeferredToken(...)` để duy trì tính lazy và nhất quán trạng thái.
+**Do not copy this pseudocode into every controller.** `CsrfFilter` and the repository already coordinate token loading. For custom repositories, review the `loadDeferredToken(...)` contract to preserve laziness and state consistency.
 
-### `isGenerated()` dùng để làm gì?
+### What Is `isGenerated()` Used For?
 
-Một lý do là phân biệt tình huống **request chưa có token kỳ vọng được lưu** với tình huống **đã có token nhưng client gửi sai**. Trong đường xử lý `CsrfFilter`, thông tin token mới được tạo có thể giúp phân loại lỗi thiếu token (`MissingCsrfTokenException`) so với token không hợp lệ (`InvalidCsrfTokenException`).
+One reason is distinguishing **a request that had no saved expected token** from **a request where a token existed yet the client sent the wrong one**. Inside `CsrfFilter`'s processing path, knowing a new token had to be generated helps differentiate missing-token errors (`MissingCsrfTokenException`) from invalid-token errors (`InvalidCsrfTokenException`).
 
-Đừng diễn giải `isGenerated() == true` là “client đã nhận token mới” hoặc “request được chấp nhận”. Nó chỉ phản ánh trạng thái tạo token trong quá trình giải quyết đối tượng deferred hiện tại; nếu `CsrfFilter` từ chối `POST`, response vẫn có thể mang dữ liệu session/cookie mới được tạo ở bước chuẩn bị xác minh.
+Do not interpret `isGenerated() == true` as "the client received a new token" or "the request was accepted." It only reflects token creation state during resolution of the current deferred object; if `CsrfFilter` rejects a `POST`, the response can still carry newly created session/cookie data generated during the verification step.
 
-### Mỗi request hay toàn bộ ứng dụng?
+### Per Request or Across the Whole Application?
 
-Đối tượng deferred thường gắn với **một lần xử lý request**; sau khi được giải quyết, kết quả đọc/tạo token được giữ lại để các thành phần trong request không phải tạo token liên tục. Điều này **không biến token thành biến toàn cục** và không có nghĩa mọi request đều có cùng đối tượng deferred.
+A deferred object is normally scoped to **a single request execution**; once resolved, the load/generation result is cached so components within that request do not keep creating tokens repeatedly. This **does not turn the token into a global variable** and does not mean every request shares the same deferred object.
 
-Hai request thuộc cùng session có thể nhận hai đối tượng `DeferredCsrfToken` khác nhau, nhưng nếu repository đã lưu token kỳ vọng, cả hai vẫn có thể truy xuất **cùng giá trị token gốc**. Khi token bị xóa hoặc session hết hạn, request tiếp theo có thể tạo token gốc mới.
+Two requests in the same session receive two different `DeferredCsrfToken` instances, yet if the repository already saved an expected token, both can retrieve **the exact same raw token value**. When the token is cleared or the session expires, a subsequent request can generate a fresh raw token.
 
-## 3. Vị trí của deferred token trong `CsrfFilter`
+## 3. Position of the Deferred Token in `CsrfFilter`
 
-Trong Servlet, request đi từ `DelegatingFilterProxy` tới `FilterChainProxy`, rồi vào `SecurityFilterChain` được chọn. `CsrfFilter` chuẩn bị deferred token và đưa một supplier tới request handler:
+In Servlet, requests pass from `DelegatingFilterProxy` to `FilterChainProxy`, then enter the selected `SecurityFilterChain`. `CsrfFilter` prepares the deferred token and hands a supplier to the request handler:
 
 ```mermaid
 flowchart TD
-    A["HTTP request vào CsrfFilter"] --> B["CsrfTokenRepository.loadDeferredToken"]
-    B --> C["DeferredCsrfToken được tạo; chưa bắt buộc nạp token thật"]
+    A["HTTP request enters CsrfFilter"] --> B["CsrfTokenRepository.loadDeferredToken"]
+    B --> C["DeferredCsrfToken created; actual token load not forced yet"]
     C --> D["CsrfTokenRequestHandler.handle(request, response, supplier)"]
-    D --> E{"Request có yêu cầu CSRF theo matcher?"}
-    E -- "Không: GET/HEAD/OPTIONS/TRACE mặc định" --> F["Tiếp tục filter chain"]
-    E -- "Có: POST/PUT/PATCH/DELETE..." --> G["deferred.get(): lấy token kỳ vọng"]
-    G --> H["Handler.resolveCsrfTokenValue: lấy token client gửi"]
-    H --> I{"Token khớp?"}
-    I -- "Có" --> F
-    I -- "Không" --> J["AccessDeniedHandler: thường 403"]
-    F --> K["View/controller có thể tiếp tục sử dụng _csrf nếu cần"]
-    K --> L{"View/controller có truy cập token?"}
-    L -- "Có" --> M["Supplier giải quyết deferred token nếu chưa nạp"]
-    L -- "Không" --> N["Không phát sinh truy cập token chỉ vì CSRF"]
+    D --> E{"Does request require CSRF per matcher?"}
+    E -- "No: GET/HEAD/OPTIONS/TRACE by default" --> F["Continue filter chain"]
+    E -- "Yes: POST/PUT/PATCH/DELETE..." --> G["deferred.get(): load expected token"]
+    G --> H["Handler.resolveCsrfTokenValue: read client token"]
+    H --> I{"Tokens match?"}
+    I -- "Yes" --> F
+    I -- "No" --> J["AccessDeniedHandler: typically 403"]
+    F --> K["View/controller can continue using _csrf if needed"]
+    K --> L{"Does view/controller access token?"}
+    L -- "Yes" --> M["Supplier resolves deferred token if not yet loaded"]
+    L -- "No" --> N["No token access triggered solely for CSRF"]
 ```
 
-Sơ đồ mô tả thứ tự trách nhiệm, không phải toàn bộ các security filter. `CsrfTokenRequestHandler` công bố token cho view và diễn giải token client gửi; `CsrfTokenRepository` lưu token kỳ vọng; `CsrfFilter` mới so sánh và quyết định chặn request.
+The diagram shows the order of responsibilities, not every security filter. `CsrfTokenRequestHandler` exposes tokens to views and interprets client-sent tokens; `CsrfTokenRepository` stores the expected token; `CsrfFilter` compares them and decides whether to block the request.
 
-Với matcher mặc định, các method `GET`, `HEAD`, `OPTIONS`, `TRACE` không cần kiểm tra CSRF, còn `POST`, `PUT`, `PATCH`, `DELETE` và các method khác thường cần token. Đây là phân loại theo HTTP method: **không thiết kế `GET` để cập nhật hoặc xóa dữ liệu**.
+With the default matcher, `GET`, `HEAD`, `OPTIONS`, and `TRACE` skip CSRF checks, whereas `POST`, `PUT`, `PATCH`, `DELETE`, and other methods usually require a token. This classification is by HTTP method: **never design `GET` to update or delete data**.
 
-### Vì sao `permitAll()` không liên quan đến lazy token?
+### Why Is `permitAll()` Unrelated to Lazy Tokens?
 
-`permitAll()` là luật của tầng **authorization**, không quyết định việc `CsrfFilter` có cần token hay không. Một `POST /login` được `permitAll()` vẫn có thể bị từ chối vì thiếu token. Deferred loading không thay đổi thứ tự đó; khi request unsafe, filter vẫn phải giải quyết token và kiểm tra.
+`permitAll()` is an **authorization** layer rule; it does not determine whether `CsrfFilter` requires a token. A `POST /login` with `permitAll()` can still be rejected for lacking a token. Deferred loading does not change that order; when a request is unsafe, the filter still resolves the token and checks it.
 
-### Request attribute `_csrf` xuất hiện khi nào?
+### When Does the `_csrf` Request Attribute Appear?
 
-`CsrfTokenRequestHandler` thường công bố thuộc tính `_csrf` cho controller/view. Ở các handler hỗ trợ lazy, **sự tồn tại của request attribute không đồng nghĩa repository đã tạo token**: việc gọi `getToken()` trên đối tượng công bố mới có thể kích hoạt supplier. Nếu request đi vào chain không bật CSRF, không thể mặc định sẽ có thuộc tính `_csrf`.
+`CsrfTokenRequestHandler` typically exposes the `_csrf` attribute to controllers/views. In handlers supporting laziness, **the mere existence of the request attribute does not mean the repository has created a token**: calling `getToken()` on the exposed object is what triggers the supplier. If a request enters a chain with CSRF disabled, you cannot assume `_csrf` will exist.
 
-## 4. So sánh bốn request có hành vi khác nhau
+## 4. Comparing Four Requests with Different Behavior
 
-| Tình huống | Có cần token kỳ vọng ngay? | Có thể tạo session/cookie vì CSRF? |
+| Scenario | Needs Expected Token Immediately? | Can Create Session/Cookie Due to CSRF? |
 | --- | --- | --- |
-| `GET /assets/site.css`, không sử dụng `_csrf` | Thường không | Không bắt buộc |
-| `GET /form`, template render `_csrf.token` | Có, khi view đọc token | Có, nếu chưa có token |
-| `GET /csrf`, controller trả token cho SPA | Có, khi controller truy cập `getToken()` | Có, nếu chưa có token |
-| `POST /transfer`, request unsafe | Có, để `CsrfFilter` so sánh | Có thể, ngay cả khi POST cuối cùng bị `403` |
+| `GET /assets/site.css`, not using `_csrf` | Usually no | Not required |
+| `GET /form`, template renders `_csrf.token` | Yes, when the view reads the token | Yes, if no token exists yet |
+| `GET /csrf`, controller returns token to SPA | Yes, when the controller calls `getToken()` | Yes, if no token exists yet |
+| `POST /transfer`, unsafe request | Yes, for `CsrfFilter` to compare | Possible, even if the POST ultimately returns `403` |
 
-**Điểm cuối rất quan trọng:** một `POST` chưa có token kỳ vọng có thể khiến repository sinh và lưu token *trong khi đang xác minh*, nhưng client vẫn thiếu token hợp lệ để chứng minh thao tác được phép. Vì vậy response lỗi có thể kèm `Set-Cookie`; không suy rằng `Set-Cookie` chứng minh request được chấp nhận.
+**The last point is crucial:** a `POST` with no expected token yet can cause the repository to generate and save a token *during verification*, while the client still lacks a valid token proving the action was intentional. Thus an error response may carry `Set-Cookie`; never infer that `Set-Cookie` proves the request succeeded.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant F as CsrfFilter
     participant R as CsrfTokenRepository
     participant V as View/controller
     B->>F: GET /public
     F->>R: loadDeferredToken(...)
     R-->>F: DeferredCsrfToken
-    F->>V: Tiếp tục GET
-    V-->>B: 200; không dùng _csrf
-    Note over R,V: Chưa cần tạo/lưu token vì CSRF
+    F->>V: Continue GET
+    V-->>B: 200; does not use _csrf
+    Note over R,V: No need to create/save token for CSRF yet
     B->>F: GET /form
     F->>R: loadDeferredToken(...)
-    F->>V: Tiếp tục GET
-    V->>R: View dùng _csrf.token
-    R->>R: loadToken; thiếu thì generateToken + saveToken
-    R-->>V: Giá trị token được công bố
-    V-->>B: HTML form chứa token
-    B->>F: POST /submit + token + cookie phiên
-    F->>R: deferred.get() để xác minh
-    R-->>F: Token kỳ vọng
-    F->>F: So sánh token client gửi
-    F-->>B: Cho tiếp tục hoặc 403
+    F->>V: Continue GET
+    V->>R: View uses _csrf.token
+    R->>R: loadToken; if missing, generateToken + saveToken
+    R-->>V: Exposed token value
+    V-->>B: HTML form containing token
+    B->>F: POST /submit + token + session cookie
+    F->>R: deferred.get() to verify
+    R-->>F: Expected token
+    F->>F: Compare client-submitted token
+    F-->>B: Allow through or 403
 ```
 
-Trong triển khai thật, việc có session hay không còn phụ thuộc authentication, Spring MVC, cơ chế session khác, cookie policy hoặc logic nghiệp vụ. Bảng trên chỉ mô tả **phần chi phí do CSRF gây ra**, không khẳng định `GET /public` chắc chắn không tạo session vì bất kỳ lý do nào.
+In real deployments, whether a session exists also depends on authentication, Spring MVC, other session features, cookie policies, or business logic. The table above describes **only the cost introduced by CSRF**, not claiming that `GET /public` can never create a session for any other reason.
 
-## 5. `HttpSessionCsrfTokenRepository`: thời điểm một session được tạo
+## 5. `HttpSessionCsrfTokenRepository`: When a Session Is Created
 
-`HttpSessionCsrfTokenRepository` lưu **token gốc kỳ vọng** vào một attribute của `HttpSession`. Khi cần đọc, repository tìm session hiện có; khi lưu một token mới, nó có thể yêu cầu tạo session nếu trước đó chưa có.
+`HttpSessionCsrfTokenRepository` stores **the expected raw token** in an `HttpSession` attribute. When loading, the repository checks for an existing session; when saving a new token, it may require creating a session if none exists.
 
 ```text
-GET /health (không dùng token):
+GET /health (does not use token):
   CsrfFilter -> loadDeferredToken()
-  Controller không truy cập _csrf
-  => Có thể không cần gọi loadToken/saveToken.
+  Controller never accesses _csrf
+  => Can avoid calling loadToken/saveToken.
 
-GET /checkout (view cần token):
+GET /checkout (view needs token):
   View -> _csrf.token
   DeferredCsrfToken.get()
-  -> loadToken(): không có token
+  -> loadToken(): no token
   -> generateToken(): token T
-  -> saveToken(T): token được lưu vào HttpSession
-  => Session có thể mới được tạo tại đây.
+  -> saveToken(T): token saved to HttpSession
+  => Session may be created right here.
 
-GET /checkout lần sau trong cùng session:
+Subsequent GET /checkout in same session:
   DeferredCsrfToken.get()
-  -> loadToken(): lấy lại T
-  => Không bắt buộc sinh token mới.
+  -> loadToken(): retrieves T again
+  => No need to generate a new token.
 ```
 
-**Không nhầm `generateToken()` với `saveToken()`.** `generateToken()` tự nó chỉ sinh đối tượng token; thao tác lưu mới là bước cần trạng thái session. `loadToken()` thông thường đọc session hiện có và có thể trả `null` mà không tạo session mới.
+**Do not confuse `generateToken()` with `saveToken()`.** `generateToken()` alone merely creates a token object; saving is the step that requires session state. `loadToken()` normally inspects an existing session and can return `null` without creating a new session.
 
-### Tại sao `GET` công khai vẫn có thể mang `JSESSIONID`?
+### Why Can a Public `GET` Still Carry `JSESSIONID`?
 
-Ngay cả khi CSRF nạp lười, một phần khác của ứng dụng có thể tạo session: lưu thông tin truy cập, flash attribute, giỏ hàng, Spring Security lưu ngữ cảnh xác thực hoặc logic controller. Vì vậy không thể chỉ nhìn cookie `JSESSIONID` trên response rồi kết luận **CSRF** đã tạo session.
+Even with lazy CSRF loading, another part of the application might create a session: tracking visit state, flash attributes, shopping carts, Spring Security saving an authentication context, or controller logic. Never look solely at a `JSESSIONID` cookie on a response and conclude **CSRF** created the session.
 
-Để xác định nguyên nhân, hãy đo ở test chỉ có repository, sau đó so sánh với test tích hợp đầy đủ security chain. Hai phép đo có mục tiêu khác nhau.
+To pinpoint the cause, measure in a repository-only test first, then compare against a full security-chain integration test. The two measurements target different layers.
 
-### Khi token đã tồn tại, nạp lười có sinh token khác không?
+### When a Token Already Exists, Does Lazy Loading Generate Another One?
 
-Không phải chỉ vì deferred loading. Nếu session còn chứa token kỳ vọng, `DeferredCsrfToken.get()` lấy token đó. Request khác tạo một **đối tượng deferred mới**, nhưng repository có thể trả cùng token gốc. Token mới được tạo khi kho không có token, ví dụ phiên hết hạn hoặc token đã được xóa.
+Not merely because of deferred loading. If the session still holds an expected token, `DeferredCsrfToken.get()` retrieves that token. Another request gets a **new deferred object**, yet the repository can return the same raw token. A new token is generated only when the store lacks one—for example, session expiration or token deletion.
 
-Hai tab cùng session có thể nhận hai biểu diễn `_csrf.token` khác nhau khi dùng XOR request handler, nhưng token gốc trong session vẫn có thể giống nhau. Đừng nhầm **mask thay đổi** với **repository đã generate token mới**.
+Two tabs sharing a session can receive two different `_csrf.token` strings when using an XOR request handler, while the raw token in the session remains identical. Do not mistake **mask rotation** for **the repository generating a new token**.
 
-## 6. `CookieCsrfTokenRepository`: thời điểm server phát `Set-Cookie`
+## 6. `CookieCsrfTokenRepository`: When the Server Emits `Set-Cookie`
 
-`CookieCsrfTokenRepository` giữ token kỳ vọng trong cookie `XSRF-TOKEN` (tên mặc định). Nó không nhất thiết tạo `HttpSession` để lưu token CSRF. Khi deferred token được giải quyết:
+`CookieCsrfTokenRepository` keeps the expected token in the `XSRF-TOKEN` cookie (default name). It does not need to create an `HttpSession` to store CSRF tokens. When the deferred token is resolved:
 
-1. Repository thử đọc cookie `XSRF-TOKEN` từ request.
-2. Nếu cookie chứa token hợp lệ theo cách lưu trữ của repository, nó có thể dùng lại token đó.
-3. Nếu chưa có token, repository sinh token và `saveToken(...)` phát `Set-Cookie` trên response.
-4. Browser nhận response, lưu cookie theo `Path`, `Domain`, `Secure`, `SameSite`, `HttpOnly` và các chính sách của trình duyệt.
-5. Ở request tiếp theo, browser gửi cookie lại theo phạm vi áp dụng; JavaScript hoặc HTML phải **chủ động cung cấp token trong header/form** cho request unsafe.
+1. The repository tries reading the `XSRF-TOKEN` cookie from the request.
+2. If the cookie contains a valid token per the repository's storage format, it can reuse that token.
+3. If no token is present, the repository generates one and `saveToken(...)` emits `Set-Cookie` on the response.
+4. The browser receives the response and saves the cookie according to `Path`, `Domain`, `Secure`, `SameSite`, `HttpOnly`, and browser policies.
+5. On subsequent requests, the browser sends the cookie per scope rules; JavaScript or HTML must **explicitly supply the token in a header/form** for unsafe requests.
 
-Ví dụ:
+Example:
 
 ```http
 GET /public HTTP/1.1
@@ -245,38 +245,38 @@ Host: app.example
 HTTP/1.1 200 OK
 Content-Type: text/html
 
-<p>Không có thành phần nào cần _csrf.token</p>
+<p>No component needs _csrf.token</p>
 ```
 
-Không nhất thiết có `Set-Cookie: XSRF-TOKEN` chỉ vì request trên đi qua `CsrfFilter`.
+There is not necessarily a `Set-Cookie: XSRF-TOKEN` header merely because the request passed through `CsrfFilter`.
 
 ```http
 GET /csrf HTTP/1.1
 Host: app.example
 
 HTTP/1.1 204 No Content
-Set-Cookie: XSRF-TOKEN=<token-goc>; Path=/; ...
+Set-Cookie: XSRF-TOKEN=<raw-token>; Path=/; ...
 ```
 
-Response thứ hai minh họa **lần đầu token được yêu cầu và phải lưu**. Nếu browser đã gửi cookie CSRF hiện hành, repository có thể đọc lại token mà không cần phát `Set-Cookie` mới.
+The second response illustrates **the first time a token is requested and must be saved**. Once the browser already sends the active CSRF cookie, the repository can read the token back without needing to emit a fresh `Set-Cookie`.
 
-### Cookie trong response không xuất hiện ngược ở request hiện tại
+### A Cookie in the Response Does Not Appear Retroactively on the Current Request
 
-Khi `saveToken(...)` phát `Set-Cookie`, cookie mới thuộc **response**, không tự chèn vào `request.getCookies()` của lượt đang xử lý. Browser chỉ lưu và gửi lại cookie ở những request sau. Vì vậy:
+When `saveToken(...)` emits `Set-Cookie`, the new cookie belongs to the **response**; it does not inject itself into `request.getCookies()` for the currently executing request. The browser only stores and sends it back on future requests. Therefore:
 
-- Test repository phải mô phỏng **hai request** nếu muốn xác nhận việc đọc lại token từ cookie.
-- Một `POST` chưa có cookie CSRF có thể bị từ chối, dù response lỗi đồng thời phát cookie mới.
-- Sau login/logout, khi cookie token bị xóa qua `Set-Cookie` hết hạn, client cần nhận response và lấy token mới ở một request thích hợp.
+- Repository tests must simulate **two requests** to verify reading a token back from a cookie.
+- A `POST` lacking a CSRF cookie can be rejected even while the error response emits a new cookie.
+- After login/logout, when the token cookie is cleared via an expired `Set-Cookie`, the client must receive that response and obtain a new token via an appropriate request.
 
-### Token CSRF cookie và session cookie là hai thứ khác nhau
+### CSRF Token Cookie and Session Cookie Are Two Different Things
 
-`XSRF-TOKEN` mang CSRF token kỳ vọng trong mô hình cookie repository. `JSESSIONID` (hoặc cookie xác thực khác) thường dùng cho danh tính/phiên. Đừng suy rằng cookie CSRF tự xác thực người dùng, hoặc `CookieCsrfTokenRepository` tự làm cho toàn hệ thống stateless.
+`XSRF-TOKEN` carries the expected CSRF token in the cookie repository model. `JSESSIONID` (or another auth cookie) typically handles identity/session. Do not assume the CSRF cookie authenticates the user on its own, or that `CookieCsrfTokenRepository` automatically makes the entire system stateless.
 
-Một SPA đọc `XSRF-TOKEN` để gắn `X-XSRF-TOKEN` có thể cần `CookieCsrfTokenRepository.withHttpOnlyFalse()`. Cấu hình này chỉ nên làm cookie CSRF có thể đọc bằng JavaScript khi thật sự cần; **không tắt `HttpOnly` trên cookie xác thực** theo.
+An SPA reading `XSRF-TOKEN` to attach `X-XSRF-TOKEN` may require `CookieCsrfTokenRepository.withHttpOnlyFalse()`. This setting should make only the CSRF cookie readable by JavaScript when truly needed; **never disable `HttpOnly` on authentication cookies** alongside it.
 
-## 7. Request handler và deferred token: `handle()` có nhất thiết gọi `get()`?
+## 7. Request Handler and Deferred Token: Must `handle()` Call `get()`?
 
-`CsrfFilter` chuẩn bị `DeferredCsrfToken` rồi đưa khả năng nạp token tới `CsrfTokenRequestHandler` bằng `Supplier<CsrfToken>`.
+`CsrfFilter` prepares `DeferredCsrfToken` and passes token loading capability to `CsrfTokenRequestHandler` via `Supplier<CsrfToken>`.
 
 ```java
 void handle(
@@ -285,42 +285,42 @@ void handle(
     Supplier<CsrfToken> csrfToken);
 ```
 
-Các handler hỗ trợ deferred loading thường công bố `CsrfToken` cho request attribute `_csrf` mà chưa buộc repository tải token gốc. Khi view/controller gọi `getToken()`, supplier mới được giải quyết. Nhưng một handler tùy biến có thể **chủ động gọi**:
+Handlers supporting deferred loading typically expose `CsrfToken` on request attribute `_csrf` without forcing the repository to load the raw token yet. When a view/controller calls `getToken()`, the supplier resolves. However, a custom handler can **explicitly call**:
 
 ```java
 csrfToken.get();
 ```
 
-ngay trong `handle(...)`. Khi đó token được nạp/tạo **trước khi** các phần sau của request cần đến nó.
+right inside `handle(...)`. Then the token is loaded/created **before** downstream parts of the request ask for it.
 
-| Cách triển khai | Lợi ích | Đánh đổi |
+| Implementation Approach | Benefit | Trade-off |
 | --- | --- | --- |
-| Giữ supplier lazy | Tránh truy cập kho token không cần thiết ở trang tĩnh, health check, public GET | SPA không thể giả định mọi GET đều phát token |
-| Gọi `csrfToken.get()` trong handler | Có thể chủ động tạo/phát CSRF cookie, tiện cho một số SPA | Có thể làm phát sinh đọc session hoặc tạo token trên nhiều GET không cần thiết |
-| Endpoint `GET /csrf` chủ động truy cập token | Xác định rõ lúc bootstrap và lúc refresh token | Frontend cần gọi endpoint trước request unsafe |
+| Keep supplier lazy | Avoids unnecessary token store access on static pages, health checks, public GETs | SPA cannot assume every GET issues a token |
+| Call `csrfToken.get()` in handler | Can proactively create/emit CSRF cookie, convenient for some SPAs | Can trigger session reads or token creation on many unnecessary GETs |
+| Dedicated `GET /csrf` endpoint reading token | Clear distinction between bootstrap and token refresh moments | Frontend must call endpoint before unsafe requests |
 
-**Ưu tiên lựa chọn theo đường đi thực tế:** nếu SPA có thể gọi một endpoint bootstrap rõ ràng, không cần ép mọi public GET phải tạo CSRF token chỉ để phục vụ một số request thay đổi trạng thái sau đó.
+**Prefer the option matching actual traffic paths:** if the SPA can call an explicit bootstrap endpoint, there is no need to force every public GET to create a CSRF token just for a few subsequent state-changing requests.
 
-### XOR handler: masked token được tạo khi nào?
+### XOR Handler: When Is the Masked Token Created?
 
-`XorCsrfTokenRequestAttributeHandler` công bố một **biểu diễn token che ngẫu nhiên** cho view. Repository vẫn quản lý token gốc; khi view truy cập `_csrf.token`, handler có thể cần token gốc để tạo biểu diễn masked.
+`XorCsrfTokenRequestAttributeHandler` exposes a **randomly masked token representation** to views. The repository still manages the raw token; when the view accesses `_csrf.token`, the handler needs the raw token to compute the masked representation.
 
 ```text
-Repository giữ raw token T
-GET /form lần 1 -> View nhận masked(T, R1)
-GET /form lần 2 -> View nhận masked(T, R2)
+Repository holds raw token T
+GET /form #1 -> View receives masked(T, R1)
+GET /form #2 -> View receives masked(T, R2)
 
-masked(T, R1) != masked(T, R2)   (thường gặp)
-raw token ở repository vẫn là T
+masked(T, R1) != masked(T, R2)   (typically)
+raw token in repository is still T
 ```
 
-Điều này giúp hạn chế nguy cơ BREACH khi token xuất hiện trong phản hồi HTTP có nén. Nhưng **masking và deferred loading là hai cơ chế khác nhau**: masking thay đổi cách trình bày token; deferred loading thay đổi thời điểm truy xuất token.
+This helps mitigate BREACH risks when tokens appear in compressed HTTP responses. Still, **masking and deferred loading are two separate mechanisms**: masking changes how the token is presented; deferred loading changes when the token is retrieved.
 
-Đặc biệt với SPA: cookie `XSRF-TOKEN` thường chứa **raw token**, còn XOR handler có thể mong **masked token** khi đọc header. Nếu SPA gửi raw token từ cookie nhưng server chỉ dùng XOR resolver, request có thể trả `403` dù cookie và header có cùng chuỗi. Cần dùng request handler phù hợp với cách client lấy và gửi token, không sửa bằng cách tắt CSRF.
+Specifically for SPAs: the `XSRF-TOKEN` cookie usually holds the **raw token**, whereas the XOR handler expects a **masked token** when reading headers. If an SPA sends the raw token from the cookie while the server uses only the XOR resolver, requests may return `403` even though cookie and header share the exact same string. Use a request handler aligned with how the client fetches and submits tokens—never fix it by turning off CSRF.
 
-## 8. Cấu hình Servlet với deferred loading theo mặc định
+## 8. Servlet Configuration with Default Deferred Loading
 
-Trong ứng dụng Spring Security Servlet 6.x sử dụng form login, có thể cấu hình tường minh repository và handler, nhưng **không cần một lệnh bật `DeferredCsrfToken` riêng** trong mô hình mặc định hiện đại.
+In a Spring Security Servlet 6.x application using form login, you can explicitly configure the repository and handler, yet **no separate flag is needed to enable `DeferredCsrfToken`** in the modern default model.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -352,40 +352,40 @@ class SecurityConfig {
 }
 ```
 
-Phân tích:
+Analysis:
 
-1. `HttpSessionCsrfTokenRepository` quản lý token gốc trong session.
-2. `XorCsrfTokenRequestAttributeHandler` công bố masked token cho form/template.
-3. `CsrfFilter` nhận deferred token và xác minh request unsafe theo matcher.
-4. `GET /csrf` chỉ thực sự cấp token nếu controller **truy cập** token được công bố; quyền `permitAll()` không tự tạo token.
-5. `permitAll()` không miễn CSRF cho `POST /login`, vì đó là bước authorization khác.
+1. `HttpSessionCsrfTokenRepository` manages the raw token in the session.
+2. `XorCsrfTokenRequestAttributeHandler` exposes masked tokens to forms/templates.
+3. `CsrfFilter` receives the deferred token and checks unsafe requests per the matcher.
+4. `GET /csrf` only actually issues a token if the controller **accesses** the exposed token; `permitAll()` does not create a token itself.
+5. `permitAll()` does not exempt `POST /login` from CSRF, as authorization is a separate step.
 
-Trong nhiều cấu hình Spring Security 6.x, session repository và XOR handler đã là mặc định. Cấu hình trên nhằm làm rõ vai trò của từng thành phần; áp dụng theo API phiên bản dự án thực tế.
+In many Spring Security 6.x setups, the session repository and XOR handler are already defaults. The configuration above clarifies each component's role; adapt to the APIs of your actual project version.
 
-### Render form MVC để token được nạp đúng thời điểm
+### Rendering MVC Forms So Tokens Load at the Right Time
 
-Ví dụ Thymeleaf:
+Thymeleaf example:
 
 ```html
 <form action="/account/update" method="post">
-  <label for="displayName">Tên hiển thị</label>
+  <label for="displayName">Display name</label>
   <input id="displayName" name="displayName" required>
   <input type="hidden"
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ```
 
-Khi view đọc `${_csrf.token}`, token được yêu cầu và có thể được tạo/lưu nếu chưa có. Với XOR handler, giá trị đưa vào hidden field là **masked token**; khi form submit, handler sẽ giải quyết về token gốc để `CsrfFilter` so sánh.
+When the view reads `${_csrf.token}`, the token is requested and may be created/saved if missing. With the XOR handler, the value placed into the hidden field is a **masked token**; when the form submits, the handler resolves it back to the raw token for `CsrfFilter` comparison.
 
-Một số tích hợp Thymeleaf/Spring MVC có thể tự thêm hidden field khi dùng `th:action`; cần kiểm tra HTML render thực tế để tránh chèn trùng. Không đặt token trong URL; URL có thể rò rỉ qua history, log hoặc các hệ thống phân tích.
+Some Thymeleaf/Spring MVC integrations automatically add the hidden field when using `th:action`; inspect the actual rendered HTML to avoid duplicate insertion. Never put tokens in URLs; URLs can leak via browser history, logs, or analytics systems.
 
-## 9. SPA với session: chủ động gọi endpoint cấp token
+## 9. Session-Based SPAs: Explicitly Calling the Token Endpoint
 
-Với SPA, “`GET` đã thành công nên chắc có token” là một giả định dễ sai khi deferred loading được bật. Một thiết kế rõ ràng hơn là cung cấp `GET /csrf` cho frontend gọi **trước khi gửi request unsafe** và sau mỗi thay đổi trạng thái đăng nhập.
+For SPAs, "`GET` succeeded so a token must exist" is an easy assumption to get wrong when deferred loading is active. A clearer design is providing `GET /csrf` for the frontend to call **before sending unsafe requests** and after every authentication state change.
 
-Đoạn Spring MVC sau trả **token mà request handler công bố**, không trực tiếp đọc token raw trong session:
+The Spring MVC snippet below returns **the token exposed by the request handler**, never reading raw tokens directly from the session:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -402,7 +402,7 @@ class CsrfBootstrapController {
     ResponseEntity<CsrfPayload> getCsrf(
             @RequestAttribute("_csrf") CsrfToken csrfToken) {
 
-        // Truy cập token ngay tại endpoint để deferred token được giải quyết.
+        // Access token right in endpoint so deferred token is resolved.
         CsrfPayload payload = new CsrfPayload(
             csrfToken.getHeaderName(),
             csrfToken.getParameterName(),
@@ -417,9 +417,9 @@ class CsrfBootstrapController {
 }
 ```
 
-Với **`XorCsrfTokenRequestAttributeHandler`**, giá trị `payload.token` có thể là **masked token** và phải được gửi nguyên biểu diễn đó cho handler giải quyết. Repository theo session vẫn lưu raw token kỳ vọng.
+With **`XorCsrfTokenRequestAttributeHandler`**, `payload.token` may be a **masked token** and must be sent back verbatim for the handler to decode. The session repository still holds the expected raw token.
 
-Frontend cùng origin:
+Same-origin frontend:
 
 ```javascript
 async function loadCsrfForCurrentSession() {
@@ -430,7 +430,7 @@ async function loadCsrfForCurrentSession() {
   });
 
   if (!response.ok) {
-    throw new Error("Không lấy được CSRF token");
+    throw new Error("Could not fetch CSRF token");
   }
   return response.json();
 }
@@ -449,31 +449,31 @@ async function saveProfile(displayName) {
   });
 
   if (!response.ok) {
-    throw new Error(`Request thất bại: HTTP ${response.status}`);
+    throw new Error(`Request failed: HTTP ${response.status}`);
   }
   return response;
 }
 ```
 
-Ví dụ giả định backend có `POST /api/profile` nhận JSON, người dùng đủ quyền và cookie session được giữ đúng. **Không phải mọi `403` sau khi dùng token đều do CSRF**: nếu token hợp lệ nhưng người dùng thiếu quyền, filter phân quyền vẫn có thể từ chối.
+This example assumes a backend `POST /api/profile` accepting JSON, an authorized user, and properly preserved session cookies. **Not every `403` after sending a token comes from CSRF**: if the token is valid yet the user lacks permissions, the authorization filter can still reject it.
 
-Khi frontend/backend ở hai origin khác nhau, cần thiết kế CORS, credentials và chính sách cookie phù hợp. Endpoint cấp token phải không được lộ cho các origin không tin cậy qua CORS có credentials và tránh cache chia sẻ phản hồi gắn với phiên người dùng. `Cache-Control: no-store` là một lớp hỗ trợ, không thay thế kiểm soát origin.
+When frontend and backend sit on different origins, configure CORS, credentials, and cookie policies appropriately. The token-issuing endpoint must not be exposed to untrusted origins via credentialed CORS and must avoid shared caching of user-session responses. `Cache-Control: no-store` is a supporting layer, not a substitute for origin controls.
 
-### Tại sao không gọi `generateToken()` trong mỗi controller GET?
+### Why Not Call `generateToken()` in Every GET Controller?
 
-Nếu từng controller tự sinh token mới, các form đang mở ở tab khác có thể trở nên không nhất quán. Phần lớn ứng dụng nên sử dụng `CsrfToken` mà Spring Security đã đưa vào request; quá trình nạp/tạo/lưu được `DeferredCsrfToken` và repository điều phối.
+If each controller manually creates a new token, forms already open in other tabs can become inconsistent. Most applications should use the `CsrfToken` placed on the request by Spring Security; loading/generating/saving is coordinated by `DeferredCsrfToken` and the repository.
 
-Nếu cần thay mới token vì lý do vòng đời đặc biệt, hãy thiết kế logic rõ ràng và kiểm thử các request đồng thời, nhiều tab, logout/login và trường hợp client vẫn giữ token cũ.
+If you truly need to rotate tokens for special lifecycle reasons, design explicit logic and test concurrent requests, multiple tabs, logout/login, and clients still holding stale tokens.
 
-## 10. SPA với cookie: bootstrap có chủ đích mà vẫn giữ lazy cho GET khác
+## 10. Cookie-Based SPAs: Deliberate Bootstrap While Keeping Other GETs Lazy
 
-Với `CookieCsrfTokenRepository`, nhiều SPA cần cookie `XSRF-TOKEN` có thể đọc bằng JavaScript rồi gửi **token raw** qua `X-XSRF-TOKEN`. Thay vì bắt mọi request đi qua handler phải `get()` ngay lập tức, có thể:
+With `CookieCsrfTokenRepository`, many SPAs need a JavaScript-readable `XSRF-TOKEN` cookie and then send the **raw token** via `X-XSRF-TOKEN`. Instead of forcing every request through the handler to call `get()` immediately, you can:
 
-1. Dùng một handler kết hợp: công bố masked token cho form, đọc raw token cho header SPA và **không ép nạp token trong `handle()`**.
-2. Dùng endpoint `GET /csrf` riêng, truy cập `_csrf.token` để giải quyết deferred token và phát cookie nếu chưa có.
-3. Chỉ gọi endpoint này khi frontend cần token, ví dụ trước thao tác unsafe hoặc sau login/logout.
+1. Use a hybrid handler: expose masked tokens for forms, read raw tokens for SPA headers, and **do not force token loading inside `handle()`**.
+2. Use a dedicated `GET /csrf` endpoint accessing `_csrf.token` to resolve the deferred token and emit the cookie if absent.
+3. Call this endpoint only when the frontend needs a token—for example, before unsafe operations or after login/logout.
 
-Một handler Servlet minh họa:
+Illustrative Servlet handler:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -498,7 +498,7 @@ final class LazySpaCsrfTokenRequestHandler
             HttpServletRequest request,
             HttpServletResponse response,
             Supplier<CsrfToken> csrfToken) {
-        // Công bố masked token cho form; không gọi csrfToken.get() ở đây.
+        // Expose masked token for forms; do not call csrfToken.get() here.
         xor.handle(request, response, csrfToken);
     }
 
@@ -515,7 +515,7 @@ final class LazySpaCsrfTokenRequestHandler
 }
 ```
 
-Cấu hình với Spring Security Servlet 6.1+:
+Configuration with Spring Security Servlet 6.1+:
 
 ```java
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
@@ -533,9 +533,9 @@ http.csrf(csrf -> csrf
     .csrfTokenRequestHandler(new LazySpaCsrfTokenRequestHandler()));
 ```
 
-Đoạn trên đặt **bên trong phương thức cấu hình `SecurityFilterChain` có biến `HttpSecurity http`**, và giả định môi trường HTTPS (do `.secure(true)`). `setCookieCustomizer(...)` thuộc API Spring Security 6.1+; ở phiên bản khác cần kiểm tra API tương ứng.
+This snippet belongs **inside the `SecurityFilterChain` builder method with `HttpSecurity http`**, and assumes HTTPS (due to `.secure(true)`). `setCookieCustomizer(...)` belongs to Spring Security 6.1+ APIs; verify APIs for other versions.
 
-Endpoint bootstrap có thể là:
+Bootstrap endpoint:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -552,7 +552,7 @@ class CookieCsrfBootstrapController {
     ResponseEntity<Void> bootstrap(
             @RequestAttribute("_csrf") CsrfToken token) {
 
-        token.getToken(); // Giải quyết deferred token tại endpoint này.
+        token.getToken(); // Resolve deferred token at this endpoint.
         return ResponseEntity.noContent()
             .cacheControl(CacheControl.noStore())
             .build();
@@ -560,15 +560,15 @@ class CookieCsrfBootstrapController {
 }
 ```
 
-Với cách này, `GET /health` không nhất thiết tạo cookie CSRF. `GET /csrf` cần token thì sẽ nạp token; nếu cookie token chưa tồn tại, repository có thể phát `Set-Cookie: XSRF-TOKEN=...`. Khi đã có cookie hiện hành, không nhất thiết phát cookie mới.
+With this setup, `GET /health` does not necessarily create a CSRF cookie. `GET /csrf` needs the token so it resolves it; if no token cookie exists yet, the repository can emit `Set-Cookie: XSRF-TOKEN=...`. Once a valid cookie exists, a new cookie need not be emitted.
 
-Sau response bootstrap, JavaScript có thể đọc `XSRF-TOKEN` nếu cookie được cấu hình `HttpOnly=false` và nằm trong phạm vi origin/path phù hợp, rồi gửi nó qua `X-XSRF-TOKEN` cùng request unsafe. Handler ở trên dùng resolver plain cho header raw và XOR cho form masked.
+After the bootstrap response, JavaScript can read `XSRF-TOKEN` if configured with `HttpOnly=false` within a matching origin/path scope, then send it in `X-XSRF-TOKEN` on unsafe requests. The handler above uses the plain resolver for raw headers and XOR for masked forms.
 
-**Cần phân biệt hai cách cấp token:** endpoint JSON ở mục 9 cấp biểu diễn mà request handler trả về (**có thể masked**); endpoint cookie ở mục này phục vụ client đọc **raw token từ cookie**. Không gửi masked token trong header cho một handler đã quy định mọi header CSRF đều là raw, nếu chưa sửa hợp đồng giải quyết token.
+**Distinguish the two token-issuance approaches:** the JSON endpoint in section 9 returns the representation produced by the request handler (**potentially masked**); the cookie endpoint in this section serves clients reading the **raw token from the cookie**. Never send a masked token in a header to a handler configured to treat every CSRF header as raw unless you adjust the token resolution contract.
 
-### Điều gì xảy ra nếu ép nạp token trong mọi handler?
+### What Happens If You Force Token Loading in Every Handler?
 
-Nhiều ví dụ SPA chủ động gọi:
+Many SPA examples eagerly call:
 
 ```java
 @Override
@@ -581,46 +581,46 @@ public void handle(
 }
 ```
 
-Điều này **có chủ đích vô hiệu lợi ích nạp lười tại bước handler** đối với những request đi qua handler, dù không phải lúc nào cũng sinh token mới: nếu repository tìm thấy token hiện hành, nó đọc lại token đó. Cách này đơn giản khi SPA luôn cần cookie CSRF, nhưng có thể không phù hợp các tuyến public/read-only nhiều lưu lượng. Không có một lựa chọn tối ưu cho mọi ứng dụng; hãy đo và thiết kế theo hành vi frontend.
+This **deliberately forfeits lazy-loading benefits at the handler step** for requests passing through that handler, though it does not always generate a brand-new token: if the repository finds an active token, it loads that token. This approach is simple when an SPA always expects a CSRF cookie, yet may be undesirable for high-traffic public/read-only routes. No single choice fits every application; measure and design around frontend behavior.
 
-## 11. Sau đăng nhập, đăng xuất hoặc khi session hết hạn
+## 11. After Login, Logout, or Session Expiration
 
-`DeferredCsrfToken` giúp hoãn đọc/tạo token, nhưng **không bảo đảm token cũ còn hiệu lực** sau thay đổi ngữ cảnh xác thực. Trong cấu hình Spring Security phổ biến:
+`DeferredCsrfToken` defers loading/generating tokens, yet **does not keep old tokens valid** across authentication context changes. In standard Spring Security setups:
 
-- `CsrfAuthenticationStrategy` có thể xóa token sau một bước xác thực thành công.
-- `CsrfLogoutHandler` có thể xóa token trong luồng logout.
-- Session hết hạn hoặc bị invalidate khiến repository theo session không còn đọc được token cũ.
-- Với repository cookie, xóa token thường thực hiện bằng `Set-Cookie` hết hạn trên response.
+- `CsrfAuthenticationStrategy` can clear the token after a successful authentication step.
+- `CsrfLogoutHandler` can clear the token during logout.
+- Session expiration or invalidation leaves a session-backed repository unable to find the old token.
+- With a cookie repository, clearing a token typically emits an expired `Set-Cookie` on the response.
 
-Ví dụ tình huống:
+Example scenario:
 
 ```text
-1. SPA lấy token T1 bằng GET /csrf.
-2. SPA gửi POST /login có T1, đăng nhập thành công.
-3. Spring Security xóa token cũ theo chiến lược xác thực.
-4. Frontend vẫn giữ T1 trong bộ nhớ.
-5. SPA gửi POST /account/update bằng T1 -> có thể nhận 403.
-6. SPA gọi GET /csrf sau login -> token hiện hành T2.
-7. SPA dùng T2 và đúng cookie/session cho request tiếp theo.
+1. SPA fetches token T1 via GET /csrf.
+2. SPA sends POST /login with T1; login succeeds.
+3. Spring Security clears old token per authentication strategy.
+4. Frontend still keeps T1 in memory.
+5. SPA sends POST /account/update with T1 -> can receive 403.
+6. SPA calls GET /csrf after login -> current token T2.
+7. SPA uses T2 and matching cookie/session for the next request.
 ```
 
-**Đừng xem việc gọi `GET /` là bước refresh token mặc định.** Nếu trang không truy cập token, deferred loading có thể không tạo hoặc công bố token mới. Một endpoint `GET /csrf` chủ động đọc `getToken()` là giao thức rõ ràng hơn.
+**Do not treat calling `GET /` as an automatic token-refresh step.** If the page does not access the token, deferred loading may neither create nor expose a new token. A dedicated `GET /csrf` endpoint explicitly calling `getToken()` provides a clearer protocol.
 
-Một request `403` không nên được tự động retry vô hạn. Với hành động có side effect (đặt hàng, chuyển tiền), phải xử lý session expired và tránh gửi lại cùng lệnh nhiều lần khi chưa xác định trạng thái xử lý phía server.
+A `403` response should never be retried indefinitely. For side-effecting actions (placing orders, transferring funds), handle session expiration cleanly and avoid re-sending the same command repeatedly without knowing server processing state.
 
-### Hai tab và token mới
+### Two Tabs and a New Token
 
-Hai tab dùng cùng session có thể giữ masked token khác nhau nhưng cùng giải quyết về một token gốc còn hiệu lực. Nếu login/logout ở một tab làm token gốc bị xóa, tab còn lại có thể giữ **masked token của token gốc cũ**. Lúc này việc che token không phải nguyên nhân; cần lấy token hiện hành rồi render/gửi request mới phù hợp.
+Two tabs sharing a session can hold different masked tokens that resolve to the same still-valid raw token. If login/logout in one tab clears the raw token, the other tab may retain a **masked token derived from the old raw token**. Here, masking is not the culprit; fetch the current token and re-render or issue the new request accordingly.
 
-### Cụm máy chủ và kho session
+### Server Clusters and Session Stores
 
-Nếu `HttpSessionCsrfTokenRepository` không tìm được session đã lưu do cân bằng tải chuyển sang node không có session, `DeferredCsrfToken.get()` có thể coi token là thiếu và tạo token mới. Request đang gửi token của phiên trước sẽ bị từ chối. Đây là lỗi về **session infrastructure**, không phải một cách dùng `get()` sai. Cần kiểm tra session replication, sticky session hoặc giải pháp chia sẻ session thích hợp.
+If `HttpSessionCsrfTokenRepository` cannot locate a saved session because load balancing routed to a node lacking that session, `DeferredCsrfToken.get()` may treat the token as missing and create a new one. A request submitting the prior session's token will be rejected. This is a **session infrastructure** failure, not misuse of `get()`. Check session replication, sticky sessions, or a shared session store.
 
-## 12. Unit test: chứng minh `DeferredCsrfToken` thực sự tải lười với session
+## 12. Unit Tests: Proving `DeferredCsrfToken` Loads Lazily with Sessions
 
-Để phân biệt chính xác tác động của deferred CSRF khỏi các thành phần khác, trước tiên kiểm thử **trực tiếp repository** bằng JUnit 5, `spring-test` và `spring-security-web`, không cần khởi động Spring MVC.
+To separate deferred CSRF effects from other components cleanly, first test **the repository directly** with JUnit 5, `spring-test`, and `spring-security-web`, without booting Spring MVC.
 
-### Test 1: trước `get()` chưa có session; sau `get()` có token mới
+### Test 1: No Session Before `get()`; New Token Stored After `get()`
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -643,7 +643,7 @@ class DeferredSessionCsrfTest {
         DeferredCsrfToken deferred =
             repository.loadDeferredToken(request, response);
 
-        // Chỉ lấy deferred handle chưa phải nạp token.
+        // Merely obtaining the deferred handle does not load the token.
         assertNull(request.getSession(false));
 
         CsrfToken actual = deferred.get();
@@ -651,21 +651,21 @@ class DeferredSessionCsrfTest {
         assertFalse(actual.getToken().isEmpty());
         assertTrue(deferred.isGenerated());
 
-        // Lưu token session lần đầu đã tạo session.
+        // Saving the session token for the first time created a session.
         assertNotNull(request.getSession(false));
         assertEquals(
             actual.getToken(),
             repository.loadToken(request).getToken());
 
-        // Gọi lại trên cùng deferred handle không tạo token khác.
+        // Calling again on the same deferred handle does not generate a different token.
         assertEquals(actual.getToken(), deferred.get().getToken());
     }
 }
 ```
 
-Điểm test này chứng minh là **chưa có session do CSRF trước khi yêu cầu token**, chứ không phải ứng dụng web thực tế luôn không có session ở `GET`. Khi tích hợp authentication, controller, framework hoặc session store, một thành phần khác vẫn có thể tạo session vì lý do riêng.
+What this test proves is that **no session is created by CSRF before the token is requested**, not that a real web app never has a session on `GET`. When integrating authentication, controllers, frameworks, or session stores, another component may still create a session for its own reasons.
 
-### Test 2: request khác cùng session sử dụng token đã có
+### Test 2: Another Request in the Same Session Reuses the Existing Token
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -706,11 +706,11 @@ class DeferredSessionReuseTest {
 }
 ```
 
-Ở đây **đối tượng deferred của request thứ hai là đối tượng mới**, nhưng nó đọc lại token kỳ vọng có sẵn trong cùng session. `isGenerated()` phân biệt token mới được tạo với token được tái sử dụng. Nếu session thay đổi hoặc token đã bị xóa, kết quả có thể khác.
+Here **the second request's deferred object is a new instance**, yet it reads the expected token already stored in the same session. `isGenerated()` distinguishes a newly generated token from a reused one. If the session changes or the token was deleted, the outcome differs.
 
-### Test 3: truy cập `isGenerated()` cũng là một yêu cầu thông tin
+### Test 3: Calling `isGenerated()` Is Also an Information Request
 
-Không nên hiểu `isGenerated()` là phép đọc cờ luôn không tốn chi phí. Để biết token có được sinh mới hay không, implementation deferred cần biết kết quả của quá trình nạp token. Vì vậy test đo nạp lười nên **kiểm tra session/cookie trước khi gọi `get()` hoặc `isGenerated()`**. Sau khi gọi một trong hai, không còn ở trạng thái “chưa bao giờ yêu cầu token”.
+Do not assume `isGenerated()` is always a zero-cost flag read. To know whether a token was newly generated, the deferred implementation needs the result of loading the token. Therefore, tests measuring lazy loading should **check session/cookie state before calling `get()` or `isGenerated()`**. Once either is called, you are no longer in the "token never requested" state.
 
 ```java
 var repository = new HttpSessionCsrfTokenRepository();
@@ -720,16 +720,16 @@ var response = new MockHttpServletResponse();
 DeferredCsrfToken deferred =
     repository.loadDeferredToken(request, response);
 
-assertNull(request.getSession(false));  // Kiểm tra trước khi giải quyết.
-assertTrue(deferred.isGenerated());      // Có thể kích hoạt load/create.
+assertNull(request.getSession(false));  // Check before resolving.
+assertTrue(deferred.isGenerated());      // Can trigger load/create.
 assertNotNull(request.getSession(false));
 ```
 
-Đoạn thứ ba là **mảnh code minh họa trong một test** đã có các import/JUnit assertions phù hợp. Không kiểm tra tính lazy bằng cách gọi `isGenerated()` trước rồi mới khẳng định không có session — phép kiểm tra đó có thể tự làm token được nạp.
+This third snippet is **an illustrative fragment inside a test** that already has the appropriate imports/JUnit assertions. Never verify laziness by calling `isGenerated()` first and then asserting no session exists—that check itself can force token loading.
 
-## 13. Unit test: token cookie chưa được phát trước khi `get()`
+## 13. Unit Test: Cookie Token Is Not Emitted Before `get()`
 
-Với repository cookie, quan sát `Set-Cookie` trên `MockHttpServletResponse`:
+With the cookie repository, observe `Set-Cookie` on `MockHttpServletResponse`:
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -764,7 +764,7 @@ class DeferredCookieCsrfTest {
         assertNotNull(setCookie);
         assertTrue(setCookie.startsWith("XSRF-TOKEN="));
 
-        // Browser sẽ gửi cookie ở request sau, không phải request này.
+        // Browser will send the cookie on the next request, not this one.
         var nextRequest = new MockHttpServletRequest("POST", "/api/save");
         nextRequest.setCookies(
             new Cookie("XSRF-TOKEN", token.getToken()));
@@ -779,24 +779,24 @@ class DeferredCookieCsrfTest {
 }
 ```
 
-Test này tách được hai trạng thái quan trọng:
+This test separates two critical states:
 
-- **Trước `deferred.get()`**: repository đã trả một deferred handle nhưng response chưa có `Set-Cookie` vì chưa phát sinh nhu cầu tạo token.
-- **Sau `deferred.get()`**: nếu request chưa có cookie token, repository tạo token và phát `Set-Cookie`; request sau mang cookie đó sẽ đọc lại token.
+- **Before `deferred.get()`**: the repository returned a deferred handle, yet the response has no `Set-Cookie` because no need for a token has arisen.
+- **After `deferred.get()`**: if the request lacked a token cookie, the repository generates one and emits `Set-Cookie`; a subsequent request carrying that cookie reads the token back.
 
-Các trình duyệt thật còn áp dụng chính sách `Secure`, `SameSite`, `Domain`, `Path`, `HttpOnly`, credentials và đôi khi chặn cookie trong các ngữ cảnh bên thứ ba. `MockHttpServletRequest` không tái hiện đầy đủ các quy tắc đó; cần kiểm thử browser/HTTP thật khi triển khai.
+Real browsers also enforce `Secure`, `SameSite`, `Domain`, `Path`, `HttpOnly`, credentials, and sometimes block cookies in third-party contexts. `MockHttpServletRequest` does not reproduce all those rules; test with real browsers/HTTP clients when deploying.
 
-### `saveToken(null, ...)` khi logout có giống `get()` không?
+### Is `saveToken(null, ...)` on Logout Like `get()`?
 
-Không. `saveToken(null, request, response)` là thao tác **xóa token có chủ đích**, không phải yêu cầu giải quyết deferred token. Với cookie repository, nó có thể phát cookie hết hạn (`Max-Age=0`) để trình duyệt xóa ở response. Nếu sau đó một request khác cần token, `DeferredCsrfToken.get()` có thể tạo và lưu giá trị mới.
+No. `saveToken(null, request, response)` is an **explicit token deletion**, not a request to resolve a deferred token. With a cookie repository, it can emit an expired cookie (`Max-Age=0`) so the browser deletes it from the response. If another request later needs a token, `DeferredCsrfToken.get()` can generate and store a new value.
 
-Việc cookie hết hạn được phát ở **response hiện tại** không làm `request.getCookies()` của chính lượt đó biến mất. Test reset token phải kiểm tra cả response xóa cookie và **request kế tiếp**.
+Emitting an expired cookie on the **current response** does not make `request.getCookies()` vanish on that same turn. Token-reset tests must verify both the cookie-deleting response and **the subsequent request**.
 
-## 14. MockMvc: xác minh token được bootstrap rồi gửi lại
+## 14. MockMvc: Verifying a Token Is Bootstrapped and Resubmitted
 
-Unit test repository đã chứng minh tính lazy của kho lưu token, nhưng chưa chứng minh `CsrfFilter` và request handler xử lý request unsafe đúng. Để kiểm thử đầy đủ luồng Servlet, có thể dùng cấu hình session + XOR handler ở mục 8 và endpoint `GET /csrf` ở mục 9.
+Repository unit tests prove store laziness, but do not prove `CsrfFilter` and the request handler handle unsafe requests properly. To test the full Servlet flow, use the session + XOR handler configuration from section 8 and the `GET /csrf` endpoint from section 9.
 
-Ví dụ một controller thử nghiệm:
+Example test controller:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -813,7 +813,7 @@ class ProfileController {
 }
 ```
 
-Test tích hợp với Spring Boot, `spring-security-test` và Jackson:
+Integration test with Spring Boot, `spring-security-test`, and Jackson:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -858,16 +858,16 @@ class DeferredCsrfFlowTest {
             bootstrap.getRequest().getSession(false);
         assertNotNull(session);
 
-        // Cùng session nhưng thiếu token do client gửi.
+        // Same session but missing client-sent token.
         mvc.perform(post("/api/profile").session(session))
             .andExpect(status().isForbidden());
 
-        // Cùng session, token không hợp lệ.
+        // Same session, invalid token.
         mvc.perform(post("/api/profile").session(session)
                 .header(header, "wrong-value"))
             .andExpect(status().isForbidden());
 
-        // Cùng session, biểu diễn masked do API cấp.
+        // Same session, masked representation issued by API.
         mvc.perform(post("/api/profile").session(session)
                 .header(header, tokenForClient))
             .andExpect(status().isNoContent());
@@ -875,95 +875,95 @@ class DeferredCsrfFlowTest {
 }
 ```
 
-**Điều kiện:** Ứng dụng có `GET /csrf` và `POST /api/profile`, controller POST trả `204`, security chain có CSRF theo session, XOR handler, và mock user được phép truy cập. Nếu hệ thống dùng status/authorization khác, đổi kỳ vọng theo API thật.
+**Preconditions:** The application has `GET /csrf` and `POST /api/profile`, the POST controller returns `204`, the security chain uses session-backed CSRF and the XOR handler, and the mock user is authorized. If the system uses different statuses or authorization, adjust assertions to match your real API.
 
-Test này chứng minh **GET thực sự cấp token mà client có thể gửi lại với cùng session**. Nó không tự chứng minh một route GET không đụng `_csrf` sẽ không tạo session — phần đó cần test repository riêng như mục 12, hoặc instrumentation để loại trừ việc tạo session từ các thành phần khác.
+This test proves that **GET actually issues a token the client can send back in the same session**. It does not by itself prove that a GET route not touching `_csrf` avoids creating a session—that requires a dedicated repository test as in section 12, or instrumentation ruling out session creation by other components.
 
-### Test request không có token bằng helper
+### Testing Missing-Token Requests with the Helper
 
-`spring-security-test` có:
+`spring-security-test` offers:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
     .SecurityMockMvcRequestPostProcessors.csrf;
 
-// Mảnh code đặt trong một test đã có MockMvc.
+// Snippet placed inside a test that already has MockMvc.
 mockMvc.perform(post("/api/profile").with(csrf()));
 mockMvc.perform(post("/api/profile")
     .with(csrf().useInvalidToken()));
 ```
 
-Helper thích hợp để kiểm thử chính sách CSRF của filter, nhưng `.with(csrf())` có thể tự tạo token test theo cách thuận tiện; nó **không chứng minh** frontend đã thực hiện bootstrap, cookie/session được giữ hoặc deferred token đã được tạo tại thời điểm phù hợp. Khi kiểm thử cơ chế nạp lười, phải quan sát **trước/sau khi giải quyết token**.
+The helper is suitable for testing the filter's CSRF policy, yet `.with(csrf())` conveniently synthesizes a test token; it **does not prove** the frontend bootstrapped, cookies/sessions were preserved, or a deferred token materialized at the right moment. When testing lazy loading, observe state **before and after resolving the token**.
 
-## 15. Chẩn đoán các lỗi thường gặp do thời điểm nạp token
+## 15. Diagnosing Common Errors Caused by Token Loading Timing
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `GET /health` trả 200 nhưng không thấy cookie CSRF | Không thành phần nào cần token; deferred loading hoạt động như mong đợi | Xem endpoint có dùng `_csrf` hay không; không tự coi là lỗi |
-| `GET /csrf` trả 200 nhưng không có token trong body | Controller chưa truy cập `getToken()`, hoặc route không đi qua CSRF chain | Xem `@RequestAttribute("_csrf")`, body và security chain |
-| `GET /csrf` có body token nhưng không có session ở request POST | Browser không gửi cookie session hoặc session đã đổi | DevTools: cookie, `fetch` credentials, hostname, `SameSite` |
-| SPA kỳ vọng `XSRF-TOKEN` nhưng không có cookie sau GET | Token chưa được materialize, cookie bị chặn hoặc đang dùng session repository | Xác định repository, gọi endpoint bootstrap, xem `Set-Cookie` |
-| `POST` đầu tiên trả 403 nhưng response có `JSESSIONID` mới | Khi xác minh, repository có thể tạo/lưu token kỳ vọng dù request thiếu token client | Xem luồng `deferred.get()`, không kết luận POST thành công |
-| Form gửi token cũ sau login/logout | Token gốc đã bị xóa; request mới cần token hiện hành | Kiểm tra response xác thực và luồng refresh |
-| Hai lần `GET /form` trả chuỗi `_csrf` khác nhau | XOR masking có dữ liệu ngẫu nhiên mới | Xem session/repository; phân biệt masked với raw token |
-| Cookie `XSRF-TOKEN` và header trùng nhau nhưng 403 | XOR handler mong masked token, SPA gửi raw | Kiểm tra `CsrfTokenRequestHandler`, raw/plain resolver |
-| Session bị tạo ngay tại GET dù không dùng token | Handler tự gọi supplier hoặc thành phần khác tạo session | Xem custom handler, MVC/authentication/session logic |
-| Chỉ lỗi khi request chuyển node | Node không truy cập cùng session lưu token kỳ vọng | Kiểm tra sticky session, replication, session store |
-| `OPTIONS` preflight thất bại | Chính sách CORS, không nhất thiết là CSRF | Xem allowed origins/methods/headers và credentials |
-| Token CSRF hợp lệ nhưng `POST` vẫn 403 | Authorization hoặc filter khác chặn request | Xác định exception và filter thực sự từ chối |
+| `GET /health` returns 200 without a CSRF cookie | No component needed a token; deferred loading works as designed | Check whether endpoint uses `_csrf`; do not treat as a bug |
+| `GET /csrf` returns 200 with no token in body | Controller never called `getToken()`, or route bypassed CSRF chain | Inspect `@RequestAttribute("_csrf")`, body, and security chain |
+| `GET /csrf` returns token body yet POST has no session | Browser didn't send session cookie or session changed | DevTools: cookies, `fetch` credentials, hostname, `SameSite` |
+| SPA expects `XSRF-TOKEN` yet has no cookie after GET | Token not materialized yet, cookie blocked, or using session repository | Check repository, call bootstrap endpoint, inspect `Set-Cookie` |
+| First `POST` returns 403 yet response sets a new `JSESSIONID` | During verification, repository may create/save expected token even when client token is missing | Trace `deferred.get()`; do not conclude POST succeeded |
+| Form submits old token after login/logout | Raw token was cleared; new request needs current token | Inspect auth response and refresh flow |
+| Two `GET /form` responses return different `_csrf` strings | XOR masking applied fresh random data | Inspect session/repository; distinguish masked vs. raw tokens |
+| `XSRF-TOKEN` cookie and header match yet 403 occurs | XOR handler expects masked token while SPA sends raw | Check `CsrfTokenRequestHandler` and raw/plain resolver |
+| Session created immediately on GET despite not using token | Handler calls supplier eagerly or another component creates session | Inspect custom handler, MVC/auth/session logic |
+| Fails only when requests switch nodes | Node cannot access session holding expected token | Check sticky sessions, replication, shared session store |
+| `OPTIONS` preflight fails | CORS policy, not necessarily CSRF | Inspect allowed origins/methods/headers and credentials |
+| Valid CSRF token yet `POST` still returns 403 | Authorization or another filter blocked request | Identify exception and which filter actually rejected |
 
-### Quy trình chẩn đoán theo thứ tự
+### Step-by-Step Diagnostic Order
 
-1. **Tìm chain thực tế:** request đang được `SecurityFilterChain` nào xử lý, chain đó có `CsrfFilter` không?
-2. **Tìm repository:** token kỳ vọng nằm trong `HttpSession`, cookie `XSRF-TOKEN` hay kho tùy biến?
-3. **Tìm điểm materialize:** view, controller, request handler hay chính `CsrfFilter` đã gọi `get()`/`getToken()`?
-4. **Tìm thông tin client nhận:** token nằm trong form, JSON hay cookie? Giá trị là raw hay masked?
-5. **Tìm token client gửi:** tên header/form parameter có đúng không; cookie/session có giống lúc nhận token không?
-6. **Tìm biến cố vòng đời:** login/logout, session timeout, thay đổi session ID, load balancing hoặc request sang origin khác.
-7. **Tìm lớp từ chối:** CSRF, CORS, authentication, authorization, HTTP firewall hay nghiệp vụ?
+1. **Find the active chain:** which `SecurityFilterChain` handles the request, and does it include `CsrfFilter`?
+2. **Find the repository:** does the expected token live in `HttpSession`, the `XSRF-TOKEN` cookie, or a custom store?
+3. **Find the materialization point:** did a view, controller, request handler, or `CsrfFilter` itself call `get()`/`getToken()`?
+4. **Find what the client received:** was the token in a form, JSON, or cookie? Was it raw or masked?
+5. **Find what the client sent:** are the header/form parameter names right; do cookie/session match when the token was issued?
+6. **Check lifecycle events:** login/logout, session timeout, session ID rotation, load balancing, or cross-origin requests.
+7. **Pinpoint the rejecting layer:** CSRF, CORS, authentication, authorization, HTTP firewall, or business logic?
 
-Ở môi trường phát triển có thể tạm thời bật log:
+In development, you can temporarily enable logging:
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=DEBUG
 logging.level.org.springframework.security.web.csrf=TRACE
 ```
 
-Log chỉ nên dùng để thấy đường đi filter, loại exception và thời điểm xử lý. **Không ghi nguyên CSRF token, session ID, cookie xác thực hoặc dữ liệu cá nhân vào log chia sẻ**. Không giữ trace log rộng lâu dài trong production.
+Logs should only be used to observe the filter path, exception type, and processing timing. **Never write raw CSRF tokens, session IDs, auth cookies, or personal data into shared logs.** Never leave broad trace logging enabled long-term in production.
 
-### Hai loại lỗi ở bước CSRF
+### Two Exception Types at the CSRF Step
 
-Một request unsafe có thể được phân loại khác nhau khi thất bại:
+An unsafe request can be classified differently upon failure:
 
-- **`MissingCsrfTokenException`:** Spring Security xác định không có token kỳ vọng đã được lưu theo trạng thái repository/deferred; điều này không có nghĩa response không thể phát token mới.
-- **`InvalidCsrfTokenException`:** Có token kỳ vọng nhưng token do client gửi không phù hợp, bao gồm nhiều tình huống header thiếu, sai định dạng hoặc token cũ.
+- **`MissingCsrfTokenException`:** Spring Security determines no expected token was saved according to repository/deferred state; this does not prevent the response from emitting a new token.
+- **`InvalidCsrfTokenException`:** an expected token exists, yet the client-submitted token does not match—covering many cases of missing headers, malformed formats, or stale tokens.
 
-Trong cấu hình cụ thể, cách phân loại dựa vào trạng thái deferred token và quá trình xử lý của filter; không nên chỉ nhìn một exception rồi khẳng định cookie hay session nào chắc chắn đã được gửi. Quan sát thêm request/response và repository.
+In a given setup, classification depends on deferred token state and filter execution; never look at one exception alone and assert which cookie or session must have been sent. Inspect the request/response and repository as well.
 
-## 16. Thiết kế hiệu năng mà không làm suy yếu bảo vệ HTTP
+## 16. Designing Performance Without Weakening HTTP Defenses
 
-Deferred loading giúp tránh công việc không cần thiết, nhưng cách tận dụng cần gắn với hành vi người dùng và các phòng vệ khác của module.
+Deferred loading avoids unnecessary work, yet how you leverage it must align with user behavior and the module's other defenses.
 
-### Đo hiệu năng như thế nào?
+### How to Measure Performance Impact
 
-Nên quan sát một tập các tuyến điển hình:
+Observe a representative set of routes:
 
-| Tuyến | Mục tiêu quan sát |
+| Route | What to Observe |
 | --- | --- |
-| `/health`, `/assets/**` | Có tạo session/cookie do CSRF không, có truy cập kho token không? |
-| Trang form SSR | Token có được tạo đủ sớm để render form không? |
-| `GET /csrf` của SPA | Có cấp token/cookie ở thời điểm đã thiết kế không? |
-| `POST` hợp lệ | Có đọc token kỳ vọng đúng nguồn và cùng phiên không? |
-| `POST` thiếu token | Có trả `403`, phát sinh session/cookie nào và client xử lý ra sao? |
-| Sau login/logout | Có bước cấp lại token trước request unsafe tiếp theo không? |
+| `/health`, `/assets/**` | Does CSRF create sessions/cookies or hit the token store? |
+| SSR form pages | Is the token generated in time to render the form? |
+| SPA's `GET /csrf` | Are tokens/cookies issued at the designed moment? |
+| Valid `POST` | Is the expected token read from the right source and session? |
+| `POST` missing token | Does it return `403`, which session/cookie is emitted, and how does the client handle it? |
+| Post-login/logout | Is there a token re-issuance step before the next unsafe request? |
 
-Không cần vô hiệu hóa CSRF cho mọi endpoint chỉ để giảm số session. Với request safe không dùng token, deferred loading đã cho phép tránh một số truy xuất. Nếu một route thật sự không dùng session authentication, hãy đánh giá threat model và cấu hình chain/matcher phù hợp thay vì bỏ bảo vệ một cách bao trùm.
+There is no need to disable CSRF across endpoints just to reduce session counts. For safe requests not using tokens, deferred loading already avoids many lookups. If a route truly does not use session authentication, evaluate its threat model and configure chains/matchers appropriately instead of dropping protection wholesale.
 
-### Khi tự viết repository hoặc handler
+### When Writing a Custom Repository or Handler
 
-Một repository tùy biến phải đáp ứng hợp đồng tạo/lưu/đọc/xóa token và cân nhắc hành vi `loadDeferredToken(...)`. Đừng viết repository mà `loadDeferredToken(...)` luôn truy cập database/kho session ngay lập tức trong mọi GET nếu mục tiêu là giữ tính lazy; đồng thời phải xử lý đúng caching trong phạm vi request, xóa token, TTL và concurrent requests.
+A custom repository must satisfy the create/save/load/delete token contract and account for `loadDeferredToken(...)` behavior. Never write a repository whose `loadDeferredToken(...)` eagerly queries a database/session store on every GET if your goal is preserving laziness; also handle request-scoped caching, token clearing, TTL, and concurrent requests properly.
 
-Một handler tùy biến cần quyết định rõ **khi nào** gọi supplier; tránh vô tình:
+A custom handler must decide explicitly **when** to call the supplier; avoid accidentally doing:
 
 ```java
 @Override
@@ -971,61 +971,61 @@ public void handle(
         HttpServletRequest request,
         HttpServletResponse response,
         Supplier<CsrfToken> csrfToken) {
-    // Nếu gọi ngay, không còn lazy tại điểm này.
+    // If called eagerly, it is no longer lazy at this point.
     CsrfToken value = csrfToken.get();
     request.setAttribute("_csrf", value);
 }
 ```
 
-Đây là **ví dụ minh họa hành vi eager**, không phải khuyến nghị thay thế handler chuẩn. Handler này còn công bố token gốc mà không masking, cần xem xét riêng nguy cơ BREACH nếu phản chiếu token trong HTML nén. Ưu tiên dùng handler Spring Security cung cấp hoặc giải pháp đã cân nhắc đầy đủ masking, cách resolve và vòng đời token.
+This is **an illustrative example of eager behavior**, not a recommendation to replace the standard handler. This handler also exposes the raw token without masking, requiring separate BREACH evaluation if tokens are reflected in compressed HTML. Prefer handlers provided by Spring Security or solutions carefully accounting for masking, resolution, and token lifecycle.
 
-### Quan hệ với các lớp bảo vệ HTTP khác
+### Relationship with Other HTTP Defenses
 
-| Lớp bảo vệ | Không nên nhầm với deferred CSRF |
+| Defense Layer | Do Not Confuse with Deferred CSRF |
 | --- | --- |
-| **CORS** | Quy định một số tương tác cross-origin của JavaScript, không tự tạo hay xác minh CSRF token |
-| **CSP / chống XSS** | Giảm nguy cơ script độc hại cùng origin sử dụng token; lazy loading không ngăn XSS |
-| **HTTPS, HSTS, cookie `Secure`** | Hỗ trợ bảo vệ đường truyền và cookie; không thay thế token CSRF |
-| **Cookie `HttpOnly`** | Ảnh hưởng JS có đọc được cookie hay không; session cookie và CSRF cookie có mục tiêu khác nhau |
-| **Cookie `SameSite`** | Hạn chế nhiều tình huống gửi cookie cross-site, nhưng không bảo đảm loại bỏ mọi CSRF |
-| **HTTP firewall** | Lọc request bất thường, không điều phối lazy CSRF token |
-| **Session management** | Quy định timeout/invalidation/session fixation và việc lưu token kỳ vọng trong phiên |
+| **CORS** | Governs certain cross-origin JavaScript interactions; does not generate or verify CSRF tokens |
+| **CSP / XSS defenses** | Reduces risk of malicious same-origin scripts abusing tokens; lazy loading does not prevent XSS |
+| **HTTPS, HSTS, `Secure` cookie** | Helps protect transport and cookies; does not replace CSRF tokens |
+| **`HttpOnly` cookie** | Affects whether JS can read cookies; session cookies and CSRF cookies have different goals |
+| **`SameSite` cookie** | Curbs many cross-site cookie transmissions, yet is not guaranteed to eliminate all CSRF |
+| **HTTP firewall** | Filters malformed requests; does not coordinate lazy CSRF tokens |
+| **Session management** | Governs timeouts/invalidation/session fixation and storing expected tokens in sessions |
 
-Một ứng dụng stateless chỉ dùng bearer token mà client chủ động đính kèm có thể có threat model CSRF khác. Nhưng nếu browser vẫn tự gửi **cookie dùng làm credentials**, kể cả cookie chứa JWT, nguy cơ CSRF vẫn cần đánh giá. `DeferredCsrfToken` chỉ tối ưu **thời điểm nạp token**, không quyết định có nên bật hay tắt CSRF.
+A stateless application using only bearer tokens explicitly attached by the client can have a different CSRF threat model. Yet if the browser still auto-sends **any cookie used as credentials**—including a cookie carrying a JWT—CSRF risk still needs evaluation. `DeferredCsrfToken` only optimizes **when tokens load**, not whether CSRF should be enabled or disabled.
 
-### Servlet và Reactive không dùng chung API
+### Servlet and Reactive Do Not Share APIs
 
-Trên WebFlux, Spring Security dùng `CsrfWebFilter` và các repository/handler Reactive xử lý `ServerWebExchange`, `Mono` hoặc các kiểu reactive thích hợp. Không cắm trực tiếp `DeferredCsrfToken`, `HttpSessionCsrfTokenRepository` hoặc `HttpServletRequest` của Servlet vào `ServerHttpSecurity`. Có thể áp dụng tư duy “chỉ nạp token khi cần”, nhưng phải dùng API đúng hệ Reactive.
+In WebFlux, Spring Security uses `CsrfWebFilter` and Reactive repositories/handlers working with `ServerWebExchange`, `Mono`, and appropriate reactive types. Never plug Servlet's `DeferredCsrfToken`, `HttpSessionCsrfTokenRepository`, or `HttpServletRequest` directly into `ServerHttpSecurity`. You can apply the "load tokens only when needed" mindset, but must use the proper Reactive APIs.
 
-## 17. Những hiểu nhầm dễ gặp
+## 17. Common Misconceptions
 
-| Nhận định chưa đúng | Cách hiểu chính xác hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Request đi qua `CsrfFilter` thì token được tạo ngay” | Filter có thể chỉ chuẩn bị deferred handle |
-| “`GET /health` không có session tức CSRF đang tắt” | Lazy token có thể không cần session trên GET không dùng token |
-| “Gọi `loadDeferredToken()` giống gọi `loadToken()`” | Phương thức đầu cung cấp đối tượng trì hoãn; việc nạp có thể xảy ra sau |
-| “Gọi `isGenerated()` chắc chắn không tác động gì” | Để biết đã sinh token hay chưa, nó có thể kích hoạt giải quyết deferred token |
-| “`isGenerated() == true` tức request thành công” | Nó chỉ nói về nguồn gốc token trong quá trình giải quyết, không phải kết quả xác minh |
-| “Cứ GET là cookie `XSRF-TOKEN` xuất hiện” | Cần có thành phần truy cập token và repository cookie phù hợp |
-| “`POST` bị 403 thì không thể tạo session” | Filter có thể tạo token/session để kiểm tra rồi vẫn chặn request |
-| “Giá trị `_csrf` khác nhau nghĩa là token gốc đã đổi” | XOR masking có thể tạo biểu diễn khác cho cùng token gốc |
-| “`CookieCsrfTokenRepository` tự gửi header XSRF cho SPA” | Repository phát cookie; client cần gửi header/form và handler phải đọc đúng biểu diễn |
-| “`permitAll()` vô hiệu hóa kiểm tra CSRF” | Authorization và CSRF là hai cơ chế độc lập |
-| “Tắt CSRF giải quyết tốt lỗi session timeout” | Điều đó bỏ hàng rào chống request giả mạo, không khắc phục vòng đời phiên |
+| "Once a request enters `CsrfFilter`, a token is created immediately" | The filter may only prepare a deferred handle |
+| "`GET /health` having no session means CSRF is disabled" | Lazy tokens may need no session on GETs that don't use tokens |
+| "Calling `loadDeferredToken()` is identical to `loadToken()`" | The former returns a deferred object; actual loading can happen later |
+| "Calling `isGenerated()` definitely has no side effects" | To know whether a token was generated, it can trigger deferred token resolution |
+| "`isGenerated() == true` means the request succeeded" | It only reports token origin during resolution, not verification outcome |
+| "Every GET causes `XSRF-TOKEN` cookie to appear" | A component must access the token with an appropriate cookie repository |
+| "A `POST` returning 403 cannot create a session" | The filter may create a token/session while checking and still reject the request |
+| "Different `_csrf` values mean the raw token changed" | XOR masking can generate different representations for the same raw token |
+| "`CookieCsrfTokenRepository` sends the XSRF header for SPAs automatically" | The repository issues the cookie; the client must send the header/form and the handler must read the right format |
+| "`permitAll()` disables CSRF checks" | Authorization and CSRF are two independent mechanisms |
+| "Disabling CSRF cleanly fixes session timeout errors" | That strips anti-forgery protection rather than fixing session lifecycle |
 
-## 18. Bài tập thực hành và câu hỏi tự kiểm tra
+## 18. Practice Exercises and Self-Check Questions
 
-1. Giải thích khác biệt giữa `CsrfTokenRepository.loadDeferredToken(...)` và `DeferredCsrfToken.get()`. Khi nào repository có thể tạo token mới?
-2. Vì sao `isGenerated()` có thể tự khiến một deferred token được giải quyết? Thiết kế test như thế nào để không kiểm tra sai tính lazy?
-3. Với `HttpSessionCsrfTokenRepository`, viết test khẳng định trước `get()` chưa có session và sau `get()` token mới được lưu trong session.
-4. Với `CookieCsrfTokenRepository`, vì sao `Set-Cookie` chỉ xuất hiện sau khi cần token? Cookie được phát ở request hiện tại hay request tiếp theo?
-5. Giải thích vì sao một `POST` đầu tiên có thể vừa nhận HTTP 403 vừa khiến server phát `JSESSIONID` hoặc `XSRF-TOKEN`.
-6. So sánh `GET /health`, `GET /form` có `_csrf.token`, `GET /csrf` bootstrap và `POST /form`: trường hợp nào cần gọi deferred `get()`?
-7. Vì sao hai request GET có masked token khác nhau không đủ chứng minh repository đã sinh lại token gốc?
-8. Thiết kế SPA dùng session repository và endpoint `GET /csrf` trả masked token, rồi gửi token đó trong header của `POST` cùng session.
-9. Thiết kế SPA dùng cookie repository mà không ép `csrfToken.get()` trên mọi GET. Phần handler và endpoint bootstrap phải làm gì?
-10. Sau login/logout, một token cũ không còn được chấp nhận. Đây có phải lỗi của `DeferredCsrfToken` không? Hãy giải thích cách làm mới token đúng.
-11. Nếu chỉ POST ở một node trong cluster trả 403, bạn sẽ kiểm tra việc lưu session hay cách masking trước? Vì sao?
-12. Vì sao CORS, CSP, SameSite, HTTPS và deferred token đều có tác dụng khác nhau trong phòng vệ trình duyệt?
+1. Explain the difference between `CsrfTokenRepository.loadDeferredToken(...)` and `DeferredCsrfToken.get()`. When might the repository create a new token?
+2. Why can `isGenerated()` itself trigger resolution of a deferred token? How do you design a test so it does not test laziness inaccurately?
+3. With `HttpSessionCsrfTokenRepository`, write a test confirming no session exists before `get()` and a new token is saved in the session after `get()`.
+4. With `CookieCsrfTokenRepository`, why does `Set-Cookie` appear only once a token is needed? Does the cookie apply to the current request or the next request?
+5. Explain why a first `POST` can simultaneously receive HTTP 403 and cause the server to emit `JSESSIONID` or `XSRF-TOKEN`.
+6. Compare `GET /health`, `GET /form` with `_csrf.token`, `GET /csrf` bootstrap, and `POST /form`: which cases require calling deferred `get()`?
+7. Why are two GET requests having different masked tokens insufficient to prove the repository regenerated the raw token?
+8. Design an SPA using a session repository and a `GET /csrf` endpoint returning masked tokens, then sending that token in a `POST` header within the same session.
+9. Design an SPA using a cookie repository without forcing `csrfToken.get()` on every GET. What must the handler and bootstrap endpoint do?
+10. After login/logout, an old token is no longer accepted. Is this a bug in `DeferredCsrfToken`? Explain how to refresh tokens properly.
+11. If `POST` returns 403 on only one node in a cluster, would you inspect session storage or masking first? Why?
+12. Why do CORS, CSP, SameSite, HTTPS, and deferred tokens each play distinct roles in browser defense?
 
-**Ghi nhớ:** **`DeferredCsrfToken` hoãn việc đọc, tạo và lưu CSRF token cho tới lúc thực sự có nhu cầu**, không hoãn hoặc bỏ qua việc xác minh trên request unsafe. Với Servlet, `CsrfFilter` chuẩn bị deferred token, request handler đưa khả năng truy cập tới view/client, còn repository quyết định đọc/lưu vào session hoặc cookie khi được yêu cầu. Để tránh `403` ngoài ý muốn, hãy kiểm tra **thời điểm token được materialize, nơi token được lưu, biểu diễn raw/masked mà client gửi và vòng đời login/logout**.
+**Remember:** **`DeferredCsrfToken` defers loading, generating, and saving CSRF tokens until actually needed**, without deferring or skipping verification on unsafe requests. In Servlet, `CsrfFilter` prepares the deferred token, the request handler exposes access to views/clients, and the repository decides to load/save in a session or cookie when requested. To avoid unintended `403` errors, check **when the token materializes, where it is stored, which raw/masked representation the client sends, and the login/logout lifecycle**.

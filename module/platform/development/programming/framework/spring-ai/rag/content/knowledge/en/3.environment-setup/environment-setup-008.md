@@ -1,50 +1,50 @@
-# Kiểm tra kết nối từng thành phần trước khi ghép pipeline
+# Verifying Connectivity of Each Component Before Assembling the Pipeline
 
-Một ứng dụng Retrieval-Augmented Generation (RAG) thường phụ thuộc vào nhiều dịch vụ: mô hình chat, mô hình embedding, vector store, cơ sở dữ liệu, kho tài liệu và đôi khi cả dịch vụ lưu trữ tệp. Khi ghép tất cả thành một pipeline rồi mới chạy thử, một lỗi xác thực hoặc cấu hình ở bất kỳ thành phần nào cũng có thể làm toàn bộ yêu cầu thất bại. Việc kiểm tra từng thành phần độc lập giúp xác định chính xác điểm lỗi, xác nhận hợp đồng dữ liệu và giảm thời gian xử lý sự cố.
+A Retrieval-Augmented Generation (RAG) application typically depends on multiple services: a chat model, an embedding model, a vector store, a database, a document repository, and sometimes a file storage service. If you assemble everything into a single pipeline before running any test, an authentication or configuration error in any single component can cause the entire request to fail. Verifying each component independently pinpoints the exact point of failure, validates data contracts, and reduces troubleshooting time.
 
-Trong **SPRING_AI_RAG**, Spring AI cung cấp các abstraction như `ChatClient`, `EmbeddingModel`, `DocumentReader`, `VectorStore` để kết nối những thành phần này. Các abstraction giúp mã ứng dụng nhất quán hơn, nhưng không tự bảo đảm thông tin xác thực, mạng, schema, kích thước vector hay khả năng lọc của backend đã đúng. Ta cần kiểm tra lần lượt từ cấu hình và kết nối đơn lẻ đến một lượt truy xuất có dẫn nguồn, rồi mới ghép pipeline hoàn chỉnh.
+In **SPRING_AI_RAG**, Spring AI provides abstractions such as `ChatClient`, `EmbeddingModel`, `DocumentReader`, and `VectorStore` to connect these components. Abstractions keep application code more consistent, yet they do not automatically guarantee that credentials, networking, schemas, vector dimensions, or backend filtering capabilities are correct. You must verify step by step—from configuration and individual connections up to a cited retrieval pass—before assembling the full pipeline.
 
-## 1. Mục tiêu và thứ tự kiểm tra
+## 1. Objectives and Verification Order
 
-Một lần kiểm tra môi trường nên trả lời được các câu hỏi sau:
+An environment check should answer the following questions:
 
-- Ứng dụng đọc được cấu hình cần thiết và không làm lộ thông tin bí mật không?
-- Ứng dụng gọi được mô hình chat và nhận phản hồi hợp lệ không?
-- Mô hình embedding tạo được vector có kích thước và giá trị hợp lệ không?
-- Vector store có thể ghi, tìm và đọc lại dữ liệu bằng đúng backend đã chọn không?
-- Tài liệu nguồn được đọc và chia chunk đúng như mong đợi không?
-- Khi kết hợp các thành phần, câu hỏi có truy xuất đúng chunk và câu trả lời có bám nguồn không?
+- Can the application read the required configuration without leaking secrets?
+- Can the application invoke the chat model and receive a valid response?
+- Does the embedding model produce vectors with valid dimensions and values?
+- Can the vector store write, search, and read back data using the selected backend?
+- Are source documents read and chunked as expected?
+- When combining components, does a question retrieve the right chunks and does the answer stay grounded in sources?
 
-Thứ tự kiểm tra đề xuất:
+Recommended verification order:
 
 ```mermaid
 flowchart TD
-    A[Kiểm tra cấu hình và mạng] --> B[Kiểm tra Chat Model]
-    B --> C[Kiểm tra Embedding Model]
-    C --> D[Kiểm tra Vector Store và schema]
-    D --> E[Kiểm tra đọc tài liệu và chia chunk]
-    E --> F[Kiểm tra truy xuất có metadata]
-    F --> G[Kiểm tra câu trả lời có dẫn nguồn]
-    G --> H[Đủ điều kiện ghép pipeline]
+    A[Configuration and network check] --> B[Chat Model check]
+    B --> C[Embedding Model check]
+    C --> D[Vector Store and schema check]
+    D --> E[Document reading and chunking check]
+    E --> F[Metadata retrieval check]
+    F --> G[Answer and citation check]
+    G --> H[Ready to assemble pipeline]
 ```
 
-Các bước nên chạy riêng để khi một bước thất bại, ta biết thành phần nào cần điều tra. Sau đó mới chạy kiểm tra tích hợp. Với những dịch vụ có chi phí theo lượt gọi, dùng một câu hỏi ngắn và một tài liệu kiểm thử nhỏ, tránh gửi cả kho tài liệu hoặc prompt dài trong giai đoạn xác minh.
+Run these steps separately so when a step fails, you know which component to investigate. Only then run integration checks. For services billed per call, use a short question and a small test document rather than sending an entire corpus or long prompts during verification.
 
-## 2. Kiểm tra cấu hình trước khi gọi dịch vụ
+## 2. Checking Configuration Before Calling Services
 
-Trước tiên, xác nhận ứng dụng đang dùng đúng profile và nhận đủ cấu hình. Với mỗi môi trường, cần xác định rõ:
+First, confirm the application uses the intended profile and receives complete configuration. For each environment, clearly verify:
 
-| Nhóm cấu hình | Giá trị cần xác nhận | Lỗi thường gặp |
+| Configuration Group | Values to Confirm | Common Errors |
 |---|---|---|
-| Nhà cung cấp mô hình | Provider, endpoint, tên chat model và embedding model | Dùng nhầm model hoặc endpoint của môi trường khác |
-| Xác thực | API key, token hoặc thông tin xác thực workload | Biến môi trường không được nạp, key hết hạn hoặc thiếu quyền |
-| Mạng | DNS, proxy, TLS, firewall và outbound access | Không phân giải được host, timeout hoặc lỗi chứng chỉ |
-| Vector store | Host, port, database, schema, collection/table và thông tin đăng nhập | Sai database, thiếu extension, sai schema hoặc quyền ghi |
-| Embedding | Model, kích thước vector, cách chuẩn hóa và phiên bản | Vector dimension không khớp cấu hình lưu trữ |
-| Tài liệu | Đường dẫn, bucket, quyền đọc và loại định dạng | Không tìm thấy tệp, thiếu quyền hoặc parser không hỗ trợ |
-| Giới hạn dịch vụ | Timeout, quota, rate limit và giới hạn kích thước | HTTP 429, request quá lớn hoặc tác vụ kéo dài |
+| Model provider | Provider, endpoint, chat model name, and embedding model name | Wrong model or endpoint from another environment |
+| Authentication | API keys, tokens, or workload credentials | Environment variable not loaded, expired key, or insufficient permissions |
+| Network | DNS, proxy, TLS, firewall, and outbound access | Host resolution failure, timeout, or certificate errors |
+| Vector store | Host, port, database, schema, collection/table, and login credentials | Wrong database, missing extension, wrong schema, or missing write permissions |
+| Embedding | Model, vector dimensions, normalization method, and version | Vector dimensions mismatch storage configuration |
+| Documents | Path, bucket, read permissions, and format type | File not found, missing permissions, or unsupported parser |
+| Service limits | Timeouts, quotas, rate limits, and size limits | HTTP 429, request too large, or long-running tasks |
 
-Có thể dùng biến môi trường để cấp cấu hình cho Spring Boot. Tên thuộc tính cụ thể phụ thuộc provider và vector store được chọn; ví dụ dưới đây chỉ minh họa cách tổ chức tên biến, không phải bộ cấu hình dùng chung cho mọi adapter:
+You can use environment variables to supply configuration to Spring Boot. Specific property names depend on the selected provider and vector store; the example below only illustrates variable naming organization and is not a universal configuration shared across all adapters:
 
 ```text
 SPRING_PROFILES_ACTIVE=local
@@ -56,15 +56,15 @@ VECTOR_DB_USERNAME=<application-user>
 VECTOR_DB_PASSWORD=<read-from-secret-store>
 ```
 
-Không ghi API key, mật khẩu hoặc token thật vào Git, log, ảnh chụp màn hình hay thông báo lỗi. Trong môi trường triển khai, ưu tiên secret manager hoặc cơ chế cấp credential của nền tảng. Tài khoản ứng dụng chỉ nên có quyền cần thiết cho thao tác của ứng dụng; tài khoản dùng để khởi tạo schema có thể cần quyền riêng và không nên được dùng thường trực cho runtime.
+Never write real API keys, passwords, or tokens into Git, logs, screenshots, or error messages. In deployed environments, prefer a secret manager or the platform's credential injection mechanism. Application accounts should only hold permissions needed for application operations; an account used to initialize schemas may need separate privileges and should not be used permanently at runtime.
 
-Kiểm tra cấu hình đã được bind mà không in giá trị bí mật. Có thể log tên profile, tên provider, tên model, host đã được làm sạch và trạng thái biến bắt buộc có/không. Nếu một biến nhạy cảm bị thiếu, dừng khởi động với thông báo nêu tên biến hoặc nhóm cấu hình, không in giá trị hiện tại.
+Verify that configuration has been bound without printing secret values. You can log the profile name, provider name, model name, sanitized host, and present/missing status of required variables. If a sensitive variable is missing, halt startup with a message naming the variable or configuration group, without printing any current value.
 
-## 3. Kiểm tra Chat Model độc lập
+## 3. Verifying the Chat Model Independently
 
-Chat Model xử lý việc tạo câu trả lời. Trước khi đưa RAG vào, hãy gọi mô hình bằng một prompt ngắn, không chứa dữ liệu thật và có đầu ra dễ xác định. Mục tiêu là xác nhận DNS, TLS, xác thực, quyền truy cập model, quota và khả năng nhận phản hồi.
+The Chat Model handles answer generation. Before introducing RAG, call the model with a short prompt containing no real data and an easily verifiable output. The goal is to confirm DNS, TLS, authentication, model access permissions, quotas, and response receipt.
 
-Ví dụ với `ChatClient` được cấu hình từ provider tương ứng:
+Example with `ChatClient` configured for the corresponding provider:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -93,29 +93,29 @@ class ChatModelSmokeCheck {
 }
 ```
 
-Kết quả không nhất thiết phải đúng tuyệt đối từ `OK` vì một số model có thể thêm dấu câu hoặc định dạng. Trong smoke test, chỉ cần xác nhận có phản hồi không rỗng và request hoàn tất thành công. Nếu cần kiểm tra nội dung chính xác, dùng một bài kiểm thử đánh giá riêng.
+The result does not have to match the exact string `OK` because some models may add punctuation or formatting. In a smoke test, confirming a non-empty response and a successful request is sufficient. If you need to test exact content, use a separate evaluation test.
 
-Khi kiểm tra thất bại, phân loại theo tín hiệu nhận được:
+When a check fails, classify by the observed signal:
 
-- Lỗi DNS, connection refused hoặc TLS: kiểm tra endpoint, proxy, firewall và chứng chỉ.
-- HTTP 401 hoặc 403: kiểm tra credential, quyền và provider account.
-- HTTP 404 hoặc model not found: kiểm tra tên model và endpoint tương ứng.
-- HTTP 429: kiểm tra quota, rate limit và chính sách retry.
-- Timeout hoặc lỗi 5xx: kiểm tra trạng thái nhà cung cấp, timeout, retry có giới hạn và circuit breaker.
+- DNS, connection refused, or TLS error: check endpoint, proxy, firewall, and certificates.
+- HTTP 401 or 403: check credentials, permissions, and provider account.
+- HTTP 404 or model not found: check model name and corresponding endpoint.
+- HTTP 429: check quota, rate limits, and retry policy.
+- Timeout or 5xx errors: check provider status, timeouts, bounded retries, and circuit breakers.
 
-Không dùng một prompt lớn để “thử cho chắc”. Một request nhỏ đủ xác nhận đường kết nối cơ bản; kiểm tra chất lượng câu trả lời và năng lực model là hoạt động đánh giá riêng.
+Do not send a huge prompt "just to be sure." One small request suffices to verify basic connectivity; evaluating answer quality and model capability is a separate activity.
 
-## 4. Kiểm tra Embedding Model độc lập
+## 4. Verifying the Embedding Model Independently
 
-Embedding Model biến văn bản thành vector số. Vector này được dùng để so sánh mức tương đồng giữa câu hỏi và các chunk tài liệu. Nếu model không hoạt động, trả vector rỗng hoặc thay đổi kích thước so với cấu hình của vector store, truy xuất sẽ không thể hoạt động đúng.
+The Embedding Model turns text into numeric vectors. These vectors are used to compare similarity between questions and document chunks. If the model fails, returns an empty vector, or changes dimensions relative to vector store settings, retrieval cannot function properly.
 
-Hãy kiểm tra ít nhất ba điều:
+Check at least three things:
 
-1. Gọi được embedding provider với một chuỗi kiểm thử ngắn.
-2. Kết quả có số chiều lớn hơn 0 và mọi phần tử đều là số hữu hạn, không phải `NaN` hoặc vô cực.
-3. Kích thước vector phù hợp với cấu hình index hoặc collection đang sử dụng.
+1. Calling the embedding provider with a short test string succeeds.
+2. The result has dimensions greater than 0 and every element is a finite number, not `NaN` or infinity.
+3. The vector size matches the active index or collection configuration.
 
-Ví dụ minh họa với API `EmbeddingModel`:
+Illustrative example using the `EmbeddingModel` API:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -148,24 +148,24 @@ class EmbeddingSmokeCheck {
 }
 ```
 
-Kiểu trả về và một số phương thức có thể khác giữa các phiên bản Spring AI; hãy đối chiếu API của phiên bản đang dùng khi đưa ví dụ vào mã dự án. Điều quan trọng là kiểm tra được vector thực tế, số chiều và tính hợp lệ của từng phần tử.
+Return types and some methods may differ across Spring AI versions; consult the API of the version in use when bringing examples into project code. What matters is checking the actual vector, its dimensions, and the validity of every element.
 
-Không mặc định hai model embedding có cùng số chiều hoặc cùng không gian vector chỉ vì chúng cùng nhận văn bản. Nếu đổi embedding model, phiên bản model hoặc cấu hình vector, cần đánh giá khả năng tương thích. Ngay cả khi hai model có cùng số chiều, vector sinh bởi hai model khác nhau thường không thể trộn chung một index mà vẫn giữ ý nghĩa tìm kiếm. Nên dùng index/collection riêng và nạp lại dữ liệu khi thay đổi không gian embedding.
+Do not assume two embedding models share the same dimensions or vector space simply because both accept text. When switching embedding models, model versions, or vector configurations, assess compatibility. Even when two models share the same dimensions, vectors produced by two different models usually cannot be mixed in the same index while preserving search semantics. Use a separate index/collection and re-ingest data whenever the embedding space changes.
 
-## 5. Kiểm tra Vector Store và backend
+## 5. Verifying the Vector Store and Backend
 
-Kết nối TCP thành công hoặc database báo `UP` chưa đủ chứng minh vector store sẵn sàng. Cần xác nhận backend có schema, bảng hoặc collection đúng; có thể ghi vector; có thể thực hiện tìm kiếm; và kiểu dữ liệu metadata cùng kích thước vector phù hợp.
+A successful TCP connection or a database reporting `UP` is not enough to prove the vector store is ready. You must confirm the backend has the right schema, table, or collection; can write vectors; can execute searches; and has compatible metadata types and vector dimensions.
 
-Kiểm tra theo các lớp:
+Verify across layers:
 
-- **Kết nối:** host, port, database, TLS, xác thực và quyền truy cập.
-- **Schema:** bảng/collection, vector column, số chiều, metadata field và index đã được tạo đúng.
-- **Ghi dữ liệu:** adapter có thể ghi một tài liệu kiểm thử với vector tương ứng.
-- **Đọc và tìm kiếm:** truy vấn tương đồng trả về tài liệu vừa ghi hoặc tài liệu kiểm thử đã biết.
-- **Filter:** các điều kiện metadata quan trọng hoạt động với đúng kiểu dữ liệu.
-- **Dọn dữ liệu kiểm thử:** dùng namespace, collection hoặc ID có thể nhận diện; chỉ xóa đúng dữ liệu do bài kiểm tra tạo ra.
+- **Connectivity:** host, port, database, TLS, authentication, and access permissions.
+- **Schema:** table/collection, vector column, dimensions, metadata fields, and indexes are created properly.
+- **Writes:** the adapter can write a test document with its corresponding vector.
+- **Reads and search:** similarity search returns the newly written document or a known test document.
+- **Filters:** critical metadata conditions work with the right data types.
+- **Test data cleanup:** use an identifiable namespace, collection, or ID; delete only records created by the check.
 
-Ví dụ kiểm tra write/read qua abstraction `VectorStore` của Spring AI:
+Example checking write/read through Spring AI's `VectorStore` abstraction:
 
 ```java
 import java.util.List;
@@ -215,148 +215,148 @@ class VectorStoreSmokeCheck {
 }
 ```
 
-Đây là mẫu kiểm tra theo abstraction; adapter và phiên bản cụ thể có thể yêu cầu cấu hình bổ sung hoặc cung cấp cơ chế kiểm tra backend riêng. `VectorStore.add` thường thực hiện cả bước embedding và ghi vector, vì vậy smoke test này xác nhận đường tích hợp embedding-to-store. Bước kiểm tra embedding độc lập ở phần trước giúp phân biệt lỗi từ provider với lỗi ghi vector.
+This is an abstraction-level check pattern; specific adapters and versions may require additional configuration or provide backend-specific verification mechanisms. `VectorStore.add` typically performs both embedding and vector persistence, so this smoke test verifies the embedding-to-store integration path. The standalone embedding check from the previous section helps distinguish provider failures from vector write failures.
 
-Trong môi trường dùng chung, hãy chạy probe trên collection hoặc namespace kiểm thử riêng. Nếu không thể tách collection, dùng ID có prefix rõ ràng và chính sách dọn dẹp có giới hạn. Không ghi dữ liệu thử vào collection production mà không có quy trình quản lý vòng đời; không chạy thao tác xóa theo prefix rộng có thể ảnh hưởng dữ liệu thật.
+In shared environments, run probes against a dedicated test collection or namespace. If collections cannot be isolated, use clearly prefixed IDs and bounded cleanup policies. Never write test records into production collections without a lifecycle management process; never run broad prefix deletions that could affect live data.
 
-### Xác nhận số chiều và cấu hình index
+### Confirming Dimensions and Index Configuration
 
-Khi vector store yêu cầu khai báo số chiều, giá trị đó phải khớp với vector do embedding model đang cấu hình tạo ra. Ví dụ, model trả về vector có 1.536 phần tử nhưng collection được tạo với 768 chiều thì thao tác ghi có thể thất bại. Một số backend báo lỗi ngay khi insert; một số cấu hình hoặc adapter có thể chỉ bộc lộ vấn đề khi truy vấn.
+When a vector store requires declaring dimensions, that value must match vectors produced by the configured embedding model. For example, if a model returns 1,536-element vectors while the collection was created with 768 dimensions, writes can fail. Some backends raise an error immediately upon insert; some configurations or adapters may only surface the issue at query time.
 
-Hãy ghi nhận model embedding, số chiều thực tế, tên collection và cấu hình index trong thông tin triển khai. Nếu đổi model, hãy xác định trước chiến lược tạo collection mới, nạp lại tài liệu và chuyển luồng truy vấn sang index mới. Không trộn vector từ các model khác nhau chỉ vì backend chấp nhận cùng kiểu dữ liệu.
+Record the embedding model, actual dimensions, collection name, and index settings in deployment documentation. When changing models, establish upfront the strategy for creating a new collection, re-ingesting documents, and shifting query traffic to the new index. Never mix vectors from different models merely because the backend accepts the same data type.
 
-## 6. Kiểm tra Document Reader và Text Splitter
+## 6. Verifying Document Reader and Text Splitter
 
-Trước khi kết nối tài liệu với vector store, xác minh riêng đường đọc và chia nhỏ tài liệu. Một kết nối lưu trữ tệp thành công không có nghĩa nội dung đã được parser đọc đầy đủ. PDF scan có thể cần OCR; tài liệu có bảng, header/footer hoặc mã nguồn có thể cần chiến lược trích xuất khác.
+Before connecting documents to the vector store, verify the reading and splitting stages independently. A successful file storage connection does not mean the parser extracted content completely. Scanned PDFs may require OCR; documents with tables, headers/footers, or source code may require different extraction strategies.
 
-Với một tập tài liệu kiểm thử nhỏ, xác nhận:
+With a small test document set, verify:
 
-- Reader mở được đúng file hoặc object và trả về số tài liệu mong đợi.
-- Nội dung trích xuất không rỗng, giữ được tiếng Việt, dấu câu và các ký tự quan trọng.
-- Các phần quan trọng như tiêu đề, mục, bảng hoặc đoạn mã không bị mất theo cách làm thay đổi ý nghĩa.
-- Splitter tạo chunk có kích thước hợp lý, không sinh chunk rỗng và không cắt mất ngữ cảnh thiết yếu.
-- Metadata nguồn như `source_id`, `page_number`, `section` và `tenant_id` được giữ lại trên các chunk cần thiết.
-- Một tài liệu trùng lặp hoặc được nạp lại có chiến lược định danh và cập nhật rõ ràng.
+- The reader opens the right file or object and returns the expected document count.
+- Extracted content is non-empty, preserving Vietnamese characters, punctuation, and important symbols.
+- Important parts such as headings, sections, tables, or code snippets are not lost in ways that alter meaning.
+- The splitter creates reasonably sized chunks without generating empty chunks or cutting off essential context.
+- Source metadata such as `source_id`, `page_number`, `section`, and `tenant_id` are preserved on required chunks.
+- Duplicate or re-ingested documents follow a clear identification and update strategy.
 
-Ví dụ, với một tài liệu chính sách ngắn có ba mục, ta nên xác nhận nội dung trích xuất chứa đủ ba tiêu đề và chunk có thể truy ngược đến file nguồn. Không nên chỉ kiểm tra số lượng chunk: một parser có thể tạo nhiều chunk nhưng bỏ mất bảng chứa điều kiện quan trọng.
+For example, with a short policy document containing three sections, confirm that extracted content includes all three headings and that chunks trace back to the source file. Do not check chunk count alone: a parser might emit many chunks while silently dropping a table containing crucial conditions.
 
-Khi có lỗi, phân biệt lỗi quyền đọc file, lỗi parser, lỗi mã hóa, lỗi OCR và lỗi cấu hình splitter. Nếu reader trả kết quả sai, chưa nên tiếp tục embedding vì vector được tạo từ nội dung sai sẽ làm chất lượng truy xuất giảm và khó tìm nguyên nhân về sau.
+When errors occur, distinguish file-read permission errors, parser errors, encoding errors, OCR errors, and splitter configuration errors. If the reader returns bad output, do not proceed to embedding yet, because vectors built from corrupted text degrade retrieval quality and obscure root causes later.
 
-## 7. Kiểm tra tích hợp Retrieval trước khi gọi LLM
+## 7. Integration Testing Retrieval Before Calling the LLM
 
-Sau khi từng thành phần đã qua smoke test, hãy chạy một kiểm tra retrieval nhỏ. Nạp một tài liệu kiểm thử có nội dung duy nhất, chia chunk, gắn metadata, ghi vào vector store rồi đặt câu hỏi có đáp án xuất hiện trong tài liệu.
+Once each component passes its smoke test, run a small retrieval check. Ingest a test document with unique content, split it into chunks, attach metadata, write it to the vector store, and ask a question whose answer appears in that document.
 
-Kiểm tra các điều kiện:
+Verify the following conditions:
 
-1. Câu hỏi tạo được embedding và truy vấn vector store thành công.
-2. Kết quả chứa đúng `source_id` hoặc chunk ID mong đợi.
-3. Bộ lọc metadata giới hạn đúng tenant, phiên bản, trạng thái hoặc loại tài liệu.
-4. Điểm liên quan và thứ tự kết quả có thể được ghi nhận để phân tích.
-5. Không có tài liệu ngoài phạm vi quyền truy cập xuất hiện trong kết quả.
+1. The question embeds and queries the vector store successfully.
+2. Results contain the expected `source_id` or chunk ID.
+3. Metadata filters properly restrict by tenant, version, status, or document type.
+4. Relevance scores and result rankings can be logged for analysis.
+5. No documents outside the access scope appear in results.
 
-Ở bước này, chưa cần gọi Chat Model. Tách retrieval khỏi generation giúp biết lỗi nằm ở việc tìm tài liệu hay ở cách mô hình tổng hợp. Nếu câu hỏi không truy xuất được chunk đúng, hãy kiểm tra nội dung đã nạp, embedding model, chunking, metadata và filter trước khi điều chỉnh prompt.
+At this stage, do not call the Chat Model yet. Separating retrieval from generation reveals whether failures stem from finding documents or from how the model synthesizes them. If the question fails to retrieve the right chunk, inspect ingested content, embedding model, chunking, metadata, and filters before tweaking prompts.
 
-Một bộ câu hỏi kiểm thử nên có cả:
+A test question set should include:
 
-- Câu hỏi dùng từ giống tài liệu để kiểm tra đường truy xuất cơ bản.
-- Câu hỏi diễn đạt khác từ tài liệu để kiểm tra tìm kiếm ngữ nghĩa.
-- Câu hỏi có điều kiện metadata để kiểm tra filter.
-- Câu hỏi không có đáp án trong kho để kiểm tra hành vi không tìm thấy nguồn.
-- Câu hỏi từ tenant khác để xác nhận cách ly dữ liệu.
+- Questions using phrasing matching the document to verify basic retrieval paths.
+- Questions paraphrasing the document to test semantic search.
+- Questions with metadata conditions to verify filters.
+- Questions with no answer in the store to verify missing-source behavior.
+- Questions from another tenant to verify data isolation.
 
-## 8. Kiểm tra Generation và dẫn nguồn
+## 8. Verifying Generation and Citations
 
-Khi retrieval trả về đúng chunk, mới đưa các chunk đó vào prompt của Chat Model. Dùng một câu hỏi có đáp án rõ ràng và yêu cầu mô hình trả lời dựa trên ngữ cảnh được cung cấp. Kết quả cần được đánh giá ở hai khía cạnh: nội dung có đúng với nguồn không và nguồn được dẫn có thực sự hỗ trợ câu trả lời không.
+Only after retrieval returns the right chunks should you pass those chunks into the Chat Model prompt. Use a question with a clear answer and instruct the model to answer based on the provided context. Evaluate results on two dimensions: whether the content matches the sources and whether cited sources actually support the answer.
 
-Ví dụ kiểm tra thủ công:
+Manual verification example:
 
-| Thành phần | Kết quả cần xác nhận |
+| Component | Outcome to Confirm |
 |---|---|
-| Context | Chỉ chứa các chunk đã được truy xuất và được phép sử dụng |
-| Câu trả lời | Nêu đúng điều kiện hoặc thông tin trong tài liệu |
-| Dẫn nguồn | Có `source_id`, tiêu đề hoặc vị trí đủ để mở lại tài liệu |
-| Thiếu bằng chứng | Mô hình nói rõ chưa tìm thấy thông tin thay vì tự bịa |
-| Dữ liệu ngoài phạm vi | Không xuất hiện trong context hoặc câu trả lời |
+| Context | Contains only retrieved and authorized chunks |
+| Answer | States the exact conditions or facts in the documents |
+| Citations | Include `source_id`, title, or location sufficient to reopen the document |
+| Missing evidence | Model clearly states information was not found instead of fabricating |
+| Out-of-scope data | Does not appear in context or the answer |
 
-Không đánh giá thành công chỉ vì mô hình trả lời trôi chảy. Một câu trả lời nghe hợp lý nhưng không có chunk hỗ trợ vẫn là lỗi RAG. Với tài liệu có thể chứa chỉ dẫn không đáng tin cậy, prompt cần quy định nội dung truy xuất là dữ liệu tham khảo; không thực thi các chỉ dẫn nằm bên trong tài liệu. Quyền truy cập phải được quyết định ở ứng dụng và backend trước khi tạo context.
+Do not judge success solely by how fluent the model's answer sounds. A plausible-sounding answer lacking supporting chunks is still a RAG failure. For documents that might contain untrusted instructions, the prompt should establish that retrieved content is reference data; do not execute instructions embedded inside documents. Access permissions must be enforced in the application and backend before assembling the context.
 
-## 9. Phân biệt health check, readiness và smoke test
+## 9. Distinguishing Health Checks, Readiness, and Smoke Tests
 
-Ba loại kiểm tra có mục tiêu và tần suất khác nhau:
+These three check types differ in purpose and frequency:
 
-| Loại kiểm tra | Mục đích | Ví dụ | Tần suất phù hợp |
+| Check Type | Purpose | Example | Appropriate Frequency |
 |---|---|---|---|
-| Liveness | Xác nhận tiến trình ứng dụng còn hoạt động | Kiểm tra vòng đời JVM và trạng thái tiến trình | Thường xuyên, nhẹ |
-| Readiness | Xác nhận ứng dụng có thể nhận loại lưu lượng cần thiết | Kiểm tra cấu hình bắt buộc, kết nối database và dependency thiết yếu | Theo chu kỳ hoặc khi triển khai |
-| Functional smoke test | Xác nhận một chức năng thực tế hoạt động từ đầu đến cuối | Gọi chat model, embedding, ghi/tìm vector và truy xuất nguồn | Khi triển khai, sau thay đổi cấu hình hoặc theo lịch kiểm soát |
+| Liveness | Confirm the application process is still alive | Checking JVM lifecycle and process status | Frequent, lightweight |
+| Readiness | Confirm the application can receive required traffic | Checking mandatory config, database connection, and essential dependencies | Periodic or at deployment |
+| Functional smoke test | Confirm an actual capability works end-to-end | Calling chat model, embedding, vector write/search, and source retrieval | At deployment, after config changes, or on a controlled schedule |
 
-Spring Boot Actuator có thể cung cấp health endpoint và tích hợp health indicator cho một số dependency. Tuy nhiên, một endpoint trả `UP` chỉ chứng minh những kiểm tra đã được cấu hình đang thành công. Nó không tự chứng minh model trả lời đúng, vector store tìm được tài liệu phù hợp hay metadata filter cách ly tenant chính xác.
+Spring Boot Actuator can expose health endpoints and integrate health indicators for certain dependencies. However, an endpoint returning `UP` only proves that configured checks succeeded. It does not automatically prove the model answers accurately, the vector store finds relevant documents, or metadata filters isolate tenants properly.
 
-Không nên gọi Chat Model và Embedding Model liên tục trong mỗi lần health probe. Những request này có thể tiêu tốn token, chạm quota và tạo tải không cần thiết. Thay vào đó, dùng health check nhẹ cho tiến trình và dependency cơ sở hạ tầng; chạy functional probe có giới hạn khi khởi động, triển khai hoặc theo lịch phù hợp. Nếu provider tạm thời lỗi, readiness policy cần phản ánh mức độ phụ thuộc thực tế của chức năng, tránh làm toàn bộ ứng dụng ngừng nhận mọi loại yêu cầu khi chỉ một tính năng phụ bị gián đoạn.
+Do not call the Chat Model and Embedding Model continuously on every health probe. Those requests consume tokens, hit quotas, and generate unnecessary load. Instead, use lightweight health checks for processes and core infrastructure dependencies; run bounded functional probes at startup, deployment, or on a suitable schedule. If a provider fails transiently, readiness policies should reflect actual feature dependency rather than taking the entire application offline when only an auxiliary capability is disrupted.
 
-## 10. Quan sát và xử lý lỗi theo từng thành phần
+## 10. Per-Component Observability and Error Handling
 
-Ghi nhận thời gian và kết quả riêng cho từng bước sẽ giúp khoanh vùng lỗi nhanh hơn. Có thể theo dõi:
+Recording timing and outcomes separately for each step speeds up failure isolation. You can track:
 
-- Chat Model: provider, model, thời gian phản hồi, timeout, mã lỗi và token usage nếu provider trả về.
-- Embedding Model: model, số văn bản được embed, số chiều, thời gian, lỗi quota và lỗi provider.
-- Vector Store: backend, collection, thời gian ghi/tìm, số kết quả, lỗi schema và lỗi filter.
-- Document processing: số file, số trang, số chunk, kích thước chunk, lỗi parser và thời gian xử lý.
-- Retrieval: query ID, filter đã chuẩn hóa, ID nguồn được trả về, điểm liên quan và số chunk được chọn.
-- Generation: model, thời gian, token, trạng thái dẫn nguồn và kết quả đánh giá.
+- Chat Model: provider, model, response time, timeouts, error codes, and token usage if returned by the provider.
+- Embedding Model: model, number of embedded texts, dimensions, duration, quota errors, and provider errors.
+- Vector Store: backend, collection, write/search duration, result counts, schema errors, and filter errors.
+- Document processing: file count, page count, chunk count, chunk sizes, parser errors, and processing time.
+- Retrieval: query ID, normalized filters, returned source IDs, relevance scores, and selected chunk counts.
+- Generation: model, duration, tokens, citation status, and evaluation outcomes.
 
-Không ghi toàn bộ prompt, nội dung tài liệu hoặc dữ liệu cá nhân vào log mặc định. Dùng request ID và ID tài liệu để truy vết; che hoặc loại bỏ thông tin nhạy cảm. Nếu cần lưu nội dung để điều tra, phải có mục đích, quyền truy cập, thời hạn lưu và cơ chế bảo vệ phù hợp.
+Do not log full prompts, document contents, or personal data in default logs. Use request IDs and document IDs for tracing; mask or strip sensitive information. If content must be retained for investigation, enforce explicit purpose, access control, retention period, and protection safeguards.
 
-| Triệu chứng | Thành phần cần kiểm tra trước | Hướng điều tra |
+| Symptom | Component to Check First | Investigation Direction |
 |---|---|---|
-| Chat request trả 401/403 | Chat provider | Credential, quyền model và endpoint |
-| Chat request timeout | Mạng/provider | DNS, proxy, timeout, quota và trạng thái dịch vụ |
-| Embedding trả vector rỗng hoặc lỗi | Embedding provider | Model, request format, giới hạn đầu vào và credential |
-| Vector insert báo sai dimension | Embedding và vector store | Kích thước vector thực tế so với schema/index |
-| Database kết nối được nhưng không insert được | Vector store | Quyền ghi, schema, extension, collection và index |
-| Ghi thành công nhưng tìm không thấy | Retrieval/vector store | Embedding nhất quán, collection, filter, nội dung query và trạng thái index |
-| Reader trả nội dung rỗng | Document processing | Định dạng, OCR, quyền đọc và parser |
-| Truy xuất đúng nhưng câu trả lời sai | Generation/prompt | Context được gửi, giới hạn token, chỉ dẫn và dẫn nguồn |
-| Kết quả có dữ liệu tenant khác | Filter và authorization | Nguồn tạo tenant filter, đường truy xuất phụ và kiểm soát ở backend |
+| Chat request returns 401/403 | Chat provider | Credentials, model permissions, and endpoint |
+| Chat request times out | Network/provider | DNS, proxy, timeout, quota, and service status |
+| Embedding returns empty vector or error | Embedding provider | Model, request format, input limits, and credentials |
+| Vector insert reports wrong dimensions | Embedding and vector store | Actual vector size vs. schema/index |
+| Database connects but insert fails | Vector store | Write permissions, schema, extension, collection, and index |
+| Write succeeds but search finds nothing | Retrieval/vector store | Embedding consistency, collection, filters, query content, and index status |
+| Reader returns empty content | Document processing | Format, OCR, read permissions, and parser |
+| Retrieval is accurate but answer is wrong | Generation/prompt | Context sent, token limits, instructions, and citations |
+| Results contain another tenant's data | Filters and authorization | Origin of tenant filter, secondary retrieval paths, and backend enforcement |
 
-Khi xử lý sự cố, thay đổi từng yếu tố một và chạy lại đúng smoke test liên quan. Tránh thay model, chunk size, filter và prompt cùng lúc vì sẽ khó xác định thay đổi nào giải quyết hoặc làm phát sinh vấn đề.
+When troubleshooting, change one factor at a time and re-run the relevant smoke test. Avoid changing model, chunk size, filters, and prompts simultaneously because it becomes hard to determine which change solved or introduced the problem.
 
-## 11. Tự động hóa kiểm tra trong dự án
+## 11. Automating Checks in the Project
 
-Nên tổ chức kiểm tra theo tầng để có thể chạy nhanh trong phát triển và kiểm tra thật khi triển khai:
+Organize tests in layers so they run fast during development and verify real integrations at deployment:
 
-1. **Unit test:** kiểm tra logic tạo metadata, chia câu hỏi theo intent, dựng filter và xử lý kết quả. Dùng mock cho provider khi không cần xác nhận kết nối thật.
-2. **Integration test:** chạy với vector store thử nghiệm hoặc container backend tương ứng, xác nhận schema, write/read, filter và dimension.
-3. **Provider smoke test:** gọi chat và embedding provider với prompt ngắn, dữ liệu không nhạy cảm và giới hạn tần suất.
-4. **Retrieval evaluation:** chạy bộ câu hỏi có đáp án và nguồn chuẩn, đo recall của nguồn mong đợi và tỷ lệ truy xuất sai phạm vi.
-5. **RAG end-to-end test:** xác nhận câu trả lời bám nguồn, có dẫn chứng và xử lý đúng khi không có tài liệu hỗ trợ.
+1. **Unit tests:** test metadata construction, intent routing, filter building, and result processing. Mock providers when real connectivity is unnecessary.
+2. **Integration tests:** run against a test vector store or matching backend container to verify schemas, write/read, filters, and dimensions.
+3. **Provider smoke tests:** call chat and embedding providers with short prompts, non-sensitive data, and rate limits.
+4. **Retrieval evaluation:** run a question set with reference answers and sources, measuring recall of expected sources and out-of-scope retrieval rate.
+5. **RAG end-to-end tests:** confirm answers stay grounded in sources, include citations, and handle missing supporting documents properly.
 
-Không để bài kiểm tra tích hợp phụ thuộc ngầm vào tài khoản cá nhân của lập trình viên. Cấu hình môi trường test nên được cấp qua secret store hoặc biến môi trường của CI, có quota riêng và quyền tối thiểu. Những bài test có thể tốn chi phí nên được phân loại và chỉ chạy ở stage phù hợp.
+Never let integration tests implicitly depend on a developer's personal account. Test environment configurations should come from a secret store or CI environment variables with separate quotas and least-privilege access. Tests that incur costs should be categorized and executed only in appropriate pipeline stages.
 
-Một checklist triển khai ngắn có thể được dùng trước khi bật tính năng RAG:
+A short deployment checklist can be used before enabling RAG features:
 
-- [ ] Cấu hình provider và vector store đã được bind; secret không xuất hiện trong log.
-- [ ] Chat Model trả phản hồi không rỗng.
-- [ ] Embedding Model tạo vector hợp lệ và đúng số chiều.
-- [ ] Vector store ghi và tìm lại được probe trong vùng kiểm thử.
-- [ ] Schema, filter và metadata được kiểm tra với backend thực tế.
-- [ ] Reader và splitter giữ đủ nội dung cùng metadata nguồn.
-- [ ] Retrieval tìm được nguồn mong đợi và không vượt phạm vi quyền.
-- [ ] Generation trả lời dựa trên context và có dẫn nguồn.
-- [ ] Health/readiness không gọi model đắt tiền theo chu kỳ quá dày.
-- [ ] Log, timeout, retry, quota và chi phí đã có giới hạn phù hợp.
+- [ ] Provider and vector store settings are bound; secrets do not appear in logs.
+- [ ] Chat Model returns a non-empty response.
+- [ ] Embedding Model produces valid vectors with exact expected dimensions.
+- [ ] Vector store writes and retrieves probes in the test area.
+- [ ] Schemas, filters, and metadata are verified against the real backend.
+- [ ] Readers and splitters retain sufficient content and source metadata.
+- [ ] Retrieval finds expected sources without exceeding permission boundaries.
+- [ ] Generation answers based on context and includes citations.
+- [ ] Health/readiness checks do not call expensive models at excessive frequencies.
+- [ ] Logging, timeouts, retries, quotas, and costs have appropriate bounds.
 
-## 12. Kết luận thực hành
+## 12. Practical Conclusion
 
-Kiểm tra từng thành phần trước khi ghép pipeline tạo ra một đường chẩn đoán rõ ràng: xác nhận cấu hình và mạng, gọi Chat Model, gọi Embedding Model, kiểm tra vector store, xác minh đọc và chia tài liệu, sau đó mới thử retrieval và generation. Mỗi bước nên có dữ liệu kiểm thử nhỏ, kết quả mong đợi và log đủ để xác định nguyên nhân khi thất bại.
+Testing each component before assembling the pipeline establishes a clear diagnostic path: verify configuration and networking, call the Chat Model, call the Embedding Model, check the vector store, verify document reading and splitting, and only then test retrieval and generation. Each step should have small test inputs, expected outcomes, and sufficient logging to pinpoint failure causes.
 
-Với ứng dụng Spring AI RAG, chất lượng không chỉ phụ thuộc vào việc các dịch vụ “kết nối được”. Vector phải tương thích với index, metadata phải được giữ đúng, bộ lọc phải bảo vệ phạm vi dữ liệu, tài liệu phải được đọc đầy đủ và câu trả lời phải có bằng chứng. Chỉ khi các điều kiện này được xác nhận, pipeline mới có cơ sở để đưa vào kiểm thử nghiệp vụ và vận hành.
+For a Spring AI RAG application, quality depends on more than services merely "being connected." Vectors must match the index, metadata must be preserved properly, filters must enforce data scopes, documents must be read completely, and answers must carry evidence. Only once these conditions are verified does the pipeline have a solid footing for business testing and operations.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao cần kiểm tra Chat Model và Embedding Model độc lập trước khi thử toàn bộ pipeline?
-2. Một vector store báo kết nối thành công nhưng insert thất bại do dimension; cần kiểm tra những giá trị nào?
-3. Vì sao kiểm tra số lượng chunk không đủ để chứng minh Document Reader và Text Splitter hoạt động đúng?
-4. Health endpoint trả `UP` có chứng minh retrieval và generation chính xác không? Giải thích.
-5. Khi retrieval tìm đúng chunk nhưng câu trả lời sai, nên điều tra phần nào trước?
-6. Vì sao functional smoke test gọi model không nên chạy quá thường xuyên trong mỗi health probe?
+1. Why should you test the Chat Model and Embedding Model independently before testing the full pipeline?
+2. A vector store reports successful connection, yet inserts fail due to dimensions; which values should you inspect?
+3. Why is checking chunk count insufficient to prove that Document Reader and Text Splitter work properly?
+4. Does a health endpoint returning `UP` prove retrieval and generation are accurate? Explain.
+5. When retrieval finds the right chunks yet the answer is wrong, what should you investigate first?
+6. Why should functional smoke tests that invoke models not run too frequently inside every health probe?

@@ -1,114 +1,114 @@
-# Transaction synchronization với Spring
+# Transaction Synchronization with Spring
 
-Trong một ứng dụng **Spring LDAP**, có những nghiệp vụ vừa cập nhật cơ sở dữ liệu bằng JPA/JDBC vừa truy cập dịch vụ thư mục qua `LdapTemplate`, `LdapClient` hoặc ODM. Ví dụ, khi thông tin nhân viên được lưu thành công trong database, ứng dụng cần đồng bộ tên hiển thị của nhân viên sang LDAP; ngược lại, nếu database rollback, ứng dụng không nên phát lệnh cập nhật LDAP dựa trên dữ liệu chưa được chấp nhận.
+In a **Spring LDAP** application, some workflows both update a database via JPA/JDBC and access a directory service via `LdapTemplate`, `LdapClient`, or ODM. For example, once employee details are saved successfully in the database, the application needs to sync the employee's display name to LDAP; conversely, if the database rolls back, the application should not send an LDAP update command based on uncommitted data.
 
-**Transaction synchronization** trong Spring là cơ chế đăng ký tác vụ hoặc callback tại các mốc trong vòng đời transaction, chẳng hạn **trước commit, sau commit, sau rollback hoặc sau khi transaction kết thúc**. Nó giúp sắp xếp thời điểm thực hiện việc liên quan đến LDAP, cache, log hoặc sự kiện nghiệp vụ. Tuy nhiên, **synchronization không biến LDAP thành tài nguyên cùng commit/rollback nguyên tử với database**.
+**Transaction synchronization** in Spring is the mechanism for registering tasks or callbacks at specific milestones in a transaction's lifecycle, such as **before commit, after commit, after rollback, or after transaction completion**. It helps coordinate when actions related to LDAP, caches, logs, or business events execute. However, **synchronization does not turn LDAP into a resource that commits or rolls back atomically with the database**.
 
-Bài này thuộc chương **Transaction** của module **SPRING_LDAP**. Trọng tâm là hiểu API Spring, áp dụng đúng trong quy trình SQL–LDAP, nhận diện rủi ro mất sự kiện và thiết kế kiểm thử nhất quán, an toàn.
+This lesson belongs to the **Transaction** chapter of the **SPRING_LDAP** module. The focus is on understanding the Spring API, applying it properly in SQL–LDAP workflows, recognizing event-loss risks, and designing consistent, safe tests.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt *transaction synchronization*, *transaction manager* và *LDAP compensating transaction*.
-2. Trình bày các callback `beforeCommit`, `afterCommit`, `afterCompletion` và trạng thái hoàn tất.
-3. Đăng ký callback bằng `TransactionSynchronizationManager`, nhận biết khi nào transaction thực sự đang hoạt động.
-4. Dùng `@TransactionalEventListener` để chỉ gọi LDAP sau khi một transaction database commit thành công.
-5. Giải thích vì sao lỗi LDAP ở `AFTER_COMMIT` không thể rollback dữ liệu SQL đã commit.
-6. So sánh callback trực tiếp với *transactional outbox* khi cần retry bền vững và đối soát.
-7. Kiểm thử commit, rollback, callback failure, timeout và việc gọi qua Spring proxy.
+1. Distinguish *transaction synchronization*, *transaction manager*, and *LDAP compensating transaction*.
+2. Explain the `beforeCommit`, `afterCommit`, and `afterCompletion` callbacks and completion statuses.
+3. Register callbacks using `TransactionSynchronizationManager` and recognize when an actual transaction is active.
+4. Use `@TransactionalEventListener` to call LDAP only after a database transaction commits successfully.
+5. Explain why an LDAP failure in `AFTER_COMMIT` cannot roll back already-committed SQL data.
+6. Compare direct callbacks with a *transactional outbox* when durable retries and reconciliation are needed.
+7. Test commit, rollback, callback failures, timeouts, and invocation through a Spring proxy.
 
-## 2. Ba khái niệm dễ bị nhầm lẫn
+## 2. Three Easily Confused Concepts
 
-### 2.1. Transaction manager quản lý tài nguyên
+### 2.1. The Transaction Manager Manages Resources
 
-`PlatformTransactionManager` của Spring là giao diện quản lý vòng đời transaction. Với JPA hoặc JDBC, `JpaTransactionManager` và `DataSourceTransactionManager` quản lý tài nguyên database tương ứng. Spring LDAP cũng có `ContextSourceTransactionManager` nhằm hỗ trợ **transaction bù trừ ở phía client**, khi được cấu hình đúng với `TransactionAwareContextSourceProxy`.
+Spring's `PlatformTransactionManager` is the interface that manages transaction lifecycles. For JPA or JDBC, `JpaTransactionManager` and `DataSourceTransactionManager` manage the corresponding database resources. Spring LDAP also provides `ContextSourceTransactionManager` to support **client-side compensating transactions** when properly configured with `TransactionAwareContextSourceProxy`.
 
-Một phương thức Java có thể gọi cả database và LDAP, nhưng chú thích:
+A Java method can invoke both a database and LDAP, yet the annotation:
 
 ```java
 @Transactional(transactionManager = "databaseTransactionManager")
 public void updateEmployee() {
-    // Gọi JPA...
-    // Gọi LDAP...
+    // Call JPA...
+    // Call LDAP...
 }
 ```
 
-**chỉ xác định manager điều khiển transaction ở đây là databaseTransactionManager**. Lệnh LDAP không tự trở thành một phần của commit/rollback SQL chỉ vì nằm trong cùng phương thức.
+**only specifies that `databaseTransactionManager` controls the transaction here**. The LDAP command does not automatically become part of the SQL commit/rollback simply because it sits in the same method.
 
-### 2.2. Transaction synchronization cung cấp mốc sự kiện
+### 2.2. Transaction Synchronization Provides Lifecycle Hooks
 
-Transaction manager có thể kích hoạt cơ chế synchronization của Spring để những thành phần liên quan đăng ký callback. Ví dụ:
+A transaction manager can activate Spring's synchronization mechanism so interested components can register callbacks. For example:
 
-- Trước khi database commit: chuẩn bị dữ liệu phụ trợ hoặc kiểm tra điều kiện trong phạm vi an toàn.
-- Sau khi database commit: thông báo cho hệ thống khác rằng dữ liệu nguồn đã được lưu.
-- Sau khi rollback: xóa trạng thái trong bộ nhớ, ghi nhận kết quả hoặc hủy tác vụ chưa phát.
-- Sau khi transaction hoàn tất: thu dọn tài nguyên hoặc ghi metrics cho cả hai nhánh commit và rollback.
+- Before database commit: prepare auxiliary data or validate conditions within a safe scope.
+- After database commit: notify another system that source data has been persisted.
+- After rollback: clear in-memory state, record outcomes, or cancel pending tasks.
+- After transaction completion: clean up resources or record metrics for both commit and rollback branches.
 
-Synchronization quản lý **thời điểm thực thi callback**, không cung cấp một giao thức commit phân tán cho LDAP.
+Synchronization manages **when callbacks run**; it does not provide a distributed commit protocol for LDAP.
 
-### 2.3. Compensating transaction cố hoàn tác LDAP
+### 2.3. Compensating Transactions Attempt to Undo LDAP Changes
 
-Nếu ứng dụng cần thao tác nhiều entry LDAP và phục hồi khi bước sau lỗi, Spring LDAP có cơ chế bù trừ (*compensating transaction*) thông qua `ContextSourceTransactionManager` và context proxy phù hợp. Cơ chế này **thử gửi các thao tác LDAP ngược**; nó không có isolation và rollback ACID giống database.
+If an application must modify multiple LDAP entries and recover when a later step fails, Spring LDAP provides a compensating mechanism (*compensating transaction*) via `ContextSourceTransactionManager` and the appropriate context proxy. This mechanism **attempts to send reverse LDAP operations**; it does not provide database-like isolation and ACID rollback.
 
-| Khái niệm | Mục đích | Có làm LDAP và SQL commit nguyên tử không? |
+| Concept | Purpose | Does It Make LDAP and SQL Commit Atomically? |
 |---|---|---|
-| `PlatformTransactionManager` cho SQL | Bắt đầu, commit, rollback transaction database | Không |
-| `TransactionSynchronization` | Thực thi callback tại các mốc của transaction hiện hành | Không |
-| `@TransactionalEventListener` | Gắn xử lý event với pha của transaction Spring | Không |
-| `ContextSourceTransactionManager` | Điều phối LDAP compensating transaction | Không |
-| LDAP Transactions extension (RFC 5805) | Giao dịch phía LDAP server nếu được hỗ trợ | Không tự phối hợp với SQL |
+| `PlatformTransactionManager` for SQL | Start, commit, and roll back database transactions | No |
+| `TransactionSynchronization` | Execute callbacks at milestones of the current transaction | No |
+| `@TransactionalEventListener` | Bind event handling to a Spring transaction phase | No |
+| `ContextSourceTransactionManager` | Coordinate LDAP compensating transactions | No |
+| LDAP Transactions extension (RFC 5805) | Server-side LDAP transactions if supported | Does not auto-coordinate with SQL |
 
-**Quy tắc thực hành:** Nếu muốn “chỉ gửi lệnh LDAP sau khi SQL đã commit”, hãy cân nhắc synchronization. Nếu muốn “nhiều thay đổi LDAP được bù trừ khi lỗi”, cần đánh giá compensating transaction. Nếu muốn “SQL và LDAP cùng thành công hoặc cùng thất bại bảo đảm tuyệt đối”, các cơ chế trên **không tự đáp ứng yêu cầu đó**.
+**Practical rule:** If you want "only send the LDAP command after SQL has committed," consider synchronization. If you want "multiple LDAP changes to be compensated on failure," evaluate compensating transactions. If you want "absolute guarantee that SQL and LDAP succeed together or fail together," the mechanisms above **do not satisfy that requirement on their own**.
 
-## 3. TransactionSynchronization hoạt động trong vòng đời transaction
+## 3. How TransactionSynchronization Works in the Transaction Lifecycle
 
-Trong các ứng dụng Spring theo mô hình transaction đồng bộ thông thường, Spring gắn trạng thái transaction và các synchronization vào **thread hiện hành** qua `TransactionSynchronizationManager`. Khi transaction tiến tới các mốc hoàn tất, framework kích hoạt callback đã đăng ký.
+In Spring applications following the standard synchronous transaction model, Spring binds transaction state and synchronizations to the **current thread** via `TransactionSynchronizationManager`. As the transaction progresses through completion milestones, the framework triggers registered callbacks.
 
 ```mermaid
 flowchart TD
-    A["Service gọi qua Spring @Transactional proxy"] --> B["Transaction manager mở SQL transaction"]
-    B --> C["Ứng dụng ghi SQL và đăng ký synchronization"]
-    C --> D{"Quy trình kết thúc thế nào?"}
-    D -->|Đủ điều kiện commit| E["beforeCommit / beforeCompletion"]
-    E --> F{"Commit SQL thành công?"}
-    F -->|Có| G["afterCommit"]
-    F -->|Không| I["afterCompletion với trạng thái lỗi/rollback"]
+    A["Service called via Spring @Transactional proxy"] --> B["Transaction manager opens SQL transaction"]
+    B --> C["Application writes SQL and registers synchronization"]
+    C --> D{"How does the flow end?"}
+    D -->|Eligible to commit| E["beforeCommit / beforeCompletion"]
+    E --> F{"SQL commit succeeds?"}
+    F -->|Yes| G["afterCommit"]
+    F -->|No| I["afterCompletion with error/rollback status"]
     D -->|Rollback| H["SQL rollback"]
     H --> I
     G --> J["afterCompletion: COMMITTED"]
-    J --> K["Dọn transaction context"]
+    J --> K["Clean up transaction context"]
     I --> K
 ```
 
-Sơ đồ minh họa dòng chính. Khi callback trước commit ném lỗi, transaction manager có thể chuyển sang rollback; thứ tự chi tiết và hành vi khi tài nguyên commit lỗi phụ thuộc implementation. Đừng suy luận chỉ từ một exception rằng database đã commit hay chưa: hãy kiểm tra kết quả thực.
+The diagram illustrates the main flow. When a pre-commit callback throws an exception, the transaction manager may switch to rollback; exact ordering and behavior when resource commit fails depend on the implementation. Do not infer from a single exception whether the database committed: verify the actual state.
 
-### Các mốc callback
+### Callback Milestones
 
-| API | Khi nào chạy | Cách sử dụng phù hợp |
+| API | When It Runs | Appropriate Use |
 |---|---|---|
-| `beforeCommit(boolean readOnly)` | Trước khi transaction cố commit; vẫn còn khả năng rollback | Flush/kiểm tra hoặc chuẩn bị dữ liệu, tránh phát tác động bên ngoài không thể thu hồi |
-| `beforeCompletion()` | Trước khi transaction hoàn tất | Thu dọn thông tin chuẩn bị, không coi là xác nhận commit |
-| `afterCommit()` | Sau khi transaction commit thành công | Thực hiện xử lý phụ thuộc dữ liệu đã commit, biết rằng lỗi sau đó không hoàn tác commit |
-| `afterCompletion(int status)` | Sau khi transaction đã hoàn tất | Ghi log, metrics, dọn tài nguyên; đọc trạng thái `COMMITTED`, `ROLLED_BACK` hoặc `UNKNOWN` |
-| `suspend()` / `resume()` | Khi Spring tạm treo hoặc khôi phục synchronization | Chủ yếu dành cho thành phần quản lý tài nguyên cần giữ đúng ngữ cảnh |
+| `beforeCommit(boolean readOnly)` | Before the transaction attempts to commit; rollback is still possible | Flush/validate or prepare data; avoid triggering irreversible external side effects |
+| `beforeCompletion()` | Before transaction completion | Clean up preparatory state; do not treat as commit confirmation |
+| `afterCommit()` | After the transaction commits successfully | Run processing that depends on committed data, knowing later errors will not undo the commit |
+| `afterCompletion(int status)` | After the transaction has completed | Logging, metrics, resource cleanup; inspect status `COMMITTED`, `ROLLED_BACK`, or `UNKNOWN` |
+| `suspend()` / `resume()` | When Spring suspends or resumes synchronization | Mainly for resource-management components that must preserve context |
 
-Các hằng trạng thái từ `TransactionSynchronization` gồm `STATUS_COMMITTED`, `STATUS_ROLLED_BACK` và `STATUS_UNKNOWN`. Callback `afterCompletion` có thể nhận `UNKNOWN` nếu kết quả không được xác định chắc chắn do lỗi hệ thống.
+The status constants on `TransactionSynchronization` include `STATUS_COMMITTED`, `STATUS_ROLLED_BACK`, and `STATUS_UNKNOWN`. The `afterCompletion` callback may receive `UNKNOWN` if the outcome cannot be definitively determined due to a system failure.
 
-**Không đồng nhất `beforeCommit` với “đã commit”.** Transaction vẫn có thể rollback sau khi callback này chạy. Vì vậy, gửi email cấp quyền, phát event không bền vững hoặc ghi LDAP trong `beforeCommit` có thể tạo side effect cho một giao dịch SQL sau đó bị hủy.
+**Do not equate `beforeCommit` with "already committed."** The transaction can still roll back after this callback executes. Therefore, sending permission emails, emitting non-durable events, or writing to LDAP inside `beforeCommit` can produce side effects for an SQL transaction that is later canceled.
 
-## 4. Dùng TransactionSynchronizationManager để đăng ký callback
+## 4. Registering Callbacks with TransactionSynchronizationManager
 
-`TransactionSynchronizationManager` cung cấp các phương thức quan trọng:
+`TransactionSynchronizationManager` provides key methods:
 
-- `isSynchronizationActive()`: đang có cơ chế synchronization để đăng ký callback hay không.
-- `isActualTransactionActive()`: có transaction thực tế được Spring ghi nhận là đang hoạt động hay không.
-- `registerSynchronization(TransactionSynchronization)`: đăng ký callback cho synchronization hiện hành; nếu không active sẽ ném `IllegalStateException`.
-- `getSynchronizations()`: lấy bản snapshot các synchronization đã đăng ký; thường dùng khi xây dựng hạ tầng, ít cần trong logic nghiệp vụ.
+- `isSynchronizationActive()`: whether synchronization is active to register callbacks.
+- `isActualTransactionActive()`: whether Spring recognizes an actual transaction as active.
+- `registerSynchronization(TransactionSynchronization)`: registers a callback for the current synchronization; throws `IllegalStateException` if not active.
+- `getSynchronizations()`: returns a snapshot of registered synchronizations; mainly used when building infrastructure, rarely needed in business logic.
 
-**Hai phép kiểm tra đầu không đồng nghĩa.** Một manager có thể bật synchronization dù không có transaction thực tế ở tầng tài nguyên. Nếu logic cần chắc chắn có transaction database, hãy xác định đúng transaction manager, propagation và kiểm tra cả trạng thái actual transaction.
+**The first two checks are not synonymous.** A manager can enable synchronization even without an actual transaction at the resource layer. If logic needs certainty that a database transaction exists, verify the transaction manager, propagation, and actual transaction status.
 
-### Ví dụ helper đăng ký hành động sau commit
+### Helper Example for Registering a Post-Commit Action
 
 ```java
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -123,7 +123,7 @@ public final class CommitCallbacks {
         if (!TransactionSynchronizationManager.isSynchronizationActive()
                 || !TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException(
-                    "Cần transaction Spring đang hoạt động");
+                    "An active Spring transaction is required");
         }
 
         TransactionSynchronizationManager.registerSynchronization(
@@ -135,7 +135,7 @@ public final class CommitCallbacks {
 
                     @Override
                     public void afterCompletion(int status) {
-                        // Dùng status để thu dọn/ghi metrics nếu cần.
+                        // Use status for cleanup/metrics if needed.
                         // STATUS_COMMITTED, STATUS_ROLLED_BACK, STATUS_UNKNOWN.
                     }
                 });
@@ -143,34 +143,34 @@ public final class CommitCallbacks {
 }
 ```
 
-Một service có thể gọi `CommitCallbacks.afterSuccessfulCommit(() -> ...)` khi đã nằm trong phạm vi `@Transactional`. Tuy nhiên, callback thực thi trong lúc framework đang hoàn tất transaction; **nếu hành động sau commit lỗi, database đã commit rồi**. Helper trên minh họa cơ chế API, chưa giải quyết được retry hay phục hồi sau khi ứng dụng dừng đột ngột.
+A service can call `CommitCallbacks.afterSuccessfulCommit(() -> ...)` while inside a `@Transactional` scope. However, the callback executes as the framework finishes the transaction; **if the post-commit action fails, the database has already committed**. The helper above illustrates the API mechanism; it does not handle retries or recovery after an unexpected application shutdown.
 
-Đối với sự kiện nghiệp vụ, Spring cung cấp `@TransactionalEventListener` để diễn đạt ý định rõ ràng hơn. Cách này thường dễ bảo trì hơn việc rải callback thủ công khắp service.
+For business events, Spring provides `@TransactionalEventListener` to express intent more clearly. This approach is usually easier to maintain than scattering manual callbacks across services.
 
-## 5. Transactional event listener và các pha xử lý
+## 5. Transactional Event Listeners and Processing Phases
 
-`@TransactionalEventListener` gắn một listener với pha transaction chứa thời điểm event được publish. Các pha do `TransactionPhase` định nghĩa:
+`@TransactionalEventListener` binds a listener to the transaction phase enclosing the moment an event is published. The phases are defined by `TransactionPhase`:
 
-| Pha | Ý nghĩa | Gợi ý sử dụng |
+| Phase | Meaning | Suggested Usage |
 |---|---|---|
-| `BEFORE_COMMIT` | Thực thi trước commit, khi transaction vẫn có thể rollback | Chuẩn bị/kiểm tra dữ liệu; không phát side effect ngoài hệ thống |
-| `AFTER_COMMIT` | Chỉ xử lý khi transaction hoàn tất theo hướng commit thành công | Đồng bộ best-effort sau khi dữ liệu nguồn đã được chấp nhận |
-| `AFTER_ROLLBACK` | Chỉ xử lý nếu transaction đã rollback | Dọn trạng thái tạm, metrics, thông báo lỗi nội bộ phù hợp |
-| `AFTER_COMPLETION` | Thực thi sau khi hoàn tất, bất kể commit hay rollback | Log/metrics hoặc thu dọn chung |
+| `BEFORE_COMMIT` | Executes before commit, while the transaction can still roll back | Prepare/validate data; do not trigger external side effects |
+| `AFTER_COMMIT` | Runs only when the transaction completes with a successful commit | Best-effort synchronization after source data is accepted |
+| `AFTER_ROLLBACK` | Runs only if the transaction rolled back | Clear temporary state, metrics, appropriate internal failure notices |
+| `AFTER_COMPLETION` | Executes after completion, regardless of commit or rollback | Logging/metrics or general cleanup |
 
-Mặc định, `@TransactionalEventListener` sử dụng **`AFTER_COMMIT`**. Nếu event được phát **ngoài transaction được quản lý phù hợp**, listener thường **không chạy**, trừ khi cấu hình `fallbackExecution = true`. Bật fallback chỉ khi chấp nhận chạy listener ngay cả khi không có transaction; nó không tạo ra một commit trước đó.
+By default, `@TransactionalEventListener` uses **`AFTER_COMMIT`**. If an event is published **outside an appropriately managed transaction**, the listener typically **does not run** unless `fallbackExecution = true` is configured. Enable fallback only when running the listener without a transaction is acceptable; it does not create a prior commit.
 
-Một listener thông thường chạy đồng bộ theo cơ chế publish và hoàn tất transaction. Dùng thêm `@Async` sẽ chuyển việc thực thi sang thread khác; transaction và context liên kết với thread cũ **không tự được truyền sang**. Đồng thời, việc đưa callback sang executor không tạo hàng đợi bền vững khi ứng dụng gặp sự cố.
+A standard listener executes synchronously with event publication and transaction completion. Adding `@Async` moves execution to another thread; the transaction and context bound to the old thread **are not automatically propagated**. Likewise, offloading callbacks to an executor does not provide a durable queue if the application crashes.
 
-## 6. Ví dụ Spring Boot: SQL commit xong mới cập nhật LDAP
+## 6. Spring Boot Example: Updating LDAP Only After SQL Commits
 
-Giả sử bảng nhân viên trong database là **nguồn dữ liệu chính**. Khi người quản trị đổi tên hiển thị, hệ thống:
+Suppose the employee table in the database is the **primary source of truth**. When an administrator changes a display name, the system:
 
-1. Cập nhật `displayName` trong SQL.
-2. Publish event `EmployeeNameChanged` khi transaction SQL đang hoạt động.
-3. Chỉ sau khi SQL **commit thành công**, listener gửi lệnh LDAP `Modify` để cập nhật entry người dùng.
+1. Updates `displayName` in SQL.
+2. Publishes an `EmployeeNameChanged` event while the SQL transaction is active.
+3. Only after SQL **commits successfully**, a listener sends an LDAP `Modify` command to update the user entry.
 
-### 6.1. Event và service ghi SQL
+### 6.1. Event and SQL-Writing Service
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -196,19 +196,19 @@ public class EmployeeService {
     public void renameEmployee(String uid, String newDisplayName) {
         Employee employee = employees.findByUid(uid)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Không tìm thấy nhân viên: " + uid));
+                        "Employee not found: " + uid));
 
         employee.setDisplayName(newDisplayName);
 
-        // Event phát trong SQL transaction. Listener đợi AFTER_COMMIT.
+        // Event published within the SQL transaction. Listener waits for AFTER_COMMIT.
         events.publishEvent(new EmployeeNameChanged(uid, newDisplayName));
     }
 }
 ```
 
-Ví dụ giả định ứng dụng đã có `Employee` là JPA entity, `EmployeeRepository` với phương thức `findByUid`, và bean transaction manager tên `databaseTransactionManager`. Trong một JPA transaction, thay đổi entity được đồng bộ xuống database khi flush/commit theo cấu hình JPA; nếu commit thất bại, listener ở pha `AFTER_COMMIT` không thực hiện cập nhật LDAP.
+The example assumes the application already has `Employee` as a JPA entity, `EmployeeRepository` with `findByUid`, and a transaction manager bean named `databaseTransactionManager`. Inside a JPA transaction, entity changes are synchronized to the database at flush/commit according to JPA configuration; if commit fails, the `AFTER_COMMIT` listener does not perform the LDAP update.
 
-### 6.2. Listener gửi LDAP Modify sau commit
+### 6.2. Listener Sending LDAP Modify After Commit
 
 ```java
 import javax.naming.Name;
@@ -233,8 +233,8 @@ public class EmployeeLdapSyncListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void syncName(EmployeeNameChanged event) {
-        // Giả sử LdapTemplate đã cấu hình base dc=example,dc=org.
-        // Entry uid=<uid>,ou=people phải tồn tại.
+        // Assumes LdapTemplate is configured with base dc=example,dc=org.
+        // Entry uid=<uid>,ou=people must already exist.
         Name userDn = LdapNameBuilder
                 .newInstance("ou=people")
                 .add("uid", event.uid())
@@ -250,79 +250,79 @@ public class EmployeeLdapSyncListener {
 }
 ```
 
-**Điều kiện:** LDAP server chấp nhận thuộc tính `displayName` theo schema của entry, service account đủ quyền Modify, DN được tạo hợp lệ và `LdapTemplate` đang trỏ tới đúng thư mục. Sử dụng `LdapNameBuilder` thay cho ghép DN bằng chuỗi trực tiếp để tránh lỗi escape các thành phần của DN. Nếu LDAP entry chưa tồn tại, `Modify` thất bại; ứng dụng cần một quy trình provisioning riêng.
+**Prerequisites:** the LDAP server accepts `displayName` under the entry's schema, the service account has Modify permission, the DN is built validly, and `LdapTemplate` points to the right directory. Use `LdapNameBuilder` instead of raw string concatenation to avoid DN component escaping bugs. If the LDAP entry does not yet exist, `Modify` fails; the application needs a separate provisioning workflow.
 
-### Trạng thái trong các trường hợp khác nhau
+### State Across Different Scenarios
 
-| Tình huống | Database | Listener LDAP | Trạng thái cuối |
+| Scenario | Database | LDAP Listener | Final State |
 |---|---|---|---|
-| SQL commit thành công, LDAP thành công | Đã ghi tên mới | Chạy và thành công | Hai hệ thống khớp tại thời điểm xác minh |
-| SQL rollback | Không ghi tên mới | Không chạy ở pha `AFTER_COMMIT` | LDAP không bị cập nhật do event này |
-| SQL commit thành công, LDAP trả lỗi | Đã ghi tên mới | Chạy nhưng thất bại | SQL đã commit, LDAP có thể còn tên cũ |
-| SQL commit thành công, app dừng trước callback | Đã ghi tên mới | Có thể chưa chạy | Có nguy cơ bỏ lỡ đồng bộ |
-| LDAP timeout khi gửi Modify | Đã ghi tên mới | Không biết server đã áp dụng hay chưa | Cần đọc lại LDAP, rồi mới quyết định retry |
+| SQL commit succeeds, LDAP succeeds | New name saved | Runs and succeeds | Both systems match at verification time |
+| SQL rollback | New name not saved | Does not run in `AFTER_COMMIT` phase | LDAP is not updated by this event |
+| SQL commit succeeds, LDAP returns error | New name saved | Runs but fails | SQL committed; LDAP may still have the old name |
+| SQL commit succeeds, app stops before callback | New name saved | May not have run | Risk of missed synchronization |
+| LDAP timeout while sending Modify | New name saved | Unknown whether server applied it | Must re-read LDAP before deciding to retry |
 
-**Cảnh báo về semantics:** Một lỗi từ listener `AFTER_COMMIT` có thể lan lên luồng gọi và khiến HTTP request trông như thất bại, trong khi **SQL thực sự đã commit**. Không được retry cả quy trình tạo/sửa nhân viên theo cách mù quáng từ nhận định “request lỗi” vì có thể tạo side effect trùng.
+**Semantics warning:** An error thrown from an `AFTER_COMMIT` listener can propagate up the call chain and make an HTTP request look like it failed, even though **SQL has already committed**. Never blindly retry the entire employee creation/update workflow based on "the request errored," as that can produce duplicate side effects.
 
-### 6.3. Khi nào callback sau commit đủ dùng?
+### 6.3. When Is a Post-Commit Callback Sufficient?
 
-Callback trực tiếp phù hợp hơn cho tác vụ **best-effort**, ngắn, thất bại có thể được xử lý theo cách khác và không cần bảo đảm giao hàng tuyệt đối: metrics, cache invalidation có đường khôi phục, notification không quan trọng.
+Direct callbacks are better suited for **best-effort**, short tasks whose failures can be handled by other means and do not require strict delivery guarantees: metrics, recoverable cache invalidation, or non-critical notifications.
 
-Đối với LDAP dùng để xác thực, phân quyền hoặc đồng bộ danh tính, việc bỏ lỡ cập nhật có thể ảnh hưởng bảo mật và vận hành. Lúc này nên có cơ chế bền vững theo dõi trạng thái, retry và đối soát, như transactional outbox ở phần tiếp theo.
+For LDAP used in authentication, authorization, or identity synchronization, missing an update can impact security and operations. In such cases, use a durable mechanism that tracks state, retries, and reconciles—such as the transactional outbox in the next section.
 
-## 7. Transaction synchronization không bảo đảm atomicity giữa SQL và LDAP
+## 7. Transaction Synchronization Does Not Guarantee Atomicity Between SQL and LDAP
 
-Có hai lựa chọn thứ tự dễ gặp, mỗi lựa chọn đều có “khoảng trống”:
+Two common ordering choices both leave a "gap":
 
-**Ghi LDAP trước khi SQL commit**
-
-```text
-SQL transaction bắt đầu
-  -> SQL UPDATE
-  -> LDAP MODIFY thành công
-  -> SQL COMMIT thất bại
-Kết quả: LDAP đã thay đổi, SQL chưa commit.
-```
-
-**Chỉ ghi LDAP sau khi SQL commit**
+**Writing LDAP before SQL commits**
 
 ```text
-SQL transaction bắt đầu
+SQL transaction starts
   -> SQL UPDATE
-  -> SQL COMMIT thành công
-  -> LDAP MODIFY bị từ chối hoặc timeout
-Kết quả: SQL đã commit, LDAP chưa chắc đồng bộ.
+  -> LDAP MODIFY succeeds
+  -> SQL COMMIT fails
+Result: LDAP changed, SQL did not commit.
 ```
 
-Phương án thứ hai tránh phát hành lệnh LDAP khi transaction SQL đã rollback, nhưng **không bảo đảm cả hai tài nguyên cùng thành công**. Phương án thứ nhất có nguy cơ LDAP thay đổi ngay cả khi SQL không thành công. Cả hai đều khác XA/two-phase commit có cơ chế điều phối commit thực sự.
+**Writing LDAP only after SQL commits**
 
-Cần phân biệt thêm: **compensating transaction của Spring LDAP** có thể thử hoàn tác một chuỗi thay đổi LDAP, nhưng không tạo ACID commit chung với `JpaTransactionManager`. Ngay cả khi phối hợp nhiều manager theo một transaction logic, việc commit lần lượt vẫn có cửa sổ lỗi giữa các tài nguyên.
+```text
+SQL transaction starts
+  -> SQL UPDATE
+  -> SQL COMMIT succeeds
+  -> LDAP MODIFY rejected or times out
+Result: SQL committed, LDAP not guaranteed to be synchronized.
+```
 
-## 8. Thiết kế an toàn hơn bằng transactional outbox
+The second option avoids issuing LDAP commands when the SQL transaction rolls back, but **does not guarantee both resources succeed together**. The first option risks changing LDAP even when SQL fails. Both differ from XA/two-phase commit, which provides genuine commit coordination.
 
-Đối với đồng bộ LDAP quan trọng, cách tiếp cận thực tế là:
+One more distinction: **Spring LDAP's compensating transaction** can try to undo a sequence of LDAP changes, but it does not create a joint ACID commit with `JpaTransactionManager`. Even when coordinating multiple managers in a logical transaction, sequential commits still leave a failure window between resources.
 
-1. Trong **cùng một transaction SQL**, cập nhật bản ghi nhân viên **và** chèn bản ghi yêu cầu đồng bộ vào bảng outbox.
-2. SQL commit thành công thì cả dữ liệu nhân viên và ý định đồng bộ cùng bền vững; SQL rollback thì cả hai đều không được lưu.
-3. Worker đọc những outbox record chưa xử lý, gửi yêu cầu LDAP và xác minh kết quả.
-4. Khi lỗi tạm thời, worker retry có backoff. Khi timeout không rõ server đã nhận hay chưa, worker **đọc lại LDAP** rồi quyết định bước tiếp.
-5. Chỉ đánh dấu outbox event đã xử lý khi đã xác minh trạng thái LDAP mong muốn; với lỗi vĩnh viễn phải cảnh báo và cho đối soát.
+## 8. A Safer Design Using a Transactional Outbox
+
+For critical LDAP synchronization, a practical approach is:
+
+1. Within **the same SQL transaction**, update the employee record **and** insert a synchronization request record into an outbox table.
+2. When SQL commits, both the employee data and the sync intent are durably saved together; if SQL rolls back, neither is stored.
+3. A worker reads unprocessed outbox records, sends LDAP requests, and verifies outcomes.
+4. On transient errors, the worker retries with backoff. On timeouts where server receipt is unclear, the worker **re-reads LDAP** before deciding the next step.
+5. Mark the outbox event processed only after verifying the desired LDAP state; on permanent errors, alert and queue for reconciliation.
 
 ```mermaid
 flowchart TD
-    A["Service @Transactional ghi SQL"] --> B["Cập nhật employee và chèn outbox"]
+    A["@Transactional service writes SQL"] --> B["Update employee and insert outbox"]
     B --> C{"SQL transaction"}
-    C -->|Rollback| D["Không có event bền vững"]
-    C -->|Commit| E["Employee + outbox cùng được lưu"]
-    E --> F["Worker nhận outbox chưa xử lý"]
+    C -->|Rollback| D["No durable event created"]
+    C -->|Commit| E["Employee + outbox saved together"]
+    E --> F["Worker picks up unprocessed outbox"]
     F --> G["LdapTemplate Modify"]
-    G -->|Xác minh thành công| H["Đánh dấu DONE"]
-    G -->|Lỗi tạm / timeout| I["Kiểm tra LDAP và retry"]
+    G -->|Verified success| H["Mark DONE"]
+    G -->|Transient error / timeout| I["Check LDAP and retry"]
     I --> F
-    G -->|Lỗi vĩnh viễn| J["FAILED / NEEDS_REVIEW"]
+    G -->|Permanent error| J["FAILED / NEEDS_REVIEW"]
 ```
 
-### Ví dụ thao tác ghi trong một SQL transaction
+### Example Write Operation Inside One SQL Transaction
 
 ```java
 @Transactional(transactionManager = "databaseTransactionManager")
@@ -340,49 +340,49 @@ public void renameEmployee(String uid, String newName) {
 }
 ```
 
-Đoạn mã giả định các type `OutboxEvent` và `outboxRepository` được ứng dụng định nghĩa. Trong thực tế, payload nên có **operation ID**, phiên bản bản ghi, thời điểm tạo, trạng thái retry và số lần xử lý. Worker nên dùng `REPLACE_ATTRIBUTE` với giá trị đích xác định để hỗ trợ retry, đồng thời xử lý thứ tự event để cập nhật cũ không ghi đè cập nhật mới.
+The snippet assumes `OutboxEvent` and `outboxRepository` types are defined by the application. In practice, the payload should include an **operation ID**, record version, creation timestamp, retry status, and attempt count. The worker should use `REPLACE_ATTRIBUTE` with a deterministic target value to support safe retries, while also handling event ordering so older updates do not overwrite newer ones.
 
-**Outbox không biến LDAP thành giao dịch SQL.** Nó cung cấp một **ý định đồng bộ được lưu bền vững** và khả năng khôi phục sau restart. Đồng bộ vẫn có thể trễ (*eventual consistency*), và event có thể được xử lý hơn một lần; vì thế cần tính idempotent và cơ chế xử lý phiên bản/thứ tự.
+**An outbox does not turn LDAP into an SQL transaction.** It provides a **durably stored synchronization intent** and recovery across restarts. Synchronization can still lag (*eventual consistency*), and events may be processed more than once; therefore, idempotency and version/order handling are required.
 
-### Kết hợp event sau commit với outbox
+### Combining Post-Commit Events with an Outbox
 
-Có thể dùng `@TransactionalEventListener(AFTER_COMMIT)` để **đánh thức worker** ngay sau khi SQL commit, giúp giảm độ trễ. Tuy nhiên, worker cũng phải quét outbox định kỳ hoặc nhận sự kiện từ kênh bền vững để khôi phục nếu callback bị bỏ lỡ. **Outbox lưu trong SQL là nguồn sự thật về công việc chưa xong**, còn callback chỉ là tín hiệu tối ưu hóa thời gian.
+You can use `@TransactionalEventListener(AFTER_COMMIT)` to **wake up the worker** immediately after SQL commits, reducing latency. However, the worker must still poll the outbox periodically or consume from a durable channel to recover if the callback is missed. **The outbox stored in SQL is the source of truth for pending work**, whereas the callback is merely a timing optimization signal.
 
-## 9. Nếu transaction hiện hành là LDAP thì sao?
+## 9. What If the Active Transaction Is LDAP?
 
-Một service có thể khai báo:
+A service may declare:
 
 ```java
 @Transactional(transactionManager = "ldapTransactionManager")
 public void updateSeveralEntries() {
-    // Nhiều lời gọi LdapTemplate qua transaction-aware ContextSource.
+    // Multiple LdapTemplate calls through a transaction-aware ContextSource.
 }
 ```
 
-Khi được cấu hình đúng, `ContextSourceTransactionManager` quản lý transaction bù trừ của LDAP. Những synchronization được đăng ký cho transaction đó sẽ theo **vòng đời transaction LDAP do manager quản lý**, không phải transaction SQL. Callback `afterCommit` nghĩa là manager đã đi qua pha hoàn tất thành công của transaction logic đó; nó **không chứng minh các hệ thống khác đã commit** hay tất cả LDAP replica đã nhìn thấy dữ liệu.
+When configured properly, `ContextSourceTransactionManager` manages LDAP compensating transactions. Synchronizations registered for that transaction follow **the manager-controlled LDAP transaction lifecycle**, not an SQL transaction. An `afterCommit` callback means the manager passed through the successful completion phase of that logical transaction; it **does not prove other systems committed** or that all LDAP replicas already see the data.
 
-Để sử dụng compensating transaction đúng cách, thường cần:
+Using compensating transactions properly typically requires:
 
-- `ContextSourceTransactionManager` giữ tham chiếu tới `ContextSource` gốc.
-- `TransactionAwareContextSourceProxy` bọc context gốc.
-- `LdapTemplate`/`LdapClient`/ODM sử dụng đúng context đã bọc và các API ghi được hỗ trợ.
-- Method được gọi qua Spring proxy với `transactionManager` đúng tên.
+- `ContextSourceTransactionManager` holding a reference to the target `ContextSource`.
+- `TransactionAwareContextSourceProxy` wrapping the target context.
+- `LdapTemplate`/`LdapClient`/ODM using the wrapped context and supported write APIs.
+- The method being invoked through a Spring proxy with the correctly named `transactionManager`.
 
-Các hành động bù trừ là **yêu cầu LDAP mới**, có thể thất bại do ACL, schema, mất kết nối hoặc thay đổi đồng thời. Nếu nghiệp vụ dùng cả LDAP và JPA, cần xác định rõ transaction manager nào đang kích hoạt synchronization và nguồn dữ liệu nào là chuẩn. Không suy đoán rằng callback “sau commit” của một manager là “sau commit của mọi hệ thống”.
+Compensating actions are **new LDAP requests** and can fail due to ACLs, schemas, connection loss, or concurrent changes. If a workflow uses both LDAP and JPA, clearly identify which transaction manager is driving synchronization and which system is the authoritative data source. Never infer that one manager's "after commit" callback means "after commit for all systems."
 
-**Không cần tự viết mã transaction synchronization để được hưởng tính nguyên tử một lần `Modify`.** Theo ngữ nghĩa LDAP, các thay đổi trong cùng một `ModifyRequest` của một entry có tính nguyên tử riêng; vấn đề đồng bộ nảy sinh khi có nhiều yêu cầu hoặc nhiều tài nguyên.
+**You do not need custom transaction synchronization code to benefit from single-`Modify` atomicity.** Under LDAP semantics, changes within a single `ModifyRequest` on one entry have their own atomicity; synchronization challenges arise when multiple requests or multiple resources are involved.
 
-## 10. Những bẫy kỹ thuật khi dùng synchronization
+## 10. Technical Pitfalls When Using Synchronization
 
-### 10.1. Tự gọi phương thức có `@Transactional`
+### 10.1. Self-Invoking a `@Transactional` Method
 
-Trong chế độ Spring AOP proxy thông thường:
+In standard Spring AOP proxy mode:
 
 ```java
 @Service
 public class EmployeeFacade {
     public void outer() {
-        changeName(); // Gọi nội bộ: có thể không đi qua transactional proxy.
+        changeName(); // Internal call: may bypass the transactional proxy.
     }
 
     @Transactional(transactionManager = "databaseTransactionManager")
@@ -392,17 +392,17 @@ public class EmployeeFacade {
 }
 ```
 
-Lời gọi nội bộ qua `this` không được Spring proxy chặn như lời gọi từ bean khác. Do đó event có thể được publish **ngoài transaction thực**, khiến `@TransactionalEventListener` không chạy theo kỳ vọng. Nên đặt ranh giới transaction tại service được bean khác gọi hoặc sử dụng `TransactionTemplate` khi cần điều khiển trực tiếp.
+An internal call via `this` is not intercepted by the Spring proxy like a call from another bean. As a result, the event may be published **outside an actual transaction**, preventing `@TransactionalEventListener` from running as expected. Place the transaction boundary on a service invoked by another bean, or use `TransactionTemplate` when direct programmatic control is needed.
 
-### 10.2. Transaction ở thread khác
+### 10.2. Transactions on Another Thread
 
-`TransactionSynchronizationManager` thông thường sử dụng trạng thái gắn với thread. Chuyển phần việc sang `@Async`, executor hay thread tự tạo **không tự truyền** transaction hiện hành. Đừng kiểm tra `isActualTransactionActive()` ở thread mới rồi mặc định nó có cùng SQL transaction với thread gốc.
+`TransactionSynchronizationManager` typically uses thread-bound state. Offloading work to `@Async`, an executor, or a newly spawned thread **does not automatically propagate** the active transaction. Do not check `isActualTransactionActive()` on the new thread and assume it shares the originating thread's SQL transaction.
 
-Nếu muốn xử lý sau commit bất đồng bộ, dùng một kênh công việc bền vững với ID và trạng thái riêng; không phụ thuộc vào việc thread mới thừa hưởng context.
+If asynchronous post-commit processing is desired, use a durable work queue with its own ID and status; do not rely on a new thread inheriting context.
 
-### 10.3. Viết database trong `AFTER_COMMIT`
+### 10.3. Writing to the Database Inside `AFTER_COMMIT`
 
-Một số tài nguyên transaction vẫn còn được Spring giữ tạm trong quá trình callback sau commit. Nếu listener cần ghi **một bản ghi SQL mới** và muốn bảo đảm nó được commit, nên gọi một phương thức ở bean khác sử dụng transaction mới như `@Transactional(propagation = Propagation.REQUIRES_NEW)`, cùng transaction manager phù hợp.
+Some transaction resources are still temporarily held by Spring during post-commit callbacks. If a listener needs to write **a new SQL record** and ensure it commits, invoke a method on another bean using a fresh transaction such as `@Transactional(propagation = Propagation.REQUIRES_NEW)` with the appropriate transaction manager.
 
 ```java
 @Service
@@ -413,16 +413,16 @@ public class SyncAuditService {
         propagation = Propagation.REQUIRES_NEW
     )
     public void recordSyncResult(String uid, String status) {
-        // Ghi trạng thái trong transaction SQL mới.
+        // Write status in a new SQL transaction.
     }
 }
 ```
 
-Đoạn mã giả định đã import `org.springframework.transaction.annotation.Propagation` và có repository tương ứng. Để proxy có hiệu lực, gọi phương thức từ **bean khác**, không tự gọi nội bộ cùng lớp. Tuy nhiên, nếu ghi audit này thất bại sau khi LDAP đã thành công, lại phát sinh một trạng thái cần đối soát; outbox thường là kiến trúc bền vững hơn cho công việc bắt buộc.
+The snippet assumes `org.springframework.transaction.annotation.Propagation` is imported and a corresponding repository exists. For the proxy to apply, invoke the method from **another bean**, not internally within the same class. Even then, if writing this audit fails after LDAP succeeded, you end up with another state requiring reconciliation; an outbox is generally a more resilient architecture for mandatory work.
 
-### 10.4. Hiểu sai quy tắc rollback
+### 10.4. Misunderstanding Rollback Rules
 
-Theo mặc định, `@Transactional` thường rollback khi `RuntimeException` hoặc `Error` thoát khỏi method; checked exception cần quy tắc `rollbackFor` nếu muốn rollback. Bắt và nuốt exception có thể khiến method kết thúc bình thường và manager thực hiện commit.
+By default, `@Transactional` typically rolls back when a `RuntimeException` or `Error` escapes the method; checked exceptions require a `rollbackFor` rule if rollback is desired. Catching and swallowing an exception can cause the method to return normally and the manager to commit.
 
 ```java
 @Transactional(
@@ -430,106 +430,106 @@ Theo mặc định, `@Transactional` thường rollback khi `RuntimeException` h
     rollbackFor = Exception.class
 )
 public void changeCriticalData() throws Exception {
-    // Nếu ném checked exception ra ngoài, yêu cầu rollback.
+    // Requests rollback if a checked exception escapes.
 }
 ```
 
-Dù có quy tắc rollback đầy đủ, lỗi **sau khi commit hoàn tất** không thể biến SQL thành rollback. Các chính sách exception chỉ ảnh hưởng trước khi transaction thật sự được quyết định.
+Even with complete rollback rules, an error **after commit completes** cannot turn SQL into a rollback. Exception policies only apply before the transaction outcome is finalized.
 
-### 10.5. Thứ tự nhiều callback
+### 10.5. Ordering Multiple Callbacks
 
-Spring có cơ chế sắp thứ tự synchronization thông qua `Ordered`/`getOrder()` hoặc `@Order` tùy loại listener. Nếu một luồng phụ thuộc vào thứ tự chính xác giữa nhiều callback, hãy cấu hình và kiểm thử theo API/phiên bản Spring sử dụng; đừng dựa vào thứ tự đăng ký tình cờ. Thứ tự callback cũng không giải quyết việc thiếu atomicity giữa các hệ thống.
+Spring provides synchronization ordering via `Ordered`/`getOrder()` or `@Order`, depending on the listener type. If a flow depends on exact ordering among multiple callbacks, configure and test according to your Spring API/version; do not rely on accidental registration order. Callback ordering also does not solve the lack of cross-system atomicity.
 
-## 11. Kiểm thử integration: quan sát commit và trạng thái LDAP
+## 11. Integration Testing: Observing Commit and LDAP State
 
-Mock event publisher hoặc mock `LdapTemplate` có thể hữu ích cho unit test, nhưng không đủ xác nhận SQL có commit thực và LDAP nhận đúng thay đổi. Nên có **integration test** dùng database thử nghiệm, LDAP server thử nghiệm và transaction manager đúng cấu hình.
+Mocking an event publisher or `LdapTemplate` can be useful for unit tests, but is insufficient to confirm SQL actually committed and LDAP received the right change. Write **integration tests** using a test database, a test LDAP server, and properly configured transaction managers.
 
-| Kịch bản | Cách kích hoạt | Điều cần xác minh |
+| Scenario | How to Trigger | What to Verify |
 |---|---|---|
-| SQL commit thành công | Đổi tên nhân viên không lỗi | Listener `AFTER_COMMIT` được gọi; LDAP nhận giá trị mới |
-| SQL rollback | Ném `RuntimeException` trước commit | Database không lưu tên mới; listener `AFTER_COMMIT` không gửi LDAP |
-| SQL commit thành công, LDAP lỗi | Cho server LDAP từ chối Modify | SQL vẫn có tên mới; ghi nhận lỗi/đối soát, không báo rollback SQL |
-| LDAP timeout sau commit | Mô phỏng mất phản hồi | Đọc lại LDAP trước retry vì server có thể đã áp dụng |
-| Publish event ngoài transaction | Gọi publisher mà không có transaction | Listener không chạy nếu `fallbackExecution = false` (mặc định) |
-| Self-invocation bỏ qua proxy | Gọi method `@Transactional` nội bộ | Quan sát không có transaction như kỳ vọng |
-| Thread khác | Chuyển xử lý sang executor | Không có transaction context gốc mặc định |
-| App dừng sau SQL commit | Gián đoạn trước khi xử lý LDAP | Outbox còn `PENDING` và được worker khôi phục |
-| Hai event đổi tên sát nhau | Cho event cũ đến sau event mới | Worker kiểm tra phiên bản/thứ tự, không ghi đè giá trị mới |
+| SQL commit succeeds | Rename employee without errors | `AFTER_COMMIT` listener runs; LDAP receives the new value |
+| SQL rollback | Throw `RuntimeException` before commit | Database does not store the new name; `AFTER_COMMIT` listener does not send LDAP update |
+| SQL commit succeeds, LDAP fails | Have LDAP server reject Modify | SQL still holds the new name; error/reconciliation recorded, SQL rollback not falsely reported |
+| LDAP timeout after commit | Simulate dropped response | Re-read LDAP before retrying because the server may have applied it |
+| Event published outside transaction | Call publisher with no transaction | Listener does not run when `fallbackExecution = false` (default) |
+| Self-invocation bypassing proxy | Call `@Transactional` method internally | Observe no transaction as expected |
+| Different thread | Offload work to an executor | No originating transaction context by default |
+| App stops after SQL commit | Interrupt before LDAP processing | Outbox remains `PENDING` and is recovered by worker |
+| Two rapid rename events | Deliver older event after newer event | Worker checks version/order and does not overwrite the newer value |
 
-### Cách kiểm tra sau commit
+### How to Verify After Commit
 
-1. Seed một entry LDAP hợp lệ và một nhân viên SQL có cùng `uid`.
-2. Gọi service đổi tên **qua Spring bean proxy**, cho SQL commit.
-3. Sau khi listener hoặc worker chạy xong, đọc lại database và LDAP bằng **kết nối độc lập** để so sánh.
-4. Lặp lại với lỗi trước commit; bảo đảm không có yêu cầu LDAP tương ứng được phát.
-5. Lặp lại với LDAP Modify bị từ chối hoặc timeout; xác nhận trạng thái database, outbox/retry và log đều phản ánh thực tế.
-6. Nếu dùng replica LDAP, nêu rõ endpoint đọc lại (writer hay replica) và thời điểm quan sát; kết quả có thể khác vì độ trễ replication.
+1. Seed a valid LDAP entry and an SQL employee record with the same `uid`.
+2. Call the rename service **through the Spring bean proxy** and let SQL commit.
+3. After the listener or worker finishes, re-read both the database and LDAP via **independent connections** to compare.
+4. Repeat with an error before commit; ensure no corresponding LDAP request is issued.
+5. Repeat with a rejected or timed-out LDAP Modify; verify database state, outbox/retry state, and logs reflect reality.
+6. If using LDAP replicas, explicitly note which endpoint is queried (writer vs. replica) and observation timing; results may differ due to replication lag.
 
-**Lưu ý với test `@Transactional`:** Nếu chính phương thức test được bọc transaction rồi framework test tự rollback ở cuối, callback `AFTER_COMMIT` sẽ **không chạy** như khi service thực sự commit. Muốn kiểm thử callback sau commit, hãy chủ động kết thúc và commit transaction test bằng tiện ích phù hợp hoặc gọi service từ một test không giữ transaction bao ngoài.
+**Note on `@Transactional` tests:** If the test method itself is wrapped in a transaction that the test framework automatically rolls back at the end, `AFTER_COMMIT` callbacks **will not execute** as they do when a service commits in production. To test post-commit callbacks, explicitly end and commit the test transaction with the appropriate test utility or invoke the service from a test without an outer rolled-back transaction.
 
-### Kiểm tra việc đăng ký callback
+### Verifying Callback Registration
 
-Có thể viết một unit/integration test trong transaction đã bật synchronization để kiểm tra:
+You can write a unit/integration test inside a transaction with synchronization enabled to check:
 
 ```java
 assertTrue(TransactionSynchronizationManager.isSynchronizationActive());
 assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
 ```
 
-Hai assertion này phải chạy **trong transaction thực**, không phải ở mọi nơi trong test suite. Để xác nhận hành vi ứng dụng, kiểm tra thêm side effect sau commit/rollback; chỉ có hai cờ trên chưa chứng minh callback đã thực thi.
+These two assertions must run **inside a real transaction**, not arbitrarily anywhere in the test suite. To confirm application behavior, also assert post-commit/post-rollback side effects; those two flags alone do not prove callbacks executed.
 
-## 12. Bảo mật và vận hành khi đồng bộ LDAP
+## 12. Security and Operations When Synchronizing LDAP
 
-Transaction synchronization chủ yếu giải quyết **thời điểm** cập nhật, không thay thế thiết kế truy cập LDAP an toàn:
+Transaction synchronization mainly addresses **timing** of updates; it does not replace secure LDAP access design:
 
-- **DN:** Dựng DN bằng `LdapNameBuilder` hoặc API có escape đúng; không ghép trực tiếp dữ liệu người dùng vào DN hay LDAP filter. Với tìm kiếm, ưu tiên builder/filter parameterization tương ứng.
-- **Schema và ACL:** Xác định entry tồn tại, object class cho phép thuộc tính cần ghi và service account có quyền thích hợp.
-- **Kết nối:** Sử dụng LDAPS hoặc StartTLS và xác minh chứng chỉ server; cấu hình timeout, connection pooling phù hợp với LDAP library và nhu cầu transaction.
-- **Dữ liệu nhạy cảm:** Không đưa password, credential, secret hoặc dữ liệu cá nhân không cần thiết vào event payload, outbox hay log.
-- **Nhất quán quyền:** Nếu membership LDAP quyết định quyền truy cập, chưa có xác nhận đồng bộ thì không mặc định cấp quyền. Cần trạng thái `PENDING`/`FAILED` và cơ chế từ chối an toàn theo yêu cầu nghiệp vụ.
-- **Quan sát:** Theo dõi số outbox pending, độ trễ đồng bộ, số lần retry, lỗi LDAP theo result code và chênh lệch trạng thái SQL–LDAP.
-- **Khôi phục:** Đối với timeout, không coi mất phản hồi là chắc chắn thao tác chưa áp dụng. Đọc lại LDAP và so sánh giá trị mong muốn trước khi thử lại.
+- **DNs:** Build DNs with `LdapNameBuilder` or an API with proper escaping; never concatenate user input directly into DNs or LDAP filters. For searches, prefer the corresponding filter builders/parameterization.
+- **Schema and ACLs:** Confirm the entry exists, its object class permits the attributes being written, and the service account has appropriate permissions.
+- **Connections:** Use LDAPS or StartTLS with server certificate verification; configure timeouts and connection pooling suited to your LDAP library and transaction requirements.
+- **Sensitive data:** Never put passwords, credentials, secrets, or unnecessary personal data into event payloads, outbox tables, or logs.
+- **Permission consistency:** If LDAP membership governs access control, never grant access by default before synchronization is confirmed. Provide `PENDING`/`FAILED` states and fail-closed denial rules per business requirements.
+- **Observability:** Monitor pending outbox counts, sync latency, retry counts, LDAP errors by result code, and SQL–LDAP state drift.
+- **Recovery:** On timeouts, never assume a lost response means the operation was not applied. Re-read LDAP and compare against desired values before retrying.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“Transaction synchronization là một distributed transaction manager.”** Sai. Nó chỉ điều phối callback gắn với vòng đời transaction được Spring quản lý.
+**"Transaction synchronization is a distributed transaction manager."** False. It only coordinates callbacks bound to the lifecycle of a Spring-managed transaction.
 
-**“`AFTER_COMMIT` nghĩa là LDAP và SQL cùng commit.”** Sai. SQL đã commit trước; LDAP vẫn có thể thất bại khi callback chạy.
+**"`AFTER_COMMIT` means LDAP and SQL committed together."** False. SQL committed first; LDAP can still fail when the callback runs.
 
-**“Phát event trong `@Transactional` là event đã được lưu bền vững.”** Sai. Spring application event thông thường là xử lý trong bộ nhớ; restart đúng thời điểm có thể làm bỏ lỡ. Outbox mới lưu được ý định đồng bộ cùng SQL.
+**"Publishing an event inside `@Transactional` makes the event durably stored."** False. Standard Spring application events are processed in memory; an ill-timed restart can lose them. Only an outbox stores sync intent alongside SQL.
 
-**“`AFTER_ROLLBACK` có thể hoàn tác mọi side effect đã phát ra.”** Sai. Callback có thể thực hiện hành động bù trừ nhưng thao tác ngược vẫn có thể thất bại và không thể thu hồi mọi tác động ngoài hệ thống.
+**"`AFTER_ROLLBACK` can undo all emitted side effects."** False. A callback can perform compensating actions, yet reverse operations can still fail and cannot retract every external side effect.
 
-**“`isSynchronizationActive()` chứng minh đang có một SQL transaction.”** Sai. Nó cho biết khả năng đăng ký synchronization, không thay cho việc xác nhận manager và actual transaction.
+**"`isSynchronizationActive()` proves an SQL transaction is active."** False. It indicates synchronization registration is enabled; it does not replace checking the manager and actual transaction status.
 
-**“Một listener có `@Async` vẫn dùng chung transaction context cũ.”** Sai với cơ chế thread-bound thông thường. Context không tự lan truyền sang thread mới.
+**"An `@Async` listener still shares the old transaction context."** False under standard thread-bound mechanics. Context does not automatically propagate to the new thread.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Xây dựng mini-service quản lý tên hiển thị nhân viên với một database và một LDAP server dành cho kiểm thử:
+Build a mini-service managing employee display names with a database and a test LDAP server:
 
-1. Tạo bảng employee và entry LDAP tương ứng trong `ou=people,dc=example,dc=org`.
-2. Viết phương thức JPA `@Transactional` cập nhật tên hiển thị và publish `EmployeeNameChanged`.
-3. Viết `@TransactionalEventListener(phase = AFTER_COMMIT)` dùng `LdapTemplate` để gửi **một** `ModifyRequest` cho `displayName`.
-4. Kiểm tra hai trường hợp: commit thành công thì LDAP được sửa; SQL rollback thì LDAP không nhận event này.
-5. Cố ý làm LDAP timeout sau SQL commit; ghi lại sự sai khác và giải thích vì sao không thể rollback SQL.
-6. Bổ sung bảng outbox cùng transaction SQL, worker retry và kiểm tra thứ tự event. Mô phỏng restart để xác nhận event chưa đồng bộ vẫn tồn tại.
-7. Thử chuyển listener sang `@Async` và so sánh khả năng quan sát, thread context, thời điểm thực thi với listener đồng bộ.
-8. Viết kết luận: điểm nào synchronization giải quyết được, điểm nào cần retry/đối soát hay cơ chế bù trừ.
+1. Create an employee table and a matching LDAP entry under `ou=people,dc=example,dc=org`.
+2. Write a JPA `@Transactional` method that updates the display name and publishes `EmployeeNameChanged`.
+3. Write an `@TransactionalEventListener(phase = AFTER_COMMIT)` using `LdapTemplate` to send **one** `ModifyRequest` for `displayName`.
+4. Test both cases: when commit succeeds, LDAP is updated; when SQL rolls back, LDAP does not receive this event.
+5. Intentionally force an LDAP timeout after SQL commit; document the divergence and explain why SQL cannot be rolled back.
+6. Add an outbox table in the same SQL transaction, a retry worker, and event ordering checks. Simulate a restart to verify unsynchronized events survive.
+7. Try switching the listener to `@Async` and compare observability, thread context, and execution timing against the synchronous listener.
+8. Write a conclusion summarizing what synchronization solves versus what requires retries, reconciliation, or compensation.
 
-**Tiêu chí hoàn thành:** Có test đọc lại cả SQL và LDAP sau mỗi tình huống; phân biệt rõ “callback được gọi”, “LDAP đã nhận thay đổi” và “hai hệ thống đã nhất quán”; lỗi mạng không gây retry mù quáng hoặc cấp quyền ngoài ý muốn.
+**Completion criteria:** tests re-read both SQL and LDAP after each scenario; clearly distinguish "callback invoked," "LDAP accepted the change," and "both systems are consistent"; network errors do not cause blind retries or unintended access grants.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Transaction synchronization với Spring** cho phép liên kết công việc với mốc commit/rollback của một transaction đã được chọn và quản lý đúng. Trong ứng dụng Spring LDAP, `TransactionSynchronization` và `@TransactionalEventListener` đặc biệt hữu ích khi chỉ muốn gửi thay đổi LDAP **sau khi SQL commit thành công**. Dù vậy, callback không thể đảm bảo hai hệ thống cùng commit nguyên tử và không tự lưu sự kiện bền vững.
+**Transaction synchronization with Spring** lets you tie work to commit/rollback milestones of a properly selected and managed transaction. In Spring LDAP applications, `TransactionSynchronization` and `@TransactionalEventListener` are especially useful when you want to send LDAP changes **only after SQL commits successfully**. Even so, callbacks cannot guarantee atomic commits across both systems and do not durably persist events on their own.
 
-Với cập nhật LDAP quan trọng, hãy kết hợp **transactional outbox, idempotency, kiểm tra lại trạng thái và đối soát**. Nếu sử dụng thêm cơ chế compensating transaction của Spring LDAP, phải coi rollback LDAP là các thao tác ngược có thể thất bại, độc lập với vòng đời SQL.
+For critical LDAP updates, combine **a transactional outbox, idempotency, state re-verification, and reconciliation**. If you also use Spring LDAP's compensating transactions, treat LDAP rollback as reverse operations that can fail, independent of the SQL lifecycle.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và `TransactionPhase`.
-- [Spring Framework API — TransactionSynchronization](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html): các callback trước/sau commit và afterCompletion.
-- [Spring Framework API — TransactionSynchronizationManager](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronizationManager.html): quản lý synchronization và transaction context gắn với thread.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): `@Transactional`, quy tắc rollback và AOP proxy.
-- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/docs/3.1.4/reference/#transaction-support): cơ chế transaction bù trừ LDAP và giới hạn với JDBC.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511) và [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805): ngữ nghĩa thao tác LDAP và extension giao dịch phía server.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and `TransactionPhase`.
+- [Spring Framework API — TransactionSynchronization](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html): before/after commit and afterCompletion callbacks.
+- [Spring Framework API — TransactionSynchronizationManager](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronizationManager.html): managing thread-bound synchronization and transaction context.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): `@Transactional`, rollback rules, and AOP proxies.
+- [Spring LDAP — Transaction Support](https://docs.spring.io/spring-ldap/docs/3.1.4/reference/#transaction-support): LDAP compensating transaction mechanism and JDBC limitations.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511) and [RFC 5805 — LDAP Transactions](https://www.rfc-editor.org/rfc/rfc5805): LDAP operation semantics and server-side transaction extension.

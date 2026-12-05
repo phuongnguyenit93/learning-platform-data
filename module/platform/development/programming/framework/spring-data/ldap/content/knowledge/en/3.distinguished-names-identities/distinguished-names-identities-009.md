@@ -1,37 +1,37 @@
-# So sánh DN theo ngữ nghĩa thay vì chuẩn hóa chuỗi tùy ý
+# Comparing DNs Semantically Instead of Arbitrary String Normalization
 
-Hai chuỗi dưới đây nhìn khác nhau:
+The two strings below look different:
 
 ~~~text
 CN=Lan Nguyen,OU=People,DC=example,DC=org
 cn=Lan Nguyen, ou=People, dc=example, dc=org
 ~~~
 
-RFC 4514 không định nghĩa một chuỗi DN canonical duy nhất. RFC 4517 quy định phép so sánh DN theo matching rule distinguishedNameMatch: thứ tự RDN có ý nghĩa, thứ tự AVA trong cùng một multi-valued RDN không có ý nghĩa, và giá trị AVA được so sánh theo equality matching rule của loại thuộc tính tương ứng.
+RFC 4514 does not define a single canonical DN string. RFC 4517 specifies DN comparison under the `distinguishedNameMatch` matching rule: RDN order is significant, AVA order within the same multi-valued RDN is not significant, and AVA values are compared using the equality matching rule of their respective attribute types.
 
-Bài thuộc chương **DN và định danh** của module `SPRING_DATA_LDAP`. Nội dung tập trung vào parse cấu trúc DN, so sánh ngữ nghĩa, escape, JNDI LdapName/Rdn và các giới hạn của so sánh ở phía Java.
+This lesson belongs to the **Distinguished Names and Identities** chapter of the `SPRING_DATA_LDAP` module. It focuses on structural DN parsing, semantic comparison, escaping, JNDI `LdapName`/`Rdn`, and the limitations of Java-side comparison.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-- Phân biệt DN string với cấu trúc RDN/AVA.
-- Giải thích thứ tự RDN và AVA.
-- Dùng javax.naming.ldap.LdapName và Rdn.
-- Hiểu matching rule distinguishedNameMatch.
-- Phân biệt JNDI equals với schema-aware equality ở LDAP server.
-- Kiểm tra DN con theo base DN.
-- Tránh lowercase, trim, split hoặc sort chuỗi DN tùy tiện.
-- Phân biệt DN escaping với filter escaping.
-- Nhận biết DN có thể thay đổi khi entry rename/move.
+- Distinguish a DN string from its RDN/AVA structure.
+- Explain RDN ordering and AVA ordering.
+- Use `javax.naming.ldap.LdapName` and `Rdn`.
+- Understand the `distinguishedNameMatch` matching rule.
+- Distinguish JNDI `equals` from schema-aware equality on the LDAP server.
+- Check child DNs against a base DN.
+- Avoid arbitrarily lowercasing, trimming, splitting, or sorting DN strings.
+- Distinguish DN escaping from filter escaping.
+- Recognize that a DN can change when an entry is renamed or moved.
 
-## 2. DN là cấu trúc, chuỗi chỉ là cách biểu diễn
+## 2. A DN Is a Structure; a String Is Only a Representation
 
-DN (Distinguished Name) định danh một entry trong cây directory. Ví dụ:
+A DN (Distinguished Name) identifies an entry in the directory tree. Example:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Có thể đọc theo cấu trúc:
+It can be read structurally as:
 
 ~~~text
 DN
@@ -41,62 +41,62 @@ DN
 └── RDN: dc=org
 ~~~
 
-Mỗi RDN (Relative Distinguished Name) gồm một hoặc nhiều AVA (Attribute Value Assertion). AVA là một cặp attribute type và attribute value.
+Each RDN (Relative Distinguished Name) consists of one or more AVAs (Attribute Value Assertions). An AVA is an attribute type and attribute value pair.
 
-| Lớp | Ví dụ | Vai trò |
+| Layer | Example | Role |
 |---|---|---|
-| Chuỗi DN | uid=lan,ou=people,dc=example,dc=org | Biểu diễn text |
-| Cấu trúc DN | Chuỗi RDN gồm AVA | Tên đã parse |
-| Matching semantics | distinguishedNameMatch | Quyết định equality |
+| DN string | `uid=lan,ou=people,dc=example,dc=org` | Text representation |
+| DN structure | Sequence of RDNs containing AVAs | Parsed name |
+| Matching semantics | `distinguishedNameMatch` | Determines equality |
 
-Một DN không đơn giản là một câu có dấu phẩy. Dấu phẩy có thể nằm trong giá trị đã escape; dấu cộng có thể phân tách nhiều AVA trong cùng RDN; giá trị có thể dùng escape hex hoặc biểu diễn nhị phân. Vì vậy, split theo dấu phẩy không phải parser DN.
+A DN is not simply a comma-delimited sentence. Commas can reside inside escaped values; plus signs can separate multiple AVAs within the same RDN; values can use hex escapes or binary representations. Therefore, splitting on commas is not a DN parser.
 
-## 3. Thứ tự RDN trong DN có ý nghĩa
+## 3. RDN Order in a DN Is Significant
 
-Xét hai tên:
+Consider two names:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ou=people,uid=lan,dc=example,dc=org
 ~~~
 
-Chúng có cùng một số đoạn text, nhưng thứ tự RDN khác nhau. Tên thứ nhất biểu diễn entry UID Lan nằm trong OU people. Tên thứ hai mô tả một cây phân cấp khác.
+They contain the same text segments, yet their RDN order differs. The first name represents an entry with UID Lan inside OU people. The second describes a different hierarchy.
 
-Với DN có dạng uid=lan,ou=people,dc=example,dc=org:
+For a DN of the form `uid=lan,ou=people,dc=example,dc=org`:
 
-- RDN bên trái nhất thường là RDN leaf của entry đang được định danh.
-- RDN bên phải nhất nằm gần root hơn.
-- Các RDN tiếp theo đi về phía naming context/root.
+- The leftmost RDN is typically the leaf RDN of the entry being identified.
+- The rightmost RDN is closer to the root.
+- Subsequent RDNs progress toward the naming context/root.
 
-RFC 4517 yêu cầu hai DN có cùng số RDN và các RDN tương ứng theo vị trí phải tương đương. Không được sắp xếp toàn bộ RDN theo alphabet rồi so sánh.
+RFC 4517 requires two DNs to have the same number of RDNs and equivalent corresponding RDNs at each position. Never sort all RDNs alphabetically before comparing.
 
-| DN A | DN B | Kết luận |
+| DN A | DN B | Conclusion |
 |---|---|---|
-| uid=lan,ou=people,dc=example,dc=org | uid=lan,ou=people,dc=example,dc=org | Cùng cấu trúc |
-| uid=lan,ou=people,dc=example,dc=org | uid=lan,ou=engineering,dc=example,dc=org | Khác RDN OU |
-| uid=lan,ou=people,dc=example,dc=org | ou=people,uid=lan,dc=example,dc=org | Khác thứ tự RDN |
-| uid=lan,ou=people,dc=example,dc=org | uid=lan,ou=people,dc=other,dc=org | Khác naming context |
+| `uid=lan,ou=people,dc=example,dc=org` | `uid=lan,ou=people,dc=example,dc=org` | Same structure |
+| `uid=lan,ou=people,dc=example,dc=org` | `uid=lan,ou=engineering,dc=example,dc=org` | Different OU RDN |
+| `uid=lan,ou=people,dc=example,dc=org` | `ou=people,uid=lan,dc=example,dc=org` | Different RDN order |
+| `uid=lan,ou=people,dc=example,dc=org` | `uid=lan,ou=people,dc=other,dc=org` | Different naming context |
 
-## 4. Thứ tự AVA trong một multi-valued RDN không có ý nghĩa
+## 4. AVA Order Within a Multi-Valued RDN Is Not Significant
 
-Một RDN có thể chứa nhiều AVA, phân tách bằng dấu cộng:
+An RDN can contain multiple AVAs separated by a plus sign:
 
 ~~~text
 cn=Lan Nguyen+uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Hai chuỗi sau biểu diễn cùng tập AVA trong RDN đầu tiên:
+The following two strings represent the same set of AVAs in the first RDN:
 
 ~~~text
 cn=Lan Nguyen+uid=lan,ou=people,dc=example,dc=org
 uid=lan+cn=Lan Nguyen,ou=people,dc=example,dc=org
 ~~~
 
-Theo distinguishedNameMatch, AVA trong cùng RDN được ghép theo attribute type; thứ tự viết AVA không có ý nghĩa. Điều này không cho phép sắp xếp RDN giữa các cấp của DN.
+Under `distinguishedNameMatch`, AVAs within the same RDN are matched by attribute type; the written order of AVAs carries no meaning. This does not permit reordering RDNs across levels of the DN.
 
-## 5. RFC 4514 không định nghĩa canonical DN string
+## 5. RFC 4514 Does Not Define a Canonical DN String
 
-Một lỗi thường gặp là tạo hàm:
+A common mistake is writing a function like:
 
 ~~~java
 String normalizeDn(String dn) {
@@ -104,130 +104,130 @@ String normalizeDn(String dn) {
 }
 ~~~
 
-Hàm này không phải canonicalization DN hợp lệ. Nó thay đổi mọi giá trị theo một quy tắc chung, trong khi semantics của giá trị AVA phụ thuộc loại thuộc tính và matching rule.
+This function is not valid DN canonicalization. It alters every value uniformly, whereas AVA value semantics depend on the attribute type and matching rules.
 
-RFC 4514 quy định cách chuyển DN có cấu trúc sang chuỗi và parse chuỗi trở lại. Tiêu chuẩn nói rõ không có một biểu diễn chuỗi canonical duy nhất; so sánh equality phải theo distinguishedNameMatch của RFC 4517.
+RFC 4514 specifies how to convert structured DNs to strings and parse strings back. The standard explicitly states there is no single canonical string representation; equality comparison must follow `distinguishedNameMatch` from RFC 4517.
 
-Các dạng biểu diễn có thể khác nhau nhưng vẫn parse thành cấu trúc tương đương: attribute type viết hoa/thường, dấu cách hợp lệ quanh dấu phân tách, ký tự đặc biệt escape bằng ký tự hoặc hex, biểu diễn UTF-8 hex tương đương và AVA trong multi-valued RDN có thứ tự text khác nhau.
+Representations that may differ yet still parse into equivalent structures include: uppercase/lowercase attribute types, valid whitespace around delimiters, special characters escaped via backslash-character or hex, equivalent UTF-8 hex representations, and AVAs in a multi-valued RDN appearing in different text orders.
 
-Ngược lại, lowercase không sửa được cấu trúc RDN sai thứ tự.
+Conversely, lowercasing cannot fix an incorrectly ordered RDN structure.
 
-## 6. Escape trong DN: parse trước khi so sánh
+## 6. Escaping in DNs: Parse Before Comparing
 
-RFC 4514 quy định cách escape các ký tự đặc biệt trong giá trị DN.
+RFC 4514 specifies how to escape special characters inside DN values.
 
-| Ký tự trong giá trị | Cách biểu diễn có thể dùng |
+| Character in Value | Possible Representation |
 |---|---|
-| Dấu phẩy , | \, hoặc \2C |
-| Dấu cộng + | \+ hoặc \2B |
-| Dấu nháy kép " | \" hoặc dạng hex |
-| Backslash | \\ hoặc \5C |
-| Dấu chấm phẩy ; | \; hoặc \3B |
-| Dấu nhỏ hơn/lớn hơn < và > | \< hoặc \> (có thể dùng dạng hex) |
-| Dấu bằng = | Có thể escape bằng \= hoặc \3D |
-| Khoảng trắng đầu/cuối | Escape theo quy tắc RFC 4514 |
-| Dấu thăng ở đầu giá trị # | Escape theo quy tắc RFC 4514 |
-| NUL | Dùng escape hex |
+| Comma `,` | `\,` or `\2C` |
+| Plus sign `+` | `\+` or `\2B` |
+| Double quote `"` | `\"` or hex form |
+| Backslash | `\\` or `\5C` |
+| Semicolon `;` | `\;` or `\3B` |
+| Less-than/greater-than `<` and `>` | `\<` or `\>` (hex form may also be used) |
+| Equals `=` | May be escaped as `\=` or `\3D` |
+| Leading/trailing whitespace | Escaped per RFC 4514 rules |
+| Leading `#` in value | Escaped per RFC 4514 rules |
+| NUL | Use hex escape |
 
-Ví dụ CN có dấu phẩy:
+Example of a CN containing a comma:
 
 ~~~text
 cn=Smith\, Alice,ou=people,dc=example,dc=org
 ~~~
 
-Hoặc dùng escape hex:
+Or using hex escape:
 
 ~~~text
 cn=Smith\2C Alice,ou=people,dc=example,dc=org
 ~~~
 
-Không xóa backslash hoặc thay mọi dấu phẩy bằng dấu phân tách. Dấu phẩy được escape là một phần của giá trị AVA, không phải ranh giới RDN.
+Do not strip backslashes or treat every comma as a delimiter. An escaped comma is part of the AVA value, not an RDN boundary.
 
-## 7. Java string literal có thêm một tầng escape
+## 7. Java String Literals Add Another Layer of Escaping
 
-Trong Java, backslash của DN string cần được escape trong source code:
+In Java, backslashes of a DN string must themselves be escaped in source code:
 
 ~~~java
 String dnText =
     "cn=Smith\\, Alice,ou=people,dc=example,dc=org";
 ~~~
 
-Khi chạy, giá trị dnText có một backslash trước dấu phẩy. Parser DN mới giải mã escape đó thành dấu phẩy trong giá trị CN.
+At runtime, `dnText` holds one backslash before the comma. The DN parser then decodes that escape into a comma inside the CN value.
 
-Không tự viết chuỗi replace để unescape DN. Escape hex, Unicode UTF-8 và backslash literal có thể bị xử lý sai nếu thay thế theo thứ tự tùy ý. Dùng parser chuẩn như LdapName/Rdn.
+Do not write custom `replace` chains to unescape DNs. Hex escapes, UTF-8 Unicode, and literal backslashes can be corrupted if replaced in arbitrary order. Use a standard parser such as `LdapName`/`Rdn`.
 
-## 8. Unicode, UTF-8 và giá trị nhị phân
+## 8. Unicode, UTF-8, and Binary Values
 
-DN có thể chứa Unicode, ví dụ:
+DNs can contain Unicode, for example:
 
 ~~~text
 cn=Nguyễn Văn An,ou=people,dc=example,dc=org
 ~~~
 
-Một giá trị UTF-8 cũng có thể được biểu diễn bằng octet escape hex theo RFC 4514. Khi parse, điều quan trọng là so sánh giá trị đã được giải mã theo semantics, không so sánh chuỗi escape thô.
+A UTF-8 value can also be represented using hex-escaped octets under RFC 4514. When parsing, what matters is comparing decoded values semantically, not comparing raw escaped strings.
 
-- Chuỗi Unicode có thể có nhiều dạng code point nhìn giống nhau.
-- Tự gọi Unicode normalization như NFC/NFD không tự động đồng nghĩa với LDAP matching rule.
-- Matching rule có thể áp dụng các bước chuẩn bị chuỗi cụ thể.
-- AVA có giá trị nhị phân có thể được biểu diễn bằng hexstring và BER-encoded value.
-- Không giả định mọi AVA đều có giá trị Java String; JNDI Rdn.getValue() có thể trả byte[] cho giá trị nhị phân.
+- Unicode strings can have multiple visually identical code point sequences.
+- Calling Unicode normalization such as NFC/NFD manually does not automatically match LDAP matching rules.
+- Matching rules may apply specific string preparation steps.
+- Binary-valued AVAs can be represented as hexstrings with BER-encoded values.
+- Do not assume every AVA holds a Java `String`; JNDI `Rdn.getValue()` can return `byte[]` for binary values.
 
-Nếu directory có attribute custom chứa dữ liệu nhị phân, hãy xác minh schema và syntax trước khi viết comparator.
+If the directory has custom attributes holding binary data, verify the schema and syntax before writing a comparator.
 
 
-## 9. Matching rule quyết định equality của DN
+## 9. Matching Rules Determine DN Equality
 
-RFC 4517 định nghĩa distinguishedNameMatch với OID 2.5.13.1. Quy tắc này được áp dụng khi so sánh giá trị có DN syntax với một giá trị DN khác, ví dụ trong các thuộc tính tham chiếu DN như member hoặc manager nếu schema khai báo matching rule phù hợp.
+RFC 4517 defines `distinguishedNameMatch` with OID `2.5.13.1`. This rule applies when comparing a value with DN syntax against another DN value, such as in DN-referencing attributes like `member` or `manager` when the schema declares the appropriate matching rule.
 
-Hai DN được xem tương đương theo quy tắc này khi:
+Two DNs are considered equivalent under this rule when:
 
-1. Có cùng số RDN.
-2. Các RDN tương ứng theo vị trí là tương đương.
-3. Mỗi RDN có cùng số AVA.
-4. AVA được đối chiếu theo attribute type; thứ tự AVA trong cùng RDN không có ý nghĩa.
-5. Giá trị của hai AVA cùng type được so sánh theo equality matching rule của attribute type đó.
+1. They have the same number of RDNs.
+2. Corresponding RDNs by position are equivalent.
+3. Each RDN has the same number of AVAs.
+4. AVAs are matched by attribute type; AVA order within the same RDN is insignificant.
+5. Values of two AVAs with the same type are compared according to that attribute type's equality matching rule.
 
-Điểm thứ năm rất quan trọng: equality của giá trị cn không nhất thiết dùng cùng quy tắc với một attribute custom có matching rule khác. Không thể kết luận “mọi giá trị DN đều không phân biệt hoa thường” chỉ từ một ví dụ dùng cn.
+The fifth point is critical: equality for `cn` values does not necessarily follow the same rule as a custom attribute with a different matching rule. You cannot conclude "all DN values are case-insensitive" from a single example using `cn`.
 
-### 9.1. Ví dụ schema ảnh hưởng kết quả
+### 9.1. Example of Schema Affecting Results
 
-Giả sử schema có:
+Suppose the schema defines:
 
-- cn dùng một matching rule không phân biệt hoa thường.
-- employeeCode dùng matching rule phân biệt hoa thường.
+- `cn` uses a case-insensitive matching rule.
+- `employeeCode` uses a case-sensitive matching rule.
 
-Khi đó, sự khác biệt chữ hoa/chữ thường trong AVA cn và employeeCode có thể có kết quả khác nhau theo schema. Nếu comparator tự lowercase mọi AVA, nó có thể làm mất khác biệt có ý nghĩa của employeeCode.
+Then uppercase/lowercase differences in `cn` and `employeeCode` AVAs can yield different outcomes under the schema. If a comparator lowercases every AVA indiscriminately, it can erase meaningful distinctions in `employeeCode`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 employeeCode=AB12,ou=people,dc=example,dc=org
 employeeCode=ab12,ou=people,dc=example,dc=org
 ~~~
 
-Không tự khẳng định hai tên bằng nhau. Kết luận phụ thuộc equality matching rule của employeeCode trong schema đang dùng.
+Do not assert that these two names are equal. The conclusion depends on the equality matching rule of `employeeCode` in the active schema.
 
-### 9.2. Không nhầm DN matching với attribute matching thông thường
+### 9.2. Do Not Confuse DN Matching with Ordinary Attribute Matching
 
-Một filter tìm người theo cn sẽ dùng matching rule của thuộc tính cn. Một filter tìm group có member bằng một DN sẽ dùng matching rule của member theo schema server.
+A filter searching for a person by `cn` uses the `cn` attribute's matching rule. A filter searching for groups whose `member` equals a DN uses `member`'s matching rule per the server schema.
 
 ~~~text
 (cn=Lan Nguyen)
 (member=uid=lan,ou=people,dc=example,dc=org)
 ~~~
 
-Filter thứ hai còn cần escape giá trị DN theo cú pháp LDAP filter. DN escaping và filter escaping là hai bước khác nhau; phần 18 sẽ trình bày chi tiết.
+The second filter also requires escaping the DN value according to LDAP filter syntax. DN escaping and filter escaping are two separate steps; Section 19 explains this in detail.
 
-## 10. JNDI LdapName: công cụ parse và so sánh DN trong Java
+## 10. JNDI LdapName: Parsing and Comparing DNs in Java
 
-JDK cung cấp:
+The JDK provides:
 
-- javax.naming.ldap.LdapName: biểu diễn một DN thành danh sách RDN.
-- javax.naming.ldap.Rdn: biểu diễn một RDN thành các cặp attribute type/value.
+- `javax.naming.ldap.LdapName`: represents a DN as a list of RDNs.
+- `javax.naming.ldap.Rdn`: represents an RDN as attribute type/value pairs.
 
-Đây là API có sẵn trong module java.naming, không cần thêm dependency Spring để parse DN. Tham khảo [Java SE 17 LdapName API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html) và [Java SE 17 Rdn API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html).
+These APIs are built into the `java.naming` module and require no extra Spring dependencies for parsing DNs. See [Java SE 17 LdapName API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html) and [Java SE 17 Rdn API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html).
 
-### 10.1. Parse và so sánh hai DN
+### 10.1. Parsing and Comparing Two DNs
 
 ~~~java
 import javax.naming.InvalidNameException;
@@ -250,7 +250,7 @@ public final class DnComparison {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 boolean same = DnComparison.sameJndiName(
@@ -261,32 +261,32 @@ boolean same = DnComparison.sameJndiName(
 System.out.println(same);
 ~~~
 
-Với semantics được JDK công bố, parser xử lý khác biệt về chữ hoa/chữ thường ở type và string value, các dạng quoting/escaping/UTF-8 hex tương đương, cùng thứ tự AVA trong multi-valued RDN. Xem [LdapName equality](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/javax/naming/ldap/LdapName.html#equals(java.lang.Object)).
+Under the semantics documented by the JDK, the parser handles case differences in types and string values, equivalent quoting/escaping/UTF-8 hex forms, as well as AVA ordering within multi-valued RDNs. See [LdapName equality](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/javax/naming/ldap/LdapName.html#equals(java.lang.Object)).
 
-### 10.2. LdapName.equals không phải schema-aware distinguishedNameMatch
+### 10.2. LdapName.equals Is Not Schema-Aware distinguishedNameMatch
 
-Đây là giới hạn cần nhớ khi dùng Java để so sánh DN.
+This is an essential limitation to keep in mind when comparing DNs in Java.
 
-JDK Javadoc mô tả LdapName/Rdn equality theo quy tắc của implementation:
+The JDK Javadoc describes `LdapName`/`Rdn` equality according to the implementation's rules:
 
-- Attribute type được so sánh không phân biệt hoa thường.
-- String value được so sánh không phân biệt hoa thường.
-- Các dạng escape/quoting/UTF-8 hex tương đương được xem bằng nhau.
-- Thứ tự AVA trong một multi-valued RDN không có ý nghĩa.
+- Attribute types are compared case-insensitively.
+- String values are compared case-insensitively.
+- Equivalent escaping/quoting/UTF-8 hex forms are treated as equal.
+- AVA order within a multi-valued RDN is insignificant.
 
-Trong khi đó, RFC 4517 distinguishedNameMatch so sánh giá trị AVA theo equality matching rule của từng attribute type. Vì vậy, LdapName.equals() là công cụ parse và so sánh cấu trúc hữu ích trong Java, nhưng không nên xem nó là bản triển khai đầy đủ matching semantics của mọi schema LDAP. Đặc biệt với attribute custom có caseExactMatch hoặc matching rule riêng, phép so sánh JNDI có thể cho kết quả khác server.
+Meanwhile, RFC 4517 `distinguishedNameMatch` compares AVA values using each attribute type's equality matching rule. Therefore, `LdapName.equals()` is a useful structural parsing and comparison tool in Java, but it must not be treated as a full implementation of every LDAP schema's matching semantics. Specifically, for custom attributes with `caseExactMatch` or specialized matching rules, JNDI comparison can disagree with the server.
 
-Khi cần kết quả có thẩm quyền theo schema, hãy để LDAP server thực hiện phép so sánh trên thuộc tính DN có matching rule phù hợp, hoặc triển khai comparator có schema/matching-rule metadata rõ ràng. Không tự suy ra rule của attribute từ tên hiển thị.
+When schema-authoritative results are needed, let the LDAP server perform comparisons on DN attributes with the appropriate matching rule, or implement a comparator with explicit schema/matching-rule metadata. Never infer an attribute's rule from its display name.
 
-### 10.3. Parser không thay thế schema validation
+### 10.3. The Parser Does Not Replace Schema Validation
 
-Javadoc của JNDI mô tả LdapName theo cú pháp RFC 2253, phiên bản tiền nhiệm đã được RFC 4514 thay thế. Parser có chủ ý chấp nhận một số dạng biểu diễn rộng và không phát hiện mọi vi phạm của một DN không hợp lệ. Parser cũng không truy vấn schema của LDAP server để xác nhận attribute type, object class hoặc quyền tồn tại của entry.
+JNDI's Javadoc describes `LdapName` in terms of RFC 2253 syntax, the predecessor replaced by RFC 4514. The parser intentionally accepts a broad range of representations and does not catch every violation of an invalid DN. Nor does the parser query the LDAP server's schema to validate attribute types, object classes, or entry existence permissions.
 
-Vì vậy, parse thành công chỉ chứng minh chuỗi được JNDI chuyển thành cấu trúc Name. Directory server vẫn là nơi quyết định DN có hợp lệ trong naming context và schema cụ thể hay không. Khi tích hợp với server/thiết bị directory khác nhau, hãy có interoperability test cho các DN có Unicode, binary value, attribute descriptor và escape đặc biệt.
+Thus, successful parsing only proves that JNDI converted the string into a `Name` structure. The directory server remains the authority on whether the DN is valid in a given naming context and schema. When integrating with different directory servers or appliances, include interoperability tests for DNs with Unicode, binary values, attribute descriptors, and special escapes.
 
-## 11. Những trường hợp JNDI LdapName có thể xem bằng nhau
+## 11. Cases Where JNDI LdapName May Consider Names Equal
 
-Ví dụ minh họa theo semantics JDK:
+Illustrative example under JDK semantics:
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -307,9 +307,9 @@ public class DnExamples {
 }
 ~~~
 
-Trong source Java, hai backslash trước escape là cần thiết để runtime string có một backslash theo cú pháp DN. Ví dụ trên minh họa cùng dấu phẩy trong CN được viết bằng escape ký tự và escape hex.
+In Java source, two backslashes before the escape are needed so the runtime string contains one backslash per DN syntax. The example shows the same comma in CN written using character escaping and hex escaping.
 
-Một ví dụ multi-valued RDN:
+A multi-valued RDN example:
 
 ~~~java
 LdapName first = new LdapName(
@@ -323,9 +323,9 @@ LdapName second = new LdapName(
 boolean same = first.equals(second);
 ~~~
 
-Thứ tự AVA thay đổi nhưng các cặp type/value vẫn tương ứng.
+AVA order changes while the type/value pairs still match.
 
-### 11.1. Những trường hợp không nên coi bằng nhau
+### 11.1. Cases That Must Not Be Considered Equal
 
 ~~~java
 LdapName first = new LdapName(
@@ -344,11 +344,11 @@ System.out.println(first.equals(differentParent)); // false
 System.out.println(first.equals(differentOrder));   // false
 ~~~
 
-Đây là các DN có cấu trúc khác nhau. Không được sắp xếp RDN để biến chúng thành cùng một tên.
+These are structurally different DNs. Never sort RDNs to turn them into the same name.
 
-## 12. Xây dựng DN từ Rdn thay vì nối chuỗi
+## 12. Building DNs from Rdn Instead of String Concatenation
 
-Khi tạo DN động, dùng Rdn và LdapName:
+When building DNs dynamically, use `Rdn` and `LdapName`:
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -370,33 +370,33 @@ public class DnBuilderExample {
 }
 ~~~
 
-Rdn("uid", uid) nhận giá trị chưa escape như một giá trị literal và chịu trách nhiệm tạo biểu diễn RDN hợp lệ. Nếu UID chứa dấu phẩy, dấu cộng, backslash hoặc ký tự đặc biệt, toString() sẽ escape để không bị hiểu nhầm thành ranh giới RDN.
+`Rdn("uid", uid)` accepts an unescaped value as a literal value and produces a valid RDN representation. If UID contains commas, plus signs, backslashes, or special characters, `toString()` escapes them so they are not mistaken for RDN boundaries.
 
-Kết quả có thể tương tự:
+The output looks similar to:
 
 ~~~text
 uid=lan\,contractor,ou=people,dc=example,dc=org
 ~~~
 
-Không viết:
+Do not write:
 
 ~~~java
 String dn = "uid=" + uid + ",ou=people,dc=example,dc=org";
 ~~~
 
-Nếu uid có dấu phẩy, dấu cộng, backslash hoặc ký tự đặc biệt, chuỗi ghép có thể bị parse thành cấu trúc khác.
+If `uid` contains commas, plus signs, backslashes, or special characters, the concatenated string can parse into a different structure.
 
-### 12.1. Thứ tự khi add RDN vào LdapName
+### 12.1. Ordering When Adding RDNs to LdapName
 
-LdapName đánh số RDN từ phải sang trái so với cách hiển thị DN. Với:
+`LdapName` numbers RDNs from right to left relative to DN display order. For:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-JDK mô tả index 0 là RDN bên phải nhất (dc=org), index tiếp theo là dc=example, rồi ou=people, cuối cùng mới tới uid=lan.
+The JDK defines index 0 as the rightmost RDN (`dc=org`), the next index as `dc=example`, then `ou=people`, and finally `uid=lan`.
 
-Vì vậy, đoạn code:
+Therefore, the snippet:
 
 ~~~java
 LdapName dn = new LdapName("dc=example,dc=org");
@@ -404,19 +404,19 @@ dn.add(new Rdn("ou", "people"));
 dn.add(new Rdn("uid", "lan"));
 ~~~
 
-tạo DN có biểu diễn:
+creates a DN with representation:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Khi thao tác add, remove, getRdn hoặc getPrefix, hãy nhớ thứ tự index nội bộ này. Tham khảo [JDK LdapName class description](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/javax/naming/ldap/LdapName.html).
+When calling `add`, `remove`, `getRdn`, or `getPrefix`, keep this internal indexing order in mind. See [JDK LdapName class description](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/javax/naming/ldap/LdapName.html).
 
-## 13. Kiểm tra DN có nằm dưới base DN hay không
+## 13. Checking Whether a DN Lies Under a Base DN
 
-Một use case thường gặp là kiểm tra entry có nằm trong naming context mà service được phép truy cập không.
+A common use case is verifying whether an entry lies inside the naming context a service is permitted to access.
 
-Ví dụ:
+Example:
 
 ~~~text
 Entry DN:
@@ -426,7 +426,7 @@ Base DN:
 dc=example,dc=org
 ~~~
 
-Trong chuỗi hiển thị, base DN là phần hậu tố bên phải. Tuy nhiên LdapName lưu/index RDN từ phải sang trái; vì thế startsWith() có thể được dùng để kiểm tra base suffix theo cấu trúc Name.
+In the display string, the base DN is the right-hand suffix. However, `LdapName` stores/indexes RDNs from right to left; therefore `startsWith()` can be used to check the base suffix on the `Name` structure.
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -439,7 +439,7 @@ public static boolean isUnderBase(
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 LdapName entry = new LdapName(
@@ -453,23 +453,23 @@ LdapName base = new LdapName(
 System.out.println(entry.startsWith(base)); // true
 ~~~
 
-Điều này có thể gây bất ngờ vì người đọc thấy base nằm ở bên phải chuỗi. JDK đánh số RDN bên phải nhất tại index 0; startsWith kiểm tra prefix của chuỗi component nội bộ. Xem [LdapName startsWith API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html#startsWith(javax.naming.Name)).
+This can surprise readers because the base sits on the right side of the string. The JDK indexes the rightmost RDN at index 0; `startsWith` checks the prefix of the internal component sequence. See [LdapName startsWith API](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html#startsWith(javax.naming.Name)).
 
-### 13.1. Tránh kiểm tra base bằng String.endsWith
+### 13.1. Avoid Checking Base with String.endsWith
 
-Không dùng:
+Avoid:
 
 ~~~java
 boolean allowed = entryDnText.endsWith(baseDnText);
 ~~~
 
-Vì phép so sánh chuỗi không hiểu escaping, case, AVA hoặc ranh giới RDN. Ví dụ một giá trị CN có chứa text giống base DN có thể làm kiểm tra chuỗi trở nên khó tin cậy. Parse cả hai DN rồi so sánh cấu trúc.
+String comparison does not understand escaping, case, AVAs, or RDN boundaries. For example, a CN value containing text resembling the base DN can make string checks unreliable. Parse both DNs and compare structurally.
 
-**Lưu ý bảo mật:** kiểm tra suffix bằng LdapName.startsWith() chỉ là kiểm tra cấu trúc theo semantics JNDI. Nếu hệ thống dựa vào schema-specific matching rule, alias attribute type hoặc các attribute value đặc biệt, hãy bổ sung kiểm chứng theo directory schema và server. Không coi một phép so sánh cục bộ là authorization hoàn chỉnh nếu DN đến từ caller không đáng tin cậy.
+**Security note:** checking the suffix via `LdapName.startsWith()` is purely a structural check under JNDI semantics. If the system depends on schema-specific matching rules, attribute type aliases, or special attribute values, add validation against the directory schema and server. Never treat a local comparison as complete authorization when DNs come from untrusted callers.
 
-## 14. Đọc các RDN từ LdapName
+## 14. Reading RDNs from LdapName
 
-Có thể duyệt từng thành phần:
+You can iterate through each component:
 
 ~~~java
 LdapName dn = new LdapName(
@@ -483,7 +483,7 @@ for (int i = 0; i < dn.size(); i++) {
 }
 ~~~
 
-Theo cách đánh số của JDK, thứ tự in ra là từ root về leaf:
+Per JDK numbering, the printed order runs from root to leaf:
 
 ~~~text
 0 -> dc=org
@@ -492,9 +492,9 @@ Theo cách đánh số của JDK, thứ tự in ra là từ root về leaf:
 3 -> uid=lan
 ~~~
 
-getRdn(size() - 1) trả RDN bên trái nhất, thường là RDN định danh entry. getRdn(0) trả RDN bên phải nhất, gần root hơn.
+`getRdn(size() - 1)` returns the leftmost RDN, typically the entry's naming RDN. `getRdn(0)` returns the rightmost RDN, closer to the root.
 
-### 14.1. Đọc AVA từ một RDN
+### 14.1. Reading AVAs from an RDN
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -510,71 +510,71 @@ System.out.println("AVA count: " + leaf.size());
 System.out.println(leaf.toAttributes());
 ~~~
 
-Với multi-valued RDN, getType() và getValue() là tiện ích cho một AVA trong RDN. Nếu RDN có nhiều AVA, không giả định method đó đại diện cho toàn bộ RDN. Dùng toAttributes() để xem toàn bộ các mapping type/value.
+For multi-valued RDNs, `getType()` and `getValue()` are convenience methods for one AVA in the RDN. If an RDN has multiple AVAs, do not assume those methods represent the entire RDN. Use `toAttributes()` to inspect all type/value mappings.
 
-## 15. Không tự chuẩn hóa toàn bộ DN bằng lowercase
+## 15. Do Not Normalize Entire DNs by Lowercasing
 
-Vì sao đoạn code sau nguy hiểm?
+Why is the following code dangerous?
 
 ~~~java
 String key = dn.toLowerCase();
 ~~~
 
-Một số vấn đề:
+Several issues:
 
-1. Làm thay đổi giá trị AVA dù matching rule của attribute có thể phân biệt hoa thường.
-2. Không parse được dấu phẩy/dấu cộng đã escape.
-3. Không giải mã escape hex.
-4. Không nhận biết nhiều AVA trong một RDN.
-5. Không biết attribute descriptor có alias/schema mapping ra sao.
-6. Không áp dụng đúng Unicode preparation/matching rule.
-7. Không giải quyết thứ tự RDN sai.
-8. Không tạo canonical representation theo RFC 4514.
+1. Alters AVA values even when an attribute's matching rule may be case-sensitive.
+2. Fails to parse escaped commas and plus signs.
+3. Fails to decode hex escapes.
+4. Fails to recognize multiple AVAs within a single RDN.
+5. Does not know attribute descriptor aliases or schema mappings.
+6. Fails to apply proper Unicode preparation/matching rules.
+7. Fails to detect invalid RDN ordering.
+8. Does not produce a canonical representation under RFC 4514.
 
-Tương tự, các thao tác sau cũng không phải canonicalization hợp lệ:
+Likewise, the following operations are not valid canonicalization either:
 
-- trim toàn bộ chuỗi.
-- Xóa mọi dấu cách.
-- Thay nhiều dấu cách thành một.
-- Sort tất cả RDN theo alphabet.
-- Sort mọi phần tử sau khi split theo dấu phẩy.
-- Chuyển dấu escape hex thành ký tự bằng regex.
-- Unicode normalize tất cả AVA bằng một quy tắc chung.
-- Chuyển attribute type từ descriptor sang OID theo một bảng tự viết không đồng bộ với schema.
+- Trimming the entire string.
+- Removing all spaces.
+- Collapsing multiple spaces into one.
+- Sorting all RDNs alphabetically.
+- Sorting elements after splitting on commas.
+- Converting hex escapes to characters using regex.
+- Unicode-normalizing all AVAs with a single blanket rule.
+- Converting attribute types from descriptors to OIDs via an ad-hoc map out of sync with the schema.
 
-Nếu mục tiêu chỉ là phát hiện hai chuỗi có thể biểu diễn cùng DN theo semantics JNDI, parse bằng LdapName rồi so sánh. Nếu mục tiêu là matching theo schema, hãy dùng matching rule server hoặc comparator có schema cụ thể.
+If your goal is simply to detect whether two strings can represent the same DN under JNDI semantics, parse with `LdapName` and compare. If your goal is schema-compliant matching, use the server's matching rules or a schema-specific comparator.
 
-## 16. DN và định danh bền vững: entry có thể đổi tên
+## 16. DN and Durable Identity: Entries Can Be Renamed
 
-DN định danh vị trí entry trong cây directory. Nếu entry được rename hoặc move sang OU khác, DN thay đổi:
+A DN identifies an entry's position in the directory tree. If an entry is renamed or moved to another OU, its DN changes:
 
 ~~~text
-Trước:
+Before:
 uid=lan,ou=people,dc=example,dc=org
 
-Sau:
+After:
 uid=lan,ou=engineering,dc=example,dc=org
 ~~~
 
-Entry có thể vẫn là cùng một đối tượng nghiệp vụ, nhưng DN mới khác DN cũ. Một ứng dụng lưu DN làm khóa chính bên ngoài có thể giữ lại tham chiếu cũ sau khi entry được move.
+The entry may still be the same business object, yet the new DN differs from the old DN. An application storing the DN as an external primary key can retain stale references after the entry is moved.
 
-RFC 4530 định nghĩa operational attribute entryUUID: UUID do server gán cho entry, bất biến trong vòng đời entry theo đặc tả và có thể giúp nhận diện entry sau khi rename. Mức hỗ trợ attribute này phụ thuộc directory server. Xem [RFC 4530 — entryUUID](https://www.rfc-editor.org/rfc/rfc4530).
+RFC 4530 defines the operational attribute `entryUUID`: a server-assigned UUID for an entry, immutable across the entry's lifetime per the specification and useful for identifying the entry after renames. Support for this attribute depends on the directory server. See [RFC 4530 — entryUUID](https://www.rfc-editor.org/rfc/rfc4530).
 
-Trong Microsoft Active Directory, hệ thống có thể dùng objectGUID như định danh ổn định theo semantics riêng của AD. Hãy dùng identifier mà directory thực tế hỗ trợ và bảo đảm quyền đọc phù hợp.
+In Microsoft Active Directory, systems may use `objectGUID` as a stable identifier under AD's own semantics. Use the identifier actually supported by your directory and ensure appropriate read permissions.
 
-| Giá trị | Vai trò | Có thể thay đổi khi rename/move? |
+| Value | Role | Can Change on Rename/Move? |
 |---|---|---|
-| DN | Địa chỉ/định danh entry trong cây | Có |
-| RDN | Thành phần tên ở cấp entry | Có |
-| entryUUID | UUID do server gán theo RFC 4530 | Không theo đặc tả entryUUID |
-| objectGUID | Identifier đặc thù Active Directory | Theo semantics của AD |
-| UID/email | Thuộc tính nghiệp vụ | Có thể thay đổi theo chính sách tổ chức |
+| DN | Entry address/location in the tree | Yes |
+| RDN | Entry-level name component | Yes |
+| `entryUUID` | Server-assigned UUID per RFC 4530 | No per `entryUUID` spec |
+| `objectGUID` | Active Directory-specific identifier | Per AD semantics |
+| UID/email | Business attributes | May change per organizational policy |
 
-Không suy luận UID hay email luôn bất biến. Nếu ứng dụng cần khóa liên kết lâu dài, hãy chọn immutable identifier phù hợp với directory và nghiệp vụ.
+Do not assume UID or email are always immutable. If an application needs a long-lived correlation key, select an immutable identifier appropriate to the directory and business domain.
 
-## 17. Dùng DN trong Spring LDAP
+## 17. Using DNs in Spring LDAP
 
-Spring LDAP dùng kiểu Name/LdapName cho các thao tác directory. Có thể parse DN thành LdapName trước khi gọi template.
+Spring LDAP uses `Name`/`LdapName` for directory operations. You can parse a DN into an `LdapName` before calling the template.
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -604,28 +604,28 @@ public class PersonLookupService {
 }
 ~~~
 
-Ví dụ giả định ContextSource.base đã cấu hình dc=example,dc=org, nên DN truyền vào là tương đối. Nếu ContextSource.base rỗng, cần truyền DN đầy đủ phù hợp với directory root. Spring LDAP mô tả rằng các DN đưa vào/nhận về operation sẽ tương đối với base DN nếu base được cấu hình. Xem [Spring LDAP configuration](https://docs.spring.io/spring-ldap/reference/configuration.html).
+The example assumes `ContextSource.base` is configured as `dc=example,dc=org`, so the passed DN is relative. If `ContextSource.base` is empty, pass the full DN appropriate to the directory root. Spring LDAP documents that DNs passed to and received from operations are relative to the base DN when a base is configured. See [Spring LDAP configuration](https://docs.spring.io/spring-ldap/reference/configuration.html).
 
-PersonEntry và PersonAttributesMapper là class minh họa của ứng dụng. Đoạn code chỉ cho thấy cách truyền LdapName làm DN; mapper phải đọc attribute theo schema của directory.
+`PersonEntry` and `PersonAttributesMapper` are illustrative application classes. The snippet only shows passing `LdapName` as a DN; the mapper must read attributes according to the directory schema.
 
-### 17.1. Đừng dùng String compare cho DN nhận từ repository
+### 17.1. Do Not Use String Comparison on DNs Received from Repositories
 
-Nếu entity ODM có trường:
+If an ODM entity has the field:
 
 ~~~java
 @Id
 private Name dn;
 ~~~
 
-hãy giữ kiểu Name/LdapName xuyên suốt tầng xử lý khi phù hợp. Không chuyển sang String rồi so sánh equalsIgnoreCase() hoặc lowercase trước khi quyết định cùng entry.
+preserve the `Name`/`LdapName` type across processing layers where appropriate. Do not convert to `String` and compare with `equalsIgnoreCase()` or lowercasing before deciding two references point to the same entry.
 
-Khi serialize ra JSON/API, có thể xuất DN string theo RFC 4514 để hiển thị hoặc truyền tải. Khi nhận lại, parse thành LdapName, kiểm tra quyền và naming context; không dùng raw string như bằng chứng caller có quyền truy cập entry.
+When serializing to JSON/APIs, you may output an RFC 4514 DN string for display or transport. Upon receiving it back, parse it into `LdapName` and validate permissions and naming context; never treat a raw string as proof that the caller is authorized to access the entry.
 
-## 18. LdapName mutable: cẩn thận khi dùng làm Map key
+## 18. LdapName Is Mutable: Be Careful When Using It as a Map Key
 
-LdapName có các method thay đổi cấu trúc như add() và remove(). Nó không phải immutable value object.
+`LdapName` has structural mutation methods such as `add()` and `remove()`. It is not an immutable value object.
 
-Không nên:
+Avoid:
 
 ~~~java
 Map<LdapName, PersonEntry> people = new HashMap<>();
@@ -638,19 +638,19 @@ people.put(dn, person);
 
 dn.remove(dn.size() - 1);
 
-// Hash/equality của key đã thay đổi sau khi put.
+// Hash/equality of the key changed after put.
 ~~~
 
-Nếu key thay đổi sau khi đưa vào HashMap hoặc HashSet, cấu trúc hash có thể không tìm thấy key ở bucket cũ.
+If a key is mutated after insertion into a `HashMap` or `HashSet`, the hash structure may fail to find the key in its original bucket.
 
-Cách an toàn:
+Safe practices:
 
-- Không mutate LdapName sau khi dùng làm key.
-- Tạo bản copy trước khi chỉnh sửa.
-- Giữ LdapName trong một wrapper immutable của ứng dụng.
-- Nếu dùng String làm key lưu trữ, phải xác định rõ đó là representation string phục vụ serialization hay một canonical key do ứng dụng định nghĩa; không gọi nó là canonical DN theo RFC 4514.
+- Never mutate an `LdapName` after using it as a key.
+- Create a copy before modifying.
+- Hold `LdapName` inside an immutable application wrapper.
+- If using `String` as a storage key, explicitly specify whether it is a display serialization string or an application-defined canonical key; do not call it an RFC 4514 canonical DN.
 
-Ví dụ clone trước khi thêm RDN:
+Example cloning before adding an RDN:
 
 ~~~java
 LdapName original = new LdapName(
@@ -661,23 +661,23 @@ LdapName modified = (LdapName) original.clone();
 modified.add(new Rdn("ou", "archive"));
 ~~~
 
-original không bị thay đổi khi modified được chỉnh sửa.
+`original` remains unchanged when `modified` is updated.
 
-## 19. DN escaping khác LDAP filter escaping
+## 19. DN Escaping Differs from LDAP Filter Escaping
 
-Hai chuẩn thường bị nhầm:
+Two commonly confused standards:
 
-| Chuẩn | Dùng cho | Ví dụ |
+| Standard | Used For | Example |
 |---|---|---|
-| RFC 4514 | Biểu diễn/parse DN | cn=Smith\, Alice,ou=people |
-| RFC 4515 | Biểu diễn LDAP search filter | (cn=Smith\2c Alice) |
+| RFC 4514 | Representing/parsing DNs | `cn=Smith\, Alice,ou=people` |
+| RFC 4515 | Representing LDAP search filters | `(cn=Smith\2c Alice)` |
 
-Một giá trị DN được nhúng vào filter phải trải qua hai lớp:
+A DN value embedded inside a filter must go through two layers:
 
-1. Xây dựng DN hợp lệ theo RFC 4514.
-2. Escape toàn bộ DN string như một assertion value trong filter theo RFC 4515.
+1. Build a valid DN per RFC 4514.
+2. Escape the entire DN string as an assertion value inside the filter per RFC 4515.
 
-Ví dụ filter tìm group có member bằng DN của Lan:
+Example filter finding groups whose `member` equals Lan's DN:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -686,26 +686,26 @@ import static org.springframework.ldap.query.LdapQueryBuilder.query;
 
 String memberDn = personDn.toString();
 
-// Dùng API query builder để encode assertion value.
+// Use the query builder API to encode the assertion value.
 LdapQuery query = query()
     .base("ou=groups")
     .where("member").is(memberDn);
 ~~~
 
-Không dùng Rdn.escapeValue() để escape filter. Hàm đó escape giá trị của RDN theo cú pháp DN, không phải cú pháp filter.
+Do not use `Rdn.escapeValue()` to escape filters. That method escapes an RDN value according to DN syntax, not filter syntax.
 
-Không ghép filter thủ công:
+Do not assemble filters manually:
 
 ~~~java
 String filter =
     "(member=" + personDn.toString() + ")";
 ~~~
 
-Nếu DN chứa dấu ngoặc, dấu sao hoặc backslash, raw concatenation có thể làm sai cú pháp filter hoặc mở ra LDAP injection. Dùng LdapQueryBuilder hoặc API filter encoder phù hợp. Xem [RFC 4515 — LDAP Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515).
+If the DN contains parentheses, asterisks, or backslashes, raw concatenation can break filter syntax or open LDAP injection. Use `LdapQueryBuilder` or an appropriate filter encoder API. See [RFC 4515 — LDAP Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515).
 
-## 20. Không dùng DN tùy ý từ client để kiểm tra quyền
+## 20. Do Not Use Arbitrary Client-Supplied DNs for Access Control
 
-Một API có thể nhận request:
+An API might receive a request:
 
 ~~~json
 {
@@ -713,42 +713,42 @@ Một API có thể nhận request:
 }
 ~~~
 
-Parse thành LdapName giúp xác nhận cú pháp có thể đọc được, nhưng không chứng minh:
+Parsing into `LdapName` confirms readable syntax, but does not prove:
 
-- Entry tồn tại.
-- Caller được phép đọc hoặc sửa entry.
-- DN thuộc tenant của caller.
-- DN nằm trong base DN mà service được phép thao tác.
-- Attribute type/value tuân theo schema server.
-- DN không trỏ tới một entry khác sau rename/delete/recreate.
+- The entry exists.
+- The caller is permitted to read or modify the entry.
+- The DN belongs to the caller's tenant.
+- The DN lies within a base DN the service is allowed to access.
+- Attribute types/values comply with the server schema.
+- The DN does not point to a different entry after rename/delete/recreate.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Xác thực caller.
-2. Xác định tenant/OU từ identity và policy server-side.
-3. Parse DN bằng LdapName.
-4. Kiểm tra DN nằm dưới base được phép theo cấu trúc.
-5. Kiểm tra authorization theo domain policy.
-6. Thực hiện lookup/search bằng service account least-privilege.
-7. Không coi LdapName.equals() là cơ chế authorization duy nhất.
+1. Authenticate the caller.
+2. Determine tenant/OU from server-side identity and policy.
+3. Parse the DN with `LdapName`.
+4. Structurally verify the DN lies under an allowed base.
+5. Enforce authorization per domain policy.
+6. Perform lookup/search with a least-privilege service account.
+7. Never treat `LdapName.equals()` as the sole authorization mechanism.
 
-DN có thể chứa thông tin nhận dạng cá nhân như tên, email hoặc vị trí tổ chức. Không ghi toàn bộ DN ra log công khai nếu không cần thiết.
+DNs can contain personally identifiable information such as names, email addresses, or organizational placement. Avoid writing full DNs to public logs unless necessary.
 
-## 21. Unit test cho DN equality và cấu trúc
+## 21. Unit Testing DN Equality and Structure
 
-Các test nên bao phủ ít nhất:
+Tests should cover at least:
 
-- Hai chuỗi có khác biệt về hoa/thường và dấu cách.
-- Escape ký tự và escape hex tương đương.
-- Multi-valued RDN có thứ tự AVA khác nhau.
-- Thứ tự RDN khác nhau.
-- Base DN khác nhau.
-- DN có giá trị chứa dấu phẩy.
-- DN Unicode.
-- DN sai cú pháp.
-- Phân biệt LdapName.equals() với matching rule schema-specific.
+- Two strings differing in case and whitespace.
+- Equivalent character escapes and hex escapes.
+- Multi-valued RDNs with different AVA ordering.
+- Different RDN ordering.
+- Different base DNs.
+- DNs with values containing commas.
+- Unicode DNs.
+- Malformed DNs.
+- Distinguishing `LdapName.equals()` from schema-specific matching rules.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -837,33 +837,33 @@ class DnComparisonTest {
 }
 ~~~
 
-Các test trên kiểm tra semantics của JNDI parser. Chúng không thay thế test với LDAP server để xác nhận matching rule/schema thực tế.
+These tests verify JNDI parser semantics. They do not replace tests against an LDAP server to confirm actual matching rules and schema behavior.
 
-### 21.1. Test khác biệt giữa JNDI và matching rule schema
+### 21.1. Testing Differences Between JNDI and Schema Matching Rules
 
-Nếu schema có attribute custom với equality matching rule phân biệt hoa thường, hãy tạo integration test với server test đúng schema:
+If the schema has a custom attribute with a case-sensitive equality matching rule, create an integration test against a test server with the exact schema:
 
-- Thêm một entry hoặc attribute DN value dùng attribute type đó.
-- So sánh bằng Java LdapName.equals().
-- Dùng LDAP Search filter có equality assertion theo schema server.
-- Quan sát kết quả hai phía.
-- Ghi rõ comparator nào là nguồn sự thật trong ứng dụng.
+- Add an entry or a DN-valued attribute using that attribute type.
+- Compare with Java `LdapName.equals()`.
+- Use an LDAP Search filter with an equality assertion evaluated by the server schema.
+- Observe results on both sides.
+- Document which comparator serves as the source of truth in the application.
 
-Không dùng mock để giả định matching rule server; mock chỉ xác minh code gọi đúng API.
+Do not use mocks to assume server matching rules; mocks only verify that code calls the right APIs.
 
-## 22. Integration test với LDAP directory
+## 22. Integration Testing with an LDAP Directory
 
-Một integration test hữu ích có thể xác minh:
+A useful integration test can verify:
 
-1. Entry Lan tồn tại tại DN dự kiến.
-2. LdapTemplate.lookup(Name, mapper) đọc được entry.
-3. Một filter có thuộc tính DN như member so sánh assertion theo matching rule của schema.
-4. Sau khi rename entry, DN mới lookup được và DN cũ không còn là địa chỉ hiện tại.
-5. Nếu server cung cấp entryUUID, giá trị này vẫn giữ nguyên qua rename theo đặc tả RFC 4530.
+1. Lan's entry exists at the expected DN.
+2. `LdapTemplate.lookup(Name, mapper)` reads the entry.
+3. A filter with a DN-valued attribute like `member` evaluates the assertion according to the schema's matching rule.
+4. After renaming the entry, the new DN can be looked up and the old DN is no longer the current address.
+5. If the server provides `entryUUID`, this value remains unchanged across the rename per RFC 4530.
 
-Khi đọc entryUUID, yêu cầu rõ operational attribute này trong projection/query và xác minh bind account được phép đọc. Operational attributes thường không nằm trong danh sách user attributes mặc định mà client lấy về.
+When reading `entryUUID`, explicitly request this operational attribute in the projection/query and verify the bind account is permitted to read it. Operational attributes are usually excluded from the default user attribute list returned to clients.
 
-Ví dụ logic kiểm tra:
+Example verification logic:
 
 ~~~java
 @Test
@@ -885,43 +885,43 @@ void entryIdentityAndDnLocationAreDifferentConcepts() {
 }
 ~~~
 
-PersonSnapshot, directoryReader và directoryWriter là abstraction của ứng dụng. Test cần dùng LDAP server hỗ trợ entryUUID, quyền rename phù hợp và fixture không có DN đích trùng. Không giả định mọi directory server đều hỗ trợ attribute operational này.
+`PersonSnapshot`, `directoryReader`, and `directoryWriter` are application abstractions. The test requires an LDAP server supporting `entryUUID`, appropriate rename permissions, and fixtures without conflicting destination DNs. Do not assume every directory server supports this operational attribute.
 
-## 23. Các lỗi thường gặp khi so sánh DN
+## 23. Common Mistakes When Comparing DNs
 
-| Cách làm | Vấn đề | Cách sửa |
+| Approach | Problem | Fix |
 |---|---|---|
-| String.equals() | Không nhận biết biểu diễn tương đương | Parse thành LdapName |
-| equalsIgnoreCase() | Vẫn chỉ so sánh text; không hiểu escape/RDN | Dùng parser DN |
-| toLowerCase() toàn bộ DN | Làm thay đổi giá trị theo matching rule không đồng nhất | Không lowercase chuỗi DN |
-| split(",") | Hỏng khi giá trị có dấu phẩy escape | Dùng LdapName |
-| Sort mọi RDN | Phá thứ tự cây DN | Giữ nguyên RDN sequence |
-| Sort AVA bằng chuỗi | Có thể sai khi value escape hoặc type mapping | Dùng Rdn equality |
-| Tự xóa backslash | Làm thay đổi giá trị AVA | Dùng parser/escape API |
-| Dùng Rdn.escapeValue cho filter | Nhầm RFC 4514 với RFC 4515 | Dùng filter builder |
-| Coi LdapName.equals là schema-aware | Bỏ qua matching rule cụ thể của attribute type | Dùng server matching rule hoặc comparator schema-aware |
-| Lưu DN làm primary key bất biến | DN thay đổi khi rename/move | Dùng immutable identifier như entryUUID nếu được hỗ trợ |
-| Tin rằng parse thành công nghĩa DN tồn tại | Parser không truy cập server | Lookup/search để xác minh entry |
-| Dùng DN từ client để phân quyền | DN hợp lệ không đồng nghĩa caller được phép | Authorization server-side |
+| `String.equals()` | Fails to recognize equivalent representations | Parse into `LdapName` |
+| `equalsIgnoreCase()` | Still plain text comparison; ignores escaping/RDNs | Use a DN parser |
+| Lowercasing entire DN | Alters values inconsistently with matching rules | Do not lowercase DN strings |
+| `split(",")` | Breaks when values contain escaped commas | Use `LdapName` |
+| Sorting all RDNs | Destroys DN tree ordering | Preserve RDN sequence |
+| Sorting AVAs as strings | Breaks on escaped values or type mappings | Use `Rdn` equality |
+| Stripping backslashes manually | Corrupts AVA values | Use parser/escape APIs |
+| Using `Rdn.escapeValue` for filters | Confuses RFC 4514 with RFC 4515 | Use filter builder |
+| Treating `LdapName.equals` as schema-aware | Ignores attribute-type-specific matching rules | Use server matching rules or schema-aware comparator |
+| Storing DN as an immutable primary key | DN changes on rename/move | Use an immutable identifier like `entryUUID` if supported |
+| Assuming successful parse means DN exists | Parser does not contact server | Lookup/search to verify entry |
+| Using client-supplied DN for authorization | Valid DN does not mean caller is authorized | Server-side authorization |
 
-## 24. Hướng dẫn thiết kế comparator trong ứng dụng
+## 24. Guide to Designing Comparators in Applications
 
-Trước khi viết comparator, hãy xác định yêu cầu chính xác:
+Before writing a comparator, define the exact requirement:
 
-| Nhu cầu | Công cụ/phương pháp |
+| Need | Tool / Method |
 |---|---|
-| Kiểm tra hai chuỗi có parse được thành DN không | new LdapName(String) |
-| So sánh theo semantics JNDI | LdapName.equals() |
-| Kiểm tra DN có thuộc base DN theo cấu trúc Name | entryDn.startsWith(baseDn) |
-| Tạo RDN có ký tự đặc biệt | new Rdn(type, literalValue) |
-| Xây dựng DN động | LdapName.add(Rdn) hoặc Spring LDAP name builder phù hợp version |
-| So sánh DN-valued attribute theo schema | Để LDAP server áp dụng equality matching rule |
-| Nhận diện cùng entry sau rename | entryUUID hoặc immutable ID do directory cung cấp |
-| Authorization theo tenant/OU | Parse DN, kiểm tra base và áp dụng policy caller/server-side |
+| Check whether two strings parse as DNs | `new LdapName(String)` |
+| Compare under JNDI semantics | `LdapName.equals()` |
+| Check if a DN belongs under a base DN structurally | `entryDn.startsWith(baseDn)` |
+| Create an RDN with special characters | `new Rdn(type, literalValue)` |
+| Construct dynamic DNs | `LdapName.add(Rdn)` or version-appropriate Spring LDAP name builder |
+| Compare DN-valued attributes per schema | Let the LDAP server apply equality matching rules |
+| Identify the same entry after rename | `entryUUID` or directory-provided immutable ID |
+| Authorization by tenant/OU | Parse DN, verify base, and enforce caller/server-side policy |
 
-### 24.1. Một wrapper rõ ràng hơn cho domain code
+### 24.1. A Clearer Wrapper for Domain Code
 
-Nếu ứng dụng cần phân biệt comparator JNDI và matching theo server, đặt tên method để nói rõ semantics:
+If the application needs to distinguish JNDI comparators from server-side matching, name methods to reflect exact semantics:
 
 ~~~java
 public final class DirectoryDn {
@@ -951,117 +951,117 @@ public final class DirectoryDn {
 }
 ~~~
 
-Tên sameJndiName làm rõ đây là equality theo JNDI. Không đặt tên chung như isSameEntry nếu method chưa kiểm tra schema/server/immutable identity.
+The name `sameJndiName` clarifies that this is JNDI-level equality. Avoid generic names like `isSameEntry` if the method does not check schema, server state, or immutable identity.
 
-Trong ứng dụng lớn, wrapper có thể giữ immutable identifier và DN location riêng biệt, tránh nhầm một địa chỉ có thể thay đổi với một định danh nghiệp vụ ổn định.
+In larger applications, a wrapper can keep the immutable identifier and DN location separate, preventing confusion between a mutable address and a stable business identity.
 
-## 25. Bài tập thực hành
+## 25. Hands-On Exercises
 
-### Bài 1 — Biểu diễn khác nhau
+### Exercise 1 — Different Representations
 
-Cho hai DN:
+Given two DNs:
 
 ~~~text
 CN=Smith\, Alice,OU=People,DC=example,DC=org
 cn=Smith\2C Alice, ou=People, dc=example, dc=org
 ~~~
 
-Giải thích vì sao string equality trả false, parser DN có thể coi hai representation tương đương và những yếu tố nào ảnh hưởng kết quả JNDI.
+Explain why string equality returns false, why a DN parser can treat both representations as equivalent, and what factors affect JNDI's result.
 
-### Bài 2 — Thứ tự RDN
+### Exercise 2 — RDN Ordering
 
-So sánh:
+Compare:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ou=people,uid=lan,dc=example,dc=org
 ~~~
 
-Vẽ cây directory tương ứng và giải thích vì sao không được sort RDN trước khi so sánh.
+Draw the corresponding directory trees and explain why RDNs must not be sorted before comparing.
 
-### Bài 3 — Multi-valued RDN
+### Exercise 3 — Multi-Valued RDN
 
-Hai DN có RDN đầu tiên:
+Two DNs have the first RDN:
 
 ~~~text
 cn=Lan+uid=lan
 uid=lan+cn=Lan
 ~~~
 
-Giải thích vì sao thứ tự AVA trong RDN không có ý nghĩa, trong khi thứ tự RDN của toàn DN vẫn quan trọng.
+Explain why AVA order within an RDN is insignificant, while RDN order across the full DN remains significant.
 
-### Bài 4 — Case sensitivity và schema
+### Exercise 4 — Case Sensitivity and Schema
 
-Một custom attribute dùng caseExactMatch. Hai DN khác nhau ở giá trị chữ hoa/chữ thường. So sánh kết quả dự kiến theo matching rule server với LdapName.equals(). Tại sao không nên xem hai phép so sánh là một?
+A custom attribute uses `caseExactMatch`. Two DNs differ only in letter case. Compare the expected outcome under the server's matching rule against `LdapName.equals()`. Why should the two comparisons not be treated as identical?
 
-### Bài 5 — Base DN
+### Exercise 5 — Base DN
 
-Viết code dùng LdapName.startsWith() để kiểm tra:
+Write code using `LdapName.startsWith()` to check whether:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-có nằm dưới:
+lies under:
 
 ~~~text
 dc=example,dc=org
 ~~~
 
-Giải thích vì sao startsWith hoạt động dù base nằm ở bên phải chuỗi DN hiển thị.
+Explain why `startsWith` works even though the base appears on the right side of the displayed DN string.
 
-### Bài 6 — Escape DN
+### Exercise 6 — DN Escaping
 
-Tạo RDN cn có giá trị Smith, Alice bằng new Rdn("cn", value). In DN đầy đủ và giải thích vì sao không nối chuỗi trực tiếp.
+Create a `cn` RDN with value `Smith, Alice` using `new Rdn("cn", value)`. Print the full DN and explain why direct string concatenation must not be used.
 
-### Bài 7 — Escape filter
+### Exercise 7 — Filter Escaping
 
-Viết truy vấn tìm group có member bằng DN chứa dấu phẩy trong CN. Dùng LdapQueryBuilder và giải thích vì sao DN escaping không thay thế filter escaping.
+Write a query to find groups whose `member` equals a DN containing a comma in `CN`. Use `LdapQueryBuilder` and explain why DN escaping does not replace filter escaping.
 
-### Bài 8 — DN thay đổi sau rename
+### Exercise 8 — DN Changes After Rename
 
-Một người được chuyển từ OU people sang OU engineering. DN thay đổi nhưng entryUUID giữ nguyên theo RFC 4530. Thiết kế cache key và API identifier phù hợp.
+A person is moved from OU `people` to OU `engineering`. The DN changes, while `entryUUID` remains constant per RFC 4530. Design an appropriate cache key and API identifier.
 
-### Bài 9 — Mutable Name trong HashMap
+### Exercise 9 — Mutable Name in a HashMap
 
-Một LdapName được thêm vào HashMap, sau đó bị add() hoặc remove(). Giải thích vì sao lookup có thể hỏng và cách tạo snapshot trước khi dùng làm key.
+An `LdapName` is inserted into a `HashMap`, then modified with `add()` or `remove()`. Explain why lookups may fail and how to take a snapshot before using it as a key.
 
-### Bài 10 — Integration test
+### Exercise 10 — Integration Test
 
-Tạo LDAP fixture có hai OU và một entry. Kiểm tra:
+Create an LDAP fixture with two OUs and one entry. Verify:
 
-- DN trước rename lookup thành công.
-- Rename sang OU mới thành công.
-- DN cũ không còn là địa chỉ hiện tại.
-- DN mới trỏ tới entry.
-- entryUUID không đổi nếu server hỗ trợ.
+- Pre-rename DN lookup succeeds.
+- Renaming to the new OU succeeds.
+- Old DN is no longer the current address.
+- New DN points to the entry.
+- `entryUUID` does not change if supported by the server.
 
-## 26. Checklist khi xử lý DN trong production
+## 26. Production DN Handling Checklist
 
-| Câu hỏi | Tiêu chí |
+| Question | Criterion |
 |---|---|
-| Đã parse DN thành cấu trúc? | Dùng LdapName, không split chuỗi |
-| Thứ tự RDN được giữ nguyên? | Không sort RDN |
-| Multi-valued RDN được xử lý? | So sánh AVA theo type/value, không phụ thuộc thứ tự text |
-| Escape được xử lý đúng? | Dùng parser/builder, không replace regex |
-| Matching rule đã rõ? | Kiểm tra schema của từng attribute type |
-| Có nhầm JNDI equals với server matching? | Nêu rõ semantics comparator |
-| Base DN kiểm tra theo cấu trúc? | Dùng startsWith và test orientation |
-| DN có đến từ caller không tin cậy? | Parse, validate base và authorization |
-| Filter dùng DN làm assertion? | Escape theo RFC 4515 qua builder |
-| DN được lưu làm primary key? | Đánh giá immutable ID như entryUUID |
-| LdapName có bị mutate sau khi dùng làm key? | Không mutate hoặc clone |
-| Có test escape/Unicode/multi-valued? | Unit test và integration test |
-| Có test rename/move? | Xác minh DN mới và identity ổn định |
-| Log có lộ thông tin nhạy cảm? | Mask DN/PII khi cần |
+| Has the DN been parsed structurally? | Use `LdapName`, not string splitting |
+| Is RDN order preserved? | Do not sort RDNs |
+| Are multi-valued RDNs handled? | Compare AVAs by type/value, independent of text order |
+| Is escaping handled properly? | Use parser/builder, not regex replacement |
+| Are matching rules clear? | Check schema for each attribute type |
+| Is JNDI `equals` confused with server matching? | Document comparator semantics explicitly |
+| Is base DN checked structurally? | Use `startsWith` and test orientation |
+| Does the DN come from an untrusted caller? | Parse, validate base, and enforce authorization |
+| Does a filter use a DN as an assertion? | Escape per RFC 4515 via builder |
+| Is the DN stored as a primary key? | Evaluate an immutable ID like `entryUUID` |
+| Could `LdapName` be mutated after use as a key? | Do not mutate or clone beforehand |
+| Are escaping/Unicode/multi-valued cases tested? | Unit tests and integration tests |
+| Are rename/move cases tested? | Verify new DN and stable identity |
+| Do logs expose sensitive information? | Mask DN/PII when needed |
 
-## 27. Kết luận và tài liệu tham khảo
+## 27. Conclusion and References
 
-So sánh DN đúng nghĩa bắt đầu từ việc **parse chuỗi thành cấu trúc**. DN là chuỗi RDN có thứ tự; mỗi RDN chứa một hoặc nhiều AVA, và thứ tự AVA trong cùng RDN không quan trọng. Escape, Unicode và cách viết attribute type có thể tạo ra nhiều representation cho cùng một cấu trúc. RFC 4514 không định nghĩa một chuỗi canonical duy nhất; equality theo LDAP được mô tả bởi distinguishedNameMatch trong RFC 4517, với giá trị AVA so sánh theo matching rule của từng attribute type.
+Proper DN comparison begins with **parsing strings into structure**. A DN is an ordered sequence of RDNs; each RDN contains one or more AVAs, and AVA order within the same RDN does not matter. Escaping, Unicode, and attribute type spelling can produce multiple representations for the same structure. RFC 4514 does not define a single canonical string; LDAP equality is defined by `distinguishedNameMatch` in RFC 4517, where AVA values are compared according to each attribute type's matching rule.
 
-Trong Java, LdapName và Rdn giúp parse, xây dựng, kiểm tra suffix/base và so sánh theo semantics JNDI. Tuy nhiên, LdapName.equals() không thay thế đầy đủ matching rule schema-specific của LDAP server. Đặt tên comparator rõ ràng, để server xử lý DN-valued attribute khi cần matching có thẩm quyền, và dùng immutable identifier như entryUUID khi cần nhận diện entry qua rename. Tránh lowercase, trim, split hoặc sort chuỗi DN tùy ý.
+In Java, `LdapName` and `Rdn` help parse, build, check suffixes/bases, and compare under JNDI semantics. However, `LdapName.equals()` does not fully replace the LDAP server's schema-specific matching rules. Name comparators clearly, let the server evaluate DN-valued attributes when authoritative matching is needed, and use an immutable identifier such as `entryUUID` when tracking entries across renames. Avoid arbitrarily lowercasing, trimming, splitting, or sorting DN strings.
 
-Tài liệu chính thức:
+Official documentation:
 
 - [RFC 4514 — LDAP String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514)
 - [RFC 4517 — LDAP Syntaxes and Matching Rules, distinguishedNameMatch](https://www.rfc-editor.org/rfc/rfc4517)

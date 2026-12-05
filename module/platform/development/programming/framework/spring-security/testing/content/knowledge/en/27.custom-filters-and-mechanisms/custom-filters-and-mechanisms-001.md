@@ -1,72 +1,72 @@
-# Unit test một filter với request, response và chuỗi xử lý được kiểm soát
+# Unit testing a filter with controlled request, response, and filter chain
 
-## 1. Vì sao cần kiểm thử filter độc lập?
+## 1. Why test a filter in isolation?
 
-Filter Servlet nằm giữa request từ client và phần xử lý phía sau. Một filter có thể đọc header, chuẩn hóa dữ liệu, tạo `Authentication`, ghi response, hoặc quyết định request có được chuyển tiếp đến filter tiếp theo hay không. Lỗi trong filter có thể làm request bị chặn sai, bỏ qua bước xác thực, giữ `SecurityContext` của request trước hoặc ghi response không đúng.
+A Servlet filter sits between the incoming client request and downstream processing. A filter can read headers, normalize data, create an `Authentication`, write a response, or decide whether the request is forwarded to the next filter. Bugs in a filter can cause requests to be blocked incorrectly, skip authentication, retain the `SecurityContext` from a previous request, or write an incorrect response.
 
-Kiểm thử trực tiếp một filter giúp xác minh hành vi của nó với request/response được kiểm soát. Ta có thể tạo `MockHttpServletRequest`, `MockHttpServletResponse` và một `FilterChain` giả để quan sát filter gọi tiếp hay kết thúc sớm. Cách này chạy nhanh, không cần khởi động toàn bộ Spring context và giúp khoanh vùng lỗi trong logic của filter.
+Testing a filter directly verifies its behavior under a controlled request and response. We can construct a `MockHttpServletRequest`, a `MockHttpServletResponse`, and a fake `FilterChain` to observe whether the filter proceeds or terminates early. This approach runs fast, avoids booting the full Spring context, and helps isolate bugs within the filter's own logic.
 
-Bài học thuộc chương **Filter và cơ chế tùy biến** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên ứng dụng Servlet và Reactive bằng `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Bài này tập trung vào unit test cho filter Servlet với request, response và chuỗi xử lý được kiểm soát; test qua `FilterChainProxy`/`MockMvc` sẽ được dùng ở mức tích hợp khi cần kiểm chứng thứ tự và cấu hình thực.
+This lesson belongs to the **Custom Filters and Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and HTTP protection on Servlet and Reactive applications using `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC. This lesson focuses on unit testing Servlet filters with controlled requests, responses, and chains; testing through `FilterChainProxy`/`MockMvc` will be used at the integration level when verifying ordering and real configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt gọi filter trực tiếp với gửi request qua toàn bộ security filter chain.
-- Dùng mock request/response để kiểm tra header, status, body và request attribute.
-- Dùng `FilterChain` giả hoặc `MockFilterChain` để kiểm tra request được chuyển tiếp.
-- Kiểm thử nhánh tiếp tục, nhánh từ chối, nhánh bỏ qua và xử lý ngoại lệ.
-- Kiểm tra `SecurityContext` được đặt trong lúc xử lý và được dọn sau request.
-- Kiểm thử filter kế thừa `OncePerRequestFilter`, bao gồm `shouldNotFilter(...)`.
-- Nhận biết các trường hợp cần integration test với `MockMvc`.
+- Distinguish calling a filter directly from sending a request through the full security filter chain.
+- Use mock request/response objects to verify headers, status, body, and request attributes.
+- Use a fake `FilterChain` or `MockFilterChain` to verify that a request is forwarded.
+- Test continue, reject, skip, and exception-handling branches.
+- Verify that `SecurityContext` is set during processing and cleared after the request.
+- Test filters extending `OncePerRequestFilter`, including `shouldNotFilter(...)`.
+- Recognize scenarios that require integration tests with `MockMvc`.
 
-## 2. Ranh giới của unit test filter
+## 2. Boundaries of filter unit tests
 
-Một unit test filter thường gọi trực tiếp `filter.doFilter(request, response, chain)`. Nó kiểm tra logic bên trong filter và cách filter tương tác với chuỗi được truyền vào.
+A filter unit test typically calls `filter.doFilter(request, response, chain)` directly. It verifies the internal logic of the filter and how the filter interacts with the passed-in chain.
 
 ~~~mermaid
 flowchart TD
     A["MockHttpServletRequest"] --> B["Custom Filter"]
-    B --> C{"Nhánh xử lý"}
-    C -- "Cho đi tiếp" --> D["Controlled FilterChain"]
-    D --> E["Quan sát trạng thái trong chain"]
-    C -- "Từ chối" --> F["Response / AuthenticationEntryPoint"]
-    E --> G["Assert request, response và SecurityContext"]
+    B --> C{"Processing branch"}
+    C -- "Allow to continue" --> D["Controlled FilterChain"]
+    D --> E["Observe state inside chain"]
+    C -- "Reject" --> F["Response / AuthenticationEntryPoint"]
+    E --> G["Assert request, response, and SecurityContext"]
     F --> G
 ~~~
 
-Unit test trực tiếp có thể xác minh:
+Direct unit tests can verify that:
 
-- Filter đọc đúng header, parameter, method hoặc path.
-- Filter tạo đúng dữ liệu/token để chuyển sang thành phần kế tiếp.
-- Filter gọi `FilterChain.doFilter(...)` đúng nhánh.
-- Filter tạo status/header/body đúng khi tự kết thúc request.
-- Filter xử lý `AuthenticationException` theo chính sách đã chọn.
-- Filter không để lại `SecurityContext` hoặc trạng thái thread-local sau khi hoàn tất.
+- The filter reads headers, parameters, HTTP methods, or paths properly.
+- The filter constructs the right data/token to pass to the next component.
+- The filter invokes `FilterChain.doFilter(...)` on the expected branch.
+- The filter produces the right status/headers/body when terminating the request itself.
+- The filter handles `AuthenticationException` according to the chosen policy.
+- The filter leaves no `SecurityContext` or thread-local state behind after completion.
 
-Unit test trực tiếp **không** tự chứng minh:
+Direct unit tests do **not** automatically prove that:
 
-- Filter đã được đăng ký trong `SecurityFilterChain`.
-- Filter nằm đúng vị trí so với `SecurityContextHolderFilter`, `AnonymousAuthenticationFilter`, `ExceptionTranslationFilter` hoặc `AuthorizationFilter`.
-- `FilterChainProxy` chọn đúng chain cho URL.
-- CSRF, CORS, session management và các filter khác phối hợp đúng.
-- Filter hoạt động đúng trong ứng dụng Spring Boot thực tế.
+- The filter is registered in the `SecurityFilterChain`.
+- The filter is positioned properly relative to `SecurityContextHolderFilter`, `AnonymousAuthenticationFilter`, `ExceptionTranslationFilter`, or `AuthorizationFilter`.
+- `FilterChainProxy` selects the right chain for a given URL.
+- CSRF, CORS, session management, and other filters cooperate properly.
+- The filter behaves properly in an actual Spring Boot application.
 
-Đó là lý do nên kết hợp unit test filter với ít nhất một integration test phù hợp khi thay đổi cấu hình bảo mật.
+That is why filter unit tests should be combined with at least one suitable integration test whenever security configuration changes.
 
-## 3. Ví dụ xuyên suốt: filter xác thực API key theo từng request
+## 3. Running example: a per-request API key authentication filter
 
-Giả sử ứng dụng hỗ trợ một cơ chế API key riêng. Request có header `X-API-Key` sẽ được chuyển thành token chưa xác thực và đưa cho `AuthenticationManager`. Provider được đăng ký với manager chịu trách nhiệm kiểm tra key và trả về `Authentication` đã xác thực.
+Suppose an application supports a custom API key mechanism. A request with an `X-API-Key` header is converted into an unauthenticated token and passed to `AuthenticationManager`. A provider registered with the manager is responsible for verifying the key and returning an authenticated `Authentication`.
 
-Filter trong ví dụ này chỉ minh họa việc điều phối:
+The filter in this example only illustrates orchestration:
 
-1. Nếu không có API key, request tiếp tục để cơ chế xác thực khác hoặc authorization rule xử lý.
-2. Nếu có API key, filter tạo token chưa xác thực và gọi `AuthenticationManager`.
-3. Nếu manager xác thực thành công, filter đặt kết quả vào `SecurityContext` trong phạm vi request rồi gọi chain.
-4. Nếu manager ném `AuthenticationException`, filter gọi `AuthenticationEntryPoint` và kết thúc request.
-5. Sau khi chain hoàn tất, filter xóa context request-local để không làm rò danh tính sang request khác.
+1. If there is no API key, the request continues so another authentication mechanism or authorization rule can handle it.
+2. If an API key is present, the filter builds an unauthenticated token and calls `AuthenticationManager`.
+3. If the manager succeeds, the filter places the result into `SecurityContext` for the scope of the request and then invokes the chain.
+4. If the manager throws `AuthenticationException`, the filter invokes `AuthenticationEntryPoint` and terminates the request.
+5. After the chain completes, the filter clears the request-local context so identity does not leak to another request.
 
-**Lưu ý về thiết kế:** API key không được xem là hợp lệ chỉ vì header tồn tại. Việc so sánh key phải do provider/manager thực hiện bằng nguồn dữ liệu tin cậy. Ví dụ dưới đây dùng `AuthenticationManager` để giữ ranh giới xác thực rõ ràng. Với giao thức thông thường, ưu tiên các filter có sẵn của Spring Security; chỉ viết filter tùy chỉnh khi giao thức hoặc luồng request thực sự cần.
+**Design note:** An API key must not be treated as valid simply because the header exists. Key comparison must be performed by the provider/manager against a trusted data source. The example below uses `AuthenticationManager` to keep the authentication boundary clear. For standard protocols, prefer Spring Security's built-in filters; only write a custom filter when the protocol or request flow genuinely requires one.
 
-### Token đầu vào chưa xác thực
+### Unauthenticated input token
 
 ~~~java
 import java.util.List;
@@ -95,9 +95,9 @@ final class ApiKeyAuthenticationToken extends AbstractAuthenticationToken {
 }
 ~~~
 
-Token giữ API key trong credentials và bắt đầu ở trạng thái chưa xác thực. Filter không gọi `setAuthenticated(true)` trên token đầu vào. Một provider đáng tin cậy phải kiểm tra key và trả về token thành công riêng có principal cùng authorities.
+The token holds the API key in credentials and starts in an unauthenticated state. The filter does not call `setAuthenticated(true)` on the input token. A trusted provider must verify the key and return a separate authenticated token containing the principal and authorities.
 
-### Filter cần kiểm thử
+### Filter under test
 
 ~~~java
 import java.io.IOException;
@@ -180,33 +180,33 @@ final class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Filter này minh họa một cơ chế stateless: client gửi API key trên từng request, filter không lưu `SecurityContext` vào HTTP session. Vì thế, test cần chứng minh context chỉ tồn tại khi chain đang xử lý. Trong ứng dụng session-based, cách lưu context phải tuân theo `SecurityContextRepository` và lifecycle của Spring Security; không sao chép nguyên mẫu stateless này sang ứng dụng cần duy trì session.
+This filter demonstrates a stateless mechanism: the client sends the API key on every request, and the filter does not store `SecurityContext` in an HTTP session. Therefore, tests need to prove that the context only exists while the chain is executing. In a session-based application, storing the context must follow `SecurityContextRepository` and Spring Security's lifecycle; do not copy this stateless pattern verbatim into an application that needs session persistence.
 
-Trong cấu hình Servlet, filter có thể được đặt sau bước nạp context và trước anonymous authentication/authorization, ví dụ dùng `addFilterBefore(apiKeyFilter, AnonymousAuthenticationFilter.class)`. Unit test bên dưới không xác minh vị trí đăng ký; điều đó thuộc integration test.
+In Servlet configuration, the filter can be placed after context loading and before anonymous authentication/authorization, for example using `addFilterBefore(apiKeyFilter, AnonymousAuthenticationFilter.class)`. The unit tests below do not verify registration position; that belongs to integration tests.
 
-## 4. Tạo request, response và FilterChain được kiểm soát
+## 4. Creating controlled request, response, and FilterChain instances
 
-Các lớp mock của Spring Test giúp tạo đối tượng Servlet mà không cần container:
+Spring Test's mock classes let us create Servlet objects without a container:
 
-| Thành phần | Công dụng |
+| Component | Purpose |
 | --- | --- |
-| `MockHttpServletRequest` | Tạo method, URI, header, parameter, session, servlet path và request attribute |
-| `MockHttpServletResponse` | Quan sát status, header, redirect, content type và body |
-| `MockHttpSession` | Kiểm tra session attribute và trạng thái invalidation |
-| `FilterChain` giả | Quan sát filter có gọi tiếp hay không; kiểm tra context trong lúc chain chạy |
-| `MockFilterChain` | Chạy một servlet mock ở cuối chuỗi và giữ request/response đã nhận |
+| `MockHttpServletRequest` | Configure method, URI, headers, parameters, session, servlet path, and request attributes |
+| `MockHttpServletResponse` | Observe status, headers, redirects, content type, and body |
+| `MockHttpSession` | Inspect session attributes and invalidation state |
+| Fake `FilterChain` | Observe whether the filter calls through; inspect context while the chain runs |
+| `MockFilterChain` | Run a mock servlet at the end of the chain and capture the received request/response |
 
-Một `FilterChain` có thể được tạo bằng lambda vì nó chỉ có một phương thức:
+A `FilterChain` can be created using a lambda because it has only one method:
 
 ~~~java
 FilterChain chain = (request, response) -> {
-    // Mã chạy sau filter.
+    // Code executed after the filter.
 };
 ~~~
 
-Đây thường là lựa chọn đơn giản nhất khi cần quan sát điều gì xảy ra trong chain. Có thể dùng `AtomicBoolean`, `AtomicReference` hoặc assertion trực tiếp bên trong lambda.
+This is usually the simplest option when you need to observe what happens inside the chain. You can use an `AtomicBoolean`, `AtomicReference`, or assertions directly inside the lambda.
 
-Ví dụ tạo request:
+Example of creating a request:
 
 ~~~java
 MockHttpServletRequest request =
@@ -217,11 +217,11 @@ request.addHeader("X-API-Key", "test-key");
 MockHttpServletResponse response = new MockHttpServletResponse();
 ~~~
 
-Khi test `shouldNotFilter(...)`, đặt `servletPath` rõ ràng để nhánh matcher không phụ thuộc cách mock request suy ra path.
+When testing `shouldNotFilter(...)`, set `servletPath` explicitly so the matcher branch does not depend on how the mock request infers the path.
 
-## 5. Unit test nhánh không có API key
+## 5. Unit testing the missing API key branch
 
-Theo thiết kế của filter, request không có header `X-API-Key` sẽ đi tiếp. Filter không gọi manager vì có thể một filter xác thực khác xử lý request này.
+By the filter's design, a request without an `X-API-Key` header passes through. The filter does not call the manager because another authentication filter may handle the request.
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -271,11 +271,11 @@ class ApiKeyAuthenticationFilterTest {
 }
 ~~~
 
-Test này chứng minh filter không tự xác thực khi không có API key và request được chuyển tiếp. Nó không chứng minh request anonymous sẽ được phép truy cập endpoint; authorization filter phía sau vẫn phải quyết định điều đó.
+This test proves that the filter does not authenticate on its own when the API key is missing and that the request is forwarded. It does not prove that an anonymous request will be allowed to access the endpoint; downstream authorization filters still have to decide that.
 
-## 6. Unit test nhánh xác thực thành công
+## 6. Unit testing the successful authentication branch
 
-Ở test này, manager giả lập kết quả xác thực đã được tin cậy. Chain kiểm tra `SecurityContext` trong lúc xử lý và ghi status để ta xác nhận request đi tiếp.
+In this test, the manager stubs a trusted authentication result. The chain inspects `SecurityContext` during processing and writes a status so we can confirm the request proceeds.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -336,17 +336,17 @@ class ApiKeyAuthenticationSuccessTest {
 }
 ~~~
 
-Test này có ba assertion quan trọng:
+This test makes three important assertions:
 
-1. Manager nhận token API key và trả `Authentication` đã xác thực.
-2. Downstream chain nhìn thấy principal cùng authorities trong `SecurityContext`.
-3. Sau khi chain hoàn tất, context đã được dọn khỏi thread hiện tại.
+1. The manager receives the API key token and returns an authenticated `Authentication`.
+2. The downstream chain sees the principal along with its authorities in `SecurityContext`.
+3. After the chain finishes, the context has been cleared from the current thread.
 
-Việc mock `AuthenticationManager` là có chủ đích: unit test filter không cần kiểm tra cách provider so sánh key. Hãy viết component test riêng cho provider và integration test để xác minh filter cùng provider thật được gắn vào security chain.
+Mocking `AuthenticationManager` is intentional: a filter unit test does not need to verify how the provider compares keys. Write a separate component test for the provider and an integration test to verify that the real filter and provider are wired into the security chain.
 
-## 7. Unit test nhánh xác thực thất bại và short-circuit
+## 7. Unit testing authentication failure and short-circuiting
 
-Khi manager ném `AuthenticationException`, filter gọi entry point và không gọi chain. Điều này bảo đảm request có credentials sai không thể tiếp tục tới controller như request đã xác thực.
+When the manager throws `AuthenticationException`, the filter invokes the entry point and does not invoke the chain. This guarantees that a request with invalid credentials cannot continue to the controller as an authenticated request.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -395,11 +395,11 @@ class ApiKeyAuthenticationFailureTest {
 }
 ~~~
 
-`HttpStatusEntryPoint` được dùng để làm response dễ quan sát trong unit test. Nếu ứng dụng cần `WWW-Authenticate`, JSON error body hoặc challenge OAuth2, hãy kiểm thử entry point cụ thể của ứng dụng. Unit test filter chỉ cần chứng minh nó chuyển ngoại lệ đến đúng entry point và kết thúc chain.
+`HttpStatusEntryPoint` is used to make the response easy to observe in a unit test. If the application requires `WWW-Authenticate`, a JSON error body, or an OAuth2 challenge, test the application's specific entry point. The filter unit test only needs to prove that it delegates the exception to the right entry point and terminates the chain.
 
-## 8. Kiểm thử filter bỏ qua URL công khai
+## 8. Testing that the filter skips public URLs
 
-`OncePerRequestFilter` cung cấp `shouldNotFilter(HttpServletRequest)` để bỏ qua những request không thuộc phạm vi filter. Trong ví dụ, URL bắt đầu bằng `/public/` không dùng API key filter.
+`OncePerRequestFilter` provides `shouldNotFilter(HttpServletRequest)` to skip requests outside the filter's scope. In the example, URLs starting with `/public/` do not use the API key filter.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -437,11 +437,11 @@ class ApiKeyAuthenticationFilterMatcherTest {
 }
 ~~~
 
-Test này kiểm tra chính sách matcher của filter. Nếu ứng dụng dùng context path hoặc servlet mapping khác, cần tạo request với `contextPath` và `servletPath` tương ứng. Không nên kiểm tra path bằng chuỗi `requestURI` một cách tùy tiện nếu URL có context path.
+This test verifies the filter's matcher policy. If the application uses a different context path or servlet mapping, create the request with the matching `contextPath` and `servletPath`. Avoid checking paths against raw `requestURI` strings arbitrarily when URLs have a context path.
 
-## 9. Kiểm thử ngoại lệ từ filter chain
+## 9. Testing exceptions thrown from the filter chain
 
-Filter chỉ nên bắt `AuthenticationException` phát sinh trong bước xác thực mà nó quản lý. Ngoại lệ từ controller hoặc filter phía sau phải tiếp tục truyền theo cơ chế Servlet/Spring Security, không bị biến thành lỗi API key.
+The filter should only catch `AuthenticationException` raised during the authentication step it manages. Exceptions from controllers or downstream filters must continue propagating per Servlet/Spring Security mechanics, rather than being turned into API key errors.
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -489,11 +489,11 @@ class ApiKeyAuthenticationChainExceptionTest {
 }
 ~~~
 
-Filter trong ví dụ dùng `finally` để dọn `SecurityContext`, nên việc downstream ném ngoại lệ cũng không để context tồn tại trên thread. Có thể thêm assertion `SecurityContextHolder.getContext().getAuthentication()` là null sau `assertThatThrownBy(...)` nếu muốn kiểm tra cleanup trong cùng test.
+The example filter uses `finally` to clear `SecurityContext`, so a downstream exception also does not leave the context on the thread. You can add an assertion that `SecurityContextHolder.getContext().getAuthentication()` is null after `assertThatThrownBy(...)` if you want to verify cleanup in the same test.
 
-## 10. MockFilterChain và khi nào dùng nó
+## 10. MockFilterChain and when to use it
 
-`MockFilterChain` hữu ích khi muốn thực thi một servlet cuối chuỗi thay vì chỉ dùng lambda. Ví dụ:
+`MockFilterChain` is useful when you want to execute a terminal servlet at the end of the chain instead of only using a lambda. For example:
 
 ~~~java
 import java.io.IOException;
@@ -518,24 +518,24 @@ assertThat(response.getStatus()).isEqualTo(202);
 assertThat(chain.getRequest()).isSameAs(request);
 ~~~
 
-Đây là cách kiểm tra filter chuyển request đến servlet cuối chuỗi. `MockFilterChain` thường chỉ chạy một lần; tạo instance mới cho mỗi test/request. Khi cần quan sát `SecurityContext` trong thời gian chain đang chạy, `FilterChain` lambda thường dễ dùng hơn vì có thể đặt assertion ngay bên trong callback.
+This verifies that the filter forwards the request to the terminal servlet. `MockFilterChain` normally runs only once; create a new instance for each test or request. When you need to observe `SecurityContext` while the chain is running, a lambda `FilterChain` is usually easier to use because you can place assertions directly inside the callback.
 
-## 11. Các lưu ý riêng với OncePerRequestFilter
+## 11. Specific notes for OncePerRequestFilter
 
-`OncePerRequestFilter` quản lý một request attribute để tránh thực thi lặp trong cùng một request dispatch theo chính sách mặc định. Khi viết test:
+`OncePerRequestFilter` manages a request attribute to avoid repeated execution within the same request dispatch under its default policy. When writing tests:
 
-- Gọi `filter.doFilter(...)` để đi qua logic đánh dấu và dọn attribute; không gọi trực tiếp `doFilterInternal(...)`.
-- Đặt method, URI và servlet path đúng với điều kiện filter dùng.
-- Nếu override `shouldNotFilterAsyncDispatch()` hoặc `shouldNotFilterErrorDispatch()`, viết test riêng cho dispatch đó.
-- Không giả định một lần gọi filter trên hai request khác nhau sẽ dùng chung marker; marker được quản lý theo lifecycle request.
+- Call `filter.doFilter(...)` so it goes through the marker and attribute cleanup logic; do not call `doFilterInternal(...)` directly.
+- Set method, URI, and servlet path to match the conditions the filter uses.
+- If overriding `shouldNotFilterAsyncDispatch()` or `shouldNotFilterErrorDispatch()`, write dedicated tests for those dispatches.
+- Do not assume a filter invocation across two distinct requests shares the marker; the marker is managed per request lifecycle.
 
-Ví dụ filter mặc định không chạy lại ở async dispatch, trừ khi được override. Với filter ghi audit hoặc thiết lập context cần chạy ở async thread, phải quyết định rõ semantics và kiểm thử bằng request dispatch tương ứng. Unit test request thường không đủ để chứng minh toàn bộ async lifecycle của container.
+For example, by default a filter does not run again on an async dispatch unless overridden. For filters that write audit logs or establish context that needs to run on an async thread, define the semantics explicitly and test with the corresponding request dispatch. Unit testing a synchronous request is usually not enough to prove the full container async lifecycle.
 
-## 12. Unit test filter và integration test qua MockMvc
+## 12. Filter unit tests vs. MockMvc integration tests
 
-Unit test trực tiếp không gọi `FilterChainProxy`. Nếu filter được đăng ký vào Spring Security, cần có integration test để xác minh filter thật nằm trong chain và chạy theo thứ tự đúng.
+Direct unit tests do not invoke `FilterChainProxy`. If the filter is registered with Spring Security, an integration test is needed to verify that the real filter is in the chain and runs in the right order.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 http.addFilterBefore(
@@ -543,7 +543,7 @@ http.addFilterBefore(
         AnonymousAuthenticationFilter.class);
 ~~~
 
-Integration test có thể khởi động Spring context và gửi request bằng `MockMvc`:
+An integration test can boot the Spring context and send requests with `MockMvc`:
 
 ~~~java
 @SpringBootTest
@@ -570,46 +570,46 @@ class ApiKeyFilterIntegrationTest {
 }
 ~~~
 
-Đây là khung test tích hợp; ứng dụng phải có provider/manager thật hoặc test fixture được cấu hình, endpoint thật và filter được đăng ký. Nếu `AuthenticationManager` mock trong context, test vẫn kiểm tra vị trí filter và đường đi HTTP nhưng không kiểm tra việc xác minh API key thật. Hãy mô tả chính xác phụ thuộc nào là thật và phụ thuộc nào được thay thế.
+This is an integration test skeleton; the application must have a real provider/manager or configured test fixture, a real endpoint, and the registered filter. If `AuthenticationManager` is mocked in the context, the test still verifies filter placement and HTTP routing, but it does not verify real API key verification. State clearly which dependencies are real and which are substituted.
 
-Integration test nên xác minh thêm:
+Integration tests should also verify:
 
-- Filter có chạy trước authorization rule cần nó hay không.
-- Request thiếu API key có được cơ chế khác xử lý hoặc bị từ chối theo đúng chính sách hay không.
-- Request đến `/public/**` có thực sự bỏ qua filter.
-- `SecurityContext` được lưu/dọn đúng với stateless hay session-based repository.
-- CSRF/CORS/exception translation không làm thay đổi response ngoài dự kiến.
+- Whether the filter runs before the authorization rules that depend on it.
+- Whether requests missing an API key are handled by another mechanism or rejected according to policy.
+- Whether requests to `/public/**` actually skip the filter.
+- Whether `SecurityContext` is stored/cleared properly with a stateless or session-based repository.
+- Whether CSRF/CORS/exception translation alters the response unexpectedly.
 
-## 13. Những lỗi thường gặp
+## 13. Common pitfalls
 
-**Chỉ gọi doFilterInternal(...) trong test.** Cách đó bỏ qua lifecycle `OncePerRequestFilter`, gồm marker và nhánh skip. Gọi `doFilter(...)` công khai.
+**Calling only doFilterInternal(...) in tests.** This bypasses the `OncePerRequestFilter` lifecycle, including the marker and skip branch. Call the public `doFilter(...)` method.
 
-**Không kiểm tra chain có được gọi hay không.** Test chỉ kiểm tra response có thể bỏ sót việc request vẫn đi tới controller sau khi credentials sai. Dùng cờ hoặc fake chain để xác nhận short-circuit.
+**Not checking whether the chain was invoked.** A test that only checks the response can miss a bug where the request still reaches the controller after invalid credentials. Use a flag or fake chain to confirm short-circuiting.
 
-**Bắt quá rộng ngoại lệ của downstream.** Chỉ xử lý `AuthenticationException` từ bước authenticate; để ngoại lệ từ filter/controller phía sau truyền tiếp.
+**Catching downstream exceptions too broadly.** Only handle `AuthenticationException` from the authentication step; let exceptions from downstream filters or controllers propagate.
 
-**Không dọn SecurityContext.** Thread-local có thể làm test khác nhận principal cũ. Dọn context trong `finally` và dùng `@AfterEach` để cô lập test.
+**Not clearing SecurityContext.** Thread-locals can cause subsequent tests to see a stale principal. Clear the context in `finally` and use `@AfterEach` to isolate tests.
 
-**Đánh dấu token đầu vào là authenticated.** Dữ liệu từ header chưa được tin cậy. Provider phải xác minh credentials và trả kết quả authenticated.
+**Marking the input token as authenticated.** Header data is untrusted. The provider must verify credentials and return an authenticated result.
 
-**Xem sự hiện diện của API key là xác thực thành công.** Header có thể chứa key giả. Luôn đưa token đến manager/provider tin cậy.
+**Treating the presence of an API key as successful authentication.** The header can contain a fake key. Always pass the token to a trusted manager/provider.
 
-**Nhầm unit test với test thứ tự filter.** Gọi filter trực tiếp không chứng minh vị trí đăng ký. Dùng `MockMvc` qua `FilterChainProxy` để kiểm tra wiring/order.
+**Confusing unit tests with filter ordering tests.** Calling a filter directly does not prove registration position. Use `MockMvc` through `FilterChainProxy` to test wiring and order.
 
-**Dùng MockFilterChain cho nhiều request liên tiếp.** Mock chain có trạng thái và thường chỉ thực thi một lần. Tạo chain mới cho mỗi lần gọi.
+**Reusing MockFilterChain across multiple consecutive requests.** The mock chain is stateful and normally executes only once. Create a fresh chain per call.
 
-**Bỏ qua async/error dispatch.** `OncePerRequestFilter` có chính sách dispatch riêng. Nếu filter cần xử lý async/error, viết test tương ứng.
+**Ignoring async/error dispatches.** `OncePerRequestFilter` has separate dispatch policies. If the filter needs to handle async/error dispatches, write tests for them.
 
-**Kiểm tra sai path trong shouldNotFilter.** `requestURI`, `contextPath` và `servletPath` khác nhau. Tạo request mock với mapping tương ứng và kiểm tra đúng thuộc tính mà filter sử dụng.
+**Checking the wrong path property in shouldNotFilter.** `requestURI`, `contextPath`, and `servletPath` differ. Create mock requests with matching mappings and assert against the exact property the filter inspects.
 
-## 14. Bài thực hành
+## 14. Practice exercises
 
-1. Viết một `OncePerRequestFilter` đọc header `X-Trace-Id`, lưu giá trị vào request attribute và gọi chain. Kiểm tra header có/không có và request path công khai được bỏ qua.
-2. Viết filter API key theo mẫu. Dùng `AuthenticationManager` fake trả `Authentication` thành công; xác minh chain nhìn thấy principal và authority.
-3. Làm manager ném `BadCredentialsException`. Xác minh entry point trả 401 và chain không được gọi.
-4. Làm downstream chain ném `ServletException`. Xác minh ngoại lệ truyền ra ngoài và `SecurityContext` được dọn.
-5. Dùng `MockFilterChain` với servlet cuối chuỗi để xác minh request thực sự được chuyển tiếp.
-6. Đăng ký filter bằng `addFilterBefore(...)`. Viết integration test `MockMvc` để xác minh filter chạy đúng vị trí và authorization nhận được `Authentication` mong đợi.
-7. Nếu filter override async/error dispatch, viết test riêng cho mỗi chính sách dispatch và giải thích vì sao unit test request đồng bộ không đủ.
+1. Write a `OncePerRequestFilter` that reads the `X-Trace-Id` header, stores the value in a request attribute, and calls the chain. Test with the header present/absent and verify that public request paths are skipped.
+2. Write the API key filter following the pattern above. Use a fake `AuthenticationManager` returning a successful `Authentication`; verify that the chain sees the principal and authority.
+3. Make the manager throw `BadCredentialsException`. Verify that the entry point returns 401 and the chain is not called.
+4. Make the downstream chain throw `ServletException`. Verify that the exception propagates out and `SecurityContext` is cleared.
+5. Use `MockFilterChain` with a terminal servlet to verify the request is actually forwarded.
+6. Register the filter with `addFilterBefore(...)`. Write a `MockMvc` integration test to verify the filter runs in the right position and authorization receives the expected `Authentication`.
+7. If the filter overrides async/error dispatch handling, write separate tests for each dispatch policy and explain why synchronous request unit tests are insufficient.
 
-Một unit test filter tốt kiểm tra **đầu vào, response, quyết định chuyển tiếp và trạng thái bảo mật trong suốt vòng đời request**. Kết hợp test trực tiếp với một số test `MockMvc` giúp phân biệt lỗi logic của filter với lỗi đăng ký hoặc thứ tự trong security filter chain.
+A good filter unit test verifies **inputs, responses, forwarding decisions, and security state throughout the request lifecycle**. Combining direct tests with targeted `MockMvc` tests helps separate filter logic bugs from registration or ordering bugs in the security filter chain.

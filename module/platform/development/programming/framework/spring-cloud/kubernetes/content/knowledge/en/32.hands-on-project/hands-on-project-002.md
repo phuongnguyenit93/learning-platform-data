@@ -1,55 +1,55 @@
-# Đối chiếu gọi qua DNS với DiscoveryClient và LoadBalancer
+# Comparing DNS Calls with DiscoveryClient and LoadBalancer
 
-Trong chương **Thực hành tổng hợp** của module Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`), bạn sẽ gọi cùng một backend bằng ba cách, quan sát Pod thực sự trả lời rồi giải thích thành phần nào chọn đích.
+In the **Comprehensive Hands-On Project** chapter of the Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`) module, you will call the same backend using three approaches, observe which Pod actually responds, and explain which component selects the destination.
 
-Thí nghiệm dùng Service `catalog` có ba replica và ứng dụng `caller` trong namespace riêng `sck-call-paths`. Service công bố port 80, còn ứng dụng trong Pod lắng nghe port 8080. Cách bố trí này giúp phát hiện việc nhầm Service port với Pod port.
+The experiment uses a `catalog` Service with three replicas and a `caller` application in a dedicated `sck-call-paths` namespace. The Service exposes port 80, while the application inside the Pod listens on port 8080. This layout helps catch confusion between the Service port and the Pod port.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Phân biệt phân giải DNS, truy vấn danh sách instance và chọn instance cho mỗi request.
-- Tạo HTTP client thường và HTTP client có Spring Cloud LoadBalancer mà không dùng nhầm bean.
-- Đối chiếu ClusterIP, Pod IP, port và tên Pod từ bằng chứng thực tế.
-- Quan sát thay đổi khi scale backend hoặc không còn instance sẵn sàng.
-- Chọn tính năng Spring Cloud Kubernetes theo yêu cầu triển khai.
+- Distinguish DNS resolution, querying an instance list, and selecting an instance per request.
+- Create a plain HTTP client and an HTTP client with Spring Cloud LoadBalancer without injecting the wrong bean.
+- Cross-check ClusterIP, Pod IP, port, and Pod name from real evidence.
+- Observe changes when scaling the backend or when no ready instances remain.
+- Choose Spring Cloud Kubernetes features based on deployment requirements.
 
-## 1. Ba đường gọi cần kiểm chứng
+## 1. Three Call Paths to Verify
 
-| Đường gọi | Đầu vào của caller | Ai chọn backend? | Quyền đọc Kubernetes API của ứng dụng |
+| Call Path | Caller Input | Who Selects the Backend? | Application Kubernetes API Read Permissions |
 | --- | --- | --- | --- |
-| DNS của Service ClusterIP | `http://catalog.sck-call-paths.svc.cluster.local:80` | Cơ chế mạng Service của cluster chọn backend cho kết nối | Bản thân đường DNS không yêu cầu quyền discovery |
-| DiscoveryClient và tự chọn | Service ID `catalog`, sau đó lấy một ServiceInstance | Mã ứng dụng chọn một instance trong danh sách | Consumer discovery cần quyền phù hợp |
-| Spring Cloud LoadBalancer | URI logic `http://catalog` trên client có `@LoadBalanced` | LoadBalancer chọn ServiceInstance từ nguồn discovery | Trong bài này dùng cùng DiscoveryClient nên cần quyền discovery |
+| ClusterIP Service DNS | `http://catalog.sck-call-paths.svc.cluster.local:80` | The cluster's Service networking mechanism selects the backend for the connection | The DNS path itself requires no discovery permissions |
+| DiscoveryClient with manual selection | Service ID `catalog`, then picking one ServiceInstance | Application code selects an instance from the list | Discovery consumer requires appropriate permissions |
+| Spring Cloud LoadBalancer | Logical URI `http://catalog` on a `@LoadBalanced` client | LoadBalancer selects a ServiceInstance from the discovery source | In this lesson it uses the same DiscoveryClient, so discovery permissions are required |
 
-Với Service ClusterIP thông thường, bản ghi DNS trỏ tới ClusterIP, không trả về danh sách Pod để ứng dụng tự chọn. Headless Service có hành vi khác; bài này sử dụng ClusterIP thông thường. [DNS for Services and Pods — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
+For a standard ClusterIP Service, the DNS record points to the ClusterIP and does not return a list of Pods for the application to choose from. Headless Services behave differently; this lesson uses a standard ClusterIP Service. [DNS for Services and Pods — Kubernetes](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
 
-DiscoveryClient cung cấp thông tin instance; phương thức `getInstances("catalog")` tự nó không gửi request nghiệp vụ và không quyết định thuật toán chia request.
+DiscoveryClient supplies instance information; `getInstances("catalog")` itself neither sends business requests nor decides the request distribution algorithm.
 
 ```mermaid
 flowchart LR
-    C["caller"] --> D["HTTP client thường: Service DNS, port 80"]
+    C["caller"] --> D["Plain HTTP client: Service DNS, port 80"]
     D --> V["Service ClusterIP"]
     V --> P["catalog Pods, port 8080"]
-    C --> M["DiscoveryClient + mã chọn instance"]
+    C --> M["DiscoveryClient + instance selection code"]
     M --> P
-    C --> L["HTTP client có LoadBalancer"]
-    L --> S["Danh sách instance từ DiscoveryClient"]
+    C --> L["HTTP client with LoadBalancer"]
+    L --> S["Instance list from DiscoveryClient"]
     S --> P
 ```
 
-Bài dùng `spring-cloud-starter-loadbalancer` chung với Kubernetes DiscoveryClient. Nguồn instance là discovery, không dùng starter LoadBalancer riêng của Kubernetes để chuyển qua chế độ `SERVICE`. Nếu thay starter hoặc supplier, cần xác minh lại đường đi.
+This lesson uses `spring-cloud-starter-loadbalancer` together with Kubernetes DiscoveryClient. The instance source is discovery, rather than using the dedicated Kubernetes LoadBalancer starter to switch to `SERVICE` mode. If you change the starter or supplier, you must re-verify the call path.
 
-## 2. Chuẩn bị dự án và môi trường lab
+## 2. Preparing the Project and Lab Environment
 
-Cần có:
+Prerequisites:
 
-- JDK 17 trở lên phù hợp với bộ phiên bản được chọn, Maven, Docker, `kubectl` và `kind`.
-- Một cluster kind tên `sck-paths`, hoặc tạo cluster riêng ở bước triển khai.
-- Tài nguyên đủ chạy ba backend và một caller; Kubernetes API có EndpointSlice `discovery.k8s.io/v1` và phù hợp với client đã chọn.
-- Docker chạy Linux containers; các lệnh dưới đây dùng PowerShell.
+- JDK 17 or higher matching the chosen version matrix, Maven, Docker, `kubectl`, and `kind`.
+- A kind cluster named `sck-paths`, or create a dedicated cluster in the deployment step.
+- Sufficient resources to run three backends and one caller; the Kubernetes API must support EndpointSlice `discovery.k8s.io/v1` compatible with the chosen client.
+- Docker running Linux containers; the commands below use PowerShell.
 
-Ví dụ cố định Spring Boot 4.0.0 và Spring Cloud BOM 2025.1.0 để tái lập một mốc GA; BOM này quản lý Spring Cloud Kubernetes 5.0.0. Khi áp dụng vào hệ thống thật, đối chiếu bản vá và phạm vi hỗ trợ hiện hành của bộ phiên bản. [Spring Cloud BOM tại tag 2025.1.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-release/v2025.1.0/spring-cloud-dependencies/pom.xml)
+The example pins Spring Boot 4.0.0 and Spring Cloud BOM 2025.1.0 to reproduce a GA milestone; this BOM manages Spring Cloud Kubernetes 5.0.0. When applying to a real system, check the latest patches and current support windows for the version matrix. [Spring Cloud BOM at tag 2025.1.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-release/v2025.1.0/spring-cloud-dependencies/pom.xml)
 
-Tạo dự án học tập với cấu trúc:
+Create the learning project with this structure:
 
 ```text
 sck-call-paths/
@@ -62,11 +62,11 @@ sck-call-paths/
   k8s/lab.yml
 ```
 
-Một image sẽ chạy hai profile: `backend` cung cấp API nhận diện Pod; `caller` cung cấp API đối chiếu ba đường gọi.
+A single image will run two profiles: `backend` provides the Pod-identifying API; `caller` provides the API for comparing the three call paths.
 
-## 3. Khai báo dependency
+## 3. Declaring Dependencies
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -132,11 +132,11 @@ Nội dung `pom.xml`:
 </project>
 ```
 
-Starter Kubernetes Java Client cung cấp discovery; starter LoadBalancer cung cấp lớp chọn instance. Không thêm họ Fabric8 song song. Trong thí nghiệm này, chưa cần Config PropertySource, Secret PropertySource hoặc Configuration Watcher. [Starters — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/getting-started.html)
+The Kubernetes Java Client starter provides discovery; the LoadBalancer starter provides the instance selection layer. Do not add the Fabric8 family alongside it. In this experiment, Config PropertySource, Secret PropertySource, and Configuration Watcher are not needed yet. [Starters — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/getting-started.html)
 
-## 4. Viết ứng dụng có thể quan sát đường gọi
+## 4. Writing an Application with Observable Call Paths
 
-Nội dung `CallPathsApplication.java`:
+Contents of `CallPathsApplication.java`:
 
 ```java
 package vn.example.sckpaths;
@@ -342,17 +342,17 @@ public class CallPathsApplication {
 }
 ```
 
-Những lựa chọn có chủ đích trong mã:
+Intentional choices in the code:
 
-- `plainClient` không gắn LoadBalancer và được dùng cho cả DNS lẫn URI vật lý lấy từ DiscoveryClient.
-- Chỉ builder `balancedBuilder` có `@LoadBalanced`. LoadBalancer diễn giải host `catalog` là Service ID để tìm instance. [RestClient với LoadBalancer — Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/5.0/spring-cloud-commons/common-abstractions.html)
-- Đường `discovery-first` sắp xếp rồi lấy phần tử đầu để làm rõ rằng chính mã ứng dụng đang chọn đích. Đây không phải chính sách cân bằng tải được khuyến nghị.
-- `requestedUri` ghi URI trước interceptor. Ở đường LoadBalancer, trường này vẫn có host logic `catalog`; tên Pod và IP trong `backend` mới cho biết nơi đã trả lời.
-- Mỗi request có ID để đối chiếu log backend. HTTP client có timeout hữu hạn. [JdkClientHttpRequestFactory — Spring Framework](https://docs.spring.io/spring-framework/docs/7.0.x/javadoc-api/org/springframework/http/client/JdkClientHttpRequestFactory.html)
+- `plainClient` has no LoadBalancer attached and is used for both DNS and physical URIs retrieved from DiscoveryClient.
+- Only `balancedBuilder` carries `@LoadBalanced`. LoadBalancer interprets the host `catalog` as a Service ID to resolve instances. [RestClient with LoadBalancer — Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/5.0/spring-cloud-commons/common-abstractions.html)
+- The `discovery-first` path sorts and picks the first element to make it clear that application code itself is choosing the target. This is not a recommended load-balancing policy.
+- `requestedUri` records the URI before the interceptor runs. On the LoadBalancer path, this field still shows the logical host `catalog`; the Pod name and IP in `backend` reveal which instance answered.
+- Each request includes an ID to correlate with backend logs. The HTTP client uses finite timeouts. [JdkClientHttpRequestFactory — Spring Framework](https://docs.spring.io/spring-framework/docs/7.0.x/javadoc-api/org/springframework/http/client/JdkClientHttpRequestFactory.html)
 
-Ví dụ giả định cluster domain là `cluster.local`. Nếu cluster dùng domain khác, sửa `SERVICE_DNS` tương ứng trước khi build. Các endpoint đối chiếu chỉ dành cho lab hoặc mạng vận hành được bảo vệ vì chúng trả địa chỉ nội bộ.
+The example assumes the cluster domain is `cluster.local`. If your cluster uses a different domain, update `SERVICE_DNS` accordingly before building. The comparison endpoints are intended only for the lab or protected operational networks because they return internal addresses.
 
-## 5. Cấu hình chung và hai profile
+## 5. Common Configuration and Two Profiles
 
 `application.yml`:
 
@@ -377,7 +377,7 @@ management:
           include: readinessState
 ```
 
-Hai health group phục vụ `/livez` và `/readyz` trên cổng ứng dụng. Chúng không tổng hợp trạng thái của mọi dịch vụ bên ngoài vào liveness. [Kubernetes Probes — Spring Boot 4.0](https://docs.spring.io/spring-boot/4.0/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
+Two health groups serve `/livez` and `/readyz` on the application port. They do not aggregate the status of external services into liveness. [Kubernetes Probes — Spring Boot 4.0](https://docs.spring.io/spring-boot/4.0/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
 
 `application-caller.yml`:
 
@@ -403,9 +403,9 @@ spring:
         enabled: false
 ```
 
-Label ở đây lọc **metadata của Service**, không phải selector của Pod. Discovery đọc EndpointSlice trong namespace lab và chọn port có tên `http`. Cần cả API tương ứng lẫn RBAC. [DiscoveryClient — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
+Here the label filters **Service metadata**, not the Pod selector. Discovery reads EndpointSlices in the lab namespace and picks the port named `http`. Both the corresponding API and RBAC permissions are required. [DiscoveryClient — Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
 
-Lab tắt cache bổ sung của LoadBalancer để dễ quan sát thay đổi và tắt retry ở lớp này để dễ phân loại kết quả. Cache/informer của discovery và thời gian đồng bộ control plane vẫn tồn tại; thay đổi replica không lập tức phản ánh ở mọi request. [LoadBalancer Caching — Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/5.0/spring-cloud-commons/loadbalancer.html)
+The lab disables LoadBalancer's extra cache to make changes easier to observe and disables retries at this layer to classify results cleanly. Discovery caches/informers and control plane synchronization latency still exist; replica changes are not immediately reflected on every request. [LoadBalancer Caching — Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/5.0/spring-cloud-commons/loadbalancer.html)
 
 `application-backend.yml`:
 
@@ -421,9 +421,9 @@ spring:
         enabled: false
 ```
 
-Backend dùng cùng image nhưng không cần khám phá dịch vụ khác. Hai controller và cấu hình HTTP client được phân tách bằng profile, nên backend không yêu cầu bean DiscoveryClient để xử lý `/who`.
+The backend uses the same image but does not need to discover other services. The two controllers and HTTP client configurations are separated by profile, so the backend does not require a DiscoveryClient bean to handle `/who`.
 
-## 6. Tạo image và nạp vào kind
+## 6. Building the Image and Loading into kind
 
 `Dockerfile`:
 
@@ -435,7 +435,7 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Tại thư mục gốc dự án học tập:
+At the learning project root:
 
 ```powershell
 java -version
@@ -444,14 +444,14 @@ mvn clean package
 docker build -t sck-call-paths:1.0.0 .
 ```
 
-Kiểm tra các cluster kind hiện có. Nếu chưa có cluster lab, tạo nó:
+Check existing kind clusters. If no lab cluster exists yet, create it:
 
 ```powershell
 kind get clusters
 kind create cluster --name sck-paths
 ```
 
-Nếu `sck-paths` đã tồn tại và là cluster lab bạn muốn dùng, bỏ qua lệnh tạo. Sau đó:
+If `sck-paths` already exists and is the lab cluster you want to use, skip the creation command. Then:
 
 ```powershell
 kind load docker-image sck-call-paths:1.0.0 --name sck-paths
@@ -462,13 +462,13 @@ kubectl --context $context cluster-info
 kubectl --context $context api-resources --api-group=discovery.k8s.io
 ```
 
-Image trên máy Docker không tự có trong node kind; lệnh `kind load` nạp image vào đúng cluster. Manifest bên dưới dùng `IfNotPresent` để sử dụng image đã nạp. [Loading an Image Into kind](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster)
+Images on the Docker host are not automatically available inside kind nodes; `kind load` loads the image into the target cluster. The manifest below uses `IfNotPresent` to use the loaded image. [Loading an Image Into kind](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster)
 
-Với cluster từ xa, thay bước nạp image bằng push lên registry và sửa tên image trong manifest; node cần quyền pull registry đó.
+For remote clusters, replace the load step by pushing to a registry and updating the image name in the manifest; nodes must have pull permissions for that registry.
 
-## 7. Triển khai backend, caller và RBAC
+## 7. Deploying Backend, Caller, and RBAC
 
-Nội dung `k8s/lab.yml`:
+Contents of `k8s/lab.yml`:
 
 ```yaml
 apiVersion: v1
@@ -640,11 +640,11 @@ spec:
             timeoutSeconds: 2
 ```
 
-Downward API cung cấp tên và IP Pod cho backend qua biến môi trường; ứng dụng không cần gọi Kubernetes API để biết hai thông tin đó. [Expose Pod Information — Kubernetes](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/)
+The Downward API injects the Pod name and IP into the backend via environment variables; the application does not need to call the Kubernetes API to obtain those two values. [Expose Pod Information — Kubernetes](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/)
 
-Role giới hạn trong namespace lab, không cấp quyền đọc ConfigMap hoặc Secret. Quyền discovery thuộc ServiceAccount của `caller`; backend không được mount token.
+The Role is scoped to the lab namespace and grants no read permissions for ConfigMaps or Secrets. Discovery permissions belong to the `caller` ServiceAccount; the backend does not mount a token.
 
-Triển khai:
+Deploy:
 
 ```powershell
 kubectl --context $context apply -f k8s/lab.yml
@@ -655,9 +655,9 @@ kubectl --context $context -n $ns get service catalog
 kubectl --context $context -n $ns get endpointslices -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Đầu ra cần có ba Pod catalog Ready, một caller Ready, Service có ClusterIP và endpoint mang target port 8080.
+The output should show three Ready catalog Pods, one Ready caller Pod, a Service with a ClusterIP, and endpoints carrying target port 8080.
 
-Nếu caller không khởi động được do 403, kiểm tra bằng danh tính đúng:
+If caller fails to start due to 403, check using the exact identity:
 
 ```powershell
 kubectl --context $context auth can-i list services -n $ns --as=system:serviceaccount:sck-call-paths:caller
@@ -666,17 +666,17 @@ kubectl --context $context auth can-i watch endpointslices.discovery.k8s.io -n $
 kubectl --context $context -n $ns logs deployment/caller --tail=100
 ```
 
-Các phép kiểm tra `--as` yêu cầu quyền impersonation của người chạy. Nếu quyền này bị từ chối, chưa thể dùng kết quả đó để kết luận ServiceAccount thiếu quyền.
+`--as` checks require impersonation permissions for the user running the command. If that permission is denied, you cannot use the result to conclude the ServiceAccount lacks permissions.
 
-## 8. Thí nghiệm 1: đối chiếu DNS và danh sách instance
+## 8. Experiment 1: Comparing DNS and the Instance List
 
-Mở port-forward vào caller ở terminal thứ nhất:
+Open port-forward to caller in the first terminal:
 
 ```powershell
 kubectl --context $context -n $ns port-forward deployment/caller 18080:8080
 ```
 
-Terminal thứ hai:
+Second terminal:
 
 ```powershell
 $baseUrl = 'http://127.0.0.1:18080'
@@ -684,15 +684,15 @@ Invoke-RestMethod "$baseUrl/compare/dns-records"
 Invoke-RestMethod "$baseUrl/compare/instances"
 ```
 
-Kỳ vọng:
+Expected results:
 
-- `dns-records` trả địa chỉ ClusterIP tương ứng với `kubectl get service catalog`.
-- `instances` trả các địa chỉ Pod đủ điều kiện, kèm port 8080.
-- Trên lab một họ địa chỉ và không có rollout, thường có ba instance. Không áp dụng cách đếm này một cách máy móc cho dual-stack hoặc cấu hình discovery khác.
+- `dns-records` returns the ClusterIP address matching `kubectl get service catalog`.
+- `instances` returns eligible Pod addresses along with port 8080.
+- In a single-address-family lab with no ongoing rollout, there are typically three instances. Do not apply this count mechanically to dual-stack clusters or other discovery configurations.
 
-Phép thử DNS được chạy **bên trong caller**, dù bạn gọi API qua localhost. Laptop ngoài cluster không bắt buộc phân giải được tên `.svc.cluster.local`.
+The DNS lookup executes **inside caller**, even though you call the API via localhost. A laptop outside the cluster is not expected to resolve `.svc.cluster.local` names.
 
-Tiếp tục gọi ba đường:
+Continue calling the three paths:
 
 ```powershell
 Invoke-RestMethod "$baseUrl/compare/dns" | ConvertTo-Json -Depth 5
@@ -700,7 +700,7 @@ Invoke-RestMethod "$baseUrl/compare/discovery" | ConvertTo-Json -Depth 5
 Invoke-RestMethod "$baseUrl/compare/lb" | ConvertTo-Json -Depth 5
 ```
 
-Một phản hồi minh họa của đường DNS:
+An illustrative response from the DNS path:
 
 ```json
 {
@@ -714,11 +714,11 @@ Một phản hồi minh họa của đường DNS:
 }
 ```
 
-Ghi lại URI yêu cầu, IP backend và tên Pod cho từng đường. Với đường tự chọn, URI vật lý phải có Pod port 8080. Với LoadBalancer, URI đầu vào vẫn là tên logic; đích vật lý được thay trong quá trình xử lý request.
+Record the requested URI, backend IP, and Pod name for each path. For the manual selection path, the physical URI must contain Pod port 8080. For LoadBalancer, the input URI remains the logical name; the physical target is substituted during request processing.
 
-## 9. Thí nghiệm 2: gửi nhiều request và diễn giải phân bố
+## 9. Experiment 2: Sending Multiple Requests and Interpreting Distribution
 
-Lấy 20 mẫu cho mỗi đường:
+Collect 20 samples per path:
 
 ```powershell
 $samples = foreach ($route in @('dns', 'discovery', 'lb')) {
@@ -753,29 +753,29 @@ $samples | Where-Object { $_.Error -eq '' } |
 $samples | Where-Object { $_.Error -ne '' }
 ```
 
-Đọc kết quả theo cơ chế:
+Interpret results by mechanism:
 
-| Đường | Điều có thể quan sát | Kết luận phù hợp |
+| Path | Observable Behavior | Appropriate Conclusion |
 | --- | --- | --- |
-| DNS | Nhiều request liên tiếp có thể tới cùng một Pod | Kết nối HTTP được tái sử dụng; không suy DNS đã cân bằng theo từng request |
-| Discovery tự chọn | Khi tập instance ổn định, thường lặp lại cùng instance đứng đầu | Thuật toán của mã ứng dụng quyết định phân bố |
-| LoadBalancer | Có thể thấy request luân phiên giữa các instance | Chính sách LoadBalancer đang chọn đích từ discovery |
+| DNS | Many consecutive requests may hit the same Pod | HTTP connections are reused; do not infer that DNS balances per request |
+| Manual Discovery | With a stable instance set, the first sorted instance repeats | The application code's algorithm determines distribution |
+| LoadBalancer | Requests may alternate across instances | The LoadBalancer policy is selecting targets from discovery |
 
-Spring Cloud LoadBalancer mặc định dùng thuật toán round-robin trong bộ cấu hình này. Tuy nhiên, không đặt tiêu chí “20 request phải chia đều tuyệt đối”: tập instance có thể đổi, lỗi request có thể xảy ra và request đồng thời làm thay đổi thứ tự quan sát. [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/5.0/spring-cloud-commons/loadbalancer.html)
+Spring Cloud LoadBalancer defaults to round-robin in this configuration. However, do not enforce a criterion that "20 requests must split strictly evenly": the instance set can change, request errors can occur, and concurrent requests alter observed ordering. [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/5.0/spring-cloud-commons/loadbalancer.html)
 
-Kubernetes Service không cam kết round-robin theo từng HTTP request. Kết quả của một mẫu ngắn cũng không đủ để kết luận đường nào nhanh hơn hoặc tin cậy hơn.
+Kubernetes Services do not guarantee per-HTTP-request round-robin. Results from a small sample are also insufficient to conclude which path is faster or more reliable.
 
-Đối chiếu log backend:
+Cross-check backend logs:
 
 ```powershell
 kubectl --context $context -n $ns logs -l app=catalog --all-containers=true --prefix --tail=100
 ```
 
-Tìm request ID trong phản hồi để biết Pod nào đã xử lý. Phản hồi của backend và log là bằng chứng tốt hơn việc đoán đích vật lý từ host logic trên URI LoadBalancer.
+Search for the request ID from the response to see which Pod processed it. Backend responses and logs are better evidence than guessing the physical target from the logical host on a LoadBalancer URI.
 
-## 10. Thí nghiệm 3: scale backend và quan sát độ trễ cập nhật
+## 10. Experiment 3: Scaling the Backend and Observing Update Latency
 
-Ở terminal thao tác cluster:
+In the cluster management terminal:
 
 ```powershell
 kubectl --context $context -n $ns scale deployment/catalog --replicas=5
@@ -784,7 +784,7 @@ kubectl --context $context -n $ns get pods -l app=catalog -o wide
 kubectl --context $context -n $ns get endpointslices -l kubernetes.io/service-name=catalog
 ```
 
-Ở terminal gọi HTTP, kiểm tra nhiều lần:
+In the HTTP client terminal, check multiple times:
 
 ```powershell
 Invoke-RestMethod "$baseUrl/compare/dns-records"
@@ -792,26 +792,26 @@ Invoke-RestMethod "$baseUrl/compare/instances"
 Invoke-RestMethod "$baseUrl/compare/lb"
 ```
 
-Cần giải thích được:
+You should be able to explain:
 
-1. ClusterIP của Service vẫn giữ nguyên nếu Service không bị tạo lại.
-2. EndpointSlice bổ sung backend khi Pod mới đủ điều kiện.
-3. DiscoveryClient và LoadBalancer cần thời gian nhìn thấy thay đổi.
-4. Kết nối Service đang tồn tại không nhất thiết chuyển ngay sang Pod mới.
-5. Đường `discovery-first` có thể chọn Pod khác nếu phần tử đứng đầu sau sắp xếp thay đổi.
+1. The Service's ClusterIP stays the same unless the Service is recreated.
+2. EndpointSlices add backends once the new Pods become eligible.
+3. DiscoveryClient and LoadBalancer take time to see the change.
+4. Existing Service connections do not necessarily switch immediately to new Pods.
+5. The `discovery-first` path may select a different Pod if the first element after sorting changes.
 
-Giảm xuống hai replica rồi lặp lại quan sát:
+Scale down to two replicas and repeat the observation:
 
 ```powershell
 kubectl --context $context -n $ns scale deployment/catalog --replicas=2
 kubectl --context $context -n $ns rollout status deployment/catalog --timeout=360s
 ```
 
-Không yêu cầu mất backend phải được phản ánh trong đúng một request tiếp theo. Hãy ghi thời điểm scale, trạng thái endpoint, kết quả discovery và lỗi gọi nếu có. Phân biệt cache stale với kết nối đang phục vụ hoặc tiến trình đang kết thúc.
+Do not expect a removed backend to be reflected on the very next request. Record the scale timestamp, endpoint states, discovery results, and any call errors. Distinguish stale caches from active connections or terminating processes.
 
-## 11. Thí nghiệm 4: không còn backend
+## 11. Experiment 4: No Backends Remaining
 
-Giữ nguyên Service và caller, scale catalog về 0:
+Keep the Service and caller intact, and scale catalog to 0:
 
 ```powershell
 kubectl --context $context -n $ns scale deployment/catalog --replicas=0
@@ -819,7 +819,7 @@ kubectl --context $context -n $ns get pods -l app=catalog
 kubectl --context $context -n $ns get endpointslices -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Chờ Pod kết thúc và các lớp dữ liệu cập nhật, sau đó:
+Wait for Pods to terminate and data layers to update, then run:
 
 ```powershell
 Invoke-RestMethod "$baseUrl/compare/dns-records"
@@ -829,78 +829,78 @@ curl.exe -i --max-time 10 "$baseUrl/compare/discovery"
 curl.exe -i --max-time 10 "$baseUrl/compare/lb"
 ```
 
-Phân biệt các lớp:
+Distinguish the layers:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| DNS vẫn trả ClusterIP | Service còn tồn tại; chưa chứng minh có backend phục vụ |
-| Discovery trả danh sách rỗng | Không còn instance đủ điều kiện trong nguồn đã cập nhật |
-| Đường tự chọn trả 503 | Mã lab chủ động trả lỗi khi không có instance |
-| Đường DNS hoặc LB lỗi | Không có đích phục vụ hoặc không thực hiện được cuộc gọi; đối chiếu log |
+| DNS still returns ClusterIP | The Service still exists; does not prove serving backends exist |
+| Discovery returns an empty list | No eligible instances remain in the updated source |
+| Manual selection path returns 503 | Lab code explicitly returns an error when no instance exists |
+| DNS or LB path fails | No serving target or call failed; inspect logs |
 
-Hàm `call` của lab chuyển `RestClientException` và `IllegalStateException` thành HTTP 502. Đây là quy ước của API minh họa, không phải mã lỗi mặc định mà mọi client LoadBalancer phải trả. Lỗi DNS của riêng endpoint `dns-records` cũng có luồng xử lý khác.
+The lab's `call` helper translates `RestClientException` and `IllegalStateException` into HTTP 502. This is a convention of the demo API, not the default status code every LoadBalancer client must return. DNS lookup errors on the `dns-records` endpoint itself also have a separate handling flow.
 
-Khôi phục ngay sau phép thử:
+Restore immediately after the test:
 
 ```powershell
 kubectl --context $context -n $ns scale deployment/catalog --replicas=3
 kubectl --context $context -n $ns rollout status deployment/catalog --timeout=360s
 ```
 
-Gọi lại cả ba đường để xác minh phục hồi; không chỉ xem replica đã được tạo.
+Call all three paths again to verify recovery; do not just check that replicas were created.
 
-## 12. Những lỗi làm sai kết quả đối chiếu
+## 12. Mistakes That Skew Comparison Results
 
-| Lỗi | Vì sao gây nhầm | Hướng kiểm tra |
+| Mistake | Why It Causes Confusion | How to Check |
 | --- | --- | --- |
-| Dùng client có `@LoadBalanced` cho mọi URL | FQDN có thể bị diễn giải như Service ID | Kiểm tra bean và qualifier |
-| Dùng client thường gọi `http://catalog` rồi coi đó là LoadBalancer | Tên ngắn có thể được DNS cùng namespace phân giải | Đọc cấu hình interceptor, không suy từ chuỗi URL |
-| Ghép Pod IP với port 80 | Đây là Service port, backend lab dùng 8080 | So Service targetPort, EndpointSlice và ServiceInstance |
-| Discovery rỗng dù Service tồn tại | Sai namespace, label, quyền, readiness hoặc primary port | So `instances`, RBAC và dữ liệu endpoint |
-| DNS được nhưng gọi HTTP lỗi | Có bản ghi DNS không đảm bảo có backend hay đường mạng | So Ready endpoint và log cuộc gọi |
-| Chỉ một Pod nhận các request DNS | Connection reuse có thể giữ kết nối tới một backend | Phân biệt chọn kết nối với chọn HTTP request |
-| Caller không lên sau khi bỏ RBAC | Startup discovery/cache có thể thất bại trước khi mở HTTP server | Đọc log startup, không kết luận DNS cần RBAC |
-| Scale xong nhưng endpoint trả dữ liệu cũ | Controller/watch/cache chưa đồng bộ hoặc snapshot khác thời điểm | Quan sát theo thời gian và UID/IP |
+| Using a `@LoadBalanced` client for every URL | FQDNs may be interpreted as Service IDs | Inspect beans and qualifiers |
+| Calling `http://catalog` with a plain client and treating it as LoadBalancer | Short names can be resolved by same-namespace DNS | Check interceptor configuration; do not infer from the URL string |
+| Pairing a Pod IP with port 80 | That is the Service port; the lab backend uses 8080 | Compare Service targetPort, EndpointSlice, and ServiceInstance |
+| Discovery is empty even though the Service exists | Wrong namespace, label, permissions, readiness, or primary port | Compare `instances`, RBAC, and endpoint data |
+| DNS works but HTTP calls fail | Having a DNS record guarantees neither backends nor network reachability | Check Ready endpoints and call logs |
+| Only one Pod receives DNS requests | Connection reuse can pin traffic to a single backend | Distinguish connection selection from per-HTTP-request selection |
+| Caller fails to start after removing RBAC | Startup discovery/cache may fail before opening the HTTP server | Read startup logs; do not conclude DNS needs RBAC |
+| Scale finishes but endpoints return stale data | Controller/watch/cache not yet synced or snapshots from different timestamps | Observe over time alongside UID/IP |
 
-Mẫu caller ghép ba cơ chế trong một tiến trình để dễ so sánh. Vì thế, việc lấy quyền API của caller rồi thấy toàn bộ ứng dụng không startup không chứng minh HTTP client DNS cần quyền discovery. Muốn đo sự độc lập này, dùng một tiến trình chỉ gọi DNS, không khởi tạo discovery.
+The caller sample combines three mechanisms in one process for easier comparison. Therefore, revoking caller's API permissions and seeing the entire application fail to start does not prove the DNS HTTP client needs discovery permissions. To measure that independence, run a process that only performs DNS calls without initializing discovery.
 
-Nếu thử starter `spring-cloud-starter-kubernetes-client-loadbalancer`, hãy kiểm tra `spring.cloud.kubernetes.loadbalancer.mode`. Chế độ `SERVICE` và `POD` có đường chọn đích khác nhau; không lấy kết quả của cấu hình đó gán cho thí nghiệm đang dùng supplier discovery chung. [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html)
+If you test the `spring-cloud-starter-kubernetes-client-loadbalancer` starter, check `spring.cloud.kubernetes.loadbalancer.mode`. `SERVICE` mode and `POD` mode have different target-selection paths; do not attribute results from that configuration to an experiment using the generic discovery supplier. [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html)
 
-## 13. Chọn cách gọi từ kết quả thực hành
+## 13. Choosing a Call Approach from Hands-On Results
 
-| Yêu cầu | Lựa chọn cần xem xét |
+| Requirement | Option to Consider |
 | --- | --- |
-| Gọi ổn định tới một Service trong cluster, không cần metadata instance | DNS và Service ClusterIP thường đủ |
-| Cần liệt kê instance hoặc dùng thông tin instance trong logic ứng dụng | DiscoveryClient |
-| Cần chính sách chọn instance ở phía client và tích hợp HTTP client của Spring | Spring Cloud LoadBalancer với nguồn instance phù hợp |
-| Đã có mesh hoặc cơ chế hạ tầng xử lý routing | Đánh giá đường đi và chính sách hiện có trước khi thêm lớp chọn Pod |
-| Cần cập nhật cấu hình client | Thiết kế ConfigMap/Secret và cơ chế cập nhật riêng theo tính chất thuộc tính |
+| Stable calls to an in-cluster Service without needing instance metadata | DNS and ClusterIP Service are usually sufficient |
+| Need to list instances or use instance metadata in application logic | DiscoveryClient |
+| Need client-side instance selection policies and Spring HTTP client integration | Spring Cloud LoadBalancer with an appropriate instance source |
+| A service mesh or infrastructure layer already handles routing | Evaluate existing routing paths and policies before adding a Pod selection layer |
+| Need to update client configuration | Design ConfigMap/Secret and update mechanisms according to property semantics |
 
-Configuration Watcher hỗ trợ một nhu cầu khác: phát thông báo để ứng dụng nhận cập nhật cấu hình. Nó không phải điều kiện để gọi Service DNS hoặc thực hiện lựa chọn instance trong lab. Việc thêm cấu hình động cũng không tự chuyển mọi bean HTTP client sang giá trị mới; cần xác minh cơ chế tạo và cập nhật client.
+Configuration Watcher serves a different purpose: emitting notifications so applications receive configuration updates. It is not a prerequisite for calling Service DNS or performing instance selection in the lab. Adding dynamic configuration also does not automatically switch every HTTP client bean to new values; you must verify how clients are created and refreshed.
 
-Không dùng thành công của một lần gọi làm tiêu chí duy nhất. Ghi lại ít nhất:
+Do not use a single successful call as the sole criterion. Record at least:
 
-- DNS trỏ tới địa chỉ nào và discovery trả host/port nào.
-- URI trước interceptor, Pod trả lời và request ID.
-- Kết quả nhiều request khi tập instance ổn định.
-- Diễn biến khi tăng/giảm replica và khi danh sách endpoint rỗng.
-- Quyền và thành phần bổ sung mà mỗi cách gọi cần.
+- Which address DNS resolves to and which host/port discovery returns.
+- The pre-interceptor URI, responding Pod, and request ID.
+- Multi-request results when the instance set is stable.
+- Behavior when scaling replicas up/down and when the endpoint list is empty.
+- Required permissions and additional components for each call approach.
 
-Bài hoàn thành khi bạn giải thích được **tên được phân giải ở đâu, ai chọn instance, port nào được sử dụng và dữ liệu thay đổi được phản ánh như thế nào**.
+The lesson is complete when you can explain **where names are resolved, who selects the instance, which port is used, and how data changes are reflected**.
 
-## 14. Dọn môi trường lab
+## 14. Cleaning Up the Lab Environment
 
-Dừng port-forward bằng Ctrl+C. Nếu namespace `sck-call-paths` chỉ chứa tài nguyên của bài này, có thể xóa toàn bộ namespace lab:
+Stop port-forward with Ctrl+C. If the `sck-call-paths` namespace only holds resources for this lesson, you can delete the entire lab namespace:
 
 ```powershell
 kubectl --context $context get namespace sck-call-paths
 kubectl --context $context delete namespace sck-call-paths
 ```
 
-Nếu cluster `sck-paths` được tạo riêng cho bài và không còn dùng:
+If the `sck-paths` cluster was created solely for this lesson and is no longer needed:
 
 ```powershell
 kind delete cluster --name sck-paths
 ```
 
-Không dùng lệnh dọn này với namespace hoặc cluster đang chia sẻ cho workload khác.
+Do not run these cleanup commands against namespaces or clusters shared with other workloads.

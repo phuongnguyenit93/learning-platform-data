@@ -1,17 +1,17 @@
-# Dùng sleep để chờ event
+# Using sleep to Wait for Events
 
-Trong một bài `@ApplicationModuleTest` của Spring Modulith, developer gọi `orderService.confirm(orderId)`, sau đó dùng `Thread.sleep(1000)` và kiểm xem một listener đã cập nhật projection chưa. Bài test chạy xanh trên máy cá nhân nhưng thỉnh thoảng đỏ trong CI. Developer tăng lên 3 giây; test chậm hơn mà vẫn có lúc fail. Ngược lại, nếu test đọc nhầm dữ liệu tồn tại từ case trước, chờ lâu hơn cũng không giúp phát hiện false positive.
+In a Spring Modulith `@ApplicationModuleTest`, a developer calls `orderService.confirm(orderId)`, then calls `Thread.sleep(1000)`, and checks whether a listener has updated a projection. The test passes on a local machine yet occasionally goes red in CI. The developer bumps the sleep to 3 seconds; the test becomes slower and still fails at times. Conversely, if the test accidentally reads leftover data from an earlier test case, waiting longer will not expose the false positive either.
 
-Sai lầm **“Dùng sleep để chờ event”** là coi **thời gian đã trôi qua** như bằng chứng một điều kiện nghiệp vụ đã hoàn tất. `Thread.sleep(...)` chỉ dừng thread test trong một khoảng thời gian; nó **không xác nhận** listener đã được dispatch, transaction đã commit, broker đã acknowledge, publication đã completed hoặc consumer đã áp dụng business effect.
+The mistake of **“Using sleep to wait for events”** is treating **elapsed wall-clock time** as proof that a business condition has completed. `Thread.sleep(...)` merely pauses the test thread for a duration; it **does not confirm** that the listener was dispatched, the transaction committed, the broker acknowledged, the publication completed, or the consumer applied the business effect.
 
-Bài thuộc chương **Lỗi thường gặp** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`, nơi người học kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`/dependency rules, `@ApplicationModuleTest`, event, database, integration và quality gate trong CI. Nội dung tập trung vào **thay sleep bằng đồng bộ hóa theo điều kiện quan sát được**, viết Java/JUnit test có giới hạn thời gian rõ, kiểm đúng phase transaction và xác định chứng cứ theo phạm vi test.
+This lesson belongs to the **Common Mistakes** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module, where learners practice verifying architectural boundaries with `ApplicationModules`/dependency rules, `@ApplicationModuleTest`, events, databases, integrations, and CI quality gates. The content focuses on **replacing sleep with synchronization on observable conditions**, writing bounded-time Java/JUnit tests, checking the right transaction phase, and bounding conclusions to test scope.
 
-## 1. Vì sao `Thread.sleep` gây flaky và không chứng minh điều gì?
+## 1. Why `Thread.sleep` Causes Flakiness and Proves Nothing
 
-Phản ví dụ rất phổ biến:
+A very common anti-pattern:
 
 ```java
-// PHẢN VÍ DỤ: không dùng để đồng bộ hóa event test.
+// ANTI-PATTERN: do not use for synchronizing event tests.
 @Test
 void confirmsOrderEventually() throws InterruptedException {
     UUID id = UUID.randomUUID();
@@ -23,83 +23,83 @@ void confirmsOrderEventually() throws InterruptedException {
 }
 ```
 
-Giả sử event listener chạy trên một executor khác hoặc được kích hoạt sau transaction commit. Có ít nhất bốn lịch thực thi khác nhau:
+Suppose the event listener runs on a separate executor or is triggered after transaction commit. There are at least four different execution schedules:
 
 ```text
-Scenario A: listener mất 15 ms
+Scenario A: listener takes 15 ms
   confirm ---- listener completes ---- 1s sleep ends ---- assert PASS
                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-                         lãng phí gần 1 giây
+                         nearly 1 second wasted
 
-Scenario B: CI đang quá tải, listener mất 1.4 s
+Scenario B: CI is overloaded, listener takes 1.4 s
   confirm ---- sleep ends ---- assert FAIL ---- listener completes
                   ^^^^^^^^^
-                  false negative do thời gian chờ đoán mò
+                  false negative from guesswork wait duration
 
-Scenario C: transaction test chưa commit
+Scenario C: test transaction has not committed yet
   confirm ---- sleep 1s ---- assert FAIL
-  (AFTER_COMMIT listener chưa thể chạy, dù ngủ 10s)
+  (AFTER_COMMIT listener cannot run yet, even if you sleep 10s)
 
-Scenario D: projection vẫn còn trạng thái từ test khác
+Scenario D: projection still holds state from another test
   confirm ---- sleep ---- assert PASS
-  (assert đọc dữ liệu cũ, không chứng minh event lần này)
+  (assert reads stale data, not proving this run's event)
 ```
 
-**Tăng `sleep` không sửa được nguyên nhân.** Nó chỉ làm giảm xác suất gặp một số race tình cờ; không giải quyết sai transaction boundary, event bị drop, wrong topic, hay dữ liệu test không cô lập.
+**Increasing `sleep` does not fix the root cause.** It only reduces the odds of hitting certain timing races; it does not solve a wrong transaction boundary, dropped events, wrong topics, or unisolated test data.
 
-| Vấn đề | `sleep(1000)` tạo ra gì? | Điều thực sự cần |
+| Issue | What does `sleep(1000)` cause? | What is actually needed |
 | --- | --- | --- |
-| Listener hoàn tất nhanh | Lãng phí thời gian cố định | Dừng chờ ngay khi điều kiện đúng |
-| Listener chậm ngẫu nhiên | Timeout giả, flaky CI | Polling/condition synchronization có deadline |
-| Listener không bao giờ chạy | Đợi xong rồi failure mơ hồ | Assertion rõ và timeout có nguyên nhân |
-| Event phụ thuộc commit | Ngủ khi transaction còn mở | Commit/rollback có chủ đích |
-| Broker ack không chắc chắn | Không thay đổi broker semantics | Quan sát broker record/adapter completion |
-| Shared test state | Có thể PASS vì dữ liệu cũ | Correlation ID và fixture isolation |
+| Listener finishes quickly | Wastes a fixed duration | Stop waiting as soon as the condition holds |
+| Listener is occasionally slow | Spurious timeouts, flaky CI | Polling/condition synchronization with a deadline |
+| Listener never runs | Waits first, then yields a vague failure | Clear assertion and diagnostic timeout |
+| Event depends on commit | Sleeps while the transaction is still open | Intentional commit/rollback |
+| Broker ack is uncertain | Does not alter broker semantics | Observe broker record/adapter completion |
+| Shared test state | Can PASS due to leftover data | Correlation IDs and fixture isolation |
 
-**Mục tiêu không phải bỏ mọi thời gian chờ.** Test bất đồng bộ vẫn cần **deadline hữu hạn** để không chạy vô hạn. Khác biệt cốt lõi: đợi **một sự thật được quan sát**, không đợi một con số mili-giây cố định rồi hy vọng.
+**The goal is not to remove all waiting.** Asynchronous tests still need a **finite deadline** so they do not hang forever. The core difference: wait for **an observable fact**, not a fixed millisecond guess followed by hope.
 
-## 2. Chọn cách đợi theo đúng kiểu event và điều kiện hoàn tất
+## 2. Choose Waiting Mechanisms by Event Type and Completion Condition
 
-Trước khi dùng bất kỳ API chờ nào, xác định **event đang chạy theo mô hình nào**.
+Before using any waiting API, determine **the execution model of the event**.
 
-| Cơ chế | Khi nào work được thực hiện? | Kiểm thử phù hợp |
+| Mechanism | When is the work executed? | Appropriate test strategy |
 | --- | --- | --- |
-| `@EventListener` đồng bộ, multicaster mặc định đồng bộ | Listener thường chạy ngay trong lời gọi publish trên cùng thread | Assert trực tiếp sau `publishEvent`/service call |
-| `@Async @EventListener` | Listener được đưa tới executor, chạy ở thread khác | `Awaitility.untilAsserted(...)` hoặc `CountDownLatch` có timeout |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Callback chỉ có cơ hội chạy sau commit transaction | Kết thúc transaction thật rồi assert/poll kết quả |
-| `@TransactionalEventListener(AFTER_COMMIT)` kết hợp `@Async` | Sau commit mới scheduling asynchronous work | Commit thật, sau đó await kết quả ở downstream observable |
-| Spring Modulith publication externalization | Phụ thuộc transaction-aware registry/adapter, transport và cấu hình | Broker/registry integration test, đối chiếu event/target |
-| Consumer Kafka/RabbitMQ | Broker đưa record tới listener, handler/DB xử lý tùy cấu hình | Await business state/record có correlation ID, test ACK/retry riêng |
+| Synchronous `@EventListener`, default synchronous multicaster | Listener normally runs immediately inside the publish call on the same thread | Assert directly after `publishEvent`/service call |
+| `@Async @EventListener` | Listener is submitted to an executor and runs on another thread | `Awaitility.untilAsserted(...)` or bounded `CountDownLatch` |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Callback only gets a chance to run after transaction commit | End the real transaction, then assert/poll the outcome |
+| `@TransactionalEventListener(AFTER_COMMIT)` combined with `@Async` | Asynchronous work is scheduled only after commit | Commit for real, then await the downstream observable result |
+| Spring Modulith publication externalization | Depends on transaction-aware registry/adapter, transport, and configuration | Broker/registry integration test matching event/target |
+| Kafka/RabbitMQ consumer | Broker delivers record to listener; handler/DB processes per config | Await business state/record with correlation ID; test ACK/retry separately |
 
-**Đây là bảng theo semantics thông thường, không phải lời hứa tất cả cấu hình Spring đều đồng bộ:** Spring event multicaster có thể được cấu hình với executor. Nếu có custom multicaster, test phải hiểu cấu hình thực tế. Mặt khác, dù listener chạy đồng bộ, **external broker send** bên trong listener vẫn có thể bất đồng bộ.
+**This table describes typical semantics, not a promise that every Spring setup is synchronous:** Spring's event multicaster can be configured with an executor. If a custom multicaster is used, tests must account for the actual configuration. Furthermore, even when a listener runs synchronously, an **external broker send** inside the listener may still be asynchronous.
 
 ```mermaid
 flowchart TD
-    A["Bài test chờ event"] --> B{"Event listener theo cơ chế nào?"}
-    B -->|"Đồng bộ"| C["Assert ngay<br/>không sleep"]
-    B -->|"@Async"| D["Await điều kiện có thể đọc<br/>deadline hữu hạn"]
-    B -->|"AFTER_COMMIT"| E["Commit transaction thật"]
-    E --> F{"Listener có async?"}
-    F -->|"Có"| D
-    F -->|"Không"| G["Assert sau commit"]
-    B -->|"Broker/registry"| H["Test transport + storage thật<br/>Await theo eventId/target"]
+    A["Test waiting for event"] --> B{"Which event listener mechanism?"}
+    B -->|"Synchronous"| C["Assert immediately<br/>no sleep"]
+    B -->|"@Async"| D["Await readable condition<br/>finite deadline"]
+    B -->|"AFTER_COMMIT"| E["Commit real transaction"]
+    E --> F{"Is listener async?"}
+    F -->|"Yes"| D
+    F -->|"No"| G["Assert after commit"]
+    B -->|"Broker/registry"| H["Test real transport + storage<br/>Await by eventId/target"]
 ```
 
-### Đừng nhầm “đã phát event” với “đã xử lý event”
+### Do Not Confuse “Event Published” with “Event Processed”
 
-Với `PublishedEvents` trong Spring Modulith, bạn có thể xác minh **một Spring application event đã được publish trong JVM**. Kết luận đó khác với:
+With `PublishedEvents` in Spring Modulith, you can verify **that a Spring application event was published within the JVM**. That conclusion differs from:
 
-- Listener asynchronous đã cập nhật projection.
-- Listener `AFTER_COMMIT` đã chạy.
-- Kafka topic đã nhận record.
-- Event Publication Registry đã ghi completion.
-- Consumer ở ứng dụng khác đã xử lý business effect.
+- An asynchronous listener updated a projection.
+- An `AFTER_COMMIT` listener ran.
+- A Kafka topic received a record.
+- The Event Publication Registry recorded completion.
+- A consumer in another application processed the business effect.
 
-Mỗi assertion nên ghi rõ **điều gì là điều kiện thành công**. Dùng công cụ chờ đúng phase và đúng observable, thay vì dùng một `sleep` cho tất cả.
+Each assertion should clarify **what defines success**. Use tools that wait for the right phase and right observable, instead of a blanket `sleep`.
 
-## 3. Ví dụ Java: producer, synchronous assertion và async projection
+## 3. Java Example: Producer, Synchronous Assertion, and Async Projection
 
-Để thấy rõ các mức đảm bảo, xét một application module `orders`:
+To distinguish assurance levels clearly, consider an `orders` application module:
 
 ```text
 com.example.shop
@@ -111,7 +111,7 @@ com.example.shop
         └── OrderSummaryProjection.java
 ```
 
-Một event đơn giản:
+A simple event:
 
 ```java
 // orders/OrderConfirmed.java
@@ -122,7 +122,7 @@ import java.util.UUID;
 public record OrderConfirmed(UUID orderId) {}
 ```
 
-Service phát Spring event:
+Service publishing the Spring event:
 
 ```java
 // orders/internal/ConfirmOrder.java
@@ -148,9 +148,9 @@ class ConfirmOrder {
 }
 ```
 
-**Lưu ý phạm vi:** `ConfirmOrder` ở ví dụ chỉ làm nguồn event để học **cách chờ đúng**. Một use case xác nhận đơn thực tế còn phải kiểm business state và transaction, không nên phát `OrderConfirmed` như business fact đã commit nếu chưa lưu trạng thái. Mục 6 minh họa test after-commit với DB.
+**Scope note:** `ConfirmOrder` in this example serves only as an event source to teach **how to wait properly**. A real order-confirmation use case must also verify business state and transactions, and must not emit `OrderConfirmed` as a committed business fact without persisting state. Section 6 illustrates after-commit testing with a DB.
 
-Projection nhận event bằng executor:
+Projection receiving the event via an executor:
 
 ```java
 // orders/internal/OrderSummaryProjection.java
@@ -182,11 +182,11 @@ class OrderSummaryProjection {
 }
 ```
 
-`ConcurrentHashMap.newKeySet()` bảo đảm **memory visibility và thread safety** cho tập được async listener cập nhật. Dùng `HashSet` thuần cùng hai thread mà không synchronization có thể gây race và test đọc giá trị không xác định, dù listener đã chạy.
+`ConcurrentHashMap.newKeySet()` guarantees **memory visibility and thread safety** for the set updated by the async listener. Using a plain `HashSet` across two threads without synchronization can cause races and indeterminate reads even after the listener has executed.
 
-### Phân biệt test phát event với test projection
+### Separating Event-Publication Tests from Projection Tests
 
-Kiểm producer phát event trong module **không cần sleep**:
+Verifying that the producer publishes an event inside the module **requires no sleep**:
 
 ```java
 // orders/internal/OrderPublicationTests.java
@@ -219,18 +219,18 @@ class OrderPublicationTests {
 }
 ```
 
-`PublishedEvents` kiểm **event được phát**, không phải projection asynchronous đã xử lý. Nếu câu hỏi chỉ là service có publish đúng `OrderConfirmed`, assert trực tiếp này đã đủ; **chờ thêm không làm bằng chứng tốt hơn**.
+`PublishedEvents` verifies **the event was published**, not that an asynchronous projection processed it. If the question is solely whether the service publishes the right `OrderConfirmed`, this direct assertion is sufficient; **waiting longer does not improve the evidence**.
 
-Với event synchronous `@EventListener` thông thường, sau khi `service.confirm(id)` trả về và listener đã hoàn tất trên cùng thread, có thể assert state trực tiếp nếu đó là semantics của configuration. **Đừng ép event async chỉ để cần Awaitility**.
+With a regular synchronous `@EventListener`, once `service.confirm(id)` returns and the listener has finished on the same thread, you can assert state directly if that matches the configuration's semantics. **Do not force an event to be async just to use Awaitility.**
 
-## 4. Awaitility: chờ *assertion* đúng thay vì `sleep`
+## 4. Awaitility: Waiting for the Right *Assertion* Instead of `sleep`
 
-Với projection bất đồng bộ ở mục 3, cách sửa là **poll điều kiện nhận được event**, dừng ngay khi thành công và báo rõ thất bại khi quá deadline.
+For the asynchronous projection in Section 3, the fix is to **poll the condition that the event was received**, stopping immediately upon success and reporting clearly if the deadline expires.
 
-Phụ thuộc test minh họa (Maven):
+Illustrative test dependency (Maven):
 
 ```xml
-<!-- Trong pom.xml của ứng dụng, không phải file cần tạo ở đây. -->
+<!-- In the application's pom.xml, not a file to create here. -->
 <dependency>
     <groupId>org.awaitility</groupId>
     <artifactId>awaitility</artifactId>
@@ -238,7 +238,7 @@ Phụ thuộc test minh họa (Maven):
 </dependency>
 ```
 
-Version cụ thể cần do dependency management hoặc project chọn tương thích; không giả định mọi Spring Boot BOM đều quản lý version này.
+The exact version should be supplied by dependency management or chosen compatibly by the project; do not assume every Spring Boot BOM manages this version.
 
 JUnit Spring Modulith module test:
 
@@ -291,35 +291,35 @@ class OrderAsyncProjectionTests {
             executor.setMaxPoolSize(2);
             executor.setQueueCapacity(16);
             executor.setThreadNamePrefix("orders-test-async-");
-            // Spring quản lý khởi tạo/hủy executor của @Bean.
+            // Spring manages initialization/shutdown of the @Bean executor.
             return executor;
         }
     }
 }
 ```
 
-Điều kiện để dùng ví dụ này trong project:
+Requirements to use this example in a project:
 
-1. `ShopApplication` là root của ứng dụng Spring Boot/Modulith, module `orders` được nhận diện từ package của test.
-2. Spring Modulith Test, JUnit Jupiter, AssertJ và Awaitility đã có trong test dependencies.
-3. `@EnableAsync` được bật thông qua test configuration; executor `orderEventsExecutor` đúng tên của `@Async("orderEventsExecutor")`, được quản lý vòng đời như một Spring bean.
-4. `ConfirmOrder` và `OrderSummaryProjection` là bean thật được bootstrap trong phạm vi module.
-5. Test dùng **UUID mới**, không khẳng định một phần tử có sẵn từ case khác là dấu hiệu xử lý của case hiện tại.
+1. `ShopApplication` is the root of the Spring Boot/Modulith application, and the `orders` module is recognized from the test's package.
+2. Spring Modulith Test, JUnit Jupiter, AssertJ, and Awaitility are present in test dependencies.
+3. `@EnableAsync` is enabled via test configuration; the `orderEventsExecutor` bean matches the name in `@Async("orderEventsExecutor")`, with its lifecycle managed as a Spring bean.
+4. `ConfirmOrder` and `OrderSummaryProjection` are real beans bootstrapped within module scope.
+5. The test uses a **fresh UUID**, never treating an element already present from another test case as proof that the current case ran.
 
-**Vì sao tốt hơn sleep?** Nếu listener hoàn tất sau 8 ms, điều kiện đúng ở lần poll sớm và test không phải ngủ hết vài giây. Nếu listener không chạy, Awaitility kết thúc bằng **timeout có assertion cần đạt**, thay vì thất bại sau một khoảng ngủ không có ý nghĩa nghiệp vụ.
+**Why is this better than sleep?** If the listener finishes in 8 ms, the condition passes on an early poll and the test avoids sleeping for seconds. If the listener never runs, Awaitility fails with **a timeout citing the expected assertion**, rather than failing after a meaningless fixed pause.
 
-**Giới hạn:** test này đo **projection trong memory**, không đo database transaction hay broker. Một thread-safe Set phù hợp để minh họa synchronization, nhưng khi production ghi PostgreSQL hoặc gọi HTTP, hãy await **kết quả thực của adapter ấy**, không thay bằng một cờ memory dễ làm test xanh giả.
+**Limitation:** this test measures an **in-memory projection**, not a database transaction or broker. A thread-safe Set works well to illustrate synchronization, yet when production writes to PostgreSQL or calls HTTP, await **the real outcome of that adapter** instead of swapping in an in-memory flag that creates false greens.
 
-## 5. Chọn observable đáng tin và thiết kế timeout có chủ đích
+## 5. Choose Reliable Observables and Design Intentional Timeouts
 
-`Awaitility` không phải phép màu. Nếu điều kiện đọc sai nguồn sự thật, test có thể xanh sai như với `sleep`.
+`Awaitility` is not magic. If the condition reads the wrong source of truth, the test can pass falsely just as easily as with `sleep`.
 
-### Chờ business state thay vì “callback đã bắt đầu”
+### Await Business State Rather Than “Callback Started”
 
-Giả sử listener nhận `OrderConfirmed` rồi cập nhật bảng `order_summary`. Assertion có giá trị cao hơn:
+Suppose a listener receives `OrderConfirmed` and updates an `order_summary` table. A higher-value assertion:
 
 ```java
-// Mẫu thân integration test, giả sử có JdbcTemplate và DB thật:
+// Integration test body template, assuming JdbcTemplate and a real DB:
 UUID orderId = UUID.randomUUID();
 service.confirm(orderId);
 
@@ -338,28 +338,28 @@ await()
         });
 ```
 
-Đây là **mẫu thân test**: phải có real persistence adapter, migration/schema, transaction manager và datasource. Không tạo bảng `order_summary` qua câu lệnh ví dụ ở một bài học khác mà giả định đã tồn tại trong project. Với dữ liệu test lặp, dùng event/order ID riêng và cleanup có kiểm soát.
+This is a **test body template**: you need a real persistence adapter, migrations/schema, transaction manager, and datasource. Do not create an `order_summary` table based on an example statement from another lesson and assume it already exists in your project. For repeated test runs, use distinct event/order IDs and controlled cleanup.
 
-**Tại sao không poll một flag `listenerInvoked`?** Listener có thể được gọi rồi fail giữa chừng trước khi transaction commit. Một cờ đặt ngay đầu method chỉ chứng minh callback bắt đầu, không chứng minh business side effect hoàn tất.
+**Why not poll a `listenerInvoked` flag?** The listener could be invoked and then fail halfway through before the transaction commits. A flag set at the top of the method only proves the callback started, not that the business side effect completed.
 
-### Chọn deadline từ SLO, không từ may rủi
+### Derive Deadlines from SLOs, Not Guesswork
 
-| Cấu hình | Vai trò | Cách chọn |
+| Setting | Role | How to choose |
 | --- | --- | --- |
-| `atMost(5s)` | Trần thời gian cho test | Theo CI latency thực tế và yêu cầu nghiệp vụ |
-| `pollInterval(50ms)` | Nhịp kiểm điều kiện | Không gây truy vấn DB quá dày |
-| Event ID riêng | Khóa correlation | Không nhầm dữ liệu từ test trước |
-| DB read mới | Xem trạng thái committed | Tránh snapshot stale/cùng transaction |
-| Lỗi timeout | Chỉ rõ state đang đợi | Dễ chẩn đoán hơn “sleep rồi assert false” |
+| `atMost(5s)` | Upper time bound for the test | Based on real CI latency and business requirements |
+| `pollInterval(50ms)` | Condition check cadence | Avoid flooding the DB with excessive queries |
+| Unique event ID | Correlation key | Prevent confusing data from earlier tests |
+| Fresh DB read | Observe committed state | Avoid stale snapshots / same-transaction reads |
+| Timeout failure | Identifies the awaited state | Easier to diagnose than “sleep then assert false” |
 
-**Không tự áp một con số chuẩn cho mọi team.** Test in-memory có thể dùng deadline ngắn, còn Testcontainers broker trong CI có khởi tạo/rebalance có thể cần trần dài hơn. Đừng dùng timeout cực dài để che lỗi “không có commit” hoặc “adapter chưa được bật”.
+**Do not force one universal number onto every team.** In-memory tests can use short deadlines, whereas Testcontainers brokers in CI with startup/rebalance overhead may need a longer cap. Never use an enormous timeout to mask bugs like “no commit occurred” or “adapter was never enabled.”
 
-### Mỗi lần poll phải có khả năng thấy trạng thái mới
+### Every Poll Must Be Able to See New State
 
-Một bug tinh vi:
+A subtle bug:
 
 ```java
-// PHẢN VÍ DỤ: lấy snapshot một lần rồi poll mãi snapshot đó.
+// ANTI-PATTERN: captures a snapshot once and polls that stale snapshot forever.
 boolean alreadyConfirmed = repository.isConfirmed(orderId);
 
 await().atMost(Duration.ofSeconds(5))
@@ -367,7 +367,7 @@ await().atMost(Duration.ofSeconds(5))
            assertThat(alreadyConfirmed).isTrue());
 ```
 
-Cách sửa là **đọc lại trong mỗi lần poll**:
+The fix is to **re-read inside every poll**:
 
 ```java
 await().atMost(Duration.ofSeconds(5))
@@ -375,11 +375,11 @@ await().atMost(Duration.ofSeconds(5))
            assertThat(repository.isConfirmed(orderId)).isTrue());
 ```
 
-Nếu `repository` đọc qua persistence context/JPA EntityManager với first-level cache hoặc transaction test giữ một snapshot lâu, việc gọi lại method chưa chắc đem đến dữ liệu committed mới. Cần **read boundary phù hợp**: transaction/EntityManager mới, `JdbcTemplate` query trên connection thích hợp hoặc cơ chế refresh mà dự án sử dụng. Không “chữa” cache stale bằng cách tăng sleep.
+If `repository` reads through a persistence context/JPA EntityManager with a first-level cache, or a test transaction holds an old snapshot, merely calling the method again might still not yield newly committed data. You need an **appropriate read boundary**: a fresh transaction/EntityManager, a `JdbcTemplate` query on an appropriate connection, or whatever refresh mechanism the project uses. Do not try to “cure” stale caches by extending sleep.
 
-## 6. `AFTER_COMMIT`: phải commit thật, không thể “ngủ đến lúc commit”
+## 6. `AFTER_COMMIT`: You Must Actually Commit, You Cannot “Sleep Until Commit”
 
-Đây là nguyên nhân lỗi phổ biến hơn cả độ trễ executor. Một listener:
+This failure cause is even more common than executor latency. Consider a listener:
 
 ```java
 // orders/internal/AfterCommitProbe.java
@@ -410,12 +410,12 @@ class AfterCommitProbe {
 }
 ```
 
-Listener này **chỉ có cơ hội xử lý event khi transaction liên quan đã commit** theo quy tắc Spring. Nếu không có transaction đang hoạt động, transactional listener thường **không chạy** trừ khi đã cấu hình `fallbackExecution` phù hợp. Không nhầm với `@EventListener` chạy thông thường.
+This listener **only gets a chance to handle the event once the associated transaction has committed** per Spring's rules. If no transaction is active, a transactional listener normally **does not run** unless an appropriate `fallbackExecution` is configured. Do not confuse it with a regular `@EventListener`.
 
-### Phản ví dụ: test đang mở transaction và rollback mặc định
+### Anti-Pattern: Test Holds an Open Transaction and Rolls Back by Default
 
 ```java
-// PHẢN VÍ DỤ:
+// ANTI-PATTERN:
 @ApplicationModuleTest
 @Transactional
 class IncorrectAfterCommitTests {
@@ -428,18 +428,18 @@ class IncorrectAfterCommitTests {
         UUID id = UUID.randomUUID();
 
         commands.confirm(id);
-        Thread.sleep(5_000); // Vẫn đang trong transaction test.
+        Thread.sleep(5_000); // Still inside the test transaction.
 
-        assertThat(probe.has(id)).isTrue(); // Sai kỳ vọng.
+        assertThat(probe.has(id)).isTrue(); // Wrong expectation.
     }
 }
 ```
 
-Test-managed transaction của Spring Test thường **kết thúc bằng rollback sau method**. `Thread.sleep(5_000)` không commit transaction và không làm `AFTER_COMMIT` chạy. Tăng `sleep` lên 30 giây không sửa được bài test.
+Spring Test's test-managed transaction normally **ends with a rollback after the method**. `Thread.sleep(5_000)` does not commit the transaction and does not trigger `AFTER_COMMIT`. Bumping `sleep` to 30 seconds will not fix this test.
 
-### Cách sửa: `TestTransaction` quyết định thời điểm commit/rollback
+### Fix: `TestTransaction` Controls When Commit/Rollback Happens
 
-Ví dụ test với transaction manager thật đã được cấu hình cho module:
+Example test with a real transaction manager configured for the module:
 
 ```java
 // orders/internal/AfterCommitBehaviorTests.java
@@ -474,8 +474,8 @@ class AfterCommitBehaviorTests {
         TestTransaction.flagForCommit();
         TestTransaction.end();
 
-        // Probe đồng bộ: callback AFTER_COMMIT được gọi
-        // trong quá trình commit. Không cần Thread.sleep.
+        // Synchronous probe: the AFTER_COMMIT callback is invoked
+        // during commit. No Thread.sleep needed.
         assertThat(probe.has(id)).isTrue();
     }
 
@@ -493,29 +493,29 @@ class AfterCommitBehaviorTests {
 }
 ```
 
-**Điều kiện chạy:** phải có `PlatformTransactionManager` thật và Spring Test hỗ trợ transaction cho test này. Ví dụ `ConfirmOrder` ở mục 3 không tự mở transaction; ở đây transaction được mở **bởi `@Transactional` trên test**, rồi kết thúc bằng `TestTransaction`. Test thực tế có thể dùng JDBC/JPA test datasource tương ứng.
+**Execution requirements:** a real `PlatformTransactionManager` must be present and Spring Test transaction support enabled for this test. The `ConfirmOrder` example in Section 3 does not open a transaction itself; here the transaction is opened **by `@Transactional` on the test**, then ended with `TestTransaction`. A real test can pair this with a matching JDBC/JPA test datasource.
 
-`AfterCommitProbe` ở đây chỉ ghi vào thread-safe Set để minh họa **thứ tự callback**. Nó không phải một ví dụ cập nhật business database sau commit. Nếu listener sau commit cần **ghi database**, cần xem semantics transaction resources của Spring; thường cần một transaction mới (ví dụ `REQUIRES_NEW`) hoặc một xử lý bất đồng bộ có transaction boundary riêng, và phải kiểm commit thật của side effect đó.
+`AfterCommitProbe` here only writes to a thread-safe Set to illustrate **callback ordering**. It is not an example of updating a business database after commit. If an after-commit listener must **write to a database**, check Spring's transaction-resource semantics; it typically needs a new transaction (for example `REQUIRES_NEW`) or asynchronous processing with its own transaction boundary, and you must verify the real commit of that side effect.
 
-### Nếu listener sau commit cũng bất đồng bộ
+### When the After-Commit Listener Is Also Asynchronous
 
-Khi `AFTER_COMMIT` tiếp tục đưa work tới executor, `TestTransaction.end()` bảo đảm transaction của test đã hoàn tất, **không bảo đảm async work cũng đã hoàn tất**. Khi ấy đúng thứ tự là:
+When `AFTER_COMMIT` delegates work to an executor, `TestTransaction.end()` guarantees the test's transaction has completed, **not that the async work has finished**. In that case, the right sequence is:
 
 ```text
-1. Tạo event trong transaction đang hoạt động.
-2. Assert trạng thái trước commit nếu cần.
+1. Emit the event inside an active transaction.
+2. Assert pre-commit state if needed.
 3. TestTransaction.flagForCommit(); TestTransaction.end().
-4. Await condition trên projection/DB/broker đã hoàn tất.
-5. Kết thúc khi condition đúng hoặc deadline hết.
+4. Await the completion condition on the projection/DB/broker.
+5. Finish when the condition holds or the deadline expires.
 ```
 
-**Tránh đặt `@Transactional` trên mọi test như một thói quen.** Với integration test cần service tự tạo và commit transaction, đôi khi nên **không đặt transaction ở test**, để method service kết thúc transaction riêng trước khi Awaitility bắt đầu quan sát.
+**Avoid putting `@Transactional` on every test out of habit.** For integration tests where the service itself should create and commit its transaction, it is often better **not to put a transaction on the test**, so the service method finishes its own transaction before Awaitility starts observing.
 
-## 7. `CountDownLatch`: đợi tín hiệu chính xác, nhưng phải đặt latch đúng chỗ
+## 7. `CountDownLatch`: Waiting for a Precise Signal, Placed Correctly
 
-Nếu test chỉ cần xác nhận một event listener được gọi, `CountDownLatch` có thể thay `sleep` mà không cần poll liên tục. Điều kiện: **đăng ký chờ trước khi kích hoạt event**, dùng **timeout hữu hạn** và dọn trạng thái sau test.
+If a test only needs to confirm an event listener was invoked, `CountDownLatch` can replace `sleep` without continuous polling. Conditions: **register the expectation before triggering the event**, use a **finite timeout**, and clean up state after the test.
 
-Một probe độc lập:
+A standalone probe:
 
 ```java
 // orders/internal/OrderEventProbe.java
@@ -572,14 +572,14 @@ class OrderEventProbe {
 }
 ```
 
-JUnit test (đặt trong một module test đã import `AsyncTestConfiguration` có `@EnableAsync` và bean `orderEventsExecutor` như mục 4):
+JUnit test (placed inside a module test importing `AsyncTestConfiguration` with `@EnableAsync` and the `orderEventsExecutor` bean as in Section 4):
 
 ```java
-// Test class phải bootstrap probe và service trong Spring context.
+// The test class must bootstrap the probe and service in the Spring context.
 @Test
 void listenerReceivesSpecificEvent() throws Exception {
     UUID id = UUID.randomUUID();
-    probe.expect(id); // ĐĂNG KÝ trước khi publish.
+    probe.expect(id); // REGISTER before publishing.
 
     service.confirm(id);
 
@@ -587,50 +587,50 @@ void listenerReceivesSpecificEvent() throws Exception {
 }
 ```
 
-**Ý nghĩa assertion:** listener `OrderEventProbe.on(...)` đã thấy một `OrderConfirmed` đúng ID. Nó **không chứng minh** projection/DB đã commit; bản thân probe là listener song song, có thể nhận event trước khi listener nghiệp vụ hoàn tất.
+**Meaning of the assertion:** `OrderEventProbe.on(...)` observed an `OrderConfirmed` with the matching ID. It **does not prove** the projection/DB committed; the probe itself is a sibling listener that may receive the event before the business listener completes.
 
-Để dùng thân test trên, inject `@Autowired OrderEventProbe probe` và `@Autowired ConfirmOrder service` trong class module test đang chạy. `@Async` chỉ thực sự dispatch qua executor khi Spring async support được bật và tên executor khớp; nếu bị bỏ qua, test có thể vẫn PASS do listener chạy đồng bộ. Vì vậy, khi mục tiêu là **xác minh async execution**, cần kiểm cấu hình executor/thread thực tế thay vì chỉ nhìn latch xanh.
+To use the test body above, inject `@Autowired OrderEventProbe probe` and `@Autowired ConfirmOrder service` in the running module test class. `@Async` only dispatches via the executor when Spring async support is enabled and the executor name matches; if omitted, the test could still PASS because the listener runs synchronously. Therefore, when the goal is **verifying async execution**, inspect actual executor/thread configuration rather than just a green latch.
 
-Nếu muốn đợi business work hoàn tất, hãy phát/đánh dấu **completion signal sau work thành công** hoặc tốt hơn là kiểm chính **business state durable**. Một latch được count down ngay đầu handler có thể làm test PASS trong khi handler tiếp tục throw exception.
+If you want to wait for business work to finish, emit/mark a **completion signal after work succeeds**, or better yet, assert the **durable business state**. A latch counted down at the first line of a handler can make the test PASS even if the handler subsequently throws an exception.
 
-### Chú ý race và interrupt
+### Watch Out for Races and Interrupts
 
-- Đăng ký `expect(id)` **trước** `service.confirm(id)`. Đăng ký sau có nguy cơ bỏ lỡ event đã được xử lý.
-- Dùng `UUID` riêng cho mỗi test; không dùng static global latch cho mọi event.
-- Luôn đặt deadline `await(timeout)` thay vì `await()` vô hạn.
-- Nếu thread test bị interrupt, để `InterruptedException` propagate hoặc khôi phục interrupt flag theo policy; **không nuốt lỗi rồi xem test PASS**.
-- Nếu cần giữ probe để test nhiều sự kiện cùng ID, dùng cơ chế sequence/phases có chủ đích; latch một lần chỉ chứng minh ít nhất một event đến.
+- Register `expect(id)` **before** `service.confirm(id)`. Registering afterward risks missing an already-processed event.
+- Use a unique `UUID` per test; never use a static global latch shared across all events.
+- Always specify a bounded `await(timeout)` rather than an unbounded `await()`.
+- If the test thread is interrupted, let `InterruptedException` propagate or restore the interrupt flag per policy; **never swallow the error and treat the test as PASS**.
+- If you need the probe to test multiple events with the same ID, use explicit sequences/phases; a single-use latch only proves at least one event arrived.
 
-**Khi nào chọn latch thay vì Awaitility?** Latch thích hợp cho một **tín hiệu cụ thể** mà test control được chỗ emit/observe; Awaitility thích hợp hơn khi bạn cần **poll một trạng thái đã commit** hoặc một observable ngoài JVM không phát callback trực tiếp cho test.
+**When to choose a latch over Awaitility?** A latch fits a **specific signal** where the test controls both emission and observation; Awaitility fits better when you need to **poll committed state** or an out-of-JVM observable that does not invoke a direct test callback.
 
-## 8. Broker và publication registry: chờ đúng sự kiện, đúng target
+## 8. Brokers and the Publication Registry: Waiting for the Right Event at the Right Target
 
-Khi một Spring Modulith event được externalize, thời gian gửi phụ thuộc transaction, persistence registry, adapter, broker và acknowledgement. Không thể dùng `Thread.sleep(2000)` rồi kết luận event đã tới Kafka, nhất là khi CI có Kafka container khởi động lại, broker retry hoặc producer nhận ack muộn.
+When a Spring Modulith event is externalized, delivery timing depends on transactions, the persistence registry, adapters, the broker, and acknowledgements. You cannot run `Thread.sleep(2000)` and conclude the event reached Kafka, especially when CI restarts a Kafka container, the broker retries, or the producer receives a delayed ack.
 
-### Sai cách: đo số giây thay cho message
+### Wrong Approach: Measuring Seconds Instead of Messages
 
 ```java
-// PHẢN VÍ DỤ:
+// ANTI-PATTERN:
 service.acceptOrder(orderId);
 Thread.sleep(2_000);
 assertThat(testKafkaConsumer.poll(Duration.ofMillis(1))
         .count()).isEqualTo(1);
 ```
 
-Các vấn đề:
+Problems:
 
-1. Record có thể tới trước/sau mốc 2 giây.
-2. Consumer có thể chưa được assigned partition đúng lúc poll.
-3. Topic có record cũ từ test khác, khiến `count()==1` sai mục tiêu.
-4. Một lần poll không chứng minh đúng payload, key, headers hoặc event ID.
-5. Broker record đã nhận không đồng nghĩa registry completion hoặc consumer nghiệp vụ đã xử lý.
+1. The record may arrive before or after the 2-second mark.
+2. The consumer may not yet have partitions assigned when polling.
+3. The topic may contain stale records from other tests, making `count()==1` target the wrong message.
+4. A single poll count does not verify payload, key, headers, or event ID.
+5. Broker receipt does not equal registry completion or downstream consumer processing.
 
-### Điều kiện đúng: record có correlation ID của case hiện tại
+### Right Condition: A Record Carrying the Current Case's Correlation ID
 
-Với broker integration test, tạo **event ID riêng** và dùng test consumer/helper được đăng ký đúng topic/consumer group. Một helper minh họa:
+For broker integration tests, generate a **unique event ID** and use a test consumer/helper subscribed to the right topic/consumer group. An illustrative helper:
 
 ```java
-// Mẫu thân test với broker và consumer test thật.
+// Test body template with a real broker and test consumer.
 UUID eventId = UUID.randomUUID();
 UUID orderId = UUID.randomUUID();
 
@@ -648,73 +648,73 @@ await().atMost(Duration.ofSeconds(15))
        });
 ```
 
-`producer.publishConfirmed(...)` và `brokerProbe.findByEventId(...)` là **helpers minh họa**, không phải API có sẵn của Spring Modulith/Kafka. Để test chạy cần adapter và broker thật, topic được provision, serializer/decoder đúng hợp đồng, consumer test có offset/assignment hợp lệ và deadline. Nếu test chạy song song, isolation consumer group/topic và retention cũng phải được cấu hình rõ.
+`producer.publishConfirmed(...)` and `brokerProbe.findByEventId(...)` are **illustrative helpers**, not built-in Spring Modulith/Kafka APIs. Running the test requires a real adapter and broker, provisioned topics, contract-compliant serializers/decoders, valid consumer offsets/assignments, and deadlines. If tests run concurrently, consumer group/topic isolation and retention must also be explicitly configured.
 
-**Probe phải thực sự đọc từ broker** và dùng eventId của lần phát hiện tại; nếu nó chỉ đọc một danh sách local được update trước khi send thì assertion không chứng minh transport. Trường hợp broker nhận message trùng do retry, test nên phân biệt **một business event ID** với **số delivery**, không mặc định gửi exactly once.
+**The probe must genuinely read from the broker** and filter by the current emission's `eventId`; if it merely reads a local list updated before sending, the assertion proves nothing about transport. When a broker receives duplicate messages due to retries, tests should distinguish **one business event ID** from **delivery count**, never assuming exactly-once delivery.
 
-### Registry completion là một assertion khác
+### Registry Completion Is a Separate Assertion
 
-Với persistent Event Publication Registry trong Spring Modulith:
+With Spring Modulith's persistent Event Publication Registry:
 
 ```text
-event E được publish trong JVM
+event E is published in JVM
      |
      v
-publication tới target T được registry theo dõi
+publication to target T is tracked by registry
      |
-     +----> broker có thể đã nhận E
+     +----> broker may already have received E
      |
-     '---> registry có thể vẫn incomplete
-           (nếu chưa ghi nhận completion/ack)
+     '---> registry may still be incomplete
+           (if completion/ack has not been recorded yet)
 ```
 
-Để chờ publication hoàn tất, cần đọc **trạng thái target publication theo API/storage của phiên bản đang dùng**, rồi Await condition như “publication E/T không còn incomplete”. **Không bịa bảng SQL hoặc method repository** khi chưa kiểm schema và module lưu trữ thực tế.
+To await publication completion, read **target publication status via the API/storage of your Spring Modulith version**, then await a condition such as “publication E/T is no longer incomplete.” **Do not invent SQL table names or repository methods** without checking your actual schema and storage module.
 
-Điều kiện “không còn incomplete” cũng cần một **positive assertion** rằng publication E/T đã được đăng ký. Nếu registry chưa bật hoặc selector không chọn event, một truy vấn incomplete rỗng có thể khiến test PASS giả ngay từ đầu.
+The “no longer incomplete” condition also needs a **positive assertion** that publication E/T was registered in the first place. If the registry is disabled or a selector skips the event, an empty incomplete query could cause the test to falsely PASS immediately.
 
-**Cảnh báo về crash window:** broker nhận E nhưng producer crash trước registry completion sẽ dẫn tới resend và duplicate có thể xảy ra. Awaitility không chữa semantics này; nó chỉ giúp test quan sát quá trình cho đến deadline. Consumer idempotency và recovery policy cần test riêng.
+**Warning about crash windows:** if the broker receives E but the producer crashes before recording registry completion, resends and potential duplicates can occur. Awaitility does not fix those semantics; it simply lets the test observe progress until the deadline. Consumer idempotency and recovery policies require separate tests.
 
-## 9. Chẩn đoán timeout và kiểm thử âm mà không dựa vào sleep
+## 9. Diagnosing Timeouts and Negative Testing Without Relying on Sleep
 
-Một test `Awaitility` timeout không nhất thiết có nghĩa “máy CI chậm”. Trước khi tăng `atMost`, xác định **điều kiện nào chưa xảy ra** và quan sát cấu hình tương ứng.
+An `Awaitility` timeout does not automatically mean “CI is slow.” Before increasing `atMost`, identify **which condition failed to happen** and inspect the matching configuration.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước kiểm chứng |
+| Symptom | Likely cause | Verification step |
 | --- | --- | --- |
-| `PublishedEvents` thấy event nhưng projection async không đổi | Listener thiếu `@EnableAsync`/executor; listener throw; sai event type | Kiểm registration, executor, exception handler và listener logs |
-| `AFTER_COMMIT` không bao giờ chạy | Test-managed transaction đang mở hoặc rollback mặc định | Dùng `TestTransaction.end()`, kiểm phase và transaction manager |
-| Poll DB mãi thấy state cũ | Test đọc trong persistence context/transaction snapshot cũ | Đọc lại trong transaction/EntityManager mới |
-| Kafka không có record | Adapter/selector tắt, wrong topic, broker chưa sẵn sàng | Positive control, topic/route/serializer/connection |
-| Kafka record có nhưng test không đọc được | Consumer chưa assign partition, offset/group sai | Kiểm subscribe/assignment và consumer group isolation |
-| Registry incomplete mãi | Broker lỗi, completion update lỗi, chưa có resubmission | Kiểm target publication, adapter errors và recovery trigger |
-| Test chỉ flaky trên CI | CPU scheduling, executor starvation, timeout quá gắt, fixture chung | Đo latency, thread pool, state isolation và bounded polling |
-| Await pass nhưng dữ liệu nghiệp vụ sai | Assertion kiểm cờ “listener started” thay vì state đã commit | Assert observable business fact/correlation ID |
+| `PublishedEvents` sees the event, yet async projection does not update | Listener missing `@EnableAsync`/executor; listener threw; wrong event type | Check registration, executor, exception handler, and listener logs |
+| `AFTER_COMMIT` never runs | Test-managed transaction is still open or rolled back by default | Use `TestTransaction.end()`, check phase and transaction manager |
+| DB polling forever sees old state | Test reads within a stale persistence context/transaction snapshot | Re-read in a fresh transaction/EntityManager |
+| Kafka has no record | Adapter/selector disabled, wrong topic, broker not ready | Positive control, topic/route/serializer/connection |
+| Kafka record exists, yet test cannot read it | Consumer lacks partition assignment, wrong offset/group | Check subscribe/assignment and consumer group isolation |
+| Registry stays incomplete forever | Broker error, completion update error, no resubmission | Check target publication, adapter errors, and recovery trigger |
+| Test is flaky only in CI | CPU scheduling, executor starvation, overly tight timeout, shared fixture | Measure latency, thread pool, state isolation, and bounded polling |
+| Await passes, yet business data is wrong | Assertion checked a “listener started” flag instead of committed state | Assert observable business fact/correlation ID |
 
-### Ghi log hữu ích khi chờ thất bại
+### Logging Useful Diagnostics When Waiting Fails
 
-Một test tốt ghi được:
+A good test logs:
 
-- `eventId`/`orderId` của **case đang chạy**, không cần log raw payload có PII.
-- Điều kiện mục tiêu: `order_summary.confirmed=true`, registry E/T completed, hay record Kafka có `eventId=E`.
-- Deadline đã cấu hình và trạng thái quan sát cuối cùng.
-- Trạng thái executor/container, lỗi deserialize/handler, transaction phase nếu có.
-- Cấu hình test profile/adapter để phân biệt lỗi business logic với lỗi môi trường.
+- The `eventId`/`orderId` of **the current run**, without logging raw payloads containing PII.
+- The target condition: `order_summary.confirmed=true`, registry E/T completed, or Kafka record with `eventId=E`.
+- The configured deadline and the last observed state.
+- Executor/container status, deserialization/handler errors, and transaction phase if applicable.
+- Test profile/adapter configuration to distinguish business-logic defects from environment failures.
 
-Tránh cách “sửa”:
+Avoid this “fix”:
 
 ```java
-// PHẢN VÍ DỤ: nuốt mọi exception từ DB/adapter,
-// biến lỗi thực thành một chuỗi retry vô nghĩa.
+// ANTI-PATTERN: swallows all DB/adapter exceptions,
+// turning real errors into a pointless retry loop.
 await()
         .ignoreExceptions()
         .atMost(Duration.ofMinutes(2))
         .until(() -> repository.isConfirmed(orderId));
 ```
 
-`ignoreExceptions()` có thể phù hợp nếu bạn **chủ động** xem một số lỗi truy cập tạm thời là retryable trong lúc container đang khởi động. Nhưng không nên dùng vô điều kiện: schema sai, permission denied, SQL grammar error hoặc converter lỗi cần được báo rõ, không kéo dài test rồi kết thúc bằng timeout mơ hồ. Nếu cần retry exceptions, **giới hạn đúng loại lỗi đã phân loại** theo semantics Awaitility/version đang dùng.
+`ignoreExceptions()` can be appropriate when you **intentionally** treat specific transient access errors as retryable while a container starts up. However, never use it unconditionally: bad schemas, permission denials, SQL syntax errors, or converter bugs must surface promptly instead of stalling the test until a vague timeout. If you must retry exceptions, **restrict to classified error types** per your Awaitility version's semantics.
 
-### Đừng dùng sleep để “chứng minh không có event”
+### Do Not Use Sleep to “Prove No Event Occurred”
 
-Một phản ví dụ test âm:
+A negative-test anti-pattern:
 
 ```java
 service.rejectOrder(id);
@@ -722,10 +722,10 @@ Thread.sleep(2_000);
 assertThat(brokerProbe.findByOrderId(id)).isEmpty();
 ```
 
-“Không thấy trong hai giây” chỉ chứng minh **không quan sát được trong cửa sổ đó**; message có thể xuất hiện sau đó, hoặc probe không kết nối đúng broker. Với trường hợp không phát Spring event khi nghiệp vụ từ chối, dùng assertion đồng bộ:
+“Not seen within two seconds” only proves **nothing was observed during that window**; a message might arrive later, or the probe might be connected to the wrong broker. For verifying that no Spring event is published upon business rejection, use a synchronous assertion:
 
 ```java
-// Mẫu @ApplicationModuleTest:
+// @ApplicationModuleTest template:
 assertThatThrownBy(() -> service.rejectOrder(invalidId))
         .isInstanceOf(IllegalStateException.class);
 
@@ -734,161 +734,161 @@ assertThat(published.ofType(OrderConfirmed.class)
         .isEmpty();
 ```
 
-`service.rejectOrder(...)` là **phương thức minh họa của một business service test khác**, không có trong class `ConfirmOrder` tối giản ở mục 3. Áp dụng mẫu này với **phương thức nghiệp vụ có nhánh reject thật** trong dự án.
+`service.rejectOrder(...)` is an **illustrative method of another business service test**, not present in the minimal `ConfirmOrder` class from Section 3. Apply this pattern to **a real business method with a rejection branch** in your project.
 
-Với `AFTER_COMMIT` rollback, kiểm **đúng transaction phase** như mục 6. Với event được chọn externalize, dùng **positive control** khẳng định adapter đang chạy và kiểm selection/routing, cộng một khoảng quan sát hữu hạn nếu cần; không tuyên bố rằng một negative broker test có thể chứng minh “không bao giờ gửi” trong mọi tương lai.
+For `AFTER_COMMIT` rollback, verify **the exact transaction phase** as in Section 6. For events selected for externalization, use a **positive control** confirming the adapter is active plus selection/routing checks, along with a bounded observation window if needed; do not claim that a negative broker test proves “never sent” for all future time.
 
-### Kiểm soát race thay vì tăng độ trễ tùy ý
+### Control Races Instead of Adding Arbitrary Delays
 
-Nếu cần test thứ tự “listener đã bắt đầu nhưng chưa hoàn tất”, sử dụng hai latch/barrier do test điều khiển:
+If you must test the ordering “listener started but has not yet finished,” use two test-controlled latches/barriers:
 
 ```text
-Thread xử lý event:
+Event-handling thread:
   signal(listenerStarted)
   wait(allowCompletion, timeout)
   apply business effect
 
-Thread test:
+Test thread:
   trigger event
   await(listenerStarted, bounded timeout)
-  assert effect chưa xảy ra
+  assert effect has not occurred yet
   release(allowCompletion)
   await(effect completed, bounded timeout)
 ```
 
-Cách này tạo **điểm đồng bộ có chủ đích**, không đoán rằng `Thread.sleep(200)` sẽ làm worker tạm dừng đúng chỗ. Khi có exception trong test, luôn release latch trong `finally` để tránh thread bị treo và test sau bị ảnh hưởng.
+This creates **intentional synchronization points**, rather than guessing that `Thread.sleep(200)` will pause the worker at the right instant. When exceptions occur in tests, always release latches in a `finally` block to prevent hung threads and cascading failures.
 
-## 10. Checklist quality gate CI và bài tập áp dụng
+## 10. CI Quality Gate Checklist and Applied Exercises
 
-### Quy trình kiểm thử theo lớp
+### Layered Verification Workflow
 
 ```text
 Pull request
     |
     v
 JUnit unit tests
-    |-- Điều kiện nghiệp vụ, event ID đúng
-    '-- Không Thread.sleep làm đồng bộ hóa
+    |-- Business conditions, accurate event IDs
+    '-- No Thread.sleep as synchronization
     |
     v
 ApplicationModules.verify()
-    '-- Boundary không cycle/import sai API?
+    '-- Boundaries free of cycles/illegal API imports?
     |
     v
 @ApplicationModuleTest
-    |-- PublishedEvents: event đã phát?
+    |-- PublishedEvents: event published?
     |-- Async projection: Awaitility / CountDownLatch?
-    '-- Test fixture cô lập?
+    '-- Isolated test fixtures?
     |
     v
 Transaction integration
-    |-- Commit thật -> AFTER_COMMIT chạy
-    '-- Rollback thật -> không có external business fact sai
+    |-- Real commit -> AFTER_COMMIT runs
+    '-- Real rollback -> no invalid external business fact
     |
     v
 Broker / registry integration
-    |-- Đúng eventId, target, payload/headers?
-    '-- Completion được quan sát theo API/storage thật?
+    |-- Right eventId, target, payload/headers?
+    '-- Completion observed via real API/storage?
     |
     v
 Required quality gates PASS -> merge
 ```
 
-`ApplicationModules.verify()` kiểm các quy tắc kiến trúc Spring Modulith áp dụng, như dependency cycle, API boundary và `allowedDependencies` nếu được khai báo. Nó **không chứng minh async event đã hoàn tất**; ngược lại, một `Awaitility` test xanh không thay thế architecture verification.
+`ApplicationModules.verify()` enforces applicable Spring Modulith architectural rules, such as dependency cycles, API boundaries, and `allowedDependencies` when declared. It **does not prove async events finished**; conversely, a green `Awaitility` test does not replace architecture verification.
 
-Các test `*IT` với Kafka/Testcontainers có thể dùng Maven Failsafe hoặc Gradle integration suite riêng. Hãy kiểm **CI thực thi đúng test task**, không bỏ qua bằng `skipTests`/`@Disabled`; và **chặn merge khi test fail**. Không chạy broker đầy đủ chỉ để test event Java đồng bộ, nhưng cũng không lấy mock/poll memory thay cho broker khi yêu cầu delivery integration.
+`*IT` tests with Kafka/Testcontainers can use Maven Failsafe or a dedicated Gradle integration suite. Verify that **CI executes the right test task**, does not bypass via `skipTests`/`@Disabled`, and **blocks merges when tests fail**. Do not spin up a full broker just to test synchronous Java events, yet do not substitute in-memory mocks/polls for a broker when delivery integration is required.
 
-### Checklist review trước khi chấp nhận một event test
+### Review Checklist Before Accepting an Event Test
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Test có `Thread.sleep` chỉ để chờ eventual outcome? | Thay bằng assert ngay, Awaitility hoặc synchronization có điều kiện |
-| Đã biết listener đồng bộ hay bất đồng bộ? | Cấu hình `@EventListener`/`@Async`/multicaster rõ |
-| Nếu `AFTER_COMMIT`, transaction đã commit thật chưa? | `TestTransaction` hoặc service transaction tự kết thúc |
-| Test-managed transaction có rollback mặc định không? | Phân biệt kiểm publish với kiểm after-commit |
-| Condition có đọc **dữ liệu mới mỗi lần**? | Không poll một snapshot cũ |
-| Condition có kiểm business effect thật? | Trạng thái DB/broker/registry theo mục tiêu |
-| Có correlation ID riêng cho test? | `eventId`/`orderId` mới, tránh data stale |
-| Deadline hữu hạn và phù hợp hạ tầng? | Không infinite wait; không tùy tiện tăng timeout |
-| Async listener lỗi có lộ trong kết quả test? | Exception handler/logs và timeout failure rõ |
-| Probe event có đăng ký trước khi publish? | Không bỏ lỡ tín hiệu vì race |
-| Có tránh shared mutable fixture giữa tests? | Cleanup, IDs riêng, isolation cho parallel run |
-| Negative test không dùng “ngủ rồi không thấy” làm bằng chứng duy nhất? | Kiểm logic selection/transaction và positive control |
-| Kafka listener/consumer đã subscribe đúng offset/group? | Broker test thực với assignment và source xác định |
-| Registry completion có phân biệt từng target? | Assertion E/T, không gộp mọi publication |
-| CI có architecture và event quality gates riêng? | Test reports và required checks |
+| Does the test have `Thread.sleep` just to wait for an eventual outcome? | Replace with immediate assertion, Awaitility, or conditional synchronization |
+| Do you know if the listener is sync or async? | Clear `@EventListener`/`@Async`/multicaster configuration |
+| If `AFTER_COMMIT`, did the transaction really commit? | `TestTransaction` or self-completing service transaction |
+| Does a test-managed transaction roll back by default? | Distinguish testing publication from testing after-commit |
+| Does the condition read **fresh data every poll**? | Never poll a stale snapshot |
+| Does the condition verify real business effects? | DB/broker/registry state matching the goal |
+| Is there a unique correlation ID per test? | Fresh `eventId`/`orderId`, avoiding stale data |
+| Is the deadline finite and infrastructure-appropriate? | No infinite wait; no arbitrary timeout inflation |
+| Do async listener errors surface in test results? | Exception handler/logs and clear timeout failures |
+| Is the event probe registered before publishing? | Avoid missing signals due to races |
+| Are shared mutable fixtures avoided across tests? | Cleanup, unique IDs, isolation for parallel runs |
+| Do negative tests avoid “sleep and see nothing” as sole proof? | Check selection/transaction logic and positive control |
+| Is the Kafka listener/consumer subscribed to the right offset/group? | Real broker test with deterministic assignment and source |
+| Does registry completion distinguish each target? | Assert E/T specifically, not all publications lumped together |
+| Does CI have separate architecture and event quality gates? | Test reports and required checks |
 
-### Bài tập 1 — Tăng sleep từ 1 lên 5 giây
+### Exercise 1 — Bumping Sleep from 1 to 5 Seconds
 
-Test `@Async @EventListener` đôi khi mất 1,2 giây trong CI. Developer tăng `Thread.sleep(1000)` thành `Thread.sleep(5000)`.
+An `@Async @EventListener` test occasionally takes 1.2 seconds in CI. A developer changes `Thread.sleep(1000)` to `Thread.sleep(5000)`.
 
-**Hỏi:** Đây có phải giải pháp đúng?
+**Question:** Is this the right fix?
 
-**Đáp án:** **Không.** Test sẽ chậm hơn ngay cả khi listener xong sau 10 ms và vẫn có thể flaky nếu worker treo. Dùng `Awaitility.untilAsserted(...)` với deadline rõ và điều kiện business state được đọc mới mỗi poll.
+**Answer:** **No.** The test becomes slower even when the listener finishes in 10 ms and can still flake if a worker stalls. Use `Awaitility.untilAsserted(...)` with a clear deadline and business state re-read on every poll.
 
-### Bài tập 2 — `PublishedEvents` đã có sự kiện
+### Exercise 2 — `PublishedEvents` Already Sees the Event
 
-`PublishedEvents` thấy `OrderConfirmed` ngay sau `service.confirm(id)`, nhưng projection `@Async` chưa có ID đó.
+`PublishedEvents` sees `OrderConfirmed` right after `service.confirm(id)`, yet the `@Async` projection does not have that ID yet.
 
-**Hỏi:** Có mâu thuẫn không?
+**Question:** Is there a contradiction?
 
-**Đáp án:** **Không.** Một assertion kiểm **event đã được publish**, assertion kia kiểm **handler bất đồng bộ đã hoàn tất**. Giữ test phát event đồng bộ; dùng Awaitility cho projection.
+**Answer:** **No.** One assertion checks **that the event was published**; the other checks **that the asynchronous handler completed**. Keep the event-publication test synchronous; use Awaitility for the projection.
 
-### Bài tập 3 — Transaction còn mở
+### Exercise 3 — Transaction Still Open
 
-`@ApplicationModuleTest @Transactional` gọi service publish event, sau đó ngủ 10 giây. `@TransactionalEventListener(AFTER_COMMIT)` không chạy.
+`@ApplicationModuleTest @Transactional` calls a service that publishes an event, then sleeps 10 seconds. `@TransactionalEventListener(AFTER_COMMIT)` never runs.
 
-**Hỏi:** Thứ đầu tiên cần sửa?
+**Question:** What needs to be fixed first?
 
-**Đáp án:** **Commit transaction thật** bằng `TestTransaction.flagForCommit(); TestTransaction.end();` khi có transaction manager phù hợp, hoặc test service transaction độc lập; không tăng sleep. Sau commit mới await nếu listener còn asynchronous work.
+**Answer:** **Actually commit the transaction** using `TestTransaction.flagForCommit(); TestTransaction.end();` when an appropriate transaction manager exists, or test the service's own transaction independently; do not increase sleep. After commit, await only if the listener performs further asynchronous work.
 
-### Bài tập 4 — Latch signal quá sớm
+### Exercise 4 — Latch Signaled Too Early
 
-Async listener gọi `latch.countDown()` ở dòng đầu, sau đó viết database và gặp exception. Test `await()` trên latch trả true.
+An async listener calls `latch.countDown()` on its first line, then writes to the database and throws an exception. The test's `await()` on the latch returns true.
 
-**Hỏi:** Test chứng minh được gì?
+**Question:** What does the test prove?
 
-**Đáp án:** Chỉ chứng minh listener **đã bắt đầu/nhận tín hiệu**, không chứng minh database commit. Hãy signal sau khi công việc hoàn tất theo semantics phù hợp hoặc await **DB state đã commit**.
+**Answer:** It only proves the listener **started/received the signal**, not that the database committed. Signal after work completes per appropriate semantics, or await **the committed DB state**.
 
-### Bài tập 5 — Poll một biến cũ
+### Exercise 5 — Polling a Stale Variable
 
-`boolean done = repository.isDone(id)` được tính trước Awaitility; lambda chỉ assert `done`.
+`boolean done = repository.isDone(id)` is evaluated before Awaitility; the lambda only asserts `done`.
 
-**Hỏi:** Lỗi ở đâu?
+**Question:** Where is the bug?
 
-**Đáp án:** Condition không đọc state mới. Gọi `repository.isDone(id)` **bên trong mỗi poll** và chú ý cache/transaction snapshot của persistence.
+**Answer:** The condition never reads new state. Call `repository.isDone(id)` **inside each poll**, and watch out for persistence caching/transaction snapshots.
 
-### Bài tập 6 — Event bị gửi vào topic sai
+### Exercise 6 — Event Sent to the Wrong Topic
 
-Test ngủ 2 giây rồi poll topic `orders.confirmed.v1` và không thấy message. Team tăng thời gian chờ.
+A test sleeps 2 seconds, polls topic `orders.confirmed.v1`, and sees no message. The team increases the wait time.
 
-**Hỏi:** Cần kiểm gì?
+**Question:** What should be checked?
 
-**Đáp án:** Kiểm externalization adapter, selector/route, broker topic provisioning, serializer, consumer subscription/offset và correlation ID. Thời gian chờ không thể sửa **wrong destination**.
+**Answer:** Inspect the externalization adapter, selector/route, broker topic provisioning, serializer, consumer subscription/offset, and correlation ID. Waiting longer cannot fix **the wrong destination**.
 
-### Bài tập 7 — Không có record trong DLT hoặc registry
+### Exercise 7 — No Record in DLT or Registry
 
-Developer assert “registry incomplete rỗng” và kết luận publication đã completed. Thực tế publisher chưa đăng ký publication vì module adapter bị tắt.
+A developer asserts “incomplete registry is empty” and concludes the publication completed. In reality, the publisher never registered the publication because the module adapter was disabled.
 
-**Hỏi:** Làm sao tránh false PASS?
+**Question:** How do you prevent a false PASS?
 
-**Đáp án:** Dùng **positive assertion** rằng publication E/T đã từng được đăng ký/chọn đúng, sau đó kiểm trạng thái hoàn tất và broker outcome. Tập incomplete rỗng một mình không phải bằng chứng completion.
+**Answer:** Use a **positive assertion** confirming publication E/T was registered/selected properly, then check completion status and broker outcome. An empty incomplete set alone is not proof of completion.
 
-### Bài tập 8 — CI chỉ đôi lúc fail
+### Exercise 8 — CI Fails Only Sometimes
 
-Local test luôn PASS vì `OrderSummaryProjection` giữ ID từ một test trước; CI chạy thứ tự khác thì FAIL.
+Local tests always PASS because `OrderSummaryProjection` retains an ID from an earlier test; CI runs in a different order and FAILs.
 
-**Hỏi:** Sleep dài hơn giúp không?
+**Question:** Will a longer sleep help?
 
-**Đáp án:** **Không.** Cần ID riêng, cleanup fixture và cô lập state giữa các test; nếu chạy song song, quản lý mutable beans/probes có chủ đích.
+**Answer:** **No.** You need unique IDs, fixture cleanup, and state isolation between tests; if running in parallel, manage mutable beans/probes deliberately.
 
-### Tổng kết
+### Summary
 
-**Dùng `Thread.sleep` để chờ event là thay một điều kiện có thể kiểm chứng bằng một ước lượng thời gian.** Với Spring Modulith, hãy xác định đúng semantics: event đồng bộ thì assert ngay; `@Async` thì đợi observable bằng **Awaitility hoặc CountDownLatch có deadline**; `AFTER_COMMIT` thì **commit transaction thật** trước khi chờ; externalization thì kiểm broker và publication registry theo eventId/target cụ thể.
+**Using `Thread.sleep` to wait for events replaces a verifiable condition with a time guess.** With Spring Modulith, match the exact semantics: assert immediately for synchronous events; await an observable with **Awaitility or a bounded `CountDownLatch`** for `@Async`; **commit the real transaction** before waiting for `AFTER_COMMIT`; and verify both broker and publication registry by specific `eventId`/target for externalization.
 
-Chất lượng test nằm ở **điều kiện kết thúc, nguồn dữ liệu được quan sát, phạm vi kết luận và khả năng tái hiện lỗi** — không nằm ở độ dài sleep. Trong `SPRING_MODULITH_VERIFICATION_TESTING`, kết hợp các event/transaction integration tests với `ApplicationModules.verify()` và quality gate CI để tránh cả flaky tests lẫn hồi quy ranh giới module.
+Test quality lies in **the termination condition, the observed data source, the bounded conclusion, and reproducibility on failure** — not the length of a sleep. In `SPRING_MODULITH_VERIFICATION_TESTING`, pair event/transaction integration tests with `ApplicationModules.verify()` and CI quality gates to prevent both flaky tests and module boundary regressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

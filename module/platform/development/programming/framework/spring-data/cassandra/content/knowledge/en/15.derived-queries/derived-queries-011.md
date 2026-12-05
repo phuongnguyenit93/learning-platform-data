@@ -1,59 +1,59 @@
-# @AllowFiltering và chi phí cần đánh giá trước khi sử dụng
+# @AllowFiltering and the Costs to Evaluate Before Using It
 
-> **Chương:** Truy vấn dẫn xuất  
-> **Công nghệ:** Spring Data Cassandra, CassandraRepository, CassandraTemplate, CQL và Apache Cassandra.  
-> **Mục tiêu:** hiểu chính xác `@AllowFiltering` tác động đến truy vấn dẫn xuất ra sao, vì sao nó có thể làm độ trễ không dự đoán được và cách thay thế bằng mô hình dữ liệu phù hợp với partition key, paging và yêu cầu nghiệp vụ.
+> **Chapter:** Derived Queries  
+> **Technologies:** Spring Data Cassandra, CassandraRepository, CassandraTemplate, CQL, and Apache Cassandra.  
+> **Goal:** understand accurately how `@AllowFiltering` affects derived queries, why it can make latency unpredictable, and how to replace it with a data model aligned with partition keys, paging, and business requirements.
 
-## 1. Tình huống: một phương thức repository trông rất hợp lý
+## 1. Scenario: A Repository Method That Looks Very Reasonable
 
-Hệ thống IoT dùng Spring Data Cassandra để lưu sự kiện từ nhiều thiết bị. Người dùng đã có màn hình xem 50 sự kiện mới nhất của **một thiết bị trong một ngày UTC**. Sau đó sản phẩm yêu cầu thêm:
+An IoT system uses Spring Data Cassandra to store events from many devices. Users already have a screen showing the 50 newest events for **one device on a UTC day**. Then the product requests an addition:
 
-> “Hiển thị các sự kiện `BATTERY_LOW` mới nhất của mọi thiết bị thuộc một chi nhánh.”
+> "Show the latest `BATTERY_LOW` events across all devices at a branch."
 
-Một developer thử thêm phương thức:
+A developer tries adding the method:
 
 ~~~java
 List<DeviceEvent> findByEventType(String eventType);
 ~~~
 
-Tên phương thức hợp lệ với quy tắc tạo **derived query** của Spring Data. Nhưng với bảng Cassandra có primary key dựa trên thiết bị và ngày, câu truy vấn theo `eventType` có thể bị server từ chối. Developer bổ sung:
+The method name is valid under Spring Data's **derived query** rules. Yet on a Cassandra table whose primary key is based on device and day, querying by `eventType` can be rejected by the server. The developer adds:
 
 ~~~java
 @AllowFiltering
 List<DeviceEvent> findByEventType(String eventType);
 ~~~
 
-Lúc này câu truy vấn có thể chạy được trên dữ liệu demo, khiến nhóm tưởng bài toán đã giải quyết. Tuy nhiên, khi cluster chứa hàng trăm triệu sự kiện, lời gọi ấy có thể phải đọc lượng dữ liệu lớn để tìm rất ít kết quả.
+Now the query runs against demo data, leading the team to think the problem is solved. However, once the cluster holds hundreds of millions of events, that call may have to read massive volumes of data just to find a handful of results.
 
-**Bài học chính:** `@AllowFiltering` không phải chỉ thị tối ưu hóa. Nó cho phép Cassandra thực hiện thao tác lọc mà hệ thống vốn từ chối hoặc cảnh báo vì chi phí có thể khó dự đoán.
+**Key takeaway:** `@AllowFiltering` is not an optimization directive. It permits Cassandra to perform filtering that the system would otherwise reject or warn against due to unpredictable cost.
 
-## 2. Truy vấn dẫn xuất trong Spring Data Cassandra làm gì?
+## 2. What Do Derived Queries in Spring Data Cassandra Do?
 
-Spring Data tạo câu truy vấn từ tên phương thức repository, ví dụ:
+Spring Data generates a query from the repository method name, for example:
 
 ~~~java
 findByEventType("BATTERY_LOW")
 ~~~
 
-Tên `findByEventType` có thể được diễn giải thành điều kiện `event_type = ?` dựa trên property và mapping của entity. Các từ khóa như `And`, `Between`, `GreaterThan` hay `LessThan` giúp diễn đạt điều kiện, nhưng vẫn phải phù hợp với CQL và cấu trúc khóa trên Cassandra.
+`findByEventType` can be interpreted as `event_type = ?` based on the entity's properties and mapping. Keywords like `And`, `Between`, `GreaterThan`, or `LessThan` express conditions, yet still must align with CQL and Cassandra's key structure.
 
-Quá trình có hai tầng khác nhau:
+The process has two distinct layers:
 
 ~~~mermaid
 flowchart LR
-    A["Repository method<br/>findByEventType"] --> B["Spring Data<br/>phân tích tên, tạo CQL"]
-    B --> C["Java driver<br/>gửi câu truy vấn"]
-    C --> D["Cassandra<br/>kiểm tra khóa, index, filtering"]
-    D --> E["Đọc dữ liệu và trả kết quả"]
+    A["Repository method<br/>findByEventType"] --> B["Spring Data<br/>parses name, builds CQL"]
+    B --> C["Java driver<br/>sends query"]
+    C --> D["Cassandra<br/>checks keys, indexes, filtering"]
+    D --> E["Reads data and returns results"]
 ~~~
 
-Spring Data **không tự tạo secondary index**, **không thay partition key** và **không di chuyển điều kiện WHERE thành bảng đọc khác**. Mọi derived query cuối cùng vẫn phải được Apache Cassandra thực thi theo schema đã có.
+Spring Data **does not create secondary indexes automatically**, **does not change partition keys**, and **does not redirect `WHERE` conditions to another read table**. Every derived query must ultimately execute on Apache Cassandra against the existing schema.
 
-Một tên phương thức “đúng ngữ pháp Spring Data” không đồng nghĩa với một access pattern hiệu quả. Khi review derived queries, luôn đối chiếu điều kiện lọc với partition key, clustering columns và index của bảng thật.
+A method name that is "grammatically valid in Spring Data" does not imply an efficient access pattern. When reviewing derived queries, always check filter conditions against the real table's partition key, clustering columns, and indexes.
 
-## 3. Schema minh họa: dữ liệu phân vùng theo thiết bị/ngày
+## 3. Illustrative Schema: Data Partitioned by Device and Day
 
-Ta dùng bảng `events_by_device_day` được thiết kế cho truy vấn timeline. CQL demo:
+We use the `events_by_device_day` table designed for timeline queries. Demo CQL:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS telemetry
@@ -81,18 +81,18 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
 );
 ~~~
 
-`SimpleStrategy` và replication factor 1 chỉ dùng cho môi trường học tập một node. Production nhiều node/datacenter cần `NetworkTopologyStrategy`, replication factor và consistency phù hợp topology thật.
+`SimpleStrategy` and replication factor 1 are strictly for a single-node learning environment. Multi-node/multi-datacenter production needs `NetworkTopologyStrategy`, appropriate replication factors, and topology-aligned consistency.
 
-| Cột | Vai trò | Hệ quả |
+| Column | Role | Consequence |
 | --- | --- | --- |
-| `tenant_id` | Thành phần partition key | Phân tách dữ liệu tenant theo thiết kế |
-| `device_id` | Thành phần partition key | Định vị thiết bị |
-| `event_day` | Thành phần partition key | Bucket thời gian, hạn chế partition tăng không giới hạn |
-| `event_time` | Clustering column đầu, DESC | Sắp xếp mới nhất trước **trong một partition** |
-| `event_id` | Clustering column tiếp theo | Phân biệt sự kiện cùng thời điểm |
-| `site_id`, `event_type`, `payload` | Regular columns | Không tự cung cấp đường tìm kiếm toàn cluster |
+| `tenant_id` | Partition key component | Isolates tenant data by design |
+| `device_id` | Partition key component | Locates the device |
+| `event_day` | Partition key component | Time bucket, preventing unbounded partition growth |
+| `event_time` | First clustering column, DESC | Orders newest first **within one partition** |
+| `event_id` | Next clustering column | Disambiguates events sharing a timestamp |
+| `site_id`, `event_type`, `payload` | Regular columns | Do not automatically provide cluster-wide search paths |
 
-Đọc đúng access pattern:
+Reading along the proper access pattern:
 
 ~~~sql
 SELECT event_time, event_id, event_type, payload
@@ -103,13 +103,13 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-Cassandra có đủ composite partition key, do đó có thể định tuyến tới một partition. Ngược lại, chỉ lọc `event_type` nghĩa là bỏ qua toàn bộ partition key và có thể đụng lượng dữ liệu rất rộng.
+Cassandra has the complete composite partition key, so it can route straight to a single partition. Conversely, filtering only on `event_type` skips the entire partition key and can touch massive amounts of data.
 
-**Điểm cần nhớ:** cùng một bảng không nhất thiết đáp ứng mọi bộ lọc mà sản phẩm nghĩ ra. Cassandra ưu tiên **thiết kế bảng theo truy vấn** hơn là cho phép WHERE tùy ý.
+**Point to remember:** a single table need not answer every filter product teams invent. Cassandra favors **query-driven table design** over arbitrary `WHERE` clauses.
 
-## 4. Entity mapping và ví dụ repository
+## 4. Entity Mapping and Repository Example
 
-Trong Spring Data Cassandra, một composite key có thể được ánh xạ bằng `@PrimaryKeyClass`:
+In Spring Data Cassandra, a composite key can be mapped via `@PrimaryKeyClass`:
 
 ~~~java
 import java.io.Serializable;
@@ -184,7 +184,7 @@ public class DeviceEventKey implements Serializable {
 }
 ~~~
 
-Entity tương ứng:
+Corresponding entity:
 
 ~~~java
 import java.util.UUID;
@@ -223,7 +223,7 @@ public class DeviceEvent {
 }
 ~~~
 
-Repository với một phương thức cần **tránh dùng cho production** trên bảng lớn:
+Repository with a method to **avoid in production** on large tables:
 
 ~~~java
 import java.util.List;
@@ -234,27 +234,27 @@ import org.springframework.data.cassandra.repository.CassandraRepository;
 public interface DeviceEventRepository
         extends CassandraRepository<DeviceEvent, DeviceEventKey> {
 
-    // Minh họa cú pháp, KHÔNG gọi trên bảng lớn:
+    // Syntax illustration; DO NOT call on large tables:
     @AllowFiltering
     List<DeviceEvent> findByEventType(String eventType);
 }
 ~~~
 
-`@Column("event_type")` giúp Spring Data biết property `eventType` ánh xạ tới cột CQL `event_type`. Tuy nhiên regular column đó không thuộc primary key: annotation cho phép filtering, **không làm đường đọc theo eventType trở nên rẻ**.
+`@Column("event_type")` tells Spring Data that `eventType` maps to the CQL column `event_type`. However, that regular column does not belong to the primary key: the annotation allows filtering, **without making reads by `eventType` cheap**.
 
-Một số phiên bản Spring Data dùng API và cơ chế tạo query khác nhau. Ví dụ dựa trên dòng Spring Data Cassandra hiện đại; cần giữ version do Spring Boot quản lý và xác minh kết quả CQL ở integration test của dự án.
+Different Spring Data versions use slightly different APIs and query-generation internals. Examples follow modern Spring Data Cassandra; pin the version managed by Spring Boot and verify generated CQL in your project's integration tests.
 
-## 5. @AllowFiltering thực sự là annotation nào?
+## 5. What Annotation Is @AllowFiltering Actually?
 
-Tên đầy đủ:
+Full name:
 
 ~~~java
 import org.springframework.data.cassandra.repository.AllowFiltering;
 ~~~
 
-`@AllowFiltering` được đặt trên **phương thức repository truy vấn dẫn xuất**. Trong API Spring Data Cassandra, annotation này tương đương một meta-annotation cấu hình `@Query(allowFiltering = true)` cho quá trình **query derivation**.
+`@AllowFiltering` is placed on **derived query repository methods**. In the Spring Data Cassandra API, it acts as a meta-annotation configuring `@Query(allowFiltering = true)` for **query derivation**.
 
-Ví dụ hai cách biểu diễn mục đích giống nhau đối với query dẫn xuất:
+Example of two ways to express the same intent for query derivation:
 
 ~~~java
 @AllowFiltering
@@ -267,28 +267,28 @@ List<DeviceEvent> findByEventType(String eventType);
 List<DeviceEvent> findByEventType(String eventType);
 ~~~
 
-Không cần sử dụng cả hai trên cùng một method.
+You do not need both on the same method.
 
-**Phạm vi rất quan trọng:**
+**Critical scope:**
 
-- Annotation báo cho Spring Data rằng derived query có thể sử dụng tùy chọn `ALLOW FILTERING`.
-- Cassandra vẫn quyết định truy vấn có được thực thi và mất bao nhiêu tài nguyên.
-- Annotation **không tự thêm index** hay đánh dấu regular column là clustering key.
-- Annotation không tự áp lên tất cả phương thức của repository.
-- Với `@Query("SELECT ...")` có **CQL tường minh**, đừng mặc định `@AllowFiltering` sẽ sửa câu CQL viết tay. Nếu cố ý cần filtering, câu CQL phải được viết và kiểm thử theo đúng ngữ nghĩa của API/version; đừng che giấu quyết định này.
+- The annotation tells Spring Data that the derived query may include the `ALLOW FILTERING` option.
+- Cassandra still decides whether the query executes and how many resources it consumes.
+- The annotation **does not add an index** or promote a regular column into a clustering key.
+- The annotation does not apply automatically to every method in the repository.
+- On `@Query("SELECT ...")` with **explicit CQL**, never assume `@AllowFiltering` will rewrite your hand-written CQL. If filtering is intentionally needed, write and test the CQL per your API/version semantics without hiding the decision.
 
-`@AllowFiltering` chỉ là công cụ cho trường hợp có chủ đích, không phải cấu hình “bật để mọi method chạy”.
+`@AllowFiltering` is a tool for deliberate, bounded cases—not a blanket toggle to "make every method run."
 
-## 6. Spring Data tạo CQL nào và Cassandra xử lý ra sao?
+## 6. What CQL Does Spring Data Generate and How Does Cassandra Handle It?
 
-Về bản chất, method:
+Essentially, the method:
 
 ~~~java
 @AllowFiltering
 List<DeviceEvent> findByEventType(String eventType);
 ~~~
 
-có thể tạo câu CQL tương đương:
+can generate CQL equivalent to:
 
 ~~~sql
 SELECT *
@@ -297,35 +297,35 @@ WHERE event_type = 'BATTERY_LOW'
 ALLOW FILTERING;
 ~~~
 
-Đoạn SQL trên minh họa hình dạng kết quả; Java driver thực tế dùng các tham số/binding và cơ chế tạo statement của Spring Data. Hãy kiểm tra câu lệnh thực ở môi trường tích hợp nếu việc tối ưu hóa dựa vào hành vi cụ thể.
+The CQL above illustrates result shape; the real Java driver uses bound parameters and Spring Data's statement builder. Inspect the actual statement in an integration environment whenever optimizations depend on exact behavior.
 
-Cassandra có thể phải xem rất nhiều partition vì `event_type` không xuất hiện trong partition key, và bảng không có index chuyên biệt theo điều kiện này. Khi `ALLOW FILTERING` được cho phép, server có thể lọc dữ liệu sau khi đọc, thay vì từ chối query chỉ vì nó không thể dự đoán chi phí tốt.
+Cassandra may have to examine many partitions because `event_type` does not appear in the partition key, and the table has no specialized index for this condition. When `ALLOW FILTERING` is enabled, the server filters data after reading instead of rejecting the query merely because it cannot predict cost cleanly.
 
-Không nên hiểu:
-
-~~~text
-@AllowFiltering
-    = bật index
-    = chỉ đọc row khớp eventType
-    = Cassandra tự biết cách JOIN/scan nhanh
-    = bảo đảm LIMIT 50 chỉ đọc 50 row
-~~~
-
-Cách hiểu đúng:
+Do not think:
 
 ~~~text
 @AllowFiltering
-    = cho phép server thực hiện filtering nếu query cần
-    = phạm vi dữ liệu đọc vẫn do partition key, index
-      và câu CQL cụ thể quyết định
-    = phải đánh giá chi phí trước khi dùng thường xuyên
+    = enables an index
+    = reads only rows matching eventType
+    = Cassandra magically knows how to JOIN/scan fast
+    = guarantees LIMIT 50 reads only 50 rows
 ~~~
 
-## 7. Lọc trong một partition khác hoàn toàn lọc toàn bảng
+Accurate mental model:
 
-`ALLOW FILTERING` **không đồng nghĩa mọi query đều chắc chắn full-scan toàn cluster**. Một query đã cung cấp đầy đủ partition key nhưng lọc thêm regular column có thể chỉ phải kiểm tra row **trong partition ấy**.
+~~~text
+@AllowFiltering
+    = permits the server to filter if the query requires it
+    = actual data read scope is still governed by partition keys, indexes,
+      and the specific CQL statement
+    = cost must be evaluated before frequent use
+~~~
 
-Ví dụ trong một partition biết trước:
+## 7. Filtering Within One Partition vs. Full-Table Filtering
+
+`ALLOW FILTERING` **does not mean every query performs a full cluster scan**. A query supplying the full partition key while additionally filtering a regular column may only need to inspect rows **inside that single partition**.
+
+Example within a known partition:
 
 ~~~sql
 SELECT event_time, event_id, event_type
@@ -337,32 +337,32 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 ALLOW FILTERING;
 ~~~
 
-Điều này vẫn có rủi ro: Cassandra có thể cần đọc nhiều row trong partition rồi mới loại những event không khớp. Nếu partition chỉ có vài chục row được giới hạn rõ ràng, tần suất thấp và đã benchmark, chi phí có thể chấp nhận được. Nếu một thiết bị gửi hàng triệu row/ngày và chỉ 0,01% là pin yếu, filtering trong partition ấy vẫn có thể quá đắt.
+Risks remain: Cassandra may have to read many rows in the partition only to discard non-matching events. If the partition has only a few dozen tightly bounded rows, low call frequency, and benchmarks confirm it, the cost can be acceptable. If one device emits millions of rows/day and only 0.01% are low-battery alerts, filtering inside that partition can still be far too expensive.
 
-So sánh:
+Comparison:
 
-| Query | Phạm vi có thể phải xem | Đánh giá sơ bộ |
+| Query | Potential Scope Examined | Initial Assessment |
 | --- | --- | --- |
-| Full partition key, không lọc regular column | Một partition, đọc theo clustering | Phù hợp nếu partition size được kiểm soát |
-| Full partition key + regular column + filtering | Một partition nhưng có thể lọc nhiều row | Cân nhắc khi partition nhỏ và truy vấn ít |
-| Chỉ `event_type` + filtering | Có thể đọc rất nhiều partition/table | Không phù hợp API thường xuyên trên bảng lớn |
-| `site_id` + `event_type` + filtering | Vẫn thiếu partition key của bảng | Không thể coi là truy vấn theo site hiệu quả |
-| Partition key của bảng read model mới | Một hoặc ít bucket đã biết | Phù hợp nếu thiết kế và tải được kiểm chứng |
+| Full partition key, no regular-column filter | One partition, read in clustering order | Appropriate if partition size is controlled |
+| Full partition key + regular column + filtering | One partition, potentially filtering many rows | Consider only for small partitions and low QPS |
+| Only `event_type` + filtering | Can read huge numbers of partitions/table | Unsuited to frequent APIs on large tables |
+| `site_id` + `event_type` + filtering | Still lacks the table's partition key | Cannot be considered an efficient site-level query |
+| Partition key of a dedicated read-model table | One or a few known buckets | Appropriate once design and load are verified |
 
-**Câu hỏi đầu tiên khi review không phải “có annotation không?” mà là “server cần đọc bao nhiêu partition và row để tìm kết quả?”**
+**The first question during code review is not "is the annotation present?" but "how many partitions and rows must the server read to find results?"**
 
-## 8. Vì sao LIMIT nhỏ không bảo đảm truy vấn rẻ?
+## 8. Why a Small LIMIT Does Not Guarantee a Cheap Query
 
-Developer cố giảm tác động bằng phương thức:
+A developer tries to limit impact with:
 
 ~~~java
 @AllowFiltering
 List<DeviceEvent> findFirst20ByEventType(String eventType);
 ~~~
 
-Ngay cả khi Spring Data tạo một câu truy vấn có giới hạn kết quả, nó vẫn phải tìm các row thỏa điều kiện. Nếu chỉ một trong 10.000 event có `eventType = BATTERY_LOW`, việc tìm đủ 20 row có thể yêu cầu xem lượng dữ liệu lớn hơn nhiều so với 20 row được trả về.
+Even when Spring Data builds a query with a result limit, Cassandra still has to find matching rows. If only one in 10,000 events has `eventType = BATTERY_LOW`, finding 20 matching rows can force scanning vastly more data than the 20 rows returned.
 
-Tương tự:
+Similarly:
 
 ~~~sql
 SELECT *
@@ -372,21 +372,21 @@ LIMIT 20
 ALLOW FILTERING;
 ~~~
 
-`LIMIT` giới hạn **kết quả trả**, không phải ngân sách tuyệt đối của **row được đọc trước khi lọc**. Nó không biến truy vấn thiếu partition key thành truy vấn O(20).
+`LIMIT` caps **returned rows**, not an absolute budget on **rows read prior to filtering**. It does not turn a query missing a partition key into an O(20) lookup.
 
-### Phân biệt ba loại giới hạn
+### Distinguishing Three Types of Limits
 
-| Khái niệm | Điều nó kiểm soát | Điều nó không bảo đảm |
+| Concept | What It Controls | What It Does Not Guarantee |
 | --- | --- | --- |
-| `LIMIT 20` | Tối đa 20 row CQL trả ra | Không bảo đảm chỉ scan 20 row |
-| Fetch page size 20 | Kích thước mục tiêu mỗi lần driver fetch | Không giới hạn tổng dữ liệu khi client đọc tiếp |
-| API request timeout | Thời gian client chờ | Không thay đổi cấu trúc truy cập, cũng không chắc hủy công việc server đã thực hiện |
+| `LIMIT 20` | At most 20 rows returned by CQL | Does not guarantee scanning only 20 rows |
+| Fetch page size 20 | Target chunk size per driver fetch | Does not cap total data when client keeps reading |
+| API request timeout | How long the client waits | Does not alter access paths or reliably abort server work already started |
 
-Khi có filtering, thậm chí một trang kết quả nhỏ vẫn có thể đi kèm nhiều thao tác đọc phía Cassandra. **Không** dùng `LIMIT`, page size nhỏ hoặc timeout lớn làm lý do duy nhất để chấp nhận query rộng.
+When filtering is active, even a tiny result page can trigger heavy Cassandra reads. **Never** use `LIMIT`, tiny page sizes, or huge timeouts as the sole excuse to accept a broad scan query.
 
-## 9. Slice và CassandraPageRequest không làm filtering biến mất
+## 9. Slice and CassandraPageRequest Do Not Eliminate Filtering Overhead
 
-Spring Data Cassandra hỗ trợ phân trang dựa trên paging state. Một ví dụ có chủ ý **không khuyến nghị**:
+Spring Data Cassandra supports pagination via paging state. An intentionally **not recommended** example:
 
 ~~~java
 import org.springframework.data.cassandra.repository.AllowFiltering;
@@ -398,7 +398,7 @@ Slice<DeviceEvent> findByEventType(
     String eventType, Pageable pageable);
 ~~~
 
-Gọi với:
+Called with:
 
 ~~~java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -407,15 +407,15 @@ var first = repository.findByEventType(
     "BATTERY_LOW", CassandraPageRequest.first(50));
 ~~~
 
-Việc trả `Slice` có thể tránh giữ toàn bộ kết quả trong một `List` và dùng paging state để đọc tiếp. **Nhưng chi phí lọc trước khi có đủ row cho mỗi trang vẫn tồn tại.** Nếu truy vấn chạm rất nhiều partition, phân trang không tự giảm đáng kể công việc cần thực hiện ở phía server.
+Returning a `Slice` avoids holding all results in a `List` and uses paging state to resume. **Yet the filtering cost to assemble each page still remains.** If the query touches many partitions, pagination does not meaningfully shrink server-side work.
 
-Cassandra không dùng SQL offset để nhảy trực tiếp tới trang thứ 1.000. Paging state phải gắn với đúng statement, điều kiện và quy tắc phân trang; không nên đưa nguyên state không được xác thực ra bên ngoài hệ thống.
+Cassandra does not use SQL offsets to jump straight to page 1,000. Paging state must stay bound to the right statement, conditions, and paging rules; never expose unvalidated raw state outside the system.
 
-Sử dụng `CassandraPageRequest` có ý nghĩa khi **truy vấn cơ sở đã tốt**: ví dụ đọc một partition theo thiết bị/ngày hoặc đọc một partition cảnh báo theo site/type/ngày. Nó không chữa truy vấn thiếu access pattern.
+Using `CassandraPageRequest` makes sense when **the underlying query is already healthy**: such as reading one device/day partition or one site/type/day alert partition. It cannot cure a query lacking an access pattern.
 
-## 10. existsBy, countBy và findFirstBy cũng phải được đánh giá
+## 10. existsBy, countBy, and findFirstBy Must Be Evaluated Too
 
-Derived query có thể trả dữ liệu với nhiều hình dạng:
+Derived queries can return data in several shapes:
 
 ~~~java
 boolean existsByEventType(String eventType);
@@ -425,75 +425,75 @@ long countByEventType(String eventType);
 List<DeviceEvent> findFirst10ByEventType(String eventType);
 ~~~
 
-Những method này trông nhẹ hơn `findByEventType` vì chỉ trả boolean, số hoặc 10 entity. Nhưng trên Cassandra, **lượng dữ liệu cần kiểm tra để tạo kết quả** mới là điều quan trọng.
+These methods look lighter than `findByEventType` because they only return a boolean, a number, or 10 entities. Yet in Cassandra, **how much data must be inspected to produce the result** is what matters.
 
-- `existsBy...` không có nghĩa server có một global index/metadata miễn phí về điều kiện đó.
-- `countBy...` có thể phải xử lý rất nhiều row. Cassandra không duy trì sẵn số đếm chính xác cho bộ lọc bất kỳ.
-- `findFirst10By...` vẫn phải tìm row thỏa điều kiện; không có sắp xếp toàn cục theo thời gian chỉ nhờ chữ `First`.
-- Khi derived method không đáp ứng khóa/index, nó có thể bị từ chối nếu chưa có cấu hình filtering, hoặc trở thành truy vấn rất đắt nếu bật filtering.
+- `existsBy...` does not mean the server has a free global index/metadata entry for that predicate.
+- `countBy...` can require processing huge numbers of rows. Cassandra does not maintain precomputed counts for arbitrary filters.
+- `findFirst10By...` still must search for matching rows; the word `First` creates no global chronological ordering.
+- When a derived method fails key/index rules, it gets rejected without filtering configured, or turns into a very costly query once filtering is enabled.
 
-Đừng dùng `@AllowFiltering` trên `countByEventType` rồi biến kết quả thành chỉ số dashboard được gọi mỗi giây. Nếu cần thống kê cảnh báo theo giờ, nên có **rollup table** hoặc pipeline tổng hợp riêng.
+Never put `@AllowFiltering` on `countByEventType` and turn it into a dashboard metric polled every second. If you need hourly alert counts, build a **rollup table** or dedicated aggregation pipeline.
 
-## 11. Mô hình chi phí: ít kết quả có thể cần rất nhiều phép đọc
+## 11. Cost Model: Few Results Can Require Many Reads
 
-Giả sử workload minh họa:
+Suppose an illustrative workload:
 
 ~~~text
-10.000 thiết bị
-30 ngày dữ liệu còn lưu
-1.000 sự kiện / thiết bị / ngày
+10,000 devices
+30 days of retained data
+1,000 events / device / day
 
-Tổng số event xấp xỉ:
-10.000 × 30 × 1.000 = 300.000.000 row
+Approximate total events:
+10,000 × 30 × 1,000 = 300,000,000 rows
 ~~~
 
-API yêu cầu 50 sự kiện `BATTERY_LOW` mới nhất tại một chi nhánh. Nếu lọc trên bảng theo thiết bị/ngày mà không có đường định tuyến, lượng dữ liệu có khả năng phải kiểm tra lớn hơn rất nhiều so với 50 row trả về.
+An API asks for the 50 newest `BATTERY_LOW` events at a branch. Filtering on the device/day table without a routing path can force inspecting vastly more data than the 50 rows returned.
 
-Các con số trên **chỉ là minh họa kích thước**, không phải benchmark hay số row Cassandra chắc chắn quét. Chi phí thực phụ thuộc phân bố dữ liệu, index, số node, lọc có phạm vi hẹp hay không, caching, cấu hình driver, compaction và tần suất query.
+The numbers above **merely illustrate scale**, not a benchmark or exact row count Cassandra is guaranteed to scan. Actual cost depends on data distribution, indexes, node count, whether filters narrow the scope, caching, driver settings, compaction, and query frequency.
 
-Có thể dùng các câu hỏi sau để dựng một “cost worksheet” trước khi chấp nhận annotation:
+Use these questions as a "cost worksheet" before approving the annotation:
 
-| Đại lượng | Câu hỏi | Ý nghĩa |
+| Dimension | Question | Meaning |
 | --- | --- | --- |
-| Partition fan-out | Query có đầy đủ partition key không, dự kiến chạm bao nhiêu partition? | Quyết định tính định tuyến |
-| Rows examined | Cần kiểm tra bao nhiêu row trước khi lọc? | Read amplification |
-| Selectivity | Bao nhiêu % row khớp điều kiện? | Ít khớp có thể phải tìm lâu |
-| Partition size | Partition lớn nhất chứa bao nhiêu row/byte? | Rủi ro hot partition và tail latency |
-| Query frequency | QPS bình thường và cao điểm là bao nhiêu? | Khả năng nhân tải khi lặp lại |
-| Concurrency | Có bao nhiêu request chạy song song? | Coordinator/replica pressure |
-| Data retention | 7 ngày, 30 ngày hay không giới hạn? | Phạm vi có thể quét tăng theo thời gian |
-| Tombstones | Có TTL/xóa nhiều trên dữ liệu cũ không? | Đọc và hòa giải tốn thêm I/O |
-| SLO | p95/p99 và error budget cho API? | Ngưỡng chấp nhận vận hành |
+| Partition fan-out | Does the query supply the full partition key; how many partitions are touched? | Determines routing precision |
+| Rows examined | How many rows must be checked before filtering? | Read amplification |
+| Selectivity | What % of rows match the condition? | Low selectivity forces long scans |
+| Partition size | How many rows/bytes does the largest partition hold? | Hot partition and tail latency risk |
+| Query frequency | What are normal and peak QPS? | Load amplification under repetition |
+| Concurrency | How many requests run in parallel? | Coordinator/replica pressure |
+| Data retention | 7 days, 30 days, or unbounded? | Scannable footprint grows over time |
+| Tombstones | Heavy TTLs or deletes on older data? | Extra I/O for reads and reconciliation |
+| SLO | What are the API's p95/p99 and error budgets? | Operational acceptance threshold |
 
-**Không chỉ đo thời gian chạy một lần trên local.** Cần workload mô phỏng cả số partition, row size, dữ liệu ít khớp và tải đồng thời.
+**Never measure only a single local execution.** Workloads must simulate partition count, row sizes, low-selectivity data, and concurrent traffic.
 
-## 12. Trường hợp nào có thể cân nhắc @AllowFiltering?
+## 12. When Might @AllowFiltering Be Considered?
 
-`@AllowFiltering` không phải lúc nào cũng tuyệt đối cấm. Một số trường hợp có thể xem xét khi đã đánh giá rõ giới hạn:
+`@AllowFiltering` is not unconditionally forbidden in every case. Certain scenarios can be considered once limits are explicitly assessed:
 
-1. **Bảng thử nghiệm hoặc dữ liệu cực nhỏ** và không có kế hoạch tăng đáng kể.
-2. **Một partition đã biết với số row nhỏ**, cần lọc thêm một regular column mà việc tạo bảng đọc riêng chưa có lợi.
-3. **Tác vụ quản trị rất ít gọi**, phạm vi dữ liệu giới hạn và có người chịu trách nhiệm.
-4. **Giai đoạn chuyển đổi tạm thời** với mốc loại bỏ cụ thể, kiểm soát QPS và có kế hoạch chuyển sang bảng read model.
+1. **Experimental tables or tiny datasets** with no plans for significant growth.
+2. **A known partition with very few rows**, needing an extra regular-column filter where creating a separate read table is not yet justified.
+3. **Very rare admin tasks** with bounded data scope and clear ownership.
+4. **Temporary migration windows** with a concrete removal date, capped QPS, and an active plan to move to a read-model table.
 
-Nhưng không nên chấp nhận chỉ vì “chạy dưới 50 ms ở môi trường development”. Cần có **ngưỡng dữ liệu tối đa**, **ngưỡng QPS**, **giám sát**, **owner** và **phương án thay thế** khi mở rộng.
+However, never approve it just because it "ran under 50 ms in dev." Require a **maximum data threshold**, **QPS cap**, **monitoring**, an **owner**, and a **replacement plan** for growth.
 
-Ví dụ một thiết bị gửi tối đa 100 event/ngày, việc lọc thêm `event_type` trong đúng partition `tenant+device+day` có thể chấp nhận sau benchmark và kiểm tra rõ. Khi một thiết bị có thể gửi 100.000 event/ngày hoặc query được gọi rất nhiều lần mỗi phút, nên xem lại mô hình.
+For example, if a device emits at most 100 events/day, filtering `event_type` inside a known `tenant+device+day` partition might be acceptable after clear benchmarking and checks. Once a device can emit 100,000 events/day or the query runs frequently per minute, revisit the model.
 
-Không coi annotation là hợp đồng bảo đảm tính chính xác/độ mới dữ liệu. Read consistency, replication factor, timeout, retry và dữ liệu projection vẫn phải được quản lý riêng.
+Never treat the annotation as a guarantee of accuracy or freshness. Read consistency, replication factor, timeouts, retries, and projection data still must be managed independently.
 
-## 13. Bảng đọc thay thế: cảnh báo theo site và loại
+## 13. Replacement Read Table: Alerts by Site and Type
 
-Nhu cầu nghiệp vụ cụ thể:
+Concrete business requirement:
 
 ~~~text
 Input: tenantId, siteId, eventType, time range, cursor
-Output: 50 cảnh báo gần nhất cùng thông tin thiết bị
+Output: 50 newest alerts with device info
 Sort: eventTime DESC, deviceId ASC, eventId ASC
-Freshness: theo SLO sản phẩm
+Freshness: per product SLO
 ~~~
 
-Thiết kế bảng theo query:
+Query-driven table design:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.alerts_by_site_type_day (
@@ -515,17 +515,17 @@ CREATE TABLE IF NOT EXISTS telemetry.alerts_by_site_type_day (
 );
 ~~~
 
-| Khóa/cột | Vai trò | Vì sao |
+| Key/Column | Role | Why |
 | --- | --- | --- |
-| `tenant_id` | Partition key | Cách ly truy vấn theo tenant |
-| `site_id` | Partition key | Người dùng biết site lúc truy vấn |
-| `event_type` | Partition key | Dashboard lọc theo một loại cảnh báo |
-| `event_day` | Partition key | Bucket thời gian kiểm soát kích thước |
-| `event_time` | Clustering DESC | Hiển thị cảnh báo mới nhất trước |
-| `device_id, event_id` | Clustering tie-breakers | Phân biệt event cùng millisecond |
-| `display_name, message` | Regular columns | Projection nhẹ, tránh JOIN khi hiển thị |
+| `tenant_id` | Partition key | Isolates queries by tenant |
+| `site_id` | Partition key | Caller knows the site at query time |
+| `event_type` | Partition key | Dashboard filters by one alert type |
+| `event_day` | Partition key | Time bucket controlling partition size |
+| `event_time` | Clustering DESC | Shows newest alerts first |
+| `device_id, event_id` | Clustering tie-breakers | Disambiguates events in the same millisecond |
+| `display_name, message` | Regular columns | Lightweight projection, avoiding JOINs at display time |
 
-CQL truy vấn:
+CQL query:
 
 ~~~sql
 SELECT event_time, device_id, event_id, display_name, message
@@ -537,13 +537,13 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-Đã cung cấp **đủ partition key**, không cần `ALLOW FILTERING`. Cassandra đọc được các row theo clustering order trong partition. Nếu user chọn khoảng thời gian cắt qua hai ngày UTC, ứng dụng đọc các bucket cần thiết và ghép kết quả có kiểm soát.
+The **full partition key** is supplied, eliminating `ALLOW FILTERING`. Cassandra reads rows in clustering order inside the partition. If a user selects a time window crossing two UTC days, the application reads the needed buckets and merges results in a controlled manner.
 
-**Lưu ý:** site có lưu lượng cảnh báo lớn có thể tạo hot partition. Cần đo byte/partition và burst traffic; bucket theo giờ hoặc sharding có kiểm soát là phương án khi bucket ngày không đủ. Mô hình tốt luôn cần kiểm chứng, không chỉ thay một anti-pattern bằng schema chưa đo tải.
+**Note:** a site with massive alert volume can still form a hot partition. Measure bytes/partition and burst traffic; hourly bucketing or controlled sharding are options when daily buckets are not enough. A good model always needs verification rather than swapping one anti-pattern for an unmeasured schema.
 
-## 14. Đọc bảng mới bằng repository không cần @AllowFiltering
+## 14. Reading the New Table via Repository Without @AllowFiltering
 
-Trên bảng `alerts_by_site_type_day`, Spring Data Cassandra có thể ánh xạ entity/khóa tương ứng và dùng một phương thức query tường minh:
+On `alerts_by_site_type_day`, Spring Data Cassandra can map the corresponding entity/key and use an explicit query method:
 
 ~~~java
 import java.time.LocalDate;
@@ -566,9 +566,9 @@ public interface SiteAlertRepository
 }
 ~~~
 
-Ở ví dụ này, `SiteAlert` và `SiteAlertKey` phải được định nghĩa bằng `@Table`, `@PrimaryKeyClass` và `@PrimaryKeyColumn` khớp với DDL của bảng read model. Phần quan trọng là CQL truy vấn **đúng bốn thành phần partition key**, không cần annotation filtering.
+In this example, `SiteAlert` and `SiteAlertKey` must be defined using `@Table`, `@PrimaryKeyClass`, and `@PrimaryKeyColumn` matching the read-model DDL. The key point is that CQL queries **the exact four partition key components**, with no filtering annotation needed.
 
-Sử dụng:
+Usage:
 
 ~~~java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -584,117 +584,117 @@ if (firstPage.hasNext()) {
 }
 ~~~
 
-`Slice` và `CassandraPageRequest` hỗ trợ đọc tiếp bằng paging state. Chúng hữu ích **vì truy vấn gốc đã giới hạn được partition**. Nếu một API đọc nhiều bucket ngày, cần quản lý cursor riêng cho từng bucket và giữ cùng điều kiện filter/thời gian khi tiếp tục.
+`Slice` and `CassandraPageRequest` support paging forward via paging state. They work well **because the base query already narrows down to a partition**. If an API reads multiple day buckets, manage separate cursors per bucket and keep filter/time bounds identical while continuing.
 
-Mặc dù đề bài thuộc truy vấn dẫn xuất, minh họa `@Query` tường minh cho bảng có nhiều khóa giúp tránh tên derived method quá dài và dễ review CQL thực tế. Nếu dùng derived method cho khóa lồng nhau, cần kiểm tra tên property path và generated CQL qua integration test.
+Although this chapter focuses on derived queries, showing explicit `@Query` for tables with many key components avoids overly long derived method names and makes real CQL easy to review. If using derived methods with nested keys, verify property path names and generated CQL via integration tests.
 
-## 15. Một phương án khác: index phù hợp với phiên bản Cassandra
+## 15. Another Option: Version-Appropriate Cassandra Indexes
 
-Ngoài denormalization, một số workload có thể dùng **secondary index** hoặc **Storage-Attached Index (SAI)** tùy phiên bản/nền tảng Cassandra. Tuy nhiên index không tự biến mọi truy vấn ad hoc thành đường đọc hiệu quả.
+Besides denormalization, some workloads can use **secondary indexes** or **Storage-Attached Indexes (SAI)** depending on Cassandra version and platform. However, indexes do not automatically turn every ad hoc query into an efficient read path.
 
-Trước khi tạo index để hỗ trợ `event_type`, phải hỏi:
+Before creating an index to support `event_type`, ask:
 
-- Cluster đang sử dụng Cassandra/SAI version nào? Cú pháp và tính năng có được hỗ trợ không?
-- Giá trị `event_type` có cardinality/selectivity như thế nào? `BATTERY_LOW` có phổ biến không?
-- Truy vấn có thêm filter `site_id`, thời gian, tenant và cần sort theo eventTime không?
-- Index có cho phép tìm đúng dữ liệu với ít node/partition hay vẫn phải fan-out rồi merge?
-- Chi phí ghi, storage, index build, compaction và rollback thế nào?
-- p95/p99 và error rate có ổn khi site có cảnh báo đột biến không?
+- Which Cassandra/SAI version is the cluster running? Are the syntax and features supported?
+- What is the cardinality/selectivity of `event_type`? Is `BATTERY_LOW` common or rare?
+- Does the query also filter by `site_id`, time, and tenant, and require sorting by `eventTime`?
+- Does the index locate matching rows across few nodes/partitions, or still fan out and merge?
+- What are the write, storage, index-build, compaction, and rollback costs?
+- Do p95/p99 and error rates hold up during an alert storm at a site?
 
-Ví dụ mục tiêu **“50 cảnh báo mới nhất của một site/type/day”** thường được phục vụ dễ dự đoán hơn bằng bảng đọc theo site/type/day, vì index trên `event_type` không tự cung cấp thứ tự toàn cục qua hàng nghìn device partitions.
+For instance, **"the 50 newest alerts for one site/type/day"** is usually served much more predictably by a `site/type/day` read table, since an index on `event_type` alone does not provide global ordering across thousands of device partitions.
 
-Đừng thay `@AllowFiltering` bằng `CREATE INDEX` theo phản xạ. Cả hai phương án đều phải được benchmark với workload và kế hoạch vận hành thực tế.
+Never swap `@AllowFiltering` for `CREATE INDEX` reflexively. Benchmark both options against real workloads and operational plans.
 
-## 16. Denormalization và chi phí ghi nhiều bảng
+## 16. Denormalization and Multi-Table Write Costs
 
-Một projection cần được cập nhật cùng luồng ingest, không tự đồng bộ chỉ vì có DDL mới:
+A projection must be updated along the ingest pipeline; new DDL alone does not synchronize data:
 
 ~~~mermaid
 flowchart LR
-    A["Thiết bị gửi sự kiện"] --> B["Ingest / event log"]
+    A["Device emits event"] --> B["Ingest / event log"]
     B --> C["events_by_device_day"]
-    B --> D{"Là cảnh báo cần hiển thị?"}
-    D -->|Có| E["alerts_by_site_type_day"]
-    D -->|Không| F["Bỏ qua projection"]
-    E --> G["Dashboard theo site"]
-    C --> H["Timeline theo device"]
+    B --> D{"Alert to display?"}
+    D -->|Yes| E["alerts_by_site_type_day"]
+    D -->|No| F["Skip projection"]
+    E --> G["Site dashboard"]
+    C --> H["Device timeline"]
 ~~~
 
-Rủi ro quan trọng:
+Key risks:
 
-- Ghi bảng nguồn thành công nhưng bảng projection lỗi hoặc worker xử lý chậm.
-- Retry khiến một event được gửi lại. Nếu `eventId` thay đổi, bảng projection có thể chứa dữ liệu trùng.
-- Tên thiết bị/site thay đổi: projection là snapshot tại thời điểm event hay phải cập nhật tên hiện tại?
-- Thay đổi khóa bucket, TTL và retention có thể làm số liệu giữa hai bảng không khớp.
-- Event đến muộn vẫn phải được ghi vào đúng `event_day` UTC, không mặc định ngày hệ thống đang nhận.
+- Writing to the source table succeeds while the projection write fails or lags.
+- Retries resend an event. If `eventId` changes, the projection table can accumulate duplicates.
+- Device/site names change: is the projection a point-in-time snapshot or must current names be updated?
+- Changing bucket keys, TTLs, and retention can make counts diverge between the two tables.
+- Late-arriving events must land in the right UTC `event_day`, not blindly use the server's current processing date.
 
-Một thiết kế bền vững dùng event ID ổn định, nguồn event có thể replay, projector idempotent, retry/backoff, checkpoint và reconciliation. Hai ghi vào hai bảng/partition **không tự là transaction ACID đa bảng**.
+A resilient design uses stable event IDs, replayable event sources, idempotent projectors, retries with backoff, checkpoints, and reconciliation. Two writes to two tables/partitions **are not automatically an ACID cross-table transaction**.
 
-Consistency như `LOCAL_QUORUM` điều chỉnh xác nhận replica cho từng thao tác, nhưng không làm projection bất đồng bộ xuất hiện trước khi worker ghi.
+Consistency levels like `LOCAL_QUORUM` govern replica acknowledgments per write, yet cannot make an asynchronous projection appear before the worker writes it.
 
-## 17. Quy trình thay thế một @AllowFiltering đang chạy
+## 17. Procedure to Safely Replace a Running @AllowFiltering Query
 
-Giả sử hệ thống đã có:
+Suppose a system currently runs:
 
 ~~~java
 @AllowFiltering
 List<DeviceEvent> findByEventType(String eventType);
 ~~~
 
-Một kế hoạch chuyển đổi giảm rủi ro:
+A risk-reducing migration plan:
 
-1. **Lập danh mục query:** biết endpoint nào dùng method, QPS, p95/p99, số row/partition và độ trễ lỗi.
-2. **Chốt hợp đồng nghiệp vụ:** tenant/site/type/day, sort, page, retention, SLO và lag chấp nhận.
-3. **Tạo bảng mới:** schema `alerts_by_site_type_day` theo query, không đổi primary key bảng nguồn.
-4. **Triển khai dual-write/projection:** ghi event mới vào bảng đọc, có retry theo event ID ổn định.
-5. **Backfill lịch sử:** quét nguồn theo job offline có checkpoint, giới hạn concurrency và tác động cluster.
-6. **Đối soát:** đếm/so ID theo bucket, phát hiện thiếu/trùng và event đến muộn.
-7. **Canary read:** cho một phần traffic đọc bảng mới; so dữ liệu/latency với nguồn và giám sát lag.
-8. **Chuyển hoàn toàn:** bỏ đường đọc filtering khỏi API production; giữ rollback rõ ràng.
-9. **Dọn kỹ thuật:** xóa method/annotation cũ khi an toàn, bổ sung check ngăn tái xuất hiện.
+1. **Inventory queries:** know which endpoints call the method, QPS, p95/p99, rows/partitions, and error rates.
+2. **Lock down the business contract:** tenant/site/type/day, sort, paging, retention, SLO, and acceptable lag.
+3. **Create the new table:** query-driven `alerts_by_site_type_day` schema, without altering the source table's primary key.
+4. **Deploy dual-write/projection:** write new events to the read table with retries keyed by stable event ID.
+5. **Backfill history:** scan source via offline checkpointed jobs, bounding concurrency and cluster impact.
+6. **Reconcile:** count/compare IDs per bucket, detecting missing/duplicate rows and late events.
+7. **Canary read:** route a slice of traffic to the new table; compare data/latency against source and monitor lag.
+8. **Full cutover:** remove the filtering read path from production APIs while keeping a clear rollback plan.
+9. **Tech cleanup:** delete the old method/annotation once safe, and add checks preventing reintroduction.
 
-Không xóa bảng nguồn hay tắt đường cũ trước khi chứng minh projection đầy đủ. Tạo schema và thay code trong cùng một bước không có backfill thường khiến dashboard thiếu dữ liệu lịch sử.
+Never drop the source table or turn off the old path before proving projection completeness. Creating the schema and switching code in one step without backfill leaves dashboards missing historical data.
 
-Đừng dùng batch Cassandra khổng lồ để chuyển hàng triệu row trong một lệnh. Cassandra batch không phải công cụ bulk import/transaction cross-partition hiệu quả; backfill nên đi theo pipeline phù hợp và giới hạn lưu lượng.
+Never use giant Cassandra batches to move millions of rows in one statement. Cassandra batches are not efficient bulk-import or cross-partition transaction tools; backfills should flow through properly throttled pipelines.
 
-## 18. Đo chi phí trên staging và ở production
+## 18. Measuring Cost in Staging and Production
 
-Một checklist thử tải có thể thực hiện trên cluster test dùng phiên bản Cassandra, RF, dữ liệu và topology tương tự production.
+Run a load-test checklist on a test cluster matching production's Cassandra version, RF, data shape, and topology.
 
-### Tạo tập dữ liệu đủ đại diện
+### Build a Representative Dataset
 
-- Thiết bị ít sự kiện và thiết bị rất “nóng”.
-- Partition nhỏ, vừa và lớn; có cả tombstone/TTL.
-- Phân bố `event_type`: loại hiếm, phổ biến, burst traffic.
-- Dữ liệu nhiều tenant/site, nhiều bucket ngày.
-- Truy vấn chạy ở concurrency/QPS tương tự giờ cao điểm.
+- Low-volume devices alongside very "hot" devices.
+- Small, medium, and large partitions, including tombstones and TTLs.
+- Realistic `event_type` distribution: rare types, common types, burst traffic.
+- Data across multiple tenants/sites and multiple day buckets.
+- Queries running at concurrency/QPS matching peak traffic.
 
-### So sánh cùng hợp đồng truy vấn
+### Compare Under the Same Query Contract
 
-| Chỉ số | Query filtering trên bảng nguồn | Query đọc bảng projection |
+| Metric | Filtering Query on Source Table | Query Reading Projection Table |
 | --- | --- | --- |
-| Số partition dự kiến | Có thể rất lớn | Thường 1–2 bucket cho cửa sổ 24h |
-| Rows examined | Có thể nhiều hơn kết quả rất nhiều | Tương đối gần phạm vi trang nếu clustering phù hợp |
-| p50/p95/p99 | Phải đo | Phải đo |
-| Timeout/retry | Phải đo | Phải đo |
-| CPU/I/O coordinator và replica | Phải đo | Phải đo |
-| Độ mới dữ liệu | Theo nguồn và consistency | Thêm projection lag |
-| Write/storage | Ít projection hơn | Thêm chi phí ghi bảng read model |
+| Expected partition count | Can be huge | Usually 1–2 buckets for a 24h window |
+| Rows examined | Can vastly exceed returned rows | Close to page scope when clustering aligns |
+| p50/p95/p99 | Must measure | Must measure |
+| Timeouts/retries | Must measure | Must measure |
+| Coordinator/replica CPU & I/O | Must measure | Must measure |
+| Data freshness | Follows source & consistency | Adds projection lag |
+| Write/storage cost | Fewer projections | Extra read-model write/storage cost |
 
-Không tự điền các con số p95/p99 tùy tiện vào báo cáo: chỉ sử dụng số đo có phương pháp, cùng mẫu dữ liệu và cùng mức tải.
+Never fabricate p95/p99 figures in reports: use only methodical measurements collected on the exact same dataset and load profile.
 
-### Công cụ hỗ trợ quan sát
+### Observability Tools
 
-- `cqlsh` có `TRACING ON` để khảo sát đường thực thi **trên môi trường thử nghiệm**. Tracing có overhead, không bật bừa bãi trên toàn bộ traffic production.
-- Metrics Cassandra: read latency, timeout, unavailable, tombstone scanned, SSTable reads, compaction, CPU, disk I/O, dropped mutations.
-- Metrics ứng dụng/driver: query ID, p95/p99, retry, request timeout, số page fetch và tổng row/bytes trả về.
-- Thông tin về partition size/hot keys, replication factor, datacenter và trạng thái node.
+- `cqlsh` with `TRACING ON` to inspect execution paths **in test environments**. Tracing adds overhead; never turn it on indiscriminately across production traffic.
+- Cassandra metrics: read latency, timeouts, unavailable errors, tombstones scanned, SSTable reads, compaction, CPU, disk I/O, dropped mutations.
+- Application/driver metrics: query ID, p95/p99, retries, request timeouts, pages fetched, and total rows/bytes returned.
+- Metadata on partition sizes/hot keys, replication factor, datacenter, and node health.
 
-Cassandra không cung cấp một `EXPLAIN` kiểu RDBMS đảm bảo dự đoán chi phí cho mọi truy vấn. Muốn biết query có gây fan-out hay không, phải kết hợp **schema, điều kiện CQL, tracing và đo đạc thực tế**.
+Cassandra does not provide an RDBMS-style `EXPLAIN` that predicts cost reliably for all queries. To tell whether a query causes fan-out, combine **schema inspection, CQL conditions, tracing, and real measurements**.
 
-## 19. Guardrails và chính sách review repository
+## 19. Guardrails and Repository Review Policies
 
-Một số đội chọn chính sách **không chấp nhận `@AllowFiltering` mới trong luồng online** nếu thiếu phê duyệt hiệu năng. Mẫu review:
+Some teams enforce a policy **rejecting any new `@AllowFiltering` in online paths** without performance sign-off. Review template:
 
 ~~~text
 Repository method: findByEventType
@@ -705,78 +705,78 @@ Maximum data:      partitions, rows, bytes
 Query rate:        normal QPS / peak QPS
 Latency budget:    p95 / p99 / timeout
 Alternatives:      index / read table / analytics
-Owner:             nhóm chịu trách nhiệm
-Expiry/plan:       bỏ annotation khi nào?
-Benchmark:         đường dẫn kết quả test/staging
+Owner:             owning team
+Expiry/plan:       when will the annotation be removed?
+Benchmark:         link to test/staging results
 ~~~
 
-Có thể đưa grep/kiểm tra tĩnh vào PR review để phát hiện `@AllowFiltering` mới, nhưng không cần tạo thêm script trong phạm vi bài học này. Review phải xét đúng **ngữ cảnh dữ liệu**: một method admin đọc partition nhỏ đã giới hạn khác hẳn một API public query toàn bảng.
+You can add grep/static checks to PR reviews to flag new `@AllowFiltering` usages, though no extra script is needed within this lesson. Reviews must consider **data context**: an admin method reading a bounded tiny partition differs completely from a public API scanning an entire table.
 
-Không nên để caller HTTP tùy ý chọn `ALLOW FILTERING`, thay đổi mọi filter hoặc đặt request timeout rất cao: đó là cách đưa quyết định vận hành quan trọng ra ngoài kiểm soát.
+Never let HTTP callers arbitrarily toggle `ALLOW FILTERING`, pass arbitrary filters, or set huge request timeouts: that surrenders critical operational decisions to external clients.
 
-## 20. Consistency, timeout và retry không sửa được mô hình truy vấn
+## 20. Consistency, Timeouts, and Retries Cannot Fix a Broken Query Model
 
-Một truy vấn filtering rộng có thể thất bại theo nhiều cách:
+A broad filtering query can fail in multiple ways:
 
-- Cassandra từ chối query nếu không cho phép server-side filtering.
-- Query được chấp nhận nhưng đọc quá nhiều dữ liệu, gây p99 cao.
-- Client request timeout trong khi công việc server có thể đã diễn ra.
-- Retry tự động hoặc do service thực hiện khiến tải cluster tăng thêm.
-- Các truy vấn online khác cũng chậm vì cùng cạnh tranh tài nguyên.
+- Cassandra rejects the query if server-side filtering is disallowed.
+- The query runs yet reads huge amounts of data, driving p99 latency sky-high.
+- Client requests time out while server work may already be underway.
+- Automatic or service-level retries pile even more load onto the cluster.
+- Other online queries slow down as they contend for shared resources.
 
-Tăng `basic.request.timeout` hoặc Spring Boot `spring.cassandra.request.timeout` có thể khiến client đợi lâu hơn, **không** làm số partition bị scan giảm. Tăng consistency từ `LOCAL_ONE` lên `LOCAL_QUORUM` là lựa chọn độ mới/availability theo replication, không phải tối ưu lọc regular column.
+Raising `basic.request.timeout` or Spring Boot's `spring.cassandra.request.timeout` only makes clients wait longer—it **does not shrink the partitions scanned**. Raising consistency from `LOCAL_ONE` to `LOCAL_QUORUM` trades freshness/availability across replicas, not regular-column filtering efficiency.
 
-### Vòng lặp quá tải cần tránh
+### Overload Spiral to Avoid
 
 ~~~text
-Query không định tuyến tốt
+Poorly routed query
     ↓
-Đọc nhiều partition, latency tăng
+Reads many partitions, latency climbs
     ↓
-Timeout và retry nhiều hơn
+More timeouts and retries
     ↓
-Coordinator/replica càng tải nặng
+Coordinators/replicas overload further
     ↓
-Nhiều query khác cũng timeout
+Other queries begin timing out too
 ~~~
 
-Ưu tiên sửa access pattern và giới hạn công việc. Nếu bắt buộc có query rộng tạm thời, giới hạn concurrency, QPS, dữ liệu, timeout và khả năng retry; đặt ngưỡng dừng khi ảnh hưởng cluster.
+Prioritize fixing the access pattern and bounding work. If a temporary broad query is unavoidable, cap concurrency, QPS, data volume, timeouts, and retries—and configure circuit breakers when cluster health degrades.
 
-## 21. Lỗi thường gặp
+## 21. Common Mistakes
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Truy vấn dẫn xuất bị từ chối do filtering | WHERE không theo key/index phù hợp | Kiểm tra schema và thiết kế query khác |
-| Thêm `@AllowFiltering` thì chạy nhưng p99 tăng | Cassandra phải lọc nhiều dữ liệu | Dùng partition-aware read model, benchmark |
-| `findFirst10By...` vẫn chậm | LIMIT nhỏ nhưng phải tìm row khớp | Không dựa vào LIMIT để cứu scan |
-| `countByEventType` gây tải cao | Đếm theo regular column trên dữ liệu rộng | Rollup/counter có chính sách hoặc analytics |
-| `Slice` không giảm server CPU | Paging chỉ giới hạn kết quả fetch | Sửa access pattern, đo read amplification |
-| Annotation đặt trên method `@Query` CQL viết tay nhưng không như mong đợi | Filtering của query derivation khác raw CQL | Kiểm tra JavaDoc/API và CQL thực tế |
-| Lọc trong một partition lúc đầu nhanh rồi chậm dần | Partition theo ngày tăng quá lớn | Đo row/partition, đổi bucket hoặc projection |
-| Endpoint chỉ có `eventId` nhưng query trên bảng theo device/day | Thiếu partition key | Bảng lookup theo ID hoặc sửa API |
-| Index mới không đảm bảo ORDER BY mới nhất toàn site | Index không tạo clustering toàn cục | Bảng read model theo site/type/day |
-| Dữ liệu projection thiếu sau migration | Backfill/retry/consumer chưa hoàn tất | Reconciliation, checkpoint và canary |
-| GET sau ghi thấy dữ liệu cũ | Consistency, lag projection hoặc caching | Phân biệt nguồn lỗi và chốt freshness contract |
-| Tăng timeout, retry làm cluster chậm hơn | Chưa sửa số partition/row cần đọc | Giới hạn tải, tối ưu schema |
+| Derived query rejected for requiring filtering | `WHERE` does not align with keys/indexes | Check schema and design a different query |
+| Adding `@AllowFiltering` works, yet p99 spikes | Cassandra must filter large amounts of data | Adopt a partition-aware read model and benchmark |
+| `findFirst10By...` is still slow | Small `LIMIT` still must locate matching rows | Do not rely on `LIMIT` to rescue a scan |
+| `countByEventType` causes high load | Counting regular columns across broad data | Use bounded rollups/counters or analytics |
+| `Slice` does not reduce server CPU | Paging only bounds fetched output | Fix access pattern; measure read amplification |
+| Annotation on `@Query` raw CQL behaves unexpectedly | Query derivation filtering differs from raw CQL | Check Javadoc/API and actual generated CQL |
+| Single-partition filtering starts fast then degrades | Daily partition grew too large | Measure rows/partition; change bucketing or projection |
+| Endpoint has only `eventId`, queries device/day table | Missing partition key | Build an ID lookup table or adjust API |
+| New index fails to provide site-wide newest `ORDER BY` | Indexes do not create global clustering | Use a `site/type/day` read-model table |
+| Projection data missing after migration | Incomplete backfill/retries/consumer | Run reconciliation, checkpoints, and canary checks |
+| GET after write returns stale data | Consistency, projection lag, or caching | Isolate root cause and lock down freshness contract |
+| Raising timeout and retries slows cluster further | Underlying partition/row scan unchanged | Shed load, optimize schema |
 
-## 22. Bài tập thực hành
+## 22. Hands-On Exercises
 
-### Bài A — Đọc câu truy vấn dẫn xuất
+### Exercise A — Reading a Derived Query
 
-Bảng có primary key `((tenant_id, device_id, event_day), event_time, event_id)`. Developer viết:
+A table has primary key `((tenant_id, device_id, event_day), event_time, event_id)`. A developer writes:
 
 ~~~java
 @AllowFiltering
 List<DeviceEvent> findByEventType(String type);
 ~~~
 
-Hãy chỉ ra điều kiện nào thiếu partition key, vì sao method vẫn có thể sinh CQL hợp lệ nhưng chi phí không đoán trước được, và cách nhận diện query được gửi thực tế.
+Identify which condition lacks the partition key, why the method can still produce valid-syntax CQL with unpredictable cost, and how to inspect the actual query sent.
 
-**Gợi ý:** tên method dựa trên regular column; annotation cho phép lọc, không tạo index. Xem schema, tracing/metrics và chạy integration test có dữ liệu đại diện.
+**Hint:** the method targets a regular column; the annotation permits filtering without creating an index. Inspect schema, tracing/metrics, and run integration tests with representative data.
 
-### Bài B — LIMIT có cứu được query không?
+### Exercise B — Can LIMIT Save the Query?
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT * FROM telemetry.events_by_device_day
@@ -784,76 +784,76 @@ WHERE event_type = 'BATTERY_LOW'
 LIMIT 10 ALLOW FILTERING;
 ~~~
 
-Nếu chỉ có 0,01% row khớp, Cassandra có chắc chỉ đọc 10 row không? Vì sao fetch page size 10 cũng không bảo đảm hiệu năng?
+If only 0.01% of rows match, is Cassandra guaranteed to read only 10 rows? Why does a fetch page size of 10 also fail to guarantee performance?
 
-**Gợi ý:** LIMIT/page size chỉ giới hạn kết quả/fetch, không giới hạn tuyệt đối số row cần kiểm tra để tìm kết quả.
+**Hint:** `LIMIT` and page size bound returned/fetched rows, never the total rows inspected to find matches.
 
-### Bài C — Lọc trong một partition nhỏ
+### Exercise C — Filtering Inside a Small Partition
 
-Một device/day chắc chắn có không quá 100 event, API admin gọi một lần/ngày và muốn lọc `event_type`. Hãy liệt kê những thông tin cần đo trước khi chấp nhận filtering tạm thời. Nếu mỗi device/day tăng thành 100.000 event, bạn đổi thiết kế thế nào?
+One device/day is guaranteed to have at most 100 events; an admin API runs once per day and filters `event_type`. List what metrics to verify before accepting temporary filtering. If each device/day grows to 100,000 events, how would you redesign?
 
-**Gợi ý:** chứng minh partition nhỏ, QPS thấp, SLO đạt, có owner và kế hoạch dừng; xem bảng đọc theo device/type/day hoặc mô hình phù hợp.
+**Hint:** prove small partition size, low QPS, met SLOs, clear owner, and sunset plan; consider a `device/type/day` read table or suitable model.
 
-### Bài D — Chuyển sang bảng site/type/day
+### Exercise D — Switching to a site/type/day Table
 
-Product muốn 50 cảnh báo mới nhất tại một site trong một ngày. Hãy viết CQL `CREATE TABLE` với partition key có `tenantId`, `siteId`, `eventType`, `eventDay`; clustering keys gồm `eventTime`, `deviceId`, `eventId`. Viết `SELECT` không cần `ALLOW FILTERING`.
+The product wants the 50 newest alerts at a site on a single day. Write the CQL `CREATE TABLE` with partition key `(tenantId, siteId, eventType, eventDay)` and clustering keys `eventTime`, `deviceId`, `eventId`. Write a `SELECT` needing no `ALLOW FILTERING`.
 
-**Gợi ý:** dùng bảng `alerts_by_site_type_day` ở mục 13, nhớ quyền tenant và xử lý ngày UTC.
+**Hint:** use `alerts_by_site_type_day` from Section 13, remembering tenant isolation and UTC day handling.
 
-### Bài E — So sánh @Query với @AllowFiltering
+### Exercise E — Comparing @Query and @AllowFiltering
 
-Khi nào dùng:
+When do you use:
 
 ~~~java
 @AllowFiltering
 List<DeviceEvent> findByEventType(String type);
 ~~~
 
-và khi nào dùng `@Query("SELECT ... WHERE ...")` tường minh? Vì sao không được giả định `@AllowFiltering` tự sửa câu CQL viết tay?
+and when do you use explicit `@Query("SELECT ... WHERE ...")`? Why must you not assume `@AllowFiltering` automatically rewrites hand-written CQL?
 
-**Gợi ý:** annotation dành cho query derivation; raw CQL phải chứa cú pháp cần thiết và được kiểm thử riêng. Với production, ưu tiên câu truy vấn có đủ partition key.
+**Hint:** the annotation applies to query derivation; raw CQL must explicitly include needed syntax and be tested separately. In production, prioritize queries supplying the full partition key.
 
-### Bài F — countBy và existsBy
+### Exercise F — countBy and existsBy
 
-Một dashboard mỗi giây gọi `countByEventType("BATTERY_LOW")` trên bảng 300 triệu row. Hãy ước lượng những yếu tố chi phí, nêu vì sao kiểu kết quả `long` không làm truy vấn rẻ và thiết kế rollup thay thế.
+A dashboard calls `countByEventType("BATTERY_LOW")` every second against a 300-million-row table. Estimate cost drivers, explain why a `long` return type does not make the query cheap, and design a rollup alternative.
 
-**Gợi ý:** số row cần xét quan trọng hơn byte trả về; lưu số liệu theo tenant/site/type/hour và kiểm soát replay/late events.
+**Hint:** rows examined matter far more than bytes returned; store pre-aggregated counts by `tenant/site/type/hour` and handle replays/late events.
 
-### Bài G — Kiểm thử hiệu năng
+### Exercise G — Performance Testing
 
-Lập kế hoạch benchmark query filtering so với read model: dữ liệu gồm site lớn nhất, eventType hiếm/phổ biến, nhiều ngày, tombstones, QPS bình thường và burst. Nêu ít nhất tám metrics cần thu và tiêu chí dừng thử.
+Plan a benchmark comparing the filtering query against the read model: include the largest site, rare/common `eventType`s, multiple days, tombstones, normal QPS, and burst traffic. List at least eight metrics to collect and stop criteria.
 
-**Gợi ý:** p95/p99, timeout, retries, partitions/rows scanned, bytes, CPU/I/O, compaction, tombstones và độ trễ projection.
+**Hint:** p95/p99, timeouts, retries, partitions/rows scanned, bytes, CPU/I/O, compaction, tombstones, and projection lag.
 
-### Bài H — Di chuyển an toàn
+### Exercise H — Safe Migration
 
-Một API filtering đã hoạt động nhiều tháng. Hãy lập kế hoạch schema mới, projection cho event mới, backfill, reconciliation, canary, rollback và thời điểm gỡ annotation. Vì sao không được bỏ ngay code cũ khi chưa backfill xong?
+A filtering API has run for months. Plan the new schema, new-event projection, backfill, reconciliation, canary, rollback, and when to remove the annotation. Why must old code not be deleted before backfill completes?
 
-**Gợi ý:** schema đúng chưa chứng minh dữ liệu đầy đủ; cần so event IDs/bucket, checkpoint và kiểm tra lag.
+**Hint:** a valid schema does not prove complete data; compare event IDs per bucket, maintain checkpoints, and monitor lag.
 
-**Tiêu chí đạt:** giải thích đúng tác dụng của `@AllowFiltering` với query derivation, phân biệt lọc trong một partition và quét rộng, không nhầm `LIMIT`/paging với scan budget, biết tính chi phí và đưa ra mô hình bảng đọc thay thế.
+**Passing criteria:** accurately explain `@AllowFiltering`'s effect on query derivation, distinguish single-partition filtering from wide scans, never confuse `LIMIT`/paging with scan budgets, quantify costs, and propose a replacement read-table model.
 
-## 23. Checklist trước khi chấp nhận @AllowFiltering
+## 23. Checklist Before Approving @AllowFiltering
 
-- [ ] Có biết câu CQL cuối và cột nào thuộc partition/clustering key?
-- [ ] Query có đủ partition key hay có nguy cơ scan rất nhiều partition?
-- [ ] Nếu lọc trong một partition, đã chặn kích thước partition và QPS?
-- [ ] Đã đo selectivity, rows examined, p95/p99, timeout và retry?
-- [ ] `LIMIT` và paging có được hiểu đúng, không coi là giới hạn I/O?
-- [ ] Method `existsBy`/`countBy` có thực sự cần đọc rộng không?
-- [ ] Index/SAI hoặc read model có phù hợp hơn và đã benchmark chưa?
-- [ ] Có quyền tenant, time bucket, retention và freshness contract?
-- [ ] Đã thử trên dữ liệu/traffic đại diện và có guardrail khi tải tăng?
-- [ ] Có owner, mục đích, thời hạn sử dụng và kế hoạch thay thế?
-- [ ] Nếu tạo projection, đã có retry, idempotency, backfill và reconciliation?
-- [ ] PR review nêu rõ vì sao chấp nhận filtering thay vì để annotation bị thêm theo thói quen?
+- [ ] Do you know the final CQL and which columns belong to partition/clustering keys?
+- [ ] Does the query supply the full partition key, or does it risk scanning many partitions?
+- [ ] If filtering within one partition, are partition size and QPS strictly bounded?
+- [ ] Have selectivity, rows examined, p95/p99, timeouts, and retries been measured?
+- [ ] Are `LIMIT` and paging understood properly rather than treated as I/O caps?
+- [ ] Do `existsBy`/`countBy` methods avoid broad scans?
+- [ ] Have indexes/SAI or read models been evaluated and benchmarked as better alternatives?
+- [ ] Are tenant authorization, time buckets, retention, and freshness contracts defined?
+- [ ] Tested on representative data/traffic with guardrails for load spikes?
+- [ ] Are owner, purpose, expiration date, and replacement plan documented?
+- [ ] If building a projection, are retries, idempotency, backfill, and reconciliation in place?
+- [ ] Does the PR review explain why filtering is accepted rather than adding the annotation out of habit?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): derived queries và ví dụ `@AllowFiltering`.
-- [Spring Data Cassandra — AllowFiltering Javadoc](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/repository/AllowFiltering.html): annotation dùng cho query derivation.
-- [Spring Data Cassandra — @Query Javadoc](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/repository/Query.html): `allowFiltering` trong query derivation.
-- [Apache Cassandra — CQL SELECT và ALLOW FILTERING](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): giới hạn filtering, `LIMIT` và điều kiện CQL.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): thiết kế theo access pattern và partition key.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): entity và khóa tổng hợp.
-- [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): cách tổ chức repository.
+- [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): derived queries and `@AllowFiltering` examples.
+- [Spring Data Cassandra — AllowFiltering Javadoc](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/repository/AllowFiltering.html): annotation for query derivation.
+- [Spring Data Cassandra — @Query Javadoc](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/repository/Query.html): `allowFiltering` in query derivation.
+- [Apache Cassandra — CQL SELECT and ALLOW FILTERING](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): filtering limits, `LIMIT`, and CQL restrictions.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-driven design and partition keys.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): entities and composite keys.
+- [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): organizing repositories.

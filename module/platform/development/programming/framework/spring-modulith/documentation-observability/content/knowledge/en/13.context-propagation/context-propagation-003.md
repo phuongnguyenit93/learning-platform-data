@@ -1,54 +1,54 @@
-# Truyền observation qua Reactor pipeline
+# Propagating Observations Across a Reactor Pipeline
 
-## 1. Vì sao cần context propagation trong Reactor?
+## 1. Why Is Context Propagation Needed in Reactor?
 
-Trong chương **Context propagation** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, chúng ta tìm hiểu cách giữ ngữ cảnh quan sát khi một luồng nghiệp vụ đi qua nhiều application module trong ứng dụng Spring Boot. Một request có thể đi từ module `order` sang `payment`, chuyển qua nhiều Reactor operator, đổi thread bằng `publishOn` hoặc `subscribeOn` rồi gọi một thư viện imperative cần đọc `ThreadLocal`.
+In the **Context propagation** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, we explore how to preserve observability context when a business flow traverses multiple application modules in a Spring Boot application. A single request may move from the `order` module to `payment`, pass through several Reactor operators, switch threads via `publishOn` or `subscribeOn`, and then invoke an imperative library that needs to read a `ThreadLocal`.
 
-Vấn đề xuất hiện vì **Reactor không bảo đảm một pipeline luôn chạy trên cùng một thread**. Một giá trị lưu trong `ThreadLocal` ở thread nhận request có thể không còn ở thread chạy bước kế tiếp. Nếu thông tin observation hoặc tracing context bị mất, log có thể thiếu trace ID, span có thể không nối đúng parent, và các module spans khó ghép thành một luồng nghiệp vụ.
+The issue arises because **Reactor does not guarantee that a pipeline always runs on the same thread**. A value stored in a `ThreadLocal` on the request-receiving thread may not be present on the thread executing the next step. If observation or tracing context is lost, logs may miss the trace ID, spans may fail to attach to the right parent, and module spans become hard to stitch into a single business flow.
 
-Reactor giải quyết phần context bằng **Reactor Context** gắn với subscriber. Micrometer Context Propagation cung cấp cầu nối giữa Reactor Context và các context dạng khác, đặc biệt là `ThreadLocal`. Nhờ vậy, observation và trace context có thể được truyền qua reactive pipeline và được khôi phục khi code imperative cần đọc chúng.
+Reactor addresses context via **Reactor Context** attached to a subscriber. Micrometer Context Propagation provides a bridge between Reactor Context and other context forms, especially `ThreadLocal`. As a result, observation and trace contexts can flow through reactive pipelines and be restored whenever imperative code needs to read them.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-1. Phân biệt Reactor Context, `ThreadLocal`, `Observation.Context` và `ObservationRegistry`.
-2. Dùng `contextWrite` và `deferContextual` để ghi/đọc dữ liệu trực tiếp trong Reactor Context.
-3. Hiểu `ThreadLocalAccessor`, `ContextRegistry`, `ContextSnapshot` và `contextCapture`.
-4. Phân biệt chế độ `limited` mặc định với `auto` của Reactor/Spring Boot.
-5. Cấu hình truyền observation/tracing context qua scheduler switch.
-6. Kiểm chứng context propagation trong luồng có Spring Modulith module spans và xử lý bất đồng bộ.
+1. Distinguish Reactor Context, `ThreadLocal`, `Observation.Context`, and `ObservationRegistry`.
+2. Use `contextWrite` and `deferContextual` to write and read data directly in Reactor Context.
+3. Understand `ThreadLocalAccessor`, `ContextRegistry`, `ContextSnapshot`, and `contextCapture`.
+4. Distinguish Reactor/Spring Boot's default `limited` mode from `auto` mode.
+5. Configure observation/tracing context propagation across scheduler switches.
+6. Verify context propagation in flows involving Spring Modulith module spans and asynchronous processing.
 
-## 2. Bốn khái niệm cần phân biệt
+## 2. Four Concepts to Distinguish
 
-| Khái niệm | Phạm vi | Đặc điểm |
+| Concept | Scope | Characteristics |
 | --- | --- | --- |
-| **Reactor Context** | Một subscription reactive | Context bất biến (immutable), gắn với subscriber; operator có thể đọc qua `deferContextual` hoặc `transformDeferredContextual` |
-| **`ThreadLocal`** | Một thread tại một thời điểm | Giá trị gắn với thread; không tự di chuyển khi pipeline đổi scheduler/thread |
-| **`Observation.Context`** | Một Micrometer Observation | Giữ tên, key-value, lỗi và state của một observation; được các ObservationHandler sử dụng |
-| **`ObservationRegistry`** | Hạ tầng quan sát của ứng dụng | Quản lý predicate, convention, filter và handler; không phải nơi lưu context riêng của từng request |
+| **Reactor Context** | A reactive subscription | Immutable context bound to the subscriber; operators can read it via `deferContextual` or `transformDeferredContextual` |
+| **`ThreadLocal`** | One thread at a time | Value bound to a thread; does not automatically move when the pipeline switches schedulers/threads |
+| **`Observation.Context`** | A single Micrometer Observation | Holds name, key-values, errors, and state of an observation; used by `ObservationHandler`s |
+| **`ObservationRegistry`** | Application observability infrastructure | Manages predicates, conventions, filters, and handlers; not a per-request context store |
 
-Reactor Context và Observation Context **không phải cùng một object**. Một integration có thể đưa ngữ cảnh quan sát vào Reactor Context để truyền qua pipeline. Micrometer Context Propagation giúp khôi phục các giá trị tương ứng vào ThreadLocal khi một operator hoặc thư viện imperative cần truy cập.
+Reactor Context and Observation Context are **not the same object**. An integration can place observability context into Reactor Context to travel through the pipeline. Micrometer Context Propagation restores the corresponding values into `ThreadLocal` when an operator or imperative library needs to access them.
 
-### Vì sao ThreadLocal không đủ?
+### Why Isn't ThreadLocal Enough?
 
-Giả sử HTTP request được xử lý trên thread `reactor-http-nio-2`. Một giá trị `traceId` được đặt vào ThreadLocal ở thread này. Sau `publishOn(Schedulers.parallel())`, một callback có thể chạy trên thread `parallel-3`. Thread mới có ThreadLocal riêng, vì vậy `TRACE_ID.get()` có thể trả `null`.
+Suppose an HTTP request is handled on thread `reactor-http-nio-2`. A `traceId` value is placed in a `ThreadLocal` on that thread. After `publishOn(Schedulers.parallel())`, a callback may run on thread `parallel-3`. The new thread has its own `ThreadLocal`, so `TRACE_ID.get()` can return `null`.
 
 ```mermaid
 flowchart LR
     A["HTTP request<br/>reactor-http-nio-2"] --> B["ThreadLocal<br/>traceId = abc"]
     B --> C["publishOn(parallel)"]
     C --> D["parallel-3"]
-    D --> E["ThreadLocal.get()<br/>null nếu không propagate"]
+    D --> E["ThreadLocal.get()<br/>null if not propagated"]
     C --> F["Reactor Context<br/>traceId = abc"]
-    F --> G["deferContextual()<br/>đọc được abc"]
+    F --> G["deferContextual()<br/>reads abc"]
 ```
 
-**Reactor Context là nguồn ngữ cảnh phù hợp cho code reactive.** ThreadLocal là cơ chế tương thích với thư viện imperative và các API dựa trên thread hiện hành. Context Propagation kết nối hai thế giới đó, thay vì biến ThreadLocal thành nơi lưu dữ liệu chính của reactive flow.
+**Reactor Context is the right source of context for reactive code.** `ThreadLocal` is a compatibility mechanism for imperative libraries and current-thread-based APIs. Context Propagation bridges these two worlds rather than turning `ThreadLocal` into the primary data store of a reactive flow.
 
-## 3. Reactor Context: ghi và đọc trong pipeline
+## 3. Reactor Context: Writing and Reading in a Pipeline
 
-### 3.1. Ghi context bằng contextWrite
+### 3.1. Writing Context with contextWrite
 
-`contextWrite` tạo một Context mới cho phần pipeline ở **phía upstream** của operator đó. Cần nhớ rằng subscription truyền từ downstream về upstream, nên vị trí `contextWrite` có thể khiến cách đọc context khác với thứ tự nhìn từ trái sang phải trong code.
+`contextWrite` creates a new Context for the **upstream** portion of the pipeline relative to that operator. Remember that subscription flows downstream to upstream, so the placement of `contextWrite` can make context visibility differ from a naive left-to-right reading of the code.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -65,9 +65,9 @@ String result = pipeline.block();
 // correlationId=req-2026-001
 ```
 
-`deferContextual` đọc Context của subscription khi publisher thực thi. `publishOn` có thể đổi thread thực thi phần downstream, nhưng Reactor Context vẫn được truyền cùng subscriber. Vì vậy code reactive vẫn đọc được `correlationId` mà không cần dựa vào ThreadLocal.
+`deferContextual` reads the subscription's Context when the publisher executes. `publishOn` may change the thread executing the downstream portion, yet Reactor Context still travels with the subscriber. Hence reactive code can still read `correlationId` without relying on `ThreadLocal`.
 
-### 3.2. Đọc context bằng deferContextual
+### 3.2. Reading Context with deferContextual
 
 ```java
 Mono<String> currentRequest =
@@ -83,30 +83,30 @@ String value = currentRequest
         .block();
 ```
 
-Kết quả là `Handling req-42`. `deferContextual` thích hợp khi cần đọc context tại thời điểm subscription, đặc biệt khi pipeline được tạo trước nhưng chạy sau.
+The result is `Handling req-42`. `deferContextual` is suitable when you need to read context at subscription time, especially when a pipeline is constructed upfront and executed later.
 
-### 3.3. Context là immutable và có phạm vi theo subscriber
+### 3.3. Context Is Immutable and Subscriber-Scoped
 
-`contextWrite(context -> context.put(...))` không sửa một map toàn cục dùng chung. Nó tạo một phiên bản Context chứa cặp key-value mới cho phần pipeline upstream. Các subscription khác nhau có thể có context khác nhau dù dùng cùng một publisher đã được khai báo.
+`contextWrite(context -> context.put(...))` does not mutate a shared global map. It creates a new Context instance containing the new key-value pair for the upstream pipeline. Different subscriptions can have different contexts even when reusing the same declared publisher.
 
-**Không dùng Reactor Context làm nơi lưu một object mutable dùng chung cho nhiều request.** Nên truyền các giá trị nhỏ, bất biến, có ý nghĩa như correlation ID, tenant key đã chuẩn hóa, security context hoặc thông tin quan sát do framework quản lý.
+**Do not use Reactor Context to store a mutable object shared across requests.** Prefer small, immutable, meaningful values such as correlation IDs, normalized tenant keys, security context, or framework-managed observability data.
 
-## 4. Micrometer Context Propagation kết nối Context và ThreadLocal
+## 4. Micrometer Context Propagation Bridges Context and ThreadLocal
 
-Thư viện `io.micrometer:context-propagation` cung cấp các abstraction:
+The `io.micrometer:context-propagation` library provides these abstractions:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ThreadLocalAccessor` | Đọc, đặt và reset một giá trị ThreadLocal theo key |
-| `ContextAccessor` | Đọc/ghi vào một context dạng map |
-| `ContextRegistry` | Đăng ký accessor để biết những context/key nào có thể được truyền |
-| `ContextSnapshot` | Chụp các giá trị context tại một thời điểm và khôi phục chúng trong một phạm vi thực thi |
+| `ThreadLocalAccessor` | Reads, sets, and resets a `ThreadLocal` value by key |
+| `ContextAccessor` | Reads/writes to a map-like context |
+| `ContextRegistry` | Registers accessors so the library knows which contexts/keys can be propagated |
+| `ContextSnapshot` | Captures context values at a point in time and restores them within an execution scope |
 
-Từ Reactor Core 3.5.0, Reactor tích hợp SPI Context Propagation. `ReactorContextAccessor` được nạp qua `ServiceLoader` khi có cả `reactor-core` và `io.micrometer:context-propagation` trên runtime classpath. Thông thường không cần tự tạo hoặc gọi `ReactorContextAccessor`.
+Since Reactor Core 3.5.0, Reactor integrates the Context Propagation SPI. `ReactorContextAccessor` is loaded via `ServiceLoader` when both `reactor-core` and `io.micrometer:context-propagation` are on the runtime classpath. Typically, you do not need to instantiate or invoke `ReactorContextAccessor` yourself.
 
-### 4.1. Đăng ký một ThreadLocalAccessor
+### 4.1. Registering a ThreadLocalAccessor
 
-Ví dụ một thư viện cũ cần đọc mã tương quan qua ThreadLocal:
+Suppose a legacy library needs to read a correlation ID via `ThreadLocal`:
 
 ```java
 import io.micrometer.context.ContextRegistry;
@@ -140,13 +140,13 @@ public final class CorrelationContext {
 }
 ```
 
-Gọi `registerAccessor()` một lần trong quá trình khởi tạo ứng dụng, trước khi pipeline cần propagation được subscribe. Trong ứng dụng thực, nên đăng ký accessor ở cấu hình tập trung và tránh đăng ký lặp cùng key. Nếu viết test dùng singleton `ContextRegistry`, cần dọn accessor sau test để không ảnh hưởng test khác.
+Call `registerAccessor()` once during application initialization, before any pipeline needing propagation is subscribed to. In a real application, register accessors in centralized configuration and avoid registering the same key repeatedly. When writing tests that use the singleton `ContextRegistry`, clean up accessors after tests so they do not affect other tests.
 
-**Lưu ý:** ThreadLocal chỉ là ví dụ minh họa cho thư viện imperative. Với code reactive thuần, ưu tiên truyền dữ liệu qua Reactor Context thay vì đọc/ghi ThreadLocal.
+**Note:** `ThreadLocal` is used here only to illustrate integration with imperative libraries. In pure reactive code, prefer passing data through Reactor Context instead of reading/writing `ThreadLocal`.
 
-### 4.2. contextCapture: chụp ThreadLocal tại thời điểm subscribe
+### 4.2. contextCapture: Capturing ThreadLocal at Subscribe Time
 
-`contextCapture()` lấy snapshot của những ThreadLocal đã đăng ký accessor và đưa giá trị của chúng vào Reactor Context khi subscription bắt đầu. Các operator upstream có thể đọc các giá trị đó.
+`contextCapture()` takes a snapshot of registered `ThreadLocal`s and places their values into Reactor Context when the subscription starts. Upstream operators can then read those values.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -165,11 +165,11 @@ String result = pipeline.block();
 CorrelationContext.clear();
 ```
 
-Đoạn code trên nhằm minh họa việc chụp context lúc subscribe. Tuy nhiên, trong **limited mode** mặc định, ThreadLocal không được khôi phục trong mọi operator; `map` không thuộc nhóm operator tự động khôi phục trong chế độ này. Vì vậy ví dụ trên không nên được dùng để khẳng định `map` sẽ luôn đọc được `req-100`. Phần tiếp theo trình bày cách dùng đúng theo từng chế độ.
+The snippet above illustrates capturing context at subscription time. However, in the default **limited mode**, `ThreadLocal` is not restored across every operator; `map` is not among the operators that automatically restore it in that mode. Therefore, the example above should not be used to claim that `map` will always read `req-100`. The next section explains proper usage per mode.
 
-### 4.3. contextWrite: ghi trực tiếp thay vì chụp ThreadLocal
+### 4.3. contextWrite: Writing Directly Instead of Capturing ThreadLocal
 
-Nếu giá trị đã có sẵn trong code reactive, hãy ghi thẳng vào Reactor Context:
+If the value is already available in reactive code, write it directly into Reactor Context:
 
 ```java
 Mono<String> pipeline =
@@ -179,29 +179,29 @@ Mono<String> pipeline =
                     context.put("correlationId", "req-200"));
 ```
 
-`contextWrite` không cần ThreadLocal hoặc `contextCapture`. Đây thường là cách rõ ràng nhất khi thông tin được tạo từ reactive flow.
+`contextWrite` requires neither `ThreadLocal` nor `contextCapture`. This is usually the cleanest approach when the information originates from a reactive flow.
 
-## 5. Hai chế độ context propagation của Reactor
+## 5. Reactor's Two Context Propagation Modes
 
-Reactor hỗ trợ hai chế độ làm việc với Micrometer Context Propagation:
+Reactor supports two modes when working with Micrometer Context Propagation:
 
-| Chế độ | Mặc định | Hành vi khôi phục ThreadLocal |
+| Mode | Default | ThreadLocal restoration behavior |
 | --- | --- | --- |
-| **Limited** | Có | Chỉ những operator được chọn, điển hình `handle` và `tap`, khôi phục ThreadLocal từ Reactor Context trong callback; cần context đã được capture hoặc ghi vào Reactor Context |
-| **Automatic** | Không | Khôi phục ThreadLocal cho callback của tất cả operator trong reactive chain, dựa trên Reactor Context |
+| **Limited** | Yes | Only selected operators, typically `handle` and `tap`, restore `ThreadLocal` from Reactor Context inside callbacks; requires context to have been captured or written into Reactor Context |
+| **Automatic** | No | Restores `ThreadLocal` for callbacks of all operators in the reactive chain based on Reactor Context |
 
-Hai chế độ đều dựa trên Reactor Context làm nguồn dữ liệu truyền qua subscriber. Khác biệt nằm ở **phạm vi operator được bọc để khôi phục ThreadLocal**.
+Both modes rely on Reactor Context as the data carrier flowing with the subscriber. The difference lies in **the scope of operators wrapped to restore `ThreadLocal`**.
 
-### 5.1. Limited mode: mặc định của Reactor
+### 5.1. Limited Mode: Reactor's Default
 
-Trong limited mode:
+In limited mode:
 
-- `contextCapture()` có thể chụp các ThreadLocal đã đăng ký tại thời điểm subscription.
-- `contextWrite()` có thể đưa giá trị vào Reactor Context một cách tường minh.
-- Các operator `handle` và `tap` khôi phục ThreadLocal cho callback tương ứng khi có context phù hợp.
-- Một callback trong `map` hoặc `doOnNext` không tự động nhận ThreadLocal chỉ vì Context có giá trị.
+- `contextCapture()` can capture registered `ThreadLocal`s at subscription time.
+- `contextWrite()` can explicitly put values into Reactor Context.
+- Operators `handle` and `tap` restore `ThreadLocal` for their respective callbacks when appropriate context is present.
+- A callback in `map` or `doOnNext` does not automatically receive `ThreadLocal` simply because Reactor Context holds the value.
 
-Ví dụ:
+Example:
 
 ```java
 CorrelationContext.set("req-limited");
@@ -212,27 +212,27 @@ Mono<String> pipeline = Mono.delay(Duration.ofMillis(10))
         .contextCapture();
 
 String result = pipeline.block();
-// Trong limited mode: handle callback được khôi phục ThreadLocal.
+// In limited mode: handle callback receives restored ThreadLocal.
 
 CorrelationContext.clear();
 ```
 
-`handle` là một trong các operator được hỗ trợ trong limited mode. `contextCapture` chụp giá trị tại subscription, sau đó Reactor Context được dùng để khôi phục ThreadLocal trong callback của `handle`.
+`handle` is one of the supported operators in limited mode. `contextCapture` captures the value at subscription, and Reactor Context is then used to restore `ThreadLocal` inside the `handle` callback.
 
-### 5.2. Automatic mode: khôi phục trong mọi operator
+### 5.2. Automatic Mode: Restoring Across All Operators
 
-Automatic mode cho phép các operator trong reactive chain truy cập ThreadLocal đã đăng ký theo Reactor Context, kể cả `map`, `doOnNext` và các callback khác. Chế độ này được bật bằng:
+Automatic mode allows operators in a reactive chain to access registered `ThreadLocal`s backed by Reactor Context, including `map`, `doOnNext`, and other callbacks. This mode is enabled via:
 
 ```java
 import reactor.core.publisher.Hooks;
 
-// Gọi một lần khi ứng dụng khởi động, trước các subscription cần áp dụng.
+// Call once at application startup, before subscriptions that require it.
 Hooks.enableAutomaticContextPropagation();
 ```
 
-Hook có phạm vi toàn cục của Reactor và **chỉ áp dụng cho các subscription mới** sau khi được bật. Vì vậy, nếu tự bật thủ công, hãy gọi lúc khởi động ứng dụng, không bật muộn trong một request.
+The hook is global to Reactor and **applies only to new subscriptions** created after it is enabled. So if you enable it manually, call it at application startup—not late inside a request.
 
-Ví dụ với `map`:
+Example with `map`:
 
 ```java
 CorrelationContext.set("req-auto");
@@ -243,26 +243,26 @@ Mono<String> pipeline = Mono.delay(Duration.ofMillis(10))
         .contextCapture();
 
 String result = pipeline.block();
-// Trong automatic mode: map callback có thể đọc req-auto.
+// In automatic mode: map callback can read req-auto.
 
 CorrelationContext.clear();
 ```
 
-Phương thức thứ hai chỉ thể hiện hành vi khi automatic mode đã được bật **trước subscription**. Trong Spring Boot, cấu hình `spring.reactor.context-propagation=auto` từ lúc khởi động. Nếu dùng blocking operator trong automatic mode, Reactor có thể capture ThreadLocal tự động; `contextCapture()` trong ví dụ giúp nêu rõ ý định và vẫn tương thích với cách chụp tường minh.
+This second method only demonstrates the behavior when automatic mode has been enabled **prior to subscription**. In Spring Boot, configure `spring.reactor.context-propagation=auto` from startup. When using blocking operators in automatic mode, Reactor can capture `ThreadLocal`s automatically; `contextCapture()` in the example clarifies intent and remains compatible with explicit capture.
 
-### 5.3. Automatic mode có chi phí
+### 5.3. Automatic Mode Has Overhead
 
-Automatic mode khôi phục và dọn ThreadLocal quanh callback của các operator. Nó thuận tiện khi nhiều thư viện imperative dựa trên ThreadLocal, nhưng có thể thêm chi phí trên đường reactive. Hiệu năng phụ thuộc số operator, số accessor, tần suất chuyển thread và tải thực tế.
+Automatic mode restores and cleans up `ThreadLocal`s around operator callbacks. It is convenient when multiple imperative libraries depend on `ThreadLocal`, but it can add overhead on the reactive hot path. Performance depends on operator count, accessor count, thread-switching frequency, and real workload.
 
-Reactor cũng cần **xóa giá trị ThreadLocal khi key không có trong Context** để tránh dữ liệu từ subscription trước rò sang công việc mới dùng lại cùng thread. Vì vậy không tự ý bỏ qua quy tắc cleanup hoặc giữ ThreadLocal sau khi request hoàn tất.
+Reactor must also **clear `ThreadLocal` values when a key is absent from Context** so data from an earlier subscription does not leak into new work reusing the same thread. Do not bypass cleanup rules or leave `ThreadLocal`s populated after a request completes.
 
-Không có lựa chọn tốt nhất cho mọi hệ thống. Hãy đo latency, throughput và tài nguyên với tải đại diện trước khi quyết định dùng automatic mode toàn ứng dụng.
+There is no single best choice for every system. Measure latency, throughput, and resource usage under representative load before deciding to enable automatic mode application-wide.
 
-## 6. Cấu hình Spring Boot cho Reactor
+## 6. Spring Boot Configuration for Reactor
 
-Spring Boot dùng thuộc tính `spring.reactor.context-propagation` để chọn chế độ cho Reactor operator. Giá trị mặc định là `limited`.
+Spring Boot uses the `spring.reactor.context-propagation` property to choose the mode for Reactor operators. The default value is `limited`.
 
-### 6.1. Bật automatic mode bằng application.yml
+### 6.1. Enabling Automatic Mode in application.yml
 
 ```yaml
 # src/main/resources/application.yml
@@ -271,9 +271,9 @@ spring:
     context-propagation: auto
 ```
 
-Với cấu hình này, Spring Boot kích hoạt automatic context propagation của Reactor khi ứng dụng khởi động. Đây là cách cấu hình nên ưu tiên trong ứng dụng Spring Boot thay vì tự gọi global hook ở nhiều nơi.
+With this configuration, Spring Boot enables Reactor automatic context propagation at application startup. This is the preferred configuration approach in Spring Boot applications rather than invoking the global hook in multiple places.
 
-Nếu muốn giữ mặc định limited mode, có thể ghi rõ:
+If you want to keep the default limited mode, you can state it explicitly:
 
 ```yaml
 spring:
@@ -281,9 +281,9 @@ spring:
     context-propagation: limited
 ```
 
-### 6.2. Bật thủ công khi không dùng auto-configuration
+### 6.2. Enabling Manually Without Auto-Configuration
 
-Trong ứng dụng Reactor không được Spring Boot quản lý:
+In a Reactor application not managed by Spring Boot:
 
 ```java
 import reactor.core.publisher.Hooks;
@@ -292,16 +292,16 @@ public class ReactorApplication {
 
     public static void main(String[] args) {
         Hooks.enableAutomaticContextPropagation();
-        // Khởi tạo và chạy ứng dụng sau khi hook đã bật.
+        // Initialize and run the application after the hook is enabled.
     }
 }
 ```
 
-Không cần vừa cấu hình `spring.reactor.context-propagation: auto` vừa gọi `Hooks.enableAutomaticContextPropagation()` ở nhiều nơi. Chọn một cơ chế khởi tạo duy nhất, dễ kiểm soát.
+You do not need both `spring.reactor.context-propagation: auto` and manual `Hooks.enableAutomaticContextPropagation()` calls scattered across code. Choose a single, easy-to-control initialization mechanism.
 
-### 6.3. Dependency
+### 6.3. Dependencies
 
-Reactor Core có tích hợp SPI Context Propagation từ phiên bản **3.5.0**. Để dùng cầu nối ThreadLocal, runtime cần cả:
+Reactor Core has integrated the Context Propagation SPI since version **3.5.0**. To use the `ThreadLocal` bridge, the runtime needs both:
 
 ```groovy
 dependencies {
@@ -310,21 +310,21 @@ dependencies {
 }
 ```
 
-Trong dự án Spring Boot, các dependency này thường đã được quản lý bởi BOM hoặc starter phù hợp; không nên tự pin version riêng nếu không cần. Kiểm tra dependency tree/runtime classpath để chắc chắn `io.micrometer:context-propagation` có mặt. Reactor tự nạp `ReactorContextAccessor` qua `ServiceLoader` khi SPI sẵn sàng.
+In Spring Boot projects, these dependencies are usually managed by the BOM or appropriate starters; avoid pinning custom versions unnecessarily. Inspect the dependency tree/runtime classpath to verify `io.micrometer:context-propagation` is present. Reactor automatically loads `ReactorContextAccessor` via `ServiceLoader` when the SPI is available.
 
-## 7. Truyền observation và trace context qua Reactor pipeline
+## 7. Propagating Observation and Trace Context Across Reactor Pipelines
 
-### 7.1. Observation được giữ trong Reactor Context
+### 7.1. Observation Is Preserved in Reactor Context
 
-Micrometer Observation tạo một ngữ cảnh quan sát cho thao tác hiện tại. Trong ứng dụng imperative, một số thành phần quan sát có thể tra cứu current observation qua ThreadLocal. Trong ứng dụng reactive, context gắn với subscriber là cách giữ ngữ cảnh ổn định khi pipeline chuyển thread.
+Micrometer Observation creates an observability context for the current operation. In imperative applications, observability components can look up the current observation via `ThreadLocal`. In reactive applications, subscriber-bound context is how context stays stable when pipelines switch threads.
 
-Micrometer/Spring Boot tích hợp Context Propagation để chuyển các giá trị observation/tracing cần thiết giữa Reactor Context và ThreadLocal. Khi code reactive dùng `deferContextual`, nó có thể đọc dữ liệu trực tiếp từ Context; khi một thư viện imperative gọi `ObservationRegistry` hoặc tracing API dựa trên current context, automatic/limited restoration giúp khôi phục các ThreadLocal accessor đã đăng ký trong phạm vi operator hỗ trợ.
+Micrometer/Spring Boot integrates Context Propagation to move essential observation/tracing values between Reactor Context and `ThreadLocal`. When reactive code uses `deferContextual`, it can read data directly from Context; when an imperative library calls `ObservationRegistry` or tracing APIs relying on current context, automatic/limited restoration restores registered `ThreadLocal` accessors within supported operator scopes.
 
-**Không tự lưu toàn bộ `Observation.Context` vào một ThreadLocal tùy ý** nếu Micrometer/Spring đã có integration. Hãy dùng `ObservationRegistry` được inject và cơ chế context propagation do framework cấu hình.
+**Do not manually store the entire `Observation.Context` in an arbitrary `ThreadLocal`** if Micrometer/Spring already provides integration. Use the injected `ObservationRegistry` and the framework-configured context propagation mechanism.
 
-### 7.2. Một luồng nghiệp vụ qua các module
+### 7.2. A Business Flow Across Modules
 
-Giả sử request đặt hàng gọi module `order`, sau đó gọi `payment` và tiếp tục qua Reactor pipeline:
+Suppose an order-placement request calls the `order` module, then calls `payment`, and continues through a Reactor pipeline:
 
 ```java
 package com.acme.shop.order;
@@ -353,11 +353,11 @@ public class OrderFacade {
 }
 ```
 
-Ví dụ này giả định `PaymentOperations.authorize` trả về `Mono<PaymentReceipt>`. Khi `order` gọi `payment` và chuỗi tiếp tục qua `publishOn`, Reactor Context vẫn đi cùng subscription. Nếu observation/tracing context đã được đặt đúng vào Reactor Context, các module observations và trace context có thể giữ quan hệ trong pipeline, ngay cả khi operator chạy ở thread khác.
+This example assumes `PaymentOperations.authorize` returns `Mono<PaymentReceipt>`. When `order` calls `payment` and the chain continues past `publishOn`, Reactor Context travels with the subscription. If observation/tracing context has been properly placed in Reactor Context, module observations and trace context can remain correlated across the pipeline, even when operators execute on different threads.
 
-**Điều cần kiểm chứng:** Một module span được tạo quanh lời gọi method trả `Mono` có thể bao quanh thời điểm tạo publisher hoặc bao quanh subscription/execution tùy integration và phiên bản. Không mặc nhiên cho rằng thời gian chạy async luôn nằm trong span của method trả publisher. Hãy kiểm tra span start/end và trace tree thực tế của Spring Modulith version đang dùng; nếu cần đo toàn bộ reactive execution, dùng instrumentation reactive-aware.
+**Important to verify:** A module span created around a method call returning `Mono` may wrap only publisher creation time or wrap subscription/execution depending on the integration and version. Do not assume async execution time always falls inside the publisher-returning method's span. Inspect actual span start/end timestamps and the trace tree of your Spring Modulith version; if you need to measure the full reactive execution, use reactive-aware instrumentation.
 
-### 7.3. Sơ đồ trace khi context được truyền đúng
+### 7.3. Trace Diagram When Context Is Propagated Properly
 
 ```mermaid
 sequenceDiagram
@@ -367,20 +367,20 @@ sequenceDiagram
     participant P as payment API
     participant S as Scheduler thread
     C->>O: POST /orders
-    O->>R: Tạo reactive pipeline / gắn observation context
-    R->>P: Gọi payment API
+    O->>R: Create reactive pipeline / attach observation context
+    R->>P: Call payment API
     P-->>R: Mono<PaymentReceipt>
     R->>S: publishOn(parallel)
-    Note over R,S: Reactor Context vẫn gắn với subscriber
-    S->>S: Khôi phục ThreadLocal nếu mode/accessor hỗ trợ
+    Note over R,S: Reactor Context remains attached to subscriber
+    S->>S: Restore ThreadLocal if mode/accessor supports it
     S-->>C: Response
 ```
 
-Nếu thiếu context propagation, code reactive vẫn có thể hoàn thành bình thường, nhưng current span/observation trong một thư viện imperative chạy ở scheduler thread có thể bị thiếu. Vì thế phải kiểm tra **cả giá trị trong Reactor Context lẫn giá trị ThreadLocal** nếu đang tích hợp code cũ.
+Without context propagation, reactive code may still complete normally, yet the current span/observation inside an imperative library running on a scheduler thread can be missing. Therefore, check **both Reactor Context values and `ThreadLocal` values** when integrating legacy code.
 
-## 8. Kiểm chứng bằng một ví dụ Reactor có ThreadLocal
+## 8. Verifying with a Reactor Example Using ThreadLocal
 
-Ví dụ sau đăng ký accessor, capture ThreadLocal và đọc nó trong operator. Dùng `handle` để kiểm chứng limited mode:
+The following example registers an accessor, captures a `ThreadLocal`, and reads it inside an operator. Use `handle` to verify limited mode:
 
 ```java
 import io.micrometer.context.ContextRegistry;
@@ -415,9 +415,9 @@ public class ContextPropagationExample {
 }
 ```
 
-Trong limited mode, `contextCapture()` chụp `req-limited-001` vào Reactor Context; `handle` khôi phục ThreadLocal trong callback nên kết quả là giá trị đã capture. Nếu thay `handle` bằng `map`, ThreadLocal có thể là `null` trong limited mode vì `map` không nằm trong nhóm operator được tự động khôi phục.
+In limited mode, `contextCapture()` captures `req-limited-001` into Reactor Context; `handle` restores `ThreadLocal` in the callback so the result is the captured value. Replacing `handle` with `map` can yield `null` for `ThreadLocal` in limited mode because `map` is not among the automatically restored operators.
 
-Trong automatic mode, có thể dùng `map`:
+In automatic mode, `map` can be used:
 
 ```java
 public static String runAutomaticMode() {
@@ -433,9 +433,9 @@ public static String runAutomaticMode() {
 }
 ```
 
-Phương thức thứ hai chỉ thể hiện hành vi khi automatic mode đã được bật **trước subscription**. Trong Spring Boot, cấu hình `spring.reactor.context-propagation=auto` từ lúc khởi động. Nếu dùng blocking operator trong automatic mode, Reactor có thể capture ThreadLocal tự động; `contextCapture()` trong ví dụ giúp nêu rõ ý định và vẫn tương thích với cách chụp tường minh.
+This second method only demonstrates the behavior when automatic mode has been enabled **prior to subscription**. In Spring Boot, configure `spring.reactor.context-propagation=auto` from startup. When using blocking operators in automatic mode, Reactor can capture `ThreadLocal`s automatically; `contextCapture()` in the example clarifies intent and remains compatible with explicit capture.
 
-### Kiểm tra Reactor Context mà không đọc ThreadLocal
+### Testing Reactor Context Without Reading ThreadLocal
 
 ```java
 Mono<String> readContext =
@@ -448,13 +448,13 @@ Mono<String> readContext =
                     context.put("requestId", "req-reactive-001"));
 ```
 
-Đoạn này không cần `ContextRegistry` hoặc ThreadLocal accessor. `requestId` luôn được đọc từ Reactor Context. Đây là cách nên ưu tiên nếu mọi thành phần tham gia đều là reactive và có thể nhận context tường minh.
+This snippet requires neither `ContextRegistry` nor a `ThreadLocal` accessor. `requestId` is always read from Reactor Context. This is the preferred approach if all participating components are reactive and can accept explicit context.
 
-## 9. Kiểm thử context propagation
+## 9. Testing Context Propagation
 
-Không chỉ kiểm tra giá trị trả về, nên kiểm tra context qua scheduler boundary và đảm bảo test không phụ thuộc trạng thái global còn sót lại.
+Do not only assert return values; verify context across scheduler boundaries and ensure tests do not depend on leftover global state.
 
-Ví dụ với Reactor Test:
+Example with Reactor Test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -481,63 +481,63 @@ class ReactorContextTests {
 }
 ```
 
-Test này kiểm tra **Reactor Context**, không kiểm tra ThreadLocal restoration. Để kiểm tra ThreadLocal, hãy đăng ký accessor và xác nhận giá trị bên trong `handle` (limited) hoặc `map` (automatic), sau khi bật đúng mode trước khi subscribe.
+This test verifies **Reactor Context**, not `ThreadLocal` restoration. To verify `ThreadLocal`, register an accessor and assert the value inside `handle` (limited) or `map` (automatic) after enabling the proper mode before subscribing.
 
-**Các lưu ý khi test:**
+**Testing notes:**
 
-- Automatic mode là global hook; nên bật trong test setup hoặc cấu hình ứng dụng trước khi tạo subscription, không bật/tắt tùy tiện giữa các test chạy song song.
-- Dọn ThreadLocal trong `finally` và deregister accessor tùy test setup nếu dùng global `ContextRegistry`.
-- Dùng scheduler thật trong test integration khi cần kiểm tra thread switch; test chỉ chạy trên một thread không phát hiện được lỗi propagation.
-- Không so sánh tên thread cố định; Reactor có thể dùng thread khác tùy scheduler và tải.
+- Automatic mode is a global hook; enable it in test setup or application configuration before creating subscriptions, rather than toggling it arbitrarily across parallel tests.
+- Clean up `ThreadLocal` in `finally` and deregister accessors per test setup when using the global `ContextRegistry`.
+- Use real schedulers in integration tests when verifying thread switches; tests running purely on a single thread cannot detect propagation bugs.
+- Do not assert exact thread names; Reactor may pick different threads depending on the scheduler and load.
 
-## 10. Context propagation và Spring Modulith module spans
+## 10. Context Propagation and Spring Modulith Module Spans
 
-Spring Modulith có thể instrument các Spring component thuộc **API của application module**, tạo module entry observations/spans khi một module khác gọi vào API. Các thuộc tính tiêu biểu gồm:
+Spring Modulith can instrument Spring components belonging to an **application module's API**, creating module entry observations/spans when another module calls that API. Typical attributes include:
 
-| Key | Ý nghĩa |
+| Key | Meaning |
 | --- | --- |
-| `module.identifier` | Định danh module |
-| `module.name` | Tên hiển thị |
-| `module.method` | Phương thức ở điểm vào module |
-| `module.invocation-type` | Kiểu gọi, ví dụ bean hoặc event listener |
+| `module.identifier` | Module identifier |
+| `module.name` | Display name |
+| `module.method` | Method at the module entry point |
+| `module.invocation-type` | Invocation type, e.g., bean or event listener |
 
-Khi pipeline reactive đi qua `order` → `payment` → `inventory`, Reactor Context và Micrometer Context Propagation giúp duy trì trace/observation context khi đổi scheduler. Điều này hỗ trợ giữ các module spans trong đúng trace nếu instrumentation tương ứng tạo observation và propagation được cấu hình.
+When a reactive pipeline traverses `order` → `payment` → `inventory`, Reactor Context and Micrometer Context Propagation help preserve trace/observation context across scheduler switches. This helps keep module spans in the right trace when the corresponding instrumentation creates observations and propagation is configured.
 
-### Không nhầm module graph với trace
+### Do Not Confuse the Module Graph with a Trace
 
-- Module graph thể hiện **dependency tĩnh** giữa các module.
-- Module span thể hiện **một lần invocation được instrument**.
-- Context propagation giúp truyền ngữ cảnh qua pipeline; nó không tự tạo dependency hay tự khiến code chưa chạy xuất hiện trên trace.
+- The module graph represents **static dependencies** between modules.
+- A module span represents **a single instrumented invocation**.
+- Context propagation carries context through a pipeline; it does not create dependencies or make unexecuted code appear on a trace.
 
-Nếu trace không có span `payment`, hãy kiểm tra bean có thuộc API module, lời gọi có thực sự xảy ra và instrumentation có hoạt động không trước khi nghi ngờ Reactor Context. Nếu span tồn tại nhưng không cùng trace, kiểm tra context propagation, subscription boundary, scheduler switch và async handoff.
+If a trace lacks a `payment` span, check whether the bean is part of the module API, whether the call actually occurred, and whether instrumentation is active before suspecting Reactor Context. If the span exists but is disconnected from the trace, inspect context propagation, subscription boundaries, scheduler switches, and async handoffs.
 
-### Reactive method trả Mono/Flux
+### Reactive Methods Returning Mono/Flux
 
-Một method Java trả `Mono` hoặc `Flux` thường chỉ mô tả pipeline; công việc thực tế xảy ra khi publisher được subscribe. Vì vậy cần phân biệt:
+A Java method returning `Mono` or `Flux` usually only describes a pipeline; actual work happens when the publisher is subscribed to. Therefore distinguish:
 
-1. **Method invocation**: thời điểm bean API được gọi và publisher được tạo.
-2. **Subscription/execution**: thời điểm pipeline chạy và có thể đổi thread.
-3. **Terminal signal**: `complete`, `error` hoặc `cancel` kết thúc subscription.
+1. **Method invocation**: when the API bean method is called and the publisher is constructed.
+2. **Subscription/execution**: when the pipeline runs and may switch threads.
+3. **Terminal signal**: `complete`, `error`, or `cancel` ending the subscription.
 
-Nếu module entry observation chỉ bao quanh lời gọi method, nó có thể kết thúc trước khi publisher hoàn tất. Context propagation giữ observation/trace context khi đã được đưa vào Reactor Context, nhưng **không tự kéo dài lifecycle observation**. Khi cần đo trọn thời gian reactive operation, dùng reactive-aware observation/instrumentation và xác minh span kết thúc theo terminal signal.
+If a module entry observation only wraps the method invocation, it may end before the publisher completes. Context propagation preserves observation/trace context once it is placed in Reactor Context, but **does not automatically extend the observation lifecycle**. When you need to measure the entire reactive operation, use reactive-aware observation/instrumentation and verify that the span closes on the terminal signal.
 
-## 11. Những tình huống không tự động được giải quyết
+## 11. Situations Not Solved Automatically
 
-| Tình huống | Vì sao context có thể mất | Hướng xử lý |
+| Situation | Why context can be lost | Approach |
 | --- | --- | --- |
-| `publishOn` sang scheduler khác | ThreadLocal không tự theo thread | Dùng Reactor Context và Micrometer Context Propagation |
-| Imperative code đọc ThreadLocal trong `map` ở limited mode | `map` không tự restore ThreadLocal trong limited mode | Dùng `handle`/`tap` phù hợp hoặc chuyển sang auto sau khi đánh giá |
-| ThreadLocal được đặt sau khi pipeline đã subscribe | `contextCapture` đã chụp trước thời điểm set | Đặt context trước subscription hoặc dùng `contextWrite` |
-| Dùng custom ThreadLocal chưa đăng ký accessor | Library không biết cách capture/restore key đó | Đăng ký `ThreadLocalAccessor` |
-| Tạo một `ObservationRegistry` mới bằng `create()` trong service | Registry mới không có handler/propagation config của Boot | Inject registry auto-configured |
-| Gọi một thư viện callback trên executor riêng | Executor không dùng cơ chế propagation của Reactor | Dùng executor/task decorator hoặc snapshot tương ứng |
-| Event được replay sau restart | Subscription/ThreadLocal/trace context ban đầu đã kết thúc | Dùng correlation ID bền vững và trace mới cho lần xử lý lại |
-| Context có dữ liệu nhạy cảm | Propagation có thể đưa dữ liệu tới log/trace handler | Chỉ truyền dữ liệu cần thiết, đặt chính sách access/retention |
-| Một operator tự thay Context không đúng cách | Có thể làm mất Context của subscriber | Ưu tiên operator Reactor chuẩn, kiểm tra `contextWrite`/transform boundary |
+| `publishOn` to another scheduler | `ThreadLocal` does not follow threads | Use Reactor Context and Micrometer Context Propagation |
+| Imperative code reading `ThreadLocal` in `map` under limited mode | `map` does not auto-restore `ThreadLocal` in limited mode | Use `handle`/`tap` appropriately or switch to auto after evaluation |
+| `ThreadLocal` set after pipeline was subscribed | `contextCapture` already captured before set | Set context before subscription or use `contextWrite` |
+| Custom `ThreadLocal` without registered accessor | Library does not know how to capture/restore that key | Register a `ThreadLocalAccessor` |
+| Creating a new `ObservationRegistry` with `create()` in a service | New registry lacks Boot's handlers/propagation config | Inject the auto-configured registry |
+| Calling a library callback on a separate executor | Executor does not use Reactor's propagation mechanism | Use an executor/task decorator or snapshot |
+| Event replayed after restart | Original subscription/`ThreadLocal`/trace context has ended | Use a durable correlation ID and a new trace for replay |
+| Context contains sensitive data | Propagation may expose data to log/trace handlers | Propagate only needed data; enforce access/retention policies |
+| An operator replaces Context improperly | May drop the subscriber's Context | Prefer standard Reactor operators; inspect `contextWrite`/transform boundaries |
 
-### Phân biệt với @Async
+### Distinguishing from @Async
 
-`spring.reactor.context-propagation` áp dụng cho Reactor pipeline. Với `@Async` dùng `AsyncTaskExecutor`, Spring Boot có cấu hình riêng:
+`spring.reactor.context-propagation` applies to Reactor pipelines. For `@Async` using `AsyncTaskExecutor`, Spring Boot has a separate setting:
 
 ```yaml
 spring:
@@ -546,50 +546,50 @@ spring:
       propagate-context: true
 ```
 
-Nếu tự cấu hình `AsyncTaskExecutor`, cần gắn `ContextPropagatingTaskDecorator` vào executor thực sự chạy task. Đây là **một đường truyền context khác**; bật Reactor auto mode không tự động bảo đảm mọi executor tùy biến đều được bọc.
+If you configure a custom `AsyncTaskExecutor`, attach `ContextPropagatingTaskDecorator` to the executor actually running the tasks. This is **a separate propagation path**; enabling Reactor auto mode does not automatically wrap custom executors.
 
-## 12. Hiệu năng và an toàn dữ liệu
+## 12. Performance and Data Safety
 
-Context propagation giúp trace/log có ngữ cảnh nhưng cũng có chi phí:
+Context propagation keeps traces/logs contextualized, but has costs:
 
-- **Mỗi operator** được tự động bọc trong automatic mode có thể cần thao tác snapshot/restore ThreadLocal.
-- Một số accessor có thể gọi logic tốn kém khi capture hoặc reset; chỉ đăng ký accessor cần thiết.
-- Không đưa object lớn, payload request, entity graph hoặc dữ liệu nhạy cảm vào Context.
-- Không dùng Reactor Context như cache toàn cục hoặc nơi chia sẻ mutable state giữa request.
-- Context không phải kho lưu trữ bền vững; nếu cần tiếp tục correlation sau retry/restart, ghi một mã tương quan vào event/record bền vững theo chính sách bảo mật.
+- **Every operator** automatically wrapped in automatic mode may incur `ThreadLocal` snapshot/restore operations.
+- Some accessors can execute expensive logic on capture or reset; register only necessary accessors.
+- Do not put large objects, request payloads, entity graphs, or sensitive data into Context.
+- Do not use Reactor Context as a global cache or a place to share mutable state across requests.
+- Context is not durable storage; if correlation must survive retries/restarts, record a correlation ID in a durable event/record according to security policies.
 
-Đo hiệu năng với pipeline và scheduler thực tế, so sánh limited với auto dưới tải dự kiến. Đừng chọn mode chỉ dựa vào sự tiện lợi của một ví dụ đơn giản.
+Benchmark with realistic pipelines and schedulers, comparing limited against auto under expected load. Do not choose a mode solely based on the convenience of a toy example.
 
-## 13. Quy trình chẩn đoán context bị mất
+## 13. Workflow for Diagnosing Lost Context
 
-Giả sử request `POST /orders` có module span `order` nhưng khi sang `payment` trên scheduler khác thì log không có trace ID.
+Suppose `POST /orders` produces an `order` module span, but when execution moves to `payment` on another scheduler, logs lose the trace ID.
 
-| Bước | Kiểm tra | Kết quả mong đợi |
+| Step | Check | Expected outcome |
 | --- | --- | --- |
-| 1 | Xác nhận ứng dụng có `reactor-core` và `micrometer-context-propagation` | Reactor có Context Propagation SPI |
-| 2 | Kiểm tra `spring.reactor.context-propagation` | Biết đang chạy limited hay auto; mặc định là limited |
-| 3 | Xác định context đã vào Reactor Context chưa | Dùng `contextWrite` hoặc `contextCapture` với accessor đã đăng ký |
-| 4 | Kiểm tra operator đọc ThreadLocal | Limited chỉ tự restore ở `handle`/`tap`; auto restore trong các operator |
-| 5 | Kiểm tra subscription timing | Auto hook phải bật trước subscription; contextCapture chụp ở thời điểm subscribe |
-| 6 | Kiểm tra custom executor/callback | Dùng cơ chế propagation phù hợp ngoài Reactor |
-| 7 | Kiểm tra span backend | Tracer, exporter, sampling và trace tree có hoạt động |
-| 8 | Kiểm tra cleanup | ThreadLocal được reset để không rò dữ liệu sang request khác |
+| 1 | Confirm the app has `reactor-core` and `micrometer-context-propagation` | Reactor has the Context Propagation SPI |
+| 2 | Check `spring.reactor.context-propagation` | Know whether limited or auto is active; default is limited |
+| 3 | Verify context entered Reactor Context | Use `contextWrite` or `contextCapture` with registered accessors |
+| 4 | Check which operator reads `ThreadLocal` | Limited only restores in `handle`/`tap`; auto restores across operators |
+| 5 | Check subscription timing | Auto hook must be enabled before subscribe; `contextCapture` captures at subscribe time |
+| 6 | Check custom executors/callbacks | Use appropriate propagation outside Reactor |
+| 7 | Check span backend | Tracer, exporter, sampling, and trace tree are working |
+| 8 | Check cleanup | `ThreadLocal` is reset so data does not leak to other requests |
 
-### Bảng triệu chứng
+### Symptom Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Hành động |
+| Symptom | Common cause | Action |
 | --- | --- | --- |
-| `deferContextual` không thấy key | `contextWrite` đặt sai vị trí hoặc thiếu key | Kiểm tra context direction và subscription |
-| `ThreadLocal.get()` là `null` trong `map` | Đang ở limited mode | Dùng `handle`/`tap` hoặc bật auto có chủ đích |
-| `contextCapture()` không thấy giá trị | ThreadLocal chưa được set trước subscribe hoặc thiếu accessor | Đặt giá trị trước subscription và đăng ký accessor |
-| Auto bật nhưng pipeline cũ không đổi | Hook chỉ áp dụng subscription mới | Khởi động hook trước khi tạo subscription |
-| Log có trace ID cũ từ request khác | ThreadLocal không được reset đúng | Kiểm tra accessor resetter và cleanup |
-| Module span không bao trùm pipeline | Observation kết thúc lúc method trả publisher | Dùng reactive-aware instrumentation |
-| Trace bị tách sau event replay | Event chạy ở subscription/trace mới | Dùng correlation ID và trace mới cho lần replay |
+| `deferContextual` cannot find key | `contextWrite` placed in wrong position or key missing | Check context flow direction and subscription |
+| `ThreadLocal.get()` is `null` in `map` | Running in limited mode | Use `handle`/`tap` or intentionally enable auto |
+| `contextCapture()` finds no value | `ThreadLocal` not set before subscribe or missing accessor | Set value before subscription and register accessor |
+| Auto enabled but existing pipeline unchanged | Hook only applies to new subscriptions | Enable hook before creating subscriptions |
+| Logs show an old trace ID from another request | `ThreadLocal` not properly reset | Check accessor resetter and cleanup |
+| Module span does not cover the pipeline | Observation ends when method returns publisher | Use reactive-aware instrumentation |
+| Trace splits after event replay | Event runs in a new subscription/trace | Use correlation ID and a new trace for replay |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một service WebFlux có pipeline:
+A WebFlux service has this pipeline:
 
 ```java
 Mono<String> pipeline =
@@ -601,40 +601,40 @@ Mono<String> pipeline =
             .contextWrite(ctx -> ctx.put("requestId", "req-77"));
 ```
 
-Giả sử `REQUEST_ID` đã đăng ký `ThreadLocalAccessor`, nhưng ThreadLocal chưa được capture.
+Assume `REQUEST_ID` has a registered `ThreadLocalAccessor`, but `ThreadLocal` has not been captured yet.
 
-**Câu hỏi**
+**Questions**
 
-1. `deferContextual` có đọc được `requestId` không? Vì sao?
-2. Ở limited mode, có thể mặc nhiên kỳ vọng `map` đọc được `REQUEST_ID` không?
-3. Nếu thay `map` bằng `handle` và thêm `contextCapture()` đúng thời điểm, điều gì thay đổi?
-4. Nếu cấu hình `spring.reactor.context-propagation=auto`, ThreadLocal được khôi phục ra sao?
-5. Vì sao không nên dùng một ThreadLocal tự tạo làm nguồn context chính cho toàn bộ reactive pipeline?
-6. Nếu `OrderFacade.place()` trả `Mono<Receipt>`, module span tạo quanh lời gọi method có chắc kéo dài tới khi publisher complete không?
+1. Can `deferContextual` read `requestId`? Why?
+2. In limited mode, can you expect `map` to read `REQUEST_ID` by default?
+3. If `map` is replaced with `handle` and `contextCapture()` is added at the right place, what changes?
+4. If `spring.reactor.context-propagation=auto` is configured, how is `ThreadLocal` restored?
+5. Why should you not use a custom `ThreadLocal` as the primary context source for an entire reactive pipeline?
+6. If `OrderFacade.place()` returns `Mono<Receipt>`, is a module span created around the method call guaranteed to last until the publisher completes?
 
-**Gợi ý đáp án**
+**Answer Key**
 
-1. Có; `contextWrite` đưa key vào Reactor Context và `deferContextual` đọc context theo subscriber, không phụ thuộc ThreadLocal.
-2. Không; limited mode không tự restore ThreadLocal trong `map`.
-3. `contextCapture` đưa giá trị ThreadLocal đã đăng ký tại subscription vào Reactor Context; `handle` là operator có hỗ trợ restore trong limited mode.
-4. Automatic mode restore các ThreadLocal đã đăng ký theo Reactor Context quanh callback của các operator.
-5. ThreadLocal gắn với thread, trong khi Reactor pipeline có thể đổi thread; dùng Reactor Context làm nguồn dữ liệu reactive.
-6. Không chắc; thời gian method tạo publisher khác thời gian subscription/execution. Cần reactive-aware instrumentation và kiểm tra trace thực tế.
+1. Yes; `contextWrite` puts the key into Reactor Context and `deferContextual` reads subscriber-bound context, independent of `ThreadLocal`.
+2. No; limited mode does not automatically restore `ThreadLocal` in `map`.
+3. `contextCapture` copies the registered `ThreadLocal` value at subscription into Reactor Context; `handle` is an operator that supports restoration in limited mode.
+4. Automatic mode restores registered `ThreadLocal`s from Reactor Context around operator callbacks.
+5. `ThreadLocal` is thread-bound whereas Reactor pipelines can switch threads; use Reactor Context as the reactive data source.
+6. Not guaranteed; publisher-creation method duration differs from subscription/execution duration. Reactive-aware instrumentation and actual trace verification are needed.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Reactor Context là nơi giữ dữ liệu theo subscription; Micrometer Context Propagation là cầu nối để capture/restore giá trị khi phải tương tác với ThreadLocal hoặc context mechanism khác.** `contextWrite` ghi giá trị tường minh, `deferContextual` đọc giá trị trong pipeline, `contextCapture` chụp ThreadLocal đã đăng ký tại thời điểm subscription.
+**Reactor Context stores subscription-scoped data; Micrometer Context Propagation bridges capture/restore when interacting with `ThreadLocal` or other context mechanisms.** `contextWrite` writes values explicitly, `deferContextual` reads values in the pipeline, and `contextCapture` captures registered `ThreadLocal`s at subscription time.
 
-Reactor mặc định dùng **limited mode**, chỉ khôi phục ThreadLocal trong các operator được chọn như `handle` và `tap`. **Automatic mode** khôi phục trên mọi operator và có thể bật qua `spring.reactor.context-propagation=auto` trong Spring Boot; hook thủ công chỉ áp dụng subscription mới và cần được bật lúc khởi động. Hãy đo hiệu năng, kiểm tra cleanup và không đưa dữ liệu nhạy cảm vào context.
+Reactor defaults to **limited mode**, restoring `ThreadLocal` only in selected operators like `handle` and `tap`. **Automatic mode** restores across all operators and can be enabled via `spring.reactor.context-propagation=auto` in Spring Boot; manual hooks apply only to new subscriptions and must be enabled at startup. Benchmark performance, verify cleanup, and avoid placing sensitive data in context.
 
-Với Spring Modulith, context propagation hỗ trợ giữ liên hệ giữa module observations/spans khi pipeline reactive chuyển scheduler. Tuy nhiên, nó không tạo dependency, không bảo đảm event listener thành công và không tự kéo dài observation bao trùm publisher. Muốn kiểm chứng kiến trúc khi vận hành, kết hợp **module graph**, **module entry spans**, **event metrics**, **Reactor Context** và **trace context** theo đúng vai trò.
+With Spring Modulith, context propagation helps maintain correlation between module observations/spans when reactive pipelines switch schedulers. However, it does not create dependencies, does not guarantee event listener success, and does not automatically extend an observation to cover the publisher's lifetime. To verify architecture at runtime, combine **module graph**, **module entry spans**, **event metrics**, **Reactor Context**, and **trace context** according to their proper roles.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Boot – Observability: Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html): thuộc tính `spring.reactor.context-propagation`, chế độ auto và propagation cho `@Async`.
-2. [Spring Boot – Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): giá trị mặc định `spring.reactor.context-propagation=limited`.
-3. [Reactor – Context-Propagation Support](https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html): `contextWrite`, `contextCapture`, limited/automatic mode và ThreadLocal restoration.
+1. [Spring Boot – Observability: Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html): `spring.reactor.context-propagation` property, auto mode, and propagation for `@Async`.
+2. [Spring Boot – Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): default value `spring.reactor.context-propagation=limited`.
+3. [Reactor – Context-Propagation Support](https://projectreactor.io/docs/core/release/reference/advanced-contextPropagation.html): `contextWrite`, `contextCapture`, limited/automatic mode, and `ThreadLocal` restoration.
 4. [Reactor – Hooks API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Hooks.html): `Hooks.enableAutomaticContextPropagation()`.
-5. [Micrometer Context Propagation – Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): `ThreadLocalAccessor`, `ContextRegistry`, `ContextSnapshot` và các trường hợp chuyển context.
-6. [Micrometer Context Propagation – Usage](https://docs.micrometer.io/context-propagation/reference/usage.html): cách capture, restore và tích hợp các context mechanism.
-7. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry observations/spans và observability của application module.
+5. [Micrometer Context Propagation – Purpose](https://docs.micrometer.io/context-propagation/reference/purpose.html): `ThreadLocalAccessor`, `ContextRegistry`, `ContextSnapshot`, and context-transfer cases.
+6. [Micrometer Context Propagation – Usage](https://docs.micrometer.io/context-propagation/reference/usage.html): capturing, restoring, and integrating context mechanisms.
+7. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry observations/spans and application module observability.

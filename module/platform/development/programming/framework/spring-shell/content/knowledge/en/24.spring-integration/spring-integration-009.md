@@ -1,14 +1,14 @@
-# Phân biệt thực thi đồng bộ với đẩy việc sang tác vụ nền
+# Distinguishing Synchronous Execution from Offloading to Background Tasks
 
-Một command Spring Shell có thể xử lý dữ liệu ngay trong lúc người dùng chờ, hoặc gửi công việc sang một executor để shell tiếp tục nhận lệnh khác. Lựa chọn này ảnh hưởng đến cách phản hồi, theo dõi lỗi, quản lý trạng thái, xử lý shutdown và cách command hoạt động trong CI.
+A Spring Shell command can process data right while the user waits, or offload work to an executor so the shell can keep accepting other commands. This choice affects responsiveness, error tracking, state management, shutdown handling, and how the command behaves in CI.
 
-Spring Shell thực thi phần thân command đồng bộ theo luồng gọi hiện tại. Khi phương thức command trả về, shell mới xử lý kết quả và tiếp tục vòng lặp. Muốn chạy công việc dài ở nền, ứng dụng phải chủ động sử dụng một executor bất đồng bộ như `ThreadPoolTaskExecutor` hoặc `@Async` với executor phù hợp. Bản thân abstraction `TaskExecutor` không bảo đảm luôn chạy trên thread khác: `SyncTaskExecutor` thực thi ngay trên thread gọi. Spring Shell không tự chuyển command sang background chỉ vì công việc mất nhiều thời gian.
+Spring Shell executes a command body synchronously on the current calling thread. Only when the command method returns does the shell process the result and continue its loop. To run long-running work in the background, the application must explicitly use an asynchronous executor such as `ThreadPoolTaskExecutor` or `@Async` with a suitable executor. The `TaskExecutor` abstraction itself does not guarantee running on another thread: `SyncTaskExecutor` executes immediately on the calling thread. Spring Shell does not automatically move a command to the background simply because the work takes a long time.
 
-Bài viết tập trung vào Spring Shell 3.x và Spring Framework. Phần ví dụ dùng `@ShellComponent`/`@ShellMethod` của Spring Shell 3.4.x, `TaskExecutor` và `ThreadPoolTaskExecutor` để quản lý công việc nền.
+This article focuses on Spring Shell 3.x and Spring Framework. Examples use `@ShellComponent`/`@ShellMethod` from Spring Shell 3.4.x, `TaskExecutor`, and `ThreadPoolTaskExecutor` to manage background work.
 
-## Thực thi đồng bộ trong command
+## Synchronous execution in commands
 
-Trong cách chạy đồng bộ, command gọi service và chờ service hoàn thành trước khi trả kết quả:
+In synchronous execution, the command calls the service and waits for the service to finish before returning a result:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -23,56 +23,56 @@ public class ReportCommands {
         this.reportService = reportService;
     }
 
-    @ShellMethod(key = "report generate", value = "Tạo báo cáo")
+    @ShellMethod(key = "report generate", value = "Generate report")
     public String generate() {
         ReportResult result = reportService.generate();
-        return "Đã tạo báo cáo: " + result.fileName();
+        return "Generated report: " + result.fileName();
     }
 }
 ```
 
-Khi người dùng nhập `report generate`, shell gọi `reportService.generate()` và chờ phương thức này trả về. Trong thời gian đó, command chưa hoàn tất nên REPL chưa hiển thị prompt để người dùng nhập lệnh tiếp theo. Nếu service ném exception, exception đi theo luồng xử lý lỗi của Spring Shell.
+When a user types `report generate`, the shell calls `reportService.generate()` and waits for that method to return. During that time, the command has not finished, so the REPL does not display the prompt for the next command. If the service throws an exception, the exception follows Spring Shell's error-handling pipeline.
 
-Thực thi đồng bộ phù hợp khi:
+Synchronous execution is appropriate when:
 
-- Công việc ngắn và có thời gian hoàn thành dễ dự đoán.
-- Người dùng cần kết quả ngay để quyết định bước tiếp theo.
-- Command chạy một lần trong script hoặc CI và cần exit code phản ánh kết quả cuối.
-- Việc chờ kết quả là một phần tự nhiên của thao tác.
+- The work is short with predictable completion time.
+- The user needs the result immediately to decide the next step.
+- The command runs once in a script or CI and needs the exit code to reflect the final outcome.
+- Waiting for the result is a natural part of the operation.
 
-Không cần tạo thread riêng cho mọi command. Việc thêm bất đồng bộ vào một thao tác ngắn có thể làm tăng độ phức tạp trong quản lý lỗi và trạng thái mà không đem lại lợi ích đáng kể.
+There is no need to spawn a separate thread for every command. Adding asynchrony to a short operation increases error-handling and state-management complexity without meaningful benefit.
 
-## Đẩy công việc sang tác vụ nền
+## Offloading work to background tasks
 
-Với tác vụ kéo dài, command có thể gửi một `Runnable` sang `TaskExecutor`, sau đó trả về ngay một mã định danh. Executor quyết định công việc được chạy trên thread nào, được xếp hàng ra sao và chịu giới hạn đồng thời nào.
+For long-running tasks, a command can submit a `Runnable` to a `TaskExecutor` and immediately return an identifier. The executor decides which thread runs the work, how it is queued, and what concurrency limits apply.
 
 ```mermaid
 flowchart TD
-    A[Người dùng gọi command] --> B[Command kiểm tra tham số]
-    B --> C[Tạo Job ID và bản ghi QUEUED]
-    C --> D[TaskExecutor nhận Runnable]
-    D --> E[Command trả Job ID]
-    E --> F[REPL nhận lệnh tiếp theo]
-    D --> G[Worker chạy nghiệp vụ]
-    G --> H{Kết quả}
-    H -->|Thành công| I[Đánh dấu SUCCEEDED]
-    H -->|Thất bại| J[Đánh dấu FAILED]
+    A[User invokes command] --> B[Command validates parameters]
+    B --> C[Create Job ID and QUEUED record]
+    C --> D[TaskExecutor receives Runnable]
+    D --> E[Command returns Job ID]
+    E --> F[REPL accepts next command]
+    D --> G[Worker runs business logic]
+    G --> H{Outcome}
+    H -->|Success| I[Mark SUCCEEDED]
+    H -->|Failure| J[Mark FAILED]
     F --> K[Command job status]
-    K --> L[Đọc trạng thái và kết quả]
+    K --> L[Read status and result]
     I --> L
     J --> L
 ```
 
-Luồng này tách hai việc:
+This flow separates two concerns:
 
-1. Command tiếp nhận yêu cầu, xác thực dữ liệu đầu vào và phản hồi rằng tác vụ đã được xếp hàng.
-2. Worker thực hiện nghiệp vụ, cập nhật trạng thái và lưu kết quả hoặc lỗi để command khác có thể đọc.
+1. The command accepts the request, validates input data, and confirms that the task has been queued.
+2. The worker executes the business logic, updates status, and stores the result or error so another command can inspect it.
 
-Command trả về sớm không có nghĩa công việc đã thành công. Nó chỉ xác nhận rằng ứng dụng đã tiếp nhận hoặc xếp hàng yêu cầu. Kết quả cuối phải được kiểm tra qua trạng thái tác vụ.
+An early return from the command does not mean the work succeeded. It only confirms that the application accepted or queued the request. Final outcomes must be checked via task status.
 
-## Cấu hình `ThreadPoolTaskExecutor`
+## Configuring `ThreadPoolTaskExecutor`
 
-Spring cung cấp `TaskExecutor` làm abstraction cho việc gửi `Runnable` sang bộ thực thi. `ThreadPoolTaskExecutor` là implementation phổ biến khi ứng dụng cần giới hạn số worker và kích thước hàng đợi.
+Spring provides `TaskExecutor` as an abstraction for submitting a `Runnable` to an execution engine. `ThreadPoolTaskExecutor` is a common implementation when an application needs to bound worker count and queue size.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -96,33 +96,33 @@ public class BackgroundTaskConfiguration {
 }
 ```
 
-Ý nghĩa các tham số:
+Meaning of the parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `corePoolSize` | Số worker cốt lõi được duy trì trong pool |
-| `maxPoolSize` | Số worker tối đa khi hàng đợi đã đầy |
-| `queueCapacity` | Số tác vụ tối đa có thể chờ trong hàng đợi |
-| `threadNamePrefix` | Tiền tố tên thread để dễ đọc log và chẩn đoán |
-| `waitForTasksToCompleteOnShutdown` | Yêu cầu executor chờ các tác vụ đã nhận khi shutdown |
-| `awaitTerminationSeconds` | Thời gian tối đa chờ executor kết thúc trong shutdown |
+| `corePoolSize` | Number of core workers kept in the pool |
+| `maxPoolSize` | Maximum workers allowed when the queue is full |
+| `queueCapacity` | Maximum number of tasks that can wait in the queue |
+| `threadNamePrefix` | Thread name prefix for readable logs and diagnostics |
+| `waitForTasksToCompleteOnShutdown` | Instructs executor to wait for accepted tasks during shutdown |
+| `awaitTerminationSeconds` | Maximum wait time for the executor to finish during shutdown |
 
-Hàng đợi có giới hạn giúp ứng dụng không tích lũy vô hạn các tác vụ khi tốc độ gửi nhanh hơn tốc độ xử lý. Khi pool đã dùng hết worker và hàng đợi đầy, executor có thể từ chối tác vụ bằng `TaskRejectedException`. Command cần bắt tình huống này và phản hồi rõ ràng thay vì thông báo đã tiếp nhận thành công.
+A bounded queue keeps the application from accumulating unbounded tasks when submission outpaces processing. When all workers are busy and the queue is full, the executor can reject tasks with `TaskRejectedException`. The command must catch this case and report clearly instead of claiming the task was accepted.
 
-Chính sách từ chối cũng ảnh hưởng đến thời gian trả về của command. Ví dụ, `CallerRunsPolicy` yêu cầu thread gửi task tự chạy task khi pool quá tải; command vì vậy có thể bị chặn và chạy nghiệp vụ ngay trên thread gọi. Nếu yêu cầu của ứng dụng là command phải trả về nhanh, hãy chọn chính sách từ chối phù hợp và kiểm thử hành vi khi pool đầy.
+The rejection policy also affects when the command returns. For instance, `CallerRunsPolicy` makes the submitting thread execute the task itself when the pool is saturated; the command can therefore block and run business logic on the calling thread. If your application requires fast command returns, choose an appropriate rejection policy and test behavior when the pool is full.
 
-Spring Boot có thể auto-configure một `AsyncTaskExecutor` cho một số tích hợp. Khi ứng dụng cần một pool chuyên biệt cho các job của CLI, khai báo bean có tên riêng và inject bằng `@Qualifier` giúp tránh vô tình dùng chung executor với tác vụ khác.
+Spring Boot may auto-configure an `AsyncTaskExecutor` for some integrations. When the application needs a dedicated pool for CLI jobs, declaring a named bean and injecting it via `@Qualifier` avoids accidentally sharing an executor with unrelated work.
 
-## Theo dõi trạng thái của một job
+## Tracking a job's status
 
-Khi command trả về ngay, người dùng cần cách kiểm tra công việc đã được xếp hàng, đang chạy hay đã kết thúc. Một mô hình nhỏ có thể lưu:
+When a command returns immediately, users need a way to check whether work is queued, running, or finished. A small state model can store:
 
-- Job ID duy nhất.
-- Trạng thái: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED` hoặc `REJECTED`.
-- Thời điểm tiếp nhận, bắt đầu và kết thúc.
-- Thông tin kết quả hoặc thông báo lỗi đã được làm sạch.
+- A unique Job ID.
+- Status: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, or `REJECTED`.
+- Timestamps for submission, start, and completion.
+- Sanitized result details or error message.
 
-Ví dụ đặt enum và record trong hai file riêng để các service và command cùng sử dụng:
+Example placing the enum and record in two separate files for sharing across services and commands:
 
 ```java
 public enum JobStatus {
@@ -148,7 +148,7 @@ public record JobSnapshot(
 }
 ```
 
-`JobSnapshot` là dữ liệu đọc để hiển thị. Trạng thái nội bộ được quản lý bởi một đối tượng có đồng bộ để worker và command có thể truy cập an toàn:
+`JobSnapshot` is a read-only view for display. Internal state is managed by a synchronized object so workers and commands access it safely:
 
 ```java
 import java.time.Instant;
@@ -162,7 +162,7 @@ final class BackgroundJob {
     private JobStatus status = JobStatus.QUEUED;
     private Instant startedAt;
     private Instant finishedAt;
-    private String detail = "Đang chờ worker.";
+    private String detail = "Waiting for worker.";
 
     BackgroundJob(UUID id) {
         this.id = id;
@@ -174,7 +174,7 @@ final class BackgroundJob {
         }
         status = JobStatus.RUNNING;
         startedAt = Instant.now();
-        detail = "Tác vụ đang chạy.";
+        detail = "Task is running.";
     }
 
     synchronized void markSucceeded(String message) {
@@ -192,7 +192,7 @@ final class BackgroundJob {
     synchronized void markRejected() {
         status = JobStatus.REJECTED;
         finishedAt = Instant.now();
-        detail = "Hàng đợi đang đầy; tác vụ chưa được tiếp nhận.";
+        detail = "Queue is full; task was not accepted.";
     }
 
     UUID id() {
@@ -206,11 +206,11 @@ final class BackgroundJob {
 }
 ```
 
-Các phương thức cập nhật và tạo snapshot đều được đồng bộ trên cùng đối tượng. Command đọc một snapshot nhất quán, còn worker cập nhật trạng thái mà không cần truy cập trực tiếp terminal.
+Methods that update state and create snapshots synchronize on the same object. Commands read a consistent snapshot, while workers update status without touching the terminal directly.
 
-## Tạo service tiếp nhận và thực thi job
+## Creating a service to accept and execute jobs
 
-Service dưới đây lưu job trong `ConcurrentHashMap`, đăng ký bản ghi trước khi gửi task sang executor và cập nhật trạng thái trong worker:
+The service below stores jobs in a `ConcurrentHashMap`, registers the record before submitting the task to the executor, and updates status inside the worker:
 
 ```java
 import java.nio.file.Path;
@@ -264,12 +264,12 @@ public class ImportJobService {
         job.markRunning();
         try {
             int imported = importService.importFile(file);
-            job.markSucceeded("Đã nhập " + imported + " bản ghi.");
+            job.markSucceeded("Imported " + imported + " records.");
         }
         catch (Exception exception) {
             log.error("Import job {} failed", job.id(), exception);
             job.markFailed(
-                    "Tác vụ thất bại. Xem log để biết chi tiết.");
+                    "Task failed. Check logs for details.");
         }
     }
 
@@ -280,19 +280,19 @@ public class ImportJobService {
 }
 ```
 
-Điểm quan trọng trong service:
+Key points in the service:
 
-1. Tạo ID và lưu bản ghi `QUEUED` trước khi gọi `execute(...)`. Worker có thể bắt đầu ngay sau khi executor nhận task, vì vậy bản ghi phải tồn tại trước thời điểm đó.
-2. `TaskExecutor.execute(...)` chỉ nhận task; nó không trả kết quả nghiệp vụ cho command.
-3. Worker gọi service nghiệp vụ, sau đó chuyển job sang `SUCCEEDED` hoặc `FAILED`.
-4. Lỗi được ghi đầy đủ trong log phía máy chạy; thông báo trong trạng thái không tiết lộ stack trace hoặc dữ liệu nhạy cảm.
-5. Nếu executor từ chối task, trạng thái chuyển thành `REJECTED` và command nhận lỗi tiếp nhận.
+1. Generate the ID and store the `QUEUED` record before calling `execute(...)`. A worker can start immediately after the executor accepts the task, so the record must already exist by then.
+2. `TaskExecutor.execute(...)` only accepts the task; it does not return business results to the command.
+3. The worker calls the business service, then transitions the job to `SUCCEEDED` or `FAILED`.
+4. Full errors are logged on the host; status messages do not expose stack traces or sensitive data.
+5. If the executor rejects the task, status transitions to `REJECTED` and the command reports an acceptance failure.
 
-Ví dụ dùng `ConcurrentHashMap` chỉ lưu trạng thái trong bộ nhớ của tiến trình. Khi ứng dụng khởi động lại, dữ liệu job mất đi. Với job cần theo dõi lâu dài hoặc cần tiếp tục sau khi tiến trình kết thúc, hãy lưu trạng thái vào database hoặc dùng hàng đợi bền vững.
+Using `ConcurrentHashMap` only stores state in process memory. When the application restarts, job records are lost. For jobs requiring long-term tracking or survival across process restarts, persist state in a database or use a durable queue.
 
-## Command tiếp nhận job và command xem trạng thái
+## Job submission command and status query command
 
-Command Spring Shell không cần chờ worker hoàn thành. Nó chỉ tiếp nhận yêu cầu và trả ID:
+The Spring Shell command does not need to wait for the worker to finish. It simply accepts the request and returns the ID:
 
 ```java
 import java.nio.file.Path;
@@ -311,20 +311,20 @@ public class ImportCommands {
         this.jobService = jobService;
     }
 
-    @ShellMethod(key = "import start", value = "Xếp hàng nhập dữ liệu")
+    @ShellMethod(key = "import start", value = "Queue a data import")
     public String start(
             @ShellOption(value = "--file") String file) {
 
         UUID id = jobService.submit(Path.of(file));
         JobSnapshot job = jobService.find(id).orElseThrow();
         if (job.status() == JobStatus.REJECTED) {
-            return "Không thể xếp hàng tác vụ. " + job.detail()
+            return "Unable to queue task. " + job.detail()
                     + " Job ID: " + id;
         }
-        return "Đã tiếp nhận tác vụ. Job ID: " + id;
+        return "Task accepted. Job ID: " + id;
     }
 
-    @ShellMethod(key = "job status", value = "Xem trạng thái tác vụ")
+    @ShellMethod(key = "job status", value = "View task status")
     public String status(
             @ShellOption(value = "--id") String idText) {
 
@@ -333,42 +333,42 @@ public class ImportCommands {
             id = UUID.fromString(idText);
         }
         catch (IllegalArgumentException exception) {
-            return "Job ID không đúng định dạng UUID.";
+            return "Invalid UUID format for Job ID.";
         }
 
         return jobService.find(id)
                 .map(job -> "Job: " + job.id()
-                        + "\nTrạng thái: " + job.status()
-                        + "\nTiếp nhận: " + job.submittedAt()
-                        + "\nBắt đầu: " + job.startedAt()
-                        + "\nKết thúc: " + job.finishedAt()
-                        + "\nChi tiết: " + job.detail())
-                .orElse("Không tìm thấy job " + id);
+                        + "\nStatus: " + job.status()
+                        + "\nSubmitted: " + job.submittedAt()
+                        + "\nStarted: " + job.startedAt()
+                        + "\nFinished: " + job.finishedAt()
+                        + "\nDetail: " + job.detail())
+                .orElse("Job not found: " + id);
     }
 }
 ```
 
-Ví dụ sử dụng:
+Example usage:
 
 ```text
 shell:> import start --file ./data/customers.csv
-Đã tiếp nhận tác vụ. Job ID: 6c20a1b4-3e6c-4aab-bd8e-2f9b1a44a4f0
+Task accepted. Job ID: 6c20a1b4-3e6c-4aab-bd8e-2f9b1a44a4f0
 
 shell:> job status --id 6c20a1b4-3e6c-4aab-bd8e-2f9b1a44a4f0
 Job: 6c20a1b4-3e6c-4aab-bd8e-2f9b1a44a4f0
-Trạng thái: RUNNING
-Chi tiết: Tác vụ đang chạy.
+Status: RUNNING
+Detail: Task is running.
 
 shell:> job status --id 6c20a1b4-3e6c-4aab-bd8e-2f9b1a44a4f0
-Trạng thái: SUCCEEDED
-Chi tiết: Đã nhập 1200 bản ghi.
+Status: SUCCEEDED
+Detail: Imported 1200 records.
 ```
 
-Các ID và kết quả trên chỉ là dữ liệu minh họa. Trong ứng dụng thực tế, command có thể bổ sung `job list`, `job result` hoặc `job forget` tùy theo chính sách lưu trạng thái. Registry trong ví dụ không có cơ chế dọn dẹp, vì vậy ứng dụng production cần đặt thời hạn lưu và xóa các job đã kết thúc theo chính sách retention để map không tăng vô hạn.
+The IDs and outputs above are illustrative. In real applications, commands might add `job list`, `job result`, or `job forget` depending on state retention policy. The registry in this example has no eviction mechanism, so production applications must enforce a retention window and remove completed jobs so the map does not grow unboundedly.
 
-## Dùng `@Async` thay cho gọi `TaskExecutor` trực tiếp
+## Using `@Async` instead of calling `TaskExecutor` directly
 
-Spring Framework cũng hỗ trợ đánh dấu một phương thức bean bằng `@Async`. Khi được gọi qua Spring proxy, phần thân phương thức được gửi sang `TaskExecutor` và caller nhận lại ngay. Cần bật async support bằng `@EnableAsync`:
+Spring Framework also supports annotating a bean method with `@Async`. When invoked through a Spring proxy, the method body is dispatched to a `TaskExecutor` and the caller returns immediately. Async support must be enabled with `@EnableAsync`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -380,7 +380,7 @@ public class AsyncConfiguration {
 }
 ```
 
-Ví dụ service trả về `CompletableFuture`:
+Example service returning a `CompletableFuture`:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -405,76 +405,76 @@ public class ReportAsyncService {
 }
 ```
 
-Lời gọi `generateAsync()` trả về một `CompletableFuture`. Caller có thể tiếp tục công việc khác rồi mới gọi `get()` hoặc kết hợp callback để nhận kết quả. Exception trong phương thức được biểu diễn trong future và được quan sát khi caller lấy kết quả hoặc đăng ký xử lý lỗi.
+Calling `generateAsync()` returns a `CompletableFuture`. The caller can proceed with other work before calling `get()` or attaching callbacks to consume the result. Exceptions inside the method are captured in the future and observed when the caller retrieves the result or registers an error handler.
 
-Một số điểm cần nhớ khi dùng `@Async`:
+Key points when using `@Async`:
 
-- `@EnableAsync` bật cơ chế xử lý annotation.
-- `@Async("shellJobExecutor")` chọn executor theo tên bean.
-- Với phương thức trả kết quả, dùng `Future` hoặc `CompletableFuture`.
-- Phương thức `void` không chuyển exception về caller; muốn xử lý cần cấu hình `AsyncUncaughtExceptionHandler`.
-- Mặc định Spring dùng proxy; lời gọi nội bộ từ một phương thức sang phương thức `@Async` khác trong cùng instance không đi qua proxy và không được chạy bất đồng bộ.
-- Đặt phương thức bất đồng bộ trong một service bean riêng và gọi từ command bean giúp tránh lỗi self-invocation.
+- `@EnableAsync` enables annotation processing.
+- `@Async("shellJobExecutor")` selects the executor by bean name.
+- For methods returning values, use `Future` or `CompletableFuture`.
+- `void` methods do not propagate exceptions to the caller; configure `AsyncUncaughtExceptionHandler` if you need custom handling.
+- By default Spring uses proxies; an internal call from one method to another `@Async` method on the same instance bypasses the proxy and executes synchronously.
+- Placing async methods in a dedicated service bean invoked from the command bean avoids self-invocation issues.
 
-`@Async` phù hợp khi cần chuyển một lời gọi service sang worker mà không tự quản lý queue và registry. Nếu người dùng cần hỏi trạng thái qua nhiều command, ứng dụng vẫn phải có một nơi lưu Job ID, trạng thái và kết quả. `@Async` không tự tạo màn hình theo dõi job.
+`@Async` fits well when offloading a service call to a worker without manually managing queues and registries. If users need to query status across multiple commands, the application still needs storage for Job ID, status, and results. `@Async` does not create a job-tracking UI automatically.
 
-## Chọn `TaskExecutor` hay `@Async`?
+## Choosing `TaskExecutor` or `@Async`?
 
-| Tiêu chí | `TaskExecutor` trực tiếp | `@Async` |
+| Criterion | Direct `TaskExecutor` | `@Async` |
 | --- | --- | --- |
-| Cách gọi | `execute(...)`; dùng `AsyncTaskExecutor.submit(...)` nếu cần `Future` | Gọi phương thức bean có annotation |
-| Cấu hình | Inject executor cụ thể | Cần `@EnableAsync` và executor phù hợp |
-| Trạng thái job | Ứng dụng tự quản lý | Ứng dụng vẫn phải tự quản lý nếu cần theo dõi |
-| Kết quả | `execute` không trả future; `AsyncTaskExecutor.submit` có thể trả `Future` | Phương thức trả `Future`/`CompletableFuture` |
-| Phạm vi xử lý | Chủ động tại điểm gửi task | Khai báo tại phương thức service |
-| Lỗi | Tự bắt trong `Runnable` hoặc xử lý qua `Future` | Lỗi trong future hoặc `AsyncUncaughtExceptionHandler` cho `void` |
-| Kiểm soát queue | Chọn executor và cấu hình pool trực tiếp | Vẫn dùng executor đã cấu hình |
+| Invocation style | `execute(...)`; use `AsyncTaskExecutor.submit(...)` if a `Future` is needed | Call annotated bean method |
+| Configuration | Inject specific executor | Requires `@EnableAsync` and matching executor |
+| Job status | Managed by application | Still must be managed by application if tracking is needed |
+| Return value | `execute` returns no future; `AsyncTaskExecutor.submit` can return `Future` | Method returns `Future`/`CompletableFuture` |
+| Control point | Explicit at task submission site | Declarative on service method |
+| Error handling | Catch inside `Runnable` or inspect `Future` | Captured in future, or `AsyncUncaughtExceptionHandler` for `void` |
+| Queue control | Choose executor and configure pool directly | Uses configured executor |
 
-Nếu command cần tạo Job ID, ghi trạng thái và kiểm soát trường hợp queue từ chối, gọi `TaskExecutor` trực tiếp làm luồng điều khiển rõ ràng. Nếu chỉ cần gọi một service bất đồng bộ và nhận future, `@Async` có thể ngắn gọn hơn.
+If the command needs to create a Job ID, record status, and handle queue rejections cleanly, calling `TaskExecutor` directly makes control flow explicit. If you simply need to invoke a service asynchronously and receive a future, `@Async` can be more concise.
 
-## Đừng ghi output trực tiếp từ worker vào terminal
+## Do not write output directly from workers to the terminal
 
-Trong REPL, command và worker có thể chạy trên hai thread khác nhau. Nếu worker ghi trực tiếp vào `System.out` hoặc terminal writer trong lúc người dùng đang nhập command khác, output có thể xen vào prompt hoặc làm hỏng dòng nhập.
+In a REPL, the command and worker can run on two different threads. If the worker writes directly to `System.out` or the terminal writer while the user is typing another command, output can interleave with the prompt or corrupt the input line.
 
-Nên để worker cập nhật trạng thái trong job registry, sau đó command `job status` đọc và trình bày thông tin. Nếu cần thông báo tự động trong REPL, hãy dùng cơ chế message/event của shell phù hợp với phiên bản và bảo đảm việc cập nhật được điều phối an toàn với terminal. Không chia sẻ `PrintWriter` của command cho worker như một cách thông báo mặc định.
+Let the worker update status in the job registry, and let a `job status` command read and display the information. If automatic REPL notifications are required, use your Spring Shell version's appropriate message/event mechanism and ensure updates are safely coordinated with the terminal. Do not pass the command's `PrintWriter` to the worker as a default notification channel.
 
-## Dữ liệu, transaction và context giữa các thread
+## Data, transactions, and context across threads
 
-Một tác vụ nền chạy trên thread khác với thread command. Vì vậy, không nên giả định các ngữ cảnh gắn với thread gọi ban đầu sẽ tự động được chuyển sang worker.
+A background task runs on a different thread from the command thread. Therefore, do not assume contexts bound to the original calling thread automatically transfer to the worker.
 
-- Truyền ID, giá trị bất biến hoặc DTO cần thiết sang worker thay vì truyền entity JPA đang được quản lý trong persistence context của command.
-- Mở transaction trong service được worker gọi nếu nghiệp vụ cần transaction. Transaction của thread command không tự lan sang thread nền.
-- Không dùng lazy-loaded entity sau khi session hoặc transaction ban đầu đã kết thúc.
-- Nếu cần SecurityContext, MDC hoặc thông tin tracing, cấu hình cơ chế truyền context phù hợp, chẳng hạn `TaskDecorator`; đừng giả định ThreadLocal tự chia sẻ giữa các thread.
-- Xác thực quyền và dữ liệu ở service thực thi, ngay trước thao tác có tác động. Việc command đã kiểm tra tham số lúc xếp hàng không thay thế kiểm tra quyền tại thời điểm worker chạy.
+- Pass IDs, immutable values, or required DTOs to the worker instead of passing JPA entities managed by the command's persistence context.
+- Open transactions inside the service invoked by the worker when business logic requires transactions. Transactions on the command thread do not propagate to background threads.
+- Never use lazy-loaded entities after the original session or transaction has closed.
+- If `SecurityContext`, MDC, or tracing info is required, configure an explicit context-propagation mechanism such as `TaskDecorator`; do not assume ThreadLocals are shared across threads.
+- Validate permissions and data in the executing service right before mutating operations. Validating arguments when the command queues a job does not replace checking permissions when the worker actually runs.
 
-Các quy tắc này đặc biệt quan trọng nếu tác vụ chạy sau một khoảng thời gian trong lúc người dùng đã thay đổi cấu hình hoặc quyền truy cập.
+These rules matter especially when a task executes later after the user may have changed configuration or access permissions.
 
-## Lỗi, hủy và giới hạn tài nguyên
+## Errors, cancellation, and resource limits
 
-### Không để exception biến mất
+### Do not let exceptions disappear
 
-Worker cần bắt và ghi log exception, cập nhật job thành `FAILED`, rồi cung cấp thông báo an toàn cho command trạng thái. Không chỉ log rồi để job mãi ở `RUNNING`.
+Workers must catch and log exceptions, mark the job `FAILED`, and provide a safe message for status commands. Never merely log an exception and leave the job stuck in `RUNNING`.
 
-Với `@Async` trả `Future`, exception có thể được quan sát khi đọc future. Với `@Async void`, Spring không thể trả exception cho caller; mặc định exception được log và có thể cấu hình `AsyncUncaughtExceptionHandler`. Với `TaskExecutor.execute`, tự bọc phần thân `Runnable` bằng `try/catch` và cập nhật trạng thái.
+With `@Async` returning a `Future`, exceptions are observed when reading the future. With `@Async void`, Spring cannot return exceptions to the caller; by default exceptions are logged and an `AsyncUncaughtExceptionHandler` can be configured. With `TaskExecutor.execute`, wrap the `Runnable` body in `try/catch` and update status explicitly.
 
-### Giới hạn số tác vụ
+### Limiting task count
 
-Pool và queue phải có giới hạn phù hợp với tài nguyên. Khi quá tải:
+Pools and queues must have limits suited to available resources. Under overload:
 
-- Từ chối tác vụ mới và báo người dùng thử lại.
-- Giới hạn số job đang chạy theo loại nghiệp vụ.
-- Không dùng queue vô hạn nếu tác vụ có thể được gửi liên tục.
-- Cân nhắc thời gian timeout và cơ chế retry có giới hạn.
-- Lưu lại trạng thái `REJECTED` hoặc thông báo tiếp nhận thất bại.
+- Reject new tasks and tell the user to retry later.
+- Limit concurrent running jobs by business type.
+- Never use unbounded queues if tasks can be submitted continuously.
+- Consider timeouts and bounded retry policies.
+- Record `REJECTED` status or report submission failure.
 
-Không tự động retry mọi exception. Lỗi dữ liệu đầu vào thường không thể giải quyết bằng retry; lỗi tạm thời của dịch vụ phụ thuộc có thể cần retry với backoff và giới hạn số lần.
+Do not automatically retry every exception. Bad input cannot be fixed by retrying; transient downstream errors may merit retries with backoff and capped attempts.
 
-### Hủy tác vụ
+### Cancelling tasks
 
-Hủy một job không chỉ là đổi trạng thái thành `CANCELLED`. Worker phải có cách nhận tín hiệu hủy và dừng ở điểm an toàn. Nếu dùng `Future.cancel(true)`, thread có thể nhận interrupt; code nghiệp vụ cần kiểm tra interrupt hoặc dùng cancellation token và dọn tài nguyên trong `finally`. Một tác vụ đang chạy I/O hoặc gọi hệ thống bên ngoài có thể không dừng ngay khi bị interrupt.
+Cancelling a job is more than flipping status to `CANCELLED`. The worker must have a way to receive the cancel signal and stop at a safe point. Using `Future.cancel(true)` may interrupt the thread; business code must check interrupts or cancellation tokens and clean up resources in `finally`. Tasks blocked on I/O or external calls may not stop immediately upon interruption.
 
-Ví dụ kiểm tra interrupt trong vòng lặp:
+Example checking interruption inside a loop:
 
 ```java
 import java.util.concurrent.CancellationException;
@@ -487,76 +487,76 @@ for (ImportRecord record : records) {
 }
 ```
 
-Không cung cấp lệnh hủy nếu service không có cơ chế dừng thực sự và cập nhật trạng thái nhất quán.
+Do not expose a cancel command unless the service actually supports stopping execution and updating status consistently.
 
-## Shutdown và khác biệt giữa REPL với command chạy một lần
+## Shutdown and differences between REPL and single-run commands
 
-Tác vụ nền trong một shell tương tác thường có thể tiếp tục khi command đã trả về, vì ứng dụng vẫn đang giữ REPL mở. Người dùng có thể gọi `job status` trong cùng tiến trình.
+Background tasks in an interactive shell can usually keep running after the command returns because the application keeps the REPL open. Users can invoke `job status` within the same process.
 
-Với một lần chạy non-interactive, runner thực thi command rồi hoàn tất luồng khởi động. Nếu command chỉ gửi job vào executor và trả ID, tiến trình có thể đi vào shutdown trước khi công việc hoàn tất, tùy vòng đời application context và executor. Thread nền có thể giữ JVM sống trong một số cấu hình, nhưng không nên dựa vào chi tiết này để bảo đảm job được thực hiện.
+In a non-interactive run, the runner executes the command and completes the startup flow. If the command merely submits a job to an executor and returns an ID, the process may enter shutdown before work completes, depending on application context and executor lifecycles. Non-daemon threads can keep the JVM alive in some setups, but you should not rely on that detail to guarantee job completion.
 
-Spring Shell 3.4.x có thuộc tính `spring.shell.context.close` để yêu cầu đóng context sau khi shell hoàn tất logic thực thi. Khi bật thuộc tính này, ứng dụng phải cân nhắc kỹ các worker đang chạy. `ThreadPoolTaskExecutor` có thể được cấu hình chờ tác vụ trong shutdown, nhưng thời gian chờ vẫn hữu hạn và tác vụ có thể chưa hoàn thành khi tiến trình bị dừng.
+Spring Shell 3.4.x provides the `spring.shell.context.close` property to close the context after the shell finishes executing. When enabled, the application must carefully account for active workers. `ThreadPoolTaskExecutor` can be configured to await tasks on shutdown, yet wait times remain finite and work may remain unfinished when the process exits.
 
-Với một command chạy một lần trong CI, chọn một trong các cách sau:
+For single-run commands in CI, choose one of the following:
 
-- Thực thi đồng bộ để exit code phản ánh kết quả cuối.
-- Gửi task và chờ `Future.get()` hoặc cơ chế chờ tương đương trước khi kết thúc command.
-- Chuyển công việc sang một worker/queue độc lập có vòng đời dài hơn tiến trình CLI, rồi chỉ trả mã tiếp nhận.
+- Execute synchronously so the exit code reflects the final result.
+- Submit the task and wait on `Future.get()` or an equivalent barrier before finishing the command.
+- Offload work to an independent worker/queue outliving the CLI process, and return only an acceptance receipt.
 
-Nếu cần công việc tiếp tục sau khi đóng terminal hoặc khởi động lại ứng dụng, job registry trong bộ nhớ và executor cục bộ không đủ. Dùng database/hàng đợi bền vững và worker độc lập.
+If work must continue after closing the terminal or restarting the application, an in-memory job registry and local executor are insufficient. Use a database/durable queue and an independent worker.
 
-## Kiểm thử đồng bộ và bất đồng bộ
+## Testing synchronous and asynchronous execution
 
-Kiểm thử phải xác minh thời điểm command trả về, trạng thái job và lỗi từ worker:
+Tests should verify when the command returns, job statuses, and worker errors:
 
-| Trường hợp | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Command đồng bộ thành công | Command chỉ trả kết quả sau khi service hoàn tất |
-| Command đồng bộ thất bại | Exception được xử lý theo quy tắc lỗi của shell |
-| Gửi job nền | Command trả Job ID mà không chờ nghiệp vụ hoàn tất |
-| Worker nhận job | Trạng thái chuyển từ `QUEUED` sang `RUNNING` |
-| Worker thành công | Trạng thái thành `SUCCEEDED` và có kết quả |
-| Worker thất bại | Trạng thái thành `FAILED`, log có exception và detail không lộ bí mật |
-| Queue đầy | Job bị từ chối và command không báo tiếp nhận thành công |
-| Đọc trạng thái | Job ID hợp lệ trả snapshot mới nhất |
-| Job không tồn tại | Command trả thông báo dễ hiểu |
-| Nhiều command đồng thời | Job registry và cập nhật trạng thái an toàn luồng |
-| Shutdown | Worker được xử lý theo chính sách chờ hoặc hủy đã cấu hình |
-| Non-interactive | Process không kết thúc trước khi công việc bắt buộc hoàn tất |
+| Synchronous command succeeds | Command returns only after service finishes |
+| Synchronous command fails | Exception follows shell error-handling rules |
+| Submit background job | Command returns Job ID without waiting for business work |
+| Worker picks up job | Status transitions from `QUEUED` to `RUNNING` |
+| Worker succeeds | Status becomes `SUCCEEDED` with result |
+| Worker fails | Status becomes `FAILED`, logs have exception, detail leaks no secrets |
+| Queue full | Job is rejected and command does not claim acceptance |
+| Read status | Valid Job ID returns latest snapshot |
+| Non-existent job | Command returns clear message |
+| Multiple concurrent commands | Job registry and status updates are thread-safe |
+| Shutdown | Workers are handled according to configured wait or cancel policy |
+| Non-interactive | Process does not exit before required work finishes |
 
-Đối với test bất đồng bộ, tránh dùng `Thread.sleep(...)` để đoán khi nào worker hoàn thành. Dùng `CountDownLatch`, `CompletableFuture`, Awaitility hoặc một cơ chế đồng bộ trong test để chờ điều kiện cụ thể. Test nên kiểm tra cả trạng thái cuối lẫn việc command đã trả về đúng thời điểm.
+For asynchronous tests, avoid `Thread.sleep(...)` to guess when a worker finishes. Use `CountDownLatch`, `CompletableFuture`, Awaitility, or another test synchronization primitive to wait for concrete conditions. Tests should check both the final state and that the command returned at the expected time.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ command tự chạy nền | Command vẫn giữ REPL cho đến khi method trả về | Gửi công việc sang `TaskExecutor` hoặc gọi service `@Async` |
-| Đánh dấu `@Async` trên method trong cùng class rồi tự gọi | Self-invocation không đi qua proxy, nên vẫn chạy đồng bộ | Gọi qua một Spring bean khác hoặc dùng executor trực tiếp |
-| Dùng `@Async void` nhưng không xử lý lỗi | Caller không nhận được exception | Dùng `Future` hoặc cấu hình `AsyncUncaughtExceptionHandler` |
-| Trả Job ID trước khi ghi bản ghi trạng thái | Worker có thể chạy trước khi status command tìm thấy job | Lưu job trước khi submit task |
-| Không xử lý queue rejection | Người dùng tưởng job đã được tiếp nhận | Bắt `TaskRejectedException` và báo rõ |
-| Dùng queue vô hạn | Tác vụ chờ có thể tiêu thụ hết bộ nhớ | Đặt queue capacity và chính sách từ chối |
-| Worker ghi trực tiếp vào terminal | Output xen vào prompt hoặc dòng nhập | Worker cập nhật job state; command hiển thị trạng thái |
-| Dùng entity JPA từ thread command | Persistence context không còn hợp lệ hoặc lazy loading lỗi | Truyền ID/DTO và mở transaction trong worker service |
-| Giả định ThreadLocal tự truyền sang worker | Mất security, tracing hoặc MDC context | Cấu hình `TaskDecorator` hoặc cơ chế context propagation |
-| Job registry chỉ ở RAM nhưng cần phục hồi sau restart | Mất trạng thái và kết quả | Lưu bền vững hoặc dùng queue/worker độc lập |
-| Fire-and-forget trong non-interactive CLI | Tiến trình có thể shutdown trước khi job hoàn tất | Chờ kết quả hoặc chuyển job sang dịch vụ chạy lâu dài |
-| Hủy job chỉ bằng cách đổi trạng thái | Worker vẫn tiếp tục thao tác | Dùng interrupt/cancellation token và điểm dừng an toàn |
+| Assuming commands run in background automatically | Command blocks REPL until method returns | Offload work to `TaskExecutor` or call `@Async` service |
+| Annotating `@Async` on same-class method and self-invoking | Self-invocation bypasses proxy, running synchronously | Call through another Spring bean or use executor directly |
+| Using `@Async void` without error handling | Caller never sees exceptions | Return `Future` or configure `AsyncUncaughtExceptionHandler` |
+| Returning Job ID before saving status record | Worker may start before status command finds job | Persist job record before submitting task |
+| Ignoring queue rejections | Users think the job was accepted | Catch `TaskRejectedException` and report clearly |
+| Using an unbounded queue | Queued tasks can exhaust memory | Set queue capacity and rejection policy |
+| Worker writes directly to terminal | Output interleaves with prompt or user input | Worker updates job state; command displays status |
+| Passing JPA entities from command thread | Persistence context invalid or lazy loading fails | Pass IDs/DTOs and open transactions in worker service |
+| Assuming ThreadLocal propagates automatically | Loses security, tracing, or MDC context | Configure `TaskDecorator` or context propagation |
+| In-memory job registry when restart recovery is needed | Loses state and results | Persist durably or use independent queue/worker |
+| Fire-and-forget in non-interactive CLI | Process may shut down before job completes | Await result or hand off to a long-lived service |
+| Cancelling job merely by changing status flag | Worker keeps executing work | Use interrupts/cancellation tokens and safe stopping points |
 
-## Quy trình chọn mô hình thực thi
+## Process for choosing an execution model
 
-1. Đo thời gian xử lý và xác định người dùng có cần chờ kết quả cuối hay không.
-2. Nếu tác vụ ngắn hoặc command chạy một lần cần exit code cuối, giữ thực thi đồng bộ.
-3. Nếu cần tiếp tục thao tác trong REPL, gửi công việc sang `TaskExecutor` hoặc service `@Async`.
-4. Khi command trả sớm, tạo Job ID và lưu trạng thái trước khi submit.
-5. Giới hạn pool/queue, xử lý từ chối và quản lý lỗi trong worker.
-6. Cung cấp command kiểm tra trạng thái và kết quả; không để worker ghi terminal trực tiếp.
-7. Xác định chính sách shutdown, hủy, lưu trạng thái và phục hồi.
-8. Kiểm thử cả interactive REPL, non-interactive runner và tình huống queue quá tải.
+1. Measure execution duration and determine whether users must wait for the final outcome.
+2. If tasks are short or single-run commands require the final exit code, keep execution synchronous.
+3. If users must keep interacting in the REPL, submit work to a `TaskExecutor` or `@Async` service.
+4. When a command returns early, generate a Job ID and persist status before submitting.
+5. Bound pools/queues, handle rejections, and manage errors in workers.
+6. Provide commands to check status and results; never let workers write to the terminal directly.
+7. Define policies for shutdown, cancellation, state retention, and recovery.
+8. Test interactive REPL, non-interactive runners, and queue saturation scenarios.
 
-Thực thi đồng bộ giúp command có kết quả rõ ràng ngay trong một lần gọi. Tác vụ nền giúp REPL tiếp tục nhận lệnh trong lúc worker xử lý công việc dài. Khi chuyển sang bất đồng bộ, ứng dụng phải bổ sung Job ID, trạng thái, xử lý lỗi, giới hạn tài nguyên và chính sách vòng đời; nếu không, việc command trả về sớm chỉ che đi công việc chưa hoàn tất.
+Synchronous execution gives commands straightforward results in a single call. Background tasks keep the REPL responsive while workers process long operations. When moving to asynchronous execution, the application must add Job IDs, status tracking, error handling, resource bounds, and lifecycle policies; otherwise, early command returns merely hide unfinished work.
 
-## Tài liệu tham khảo
+## References
 
 - [Command Execution – Spring Shell 3.4.3](https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/execution.html)
 - [Execution and Shell Runners – Spring Shell 3.4.x](https://docs.spring.io/spring-shell/reference/3.4/execution.html)
@@ -565,4 +565,4 @@ Thực thi đồng bộ giúp command có kết quả rõ ràng ngay trong một
 - [Task Execution and Scheduling – Spring Boot 3.4](https://docs.spring.io/spring-boot/3.4/reference/features/task-execution-and-scheduling.html)
 - [@EnableAsync API – Spring Framework](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/annotation/EnableAsync.html)
 - [@Async API – Spring Framework](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/annotation/Async.html)
-- [ThreadPoolTaskExecutor API – Spring Framework](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html)
+- [ThreadPoolTaskExecutor API – Spring Framework](https://docs.spring.io/spring-framework/docs/6.1.14/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html)

@@ -1,45 +1,45 @@
-# Biểu diễn required, optional và nullable
+# Representing Required, Optional, and Nullable
 
-Khi mô hình gọi một công cụ, dữ liệu đầu vào thường được biểu diễn dưới dạng một JSON object theo schema mà ứng dụng cung cấp. Ba khái niệm `required`, `optional` và `nullable` quyết định cách hiểu dữ liệu đó: một trường có bắt buộc xuất hiện hay không, và nếu xuất hiện thì có được phép mang giá trị `null` hay không.
+When a model invokes a tool, input data is typically represented as a JSON object conforming to the schema provided by the application. Three concepts—`required`, `optional`, and `nullable`—govern how that data is interpreted: whether a field must appear, and if it appears, whether it is allowed to hold the value `null`.
 
-Ba khái niệm này không đồng nghĩa. `required` nói về sự hiện diện của thuộc tính; `nullable` nói về tập giá trị thuộc tính được phép nhận; `optional` có nghĩa thuộc tính có thể vắng mặt. Nếu nhầm lẫn, ứng dụng có thể bỏ qua dữ liệu cần thiết, áp dụng giá trị mặc định sai hoặc hiểu nhầm yêu cầu xóa dữ liệu thành yêu cầu không thay đổi dữ liệu.
+These three concepts are not synonymous. `required` governs property presence; `nullable` governs the set of values a property may accept; `optional` means the property may be omitted. Confusing them can lead an application to drop necessary data, apply wrong defaults, or mistake a request to delete a value for a request to leave it unchanged.
 
-Trong Spring AI, `@ToolParam(required = false)` giúp khai báo tham số không bắt buộc trong định nghĩa công cụ. Việc cho phép giá trị JSON `null` là một yêu cầu khác và cần được thể hiện, kiểm tra theo schema thực tế mà integration gửi đến provider. Ứng dụng vẫn phải xử lý trường hợp thiếu giá trị và xác thực dữ liệu ở runtime.
+In Spring AI, `@ToolParam(required = false)` declares an optional parameter in the tool definition. Allowing JSON `null` is a separate requirement and must be expressed and verified against the actual schema the integration sends to the provider. The application must still handle missing values and validate data at runtime.
 
-## Phân biệt ba khái niệm
+## Distinguishing the Three Concepts
 
-- **Required:** thuộc tính phải có mặt trong JSON object. Giá trị của nó vẫn có thể là `null` nếu schema cho phép.
-- **Optional:** thuộc tính có thể không xuất hiện trong JSON object. Nếu thuộc tính xuất hiện, giá trị phải tuân theo schema của thuộc tính đó.
-- **Nullable:** thuộc tính được phép nhận JSON `null`. Nullable không nói thuộc tính có thể bị bỏ qua hay không.
+- **Required:** the property must be present in the JSON object. Its value may still be `null` if the schema permits it.
+- **Optional:** the property may be omitted from the JSON object. If it appears, its value must conform to that property's schema.
+- **Nullable:** the property is allowed to receive JSON `null`. Nullable does not say whether the property may be omitted.
 
-Ví dụ, với object có các thuộc tính `query`, `limit` và `cursor`:
+For example, consider an object with properties `query`, `limit`, and `cursor`:
 
-| Trạng thái | `query` | `limit` | `cursor` |
+| State | `query` | `limit` | `cursor` |
 | --- | --- | --- | --- |
-| Required, non-null | Phải xuất hiện và phải là chuỗi | — | — |
-| Optional, non-null | — | Có thể vắng mặt; nếu có phải là số nguyên | — |
-| Optional, nullable | — | — | Có thể vắng mặt; nếu có là chuỗi hoặc `null` |
+| Required, non-null | Must be present and must be a string | — | — |
+| Optional, non-null | — | May be omitted; if present, must be an integer | — |
+| Optional, nullable | — | — | May be omitted; if present, may be a string or `null` |
 
-Điểm cần nhớ là một thuộc tính có thể vừa `required` vừa `nullable`. Ví dụ, API cập nhật hồ sơ có thể yêu cầu client luôn gửi trường `middleName`, nhưng cho phép giá trị `null` để biểu thị người dùng không có tên đệm. Ngược lại, một trường `nickname` có thể optional và non-null: nếu không muốn cập nhật biệt danh thì bỏ trường; nếu gửi thì phải là chuỗi.
+Remember that a property can be both `required` and `nullable`. For instance, a profile update API might require clients to always send `middleName`, while allowing `null` to indicate the user has no middle name. Conversely, a `nickname` field can be optional and non-null: omit the field if you do not want to update the nickname; if you send it, it must be a string.
 
-## Bốn trạng thái thường gặp
+## Four Common Combinations
 
-Kết hợp sự hiện diện và khả năng nhận `null` tạo ra bốn cách khai báo phổ biến:
+Combining presence and `null` acceptance yields four common declarations:
 
-| Khai báo | Thuộc tính có thể vắng mặt? | Có thể nhận `null`? | Ví dụ ý nghĩa |
+| Declaration | May Be Omitted? | May Receive `null`? | Semantic Example |
 | --- | --- | --- | --- |
-| Required, non-null | Không | Không | Mã đơn hàng bắt buộc phải có và phải là chuỗi hợp lệ. |
-| Required, nullable | Không | Có | Trường ghi chú phải được gửi; `null` có nghĩa xóa ghi chú. |
-| Optional, non-null | Có | Không | Giới hạn số kết quả; bỏ qua để dùng mặc định, nếu gửi phải là số nguyên. |
-| Optional, nullable | Có | Có | Bộ lọc ngày kết thúc có thể không gửi hoặc gửi `null` để biểu thị không giới hạn. |
+| Required, non-null | No | No | Order ID must be present and must be a valid string. |
+| Required, nullable | No | Yes | Note field must be sent; `null` means clear the note. |
+| Optional, non-null | Yes | No | Result limit; omit to use default, or send an integer. |
+| Optional, nullable | Yes | Yes | End-date filter may be omitted or sent as `null` to mean unbounded. |
 
-Một JSON object có thể thể hiện các trạng thái này bằng cách kết hợp `properties` và mảng `required` trong JSON Schema. Kiểu dữ liệu cho phép `null` phải được khai báo riêng.
+A JSON object expresses these states by combining `properties` and the `required` array in JSON Schema. Allowing `null` as a value type must be declared separately.
 
-## Biểu diễn bằng JSON Schema
+## Representing in JSON Schema
 
-Trong JSON Schema, `required` là một danh sách ở cấp object, chứa tên những thuộc tính bắt buộc. Nó không phải một thuộc tính boolean bên trong từng property. Kiểu dữ liệu của property mô tả giá trị được phép nhận.
+In JSON Schema, `required` is an object-level list containing the names of required properties. It is not a boolean attribute inside each property. A property's type describes the values it is permitted to hold.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -47,28 +47,28 @@ Ví dụ:
   "properties": {
     "query": {
       "type": "string",
-      "description": "Từ khóa cần tìm"
+      "description": "Search keyword"
     },
     "limit": {
       "type": "integer",
-      "description": "Số kết quả tối đa; bỏ qua để dùng mặc định"
+      "description": "Maximum number of results; omit to use default"
     },
     "cursor": {
       "type": ["string", "null"],
-      "description": "Con trỏ trang tiếp theo; có thể bỏ qua hoặc gửi null nếu không có"
+      "description": "Next page cursor; may be omitted or null if unavailable"
     }
   },
   "required": ["query"]
 }
 ```
 
-Trong schema này:
+In this schema:
 
-- `query` phải xuất hiện vì tên trường nằm trong `required`; kiểu `string` không cho phép `null`.
-- `limit` không nằm trong `required`, nên có thể bị bỏ qua. Nếu xuất hiện, giá trị phải là số nguyên; `null` không hợp lệ theo schema này.
-- `cursor` cũng có thể bị bỏ qua. Nếu xuất hiện, giá trị có thể là chuỗi hoặc `null` vì kiểu được khai báo là `string` hoặc `null`.
+- `query` must appear because its name is in `required`; type `string` does not allow `null`.
+- `limit` is not in `required`, so it may be omitted. If present, its value must be an integer; `null` is invalid under this schema.
+- `cursor` may also be omitted. If present, its value may be a string or `null` because its type is declared as `string` or `null`.
 
-Để biểu diễn một trường required nhưng nullable, thêm tên trường vào `required` và cho phép kiểu `null`:
+To represent a required yet nullable field, add the field name to `required` and allow type `null`:
 
 ```json
 {
@@ -76,14 +76,14 @@ Trong schema này:
   "properties": {
     "middleName": {
       "type": ["string", "null"],
-      "description": "Tên đệm; null nếu người dùng không có tên đệm"
+      "description": "Middle name; null if the user has no middle name"
     }
   },
   "required": ["middleName"]
 }
 ```
 
-Một số schema hoặc API có thể biểu diễn union type bằng `anyOf` thay vì mảng `type`, ví dụ:
+Some schemas or APIs represent union types with `anyOf` instead of a `type` array, for example:
 
 ```json
 {
@@ -94,13 +94,13 @@ Một số schema hoặc API có thể biểu diễn union type bằng `anyOf` t
 }
 ```
 
-Đây là các cách biểu diễn khái niệm trong JSON Schema. Provider có thể hỗ trợ một tập con hoặc yêu cầu cấu trúc khác trong một chế độ cụ thể. Cần kiểm tra schema cuối cùng được gửi đi và giới hạn của API đang sử dụng.
+These are conceptual representations in JSON Schema. A provider may support only a subset or require a different structure in a specific mode. Inspect the final outgoing schema and check the limits of the API you are using.
 
-## Ánh xạ vào tham số `@Tool` trong Spring AI
+## Mapping to `@Tool` Parameters in Spring AI
 
-Với phương thức công cụ được đánh dấu `@Tool`, `@ToolParam` mô tả từng tham số và cho biết tham số có bắt buộc hay không. `required` mặc định là `true`; đặt `required = false` khi mô hình có thể bỏ qua tham số.
+For tool methods annotated with `@Tool`, `@ToolParam` describes each parameter and indicates whether it is required. `required` defaults to `true`; set `required = false` when the model may omit the parameter.
 
-Ví dụ một truy vấn có tham số bắt buộc và tham số tùy chọn:
+Example of a query with required and optional parameters:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -108,35 +108,35 @@ import org.springframework.ai.tool.annotation.ToolParam;
 
 public class CatalogTools {
 
-    @Tool(description = "Tìm sản phẩm theo từ khóa và giới hạn số kết quả")
+    @Tool(description = "Search products by keyword and limit the number of results")
     public String searchProducts(
-            @ToolParam(description = "Từ khóa tên hoặc mã sản phẩm cần tìm")
+            @ToolParam(description = "Keyword of product name or code to search")
             String query,
             @ToolParam(
-                    description = "Số kết quả tối đa từ 1 đến 20; bỏ qua để dùng mặc định 10",
+                    description = "Maximum results from 1 to 20; omit to default to 10",
                     required = false)
             Integer limit) {
 
         int effectiveLimit = limit == null ? 10 : limit;
         if (query == null || query.isBlank()) {
-            throw new IllegalArgumentException("query không được để trống");
+            throw new IllegalArgumentException("query must not be blank");
         }
         if (effectiveLimit < 1 || effectiveLimit > 20) {
-            throw new IllegalArgumentException("limit phải nằm trong khoảng 1 đến 20");
+            throw new IllegalArgumentException("limit must be between 1 and 20");
         }
 
-        return "Tìm " + query + " với giới hạn " + effectiveLimit;
+        return "Search " + query + " with limit " + effectiveLimit;
     }
 }
 ```
 
-Trong ví dụ, `query` là required và `limit` là optional. `Integer` được dùng thay cho `int` vì kiểu wrapper có thể biểu diễn `null` trong Java. Khi tham số tùy chọn bị bỏ qua, mã ứng dụng áp dụng giá trị mặc định 10.
+In this example, `query` is required and `limit` is optional. `Integer` is used instead of `int` because the wrapper type can represent `null` in Java. When the optional parameter is omitted, the application code applies the default value of 10.
 
-### `required = false` không đồng nghĩa nullable
+### `required = false` Does Not Mean Nullable
 
-Đây là điểm dễ nhầm nhất khi khai báo tool. `@ToolParam(required = false)` nói rằng mô hình có thể không gửi thuộc tính. Nó không nên được hiểu là một cam kết độc lập rằng JSON `null` cũng hợp lệ với mọi schema và mọi provider.
+This is the easiest thing to confuse when declaring tools. `@ToolParam(required = false)` states that the model may omit sending the property. It should not be read as an independent guarantee that JSON `null` is valid across every schema and every provider.
 
-Ví dụ, nếu schema cuối cùng khai báo:
+For example, if the final schema declares:
 
 ```json
 {
@@ -148,41 +148,41 @@ Ví dụ, nếu schema cuối cùng khai báo:
 }
 ```
 
-thì `{}` hợp lệ, nhưng `{"limit": null}` không hợp lệ vì kiểu của `limit` chỉ là `integer`. Nếu muốn chấp nhận cả hai dạng, schema phải cho phép `null` trong kiểu của property, và callback phải có cách xử lý trường hợp đó.
+then `{}` is valid, whereas `{"limit": null}` is invalid because `limit` has type `integer` only. If you want to accept both forms, the schema must allow `null` in the property's type, and the callback must know how to handle that case.
 
-Không nên giả định rằng một annotation nullable của Java, một kiểu wrapper hoặc `Optional<T>` luôn được chuyển thành JSON Schema nullable giống nhau ở mọi phiên bản Spring AI. Hãy xem schema mà tool callback thực sự công bố và thử dữ liệu đầu vào với đúng provider/integration đang dùng.
+Do not assume that a Java nullable annotation, a wrapper type, or `Optional<T>` always translates into the same nullable JSON Schema across all Spring AI versions. Inspect the schema actually published by the tool callback and test inputs against your actual provider/integration.
 
-## Nullable trong Java và JSON là hai tầng khác nhau
+## Nullability in Java and JSON Are Two Different Layers
 
-Java có nhiều cách thể hiện khả năng vắng giá trị, nhưng chúng không tự động tương đương với các trạng thái trong JSON Schema:
+Java has several ways to express the absence of a value, but they do not automatically correspond to JSON Schema states:
 
-| Java | Có thể chứa `null` ở runtime? | Ghi chú khi thiết kế tool |
+| Java | Can Hold `null` at Runtime? | Tool Design Notes |
 | --- | --- | --- |
-| `int`, `boolean` | Không | Không biểu diễn trực tiếp được giá trị null; không phù hợp nếu cần phân biệt thiếu với `0` hoặc `false`. |
-| `Integer`, `Boolean` | Có | Có thể nhận `null`, nhưng schema vẫn phải cho phép null nếu muốn mô hình gửi JSON null. |
-| `String`, DTO, collection | Có | Có thể là null ở runtime; kiểu Java tham chiếu không tự chứng minh schema cho phép null. |
-| `Optional<T>` | Bản thân wrapper không dùng null trong cách dùng thông thường | Cách ánh xạ sang schema và cách bind phụ thuộc framework; không nên dùng thay cho `required = false` nếu chưa xác nhận hỗ trợ. |
+| `int`, `boolean` | No | Cannot represent null directly; unsuitable if missing must be distinguished from `0` or `false`. |
+| `Integer`, `Boolean` | Yes | Can receive `null`, yet the schema must still allow null if you want the model to send JSON null. |
+| `String`, DTO, collection | Yes | Can be null at runtime; a Java reference type alone does not prove the schema allows null. |
+| `Optional<T>` | Wrapper itself avoids null in standard usage | Schema mapping and binding depend on the framework; do not substitute it for `required = false` without verifying support. |
 
-`null` trong Java là một giá trị tham chiếu đặc biệt. `null` trong JSON là một literal có mặt trong dữ liệu. Thuộc tính không xuất hiện trong JSON lại là một trạng thái khác. Khi framework bind JSON vào tham số Java, hai trường hợp “không có thuộc tính” và “thuộc tính có giá trị null” có thể cùng trở thành một giá trị Java `null`. Nếu nghiệp vụ cần phân biệt hai trường hợp, một tham số Java đơn lẻ có thể không giữ đủ thông tin.
+In Java, `null` is a special reference value. In JSON, `null` is a literal present in the payload. A property missing from JSON is yet another state. When the framework binds JSON into Java parameters, "property absent" and "property has value null" can collapse into the same Java `null`. If business logic must distinguish those two cases, a single Java parameter may not preserve enough information.
 
-## Phân biệt bỏ qua, giữ nguyên và xóa giá trị
+## Distinguishing Omitted, Unchanged, and Cleared Values
 
-Sự khác biệt giữa absent và null đặc biệt quan trọng với công cụ cập nhật dữ liệu. Hãy xét công cụ cập nhật hồ sơ có trường `displayName`:
+The difference between absent and null is especially critical for update tools. Consider a profile update tool with a `displayName` field:
 
-| Đầu vào | Ý nghĩa nghiệp vụ có thể chọn |
+| Input | Possible Business Semantics |
 | --- | --- |
-| Không có `displayName` | Không thay đổi tên hiển thị hiện tại. |
-| `"displayName": "Minh Anh"` | Đặt tên hiển thị thành “Minh Anh”. |
-| `"displayName": null` | Xóa tên hiển thị, nếu nghiệp vụ cho phép. |
-| `"displayName": ""` | Gửi chuỗi rỗng; ứng dụng phải quy định có hợp lệ hay không. |
+| No `displayName` | Keep the current display name unchanged. |
+| `"displayName": "Minh Anh"` | Set the display name to "Minh Anh". |
+| `"displayName": null` | Clear the display name, if business rules allow. |
+| `"displayName": ""` | Empty string sent; the application must define whether it is valid. |
 
-Nếu callback chuyển cả absent và null thành `null`, ứng dụng không thể tự biết người gọi muốn giữ nguyên hay xóa trường. Có ba cách thiết kế thường dùng:
+If the callback turns both absent and null into `null`, the application cannot tell whether the caller wants to keep or clear the field. Three design patterns are commonly used:
 
-1. **Không cần phân biệt:** quy ước absent và null cùng có nghĩa là dùng giá trị mặc định hoặc không lọc. Ghi rõ quy ước này trong description và xử lý nhất quán.
-2. **Dùng cờ thao tác tường minh:** thêm trường như `clearDisplayName` hoặc `updateDisplayName` để biểu diễn ý định cập nhật/xóa. Kiểm tra các tổ hợp trường để tránh yêu cầu mâu thuẫn.
-3. **Giữ trạng thái hiện diện của JSON:** dùng callback tùy chỉnh nhận dữ liệu JSON thô hoặc một cấu trúc giữ cả `containsKey` và value, nếu nghiệp vụ cần phân biệt chính xác absent với explicit null.
+1. **No distinction needed:** treat both absent and null as meaning use the default or apply no filter. Document this convention clearly in the description and handle it consistently.
+2. **Use explicit operation flags:** add fields such as `clearDisplayName` or `updateDisplayName` to represent update/clear intent. Validate field combinations to avoid contradictory requests.
+3. **Preserve JSON presence state:** use a custom callback that inspects raw JSON or a structure preserving both `containsKey` and value, when business rules require distinguishing absent from explicit null.
 
-Ví dụ dùng cờ thao tác:
+Example using an operation flag:
 
 ```json
 {
@@ -190,105 +190,105 @@ Ví dụ dùng cờ thao tác:
   "properties": {
     "updateDisplayName": {
       "type": "boolean",
-      "description": "Có thực hiện cập nhật tên hiển thị hay không"
+      "description": "Whether to update the display name"
     },
     "displayName": {
       "type": ["string", "null"],
-      "description": "Tên mới; null để xóa tên nếu updateDisplayName là true"
+      "description": "New name; null to clear the name when updateDisplayName is true"
     }
   },
   "required": ["updateDisplayName", "displayName"]
 }
 ```
 
-Trong thiết kế này, cả hai trường luôn xuất hiện. Ứng dụng kiểm tra `updateDisplayName`; nếu là `false`, bỏ qua thay đổi, nếu là `true` thì áp dụng `displayName`, bao gồm trường hợp null để xóa. Đây là một hợp đồng rõ ràng hơn khi thao tác có tác động phụ.
+In this design, both fields always appear. The application checks `updateDisplayName`; if `false`, it skips the change; if `true`, it applies `displayName`, including `null` to clear. This creates a much clearer contract for operations with side effects.
 
-## Giá trị mặc định thuộc về ứng dụng
+## Defaults Belong to the Application
 
-JSON Schema có thể chứa metadata `default` trong một số trường hợp, nhưng không nên giả định provider sẽ tự điền giá trị đó vào tool call. `@ToolParam(description = "... mặc định 10 ...", required = false)` cũng chỉ giúp mô hình hiểu quy ước; nó không tự gán 10 cho biến Java.
+JSON Schema may contain `default` metadata in some cases, yet you should not assume the provider will automatically populate that value in a tool call. `@ToolParam(description = "... defaults to 10 ...", required = false)` likewise only informs the model of the convention; it does not assign 10 to the Java variable automatically.
 
-Hãy áp dụng mặc định trong callback hoặc service:
+Apply defaults inside the callback or service:
 
 ```java
 int effectiveLimit = limit == null ? 10 : limit;
 ```
 
-Nếu tham số có thể vắng mặt, mô tả nên nói rõ hành vi mặc định. Đồng thời, mã ứng dụng phải kiểm tra giới hạn và không để giá trị ngoài phạm vi đi vào truy vấn. Với thao tác cập nhật, không nên dùng giá trị mặc định nếu nó có thể làm thay đổi dữ liệu ngoài ý muốn.
+If a parameter may be absent, the description should explain the default behavior. At the same time, application code must validate bounds and prevent out-of-range values from reaching queries. For update operations, avoid applying defaults that could unintentionally overwrite existing data.
 
-## Chế độ strict và giới hạn của provider
+## Strict Mode and Provider Restrictions
 
-Một số API của nhà cung cấp có chế độ strict cho tool schema hoặc structured output. Chế độ này có thể áp đặt các ràng buộc bổ sung, chẳng hạn yêu cầu mọi thuộc tính phải được liệt kê trong `required` và dùng union với `null` để biểu diễn trường mà ứng dụng xem là tùy chọn. Khi đó, khái niệm optional ở hợp đồng nghiệp vụ có thể được biểu diễn khác với schema JSON thông thường.
+Some provider APIs offer a strict mode for tool schemas or structured outputs. That mode may impose extra rules, such as requiring every property to be listed in `required` and using a union with `null` to express fields the application treats as optional. In such cases, what is conceptually optional in the business contract may be represented differently from standard JSON Schema.
 
-Vì vậy, khi bật strict mode:
+Therefore, when strict mode is enabled:
 
-- Đọc yêu cầu schema của đúng provider và model.
-- Xác nhận integration Spring AI đang dùng có chuyển đổi schema theo chế độ đó hay không.
-- Không suy luận rằng mọi schema hợp lệ theo JSON Schema đều được provider chấp nhận.
-- Kiểm tra tool call thực tế để biết provider gửi trường bị bỏ qua, gửi null hay áp dụng quy tắc riêng nào.
+- Read the schema requirements for your exact provider and model.
+- Verify whether your Spring AI integration transforms the schema to satisfy that mode.
+- Do not infer that every valid JSON Schema will be accepted by the provider.
+- Inspect real tool calls to see whether the provider omits fields, sends null, or applies other specific rules.
 
-Nếu schema bị từ chối, hãy xem lỗi của provider và schema cuối cùng sau chuyển đổi. Việc sửa annotation mà không kiểm tra payload có thể che khuất nguyên nhân thực sự.
+If a schema is rejected, examine the provider's error message and the final transformed schema. Tweaking annotations without inspecting the outgoing payload can obscure the real cause.
 
-## Kiểm tra và chuẩn hóa đầu vào trong ứng dụng
+## Validating and Normalizing Inputs in the Application
 
-Sau khi nhận tool call, ứng dụng nên chuẩn hóa dữ liệu trước khi gọi service. Quy trình có thể gồm:
+After receiving a tool call, the application should normalize inputs before invoking the service. A typical flow includes:
 
-1. Xác định các trường bắt buộc có mặt và có giá trị hợp lệ.
-2. Phân biệt absent, null, chuỗi rỗng và collection rỗng theo quy ước nghiệp vụ.
-3. Áp dụng giá trị mặc định cho trường optional nếu trường đó bị bỏ qua.
-4. Kiểm tra kiểu, miền giá trị, giới hạn số lượng và định dạng.
-5. Xác thực quyền trên tài nguyên theo principal và tenant lấy từ ngữ cảnh tin cậy.
-6. Chỉ sau khi các bước trên thành công mới gọi service thực hiện thao tác.
+1. Verify required fields are present and hold valid values.
+2. Distinguish absent, null, empty strings, and empty collections per business rules.
+3. Apply defaults for optional fields when omitted.
+4. Validate types, value ranges, collection limits, and formats.
+5. Enforce resource permissions using principal and tenant from trusted context.
+6. Only after all steps above succeed, invoke the service to perform the operation.
 
-Không dùng `required`, nullable hoặc JSON Schema làm cơ chế phân quyền. Schema chỉ mô tả cấu trúc đầu vào; service vẫn phải kiểm tra người dùng có được phép đọc hoặc thay đổi tài nguyên hay không.
+Never use `required`, nullable, or JSON Schema as an authorization mechanism. The schema only describes input shape; the service must still check whether the user is permitted to read or modify the resource.
 
-## Kiểm thử required, optional và nullable
+## Testing Required, Optional, and Nullable
 
-Hãy kiểm thử theo ma trận trạng thái thay vì chỉ gửi một JSON hợp lệ. Với mỗi trường, xác định các trường hợp cần thử:
+Test against a state matrix rather than sending only one happy-path JSON payload. For each field, identify the cases to verify:
 
-| Trường hợp | JSON mẫu | Điều cần xác nhận |
+| Case | Sample JSON | What to Verify |
 | --- | --- | --- |
-| Thiếu trường required | `{}` | Bị từ chối ở bước xác thực/schema phù hợp. |
-| Có trường required hợp lệ | `{"query":"keyboard"}` | Được chuyển đổi và xử lý đúng. |
-| Thiếu trường optional | `{"query":"keyboard"}` | Ứng dụng áp dụng mặc định đã định nghĩa. |
-| Optional có giá trị hợp lệ | `{"query":"keyboard","limit":5}` | Giá trị được chuyển đúng kiểu. |
-| Optional gửi null nhưng schema không nullable | `{"query":"keyboard","limit":null}` | Bị từ chối hoặc xử lý theo hành vi integration đã xác nhận; không âm thầm coi là số 0. |
-| Optional nullable gửi null | `{"query":"keyboard","cursor":null}` | Callback nhận và xử lý null theo quy ước. |
-| Required nullable gửi null | `{"middleName":null}` | Thuộc tính vẫn được coi là có mặt và null được chấp nhận. |
-| Chuỗi rỗng | `{"query":""}` | Được kiểm tra theo quy tắc miền, không nhầm với absent hoặc null. |
+| Missing required field | `{}` | Rejected at the appropriate validation/schema step. |
+| Valid required field | `{"query":"keyboard"}` | Converted and processed properly. |
+| Missing optional field | `{"query":"keyboard"}` | Application applies the defined default. |
+| Optional with valid value | `{"query":"keyboard","limit":5}` | Value converts to the expected type. |
+| Optional sent as null when schema is non-nullable | `{"query":"keyboard","limit":null}` | Rejected or handled per confirmed integration behavior; never silently treated as 0. |
+| Optional nullable sent as null | `{"query":"keyboard","cursor":null}` | Callback receives and handles null per convention. |
+| Required nullable sent as null | `{"middleName":null}` | Property still counts as present and null is accepted. |
+| Empty string | `{"query":""}` | Checked against domain rules, not confused with absent or null. |
 
-Các kiểm thử nên bao gồm:
+Tests should cover:
 
-- Kiểm tra schema công bố: tên thuộc tính, danh sách `required`, kiểu dữ liệu và union null.
-- Kiểm tra chuyển đổi: absent và explicit null được bind ra sao trong phiên bản Spring AI hiện tại.
-- Kiểm tra giá trị mặc định: tham số optional bị bỏ qua có được ứng dụng chuẩn hóa đúng không.
-- Kiểm tra lỗi: dữ liệu sai kiểu, sai định dạng, vượt giới hạn hoặc mâu thuẫn giữa các trường.
-- Kiểm tra nghiệp vụ: absent có giữ nguyên dữ liệu, null có xóa dữ liệu và chuỗi rỗng có bị từ chối đúng quy ước không.
-- Kiểm tra bảo mật: dữ liệu đầu vào hợp lệ về schema nhưng trỏ đến tài nguyên ngoài quyền truy cập vẫn phải bị từ chối.
+- Published schema checks: property names, `required` list, data types, and null unions.
+- Conversion checks: how absent and explicit null bind in the current Spring AI version.
+- Default value checks: whether omitted optional parameters are normalized accurately.
+- Error checks: wrong types, bad formats, out-of-bounds values, or conflicting fields.
+- Business checks: whether absent preserves data, null clears data, and empty strings are rejected as specified.
+- Security checks: schema-valid inputs pointing to unauthorized resources must still be rejected.
 
-Nên dùng unit test để kiểm tra chuẩn hóa và quy tắc nghiệp vụ, test callback để kiểm tra chuyển đổi đầu vào, và integration test với provider để xác nhận schema thực tế được chấp nhận. Không phụ thuộc hoàn toàn vào một lần gọi model thật vì mô hình có thể chọn không gọi công cụ nếu prompt không cần thiết.
+Use unit tests for normalization and business rules, callback tests for input conversion, and integration tests with the provider to verify the actual schema is accepted. Do not rely solely on live model calls, because a model might choose not to call a tool if the prompt does not trigger it.
 
-## Lỗi thường gặp và cách xử lý
+## Common Mistakes and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Mô hình không gửi một trường cần thiết | Trường không nằm trong `required` hoặc description chưa rõ | Xác định lại hợp đồng và khai báo required đúng. |
-| Provider từ chối JSON null | Property chỉ khai báo kiểu `string`, `integer` hoặc kiểu không bao gồm null | Cập nhật schema theo cú pháp provider hỗ trợ hoặc yêu cầu mô hình bỏ trường. |
-| Tham số Java nhận null dù người gọi bỏ qua trường | Binding ánh xạ absent thành null | Áp dụng mặc định trong callback và không suy ra ý định xóa từ giá trị null. |
-| Không phân biệt được absent và explicit null | Cả hai được bind vào cùng giá trị Java null | Dùng callback giữ JSON thô hoặc thêm trường/cờ thao tác tường minh. |
-| Tham số optional thành 0 hoặc false ngoài ý muốn | Dùng kiểu nguyên thủy không thể biểu diễn null | Dùng wrapper `Integer`, `Boolean` nếu cần nhận biết không có giá trị. |
-| Schema hợp lệ nhưng provider vẫn từ chối | Provider có giới hạn schema hoặc strict mode riêng | Kiểm tra schema cuối cùng và tài liệu của endpoint/model. |
-| Ứng dụng dùng giá trị mặc định sai | Mô tả default nhưng không triển khai trong code | Chuẩn hóa giá trị trong callback/service và kiểm thử. |
+| Model omits a needed field | Field is missing from `required` or description is unclear | Refine the contract and declare requiredness properly. |
+| Provider rejects JSON null | Property only declares `string`, `integer`, or a non-null type | Update schema to syntax supported by the provider or instruct the model to omit the field. |
+| Java parameter gets null even when caller omitted the field | Binding maps absent to null | Apply defaults in the callback and do not infer clear intent from null alone. |
+| Cannot distinguish absent from explicit null | Both bind to Java null | Use a callback that preserves raw JSON or add an explicit operation flag/field. |
+| Optional parameter unexpectedly becomes 0 or false | Primitive type cannot represent null | Use wrapper types `Integer`, `Boolean` when missing values must be detected. |
+| Valid schema rejected by provider | Provider-specific schema limits or strict mode | Inspect final outgoing schema and endpoint/model documentation. |
+| Application applies wrong default | Documented default in description but omitted in code | Normalize values inside the callback/service and add tests. |
 
-## Nguyên tắc ghi nhớ
+## Principles to Remember
 
-- `required` quyết định thuộc tính có phải xuất hiện trong JSON object hay không.
-- `optional` nghĩa là thuộc tính có thể vắng mặt; nếu xuất hiện, giá trị vẫn phải đúng schema.
-- `nullable` cho phép thuộc tính có giá trị JSON `null`; nó không làm thuộc tính trở thành optional.
-- Một trường có thể required và nullable, hoặc optional và non-null.
-- `@ToolParam(required = false)` khai báo tham số không bắt buộc; không tự động chứng minh JSON null được chấp nhận.
-- Kiểu wrapper trong Java có thể chứa null ở runtime, nhưng schema phải cho phép null một cách độc lập.
-- Absent, null, chuỗi rỗng và giá trị mặc định cần có ý nghĩa nghiệp vụ rõ ràng.
-- Nếu cần phân biệt absent với explicit null, giữ trạng thái hiện diện của JSON hoặc thiết kế hợp đồng có cờ thao tác.
-- Kiểm tra schema cuối cùng, dữ liệu runtime và quyền truy cập trước khi thực thi công cụ.
+- `required` determines whether a property must appear in the JSON object.
+- `optional` means a property may be omitted; if present, its value must still match the schema.
+- `nullable` allows a property to hold JSON `null`; it does not make the property optional.
+- A field can be required and nullable, or optional and non-null.
+- `@ToolParam(required = false)` declares a parameter as optional; it does not automatically prove JSON null is accepted.
+- Java wrapper types can hold null at runtime, but the schema must permit null independently.
+- Absent, null, empty strings, and defaults must have unambiguous business semantics.
+- If you must distinguish absent from explicit null, preserve JSON presence state or design the contract with operation flags.
+- Inspect the final schema, runtime payloads, and access permissions before executing the tool.
 
-Thiết kế đúng `required`, `optional` và `nullable` giúp mô hình gửi dữ liệu đúng hợp đồng, đồng thời giúp ứng dụng diễn giải chính xác ý định của yêu cầu. Đây là nền tảng để các công cụ tìm kiếm, lọc và cập nhật dữ liệu hoạt động ổn định trong những tình huống thực tế.
+Designing `required`, `optional`, and `nullable` accurately helps the model send contract-compliant payloads while allowing the application to interpret caller intent reliably. This forms the foundation for stable search, filter, and update tools in real-world scenarios.

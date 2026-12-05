@@ -1,19 +1,19 @@
-# Khai báo node, relationship, condition và parameter bằng Java
+# Declaring Nodes, Relationships, Conditions, and Parameters in Java
 
-Neo4j Cypher-DSL cho phép xây dựng truy vấn Cypher bằng API Java có kiểu thay vì ghép chuỗi thủ công. Ta khai báo node, relationship, property, điều kiện và tham số bằng các builder; kết quả là một `Statement` biểu diễn cây cú pháp truy vấn (AST). Sau đó có thể render statement thành chuỗi Cypher hoặc đưa trực tiếp cho các API Spring Data Neo4j (SDN) hỗ trợ Cypher-DSL.
+Neo4j Cypher-DSL lets you build Cypher queries using a typed Java API instead of manual string concatenation. You declare nodes, relationships, properties, conditions, and parameters using builders; the result is a `Statement` representing the query's syntax tree (AST). You can then render the statement into a Cypher string or pass it directly to Spring Data Neo4j (SDN) APIs that support Cypher-DSL.
 
-Cách làm này hữu ích khi truy vấn có nhiều nhánh điều kiện, relationship hoặc được lắp ghép theo yêu cầu tại runtime. Nó giúp tái sử dụng các thành phần query, giảm lỗi chính tả trong cấu trúc và giữ dữ liệu đầu vào ở dạng parameter. Tuy vậy, Cypher-DSL không tự đọc schema Neo4j để sinh lớp Java cho mọi label; việc ánh xạ node entity vẫn thuộc trách nhiệm của SDN.
+This approach is useful when a query has many conditional branches, relationships, or needs to be assembled dynamically at runtime. It helps reuse query components, reduces structural typos, and keeps input data as parameters. However, Cypher-DSL does not automatically inspect the Neo4j schema to generate Java classes for every label; mapping node entities remains SDN's responsibility.
 
-## 1. Cypher-DSL hoạt động như thế nào?
+## 1. How Does Cypher-DSL Work?
 
-Thay vì viết một chuỗi:
+Instead of writing a string:
 
 ```java
 String query = "MATCH (p:Person)-[:ACTED_IN]->(m:Movie) "
     + "WHERE p.name = 'An' RETURN p";
 ```
 
-ta xây dựng từng phần của câu lệnh bằng Java:
+you build each part of the statement in Java:
 
 ```java
 String personName = "An";
@@ -27,22 +27,22 @@ Statement statement = Cypher.match(actedIn)
     .build();
 ```
 
-Các bước chính:
+The main steps:
 
-1. Khai báo những node và relationship tham gia truy vấn.
-2. Lấy property từ node hoặc relationship để tạo điều kiện.
-3. Kết hợp điều kiện bằng `and`, `or`, `not`.
-4. Khai báo phần `RETURN`, thứ tự, giới hạn hoặc các mệnh đề cần thiết.
-5. Gọi `build()` để tạo `Statement` hoàn chỉnh.
-6. Render hoặc chuyển `Statement` cho API thực thi tương thích.
+1. Declare the nodes and relationships participating in the query.
+2. Obtain properties from nodes or relationships to build conditions.
+3. Combine conditions using `and`, `or`, `not`.
+4. Declare the `RETURN` clause, ordering, limits, or other required clauses.
+5. Call `build()` to produce a complete `Statement`.
+6. Render or pass the `Statement` to a compatible execution API.
 
-Các bước trung gian của DSL là immutable: mỗi lời gọi builder trả về một bước mới. Hãy tiếp tục sử dụng giá trị trả về thay vì giả định object bước trước bị thay đổi tại chỗ.
+Intermediate DSL steps are immutable: each builder call returns a new step. Continue using the returned value rather than assuming the previous step object was mutated in place.
 
-## 2. Chuẩn bị dependency
+## 2. Preparing Dependencies
 
-Cypher-DSL có artifact Maven `org.neo4j:neo4j-cypher-dsl`. Nếu dự án dùng Spring Boot hoặc dependency management của Spring Data, hãy ưu tiên phiên bản được BOM quản lý hoặc chọn phiên bản tương thích với SDN và Neo4j đang sử dụng.
+Cypher-DSL has the Maven artifact `org.neo4j:neo4j-cypher-dsl`. If the project uses Spring Boot or Spring Data dependency management, prefer the BOM-managed version or choose a version compatible with the SDN and Neo4j versions in use.
 
-Ví dụ dependency Maven khi dự án tự quản lý version:
+Example Maven dependency when the project manages versions manually:
 
 ```xml
 <dependency>
@@ -52,15 +52,15 @@ Ví dụ dependency Maven khi dự án tự quản lý version:
 </dependency>
 ```
 
-Tài liệu Cypher-DSL hiện hành được dùng trong bài là 2025.3.3. Từ dòng 2023.x, Cypher-DSL yêu cầu Java 17 trở lên. Một số API công khai vẫn được đánh dấu experimental và có thể thay đổi giữa các dòng release. Hãy kiểm tra Java baseline, dependency tree và manual đúng version trước khi nâng cấp; không nên chép một version mới nhất vào dự án cũ mà không đối chiếu tương thích.
+The current Cypher-DSL documentation referenced in this article is 2025.3.3. Starting with the 2023.x line, Cypher-DSL requires Java 17 or higher. Some public APIs remain marked as experimental and may change between release lines. Check the Java baseline, dependency tree, and the matching manual version before upgrading; do not copy the latest version into an older project without verifying compatibility.
 
-Các ví dụ dưới đây dùng package `org.neo4j.cypherdsl.core`. Có thể dùng static import để code gọn hơn, nhưng các ví dụ chính giữ tiền tố `Cypher` để thấy rõ API tạo từng thành phần.
+The examples below use the `org.neo4j.cypherdsl.core` package. Static imports can make the code more concise, but the main examples retain the `Cypher` prefix to make the component-creation API clear.
 
-## 3. Khai báo node bằng `Cypher.node()` và `Cypher.anyNode()`
+## 3. Declaring Nodes with `Cypher.node()` and `Cypher.anyNode()`
 
-Node trong Cypher-DSL là biểu thức đại diện cho một node pattern trong truy vấn, không phải một node đã được tải từ database.
+A node in Cypher-DSL is an expression representing a node pattern in a query, not a node already loaded from the database.
 
-`Cypher.node("Person")` khai báo node có label `Person`. `named("p")` đặt symbolic name để tái sử dụng node ở các phần `MATCH`, `WHERE` và `RETURN`:
+`Cypher.node("Person")` declares a node with the `Person` label. `named("p")` assigns a symbolic name to reuse the node across `MATCH`, `WHERE`, and `RETURN`:
 
 ```java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -74,32 +74,32 @@ Statement statement = Cypher.match(person)
     .build();
 ```
 
-Statement này được render thành Cypher tương đương:
+This statement is rendered into the equivalent Cypher:
 
 ```cypher
 MATCH (p:`Person`) RETURN p
 ```
 
-Khi không cần chỉ định label, dùng `Cypher.anyNode()` hoặc `Cypher.anyNode("alias")`:
+When you do not need to specify a label, use `Cypher.anyNode()` or `Cypher.anyNode("alias")`:
 
 ```java
 Node source = Cypher.anyNode("source");
 Node target = Cypher.anyNode("target");
 ```
 
-Điều này tạo pattern tổng quát `(source)` và `(target)`. `anyNode()` hữu ích khi truy vấn cần duyệt qua node chưa biết label hoặc khi cấu trúc query được xây dựng tổng quát.
+This produces generic patterns `(source)` and `(target)`. `anyNode()` is useful when a query needs to traverse nodes with unknown labels or when building a generic query structure.
 
-Tên node nên được đặt rõ ràng bằng `named(...)` nếu cần tham chiếu property hoặc dùng lại trong nhiều mệnh đề. Nếu không đặt tên, renderer có thể tự sinh symbolic name; tên tự sinh khó đọc và không nên được dùng như một phần hợp đồng của ứng dụng.
+Node names should be set explicitly via `named(...)` if you need to reference properties or reuse them across multiple clauses. If unnamed, the renderer may generate a symbolic name automatically; auto-generated names are hard to read and should not be treated as part of an application contract.
 
-## 4. Khai báo relationship và hướng duyệt
+## 4. Declaring Relationships and Traversal Direction
 
-Cypher-DSL cung cấp các phương thức trên node để mô tả hướng relationship:
+Cypher-DSL provides methods on nodes to describe relationship direction:
 
-- `relationshipTo(other, "TYPE")`: relationship đi từ node hiện tại đến node đích, tạo dạng `()-[:TYPE]->()`.
-- `relationshipFrom(other, "TYPE")`: relationship đi từ node nguồn khác vào node hiện tại, tạo dạng `()<-[:TYPE]-()`.
-- `relationshipBetween(other, "TYPE")`: relationship không chỉ định hướng, tạo dạng `()-[:TYPE]-()`.
+- `relationshipTo(other, "TYPE")`: relationship from the current node to the target node, producing `()-[:TYPE]->()`.
+- `relationshipFrom(other, "TYPE")`: relationship from another source node into the current node, producing `()<-[:TYPE]-()`.
+- `relationshipBetween(other, "TYPE")`: undirected relationship, producing `()-[:TYPE]-()`.
 
-Ví dụ người tham gia phim:
+Example of a person acting in a movie:
 
 ```java
 String personName = "An";
@@ -115,14 +115,14 @@ Statement statement = Cypher.match(actedIn)
     .build();
 ```
 
-Cypher được tạo có dạng:
+The generated Cypher looks like:
 
 ```cypher
 MATCH (p:`Person`)-[r:`ACTED_IN`]->(m:`Movie`)
 RETURN p, m, r
 ```
 
-Nếu bắt đầu từ phim và cần tìm đạo diễn, relationship `DIRECTED` trong graph có hướng từ `Person` đến `Movie`. Ta có thể khai báo:
+If starting from a movie to find its director, the `DIRECTED` relationship in the graph points from `Person` to `Movie`. You can declare:
 
 ```java
 Node movie = Cypher.node("Movie").named("m");
@@ -135,9 +135,9 @@ Statement statement = Cypher.match(directed)
     .build();
 ```
 
-Kết quả có dạng `(m:Movie)<-[:DIRECTED]-(director:Person)`. Chọn `relationshipTo` hay `relationshipFrom` theo hướng thật của relationship trong graph, không dựa vào tên field Java.
+The result has the form `(m:Movie)<-[:DIRECTED]-(director:Person)`. Choose `relationshipTo` or `relationshipFrom` according to the actual relationship direction in the graph, not based on Java field names.
 
-Có thể đặt tên relationship và đọc property trên nó:
+You can name a relationship and read properties from it:
 
 ```java
 Node person = Cypher.node("Person").named("p");
@@ -150,13 +150,13 @@ Statement statement = Cypher.match(rated)
     .build();
 ```
 
-`rated.property("rating")` tham chiếu property trên relationship `r`; `person.property("name")` tham chiếu property trên node `p`.
+`rated.property("rating")` references a property on relationship `r`; `person.property("name")` references a property on node `p`.
 
-## 5. Đọc property và tạo condition
+## 5. Reading Properties and Creating Conditions
 
-Gọi `property("name")` trên node hoặc relationship để lấy biểu thức property. Sau đó có thể dùng các phép so sánh như `isEqualTo`, `gt`, `gte`, `lt`, `lte`, `isNotEqualTo` để tạo condition.
+Call `property("name")` on a node or relationship to obtain a property expression. You can then use comparison operators such as `isEqualTo`, `gt`, `gte`, `lt`, `lte`, `isNotEqualTo` to create a condition.
 
-Ví dụ tìm phim phát hành trong thập niên 1990:
+Example finding movies released in the 1990s:
 
 ```java
 Node movie = Cypher.node("Movie").named("m");
@@ -170,13 +170,13 @@ Statement statement = Cypher.match(movie)
     .build();
 ```
 
-Điều kiện tương ứng:
+Equivalent condition:
 
 ```cypher
 WHERE m.released >= 1990 AND m.released < 2000
 ```
 
-Các condition có thể được kết hợp bằng `.and(...)`, `.or(...)` hoặc bọc bằng `Cypher.not(...)`:
+Conditions can be combined with `.and(...)`, `.or(...)`, or wrapped with `Cypher.not(...)`:
 
 ```java
 Node person = Cypher.node("Person").named("p");
@@ -193,11 +193,11 @@ Statement statement = Cypher.match(person)
     .build();
 ```
 
-Nên tách các biểu thức con thành biến khi điều kiện dài hoặc được tái sử dụng. Điều đó giúp code Java phản ánh cấu trúc logic của truy vấn và dễ kiểm tra từng nhánh hơn.
+Extract sub-expressions into variables when conditions become long or are reused. This makes the Java code reflect the logical structure of the query and makes each branch easier to inspect.
 
-## 6. Kết hợp nhiều node và relationship trong một pattern
+## 6. Combining Multiple Nodes and Relationships in a Pattern
 
-Một truy vấn đồ thị thường cần nhiều relationship nối tiếp. Có thể tạo pattern bằng cách nối builder relationship:
+A graph query often requires chaining multiple relationships. You can build a pattern by chaining relationship builders:
 
 ```java
 Node person = Cypher.node("Person").named("p");
@@ -213,7 +213,7 @@ Statement statement = Cypher.match(path)
     .build();
 ```
 
-Pattern được tạo có dạng:
+The generated pattern looks like:
 
 ```cypher
 MATCH (p:`Person`)-[:`ACTED_IN`]->(m)<-[:`ACTED_IN`]-(coActor)
@@ -221,17 +221,17 @@ WHERE p.name = 'An'
 RETURN coActor.name
 ```
 
-Khi một query có nhiều pattern độc lập, truyền các pattern vào `Cypher.match(...)` theo API builder. Hãy đặt tên symbolic cho các node được dùng trong điều kiện hoặc phần trả về để tránh nhầm lẫn giữa các biến trong graph pattern.
+When a query has multiple independent patterns, pass the patterns to `Cypher.match(...)` using the builder API. Assign symbolic names to nodes used in conditions or return projections to avoid confusion between variables in the graph pattern.
 
-## 7. Dùng parameter thay cho literal động
+## 7. Using Parameters Instead of Dynamic Literals
 
-Đối với dữ liệu đầu vào như tên, ID, năm, trạng thái hoặc từ khóa tìm kiếm, hãy dùng Cypher parameter. Cypher-DSL có hai cách thường gặp:
+For input data such as names, IDs, years, statuses, or search keywords, use Cypher parameters. Cypher-DSL offers common approaches:
 
-- `Cypher.parameter("name")`: tạo placeholder có tên, được render thành `$name`.
-- `Cypher.parameter("name", value)` hoặc `.withValue(value)`: tạo placeholder và gắn giá trị để DSL thu thập vào parameter catalog.
-- `Cypher.anonParameter(value)`: tạo parameter ẩn danh với tên do DSL sinh.
+- `Cypher.parameter("name")`: creates a named placeholder rendered as `$name`.
+- `Cypher.parameter("name", value)` or `.withValue(value)`: creates a placeholder and binds a value for the DSL to collect in its parameter catalog.
+- `Cypher.anonParameter(value)`: creates an anonymous parameter with a DSL-generated name.
 
-Ví dụ parameter có tên:
+Example with a named parameter:
 
 ```java
 String personName = "An";
@@ -244,13 +244,13 @@ Statement statement = Cypher.match(person)
     .build();
 ```
 
-Query được render với `$personName`; giá trị không bị nối vào chuỗi Cypher:
+The query renders with `$personName`; the value is not concatenated into the Cypher string:
 
 ```cypher
 MATCH (p:`Person`) WHERE p.name = $personName RETURN p
 ```
 
-Sau khi build, statement cung cấp thông tin parameter:
+After building, the statement provides parameter information:
 
 ```java
 import java.util.Collection;
@@ -263,9 +263,9 @@ Collection<String> parameterNames = statement.getCatalog().getParameterNames();
 Map<String, Object> parameterValues = statement.getCatalog().getParameters();
 ```
 
-`getParameterNames()` liệt kê các placeholder có trong statement, kể cả placeholder chưa gắn giá trị. `getParameters()` chỉ chứa các parameter đã có value. Khi chạy statement, phải bảo đảm tất cả placeholder cần thiết đã được cấp giá trị theo API thực thi đang dùng.
+`getParameterNames()` lists all placeholders in the statement, including those without an attached value. `getParameters()` contains only parameters that have a value. When executing the statement, ensure all required placeholders are supplied with values according to the execution API in use.
 
-Với giá trị được tạo từ một biến Java nhưng không cần đặt tên cố định, có thể dùng parameter ẩn danh:
+For values coming from a Java variable that do not need a fixed name, you can use an anonymous parameter:
 
 ```java
 String personName = "An";
@@ -275,25 +275,25 @@ var condition = person.property("name")
     .isEqualTo(Cypher.anonParameter(personName));
 ```
 
-Cypher-DSL sinh tên parameter và lưu giá trị tương ứng trong catalog. Cách này hữu ích khi ghép nhiều điều kiện động mà không muốn tự quản lý tên parameter.
+Cypher-DSL generates a parameter name and stores the corresponding value in the catalog. This is helpful when assembling many dynamic conditions without manually managing parameter names.
 
-## 8. Phân biệt `parameter(...)` và `literalOf(...)`
+## 8. Distinguishing `parameter(...)` and `literalOf(...)`
 
-Hai API này có mục đích khác nhau:
+These two APIs serve different purposes:
 
-| API | Cách render | Dùng khi |
+| API | How it renders | When to use |
 | --- | --- | --- |
-| `Cypher.parameter("name", value)` | Placeholder `$name` và giá trị nằm trong parameter catalog | Dữ liệu đầu vào hoặc giá trị thay đổi theo lần gọi |
-| `Cypher.anonParameter(value)` | Placeholder tự sinh và giá trị trong catalog | Dữ liệu đầu vào khi không cần tự đặt tên |
-| `Cypher.literalOf(value)` | Literal được ghi trực tiếp trong câu Cypher | Hằng số cố định trong cấu trúc query hoặc ví dụ minh họa |
+| `Cypher.parameter("name", value)` | Placeholder `$name` with value stored in parameter catalog | Input data or values that vary across calls |
+| `Cypher.anonParameter(value)` | Auto-generated placeholder with value in catalog | Input data when manual naming is unnecessary |
+| `Cypher.literalOf(value)` | Literal written directly inside the Cypher query | Fixed constants in query structure or illustrative examples |
 
-Không dùng `literalOf` để nhúng chuỗi do người dùng nhập vào query. Parameter giúp tách câu lệnh khỏi dữ liệu, giảm rủi ro injection và cho phép Neo4j tái sử dụng execution plan tốt hơn.
+Do not use `literalOf` to embed user-provided strings into a query. Parameters separate the command from the data, reduce injection risk, and allow Neo4j to reuse execution plans better.
 
-Parameter Cypher áp dụng cho giá trị. Một số phần cấu trúc của query như tên property không thể thay bằng parameter thông thường. Nếu cần cấu trúc động, hãy dùng API DSL phù hợp hoặc giới hạn đầu vào bằng allow-list; không nối chuỗi Cypher tùy tiện.
+Cypher parameters apply to values. Certain structural parts of a query such as property names cannot be replaced by regular parameters. If you need dynamic structure, use the appropriate DSL API or constrain input via an allow-list; never concatenate Cypher strings arbitrarily.
 
-## 9. Ví dụ hoàn chỉnh: tìm người tham gia phim theo điều kiện
+## 9. Complete Example: Finding Actors in Movies by Conditions
 
-Ví dụ sau kết hợp node, relationship, property, condition và parameter. Truy vấn tìm những người tham gia phim có năm phát hành từ một mốc trở lên, đồng thời lọc theo tên người:
+The following example combines nodes, relationships, properties, conditions, and parameters. The query finds people who acted in movies released from a given year onward, while filtering by the person's name:
 
 ```java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -322,7 +322,7 @@ public class MovieStatements {
 }
 ```
 
-Kết quả Cypher có dạng:
+The resulting Cypher looks like:
 
 ```cypher
 MATCH (p:`Person`)-[r:`ACTED_IN`]->(m:`Movie`)
@@ -330,7 +330,7 @@ WHERE (p.name = $personName AND m.released >= $minYear)
 RETURN DISTINCT p
 ```
 
-Các parameter được lấy từ statement:
+Parameters are retrieved from the statement:
 
 ```java
 import java.util.Map;
@@ -341,11 +341,11 @@ String cypher = statement.getCypher();
 Map<String, Object> parameters = statement.getCatalog().getParameters();
 ```
 
-`cypher` chứa placeholder, còn `parameters` có các cặp `personName = "An"` và `minYear = 2000`. Không cần nối giá trị vào câu query.
+`cypher` contains placeholders, while `parameters` holds the pairs `personName = "An"` and `minYear = 2000`. There is no need to concatenate values into the query.
 
-## 10. Render statement thành chuỗi Cypher
+## 10. Rendering a Statement to a Cypher String
 
-Cypher-DSL tạo AST; `Renderer` chuyển AST thành chuỗi:
+Cypher-DSL builds an AST; `Renderer` converts the AST into a string:
 
 ```java
 import org.neo4j.cypherdsl.renderer.Renderer;
@@ -356,13 +356,13 @@ Renderer renderer = Renderer.getDefaultRenderer();
 String cypher = renderer.render(statement);
 ```
 
-Renderer mặc định escape label và relationship type bằng backtick, ví dụ `Person` thành `` `Person` ``. Đây là hành vi có chủ đích giúp tên được xử lý nhất quán. Có thể cấu hình renderer khác, nhưng chỉ nên tắt escaping khi có lý do và đã kiểm soát tên label/type.
+The default renderer escapes labels and relationship types with backticks, e.g., `Person` becomes `` `Person` ``. This is intentional behavior so names are handled consistently. You can configure a different renderer, but you should only disable escaping when there is a reason and label/type names are controlled.
 
-Render chỉ tạo chuỗi Cypher; nó không kết nối hoặc chạy truy vấn. Để thực thi, truyền statement cho `Neo4jTemplate` hoặc executor của SDN, hoặc truyền chuỗi cùng parameter map cho Neo4j Java Driver/Neo4jClient.
+Rendering only produces a Cypher string; it does not connect to or execute queries. To execute, pass the statement to `Neo4jTemplate` or an SDN executor, or pass the string along with the parameter map to the Neo4j Java Driver/`Neo4jClient`.
 
-### Chọn dialect theo phiên bản Neo4j
+### Choosing a Dialect for the Neo4j Version
 
-Cypher-DSL có dialect để điều chỉnh cách render một số hàm và cú pháp theo phiên bản server. Manual 2025.3.3 mô tả dialect mặc định hướng tới Neo4j 4.4 trở xuống và `Dialect.NEO4J_5` dành cho Neo4j 5. Với ứng dụng SDN, tài liệu getting-started khuyến nghị cấu hình dialect rõ ràng thay vì phụ thuộc mặc định:
+Cypher-DSL provides dialects to adjust how certain functions and syntax are rendered according to the server version. The 2025.3.3 manual states that the default dialect targets Neo4j 4.4 and earlier, and `Dialect.NEO4J_5` targets Neo4j 5. For SDN applications, the getting-started guide recommends explicitly configuring the dialect instead of relying on the default:
 
 ```java
 import org.neo4j.cypherdsl.core.renderer.Configuration;
@@ -377,11 +377,11 @@ Configuration cypherDslConfiguration() {
 }
 ```
 
-Chọn dialect khớp phiên bản Neo4j thực tế. Nếu dự án còn hỗ trợ Neo4j 4, kiểm tra lại cú pháp được sinh trên cả hai môi trường trước khi thay đổi cấu hình.
+Choose the dialect matching the actual Neo4j version. If the project still supports Neo4j 4, verify the generated syntax on both environments before changing the configuration.
 
-## 11. Tích hợp `Statement` với Spring Data Neo4j
+## 11. Integrating `Statement` with Spring Data Neo4j
 
-Từ SDN 6 trở lên, `Statement` có thể được dùng trực tiếp với `Neo4jTemplate` và `ReactiveNeo4jTemplate`. Ví dụ imperative:
+From SDN 6 onward, `Statement` can be used directly with `Neo4jTemplate` and `ReactiveNeo4jTemplate`. Imperative example:
 
 ```java
 import java.util.Collection;
@@ -404,9 +404,9 @@ public class PersonSearchService {
 }
 ```
 
-`Neo4jTemplate` dùng mapping metadata của SDN để chuyển node trả về thành entity `Person`. Parameter values được khai báo trong statement bằng Cypher-DSL và đi cùng statement khi thực thi.
+`Neo4jTemplate` uses SDN's mapping metadata to convert returned nodes into `Person` entities. Parameter values declared in the statement via Cypher-DSL travel with the statement upon execution.
 
-Nếu dùng repository, có thể thêm `CypherdslStatementExecutor<T>` để thực thi statement động:
+When using repositories, you can add `CypherdslStatementExecutor<T>` to execute dynamic statements:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -420,18 +420,18 @@ public interface PersonRepository extends
 }
 ```
 
-Hai executor là hai fragment độc lập; chỉ cần kế thừa fragment phù hợp với nhu cầu. Ví dụ trên kế thừa cả hai để minh họa đầy đủ hai khả năng.
+The two executors are independent fragments; extend only the fragment that matches your needs. The example above extends both to illustrate both capabilities.
 
-Executor cung cấp các phương thức như `findOne` và `findAll` nhận `Statement` hoặc phần builder tương ứng; các overload projection nhận thêm kiểu projection. Nếu chỉ cần thêm điều kiện động vào query do SDN sinh, có thể dùng `CypherdslConditionExecutor<T>`. Với repository reactive, dùng `ReactiveCypherdslStatementExecutor<T>` hoặc `ReactiveCypherdslConditionExecutor<T>` tương ứng.
+The executor provides methods such as `findOne` and `findAll` accepting a `Statement` or corresponding builder step; projection overloads also take a projection type. If you only need to add dynamic conditions to SDN-generated queries, you can use `CypherdslConditionExecutor<T>`. For reactive repositories, use `ReactiveCypherdslStatementExecutor<T>` or `ReactiveCypherdslConditionExecutor<T>` accordingly.
 
-Hai cách tích hợp có ý định khác nhau:
+The two integration styles serve different purposes:
 
-- `CypherdslConditionExecutor`: SDN vẫn tạo query theo mapping/repository; điều kiện Cypher-DSL được bổ sung vào query đó.
-- `CypherdslStatementExecutor`: ứng dụng cung cấp một statement hoàn chỉnh và executor ánh xạ kết quả theo domain type hoặc projection được yêu cầu.
+- `CypherdslConditionExecutor`: SDN still generates the query based on mapping/repository definitions; Cypher-DSL conditions are appended to that query.
+- `CypherdslStatementExecutor`: the application supplies a complete statement, and the executor maps results to the requested domain type or projection.
 
-## 12. Tạo điều kiện động theo đầu vào
+## 12. Building Dynamic Conditions from Input
 
-Một lợi ích lớn của DSL là có thể thêm điều kiện khi tham số có giá trị. Ví dụ bộ lọc tìm người theo tên và trạng thái tùy chọn:
+A major benefit of the DSL is adding conditions only when a parameter has a value. Example filter searching people by name and optional status:
 
 ```java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -461,47 +461,47 @@ public class DynamicPersonQueries {
 }
 ```
 
-Khi `status` null, query không chứa điều kiện status và cũng không có parameter `status`. Khi có giá trị, cả điều kiện lẫn parameter được thêm vào statement. Điều này thường rõ ràng hơn việc tạo một điều kiện kiểu `status IS NULL OR ...` nếu ý định thực sự là bỏ qua bộ lọc khi đầu vào không được cung cấp.
+When `status` is null, the query contains neither the status condition nor the `status` parameter. When a value is present, both the condition and the parameter are added to the statement. This is usually clearer than writing a condition like `status IS NULL OR ...` when the true intent is to omit the filter if no input is provided.
 
-Nếu nhiều bộ lọc có thể bật/tắt, hãy tách việc tạo condition thành các hàm nhỏ và chỉ ghép những điều kiện được phép. Đừng dùng tên property hoặc relationship type trực tiếp từ request mà chưa xác thực.
+If multiple filters can be toggled on and off, extract condition creation into small helper functions and compose only permitted conditions. Never use property names or relationship types directly from a request without validation.
 
-## 13. Static metamodel và annotation processor
+## 13. Static Metamodel and Annotation Processor
 
-Trong ví dụ cơ bản, label và property được truyền bằng chuỗi như `"Person"`, `"name"` hoặc `"ACTED_IN"`. Điều này dễ bắt đầu nhưng vẫn có thể gõ sai tên khi domain model lớn.
+In basic examples, labels and properties are passed as strings like `"Person"`, `"name"`, or `"ACTED_IN"`. This is easy to start with, though typos can still occur as the domain model grows.
 
-Cypher-DSL có annotation processor cho SDN để sinh static metamodel từ lớp `@Node` và `@RelationshipProperties`. Metamodel cho phép tham chiếu label/property qua các hằng hoặc biểu thức Java được sinh thay vì lặp lại chuỗi. Đây là lựa chọn bổ sung cho dự án lớn; cần cấu hình processor đúng version và lưu ý giới hạn của processor theo tài liệu. Không cần metamodel để dùng Cypher-DSL.
+Cypher-DSL includes an annotation processor for SDN to generate a static metamodel from `@Node` and `@RelationshipProperties` classes. The metamodel lets you reference labels and properties via generated Java constants or expressions instead of repeating strings. This is an optional addition for larger projects; configure the processor with the matching version and note the processor's documented limitations. A metamodel is not required to use Cypher-DSL.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | How to fix |
 | --- | --- | --- |
-| Query không tham chiếu đúng node | Không đặt tên hoặc dùng nhầm symbolic name | Dùng `named("p")` và tái sử dụng cùng biến Node |
-| Relationship đi sai hướng | Nhầm `relationshipTo` với `relationshipFrom` | Đối chiếu hướng relationship thật trong graph |
-| Condition không dùng được trong `where` | Ghép nhầm property expression với condition | Tạo condition từ phép so sánh như `isEqualTo`, `gte` |
-| Giá trị đầu vào xuất hiện trực tiếp trong query | Dùng `literalOf` cho dữ liệu runtime | Dùng `parameter` hoặc `anonParameter` |
-| Query có `$name` nhưng không có giá trị | Tạo placeholder mà không bind parameter | Gắn value bằng `parameter(name, value)` hoặc `.withValue(...)` |
-| Chỉ render query nhưng không chạy được | Nhầm `Renderer` là executor | Dùng Neo4jTemplate, repository executor, Neo4jClient hoặc driver |
-| Cypher không tương thích server | Dùng dialect mặc định không phù hợp | Cấu hình Cypher-DSL dialect theo phiên bản Neo4j |
-| API DSL không có trong dependency | Version Cypher-DSL và SDN không tương thích | Kiểm tra BOM, dependency tree và manual đúng version |
+| Query does not reference the right node | Unnamed node or mismatched symbolic name | Use `named("p")` and reuse the same `Node` variable |
+| Relationship points in the wrong direction | Confused `relationshipTo` with `relationshipFrom` | Check the actual relationship direction in the graph |
+| Condition cannot be used in `where` | Mistook a property expression for a condition | Create a condition from comparisons such as `isEqualTo`, `gte` |
+| Input value appears directly in the query | Used `literalOf` for runtime data | Use `parameter` or `anonParameter` |
+| Query has `$name` but no value | Created a placeholder without binding a parameter | Attach a value via `parameter(name, value)` or `.withValue(...)` |
+| Query renders but cannot execute | Mistook `Renderer` for an executor | Use `Neo4jTemplate`, a repository executor, `Neo4jClient`, or the driver |
+| Cypher incompatible with server | Default dialect does not match server | Configure the Cypher-DSL dialect for your Neo4j version |
+| DSL API missing in dependencies | Incompatible Cypher-DSL and SDN versions | Check the BOM, dependency tree, and version-matched manual |
 
-## 15. Checklist khi xây query bằng Cypher-DSL
+## 15. Checklist When Building Queries with Cypher-DSL
 
-1. Khai báo node bằng `Cypher.node(label)` hoặc `Cypher.anyNode()`.
-2. Đặt symbolic name cho node/relationship cần dùng ở nhiều nơi.
-3. Dùng `relationshipTo`, `relationshipFrom` hoặc `relationshipBetween` đúng hướng.
-4. Lấy property từ đúng node hoặc relationship.
-5. Ghép condition bằng `and`, `or`, `not` theo logic nghiệp vụ.
-6. Dùng parameter cho dữ liệu runtime; chỉ dùng literal cho hằng số có chủ đích.
-7. Gọi `build()` để tạo `Statement` hoàn chỉnh.
-8. Lấy query và parameter catalog từ cùng statement để tránh lệch placeholder/value.
-9. Chọn đúng cách thực thi: render + driver/Neo4jClient, Neo4jTemplate hoặc repository executor.
-10. Kiểm tra dialect và version compatibility với Neo4j server.
+1. Declare nodes using `Cypher.node(label)` or `Cypher.anyNode()`.
+2. Assign symbolic names to nodes/relationships referenced in multiple places.
+3. Use `relationshipTo`, `relationshipFrom`, or `relationshipBetween` in the proper direction.
+4. Access properties from the right node or relationship.
+5. Combine conditions with `and`, `or`, `not` according to business logic.
+6. Use parameters for runtime data; use literals only for intentional constants.
+7. Call `build()` to produce a complete `Statement`.
+8. Obtain both the query and parameter catalog from the same statement to avoid placeholder/value mismatches.
+9. Choose the proper execution path: render + driver/`Neo4jClient`, `Neo4jTemplate`, or repository executor.
+10. Verify dialect and version compatibility with the Neo4j server.
 
-## Kết luận
+## Conclusion
 
-Cypher-DSL biểu diễn truy vấn bằng các object Java: `Cypher.node()` tạo node pattern, `relationshipTo`/`relationshipFrom`/`relationshipBetween` tạo relationship, `property()` lấy property, các phép so sánh tạo condition và `parameter()` giữ dữ liệu đầu vào ngoài chuỗi query. Sau `build()`, `Statement` chứa AST cùng catalog parameter; có thể render bằng `Renderer` hoặc đưa trực tiếp cho `Neo4jTemplate` và Cypher-DSL repository executor của SDN. Hãy dùng parameter cho dữ liệu runtime, chọn hướng relationship đúng với graph và tách rõ bước xây dựng query với bước thực thi.
+Cypher-DSL represents queries as Java objects: `Cypher.node()` creates node patterns, `relationshipTo`/`relationshipFrom`/`relationshipBetween` create relationships, `property()` accesses properties, comparisons build conditions, and `parameter()` keeps input data outside the query string. After `build()`, `Statement` holds both the AST and parameter catalog; it can be rendered with `Renderer` or passed directly to `Neo4jTemplate` and SDN's Cypher-DSL repository executors. Use parameters for runtime data, align relationship directions with the graph, and keep query building cleanly separated from execution.
 
-## Tài liệu tham khảo
+## References
 
 - [The Neo4j Cypher-DSL Manual 2025.3.3](https://neo4j.github.io/cypher-dsl/2025.3.3/)
 - [Spring Data Neo4j 8.1.1 — Spring Data Neo4j Extensions](https://docs.spring.io/spring-data/neo4j/reference/repositories/sdn-extension.html)

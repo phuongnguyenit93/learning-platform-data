@@ -1,14 +1,14 @@
-# TypeInformation, generic, collection và map
+# TypeInformation, Generics, Collections, and Maps
 
-Một thuộc tính được khai báo là `List<Product>` mang nhiều thông tin hơn lớp `List.class`. Hạ tầng ánh xạ cần biết không chỉ đây là một collection, mà còn kiểu phần tử là gì. Với `Map<String, List<Product>>`, nó cần phân biệt kiểu key, kiểu value và kiểu phần tử bên trong value.
+A property declared as `List<Product>` carries more information than the `List.class` type alone. The mapping infrastructure needs to know not only that it is a collection, but also what the element type is. With `Map<String, List<Product>>`, it needs to distinguish the key type, the value type, and the element type inside the value.
 
-Spring Data Commons cung cấp `TypeInformation<T>` để biểu diễn và phân giải những thông tin kiểu đó. Abstraction này giúp metadata giữ ngữ cảnh generic thay vì chỉ xử lý raw class. Tuy nhiên, nó không khôi phục tùy ý những thông tin đã không còn trong khai báo Java và không thay thế cơ chế mapping của từng store.
+Spring Data Commons provides `TypeInformation<T>` to represent and resolve such type information. This abstraction enables metadata to preserve generic context instead of operating only on raw classes. However, it does not arbitrarily recover information no longer present in the Java declaration, nor does it replace each store's mapping mechanism.
 
-Bài học tập trung vào đọc kiểu thuộc tính, phân giải generic qua kế thừa, xử lý collection, array và map, đồng thời phân biệt kiểu Java với khả năng lưu trữ thực tế.
+This lesson focuses on reading property types, resolving generics across inheritance, handling collections, arrays, and maps, and distinguishing Java types from actual storage capabilities.
 
-## 1. Vì sao chỉ dùng Class chưa đủ?
+## 1. Why Class Alone Is Not Enough
 
-Xét các khai báo:
+Consider the declarations:
 
 ```java
 List<Product> products;
@@ -16,69 +16,69 @@ List<String> labels;
 Map<String, Product> byCode;
 ```
 
-Nếu chỉ nhìn raw class, hai thuộc tính đầu đều có kiểu `List`. `Map.class` cũng không cho biết key là String hay value là Product.
+Looking solely at raw classes, the first two properties both have type `List`. `Map.class` also does not reveal whether the key is String or the value is Product.
 
-Java có cơ chế type erasure, nhưng điều đó không có nghĩa mọi thông tin generic trong mã khai báo đều biến mất. Chữ ký generic của field, method hoặc lớp cha vẫn có thể được phản chiếu và phân giải trong một ngữ cảnh phù hợp.
+Java has type erasure, but that does not mean all generic information in declared code disappears. Generic signatures of fields, methods, or superclasses can still be reflected and resolved in an appropriate context.
 
-Cần phân biệt:
+Distinguish between:
 
-| Nguồn thông tin | Có thể biết gì? |
+| Information Source | What Can Be Known? |
 | --- | --- |
-| `object.getClass()` của một danh sách thông thường | Runtime class, chẳng hạn ArrayList |
-| `List.class` | Raw interface List |
-| Field được khai báo `List<Product>` | Raw type và generic argument trong khai báo |
-| Một lớp con cố định tham số của lớp cha | Cách type variable của lớp cha được gắn với kiểu cụ thể |
+| `object.getClass()` of a regular list | Runtime class, such as ArrayList |
+| `List.class` | Raw List interface |
+| Field declared as `List<Product>` | Raw type and generic argument in the declaration |
+| A subclass fixing superclass parameters | How the superclass type variable binds to a concrete type |
 
-`TypeInformation` phục vụ việc sử dụng và phân giải những thông tin có sẵn đó. Nó không đoán kiểu danh sách bằng cách lấy phần tử đầu tiên, nên vẫn có thể mô tả thuộc tính dù collection đang rỗng hoặc chưa có instance.
+`TypeInformation` exists to utilize and resolve that available information. It does not guess a list's type by inspecting the first element, so it can still describe the property even when the collection is empty or no instance exists yet.
 
-## 2. Các API cần nắm
+## 2. APIs to Know
 
-Interface nằm trong package:
+The interface resides in the package:
 
 ```java
 import org.springframework.data.util.TypeInformation;
 ```
 
-Ví dụ tạo metadata từ một domain class:
+Example creating metadata from a domain class:
 
 ```java
 TypeInformation<Catalog> catalogType = TypeInformation.of(Catalog.class);
 ```
 
-Những thao tác thường dùng:
+Commonly used operations:
 
-| Phương thức | Vai trò |
+| Method | Role |
 | --- | --- |
-| `getType()` | Lấy raw class của kiểu đang xét |
-| `getProperty(name)` | Tìm thông tin kiểu của thuộc tính; có thể không tìm thấy |
-| `getRequiredProperty(name)` | Tìm thuộc tính bắt buộc; báo lỗi nếu không tìm thấy |
-| `isCollectionLike()` | Nhận diện kiểu collection-like mà implementation hỗ trợ, gồm các trường hợp thông dụng như List, Set và array |
-| `isMap()` | Nhận diện kiểu map |
-| `getComponentType()` | Lấy kiểu phần tử collection/array hoặc kiểu key của map |
-| `getMapValueType()` | Lấy kiểu value của map |
-| `getActualType()` | Lấy kiểu có ý nghĩa sau một mức container: phần tử collection/array hoặc value của map |
-| `getTypeArguments()` | Lấy các đối số generic của kiểu trong ngữ cảnh đang xét |
-| `getSuperTypeInformation(superType)` | Xem thông tin kiểu ở một supertype phù hợp, giữ ngữ cảnh generic |
+| `getType()` | Retrieves the raw class of the type under inspection |
+| `getProperty(name)` | Finds type information of a property; may not find it |
+| `getRequiredProperty(name)` | Finds a required property; throws an error if not found |
+| `isCollectionLike()` | Identifies collection-like types supported by the implementation, including common cases like List, Set, and array |
+| `isMap()` | Identifies map types |
+| `getComponentType()` | Retrieves the collection/array element type or map key type |
+| `getMapValueType()` | Retrieves the map value type |
+| `getActualType()` | Retrieves the meaningful type past one container level: collection/array element or map value |
+| `getTypeArguments()` | Retrieves the generic arguments of the type in the current context |
+| `getSuperTypeInformation(superType)` | Inspects type information at a matching supertype, preserving generic context |
 
-Các phương thức trả về component, map value hoặc actual type có thể không cung cấp được kiểu như người gọi mong đợi nếu metadata không đủ. Không gọi chuỗi phương thức trên một kết quả nullable mà chưa xử lý hợp đồng tương ứng.
+Methods returning component, map value, or actual types may not provide the type the caller expects if metadata is insufficient. Do not chain method calls on a nullable result without handling the corresponding contract.
 
-API cũng có các biến thể required cho component và map value. Chỉ dùng chúng khi cấu trúc kiểu đã được kiểm tra hoặc được hợp đồng của thành phần bảo đảm; biến thể required không tự bổ sung thông tin generic bị thiếu.
+The API also provides required variants for component and map value. Use them only when the type structure has been checked or guaranteed by the component's contract; the required variant does not manufacture missing generic information.
 
-### Điểm dễ nhầm nhất
+### The Most Common Pitfall
 
-Với map:
+For maps:
 
 ```text
-getComponentType() -> kiểu KEY
-getMapValueType()  -> kiểu VALUE
-getActualType()   -> kiểu VALUE
+getComponentType() -> KEY type
+getMapValueType()  -> VALUE type
+getActualType()   -> VALUE type
 ```
 
-Không dùng component type của map như thể đó là value type.
+Do not use a map's component type as if it were the value type.
 
-## 3. Mô hình minh họa cho các ví dụ
+## 3. Illustrative Model for the Examples
 
-Các lớp sau là POJO để minh họa introspection kiểu Java. Chúng không cần được lưu vào store để có thể đọc `TypeInformation`.
+The following classes are POJOs to illustrate Java type introspection. They do not need to be saved to a store in order to read `TypeInformation`.
 
 ```java
 import java.math.BigDecimal;
@@ -105,11 +105,11 @@ public class Catalog {
 }
 ```
 
-Không cần tạo `Catalog` và gán dữ liệu thật để đọc những kiểu đã được khai báo trên các field này. Việc đọc metadata kiểu khác với việc truy cập giá trị field trên một object.
+You do not need to instantiate `Catalog` and assign real data to inspect the types declared on these fields. Reading type metadata is distinct from accessing field values on an object.
 
-Những đoạn tiếp theo giả định các lớp nằm trong phạm vi có thể tham chiếu lẫn nhau và đã import `TypeInformation`.
+Subsequent snippets assume the classes are in scope to reference one another and `TypeInformation` has been imported.
 
-## 4. Đọc thuộc tính và raw type
+## 4. Reading Properties and Raw Types
 
 ```java
 TypeInformation<Catalog> catalogType = TypeInformation.of(Catalog.class);
@@ -124,39 +124,39 @@ Class<?> featuredClass = featuredType.getType();
 Class<?> productsClass = productsType.getType();
 ```
 
-Ý nghĩa kết quả:
+Meaning of the results:
 
 ```text
 featuredClass = Product.class
 productsClass = List.class
 ```
 
-`productsType` vẫn chứa ngữ cảnh để tiếp tục lấy kiểu phần tử. Nhưng `productsType.getType()` chỉ là raw class, nên không thể phân biệt `List<Product>` với `List<String>` bằng riêng giá trị đó.
+`productsType` still holds the context to continue extracting the element type. However, `productsType.getType()` is only the raw class, so it cannot distinguish `List<Product>` from `List<String>` using that value alone.
 
-### Nullable và required khi tìm thuộc tính
+### Nullable vs. Required When Looking Up Properties
 
 ```java
 TypeInformation<?> missing = catalogType.getProperty("unknownProperty");
 ```
 
-Khi không tìm thấy thuộc tính, phương thức có thể trả null. Nếu thuộc tính là một yêu cầu bắt buộc của tiện ích, dùng `getRequiredProperty(...)` để làm rõ giả định thay vì để một lỗi null xuất hiện ở bước sau.
+When a property is not found, the method may return null. If the property is a mandatory requirement of the utility, use `getRequiredProperty(...)` to make the assumption explicit rather than letting a null error surface later.
 
-Tên ở đây là tên thuộc tính Java. Nó không phải tên cột SQL, alias projection hay tên field vật lý đã được store đổi tên.
+The name here is the Java property name. It is not an SQL column name, projection alias, or physical field name renamed by the store.
 
-### Thuộc tính lồng nhau dạng scalar
+### Scalar Nested Properties
 
-Có thể đi qua một đối tượng có cấu trúc:
+You can traverse through a structured object:
 
 ```java
 TypeInformation<?> codeType =
     catalogType.getRequiredProperty("featured.code");
 ```
 
-Đường dẫn này đi từ `Catalog.featured` tới `Product.code`. Với collection và map, nên làm rõ bước đi vào phần tử hoặc value thay vì giả định mọi dạng property path tự loại bỏ mọi lớp container.
+This path goes from `Catalog.featured` to `Product.code`. For collections and maps, make the step into element or value explicit instead of assuming every form of property path automatically strips every container layer.
 
-## 5. Collection và array: lấy kiểu phần tử
+## 5. Collections and Arrays: Extracting the Element Type
 
-### 5.1. List và Set
+### 5.1. List and Set
 
 ```java
 TypeInformation<?> productsType =
@@ -168,11 +168,11 @@ if (productsType.isCollectionLike()) {
 }
 ```
 
-Trong mô hình đã cho, phần tử là `Product`. Tương tự, component type của `Set<String>` là `String`.
+In the given model, the element is `Product`. Similarly, the component type of `Set<String>` is `String`.
 
-`isCollectionLike()` là bước phân loại. `getComponentType()` hoặc biến thể required mới là bước lấy thông tin kiểu phần tử. Biết raw type là List chưa đủ để biết kiểu phần tử cụ thể đã được phân giải hay chưa.
+`isCollectionLike()` is the classification step. `getComponentType()` or its required variant is the step that retrieves element type information. Knowing the raw type is List is not enough to know whether the concrete element type has been resolved.
 
-### 5.2. Array
+### 5.2. Arrays
 
 ```java
 TypeInformation<?> recentType =
@@ -181,11 +181,11 @@ TypeInformation<?> recentType =
 TypeInformation<?> recentElement = recentType.getRequiredComponentType();
 ```
 
-Với `Product[]`, component type là Product. Với array primitive, component type có thể là một primitive class tương ứng; không đồng nhất mọi kiểu phần tử với một class object tham chiếu thông thường.
+For `Product[]`, the component type is Product. For primitive arrays, the component type can be the corresponding primitive class; do not equate every element type with a regular reference object class.
 
-### 5.3. Tiếp tục đọc thuộc tính của phần tử
+### 5.3. Continuing to Read Element Properties
 
-Để tìm kiểu thuộc tính `code` của các phần tử trong `products`:
+To find the type of the `code` property of elements in `products`:
 
 ```java
 TypeInformation<?> productType = catalogType
@@ -195,25 +195,25 @@ TypeInformation<?> productType = catalogType
 TypeInformation<?> codeType = productType.getRequiredProperty("code");
 ```
 
-Đoạn mã thể hiện rõ hai bước: đi vào phần tử List, sau đó đọc thuộc tính Product. Nó không phụ thuộc việc collection có dữ liệu hay không.
+This snippet clearly shows two steps: stepping into the List element, then reading the Product property. It does not depend on whether the collection contains data.
 
-## 6. Map có hai nhánh kiểu độc lập
+## 6. Maps Have Two Independent Type Branches
 
-Với `Map<String, Product>`:
+With `Map<String, Product>`:
 
 ```java
 TypeInformation<?> mapType =
     catalogType.getRequiredProperty("byCode");
 
 if (!mapType.isMap()) {
-    throw new IllegalStateException("Mong đợi kiểu Map");
+    throw new IllegalStateException("Expected Map type");
 }
 
 TypeInformation<?> keyType = mapType.getRequiredComponentType();
 TypeInformation<?> valueType = mapType.getRequiredMapValueType();
 ```
 
-Ý nghĩa:
+Meaning:
 
 ```text
 mapType.getType() = Map.class
@@ -221,11 +221,11 @@ keyType.getType() = String.class
 valueType.getType() = Product.class
 ```
 
-Map không nên được xử lý như một collection chỉ có một kiểu phần tử. Nếu một công cụ metadata chỉ giữ “component” của mọi container, nó có thể vô tình giữ String và bỏ mất Product.
+A map should not be treated like a collection with only one element type. If a metadata tool only keeps the "component" of every container, it can accidentally keep String and lose Product.
 
-### Value của map cũng có thể là container
+### Map Values Can Also Be Containers
 
-Với `Map<String, List<Product>>`:
+With `Map<String, List<Product>>`:
 
 ```java
 TypeInformation<?> groupsType =
@@ -236,7 +236,7 @@ TypeInformation<?> groupValueType = groupsType.getRequiredMapValueType();
 TypeInformation<?> productType = groupValueType.getRequiredComponentType();
 ```
 
-Cấu trúc tương ứng:
+Corresponding structure:
 
 ```text
 Map
@@ -245,36 +245,36 @@ Map
     └── element: Product
 ```
 
-`groupValueType.getType()` là `List.class`, không phải Product.class. Muốn đi tới Product phải xử lý thêm một mức collection.
+`groupValueType.getType()` is `List.class`, not Product.class. To reach Product, you must unwrap one more collection level.
 
-Không dùng chỉ số tùy ý trong `getTypeArguments()` để thay thế mọi thao tác map. Với lớp con có generic riêng, thứ tự đối số của lớp con chưa chắc đồng nhất với vị trí key/value của Map mà nó kế thừa.
+Do not use arbitrary indices in `getTypeArguments()` to replace all map operations. For subclasses with their own generics, the subclass's argument order is not guaranteed to match the key/value positions of the Map it inherits from.
 
-## 7. getActualType chỉ đi qua một mức cấu trúc
+## 7. getActualType Traverses Only One Structural Level
 
-`getActualType()` thuận tiện khi muốn biết kiểu được chứa mà không cần viết riêng nhánh map và collection. Nhưng việc tiện lợi này không có nghĩa nó làm phẳng toàn bộ cấu trúc lồng nhau.
+`getActualType()` is convenient when you want the contained type without writing separate map and collection branches. However, that convenience does not mean it flattens the entire nested structure.
 
-Với các khai báo cụ thể và đủ metadata:
+With concrete declarations and sufficient metadata:
 
-| Kiểu đang xét | Component type | Map value type | Actual type sau một mức |
+| Inspected Type | Component Type | Map Value Type | Actual Type After One Level |
 | --- | --- | --- | --- |
-| `Product` | Không có ý nghĩa phần tử | Không có | Product |
-| `List<Product>` | Product | Không có | Product |
-| `Product[]` | Product | Không có | Product |
+| `Product` | No element meaning | None | Product |
+| `List<Product>` | Product | None | Product |
+| `Product[]` | Product | None | Product |
 | `Map<String, Product>` | String | Product | Product |
 | `Map<String, List<Product>>` | String | List<Product> | List<Product> |
-| `List<List<Product>>` | List<Product> | Không có | List<Product> |
+| `List<List<Product>>` | List<Product> | None | List<Product> |
 
-Với map, actual type giúp đi vào value nhưng không thay cho thông tin key. Nếu đang xây một cây metadata, phải giữ cả hai nhánh chứ không chỉ lặp `getActualType()` rồi bỏ các kiểu trung gian.
+For maps, actual type helps descend into the value, but it does not replace key information. If building a metadata tree, keep both branches rather than merely looping `getActualType()` and discarding intermediate types.
 
-### Không đồng nhất mọi wrapper với collection
+### Do Not Equate Every Wrapper with a Collection
 
-Không tự suy ra một kiểu wrapper bất kỳ, một reactive publisher hoặc một kiểu tùy chỉnh đều có cùng cách bóc lớp như List. Phải xem khả năng nhận diện container và những abstraction chuyên biệt mà phiên bản cùng module đang sử dụng cung cấp.
+Do not assume an arbitrary wrapper type, a reactive publisher, or a custom type unwraps the same way as List. Check the container-recognition capabilities and specialized abstractions provided by the version and module in use.
 
-Khi viết tiện ích chỉ cho List, Set, array và Map, nên công bố phạm vi đó thay vì hứa xử lý mọi kiểu có thể chứa một giá trị.
+When writing a utility solely for List, Set, array, and Map, state that scope explicitly instead of promising to handle every type that can hold a value.
 
-## 8. Giữ ngữ cảnh generic qua kế thừa
+## 8. Preserving Generic Context Across Inheritance
 
-Xét một lớp generic:
+Consider a generic class:
 
 ```java
 import java.util.List;
@@ -286,14 +286,14 @@ public class Envelope<T> {
 }
 ```
 
-Một lớp con cố định T:
+A subclass fixing T:
 
 ```java
 public class ProductEnvelope extends Envelope<Product> {
 }
 ```
 
-Đọc kiểu trong ngữ cảnh lớp con:
+Reading types in the subclass context:
 
 ```java
 TypeInformation<ProductEnvelope> envelopeType =
@@ -309,9 +309,9 @@ TypeInformation<?> indexedValueType = envelopeType
     .getRequiredMapValueType();
 ```
 
-Thông tin lớp con cho phép liên kết T với Product. Nếu chỉ dùng raw `Envelope.class`, ngữ cảnh cố định T là Product không còn được cung cấp bởi lời gọi đó.
+The subclass information allows binding T to Product. If you only use raw `Envelope.class`, the context fixing T as Product is no longer provided by that call.
 
-### Có thể xem kiểu cha trong ngữ cảnh đã phân giải
+### Inspecting the Supertype in the Resolved Context
 
 ```java
 TypeInformation<?> baseType =
@@ -322,11 +322,11 @@ if (baseType != null) {
 }
 ```
 
-Đoạn mã cần import `java.util.List`. Ý nghĩa là xem Envelope như một phần của ProductEnvelope, thay vì tạo metadata mới cho raw Envelope rồi mong biết kiểu T của mọi lớp con.
+This snippet requires importing `java.util.List`. The intent is to inspect Envelope as part of ProductEnvelope, rather than creating new metadata for raw Envelope and expecting to know T for every subclass.
 
-Đây cũng là lý do không nên biến một `TypeInformation` đã phân giải thành `getType()`, sau đó tạo lại TypeInformation từ raw class mà không xét mất mát ngữ cảnh. Raw class không mang toàn bộ thông tin generic của đối tượng metadata trước đó.
+This is also why you should not turn an already-resolved `TypeInformation` into `getType()` and then recreate TypeInformation from the raw class without accounting for context loss. A raw class does not carry all the generic information of the previous metadata object.
 
-### Map kế thừa generic
+### Map Inheriting Generics
 
 ```java
 import java.util.LinkedHashMap;
@@ -336,7 +336,7 @@ public class ProductIndex extends LinkedHashMap<String, Product> {
 }
 ```
 
-Có thể phân tích như map qua thông tin kiểu cha:
+It can be analyzed as a map through supertype information:
 
 ```java
 TypeInformation<ProductIndex> indexType =
@@ -346,13 +346,13 @@ TypeInformation<?> keyType = indexType.getRequiredComponentType();
 TypeInformation<?> valueType = indexType.getRequiredMapValueType();
 ```
 
-Lớp ProductIndex không tự khai báo hai tham số generic của riêng nó. Vì vậy, không thiết kế thuật toán với giả định “mọi map luôn có đúng hai phần tử trực tiếp trong getTypeArguments của lớp đang xét”. Dùng API map giúp thể hiện đúng ý định phân giải key và value.
+The ProductIndex class does not declare two generic parameters of its own. Therefore, do not design algorithms assuming "every map always has two direct elements in getTypeArguments of the inspected class." Using the map API expresses the intent to resolve key and value accurately.
 
-## 9. Raw type, wildcard và type variable chưa được cố định
+## 9. Raw Types, Wildcards, and Unbound Type Variables
 
-`TypeInformation` không thể tạo lại một hợp đồng cụ thể mà khai báo không cung cấp.
+`TypeInformation` cannot recreate a concrete contract that the declaration does not supply.
 
-### 9.1. Raw collection
+### 9.1. Raw Collections
 
 ```java
 @SuppressWarnings("rawtypes")
@@ -361,11 +361,11 @@ public class LegacyCatalog {
 }
 ```
 
-Khai báo này không nói rằng phần tử là Product. Dù tất cả dữ liệu hiện tại đều chứa Product, metadata kiểu không nên coi việc đó là bằng chứng của generic declaration.
+This declaration does not state that elements are Product. Even if all current data happens to hold Product, type metadata must not treat that as evidence of a generic declaration.
 
-Tùy dạng khai báo và cách phân giải, một kết quả có thể chỉ phản ánh Object hoặc không cung cấp được component như người gọi mong muốn. Điều cần giữ là không biến thông tin chưa rõ thành một kiểu miền cụ thể bằng ép kiểu tùy ý.
+Depending on the declaration form and resolution, a result may only reflect Object or fail to supply the component the caller expects. The rule to keep is never turning unknown information into a concrete domain type via arbitrary casts.
 
-### 9.2. Wildcard
+### 9.2. Wildcards
 
 ```java
 List<?> unknownItems;
@@ -373,72 +373,72 @@ List<? extends Product> productViews;
 List<? super Product> productTargets;
 ```
 
-Các khai báo biểu đạt những ràng buộc khác nhau:
+These declarations express different bounds:
 
-| Khai báo | Điều không được suy ra |
+| Declaration | What Must Not Be Inferred |
 | --- | --- |
-| `List<?>` | Không biết một kiểu phần tử miền cụ thể chỉ từ wildcard |
-| `List<? extends Product>` | Biết ràng buộc phía trên, không biết mọi phần tử đều có đúng runtime class Product |
-| `List<? super Product>` | Không đồng nhất kiểu phần tử đọc ra với đúng Product chỉ vì có lower bound Product |
+| `List<?>` | Cannot know a specific domain element type from the wildcard alone |
+| `List<? extends Product>` | Knows the upper bound, not that every element has exact runtime class Product |
+| `List<? super Product>` | Do not equate read element type with exact Product just because of a Product lower bound |
 
-Kiểu được công cụ phân giải từ bound cần được hiểu là thông tin ràng buộc trong ngữ cảnh. Nó không tự liệt kê tất cả subtype thực tế có thể xuất hiện trong dữ liệu.
+The type resolved from a bound by a tool must be understood as contextual bound information. It does not enumerate all actual subtypes that may appear in data.
 
-### 9.3. Type variable chưa được cố định
+### 9.3. Unbound Type Variables
 
-Nếu thành phần chỉ nhận raw class của một lớp `Envelope<T>`, không có ngữ cảnh nào gắn T với Product thì không thể mặc định T là Product.
+If a component receives only the raw class of `Envelope<T>` with no context binding T to Product, it cannot default T to Product.
 
-Với T có bound, metadata có thể cho biết bound hoặc thông tin đã phân giải từ nó. Bound không đồng nghĩa đã biết một subtype cụ thể cho mọi instance.
+When T has a bound, metadata may reveal the bound or information resolved from it. A bound does not mean a single concrete subtype is known for every instance.
 
-### 9.4. Generic không kiểm tra dữ liệu thực tế
+### 9.4. Generics Do Not Validate Runtime Data
 
-Một collection bị đưa dữ liệu sai kiểu qua raw API hoặc thao tác không an toàn vẫn có thể không đúng với metadata khai báo. TypeInformation không tự duyệt từng phần tử để validation.
+A collection populated with wrong-typed data via a raw API or unsafe operations can still disagree with declared metadata. TypeInformation does not traverse individual elements to validate them.
 
-Nó cũng không bảo đảm collection khác null, không rỗng hay không chứa phần tử null. Những yêu cầu đó thuộc validation, mapping và quy tắc nghiệp vụ tương ứng.
+It also does not guarantee the collection is non-null, non-empty, or free of null elements. Those requirements belong to validation, mapping, and corresponding business rules.
 
-## 10. Dùng cùng metadata ánh xạ
+## 10. Using Together with Mapping Metadata
 
-Trong hạ tầng Spring Data, một `PersistentProperty` có thể cung cấp thông tin kiểu:
+In Spring Data infrastructure, a `PersistentProperty` can supply type information:
 
 ```java
 TypeInformation<?> propertyType = persistentProperty.getTypeInformation();
 ```
 
-`persistentProperty` là metadata của thuộc tính do module quản lý. Từ đó, một thành phần dùng chung có thể phân loại:
+`persistentProperty` is property metadata managed by the module. From there, a shared component can classify:
 
 ```java
 if (propertyType.isMap()) {
     TypeInformation<?> keyType = propertyType.getComponentType();
     TypeInformation<?> valueType = propertyType.getMapValueType();
-    // Giữ cả nhánh key và value theo hợp đồng của thành phần.
+    // Keep both key and value branches per the component's contract.
 } else if (propertyType.isCollectionLike()) {
     TypeInformation<?> elementType = propertyType.getComponentType();
-    // Xử lý kiểu phần tử nếu phân giải được.
+    // Handle element type if resolvable.
 } else {
     Class<?> scalarType = propertyType.getType();
-    // Xử lý kiểu không phải container trong phạm vi đang hỗ trợ.
+    // Handle non-container type within the supported scope.
 }
 ```
 
-Đặt nhánh map riêng làm ý định rõ ràng: map có key và value. Với bất kỳ kết quả nullable nào, code thực tế phải quyết định cho phép kiểu chưa rõ, yêu cầu cấu hình bổ sung hay báo lỗi.
+Putting a separate map branch makes the intent clear: maps have keys and values. For any nullable result, real code must decide whether to permit unknown types, require extra configuration, or report an error.
 
-### Kiểu Java không chứng minh khả năng lưu trữ
+### Java Type Does Not Prove Storage Capability
 
-Có thể introspect `Map<UUID, Product>` không có nghĩa mọi store tự lưu được map đó với key UUID theo cùng biểu diễn. Có metadata cho một collection lồng nhau không có nghĩa mọi module ánh xạ trực tiếp nó thành cùng cấu trúc lưu trữ.
+Being able to introspect `Map<UUID, Product>` does not mean every store can automatically persist that map with UUID keys using the same representation. Having metadata for a nested collection does not mean every module maps it directly to the same storage structure.
 
-Cần tách các câu hỏi:
+Separate four questions:
 
-1. Java declaration mô tả cấu trúc kiểu nào?
-2. Mapping metadata của module nhận diện các thuộc tính ra sao?
-3. Converter có hỗ trợ chuyển đổi các giá trị đó không?
-4. Store biểu diễn key, value, collection và quan hệ theo cách nào?
+1. What type structure does the Java declaration describe?
+2. How does the module's mapping metadata recognize the properties?
+3. Do converters support transforming those values?
+4. How does the store represent keys, values, collections, and relationships?
 
-`TypeInformation` chủ yếu giải quyết câu hỏi đầu và hỗ trợ hạ tầng ở các bước sau. Nó không tự tạo converter, schema, join hoặc query.
+`TypeInformation` primarily answers the first question and supports infrastructure in later steps. It does not create converters, schemas, joins, or queries on its own.
 
-Một POJO được introspect thành công cũng chưa phải entity đã được module đăng ký. TypeInformation của DTO và mapping metadata của một entity có mục đích khác nhau.
+A successfully introspected POJO is also not yet an entity registered by the module. TypeInformation of a DTO and mapping metadata of an entity serve different purposes.
 
-## 11. Thiết kế tiện ích đọc kiểu với hợp đồng rõ ràng
+## 11. Designing Type-Reading Utilities with Clear Contracts
 
-Giả sử một thành phần chỉ chấp nhận collection có kiểu phần tử cụ thể hơn Object. Có thể thể hiện yêu cầu đó như sau:
+Suppose a component only accepts collections whose element type is more specific than Object. That requirement can be expressed as:
 
 ```java
 import java.util.Objects;
@@ -453,11 +453,11 @@ public final class CollectionTypes {
     public static TypeInformation<?> requireSpecificElement(
             TypeInformation<?> type) {
 
-        Objects.requireNonNull(type, "Thiếu thông tin kiểu");
+        Objects.requireNonNull(type, "Missing type information");
 
         if (type.isMap() || !type.isCollectionLike()) {
             throw new IllegalArgumentException(
-                "Yêu cầu collection hoặc array trong phạm vi được hỗ trợ"
+                "Requires a collection or array within the supported scope"
             );
         }
 
@@ -465,7 +465,7 @@ public final class CollectionTypes {
 
         if (component == null || component.getType().equals(Object.class)) {
             throw new IllegalStateException(
-                "Cần kiểu phần tử cụ thể hơn Object"
+                "Requires an element type more specific than Object"
             );
         }
 
@@ -474,9 +474,9 @@ public final class CollectionTypes {
 }
 ```
 
-Đây là chính sách của tiện ích, không phải quy tắc rằng `List<Object>` luôn là một khai báo Java sai. Một thành phần khác có thể cho phép Object hoặc giữ nguyên trạng thái chưa rõ để xử lý về sau.
+This is a policy of the utility, not a rule that `List<Object>` is always an invalid Java declaration. Another component might allow Object or preserve the unknown state for later handling.
 
-Cách dùng:
+Usage:
 
 ```java
 TypeInformation<?> productType = CollectionTypes.requireSpecificElement(
@@ -484,49 +484,49 @@ TypeInformation<?> productType = CollectionTypes.requireSpecificElement(
 );
 ```
 
-Tiện ích không khẳng định mọi value thật đều là Product, không validation dữ liệu và không đi qua toàn bộ collection lồng nhau. Nó chỉ kiểm tra một mức kiểu theo hợp đồng đã công bố.
+The utility does not assert that every runtime value is a Product, does not validate data, and does not unwrap all nested collections. It only checks one type level according to its published contract.
 
-### Khi xây một cây kiểu tổng quát
+### When Building a General Type Tree
 
-Nếu muốn duyệt đệ quy, cần giữ lại cả cấu trúc trung gian và xử lý chu kỳ. Một domain type có thể tham chiếu chính nó hoặc tham chiếu qua nhiều lớp khác rồi quay lại.
+If you want to traverse recursively, preserve intermediate structures and handle cycles. A domain type may reference itself or reference across multiple classes and loop back.
 
-Cũng cần tránh đánh dấu đã thăm chỉ bằng raw class khi bài toán phải phân biệt `List<Product>` với `List<String>`. Hai cấu trúc có cùng raw class nhưng ngữ cảnh generic khác nhau. Khóa theo dõi nên phản ánh đủ thông tin kiểu mà công cụ cần bảo toàn, đồng thời có giới hạn độ sâu phù hợp.
+Also avoid marking visited nodes solely by raw class when the task must distinguish `List<Product>` from `List<String>`. Both structures share the same raw class yet have different generic contexts. Tracking keys should reflect enough type information that the tool needs to preserve, along with an appropriate depth limit.
 
-Không làm phẳng map bằng cách chỉ theo value nếu mục tiêu là mô tả schema hoặc converter cho cả key lẫn value.
+Do not flatten maps by following only values if the goal is to describe schemas or converters for both keys and values.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể gặp | Hướng xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Mọi List đều bị coi là cùng kiểu | Chỉ giữ getType hoặc Class | Giữ TypeInformation của thuộc tính đã phân giải |
-| Map value bị nhận thành String | Dùng component type của Map<String, Product> | Dùng getMapValueType cho value |
-| Map lồng List bị coi là Product ngay lập tức | Tưởng getActualType làm phẳng toàn bộ cấu trúc | Đi từng mức map value rồi collection element |
-| Generic T vẫn không cụ thể | Tạo metadata từ raw lớp cha | Dùng ngữ cảnh lớp con hoặc nguồn khai báo có thông tin generic |
-| Collection rỗng bị coi là không có kiểu | Suy kiểu từ dữ liệu runtime | Đọc khai báo qua metadata thay vì lấy phần tử đầu |
-| Raw List được ép thành List<Product> | Coi Object hoặc thông tin thiếu như một kiểu miền đã biết | Công bố chính sách xử lý kiểu chưa rõ, tránh cast để che vấn đề |
-| Lớp con Map không có hai type argument trực tiếp | Giả định tham số của lớp con đồng nhất với Map | Dùng API key/value và thông tin supertype |
-| Property alias của store không tìm thấy | Dùng tên vật lý thay tên thuộc tính Java | Phân biệt TypeInformation với metadata tên trường lưu trữ |
-| Introspection thành công nhưng converter thất bại | Đồng nhất cấu trúc kiểu với khả năng mapping | Kiểm tra conversion và quy tắc store riêng |
-| Duyệt cây kiểu bị lặp vô hạn | Không xử lý tham chiếu đệ quy | Theo dõi kiểu đã xét và giới hạn phạm vi duyệt |
+| All Lists treated as the same type | Keeping only getType or Class | Keep resolved TypeInformation of the property |
+| Map value misread as String | Using component type of Map<String, Product> | Use getMapValueType for values |
+| Map nesting List treated as Product immediately | Assuming getActualType flattens the entire structure | Step level by level: map value then collection element |
+| Generic T remains unspecific | Creating metadata from raw superclass | Use subclass context or declaration source with generic info |
+| Empty collection treated as untyped | Inferring type from runtime data | Read declaration via metadata instead of picking first element |
+| Raw List forced into List<Product> | Treating Object or missing info as a known domain type | Publish policy for unknown types; avoid casts that mask issues |
+| Map subclass lacks two direct type arguments | Assuming subclass parameters match Map directly | Use key/value APIs and supertype information |
+| Store property alias not found | Using physical name instead of Java property name | Distinguish TypeInformation from storage field name metadata |
+| Introspection succeeds but converter fails | Equating type structure with mapping capability | Check conversions and store-specific rules |
+| Type tree traversal loops infinitely | Not handling recursive references | Track inspected types and bound traversal scope |
 
-Không bắt mọi lỗi phân giải kiểu rồi tự trả Product.class. Một lỗi giả định cần được giữ rõ thay vì biến thành metadata có vẻ hợp lệ nhưng dẫn converter hoặc truy vấn đi sai hướng.
+Do not catch all type-resolution errors and fall back to returning Product.class. An assumption failure must remain explicit rather than becoming seemingly valid metadata that misleads converters or queries.
 
-## 13. Tự thực hành đối chiếu kết quả
+## 13. Self-Practice to Compare Results
 
-Dùng các mô hình ở trên để lần lượt đối chiếu:
+Use the models above to verify each case in turn:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Product scalar | Raw type và actual type đều biểu đạt Product |
-| List<Product> và Set<String> | Phân biệt raw collection với component type |
-| Product array | Component được đọc từ cấu trúc array |
-| Map<String, Product> | Component là key; map value và actual type là Product |
-| Map<String, List<Product>> | Giữ được ba mức Map, List và Product |
-| List<List<Product>> | Một lần lấy actual type chưa đi tới Product cuối cùng |
-| ProductEnvelope extends Envelope<Product> | Type variable được phân giải trong ngữ cảnh lớp con |
-| Raw Envelope hoặc raw List | Không tự khôi phục generic cụ thể chưa được cung cấp |
-| ProductIndex kế thừa Map đã cố định generic | Key/value được hiểu qua quan hệ kế thừa |
-| Thuộc tính có wildcard | Không nhầm bound với runtime class chính xác của mọi phần tử |
-| POJO không có annotation store | Có thể đọc kiểu Java nhưng chưa suy ra khả năng persistence |
+| Scalar Product | Raw type and actual type both represent Product |
+| List<Product> and Set<String> | Distinguish raw collection from component type |
+| Product array | Component is read from array structure |
+| Map<String, Product> | Component is key; map value and actual type are Product |
+| Map<String, List<Product>> | Preserves all three levels: Map, List, and Product |
+| List<List<Product>> | One getActualType call does not reach the inner Product |
+| ProductEnvelope extends Envelope<Product> | Type variable is resolved in the subclass context |
+| Raw Envelope or raw List | Does not fabricate unprovided concrete generics |
+| ProductIndex extending Map with fixed generics | Key/value understood through inheritance |
+| Property with wildcard | Do not confuse bound with exact runtime class of every element |
+| POJO without store annotations | Java types can be read, without implying persistence capability |
 
-Dùng TypeInformation hiệu quả là giữ được ngữ cảnh generic qua từng bước, phân biệt rõ collection element với map key/value và biết khi nào thông tin không đủ. Sau bước phân giải kiểu, mapping và converter của module mới quyết định cách cấu trúc Java đó được lưu, đọc và truy vấn trên kho dữ liệu thực tế.
+Using TypeInformation effectively means preserving generic context at each step, clearly distinguishing collection elements from map keys/values, and recognizing when information is insufficient. After type resolution, the module's mapping and converters decide how that Java structure is stored, read, and queried on the actual data store.

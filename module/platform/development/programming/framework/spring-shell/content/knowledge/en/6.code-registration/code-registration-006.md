@@ -1,21 +1,21 @@
-# Command.builder và bean Command trong Spring Shell 4.x
+# Command.builder and Command Beans in Spring Shell 4.x
 
-Spring Shell 4.x hỗ trợ hai cách khai báo command: dùng annotation trên phương thức của Spring bean hoặc tạo command bằng API lập trình. Với cách thứ hai, ứng dụng gọi `Command.builder()` để mô tả command, cung cấp hành vi thực thi qua `execute(...)`, rồi công bố kết quả như một Spring bean có kiểu `Command`.
+Spring Shell 4.x supports two ways to declare commands: annotating methods on a Spring bean or creating commands via a programmatic API. With the second approach, the application calls `Command.builder()` to describe the command, supplies execution behavior via `execute(...)`, and exposes the result as a Spring bean of type `Command`.
 
-Cách làm này hữu ích khi command được tạo từ cấu hình, plugin, module tích hợp hoặc logic khởi tạo ứng dụng. Nó cũng cho phép định nghĩa metadata và hành vi command ngay trong Java mà không cần tạo một phương thức riêng cho từng command.
+This approach is useful when commands are created from configuration, plugins, integration modules, or application initialization logic. It also lets you define command metadata and behavior directly in Java without creating a dedicated method for every command.
 
-Bài học tập trung vào API programmatic của Spring Shell 4.x. Các ví dụ sử dụng package `org.springframework.shell.core.command` và API theo tài liệu Spring Shell 4.0.4. Không nhầm `Command.builder()` của 4.x với `CommandRegistration.builder()` của dòng 3.x.
+This lesson focuses on the Spring Shell 4.x programmatic API. Examples use the `org.springframework.shell.core.command` package and APIs from the Spring Shell 4.0.4 documentation. Do not confuse 4.x's `Command.builder()` with the 3.x line's `CommandRegistration.builder()`.
 
-## 1. Hai mô hình đăng ký command trong Spring Shell 4.x
+## 1. Two Command Registration Models in Spring Shell 4.x
 
-Spring Shell 4.x cung cấp hai cách chính:
+Spring Shell 4.x provides two main approaches:
 
-| Mô hình | Cách khai báo | Khi phù hợp |
+| Model | How It Is Declared | When It Fits |
 |---|---|---|
-| Annotation | Đánh dấu phương thức trong một Spring bean bằng `@Command` | Command có cấu trúc cố định, mỗi command tương ứng với một phương thức Java |
-| Programmatic | Tạo đối tượng `Command` bằng `Command.builder()` rồi đăng ký thành bean | Command cần được mô tả động bằng code, cấu hình hoặc tích hợp module |
+| Annotation | Mark a method on a Spring bean with `@Command` | Commands with a fixed structure, each mapping to a Java method |
+| Programmatic | Create a `Command` object with `Command.builder()` and register it as a bean | Commands needing dynamic description from code, configuration, or module integration |
 
-Ví dụ annotation:
+Annotation example:
 
 ```java
 @Component
@@ -23,12 +23,12 @@ class GreetingCommands {
 
     @Command(name = "hello")
     public String hello() {
-        return "Xin chào!";
+        return "Hello!";
     }
 }
 ```
 
-Ví dụ programmatic:
+Programmatic example:
 
 ```java
 @Bean
@@ -36,40 +36,40 @@ Command helloCommand() {
     return Command.builder()
         .name("hello")
         .execute(context -> {
-            context.outputWriter().println("Xin chào!");
+            context.outputWriter().println("Hello!");
         });
 }
 ```
 
-Cả hai cách đều tạo command có thể được shell gọi. Điểm khác biệt là mô hình annotation dùng metadata gắn với phương thức; mô hình programmatic tạo trực tiếp đối tượng command.
+Both approaches produce commands that the shell can invoke. The difference is that the annotation model derives metadata attached to a method, while the programmatic model constructs the command object directly.
 
-## 2. Command là gì trong API 4.x?
+## 2. What Is a Command in the 4.x API?
 
-Trong Spring Shell 4.x, `org.springframework.shell.core.command.Command` là một interface biểu diễn một command đã được định nghĩa. Interface này cung cấp thông tin như:
+In Spring Shell 4.x, `org.springframework.shell.core.command.Command` is an interface representing a defined command. This interface provides information such as:
 
-- Tên command.
-- Mô tả ngắn và hướng dẫn chi tiết.
-- Nhóm command.
-- Các alias.
-- Các option và argument.
-- Provider kiểm tra khả năng thực thi và gợi ý giá trị.
-- Hành vi thực thi và kết quả dạng `ExitStatus`.
+- Command name.
+- Short description and detailed help instructions.
+- Command group.
+- Aliases.
+- Options and arguments.
+- Providers for checking availability and supplying value completion proposals.
+- Execution behavior and an `ExitStatus` outcome.
 
-`Command` là functional interface với phương thức thực thi nhận một `CommandContext`. Đối tượng context cung cấp dữ liệu của lần gọi hiện tại, registry và các phương tiện nhập/xuất.
+`Command` is a functional interface with an execution method accepting a `CommandContext`. The context object provides data for the current invocation, the registry, and input/output facilities.
 
-Lớp `Command.Builder` là builder lồng bên trong interface `Command`. Điểm bắt đầu là:
+`Command.Builder` is a builder nested inside the `Command` interface. The entry point is:
 
 ```java
 Command.builder()
 ```
 
-Builder cho phép thiết lập tên, mô tả, nhóm, trợ giúp, alias, option, argument và các provider. Khi gọi `execute(...)`, builder tạo ra một command cụ thể. API này trả về `AbstractCommand`, một implementation của `Command`, nên có thể trả trực tiếp từ phương thức `@Bean` khai báo kiểu `Command`.
+The builder lets you set the name, description, group, help, aliases, options, arguments, and providers. When you call `execute(...)`, the builder produces a concrete command. This API returns an `AbstractCommand`, an implementation of `Command`, so it can be returned directly from a `@Bean` method with return type `Command`.
 
-> Với `Command.Builder`, không gọi thêm `.build()` sau `.execute(...)`. Đây là điểm khác với các builder khác trong Spring: phương thức `execute(...)` là bước hoàn tất định nghĩa command và trả về đối tượng command.
+> With `Command.Builder`, do not call `.build()` after `.execute(...)`. This differs from other Spring builders: the `execute(...)` method completes the command definition and returns the command object.
 
-## 3. Tạo command đơn giản bằng Command.builder()
+## 3. Creating a Simple Command with Command.builder()
 
-Ví dụ đầu tiên tạo command `hello` và ghi kết quả ra output của shell:
+The first example creates a `hello` command and writes output to the shell:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -83,68 +83,68 @@ class ShellCommandConfiguration {
     Command helloCommand() {
         return Command.builder()
             .name("hello")
-            .description("Hiển thị lời chào")
+            .description("Display a greeting")
             .group("Greeting")
             .execute(context -> {
-                context.outputWriter().println("Xin chào từ Spring Shell 4!");
+                context.outputWriter().println("Hello from Spring Shell 4!");
             });
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@Configuration` khai báo lớp cấu hình Spring.
-- `@Bean` đưa đối tượng trả về từ phương thức vào ApplicationContext.
-- Kiểu trả về `Command` cho biết bean này là một command của Spring Shell.
-- `name("hello")` đặt tên mà người dùng nhập.
-- `description(...)` cung cấp mô tả trong trợ giúp.
-- `group("Greeting")` phân loại command.
-- `execute(...)` định nghĩa công việc thực hiện khi command được gọi.
+- `@Configuration` declares a Spring configuration class.
+- `@Bean` registers the object returned by the method into the ApplicationContext.
+- The `Command` return type tells Spring Shell this bean is a command.
+- `name("hello")` sets the name the user types.
+- `description(...)` provides the description shown in help.
+- `group("Greeting")` categorizes the command.
+- `execute(...)` defines the work performed when the command is invoked.
 
-Sau khi ứng dụng khởi động, người dùng có thể gọi:
+After the application starts, the user can run:
 
 ```text
 hello
 ```
 
-Kết quả:
+Output:
 
 ```text
-Xin chào từ Spring Shell 4!
+Hello from Spring Shell 4!
 ```
 
-Command bean được Spring Shell nhận diện qua ApplicationContext. Trong ứng dụng Spring Boot, không cần tự tạo một lệnh đăng ký riêng cho từng bean `Command`.
+Command beans are discovered by Spring Shell via the ApplicationContext. In a Spring Boot application, you do not need to write separate registration logic for each `Command` bean.
 
-## 4. Đăng ký Command bean và vai trò của CommandRegistry
+## 4. Registering Command Beans and the Role of CommandRegistry
 
-Khi khởi động, Spring Shell lấy các command đã được định nghĩa trong ApplicationContext và đưa chúng vào `CommandRegistry`. Registry giữ tập command mà shell có thể định tuyến và thực thi.
+At startup, Spring Shell collects commands defined in the ApplicationContext and adds them to `CommandRegistry`. The registry holds the set of commands the shell can route and execute.
 
-Luồng đăng ký thông thường:
+Typical registration flow:
 
 ```text
-Spring ApplicationContext khởi động
+Spring ApplicationContext starts
               |
               v
-Tạo các bean có kiểu Command
+Create beans of type Command
               |
               v
-Spring Shell lấy các Command bean
+Spring Shell collects Command beans
               |
               v
-CommandRegistry lưu các command
+CommandRegistry stores commands
               |
               v
-Parser nhận tên command người dùng nhập
+Parser receives command name typed by user
               |
               v
-Registry tìm command phù hợp
+Registry looks up matching command
               |
               v
-Shell thực thi command
+Shell executes command
 ```
 
-Có thể khai báo nhiều command bean trong cùng lớp cấu hình:
+You can declare multiple command beans in the same configuration class:
 
 ```java
 @Configuration
@@ -154,9 +154,9 @@ class ShellCommandConfiguration {
     Command helloCommand() {
         return Command.builder()
             .name("hello")
-            .description("Hiển thị lời chào")
+            .description("Display a greeting")
             .execute(context -> {
-                context.outputWriter().println("Xin chào!");
+                context.outputWriter().println("Hello!");
             });
     }
 
@@ -164,7 +164,7 @@ class ShellCommandConfiguration {
     Command versionCommand(AppVersion appVersion) {
         return Command.builder()
             .name("app version")
-            .description("Hiển thị phiên bản ứng dụng")
+            .description("Display application version")
             .execute(context -> {
                 context.outputWriter().println(appVersion.value());
             });
@@ -172,46 +172,46 @@ class ShellCommandConfiguration {
 }
 ```
 
-Spring quản lý vòng đời các bean này. Dependency của ứng dụng có thể được truyền trực tiếp vào phương thức `@Bean`, ví dụ `AppVersion` ở command thứ hai.
+Spring manages the lifecycle of these beans. Application dependencies can be injected directly into `@Bean` methods, such as `AppVersion` in the second command.
 
-Trong Spring Boot, cấu hình auto-configuration của Spring Shell sẽ thiết lập registry và đưa các command bean vào đó. Nếu ứng dụng không dùng Spring Boot, cần cấu hình phần command discovery theo hướng dẫn của Spring Shell 4.x; việc có bean `Command` trong context vẫn cần một runtime và registry được khởi tạo đúng cách.
+In Spring Boot, Spring Shell's auto-configuration sets up the registry and populates it with command beans. If the application does not use Spring Boot, configure command discovery according to the Spring Shell 4.x documentation; having `Command` beans in the context still requires a properly initialized runtime and registry.
 
-## 5. Khai báo metadata bằng Builder
+## 5. Declaring Metadata with Builder
 
-Builder cung cấp các phương thức để mô tả giao diện command:
+The builder provides methods to describe the command interface:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `name(String)` | Tên command chính |
-| `description(String)` | Mô tả ngắn |
-| `help(String)` | Hướng dẫn sử dụng chi tiết |
-| `group(String)` | Nhóm trợ giúp |
-| `aliases(String...)` | Các tên thay thế |
-| `hidden(boolean)` | Ẩn command khỏi danh sách trợ giúp thông thường |
-| `options(CommandOption...)` | Khai báo option |
-| `arguments(CommandArgument...)` | Khai báo argument vị trí |
-| `availabilityProvider(...)` | Kiểm tra command có thể chạy ở trạng thái hiện tại hay không |
-| `completionProvider(...)` | Cung cấp gợi ý hoàn thành |
-| `exitStatusExceptionMapper(...)` | Ánh xạ exception sang trạng thái thoát |
+| `name(String)` | Primary command name |
+| `description(String)` | Short description |
+| `help(String)` | Detailed usage instructions |
+| `group(String)` | Help group |
+| `aliases(String...)` | Alternative names |
+| `hidden(boolean)` | Hides the command from standard help listings |
+| `options(CommandOption...)` | Declares options |
+| `arguments(CommandArgument...)` | Declares positional arguments |
+| `availabilityProvider(...)` | Checks whether the command can run in the current state |
+| `completionProvider(...)` | Provides completion suggestions |
+| `exitStatusExceptionMapper(...)` | Maps exceptions to exit statuses |
 
-Ví dụ khai báo metadata đầy đủ hơn:
+Example declaring fuller metadata:
 
 ```java
 @Bean
 Command projectListCommand() {
     return Command.builder()
         .name("project list")
-        .description("Liệt kê các project")
-        .help("Hiển thị các project hiện có trong hệ thống.")
+        .description("List projects")
+        .help("Display existing projects in the system.")
         .group("Project")
         .aliases("projects", "pl")
         .execute(context -> {
-            context.outputWriter().println("Danh sách project");
+            context.outputWriter().println("Project list");
         });
 }
 ```
 
-Người dùng có thể gọi command bằng tên chính hoặc alias:
+Users can invoke the command via its primary name or an alias:
 
 ```text
 project list
@@ -219,13 +219,13 @@ projects
 pl
 ```
 
-Các alias trỏ đến cùng một command và cùng hành vi thực thi. Nên giữ một tên chính rõ nghĩa và chỉ thêm alias khi có nhu cầu thực tế.
+Aliases point to the same command and execution behavior. Keep a clear primary name and only add aliases when genuinely needed.
 
-## 6. Khai báo option bằng CommandOption
+## 6. Declaring Options with CommandOption
 
-Command programmatic không nhận tham số Java trực tiếp như command annotation. Thay vào đó, khai báo option bằng `CommandOption`, gắn option vào builder và đọc giá trị từ `CommandContext` khi thực thi.
+Programmatic commands do not accept Java parameters directly like annotated commands. Instead, declare options with `CommandOption`, attach them to the builder, and read values from `CommandContext` at execution time.
 
-Ví dụ command `hello --name Linh`:
+Example command `hello --name Linh`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -240,7 +240,7 @@ class GreetingCommandConfiguration {
     Command greetingCommand() {
         CommandOption nameOption = CommandOption.with()
             .longName("name")
-            .description("Tên người cần chào")
+            .description("Name of the person to greet")
             .required(false)
             .defaultValue("world")
             .type(String.class)
@@ -248,7 +248,7 @@ class GreetingCommandConfiguration {
 
         return Command.builder()
             .name("hello")
-            .description("Chào một người")
+            .description("Greet a person")
             .options(nameOption)
             .execute(context -> {
                 CommandOption option = context.getOptionByLongName("name");
@@ -256,72 +256,72 @@ class GreetingCommandConfiguration {
                     ? "world"
                     : option.value();
 
-                context.outputWriter().println("Xin chào, " + name + "!");
+                context.outputWriter().println("Hello, " + name + "!");
             });
     }
 }
 ```
 
-Người dùng có thể chạy:
+Users can run:
 
 ```text
 hello
 hello --name Linh
 ```
 
-Kết quả tương ứng:
+Corresponding output:
 
 ```text
-Xin chào, world!
-Xin chào, Linh!
+Hello, world!
+Hello, Linh!
 ```
 
-Các phần chính:
+Key parts:
 
-1. `CommandOption.with()` tạo builder cho một option.
-2. `longName("name")` định nghĩa tên dài `--name`.
-3. `required(false)` cho phép bỏ qua option.
-4. `defaultValue("world")` đặt giá trị mặc định.
-5. `type(String.class)` xác định kiểu dữ liệu.
-6. `build()` hoàn tất đối tượng `CommandOption`.
-7. `options(nameOption)` gắn option vào command.
-8. `getOptionByLongName("name")` lấy option trong lần thực thi hiện tại.
+1. `CommandOption.with()` creates a builder for an option.
+2. `longName("name")` defines the long name `--name`.
+3. `required(false)` allows omitting the option.
+4. `defaultValue("world")` sets the default value.
+5. `type(String.class)` specifies the data type.
+6. `build()` finalizes the `CommandOption` object.
+7. `options(nameOption)` attaches the option to the command.
+8. `getOptionByLongName("name")` retrieves the option during the current execution.
 
-Lưu ý sự khác nhau giữa hai builder: `CommandOption.Builder` có phương thức `build()`, còn `Command.Builder` hoàn tất command thông qua `execute(...)`.
+Notice the difference between the two builders: `CommandOption.Builder` has a `build()` method, whereas `Command.Builder` finalizes the command through `execute(...)`.
 
-## 7. Đọc dữ liệu từ CommandContext
+## 7. Reading Data from CommandContext
 
-`CommandContext` đại diện cho ngữ cảnh của một lần gọi command. Các thành phần thường dùng gồm:
+`CommandContext` represents the context of a single command invocation. Common members include:
 
-| Thành phần | Công dụng |
+| Member | Purpose |
 |---|---|
-| `outputWriter()` | Ghi kết quả ra output của shell |
-| `inputReader()` | Đọc dữ liệu nhập từ giao diện tương tác |
-| `getOptionByLongName(name)` | Lấy option theo tên dài |
-| `getOptionByShortName(char)` | Lấy option theo tên ngắn |
-| `getOptionByName(name)` | Lấy option theo tên dài hoặc ngắn |
-| `getArgumentByIndex(index)` | Lấy argument theo vị trí |
-| `commandRegistry()` | Truy cập registry hiện tại |
-| `parsedInput()` | Truy cập dữ liệu đã được parser phân tích |
+| `outputWriter()` | Writes output to the shell |
+| `inputReader()` | Reads input from the interactive interface |
+| `getOptionByLongName(name)` | Retrieves an option by long name |
+| `getOptionByShortName(char)` | Retrieves an option by short name |
+| `getOptionByName(name)` | Retrieves an option by long or short name |
+| `getArgumentByIndex(index)` | Retrieves an argument by position |
+| `commandRegistry()` | Accesses the current registry |
+| `parsedInput()` | Accesses input already parsed by the parser |
 
-Ví dụ ghi output:
+Example writing output:
 
 ```java
 .execute(context -> {
-    context.outputWriter().println("Đang xử lý...");
+    context.outputWriter().println("Processing...");
     context.outputWriter().flush();
 })
 ```
 
-Nên dùng `outputWriter()` do Spring Shell cung cấp để output đi theo luồng terminal của shell. Không nên mặc định dùng `System.out` trong command nếu muốn hỗ trợ kiểm thử hoặc thay thế phương tiện hiển thị.
+Use `outputWriter()` provided by Spring Shell so output goes through the shell's terminal stream. Avoid defaulting to `System.out` inside commands if you want testability or replaceable output targets.
 
-Đối với option, `CommandContext` cung cấp đối tượng `CommandOption` đã gắn với lần gọi hiện tại. Giá trị nhận được có thể cần xử lý null hoặc giá trị mặc định theo cấu hình option. Với argument vị trí, dùng `getArgumentByIndex(0)`, `getArgumentByIndex(1)` và kiểm tra kết quả trước khi truy cập.
+For options, `CommandContext` supplies the `CommandOption` bound to the current invocation. Retrieved values may require handling nulls or defaults depending on option configuration. For positional arguments, use `getArgumentByIndex(0)`, `getArgumentByIndex(1)` and check results before accessing them.
 
-## 8. Hai cách viết hành vi execute
+## 8. Two Ways to Write Execute Behavior
 
-`Command.Builder` hỗ trợ hai dạng thực thi phổ biến:
+`Command.Builder` supports two common execution styles:
 
-**Consumer nhận CommandContext:** phù hợp khi muốn chủ động ghi một hoặc nhiều dòng output.
+**Consumer accepting CommandContext:** suitable when you want to write one or more lines of output explicitly.
 
 ```java
 return Command.builder()
@@ -331,7 +331,7 @@ return Command.builder()
     });
 ```
 
-**Function nhận CommandContext và trả String:** phù hợp với command đơn giản có một kết quả văn bản.
+**Function accepting CommandContext and returning String:** suitable for simple commands with a single text result.
 
 ```java
 return Command.builder()
@@ -339,11 +339,11 @@ return Command.builder()
     .execute(context -> "Application is running");
 ```
 
-Ở dạng Consumer, code tự ghi output qua writer. Ở dạng Function, giá trị chuỗi trả về được command adapter xử lý để hiển thị. Chọn một cách phù hợp với hợp đồng output của command; tránh vừa ghi writer vừa trả về một chuỗi chứa cùng kết quả, vì người dùng có thể thấy nội dung lặp.
+In the Consumer form, code writes output via the writer itself. In the Function form, the returned string is handled by the command adapter for display. Choose one approach matching the command's output contract; avoid both writing to the writer and returning a string containing the same result, as users may see duplicate output.
 
-Nếu cần kiểm soát rõ `ExitStatus`, xử lý lỗi hoặc thêm logic thực thi phức tạp, có thể dùng `AbstractCommand` làm lớp cơ sở và override `doExecute(CommandContext)`.
+If you need explicit control over `ExitStatus`, error handling, or more complex execution logic, you can extend `AbstractCommand` and override `doExecute(CommandContext)`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -354,7 +354,7 @@ import org.springframework.shell.core.command.ExitStatus;
 
 @Bean
 Command healthCommand() {
-    return new AbstractCommand("health", "Kiểm tra tình trạng ứng dụng") {
+    return new AbstractCommand("health", "Check application health") {
         @Override
         public ExitStatus doExecute(CommandContext context) {
             println("Application is healthy", context);
@@ -364,13 +364,13 @@ Command healthCommand() {
 }
 ```
 
-`AbstractCommand` cung cấp tiện ích để in thông báo và xử lý help option. Đây là lựa chọn khác khi command cần kiểm soát luồng thực thi rõ hơn; với command đơn giản, builder thường ngắn gọn hơn.
+`AbstractCommand` provides utilities for printing messages and handling help options. This is an alternative when a command needs tighter control over execution flow; for simple commands, the builder is usually more concise.
 
-## 9. Đăng ký và gỡ command động bằng CommandRegistry
+## 9. Dynamically Registering and Unregistering Commands with CommandRegistry
 
-Command bean thường được tạo khi ApplicationContext khởi động. Trong một số ứng dụng, danh sách command còn thay đổi theo module, plugin hoặc trạng thái runtime. Khi đó, có thể dùng `CommandRegistry` để đăng ký hoặc gỡ một command trong lúc ứng dụng đang chạy.
+Command beans are typically created when the ApplicationContext starts. In some applications, the command list also changes based on modules, plugins, or runtime state. In such cases, you can use `CommandRegistry` to register or unregister commands while the application is running.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import org.springframework.shell.core.command.Command;
@@ -394,7 +394,7 @@ class PluginCommandManager {
 
         pluginStatusCommand = Command.builder()
             .name("plugin status")
-            .description("Hiển thị trạng thái plugin")
+            .description("Display plugin status")
             .execute(context -> {
                 context.outputWriter().println("Plugin is active");
             });
@@ -413,78 +413,77 @@ class PluginCommandManager {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `CommandRegistry` được inject từ Spring context.
-- Command được tạo bằng cùng `Command.builder()` như khi khai báo bean.
-- `registerCommand(...)` đưa command vào tập command đang hoạt động.
-- `unregisterCommand(...)` loại command đó khỏi registry.
-- Manager giữ tham chiếu command đã đăng ký để có thể gỡ đúng đối tượng.
+- `CommandRegistry` is injected from the Spring context.
+- The command is built using the same `Command.builder()` as when declaring a bean.
+- `registerCommand(...)` adds the command to the active command set.
+- `unregisterCommand(...)` removes that command from the registry.
+- The manager retains a reference to the registered command so it can remove the exact object.
 
-Tên command là định danh duy nhất trong registry. Trước khi đăng ký command động, ứng dụng nên kiểm tra xung đột tên và quản lý vòng đời plugin rõ ràng. Không đăng ký lặp cùng command mỗi lần người dùng gọi một thao tác.
+The command name is the unique identifier in the registry. Before dynamically registering a command, the application should check for name collisions and manage plugin lifecycles clearly. Do not re-register the same command repeatedly every time a user triggers an operation.
 
-Đăng ký động chỉ nên dùng khi danh sách command thực sự cần thay đổi trong runtime. Với command cố định, khai báo `@Bean Command` giúp Spring quản lý vòng đời và dependency đơn giản hơn.
+Dynamic registration should only be used when the command list genuinely needs to change at runtime. For fixed commands, declaring `@Bean Command` lets Spring manage lifecycles and dependencies more simply.
 
-## 10. Chọn Command bean hay CommandRegistry?
+## 10. Choosing a Command Bean or CommandRegistry?
 
-Hai cơ chế phục vụ hai giai đoạn khác nhau:
+The two mechanisms serve different stages:
 
-| Nhu cầu | Cách dùng |
+| Need | Approach |
 |---|---|
-| Command luôn tồn tại khi ứng dụng khởi động | Khai báo `@Bean Command` |
-| Command cần dependency từ Spring | Inject dependency vào phương thức `@Bean` hoặc bean quản lý command |
-| Nhiều command cố định | Khai báo nhiều bean `Command` |
-| Command xuất hiện khi plugin được bật | Tạo command và gọi `registerCommand` |
-| Command phải biến mất khi plugin dừng | Gọi `unregisterCommand` với đúng command đã đăng ký |
-| Cần xem danh sách command hiện tại | Dùng `getCommands()` hoặc truy vấn theo tên/prefix |
+| Command always exists at application startup | Declare `@Bean Command` |
+| Command needs dependencies from Spring | Inject dependencies into the `@Bean` method or command-managing bean |
+| Many fixed commands | Declare multiple `Command` beans |
+| Command appears when a plugin is enabled | Build the command and call `registerCommand` |
+| Command must disappear when a plugin stops | Call `unregisterCommand` with the registered command |
+| Need to inspect the current list of commands | Use `getCommands()` or query by name/prefix |
 
-Trong Spring Shell 4.x, `CommandRegistry` được Spring Shell sử dụng để giữ các command đã biết. Registry tự được nạp từ command bean trong ApplicationContext. Ứng dụng chỉ cần thao tác trực tiếp với registry khi có yêu cầu thay đổi danh sách command ở runtime.
+In Spring Shell 4.x, `CommandRegistry` is used by Spring Shell to hold known commands. The registry is populated automatically from command beans in the ApplicationContext. The application only needs to interact directly with the registry when there is a requirement to mutate the command list at runtime.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-**Nhầm Command.builder() với CommandRegistration.builder().** `CommandRegistration` thuộc API programmatic của các dòng Spring Shell 3.x. Trong 4.x, mô hình command được xây bằng `Command.builder()` và `CommandOption`, `CommandArgument`.
+**Confusing Command.builder() with CommandRegistration.builder().** `CommandRegistration` belongs to the programmatic API of Spring Shell 3.x lines. In 4.x, the command model is built with `Command.builder()`, `CommandOption`, and `CommandArgument`.
 
-**Gọi build() trên Command.Builder.** Builder của `Command` không kết thúc bằng `build()`. Gọi `execute(...)` sẽ tạo đối tượng `AbstractCommand` triển khai `Command`. Riêng `CommandOption.Builder` và `CommandArgument.Builder` có `build()`.
+**Calling build() on Command.Builder.** The `Command` builder does not end with `build()`. Calling `execute(...)` produces the `AbstractCommand` object implementing `Command`. Only `CommandOption.Builder` and `CommandArgument.Builder` have `build()`.
 
-**Khai báo bean sai kiểu.** Một phương thức `@Bean` nên trả về `Command` hoặc implementation của nó. Trả về một builder chưa hoàn tất sẽ không tạo bean command mà registry có thể thực thi.
+**Declaring a bean with the wrong type.** A `@Bean` method should return `Command` or an implementation of it. Returning an incomplete builder will not create a command bean that the registry can execute.
 
-**Quên tên command.** Hãy đặt `name` tường minh để command dễ nhận biết và tránh phụ thuộc vào tên biến hoặc tên phương thức cấu hình.
+**Forgetting the command name.** Set `name` explicitly so the command is easily recognizable and does not rely on variable or configuration method names.
 
-**Đọc option mà không kiểm tra null.** Option có thể không được truyền nếu không bắt buộc. Xử lý giá trị mặc định và null trước khi dùng.
+**Reading an option without checking for null.** An option may not be passed if it is not required. Handle default values and null checks before using it.
 
-**Dùng System.out thay cho outputWriter.** Dùng writer trong `CommandContext` giúp command làm việc với output của shell và thuận tiện hơn khi kiểm thử.
+**Using System.out instead of outputWriter.** Using the writer in `CommandContext` ensures commands integrate with shell output and simplifies testing.
 
-**Đăng ký command trùng tên.** Registry định danh command bằng tên. Cần đảm bảo tên duy nhất và gỡ command cũ trước khi thay thế.
+**Registering commands with duplicate names.** The registry identifies commands by name. Ensure unique names and remove the old command before replacing it.
 
-**Tạo command động nhưng không quản lý vòng đời.** Nếu plugin dừng mà command vẫn còn trong registry, người dùng có thể gọi một command không còn hoạt động. Hãy gỡ command khi module hoặc plugin kết thúc.
+**Creating dynamic commands without lifecycle management.** If a plugin stops while its command stays in the registry, users might invoke an inactive command. Unregister commands when a module or plugin shuts down.
 
-**Đưa nghiệp vụ vào lambda quá dài.** Builder chỉ định nghĩa giao diện và adapter CLI. Nên gọi application service từ lambda để logic nghiệp vụ có thể tái sử dụng và kiểm thử độc lập.
+**Putting overly long business logic in lambdas.** The builder only defines the CLI interface and adapter. Call application services from lambdas so business logic can be reused and tested independently.
 
-## 12. Checklist khi tạo Command bean
+## 12. Checklist When Creating Command Beans
 
-- [ ] Dùng API `org.springframework.shell.core.command.Command` của Spring Shell 4.x.
-- [ ] Tạo command bằng `Command.builder()`.
-- [ ] Đặt `name` rõ ràng và duy nhất.
-- [ ] Cung cấp `description`, `help`, `group` và alias khi cần.
-- [ ] Khai báo option và argument với kiểu dữ liệu, tính bắt buộc và giá trị mặc định phù hợp.
-- [ ] Đọc dữ liệu runtime qua `CommandContext`.
-- [ ] Ghi kết quả qua `outputWriter()` hoặc trả về chuỗi theo đúng một cách.
-- [ ] Trả trạng thái phù hợp nếu dùng `AbstractCommand`.
-- [ ] Đưa command cố định vào ApplicationContext dưới dạng bean `Command`.
-- [ ] Chỉ dùng `CommandRegistry` trực tiếp khi cần đăng ký hoặc gỡ command lúc runtime.
-- [ ] Kiểm tra tên command và alias không xung đột.
-- [ ] Tách nghiệp vụ khỏi lambda thực thi để có thể tái sử dụng.
+- [ ] Use the Spring Shell 4.x `org.springframework.shell.core.command.Command` API.
+- [ ] Build commands with `Command.builder()`.
+- [ ] Set a clear and unique `name`.
+- [ ] Provide `description`, `help`, `group`, and aliases when needed.
+- [ ] Declare options and arguments with appropriate data types, required flags, and defaults.
+- [ ] Read runtime inputs via `CommandContext`.
+- [ ] Write output via `outputWriter()` or return a string using exactly one approach.
+- [ ] Return an appropriate status if using `AbstractCommand`.
+- [ ] Expose fixed commands in the ApplicationContext as `Command` beans.
+- [ ] Interact directly with `CommandRegistry` only when registering or unregistering commands at runtime.
+- [ ] Verify command names and aliases do not collide.
+- [ ] Separate business logic from execution lambdas so it remains reusable.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Spring Shell 4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): hai mô hình annotation và programmatic, cách khai báo `Command` bean và vai trò của registry.
-- [Spring Shell 4 — Command API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): interface `Command`, `Command.builder()` và phương thức thực thi.
-- [Spring Shell 4 — Command.Builder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html): các thuộc tính metadata và hai overload `execute(...)`.
-- [Spring Shell 4 — AbstractCommand API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): lớp cơ sở và phương thức `doExecute(...)`.
-- [Spring Shell 4 — CommandOption API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): khai báo option bằng builder.
-- [Spring Shell 4 — CommandContext API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html): dữ liệu của lần gọi command.
-- [Spring Shell 4 — CommandRegistry API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html): tra cứu, đăng ký và gỡ command.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): thay đổi API programmatic từ 3.x sang 4.x.
+- [Spring Shell 4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): annotation and programmatic models, declaring `Command` beans, and the role of the registry.
+- [Spring Shell 4 — Command API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): `Command` interface, `Command.builder()`, and execution methods.
+- [Spring Shell 4 — Command.Builder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html): metadata attributes and the two `execute(...)` overloads.
+- [Spring Shell 4 — AbstractCommand API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): base class and `doExecute(...)` method.
+- [Spring Shell 4 — CommandOption API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): declaring options with the builder.
+- [Spring Shell 4 — CommandContext API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html): data for a command invocation.
+- [Spring Shell 4 — CommandRegistry API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html): looking up, registering, and unregistering commands.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): programmatic API changes from 3.x to 4.x.
 
-Với Spring Shell 4.x, `Command.builder()` tạo command theo hướng lập trình; khai báo đối tượng đó thành bean kiểu `Command` để Spring Shell tự đưa vào registry. Chỉ cần thao tác trực tiếp với `CommandRegistry` khi ứng dụng cần thay đổi command trong lúc chạy. Cách tổ chức này giữ rõ ranh giới giữa định nghĩa giao diện CLI, vòng đời bean và logic nghiệp vụ của ứng dụng.
-
+In Spring Shell 4.x, `Command.builder()` creates commands programmatically; declare that object as a bean of type `Command` so Spring Shell automatically adds it to the registry. Direct interaction with `CommandRegistry` is only needed when the application must change commands at runtime. This organization keeps clear boundaries between CLI interface definitions, bean lifecycles, and application business logic.

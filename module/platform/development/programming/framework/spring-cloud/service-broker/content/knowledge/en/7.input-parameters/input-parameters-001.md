@@ -1,55 +1,55 @@
-# Phân biệt parameters, context, metadata và thuộc tính giao thức
+# Distinguishing parameters, context, metadata, and protocol attributes
 
-Khi nền tảng gọi một service broker theo Open Service Broker API (OSB API), request có thể chứa nhiều nhóm dữ liệu khác nhau. Một số giá trị mô tả cấu hình mà người dùng muốn cho tài nguyên, một số mô tả môi trường của nền tảng, một số chỉ dùng để hiển thị catalog, và một số là thành phần bắt buộc của hợp đồng giao thức. Nếu trộn lẫn các nhóm này, broker dễ kiểm tra sai dữ liệu, cấp phát nhầm tài nguyên hoặc vô tình coi một giá trị do client gửi là bằng chứng quyền truy cập.
+When a platform calls a service broker via the Open Service Broker API (OSB API), the request can contain several different groups of data. Some values describe the configuration the user wants for the resource, some describe the platform environment, some are used only for displaying the catalog, and some are mandatory parts of the protocol contract. Mixing these groups up makes it easy for the broker to validate data incorrectly, provision the wrong resource, or accidentally treat a client-supplied value as proof of access rights.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, cần phân biệt rõ `parameters`, `context`, `metadata` và các thuộc tính giao thức khi triển khai catalog, provision, update, bind và các thao tác vòng đời khác. Bài học này giúp bạn đọc request OSB API, xác định chủ thể tạo ra từng giá trị, biết nơi công bố schema và hiểu cách ánh xạ dữ liệu vào logic broker bằng Spring.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, it is necessary to clearly distinguish `parameters`, `context`, `metadata`, and protocol attributes when implementing catalog, provision, update, bind, and other lifecycle operations. This lesson helps you read an OSB API request, identify the actor that creates each value, know where to publish schemas, and understand how to map data into broker logic with Spring.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích `parameters` là dữ liệu cấu hình riêng của dịch vụ do client cung cấp.
-- Phân biệt `context` do platform cung cấp với dữ liệu cấu hình và thông tin xác thực.
-- Nhận diện `metadata` mô tả service/plan trong catalog và hiểu mục đích hiển thị của nó.
-- Phân biệt các trường giao thức như `service_id`, `plan_id`, `instance_id`, `binding_id`, `accepts_incomplete` và `operation`.
-- Xác định nhóm dữ liệu nào cần validate, lưu trữ, công bố trong catalog hoặc dùng để điều phối request.
-- Thiết kế cách xử lý dữ liệu an toàn, nhất quán trong một Spring Cloud Service Broker.
+- Explain that `parameters` are service-specific configuration data supplied by the client.
+- Distinguish platform-supplied `context` from configuration data and authentication credentials.
+- Recognize `metadata` describing a service/plan in the catalog and understand its display purpose.
+- Distinguish protocol fields such as `service_id`, `plan_id`, `instance_id`, `binding_id`, `accepts_incomplete`, and `operation`.
+- Determine which data groups need to be validated, stored, published in the catalog, or used to route requests.
+- Design safe, consistent data handling in a Spring Cloud Service Broker.
 
-## 1. Bốn nhóm dữ liệu trong một lần gọi broker
+## 1. Four groups of data in a broker call
 
-Hãy hình dung người dùng yêu cầu một PostgreSQL instance với dung lượng 20 GB cho môi trường thử nghiệm. Nền tảng gửi request đến broker. Request có thể đồng thời mang ID service và plan, tham số cấu hình database, ngữ cảnh tổ chức/môi trường và thông tin phiên bản API.
+Imagine a user requests a PostgreSQL instance with 20 GB of storage for a testing environment. The platform sends a request to the broker. The request may simultaneously carry the service and plan IDs, database configuration parameters, organization/environment context, and API version information.
 
-Các nhóm dữ liệu có mục đích khác nhau:
+The data groups serve different purposes:
 
-| Nhóm | Ai cung cấp? | Mục đích | Ví dụ |
+| Group | Who provides it? | Purpose | Example |
 |---|---|---|---|
-| `parameters` | Người dùng hoặc client thông qua platform | Mô tả cấu hình riêng mà người dùng muốn áp dụng cho service instance hoặc binding. | `storage_gb: 20`, `database_name: orders` |
-| `context` | Platform | Cung cấp ngữ cảnh triển khai và thông tin môi trường mà platform biết. | Platform, organization, space hoặc namespace |
-| `metadata` | Broker công bố trong catalog | Bổ sung thông tin mô tả service/plan để platform hiển thị hoặc phân loại. | Tên hiển thị, URL tài liệu, nhà cung cấp |
-| Thuộc tính giao thức | Platform gửi theo hợp đồng OSB API; một số được đặt trong URL/header/query | Định tuyến, định danh, chọn service/plan, phiên bản và điều khiển cách xử lý request. | `service_id`, `plan_id`, `instance_id`, `accepts_incomplete` |
+| `parameters` | User or client via the platform | Describes the custom configuration the user wants to apply to a service instance or binding. | `storage_gb: 20`, `database_name: orders` |
+| `context` | Platform | Provides deployment context and environment information known by the platform. | Platform, organization, space, or namespace |
+| `metadata` | Broker publishes in the catalog | Adds descriptive service/plan information for the platform to display or categorize. | Display name, documentation URL, provider |
+| Protocol attributes | Platform sends per the OSB API contract; some are placed in the URL/header/query | Routing, identification, service/plan selection, versioning, and controlling how the request is processed. | `service_id`, `plan_id`, `instance_id`, `accepts_incomplete` |
 
-Một cách ghi nhớ hữu ích là: `parameters` nói người dùng muốn cấu hình tài nguyên ra sao; `context` nói platform đang yêu cầu trong môi trường nào; `metadata` giúp mô tả lựa chọn dịch vụ; thuộc tính giao thức giúp hai bên thực hiện đúng hợp đồng OSB API.
+A helpful mnemonic is: `parameters` tell how the user wants to configure the resource; `context` tells in which environment the platform is making the request; `metadata` helps describe the service offering; protocol attributes help both sides execute the OSB API contract properly.
 
 ```mermaid
 flowchart TD
-    R[OSB API request] --> P[parameters<br/>Cấu hình dịch vụ]
-    R --> C[context<br/>Ngữ cảnh platform]
-    R --> A[Protocol attributes<br/>Định danh và điều khiển]
-    Cat[Broker catalog] --> M[metadata<br/>Thông tin mô tả]
-    P --> V[Validate và xử lý nghiệp vụ]
+    R[OSB API request] --> P[parameters<br/>Service configuration]
+    R --> C[context<br/>Platform context]
+    R --> A[Protocol attributes<br/>Identification and control]
+    Cat[Broker catalog] --> M[metadata<br/>Descriptive information]
+    P --> V[Validate and process business logic]
     C --> V
-    A --> H[Định tuyến và kiểm tra hợp đồng]
-    M --> UI[Platform hiển thị catalog]
+    A --> H[Routing and contract verification]
+    M --> UI[Platform displays catalog]
     H --> V
 ```
 
-`metadata` thường nằm trong dữ liệu catalog do broker trả về, trong khi ba nhóm còn lại có thể xuất hiện trong request vòng đời. Không phải mọi endpoint đều có đủ mọi nhóm dữ liệu; broker cần căn cứ vào schema của từng endpoint và phiên bản OSB API đang hỗ trợ.
+`metadata` usually resides in the catalog data returned by the broker, whereas the remaining three groups can appear in lifecycle requests. Not every endpoint carries all data groups; the broker must rely on each endpoint's schema and the supported OSB API version.
 
-## 2. `parameters`: cấu hình riêng cho dịch vụ
+## 2. `parameters`: service-specific configuration
 
-`parameters` là object chứa các tùy chọn riêng của service hoặc plan mà người dùng muốn sử dụng. OSB API cung cấp vị trí để truyền object này, nhưng ý nghĩa cụ thể của từng key do broker và nhà cung cấp dịch vụ định nghĩa.
+`parameters` is an object containing service- or plan-specific options that the user wants to apply. The OSB API provides a slot to pass this object, while the exact meaning of each key is defined by the broker and the service provider.
 
-Ví dụ, người dùng chọn PostgreSQL và muốn database có tên `orders`, dung lượng 20 GB, bật backup hằng ngày:
+For example, a user chooses PostgreSQL and wants a database named `orders`, 20 GB of storage, and daily backups enabled:
 
 ```json
 {
@@ -63,29 +63,29 @@ Ví dụ, người dùng chọn PostgreSQL và muốn database có tên `orders`
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `service_id` và `plan_id` là các thuộc tính giao thức để chọn đúng service và plan.
-- `parameters` là object cấu hình dành cho service broker.
-- `database_name`, `storage_gb` và `backup_enabled` là key do dịch vụ định nghĩa, không phải các field chuẩn chung mà mọi broker đều phải hiểu.
+- `service_id` and `plan_id` are protocol attributes to select the right service and plan.
+- `parameters` is the configuration object intended for the service broker.
+- `database_name`, `storage_gb`, and `backup_enabled` are service-defined keys, not standard common fields that every broker must understand.
 
-Platform có thể chuyển tiếp `parameters` đến broker mà không cần hiểu toàn bộ ý nghĩa của từng key. Broker phải kiểm tra cấu trúc, kiểu dữ liệu, giá trị cho phép, quota và khả năng của plan trước khi gọi backing service.
+The platform can forward `parameters` to the broker without needing to understand the full meaning of every key. The broker must validate the structure, data types, allowed values, quotas, and plan capabilities before calling the backing service.
 
-### 2.1. Parameters trong các thao tác vòng đời
+### 2.1. Parameters in lifecycle operations
 
-Tùy thao tác và khả năng dịch vụ, `parameters` có thể xuất hiện trong request provision, update hoặc bind:
+Depending on the operation and service capabilities, `parameters` may appear in provision, update, or bind requests:
 
-| Thao tác | Mục đích của `parameters` | Ví dụ |
+| Operation | Purpose of `parameters` | Example |
 |---|---|---|
-| Provision | Cấu hình instance lúc tạo mới. | Tên database, dung lượng, vùng triển khai. |
-| Update | Các thay đổi cấu hình mà broker cho phép. | Tăng dung lượng hoặc thay đổi chính sách backup. |
-| Bind | Tùy chọn riêng cho một binding nếu dịch vụ hỗ trợ. | Vai trò truy cập hoặc phạm vi quyền của consumer. |
+| Provision | Configures the instance upon initial creation. | Database name, storage size, deployment region. |
+| Update | Configuration changes allowed by the broker. | Increasing storage or changing the backup policy. |
+| Bind | Specific options for a binding if the service supports them. | Consumer access role or permission scope. |
 
-Không phải dịch vụ nào cũng hỗ trợ parameters cho cả ba thao tác. Broker nên công bố schema tương ứng và từ chối các key không được hỗ trợ theo chính sách đã định nghĩa. Khi update, broker cũng cần xét cấu hình hiện tại, giá trị mới và giới hạn của plan.
+Not every service supports parameters for all three operations. The broker should publish the corresponding schemas and reject unsupported keys according to its defined policy. During an update, the broker must also consider the current configuration, the new values, and plan limits.
 
-### 2.2. Công bố schema parameters trong catalog
+### 2.2. Publishing parameter schemas in the catalog
 
-OSB API cho phép broker công bố schema cho parameters trong catalog. Schema giúp platform biết những trường nào có thể yêu cầu, kiểu dữ liệu, giá trị mặc định hoặc giới hạn hợp lệ. Một phần catalog minh họa:
+The OSB API allows brokers to publish schemas for parameters in the catalog. Schemas tell the platform which fields can be requested, along with their data types, default values, or valid constraints. An illustrative catalog snippet:
 
 ```json
 {
@@ -126,27 +126,27 @@ OSB API cho phép broker công bố schema cho parameters trong catalog. Schema 
 }
 ```
 
-Đây là ví dụ rút gọn về schema JSON Schema được gắn với plan. Trong catalog thực tế, schema có thể được khai báo cho `service_instance.create`, `service_instance.update` và `service_binding.create` khi các thao tác tương ứng được hỗ trợ. Broker phải bảo đảm schema công bố phản ánh đúng những gì handler thực sự chấp nhận.
+This is a simplified example of a JSON Schema attached to a plan. In an actual catalog, schemas can be declared for `service_instance.create`, `service_instance.update`, and `service_binding.create` when the corresponding operations are supported. The broker must ensure the published schemas accurately reflect what the handler actually accepts.
 
-Schema giúp platform xây dựng biểu mẫu hoặc kiểm tra dữ liệu sớm, nhưng không thay thế validation phía broker. Client có thể bỏ qua schema hoặc gửi request trực tiếp. Vì vậy, broker luôn phải validate lại trước khi tạo hoặc thay đổi tài nguyên.
+Schemas help the platform build forms or perform early input checks, but they do not replace broker-side validation. Clients can bypass schemas or send requests directly. Therefore, the broker must always revalidate before creating or modifying resources.
 
-### 2.3. Quy tắc thiết kế parameters
+### 2.3. Parameter design rules
 
-- Dùng tên key rõ nghĩa, nhất quán và có tài liệu.
-- Chọn kiểu dữ liệu cụ thể; tránh dùng chuỗi cho mọi giá trị.
-- Xác định field bắt buộc, giá trị mặc định, miền giá trị và giới hạn kích thước.
-- Phân biệt tham số tạo mới với tham số được phép cập nhật.
-- Không dùng `parameters` để thay thế các trường giao thức như `service_id`, `plan_id` hoặc `accepts_incomplete`.
-- Không âm thầm bỏ qua key sai chính tả hoặc key không được hỗ trợ nếu điều đó khiến người dùng hiểu nhầm cấu hình đã được áp dụng.
-- Tránh đưa secret vào parameters nếu có cơ chế truyền secret chuyên dụng an toàn hơn; nếu bắt buộc nhận secret, phải che log và kiểm soát lưu trữ.
+- Use clear, consistent, and well-documented key names.
+- Choose concrete data types; avoid using strings for every value.
+- Define required fields, default values, value ranges, and size limits.
+- Separate creation parameters from parameters allowed for updates.
+- Do not use `parameters` to replace protocol fields such as `service_id`, `plan_id`, or `accepts_incomplete`.
+- Do not silently ignore misspelled or unsupported keys if doing so misleads the user into thinking the configuration was applied.
+- Avoid putting secrets into parameters if a dedicated, safer secret-passing mechanism exists; if receiving secrets is unavoidable, mask logs and control storage.
 
-Ví dụ, `storage_gb` phải là số nguyên dương và không vượt giới hạn của plan. `database_name` cần được kiểm tra độ dài và ký tự hợp lệ. `backup_enabled` phải là boolean thực sự, không phải chuỗi `"true"`.
+For example, `storage_gb` must be a positive integer and not exceed the plan limit. `database_name` needs length and valid-character validation. `backup_enabled` must be a real boolean, not the string `"true"`.
 
-## 3. `context`: ngữ cảnh do platform cung cấp
+## 3. `context`: platform-provided context
 
-`context` là object mang thông tin về môi trường hoặc platform đang quản lý service instance hay binding. Thông tin này giúp broker hiểu tài nguyên được yêu cầu trong hệ sinh thái nào, thuộc tổ chức hoặc không gian làm việc nào, và có thể hỗ trợ ánh xạ tới tenant, project hoặc namespace tương ứng.
+`context` is an object carrying information about the environment or platform managing the service instance or binding. This information helps the broker understand which ecosystem the resource is being requested in, which organization or workspace it belongs to, and can assist in mapping to the corresponding tenant, project, or namespace.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -158,43 +158,43 @@ Ví dụ minh họa:
 }
 ```
 
-Các key trong ví dụ chỉ minh họa thông tin có thể có trong context; cấu trúc thực tế phụ thuộc platform và hợp đồng mà broker hỗ trợ. Platform có thể gửi context trong request provision và các request liên quan khi có thông tin tương ứng. Không nên giả định mọi platform đều gửi cùng một object hoặc cùng một bộ key.
+The keys in the example only illustrate the information that may appear in context; the actual structure depends on the platform and the contract supported by the broker. The platform may send context in provision requests and related requests when the corresponding information is available. Do not assume every platform sends the exact same object or the exact same set of keys.
 
-### 3.1. Context dùng để làm gì?
+### 3.1. What is context used for?
 
-Broker có thể sử dụng context để:
+A broker can use context to:
 
-- Gắn service instance với đúng tổ chức, project, space hoặc namespace.
-- Chọn tài khoản, vùng hoặc cluster backing service phù hợp với môi trường.
-- Áp dụng quota, chính sách lưu trữ, network hoặc quy tắc đặt tên theo tenant.
-- Ghi audit và hỗ trợ truy vết tài nguyên về platform đã yêu cầu.
-- Cung cấp thông tin môi trường cho adapter khi gọi API của nhà cung cấp.
+- Associate a service instance with the right organization, project, space, or namespace.
+- Select a backing service account, region, or cluster matching the environment.
+- Apply quotas, storage policies, network policies, or naming conventions per tenant.
+- Record audit logs and support tracing resources back to the requesting platform.
+- Provide environment details to adapters when calling provider APIs.
 
-Context mô tả môi trường request. Nó không tự chứng minh người gọi có quyền trên môi trường đó. Broker cần xác thực client và kiểm tra quyền độc lập, sau đó đối chiếu context với danh tính đã xác thực và dữ liệu sở hữu được lưu.
+Context describes the request environment. It does not by itself prove that the caller has permissions in that environment. The broker must authenticate the client and check authorization independently, then cross-check context against the authenticated identity and stored ownership data.
 
-### 3.2. Context và các GUID tương thích
+### 3.2. Context and compatibility GUIDs
 
-OSB API từng có các field riêng `organization_guid` và `space_guid` ở cấp cao nhất của request provision. Các field này đã được đánh dấu deprecated để chuyển sang object `context`, nơi platform có thể gửi thông tin môi trường theo cấu trúc của mình. Chúng vẫn có thể xuất hiện trong tích hợp cũ để duy trì tương thích; broker nên hỗ trợ đúng theo phiên bản API và platform mục tiêu, đồng thời xác định rõ cách xử lý nếu cả field cũ lẫn context cùng được gửi.
+The OSB API previously had top-level fields `organization_guid` and `space_guid` in provision requests. These fields were deprecated in favor of the `context` object, where platforms can send environment details using their own structure. They may still appear in legacy integrations to maintain compatibility; the broker should support them appropriately according to the API version and target platform, and clearly define how to handle requests where both legacy fields and context are sent.
 
-Khi triển khai, hãy tuân theo phiên bản API và cấu trúc request mà broker công bố hỗ trợ. Nếu có cả context lẫn field tương thích cũ, cần xác định rõ nguồn dữ liệu được ưu tiên, cách xử lý khi hai nguồn mâu thuẫn và cách duy trì tương thích. Không tự suy ra rằng một giá trị trong context luôn thay thế được một field giao thức riêng.
+When implementing, follow the API version and request structure the broker declares support for. If both context and legacy compatibility fields are present, clearly determine which data source takes precedence, how to handle conflicts between the two sources, and how to preserve compatibility. Do not automatically assume a value in context can always replace a dedicated protocol field.
 
-### 3.3. Context không phải credentials
+### 3.3. Context is not credentials
 
-Không dùng `context.platform`, `organization_guid`, `space_guid` hoặc tên project làm bằng chứng xác thực. Client có thể gửi một JSON object có cấu trúc hợp lệ nhưng vẫn không được phép thao tác với tenant tương ứng.
+Do not use `context.platform`, `organization_guid`, `space_guid`, or a project name as authentication proof. A client can send a structurally valid JSON object and still lack permission to operate on the corresponding tenant.
 
-Một quy trình an toàn cần:
+A secure workflow requires:
 
-1. Xác thực platform hoặc client theo cơ chế bảo mật của broker.
-2. Lấy danh tính đã xác thực từ security context.
-3. Kiểm tra client có quyền thực hiện thao tác hay không.
-4. Đối chiếu context với tenant/owner của instance trong kho dữ liệu.
-5. Chỉ chuyển các giá trị đã được kiểm tra sang backing service adapter.
+1. Authenticating the platform or client according to the broker's security mechanism.
+2. Retrieving the authenticated identity from the security context.
+3. Checking whether the client is authorized to perform the operation.
+4. Cross-checking context against the instance's tenant/owner in the data store.
+5. Passing only verified values to the backing service adapter.
 
-## 4. `metadata`: thông tin mô tả trong catalog
+## 4. `metadata`: descriptive information in the catalog
 
-`metadata` trong catalog là object chứa thông tin bổ sung về service hoặc plan để platform có thể hiển thị, phân loại hoặc liên kết tới tài liệu. Đây là dữ liệu mô tả do broker công bố, không phải cấu hình mà người dùng nhập cho từng lần provision.
+`metadata` in the catalog is an object containing supplemental information about a service or plan so the platform can display, categorize, or link to documentation. This is descriptive data published by the broker, not configuration entered by the user for each provision.
 
-Ví dụ metadata của một service:
+Example metadata of a service:
 
 ```json
 {
@@ -204,7 +204,7 @@ Ví dụ metadata của một service:
   "metadata": {
     "displayName": "PostgreSQL Database",
     "imageUrl": "https://example.com/images/postgresql.png",
-    "longDescription": "Cơ sở dữ liệu quan hệ được quản lý",
+    "longDescription": "Managed relational database",
     "providerDisplayName": "Example Platform",
     "documentationUrl": "https://docs.example.com/postgresql",
     "supportUrl": "https://support.example.com"
@@ -214,13 +214,13 @@ Ví dụ metadata của một service:
 }
 ```
 
-Các key trong `metadata` là ví dụ thông tin mô tả thường được platform tiêu thụ; không phải mọi platform đều hiển thị hoặc yêu cầu tất cả key. Broker nên giữ metadata ngắn gọn, ổn định, không chứa secret và không đặt logic cấp phát tài nguyên vào metadata.
+The keys in `metadata` are examples of descriptive information commonly consumed by platforms; not every platform displays or requires all keys. The broker should keep metadata concise and stable, avoid secrets, and avoid putting resource-provisioning logic into metadata.
 
-Metadata cũng có thể được công bố ở cấp plan để mô tả khác biệt giữa các gói dịch vụ, chẳng hạn nhãn hiển thị hoặc thông tin bổ sung về tính năng. Platform có thể dùng metadata để giúp người dùng chọn plan, nhưng quyết định cho phép provision vẫn phải dựa trên ID service/plan, chính sách và validation nghiệp vụ.
+Metadata can also be published at the plan level to describe differences between service tiers, such as display labels or additional feature details. The platform can use metadata to help users choose a plan, but the decision to allow provisioning must still rely on service/plan IDs, policies, and business validation.
 
-### 4.1. Metadata không phải parameters
+### 4.1. Metadata is not parameters
 
-So sánh hai object:
+Compare the two objects:
 
 ```json
 {
@@ -235,55 +235,55 @@ So sánh hai object:
 }
 ```
 
-`metadata` giúp người dùng hiểu service/plan là gì. `parameters` yêu cầu broker áp dụng cấu hình cụ thể cho instance hoặc binding. Nếu đổi `displayName`, điều đó không nên làm thay đổi dung lượng database. Nếu đổi `storage_gb`, đó là thay đổi cấu hình tài nguyên và có thể cần một thao tác provision hoặc update.
+`metadata` helps users understand what a service/plan is. `parameters` asks the broker to apply specific configuration to an instance or binding. Changing `displayName` should not change database storage capacity. Changing `storage_gb` is a resource configuration change and may require a provision or update operation.
 
-Không đưa thông tin bí mật như password, token, private endpoint hoặc dữ liệu định danh nhạy cảm vào metadata. Catalog thường được đọc bởi nhiều thành phần của platform và có thể được cache hoặc hiển thị cho người dùng.
+Do not put confidential information such as passwords, tokens, private endpoints, or sensitive identifiers into metadata. The catalog is typically read by multiple platform components and may be cached or displayed to users.
 
-## 5. Thuộc tính giao thức: định danh và điều khiển request
+## 5. Protocol attributes: identifying and controlling requests
 
-OSB API định nghĩa các field và vị trí dữ liệu để hai bên hiểu cùng một thao tác. Các thuộc tính này không phải parameters tùy ý.
+The OSB API defines fields and data locations so both sides understand the same operation. These attributes are not arbitrary parameters.
 
-| Thuộc tính | Vị trí thường gặp | Ý nghĩa |
+| Attribute | Common location | Meaning |
 |---|---|---|
-| `service_id` | Request body hoặc query theo endpoint | ID của service trong catalog mà client chọn. |
-| `plan_id` | Request body hoặc query theo endpoint | ID plan thuộc service được chọn. |
-| `instance_id` | Path của endpoint service instance | Định danh instance do platform cung cấp. |
-| `binding_id` | Path của endpoint service binding | Định danh binding do platform cung cấp. |
-| `accepts_incomplete` | Query parameter của request vòng đời hỗ trợ async | Cho biết platform chấp nhận xử lý bất đồng bộ. |
-| `operation` | Query parameter của `last_operation` | Mã operation broker đã trả trong response async. |
-| `X-Broker-API-Version` | HTTP header | Phiên bản OSB API mà client sử dụng. |
-| `bind_resource` | Request body của bind, khi có | Thông tin tài nguyên mà binding gắn với, ví dụ thông tin ứng dụng hoặc route. |
-| `previous_values` | Request body của update, khi có | Một số giá trị trước khi cập nhật để broker hiểu thay đổi. |
+| `service_id` | Request body or query depending on endpoint | ID of the catalog service selected by the client. |
+| `plan_id` | Request body or query depending on endpoint | ID of the plan belonging to the selected service. |
+| `instance_id` | Path of the service instance endpoint | Instance identifier provided by the platform. |
+| `binding_id` | Path of the service binding endpoint | Binding identifier provided by the platform. |
+| `accepts_incomplete` | Query parameter of lifecycle requests supporting async | Indicates the platform accepts asynchronous processing. |
+| `operation` | Query parameter of `last_operation` | Operation identifier returned by the broker in an async response. |
+| `X-Broker-API-Version` | HTTP header | OSB API version used by the client. |
+| `bind_resource` | Bind request body, when present | Information about the resource the binding attaches to, such as application or route details. |
+| `previous_values` | Update request body, when present | Prior values before the update so the broker understands the change. |
 
-Vị trí chính xác và khả năng xuất hiện của từng thuộc tính phụ thuộc endpoint và phiên bản OSB API. Ví dụ, `instance_id` không phải một key do người dùng tự đặt trong `parameters`; nó nằm trong URL để platform và broker xác định tài nguyên đang được thao tác.
+The exact location and presence of each attribute depend on the endpoint and OSB API version. For example, `instance_id` is not a user-chosen key inside `parameters`; it lives in the URL so the platform and broker can identify the resource being operated on.
 
-### 5.1. ID service, plan, instance và binding
+### 5.1. Service, plan, instance, and binding IDs
 
-`service_id` và `plan_id` tham chiếu catalog. Chúng trả lời câu hỏi “người dùng chọn loại dịch vụ nào và gói nào?”. `instance_id` xác định một lần cấp phát cụ thể. `binding_id` xác định một quan hệ truy cập cụ thể giữa consumer và instance.
+`service_id` and `plan_id` reference the catalog. They answer the question "which service type and plan did the user choose?". `instance_id` identifies a specific provisioned instance. `binding_id` identifies a specific access relationship between a consumer and an instance.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /v2/service_instances/instance-123/service_bindings/binding-456
 ```
 
-Trong URL trên, `instance-123` là ID instance, `binding-456` là ID binding. Nếu cần cấu hình quyền riêng cho binding, các tùy chọn đó có thể nằm trong `parameters` của body theo schema binding được hỗ trợ. Không đưa ID binding vào object parameters chỉ để thay thế vị trí chuẩn trong URL.
+In the URL above, `instance-123` is the instance ID and `binding-456` is the binding ID. If binding-specific permission options are needed, those options can live in the body's `parameters` according to the supported binding schema. Do not place the binding ID inside the parameters object just to replace its standard location in the URL.
 
-### 5.2. Thuộc tính điều khiển bất đồng bộ
+### 5.2. Asynchronous control attributes
 
-`accepts_incomplete=true` là tín hiệu của platform cho biết nó chấp nhận việc broker tiếp nhận một thao tác dài và trả `202 Accepted`. Nếu broker trả response có `operation`, platform sẽ gửi giá trị đó trong request `last_operation` tiếp theo.
+`accepts_incomplete=true` is the platform's signal that it accepts the broker accepting a long-running operation and returning `202 Accepted`. If the broker returns a response containing `operation`, the platform sends that value in subsequent `last_operation` requests.
 
-`operation` là mã theo dõi do broker phát hành. Nó không phải trạng thái và cũng không phải parameters. Trạng thái của operation được trả qua field `state`, thường là `in progress`, `succeeded` hoặc `failed`.
+`operation` is a tracking token issued by the broker. It is neither a state nor parameters. The state of the operation is returned via the `state` field, typically `in progress`, `succeeded`, or `failed`.
 
-### 5.3. `bind_resource` và `previous_values`
+### 5.3. `bind_resource` and `previous_values`
 
-Trong request bind, `bind_resource` có thể cung cấp thông tin về resource mà binding phục vụ, ví dụ thông tin ứng dụng hoặc route tùy loại dịch vụ. Đây là phần dữ liệu theo hợp đồng bind; không nên gộp nó vào parameters do người dùng tự định nghĩa.
+In a bind request, `bind_resource` can provide information about the resource the binding serves, such as application or route information depending on the service type. This is part of the bind contract data; it should not be merged into user-defined parameters.
 
-Trong request update, `previous_values` có thể mang các giá trị trước khi cập nhật như service, plan hoặc thông tin môi trường theo schema OSB API. Broker có thể dùng dữ liệu này để kiểm tra chuyển đổi plan, nhưng cần đối chiếu với trạng thái đã lưu thay vì tin tuyệt đối dữ liệu client gửi.
+In an update request, `previous_values` can carry pre-update values such as service, plan, or environment information according to the OSB API schema. The broker can use this data to validate plan transitions, but must cross-check it against stored state rather than blindly trusting client-supplied data.
 
-## 6. Ví dụ đọc một request provision hoàn chỉnh
+## 6. Example of reading a complete provision request
 
-Xem request minh họa:
+Examine the illustrative request:
 
 ```http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true HTTP/1.1
@@ -308,34 +308,34 @@ Authorization: Basic <credentials>
 }
 ```
 
-Phân loại dữ liệu:
+Data classification:
 
-| Giá trị | Nhóm | Broker dùng để làm gì? |
+| Value | Group | What does the broker use it for? |
 |---|---|---|
-| `instance-123` trong URL | Thuộc tính giao thức | Tra cứu và quản lý service instance. |
-| `accepts_incomplete=true` | Thuộc tính giao thức | Quyết định có thể trả response async hay không. |
-| `X-Broker-API-Version` | Thuộc tính giao thức | Kiểm tra phiên bản API được hỗ trợ. |
-| `service_id`, `plan_id` | Thuộc tính giao thức | Xác định service và plan đã công bố trong catalog. |
-| `context` (có thể chứa `organization_guid`, `space_guid`) | Context/ngữ cảnh platform theo hợp đồng | Ánh xạ tenant và môi trường sau khi xác thực/đối chiếu. |
-| `database_name`, `storage_gb`, `backup_enabled` | `parameters` | Validate và chuyển thành cấu hình tạo database. |
-| Metadata của service/plan trong catalog | `metadata` | Giúp platform hiển thị và mô tả lựa chọn. |
+| `instance-123` in URL | Protocol attribute | Look up and manage the service instance. |
+| `accepts_incomplete=true` | Protocol attribute | Decide whether an async response can be returned. |
+| `X-Broker-API-Version` | Protocol attribute | Verify the supported API version. |
+| `service_id`, `plan_id` | Protocol attribute | Identify the service and plan published in the catalog. |
+| `context` (may contain `organization_guid`, `space_guid`) | Contract-defined platform context | Map tenant and environment after authentication/cross-checking. |
+| `database_name`, `storage_gb`, `backup_enabled` | `parameters` | Validate and translate into database creation configuration. |
+| Service/plan metadata in catalog | `metadata` | Help the platform display and describe choices. |
 
-Metadata không nằm trong request provision ở ví dụ này vì broker đã công bố metadata trước đó trong catalog. Platform đọc catalog để hiển thị lựa chọn; sau khi người dùng chọn, platform gửi ID service/plan cùng parameters và context trong request vòng đời.
+Metadata is not present in the provision request in this example because the broker already published metadata earlier in the catalog. The platform reads the catalog to display choices; after the user makes a selection, the platform sends the service/plan IDs along with parameters and context in the lifecycle request.
 
-## 7. Xử lý các nhóm dữ liệu trong Spring Cloud Service Broker
+## 7. Handling data groups in Spring Cloud Service Broker
 
-Khi triển khai broker bằng Spring, hãy giữ mỗi nhóm dữ liệu ở đúng ranh giới của nó. Spring Cloud Open Service Broker cung cấp các model và extension point tương ứng với request/response OSB API. Tên class và chữ ký handler có thể thay đổi theo phiên bản thư viện; hãy dựa vào API của dependency mà dự án đang sử dụng.
+When implementing a broker with Spring, keep each data group within its proper boundary. Spring Cloud Open Service Broker provides models and extension points corresponding to OSB API requests/responses. Class names and handler signatures may vary across library versions; rely on the API of the dependency your project uses.
 
-Một cách tổ chức nghiệp vụ có thể là:
+One way to organize business logic is:
 
-1. Lớp giao thức nhận request và ánh xạ các field OSB API vào model tương ứng.
-2. Handler kiểm tra `service_id`, `plan_id`, `instance_id` và khả năng của thao tác.
-3. Thành phần validation kiểm tra `parameters` theo schema của service/plan và quy tắc nghiệp vụ.
-4. Thành phần tenant/context xác thực quyền, đối chiếu context với chủ sở hữu instance và chọn môi trường provider phù hợp.
-5. Catalog service công bố metadata và schema parameters cho platform.
-6. Provider adapter nhận một command nội bộ đã được kiểm tra để gọi backing service.
+1. The protocol layer receives the request and maps OSB API fields into the corresponding models.
+2. The handler verifies `service_id`, `plan_id`, `instance_id`, and operation capability.
+3. The validation component checks `parameters` against the service/plan schema and business rules.
+4. The tenant/context component authenticates permissions, cross-checks context against the instance owner, and selects the appropriate provider environment.
+5. The catalog service publishes metadata and parameter schemas to the platform.
+6. The provider adapter receives a validated internal command to call the backing service.
 
-Ví dụ một command nội bộ sau khi validate có thể có cấu trúc như sau:
+For example, an internal command after validation might have a structure like this:
 
 ```java
 public record ProvisionCommand(
@@ -349,81 +349,81 @@ public record ProvisionCommand(
 ) {}
 ```
 
-Đây là model minh họa do ứng dụng định nghĩa, không phải kiểu request chuẩn của thư viện. Nó thể hiện một quyết định kiến trúc hữu ích: chuyển dữ liệu giao thức và JSON động thành command nội bộ có kiểu rõ ràng sau khi đã xác thực và kiểm tra.
+This is an illustrative application-defined model, not a standard library request type. It demonstrates a useful architectural decision: converting protocol data and dynamic JSON into a strongly typed internal command after authentication and validation.
 
-### 7.1. Validation parameters
+### 7.1. Validating parameters
 
-Ví dụ logic kiểm tra:
+Example validation logic:
 
 ```java
 public void validate(ProvisionInput input, ServicePlan plan) {
     if (input.storageGb() < 1 || input.storageGb() > plan.maxStorageGb()) {
-        throw new InvalidParametersException("storage_gb nằm ngoài giới hạn của plan");
+        throw new InvalidParametersException("storage_gb is outside plan limits");
     }
 
     if (input.databaseName() == null || input.databaseName().isBlank()) {
-        throw new InvalidParametersException("database_name là bắt buộc");
+        throw new InvalidParametersException("database_name is required");
     }
 }
 ```
 
-Đoạn code chỉ minh họa cách kiểm tra. Trong triển khai thực tế, có thể dùng Bean Validation, JSON Schema validator hoặc validation service riêng. Kiểm tra phải phản ánh đúng plan đang chọn; cùng một `storage_gb` có thể hợp lệ với plan lớn nhưng vượt giới hạn ở plan nhỏ.
+This snippet only illustrates how to validate. In real implementations, you can use Bean Validation, a JSON Schema validator, or a dedicated validation service. Validation must reflect the selected plan; the same `storage_gb` may be valid for a large plan yet exceed the limit on a smaller plan.
 
-### 7.2. Xử lý context và quyền sở hữu
+### 7.2. Handling context and ownership
 
-Không chuyển trực tiếp `organization_guid` từ request thành `tenantId` tin cậy. Trước tiên phải xác thực caller, sau đó xác định caller được phép thao tác tenant nào. Dữ liệu context được đối chiếu với quan hệ sở hữu đã lưu hoặc nguồn danh tính đáng tin cậy. Nếu context mâu thuẫn với instance hiện có, broker phải từ chối hoặc xử lý theo chính sách tương thích đã định nghĩa.
+Do not convert `organization_guid` directly from the request into a trusted `tenantId`. First authenticate the caller, then determine which tenants the caller is allowed to operate on. Context data is cross-checked against stored ownership relationships or a trusted identity source. If context conflicts with an existing instance, the broker must reject it or handle it according to the defined compatibility policy.
 
-### 7.3. Công bố metadata và schema
+### 7.3. Publishing metadata and schemas
 
-Metadata và schema được cấu hình ở catalog service/plan definition. Chúng giúp platform biết lựa chọn nào có sẵn, cách hiển thị và các parameters được hỗ trợ. Khi thay đổi schema hoặc metadata, cần xem xét tương thích với người dùng hiện tại và các instance đã được provision bằng cấu hình cũ.
+Metadata and schemas are configured in the catalog service/plan definition. They inform the platform of available options, how to display them, and which parameters are supported. When modifying schemas or metadata, consider compatibility with existing users and instances already provisioned under older configurations.
 
-## 8. Lưu trữ và bảo mật dữ liệu
+## 8. Data storage and security
 
-Không phải mọi dữ liệu nhận được đều cần lưu giống nhau:
+Not all received data should be stored the same way:
 
-| Dữ liệu | Cách xử lý gợi ý |
+| Data | Recommended handling |
 |---|---|
-| `parameters` cần để tái tạo cấu hình instance | Lưu bản đã chuẩn hóa hoặc các thuộc tính nghiệp vụ cần thiết; kiểm soát dữ liệu nhạy cảm. |
-| `context` cần cho audit hoặc định tuyến tenant | Chỉ lưu phần cần thiết, xác định nguồn tin cậy và thời hạn lưu. |
-| `metadata` catalog | Quản lý như cấu hình công bố của broker; có thể version hóa cùng catalog. |
-| ID giao thức | Lưu quan hệ giữa service/plan/instance/binding/operation để hỗ trợ idempotency và vòng đời. |
-| Secret trong parameters hoặc credentials | Không log; mã hóa khi lưu; hạn chế quyền đọc; hỗ trợ xoay vòng và thu hồi. |
+| `parameters` needed to reproduce instance configuration | Store normalized form or necessary business attributes; control sensitive data. |
+| `context` needed for audit or tenant routing | Store only necessary parts, define the source of truth and retention period. |
+| Catalog `metadata` | Manage as broker's published configuration; can be versioned alongside the catalog. |
+| Protocol IDs | Store relationships between service/plan/instance/binding/operation to support idempotency and lifecycle. |
+| Secrets in parameters or credentials | Do not log; encrypt at rest; restrict read access; support rotation and revocation. |
 
-Một số nguyên tắc quan trọng:
+Some key principles:
 
-- Không ghi toàn bộ request body vào log nếu body có thể chứa secret.
-- Không tin `context` hoặc GUID chỉ vì chúng đến từ platform; xác thực caller và kiểm tra quyền trước.
-- Không dùng metadata để lưu thông tin bí mật hoặc trạng thái tài nguyên có thể thay đổi liên tục.
-- Không lưu mọi key parameters một cách mù quáng; chỉ lưu những trường cần thiết và có chính sách retention rõ ràng.
-- Giữ ID instance và binding ổn định để retry không tạo tài nguyên trùng lặp.
-- Gắn operation ID hoặc correlation ID vào log để truy vết, nhưng không dùng chúng thay thế authorization.
+- Do not log the entire request body if the body may contain secrets.
+- Do not trust `context` or GUIDs solely because they come from the platform; authenticate the caller and check authorization first.
+- Do not use metadata to store secrets or continuously changing resource state.
+- Do not blindly store every parameter key; store only necessary fields with a clear retention policy.
+- Keep instance and binding IDs stable so retries do not create duplicate resources.
+- Attach operation IDs or correlation IDs to logs for tracing, but do not use them as a substitute for authorization.
 
-## 9. Các nhầm lẫn thường gặp
+## 9. Common mistakes
 
-- **Đưa `service_id` vào parameters:** làm sai ranh giới giao thức; service ID phải được đọc từ field chuẩn của request.
-- **Coi context là dữ liệu do người dùng cấu hình:** context do platform cung cấp để mô tả môi trường; parameters mới là tùy chọn cấu hình dịch vụ.
-- **Coi context là chứng thực quyền:** GUID hoặc tên organization không chứng minh caller được phép thao tác tenant đó.
-- **Đưa display name vào parameters:** tên hiển thị thuộc metadata catalog; nó không phải cấu hình tạo tài nguyên.
-- **Dùng metadata để điều khiển provision:** metadata mô tả service/plan; logic cấp phát phải dựa trên request, catalog definition và chính sách nghiệp vụ.
-- **Công bố schema nhưng không validate phía broker:** client có thể gửi request trực tiếp hoặc bỏ qua UI, nên server vẫn phải kiểm tra.
-- **Cho phép mọi parameters ở mọi thao tác:** provision, update và bind có thể hỗ trợ tập key khác nhau.
-- **Tin `previous_values` hoặc `bind_resource` mà không đối chiếu:** các field này thuộc request contract nhưng vẫn cần kiểm tra với trạng thái và quyền đã lưu.
+- **Putting `service_id` into parameters:** breaks protocol boundaries; the service ID must be read from the standard request field.
+- **Treating context as user-configured data:** context is provided by the platform to describe the environment; parameters are the service configuration options.
+- **Treating context as proof of authorization:** a GUID or organization name does not prove the caller is allowed to operate on that tenant.
+- **Putting display name into parameters:** the display name belongs to catalog metadata; it is not resource-creation configuration.
+- **Using metadata to control provisioning:** metadata describes the service/plan; provisioning logic must rely on the request, catalog definition, and business policies.
+- **Publishing a schema without broker-side validation:** clients can send requests directly or bypass the UI, so the server still has to validate.
+- **Allowing all parameters in all operations:** provision, update, and bind may support different key sets.
+- **Trusting `previous_values` or `bind_resource` without cross-checking:** these fields belong to the request contract but still need to be checked against stored state and permissions.
 
-## 10. Checklist đọc và xử lý request
+## 10. Checklist for reading and processing requests
 
-Khi nhận một request OSB API, hãy tự hỏi:
+When receiving an OSB API request, ask yourself:
 
-- [ ] Endpoint và HTTP method xác định thao tác nào?
-- [ ] `service_id`, `plan_id`, `instance_id` hoặc `binding_id` nằm ở đâu và có hợp lệ không?
-- [ ] Request có `parameters` không? Schema của thao tác/plan quy định những key nào?
-- [ ] Parameters đã được kiểm tra kiểu, miền giá trị, quota và khả năng của plan chưa?
-- [ ] Request có `context` hoặc các field môi trường tương thích không?
-- [ ] Context có phù hợp với caller đã xác thực và chủ sở hữu instance không?
-- [ ] Metadata đang đọc là metadata catalog do broker công bố hay dữ liệu khác?
-- [ ] `accepts_incomplete` có cho phép async không và broker có operation store hay chưa?
-- [ ] Các field như `previous_values` hoặc `bind_resource` có liên quan đến endpoint hiện tại không?
-- [ ] Dữ liệu nào cần lưu, dữ liệu nào cần che khỏi log và dữ liệu nào không nên lưu?
+- [ ] Which operation do the endpoint and HTTP method identify?
+- [ ] Where are `service_id`, `plan_id`, `instance_id`, or `binding_id` located, and are they valid?
+- [ ] Does the request have `parameters`? Which keys does the operation/plan schema specify?
+- [ ] Have parameters been validated for type, value range, quota, and plan capabilities?
+- [ ] Does the request have `context` or legacy compatibility environment fields?
+- [ ] Does context match the authenticated caller and instance owner?
+- [ ] Is the metadata being read broker-published catalog metadata or something else?
+- [ ] Does `accepts_incomplete` allow async, and does the broker have an operation store?
+- [ ] Are fields like `previous_values` or `bind_resource` relevant to the current endpoint?
+- [ ] Which data needs to be stored, which needs to be masked from logs, and which should not be stored?
 
-## Kết luận
+## Conclusion
 
-`parameters`, `context`, `metadata` và thuộc tính giao thức phục vụ bốn mục đích riêng trong OSB API. Parameters mô tả cấu hình service-specific do client yêu cầu; context mang thông tin môi trường do platform cung cấp; metadata mô tả service/plan trong catalog; các thuộc tính giao thức định danh tài nguyên và điều khiển request. Khi giữ đúng ranh giới, broker Spring Cloud có thể validate đúng dữ liệu, áp dụng chính sách tenant an toàn, công bố catalog nhất quán và thực hiện provision/update/bind có thể truy vết, retry và vận hành đáng tin cậy.
+`parameters`, `context`, `metadata`, and protocol attributes serve four distinct purposes in the OSB API. Parameters describe client-requested service-specific configuration; context carries platform-supplied environment information; metadata describes the service/plan in the catalog; protocol attributes identify resources and control requests. By maintaining clear boundaries, a Spring Cloud broker can validate data properly, enforce tenant policies safely, publish a consistent catalog, and perform provision/update/bind operations that are traceable, retryable, and reliably operable.

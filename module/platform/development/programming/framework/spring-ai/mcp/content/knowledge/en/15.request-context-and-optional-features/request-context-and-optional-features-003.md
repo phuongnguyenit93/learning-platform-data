@@ -1,38 +1,38 @@
-# Liên kết client handler với đúng tên kết nối
+# Binding Client Handlers to the Exact Connection Name
 
-> **Chương:** Request context và tính năng MCP tùy chọn  
+> **Chapter:** Request Context and Optional MCP Features  
 > **Module:** `SPRING_AI_MCP`  
-> **Phạm vi:** Khi một ứng dụng Spring AI kết nối **nhiều MCP Servers**, các client-side handlers nhận sự kiện/thao tác từ server phải được gắn vào **đúng kết nối đã đặt tên**. Bài tập trung vào `clients` của các annotation như `@McpElicitation`, `@McpProgress`, `@McpSampling`, `@McpLogging` và các handler báo thay đổi danh mục, đồng thời làm rõ giới hạn theo protocol revision, kiểu SYNC/ASYNC, request context, quyền và kiểm thử.
+> **Scope:** When a Spring AI application connects to **multiple MCP Servers**, client-side handlers receiving events/operations from a server must be bound to the **exact named connection**. This lesson focuses on the `clients` attribute of annotations such as `@McpElicitation`, `@McpProgress`, `@McpSampling`, `@McpLogging`, and catalog change handlers, while clarifying limits across protocol revisions, SYNC/ASYNC modes, request context, permissions, and testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định **connection name** trong `spring.ai.mcp.client.*.connections` và phân biệt nó với `spring.ai.mcp.client.name`, tên server từ MCP handshake, URL, Spring bean name và tên tool.
-2. Dùng thuộc tính `clients` **bắt buộc** của annotation MCP Client để gắn handler vào một hoặc nhiều kết nối chính xác.
-3. Biết các loại handler khác nhau xử lý **sampling, elicitation, progress, logging, tool/resource/prompt list changes** như thế nào.
-4. Chọn handler đúng **legacy/modern protocol** và **SYNC/ASYNC**; không đăng ký callback không được hỗ trợ.
-5. Giải thích vì sao request context/`ToolContext` không mặc nhiên theo handler khi dùng legacy session chung, và cách hiện đại gắn ngữ cảnh theo từng tool call.
-6. Phân biệt annotation handlers với `McpClientCustomizer`, `ToolCallbackProvider` và logic trong `ChatClient`.
-7. Chẩn đoán handler bị bỏ qua, đăng ký nhầm kết nối, kết nối sai danh tính, event không xuất hiện và dữ liệu bị chuyển nhầm sang tenant khác.
-8. Thiết kế integration test có hai MCP connections và chứng minh **chỉ handler được chỉ định** nhận đúng loại sự kiện.
+1. Identify the **connection name** in `spring.ai.mcp.client.*.connections` and distinguish it from `spring.ai.mcp.client.name`, the server name from the MCP handshake, URLs, Spring bean names, and tool names.
+2. Use the **required** `clients` attribute on MCP Client annotations to bind a handler to one or more exact connections.
+3. Understand how different handler types process **sampling, elicitation, progress, logging, and tool/resource/prompt list changes**.
+4. Choose handlers matching the **legacy/modern protocol** and **SYNC/ASYNC** mode; avoid registering unsupported callbacks.
+5. Explain why request context/`ToolContext` does not automatically follow a handler on a shared legacy session, and how the modern protocol binds context per tool call.
+6. Distinguish annotation handlers from `McpClientCustomizer`, `ToolCallbackProvider`, and logic inside `ChatClient`.
+7. Diagnose ignored handlers, misbound connections, wrong-identity connections, missing events, and data routed to the wrong tenant.
+8. Design an integration test with two MCP connections and prove that **only the designated handler** receives the right event type.
 
-## 1. Bài toán: hai MCP Servers, hai loại nghiệp vụ
+## 1. Scenario: Two MCP Servers, Two Business Flows
 
-Một ứng dụng trợ lý dùng Spring AI có hai kết nối MCP:
+An assistant application using Spring AI has two MCP connections:
 
-- **`billing`**: MCP Server phục vụ tra cứu hóa đơn và đối soát thanh toán; có thể gửi logging/progress trên một kết nối **legacy**.
-- **`tickets`**: MCP Server quản lý phiếu hỗ trợ; dùng **modern protocol** và có thể cần yêu cầu người dùng xác nhận thông tin bằng **elicitation**.
+- **`billing`**: an MCP Server for invoice lookups and payment reconciliation; may emit logging/progress over a **legacy** connection.
+- **`tickets`**: an MCP Server managing support tickets; uses the **modern protocol** and may ask the user to confirm information via **elicitation**.
 
-Người dùng yêu cầu:
+The user asks:
 
-> “Kiểm tra hóa đơn tháng này và tạo yêu cầu hỗ trợ nếu có khoản phí bất thường.”
+> "Check this month's invoice and create a support ticket if there are any unusual charges."
 
-Trong quá trình xử lý, hai server có thể phát những tương tác khác nhau:
+During execution, the two servers can trigger different interactions:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant H as ChatClient / Host
     participant B as MCP Client billing
     participant SB as Billing MCP Server
@@ -43,26 +43,26 @@ sequenceDiagram
     SB-->>B: logging / progress
     B->>H: @McpLogging/@McpProgress(clients=billing)
     SB-->>B: CallToolResult
-    B-->>H: Kết quả hóa đơn
+    B-->>H: Invoice result
     H->>T: tools/call(create_ticket)
     T->>ST: MCP request
-    ST-->>T: input-required / cần xác nhận
+    ST-->>T: input-required / confirmation needed
     T->>H: @McpElicitation(clients=tickets)
-    H->>U: Hỏi xác nhận
-    U-->>H: Chấp thuận / từ chối
-    H->>T: Kết quả elicitation
-    T->>ST: Tiếp tục lời gọi theo modern protocol
-    ST-->>T: Kết quả cuối
+    H->>U: Prompt for confirmation
+    U-->>H: Approve / decline
+    H->>T: Elicitation result
+    T->>ST: Continue call per modern protocol
+    ST-->>T: Final result
     T-->>H: Tool result
 ```
 
-Nếu handler ghi log hóa đơn bị gắn vào `tickets`, hoặc form xác nhận phiếu hỗ trợ gắn nhầm vào `billing`, ứng dụng có thể không nhận event, hiển thị sai UI, hoặc tệ hơn là chuyển thông tin của một quy trình sang ngữ cảnh khác.
+If the billing log handler were bound to `tickets`, or the ticket confirmation form were mistakenly bound to `billing`, the application might miss events, display the wrong UI, or worse, transfer information from one workflow into another context.
 
-**Quy tắc trọng tâm:** Tên kết nối được xác định bởi **khóa cấu hình** (ví dụ `billing` và `tickets`). Spring AI dùng tên này để quyết định handler nào phục vụ kết nối nào.
+**Core rule:** A connection's name is defined by its **configuration key** (e.g., `billing` and `tickets`). Spring AI uses this name to decide which handler serves which connection.
 
-## 2. Năm tên dễ nhầm nhưng không tương đương
+## 2. Five Easily Confused Names That Are Not Equivalent
 
-Giả sử ứng dụng có cấu hình:
+Suppose the application has the configuration:
 
 ```yaml
 spring:
@@ -80,23 +80,23 @@ spring:
               protocol: MODERN
 ```
 
-| Tên/định danh | Giá trị ví dụ | Nghĩa | Dùng cho `@McpProgress(clients=...)`? |
+| Name/Identifier | Example Value | Meaning | Used for `@McpProgress(clients=...)`? |
 |---|---|---|---|
-| **Connection name** | `billing` | Khóa dưới `connections` | **Có** |
-| **Connection name** | `tickets` | Khóa thứ hai dưới `connections` | **Có** |
-| Global MCP client name | `support-console-client` | Định danh ứng dụng MCP Client | **Không** |
-| MCP Server advertised name | `billing-service` (server có thể tự công bố) | Danh tính được trao đổi trong giao thức | **Không** |
-| HTTP URL/endpoint | `http://localhost:8091/mcp` | Địa chỉ transport | **Không** |
-| Spring bean name | `billingHandlers` | Tên bean trong ApplicationContext | **Không** |
-| MCP tool name | `check_invoice` | Thao tác gọi qua `tools/call` | **Không** |
+| **Connection name** | `billing` | Key under `connections` | **Yes** |
+| **Connection name** | `tickets` | Second key under `connections` | **Yes** |
+| Global MCP client name | `support-console-client` | MCP Client application identifier | **No** |
+| MCP Server advertised name | `billing-service` (self-reported by server) | Identity exchanged in protocol | **No** |
+| HTTP URL/endpoint | `http://localhost:8091/mcp` | Transport address | **No** |
+| Spring bean name | `billingHandlers` | Bean name in `ApplicationContext` | **No** |
+| MCP tool name | `check_invoice` | Operation called via `tools/call` | **No** |
 
-Với `@McpElicitation(clients = "tickets")`, Spring AI tìm **connection key `tickets`** trong cấu hình, không tra URL hoặc tên công cụ.
+With `@McpElicitation(clients = "tickets")`, Spring AI looks up the **connection key `tickets`** in configuration—not the URL or tool name.
 
-Một thay đổi như đổi YAML key `tickets` thành `helpdesk` là **thay đổi liên kết handler**, dù server URL giữ nguyên. Cần cập nhật annotation, test và các thành phần khác dùng connection name; không chỉ đổi tên để “đẹp” trên dashboard.
+A change such as renaming the YAML key `tickets` to `helpdesk` is a **handler-binding change**, even if the server URL stays the same. You must update annotations, tests, and any other components referencing the connection name; do not rename it just to look "nicer" on a dashboard.
 
-### 2.1. Tên kết nối cần được coi là hợp đồng cấu hình
+### 2.1. Treat Connection Names as Configuration Contracts
 
-Nên dùng tên ổn định, biểu đạt miền nghiệp vụ:
+Use stable, domain-expressive names:
 
 ```text
 billing
@@ -105,17 +105,17 @@ policy-docs
 local-files
 ```
 
-Không nên dùng tên tự động thay theo mỗi lần chạy như `server-1` hoặc port số nếu mã nguồn annotation được deploy cố định. Nếu phải đổi key, cần xem đó là một thay đổi có ảnh hưởng tới dependency injection, handler matching, metrics và quyền.
+Avoid names that change dynamically per run, such as `server-1` or port numbers, if annotation source code is statically deployed. If you must rename a key, treat it as a change affecting dependency injection, handler matching, metrics, and permissions.
 
-### 2.2. String matching phải chính xác
+### 2.2. String Matching Must Be Exact
 
-`"tickets"` khác `"ticket"` hoặc `"Tickets"`. Không trông đợi framework sửa lỗi chính tả, suy đoán từ URL hoặc tự chuyển về chữ thường cho một handler. Dùng integration test/startup kiểm tra mapping thay vì chỉ nhìn annotation trong IDE.
+`"tickets"` is different from `"ticket"` or `"Tickets"`. Do not expect the framework to fix typos, infer from URLs, or auto-lowercase for a handler. Use integration/startup tests to verify mappings rather than merely glancing at annotations in the IDE.
 
-## 3. Cấu hình hai connection với Spring AI MCP Client Starter
+## 3. Configuring Two Connections with Spring AI MCP Client Starter
 
-Ví dụ dưới đây có một kết nối legacy và một kết nối modern, dùng HTTP transport.
+The example below has one legacy connection and one modern connection, using HTTP transport.
 
-### 3.1. Maven dependency
+### 3.1. Maven Dependency
 
 ```xml
 <dependencyManagement>
@@ -138,11 +138,11 @@ Ví dụ dưới đây có một kết nối legacy và một kết nối modern
 </dependencies>
 ```
 
-Đây là **đoạn trích Maven**, không phải `pom.xml` đầy đủ. Cần khai báo version Spring AI thật, Spring Boot và Java phù hợp. Spring AI MCP annotations được tích hợp qua starter theo bản hỗ trợ; không tự trộn các dòng MCP Java SDK/annotation modules khác BOM.
+This is a **Maven snippet**, not a complete `pom.xml`. Declare real Spring AI, Spring Boot, and Java versions appropriately. Spring AI MCP annotations are integrated through the starter per supported release; do not manually mix MCP Java SDK/annotation modules outside the BOM.
 
-Nếu dùng WebFlux transport, chọn `spring-ai-starter-mcp-client-webflux` theo kiến trúc, không đặt cả hai starters tùy tiện khi chưa xác minh auto-configuration.
+If using WebFlux transport, choose `spring-ai-starter-mcp-client-webflux` per your architecture; do not arbitrarily include both starters without verifying auto-configuration.
 
-### 3.2. YAML minh họa
+### 3.2. Illustrative YAML
 
 ```yaml
 spring:
@@ -170,22 +170,22 @@ spring:
               listen: true
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- `billing` và `tickets` là **hai connection names** mà handler `clients` phải tham chiếu.
-- `billing` không khai báo `protocol` nên dùng **LEGACY** theo starter/version đang nói tới; URL trong ví dụ đã chỉ rõ endpoint legacy.
-- `tickets` dùng **MODERN** theo MCP revision 2026-07-28 và được cấu hình `endpoint` riêng. Với modern, endpoint được nối vào base `url`, nên không viết `url=http://localhost:8092/mcp` đồng thời `endpoint=/mcp` nếu không muốn tạo đường dẫn trùng.
-- `type: SYNC` áp dụng cho MCP Client starter ở ứng dụng này; không trộn SYNC và ASYNC clients trong cùng cấu hình starter chỉ vì hai connections khác nhau.
-- `client-scope: PER_REQUEST` là cơ chế **modern**; không tự tạo session riêng cho mỗi user của legacy.
-- `listen: true` giúp nhận **modern list-changed events** thông qua stream thích hợp; không làm cho sampling/logging legacy xuất hiện trên modern.
-- `annotation-scanner.enabled` cho phép quét Spring beans có annotation MCP client handlers; các bản hiện hành có thể đã bật mặc định, nhưng vẫn phải xác minh auto-configuration ở startup.
-- `request-timeout` giới hạn **một exchange MCP**, không thay thế timeout tổng của `ChatClient`/backend hoặc thời gian chờ người dùng xác nhận.
+- `billing` and `tickets` are the **two connection names** that handler `clients` must reference.
+- `billing` does not declare `protocol`, so it uses **LEGACY** in the referenced starter/version; the URL in the example specifies the legacy endpoint directly.
+- `tickets` uses **MODERN** per MCP revision 2026-07-28 and configures a separate `endpoint`. With modern, `endpoint` is appended to base `url`, so do not set `url=http://localhost:8092/mcp` together with `endpoint=/mcp` unless you intend a duplicated path.
+- `type: SYNC` applies to the MCP Client starter in this application; do not mix SYNC and ASYNC clients in the same starter configuration just because two connections differ.
+- `client-scope: PER_REQUEST` is a **modern** mechanism; it does not create per-user sessions for legacy connections.
+- `listen: true` enables receiving **modern list-changed events** over the appropriate stream; it does not make legacy sampling/logging appear on modern.
+- `annotation-scanner.enabled` enables scanning Spring beans for MCP client handler annotations; current releases may enable it by default, but always verify auto-configuration at startup.
+- `request-timeout` bounds **a single MCP exchange**, not the overall `ChatClient`/backend timeout or user confirmation wait time.
 
-**Đối chiếu phiên bản:** Cách nối URL/endpoint và đặc tính modern/legacy có sự khác nhau giữa versions/transports. Hãy khóa BOM và xem startup logs/connection diagnostics trước khi kết luận một endpoint hoạt động.
+**Version check:** URL/endpoint concatenation and modern/legacy behavior differ across versions and transports. Pin your BOM and inspect startup logs/connection diagnostics before concluding an endpoint works.
 
-### 3.3. Cùng cơ chế với stdio và SSE
+### 3.3. Same Mechanism for stdio and SSE
 
-Nếu một server chạy stdio:
+If a server runs over stdio:
 
 ```yaml
 spring:
@@ -201,7 +201,7 @@ spring:
                 - /opt/app/local-files-mcp.jar
 ```
 
-Handler gắn vào **`local-files`**:
+Bind the handler to **`local-files`**:
 
 ```java
 @McpProgress(clients = "local-files")
@@ -210,22 +210,22 @@ public void onLocalFileProgress(ProgressNotification notification) {
 }
 ```
 
-Với SSE hay transport được starter hỗ trợ, nguyên tắc tương tự: **khóa trực tiếp dưới `connections`** là tên nhận diện cho annotation. Lưu ý stdio thông thường chạy cùng quyền OS/process trong một môi trường tin cậy; không suy ra người dùng cuối được tách biệt theo session.
+For SSE or other starter-supported transports, the principle is identical: the **direct key under `connections`** is the identifier for annotations. Note that stdio typically runs under the same OS/process permissions in a trusted environment; do not assume end users are isolated by session.
 
-## 4. Handler là gì và không phải là gì?
+## 4. What Is a Handler and What Is It Not?
 
-**Client-side handler** là một method do ứng dụng MCP Client cung cấp để xử lý **server-initiated interactions** hoặc notifications: sampling, elicitation, progress, logging, thông báo danh mục thay đổi.
+A **client-side handler** is a method provided by the MCP Client application to handle **server-initiated interactions** or notifications: sampling, elicitation, progress, logging, and catalog change notifications.
 
-Nó không giống:
+It is not the same as:
 
-- **`@Tool`**: phương thức công bố **công cụ phía server**.
-- **`@McpTool`** hoặc server resource/prompt handlers: đăng ký khả năng **phía MCP Server**.
-- **`ToolCallbackProvider`**: cho `ChatClient` thấy những tools mà MCP Client khám phá từ servers.
-- **`ChatClient` advisors**: tổ chức luồng model, tool loop và ngữ cảnh.
-- **`McpClientCustomizer`**: tùy chỉnh cách tạo từng client/transport; có thể đăng ký handlers nhưng không phải annotation dispatcher.
-- **HTTP controller**: endpoint inbound của ứng dụng, không phải cơ chế nhận server notifications.
+- **`@Tool`**: a method exposing a **server-side tool**.
+- **`@McpTool`** or server resource/prompt handlers: registering **MCP Server-side** capabilities.
+- **`ToolCallbackProvider`**: exposes tools discovered by MCP Clients from servers to `ChatClient`.
+- **`ChatClient` advisors**: orchestrate the model flow, tool loop, and context.
+- **`McpClientCustomizer`**: customizes how each client/transport is constructed; can register handlers, but is not an annotation dispatcher.
+- **HTTP controller**: inbound application endpoint, not a mechanism for receiving server notifications.
 
-Mô hình trách nhiệm:
+Responsibility model:
 
 ```mermaid
 flowchart LR
@@ -237,23 +237,23 @@ flowchart LR
     D --> U["UI / Policy service / Audit"]
 ```
 
-Một MCP Server có thể **không bao giờ** phát yêu cầu elicitation, ngay cả khi client đã đăng ký handler. Việc handler tồn tại chỉ là **khả năng**, không phải một lời gọi sẽ xảy ra tự động.
+An MCP Server may **never** emit an elicitation request even if the client registered a handler. A handler's existence only represents a **capability**, not a call guaranteed to happen automatically.
 
-## 5. Những annotation client handlers được hỗ trợ
+## 5. Supported Client Handler Annotations
 
-Spring AI MCP Client Annotations cung cấp các annotation sau trong những phiên bản hỗ trợ:
+Spring AI MCP Client Annotations provide the following annotations in supported releases:
 
-| Annotation | Dạng sự kiện/ yêu cầu | Hướng | Gợi ý triển khai |
+| Annotation | Event/Request Type | Direction | Implementation Guidance |
 |---|---|---|---|
-| `@McpLogging` | Structured logging từ server | Server → Client | Log đã làm sạch, lọc mức độ, không lộ bí mật |
-| `@McpSampling` | Server yêu cầu client thực hiện model sampling | Server → Client → Server | Host kiểm soát model, quota, dữ liệu và quyền |
-| `@McpElicitation` | Server cần input/xác nhận từ người dùng | Server ⇄ Client | Form, quyền, xác nhận, có thể decline/cancel |
-| `@McpProgress` | Thông báo tiến độ công việc | Server → Client | Correlation theo tool/request, không tự xem là thành công |
-| `@McpToolListChanged` | Danh mục tools thay đổi | Server → Client | Làm mới tool catalog/callbacks theo scope |
-| `@McpResourceListChanged` | Danh mục resources thay đổi | Server → Client | Invalidate/re-read catalog phù hợp |
-| `@McpPromptListChanged` | Danh mục prompts thay đổi | Server → Client | Làm mới UI/template cache đúng scope |
+| `@McpLogging` | Structured logging from server | Server → Client | Sanitized logs, level filtering, no secrets |
+| `@McpSampling` | Server asks client to perform model sampling | Server → Client → Server | Host controls model, quota, data, and permissions |
+| `@McpElicitation` | Server needs user input/confirmation | Server ⇄ Client | Forms, permissions, confirmation, can decline/cancel |
+| `@McpProgress` | Task progress notifications | Server → Client | Correlate by tool/request; never treat as success on its own |
+| `@McpToolListChanged` | Tools catalog changed | Server → Client | Refresh tool catalog/callbacks per scope |
+| `@McpResourceListChanged` | Resources catalog changed | Server → Client | Invalidate/re-read catalog appropriately |
+| `@McpPromptListChanged` | Prompts catalog changed | Server → Client | Refresh UI/template cache per scope |
 
-Tất cả client handler annotations trong tài liệu Spring AI hiện hành **cần khai báo `clients`**, ví dụ:
+All client handler annotations in current Spring AI documentation **require `clients`**, for example:
 
 ```java
 @McpLogging(clients = "billing")
@@ -262,43 +262,43 @@ Tất cả client handler annotations trong tài liệu Spring AI hiện hành *
 @McpToolListChanged(clients = {"billing", "tickets"})
 ```
 
-Bốn dòng trên chỉ để **minh họa giá trị attribute**, không phải bốn annotation đặt cùng trên một method. Mỗi method phải có chữ ký phù hợp với loại event.
+The four lines above only **illustrate attribute values**, not four annotations stacked on a single method. Each method must have a signature matching its event type.
 
-### 5.1. Một handler, một kết nối
+### 5.1. One Handler, One Connection
 
 ```java
 @McpLogging(clients = "billing")
 public void onBillingLog(LoggingMessageNotification notification) {
-    // Chỉ nhận logging từ connection "billing".
+    // Only receives logging from connection "billing".
 }
 ```
 
-### 5.2. Một handler, nhiều kết nối
+### 5.2. One Handler, Multiple Connections
 
 ```java
 @McpToolListChanged(clients = {"billing", "tickets"})
 public void onSharedCatalogChange(List<McpSchema.Tool> tools) {
-    // Logic thật sự an toàn và phù hợp cho cả hai connections.
+    // Logic that is genuinely safe and suitable for both connections.
 }
 ```
 
-Dùng nhiều tên khi handler có **chính sách giống nhau** và không cần biết riêng nguồn nào vừa gửi event. Nếu logic cần audit theo server hoặc phân quyền/tenant, dùng **hai handler methods** gắn từng connection để tránh xử lý nhầm.
+Use multiple names when the handler applies the **same policy** and does not need to know which specific source emitted the event. If logic requires per-server auditing or tenant/permission scoping, use **two separate handler methods** bound individually to each connection to avoid misprocessing.
 
-### 5.3. Không coi `clients` là wildcard
+### 5.3. Never Treat `clients` as a Wildcard
 
-Không mặc định `clients = "*"` hoặc bỏ `clients` sẽ tự đăng ký cho tất cả connections. Tài liệu Spring AI yêu cầu chỉ rõ tên kết nối. Khi có kết nối mới, phải chủ đích thêm tên vào annotation hoặc cấu hình handler bằng cơ chế customizer có kiểm soát.
+Never assume `clients = "*"` or omitting `clients` will auto-register for all connections. Spring AI documentation requires specifying connection names explicitly. When adding a new connection, intentionally add its name to the annotation or configure handlers through a controlled customizer mechanism.
 
-## 6. Code mẫu: gắn handlers riêng cho billing và tickets
+## 6. Sample Code: Binding Separate Handlers for `billing` and `tickets`
 
-Ví dụ Spring beans sau thể hiện **routing theo tên connection**. Imports được lược bớt để tập trung vào cấu trúc; dùng kiểu MCP SDK/annotations theo BOM đã khóa.
+The following Spring beans demonstrate **routing by connection name**. Imports are omitted to focus on structure; use the MCP SDK/annotation types from your pinned BOM.
 
-### 6.1. Billing: logging và progress
+### 6.1. `billing`: Logging and Progress
 
 ```java
 package com.example.support.mcp;
 
 import org.springframework.stereotype.Component;
-// Import @McpLogging, @McpProgress và schema types từ phiên bản SDK.
+// Import @McpLogging, @McpProgress, and schema types from your SDK version.
 
 @Component
 public class BillingClientHandlers {
@@ -311,7 +311,7 @@ public class BillingClientHandlers {
 
     @McpLogging(clients = "billing")
     public void logBilling(LoggingMessageNotification notification) {
-        // "data" là nội dung server cung cấp, có thể nhạy cảm.
+        // "data" is server-supplied content and may be sensitive.
         sink.recordLevelAndCode(
             notification.level(), notification.logger());
     }
@@ -326,11 +326,11 @@ public class BillingClientHandlers {
 }
 ```
 
-`BillingEventSink` là abstraction của ứng dụng, chưa phải Spring AI built-in. Hàm `recordLevelAndCode` trong ví dụ cố ý không ghi raw `notification.data()`. Điều kiện an toàn phải được áp thêm ở tầng sink, tùy người dùng/tenant và mức độ nhạy cảm của nghiệp vụ.
+`BillingEventSink` is an application abstraction, not a Spring AI built-in. `recordLevelAndCode` in this example intentionally avoids logging raw `notification.data()`. Additional safety checks must be enforced in the sink layer depending on the user/tenant and business sensitivity.
 
-Không khẳng định `notification.progress()` luôn là tỉ lệ từ 0 đến 1. Tùy event, `progress` là một giá trị so với `total`; phải tính phần trăm nếu có total hợp lệ, không hiển thị 200% vì hiểu nhầm đơn vị.
+Do not assume `notification.progress()` is always a ratio from 0 to 1. Depending on the event, `progress` is a value relative to `total`; compute a percentage only if a valid `total` exists, avoiding displaying 200% due to unit confusion.
 
-### 6.2. Tickets: elicitation và progress
+### 6.2. `tickets`: Elicitation and Progress
 
 ```java
 package com.example.support.mcp;
@@ -350,8 +350,8 @@ public class TicketClientHandlers {
 
     @McpElicitation(clients = "tickets")
     public ElicitResult askTicketConsent(ElicitRequest request) {
-        // Trong production cần danh tính và ngữ cảnh lời gọi đã xác thực.
-        // Ví dụ bảo thủ: nếu không kiểm chứng được user, luôn từ chối.
+        // In production, verified identity and invocation context are required.
+        // Conservative example: if the user cannot be verified, always decline.
         return new ElicitResult(ElicitResult.Action.DECLINE, null);
     }
 
@@ -363,13 +363,13 @@ public class TicketClientHandlers {
 }
 ```
 
-Đây là **ví dụ handler registration an toàn tối thiểu**, chưa phải UI duyệt phiếu hoàn chỉnh. Để thực sự hỏi người dùng cần xác định ai đang tương tác, thời hạn chờ, nội dung được hiển thị, thao tác được xác nhận và validation khi nhận input; không tự gán `ACCEPT`.
+This is a **minimal safe handler-registration example**, not a complete ticket-approval UI. To genuinely ask the user, you must identify who is interacting, timeouts, displayed content, the action being confirmed, and input validation; never hardcode `ACCEPT`.
 
-**Phân biệt:** `@McpElicitation` nhận một yêu cầu lấy input; `@McpProgress` nhận thông báo một chiều, không tự tạo thành công cuối cùng của `tools/call`.
+**Distinction:** `@McpElicitation` handles a request for user input; `@McpProgress` receives a one-way notification and does not produce the final success of `tools/call`.
 
-## 7. Tại sao phải dùng đúng connection key, không phải server name?
+## 7. Why Use the Exact Connection Key Rather Than Server Name?
 
-Một MCP Server có thể công bố metadata:
+An MCP Server may advertise metadata:
 
 ```json
 {
@@ -380,7 +380,7 @@ Một MCP Server có thể công bố metadata:
 }
 ```
 
-Ứng dụng vẫn có thể cấu hình connection key là `tickets`, hoặc nhiều connections trỏ tới **cùng một server product** với authentication khác nhau:
+Your application can still configure the connection key as `tickets`, or configure multiple connections pointing to the **same server product** with different authentication:
 
 ```yaml
 spring:
@@ -399,67 +399,67 @@ spring:
               protocol: MODERN
 ```
 
-Hai kết nối này cùng host/endpoint nhưng **không nên mặc định cùng chính sách**:
+These two connections share the same host/endpoint but **must not default to the same policy**:
 
 ```java
 @McpElicitation(clients = "tickets-staff")
 public ElicitResult askStaff(ElicitRequest request) {
-    // Quy trình dành cho nhân viên, luôn kiểm tra quyền.
+    // Staff workflow; always verify permissions.
     return new ElicitResult(ElicitResult.Action.DECLINE, null);
 }
 
 @McpElicitation(clients = "tickets-customer")
 public ElicitResult askCustomer(ElicitRequest request) {
-    // Quy trình riêng cho khách, không dùng quyền của nhân viên.
+    // Dedicated customer workflow; never use staff permissions.
     return new ElicitResult(ElicitResult.Action.DECLINE, null);
 }
 ```
 
-Như vậy **connection name là khóa liên kết cấu hình**, không phải bằng chứng rằng quyền đã được tách. Cần xác minh credential, `client-scope`, request context và server ACL thực sự khác nhau. Cùng transport, cùng token hoặc cùng cache vẫn có thể làm lộ chéo quyền.
+Thus, **connection name is a configuration binding key**, not proof that permissions are isolated. You must verify that credentials, `client-scope`, request context, and server ACLs are genuinely separate. Sharing a transport, token, or cache can still cause cross-privilege leaks.
 
-## 8. So sánh legacy và modern cho từng handler
+## 8. Comparing Legacy and Modern for Each Handler
 
-Spring AI 2.1 và MCP Java SDK tương ứng hỗ trợ cả **legacy** lẫn **modern MCP 2026-07-28**, nhưng **không phải handler nào cũng chạy ở hai phía**.
+Spring AI 2.1 and the corresponding MCP Java SDK support both **legacy** and **modern MCP 2026-07-28**, but **not every handler runs on both sides**.
 
-| Handler | Legacy connections | Modern connections |
+| Handler | Legacy Connections | Modern Connections |
 |---|---|---|
-| `@McpLogging` | Có thể nhận server logging khi hỗ trợ/đàm phán capability | **Không được gọi**; modern client không hỗ trợ logging |
-| `@McpSampling` | Có thể xử lý server-initiated sampling | **Không được gọi**; modern client không hỗ trợ sampling |
-| `@McpElicitation` | Server-initiated request trong lifecycle legacy | Được dùng cho per-tool-call input-required/multi-round-trip |
-| `@McpProgress` | Nhận progress notifications theo request/progress token | Được dùng cho progress theo từng tool call |
-| `@McpToolListChanged` | Thông báo theo capability/lifecycle legacy | Khi kết nối bật `listen=true`, nếu server thông báo |
-| `@McpResourceListChanged` | Tương tự theo capability | Khi `listen=true` và server hỗ trợ |
-| `@McpPromptListChanged` | Tương tự theo capability | Khi `listen=true` và server hỗ trợ |
+| `@McpLogging` | Can receive server logging when supported/negotiated | **Not invoked**; modern client does not support logging |
+| `@McpSampling` | Can handle server-initiated sampling | **Not invoked**; modern client does not support sampling |
+| `@McpElicitation` | Server-initiated request in legacy lifecycle | Used for per-tool-call input-required/multi-round-trip |
+| `@McpProgress` | Receives progress notifications by request/progress token | Used for per-tool-call progress |
+| `@McpToolListChanged` | Notifications per legacy capability/lifecycle | When connection enables `listen=true` and server notifies |
+| `@McpResourceListChanged` | Same, per capability | When `listen=true` and server supports |
+| `@McpPromptListChanged` | Same, per capability | When `listen=true` and server supports |
 
-**Đây là khác biệt quan trọng:** Gắn `@McpSampling(clients = "tickets")` vào một modern connection không biến modern thành legacy. Spring AI có thể cảnh báo ở startup về handler không thể phục vụ connection đó; đừng “sửa” bằng cách đổi tên khách quan thành server name.
+**Critical distinction:** Attaching `@McpSampling(clients = "tickets")` to a modern connection does not turn modern into legacy. Spring AI may warn at startup about a handler that cannot serve that connection; do not "fix" it by renaming it to the server name.
 
-### 8.1. Legacy session có thể được chia sẻ giữa nhiều user
+### 8.1. A Legacy Session Can Be Shared Across Multiple Users
 
-Trong Spring AI legacy client starter, một connection bean thường dùng **một MCP client/session** được tạo lúc startup. Các server-initiated interactions như sampling và elicitation có thể đến qua stream chia sẻ **mà không có attribution người dùng cuối**.
+In the Spring AI legacy client starter, a connection bean typically uses **a single MCP client/session** created at startup. Server-initiated interactions like sampling and elicitation can arrive over that shared stream **without end-user attribution**.
 
-Vì vậy không an toàn khi trong handler làm:
+Therefore, doing this inside a handler is unsafe:
 
 ```java
-// Anti-pattern: không đảm bảo đúng user trong shared legacy session.
+// Anti-pattern: does not guarantee the right user in a shared legacy session.
 String actor = SecurityContextHolder.getContext()
         .getAuthentication().getName();
 approveFor(actor);
 ```
 
-Đoạn trên có thể chạy ở thread khác, không có request context, hoặc dùng identity không liên quan tới tool call khiến server phát yêu cầu. Nếu cần gắn elicitation/sampling với đúng user/tenant theo legacy, cần **vòng đời client/session tách biệt** hoặc cơ chế correlation đã được thiết kế và kiểm chứng; không xem session chung là per-user boundary.
+This snippet may run on a different thread, lack request context, or pick up an identity unrelated to the tool call that triggered the server request. If you must bind elicitation/sampling to the right user/tenant under legacy, you need **isolated per-user/per-tenant client/session lifecycles** or a designed and verified correlation mechanism; never treat a shared session as a per-user boundary.
 
-### 8.2. Modern stateless không có `initialize` session
+### 8.2. Modern Stateless Has No `initialize` Session
 
-Trong modern MCP, client có thể được tạo theo từng request/actor và server trả `input-required` khi cần thêm input, sau đó client tiếp tục call với kết quả elicitation. Các handler `@McpElicitation`/`@McpProgress` có thể được đặt **cho từng tool call**, nên dễ gắn `ToolContext` hơn; điều này vẫn đòi identity được truyền và kiểm tra đúng.
+In modern MCP, clients can be created per request/actor; the server returns `input-required` when more input is needed, and the client resumes the call with the elicitation result. `@McpElicitation`/`@McpProgress` handlers can be scoped **per tool call**, making it easier to attach `ToolContext`; this still requires passing and validating identity accurately.
 
-## 9. Modern `@McpElicitation` và `ToolContext` theo từng tool call
+## 9. Modern `@McpElicitation` and Per-Tool-Call `ToolContext`
 
-Spring AI hiện hỗ trợ method handler modern nhận thêm `ToolContext`. Khi `ChatClient` gọi tool qua MCP callback, host có thể cấp context:
+Spring AI now supports modern handler methods accepting an additional `ToolContext` parameter. When `ChatClient` calls a tool via an MCP callback, the host can supply context:
 
 ```java
-// Spring AI host: cấp context cho tool call.
+// Spring AI host: supply context for the tool call.
 var response = chatClient.prompt()
-    .user("Tạo phiếu hỗ trợ cho đơn DH-42")
+    .user("Create a support ticket for order DH-42")
     .toolContext(java.util.Map.of(
         "user", authenticatedActorId,
         "tenant", tenantId
@@ -468,7 +468,7 @@ var response = chatClient.prompt()
     .content();
 ```
 
-Trong handler modern:
+Inside the modern handler:
 
 ```java
 @Component
@@ -502,37 +502,37 @@ public class TicketConsentHandlers {
 }
 ```
 
-Mẫu theo API modern/legacy interop trong tài liệu Spring AI 2.1: `ElicitFormRequest` là request biểu mẫu, handler nhận `ToolContext`. Imports, helper `ConsentUi` và cách kiểm tra actor phải được hiện thực theo release, hạ tầng auth và luồng UI của ứng dụng.
+Pattern based on the modern/legacy interop API in Spring AI 2.1 documentation: `ElicitFormRequest` is the form request, and the handler accepts `ToolContext`. Imports, the `ConsentUi` helper, and actor validation must be implemented according to your release, auth infrastructure, and UI flow.
 
-**Hai điểm rất quan trọng:**
+**Two crucial points:**
 
-1. `ToolContext` có thể **`null`** nếu request **không phải tool call do Spring AI thực hiện**, ví dụ modern client được gọi trực tiếp bằng SDK; với legacy handler cũng không có mapping per-tool-call tương đương.
-2. Entries của `ToolContext` có thể được chuyển sang `_meta` của `tools/call` gửi đến MCP Server theo converter mặc định. **Không đặt token, secret hoặc thông tin riêng tư** vào `ToolContext` nếu chưa quyết định server có được thấy không. Có thể cung cấp `ToolContextToMcpMetaConverter.noOp()` hoặc converter tùy biến để giảm dữ liệu gửi đi, nhưng cần kiểm tra rằng các chức năng như progress correlation vẫn hoạt động đúng.
+1. `ToolContext` can be **`null`** if the request is **not a tool call executed by Spring AI**, such as a modern client invoked directly via the SDK; legacy handlers also lack an equivalent per-tool-call mapping.
+2. Entries in `ToolContext` may be converted into `tools/call` `_meta` sent to the MCP Server by the default converter. **Never put tokens, secrets, or private data** into `ToolContext` unless you have decided the server is allowed to see them. You can supply `ToolContextToMcpMetaConverter.noOp()` or a custom converter to minimize outgoing data, while verifying that features like progress correlation still work properly.
 
-### 9.1. Đừng chỉ tin `toolContext.get("user")` như bằng chứng xác thực
+### 9.1. Do Not Trust `toolContext.get("user")` Alone as Authentication Proof
 
-`ToolContext` là **dữ liệu điều phối do host cung cấp**, không mặc nhiên là principal do security framework xác thực. Trong ứng dụng production:
+`ToolContext` is **orchestration data supplied by the host**, not inherently a principal verified by the security framework. In production:
 
-- Xây context từ **authenticated request principal**, không từ đoạn văn của model.
-- Gắn request/operation ID để xác nhận đúng luồng.
-- Cân nhắc dùng key nội bộ/session ID tới một store được cấp quyền thay vì gửi user/tenant info trực tiếp cho server.
-- Tại server, **authorization vẫn phải làm độc lập** theo bearer credentials, actor và resource.
-- Handler không tự `ACCEPT` một thao tác ghi chỉ vì đã nhận được user string.
+- Build context from the **authenticated request principal**, not from model text.
+- Attach a request/operation ID to verify the exact flow.
+- Consider passing an internal key/session ID pointing to an authorized store instead of sending user/tenant info directly to the server.
+- On the server, **authorization must still be enforced independently** using bearer credentials, actor, and resource.
+- Handlers must never automatically `ACCEPT` a write operation merely because a user string is present.
 
-### 9.2. Thread và thời gian thực thi
+### 9.2. Threading and Execution Duration
 
-Trên modern SYNC, elicitation handler có thể chạy ở thread đang thực thi tool, còn progress handler có thể chạy ở thread khác. Không dựa vào ThreadLocal không được propagate, không khóa thread bất tận khi chờ người dùng; cần timeout, cancellation và trạng thái rõ ràng.
+On modern SYNC, the elicitation handler may run on the thread executing the tool, while the progress handler may run on a different thread. Do not rely on unpropagated `ThreadLocal`s and do not block threads indefinitely waiting for users; enforce clear timeouts, cancellation, and state tracking.
 
-## 10. Chữ ký handler khi `type=SYNC` và `type=ASYNC`
+## 10. Handler Signatures When `type=SYNC` vs `type=ASYNC`
 
-Spring AI MCP Client starter yêu cầu chọn `type=SYNC` hoặc `type=ASYNC` nhất quán. Handler cũng phải phù hợp model thực thi:
+Spring AI MCP Client starter requires choosing `type=SYNC` or `type=ASYNC` consistently. Handlers must match the execution model:
 
-| Kiểu starter | Elicitation handler | Progress/list-change/logging handler | Ghi chú |
+| Starter Type | Elicitation Handler | Progress/List-Change/Logging Handler | Notes |
 |---|---|---|---|
-| `SYNC` | Trả `ElicitResult`/kiểu tương ứng | Thường `void` | Có thể chặn thread; cần deadline |
-| `ASYNC` | Trả `Mono<ElicitResult>` hoặc `Mono<StructuredElicitResult<...>>` | `Mono<Void>` | Phải hoàn tất Publisher, không chặn event loop |
+| `SYNC` | Returns `ElicitResult`/equivalent type | Usually `void` | May block threads; requires deadlines |
+| `ASYNC` | Returns `Mono<ElicitResult>` or `Mono<StructuredElicitResult<...>>` | `Mono<Void>` | Must complete the `Publisher`; never block the event loop |
 
-Ví dụ async minimal, với server modern:
+Minimal async example with a modern server:
 
 ```java
 @Component
@@ -559,31 +559,31 @@ public class AsyncTicketHandlers {
 }
 ```
 
-`recordProgressSafely` và `askUserAsync` là helpers do ứng dụng triển khai. Trong real code, dùng **đúng kiểu request/result mà bản SDK hỗ trợ** (có thể dùng `StructuredElicitResult` cho form). Không tạo cả `AsyncTicketHandlers` và `TicketConsentHandlers` SYNC gắn cùng `tickets` trong một app nếu việc đăng ký trùng làm mơ hồ handler.
+`recordProgressSafely` and `askUserAsync` are application-implemented helpers. In real code, use the **exact request/result types supported by your SDK version** (such as `StructuredElicitResult` for forms). Never define both `AsyncTicketHandlers` and a SYNC `TicketConsentHandlers` bound to `tickets` in the same app if duplicate registrations make handler selection ambiguous.
 
-### 10.1. Handler ASYNC không tự làm I/O blocking thành non-blocking
+### 10.1. ASYNC Handlers Do Not Automatically Make Blocking I/O Non-Blocking
 
-Một `Mono.fromCallable(() -> blockingDatabaseCall())` chạy ngay trên event loop vẫn có thể chặn. Nếu buộc gọi thư viện blocking, offload sang scheduler thích hợp, với timeout và kiểm soát tải. Hãy kiểm tra truyền identity/context qua scheduler, đặc biệt khi dùng `ToolContext` và reactive security.
+A `Mono.fromCallable(() -> blockingDatabaseCall())` running directly on the event loop can still block. If you must call a blocking library, offload it to an appropriate scheduler with timeouts and load limits. Verify identity/context propagation across the scheduler, especially with `ToolContext` and reactive security.
 
-### 10.2. Phân biệt hai loại lỗi
+### 10.2. Distinguish Two Failure Modes
 
-- **Handler không khớp signature/type:** có thể bị scanner bỏ qua hoặc startup cảnh báo; server không được đáp ứng.
-- **Handler đã chạy nhưng thất bại:** exception/Mono error dẫn tới lỗi trong MCP flow; cần phân loại và trả fallback an toàn, không tự chuyển lỗi thành xác nhận thành công.
+- **Handler signature/type mismatch:** may be skipped by the scanner or trigger a startup warning; the server receives no response.
+- **Handler ran and failed:** exceptions/`Mono` errors cause failures in the MCP flow; classify them and return a safe fallback—never turn an error into a confirmation of success.
 
-## 11. Sự ưu tiên giữa annotation handlers và client customizers
+## 11. Precedence Between Annotation Handlers and Client Customizers
 
-Spring AI hỗ trợ cấu hình bằng **MCP client annotations** và bằng các bean tùy biến tạo client/transport. Hai hướng này có thể cùng tồn tại, nhưng phải hiểu thứ tự:
+Spring AI supports configuration via **MCP client annotations** and via customizer beans for clients/transports. Both can coexist, provided you understand precedence:
 
-1. Với các tool calls của một **modern connection**, handler annotation có `clients` khớp connection **được ưu tiên** so với handler đặt bằng `McpClientCustomizer<McpClient.SyncBuilder>` cho cùng loại callback.
-2. Modern `SyncModernMcpToolCallCustomizer` có thể được áp dụng **sau** khi annotated handlers được set cho tool call; customizer theo tool-call **có thể thay thế** handler theo quyết định ứng dụng.
-3. Với `type=ASYNC`, có các counterparts như `McpClientCustomizer<McpClient.AsyncBuilder>` và `AsyncModernMcpToolCallCustomizer`.
-4. Cần kiểm tra thứ tự customizers, client scope và source code/tài liệu đúng BOM khi có nhiều bean cùng chỉnh một handler.
+1. For tool calls on a **modern connection**, an annotation handler whose `clients` matches the connection **takes precedence** over a handler configured via `McpClientCustomizer<McpClient.SyncBuilder>` for the same callback type.
+2. Modern `SyncModernMcpToolCallCustomizer` can be applied **after** annotated handlers are set for a tool call; a per-tool-call customizer **can override** the handler as decided by the application.
+3. With `type=ASYNC`, counterparts exist such as `McpClientCustomizer<McpClient.AsyncBuilder>` and `AsyncModernMcpToolCallCustomizer`.
+4. Check customizer ordering, client scope, and source/docs for your exact BOM when multiple beans modify the same handler.
 
-**Không có nghĩa “annotation luôn thắng mọi customizer trong mọi version”.** Quy tắc trên được mô tả cho đường modern tool-call ở Spring AI 2.1. Với legacy, kiểm tra rõ builder/spec và cơ chế registration theo phiên bản.
+**This does not mean "annotations always beat every customizer in every version."** The rule above describes the modern tool-call path in Spring AI 2.1. For legacy, explicitly check the builders/specs and registration mechanics for your version.
 
-### 11.1. Customizer cũng nhận connection name
+### 11.1. Customizers Also Receive the Connection Name
 
-Ví dụ từ API modern cho timeout theo connection:
+Example from the modern API for per-connection timeouts:
 
 ```java
 @Bean
@@ -600,22 +600,22 @@ McpClientCustomizer<HttpClientMcpTransport.Builder>
 }
 ```
 
-Đây là **transport customization**, không đăng ký `@McpElicitation`. Tên `connectionName` cũng phải khớp khóa `billing`/`tickets`, minh họa vì sao naming nhất quán có ích trong cả annotations và customizers.
+This is **transport customization**, not `@McpElicitation` registration. `connectionName` must also match the `billing`/`tickets` keys, illustrating why consistent naming helps across both annotations and customizers.
 
-### 11.2. Khi nào nên dùng annotation?
+### 11.2. When Should You Use Annotations?
 
-Dùng annotations cho handler ổn định được quản lý bằng Spring bean:
+Use annotations for stable handlers managed as Spring beans:
 
-- Logging/cập nhật progress theo chức năng.
-- Elicitation theo use case đã xác định.
-- List-change handlers theo connection.
-- Một handler chung cho nhiều connections có cùng chính sách.
+- Feature-specific logging/progress updates.
+- Elicitation for well-defined use cases.
+- Per-connection list-change handlers.
+- A shared handler across multiple connections with identical policy.
 
-Dùng customizer khi cần tác động sâu hơn tới client/transport, per-request transport context, timeout, hoặc khi handler được quyết định động theo tool/actor. Không dùng customizer để né yêu cầu xác thực và kiểm tra quyền.
+Use customizers when you need deeper control over the client/transport, per-request transport context, timeouts, or when handlers are chosen dynamically per tool/actor. Never use a customizer to bypass authentication and authorization checks.
 
-## 12. List-change handlers: nhận đúng nguồn và cập nhật cache đúng cách
+## 12. List-Change Handlers: Receiving from the Right Source and Updating Caches Properly
 
-Các annotation sau thường dùng để nghe thay đổi danh mục:
+These annotations are commonly used to listen for catalog changes:
 
 ```java
 @McpToolListChanged(clients = "billing")
@@ -635,22 +635,22 @@ public void onTicketPrompts(List<McpSchema.Prompt> prompts) {
 }
 ```
 
-`billingCatalog`, `policyCache`, `ticketPromptCache` là abstractions do ứng dụng tự viết; không có sẵn trong Spring AI. `policy-docs` trong ví dụ phải **thực sự được khai báo là connection** mới hợp lệ; nếu ứng dụng chỉ có `billing`/`tickets` thì thay bằng tên có thật hoặc thêm connection tương ứng. Những ví dụ này minh họa tác vụ và isolation, không phải một class có thể chạy ngay.
+`billingCatalog`, `policyCache`, and `ticketPromptCache` are custom application abstractions, not Spring AI built-ins. `policy-docs` in the example must **actually be declared as a connection** to be valid; if your app only has `billing`/`tickets`, replace it with a real name or add the connection. These examples illustrate tasks and isolation, not a runnable class.
 
-### 12.1. Đừng nhầm notification với nội dung bản mới
+### 12.1. Do Not Confuse Notifications with New Content
 
-Một thông báo thay đổi danh sách **không bảo đảm** payload luôn chứa nội dung đầy đủ hoặc quyền đã được đồng bộ. Cần:
+A list-change notification **does not guarantee** the payload contains full contents or that permissions have been synchronized. You must:
 
-- Xác minh server/revision hỗ trợ event tương ứng.
-- Làm mới `tools/list`, `resources/list` hoặc `prompts/list` nếu contract yêu cầu.
-- Áp cache key theo **connection + actor/tenant + capability + version**.
-- Không thay đổi catalog của `tickets` khi nhận event từ `billing`.
-- Chống race khi event đến sau một refresh mới hơn.
-- Đặt timeout cho reactive handler; một `Mono` không hoàn tất có thể chặn việc xử lý các event tiếp theo trên modern listen stream.
+- Verify the server/revision supports the corresponding event.
+- Refresh `tools/list`, `resources/list`, or `prompts/list` when required by the contract.
+- Key caches by **connection + actor/tenant + capability + version**.
+- Never modify `tickets`'s catalog when an event arrives from `billing`.
+- Guard against races when a delayed event arrives after a newer refresh.
+- Set timeouts on reactive handlers; an uncompleted `Mono` can block processing subsequent events on the modern listen stream.
 
-### 12.2. Modern cần `listen=true`
+### 12.2. Modern Requires `listen=true`
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -666,11 +666,11 @@ spring:
               listen: true
 ```
 
-`listen=true` mở kênh nhận thông báo thay đổi danh sách khi có hỗ trợ; nếu không bật, đừng chờ `@McpToolListChanged(clients="tickets")` tự được gọi chỉ vì server cập nhật tools. Server cũng phải thực sự phát notification theo giao thức. Các modern connections tạo từ cơ chế tùy biến đặc biệt có thể có quy tắc listen khác.
+`listen=true` opens the channel for receiving list-change notifications when supported; if not enabled, do not expect `@McpToolListChanged(clients="tickets")` to fire automatically when the server updates tools. The server must also actually emit the protocol notification. Modern connections created through special custom mechanisms may follow different listen rules.
 
-## 13. Logging handler: dữ liệu server có thể không đáng tin
+## 13. Logging Handler: Server Data May Be Untrusted
 
-Với connection legacy có logging support:
+For legacy connections with logging support:
 
 ```java
 @McpLogging(clients = "billing")
@@ -683,59 +683,59 @@ public void onBillingLog(LoggingMessageNotification notice) {
 }
 ```
 
-Những dữ liệu từ `notice.data()`, `notice.logger()` hoặc `notice.message` có thể chứa PII, token, URL nội bộ, stack trace hay text do tool thao tác với dữ liệu không đáng tin tạo ra. Không log raw vào dashboard chung, không đẩy server logging thành **system instructions** cho `ChatClient`.
+Data from `notice.data()`, `notice.logger()`, or `notice.message` can contain PII, tokens, internal URLs, stack traces, or text produced when a tool processed untrusted data. Never dump raw content into shared dashboards, and never feed server logs into `ChatClient` as **system instructions**.
 
-Không dùng log message “thành công” thay thế `CallToolResult` để xác nhận một giao dịch. Logging là thông tin quan sát, không phải cam kết nghiệp vụ.
+Never treat a "success" log message as a substitute for `CallToolResult` to confirm a transaction. Logging is observability data, not a business commitment.
 
-**Modern note:** Spring AI modern client **không gọi** `@McpLogging`; nếu muốn audit modern, đo outbound/inbound requests và tool results thông qua observability/transport controls phù hợp, không tạo một annotation logging kỳ vọng sẽ chạy.
+**Modern note:** Spring AI modern clients **do not invoke** `@McpLogging`; to audit modern calls, instrument outbound/inbound requests and tool results through appropriate observability/transport controls rather than adding a logging annotation expecting it to fire.
 
-## 14. Sampling handler: client kiểm soát model, không phải server
+## 14. Sampling Handler: The Client Controls the Model, Not the Server
 
-Với legacy protocol, server có thể yêu cầu client hỗ trợ LLM sampling. Một handler:
+With the legacy protocol, a server can ask the client to perform LLM sampling. A handler:
 
 ```java
 @McpSampling(clients = "billing")
 public CreateMessageResult onSampling(CreateMessageRequest request) {
-    // Kiểm tra: server nguồn có được phép yêu cầu sampling không?
-    // Kiểm tra: nội dung, mô hình, token budget, user và business policy.
-    // Trả kết quả phù hợp hoặc từ chối theo API/contract đang dùng.
+    // Check: is the source server permitted to request sampling?
+    // Check: content, model, token budget, user, and business policy.
+    // Return an appropriate result or decline per the active API/contract.
     return generateOnlyAfterApproval(request);
 }
 ```
 
-`generateOnlyAfterApproval` là hàm của ứng dụng, không phải API Spring AI có sẵn. Không tự động gọi model với mọi request server gửi tới chỉ vì annotation đã được đăng ký.
+`generateOnlyAfterApproval` is an application function, not a built-in Spring AI API. Never automatically call the model for every server request simply because the annotation is registered.
 
-Checklist cho sampling:
+Checklist for sampling:
 
-- Xác minh connection `billing` nằm trong allowlist sampling.
-- Giới hạn model và số token, deadline, chi phí.
-- Kiểm tra nội dung chứa thông tin nhạy cảm và prompt injection.
-- Xác định user/tenant có quyền ủy quyền model request hay không.
-- Không để server tuỳ ý đổi policy hoặc sử dụng credential model của client ngoài hạn mức.
-- Với legacy session chia sẻ, xử lý vấn đề **không có per-user attribution**; nếu không giải quyết được, từ chối hoặc không công bố sampling.
+- Verify the `billing` connection is on the sampling allowlist.
+- Bound allowed models, token counts, deadlines, and cost.
+- Inspect content for sensitive data and prompt injection.
+- Verify whether the user/tenant is authorized to delegate a model request.
+- Never let the server arbitrarily alter policy or use client model credentials beyond quota.
+- With shared legacy sessions, address the lack of **per-user attribution**; if unresolved, decline or disable sampling.
 
-**Modern note:** Sampling qua `@McpSampling` **không được hỗ trợ** trên modern connection theo tài liệu Spring AI 2.1. Đừng âm thầm dùng handler legacy cho `protocol: MODERN` rồi cho rằng server đã được cấp model access.
+**Modern note:** Sampling via `@McpSampling` **is not supported** on modern connections per Spring AI 2.1 documentation. Never silently attach a legacy handler to `protocol: MODERN` and assume the server has been granted model access.
 
-## 15. Elicitation handler: đúng người, đúng hành động và xác nhận
+## 15. Elicitation Handler: Right Person, Right Action, and Confirmation
 
-Elicitation yêu cầu host/user cung cấp thêm input khi server cần tiếp tục một thao tác. Có hai kiểu tình huống quan trọng:
+Elicitation asks the host/user for additional input when the server needs it to continue an operation. Two important cases exist:
 
-1. **Form elicitation**: cần vài trường dữ liệu/checkbox xác nhận.
-2. **URL elicitation**: yêu cầu người dùng truy cập URL theo flow được giao thức hỗ trợ; đặc biệt phải kiểm tra redirect, phishing và nguồn server.
+1. **Form elicitation**: needs form fields or confirmation checkboxes.
+2. **URL elicitation**: asks the user to visit a URL per protocol-supported flow; carefully check redirects, phishing, and server origin.
 
-Với modern, Spring AI có thể đăng ký một handler cho form và một handler cho URL theo **request types phân biệt**. Một handler nhận dạng `ElicitRequest` tổng quát có thể chiếm cả hai trường hợp, nên theo tài liệu modern nó phải là handler elicitation duy nhất cho các connections mà nó gắn.
+With modern, Spring AI can register one handler for forms and one for URLs using **distinct request types**. A handler accepting a general `ElicitRequest` covers both cases, so per modern documentation it must be the sole elicitation handler for the connections it targets.
 
-### 15.1. Chữ ký request cần khớp schema revision
+### 15.1. Request Signatures Must Match the Schema Revision
 
-Theo tài liệu Spring AI:
+Per Spring AI documentation:
 
-- Một handler dùng kiểu **legacy `McpSchema.ElicitRequest`** có thể phục vụ modern **form**, nhưng có giới hạn với modern **URL elicitation** do khác schema (`elicitationId`).
-- Muốn xử lý URL elicitation của modern, nhận kiểu modern `ElicitUrlRequest` hoặc modern `ElicitRequest` tương ứng.
-- Nếu handler không thể phục vụ connection đã khai báo, Spring AI có thể cảnh báo ở startup.
+- A handler using **legacy `McpSchema.ElicitRequest`** can serve modern **forms**, but has limitations with modern **URL elicitation** due to schema differences (`elicitationId`).
+- To handle modern URL elicitation, accept the modern `ElicitUrlRequest` or corresponding modern `ElicitRequest` type.
+- If a handler cannot serve a declared connection, Spring AI may log a startup warning.
 
-Đừng chỉ đổi package import để “chạy được”. Hãy xác định loại elicitation mà server thực sự yêu cầu và viết test với request tương ứng.
+Do not merely swap package imports to "make it compile." Identify which elicitation type the server actually requests and write tests with matching requests.
 
-### 15.2. Không bao giờ tự ACCEPT nếu chưa xác minh
+### 15.2. Never Auto-`ACCEPT` Without Verification
 
 ```java
 @McpElicitation(clients = "tickets")
@@ -748,34 +748,34 @@ public ElicitResult confirm(ElicitFormRequest request,
 }
 ```
 
-Đây là **pseudo-code về policy**: `authorizedForPrompt` và `askActualUserAndValidateReply` phải do ứng dụng hiện thực. Việc mô hình “muốn” tạo ticket hoặc server “yêu cầu” confirmation **không tương đương** người dùng đã chấp thuận.
+This is **policy pseudocode**: `authorizedForPrompt` and `askActualUserAndValidateReply` must be implemented by the application. The model "wanting" to create a ticket or the server "requesting" confirmation **is not equivalent** to user approval.
 
-### 15.3. Timeout và input lặp
+### 15.3. Timeouts and Repeated Input
 
-Một modern tool call có thể lặp qua nhiều lần yêu cầu bổ sung input trước khi hoàn tất. Host cần:
+A modern tool call may loop through multiple requests for additional input before completing. The host must:
 
-- Giới hạn số vòng elicitation, total deadline và payload size.
-- Không hỏi lại vô hạn cùng form.
-- Phân biệt **ACCEPT**, **DECLINE**, **CANCEL** đúng semantics.
-- Kiểm soát quyền ở mỗi lần tiếp tục tool, không chỉ lần đầu.
-- Ghi operation ID; với tool ghi, phải xử lý idempotency để tránh tác dụng phụ lặp.
+- Cap elicitation rounds, total deadline, and payload size.
+- Avoid looping infinitely on the same form.
+- Distinguish **ACCEPT**, **DECLINE**, and **CANCEL** semantics accurately.
+- Enforce permissions on every tool continuation, not only the first turn.
+- Track an operation ID; for write tools, handle idempotency to avoid duplicate side effects.
 
-## 16. Progress handler: liên kết đúng yêu cầu đang chạy
+## 16. Progress Handler: Correlating the Right In-Flight Request
 
-Progress không phải chỉ để hiển thị “đã được 80%”. Một host nhiều users cần biết event thuộc **operation nào**.
+Progress is not just for displaying "80% done." A multi-user host must know **which operation** an event belongs to.
 
 ```text
 Connection = billing
-  progressToken = R-101 → yêu cầu đối soát hóa đơn của user A
-  progressToken = R-102 → yêu cầu hóa đơn của user B
+  progressToken = R-101 → invoice reconciliation request for user A
+  progressToken = R-102 → invoice request for user B
 
 Connection = tickets
-  progressToken = R-201 → yêu cầu tạo ticket của user C
+  progressToken = R-201 → ticket creation request for user C
 ```
 
-Một correlation key nên chứa **connection name + progress token + request/operation context**. Dùng chỉ `progressToken` có thể đụng nếu server khác nhau dùng cùng chuỗi hoặc token có vòng đời trùng. Không tạo một global “last active user” rồi gán mọi progress event cho người đó.
+A correlation key should include **connection name + progress token + request/operation context**. Using `progressToken` alone can collide if different servers use identical strings or overlapping token lifecycles. Never maintain a global "last active user" and attribute all progress events to them.
 
-Ví dụ policy sink:
+Policy sink example:
 
 ```java
 record ProgressKey(String connectionName, String token) {}
@@ -784,159 +784,159 @@ void acceptBillingProgress(ProgressNotification notification) {
     ProgressKey key = new ProgressKey(
         "billing", notification.progressToken());
 
-    // Lookup operation đã được xác thực/tạo bởi host.
-    // Nếu không tồn tại hoặc đã hết hạn, bỏ qua an toàn.
+    // Look up an operation verified/created by the host.
+    // If absent or expired, ignore safely.
     operationProgressStore.recordIfAuthorized(
         key, notification.progress(), notification.total());
 }
 ```
 
-Tất cả classes/methods `operationProgressStore` là thiết kế của ứng dụng. Không đưa raw progress messages vào prompt như chỉ thị. Với modern, có thể dùng `ToolContext` để correlation per-call khi handler hỗ trợ, nhưng chỉ khi host đã cấp/kiểm tra context đúng.
+All `operationProgressStore` classes/methods are application design. Never inject raw progress messages into prompts as instructions. With modern, `ToolContext` can help correlate per call when supported by the handler, but only when the host has properly supplied and validated that context.
 
-### 16.1. Khi thiếu total
+### 16.1. When `total` Is Missing
 
-Không tự chia `progress / total` khi `total` null hoặc bằng 0. Có thể hiển thị “đang xử lý” kèm số bước đã hoàn tất mà không tính phần trăm, hoặc dùng thông điệp được chuẩn hóa sau khi lọc dữ liệu nhạy cảm.
+Never divide `progress / total` when `total` is null or 0. Display "processing" alongside completed step counts without computing percentages, or use normalized messages after filtering sensitive data.
 
-## 17. Spring request context: handler không nhất thiết chạy trong HTTP request thread
+## 17. Spring Request Context: Handlers Do Not Necessarily Run on the HTTP Request Thread
 
-Trong Spring Boot, programmer thường dựa vào `SecurityContextHolder`, `RequestContextHolder` hoặc ThreadLocal để đọc user hiện tại. Điều đó **không bảo đảm** khi callback đến từ một MCP Server:
+In Spring Boot, developers often rely on `SecurityContextHolder`, `RequestContextHolder`, or `ThreadLocal` to read the current user. That **is not guaranteed** when callbacks arrive from an MCP Server:
 
-- Legacy server notifications có thể chạy trên shared connection thread/scheduler.
-- Modern progress handler có thể chạy trên thread khác với caller.
-- ASYNC handler có thể chạy trong Reactor scheduler khi đã đổi ngữ cảnh.
-- Session MCP legacy không phải session HTTP của một người dùng cuối.
-- Modern `client-scope=PER_REQUEST` tạo client theo request giải quyết tools, nhưng vẫn cần cung cấp identity/context đúng khi thực hiện tool call.
+- Legacy server notifications may run on a shared connection thread/scheduler.
+- Modern progress handlers may run on a different thread from the caller.
+- ASYNC handlers may run on a Reactor scheduler after context switches.
+- A legacy MCP session is not an end user's HTTP session.
+- Modern `client-scope=PER_REQUEST` creates a client per request resolving tools, yet still requires passing valid identity/context during tool execution.
 
-**Sai lầm nghiêm trọng:** dùng danh tính của “request HTTP gần nhất” để xử lý elicitation đang chờ từ một MCP Server. Trong hệ thống nhiều tenants, điều này có thể chuyển câu hỏi xác nhận của user A sang user B.
+**Critical mistake:** using the identity of the "most recent HTTP request" to answer an elicitation waiting from an MCP Server. In multi-tenant systems, this can send user A's confirmation prompt to user B.
 
-### 17.1. Cách thiết kế an toàn hơn
+### 17.1. A Safer Design Approach
 
-1. Xác thực user tại inbound API của host.
-2. Chỉ cho phép danh mục MCP tools phù hợp với quyền của request.
-3. Gắn metadata/context tối thiểu, không chứa secrets, vào tool call theo API hỗ trợ.
-4. Khi handler kích hoạt, tìm đúng operation/user qua context đã xác minh hoặc correlation store.
-5. Nếu không thể xác minh scope, **từ chối/không hiển thị** thay vì gán bừa.
-6. Tại MCP Server, kiểm tra authorization thực sự cho tài nguyên/thao tác.
-7. Có TTL/xóa context khi request hoàn tất/hủy; không giữ user state trong singleton handler bean.
+1. Authenticate the user at the host's inbound API.
+2. Expose only the MCP tool catalog permitted for that request.
+3. Attach minimal, secret-free metadata/context to the tool call via supported APIs.
+4. When a handler fires, locate the exact operation/user via verified context or a correlation store.
+5. If scope cannot be verified, **decline/hide** instead of guessing.
+6. On the MCP Server, enforce real authorization on resources/operations.
+7. Apply TTL/cleanup when a request completes or cancels; never hold user state in a singleton handler bean.
 
-### 17.2. Identity và `client-scope` modern
+### 17.2. Identity and Modern `client-scope`
 
-| Scope hiện đại | Hành vi | Tình huống phù hợp |
+| Modern Scope | Behavior | Suitable Scenario |
 |---|---|---|
-| `PER_REQUEST` | Mỗi lần giải quyết tools cho request có client riêng | Nhiều người dùng có danh mục/identity khác nhau |
-| `SHARED` | Một client dùng chung | Server stateless, single service identity đã kiểm soát |
-| `CUSTOM` | Ứng dụng chọn client theo logic riêng | Per-user/per-tenant reuse với chính sách quản lý vòng đời |
+| `PER_REQUEST` | Dedicated client whenever resolving tools for a request | Multiple users with distinct catalogs/identities |
+| `SHARED` | One shared client | Stateless server with a single controlled service identity |
+| `CUSTOM` | Application selects clients via custom logic | Per-user/per-tenant reuse with managed lifecycle policies |
 
-Với **legacy**, auto-configured MCP client/session thường chia sẻ giữa mọi người dùng; nếu server stateful hoặc phát sampling/elicitation theo user, có thể phải tự quản lý **client session riêng per-user/per-tenant**. Spring AI không tự biến `McpSyncClient` singleton thành per-user chỉ bằng cách thêm attribute `clients`.
+For **legacy**, auto-configured MCP clients/sessions are typically shared across all users; if a server is stateful or emits per-user sampling/elicitation, you may need to manage **separate per-user/per-tenant client sessions** yourself. Spring AI does not turn a singleton `McpSyncClient` into a per-user client just because you add the `clients` attribute.
 
-## 18. Phân biệt `@McpToolListChanged` với `ToolCallbackProvider`
+## 18. Distinguishing `@McpToolListChanged` from `ToolCallbackProvider`
 
-Vì `SERVICE_NAME=SPRING_AI_MCP` phục vụ tích hợp `ChatClient`, cần nắm rõ hai luồng:
+Because `SERVICE_NAME=SPRING_AI_MCP` supports `ChatClient` integration, keep these two flows clear:
 
-### 18.1. Luồng tool execution
+### 18.1. Tool Execution Flow
 
 ```text
-MCP Server cung cấp tools/list
- → MCP Client khám phá tools
- → ToolCallbackProvider của Spring AI
- → ChatClient đưa tool definition cho LLM
- → LLM chọn tool
+MCP Server serves tools/list
+ → MCP Client discovers tools
+ → Spring AI ToolCallbackProvider
+ → ChatClient sends tool definitions to LLM
+ → LLM selects tool
  → MCP Client tools/call
- → MCP Server xử lý
+ → MCP Server processes request
 ```
 
-### 18.2. Luồng thông báo danh mục thay đổi
+### 18.2. Catalog Change Notification Flow
 
 ```text
-MCP Server cập nhật danh sách tools
- → thông báo list-changed (nếu server/client hỗ trợ)
+MCP Server updates tools list
+ → list-changed notification (if server/client support it)
  → @McpToolListChanged(clients=connectionName)
- → host điều chỉnh catalog/cache/UI
- → request ChatClient tiếp theo giải quyết danh sách mới
+ → host updates catalog/cache/UI
+ → next ChatClient request resolves updated list
 ```
 
-`@McpToolListChanged` **không phải** tool handler thực thi `tools/call`; `ToolCallbackProvider` **không phải** callback nghe tiến độ/logging. Trộn hai chức năng sẽ tạo lỗi “model có tool nhưng handler không hoạt động” hoặc “nhận event nhưng ChatClient không thấy công cụ mới”.
+`@McpToolListChanged` is **not** a tool handler executing `tools/call`; `ToolCallbackProvider` is **not** a callback listening for progress/logging. Confusing the two produces bugs like "the model has the tool but the handler never runs" or "events arrive yet `ChatClient` never sees new tools."
 
-Ở modern `PER_REQUEST`, nên gắn **provider** cho `ChatClient`, không lấy một mảng callbacks bằng `getToolCallbacks()` một lần lúc startup rồi tái sử dụng mãi. Mảng đó có thể gắn vào một client/identity snapshot không còn đúng sau thay đổi quyền/danh mục.
+With modern `PER_REQUEST`, pass the **provider** to `ChatClient` rather than calling `getToolCallbacks()` once at startup and reusing that static array forever. That array could be tied to a client/identity snapshot that becomes invalid after permission or catalog changes.
 
-### 18.3. Tên tool và tên connection là hai namespace
+### 18.3. Tool Name and Connection Name Are Two Separate Namespaces
 
-Có thể server `billing` công bố tool `create_ticket` do cấu hình nhầm; chỉ vì tool name bằng `create_ticket` không có nghĩa event elicitation thuộc connection `tickets`. Routing handler phải dựa trên **client connection gốc**, đồng thời host cần lọc allowlist tool theo nguồn được phê duyệt.
+Suppose server `billing` accidentally exposes a tool named `create_ticket`; matching the tool name `create_ticket` does not mean its elicitation event belongs to connection `tickets`. Handler routing must follow the **originating client connection**, and the host must enforce tool allowlists by approved source.
 
-## 19. Xử lý lỗi khi handler không chạy
+## 19. Troubleshooting When a Handler Does Not Run
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/khắc phục |
+| Symptom | Possible Cause | Check / Fix |
 |---|---|---|
-| `@McpProgress(clients="ticket")` không chạy | YAML connection là `tickets` | Sửa đúng exact key |
-| Handler khai báo `clients="support-console-client"` | Nhầm với global client name | Dùng khóa dưới `connections` |
-| Bean method không được phát hiện | `@Component` ngoài component scan hoặc annotation scanner tắt | Kiểm tra Spring bean definitions và startup logs |
-| Elicitation handler không được gọi | Server chưa phát elicitation, revision/type không hỗ trợ | Tạo fixture gửi request đúng protocol |
-| `@McpSampling` không chạy trên `protocol: MODERN` | Modern không hỗ trợ sampling | Không kỳ vọng callback; xem startup warning |
-| `@McpLogging` không chạy trên modern | Modern không hỗ trợ logging | Dùng observability thay thế |
-| Modern listChanged không thấy | `listen` chưa bật hoặc server không gửi event | Bật đúng `listen=true`, xác minh stream và capability |
-| Legacy listChanged không thấy | Server không công bố/gửi notification | Kiểm tra initialization capabilities và transport |
-| SYNC handler trong ASYNC client | Sai return type/execution model | Dùng `Mono` và type tương thích |
-| Method modern chỉ nhận legacy URL request | Khác schema/`elicitationId` | Dùng modern request type cho URL elicitation |
-| Handler bị customizer thay thế | Thứ tự tool-call customizers | Kiểm tra annotated precedence và final effective callback |
-| Sai tenant trong progress | Shared session, dùng global user | Correlation theo operation + connection + identity |
-| UI không nhận được event | Handler chạy nhưng sink/cache/UI không wire | Kiểm tra event sink và subscriber riêng |
-| ChatClient tools vẫn cũ | Snapshot callbacks tại startup | Dùng provider được resolve theo request |
-| Đổi URL nhưng handler vẫn chạy | `clients` theo key, không theo URL | Kiểm tra endpoint/identity; không nhầm đó là bug |
-| Đổi YAML key, handler im lặng | Annotation giữ key cũ | Đồng bộ config, code và test |
-| Elicitation bị treo | Handler chờ user vô hạn | Timeout/cancel + rõ ràng khi từ chối |
-| Log chứa dữ liệu nhạy cảm | Dump raw `notification.data()` | Redact và giới hạn log |
+| `@McpProgress(clients="ticket")` never runs | YAML connection is `tickets` | Fix to exact key |
+| Handler declares `clients="support-console-client"` | Confused with global client name | Use the key under `connections` |
+| Bean method not detected | `@Component` outside component scan or annotation scanner disabled | Inspect Spring bean definitions and startup logs |
+| Elicitation handler not invoked | Server never emitted elicitation, or unsupported revision/type | Build a fixture sending a protocol-compliant request |
+| `@McpSampling` never runs on `protocol: MODERN` | Modern does not support sampling | Do not expect callbacks; check startup warnings |
+| `@McpLogging` never runs on modern | Modern does not support logging | Use observability mechanisms instead |
+| Modern `listChanged` missing | `listen` disabled or server not emitting events | Enable `listen=true`, verify stream and capability |
+| Legacy `listChanged` missing | Server does not advertise/send notification | Inspect initialization capabilities and transport |
+| SYNC handler in an ASYNC client | Wrong return type/execution model | Use `Mono` and compatible types |
+| Modern method only accepts legacy URL request | Schema difference (`elicitationId`) | Use modern request type for URL elicitation |
+| Handler overridden by customizer | Tool-call customizer precedence | Check annotation precedence and final effective callback |
+| Wrong tenant in progress | Shared session, global user lookup | Correlate by operation + connection + identity |
+| UI misses events | Handler runs but sink/cache/UI not wired | Inspect event sink and subscribers separately |
+| `ChatClient` tools stay stale | Callback snapshot captured at startup | Use a per-request resolved provider |
+| URL changed yet handler still fires | `clients` matches key, not URL | Verify endpoint/identity; not a bug |
+| YAML key renamed, handler goes silent | Annotation kept old key | Synchronize config, code, and tests |
+| Elicitation hangs | Handler waits indefinitely for user | Add timeout/cancel + explicit decline path |
+| Logs leak sensitive data | Dumping raw `notification.data()` | Redact and restrict log levels |
 
-### 19.1. Trình tự chẩn đoán có thể thực hiện được
+### 19.1. Actionable Diagnostic Sequence
 
 ```text
-1. Kiểm tra tên keys dưới *.connections
-2. Kiểm tra annotation clients trùng exact name
-3. Kiểm tra Spring bean được quét
-4. Kiểm tra type=SYNC/ASYNC và handler method signature
-5. Kiểm tra LEGACY/MODERN cho từng connection
-6. Kiểm tra server có phát loại event/capability tương ứng
-7. Với modern listChanged: kiểm tra listen=true
-8. Kiểm tra mapping annotation và client customizer precedence
-9. Kiểm tra ToolContext/correlation/authorization
-10. Dùng fixture gửi event và đo đúng handler được gọi
+1. Verify key names under *.connections
+2. Verify annotation clients match exact names
+3. Verify the Spring bean is scanned
+4. Verify type=SYNC/ASYNC and handler method signatures
+5. Verify LEGACY/MODERN per connection
+6. Verify the server emits that event type/capability
+7. For modern listChanged: verify listen=true
+8. Verify annotation mapping and client customizer precedence
+9. Verify ToolContext/correlation/authorization
+10. Use a fixture to emit events and measure the exact handler invoked
 ```
 
-Một connection hoạt động và gọi được `tools/call` **không chứng minh** đã bật/đăng ký đúng sampling, progress hay list-change handler. Phải kiểm tra chính sự kiện cần quan sát.
+A working connection capable of `tools/call` **does not prove** sampling, progress, or list-change handlers are properly wired. You must test the exact event you expect to observe.
 
-## 20. Kiểm thử có hai connections và tránh nhận nhầm
+## 20. Testing Two Connections and Preventing Misattribution
 
-Tạo một MCP Server fixture `billing` và một fixture `tickets`, thực hiện các ca tách biệt:
+Create one `billing` MCP Server fixture and one `tickets` fixture, and run isolated test cases:
 
-| Ca kiểm thử | Event/điều kiện | Handler được kỳ vọng |
+| Test Case | Event / Condition | Expected Handler |
 |---|---|---|
-| 1 | `billing` gửi logging | Chỉ `@McpLogging(clients="billing")` |
-| 2 | `billing` gửi progress token B-17 | Chỉ progress handler của `billing` |
-| 3 | `tickets` gửi progress token T-21 | Chỉ progress handler của `tickets` |
-| 4 | `tickets` cần elicitation form | Chỉ elicitation handler của `tickets` |
-| 5 | `billing` thử yêu cầu ticket-specific form không được phép | Không tự dùng handler của `tickets` |
-| 6 | Modern `tickets` gửi tool-list change và `listen=true` | Tool-list handler được gắn `tickets` |
-| 7 | Modern `tickets` không bật listen | Không mong đợi change notification tự đến |
-| 8 | Modern `tickets` thử sampling | Không gọi `@McpSampling` |
-| 9 | Đổi `tickets` → `helpdesk` nhưng giữ annotation cũ | Test fail có chủ đích để phát hiện mapping |
-| 10 | Hai progress tokens giống nhau từ hai servers | Không trộn trạng thái |
-| 11 | User A/B gọi chung host | Không trộn `ToolContext`/identity |
-| 12 | Handler ASYNC chạy cùng Mono lỗi/treo | Có timeout và xử lý error an toàn |
+| 1 | `billing` sends logging | Only `@McpLogging(clients="billing")` |
+| 2 | `billing` sends progress token B-17 | Only `billing` progress handler |
+| 3 | `tickets` sends progress token T-21 | Only `tickets` progress handler |
+| 4 | `tickets` requests form elicitation | Only `tickets` elicitation handler |
+| 5 | `billing` attempts an unauthorized ticket-specific form | Never invokes `tickets` handler |
+| 6 | Modern `tickets` sends tool-list change with `listen=true` | Tool-list handler bound to `tickets` |
+| 7 | Modern `tickets` without `listen` enabled | Change notifications not expected automatically |
+| 8 | Modern `tickets` attempts sampling | `@McpSampling` not invoked |
+| 9 | Rename `tickets` → `helpdesk` while keeping old annotation | Test intentionally fails to catch mismatch |
+| 10 | Two identical progress tokens from two servers | State never collides |
+| 11 | Users A/B share host | `ToolContext`/identity never mixed |
+| 12 | ASYNC handler fails or hangs in `Mono` | Timeout and safe error handling trigger |
 
-### 20.1. Test startup mapping
+### 20.1. Testing Startup Mapping
 
-Một test cấp Spring context nên:
+A Spring context test should:
 
-1. Load cấu hình test với **keys `billing` và `tickets`**.
-2. Xác nhận annotated bean `BillingClientHandlers` và `TicketClientHandlers` đã được tạo.
-3. Xác minh client annotation scanner đang bật và server kết nối đúng revision/type.
-4. Kiểm startup diagnostics cho trường hợp annotation trỏ tới connection không tồn tại.
-5. Đảm bảo đúng một handler hữu hiệu cho mỗi event type/connection/elicitation mode theo policy.
+1. Load test configuration with **keys `billing` and `tickets`**.
+2. Verify annotated beans `BillingClientHandlers` and `TicketClientHandlers` are created.
+3. Verify the client annotation scanner is enabled and servers connect with expected revision/type.
+4. Check startup diagnostics when an annotation points to a non-existent connection.
+5. Ensure strictly one effective handler per event type/connection/elicitation mode per policy.
 
-Một test chỉ assert bean tồn tại **chưa đủ**; bean có thể được tạo nhưng handler không gắn vào kết nối nào do sai tên.
+Asserting only that a bean exists **is insufficient**; a bean can be instantiated while its handler attaches to no connection due to a misspelled name.
 
-### 20.2. Mock event sink để chứng minh isolation
+### 20.2. Mocking Event Sinks to Prove Isolation
 
 ```java
 @Test
@@ -957,123 +957,123 @@ void billingProgressNeverUpdatesTicketSink() {
 }
 ```
 
-`sampleProgress` là **helper test tự viết**. Test này kiểm tra logic trong Java method, **không chứng minh annotation `clients` đã routing chính xác**. Phải thêm integration test thật qua MCP SDK/transport cho cả hai connections.
+`sampleProgress` is a **custom test helper**. This test checks logic inside the Java method; **it does not prove `clients` annotation routing works**. You must add true integration tests over the MCP SDK/transport for both connections.
 
-### 20.3. Integration test với MCP Server fixtures
+### 20.3. Integration Testing with MCP Server Fixtures
 
-Cấu hình mỗi fixture:
+Configure each fixture:
 
-- Server legacy `billing` phát progress/logging có token biết trước.
-- Server modern `tickets` trả input-required yêu cầu xác nhận, phát progress nếu hỗ trợ.
-- Từng server có danh mục tools khác nhau để phân biệt được nguồn.
-- Identity test cho hai users/tenants khác nhau, không dùng production token.
-- Với listChanged, fixture phát event sau khi host mở listen stream.
+- Legacy `billing` server emitting progress/logging with a known token.
+- Modern `tickets` server returning `input-required` asking for confirmation, emitting progress if supported.
+- Distinct tool catalogs on each server to tell sources apart.
+- Test identities for two distinct users/tenants, without production tokens.
+- For `listChanged`, fixture emits events after the host opens the listen stream.
 
-Kỳ vọng chính xác: event của một connection **không gây side effects ở sink của connection khác**, và câu hỏi elicitation chỉ hiển thị cho đúng authenticated actor/operation. Khi thất bại, log request/operation IDs và event category, không dump secrets.
+Exact expectation: events from one connection **cause zero side effects on another connection's sink**, and elicitation prompts are shown strictly to the matching authenticated actor/operation. On failure, log request/operation IDs and event category without dumping secrets.
 
-## 21. Bài thực hành: kết nối hóa đơn và hỗ trợ khách hàng
+## 21. Hands-On Exercise: Connecting Billing and Customer Support
 
-**Mục tiêu:** Dùng Spring AI MCP Client Starter tích hợp hai MCP Servers và gắn client handlers đúng tên, có kiểm thử phân biệt.
+**Objective:** Use Spring AI MCP Client Starter to integrate two MCP Servers and bind client handlers by exact name, with isolation tests.
 
-### Nhiệm vụ A — Cấu hình connections
+### Task A — Configure Connections
 
-1. Cấu hình `billing` dùng legacy HTTP/stdio theo server giả lập.
-2. Cấu hình `tickets` dùng modern Streamable HTTP với `protocol: MODERN`, `client-scope: PER_REQUEST` và `listen: true`.
-3. Đặt `spring.ai.mcp.client.type: SYNC`.
-4. Bật annotation scanning, không đặt credential thật trong source.
-5. Tạo bean `BillingClientHandlers` cho progress và logging **chỉ `billing`**.
-6. Tạo bean `TicketClientHandlers` cho form elicitation và progress **chỉ `tickets`**.
+1. Configure `billing` using legacy HTTP/stdio matching the mock server.
+2. Configure `tickets` using modern Streamable HTTP with `protocol: MODERN`, `client-scope: PER_REQUEST`, and `listen: true`.
+3. Set `spring.ai.mcp.client.type: SYNC`.
+4. Enable annotation scanning; keep real credentials out of source.
+5. Create bean `BillingClientHandlers` for progress and logging on **`billing` only**.
+6. Create bean `TicketClientHandlers` for form elicitation and progress on **`tickets` only**.
 
-### Nhiệm vụ B — Tạo một handler chung
+### Task B — Create a Shared Handler
 
-Thêm:
+Add:
 
 ```java
 @McpToolListChanged(clients = {"billing", "tickets"})
 public void markToolsDirty(List<McpSchema.Tool> tools) {
-    // Ví dụ handler dùng chung chỉ ghi metric đếm,
-    // không ghi đè toàn bộ danh mục nhiều tenants.
+    // Example shared handler recording only a counter metric,
+    // without overwriting the entire multi-tenant catalog.
 }
 ```
 
-Giải thích tại sao **dùng chung** ở đây chỉ hợp lý cho metric không nhạy cảm; nếu mỗi server có catalog/cache riêng, nên tách thành hai methods có route cố định.
+Explain why **sharing** here makes sense only for non-sensitive metrics; if each server maintains a separate catalog/cache, split into two methods with dedicated routes.
 
-### Nhiệm vụ C — Chứng minh correlation và an toàn
+### Task C — Prove Correlation and Safety
 
-1. Dùng authenticated actor test khi gọi `ChatClient`.
-2. Truyền `ToolContext` tối thiểu cho modern call, không đưa bearer token vào đó.
-3. Handler `tickets` kiểm tra context và hiển thị xác nhận cho đúng actor.
-4. Thử `ToolContext=null` hoặc actor không có quyền, handler phải từ chối.
-5. Dùng progress tokens trùng tên ở hai servers, bảo đảm không nhầm UI.
-6. Gửi logging chứa chuỗi giả token, bảo đảm event sink đã redact.
-7. Nếu có server legacy dùng chung user, giải thích vì sao chưa thể gắn elicitation cho đúng người nếu thiếu per-user session/correlation.
+1. Use a test authenticated actor when calling `ChatClient`.
+2. Pass minimal `ToolContext` to the modern call without putting bearer tokens inside it.
+3. Have the `tickets` handler validate context and display confirmation to the exact actor.
+4. Test `ToolContext=null` or an unauthorized actor; the handler must decline.
+5. Use identical progress token names across both servers; verify UIs do not mix them.
+6. Send a log containing a mock token string; verify the event sink redacts it.
+7. If a legacy server is shared across users, explain why elicitation cannot yet target the right user without per-user session/correlation.
 
-### Nhiệm vụ D — Kiểm thử đổi tên và protocol
+### Task D — Test Renaming and Protocols
 
-1. Đổi key `tickets` thành `helpdesk` trong test environment.
-2. Giữ annotation `clients="tickets"` và xác nhận test phát hiện mismatch.
-3. Sửa annotation thành `helpdesk`, kiểm routing PASS.
-4. Tắt `listen` trên modern connection, xác nhận list-change handler không được kỳ vọng chạy.
-5. Gắn `@McpSampling(clients="helpdesk")` và kiểm warning/không nhận event ở modern.
-6. Chuyển `type=ASYNC` trong môi trường test riêng; dùng `Mono` handlers tương ứng, không trộn SYNC.
+1. Rename key `tickets` to `helpdesk` in the test environment.
+2. Keep annotation `clients="tickets"` and confirm tests detect the mismatch.
+3. Update the annotation to `helpdesk` and verify routing PASSES.
+4. Turn off `listen` on the modern connection; verify the list-change handler is not expected to run.
+5. Add `@McpSampling(clients="helpdesk")` and observe startup warning / no events on modern.
+6. Switch to `type=ASYNC` in a separate test environment; use matching `Mono` handlers without mixing SYNC.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Hạng mục | PASS khi |
+| Item | PASS When |
 |---|---|
-| Connection naming | `clients` khớp chính xác connection keys |
-| Isolation | Billing event không chạy Ticket handler và ngược lại |
-| Elicitation | Modern ticket form gắn đúng actor, có thể decline/cancel |
-| Progress | Correlation per operation, không lẫn user/token |
-| Protocol compatibility | Không kỳ vọng sampling/logging ở modern |
-| List changed | Chỉ nhận khi server/protocol/listen hỗ trợ |
-| Sync/async | Handler signatures tương thích starter type |
-| Security | Không có raw token trong ToolContext/log; server vẫn kiểm ACL |
-| Tests | Có bean wiring test và MCP integration test hai connections |
-| Operations | Có diagnostics cho mismatch tên và handler không được hỗ trợ |
+| Connection naming | `clients` matches connection keys exactly |
+| Isolation | Billing events never trigger Ticket handlers and vice versa |
+| Elicitation | Modern ticket form binds to the exact actor and supports decline/cancel |
+| Progress | Per-operation correlation; no user/token mix-up |
+| Protocol compatibility | No expectation of sampling/logging on modern |
+| List changed | Received only when supported by server/protocol/listen |
+| Sync/async | Handler signatures match starter type |
+| Security | No raw tokens in `ToolContext`/logs; server still checks ACLs |
+| Tests | Bean-wiring tests and two-connection MCP integration tests exist |
+| Operations | Diagnostics exist for name mismatches and unsupported handlers |
 
-## 22. Checklist triển khai production
+## 22. Production Readiness Checklist
 
-- [ ] Tất cả handlers có `clients` và value trùng **đúng key** trong `*.connections`.
-- [ ] Không dùng global `spring.ai.mcp.client.name`, remote `serverInfo.name` hay tool name thay connection key.
-- [ ] Đã khóa Spring AI BOM/MCP Java SDK và phân biệt legacy/modern cho từng connection.
-- [ ] Không kỳ vọng `@McpSampling`/`@McpLogging` hoạt động trên modern.
-- [ ] Modern list-change handler có `listen=true` và server thực sự công bố event.
-- [ ] `type=SYNC`/`ASYNC` phù hợp return types và execution model của handlers.
-- [ ] Không có handler elicitation trùng/mơ hồ giữa general và form/URL-specific signatures.
-- [ ] Đã kiểm tra annotation scanner, Spring bean scope, package/component scan.
-- [ ] Khi đổi tên connection, cập nhật annotation, customizers, metrics, tests và docs cùng lúc.
-- [ ] Đã kiểm tra thứ tự annotation/customizer/tool-call-customizer nếu cùng chỉnh callback.
-- [ ] Legacy shared session không được dùng như security boundary per-user.
-- [ ] Modern `ToolContext` được gắn từ authenticated actor và kiểm tra khi có thể null.
-- [ ] Dữ liệu `ToolContext` chuyển sang MCP `_meta` đã được kiểm tra/redact theo policy.
-- [ ] Elicitation không tự ACCEPT thao tác ghi, có timeout/authorization/consent.
-- [ ] Sampling legacy có allowlist model, token/cost budget và kiểm soát dữ liệu.
-- [ ] Progress có correlation key gồm connection và request/operation ID.
-- [ ] Logging không đẩy raw server data/PII/secret vào hệ thống chia sẻ.
-- [ ] List-change không cập nhật cache của connection/tenant khác.
-- [ ] ChatClient dùng `ToolCallbackProvider` đúng scope, không giữ snapshot stale.
-- [ ] Có test integration phát event từ hai servers và chứng minh isolation.
-- [ ] Có test mismatch/đổi tên connection, thiếu auth, thiếu ToolContext, event không hỗ trợ.
-- [ ] Observability ghi connection name, event type và reason nhưng không lộ payload nhạy cảm.
+- [ ] All handlers declare `clients` with values matching **exact keys** in `*.connections`.
+- [ ] Neither global `spring.ai.mcp.client.name`, remote `serverInfo.name`, nor tool names are used instead of connection keys.
+- [ ] Spring AI BOM/MCP Java SDK are pinned and legacy vs. modern is distinguished per connection.
+- [ ] `@McpSampling`/`@McpLogging` are not expected to run on modern.
+- [ ] Modern list-change handlers have `listen=true` and the server actually emits events.
+- [ ] `type=SYNC`/`ASYNC` matches handler return types and execution model.
+- [ ] No duplicate/ambiguous elicitation handlers exist between general and form/URL-specific signatures.
+- [ ] Annotation scanner, Spring bean scope, and package/component scanning are verified.
+- [ ] Renaming a connection updates annotations, customizers, metrics, tests, and docs together.
+- [ ] Precedence among annotations, customizers, and tool-call customizers is verified if modifying the same callback.
+- [ ] Legacy shared sessions are never used as per-user security boundaries.
+- [ ] Modern `ToolContext` is populated from the authenticated actor and null-checked.
+- [ ] `ToolContext` data forwarded to MCP `_meta` is inspected/redacted per policy.
+- [ ] Elicitation never auto-ACCEPTs write operations; timeouts, authorization, and consent are enforced.
+- [ ] Legacy sampling enforces model allowlists, token/cost budgets, and data controls.
+- [ ] Progress uses a correlation key combining connection and request/operation ID.
+- [ ] Logging never pushes raw server data, PII, or secrets into shared systems.
+- [ ] List-change never mutates caches belonging to another connection or tenant.
+- [ ] `ChatClient` uses a properly scoped `ToolCallbackProvider` without holding stale snapshots.
+- [ ] Integration tests emit events from both servers and prove isolation.
+- [ ] Tests cover connection mismatch/renaming, missing auth, null `ToolContext`, and unsupported events.
+- [ ] Observability records connection name, event type, and reason without exposing sensitive payloads.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Trong `SPRING_AI_MCP`, cấu hình nhiều MCP Client connections giúp một `ChatClient` sử dụng khả năng từ nhiều servers, nhưng những **client-side handlers** cho sampling, elicitation, progress, logging và thông báo danh mục **không tự chọn server theo ý nghĩa nghiệp vụ**. Spring AI dựa vào **thuộc tính `clients` trùng chính xác với tên connection dưới `*.connections`**.
+In `SPRING_AI_MCP`, configuring multiple MCP Client connections lets a single `ChatClient` leverage capabilities from multiple servers, but **client-side handlers** for sampling, elicitation, progress, logging, and catalog notifications **do not pick servers by business meaning automatically**. Spring AI relies on the **`clients` attribute matching the exact connection name under `*.connections`**.
 
-Một hệ thống đúng cần kết hợp ba điều kiện: **(1)** tên connection chính xác; **(2)** event handler tương thích protocol revision và kiểu SYNC/ASYNC; **(3)** request context, quyền và correlation được kiểm chứng cho từng tool call hoặc session. Đặc biệt, legacy shared session không tự tách người dùng, còn modern `ToolContext` cần được cấp đúng và có thể truyền metadata cho server.
+A sound system combines three conditions: **(1)** exact connection names; **(2)** event handlers compatible with the protocol revision and SYNC/ASYNC mode; **(3)** request context, permissions, and correlation verified per tool call or session. Specifically, shared legacy sessions do not isolate users automatically, while modern `ToolContext` must be supplied properly and may propagate metadata to the server.
 
-Đừng chỉ nhìn Spring bean đã khởi tạo hay `ChatClient` gọi tools thành công để kết luận handler được liên kết đúng. Hãy dùng **MCP Server fixtures** phát các loại event trên hai connections, kiểm tra routing thật, timeout, danh tính và trường hợp bị từ chối.
+Do not conclude handlers are bound properly just because Spring beans initialize or `ChatClient` invokes tools successfully. Use **MCP Server fixtures** emitting each event type across both connections to verify real routing, timeouts, identity, and rejection paths.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI — MCP Client Annotations](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-client.html): yêu cầu `clients` bắt buộc, ví dụ annotation handlers và routing theo connection name.
-- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): nhiều named transports, annotation scanner, modern handlers, `ToolContext`, client scope và customizers.
-- [Spring AI — MCP Client Configuration](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html#_configuration_properties): thuộc tính `spring.ai.mcp.client.*` theo release.
-- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ToolCallbackProvider`, `toolContext` và vòng đời gọi tools.
-- [Spring AI — MCP Overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html): tools/resources/prompts và MCP client/server roles.
-- [MCP Java SDK](https://java.sdk.modelcontextprotocol.io/): legacy/modern clients và event handlers theo version.
-- [MCP Specification 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25): legacy notifications và server-initiated requests.
-- [MCP Specification 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28): modern stateless protocol, tool-call input-required và change notifications.
+- [Spring AI — MCP Client Annotations](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-annotations-client.html): mandatory `clients` requirement, annotation handler examples, and routing by connection name.
+- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): multiple named transports, annotation scanner, modern handlers, `ToolContext`, client scope, and customizers.
+- [Spring AI — MCP Client Configuration](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html#_configuration_properties): `spring.ai.mcp.client.*` properties per release.
+- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ToolCallbackProvider`, `toolContext`, and tool-calling lifecycle.
+- [Spring AI — MCP Overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html): tools/resources/prompts and MCP client/server roles.
+- [MCP Java SDK](https://java.sdk.modelcontextprotocol.io/): legacy/modern clients and event handlers by version.
+- [MCP Specification 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25): legacy notifications and server-initiated requests.
+- [MCP Specification 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28): modern stateless protocol, tool-call `input-required`, and change notifications.
 
-**Ghi chú phiên bản:** Bài dựa trên cơ chế Spring AI 2.1 và MCP Java SDK hỗ trợ modern MCP 2026-07-28. API builders, kiểu `ElicitRequest`/`ElicitResult`, handler registration và quy tắc transport có thể khác ở Spring AI 1.x/2.0 hoặc protocol revisions khác. Mã minh họa có các interfaces/services giả lập, không phải dự án biên dịch hoàn chỉnh. Trước khi triển khai, khóa BOM và kiểm thử đúng những sự kiện mà server thật phát ra.
+**Version note:** This lesson is based on Spring AI 2.1 and the MCP Java SDK supporting modern MCP 2026-07-28. Builder APIs, `ElicitRequest`/`ElicitResult` types, handler registration, and transport rules may differ in Spring AI 1.x/2.0 or other protocol revisions. Illustrative code contains mocked interfaces/services and is not a complete compilable project. Before implementation, pin your BOM and test against the actual events emitted by your real servers.

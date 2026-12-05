@@ -1,19 +1,19 @@
-# Lưu thuộc tính dưới dạng JSON bằng conversion service và SQL tương ứng
+# Storing Attributes as JSON with ConversionService and Matching SQL
 
-Spring Session JDBC lưu mỗi session attribute dưới dạng dữ liệu nhị phân trong bảng `SPRING_SESSION_ATTRIBUTES`. Mặc định, dữ liệu attribute được tuần tự hóa bằng cơ chế Java serialization. Khi hệ thống cần dữ liệu dễ quan sát hơn, tương thích với nhiều ngôn ngữ hoặc kiểm soát schema rõ ràng, có thể thay cơ chế này bằng JSON thông qua `ConversionService`.
+Spring Session JDBC stores each session attribute as binary data in the `SPRING_SESSION_ATTRIBUTES` table. By default, attribute data is serialized using Java serialization. When a system needs more observable data, multi-language compatibility, or explicit schema control, you can replace this mechanism with JSON through `ConversionService`.
 
-Việc chuyển sang JSON liên quan đến cả hai chiều chuyển đổi: object thành byte để ghi xuống database và byte thành object khi khôi phục session. Đồng thời, kiểu cột và câu SQL phải tương thích với dữ liệu mà repository bind vào JDBC. Cách triển khai an toàn thường là lưu JSON UTF-8 trong cột nhị phân hiện có; nếu muốn dùng kiểu JSON native của database, cần xử lý thêm khác biệt về JDBC binding và kiểu kết quả.
+Switching to JSON involves both conversion directions: object to bytes when writing to the database and bytes to object when restoring the session. At the same time, the column type and SQL statements must be compatible with the data the repository binds into JDBC. A safe approach is typically storing UTF-8 JSON in the existing binary column; if you want to use a native database JSON column type, additional differences in JDBC binding and result types must be handled.
 
-## 1. Vị trí của ConversionService trong luồng JDBC
+## 1. Where ConversionService Sits in the JDBC Flow
 
-`JdbcIndexedSessionRepository` sử dụng `ConversionService` để chuyển đổi session attributes khi ghi và đọc. Luồng lưu một attribute có thể mô tả như sau:
+`JdbcIndexedSessionRepository` uses `ConversionService` to convert session attributes during writes and reads. The flow for saving an attribute can be described as follows:
 
-1. Ứng dụng gọi `HttpSession.setAttribute(name, value)`.
-2. `SessionRepositoryFilter` ghi nhận thay đổi và chuyển session tới JDBC repository theo chính sách flush/save.
-3. Repository yêu cầu `ConversionService` chuyển `value` thành `byte[]`.
-4. JDBC ghi byte array vào cột `ATTRIBUTE_BYTES`.
-5. Khi khôi phục session, repository đọc byte array từ database.
-6. `ConversionService` chuyển byte array thành object attribute để ứng dụng sử dụng.
+1. The application calls `HttpSession.setAttribute(name, value)`.
+2. `SessionRepositoryFilter` records the change and passes the session to the JDBC repository according to the flush/save policy.
+3. The repository asks `ConversionService` to convert `value` to `byte[]`.
+4. JDBC writes the byte array into the `ATTRIBUTE_BYTES` column.
+5. When restoring the session, the repository reads the byte array from the database.
+6. `ConversionService` converts the byte array back into an attribute object for the application to use.
 
 ```mermaid
 flowchart TD
@@ -27,16 +27,16 @@ flowchart TD
     H --> I[Object attribute]
 ```
 
-`ConversionService` là ranh giới chuyển đổi kiểu dữ liệu; repository vẫn quản lý vòng đời session, câu truy vấn và transaction của nó. Chỉ thay serializer không tự động thay đổi cách repository tìm session, tính timeout hoặc lập chỉ mục principal.
+`ConversionService` is the data-type conversion boundary; the repository still manages session lifecycle, queries, and its transactions. Changing only the serializer does not automatically alter how the repository looks up sessions, computes timeouts, or indexes principals.
 
-## 2. Schema JDBC mặc định lưu attributes dưới dạng byte
+## 2. Default JDBC Schema Stores Attributes as Bytes
 
-Spring Session JDBC thường dùng hai bảng:
+Spring Session JDBC typically uses two tables:
 
-- `SPRING_SESSION`: metadata của session, gồm ID, thời điểm tạo, lần truy cập gần nhất, thời hạn và principal name.
-- `SPRING_SESSION_ATTRIBUTES`: một hàng cho mỗi attribute, gồm session primary ID, tên attribute và dữ liệu đã serialize.
+- `SPRING_SESSION`: session metadata, including ID, creation time, last access time, timeout duration, and principal name.
+- `SPRING_SESSION_ATTRIBUTES`: one row per attribute, containing the session primary ID, attribute name, and serialized data.
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE SPRING_SESSION (
@@ -70,15 +70,15 @@ CREATE TABLE SPRING_SESSION_ATTRIBUTES (
 );
 ```
 
-Đây là schema minh họa cho PostgreSQL; phải dùng script đúng với phiên bản Spring Session và database platform của dự án. Với MySQL có thể dùng `BLOB`, SQL Server có `VARBINARY(MAX)`, còn Oracle có kiểu LOB tương ứng. Không sao chép nguyên kiểu `BYTEA` sang hệ quản trị khác.
+This is an illustrative schema for PostgreSQL; you must use the exact script matching your project's Spring Session version and database platform. MySQL may use `BLOB`, SQL Server has `VARBINARY(MAX)`, and Oracle has a corresponding LOB type. Do not copy `BYTEA` verbatim to another database system.
 
-Điểm quan trọng là `ATTRIBUTE_BYTES` được thiết kế để lưu byte array. JSON cũng có thể được mã hóa thành byte UTF-8 và lưu trong cột này. Như vậy, repository vẫn bind `byte[]` theo cách mặc định và câu SQL insert/select attributes không cần đổi chỉ vì nội dung byte bây giờ là JSON.
+The key point is that `ATTRIBUTE_BYTES` is designed to store a byte array. JSON can also be encoded as UTF-8 bytes and stored in this column. That way, the repository still binds `byte[]` in the default manner and the attribute insert/select SQL statements do not need to change merely because the byte payload is now JSON.
 
-## 3. Cấu hình ConversionService riêng cho Spring Session
+## 3. Configuring a Dedicated ConversionService for Spring Session
 
-Spring Session JDBC cho phép tùy chỉnh `ConversionService` dùng cho attributes. Trong cấu hình Spring Boot, có thể cung cấp bean `springSessionConversionService` theo quy ước của phiên bản đang sử dụng; nếu tự cấu hình `JdbcIndexedSessionRepository`, có thể đặt conversion service trực tiếp trên repository bằng API tương ứng.
+Spring Session JDBC allows customizing the `ConversionService` used for attributes. In Spring Boot configuration, you can provide a `springSessionConversionService` bean following the convention of the version in use; if configuring `JdbcIndexedSessionRepository` manually, you can set the conversion service directly on the repository via the corresponding API.
 
-Ví dụ cấu hình bean:
+Bean configuration example:
 
 ```java
 @Configuration
@@ -99,18 +99,18 @@ class JdbcSessionSerializationConfiguration {
 }
 ```
 
-Các converter cần đáp ứng hai hướng chuyển đổi:
+The converters must support both conversion directions:
 
-| Nguồn | Đích | Vai trò |
+| Source | Target | Role |
 |---|---|---|
-| Object attribute được cho phép | `byte[]` | Serialize thành JSON UTF-8 để ghi vào JDBC |
-| `byte[]` đọc từ JDBC | Object attribute | Parse JSON và dựng lại kiểu dữ liệu được cho phép |
+| Allowed attribute object | `byte[]` | Serialize as UTF-8 JSON for JDBC persistence |
+| `byte[]` read from JDBC | Attribute object | Parse JSON and reconstruct an allowed data type |
 
-Tên bean, cách Spring Boot phát hiện bean và API customizer có thể thay đổi theo dòng Spring Boot/Spring Session. Nếu cấu hình thủ công, cần xác nhận repository thực tế nhận đúng `ConversionService`; không chỉ khai báo một bean bất kỳ rồi giả định nó đã được sử dụng.
+The bean name, how Spring Boot discovers the bean, and customizer APIs may vary across Spring Boot/Spring Session lines. If configuring manually, confirm that the actual repository receives the right `ConversionService`; do not merely declare an arbitrary bean and assume it is used.
 
-## 4. Thiết kế JSON có type discriminator rõ ràng
+## 4. Designing JSON with an Explicit Type Discriminator
 
-Khi repository khôi phục attribute, nó cần biết object thuộc kiểu nào. Một cột `ATTRIBUTE_BYTES` chỉ chứa byte; JSON object thông thường không nhất thiết cho biết class Java tương ứng. Có thể dùng một envelope gồm mã kiểu logic và dữ liệu:
+When the repository restores an attribute, it needs to know what type the object belongs to. An `ATTRIBUTE_BYTES` column only holds bytes; a plain JSON object does not necessarily indicate its corresponding Java class. You can use an envelope containing a logical type code and data:
 
 ```json
 {
@@ -122,7 +122,7 @@ Khi repository khôi phục attribute, nó cần biết object thuộc kiểu n�
 }
 ```
 
-`type` là mã do ứng dụng định nghĩa, không phải tên class Java tùy ý. Khi đọc, converter ánh xạ mã này sang một tập DTO cho phép. Ví dụ:
+`type` is an application-defined code, not an arbitrary Java class name. On read, the converter maps this code to an allowlist of DTOs. Example:
 
 ```java
 Map<String, Class<?>> allowedTypes = Map.of(
@@ -131,13 +131,13 @@ Map<String, Class<?>> allowedTypes = Map.of(
 );
 ```
 
-Cách này giúp định dạng lưu trữ ổn định hơn khi package hoặc tên class thay đổi. Nó cũng tránh việc payload tự chỉ định bất kỳ class nào để deserializer dựng lên.
+This keeps the storage format more stable when packages or class names change. It also prevents the payload itself from specifying arbitrary classes for the deserializer to instantiate.
 
-Không bật Jackson default typing không giới hạn chỉ để giải quyết vấn đề thiếu thông tin kiểu. Polymorphic deserialization rộng có thể tạo ra rủi ro bảo mật nếu dữ liệu trong database bị sửa hoặc bị ghi từ nguồn không tin cậy. Hãy dùng allowlist type ID, kiểm tra schema và giới hạn kích thước payload.
+Do not enable unrestricted Jackson default typing merely to solve the missing type information problem. Broad polymorphic deserialization can introduce security risks if database records are tampered with or written from an untrusted source. Use a type ID allowlist, schema validation, and payload size limits.
 
-## 5. Ví dụ converter Object thành JSON byte array
+## 5. Example Converter from Object to JSON Byte Array
 
-Converter ghi cần từ chối kiểu không được hỗ trợ thay vì âm thầm serialize mọi object:
+The write converter should reject unsupported types instead of silently serializing arbitrary objects:
 
 ```java
 final class SessionAttributeToJsonBytesConverter
@@ -178,13 +178,13 @@ final class SessionAttributeToJsonBytesConverter
 }
 ```
 
-`ObjectMapper.writeValueAsBytes` tạo byte array UTF-8. Ví dụ dùng exact class mapping để làm rõ allowlist; nếu cần hỗ trợ subclass, phải thiết kế ánh xạ có kiểm soát và tránh chấp nhận kiểu tùy ý. Những kiểu như `String`, `Integer` hoặc `Boolean` có thể được thêm vào danh sách với type ID riêng nếu ứng dụng thật sự lưu chúng.
+`ObjectMapper.writeValueAsBytes` produces a UTF-8 byte array. The example uses exact class mapping to make the allowlist explicit; if subclasses must be supported, design controlled mapping and avoid accepting arbitrary types. Types such as `String`, `Integer`, or `Boolean` can be added to the map with dedicated type IDs if the application genuinely stores them.
 
-Nếu ứng dụng lưu `List` hoặc `Map`, nên dùng DTO có kiểu phần tử xác định thay vì serialize collection không định kiểu. Type erasure của Java khiến việc khôi phục `List<Object>` một cách an toàn và chính xác khó hơn khôi phục một DTO cụ thể.
+If the application stores a `List` or `Map`, prefer a DTO with a defined element type instead of serializing untyped collections. Java type erasure makes safely and accurately restoring `List<Object>` harder than restoring a concrete DTO.
 
-## 6. Ví dụ converter JSON byte array thành Object
+## 6. Example Converter from JSON Byte Array to Object
 
-Converter đọc cần kiểm tra envelope, type ID và cấu trúc dữ liệu trước khi trả object:
+The read converter should validate the envelope, type ID, and data structure before returning an object:
 
 ```java
 final class JsonBytesToSessionAttributeConverter
@@ -224,47 +224,47 @@ final class JsonBytesToSessionAttributeConverter
 }
 ```
 
-Đây là mẫu converter minh họa. Cần bổ sung giới hạn kích thước byte đầu vào, kiểm tra trường bắt buộc và validation nghiệp vụ phù hợp. Với dữ liệu hỏng hoặc type ID không được hỗ trợ, từ chối payload và xử lý session theo chính sách an toàn; không trả một object mặc định có thể khiến trạng thái xác thực bị chấp nhận sai.
+This is an illustrative converter template. Add input byte-size limits, required-field checks, and appropriate business validation. For corrupted data or unsupported type IDs, reject the payload and handle the session according to a safe policy; never return a default object that could cause an authentication state to be accepted erroneously.
 
-## 7. SQL tương ứng khi JSON được lưu trong cột nhị phân
+## 7. Matching SQL When JSON Is Stored in a Binary Column
 
-Với cách lưu JSON UTF-8 vào `ATTRIBUTE_BYTES`, câu lệnh SQL có thể giữ cấu trúc mặc định. Ví dụ PostgreSQL:
+When storing UTF-8 JSON in `ATTRIBUTE_BYTES`, the SQL statements can retain the default structure. PostgreSQL example:
 
 ```sql
--- Lưu hoặc thay thế một attribute
+-- Save or replace an attribute
 INSERT INTO SPRING_SESSION_ATTRIBUTES
     (SESSION_PRIMARY_ID, ATTRIBUTE_NAME, ATTRIBUTE_BYTES)
 VALUES (?, ?, ?);
 
--- Đọc tất cả attributes của một session
+-- Read all attributes of a session
 SELECT ATTRIBUTE_NAME, ATTRIBUTE_BYTES
 FROM SPRING_SESSION_ATTRIBUTES
 WHERE SESSION_PRIMARY_ID = ?;
 ```
 
-JDBC driver nhận tham số thứ ba là byte array và lưu vào `BYTEA`. Khi đọc, driver trả dữ liệu dạng byte array để `ConversionService` chuyển thành object. Các truy vấn metadata session vẫn thao tác trên bảng `SPRING_SESSION` như trước.
+The JDBC driver receives the third parameter as a byte array and stores it in `BYTEA`. When reading, the driver returns data as a byte array for `ConversionService` to convert into an object. Session metadata queries continue operating on the `SPRING_SESSION` table as before.
 
-Nếu đổi tên bảng hoặc cột, cần cập nhật schema và tất cả SQL repository sử dụng. Không chỉ sửa câu `INSERT` mà quên `SELECT`, `UPDATE`, `DELETE`, truy vấn principal và cleanup. Các câu SQL cần giữ đúng số lượng, thứ tự và kiểu tham số mà repository bind. Với `JdbcIndexedSessionRepository`, nên dùng cơ chế tùy chỉnh được phiên bản hỗ trợ (ví dụ repository customizer và các setter SQL tương ứng) thay vì sửa trực tiếp thư viện.
+If renaming tables or columns, update both the schema and all SQL used by the repository. Do not edit only the `INSERT` statement and overlook `SELECT`, `UPDATE`, `DELETE`, principal queries, and cleanup. SQL statements must preserve the exact number, order, and types of parameters bound by the repository. With `JdbcIndexedSessionRepository`, use the customization mechanisms supported by the version (such as a repository customizer and corresponding SQL setters) rather than modifying the library directly.
 
-## 8. Có nên dùng cột JSON/JSONB native không?
+## 8. Should You Use a Native JSON/JSONB Column?
 
-Một số database có kiểu JSON native, ví dụ PostgreSQL `JSONB` hoặc kiểu `JSON` ở một số hệ quản trị. Kiểu này hỗ trợ truy vấn JSON bằng SQL, index theo nội dung và kiểm tra cấu trúc ở database. Tuy nhiên, repository Spring Session JDBC mặc định làm việc với `byte[]` cho `ATTRIBUTE_BYTES`.
+Some databases provide native JSON types, such as PostgreSQL `JSONB` or `JSON` types in certain systems. These types support querying JSON in SQL, indexing by content, and validating structure in the database. However, the default Spring Session JDBC repository works with `byte[]` for `ATTRIBUTE_BYTES`.
 
-Chỉ đổi cột từ `BYTEA` sang `JSONB` không đủ để có tích hợp đúng:
+Simply changing the column from `BYTEA` to `JSONB` is not enough for proper integration:
 
-- Prepared statement có thể bind `byte[]` như binary value thay vì JSON text.
-- PostgreSQL JDBC có thể trả kiểu `PGobject` cho JSONB, không phải `byte[]` mà converter mong đợi.
-- Câu SQL cần cast hoặc bind đúng kiểu dữ liệu JSON.
-- Mapping kết quả cần chuyển kiểu JSON native về dạng đầu vào mà `ConversionService` hỗ trợ.
-- Cần cập nhật schema, migration và mọi SQL liên quan.
+- A prepared statement may bind `byte[]` as a binary value instead of JSON text.
+- PostgreSQL JDBC may return a `PGobject` for JSONB rather than the `byte[]` the converter expects.
+- SQL statements need to cast or bind the JSON data type properly.
+- Result mapping needs to convert the native JSON type into the input format `ConversionService` supports.
+- Schema, migrations, and all related SQL must be updated.
 
-Nếu mục tiêu chỉ là lưu attributes ở định dạng JSON, lưu byte UTF-8 trong `BYTEA`/`BLOB` thường là phương án ít thay đổi và tương thích hơn. Nếu thật sự cần truy vấn nội dung attribute bằng JSON operators hoặc tạo index trên trường JSON, hãy thiết kế repository/JDBC mapping riêng, hoặc mở rộng các điểm tùy chỉnh SQL và row conversion có kiểm thử trên đúng database. Không coi `ConversionService` đơn lẻ là đủ để chuyển cột nhị phân thành kiểu JSON native.
+If the goal is solely storing attributes in JSON format, storing UTF-8 bytes in `BYTEA`/`BLOB` is usually a lower-change and more compatible approach. If you genuinely need to query attribute contents with JSON operators or index JSON fields, design a custom repository/JDBC mapping, or extend SQL customization and row-conversion points tested against the target database. Do not assume `ConversionService` alone suffices to turn a binary column into a native JSON column.
 
-## 9. Tùy chỉnh câu SQL và tên bảng
+## 9. Customizing SQL Statements and Table Names
 
-`JdbcIndexedSessionRepository` có các truy vấn cho việc tạo, đọc, cập nhật, xóa session, thao tác attributes, tìm theo principal và dọn phiên hết hạn. Khi schema có tên bảng hoặc cột riêng, toàn bộ nhóm truy vấn liên quan phải nhất quán với schema mới.
+`JdbcIndexedSessionRepository` has queries for creating, reading, updating, and deleting sessions, manipulating attributes, looking up by principal, and cleaning up expired sessions. When the schema uses custom table or column names, the entire set of related queries must match the new schema.
 
-Ví dụ nếu đổi tên bảng:
+Example when renaming tables:
 
 ```sql
 CREATE TABLE APP_SESSION (
@@ -290,24 +290,24 @@ CREATE TABLE APP_SESSION_ATTRIBUTES (
 );
 ```
 
-Tên bảng có thể được cấu hình qua properties hoặc repository customization tùy phiên bản. Nếu chỉ đổi tên bảng nhưng giữ nguyên cột và kiểu dữ liệu, các SQL mặc định có thể được điều chỉnh bằng table-name support của repository. Nếu đổi tên cột, đổi kiểu hoặc thay quan hệ, cần cấu hình SQL tương ứng qua API được cung cấp hoặc triển khai repository tùy chỉnh.
+The table name can be configured via properties or repository customization depending on the version. If only renaming the tables while keeping columns and data types unchanged, the default SQL can be adjusted via the repository's table-name support. If renaming columns, changing types, or altering relationships, configure the corresponding SQL through the provided API or implement a custom repository.
 
-Khi viết SQL tùy chỉnh, cần giữ nguyên ngữ nghĩa của repository:
+When writing custom SQL, preserve the repository's semantics:
 
-- `SESSION_ID` phải duy nhất để một ID ánh xạ tới một session.
-- `PRIMARY_ID` phải liên kết đúng với bảng attributes.
-- Các thao tác cập nhật phải cập nhật `LAST_ACCESS_TIME`, `MAX_INACTIVE_INTERVAL` và `EXPIRY_TIME` đúng cách.
-- Truy vấn principal phải dùng cột `PRINCIPAL_NAME` để hỗ trợ `FindByIndexNameSessionRepository`.
-- Cleanup phải xóa session hết hạn và attributes liên quan mà không để lại dữ liệu mồ côi.
-- Các câu lệnh phải giữ thứ tự tham số và kiểu dữ liệu mà repository mong đợi.
+- `SESSION_ID` must be unique so one ID maps to one session.
+- `PRIMARY_ID` must link properly to the attributes table.
+- Update operations must update `LAST_ACCESS_TIME`, `MAX_INACTIVE_INTERVAL`, and `EXPIRY_TIME` properly.
+- Principal queries must use the `PRINCIPAL_NAME` column to support `FindByIndexNameSessionRepository`.
+- Cleanup must delete expired sessions and related attributes without leaving orphaned data.
+- Statements must preserve the parameter order and data types expected by the repository.
 
-Không thay câu SQL bằng một truy vấn đơn giản chỉ lưu `ATTRIBUTE_BYTES` mà bỏ qua khóa ngoại, index hoặc metadata expiry. Những chi tiết đó cần thiết để session hoạt động đúng khi có nhiều instance.
+Do not replace SQL with a simplistic query that only stores `ATTRIBUTE_BYTES` while omitting foreign keys, indexes, or expiry metadata. Those details are necessary for sessions to work correctly with multiple instances.
 
-## 10. Quản lý schema bằng migration
+## 10. Managing Schema with Migrations
 
-Trong production, nên quản lý schema session bằng Flyway hoặc Liquibase. Một migration cần tạo bảng, primary key, unique index, index expiry/principal và foreign key theo đúng database.
+In production, manage the session schema with Flyway or Liquibase. A migration must create tables, primary keys, unique indexes, expiry/principal indexes, and foreign keys tailored to the database.
 
-Ví dụ cấu hình Boot khi schema đã được migration quản lý:
+Boot configuration example when the schema is already managed by migrations:
 
 ```yaml
 spring:
@@ -317,78 +317,78 @@ spring:
       table-name: APP_SESSION
 ```
 
-Thuộc tính `table-name` và vị trí namespace có thể khác theo phiên bản Boot. Kiểm tra configuration metadata trước khi triển khai. Tránh để từng instance tự chạy schema initialization trong môi trường nhiều instance, vì các lần khởi động đồng thời có thể cạnh tranh DDL hoặc làm migration khó kiểm soát.
+The `table-name` property and namespace location may differ by Boot version. Check configuration metadata before deploying. Avoid letting individual instances run schema initialization in a multi-instance environment, as concurrent startups can race on DDL or make migrations hard to control.
 
-Khi đổi định dạng attributes từ Java serialization sang JSON, dữ liệu cũ trong `ATTRIBUTE_BYTES` không tự chuyển đổi. Nếu ứng dụng triển khai phiên bản mới chỉ đọc JSON trong khi Redis/JDBC còn lưu Java serialization, session cũ có thể lỗi khi khôi phục. Cần chọn chiến lược chuyển đổi:
+When switching the attribute format from Java serialization to JSON, existing data in `ATTRIBUTE_BYTES` does not convert automatically. If the application deploys a new version that only reads JSON while Redis/JDBC still holds Java serialization, old sessions can fail to restore. Choose a transition strategy:
 
-1. Cho phép đọc song song định dạng cũ và mới trong một giai đoạn chuyển tiếp, nếu có thể thực hiện an toàn.
-2. Dùng version marker để phân biệt payload; không thử đoán định dạng chỉ bằng cách bắt mọi exception rồi deserialize theo nhiều cách không kiểm soát.
-3. Di trú dữ liệu theo batch hoặc để session cũ hết TTL trước khi ngừng hỗ trợ định dạng cũ.
-4. Có kế hoạch cho rolling deployment khi instance cũ và mới cùng chạy.
-5. Kiểm thử rollback: phiên bản cũ có thể không đọc JSON mới, vì vậy cần phối hợp thứ tự rollout và ghi dữ liệu.
+1. Support reading both old and new formats in parallel during a transition window, if it can be done safely.
+2. Use a version marker to distinguish payloads; do not guess formats simply by catching all exceptions and trying multiple deserializers uncontrollably.
+3. Migrate data in batches or let old sessions reach their TTL before dropping support for the old format.
+4. Plan for rolling deployments when old and new instances run simultaneously.
+5. Test rollback: older versions may not read new JSON, so coordinate rollout order and writes.
 
-Nếu không cần giữ phiên hiện tại, có thể chủ động invalidate session cũ và yêu cầu người dùng đăng nhập lại tại thời điểm chuyển đổi. Đây thường là phương án đơn giản hơn so với duy trì hai serializer lâu dài.
+If existing sessions do not need to be preserved, you can proactively invalidate old sessions and ask users to log in again at cutover time. This is often simpler than maintaining two serializers long-term.
 
-## 11. Bảo mật và giới hạn dữ liệu JSON
+## 11. Security and JSON Data Limits
 
-JSON dễ quan sát hơn byte stream Java, nhưng không tự động an toàn. Cần bảo vệ quá trình parse và ánh xạ type:
+JSON is easier to inspect than Java byte streams, but it is not automatically safe. Protect the parsing and type-mapping pipeline:
 
-- Chỉ cho phép các DTO và type ID đã định nghĩa.
-- Không bật Jackson default typing rộng trên dữ liệu session không đáng tin.
-- Giới hạn kích thước byte, độ sâu JSON, số phần tử và độ dài chuỗi.
-- Validate trường bắt buộc và giá trị sau khi parse.
-- Không lưu mật khẩu, access token hoặc dữ liệu nhạy cảm nếu không cần thiết.
-- Bảo vệ database bằng tài khoản riêng, quyền tối thiểu, network isolation và TLS.
-- Không ghi payload session hoặc giá trị session ID dạng rõ vào log.
+- Allow only defined DTOs and type IDs.
+- Do not enable broad Jackson default typing on untrusted session data.
+- Limit byte size, JSON nesting depth, element counts, and string lengths.
+- Validate required fields and values after parsing.
+- Do not store passwords, access tokens, or sensitive data unnecessarily.
+- Protect the database with dedicated accounts, least privilege, network isolation, and TLS.
+- Do not log plaintext session payloads or raw session IDs.
 
-Nếu một service không đáng tin có quyền ghi vào bảng session, nó có thể thay đổi JSON hợp lệ để thao túng trạng thái nghiệp vụ ngay cả khi deserializer chỉ cho phép DTO. Allowlist bảo vệ kiểu object; phân quyền database và kiểm tra tính toàn vẹn bảo vệ nguồn gốc dữ liệu. Hai lớp này giải quyết các vấn đề khác nhau.
+If an untrusted service has write access to the session table, it can alter valid JSON to manipulate business state even when the deserializer only permits DTOs. An allowlist protects object types; database authorization and integrity checks protect data provenance. These two layers address different risks.
 
-## 12. Kiểm thử round-trip và SQL
+## 12. Round-Trip and SQL Testing
 
-Một bộ kiểm thử tích hợp nên xác minh cả conversion và repository:
+An integration test suite should verify both conversion and the repository:
 
-1. Tạo session và đặt một DTO được cho phép, ví dụ `CartSnapshot`.
-2. Lưu session qua `JdbcIndexedSessionRepository`.
-3. Kiểm tra `ATTRIBUTE_BYTES` chứa JSON UTF-8 với type ID mong đợi, không phải Java serialization stream.
-4. Đọc lại session qua repository và xác nhận DTO có đúng giá trị.
-5. Kiểm tra một type ID không được hỗ trợ bị từ chối.
-6. Kiểm tra JSON sai định dạng, payload quá lớn và thiếu trường bắt buộc.
-7. Xác nhận truy vấn tìm theo principal vẫn hoạt động.
-8. Xác nhận delete session xóa cả attributes theo foreign key/cascade.
-9. Kiểm tra cleanup session hết hạn và index database.
-10. Kiểm tra instance phiên bản mới đọc được dữ liệu đã ghi bởi instance khác.
+1. Create a session and set an allowed DTO, such as `CartSnapshot`.
+2. Save the session through `JdbcIndexedSessionRepository`.
+3. Verify that `ATTRIBUTE_BYTES` contains UTF-8 JSON with the expected type ID rather than a Java serialization stream.
+4. Reload the session via the repository and confirm the DTO has the exact values.
+5. Verify that an unsupported type ID is rejected.
+6. Test malformed JSON, oversized payloads, and missing required fields.
+7. Confirm principal-based lookup queries still work.
+8. Confirm session deletion also deletes attributes via foreign key/cascade.
+9. Test expired session cleanup and database indexes.
+10. Verify that a new-version instance can read data written by another instance.
 
-Không chỉ kiểm tra converter riêng lẻ. Converter có thể hoạt động nhưng repository không dùng đúng bean, SQL bind sai kiểu hoặc schema không khớp. Cần ít nhất một test tích hợp dùng cùng database engine với môi trường triển khai hoặc một phiên bản container tương thích.
+Do not test the converter in isolation alone. The converter may work while the repository uses the wrong bean, SQL binds the wrong type, or the schema mismatches. Include at least one integration test using the same database engine as the deployment environment or a compatible container version.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Attribute vẫn là Java serialization | Repository đang dùng conversion service mặc định hoặc bean tùy chỉnh chưa được inject | Kiểm tra bean name, customizer và repository thực tế |
-| Lỗi không tìm thấy converter | Thiếu converter cho Object → `byte[]` hoặc `byte[]` → Object | Kiểm tra hai chiều chuyển đổi và kiểu đích repository yêu cầu |
-| JSON lưu được nhưng không đọc lại | Thiếu type ID, schema thay đổi hoặc decoder không có DTO tương ứng | Kiểm tra envelope, allowlist và phiên bản schema |
-| Lỗi bind cột JSON native | JDBC driver nhận `byte[]` thay vì JSON/JSONB type | Kiểm tra SQL cast, JDBC parameter và row mapping |
-| Lỗi thiếu cột hoặc bảng | Migration không đồng bộ với `table-name`/SQL | So sánh schema thực tế và toàn bộ query repository |
-| Instance mới đọc được, instance cũ lỗi | Hai phiên bản không tương thích định dạng attribute | Thiết kế chuyển đổi có version hoặc rollout có kiểm soát |
-| Session mất attributes sau khi xóa | Foreign key/cascade hoặc SQL delete tùy chỉnh sai | Kiểm tra thứ tự delete và quan hệ bảng |
-| Không tìm thấy session theo principal | SQL principal query hoặc index `PRINCIPAL_NAME` không đúng | Kiểm tra cột, index và cách principal được lưu |
+| Attributes remain Java-serialized | Repository is using the default conversion service or custom bean was not injected | Check bean name, customizer, and actual repository |
+| Converter not found error | Missing converter for Object → `byte[]` or `byte[]` → Object | Check both conversion directions and the target types required by the repository |
+| JSON saves but fails to read back | Missing type ID, schema changed, or decoder lacks matching DTO | Check envelope, allowlist, and schema version |
+| Native JSON column bind error | JDBC driver receives `byte[]` instead of JSON/JSONB type | Check SQL cast, JDBC parameters, and row mapping |
+| Missing column or table error | Migrations out of sync with `table-name`/SQL | Compare actual schema against all repository queries |
+| New instance reads fine, old instance fails | Two versions have incompatible attribute formats | Design a versioned transition or controlled rollout |
+| Session loses attributes or fails on delete | Incorrect foreign key/cascade or custom delete SQL | Check delete order and table relationships |
+| Cannot find session by principal | Incorrect principal SQL query or `PRINCIPAL_NAME` index | Check column, index, and how principal is stored |
 
-Khi debug, ghi nhận loại converter, phiên bản serializer, tên bảng và mã lỗi SQL. Không log nội dung session, byte payload hoặc session ID nguyên vẹn. Với database lớn, kiểm tra execution plan và index cho `SESSION_ID`, `EXPIRY_TIME` và `PRINCIPAL_NAME`; tránh quét toàn bộ bảng attributes để tìm dữ liệu JSON nếu chưa thiết kế index phù hợp.
+When debugging, record converter type, serializer version, table name, and SQL error codes. Do not log session contents, byte payloads, or full session IDs. For large databases, inspect execution plans and indexes for `SESSION_ID`, `EXPIRY_TIME`, and `PRINCIPAL_NAME`; avoid full-table scans on the attributes table to search JSON data unless appropriate indexes are designed.
 
-## 14. Quy trình triển khai thực tế
+## 14. Practical Implementation Workflow
 
-1. Xác định các kiểu attribute thực sự cần lưu và chuyển chúng thành DTO nhỏ, ổn định.
-2. Chọn định dạng JSON envelope có type ID rõ ràng và allowlist kiểu.
-3. Viết converter cho hai chiều Object ↔ `byte[]` và đăng ký vào `ConversionService` mà repository JDBC thực sự sử dụng.
-4. Giữ cột `ATTRIBUTE_BYTES` dạng nhị phân nếu chỉ cần lưu JSON; chọn kiểu phù hợp với database platform.
-5. Nếu đổi tên bảng/cột hoặc dùng kiểu JSON native, cập nhật schema và toàn bộ SQL/binding/row mapping tương ứng.
-6. Quản lý schema bằng migration; kiểm tra index, primary key và foreign key.
-7. Lập kế hoạch tương thích dữ liệu cũ và rolling deployment.
-8. Kiểm thử round-trip qua repository, truy vấn principal, expiry cleanup và nhiều instance.
-9. Theo dõi lỗi conversion, lỗi SQL, kích thước session và độ trễ database sau triển khai.
+1. Identify the attribute types that truly need storage and model them as small, stable DTOs.
+2. Choose a JSON envelope format with an explicit type ID and a type allowlist.
+3. Write bidirectional Object ↔ `byte[]` converters and register them in the `ConversionService` actually used by the JDBC repository.
+4. Keep `ATTRIBUTE_BYTES` as a binary column if you only need to store JSON; choose the type matching your database platform.
+5. If renaming tables/columns or using a native JSON type, update the schema and all corresponding SQL/binding/row mappings.
+6. Manage the schema with migrations; verify indexes, primary keys, and foreign keys.
+7. Plan compatibility for legacy data and rolling deployments.
+8. Test round-trips through the repository, principal lookup, expiry cleanup, and multiple instances.
+9. Monitor conversion errors, SQL errors, session size, and database latency after deployment.
 
-## 15. Kết luận kỹ thuật
+## 15. Technical Conclusion
 
-`ConversionService` cho phép `JdbcIndexedSessionRepository` chuyển session attributes giữa object trong ứng dụng và byte lưu trong database. Khi dùng JSON, nên thiết kế envelope có type ID được cho phép rõ ràng, converter hai chiều và DTO ổn định. Lưu JSON UTF-8 trong cột `ATTRIBUTE_BYTES` dạng `BYTEA`/`BLOB` thường giữ được SQL binding mặc định và giảm số thay đổi cần thiết.
+`ConversionService` enables `JdbcIndexedSessionRepository` to convert session attributes between application objects and database-stored bytes. When using JSON, design an envelope with an explicit allowed type ID, bidirectional converters, and stable DTOs. Storing UTF-8 JSON in a `BYTEA`/`BLOB` `ATTRIBUTE_BYTES` column typically preserves default SQL binding and reduces required changes.
 
-Nếu muốn dùng cột JSON/JSONB native hoặc đổi tên cột, cần tùy chỉnh cả schema, SQL, JDBC binding và mapping kết quả; chỉ thay converter là chưa đủ. Trong mọi trường hợp, phải giữ đúng khóa, index, expiry metadata và quan hệ attributes để repository tiếp tục quản lý session chính xác. Kiểm thử qua repository thật và giữa các phiên bản ứng dụng là bước cần thiết trước khi triển khai JSON serialization trong môi trường nhiều instance.
+If you want to use native JSON/JSONB columns or rename columns, you must customize the schema, SQL, JDBC binding, and result mapping together; replacing the converter alone is insufficient. In all cases, preserve keys, indexes, expiry metadata, and attribute relationships so the repository continues managing sessions accurately. Testing through the real repository and across application versions is essential before deploying JSON serialization in a multi-instance environment.

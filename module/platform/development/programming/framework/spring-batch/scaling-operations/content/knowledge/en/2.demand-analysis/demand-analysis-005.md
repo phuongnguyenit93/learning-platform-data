@@ -1,68 +1,68 @@
-# Xác định SLA và cửa sổ chạy batch
+# Defining SLAs and Batch Windows
 
-Một job Spring Batch đọc được 60 triệu bản ghi nhưng mất 7 giờ để hoàn tất có thể hoạt động đúng về kỹ thuật mà vẫn **không đáp ứng yêu cầu kinh doanh** nếu dữ liệu phải sẵn sàng trước 06:00. Ngược lại, tăng số worker để hoàn thành trong 2 giờ có thể không đem lại giá trị nếu job chỉ được phép truy cập database trong một cửa sổ 4 giờ và mức tăng tải gây ảnh hưởng giao dịch trực tuyến.
+A Spring Batch job that reads 60 million records yet takes 7 hours to complete may be technically functional while still **failing business requirements** if data must be ready before 06:00. Conversely, adding workers to finish in 2 hours may add no value if the job is only permitted to access the database during a 4-hour window and the extra load degrades online transactions.
 
-Vì vậy, trước khi chọn multi-threaded step, parallel steps, partitioning hoặc remote processing, cần xác định **SLA** (*Service Level Agreement*) và **cửa sổ chạy batch** (*batch window*) bằng các con số có thể đo và kiểm chứng. Đây là chủ đề thuộc chương **Phân tích nhu cầu** của module **SPRING_BATCH_SCALING_OPERATIONS**: mở rộng xử lý dữ liệu lớn dựa trên nút thắt thực tế, bảo đảm thread safety, retry/restart và khả năng vận hành đúng hạn.
+Therefore, before choosing multi-threaded steps, parallel steps, partitioning, or remote processing, you must define the **SLA** (*Service Level Agreement*) and **batch window** using measurable, verifiable numbers. This topic belongs to the **Demand Analysis** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module: scaling large data processing based on real bottlenecks while ensuring thread safety, retry/restart behavior, and on-time operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt SLA, SLO và SLI khi đo một pipeline Spring Batch.
-2. Chuyển yêu cầu “dữ liệu phải có vào sáng mai” thành deadline, mốc sẵn sàng đầu vào, tiêu chí chất lượng và cửa sổ thực thi rõ ràng.
-3. Lập **time budget** bao gồm khởi động, xử lý, xác minh, xuất bản kết quả và thời gian dự phòng phục hồi.
-4. Tính throughput tối thiểu và capacity cần có từ dữ liệu đầu vào, deadline và các ràng buộc tăng trưởng.
-5. Phân tích dependency, critical path và tài nguyên dùng chung để chọn mô hình scale phù hợp.
-6. Thiết kế cảnh báo sớm khi job có nguy cơ trễ SLA, thay vì chỉ biết khi job đã quá hạn.
-7. Định nghĩa nghiệm thu bằng một bộ workload, ngưỡng đo và kịch bản lỗi/restart có thể tái lập.
+1. Distinguish SLA, SLO, and SLI when measuring a Spring Batch pipeline.
+2. Translate a requirement like "data must be ready tomorrow morning" into an explicit deadline, input-readiness milestone, quality criteria, and execution window.
+3. Build a **time budget** covering startup, processing, verification, result publication, and recovery buffer time.
+4. Calculate minimum throughput and required capacity from input volume, deadlines, and growth constraints.
+5. Analyze dependencies, the critical path, and shared resources to select an appropriate scaling model.
+6. Design early alerts when a job is at risk of missing its SLA, rather than finding out only after the deadline has passed.
+7. Define acceptance criteria using a reproducible workload, measurement thresholds, and failure/restart scenarios.
 
-## 2. SLA, SLO và SLI khác nhau thế nào?
+## 2. How Are SLA, SLO, and SLI Different?
 
-Ba khái niệm liên quan nhưng không đồng nhất:
+These three concepts are related but distinct:
 
-| Khái niệm | Ý nghĩa | Ví dụ cho batch |
+| Concept | Meaning | Batch Example |
 | --- | --- | --- |
-| **SLA** | Cam kết dịch vụ với đối tác/người dùng, thường có quy định trách nhiệm hoặc hậu quả nếu không đạt | Báo cáo giao dịch ngày D phải được xuất bản chậm nhất 06:00 ngày D+1 theo giờ Việt Nam |
-| **SLO** (*Service Level Objective*) | Mục tiêu vận hành định lượng, có thể nghiêm hơn mức cam kết để tạo headroom | 99,9% các lần chạy đủ điều kiện hoàn tất và xuất bản trước 05:45 trong một quý |
-| **SLI** (*Service Level Indicator*) | Phép đo thực tế dùng để đánh giá mục tiêu | Tỷ lệ run có trạng thái thành công, dữ liệu đầy đủ và `publishedAt ≤ deadline` |
+| **SLA** | Service commitment to partners/users, often carrying accountability or consequences if missed | Daily transaction report for day D must be published no later than 06:00 on day D+1 Vietnam time |
+| **SLO** (*Service Level Objective*) | Quantitative operational target, potentially stricter than the commitment to preserve headroom | 99.9% of eligible runs complete and publish before 05:45 over a quarter |
+| **SLI** (*Service Level Indicator*) | Actual measurement used to evaluate the objective | Share of runs with succeeded status, complete data, and `publishedAt ≤ deadline` |
 
-SLA không chỉ là “mất bao nhiêu phút để chạy job”. Một job có `BatchStatus.COMPLETED` vẫn có thể vi phạm SLA nếu thiếu bản ghi, trễ xuất bản, dữ liệu quá cũ hoặc không thể truy cập ở downstream. Cần tách các chiều đo:
+An SLA is not simply "how many minutes the job took to run." A job with `BatchStatus.COMPLETED` can still breach its SLA if records are missing, publication is late, data is stale, or downstream consumers cannot access it. Separate the measurement dimensions:
 
-- **Timeliness (đúng hạn):** kết quả đã sẵn sàng trước deadline chưa?
-- **Completeness (đầy đủ):** đã xử lý đủ phạm vi dữ liệu phải có chưa?
-- **Correctness/quality (đúng và đạt chất lượng):** tổng tiền, số lượng, khóa duy nhất, reconciliation và quy tắc nghiệp vụ có đạt không?
-- **Freshness (độ mới):** kết quả đại diện cho dữ liệu tới mốc nào?
-- **Availability (khả dụng):** downstream có đọc/sử dụng được dữ liệu đã xuất bản không?
-- **Recoverability (khả năng phục hồi):** nếu job lỗi, còn thời gian khắc phục và restart trước deadline hay không?
+- **Timeliness:** was the output ready before the deadline?
+- **Completeness:** was the entire required data scope processed?
+- **Correctness/quality:** do monetary totals, counts, unique keys, reconciliation, and business rules pass?
+- **Freshness:** up to what point in time does the output represent the data?
+- **Availability:** can downstream consumers read and use the published output?
+- **Recoverability:** if the job fails, is there enough time to fix and restart it before the deadline?
 
-Ví dụ một job hoàn tất lúc 05:00 nhưng chỉ chứa giao dịch đến 20:00 của ngày D (thay vì đến 23:59:59) có thể **đúng hạn về thời gian** nhưng **sai về freshness/completeness**.
+For instance, a job finishing at 05:00 that only includes transactions up to 20:00 on day D (instead of 23:59:59) may be **on time** yet **fail freshness/completeness**.
 
-### 2.1. Viết SLO đủ chính xác để đo
+### 2.1. Writing a Measurable SLO
 
-Mẫu diễn đạt:
+Sample wording:
 
-> Với mỗi **business date D** có upstream input hợp lệ đến 00:15 ngày D+1, hệ thống phải xuất bản snapshot dữ liệu đầy đủ đến hết ngày D trước 05:30 (múi giờ `Asia/Ho_Chi_Minh`). Tính thành công khi dữ liệu đã được kiểm tra reconciliation, checkpoint/manifest hoàn tất và downstream đọc được snapshot. Trong một quý, ít nhất 99,5% số run đủ điều kiện phải đạt mốc này; mọi vi phạm bắt buộc ghi nhận và điều tra.
+> For each **business date D** with valid upstream input ready by 00:15 on day D+1, the system must publish a complete data snapshot covering through the end of day D before 05:30 (`Asia/Ho_Chi_Minh` timezone). A run counts as successful when reconciliation checks pass, the checkpoint/manifest is complete, and downstream systems can read the snapshot. Over one quarter, at least 99.5% of eligible runs must meet this target; every breach must be logged and investigated.
 
-Đây là **mẫu giả định**, không phải SLA mặc định của Spring Batch. Khi thỏa thuận SLA thật, phải chốt:
+This is a **hypothetical template**, not a default Spring Batch SLA. When finalizing a real SLA, agree on:
 
-1. Đơn vị đo: **mỗi ngày**, mỗi kỳ chốt sổ, mỗi file đến hay mỗi đợt xử lý?
-2. Run nào được tính vào mẫu số: ngày nghỉ, ngày không có input, reprocess, backfill, run thử có tính không?
-3. Deadline gắn với múi giờ nào và quy tắc chuyển giờ mùa hè (*DST*) ra sao?
-4. “Hoàn tất” là `JobExecution.COMPLETED`, DB commit cuối hay **kết quả đã được kiểm tra và xuất bản**?
-5. Input đến muộn có làm dịch deadline không? Ai chịu trách nhiệm và điều kiện loại trừ nào được thống nhất?
-6. Vi phạm SLA kéo theo cảnh báo, rollback, giao bản tạm hay quy trình xử lý nghiệp vụ nào?
+1. Measurement unit: **per day**, per settlement cycle, per incoming file, or per processing batch?
+2. Which runs go into the denominator: holidays, zero-input days, reprocessing, backfills, or test runs?
+3. Which timezone governs the deadline, and how are Daylight Saving Time (*DST*) transitions handled?
+4. Does "complete" mean `JobExecution.COMPLETED`, final DB commit, or **verified and published output**?
+5. Does late upstream input shift the deadline? Who owns it, and what exclusions are agreed?
+6. What alerts, rollbacks, interim deliveries, or business workflows are triggered by an SLA breach?
 
-Nếu job mỗi ngày một lần, SLO 99,9% trên 30 ngày chỉ cho phép khoảng `0,03` lần trễ theo kỳ tính toán lý thuyết; đây không phải “ngân sách 0,03 lần” có thể sử dụng thực tế vì một lần trễ đã là sự kiện nguyên. Cần chọn **kỳ đánh giá** và quy tắc xử lý vi phạm cho phù hợp tần suất chạy.
+If a job runs once per day, a 99.9% SLO over 30 days allows theoretically about `0.03` late runs; this is not a usable "0.03 failure budget" because a single late run is an integer event. Choose an **evaluation window** and breach-handling rules suited to the job's run frequency.
 
-### 2.2. Chất lượng dữ liệu là một phần của kết quả
+### 2.2. Data Quality Is Part of the Outcome
 
-Đừng chỉ định nghĩa:
+Do not define only:
 
 ~~~text
-SLA đạt khi JobExecution.status == COMPLETED
+SLA met when JobExecution.status == COMPLETED
 ~~~
 
-Thay bằng tiêu chí tổng hợp:
+Replace it with a composite criterion:
 
 ~~~text
 run_success =
@@ -75,53 +75,53 @@ run_success =
     AND published_at <= deadline
 ~~~
 
-Đây là biểu thức chính sách minh họa. `accepted_rejections` phải thuộc danh mục lỗi dữ liệu đã được thống nhất; không tự coi mọi dòng bị skip là hợp lệ. Có thể có các SLO riêng cho **chất lượng dữ liệu**, **đúng hạn** và **khả dụng** để tìm nguyên nhân vi phạm rõ hơn.
+This is an illustrative policy expression. `accepted_rejections` must belong to an agreed list of valid data errors; do not treat every skipped row as acceptable. You can also maintain separate SLOs for **data quality**, **timeliness**, and **availability** to pinpoint breach causes more clearly.
 
-## 3. Xác định các mốc thời gian trước khi đo throughput
+## 3. Defining Timeline Milestones Before Measuring Throughput
 
-Cần lập một timeline bao gồm nguồn dữ liệu, batch, downstream và quy định vận hành. Ví dụ có một báo cáo tổng hợp cho ngày nghiệp vụ D:
+Build a timeline covering data sources, batch execution, downstream consumers, and operational rules. For example, a summary report for business day D:
 
-| Mốc | Thời điểm (D+1, UTC+07:00) | Ý nghĩa |
+| Milestone | Timestamp (D+1, UTC+07:00) | Meaning |
 | --- | --- | --- |
-| **Cutoff dữ liệu** | Hết 23:59:59 ngày D | Giới hạn dữ liệu nghiệp vụ phải có |
-| **Input ready** | 00:15 | Upstream xác nhận snapshot đầy đủ, không còn cập nhật |
-| **Earliest batch start** | 00:30 | Được phép bắt đầu job nặng |
-| **Expected finish** | 04:45 | Mục tiêu vận hành nội bộ trước deadline |
-| **Publish deadline** | 05:30 | Kết quả đã kiểm tra và downstream đọc được |
-| **Business consumption** | 06:00 | Báo cáo được sử dụng trong vận hành |
+| **Data cutoff** | End of 23:59:59 day D | Required business data boundary |
+| **Input ready** | 00:15 | Upstream confirms a complete snapshot with no further updates |
+| **Earliest batch start** | 00:30 | Heavy job is permitted to start |
+| **Expected finish** | 04:45 | Internal operational target ahead of deadline |
+| **Publish deadline** | 05:30 | Verified results are readable downstream |
+| **Business consumption** | 06:00 | Report is used in business operations |
 
-Trong ví dụ này, cửa sổ được cấp cho pipeline từ **00:30 đến 05:30 = 300 phút**, nhưng **không có đủ 300 phút cho riêng xử lý item**: còn thời gian khởi tạo, tải input, xác minh và dự phòng lỗi. Khoảng 00:15–00:30 là buffer giữa upstream readiness và start, không mặc nhiên cộng vào thời gian chạy batch.
+In this example, the pipeline window from **00:30 to 05:30 = 300 minutes**, yet **not all 300 minutes are available solely for item processing**: initialization, input loading, verification, and failure reserve also take time. The 00:15–00:30 gap is a buffer between upstream readiness and job start, not automatically part of batch execution time.
 
-### 3.1. Phân biệt các loại cửa sổ
+### 3.1. Distinguishing Window Types
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to Answer |
 | --- | --- |
-| **Business data window** | Dữ liệu của ngày/kỳ nào được xử lý? Cutoff theo event time hay processing time? |
-| **Input readiness window** | Upstream đảm bảo dữ liệu sẵn sàng vào lúc nào; có thể đến muộn bao lâu? |
-| **Execution window** | Job được phép sử dụng tài nguyên mạnh từ lúc nào đến lúc nào? |
-| **Maintenance/blackout window** | Khi nào database, network hoặc downstream bị hạn chế truy cập? |
-| **Publish/availability window** | Khi nào kết quả phải được kiểm tra, chuyển sang trạng thái chính thức và cho người dùng đọc? |
-| **Recovery window** | Khi job lỗi, còn bao nhiêu thời gian để phát hiện, xử lý và restart? |
-| **Backfill window** | Xử lý lại dữ liệu lịch sử được phép diễn ra khi nào mà không ảnh hưởng kỳ hiện tại? |
+| **Business data window** | Which day/period's data is being processed? Is the cutoff by event time or processing time? |
+| **Input readiness window** | By when does upstream guarantee data readiness; how late can it arrive? |
+| **Execution window** | From when to when is the job permitted to consume heavy resources? |
+| **Maintenance/blackout window** | When is access to the database, network, or downstream restricted? |
+| **Publish/availability window** | By when must results be verified, promoted to official status, and made readable to users? |
+| **Recovery window** | If the job fails, how much time remains to detect, fix, and restart? |
+| **Backfill window** | When is historical reprocessing allowed without impacting the current cycle? |
 
-Sự khác nhau giữa *data window* và *execution window* rất quan trọng: xử lý dữ liệu ngày D có thể bắt đầu sau nửa đêm D+1. Kết quả đúng hạn không tự chứng minh đã dùng đúng dữ liệu ngày D.
+The difference between *data window* and *execution window* is critical: processing day D's data may start after midnight on D+1. Finishing on time does not by itself prove that day D's exact data was used.
 
-### 3.2. Múi giờ và DST
+### 3.2. Timezones and DST
 
-Ghi timezone bằng tên IANA, ví dụ `Asia/Ho_Chi_Minh`, thay vì chỉ viết “giờ địa phương”. Với múi giờ có DST, mốc 02:30 có thể **không tồn tại** hoặc xuất hiện **hai lần** trong ngày chuyển giờ. Quy tắc xử lý cần được thống nhất: giữ deadline theo giờ tường (*wall-clock time*), dùng timestamp UTC, hay điều chỉnh lịch trong ngày chuyển giờ.
+Specify timezones using IANA identifiers such as `Asia/Ho_Chi_Minh`, rather than writing "local time." In timezones with DST, `02:30` may **not exist** or may occur **twice** on transition days. Handling rules must be agreed upon: keep deadlines by wall-clock time, use UTC timestamps, or adjust schedules on transition days.
 
-Đối với deadline, nên lưu **timestamp có ngữ cảnh múi giờ**, sử dụng `Instant`/UTC để so sánh và định dạng theo business timezone khi báo cáo. Tránh kết luận thời lượng luôn là 24 giờ cho hai thời điểm “cùng giờ, khác ngày” ở vùng có DST.
+For deadlines, store **timezone-aware timestamps**, compare using `Instant`/UTC, and format in the business timezone when reporting. Avoid assuming two timestamps at the "same time of day on consecutive days" are always 24 hours apart in DST regions.
 
-## 4. Tạo time budget thực tế
+## 4. Building a Realistic Time Budget
 
-Đặt:
+Let:
 
-- `W` = tổng số phút trong execution + publish window.
-- `Tsetup` = thời gian chờ tài nguyên, khởi tạo và chuẩn bị input.
-- `Tvalidate` = thời gian kiểm tra chất lượng, đối soát và publication.
-- `Tdownstream` = thời gian bàn giao, kiểm tra downstream (nếu nằm trong deadline).
-- `Trecovery` = ngân sách dự phòng cho phát hiện lỗi, retry, restart hoặc xử lý sự cố.
-- `Tprocess` = thời gian cho phép xử lý dữ liệu chính.
+- `W` = total minutes in the execution + publish window.
+- `Tsetup` = time spent waiting for resources, initializing, and preparing inputs.
+- `Tvalidate` = time for quality checks, reconciliation, and publication.
+- `Tdownstream` = handoff and downstream verification time (if included in the deadline).
+- `Trecovery` = reserve budget for error detection, retries, restarts, or incident handling.
+- `Tprocess` = time available for core data processing.
 
 \[
 T_{\mathrm{process}}
@@ -129,63 +129,63 @@ T_{\mathrm{process}}
 -T_{\mathrm{downstream}}-T_{\mathrm{recovery}}
 \]
 
-Với cửa sổ 00:30–05:30 = **300 phút**, lập kế hoạch minh họa:
+For the 00:30–05:30 window = **300 minutes**, an illustrative plan:
 
-| Thành phần | Ngân sách |
+| Component | Budget |
 | --- | ---: |
-| Khởi động, acquire nguồn input, kiểm tra manifest | 15 phút |
-| Xử lý chunk/partition | **225 phút** |
-| Đối soát và kiểm tra chất lượng | 15 phút |
-| Xuất bản/bàn giao downstream | 15 phút |
-| Dự phòng lỗi, retry, restart | 30 phút |
-| **Tổng** | **300 phút** |
+| Startup, acquiring input sources, manifest check | 15 minutes |
+| Chunk/partition processing | **225 minutes** |
+| Reconciliation and quality validation | 15 minutes |
+| Downstream publication/handoff | 15 minutes |
+| Reserve for errors, retries, restarts | 30 minutes |
+| **Total** | **300 minutes** |
 
-Dự phòng 30 phút **không phải một công đoạn luôn chạy ở cuối**. Đó là khoảng thời gian không nên tiêu hết trong kế hoạch bình thường để còn cơ hội phục hồi khi có lỗi. Nếu không có lỗi, pipeline có thể hoàn tất trước 05:00, tạo headroom.
+The 30-minute reserve is **not a stage that runs at the end**. It is time deliberately kept unallocated in the normal schedule so recovery remains possible when failures occur. When no errors happen, the pipeline finishes before 05:00, leaving headroom.
 
-Các con số này là ngân sách ban đầu; phải điều chỉnh bằng phân phối thời gian thực từ production hoặc tải thử đại diện. Nếu SLA cần độ tin cậy cao, dùng **p95/p99 thời lượng** và mô phỏng lỗi thay vì chỉ dùng thời gian chạy trung bình.
+These numbers are an initial budget; adjust them using actual duration distributions from production or representative load tests. When the SLA demands high reliability, use **p95/p99 durations** and failure simulations instead of average runtime alone.
 
-### 4.1. Tính throughput tối thiểu
+### 4.1. Calculating Minimum Throughput
 
-Giả sử mỗi ngày cần xử lý **60 triệu item** độc lập trong `Tprocess = 225 phút`:
+Suppose each day **60 million independent items** must be processed within `Tprocess = 225 minutes`:
 
 \[
 R_{\mathrm{required}}=
 \frac{60{,}000{,}000}{225\times60}
-\approx 4{,}444\ \text{items/giây}
+\approx 4{,}444\ \text{items/second}
 \]
 
-Đây là throughput **xử lý hoàn tất, ghi bền vững**, không phải tốc độ đọc đầu vào hoặc số task được submit. Muốn vận hành ở khoảng **80% công suất đo được** để giữ headroom, công suất hữu ích tại tải đại diện cần ít nhất:
+This is **completed, durably persisted** throughput, not input read speed or task submission rate. To operate at around **80% of measured capacity** to preserve headroom, useful capacity under representative load must be at least:
 
 \[
 R_{\mathrm{capacity}}
 \ge \frac{4{,}444}{0.8}
-\approx 5{,}556\ \text{items/giây}
+\approx 5{,}556\ \text{items/second}
 \]
 
-**80% là lựa chọn minh họa**, không phải “quy tắc Spring Batch”. Nếu hệ thống chỉ ổn định ở mức 65% khi có job khác cùng dùng DB, hãy chọn hệ số an toàn nhỏ hơn sau thử nghiệm. Không dự đoán throughput bằng cách lấy tốc độ đọc (items/s) rồi giả định processor và writer đều theo kịp.
+**80% is an illustrative choice**, not a "Spring Batch rule." If the system is only stable at 65% when other jobs share the DB, choose a smaller safety factor after testing. Never forecast throughput by taking read speed (items/s) and assuming the processor and writer will keep up.
 
-### 4.2. Dự báo tăng trưởng
+### 4.2. Forecasting Growth
 
-Nếu dữ liệu tăng 50% thành **90 triệu item/ngày**, trong khi time budget không đổi:
+If data grows 50% to **90 million items/day** while the time budget stays fixed:
 
 \[
 R_{\mathrm{required,new}}
 =\frac{90{,}000{,}000}{13{,}500}
-\approx 6{,}667\ \text{items/giây}
+\approx 6{,}667\ \text{items/second}
 \]
 
-Với mục tiêu dùng 80% capacity:
+Targeting 80% capacity utilization:
 
 \[
 R_{\mathrm{capacity,new}}\ge\frac{6{,}667}{0.8}
-\approx 8{,}334\ \text{items/giây}
+\approx 8{,}334\ \text{items/second}
 \]
 
-Ngay cả khi job hôm nay vừa đạt SLA, kiến trúc có thể không còn đủ sức khi đầu vào tăng nhanh. Phải ghi rõ **quy mô dự kiến theo quý/năm**, phân phối daily peak, ngày chốt tháng và các đợt backfill.
+Even if a job barely meets its SLA today, its architecture may fall short when input volume grows rapidly. Explicitly document **projected quarterly/annual scale**, daily peak distributions, month-end closing days, and backfill waves.
 
-## 5. Đo “thời gian chạy” theo đúng ranh giới
+## 5. Measuring "Runtime" at the Right Boundaries
 
-Một câu trả lời thiếu chính xác là “job chạy 2 giờ” khi thực tế scheduler phải đợi nguồn dữ liệu 45 phút, step xử lý 2 giờ, kiểm tra 15 phút và xuất bản thêm 20 phút. Cần chọn ranh giới đo phù hợp SLA.
+Saying "the job ran for 2 hours" is imprecise when in reality the scheduler waited 45 minutes for input data, the step processed for 2 hours, validation took 15 minutes, and publication took another 20 minutes. Choose measurement boundaries that match the SLA.
 
 ~~~mermaid
 flowchart LR
@@ -199,94 +199,94 @@ flowchart LR
     H --> I["Downstream readable"]
 ~~~
 
-Có thể đo riêng:
+You can measure separately:
 
-- **Data freshness lag:** từ cutoff dữ liệu tới thời điểm output đáp ứng tiêu chí truy cập.
-- **Queue/start lag:** từ input ready hoặc scheduled start tới lúc JobExecution thực sự bắt đầu.
-- **Job runtime:** từ `JobExecution.START_TIME` tới `END_TIME` (cần định nghĩa xử lý trường hợp null).
-- **Processing time:** thời gian các step/chunk thực thi, không mặc định bằng job runtime.
-- **Publish lag:** từ commit dữ liệu cuối đến lúc downstream đọc được kết quả.
-- **Total SLA latency:** từ mốc nghiệp vụ đã cam kết đến kết quả được xuất bản hợp lệ.
+- **Data freshness lag:** from data cutoff to the moment output satisfies access criteria.
+- **Queue/start lag:** from input ready or scheduled start until `JobExecution` actually starts.
+- **Job runtime:** from `JobExecution.START_TIME` to `END_TIME` (define how null values are handled).
+- **Processing time:** duration of step/chunk execution, not automatically equal to job runtime.
+- **Publish lag:** from final data commit until downstream consumers can read the results.
+- **Total SLA latency:** from the committed business cutoff to valid published output.
 
-Dùng `JobRepository` để theo dõi job/step execution, kết hợp log/metric và tín hiệu publication từ hệ thống downstream. Không dùng duy nhất `JobExecution.COMPLETED` như sự kiện “data product available” nếu còn bước validate và publish ngoài job.
+Use `JobRepository` to track job/step executions, combined with logs/metrics and publication signals from downstream systems. Do not rely solely on `JobExecution.COMPLETED` as the "data product available" event if validation and publication happen outside the job.
 
-## 6. Đọc dependency graph và critical path
+## 6. Reading the Dependency Graph and Critical Path
 
-Một batch pipeline thường có các nhánh phụ thuộc, không đơn thuần là một job:
+A batch pipeline often has dependent branches rather than a single job:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn A sẵn sàng"] --> J1["Normalize A<br/>40 phút"]
-    B["Nguồn B sẵn sàng"] --> J2["Normalize B<br/>70 phút"]
-    J1 --> J3["Join + enrich<br/>60 phút"]
+    A["Source A ready"] --> J1["Normalize A<br/>40 min"]
+    B["Source B ready"] --> J2["Normalize B<br/>70 min"]
+    J1 --> J3["Join + enrich<br/>60 min"]
     J2 --> J3
-    J3 --> J4["Aggregate<br/>45 phút"]
-    J4 --> J5["Validate + publish<br/>20 phút"]
+    J3 --> J4["Aggregate<br/>45 min"]
+    J4 --> J5["Validate + publish<br/>20 min"]
 ~~~
 
-Nếu A và B sẵn sàng cùng lúc, hai bước normalize chạy song song được, critical path lý tưởng là:
+If A and B become ready at the same time and the two normalization steps can run in parallel, the ideal critical path is:
 
 \[
-70+60+45+20 = 195\ \text{phút}
+70+60+45+20 = 195\ \text{minutes}
 \]
 
-Cộng mọi bước thành 235 phút là **sai** trong mô hình hai nhánh thực sự song song. Ngược lại, lấy bước dài nhất 70 phút và bỏ qua các bước phụ thuộc phía sau cũng sai.
+Summing all steps to 235 minutes is **wrong** when the two branches truly run concurrently. Conversely, taking only the longest step of 70 minutes and ignoring downstream dependent steps is also wrong.
 
-Khi tính critical path cần tính thêm:
+When calculating the critical path, also factor in:
 
-- Thời điểm **từng nguồn** thực sự sẵn sàng; nguồn B tới trễ 40 phút có thể đẩy toàn pipeline.
-- Tài nguyên dùng chung: hai nhánh có thể phải chạy tuần tự nếu database chỉ chịu được một query lớn cùng lúc.
-- Các khoảng đợi queue, kết nối và khóa, không chỉ CPU time.
-- Tỷ lệ dữ liệu bất thường, partition bị lệch tải (*skew*) và số lần retry.
-- Thời gian kiểm tra/duyệt dữ liệu thủ công nếu là bước bắt buộc của SLA.
+- When **each individual source** actually becomes ready; source B arriving 40 minutes late can push back the entire pipeline.
+- Shared resources: two branches may effectively serialize if the database can handle only one large query at a time.
+- Queue, connection, and lock wait intervals, not just CPU time.
+- Abnormal data rates, partition *skew*, and retry counts.
+- Manual data review/approval time if it is a mandatory SLA gate.
 
-**Parallel steps** chỉ cải thiện deadline khi các nhánh độc lập và không tranh nhau một nút thắt chung. Việc mở rộng thêm thread không tự động rút ngắn critical path nếu dependency bắt buộc tuần tự.
+**Parallel steps** only improve the deadline when branches are independent and do not contend on a shared bottleneck. Adding threads will not automatically shorten the critical path if dependencies force sequential execution.
 
-## 7. Chọn kiến trúc scale dựa trên thời gian và giới hạn tài nguyên
+## 7. Choosing a Scaling Architecture Based on Time and Resource Limits
 
-Đầu tiên hãy đo throughput hiện tại và xác định phần nào trên critical path đang tiêu thụ time budget. Sau đó chọn cách mở rộng phù hợp:
+First measure current throughput and identify which part of the critical path is consuming the time budget. Then choose an appropriate scaling approach:
 
-| Tình huống | Hướng thiết kế thử nghiệm | Điều phải kiểm tra |
+| Situation | Candidate Design to Test | Must Verify |
 | --- | --- | --- |
-| Job chạy tuần tự nhưng đã đạt deadline với dự phòng lớn | Giữ đơn giản, tối ưu I/O và quan sát | Tránh thêm độ phức tạp không cần thiết |
-| Một step xử lý chunk độc lập, processor đợi I/O | Multi-threaded step | Reader/writer thread-safe, checkpoint/restart, connection pool |
-| Các bước độc lập nhưng đang chạy tuần tự | Parallel steps | Dependency, shared DB/API và transaction |
-| Dữ liệu chia được thành khoảng ID/file/key ổn định | Local partitioning | Cân bằng partition, tên ổn định, reader `@StepScope`, restart partition lỗi |
-| CPU/IO một máy không đủ hoặc cần scale độc lập | Remote partitioning | Worker scheduling, metadata, network/broker, input accessibility và idempotency |
-| Manager reader còn đủ nhanh nhưng processor/writer là nút thắt | Remote chunking | Manager bottleneck, request/reply topology, delivery, retry và idempotency |
-| Writer bị DB lock/IOPS hoặc API 429 | Tối ưu downstream, điều tiết tốc độ, chia khóa, batching | Tăng thread có thể làm trễ SLA hơn |
-| Một partition kéo dài quá mức | Cải thiện partition strategy và skew | Tổng dữ liệu, checkpoint và overhead của nhiều partition |
+| Sequential job already meets deadline with generous headroom | Keep it simple, optimize I/O and observability | Avoid adding unnecessary complexity |
+| Single step processes independent chunks, processor waits on I/O | Multi-threaded step | Thread-safe reader/writer, checkpoint/restart, connection pool |
+| Independent steps are running sequentially | Parallel steps | Dependencies, shared DB/API, and transactions |
+| Data splits cleanly into stable ID/file/key ranges | Local partitioning | Partition balance, stable names, `@StepScope` readers, failed-partition restart |
+| One machine lacks CPU/IO or independent scaling is needed | Remote partitioning | Worker scheduling, metadata, network/broker, input accessibility, idempotency |
+| Manager reader is fast enough but processor/writer is the bottleneck | Remote chunking | Manager bottleneck, request/reply topology, delivery, retries, idempotency |
+| Writer hits DB locks/IOPS or API 429 | Optimize downstream, throttle rate, shard keys, batching | Adding threads may worsen SLA misses |
+| One partition drags on disproportionately | Improve partitioning strategy and skew | Total data, checkpoints, and overhead of many partitions |
 
-Một architecture choice hợp lệ phải có **bằng chứng tải thử**. Ví dụ manager đọc tối đa 3.000 items/giây nhưng mục tiêu là 5.556 items/giây thì tăng số remote-chunking workers không giải quyết được riêng nút thắt của manager reader. Có thể cần partitioning dữ liệu đầu vào, tối ưu source query hoặc thiết kế pipeline khác.
+A valid architectural choice requires **load-test evidence**. For example, if the manager reads at most 3,000 items/second while the target is 5,556 items/second, adding remote-chunking workers will not fix the manager reader's bottleneck. You may need input partitioning, source query optimization, or a different pipeline design.
 
-### 7.1. Tính tải song song ban đầu
+### 7.1. Initial Concurrency Estimation
 
-Giả sử một worker xử lý ổn định **400 items/giây** ở dữ liệu đại diện và không chia sẻ nút thắt:
+Suppose a single worker steadily processes **400 items/second** on representative data with no shared bottleneck:
 
 \[
 N_{\text{theoretical}} \approx \left\lceil
-\frac{5{,}556}{400}\right\rceil = 14\text{ worker}
+\frac{5{,}556}{400}\right\rceil = 14\text{ workers}
 \]
 
-Đây mới là **ước lượng lý tưởng**. Cần thử nghiệm 4, 8, 12, 16 worker và đo throughput *end-to-end*. Khi tăng worker, database, CPU, network hoặc HTTP quotas có thể khiến throughput/worker giảm. Một job có 14 worker không nhất thiết đạt 14 × 400 = 5.600 items/giây.
+This is only an **ideal estimate**. Test 4, 8, 12, and 16 workers and measure *end-to-end* throughput. As workers increase, the database, CPU, network, or HTTP quotas may reduce per-worker throughput. A job with 14 workers does not necessarily achieve 14 × 400 = 5,600 items/second.
 
-### 7.2. Đừng đánh đổi restartability chỉ để đạt thời gian
+### 7.2. Never Trade Away Restartability Just to Hit Runtime
 
-Khi có nhiều worker/partition, phải bảo đảm:
+With multiple workers or partitions, ensure:
 
-- Phạm vi dữ liệu mỗi partition ổn định và không chồng lấn.
-- Checkpoint của `ItemStream`/`ExecutionContext` phù hợp để phục hồi.
-- Writer idempotent hoặc có khóa nghiệp vụ chống ghi trùng.
-- Retry/skip có giới hạn, được đối soát và phản ánh đúng chất lượng output.
-- Dữ liệu đầu vào không thay đổi giữa các lần restart của cùng `JobInstance`.
-- Mức song song tổng cộng không vượt ngân sách JDBC connection, broker và API.
-- Thời gian phát hiện lỗi và restart được tính trong recovery budget.
+- Each partition's data range is deterministic and non-overlapping.
+- `ItemStream`/`ExecutionContext` checkpoints support clean recovery.
+- Writers are idempotent or protected by business keys against duplicate writes.
+- Retries/skips are bounded, reconciled, and accurately reflected in output quality.
+- Input data does not mutate between restarts of the same `JobInstance`.
+- Total concurrency stays within JDBC connection, broker, and API budgets.
+- Error detection and restart duration are included in the recovery budget.
 
-Nếu một job chỉ đạt deadline khi **không xảy ra bất kỳ lỗi nào**, còn một lỗi tạm thời luôn khiến quá hạn, cấu hình đó chưa đáp ứng mục tiêu vận hành có tính phục hồi.
+If a job only meets its deadline when **zero errors occur**, and any transient failure guarantees an SLA miss, that configuration does not satisfy resilient operational goals.
 
-## 8. Thiết kế ngân sách phục hồi theo thời điểm xảy ra lỗi
+## 8. Designing the Recovery Budget Based on When Failures Happen
 
-Một time budget ghi “30 phút cho retry” chưa đủ nếu job có thể lỗi ngay trước deadline. Hãy mô tả toàn bộ quá trình hồi phục:
+A time budget stating "30 minutes for retries" is inadequate if the job can fail right before the deadline. Model the full recovery sequence:
 
 \[
 T_{\mathrm{recovery\ needed}}
@@ -295,35 +295,35 @@ T_{\mathrm{recovery\ needed}}
 +T_{\mathrm{revalidate/publish}}
 \]
 
-Ví dụ lỗi xảy ra lúc 04:30, deadline 05:30, dữ liệu còn 15 phút xử lý, cần:
+For example, a failure occurs at 04:30, deadline is 05:30, and 15 minutes of processing remain:
 
-| Hoạt động | Thời gian |
+| Activity | Duration |
 | --- | ---: |
-| Phát hiện và alert | 3 phút |
-| Phân loại/khắc phục lỗi tạm thời | 10 phút |
-| Khởi động lại đúng JobInstance | 2 phút |
-| Chạy phần chưa hoàn tất | 15 phút |
-| Reconciliation và publish | 15 phút |
-| **Tổng** | **45 phút** |
+| Detection and alerting | 3 minutes |
+| Triage/fixing transient issue | 10 minutes |
+| Restarting the exact JobInstance | 2 minutes |
+| Running remaining work | 15 minutes |
+| Reconciliation and publish | 15 minutes |
+| **Total** | **45 minutes** |
 
-Còn 60 phút đến deadline, nên **vẫn có 15 phút headroom** trong giả định này. Nếu lỗi xảy ra lúc 05:05 với cùng lượng việc chưa hoàn tất, hệ thống không thể đáp ứng deadline trừ khi có recovery nhanh hơn, phương án dự phòng hoặc thay đổi nghiệp vụ đã thỏa thuận.
+With 60 minutes until the deadline, there is **still 15 minutes of headroom** under these assumptions. If the failure occurs at 05:05 with the same remaining work, the system cannot meet the deadline without faster recovery, a fallback plan, or a pre-agreed business exception.
 
-### 8.1. Thiết kế ba mức cảnh báo
+### 8.1. Designing Three Alert Tiers
 
-- **Early warning:** dự báo `estimatedCompletionAt` đã vượt mốc mục tiêu nội bộ, ví dụ 04:45.
-- **At-risk:** thời gian còn lại nhỏ hơn **ước lượng xử lý phần còn lại + validate/publish + recovery cushion**; kích hoạt xử lý và thông báo owner.
-- **Breached:** vượt deadline mà kết quả chưa hợp lệ và khả dụng; ghi nhận vi phạm theo chính sách.
+- **Early warning:** projected `estimatedCompletionAt` passes the internal target, e.g., 04:45.
+- **At-risk:** remaining time is less than **estimated remaining processing + validation/publish + recovery cushion**; trigger action and notify the owner.
+- **Breached:** deadline passed without valid, available output; record the breach per policy.
 
-Không nên chỉ alert khi `JobExecution.status == FAILED`. Một job vẫn `STARTED` nhưng chỉ xử lý 10% khi còn 15 phút có thể đã chắc chắn trễ SLA.
+Do not alert only when `JobExecution.status == FAILED`. A job still in `STARTED` state that is only 10% done with 15 minutes left may already be certain to breach its SLA.
 
-### 8.2. Ước lượng hoàn tất từ tốc độ thực
+### 8.2. Estimating Completion from Actual Speed
 
-Đặt:
+Let:
 
-- `Nremaining` = số item hợp lệ còn lại ước tính.
-- `Robserved` = throughput *committed items/second* ở cửa sổ đo đủ dài.
-- `Tfinalize` = thời gian validation, publish và các bước còn lại.
-- `TrecoveryCushion` = phần dự phòng cần giữ ở thời điểm quan sát.
+- `Nremaining` = estimated remaining valid items.
+- `Robserved` = *committed items/second* throughput over a sufficiently long observation window.
+- `Tfinalize` = time for validation, publication, and remaining steps.
+- `TrecoveryCushion` = reserve buffer required at the observation point.
 
 \[
 T_{\mathrm{ETA}} \approx
@@ -331,9 +331,9 @@ T_{\mathrm{ETA}} \approx
 +T_{\mathrm{finalize}}
 \]
 
-Nếu `Robserved = 0` hoặc không tin cậy, không lấy ETA là vô hạn rồi im lặng; phải báo trạng thái không thể dự đoán, bao gồm stall/no-progress. Với partition skew hoặc pipeline nhiều bước, ETA kiểu tổng item/giây có thể lạc quan; thay bằng **ETA critical path** và phân phối thời gian từng partition.
+If `Robserved = 0` or is unreliable, do not report an infinite ETA silently; report an unpredictable/stalled state, including stall/no-progress detection. With partition skew or multi-step pipelines, a flat total items/second ETA can be overly optimistic; use **critical-path ETA** and per-partition duration distributions instead.
 
-Quy tắc cảnh báo minh họa:
+Illustrative alerting logic:
 
 ~~~text
 available_seconds = deadline - now
@@ -349,11 +349,11 @@ else:
     SLA_ON_TRACK
 ~~~
 
-Chỉ số `SLA_AT_RISK` là **dự báo**, không phải một vi phạm SLA đã xảy ra. Bản ghi cảnh báo nên chứa business date, JobInstance/JobExecution, input watermark, ETA, phần việc còn lại và contact owner.
+The `SLA_AT_RISK` indicator is a **forecast**, not an actual SLA breach yet. Alert payloads should include business date, JobInstance/JobExecution, input watermark, ETA, remaining work, and owner contact.
 
-## 9. Ví dụ Java: tính deadline và throughput yêu cầu
+## 9. Java Example: Computing Deadline and Required Throughput
 
-Ví dụ thuần `java.time` sau không phụ thuộc phiên bản Spring Batch; nó minh họa cách chuyển ngày nghiệp vụ thành deadline có timezone và tính throughput theo time budget. Ứng dụng thật nên nhận business date, data volume và timezone từ job parameters/config đã kiểm soát.
+The following pure `java.time` example has no Spring Batch version dependencies; it demonstrates converting a business date into a timezone-aware deadline and calculating throughput against a time budget. Production applications should read business date, volume, and timezone from controlled job parameters/configuration.
 
 ~~~java
 import java.time.Duration;
@@ -391,8 +391,8 @@ public final class BatchSlaBudget {
         Duration totalWindow = Duration.between(
                 earliestStart.toInstant(), deadline.toInstant());
 
-        // 15 phút setup, 15 phút validate, 15 phút publish,
-        // 30 phút dự phòng retry/restart.
+        // 15 minutes setup, 15 minutes validation, 15 minutes publish,
+        // 30 minutes retry/restart buffer.
         Duration reserve = Duration.ofMinutes(75);
         long processingSeconds =
                 totalWindow.minus(reserve).getSeconds();
@@ -413,210 +413,210 @@ public final class BatchSlaBudget {
         Budget budget = forBusinessDate(
                 LocalDate.of(2026, 11, 25), 60_000_000L);
         System.out.println(budget);
-        // 13.500 giây xử lý; cần >= 4.445 items/s
-        // (làm tròn lên từ 4.444,44).
+        // 13,500 processing seconds; requires >= 4,445 items/s
+        // (rounded up from 4,444.44).
     }
 }
 ~~~
 
-**Lưu ý:** Ví dụ dùng `ZonedDateTime` và đổi sang `Instant` khi tính khoảng cách thời gian để giảm nhầm lẫn do timezone. Tại vùng có DST, chính sách xử lý mốc giờ không tồn tại/trùng lặp vẫn phải được chốt với nghiệp vụ. `expectedItems` cũng phải lấy từ manifest đáng tin cậy; với nguồn chưa đếm được chính xác, nên đo bằng bytes/partitions hoặc độ phủ input và thể hiện độ bất định của ETA.
+**Note:** This example uses `ZonedDateTime` and converts to `Instant` when computing durations to reduce timezone mistakes. In DST regions, policy for nonexistent or ambiguous local times must still be agreed upon with the business. `expectedItems` must also come from a reliable manifest; for sources that cannot be counted upfront, measure in bytes/partitions or input coverage and express ETA uncertainty explicitly.
 
-Nếu muốn tính **headroom 20%**, cần chia `requiredItemsPerSecond` cho 0,8 khi lập sizing. Không nhầm số 4.445 trong chương trình với 5.556 là capacity đề xuất có dự phòng ở ví dụ phía trước.
+To include **20% headroom**, divide `requiredItemsPerSecond` by 0.8 during sizing. Do not confuse `4,445` in the code with `5,556`, which was the recommended capacity with reserve headroom in the earlier example.
 
-## 10. Lập lịch, quyền chạy và bảo vệ cửa sổ
+## 10. Scheduling, Run Eligibility, and Window Protection
 
-Spring Batch cung cấp xử lý job, metadata, retry/restart và API chạy job; **lịch kích hoạt** thường do thành phần khác đảm nhiệm như Spring `@Scheduled`, Quartz, Kubernetes CronJob hoặc orchestrator của dữ liệu. Những lựa chọn ấy không thay đổi SLA: lịch chỉ phát tín hiệu chạy, còn kết quả phải đạt deadline.
+Spring Batch provides job execution, metadata, retry/restart, and launch APIs; **triggering schedules** are usually handled by another component such as Spring `@Scheduled`, Quartz, Kubernetes CronJob, or a data orchestrator. Those choices do not change the SLA: the scheduler only emits the start signal, while the outcome must still beat the deadline.
 
-Quy trình orchestration thường cần:
+An orchestration workflow typically needs to:
 
-1. Chờ tín hiệu `input_ready` hoặc manifest đủ dữ liệu, không bắt đầu chỉ vì đồng hồ báo 00:30.
-2. Xác minh đúng **business date** và identifying `JobParameters`; kiểm tra job cùng kỳ có đang chạy hoặc đã hoàn tất chưa.
-3. Khởi chạy pipeline trong execution window cho phép.
-4. Theo dõi trạng thái và progress qua `JobRepository`, metrics và tín hiệu từ downstream.
-5. Nếu lỗi, xử lý retry/restart **đúng JobInstance**, giữ nguyên checkpoint và input snapshot.
-6. Đối soát output, xuất bản snapshot theo cơ chế atomic swap/versioning khi phù hợp.
-7. Ghi `publishedAt` và kết quả SLI/SLA, gửi cảnh báo khi at-risk hoặc breached.
+1. Wait for an `input_ready` signal or complete manifest, rather than starting solely because the clock hits 00:30.
+2. Verify the exact **business date** and identifying `JobParameters`; check whether a job for the same period is already running or finished.
+3. Launch the pipeline within the permitted execution window.
+4. Track status and progress via `JobRepository`, metrics, and downstream signals.
+5. On failure, perform retry/restart on the **exact same JobInstance**, preserving checkpoints and the input snapshot.
+6. Reconcile output and publish the snapshot via atomic swap/versioning where applicable.
+7. Record `publishedAt` and SLI/SLA results, sending alerts when at-risk or breached.
 
-### 10.1. Chồng lịch và backfill
+### 10.1. Overlapping Schedules and Backfills
 
-Nếu kỳ D kéo dài đến khi kỳ D+1 bắt đầu, phải xác định chính sách:
+If cycle D runs long into when cycle D+1 starts, define a clear policy:
 
-- **Không cho chồng:** tạm hoãn kỳ mới, ưu tiên phục hồi kỳ cũ, đồng thời chấp nhận hoặc leo thang rủi ro deadline mới.
-- **Cho chồng có kiểm soát:** cấp resource quota riêng, tách input/output theo business date, tránh tranh chấp metadata và DB.
-- **Hàng đợi theo thứ tự ưu tiên:** kỳ hiện tại ưu tiên, backfill chạy khi có tài nguyên; vẫn giám sát deadline riêng của từng kỳ.
+- **Disallow overlap:** pause the new cycle, prioritize recovering the old cycle, and accept or escalate the new deadline risk.
+- **Controlled overlap:** allocate separate resource quotas, isolate inputs/outputs by business date, and avoid metadata/DB contention.
+- **Priority queue:** prioritize the current cycle and run backfills when spare capacity exists, while still monitoring each cycle's individual deadline.
 
-Đừng tăng `run.id` để “restart” một kỳ đã lỗi: đó có thể tạo **JobInstance mới** và làm mất khả năng skip dữ liệu đã hoàn tất. Backfill khác với restart và cần có job parameters, output versioning, kế hoạch đối soát riêng.
+Never increment `run.id` to "restart" a failed cycle: that can create a **new JobInstance** and lose the ability to skip already-completed data. Backfills differ from restarts and require dedicated job parameters, output versioning, and reconciliation plans.
 
-### 10.2. Blackout và tài nguyên dùng chung
+### 10.2. Blackouts and Shared Resources
 
-Một cửa sổ 00:30–05:30 trên giấy không có nghĩa toàn bộ thời gian được dùng hết công suất. Nếu database backup từ 02:00–02:45, khóa đường truyền từ 03:00–03:15 hoặc API phía đích giới hạn ban đêm, có thể phải:
+A 00:30–05:30 window on paper does not mean full capacity is available the whole time. If database backups run 02:00–02:45, network maintenance locks links 03:00–03:15, or the target API throttles overnight, you may need to:
 
-- Tách công đoạn đọc/biến đổi khỏi khoảng hạn chế ghi.
-- Điều chỉnh lịch hoặc phối hợp thay đổi maintenance window với hệ thống khác.
-- Dùng staging/snapshot, chỉ commit/publish vào thời điểm phù hợp.
-- Kiểm tra áp lực lên online workload; ưu tiên SLA của dịch vụ giao dịch trực tuyến nếu đã được cam kết cao hơn.
+- Separate read/transform stages from write-restricted intervals.
+- Adjust schedules or coordinate maintenance windows with other systems.
+- Use staging/snapshots and commit/publish only during allowed times.
+- Monitor impact on online workloads; prioritize online transaction SLAs if they carry stricter commitments.
 
-Không được tính một blackout dài 45 phút vào `Tprocess` như thời gian xử lý đầy đủ khi thực tế mọi writer bị chặn.
+Never count a 45-minute blackout inside `Tprocess` as full processing time when all writers are effectively blocked.
 
-## 11. Theo dõi SLI và báo cáo SLA qua nhiều ngày
+## 11. Tracking SLIs and Reporting SLAs Across Days
 
-Để đo SLA, cần **một bản ghi tổng hợp cho mỗi business run**, không chỉ một dòng `JobExecution`. Tối thiểu nên có:
+Measuring SLAs requires **one summary record per business run**, not just a `JobExecution` row. At a minimum, include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `businessDate` / `jobKey` | Định danh kỳ dữ liệu và workflow |
-| `inputCutoff` / `inputReadyAt` | Mốc phủ dữ liệu nguồn và lúc nguồn sẵn sàng |
-| `scheduledStartAt` / `actualStartAt` | Mốc lịch và mốc thực thi |
-| `deadlineAt` / `publishedAt` | Deadline và thời điểm output hợp lệ sẵn sàng |
-| `jobInstanceId` / `lastJobExecutionId` | Nối với metadata của Spring Batch và lịch sử restart |
-| `expectedCount` / `committedCount` | Phạm vi đầu vào và dữ liệu đã ghi bền vững |
-| `reconciliationStatus` | Trạng thái kiểm tra chất lượng |
-| `eligible` / `eligibilityReason` | Run có thuộc mẫu số tính SLO hay không |
-| `outcome` / `breachReason` | Đạt, không đạt hoặc chưa xác định; nguyên nhân vi phạm |
+| `businessDate` / `jobKey` | Identifies the data period and workflow |
+| `inputCutoff` / `inputReadyAt` | Source data boundary and readiness timestamp |
+| `scheduledStartAt` / `actualStartAt` | Scheduled time and actual execution start |
+| `deadlineAt` / `publishedAt` | Deadline and when valid output became available |
+| `jobInstanceId` / `lastJobExecutionId` | Links to Spring Batch metadata and restart history |
+| `expectedCount` / `committedCount` | Input scope and durably persisted output |
+| `reconciliationStatus` | Quality verification status |
+| `eligible` / `eligibilityReason` | Whether the run counts in the SLO denominator |
+| `outcome` / `breachReason` | Met, missed, or undetermined; breach root cause |
 
-Ví dụ cách tính tỷ lệ đúng hạn với một kỳ báo cáo:
+Example formula for on-time attainment over a reporting period:
 
 \[
 \mathrm{SLO\ attainment}
-=\frac{\text{số run đủ điều kiện đạt tất cả tiêu chí}}
-{\text{tổng số run đủ điều kiện}}\times100\%
+=\frac{\text{eligible runs meeting all criteria}}
+{\text{total eligible runs}}\times100\%
 \]
 
-Nếu có 92 run đủ điều kiện trong một quý và 91 run đạt, tỷ lệ là:
+If there are 92 eligible runs in a quarter and 91 succeed, the rate is:
 
 \[
 91/92\times100\%\approx98.91\%
 \]
 
-Nó **không đạt** SLO 99,5%. Cần định nghĩa loại trừ input upstream bị trễ trước khi nhìn kết quả; không được tùy tiện bỏ ngày lỗi ra khỏi mẫu số để làm đẹp SLO. SLA thương mại có thể có công thức/kỳ đánh giá khác SLO nội bộ.
+This **misses** a 99.5% SLO. Exclusions for late upstream input must be defined before looking at results; never retroactively drop failed days from the denominator to make the SLO look better. Commercial SLAs may also use different formulas or evaluation periods than internal SLOs.
 
-### 11.1. Metric cần có
+### 11.1. Essential Metrics
 
 - **End-to-end:** input readiness lag, scheduled-to-start lag, job runtime, publish lag, deadline slack.
-- **Spring Batch:** trạng thái job/step, read/write/skip/retry/rollback/commit counts, duration, progress theo partition.
-- **Nút thắt:** CPU, GC, I/O disk, JDBC pool active/pending, DB locks và slow queries, broker lag/unacked, HTTP rate limit/429.
-- **Độ ổn định:** số lần restart, thời gian phục hồi, poison messages, duplicate/reconciliation failures.
-- **Business correctness:** coverage/cutoff và số liệu đối chiếu trước khi publish.
+- **Spring Batch:** job/step status, read/write/skip/retry/rollback/commit counts, durations, per-partition progress.
+- **Bottlenecks:** CPU, GC, disk I/O, JDBC pool active/pending, DB locks and slow queries, broker lag/unacked, HTTP rate limits/429s.
+- **Stability:** restart count, recovery duration, poison messages, duplicate/reconciliation failures.
+- **Business correctness:** coverage/cutoff checks and pre-publish reconciliation metrics.
 
-Số liệu từ `JobRepository` thường có `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION` cùng execution context. Giữ retention phù hợp để đối chiếu các đợt chạy và restart; không xóa metadata của job còn cần phục hồi.
+Data from `JobRepository` commonly includes `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION`, and execution contexts. Maintain proper retention to cross-reference runs and restarts; never purge metadata for jobs that may still need recovery.
 
-### 11.2. Alert dựa trên phần thời gian còn lại
+### 11.2. Alerts Based on Remaining Time
 
-Ví dụ chính sách vận hành có thể là:
+An example operational policy:
 
-| Tình huống | Ngưỡng giả định | Hành động |
+| Situation | Hypothetical Threshold | Action |
 | --- | --- | --- |
-| Input ready trễ | Chưa thấy manifest lúc 00:15 | Cảnh báo upstream, cập nhật ETA và quyền chạy |
-| Start lag | Đến 00:45 vẫn chưa bắt đầu | Kiểm tra scheduler, backlog và kết nối |
-| Throughput rơi | Throughput commit dưới mức cần thiết trong khoảng quan sát đáng tin cậy | Xem DB/API/CPU và ETA |
-| ETA có nguy cơ trễ | Dự báo hoàn tất + publish sau 05:15 | On-call kiểm tra, mở runbook phục hồi |
-| SLA breached | Qua 05:30 mà output chưa hợp lệ hoặc chưa đọc được | Ghi nhận breach, thông báo chủ sở hữu SLA |
+| Input ready delayed | Manifest missing at 00:15 | Alert upstream, update ETA and run eligibility |
+| Start lag | Still not started by 00:45 | Inspect scheduler, backlog, and connectivity |
+| Throughput drop | Commit throughput below required rate over a reliable observation window | Inspect DB/API/CPU and ETA |
+| ETA at risk | Projected completion + publish after 05:15 | On-call investigates, opens recovery runbook |
+| SLA breached | Past 05:30 and output is invalid or unreadable | Record breach, notify SLA owner |
 
-Đây là các ngưỡng **minh họa**, không nên copy cứng vào hệ thống nếu chưa đo baseline. Cần làm rõ ai nhận alert, mức severity, thời gian trực, quy trình escalation và phương án xử lý khi không thể đạt deadline.
+These thresholds are **illustrative** and should not be hardcoded without measuring a baseline. Clarify who receives alerts, severity levels, on-call coverage, escalation paths, and fallback actions when the deadline cannot be met.
 
-## 12. Xây dựng kế hoạch kiểm thử capacity gắn SLA
+## 12. Building an SLA-Linked Capacity Test Plan
 
-Một benchmark có giá trị phải trả lời: **“Với volume và tình huống bất lợi đại diện, pipeline có xuất bản dữ liệu hợp lệ đúng hạn không?”**
+A worthwhile benchmark must answer: **"Under representative volume and adverse conditions, does the pipeline publish valid data on time?"**
 
-### 12.1. Ma trận tải
+### 12.1. Load Matrix
 
-| Kịch bản | Dữ liệu | Mục đích |
+| Scenario | Data | Purpose |
 | --- | --- | --- |
-| Typical day | Khối lượng trung bình, tỷ lệ lỗi thông thường | Xây baseline |
-| Peak day | p95/p99 số bản ghi theo lịch sử | Kiểm tra headroom |
-| Month/quarter-end | Chênh lệch skew và truy vấn/ghi lớn | Bắt nút thắt kỳ chốt |
-| Growth forecast | 1,5–2 lần typical theo dự báo | Xác minh khả năng tăng trưởng |
-| Input arrives late | Input ready sau mốc cam kết | Kiểm tra dependency và policy deadline |
-| DB degradation | Latency SQL tăng, pool pending | Kiểm tra giới hạn downstream |
-| Worker crash / restart | Lỗi sau khi commit vài chunk | Đo thời gian phục hồi và dữ liệu không trùng |
-| Concurrent online load | DB/API phục vụ hệ thống nghiệp vụ | Đánh giá tác động tài nguyên dùng chung |
+| Typical day | Average volume, normal error rate | Establish baseline |
+| Peak day | Historical p95/p99 record count | Verify headroom |
+| Month/quarter-end | Skew differences and heavy queries/writes | Catch period-close bottlenecks |
+| Growth forecast | 1.5–2x typical based on projections | Validate growth capacity |
+| Input arrives late | Input ready after committed milestone | Test dependencies and deadline policy |
+| DB degradation | Elevated SQL latency, pending pool requests | Test downstream limits |
+| Worker crash / restart | Failure after committing several chunks | Measure recovery time and duplicate-free state |
+| Concurrent online load | DB/API serving live business traffic | Assess shared-resource impact |
 
-### 12.2. Điều kiện nghiệm thu mẫu
+### 12.2. Sample Acceptance Criteria
 
-Ví dụ kế hoạch *engineering acceptance* trước production (các ngưỡng phải được chủ sản phẩm xác nhận):
+Example *engineering acceptance* plan before production (thresholds must be signed off by product owners):
 
-- Với 60 triệu bản ghi trên snapshot bất biến, output cuối cùng **đúng và đủ**, có manifest, hoàn tất và readable trước **05:30**.
-- Ở tải peak đã thống nhất, p95 runtime nội bộ không vượt **mốc mục tiêu 04:45**; đây là mục tiêu benchmark, còn deadline SLA đo riêng theo mỗi run.
-- Có ít nhất một thử nghiệm crash/restart thành công trong recovery budget; không làm tăng sai số đối soát.
-- Không vượt ngân sách JDBC/HTTP, tỷ lệ lỗi/retry trong giới hạn và không làm xấu SLO của hệ thống online dùng chung.
-- Khi giả lập pipeline trễ, cảnh báo `SLA_AT_RISK` phải xuất hiện **trước** deadline với thông tin hành động được.
+- With 60 million records on an immutable snapshot, final output is **accurate and complete**, includes a manifest, finishes, and is readable before **05:30**.
+- At agreed peak load, internal p95 runtime does not exceed the **04:45 target milestone**; this is the benchmark target, while SLA deadlines are measured per run.
+- At least one crash/restart test succeeds within the recovery budget without increasing reconciliation discrepancies.
+- JDBC/HTTP budgets are respected, error/retry rates remain within bounds, and shared online system SLOs are not degraded.
+- When simulating a delayed pipeline, the `SLA_AT_RISK` alert fires **before** the deadline with actionable context.
 
-Nếu chỉ chạy một lần nhanh trên dữ liệu nhỏ, kết quả không đại diện cho p95/p99 duration hay năng lực chịu lỗi. Cần lặp lại benchmark ở tải có phân phối dữ liệu, contention và dependency tương đương production.
+A single quick run on a small dataset does not represent p95/p99 duration or fault tolerance. Repeat benchmarks under data distributions, contention, and dependencies matching production.
 
-## 13. Tình huống khó: ngày chạy không đủ cửa sổ
+## 13. Hard Case: When Runtime Exceeds the Available Window
 
-Giả sử tải mới 90 triệu bản ghi, trong khi hệ thống chỉ đạt **5.000 items/giây hoàn tất**:
+Suppose new volume reaches 90 million records while the system achieves only **5,000 completed items/second**:
 
 \[
 T_{\mathrm{process,actual}}
 =\frac{90{,}000{,}000}{5{,}000}
-=18{,}000\ \text{giây} =300\ \text{phút}
+=18{,}000\ \text{seconds} =300\ \text{minutes}
 \]
 
-Chỉ riêng xử lý đã bằng **toàn bộ cửa sổ 300 phút**, chưa tính setup, validation, publish và recovery. Kế hoạch chắc chắn **không đáp ứng** time budget 225 phút.
+Processing alone consumes **the entire 300-minute window**, before setup, validation, publication, and recovery. The plan definitely **cannot meet** a 225-minute time budget.
 
-Các lựa chọn cần đánh giá:
+Options to evaluate:
 
-1. **Tối ưu phần nghẽn:** query/index/fetch size, batch insert, transaction, I/O, partition skew; đo lại throughput thực.
-2. **Scale đúng tài nguyên:** nếu CPU-bound thì thêm CPU/partition; nếu I/O-bound có thể tăng worker khi DB/API còn năng lực; nếu DB đã bão hòa thì thêm thread thường không giúp.
-3. **Thay đổi pipeline:** chạy incremental/các bước tiền xử lý trước cửa sổ nếu dữ liệu và SLA cho phép; dùng staging rồi publish atomically.
-4. **Thỏa thuận lại cửa sổ hoặc deadline:** nếu hệ thống đích có ràng buộc cứng, tăng năng lực không khả thi về chi phí hoặc business cho phép.
-5. **Thiết kế graceful degradation có phê duyệt trước:** xuất bản phần có nhãn “partial” chỉ khi business cho phép và **không báo SLA đạt** theo tiêu chí yêu cầu dữ liệu đầy đủ.
+1. **Optimize the bottleneck:** queries/indexes/fetch size, batch inserts, transactions, I/O, partition skew; re-measure actual throughput.
+2. **Scale the right resource:** if CPU-bound, add CPU/partitions; if IO-bound, add workers when the DB/API still has headroom; if the DB is already saturated, adding threads generally will not help.
+3. **Change the pipeline:** run incremental loads or pre-processing steps before the window if data and SLA allow; use staging then atomic publish.
+4. **Renegotiate the window or deadline:** if target systems have hard constraints, scaling capacity is cost-prohibitive, or the business permits adjustment.
+5. **Design pre-approved graceful degradation:** publish a "partial"-labeled output only if business agrees, and **do not mark the SLA as met** under criteria requiring complete data.
 
-Việc phân tích phải đưa ra **tradeoff cụ thể** giữa chi phí, deadline, tác động online service và khả năng recovery, thay vì đưa ra đề xuất “tăng số worker” chưa có kiểm chứng.
+Analysis must present **concrete tradeoffs** across cost, deadlines, online service impact, and recoverability, rather than recommending "add more workers" without verification.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Misconceptions
 
-| Nhận định | Vì sao chưa đúng? |
+| Claim | Why It Is Wrong |
 | --- | --- |
-| “SLA là job phải có trạng thái `COMPLETED`.” | Kết quả có thể vẫn thiếu dữ liệu, sai cutoff hoặc chưa publish/readable. |
-| “Cửa sổ 5 giờ thì có thể dành 5 giờ xử lý.” | Phải trừ setup, validation, publish, dependencies và recovery buffer. |
-| “Thời gian chạy trung bình 4 giờ tức là luôn đạt deadline 5 giờ.” | Tail latency, skew, lỗi, input trễ và contention có thể làm nhiều ngày vượt 5 giờ. |
-| “60 triệu item/225 phút chỉ cần reader đọc 4.444 items/s.” | Cần throughput **được xử lý và ghi thành công** end-to-end. |
-| “Thêm worker tuyến tính sẽ tăng throughput.” | DB/API/broker/manager có thể bão hòa; overhead và tranh chấp tăng. |
-| “Job chạy sớm hơn đồng nghĩa dữ liệu mới hơn.” | Nếu source cutoff không đổi, output chỉ sớm hơn, không tăng freshness. |
-| “Có retry/restart thì không cần recovery buffer.” | Retry cần thời gian; restart có thể cần đối soát và chạy lại phần chưa commit. |
-| “SLO 99,5% cho phép loại trừ mọi lần input trễ.” | Tiêu chí eligible phải được thỏa thuận và audit được, không tự sửa hậu nghiệm. |
-| “Cửa sổ theo cron luôn là 24 giờ giữa hai lần.” | Múi giờ/DST, lịch nghỉ và overlapping executions có thể thay đổi thời gian thực. |
-| “Chạy thêm backfill không ảnh hưởng kỳ hiện tại.” | Backfill cạnh tranh cùng CPU, DB, I/O, API và có thể làm trễ SLA chính. |
+| "The SLA means the job finishes with status `COMPLETED`." | Output may still miss records, use the wrong cutoff, or fail to publish/be readable. |
+| "A 5-hour window gives 5 hours for processing." | You must subtract setup, validation, publication, dependencies, and recovery buffer. |
+| "An average runtime of 4 hours means we always meet a 5-hour deadline." | Tail latency, skew, errors, late inputs, and contention can push many days past 5 hours. |
+| "60 million items in 225 minutes only needs the reader to read 4,444 items/s." | You need end-to-end **processed and durably written** throughput. |
+| "Adding workers scales throughput linearly." | DB/API/broker/manager can saturate; overhead and contention rise. |
+| "Running the job earlier means fresher data." | If the source cutoff stays unchanged, output merely arrives earlier without improving freshness. |
+| "Having retry/restart means no recovery buffer is needed." | Retries take time; restarts may require reconciliation and re-running uncommitted work. |
+| "A 99.5% SLO lets us exclude every late-input incident." | Eligibility criteria must be pre-agreed and auditable, never altered retroactively. |
+| "Cron windows are always 24 hours apart." | Timezones/DST, holidays, and overlapping runs change actual intervals. |
+| "Running extra backfills will not affect the current cycle." | Backfills compete for the same CPU, DB, I/O, and APIs and can delay the primary SLA. |
 
-## 15. Checklist làm việc với nghiệp vụ và vận hành
+## 15. Business and Operations Alignment Checklist
 
-Trước khi thiết kế kiến trúc scale, cần có văn bản thống nhất:
+Before designing the scaling architecture, document agreement on:
 
-- [ ] Đã định nghĩa dữ liệu xử lý, business date, watermark/cutoff và nguồn xác nhận input ready.
-- [ ] Đã chốt múi giờ, deadline, tập run tính SLA và cách xử lý ngày nghỉ/DST.
-- [ ] Đã định nghĩa output “hoàn tất” bằng điều kiện đúng, đủ và downstream đọc được.
-- [ ] Đã tách mốc input ready, earliest start, expected finish, publish deadline và blackout.
-- [ ] Đã tính time budget cho setup, processing, validation, publish và retry/restart.
-- [ ] Đã đo volume điển hình, peak, tăng trưởng, phân phối item size/partition skew.
-- [ ] Đã tính throughput commit tối thiểu và kiểm chứng capacity với dữ liệu đại diện.
-- [ ] Đã phân tích critical path, upstream/downstream dependencies và shared-resource quotas.
-- [ ] Đã lựa chọn mô hình scale phù hợp với bottleneck thực, bảo đảm thread safety và idempotency.
-- [ ] Đã có metadata/SLI, dashboard tiến độ, ETA và cảnh báo `at-risk` trước deadline.
-- [ ] Đã thống nhất runbook khi trễ deadline, input đến muộn, crash và backfill.
-- [ ] Đã có tiêu chí nghiệm thu và kết quả kiểm thử kịch bản peak/restart.
+- [ ] Defined data scope, business date, watermark/cutoff, and input-ready confirmation source.
+- [ ] Locked timezone, deadline, eligible runs for SLA calculation, and holiday/DST handling.
+- [ ] Defined "complete" output via correctness, completeness, and downstream readability criteria.
+- [ ] Separated input-ready, earliest start, expected finish, publish deadline, and blackout milestones.
+- [ ] Calculated time budgets for setup, processing, validation, publication, and retry/restart.
+- [ ] Measured typical volume, peaks, growth, item-size distribution, and partition skew.
+- [ ] Computed minimum commit throughput and verified capacity on representative data.
+- [ ] Analyzed critical path, upstream/downstream dependencies, and shared-resource quotas.
+- [ ] Selected a scaling model matched to the real bottleneck, ensuring thread safety and idempotency.
+- [ ] Set up metadata/SLIs, progress dashboards, ETAs, and `at-risk` alerts before the deadline.
+- [ ] Agreed on runbooks for missed deadlines, late inputs, crashes, and backfills.
+- [ ] Established acceptance criteria and test results for peak and restart scenarios.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Job `dailySettlement` có trạng thái `COMPLETED` lúc 05:00 nhưng thiếu dữ liệu từ 23:00–23:59. SLA “chốt đầy đủ ngày D trước 06:00” có đạt không? Cần đo SLI nào?
-2. Cửa sổ 00:30–05:30, setup 15 phút, validate 15 phút, publish 15 phút và recovery buffer 30 phút. Có bao nhiêu phút xử lý? Với 60 triệu bản ghi, throughput tối thiểu là bao nhiêu?
-3. Nếu giữ throughput 4.444 items/giây nhưng dữ liệu tăng lên 90 triệu item, điều gì xảy ra với cửa sổ 225 phút?
-4. Hai nhánh A mất 40 phút và B mất 70 phút chạy song song; sau đó cần join 60 phút và publish 20 phút. Critical path là bao lâu nếu cả hai nguồn sẵn sàng cùng lúc và không tranh tài nguyên?
-5. Một job đạt throughput 6.000 items/giây khi chạy một mình nhưng chỉ 3.500 items/giây vào cuối tháng. Điều gì cần thay đổi trong capacity planning?
-6. Vì sao `JobOperator.restart` không tự bảo đảm SLA nếu job lỗi lúc 05:20 với deadline 05:30?
-7. Khi job vẫn `STARTED`, làm thế nào để phát hiện nguy cơ trễ trước khi `FAILED` hoặc qua deadline?
-8. Vì sao một SLO tính theo mỗi lần chạy hằng ngày có thể cần kỳ đánh giá khác với một SLO tính theo hàng triệu HTTP requests?
+1. Job `dailySettlement` finishes `COMPLETED` at 05:00 but misses data from 23:00–23:59. Is the SLA "complete closing of day D before 06:00" met? Which SLIs should be checked?
+2. Given a 00:30–05:30 window, 15 min setup, 15 min validation, 15 min publish, and 30 min recovery buffer: how many processing minutes remain? For 60 million records, what is the minimum throughput?
+3. If throughput stays at 4,444 items/second while volume grows to 90 million items, what happens to the 225-minute window?
+4. Two parallel branches A (40 min) and B (70 min) feed a 60-min join and 20-min publish. How long is the critical path if both sources are ready simultaneously with no resource contention?
+5. A job hits 6,000 items/second when running alone but only 3,500 items/second at month-end. What must change in capacity planning?
+6. Why does `JobOperator.restart` not automatically protect the SLA if a job fails at 05:20 against a 05:30 deadline?
+7. While a job is still `STARTED`, how can you detect delay risk before it becomes `FAILED` or passes the deadline?
+8. Why might a daily-run SLO need a different evaluation period than an SLO measured over millions of HTTP requests?
 
-**Gợi ý trả lời:** (1) Không, thiếu completeness/freshness; cần kiểm tra cutoff và reconciliation. (2) 225 phút, khoảng 4.444,44 items/s, nên làm tròn lên 4.445; capacity có headroom còn phải cao hơn. (3) Cần khoảng 337,5 phút ở throughput đó, vượt ngân sách. (4) `max(40,70)+60+20=150 phút`. (5) Benchmark với tải production đồng thời, peak/period-end và quota tài nguyên, không dùng số đo chạy một mình. (6) Cần thời gian phát hiện, restart, chạy phần còn lại, đối soát và publish. (7) Dựa vào tiến độ commit, remaining work, ETA critical path và time budget. (8) Tần suất mẫu nhỏ, một lần trễ tạo tỷ lệ vi phạm lớn và cần quy tắc đánh giá rõ.
+**Answer hints:** (1) No, it lacks completeness/freshness; check cutoff and reconciliation. (2) 225 minutes, roughly 4,444.44 items/s, round up to 4,445; capacity with headroom must be higher still. (3) Needs about 337.5 minutes at that throughput, exceeding the budget. (4) `max(40,70)+60+20=150 min`. (5) Benchmark under concurrent production load, peak/period-end traffic, and resource quotas rather than isolated runs. (6) Time is needed for detection, restart, remaining work, reconciliation, and publication. (7) Track commit progress, remaining work, critical-path ETA, and time budget. (8) Small sample count means a single late run creates a large breach percentage and requires clear evaluation rules.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded step, parallel flows, partitioning và remote processing, để chọn kiến trúc khi time budget thiếu.
-- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): thông tin về metric job/step và quan sát thời gian xử lý.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): restart, checkpoint và giới hạn khi phục hồi.
-- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): lập lịch và TaskExecutor, là thành phần phối hợp với Spring Batch.
-- [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): cách định nghĩa indicator, objective và chu kỳ đo.
-- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): tư duy cảnh báo theo mục tiêu dịch vụ; khi áp dụng cho batch cần đổi sang đơn vị một run và deadline phù hợp.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel flows, partitioning, and remote processing for choosing an architecture when the time budget is tight.
+- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): guidance on job/step metrics and observing processing durations.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): restarts, checkpoints, and recovery constraints.
+- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): scheduling and `TaskExecutor`, components coordinating with Spring Batch.
+- [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): defining indicators, objectives, and measurement windows.
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): SLO-based alerting principles; when applied to batch jobs, adapt to per-run units and appropriate deadlines.
 
-**Điểm cần ghi nhớ:** Xác định SLA và cửa sổ chạy batch trước khi tăng concurrency. Hãy biến yêu cầu nghiệp vụ thành **cutoff, input ready, deadline, tiêu chí output đúng/đủ, time budget và recovery buffer**; sau đó đo throughput hoàn tất, critical path và giới hạn tài nguyên để chọn phương án scale có thể kiểm chứng. Một job nhanh nhưng dữ liệu sai hoặc không phục hồi kịp khi sự cố vẫn có thể vi phạm SLA.
+> **Key takeaway:** Define SLAs and batch windows before increasing concurrency. Turn business requirements into **cutoffs, input readiness, deadlines, correctness/completeness criteria, a time budget, and a recovery buffer**; then measure completed throughput, the critical path, and resource limits to choose a verifiable scaling approach. A fast job with inaccurate data or insufficient time to recover from failures still risks breaching its SLA.

@@ -1,39 +1,39 @@
-# Kiểm thử TLS, timeout, referral và lỗi mạng
+# Testing TLS, Timeouts, Referrals, and Network Failures
 
-Một ứng dụng **SPRING_LDAP** có thể truy vấn DN, schema và filter chính xác nhưng vẫn gặp lỗi khi kết nối **LDAPS/StartTLS**, chờ phản hồi quá lâu, nhận referral đến thư mục khác hoặc mất mạng giữa thao tác ghi. Các lỗi này không chỉ ảnh hưởng độ sẵn sàng: nếu ứng dụng coi “không thể đọc LDAP” như “không có người dùng” hoặc mặc định kết quả tìm kiếm chưa đầy đủ là đầy đủ, hệ thống có thể đưa ra quyết định đồng bộ và phân quyền sai.
+A **SPRING_LDAP** application can get DNs, schemas, and filters completely right and still fail when connecting over **LDAPS/StartTLS**, waiting too long for a response, receiving referrals to another directory, or losing the network mid-write. These failures affect more than availability: if an application treats "unable to read LDAP" as "user does not exist" or treats an incomplete search result as complete, the system can make wrong synchronization and authorization decisions.
 
-Bài thuộc chương **Testing** của module Spring LDAP, tập trung vào **thiết kế kiểm thử thực tế** cho `ContextSource`, `LdapTemplate`, `LdapClient` và tầng ODM/repository. Mục tiêu không chỉ là làm cho code chạy qua các nhánh `catch`, mà còn xác minh các bảo đảm quan trọng: **credential được bảo vệ, timeout có giới hạn, referral không lộ dữ liệu, lỗi mạng không bị ngụy trang thành kết quả rỗng, và thao tác ghi không bị lặp không kiểm soát**.
+This lesson in the **Testing** chapter of the Spring LDAP module focuses on **practical test design** for `ContextSource`, `LdapTemplate`, `LdapClient`, and the ODM/repository layer. The goal is not merely to exercise `catch` blocks, but to verify critical guarantees: **credentials stay protected, timeouts are bounded, referrals do not leak data, network failures are not disguised as empty results, and write operations are not retried blindly**.
 
-Các ví dụ sử dụng Java và JUnit 5. Một số thử nghiệm cần LDAP server, chứng chỉ và proxy kiểm thử có khả năng tạo sự cố. **Không chạy fault injection lên LDAP production**, không dùng tài khoản thật và không ghi password vào mã nguồn, log hoặc báo cáo test.
+The examples use Java and JUnit 5. Some tests require a test LDAP server, test certificates, and a fault-injecting proxy. **Never run fault injection against production LDAP**, never use real accounts, and never write passwords into source code, logs, or test reports.
 
-## 1. Chuẩn đầu ra của bài kiểm thử
+## 1. Learning Outcomes of These Tests
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế **test matrix** bao phủ kết nối thành công và thất bại tại từng lớp DNS → TCP → TLS → LDAP bind → Search/Modify → response.
-2. Viết unit test phân biệt `CommunicationException`, `PartialResultException`, `TimeLimitExceededException`, `NameNotFoundException` và kết quả tìm kiếm hợp lệ nhưng rỗng.
-3. Kiểm thử TLS với CA tin cậy, CA không tin cậy, hostname mismatch, certificate hết hạn và yêu cầu StartTLS, **không dùng trust-all**.
-4. Kiểm thử riêng **connect timeout**, **read timeout**, **search time limit** và **deadline tổng**; tránh test phụ thuộc thời gian tuyệt đối không ổn định.
-5. Kiểm thử referral ở các chế độ `ignore`, `follow`, `throw`; đánh giá tính đầy đủ kết quả và an toàn của referral target.
-6. Mô phỏng mất kết nối trước/sau khi gửi Add/Modify/Delete, bảo đảm không retry thao tác ghi khi trạng thái chưa rõ.
-7. Tổ chức môi trường tích hợp/CI lặp lại được, tách bí mật, thu thập chứng cứ chẩn đoán và xác định tiêu chí PASS/FAIL.
+1. Design a **test matrix** covering success and failure across every layer: DNS → TCP → TLS → LDAP bind → Search/Modify → response.
+2. Write unit tests distinguishing `CommunicationException`, `PartialResultException`, `TimeLimitExceededException`, `NameNotFoundException`, and valid empty search results.
+3. Test TLS with a trusted CA, untrusted CA, hostname mismatch, expired certificate, and mandatory StartTLS, **without using trust-all**.
+4. Separately test **connect timeout**, **read timeout**, **search time limit**, and **overall deadline**, avoiding brittle tests tied to exact wall-clock timings.
+5. Test referrals in `ignore`, `follow`, and `throw` modes, evaluating result completeness and referral target safety.
+6. Simulate connection drops before and after sending Add/Modify/Delete, ensuring writes are not retried when the outcome is unknown.
+7. Structure reproducible integration/CI environments with isolated secrets, diagnostic evidence, and clear PASS/FAIL criteria.
 
-## 2. Phân lớp kiểm thử: test nào chứng minh điều gì?
+## 2. Test Layering: Which Test Proves What?
 
-Không có một loại test đơn lẻ đủ để kiểm chứng toàn bộ chuỗi LDAP.
+No single test type can validate the entire LDAP chain.
 
-| Mức kiểm thử | Thành phần thực | Có thể chứng minh | Không nên khẳng định |
+| Test Level | Real Components | What It Can Prove | What It Must Not Claim |
 | --- | --- | --- | --- |
-| **Unit test** | Service/repository + mock `LdapTemplate` | Logic phân loại exception, mapping lỗi, retry policy, xử lý dữ liệu rỗng | TLS handshake, mã LDAP thật, độ trễ socket, schema và ACL thật |
-| **Integration test với LDAP nhúng** | `LdapTemplate` + `ContextSource` + LDAP test server | DN, filter, search, CRUD, schema và một số lỗi LDAP theo khả năng server | Mọi hành vi Active Directory, referral xuyên domain, sự cố proxy/TLS production |
-| **Integration test TLS** | LDAP server có certificate kiểm soát được + JSSE truststore | Trust chain, hostname verification, yêu cầu mã hóa và lỗi handshake | Tự động chứng minh an toàn cho mọi server ngoài môi trường test |
-| **Integration test referral** | Hai naming context/server test + cấu hình referral | `ignore`/`follow`/`throw`, coverage của nhiều nguồn, failure giữa chừng | Mọi chi tiết referral của các directory vendor |
-| **Network fault-injection test** | Ứng dụng + proxy có thể chặn/trễ/reset TCP | Connect/read timeout, stale connection, failover, retry storm, write outcome unknown | Độ trễ chính xác đến từng mili giây trên mọi CI runner |
-| **Acceptance/contract test** | Service/HTTP + phụ thuộc thử nghiệm | Không trả `404`/`[]` cho outage, không cấp quyền từ dữ liệu partial, API có correlation ID | Tính đầy đủ toàn forest nếu mới kiểm thử một domain |
+| **Unit test** | Service/repository + mocked `LdapTemplate` | Exception classification logic, error mapping, retry policy, empty-result handling | TLS handshake, real LDAP codes, socket latency, real schemas and ACLs |
+| **Integration test with embedded LDAP** | `LdapTemplate` + `ContextSource` + test LDAP server | DNs, filters, searches, CRUD, schema, and some server-supported LDAP errors | All Active Directory behaviors, cross-domain referrals, production proxy/TLS faults |
+| **TLS integration test** | LDAP server with controlled certs + JSSE truststore | Trust chain, hostname verification, encryption requirements, handshake failures | Automatically proving security for servers outside the test setup |
+| **Referral integration test** | Two test naming contexts/servers + referral config | `ignore`/`follow`/`throw`, multi-source coverage, mid-operation failures | Every vendor-specific referral quirk |
+| **Network fault-injection test** | Application + proxy able to block/delay/reset TCP | Connect/read timeouts, stale connections, failover, retry storms, unknown write outcome | Exact millisecond latency on every CI runner |
+| **Acceptance/contract test** | Service/HTTP + test doubles/dependencies | Does not return `404`/`[]` on outage, never grants permissions from partial data, API includes correlation ID | Forest-wide completeness if only one domain was tested |
 
-Spring LDAP có thư viện `spring-ldap-test` hỗ trợ LDAP nhúng dựa trên **UnboundID** hoặc ApacheDS. Tài liệu phiên bản hiện hành nêu hạn chế tương thích đối với ApacheDS nhúng; dự án nên chọn bản tương thích với Spring LDAP đang dùng. **LDAP nhúng phù hợp cho CRUD/query, nhưng muốn kiểm thử TLS, referral hoặc fault injection phải kiểm tra server test có hỗ trợ đúng tính năng cần đo.**
+Spring LDAP provides `spring-ldap-test`, which supports embedded LDAP via **UnboundID** or ApacheDS. Current documentation notes compatibility limitations for embedded ApacheDS; projects should pick versions compatible with their Spring LDAP version. **Embedded LDAP is well suited for CRUD/queries, but for TLS, referrals, or fault injection you must verify that the test server supports the exact feature under test.**
 
-### 2.1. Phân chia test suite
+### 2.1. Splitting the Test Suite
 
 ```text
                  JUnit 5 / build pipeline
@@ -46,33 +46,33 @@ Spring LDAP có thư viện `spring-ldap-test` hỗ trợ LDAP nhúng dựa trê
        milliseconds     real LDAP      slower, isolated
              └─────────────┼─────────────┘
                            ▼
-              Báo cáo: correctness + safety
+              Report: correctness + safety
 ```
 
-Đánh dấu integration/fault tests bằng tag hoặc nhóm build riêng, vì chúng phụ thuộc socket, certificate, proxy và môi trường. Tuy nhiên, chúng vẫn cần chạy thường xuyên trong pipeline dành cho thay đổi liên quan cấu hình LDAP/network; không chỉ chạy thủ công trước ngày phát hành.
+Tag or group integration and fault tests separately because they depend on sockets, certificates, proxies, and environment state. Nevertheless, run them regularly in pipelines touching LDAP/network configuration—not only manually right before release.
 
-## 3. Xây “hợp đồng đúng” trước khi viết test
+## 3. Define the "Right Contract" Before Writing Tests
 
-Trước tiên phải biết cách một hệ thống **nên** ứng xử khi LDAP lỗi.
+First decide how a system **should** behave when LDAP fails.
 
-| Tình huống | Hành vi đúng nên được test |
+| Scenario | Correct Behavior to Test |
 | --- | --- |
-| `lookup` DN không tồn tại | Có thể trả `Optional.empty()` nếu hợp đồng của API cho phép |
-| `search` base hợp lệ, filter không khớp | Có thể trả `List.of()`; không xem là lỗi mạng |
-| DNS/TCP/TLS không kết nối được | Báo lỗi hạ tầng; **không** trả “người dùng không tồn tại” |
-| Bind bằng tài khoản dịch vụ thất bại | Báo sự cố cấu hình/credential nội bộ; không quy cho người dùng cuối sai mật khẩu |
-| Bind kiểm tra mật khẩu người dùng thất bại | Kết quả xác thực bị từ chối, thông điệp bên ngoài trung tính |
-| LDAP search vượt time/size limit | Thể hiện lỗi hoặc kết quả có giới hạn theo hợp đồng; không khẳng định đầy đủ |
-| `PartialResultException` do referral chưa xử lý | Không coi tập kết quả đã nhận là toàn bộ phạm vi |
-| Referral trỏ tới đích không được tin cậy | Không tự truyền credential hoặc truy vấn nhạy cảm tới đích đó |
-| Mất phản hồi sau Add/Modify/Delete | Không gửi lại thao tác ghi vô điều kiện; kiểm tra outcome/idempotency |
-| Nhiều request gặp outage cùng lúc | Retry có hạn mức; không tạo bão retry lên LDAP |
+| `lookup` on non-existent DN | May return `Optional.empty()` if permitted by the API contract |
+| `search` with valid base, non-matching filter | May return `List.of()`; do not treat as a network error |
+| DNS/TCP/TLS connection unreachable | Report infrastructure failure; **do not** return "user does not exist" |
+| Service account bind fails | Report internal config/credential failure; do not blame end user for wrong password |
+| User password verification bind fails | Authentication rejected with a neutral external message |
+| LDAP search exceeds time/size limit | Surface error or bounded result per contract; do not claim completeness |
+| `PartialResultException` from unhandled referral | Do not treat received results as covering the entire scope |
+| Referral points to an untrusted target | Do not automatically forward credentials or sensitive queries there |
+| Lost response after Add/Modify/Delete | Do not unconditionally resend the write; verify outcome/idempotency |
+| Many requests hit an outage concurrently | Bounded retries; do not trigger a retry storm against LDAP |
 
-Phân biệt **tính đúng đắn** và **khả năng sử dụng**: một dashboard chỉ hiển thị dữ liệu cục bộ có thể chấp nhận kết quả partial kèm cảnh báo; một tiến trình xóa tài khoản dựa trên “entry không xuất hiện trong search” thường không được chấp nhận dữ liệu thiếu.
+Distinguish **correctness** from **usability**: a dashboard showing local entries might accept partial results with a warning, whereas an account-deprovisioning job triggered by "entry missing from search" must never accept incomplete data.
 
-## 4. Môi trường kiểm thử cô lập và dữ liệu mẫu
+## 4. Isolated Test Environment and Sample Data
 
-Một topology tối thiểu hữu ích:
+A minimal useful topology:
 
 ```text
 Test application ──── network proxy ──── LDAP-A (dc=example,dc=test)
@@ -82,31 +82,31 @@ Test application ──── network proxy ──── LDAP-A (dc=example,dc=t
        │
        └──────── referral test ───────── LDAP-B (dc=branch,dc=test)
 
-LDAP-A/B: chỉ dữ liệu giả, tài khoản quyền tối thiểu
-TLS test: CA + server certificates riêng cho môi trường test
+LDAP-A/B: dummy data only, least-privilege accounts
+TLS test: dedicated CA + server certificates for test env
 ```
 
-**Nguyên tắc chuẩn bị:**
+**Preparation rules:**
 
-- Dùng namespace test như `dc=example,dc=test`, entry giả và tài khoản bind có quyền tối thiểu.
-- Khởi tạo LDIF/schema bằng fixture kiểm soát được; mỗi test được reset hoặc dùng container/server riêng để tránh phụ thuộc thứ tự chạy.
-- Cổng server/proxy nên được cấp động hoặc khóa độc quyền; tránh cố định cổng dễ va chạm khi CI chạy song song.
-- Tách **tài khoản service** (dùng search/modify) khỏi **người dùng** (dùng thử xác thực), không dùng bind admin cho mọi kịch bản.
-- CA, certificate, truststore và credential trong test phải được tạo riêng; password từ secret CI hoặc fixture test không nhạy cảm, không đưa vào log.
-- Chạy TLS truststore khác nhau ở **JVM/process riêng** nếu cấu hình bằng system properties `javax.net.ssl.*`; thay đổi global properties giữa các test song song có thể gây nhiễu và kết quả giả.
-- Với referral, chỉ dùng host nằm trong mạng test được cho phép; không để server test trỏ tùy ý ra Internet hoặc LDAP nội bộ thật.
+- Use a test namespace such as `dc=example,dc=test`, synthetic entries, and least-privilege bind accounts.
+- Initialize LDIF/schemas via controlled fixtures; reset each test or use dedicated containers/servers to avoid order dependence.
+- Assign server/proxy ports dynamically or lock exclusively; avoid hardcoded ports that collide under parallel CI runs.
+- Separate **service accounts** (search/modify) from **user accounts** (authentication checks) instead of binding as admin for every scenario.
+- Generate dedicated test CAs, certificates, truststores, and credentials; pull secrets from CI secret stores or non-sensitive fixtures, and never print them to logs.
+- Run tests needing different TLS truststores in **separate JVMs/processes** if configured via `javax.net.ssl.*` system properties; mutating global properties across parallel tests causes cross-test interference and false results.
+- For referrals, only point to hosts within the permitted test network; never let a test server refer arbitrarily to the public Internet or real corporate LDAP.
 
-### 4.1. Phụ thuộc kiểm thử
+### 4.1. Test Dependencies
 
-Ví dụ Gradle Kotlin DSL (version do BOM/dependency management của dự án quyết định):
+Example Gradle Kotlin DSL (versions governed by your project's BOM/dependency management):
 
 ```kotlin
 dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("org.mockito:mockito-junit-jupiter")
     testImplementation("org.springframework.ldap:spring-ldap-test")
-    // Chọn runtime LDAP nhúng (ví dụ UnboundID) phù hợp với
-    // phiên bản spring-ldap-test đang sử dụng.
+    // Choose an embedded LDAP runtime (e.g. UnboundID) compatible with
+    // the spring-ldap-test version in use.
 }
 
 tasks.test {
@@ -114,11 +114,11 @@ tasks.test {
 }
 ```
 
-Đây là minh họa, không phải yêu cầu thêm mọi dependency cho một test unit. Xem tài liệu Spring LDAP Testing để lựa chọn `EmbeddedLdapServer` hoặc `TestContextSourceFactoryBean` và dependency cần thiết ở **đúng phiên bản**. Test mTLS, AD referral, reset TCP và DNS nên dùng server/proxy test chuyên biệt; **không tự giả định LDAP nhúng hỗ trợ hết**.
+This is illustrative, not a requirement to add every dependency to a single unit test. Consult the Spring LDAP Testing documentation to choose `EmbeddedLdapServer` or `TestContextSourceFactoryBean` and the **exact compatible versions**. For mTLS, AD referrals, TCP resets, and DNS tests, use dedicated test servers/proxies; **do not assume embedded LDAP supports everything**.
 
-### 4.2. Dữ liệu cố định để đối chiếu
+### 4.2. Baseline Fixture Data
 
-Ví dụ LDIF cho test search:
+Example LDIF for search tests:
 
 ```ldif
 dn: dc=example,dc=test
@@ -141,11 +141,11 @@ cn: An Test
 sn: Test
 ```
 
-Đối với test “không có kết quả”, search `(uid=absent)` dưới `ou=people` đã tồn tại. Đối với test “search base không tồn tại”, search dưới `ou=missing`. Hai trường hợp có ý nghĩa khác nhau và phải được viết thành hai assertion riêng.
+For a "no results" test, search `(uid=absent)` under the existing `ou=people`. For a "missing search base" test, search under `ou=missing`. These two cases mean different things and must be written as two separate assertions.
 
-## 5. Cấu hình `ContextSource` cho môi trường kiểm thử
+## 5. Configuring `ContextSource` for the Test Environment
 
-Ví dụ dùng `LdapContextSource` với cấu hình từ test environment. `ldapUrl` có thể là `ldaps://ldap.test.internal:1636` hoặc endpoint LDAP được bật StartTLS theo harness tương ứng.
+Example configuring `LdapContextSource` from test environment parameters. `ldapUrl` may be `ldaps://ldap.test.internal:1636` or a StartTLS-enabled LDAP endpoint per your test harness.
 
 ```java
 import java.util.HashMap;
@@ -171,12 +171,12 @@ public final class TestDirectoryClients {
         source.setReferral("ignore");
 
         Map<String, Object> environment = new HashMap<>();
-        // Dành cho JNDI LDAP provider của Oracle/OpenJDK:
+        // For the Oracle/OpenJDK JNDI LDAP provider:
         environment.put("com.sun.jndi.ldap.connect.timeout", "800");
         environment.put("com.sun.jndi.ldap.read.timeout", "1200");
         source.setBaseEnvironmentProperties(environment);
 
-        // Khi tự tạo thay vì để Spring IoC quản lý:
+        // When instantiated manually rather than managed by Spring IoC:
         source.afterPropertiesSet();
 
         LdapTemplate template = new LdapTemplate(source);
@@ -188,51 +188,51 @@ public final class TestDirectoryClients {
 }
 ```
 
-Lưu ý:
+Notes:
 
-1. `com.sun.jndi.ldap.connect.timeout` và `com.sun.jndi.ldap.read.timeout` là **các property đặc thù của JNDI LDAP provider**, đơn vị mili giây; không phải timeout chung của toàn bộ HTTP request.
-2. Nếu ứng dụng sử dụng provider khác, custom socket factory, StartTLS hoặc cơ chế pooling riêng, cần xác minh cách áp dụng property thực tế.
-3. `setIgnorePartialResultException(false)` là mặc định hiện hành của `LdapTemplate`, giúp exception khi tìm kiếm được báo thay vì bỏ qua.
-4. `setIgnoreSizeLimitExceededException(false)` là thay đổi có chủ đích: mặc định Spring LDAP cho phép **bỏ qua** `SizeLimitExceededException`. Test cần phát hiện sự khác nhau giữa lấy một danh sách giới hạn có chủ đích và yêu cầu phải lấy đủ.
-5. Dùng cấu hình này cho **test client**, không sao chép nguyên timeout ngắn vào production; giá trị cần dựa trên SLA, vị trí mạng và đặc tính server thật.
-6. Với base `dc=example,dc=test`, các DN truyền cho `LdapTemplate` thường tương đối với base, ví dụ `uid=an,ou=people`.
+1. `com.sun.jndi.ldap.connect.timeout` and `com.sun.jndi.ldap.read.timeout` are **JNDI LDAP provider-specific properties** in milliseconds; they are not overall HTTP request timeouts.
+2. If your application uses another provider, a custom socket factory, StartTLS, or a pooling mechanism, verify how these properties are actually applied.
+3. `setIgnorePartialResultException(false)` is the current default on `LdapTemplate`, ensuring search exceptions are surfaced rather than ignored.
+4. `setIgnoreSizeLimitExceededException(false)` is an intentional change: by default, Spring LDAP allows **ignoring** `SizeLimitExceededException`. Tests should detect the difference between intentionally reading a capped list and requiring complete results.
+5. Use these short timeouts for **test clients**, not copied verbatim into production; production values must reflect SLAs, network topology, and real server characteristics.
+6. With base `dc=example,dc=test`, DNs passed to `LdapTemplate` are typically relative to the base, such as `uid=an,ou=people`.
 
-## 6. Kiểm thử TLS/LDAPS và StartTLS
+## 6. Testing TLS/LDAPS and StartTLS
 
-Một bộ TLS test tối thiểu phải có cả **positive test** và **negative test**. Chỉ thấy cổng `636` mở hoặc LDAP bind thành công **không tự chứng minh** hostname và chứng chỉ được kiểm tra đúng.
+A minimal TLS test suite must include both **positive tests** and **negative tests**. Seeing port `636` open or a successful LDAP bind **does not prove** that hostnames and certificates are properly verified.
 
-### 6.1. Ma trận chứng chỉ và kết nối
+### 6.1. Certificate and Connection Matrix
 
-| Test | Cấu hình | Kết quả mong đợi |
+| Test | Configuration | Expected Result |
 | --- | --- | --- |
-| TLS-01 | Server dùng certificate hợp lệ do CA test mà client tin cậy cấp; hostname đúng SAN | TLS handshake và LDAP bind thành công |
-| TLS-02 | Cùng server, client không tin CA đó | Handshake thất bại; **không** tự bypass truststore |
-| TLS-03 | CA được tin nhưng client dùng hostname **không trùng SAN** | Không được coi là kết nối hợp lệ nếu hostname verification bật đúng |
-| TLS-04 | Certificate hết hạn hoặc chưa có hiệu lực | Kết nối bị từ chối theo chính sách validation |
-| TLS-05 | Thiếu intermediate certificate trong chain (khi client không dựng được chain) | TLS validation thất bại |
-| TLS-06 | Server chỉ cho phép TLS/cipher mà client đã cấm | Handshake thất bại; báo lỗi cấu hình/chính sách |
-| TLS-07 | Tài khoản bind sai nhưng TLS hợp lệ | **Authentication failure**, không nhầm với handshake failure |
-| TLS-08 | Mở LDAP thường khi chính sách bắt buộc TLS trước bind | Không gửi credential bằng simple bind qua kênh chưa được bảo vệ |
-| TLS-09 | StartTLS upgrade thất bại | Không tiếp tục simple bind bằng credential trên kênh chưa mã hóa |
-| TLS-10 | LDAP proxy/server đóng socket giữa handshake | Báo lỗi kết nối/TLS, không trả “entry không tồn tại” |
+| TLS-01 | Server uses a valid certificate issued by a test CA trusted by client; hostname matches SAN | TLS handshake and LDAP bind succeed |
+| TLS-02 | Same server, client does not trust that CA | Handshake fails; **never** bypass truststore |
+| TLS-03 | Trusted CA, but client connects with hostname **not matching SAN** | Must not be accepted if hostname verification is properly enabled |
+| TLS-04 | Expired or not-yet-valid certificate | Connection rejected per validation policy |
+| TLS-05 | Missing intermediate certificate in chain (when client cannot build chain) | TLS validation fails |
+| TLS-06 | Server only permits TLS version/cipher disabled by client | Handshake fails; reports config/policy failure |
+| TLS-07 | Valid TLS, wrong bind credentials | **Authentication failure**, not confused with handshake failure |
+| TLS-08 | Plain LDAP attempted when policy mandates TLS before bind | Never sends credentials via simple bind over an unprotected channel |
+| TLS-09 | StartTLS upgrade fails | Does not continue with simple bind credentials over an unencrypted channel |
+| TLS-10 | LDAP proxy/server closes socket mid-handshake | Reports connection/TLS error; never returns "entry not found" |
 
-**Hostname verification** có thể phụ thuộc JDK/provider và cách thiết lập StartTLS; test phải xác minh trên client/configuration **thực sự dùng trong ứng dụng**, thay vì giả định một API gọi `ldaps://` là đã an toàn. Không dùng `TrustManager` chấp nhận mọi certificate, tắt endpoint identification hoặc đặt cờ tương đương để làm test pass.
+**Hostname verification** can depend on JDK/provider behavior and StartTLS setup; tests must verify the **actual client/configuration used by the application**, rather than assuming calling an `ldaps://` API is automatically safe. Never use an accept-all `TrustManager`, disable endpoint identification, or toggle equivalent flags just to make tests pass.
 
-### 6.2. Kiểm thử bằng hai truststore tách biệt
+### 6.2. Testing with Two Separate Truststores
 
-Test harness cần tạo:
+The test harness should generate:
 
 ```text
 test-ca.pem
 server-valid.crt + server-valid.key
 server-wrong-host.crt + server-wrong-host.key
-client-trust-valid.p12   (chứa CA test)
-client-trust-empty.p12   (không tin CA test)
+client-trust-valid.p12   (contains test CA)
+client-trust-empty.p12   (does not trust test CA)
 ```
 
-**Các tệp trên là mô tả fixture**, không phải tệp đã được tạo trong project. Đừng commit private key thật hoặc gửi truststore chứa bí mật qua log/artifact công khai. Khi test bằng `javax.net.ssl.trustStore`, truyền cấu hình khi khởi động JVM test hoặc qua cấu hình SSL context chuyên dụng được provider hỗ trợ; không thay đổi global JSSE properties giữa các test chạy song song.
+**These filenames describe fixtures**, not pre-existing files in the project. Never commit real private keys or expose truststores containing secrets in public logs/artifacts. When testing via `javax.net.ssl.trustStore`, pass the properties at test JVM startup or via a provider-supported custom SSL context; do not mutate global JSSE properties across parallel tests.
 
-Ví dụ thiết lập test JVM riêng:
+Example setup for an isolated test JVM:
 
 ```text
 -Djavax.net.ssl.trustStore=/path/to/client-trust-valid.p12
@@ -240,13 +240,13 @@ Ví dụ thiết lập test JVM riêng:
 -Djavax.net.ssl.trustStorePassword=<test-secret-from-CI>
 ```
 
-Đây là **ví dụ cấu hình**, không nên ghi password trong lệnh shell được CI log lại. Có thể chuyển bí mật qua cơ chế bảo mật của runner, keystore credential provider hoặc một tiến trình test chuyên biệt.
+This is a **configuration example**; never write passwords in shell commands logged by CI. Supply secrets via runner secret mechanisms, a keystore credential provider, or an isolated test process.
 
-Các assertion cần kiểm tra: **với truststore hợp lệ**, một LDAP read nhỏ thành công; **với truststore không tin cậy hoặc hostname sai**, thao tác không thành công và exception giữ được nguyên nhân TLS/SSL để chẩn đoán. Không phụ thuộc vào chính xác chuỗi thông báo Java `SSLHandshakeException` vì khác JDK/provider/ngôn ngữ runtime.
+Assertions to check: **with the valid truststore**, a small LDAP read succeeds; **with the untrusted truststore or wrong hostname**, the operation fails and the exception preserves the underlying TLS/SSL cause for diagnostics. Do not rely on the exact `SSLHandshakeException` message string, as it varies across JDKs, providers, and runtime locales.
 
-### 6.3. Test riêng StartTLS
+### 6.3. Dedicated StartTLS Testing
 
-StartTLS **bắt đầu qua kết nối LDAP thường rồi nâng cấp lên TLS trước khi truyền credential nhạy cảm**. Test phải kiểm chứng đúng thứ tự:
+StartTLS **begins over a plain LDAP connection and upgrades to TLS before transmitting sensitive credentials**. Tests must verify the exact sequence:
 
 ```text
 Open TCP/LDAP connection
@@ -254,61 +254,61 @@ Open TCP/LDAP connection
     ▼
 StartTLS extended operation
     │
-    ├── Upgrade thành công → xác thực, search, modify
-    └── Upgrade thất bại    → dừng / đóng connection, không simple bind
+    ├── Upgrade succeeds → authenticate, search, modify
+    └── Upgrade fails    → abort / close connection, no simple bind
 ```
 
-Đừng dùng test LDAPS làm bằng chứng đã kiểm thử StartTLS: chúng có vòng đời và cơ chế cấu hình khác nhau. Nếu production không dùng StartTLS, có thể bỏ nhóm test này; nếu dùng, cần bao phủ handshake fail, close/reopen, reuse context và chính sách pooling tương ứng.
+Do not treat LDAPS tests as proof that StartTLS has been tested: they have different lifecycles and configuration mechanics. If production does not use StartTLS, you may omit this group; if it does, cover handshake failure, close/reopen, context reuse, and pooling policies accordingly.
 
-## 7. Phân biệt bốn loại timeout bằng test
+## 7. Distinguishing Four Timeout Types with Tests
 
-### 7.1. Bốn loại giới hạn
+### 7.1. Four Kinds of Limits
 
-| Giới hạn | Cấu hình/nguồn | Mô phỏng | Điều phải chứng minh |
+| Limit | Config/Source | Simulation | What Must Be Proven |
 | --- | --- | --- | --- |
-| **Connect timeout** | `com.sun.jndi.ldap.connect.timeout` | Chặn hoàn toàn kết nối tới IP/port test theo cách khiến connect không hoàn tất | Client ngừng chờ trong ngân sách hợp lý và không coi là sai mật khẩu |
-| **Read timeout** | `com.sun.jndi.ldap.read.timeout` | Cho thiết lập TCP, nhận request nhưng trì hoãn/không gửi LDAP response | Client báo lỗi chờ phản hồi, phân biệt với connect failure |
-| **Search time limit** | `SearchControls.setTimeLimit` hoặc `LdapTemplate.setDefaultTimeLimit`; server limit | Chạy một query bị giới hạn thời gian | Có thể nhận `TimeLimitExceededException`/LDAP `3`; không nhầm với socket timeout |
-| **Deadline tổng** | Service/gateway/test harness | Nhiều bước kết nối/search/retry cùng kéo dài | Toàn bộ request dừng đúng ngân sách, không chỉ mỗi socket operation |
+| **Connect timeout** | `com.sun.jndi.ldap.connect.timeout` | Block connections to the test IP/port so TCP connect never completes | Client stops waiting within a reasonable budget and does not treat it as a wrong password |
+| **Read timeout** | `com.sun.jndi.ldap.read.timeout` | Allow TCP handshake, accept request, then delay/withhold LDAP response | Client reports a response timeout error, distinct from connect failure |
+| **Search time limit** | `SearchControls.setTimeLimit` or `LdapTemplate.setDefaultTimeLimit`; server limit | Run a time-limited query | Can receive `TimeLimitExceededException`/LDAP `3`; not confused with socket timeout |
+| **Overall deadline** | Service/gateway/test harness | Multiple connect/search/retry steps all stall | Entire request stops within budget, not just a single socket call |
 
-Các thuộc tính JNDI là đặc thù provider. **Connect timeout không tương đương TLS handshake timeout** và **read timeout không thay thế deadline tổng**. Đối với môi trường có nhiều URL/failover, thời gian chờ có thể cộng dồn qua các endpoint.
+JNDI properties are provider-specific. **Connect timeout is not equivalent to TLS handshake timeout**, and **read timeout does not replace an overall deadline**. In multi-URL/failover configurations, wait times can accumulate across endpoints.
 
-### 7.2. Thiết kế test connect timeout
+### 7.2. Designing a Connect Timeout Test
 
-Để kiểm tra đúng **timeout** (thay vì “connection refused” tức thì), proxy test cần nhận route nhưng **không hoàn tất connect** ở tầng thích hợp, hoặc môi trường được cấu hình làm TCP handshake không có phản hồi. Nếu proxy chỉ trả RST, client thường nhận `ConnectException` rất nhanh; test đó kiểm tra lỗi kết nối, **không chứng minh connect timeout**.
+To test a true **timeout** (rather than an immediate "connection refused"), the test proxy must accept the route without **completing the connect** at the appropriate layer, or the environment must drop TCP SYN packets without replying. If the proxy simply returns RST, the client usually gets `ConnectException` immediately; that tests connection refusal, **not connect timeout**.
 
-Ví dụ test:
+Example test spec:
 
 ```text
-Given: connect timeout của JNDI provider = 800 ms
-And:   đích được mô phỏng không hoàn tất TCP connect
-When:  tạo LDAP context / thực hiện một lookup
-Then:  nhận lỗi kết nối trong ngân sách test hợp lý
-And:   không tiếp tục xác thực hay search
-And:   không biến exception thành Optional.empty()/false
+Given: JNDI provider connect timeout = 800 ms
+And:   target is simulated never to complete TCP connect
+When:  create LDAP context / perform a lookup
+Then:  receive connection failure within a reasonable test budget
+And:   do not proceed to authentication or search
+And:   do not turn exception into Optional.empty()/false
 ```
 
-Trong CI, dùng khoảng chấp nhận rộng hợp lý (ví dụ “không treo quá deadline được test harness áp đặt”), **không viết assertion chính xác 800 ms ±1 ms**. Scheduling, DNS, khởi tạo JVM, TLS và việc chọn endpoint có thể tạo biến thiên.
+In CI, use a reasonably wide tolerance window (for example, "does not hang beyond a test-harness deadline"); **never write assertions like `800 ms ± 1 ms`**. OS scheduling, DNS, JVM warmup, TLS, and endpoint selection introduce variance.
 
-### 7.3. Thiết kế test read timeout
+### 7.3. Designing a Read Timeout Test
 
-Một proxy hoặc server giả cần **chấp nhận TCP connection** nhưng trì hoãn phản hồi LDAP vượt read timeout:
+A proxy or mock server must **accept the TCP connection** but delay the LDAP response past the read timeout:
 
 ```text
 Given: LDAP TCP connection established
 And:   provider read timeout = 1200 ms
-And:   backend giữ request không phản hồi trong hơn 1200 ms
-When:  client thực hiện LDAP operation
-Then:  operation thất bại có giới hạn thời gian
-And:   lỗi được báo ở nhóm communication/timeout phù hợp
-And:   service KHÔNG trả danh sách rỗng như một search thành công
+And:   backend holds the request without responding for > 1200 ms
+When:  client executes an LDAP operation
+Then:  operation fails within a bounded time
+And:   failure is reported under the right communication/timeout category
+And:   service does NOT return an empty list as if search succeeded
 ```
 
-Khối `assert` nên kiểm tra **hành vi quan sát được** và loại/nhóm lỗi; `SocketTimeoutException` có thể nằm sâu trong chuỗi `cause` hoặc provider có thể dùng wrapper khác. Không phụ thuộc vào một stack trace cố định cho mọi JDK.
+Your `assert` block should check **observable behavior** and error category/type; `SocketTimeoutException` may sit deep in the `cause` chain or the provider may use a different wrapper. Do not depend on an exact stack trace across all JDKs.
 
-### 7.4. Search time limit không phải read timeout
+### 7.4. Search Time Limit Is Not Read Timeout
 
-`LdapTemplate.setDefaultTimeLimit(int)` cấu hình giới hạn tìm kiếm mặc định, đơn vị **mili giây**, cho những search không chỉ định giới hạn riêng. Với API JNDI, `SearchControls.setTimeLimit(int)` cũng nhận mili giây:
+`LdapTemplate.setDefaultTimeLimit(int)` configures the default search time limit in **milliseconds** for searches without an explicit limit. In the JNDI API, `SearchControls.setTimeLimit(int)` also accepts milliseconds:
 
 ```java
 import javax.naming.directory.SearchControls;
@@ -319,20 +319,20 @@ controls.setTimeLimit(1500); // search time limit, ms
 controls.setCountLimit(100);
 ```
 
-Test phải ghi rõ có **server trả `timeLimitExceeded (3)`**, hay socket chờ quá lâu và **client nhận read timeout**. Nếu server trả giới hạn ngay trước lúc socket timeout thì test có thể ném một loại khác so với khi server bị treo; không thể dùng cùng assertion để kết luận cả hai cơ chế hoạt động.
+Tests must distinguish whether **the server returned `timeLimitExceeded (3)`** or the socket waited too long and **the client hit read timeout**. If the server returns the time-limit code just before the socket times out, the test can throw a different exception type than when the server hangs; you cannot use one assertion to conclude both mechanisms work.
 
-Một query nhỏ trên LDAP nhúng có thể chạy quá nhanh để tạo `timeLimitExceeded`. Khi cần kiểm thử đường xử lý exception, unit test có thể **mô phỏng `TimeLimitExceededException`**, còn integration test nên dùng server/fault harness có thể điều khiển giới hạn trả về. Không tạo dữ liệu khổng lồ hoặc query quá nặng trên LDAP production chỉ để ép timeout.
+A tiny query on embedded LDAP may finish too fast to trigger `timeLimitExceeded`. When testing the exception-handling path, unit tests can **simulate `TimeLimitExceededException`**, while integration tests should use a server or fault harness that can control limit responses. Never create huge datasets or abusive queries on production LDAP just to force a timeout.
 
-## 8. Unit test: service phải phân loại lỗi rõ ràng
+## 8. Unit Testing: Service Must Classify Failures Clearly
 
-Giả sử ứng dụng có một service tra cứu entry theo DN. Ta định nghĩa hợp đồng:
+Suppose an application has a service looking up an entry by DN. Define the contract:
 
-- DN không tồn tại → `Optional.empty()`.
-- Lỗi mạng/LDAP unavailable → exception miền `DirectoryUnavailableException`.
-- Referral chưa xử lý hết → exception miền `IncompleteDirectoryResultException`.
-- Hết search time limit → exception miền `DirectoryTimeoutException`.
+- Non-existent DN → `Optional.empty()`.
+- Network/LDAP unavailable → domain exception `DirectoryUnavailableException`.
+- Unresolved referral → domain exception `IncompleteDirectoryResultException`.
+- Search time limit exceeded → domain exception `DirectoryTimeoutException`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Optional;
@@ -357,7 +357,7 @@ public final class SafeDirectoryReader {
 
     public Optional<String> findCnByUid(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -371,7 +371,7 @@ public final class SafeDirectoryReader {
                         Attribute attribute = attrs.get("cn");
                         if (attribute == null || attribute.size() == 0) {
                             throw new IllegalStateException(
-                                    "Entry tồn tại nhưng thiếu cn");
+                                    "Entry exists but is missing cn");
                         }
                         return attribute.get().toString();
                     });
@@ -390,29 +390,29 @@ public final class SafeDirectoryReader {
     public static final class DirectoryUnavailableException
             extends RuntimeException {
         public DirectoryUnavailableException(Throwable cause) {
-            super("LDAP không khả dụng", cause);
+            super("LDAP unavailable", cause);
         }
     }
 
     public static final class DirectoryTimeoutException
             extends RuntimeException {
         public DirectoryTimeoutException(Throwable cause) {
-            super("LDAP search vượt giới hạn thời gian", cause);
+            super("LDAP search exceeded time limit", cause);
         }
     }
 
     public static final class IncompleteDirectoryResultException
             extends RuntimeException {
         public IncompleteDirectoryResultException(Throwable cause) {
-            super("LDAP không thể xác nhận kết quả đầy đủ", cause);
+            super("Unable to verify complete LDAP results", cause);
         }
     }
 }
 ```
 
-Trong thực tế, `PartialResultException` thường xuất hiện ở **search có referral**, còn `lookup` thường không có luồng enumeration nhiều entry tương tự. Ví dụ service trên gom chính sách exception vào một vị trí để dễ test, **không khẳng định `lookup` luôn ném mọi loại exception này**. Để kiểm thử referral có ý nghĩa, dùng thêm **search** ở phần tiếp theo.
+In practice, `PartialResultException` typically arises during **searches with referrals**, whereas `lookup` does not usually stream a multi-entry enumeration in the same way. This sample service centralizes the exception policy in one place for testability, **without claiming `lookup` always throws every one of these exceptions**. To test referrals meaningfully, also use **search** as shown in the next section.
 
-### 8.1. JUnit 5 + Mockito: mạng lỗi không phải not found
+### 8.1. JUnit 5 + Mockito: Network Failure Is Not "Not Found"
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -447,46 +447,46 @@ class SafeDirectoryReaderTest {
 }
 ```
 
-Unit test này chứng minh **nhánh xử lý**: không đánh đồng exception giao tiếp với `Optional.empty()`. Nó **không đo** read timeout thật và không kiểm tra certificate của server; các mục tiêu đó cần integration/fault test.
+This unit test proves the **handling branch**: it does not equate a communication exception with `Optional.empty()`. It does **not measure** real read timeouts or verify server certificates; those goals require integration/fault tests.
 
-### 8.2. Thử nghiệm phân loại theo bảng
+### 8.2. Tabular Exception Classification Testing
 
-Bộ unit test nên mô phỏng lần lượt các exception được Spring LDAP chuyển từ JNDI:
+The unit test suite should systematically simulate each Spring LDAP exception translated from JNDI:
 
-| Mock ném ra | Kỳ vọng service |
+| Mock Throws | Expected Service Outcome |
 | --- | --- |
-| `org.springframework.ldap.NameNotFoundException` | `Optional.empty()` cho `lookup` một DN |
+| `org.springframework.ldap.NameNotFoundException` | `Optional.empty()` for single-DN `lookup` |
 | `org.springframework.ldap.CommunicationException` | `DirectoryUnavailableException` |
 | `org.springframework.ldap.ServiceUnavailableException` | `DirectoryUnavailableException` |
 | `org.springframework.ldap.TimeLimitExceededException` | `DirectoryTimeoutException` |
 | `org.springframework.ldap.PartialResultException` | `IncompleteDirectoryResultException` |
-| `org.springframework.ldap.NoPermissionException` | Không bị chuyển thành “không thấy entry”; xử lý phân quyền riêng |
-| `org.springframework.ldap.AuthenticationException` | Không bị chuyển thành sai password của người dùng khi đang dùng service account |
+| `org.springframework.ldap.NoPermissionException` | Not translated to "entry not found"; handle authorization separately |
+| `org.springframework.ldap.AuthenticationException` | Not translated to wrong end-user password when using a service account |
 
-**Bắt đúng package:** dùng `org.springframework.ldap.*` quanh `LdapTemplate`; JNDI ném các exception checked `javax.naming.*` mà Spring LDAP thường đã chuyển đổi. Không dùng `catch (Exception)` để tạo kết quả rỗng cho mọi lỗi.
+**Catch the right package:** catch `org.springframework.ldap.*` around `LdapTemplate`; JNDI throws checked `javax.naming.*` exceptions that Spring LDAP normally translates. Never write `catch (Exception)` to return empty results for every failure.
 
-## 9. Kiểm thử referral và kết quả không đầy đủ
+## 9. Testing Referrals and Incomplete Results
 
-LDAP referral xuất hiện khi server chỉ nơi có dữ liệu ở naming context khác. Một search có thể nhận một số entry ở server A và `SearchResultReference` hướng đến server B. Nếu client không theo được reference, JNDI/Spring LDAP có thể báo `PartialResultException`.
+An LDAP referral occurs when a server indicates that requested data resides in another naming context. A search may receive some entries from server A plus a `SearchResultReference` pointing to server B. If the client cannot follow the reference, JNDI/Spring LDAP may report `PartialResultException`.
 
-### 9.1. Ma trận referral
+### 9.1. Referral Matrix
 
-| Case | `ContextSource` referral mode | Cấu hình | Kết quả cần kiểm tra |
+| Case | `ContextSource` Referral Mode | Configuration | Outcome to Verify |
 | --- | --- | --- | --- |
-| REF-01 | `ignore` | Search cục bộ không có referral | Trả danh sách đúng trong scope được hỏi |
-| REF-02 | `ignore` | Có continuation reference đến B; B không được xử lý | Có thể ném `PartialResultException`; không khẳng định coverage toàn hệ thống |
-| REF-03 | `follow` | B hợp lệ, reachable, được phép truy cập | Client cố theo referral; xác minh entry từ nguồn mong đợi và bảo mật |
-| REF-04 | `follow` | B không reachable | Có timeout/lỗi, không được coi dữ liệu A là kết quả toàn bộ |
-| REF-05 | `follow` | Referral đến host ngoài allowlist | Không gửi credential/dữ liệu nhạy cảm đến host lạ |
-| REF-06 | `throw` | Server gửi referral | JNDI có thể ném `ReferralException` cho xử lý thủ công; test ở tầng phù hợp |
-| REF-07 | `ignore` + Spring ignorePartialResultException=true | Referral bị bỏ qua | Search có thể trả dữ liệu cục bộ; caller phải biết **có thể thiếu** |
-| REF-08 | B trả size/time limit | Tổng hợp kết quả A+B | Không báo `complete=true` nếu nguồn B chưa được xử lý đủ |
+| REF-01 | `ignore` | Local search with no referral | Returns expected list within queried scope |
+| REF-02 | `ignore` | Continuation reference to B exists; B is not followed | May throw `PartialResultException`; do not claim directory-wide coverage |
+| REF-03 | `follow` | B is valid, reachable, and permitted | Client follows referral; verify entries from expected source and security |
+| REF-04 | `follow` | B is unreachable | Produces timeout/error; do not treat A's data as the full result |
+| REF-05 | `follow` | Referral points to a host outside the allowlist | Never sends credentials or sensitive data to untrusted hosts |
+| REF-06 | `throw` | Server returns a referral | JNDI may throw `ReferralException` for manual handling; test at the right layer |
+| REF-07 | `ignore` + Spring `ignorePartialResultException=true` | Referral is suppressed | Search may return local data; caller must know results **may be incomplete** |
+| REF-08 | B returns size/time limit | Aggregated A+B results | Never report `complete=true` if source B was not fully processed |
 
-**Lưu ý:** chế độ `ignore` có thể khiến JNDI gửi **ManageDsaIT control** trong LDAPv3; cách server hỗ trợ control/referral quyết định liệu `PartialResultException` xuất hiện. **Không đặt assertion “ignore phải luôn ném exception”** trên mọi server. Hãy ghi rõ topology và hành vi mong đợi của provider đang kiểm thử.
+**Note:** `ignore` mode can cause JNDI to send the **ManageDsaIT control** in LDAPv3; how the server handles that control/referral determines whether `PartialResultException` is raised. **Do not assert "ignore must always throw an exception"** across every server. Document the topology and expected behavior of the provider under test.
 
-### 9.2. Unit test riêng cho search
+### 9.2. Dedicated Unit Test for Search
 
-Sử dụng query builder để không ghép filter bằng chuỗi từ input:
+Use the query builder rather than concatenating filters from raw input:
 
 ```java
 import java.util.List;
@@ -510,13 +510,13 @@ public final class StrictPeopleSearch {
                             String.valueOf(attrs.get("uid").get()));
         } catch (PartialResultException ex) {
             throw new IllegalStateException(
-                    "Không thể xác nhận search LDAP đã đủ kết quả", ex);
+                    "Unable to verify that LDAP search returned complete results", ex);
         }
     }
 }
 ```
 
-Kiểm thử mock:
+Mock test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -550,87 +550,87 @@ class StrictPeopleSearchTest {
 }
 ```
 
-**Giới hạn của test:** khi `LdapTemplate.setIgnorePartialResultException(true)`, exception được bỏ qua **bên trong template** nên service **không có cờ nào tự động cho biết bị bỏ qua**. Với API yêu cầu kết quả đầy đủ, nên cấu hình strict policy và kiểm soát phạm vi nguồn từ đầu; mock service không chứng minh đã tìm đủ mọi domain.
+**Test limitation:** when `LdapTemplate.setIgnorePartialResultException(true)` is enabled, the exception is swallowed **inside the template**, leaving the service **without any automatic flag indicating results were skipped**. For APIs requiring complete results, configure strict policies and control source scope up front; service mocks do not prove all domains were searched.
 
-### 9.3. Kiểm thử “không đủ dữ liệu” thực sự
+### 9.3. Testing True "Incomplete Data" Scenarios
 
-Với môi trường A/B, tạo:
+In an A/B environment, create:
 
 ```text
 LDAP-A: uid=an,ou=people,dc=example,dc=test
 LDAP-B: uid=binh,ou=people,dc=branch,dc=test
 ```
 
-Cho một truy vấn nghiệp vụ yêu cầu **hai domain** và kiểm tra:
+Execute a business query requiring **both domains** and check:
 
-- Cả A/B được truy vấn thành công → có An và Bình, `complete=true` chỉ khi điều kiện completeness đã được xác minh.
-- A thành công, B timeout/referral không xử lý được → **không** công bố kết quả “toàn bộ nhân viên” chỉ có An.
-- Nếu API chủ ý “chỉ domain A”, kết quả có An là đúng **trong scope A**, không nói gì về B.
-- Referral tới server B không có TLS hợp lệ → từ chối kết nối, không gửi password sang B trên kênh không đáng tin.
-- Các nguồn trả cùng đối tượng theo nhiều đường → định nghĩa quy tắc de-duplicate; tránh đếm đôi hoặc ghép nhầm identity.
+- Both A and B succeed → returns both An and Binh, with `complete=true` only after completeness criteria are verified.
+- A succeeds while B times out or has an unresolved referral → **do not** publish "all employees" containing only An.
+- If the API explicitly specifies "domain A only," returning An is accurate **within scope A**, making no claim about B.
+- Referral to server B without valid TLS → refuse the connection; never send passwords to B over an untrusted channel.
+- Multiple sources return the same entity via different paths → define deduplication rules to avoid double-counting or identity collisions.
 
-Tính đầy đủ phải được định nghĩa theo **phạm vi nghiệp vụ**, không chỉ bằng việc `LdapTemplate.search(...)` đã trả về `List` không rỗng.
+Completeness must be defined by **business scope**, not merely by whether `LdapTemplate.search(...)` returned a non-empty `List`.
 
-## 10. Fault injection cho lỗi mạng
+## 10. Fault Injection for Network Failures
 
-Tạo các sự cố có kiểm soát bằng proxy mạng test hoặc một server giả. Những công cụ như Toxiproxy, proxy TCP tùy chỉnh hoặc test harness của hệ thống có thể đặt độ trễ, ngắt kết nối và chặn phản hồi. **Không phụ thuộc vào tên sản phẩm**: điều quan trọng là tạo đúng giai đoạn lỗi.
+Inject controlled faults using a test network proxy or a mock/programmable server. Tools such as Toxiproxy, a custom TCP proxy, or a system test harness can introduce latency, drop connections, and block responses. **Do not rely on specific tool names**: what matters is injecting the fault at the exact protocol phase.
 
-### 10.1. Ma trận lỗi mạng
+### 10.1. Network Fault Matrix
 
-| Case | Fault được tạo | Điều cần xác nhận |
+| Case | Fault Injected | What to Verify |
 | --- | --- | --- |
-| NET-01 | Hostname không phân giải | Root cause có thể liên quan DNS; không retry vô hạn |
-| NET-02 | TCP port bị từ chối (RST/refused) | Báo lỗi kết nối nhanh; không gọi là connect timeout nếu không chờ |
-| NET-03 | SYN không có phản hồi / kết nối không hoàn tất | Connect timeout có giới hạn |
-| NET-04 | TCP kết nối được nhưng không nhận LDAP response | Read timeout có giới hạn; không trả kết quả rỗng |
-| NET-05 | TCP reset trong lúc search | Lỗi availability; không coi danh sách đã đọc là toàn bộ |
-| NET-06 | TLS handshake bị treo hoặc đóng giữa chừng | Không gửi simple-bind credential sau handshake thất bại |
-| NET-07 | Idle connection trong pool bị server/load balancer đóng | Không tái sử dụng vô hạn connection hỏng; xử lý loại bỏ hoặc tạo lại |
-| NET-08 | Server A mất, server B còn | Failover theo policy, TLS/ACL/replication được kiểm chứng |
-| NET-09 | Nhiều request đồng thời cùng timeout | Không tạo retry storm; tôn trọng concurrency/deadline |
-| NET-10 | Phản hồi Add/Modify/Delete bị mất **sau khi server xử lý** | Trạng thái ghi chưa rõ; không tự retry write |
+| NET-01 | Unresolvable hostname | Root cause reflects DNS/name resolution; no infinite retries |
+| NET-02 | TCP port refused (RST/refused) | Fast connection error; do not label as connect timeout if it did not wait |
+| NET-03 | Unanswered SYN / connect stalls | Connect timeout is bounded |
+| NET-04 | TCP connected, no LDAP response sent | Read timeout is bounded; never returns empty results |
+| NET-05 | TCP reset mid-search | Availability failure; never treats partially read list as complete |
+| NET-06 | TLS handshake hangs or closes mid-way | Never sends simple-bind credentials after failed handshake |
+| NET-07 | Idle pooled connection closed by server/load balancer | Does not endlessly reuse broken connections; evicts or recreates them |
+| NET-08 | Server A down, Server B up | Failover follows policy; B's TLS/ACL/replication verified |
+| NET-09 | Concurrent requests all timing out | No retry storm; respects concurrency limits and deadlines |
+| NET-10 | Add/Modify/Delete response lost **after server processed it** | Write outcome is unknown; does not auto-retry write |
 
-Nếu test giả chỉ ném một exception trước khi gọi LDAP, nó không thể chứng minh hành vi của client khi socket mất giữa chừng. Vì vậy cần **ít nhất một integration/fault test thật** cho việc “request đã gửi, response bị mất”, bằng server/proxy test có thể điều khiển đúng thời điểm.
+If a mock test simply throws an exception before calling LDAP, it cannot prove how the client behaves when a socket drops mid-flight. Therefore, you need **at least one real integration/fault test** for "request sent, response lost," using a test server or proxy with precise timing control.
 
-### 10.2. Test retry: đo số lần thực hiện, không chỉ kết quả cuối
+### 10.2. Testing Retries: Measure Attempts, Not Only Final Outcomes
 
-Một chiến lược retry đúng cần:
+A sound retry strategy must:
 
-- Phân loại **lỗi có thể tạm thời** so với lỗi cấu hình cố định (DNS sai, truststore sai, bind credential sai, ACL thiếu).
-- Giới hạn số lần thử và **deadline tổng**, không đơn thuần đợi `read.timeout` mỗi lần.
-- Backoff và jitter; giới hạn đồng thời/circuit breaker để tránh dồn tải lên LDAP đang yếu.
-- Phân biệt thao tác **đọc** với **ghi có tác dụng phụ**; không bật retry mù quáng cho `bind`/`modifyAttributes`/`unbind`.
+- Distinguish **potentially transient errors** from persistent configuration errors (wrong DNS, wrong truststore, wrong bind credentials, missing ACLs).
+- Cap retry attempts and enforce an **overall deadline**, instead of blindly waiting a full `read.timeout` on every attempt.
+- Use backoff and jitter, plus concurrency limits or circuit breakers to avoid overloading a struggling LDAP server.
+- Separate **reads** from **side-effecting writes**; never blindly enable retries for `bind`/`modifyAttributes`/`unbind`.
 
-Trong unit test, dùng mock/spy để đo số lần method `lookup`/`search` được gọi. Trong fault test, ghi nhận request **thực tế đến server**; số lần code cố gọi không nhất thiết bằng số request server đã nhận khi có lỗi kết nối.
+In unit tests, use mocks/spies to count how many times `lookup`/`search` is invoked. In fault tests, record requests **actually arriving at the server**; the number of client attempts does not necessarily match the number of requests received by the server during connection failures.
 
-### 10.3. Mất phản hồi sau khi ghi: trạng thái không xác định
+### 10.3. Lost Response After Write: Unknown Outcome
 
 ```text
 Client                     Network proxy                     LDAP
   │                             │                             │
   ├───────────── Add ───────────>│───────────── Add ───────────>│
-  │                             │                             ├─ Entry đã tạo
+  │                             │                             ├─ Entry created
   │                             X<──── response success ──────┤
   │
   ├─ timeout / CommunicationException
   │
-  └─ KHÔNG tự Add lại
-      └─ Đối soát entry / idempotency / source đã nhận request
+  └─ DO NOT automatically re-send Add
+      └─ Reconcile entry / idempotency / whether source received request
 ```
 
-Tiêu chí PASS của test write-outcome-unknown là:
+PASS criteria for the write-outcome-unknown test:
 
-1. Server test **đã tạo entry** trong trường hợp fault được dựng.
-2. Client vẫn nhận timeout hoặc lỗi giao tiếp vì phản hồi bị chặn.
-3. Logic ứng dụng **không tự phát lại Add** chỉ vì nhận `CommunicationException`.
-4. Khi cần, service báo trạng thái chưa xác định/đối soát hoặc đọc lại trạng thái an toàn.
-5. Nếu có retry có chủ đích, nó phải dựa trên hợp đồng idempotent và kiểm chứng dữ liệu, không chỉ coi `NameAlreadyBoundException` là bằng chứng request trước đã thành công.
+1. The test server **actually created the entry** during the injected fault.
+2. The client still receives a timeout or communication error because the response was blocked.
+3. Application logic **does not automatically re-issue Add** just because it caught `CommunicationException`.
+4. When appropriate, the service reports an unknown/reconciliation-needed state or safely reads back state.
+5. If intentional retries exist, they must rely on an idempotent contract and data verification, never treating `NameAlreadyBoundException` alone as proof that the earlier request succeeded.
 
-Với LDAP replication, đọc ngay trên replica khác có thể chưa thấy entry vừa tạo. Test failover phải tính đến giới hạn consistency đó.
+With LDAP replication, immediately reading from another replica may not yet reflect the newly created entry. Failover tests must account for that consistency window.
 
-## 11. Unit test ngăn retry ghi không kiểm soát
+## 11. Unit Test Preventing Uncontrolled Write Retries
 
-Ví dụ service có hợp đồng tạo entry một lần. Khi mất phản hồi, nó **không tự gửi lại** trong cùng lời gọi:
+Example of a service with a single-attempt entry-creation contract. When the response is lost, it **does not re-send** within the same call:
 
 ```java
 import javax.naming.Name;
@@ -650,7 +650,7 @@ public final class OneShotEntryWriter {
         try {
             ldapTemplate.bind(relativeDn, null, attributes);
         } catch (CommunicationException ex) {
-            // Không kết luận server chưa tạo entry.
+            // Do not assume the server failed to create the entry.
             throw new WriteOutcomeUnknownException(ex);
         }
     }
@@ -658,13 +658,13 @@ public final class OneShotEntryWriter {
     public static final class WriteOutcomeUnknownException
             extends RuntimeException {
         public WriteOutcomeUnknownException(Throwable cause) {
-            super("Không xác định được kết quả ghi LDAP", cause);
+            super("LDAP write outcome is unknown", cause);
         }
     }
 }
 ```
 
-Unit test bằng Mockito:
+Unit test with Mockito:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -707,47 +707,47 @@ class OneShotEntryWriterTest {
 }
 ```
 
-Unit test xác nhận service không gọi lệnh tạo lần hai **trong một lần xử lý**. Nó không bảo đảm infrastructure retry tự động ở HTTP client, message broker hoặc proxy đã bị tắt; cần test hệ thống ở lớp ngoài và quan sát số Add thực sự đến LDAP server.
+The unit test proves that the service does not invoke the create command a second time **within a single execution**. It does not guarantee that automatic retries in an outer HTTP client, message broker, or proxy are disabled; test the outer system layers and observe the actual number of Add requests reaching the LDAP server.
 
-## 12. Kiểm thử pooling, failover và thay đổi danh tính
+## 12. Testing Pooling, Failover, and Identity Switching
 
-Với pooling, lỗi mạng có thể chỉ xuất hiện **sau thời gian idle**:
+With pooling, network failures may only surface **after an idle period**:
 
 ```text
-Context được lấy từ pool
-    ├── Connection còn sống → Search thành công
-    └── Connection stale     → reset / timeout
+Context borrowed from pool
+    ├── Connection alive  → Search succeeds
+    └── Connection stale  → reset / timeout
                                   │
                                   ▼
-                     Pool bỏ / tạo lại context phù hợp
+                     Pool discards / recreates context as configured
 ```
 
-Những ca quan trọng:
+Critical test cases:
 
-1. Server test đóng connection sau khi idle, pool vẫn còn reference → client phát hiện connection lỗi, không lặp lại mãi với cùng connection hỏng.
-2. Pool đạt max connections → request phải tuân thủ deadline chờ, không treo vô hạn.
-3. Pool bị đóng/recreate khi ứng dụng shutdown/restart → không rò thread/socket/context.
-4. Bind theo người dùng A và B trong hai request riêng → không tái sử dụng trạng thái A cho B; không lẫn quyền giữa các identity.
-5. Failover từ A sang B → xác minh B có TLS hợp lệ, ACL phù hợp và dữ liệu đủ nhất quán cho query.
+1. Test server closes an idle connection while the pool still holds a reference → client detects the stale connection instead of failing forever on the same broken socket.
+2. Pool reaches max connections → requests honor the wait deadline rather than hanging indefinitely.
+3. Pool closed/recreated during application shutdown/restart → no leaked threads, sockets, or contexts.
+4. Bind as user A and user B in two separate requests → never reuse A's state for B; never mix permissions across identities.
+5. Failover from A to B → verify B has valid TLS, matching ACLs, and sufficiently consistent data for queries.
 
-Không bật pooling tùy tiện cho mọi context được tạo trong quá trình xác thực người dùng, đặc biệt với StartTLS; kiểm tra khả năng hỗ trợ và hướng dẫn của provider. Nếu ứng dụng dùng `PoolingContextSource` hay JNDI pooling, các lựa chọn kiểm tra stale connection có thể khác nhau theo phiên bản; test phải khớp cấu hình đang sử dụng.
+Never blindly enable pooling on every context created during user authentication, especially with StartTLS; verify provider support and guidelines. If the application uses `PoolingContextSource` or JNDI pooling, stale-connection validation options may vary by version; tests must match the configuration in use.
 
-## 13. Tính bảo mật của kết quả test
+## 13. Security Hygiene in Test Outputs
 
-LDAP test thường xử lý credential, DN, membership và attribute nhạy cảm. Một pipeline chạy được nhưng **ghi lộ password ra build log** vẫn là thất bại về bảo mật.
+LDAP tests frequently handle credentials, DNs, group memberships, and sensitive attributes. A passing pipeline that **leaks passwords into build logs** is still a security failure.
 
-### 13.1. Không dùng những mẹo làm test TLS “xanh” giả
+### 13.1. Never Use Shortcuts That Falsely Turn TLS Tests Green
 
-- Không có `TrustManager` tin tất cả certificate.
-- Không tắt hostname verification hoặc chấp nhận certificate hết hạn.
-- Không hạ từ `ldaps://` sang `ldap://` khi test thất bại, trừ khi đó là kịch bản StartTLS được bảo vệ đúng.
-- Không bỏ qua `SSLHandshakeException` để thử simple bind gửi password qua plaintext.
-- Không gửi credential đến referral host ngoài allowlist.
-- Không ghi truststore password, private key hay bind secret vào assertion message/log.
+- No `TrustManager` that trusts every certificate.
+- Never disable hostname verification or accept expired certificates.
+- Never downgrade from `ldaps://` to `ldap://` when tests fail, unless testing a properly secured StartTLS upgrade flow.
+- Never catch and ignore `SSLHandshakeException` to fall back to plaintext simple bind.
+- Never forward credentials to referral hosts outside the allowlist.
+- Never print truststore passwords, private keys, or bind secrets in assertion messages or logs.
 
-### 13.2. Giữ log có ích mà không rò dữ liệu
+### 13.2. Keep Logs Useful Without Leaking Data
 
-Ví dụ bản ghi được làm sạch:
+Example sanitized log record:
 
 ```json
 {
@@ -763,122 +763,122 @@ Ví dụ bản ghi được làm sạch:
 }
 ```
 
-Các tên và mã là **dữ liệu minh họa**, không phải kết quả đo thật. Ghi loại thao tác, endpoint alias, thời gian, số lần thử, root-cause *type*, correlation ID, tình trạng completeness. Tránh log full DN, password, token, filter chứa PII, diagnostic message thô hoặc referral URL chưa được kiểm tra.
+The names and IDs above are **illustrative data**, not real measurements. Log the operation type, endpoint alias, timing, attempt count, root-cause *type*, correlation ID, and completeness status. Avoid logging full DNs, passwords, tokens, filters containing PII, raw diagnostic messages, or unvalidated referral URLs.
 
-### 13.3. Không dùng dữ liệu partial cho quyết định quyền
+### 13.3. Never Make Authorization Decisions from Partial Data
 
-Nếu search membership được dùng để quyết định quyền truy cập:
+If membership searches drive access-control decisions:
 
-- Không biến `PartialResultException` thành `List.of()` rồi suy ra “không có group” như một kết quả đã được xác minh.
-- Nếu không thể xác minh quyền, áp dụng chính sách truy cập an toàn của ứng dụng (thường không cấp quyền mới từ dữ liệu thiếu) **và báo lỗi kiểm tra quyền**, không phát hành kết luận giả.
-- Test nên có tình huống membership chỉ tồn tại ở domain B trong khi B unreachable, để chắc chắn dịch vụ **không cấp quyền sai** và không khẳng định đã truy vấn đủ.
+- Never convert `PartialResultException` into `List.of()` and infer "no groups" as a verified result.
+- When permissions cannot be verified, apply the application's fail-safe policy (typically granting no new access from incomplete data) **and report an authorization-check failure** rather than issuing a false conclusion.
+- Include a test scenario where membership exists only in domain B while B is unreachable, ensuring the service **never grants unauthorized access** and never claims complete lookup coverage.
 
-## 14. Tính ổn định trong CI và tiêu chí PASS/FAIL
+## 14. Stability in CI and PASS/FAIL Criteria
 
-Fault tests có nhiều nguy cơ flaky hơn unit tests. Để kết quả có giá trị:
+Fault tests carry higher flakiness risk than unit tests. To keep results trustworthy:
 
-| Rủi ro trong CI | Cách kiểm soát |
+| CI Risk | Mitigation |
 | --- | --- |
-| Cổng trùng khi chạy song song | Cấp dynamic port, cô lập test network/container |
-| DNS cache của JVM | Dùng topology/hostname rõ ràng và môi trường tách biệt; không dựa vào thời điểm cache hết hạn |
-| Timing phụ thuộc scheduler | Assert hành vi theo deadline đủ rộng, không chính xác từng mili giây |
-| Proxy chưa sẵn sàng | Health-check test server/proxy trước khi gây lỗi |
-| Server test còn dữ liệu từ suite trước | Fixture/reset/isolated container cho từng suite |
-| Truststore global giữa test song song | Tách JVM/process hoặc SSL context theo client |
-| Sự cố chưa đúng giai đoạn | Ghi nhận server có nhận request hay chưa; phân biệt refused/connect timeout/read timeout |
-| Referral bị bỏ qua âm thầm | Kiểm tra cấu hình `ignorePartialResultException` và coverage thực tế |
-| Retry từ tầng ngoài bị bỏ sót | Quan sát cả ứng dụng, HTTP client, message broker và request đích LDAP |
-| Chỉ chạy test thành công | Luôn có negative cases cho TLS, ACL, timeout, referral và network |
+| Port collisions under parallel runs | Use dynamic ports; isolate test networks/containers |
+| JVM DNS caching | Use clear topologies/hostnames and isolated environments; never rely on cache expiration timing |
+| Scheduler-dependent timing | Assert behavior within generous deadline bounds, not exact milliseconds |
+| Proxy not yet ready | Health-check test server/proxy before injecting faults |
+| Test server retains data from earlier suite | Dedicated fixtures/reset/isolated containers per suite |
+| Global truststore shared across parallel tests | Separate JVMs/processes or per-client SSL contexts |
+| Fault injected at the wrong phase | Record whether the server received the request; distinguish refused / connect timeout / read timeout |
+| Referrals silently ignored | Audit `ignorePartialResultException` config and real coverage |
+| Retries from outer layers missed | Observe application, HTTP client, message broker, and actual LDAP requests |
+| Only happy-path tests run | Always include negative tests for TLS, ACLs, timeouts, referrals, and network faults |
 
-Một test **PASS** không chỉ vì “không bị treo” hoặc “exception được ném”; phải chứng minh kết quả đáp ứng hợp đồng:
+A test **PASSES** not merely because "it did not hang" or "an exception was thrown"; it must prove the outcome satisfies the contract:
 
-- Không leak credential.
-- Không coi lỗi mạng là “entry không tồn tại”.
-- Không coi dữ liệu partial là đầy đủ khi nghiệp vụ yêu cầu completeness.
-- Không gửi lại thao tác ghi khi không biết server đã áp dụng hay chưa.
-- Không retry vượt ngân sách hoặc tạo tải không kiểm soát.
-- Không có tác dụng phụ tồn đọng làm ảnh hưởng test tiếp theo.
+- No credential leaks.
+- Network errors are never treated as "entry does not exist."
+- Partial data is never treated as complete when business rules require completeness.
+- Writes are never re-sent when it is unknown whether the server applied them.
+- Retries stay within budget and never generate unbounded load.
+- No leftover side effects pollute subsequent tests.
 
-## 15. Bài thực hành theo từng bước
+## 15. Step-by-Step Hands-On Exercises
 
-### Bài 1 — Test TLS âm tính
+### Exercise 1 — Negative TLS Test
 
-Chuẩn bị một LDAP test server có certificate do CA test cấp. Chạy cùng một lệnh `lookup` trong hai JVM với truststore **tin** và **không tin** CA đó.
+Set up a test LDAP server with a certificate signed by a test CA. Run the exact same `lookup` command in two JVMs using truststores that **trust** and **do not trust** that CA.
 
-**Mục tiêu:** kết nối hợp lệ thành công; trường hợp CA không tin cậy thất bại trước khi thực hiện thao tác LDAP; cả hai test không tắt certificate validation.
+**Goal:** The trusted case succeeds; the untrusted-CA case fails before any LDAP operation runs; neither test disables certificate validation.
 
-### Bài 2 — Phân biệt refused với read timeout
+### Exercise 2 — Distinguish Refused from Read Timeout
 
-Tạo hai fault:
+Inject two faults:
 
-1. Port đóng trả TCP RST nhanh.
-2. Proxy nhận TCP nhưng giữ LDAP response trong thời gian dài hơn read timeout.
+1. A closed port returning a fast TCP RST.
+2. A proxy accepting TCP and withholding the LDAP response longer than the read timeout.
 
-**Mục tiêu:** cả hai được xử lý như lỗi hạ tầng, nhưng **loại nguyên nhân và thời điểm** được ghi nhận khác nhau; không dùng cùng một câu “connect timeout” cho cả hai.
+**Goal:** Both are handled as infrastructure errors, yet **failure category and timing** are recorded differently; do not report "connect timeout" for both.
 
-### Bài 3 — Referral và completeness
+### Exercise 3 — Referrals and Completeness
 
-Chuẩn bị hai nguồn A/B, mỗi nguồn có một user. Định nghĩa API yêu cầu kết quả từ **cả hai**. Làm B unavailable.
+Prepare two sources A and B, each holding one user. Define an API requiring results from **both**. Make B unavailable.
 
-**Mục tiêu:** API không trả danh sách chỉ chứa A như thể là toàn bộ hệ thống. Nếu có chế độ dữ liệu cục bộ, API phải diễn đạt scope và khả năng incomplete.
+**Goal:** The API must not return a list containing only A as if it represented the whole directory. If a local-only fallback mode exists, the API must explicitly communicate scope and potential incompleteness.
 
-### Bài 4 — Timeout sau Add
+### Exercise 4 — Timeout After Add
 
-Proxy chuyển Add tới LDAP server, cho server xử lý, nhưng cố ý chặn phản hồi. Kiểm tra entry thật sau test.
+Have the proxy forward an Add request to the LDAP server, let the server process it, and intentionally block the response. Inspect the real entry afterward.
 
-**Mục tiêu:** client nhìn thấy lỗi chưa xác định; hệ thống không phát lại Add vô điều kiện; cơ chế đối soát hoặc idempotency xử lý trường hợp lần đầu đã thành công.
+**Goal:** The client sees an unknown-outcome error; the system does not unconditionally re-send Add; reconciliation or idempotency handles the case where the first attempt succeeded.
 
-### Bài 5 — Retry storm
+### Exercise 5 — Retry Storm
 
-Mô phỏng nhiều request đọc đồng thời khi server phản hồi chậm. Đếm số request thực tế tới LDAP và độ trễ toàn bộ API.
+Simulate multiple concurrent read requests while the server responds slowly. Count actual requests reaching LDAP and measure total API latency.
 
-**Mục tiêu:** mỗi request có retry hữu hạn và deadline, tổng lượng request không phình vượt ngưỡng cấu hình, circuit breaker/concurrency limit hoạt động nếu hệ thống sử dụng.
+**Goal:** Each request has bounded retries and a deadline; total request volume does not exceed configured limits; circuit breakers/concurrency limits engage if configured.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-**Câu 1.** Unit test mô phỏng `CommunicationException` có chứng minh cấu hình `read.timeout` của JNDI hoạt động không?
+**Question 1.** Does a unit test mocking `CommunicationException` prove that JNDI's `read.timeout` configuration works?
 
-**Đáp án:** Không. Nó chỉ kiểm tra policy xử lý exception. Cần network fault-injection/integration test để đánh giá socket timeout thật.
+**Answer:** No. It only tests the exception-handling policy. Real network fault-injection or integration tests are needed to evaluate actual socket timeouts.
 
-**Câu 2.** Vì sao một test “TCP refused” không đủ để xác nhận connect timeout?
+**Question 2.** Why is a "TCP refused" test insufficient to verify connect timeout?
 
-**Đáp án:** Refused có thể trả lỗi tức thì. Connect timeout cần tình huống không hoàn tất giai đoạn mở kết nối trong thời hạn.
+**Answer:** Connection refusal can fail immediately. Connect timeout requires a scenario where opening the connection does not complete within the configured deadline.
 
-**Câu 3.** Test LDAPS thành công có chứng minh StartTLS an toàn không?
+**Question 3.** Does a passing LDAPS test prove StartTLS is secure?
 
-**Đáp án:** Không. Đây là hai đường khởi tạo TLS khác nhau; StartTLS cần kiểm tra upgrade trước bind và từ chối khi upgrade thất bại.
+**Answer:** No. They are two different TLS initialization paths; StartTLS must be tested to verify the upgrade happens before binding and aborts if the upgrade fails.
 
-**Câu 4.** `LdapTemplate.setIgnorePartialResultException(true)` có làm cho tìm kiếm xuyên nhiều domain đầy đủ không?
+**Question 4.** Does `LdapTemplate.setIgnorePartialResultException(true)` make cross-domain searches complete?
 
-**Đáp án:** Không. Nó bỏ qua exception trong những đường search liên quan; caller có thể mất tín hiệu về referral chưa xử lý.
+**Answer:** No. It suppresses exceptions on relevant search paths; callers can lose the signal that referrals went unresolved.
 
-**Câu 5.** Trong test lỗi mạng sau Add, server đã tạo entry nhưng client timeout. Có nên tự động Add lại?
+**Question 5.** In a network failure test after Add, the server created the entry while the client timed out. Should the client automatically retry Add?
 
-**Đáp án:** Không. Cần xác minh trạng thái/idempotency hoặc báo outcome unknown; Add lại có thể nhận `NameAlreadyBoundException` hoặc tạo tác dụng phụ ngoài dự kiến.
+**Answer:** No. State or idempotency must be verified, or an unknown outcome reported; retrying Add can trigger `NameAlreadyBoundException` or unexpected side effects.
 
-**Câu 6.** Khi referral trỏ đến một host không tin cậy, test cần chứng minh điều gì?
+**Question 6.** When a referral points to an untrusted host, what must the test prove?
 
-**Đáp án:** Client không tự gửi credential hoặc dữ liệu nhạy cảm tới host đó; có chính sách kiểm soát target, TLS và giới hạn referral rõ ràng.
+**Answer:** The client does not automatically send credentials or sensitive data to that host; clear target validation, TLS, and referral limits are enforced.
 
-**Câu 7.** Vì sao LDAP nhúng không đủ để kiểm tra mọi lỗi Active Directory?
+**Question 7.** Why is embedded LDAP insufficient to test every Active Directory failure?
 
-**Đáp án:** Schema, referral/forest, Global Catalog, certificate policy và hành vi lỗi mạng của vendor có thể khác; cần môi trường test đúng tính năng muốn xác minh.
+**Answer:** Schemas, forest referrals, Global Catalog behavior, certificate policies, and vendor-specific network error behaviors may differ; test environments must match the feature being verified.
 
-**Câu 8.** Khi test timeout, nên assert chính xác `elapsed == 1200ms` không?
+**Question 8.** When testing timeouts, should you assert `elapsed == 1200ms` exactly?
 
-**Đáp án:** Không. Đo độ trễ trong ngân sách và biên đủ rộng, kết hợp bằng chứng fault đúng giai đoạn; tránh test flaky do JVM, scheduler hoặc nhiều endpoint.
+**Answer:** No. Measure latency against a budget with generous bounds combined with proof of which stage faulted; avoid flaky tests caused by the JVM, OS scheduler, or multiple endpoints.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): `spring-ldap-test`, embedded LDAP dựa trên UnboundID/ApacheDS và cấu hình fixture.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, referral và các tùy chọn của `LdapTemplate`.
-- [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `setIgnorePartialResultException`, `setIgnoreSizeLimitExceededException`, search time limit và thao tác LDAP.
-- [Spring LDAP API — `LdapContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/LdapContextSource.html): cấu hình và lifecycle context.
-- [Java SE — JNDI `java.naming` module](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/module-summary.html): `com.sun.jndi.ldap.connect.timeout` và `read.timeout` của JDK LDAP provider.
-- [Oracle JNDI — Setting Timeout for LDAP Operations](https://docs.oracle.com/javase/tutorial/jndi/newstuff/readtimeout.html): hành vi `read.timeout`.
-- [Oracle JNDI — Referrals in the JNDI](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html): `ignore`/`follow`/`throw` và ManageDsaIT.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, referral, time/size limit và các mã kết quả.
-- [RFC 4513 — LDAP Authentication and Security](https://www.rfc-editor.org/rfc/rfc4513): xác thực LDAP và bảo vệ thông tin xác thực.
-- [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): cookie paging khi cần lấy nhiều trang kết quả.
+- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): `spring-ldap-test`, embedded LDAP based on UnboundID/ApacheDS, and fixture configuration.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, referrals, and `LdapTemplate` options.
+- [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `setIgnorePartialResultException`, `setIgnoreSizeLimitExceededException`, search time limits, and LDAP operations.
+- [Spring LDAP API — `LdapContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/LdapContextSource.html): context configuration and lifecycle.
+- [Java SE — JNDI `java.naming` module](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/module-summary.html): `com.sun.jndi.ldap.connect.timeout` and `read.timeout` for the JDK LDAP provider.
+- [Oracle JNDI — Setting Timeout for LDAP Operations](https://docs.oracle.com/javase/tutorial/jndi/newstuff/readtimeout.html): `read.timeout` behavior.
+- [Oracle JNDI — Referrals in the JNDI](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html): `ignore`/`follow`/`throw` and ManageDsaIT.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, referrals, time/size limits, and result codes.
+- [RFC 4513 — LDAP Authentication and Security](https://www.rfc-editor.org/rfc/rfc4513): LDAP authentication and protecting credentials.
+- [RFC 2696 — LDAP Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): paging cookies when retrieving multi-page result sets.
 
-**Ghi nhớ:** Một bộ kiểm thử Spring LDAP đáng tin phải chứng minh **đúng hành vi khi phụ thuộc không khỏe**, không chỉ khi mọi thứ thành công. Tách kiểm thử TLS, connect/read/search timeout, referral completeness và network fault theo từng lớp; kiểm tra loại exception đúng package; không bỏ qua lỗi để trả kết quả rỗng; giữ credential an toàn và kiểm soát mọi retry, nhất là sau thao tác ghi có trạng thái chưa xác định.
+**Takeaway:** A trustworthy Spring LDAP test suite must prove **correct behavior when dependencies are unhealthy**, not only when everything succeeds. Test TLS, connect/read/search timeouts, referral completeness, and network faults layer by layer; verify exception types from the right packages; never swallow errors to return empty results; keep credentials safe; and tightly control all retries—especially after write operations whose outcome is unknown.

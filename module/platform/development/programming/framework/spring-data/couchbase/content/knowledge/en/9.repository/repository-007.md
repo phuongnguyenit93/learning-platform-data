@@ -1,24 +1,24 @@
-# Đọc hoặc ghi nhiều tài liệu và giới hạn về tính nguyên tử
+# Reading or Writing Multiple Documents and Limits of Atomicity
 
-Trong module **SPRING_DATA_COUCHBASE**, các repository giúp xử lý một document bằng `findById`, `save` hoặc `deleteById`, và cũng cho phép làm việc với **nhiều document** qua `findAllById`, `saveAll`, `deleteAllById` và các phương thức tìm kiếm danh sách. Tuy nhiên, cần hiểu chính xác: **một phương thức nhận danh sách không có nghĩa toàn bộ thao tác là một giao dịch nguyên tử**.
+In the **SPRING_DATA_COUCHBASE** module, repositories handle a single document via `findById`, `save`, or `deleteById`, and also allow working with **multiple documents** via `findAllById`, `saveAll`, `deleteAllById`, and list-query methods. However, it is essential to understand accurately: **a method accepting a list does not mean the entire operation is an atomic transaction**.
 
-Bài thuộc chương **Repository**, tập trung vào cách đọc, ghi và xóa nhiều document, bảo đảm nào thuộc về **một document**, điều gì có thể xảy ra nếu batch thất bại giữa chừng và khi nào phải dùng **Couchbase transactions** hoặc thiết kế bù trừ. Những kiến thức này gắn với document mapping, bucket/scope/collection, chỉ mục SQL++, CAS/optimistic locking, TTL và cách xử lý reactive của Spring Data Couchbase.
+This lesson belongs to the **Repository** chapter and focuses on how to read, write, and delete multiple documents, which guarantees belong to a **single document**, what can happen if a batch fails midway, and when to use **Couchbase transactions** or compensating designs. These concepts connect to document mapping, bucket/scope/collection, SQL++ indexes, CAS/optimistic locking, TTL, and reactive handling in Spring Data Couchbase.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Dùng các phương thức repository để đọc nhiều ID, lưu nhiều entity và xóa nhiều ID.
-- Hiểu rằng `findAllById` có thể trả **ít phần tử hơn số key được yêu cầu**; không giả định kết quả giữ thứ tự đầu vào.
-- Phân biệt **một lệnh gọi API**, **một nhóm thao tác** và **một transaction**.
-- Giải thích vì sao `saveAll`, `deleteAllById` và chuỗi nhiều `save` thông thường **không mang hợp đồng all-or-nothing**.
-- Dùng `@Version`/CAS để bảo vệ **từng document** mà không nhầm thành bảo đảm tính nguyên tử cho cả nhóm.
-- Lựa chọn transaction, retry có điều kiện, idempotency hoặc quy trình bù trừ cho nghiệp vụ liên quan nhiều document.
-- Đánh giá chi phí đọc theo nhiều key, truy vấn SQL++ theo điều kiện, phân trang và xử lý reactive.
+- Use repository methods to read multiple IDs, save multiple entities, and delete multiple IDs.
+- Understand that `findAllById` may return **fewer elements than the number of requested keys**; never assume results preserve input order.
+- Distinguish **a single API call**, **a group of operations**, and **a transaction**.
+- Explain why `saveAll`, `deleteAllById`, and a sequence of regular `save` calls **do not carry an all-or-nothing contract**.
+- Use `@Version`/CAS to protect **individual documents** without mistaking it for group-wide atomicity.
+- Choose transactions, conditional retries, idempotency, or compensating workflows for multi-document business operations.
+- Evaluate costs for reading by multiple keys, SQL++ queries with predicates, pagination, and reactive processing.
 
-## 2. Một ví dụ xuyên suốt
+## 2. An End-to-End Example
 
-Giả sử hệ thống quản lý khách hàng theo tenant trong:
+Suppose a system manages customers per tenant in:
 
 ```text
 Bucket:      appdata
@@ -26,7 +26,7 @@ Scope:       sales
 Collection:  customers
 ```
 
-Mỗi document có key ổn định:
+Each document has a stable key:
 
 ```text
 customer::tenant-a::C101
@@ -35,7 +35,7 @@ customer::tenant-a::C103
 customer::tenant-b::C101
 ```
 
-Nội dung của `customer::tenant-a::C102`:
+Content of `customer::tenant-a::C102`:
 
 ```json
 {
@@ -47,20 +47,20 @@ Nội dung của `customer::tenant-a::C102`:
 }
 ```
 
-Couchbase lưu **document key** riêng với phần JSON. Key duy nhất **trong một collection**; cùng key có thể xuất hiện ở collection khác. Spring Data ánh xạ key từ thuộc tính `@Id`.
+Couchbase stores the **document key** separately from the JSON body. Keys are unique **within a collection**; the same key may appear in another collection. Spring Data maps the key from the `@Id` property.
 
-Hai nhu cầu thường gặp:
+Two common requirements:
 
-1. **Đã biết danh sách key:** lấy đúng các customer C101, C102 và C103. Đây là bài toán đọc theo định danh.
-2. **Chỉ biết điều kiện:** lấy tất cả customer ACTIVE của tenant A. Đây là bài toán tìm tập document theo thuộc tính, thường được thực hiện bằng SQL++ và cần index thích hợp.
+1. **Key list already known:** fetch exact customers C101, C102, and C103. This is an identifier-based read problem.
+2. **Only criteria known:** fetch all ACTIVE customers of tenant A. This is an attribute-based set query, typically executed via SQL++ and requiring an appropriate index.
 
-Hai cách đọc nhiều document có thể dẫn tới kết quả tương tự, nhưng đường thực thi, chi phí và tính nhất quán khác nhau.
+Both ways of reading multiple documents can yield similar outputs, yet their execution paths, costs, and consistency characteristics differ.
 
-## 3. Entity và repository nền tảng
+## 3. Baseline Entity and Repository
 
-### 3.1. Ánh xạ entity
+### 3.1. Entity Mapping
 
-Ví dụ dùng Spring Data Couchbase, với scope `sales` và collection `customers` đã được tạo và cấu hình kết nối bucket `appdata`.
+The example uses Spring Data Couchbase, assuming scope `sales` and collection `customers` are created and bucket `appdata` connection is configured.
 
 ```java
 package com.example.customer;
@@ -141,11 +141,11 @@ public class Customer {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Id String id` chính là **document key**.
-- `@Version Long version` tích hợp cơ chế **CAS** cho optimistic locking khi Spring Data thực hiện thao tác ghi được hỗ trợ. Version có chức năng kiểm tra cập nhật đồng thời, không phải key hoặc tổng số lần cập nhật nghiệp vụ.
-- `@Scope`/`@Collection` chọn collection đích. Annotation không tự tạo collection và không cấp quyền truy cập.
+- `@Id String id` is the **document key**.
+- `@Version Long version` integrates **CAS** for optimistic locking when Spring Data performs supported write operations. Version serves concurrency checking, not as a key or business update counter.
+- `@Scope`/`@Collection` select the target collection. Annotations do not automatically create collections or grant access permissions.
 
 ### 3.2. Repository
 
@@ -163,22 +163,22 @@ public interface CustomerRepository
 }
 ```
 
-`CouchbaseRepository<Customer, String>` cung cấp các phương thức CRUD kế thừa từ hệ thống repository Spring Data. Đối với bài này, quan tâm nhất đến:
+`CouchbaseRepository<Customer, String>` provides CRUD methods inherited from the Spring Data repository hierarchy. For this lesson, focus especially on:
 
-| Phương thức | Ý nghĩa | Dạng kết quả thông thường |
+| Method | Meaning | Typical result shape |
 | --- | --- | --- |
-| `findAllById(Iterable<String> ids)` | Đọc những document có key nằm trong danh sách | `Iterable<Customer>` |
-| `saveAll(Iterable<Customer> entities)` | Lưu các entity được cung cấp | `Iterable<Customer>` |
-| `deleteAllById(Iterable<? extends String> ids)` | Xóa các document theo những key đã cho | `void` |
-| `deleteAll(Iterable<? extends Customer> entities)` | Xóa những entity được cung cấp | `void` |
-| `findAll()` | Tìm tập document thuộc repository | `Iterable<Customer>` |
-| `findByTenantIdAndStatus(...)` | Lọc theo trường JSON | `List<Customer>` |
+| `findAllById(Iterable<String> ids)` | Reads documents whose keys are in the supplied list | `Iterable<Customer>` |
+| `saveAll(Iterable<Customer> entities)` | Saves the provided entities | `Iterable<Customer>` |
+| `deleteAllById(Iterable<? extends String> ids)` | Deletes documents for the given keys | `void` |
+| `deleteAll(Iterable<? extends Customer> entities)` | Deletes the provided entities | `void` |
+| `findAll()` | Finds the document set belonging to the repository | `Iterable<Customer>` |
+| `findByTenantIdAndStatus(...)` | Filters by JSON fields | `List<Customer>` |
 
-Chữ **All** thể hiện phạm vi nhiều phần tử, **không phải một cam kết transaction**. Các chi tiết về batch, sự song song, thứ tự thực thi, số lần truy cập mạng và loại lỗi tùy phiên bản/implementation; không suy đoán chúng chỉ từ tên phương thức.
+The word **All** indicates multi-element scope, **not a transaction guarantee**. Details about batching, parallelism, execution order, network round trips, and exception types vary by version/implementation; do not deduce them from method names alone.
 
-## 4. Đọc nhiều document theo danh sách key
+## 4. Reading Multiple Documents by a Key List
 
-### 4.1. Dùng `findAllById`
+### 4.1. Using `findAllById`
 
 ```java
 List<String> keys = List.of(
@@ -193,18 +193,18 @@ for (Customer customer : found) {
 }
 ```
 
-Giả sử C101 và C102 tồn tại, còn C999 không tồn tại. Theo hợp đồng repository, kết quả có thể chỉ chứa **hai entity được tìm thấy**. Đừng mong đợi một `null` hoặc `Optional.empty()` tại vị trí thứ ba trong `Iterable<Customer>`.
+Suppose C101 and C102 exist while C999 does not. By the repository contract, the result may contain only **the two found entities**. Do not expect a `null` or `Optional.empty()` at the third position of `Iterable<Customer>`.
 
-Đặc biệt:
+Specifically:
 
-- **Không bảo đảm một kết quả cho mỗi key đầu vào.** Key không tìm thấy sẽ không tạo entity hợp lệ.
-- **Không mặc định cùng thứ tự với key đầu vào.** Nếu UI cần hiển thị đúng thứ tự lựa chọn, phải tự sắp xếp/đối chiếu.
-- **Không suy ra snapshot nhiều document.** Nếu một document bị thay đổi/xóa trong khi batch đang đọc, các phần tử có thể phản ánh những thời điểm khác nhau.
-- **Không suy ra phân trang.** `findAllById` dùng một danh sách key đã biết; nó không thay thế truy vấn danh sách theo điều kiện có `Pageable`.
+- **No guarantee of one output per input key.** Missing keys produce no entity.
+- **No default guarantee of matching input key order.** If the UI must display results in selection order, sort or map them yourself.
+- **Does not imply a multi-document snapshot.** If a document is modified or deleted while the batch is being read, items may reflect different points in time.
+- **Does not imply pagination.** `findAllById` takes a known key list; it does not replace a filtered list query with `Pageable`.
 
-### 4.2. Giữ thứ tự và báo những key còn thiếu
+### 4.2. Preserving Order and Reporting Missing Keys
 
-Nếu API cần phản hồi **đúng một dòng cho mỗi key yêu cầu**, hãy đối chiếu kết quả qua map. Ví dụ Java 17+:
+If an API must return **exactly one row per requested key**, reconcile results through a map. Java 17+ example:
 
 ```java
 package com.example.customer;
@@ -244,22 +244,22 @@ public class CustomerLookupService {
 }
 ```
 
-Nếu đầu vào là `[C101, C999, C102]`, kết quả giữ vị trí yêu cầu, và mỗi `LookupResult` cho biết có/không có entity tương ứng. Trường hợp người dùng truyền **key trùng** thì danh sách đầu ra vẫn có dòng cho từng vị trí, nhưng map chỉ giữ một entity cho mỗi key.
+If the input is `[C101, C999, C102]`, the output preserves requested positions, and each `LookupResult` indicates presence or absence of the corresponding entity. If callers pass **duplicate keys**, the output list still has a row per position, while the map keeps one entity per key.
 
-Mẫu này giải quyết **cách biểu diễn kết quả**. Nó không làm cho các lần đọc trở thành một snapshot nguyên tử hoặc đảm bảo từng key không đổi giữa lúc đọc và phản hồi.
+This pattern solves **result representation**. It does not turn the reads into an atomic snapshot or guarantee that keys remain unchanged between reading and responding.
 
-### 4.3. Khi nào dùng SQL++ thay vì danh sách key?
+### 4.3. When to Use SQL++ Instead of a Key List?
 
-Nếu chỉ biết `tenantId` và `status`, không thể lấy tất cả document bằng cách gọi `findAllById` với một prefix như `customer::tenant-a::`. API key-value cần **key hoàn chỉnh**.
+If you only know `tenantId` and `status`, you cannot retrieve all matching documents by calling `findAllById` with a prefix like `customer::tenant-a::`. The key-value API requires **complete keys**.
 
-Với truy vấn:
+With the query:
 
 ```java
 List<Customer> active =
         repository.findByTenantIdAndStatus("tenant-a", "ACTIVE");
 ```
 
-Spring Data thường dùng SQL++ theo trường JSON. Cần index tương ứng, ví dụ:
+Spring Data typically executes SQL++ over JSON fields. A corresponding index is needed, for example:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status
@@ -269,11 +269,11 @@ ON `appdata`.`sales`.`customers`(
 );
 ```
 
-Đây là index minh họa; phải kiểm tra `EXPLAIN`, câu query thực tế được Spring Data sinh và workload trước khi chọn index production. Truy vấn SQL++ cũng chịu ảnh hưởng của **scan consistency** vì index có thể cập nhật bất đồng bộ.
+This is an illustrative index; inspect `EXPLAIN`, the actual SQL++ query generated by Spring Data, and your workload before choosing production indexes. SQL++ queries are also subject to **scan consistency** because indexes can update asynchronously.
 
-## 5. Lưu nhiều entity với `saveAll`
+## 5. Saving Multiple Entities with `saveAll`
 
-### 5.1. Lưu một tập entity
+### 5.1. Saving a Collection of Entities
 
 ```java
 List<Customer> customers = List.of(
@@ -293,51 +293,51 @@ List<Customer> customers = List.of(
 Iterable<Customer> saved = repository.saveAll(customers);
 ```
 
-Một lời gọi `saveAll` ngắn hơn việc tự gọi `save` ở nhiều chỗ và có thể được implementation tối ưu cho thao tác nhiều entity. Tuy nhiên, điều quan trọng về mặt nghiệp vụ là:
+A single `saveAll` call is shorter than calling `save` in multiple places and may be optimized by the implementation for multi-entity operations. However, what matters from a business standpoint is:
 
-**`saveAll(customers)` không tự hứa rằng hoặc cả C201–C203 đều được ghi, hoặc không document nào được ghi.**
+**`saveAll(customers)` does not promise that either all of C201–C203 are written or none are written.**
 
-Giả sử C201 và C202 đã được lưu, rồi thao tác với C203 gặp lỗi xung đột, timeout hoặc lỗi hạ tầng. Không nên mặc định hai lần ghi trước sẽ tự rollback. Phạm vi commit thực tế cần được xác minh bằng kết quả, lỗi và trạng thái lưu trữ.
+Suppose C201 and C202 have already been saved, and then saving C203 encounters a conflict, timeout, or infrastructure error. Do not assume the earlier two writes will automatically roll back. The actual committed scope must be verified via results, errors, and persisted state.
 
-### 5.2. Một phương thức, nhiều thay đổi
+### 5.2. One Method, Multiple Mutations
 
 ```mermaid
 flowchart TD
-    A["saveAll: C201, C202, C203"] --> B["Ghi C201"]
-    B --> C["Ghi C202"]
-    C --> D["Ghi C203"]
-    B --> E["C201 có thể đã commit"]
-    C --> F["C202 có thể đã commit"]
-    D --> G{"C203 thành công?"}
-    G -->|Có| H["Batch hoàn tất"]
-    G -->|Lỗi| I["Batch thất bại ở mức lời gọi"]
-    I --> J["Kiểm tra các document đã lưu"]
+    A["saveAll: C201, C202, C203"] --> B["Write C201"]
+    B --> C["Write C202"]
+    C --> D["Write C203"]
+    B --> E["C201 may have already committed"]
+    C --> F["C202 may have already committed"]
+    D --> G{"C203 succeeded?"}
+    G -->|Yes| H["Batch completed"]
+    G -->|Error| I["Batch failed at call level"]
+    I --> J["Inspect saved documents"]
 ```
 
-Sơ đồ **minh họa khả năng hoàn tất một phần**, không mô tả thứ tự hoặc lịch thực thi bắt buộc của implementation. Một số phương thức có thể xử lý tuần tự, song song hoặc theo cơ chế khác. Đừng dùng vị trí phần tử gây lỗi để kết luận chính xác những phần tử nào đã commit.
+The diagram **illustrates the possibility of partial completion**, not a mandatory execution order or schedule of an implementation. Some methods may process sequentially, in parallel, or via another mechanism. Do not use the failing element's index to deduce precisely which elements committed.
 
-Phải phân biệt:
+Distinguish clearly:
 
-- **Atomicity của một mutation trên một document:** thao tác ghi riêng lẻ được Couchbase thực hiện nguyên tử đối với document đó theo API và điều kiện ghi.
-- **Atomicity của một batch:** mọi mutation được cam kết như **một đơn vị**. Thao tác repository thông thường không cung cấp bảo đảm này.
-- **Durability:** mức độ ghi được xác nhận/tồn tại khi nút gặp sự cố. Durability khác với atomicity và không tự biến batch thành transaction.
-- **Isolation:** các thao tác đồng thời nhìn thấy thay đổi của nhau như thế nào. CAS trên từng document không tạo snapshot thống nhất cho toàn batch.
+- **Single-document mutation atomicity:** an individual write operation is executed atomically by Couchbase for that document according to the API and write conditions.
+- **Batch atomicity:** all mutations commit as **a single unit**. Standard repository operations do not provide this guarantee.
+- **Durability:** the level of write acknowledgment/persistence across node failures. Durability is distinct from atomicity and does not turn a batch into a transaction.
+- **Isolation:** how concurrent operations observe each other's changes. Per-document CAS does not establish a unified snapshot across an entire batch.
 
-### 5.3. `saveAll` không đồng nghĩa insert-only
+### 5.3. `saveAll` Does Not Mean Insert-Only
 
-Một entity có `@Id` được cấp sẵn không chứng minh key chưa tồn tại. Đường ghi của `save`/`saveAll` phụ thuộc trạng thái mới/cũ, `@Version`, mapping và phiên bản Spring Data Couchbase. Với yêu cầu **chỉ thêm document chưa tồn tại**, không nên dùng `saveAll` và giả định nó sẽ luôn từ chối mọi key trùng.
+An entity with a pre-assigned `@Id` does not prove the key does not exist yet. The write path of `save`/`saveAll` depends on new/existing state, `@Version`, mapping, and the Spring Data Couchbase version. When business rules require **adding only documents that do not already exist**, do not use `saveAll` assuming it will always reject every duplicate key.
 
-Thay vào đó:
+Instead:
 
-- Nếu mỗi customer có thể thành công độc lập, dùng **insert-only nguyên tử cho từng key** và báo kết quả riêng từng phần tử.
-- Nếu nghiệp vụ yêu cầu **hoặc tạo toàn bộ hoặc không tạo ai**, dùng transaction được Couchbase và phiên bản API hỗ trợ.
-- Nếu cho phép ghi đè, xác định rõ ngữ nghĩa upsert và kiểm soát CAS/phiên bản khi cần.
+- If each customer can succeed independently, use **atomic insert-only per key** and report per-item results.
+- If business logic requires **create all or create none**, use a transaction supported by Couchbase and your API version.
+- If overwriting is permitted, explicitly define upsert semantics and enforce CAS/versioning where needed.
 
-Cũng không nên dùng `existsById(key)` trước `saveAll` như một cơ chế tránh trùng: trạng thái có thể thay đổi giữa bước kiểm tra và bước ghi (*time-of-check to time-of-use*).
+Also avoid calling `existsById(key)` before `saveAll` as a duplicate guard: state can change between check and write (*time-of-check to time-of-use*).
 
-## 6. Cập nhật nhiều entity và CAS theo từng document
+## 6. Updating Multiple Entities and Per-Document CAS
 
-`@Version` giúp Spring Data Couchbase thực hiện **optimistic locking** bằng cơ chế CAS cho các thao tác ghi phù hợp. Ví dụ khi sửa điểm tích lũy của hai customer:
+`@Version` enables Spring Data Couchbase to perform **optimistic locking** via CAS on supported write operations. For instance, when updating loyalty points of two customers:
 
 ```java
 Customer first = repository.findById(
@@ -352,19 +352,19 @@ second.setPoints(second.getPoints() + 20);
 repository.saveAll(List.of(first, second));
 ```
 
-Mỗi entity mang version/CAS từ lần đọc của **chính document đó**. Nếu một luồng khác sửa C102 sau khi ứng dụng đọc, việc ghi C102 có thể bị từ chối vì CAS không còn khớp. Điều này giúp tránh *lost update* **trên C102**, nhưng không tự đảo ngược việc C101 có thể đã được ghi thành công.
+Each entity carries the version/CAS from reading **that specific document**. If another thread modified C102 after the application read it, writing C102 can be rejected because CAS no longer matches. This prevents a *lost update* **on C102**, but does not automatically undo C101 if C101 already succeeded.
 
-| Câu hỏi | `@Version`/CAS trên từng document giải quyết? |
+| Question | Does per-document `@Version`/CAS solve it? |
 | --- | --- |
-| Có ai sửa C102 kể từ lúc mình đọc C102 không? | **Có**, kiểm tra điều kiện phiên bản ở lúc ghi |
-| Nếu C102 xung đột, tự rollback C101 đã ghi? | **Không** |
-| Hai document phải đổi điểm cùng lúc hoặc không đổi gì? | **Không**, cần cơ chế transaction hoặc thiết kế khác |
-| Đọc C101 và C102 có phải cùng snapshot logic? | **Không**, không tự có chỉ nhờ CAS |
-| Có thể tự retry toàn bộ batch với version cũ? | **Không nên**; cần đánh giá những gì đã commit và đọc lại trạng thái phù hợp |
+| Did someone edit C102 since we read C102? | **Yes**, checks the version condition at write time |
+| If C102 conflicts, automatically roll back C101? | **No** |
+| Must both documents update points together or change nothing? | **No**, requires transactions or another design |
+| Are reading C101 and C102 from the same logical snapshot? | **No**, not provided by CAS alone |
+| Can you safely retry the entire batch with stale versions? | **No**; assess what committed and re-read current state |
 
-Với các nghiệp vụ như chuyển điểm giữa hai tài khoản, ghi nợ và ghi có vào hai document, chỉ CAS từng document **chưa đủ** để bảo vệ bất biến kiểu “tổng điểm trước và sau không đổi”.
+For workflows such as transferring points between two accounts—debiting and crediting two documents—per-document CAS alone is **not enough** to preserve an invariant like "total points before and after remain unchanged".
 
-## 7. Xóa nhiều document
+## 7. Deleting Multiple Documents
 
 ### 7.1. `deleteAllById`
 
@@ -377,82 +377,82 @@ List<String> keysToDelete = List.of(
 repository.deleteAllById(keysToDelete);
 ```
 
-Lời gọi trên yêu cầu xóa các document theo key. Nó không tự tạo transaction cho cả nhóm. Nếu một lỗi xảy ra, có thể có một số document đã bị xóa, số khác còn tồn tại. Hành vi khi key không tồn tại và loại exception có thể thay đổi theo phiên bản/implementation; nếu API nghiệp vụ cần báo chính xác key nào vắng mặt, phải thiết kế cách đối chiếu riêng.
+This call requests deletion of documents by key. It does not create a group-wide transaction. If an error occurs, some documents may have been deleted while others remain. Behavior for non-existent keys and exception types can vary by version/implementation; if a business API must report exactly which keys were missing, build a dedicated reconciliation step.
 
-### 7.2. `deleteAll(entities)` và `deleteAll()`
+### 7.2. `deleteAll(entities)` and `deleteAll()`
 
-`deleteAll(entities)` nhận một tập entity được cung cấp. Còn `deleteAll()` không có đối số là yêu cầu rất rộng: nó tác động đến tập document mà repository quản lý theo cách triển khai tương ứng, có thể phát sinh truy vấn để xác định tập cần xóa.
+`deleteAll(entities)` accepts a supplied set of entities. Meanwhile, no-argument `deleteAll()` is a very broad request: it affects the document set managed by the repository according to its implementation and may issue a query to identify targets to delete.
 
-Vì vậy:
+Therefore:
 
-- Tránh gọi `deleteAll()` để dọn dữ liệu production nếu chưa xác định chính xác phạm vi tác động.
-- Với dữ liệu cần xóa theo bộ lọc, phải xác định keyspace, loại entity, tenant, điều kiện truy vấn, số lượng bản ghi và rủi ro khi dữ liệu thay đổi giữa bước chọn và bước xóa.
-- Xóa theo danh sách key không tự dọn **tham chiếu nghiệp vụ** trong các document khác.
-- Nếu cần archive trước khi xóa, hai thao tác "ghi archive" và "xóa bản chính" cũng là một nghiệp vụ nhiều document, cần transaction hoặc quy trình phục hồi rõ ràng.
+- Avoid calling `deleteAll()` to purge production data without knowing the exact impact scope.
+- For filtered deletions, verify keyspace, entity type, tenant, query predicates, record count, and the risk of data changing between selection and deletion.
+- Deleting by a key list does not automatically clean up **business references** in other documents.
+- If archiving before deletion is required, the two steps "write archive" and "delete primary" also form a multi-document workflow needing transactions or an explicit recovery process.
 
-## 8. Bảo đảm nào tồn tại khi thao tác nhiều document?
+## 8. Which Guarantees Exist in Multi-Document Operations?
 
-| Cơ chế | Phạm vi bảo vệ | Điều nó **không** tự bảo đảm |
+| Mechanism | Scope of protection | What it does **not** automatically guarantee |
 | --- | --- | --- |
-| Một KV insert/replace/remove | Mutation của **một document** theo key | Các document khác cùng thành công |
-| `@Version`/CAS | Không ghi đè **bản cũ** của từng document khi áp dụng đúng | Rollback các mutation khác đã commit |
-| `saveAll`/`deleteAllById` | API tiện lợi để xử lý nhiều entity/key | All-or-nothing cho cả danh sách |
-| Một số lần `findById` hoặc `findAllById` | Trả dữ liệu theo các key yêu cầu | Snapshot nhất quán xuyên nhiều document |
-| SQL++ với scan consistency mạnh hơn | Giúp index theo kịp mốc ghi nhất định | Tự tạo transaction cho chuỗi đọc–sửa–ghi |
-| Couchbase transactions | Atomic commit cho tập thao tác được hỗ trợ **bên trong giao dịch** | Bao trùm mọi side effect ngoài hệ thống, mọi API tùy ý |
+| Single KV insert/replace/remove | Mutation of **one document** by key | Other documents succeeding together |
+| `@Version`/CAS | Prevents overwriting a **stale copy** of each document when applied properly | Rolling back other already-committed mutations |
+| `saveAll`/`deleteAllById` | Convenient API for handling multiple entities/keys | All-or-nothing across the entire list |
+| Multiple `findById` or `findAllById` calls | Returns data for the requested keys | A consistent snapshot across multiple documents |
+| SQL++ with stronger scan consistency | Helps indexes catch up to a given write point | Creating a transaction for a read–modify–write sequence |
+| Couchbase transactions | Atomic commit for supported operations **inside the transaction** | Covering external side effects or arbitrary non-transactional APIs |
 
-### 8.1. Vì sao gọi nhiều `save` trong một service chưa đủ?
+### 8.1. Why Calling Multiple `save` Methods in a Service Is Not Enough
 
 ```java
 public void movePointsWithoutTransaction(
         Customer a, Customer b, int points) {
 
     a.setPoints(a.getPoints() - points);
-    repository.save(a);  // Có thể đã commit.
+    repository.save(a);  // May have already committed.
 
     b.setPoints(b.getPoints() + points);
-    repository.save(b);  // Có thể thất bại.
+    repository.save(b);  // May fail.
 }
 ```
 
-Nếu ghi A thành công, rồi ghi B thất bại, tổng điểm có thể giảm trong dữ liệu đã lưu. Một exception ném ra ở cuối **không đảo ngược** mutation A.
+If writing A succeeds and writing B fails, total points can decrease in persisted data. Throwing an exception at the end **does not undo** mutation A.
 
-Đây là lý do không thể coi phạm vi một phương thức Java, một request HTTP, một lời gọi `saveAll` hoặc một khối `try/catch` là transaction.
+This is why you must not treat a Java method, an HTTP request, a `saveAll` call, or a `try/catch` block as a transaction boundary.
 
-### 8.2. `@Transactional` cũng cần đúng transaction manager
+### 8.2. `@Transactional` Also Requires the Right Transaction Manager
 
-Nếu cần transaction, phải xác nhận phiên bản Spring Data Couchbase, cấu hình transaction manager và các API tham gia giao dịch thực sự được hỗ trợ. Chỉ thêm `@Transactional` vào phương thức mà không có transaction manager phù hợp, hoặc gọi SDK bên ngoài transaction context, không đảm bảo mọi thao tác Couchbase cùng thuộc một giao dịch.
+If transactions are needed, verify the Spring Data Couchbase version, transaction manager configuration, and that participating APIs are actually supported. Merely annotating a method with `@Transactional` without an appropriate transaction manager, or calling SDK methods outside the transaction context, does not guarantee all Couchbase operations share a single transaction.
 
-Nếu ứng dụng còn ghi vào hệ thống khác như email, message broker hoặc một cơ sở dữ liệu khác, transaction Couchbase **không mặc nhiên** bao trùm các hệ thống đó.
+If the application also writes to external systems such as email, message brokers, or another database, a Couchbase transaction **does not implicitly** cover those systems.
 
-## 9. Khi nghiệp vụ cần all-or-nothing: Couchbase transactions
+## 9. When Business Rules Require All-or-Nothing: Couchbase Transactions
 
-### 9.1. Trường hợp nên dùng
+### 9.1. When to Use Them
 
-Cân nhắc transaction khi có một **bất biến xuyên nhiều document** phải được bảo toàn, ví dụ:
+Consider transactions when a **cross-document invariant** must be preserved, for example:
 
-- Chuyển điểm từ customer A sang customer B, tổng điểm phải không đổi.
-- Tạo đơn hàng và bản ghi phân bổ tồn kho liên quan như một đơn vị.
-- Chuyển một document từ collection hiện hành sang archive, khi nghiệp vụ không cho phép mất hoặc nhân đôi ở trạng thái cam kết.
-- Ghi đồng thời document chính và một document chỉ mục tra cứu do ứng dụng tự quản lý.
+- Transferring points from customer A to customer B while keeping total points constant.
+- Creating an order and its related inventory allocation record as one atomic unit.
+- Moving a document from an active collection to an archive collection where committed state must neither lose nor duplicate it.
+- Writing a primary document and an application-managed lookup index document together.
 
-Couchbase hỗ trợ giao dịch nhiều document qua các API transaction phù hợp. Phạm vi thao tác, isolation, retry, keyspace và cấu hình phụ thuộc phiên bản Couchbase/SDK/Spring Data, vì vậy cần dùng **đúng API trong transaction context** và kiểm tra tài liệu của phiên bản đang triển khai.
+Couchbase supports multi-document transactions through appropriate transaction APIs. Operation scope, isolation, retries, keyspaces, and configuration depend on Couchbase/SDK/Spring Data versions, so use the **correct API inside the transaction context** and check documentation for your deployed version.
 
-### 9.2. Luồng giao dịch ở mức khái niệm
+### 9.2. Conceptual Transaction Flow
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu transaction"] --> B["Đọc A và B trong transaction context"]
-    B --> C["Kiểm tra số điểm, invariant"]
-    C --> D["Tính số điểm mới"]
-    D --> E["Stage thay đổi A"]
-    E --> F["Stage thay đổi B"]
-    F --> G{"Commit thành công?"}
-    G -->|Có| H["Cả hai thay đổi được cam kết"]
-    G -->|Lỗi/abort| I["Không cam kết toàn bộ thay đổi giao dịch"]
+    A["Start transaction"] --> B["Read A and B in transaction context"]
+    B --> C["Check points and invariant"]
+    C --> D["Compute new points"]
+    D --> E["Stage change for A"]
+    E --> F["Stage change for B"]
+    F --> G{"Commit succeeded?"}
+    G -->|Yes| H["Both changes are committed"]
+    G -->|Error/abort| I["None of the transaction changes are committed"]
 ```
 
-**Mã giả** minh họa cách tổ chức, không phải mã gọi trực tiếp repository:
+**Pseudocode** illustrating structure, not direct repository calls:
 
 ```text
 transaction.run(ctx -> {
@@ -466,36 +466,36 @@ transaction.run(ctx -> {
 })
 ```
 
-Trong Java SDK thật, chữ ký `ctx.get`, `ctx.replace` và đối tượng transaction document tuân theo phiên bản SDK; cần dùng API transaction thực tế thay vì trộn lẫn các lời gọi ngoài giao dịch.
+In the real Java SDK, signatures for `ctx.get`, `ctx.replace`, and transaction document objects follow the SDK version; use the real transaction API rather than mixing non-transactional calls.
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-1. Chỉ những thao tác được thực thi **trong transaction context** và được API hỗ trợ mới thuộc transaction đó.
-2. Giao dịch có chi phí phối hợp, thời gian, tài nguyên, conflict và retry. Không dùng transaction để thay thế mọi batch xử lý độc lập.
-3. Transaction có thể retry lambda khi gặp xung đột. Không đặt side effect ngoài Couchbase như gửi email, phát sự kiện không idempotent hoặc gọi dịch vụ tính phí trực tiếp trong lambda.
-4. Xác minh các yêu cầu về server, SDK, timeout và collection liên quan trước khi dùng trong production.
-5. Với yêu cầu cập nhật nhiều hệ thống, cần thiết kế **outbox**, saga hoặc idempotency phù hợp; transaction Couchbase đơn lẻ không biến các hệ thống ngoài Couchbase thành một commit chung.
+1. Only operations executed **inside the transaction context** and supported by the API belong to that transaction.
+2. Transactions incur coordination, latency, resource, conflict, and retry costs. Do not use transactions to replace every independent batch job.
+3. Transactions may retry the lambda on conflict. Do not place external side effects like sending emails, publishing non-idempotent events, or calling billing services directly inside the lambda.
+4. Verify server, SDK, timeout, and collection requirements before production use.
+5. For updates spanning multiple systems, design **outbox**, saga, or idempotency patterns appropriately; a Couchbase transaction alone does not unify external systems into a single commit.
 
-### 9.3. Khi không cần transaction
+### 9.3. When Transactions Are Unnecessary
 
-Nếu cần cập nhật độc lập trạng thái của 1.000 customer và chấp nhận rằng 990 thành công, 10 cần xử lý lại, một batch có báo kết quả riêng có thể phù hợp hơn transaction toàn bộ. Lúc này, nên chia batch nhỏ, ghi nhận danh sách lỗi, thiết kế retry an toàn và idempotency.
+If you need to independently update the status of 1,000 customers and accept that 990 succeed while 10 need reprocessing, a batch reporting per-item results can fit better than one giant transaction. In that case, split into small batches, record error lists, and design safe retries and idempotency.
 
-Lựa chọn giữa transaction và xử lý từng phần xuất phát từ **bất biến nghiệp vụ**, không chỉ từ số document.
+Choosing between transactions and per-item processing comes from **business invariants**, not merely the number of documents.
 
-## 10. Xử lý hoàn tất một phần và retry
+## 10. Handling Partial Completion and Retries
 
-### 10.1. Không tin rằng exception nghĩa là chưa ghi gì
+### 10.1. Do Not Assume an Exception Means Nothing Was Written
 
-Giả sử `saveAll` ném exception do timeout. Không thể chắc rằng không document nào đã được ghi. Một số mutation có thể thành công nhưng phản hồi bị mất hoặc batch bị dừng ở giai đoạn khác. Do đó:
+Suppose `saveAll` throws a timeout exception. You cannot be certain no documents were written. Some mutations may have succeeded with lost responses, or the batch may have stopped at another stage. Therefore:
 
-- Không tự rollback bằng cách xóa toàn bộ key đã yêu cầu nếu chưa biết có document tồn tại từ trước hay không.
-- Không retry mù quáng một batch có phép cộng điểm, trừ số dư hoặc cộng tồn kho: chạy lại có thể áp dụng tác động **hai lần**.
-- Kiểm tra trạng thái theo key, version/CAS và mã nghiệp vụ tương ứng trước khi quyết định ghi lại.
-- Ghi nhận **operation ID** ổn định cho thao tác nghiệp vụ nếu cần hỗ trợ retry/idempotency.
+- Do not "roll back" by deleting all requested keys without knowing whether documents existed beforehand.
+- Do not blindly retry a batch that adds points, deducts balances, or increments stock: rerunning can apply the effect **twice**.
+- Inspect state by key, version/CAS, and business operation IDs before deciding to rewrite.
+- Record a stable **operation ID** for business operations when retry/idempotency support is needed.
 
-### 10.2. Kịch bản xử lý độc lập từng phần tử
+### 10.2. Per-Item Independent Processing Pattern
 
-Khi nghiệp vụ cho phép thành công một phần, có thể xử lý từng key và thu thập kết quả. Ví dụ **mẫu minh họa**:
+When business logic allows partial success, you can process each key and collect results. **Illustrative example**:
 
 ```java
 package com.example.customer;
@@ -528,7 +528,7 @@ public class CustomerBatchService {
                 results.add(new ItemResult(
                         customer.getId(), true, null));
             } catch (RuntimeException error) {
-                // Ví dụ tối giản: hệ thống thật cần phân loại lỗi.
+                // Minimal example: real systems need error classification.
                 results.add(new ItemResult(
                         customer.getId(), false,
                         "WRITE_FAILED"));
@@ -540,48 +540,48 @@ public class CustomerBatchService {
 }
 ```
 
-Đây là cách **ghi nhận kết quả từng phần tử**, không tạo transaction. Ví dụ cố tình không phân loại exception chi tiết; trong production, cần phân biệt xung đột CAS, duplicate key, timeout, thiếu quyền và lỗi cấu hình, đồng thời giữ thông tin điều tra trong log/trace an toàn.
+This **records per-item outcomes**; it does not create a transaction. The example intentionally omits fine-grained exception classification; in production, distinguish CAS conflicts, duplicate keys, timeouts, permission errors, and configuration errors while preserving investigation context in safe logs/traces.
 
-Với timeout, `success=false` ở tầng ứng dụng chỉ cho biết **chưa xác nhận thành công**, không chứng minh document không được ghi. Vì vậy, không dùng cột `success` duy nhất làm sự thật cuối cùng cho các thao tác không idempotent; bổ sung trạng thái `UNKNOWN`/`RECONCILE_REQUIRED` nếu hệ thống cần phân biệt kết quả chưa xác định.
+On a timeout, application-level `success=false` only means **not confirmed successful**, not proof that the document was not written. Therefore, do not treat a single `success` boolean as final truth for non-idempotent operations; add `UNKNOWN`/`RECONCILE_REQUIRED` states when the system must distinguish uncertain outcomes.
 
-### 10.3. Ba loại kết quả nên theo dõi
+### 10.3. Three Outcome States to Track
 
-| Trạng thái xử lý | Ý nghĩa | Hành động |
+| Processing state | Meaning | Action |
 | --- | --- | --- |
-| `SUCCESS` | Đã nhận xác nhận ghi thành công | Ghi nhận kết quả |
-| `FAILED` | Biết thao tác bị từ chối, ví dụ xung đột rõ ràng | Phân loại lỗi và quyết định sửa dữ liệu đầu vào |
-| `UNKNOWN` | Timeout hoặc mất phản hồi, chưa biết ghi đã commit chưa | Đọc đối chiếu, kiểm tra operation ID/trạng thái trước retry |
+| `SUCCESS` | Write confirmation received | Record outcome |
+| `FAILED` | Operation known to be rejected, e.g., explicit conflict | Classify error and decide input data remediation |
+| `UNKNOWN` | Timeout or lost response; commit status unknown | Read to reconcile; verify operation ID/state before retrying |
 
-Nếu cần “exactly once” ở cấp nghiệp vụ, phải xây dựng idempotency và kiểm soát cạnh tranh cụ thể. Một thao tác `saveAll` không tự cung cấp bảo đảm exactly-once cho một tác động nghiệp vụ.
+If business logic needs "exactly once" semantics, build explicit idempotency and concurrency control. A `saveAll` call does not automatically provide exactly-once business effects.
 
-## 11. Đọc và ghi nhiều document không cho snapshot xuyên document
+## 11. Multi-Document Reads and Writes Do Not Give a Cross-Document Snapshot
 
-Hãy tưởng tượng hai key:
+Imagine two keys:
 
 ```text
 customer::tenant-a::C101 (points = 100)
 customer::tenant-a::C102 (points = 200)
 ```
 
-Một tiến trình chuyển 20 điểm từ C101 sang C102, dùng hai thao tác ghi riêng:
+A process transfers 20 points from C101 to C102 using two separate writes:
 
 ```text
 T0: C101 = 100, C102 = 200
-T1: ghi C101 = 80
-T2: đọc C101 = 80, C102 = 200  → tổng tạm thời 280
-T3: ghi C102 = 220
-T4: C101 = 80, C102 = 220       → tổng 300
+T1: write C101 = 80
+T2: read C101 = 80, C102 = 200  → temporary total 280
+T3: write C102 = 220
+T4: C101 = 80, C102 = 220       → total 300
 ```
 
-Nếu một độc giả gọi `findAllById(List.of(keyA, keyB))` giữa T1 và T3, họ có thể thấy trạng thái giữa chừng. Nhiều lần đọc KV độc lập không có hợp đồng snapshot chung. Thậm chí nếu cả hai phép ghi cuối cùng thành công, độc giả vẫn có thể thấy dữ liệu chưa đồng bộ trong khoảng thời gian thao tác diễn ra.
+If a reader calls `findAllById(List.of(keyA, keyB))` between T1 and T3, it can observe an intermediate state. Multiple independent KV reads have no shared snapshot contract. Even if both writes eventually succeed, readers can still see out-of-sync data while operations are in flight.
 
-CAS bảo vệ **tính hợp lệ của phiên bản ghi** cho từng document, còn transaction và isolation mới giải quyết được yêu cầu nhất quán xuyên document trong phạm vi được hỗ trợ. Không tự coi việc tất cả lời gọi hoàn thành cùng một HTTP request là một thời điểm quan sát nguyên tử.
+CAS protects **write version validity** per document, whereas transactions and isolation address cross-document consistency within supported bounds. Do not treat finishing within a single HTTP request as an atomic observation point.
 
-## 12. SQL++, index và tính nhất quán khi truy vấn tập lớn
+## 12. SQL++, Indexes, and Consistency When Querying Large Sets
 
-`findAll` và derived queries theo thuộc tính thường dựa trên SQL++. Truy vấn SQL++ cần index và có thể chịu ảnh hưởng scan consistency.
+`findAll` and property-based derived queries typically rely on SQL++. SQL++ queries require indexes and can be affected by scan consistency.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT META(c).id AS documentKey, c.customerCode, c.points
@@ -591,7 +591,7 @@ WHERE c.tenantId = "tenant-a"
 ORDER BY c.customerCode;
 ```
 
-Chỉ mục phục vụ mẫu truy vấn:
+Index serving this query pattern:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status_code
@@ -602,59 +602,59 @@ ON `appdata`.`sales`.`customers`(
 );
 ```
 
-Cần xem `EXPLAIN` để biết optimizer có dùng index dự kiến không. Index này không tự phục vụ các collection khác, và việc tạo index không biến truy vấn thành transaction.
+Inspect `EXPLAIN` to confirm whether the optimizer picks the intended index. This index does not automatically serve other collections, and creating an index does not turn a query into a transaction.
 
-### 12.1. SQL++ có thể chậm thấy dữ liệu mới
+### 12.1. SQL++ May Lag Behind Newly Written Data
 
-Các mutation KV thường được đưa vào secondary index bất đồng bộ. Với `NOT_BOUNDED`, SQL++ có thể tạm không thấy document vừa được `save` thành công. `REQUEST_PLUS` hoặc nhất quán theo mutation state giúp query chờ index bắt kịp theo ngữ nghĩa tương ứng, nhưng có chi phí.
+KV mutations are normally fed into secondary indexes asynchronously. With `NOT_BOUNDED`, SQL++ may temporarily miss a document just saved via `save`. `REQUEST_PLUS` or mutation-state consistency makes queries wait for indexes to catch up under their respective semantics, at an added cost.
 
-Vì vậy, khi xác minh từng key ngay sau batch, ưu tiên đọc trực tiếp bằng key nếu mục đích là đối chiếu document. Một truy vấn theo `status` trả thiếu hàng ngay sau ghi chưa đủ kết luận key chưa tồn tại.
+Therefore, when verifying individual keys immediately after a batch, prefer reading directly by key if the goal is document reconciliation. A query by `status` returning fewer rows right after a write is not sufficient to conclude a key does not exist.
 
-### 12.2. Phân trang thay vì `findAll` không giới hạn
+### 12.2. Pagination Instead of Unbounded `findAll`
 
-Tải toàn bộ collection vào bộ nhớ để xử lý hàng triệu document có thể tốn bộ nhớ, mạng, Query Service và kéo dài cửa sổ thay đổi dữ liệu. Nên dùng:
+Loading an entire collection into memory to process millions of documents can exhaust memory, network, Query Service capacity, and widen the data-change window. Use:
 
-- Query có WHERE/ORDER BY phù hợp và index thực tế.
-- `Pageable`, `Page<T>` hoặc `Slice<T>` khi repository/phiên bản hỗ trợ.
-- Kích thước batch giới hạn theo tài nguyên và mục tiêu độ trễ.
-- Thứ tự ổn định, đặc biệt khi dùng phân trang và dữ liệu thường xuyên thay đổi.
+- Queries with selective WHERE/ORDER BY and real indexes.
+- `Pageable`, `Page<T>`, or `Slice<T>` when supported by the repository/version.
+- Batch sizes bounded by resource and latency targets.
+- Stable ordering, especially when paginating over frequently changing data.
 
-**Phân trang không tạo snapshot.** Document thêm/xóa giữa hai trang có thể làm trùng/bỏ sót phần tử với offset pagination. Nếu cần xử lý đúng từng record, cân nhắc keyset/cursor, checkpoint, phiên bản dữ liệu và idempotency theo nghiệp vụ.
+**Pagination does not create a snapshot.** Documents inserted or deleted between pages can cause duplicates or skipped items with offset pagination. If exact per-record processing is required, consider keyset/cursor pagination, checkpoints, data versions, and business idempotency.
 
-## 13. Giới hạn phụ thuộc TTL, collection và cấu hình vận hành
+## 13. Limits Related to TTL, Collections, and Operational Configuration
 
-### 13.1. TTL có thể làm batch thiếu key
+### 13.1. TTL Can Cause Keys to Disappear from a Batch
 
-Nếu C102 hết hạn TTL ngay trước hoặc trong quá trình `findAllById`, kết quả có thể chỉ có các key còn sống. Lỗi timeout hoặc document không tìm thấy cần được hiểu trong bối cảnh expiration của từng document.
+If C102 expires via TTL right before or during `findAllById`, results may contain only the remaining live keys. Timeout errors or missing documents must be interpreted in the context of each document's expiration.
 
-Khi ghi batch, mỗi document có thể có chính sách TTL khác nhau. Không giả định `saveAll` tạo cùng thời điểm hết hạn hay tự giữ TTL cũ; hành vi expiration phụ thuộc API và cấu hình mapping/ghi.
+When writing a batch, each document can have a different TTL policy. Do not assume `saveAll` assigns a shared expiration time or automatically preserves previous TTLs; expiration behavior depends on the API and mapping/write configuration.
 
-### 13.2. Cùng key ở collection khác là document khác
+### 13.2. Same Key in Different Collections Means Different Documents
 
-`customer::tenant-a::C102` trong `sales.customers` và `sales.archived` là hai document độc lập. Một repository gắn với collection `customers` không tự tìm hoặc xóa document cùng key ở `archived`.
+`customer::tenant-a::C102` in `sales.customers` and `sales.archived` are two independent documents. A repository bound to `customers` does not automatically look up or delete the matching key in `archived`.
 
-Các thao tác dữ liệu nhiều collection cần xác định rõ keyspace ở từng bước. Nếu cần chuyển document qua collection như một tác vụ nguyên tử, kiểm tra transaction API hỗ trợ các collection đó và dùng cùng transaction context.
+Multi-collection data operations must specify keyspaces explicitly at every step. If moving a document across collections must be atomic, check transaction API support for those collections and use the same transaction context.
 
-### 13.3. Durability khác transaction
+### 13.3. Durability Differs from Transactions
 
-Couchbase cho phép chọn mức durability cho những mutation được hỗ trợ. Durability có liên quan đến mức xác nhận ghi/khả năng sống sót khi sự cố xảy ra; nó **không** đảm bảo tất cả document trong batch thành công cùng lúc. Có thể tăng durability của các mutation riêng lẻ mà batch vẫn hoàn tất một phần.
+Couchbase lets you configure durability levels for supported mutations. Durability governs write acknowledgment and survivability during node failures; it **does not** guarantee that all documents in a batch succeed together. You can raise durability on individual mutations and still have a batch complete partially.
 
-### 13.4. Giới hạn, timeout và tải hệ thống
+### 13.4. Limits, Timeouts, and System Load
 
-Với batch lớn, cần đo:
+For large batches, measure:
 
-- Số document, kích thước JSON và tổng byte truyền.
-- Số thao tác song song và khả năng chịu tải của Couchbase.
-- Độ trễ KV, Query Service và mức độ chờ index.
-- Timeout ở từng API và chính sách retry.
-- Dung lượng index, phân vùng dữ liệu, độ lệch key, memory và monitoring.
-- Nguy cơ giữ quá nhiều entity trong bộ nhớ ứng dụng.
+- Document count, JSON payload sizes, and total bytes transferred.
+- Concurrency level and Couchbase cluster capacity.
+- KV latency, Query Service latency, and index catch-up time.
+- Per-API timeouts and retry policies.
+- Index sizing, data partitioning, key skew, memory, and monitoring.
+- Risk of holding too many entities in application memory.
 
-Không có một kích thước batch tối ưu chung cho mọi workload. Hãy đo trên dữ liệu và topology đại diện, theo dõi tỷ lệ lỗi và đặt giới hạn tại tầng ứng dụng.
+There is no single optimal batch size across all workloads. Benchmark on representative data and topology, monitor error rates, and enforce limits at the application layer.
 
-## 14. Reactive repository: `Flux` không tạo transaction
+## 14. Reactive Repository: `Flux` Does Not Create a Transaction
 
-Với `ReactiveCouchbaseRepository`:
+With `ReactiveCouchbaseRepository`:
 
 ```java
 package com.example.customer;
@@ -670,7 +670,7 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-Cách gọi:
+Usage:
 
 ```java
 Flux<Customer> selected =
@@ -683,33 +683,33 @@ Flux<Customer> saved =
         reactiveRepository.saveAll(customers);
 ```
 
-`Flux<Customer>` cho phép phát nhiều entity và phối hợp pipeline bất đồng bộ. Tuy nhiên:
+`Flux<Customer>` allows emitting multiple entities and composing asynchronous pipelines. However:
 
-- Subscription, backpressure và các toán tử điều khiển cách xử lý dữ liệu, **không tự cung cấp all-or-nothing**.
-- Nếu publisher phát `onError` sau khi một số mutation đã được thực thi, không được mặc định các mutation trước bị rollback.
-- Retry `Flux` có side effect ghi có thể chạy lại một số thao tác. Cần idempotency/điều kiện ghi trước khi retry.
-- `collectList()` gom toàn bộ kết quả trong bộ nhớ; với tập dữ liệu lớn, nên xử lý theo lô và kiểm soát concurrency.
-- Tránh gọi `block()` trong luồng reactive request; đồng thời xác minh transaction manager/reactive transaction API của phiên bản dự án nếu cần transaction thật.
+- Subscription, backpressure, and operators control data flow; they **do not automatically provide all-or-nothing**.
+- If the publisher emits `onError` after some mutations have already executed, do not assume earlier mutations roll back automatically.
+- Retrying a `Flux` with write side effects can rerun some operations. Enforce idempotency/write preconditions before retrying.
+- `collectList()` buffers all results in memory; for large datasets, process in bounded chunks and control concurrency.
+- Avoid calling `block()` inside a reactive request pipeline; also verify your project version's transaction manager/reactive transaction API if real transactions are needed.
 
-Một pipeline chạy không chặn luồng giúp sử dụng tài nguyên hợp lý trong nhiều bối cảnh, nhưng không làm mất những rủi ro về CAS, TTL, partial failure hoặc scan consistency.
+A non-blocking pipeline uses resources effectively in many contexts, yet does not eliminate risks around CAS, TTL, partial failures, or scan consistency.
 
-## 15. Lựa chọn API theo yêu cầu nghiệp vụ
+## 15. Choosing an API by Business Requirement
 
-| Yêu cầu | Lựa chọn gợi ý | Điều cần kiểm soát |
+| Requirement | Recommended option | Things to control |
 | --- | --- | --- |
-| Có vài key và muốn đọc các document tương ứng | `findAllById(keys)` | Key thiếu, thứ tự đầu ra, trạng thái thay đổi trong lúc đọc |
-| Tìm mọi customer ACTIVE của tenant | Derived query/SQL++ có filter và index | Index, phân trang, scan consistency, phân quyền tenant |
-| Lưu nhiều entity độc lập, chấp nhận thành công một phần | `saveAll` hoặc ghi từng document với kết quả riêng | Retry, idempotency, CAS, đối chiếu sau lỗi |
-| Tạo nhiều document mới, không được ghi đè key trùng | Insert-only theo từng key | Xử lý duplicate key và báo phần tử lỗi |
-| Tạo nhiều document, phải thành công toàn bộ hoặc không tạo gì | Couchbase transaction thích hợp | Scope hỗ trợ, timeout, conflict, retry và phạm vi transaction |
-| Cập nhật hai số dư phải bảo toàn tổng | Transaction nhiều document | Bất biến toàn cục, đọc/ghi trong context |
-| Xóa nhiều key độc lập | `deleteAllById(keys)` | Lỗi hoàn tất một phần, retry an toàn, dữ liệu liên quan |
-| Xóa một tập lớn dựa trên filter | Query lấy ID + batch xử lý hoặc chiến lược vận hành phù hợp | Dữ liệu thay đổi, checkpoint, tốc độ và khả năng phục hồi |
-| Xử lý nguồn dữ liệu liên tục | Reactive Flux với giới hạn concurrency | Backpressure, lỗi giữa stream, tránh side effect lặp |
+| Have a few keys and want to read their documents | `findAllById(keys)` | Missing keys, output order, concurrent state changes while reading |
+| Find all ACTIVE customers of a tenant | Derived query/SQL++ with filter and index | Index, pagination, scan consistency, tenant authorization |
+| Save multiple independent entities, partial success acceptable | `saveAll` or per-document writes with individual results | Retries, idempotency, CAS, post-error reconciliation |
+| Create multiple new documents, forbid overwriting duplicate keys | Insert-only per key | Duplicate key handling and per-item failure reporting |
+| Create multiple documents, all must succeed or none created | Appropriate Couchbase transaction | Supported scope, timeouts, conflicts, retries, and transaction boundaries |
+| Update two balances preserving their sum | Multi-document transaction | Global invariant, reading/writing inside transaction context |
+| Delete multiple independent keys | `deleteAllById(keys)` | Partial completion errors, safe retries, related data |
+| Delete a large set based on filter | Query IDs + batch processing or appropriate operational strategy | Changing data, checkpoints, throttling, and recoverability |
+| Process a continuous data stream | Reactive `Flux` with concurrency limits | Backpressure, mid-stream errors, avoiding repeated side effects |
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-Chuẩn bị môi trường Couchbase thử nghiệm có bucket `appdata`, scope `sales` và collection `customers`. Tạo tối thiểu các document:
+Prepare a test Couchbase environment with bucket `appdata`, scope `sales`, and collection `customers`. Create at least these documents:
 
 | Key | status | points |
 | --- | --- | --- |
@@ -717,35 +717,35 @@ Chuẩn bị môi trường Couchbase thử nghiệm có bucket `appdata`, scope
 | `customer::tenant-a::C102` | ACTIVE | 200 |
 | `customer::tenant-a::C103` | INACTIVE | 300 |
 
-Thực hiện:
+Perform:
 
-1. **Đọc thiếu key:** gọi `findAllById` với C101, C102, C999. Xác nhận kết quả chỉ có document tìm được và tự đối chiếu key thiếu.
-2. **Giữ thứ tự:** truyền danh sách [C102, C999, C101], dùng map để trả kết quả đúng thứ tự yêu cầu.
-3. **Lưu nhiều:** tạo C201, C202, C203 bằng `saveAll`; đọc lại từng key để kiểm tra.
-4. **Quan sát không nguyên tử:** trong môi trường cô lập, tạo lỗi có kiểm soát ở một thao tác batch; quan sát các document đã hoàn thành thay vì mặc định rollback.
-5. **Thử CAS:** đọc C101 và C102, tạo cập nhật cạnh tranh trên một document, sau đó quan sát xung đột. Giải thích vì sao CAS không rollback mutation thành công trên document khác.
-6. **Xóa nhiều:** gọi `deleteAllById` trên một nhóm key thử nghiệm và kiểm tra từng key còn hay mất.
-7. **SQL++ so với KV:** truy vấn danh sách ACTIVE với index phù hợp; dùng `EXPLAIN` và so sánh yêu cầu index với `findAllById`.
-8. **Transaction:** triển khai một ca chuyển điểm A → B bằng transaction API của phiên bản đang sử dụng; thử lỗi trước commit để xác minh bất biến tổng điểm được bảo vệ.
-9. **Reactive:** dùng `saveAll` từ reactive repository, quan sát tín hiệu `onNext`/`onError` và đối chiếu trạng thái lưu khi một phần tử lỗi.
+1. **Read with missing key:** call `findAllById` with C101, C102, C999. Confirm only found documents are returned and reconcile the missing key.
+2. **Preserve order:** pass `[C102, C999, C101]` and use a map to return results in exact requested order.
+3. **Save multiple:** create C201, C202, C203 using `saveAll`; read each key back to verify.
+4. **Observe non-atomicity:** in an isolated environment, induce a controlled error on one item in a batch; observe already-completed documents rather than assuming rollback.
+5. **Test CAS:** read C101 and C102, create a competing update on one document, then observe the conflict. Explain why CAS does not roll back the successful mutation on the other document.
+6. **Delete multiple:** call `deleteAllById` on a test key group and verify which keys remain or were removed.
+7. **SQL++ vs. KV:** query the ACTIVE list with an appropriate index; use `EXPLAIN` and compare index requirements with `findAllById`.
+8. **Transaction:** implement a point transfer A → B using your version's transaction API; trigger an error before commit to verify the total-points invariant is protected.
+9. **Reactive:** use `saveAll` from the reactive repository, observe `onNext`/`onError` signals, and reconcile persisted state when one element fails.
 
-Các thao tác có thể thay đổi/xóa dữ liệu, nên chỉ dùng key và collection thử nghiệm. Khi phân tích lỗi, giữ log, version/CAS, key và trạng thái cuối cùng; không kết luận tính nguyên tử chỉ từ giá trị trả về của một phương thức.
+Because operations modify or delete data, use test keys and collections only. When analyzing failures, capture logs, versions/CAS, keys, and final state; never infer atomicity solely from a method's return value.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `findAllById` có thể trả ít entity hơn số key đầu vào?
-2. Có thể dựa vào thứ tự `Iterable<Customer>` để ghép trực tiếp với thứ tự key đầu vào không?
-3. Khi `saveAll` ném exception, ta đã biết chắc rằng không document nào được lưu chưa?
-4. `@Version` có thể rollback một entity khác đã được lưu thành công trước đó không?
-5. Tại sao `existsById` trước `saveAll` không đủ chống key trùng trong môi trường nhiều request?
-6. Tình huống chuyển điểm từ A sang B cần bảo đảm gì mà hai thao tác `save` thông thường chưa cung cấp?
-7. `REQUEST_PLUS` có biến SQL++ thành một transaction nhiều document không?
-8. Tại sao retry toàn bộ batch trừ/cộng điểm sau timeout có thể gây lỗi nghiệp vụ?
-9. Reactive `Flux<Customer>` có bảo đảm mọi mutation bên trong cùng commit không?
-10. Khi nào nên dùng transaction, khi nào nên chấp nhận xử lý độc lập từng phần tử?
+1. Why can `findAllById` return fewer entities than the number of input keys?
+2. Can you rely on the iteration order of `Iterable<Customer>` to match input key order directly?
+3. When `saveAll` throws an exception, do you know for certain that no document was saved?
+4. Can `@Version` roll back another entity that was saved successfully earlier?
+5. Why is `existsById` before `saveAll` insufficient to prevent duplicate keys under concurrent requests?
+6. What guarantee does transferring points from A to B require that two regular `save` calls do not provide?
+7. Does `REQUEST_PLUS` turn SQL++ into a multi-document transaction?
+8. Why can retrying an entire batch that adds/deducts points after a timeout cause a business bug?
+9. Does a reactive `Flux<Customer>` guarantee all mutations inside it commit together?
+10. When should you use a transaction, and when should you accept independent per-item processing?
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Đọc hoặc ghi nhiều tài liệu là thao tác theo tập, không mặc nhiên là transaction.** `findAllById` giúp lấy nhiều key nhưng không bảo đảm kết quả đủ số lượng, đúng thứ tự hoặc cùng một snapshot. `saveAll` và `deleteAllById` giúp xử lý nhiều entity/key nhưng không tự bảo đảm mọi mutation thành công hoặc rollback cùng nhau.
+**Reading or writing multiple documents is a set-level operation, not implicitly a transaction.** `findAllById` fetches multiple keys but does not guarantee full counts, input order, or a single snapshot. `saveAll` and `deleteAllById` handle multiple entities/keys without automatically guaranteeing all mutations succeed or roll back together.
 
-Trong Spring Data Couchbase, **CAS/`@Version` bảo vệ ghi đồng thời cho từng document**; **SQL++ index và scan consistency** ảnh hưởng việc tìm/quan sát tập document; **TTL** có thể làm một số key hết hạn độc lập. Nếu nghiệp vụ có bất biến xuyên nhiều document, cần transaction đúng API và phạm vi hỗ trợ. Nếu nghiệp vụ cho phép thành công một phần, cần trạng thái kết quả rõ ràng, đối chiếu, retry an toàn và idempotency. Những nguyên tắc này tiếp tục áp dụng khi dùng `CouchbaseTemplate` hoặc `ReactiveCouchbaseRepository`.
+In Spring Data Couchbase, **CAS/`@Version` protects concurrent writes per document**; **SQL++ indexes and scan consistency** affect finding/observing document sets; and **TTL** can expire keys independently. If business rules have cross-document invariants, use transactions with the supported API and scope. If partial success is allowed, enforce explicit outcome states, reconciliation, safe retries, and idempotency. These same principles apply when using `CouchbaseTemplate` or `ReactiveCouchbaseRepository`.

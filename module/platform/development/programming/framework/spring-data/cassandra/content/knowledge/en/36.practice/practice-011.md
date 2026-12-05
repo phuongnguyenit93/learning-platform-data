@@ -1,29 +1,29 @@
-# Chạy bộ kiểm thử Testcontainers và đo tải theo mẫu truy cập
+# Running a Testcontainers Test Suite and Load Benchmarking by Access Pattern
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Objectives
 
-**Spring Data Cassandra** cung cấp entity mapping, repository, `CassandraTemplate` và truy vấn CQL giúp ứng dụng truy cập Apache Cassandra. Tuy nhiên, một kiểm thử `repository.save()` thành công chưa chứng minh rằng thiết kế bảng phù hợp với truy vấn hoặc hệ thống đáp ứng tốt dưới tải. Cassandra được thiết kế theo **mẫu truy cập (access pattern)**, partition key, clustering key, consistency, paging và hành vi của một cụm phân tán.
+**Spring Data Cassandra** provides entity mapping, repositories, `CassandraTemplate`, and CQL queries to access Apache Cassandra. Yet a passing `repository.save()` test does not prove the table design fits the query or that the system performs well under load. Cassandra is designed around **access patterns**, partition keys, clustering keys, consistency, paging, and distributed cluster behavior.
 
-Bài thực hành này yêu cầu hoàn thành hai nhóm công việc:
+This exercise requires completing two groups of tasks:
 
-1. **Kiểm thử tích hợp:** dùng **Testcontainers** khởi động Cassandra thật, tạo schema, kiểm tra mapping Spring Data, truy vấn bằng khóa và phân trang đúng thứ tự.
-2. **Đo tải có kiểm soát:** chuẩn bị dữ liệu đại diện, chạy các profile truy vấn khác nhau, đo throughput, tỷ lệ lỗi và độ trễ P50/P95/P99 rồi giải thích sự khác biệt.
+1. **Integration testing:** use **Testcontainers** to start real Cassandra, create the schema, verify Spring Data mapping, test key-based lookups, and verify properly ordered pagination.
+2. **Controlled load measurement:** prepare representative data, run distinct query profiles, measure throughput, error rates, and P50/P95/P99 latency, and explain the differences.
 
-**Kết quả cần bàn giao:** mã kiểm thử chức năng, mã tạo dữ liệu và đo tải, báo cáo có điều kiện thí nghiệm, bảng số liệu thật và nhận xét dựa trên mẫu truy cập. Các ví dụ dùng Java 17+, Spring Boot 3.x, Spring Data Cassandra, Java Driver 4.x và API phổ biến của Testcontainers 1.x. Nếu dự án dùng Testcontainers 2.x, cần điều chỉnh tọa độ dependency/import theo phiên bản đang dùng.
+**Deliverables:** functional test code, data-seeding and load-measurement code, a report documenting experimental conditions, real metric tables, and analysis grounded in access patterns. Examples use Java 17+, Spring Boot 3.x, Spring Data Cassandra, Java Driver 4.x, and standard Testcontainers 1.x APIs. If your project uses Testcontainers 2.x, adapt dependency coordinates and imports accordingly.
 
-> Testcontainers với **một node Cassandra** là môi trường tốt để kiểm thử tính đúng, cách truy vấn và phương pháp đo. Kết quả về throughput hoặc consistency tại đây **không được coi là năng lực production của cụm nhiều replica**.
+> Testcontainers with **a single Cassandra node** is great for testing correctness, query shapes, and measurement methodology. Throughput or consistency figures obtained here **must not be treated as production capacity of a multi-replica cluster**.
 
-## 2. Bài toán: hai bảng phục vụ ba mẫu truy cập
+## 2. Problem Statement: Two Tables Serving Three Access Patterns
 
-Giả sử dịch vụ quản lý đơn hàng cần hỗ trợ:
+Suppose an order management service must support:
 
-| Mã | Mẫu truy cập | Cách lấy dữ liệu | Yêu cầu kỹ thuật |
+| Code | Access Pattern | Data Retrieval | Technical Requirement |
 |---|---|---|---|
-| **AP1** | Tra cứu một đơn hàng theo ID | `WHERE order_id = ?` | Tìm đúng một partition theo ID. |
-| **AP2** | Liệt kê đơn mới nhất của khách trong một ngày | `WHERE customer_id = ? AND order_day = ?` | Phân vùng theo khách/ngày, sắp theo thời gian giảm dần. |
-| **AP3** | Nhiều request tập trung vào một khách/ngày | Cùng CQL với AP2 | Đo tình huống partition nóng, không chỉ đo dữ liệu phân bố đều. |
+| **AP1** | Look up one order by ID | `WHERE order_id = ?` | Locate exactly one partition by ID. |
+| **AP2** | List a customer's newest orders within a day | `WHERE customer_id = ? AND order_day = ?` | Partition by customer/day, sorted descending by time. |
+| **AP3** | Many requests concentrated on one customer/day | Same CQL as AP2 | Measure hot-partition behavior, not just uniform distribution. |
 
-Tạo schema CQL:
+Create the CQL schema:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS practice_lab
@@ -32,7 +32,7 @@ WITH replication = {
     'replication_factor': 1
 };
 
--- AP1: tra cứu bằng order_id.
+-- AP1: lookup by order_id.
 CREATE TABLE IF NOT EXISTS practice_lab.order_by_id (
     order_id uuid PRIMARY KEY,
     customer_id uuid,
@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS practice_lab.order_by_id (
     amount_cents bigint
 );
 
--- AP2/AP3: lấy đơn mới nhất trong một bucket ngày.
+-- AP2/AP3: fetch newest orders in a day bucket.
 CREATE TABLE IF NOT EXISTS practice_lab.order_by_customer_day (
     customer_id uuid,
     order_day date,
@@ -53,17 +53,17 @@ CREATE TABLE IF NOT EXISTS practice_lab.order_by_customer_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ```
 
-Ở bảng `order_by_customer_day`, `(customer_id, order_day)` là **partition key kép**, còn `(created_at, order_id)` là clustering key. Thứ tự giảm dần theo `created_at` cho phép đọc đơn gần nhất trước. `order_id` phân biệt các đơn có cùng thời điểm.
+In `order_by_customer_day`, `(customer_id, order_day)` is a **composite partition key**, and `(created_at, order_id)` is the clustering key. Descending `created_at` reads the newest orders first. `order_id` distinguishes orders sharing the same timestamp.
 
-**Đánh đổi thiết kế:** Một khách hàng có hàng trăm nghìn đơn trong một ngày vẫn có thể tạo partition rộng hoặc nóng. Việc chia bucket theo giờ hoặc thêm shard có thể giảm kích thước partition, nhưng ứng dụng sẽ phải đọc nhiều bucket/shard hơn để ghép lịch sử. Bài đo tải sẽ cung cấp dữ liệu để quyết định.
+**Design trade-off:** a customer placing hundreds of thousands of orders in one day can still form a wide or hot partition. Switching to hourly buckets or adding shards shrinks partition size, though the application must read more buckets/shards to assemble history. Load testing supplies data for that decision.
 
-Ghi một đơn mới thường cập nhật **cả hai bảng**. Cassandra không cung cấp một giao dịch nguyên tử tổng quát cho hai bảng trên nhiều partition. Trong ứng dụng thật, cần định danh đơn ổn định, retry an toàn, đối soát ghi thiếu và thứ tự cập nhật. Bài này tập trung vào kiểm tra đường truy vấn và đo tải đọc.
+Writing a new order normally updates **both tables**. Cassandra does not provide a general atomic transaction across two tables spanning multiple partitions. Real applications need stable order IDs, safe retries, missing-write reconciliation, and clear write ordering. This exercise focuses on testing read query paths and load benchmarking reads.
 
-## 3. Chuẩn bị môi trường
+## 3. Preparing the Environment
 
-Cần có JDK 17 trở lên, Docker Engine/Desktop đang chạy, Gradle/Maven, JUnit Jupiter và Spring Boot Test. Cassandra trong container tốn nhiều bộ nhớ và khởi động khá lâu; môi trường CI cần cấu hình đủ CPU, RAM và startup timeout.
+You need JDK 17+, a running Docker Engine/Desktop, Gradle/Maven, JUnit Jupiter, and Spring Boot Test. Containerized Cassandra consumes significant memory and takes a while to boot; CI environments need adequate CPU, RAM, and startup timeouts.
 
-Ví dụ dependency Gradle (Groovy DSL) cho Testcontainers 1.x, với phiên bản do BOM/dependency management của dự án quản lý:
+Example Gradle dependencies (Groovy DSL) for Testcontainers 1.x, with versions managed by your project BOM/dependency management:
 
 ```groovy
 dependencies {
@@ -78,9 +78,9 @@ tasks.named('test') {
 }
 ```
 
-Với Testcontainers 2.x, artifact/module và package có thể khác. Không cố lắp các bản Java Driver không tương thích vào dependency tree mà Spring Data Cassandra đang sử dụng.
+With Testcontainers 2.x, artifacts/modules and packages may differ. Never force incompatible Java Driver versions into the dependency tree managed by Spring Data Cassandra.
 
-Các file Java minh họa mà người học tạo trong dự án của mình:
+Illustrative Java files learners create inside their own project:
 
 ```text
 src/main/java/.../PracticeApplication.java
@@ -89,13 +89,13 @@ src/main/java/.../OrderByIdRepository.java
 src/test/java/.../CassandraPracticeIntegrationTest.java
 ```
 
-Tất cả đường dẫn ở đây chỉ là hướng dẫn triển khai bài lab, **không phải yêu cầu tự sửa cấu trúc repository đang chứa tài liệu**.
+All paths here are lab implementation guides, **not instructions to alter the repository hosting this documentation**.
 
-## 4. Khởi động Cassandra và tạo schema trước Spring context
+## 4. Starting Cassandra and Creating the Schema Before the Spring Context
 
-Khi Spring Data được cấu hình với `keyspace-name=practice_lab` nhưng keyspace chưa tồn tại, tạo `CqlSession` có thể thất bại. Trong ví dụ, container được khởi động và schema được tạo **trước khi Spring context bắt đầu kết nối**. `@DynamicPropertySource` chuyển địa chỉ/cổng ngẫu nhiên của container cho ứng dụng.
+When Spring Data is configured with `keyspace-name=practice_lab` before the keyspace exists, creating `CqlSession` can fail. Here, the container starts and the schema is created **before the Spring context begins connecting**. `@DynamicPropertySource` passes the container's random host/port to the application.
 
-Ví dụ phần đầu file `CassandraPracticeIntegrationTest.java`:
+Example header for `CassandraPracticeIntegrationTest.java`:
 
 ```java
 import java.time.Duration;
@@ -194,23 +194,23 @@ class CassandraPracticeIntegrationTest {
         cassandra.stop();
     }
 
-    // Các phương thức @Test bên dưới được bổ sung vào class này.
+    // @Test methods below are added to this class.
 }
 ```
 
-Ví dụ sử dụng **quản lý container thủ công** để thứ tự khởi động và tạo keyspace rõ ràng. Những dự án khác có thể dùng `@Testcontainers`/`@Container`, `@ServiceConnection` hoặc init script theo phiên bản framework. Dù theo cách nào, schema vẫn phải tồn tại trước khi repository truy cập.
+This example uses **manual container lifecycle management** to make startup and keyspace creation order explicit. Other projects may use `@Testcontainers`/`@Container`, `@ServiceConnection`, or init scripts depending on framework versions. Either way, the schema must exist before repositories touch it.
 
-Một số điểm cần lưu ý:
+Important notes:
 
-- `SimpleStrategy` với replication factor 1 chỉ dành cho lab một node. Test consistency với nhiều replica cần thiết kế cluster riêng.
-- `getHost()` và `getMappedPort(9042)` giúp tương thích Docker port mapping. Không hard-code `localhost:9042`.
-- `TRUNCATE` phù hợp để cô lập từng test trong một class **chạy tuần tự**. Không chạy song song nhiều test dùng cùng bảng rồi cùng `TRUNCATE`.
-- `@DirtiesContext` giúp Spring không tái sử dụng context của class này sau khi container dừng.
-- Nếu ứng dụng đã có cấu hình Cassandra riêng, kiểm tra chúng không ghi đè địa chỉ và keyspace test.
+- `SimpleStrategy` with replication factor 1 is strictly for a single-node lab. Multi-replica consistency tests require a dedicated cluster design.
+- `getHost()` and `getMappedPort(9042)` handle Docker port mapping. Never hardcode `localhost:9042`.
+- `TRUNCATE` works for isolating sequential tests inside one class. Never run parallel tests sharing a table while truncating concurrently.
+- `@DirtiesContext` prevents Spring from reusing this class's context after the container stops.
+- If the app already defines Cassandra properties, verify they do not override the test endpoint or keyspace.
 
-## 5. Kiểm thử entity mapping, repository và CassandraTemplate
+## 5. Testing Entity Mapping, Repository, and CassandraTemplate
 
-Tạo `OrderById.java`:
+Create `OrderById.java`:
 
 ```java
 import java.time.Instant;
@@ -256,7 +256,7 @@ public class OrderById {
 }
 ```
 
-Tạo `OrderByIdRepository.java`:
+Create `OrderByIdRepository.java`:
 
 ```java
 import java.util.UUID;
@@ -267,9 +267,9 @@ public interface OrderByIdRepository
 }
 ```
 
-Hai lớp được đặt trong package Spring Boot quét và cùng keyspace do session cấu hình. Với bảng này, truy vấn đúng là `findById(orderId)`. Không tự viết `findByCustomerId(...)` trên `order_by_id` khi không có partition key tương ứng.
+Both classes sit inside the Spring Boot component-scan package and target the session's configured keyspace. For this table, the valid query is `findById(orderId)`. Do not declare `findByCustomerId(...)` on `order_by_id` without a matching partition key.
 
-Thêm test vào class tích hợp:
+Add a test to the integration class:
 
 ```java
 import java.time.Instant;
@@ -309,11 +309,11 @@ void repositoryAndTemplateShouldReadTheSameOrder() {
 }
 ```
 
-Test này đi qua **Cassandra thật**, kiểm tra lưu rồi đọc lại bằng hai API Spring Data. Nó có thể phát hiện lỗi keyspace, annotation mapping hoặc tương tác thực tế với driver; mock repository sẽ không kiểm tra được các yếu tố này.
+This test hits **real Cassandra**, verifying writes and reads across both Spring Data APIs. It catches keyspace mistakes, mapping annotation errors, and real driver interaction issues—none of which mocked repositories can verify.
 
-## 6. Kiểm thử AP2: truy vấn đúng partition và phân trang
+## 6. Testing AP2: Partition-Scoped Queries and Pagination
 
-CQL phục vụ mẫu AP2:
+CQL for access pattern AP2:
 
 ```sql
 SELECT order_id, created_at, status
@@ -323,9 +323,9 @@ WHERE customer_id = ?
 LIMIT 50;
 ```
 
-Query chọn đúng partition key `(customer_id, order_day)` và trả theo clustering key. `LIMIT 50` giới hạn tổng hàng sống mà query trả về; `setPageSize(5)` của driver chỉ đề nghị mỗi lần fetch một page 5 hàng. Hai khái niệm không giống nhau.
+The query specifies the exact `(customer_id, order_day)` partition key and returns rows in clustering order. `LIMIT 50` caps total live rows returned by the query; driver `setPageSize(5)` only requests 5 rows per fetch round-trip. The two concepts are distinct.
 
-Thêm một test gồm 13 hàng để buộc driver đọc hơn một page:
+Add a 13-row test forcing the driver to fetch across multiple pages:
 
 ```java
 import java.time.Instant;
@@ -396,32 +396,32 @@ void readAllPagesWithoutMissingOrDuplicateKeys()
 }
 ```
 
-`AsyncResultSet.currentPage()` và `fetchNextPage()` làm rõ ranh giới giữa các page. Với `ResultSet` đồng bộ, driver có thể tự động fetch page tiếp trong lúc lặp. Không lấy kết quả một page rồi giả định toàn bộ truy vấn đã hoàn tất.
+`AsyncResultSet.currentPage()` and `fetchNextPage()` make page boundaries explicit. With synchronous `ResultSet`, the driver automatically fetches subsequent pages during iteration. Never consume just one page and assume the entire query finished.
 
-Nếu lịch sử nằm ở nhiều `order_day`, ứng dụng phải chủ động chuyển bucket và giữ trạng thái truy vấn/paging tương ứng. Một paging state của một câu CQL không phải con trỏ để quét tùy ý sang partition khác.
+When history spans multiple `order_day` buckets, the application must explicitly advance across buckets and maintain corresponding query/paging state. One CQL statement's paging state is not a cursor for scanning arbitrarily across other partitions.
 
-### 6.1. Anti-pattern cần tránh
+### 6.1. Anti-Pattern to Avoid
 
 ```sql
--- Sai hướng thiết kế cho AP2 trên bảng order_by_id:
+-- Wrong design for AP2 against the order_by_id table:
 SELECT order_id, status
 FROM practice_lab.order_by_id
 WHERE customer_id = ?
 ALLOW FILTERING;
 ```
 
-Câu lệnh trên không có partition key `order_id`; Cassandra có thể phải lọc dữ liệu ngoài phạm vi được chọn trực tiếp. Khi một query thiếu khóa phù hợp, đừng thêm `ALLOW FILTERING` như biện pháp chữa mặc định. Bảng `order_by_customer_day` được tạo chính là để phục vụ truy vấn đó.
+This statement lacks the `order_id` partition key; Cassandra may scan data far beyond any single partition. When a query lacks an appropriate key, never slap on `ALLOW FILTERING` as a default workaround. `order_by_customer_day` exists precisely to serve that query.
 
-## 7. Chuẩn bị dữ liệu cho đo tải
+## 7. Preparing Data for Load Measurement
 
-Một test có vài hàng chứng minh chức năng, nhưng chưa phản ánh tải. Dataset cần có phân bố rõ:
+A test with a handful of rows verifies functionality, not load behavior. The dataset needs a clear distribution:
 
-- **1.000 đơn hàng** với ID riêng cho AP1.
-- Nhiều cặp `(customer_id, order_day)` cho AP2 phân tán.
-- Một khách hàng “nóng” có nhiều đơn trong cùng ngày cho AP3.
-- Cùng độ dài payload, consistency và cách tiêu thụ kết quả khi so profile.
+- **1,000 orders** with distinct IDs for AP1.
+- Multiple `(customer_id, order_day)` pairs for uniform AP2.
+- One "hot" customer with many orders on the same day for AP3.
+- Consistent payload length, consistency level, and result consumption when comparing profiles.
 
-Dùng ID ổn định trong dữ liệu test để các lần chạy có cùng khóa logic:
+Use deterministic IDs in test data so runs share consistent logical keys:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -441,32 +441,32 @@ Instant createdAt = day.atStartOfDay(ZoneOffset.UTC)
     .toInstant().plusSeconds(42);
 ```
 
-Phần seed sẽ nằm **ngoài** cửa sổ đo. Chạy warm-up có kiểm soát trước benchmark để JVM, connection pool và cache đạt trạng thái tương đối ổn định. Nếu cần so cold và warm cache, phải ghi rõ cách tạo hai trạng thái, không gọi cùng một bộ test warm-up là cold benchmark.
+Seeding stays **outside** the measurement window. Run a controlled warm-up before benchmarking so the JVM, connection pool, and caches stabilize. When comparing cold vs. warm cache, document how both states were prepared—never label a post-warm-up run as a cold benchmark.
 
-## 8. Thiết kế profile đo theo mẫu truy cập
+## 8. Designing Load Profiles Around Access Patterns
 
-| Profile | CQL | Cách chọn khóa | Điều được đo |
+| Profile | CQL | Key Selection | What Is Measured |
 |---|---|---|---|
-| `by-id-uniform` | AP1 | Ngẫu nhiên trên nhiều `order_id` | Tra cứu trực tiếp phân tán trên partition. |
-| `by-day-uniform` | AP2 | Ngẫu nhiên nhiều cặp khách/ngày | Truy vấn theo bucket, trả tối đa 20 đơn. |
-| `by-day-hot` | AP3 | Luôn chọn cùng khách/ngày | Tập trung request vào một partition. |
-| `mixed-70-30` | 70% AP1, 30% AP2 | Chọn mẫu theo tỷ lệ xác suất | Gần hơn tỷ lệ workload ứng dụng. |
+| `by-id-uniform` | AP1 | Uniform random across many `order_id`s | Direct lookup distributed across partitions. |
+| `by-day-uniform` | AP2 | Uniform random across customer/day pairs | Bucket-scoped query returning up to 20 orders. |
+| `by-day-hot` | AP3 | Always picks the same customer/day | Request concentration hitting one partition. |
+| `mixed-70-30` | 70% AP1, 30% AP2 | Probabilistic selection | Closer to realistic application traffic mix. |
 
-Mỗi profile cần đo:
+Each profile must measure:
 
-- **attempts**, **success**, **errors** và **error rate**;
-- **throughput** (lượt gọi mỗi giây, ghi rõ gồm cả lỗi hay chỉ thành công);
-- **P50/P95/P99 latency** từ trước khi gọi query đến khi tiêu thụ đủ kết quả cần thiết;
-- concurrency, số hàng/partition, số hàng trả về, page size, consistency level và phân bố khóa;
-- khi cần giải thích nguyên nhân: CPU, I/O, heap/GC, số SSTable, tombstone scanned, in-flight requests và retry của driver.
+- **attempts**, **successes**, **errors**, and **error rate**;
+- **throughput** (operations per second, stating clearly whether errors are included or success-only);
+- **P50/P95/P99 latency** from before invoking the query until all required rows are consumed;
+- concurrency, rows/partition, rows returned, page size, consistency level, and key distribution;
+- when diagnosing causes: CPU, I/O, heap/GC, SSTable count, tombstones scanned, in-flight requests, and driver retries.
 
-P99 có nghĩa xấp xỉ 99% mẫu đo không vượt quá giá trị đó. Với mẫu ít hoặc môi trường nhiều nhiễu, P99 có thể dao động mạnh; chạy nhiều vòng và báo sự biến thiên.
+P99 means roughly 99% of measured samples did not exceed that threshold. With small sample counts or noisy environments, P99 fluctuates sharply; run multiple rounds and report variance.
 
-## 9. Helper đo tải với giới hạn concurrency
+## 9. Load Measurement Helper with Bounded Concurrency
 
-Dùng nhiều thread gọi một `CqlSession` chung: driver thiết kế session để sử dụng lại và phục vụ các yêu cầu đồng thời. Mỗi worker gửi nhiều yêu cầu, ghi thời gian bằng `System.nanoTime()` và cùng bắt đầu từ một barrier.
+Have multiple threads share a single `CqlSession`: the driver designs sessions to be thread-safe and reused concurrently. Each worker issues multiple requests, records timings with `System.nanoTime()`, and starts simultaneously from a barrier.
 
-Thêm helper sau vào class test hoặc class tiện ích riêng:
+Add this helper to your test class or a utility class:
 
 ```java
 import java.util.ArrayList;
@@ -570,16 +570,16 @@ static double percentileMs(List<Long> sortedNanos, double p) {
 }
 ```
 
-Helper đo **attempted throughput** và latency của cả attempt lỗi. Mã ghi số lỗi nhưng chưa phân loại exception để giữ đoạn thực hành ngắn; trong benchmark thật, ghi thêm loại lỗi và một số mẫu exception đã che dữ liệu nhạy cảm.
+The helper measures **attempted throughput** and latencies including failed attempts. It counts errors without classifying exceptions to keep the practice snippet concise; in real benchmarks, classify exception types and log sanitized exception samples.
 
-**Giới hạn phương pháp:** đây là **closed-loop generator**: mỗi worker chỉ phát yêu cầu tiếp khi yêu cầu trước kết thúc. Khi Cassandra chậm, tốc độ phát yêu cầu tự giảm, có thể che queueing so với traffic đến có tốc độ cố định. Để đánh giá SLO dưới arrival rate thực, cần công cụ phát tải **open-loop/constant-arrival-rate** và báo cáo phương pháp tương ứng.
+**Methodological limit:** this is a **closed-loop generator**: each worker issues its next request only after the previous one completes. When Cassandra slows down, the request emission rate drops automatically, masking queuing effects compared to fixed arrival-rate traffic. To evaluate SLOs under realistic arrival rates, use an **open-loop/constant-arrival-rate** generator and report your methodology.
 
 
-## 10. Tạo dữ liệu và thực thi bốn profile
+## 10. Seeding Data and Running the Four Profiles
 
-Kích hoạt profile đo tải một cách **chủ động** bằng biến môi trường `RUN_CASSANDRA_LOAD_TEST=true`. Điều này giữ cho bộ test chức năng thường ngày nhanh và ít nhiễu hơn.
+Enable the load-measurement test **explicitly** via the `RUN_CASSANDRA_LOAD_TEST=true` environment variable. This keeps routine functional tests fast and clean.
 
-Các import cần dùng:
+Required imports:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -601,7 +601,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 ```
 
-Đặt record hỗ trợ và test bên trong `CassandraPracticeIntegrationTest`:
+Place the helper record and test inside `CassandraPracticeIntegrationTest`:
 
 ```java
 record CustomerDay(UUID customerId, LocalDate day) {}
@@ -635,7 +635,7 @@ void measureByAccessPattern() throws Exception {
     List<UUID> ids = new ArrayList<>();
     LinkedHashSet<CustomerDay> daySet = new LinkedHashSet<>();
 
-    // 1.000 hàng, trong đó 200 hàng ở cùng một partition hot.
+    // 1,000 rows, with 200 rows in a single hot partition.
     for (int i = 0; i < 1000; i++) {
         UUID orderId = UUID.nameUUIDFromBytes(
             ("order-" + i).getBytes(StandardCharsets.UTF_8));
@@ -720,14 +720,14 @@ void measureByAccessPattern() throws Exception {
         }
     };
 
-    // Warm-up trước khi thu thập latency.
+    // Warm up before collecting latencies.
     for (int i = 0; i < 200; i++) {
         byId.run();
         byDayUniform.run();
         byDayHot.run();
     }
 
-    // Cùng số worker và attempts cho mỗi profile.
+    // Same worker count and attempts for every profile.
     List<LoadResult> results = List.of(
         measure("by-id-uniform", 8, 2000, byId),
         measure("by-day-uniform", 8, 2000, byDayUniform),
@@ -749,56 +749,56 @@ void measureByAccessPattern() throws Exception {
 }
 ```
 
-**Những điều phép thử thực sự thực hiện:**
+**What the test actually performs:**
 
-- AP1 chọn ngẫu nhiên trên 1.000 `order_id`, nghĩa là phân tán trên nhiều partition cho dù một số ID thuộc cùng khách hàng.
-- AP2 chọn ngẫu nhiên trong **tập cặp customer/day duy nhất**. Không dùng danh sách lặp lại 200 lần của khách hàng nóng để vô tình khiến profile “uniform” bị lệch.
-- AP3 truy vấn một partition có 200 đơn nhưng chỉ trả 20 đơn mới nhất, mô phỏng nhiều request cùng một khóa.
-- Profile mixed thực hiện lựa chọn **theo xác suất**, vì vậy mỗi lần chạy có thể không có đúng 70,00% AP1. Nếu cần tỷ lệ chính xác, tạo trước một schedule có seed và trộn thứ tự.
-- Kết quả đo ghi nhận cả lần lỗi; nếu có lỗi, assertion cuối giúp test fail. Khi phân tích tải chịu lỗi, có thể thay assertion bằng ngưỡng lỗi rõ ràng cùng báo cáo nguyên nhân.
+- AP1 samples randomly across 1,000 `order_id`s, spreading lookups across many partitions even when some IDs belong to the same customer.
+- AP2 samples randomly from **the unique set of customer/day pairs**. It avoids repeating the hot customer 200 times in the sample list, which would skew the "uniform" profile.
+- AP3 queries a single partition holding 200 orders while returning only the 20 newest, simulating concentrated requests on one key.
+- The mixed profile picks **probabilistically**, so each run may not hit exactly 70.00% AP1. If an exact ratio is needed, pre-build a seeded schedule and shuffle it.
+- Metrics record failed attempts as well; if errors occur, the final assertion fails the test. When analyzing fault tolerance, replace the zero-error assertion with explicit error thresholds and root-cause reporting.
 
-Các profile chạy tuần tự nên kết quả chịu tác động của **cache warming và thứ tự chạy**. Nên thực hiện nhiều lượt, thay đổi thứ tự profile hoặc khởi tạo lại môi trường giữa các nhóm so sánh quan trọng. Đừng kết luận AP3 luôn chậm hơn AP2: trên một node, partition nóng có thể nằm trong cache và trả lời nhanh, trong khi trên cụm nhiều replica tải tập trung có thể gây nghẽn.
+Because profiles run sequentially, results are affected by **cache warming and execution order**. Run multiple iterations, rotate profile order, or reset state between major comparisons. Do not assume AP3 is always slower than AP2: on a single node, a hot partition may stay hot in cache and answer fast, whereas on a multi-replica cluster concentrated load can saturate a replica set.
 
-## 11. Chạy test bằng Gradle và ghi báo cáo
+## 11. Running Tests with Gradle and Writing the Report
 
-Lệnh chạy test chức năng trên Linux/macOS:
+Command to run functional tests on Linux/macOS:
 
 ```bash
 ./gradlew test --tests '*CassandraPracticeIntegrationTest'
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat test --tests '*CassandraPracticeIntegrationTest'
 ```
 
-Phần tải có `@EnabledIfEnvironmentVariable` nên mặc định không được chạy. Khi muốn chạy các profile:
+The load test has `@EnabledIfEnvironmentVariable`, so it is skipped by default. To execute the load profiles:
 
 ```powershell
 $env:RUN_CASSANDRA_LOAD_TEST = "true"
 .\gradlew.bat test --tests '*CassandraPracticeIntegrationTest'
 ```
 
-Người học cần chạy lệnh trên **trong dự án thực hành đã bổ sung các file Java** và có Docker đang hoạt động. Bài Markdown này cung cấp hướng dẫn, chưa tự thực thi Gradle.
+Run these commands **inside a practice project where you added the Java files** with Docker running. This Markdown guide provides instructions and does not execute Gradle by itself.
 
-Lập báo cáo gồm tối thiểu:
+Write a report including at least:
 
 ```text
 Run ID: cassandra-practice-local-001
 Cassandra image: 4.1 / 1 node / replication factor 1
 JDK / Spring Boot / Spring Data / Java Driver / Testcontainers: ...
-OS, Docker CPU/RAM, ổ đĩa và tài nguyên khác: ...
-Dataset: 1.000 orders; 200 rows trên hot customer/day
-Consistency: ... (ghi giá trị driver thực sự áp dụng)
+OS, Docker CPU/RAM, disk, and other resources: ...
+Dataset: 1,000 orders; 200 rows in hot customer/day
+Consistency: ... (record the actual level applied by the driver)
 Concurrency: 8
-Attempts/profile: 2.000
-Warm-up: 200 lời gọi/profile trước khi đo
-Query/page size, số hàng đã tiêu thụ: ...
-Kết quả: throughput, P50/P95/P99, errors/error rate
+Attempts/profile: 2,000
+Warm-up: 200 calls/profile before measurement
+Query/page size, rows consumed: ...
+Results: throughput, P50/P95/P99, errors/error rate
 ```
 
-Bảng dưới đây là **dữ liệu giả lập để minh họa cách báo cáo, không phải kết quả đã đo**:
+The table below shows **simulated placeholder data to illustrate reporting format, not measured results**:
 
 | Profile | Throughput (req/s) | P50 (ms) | P95 (ms) | P99 (ms) | Error rate |
 |---|---:|---:|---:|---:|---:|
@@ -807,101 +807,101 @@ Bảng dưới đây là **dữ liệu giả lập để minh họa cách báo c
 | by-day-hot | 450 | 7 | 15 | 22 | 0% |
 | mixed-70-30 | 402 | 9 | 18 | 28 | 0% |
 
-Chỉ viết kết luận từ **số liệu thực sự thu thập được**. Cùng một query có thể cho latency khác nhau giữa máy cá nhân và CI vì Docker CPU throttling, disk I/O, JIT, cache, Garbage Collection, network và số request đang chạy đồng thời.
+Draw conclusions strictly from **actually collected numbers**. The same query can yield different latencies between a laptop and CI due to Docker CPU throttling, disk I/O, JIT, caches, Garbage Collection, network, and concurrent workloads.
 
-### 11.1. Vì sao không assert cứng P99 trong unit test?
+### 11.1. Why Not Hardcode P99 Assertions in Unit Tests?
 
-Một assertion như “P99 phải dưới 20 ms” trên Testcontainers thường dễ bị **flaky**: kết quả phụ thuộc máy chạy hơn là chất lượng code. Test chức năng nên assert kết quả, số hàng, thứ tự, khóa duy nhất và không có lỗi. Với kiểm thử hiệu năng, so sánh baseline trên hạ tầng ổn định hoặc kiểm tra ngân sách SLO theo quy trình benchmark có nhiều lần lặp, trạng thái warm-up và dữ liệu đại diện.
+An assertion like "P99 must stay under 20 ms" in Testcontainers is notoriously **flaky**: results depend more on host hardware noise than code quality. Functional tests should assert correctness, row counts, ordering, unique keys, and absence of errors. For performance testing, compare against baselines on stable infrastructure or verify SLO budgets using multi-round benchmarks with warm-up and representative data.
 
-## 12. Mở rộng thí nghiệm có kiểm soát
+## 12. Controlled Experiment Extensions
 
-Sau baseline, chỉ thay đổi một biến mỗi lần để tìm nguyên nhân.
+After establishing your baseline, change only one variable at a time to isolate causes.
 
-### 12.1. Số hàng và kích thước partition
+### 12.1. Row Count and Partition Size
 
-Tạo AP2 với ba mức: khoảng 20–100 hàng/partition, 1.000 hàng/partition và hàng chục nghìn hàng/partition trong môi trường đủ tài nguyên. Giữ nguyên `LIMIT 20` rồi đo P95/P99, bytes trả về, số page thực tế và metric SSTable/cell. Một truy vấn trả 20 hàng vẫn có thể phải xử lý nhiều dữ liệu hơn nếu partition có nhiều tombstone, ghi đè hoặc các hàng đã hết TTL.
+Create AP2 partitions at three scales: ~20–100 rows/partition, 1,000 rows/partition, and tens of thousands of rows/partition in an adequately resourced environment. Keep `LIMIT 20` fixed and measure P95/P99, bytes returned, actual pages fetched, and SSTable/cell metrics. Even a query returning 20 rows may scan far more data if the partition accumulates tombstones, overwrites, or TTL-expired cells.
 
-### 12.2. Concurrency và điểm bão hòa
+### 12.2. Concurrency and Saturation Point
 
-Giữ dataset/query không đổi và chạy các mức ví dụ 1, 4, 8, 16, 32 worker. Với mỗi mức, ghi throughput, error rate và P99. Khi throughput không tăng nữa nhưng P99/timeout tăng, có thể hệ thống vượt qua điểm bão hòa. Cần nhìn thêm CPU/GC, số request đang chờ, compaction và network trước khi quy kết cho partition.
+Hold dataset/query fixed and sweep worker counts such as 1, 4, 8, 16, and 32. For each level, record throughput, error rate, and P99. Once throughput stops climbing while P99 or timeouts spike, the system has likely passed saturation. Inspect CPU/GC, in-flight requests, compactions, and network before blaming the partition alone.
 
-Một ví dụ minh họa kỳ vọng chung (không phải kết quả chạy):
+General illustrative expectation (not actual run output):
 
 ```text
 workers:     1 -> 4 -> 8 -> 16 -> 32
-throughput:  tăng, rồi có thể bão hòa
-P99:         có thể tăng mạnh khi hàng đợi đầy
-errors:      có thể tăng nếu timeout/overload xảy ra
+throughput:  rises, then may plateau
+P99:         may spike sharply once queues fill
+errors:      may rise if timeouts/overload occur
 ```
 
-### 12.3. Page size và tổng dữ liệu đã tiêu thụ
+### 12.3. Page Size and Total Consumed Data
 
-So `setPageSize(10)`, `50` và `100` trên cùng truy vấn và cùng số hàng cần trả cho API. Đo đến khi **tiêu thụ đủ kết quả yêu cầu**, không chỉ đến page đầu. Dùng cả số page fetch và số hàng sống thực tế để đánh giá; page size là gợi ý fetch, không bảo đảm mọi page luôn đầy vì tombstone/giới hạn server.
+Compare `setPageSize(10)`, `50`, and `100` on the same query and target row count. Measure until **all required rows are consumed**, not just the first page. Use both page fetch count and live rows returned to evaluate; page size is a fetch hint and does not guarantee every page is full when tombstones or server limits intervene.
 
-### 12.4. Consistency level trong cụm nhiều node
+### 12.4. Consistency Levels in Multi-Node Clusters
 
-Với RF=1 trong container một node, thay đổi `LOCAL_ONE` và `LOCAL_QUORUM` không mô phỏng được chi phí phối hợp nhiều replica. Muốn đánh giá độ trễ, availability và tính nhất quán, phải dùng cụm nhiều node có replication phù hợp, điều kiện kết nối cụ thể và mô hình node failure. Mức consistency **không thay thế** thiết kế partition key đúng.
+With RF=1 in a single-node container, switching between `LOCAL_ONE` and `LOCAL_QUORUM` does not simulate multi-replica coordination costs. To evaluate latency, availability, and consistency trade-offs, use a multi-node cluster with proper replication, realistic network conditions, and node-failure scenarios. Consistency levels **never substitute** for proper partition key design.
 
-### 12.5. Phân biệt cold cache và warm cache
+### 12.5. Distinguishing Cold Cache from Warm Cache
 
-Thực hiện hai phép đo riêng với trạng thái cache được kiểm soát và ghi rõ thao tác trước mỗi lần đo. Không mặc định lần đầu ngay sau seed là cold cache: dữ liệu vừa ghi có thể vẫn ở memtable/cache. Với thử nghiệm cache thật sự cần hiểu read path của Cassandra và cách hệ điều hành/container dùng bộ nhớ.
+Run two separate measurements with controlled cache states and document the exact steps taken before each run. Never assume the first read right after seeding hits a cold cache: newly written data may still reside in memtables/caches. Genuine cache experiments require understanding Cassandra's read path and how the OS/container manages memory.
 
-## 13. Giới hạn của Testcontainers và benchmark production
+## 13. Limitations of Testcontainers vs. Production Benchmarks
 
-Một node Testcontainers kiểm tra tốt **syntax, mapping, CQL, paging, dữ liệu thật và logic test**. Nó không mô phỏng đầy đủ:
+A single Testcontainers node verifies **syntax, mapping, CQL, paging, real data, and test logic** very well. It does not simulate:
 
-| Lab một node | Cần bổ sung để đánh giá gần production |
+| Single-Node Lab | What Is Needed for Production-Like Evaluation |
 |---|---|
-| RF=1, không phối hợp nhiều replica | Cụm nhiều node và consistency đúng kiến trúc. |
-| Dataset ít, có thể nằm trong cache | Phân bố dữ liệu thực: cardinality, hot partition, tombstone, TTL, partition lớn. |
-| Client và server dùng chung máy chạy Docker | Load generator tách CPU/network hoặc quan sát rõ tranh chấp tài nguyên. |
-| Test vài nghìn request, thời gian ngắn | Warm-up, steady state, soak test, arrival rate được kiểm soát. |
-| Không có lỗi mạng/replica | Fault injection, mất node, packet loss, timeout, retry và reconnect. |
-| Chỉ một số API đọc | Tỷ lệ đọc/ghi, kích thước payload, paging và các workflow thực tế. |
+| RF=1, no multi-replica coordination | Multi-node cluster with architecture-appropriate consistency. |
+| Small dataset, likely fits in cache | Realistic data distribution: cardinality, hot partitions, tombstones, TTLs, large partitions. |
+| Client and server share Docker host | Separate load-generator CPU/network or explicit resource-contention tracking. |
+| Short runs of a few thousand requests | Warm-up, steady state, soak tests, and controlled arrival rates. |
+| No network or replica failures | Fault injection, node loss, packet loss, timeouts, retries, and reconnects. |
+| Only a few read APIs | Realistic read/write mix, payload sizes, paging, and full workflows. |
 
-Không dựa vào benchmark local để cam kết throughput của cụm production. Nếu cần thí nghiệm gần thực tế, dùng staging cô lập, dữ liệu tổng hợp hoặc dữ liệu được phép, bảo đảm không làm ảnh hưởng người dùng và có kế hoạch quản lý tải.
+Never extrapolate production throughput guarantees from local benchmarks. When near-production testing is needed, use an isolated staging environment with synthetic or authorized data, ensuring zero user impact and controlled load management.
 
-### 13.1. Metric nên kết hợp từ driver, Cassandra và JVM
+### 13.1. Combining Metrics from Driver, Cassandra, and JVM
 
-- **Java Driver:** request latency, in-flight requests, pool usage, timeout/retry, speculative execution nếu có.
-- **Cassandra:** read latency, SSTable count, tombstone scanned, compaction backlog, dropped messages, CPU/I/O.
-- **Spring Boot/Micrometer:** endpoint latency, error rate, executor usage, heap/GC.
+- **Java Driver:** request latency, in-flight requests, pool utilization, timeouts/retries, speculative executions if enabled.
+- **Cassandra:** read latency, SSTable counts, tombstones scanned, compaction backlog, dropped messages, CPU/I/O.
+- **Spring Boot/Micrometer:** endpoint latency, error rates, executor usage, heap/GC.
 - **Container/OS:** CPU quota, throttling, RAM, disk IOPS, network.
 
-Kết hợp metric mới phân biệt được query bị ảnh hưởng bởi **hot partition**, dữ liệu hết hạn/tombstone, cache, compaction hay quá tải từ client.
+Combining metrics distinguishes whether a query suffers from a **hot partition**, expired data/tombstones, cache misses, compaction overhead, or client-side saturation.
 
-## 14. Các lỗi dễ gặp khi chạy bài thực hành
+## 14. Common Mistakes Running This Practice
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách sửa |
+| Symptom | Likely Cause | Fix |
 |---|---|---|
-| Docker không hoạt động | Testcontainers không khởi tạo được Cassandra | Bật Docker, xác nhận quyền truy cập daemon và tài nguyên. |
-| Cassandra chưa ready trước timeout | Image khởi động chậm, thiếu CPU/RAM | Kiểm tra log container, chỉnh startup timeout/tài nguyên. |
-| `Invalid keyspace` khi dựng context | Spring kết nối trước khi tạo keyspace | Khởi động bootstrap và tạo schema trước context. |
-| Driver không tìm được node | Sai mapped port hoặc local datacenter | Dùng `getHost()`, `getMappedPort(9042)` và `getLocalDatacenter()`. |
-| Repository lỗi unknown column | Annotation mapping không khớp CQL | Kiểm tra `@PrimaryKey`, `@Column` và schema. |
-| AP2 trả 0 hàng | Sai customer/day hoặc ngày tính lệch timezone | Seed và query với cùng UTC bucket. |
-| Test paging chỉ đọc 5 thay vì 13 hàng | Quên gọi `fetchNextPage()` | Lặp tới `hasMorePages() == false`. |
-| Test tải có P99 thất thường | JVM/Docker/cache/concurrency thay đổi | Warm-up, chạy nhiều vòng, ghi điều kiện môi trường. |
-| Tỷ lệ lỗi cao nhưng throughput vẫn đẹp | Chỉ tính số request đã cố gửi, lỗi bị bỏ qua | Báo error rate và phân loại exception; chỉ so throughput thành công khi phù hợp. |
-| Hai test làm mất dữ liệu nhau | `TRUNCATE` cùng bảng khi chạy song song | Cô lập keyspace hoặc chạy tuần tự. |
-| Query AP2 bắt buộc `ALLOW FILTERING` | Primary key không phục vụ truy vấn | Đổi bảng/mẫu truy cập thay vì dựa vào lọc toàn bảng. |
+| Docker fails to run | Testcontainers cannot start Cassandra | Start Docker, verify daemon permissions and resources. |
+| Cassandra not ready before timeout | Image slow to boot, insufficient CPU/RAM | Inspect container logs, increase startup timeout/resources. |
+| `Invalid keyspace` during context startup | Spring connects before keyspace exists | Run bootstrap and create schema before context startup. |
+| Driver cannot find node | Wrong mapped port or local datacenter | Use `getHost()`, `getMappedPort(9042)`, and `getLocalDatacenter()`. |
+| Repository throws unknown column | Mapping annotations mismatch CQL | Verify `@PrimaryKey`, `@Column`, and schema. |
+| AP2 returns 0 rows | Wrong customer/day or timezone mismatch | Seed and query using the same UTC bucket. |
+| Paging test reads 5 instead of 13 rows | Forgot to call `fetchNextPage()` | Loop until `hasMorePages() == false`. |
+| Load test has erratic P99 | JVM/Docker/cache/concurrency variance | Warm up, run multiple rounds, document environment conditions. |
+| High error rate yet high reported throughput | Counting attempted sends while ignoring errors | Report error rate and exception classes; compare success throughput where appropriate. |
+| Two tests wipe each other's data | Concurrent `TRUNCATE` on shared table | Isolate keyspaces or run sequentially. |
+| AP2 query requires `ALLOW FILTERING` | Primary key does not support the query | Redesign table/access pattern instead of relying on table scans. |
 
-**Không retry vô hạn khi gặp timeout.** Một `session.execute()` có thể được Java Driver retry theo policy; tổng số attempt phía Cassandra có thể lớn hơn số lần gọi trong bộ phát tải. Ghi rõ retry policy và consistency level khi so kết quả.
+**Never retry infinitely on timeouts.** A single `session.execute()` may already be retried by the Java Driver per its retry policy; total attempts reaching Cassandra can exceed the load generator's call count. Document retry policies and consistency levels when comparing results.
 
-## 15. Tiêu chí nghiệm thu
+## 15. Acceptance Criteria
 
-Một bài làm hoàn chỉnh cần chứng minh:
+A complete submission must demonstrate:
 
-1. Cassandra thật chạy qua Testcontainers; Spring context kết nối đúng host, mapped port và keyspace.
-2. Repository và `CassandraTemplate` ghi/đọc entity chính xác bằng `order_id`.
-3. Truy vấn theo `(customer_id, order_day)` trả dữ liệu đúng thứ tự, có test nhiều page không thiếu hoặc trùng khóa.
-4. Bộ seed có cardinality, số hàng, kích thước partition nóng và quy tắc timestamp/UTC rõ ràng.
-5. Chạy được ít nhất hai profile AP1 và AP2; nên có AP3 và profile mixed.
-6. Thu thập throughput, P50/P95/P99, error rate, concurrency, số request, số hàng trả về và điều kiện môi trường.
-7. Có nhận xét dựa trên **chính số liệu đo được**, giải thích điều kiện có thể gây sai khác và chỉ rõ hạn chế một node.
-8. Test tải chỉ bật có chủ đích; test chức năng có thể chạy thường xuyên mà không phụ thuộc benchmark nặng.
+1. Real Cassandra running via Testcontainers; Spring context connects using the dynamic host, mapped port, and keyspace.
+2. Repository and `CassandraTemplate` accurately write/read entities by `order_id`.
+3. Queries by `(customer_id, order_day)` return data in order, with multi-page tests showing zero missing or duplicate keys.
+4. Seed dataset defines cardinality, row counts, hot partition size, and UTC timestamp conventions clearly.
+5. Runs at least AP1 and AP2 profiles; ideally includes AP3 and mixed profiles.
+6. Collects throughput, P50/P95/P99, error rate, concurrency, request counts, rows returned, and environment specs.
+7. Includes analysis grounded in **the measured numbers**, explaining sources of variance and single-node limitations.
+8. Load tests are opt-in only; functional tests run regularly without heavy benchmark overhead.
 
-Mẫu báo cáo sau khi thực hành:
+Post-practice report template:
 
 ```text
 Environment:
@@ -923,45 +923,43 @@ Profiles:
   mixed: ... req/s, P50/P95/P99 ..., errors ...
 
 Findings:
-  - Mẫu truy cập nào có P99 lớn nhất?
-  - Có bằng chứng nào về hot partition/cache/compaction?
-  - Có cần đổi bucket, page size hoặc concurrency không?
+  - Which access pattern had the highest P99?
+  - Any evidence of hot partitions / caching / compaction effects?
+  - Should bucket width, page size, or concurrency change?
 
 Next experiment:
-  - Chỉ thay một biến rồi chạy lại cùng dataset.
+  - Change only one variable and re-run on the same dataset.
 ```
 
-## 16. Bài tập mở rộng
+## 16. Extension Exercises
 
-### Bài A — Thay bucket ngày bằng bucket giờ
+### Exercise A — Replace Daily Buckets with Hourly Buckets
 
-Một khách hàng sinh 80.000 đơn/ngày. Thiết kế bảng theo `(customer_id, order_hour)`, bổ sung logic đọc nhiều bucket liên tiếp và so sánh số partition cần truy vấn, kích thước partition, P99 với bucket ngày. Chỉ rõ trade-off khi bucket nhỏ hơn.
+A customer generates 80,000 orders/day. Design a table keyed by `(customer_id, order_hour)`, add logic to read across multiple consecutive buckets, and compare partition query counts, partition sizes, and P99 against daily buckets. Detail the trade-offs of narrower buckets.
 
-### Bài B — Thêm profile ghi và tính lũy đẳng
+### Exercise B — Add Write Profiles and Idempotency
 
-Dùng ID ổn định rồi đo `INSERT/UPDATE` gán giá trị cố định ở bảng `order_by_id`. Phân biệt số lần ghi thành công và số hàng duy nhất. Giải thích tại sao đổi thao tác thành `counter = counter + 1` khiến retry sau timeout nguy hiểm.
+Use stable IDs to measure `INSERT`/`UPDATE` assigning fixed values on `order_by_id`. Distinguish successful writes from unique row count. Explain why switching the operation to `counter = counter + 1` makes post-timeout retries dangerous.
 
-### Bài C — TTL, tombstone và đọc dải thời gian
+### Exercise C — TTL, Tombstones, and Time-Range Reads
 
-Trên bảng test riêng, ghi các hàng có TTL ngắn, đợi hết hạn và đo truy vấn đọc phải duyệt nhiều dữ liệu hết hiệu lực. So sánh số hàng trả về, latency và tombstone scanned nếu tracing/metric hỗ trợ. Không giả định TTL hết thì dung lượng đĩa giảm ngay.
+In a separate test table, write rows with short TTLs, wait for expiration, and measure read queries scanning through expired cells. Compare returned rows, latency, and tombstones scanned if tracing/metrics support it. Never assume disk space immediately shrinks upon TTL expiration.
 
-### Bài D — Tiêu thụ đúng số hàng API cần
+### Exercise D — Consume Exactly the Rows the API Needs
 
-Một API chỉ trả 50 item nhưng code duyệt toàn bộ `ResultSet` không có `LIMIT`. Hãy điều chỉnh statement và logic tiêu thụ để không fetch thêm dữ liệu không cần. Đo số page, latency và memory trước/sau.
+An API returns only 50 items, yet code iterates the entire `ResultSet` without `LIMIT`. Adjust both the statement and consumption logic so unnecessary pages are never fetched. Measure page count, latency, and memory before/after.
 
-### Bài E — Thử nghiệm nhiều node
+### Exercise E — Multi-Node Experiments
 
-Tạo môi trường Cassandra nhiều replica và so `LOCAL_ONE` với `LOCAL_QUORUM` khi một replica bị ngắt. Đo độ trễ, error rate, availability và cơ chế retry. Giải thích tại sao test một node không thể cho cùng kết luận.
+Set up a multi-replica Cassandra environment and compare `LOCAL_ONE` vs. `LOCAL_QUORUM` when one replica goes down. Measure latency, error rate, availability, and retry behavior. Explain why single-node tests cannot yield these conclusions.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Testcontainers** xác minh mapping, schema, CQL và paging với Cassandra thật mà không phụ thuộc một cluster chia sẻ.
-- **Mẫu truy cập quyết định thiết kế bảng**: AP1 và AP2 cần partition key phục vụ trực tiếp cho từng truy vấn.
-- **Đo riêng từng profile**: phân tán theo ID, theo bucket và hot partition cung cấp những tín hiệu khác nhau; đừng chỉ báo một con số throughput.
-- **Độ trễ và lỗi phải đi cùng nhau**: P50/P95/P99, error rate, concurrency, consistency, dataset và page size là một bộ ngữ cảnh không thể tách rời.
-- **Test chức năng khác benchmark**: kiểm thử logic nên ổn định; đo tải bật có chủ đích và so trên môi trường được kiểm soát.
-- **Một node không đại diện cho cụm phân tán**: replication, node failure, consistency và SLO production cần thử nghiệm riêng với nhiều replica.
+- **Testcontainers** verifies mappings, schemas, CQL, and paging against real Cassandra without depending on a shared cluster.
+- **Access patterns drive table design**: AP1 and AP2 each require a partition key serving their query directly.
+- **Measure profiles separately**: ID-distributed, bucket-distributed, and hot-partition workloads produce distinct signals; never report a single combined throughput number.
+- **Latency and errors go together**: P50/P95/P99, error rate, concurrency, consistency, dataset, and page size form an inseparable context.
+- **Functional tests differ from benchmarks**: keep logic tests fast and deterministic; gate load benchmarks intentionally on controlled environments.
+- **One node does not represent a distributed cluster**: replication, node failures, consistency, and production SLOs require separate multi-replica testing.
 
-Hoàn thành bài này có nghĩa bạn không chỉ chứng minh **Spring Data Cassandra kết nối và truy vấn thành công**, mà còn có phương pháp đo để trả lời: **mẫu truy cập nào đang hiệu quả, nơi nào hình thành partition nóng và bằng chứng nào cho thấy cần thay đổi schema hoặc giới hạn tải?**
-
-
+Completing this practice means you have not only proved **Spring Data Cassandra connects and queries cleanly**, but also built an empirical method to answer: **which access patterns perform well, where hot partitions form, and what evidence justifies changing schemas or load bounds?**

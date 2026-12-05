@@ -1,14 +1,14 @@
-# Kiểm thử STDIO với tiến trình con và stdout không bị nhiễu
+# Testing STDIO with Subprocesses and Unpolluted Stdout
 
-> **Mục tiêu:** Tự thiết kế và kiểm thử một **Spring AI MCP Client** khởi chạy MCP Server bằng **STDIO child process**; phân biệt chính xác `stdin`, `stdout` và `stderr`; kiểm chứng luồng JSON-RPC từ `initialize` đến `tools/list` và `tools/call`; nhận diện việc banner, logger, stack trace hoặc thông báo khởi động làm **nhiễu stdout**; xử lý timeout, lỗi tiến trình, việc đóng pipe và cleanup không để process mồ côi.
+> **Goal:** Design and test a **Spring AI MCP Client** that spawns an MCP Server via a **STDIO child process**; accurately distinguish `stdin`, `stdout`, and `stderr`; verify the JSON-RPC flow from `initialize` through `tools/list` and `tools/call`; detect banners, loggers, stack traces, or startup messages **polluting stdout**; and handle timeouts, process failures, pipe closure, and cleanup without leaving orphan processes.
 
-**Ngữ cảnh bài học:** Đây là bài của chương **Kiểm thử tích hợp và các tình huống lỗi** thuộc module **SPRING_AI_MCP**. Spring AI tích hợp Model Context Protocol (MCP) để ứng dụng AI truy cập **tools, resources và prompts** theo một hợp đồng chung, xây MCP Server/Client, tích hợp `ChatClient`, chọn transport, bảo vệ quyền và kiểm thử lỗi. Trọng tâm ở đây là **kiểm chứng thực sự đường truyền STDIO khi Server chạy như tiến trình con**, không phải chỉ test một Java method trả về đúng dữ liệu.
+**Lesson context:** This lesson belongs to the **Integration Testing and Failure Scenarios** chapter of the **SPRING_AI_MCP** module. Spring AI integrates the Model Context Protocol (MCP) so AI applications can access **tools, resources, and prompts** under a unified contract, build MCP Servers/Clients, integrate `ChatClient`, select transports, enforce permissions, and test tool errors. The focus here is **genuinely verifying the STDIO transport path when the Server runs as a child process**, not just testing a Java method returning expected data.
 
-**Phạm vi phiên bản:** Ví dụ dùng MCP JSON-RPC và Java/JUnit 5 theo nguyên tắc tổng quát. Tên property, API `McpSyncClient`/`McpAsyncClient`, quản lý vòng đời và hỗ trợ giao thức trong Spring AI/MCP Java SDK **phụ thuộc phiên bản**. Các giá trị đường dẫn, command và protocol version trong bài là **minh họa**, cần điều chỉnh theo ứng dụng. Không có yêu cầu chạy lệnh hay khởi tạo tệp ngoài hai tệp bài học được giao.
+**Version scope:** Examples use MCP JSON-RPC and Java/JUnit 5 following general principles. Property names, `McpSyncClient`/`McpAsyncClient` APIs, lifecycle management, and protocol support in Spring AI/MCP Java SDK are **version-dependent**. Path values, commands, and protocol versions in this lesson are **illustrative** and must be adapted to your application. No command execution or file creation outside the two assigned lesson files is required.
 
-## 1. Lỗi dễ gặp nhất: Server chạy được nhưng MCP Client không initialize được
+## 1. The Most Common Failure: Server Starts, Yet MCP Client Cannot Initialize
 
-Giả sử Host cấu hình:
+Suppose the Host is configured as:
 
 ```text
 Spring AI Host
@@ -16,7 +16,7 @@ Spring AI Host
        └─ java -jar inventory-mcp-stdio.jar
 ```
 
-Khi chạy trực tiếp bằng terminal, Server in:
+When run directly in a terminal, the Server prints:
 
 ```text
 Starting Spring Boot 3.x ...
@@ -24,30 +24,30 @@ INFO  ... Started InventoryMcpApplication
 Inventory MCP Server ready!
 ```
 
-Nhìn bằng mắt, chương trình có vẻ khởi động tốt. Tuy nhiên, nếu các dòng này được ghi vào **stdout**, MCP Client có thể cố đọc chúng như **thông điệp MCP** và báo lỗi trước khi gọi được bất cứ tool nào.
+Visually, the program appears to start fine. However, if those lines are written to **stdout**, the MCP Client may try to read them as **MCP messages** and fail before calling any tool.
 
-Nguyên nhân nằm ở **hợp đồng transport**: trong MCP qua STDIO, `stdout` không phải nơi để ghi lời chào hay log vận hành, mà là **đường dữ liệu giao thức** từ Server tới Client.
+The root cause lies in the **transport contract**: in MCP over STDIO, `stdout` is not a place for greetings or operational logs—it is the **protocol data channel** from Server to Client.
 
-### 1.1. Tách ba kênh ngay từ đầu
+### 1.1. Separate the Three Channels from the Start
 
-| Kênh | Hướng dữ liệu | Chức năng |
+| Channel | Data Direction | Purpose |
 | --- | --- | --- |
-| **stdin** của tiến trình Server | MCP Client → Server | Mang các thông điệp JSON-RPC do Client gửi. |
-| **stdout** của tiến trình Server | Server → MCP Client | Mang **chỉ thông điệp MCP/JSON-RPC hợp lệ**. |
-| **stderr** của tiến trình Server | Server → Host/log collector | Chẩn đoán khởi động, log, warning, stack trace, progress/debug nếu cần. |
+| Server process **stdin** | MCP Client → Server | Carries JSON-RPC messages sent by the Client. |
+| Server process **stdout** | Server → MCP Client | Carries **only valid MCP/JSON-RPC messages**. |
+| Server process **stderr** | Server → Host/log collector | Startup diagnostics, logs, warnings, stack traces, and progress/debug output if needed. |
 
-Một chương trình STDIO có thể **ghi nhiều log lên stderr** mà không làm hỏng giao thức. Ngược lại, chỉ một dòng `System.out.println("Ready")` đặt sai chỗ đã đủ làm Client không thể parse.
+A STDIO program can **write plenty of logs to stderr** without breaking the protocol. Conversely, a single misplaced `System.out.println("Ready")` is enough to prevent the Client from parsing.
 
-### 1.2. Một yêu cầu test cần chứng minh hai điều riêng
+### 1.2. A Test Requirement Must Prove Two Separate Things
 
-1. **Chức năng:** Client khởi tạo, khám phá và gọi được một MCP tool.
-2. **Tính sạch của transport:** Mọi dòng từ `stdout` đều tuân theo định dạng thông điệp MCP. Không có log/banners ngoài giao thức cả lúc startup, trong request, khi lỗi và lúc shutdown.
+1. **Functionality:** The Client initializes, discovers, and calls an MCP tool.
+2. **Transport cleanliness:** Every line from `stdout` conforms to the MCP message format. No out-of-protocol logs or banners appear at startup, during requests, on errors, or during shutdown.
 
-Test chỉ kiểm tra trạng thái process **exit code = 0** hoặc cổng hoạt động **không đủ** chứng minh hai điều này.
+A test checking only process **exit code = 0** or active ports is **not enough** to prove these two things.
 
-## 2. Hợp đồng MCP STDIO thực chất là gì?
+## 2. What Is the MCP STDIO Contract Really?
 
-Trong STDIO transport của MCP, Server đọc từ `stdin` và viết ra `stdout` các thông điệp **JSON-RPC 2.0** được **phân cách bằng ký tự newline**. Mỗi thông điệp nên được serialize thành **một dòng JSON duy nhất**. Những newline nằm trong nội dung string phải được escape theo JSON, không phát thành line break thô làm tách thông điệp.
+In MCP's STDIO transport, the Server reads from `stdin` and writes **newline-delimited JSON-RPC 2.0** messages to `stdout`. Each message should be serialized as **a single JSON line**. Any newlines inside string values must be JSON-escaped rather than emitted as raw line breaks that split messages.
 
 ```mermaid
 sequenceDiagram
@@ -55,7 +55,7 @@ sequenceDiagram
     participant C as MCP Client transport
     participant P as Server process
     participant E as stderr log collector
-    H->>C: Cấu hình child process
+    H->>C: Configure child process
     C->>P: Spawn process
     Note over C,P: stdin/stdout = JSON-RPC lines
     C->>P: initialize request (stdin)
@@ -70,66 +70,66 @@ sequenceDiagram
     C->>P: Close pipes / terminate per lifecycle
 ```
 
-**Điều không nên làm:** Gắn `Content-Length: ...` giống một số giao thức JSON-RPC khác hoặc tự thêm HTTP headers vào STDIO stream nếu MCP SDK đang dùng **newline-delimited JSON-RPC**. MCP STDIO **không phải HTTP** và không thể test bằng HTTP `POST /mcp`.
+**What not to do:** Prepend `Content-Length: ...` like some other JSON-RPC protocols or manually inject HTTP headers into the STDIO stream if the MCP SDK uses **newline-delimited JSON-RPC**. MCP STDIO is **not HTTP** and cannot be tested with HTTP `POST /mcp`.
 
-### 2.1. Request, response và notification
+### 2.1. Requests, Responses, and Notifications
 
-**Request** có `id` và yêu cầu response:
+A **Request** has an `id` and expects a response:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
 ```
 
-**Response** trả về ID tương ứng:
+A **Response** returns the matching ID:
 
 ```json
 {"jsonrpc":"2.0","id":1,"result":{"tools":[]}}
 ```
 
-**Notification** không có `id` ở cấp ngoài và **không đòi response**:
+A **Notification** has no top-level `id` and **expects no response**:
 
 ```json
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 ```
 
-Trong quá trình initialize, SDK có thể gửi `initialize` với capabilities và version mà cả hai bên thương lượng. Test dùng **request ID cố định** có lợi cho fixture, nhưng ứng dụng thực có thể dùng ID số hoặc string theo JSON-RPC.
+During initialization, the SDK may send `initialize` with capabilities and a version negotiated by both sides. Tests using **fixed request IDs** are convenient for fixtures, while real applications may use numeric or string IDs per JSON-RPC.
 
-### 2.2. Trường hợp response không đến theo đúng thứ tự
+### 2.2. When Responses Arrive Out of Order
 
-Nếu Client cho phép nhiều request đồng thời, response có thể về không theo thứ tự gửi. Test không nên luôn giả định “dòng thứ 2 là `tools/list`” sau khi bật concurrency; thay vào đó, **đối chiếu bằng `id`** và xác minh mọi message đều hợp lệ.
+If the Client allows multiple concurrent requests, responses may return in a different order than sent. Tests should not always assume "line 2 is `tools/list`" once concurrency is enabled; instead, **match by `id`** and verify every message is valid.
 
-Các notification của Server có thể xuất hiện xen giữa các response. Chúng vẫn là JSON-RPC hợp lệ, không phải “stdout noise”. Cần phân biệt:
+Server notifications may appear interleaved between responses. They are still valid JSON-RPC, not "stdout noise". Distinguish carefully:
 
 ```text
-Hợp lệ: {"jsonrpc":"2.0","method":"notifications/...","params":{...}}
-Không hợp lệ: 2026-11-28 INFO Starting...
-Không hợp lệ: Inventory MCP started
-Không hợp lệ: DEBUG handled tools/list
+Valid:   {"jsonrpc":"2.0","method":"notifications/...","params":{...}}
+Invalid: 2026-11-28 INFO Starting...
+Invalid: Inventory MCP started
+Invalid: DEBUG handled tools/list
 ```
 
-### 2.3. Unicode và line framing
+### 2.3. Unicode and Line Framing
 
-JSON-RPC có thể chứa tiếng Việt:
+JSON-RPC can contain Vietnamese (or other UTF-8 text):
 
 ```json
-{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"Đã tìm thấy sản phẩm"}]}}
+{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"Product found"}]}}
 ```
 
-Đường truyền phải thống nhất UTF-8. Khi một JSON string muốn chứa dấu xuống dòng, serializer phải escape:
+Both sides must agree on UTF-8. When a JSON string needs to contain a line break, the serializer must escape it:
 
 ```json
-{"jsonrpc":"2.0","id":6,"result":{"text":"dòng 1\ndòng 2"}}
+{"jsonrpc":"2.0","id":6,"result":{"text":"line 1\nline 2"}}
 ```
 
-Đây là **một dòng trên wire**, vì `\n` bên trong string JSON là chuỗi escape, không phải xuống dòng vật lý.
+This is **one line on the wire**, because `\n` inside the JSON string is an escape sequence, not a physical line break.
 
-## 3. Đường đi thật của Spring AI MCP Client và child process
+## 3. Real Path of Spring AI MCP Client and Child Process
 
-Ở phía Host, cấu hình STDIO tạo ra một connection tới một tiến trình riêng:
+On the Host side, a STDIO configuration creates a connection to a separate process:
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> H["ChatClient"]
+    U["User"] --> H["ChatClient"]
     H --> T["MCP ToolCallbackProvider"]
     T --> C["MCP Client"]
     C -->|"process stdin"| S["Child MCP Server"]
@@ -140,14 +140,14 @@ flowchart LR
     T --> H
 ```
 
-Một lỗi ở stdout có thể xảy ra **trước khi tool nào được gọi**. Vì vậy cần có test **transport contract** riêng, không chỉ integration test sau khi `ToolCallbackProvider` đã khởi tạo.
+An error on stdout can occur **before any tool is ever called**. Therefore, you need dedicated **transport contract** tests, not only integration tests after `ToolCallbackProvider` has initialized.
 
-### 3.1. Ví dụ cấu hình Spring AI Host
+### 3.1. Spring AI Host Configuration Example
 
 ```yaml
 # application-test.yml
-# Tên property phản ánh các dòng Spring AI hỗ trợ stdio.connections;
-# cần kiểm tra chính xác bằng dependency version đang dùng.
+# Property names reflect Spring AI versions supporting stdio.connections;
+# verify exact keys against your dependency version.
 spring:
   ai:
     mcp:
@@ -165,52 +165,52 @@ spring:
                 MCP_TEST_MODE: "true"
 ```
 
-Giá trị `command: java` phải là executable hợp lệ trong môi trường **chạy Host**. `args` là các phần tử arguments riêng, không nên gộp tất cả thành chuỗi để chạy qua shell.
+The `command: java` value must be a valid executable in the environment **running the Host**. `args` are separate argument elements and should not be joined into a single string passed through a shell.
 
-**Tránh:**
+**Avoid:**
 
 ```yaml
-# Chống ví dụ: có thể bị coi là tên một executable duy nhất.
+# Anti-example: may be treated as the name of a single executable.
 command: "java -jar /opt/tests/echo-mcp-stdio.jar"
 ```
 
-### 3.2. Khác biệt khi chạy Windows và Linux
+### 3.2. Differences Between Windows and Linux
 
-| Vấn đề | Windows | Linux/container |
+| Issue | Windows | Linux/Container |
 | --- | --- | --- |
-| Lệnh Java | `java.exe`, đường dẫn có thể chứa dấu cách. | `/usr/bin/java` hoặc `JAVA_HOME/bin/java`. |
-| File JAR | `C:/tests/mcp/echo.jar`. | `/opt/tests/echo.jar`. |
-| Phân cách đường dẫn | `\` hoặc `/` theo API/path; cần quote đúng. | `/`. |
-| Working directory | Có thể khác terminal đang mở. | Có thể là thư mục app/container. |
-| Quyền chạy | ACL, antivirus, file locks. | User/execute bit, mount, SELinux/AppArmor. |
-| Encoding | Console code page có thể khác UTF-8. | Locale cũng cần xác minh UTF-8. |
+| Java command | `java.exe`; path may contain spaces. | `/usr/bin/java` or `JAVA_HOME/bin/java`. |
+| JAR file | `C:/tests/mcp/echo.jar`. | `/opt/tests/echo.jar`. |
+| Path separators | `\` or `/` depending on API/path; quote carefully. | `/`. |
+| Working directory | May differ from the currently open terminal. | Usually app/container directory. |
+| Execution permissions | ACLs, antivirus, file locks. | User/execute bit, mounts, SELinux/AppArmor. |
+| Encoding | Console code page may differ from UTF-8. | Locale also needs UTF-8 verification. |
 
-Nếu Host chạy trong container, đường dẫn JAR phải **tồn tại trong container**. Không suy ra JAR trên laptop sẽ xuất hiện trong image.
+If the Host runs inside a container, the JAR path must **exist inside the container**. Do not assume a JAR on your laptop will automatically be inside the image.
 
-### 3.3. Đừng tự đổi transport khi test thất bại
+### 3.3. Do Not Switch Transports When Tests Fail
 
-Nếu STDIO fail do stdout nhiễu, chuyển sang HTTP có thể che giấu lỗi thay vì sửa. Mục tiêu bài này là chứng minh **STDIO contract** thật sự đúng. Test HTTP riêng không thay được test STDIO.
+If STDIO fails due to polluted stdout, switching to HTTP hides the bug instead of fixing it. The goal of this lesson is to prove the **STDIO contract** is genuinely sound. Separate HTTP tests do not replace STDIO tests.
 
-## 4. Những nguồn làm nhiễu stdout thường gặp
+## 4. Common Sources of Stdout Pollution
 
-| Nguồn | Dấu hiệu | Hướng khắc phục |
+| Source | Symptom | Fix |
 | --- | --- | --- |
-| `System.out.println` trong Server | Dòng `Ready`, `debug` xuất hiện trước JSON. | Dùng `System.err` hoặc logger cấu hình stderr. |
-| Spring Boot console logging | Banner, INFO/WARN trên stdout. | Tắt banner console; chuyển ConsoleAppender sang stderr. |
-| Thư viện bên thứ ba | Dòng tiến độ hoặc cảnh báo không phải JSON-RPC. | Cấu hình output, dùng wrapper/adapter có kiểm soát. |
-| Script launcher | `echo Starting...` trước khi chạy Java. | Chuyển `echo` sang stderr hoặc bỏ. |
-| Build tool được dùng làm launcher | Gradle/Maven in task logs. | Chạy artifact/executable đã build; không dùng output build làm MCP stdout. |
-| Stack trace | Exception được in vào stdout. | Chuyển log sang stderr; giữ response/lỗi protocol hợp lệ nếu có thể. |
-| Shell prompt/terminal profile | Thông điệp profile hoặc lỗi shell. | Không khởi chạy MCP qua interactive shell nếu không cần. |
-| ANSI progress/colors | Escape sequences hoặc ký tự điều khiển. | Tắt màu/progress trên protocol channel. |
-| Startup BOM/encoding | JSON parser báo ký tự lạ trước `{`. | Chuẩn hóa encoding UTF-8, không ghi BOM ngoài JSON. |
-| Shutdown hook | `Goodbye` được in ra stdout khi kết thúc. | Log sang stderr, kiểm thử cả giai đoạn shutdown. |
+| `System.out.println` in Server | `Ready`, `debug` lines appear before JSON. | Use `System.err` or a logger configured for stderr. |
+| Spring Boot console logging | Banner, INFO/WARN on stdout. | Disable console banner; point ConsoleAppender to stderr. |
+| Third-party libraries | Progress lines or warnings that are not JSON-RPC. | Configure output or use a controlled wrapper/adapter. |
+| Launcher script | `echo Starting...` before launching Java. | Redirect `echo` to stderr or remove it. |
+| Build tool used as launcher | Gradle/Maven prints task logs. | Run the built artifact/executable; never use build output as MCP stdout. |
+| Stack traces | Exceptions printed to stdout. | Direct logs to stderr; emit valid protocol responses/errors if possible. |
+| Shell prompt/terminal profile | Profile messages or shell errors. | Avoid launching MCP through an interactive shell unless needed. |
+| ANSI progress/colors | Escape sequences or control characters. | Disable color/progress output on the protocol channel. |
+| Startup BOM/encoding | JSON parser reports stray characters before `{`. | Standardize UTF-8 encoding; write no BOM outside JSON. |
+| Shutdown hook | `Goodbye` printed to stdout on exit. | Log to stderr; test the shutdown phase too. |
 
-**Lưu ý:** Một logging statement hợp lệ về nghiệp vụ vẫn là **noise** nếu nó được ghi lên stdout. Tách kênh là yêu cầu của transport, không phụ thuộc log “có hữu ích hay không”.
+**Note:** A business-valid logging statement is still **noise** if written to stdout. Channel separation is a transport requirement, regardless of whether the log is "useful".
 
-### 4.1. Spring Boot banner
+### 4.1. Spring Boot Banner
 
-Với Spring Boot MCP Server chạy theo STDIO, hãy cấu hình banner và console logging sao cho stdout sạch:
+For a Spring Boot MCP Server running over STDIO, configure the banner and console logging so stdout stays clean:
 
 ```yaml
 spring:
@@ -219,9 +219,9 @@ spring:
     web-application-type: none
 ```
 
-`web-application-type: none` chỉ phù hợp khi đây là **Server STDIO không chạy web server**. Bật/tắt web application type không tự đảm bảo mọi thư viện sẽ im lặng trên stdout.
+`web-application-type: none` is appropriate only when this is a **STDIO Server not running a web server**. Toggling the web application type alone does not guarantee every library stays silent on stdout.
 
-Ví dụ Logback console appender gửi log tới stderr:
+Example Logback console appender directing logs to stderr:
 
 ```xml
 <configuration>
@@ -237,54 +237,54 @@ Ví dụ Logback console appender gửi log tới stderr:
 </configuration>
 ```
 
-Đây là **đoạn nội dung minh họa cho cấu hình Logback**, không phải một tệp phụ cần tạo ở bước Knowledge. Khi dùng Log4j2/Jul hoặc logging tự định nghĩa, phải chỉnh đúng appender/handler tương ứng.
+This is an **illustrative Logback configuration snippet**, not an extra file to create during this Knowledge step. When using Log4j2/JUL or custom logging, configure the corresponding appender/handler accordingly.
 
-**Không được** dùng `redirectErrorStream(true)` ở phía Client để “đỡ mất log”: làm vậy trộn stderr vào stdout và **chính bạn đã biến log hợp lệ thành protocol noise**.
+**Never** use `redirectErrorStream(true)` on the Client side to "avoid losing logs": doing so merges stderr into stdout and **turns valid logs into protocol noise**.
 
-## 5. Thiết kế chiến lược kiểm thử theo lớp
+## 5. Designing a Layered Testing Strategy
 
-Đừng bắt đầu bằng LLM thật. Khi test STDIO, hãy tách tầng để lỗi có nguồn gốc rõ:
+Do not start with a real LLM. When testing STDIO, separate layers so failures have clear origins:
 
-| Tầng | Đối tượng test | Điều cần chứng minh |
+| Layer | Subject Under Test | What to Prove |
 | --- | --- | --- |
-| **A – Fixture/process** | Chương trình Server khởi chạy thật bằng `ProcessBuilder`. | Spawn được, đúng args/env/cwd, exit/timeout/cleanup rõ ràng. |
-| **B – Wire contract** | `stdin`/`stdout`/`stderr`. | Mọi dòng stdout là MCP JSON-RPC; stderr riêng; không có banner/log. |
-| **C – MCP handshake** | `initialize` / `notifications/initialized`. | Version/capabilities và vòng đời khởi tạo hợp lệ. |
-| **D – MCP tool discovery/execution** | `tools/list` / `tools/call`. | Tool contract và callback result đúng schema. |
-| **E – Spring AI integration** | MCP Client starter/SDK, `ToolCallbackProvider`, `ChatClient`. | Tool thực sự được đưa tới Host và gọi đúng process. |
-| **F – Failure injection** | Exit sớm, noise, EOF, malformed JSON, timeout, stderr flood. | Thất bại rõ và đóng tài nguyên, không treo test suite. |
+| **A – Fixture/process** | Real Server program launched via `ProcessBuilder`. | Spawns cleanly with right args/env/cwd; clear exit/timeout/cleanup. |
+| **B – Wire contract** | `stdin`/`stdout`/`stderr`. | Every stdout line is MCP JSON-RPC; stderr is separate; no banners/logs. |
+| **C – MCP handshake** | `initialize` / `notifications/initialized`. | Valid version/capabilities and initialization lifecycle. |
+| **D – MCP tool discovery/execution** | `tools/list` / `tools/call`. | Tool contract and callback results match schema. |
+| **E – Spring AI integration** | MCP Client starter/SDK, `ToolCallbackProvider`, `ChatClient`. | Tools reach the Host and invoke the right process. |
+| **F – Failure injection** | Early exit, noise, EOF, malformed JSON, timeout, stderr flood. | Clear failure and resource cleanup without hanging the test suite. |
 
-Một test ở tầng E có thể fail vì model provider hoặc network unrelated. Tầng A–D giúp xác định nhanh lỗi STDIO, **không cần dùng model thật**.
+A Layer E test might fail due to an unrelated model provider or network issue. Layers A–D quickly isolate STDIO bugs **without needing a real model**.
 
-### 5.1. Vì sao nên có một MCP Server fixture nhỏ?
+### 5.1. Why Keep a Minimal MCP Server Fixture?
 
-Nếu dùng MCP Server sản xuất để test transport, test có thể phụ thuộc database, OAuth, tài nguyên bên ngoài, cache hay phiên bản business schema. Một **fixture Server** chỉ nhận `initialize`, `tools/list` và `tools/call echo_text` giúp:
+Using the production MCP Server for transport tests can pull in databases, OAuth, external resources, caches, or business schemas. A **fixture Server** handling only `initialize`, `tools/list`, and `tools/call echo_text` helps:
 
-- Test nhanh và không cần hệ thống ngoài.
-- Cố ý phát nhiễu stdout để đảm bảo detector hoạt động.
-- Mô phỏng startup delay, process exit và malformed frames.
-- Đối chiếu JSON-RPC ID và thứ tự lifecycle.
-- Giảm false failure do mô hình hoặc backend.
+- Run fast with no external systems.
+- Intentionally emit stdout noise to verify the detector works.
+- Simulate startup delays, process exits, and malformed frames.
+- Verify JSON-RPC IDs and lifecycle ordering.
+- Reduce false failures caused by models or backends.
 
-Fixture phải là **process riêng**, không chỉ một object Java gọi trực tiếp trong cùng JVM. Nếu không khởi chạy process thật, bạn sẽ bỏ sót lỗi CLI, pipe, env, working directory, logging và shutdown.
+The fixture must run as a **separate process**, not just a Java object invoked directly in the same JVM. Without spawning a real process, you miss CLI, pipe, env, working directory, logging, and shutdown bugs.
 
-## 6. Chuẩn bị một fixture MCP STDIO tối giản
+## 6. Preparing a Minimal MCP STDIO Fixture
 
-Ở đây dùng Java 17+ và Jackson cho JSON; lớp `EchoMcpStdioServer` minh họa một MCP Server fixture **chỉ phục vụ integration tests**, không phải một MCP SDK Server chính thức. Nó cho phép kiểm tra wire contract mà không phải dùng Spring AI auto-configuration của ứng dụng thật.
+Here we use Java 17+ and Jackson for JSON; the `EchoMcpStdioServer` class illustrates an MCP Server fixture **strictly for integration tests**, not an official MCP SDK Server. It allows testing the wire contract without invoking the full application's Spring AI auto-configuration.
 
-### 6.1. Hợp đồng fixture
+### 6.1. Fixture Contract
 
-| Phương thức | Trả về |
+| Method | Returns |
 | --- | --- |
-| `initialize` | Version đã chọn, capabilities có tools và serverInfo. |
-| `notifications/initialized` | Không gửi response. |
-| `tools/list` | Một tool `echo_text` với `inputSchema`. |
-| `tools/call` với `echo_text` | `content` có text được echo, `isError:false`. |
-| Method không biết | JSON-RPC error `-32601` nếu là request. |
+| `initialize` | Selected version, capabilities with tools, and serverInfo. |
+| `notifications/initialized` | Sends no response. |
+| `tools/list` | One tool `echo_text` with `inputSchema`. |
+| `tools/call` for `echo_text` | `content` containing echoed text, `isError:false`. |
+| Unknown method | JSON-RPC error `-32601` if it is a request. |
 
-Test dùng version ví dụ `2025-06-18`. Khi tích hợp SDK cụ thể, cần chọn phiên bản giao thức mà **hai bên thực sự cùng hỗ trợ**; fixture không phải một máy chủ tương thích vô điều kiện với mọi release MCP.
+The test uses example version `2025-06-18`. When integrating with a specific SDK, pick a protocol version that **both sides genuinely support**; the fixture is not universally compatible with every MCP release.
 
-### 6.2. Source fixture Java
+### 6.2. Java Fixture Source
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -297,8 +297,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /**
- * TEST FIXTURE ONLY: một process MCP STDIO thu nhỏ.
- * Cố ý không khởi chạy Spring Boot và không mở HTTP port.
+ * TEST FIXTURE ONLY: a minimal MCP STDIO process.
+ * Intentionally does not boot Spring Boot or open any HTTP port.
  */
 public final class EchoMcpStdioServer {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -307,11 +307,11 @@ public final class EchoMcpStdioServer {
     public static void main(String[] args) throws Exception {
         boolean badStdout = Arrays.asList(args).contains("--pollute-stdout");
 
-        // Dòng này hợp lệ vì chỉ ghi vào stderr.
+        // This line is valid because it only writes to stderr.
         System.err.println("[fixture] starting MCP STDIO process");
 
         if (badStdout) {
-            // CHỈ cho negative test: vi phạm giao thức có chủ đích.
+            // ONLY for negative testing: intentional protocol violation.
             System.out.println("Starting MCP fixture...");
             System.out.flush();
         }
@@ -343,7 +343,7 @@ public final class EchoMcpStdioServer {
                         reply(id, result);
                     }
                     case "notifications/initialized" -> {
-                        // Notification: KHÔNG trả JSON-RPC response.
+                        // Notification: do NOT send a JSON-RPC response.
                     }
                     case "tools/list" -> {
                         if (id == null) break;
@@ -355,7 +355,7 @@ public final class EchoMcpStdioServer {
 
                         ObjectNode tool = JSON.createObjectNode();
                         tool.put("name", "echo_text");
-                        tool.put("description", "Trả lại văn bản để test STDIO");
+                        tool.put("description", "Echo text back to test STDIO");
                         tool.set("inputSchema", schema);
                         ObjectNode result = JSON.createObjectNode();
                         result.putArray("tools").add(tool);
@@ -379,7 +379,7 @@ public final class EchoMcpStdioServer {
                         reply(id, result);
                     }
                     default -> {
-                        // Bỏ qua unknown notifications; request nhận error.
+                        // Ignore unknown notifications; requests receive an error.
                         if (id != null) {
                             error(id, -32601, "Method not found");
                         }
@@ -411,25 +411,25 @@ public final class EchoMcpStdioServer {
 
     private static void wire(ObjectNode jsonRpcMessage) throws Exception {
         byte[] bytes = JSON.writeValueAsBytes(jsonRpcMessage);
-        System.out.write(bytes);         // Chỉ JSON-RPC, không logging.
-        System.out.write('\n');          // Ranh giới một message.
-        System.out.flush();              // Client không chờ buffer mãi.
+        System.out.write(bytes);         // JSON-RPC only, no logging.
+        System.out.write('\n');          // Single message boundary.
+        System.out.flush();              // Client should not wait forever on buffer.
     }
 }
 ```
 
-**Ghi chú về fixture:**
+**Notes on the fixture:**
 
-- Có thể biên dịch bằng một test classpath chứa Jackson Databind; điều chỉnh build setup theo dự án.
-- Fixture chỉ thực hiện *happy path tối thiểu*. Nó chưa validate toàn bộ client capabilities, protocol version negotiation, session, JSON-RPC batch, payload size hay cancellation.
-- Với test tương thích giao thức nghiêm ngặt, bổ sung kiểm tra version/handshake và dùng SDK Server thực tế ở lớp tích hợp tiếp theo.
-- `System.out` ở `wire` chỉ ghi bytes JSON-RPC; mọi chẩn đoán đi `System.err`.
-- Tùy chọn `--pollute-stdout` **chỉ tồn tại để kiểm thử phát hiện vi phạm**, tuyệt đối không bật trong hoạt động bình thường.
-- Các message Serialize bằng Jackson một dòng; `flush()` bảo đảm bên Client có cơ hội đọc response ngay.
+- Can be compiled with a test classpath containing Jackson Databind; adjust build setup to your project.
+- The fixture implements only a *minimal happy path*. It does not validate full client capabilities, protocol version negotiation, sessions, JSON-RPC batches, payload size, or cancellation.
+- For strict protocol compatibility tests, add version/handshake validation and use the real SDK Server in the next integration layer.
+- `System.out` in `wire` writes only JSON-RPC bytes; all diagnostics go to `System.err`.
+- The `--pollute-stdout` option **exists strictly for testing violation detection** and must never be enabled in normal operation.
+- Messages are serialized by Jackson as single lines; `flush()` ensures the Client can read the response immediately.
 
-## 7. Spawn process đúng cách bằng Java ProcessBuilder
+## 7. Spawning Processes Properly with Java ProcessBuilder
 
-Một bài kiểm thử chỉ chạy cùng JVM không kiểm tra được stdout/stderr thật. Dùng `ProcessBuilder` để tạo một **child JVM**:
+A test running inside the same JVM cannot test real stdout/stderr. Use `ProcessBuilder` to launch a **child JVM**:
 
 ```java
 String javaExecutable = java.nio.file.Path.of(
@@ -446,53 +446,53 @@ ProcessBuilder builder = new ProcessBuilder(
         EchoMcpStdioServer.class.getName()
 );
 
-builder.redirectErrorStream(false); // RẤT quan trọng cho STDIO.
+builder.redirectErrorStream(false); // VERY important for STDIO.
 Process process = builder.start();
 ```
 
-**Ý nghĩa:** `ProcessBuilder` nhận từng argument riêng. Nó không mở shell để diễn giải một chuỗi lệnh, do đó giảm lỗi quote và tránh vô tình chạy shell profile.
+**Significance:** `ProcessBuilder` takes each argument individually. It does not invoke a shell to interpret a command string, reducing quoting bugs and avoiding accidental shell profile execution.
 
-### 7.1. Lưu ý test classpath
+### 7.1. Test Classpath Notes
 
-`System.getProperty("java.class.path")` có thể hoạt động với một số runner/IDE, nhưng các build tools khác có thể chạy JUnit bằng classpath JAR, module path, hoặc manifest JAR tạm. Trong dự án thật:
+`System.getProperty("java.class.path")` works in some runners/IDEs, whereas other build tools run JUnit via a classpath JAR, module path, or temporary manifest JAR. In real projects:
 
-- Xác minh forked JVM nhìn thấy class fixture và Jackson dependency.
-- Có thể đóng gói fixture thành test JAR riêng hoặc dùng classpath do test framework cung cấp.
-- Không sửa `PATH` của hệ thống máy chỉ để test chạy.
-- Không gộp `java -cp ...` thành một chuỗi gửi cho `ProcessBuilder`.
-- Đối với JDK/module path, cấu hình `--module-path`/`--module` theo cách build thực tế.
+- Verify the forked JVM can see the fixture class and Jackson dependencies.
+- You can package the fixture into a separate test JAR or use the classpath provided by the test framework.
+- Do not modify the machine's system `PATH` just to make a test pass.
+- Do not concatenate `java -cp ...` into a single string passed to `ProcessBuilder`.
+- For JDK/module paths, configure `--module-path`/`--module` according to your actual build.
 
-### 7.2. Ba stream của `Process`
+### 7.2. Three Streams of a `Process`
 
 ```java
-process.getOutputStream();  // Host GHI vào stdin của Server.
-process.getInputStream();   // Host ĐỌC stdout của Server.
-process.getErrorStream();   // Host ĐỌC stderr của Server.
+process.getOutputStream();  // Host WRITES to Server's stdin.
+process.getInputStream();   // Host READS Server's stdout.
+process.getErrorStream();   // Host READS Server's stderr.
 ```
 
-Tên API hơi ngược trực giác vì nhìn từ **tiến trình cha**:
+The API names feel slightly counter-intuitive because they are named from the **parent process's perspective**:
 
-- `getOutputStream()` là stream mà **Host ghi**; nó trở thành `stdin` của child.
-- `getInputStream()` là stream mà **Host đọc**; nó nhận `stdout` của child.
-- `getErrorStream()` là stream mà **Host đọc**; nó nhận `stderr` của child.
+- `getOutputStream()` is the stream **Host writes to**; it becomes the child's `stdin`.
+- `getInputStream()` is the stream **Host reads from**; it receives the child's `stdout`.
+- `getErrorStream()` is the stream **Host reads from**; it receives the child's `stderr`.
 
-### 7.3. Không đọc stdout và stderr nối tiếp
+### 7.3. Do Not Read Stdout and Stderr Sequentially
 
-Một tiến trình có thể bị treo nếu:
+A process can deadlock if:
 
-1. Host đợi `stdout.readLine()` để có response;
-2. Child ghi log stderr rất nhiều;
-3. OS pipe stderr đầy;
-4. Child bị block khi ghi stderr nên chưa trả JSON-RPC response;
-5. Host vẫn chờ stdout.
+1. Host waits on `stdout.readLine()` for a response;
+2. Child writes lots of stderr logs;
+3. The OS stderr pipe fills up;
+4. Child blocks while writing stderr and cannot send the JSON-RPC response;
+5. Host keeps waiting on stdout.
 
-**Giải pháp:** Đọc stderr bằng một consumer độc lập (hoặc redirect stderr tới file log có giới hạn) trong khi stdout được parse như MCP. Không trộn hai stream.
+**Solution:** Read stderr with an independent consumer (or redirect stderr to a bounded log file) while stdout is parsed as MCP. Never merge the two streams.
 
-## 8. JUnit 5 integration test: kiểm tra protocol mà không gọi LLM
+## 8. JUnit 5 Integration Test: Testing Protocol Without Calling an LLM
 
-Test dưới đây thể hiện một cách kiểm tra **tiến trình thật, ba pipe, timeout và JSON-RPC**. Đây là một **mẫu test contract** cho fixture `EchoMcpStdioServer` ở trên; import và build configuration cần phù hợp môi trường.
+The test below demonstrates checking **a real process, three pipes, timeouts, and JSON-RPC**. This is a **contract test template** for the `EchoMcpStdioServer` fixture above; imports and build configuration should match your environment.
 
-### 8.1. Test handshake, list tools và call tool
+### 8.1. Handshake, List Tools, and Call Tool Test
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -542,14 +542,14 @@ class McpStdioWireIT {
 
         try {
 
-            // Không để stderr pipe đầy làm deadlock child process.
+            // Prevent stderr pipe from filling and deadlocking the child process.
             Future<?> stderrDrain = readers.submit(() -> {
                 try {
                     while (diagnostic.readLine() != null) {
-                        // Test có thể thu thập các dòng stderr với giới hạn.
+                        // Tests can collect bounded stderr lines here.
                     }
                 } catch (Exception ignored) {
-                    // Trong test thực tế hãy ghi failure context đã lọc.
+                    // In real tests, capture filtered failure context.
                 }
             });
 
@@ -587,26 +587,26 @@ class McpStdioWireIT {
             call.putObject("params")
                     .put("name", "echo_text")
                     .putObject("arguments")
-                    .put("text", "Xin chào MCP");
+                    .put("text", "Hello MCP");
             send(toServer, call);
 
             JsonNode result = receive(
                     readers, fromServer, Duration.ofSeconds(3));
             assertEquals(3, result.path("id").asInt());
             assertFalse(result.path("result").path("isError").asBoolean(true));
-            assertEquals("Xin chào MCP",
+            assertEquals("Hello MCP",
                     result.path("result").path("content").get(0)
                             .path("text").asText());
 
-            // Đến đây đã xác minh 3 phản hồi stdout đều là JSON-RPC.
-            // Cần test thêm startup/shutdown và request lỗi (bên dưới).
+            // Up to here, all 3 stdout responses are verified as JSON-RPC.
+            // Also test startup/shutdown and error requests (below).
         } finally {
-            // Không đóng BufferedReader đang bị readLine() giữ khóa
-            // trước khi dừng process: có thể treo chính cleanup path.
+            // Do not close a BufferedReader blocked on readLine()
+            // before stopping the process: that can hang cleanup itself.
             try {
-                toServer.close();       // Child thấy stdin EOF nếu hợp tác.
+                toServer.close();       // Child sees stdin EOF if cooperative.
             } catch (Exception ignored) {
-                // Process vẫn phải được giải phóng.
+                // Process must still be released.
             }
             if (child.isAlive()) {
                 if (!child.waitFor(2, TimeUnit.SECONDS)) {
@@ -660,18 +660,18 @@ class McpStdioWireIT {
 }
 ```
 
-**Lưu ý thực thi:**
+**Execution notes:**
 
-- Test dùng `receive` với `Future.get(timeout)` để không đợi stdout vô hạn.
-- Nếu timeout, cần **đóng/destroy process trước khi đóng reader** để giải phóng một `readLine` có thể vẫn bị block; `future.cancel(true)` không nhất thiết ngắt được I/O của pipe.
-- Consumer stderr chạy song song. Production/test nghiêm ngặt nên **giữ một ring buffer có giới hạn** để in khi test fail, thay vì bỏ toàn bộ diagnostic.
-- Hàm `receive` trong mẫu dành cho luồng **tuần tự**. Nếu Server có notifications xen kẽ hoặc concurrency, phải có **một stdout reader duy nhất** đẩy các message đã parse vào dispatcher phân biệt `id` và `method`.
-- Khi tool trả nội dung tiếng Việt, test khẳng định UTF-8 được truyền và decode đúng.
-- Ví dụ không chạy tác vụ hoặc ghi file trong bước tài liệu này; mã được trình bày để người học áp dụng trong dự án thực hành. Một class mang hậu tố `IT` có thể cần cấu hình test runner/Failsafe riêng để được chạy trong CI.
+- The test wraps `receive` with `Future.get(timeout)` so it never hangs forever waiting on stdout.
+- On timeout, you must **close/destroy the process before closing the reader** to unblock any `readLine` call; `future.cancel(true)` does not necessarily interrupt pipe I/O.
+- The stderr consumer runs concurrently. Production/strict tests should **keep a bounded ring buffer** to print on test failure rather than discarding all diagnostics.
+- `receive` in the sample is for **sequential** flows. If the Server interleaves notifications or concurrency is enabled, you need **a single stdout reader** pushing parsed messages into a dispatcher keyed by `id` and `method`.
+- When tools return Vietnamese/UTF-8 text, tests verify UTF-8 is transmitted and decoded properly.
+- The example does not execute tasks or write files during this documentation step; the code is presented for learners to apply in a hands-on project. A class suffixed with `IT` may require test runner/Failsafe configuration to run in CI.
 
-### 8.2. Vì sao tạo request trước khi gửi?
+### 8.2. Why Build the Request Before Sending?
 
-Khi thêm trường `params` vào request, cách viết `ObjectNode.set` nối trực tiếp với phương thức `send` có thể khó đọc hoặc dẫn tới dùng nhầm giá trị trả về. Test nên tách rõ tạo đối tượng, gắn tham số và gửi:
+When adding `params` to a request, chaining `ObjectNode.set` directly into `send` can reduce readability or accidentally pass the return value of `set`. Tests should separate object creation, parameter attachment, and sending:
 
 ```java
 ObjectNode listRequest = request(2, "tools/list");
@@ -679,11 +679,11 @@ listRequest.set("params", json.createObjectNode());
 send(toServer, listRequest);
 ```
 
-Đây là cách nên dùng trong source thực tế thay cho biểu thức nối `request(...).set(...)`; giữ test đơn giản để khi lỗi dễ biết lỗi thuộc fixture/transport hay chỉ do cú pháp Java.
+This style is preferred in real source code over chaining `request(...).set(...)`; keeping tests simple makes it easier to tell whether a failure is in the fixture/transport or just Java syntax.
 
-## 9. Thiết kế một harness kiểm soát stdout/stderr chặt hơn
+## 9. Designing a Tighter Stdout/Stderr Control Harness
 
-Ở mức tích hợp lớn, nên có một lớp `StdioProcessHarness` bọc lifecycle:
+For larger integration suites, create a `StdioProcessHarness` class wrapping the lifecycle:
 
 ```text
 StdioProcessHarness
@@ -698,11 +698,11 @@ StdioProcessHarness
   destroyIfStillAlive()
 ```
 
-Đây là **interface/mô hình test do dự án tự viết**, không phải MCP SDK API.
+This is a **project-authored test interface/model**, not an MCP SDK API.
 
-### 9.1. Chỉ một consumer được đọc stdout
+### 9.1. Only One Consumer May Read Stdout
 
-Nếu có hai thread cùng gọi `process.getInputStream().read` hoặc cùng đọc `BufferedReader` của stdout, chúng có thể chia cắt bytes và gây lỗi không tái hiện được. Một cấu trúc tốt:
+If two threads simultaneously call `process.getInputStream().read` or share a `BufferedReader` on stdout, they can split bytes and cause non-reproducible bugs. A sound architecture:
 
 ```mermaid
 flowchart LR
@@ -715,57 +715,57 @@ flowchart LR
     N --> T
 ```
 
-**Không bao giờ silently skip dòng stdout lỗi** để tìm “response hợp lệ tiếp theo”. Nếu có banner, test phải **fail ngay** với thông tin đủ chẩn đoán. Việc bỏ qua các dòng đầu vô tình tạo ra một Client “tolerant” che giấu vi phạm của Server.
+**Never silently skip invalid stdout lines** to look for "the next valid response". If a banner appears, the test must **fail immediately** with sufficient diagnostics. Skipping initial lines accidentally builds a "tolerant" Client that masks Server violations.
 
-### 9.2. Parse JSON-RPC thay vì chỉ kiểm tra `startsWith("{")`
+### 9.2. Parse JSON-RPC Instead of Only Checking `startsWith("{")`
 
-Dòng này trông giống JSON nhưng không phải response hợp lệ:
+This line looks like JSON, yet is not a valid response:
 
 ```text
 {"timestamp":"2026-11-28T10:00:00Z","level":"INFO","message":"Ready"}
 ```
 
-Nó là **JSON log** chứ không phải MCP message. Một parser phải kiểm tra:
+It is a **JSON log**, not an MCP message. A parser must verify:
 
 - `jsonrpc == "2.0"`.
-- Có `id` khi là response, hoặc `method` khi là request/notification.
-- Response không đồng thời có `result` và `error`.
-- `id` khớp request đang chờ trên connection.
-- `result` có hình dạng mong đợi cho method (`initialize`, `tools/list`, `tools/call`).
-- Không có bytes/ký tự ngoài framing hợp lệ.
+- Has `id` for responses, or `method` for requests/notifications.
+- A response does not contain both `result` and `error`.
+- `id` matches a pending request on the connection.
+- `result` matches the expected shape for the method (`initialize`, `tools/list`, `tools/call`).
+- No stray bytes/characters outside valid framing.
 
-Đừng cho phép JSON log trên stdout chỉ vì nó parse được JSON. **Đúng cú pháp JSON chưa chắc đúng JSON-RPC.**
+Never allow JSON logs on stdout just because they parse as JSON. **Valid JSON syntax does not mean valid JSON-RPC.**
 
-### 9.3. Giới hạn dung lượng message
+### 9.3. Limit Message Sizes
 
-Mẫu `BufferedReader.readLine()` rất dễ hiểu nhưng có thể phải cấp phát một dòng cực lớn trước khi test có cơ hội chặn. Một harness bền vững cần:
+`BufferedReader.readLine()` is simple to follow, yet it could allocate a huge line before the test can stop it. A resilient harness needs:
 
-- **Max bytes mỗi message** khi đang đọc từ `InputStream`.
-- Timeout/idle timeout.
-- Số messages đang chờ không vượt giới hạn.
-- Giới hạn kích thước stderr ring buffer.
-- Giới hạn tổng duration của test.
-- Cleanup ngay cả khi message không hợp lệ.
+- **Max bytes per message** while reading from `InputStream`.
+- Read/idle timeouts.
+- A cap on pending queued messages.
+- A bounded stderr ring buffer size.
+- A cap on total test duration.
+- Cleanup even when a message is invalid.
 
-Không chỉ kiểm tra length **sau khi đã parse toàn bộ JSON**, vì process có thể đã làm Host hết bộ nhớ.
+Do not check length only **after parsing the entire JSON**, because the process may have already exhausted Host memory.
 
-## 10. Test âm tính: cố ý in banner lên stdout
+## 10. Negative Test: Intentionally Printing a Banner to Stdout
 
-Fixture `EchoMcpStdioServer` có chế độ:
+The `EchoMcpStdioServer` fixture has a mode:
 
 ```text
 --pollute-stdout
 ```
 
-Trong chế độ đó, dòng đầu tiên của stdout là:
+In that mode, the first line of stdout is:
 
 ```text
 Starting MCP fixture...
 ```
 
-Một test contract đúng phải **thất bại**, không tự bỏ qua banner rồi chấp nhận JSON-RPC tiếp theo.
+A proper contract test must **fail**, not skip the banner and accept the subsequent JSON-RPC message.
 
-### 10.1. Mô tả test
+### 10.1. Test Specification
 
 ```text
 Given: Child process started with --pollute-stdout
@@ -776,12 +776,12 @@ And  : Diagnostic must identify stdout pollution
 And  : Process is terminated/cleaned up
 ```
 
-Một số MCP SDK có thể báo `JsonParseException`, `Invalid JSON-RPC message`, handshake timeout hoặc transport closed tùy cách parser xử lý. **Không assert exact exception message** nếu SDK không cam kết; nên assert lỗi loại transport/protocol và kiểm tra không có tool execution thành công.
+Different MCP SDKs may report `JsonParseException`, `Invalid JSON-RPC message`, handshake timeout, or transport closed depending on parser behavior. **Do not assert an exact exception message** unless guaranteed by the SDK; assert a transport/protocol error type and verify no tool execution succeeded.
 
-### 10.2. Pseudocode kiểm tra
+### 10.2. Verification Pseudocode
 
 ```java
-// PSEUDOCODE: harness là lớp test riêng do ứng dụng định nghĩa.
+// PSEUDOCODE: harness is an application-defined test class.
 try (var harness = StdioProcessHarness.start(
         "java", "-cp", testClasspath,
         "EchoMcpStdioServer", "--pollute-stdout")) {
@@ -795,9 +795,9 @@ try (var harness = StdioProcessHarness.start(
 }
 ```
 
-`InvalidStdioFrameException` và `StdioProcessHarness` là **kiểu ứng dụng minh họa**, không phải class bắt buộc của Spring AI.
+`InvalidStdioFrameException` and `StdioProcessHarness` are **illustrative application types**, not mandatory Spring AI classes.
 
-### 10.3. Test đối chứng: stderr noise vẫn hợp lệ
+### 10.3. Control Test: Stderr Noise Remains Valid
 
 ```text
 Given: Child emits 100 diagnostic lines to stderr
@@ -808,28 +808,28 @@ And  : stderr is consumed independently
 And  : No stderr bytes are injected into stdout
 ```
 
-Đây là test quan trọng vì nhiều người “chữa stdout noise” bằng cách bỏ mọi logging. Thực tế, log vẫn cần thiết; vấn đề là **đúng kênh** và không làm đầy pipe.
+This is an important test because many developers "fix stdout noise" by removing all logging. In practice, logs are still needed; the goal is **using the right channel** and not filling the pipe.
 
-## 11. Test Spring Boot MCP Server thật
+## 11. Testing a Real Spring Boot MCP Server
 
-Fixture Java thuần xác minh wire. Bước tiếp theo là chạy **MCP Server Spring Boot thật** như một tiến trình con, không gọi service bean trực tiếp.
+The pure Java fixture verifies the wire. The next step is running a **real Spring Boot MCP Server** as a child process, without calling service beans directly.
 
-### 11.1. Điều kiện xây dựng process
+### 11.1. Process Prerequisites
 
-Kiểm tra:
+Verify:
 
-1. Artifact build tồn tại và có entrypoint đúng.
-2. Chạy dưới đúng `java`/JDK, đúng `workingDirectory` và profile test.
-3. STDIO transport được bật, không bật một HTTP MCP endpoint ngoài ý định.
-4. Banner/loggers không ghi stdout.
-5. Server không đòi input tương tác từ terminal.
-6. Server có thể đọc và trả JSON-RPC qua pipe ngay sau khi khởi tạo.
-7. Khi Parent đóng stdin/đóng connection, Server cleanup và exit đúng chính sách.
+1. The built artifact exists and has the right entry point.
+2. It runs under the right `java`/JDK, `workingDirectory`, and test profile.
+3. STDIO transport is enabled without accidentally opening an unintended HTTP MCP endpoint.
+4. Banners/loggers do not write to stdout.
+5. The Server does not prompt for interactive terminal input.
+6. The Server can read and reply with JSON-RPC over pipes immediately after startup.
+7. When the Parent closes stdin/connection, the Server cleans up and exits per policy.
 
-### 11.2. Ví dụ launch config
+### 11.2. Launch Config Example
 
 ```yaml
-# application-integration-test.yml ở phía Host:
+# application-integration-test.yml on the Host side:
 spring:
   ai:
     mcp:
@@ -847,49 +847,49 @@ spring:
                 SPRING_PROFILES_ACTIVE: "test,stdio"
 ```
 
-**Chú ý:** `env` chỉ truyền biến môi trường vào process. Cách Spring AI starter quản lý stderr, lifecycle và timeout phải được đối chiếu version hiện tại. Không giả định một `spring.ai.mcp.client.stdio.stdout-clean=true` tồn tại nếu không có trong tài liệu.
+**Note:** `env` only passes environment variables into the process. How the Spring AI starter manages stderr, lifecycle, and timeouts must be checked against your current version. Do not assume a property like `spring.ai.mcp.client.stdio.stdout-clean=true` exists unless documented.
 
-### 11.3. Spring Boot log phải đi stderr
+### 11.3. Spring Boot Logs Must Go to Stderr
 
-Một startup log hợp lệ:
+A valid startup log:
 
 ```text
 stderr: INFO Started CatalogMcpApplication in 2.6 seconds
 stdout: {"jsonrpc":"2.0","id":1,"result":{...}}
 ```
 
-Một startup log vi phạm:
+A violating startup log:
 
 ```text
 stdout: INFO Started CatalogMcpApplication in 2.6 seconds
 stdout: {"jsonrpc":"2.0","id":1,"result":{...}}
 ```
 
-Test phải bắt trường hợp vi phạm. Tắt banner Spring Boot **chưa chắc đủ** nếu logger hoặc thư viện phụ vẫn ghi `System.out`.
+Tests must catch the violation. Disabling the Spring Boot banner **may not be enough** if loggers or transitive libraries still write to `System.out`.
 
-### 11.4. Test tool contract qua SDK, không chỉ text
+### 11.4. Testing the Tool Contract via SDK, Not Just Text
 
-Khi dùng MCP SDK Client thực sự, test nên xác minh:
+When using a real MCP SDK Client, tests should verify:
 
-- `initialize` hoàn tất với protocol version/capabilities tương thích.
-- Server công bố `tools` capability đúng dự kiến.
-- `tools/list` trả metadata tool đúng tên, `inputSchema` và mô tả.
-- `tools/call` trả `CallToolResult` với `content`/`isError` theo API version.
-- Tool không tồn tại trả lỗi rõ ràng thay vì process crash.
-- Khi Host đóng connection, không còn process/pipe đang chạy ngoài dự kiến.
+- `initialize` completes with compatible protocol version/capabilities.
+- Server advertises the expected `tools` capability.
+- `tools/list` returns tool metadata with accurate names, `inputSchema`, and descriptions.
+- `tools/call` returns `CallToolResult` with `content`/`isError` per API version.
+- Non-existent tools return a clear error instead of crashing the process.
+- When the Host closes the connection, no unexpected processes/pipes remain active.
 
-Nếu Spring AI Host thêm `ToolCallbackProvider`, test thêm việc provider nhìn thấy đúng tool, không có callbacks trùng hoặc tool nhạy cảm ngoài allowlist.
+If the Spring AI Host attaches `ToolCallbackProvider`, also test that the provider sees the right tools with no duplicate callbacks or sensitive tools outside the allowlist.
 
-## 12. Test thứ tự initialize và readiness
+## 12. Testing Initialize Ordering and Readiness
 
-Một MCP Server không nên giả định rằng việc process đã spawn hoặc in `Ready` ra stderr có nghĩa Client đã hoàn tất handshake.
+An MCP Server must not assume that spawning the process or printing `Ready` to stderr means the Client has finished the handshake.
 
-### 12.1. Các bước cần xác minh
+### 12.1. Steps to Verify
 
 ```mermaid
 sequenceDiagram
     participant C as MCP Client
-    participant S as Server STDIO
+    participant S as STDIO Server
     C->>S: spawn child process
     C->>S: initialize (id=1)
     S-->>C: result(protocolVersion, capabilities, serverInfo)
@@ -900,90 +900,90 @@ sequenceDiagram
     S-->>C: tool result (id=3)
 ```
 
-Mục tiêu là một lifecycle hợp lệ. Không đưa `tools/call` vào test quá sớm rồi coi lỗi khởi tạo chưa xong là lỗi tool.
+The goal is a valid lifecycle. Do not issue `tools/call` prematurely and mistake incomplete initialization for a tool bug.
 
-### 12.2. Startup chậm
+### 12.2. Slow Startup
 
-Fixture có thể thêm chế độ `--startup-delay-ms=...` (chỉ nếu được tự hiện thực trong fixture) để mô phỏng:
+A fixture can add a `--startup-delay-ms=...` mode (only if implemented in the fixture) to simulate:
 
-- Khởi động dưới timeout → handshake thành công.
-- Khởi động vượt timeout → Host báo không sẵn sàng và cleanup.
-- Process treo mãi trước initialize → Host không chờ vô hạn.
+- Startup faster than timeout → handshake succeeds.
+- Startup exceeding timeout → Host reports not ready and cleans up.
+- Process hangs indefinitely before initialize → Host does not wait forever.
 
-**Khuyến nghị:** Dùng **deadline hữu hạn** cho cả startup, initialize và tool calls. Đừng dùng `Thread.sleep(5000)` rồi hy vọng mọi máy CI khởi động trước 5 giây; đo trạng thái thông qua protocol hoặc readiness event có kiểm soát.
+**Recommendation:** Use **bounded deadlines** for startup, initialize, and tool calls. Do not put `Thread.sleep(5000)` and hope every CI runner boots within 5 seconds; measure readiness via protocol responses or controlled readiness events.
 
-### 12.3. Version negotiation
+### 12.3. Version Negotiation
 
-Nếu Client và Server không thống nhất protocol version, test cần báo đúng **compatibility/handshake failure**. Không lẫn lỗi này với stdout pollution.
+If Client and Server disagree on protocol version, the test must report a **compatibility/handshake failure**. Do not confuse this with stdout pollution.
 
 ```text
-stdout sạch + initialize version mismatch
+clean stdout + initialize version mismatch
     ≠
-stdout có dòng log không hợp lệ
+stdout containing invalid log lines
 ```
 
-Một hệ thống có thể sửa sạch stdout nhưng vẫn không tương thích giao thức. Vì vậy cần test độc lập **transport validity** và **protocol capability negotiation**.
+A system might have clean stdout yet still be protocol-incompatible. Thus, test **transport validity** and **protocol capability negotiation** independently.
 
-## 13. Process exit, EOF, exit code và signal
+## 13. Process Exit, EOF, Exit Codes, and Signals
 
-Một STDIO child process có thể:
+A STDIO child process may:
 
-1. Thoát trước khi nhận initialize.
-2. Thoát khi đang trả response.
-3. Thoát do exception trong `tools/call`.
-4. Bị Host terminate khi timeout.
-5. Kết thúc bình thường khi stdin EOF hoặc lifecycle đóng.
+1. Exit before receiving initialize.
+2. Exit while sending a response.
+3. Exit due to an exception inside `tools/call`.
+4. Be terminated by the Host on timeout.
+5. Exit normally on stdin EOF or lifecycle close.
 
-### 13.1. Đọc đúng tín hiệu EOF
+### 13.1. Interpreting EOF Properly
 
-`BufferedReader.readLine()` trả `null` khi stdout kết thúc (EOF). Cần phân biệt:
+`BufferedReader.readLine()` returns `null` when stdout ends (EOF). Distinguish between:
 
-- EOF sau một lần đóng connection hợp lệ.
-- EOF trước response đang chờ.
-- EOF giữa JSON line (message bị cắt).
-- EOF vì process crash.
+- EOF after a valid connection close.
+- EOF before a pending response arrives.
+- EOF mid-JSON line (truncated message).
+- EOF because the process crashed.
 
-Khi còn pending request mà stdout đã EOF, đó không phải `CallToolResult.isError=false`, mà là **transport/connection failure**.
+When a request is still pending and stdout reaches EOF, that is not `CallToolResult.isError=false`—it is a **transport/connection failure**.
 
-### 13.2. Exit code cần được ghi nhưng không đủ
+### 13.2. Exit Codes Should Be Recorded, Though Not Sufficient Alone
 
-`exitCode=0` có thể là shutdown hợp lệ; cũng có thể process vô tình thoát sớm mà không trả MCP response. Ngược lại, non-zero exit code có thể xuất hiện sau exception hoặc signal. Test nên ghi:
+`exitCode=0` can indicate clean shutdown, or an accidental early exit without sending an MCP response. Conversely, a non-zero exit code can follow an exception or signal. Tests should record:
 
 ```text
-command/args (đã lọc secret)
+command/args (secrets redacted)
 workingDirectory
-processId (nếu API hỗ trợ)
-exitCode hoặc timeout
+processId (if supported by API)
+exitCode or timeout
 stdout protocol errors
-stderr tail (giới hạn)
+stderr tail (bounded)
 pending MCP request IDs
 cleanup result
 ```
 
-Không log credentials trong args/env. `ProcessBuilder.environment()` có thể chứa secret; log toàn map môi trường là rủi ro.
+Never log credentials in args/env. `ProcessBuilder.environment()` may contain secrets; logging the entire environment map is risky.
 
-## 14. Shutdown và cleanup: không để child process mồ côi
+## 14. Shutdown and Cleanup: No Orphan Child Processes
 
-Một test có thể “đạt chức năng” nhưng vẫn để JVM/Node process chạy sau test. Điều này tích lũy tài nguyên trên máy phát triển và CI.
+A test can "pass functionally" while leaving JVM/Node processes running after the test ends. This leaks resources on developer laptops and CI runners.
 
-### 14.1. Quy trình dọn dẹp có giới hạn
+### 14.1. Bounded Cleanup Flow
 
 ```mermaid
 flowchart TD
-    T["Test hoàn tất hoặc lỗi"] --> C["Đóng nguồn ghi stdin / SDK close"]
-    C --> W{"Child exit trong timeout?"}
-    W -->|"Có"| R["Wait/reap process + kiểm tra outcome"]
-    W -->|"Không"| D["destroy() / terminate mềm"]
-    D --> W2{"Exit trong timeout?"}
-    W2 -->|"Có"| R
-    W2 -->|"Không"| K["destroyForcibly() + wait"]
+    T["Test completes or fails"] --> C["Close stdin writer / SDK close"]
+    C --> W{"Child exits within timeout?"}
+    W -->|"Yes"| R["Wait/reap process + check outcome"]
+    W -->|"No"| D["destroy() / graceful terminate"]
+    D --> W2{"Exits within timeout?"}
+    W2 -->|"Yes"| R
+    W2 -->|"No"| K["destroyForcibly() + wait"]
     K --> R
-    R --> F["Gỡ reader tasks, pipes,<br/>temp resources, registry"]
+    R --> F["Shut down reader tasks, pipes,<br/>temp resources, registry"]
 ```
 
-Ở test harness, nên sử dụng `try/finally` để cleanup chạy ngay cả khi `assertEquals` thất bại hoặc `Future.get` timeout.
+In the test harness, always use `try/finally` so cleanup runs even when `assertEquals` fails or `Future.get` times out.
 
-### 14.2. Ví dụ `Process` cleanup
+### 14.2. `Process` Cleanup Example
 
 ```java
 static void stopChild(Process child) throws InterruptedException {
@@ -1000,16 +1000,16 @@ static void stopChild(Process child) throws InterruptedException {
 }
 ```
 
-**Giới hạn:**
+**Limitations:**
 
-- `destroy()`/`destroyForcibly()` có khác biệt theo OS và không tự giải quyết tác vụ con mà Server đã spawn.
-- Nếu Server có child processes riêng, cần một cơ chế quản lý **process tree** hoặc job/container lifecycle an toàn.
-- Đừng dùng tên process chung để kill tất cả `java.exe` trên máy người dùng.
-- Với Client/Server singleton trong ứng dụng thật, không được kill connection dùng chung chỉ vì một người dùng dừng một lời gọi; quản lý per-request cancellation riêng.
+- `destroy()`/`destroyForcibly()` behave differently across OSes and do not automatically kill sub-processes spawned by the Server.
+- If the Server spawns its own child processes, you need safe **process tree** management or job/container lifecycle isolation.
+- Never kill all `java.exe` processes on a machine by generic process name.
+- For shared singleton Client/Server connections in real applications, never kill the shared connection just because one user cancelled one call; handle per-request cancellation separately.
 
-### 14.3. Kiểm thử trạng thái cuối
+### 14.3. Final State Assertions
 
-Sau khi đóng:
+After closing:
 
 ```text
 assert child.isAlive() == false
@@ -1019,72 +1019,72 @@ assert no test-owned temp output remains
 assert MCP client lifecycle reports closed/terminated as supported
 ```
 
-Nếu dùng `ProcessHandle.descendants()` để kiểm tra descendants, cần chú ý child có thể đã reparent hoặc process handle không còn sẵn; môi trường CI/container có thể khác hệ điều hành local.
+If using `ProcessHandle.descendants()` to inspect descendants, keep in mind children may reparent or handles may become unavailable; CI/container environments may behave differently from local OSes.
 
-## 15. Lỗi “đường dẫn đúng nhưng process không spawn được”
+## 15. "Right Path, Yet Process Fails to Spawn" Errors
 
-Không phải mọi failure khi initialize đều do stdout.
+Not every initialize failure is caused by stdout.
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách phân biệt |
+| Symptom | Common Cause | How to Distinguish |
 | --- | --- | --- |
-| `Cannot run program "java"` | `java` không có trong PATH; JDK thiếu. | Process chưa được tạo, chưa có stdout. |
-| `Unable to access jarfile` | Đường dẫn sai/cwd khác. | stderr có lỗi từ JVM, process exit sớm. |
-| `UnsupportedClassVersionError` | JDK runtime quá cũ. | stderr stack trace, stdout có thể trống. |
-| `ClassNotFoundException` trong fixture | Classpath test fork không chứa class/dependency. | stderr phản ánh class loading. |
-| Process chạy, không trả response | Không đọc stdin, chưa flush stdout, handshake treo. | Kiểm tra pipe, version, reader thread. |
-| `JsonParseException` ngay khi initialize | Có banner/log/bytes không hợp lệ trên stdout. | Inspect **chỉ** stdout dòng đầu + stderr tách riêng. |
-| Version mismatch | Client/Server hỗ trợ version khác nhau. | stdout vẫn JSON-RPC hợp lệ, response version không tương thích. |
-| `tools/list` rỗng | Tool chưa đăng ký hoặc không công bố capability. | Initialize đã thành công; kiểm tra Server tool registry. |
-| Tool báo `isError=true` | Lỗi thực thi nghiệp vụ. | Transport có thể hoàn toàn khỏe mạnh. |
+| `Cannot run program "java"` | `java` missing from PATH; JDK missing. | Process never starts; no stdout. |
+| `Unable to access jarfile` | Wrong path/different cwd. | stderr has JVM error; process exits early. |
+| `UnsupportedClassVersionError` | Runtime JDK too old. | stderr stack trace; stdout likely empty. |
+| `ClassNotFoundException` in fixture | Forked test classpath missing class/dependency. | stderr shows class loading failure. |
+| Process runs, no response | Not reading stdin, stdout not flushed, handshake stuck. | Inspect pipes, version, reader thread. |
+| `JsonParseException` right on initialize | Banner/logs/invalid bytes on stdout. | Inspect **only** first stdout line + stderr separately. |
+| Version mismatch | Client/Server support different versions. | stdout is valid JSON-RPC, version response incompatible. |
+| Empty `tools/list` | Tool not registered or capability not advertised. | Initialize succeeded; check Server tool registry. |
+| Tool returns `isError=true` | Business execution error. | Transport may be completely healthy. |
 
-**Nguyên tắc chẩn đoán:** Trước khi sửa cấu hình protocol, hãy xác nhận process **thực sự đã spawn**; trước khi sửa business handler, hãy xác nhận **stdout chứa JSON-RPC hợp lệ** và initialize đã hoàn tất.
+**Diagnostic rule:** Before tweaking protocol settings, verify the process **actually spawned**; before debugging business handlers, verify **stdout contains valid JSON-RPC** and initialize completed.
 
-## 16. Phân loại lỗi theo tầng
+## 16. Classifying Errors by Layer
 
-Một câu hỏi “Tại sao tool không chạy?” cần được phân loại:
+The question "Why didn't the tool run?" must be classified:
 
 ```mermaid
 flowchart TD
-    A["Tool call thất bại"] --> B{"Process đã spawn?"}
-    B -->|"Không"| P["Command/path/permission/JDK"]
-    B -->|"Có"| C{"stdout là MCP JSON-RPC?"}
-    C -->|"Không"| N["Banner/log/noise/encoding/framing"]
-    C -->|"Có"| D{"initialize thành công?"}
-    D -->|"Không"| V["Version/capability/handshake"]
-    D -->|"Có"| E{"tools/list có tool?"}
-    E -->|"Không"| R["Server tool registration/catalog"]
-    E -->|"Có"| F{"tools/call có response?"}
-    F -->|"Không"| T["Timeout/transport/exit/EOF"]
-    F -->|"Có, isError"| X["Tool/business error"]
-    F -->|"Có, success"| S["PASS; kiểm tra semantics/output"]
+    A["Tool call failed"] --> B{"Did process spawn?"}
+    B -->|"No"| P["Command/path/permission/JDK"]
+    B -->|"Yes"| C{"Is stdout MCP JSON-RPC?"}
+    C -->|"No"| N["Banner/log/noise/encoding/framing"]
+    C -->|"Yes"| D{"Did initialize succeed?"}
+    D -->|"No"| V["Version/capability/handshake"]
+    D -->|"Yes"| E{"Is tool in tools/list?"}
+    E -->|"No"| R["Server tool registration/catalog"]
+    E -->|"Yes"| F{"Did tools/call respond?"}
+    F -->|"No"| T["Timeout/transport/exit/EOF"]
+    F -->|"Yes, isError"| X["Tool/business error"]
+    F -->|"Yes, success"| S["PASS; verify semantics/output"]
 ```
 
-### 16.1. Ba loại lỗi không được gộp
+### 16.1. Three Error Categories That Must Not Be Merged
 
-**Transport error:** Process chết, pipe bị đóng, stdout malformed, framing lỗi, read timeout.
+**Transport error:** Process died, pipe closed, malformed stdout, framing error, read timeout.
 
-**Protocol error:** JSON-RPC method invalid, response ID không khớp, capability/handshake không tương thích.
+**Protocol error:** Invalid JSON-RPC method, mismatched response ID, incompatible capabilities/handshake.
 
-**Tool execution error:** `tools/call` trả `isError:true` theo semantics của tool, hoặc backend ném exception được adapter chuyển thành error response.
+**Tool execution error:** `tools/call` returns `isError:true` per tool semantics, or backend throws an exception translated by an adapter into an error response.
 
-Không báo “mạng lỗi” khi Server STDIO in banner; cũng không báo “Server không có tool” nếu `initialize` còn chưa hoàn tất.
+Do not report "network error" when the STDIO Server prints a banner; likewise, do not report "Server has no tools" if `initialize` has not even completed.
 
-## 17. Test tool discovery và callback Spring AI
+## 17. Testing Spring AI Tool Discovery and Callbacks
 
-Sau khi fixture wire pass, kiểm tra tầng Spring AI:
+After the wire fixture passes, test the Spring AI layer:
 
-1. Spring Boot Host nạp đúng `stdio.connections`.
-2. MCP Client initializer chạy và thiết lập kết nối tới child process.
-3. Server công bố `echo_text` trong `tools/list`.
-4. Provider/adaptor của Spring AI tạo ra `ToolCallback` tương ứng, nếu version/starter hỗ trợ tự động.
-5. Host lọc theo allowlist/use case trước khi đưa callback vào `ChatClient`.
-6. Gọi callback **trực tiếp** với input hợp lệ để chứng minh tool thực thi qua STDIO.
-7. Chỉ sau đó mới test `ChatClient` với model có tool calling (khi cần).
+1. Spring Boot Host loads `stdio.connections` properly.
+2. The MCP Client initializer runs and establishes a connection to the child process.
+3. The Server advertises `echo_text` in `tools/list`.
+4. Spring AI's provider/adapter produces the matching `ToolCallback`, if automatically supported by your version/starter.
+5. The Host filters via an allowlist/use-case policy before passing callbacks to `ChatClient`.
+6. Invoke the callback **directly** with valid input to prove the tool executes over STDIO.
+7. Only afterwards test `ChatClient` with a tool-calling model (when needed).
 
-### 17.1. Mẫu kiểm tra provider
+### 17.1. Provider Verification Pattern
 
 ```java
-// Ví dụ pattern phía Host. Chỉnh class và inject theo Spring AI version.
+// Host-side pattern example. Adjust classes and injection per Spring AI version.
 ToolCallback[] callbacks = mcpToolCallbackProvider.getToolCallbacks();
 
 List<String> toolNames = Arrays.stream(callbacks)
@@ -1097,11 +1097,11 @@ assertEquals(1L, toolNames.stream()
         .count());
 ```
 
-Đoạn này chỉ chứng minh callback có trong tập provider. Để chứng minh **STDIO invocation** thành công, cần gọi callback và đối chiếu output/Server trace, không chỉ kiểm tra metadata.
+This snippet only proves the callback exists in the provider. To prove **STDIO invocation** succeeds, invoke the callback and cross-check the output/Server trace rather than only inspecting metadata.
 
-### 17.2. Khi có nhiều MCP Servers
+### 17.2. When Multiple MCP Servers Exist
 
-Nếu cùng Host có:
+If the same Host connects to:
 
 ```text
 inventory-local -> inventory_get_stock
@@ -1109,54 +1109,54 @@ policy-local    -> policy_search_documents
 echo-fixture    -> echo_text
 ```
 
-Test phải kiểm tra **connection nào** tạo tool nào, tránh collision callback names. Một Server chết không nhất thiết làm mọi Server khác chết; chính sách Host quyết định có fail startup toàn bộ hay hoạt động degraded.
+Tests must verify **which connection** supplies which tool to avoid callback name collisions. One dead Server should not necessarily kill every other Server; Host policy determines whether startup fails fast or runs degraded.
 
-**Không nhận `serverInfo.name` tự khai là bằng chứng quyền/trusted origin.** Mapping cần dựa vào cấu hình connection và danh tính process/endpoint được quản trị.
+**Never treat a self-reported `serverInfo.name` as proof of permission/trusted origin.** Mapping must rely on connection configuration and governed process/endpoint identity.
 
-## 18. Failure injection: các cách làm Server hỏng có kiểm soát
+## 18. Failure Injection: Controlled Ways to Break the Server
 
-Một bộ test tốt cần chủ động tạo lỗi, thay vì chỉ mong lỗi xuất hiện ngoài production.
+A strong test suite actively injects faults instead of waiting for them in production.
 
-### 18.1. Chế độ fixture đề xuất
+### 18.1. Suggested Fixture Modes
 
-| Chế độ (tự bổ sung vào fixture) | Hành vi | Điều test |
+| Mode (extend fixture with) | Behavior | What It Tests |
 | --- | --- | --- |
-| `--pollute-stdout` | In banner plain text vào stdout. | Phải phát hiện protocol violation. |
-| `--log-to-stderr` | In chẩn đoán nhiều dòng vào stderr. | MCP vẫn hoạt động, không deadlock. |
-| `--exit-before-init` | Process exit ngay sau spawn. | Client báo EOF/exit, cleanup đúng. |
-| `--no-flush` | Viết response nhưng không flush. | Deadline phát hiện treo, không chờ vô hạn. |
-| `--malformed-json` | Trả một dòng JSON thiếu dấu đóng. | Parser từ chối, báo transport/protocol error. |
-| `--wrong-id` | Response dùng ID khác request. | Dispatcher phát hiện lệch ID. |
-| `--wrong-version` | Initialize trả version không hỗ trợ. | Compatibility failure rõ ràng. |
-| `--slow-init` | Trì hoãn initialize. | Startup timeout và cleanup. |
-| `--crash-on-tool` | Server exit trong `tools/call`. | Pending request thất bại rõ, không hang. |
-| `--partial-output` | Gửi một nửa JSON rồi đóng pipe. | Không parse thành success; phát hiện truncation. |
-| `--stderr-flood` | In rất nhiều stderr. | Async drain không gây deadlock. |
-| `--oversized-message` | Response vượt max bytes. | Bounded reader từ chối an toàn. |
-| `--bad-encoding` | Gửi bytes không hợp UTF-8. | Decoder/transport từ chối hoặc xử lý theo policy. |
+| `--pollute-stdout` | Prints plain-text banner to stdout. | Must detect protocol violation. |
+| `--log-to-stderr` | Prints multi-line diagnostics to stderr. | MCP still works without deadlock. |
+| `--exit-before-init` | Process exits right after spawn. | Client reports EOF/exit and cleans up. |
+| `--no-flush` | Writes response without flushing. | Deadline catches hang without waiting forever. |
+| `--malformed-json` | Returns JSON missing a closing brace. | Parser rejects and reports transport/protocol error. |
+| `--wrong-id` | Response uses a different ID from request. | Dispatcher detects ID mismatch. |
+| `--wrong-version` | Initialize returns an unsupported version. | Clear compatibility failure. |
+| `--slow-init` | Delays initialize. | Startup timeout and cleanup. |
+| `--crash-on-tool` | Server exits inside `tools/call`. | Pending request fails clearly without hanging. |
+| `--partial-output` | Sends half a JSON line then closes pipe. | Never parsed as success; truncation detected. |
+| `--stderr-flood` | Writes heavy stderr volume. | Async drain prevents deadlock. |
+| `--oversized-message` | Response exceeds max bytes. | Bounded reader rejects safely. |
+| `--bad-encoding` | Sends invalid UTF-8 bytes. | Decoder/transport rejects or handles per policy. |
 
-**Lưu ý:** Chỉ `--pollute-stdout` được hiện thực trong mẫu fixture ở mục 6. Các flag khác là **ý tưởng mở rộng để người học tự bổ sung**, không có sẵn trong class đã trình bày.
+**Note:** Only `--pollute-stdout` is implemented in the fixture sample in Section 6. The other flags are **extension ideas for learners to implement** and are not built into the shown class.
 
-### 18.2. Negative test không được làm treo toàn test suite
+### 18.2. Negative Tests Must Not Hang the Entire Test Suite
 
-Một test cố ý tạo process không flush hoặc treo phải có:
+A test intentionally creating an unflushed or hung process must enforce:
 
-- Timeout cho thao tác chờ.
-- Timeout toàn bộ test ở JUnit/framework.
-- Cleanup `finally` và kill escalation.
-- Số process/connection đồng thời có giới hạn.
-- Diagnostic buffer có giới hạn.
-- Không thực thi child process bằng quyền admin nếu không cần.
+- Timeouts on wait operations.
+- Overall test timeout at the JUnit/framework level.
+- `finally` cleanup with kill escalation.
+- Bounded concurrent processes/connections.
+- Bounded diagnostic buffers.
+- Never running child processes as admin/root unnecessarily.
 
-JUnit `@Timeout` là lớp bảo vệ **bổ sung**, không phải thay cho cleanup process. Nếu một method timeout nhưng child còn sống, CI vẫn có thể bị giữ tài nguyên.
+JUnit `@Timeout` is an **extra safety net**, not a substitute for process cleanup. If a test method times out while the child lives on, CI still leaks resources.
 
-## 19. Tránh flaky tests trên CI và Windows
+## 19. Avoiding Flaky Tests on CI and Windows
 
-STDIO integration tests dễ không ổn định do khởi động JVM chậm, I/O buffering, antivirus, container CPU throttling hoặc khác biệt encoding.
+STDIO integration tests easily become flaky due to slow JVM startup, I/O buffering, antivirus scanning, container CPU throttling, or encoding differences.
 
-### 19.1. Không dùng sleep cố định làm readiness
+### 19.1. Do Not Use Fixed Sleeps for Readiness
 
-Chống ví dụ:
+Anti-example:
 
 ```java
 Process child = builder.start();
@@ -1164,262 +1164,262 @@ Thread.sleep(2000);
 assertTrue(child.isAlive());
 ```
 
-Process còn sống không chứng minh đã sẵn sàng trả MCP. Ở CI chậm, 2 giây có thể quá ngắn; ở máy nhanh, test đợi lãng phí.
+A live process does not prove it is ready to serve MCP. On slow CI, 2 seconds may be too short; on fast machines, the test wastes time.
 
-Thay vào đó, đợi **response `initialize` hợp lệ** với deadline. Nếu timeout, chẩn đoán stdout/stderr riêng.
+Instead, wait for a **valid `initialize` response** with a deadline. On timeout, diagnose stdout and stderr separately.
 
-### 19.2. Dùng thời hạn hữu hạn, không quá thấp
+### 19.2. Use Bounded, Non-Fragile Timeouts
 
-Một số thời hạn minh họa:
+Illustrative timeouts:
 
 ```text
-Process spawn + initialize: 5-15 s (tùy runner)
+Process spawn + initialize: 5-15 s (runner-dependent)
 tools/list:                 3-5 s
 tool echo_text:             3-5 s
 Graceful shutdown:          2-5 s
 Force kill fallback:        2 s
 ```
 
-Các số trên là **điểm khởi đầu minh họa**, không phải chuẩn. Chọn theo SLA thực tế, máy CI, cold start JVM và độ tin cậy mạng/backend. Không tăng timeout vô hạn để “chữa” lỗi stdout nhiễu.
+These numbers are **illustrative starting points**, not standards. Choose based on real SLAs, CI hardware, JVM cold start, and network/backend reliability. Never raise timeouts indefinitely to "fix" stdout pollution.
 
-### 19.3. Cẩn thận với line endings
+### 19.3. Watch Out for Line Endings
 
-Một số môi trường dùng `\r\n`; nếu protocol parser dùng `readLine()` đúng, dấu kết thúc dòng thường được bỏ. Tuy nhiên không tự nối thêm dòng trắng vào stdout và không tạo pretty-printed JSON với nhiều newline vật lý.
+Some environments emit `\r\n`; if the protocol parser uses `readLine()` properly, line terminators are usually stripped. However, never append blank lines to stdout and never emit pretty-printed JSON spanning multiple physical lines.
 
-Khi test bytes trực tiếp, xác nhận **mỗi JSON-RPC message kết thúc đúng một framing newline** theo SDK đang dùng, không có BOM hoặc ký tự kiểm soát bất thường.
+When testing raw bytes directly, confirm **each JSON-RPC message ends with a single framing newline** expected by your SDK, with no BOM or stray control characters.
 
-### 19.4. Working directory và path
+### 19.4. Working Directory and Paths
 
-Nếu fixture yêu cầu đọc cấu hình/test file tương đối, working directory của process có thể khác current working directory của IDE. Nên đặt `builder.directory(...)` rõ ràng khi cần; tránh dựa vào `user.dir` vô thức.
+If the fixture reads relative config/test files, the process working directory may differ from the IDE's current working directory. Set `builder.directory(...)` explicitly when needed; avoid blindly relying on `user.dir`.
 
-Trong Windows, đường dẫn có dấu cách:
+On Windows, a path with spaces:
 
 ```text
 C:\Program Files\Java\jdk-21\bin\java.exe
 ```
 
-vẫn là **một argument executable** của `ProcessBuilder`; không tự chèn dấu ngoặc kép vào chuỗi path như trong shell.
+remains **a single executable argument** to `ProcessBuilder`; do not manually wrap the path string in quotes as you would in a shell.
 
-## 20. Bảo mật khi chạy MCP child process trong test
+## 20. Security When Running MCP Child Processes in Tests
 
-Một STDIO process có quyền hệ điều hành của tài khoản chạy Host/test. Đừng nghĩ vì đây là “chỉ test” mà nó không thể đọc file hoặc gọi API thật.
+A STDIO process inherits the OS privileges of the account running the Host/tests. Do not assume that "just a test" cannot read files or call real APIs.
 
-### 20.1. Chính sách chạy fixture
+### 20.1. Fixture Execution Policy
 
-- Chạy dưới tài khoản có đặc quyền thấp, không mount secret production.
-- Chỉ dùng credentials/endpoint giả lập; tách profile integration-test.
-- Không nhận `command`/`args` từ text model hoặc dữ liệu không tin cậy.
-- Tránh chạy `npm install`/build/dependency resolution làm một bước startup của MCP Server nếu không cần.
-- Giới hạn stdout/stderr, CPU, RAM, thời hạn và số process.
-- Không tự dùng `inheritIO()`, vì stdout/stderr có thể trộn với terminal và mất khả năng kiểm chứng riêng.
-- Không log đầy đủ process environment.
+- Run under a low-privilege account without mounting production secrets.
+- Use only mock credentials/endpoints; isolate in an integration-test profile.
+- Never accept `command`/`args` from model text or untrusted inputs.
+- Avoid running `npm install`/builds/dependency resolution as part of MCP Server startup unless required.
+- Bound stdout/stderr, CPU, RAM, execution time, and process count.
+- Never use `inheritIO()`, as stdout/stderr can mix with the terminal and lose independent verifiability.
+- Never log the full process environment.
 
-### 20.2. Test không được phát sinh side effect thật
+### 20.2. Tests Must Not Trigger Real Side Effects
 
-Với MCP Server chỉ echo, yêu cầu này đơn giản. Khi chuyển sang Server nghiệp vụ:
+For an echo-only MCP Server, this is trivial. When moving to a business Server:
 
-1. Dùng backend test có dữ liệu cố định.
-2. Disable hoặc mock những tool ghi nhạy cảm.
-3. Dùng allowlist tool cho `ChatClient`.
-4. Nếu test tool có side effect, dùng idempotency/test transaction/cleanup đúng business semantics.
-5. Đừng retry một `tools/call` ghi chỉ vì child process mất kết nối — request có thể đã được xử lý trước khi pipe bị đóng.
+1. Use a test backend with fixed data.
+2. Disable or mock sensitive write tools.
+3. Enforce a tool allowlist for `ChatClient`.
+4. When testing side-effecting tools, use idempotency, test transactions, or proper business-semantics cleanup.
+5. Never retry a write `tools/call` solely because the child process disconnected—the request may already have been processed before the pipe closed.
 
-### 20.3. Dữ liệu log stderr cũng có thể nhạy cảm
+### 20.3. Stderr Logs Can Still Be Sensitive
 
-`stderr` được phép ghi log, nhưng **không có nghĩa được ghi access token, environment secret hay nội dung PII**. Một test harness lưu stderr cần redaction và giới hạn dung lượng khi đưa vào báo cáo CI.
+`stderr` is allowed for logging, which **does not mean it may log access tokens, environment secrets, or PII**. A test harness capturing stderr needs redaction and size bounds before publishing to CI reports.
 
-## 21. Test ngừng request và cancellation qua STDIO
+## 21. Testing Request Aborts and Cancellation Over STDIO
 
-Trong những phiên bản MCP hỗ trợ cancellation, Client có thể gửi `notifications/cancelled` cho request đang chạy, tham chiếu đúng `requestId` trên connection đó.
+In MCP versions supporting cancellation, the Client may send `notifications/cancelled` for an in-flight request, referencing the exact `requestId` on that connection.
 
 ```json
 {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":9,"reason":"Test requested cancellation"}}
 ```
 
-**Đây là notification, không có response riêng.** Server có thể đã xử lý xong trước khi nhận hoặc không có cơ chế dừng tác vụ. Một bài test sâu phải phân biệt:
+**This is a notification with no dedicated response.** The Server may already have finished processing before receiving it or may lack a cancellation mechanism. A thorough test must distinguish:
 
-- Đã **gửi notification** qua pipe.
-- Server đã **nhận** và ghi nhận yêu cầu hủy.
-- Backend thực sự **dừng**.
-- Tài nguyên được **giải phóng**.
-- Với tool ghi, trạng thái nghiệp vụ cuối đã **đối soát**.
+- Whether the **notification was sent** over the pipe.
+- Whether the Server **received** and acknowledged the cancel request.
+- Whether the backend actually **stopped**.
+- Whether resources were **released**.
+- For write tools, whether final business state was **reconciled**.
 
-### 21.1. Hủy không có nghĩa kill toàn process
+### 21.1. Cancellation Does Not Mean Killing the Entire Process
 
-Nếu process phục vụ hai tool calls cùng lúc, hủy request A **không được** kill Server làm hỏng request B. Kill process là biện pháp escalation ở cấp connection/process sau khi xác định đúng ownership và ảnh hưởng.
+If the process serves two tool calls concurrently, cancelling request A **must not** kill the Server and break request B. Killing the process is a connection/process-level escalation only after assessing ownership and impact.
 
-### 21.2. Timeout không chứng minh chưa có side effect
+### 21.2. Timeout Does Not Prove Absence of Side Effects
 
-Một Server có thể ghi xong đơn hàng nhưng Client không đọc được response vì child crash. Test phải ghi trạng thái `UNKNOWN` cho kết quả chưa xác minh và không tự retry thao tác ghi. Cần idempotency key/job status ở backend.
+A Server might finish saving an order while the Client fails to read the response because the child crashes. Tests must record `UNKNOWN` for unverified outcomes and never blindly retry write operations. Backends need idempotency keys or job status endpoints.
 
-## 22. Ma trận kiểm thử STDIO theo các tình huống lỗi
+## 22. STDIO Failure Scenario Test Matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| T01 | Fixture process spawn bằng lệnh đúng. | Process chạy, handshake thành công. |
-| T02 | `initialize` hợp lệ. | Response đúng `id`, `protocolVersion`, capabilities. |
-| T03 | `notifications/initialized` gửi. | Server không phát response cho notification. |
-| T04 | `tools/list` sau initialize. | Nhận danh sách tool và schema hợp lệ. |
-| T05 | `tools/call echo_text` với UTF-8 tiếng Việt. | Nhận nội dung đúng, `isError:false`. |
-| T06 | Server ghi log vào stderr khi startup. | Client vẫn đọc stdout MCP hợp lệ. |
-| T07 | Server ghi banner plain text vào stdout. | Test fail ngay vì protocol violation. |
-| T08 | Server in một JSON log vào stdout. | Test fail vì thiếu fields JSON-RPC. |
-| T09 | `redirectErrorStream(true)` được bật. | Test phát hiện log stderr làm nhiễu protocol; sửa lại false. |
-| T10 | Server xuất pretty JSON nhiều dòng. | Framing/parser test phát hiện. |
-| T11 | Message chứa `\n` escaped trong JSON string. | Vẫn là một frame hợp lệ, decode đúng. |
-| T12 | Server trả response `id` không khớp. | Dispatcher từ chối/ghi mismatch. |
-| T13 | Server gửi notification hợp lệ xen giữa responses. | Dispatcher phân loại, không coi là noise. |
-| T14 | Process exit trước initialize. | Báo exit/EOF rõ ràng, cleanup. |
-| T15 | Process exit khi đang trả `tools/call`. | Không giả định tool success; không hang. |
-| T16 | Server không flush stdout. | Timeout hữu hạn, cleanup child. |
-| T17 | Server trả JSON bị cắt giữa chừng. | Parser từ chối, không nhận partial success. |
-| T18 | Server output rất lớn. | Byte limit và bounded buffer hoạt động. |
-| T19 | Stderr viết nhiều hơn pipe capacity. | Async stderr drain ngăn deadlock. |
-| T20 | Stderr có stack trace chứa PII/secret. | Redaction/log policy hoạt động. |
-| T21 | Java command không tồn tại. | Lỗi spawn được phân biệt với MCP handshake. |
-| T22 | Sai đường dẫn JAR hoặc working directory. | Ghi process stderr/exit code, không đổ cho tool. |
-| T23 | Runtime JDK không tương thích bytecode. | Bắt startup/class version error. |
-| T24 | Test classpath thiếu Jackson. | Process exit; chẩn đoán dependency load. |
-| T25 | Spring Boot banner bật. | Test phát hiện khi banner đi stdout, không giả định tự sửa. |
-| T26 | Một request bị cancel, request khác vẫn chạy. | Không kill process dùng chung vô cớ. |
-| T27 | Notification cancel đến sau response. | Server/Client xử lý an toàn, không đổi kết quả đã xác minh. |
-| T28 | Tool ghi timeout/crash sau backend commit. | Outcome UNKNOWN/đối soát, không retry mù. |
-| T29 | Host shutdown. | STDIO child được đóng theo lifecycle, không mồ côi. |
-| T30 | Force kill fallback. | Có deadline; không kill mọi Java process trên máy. |
-| T31 | Hai MCP Servers cùng dùng tên tool. | Host xử lý collision, không định tuyến sai. |
-| T32 | Server không quảng bá tools capability. | Host không tự giả định `tools/list` hỗ trợ. |
-| T33 | Model không gọi tool dù câu trả lời đúng. | E2E test không coi đó là bằng chứng MCP hoạt động. |
-| T34 | Nhiều requests đồng thời trên một STDIO connection. | Dispatcher match `id`, không đọc stdout bằng nhiều consumer. |
-| T35 | JSON `error` cho unknown method. | Test phân loại protocol error đúng tầng. |
-| T36 | `CallToolResult.isError=true`. | Test phân biệt business/tool error với framing. |
-| T37 | Client nhận JSON có BOM/encoding không hợp lệ. | Decoder/contract test phát hiện theo policy. |
-| T38 | Launch script in `echo Starting` trước Java. | Test từ chối; chuyển log sang stderr. |
-| T39 | Process được chạy qua shell profile. | Xác minh profile không in stdout, ưu tiên direct executable. |
-| T40 | CI chạy song song nhiều integration tests. | Các child processes có lifecycle riêng, không đụng cwd/temp paths. |
+| T01 | Fixture process spawned with valid command. | Process starts, handshake succeeds. |
+| T02 | Valid `initialize`. | Response has matching `id`, `protocolVersion`, capabilities. |
+| T03 | `notifications/initialized` sent. | Server emits no response to the notification. |
+| T04 | `tools/list` after initialize. | Returns valid tool list and schemas. |
+| T05 | `tools/call echo_text` with Vietnamese UTF-8. | Returns exact content, `isError:false`. |
+| T06 | Server logs to stderr during startup. | Client still reads valid MCP stdout. |
+| T07 | Server prints plain-text banner to stdout. | Test fails immediately due to protocol violation. |
+| T08 | Server prints a JSON log line to stdout. | Test fails due to missing JSON-RPC fields. |
+| T09 | `redirectErrorStream(true)` enabled. | Test catches stderr logs polluting protocol; set back to false. |
+| T10 | Server emits multi-line pretty JSON. | Framing/parser test catches it. |
+| T11 | Message contains escaped `\n` inside JSON string. | Remains a single valid frame, decoded properly. |
+| T12 | Server returns response with mismatched `id`. | Dispatcher rejects/logs mismatch. |
+| T13 | Server emits valid notification between responses. | Dispatcher classifies it rather than treating it as noise. |
+| T14 | Process exits before initialize. | Reports exit/EOF clearly, cleans up. |
+| T15 | Process exits mid-`tools/call` response. | Never assumes tool success; does not hang. |
+| T16 | Server fails to flush stdout. | Bounded timeout, child cleanup. |
+| T17 | Server sends truncated JSON. | Parser rejects, never treats as partial success. |
+| T18 | Server emits huge output. | Byte limit and bounded buffer trigger. |
+| T19 | Stderr writes more than pipe capacity. | Async stderr drain prevents deadlock. |
+| T20 | Stderr contains stack trace with PII/secrets. | Redaction/logging policy applies. |
+| T21 | Java command does not exist. | Spawn error distinguished from MCP handshake. |
+| T22 | Wrong JAR path or working directory. | Captures process stderr/exit code; does not blame tool. |
+| T23 | Runtime JDK incompatible with bytecode. | Captures startup/class version error. |
+| T24 | Test classpath missing Jackson. | Process exits; diagnoses dependency loading. |
+| T25 | Spring Boot banner enabled. | Test catches banner on stdout; does not assume auto-fix. |
+| T26 | One request cancelled while another continues. | Does not needlessly kill shared process. |
+| T27 | Cancel notification arrives after response. | Server/Client handles safely without altering verified result. |
+| T28 | Write tool times out/crashes after backend commit. | Outcome UNKNOWN/reconcile; no blind retry. |
+| T29 | Host shutdown. | STDIO child closed per lifecycle, no orphans. |
+| T30 | Force kill fallback. | Bounded deadline; never kills all Java processes on machine. |
+| T31 | Two MCP Servers share a tool name. | Host handles collision without misrouting. |
+| T32 | Server does not advertise tools capability. | Host does not assume `tools/list` is supported. |
+| T33 | Model skips calling tool despite right answer. | E2E test does not count that as proof MCP works. |
+| T34 | Concurrent requests on one STDIO connection. | Dispatcher matches `id`; single stdout consumer. |
+| T35 | JSON `error` for unknown method. | Test classifies protocol error at the right layer. |
+| T36 | `CallToolResult.isError=true`. | Test distinguishes business/tool error from framing. |
+| T37 | Client receives JSON with BOM/invalid encoding. | Decoder/contract test detects per policy. |
+| T38 | Launch script prints `echo Starting` before Java. | Test rejects; move log to stderr. |
+| T39 | Process launched via shell profile. | Verify profile prints nothing to stdout; prefer direct executable. |
+| T40 | CI runs multiple integration tests in parallel. | Child processes have isolated lifecycles; no cwd/temp path collisions. |
 
-## 23. Bài thực hành: kiểm thử hai tiến trình Server sạch và nhiễu
+## 23. Hands-On Exercise: Testing Clean vs. Polluted Server Processes
 
-**Bối cảnh:** Tạo một bộ test trong dự án Spring AI MCP hiện có. Dùng fixture `EchoMcpStdioServer` cho một kết nối test và MCP Server Spring Boot thật cho một kết nối khác. Không dùng API model thật trong phần kiểm chứng STDIO.
+**Context:** Build a test suite inside an existing Spring AI MCP project. Use the `EchoMcpStdioServer` fixture for one test connection and a real Spring Boot MCP Server for another. Do not call real model APIs during the STDIO verification portion.
 
-### 23.1. Các bước thực hiện
+### 23.1. Execution Steps
 
-**Bước 1 — Xác định transport:** Cấu hình Spring AI Host kết nối STDIO, không dùng HTTP/SSE. Ghi rõ executable, args và test profile.
+**Step 1 — Select transport:** Configure the Spring AI Host for STDIO connections without HTTP/SSE. Specify executable, args, and test profile explicitly.
 
-**Bước 2 — Tách kênh:** Dùng `ProcessBuilder.redirectErrorStream(false)` hoặc cấu hình tương đương. Đọc stdout bằng JSON-RPC parser, đọc stderr bằng consumer riêng.
+**Step 2 — Separate channels:** Use `ProcessBuilder.redirectErrorStream(false)` or equivalent configuration. Read stdout via a JSON-RPC parser and stderr via a separate consumer.
 
-**Bước 3 — Khởi chạy fixture:** Spawn process Java có classpath chứa fixture/Jackson. Đặt deadline initialize và chắc chắn process không in gì ra stdout trước response.
+**Step 3 — Launch fixture:** Spawn the Java process with a classpath containing the fixture and Jackson. Set an initialize deadline and ensure nothing is printed to stdout before the response.
 
-**Bước 4 — Handshake:** Gửi `initialize` với version/capabilities được test hỗ trợ. Kiểm tra response và gửi `notifications/initialized`.
+**Step 4 — Handshake:** Send `initialize` with test-supported version/capabilities. Check the response and send `notifications/initialized`.
 
-**Bước 5 — Khám phá tool:** Gửi `tools/list`, xác minh chỉ có `echo_text` và input schema đúng.
+**Step 5 — Discover tools:** Send `tools/list`, verify only `echo_text` appears with the right input schema.
 
-**Bước 6 — Thực thi tool:** Gửi `tools/call` với `"Xin chào MCP"`, so sánh response text, `id`, `isError` và encoding.
+**Step 6 — Execute tool:** Send `tools/call` with `"Hello MCP"`, comparing response text, `id`, `isError`, and encoding.
 
-**Bước 7 — Tạo noise:** Khởi chạy cùng fixture với `--pollute-stdout`. Test **phải thất bại** vì dòng `Starting...` không phải JSON-RPC.
+**Step 7 — Inject noise:** Launch the same fixture with `--pollute-stdout`. The test **must fail** because `Starting...` is not JSON-RPC.
 
-**Bước 8 — Log hợp lệ:** Bật nhiều log stderr, chứng minh transport vẫn hoạt động và reader stderr không làm child treo.
+**Step 8 — Valid logging:** Enable heavy stderr logging and prove the transport still works and the stderr reader prevents child hangs.
 
-**Bước 9 — Server Spring Boot thật:** Cấu hình banner off và logger stderr. Chạy như child process, kiểm tra initialize/tools/list/tools/call. Không tin chỉ nhìn log “Started application”.
+**Step 9 — Real Spring Boot Server:** Configure banner off and stderr logger. Run as a child process and test initialize/tools/list/tools/call. Do not rely merely on reading "Started application" in logs.
 
-**Bước 10 — Kiểm thử lỗi:** Cho Server exit trước response, crash giữa tool call, không flush và gửi JSON sai; tất cả test phải timeout hữu hạn, có diagnostic và cleanup.
+**Step 10 — Fault testing:** Make the Server exit before responding, crash mid-tool-call, skip flushing, and emit malformed JSON; every test must have bounded timeouts, diagnostics, and cleanup.
 
-**Bước 11 — Tích hợp Spring AI:** Khi wire pass, dùng MCP Client starter/SDK để khám phá `ToolCallbackProvider` và gọi callback trực tiếp, kiểm tra kết quả từ process.
+**Step 11 — Spring AI integration:** Once the wire passes, use the MCP Client starter/SDK to discover `ToolCallbackProvider` and invoke callbacks directly, verifying outputs from the process.
 
-**Bước 12 — E2E nếu cần:** Gắn callback đã được duyệt cho `ChatClient` với model có hỗ trợ tool calling; quan sát **lời gọi MCP thực**, không chỉ câu trả lời cuối.
+**Step 12 — E2E if needed:** Attach approved callbacks to `ChatClient` with a tool-calling model; observe **actual MCP calls**, not just the final answer.
 
-**Bước 13 — Cleanup:** Đóng stdin, chờ process exit, dùng `destroy()` rồi `destroyForcibly()` nếu cần. Bảo đảm mọi stdout/stderr reader task kết thúc.
+**Step 13 — Cleanup:** Close stdin, wait for process exit, and escalate to `destroy()` then `destroyForcibly()` if needed. Ensure all stdout/stderr reader tasks terminate.
 
-**Bước 14 — CI portability:** Chạy bộ test trên hệ điều hành/JDK mục tiêu, không phụ thuộc sleep cố định hay thư mục riêng trên máy cá nhân.
+**Step 14 — CI portability:** Run the suite on target OS/JDKs without relying on fixed sleeps or local machine paths.
 
-### 23.2. Tiêu chí đạt
+### 23.2. Acceptance Criteria
 
-| Tiêu chí | Bằng chứng hoàn thành |
+| Criterion | Evidence of Completion |
 | --- | --- |
-| Spawn process thật | JUnit tạo child JVM bằng `ProcessBuilder` hoặc SDK. |
-| stdout sạch | Mọi dòng là JSON-RPC MCP hợp lệ, không banner/log. |
-| stderr tách | Log có thể xuất hiện mà Client vẫn handshake/gọi tool thành công. |
-| Khởi tạo MCP | `initialize` + `notifications/initialized` đúng lifecycle. |
-| Tool contract | `tools/list` và `tools/call` có schema/response đúng. |
-| Negative tests | Có test noise, malformed JSON, exit, timeout, EOF. |
-| Không deadlock | stdout/stderr được tiêu thụ, queue/bytes có giới hạn. |
-| Cleanup | Child process, pipe, futures, temporary resources được dọn. |
-| Portability | Không hardcode command/cwd sai OS. |
-| Spring AI | Provider/ChatClient integration chỉ được đánh giá sau khi wire pass. |
+| Spawns real process | JUnit launches child JVM via `ProcessBuilder` or SDK. |
+| Clean stdout | Every line is valid MCP JSON-RPC, no banners/logs. |
+| Separate stderr | Logs can appear while Client still completes handshake/tool calls. |
+| MCP initialization | `initialize` + `notifications/initialized` follow lifecycle. |
+| Tool contract | `tools/list` and `tools/call` have valid schemas/responses. |
+| Negative tests | Covers noise, malformed JSON, exit, timeout, EOF. |
+| No deadlock | stdout/stderr drained with bounded queues/bytes. |
+| Cleanup | Child process, pipes, futures, and temp resources cleaned up. |
+| Portability | No OS-specific hardcoded commands/cwd. |
+| Spring AI | Provider/ChatClient integration evaluated only after wire passes. |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1. Vì sao `System.out.println("Server ready")` có thể làm MCP Client lỗi?**
+**1. Why can `System.out.println("Server ready")` break the MCP Client?**
 
-Vì STDIO dùng stdout làm kênh giao thức JSON-RPC. Dòng plain text không phải MCP message, phá quá trình parse/handshake.
+Because STDIO uses stdout as the JSON-RPC protocol channel. Plain text lines are not MCP messages and break parsing/handshake.
 
-**2. Nếu Server vẫn cần log, ghi ở đâu?**
+**2. If the Server still needs to log, where should it write?**
 
-Ghi qua **stderr** hoặc logging sink riêng không trộn vào stdout. Vẫn cần redact secret/PII và giới hạn kích thước log.
+Write to **stderr** or a separate logging sink that never mixes into stdout. Still redact secrets/PII and bound log volume.
 
-**3. `redirectErrorStream(true)` có giúp tránh treo do stderr pipe đầy không?**
+**3. Does `redirectErrorStream(true)` help avoid deadlocks from a full stderr pipe?**
 
-Nó có thể trộn hai stream để chỉ cần một consumer, nhưng đối với MCP STDIO, điều đó **làm hỏng kênh protocol** nếu stderr có log. Cần đọc stderr riêng thay vì merge.
+It merges the two streams so only one consumer is needed, but for MCP STDIO that **corrupts the protocol channel** whenever stderr contains logs. Read stderr separately instead of merging.
 
-**4. MCP STDIO có dùng `Content-Length` như một số giao thức JSON-RPC khác không?**
+**4. Does MCP STDIO use `Content-Length` headers like some other JSON-RPC protocols?**
 
-Không theo framing STDIO MCP được mô tả trong bài. Mỗi message là một dòng JSON-RPC, phân cách bằng newline.
+Not under the MCP STDIO framing described in this lesson. Each message is a single JSON-RPC line separated by a newline.
 
-**5. Vì sao cần chạy một process riêng trong integration test?**
+**5. Why run a separate process in integration tests?**
 
-Để test đúng command/args, working directory, environment, stdin/stdout/stderr pipes, buffering, exit code và lifecycle cleanup — những thứ unit test gọi Java method trực tiếp không thấy.
+To actually test command/args, working directory, environment, stdin/stdout/stderr pipes, buffering, exit codes, and lifecycle cleanup—none of which unit tests calling Java methods directly exercise.
 
-**6. Process `isAlive()` trả true đã đủ chứng minh initialize xong chưa?**
+**6. Does `process.isAlive()` returning true prove initialization is complete?**
 
-Chưa. Cần nhận response `initialize` hợp lệ, kiểm tra version/capabilities và tiếp tục discovery.
+No. You must receive a valid `initialize` response, verify version/capabilities, and proceed with discovery.
 
-**7. Một dòng JSON log `{"level":"INFO"}` trên stdout có hợp lệ không?**
+**7. Is a JSON log line `{"level":"INFO"}` on stdout valid?**
 
-Không. Đây là JSON đúng cú pháp nhưng **không phải JSON-RPC 2.0/MCP message**.
+No. It is syntactically valid JSON, **not a JSON-RPC 2.0/MCP message**.
 
-**8. Vì sao không dùng hai thread cùng đọc stdout?**
+**8. Why should two threads never read stdout concurrently?**
 
-Vì bytes/lines có thể bị phân chia khiến response mất hoặc hỏng. Nên có một reader duy nhất và dispatcher theo `id`/`method`.
+Because bytes/lines can get interleaved or split, corrupting or losing responses. Use a single reader and a dispatcher keyed by `id`/`method`.
 
-**9. Nếu JUnit timeout, child process có tự chắc chắn bị kill không?**
+**9. If JUnit times out, is the child process guaranteed to be killed?**
 
-Không. Test phải có `finally`/resource ownership để đóng stdin/streams, chờ exit và terminate theo deadline.
+No. Tests must use `finally`/resource ownership to close stdin/streams, wait for exit, and terminate within deadlines.
 
-**10. Một response UTF-8 có newline trong text có phải tách thành hai message không?**
+**10. Should a UTF-8 response with a newline in its text be split into two messages?**
 
-Không nếu serializer encode newline bằng escape `\n` trong JSON string. Newline vật lý chỉ dùng ngăn các JSON-RPC messages.
+No, provided the serializer escapes newlines as `\n` inside the JSON string. Physical newlines only separate JSON-RPC messages.
 
-**11. Nếu Server exit code 0 trước khi trả `tools/list`, có coi test thành công không?**
+**11. If the Server exits with code 0 before returning `tools/list`, can the test pass?**
 
-Không. Response cần thiết chưa nhận được; đây là EOF/transport failure dù exit code 0.
+No. The required response was never received; this is an EOF/transport failure despite exit code 0.
 
-**12. `tools/list` đúng nhưng `tools/call` có `isError=true`, nguyên nhân luôn là stdout nhiễu?**
+**12. If `tools/list` succeeds but `tools/call` has `isError=true`, is stdout noise always the cause?**
 
-Không. Tool execution error là một tầng khác; transport có thể hoàn toàn hợp lệ.
+No. Tool execution errors belong to a different layer; the transport may be completely healthy.
 
-**13. Nếu response của request 2 đến trước response request 1 thì sao?**
+**13. What if the response to request 2 arrives before the response to request 1?**
 
-Trong hệ hỗ trợ concurrency, dispatcher phải ghép response theo **`id`**, không chỉ dựa trên vị trí dòng.
+In systems supporting concurrency, the dispatcher must match responses by **`id`**, not solely by line position.
 
-**14. Dùng model thật để hỏi và nhận đúng câu trả lời có chứng minh STDIO sạch không?**
+**14. Does querying a real model and getting the right answer prove STDIO is clean?**
 
-Không. Model có thể trả lời mà không gọi tool hoặc dựa vào ngữ cảnh. Cần wire contract test và quan sát lời gọi MCP thực.
+No. The model may answer without calling a tool or rely on context. You need wire contract tests and observation of real MCP calls.
 
-**15. Khi một request MCP bị cancel, có nên kill Server process dùng chung không?**
+**15. When an MCP request is cancelled, should the shared Server process be killed?**
 
-Không mặc định. Hủy đúng request bằng cơ chế giao thức khi hỗ trợ; process termination là escalation có đánh giá ảnh hưởng tới request khác.
+Not by default. Cancel the specific request via the protocol mechanism when supported; process termination is an escalation after evaluating impact on other requests.
 
-**16. Vì sao stderr cần được đọc đồng thời với stdout?**
+**16. Why must stderr be read concurrently with stdout?**
 
-Vì stderr pipe có thể đầy và làm Server bị block, khiến Host chờ stdout vô hạn dù protocol code không sai.
+Because the stderr pipe can fill up and block the Server, leaving the Host waiting on stdout forever even if the protocol code has no bugs.
 
-**17. Nếu Spring Boot banner đã tắt, stdout chắc chắn sạch?**
+**17. If the Spring Boot banner is disabled, is stdout guaranteed to be clean?**
 
-Không. Logger, thư viện, script launcher, exception hoặc shutdown hook vẫn có thể in stdout. Phải đo/kiểm tra **toàn bộ kênh**.
+No. Loggers, libraries, launcher scripts, exceptions, or shutdown hooks can still print to stdout. You must measure/verify the **entire channel**.
 
-**18. Khi test nhận một JSON-RPC notification xen giữa responses, có phải stdout bị nhiễu?**
+**18. When a test receives a JSON-RPC notification between responses, is stdout polluted?**
 
-Không. Notification JSON-RPC hợp lệ là thông điệp giao thức; test cần phân loại thay vì mặc định dòng nào không có `id` cũng sai.
+No. A valid JSON-RPC notification is a protocol message; tests should classify it instead of assuming every line without `id` is an error.
 
 ---
 
-**Ghi nhớ:** Kiểm thử MCP STDIO với Spring AI phải kiểm tra **một tiến trình con thật và cả ba pipe**. `stdin` nhận JSON-RPC từ Client; `stdout` chỉ chứa **các thông điệp JSON-RPC hợp lệ, mỗi message một dòng UTF-8**; `stderr` dành cho log/chẩn đoán. Bắt đầu từ **spawn → initialize → tools/list → tools/call → failure injection → cleanup**, dùng một stdout reader/dispatcher, stderr drain riêng, timeout hữu hạn và process lifecycle có chủ sở hữu. Nếu Server in banner/log ra stdout, hãy sửa nguồn ghi log — **không bỏ qua dòng lỗi, không merge stderr vào stdout và không che lỗi bằng cách chuyển transport**. Chỉ sau khi wire contract đạt mới kết luận phần tích hợp `ToolCallbackProvider`/`ChatClient` hoạt động ổn định.
+**Remember:** Testing MCP STDIO with Spring AI requires testing **a real child process and all three pipes**. `stdin` carries JSON-RPC from the Client; `stdout` contains **only valid JSON-RPC messages, one UTF-8 line per message**; `stderr` is for logs/diagnostics. Progress from **spawn → initialize → tools/list → tools/call → failure injection → cleanup**, using a single stdout reader/dispatcher, a separate stderr drain, bounded timeouts, and explicit process lifecycle ownership. If the Server prints banners/logs to stdout, fix the log source—**never skip invalid lines, never merge stderr into stdout, and never mask bugs by switching transports**. Only after the wire contract passes can you conclude `ToolCallbackProvider`/`ChatClient` integration works reliably.

@@ -1,21 +1,21 @@
-# where, and, or và nhóm điều kiện trong Spring LDAP Query Builder
+# where, and, or, and Condition Grouping in Spring LDAP Query Builder
 
-Khi tìm kiếm LDAP, ứng dụng thường cần kết hợp nhiều tiêu chí: “là tài khoản người dùng **và** thuộc phòng Engineering **hoặc** QA, **và** phải có email”. Nếu viết một chuỗi filter bằng cách nối các phần do người dùng nhập, rất dễ sai dấu ngoặc, thay đổi ý nghĩa AND/OR hoặc tạo lỗ hổng **LDAP filter injection**.
+When searching LDAP, applications often need to combine multiple criteria: "is a user account **and** belongs to Engineering **or** QA, **and** must have an email". Building a filter string by concatenating user-supplied parts makes it very easy to misplace parentheses, change AND/OR semantics, or introduce an **LDAP filter injection** vulnerability.
 
-Trong Spring LDAP, `LdapQueryBuilder` (gói `org.springframework.ldap.query`) cung cấp fluent API để tạo `LdapQuery` gồm **search base, scope, thuộc tính trả về, giới hạn và filter**. Những phương thức `where(...)`, `and(...)`, `or(...)` và **tiêu chí lồng nhau** giúp diễn đạt logic chính xác mà không cần ghép thủ công chuỗi filter. Bài này thuộc chương **Query builder** của module **Spring LDAP**, tập trung vào cách kết hợp điều kiện và tránh các bẫy API thực tế.
+In Spring LDAP, `LdapQueryBuilder` (`org.springframework.ldap.query` package) provides a fluent API to construct an `LdapQuery` containing **search base, scope, returned attributes, limits, and filter**. Methods such as `where(...)`, `and(...)`, `or(...)`, and **nested criteria** help express logic accurately without manually assembling filter strings. This lesson belongs to the **Query builder** chapter of the **Spring LDAP** module, focusing on how to combine conditions and avoid practical API pitfalls.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết filter LDAP đơn bằng `where("attribute").is(value)`.
-- Kết hợp điều kiện cùng cấp bằng `and("attribute")` hoặc `or("attribute")`.
-- Xây nhóm `A AND (B OR C)` và `A OR (B AND C)` bằng `and(ContainerCriteria)` / `or(ContainerCriteria)`.
-- Hiểu vì sao **không được trộn AND và OR dạng chuỗi cùng một cấp** trong API fluent.
-- Tạo điều kiện `not()`, `isPresent()` và biết khi nào cần dùng các lớp `Filter` chuyên dụng.
-- Tránh injection, xác định search base/scope, đọc kết quả bằng `LdapTemplate` hoặc `LdapClient` và kiểm thử filter.
+- Write a single LDAP filter using `where("attribute").is(value)`.
+- Combine sibling conditions at the same level using `and("attribute")` or `or("attribute")`.
+- Build `A AND (B OR C)` and `A OR (B AND C)` groups using `and(ContainerCriteria)` / `or(ContainerCriteria)`.
+- Understand why **chaining AND and OR at the same level is not allowed** in the fluent API.
+- Build `not()` and `isPresent()` conditions and know when to use dedicated `Filter` classes.
+- Prevent injection, configure search base/scope, read results via `LdapTemplate` or `LdapClient`, and test filters.
 
-## 1. Dữ liệu mẫu và ngữ nghĩa của LDAP filter
+## 1. Sample Data and LDAP Filter Semantics
 
-Giả sử một LDAP directory có base `dc=example,dc=org` và chứa những entry sau, đều nằm trực tiếp dưới `ou=people`:
+Suppose an LDAP directory has base `dc=example,dc=org` and contains the following entries, all directly under `ou=people`:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -72,7 +72,7 @@ ou: Sales
 mail: bao@example.org
 ```
 
-LDAP filter có cú pháp **prefix**, mỗi nhóm được bọc trong ngoặc:
+LDAP filters use **prefix** syntax, with each group wrapped in parentheses:
 
 ```ldap
 (uid=lan)
@@ -86,26 +86,26 @@ LDAP filter có cú pháp **prefix**, mỗi nhóm được bọc trong ngoặc:
 (|(ou=Engineering)(ou=QA))
 ```
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `(uid=lan)` | Thuộc tính `uid` khớp giá trị Lan theo matching rule của schema |
-| `(mail=*)` | Có ít nhất một giá trị `mail` (presence filter) |
-| **AND**: `&` | Tất cả điều kiện con phải khớp |
-| **OR** | Có ít nhất một điều kiện con khớp |
-| **NOT**: `!` | Phủ định kết quả của một filter con |
+| `(uid=lan)` | Attribute `uid` matches value `lan` per the schema's matching rule |
+| `(mail=*)` | Has at least one `mail` value (presence filter) |
+| **AND**: `&` | All child conditions must match |
+| **OR** | At least one child condition must match |
+| **NOT**: `!` | Negates the result of a child filter |
 
-Cú pháp LDAP **không** dùng `uid=lan && mail!=null` hay `uid=lan OR uid=minh`. Thứ tự ngoặc quyết định logic, vì vậy builder phải thể hiện **đúng cây điều kiện** mà nghiệp vụ yêu cầu.
+LDAP syntax does **not** use `uid=lan && mail!=null` or `uid=lan OR uid=minh`. Parenthesis ordering determines logic, so the builder must represent the **exact condition tree** required by the business rules.
 
-## 2. Khởi tạo query và dùng `where(...)`
+## 2. Initializing a Query and Using `where(...)`
 
-Import thường dùng:
+Common imports:
 
 ```java
 import org.springframework.ldap.query.LdapQuery;
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
 ```
 
-Một điều kiện equality:
+An equality condition:
 
 ```java
 LdapQuery byUid = query()
@@ -113,26 +113,26 @@ LdapQuery byUid = query()
     .where("uid").is("lan");
 ```
 
-Logic filter thu được là:
+The resulting filter logic is:
 
 ```ldap
 (uid=lan)
 ```
 
-`where("uid")` chọn **tên thuộc tính**; `is("lan")` chọn **giá trị** so khớp bằng nhau. `is(value)` tạo equality filter theo quy tắc LDAP, không phải phép so sánh Java `String.equals`. Matching rule của attribute trên LDAP server quyết định cách so khớp (ví dụ có phân biệt hoa/thường không).
+`where("uid")` selects the **attribute name**; `is("lan")` selects the **value** to match for equality. `is(value)` creates an equality filter per LDAP rules, not Java's `String.equals` comparison. The attribute's matching rule on the LDAP server decides how matching behaves (for example, whether it is case-sensitive).
 
-Lưu ý:
+Notes:
 
-- `query()` tạo một `LdapQueryBuilder`.
-- `base("ou=people")` chỉ định **search base**, không phải DN của một entry cần lookup.
-- Nếu `ContextSource.base = "dc=example,dc=org"`, search base tương đối `ou=people` sẽ ứng với `ou=people,dc=example,dc=org` trên server.
-- `where(...)` bắt đầu khai báo filter; những thiết lập như `base(...)`, `searchScope(...)`, `attributes(...)` nên được đặt **trước** `where(...)`.
+- `query()` creates an `LdapQueryBuilder`.
+- `base("ou=people")` specifies the **search base**, not the DN of a single entry to look up.
+- If `ContextSource.base = "dc=example,dc=org"`, the relative search base `ou=people` corresponds to `ou=people,dc=example,dc=org` on the server.
+- `where(...)` begins filter declaration; settings like `base(...)`, `searchScope(...)`, and `attributes(...)` should be placed **before** `where(...)`.
 
-Không đưa giá trị của người dùng vào **tên attribute** mà không kiểm soát. Builder escape **giá trị** so khớp, nhưng application vẫn phải quyết định field nào được phép tìm.
+Do not pass user-supplied values into the **attribute name** without validation. The builder escapes the matching **value**, but the application must still decide which fields are allowed to be queried.
 
-## 3. AND: dùng `and("attribute")`
+## 3. AND: Using `and("attribute")`
 
-Yêu cầu: “Entry là `inetOrgPerson` **và** có UID bằng `lan`”.
+Requirement: "Entry is an `inetOrgPerson` **and** has UID equal to `lan`".
 
 ```java
 LdapQuery lanPerson = query()
@@ -141,13 +141,13 @@ LdapQuery lanPerson = query()
     .and("uid").is("lan");
 ```
 
-Tương đương với filter:
+Equivalent filter:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-Khi thêm nhiều AND cùng cấp:
+When adding multiple AND conditions at the same level:
 
 ```java
 LdapQuery withEmail = query()
@@ -163,13 +163,13 @@ Filter:
 (&(objectClass=inetOrgPerson)(ou=Engineering)(mail=*))
 ```
 
-Theo dữ liệu mẫu, truy vấn thứ hai khớp Lan; guest ở Engineering nhưng **thiếu `mail`**, nên không khớp. `isPresent()` kiểm tra sự hiện diện của attribute; nó khác với kiểm tra một giá trị email cụ thể.
+On the sample data, the second query matches Lan; `guest` is in Engineering but **lacks `mail`**, so it does not match. `isPresent()` checks for attribute presence; it differs from checking for a specific email value.
 
-Một nhóm AND có thể chứa nhiều điều kiện, nhưng chúng đều phải có cấu trúc LDAP hợp lệ. `and("mail")` trả về `ConditionCriteria` để tiếp tục bằng `is(...)`, `isPresent()`, `like(...)` hoặc phép so sánh được API hỗ trợ.
+An AND group can contain many conditions, all of which must follow valid LDAP structure. `and("mail")` returns `ConditionCriteria` to continue with `is(...)`, `isPresent()`, `like(...)`, or other API-supported comparisons.
 
-## 4. OR: dùng `or("attribute")`
+## 4. OR: Using `or("attribute")`
 
-Yêu cầu: “UID là Lan **hoặc** Minh”:
+Requirement: "UID is Lan **or** Minh":
 
 ```java
 LdapQuery eitherUser = query()
@@ -178,13 +178,13 @@ LdapQuery eitherUser = query()
     .or("uid").is("minh");
 ```
 
-Filter tương đương:
+Equivalent filter:
 
 ```ldap
 (|(uid=lan)(uid=minh))
 ```
 
-Nếu muốn tìm người thuộc một trong hai bộ phận:
+If you want to find people belonging to either of two departments:
 
 ```java
 LdapQuery eitherDepartment = query()
@@ -193,47 +193,47 @@ LdapQuery eitherDepartment = query()
     .or("ou").is("QA");
 ```
 
-Filter tương đương:
+Equivalent filter:
 
 ```ldap
 (|(ou=Engineering)(ou=QA))
 ```
 
-Với dữ liệu mẫu, Lan, Minh, guest và An khớp; Bảo thuộc Sales không khớp. OR có nghĩa **ít nhất một điều kiện đúng**, không phải “chỉ đúng một trong hai”. Nếu một thuộc tính có nhiều giá trị và entry khớp nhiều nhánh, entry vẫn là **một** entry trong kết quả search, không bị nhân bản chỉ vì khớp nhiều điều kiện.
+With the sample data, Lan, Minh, guest, and An match; Bao in Sales does not match. OR means **at least one condition is true**, not "exclusively one of the two". If an attribute has multiple values and an entry matches multiple branches, the entry still appears as **one** entry in the search results, not duplicated just because it matched multiple conditions.
 
-## 5. Quan trọng: không trộn `and("...")` và `or("...")` cùng cấp
+## 5. Important: Do Not Mix `and("...")` and `or("...")` at the Same Level
 
-Ví dụ sau trông giống Java fluent hợp lý, nhưng **không phải cách viết được hỗ trợ**:
+The following example looks like plausible fluent Java, but it is **not a supported way to write it**:
 
 ```java
-// Sai: đã dùng and(String) tại cùng container, sau đó gọi or(String).
+// Wrong: called and(String) on the same container, then called or(String).
 LdapQuery invalid = query()
     .where("objectClass").is("inetOrgPerson")
     .and("ou").is("Engineering")
     .or("ou").is("QA");
 ```
 
-Trong API Spring LDAP, `ContainerCriteria.or(String)` có thể ném `IllegalStateException` nếu trên cùng container đã dùng `and(String)`; chiều ngược lại cũng vậy. Lý do là biểu thức như `A AND B OR C` **không rõ cách nhóm** nếu không có ngoặc. Spring LDAP buộc người viết diễn đạt cây điều kiện một cách tường minh.
+In the Spring LDAP API, `ContainerCriteria.or(String)` can throw `IllegalStateException` if `and(String)` has already been used on the same container; the reverse is also true. The reason is that an expression like `A AND B OR C` is **ambiguous in grouping** without parentheses. Spring LDAP forces the author to express the condition tree explicitly.
 
-Hai cách hiểu khác nhau của biểu thức ban đầu là:
+The two different interpretations of the initial expression are:
 
 ```text
 A AND (B OR C)
 ```
 
-và:
+and:
 
 ```text
 (A AND B) OR C
 ```
 
-Chúng **không tương đương**. Vì vậy, khi một query cần cả AND lẫn OR, hãy tạo một **nhóm con bằng `query().where(...)`**, rồi gắn nhóm ấy vào nhóm cha qua `and(nested)` hoặc `or(nested)`.
+They are **not equivalent**. Therefore, when a query needs both AND and OR, create a **subgroup using `query().where(...)`**, then attach that group to the parent group via `and(nested)` or `or(nested)`.
 
-## 6. Nhóm điều kiện: `A AND (B OR C)`
+## 6. Condition Grouping: `A AND (B OR C)`
 
-Yêu cầu: “Lấy entry có `objectClass=inetOrgPerson` và `ou` là Engineering **hoặc** QA”.
+Requirement: "Fetch entries with `objectClass=inetOrgPerson` and `ou` equal to Engineering **or** QA".
 
-Biểu thức logic:
+Logical expression:
 
 ```text
 AND
@@ -243,13 +243,13 @@ AND
     └── ou = QA
 ```
 
-Filter LDAP:
+LDAP filter:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(|(ou=Engineering)(ou=QA)))
 ```
 
-Code Query Builder:
+Query Builder code:
 
 ```java
 LdapQuery peopleInTwoDepartments = query()
@@ -261,14 +261,14 @@ LdapQuery peopleInTwoDepartments = query()
     );
 ```
 
-Giải thích:
+Explanation:
 
-1. `where("objectClass").is("inetOrgPerson")` tạo điều kiện A của nhóm cha.
-2. `query().where("ou")...or("ou")...` tạo một **`ContainerCriteria` lồng nhau** chứa OR của B và C.
-3. `and(nested)` gắn cả nhóm OR như **một nhánh** vào AND cha.
-4. `base("ou=people")` chỉ đặt ở query cha. Các thông số base/scope được chỉ định trong nested criterion **không phải cách cấu hình truy vấn tổng thể** và không được mang sang query cha.
+1. `where("objectClass").is("inetOrgPerson")` creates condition A of the parent group.
+2. `query().where("ou")...or("ou")...` creates a **nested `ContainerCriteria`** containing the OR of B and C.
+3. `and(nested)` attaches the entire OR group as **one branch** into the parent AND.
+4. `base("ou=people")` is set only on the parent query. Base/scope settings specified on a nested criterion are **not how overall query configuration works** and are not carried over to the parent query.
 
-Với bộ dữ liệu mẫu, Lan, Minh, guest và An khớp; Bảo không khớp. Nếu thêm yêu cầu “phải có email” và “không phải guest”, code trở thành:
+On the sample dataset, Lan, Minh, guest, and An match; Bao does not. Adding requirements "must have email" and "must not be guest", the code becomes:
 
 ```java
 LdapQuery activeContactPeople = query()
@@ -280,17 +280,17 @@ LdapQuery activeContactPeople = query()
     .and("uid").not().is("guest");
 ```
 
-Filter tương đương:
+Equivalent filter:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(|(ou=Engineering)(ou=QA))(mail=*)(!(uid=guest)))
 ```
 
-Lan và Minh khớp; guest bị loại bởi điều kiện `mail=*` và `uid != guest`; An thiếu email; Bảo không thuộc Engineering/QA.
+Lan and Minh match; `guest` is excluded by `mail=*` and `uid != guest`; An lacks email; Bao is not in Engineering/QA.
 
-### Không nhầm với một nhóm OR phẳng
+### Do Not Confuse This with a Flat OR Group
 
-Code sau chỉ có OR, vì thế `objectClass` được xem là một trong các lựa chọn chứ **không phải điều kiện bắt buộc**:
+The code below only uses OR, so `objectClass` is treated as one of the alternatives rather than a **mandatory condition**:
 
 ```java
 LdapQuery notTheSame = query()
@@ -300,11 +300,11 @@ LdapQuery notTheSame = query()
     .or("ou").is("QA");
 ```
 
-Đây là logic `A OR B OR C`, không tương đương với `A AND (B OR C)`. Trong dữ liệu mẫu, mọi entry đều là `inetOrgPerson` nên đều khớp; filter này quá rộng so với yêu cầu ban đầu.
+This is `A OR B OR C` logic, not equivalent to `A AND (B OR C)`. In the sample data, every entry is `inetOrgPerson`, so every entry matches; this filter is far too broad compared to the original requirement.
 
-## 7. Nhóm điều kiện: `A OR (B AND C)`
+## 7. Condition Grouping: `A OR (B AND C)`
 
-Yêu cầu khác: “Lấy tất cả người thuộc Engineering, **hoặc** người thuộc QA **và có email**”.
+Another requirement: "Fetch everyone in Engineering, **or** people in QA **who have an email**".
 
 Filter:
 
@@ -324,19 +324,19 @@ LdapQuery engineeringOrQaWithMail = query()
     );
 ```
 
-Theo dữ liệu mẫu, Lan và guest khớp vì thuộc Engineering (dù guest không có email); Minh khớp vì thuộc QA và có email. An thuộc QA nhưng thiếu email nên không khớp. Bảo thuộc Sales nên không khớp.
+On the sample data, Lan and guest match because they belong to Engineering (even though guest has no email); Minh matches because Minh is in QA and has an email. An is in QA but lacks email, so An does not match. Bao is in Sales and does not match.
 
-So sánh với:
+Compare with:
 
 ```ldap
 (&(|(ou=Engineering)(ou=QA))(mail=*))
 ```
 
-Biểu thức thứ hai yêu cầu **có email cho cả hai nhánh Engineering và QA**, nên chỉ trả Lan và Minh. Khi viết query để cấp quyền hoặc chọn đối tượng cập nhật, khác biệt ngoặc này đặc biệt quan trọng.
+The second expression requires **having an email for both Engineering and QA branches**, so it returns only Lan and Minh. When writing queries to grant permissions or select targets for updates, this difference in parentheses is especially critical.
 
-### Có thể lồng nhiều nhóm ở các cấp
+### Multiple Groups Can Be Nested at Different Levels
 
-Để diễn đạt `A AND (B OR C) AND (D OR E)`, hãy gắn **hai nhóm OR riêng biệt** vào cùng một nhóm AND cha, thay vì viết một chuỗi điều kiện phẳng rồi chắp thêm `.and(String)` sau `.or(String)`:
+To express `A AND (B OR C) AND (D OR E)`, attach **two separate OR groups** to the same parent AND group, instead of writing a flat condition chain and appending `.and(String)` after `.or(String)`:
 
 ```java
 LdapQuery grouped = query()
@@ -348,13 +348,13 @@ LdapQuery grouped = query()
                 .or("uid").is("guest"));
 ```
 
-Đây là biểu thức `objectClass=inetOrgPerson AND (ou=Engineering OR ou=QA) AND (mail tồn tại OR uid=guest)`. Nhóm OR ở cấp con được giữ nguyên khi gắn vào AND cha. Nếu không cần điều kiện `objectClass`, có thể thay nhóm cha bằng một filter composition thích hợp, xem mục 9.
+This expresses `objectClass=inetOrgPerson AND (ou=Engineering OR ou=QA) AND (mail present OR uid=guest)`. Each child OR group stays intact when attached to the parent AND. If the `objectClass` condition is not needed, the parent group can be replaced with an appropriate filter composition; see Section 9.
 
-## 8. `not()`, `isPresent()` và điều kiện kiểm tra giá trị
+## 8. `not()`, `isPresent()`, and Value-Checking Conditions
 
-Ngoài equality, `ConditionCriteria` hỗ trợ những dạng thường dùng:
+Besides equality, `ConditionCriteria` supports commonly used forms:
 
-| API | Ví dụ | Filter tương đương |
+| API | Example | Equivalent Filter |
 | --- | --- | --- |
 | `is(value)` | `where("uid").is("lan")` | `(uid=lan)` |
 | `isPresent()` | `where("mail").isPresent()` | `(mail=*)` |
@@ -363,21 +363,21 @@ Ngoài equality, `ConditionCriteria` hỗ trợ những dạng thường dùng:
 | `gte(value)` | `where("employeeNumber").gte("100")` | `(employeeNumber>=100)` |
 | `lte(value)` | `where("employeeNumber").lte("900")` | `(employeeNumber<=900)` |
 
-**Cảnh báo về so sánh:** `gte`/`lte` phụ thuộc ordering matching rule của attribute trên server. Không suy luận rằng giá trị chuỗi `"100"` hay `"900"` luôn được so sánh số học như kiểu `int` của Java. Chỉ dùng khi schema và matching rule thực tế phù hợp.
+**Comparison warning:** `gte`/`lte` depend on the attribute's ordering matching rule on the server. Do not assume that string values `"100"` or `"900"` are always compared numerically like Java's `int` type. Use them only when the actual schema and matching rule fit.
 
-**NOT trên một điều kiện** khác với “không có attribute”:
+**NOT on a condition** differs from "lacks the attribute":
 
 ```ldap
 (!(mail=lan@example.org))
 ```
 
-có thể khớp cả entry có email khác **và** entry thiếu `mail`. Trong khi đó:
+can match both entries with a different email **and** entries missing `mail`. Meanwhile:
 
 ```ldap
 (!(mail=*))
 ```
 
-chỉ khớp entry không hiện diện attribute `mail`. Nếu muốn “có email nhưng không bằng địa chỉ này”, hãy yêu cầu cả hai:
+matches only entries where the `mail` attribute is absent. If you want "has an email, but not equal to this address", require both:
 
 ```java
 LdapQuery emailOtherThanLan = query()
@@ -386,27 +386,27 @@ LdapQuery emailOtherThanLan = query()
     .and("mail").not().is("lan@example.org");
 ```
 
-Filter tương đương:
+Equivalent filter:
 
 ```ldap
 (&(mail=*)(!(mail=lan@example.org)))
 ```
 
-Nếu `mail` có nhiều giá trị và một giá trị khớp `lan@example.org`, phủ định equality không khớp **toàn entry**; nó không có nghĩa “tồn tại một value khác”. Một số phép so khớp LDAP còn có trạng thái Undefined (khi không thể đánh giá); NOT không biến Undefined thành TRUE. Quyết định nghiệp vụ dựa trên kết quả truy vấn cần xét schema và quyền đọc thực tế.
+If `mail` has multiple values and one of them matches `lan@example.org`, negating equality does not match **the entire entry**; it does not mean "there exists another value". Some LDAP comparisons also have an Undefined state (when they cannot be evaluated); NOT does not turn Undefined into TRUE. Business decisions based on query results must account for the actual schema and read permissions.
 
-## 9. Khi nhóm/NOT phức tạp: dùng `Filter` và `filter(...)`
+## 9. When Groups/NOT Are Complex: Use `Filter` and `filter(...)`
 
-Với điều kiện thông thường, lồng `query().where(...)` là cách đọc dễ dàng. Với một nhóm cần phủ định **cả OR hoặc AND**, hoặc muốn tái sử dụng một cây điều kiện riêng, có thể dùng các lớp `org.springframework.ldap.filter`:
+For standard conditions, nesting `query().where(...)` is easy to read. When a group needs to negate **an entire OR or AND**, or when you want to reuse a standalone condition tree, you can use classes from `org.springframework.ldap.filter`:
 
-| Lớp | Mục đích |
+| Class | Purpose |
 | --- | --- |
-| `EqualsFilter` | Equality và escaping giá trị |
+| `EqualsFilter` | Equality and value escaping |
 | `PresentFilter` | Attribute presence |
-| `AndFilter` | Chứa nhiều filter con kết hợp AND |
-| `OrFilter` | Chứa nhiều filter con kết hợp OR |
-| `NotFilter` | Phủ định một filter con (có thể là cả nhóm) |
+| `AndFilter` | Holds multiple child filters combined with AND |
+| `OrFilter` | Holds multiple child filters combined with OR |
+| `NotFilter` | Negates one child filter (which may be a whole group) |
 
-Ví dụ: “**không thuộc** Engineering **và cũng không thuộc** QA” được viết như phủ định cả nhóm OR:
+Example: "**neither** in Engineering **nor** in QA" can be written as negating the entire OR group:
 
 ```ldap
 (!(|(ou=Engineering)(ou=QA)))
@@ -431,18 +431,18 @@ LdapQuery outsideDepartments = query()
     .filter(new NotFilter(inDepartments));
 ```
 
-Điểm quan trọng: **chọn một trong hai cách khai báo filter**:
+Key point: **choose one of the two ways to declare a filter**:
 
-- `query().where(...).and(...)...` để tạo filter bằng fluent criteria;
-- `query().filter(filterObject)` hoặc `query().filter(hardcodedFilter)` để cung cấp toàn bộ filter đã có.
+- `query().where(...).and(...)...` to construct the filter via fluent criteria;
+- `query().filter(filterObject)` or `query().filter(hardcodedFilter)` to supply a complete prebuilt filter.
 
-**Không trộn `filter(...)` với `where(...)` trong cùng `LdapQueryBuilder`.** Spring LDAP có thể ném `IllegalStateException` khi bạn cố thêm `where` sau một filter đã được chỉ định. Thông số base/scope/attributes cần được đặt trước khi filter được hoàn tất.
+**Do not mix `filter(...)` with `where(...)` in the same `LdapQueryBuilder`.** Spring LDAP may throw `IllegalStateException` if you try to add `where` after a filter has already been specified. Base/scope/attributes parameters must be set before the filter is finalized.
 
-Một overload `filter(String hardcodedFilter)` **không kiểm tra hoặc escape input**. Nếu buộc dùng filter dạng chuỗi, chỉ dùng chuỗi cố định đã kiểm soát; với giá trị động, ưu tiên `where(...).is(...)`, `EqualsFilter` hoặc `filter(String format, Object... params)` theo đúng cú pháp `MessageFormat` và API phiên bản đang dùng.
+The `filter(String hardcodedFilter)` overload **does not validate or escape input**. If you must use a string filter, use only controlled, fixed strings; for dynamic values, prefer `where(...).is(...)`, `EqualsFilter`, or `filter(String format, Object... params)` following proper `MessageFormat` syntax and your library version's API.
 
-## 10. Dùng query hoàn chỉnh với `LdapTemplate.search`
+## 10. Using a Complete Query with `LdapTemplate.search`
 
-Giả sử ứng dụng Spring Boot đã cấu hình `ContextSource.base = "dc=example,dc=org"` và một `LdapTemplate` dùng context source đó. Đoạn Java 17+ sau minh họa xây query phức hợp, giới hạn phạm vi và ánh xạ kết quả:
+Suppose a Spring Boot application has configured `ContextSource.base = "dc=example,dc=org"` and an `LdapTemplate` using that context source. The following Java 17+ snippet illustrates building a composite query, limiting scope, and mapping results:
 
 ```java
 import java.util.List;
@@ -494,20 +494,20 @@ public final class PeopleDirectory {
 }
 ```
 
-Lưu ý về cấu hình:
+Configuration notes:
 
-1. `base("ou=people")` là search base **tương đối** so với base của `ContextSource`. Không truyền lại cả `dc=example,dc=org` nếu base đó đã cấu hình sẵn.
-2. `searchScope(SearchScope.SUBTREE)` cho phép tìm entry ở mọi cấp bên dưới people. Nếu chỉ muốn con trực tiếp, dùng `SearchScope.ONELEVEL`, và cần xác minh cấu trúc OU.
-3. `attributes("uid", "cn")` chỉ yêu cầu hai attribute để mapping; `mail` vẫn có thể dùng trong filter dù không nằm trong projection trả về.
-4. `countLimit(200)` và `timeLimit(3_000)` đặt giới hạn kết quả/thời gian; chúng **không** bảo đảm server chỉ có 200 entry hay truy vấn luôn hoàn thành đầy đủ.
-5. `departmentA` và `departmentB` đến từ đầu vào nên được đưa vào `is(...)` để escape giá trị filter, thay vì nối chuỗi.
-6. Vì `cn` có thể là multi-valued, lấy `attrs.get("cn").get()` chỉ lấy **một giá trị**; ví dụ trên cố ý đơn giản hóa. Khi cần đầy đủ hoặc một tên ưu tiên, phải dùng mapping/quy tắc nghiệp vụ phù hợp.
+1. `base("ou=people")` is a search base **relative** to the `ContextSource` base. Do not pass `dc=example,dc=org` again if that base is already configured.
+2. `searchScope(SearchScope.SUBTREE)` allows finding entries at any depth beneath people. If you only want direct children, use `SearchScope.ONELEVEL`, and verify the OU structure.
+3. `attributes("uid", "cn")` requests only two attributes for mapping; `mail` can still be used in the filter even though it is not in the returned projection.
+4. `countLimit(200)` and `timeLimit(3_000)` set result/time limits; they do **not** guarantee the server has only 200 entries or that the query always finishes completely.
+5. `departmentA` and `departmentB` come from input and should be passed to `is(...)` to escape filter values rather than concatenating strings.
+6. Because `cn` can be multi-valued, calling `attrs.get("cn").get()` retrieves only **one value**; the example above intentionally simplifies this. When all values or a preferred name are needed, use appropriate mapping/business rules.
 
-Với `departmentA = "Engineering"` và `departmentB = "QA"`, theo dữ liệu mẫu Lan và Minh được chọn. Trong một directory thật, quyền bind, schema/matching rules và vị trí entry có thể ảnh hưởng kết quả.
+With `departmentA = "Engineering"` and `departmentB = "QA"`, Lan and Minh are selected on the sample data. In a real directory, bind permissions, schema/matching rules, and entry placement can affect results.
 
-### Dùng cùng LdapQuery với LdapClient
+### Using the Same LdapQuery with LdapClient
 
-Ở phiên bản Spring LDAP có `LdapClient`, cùng đối tượng `LdapQuery` có thể được truyền tới fluent search:
+In Spring LDAP versions that include `LdapClient`, the same `LdapQuery` object can be passed to a fluent search:
 
 ```java
 import org.springframework.ldap.core.LdapClient;
@@ -525,44 +525,44 @@ List<PersonSummary> people = ldapClient.search()
     .list();
 ```
 
-Đoạn code này minh họa trong một method/class đã có biến `ldapClient` và `ldapQuery` cùng DTO. Lựa chọn `LdapTemplate` hay `LdapClient` không thay đổi ngữ nghĩa nhóm filter; cả hai cùng dựa trên `LdapQuery` do builder tạo. Cần kiểm tra phiên bản Spring LDAP thực tế để dùng API tương ứng.
+This snippet assumes a method/class where `ldapClient`, `ldapQuery`, and the DTO are already available. Choosing `LdapTemplate` or `LdapClient` does not alter filter grouping semantics; both rely on the same `LdapQuery` built by the builder. Check your actual Spring LDAP version to use the matching API.
 
-## 11. Bảo mật, giới hạn và hiệu năng
+## 11. Security, Limits, and Performance
 
-**Builder giải quyết escaping của giá trị, không giải quyết tất cả vấn đề bảo mật.**
+**The builder handles value escaping; it does not solve all security issues.**
 
-Ví dụ tránh nối filter:
+Example avoiding filter concatenation:
 
 ```java
-// Không an toàn:
+// Unsafe:
 String filter = "(uid=" + inputUid + ")";
 
-// An toàn hơn cho equality filter:
+// Safer for equality filter:
 LdapQuery safe = query()
     .base("ou=people")
     .where("uid").is(inputUid);
 ```
 
-Nếu `inputUid = "lan*"`, chuỗi nối thô `(uid=lan*)` mang nghĩa substring; builder equality sẽ escape ký tự `*` theo RFC 4515 để nó là một phần **literal của giá trị** (ví dụ `(uid=lan\2a)`). Với nhu cầu substring có chủ đích, dùng `like(...)` và kiểm soát mẫu tìm kiếm; không đánh tráo yêu cầu equality bằng wildcard từ đầu vào không tin cậy.
+If `inputUid = "lan*"`, the raw concatenated string `(uid=lan*)` acts as a substring match; the equality builder escapes `*` per RFC 4515 so it remains a **literal part of the value** (for example, `(uid=lan\2a)`). For intentional substring matching, use `like(...)` and control the search pattern; never turn an equality requirement into a wildcard from untrusted input.
 
-Ngoài escaping:
+Beyond escaping:
 
-- Chỉ cho phép tên attribute, search base và kiểu điều kiện trong **danh sách được phê duyệt**; người dùng không được tự chọn bất kỳ nhánh LDAP nào.
-- Dùng kết nối **LDAPS hoặc StartTLS** có kiểm tra chứng chỉ, bind account với **quyền tối thiểu** và ACL phía server.
-- Thu hẹp base/scope đúng nhu cầu trước khi chạy query trên DIT lớn. Một OR rộng có thể trả nhiều entry, và NOT/substrings có thể làm tối ưu index khó hơn.
-- Chỉ trả các attribute cần dùng; chú ý attribute nhị phân và multi-valued khi mapping.
-- Nếu gặp size/time limit hoặc paging chưa hoàn tất, **không coi kết quả một phần là toàn bộ dữ liệu**.
-- Khi log, không ghi secret hoặc nguyên dữ liệu cá nhân nhạy cảm từ filter/kết quả.
+- Allow only attribute names, search bases, and condition types from an **approved allowlist**; users must not freely choose arbitrary LDAP branches.
+- Use **LDAPS or StartTLS** connections with certificate verification, a **least-privilege** bind account, and server-side ACLs.
+- Narrow base/scope to actual needs before running queries on a large DIT. A broad OR can return many entries, and NOT/substrings can make index optimization harder.
+- Return only the attributes you need; pay attention to binary and multi-valued attributes during mapping.
+- If a size/time limit is hit or pagination is incomplete, **do not treat partial results as the full dataset**.
+- When logging, do not write secrets or raw sensitive personal data from filters/results.
 
-`LdapQueryBuilder` là công cụ tạo **đúng truy vấn** và giảm lỗi cú pháp. Hiệu năng của query vẫn phụ thuộc filter, matching rule, index, DIT, network và LDAP server; không thể kết luận truy vấn “nhẹ” chỉ vì được viết qua fluent API.
+`LdapQueryBuilder` is a tool for building **correct queries** and reducing syntax errors. Query performance still depends on filters, matching rules, indexes, the DIT, network, and the LDAP server; you cannot conclude a query is "lightweight" merely because it was written with a fluent API.
 
-## 12. Kiểm thử biểu thức và truy vấn thật
+## 12. Testing Expressions and Real Queries
 
-Nên có hai tầng kiểm thử:
+Two testing layers are recommended:
 
-### 12.1. Unit test biểu thức filter
+### 12.1. Unit Testing Filter Expressions
 
-Không cần khởi động LDAP server để xác nhận builder tạo đúng nhóm:
+You do not need to start an LDAP server to verify the builder constructs the right grouping:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -587,42 +587,42 @@ class LdapQueryGroupingTest {
 }
 ```
 
-Test này xác minh **logic và cách encode filter** theo phiên bản thư viện đang sử dụng, không chứng minh server có index hay entry thực sự tồn tại. Nếu phiên bản thay đổi định dạng nhưng giữ ngữ nghĩa, test chuỗi có thể cần được điều chỉnh; thêm integration test giúp xác nhận hành vi thực tế.
+This test verifies **logic and filter encoding** for the library version in use; it does not prove the server has indexes or that entries actually exist. If a library version changes formatting while keeping semantics, string assertions may need adjustment; adding integration tests confirms real behavior.
 
-### 12.2. Integration test trên thư mục mẫu
+### 12.2. Integration Testing Against a Sample Directory
 
-Với LDIF ở đầu bài, kiểm tra tối thiểu:
+With the LDIF at the start of the lesson, verify at a minimum:
 
-1. **AND đơn:** `(objectClass=inetOrgPerson) AND (mail=*)` khớp Lan, Minh và Bảo.
-2. **OR đơn:** `ou=Engineering OR ou=QA` khớp Lan, Minh, guest và An.
-3. **AND chứa OR:** `inetOrgPerson AND (Engineering OR QA) AND mail present AND NOT guest` khớp Lan và Minh.
-4. **OR chứa AND:** `Engineering OR (QA AND mail present)` khớp Lan, guest và Minh.
-5. **Escaping:** giá trị chứa `*`, `(`, `)` hoặc dấu gạch chéo ngược được xử lý như dữ liệu literal trong equality.
-6. **Cấu hình:** search base tương đối trỏ đúng vùng dữ liệu; scope và filter không bỏ sót OU cần thiết.
-7. **Quyền:** kết quả khi bind bằng tài khoản chỉ đọc phù hợp với ACL, lỗi kết nối/TLS không bị chuyển thành “không tìm thấy”.
+1. **Simple AND:** `(objectClass=inetOrgPerson) AND (mail=*)` matches Lan, Minh, and Bao.
+2. **Simple OR:** `ou=Engineering OR ou=QA` matches Lan, Minh, guest, and An.
+3. **AND containing OR:** `inetOrgPerson AND (Engineering OR QA) AND mail present AND NOT guest` matches Lan and Minh.
+4. **OR containing AND:** `Engineering OR (QA AND mail present)` matches Lan, guest, and Minh.
+5. **Escaping:** values containing `*`, `(`, `)`, or backslash are treated as literal data in equality filters.
+6. **Configuration:** relative search base points to the right data region; scope and filter do not miss required OUs.
+7. **Permissions:** results when binding with a read-only account align with ACLs, and connection/TLS failures are not turned into "not found".
 
-Một entry có attribute nhiều giá trị cần được thử riêng: điều kiện equality khớp nếu có giá trị thích hợp, còn phủ định equality không có nghĩa tồn tại một giá trị khác. Khi kết quả lớn, xác minh size limit và cách xử lý kết quả chưa đầy đủ.
+Entries with multi-valued attributes should be tested separately: an equality condition matches if any matching value exists, whereas negating equality does not mean a different value exists. For large result sets, verify size limits and incomplete-result handling.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Lỗi hoặc hiện tượng | Nguyên nhân | Cách xử lý |
+| Error or Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `IllegalStateException` sau chuỗi `and("a")...or("b")` | Trộn AND/OR cùng cấp trong fluent criteria | Đưa OR vào nested `query().where(...).or(...)` rồi gắn bằng `and(nested)` |
-| Gọi `base(...)` sau `where(...)` | Tham số tìm kiếm phải được đặt trước khi khai báo filter | Sắp thứ tự `base/searchScope/attributes/countLimit/timeLimit` trước `where` |
-| Gọi `where(...)` sau `filter(...)` | Hai chiến lược dựng filter không được trộn | Chọn fluent criteria **hoặc** filter object/chuỗi |
-| Query trả quá nhiều entry | OR phẳng làm điều kiện bắt buộc trở thành một lựa chọn | Thêm nhóm `A AND (B OR C)` chính xác |
-| Query trả quá ít entry | Nhóm AND đặt sai, scope/base hẹp hoặc filter không khớp | Vẽ cây logic, kiểm tra DN, scope và schema |
-| Query đúng nhưng không thấy người dùng ở OU con | Search scope không bao phủ OU đó | Xem `ONELEVEL` so với `SUBTREE` và base |
-| Dùng `like("lan*")` khi muốn tìm literal dấu sao | `*` được hiểu là wildcard trong substring pattern | Dùng `is("lan*")` để equality và escaping |
-| Nối input trực tiếp vào filter | Có nguy cơ LDAP injection | Dùng `is(value)`, filter builder hoặc format có escaping |
-| NOT email cụ thể trả cả entry thiếu email | Phủ định equality khác presence | Kết hợp `mail=*` và NOT equality |
-| Bị giới hạn kết quả nhưng coi là đầy đủ | Size/time limit hoặc paging | Kiểm tra trạng thái trả về và phân trang khi cần |
+| `IllegalStateException` after chaining `and("a")...or("b")` | Mixing AND/OR at the same level in fluent criteria | Move OR into nested `query().where(...).or(...)` and attach with `and(nested)` |
+| Calling `base(...)` after `where(...)` | Search parameters must be set before filter declaration | Order `base/searchScope/attributes/countLimit/timeLimit` before `where` |
+| Calling `where(...)` after `filter(...)` | Two filter-building strategies cannot be mixed | Choose fluent criteria **or** filter object/string |
+| Query returns too many entries | Flat OR turns a required condition into an optional branch | Add the proper `A AND (B OR C)` grouping |
+| Query returns too few entries | Misplaced AND group, overly narrow scope/base, or mismatched filter | Draw the logic tree, check DN, scope, and schema |
+| Query is right but misses users in child OUs | Search scope does not cover those OUs | Check `ONELEVEL` vs `SUBTREE` and base |
+| Using `like("lan*")` when intending a literal asterisk | `*` is interpreted as a wildcard in a substring pattern | Use `is("lan*")` for equality and escaping |
+| Concatenating input directly into filter | Risk of LDAP injection | Use `is(value)`, filter builder, or parameterized formatting with escaping |
+| NOT on a specific email also returns entries missing email | Negating equality differs from presence | Combine `mail=*` and NOT equality |
+| Results hit a limit but are treated as complete | Size/time limit or pagination | Check return status and paginate when needed |
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercises
 
-Giả sử dữ liệu giống mục 1, `ContextSource.base = "dc=example,dc=org"` và ứng dụng cần đọc entry từ `ou=people`.
+Assume the same data as Section 1, `ContextSource.base = "dc=example,dc=org"`, and the application needs to read entries from `ou=people`.
 
-**Câu 1.** Viết builder cho `(uid=lan)`.
+**Question 1.** Write the builder for `(uid=lan)`.
 
 ```java
 LdapQuery q1 = query()
@@ -630,7 +630,7 @@ LdapQuery q1 = query()
     .where("uid").is("lan");
 ```
 
-**Câu 2.** Viết builder cho `(&(objectClass=inetOrgPerson)(mail=*))`.
+**Question 2.** Write the builder for `(&(objectClass=inetOrgPerson)(mail=*))`.
 
 ```java
 LdapQuery q2 = query()
@@ -639,7 +639,7 @@ LdapQuery q2 = query()
     .and("mail").isPresent();
 ```
 
-**Câu 3.** Chọn entry thuộc Engineering hoặc QA nhưng không có email. Kết quả theo dữ liệu mẫu là những ai?
+**Question 3.** Select entries in Engineering or QA that do not have an email. Who are the results in the sample data?
 
 ```java
 LdapQuery q3 = query()
@@ -648,7 +648,7 @@ LdapQuery q3 = query()
     .or("ou").is("QA");
 ```
 
-Đoạn trên **mới** tạo nhóm OR, chưa áp điều kiện không có email. Cần nhóm đầy đủ:
+The snippet above **only** creates the OR group, without applying the no-email condition. You need the full grouping:
 
 ```java
 LdapQuery q3Fixed = query()
@@ -658,35 +658,35 @@ LdapQuery q3Fixed = query()
                 .or("ou").is("QA"));
 ```
 
-Đáp án: guest và An. Lan/Minh có email; Bảo thuộc Sales.
+Answer: guest and An. Lan/Minh have email; Bao is in Sales.
 
-**Câu 4.** So sánh `A AND (B OR C)` với `(A AND B) OR C`, trong đó A = `mail=*`, B = `ou=Engineering`, C = `ou=QA`. Có thể cho cùng một kết quả không?
+**Question 4.** Compare `A AND (B OR C)` with `(A AND B) OR C`, where A = `mail=*`, B = `ou=Engineering`, and C = `ou=QA`. Can they yield the same results?
 
-Đáp án: không nhất thiết. `A AND (B OR C)` yêu cầu email cho cả hai bộ phận, nên Lan/Minh khớp. `(A AND B) OR C` cho toàn bộ QA đi qua ngay cả khi không có email, nên có thêm An. Phải nhóm đúng theo nghiệp vụ.
+Answer: not necessarily. `A AND (B OR C)` requires email for both departments, so Lan/Minh match. `(A AND B) OR C` lets all of QA pass even without email, so An is included as well. You must group according to business rules.
 
-**Câu 5.** Vì sao `where("uid").is(userUid)` phù hợp hơn nối `"(uid=" + userUid + ")"`? Khi `userUid` có dấu sao, kết quả có khác không?
+**Question 5.** Why is `where("uid").is(userUid)` better than concatenating `"(uid=" + userUid + ")"`? When `userUid` contains an asterisk, do the results differ?
 
-Đáp án: `is(userUid)` escape ký tự đặc biệt trong giá trị theo filter encoding, tránh biến dấu sao thành wildcard hoặc chèn cấu trúc LDAP filter. Nối chuỗi thô có thể thay đổi ngữ nghĩa và tạo lỗi bảo mật.
+Answer: `is(userUid)` escapes special characters in the value using filter encoding, preventing an asterisk from becoming a wildcard or injecting LDAP filter structure. Raw string concatenation can alter semantics and create security vulnerabilities.
 
-**Câu 6.** Muốn phủ định **cả nhóm** `(ou=Engineering OR ou=QA)`, API nào dễ diễn đạt nhất?
+**Question 6.** To negate the **entire group** `(ou=Engineering OR ou=QA)`, which API expresses it most easily?
 
-Đáp án: dùng `OrFilter` chứa hai `EqualsFilter`, sau đó `NotFilter` bọc cả nhóm và truyền qua `query().filter(filter)`. `not()` trên một `ConditionCriteria` chỉ phủ định một điều kiện cụ thể, không tự phủ định cả cây lồng nhau.
+Answer: use `OrFilter` containing two `EqualsFilter`s, then wrap the whole group in `NotFilter` and pass it via `query().filter(filter)`. Calling `not()` on a `ConditionCriteria` negates only one specific condition, not an entire nested tree automatically.
 
-**Câu 7.** Có thể viết `query().filter(new OrFilter(...)).where("uid")...` không?
+**Question 7.** Can you write `query().filter(new OrFilter(...)).where("uid")...`?
 
-Đáp án: không; đây là hai cách chỉ định filter khác nhau trong cùng builder. Chọn một cách, và thiết lập base/scope/projection trước phần filter.
+Answer: no; these are two different ways of specifying a filter in the same builder. Pick one approach, and configure base/scope/projection before the filter section.
 
-## 15. Tổng kết và tài liệu tham khảo
+## 15. Summary and References
 
-Trong Spring LDAP, `where(...)` khởi tạo một điều kiện filter; `and("attribute")` và `or("attribute")` nối các điều kiện **cùng cấp**. Khi nghiệp vụ yêu cầu kết hợp cả AND và OR, phải tạo **nhóm tường minh** bằng `query().where(...)` rồi đưa vào `and(nested)` hoặc `or(nested)`. API cố ý ngăn trộn hai kiểu cùng cấp để tránh biểu thức mơ hồ.
+In Spring LDAP, `where(...)` starts a filter condition; `and("attribute")` and `or("attribute")` join conditions at the **same level**. When business logic requires combining both AND and OR, create an **explicit group** with `query().where(...)` and pass it to `and(nested)` or `or(nested)`. The API intentionally prevents mixing the two at the same level to avoid ambiguous expressions.
 
-`LdapQueryBuilder` còn chứa search base, search scope, thuộc tính trả về và các giới hạn tìm kiếm. Đặt các tham số này trước `where` hoặc `filter`, ưu tiên builder để escape giá trị đầu vào, không trộn hai cơ chế dựng filter và tránh nghĩ rằng `NOT` hay `OR` tự động thay đổi search scope. Luôn kiểm thử ý nghĩa của ngoặc và hành vi trên directory có dữ liệu đại diện.
+`LdapQueryBuilder` also holds the search base, search scope, returned attributes, and search limits. Place these parameters before `where` or `filter`, prefer the builder to escape input values, do not mix the two filter-building mechanisms, and avoid assuming `NOT` or `OR` changes the search scope automatically. Always test parenthesis semantics and behavior against a directory with representative data.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `where`, `and`, `or`, nested criteria và filter API.
-- [Spring LDAP — LdapQueryBuilder Javadoc](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): base/scope/attributes/limits và thứ tự cấu hình.
-- [Spring LDAP — ContainerCriteria Javadoc](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/ContainerCriteria.html): `and(String)`, `or(String)`, `and(ContainerCriteria)`, `or(ContainerCriteria)` và ràng buộc mixing.
-- [Spring LDAP — ConditionCriteria Javadoc](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/ConditionCriteria.html): `is`, `isPresent`, `not`, `like`, `gte` và `lte`.
-- [RFC 4515 — LDAP String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp AND/OR/NOT, nhóm filter và escaping.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, search scope và đánh giá điều kiện.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): `where`, `and`, `or`, nested criteria, and the filter API.
+- [Spring LDAP — LdapQueryBuilder Javadoc](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): base/scope/attributes/limits and configuration order.
+- [Spring LDAP — ContainerCriteria Javadoc](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/ContainerCriteria.html): `and(String)`, `or(String)`, `and(ContainerCriteria)`, `or(ContainerCriteria)`, and mixing constraints.
+- [Spring LDAP — ConditionCriteria Javadoc](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/ConditionCriteria.html): `is`, `isPresent`, `not`, `like`, `gte`, and `lte`.
+- [RFC 4515 — LDAP String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): AND/OR/NOT syntax, filter grouping, and escaping.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, search scope, and condition evaluation.

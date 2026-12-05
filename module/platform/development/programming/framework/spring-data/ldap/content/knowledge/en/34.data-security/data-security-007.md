@@ -1,47 +1,47 @@
-# Giới hạn thuộc tính nhạy cảm được đọc hoặc trả về API
+# Limiting Sensitive Attributes Read or Returned by APIs
 
-Trong **Spring Data LDAP**, một entry có thể chứa nhiều thuộc tính hơn mức một màn hình hoặc API thực sự cần. Hồ sơ nhân viên có thể lưu `uid`, `cn`, `mail`, `telephoneNumber`, `jpegPhoto`, thông tin nhóm, chứng chỉ và các thuộc tính chỉ dành cho quản trị. Nếu mọi truy vấn đều tải toàn bộ entry rồi trả trực tiếp entity ra JSON, ứng dụng có nguy cơ **đọc thừa, truyền thừa và làm lộ dữ liệu**.
+In **Spring Data LDAP**, an entry can contain far more attributes than a screen or API actually needs. An employee profile may store `uid`, `cn`, `mail`, `telephoneNumber`, `jpegPhoto`, group memberships, certificates, and admin-only attributes. If every query loads the entire entry and returns the entity directly as JSON, the application risks **over-reading, over-transmitting, and exposing data**.
 
-Giới hạn thuộc tính cần được thực hiện ở ba lớp phối hợp:
+Attribute restriction must be enforced across three coordinated layers:
 
-1. **LDAP query projection:** yêu cầu directory chỉ trả về những attribute mà use case cần.
-2. **Directory access control:** giới hạn service account được phép đọc attribute/entry nào ở phía LDAP server.
-3. **API response allowlist:** ánh xạ dữ liệu sang DTO có những trường được phép công khai, không serialize entity LDAP trực tiếp.
+1. **LDAP query projection:** ask the directory to return only the attributes required by the use case.
+2. **Directory access control:** restrict which attributes/entries the service account may read on the LDAP server.
+3. **API response allowlist:** map data into a DTO containing only fields approved for disclosure, never serializing LDAP entities directly.
 
 ```text
 HTTP request
     |
     v
-Authorization theo người gọi và đối tượng
+Authorization by caller and target object
     |
     v
-LDAP query: chỉ yêu cầu uid, cn, mail
+LDAP query: request only uid, cn, mail
     |
     v
-LDAP ACL: chỉ trả thuộc tính service account được phép đọc
+LDAP ACL: return only attributes the service account may read
     |
     v
-AttributesMapper -> DTO có allowlist
+AttributesMapper -> allowlisted DTO
     |
     v
-API response: chỉ các trường đã phê duyệt
+API response: only approved fields
 ```
 
-Ba lớp này giải quyết các vấn đề khác nhau. **Chỉ chọn attribute trong query không thay thế ACL**; **ACL không thay thế authorization của API**; và **DTO không làm giảm lượng dữ liệu đã tải từ LDAP nếu query vẫn lấy tất cả**.
+These three layers solve different problems. **Selecting attributes in the query alone does not replace ACLs**; **ACLs do not replace API authorization**; and **a DTO does not reduce data fetched from LDAP if the query still fetches everything**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn attribute cần thiết bằng `LdapQueryBuilder.attributes(...)` hoặc `SearchControls.setReturningAttributes(...)`.
-- Phân biệt danh sách attribute được trả về với attribute được dùng trong filter.
-- Dùng `AttributesMapper`/DTO để chỉ đưa trường đã duyệt vào API.
-- Thiết lập quyền đọc tối thiểu cho LDAP service account và hiểu ACL theo attribute.
-- Không trả mật khẩu, dữ liệu binary, membership nội bộ hoặc operational attribute khi không có yêu cầu được phê duyệt.
-- Hiểu giới hạn của `@Attribute(readonly = true)`, `@Transient` và repository entity.
-- Kiểm thử cả trường hợp attribute bị thiếu, bị ACL che giấu, đa trị và dữ liệu nhạy cảm không xuất hiện trong response/log.
+- Select only required attributes using `LdapQueryBuilder.attributes(...)` or `SearchControls.setReturningAttributes(...)`.
+- Distinguish the list of returned attributes from attributes used in filters.
+- Use `AttributesMapper`/DTOs so only approved fields enter API responses.
+- Configure least-privilege read rights for LDAP service accounts and understand attribute-level ACLs.
+- Avoid returning passwords, binary data, internal group memberships, or operational attributes without an approved requirement.
+- Understand the limits of `@Attribute(readonly = true)`, `@Transient`, and repository entities.
+- Test cases including missing attributes, ACL-hidden attributes, multi-valued fields, and ensuring sensitive data never appears in responses/logs.
 
-## 1. Dữ liệu LDAP không phải tất cả đều dành cho API
+## 1. Not All LDAP Data Is Meant for APIs
 
-Ví dụ một entry nhân viên:
+Example employee entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -62,59 +62,59 @@ memberOf: cn=payroll-admins,ou=groups,dc=example,dc=org
 jpegPhoto:: /9j/4AAQSkZJRgABAQ...
 ```
 
-Đây là dữ liệu minh họa. Schema và attribute thực tế phụ thuộc directory product; `memberOf` có ở một số directory (đặc biệt Active Directory) nhưng không phải attribute bắt buộc của mọi LDAP server.
+This is illustrative data. Actual schemas and attributes depend on the directory product; `memberOf` exists in some directories (notably Active Directory) but is not a mandatory attribute on every LDAP server.
 
-Một trang danh bạ có thể chỉ cần `uid`, `cn` và `mail`. Những trường còn lại có thể nhạy cảm hoặc không liên quan:
+A directory page may only need `uid`, `cn`, and `mail`. The remaining fields can be sensitive or irrelevant:
 
-| Attribute | Mục đích thường gặp | Rủi ro khi trả không kiểm soát |
+| Attribute | Common purpose | Risk if returned unchecked |
 | --- | --- | --- |
-| `uid` | Định danh đăng nhập | Tiết lộ mã tài khoản nội bộ |
-| `cn`, `givenName`, `sn` | Hiển thị tên | Dữ liệu cá nhân |
-| `mail` | Liên hệ | Lộ email, hỗ trợ spam/phishing |
-| `telephoneNumber` | Liên hệ nội bộ | Lộ số điện thoại cá nhân/công việc |
-| `manager` | Quan hệ quản lý | Tiết lộ cấu trúc tổ chức |
-| `memberOf`, `member`, `uniqueMember` | Membership nhóm | Lộ nhóm đặc quyền và cấu trúc phân quyền |
-| `jpegPhoto`, `thumbnailPhoto` | Ảnh | Dữ liệu cá nhân, payload lớn |
-| `userCertificate` | Chứng chỉ | Thông tin định danh/hạ tầng |
-| `userPassword` | Thông tin xác thực trong một số schema | Không trả như dữ liệu hồ sơ |
-| `modifyTimestamp`, `createTimestamp` | Operational metadata | Có thể tiết lộ thời điểm và hoạt động nội bộ |
+| `uid` | Login identifier | Exposes internal account IDs |
+| `cn`, `givenName`, `sn` | Name display | Personal data |
+| `mail` | Contact | Email disclosure, aids spam/phishing |
+| `telephoneNumber` | Internal contact | Exposes personal/work phone numbers |
+| `manager` | Reporting hierarchy | Reveals organizational structure |
+| `memberOf`, `member`, `uniqueMember` | Group membership | Exposes privileged groups and authorization structure |
+| `jpegPhoto`, `thumbnailPhoto` | Photo | Personal data, large payload |
+| `userCertificate` | Certificate | Identity/infrastructure details |
+| `userPassword` | Authentication credential in some schemas | Never return as profile data |
+| `modifyTimestamp`, `createTimestamp` | Operational metadata | Can leak timestamps and internal activity |
 
-**Không có một danh sách attribute nhạy cảm áp dụng cho mọi tổ chức.** Phải phân loại theo mục đích sử dụng, quy định bảo vệ dữ liệu, schema và chính sách nội bộ. Mặc định an toàn là chỉ cho phép những trường cần thiết và đã được phê duyệt.
+**There is no single sensitive-attribute list applicable to every organization.** Classify attributes by intended purpose, data protection regulations, schema, and internal policy. The safe default is allowing only necessary, approved fields.
 
-### 1.1. DN không phải attribute thông thường
+### 1.1. A DN Is Not an Ordinary Attribute
 
-DN của entry là tên phân cấp, ví dụ:
+An entry's DN is its hierarchical name, for example:
 
 ```text
 uid=lan,ou=people,dc=example,dc=org
 ```
 
-DN không phải một attribute tên `dn` mà mọi LDAP search có thể yêu cầu giống `cn` hoặc `mail`. Khi cần DN, dùng thông tin tên từ JNDI/Spring LDAP, ví dụ `DirContextOperations.getNameInNamespace()` hoặc mapping `@Id Name dn` của ODM. Đừng tự tạo response field DN bằng cách ghép chuỗi nếu có thể lấy tên entry đã parse.
+The DN is not an attribute named `dn` that every LDAP search can request like `cn` or `mail`. When the DN is needed, obtain the name metadata from JNDI/Spring LDAP, such as `DirContextOperations.getNameInNamespace()` or ODM's `@Id Name dn` mapping. Do not construct a response DN field via string concatenation when the parsed entry name is available.
 
-DN có thể tiết lộ OU, tenant, bộ phận hoặc định danh người dùng. Chỉ trả DN đầy đủ nếu API thực sự cần; thường DTO nên dùng mã định danh công khai được phê duyệt thay vì full DN.
+DNs can reveal OUs, tenants, departments, or user identifiers. Return full DNs only if the API genuinely needs them; typically DTOs should use approved public identifiers instead of full DNs.
 
-## 2. Ba lớp bảo vệ có nhiệm vụ khác nhau
+## 2. Three Defense Layers Have Different Responsibilities
 
-| Lớp | Câu hỏi cần trả lời | Cơ chế |
+| Layer | Question to answer | Mechanism |
 | --- | --- | --- |
-| Query projection | Truy vấn này cần đọc attribute nào? | `LdapQueryBuilder.attributes(...)`, `SearchControls.returningAttributes` |
-| LDAP ACL | Principal kết nối có được phép đọc attribute này không? | Access control của directory, service account least privilege |
-| API DTO | Người gọi endpoint này được nhận trường nào? | DTO/response model allowlist và authorization |
+| Query projection | Which attributes does this query need to read? | `LdapQueryBuilder.attributes(...)`, `SearchControls.returningAttributes` |
+| LDAP ACL | Is the connecting principal allowed to read this attribute? | Directory access control, service account least privilege |
+| API DTO | Which fields may the endpoint caller receive? | Allowlisted DTO/response model and authorization |
 
-Ví dụ:
+Example:
 
-- Service account có quyền đọc `mail` nhưng không được đọc `userPassword`.
-- Trang danh bạ yêu cầu `uid`, `cn`, `mail`.
-- API trả `PersonSummary(uid, displayName, emails)`.
-- Endpoint chi tiết có thể trả thêm `telephoneNumber` cho nhóm người gọi được cấp quyền.
+- The service account has permission to read `mail` but cannot read `userPassword`.
+- The directory card requests `uid`, `cn`, and `mail`.
+- The API returns `PersonSummary(uid, displayName, emails)`.
+- A detail endpoint may additionally return `telephoneNumber` for an authorized caller group.
 
-Nếu chỉ có DTO mà query vẫn đọc tất cả, dữ liệu nhạy cảm đã đi vào heap, mapper, debug tool hoặc trace trước khi bị loại khỏi response. Nếu chỉ có query projection mà API serialize cả entity, field khác có thể được thêm vào về sau mà không ai nhận ra. Nếu chỉ có ACL nhưng service account được cấp quyền đọc toàn bộ DIT, ứng dụng vẫn có thể vô tình trả thừa dữ liệu.
+If you only have a DTO while the query still reads everything, sensitive data has already entered the heap, mapper, debuggers, or traces before being stripped from the response. If you only have query projection while the API serializes the full entity, other fields may later be added without anyone noticing. If you only have ACLs while the service account holds read rights over the entire DIT, the application can still accidentally return excessive data.
 
-**Hãy thiết kế allowlist từ đầu đến cuối**, không dùng blacklist kiểu “lấy tất cả rồi bỏ một vài field nhạy cảm”.
+**Design allowlists end to end** instead of using blocklists like "fetch everything and drop a few sensitive fields."
 
-## 3. Chọn attribute bằng LdapQueryBuilder
+## 3. Selecting Attributes with `LdapQueryBuilder`
 
-Spring LDAP cung cấp `LdapQueryBuilder.attributes(...)` để khai báo những thuộc tính cần được trả về trong kết quả search.
+Spring LDAP provides `LdapQueryBuilder.attributes(...)` to declare which attributes should be returned in search results.
 
 ```java
 import org.springframework.ldap.query.LdapQuery;
@@ -129,18 +129,18 @@ LdapQuery query = LdapQueryBuilder.query()
         .and("uid").is("lan");
 ```
 
-Giả sử `ContextSource` có base `dc=example,dc=org`:
+Assuming `ContextSource` has base `dc=example,dc=org`:
 
-- `base("ou=people")` giới hạn vùng tìm tương đối với base.
-- `searchScope(SearchScope.ONELEVEL)` chỉ tìm entry con trực tiếp.
-- `attributes("uid", "cn", "mail")` chỉ yêu cầu ba attribute trong kết quả.
-- `objectClass` và `uid` là điều kiện chọn entry trong filter.
+- `base("ou=people")` scopes the search relative to the base.
+- `searchScope(SearchScope.ONELEVEL)` searches only direct child entries.
+- `attributes("uid", "cn", "mail")` requests only three attributes in the result.
+- `objectClass` and `uid` are filter criteria selecting entries.
 
-**Danh sách attributes và filter là hai phần độc lập.** `objectClass` được dùng trong filter không bắt buộc phải được trả về; nếu mapper không cần nó, đừng thêm vào projection. Ngược lại, attribute được yêu cầu trả về không tự giới hạn entry nào được tìm.
+**The attribute list and the filter are two independent parts.** `objectClass` used in the filter does not have to be returned; if the mapper does not need it, do not add it to the projection. Conversely, attributes requested to be returned do not themselves constrain which entries match.
 
-### 3.1. Projection theo use case
+### 3.1. Projection per Use Case
 
-Trang danh bạ:
+Directory card screen:
 
 ```java
 LdapQuery directoryCardQuery = LdapQueryBuilder.query()
@@ -150,7 +150,7 @@ LdapQuery directoryCardQuery = LdapQueryBuilder.query()
         .where("objectClass").is("inetOrgPerson");
 ```
 
-Trang liên hệ nội bộ có quyền cao hơn:
+Higher-privilege internal contact screen:
 
 ```java
 LdapQuery internalContactQuery = LdapQueryBuilder.query()
@@ -160,19 +160,19 @@ LdapQuery internalContactQuery = LdapQueryBuilder.query()
         .where("objectClass").is("inetOrgPerson");
 ```
 
-Hai use case có **allowlist khác nhau**. Không xây một truy vấn chung lấy mọi attribute rồi để từng controller tự loại trường.
+Two use cases have **different allowlists**. Do not build one shared query fetching every attribute and let individual controllers strip fields.
 
-### 3.2. Không nhận danh sách attribute tùy ý từ client
+### 3.2. Never Accept Arbitrary Attribute Lists from Clients
 
-Tránh API kiểu:
+Avoid APIs like:
 
 ```text
 GET /api/people/lan?attributes=uid,cn,userPassword,memberOf
 ```
 
-Nếu client tự quyết định attribute nào được đọc/trả, một lỗi kiểm soát đầu vào có thể biến endpoint hồ sơ thành công cụ dò dữ liệu directory. Kể cả khi đã kiểm tra quyền, client không nên có quyền chọn tên attribute tùy ý.
+If clients decide which attributes to read/return, an input-control flaw turns a profile endpoint into a directory data-dumping tool. Even when permissions are checked, clients should not be able to specify arbitrary attribute names.
 
-Thay vào đó, định nghĩa các projection cố định ở server:
+Instead, define fixed server-side projections:
 
 ```java
 public enum PersonView {
@@ -181,11 +181,11 @@ public enum PersonView {
 }
 ```
 
-Service nhận một view đã được authorization kiểm soát rồi ánh xạ sang **một truy vấn allowlist cụ thể**. Nếu use case mới cần thêm attribute, phải thay đổi code, review quyền và test response.
+The service accepts an authorization-checked view and maps it to **a specific allowlist query**. If a new use case needs another attribute, update the code, review permissions, and test the response.
 
-## 4. Chọn attribute bằng JNDI SearchControls
+## 4. Selecting Attributes with JNDI `SearchControls`
 
-Khi cần điều khiển search ở mức JNDI, có thể dùng `SearchControls.setReturningAttributes(...)`:
+When controlling searches at the JNDI level, you can use `SearchControls.setReturningAttributes(...)`:
 
 ```java
 import javax.naming.directory.SearchControls;
@@ -198,22 +198,22 @@ controls.setCountLimit(100);
 controls.setTimeLimit(2_000);
 ```
 
-`returningAttributes` chỉ định những attribute được yêu cầu trả về. `countLimit` là số entry, còn `timeLimit` của JNDI là **millisecond**. Những giới hạn này giúp hạn chế dữ liệu/tải, không thay thế ACL.
+`returningAttributes` specifies which attributes are requested back. `countLimit` is the entry count, while JNDI's `timeLimit` is in **milliseconds**. These limits help constrain data/load, not replace ACLs.
 
-Trong JNDI, `null` cho danh sách returning attributes thường có nghĩa yêu cầu tất cả thuộc tính theo mặc định của provider. Vì vậy, không truyền `null` khi mục tiêu là projection hẹp. LDAP có selector đặc biệt `1.1` để không yêu cầu attribute nào khi dùng như selector duy nhất; hãy kiểm tra hành vi provider cụ thể trước khi dùng.
+In JNDI, `null` for returning attributes usually means requesting all attributes per provider defaults. Therefore, never pass `null` when your goal is a narrow projection. LDAP defines the special selector `1.1` to request no attributes when used as the sole selector; verify provider-specific behavior before using it.
 
-### 4.1. Các selector đặc biệt
+### 4.1. Special Selectors
 
-| Selector | Ý nghĩa thường gặp | Lưu ý |
+| Selector | Common meaning | Notes |
 | --- | --- | --- |
-| `*` | Các user attributes | Có thể trả rất nhiều trường, không dùng cho API danh bạ mặc định |
-| `+` | Operational attributes | Có thể nhạy cảm; chỉ yêu cầu khi cần |
-| `1.1` | Không yêu cầu attribute nào (khi dùng như selector duy nhất) | Hữu ích khi chỉ cần kiểm tra entry, tùy provider |
-| `uid`, `cn`, `mail` | Attribute cụ thể | Lựa chọn rõ ràng, dễ review |
+| `*` | User attributes | Can return a large set of fields; do not use for default directory APIs |
+| `+` | Operational attributes | Can be sensitive; request only when needed |
+| `1.1` | Request no attributes (when used as sole selector) | Useful when only checking entry existence, provider-dependent |
+| `uid`, `cn`, `mail` | Specific attributes | Clear choice, easy to review |
 
-Đừng nhầm `*` trong filter với `*` trong danh sách attribute. Trong filter `(cn=Lan*)`, dấu sao có nghĩa substring/prefix matching; trong danh sách attribute, `*` là selector các user attributes. Cùng ký tự nhưng thuộc hai cú pháp khác nhau.
+Do not confuse `*` in a filter with `*` in an attribute list. In the filter `(cn=Lan*)`, the asterisk denotes substring/prefix matching; in an attribute list, `*` selects user attributes. Same character, two different syntaxes.
 
-### 4.2. Projection không hạn chế việc server đánh giá filter
+### 4.2. Projection Does Not Restrict Server-Side Filter Evaluation
 
 ```java
 LdapQuery query = LdapQueryBuilder.query()
@@ -222,11 +222,11 @@ LdapQuery query = LdapQueryBuilder.query()
         .where("member").is(fullUserDn);
 ```
 
-Server vẫn đánh giá `member` để tìm group, dù client chỉ yêu cầu nhận `cn`. Đây là hành vi bình thường. Tuy nhiên, nếu endpoint cho phép caller tùy ý filter theo `memberOf` hoặc `userPassword`, kết quả tìm thấy/không tìm thấy có thể tiết lộ thông tin gián tiếp. Vì thế cần **allowlist cả filter field và returned attribute**, không chỉ projection.
+The server still evaluates `member` to locate groups even though the client only requested `cn`. That is normal behavior. However, if an endpoint lets callers freely filter on `memberOf` or `userPassword`, presence/absence of results can indirectly leak sensitive data. Therefore, **allowlist both filter fields and returned attributes**, not just the projection.
 
-## 5. Ánh xạ sang DTO bằng AttributesMapper
+## 5. Mapping to DTOs with `AttributesMapper`
 
-Một DTO dành cho trang danh bạ:
+A DTO for a directory card screen:
 
 ```java
 import java.util.List;
@@ -238,7 +238,7 @@ public record PersonSummary(
 }
 ```
 
-DTO chỉ có ba trường được duyệt. Dùng `AttributesMapper<PersonSummary>`:
+The DTO has only three approved fields. Use `AttributesMapper<PersonSummary>`:
 
 ```java
 import java.util.ArrayList;
@@ -300,11 +300,11 @@ public final class PersonSummaryMapper
 }
 ```
 
-Mapper chỉ đọc `uid`, `cn` và `mail`. Nếu directory trả `jpegPhoto`, `memberOf` hoặc attribute khác ngoài projection, chúng không có chỗ trong DTO và không được đưa ra API.
+The mapper reads only `uid`, `cn`, and `mail`. Even if the directory returns `jpegPhoto`, `memberOf`, or another unprojected attribute, they have no place in the DTO and never leave the API.
 
-**Lưu ý về dữ liệu đa trị:** `mail` có thể chứa nhiều giá trị. Không nên gọi `attribute.get()` rồi giả định phần tử đầu tiên là email chính. Ví dụ duyệt tất cả giá trị và trả danh sách. Nếu nghiệp vụ cần một email chính, cần quy tắc dữ liệu rõ ràng.
+**Note on multi-valued data:** `mail` can hold multiple values. Do not call `attribute.get()` and assume the first element is the primary email. The example iterates over all values and returns a list. If business logic requires a single primary email, establish an explicit data rule.
 
-### 5.1. Kết hợp query projection và mapper
+### 5.1. Combining Query Projection and Mapper
 
 ```java
 import java.util.List;
@@ -332,9 +332,9 @@ public class PersonDirectoryReader {
 }
 ```
 
-`.is(uid)` dùng cơ chế xây filter và escape giá trị, thay vì ghép chuỗi từ input. Query cũng giới hạn base/scope và attribute selection. Trong ứng dụng thật, cần kiểm tra quyền của người gọi trước khi truy vấn và xử lý kết quả rỗng theo hợp đồng API.
+`.is(uid)` uses the filter builder and escapes values rather than concatenating strings from input. The query also restricts base/scope and attribute selection. In a real application, check caller permissions before querying and handle empty results per the API contract.
 
-### 5.2. Lookup một entry đã biết DN
+### 5.2. Looking Up an Entry by Known DN
 
 ```java
 import javax.naming.Name;
@@ -349,11 +349,11 @@ public PersonSummary readOne(
 }
 ```
 
-Đây là cách đọc một entry theo DN tương đối với base của `ContextSource`. DN phải đến từ nguồn đã được xác minh hoặc được dựng bằng `LdapNameBuilder`; không ghép DN tùy tiện từ input. Quyền truy cập vào entry và thuộc tính vẫn do ACL và policy ứng dụng quyết định.
+This reads a single entry by a DN relative to the `ContextSource` base. The DN must come from a verified source or be constructed via `LdapNameBuilder`; never concatenate DNs arbitrarily from input. Access to the entry and attributes is still governed by ACLs and application policy.
 
-## 6. Không serialize trực tiếp LDAP entity ra JSON
+## 6. Do Not Serialize LDAP Entities Directly to JSON
 
-Một entity ODM có thể chứa nhiều field:
+An ODM entity can contain many fields:
 
 ```java
 @Entry(
@@ -388,16 +388,16 @@ public class PersonEntry {
 }
 ```
 
-Đây là entity minh họa; việc ánh xạ `memberOf` hay `userCertificate` còn phụ thuộc schema/provider và quyền. Nếu controller trả trực tiếp entity, Jackson có thể serialize mọi getter public mà entity cung cấp, bao gồm field chưa được thiết kế cho API.
+This is an illustrative entity; mapping `memberOf` or `userCertificate` also depends on schema/provider and permissions. If a controller returns the entity directly, Jackson can serialize every public getter exposed by the entity, including fields never meant for the API.
 
-Không nên:
+Do not do this:
 
 ```java
-// RỦI RO: API response phụ thuộc toàn bộ field/getter của LDAP entity.
+// RISK: API response exposes every field/getter on the LDAP entity.
 return ResponseEntity.ok(personRepository.findById(dn).orElseThrow());
 ```
 
-Nên ánh xạ sang DTO:
+Instead, map to a DTO:
 
 ```java
 public record DirectoryCardResponse(
@@ -414,39 +414,39 @@ DirectoryCardResponse toResponse(PersonSummary summary) {
 }
 ```
 
-Response DTO là **hợp đồng công khai** của API. Thêm field vào LDAP entity không tự động làm API công khai thêm dữ liệu. Khi use case cần trường khác, tạo DTO/endpoint hoặc projection có allowlist riêng và kiểm tra authorization.
+The response DTO is the API's **public contract**. Adding a field to an LDAP entity will not automatically expose new data via the API. When a use case needs additional fields, create a dedicated DTO/endpoint or projection with its own allowlist and verify authorization.
 
-### 6.1. Tránh blacklist dựa trên tên field
+### 6.1. Avoid Field-Name Blacklists
 
-Một cách yếu là serialize entity rồi xóa `userPassword` và `jpegPhoto` bằng bộ lọc generic. Khi schema thêm `employeeNumber` hoặc `memberOf`, dữ liệu mới có thể bị lộ vì blacklist chưa được cập nhật.
+A weak approach is serializing an entity and stripping `userPassword` and `jpegPhoto` with a generic filter. When the schema later adds `employeeNumber` or `memberOf`, new data can leak because the blacklist was not updated.
 
-Allowlist DTO có lợi thế:
+Allowlist DTOs have clear advantages:
 
-- Chỉ trường được khai báo mới xuất hiện.
-- Code review nhìn thấy rõ hợp đồng response.
-- Unit test có thể xác nhận các trường không mong muốn không tồn tại.
-- Thêm attribute LDAP mới không tự mở rộng API.
+- Only declared fields appear.
+- Code reviews clearly show the response contract.
+- Unit tests can confirm unexpected fields do not exist.
+- Adding new LDAP attributes does not accidentally expand the API.
 
-### 6.2. Không dùng Map tùy ý làm response
+### 6.2. Do Not Use Arbitrary Maps as Responses
 
-Tránh đưa toàn bộ `Attributes` vào `Map<String, Object>` rồi trả JSON. Đây là kiểu trả dữ liệu quá rộng và dễ làm lộ trường mới từ schema. Nếu cần response linh hoạt, vẫn phải định nghĩa allowlist attribute phía server và kiểm tra quyền trên từng view; không nhận tên attribute tùy ý từ client.
+Avoid dumping all `Attributes` into a `Map<String, Object>` and returning it as JSON. That produces overly broad responses and easily exposes newly added schema fields. If a flexible response is needed, still define attribute allowlists server-side and check permissions per view; never accept arbitrary attribute names from the client.
 
-## 7. LDAP ACL: giới hạn quyền đọc ngay tại directory
+## 7. LDAP ACLs: Restricting Reads Directly at the Directory
 
-Query projection giúp giảm dữ liệu được gửi tới ứng dụng, nhưng **LDAP server mới là nơi thực thi quyền truy cập thực sự**. Tài khoản bind của ứng dụng nên có quyền tối thiểu:
+Query projection reduces data sent to the application, yet **the LDAP server is where actual access control is enforced**. The application's bind account should hold least-privilege permissions:
 
 ```text
 Application service account
-   ├── READ uid, cn, mail trong ou=people
-   ├── READ telephoneNumber chỉ trong use case được duyệt
+   ├── READ uid, cn, mail under ou=people
+   ├── READ telephoneNumber only in approved use cases
    ├── NO READ userPassword
    ├── NO READ private credential attributes
-   └── NO WRITE person entries nếu service chỉ cần tra cứu
+   └── NO WRITE person entries if the service only performs lookups
 ```
 
-Directory có thể hỗ trợ ACL theo entry, subtree, attribute hoặc value tùy sản phẩm. Cách cấu hình khác nhau giữa OpenLDAP, Active Directory, 389 Directory Server và các sản phẩm LDAP khác; **không có một file ACL chung cho mọi server**.
+Directories may support ACLs by entry, subtree, attribute, or value depending on the product. Configuration differs across OpenLDAP, Active Directory, 389 Directory Server, and other LDAP servers; **there is no single ACL file common to all servers**.
 
-### 7.1. Service account chỉ đọc
+### 7.1. Read-Only Service Account
 
 ```yaml
 app:
@@ -457,59 +457,59 @@ app:
     bind-password: ${LDAP_CARD_READER_PASSWORD}
 ```
 
-Tài khoản `directory-card-reader` được quản trị viên cấp quyền đọc đúng các thuộc tính phục vụ danh bạ. Password lấy từ secret store/environment, không commit vào YAML hoặc source code.
+The `directory-card-reader` account is granted read rights by the administrator solely on attributes serving directory cards. The password comes from a secret store/environment, never committed to YAML or source code.
 
-Nếu service khác cần sửa hồ sơ, hãy cân nhắc **tài khoản riêng với quyền ghi đúng nhánh/attribute** thay vì nâng quyền reader dùng chung. Tách credential giúp giảm tác động nếu một endpoint bị khai thác.
+If another service needs to edit profiles, consider **a separate account with write rights limited to the exact branch/attributes** rather than elevating a shared reader account. Separating credentials limits blast radius if one endpoint is exploited.
 
-### 7.2. ACL theo attribute và hành vi khi không có quyền
+### 7.2. Attribute-Level ACLs and Behavior When Denied
 
-Khi account không có quyền đọc một attribute, directory có thể **không trả attribute đó** trong kết quả thay vì ném lỗi cho toàn bộ search. Ví dụ:
+When an account lacks read permission on an attribute, the directory may **omit that attribute** from results instead of failing the entire search. For example:
 
 ```text
-Entry thật:
+Actual entry:
 uid=lan
 cn=Nguyen Thi Lan
 mail=lan@example.org
 telephoneNumber=+84...
 
-Service account chỉ có quyền đọc uid và cn:
-Kết quả client có thể nhìn thấy:
+Service account can only read uid and cn:
+Result visible to the client:
 uid=lan
 cn=Nguyen Thi Lan
 ```
 
-Vì vậy:
+Therefore:
 
-- Attribute vắng mặt có thể là **không tồn tại**, **không được trả do ACL**, hoặc **không được yêu cầu trong projection**.
-- `null` không chứng minh rằng user không có số điện thoại.
-- Không trả lỗi chi tiết kiểu “user có memberOf=payroll-admins nhưng bạn không được đọc” cho caller không có quyền.
-- Cần phối hợp kiểm tra ACL với quản trị directory và test bằng **đúng bind account production**, không chỉ bằng admin.
+- A missing attribute may mean **not present**, **withheld by ACL**, or **not requested in the projection**.
+- `null` does not prove the user has no phone number.
+- Never return detailed errors like "user has memberOf=payroll-admins but you lack permission to read it" to unauthorized callers.
+- Coordinate ACL checks with directory administrators and test using the **actual production-equivalent bind account**, not only an admin account.
 
-### 7.3. Quyền đọc khác quyền ghi
+### 7.3. Read Permission Differs from Write Permission
 
-Một account có thể được đọc `mail` nhưng không được sửa `mail`; có thể được đọc `cn` nhưng không được xem `userCertificate`. Không giả định một ACL “read entry” có nghĩa mọi attribute đều được phép.
+An account may be able to read `mail` without being allowed to modify `mail`; it may read `cn` without viewing `userCertificate`. Never assume a "read entry" ACL implies all attributes are accessible.
 
-| Attribute | Service cần | Quyền tối thiểu |
+| Attribute | Service needs | Minimum permission |
 | --- | --- | --- |
-| `uid` | Tìm user | Read trong nhánh được phép |
-| `cn` | Hiển thị tên | Read |
-| `mail` | Danh bạ | Read nếu chính sách cho phép |
-| `telephoneNumber` | Một số màn hình nội bộ | Read giới hạn theo use case/role |
-| `memberOf` | Authorization/group lookup | Read cho service chuyên trách; không công khai tùy tiện |
-| `userPassword` | Xác thực | Thông thường không cấp quyền đọc; dùng LDAP bind |
-| `jpegPhoto` | Endpoint ảnh | Read riêng nếu được phép, giới hạn kích thước |
+| `uid` | Locate user | Read in permitted branch |
+| `cn` | Display name | Read |
+| `mail` | Directory | Read if policy permits |
+| `telephoneNumber` | Certain internal screens | Read restricted by use case/role |
+| `memberOf` | Authorization/group lookup | Read for dedicated services; never expose freely |
+| `userPassword` | Authentication | Normally grant no read permission; use LDAP bind |
+| `jpegPhoto` | Photo endpoint | Separate read if permitted, with size limits |
 
-### 7.4. Mật khẩu LDAP không phải field hồ sơ
+### 7.4. LDAP Passwords Are Not Profile Fields
 
-**Không đọc hoặc trả `userPassword` qua API danh bạ.** Trong nhiều directory, password được lưu dạng hash hoặc có cơ chế xử lý đặc biệt; quyền đọc attribute này có thể cho phép offline password guessing nếu hash bị lộ.
+**Never read or return `userPassword` through a directory API.** In many directories, passwords are stored as hashes or handled specially; read access to this attribute can allow offline password guessing if hashes leak.
 
-Để xác thực người dùng, dùng cơ chế bind phù hợp như Spring Security LDAP/LDAP bind thay vì lấy mật khẩu ra để so sánh trong Java. Với Active Directory, `unicodePwd` là thuộc tính đặc biệt có quy tắc ghi/đọc và bảo vệ riêng; không coi nó như field văn bản thông thường.
+To authenticate users, use a proper bind mechanism such as Spring Security LDAP/LDAP bind instead of fetching passwords to compare in Java. In Active Directory, `unicodePwd` is a special attribute with its own read/write and protection rules; never treat it as an ordinary text field.
 
-## 8. Authorization theo người gọi và theo entry
+## 8. Authorization by Caller and by Entry
 
-Ngay cả khi LDAP service account được giới hạn, API vẫn phải kiểm tra **ai được đọc hồ sơ nào**. Quyền xem danh bạ toàn công ty khác quyền xem hồ sơ của chính mình hoặc quyền xem số điện thoại nội bộ.
+Even when the LDAP service account is restricted, the API must still check **who may read which profile**. Permission to view a company-wide directory differs from viewing one's own profile or internal phone numbers.
 
-Ví dụ với Spring Security method security:
+Example with Spring Security method security:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -520,46 +520,46 @@ public class PersonDirectoryService {
 
     @PreAuthorize("@directoryAccess.canReadPerson(authentication, #uid)")
     public PersonSummary findPerson(String uid) {
-        // Thực hiện query allowlist uid/cn/mail sau khi authorize.
+        // Execute the uid/cn/mail allowlist query after authorization.
         return readSummaryFromLdap(uid);
     }
 }
 ```
 
-Đoạn code giả định ứng dụng đã bật method security, ví dụ `@EnableMethodSecurity`, và bean `directoryAccess` triển khai kiểm tra quyền phù hợp. Không chỉ kiểm tra role chung `hasRole("USER")` rồi cho mọi người đọc mọi DN.
+This snippet assumes the app enables method security, e.g., `@EnableMethodSecurity`, and the `directoryAccess` bean implements proper permission checks. Never rely solely on a generic `hasRole("USER")` check that lets everyone read every DN.
 
-### 8.1. Chống IDOR/BOLA
+### 8.1. Preventing IDOR/BOLA
 
-Một endpoint:
+An endpoint:
 
 ```text
 GET /api/people/{uid}
 ```
 
-có thể bị khai thác nếu người gọi chỉ cần thay `uid` từ chính mình sang người khác. Cần kiểm tra:
+can be exploited if callers simply change `uid` from themselves to someone else. Verify:
 
-- Người gọi có quyền đọc **đối tượng đích** không?
-- Có quyền xem toàn bộ email/phone hay chỉ trường công khai?
-- DN có thuộc tenant/OU mà principal được phép truy cập không?
-- UID có duy nhất trong đúng naming context không?
-- Kết quả rỗng do không tồn tại hay do không được phép có bị lộ khác nhau không?
+- Is the caller allowed to read the **target object**?
+- Are they allowed to see full emails/phones or only public fields?
+- Does the DN belong to a tenant/OU the principal may access?
+- Is the UID unique within the intended naming context?
+- Do empty results leak a difference between "does not exist" and "unauthorized"?
 
-Đối với multi-tenant LDAP, không cho client gửi `base DN` hoặc chọn directory tùy ý. Nguồn và nhánh phải được quyết định từ tenant đã xác thực, allowlist server-side và chính sách truy cập.
+For multi-tenant LDAP, never let clients submit a `base DN` or pick directories freely. Sources and branches must be derived from the authenticated tenant, server-side allowlists, and access policies.
 
-### 8.2. Tách view theo quyền
+### 8.2. Separating Views by Permission
 
-| View | Người gọi | Attribute trả về |
+| View | Caller | Returned attributes |
 | --- | --- | --- |
-| `DirectoryCard` | Người dùng có quyền tra cứu danh bạ | `uid`, `cn`, `mail` |
-| `InternalContact` | Nhân viên có quyền xem liên hệ nội bộ | `uid`, `cn`, `mail`, `telephoneNumber` |
-| `AdminProfile` | Quản trị nhân sự được phê duyệt | Tập thuộc tính cụ thể đã duyệt |
-| `AuthenticationData` | Thành phần xác thực chuyên trách | Không trả password/hash ra API hồ sơ |
+| `DirectoryCard` | Users permitted to search the directory | `uid`, `cn`, `mail` |
+| `InternalContact` | Staff permitted to view internal contacts | `uid`, `cn`, `mail`, `telephoneNumber` |
+| `AdminProfile` | Approved HR admins | Specific approved attribute set |
+| `AuthenticationData` | Dedicated authentication component | Never return passwords/hashes to profile APIs |
 
-Đừng tạo một view `FULL` mặc định. Nếu có view quản trị, hãy liệt kê từng attribute và mục đích; không dùng selector `*` chỉ vì người gọi có role admin.
+Never create a default `FULL` view. If an admin view exists, enumerate each attribute and its purpose; never use the `*` selector just because a caller holds an admin role.
 
-## 9. Repository và ODM: không phải cơ chế bảo vệ API
+## 9. Repositories and ODM: Not an API Security Mechanism
 
-Một entity ODM có thể khai báo:
+An ODM entity might declare:
 
 ```java
 @Attribute(name = "telephoneNumber")
@@ -572,16 +572,16 @@ private byte[] certificate;
 private String modifiedAt;
 ```
 
-Những annotation này phục vụ **mapping**:
+These annotations handle **mapping**:
 
-- `@Attribute(name=...)` liên hệ field với LDAP attribute.
-- `type=BINARY` chọn biểu diễn binary ở ODM.
-- `readonly=true` nói rằng ODM không persist field đó khi ghi entity.
-- `@Transient` loại field ứng dụng khỏi mapping.
+- `@Attribute(name=...)` binds a field to an LDAP attribute.
+- `type=BINARY` selects binary representation in ODM.
+- `readonly=true` indicates ODM skips persisting that field when writing the entity.
+- `@Transient` excludes an application field from mapping.
 
-**Không annotation nào trong số này là ACL hoặc authorization rule.** Nếu entity đã đọc được `telephoneNumber`, controller vẫn có thể trả field đó dù người gọi không được phép.
+**None of these annotations is an ACL or authorization rule.** If the entity has read `telephoneNumber`, a controller can still return that field even when the caller lacks permission.
 
-### 9.1. Repository thường trả entity theo mapping
+### 9.1. Repositories Typically Return Mapped Entities
 
 ```java
 public interface PersonRepository
@@ -590,88 +590,88 @@ public interface PersonRepository
 }
 ```
 
-Repository thuận tiện cho CRUD entity. Tuy nhiên, khi API chỉ cần một số attribute, không nên giả định một derived query method tự tạo projection tối thiểu theo hợp đồng bảo mật của API. Entity ODM có thể ánh xạ nhiều field; hãy kiểm tra hành vi cụ thể của phiên bản đang dùng.
+Repositories are convenient for entity CRUD. However, when an API needs only a few attributes, do not assume a derived query method automatically creates a minimal projection matching the API's security contract. ODM entities may map many fields; verify exact behavior in your version.
 
-Với endpoint cần projection rõ ràng, **dùng `LdapTemplate.search(query, AttributesMapper)` hoặc `lookup(dn, returningAttributes, mapper)`** là cách dễ kiểm soát hơn. Nếu vẫn dùng repository, ánh xạ kết quả sang DTO allowlist trước khi trả response.
+For endpoints needing explicit projections, **using `LdapTemplate.search(query, AttributesMapper)` or `lookup(dn, returningAttributes, mapper)`** is easier to control. If you still use a repository, map the result to an allowlisted DTO before returning the response.
 
-### 9.2. Không update một entity được đọc bằng projection hẹp
+### 9.2. Do Not Update an Entity Read with a Narrow Projection
 
-Một DTO chỉ có `uid` và `cn` không chứa toàn bộ thuộc tính của entry. Nếu biến projection đó thành entity thiếu field rồi gọi `ldapTemplate.update(entity)` hoặc `repository.save(entity)`, tùy mapping và update semantics, bạn có thể vô tình xóa/ghi đè các attribute không có trong object.
+A DTO containing only `uid` and `cn` lacks the entry's remaining attributes. If you convert that projection into a partial entity and call `ldapTemplate.update(entity)` or `repository.save(entity)`, depending on mapping and update semantics, you may accidentally delete or overwrite attributes absent from the object.
 
-**Không round-trip một projection đọc chỉ thành entity để cập nhật.** Đối với write, tải/kiểm soát dữ liệu cần thiết hoặc dùng thao tác `modifyAttributes` cụ thể (ADD/REMOVE/REPLACE) cho đúng attribute. Tách DTO đọc và command model ghi giúp tránh ghi đè dữ liệu không được trả về.
+**Never round-trip a read-only projection into an entity to perform updates.** For writes, load/control the required state or use targeted `modifyAttributes` operations (ADD/REMOVE/REPLACE) on the exact attributes. Separating read DTOs from write command models prevents wiping unprojected data.
 
-### 9.3. readonly không đồng nghĩa “không thể đọc”
+### 9.3. `readonly` Does Not Mean "Unreadable"
 
-`@Attribute(readonly = true)` thường có nghĩa **được ánh xạ khi đọc nhưng không persist khi ODM ghi**. Nó không ẩn field khỏi getter/JSON. Nếu field nhạy cảm, phải loại khỏi DTO hoặc không đọc bằng service account/use case đó.
+`@Attribute(readonly = true)` normally means **mapped on read but not persisted on ODM write**. It does not hide the field from getters or JSON. If a field is sensitive, exclude it from the DTO or avoid reading it with that service account/use case.
 
-Tương tự, `@Transient` chỉ bỏ qua mapping ODM; không chặn một truy vấn JNDI thủ công lấy cùng attribute.
+Similarly, `@Transient` only skips ODM mapping; it does not stop a manual JNDI query from fetching the same attribute.
 
-## 10. Binary attributes và dữ liệu kích thước lớn
+## 10. Binary Attributes and Large Payloads
 
-Những attribute như `jpegPhoto`, `thumbnailPhoto` hoặc `userCertificate;binary` có thể chứa dữ liệu lớn hoặc nhạy cảm. Nếu trang danh bạ chỉ cần tên, không yêu cầu những bytes này.
+Attributes such as `jpegPhoto`, `thumbnailPhoto`, or `userCertificate;binary` can hold large or sensitive data. If a directory page only needs names, do not request those bytes.
 
-### 10.1. Không tải binary nếu không cần
+### 10.1. Do Not Load Binary Data Unless Needed
 
-Query danh bạ:
+Directory query:
 
 ```java
 .attributes("uid", "cn", "mail")
 ```
 
-Query riêng cho ảnh (sau khi authorization):
+Dedicated photo query (after authorization):
 
 ```java
 .attributes("jpegPhoto")
 ```
 
-Không dùng `attributes("*")` hoặc `attributes(null)` cho mọi endpoint. Nếu cần trả ảnh, kiểm tra authorization, kích thước tối đa, định dạng thật và response content type. Base64 chỉ mã hóa cách biểu diễn bytes thành text, không phải cơ chế bảo mật.
+Never use `attributes("*")` or `attributes(null)` across endpoints. When serving photos, verify authorization, maximum size, real format, and response content type. Base64 only encodes bytes as text—it is not a security control.
 
-### 10.2. Chứng chỉ và thông tin xác thực
+### 10.2. Certificates and Credentials
 
-Chứng chỉ X.509 có thể được lưu trong attribute binary. Một API quản lý chứng chỉ chuyên biệt có thể cần trả bytes cho principal được phép, nhưng API danh bạ thông thường không nên có field `certificate`.
+X.509 certificates may be stored in binary attributes. A dedicated certificate management API may need to return bytes to authorized principals, whereas ordinary directory APIs should not expose a `certificate` field.
 
-Tuyệt đối không trả:
+Never return:
 
-- `userPassword` hoặc hash password.
-- Private key/secret key nếu directory/schema có lưu.
-- Binary credential hoặc token chỉ vì mapper có thể đọc được.
+- `userPassword` or password hashes.
+- Private keys/secret keys if stored in the directory/schema.
+- Binary credentials or tokens simply because a mapper can read them.
 
-### 10.3. Hạn mức và chống lạm dụng
+### 10.3. Quotas and Abuse Prevention
 
-Projection hẹp vẫn cần:
+Even narrow projections still require:
 
-- `countLimit` và `timeLimit` phù hợp.
-- Giới hạn kích thước từng blob ở directory/API.
-- Rate limit cho endpoint tìm kiếm và ảnh.
-- Search base/scope chọn lọc, filter parameterized.
-- Cache có TTL và invalidation phù hợp nếu dữ liệu nhạy cảm được cache.
-- Không tạo metric label từ DN, email hoặc UID tùy ý.
+- Appropriate `countLimit` and `timeLimit`.
+- Per-blob size caps at the directory/API.
+- Rate limits on search and photo endpoints.
+- Selective search bases/scopes and parameterized filters.
+- Caches with proper TTLs and invalidation if sensitive data is cached.
+- Never building metric labels from arbitrary DNs, emails, or UIDs.
 
-## 11. Operational attributes và selector `+`
+## 11. Operational Attributes and the `+` Selector
 
-LDAP có các operational attributes như `createTimestamp`, `modifyTimestamp`, `creatorsName` và `modifiersName`. Chúng không phải lúc nào cũng được trả về khi search chỉ yêu cầu user attributes.
+LDAP includes operational attributes such as `createTimestamp`, `modifyTimestamp`, `creatorsName`, and `modifiersName`. They are not always returned when searches request only user attributes.
 
-Selector `+` có thể yêu cầu operational attributes trong những directory/provider hỗ trợ:
+The `+` selector can request operational attributes on supporting directories/providers:
 
 ```text
 attributes: uid, cn, mail
-       -> user attributes được chọn
+       -> selected user attributes
 
 attributes: +
        -> operational attributes
 
 attributes: *, +
-       -> user và operational attributes
+       -> user and operational attributes
 ```
 
-Không thêm `+` vào truy vấn chung để “lấy cho đủ”. Operational metadata có thể tiết lộ danh tính service account, thời điểm cập nhật hoặc thông tin quản trị. Nếu API audit cần `modifyTimestamp`, hãy yêu cầu riêng field đó (nếu server hỗ trợ) và chỉ trả cho principal được phép.
+Do not add `+` to general queries "just to get everything." Operational metadata can reveal service account identities, update timestamps, or administrative details. If an audit API needs `modifyTimestamp`, request that specific field alone (if supported by the server) and return it only to authorized principals.
 
-## 12. Filter cũng có thể làm lộ dữ liệu
+## 12. Filters Can Also Leak Data
 
-Giới hạn returned attributes không ngăn ứng dụng dùng attribute nhạy cảm trong filter:
+Restricting returned attributes does not prevent an application from using sensitive attributes in filters:
 
 ```java
-// Chỉ trả uid/cn nhưng filter dựa trên memberOf.
+// Returns only uid/cn, yet filters on memberOf.
 LdapQuery query = LdapQueryBuilder.query()
         .base("ou=people")
         .attributes("uid", "cn")
@@ -679,44 +679,44 @@ LdapQuery query = LdapQueryBuilder.query()
             "cn=payroll-admins,ou=groups,dc=example,dc=org");
 ```
 
-Caller có thể không nhìn thấy `memberOf`, nhưng nếu API cho phép thay filter hoặc quan sát người nào xuất hiện, họ có thể suy luận ai thuộc nhóm payroll. Đây là **side channel qua kết quả tìm kiếm**.
+Callers might not see `memberOf`, yet if the API allows changing the filter or observing who appears, they can infer who belongs to the payroll group. This is a **search-result side channel**.
 
-Vì vậy:
+Therefore:
 
-- Allowlist attribute được dùng trong filter.
-- Không expose raw LDAP filter cho client.
-- Không để client chọn tùy ý base DN/scope.
-- Phân quyền theo kết quả và đối tượng, không chỉ theo endpoint.
-- Giới hạn thông báo lỗi và khác biệt response nếu chúng tiết lộ trạng thái nhạy cảm.
+- Allowlist attributes permitted in filters.
+- Never expose raw LDAP filters to clients.
+- Never let clients pick arbitrary base DNs or scopes.
+- Authorize by result and target object, not only by endpoint.
+- Limit error messages and response differences if they reveal sensitive state.
 
-Luôn dùng builder hoặc filter escaping theo RFC 4515; không nối input trực tiếp vào filter. Escape filter không thay thế authorization.
+Always use builders or RFC 4515 filter escaping; never concatenate input straight into filters. Filter escaping does not replace authorization.
 
-## 13. Cache, log, tracing và lỗi
+## 13. Caching, Logging, Tracing, and Errors
 
-### 13.1. Cache cũng là một nơi lưu dữ liệu nhạy cảm
+### 13.1. Caches Also Store Sensitive Data
 
-Nếu cache `PersonEntry` đầy đủ, dù API trả DTO hẹp, heap/cache vẫn giữ field nhạy cảm. Hãy cache **DTO theo view** nếu phù hợp, hoặc cache từng tập dữ liệu theo quyền/tenant. Cache key phải bao gồm ngữ cảnh cần thiết để không dùng nhầm dữ liệu giữa tenant hoặc principal.
+If you cache a full `PersonEntry`, even when the API returns a narrow DTO, the heap/cache still holds sensitive fields. Cache **per-view DTOs** when appropriate, or partition cached datasets by permission/tenant. Cache keys must include all necessary context so data is never mixed across tenants or principals.
 
-Xác định:
+Specify:
 
-- TTL theo độ nhạy và yêu cầu freshness.
-- Invalidation khi nhân viên đổi phòng ban, email hoặc quyền.
-- Cách xử lý logout/thu hồi quyền.
-- Quyền truy cập cache store và encryption at rest nếu cần.
-- Không dùng cache dùng chung để trả response có field khác nhau cho hai role.
+- TTL based on sensitivity and freshness needs.
+- Invalidation when an employee changes department, email, or permissions.
+- How logout/permission revocation is handled.
+- Cache store access controls and encryption at rest where needed.
+- Never serving a shared cache entry across two roles expecting different fields.
 
-### 13.2. Log và trace không được sao chép nguyên LDAP entry
+### 13.2. Logs and Traces Must Not Copy Raw LDAP Entries
 
-Không log:
+Never log:
 
-- Toàn bộ `Attributes.toString()` hoặc entity `toString()`.
-- Raw filter có chứa email, UID, DN hoặc membership.
-- `userPassword`, hash, certificate, ảnh hoặc Base64.
-- Response JSON đầy đủ nếu response có PII/field nhạy cảm.
+- Full `Attributes.toString()` or entity `toString()`.
+- Raw filters containing emails, UIDs, DNs, or memberships.
+- `userPassword`, hashes, certificates, photos, or Base64 blobs.
+- Full JSON responses if they contain PII or sensitive fields.
 
-Nên log các trường có kiểm soát:
+Log controlled fields instead:
 
-| Trường log | Ví dụ |
+| Log field | Example |
 | --- | --- |
 | Operation | `ldap.search.person-summary` |
 | Directory alias | `staff-directory` |
@@ -724,26 +724,26 @@ Nên log các trường có kiểm soát:
 | Result | `success/not-found/denied/timeout` |
 | Attribute count | `3` |
 | Duration | `25 ms` |
-| Correlation ID | ID do hệ thống quản lý |
+| Correlation ID | System-managed ID |
 
-Không đưa UID/DN/email làm metric label vì cardinality cao và có thể là dữ liệu cá nhân. Tracing tag chỉ nên mô tả loại operation, logical directory và trạng thái tổng quát.
+Do not use UID/DN/email as metric labels due to high cardinality and personal-data concerns. Tracing tags should only describe operation type, logical directory, and high-level status.
 
-### 13.3. Phân biệt không tồn tại và không được phép đọc
+### 13.3. Distinguishing Non-Existence from Unreadable
 
-LDAP server có thể ẩn attribute do ACL mà không báo lỗi toàn search. API không nên trả thông báo phân biệt quá chi tiết cho caller không có quyền.
+An LDAP server may hide attributes via ACLs without failing the whole search. APIs should not return overly detailed messages distinguishing these cases to unprivileged callers.
 
-Ở service nội bộ, cần telemetry đủ để quản trị viên biết:
+Internally, services need enough telemetry for administrators to know:
 
-- Search hoàn tất nhưng entry không có attribute.
-- Attribute có thể bị ACL che giấu.
-- Query projection không yêu cầu attribute đó.
-- Schema hoặc converter có vấn đề.
+- The search completed, yet the entry lacked the attribute.
+- The attribute may be hidden by ACLs.
+- The query projection did not request that attribute.
+- A schema or converter issue occurred.
 
-Không suy luận “không có số điện thoại” chỉ vì `telephoneNumber == null`; phải xem hợp đồng và quyền đọc.
+Never infer "has no phone number" solely because `telephoneNumber == null`; consult the contract and read permissions.
 
-## 14. Ví dụ API với DTO allowlist và authorization
+## 14. API Example with DTO Allowlist and Authorization
 
-Ví dụ service:
+Service example:
 
 ```java
 import java.util.Optional;
@@ -765,7 +765,7 @@ public class DirectoryCardService {
 }
 ```
 
-Trong ví dụ, `PersonDirectoryReader` thực hiện projection hẹp ở mục 5.1; bean `directoryAccess` kiểm tra quyền trên **đối tượng cụ thể**. Nếu `uid` không duy nhất trong base, service phải xử lý nhiều kết quả theo quy tắc rõ ràng, không tùy tiện lấy phần tử đầu.
+In this example, `PersonDirectoryReader` performs the narrow projection from Section 5.1; `directoryAccess` checks permissions on the **specific target object**. If `uid` is not unique under the base, the service must handle multiple matches per explicit rules rather than arbitrarily picking the first element.
 
 Controller:
 
@@ -791,15 +791,15 @@ public class DirectoryCardController {
 }
 ```
 
-Response chỉ có `uid`, `displayName`, `emails`; không thể tự xuất hiện `telephoneNumber`, `memberOf`, `jpegPhoto` hay `userPassword` nếu DTO không có những trường đó.
+The response contains only `uid`, `displayName`, and `emails`; fields like `telephoneNumber`, `memberOf`, `jpegPhoto`, or `userPassword` cannot appear when the DTO lacks them.
 
-**Lưu ý:** Controller/service phải được cấu hình method security trong ứng dụng (ví dụ `@EnableMethodSecurity`). Không coi annotation trong code mẫu là bằng chứng toàn hệ thống đã bật authorization.
+**Note:** Controllers/services require method security configured in the application (e.g., `@EnableMethodSecurity`). Never treat annotations in sample code as proof that system-wide authorization is active.
 
-## 15. Kiểm thử bảo mật thuộc tính
+## 15. Testing Attribute Security
 
-Kiểm thử phải xác minh cả **truy vấn**, **quyền LDAP** và **response API**. Một unit test mapper không chứng minh ACL production đã đúng.
+Tests must verify **queries**, **LDAP permissions**, and **API responses**. A mapper unit test alone does not prove production ACLs are correct.
 
-### 15.1. Unit test DTO không có trường nhạy cảm
+### 15.1. Unit Testing That the DTO Has No Sensitive Fields
 
 ```java
 import java.util.List;
@@ -817,11 +817,11 @@ if (summary.getClass().getRecordComponents().length != 3) {
 }
 ```
 
-Test này xác nhận DTO có ba record components. Trong dự án thực, có thể kiểm tra JSON serialize để bảo đảm đúng ba thuộc tính công khai.
+This test confirms the DTO has three record components. In a real project, test JSON serialization as well to ensure only the three public fields appear.
 
-### 15.2. Test projection với LDAP test server
+### 15.2. Testing Projections Against a Test LDAP Server
 
-Seed một entry có cả attribute được phép và nhạy cảm:
+Seed an entry with both permitted and sensitive attributes:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -837,39 +837,39 @@ telephoneNumber: +84 28 5555 0101
 description: Internal note for test only
 ```
 
-Với query `attributes("uid", "cn", "mail")`:
+With the query `attributes("uid", "cn", "mail")`:
 
-1. Mapper nhận được các attribute cần thiết.
-2. Response DTO có đúng các trường được duyệt.
-3. `telephoneNumber` và `description` không xuất hiện trong JSON.
-4. Query không yêu cầu `jpegPhoto`, `memberOf` hoặc `userCertificate`.
-5. Filter dùng UID literal; input có `*`, ngoặc và dấu gạch chéo ngược không biến thành filter mới.
+1. The mapper receives the needed attributes.
+2. The response DTO contains exactly the approved fields.
+3. `telephoneNumber` and `description` do not appear in JSON.
+4. The query does not request `jpegPhoto`, `memberOf`, or `userCertificate`.
+5. The filter uses a literal UID; input with `*`, parentheses, and backslashes does not create a new filter.
 
-Nếu muốn xác minh request attributes thật sự được gửi, dùng test LDAP server/protocol instrumentation hoặc wrapper có thể ghi nhận SearchControls; đừng chỉ assert DTO vì DTO có thể bỏ field sau khi đã tải toàn bộ entry.
+To verify which attributes are actually requested over the wire, use a test LDAP server/protocol instrumentation or a wrapper recording `SearchControls`; never assert only the DTO, since a DTO could strip fields after fetching the entire entry.
 
-### 15.3. Test ACL bằng đúng service account
+### 15.3. Testing ACLs with the Real Service Account
 
-Tạo hai principal trong directory test:
+Create two principals in the test directory:
 
-- `directory-card-reader`: được đọc `uid`, `cn`, `mail`.
-- `directory-admin-test`: có quyền quản trị dữ liệu test.
+- `directory-card-reader`: allowed to read `uid`, `cn`, and `mail`.
+- `directory-admin-test`: privileged to manage test data.
 
-Kiểm tra:
+Verify:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Reader search `uid`, `cn`, `mail` | Thành công |
-| Reader yêu cầu `telephoneNumber` bị ACL cấm | Attribute có thể bị ẩn hoặc access bị từ chối tùy server |
-| Reader yêu cầu `userPassword` | Không được đọc/không xuất hiện |
-| Admin test đọc thuộc tính test được phép | Kết quả phù hợp ACL |
-| API danh bạ chạy với reader | Chỉ trả DTO allowlist |
-| API chi tiết không có quyền | Bị từ chối dù service account có thể đọc LDAP |
+| Reader searches `uid`, `cn`, `mail` | Succeeds |
+| Reader requests ACL-forbidden `telephoneNumber` | Attribute omitted or access denied depending on server |
+| Reader requests `userPassword` | Unreadable / absent |
+| Test admin reads permitted test attributes | Result matches ACL |
+| Directory API runs as reader | Returns only allowlisted DTO |
+| Unauthorized detail API call | Rejected even if the service account can read LDAP |
 
-**Chạy integration test với principal giống production** (quyền tối thiểu tương ứng), không dùng admin account rồi kết luận service account cũng an toàn.
+**Run integration tests with a production-equivalent principal** (matching least privilege); never test with an admin account and assume the service account is equally safe.
 
-### 15.4. Test API response
+### 15.4. Testing API Responses
 
-Với endpoint:
+For the endpoint:
 
 ```text
 GET /api/directory/people/lan
@@ -877,121 +877,121 @@ GET /api/directory/people/lan
 
 Assert:
 
-- Status code và dữ liệu khi caller có quyền.
-- Caller không có quyền nhận 403 hoặc response được chính sách định nghĩa; không lộ raw DN/filter.
-- JSON có `uid`, `displayName`, `emails`.
-- JSON **không có** `userPassword`, `telephoneNumber`, `memberOf`, `jpegPhoto`, `certificate`, `description` nếu view không được phép.
-- Không có dữ liệu của tenant/directory khác khi UID trùng.
-- Log/trace không chứa password, raw LDAP entry, raw filter hay email không được phép.
-- Khi attribute bị ACL che giấu, API không tự suy ra hoặc tiết lộ lý do chi tiết cho người gọi.
+- Status code and data when the caller is authorized.
+- Unauthorized callers receive 403 or the policy-defined response; no raw DN/filter disclosed.
+- JSON contains `uid`, `displayName`, and `emails`.
+- JSON **does not contain** `userPassword`, `telephoneNumber`, `memberOf`, `jpegPhoto`, `certificate`, or `description` if the view forbids them.
+- No cross-tenant/cross-directory data leaks when UIDs collide.
+- Logs/traces contain no passwords, raw LDAP entries, raw filters, or disallowed emails.
+- When an attribute is hidden by ACLs, the API does not infer or disclose detailed reasons to the caller.
 
-### 15.5. Test regression khi entity mở rộng
+### 15.5. Regression Testing When Entities Expand
 
-Khi developer thêm field mới vào `PersonEntry`, test response phải vẫn chỉ có allowlist DTO. Đây là regression test quan trọng: **thêm attribute vào LDAP entity không được làm thay đổi API contract**.
+When a developer adds a new field to `PersonEntry`, response tests must still produce only the allowlisted DTO. This is a vital regression test: **adding an attribute to an LDAP entity must not alter the API contract**.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| API trả cả `telephoneNumber` dù UI không cần | Serialize trực tiếp ODM entity | Dùng DTO allowlist |
-| Search lấy nhiều dữ liệu nhưng response chỉ có ba field | Chỉ lọc ở controller | Thêm `.attributes("uid", "cn", "mail")` |
-| Attribute thiếu bị hiểu là không tồn tại | ACL hoặc projection đã ẩn attribute | Phân biệt absent/not requested/not readable theo ngữ cảnh |
-| Query dùng `memberOf` làm filter tùy ý | Có thể suy luận membership nhạy cảm | Allowlist filter và authorization |
-| Endpoint nhận `attributes=...` từ client | Client điều khiển projection | Chọn view server-side |
-| `userPassword` xuất hiện trong log | Log toàn bộ entity/Attributes | Redaction, không log raw object |
-| `jpegPhoto` làm heap tăng | Tải binary ở truy vấn danh sách | Projection hẹp, endpoint ảnh riêng, giới hạn kích thước |
-| Operational metadata bị trả ra | Dùng selector `+` hoặc lấy tất cả | Chỉ yêu cầu operational attribute đã duyệt |
-| `@Attribute(readonly=true)` bị coi là ẩn field | Nhầm mapping với authorization | Dùng DTO/ACL, không serialize entity |
-| `@Transient` được coi là cấm truy cập | Chỉ bỏ qua ODM mapping | Kiểm soát mọi query và ACL |
-| Repository trả entity nhiều field | ODM mapping theo entity | Dùng LdapTemplate projection cho use case API |
-| Projection DTO được đưa vào update | Thiếu attribute bị ghi/xóa ngoài ý muốn | Tách read DTO và write command; dùng modify cụ thể |
-| Null bị coi là “không có dữ liệu” | ACL có thể che giấu attribute | Không suy luận quá mức; kiểm tra bằng principal test |
-| Reader account đọc được mọi thứ | ACL cấp quyền rộng | Tạo service account least privilege |
-| UID trùng giữa tenant | Search base/nguồn không cố định | Chọn directory/base theo tenant đã xác thực |
-| Metric cardinality tăng | Dùng DN/UID/email làm label | Chỉ dùng tag hữu hạn như operation, source, result |
+| API returns `telephoneNumber` even though UI doesn't need it | Serializing ODM entity directly | Use an allowlist DTO |
+| Search fetches many attributes yet response has only three fields | Filtering only in controller | Add `.attributes("uid", "cn", "mail")` |
+| Missing attribute assumed non-existent | ACL or projection withheld it | Distinguish absent / not requested / unreadable by context |
+| Query allows arbitrary `memberOf` filters | Can infer sensitive memberships | Allowlist filters and enforce authorization |
+| Endpoint accepts `attributes=...` from client | Client controls projection | Choose view server-side |
+| `userPassword` appears in logs | Logging full entity/`Attributes` | Redact; never log raw objects |
+| `jpegPhoto` spikes heap usage | Loading binary data in list queries | Narrow projection, dedicated photo endpoint, size limits |
+| Operational metadata returned | Using `+` selector or fetching all | Request only approved operational attributes |
+| `@Attribute(readonly=true)` assumed to hide field | Confusing mapping with authorization | Use DTOs/ACLs; never serialize entities |
+| `@Transient` assumed to block access | Only skips ODM mapping | Control all queries and ACLs |
+| Repository returns entity with many fields | Entity-wide ODM mapping | Use `LdapTemplate` projections for API use cases |
+| Projection DTO passed into update | Missing attributes overwritten/deleted | Separate read DTOs and write commands; use targeted modify |
+| `null` treated as "no data exists" | ACLs may hide attributes | Avoid over-inferring; test with the real principal |
+| Reader account can read everything | Overly broad ACLs | Create least-privilege service accounts |
+| UID collision across tenants | Unpinned search base/source | Select directory/base from authenticated tenant |
+| Metric cardinality explosion | Using DN/UID/email as labels | Use bounded tags like operation, source, result |
 
-## 17. Checklist thiết kế trước khi mở endpoint
+## 17. Pre-Launch Endpoint Design Checklist
 
-Trước khi công bố một API đọc LDAP, hãy trả lời:
+Before publishing an LDAP read API, answer:
 
-1. **Mục đích:** use case cần chính xác những attribute nào?
-2. **Nguồn:** directory, base DN và tenant nào được phép truy vấn?
-3. **Filter:** attribute nào được dùng làm điều kiện tìm kiếm? Có lộ membership/trạng thái nhạy cảm không?
-4. **ACL:** service account được phép đọc đúng các trường cần thiết chưa?
-5. **Authorization:** caller được xem đối tượng và trường dữ liệu nào?
-6. **Projection:** query có khai báo allowlist attribute không?
-7. **DTO:** response có chỉ các field đã duyệt, không serialize entity trực tiếp không?
-8. **Binary:** ảnh/chứng chỉ có cần thiết không, có endpoint riêng và hạn mức không?
-9. **Operational:** có vô tình yêu cầu `+`/toàn bộ attribute không?
-10. **Null/ACL:** xử lý ra sao khi attribute không có hoặc bị che giấu?
-11. **Logging/cache:** dữ liệu nhạy cảm có đi vào log, trace, metric, cache không?
-12. **Testing:** integration test có dùng đúng service account và xác minh JSON không?
+1. **Purpose:** Which exact attributes does the use case require?
+2. **Source:** Which directory, base DN, and tenant may be queried?
+3. **Filters:** Which attributes serve as search criteria? Could they leak memberships or sensitive state?
+4. **ACLs:** Is the service account permitted to read only the required fields?
+5. **Authorization:** Which target objects and data fields may each caller view?
+6. **Projection:** Does the query specify an attribute allowlist?
+7. **DTO:** Does the response contain only approved fields without serializing entities directly?
+8. **Binary:** Are photos/certificates needed, isolated in dedicated endpoints, and size-limited?
+9. **Operational:** Could `+` or all attributes be requested accidentally?
+10. **Null/ACL:** How are absent or ACL-hidden attributes handled?
+11. **Logging/cache:** Could sensitive data enter logs, traces, metrics, or caches?
+12. **Testing:** Do integration tests use the right service account and verify JSON output?
 
-## 18. Bài tập tự luyện
+## 18. Self-Study Exercises
 
-**Câu 1.** Trang danh bạ chỉ cần `uid`, `cn`, `mail`. Vì sao nên dùng `.attributes("uid", "cn", "mail")` thay vì lấy entity đầy đủ rồi xóa field trước khi trả API?
+**Question 1.** A directory page needs only `uid`, `cn`, and `mail`. Why use `.attributes("uid", "cn", "mail")` instead of fetching the full entity and dropping fields before returning the API response?
 
-*Gợi ý:* Projection giảm dữ liệu được yêu cầu/truyền về; DTO ngăn dữ liệu thừa xuất hiện trong response. Lọc sau khi tải không bảo vệ heap, trace hoặc mapper.
+*Hint:* Projection reduces requested/transferred data; DTOs keep extra fields out of responses. Stripping after fetching leaves the heap, traces, and mappers exposed.
 
-**Câu 2.** Query dùng `memberOf` trong filter nhưng không yêu cầu trả `memberOf`. Caller có thể suy luận membership không?
+**Question 2.** A query uses `memberOf` in its filter without requesting `memberOf` back. Can callers still infer group membership?
 
-*Gợi ý:* Có thể qua kết quả entry xuất hiện/không xuất hiện. Cần allowlist filter và authorization, không chỉ allowlist returned attributes.
+*Hint:* Yes, from whether the entry appears or disappears in results. Allowlist filters and enforce authorization, not just returned attributes.
 
-**Câu 3.** Directory account không có quyền đọc `telephoneNumber`, mapper nhận `null`. Có thể kết luận user không có số điện thoại không?
+**Question 3.** The directory account lacks read permission for `telephoneNumber`, so the mapper receives `null`. Can you conclude the user has no phone number?
 
-*Gợi ý:* Không. Attribute có thể bị ACL che giấu hoặc không được yêu cầu. Cần phân biệt trạng thái theo hợp đồng và principal.
+*Hint:* No. The attribute may be hidden by ACLs or omitted from the query. Distinguish states according to contract and principal.
 
-**Câu 4.** `@Attribute(readonly = true)` có ngăn Jackson serialize field không?
+**Question 4.** Does `@Attribute(readonly = true)` stop Jackson from serializing a field?
 
-*Gợi ý:* Không. Đây là mapping option của ODM; hãy dùng DTO response allowlist.
+*Hint:* No. It is an ODM mapping option; use allowlisted response DTOs.
 
-**Câu 5.** Tại sao không trả `PersonEntry` từ repository trực tiếp?
+**Question 5.** Why should you not return `PersonEntry` directly from a repository?
 
-*Gợi ý:* Entity có thể chứa field LDAP nội bộ, binary và attribute mới được thêm về sau. DTO giữ hợp đồng API ổn định.
+*Hint:* Entities may contain internal LDAP fields, binary blobs, and attributes added later. DTOs keep the API contract stable.
 
-**Câu 6.** Khi nào nên yêu cầu selector `+`?
+**Question 6.** When should you request the `+` selector?
 
-*Gợi ý:* Chỉ khi use case cần operational attributes cụ thể và caller được phép; không dùng như mặc định cho danh bạ.
+*Hint:* Only when a use case specifically requires operational attributes and the caller is authorized; never as a default for directories.
 
-**Câu 7.** Có nên cho client gửi `attributes=uid,cn,userPassword` để tự chọn response không?
+**Question 7.** Should clients be allowed to send `attributes=uid,cn,userPassword` to choose their own response?
 
-*Gợi ý:* Không. Server chọn projection theo view/role đã được duyệt; client không điều khiển attribute tùy ý.
+*Hint:* No. The server picks projections by approved view/role; clients must not specify arbitrary attributes.
 
-**Câu 8.** Service account có quyền đọc toàn bộ directory. DTO đã đủ để bảo vệ dữ liệu chưa?
+**Question 8.** A service account can read the whole directory. Is a DTO alone enough to protect data?
 
-*Gợi ý:* Chưa. Query projection, ACL least privilege và DTO cần phối hợp. Một lỗi ở code có thể làm lộ mọi dữ liệu mà account đọc được.
+*Hint:* No. Query projection, least-privilege ACLs, and DTOs must work together. A single code bug could expose anything the account can read.
 
-**Câu 9.** Một projection DTO chỉ có `uid` và `cn` có nên được chuyển ngược thành entity rồi gọi `repository.save(...)` không?
+**Question 9.** Should a projection DTO with only `uid` and `cn` be converted back into an entity and passed to `repository.save(...)`?
 
-*Gợi ý:* Không nên. Field thiếu có thể bị xử lý như giá trị rỗng/xóa tùy update semantics. Dùng command model và modify cụ thể.
+*Hint:* No. Missing fields may be treated as empty/deleted depending on update semantics. Use command models and targeted modifications.
 
-**Câu 10.** Vì sao test mapper bằng admin account chưa đủ?
+**Question 10.** Why is testing mappers with an admin account insufficient?
 
-*Gợi ý:* Admin có thể đọc mọi attribute; cần test bằng đúng service account/ACL mà ứng dụng dùng ở production.
+*Hint:* Admins can read every attribute; test with the exact service account/ACLs the application uses in production.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- **Chỉ đọc đúng dữ liệu cần thiết:** dùng `LdapQueryBuilder.attributes(...)` hoặc `SearchControls.setReturningAttributes(...)`.
-- **Filter và returned attributes là hai phần khác nhau:** không trả `memberOf` vẫn có thể làm lộ membership qua kết quả filter.
-- **ACL phía LDAP là lớp bảo vệ dữ liệu thực sự:** service account chỉ nên đọc những attribute và subtree cần cho chức năng.
-- **API dùng DTO allowlist:** không serialize trực tiếp entity ODM, `Attributes` hay `DirContextOperations`.
-- **`userPassword` không phải dữ liệu hồ sơ:** xác thực bằng bind phù hợp; không đọc hoặc trả password/hash.
-- **`@Attribute(readonly=true)` không ẩn field**, `@Transient` không phải ACL; cả hai chỉ điều khiển mapping ODM.
-- **Projection không phải entity đầy đủ để ghi lại:** tránh round-trip DTO hẹp thành update entity.
-- **Binary và operational attributes cần use case riêng:** không dùng `*`/`+` hoặc tải ảnh/chứng chỉ cho truy vấn danh bạ.
-- **Kiểm thử bằng principal production tương đương:** xác minh projection, ACL, authorization, JSON, log, trace và cache.
+- **Read only what you need:** use `LdapQueryBuilder.attributes(...)` or `SearchControls.setReturningAttributes(...)`.
+- **Filters and returned attributes are separate:** omitting `memberOf` from results can still leak membership through filter behavior.
+- **LDAP-side ACLs are the true data barrier:** service accounts should read only attributes and subtrees required for their function.
+- **Use allowlist DTOs in APIs:** never serialize ODM entities, `Attributes`, or `DirContextOperations` directly.
+- **`userPassword` is not profile data:** authenticate via proper binds; never read or return passwords/hashes.
+- **`@Attribute(readonly=true)` does not hide fields**, and `@Transient` is not an ACL; both only govern ODM mapping.
+- **Projections are not full entities for updates:** avoid round-tripping narrow DTOs into entity updates.
+- **Binary and operational attributes need dedicated use cases:** avoid `*`/`+` or loading photos/certificates in directory searches.
+- **Test with production-equivalent principals:** verify projections, ACLs, authorization, JSON, logs, traces, and caches.
 
-**Tài liệu tham khảo chính thức:**
+**Official References:**
 
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): chọn base, scope, attributes, count/time limit và filter.
-- [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): fluent query builder và attribute selection.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): search/lookup với returning attributes và mapper.
-- [Spring LDAP API — AttributesMapper](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/AttributesMapper.html): ánh xạ JNDI attributes thành DTO.
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, `@Transient` và entity mapping.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository, query methods và giới hạn abstraction.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): authorization ở service method.
-- [Oracle JNDI — Search Operations](https://docs.oracle.com/javase/tutorial/jndi/ops/search.html): `SearchControls`, scope và returning attributes.
-- [Java API — SearchControls](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/SearchControls.html): `setReturningAttributes`, count limit và time limit.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest và danh sách attributes được yêu cầu.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute types, operational attributes và schema.
-- [RFC 4515 — LDAP Search Filter Representation](https://www.rfc-editor.org/rfc/rfc4515): cú pháp filter và escaping.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): base, scope, attributes, count/time limits, and filters.
+- [Spring LDAP API — LdapQueryBuilder](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html): fluent query builder and attribute selection.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): search/lookup with returning attributes and mappers.
+- [Spring LDAP API — AttributesMapper](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/AttributesMapper.html): mapping JNDI attributes to DTOs.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, `@Transient`, and entity mapping.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories, query methods, and abstraction limits.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): authorization on service methods.
+- [Oracle JNDI — Search Operations](https://docs.oracle.com/javase/tutorial/jndi/ops/search.html): `SearchControls`, scopes, and returning attributes.
+- [Java API — SearchControls](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/SearchControls.html): `setReturningAttributes`, count limits, and time limits.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): `SearchRequest` and requested attribute lists.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): attribute types, operational attributes, and schemas.
+- [RFC 4515 — LDAP Search Filter Representation](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and escaping.

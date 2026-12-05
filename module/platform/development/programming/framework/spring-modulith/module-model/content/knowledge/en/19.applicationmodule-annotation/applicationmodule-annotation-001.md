@@ -1,12 +1,12 @@
-# `@ApplicationModule` và các thuộc tính chính
+# `@ApplicationModule` and Its Main Attributes
 
-`@ApplicationModule` là annotation của Spring Modulith dùng để bổ sung metadata và quy tắc cho một application module. Thông qua annotation này, ta có thể đặt định danh và tên hiển thị cho module, giới hạn những module mà nó được phép phụ thuộc, hoặc chọn module ở trạng thái `OPEN` hay `CLOSED`.
+`@ApplicationModule` is a Spring Modulith annotation used to add metadata and rules to an application module. Through this annotation, you can set an identifier and display name for the module, restrict which modules it is allowed to depend on, or choose whether the module is in the `OPEN` or `CLOSED` state.
 
-Annotation thường được đặt trong `package-info.java` tại package gốc của module. Cách đặt này giúp metadata nằm ngay cạnh ranh giới package mà nó mô tả. Với Kotlin hoặc trường hợp không sử dụng `package-info.java`, có thể đặt annotation trên một type nằm trong package gốc của module.
+The annotation is usually placed in `package-info.java` at the root package of the module. This placement keeps the metadata right next to the package boundary it describes. For Kotlin or cases where `package-info.java` is not used, you can place the annotation on a type located in the module's root package.
 
-## 1. Vai trò của `@ApplicationModule`
+## 1. Role of `@ApplicationModule`
 
-Giả sử ứng dụng Spring Boot có cấu trúc:
+Suppose a Spring Boot application has the following structure:
 
 ```text
 com.example.shop
@@ -22,38 +22,38 @@ com.example.shop
     └── internal
 ```
 
-Theo chiến lược phát hiện mặc định, các package con trực tiếp `catalog`, `orders` và `inventory` được nhận diện là application module. Ta không cần thêm `@ApplicationModule` chỉ để Spring Modulith nhìn thấy chúng. Annotation được dùng khi muốn bổ sung metadata hoặc quy tắc cụ thể cho một module.
+Under the default detection strategy, the direct sub-packages `catalog`, `orders`, and `inventory` are recognized as application modules. You do not need to add `@ApplicationModule` just for Spring Modulith to see them. The annotation is used when you want to add specific metadata or rules for a module.
 
-Ví dụ, module `orders` cần tên hiển thị dễ đọc và chỉ được phép phụ thuộc vào `catalog` cùng named interface `api` của `inventory`. Ta khai báo trong `orders/package-info.java`:
+For example, the `orders` module needs a human-readable display name and should only be allowed to depend on `catalog` and the `api` named interface of `inventory`. You declare this in `orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-    displayName = "Quản lý đơn hàng",
+    displayName = "Order Management",
     allowedDependencies = {"catalog", "inventory::api"}
 )
 package com.example.shop.orders;
 ```
 
-Annotation này mô tả metadata của module `orders`. Nó không tạo Spring bean, không tạo tiến trình riêng và không biến package thành Gradle project.
+This annotation describes the metadata of the `orders` module. It does not create a Spring bean, does not spawn a separate process, and does not turn the package into a Gradle project.
 
-## 2. Các thuộc tính chính
+## 2. Main Attributes
 
-`@ApplicationModule` có bốn thuộc tính thường được dùng:
+`@ApplicationModule` has four commonly used attributes:
 
-| Thuộc tính | Ý nghĩa | Giá trị mặc định |
+| Attribute | Meaning | Default Value |
 |---|---|---|
-| `id` | Định danh kỹ thuật của module | Chuỗi rỗng; Spring Modulith suy ra định danh theo mô hình module nếu không khai báo |
-| `displayName` | Tên thân thiện dành cho tài liệu và hiển thị | Chuỗi rỗng; tên hiển thị được suy ra từ module nếu không khai báo |
-| `allowedDependencies` | Danh sách module hoặc named interface mà module được phép phụ thuộc | Mặc định không giới hạn dependency giữa application module |
-| `type` | Loại module, `CLOSED` hoặc `OPEN` | `CLOSED` |
+| `id` | Technical identifier of the module | Empty string; Spring Modulith derives the identifier from the module model if omitted |
+| `displayName` | Friendly name for documentation and display | Empty string; the display name is derived from the module if omitted |
+| `allowedDependencies` | List of modules or named interfaces the module is allowed to depend on | By default, dependencies between application modules are unrestricted |
+| `type` | Module type, `CLOSED` or `OPEN` | `CLOSED` |
 
-Các thuộc tính có thể được kết hợp trong cùng một annotation. Không cần khai báo thuộc tính nếu muốn dùng hành vi mặc định của nó.
+The attributes can be combined in the same annotation. You do not need to declare an attribute if you want to use its default behavior.
 
-## 3. `id`: định danh kỹ thuật của module
+## 3. `id`: Technical Identifier of the Module
 
-`id` xác định module bằng một định danh ổn định. Định danh này có thể được dùng trong các cấu hình tham chiếu module, chẳng hạn `allowedDependencies`, hoặc trong những tính năng Spring Modulith cần nhận diện module.
+`id` identifies the module with a stable identifier. This identifier can be used in configurations that reference the module, such as `allowedDependencies`, or in Spring Modulith features that need to identify the module.
 
-Ví dụ:
+Example:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -62,37 +62,37 @@ Ví dụ:
 package com.example.shop.orders;
 ```
 
-Ở đây package gốc vẫn là `com.example.shop.orders`, còn định danh logic được đặt thành `order-processing`. Package cho biết vị trí mã nguồn; `id` cho biết tên nhận diện module trong mô hình.
+Here the root package remains `com.example.shop.orders`, while the logical identifier is set to `order-processing`. The package indicates the source code location; `id` indicates the module's identifying name in the model.
 
-Một số nguyên tắc khi chọn `id`:
+Some guidelines when choosing an `id`:
 
-- Chọn tên ngắn, rõ nghĩa và ổn định.
-- Không chứa dấu `::`, vì dấu này được Spring Modulith dùng để phân tách tên module với tên named interface.
-- Không dùng display name làm định danh kỹ thuật.
-- Nếu thay đổi `id`, hãy rà soát các cấu hình khác đang tham chiếu tới định danh cũ.
+- Choose a short, clear, and stable name.
+- Do not include `::`, as this delimiter is used by Spring Modulith to separate a module name from a named interface name.
+- Do not use a display name as a technical identifier.
+- If you change `id`, review other configurations referencing the old identifier.
 
-Nếu không khai báo `id`, Spring Modulith sử dụng định danh suy ra từ cấu trúc module. Với module đơn giản, định danh thường tương ứng tên package con, chẳng hạn `orders`.
+If `id` is not declared, Spring Modulith uses an identifier derived from the module structure. For a simple module, the identifier typically corresponds to the sub-package name, such as `orders`.
 
-## 4. `displayName`: tên dành cho người đọc
+## 4. `displayName`: Name for Human Readers
 
-`displayName` là tên dễ đọc được dùng trong tài liệu và các biểu diễn của mô hình module. Nó cho phép giữ tên package ngắn, ổn định trong mã nguồn nhưng vẫn có nhãn diễn đạt trách nhiệm nghiệp vụ.
+`displayName` is a readable name used in documentation and representations of the module model. It allows keeping package names short and stable in source code while still having a label that expresses business responsibility.
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.example.shop.orders;
 ```
 
-Khi tạo tài liệu kiến trúc, module có thể được trình bày bằng tên `Quản lý đơn hàng` thay vì chỉ hiển thị `orders`.
+When generating architecture documentation, the module can be presented with the name `Order Management` instead of merely displaying `orders`.
 
-`displayName` không quyết định package nào thuộc module và không được dùng thay cho `id` trong `allowedDependencies`. Ta có thể thay đổi cách diễn đạt tên hiển thị mà không cần đổi package hoặc định danh kỹ thuật.
+`displayName` does not determine which packages belong to the module and is not used in place of `id` in `allowedDependencies`. You can change the wording of the display name without changing the package or the technical identifier.
 
-## 5. `allowedDependencies`: giới hạn hướng phụ thuộc
+## 5. `allowedDependencies`: Restricting Dependency Direction
 
-`allowedDependencies` khai báo những application module mà module hiện tại được phép phụ thuộc. Đây là allow-list ở cấp module, giúp biến hướng phụ thuộc mong muốn thành quy tắc có thể kiểm tra.
+`allowedDependencies` declares the application modules that the current module is allowed to depend on. This is a module-level allow-list that helps turn intended dependency directions into a verifiable rule.
 
-Ví dụ, `orders` chỉ được phép dùng module `catalog` và named interface `api` của `inventory`:
+For example, `orders` is only allowed to use the `catalog` module and the `api` named interface of `inventory`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -101,47 +101,47 @@ Ví dụ, `orders` chỉ được phép dùng module `catalog` và named interfa
 package com.example.shop.orders;
 ```
 
-Các dạng khai báo thường gặp:
+Common declaration forms:
 
-| Giá trị | Phạm vi được phép |
+| Value | Allowed Scope |
 |---|---|
-| `"catalog"` | Cho phép phụ thuộc vào API ở base package (unnamed/default interface) của module `catalog` |
-| `"inventory::api"` | Chỉ cho phép phụ thuộc vào named interface `api` của module `inventory` |
-| `"billing::*"` | Cho phép tất cả named interface được khai báo tường minh của `billing`, không bao gồm base package |
-| `"billing::**"` | Cho phép toàn bộ phần được công khai của `billing`, gồm base package và các named interface |
+| `"catalog"` | Allows depending on the API in the base package (unnamed/default interface) of the `catalog` module |
+| `"inventory::api"` | Only allows depending on the `api` named interface of the `inventory` module |
+| `"billing::*"` | Allows all explicitly declared named interfaces of `billing`, excluding the base package |
+| `"billing::**"` | Allows the entire exposed part of `billing`, including both the base package and named interfaces |
 
-### Phân biệt bỏ qua thuộc tính và khai báo mảng rỗng
+### Distinguishing Omitting the Attribute from Declaring an Empty Array
 
-Đây là chi tiết quan trọng của `allowedDependencies`:
+This is an important detail of `allowedDependencies`:
 
 ```java
-// Không đặt allow-list: không giới hạn dependency bằng thuộc tính này.
+// No allow-list specified: dependencies are not restricted by this attribute.
 @org.springframework.modulith.ApplicationModule(
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.example.shop.orders;
 ```
 
 ```java
-// Allow-list rỗng tường minh: không cho phép dependency tới application module khác.
+// Explicit empty allow-list: no dependencies to other application modules are allowed.
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = {}
 )
 package com.example.shop.orders;
 ```
 
-Không khai báo thuộc tính nghĩa là dùng giá trị mặc định, không giới hạn dependency bằng allow-list. Ngược lại, khai báo mảng rỗng một cách tường minh có nghĩa là không cho phép dependency đến module khác. Hai cấu hình này không tương đương nhau.
+Not declaring the attribute means using the default value, which does not restrict dependencies with an allow-list. Conversely, explicitly declaring an empty array means no dependencies on other modules are allowed. These two configurations are not equivalent.
 
-Các type không được gán vào application module nào, chẳng hạn một số type nằm trực tiếp trong application root package, không được xem là dependency đến một application module khác trong allow-list này. Quy tắc này cũng không thay thế dependency của Java hoặc dependency thư viện bên ngoài.
+Types that are not assigned to any application module, such as certain types located directly in the application root package, are not treated as dependencies on another application module in this allow-list. This rule also does not replace Java dependencies or external library dependencies.
 
-## 6. `type`: module OPEN và CLOSED
+## 6. `type`: `OPEN` and `CLOSED` Modules
 
-`type` xác định cách Spring Modulith áp dụng quy tắc truy cập package nội bộ:
+`type` determines how Spring Modulith enforces internal package access rules:
 
-- `Type.CLOSED` là mặc định. Base package là API mặc định; sub-package được xem là nội bộ, trừ package được công khai bằng named interface.
-- `Type.OPEN` nới lỏng việc truy cập các type nội bộ của module. Các type ở sub-package cũng được đưa vào unnamed interface, trừ type hoặc package đã được gán named interface riêng. Open module cũng bị loại khỏi thuật toán phát hiện chu trình phụ thuộc.
+- `Type.CLOSED` is the default. The base package is the default API; sub-packages are considered internal, except packages exposed via a named interface.
+- `Type.OPEN` relaxes access to the module's internal types. Types in sub-packages are also included in the unnamed interface, except types or packages already assigned to a dedicated named interface. Open modules are also excluded from the dependency cycle detection algorithm.
 
-Ví dụ khai báo module legacy là open:
+Example of declaring a legacy module as open:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -150,15 +150,15 @@ Ví dụ khai báo module legacy là open:
 package com.example.shop.inventory;
 ```
 
-Với module mới hoặc đã có boundary rõ ràng, nên giữ `CLOSED`. `OPEN` chủ yếu hữu ích khi chuyển đổi codebase hiện hữu theo từng bước, trong đó nhiều module vẫn đang truy cập trực tiếp các package con của nhau.
+For new modules or modules with already clear boundaries, you should keep `CLOSED`. `OPEN` is mainly useful when migrating an existing codebase incrementally, where multiple modules still directly access each other's sub-packages.
 
-`OPEN` không thay đổi Java visibility, không tự tạo bean và không bỏ qua mọi quy tắc dependency. Ví dụ, một lớp package-private vẫn không thể được import từ package khác theo quy tắc Java; `allowedDependencies` của module sử dụng cũng tiếp tục có ý nghĩa riêng.
+`OPEN` does not change Java visibility, does not automatically create beans, and does not bypass all dependency rules. For example, a package-private class still cannot be imported from another package under Java rules; the consuming module's `allowedDependencies` also continues to apply independently.
 
-## 7. Đặt annotation ở đâu?
+## 7. Where to Place the Annotation?
 
-### Java: package-info.java
+### Java: `package-info.java`
 
-Với Java, cách phổ biến là đặt annotation trong `package-info.java` tại package gốc của module:
+In Java, the common approach is to place the annotation in `package-info.java` at the root package of the module:
 
 ```text
 src/main/java/com/example/shop/orders/
@@ -168,23 +168,23 @@ src/main/java/com/example/shop/orders/
     └── OrderService.java
 ```
 
-Nội dung `package-info.java`:
+Contents of `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
     id = "orders",
-    displayName = "Quản lý đơn hàng",
+    displayName = "Order Management",
     allowedDependencies = {"catalog", "inventory::api"},
     type = org.springframework.modulith.ApplicationModule.Type.CLOSED
 )
 package com.example.shop.orders;
 ```
 
-Annotation đặt ở package gốc mô tả module `orders` và áp dụng cho module đó. Không đặt nó trong `orders.internal` nếu mục đích là cấu hình toàn module.
+The annotation placed at the root package describes the `orders` module and applies to that module. Do not place it in `orders.internal` if the intent is to configure the entire module.
 
-### Kotlin: đặt annotation trên type ở module root
+### Kotlin: Placing the Annotation on a Type at the Module Root
 
-Kotlin không có `package-info.java`. Có thể đặt `@ApplicationModule` trên một type nằm trong package gốc của module:
+Kotlin does not have `package-info.java`. You can place `@ApplicationModule` on a type located in the module's root package:
 
 ```kotlin
 package com.example.shop.orders
@@ -193,33 +193,33 @@ import org.springframework.modulith.ApplicationModule
 
 @ApplicationModule(
     id = "orders",
-    displayName = "Quản lý đơn hàng",
+    displayName = "Order Management",
     allowedDependencies = ["catalog", "inventory::api"],
     type = ApplicationModule.Type.CLOSED
 )
 class ModuleMetadata
 ```
 
-Type metadata này cần nằm trong module root package để Spring Modulith nhận diện thông tin cho đúng module.
+This metadata type needs to reside in the module root package so that Spring Modulith associates the information with the right module.
 
-## 8. `@ApplicationModule` và chiến lược phát hiện module
+## 8. `@ApplicationModule` and Module Detection Strategies
 
-Cần phân biệt việc phát hiện module với việc tùy chỉnh metadata của module:
+It is important to distinguish module detection from customizing module metadata:
 
-- Với chiến lược mặc định `direct-subpackages`, các package con trực tiếp của application root package được nhận diện là module. `@ApplicationModule` bổ sung metadata hoặc quy tắc cho những module đó.
-- Với chiến lược `explicitly-annotated`, chỉ các package được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module` mới được nhận diện theo chiến lược tường minh.
+- With the default `direct-subpackages` strategy, direct sub-packages of the application root package are recognized as modules. `@ApplicationModule` adds metadata or rules to those modules.
+- With the `explicitly-annotated` strategy, only packages marked with `@ApplicationModule` or jMolecules `@Module` are recognized under the explicit strategy.
 
-Có thể bật explicit detection trong `application.properties`:
+You can enable explicit detection in `application.properties`:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Do đó, không nên cho rằng chỉ cần thêm `@ApplicationModule` là package ở bất kỳ vị trí nào cũng tự trở thành application module. Phạm vi và cách phát hiện vẫn phụ thuộc detection strategy đang được cấu hình.
+Therefore, you should not assume that simply adding `@ApplicationModule` will automatically turn a package at any arbitrary location into an application module. Scope and detection behavior still depend on the configured detection strategy.
 
-## 9. Kiểm tra các thuộc tính bằng ApplicationModules
+## 9. Verifying Attributes with `ApplicationModules`
 
-Sau khi khai báo annotation, ta có thể tạo mô hình và gọi `verify()` trong bài kiểm thử kiến trúc:
+After declaring the annotation, you can build the model and call `verify()` in an architecture test:
 
 ```java
 package com.example.shop;
@@ -239,30 +239,30 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc mà mô hình đang áp dụng, bao gồm dependency giữa module, truy cập package nội bộ và chu trình phụ thuộc. Nếu module khai báo `allowedDependencies`, các dependency thực tế cần phù hợp với allow-list.
+`verify()` checks the architectural rules enforced by the model, including inter-module dependencies, internal package access, and dependency cycles. If a module declares `allowedDependencies`, its actual dependencies must conform to the allow-list.
 
-Khi kiểm tra lỗi, hãy xem lại từng thuộc tính theo câu hỏi:
+When investigating errors, review each attribute with these questions:
 
-- `id`: module được nhận diện bằng định danh nào và cấu hình tham chiếu đã dùng đúng tên chưa?
-- `displayName`: tên hiển thị có diễn đạt đúng trách nhiệm nghiệp vụ không?
-- `allowedDependencies`: module có được phép dùng module hoặc named interface đang tham chiếu không?
-- `type`: module có nên được đóng kín hay đang cần trạng thái open tạm thời?
+- `id`: under what identifier is the module recognized, and do referencing configurations use the exact name?
+- `displayName`: does the display name accurately express the business responsibility?
+- `allowedDependencies`: is the module allowed to use the module or named interface it is referencing?
+- `type`: should the module be closed, or does it temporarily need an open state?
 
-## 10. Những lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng `displayName` trong `allowedDependencies` | Không khớp tên định danh module | Dùng logical module name mà Spring Modulith nhận diện, không dùng nhãn hiển thị |
-| Đặt `id` chứa `::` | Xung đột cú pháp phân tách named interface | Chọn id không có dấu `::` |
-| Khai báo `allowedDependencies = {}` khi muốn không giới hạn | Cấm dependency đến mọi application module khác | Bỏ thuộc tính để dùng giá trị mặc định |
-| Cho rằng `@ApplicationModule` luôn tự phát hiện module | Package có thể không được chọn bởi detection strategy hiện tại | Kiểm tra `spring.modulith.detection-strategy` và vị trí package |
-| Đánh dấu mọi module là `OPEN` | Giảm khả năng bảo vệ internal package và bỏ module khỏi cycle detection | Chỉ dùng OPEN cho nhu cầu chuyển đổi legacy có kế hoạch |
-| Đặt annotation ở sub-package nội bộ | Metadata có thể gắn với sai phạm vi module | Đặt ở module root package hoặc type metadata tại đó |
+| Using `displayName` in `allowedDependencies` | Does not match the module identifier name | Use the logical module name recognized by Spring Modulith, not the display label |
+| Setting an `id` containing `::` | Conflicts with the named interface separator syntax | Choose an id without `::` |
+| Declaring `allowedDependencies = {}` when wanting no restrictions | Prohibits dependencies on all other application modules | Omit the attribute to use the default value |
+| Assuming `@ApplicationModule` always auto-detects a module | The package might not be selected by the current detection strategy | Check `spring.modulith.detection-strategy` and the package location |
+| Marking every module as `OPEN` | Weakens internal package protection and excludes modules from cycle detection | Only use OPEN for planned legacy migration needs |
+| Placing the annotation in an internal sub-package | Metadata may attach to the wrong module scope | Place it in the module root package or a metadata type there |
 
-## 11. Quy trình sử dụng
+## 11. Usage Workflow
 
-Khi cấu hình một application module, hãy xác định package root và trách nhiệm nghiệp vụ trước. Sau đó chọn `id` ổn định, `displayName` dễ hiểu, chỉ khai báo `allowedDependencies` khi muốn giới hạn hướng phụ thuộc, và giữ `type = CLOSED` trừ khi có lý do chuyển đổi cụ thể.
+When configuring an application module, first identify the root package and business responsibility. Then choose a stable `id`, a clear `displayName`, only declare `allowedDependencies` when you want to restrict dependency directions, and keep `type = CLOSED` unless there is a specific migration reason.
 
-Đặt annotation ở `package-info.java` của module trong Java hoặc type metadata ở module root trong Kotlin. Cuối cùng, tạo `ApplicationModules` và chạy `verify()` để xác nhận metadata cùng các quy tắc đã khai báo phù hợp với package tree và dependency thực tế.
+Place the annotation in the module's `package-info.java` in Java or on a metadata type at the module root in Kotlin. Finally, construct `ApplicationModules` and run `verify()` to confirm that the declared metadata and rules align with the package tree and actual dependencies.
 
-Tài liệu tham khảo: [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html), [ApplicationModule Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html), [ApplicationModule.Type Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.Type.html).
+References: [Spring Modulith – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html), [ApplicationModule Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html), [ApplicationModule.Type Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.Type.html).

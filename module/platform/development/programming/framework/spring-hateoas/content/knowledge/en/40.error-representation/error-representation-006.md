@@ -1,43 +1,43 @@
-# Mã lỗi và relation trong Spring HATEOAS
+# Error Codes and Relations in Spring HATEOAS
 
-Một REST API cần trả lỗi đủ rõ để client biết chuyện gì đã xảy ra và có thể xử lý tiếp theo cách nào. HTTP status cho biết nhóm kết quả ở mức giao thức, nhưng đôi khi chưa giải thích được lỗi nghiệp vụ cụ thể. Ví dụ, 409 Conflict có thể xuất hiện khi đơn hàng đã giao nên không thể hủy, khi tên người dùng đã tồn tại hoặc khi phiên bản dữ liệu bị xung đột. Client cần một định danh lỗi ổn định để phân biệt những trường hợp này.
+A REST API needs to return errors clearly enough for clients to understand what happened and how to proceed next. The HTTP status indicates the outcome category at the protocol level, but sometimes does not explain the specific business error. For example, `409 Conflict` can occur when an order has already shipped and cannot be canceled, when a username is already taken, or when a data version conflicts. Clients need a stable error identifier to distinguish these cases.
 
-Trong API dùng Spring HATEOAS, lỗi còn có thể cung cấp các relation dẫn tới tài liệu trợ giúp, trạng thái tài nguyên hoặc bước tiếp theo. Thiết kế tốt cần tách mã lỗi máy đọc được khỏi thông điệp dành cho con người, đồng thời công bố link có semantics rõ ràng. Bài này dùng RFC 9457 Problem Details làm nền tảng, bổ sung mã lỗi riêng của ứng dụng và trình bày cách cung cấp relation cho response lỗi.
+In an API using Spring HATEOAS, errors can also provide relations leading to help documentation, resource state, or next steps. Good design separates machine-readable error codes from human-facing messages while publishing links with clear semantics. This lesson uses RFC 9457 Problem Details as the foundation, adds application-specific error codes, and explains how to provide relations in error responses.
 
-## 1. Vì sao cần mã lỗi ngoài HTTP status?
+## 1. Why Are Error Codes Needed Beyond HTTP Statuses?
 
-HTTP status mô tả kết quả ở cấp giao thức:
+The HTTP status describes the outcome at the protocol level:
 
-| Status | Ý nghĩa tổng quát | Ví dụ trong API đơn hàng |
+| Status | General Meaning | Example in an Order API |
 | --- | --- | --- |
-| 400 Bad Request | Request không hợp lệ về cú pháp hoặc cấu trúc. | JSON không parse được hoặc tham số sai định dạng. |
-| 401 Unauthorized | Request thiếu thông tin xác thực hợp lệ. | Access token thiếu hoặc hết hạn. |
-| 403 Forbidden | Server hiểu request nhưng từ chối quyền thực hiện. | Người dùng không được phép hủy đơn của người khác. |
-| 404 Not Found | Không tìm thấy resource hoặc server không muốn tiết lộ sự tồn tại của nó. | Mã đơn hàng không tồn tại. |
-| 409 Conflict | Request xung đột với trạng thái hiện tại của resource. | Đơn đã giao nên không thể hủy. |
-| 422 Unprocessable Content | Nội dung request hợp lệ về cú pháp nhưng không xử lý được theo ngữ nghĩa. | Trường ngày giao có giá trị không hợp lệ theo quy tắc nghiệp vụ. |
-| 429 Too Many Requests | Client gửi quá nhiều request trong khoảng thời gian nhất định. | Vượt giới hạn tạo đơn. |
-| 503 Service Unavailable | Server tạm thời không thể xử lý. | Dịch vụ phụ thuộc đang bảo trì. |
+| `400 Bad Request` | Request is syntactically or structurally invalid. | Unparseable JSON or malformed parameter. |
+| `401 Unauthorized` | Request lacks valid authentication credentials. | Missing or expired access token. |
+| `403 Forbidden` | Server understood the request but denies permission. | User is not allowed to cancel someone else's order. |
+| `404 Not Found` | Resource not found or server chooses not to disclose its existence. | Order ID does not exist. |
+| `409 Conflict` | Request conflicts with the current state of the resource. | Order has shipped so it cannot be canceled. |
+| `422 Unprocessable Content` | Request content is syntactically valid but semantically unprocessable. | Delivery date field violates business rules. |
+| `429 Too Many Requests` | Client sent too many requests within a time window. | Order creation rate limit exceeded. |
+| `503 Service Unavailable` | Server is temporarily unable to process requests. | Dependent service is under maintenance. |
 
-Một status có thể đại diện cho nhiều lỗi khác nhau. Nếu client chỉ kiểm tra 409, nó không thể biết nên yêu cầu người dùng chọn tên khác hay thông báo đơn hàng đã chuyển trạng thái. Mã lỗi nghiệp vụ cung cấp phân loại chi tiết hơn, ví dụ ORDER_ALREADY_SHIPPED hoặc USERNAME_ALREADY_TAKEN.
+A single status can represent many different errors. If a client only checks `409`, it cannot tell whether to ask the user to choose another username or inform them that the order state has changed. Business error codes provide finer-grained classification, such as `ORDER_ALREADY_SHIPPED` or `USERNAME_ALREADY_TAKEN`.
 
-Mã lỗi không thay thế HTTP status. Hãy dùng status đúng với semantics HTTP, sau đó dùng mã lỗi để định danh nguyên nhân cụ thể trong nhóm status đó.
+Error codes do not replace HTTP statuses. Use the status that matches HTTP semantics, then use the error code to identify the specific cause within that status category.
 
 ## 2. RFC 9457 Problem Details
 
-RFC 9457 định nghĩa cấu trúc Problem Details cho HTTP API. Spring Framework hỗ trợ cấu trúc này qua ProblemDetail, ErrorResponse, ErrorResponseException và ResponseEntityExceptionHandler.
+RFC 9457 defines the Problem Details structure for HTTP APIs. Spring Framework supports this structure via `ProblemDetail`, `ErrorResponse`, `ErrorResponseException`, and `ResponseEntityExceptionHandler`.
 
-Một Problem Details JSON thường có các thành viên:
+A Problem Details JSON object typically contains these members:
 
-| Thành viên | Ý nghĩa |
+| Member | Meaning |
 | --- | --- |
-| type | URI định danh loại lỗi; đây là định danh chính của problem type. |
-| title | Tóm tắt ngắn gọn loại lỗi. |
-| status | HTTP status được mô tả trong body. |
-| detail | Giải thích cụ thể cho lần xảy ra lỗi này. |
-| instance | URI reference định danh lần xảy ra lỗi cụ thể. |
+| `type` | URI identifying the error type; this is the primary identifier of the problem type. |
+| `title` | Short summary of the error type. |
+| `status` | HTTP status described in the body. |
+| `detail` | Specific explanation for this error occurrence. |
+| `instance` | URI reference identifying the specific error occurrence. |
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -45,91 +45,91 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-already-shipped",
-  "title": "Không thể hủy đơn hàng đã giao",
+  "title": "Cannot cancel a shipped order",
   "status": 409,
-  "detail": "Đơn hàng đã được chuyển sang trạng thái SHIPPED.",
+  "detail": "The order has already transitioned to SHIPPED.",
   "instance": "urn:uuid:8c9a1a9e-83db-4fcb-8d42-6a1d0b2a3f10"
 }
 ~~~
 
-type định danh loại lỗi, còn instance định danh một lần xảy ra cụ thể. Nhiều request có thể cùng type nhưng mỗi occurrence có instance khác nhau. Khi không có type, RFC 9457 mặc định dùng about:blank, nghĩa là problem không có semantics bổ sung ngoài HTTP status.
+`type` identifies the error category, whereas `instance` identifies a specific occurrence. Many requests can share the same `type`, but each occurrence has a distinct `instance`. When `type` is omitted, RFC 9457 defaults to `about:blank`, meaning the problem carries no additional semantics beyond the HTTP status.
 
-## 3. Phân biệt type URI và mã lỗi ứng dụng
+## 3. Distinguishing the type URI and Application Error Codes
 
-Trong response lỗi có thể xuất hiện cả type và code, nhưng hai trường này cần có vai trò rõ ràng:
+Both `type` and `code` can appear in an error response, and each should have a clear role:
 
-- type là định danh chuẩn của problem type theo RFC 9457. Client dùng URI này làm định danh chính.
-- code là extension do API định nghĩa, thường là token ngắn như ORDER_ALREADY_SHIPPED, hữu ích cho logging, mapping giao diện hoặc tương thích với hệ thống nội bộ.
-- title và detail dành cho con người; client không nên phân tích chuỗi này để quyết định logic.
+- `type` is the standard identifier of the problem type per RFC 9457. Clients use this URI as the primary identifier.
+- `code` is an API-defined extension, usually a short token such as `ORDER_ALREADY_SHIPPED`, useful for logging, UI mapping, or compatibility with internal systems.
+- `title` and `detail` are for humans; clients should not parse these strings to drive branching logic.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "type": "https://api.example.com/problems/order-already-shipped",
-  "title": "Không thể hủy đơn hàng đã giao",
+  "title": "Cannot cancel a shipped order",
   "status": 409,
-  "detail": "Đơn hàng đã được chuyển sang trạng thái SHIPPED.",
+  "detail": "The order has already transitioned to SHIPPED.",
   "instance": "urn:uuid:8c9a1a9e-83db-4fcb-8d42-6a1d0b2a3f10",
   "code": "ORDER_ALREADY_SHIPPED"
 }
 ~~~
 
-Không tạo một mã mới cho mỗi lần request. ORDER_ALREADY_SHIPPED phải ổn định qua nhiều lần xảy ra và không chứa ID đơn hàng, username, timestamp hoặc dữ liệu riêng tư. Thông tin occurrence thuộc instance hoặc các trường correlation riêng.
+Do not generate a new code for every request. `ORDER_ALREADY_SHIPPED` must remain stable across occurrences and must not contain order IDs, usernames, timestamps, or private data. Occurrence details belong in `instance` or separate correlation fields.
 
-Nếu API đã chọn type URI làm định danh đủ dùng, không bắt buộc phải thêm code. Nếu thêm code, hãy duy trì mapping một-một hoặc được tài liệu hóa giữa code và type để tránh hai định danh mâu thuẫn.
+If the API already treats the `type` URI as a sufficient identifier, adding `code` is optional. If you do add `code`, maintain a one-to-one or documented mapping between `code` and `type` to prevent the two identifiers from contradicting each other.
 
-Nên dùng absolute URI ổn định cho type. Nếu URI dùng HTTP hoặc HTTPS và có thể truy cập, tài liệu tại đó nên giải thích problem type và cách khắc phục. Client không nên tự động gọi type URI trong luồng xử lý thông thường; chỉ công cụ hỗ trợ developer mới nên truy cập khi cần tra cứu.
+Use a stable absolute URI for `type`. If the URI uses HTTP or HTTPS and is dereferenceable, the documentation served there should explain the problem type and how to resolve it. Clients should not automatically fetch the `type` URI during normal request flows; only developer support tools should access it when needed for lookup.
 
-## 4. Thiết kế taxonomy mã lỗi
+## 4. Designing an Error Code Taxonomy
 
-Một taxonomy hữu ích thường nhóm mã theo domain hoặc resource, sau đó mô tả điều kiện nghiệp vụ cụ thể:
+A practical taxonomy usually groups codes by domain or resource, then describes the specific business condition:
 
-| Mã lỗi | HTTP status | Ý nghĩa |
+| Error Code | HTTP Status | Meaning |
 | --- | --- | --- |
-| ORDER_NOT_FOUND | 404 | Không tìm thấy đơn hàng. |
-| ORDER_ALREADY_SHIPPED | 409 | Không thể hủy đơn đã giao. |
-| ORDER_VERSION_CONFLICT | 409 | Phiên bản đơn hàng không còn mới nhất. |
-| ORDER_INVALID_TRANSITION | 409 | Chuyển trạng thái không hợp lệ. |
-| CUSTOMER_SUSPENDED | 403 hoặc 409 tùy semantics | Khách hàng bị tạm khóa nên không thể thực hiện thao tác. |
-| VALIDATION_FAILED | 400 hoặc 422 theo hợp đồng | Dữ liệu đầu vào không đạt validation. |
-| RATE_LIMIT_EXCEEDED | 429 | Vượt giới hạn request. |
+| `ORDER_NOT_FOUND` | 404 | Order was not found. |
+| `ORDER_ALREADY_SHIPPED` | 409 | Cannot cancel an order that has already shipped. |
+| `ORDER_VERSION_CONFLICT` | 409 | Order version is no longer the latest. |
+| `ORDER_INVALID_TRANSITION` | 409 | Invalid state transition. |
+| `CUSTOMER_SUSPENDED` | 403 or 409 depending on semantics | Customer is suspended and cannot perform the operation. |
+| `VALIDATION_FAILED` | 400 or 422 per contract | Input data failed validation. |
+| `RATE_LIMIT_EXCEEDED` | 429 | Request rate limit exceeded. |
 
-Chọn status dựa trên semantics HTTP, không dựa vào tên mã lỗi. Ví dụ ORDER_ALREADY_SHIPPED thường phù hợp với 409 Conflict vì request xung đột với trạng thái hiện tại của đơn hàng.
+Choose the status based on HTTP semantics, not the error code name. For instance, `ORDER_ALREADY_SHIPPED` usually fits `409 Conflict` because the request conflicts with the order's current state.
 
-Quy tắc đặt mã:
+Naming guidelines:
 
-- Viết hoa và dùng dấu gạch dưới để dễ đọc.
-- Không đưa thông tin động vào mã.
-- Không tái sử dụng mã cũ cho ý nghĩa khác.
-- Không phụ thuộc mã vào tên class exception hoặc tên package Java.
-- Công bố danh sách mã, status tương ứng và hành vi client nên thực hiện.
-- Giữ mã ổn định trong suốt vòng đời API version đã cam kết.
+- Use uppercase with underscores for readability.
+- Do not include dynamic values in codes.
+- Do not reuse an old code for a different meaning.
+- Do not couple codes to Java exception class names or package names.
+- Publish the list of codes, corresponding statuses, and recommended client behavior.
+- Keep codes stable throughout the committed API version lifecycle.
 
-## 5. Dùng ProblemDetail trong Spring Framework
+## 5. Using ProblemDetail in Spring Framework
 
-Spring Framework cung cấp ProblemDetail để biểu diễn RFC 9457. Có thể tạo body bằng forStatusAndDetail, đặt type/title/instance và thêm extension member bằng setProperty.
+Spring Framework provides `ProblemDetail` to represent RFC 9457. You can create the body with `forStatusAndDetail`, set `type`/`title`/`instance`, and add extension members with `setProperty`.
 
 ~~~java
 ProblemDetail problem = ProblemDetail.forStatusAndDetail(
         HttpStatus.CONFLICT,
-        "Đơn hàng đã được chuyển sang trạng thái SHIPPED."
+        "The order has already transitioned to SHIPPED."
 );
 
 problem.setType(URI.create(
         "https://api.example.com/problems/order-already-shipped"));
-problem.setTitle("Không thể hủy đơn hàng đã giao");
+problem.setTitle("Cannot cancel a shipped order");
 problem.setInstance(URI.create("urn:uuid:" + UUID.randomUUID()));
 problem.setProperty("code", "ORDER_ALREADY_SHIPPED");
 ~~~
 
-Với Jackson được Spring cấu hình cho Problem Details, các extension trong properties được serialize thành các thuộc tính cấp cao nhất của JSON. Vì vậy code xuất hiện cùng type, title, status và các thành viên chuẩn.
+With Jackson configured by Spring for Problem Details, entries in `properties` are serialized as top-level JSON attributes. Thus `code` appears alongside `type`, `title`, `status`, and the other standard members.
 
-instance cần định danh occurrence. Có thể dùng URI dạng urn:uuid: nếu client chỉ cần một mã tham chiếu duy nhất; nếu cung cấp URI có thể truy cập để xem chi tiết occurrence, hãy bảo vệ endpoint đó theo chính sách bảo mật. Không dùng đường dẫn resource chung làm instance nếu nó không phân biệt được từng lần lỗi.
+`instance` should identify the occurrence. You can use a `urn:uuid:` URI if the client only needs a unique reference identifier; if you provide a dereferenceable URI to inspect occurrence details, protect that endpoint according to your security policy. Do not use a generic resource path as `instance` if it cannot distinguish individual error occurrences.
 
-## 6. Xử lý exception tập trung bằng @RestControllerAdvice
+## 6. Centralizing Exception Handling with @RestControllerAdvice
 
-Không nên tạo Problem Details khác nhau ở từng controller. Một exception handler tập trung giúp giữ status, type, code và định dạng ổn định:
+Avoid constructing Problem Details separately in every controller. A centralized exception handler keeps status, `type`, `code`, and formatting consistent:
 
 ~~~java
 @RestControllerAdvice
@@ -141,12 +141,12 @@ class ApiExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT,
-                "Đơn hàng đã được giao nên không thể hủy."
+                "The order has already shipped and cannot be canceled."
         );
 
         problem.setType(URI.create(
                 "https://api.example.com/problems/order-already-shipped"));
-        problem.setTitle("Không thể hủy đơn hàng đã giao");
+        problem.setTitle("Cannot cancel a shipped order");
         problem.setInstance(URI.create("urn:uuid:" + UUID.randomUUID()));
         problem.setProperty("code", "ORDER_ALREADY_SHIPPED");
 
@@ -157,18 +157,18 @@ class ApiExceptionHandler {
 }
 ~~~
 
-Ví dụ giả định OrderAlreadyShippedException là exception nghiệp vụ được service ném ra. Controller không cần biết cách tạo JSON lỗi; nó chỉ gọi use case và để exception handler chuyển lỗi thành HTTP response.
+This example assumes `OrderAlreadyShippedException` is a business exception thrown by a service. The controller does not need to know how to build error JSON; it simply invokes the use case and lets the exception handler convert errors into HTTP responses.
 
-Trong ứng dụng thực tế, có thể dùng ResponseEntityExceptionHandler làm base class để xử lý các exception MVC chuẩn, sau đó bổ sung handler cho exception nghiệp vụ. Spring MVC cũng cung cấp ErrorResponse để exception đóng gói status, headers và ProblemDetail body.
+In real applications, you can use `ResponseEntityExceptionHandler` as a base class to handle standard MVC exceptions, then add handlers for business exceptions. Spring MVC also provides `ErrorResponse` so exceptions can encapsulate status, headers, and a `ProblemDetail` body.
 
-## 7. Giữ status HTTP và status trong body nhất quán
+## 7. Keeping HTTP Status and Body Status Consistent
 
-Response có hai nơi thể hiện status:
+A response conveys status in two places:
 
-- HTTP status line, ví dụ 409 Conflict.
-- Thành viên status trong Problem Details body.
+- The HTTP status line, e.g., `409 Conflict`.
+- The `status` member in the Problem Details body.
 
-Hai giá trị phải nhất quán. Khi tạo ProblemDetail bằng forStatus hoặc forStatusAndDetail, status được đặt từ đối số. Khi tạo ResponseEntity, hãy dùng cùng status đó:
+Both values must match. When creating `ProblemDetail` via `forStatus` or `forStatusAndDetail`, `status` is populated from the argument. When building a `ResponseEntity`, use that same status:
 
 ~~~java
 return ResponseEntity.status(problem.getStatus())
@@ -176,47 +176,47 @@ return ResponseEntity.status(problem.getStatus())
         .body(problem);
 ~~~
 
-Không trả HTTP 200 với body có status: 409. Client, proxy, monitoring và retry policy dựa vào HTTP status thực tế; body chỉ bổ sung chi tiết.
+Never return HTTP `200` with a body containing `status: 409`. Clients, proxies, monitoring, and retry policies rely on the actual HTTP status; the body only adds detail.
 
-## 8. Mã lỗi validation và danh sách lỗi theo field
+## 8. Validation Error Codes and Field-Level Error Lists
 
-Một request có thể có nhiều validation error. RFC 9457 cho phép problem type định nghĩa extension member, ví dụ errors, chứa danh sách lỗi theo vị trí trong request.
+A single request can have multiple validation errors. RFC 9457 allows a problem type to define an extension member, such as `errors`, containing a list of errors keyed by location in the request.
 
 ~~~json
 {
   "type": "https://api.example.com/problems/validation-failed",
-  "title": "Dữ liệu gửi lên không hợp lệ",
+  "title": "Submitted data is invalid",
   "status": 422,
-  "detail": "Có hai trường cần được sửa.",
+  "detail": "Two fields need to be corrected.",
   "instance": "urn:uuid:4e4cfa3a-95c4-4d74-bd7b-2e0e4e16c770",
   "code": "VALIDATION_FAILED",
   "errors": [
     {
       "code": "EMAIL_INVALID",
       "pointer": "#/email",
-      "detail": "Email không đúng định dạng."
+      "detail": "Email format is invalid."
     },
     {
       "code": "QUANTITY_OUT_OF_RANGE",
       "pointer": "#/quantity",
-      "detail": "Số lượng phải lớn hơn 0."
+      "detail": "Quantity must be greater than 0."
     }
   ]
 }
 ~~~
 
-pointer có thể dùng JSON Pointer để chỉ vị trí trong request body. Client nên dùng code để xác định loại lỗi và pointer để gắn thông báo vào field tương ứng. Không yêu cầu client phân tích detail, vì thông điệp có thể được dịch hoặc chỉnh sửa.
+`pointer` can use a JSON Pointer to indicate the location in the request body. Clients should use `code` to identify the error kind and `pointer` to bind the message to the corresponding field. Do not require clients to parse `detail`, since messages may be localized or revised.
 
-Nếu API dùng 400 Bad Request cho validation, hãy giữ status đó nhất quán trong contract. Nếu chọn 422 Unprocessable Content, tài liệu cần giải thích rõ trường hợp nào dùng 422 và test phải khóa semantics đó.
+If the API uses `400 Bad Request` for validation, keep that status consistent across the contract. If choosing `422 Unprocessable Content`, clearly document when `422` applies and lock those semantics down with tests.
 
-## 9. Mã lỗi phải ổn định, thông điệp có thể thay đổi
+## 9. Error Codes Must Be Stable, Messages Can Change
 
-Client có thể dùng mã lỗi để chọn hành vi:
+Clients can use the error code to choose behavior:
 
 ~~~java
 switch (problem.code()) {
     case "ORDER_ALREADY_SHIPPED" ->
-            showMessage("Đơn hàng đã được giao.");
+            showMessage("The order has already been shipped.");
     case "ORDER_VERSION_CONFLICT" ->
             reloadOrder();
     case "VALIDATION_FAILED" ->
@@ -226,21 +226,21 @@ switch (problem.code()) {
 }
 ~~~
 
-Ví dụ minh họa logic phía client. Mã lỗi là token ổn định; nội dung hiển thị có thể đến từ localization resource của client hoặc từ title/detail đã được server bản địa hóa.
+This example illustrates client-side logic. The error code is a stable token; display text can come from the client's localization resources or from server-localized `title`/`detail` fields.
 
-Không dùng câu thông báo làm khóa logic. Thay đổi dấu câu, ngôn ngữ hoặc cách diễn đạt không nên buộc client phát hành lại. Cũng không đưa stack trace, tên class, SQL, hostname nội bộ hoặc thông tin xác thực vào detail.
+Do not use message sentences as logic keys. Changing punctuation, language, or wording should never force clients to re-release. Also never put stack traces, class names, SQL, internal hostnames, or credentials into `detail`.
 
-## 10. Relation trong response lỗi có tác dụng gì?
+## 10. What Purpose Do Relations in Error Responses Serve?
 
-Một response lỗi vẫn có thể giúp client điều hướng hoặc khắc phục vấn đề. Relation có thể dẫn tới:
+An error response can still help clients navigate or resolve the issue. Relations can point to:
 
-- help: hướng dẫn người dùng hoặc client xử lý loại lỗi.
-- describedby: tài liệu mô tả problem type hoặc cấu trúc lỗi.
-- Relation mở rộng có URI tuyệt đối: tài nguyên nghiệp vụ riêng của API, ví dụ quy trình khiếu nại hoặc yêu cầu hỗ trợ.
+- `help`: guides users or clients on how to handle the error type.
+- `describedby`: documentation describing the problem type or error structure.
+- Extension relations with absolute URIs: API-specific business resources, such as a dispute workflow or support request.
 
-Relation cho biết ý nghĩa của link; href cho biết đích đến. Không đặt tên relation theo tên method Java hoặc tên controller nếu client cần hiểu semantics lâu dài.
+The relation indicates the link's meaning; `href` indicates the destination. Do not name relations after Java methods or controller names if clients are expected to understand the semantics long-term.
 
-Ví dụ response có thể công bố link tới tài liệu lỗi bằng HTTP Link header:
+For example, a response can advertise links to error documentation using the HTTP `Link` header:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -249,11 +249,11 @@ Link: <https://docs.example.com/problems/order-already-shipped>; rel="describedb
 Link: <https://support.example.com/orders>; rel="help"
 ~~~
 
-RFC 9457 không bắt buộc một cấu trúc link cụ thể trong Problem Details body. Link header dùng Web Linking để công bố relation mà không thay đổi cấu trúc chuẩn của application/problem+json.
+RFC 9457 does not mandate a specific link structure inside the Problem Details body. The `Link` header uses Web Linking to advertise relations without altering the standard `application/problem+json` structure.
 
-## 11. Thêm Link header bằng Spring
+## 11. Adding Link Headers with Spring
 
-Có thể thêm nhiều link relation vào response lỗi qua HttpHeaders:
+You can add multiple link relations to an error response via `HttpHeaders`:
 
 ~~~java
 HttpHeaders headers = new HttpHeaders();
@@ -268,51 +268,51 @@ return ResponseEntity.status(HttpStatus.CONFLICT)
         .body(problem);
 ~~~
 
-Mỗi header Link có một target URI và relation. Hãy dùng relation đã đăng ký khi semantics phù hợp; với relation riêng của API, dùng URI tuyệt đối để tránh xung đột tên. Đảm bảo các URI tài liệu ổn định và không chứa token hoặc thông tin người dùng.
+Each `Link` header has a target URI and a relation. Use registered relations when the semantics fit; for API-specific relations, use absolute URIs to avoid name collisions. Ensure documentation URIs are stable and contain no tokens or user data.
 
-Khi dùng Link header, client cần đọc response headers. Nếu muốn link nằm trong JSON body để client chỉ cần parse body, hãy định nghĩa extension member có schema rõ ràng và giữ schema đó ổn định.
+When using `Link` headers, clients must read response headers. If you want links inside the JSON body so clients only need to parse the body, define an extension member with an explicit schema and keep that schema stable.
 
-## 12. Khi nào nên dùng extension links trong Problem Details?
+## 12. When Should You Use Extension Links in Problem Details?
 
-Một API có thể định nghĩa extension member links:
+An API can define a `links` extension member:
 
 ~~~json
 {
   "type": "https://api.example.com/problems/payment-required",
-  "title": "Cần hoàn tất thanh toán",
+  "title": "Payment completion required",
   "status": 409,
   "code": "PAYMENT_REQUIRED",
   "links": [
     {
       "rel": "payment",
       "href": "https://api.example.com/orders/o-42/payment",
-      "title": "Mở quy trình thanh toán"
+      "title": "Open payment workflow"
     },
     {
       "rel": "help",
       "href": "https://docs.example.com/problems/payment-required",
-      "title": "Hướng dẫn thanh toán"
+      "title": "Payment guide"
     }
   ]
 }
 ~~~
 
-Đây là extension do ứng dụng định nghĩa, không phải thành viên chuẩn bắt buộc của RFC 9457. Tài liệu API cần mô tả kiểu dữ liệu, cardinality, quy tắc relation và cách client xử lý link chưa biết. Client phải bỏ qua extension mà nó không hiểu để API có thể bổ sung thông tin trong tương lai.
+This is an application-defined extension, not a mandatory standard member of RFC 9457. API documentation must describe the data type, cardinality, relation rules, and how clients handle unknown links. Clients must ignore extensions they do not understand so the API can add fields in the future.
 
-Nếu cần dùng link trong header và body, tránh để hai nơi công bố các URI mâu thuẫn. Chọn một nguồn chính hoặc định nghĩa rõ mục đích từng nơi.
+If links are needed in both headers and body, avoid publishing conflicting URIs in the two places. Pick one primary source or clearly define the purpose of each.
 
-## 13. Phân biệt Problem Details với HAL error representation
+## 13. Distinguishing Problem Details from HAL Error Representations
 
-application/problem+json và application/hal+json là hai media type có mục tiêu khác nhau:
+`application/problem+json` and `application/hal+json` are two media types with different goals:
 
-| Media type | Cấu trúc chính | Cách công bố link |
+| Media Type | Primary Structure | How Links Are Published |
 | --- | --- | --- |
-| application/problem+json | RFC 9457: type, title, status, detail, instance và extensions. | Có thể dùng HTTP Link header hoặc extension links do API định nghĩa. |
-| application/hal+json | HAL: payload, _links và có thể có _embedded. | Dùng link relation trong _links. |
+| `application/problem+json` | RFC 9457: `type`, `title`, `status`, `detail`, `instance`, and extensions. | Can use HTTP `Link` headers or API-defined `links` extensions. |
+| `application/hal+json` | HAL: payload, `_links`, and optionally `_embedded`. | Uses link relations inside `_links`. |
 
-ProblemDetail không tự biến thành HAL representation chỉ vì ứng dụng có Spring HATEOAS. Nếu response dùng application/problem+json, không tự ý thêm _links rồi giả định client hiểu semantics HAL. Nếu API muốn error body theo HAL, hãy định nghĩa một RepresentationModel riêng và công bố media type HAL một cách nhất quán.
+`ProblemDetail` does not automatically become a HAL representation just because the application uses Spring HATEOAS. If a response uses `application/problem+json`, do not arbitrarily add `_links` and assume clients understand HAL semantics. If an API wants a HAL error body, define a dedicated `RepresentationModel` and consistently advertise the HAL media type.
 
-Ví dụ model lỗi theo HAL:
+Example HAL error model:
 
 ~~~java
 class HalApiError extends RepresentationModel<HalApiError> {
@@ -333,26 +333,26 @@ class HalApiError extends RepresentationModel<HalApiError> {
 }
 ~~~
 
-Controller có thể thêm link help bằng Spring HATEOAS Link builder rồi trả HalApiError với status HTTP phù hợp và MediaTypes.HAL_JSON. Đây là một error contract riêng của ứng dụng; nó không tự động là RFC 9457 Problem Details. Hãy chọn một media type làm hợp đồng rõ ràng cho client.
+The controller can add a `help` link using Spring HATEOAS `Link` builders and return `HalApiError` with the appropriate HTTP status and `MediaTypes.HAL_JSON`. This is a custom application error contract; it is not automatically RFC 9457 Problem Details. Choose one media type as a clear contract for clients.
 
-## 14. Chọn relation phù hợp và tránh lạm dụng self
+## 14. Choosing Appropriate Relations and Avoiding Misuse of self
 
-Relation phải mô tả mục đích của link trong ngữ cảnh response lỗi:
+The relation must describe the link's purpose in the context of the error response:
 
-| Relation | Khi phù hợp | Ví dụ |
+| Relation | When Appropriate | Example |
 | --- | --- | --- |
-| help | Hướng dẫn cách xử lý lỗi. | Trang hướng dẫn hoàn tất thanh toán. |
-| describedby | Tài liệu mô tả cấu trúc hoặc loại lỗi. | Tài liệu problem type ORDER_ALREADY_SHIPPED. |
-| about | Resource là chủ thể được nói tới bởi response/link. | Resource đơn hàng liên quan tới lỗi. |
-| URI relation riêng | Hành động hoặc tài nguyên đặc thù của domain. | https://api.example.com/rels/request-review. |
+| `help` | Guides how to resolve the error. | Guide page for completing payment. |
+| `describedby` | Documentation describing the error structure or type. | Documentation for problem type `ORDER_ALREADY_SHIPPED`. |
+| `about` | Resource that is the subject referred to by the response/link. | The order resource related to the error. |
+| Custom relation URI | Domain-specific action or resource. | `https://api.example.com/rels/request-review`. |
 
-Không dùng self cho trang trợ giúp chỉ vì đó là link duy nhất. self phải trỏ tới chính resource được biểu diễn. Problem Details instance đã định danh occurrence; nếu occurrence có endpoint riêng, hãy công bố link relation rõ ràng tới endpoint đó.
+Do not use `self` for a help page simply because it is the only link. `self` must point to the represented resource itself. Problem Details `instance` already identifies the occurrence; if the occurrence has its own endpoint, advertise an explicit link relation to that endpoint.
 
-Không đặt relation retry nếu link không thực sự mô tả một request có thể lặp lại. Với lỗi tạm thời, HTTP Retry-After có thể phù hợp hơn để chỉ thời điểm client nên thử lại.
+Do not assign the `retry` relation if the link does not genuinely describe a repeatable request. For transient errors, HTTP `Retry-After` may be more appropriate to indicate when the client should retry.
 
-## 15. Mã lỗi và relation cho lỗi có thể khắc phục
+## 15. Error Codes and Relations for Recoverable Errors
 
-Một error response hữu ích không chỉ nói request thất bại mà còn giúp client khám phá bước tiếp theo. Ví dụ thanh toán chưa hoàn tất:
+A useful error response not only states that the request failed, but also helps the client discover the next step. Example of an incomplete payment:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -362,36 +362,36 @@ Link: <https://docs.example.com/problems/payment-required>; rel="help"
 
 {
   "type": "https://api.example.com/problems/payment-required",
-  "title": "Cần hoàn tất thanh toán",
+  "title": "Payment completion required",
   "status": 409,
-  "detail": "Đơn hàng chưa được thanh toán.",
+  "detail": "The order has not been paid yet.",
   "instance": "urn:uuid:cb0d8a80-3c3a-42f4-9d8d-7c9a8f3e47f0",
   "code": "PAYMENT_REQUIRED"
 }
 ~~~
 
-Client có thể dựa vào code hoặc type để nhận diện vấn đề, rồi theo relation payment để tiếp tục. Server vẫn phải kiểm tra quyền và trạng thái khi client gọi link đó; việc công bố link không phải là authorization.
+The client can rely on `code` or `type` to recognize the issue, then follow the `payment` relation to continue. The server must still verify permissions and state when the client calls that link; advertising a link is not authorization.
 
-Nếu không có hành động nào phù hợp, không cần tạo link giả. Một response lỗi chỉ nên công bố những relation có đích đến và semantics thực sự hữu ích.
+If no action is appropriate, do not invent dummy links. An error response should only publish relations whose destinations and semantics are genuinely useful.
 
-## 16. Không tiết lộ thông tin nhạy cảm trong lỗi
+## 16. Do Not Leak Sensitive Information in Errors
 
-Error representation thường được ghi log ở client, gateway và hệ thống quan sát. Chỉ công bố dữ liệu cần thiết để client hiểu và khắc phục vấn đề:
+Error representations are frequently logged by clients, gateways, and observability systems. Publish only the data needed for clients to understand and resolve the issue:
 
-- Không trả stack trace hoặc tên class exception.
-- Không trả SQL, câu lệnh database hoặc cấu trúc schema nội bộ.
-- Không trả token, secret, password hoặc thông tin xác thực.
-- Không để detail tiết lộ sự tồn tại của tài khoản nếu chính sách bảo mật yêu cầu che giấu.
-- Không đưa PII vào type, code hoặc URL relation.
-- Không cho endpoint instance truy xuất log nội bộ mà thiếu authorization.
+- Never return stack traces or exception class names.
+- Never return SQL, database statements, or internal schema structures.
+- Never return tokens, secrets, passwords, or authentication credentials.
+- Do not let `detail` reveal the existence of an account if security policy requires concealing it.
+- Never put PII into `type`, `code`, or relation URLs.
+- Never allow an `instance` endpoint to expose internal logs without authorization.
 
-Mã lỗi nên mô tả loại vấn đề, không mô tả dữ liệu của người dùng. Nếu cần correlation ID, dùng một định danh opaque và không thể suy ra thông tin nhạy cảm.
+Error codes should describe the problem category, not user data. If a correlation ID is needed, use an opaque identifier from which sensitive information cannot be inferred.
 
-## 17. Bản địa hóa title và detail
+## 17. Localizing title and detail
 
-title và detail là văn bản dành cho con người, vì vậy có thể được bản địa hóa theo Accept-Language. type và code phải ổn định bất kể ngôn ngữ.
+`title` and `detail` are human-readable text and can therefore be localized according to `Accept-Language`. `type` and `code` must remain stable regardless of language.
 
-Ví dụ hai response có thể khác nội dung hiển thị nhưng cùng định danh:
+For example, two responses can differ in display content while sharing the same identifiers:
 
 ~~~json
 {
@@ -411,11 +411,11 @@ Ví dụ hai response có thể khác nội dung hiển thị nhưng cùng đị
 }
 ~~~
 
-Nếu representation thay đổi theo Accept-Language, cache HTTP cần phân biệt biến thể phù hợp, thường qua Vary: Accept-Language. Không dịch code hoặc đổi URI type theo locale.
+If the representation varies by `Accept-Language`, HTTP caches must distinguish variants appropriately, typically via `Vary: Accept-Language`. Never translate `code` or change the `type` URI by locale.
 
-## 18. Kiểm thử mã lỗi và Problem Details bằng MockMvc
+## 18. Testing Error Codes and Problem Details with MockMvc
 
-Kiểm thử phải khóa HTTP status, content type, type URI và code:
+Tests must lock down the HTTP status, content type, `type` URI, and `code`:
 
 ~~~java
 mockMvc.perform(post("/orders/{id}/cancel", shippedOrderId)
@@ -432,13 +432,13 @@ mockMvc.perform(post("/orders/{id}/cancel", shippedOrderId)
     .andExpect(jsonPath("$.instance").isNotEmpty());
 ~~~
 
-Test giả định người dùng có quyền gọi thao tác nhưng đơn đã giao, để lỗi đến từ business state chứ không phải authorization. Nếu thiếu CSRF token hoặc principal không có quyền, request có thể bị từ chối trước khi exception nghiệp vụ được xử lý.
+The test assumes the user is authorized to call the action while the order has already shipped, so the error stems from business state rather than authorization. If a CSRF token is missing or the principal lacks permission, the request could be rejected before the business exception is handled.
 
-Không chỉ kiểm tra detail bằng chuỗi dài nếu thông điệp có thể được bản địa hóa. Hãy ưu tiên type, status và code cho contract assertion.
+Do not rely solely on asserting long `detail` strings if messages can be localized. Prefer `type`, `status`, and `code` for contract assertions.
 
-## 19. Kiểm thử relation trong Link header
+## 19. Testing Relations in the Link Header
 
-MockMvc có thể xác nhận response lỗi công bố relation đúng:
+`MockMvc` can verify that the error response advertises the expected relations:
 
 ~~~java
 import java.util.Collection;
@@ -460,80 +460,80 @@ mockMvc.perform(post("/orders/{id}/cancel", shippedOrderId)
     });
 ~~~
 
-Test dùng AssertJ để kiểm tra từng giá trị Link header; cách này hoạt động cả khi container giữ nhiều header riêng biệt. Với kiểm thử chặt hơn, parse từng Link header thành relation và target thay vì chỉ tìm substring.
+The test uses AssertJ to inspect each `Link` header value; this works even when the container preserves multiple separate headers. For stricter checks, parse each `Link` header into its relation and target rather than doing substring matching alone.
 
-Kiểm tra cả href để bảo đảm relation dẫn tới đúng tài liệu. Không dùng hostname production cố định trong test nếu ứng dụng chạy sau reverse proxy; có thể kiểm tra URI path hoặc dùng base URL cấu hình cho môi trường test.
+Also verify `href` to ensure relations point to the right documentation. Avoid hardcoding production hostnames in tests if the application runs behind a reverse proxy; you can check the URI path or use a configured base URL for the test environment.
 
-## 20. Kiểm thử extension links và client fallback
+## 20. Testing Extension Links and Client Fallbacks
 
-Nếu API định nghĩa links trong Problem Details body, test cần xác nhận:
+If the API defines `links` inside the Problem Details body, tests must verify:
 
-- Mỗi link có rel và href hợp lệ.
-- Relation bắt buộc tồn tại khi problem type tương ứng.
-- Client bỏ qua relation hoặc extension chưa biết.
-- URI đích không chứa token hoặc dữ liệu nhạy cảm.
-- Link không được công bố nếu hành động không khả dụng.
+- Each link has a valid `rel` and `href`.
+- Required relations are present for the corresponding problem type.
+- Clients ignore unknown relations or extensions.
+- Target URIs do not contain tokens or sensitive data.
+- Links are omitted when the action is unavailable.
 
-Consumer test nên mô phỏng một response có thêm extension mới để xác nhận client cũ vẫn đọc được type, status và code. RFC 9457 yêu cầu consumer bỏ qua extension member mà nó không nhận biết, giúp problem type có thể mở rộng mà không làm hỏng client.
+Consumer tests should simulate a response containing a new extension to confirm that older clients can still read `type`, `status`, and `code`. RFC 9457 requires consumers to ignore unrecognized extension members, allowing problem types to evolve without breaking clients.
 
-## 21. Kiểm thử mã lỗi cho từng nhóm status
+## 21. Testing Error Codes Across Status Categories
 
-Nên có bảng contract test cho các trường hợp phổ biến:
+Maintain a contract test matrix for common scenarios:
 
-| Kịch bản | Status | Type/code cần kiểm tra |
+| Scenario | Status | Type/Code to Verify |
 | --- | --- | --- |
-| Đơn không tồn tại | 404 | order-not-found / ORDER_NOT_FOUND |
-| Đơn đã giao | 409 | order-already-shipped / ORDER_ALREADY_SHIPPED |
-| Version cũ | 409 | order-version-conflict / ORDER_VERSION_CONFLICT |
-| Validation lỗi | 422 | validation-failed / VALIDATION_FAILED |
-| Không đủ quyền | 403 | Type/code theo chính sách authorization |
-| Quá giới hạn | 429 | rate-limit-exceeded / RATE_LIMIT_EXCEEDED |
-| Dịch vụ tạm ngừng | 503 | service-unavailable / SERVICE_UNAVAILABLE |
+| Order does not exist | 404 | `order-not-found` / `ORDER_NOT_FOUND` |
+| Order already shipped | 409 | `order-already-shipped` / `ORDER_ALREADY_SHIPPED` |
+| Stale version | 409 | `order-version-conflict` / `ORDER_VERSION_CONFLICT` |
+| Validation error | 422 | `validation-failed` / `VALIDATION_FAILED` |
+| Insufficient permissions | 403 | Type/code per authorization policy |
+| Rate limit exceeded | 429 | `rate-limit-exceeded` / `RATE_LIMIT_EXCEEDED` |
+| Service temporarily unavailable | 503 | `service-unavailable` / `SERVICE_UNAVAILABLE` |
 
-Không bắt buộc mọi lỗi đều có mã riêng nếu HTTP status đã đủ diễn đạt. Hãy ưu tiên mã cho những trường hợp client cần xử lý khác nhau hoặc đội vận hành cần phân loại ổn định.
+Not every error requires a separate code if the HTTP status is already expressive enough. Prioritize codes for cases where clients need distinct handling or operations teams need stable categorization.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common Design Pitfalls
 
-**Dùng HTTP status làm mã lỗi duy nhất.** Một status có thể đại diện nhiều tình huống nghiệp vụ; thêm code ổn định khi client cần phân biệt.
+**Using HTTP status as the sole error code.** A single status can represent multiple business situations; add a stable `code` when clients must differentiate them.
 
-**Dùng title hoặc detail làm khóa logic.** Văn bản có thể thay đổi hoặc được dịch; client nên dùng type/code.
+**Using `title` or `detail` as logic keys.** Text can change or be localized; clients should use `type`/`code`.
 
-**Dùng code thay cho type URI.** RFC 9457 định nghĩa type URI là định danh chính của problem type. Code chỉ nên là extension bổ sung.
+**Using `code` instead of the `type` URI.** RFC 9457 defines the `type` URI as the primary identifier of the problem type. `code` should only be a supplementary extension.
 
-**Tạo code mới cho mỗi occurrence.** Code phải định danh loại lỗi; instance mới định danh lần xảy ra.
+**Generating a new `code` per occurrence.** `code` must identify the error type; `instance` identifies the occurrence.
 
-**Trả status trong body khác HTTP status.** Đồng bộ hai giá trị để client, proxy và monitoring xử lý đúng.
+**Returning a body `status` that differs from the HTTP status.** Synchronize both values so clients, proxies, and monitoring behave correctly.
 
-**Đưa stack trace vào detail.** Chỉ trả thông tin giúp client khắc phục; chi tiết nội bộ ghi ở server log.
+**Putting stack traces in `detail`.** Only return guidance helping clients recover; record internal details in server logs.
 
-**Nhầm type URI với link relation.** type định danh problem type; relation mô tả ý nghĩa của một link.
+**Confusing the `type` URI with a link relation.** `type` identifies the problem type; a relation describes the meaning of a link.
 
-**Nhét _links vào application/problem+json mà không định nghĩa contract.** Dùng Link header hoặc extension links có schema rõ ràng; nếu cần HAL, hãy chọn HAL representation riêng.
+**Stuffing `_links` into `application/problem+json` without a contract.** Use `Link` headers or extension `links` with an explicit schema; if HAL is desired, choose a separate HAL representation.
 
-**Dùng relation không đúng semantics.** help và describedby phải trỏ tới tài liệu phù hợp; link action chỉ xuất hiện khi hành động thực sự khả dụng.
+**Using relations with mismatched semantics.** `help` and `describedby` must point to appropriate documentation; action links should appear only when the action is genuinely available.
 
-**Không test lỗi sau authorization.** Test cần thiết lập principal và CSRF phù hợp để chắc chắn lỗi được tạo ở đúng tầng.
+**Not testing errors behind authorization.** Tests must set up appropriate principals and CSRF tokens to ensure errors are produced at the intended layer.
 
-## 23. Bài tập thực hành và tiêu chí hoàn thành
+## 23. Practice Exercise and Completion Criteria
 
-Hãy xây dựng error contract cho API đơn hàng:
+Build an error contract for an order API:
 
-1. Tạo taxonomy gồm ORDER_NOT_FOUND, ORDER_ALREADY_SHIPPED, ORDER_VERSION_CONFLICT và VALIDATION_FAILED.
-2. Chọn HTTP status và type URI ổn định cho từng problem type.
-3. Dùng ProblemDetail và @RestControllerAdvice để tạo response application/problem+json.
-4. Thêm extension member code và instance duy nhất cho mỗi occurrence.
-5. Tạo validation extension chứa code và JSON Pointer cho từng field.
-6. Thêm describedby và help relation bằng HTTP Link header.
-7. Nếu cần link trong body, định nghĩa extension links và tài liệu hóa schema.
-8. Nếu API chọn HAL error, tạo RepresentationModel riêng và công bố application/hal+json nhất quán.
-9. Dùng MockMvc kiểm tra status, media type, type, code, instance và relation.
-10. Kiểm thử client bỏ qua extension chưa biết và không phân tích title/detail.
-11. Xác nhận error body không tiết lộ stack trace, SQL, token hoặc dữ liệu cá nhân.
-12. Viết tài liệu problem type có thể truy cập và mô tả cách client khắc phục lỗi.
+1. Create a taxonomy comprising `ORDER_NOT_FOUND`, `ORDER_ALREADY_SHIPPED`, `ORDER_VERSION_CONFLICT`, and `VALIDATION_FAILED`.
+2. Choose an HTTP status and stable `type` URI for each problem type.
+3. Use `ProblemDetail` and `@RestControllerAdvice` to return `application/problem+json` responses.
+4. Add the `code` extension member and a unique `instance` for each occurrence.
+5. Create a validation extension containing `code` and a JSON Pointer for each field.
+6. Add `describedby` and `help` relations via the HTTP `Link` header.
+7. If links are needed in the body, define a `links` extension and document its schema.
+8. If the API chooses HAL errors, create a dedicated `RepresentationModel` and consistently advertise `application/hal+json`.
+9. Use `MockMvc` to verify status, media type, `type`, `code`, `instance`, and relations.
+10. Test that clients ignore unknown extensions and do not parse `title`/`detail`.
+11. Confirm error bodies do not leak stack traces, SQL, tokens, or personal data.
+12. Write accessible problem-type documentation describing how clients resolve each error.
 
-Bạn đã nắm được cách thiết kế mã lỗi và relation khi có thể phân biệt HTTP status, problem type URI, application error code và occurrence instance; tạo response Problem Details nhất quán; công bố link trợ giúp bằng relation đúng semantics; và kiểm thử contract để client xử lý lỗi mà không phụ thuộc vào câu thông báo hoặc chi tiết triển khai nội bộ.
+You have mastered designing error codes and relations when you can distinguish HTTP status, problem `type` URI, application error `code`, and occurrence `instance`; produce consistent Problem Details responses; publish help links using semantically accurate relations; and test contracts so clients handle errors without depending on message text or internal implementation details.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [RFC 9457 – Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457)
 - [Spring Framework – Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html)

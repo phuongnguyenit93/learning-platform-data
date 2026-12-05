@@ -1,135 +1,135 @@
-# Phân biệt một lô embedding với từng tài liệu bên trong
+# Distinguishing an Embedding Batch from Individual Documents Inside
 
-## 1. Bài toán: batch thành công nhưng tài liệu vẫn có thể bị gắn sai vector
+## 1. The Problem: A Batch Succeeds, Yet Documents Can Still Receive Wrong Vectors
 
-Trong ứng dụng RAG, ta có ba đoạn nguồn:
+In a RAG application, consider three source chunks:
 
-| Vị trí trong input | Chunk ID | Nội dung |
+| Input Position | Chunk ID | Content |
 | ---: | --- | --- |
-| 0 | `policy-premium-01` | Premium được yêu cầu hoàn tiền trong 7 ngày. |
-| 1 | `policy-standard-02` | Standard không áp dụng chính sách hoàn tiền. |
-| 2 | `shipping-status-03` | Trạng thái SHIPPED không xác nhận đã giao. |
+| 0 | `policy-premium-01` | Premium accounts can request a refund within 7 days. |
+| 1 | `policy-standard-02` | Standard accounts are not eligible for refunds. |
+| 2 | `shipping-status-03` | Status SHIPPED does not confirm delivery. |
 
-Một lời gọi `EmbeddingModel` nhận cả ba chuỗi và trả ba vector. Nếu ứng dụng ghép vector của vị trí 1 cho `policy-premium-01`, **batch vẫn trả đủ số lượng** nhưng index sẽ chứa quan hệ sai giữa nội dung và biểu diễn số. Truy vấn sau đó có thể đưa nhầm nguồn vào prompt, làm giảm relevance và khiến câu trả lời bị fact checking đánh dấu không có căn cứ.
+A single `EmbeddingModel` call accepts all three strings and returns three vectors. If the application pairs the vector at position 1 with `policy-premium-01`, **the batch still returns the expected count**, yet the index will hold a corrupted link between text and numerical representation. Subsequent queries may inject the wrong source into the prompt, degrading relevance and causing fact checking to flag answers as unsupported.
 
-Do đó, cần quan sát **hai cấp dữ liệu khác nhau**:
+Therefore, you must observe **two distinct telemetry levels**:
 
-- **Batch/model call:** số input, tổng thời gian, token usage do provider báo cáo, số lần gọi, retry và lỗi của lời gọi.
-- **Document/chunk bên trong:** ID, nội dung dùng để nhúng, vị trí trong lô, vector tương ứng, kích thước, phiên bản model, metadata nguồn và kết quả ghi vào vector store.
+- **Batch/model call:** input count, total duration, provider-reported token usage, call count, retries, and call errors.
+- **Individual document/chunk inside:** ID, text actually embedded, position within the batch, corresponding vector, dimensions, model version, source metadata, and vector store persistence status.
 
-Bài này thuộc chương **Embedding và đa phương thức** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module hướng tới đánh giá chất lượng Spring AI bằng tập dữ liệu, relevance, fact checking và luồng RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí, độ trễ để nhận diện suy giảm chất lượng qua phiên bản prompt, model và pipeline.
+This lesson belongs to the **Embeddings and Multimodal** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module targets evaluating Spring AI quality via datasets, relevance, fact checking, and RAG/tool-calling flows; while tracking metrics, traces, cost, and latency to pinpoint quality regressions across prompt, model, and pipeline versions.
 
-**Nguyên tắc xuyên suốt:** một batch không phải một tài liệu; một kết quả vector không phải toàn bộ batch; hoàn thành lời gọi model không đồng nghĩa toàn bộ vector đã được lưu thành công.
+**Guiding principle:** a batch is not a document; a single vector result is not the whole batch; completing a model call does not guarantee all vectors were successfully persisted.
 
-## 2. Bốn khái niệm cần tách biệt
+## 2. Four Concepts to Keep Separate
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Source document** | File PDF 20 trang `refund-policy-v3.pdf` | Nguồn để kiểm toán và gắn citation |
-| **Chunk/Document để nhúng** | `refund-policy-v3#chunk-07` | Đơn vị văn bản trở thành vector |
-| **Logical batch** | Nhóm 100 chunk của một job ingest | Đơn vị nghiệp vụ do ứng dụng lập kế hoạch |
-| **Physical model sub-batch** | 10–25 input trong một request provider | Một lời gọi embedding thật sự được đo thời gian và usage |
+| **Source document** | 20-page PDF file `refund-policy-v3.pdf` | Source of record for auditing and citations |
+| **Chunk/Document to embed** | `refund-policy-v3#chunk-07` | The unit of text turned into a vector |
+| **Logical batch** | Group of 100 chunks in an ingestion job | Business unit scheduled by the application |
+| **Physical model sub-batch** | 10–25 inputs in a single provider request | An actual embedding call measured for latency and usage |
 
-Một source document có thể bị tách thành nhiều chunk; một batch có thể chứa chunk từ nhiều nguồn. Nếu file chính sách được chia thành 12 chunk và provider nhận tối đa bốn chunk/lần gọi theo token budget, kết quả có thể là **3 model calls và 12 embedding vectors**, không phải 3 vector.
+One source document may be split into multiple chunks; one batch may contain chunks from multiple sources. If a policy file is split into 12 chunks and the provider accepts at most four chunks per call due to token budgets, the execution yields **3 model calls and 12 embedding vectors**, not 3 vectors.
 
 ```text
-Nguồn PDF A -> chunks A0, A1, A2, A3, A4
-Nguồn PDF B -> chunks B0, B1, B2
+Source PDF A -> chunks A0, A1, A2, A3, A4
+Source PDF B -> chunks B0, B1, B2
 
 Logical batch: 8 chunks
   Model sub-batch #1: A0, A1, A2
   Model sub-batch #2: A3, A4, B0
   Model sub-batch #3: B1, B2
 
-Kỳ vọng: 8 vector riêng biệt, giữ đúng ID chunk.
+Expected: 8 distinct vectors, preserving exact chunk IDs.
 ```
 
-Mỗi đơn vị dùng một ID riêng:
+Each unit uses its own identifier:
 
-- `jobId`: phiên nạp/tái tạo index;
-- `sourceId`: tài liệu gốc và phiên bản;
-- `chunkId` hoặc `Document.getId()`: đơn vị lưu vector;
-- `batchId`: nhóm nghiệp vụ;
-- `subBatchId` / `requestId`: lời gọi provider;
-- `ordinal`: vị trí của input trong đúng sub-batch;
-- `modelProfile`: model, phiên bản, dimensions, preprocessing và modality.
+- `jobId`: ingestion/re-indexing run;
+- `sourceId`: original document and version;
+- `chunkId` or `Document.getId()`: unit stored with a vector;
+- `batchId`: logical business group;
+- `subBatchId` / `requestId`: provider call;
+- `ordinal`: input position within that specific sub-batch;
+- `modelProfile`: model, version, dimensions, preprocessing, and modality.
 
-Những ID này là **quy ước tầng ứng dụng**, không phải mọi trường đều được Spring AI sinh sẵn.
+These identifiers are **application-layer conventions**; Spring AI does not automatically generate all of them.
 
-## 3. Bản đồ xử lý và các điểm quan sát
+## 3. Processing Map and Observation Points
 
 ```mermaid
 flowchart TD
-    A["Tài liệu gốc + version"] --> C["Parser / chunking"]
-    C --> D["Document chunks có ID ổn định"]
-    D --> B["BatchingStrategy: chia thành sub-batches"]
+    A["Source document + version"] --> C["Parser / chunking"]
+    C --> D["Document chunks with stable IDs"]
+    D --> B["BatchingStrategy: split into sub-batches"]
     B --> M1["Embedding model call 1"]
     B --> M2["Embedding model call 2"]
     M1 --> R["Embedding results: output + index"]
     M2 --> R
-    R --> V["Kiểm count, thứ tự, dimension, giá trị hữu hạn"]
-    V --> P["Ghép vector với đúng chunk ID"]
+    R --> V["Validate count, order, dimension, finite values"]
+    V --> P["Pair vector with exact chunk ID"]
     P --> S["VectorStore add/upsert"]
-    S --> F["Xác nhận bản ghi đã lưu"]
+    S --> F["Confirm persisted records"]
     M1 --> O["Model call: duration / token usage"]
     M2 --> O
     F --> T["Storage: persisted / failed items"]
 ```
 
-Phải có ba phép đo riêng:
+You need three separate measurements:
 
-**Embedding operation** — một request gọi model tốn bao nhiêu thời gian, provider dùng bao nhiêu token và có thành công không.
+**Embedding operation** — how long a model request took, how many tokens the provider reported, and whether it succeeded.
 
-**Item mapping** — mỗi input mang ID nào, vector có đủ hay bị gán nhầm, vector có kích thước phù hợp không.
+**Item mapping** — which ID corresponds to each input, whether vectors are complete and properly aligned, and whether vector dimensions match.
 
-**Persistence** — ID nào đã được ghi thành công vào vector store, lỗi nào chưa xử lý xong, retry có tạo trùng dữ liệu không.
+**Persistence** — which IDs were successfully written to the vector store, which errors remain unresolved, and whether retries could introduce duplicates.
 
-Khi một job có 100 input, trả đủ 100 vector, nhưng chỉ 97 ID lưu thành công, ta chỉ có thể báo **100 vector đã tạo** và **97 entry đã xác nhận lưu**, không báo job hoàn tất 100%.
+When a job submits 100 inputs, gets 100 vectors back, but only persists 97 IDs, you can only report **100 vectors generated** and **97 entries confirmed persisted**, not 100% job completion.
 
-## 4. EmbeddingModel: một input và danh sách input
+## 4. EmbeddingModel: Single Input vs. Input List
 
-Spring AI 2.1.x công bố các đường API:
+Spring AI 2.1.x exposes these API methods:
 
-| Phương thức | Input | Output |
+| Method | Input | Output |
 | --- | --- | --- |
-| `embed(String)` | Một chuỗi | Một `float[]` |
-| `embed(Document)` | Một `Document` | Một `float[]` |
-| `embed(List<String>)` | Một batch text | `List<float[]>` |
-| `embedForResponse(List<String>)` | Một batch text | `EmbeddingResponse` với nhiều results |
-| `embed(List<Document>, EmbeddingOptions, BatchingStrategy)` | Nhiều document, có chiến lược chia lô | `List<float[]>` kỳ vọng theo thứ tự document |
-| `call(EmbeddingRequest)` | Request model với inputs và options | `EmbeddingResponse` |
+| `embed(String)` | A single string | A single `float[]` |
+| `embed(Document)` | A single `Document` | A single `float[]` |
+| `embed(List<String>)` | A batch of texts | `List<float[]>` |
+| `embedForResponse(List<String>)` | A batch of texts | `EmbeddingResponse` with multiple results |
+| `embed(List<Document>, EmbeddingOptions, BatchingStrategy)` | Multiple documents with batching strategy | `List<float[]>` expected in document order |
+| `call(EmbeddingRequest)` | Model request with inputs and options | `EmbeddingResponse` |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
 import org.springframework.ai.embedding.EmbeddingModel;
 
 List<String> inputs = List.of(
-    "Premium yêu cầu hoàn tiền trong 7 ngày.",
-    "Standard không áp dụng chính sách hoàn tiền.",
-    "SHIPPED chưa đồng nghĩa DELIVERED.");
+    "Premium requires a refund request within 7 days.",
+    "Standard accounts are not eligible for refunds.",
+    "SHIPPED does not mean DELIVERED.");
 
 List<float[]> vectors = embeddingModel.embed(inputs);
 if (vectors.size() != inputs.size()) {
-    throw new IllegalStateException("Sai số lượng output");
+    throw new IllegalStateException("Mismatched output count");
 }
 
-// vectors.get(0) là vector của input 0,
-// không phải vector tổng hợp của cả batch.
+// vectors.get(0) is the vector for input 0,
+// not an aggregate vector for the entire batch.
 ```
 
-Danh sách input có thể mang nhiều kiểu văn bản nhưng **API embedding text không tự nhúng ảnh/video**. Với ảnh hoặc video phải dùng model/adapter hỗ trợ modality đó, hoặc bước chuyển đổi thành văn bản (OCR, caption, transcript) trước khi gọi text embedding.
+The input list may contain diverse texts, but **text embedding APIs do not automatically embed images/video**. For images or video, use a model/adapter supporting that modality, or convert them into text (OCR, captioning, transcription) before calling text embeddings.
 
-### Text nhúng có nhất thiết giống Document.getText()?
+### Is the Embedded Text Always Identical to Document.getText()?
 
-`EmbeddingModel.getEmbeddingContent(Document)` mặc định trả `Document.getText()`, nhưng implementation hỗ trợ `MetadataMode` có thể đưa một phần metadata vào nội dung được nhúng. Vì vậy muốn tái hiện vector phải biết **text thực gửi tới provider**, cách format metadata và phiên bản preprocessing/chunking.
+`EmbeddingModel.getEmbeddingContent(Document)` returns `Document.getText()` by default, though implementations supporting `MetadataMode` may include portions of metadata in the embedded content. Consequently, reproducing a vector requires knowing **the exact text sent to the provider**, the metadata formatting rules, and the preprocessing/chunking version.
 
-Không được giả định metadata của `Document` luôn xuất hiện trong input embedding, cũng không tự ghi câu hỏi người dùng vào metadata như một nguồn chứng cứ.
+Never assume `Document` metadata is always included in the embedding input, and never insert user questions into metadata as source evidence.
 
-## 5. Logical batch có thể bị chia thành nhiều lời gọi model
+## 5. A Logical Batch May Split into Multiple Model Calls
 
-Spring AI có `BatchingStrategy`:
+Spring AI defines `BatchingStrategy`:
 
 ```java
 public interface BatchingStrategy {
@@ -137,34 +137,34 @@ public interface BatchingStrategy {
 }
 ```
 
-`TokenCountBatchingStrategy` ước lượng số token rồi chia danh sách thành các sub-batch phù hợp giới hạn. Một input quá lớn có thể gây exception khi vượt cấu hình. Chia batch giúp hạn chế quá tải request và sử dụng API có hiệu quả hơn.
+`TokenCountBatchingStrategy` estimates token counts and splits the list into sub-batches fitting within configured limits. An oversized single input can throw an exception if it exceeds the threshold. Batching prevents request overload and uses the API more efficiently.
 
-Ví dụ:
+Example:
 
 ```text
 Ingest job: 240 chunks
-Logical batches của ứng dụng: 4 batch x 60 chunks
-Sau TokenCountBatchingStrategy: 15 physical sub-batches
-Thực tế: 15 lời gọi provider (nếu không có retry)
+Application logical batches: 4 batches x 60 chunks
+After TokenCountBatchingStrategy: 15 physical sub-batches
+Actual execution: 15 provider calls (assuming no retries)
 Expected output vectors: 240
 ```
 
-Hai điều quan trọng trong hợp đồng:
+Two key parts of the contract:
 
-1. `BatchingStrategy.batch(...)` cần **giữ thứ tự document** để ghép output đúng input.
-2. `EmbeddingModel.embed(List<Document>, options, strategy)` kỳ vọng danh sách vector trả về **cùng thứ tự** với danh sách `Document` ban đầu.
+1. `BatchingStrategy.batch(...)` must **preserve document order** so outputs align with inputs.
+2. `EmbeddingModel.embed(List<Document>, options, strategy)` expects the returned vector list to match the **same order** as the input `Document` list.
 
-Một lần đếm `gen_ai.client.operation` thường là **một model call**, không phải một document. Nếu job chia thành 15 physical calls, số operation 15 không có nghĩa chỉ 15 chunk được xử lý.
+One `gen_ai.client.operation` count usually represents **one model call**, not one document. If a job splits into 15 physical calls, an operation count of 15 does not mean only 15 chunks were processed.
 
-## 6. EmbeddingResponse chứa phần chung và phần riêng
+## 6. EmbeddingResponse Contains Shared and Per-Item Parts
 
-Cấu trúc khái niệm:
+Conceptual structure:
 
 ```text
 EmbeddingResponse
   +-- metadata: EmbeddingResponseMetadata
-  |     +-- model: tên model trong response, khi có
-  |     +-- usage: số token của model response, khi có
+  |     +-- model: model name in response, if present
+  |     +-- usage: token counts for the model response, if present
   |
   +-- results: List<Embedding>
         +-- item 0: getOutput() = float[], getIndex()
@@ -172,24 +172,24 @@ EmbeddingResponse
         +-- item 2: getOutput() = float[], getIndex()
 ```
 
-| Thuộc tính | Phạm vi dữ liệu | Lưu ý |
+| Property | Scope | Notes |
 | --- | --- | --- |
-| `EmbeddingResponse.getMetadata()` | Toàn model response | Không mặc nhiên là metadata của từng tài liệu |
-| `EmbeddingResponseMetadata.getUsage()` | Mức gọi model/provider | Thường là token count **toàn batch**, không phân theo item |
-| `EmbeddingResponse.getResults()` | Nhiều kết quả vector | Số result cần khớp số input |
-| `Embedding.getOutput()` | Một result | Vector `float[]` ứng với input |
-| `Embedding.getIndex()` | Một result | Vị trí trong danh sách nếu có, **không phải document ID** |
-| `Embedding.getMetadata()` | Một result | Không mặc định chứa `sourceId` hoặc `chunkId` |
-| `Document.getId()` | Một document | ID do nguồn/ứng dụng gán |
-| `Document.getMetadata()` | Một document | Chứa nguồn, version, chunk hay các trường ứng dụng định nghĩa |
+| `EmbeddingResponse.getMetadata()` | Entire model response | Not automatically per-document metadata |
+| `EmbeddingResponseMetadata.getUsage()` | Model/provider call level | Usually **batch-wide** token count, not per-item |
+| `EmbeddingResponse.getResults()` | Multiple vector results | Result count must match input count |
+| `Embedding.getOutput()` | Single result | `float[]` vector for that input |
+| `Embedding.getIndex()` | Single result | Position in list if provided, **not document ID** |
+| `Embedding.getMetadata()` | Single result | Does not default to containing `sourceId` or `chunkId` |
+| `Document.getId()` | Single document | ID assigned by source/application |
+| `Document.getMetadata()` | Single document | Holds source, version, chunk, or application-defined fields |
 
-**Index không đồng nghĩa document ID.** Hai batch khác nhau đều có thể có item với index 0. Muốn truy ngược đúng vector, cần ghép `subBatchId + index → chunkId`.
+**Index is not document ID.** Two separate batches can both contain an item at index 0. To trace a vector back accurately, resolve `subBatchId + index → chunkId`.
 
-Một số provider/adapter có thể không điền `Embedding.getIndex()`. Không được mặc định trường này luôn có giá trị; phải kiểm thử hợp đồng về thứ tự output của provider.
+Some providers/adapters may omit `Embedding.getIndex()`. Never assume this field is always populated; test the provider's output-ordering contract.
 
-## 7. Java: nhúng Document và ghép kết quả theo thứ tự
+## 7. Java: Embedding Documents and Pairing Results by Order
 
-Ví dụ này dùng overload nhận `List<Document>` cùng `BatchingStrategy`, vì Spring AI 2.1.x nêu rõ kết quả kỳ vọng theo thứ tự của document.
+This example uses the overload accepting `List<Document>` and a `BatchingStrategy`, since Spring AI 2.1.x specifies that results are returned in document order.
 
 ```java
 import java.util.ArrayList;
@@ -229,7 +229,7 @@ public final class DocumentBatchEmbedder {
 
         if (vectors.size() != documents.size()) {
             throw new IllegalStateException(
-                    "Số output không khớp số document");
+                    "Output count does not match document count");
         }
 
         List<ChunkEmbedding> result = new ArrayList<>();
@@ -238,12 +238,12 @@ public final class DocumentBatchEmbedder {
             if (vector == null ||
                     vector.length != expectedDimensions) {
                 throw new IllegalStateException(
-                        "Dimension mismatch tại item " + i);
+                        "Dimension mismatch at item " + i);
             }
             for (float value : vector) {
                 if (!Float.isFinite(value)) {
                     throw new IllegalStateException(
-                            "Vector có NaN/Infinity tại item " + i);
+                            "Vector contains NaN/Infinity at item " + i);
                 }
             }
             result.add(new ChunkEmbedding(
@@ -255,20 +255,20 @@ public final class DocumentBatchEmbedder {
 }
 ```
 
-Các bất biến được kiểm tra: số vector, số chiều, giá trị hữu hạn và gắn lại ID theo vị trí. **Chưa thể chứng minh vector có đúng ngữ nghĩa của text hay không** bằng shape check; cần kiểm thử integration và retrieval trên dữ liệu có nhãn.
+Verified invariants: vector count, dimensions, finite values, and re-associating IDs by position. Shape checks **cannot prove the vector accurately captures the text's semantics**; integration and retrieval tests on labeled data are still required.
 
-Dùng ID chunk ổn định khi ghi vector store. `ordinal` chỉ có giá trị trong batch hiện tại; nếu chia lại batch hay retry, ordinal có thể đổi.
+Use stable chunk IDs when writing to the vector store. `ordinal` is only meaningful within the current batch; if re-batched or retried, ordinals can shift.
 
-## 8. Java: align các Embedding result theo index
+## 8. Java: Aligning Embedding Results by Index
 
-Khi gọi `embedForResponse(List<String>)` và nhận `EmbeddingResponse`, một số provider trả index cho từng result. Có thể dùng index để kiểm tra và dựng đúng thứ tự.
+When calling `embedForResponse(List<String>)` and receiving an `EmbeddingResponse`, some providers return an index per result. You can use that index to validate and restore exact order.
 
-Quy tắc an toàn:
+Safe rules:
 
-- Nếu **toàn bộ** result có index trong khoảng hợp lệ, dùng index để căn chỉnh.
-- Nếu **không result nào** có index, dùng thứ tự trả về **chỉ khi adapter đã được kiểm thử giữ thứ tự input**.
-- Nếu index có giá trị ở một số result nhưng không ở số còn lại, hoặc index bị trùng, coi là dữ liệu không nhất quán.
-- Luôn kiểm số lượng result trước khi ghép document ID.
+- If **all** results carry indices within the valid range, align by index.
+- If **no** result carries an index, rely on returned list order **only when the adapter has been verified to preserve input order**.
+- If some results have indices while others do not, or indices duplicate, treat the data as inconsistent.
+- Always verify result count before pairing with document IDs.
 
 ```java
 import java.util.Arrays;
@@ -286,7 +286,7 @@ public final class BatchResultMapper {
 
         if (results == null || results.size() != expectedCount) {
             throw new IllegalStateException(
-                    "Result count không khớp input count");
+                    "Result count does not match input count");
         }
 
         boolean allIndexed = results.stream().allMatch(
@@ -295,12 +295,12 @@ public final class BatchResultMapper {
                 x -> x != null && x.getIndex() == null);
 
         if (noneIndexed) {
-            // Chỉ tin thứ tự khi hợp đồng provider đã được kiểm tra.
+            // Only trust ordering after verifying the provider contract.
             return List.copyOf(results);
         }
         if (!allIndexed) {
             throw new IllegalStateException(
-                    "Response trộn indexed/non-indexed");
+                    "Response mixes indexed and non-indexed results");
         }
 
         Embedding[] ordered = new Embedding[expectedCount];
@@ -308,28 +308,28 @@ public final class BatchResultMapper {
             int i = item.getIndex();
             if (i < 0 || i >= expectedCount || ordered[i] != null) {
                 throw new IllegalStateException(
-                        "Index bị trùng hoặc ngoài phạm vi: " + i);
+                        "Duplicate or out-of-range index: " + i);
             }
             ordered[i] = item;
         }
 
         if (Arrays.stream(ordered).anyMatch(x -> x == null)) {
-            throw new IllegalStateException("Thiếu index");
+            throw new IllegalStateException("Missing index");
         }
         return List.copyOf(Arrays.asList(ordered));
     }
 }
 ```
 
-Cách gọi:
+How to invoke:
 
 ```java
 import org.springframework.ai.embedding.Embedding;
 import org.springframework.ai.embedding.EmbeddingResponse;
 
 List<String> inputs = List.of(
-    "Premium được hoàn tiền trong 7 ngày.",
-    "Standard không áp dụng chính sách hoàn tiền.");
+    "Premium accounts qualify for a refund within 7 days.",
+    "Standard accounts are not eligible for refunds.");
 
 EmbeddingResponse response =
         embeddingModel.embedForResponse(inputs);
@@ -339,15 +339,15 @@ List<Embedding> aligned =
 
 for (int i = 0; i < aligned.size(); i++) {
     float[] vector = aligned.get(i).getOutput();
-    // Map tới chunkId tương ứng inputs.get(i).
+    // Map to the chunkId corresponding to inputs.get(i).
 }
 ```
 
-Nếu provider sử dụng cách đánh chỉ số khác, phải tuân thủ tài liệu provider/adapter; không tự coi một index có nghĩa giống nhau ở mọi dịch vụ.
+If a provider uses a different indexing convention, follow the provider/adapter documentation; never assume an index means the exact same thing across every service.
 
-## 9. JUnit kiểm tra các lỗi mapping trước khi gọi provider
+## 9. JUnit Tests for Mapping Errors Before Calling a Provider
 
-Unit test mapper hoạt động mà không cần network, chi phí hay API key:
+Unit tests for the mapper run without network access, cost, or API keys:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -401,23 +401,23 @@ class BatchResultMapperTest {
 }
 ```
 
-Bộ test này chỉ kiểm tra thuật toán căn chỉnh. Với provider trả `getIndex() == null`, cần thêm **integration test** có các chuỗi khác nhau rõ ràng, xác nhận output giữ đúng input order và theo dõi mapping qua vector store.
+This suite only tests the alignment algorithm. For providers returning `getIndex() == null`, add an **integration test** with clearly distinct strings, embed across varying batch sizes, and verify ordering end-to-end through the vector store.
 
-## 10. Usage và latency thuộc model call, không mặc nhiên thuộc từng tài liệu
+## 10. Usage and Latency Belong to the Model Call, Not Automatically to Each Document
 
-Spring AI tích hợp Micrometer Observation cho một số implementation `EmbeddingModel`. Tài liệu nêu các tên:
+Spring AI integrates Micrometer Observation for certain `EmbeddingModel` implementations. Documentation lists these names:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `gen_ai.client.operation` | Thời gian và số lần gọi embedding model |
-| `gen_ai.client.token.usage` | Token do provider báo cáo cho model call |
-| `gen_ai.request.model` / `gen_ai.response.model` | Model ở mức lời gọi |
-| `gen_ai.request.embedding.dimensions` | Thuộc tính dimension ở trace khi có |
-| `EmbeddingResponseMetadata.getUsage()` | Usage của response, không mặc nhiên chia theo result |
+| `gen_ai.client.operation` | Latency and count of embedding model calls |
+| `gen_ai.client.token.usage` | Tokens reported by the provider for the model call |
+| `gen_ai.request.model` / `gen_ai.response.model` | Call-level model identifiers |
+| `gen_ai.request.embedding.dimensions` | Dimension attribute on traces when available |
+| `EmbeddingResponseMetadata.getUsage()` | Response-level usage, not automatically split per result |
 
-Một model call có 20 input, trả 20 vector, vẫn có thể tạo **một observation thời gian** và một usage tổng. Nếu `BatchingStrategy` tách thành ba sub-batch, tổng số lời gọi có thể là ba.
+A model call with 20 inputs returning 20 vectors still produces **one duration observation** and one aggregate usage figure. If `BatchingStrategy` splits into three sub-batches, the total call count becomes three.
 
-Ví dụ PromQL đếm tốc độ **model call** embedding theo model:
+PromQL example counting embedding **model call** rate by model:
 
 ```promql
 sum by (gen_ai_request_model) (
@@ -427,13 +427,13 @@ sum by (gen_ai_request_model) (
 )
 ```
 
-Biểu thức trên **không** cho biết số document đã nhúng mỗi giây. Để đo item throughput, tạo counter riêng tại boundary ứng dụng.
+This expression **does not** tell you how many documents were embedded per second. To measure item throughput, create a dedicated counter at the application boundary.
 
-### Token usage của cả lô không phải token từng item
+### Batch Token Usage Is Not Per-Item Tokens
 
-Nếu provider báo 900 input tokens cho ba document, không thể tự chia đều thành 300 token/document rồi ghi đây là số liệu chính thức.
+If a provider reports 900 input tokens for three documents, you cannot blindly divide evenly into 300 tokens/document and label it an official measurement.
 
-Một cách phân bổ **ước tính** khi phải tính chi phí theo tài liệu là dùng tokenizer phù hợp để ước lượng token của từng item:
+An **estimated** allocation method when per-document cost attribution is needed uses a matching tokenizer to estimate each item's tokens:
 
 ```text
 estimatedItemTokens_i =
@@ -441,21 +441,21 @@ estimatedItemTokens_i =
     × estimatedTokens_i / sum(estimatedTokens_j)
 ```
 
-Với các giá trị 100, 300, 500 và tổng batch là 900, tỷ lệ ước tính tương ứng cho mỗi item là 100, 300, 500. Nhưng tokenizer, metadata formatting và overhead có thể khiến cách phân bổ khác số provider tính. Hãy đặt tên `estimatedItemTokens`, không ghi là `providerReportedItemTokens`.
+With item estimates of 100, 300, and 500 against a 900-token batch total, the estimated shares are 100, 300, and 500. However, tokenizer differences, metadata formatting, and framing overhead can cause this allocation to diverge from provider billing. Name it `estimatedItemTokens`, never `providerReportedItemTokens`.
 
-Nếu provider **không trả usage**, kết quả là **không có dữ liệu**, không chứng minh đã dùng 0 token hoặc hoàn toàn miễn phí. Nếu provider trả cả `input` và `total`, không cộng chúng như hai khoản riêng.
+If the provider **omits usage**, the result is **no data**—not proof of 0 tokens or zero cost. If a provider reports both `input` and `total`, do not sum them as separate charges.
 
-### Không chia latency đơn giản thành per-item latency thực đo
+### Do Not Simply Divide Latency into Measured Per-Item Latency
 
-Một batch 20 item mất 400 ms không có nghĩa từng item mất 20 ms để được xử lý. Đó chỉ là **chi phí thời gian bình quân hóa** theo số item trong một lô, không phải thời gian độc lập của mỗi item.
+A 20-item batch taking 400 ms does not mean each item took 20 ms to process. That is merely an **amortized time cost** per item in a batch, not the standalone duration of each item.
 
-Để so hiệu năng, lưu `batchSize`, tổng token, concurrency, p50/p95 model call, số retry và throughput items/s. Cũng không cộng timer bao ngoài ở application với timer model call khi hai phép đo chồng nhau.
+To compare performance, record `batchSize`, total tokens, concurrency, model call p50/p95, retry counts, and throughput in items/s. Also do not add an outer application timer to the model call timer when the two scopes overlap.
 
-## 11. Audit record: job, sub-batch, item
+## 11. Audit Records: Job, Sub-Batch, Item
 
-Một lược đồ quan sát có ba record độc lập:
+An observability schema with three independent records:
 
-**Job ingest:**
+**Ingest job:**
 
 ```json
 {
@@ -467,7 +467,7 @@ Một lược đồ quan sát có ba record độc lập:
 }
 ```
 
-**Lời gọi provider/sub-batch:**
+**Provider call / sub-batch:**
 
 ```json
 {
@@ -483,7 +483,7 @@ Một lược đồ quan sát có ba record độc lập:
 }
 ```
 
-**Một document/chunk trong sub-batch:**
+**Individual document/chunk inside the sub-batch:**
 
 ```json
 {
@@ -498,23 +498,23 @@ Một lược đồ quan sát có ba record độc lập:
 }
 ```
 
-Các giá trị và trường là **schema tự đề xuất**, không phải dữ liệu Spring AI tự động ghi. Ý nghĩa `ordinal` chỉ đúng **trong subBatchId tương ứng**. Không đặt `chunkId` hay `jobId` thành label của Prometheus metrics; các ID có cardinality cao phù hợp hơn với log/trace có kiểm soát truy cập.
+These fields and values are an **application-proposed schema**, not telemetry automatically emitted by Spring AI. `ordinal` is only meaningful **within its corresponding `subBatchId`**. Never put `chunkId` or `jobId` into Prometheus metric labels; high-cardinality IDs belong in access-controlled logs and traces.
 
-## 12. Một bộ metrics riêng cho document throughput
+## 12. A Dedicated Metric Set for Document Throughput
 
-| Metric gợi ý (tự định nghĩa) | Đơn vị | Cách dùng |
+| Suggested Metric (Custom) | Unit | Usage |
 | --- | --- | --- |
-| `app.embedding.batch.calls` | Calls | Số lần gọi ở boundary ứng dụng |
-| `app.embedding.batch.failed` | Calls | Lượt gọi không có kết quả hợp lệ |
-| `app.embedding.items.submitted` | Items | Số item gửi embedding theo **attempt** |
-| `app.embedding.items.validated` | Items | Số vector đã kiểm count/index/shape |
-| `app.embedding.items.persisted` | Items | Số entry được xác nhận ghi vào store |
-| `app.embedding.items.retry` | Items | Số lần xử lý lại |
-| `app.embedding.batch.size` | Items/call | Phân phối kích thước lô |
-| `app.embedding.mapping.errors` | Events | Sai index, trùng ID, thiếu output |
-| `app.embedding.dimension.errors` | Events | Vector sai chiều, NaN, Infinity |
+| `app.embedding.batch.calls` | Calls | Call count at the application boundary |
+| `app.embedding.batch.failed` | Calls | Calls failing to produce valid results |
+| `app.embedding.items.submitted` | Items | Items sent for embedding per **attempt** |
+| `app.embedding.items.validated` | Items | Vectors passing count/index/shape checks |
+| `app.embedding.items.persisted` | Items | Entries confirmed persisted in the store |
+| `app.embedding.items.retry` | Items | Reprocessing attempts |
+| `app.embedding.batch.size` | Items/call | Batch-size distribution |
+| `app.embedding.mapping.errors` | Events | Index mismatches, duplicate IDs, missing outputs |
+| `app.embedding.dimension.errors` | Events | Wrong dimensions, NaN, Infinity |
 
-Không đếm `submitted` theo attempt thành số chunk duy nhất. Nếu retry, số lượng submit có thể lớn hơn `uniqueChunks`. Trạng thái item cũng cần tách:
+Do not treat `submitted` per attempt as unique chunk count. With retries, submitted counts can exceed `uniqueChunks`. Item states should also be separated:
 
 ```text
 PLANNED -> SUBMITTED -> EMBEDDED -> VALIDATED -> PERSISTED
@@ -524,11 +524,11 @@ PLANNED -> SUBMITTED -> EMBEDDED -> VALIDATED -> PERSISTED
                                   RETRY / REVIEW
 ```
 
-Đừng tự điền `PERSISTED` ngay khi model đã trả vector. Còn một bước ghi vector store và xác nhận kết quả. Tương tự, count kết quả bằng input count **chưa đủ** để đánh dấu `VALIDATED` nếu chưa kiểm tra mapping và dimension.
+Do not mark `PERSISTED` the moment the model returns vectors. Vector store persistence and confirmation still remain. Likewise, output count matching input count is **insufficient** to mark `VALIDATED` without verifying mapping and dimensions.
 
-## 13. Java: ghi nhận submitted và validated ở mức item
+## 13. Java: Recording Submitted and Validated at Item Granularity
 
-Ví dụ Micrometer sau chỉ minh họa **boundary embedding**, không tự lưu vector:
+The following Micrometer example illustrates only the **embedding boundary** and does not persist vectors:
 
 ```java
 import java.util.List;
@@ -564,7 +564,7 @@ public final class ObservedBatchEmbedding {
 
     public EmbeddingResponse embed(List<String> texts) {
         if (texts == null || texts.isEmpty()) {
-            throw new IllegalArgumentException("Batch rỗng");
+            throw new IllegalArgumentException("Empty batch");
         }
 
         submitted.increment(texts.size());
@@ -580,18 +580,18 @@ public final class ObservedBatchEmbedding {
             for (var item : results) {
                 float[] vector = item.getOutput();
                 if (vector == null || vector.length == 0) {
-                    throw new IllegalStateException("Vector rỗng");
+                    throw new IllegalStateException("Empty vector");
                 }
                 for (float value : vector) {
                     if (!Float.isFinite(value)) {
                         throw new IllegalStateException(
-                                "Vector chứa NaN/Infinity");
+                                "Vector contains NaN/Infinity");
                     }
                 }
             }
 
-            // Hợp đồng provider về ordering khi index null
-            // và chiều vector/index cần kiểm tra thêm ở production.
+            // Provider ordering contract when index is null
+            // and vector/index dimensions require additional checks in production.
             validated.increment(results.size());
             return response;
         }
@@ -603,41 +603,41 @@ public final class ObservedBatchEmbedding {
 }
 ```
 
-Đây là metric do ứng dụng định nghĩa. Cần quyết định rõ `validated` có nghĩa tới đâu: ví dụ trên đã kiểm count/index và tính hữu hạn, nhưng **chưa biết profile có tương thích index lưu trữ** hay chưa. Muốn đo `persisted` phải đặt sau bước ghi và xác minh.
+These are application-defined metrics. Define clearly what `validated` means: the example verifies count/index and finiteness, yet **does not yet confirm profile compatibility with the storage index**. Recording `persisted` must happen after the store write and verification step.
 
-Tag `stage=indexing` có cardinality thấp. Không đưa text, user ID, chunk ID hoặc trace ID vào metric tags.
+The `stage=indexing` tag has low cardinality. Never put text, user IDs, chunk IDs, or trace IDs into metric tags.
 
-## 14. Phân biệt model call thành công với VectorStore ghi thành công
+## 14. Distinguishing Model Call Success from VectorStore Write Success
 
-Spring AI có hai đường:
+Spring AI offers two write paths:
 
 ```java
-// VectorStore tự tạo embedding qua model được cấu hình.
+// VectorStore generates embeddings via the configured model.
 vectorStore.add(documents);
 
-// Với những store hỗ trợ API Spring AI 2.1.x,
-// ứng dụng có thể cung cấp vector đã tính trước.
+// For stores supporting the Spring AI 2.1.x API,
+// the application can supply pre-computed vectors.
 vectorStore.upsert(List.of(
     new EmbeddedDocument(document, validatedVector)));
 ```
 
-`VectorStore.upsert(List<EmbeddedDocument>)` có semantics thay thế bản ghi theo ID ở implementation hỗ trợ; một số store vẫn chưa hỗ trợ và default method có thể ném `UnsupportedOperationException`.
+`VectorStore.upsert(List<EmbeddedDocument>)` has ID-based replacement semantics on supporting implementations; some stores do not support it yet and the default method may throw `UnsupportedOperationException`.
 
-Javadoc của `upsert` còn lưu ý **lỗi ở một entry có thể xảy ra sau khi backend đã ghi một phần batch**. Do vậy:
+The `upsert` Javadoc also warns that **a failure on one entry may occur after the backend has already persisted part of the batch**. Therefore:
 
-- Không giả định một lần `upsert` ném exception nghĩa là **không có entry nào được lưu**.
-- Không đánh dấu toàn bộ item là `PERSISTED` cho tới khi operation thành công hoặc đã đối chiếu backend.
-- Dùng ID ổn định để retry an toàn nếu store hỗ trợ semantics upsert idempotent.
-- Nếu trạng thái một phần chưa rõ, ghi `PERSISTENCE_UNKNOWN`, sau đó reconciliation theo ID.
-- Đối với `add(List<Document>)`, cách xử lý ID trùng phụ thuộc implementation; không tự giả định retry sẽ thay thế bản ghi.
+- Do not assume an `upsert` exception means **zero entries were saved**.
+- Do not mark all items `PERSISTED` until the operation succeeds or backend state is reconciled.
+- Use stable IDs for safe retries when the store supports idempotent upsert semantics.
+- When partial write state is uncertain, record `PERSISTENCE_UNKNOWN` and reconcile by ID.
+- For `add(List<Document>)`, duplicate-ID handling depends on the implementation; never assume retries cleanly overwrite records.
 
-`EmbeddedDocument` xác nhận vector không rỗng và hữu hạn, và một số store kiểm tra width. Nhưng những kiểm tra đó không tự chứng minh vector **được ghép với đúng document** hay **cùng embedding space** với query vector.
+`EmbeddedDocument` checks that vectors are non-empty and finite, and some stores check width. Yet those checks cannot prove a vector **was paired with the right document** or shares the **same embedding space** as query vectors.
 
-## 15. Hai loại lỗi: shape và mapping
+## 15. Two Failure Classes: Shape Errors and Mapping Errors
 
-**Lỗi shape**: vector có 768 chiều nhưng index yêu cầu 1.024; vector chứa NaN/Infinity; số output khác số input. Có thể bắt bằng validation trực tiếp.
+**Shape errors**: vectors have 768 dimensions while the index expects 1,024; vectors contain `NaN`/Infinity; output count differs from input count. These can be caught via direct validation.
 
-**Lỗi mapping**: danh sách input IDs `[A,B,C]`, output đúng ra `[vA,vB,vC]` nhưng ứng dụng lưu `[vA,vC,vB]`. **Không có lỗi số chiều hoặc thiếu output**, nhưng tìm kiếm bị sai.
+**Mapping errors**: input IDs `[A,B,C]` correspond to `[vA,vB,vC]`, yet the application stores `[vA,vC,vB]`. **No dimension mismatch or missing-output error occurs**, yet search results break.
 
 ```text
 input IDs       = [A,  B,  C]
@@ -647,20 +647,20 @@ dimension check = PASS
 ID-vector map   = FAIL
 ```
 
-Vì vậy test cần có cả: uniqueness của document IDs; count; index; order; dimension; model profile; input text thực gửi và trạng thái lưu theo ID.
+Consequently, tests must cover: document ID uniqueness; counts; indices; ordering; dimensions; model profiles; exact input text submitted; and persistence status per ID.
 
-Không thể chứng minh mapping chính xác bằng một lần gọi `float[].length`. Với provider không có index, nên thử một bộ fixture có các nội dung rất khác nhau, nhúng theo batch kích thước khác nhau và kiểm tra retrieval.
+You cannot prove accurate mapping by calling `float[].length` once. For providers without indices, embed a fixture with sharply distinct texts across different batch sizes and verify retrieval.
 
-## 16. Ứng dụng RAG và fact checking sẽ bị ảnh hưởng thế nào?
+## 16. How RAG and Fact Checking Are Impacted
 
-Khi một document nhận nhầm vector:
+When a document gets paired with the wrong vector:
 
-1. Retriever dùng vector truy vấn và tính khoảng cách đến các vector bị gắn ID sai.
-2. Top-K có thể trả document không đúng chủ đề.
-3. ChatModel nhận context sai hoặc thiếu điều kiện quan trọng.
-4. `RelevancyEvaluator` có thể thấy nguồn không liên quan câu hỏi.
-5. `FactCheckingEvaluator` có thể thấy claim không được context hỗ trợ.
-6. Dashboard chỉ nhìn điểm fact checking có thể quy sai nguyên nhân cho prompt sinh, trong khi lỗi bắt đầu từ **batch mapping lúc indexing**.
+1. The retriever computes distances between the query vector and vectors bound to the wrong IDs.
+2. Top-K returns off-topic documents.
+3. `ChatModel` receives irrelevant context or misses crucial conditions.
+4. `RelevancyEvaluator` may score retrieved sources as unrelated to the question.
+5. `FactCheckingEvaluator` may flag claims as unsupported by context.
+6. A dashboard showing only fact-checking scores may blame the generation prompt, whereas the root bug began at **batch mapping during indexing**.
 
 ```mermaid
 sequenceDiagram
@@ -669,113 +669,113 @@ sequenceDiagram
     participant DB as Vector store
     participant RAG as Retriever + ChatModel
     participant Eval as Evaluators
-    Ingest->>Emb: N chunks theo sub-batch
+    Ingest->>Emb: N chunks in sub-batches
     Emb-->>Ingest: N embeddings + indices
-    Ingest->>Ingest: Ghép ID, kiểm mapping, dimension
-    Ingest->>DB: Upsert ID + đúng vector
+    Ingest->>Ingest: Pair ID, check mapping, dimension
+    Ingest->>DB: Upsert ID + exact vector
     RAG->>DB: Query vector
     DB-->>RAG: Top-K docs
     RAG->>Eval: Answer + actual context
     Eval-->>RAG: Relevance / support verdict
 ```
 
-Để điều tra, giữ bản ghi `indexProfile`, `ingestJobId`, `sourceId`, `chunkId` và `batchId`. So sánh một bộ truy vấn vàng trước/sau khi thay batching strategy sẽ cho biết có vấn đề ghép vector hay thay chất lượng model thực sự.
+For investigation, retain `indexProfile`, `ingestJobId`, `sourceId`, `chunkId`, and `batchId`. Replaying a golden query set before and after changing batching strategies helps separate vector-mapping bugs from actual model-quality shifts.
 
-## 17. Đa phương thức: item không luôn là một file
+## 17. Multimodal Inputs: One Item Is Not Always One File
 
-Với dữ liệu hình ảnh, video, âm thanh hoặc PDF scan, “tài liệu” có thể bị biến đổi nhiều lần trước khi nhúng:
+For images, video, audio, or scanned PDFs, a "document" may undergo multiple transformations prior to embedding:
 
-| Nguồn | Đơn vị item có thể nhúng | Metadata quan trọng |
+| Source | Embeddable Item Unit | Important Metadata |
 | --- | --- | --- |
-| PDF scan | Text OCR theo trang/đoạn | Source ID, page, OCR version |
-| Ảnh sản phẩm | Caption text hoặc vector ảnh trực tiếp | Image ID, modality, preprocessing |
-| Video | Frame, clip, caption hoặc transcript segment | Video ID, timestamp, frame range |
-| Audio | Transcript segment hoặc vector audio | Audio ID, start/end, ASR version |
-| Tài liệu web | Đoạn text theo heading | URL/source version, section/chunk ID |
+| Scanned PDF | OCR text by page/paragraph | Source ID, page, OCR version |
+| Product image | Caption text or direct image vector | Image ID, modality, preprocessing |
+| Video | Frame, clip, caption, or transcript segment | Video ID, timestamp, frame range |
+| Audio | Transcript segment or audio vector | Audio ID, start/end, ASR version |
+| Web document | Text segments by heading | URL/source version, section/chunk ID |
 
-Ví dụ một PDF chứa 5 trang và 12 ảnh **không nhất thiết tạo ra 17 vectors**. Số item phụ thuộc chunking, extraction và model được dùng. Với một model đa phương thức nhúng trực tiếp ảnh, phải kiểm tra API/provider tương ứng; `EmbeddingModel` dạng text không mặc nhiên nhận ảnh.
+For example, a PDF with 5 pages and 12 images **does not necessarily yield 17 vectors**. Item count depends on chunking, extraction, and the chosen model. For multimodal models embedding images directly, inspect the corresponding API/provider; text `EmbeddingModel` does not automatically accept images.
 
-Nếu muốn tìm ảnh bằng truy vấn text, cần model hoặc cấu hình **được thiết kế để so vector của hai modality trong cùng không gian**. Cùng dimension nhưng khác embedding space vẫn có thể gây kết quả vô nghĩa.
+To search images via text queries, you need a model or setup **designed to compare vectors from both modalities in the same space**. Matching dimensions across distinct embedding spaces will still produce meaningless matches.
 
-## 18. Bộ kiểm thử hồi quy đúng cấp
+## 18. Right-Sized Regression Test Suite
 
-Đề xuất fixture:
+Proposed fixture:
 
-| Chunk | Nội dung | Query nên lấy |
+| Chunk | Content | Query That Should Match |
 | --- | --- | --- |
-| `refund-01` | Premium có thể yêu cầu hoàn tiền trong 7 ngày. | “Hoàn tiền Premium” |
-| `shipping-02` | SHIPPED nghĩa là đã gửi, chưa xác nhận giao. | “Trạng thái SHIPPED” |
-| `support-03` | Tổng đài hỗ trợ từ 08:00 đến 18:00. | “Giờ tổng đài” |
+| `refund-01` | Premium accounts can request a refund within 7 days. | "Premium refund" |
+| `shipping-02` | SHIPPED means dispatched, not confirmed delivered. | "SHIPPED status" |
+| `support-03` | Support hotline operates from 08:00 to 18:00. | "Hotline hours" |
 
-Kiểm thử:
+Test steps:
 
-1. Nạp fixture vào collection riêng, không chạm production.
-2. Nhúng bằng batch size 1 rồi batch size 3, giữ cùng model profile và dữ liệu.
-3. Kiểm số lượng, index, ID, dimension, vector hữu hạn.
-4. Đối chiếu mapping thực tế ở storage theo chunk ID.
-5. Truy vấn mỗi chủ đề và kiểm top-K bằng expected ID.
-6. Thử đảo output index hoặc trộn mapping có kiểm soát để xem test phát hiện.
-7. Thử lỗi một sub-batch và retry với ID ổn định.
-8. So throughput, số operation, token nếu provider có báo cáo, và số unique entry đã lưu.
-9. Kiểm tra RelevancyEvaluator/FactCheckingEvaluator trong luồng RAG với actual context, không dùng nguồn truy xuất lại sau khi sinh.
-10. Ghi phiên bản chunking, embedding model, index, query model và evaluator để so sánh giữa các release.
+1. Ingest the fixture into an isolated collection without touching production.
+2. Embed with batch size 1 and then batch size 3, keeping the same model profile and data.
+3. Validate counts, indices, IDs, dimensions, and finite vector values.
+4. Reconcile persisted mappings in storage by chunk ID.
+5. Query each topic and assert expected IDs appear in top-K.
+6. Intentionally swap output indices or scramble mappings in a controlled test to confirm the suite catches it.
+7. Simulate a sub-batch failure and retry with stable IDs.
+8. Compare throughput, operation counts, provider-reported tokens (if any), and unique entries persisted.
+9. Run `RelevancyEvaluator`/`FactCheckingEvaluator` inside the RAG flow using the actual retrieved context rather than re-fetching sources post-generation.
+10. Record chunking, embedding model, index, query model, and evaluator versions to compare across releases.
 
-Nếu retrieval test fail, trước tiên xác nhận mapping và tương thích model/index, rồi mới quy kết chất lượng embedding model. Một kết quả retrieval sai chưa tự chứng minh mapping bị đảo; model có thể thực sự kém về ngữ nghĩa trên dataset.
+If a retrieval test fails, rule out mapping errors and model/index incompatibilities first before blaming embedding model quality. A bad retrieval result does not automatically prove inverted mapping; the model may genuinely struggle semantically on the dataset.
 
-## 19. Playbook sự cố và checklist
+## 19. Troubleshooting Playbook and Checklist
 
-| Hiện tượng | Giả thuyết | Bước kiểm đầu tiên |
+| Symptom | Hypothesis | First Check |
 | --- | --- | --- |
-| 20 lời gọi, 400 chunks | Nhầm operation với item | So counts theo sub-batch và unique chunk |
-| Đủ 30 output nhưng citation sai | Ghép sai ID, profile hoặc thứ tự | Kiểm index → chunk ID |
-| 900 token cho 3 item | Gán usage cả batch cho mỗi item | Xem response-level usage |
-| Embedding API thành công, index thiếu 2 vector | Lỗi persistence hoặc retry | Reconcile IDs với store |
-| Sau retry, item count tăng gấp đôi | Đếm theo attempt như unique item | Tách attempt/unique |
-| `getIndex()` null | Provider không cung cấp index | Kiểm hợp đồng ordering |
-| Batch đổi kích thước, retrieval xấu | Mapping/ordering hoặc model drift | Replay fixture, kiểm profiles |
-| Một source có 40 vectors | File bị tách 40 chunk | Theo dõi source→chunk lineage |
-| Model đổi nhưng dimension giữ nguyên | Sai embedding space âm thầm | Re-index/so model profile |
-| Latency/call tăng khi batch lớn | Nhiều token/input hơn, tải provider | Ghi items/call, token, p95 |
+| 20 calls, 400 chunks | Confusing operations with items | Compare sub-batch counts vs. unique chunks |
+| All 30 outputs returned, wrong citations | Mismatched ID, profile, or ordering | Verify index → chunk ID mapping |
+| 900 tokens for 3 items | Attributing batch-wide usage to each item | Inspect response-level usage |
+| Embedding API succeeded, index missing 2 vectors | Persistence failure or retry issue | Reconcile IDs against store |
+| Item count doubled after retry | Counting attempts as unique items | Separate attempts from unique items |
+| `getIndex()` is null | Provider does not supply indices | Verify ordering contract |
+| Batch size changed, retrieval degraded | Mapping/ordering bug or model drift | Replay fixture, inspect profiles |
+| One source yields 40 vectors | File split into 40 chunks | Trace source→chunk lineage |
+| Model changed, dimension unchanged | Silent embedding-space mismatch | Re-index/compare model profiles |
+| Latency/call rises with larger batches | More tokens/inputs, provider load | Track items/call, tokens, p95 |
 
-Checklist trước khi release:
+Pre-release checklist:
 
-- [ ] Phân biệt source file, chunk, logical batch, physical sub-batch.
-- [ ] Có ID ổn định cho mỗi chunk và model profile rõ ràng.
-- [ ] Kiểm response count, index/order, dimension và vector hữu hạn.
-- [ ] Không dùng ordinal làm ID toàn cục.
-- [ ] Không gán token/latency cả batch thành số đo riêng từng tài liệu.
-- [ ] Không coi “embedded” đồng nghĩa “persisted”.
-- [ ] Retry và partial failures có quy tắc reconciliation.
-- [ ] Không đưa user ID, document ID hay text làm metric labels.
-- [ ] Có golden dataset để kiểm tra retrieval và RAG sau thay đổi.
-- [ ] Có tracing kết nối ingest job → batch → chunk → index → query.
+- [ ] Distinguish source files, chunks, logical batches, and physical sub-batches.
+- [ ] Maintain stable IDs per chunk and an explicit model profile.
+- [ ] Validate response count, index/order, dimensions, and finite values.
+- [ ] Never use `ordinal` as a global ID.
+- [ ] Never assign batch-wide tokens or latency as per-document measurements.
+- [ ] Never equate "embedded" with "persisted."
+- [ ] Establish reconciliation rules for retries and partial failures.
+- [ ] Never use user IDs, document IDs, or text as metric labels.
+- [ ] Maintain a golden dataset to verify retrieval and RAG after changes.
+- [ ] Connect tracing across ingest job → batch → chunk → index → query.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-1. Một job có 4 file nguồn, chia thành 60 chunk và 5 physical model calls. Hãy chỉ ra số file, chunk, model call và vector kỳ vọng.
-2. Batch có 8 input nhưng chỉ 7 result. Hãy đề xuất trạng thái kỹ thuật, cơ chế retry và dữ liệu cần log.
-3. Input ID `[A,B,C]` nhưng response index `[2,0,1]`. Hãy xây dựng mapping đúng khi index là vị trí input.
-4. Provider trả toàn bộ `getIndex() == null`. Khi nào dùng thứ tự output là hợp lệ? Integration test nào cần có?
-5. Provider báo tổng 1.200 tokens cho bốn item. Vì sao không được viết “300 token/item thực đo”?
-6. Model call trả 20 vectors, `upsert` ném exception. Vì sao không thể nói chắc rằng cả 20 ID đều chưa được lưu?
-7. Viết unit test cho `BatchResultMapper` với index ngoài phạm vi và item trùng index.
-8. Một batch mất 400 ms cho 20 item. Đây có phải thời gian 20 ms của từng document? Giải thích.
-9. Xây dựng record chứa `jobId`, `subBatchId`, `ordinal`, `chunkId`, `embeddingStatus` và `storageStatus`.
-10. Sau thay đổi batching, `FactCheckingEvaluator` đánh giá nhiều câu fail hơn. Hãy nêu đường trace giúp phân biệt lỗi mapping với lỗi generation.
-11. Một PDF có 10 trang và 3 ảnh được OCR. Vì sao số vector có thể khác 13? Đơn vị item ở pipeline đó là gì?
-12. Viết PromQL cho tốc độ embedding model call rồi nêu metric bổ sung cần tạo để tính document throughput.
-13. Cần phân bổ chi phí 0,008 USD của một batch cho từng chunk. Bạn sẽ dùng phương pháp gì và phải nêu giới hạn nào?
-14. Giải thích tại sao hai mô hình cùng output 1.024 chiều vẫn có thể làm retrieval không đúng nếu một model nhúng tài liệu và model khác nhúng query.
+1. A job processes 4 source files, split into 60 chunks and 5 physical model calls. Specify the expected counts of files, chunks, model calls, and vectors.
+2. A batch sends 8 inputs but receives only 7 results. Propose technical statuses, a retry mechanism, and fields to log.
+3. Input IDs are `[A,B,C]` and response indices are `[2,0,1]`. Construct the correct mapping when index represents input position.
+4. A provider returns `getIndex() == null` for all items. When is relying on output order valid? What integration test is required?
+5. A provider reports 1,200 total tokens for four items. Why must you not write "300 actual tokens/item"?
+6. A model call returns 20 vectors, and `upsert` throws an exception. Why can't you assume none of the 20 IDs were saved?
+7. Write unit tests for `BatchResultMapper` covering out-of-range indices and duplicate indices.
+8. A batch takes 400 ms for 20 items. Does each document take 20 ms? Explain.
+9. Design a record containing `jobId`, `subBatchId`, `ordinal`, `chunkId`, `embeddingStatus`, and `storageStatus`.
+10. After a batching change, `FactCheckingEvaluator` fails more answers. Describe a trace path to distinguish mapping bugs from generation bugs.
+11. A 10-page PDF with 3 OCR'd images is ingested. Why might the vector count differ from 13? What is the item unit in that pipeline?
+12. Write PromQL for embedding model call rate, then name the additional metric needed to compute document throughput.
+13. You need to allocate a 0.008 USD batch cost across chunks. Which method would you use and what caveats must be stated?
+14. Explain why two models both outputting 1,024 dimensions can still break retrieval if one embeds documents and the other embeds queries.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – Embeddings Model API 2.1.x](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/models/embeddings.html): `EmbeddingModel`, `EmbeddingResponse` và phương thức batch.
-- [Spring AI Javadoc – EmbeddingModel](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingModel.html): chữ ký `embed(List<Document>, options, strategy)` và thứ tự output.
-- [Spring AI Javadoc – Embedding](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/Embedding.html): `getOutput()`, `getIndex()` và metadata từng result.
-- [Spring AI Javadoc – BatchingStrategy](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/BatchingStrategy.html): cách chia lô và yêu cầu bảo toàn thứ tự.
-- [Spring AI – Batching and Schema Initialization](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/vector-store/batching.html): `TokenCountBatchingStrategy` và giới hạn token.
-- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): embedding model observations, token usage và tracing.
-- [Spring AI Javadoc – VectorStore](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): `add`, `upsert`, retry và partial write semantics.
-- [Spring AI Javadoc – EmbeddedDocument](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/EmbeddedDocument.html): cặp document–vector tự cung cấp.
+- [Spring AI – Embeddings Model API 2.1.x](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/models/embeddings.html): `EmbeddingModel`, `EmbeddingResponse`, and batch methods.
+- [Spring AI Javadoc – EmbeddingModel](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/EmbeddingModel.html): `embed(List<Document>, options, strategy)` signature and output ordering.
+- [Spring AI Javadoc – Embedding](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/Embedding.html): `getOutput()`, `getIndex()`, and per-result metadata.
+- [Spring AI Javadoc – BatchingStrategy](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/embedding/BatchingStrategy.html): batch splitting and order-preservation requirements.
+- [Spring AI – Batching and Schema Initialization](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/vector-store/batching.html): `TokenCountBatchingStrategy` and token limits.
+- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): embedding model observations, token usage, and tracing.
+- [Spring AI Javadoc – VectorStore](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html): `add`, `upsert`, retries, and partial write semantics.
+- [Spring AI Javadoc – EmbeddedDocument](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/EmbeddedDocument.html): self-supplied document–vector pairs.
 
-> **Ghi chú phiên bản và kiểm thử:** Bài dựa trên Spring AI 2.1.x. Chức năng batch, metadata, index và upsert phụ thuộc provider/implementation; phải đối chiếu Javadoc và thực nghiệm với cấu hình dự án. Mọi tên metric bổ sung, ID, chi phí và kết quả minh họa là dữ liệu học tập, chưa phải kết quả chạy Gradle hoặc benchmark thực tế.
+> **Version and Testing Note:** This lesson is based on Spring AI 2.1.x. Batching, metadata, index, and upsert features depend on the provider and implementation; verify against Javadoc and test with your project's configuration. All custom metric names, IDs, costs, and illustrative results are educational examples, not results from Gradle runs or live benchmarks.

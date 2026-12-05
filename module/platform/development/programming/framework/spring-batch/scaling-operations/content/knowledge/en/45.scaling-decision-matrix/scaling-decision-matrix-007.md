@@ -1,31 +1,31 @@
-# Khi nào dùng RemoteStep? Ma trận lựa chọn kiến trúc Spring Batch
+# When to Use RemoteStep? Spring Batch Architecture Decision Matrix
 
-## 1. Bài toán lựa chọn, không phải chỉ là chọn một API
+## 1. A Decision Problem, Not Just Picking an API
 
-Module **SPRING_BATCH_SCALING_OPERATIONS** hướng tới mở rộng Spring Batch cho workload dữ liệu lớn qua **multi-threaded step**, **parallel steps**, **partitioning** và các mô hình phân tán; đồng thời dạy cách đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc phù hợp tài nguyên thực tế.
+The **SPRING_BATCH_SCALING_OPERATIONS** module focuses on scaling Spring Batch for high-volume workloads via **multi-threaded steps**, **parallel steps**, **partitioning**, and distributed models; it also teaches how to measure bottlenecks, ensure thread safety, handle retries/restarts, operate jobs reliably, and choose architectures matched to real resource budgets.
 
-Trong chương **Ma trận lựa chọn**, câu hỏi **"Khi nào dùng RemoteStep?"** có nghĩa thực dụng: *khi nào nên để một tiến trình worker từ xa thực thi đơn vị công việc ở mức Step/StepExecution, thay vì giữ tất cả trong JVM của manager?*
+In the **Scaling Decision Matrix** chapter, the question **"When to use RemoteStep?"** has a pragmatic meaning: *when should a remote worker process execute a unit of work at the Step/`StepExecution` level instead of keeping everything inside the manager's JVM?*
 
-Tên gọi **RemoteStep** trong bài được dùng như nhãn kiến trúc cho **step thực thi từ xa**. Không nên mặc định rằng mọi phiên bản Spring Batch đều có một API hay bean tên chính xác `RemoteStep`, hoặc rằng nhãn này đồng nghĩa với mọi hình thức xử lý qua broker. Cách hiện thực cần xác định theo phiên bản Spring Batch/Spring Batch Integration và hệ thống messaging thực tế. Mô hình tiêu biểu để giao **một worker StepExecution** cho tiến trình khác là **remote partitioning**; một số hệ thống tự xây dựng cơ chế giao step ở tầng orchestration riêng.
+The term **RemoteStep** in this lesson is used as an architectural label for a **remotely executed step**. Do not assume every Spring Batch version provides an API or bean literally named `RemoteStep`, or that this label equates to every broker-based pattern. The concrete implementation depends on your Spring Batch / Spring Batch Integration version and messaging system. The standard model for delegating **a worker `StepExecution`** to another process is **remote partitioning**; some systems build custom step-delegation mechanisms in an external orchestration layer.
 
-**Quy tắc nền tảng:** chọn remote execution khi lợi ích của **tách tài nguyên, triển khai độc lập và tăng concurrency trên nhiều process/nút** vượt được **chi phí phân tán, điều phối, mạng, metadata, retry, giám sát và vận hành**. Không dùng RemoteStep chỉ vì một job chạy chậm.
+**Core rule:** choose remote execution when the gains from **resource isolation, independent deployment, and multi-process/multi-node concurrency** outweigh the **costs of distribution, coordination, networking, metadata, retries, monitoring, and operations**. Never use RemoteStep merely because a job runs slowly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt xử lý Step từ xa với multi-threaded step, parallel steps, local partitioning và remote chunking.
-- Đọc ma trận quyết định theo kích thước dữ liệu, loại bottleneck, yêu cầu tách biệt và khả năng restart.
-- Lập ngân sách thread, JDBC connection, broker queue, JobRepository và thời gian giao việc.
-- Thiết kế thử nghiệm chứng minh lợi ích thực tế thay vì ước lượng từ số worker.
-- Nhận diện các tình huống nên **không** phân tán và đề xuất hướng tối ưu đơn giản hơn.
+- Distinguish remote step execution from multi-threaded steps, parallel steps, local partitioning, and remote chunking.
+- Read the decision matrix by data size, bottleneck type, isolation needs, and restart requirements.
+- Budget threads, JDBC connections, broker queues, `JobRepository` load, and dispatch overhead.
+- Design experiments proving real benefit instead of extrapolating from worker count.
+- Recognize scenarios where you should **not** distribute and propose simpler optimizations.
 
-## 2. RemoteStep trong ngữ cảnh Spring Batch
+## 2. RemoteStep in the Spring Batch Context
 
-Trong một job Spring Batch, **Job** gồm một hoặc nhiều **Step**. Một Step có thể đọc, xử lý, ghi theo chunk hoặc thực hiện tasklet. Khi đưa công việc của step sang tiến trình worker:
+In a Spring Batch job, a **Job** comprises one or more **Step**s. A Step can read, process, and write in chunks or execute a tasklet. When moving a step's work to a worker process:
 
-1. **Manager** quyết định bước hoặc partition nào cần thực hiện và lưu/tra cứu tiến độ thông qua cơ chế JobRepository.
-2. Một **kênh điều phối** gửi yêu cầu tới worker, thường là message broker nếu dùng remote partitioning qua Spring Batch Integration.
-3. **Worker** nhận yêu cầu, khởi tạo đúng worker step, sử dụng dữ liệu định danh/ExecutionContext cần thiết, thực thi rồi ghi nhận trạng thái và phản hồi theo giao thức.
-4. **Manager** tổng hợp kết quả và quyết định bước tiếp theo của Job.
+1. The **Manager** determines which step or partition needs to run and persists/queries progress through `JobRepository`.
+2. A **coordination channel** sends requests to workers—commonly a message broker when using remote partitioning with Spring Batch Integration.
+3. A **Worker** receives the request, initializes the matching worker step using the required identifiers/`ExecutionContext`, executes it, and records status and sends replies per the protocol.
+4. The **Manager** aggregates outcomes and decides the Job's next step.
 
 ~~~mermaid
 flowchart LR
@@ -44,105 +44,105 @@ flowchart LR
     WC --- B
 ~~~
 
-Sơ đồ minh họa **remote partitioning**: manager chia thành nhiều partition, mỗi worker chạy StepExecution tương ứng; trong mô hình tiêu chuẩn manager và worker truy cập một **JobRepository logic dùng chung**. Message request/reply hỗ trợ điều phối, còn dữ liệu trạng thái bền vững nằm tại metadata repository.
+The diagram illustrates **remote partitioning**: the manager splits work into partitions, each worker runs its corresponding `StepExecution`, and in the standard model both manager and workers access a **logically shared `JobRepository`**. Request/reply messages handle coordination, while durable state lives in the metadata repository.
 
-**Không nhầm với remote chunking:** Trong remote chunking, manager thường tự **đọc và chia chunk**, sau đó gửi các item cho worker xử lý/ghi rồi nhận chunk response. Đây là phân phối công việc ở **mức chunk và payload item**, không nhất thiết là giao toàn bộ StepExecution sang worker. Chọn sai mô hình có thể khiến data locality, băng thông, semantics transaction và trách nhiệm restart bị hiểu sai.
+**Do not confuse with remote chunking:** In remote chunking, the manager typically **reads and builds chunks** itself, ships items to workers to process/write, and collects chunk responses. That distributes work at the **chunk and item-payload level**, rather than delegating an entire `StepExecution` to a worker. Confusing the two models causes misjudgments around data locality, bandwidth, transaction semantics, and restart ownership.
 
-**Không nhầm với chạy một Job độc lập ở máy khác:** Gọi REST API để khởi chạy một Job riêng trên worker tạo ra bài toán orchestration và định danh JobInstance khác. Đây không tự động là remote partitioning hoặc một JobRepository thống nhất; cần thiết kế hợp đồng riêng nếu đi theo hướng đó.
+**Do not confuse with launching an independent Job on another host:** Calling a REST API to launch a separate Job on a worker creates a different orchestration and `JobInstance` identity model. That is not automatically remote partitioning or a unified `JobRepository`; you must design an explicit contract if taking that route.
 
-## 3. So sánh những lựa chọn trước khi chọn RemoteStep
+## 3. Comparing Alternatives Before Choosing RemoteStep
 
-| Mô hình | Đơn vị song song | Nằm ở đâu? | Phù hợp khi | Cần cảnh giác |
+| Model | Parallel unit | Where does it run? | Suitable when | Watch out for |
 |---|---|---|---|---|
-| **Single-thread step** | Một Step tuần tự | Một JVM | Dữ liệu ít, logic đơn giản, cần baseline | Throughput bị giới hạn bởi một luồng |
-| **Multi-threaded step** | Nhiều tác vụ/chunk trong một Step | Một JVM | Dữ liệu có thể xử lý song song, reader/writer an toàn | Stateful reader, thứ tự item, contention một StepExecution |
-| **Parallel steps** | Nhiều Step/flow độc lập | Một JVM (thường gặp) | Các nhánh job ít phụ thuộc nhau | Phân bổ CPU/JDBC tổng, nhánh lỗi và merge kết quả |
-| **Local partitioning** | Nhiều worker StepExecution | Một JVM | Có thể chia dữ liệu rõ ràng nhưng chưa cần nhiều process | Cùng giới hạn heap, CPU, tài nguyên của một tiến trình |
-| **Remote partitioning / step ở worker từ xa** | Một StepExecution cho mỗi partition | Nhiều JVM/nút | Cần scale ngang, data locality hoặc fault isolation theo worker | Broker, shared metadata, idempotency, deployment compatibility |
-| **Remote chunking** | Chunk/items | Manager và các worker | Muốn manager tập trung việc đọc; worker chuyên xử lý/ghi | Payload lớn qua mạng, deserialize, retry từng chunk |
-| **Job độc lập do scheduler điều phối** | Một JobInstance riêng | Nhiều service/nút | Các job có vòng đời độc lập và ranh giới nghiệp vụ riêng | Không được nhầm với một StepExecution trong Job chung |
+| **Single-thread step** | One sequential Step | One JVM | Small data, simple logic, baseline | Throughput capped by one thread |
+| **Multi-threaded step** | Multiple tasks/chunks in one Step | One JVM | Parallelizable data, concurrency-safe reader/writer | Stateful readers, item ordering, single-`StepExecution` contention |
+| **Parallel steps** | Multiple independent Steps/flows | One JVM (typically) | Loosely coupled job branches | Total CPU/JDBC budget, branch failures, result merging |
+| **Local partitioning** | Multiple worker `StepExecution`s | One JVM | Clearly partitionable data without needing multiple processes | Shared heap, CPU, and resource limits of one process |
+| **Remote partitioning / remote worker step** | One `StepExecution` per partition | Multiple JVMs/nodes | Need horizontal scale, data locality, or worker-level fault isolation | Broker, shared metadata, idempotency, deployment compatibility |
+| **Remote chunking** | Chunks/items | Manager and workers | Manager centralizes reading; workers focus on processing/writing | Large network payloads, deserialization, per-chunk retries |
+| **Scheduler-orchestrated independent Jobs** | Separate `JobInstance`s | Multiple services/nodes | Jobs with independent lifecycles and business boundaries | Do not confuse with a `StepExecution` inside one shared Job |
 
-Thứ tự đánh giá thường là **đo baseline → tối ưu truy vấn/I/O/chunk → thử concurrency cục bộ → partition theo dữ liệu → xem xét remote execution**. Đây là trình tự giảm rủi ro, **không phải quy tắc bắt buộc**: một môi trường có sẵn worker riêng hoặc yêu cầu cách ly bắt buộc có thể cần remote ngay từ đầu.
+The typical evaluation order is **measure baseline → optimize queries/I/O/chunks → test local concurrency → partition data → evaluate remote execution**. This is a risk-reduction sequence, **not a rigid rule**: environments with pre-existing remote worker pools or strict isolation mandates may need remote execution from the start.
 
-## 4. Những tín hiệu cho thấy RemoteStep đáng cân nhắc
+## 4. Signals That RemoteStep Is Worth Considering
 
-### 4.1. Một JVM không đủ tài nguyên nhưng nhiều nút còn dư
+### 4.1. One JVM Lacks Resources While Multiple Nodes Have Headroom
 
-Job đã được benchmark và chứng minh có phần xử lý song song đáng kể; JVM đơn lẻ chạm **CPU quota**, heap hoặc giới hạn tiến trình, trong khi các worker khác có tài nguyên độc lập. Chia partition qua worker có thể mở rộng tổng năng lực.
+The job has been benchmarked and proven to have substantial parallelizable work; a single JVM hits **CPU quota**, heap, or process limits, while other workers have independent compute. Distributing partitions across workers expands total capacity.
 
-Điều kiện cần: phần dữ liệu đủ độc lập; không có một lock hoặc database query chung khiến toàn hệ thống vẫn nối đuôi nhau. **Nhiều worker không khắc phục một database đang khóa, một API giới hạn 100 RPS hay một reader tuần tự duy nhất.**
+Prerequisite: data slices are sufficiently independent; no single shared lock or database query forces everything into a single queue. **More workers cannot fix a locked database, an API capped at 100 RPS, or a single sequential reader.**
 
-### 4.2. Dữ liệu có thể chia partition rõ ràng
+### 4.2. Data Partitions Cleanly
 
-Có thể chia theo khoảng khóa, hash, tenant, ngày, file hoặc bucket mà mỗi partition:
+Data can be sliced by key range, hash, tenant, date, file, or bucket such that each partition:
 
-- Có phạm vi **không chồng lấn**, hoặc có cơ chế chống ghi trùng.
-- Có khối lượng công việc gần cân bằng hoặc có phương án xử lý **skew**.
-- Có reader/writer độc lập theo StepExecution, với checkpoint/restart được xác định.
-- Có thể retry một partition không phụ thuộc vào các partition khác theo cách gây tác dụng phụ ngoài ý muốn.
+- Has **non-overlapping** scope, or has duplicate-write protection.
+- Carries roughly balanced work or has a plan to handle **skew**.
+- Uses an independent reader/writer per `StepExecution` with well-defined checkpoint/restart behavior.
+- Can retry independently without causing unintended side effects on other partitions.
 
-Nếu các partition tranh cùng hàng dữ liệu, toàn bộ lợi ích của remote có thể biến thành contention và deadlock.
+If partitions contend on the same data rows, all remote gains can turn into lock contention and deadlocks.
 
-### 4.3. Muốn tách lifecycle, dependency hoặc blast radius
+### 4.3. Need to Isolate Lifecycle, Dependencies, or Blast Radius
 
-Worker có thể chứa thư viện xử lý ảnh/file lớn, native dependency hoặc workload nặng CPU, trong khi manager chủ yếu điều phối. Chạy worker ở nhóm pod/container riêng giúp đặt **CPU/RAM limit, autoscaling, release và alert** phù hợp.
+Workers may require heavy image/file libraries, native dependencies, or CPU-intensive workloads while the manager focuses on orchestration. Running workers in a separate pod/container pool allows tailored **CPU/RAM limits, autoscaling, releases, and alerts**.
 
-Tách process có thể giảm ảnh hưởng của OOM ở worker đến manager, nhưng **không mặc nhiên bảo đảm cô lập toàn hệ thống**: worker vẫn có thể làm đầy broker, cạn JDBC connections hoặc gây quá tải JobRepository dùng chung.
+Process separation can reduce the impact of a worker OOM on the manager, yet it **does not automatically isolate the entire system**: workers can still fill up the broker, exhaust JDBC connections, or overload the shared `JobRepository`.
 
-### 4.4. Muốn tăng/giảm worker theo backlog có kiểm soát
+### 4.4. Need Controlled Worker Scaling by Backlog
 
-Khi công việc đến thành đợt và phần xử lý đủ dài, remote worker có thể tăng số instance trong giới hạn tài nguyên, sau đó giảm khi backlog hết. Cần đo **thời gian khởi động worker**, handshake, warm-up, độ trễ dispatch và khả năng drain; không mặc định autoscaling sẽ theo kịp một job chỉ kéo dài vài giây.
+When work arrives in bursts and processing lasts long enough, remote workers can scale out within resource bounds and scale down once drained. Measure **worker startup time**, handshakes, warm-up, dispatch latency, and drain capability; never assume autoscaling reacts fast enough for a job lasting only a few seconds.
 
-### 4.5. Cần xử lý gần nơi dữ liệu nằm
+### 4.5. Need Processing Close to Where Data Lives
 
-Nếu mỗi worker có thể đọc từ shard, vùng lưu trữ hoặc tập file gần mình, remote partitioning giảm việc chuyển dữ liệu thô qua manager. Ngược lại, nếu mọi worker đều phải kéo cùng dữ liệu qua mạng về một database duy nhất, data locality có thể không mang lại lợi ích.
+If each worker reads from a nearby shard, storage zone, or file set, remote partitioning avoids funneling raw data through the manager. Conversely, if every worker still pulls the same data across the network from one central database, data locality may offer no benefit.
 
-## 5. Những tín hiệu nên tránh RemoteStep
+## 5. Signals to Avoid RemoteStep
 
-| Tình huống | Vì sao remote thường chưa phù hợp? | Hướng thử trước |
+| Scenario | Why remote is usually unsuitable yet | Try first |
 |---|---|---|
-| Job ngắn, chỉ vài giây hoặc vài trăm item | Chi phí broker, startup, scheduling và metadata có thể lớn hơn công việc | Single-thread, batch I/O, chunk tuning |
-| CPU còn rảnh, DB đã chạm max connection/lock wait | Thêm worker tăng pressure lên nút thắt | Index/query/transaction, connection budget |
-| Writer cần cập nhật một bản ghi/lock chung | Scale chỉ tăng contention, có nguy cơ deadlock | Phân chia vùng ghi, giảm khóa, tuần tự hóa đoạn bắt buộc |
-| Reader phụ thuộc một cursor/state đơn không thể chia | Partition không độc lập, restart phức tạp | Thiết kế partitioner/restartable reader trước |
-| Tác vụ cần thứ tự tuyệt đối trên toàn dữ liệu | Worker chạy độc lập có thể đảo thứ tự | Thiết kế ordering theo key/bucket hoặc giữ serial |
-| Không có idempotency hoặc checkpoint đáng tin | Retry/redelivery có thể làm mất/trùng dữ liệu | Sửa transaction boundary và writer trước |
-| Đòi hỏi transaction ACID xuyên nhiều worker/DB | Không có transaction chung mặc định qua broker | Xem lại ranh giới nghiệp vụ/saga, tránh phân tán tùy tiện |
-| Không vận hành được broker, certificate, DLQ và trace | Khó điều tra job stuck, replay sai | Cải thiện nền tảng vận hành hoặc ưu tiên local partitioning |
-| Chỉ cần nhiều nhánh xử lý khác nhau trong một JVM | Step độc lập phù hợp parallel steps hơn | Parallel flows/steps |
-| Cần đẩy item qua mạng nhưng manager là điểm đọc duy nhất | Remote chunking có thể sát nhu cầu hơn | So sánh remote chunking và partitioning bằng PoC |
+| Short job, lasting seconds or a few hundred items | Broker, startup, scheduling, and metadata costs can outweigh the work | Single-thread, batch I/O, chunk tuning |
+| CPU is idle while DB hits max connections/lock waits | Adding workers increases pressure on the bottleneck | Indexes/queries/transactions, connection budgeting |
+| Writer must update a single shared record/lock | Scaling raises contention and deadlock risk | Partition write targets, reduce locks, serialize mandatory sections |
+| Reader depends on a single unsplittable cursor/state | Partitions are not independent, restarts get messy | Design partitioner and restartable reader first |
+| Task requires strict global ordering across all records | Independent workers can reorder execution | Design per-key/bucket ordering or keep serial |
+| Lacks idempotency or reliable checkpoints | Retries/redeliveries risk lost or duplicate data | Fix transaction boundaries and writer first |
+| Requires ACID transactions across multiple workers/DBs | No default distributed transaction spans the broker | Review business/saga boundaries; avoid arbitrary distribution |
+| Cannot operate brokers, certs, DLQs, and tracing | Hard to debug stuck jobs or bad replays | Strengthen ops foundation or prefer local partitioning |
+| Only need distinct processing branches in one JVM | Independent steps fit parallel steps better | Parallel flows/steps |
+| Need to ship items over the network from one central reader | Remote chunking may match the problem closer | Compare remote chunking and partitioning via PoC |
 
-Một câu hỏi kiểm tra rất hữu ích: **"Nếu thêm hai worker, giới hạn nào của hệ thống thật sự được nới ra?"** Nếu câu trả lời chỉ là "thêm thread" nhưng DB, broker hoặc nguồn dữ liệu đã bão hòa, RemoteStep có thể làm chậm hơn.
+A very useful sanity check: **"If we add two more workers, which system limit actually expands?"** If the answer is merely "more threads" while the DB, broker, or data source is already saturated, RemoteStep may slow things down.
 
-## 6. Ma trận quyết định: tiêu chí bắt buộc và tiêu chí cho điểm
+## 6. Decision Matrix: Mandatory Gates and Scoring Criteria
 
-Trước tiên, kiểm tra các **điều kiện loại trừ (gates)**; sau đó mới so sánh lợi ích.
+First verify the **elimination gates**; only then compare relative benefits.
 
-| Gate | Phải chứng minh điều gì? | Nếu không đạt |
+| Gate | What must be proven? | If unmet |
 |---|---|---|
-| **G1 — Partition correctness** | Phạm vi partition xác định, tránh overlap/gap, có cách đối soát | Không triển khai remote partitioning |
-| **G2 — Restart và idempotency** | Có thể chạy lại partition/chunk không mất hoặc nhân đôi side effect | Thiết kế lại xử lý lỗi trước |
-| **G3 — Shared state contract** | JobRepository, step name, ExecutionContext và version manager/worker tương thích | Chặn deploy/hoàn thiện contract test |
-| **G4 — Resource budget** | CPU/RAM, tổng JDBC connections, broker và DB đáp ứng concurrency dự kiến | Giảm concurrency/đổi hạ tầng |
-| **G5 — Observability** | Truy vết được job/step/partition và message, có alert/job recovery | Chưa nên mở rộng production |
-| **G6 — Security & operation** | Danh tính worker, TLS/mTLS theo transport, broker ACL, secret rotation, runbook | Hoàn thiện nền tảng hoặc giữ topology đơn giản |
+| **G1 — Partition correctness** | Crisp partition bounds, zero overlaps/gaps, verifiable reconciliation | Do not deploy remote partitioning |
+| **G2 — Restart & idempotency** | Rerunning a partition/chunk neither drops nor duplicates side effects | Redesign error handling first |
+| **G3 — Shared state contract** | `JobRepository`, step names, `ExecutionContext`, and manager/worker versions are compatible | Block deploy / add contract tests |
+| **G4 — Resource budget** | CPU/RAM, total JDBC connections, broker, and DB support target concurrency | Lower concurrency / resize infrastructure |
+| **G5 — Observability** | End-to-end tracing across job/step/partition/messages, alerts, recovery runbooks | Not ready for production scale |
+| **G6 — Security & ops** | Worker identity, transport TLS/mTLS, broker ACLs, secret rotation, runbooks | Mature platform or keep simpler topology |
 
-**Đạt gate không đồng nghĩa phải dùng RemoteStep**. Khi hệ thống an toàn để thử remote, có thể chấm điểm các tiêu chí lựa chọn trên thang 0–2 theo một cách **tự định nghĩa của nhóm**:
+**Passing every gate does not automatically mean you must adopt RemoteStep.** Once the system is safe to test remote execution, your team can score selection criteria on a **team-defined 0–2 scale**:
 
-| Tiêu chí | 0 điểm | 1 điểm | 2 điểm |
+| Criterion | 0 points | 1 point | 2 points |
 |---|---|---|---|
-| Tài nguyên một JVM | Dư dả | Gần giới hạn | Đã đo chạm giới hạn |
-| Tính độc lập của partition | Khó chia | Chia được nhưng skew cao | Chia rõ ràng, ít phụ thuộc |
-| Khả năng scale downstream | Bão hòa | Còn dư ít | Còn ngân sách rõ ràng |
-| Lợi ích fault isolation | Không cần | Có ích | Yêu cầu vận hành quan trọng |
-| Lợi ích tách deployment | Không có | Có một số dependency khác | Worker có lifecycle/tài nguyên khác biệt |
-| Độ dài công việc | Rất ngắn | Trung bình | Đủ dài để amortize overhead |
+| Single-JVM resources | Ample headroom | Near limit | Measured hitting limit |
+| Partition independence | Hard to split | Splittable with high skew | Crisp split, minimal coupling |
+| Downstream scalability | Saturated | Limited headroom | Clear resource budget |
+| Fault isolation value | Unnecessary | Helpful | Critical operational requirement |
+| Deployment isolation value | None | Some distinct dependencies | Workers need separate lifecycle/resources |
+| Work duration | Very short | Moderate | Long enough to amortize overhead |
 
-Tổng điểm từ 0 đến 12 **không phải chuẩn của Spring Batch** và không nên đặt một ngưỡng tự động cứng. Dùng điểm để minh bạch trade-off, sau đó **PoC và benchmark** mới quyết định: một gate không đạt có thể phủ quyết cả phương án dù điểm tổng rất cao.
+A total score from 0 to 12 is **not a Spring Batch standard** and should never act as a rigid automated threshold. Use scoring to make trade-offs explicit, then let a **PoC and benchmark** decide: failing a single gate vetoes the option even with a high total score.
 
-## 7. Định lượng khả năng tăng tốc: đừng đếm worker thay cho throughput
+## 7. Quantifying Speedup: Do Not Count Workers as Throughput
 
-Một ước lượng đơn giản cho job có N partition và k worker là:
+A simple timing model for a job with `N` partitions and `k` workers is:
 
 ~~~text
 T_remote ≈ T_dispatch + T_queue_wait
@@ -154,45 +154,45 @@ T_local  ≈ T_processing_local + T_local_scheduling
 Speedup = T_local / T_remote
 ~~~
 
-**T_slowest_wave_of_partitions** không thể luôn viết thành tổng thời gian/k vì task có độ dài khác nhau. Partition skew, retry hoặc một worker chậm có thể quyết định critical path. Các chi phí dispatch/queue/aggregate phụ thuộc broker, JobRepository và code cụ thể; chúng phải được đo.
+**`T_slowest_wave_of_partitions`** cannot always be simplified to total work divided by `k` because tasks vary in duration. Partition skew, retries, or one lagging worker often dictate the critical path. Dispatch, queueing, and aggregation overhead depend on your specific broker, `JobRepository`, and code; they must be measured.
 
-Áp dụng **Amdahl's Law** như một kiểm tra giới hạn lý thuyết: nếu p là tỷ lệ có thể song song hóa, tăng tới k đơn vị xử lý thì:
+Apply **Amdahl's Law** as a theoretical upper-bound check: if `p` is the parallelizable fraction, scaling to `k` processing units gives:
 
 ~~~text
 Speedup_max ≈ 1 / ((1 - p) + p / k)
 ~~~
 
-Giả sử 80% thời gian có thể song song hóa, còn 20% do đọc metadata, chuẩn bị/ghi kết quả cuối cùng hoặc bước tuần tự. Với 8 worker, giới hạn lý tưởng xấp xỉ **3,33 lần**, chưa tính mạng và overhead. Không thể tuyên bố "thêm 8 worker = nhanh 8 lần".
+Suppose 80% of runtime is parallelizable while 20% goes to reading metadata, preparing/writing final outputs, or sequential stages. With 8 workers, the ideal ceiling is roughly **3.33x**, before network and coordination overhead. You cannot claim "8 workers = 8x faster."
 
-### 7.1. Ngân sách database
+### 7.1. Database Budget
 
-Ví dụ có 1 manager và 10 worker; mỗi worker đặt JDBC maximum pool size = 8, manager = 6. Tổng connection **tiềm năng** là 10 × 8 + 6 = **86**. Còn phải tính ứng dụng khác, metadata repository, monitoring và khả năng database thực tế. Nếu database chỉ cho phép 70 kết nối ở workload này, cấu hình hiện tại cần đánh giá lại trước khi scale; queue hoặc retry không làm quota tăng.
+Suppose there are 1 manager and 10 workers; each worker sets JDBC max pool size = 8 and the manager sets 6. **Potential** connections total `10 × 8 + 6 = 86`. You must also reserve capacity for other applications, the metadata repository, monitoring, and actual DB limits. If the database permits only 70 connections for this workload, revisit the sizing before scaling out; queueing or retries do not expand quotas.
 
-Con số maximum pool **không bằng số kết nối đang mở tại mọi thời điểm**. Hãy đo `active`, `idle`, `pending`, thời gian lấy connection và lock wait để thấy liệu CPU worker, network hay database thực sự giới hạn throughput.
+Maximum pool size **does not equal active connections at every instant**. Measure `active`, `idle`, `pending`, connection acquisition latency, and lock waits to see whether worker CPU, network, or the database is actually limiting throughput.
 
-### 7.2. Ngân sách messaging và JobRepository
+### 7.2. Messaging and JobRepository Budget
 
-- **Broker throughput:** message/giây, request/reply latency, consumer lag, unacked/prefetch, DLQ.
-- **Metadata write rate:** số StepExecution/JobExecution update, lock wait, optimistic locking conflicts.
-- **Executor backlog:** active tasks, queue depth, queue wait; tránh dùng queue không giới hạn để "giữ mọi request".
-- **Recovery cost:** thời gian restart, tần suất retry và replay, thời gian đối soát dữ liệu đã commit.
+- **Broker throughput:** messages/sec, request/reply latency, consumer lag, unacked/prefetch, DLQ rates.
+- **Metadata write rate:** `StepExecution`/`JobExecution` update frequency, lock waits, optimistic locking conflicts.
+- **Executor backlog:** active tasks, queue depth, queue wait; avoid unbounded queues that "hold every request."
+- **Recovery cost:** restart time, retry/replay frequency, and post-commit reconciliation duration.
 
-Một hệ thống có thể scale CPU tốt nhưng không scale **JobRepository** vì quá nhiều partition nhỏ tạo số lần cập nhật metadata lớn. Ngược lại, partition quá lớn gây skew và hồi phục chậm sau lỗi.
+A system can scale CPU cleanly yet fail to scale **`JobRepository`** if tiny partitions generate excessive metadata updates. Conversely, huge partitions cause skew and slow failure recovery.
 
-## 8. Thiết kế contract cho step thực thi từ xa
+## 8. Designing the Contract for a Remotely Executed Step
 
-Trước khi viết code, xác định **ai sở hữu trạng thái, ai giao việc và worker chạy step nào**. Với remote partitioning điển hình:
+Before writing code, define **who owns state, who dispatches work, and which step workers execute**. In typical remote partitioning:
 
-| Thành phần | Trách nhiệm | Hợp đồng cần xác minh |
+| Component | Responsibility | Contract to verify |
 |---|---|---|
-| Manager partitioner | Chia dữ liệu thành các partition | Không bỏ sót/trùng phạm vi, key ExecutionContext ổn định |
-| Manager step | Tạo/điều phối worker StepExecution | Tên job/step, correlation và JobRepository phù hợp |
-| Request transport | Chuyển yêu cầu sang worker | Destination, serializer, retry, TLS/ACL, quá tải |
-| Worker step | Đọc partition context, xử lý và cập nhật metadata | Step name, reader/writer, transaction, idempotency |
-| Reply transport | Chuyển trạng thái tới manager | Correlation, timeout, redelivery và quy tắc recovery |
-| Shared JobRepository | Lưu JobInstance, JobExecution, StepExecution, ExecutionContext | Schema/serializer, isolation, quyền DB, restart compatibility |
+| Manager partitioner | Splits data into partitions | No gaps/overlaps, stable `ExecutionContext` keys |
+| Manager step | Creates/coordinates worker `StepExecution`s | Job/step names, correlation, matching `JobRepository` |
+| Request transport | Ships requests to workers | Destinations, serializers, retries, TLS/ACLs, overload |
+| Worker step | Reads partition context, executes, updates metadata | Step name, reader/writer, transactions, idempotency |
+| Reply transport | Sends status back to manager | Correlation, timeouts, redeliveries, recovery rules |
+| Shared `JobRepository` | Stores `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext` | Schema/serializers, isolation, DB privileges, restart compatibility |
 
-Ví dụ **hợp đồng partition do ứng dụng tự định nghĩa**:
+Example **application-defined partition contract**:
 
 ~~~yaml
 topology: remote-partitioning
@@ -206,11 +206,11 @@ replyChannel: import.partition.reply
 metadataStore: shared-job-repository
 ~~~
 
-YAML trên là **tài liệu hợp đồng**, không phải tập thuộc tính mà Spring Batch tự đọc. Tại mã ứng dụng, manager và worker phải thống nhất rằng `minId` bao gồm cận đầu và `endIdExclusive` loại trừ cận cuối. Nếu nâng phiên bản làm thay đổi key hay semantics, các worker cũ có thể xử lý sai cả những partition đang chờ trên broker.
+The YAML above is **contract documentation**, not properties read natively by Spring Batch. In application code, manager and workers must agree that `minId` is inclusive and `endIdExclusive` is exclusive. If a release alters keys or semantics, older workers can misprocess partitions already sitting on the broker.
 
-### 8.1. Ví dụ triển khai worker step theo kiểu Spring Batch 5.x
+### 8.1. Worker Step Implementation Example (Spring Batch 5.x Style)
 
-Trong worker JVM, một **Step bean** xử lý dữ liệu từng chunk có thể có dạng:
+Inside the worker JVM, a chunk-processing **Step bean** can look like:
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -243,26 +243,26 @@ class ImportWorkerStepConfiguration {
 }
 ~~~
 
-Đoạn code là **khung cấu hình worker Step**, **chưa** thiết lập manager, broker, request/reply flow hoặc reader dựa trên partition; không thể chỉ copy là có remote partitioning. Ứng dụng phải cung cấp `partitionReader` hiểu ExecutionContext của từng StepExecution (thường sử dụng step scope), `processor`, `writer` và tích hợp remote partitioning đúng phiên bản. Không biến một ItemReader stateful thành singleton dùng chung nhiều StepExecution nếu không có chiến lược bảo đảm an toàn.
+This snippet is a **worker Step skeleton**—it does **not** configure the manager, broker, request/reply flows, or partition-aware reader; copying it alone does not produce remote partitioning. The application must supply a `partitionReader` reading each `StepExecution`'s `ExecutionContext` (typically step-scoped), `processor`, `writer`, and version-appropriate remote partitioning wiring. Never turn a stateful `ItemReader` into a singleton shared across `StepExecution`s without an explicit safety strategy.
 
-### 8.2. Dữ liệu đi đâu?
+### 8.2. Where Does the Data Flow?
 
-Trong **remote partitioning**, manager có thể chỉ giao *định danh partition* và worker tự đọc nguồn dữ liệu. Nếu phải truyền toàn bộ hàng triệu item qua manager đến worker, lợi ích data locality bị giảm; khi đó nên so sánh **remote chunking**.
+In **remote partitioning**, the manager can dispatch only *partition identifiers* while workers read the data source directly. If you must push millions of items through the manager to workers, data locality benefits vanish; compare against **remote chunking** instead.
 
-Lưu ý: **partition context không phải message payload mặc định trong mọi cấu hình**. Một mô hình tiêu chuẩn có thể lưu ExecutionContext tại JobRepository và truyền StepExecutionRequest chứa thông tin nhận diện; worker lấy state tương ứng từ metadata.
+Note: **partition context is not necessarily the raw message payload in every setup.** A standard model persists `ExecutionContext` in `JobRepository` and sends a `StepExecutionRequest` containing identity keys; workers load the corresponding state from metadata.
 
-## 9. Lựa chọn chiến lược partition để remote thực sự hiệu quả
+## 9. Picking a Partitioning Strategy That Makes Remote Effective
 
-| Cách chia | Ưu điểm | Rủi ro chính |
+| Splitting method | Pros | Key risks |
 |---|---|---|
-| **ID range** | Dễ truy vấn theo index, dễ checkpoint | ID thưa, skew, nhầm inclusive/exclusive |
-| **Hash bucket** | Có thể cân bằng hơn khi key phân bố rộng | Truy vấn hash có thể không tận dụng index như mong đợi |
-| **Theo tenant** | Tách workload/ACL, thuận tiện đối soát | Tenant lớn chiếm phần lớn thời gian |
-| **Theo file** | Phân chia và retry theo artifact | File size khác nhau, atomic output, storage permissions |
-| **Theo ngày/giờ** | Phù hợp dữ liệu event/log và lưu trữ theo partition | Vùng thời gian và boundary, ngày cao điểm gây lệch tải |
-| **Theo shard** | Khai thác locality, giảm chuyển dữ liệu | Năng lực shard không đồng đều, giới hạn kết nối |
+| **ID range** | Index-friendly queries, simple checkpoints | Sparse IDs, skew, inclusive/exclusive mistakes |
+| **Hash bucket** | Better balance for wide key distributions | Hash predicates may miss expected indexes |
+| **By tenant** | Isolates workload/ACLs, easy reconciliation | Huge tenants dominate runtime |
+| **By file** | Artifact-level slicing and retries | Uneven file sizes, atomic output, storage permissions |
+| **By date/hour** | Matches event/log data and partitioned storage | Timezones, boundaries, peak-day skew |
+| **By shard** | Exploits locality, cuts data movement | Uneven shard capacity, connection caps |
 
-Ví dụ query theo khoảng khóa không chồng lấn (giả sử kiểu dữ liệu và index phù hợp):
+Example non-overlapping range query (assuming compatible column types and indexes):
 
 ~~~sql
 SELECT id, amount, status
@@ -272,234 +272,234 @@ WHERE id >= :minId
 ORDER BY id;
 ~~~
 
-Các cặp khoảng `[0, 1000)`, `[1000, 2000)` và `[2000, 3000)` không có overlap nếu reader hiểu đúng. Tuy nhiên, ID phân bố không đều có thể khiến một partition đọc hàng triệu row còn partition khác chỉ có vài trăm row. Cần đo **item count và duration theo partition**, không đo mỗi tổng job time.
+Intervals `[0, 1000)`, `[1000, 2000)`, and `[2000, 3000)` never overlap when the reader respects the bounds. Still, uneven ID density can make one partition read millions of rows while another finds only a few hundred. Measure **per-partition item counts and durations**, not just total job time.
 
-Khi nguồn dữ liệu thay đổi trong lúc job chạy, phải xác định **snapshot/cutoff**, transactional consistency và quy tắc xử lý bản ghi mới. Chia partition đúng về mặt số học chưa bảo đảm quét nguồn nhất quán qua nhiều worker ở các thời điểm khác nhau.
+When the source mutates while the job runs, define **snapshots/cutoffs**, transactional consistency, and handling of new rows. Mathematically disjoint partitions do not guarantee consistent scans across workers running at different times.
 
-## 10. Retry, restart và tính đúng đắn quyết định khả năng dùng RemoteStep
+## 10. Retry, Restart, and Correctness Determine RemoteStep Viability
 
-Trong kiến trúc phân tán, lỗi có thể xảy ra ở **giữa hai bước đã thành công một phần**:
+In distributed architectures, failures can occur **between two partially completed steps**:
 
-1. Manager tạo StepExecution nhưng request chưa được publish đến broker.
-2. Broker lưu request nhưng worker chưa nhận hoặc chưa ack.
-3. Worker xử lý và **commit business data**, nhưng chưa kịp cập nhật StepExecution hoặc gửi reply.
-4. Worker cập nhật metadata xong nhưng reply mất hoặc manager crash.
-5. Worker mới nhận lại một request cũ sau deploy, reconnect hoặc retry.
+1. Manager creates `StepExecution`, yet the request is not published to the broker.
+2. Broker holds the request, yet no worker receives or acks it.
+3. Worker processes and **commits business data**, then fails before updating `StepExecution` or sending the reply.
+4. Worker updates metadata, yet the reply is lost or the manager crashes.
+5. A worker re-receives an old request after a deploy, reconnect, or retry.
 
-Không có một transaction ACID chung tự động bao trùm **broker + JobRepository + business DB + external API**. Vì vậy, mấu chốt khi dùng RemoteStep không chỉ là retry, mà là **retry mà vẫn đúng dữ liệu**.
+No single built-in ACID transaction spans **broker + `JobRepository` + business DB + external APIs**. Therefore, the crux of RemoteStep is not merely retrying, but **retrying while keeping data accurate**.
 
-| Trường hợp lỗi | Cần phân tích | Hành động an toàn |
+| Failure case | What to analyze | Safe action |
 |---|---|---|
-| Worker chết trước khi commit | Transaction đã rollback chưa? Message có được giao lại không? | Recovery theo StepExecution/checkpoint và broker policy |
-| Worker commit rồi mất reply | Side effect đã tồn tại dù manager chưa thấy COMPLETED | Đối soát state, writer idempotent, không blind replay |
-| JobRepository tạm thời unavailable | Worker đã xử lý đến đâu? Meta update thất bại ở pha nào? | Khôi phục DB, phân loại state trước restart |
-| ExecutionContext serializer khác phiên bản | Worker mới có đọc được checkpoint cũ? | Contract test/migration có kiểm soát |
-| Partition chồng lấn | Có khóa nghiệp vụ duy nhất hoặc quy tắc dedup? | Chỉnh partitioner và đối soát; không chỉ tăng worker |
-| Retry storm khi broker/DB lỗi | Số request/redelivery và tải đang dâng? | Backoff, jitter, giới hạn attempts và admission |
-| Manager vẫn STARTED nhưng process đã chết | Có worker thực tế còn chạy hay message đang in-flight? | Kiểm tra process, metadata, broker trước khi recovery |
+| Worker dies before commit | Did the transaction roll back? Will the message redeliver? | Recover via `StepExecution`/checkpoint and broker policy |
+| Worker commits, reply is lost | Side effects already exist even though manager missed `COMPLETED` | Reconcile state, idempotent writer, no blind replays |
+| `JobRepository` temporarily unavailable | How far did the worker get? Which phase failed metadata update? | Restore DB, classify state before restarting |
+| `ExecutionContext` serializer mismatch | Can new workers read old checkpoints? | Contract tests / controlled migrations |
+| Overlapping partitions | Are there unique business keys or deduplication rules? | Fix partitioner and reconcile; never just add workers |
+| Retry storm during broker/DB outage | Are requests/redeliveries spiking load? | Backoff, jitter, capped attempts, admission control |
+| Manager shows `STARTED` after crash | Are workers actually still running or messages in-flight? | Inspect processes, metadata, and broker before recovering |
 
-**Restart** phải dựa vào **JobInstance đúng với identifying JobParameters**, trạng thái JobExecution/StepExecution, ExecutionContext và hành vi reader/writer. Tạo JobParameters mới chỉ để chạy lại có thể tạo **JobInstance mới**, không phải restart lần chạy lỗi. Không tự ý `UPDATE BATCH_STEP_EXECUTION SET STATUS='COMPLETED'` hoặc bỏ qua version metadata để "gỡ kẹt".
+**Restart** must rely on the **exact `JobInstance` via identifying `JobParameters`**, `JobExecution`/`StepExecution` state, `ExecutionContext`, and reader/writer behavior. Creating new `JobParameters` just to rerun creates a **new `JobInstance`**, not a restart of the failed run. Never manually run `UPDATE BATCH_STEP_EXECUTION SET STATUS='COMPLETED'` or bypass metadata versions to "unstick" a job.
 
-### 10.1. Chính sách idempotency tối thiểu
+### 10.1. Minimum Idempotency Policy
 
-- Dùng **khóa nghiệp vụ ổn định** cho output, tránh tạo bản sao khi một partition chạy lại.
-- Ưu tiên thao tác ghi có thể lặp như **UPSERT**, hoặc bảng dedup/outbox khi side effect có tính bất đồng bộ.
-- Tách **retryable lỗi tạm thời** (timeout) khỏi lỗi schema/protocol không tương thích (poison message).
-- Xác định ai chịu trách nhiệm retry: broker, manager, worker hay cơ chế restart; tránh nhiều tầng retry độc lập gây nhân số lần thực thi.
-- Có cơ chế **đối soát dữ liệu** chứ không chỉ kiểm tra JobExecution báo COMPLETED.
+- Use **stable business keys** on outputs to prevent duplicate rows if a partition reruns.
+- Prefer repeatable writes like **UPSERT**, or deduplication/outbox tables when side effects are asynchronous.
+- Separate **transient retryable errors** (timeouts) from incompatible schema/protocol errors (poison messages).
+- Define one owner for retries—broker, manager, worker, or job restart—to avoid stacked retries multiplying execution attempts.
+- Implement **data reconciliation** instead of relying solely on `JobExecution` reporting `COMPLETED`.
 
-## 11. Thread safety khi tách step sang worker
+## 11. Thread Safety When Offloading Steps to Workers
 
-Chuyển sang remote không tự sửa lỗi thread safety của reader/processor/writer. Trong remote partitioning, mỗi partition thường có StepExecution riêng, nhờ đó có thể cô lập reader state theo partition; nhưng nếu trong **một worker JVM** còn dùng TaskExecutor để xử lý chunk song song hoặc chia sẻ bean singleton giữa partition thì vẫn phải đánh giá đồng thời.
+Moving to remote execution does not automatically fix reader/processor/writer thread-safety bugs. In remote partitioning, each partition typically gets its own `StepExecution`, isolating per-partition reader state; however, if **a single worker JVM** also uses a `TaskExecutor` for concurrent chunks or shares singleton beans across partitions, concurrency hazards still apply.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- Reader cursor, buffer và checkpoint có được sở hữu theo **StepExecution** và restart đúng không?
-- Có bao nhiêu partition chạy trong một worker process? Có dùng chung singleton mutable state ngoài ý muốn?
-- Writer có thứ tự ghi bắt buộc, lock/counter dùng chung hoặc phụ thuộc transaction của manager không?
-- Processor có cache hoặc mutable fields không thread-safe không?
-- Có `@StepScope` cho component đọc tham số partition đúng mức scope cần thiết không? `@StepScope` **không** đồng nghĩa một instance riêng cho mỗi thread trong cùng StepExecution.
+- Are reader cursors, buffers, and checkpoints owned per **`StepExecution`** and restart-safe?
+- How many partitions run inside one worker process? Do they accidentally share mutable singleton state?
+- Does the writer require write ordering, shared locks/counters, or the manager's transaction?
+- Does the processor hold non-thread-safe caches or mutable fields?
+- Are components reading partition parameters properly `@StepScope`d? `@StepScope` does **not** create a separate instance per thread within the same `StepExecution`.
 
-Nếu người dùng cần bảo toàn thứ tự toàn cục hoặc transaction chung giữa các item, remote fan-out thường tạo thêm bài toán consistency. Có thể dùng partition theo key để bảo toàn thứ tự **trong từng key**, nhưng cần viết rõ rằng không bảo đảm thứ tự **giữa các key**.
+If business rules demand global ordering or cross-item transactions, remote fan-out creates consistency challenges. Partitioning by key can preserve **per-key** ordering, provided you explicitly document that ordering **across keys** is not guaranteed.
 
-## 12. Compatibility, bảo mật và triển khai nhiều phiên bản
+## 12. Compatibility, Security, and Multi-Version Deployments
 
-Khi manager và worker chạy artifact khác nhau, phát hành đồng thời hoặc rolling upgrade tạo ra một **giao thức giữa hai tiến trình**. Trước khi cho phép old/new cùng tiêu thụ một queue, kiểm tra:
+When manager and workers run separate artifacts, simultaneous deploys or rolling upgrades create a **cross-process protocol**. Before allowing old and new versions on the same queue, verify:
 
-| Lớp | Điều kiện |
+| Layer | Requirement |
 |---|---|
-| Spring Batch/Integration | Phiên bản dependency và message type được kiểm chứng tương thích |
-| Step & partition contract | Step name, ExecutionContext keys/types/semantics không lệch |
-| JobRepository | Shared schema, serializer, transaction và metadata version phù hợp |
-| Messaging | Request/reply destination, correlation ID, serializer, retry/ack rõ ràng |
-| Security | TLS/mTLS theo từng transport, account/broker ACL, secret handling |
-| Deployment | Có drain, canary, rollback và cách xử lý request tồn đọng |
+| Spring Batch / Integration | Dependency versions and message types tested for compatibility |
+| Step & partition contract | Step names and `ExecutionContext` keys/types/semantics match |
+| `JobRepository` | Shared schema, serializers, transactions, and metadata versions align |
+| Messaging | Request/reply destinations, correlation IDs, serializers, and retry/ack rules are clear |
+| Security | Per-transport TLS/mTLS, broker account/ACLs, secret handling |
+| Deployment | Drain, canary, rollback, and backlog handling plans exist |
 
-Nếu remote partitioning qua broker, **mTLS giữa manager và broker** cùng **mTLS giữa worker và broker** là hai kết nối riêng. Nó không tự làm manager/worker xác thực trực tiếp lẫn nhau hoặc cấp quyền truy cập JobRepository. DB còn cần chính sách TLS, identity, secret và phân quyền độc lập.
+With broker-based remote partitioning, **mTLS between manager and broker** and **mTLS between worker and broker** are two separate connections. They do not authenticate manager and worker directly to each other or govern `JobRepository` access. The DB also requires independent TLS, identity, secrets, and least-privilege permissions.
 
-Một **mixed-version rollout** chỉ an toàn khi có contract test cho cả hai chiều A-manager/B-worker và B-manager/A-worker, hoặc khi routing tách hẳn các nhóm phiên bản. Nếu chưa chứng minh được điều đó, quiesce/drain workload cũ trước khi đổi worker/manager.
+A **mixed-version rollout** is only safe when contract tests cover both A-manager/B-worker and B-manager/A-worker, or when routing isolates version cohorts. Without that proof, quiesce/drain older workloads before upgrading workers or manager.
 
-## 13. Theo dõi RemoteStep bằng metrics có thể hành động
+## 13. Monitoring RemoteStep with Actionable Metrics
 
-Chỉ quan sát **số pod READY** hoặc **số worker online** chưa đủ để biết mô hình phân tán đang có lợi. Thu thập metrics tại cả manager, broker, worker, JobRepository và downstream:
+Watching **READY pod counts** or **online workers** alone cannot tell whether distribution is helping. Collect metrics across manager, broker, workers, `JobRepository`, and downstream:
 
-| Lớp | Metric | Câu hỏi vận hành |
+| Layer | Metrics | Operational question |
 |---|---|---|
-| Job/manager | Job duration, step duration, partition count, failed/restarted executions | Lợi ích cuối cùng là job hoàn tất đúng và nhanh hơn không? |
-| Partition | Duration p50/p95/p99, items/partition, skew ratio | Worker nào chậm, dữ liệu chia cân bằng chưa? |
-| Broker | Request/reply latency, queue depth, consumer lag, unacked, DLQ | Worker thiếu hay traffic bị kẹt ở message layer? |
-| Worker | Active executor threads, CPU, heap/GC, task throughput | Worker có đủ tài nguyên, có bị queue vô hạn không? |
-| JDBC pool | Active, idle, pending, acquisition latency | Có thiếu connection khi scale? |
-| Database | Query p95, lock waits, transaction duration, IO/CPU | Có bottleneck chung khiến worker thêm vô ích? |
-| Reliability | Retry/redelivery, idempotency conflicts, restart time | Tăng tốc có trả giá bằng xử lý trùng hoặc downtime? |
+| Job/manager | Job duration, step duration, partition count, failed/restarted runs | Is the job finishing accurately and faster end-to-end? |
+| Partition | Duration p50/p95/p99, items/partition, skew ratio | Which worker lags, and is data balanced? |
+| Broker | Request/reply latency, queue depth, consumer lag, unacked, DLQ | Are workers scarce or is traffic stuck in messaging? |
+| Worker | Active executor threads, CPU, heap/GC, task throughput | Do workers have headroom, or are queues unbounded? |
+| JDBC pool | Active, idle, pending, acquisition latency | Are we starving connections while scaling? |
+| Database | Query p95, lock waits, transaction duration, I/O/CPU | Is a shared bottleneck making extra workers useless? |
+| Reliability | Retries/redeliveries, idempotency conflicts, restart duration | Is speed coming at the expense of duplicates or downtime? |
 
-Trong trace/log, nên có `jobExecutionId`, `stepExecutionId`, `partitionName`, worker instance/release và `messageId`/correlation khi có. Đối với remote partitioning qua broker, **reply timeout** có thể do worker chưa xử lý, worker đang chờ DB, broker lỗi hoặc mismatch message contract; không nên tự động xem đó là lỗi CPU.
+Logs and traces should carry `jobExecutionId`, `stepExecutionId`, `partitionName`, worker instance/release, and `messageId`/correlation when available. In broker-based remote partitioning, a **reply timeout** can mean an idle backlog, a worker waiting on DB locks, a broker outage, or a message-contract mismatch; never reflexively diagnose it as a CPU problem.
 
-### Ba chỉ số quyết định sau benchmark
+### Three Decision Metrics After Benchmarking
 
-1. **End-to-end duration:** thời gian Job hoàn tất từ lúc được nhận đến lúc trạng thái và output đã đúng.
-2. **Cost per completed record/job:** tổng CPU, RAM, DB, broker và chi phí vận hành tương ứng với throughput thật.
-3. **Recovery objective:** thời gian phát hiện lỗi, khôi phục và đối soát sau worker/manager crash.
+1. **End-to-end duration:** time from job launch until both status and business outputs are verified.
+2. **Cost per completed record/job:** total CPU, RAM, DB, broker, and operational overhead relative to real throughput.
+3. **Recovery objective:** time to detect failures, recover, and reconcile after a worker/manager crash.
 
-Một kết quả "nhanh hơn 20%" có thể chưa đáng chọn nếu tốn gấp đôi DB connections, tăng chi phí vận hành quá cao hoặc không đáp ứng recovery objective.
+A "20% faster" result may not be worth adopting if it doubles DB connections, spikes operational cost, or fails recovery objectives.
 
-## 14. Các tình huống lựa chọn điển hình
+## 14. Typical Selection Scenarios
 
-### Tình huống A — Import 20 triệu bản ghi, CPU-bound
+### Scenario A — Importing 20 Million Records, CPU-Bound
 
-Nguồn dữ liệu có thể chia theo ID range, processor tính toán nặng CPU, một JVM đạt CPU quota; database còn đủ IOPS/connection; writer hỗ trợ idempotent UPSERT. Khi chia 16 partition và dùng worker scale ngang, **remote partitioning là ứng viên mạnh**.
+The source splits cleanly by ID range, the processor is CPU-heavy, and a single JVM hits its CPU quota; the database still has IOPS and connection headroom; the writer supports idempotent UPSERTs. With 16 partitions and horizontally scaled workers, **remote partitioning is a strong candidate**.
 
-Điều cần xác minh: partition skew, tổng connection, throughput theo số worker, CPU busy thực tế, metadata write rate và khả năng restart từng partition. Không giả định cứ 16 partition là cần 16 worker.
+Verify: partition skew, total connections, throughput scaling per worker count, actual worker CPU utilization, metadata write rates, and per-partition restartability. Never assume 16 partitions require 16 workers.
 
-### Tình huống B — Job 2.000 item gọi API đối tác giới hạn 50 request/s
+### Scenario B — 2,000-Item Job Calling a Partner API Capped at 50 req/s
 
-Thời gian chờ API là nút thắt và đối tác enforce rate limit chung. Tăng số remote worker dễ làm 429/timeout nhiều hơn. **Ưu tiên rate limiting, batching nếu API hỗ trợ, retry/backoff và giới hạn concurrency**, thay vì thêm RemoteStep.
+API latency is the bottleneck and the partner enforces a global rate limit. Adding remote workers only increases `429` errors and timeouts. **Prioritize rate limiting, batching if the API supports it, retry/backoff, and concurrency caps**, instead of adding RemoteStep.
 
-Remote có thể phù hợp nếu cần tách credential/network/security domain, nhưng lợi ích đó phải được đánh giá riêng; nó không tự làm API nhanh hơn.
+Remote workers might still be warranted to isolate credentials, networks, or security domains, but evaluate that separately—it will not make the API faster.
 
-### Tình huống C — Bốn nhánh xử lý khác nhau, không phụ thuộc nhau
+### Scenario C — Four Independent Processing Branches
 
-Job có các step chuẩn hóa dữ liệu, xuất báo cáo, đối soát và xây index chạy độc lập, mỗi nhánh vừa tài nguyên một JVM. **Parallel steps** có thể đơn giản hơn remote partitioning, vì không cần broker cho từng StepExecution.
+A job has independent data normalization, report export, reconciliation, and index-building steps, each fitting within one JVM's resources. **Parallel steps** are likely simpler than remote partitioning because they avoid running a broker for each `StepExecution`.
 
-Nếu từng nhánh cần tài nguyên/container khác nhau và release độc lập, cân nhắc job orchestration riêng hoặc remote execution theo hợp đồng thực tế, thay vì cố ép mọi step vào partitioner.
+If each branch needs different containers, resources, and independent release cycles, consider dedicated job orchestration or explicit remote execution rather than forcing every step into a partitioner.
 
-### Tình huống D — 500 file lớn đã nằm ở các storage shard
+### Scenario D — 500 Large Files Already on Storage Shards
 
-Mỗi file có thể xử lý độc lập, worker được đặt gần storage shard, kết quả ghi theo file có khóa duy nhất. **Remote partitioning theo file/shard** có thể vừa scale ngang vừa giảm network transfer qua manager.
+Each file processes independently, workers sit close to storage shards, and outputs are uniquely keyed per file. **Remote partitioning by file/shard** scales horizontally while reducing network transfer through the manager.
 
-Trước khi chọn, kiểm tra skew theo kích thước file, quyền truy cập storage từ mỗi worker, atomic output, handling file lỗi và retry không xuất file trùng.
+Before committing, verify file-size skew, storage permissions per worker, atomic outputs, failed-file handling, and duplicate-free retries.
 
-### Tình huống E — Một bảng dữ liệu chung bị row lock khi tăng worker
+### Scenario E — Shared Table Row Locks When Adding Workers
 
-Mọi partition cùng cập nhật một hàng tổng hợp; khi tăng từ 4 lên 24 worker, lock wait tăng và throughput giảm. **Không nên giải quyết bằng thêm RemoteStep**. Hãy thiết kế lại cách tổng hợp, giảm transaction contention hoặc chuyển aggregation sang step riêng.
+All partitions update one shared summary row; scaling from 4 to 24 workers raises lock waits and cuts throughput. **Do not try to solve this by adding RemoteStep workers.** Redesign aggregation, reduce transaction contention, or move aggregation to a dedicated downstream step.
 
-### Tình huống F — Manager đọc dữ liệu, worker chỉ xử lý nội dung
+### Scenario F — Manager Reads Data, Workers Only Process Content
 
-Reader duy nhất phải chạy tại manager vì ràng buộc kết nối tới nguồn và item có thể được serialize an toàn. Worker xử lý CPU và ghi kết quả với idempotency. **Remote chunking** có thể phù hợp hơn remote partitioning, nhưng cần đo kích thước payload, băng thông, serializer và ranh giới transaction.
+A single reader must run on the manager due to source connectivity constraints, and items serialize safely. Workers handle heavy CPU work and write idempotently. **Remote chunking** may fit better than remote partitioning, provided you measure payload size, bandwidth, serialization cost, and transaction boundaries.
 
-## 15. Quy trình PoC trước khi chọn RemoteStep
+## 15. PoC Process Before Choosing RemoteStep
 
-Một PoC có giá trị không chỉ chứng minh "worker chạy được" mà phải trả lời **có nhanh hơn và ổn định hơn với chi phí chấp nhận được không?**
+A meaningful PoC does not merely prove "workers run"—it answers **is it faster and more reliable at an acceptable cost?**
 
-1. **Chọn dataset đại diện:** bao gồm bản ghi lớn/nhỏ, phân bố key không đều, dữ liệu lỗi, tình huống retry và đối soát được.
-2. **Đo baseline:** single-thread hoặc local partitioning hợp lý trên cùng năng lực tài nguyên; ghi p95 chunk, DB latency, CPU/heap và thời gian job.
-3. **Chốt hợp đồng partition:** khóa, semantics inclusive/exclusive, checkpoint, idempotency, step names, JobRepository, message protocol.
-4. **Chạy remote ở nhiều mức:** ví dụ 2, 4, 8, 16 worker; giữ dữ liệu, DB quota và broker config nhất quán để kết quả có thể so sánh.
-5. **Đo theo từng lớp:** job duration, partition skew, broker lag, DB locks, total JDBC pending và CPU/heap tổng.
-6. **Tiêm lỗi có kiểm soát:** ngắt một worker giữa transaction, mất reply, restart manager, DB/broker gián đoạn ngắn. Xác minh recovery.
-7. **Đối soát:** số bản ghi, khóa duy nhất, tổng giá trị nghiệp vụ, file/message side effects, commit/restart count.
-8. **Tổng hợp:** speedup, thời gian drain backlog, chi phí/năng lực, failure recovery và độ phức tạp release/observability.
+1. **Pick a representative dataset:** include large/small records, uneven key distributions, bad records, retry paths, and reconciliation checks.
+2. **Measure the baseline:** single-thread or sensible local partitioning under the same resource limits; record p95 chunk latency, DB latency, CPU/heap, and job duration.
+3. **Lock down the partition contract:** keys, inclusive/exclusive semantics, checkpoints, idempotency, step names, `JobRepository`, and message protocol.
+4. **Test remote across levels:** e.g., 2, 4, 8, and 16 workers while keeping dataset, DB quotas, and broker config constant for fair comparison.
+5. **Measure every layer:** job duration, partition skew, broker lag, DB locks, total JDBC pending, and aggregate CPU/heap.
+6. **Inject controlled failures:** kill a worker mid-transaction, drop replies, restart the manager, induce brief DB/broker blips. Verify recovery.
+7. **Reconcile:** record counts, unique keys, business totals, file/message side effects, and commit/restart counts.
+8. **Synthesize:** speedup, backlog drain time, cost/capacity, failure recovery, and release/observability complexity.
 
-### Ví dụ bảng kết quả PoC giả định
+### Hypothetical PoC Results Table
 
-Các số sau **chỉ là dữ liệu minh họa**, không phải benchmark thực của Spring Batch:
+The figures below are **illustrative only**, not an actual Spring Batch benchmark:
 
-| Kiến trúc | Worker song song | Thời gian job | DB connection peak | Lỗi/retry | Nhận xét |
+| Architecture | Concurrent workers | Job duration | Peak DB connections | Errors/retries | Notes |
 |---|---:|---:|---:|---|---|
-| Single-thread | 1 | 120 phút | 4 | 0 | Baseline |
-| Local partitioning | 4 | 42 phút | 12 | 0 | Tăng tốc rõ, ít thành phần |
-| Remote partitioning | 4 | 44 phút | 16 | 0 | Overhead chưa được bù |
-| Remote partitioning | 8 | 26 phút | 30 | 1 retry an toàn | Ứng viên phù hợp |
-| Remote partitioning | 16 | 24 phút | 58 | Lock wait tăng | Lợi ích biên thấp, DB căng |
+| Single-thread | 1 | 120 min | 4 | 0 | Baseline |
+| Local partitioning | 4 | 42 min | 12 | 0 | Clear speedup, minimal components |
+| Remote partitioning | 4 | 44 min | 16 | 0 | Overhead not yet amortized |
+| Remote partitioning | 8 | 26 min | 30 | 1 safe retry | Strong candidate |
+| Remote partitioning | 16 | 24 min | 58 | Lock waits rising | Low marginal gain, DB strained |
 
-Trong ví dụ, **8 worker remote** có thể đáng cân nhắc vì nhanh hơn local đáng kể; 16 worker tăng speedup ít nhưng tiêu tốn thêm connections và gặp lock wait. Nếu doanh nghiệp không cần hoàn tất dưới 30 phút, local partitioning có thể vẫn là lựa chọn kinh tế hơn.
+In this example, **8 remote workers** may be worth considering because it significantly beats local partitioning; 16 workers add little speedup while consuming far more connections and triggering lock waits. If the business does not strictly need completion under 30 minutes, local partitioning remains the more economical choice.
 
-### Tiêu chí PASS tối thiểu
+### Minimum PASS Criteria
 
-- Job hoàn tất nhanh hơn mức baseline theo một **ngưỡng mục tiêu đã thống nhất**, không chỉ nhanh trong một lần chạy.
-- Kết quả dữ liệu giống baseline, không thiếu/trùng sau worker crash và restart.
-- Broker, JobRepository và database không vượt ngưỡng CPU/connection/lock wait/backlog.
-- Có thể vận hành rollout, rollback, drain và quan sát lỗi từ đầu đến cuối.
-- Chi phí triển khai/giám sát/recovery phù hợp với SLA và năng lực đội ngũ.
+- Job completes faster than baseline by an **agreed target margin**, consistently rather than in one lucky run.
+- Output data matches baseline with zero missing or duplicate records across worker crashes and restarts.
+- Broker, `JobRepository`, and database stay within CPU, connection, lock-wait, and backlog thresholds.
+- Team can operate rollouts, rollbacks, draining, and end-to-end failure troubleshooting.
+- Implementation, monitoring, and recovery costs align with SLA and team capacity.
 
-## 16. Kế hoạch triển khai RemoteStep an toàn
+## 16. Safe RemoteStep Rollout Plan
 
-Nếu PoC PASS, nên triển khai theo các bước:
+If the PoC passes, roll out in structured stages:
 
-1. **Phân nhóm artifact:** manager và worker có image, runtime/dependency, resource limits và service identity rõ ràng.
-2. **Kiểm tra compatibility:** cùng contract StepExecution/ExecutionContext, schema JobRepository, request/reply và serializer; khóa version nếu rolling không được hỗ trợ.
-3. **Đặt guardrails:** giới hạn số job đang chạy, worker concurrency, consumer prefetch, queue capacity, JDBC pool và retry attempts.
-4. **Thiết lập security:** TLS/mTLS theo hop, broker read/write ACL và quyền DB tối thiểu, secret rotation.
-5. **Canary bằng partition nhỏ:** kiểm tra end-to-end dispatch → worker → reply → metadata và đối soát output.
-6. **Tăng worker theo ngưỡng:** quan sát throughput và p95/p99 partition duration, DB contention, broker lag và tài nguyên.
-7. **Chuẩn bị rollback:** xác định trạng thái job và message còn tồn, khả năng đọc context cũ, hướng drain thay vì xóa queue.
-8. **Vận hành định kỳ:** định nghĩa alert, ownership, diễn tập restart và báo cáo cost/throughput qua các kỳ.
+1. **Split artifacts clearly:** manager and workers have distinct images, runtime/dependencies, resource limits, and service identities.
+2. **Verify compatibility:** matching `StepExecution`/`ExecutionContext` contracts, `JobRepository` schema, request/reply payloads, and serializers; pin versions if rolling upgrades are unsupported.
+3. **Set guardrails:** cap concurrent jobs, worker concurrency, consumer prefetch, queue capacity, JDBC pools, and retry attempts.
+4. **Configure security:** per-hop TLS/mTLS, broker read/write ACLs, least-privilege DB roles, and secret rotation.
+5. **Canary with small partitions:** verify end-to-end dispatch → worker → reply → metadata and output reconciliation.
+6. **Scale workers by thresholds:** monitor throughput alongside p95/p99 partition duration, DB contention, broker lag, and resource draw.
+7. **Prepare rollback:** handle in-flight jobs and queued messages, backward-readability of contexts, and draining queues rather than deleting them.
+8. **Run periodic operations:** refine alerts, ownership, restart drills, and periodic cost/throughput reviews.
 
-Nếu có phiên bản manager/worker không tương thích, **đừng** để hai release tùy ý consume cùng request queue. Dùng drain/quiesce hoặc tách routing theo version sau khi đã thử nghiệm contract. Rollback image không tự phục hồi metadata/side effects đã được bản mới ghi.
+If manager and worker versions are incompatible, **never** let both releases consume the same request queue arbitrarily. Drain/quiesce first or isolate routing by version after contract testing. Rolling back a container image does not undo metadata or side effects already written by the newer release.
 
-## 17. Những anti-pattern khi chọn RemoteStep
+## 17. Anti-Patterns When Choosing RemoteStep
 
-| Anti-pattern | Tác hại | Thay bằng |
+| Anti-pattern | Harm | Replace with |
 |---|---|---|
-| "Job chậm thì thêm remote worker" | Bottleneck DB/API vẫn giữ nguyên, tăng connection/lock | Profiling và benchmark trước |
-| Tạo rất nhiều partition nhỏ | Metadata overhead, broker traffic và scheduling tăng | Chọn partition granularity theo workload |
-| Một partition khổng lồ còn các partition khác rỗng | Tail latency do skew | Chia theo khối lượng thực, dynamic work distribution nếu phù hợp |
-| Queue manager/worker không giới hạn | Backlog, memory, queue wait tăng | Bounded queue, admission, rate limits |
-| Dùng chung mutable reader giữa worker threads | Mất thứ tự, checkpoint sai, duplicate | Scoped reader, partition state riêng |
-| Dựa vào message reply làm nguồn trạng thái duy nhất | Mất reply có thể khiến manager suy diễn sai | Kiểm tra JobRepository và recovery policy |
-| Giả định exactly-once chỉ vì dùng Spring Batch | Redelivery sau commit có thể ghi trùng | Idempotent write và đối soát |
-| Dùng bản manager/worker khác version chưa thử | Không deserialize hoặc không đọc context cũ | Contract test, version routing |
-| Tăng JDBC pool trên mọi replica không tính tổng | Cạn DB connection, lock wait | Resource budget toàn cụm |
-| Auto-restart ngay khi worker mất liên lạc | Worker cũ có thể vẫn xử lý, tạo overlap | Kiểm tra in-flight/metadata và fencing/lease nếu thiết kế cần |
-| Dùng remote chunking dù item payload khổng lồ | Broker và mạng thành bottleneck | Cân nhắc remote partitioning để worker đọc dữ liệu gần nguồn |
+| "Job is slow, add remote workers" | DB/API bottleneck stays intact while connections and locks spike | Profile and benchmark first |
+| Creating huge numbers of tiny partitions | Metadata overhead, broker traffic, and scheduling explode | Size partitions to match workload |
+| One massive partition while others sit empty | Tail latency dominated by skew | Split by actual work volume; dynamic distribution if fit |
+| Unbounded manager/worker queues | Backlog, memory, and queue wait bloat | Bounded queues, admission control, rate limits |
+| Sharing a mutable reader across worker threads | Lost order, corrupted checkpoints, duplicates | Scoped readers, isolated partition state |
+| Treating reply messages as the sole source of truth | Lost replies mislead manager state | Verify `JobRepository` and recovery policy |
+| Assuming exactly-once just because Spring Batch is used | Redelivery after commit causes duplicate writes | Idempotent writes and reconciliation |
+| Mixing untested manager/worker versions | Deserialization failures or unreadable contexts | Contract tests and versioned routing |
+| Raising JDBC pool on every replica without summing | Exhausts DB connections and causes lock waits | Cluster-wide resource budgeting |
+| Auto-restarting immediately when a worker drops contact | Old worker may still run and overlap | Check in-flight/metadata and use fencing/leases if needed |
+| Using remote chunking with huge item payloads | Broker and network become the bottleneck | Consider remote partitioning so workers read near data |
 
-## 18. Bài tập: lập quyết định kiến trúc có bằng chứng
+## 18. Exercise: Building an Evidence-Based Architecture Decision
 
-**Tình huống:** Job cuối ngày xử lý 12 triệu giao dịch, hiện chạy 150 phút. Một JVM 8 vCPU; CPU thường 90%, còn database 50–60% I/O và có 100 connection quota cho toàn hệ thống. Dữ liệu có thể phân chia theo vùng thời gian nhưng phân bố không đều (một vùng có 45% giao dịch). Người quản lý muốn giảm thời gian xuống dưới 45 phút và đang cân nhắc 12 worker remote.
+**Scenario:** An end-of-day job processes 12 million transactions and currently runs in 150 minutes. A single 8-vCPU JVM runs at ~90% CPU, while the database sits at 50–60% I/O with a 100-connection quota system-wide. Data splits by time window, though unevenly (one window holds 45% of transactions). Management wants runtime under 45 minutes and is eyeing 12 remote workers.
 
-Hãy lập bảng quyết định:
+Build the decision table:
 
-1. Xác định **đoạn xử lý tuần tự** và những metrics cần thu để ước lượng giới hạn speedup.
-2. Lựa chọn giữa multi-threaded step, local partitioning và remote partitioning; nêu ít nhất ba giả thuyết cần kiểm chứng.
-3. Thiết kế partition sao cho vùng chiếm 45% dữ liệu không làm toàn job chờ một worker.
-4. Tính ngân sách JDBC **tiềm năng** khi mỗi worker pool 8 connection và manager pool 6; giải thích vì sao 12 × 8 + 6 = **102** đã vượt quota 100 trước khi tính ứng dụng khác.
-5. Đề xuất workload PoC ở 4/8/12 worker, giữ dataset/DB quota ổn định và đo cost/throughput/lock wait.
-6. Mô phỏng worker crash sau khi ghi 70% một partition, mất reply và broker redeliver; trình bày biện pháp không nhân đôi output.
-7. Đề xuất rollout, version compatibility và rollback cho JobRepository, ExecutionContext và request/reply đang tồn.
+1. Identify the **sequential stages** and metrics needed to estimate speedup bounds.
+2. Compare multi-threaded step, local partitioning, and remote partitioning; list at least three hypotheses to test.
+3. Design partitions so the 45% window does not stall the entire job on one worker.
+4. Calculate the **potential** JDBC budget with pool size 8 per worker and 6 on the manager; explain why `12 × 8 + 6 = 102` already exceeds the 100-connection quota before counting other apps.
+5. Propose a PoC workload at 4/8/12 workers holding dataset and DB quotas fixed, measuring cost, throughput, and lock waits.
+6. Simulate a worker crashing after writing 70% of a partition, losing its reply, and broker redelivery; detail safeguards against duplicate output.
+7. Propose rollout, version compatibility, and rollback handling for `JobRepository`, `ExecutionContext`, and in-flight requests/replies.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Một Step có thể chạy ở JVM khác mà vẫn thuộc cùng JobInstance bằng cơ chế nào trong remote partitioning?
-- Điểm khác biệt quan trọng nhất giữa **remote partitioning** và **remote chunking** là gì?
-- Vì sao 16 worker không đồng nghĩa job nhanh gấp 16 lần?
-- Khi CPU manager thấp nhưng worker JDBC pending cao, tăng worker có giúp không?
-- Với một yêu cầu xử lý cần thứ tự toàn cục, tại sao fan-out theo partition có thể không phù hợp?
-- Những điều kiện nào khiến việc **giữ local partitioning** hợp lý hơn dù remote PoC có tốc độ tương đương?
-- Vì sao không thể tuyên bố "rollback an toàn" nếu bản cũ không đọc được ExecutionContext do bản mới ghi?
+- Through what mechanism in remote partitioning can a Step run on a different JVM while still belonging to the same `JobInstance`?
+- What is the single most important difference between **remote partitioning** and **remote chunking**?
+- Why doesn't 16 workers guarantee a 16x speedup?
+- When manager CPU is low but worker JDBC pending is high, will adding workers help?
+- Why can partition fan-out fail when global ordering is required?
+- Under what conditions does **keeping local partitioning** make more sense even if a remote PoC runs just as fast?
+- Why can't you claim a "safe rollback" if the older build cannot read an `ExecutionContext` written by the newer build?
 
-## 19. Checklist quyết định nhanh
+## 19. Quick Decision Checklist
 
-- [ ] Đã đo bottleneck và xác định tài nguyên nào được nới rộng khi đưa Step sang worker từ xa.
-- [ ] Dữ liệu phân chia được thành partition không overlap/gap, có cách xử lý skew và snapshot/cutoff phù hợp.
-- [ ] Reader/writer đúng scope, thread-safe theo mô hình thực thi và có checkpoint/idempotency.
-- [ ] Đã so sánh single-thread, multi-thread/parallel/local partitioning và remote partitioning/remote chunking.
-- [ ] Tổng CPU/RAM/JDBC connections của toàn cụm nằm trong năng lực thực tế của broker/DB/API.
-- [ ] Có shared JobRepository hoặc hợp đồng orchestration tương ứng và manager/worker version được kiểm thử.
-- [ ] Có bounded queue, retry/backoff, DLQ/recovery policy và khả năng drain khi deploy.
-- [ ] Có TLS/mTLS/ACL theo transport, secret management và phân quyền worker/DB rõ ràng.
-- [ ] Có metrics end-to-end, correlation giữa JobExecution và StepExecution, alert backlog/timeout.
-- [ ] PoC chứng minh speedup, dữ liệu đúng sau lỗi và chi phí vận hành chấp nhận được.
+- [ ] Measured bottlenecks and identified which resource actually expands when moving the Step to remote workers.
+- [ ] Data splits into partitions without overlaps or gaps, with skew handling and proper snapshots/cutoffs.
+- [ ] Readers/writers are properly scoped, thread-safe for the execution model, and backed by checkpoints/idempotency.
+- [ ] Compared single-thread, multi-thread/parallel/local partitioning, and remote partitioning/remote chunking.
+- [ ] Cluster-wide CPU/RAM/JDBC connections fit within real broker/DB/API capacity.
+- [ ] Shared `JobRepository` or orchestration contract exists, with manager/worker compatibility tested.
+- [ ] Bounded queues, retry/backoff, DLQ/recovery policy, and deployment draining are in place.
+- [ ] Per-transport TLS/mTLS/ACLs, secret management, and least-privilege worker/DB access are configured.
+- [ ] End-to-end metrics, `JobExecution`/`StepExecution` correlation, and backlog/timeout alerts are active.
+- [ ] PoC proves speedup, data correctness across failures, and acceptable operational cost.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Dùng RemoteStep khi cần mở rộng hoặc cô lập việc thực thi một StepExecution trên nhiều tiến trình và đã chứng minh phần việc có thể phân tán an toàn.** Với Spring Batch, **remote partitioning** là mô hình tiêu biểu cho việc giao partition/worker step qua ranh giới JVM; **remote chunking** phù hợp một bài toán khác khi item/chunk được chuyển cho worker. Nếu bottleneck nằm tại database, API giới hạn, logic tuần tự hoặc yêu cầu transaction/thứ tự không thể tách, remote thường không giúp và đôi khi còn làm hệ thống khó vận hành hơn. Quyết định đúng phải dựa trên **ma trận tiêu chí, phép đo end-to-end, ngân sách tài nguyên, restart/idempotency và khả năng vận hành thực tế**, không dựa vào số worker hay một tên kỹ thuật hấp dẫn.
+**Use RemoteStep when you need to scale or isolate execution of a `StepExecution` across multiple processes and have proven the work can be distributed safely.** In Spring Batch, **remote partitioning** is the canonical pattern for delegating partition/worker steps across JVM boundaries; **remote chunking** fits a different problem where items/chunks are shipped to workers. If the bottleneck is a database, a rate-limited API, sequential logic, or inseparable transactions/ordering, going remote rarely helps and often makes operations harder. Sound decisions come from a **criteria matrix, end-to-end measurements, resource budgets, restart/idempotency guarantees, and operational readiness**—never from worker counts or an appealing architectural buzzword.

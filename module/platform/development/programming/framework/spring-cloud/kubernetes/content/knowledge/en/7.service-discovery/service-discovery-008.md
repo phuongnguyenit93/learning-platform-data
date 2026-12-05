@@ -1,101 +1,101 @@
-# Thông tin namespace và metadata của dịch vụ được khám phá
+# Namespace and Metadata of Discovered Services
 
-Thuộc chương **Khám phá dịch vụ**, module **Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`)**.
+Part of the **Service Discovery** chapter, **Spring Cloud Kubernetes (`SPRING_CLOUD_KUBERNETES`)** module.
 
-Khi tích hợp ứng dụng Spring với Kubernetes, biết tên dịch vụ và địa chỉ gọi là chưa đủ để hiểu đích đến. Hai namespace có thể cùng có một Service tên `inventory`; mỗi Service có nhãn môi trường, nhóm vận hành và danh sách endpoint khác nhau. Ứng dụng cần đọc được ngữ cảnh đó để quan sát và chọn đúng tập instance.
+When integrating a Spring application with Kubernetes, knowing a service name and target address is not enough to understand the destination. Two namespaces can both have a Service named `inventory`; each Service carries different environment labels, owning teams, and endpoint lists. The application needs to read that context to observe and select the right set of instances.
 
-Bài này tập trung vào namespace và metadata do DiscoveryClient cung cấp. Đây là nền tảng để sử dụng Spring Cloud LoadBalancer có chủ đích và chẩn đoán kết quả khám phá. Cấu hình từ ConfigMap, dữ liệu trong Secret, việc cập nhật cấu hình bằng Configuration Watcher và sức khỏe Pod là các mối quan tâm liên quan, nhưng mỗi loại có nguồn dữ liệu và quyền truy cập riêng.
+This lesson focuses on the namespace and metadata provided by DiscoveryClient. It lays the groundwork for using Spring Cloud LoadBalancer intentionally and diagnosing discovery output. Configuration from ConfigMaps, data in Secrets, updates via Configuration Watcher, and Pod health are related concerns, each with its own data source and access permissions.
 
-## 1. Mục tiêu và điều kiện trước khi thực hành
+## 1. Objectives and prerequisites before practice
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt namespace của ứng dụng gọi, phạm vi namespace được khám phá và namespace của instance trả về.
-- Giải thích metadata của Service khác metadata của Pod như thế nào.
-- Đọc namespace, loại Service và các nhãn được xuất qua `ServiceInstance.getMetadata()`.
-- Đặt prefix để tránh trùng khóa giữa labels, annotations và thông tin cổng.
-- Xử lý tình huống Service trùng tên ở nhiều namespace mà không vô tình chọn instance của môi trường khác.
-- Đối chiếu kết quả discovery với Kubernetes API, RBAC và trạng thái endpoint.
+- Distinguish the calling application's namespace, the discovered namespace scope, and the returned instance's namespace.
+- Explain how Service metadata differs from Pod metadata.
+- Read the namespace, Service type, and labels exposed via `ServiceInstance.getMetadata()`.
+- Configure prefixes to avoid key collisions among labels, annotations, and port information.
+- Handle identical Service names across multiple namespaces without accidentally picking an instance from another environment.
+- Reconcile discovery results with the Kubernetes API, RBAC, and endpoint state.
 
-Ví dụ giả định ứng dụng đã có một implementation DiscoveryClient của Spring Cloud Kubernetes tương thích với Spring Boot và Spring Cloud đang dùng. Các đoạn cấu hình mô tả client truy cập Kubernetes API trực tiếp; nếu dùng HTTP DiscoveryClient, cấu hình phạm vi và bộ lọc tương ứng phải đặt ở Discovery Server. Không cần thêm đồng thời nhiều starter discovery chỉ để đọc metadata.
+The examples assume the application already has a Spring Cloud Kubernetes DiscoveryClient implementation compatible with the Spring Boot and Spring Cloud versions in use. Configuration snippets describe a client accessing the Kubernetes API directly; if using an HTTP DiscoveryClient, the corresponding scope and filter configuration must be set on the Discovery Server. You do not need to add multiple discovery starters simultaneously just to read metadata.
 
-Các đoạn manifest và lệnh dưới đây là tài liệu thực hành. Chúng cần một cụm thử nghiệm, namespace phù hợp, workload đang chạy và người thao tác có quyền tương ứng; chỉ tạo Service sẽ chưa tạo ra Pod hay endpoint sẵn sàng.
+The manifests and commands below are practice material. They require a test cluster, appropriate namespaces, running workloads, and an operator with matching permissions; creating a Service alone will not produce Pods or ready endpoints.
 
-## 2. Namespace xác định ngữ cảnh của tên dịch vụ
+## 2. Namespace establishes the context of a service name
 
-### 2.1. Tên Service chỉ duy nhất trong một namespace
+### 2.1. A Service name is unique only within one namespace
 
-Với tài nguyên có namespace như Service, tên được phân biệt trong phạm vi namespace. Vì vậy có thể có cả `inventory` trong `retail-prod` và `inventory` trong `retail-staging`. Khi ghi nhận danh tính một Service trong cùng cụm, hãy giữ cả cặp `(namespace, serviceName)`. [Tài liệu Namespaces của Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+For namespaced resources such as Services, names are scoped to a single namespace. Thus, you can have both `inventory` in `retail-prod` and `inventory` in `retail-staging`. When recording a Service's identity in the same cluster, keep the full `(namespace, serviceName)` pair. [Kubernetes Namespaces documentation](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 
-Trong ví dụ xuyên suốt bài:
+Throughout this lesson's examples:
 
-| Namespace | Service | Nhãn môi trường | Endpoint minh họa |
+| Namespace | Service | Environment label | Illustrative endpoint |
 | --- | --- | --- | --- |
 | `retail-prod` | `inventory` | `environment=prod` | `10.42.1.21:8080` |
 | `retail-prod` | `inventory` | `environment=prod` | `10.42.2.34:8080` |
 | `retail-staging` | `inventory` | `environment=staging` | `10.42.3.18:8080` |
 
-Hai dòng đầu mô tả hai instance phía sau cùng một Service. Dòng cuối thuộc Service khác, dù tên ngắn giống nhau. Nếu tổng hợp nhiều cụm vào hệ thống quan sát, cần bổ sung định danh cụm do hệ thống của bạn cung cấp; namespace tự nó không phân biệt được hai cụm.
+The first two rows describe two instances behind the same Service. The last row belongs to a different Service, even though the short name is identical. If aggregating multiple clusters into an observability system, include a cluster identifier provided by your platform; namespace alone cannot distinguish two clusters.
 
-### 2.2. Những namespace dễ bị nhầm lẫn
+### 2.2. Easily confused namespaces
 
-| Khái niệm | Ví dụ | Ý nghĩa trong bài |
+| Concept | Example | Meaning in this lesson |
 | --- | --- | --- |
-| Namespace của Pod gọi | `retail-apps` | Nơi ứng dụng `checkout` đang chạy |
-| Phạm vi discovery | `retail-prod`, `retail-staging` | Những namespace client được cấu hình tìm dịch vụ |
-| Namespace của instance được tìm thấy | `retail-prod` | Namespace của Service chứa instance đang xét |
-| Namespace của nguồn cấu hình | `retail-config` | Nơi đặt một ConfigMap hoặc Secret mà ứng dụng đọc |
+| Caller Pod namespace | `retail-apps` | Where the `checkout` application runs |
+| Discovery scope | `retail-prod`, `retail-staging` | Namespaces the client is configured to search for services |
+| Discovered instance namespace | `retail-prod` | Namespace of the Service containing the instance under consideration |
+| Configuration source namespace | `retail-config` | Where a ConfigMap or Secret read by the application lives |
 
-Đây là các vai trò độc lập. Việc đặt `checkout` trong `retail-apps` không có nghĩa tất cả instance nó nhìn thấy cũng nằm trong `retail-apps`. Tương tự, đọc được ConfigMap ở `retail-config` không tự mở rộng phạm vi discovery đến namespace đó.
+These are independent roles. Placing `checkout` in `retail-apps` does not mean every instance it sees also lives in `retail-apps`. Likewise, being able to read a ConfigMap in `retail-config` does not automatically expand discovery scope to that namespace.
 
-Trên đường gọi thực tế, hãy trả lời ba câu riêng: ứng dụng đang ở đâu, nó được cấu hình tìm ở đâu và instance này thuộc đâu. Khi xảy ra lỗi, gộp ba câu này thành một biến `namespace` thường khiến log gây hiểu nhầm.
+Along the actual call path, answer three separate questions: where is the application running, where is it configured to search, and where does this instance belong? When errors happen, collapsing these three into a single `namespace` variable often makes logs misleading.
 
-### 2.3. Tên DNS và serviceId không phải cùng một hợp đồng
+### 2.3. DNS name and serviceId are not the same contract
 
-DNS của Kubernetes có thể biểu diễn Service bằng tên chứa namespace, chẳng hạn `inventory.retail-prod.svc.cluster.local` khi cluster domain là `cluster.local`. Tên ngắn được phân giải theo search path của Pod. Cluster domain có thể khác trong cụm thực tế. [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+Kubernetes DNS can represent a Service using a namespace-qualified name, such as `inventory.retail-prod.svc.cluster.local` when the cluster domain is `cluster.local`. Short names resolve according to the Pod's search path. The cluster domain may differ in a real cluster. [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-Không suy ra rằng truyền chuỗi DNS đầy đủ đó vào `DiscoveryClient.getInstances(...)` sẽ luôn hoạt động. Ví dụ trong bài dùng serviceId `inventory`, sau đó kiểm tra namespace của kết quả. Nếu muốn gọi bằng DNS trực tiếp, đó là lựa chọn kết nối riêng; bạn cần xác định rõ mình đang sử dụng DNS hay danh sách instance từ DiscoveryClient.
+Do not assume that passing that full DNS string into `DiscoveryClient.getInstances(...)` will always work. The examples here use serviceId `inventory`, then inspect the namespace of the results. If you want to call directly via DNS, that is a separate connection choice; be clear about whether you are using DNS or the instance list from DiscoveryClient.
 
-## 3. Namespace và metadata xuất hiện ở đâu trong DiscoveryClient?
+## 3. Where do namespace and metadata appear in DiscoveryClient?
 
-Theo hợp đồng Spring Cloud Kubernetes, `getServices()` trả các tên Service không lặp; Service trùng tên ở nhiều namespace không trở thành nhiều tên riêng. `getInstances("inventory")` trả danh sách `ServiceInstance` trong phạm vi discovery. Metadata có thể chứa labels, annotations, cổng có tên, `k8s_namespace` và `type`. API tổng quát `ServiceInstance` cung cấp `getMetadata()`; các thông tin mở rộng còn có thể được implementation cụ thể biểu diễn riêng. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+By the Spring Cloud Kubernetes contract, `getServices()` returns deduplicated Service names; identically named Services across multiple namespaces do not become separate names. `getInstances("inventory")` returns a list of `ServiceInstance` objects within the discovery scope. Metadata may contain labels, annotations, named ports, `k8s_namespace`, and `type`. The generic `ServiceInstance` API exposes `getMetadata()`; extended details may also be represented separately by specific implementations. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Đừng dùng kích thước của `getServices()` để kết luận có bao nhiêu Service phân biệt theo namespace. Trong ví dụ, danh mục có thể chỉ có một tên `inventory`, còn danh sách instance chứa cả ba địa chỉ nếu cả hai namespace đều thuộc phạm vi và các endpoint được chấp nhận.
+Do not use the size of `getServices()` to conclude how many namespace-distinct Services exist. In the example, the catalog may list only one name `inventory`, while the instance list contains all three addresses if both namespaces are in scope and their endpoints are accepted.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng checkout] --> B[DiscoveryClient]
-    B --> C[Kubernetes API và cache discovery]
+    A[checkout application] --> B[DiscoveryClient]
+    B --> C[Kubernetes API and discovery cache]
     C --> D[retail-prod / inventory]
     C --> E[retail-staging / inventory]
-    D --> F[Instance prod 1]
-    D --> G[Instance prod 2]
-    E --> H[Instance staging]
-    F --> I[Đọc k8s_namespace và metadata]
+    D --> F[prod instance 1]
+    D --> G[prod instance 2]
+    E --> H[staging instance]
+    F --> I[Read k8s_namespace and metadata]
     G --> I
     H --> I
-    I --> J[Áp dụng chính sách chọn instance]
+    I --> J[Apply instance selection policy]
 ```
 
-### 3.1. Phân biệt thuộc tính kết nối và metadata
+### 3.1. Distinguishing connection attributes from metadata
 
-| Dữ liệu | Cách đọc từ `ServiceInstance` | Dùng để làm gì |
+| Data | How to read from `ServiceInstance` | Used for |
 | --- | --- | --- |
-| Tên dịch vụ | `getServiceId()` | Nhóm instance theo tên Service |
-| Định danh instance | `getInstanceId()` | Ghi nhận một kết quả cụ thể; không giả định định dạng cố định |
-| Địa chỉ và cổng | `getHost()`, `getPort()` | Xác định địa chỉ kết nối của kết quả |
-| URI và cờ bảo mật | `getUri()`, `isSecure()` | Quan sát cách client biểu diễn đích gọi |
-| Namespace | `getMetadata().get("k8s_namespace")` | Phân biệt Service cùng tên |
-| Loại Service | `getMetadata().get("type")` | Hiểu loại tài nguyên được biểu diễn |
-| Nhãn, chú thích, cổng phụ | Khóa trong `getMetadata()` | Bổ sung ngữ cảnh theo cấu hình xuất metadata |
+| Service name | `getServiceId()` | Grouping instances by Service name |
+| Instance identifier | `getInstanceId()` | Identifying a specific result; do not assume a fixed format |
+| Address and port | `getHost()`, `getPort()` | Determining the connection address of a result |
+| URI and security flag | `getUri()`, `isSecure()` | Inspecting how the client represents the target |
+| Namespace | `getMetadata().get("k8s_namespace")` | Distinguishing Services with the same name |
+| Service type | `getMetadata().get("type")` | Understanding the represented resource type |
+| Labels, annotations, extra ports | Keys in `getMetadata()` | Adding context per metadata export configuration |
 
-Metadata dạng `Map<String, String>` không phải toàn bộ đối tượng Kubernetes đã được chuyển thành một cây JSON. Không có cơ sở để đọc tùy ý đường dẫn như `metadata.get("spec.selector.app")` hoặc ép một giá trị trong map thành cấu trúc Pod.
+`Map<String, String>` metadata is not the entire Kubernetes object serialized into a JSON tree. There is no basis for reading arbitrary paths such as `metadata.get("spec.selector.app")` or casting a map value into a Pod structure.
 
-Nếu chương trình chỉ phụ thuộc `ServiceInstance`, không gọi trực tiếp `getNamespace()` trên biến kiểu này. Cũng không suy namespace bằng cách cắt `instanceId`, tách địa chỉ IP hoặc đoán từ tên ứng dụng. Với client hoặc phiên bản khác, hãy xác nhận hợp đồng metadata trước khi sử dụng các khóa mở rộng.
+If your code only depends on `ServiceInstance`, do not call `getNamespace()` directly on variables of this type. Nor should you deduce the namespace by slicing `instanceId`, splitting IP addresses, or guessing from the application name. With different clients or versions, confirm the metadata contract before relying on extended keys.
 
-### 3.2. Một kết quả minh họa
+### 3.2. An illustrative result
 
-Giả sử cấu hình dùng các prefix `label.`, `annotation.` và `port.` như phần sau. Đây là dạng dữ liệu minh họa do ứng dụng tự trình bày, không phải cam kết về JSON mặc định của framework:
+Suppose the configuration uses the prefixes `label.`, `annotation.`, and `port.` shown in the next section. This is an illustrative data shape rendered by the application itself, not a guarantee of the framework's default JSON:
 
 ```json
 {
@@ -114,15 +114,15 @@ Giả sử cấu hình dùng các prefix `label.`, `annotation.` và `port.` nh�
 }
 ```
 
-Tất cả giá trị trong map trên là chuỗi, kể cả giá trị cổng. `type=ClusterIP` mô tả Service; không được suy từ đó rằng `host` của mọi kết quả discovery chính là ClusterIP. Khi kiểm tra kết nối, hãy đọc địa chỉ thực tế mà client trả về.
+All values in the map above are strings, including port numbers. `type=ClusterIP` describes the Service; do not infer from it that `host` in every discovery result is a ClusterIP. When verifying connectivity, inspect the actual address returned by the client.
 
-## 4. Xác định đúng nguồn của metadata
+## 4. Identifying the exact source of metadata
 
-### 4.1. Service labels, Service selector và Pod labels
+### 4.1. Service labels, Service selector, and Pod labels
 
-Labels là các cặp khóa và giá trị dùng để gắn thuộc tính nhận diện và chọn nhóm đối tượng. Nhãn đặt trên Service thuộc về chính Service; selector của Service lại được dùng để chọn Pod phù hợp. Nhãn trên hai đối tượng không tự đồng bộ. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+Labels are key–value pairs used to attach identifying attributes and select groups of objects. Labels placed on a Service belong to the Service itself; the Service's selector is used to pick matching Pods. Labels on the two objects do not synchronize automatically. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Ví dụ Service trong `retail-prod`:
+Example Service in `retail-prod`:
 
 ```yaml
 apiVersion: v1
@@ -146,13 +146,13 @@ spec:
       targetPort: 8080
 ```
 
-Có ba vị trí cần đọc chính xác:
+There are three locations to read accurately:
 
-- `metadata.labels.environment`: nhãn của Service, phù hợp để phân loại cả dịch vụ theo môi trường.
-- `spec.selector.app`: tiêu chí chọn Pod phía sau Service, không phải nhãn được xuất từ `metadata.labels`.
-- `spec.ports[].name`: tên cổng; khi bật xuất thông tin cổng, tên này tham gia tạo khóa metadata.
+- `metadata.labels.environment`: label on the Service, suitable for classifying the whole service by environment.
+- `spec.selector.app`: criterion for choosing Pods behind the Service, not a label exported from `metadata.labels`.
+- `spec.ports[].name`: port name; when port metadata export is enabled, this name contributes to the generated metadata key.
 
-Ở Deployment của backend, nhãn cho Pod phải đặt trong `spec.template.metadata.labels`, ví dụ:
+In the backend's Deployment, Pod labels must be placed under `spec.template.metadata.labels`, for example:
 
 ```yaml
 spec:
@@ -163,19 +163,19 @@ spec:
         release-track: stable
 ```
 
-Đây là đoạn trích từ Deployment, không phải manifest hoàn chỉnh để apply. Nhãn `release-track=stable` ở Pod không tự biến thành `label.release-track` trong metadata phẳng của Service. Nếu một Service chọn cả Pod stable và canary, không thể chỉ nhìn nhãn của Service rồi kết luận mọi instance đều là stable.
+This is a Deployment excerpt, not a complete manifest to apply. The `release-track=stable` label on Pods does not automatically become `label.release-track` in the flat Service metadata. If a Service selects both stable and canary Pods, you cannot inspect only Service labels and conclude every instance is stable.
 
-### 4.2. Annotations bổ sung thông tin mô tả
+### 4.2. Annotations add descriptive metadata
 
-Annotations phù hợp với thông tin mô tả hoặc dữ liệu cho công cụ tích hợp; Kubernetes không dùng annotations làm label selector. Chẳng hạn `example.com/owner=stock-team` giúp người vận hành biết nhóm phụ trách. [Annotations của Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
+Annotations suit descriptive information or integration-tool data; Kubernetes does not use annotations as label selectors. For instance, `example.com/owner=stock-team` tells operators which team owns the service. [Kubernetes Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/).
 
-Trong bài, `annotation.example.com/owner` là khóa do prefix `annotation.` cộng với khóa annotation gốc. Dấu `/` vẫn thuộc khóa. Khi đọc map trong Java, dùng nguyên chuỗi đó; không biến nó thành một đường dẫn đối tượng.
+Here, `annotation.example.com/owner` is the key formed by prefix `annotation.` plus the original annotation key. The `/` character remains part of the key. When reading the map in Java, pass that literal string; do not treat it as an object path.
 
-Không đặt token, mật khẩu hoặc nội dung Secret vào labels hay annotations để ứng dụng nhận qua discovery. Những dữ liệu này dễ được sao chép vào log, endpoint chẩn đoán và hệ thống quan sát. Metadata mô tả dịch vụ cũng không nên trở thành nơi chứa toàn bộ cấu hình nghiệp vụ.
+Do not store tokens, passwords, or Secret contents in labels or annotations for applications to read via discovery. Such data easily gets copied into logs, diagnostic endpoints, and observability systems. Service descriptive metadata should also not become a dumping ground for full business configuration.
 
-## 5. Cấu hình phạm vi và xuất metadata rõ ràng
+## 5. Configuring scope and metadata export explicitly
 
-Với client trực tiếp và biến thể dùng Endpoints trong ví dụ, có thể diễn đạt cấu hình như sau:
+With a direct client and the Endpoints variant in the example, the configuration can be expressed as:
 
 ```yaml
 spring:
@@ -203,44 +203,44 @@ spring:
           add-pod-annotations: false
 ```
 
-Các cờ `add-labels`, `add-annotations`, `add-ports` và prefix quyết định cách bổ sung các nhóm dữ liệu vào metadata. Hai cờ `add-pod-labels`, `add-pod-annotations` điều khiển việc bổ sung thông tin Pod; tên cờ annotations viết đúng là `add-pod-annotations`. Ví dụ khai báo tường minh để dễ đọc thay vì phụ thuộc các giá trị mặc định. [Danh sách thuộc tính Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+The flags `add-labels`, `add-annotations`, `add-ports`, and prefixes control how each data group is added to metadata. The two flags `add-pod-labels` and `add-pod-annotations` control exporting Pod metadata; the annotations flag is spelled `add-pod-annotations`. The example declares values explicitly for readability instead of relying on defaults. [Spring Cloud Kubernetes properties list](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-### 5.1. Phạm vi tìm kiếm, bộ lọc và metadata là ba việc khác nhau
+### 5.1. Search scope, filters, and metadata are three separate things
 
-Trong cấu hình trên:
+In the configuration above:
 
-1. Danh sách `namespaces` giới hạn nơi client tìm Service khi `all-namespaces` là `false`.
-2. `service-labels.discovery=enabled` chọn Service có nhãn gốc tương ứng.
-3. Các cờ trong `metadata` quyết định dữ liệu được gắn vào kết quả trả về.
+1. The `namespaces` list restricts where the client searches for Services when `all-namespaces` is `false`.
+2. `service-labels.discovery=enabled` selects Services carrying that original label.
+3. The flags under `metadata` control what data is attached to returned results.
 
-Bật `add-labels` không có nghĩa chỉ tìm các Service có một nhãn nào đó. Ngược lại, có bộ lọc nhãn không có nghĩa nhãn chắc chắn được xuất cho mã Java sử dụng nếu việc xuất labels bị tắt.
+Enabling `add-labels` does not mean only Services with a particular label are searched. Conversely, configuring a label filter does not guarantee labels are exported for Java code to read if label export is disabled.
 
-Prefix chỉ tác động cách biểu diễn metadata, không đổi khóa nhãn thật trên Kubernetes. Vì vậy bộ lọc đầu vào vẫn là `discovery: enabled`; không đổi thành `label.discovery: enabled`. Ứng dụng đọc kết quả mới dùng `metadata.get("label.discovery")`.
+Prefixes only affect how metadata is represented, not the actual label keys in Kubernetes. Therefore, the input filter remains `discovery: enabled`; do not change it to `label.discovery: enabled`. Only the application reading results uses `metadata.get("label.discovery")`.
 
-Khi cần khám phá duy nhất production, giải pháp cấu hình đơn giản hơn là chỉ để `retail-prod` trong danh sách. Danh sách hai namespace ở đây phục vụ tình huống học cách nhận biết kết quả trùng tên, không phải yêu cầu mọi ứng dụng phải khám phá nhiều môi trường.
+When only production needs to be discovered, the simpler configuration is to list only `retail-prod`. Listing two namespaces here serves the learning scenario of recognizing same-named results, not a requirement for every application to discover multiple environments.
 
-### 5.2. Vì sao nên đặt prefix?
+### 5.2. Why set prefixes?
 
-Giả sử Service có label `owner=stock-team` và annotation `owner=platform-team`. Khi cùng xuất vào một map mà không có prefix phân biệt, ứng dụng khó xác định nguồn của khóa `owner` và có nguy cơ phụ thuộc thứ tự ghi đè.
+Suppose a Service has label `owner=stock-team` and annotation `owner=platform-team`. When exported into the same map without distinguishing prefixes, the application struggles to tell where the `owner` key came from and risks depending on overwrite order.
 
-Thiết kế trong bài tạo hai khóa độc lập:
+The design in this lesson creates two independent keys:
 
 ```text
 label.owner       -> stock-team
 annotation.owner  -> platform-team
 ```
 
-Hãy coi prefix là một phần hợp đồng giữa cấu hình discovery và mã đọc metadata. Nếu đổi `label.` thành `svc-label.`, các chỗ đọc `label.environment` cũng phải được cập nhật có chủ đích. Không đổi một phía rồi diễn giải giá trị `null` thành “không có môi trường”.
+Treat prefixes as part of the contract between discovery configuration and metadata-reading code. If you change `label.` to `svc-label.`, every lookup of `label.environment` must also be updated intentionally. Do not change one side and interpret `null` as "no environment".
 
-### 5.3. Khi nào cần metadata của Pod?
+### 5.3. When is Pod metadata needed?
 
-Cần biết `release-track` của từng Pod trong một Service có nhiều bản triển khai là nhu cầu khác với biết nhãn của cả Service. Khi bật xuất metadata Pod, hãy sử dụng cấu trúc mở rộng của implementation và phiên bản đang dùng; không giả định dữ liệu Pod được gộp vào map phẳng cùng prefix của Service.
+Needing to know `release-track` for each Pod under a Service with multiple deployments is a different requirement from knowing labels of the Service as a whole. When enabling Pod metadata export, follow the extended structure of the active implementation and version; do not assume Pod data is merged into the flat map under the Service's prefix.
 
-Nếu nhu cầu chỉ là hiển thị namespace và nhóm phụ trách Service, hãy giữ metadata Pod tắt. Việc này giúp hợp đồng dữ liệu nhỏ và tránh đưa ra một chính sách định tuyến phụ thuộc thông tin mà ứng dụng thực ra chưa đọc được.
+If you only need to display the Service's namespace and owning team, keep Pod metadata disabled. This keeps the data contract small and avoids building a routing policy on information the application is not actually reading.
 
-## 6. Đọc metadata và giữ ranh giới namespace trong Java
+## 6. Reading metadata and preserving namespace boundaries in Java
 
-Ví dụ sau xây một thành phần trả về danh sách ứng viên thuộc namespace yêu cầu. Nó dùng API `DiscoveryClient` và `ServiceInstance`; không phụ thuộc lớp instance cụ thể của Fabric8 hay Kubernetes Java Client.
+The following example builds a component returning candidates belonging to a requested namespace. It uses the `DiscoveryClient` and `ServiceInstance` APIs without depending on specific Fabric8 or Kubernetes Java Client instance classes.
 
 ```java
 package example.discovery;
@@ -289,24 +289,24 @@ public class NamespacedServiceCatalog {
 }
 ```
 
-Đoạn mã sử dụng `Stream.toList()`, cần Java 16 trở lên; dự án Spring Boot hiện đại thường chọn Java 17 hoặc phiên bản phù hợp với release train của mình. Mã gọi có thể yêu cầu:
+The snippet uses `Stream.toList()`, requiring Java 16 or later; modern Spring Boot projects typically choose Java 17 or a version matching their release train. Calling code might ask for:
 
 ```java
 List<ServiceInstance> productionInstances =
         catalog.requireInstances("inventory", "retail-prod");
 ```
 
-`targetNamespace` nên đến từ cấu hình hoặc chính sách được ứng dụng kiểm soát. Không để một tham số HTTP tùy ý quyết định đích gọi đến mọi namespace mà tài khoản ứng dụng đọc được.
+`targetNamespace` should come from configuration or an application-controlled policy. Never let an arbitrary HTTP parameter decide the target namespace across every namespace the application's account can read.
 
-Có ba quyết định rõ ràng trong ví dụ:
+There are three explicit design decisions in the example:
 
-- So sánh bằng toàn bộ chuỗi namespace, không dùng `contains`, tiền tố hoặc hậu tố.
-- Instance thiếu `k8s_namespace` không được coi là instance của namespace yêu cầu.
-- Nếu không có ứng viên, báo lỗi; không tự quay về danh sách chưa lọc hay chuyển sang staging.
+- Compare the entire namespace string for equality; do not use `contains`, prefixes, or suffixes.
+- An instance missing `k8s_namespace` is not treated as belonging to the requested namespace.
+- If no candidates exist, fail with an exception; do not fall back to an unfiltered list or switch to staging.
 
-Đây là lớp chọn ứng viên, chưa phải một HTTP client hoặc một bộ cân bằng tải. Việc gọi phương thức này không tự thay đổi danh sách instance của một `@LoadBalanced RestClient`, `WebClient` hay client khác. Nếu dùng Spring Cloud LoadBalancer, chính sách namespace phải được tích hợp vào nguồn danh sách instance mà đường gọi thực sự sử dụng; cần kiểm tra đường dữ liệu đó riêng.
+This is a candidate-selection layer, not an HTTP client or load balancer. Calling this method does not automatically alter the instance list used by a `@LoadBalanced RestClient`, `WebClient`, or another client. If using Spring Cloud LoadBalancer, the namespace policy must be integrated into the instance-list supplier actually used by the call path; inspect that data path separately.
 
-Ví dụ log chẩn đoán có thể chỉ lấy các trường cần thiết:
+Diagnostic logging can pick only the necessary fields:
 
 ```java
 for (ServiceInstance instance : productionInstances) {
@@ -321,13 +321,13 @@ for (ServiceInstance instance : productionInstances) {
 }
 ```
 
-Đoạn log giả định lớp gọi đã có logger. Dùng danh sách khóa được chọn giúp log phục vụ chẩn đoán mà không sao chép toàn bộ annotations của Service.
+The snippet assumes the caller already has a logger. Logging a curated list of keys aids diagnostics without copying all Service annotations.
 
-## 7. RBAC: nhìn thấy metadata cần quyền đọc đúng tài nguyên
+## 7. RBAC: seeing metadata requires read permissions on the right resources
 
-Cấu hình namespace không tự cấp quyền Kubernetes API. Với RBAC, Role giới hạn quyền trong một namespace; RoleBinding tại namespace đích có thể cấp các quyền đó cho ServiceAccount ở namespace khác. Các động từ `get`, `list`, `watch` phục vụ đọc đối tượng, liệt kê và theo dõi thay đổi. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Configuring a namespace list does not grant Kubernetes API permissions. In RBAC, a Role scopes permissions to one namespace; a RoleBinding in the target namespace can grant those permissions to a ServiceAccount in another namespace. The verbs `get`, `list`, and `watch` allow reading objects, listing them, and watching changes. [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Giả sử `checkout` chạy với ServiceAccount `checkout-discovery` ở `retail-apps`. Ví dụ cấp quyền đọc ở `retail-prod` cho biến thể dùng Endpoints:
+Suppose `checkout` runs with ServiceAccount `checkout-discovery` in `retail-apps`. Example granting read access in `retail-prod` for the Endpoints variant:
 
 ```yaml
 apiVersion: v1
@@ -361,9 +361,9 @@ roleRef:
   name: discovery-reader
 ```
 
-Các namespace trong ví dụ phải tồn tại. Deployment của `checkout` phải thực sự đặt `spec.template.spec.serviceAccountName: checkout-discovery`; chỉ tạo ServiceAccount sẽ không đổi danh tính của Pod đang dùng tài khoản khác.
+The namespaces in the example must exist. `checkout`'s Deployment must actually set `spec.template.spec.serviceAccountName: checkout-discovery`; creating a ServiceAccount alone does not change the identity of a Pod using another account.
 
-Danh sách tài nguyên cần đối chiếu với implementation và tính năng thực sự bật. Ví dụ Role có `pods` để hỗ trợ client cần thông tin Pod; không coi đây là bộ quyền tối thiểu cho mọi biến thể. Khi dùng EndpointSlice, cần quyền đọc tài nguyên `endpointslices` ở API group `discovery.k8s.io`, ví dụ rule tương ứng:
+The resource list should be checked against the active implementation and enabled features. The example Role includes `pods` to support clients needing Pod information; do not treat this as a universal minimum permission set for every variant. When using EndpointSlices, read access is needed for the `endpointslices` resource in API group `discovery.k8s.io`, for example:
 
 ```yaml
 - apiGroups: ["discovery.k8s.io"]
@@ -371,17 +371,17 @@ Danh sách tài nguyên cần đối chiếu với implementation và tính năn
   verbs: ["get", "list", "watch"]
 ```
 
-Đây là rule bổ sung hoặc thay thế phần endpoint theo biến thể client, không phải manifest độc lập. Không tự giả định một Role cấp quyền `endpoints` sẽ đồng thời cấp quyền `endpointslices`.
+This rule supplements or replaces the endpoint portion depending on the client variant; it is not a standalone manifest. Do not assume a Role granting `endpoints` automatically grants `endpointslices`.
 
-Nếu giữ phạm vi discovery gồm cả `retail-staging`, cần quyền đọc phù hợp tại namespace này nữa. Có thể tạo Role và RoleBinding tương ứng trong namespace đích. Mở `all-namespaces` không tự biến hai Role theo namespace thành quyền liệt kê trên toàn cụm.
+If the discovery scope includes `retail-staging`, matching read permissions are needed in that namespace too. You can create corresponding Roles and RoleBindings in the target namespaces. Enabling `all-namespaces` does not turn two namespace-scoped Roles into cluster-wide listing permissions.
 
-Việc đọc metadata Service không yêu cầu cấp quyền đọc `secrets` chỉ vì cùng module còn hỗ trợ Secret. Tương tự, không thêm quyền sửa Service để xử lý một lỗi discovery chỉ cần đọc.
+Reading Service metadata does not require granting read access to `secrets` merely because the same module also supports Secrets. Similarly, do not add Service write permissions to troubleshoot a read-only discovery failure.
 
-## 8. Đối chiếu dữ liệu theo từng lớp
+## 8. Cross-checking data layer by layer
 
-Thực hiện các lệnh sau trên cụm thử nghiệm đã có workload phù hợp. Đây là quy trình quan sát; không cần sửa nhãn hoặc bật khám phá toàn cụm để bắt đầu chẩn đoán.
+Run the following commands on a test cluster with matching workloads. This is an observation workflow; there is no need to modify labels or enable cluster-wide discovery just to begin diagnostics.
 
-### 8.1. Xác nhận tài nguyên và namespace
+### 8.1. Confirm resources and namespaces
 
 ```shell
 kubectl get service inventory -n retail-prod -o yaml
@@ -389,26 +389,26 @@ kubectl get service inventory -n retail-staging -o yaml
 kubectl get services -n retail-prod -l discovery=enabled --show-labels
 ```
 
-Đối chiếu `metadata.namespace`, `metadata.labels`, `metadata.annotations` và `spec.ports`. Nếu chỉ Service production có nhãn `discovery=enabled`, bộ lọc đang dùng có thể loại Service staging dù namespace staging nằm trong cấu hình.
+Check `metadata.namespace`, `metadata.labels`, `metadata.annotations`, and `spec.ports`. If only the production Service carries `discovery=enabled`, the active filter may exclude the staging Service even though the staging namespace is configured.
 
-### 8.2. Xác nhận endpoint và readiness
+### 8.2. Confirm endpoints and readiness
 
-Với biến thể Endpoints đã chọn trong cấu hình ví dụ:
+For the Endpoints variant selected in the example configuration:
 
 ```shell
 kubectl get endpoints inventory -n retail-prod -o yaml
 kubectl get pods -n retail-prod -l app=inventory -o wide
 ```
 
-Với biến thể EndpointSlice, quan sát bằng:
+For the EndpointSlice variant, inspect with:
 
 ```shell
 kubectl get endpointslices -n retail-prod -l kubernetes.io/service-name=inventory -o yaml
 ```
 
-Không tìm thấy instance có thể bắt nguồn từ selector không khớp Pod, Pod chưa sẵn sàng hoặc thông tin endpoint chưa cập nhật. Việc bật xuất labels không sửa được các nguyên nhân đó. Đồng thời, một label như `health=up` là dữ liệu tĩnh do ai đó ghi, không thay cho readiness hoặc kết quả kiểm tra sức khỏe ứng dụng.
+Finding zero instances can stem from a selector not matching Pods, unready Pods, or stale endpoint data. Enabling label export will not fix any of those causes. Also, a label such as `health=up` is static data written by someone; it is no substitute for readiness or application health checks.
 
-### 8.3. Kiểm tra đúng danh tính ServiceAccount
+### 8.3. Verify the exact ServiceAccount identity
 
 ```shell
 kubectl auth can-i list services -n retail-prod --as=system:serviceaccount:retail-apps:checkout-discovery
@@ -416,45 +416,45 @@ kubectl auth can-i watch endpoints -n retail-prod --as=system:serviceaccount:ret
 kubectl auth can-i list pods -n retail-prod --as=system:serviceaccount:retail-apps:checkout-discovery
 ```
 
-Lặp lại cho namespace đích khác và tài nguyên endpoint mà client sử dụng. Người chạy lệnh với `--as` cần quyền impersonate; nếu bị từ chối impersonation, kết quả đó chưa chứng minh ServiceAccount của ứng dụng thiếu quyền discovery. Việc người vận hành dùng tài khoản cá nhân đọc được Service cũng chưa chứng minh Pod của ứng dụng đọc được.
+Repeat for other target namespaces and the endpoint resources your client uses. Running `--as` requires impersonation rights; if impersonation is denied, that error does not prove the application's ServiceAccount lacks discovery permissions. An operator reading a Service with a personal account likewise does not prove the application Pod can read it.
 
-### 8.4. Quan sát kết quả ở ứng dụng
+### 8.4. Observe application output
 
-Ghi lại theo từng instance: serviceId, namespace, host, port và một vài khóa metadata cần thiết. So sánh với đối tượng Kubernetes vừa đọc. Với cấu hình mẫu và dữ liệu minh họa ban đầu, trước khi áp dụng chính sách namespace có ba ứng viên; sau khi yêu cầu `retail-prod`, còn hai ứng viên production.
+Record per instance: serviceId, namespace, host, port, and a few necessary metadata keys. Compare against the Kubernetes objects just inspected. With the sample configuration and initial illustrative data, three candidates appear before applying the namespace policy; after requiring `retail-prod`, two production candidates remain.
 
-Nếu dữ liệu vừa thay đổi, xét thời gian đồng bộ cache hoặc watch của implementation. Không đặt một khoảng chờ cố định rồi coi đó là bảo đảm cho mọi cụm. Hãy quan sát cập nhật và lỗi theo dõi tài nguyên trước khi kết luận metadata bị mất.
+If data recently changed, consider the implementation's cache or watch synchronization delay. Do not hard-code a fixed wait time and treat it as guaranteed across every cluster. Observe updates and resource-watch errors before concluding metadata is missing.
 
-## 9. Chẩn đoán các tình huống thường gặp
+## 9. Diagnosing common scenarios
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Cách đối chiếu |
+| Symptom | Hypothesis to check | How to verify |
 | --- | --- | --- |
-| `getServices()` chỉ có một tên `inventory` | Tên được gom duy nhất dù nhiều namespace | Kiểm tra namespace trong từng phần tử của `getInstances("inventory")` |
-| Không có instance ở staging | Ngoài phạm vi, thiếu quyền, không khớp filter hoặc chưa có endpoint sẵn sàng | Đọc cấu hình, RBAC, nhãn Service và endpoint theo thứ tự |
-| Đọc `environment` ra `null` | Cấu hình có prefix `label.` hoặc nhãn chỉ nằm trên Pod | Tìm `label.environment` và kiểm tra nguồn nhãn |
-| Không có `label.release-track` | Dữ liệu đang nằm trên Pod, chưa được xuất theo hợp đồng Pod metadata | Xác nhận vị trí nhãn và kiểu dữ liệu mở rộng của client |
-| Instance thiếu `k8s_namespace` | Kết quả đi qua client khác, wrapper làm mất khóa hoặc hợp đồng phiên bản khác | Quan sát nguồn DiscoveryClient và dữ liệu trước khi biến đổi |
-| Nhìn thấy Service nhưng gọi timeout | Danh sách discovery có dữ liệu, còn đường mạng hoặc ứng dụng chưa đáp ứng | Đối chiếu host/port, khả năng kết nối, NetworkPolicy và sức khỏe backend |
-| Gọi nhầm môi trường | Đường gọi sử dụng danh sách chưa áp dụng chính sách namespace | Theo dõi danh sách được đưa vào bộ chọn instance thực tế |
-| Sửa annotation nhưng ứng dụng còn dữ liệu cũ | Chậm đồng bộ, watch lỗi hoặc nơi hiển thị có cache riêng | So sánh API trực tiếp, log watch và dữ liệu ở từng lớp |
+| `getServices()` shows only one name `inventory` | Names are deduplicated across multiple namespaces | Inspect the namespace on each item in `getInstances("inventory")` |
+| No instances in staging | Out of scope, missing permissions, failed filter, or no ready endpoints | Check config, RBAC, Service labels, and endpoints in order |
+| Reading `environment` yields `null` | Config uses `label.` prefix or label is only on Pods | Look up `label.environment` and verify the label's source |
+| Missing `label.release-track` | Label is on Pods and not exported under Pod metadata contract | Verify label placement and client's extended data structure |
+| Instance lacks `k8s_namespace` | Result came from another client, wrapper dropped key, or version contract differs | Inspect DiscoveryClient source and data before transformations |
+| Service is visible but calls time out | Discovery list has data, yet network or backend is unresponsive | Check host/port, reachability, NetworkPolicy, and backend health |
+| Calls hit the wrong environment | Call path uses a list without the namespace policy applied | Trace the exact list fed into the active instance selector |
+| Annotation edited yet app shows stale data | Sync delay, watch error, or display layer caches separately | Compare direct API, watch logs, and data at each layer |
 
-Không dùng namespace hoặc nhãn môi trường làm bằng chứng đủ cho việc ủy quyền người dùng. Chúng giúp ứng dụng chọn đích và quan sát, còn kiểm soát truy cập cần được thực thi ở những lớp có trách nhiệm tương ứng. RBAC kiểm soát quyền với Kubernetes API; khả năng kết nối đến backend còn phụ thuộc cơ chế mạng và xác thực của dịch vụ.
+Do not use namespace or environment labels as sufficient evidence for user authorization. They help applications choose targets and observe topology, while access control must be enforced by the layers responsible for it. RBAC controls Kubernetes API permissions; backend reachability also depends on networking and service authentication.
 
-## 10. Liên hệ với cấu hình, cập nhật và lựa chọn tính năng
+## 10. Relationship to configuration, updates, and feature selection
 
-Metadata discovery trả lời “instance này thuộc dịch vụ nào và mang ngữ cảnh gì”. ConfigMap hoặc Secret cung cấp dữ liệu cấu hình theo cơ chế được chọn. Nhìn thấy một annotation không đồng nghĩa Spring đã nạp nó vào `Environment`; thấy tên ConfigMap trong metadata cũng không đồng nghĩa ứng dụng đã đọc nội dung ConfigMap đó.
+Discovery metadata answers "which service does this instance belong to and what context does it carry". ConfigMaps or Secrets provide configuration data through the chosen mechanism. Seeing an annotation does not mean Spring loaded it into `Environment`; seeing a ConfigMap name in metadata likewise does not mean the application read that ConfigMap's contents.
 
-Khi thay đổi nhãn Service hoặc annotation được xuất, hãy kiểm tra sự cập nhật ở đường discovery. Khi thay đổi dữ liệu ConfigMap hoặc Secret và muốn ứng dụng nhận cấu hình mới, hãy kiểm tra đường cấu hình cùng cơ chế cập nhật đã chọn, chẳng hạn Configuration Watcher. Không dùng thành công của một đường làm bằng chứng đường còn lại đã hoạt động.
+When changing exported Service labels or annotations, check updates along the discovery path. When changing ConfigMap or Secret data and wanting the application to receive updated configuration, check the configuration path and chosen refresh mechanism, such as Configuration Watcher. Never use success on one path as proof the other path is working.
 
-Nếu ứng dụng chỉ cần gọi một Service cố định bằng DNS và không cần xem hay lọc từng instance, hãy cân nhắc liệu có thực sự cần DiscoveryClient. Nếu có chính sách chọn instance dựa trên namespace hoặc metadata, cần mô tả chính sách đó, dữ liệu nó phụ thuộc và cách hành xử khi dữ liệu thiếu. Việc đưa thêm Spring Cloud Kubernetes vào triển khai nên gắn với nhu cầu cụ thể này.
+If an application only needs to call one fixed Service via DNS and does not need to inspect or filter individual instances, evaluate whether DiscoveryClient is needed at all. If you have an instance-selection policy based on namespace or metadata, document the policy, the data it depends on, and how it behaves when data is missing. Adopting Spring Cloud Kubernetes should align with this concrete requirement.
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-check lab exercise
 
-Dùng cụm thử nghiệm có `inventory` ở hai namespace như ví dụ, với backend sẵn sàng và nhãn Service phù hợp. Chỉ chạy ứng dụng với phạm vi và RBAC đã chủ động thiết lập.
+Use a test cluster with `inventory` in two namespaces as in the example, with ready backends and matching Service labels. Run the application only with the scope and RBAC you intentionally set up.
 
-1. Quan sát tên trả về từ `getServices()` và liệt kê từng instance của `inventory`. Ghi nhận cặp namespace và địa chỉ; không chỉ đếm tên dịch vụ.
-2. Đối chiếu `label.environment` với nhãn ở `metadata.labels` của từng Service. Xác nhận `annotation.example.com/owner` giữ nguyên phần khóa gốc sau prefix.
-3. Yêu cầu danh sách `inventory` ở `retail-prod` bằng thành phần Java trong bài. Kiểm tra mọi kết quả đều có `k8s_namespace=retail-prod`.
-4. Yêu cầu namespace `retail-missing`, vốn không thuộc dữ liệu thực hành. Quan sát lỗi không có ứng viên và xác nhận ứng dụng không trả về instance staging để thay thế.
-5. Xác định chính sách chọn namespace đang nằm ở đâu trong đường gọi thật. Nếu dùng LoadBalancer, chứng minh danh sách đầu vào của nó đã được áp dụng chính sách, thay vì chỉ quan sát phương thức tiện ích riêng.
+1. Observe the names returned by `getServices()` and list every instance of `inventory`. Record each `(namespace, address)` pair; do not count only service names.
+2. Reconcile `label.environment` with `metadata.labels` on each Service. Confirm `annotation.example.com/owner` preserves the original key after the prefix.
+3. Request the `inventory` list in `retail-prod` using the Java component in this lesson. Verify every result has `k8s_namespace=retail-prod`.
+4. Request namespace `retail-missing`, which does not exist in the lab data. Observe the missing-candidate error and confirm the application does not return staging instances as a fallback.
+5. Identify where namespace selection sits along the live call path. If using LoadBalancer, prove its input list has the policy applied rather than only observing a standalone helper method.
 
-Hoàn thành bài thực hành khi có thể giải thích mỗi instance đến từ namespace nào, mỗi khóa metadata bắt nguồn từ đối tượng nào, quyền đọc được cấp ở đâu và vì sao một kết quả được chọn hoặc bị loại. Một danh sách địa chỉ gọi được chỉ là bước đầu; hiểu đúng ngữ cảnh của từng địa chỉ mới giúp vận hành discovery có kiểm soát.
+You have completed the exercise when you can explain which namespace each instance came from, which object each metadata key originated from, where read permissions are granted, and why a result is chosen or excluded. A list of callable addresses is only the beginning; understanding each address's context is what enables controlled discovery operations.

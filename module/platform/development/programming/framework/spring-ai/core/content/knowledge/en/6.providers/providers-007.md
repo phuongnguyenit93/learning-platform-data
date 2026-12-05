@@ -1,43 +1,43 @@
-# Phân biệt thư viện tích hợp, dịch vụ cung cấp và mô hình thực tế
+# Distinguishing Integration Libraries, Service Providers, and Actual Models
 
-Khi tích hợp AI vào ứng dụng Spring Boot, ba khái niệm thường bị gọi lẫn cho nhau: thư viện tích hợp, nhà cung cấp dịch vụ (provider) và mô hình AI (model). Chúng liên quan với nhau nhưng nằm ở ba lớp khác nhau. Hiểu đúng từng lớp giúp chọn dependency phù hợp, cấu hình endpoint và thông tin xác thực chính xác, đồng thời biết ứng dụng đang gửi yêu cầu đến model nào.
+When integrating AI into a Spring Boot application, three concepts are often used interchangeably: the integration library, the service provider, and the AI model. They are connected, yet they sit at three distinct layers. Understanding each layer helps you pick the right dependencies, configure endpoints and credentials accurately, and know which model the application is actually calling.
 
-Trong Spring AI, thư viện tích hợp cung cấp API Java và adapter để giao tiếp với provider. Provider vận hành dịch vụ hoặc hạ tầng nhận request. Model là hệ thống AI thực hiện suy luận và tạo kết quả. Một provider có thể cung cấp nhiều model; cùng một họ model cũng có thể được triển khai qua nhiều dịch vụ khác nhau.
+In Spring AI, the integration library supplies the Java API and adapters to communicate with a provider. The provider operates the service or infrastructure that receives requests. The model is the AI system that runs inference and generates outputs. One provider can offer many models, and the same model family may be served across multiple different services.
 
-Bài học này phân biệt ba lớp đó, theo dõi đường đi của một request, đưa ra ví dụ cấu hình và hướng dẫn cách lựa chọn. Các tên model trong bài chỉ nhằm minh họa khái niệm; hãy xác nhận model ID, tên deployment và tính năng được hỗ trợ với dịch vụ mà dự án thực sự sử dụng.
+This lesson distinguishes those three layers, traces the path of a request, gives configuration examples, and guides selection. Model names in this article are purely conceptual examples; verify exact model IDs, deployment names, and supported features with the service your project actually uses.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thư viện Spring AI, dịch vụ provider và model được gọi ở runtime.
-- Giải thích vai trò của starter, adapter, ChatModel và ChatClient.
-- Xác định endpoint, credential và model ID cần cấu hình.
-- Hiểu vì sao thay provider hoặc thay model là hai thay đổi khác nhau.
-- Chọn cách tích hợp phù hợp với yêu cầu kỹ thuật, vận hành và dữ liệu.
+- Distinguish the Spring AI library, the provider service, and the model invoked at runtime.
+- Explain the roles of the starter, adapter, `ChatModel`, and `ChatClient`.
+- Identify the endpoint, credentials, and model ID that must be configured.
+- Understand why switching a provider and switching a model are two different changes.
+- Choose an integration approach suited to technical, operational, and data requirements.
 
-## 1. Ba lớp cần phân biệt
+## 1. Three layers to distinguish
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Examples |
 |---|---|---|
-| Thư viện tích hợp | Ứng dụng dùng code hoặc dependency nào để gọi AI? | Spring AI Core, provider starter, adapter cho API của một dịch vụ. |
-| Provider / dịch vụ cung cấp | Request được gửi đến dịch vụ hoặc hạ tầng nào? | OpenAI API, Azure AI Foundry/Azure OpenAI, Amazon Bedrock, Ollama server tự vận hành. |
-| Model thực tế | Thành phần AI nào xử lý prompt và sinh kết quả? | Một model ID hoặc deployment cụ thể được provider cung cấp. |
+| Integration library | Which code or dependencies does the application use to call AI? | Spring AI Core, provider starter, adapter for a service's API. |
+| Provider / service | Which service or infrastructure receives the request? | OpenAI API, Azure AI Foundry/Azure OpenAI, Amazon Bedrock, self-hosted Ollama server. |
+| Actual model | Which AI component processes the prompt and produces output? | A specific model ID or deployment served by the provider. |
 
-Có thể hình dung ba lớp qua một ví dụ: ứng dụng Java dùng Spring AI OpenAI integration library để gửi request đến OpenAI API, đồng thời chỉ định một model ID mà tài khoản và endpoint đó được phép sử dụng. Spring AI là lớp tích hợp; OpenAI API là dịch vụ provider; model ID là lựa chọn model ở runtime.
+You can picture the three layers through an example: a Java application uses the Spring AI OpenAI integration library to send requests to the OpenAI API, while specifying a model ID that the account and endpoint are permitted to use. Spring AI is the integration layer; the OpenAI API is the provider service; the model ID is the runtime model selection.
 
-Một ví dụ khác: ứng dụng dùng Spring AI integration cho Ollama, gửi request đến một Ollama server đang chạy trong mạng nội bộ và chọn một model đã được server tải về. Ollama là dịch vụ/runtime cung cấp endpoint; model được tải và chạy trên hạ tầng đó là model thực tế. Việc thêm dependency Spring AI không đồng nghĩa model đã được tải hoặc server đã được khởi động.
+Another example: an application uses the Spring AI integration for Ollama, sends requests to an Ollama server running on an internal network, and selects a model already pulled by that server. Ollama is the service/runtime providing the endpoint; the model downloaded and running on that infrastructure is the actual model. Adding a Spring AI dependency does not mean a model has been pulled or the server has been started.
 
-## 2. Lớp thư viện tích hợp: code mà ứng dụng sử dụng
+## 2. Integration library layer: the code your application uses
 
-Thư viện tích hợp là các artifact được thêm vào build của dự án. Trong Spring AI, chúng cung cấp abstraction chung và adapter để chuyển đổi giữa API Spring AI với giao thức riêng của provider.
+Integration libraries are artifacts added to the project's build. In Spring AI, they supply common abstractions and adapters that translate between the Spring AI API and a provider's native protocol.
 
-Các thành phần thường gặp:
+Common components:
 
-- **Spring AI Core:** cung cấp các abstraction và kiểu dữ liệu chung như ChatModel, Prompt, ChatResponse và các API liên quan.
-- **Provider integration:** triển khai khả năng giao tiếp với một provider cụ thể, chuyển đổi request/response và áp dụng các tùy chọn mà provider hỗ trợ.
-- **Spring Boot starter:** gom dependency cần thiết và kích hoạt auto-configuration phù hợp để ứng dụng dễ cấu hình hơn.
-- **Spring Boot auto-configuration:** tạo bean theo classpath, property và điều kiện; ví dụ bean ChatModel hoặc ChatClient.Builder khi điều kiện tương ứng đạt.
+- **Spring AI Core:** supplies shared abstractions and types such as `ChatModel`, `Prompt`, `ChatResponse`, and related APIs.
+- **Provider integration:** implements communication with a specific provider, translates requests/responses, and applies provider-supported options.
+- **Spring Boot starter:** bundles required dependencies and enables appropriate auto-configuration so the application is easier to configure.
+- **Spring Boot auto-configuration:** creates beans based on classpath, properties, and conditions; for example, `ChatModel` or `ChatClient.Builder` beans when matching conditions are met.
 
-Ví dụ khai báo một starter trong Maven:
+Example declaring a starter in Maven:
 
 ~~~xml
 <dependency>
@@ -46,7 +46,7 @@ Ví dụ khai báo một starter trong Maven:
 </dependency>
 ~~~
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 dependencies {
@@ -54,71 +54,71 @@ dependencies {
 }
 ~~~
 
-Tên artifact phụ thuộc phiên bản Spring AI. Hãy kiểm tra tài liệu và dependency management của đúng dòng phát hành mà dự án đang dùng. Spring AI BOM thường quản lý version của các module Spring AI để các dependency trong cùng bộ tương thích với nhau.
+Artifact names depend on the Spring AI version. Check the documentation and dependency management for the exact release train your project uses. The Spring AI BOM typically manages Spring AI module versions so dependencies in the same suite stay compatible.
 
-Thêm starter có nghĩa là thêm code tích hợp vào ứng dụng. Starter không phải là dịch vụ AI và thường không chứa trọng số model. Với provider từ xa, model được vận hành ở phía dịch vụ. Với runtime cục bộ như Ollama, model được tải và quản lý riêng bởi runtime đó.
+Adding a starter means adding integration code to your application. A starter is not an AI service and normally does not contain model weights. With remote providers, the model runs on the service side. With local runtimes like Ollama, models are downloaded and managed separately by that runtime.
 
-## 3. Lớp provider: dịch vụ hoặc hạ tầng nhận request
+## 3. Provider layer: the service or infrastructure receiving requests
 
-Provider là đơn vị cung cấp endpoint và năng lực suy luận cho ứng dụng. Provider có thể là dịch vụ cloud do một công ty vận hành hoặc một server nội bộ do đội ngũ tự triển khai.
+A provider is the entity supplying the endpoint and inference capacity to the application. A provider can be a cloud service operated by a company or an internal server deployed by your own team.
 
-Provider thường quyết định:
+Providers typically determine:
 
-- Endpoint hoặc base URL mà ứng dụng kết nối.
-- Cách xác thực như API key, IAM role, managed identity hoặc credential của môi trường.
-- Danh sách model/deployment có thể gọi.
-- Giới hạn request, quota, tốc độ và chính sách tính phí.
-- Khu vực xử lý dữ liệu, chính sách lưu giữ và yêu cầu mạng.
-- Các tính năng API như streaming, tool calling, structured output hoặc multimodal.
+- The endpoint or base URL the application connects to.
+- Authentication methods such as API keys, IAM roles, managed identities, or environment credentials.
+- The list of callable models or deployments.
+- Request limits, quotas, rate limits, and billing policies.
+- Data processing regions, retention policies, and network requirements.
+- API capabilities such as streaming, tool calling, structured output, or multimodal inputs.
 
-Ví dụ về dịch vụ provider:
+Examples of provider services:
 
-| Provider / dịch vụ | Hình thức triển khai | Điều cần cấu hình |
+| Provider / service | Deployment form | What to configure |
 |---|---|---|
-| OpenAI API | Dịch vụ API do OpenAI vận hành. | API key, model ID, các tùy chọn được endpoint hỗ trợ. |
-| Azure OpenAI / dịch vụ AI trên Azure | Dịch vụ cloud trong tài nguyên Azure. | Endpoint, credential, tên deployment và API version theo cấu hình dịch vụ. |
-| Amazon Bedrock | Dịch vụ model qua AWS. | Region, credential/role, model ID hoặc inference profile phù hợp. |
-| Ollama | Runtime/server có thể chạy trên máy hoặc hạ tầng riêng. | Base URL, tên model đã có trong runtime và cấu hình tài nguyên. |
+| OpenAI API | API service operated by OpenAI. | API key, model ID, and options supported by the endpoint. |
+| Azure OpenAI / Azure AI services | Cloud service inside an Azure resource. | Endpoint, credentials, deployment name, and API version per service config. |
+| Amazon Bedrock | Model service via AWS. | Region, credentials/role, model ID, or appropriate inference profile. |
+| Ollama | Runtime/server runnable on a local machine or private infrastructure. | Base URL, name of a model present in the runtime, and resource configuration. |
 
-Tên provider không phải tên model. Ví dụ, “OpenAI” chỉ dịch vụ cung cấp API; nó không cho biết request đang dùng model nào. Tương tự, “Ollama” là runtime phục vụ model, không phải một model cụ thể.
+A provider name is not a model name. For example, "OpenAI" denotes the service supplying the API; it does not tell you which model a request is using. Likewise, "Ollama" is the runtime serving models, not a specific model.
 
-## 4. Lớp model: hệ thống AI thực hiện suy luận
+## 4. Model layer: the AI system performing inference
 
-Model là thành phần xử lý đầu vào và tạo kết quả. Với tác vụ chat, model nhận các message hoặc prompt rồi sinh nội dung. Các loại model khác có thể tạo embedding, xếp hạng kết quả hoặc xử lý hình ảnh và âm thanh.
+The model is the component that processes inputs and generates results. For chat tasks, the model takes messages or prompts and generates content. Other model types may generate embeddings, rerank results, or process images and audio.
 
-Một provider có thể cung cấp nhiều model khác nhau với các đặc điểm:
+One provider can offer many models with differing traits:
 
-- Chất lượng và năng lực suy luận.
-- Độ dài context window và giới hạn output.
-- Tốc độ phản hồi và mức độ đồng thời.
-- Chi phí theo token, request hoặc tài nguyên triển khai.
-- Khả năng hỗ trợ function/tool calling, JSON/structured output, streaming và đa phương thức.
-- Ngôn ngữ, dữ liệu chuyên ngành và mức độ phù hợp với tác vụ.
+- Output quality and reasoning capability.
+- Context window length and output limits.
+- Response latency and concurrency capacity.
+- Cost per token, per request, or per deployment resource.
+- Support for function/tool calling, JSON/structured output, streaming, and multimodal inputs.
+- Languages, domain knowledge, and task fitness.
 
-Model ID là định danh mà API dùng để chọn model. Tên này có thể là tên phiên bản công khai, tên model trong runtime hoặc deployment alias do tổ chức đặt. Không nên suy ra model thực tế chỉ từ tên provider.
+A model ID is the identifier the API uses to select a model. This name can be a public version name, a runtime model tag, or an organization-defined deployment alias. Never infer the actual model solely from the provider name.
 
-Một số ví dụ minh họa mối quan hệ:
+Illustrative examples of the relationship:
 
-| Provider/runtime | Định danh model hoặc deployment (minh họa) | Ý nghĩa |
+| Provider/runtime | Model or deployment identifier (illustrative) | Meaning |
 |---|---|---|
-| OpenAI API | `gpt-4o-mini` | Model ID được gửi trong request nếu endpoint và tài khoản hỗ trợ. |
-| Azure OpenAI | `support-chat-prod` | Có thể là deployment name do tổ chức đặt; cần tra deployment đó đang trỏ tới model/version nào. |
-| Amazon Bedrock | Một Bedrock model ID hoặc inference profile ID | Định danh model/profile theo quy ước của dịch vụ. |
-| Ollama | `llama3.1:8b` | Tên model/tag đã được runtime cài đặt và phục vụ. |
+| OpenAI API | `gpt-4o-mini` | Model ID sent in the request if supported by the endpoint and account. |
+| Azure OpenAI | `support-chat-prod` | May be an organization-defined deployment name; check which model/version that deployment points to. |
+| Amazon Bedrock | A Bedrock model ID or inference profile ID | Model/profile identifier following the service's naming conventions. |
+| Ollama | `llama3.1:8b` | Model name/tag installed and served by the runtime. |
 
-Các chuỗi trên chỉ là ví dụ nhận diện loại định danh. Tên model có thể thay đổi, bị ngừng cung cấp hoặc không khả dụng ở một khu vực/tài khoản. Hãy kiểm tra catalog và cấu hình endpoint trước khi triển khai.
+The strings above are purely illustrative examples of identifier types. Model names can change, be deprecated, or be unavailable in a given region or account. Check the catalog and endpoint configuration before deploying.
 
-## 5. Đường đi của một request trong Spring AI
+## 5. Request path in Spring AI
 
-Một request thường đi qua các lớp theo trình tự:
+A request typically flows through the layers in this order:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Spring Boot"] --> B["ChatClient"]
+    A["Spring Boot application"] --> B["ChatClient"]
     B --> C["ChatModel abstraction"]
     C --> D["Provider integration / adapter"]
     D --> E["Provider endpoint"]
-    E --> F["Model hoặc deployment"]
+    E --> F["Model or deployment"]
     F --> E
     E --> D
     D --> C
@@ -126,16 +126,16 @@ flowchart LR
     B --> A
 ~~~
 
-Vai trò của từng bước:
+Role of each step:
 
-1. Service nghiệp vụ tạo lời gọi bằng ChatClient.
-2. ChatClient chuẩn bị prompt và các tùy chọn cho request.
-3. ChatModel cung cấp abstraction chung cho thao tác chat.
-4. Provider integration chuyển đổi request sang API và giao thức của dịch vụ.
-5. Provider xác thực request, định tuyến đến model/deployment được chỉ định và trả kết quả.
-6. Adapter chuyển response về kiểu dữ liệu Spring AI để ứng dụng xử lý.
+1. The business service initiates a call using `ChatClient`.
+2. `ChatClient` prepares the prompt and options for the request.
+3. `ChatModel` provides the shared abstraction for chat operations.
+4. The provider integration converts the request to the service's API and protocol.
+5. The provider authenticates the request, routes it to the specified model/deployment, and returns the result.
+6. The adapter converts the response back into Spring AI types for the application to process.
 
-Ví dụ dùng API chung của Spring AI:
+Example using Spring AI's common API:
 
 ~~~java
 @Service
@@ -149,7 +149,7 @@ public class ProductAssistant {
 
     public String answer(String question) {
         return chatClient.prompt()
-            .system("Bạn là trợ lý sản phẩm. Trả lời bằng tiếng Việt.")
+            .system("You are a product assistant. Answer in English.")
             .user(question)
             .call()
             .content();
@@ -157,19 +157,19 @@ public class ProductAssistant {
 }
 ~~~
 
-Service nghiệp vụ không cần tự tạo HTTP request theo giao thức riêng của provider. Provider integration xử lý phần giao tiếp đó. Tuy nhiên, model được chọn và các tùy chọn gửi đi vẫn phụ thuộc cấu hình của provider.
+The business service does not need to build HTTP requests for each provider's custom protocol. The provider integration handles that communication. However, the chosen model and sent options still depend on provider configuration.
 
-## 6. Cấu hình provider và model là hai việc khác nhau
+## 6. Configuring the provider and the model are two separate concerns
 
-Khi cấu hình một integration, cần xác định ít nhất ba nhóm thông tin:
+When configuring an integration, define at least three groups of settings:
 
-| Nhóm | Ví dụ | Mục đích |
+| Group | Examples | Purpose |
 |---|---|---|
-| Kết nối provider | Base URL, region, endpoint | Xác định nơi gửi request. |
-| Xác thực | API key, IAM role, managed identity | Cho phép ứng dụng sử dụng dịch vụ. |
-| Lựa chọn model | Model ID, deployment name, model tag | Chỉ định model xử lý request. |
+| Provider connection | Base URL, region, endpoint | Specifies where to send requests. |
+| Authentication | API key, IAM role, managed identity | Authorizes the application to use the service. |
+| Model selection | Model ID, deployment name, model tag | Specifies which model handles the request. |
 
-Ví dụ minh họa cấu hình OpenAI API trong Spring Boot:
+Illustrative example configuring the OpenAI API in Spring Boot:
 
 ~~~yaml
 spring:
@@ -181,9 +181,9 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ~~~
 
-Trong đó, `OPENAI_API_KEY` xác thực với dịch vụ; `OPENAI_CHAT_MODEL` chọn model mà dịch vụ cung cấp. Tên property và khả năng cấu hình endpoint có thể khác giữa các phiên bản Spring AI, vì vậy hãy đối chiếu reference của phiên bản đang dùng.
+Here, `OPENAI_API_KEY` authenticates with the service, while `OPENAI_CHAT_MODEL` selects a model provided by the service. Property names and endpoint configuration options can differ across Spring AI versions, so consult the reference docs for the version in use.
 
-Với một runtime tự host như Ollama, cấu hình thường cần base URL và tên model mà runtime đã tải:
+With a self-hosted runtime like Ollama, configuration usually requires a base URL and the name of a model pulled into the runtime:
 
 ~~~yaml
 spring:
@@ -195,128 +195,128 @@ spring:
           model: ${OLLAMA_CHAT_MODEL}
 ~~~
 
-Các property trên là ví dụ minh họa. Xác nhận prefix và tên trường với phiên bản Spring AI tương ứng. Với runtime cục bộ, ngoài cấu hình Spring Boot, cần bảo đảm server đang chạy, model đã được tải và tài nguyên CPU/GPU đáp ứng yêu cầu.
+The properties above are illustrative examples. Verify exact prefixes and property names against your Spring AI version. For local runtimes, beyond Spring Boot configuration, ensure the server is running, the model is pulled, and CPU/GPU resources meet requirements.
 
-Không đưa credential thật vào repository. Có thể dùng biến môi trường trong môi trường phát triển và secret manager hoặc cơ chế identity của nền tảng khi triển khai.
+Never commit real credentials to a repository. Use environment variables during development and a secret manager or platform identity mechanisms when deploying.
 
-## 7. Thay provider và thay model khác nhau như thế nào?
+## 7. How do switching providers and switching models differ?
 
-Hai thay đổi này tác động đến các lớp khác nhau:
+These two changes affect different layers:
 
-| Thay đổi | Phần thường phải điều chỉnh | Những yếu tố cần kiểm tra |
+| Change | Usually adjusted parts | Factors to verify |
 |---|---|---|
-| Thay model trong cùng provider | Model ID hoặc deployment name, có thể cả model options. | Context limit, output limit, khả năng API, chi phí và chất lượng. |
-| Thay provider | Starter/integration, endpoint, credential, region và có thể cả model ID. | Giao thức, authentication, tính năng tương thích, timeout, quota và chính sách dữ liệu. |
+| Switching models within the same provider | Model ID or deployment name, possibly model options. | Context limits, output limits, API capabilities, cost, and quality. |
+| Switching providers | Starter/integration, endpoint, credentials, region, and possibly model ID. | Protocol, authentication, feature compatibility, timeouts, quotas, and data policies. |
 
-Ví dụ, đổi từ model A sang model B trong cùng một API có thể chỉ cần đổi model ID nếu cả hai hỗ trợ cùng request format. Nhưng chuyển từ OpenAI API sang Amazon Bedrock thường đòi hỏi provider integration khác, cơ chế xác thực khác và định danh model khác.
+For example, switching from model A to model B on the same API might only require changing the model ID if both support the same request format. By contrast, moving from the OpenAI API to Amazon Bedrock typically requires a different provider integration, a different authentication mechanism, and different model identifiers.
 
-Spring AI cung cấp abstraction chung giúp phần lớn code nghiệp vụ có thể giữ cách gọi tương tự. Điều đó không có nghĩa mọi model/provider hoàn toàn thay thế được cho nhau. Một số khác biệt có thể ảnh hưởng trực tiếp đến ứng dụng:
+Spring AI provides shared abstractions so most business code can keep a similar calling pattern. That does not mean all models and providers are completely interchangeable. Several differences can directly impact the application:
 
-- Cấu trúc request và response có trường riêng của provider.
-- Tool calling, JSON mode hoặc structured output có cách hỗ trợ khác nhau.
-- Streaming có thể khác về chunk, metadata và lý do kết thúc.
-- Tokenization, context limit và cách tính usage có thể khác.
-- Model có thể diễn giải prompt, tuân thủ chỉ dẫn và tạo kết quả khác nhau.
-- Một số model hỗ trợ hình ảnh hoặc âm thanh, trong khi model khác chỉ nhận văn bản.
+- Request and response structures include provider-specific fields.
+- Tool calling, JSON mode, or structured output have different support levels.
+- Streaming can differ in chunk structure, metadata, and finish reasons.
+- Tokenization, context limits, and usage reporting can differ.
+- Models may interpret prompts, follow instructions, and generate outputs differently.
+- Some models support images or audio, while others accept text only.
 
-Vì vậy, sau khi đổi model hoặc provider, hãy chạy lại bộ đánh giá nghiệp vụ và integration test. Đặc biệt kiểm tra những tính năng ứng dụng đang dựa vào, thay vì chỉ xác nhận một lời gọi chat cơ bản thành công.
+Therefore, after changing a model or provider, re-run business evaluations and integration tests. Especially test the specific features your application relies on, rather than confirming only that a basic chat call succeeds.
 
-## 8. Chọn provider và model theo yêu cầu
+## 8. Choosing a provider and model based on requirements
 
-Không có provider hoặc model tốt nhất cho mọi ứng dụng. Hãy xác định yêu cầu trước khi chọn:
+No single provider or model is best for every application. Define requirements before choosing:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to answer |
 |---|---|
-| Chất lượng | Model có xử lý tốt ngôn ngữ, miền kiến thức và độ phức tạp của tác vụ không? |
-| Tính năng | Có hỗ trợ streaming, structured output, tool calling hoặc multimodal cần thiết không? |
-| Độ trễ | Thời gian phản hồi có đáp ứng trải nghiệm người dùng không? |
-| Chi phí | Chi phí token, request, lưu trữ và hạ tầng có nằm trong ngân sách không? |
-| Quyền riêng tư | Dữ liệu được xử lý ở đâu, lưu bao lâu và có được dùng cho mục đích khác không? |
-| Khả dụng | Có quota, SLA, vùng triển khai và phương án dự phòng phù hợp không? |
-| Vận hành | Đội ngũ có thể quản lý credential, network, scaling, cập nhật và quan sát dịch vụ không? |
-| Tính di động | Ứng dụng có cần đổi provider hoặc chạy local trong một số môi trường không? |
+| Quality | Does the model handle the language, domain knowledge, and task complexity well? |
+| Features | Does it support the required streaming, structured output, tool calling, or multimodal capabilities? |
+| Latency | Does response time meet user experience targets? |
+| Cost | Do token, request, storage, and infrastructure costs fit within budget? |
+| Privacy | Where is data processed, how long is it retained, and is it used for other purposes? |
+| Availability | Are appropriate quotas, SLAs, deployment regions, and fallback options available? |
+| Operations | Can the team manage credentials, networking, scaling, updates, and observability? |
+| Portability | Does the application need to switch providers or run locally in certain environments? |
 
-Một quy trình lựa chọn có thể thực hiện như sau:
+A selection process can follow these steps:
 
-1. Xác định tác vụ: hỏi đáp, tóm tắt, phân loại, trích xuất, sinh nội dung hay xử lý đa phương thức.
-2. Xác định dữ liệu: độ nhạy cảm, khu vực xử lý, yêu cầu lưu giữ và quyền truy cập.
-3. Lập danh sách provider có endpoint và model đáp ứng điều kiện bắt buộc.
-4. Chọn một số model ứng viên và chạy cùng bộ dữ liệu kiểm thử.
-5. Đo chất lượng, độ trễ, tỷ lệ lỗi và chi phí trong điều kiện gần với production.
-6. Kiểm tra các tính năng cụ thể mà ứng dụng cần, không chỉ đánh giá câu trả lời văn bản.
-7. Chốt model ID/deployment, provider, phiên bản và cấu hình; ghi nhận cách thay đổi hoặc rollback.
+1. Define the task: Q&A, summarization, classification, extraction, generation, or multimodal processing.
+2. Classify the data: sensitivity, processing region, retention requirements, and access controls.
+3. Shortlist providers whose endpoints and models satisfy mandatory constraints.
+4. Pick candidate models and run them on the same evaluation dataset.
+5. Measure quality, latency, error rate, and cost under near-production conditions.
+6. Verify the exact features the application needs, not only text answer quality.
+7. Lock in the model ID/deployment, provider, version, and configuration; document change and rollback procedures.
 
-Đối với tác vụ rủi ro cao, nên dùng quy tắc xác định và kiểm tra của ứng dụng cho các quyết định quan trọng. Không giao toàn bộ quyền quyết định cho model chỉ vì model trả lời có vẻ thuyết phục.
+For high-risk tasks, rely on deterministic application rules and checks for critical decisions. Never delegate full decision authority to a model simply because its answer sounds convincing.
 
-## 9. Phân biệt model chat với các loại model khác
+## 9. Distinguishing chat models from other model types
 
-Trong hệ thống AI, không phải mọi model đều có cùng đầu vào và đầu ra:
+In AI systems, not every model has the same inputs and outputs:
 
-| Loại model | Đầu vào | Đầu ra | Tác vụ thường dùng |
+| Model type | Inputs | Outputs | Common tasks |
 |---|---|---|---|
-| Chat / generative model | Message, prompt, có thể kèm hình ảnh hoặc âm thanh nếu hỗ trợ. | Văn bản, tool call hoặc nội dung đa phương thức. | Hỏi đáp, tóm tắt, sinh nội dung. |
-| Embedding model | Văn bản hoặc dữ liệu mà model hỗ trợ. | Vector số biểu diễn ngữ nghĩa. | Semantic search, RAG và so sánh độ tương đồng. |
-| Reranking model | Query và danh sách tài liệu/đoạn văn. | Điểm hoặc thứ tự xếp hạng. | Sắp xếp lại kết quả truy xuất. |
-| Image generation model | Prompt và tùy chọn hình ảnh. | Hình ảnh. | Tạo hoặc chỉnh sửa hình ảnh. |
+| Chat / generative model | Messages, prompts, possibly accompanied by images or audio if supported. | Text, tool calls, or multimodal content. | Q&A, summarization, content generation. |
+| Embedding model | Text or other data supported by the model. | Numeric vectors representing semantics. | Semantic search, RAG, and similarity comparison. |
+| Reranking model | Query and list of documents/passages. | Relevance scores or ranked ordering. | Reordering retrieval results. |
+| Image generation model | Prompt and optional image inputs. | Images. | Generating or editing images. |
 
-Một provider có thể cung cấp nhiều loại model hoặc chỉ hỗ trợ một số loại. Trong Spring AI, mỗi nhóm khả năng có thể có abstraction, integration và starter tương ứng. Không nên dùng chat model như thể nó tự động cung cấp embedding hay reranking.
+A provider may offer multiple model types or support only a subset. In Spring AI, each capability group can have its own abstraction, integration, and starter. Do not treat a chat model as though it automatically provides embeddings or reranking.
 
-## 10. Những lỗi nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 |---|---|---|
-| Cài starter là đã cài model | Starter là dependency Java; model có thể nằm trên dịch vụ từ xa hoặc runtime riêng. | Cần kiểm tra endpoint, model/deployment và hạ tầng thực tế. |
-| Tên provider chính là tên model | Provider thường có nhiều model. | Cấu hình provider và model ID riêng. |
-| Đổi model thì phải đổi toàn bộ code tích hợp | Nếu cùng provider và API tương thích, có thể chỉ cần đổi model ID/options. | Xác định thay đổi ở lớp model hay provider trước. |
-| Đổi provider chỉ cần đổi model name | Provider có thể dùng giao thức, endpoint và xác thực khác. | Thay integration và cấu hình provider, rồi kiểm thử lại. |
-| Hai model có tên gần giống sẽ có năng lực giống nhau | Phiên bản, cách huấn luyện và tính năng có thể khác. | Đánh giá bằng bộ dữ liệu và tiêu chí của ứng dụng. |
-| Dùng abstraction chung nghĩa là mọi tính năng đều giống nhau | Abstraction không thể loại bỏ khác biệt năng lực và giao thức. | Kiểm tra feature support theo model/provider cụ thể. |
-| Local model luôn miễn phí | Có thể không trả phí API nhưng vẫn tốn máy chủ, GPU, điện, lưu trữ và vận hành. | Tính tổng chi phí sở hữu và bảo trì. |
+| Installing a starter installs the model | A starter is a Java dependency; the model may live on a remote service or separate runtime. | Verify the actual endpoint, model/deployment, and infrastructure. |
+| The provider name is the model name | A provider typically offers many models. | Configure provider settings and model ID separately. |
+| Changing models requires rewriting all integration code | Within the same provider and compatible API, you may only need to update the model ID/options. | Identify first whether the change is at the model layer or provider layer. |
+| Switching providers only requires changing the model name | Providers may use different protocols, endpoints, and authentication. | Swap the integration and provider configuration, then retest. |
+| Two similarly named models have identical capabilities | Versions, training, and supported features may differ. | Evaluate using your application's dataset and criteria. |
+| Using a shared abstraction means every feature behaves identically | Abstractions cannot erase differences in capabilities and protocols. | Check feature support per specific model and provider. |
+| Local models are always free | You may avoid API fees, yet still pay for servers, GPUs, electricity, storage, and operations. | Calculate total cost of ownership and maintenance. |
 
-## 11. Quan sát cấu hình thực tế
+## 11. Observing actual runtime configuration
 
-Để biết ứng dụng đang dùng lớp nào, hãy ghi nhận cấu hình theo cách có thể truy vết:
+To know which layer your application is using, record configuration traceably:
 
-- Tên integration/starter và phiên bản dependency đã phân giải.
-- Provider, endpoint hoặc region đã chọn (không ghi credential).
-- Model ID hoặc deployment name được gửi trong request.
-- Các tùy chọn sinh quan trọng như temperature và giới hạn output nếu có.
-- Thời gian phản hồi, trạng thái lỗi và usage metadata khi provider trả về.
-- Kết quả kiểm thử chất lượng sau khi thay đổi model hoặc provider.
+- Integration/starter name and resolved dependency version.
+- Selected provider, endpoint, or region (without logging credentials).
+- Model ID or deployment name sent in requests.
+- Key generation options such as temperature and output limits, if applicable.
+- Response times, error states, and usage metadata when returned by the provider.
+- Quality evaluation results after changing a model or provider.
 
-Không log API key, access token hoặc dữ liệu cá nhân không cần thiết. Nếu endpoint chứa thông tin nội bộ, chỉ ghi phần định danh an toàn hoặc dùng nhãn môi trường thay cho URL đầy đủ.
+Never log API keys, access tokens, or unnecessary personal data. If an endpoint contains internal details, log only safe identifiers or environment labels instead of full URLs.
 
-Khi điều tra ứng dụng gọi nhầm model, hãy kiểm tra theo thứ tự:
+When investigating an application calling the wrong model, check in order:
 
-1. Dependency graph có đúng integration/starter không?
-2. Property source nào đang thắng: file cấu hình, profile, biến môi trường hay command-line?
-3. Bean ChatModel nào được inject vào ChatClient?
-4. Model ID/deployment name thực tế trong request là gì?
-5. Provider có ánh xạ deployment alias đó tới model/version nào?
+1. Does the dependency graph include the right integration/starter?
+2. Which property source wins: config file, profile, environment variable, or command-line argument?
+3. Which `ChatModel` bean is injected into `ChatClient`?
+4. What is the actual model ID/deployment name sent in the request?
+5. Which model/version does the provider map that deployment alias to?
 
-Tên bean hoặc tên biến trong code không đủ chứng minh model thực tế đang chạy. Khi provider dùng alias hoặc deployment, cần xem cấu hình triển khai phía provider để xác định model/version đích.
+A bean name or variable name in code is not enough to prove which model is actually running. When a provider uses aliases or deployments, inspect the provider-side deployment settings to identify the target model/version.
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Xây dựng một service hỏi đáp nhỏ và mô tả rõ ba lớp tích hợp:
+Build a small Q&A service and clearly document the three integration layers:
 
-1. Chọn một provider có môi trường thử nghiệm phù hợp.
-2. Thêm Spring AI starter/integration tương ứng và để BOM quản lý phiên bản.
-3. Cấu hình endpoint và credential bằng biến môi trường hoặc secret.
-4. Cấu hình một model ID hoặc deployment name mà provider cung cấp.
-5. Dùng ChatClient gửi một câu hỏi và ghi nhận metadata phù hợp.
-6. Thay model trong cùng provider, sau đó so sánh chất lượng và độ trễ.
-7. Nếu có điều kiện, thử provider khác và xác định dependency, credential, endpoint cùng model identifier nào phải đổi.
-8. Viết một bảng ghi rõ thư viện, provider, model/deployment và phiên bản/cấu hình thực tế.
+1. Pick a provider with an appropriate test environment.
+2. Add the corresponding Spring AI starter/integration and let the BOM manage versions.
+3. Configure the endpoint and credentials via environment variables or a secret store.
+4. Configure a model ID or deployment name provided by that service.
+5. Use `ChatClient` to send a question and record relevant metadata.
+6. Switch to another model within the same provider, then compare quality and latency.
+7. If available, try a different provider and identify which dependencies, credentials, endpoints, and model identifiers had to change.
+8. Write a summary table listing the actual library, provider, model/deployment, and version/configuration.
 
-Kết quả cần có là một lời gọi Spring AI chạy được, cấu hình không chứa secret trong source code và tài liệu chỉ rõ ứng dụng đang dùng integration nào, dịch vụ nào và model nào.
+The deliverable is a working Spring AI call, configuration free of secrets in source code, and documentation stating clearly which integration, which service, and which model the application uses.
 
-## 13. Những điểm cần nhớ
+## 13. Key points to remember
 
-- Thư viện tích hợp là dependency và adapter mà ứng dụng Java sử dụng.
-- Provider là dịch vụ hoặc hạ tầng nhận request, xử lý xác thực, quota và định tuyến.
-- Model là thành phần AI thực hiện suy luận; model được chọn bằng ID, tag hoặc deployment name tùy provider.
-- Thêm starter không có nghĩa model đã được tải hoặc dịch vụ đã sẵn sàng.
-- Một provider có thể cung cấp nhiều model; cùng một họ model có thể được triển khai qua các provider khác nhau.
-- Spring AI abstraction giúp thống nhất cách gọi, nhưng không làm các provider/model có tính năng và chất lượng giống nhau.
-- Khi thay model hoặc provider, cần xác minh cấu hình thực tế và chạy lại kiểm thử phù hợp.
+- The integration library consists of the Java dependencies and adapters used by the application.
+- The provider is the service or infrastructure receiving requests and handling authentication, quotas, and routing.
+- The model is the AI component performing inference; it is selected by ID, tag, or deployment name depending on the provider.
+- Adding a starter does not mean the model is downloaded or the service is ready.
+- One provider can serve multiple models; the same model family can be hosted by different providers.
+- Spring AI abstractions unify how calls are written, but do not make all providers and models identical in features or quality.
+- When changing a model or provider, verify the actual configuration and re-run appropriate tests.

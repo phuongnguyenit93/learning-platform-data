@@ -1,40 +1,40 @@
-# Phối hợp với ứng dụng khác cùng sửa label hoặc property
+# Coordinating with Other Applications Modifying Labels or Properties
 
-Một database Neo4j có thể được dùng chung bởi nhiều ứng dụng. Chẳng hạn, ứng dụng quản lý thành viên dùng Spring Data Neo4j (SDN) lưu node `Person`, trong khi ứng dụng kiểm duyệt thêm label `Verified` và ứng dụng CRM cập nhật property `crmStatus`. Để các ứng dụng không vô tình ghi đè thay đổi của nhau, cần xác định rõ phần dữ liệu mỗi ứng dụng sở hữu, cách SDN ánh xạ label động và cách cập nhật property khi entity có thể đã cũ.
+A Neo4j database can be shared by multiple applications. For instance, a membership management application uses Spring Data Neo4j (SDN) to persist `Person` nodes, while a moderation application adds a `Verified` label and a CRM application updates a `crmStatus` property. To keep applications from accidentally overwriting one another's changes, you must clearly define which data each application owns, how SDN maps dynamic labels, and how properties are updated when an entity might be stale.
 
-Nguyên tắc quan trọng là phân chia quyền sở hữu ở cấp label và property, dùng `@DynamicLabels` khi entity cần đọc và duy trì các label bổ sung, đồng thời dùng câu lệnh cập nhật có phạm vi hẹp cho property mà một ứng dụng sở hữu. Khi nhiều ứng dụng cùng sửa một property, cần có quy tắc đồng bộ hoặc kiểm soát xung đột như optimistic locking.
+The core principle is to partition ownership at the label and property levels, use `@DynamicLabels` when an entity must read and preserve additional labels, and use narrowly scoped update statements for properties owned by a single application. When multiple applications modify the same property, you need synchronization rules or conflict detection such as optimistic locking.
 
-## 1. Vì sao cần quy ước khi nhiều ứng dụng dùng chung graph?
+## 1. Why Are Conventions Needed When Multiple Applications Share a Graph?
 
-Giả sử một node `Person` được hai ứng dụng sử dụng:
+Suppose a `Person` node is used by multiple applications:
 
-- **Member Service** dùng SDN để quản lý `name`, `email` và định danh của người dùng.
-- **Moderation Service** thêm hoặc gỡ label `Verified` và `Blocked` theo kết quả kiểm duyệt.
-- **CRM Service** quản lý property `crmStatus` và `lastContactAt`.
+- **Member Service** uses SDN to manage `name`, `email`, and the user's identifier.
+- **Moderation Service** adds or removes the `Verified` and `Blocked` labels based on moderation outcomes.
+- **CRM Service** manages the `crmStatus` and `lastContactAt` properties.
 
-Đồ thị có thể trông như sau:
+The graph might look like this:
 
 ```mermaid
 flowchart LR
     M["Member Service<br/>Spring Data Neo4j"] -->|"name, email"| P["Person node<br/>:Person :Verified"]
-    R["Moderation Service"] -->|"label Verified / Blocked"| P
+    R["Moderation Service"] -->|"Verified / Blocked labels"| P
     C["CRM Service"] -->|"crmStatus, lastContactAt"| P
 ```
 
-| Dữ liệu | Ứng dụng sở hữu | Ví dụ |
+| Data | Owning Application | Example |
 |---|---|---|
-| Label chính | Member Service | `Person` |
-| Label phân loại bổ sung | Moderation Service | `Verified`, `Blocked` |
-| Property hồ sơ | Member Service | `name`, `email` |
-| Property chăm sóc khách hàng | CRM Service | `crmStatus`, `lastContactAt` |
+| Primary label | Member Service | `Person` |
+| Additional classification labels | Moderation Service | `Verified`, `Blocked` |
+| Profile properties | Member Service | `name`, `email` |
+| Customer care properties | CRM Service | `crmStatus`, `lastContactAt` |
 
-Nếu không có quy ước, một ứng dụng có thể xóa label mà ứng dụng khác vừa thêm, ghi lại giá trị property cũ hoặc diễn giải `null` theo cách khác. Vấn đề không nằm ở việc nhiều ứng dụng kết nối cùng database; vấn đề xuất hiện khi chúng cùng ghi một phần dữ liệu mà không thống nhất quyền sở hữu và quy tắc cập nhật.
+Without conventions, one application might strip labels another application just added, overwrite newer property values with stale ones, or interpret `null` differently. The problem does not come from multiple applications connecting to the same database; it arises when they write to overlapping parts of the data without agreeing on ownership and update rules.
 
-## 2. Phân biệt label tĩnh và label động trong SDN
+## 2. Distinguishing Static Labels and Dynamic Labels in SDN
 
-`@Node("Person")` khai báo label chính mà SDN dùng để ánh xạ entity. Label này thuộc cấu trúc cố định của mô hình Java. Trong khi đó, label động là những label bổ sung có thể thay đổi theo dữ liệu hoặc do ứng dụng khác quản lý.
+`@Node("Person")` declares the primary label that SDN uses to map the entity. That label belongs to the fixed structure of the Java model. Dynamic labels, by contrast, are additional labels that can vary with data or be managed by another application.
 
-SDN cung cấp `@DynamicLabels` để ánh xạ tập hợp label bổ sung vào một property của entity:
+SDN provides `@DynamicLabels` to map the set of additional labels to an entity property:
 
 ```java
 @Node("Person")
@@ -51,13 +51,13 @@ public class Person {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Person` là label chính được khai báo qua `@Node`.
-- `dynamicLabels` chứa các label bổ sung được SDN ánh xạ.
-- `@DynamicLabels` không biến các giá trị trong collection thành property; chúng vẫn là label của node trong Neo4j.
+- `Person` is the primary label declared via `@Node`.
+- `dynamicLabels` holds the additional labels mapped by SDN.
+- `@DynamicLabels` does not turn values in the collection into properties; they remain node labels in Neo4j.
 
-Một node có thể có nhiều label cùng lúc. Ví dụ:
+A node can carry multiple labels at the same time. For example:
 
 ```cypher
 MATCH (p:Person {id: $id})
@@ -65,11 +65,11 @@ SET p:Verified
 RETURN labels(p) AS labels;
 ```
 
-Khi đọc entity có `@DynamicLabels`, SDN có thể đưa label bổ sung vào collection `dynamicLabels`. Ứng dụng có thể kiểm tra hoặc cập nhật collection rồi lưu entity theo mapping đã khai báo.
+When reading an entity with `@DynamicLabels`, SDN populates the `dynamicLabels` collection with the additional labels. The application can inspect or update the collection and save the entity according to the declared mapping.
 
-### Thêm và gỡ label động qua entity
+### Adding and Removing Dynamic Labels via the Entity
 
-Với entity mutable, có thể thêm hoặc gỡ label trong collection:
+With a mutable entity, you can add or remove labels in the collection:
 
 ```java
 Person person = personRepository.findById(personId)
@@ -79,18 +79,18 @@ person.getDynamicLabels().add("Verified");
 personRepository.save(person);
 ```
 
-Gỡ label:
+Removing a label:
 
 ```java
 person.getDynamicLabels().remove("Verified");
 personRepository.save(person);
 ```
 
-Việc thêm hoặc gỡ collection label động được SDN đồng bộ khi lưu entity. Nếu ứng dụng khác cũng có thể thay đổi các label này, hãy đọc trạng thái mới nhất trước khi sửa. Một collection được tải từ trước có thể không còn phản ánh các thay đổi vừa diễn ra.
+Additions or removals in the dynamic label collection are synchronized by SDN when saving the entity. If another application can also modify these labels, read the latest state before mutating. A previously loaded collection may no longer reflect recent external changes.
 
-### Thêm hoặc gỡ label bằng Cypher
+### Adding or Removing Labels with Cypher
 
-Ứng dụng khác có thể quản lý label trực tiếp bằng Cypher:
+Another application can manage labels directly using Cypher:
 
 ```cypher
 MATCH (p:Person {id: $id})
@@ -102,13 +102,13 @@ MATCH (p:Person {id: $id})
 REMOVE p:Verified;
 ```
 
-Các thao tác này chỉ thay đổi label được chỉ định. Khi SDN cần round-trip các label bổ sung, `@DynamicLabels` giúp đưa chúng vào mô hình entity. Không nên dựa vào một entity không ánh xạ label động để bảo toàn mọi label do ứng dụng khác quản lý; hãy cấu hình mapping và kiểm thử hành vi lưu trên đúng phiên bản SDN đang sử dụng.
+These operations modify only the specified label. When SDN needs to round-trip additional labels, `@DynamicLabels` brings them into the entity model. Do not rely on an entity that does not map dynamic labels to preserve all labels managed by other applications; configure the mapping and test save behavior on the exact SDN version you run.
 
-Label thường được dùng trong câu truy vấn, index và constraint, vì vậy cần thống nhất tên, cách viết và ý nghĩa. Không nhận một chuỗi label tùy ý từ request rồi đưa thẳng vào mô hình. Hãy xác thực label theo allowlist, ví dụ chỉ chấp nhận `Verified`, `Blocked` hoặc `Premium`.
+Labels are frequently used in queries, indexes, and constraints, so teams must agree on names, spelling, and semantics. Never accept an arbitrary label string from a request and pass it straight into the model. Validate labels against an allowlist—for instance, accepting only `Verified`, `Blocked`, or `Premium`.
 
-## 3. Phân biệt property được ánh xạ và property do ứng dụng khác sở hữu
+## 3. Distinguishing Mapped Properties from Externally Owned Properties
 
-SDN ánh xạ các field của entity thành property trên node. Một ứng dụng khác có thể bổ sung các property mà entity SDN không khai báo. Ví dụ:
+SDN maps entity fields to properties on a node. Another application can add properties that the SDN entity does not declare. For example:
 
 ```cypher
 MATCH (p:Person {id: $id})
@@ -116,21 +116,21 @@ SET p.crmStatus = 'ACTIVE',
     p.lastContactAt = datetime();
 ```
 
-Nếu `Person` không khai báo `crmStatus` hoặc `lastContactAt`, ứng dụng Member Service không có field tương ứng để chủ động cập nhật chúng. Với câu lệnh Cypher dùng `SET p += $properties`, Neo4j chỉ áp dụng các key có trong map; các property khác không nằm trong map được giữ nguyên. Tuy nhiên, nếu hai ứng dụng cùng ghi một key, giá trị cuối cùng phụ thuộc thứ tự commit.
+If `Person` does not declare `crmStatus` or `lastContactAt`, Member Service has no corresponding fields to proactively overwrite them. With Cypher statements using `SET p += $properties`, Neo4j applies only the keys present in the map; other properties outside the map are left intact. However, if two applications write the same key, the final value depends on commit order.
 
-Điểm cần phân biệt là:
+Key distinctions to keep in mind:
 
-- **Property không được ánh xạ:** SDN không có field để quản lý giá trị đó. Các cập nhật Cypher chỉ nhắm tới property khác có thể giữ nguyên nó.
-- **Property được ánh xạ nhưng entity đang cũ:** khi SDN lưu entity, giá trị trong object có thể ghi đè giá trị mới hơn trong database.
-- **Property được ánh xạ nhưng đang là `null`:** tùy câu lệnh ghi được tạo, `null` có thể được dùng để xóa property. Vì vậy, không dùng `null` như một giá trị "không tải" nếu nghiệp vụ cần phân biệt với "xóa".
+- **Unmapped property:** SDN has no field managing that value. Cypher updates targeting only other properties can leave it untouched.
+- **Mapped property on a stale entity:** when SDN saves the entity, the value in the Java object can overwrite a newer value in the database.
+- **Mapped property currently `null`:** depending on the generated write statement, `null` may be used to remove the property. Therefore, do not use `null` to mean "not loaded" if the domain needs to distinguish it from "delete".
 
-Ví dụ, nếu `crmStatus` thuộc quyền sở hữu của CRM Service, không nên thêm field đó vào entity SDN chỉ để hiển thị nếu Member Service không có trách nhiệm ghi nó. Nếu cần đọc giá trị, hãy dùng projection hoặc truy vấn chỉ đọc. Việc ánh xạ một property vào entity đồng nghĩa ứng dụng cần hiểu và tuân thủ semantics ghi của property đó.
+For example, if `crmStatus` is owned by CRM Service, do not add that field to the SDN entity purely for display if Member Service is not responsible for writing it. When you need to read the value, use a projection or a read-only query. Mapping a property onto an entity means the application must understand and honor that property's write semantics.
 
-## 4. Chỉ cập nhật property mà ứng dụng sở hữu
+## 4. Update Only the Properties an Application Owns
 
-Khi một ứng dụng chỉ cần thay đổi một property, hãy dùng câu Cypher có phạm vi cập nhật hẹp thay vì đọc một entity lớn, thay đổi một field rồi lưu toàn bộ entity nếu có khả năng dữ liệu khác đã thay đổi.
+When an application only needs to change a single property, use a narrowly scoped Cypher statement instead of loading a large entity, mutating one field, and saving the entire entity if other data may have changed concurrently.
 
-Ví dụ CRM Service chỉ cập nhật `crmStatus` bằng `Neo4jClient`:
+For example, CRM Service updating only `crmStatus` with `Neo4jClient`:
 
 ```java
 neo4jClient.query("""
@@ -143,37 +143,37 @@ neo4jClient.query("""
     .run();
 ```
 
-Truy vấn này chỉ nhắm tới property `crmStatus`. Các property khác như `name`, `email` và label `Verified` không bị thay đổi bởi câu lệnh. Dùng parameter thay vì nối chuỗi để truyền ID và giá trị một cách an toàn.
+This query targets only the `crmStatus` property. Other properties such as `name`, `email`, and the `Verified` label are not modified by the statement. Use parameters instead of string concatenation to pass IDs and values safely.
 
-Nếu dùng repository `@Query`, có thể tạo phương thức chuyên biệt cho thao tác cập nhật tương tự. Chọn kết quả trả về phù hợp với mục đích: nếu chỉ cần xác nhận thao tác, trả số hàng hoặc một giá trị đơn giản; nếu cần entity, bảo đảm truy vấn trả đủ dữ liệu mà mapping yêu cầu.
+If using repository `@Query` methods, you can create dedicated methods for similar targeted updates. Choose a return type suited to the intent: if you only need confirmation, return a row count or a simple scalar; if you need an entity, ensure the query returns all data required by the mapping.
 
-### Tránh lưu entity được đọc từ kết quả không đầy đủ
+### Avoid Saving Entities Loaded from Partial Results
 
-Một truy vấn tùy chỉnh có thể chỉ trả về một phần property hoặc relationship:
+A custom query might return only a subset of properties or relationships:
 
 ```cypher
 MATCH (p:Person {id: $id})
 RETURN p.id AS id, p.name AS name;
 ```
 
-Kết quả này phù hợp với projection chỉ đọc. Không nên biến projection thành một entity `Person` thiếu field rồi gọi `save` như thể đó là aggregate đầy đủ. Những field không được tải có thể mang giá trị mặc định hoặc `null` trong object, dẫn đến thao tác ghi ngoài ý muốn.
+This result suits a read-only projection. Do not treat a partial projection as a `Person` entity with missing fields and call `save` as though it were a complete aggregate. Unloaded fields may hold default values or `null` in the object, leading to unintended writes.
 
-Hãy dùng DTO/projection cho truy vấn chỉ đọc và dùng câu cập nhật chuyên biệt cho thao tác thay đổi một phần dữ liệu. Chỉ lưu aggregate entity khi đã tải đúng phần dữ liệu mà thao tác cập nhật cần quản lý.
+Use DTOs/projections for read-only queries and dedicated update statements for partial data changes. Only save an aggregate entity when you have loaded the exact slice of data that the update operation is responsible for managing.
 
-## 5. Khi nhiều ứng dụng cùng sửa một property
+## 5. When Multiple Applications Modify the Same Property
 
-Phân chia property cho từng ứng dụng là cách đơn giản nhất để tránh xung đột. Nhưng đôi khi hai ứng dụng cùng cần cập nhật một property, ví dụ cả Member Service và CRM Service cùng cập nhật `displayName`.
+Partitioning properties by application is the simplest way to avoid conflicts. Sometimes, however, two applications both need to update the same property—for example, both Member Service and CRM Service updating `displayName`.
 
-Khi đó cần xác định một trong các quy tắc:
+In that situation, establish one of the following rules:
 
-- Một ứng dụng là nguồn dữ liệu chính; ứng dụng còn lại gửi yêu cầu cập nhật tới nguồn chính.
-- Mỗi ứng dụng chỉ cập nhật khi giá trị hiện tại thỏa một điều kiện nghiệp vụ.
-- Dùng version để phát hiện cập nhật dựa trên dữ liệu cũ.
-- Dùng một câu Cypher nguyên tử cho phép cập nhật đồng thời theo phép toán có tính kết hợp, ví dụ tăng counter.
+- One application is the authoritative source of truth; the other sends update requests to that source.
+- Each application updates only when the current value satisfies a specific business precondition.
+- Use a version field to detect updates based on stale data.
+- Use an atomic Cypher statement allowing concurrent updates via associative operations, such as incrementing a counter.
 
-### Optimistic locking với @Version
+### Optimistic Locking with @Version
 
-SDN hỗ trợ optimistic locking bằng `@Version`:
+SDN supports optimistic locking via `@Version`:
 
 ```java
 @Node("Person")
@@ -190,9 +190,9 @@ public class Person {
 }
 ```
 
-SDN dùng version để kiểm tra entity có bị thay đổi kể từ lúc được đọc hay không. Nếu một transaction khác đã cập nhật và tăng version, thao tác lưu dựa trên version cũ có thể thất bại với lỗi optimistic locking. Ứng dụng cần tải lại entity, hợp nhất thay đổi theo quy tắc nghiệp vụ rồi thử lại hoặc trả lỗi xung đột.
+SDN uses the version to check whether the entity has changed since it was read. If another transaction has already updated and incremented the version, saving based on the stale version can fail with an optimistic locking error. The application should reload the entity, merge changes according to business rules, and retry or return a conflict error.
 
-Nếu ứng dụng ngoài SDN cũng cập nhật cùng node, nó phải tham gia cùng quy ước version thì optimistic locking mới phát hiện được thay đổi đó. Ví dụ, ứng dụng ngoài có thể kiểm tra version hiện tại và tăng version trong cùng một câu lệnh:
+If an application outside SDN also updates the same node, it must participate in the same version convention for optimistic locking to detect those changes. For example, the external application can check the expected version and increment it in the same statement:
 
 ```cypher
 MATCH (p:Person {id: $id, version: $expectedVersion})
@@ -201,13 +201,13 @@ SET p.crmStatus = $status,
 RETURN p.version AS newVersion;
 ```
 
-Nếu không có node nào khớp `expectedVersion`, ứng dụng cần coi đó là xung đột hoặc dữ liệu đã thay đổi, rồi đọc lại trước khi quyết định. Câu lệnh thực tế cần xử lý cả trường hợp node chưa có version theo quy ước khởi tạo của hệ thống.
+If no node matches `expectedVersion`, the application should treat it as a conflict or stale data and re-read before deciding what to do. Real-world statements should also handle cases where a node does not yet have a version property according to the system's initialization convention.
 
-`@Version` không tự bảo vệ trước một ứng dụng ngoài ghi property mà không cập nhật version. Nếu writer bên ngoài bỏ qua quy ước, SDN có thể không nhận ra dữ liệu đã thay đổi. Vì vậy, version chỉ hiệu quả khi mọi writer tham gia cùng một giao thức.
+`@Version` does not automatically protect against an external application writing properties without incrementing the version. If an external writer ignores the convention, SDN may not notice that the data changed. Therefore, versioning is effective only when every writer follows the same protocol.
 
-### Cập nhật nguyên tử bằng Cypher
+### Atomic Updates with Cypher
 
-Với counter hoặc phép cập nhật có thể thực hiện ngay trên database, tránh đọc giá trị về Java rồi tính và ghi lại. Ví dụ tăng số lần xem:
+For counters or updates that can execute directly in the database, avoid reading the value into Java, computing, and writing it back. For example, incrementing a view count:
 
 ```cypher
 MATCH (m:Movie {id: $id})
@@ -215,54 +215,54 @@ SET m.viewCount = coalesce(m.viewCount, 0) + 1
 RETURN m.viewCount AS viewCount;
 ```
 
-Neo4j thực hiện phép tăng trong một câu lệnh ghi, tránh kiểu read-modify-write tách thành hai thao tác độc lập ở ứng dụng. Đây là lựa chọn tốt cho counter đơn giản. Với quy tắc phức tạp hơn, cần thiết kế transaction và điều kiện cập nhật rõ ràng.
+Neo4j performs the increment in a single write statement, avoiding a split read-modify-write cycle in application code. This is a solid choice for simple counters. For more complex rules, design explicit transactions and update conditions.
 
-## 6. Quy ước chia sẻ schema giữa các ứng dụng
+## 6. Schema-Sharing Conventions Across Applications
 
-Trước khi cho nhiều ứng dụng cùng ghi một graph, nên thống nhất hợp đồng dữ liệu. Một bảng sở hữu đơn giản có thể giúp các nhóm biết trường nào được thay đổi:
+Before allowing multiple applications to write to the same graph, agree on a data contract. A simple ownership matrix helps teams know which fields they are allowed to modify:
 
-| Thành phần | Chủ sở hữu | Quy tắc |
+| Component | Owner | Rule |
 |---|---|---|
-| Label `Person` | Member Service | Không được gỡ trong các luồng kiểm duyệt hoặc CRM |
-| Label `Verified`, `Blocked` | Moderation Service | Thay đổi theo trạng thái kiểm duyệt; Member Service ánh xạ bằng `@DynamicLabels` nếu cần round-trip |
-| Property `name`, `email` | Member Service | CRM không tự sửa; thay đổi qua API hoặc event của Member Service |
-| Property `crmStatus`, `lastContactAt` | CRM Service | Member Service không khai báo field ghi cho các property này |
-| Property `version` | Giao thức dùng chung | Mọi writer cập nhật node phải tuân thủ nếu dùng optimistic locking |
+| Label `Person` | Member Service | Must not be removed in moderation or CRM flows |
+| Labels `Verified`, `Blocked` | Moderation Service | Changed based on moderation status; Member Service maps via `@DynamicLabels` if round-tripping is required |
+| Properties `name`, `email` | Member Service | CRM does not modify directly; changed via Member Service API or events |
+| Properties `crmStatus`, `lastContactAt` | CRM Service | Member Service does not declare writable fields for these properties |
+| Property `version` | Shared protocol | Every writer updating the node must obey if optimistic locking is used |
 
-Hợp đồng cần trả lời các câu hỏi:
+The contract should answer these questions:
 
-1. Ứng dụng nào tạo node và chịu trách nhiệm định danh node?
-2. Ứng dụng nào có quyền thêm hoặc gỡ từng label?
-3. Ứng dụng nào sở hữu từng property và kiểu dữ liệu của property đó?
-4. `null`, property không tồn tại và chuỗi rỗng có ý nghĩa khác nhau không?
-5. Khi một property đổi tên hoặc đổi kiểu, các ứng dụng khác được nâng cấp theo phiên bản nào?
-6. Khi xóa node hoặc gỡ label, dữ liệu liên quan được xử lý theo quy tắc nào?
-7. Nếu nhiều writer cùng sửa một property, dùng nguồn dữ liệu chính, version hay câu lệnh cập nhật nguyên tử?
+1. Which application creates the node and owns node identity?
+2. Which application has permission to add or remove each label?
+3. Which application owns each property and its data type?
+4. Do `null`, a missing property, and an empty string carry different meanings?
+5. When a property is renamed or changes type, which versioned rollout do other applications follow?
+6. When deleting a node or removing a label, what rules govern related data?
+7. If multiple writers modify the same property, do we use a single source of truth, versioning, or atomic update statements?
 
-Nên quản lý thay đổi schema có version, thông báo cho các nhóm phụ thuộc và triển khai tương thích theo giai đoạn. Không nên đổi tên property hoặc label chỉ ở một ứng dụng rồi giả định các ứng dụng khác tự thích nghi.
+Schema changes should be versioned, communicated to dependent teams, and rolled out in compatible phases. Never rename a property or label in just one application assuming other applications will adapt automatically.
 
-## 7. Transaction và thứ tự cập nhật giữa các ứng dụng
+## 7. Transactions and Update Ordering Across Applications
 
-Mỗi ứng dụng có transaction riêng khi kết nối tới Neo4j. Một transaction Neo4j có thể bảo đảm tính nguyên tử cho các câu lệnh nằm trong cùng transaction, nhưng không tự tạo một transaction phân tán bao trùm nhiều request hoặc nhiều dịch vụ độc lập.
+Each application opens its own transactions when connecting to Neo4j. A Neo4j transaction guarantees atomicity for statements within that single transaction, but it does not automatically create a distributed transaction spanning multiple independent requests or services.
 
-Ví dụ, Moderation Service thêm label `Verified`, còn Member Service đồng thời lưu lại entity `Person`. Hai thao tác có thể xảy ra theo thứ tự khác nhau. Nếu Member Service đã tải `dynamicLabels` trước khi Moderation Service cập nhật, collection trong bộ nhớ có thể bị cũ. Trước khi lưu thay đổi label, hãy đọc trạng thái mới nhất hoặc dùng một câu Cypher cập nhật label có phạm vi hẹp.
+For example, Moderation Service adds the `Verified` label while Member Service concurrently saves the `Person` entity. The two operations may execute in either order. If Member Service loaded `dynamicLabels` before Moderation Service updated them, the in-memory collection could be stale. Before saving label changes, read the latest state or use a narrowly scoped Cypher label update.
 
-Với thay đổi cần truyền sang ứng dụng khác, có thể dùng event/message để thông báo sau khi transaction của nguồn dữ liệu chính commit. Ứng dụng nhận event cần xử lý idempotent vì message có thể được gửi lại. Nếu cần bảo đảm sự kiện và cập nhật graph không bị lệch, cân nhắc transactional outbox thay vì gửi message giữa transaction database.
+For changes that must propagate to other applications, use events or messages emitted after the authoritative transaction commits. Consuming applications must process events idempotently because messages can be redelivered. When you need to guarantee that events and graph updates stay consistent, consider a transactional outbox instead of publishing messages mid-transaction.
 
-## 8. Kiểm thử tương tác giữa các ứng dụng
+## 8. Testing Interactions Between Applications
 
-Kiểm thử một repository đơn lẻ chưa đủ để chứng minh hai ứng dụng không ghi đè dữ liệu của nhau. Nên có integration test mô phỏng hai writer độc lập dùng cùng Neo4j instance.
+Testing a single repository in isolation is not enough to prove that two applications do not overwrite each other's data. Write integration tests simulating two independent writers sharing the same Neo4j instance.
 
-Một kịch bản kiểm thử:
+A test scenario:
 
-1. Member Service tạo `Person` với `name` và `email`.
-2. Moderation Service thêm label `Verified` bằng Cypher.
-3. CRM Service thêm `crmStatus` bằng Cypher.
-4. Member Service tải lại entity có `@DynamicLabels`, cập nhật `name` và lưu.
-5. Đọc node trực tiếp bằng Cypher để xác nhận `Verified`, `crmStatus`, `email` và `name` đều đúng.
-6. Kiểm thử thêm trường hợp hai writer cùng sửa `name` hoặc `version` để xác nhận xung đột được phát hiện hoặc giải quyết theo quy tắc đã chọn.
+1. Member Service creates a `Person` with `name` and `email`.
+2. Moderation Service adds the `Verified` label using Cypher.
+3. CRM Service sets `crmStatus` using Cypher.
+4. Member Service reloads the entity with `@DynamicLabels`, updates `name`, and saves.
+5. Read the node directly with Cypher to verify that `Verified`, `crmStatus`, `email`, and `name` are all intact.
+6. Also test two writers concurrently modifying `name` or `version` to verify conflicts are detected or resolved according to the chosen rule.
 
-Ví dụ truy vấn xác minh:
+Example verification query:
 
 ```cypher
 MATCH (p:Person {id: $id})
@@ -273,30 +273,30 @@ RETURN p.name AS name,
        p.version AS version;
 ```
 
-Ngoài kết quả cuối, cần kiểm tra các tình huống lỗi: writer ngoài xóa label, property bị đặt `null`, request cập nhật lặp, version cũ và transaction rollback. Những trường hợp này cho thấy hợp đồng dữ liệu có thực sự được tuân thủ hay không.
+Beyond the happy path, test failure scenarios: an external writer removing a label, a property being set to `null`, duplicate update requests, stale versions, and transaction rollbacks. These cases show whether the data contract is truly honored.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Không ánh xạ label động nhưng kỳ vọng SDN duy trì mọi label bổ sung | Các label ngoài mô hình có thể không được round-trip theo cách mong đợi | Dùng `@DynamicLabels` và kiểm thử với phiên bản SDN thực tế |
-| Hai ứng dụng cùng sở hữu một property nhưng không có quy tắc | Giá trị cuối cùng phụ thuộc thứ tự ghi | Chọn một nguồn dữ liệu chính hoặc giao thức đồng bộ |
-| Lưu entity được tải từ trước khi ứng dụng khác cập nhật | Ghi đè dữ liệu mới bằng giá trị cũ | Tải lại, dùng `@Version` hoặc cập nhật từng property bằng Cypher |
-| Dùng `null` để biểu thị "không tải" | Có thể xóa property đã tồn tại | Dùng projection/DTO hoặc câu lệnh cập nhật riêng |
-| Đưa label tùy ý từ request vào entity | Sinh label ngoài quy ước, gây khó quản trị và truy vấn | Xác thực bằng allowlist |
-| Dùng `@Version` nhưng writer ngoài không tăng version | Optimistic locking không phát hiện được thay đổi ngoài | Yêu cầu mọi writer tuân thủ cùng giao thức version |
-| Dùng entity projection một phần rồi gọi `save` | Các field không tải có thể bị ghi sai | Chỉ dùng projection cho đọc; cập nhật qua query chuyên biệt |
-| Gửi event trước khi transaction commit | Ứng dụng khác có thể xử lý một thay đổi chưa được lưu | Phát event sau commit hoặc dùng outbox |
+| Not mapping dynamic labels while expecting SDN to keep all extra labels | External labels may not round-trip as expected | Use `@DynamicLabels` and test against your actual SDN version |
+| Two applications owning the same property without rules | Final value depends on write order | Choose a single source of truth or synchronization protocol |
+| Saving an entity loaded before another application's update | Overwrites newer data with stale values | Reload, use `@Version`, or update individual properties with Cypher |
+| Using `null` to mean "not loaded" | May delete existing properties | Use projections/DTOs or targeted update statements |
+| Accepting arbitrary labels from requests into the entity | Produces non-standard labels, complicating governance and queries | Validate against an allowlist |
+| Using `@Version` while external writers do not increment version | Optimistic locking fails to detect external changes | Require every writer to follow the same version protocol |
+| Saving a partial entity projection via `save` | Unloaded fields may be overwritten incorrectly | Use projections for reads only; update via dedicated queries |
+| Publishing events before the transaction commits | Other apps may process an uncommitted change | Emit events after commit or use an outbox |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Khác biệt giữa label chính từ `@Node` và label bổ sung được ánh xạ bằng `@DynamicLabels` là gì?
-2. Khi nào cần ánh xạ label động trong entity SDN?
-3. Vì sao property không được ánh xạ thường có thể tồn tại song song với entity SDN, trong khi property được ánh xạ nhưng cũ có nguy cơ bị ghi đè?
-4. Vì sao một projection chỉ đọc một phần node không nên được lưu lại như entity đầy đủ?
-5. `@Version` giúp phát hiện xung đột giữa các ứng dụng trong điều kiện nào?
-6. Vì sao counter nên được tăng bằng một câu Cypher nguyên tử thay vì đọc rồi ghi lại ở Java?
-7. Một hợp đồng dữ liệu dùng chung cần xác định những quyền sở hữu và semantics nào?
-8. Làm thế nào kiểm thử rằng label và property do ứng dụng khác quản lý vẫn được bảo toàn sau khi SDN lưu entity?
+1. What is the difference between the primary label from `@Node` and additional labels mapped via `@DynamicLabels`?
+2. When should dynamic labels be mapped in an SDN entity?
+3. Why can an unmapped property usually coexist alongside an SDN entity, whereas a stale mapped property risks overwriting newer data?
+4. Why should a projection reading only part of a node not be saved back as a full entity?
+5. Under what condition does `@Version` detect conflicts across multiple applications?
+6. Why should a counter be incremented with an atomic Cypher statement rather than read-modify-write in Java?
+7. What ownership and semantic rules should a shared data contract define?
+8. How can you test that labels and properties managed by another application remain intact after SDN saves an entity?
 
-Khi nắm được cách ánh xạ label động, giới hạn cập nhật property, quản lý entity stale và phối hợp version, người học có thể thiết kế nhiều ứng dụng cùng làm việc trên một Neo4j graph mà vẫn duy trì được quyền sở hữu và tính nhất quán của dữ liệu.
+Once you understand how to map dynamic labels, scope property updates, handle stale entities, and coordinate versioning, you can design multiple applications operating on a shared Neo4j graph while preserving clear ownership and data consistency.

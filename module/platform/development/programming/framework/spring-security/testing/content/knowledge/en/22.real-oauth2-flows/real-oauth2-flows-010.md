@@ -1,99 +1,99 @@
-# Phân biệt kiểm thử ứng dụng OAuth2 với chứng nhận tuân thủ toàn bộ giao thức
+# Distinguishing OAuth2 Application Testing from Full-Protocol Conformance Certification
 
-Một bộ test OAuth2 có thể chạy xanh hàng nghìn ca mà ứng dụng vẫn xử lý sai một bước quan trọng trong luồng **Authorization Code + PKCE**. Ngược lại, một ứng dụng đã tích hợp thành công với một nhà cung cấp danh tính (Identity Provider, IdP) cũng chưa chắc đáp ứng mọi yêu cầu trong chuẩn OAuth 2.0, OpenID Connect hoặc một cấu hình bảo mật như FAPI 2.0. Hai loại bằng chứng này trả lời **những câu hỏi khác nhau**.
+An OAuth2 test suite can pass thousands of green cases while the application still mishandles a critical step in the **Authorization Code + PKCE** flow. Conversely, an application that has successfully integrated with one Identity Provider (IdP) is not necessarily compliant with every requirement in the OAuth 2.0 specification, OpenID Connect, or a security profile such as FAPI 2.0. These two kinds of evidence answer **different questions**.
 
-Trong chương **Luồng OAuth2 thực** của module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên ứng dụng Spring Security Servlet và Reactive bằng `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và các công cụ giả lập JWT/OAuth2/OIDC. Bài này hướng dẫn cách dùng đúng từng lớp kiểm thử, đọc chính xác ý nghĩa của kết quả `PASS`, thiết kế thử nghiệm luồng OAuth2 thật với authorization server có thể kiểm soát, và hiểu khi nào cần bộ kiểm thử conformance/chứng nhận độc lập.
+In the **Real OAuth2 Flows** chapter of the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection on Spring Security Servlet and Reactive applications using `spring-security-test`, `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and JWT/OAuth2/OIDC mock tools. This lesson shows how to use each testing tier properly, interpret `PASS` results accurately, design real OAuth2 flow tests with a controllable authorization server, and understand when an independent conformance/certification test suite is needed.
 
-> **Quy tắc quan trọng:** `oauth2Login()`/`oidcLogin()` trong test giúp tạo một người dùng đã đăng nhập để kiểm tra ứng dụng. Chúng **không thực hiện toàn bộ luồng OAuth2/OIDC**. Một bài test có redirect thật, trao đổi authorization code và xác minh token chứng minh được các nhánh mà bài đó đã chạy; nó **không tự tạo ra chứng nhận tuân thủ toàn bộ giao thức**.
+> **Important rule:** `oauth2Login()`/`oidcLogin()` in tests create a logged-in user to test the application. They **do not execute the full OAuth2/OIDC flow**. A test with real redirects, authorization code exchange, and token validation proves only the branches that test actually ran; it **does not produce full-protocol conformance certification**.
 
-## 1. Ba câu hỏi phải tách riêng trước khi viết test
+## 1. Three Questions to Separate Before Writing Tests
 
-Hãy xem một hệ thống báo cáo có nút **Đăng nhập bằng tổ chức**. Ứng dụng dùng Spring Security để chuyển người dùng tới authorization server, nhận `code`, lấy token, thiết lập session và gọi một resource server.
+Consider a reporting system with a **Sign in with Organization** button. The application uses Spring Security to redirect the user to an authorization server, receive a `code`, fetch tokens, establish a session, and call a resource server.
 
-### Câu hỏi A — Logic ứng dụng có đúng không?
+### Question A — Is the Application Logic Correct?
 
-Các ví dụ:
+Examples:
 
-- Khi principal có quyền `REPORT_VIEWER`, endpoint `/api/reports` trả dữ liệu đúng.
-- Khi principal thiếu quyền, ứng dụng trả `403` và không sửa dữ liệu.
-- Khi `OidcUser` có `sub=alice` và `email_verified=false`, ứng dụng không tự cấp quyền quản trị.
-- Khi `OAuth2AuthorizedClient` có scope `reports.read`, service sử dụng đúng token tương ứng để gọi API; không trộn token giữa các principal.
+- When the principal has the `REPORT_VIEWER` authority, `/api/reports` returns the right data.
+- When the principal lacks permission, the application returns `403` and does not modify data.
+- When `OidcUser` has `sub=alice` and `email_verified=false`, the application does not grant admin rights.
+- When `OAuth2AuthorizedClient` has scope `reports.read`, the service uses the corresponding token to call the API and never mixes tokens across principals.
 
-Có thể kiểm chứng những điều này bằng test controller/service với `@WithMockUser`, `.with(oauth2Login())`, `.with(oidcLogin())`, `.with(oauth2Client())`, `.with(jwt())`, hoặc trên WebFlux bằng các biến thể `mock...()`.
+You can verify these with controller/service tests using `@WithMockUser`, `.with(oauth2Login())`, `.with(oidcLogin())`, `.with(oauth2Client())`, `.with(jwt())`, or in WebFlux with the `mock...()` variants.
 
-Kết luận hợp lệ: *“Với security context và dữ liệu giả lập được thiết lập như trên, ứng dụng thực hiện chính sách A/B.”* Chưa có bằng chứng authorization server đã xác thực người dùng, cấp token hoặc kiểm PKCE.
+Valid conclusion: *"Given the security context and mocked data set up as above, the application enforces policy A/B."* There is no proof yet that the authorization server authenticated the user, issued a token, or checked PKCE.
 
-### Câu hỏi B — Luồng tích hợp OAuth2/OIDC thực tế có chạy đúng không?
+### Question B — Does the Real OAuth2/OIDC Integration Flow Work Properly?
 
-Các ví dụ:
+Examples:
 
-- Browser được redirect đến authorization endpoint với `client_id`, `redirect_uri`, `response_type=code`, `scope`, `state` và PKCE khi cần.
-- Callback sử dụng đúng transaction/session đã khởi tạo; `state` không hợp lệ bị từ chối.
-- Authorization code được đổi ở token endpoint bằng client authentication và `code_verifier` phù hợp.
-- JWT ID token/access token được kiểm tra bằng đúng issuer, audience, chữ ký, thời hạn và nonce khi áp dụng.
-- Spring Security thiết lập session, principal, authorities và lưu `OAuth2AuthorizedClient` đúng với giao dịch thành công.
-- Login lỗi, callback giả, code bị tái sử dụng, token lỗi hoặc thiếu quyền bị từ chối an toàn.
+- The browser is redirected to the authorization endpoint with `client_id`, `redirect_uri`, `response_type=code`, `scope`, `state`, and PKCE when needed.
+- The callback uses the exact initiated transaction/session; invalid `state` is rejected.
+- The authorization code is exchanged at the token endpoint using the appropriate client authentication and `code_verifier`.
+- The JWT ID token/access token is validated against the right issuer, audience, signature, timestamps, and nonce when applicable.
+- Spring Security establishes the session, principal, authorities, and stores `OAuth2AuthorizedClient` matching the successful transaction.
+- Failed logins, forged callbacks, reused codes, token errors, or missing permissions are safely rejected.
 
-Muốn trả lời câu hỏi này, phải chạy request **qua các filter và client/provider thực**, dùng một authorization server test hoặc HTTP endpoint giả lập trả response như giao thức, đồng thời quan sát các request/response trên các ranh giới. Đây là **integration test hoặc E2E test cho ứng dụng**.
+To answer this question, requests must run **through the real filters and client/provider**, using a test authorization server or simulated HTTP endpoints returning protocol-compliant responses, while observing requests/responses across boundaries. This is an **application integration test or E2E test**.
 
-### Câu hỏi C — Một triển khai có tuân thủ một profile tiêu chuẩn và đủ điều kiện chứng nhận không?
+### Question C — Does an Implementation Comply with a Standard Profile and Qualify for Certification?
 
-Ví dụ: một **OpenID Connect Relying Party**, **OpenID Provider**, hoặc **OAuth2 Client/Authorization Server theo FAPI 2.0** muốn được đánh giá trên bộ ca tương ứng của profile được chọn.
+For example: an **OpenID Connect Relying Party**, **OpenID Provider**, or **OAuth2 Client/Authorization Server under FAPI 2.0** seeking evaluation against the corresponding test suite of the chosen profile.
 
-Câu hỏi này đòi hỏi tiêu chí chính thức của profile, bộ kiểm thử conformance phù hợp với vai trò, phạm vi triển khai, những ca âm tính, quy trình xem xét và nộp kết quả nếu muốn được chứng nhận. Một tích hợp chạy với một IdP hoặc một bộ test tự viết không thay thế được việc đó.
+This question requires formal profile criteria, a conformance test suite matching the role, implementation scope, negative cases, review procedures, and submission of results if certification is desired. Integrating against a single IdP or writing custom tests does not replace this.
 
-| Cấp kiểm chứng | Đối tượng | Câu hỏi chính | Kết luận hợp lệ |
+| Verification Tier | Subject | Primary Question | Valid Conclusion |
 |---|---|---|---|
-| Unit/component | Service, converter, controller | Xử lý principal, scope và quyền có đúng? | Logic ứng dụng đúng với fixture |
-| Spring MVC/WebFlux security test | Endpoint + filter áp dụng với mock principal | HTTP authorization đúng khi đã có authentication? | Quy tắc request hoạt động trong cấu hình test |
-| Integration test OAuth2 | Client/filter + authorization/token/JWKS/userinfo endpoints | Luồng được cấu hình có chạy đúng với provider test? | Luồng được thử và các bất biến đã assert là đúng |
-| E2E với IdP mục tiêu | Browser + ứng dụng + IdP + resource server | Triển khai của hai bên tương tác đúng trong môi trường đã thử? | Tích hợp liên hệ thống chạy trong kịch bản được thử |
-| Conformance test theo profile | Vai trò/protocol cụ thể được đánh giá bằng test suite có quy định | Các yêu cầu của **profile đã chọn** có được đáp ứng? | Kết quả conformance theo profile và phiên bản test |
-| Chứng nhận chính thức | Triển khai được nộp và chấp thuận theo quy trình của tổ chức chứng nhận | Có đáp ứng điều kiện chứng nhận cụ thể không? | Chỉ tuyên bố certified khi đã hoàn tất quy trình |
+| Unit/component | Services, converters, controllers | Is principal, scope, and permission handling right? | Application logic is right for the fixture |
+| Spring MVC/WebFlux security test | Endpoints + filters applied with a mock principal | Is HTTP authorization right once authenticated? | Request rules work under the test config |
+| OAuth2 integration test | Client/filters + authorization/token/JWKS/userinfo endpoints | Does the configured flow run properly against a test provider? | The tested flow and asserted invariants hold |
+| E2E against target IdP | Browser + app + IdP + resource server | Do both sides' deployments interact properly in the tested environment? | Cross-system integration works in the tested scenario |
+| Profile conformance test | Specific role/protocol evaluated by a prescribed test suite | Are the requirements of the **selected profile** met? | Conformance result for that profile and test version |
+| Formal certification | Implementation submitted and approved under a certification body's process | Does it satisfy specific certification conditions? | Claim certified only after completing the process |
 
-Không tồn tại phép suy luận: `tất cả unit test PASS` ⇒ `OAuth2 compliant`; hoặc `IdP X login PASS` ⇒ `OIDC/FAPI certified`.
+There is no valid inference: `all unit tests PASS` ⇒ `OAuth2 compliant`; or `IdP X login PASS` ⇒ `OIDC/FAPI certified`.
 
-## 2. Hiểu đúng các vai trò của giao thức
+## 2. Understanding Protocol Roles Accurately
 
-Trong cùng một hệ thống, “ứng dụng OAuth2” có thể chỉ nhiều vai trò:
+Within a single system, "OAuth2 application" can refer to multiple roles:
 
-| Vai trò | Trách nhiệm tiêu biểu | Ranh giới cần test |
+| Role | Typical Responsibility | Boundaries to Test |
 |---|---|---|
-| **OAuth2 Client** | Khởi tạo authorization, gửi token request, quản lý access/refresh token | Redirect, code exchange, token storage, outbound Bearer |
-| **Authorization Server (AS)** | Xác thực/grant authorization, cấp và quản lý token | PKCE, redirect URI, client binding, code reuse, token endpoint |
-| **Resource Server (RS)** | Bảo vệ API và xác minh token/authority | Chữ ký hoặc introspection, issuer/audience, scope, resource ownership |
-| **OpenID Connect Relying Party (RP)** | Đăng nhập người dùng dựa trên ID token/UserInfo | `sub`, `iss`, `aud`, nonce, session, identity mapping |
-| **OpenID Provider (OP)** | Cung cấp chức năng danh tính theo OIDC | Discovery, ID token, UserInfo, xác thực người dùng và các profile hỗ trợ |
+| **OAuth2 Client** | Initiates authorization, sends token requests, manages access/refresh tokens | Redirects, code exchange, token storage, outbound Bearer |
+| **Authorization Server (AS)** | Authenticates/grants authorization, issues and manages tokens | PKCE, redirect URI, client binding, code reuse, token endpoint |
+| **Resource Server (RS)** | Protects APIs and validates tokens/authorities | Signatures or introspection, issuer/audience, scopes, resource ownership |
+| **OpenID Connect Relying Party (RP)** | Logs users in based on ID token/UserInfo | `sub`, `iss`, `aud`, nonce, session, identity mapping |
+| **OpenID Provider (OP)** | Provides identity capabilities per OIDC | Discovery, ID token, UserInfo, user authentication, and supported profiles |
 
-Một ứng dụng Spring Boot có thể đóng **nhiều vai trò**: làm OAuth2 Client đăng nhập bằng IdP, đồng thời là Resource Server cho API nội bộ. Kiểm thử client login không tự kiểm thử decoder của resource server; kiểm thử API JWT không tự chứng minh code exchange hoặc callback OIDC.
+One Spring Boot application can play **multiple roles**: acting as an OAuth2 Client logging in with an IdP, while also acting as a Resource Server for internal APIs. Testing client login does not automatically test the resource server's decoder; testing an API JWT does not automatically prove code exchange or OIDC callbacks.
 
-**Ví dụ:** `GET /api/private` với `.with(jwt().authorities(...))` chứng minh phép so khớp quyền trên API nhưng không chứng minh luồng đăng nhập bằng Google/Keycloak/IdP của tổ chức. Ngược lại, đăng nhập thành công bằng IdP chưa chứng minh mọi API của hệ thống đã phân quyền theo chủ sở hữu tài nguyên.
+**Example:** `GET /api/private` with `.with(jwt().authorities(...))` proves authority matching on the API, but does not prove the login flow with Google/Keycloak/an organization IdP. Conversely, logging in successfully via an IdP does not yet prove every API in the system enforces resource-ownership authorization.
 
-## 3. Nhận diện các công cụ `spring-security-test` và điểm dừng của chúng
+## 3. Identifying `spring-security-test` Tools and Where They Stop
 
-Trong ứng dụng Servlet:
+In a Servlet application:
 
 ```java
-// Giả lập principal có role.
+// Simulate a principal with a role.
 mockMvc.perform(get("/api/reports")
         .with(user("alice").roles("REPORT_VIEWER")))
     .andExpect(status().isOk());
 
-// Giả lập OAuth2 login đã hoàn tất.
+// Simulate completed OAuth2 login.
 mockMvc.perform(get("/api/me")
         .with(oauth2Login()
                 .attributes(attrs ->
                         attrs.put("sub", "alice"))))
     .andExpect(status().isOk());
 
-// Giả lập OIDC principal đã đăng nhập.
+// Simulate a logged-in OIDC principal.
 mockMvc.perform(get("/api/me/oidc")
         .with(oidcLogin()
                 .idToken(idToken ->
                         idToken.claim("sub", "alice"))))
     .andExpect(status().isOk());
 
-// Giả lập một JWT authentication của resource server.
+// Simulate a resource server JWT authentication.
 mockMvc.perform(get("/api/reports")
         .with(jwt().authorities(
                 new SimpleGrantedAuthority(
@@ -101,7 +101,7 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Các static import tiêu biểu:
+Typical static imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -118,9 +118,9 @@ import static org.springframework.test.web.servlet.result
         .MockMvcResultMatchers.status;
 ```
 
-Ví dụ dùng `.with(...)` là các **request post-processors**. Chúng tạo authentication hoặc authorized client phục vụ test, bỏ qua một phần giao thức dùng để có được trạng thái ấy. Các endpoint minh họa phải tồn tại và chính sách quyền phải khớp fixture thì mới chạy được assertion.
+Examples using `.with(...)` are **request post-processors**. They create an authentication or authorized client for testing, bypassing the part of the protocol used to obtain that state. The illustrative endpoints must exist and permission policies must match the fixture for assertions to run.
 
-Với WebFlux:
+With WebFlux:
 
 ```java
 client.mutateWith(mockOAuth2Login()
@@ -146,25 +146,25 @@ client.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-Các static import tương ứng từ `SecurityMockServerConfigurers`: `mockOAuth2Login`, `mockOidcLogin` và `mockJwt`. Đây là ví dụ cho `WebTestClient` **được bind vào Spring Security test server/application context**; không tự áp một security context giả lập lên một remote server chạy ở máy khác.
+Corresponding static imports from `SecurityMockServerConfigurers`: `mockOAuth2Login`, `mockOidcLogin`, and `mockJwt`. These examples apply to a `WebTestClient` **bound to a Spring Security test server/application context**; they do not inject a mocked security context into a remote server running elsewhere.
 
-### Điều được và chưa được chứng minh
+### What Is Proved vs. Not Proved
 
-| Lệnh test | Chứng minh được | Chưa chứng minh được |
+| Test Command | What It Proves | What It Does Not Prove |
 |---|---|---|
-| `@WithMockUser` | Rule với `Authentication` kiểu mock user | OAuth2 redirect, code exchange, token validation |
-| `oauth2Login()` | Controller/filter nhận `OAuth2User` và ứng dụng xử lý attributes/authorities | Login ngoài mạng, IdP, PKCE, `state`, token endpoint |
-| `oidcLogin()` | Controller/filter nhận `OidcUser`, app đọc ID token/UserInfo fixture | Chữ ký ID token thật, nonce, issuer, audience |
-| `oauth2Client()` | App đọc `OAuth2AuthorizedClient` đã được chuẩn bị | Token endpoint thực sự cấp/refresh token |
-| `jwt()` | Authorization khi có `JwtAuthenticationToken` dựng sẵn | JWT decoder, chữ ký, validator, issuer, audience |
-| `mockOAuth2Login()`/`mockOidcLogin()` | Tương tự trong WebFlux test | Giao thức redirect/token validation thực |
-| `mockJwt()` | Authorization ở Reactive | Token trên HTTP có hợp lệ hay không |
+| `@WithMockUser` | Rules against a mock-user `Authentication` | OAuth2 redirect, code exchange, token validation |
+| `oauth2Login()` | Controller/filter receives `OAuth2User` and app processes attributes/authorities | Off-network login, IdP, PKCE, `state`, token endpoint |
+| `oidcLogin()` | Controller/filter receives `OidcUser`, app reads ID token/UserInfo fixture | Real ID token signature, nonce, issuer, audience |
+| `oauth2Client()` | App reads a pre-prepared `OAuth2AuthorizedClient` | Token endpoint actually issuing/refreshing tokens |
+| `jwt()` | Authorization given a pre-built `JwtAuthenticationToken` | JWT decoder, signature, validators, issuer, audience |
+| `mockOAuth2Login()`/`mockOidcLogin()` | Same in WebFlux tests | Real redirect/token validation protocol |
+| `mockJwt()` | Reactive authorization | Whether an HTTP token is valid |
 
-Các lớp test trên hoàn toàn hợp lệ và nên giữ trong CI. Điều cần sửa là **cách đặt tên test và kết luận**. Đặt tên `oidcUserWithUnverifiedEmailIsDenied` thay vì `allOidcSecurityIsCompliant` nếu test chỉ xử lý một claim.
+All of the test layers above are completely valid and belong in CI. What needs fixing is **how tests are named and what conclusions are drawn**. Name a test `oidcUserWithUnverifiedEmailIsDenied` rather than `allOidcSecurityIsCompliant` if the test only evaluates one claim.
 
-## 4. Ví dụ ứng dụng: kiểm tra quyết định phân quyền khi đã đăng nhập
+## 4. Application Example: Testing Post-Login Authorization Decisions
 
-Giả sử ứng dụng có endpoint `/api/profile/subject` dùng claim `sub` của OIDC principal. Đây là mã minh họa nhỏ cho Spring MVC:
+Suppose an application has `/api/profile/subject` reading the `sub` claim from the OIDC principal. Minimal illustrative code for Spring MVC:
 
 ```java
 @RestController
@@ -179,7 +179,7 @@ class ProfileController {
 }
 ```
 
-Cấu hình yêu cầu authentication:
+Configuration requiring authentication:
 
 ```java
 @Bean
@@ -196,7 +196,7 @@ SecurityFilterChain securityFilterChain(HttpSecurity http)
 }
 ```
 
-Test MVC:
+MVC Test:
 
 ```java
 @SpringBootTest
@@ -219,7 +219,7 @@ class ProfileAuthorizationIT {
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import java.util.Map;
@@ -245,13 +245,13 @@ import static org.springframework.test.web.servlet.result
         .MockMvcResultMatchers.status;
 ```
 
-Cấu hình trên minh họa một ứng dụng đã có `ClientRegistration` tương ứng để khởi tạo OAuth2 login. Nếu chưa có `ClientRegistrationRepository`, cần cấu hình client test thích hợp; bài test `oidcLogin()` không thay thế yêu cầu nạp ApplicationContext.
+The configuration above illustrates an application that already has a corresponding `ClientRegistration` to initialize OAuth2 login. If no `ClientRegistrationRepository` exists yet, configure an appropriate test client; an `oidcLogin()` test does not replace ApplicationContext loading requirements.
 
-Kết quả `200`, `{"subject":"alice"}` chứng minh controller đọc claim của **một principal giả lập**. Nó không chứng minh `alice` từng đăng nhập qua IdP, ID token có chữ ký đúng hay callback có `state`/`nonce` hợp lệ.
+The `200`, `{"subject":"alice"}` result proves that the controller reads claims from **a mocked principal**. It does not prove that `alice` ever logged in via an IdP, that the ID token has a valid signature, or that the callback had a valid `state`/`nonce`.
 
-### Một ca âm tính ở tầng ứng dụng
+### An Application-Layer Negative Case
 
-Giả sử chính sách nghiệp vụ chỉ cho người có `email_verified=true` xem lịch sử thanh toán. Dịch vụ nên kiểm tra thuộc tính này và quyền đối tượng theo hợp đồng nội bộ:
+Suppose business policy only lets users with `email_verified=true` view billing history. The service should check that attribute and object-level permissions per internal contract:
 
 ```java
 boolean allowed =
@@ -262,23 +262,23 @@ boolean allowed =
                 oidcUser.getSubject(), invoiceId);
 ```
 
-Dùng hai fixture OIDC:
+Use two OIDC fixtures:
 
 ```java
-// Đầu vào giả lập email chưa xác minh.
+// Simulated input for unverified email.
 .with(oidcLogin()
     .idToken(t -> t.claim("email_verified", false)))
 
-// Đầu vào giả lập email đã xác minh.
+// Simulated input for verified email.
 .with(oidcLogin()
     .idToken(t -> t.claim("email_verified", true)))
 ```
 
-Test phải assert kết quả nghiệp vụ được phép/bị cấm và trạng thái DB. Cả hai fixture **đều không chứng minh** IdP đã ký claim `email_verified` hoặc ứng dụng đã xác minh ID token ngoài đời.
+Tests must assert allowed/denied business outcomes and DB state. Neither fixture **proves** that an IdP signed the `email_verified` claim or that the application validates ID tokens in the wild.
 
-## 5. Authorization Code + PKCE: những bước không xuất hiện trong mock login
+## 5. Authorization Code + PKCE: Steps Absent from Mock Login
 
-Một luồng ứng dụng web OAuth2/OIDC thường gồm:
+An OAuth2/OIDC web application flow typically includes:
 
 ```mermaid
 sequenceDiagram
@@ -295,27 +295,27 @@ sequenceDiagram
     U->>C: GET /login/oauth2/code/org?code&state
     C->>A: POST /token (code, redirect_uri, client auth, verifier)
     A-->>C: access token / ID token / refresh token
-    C->>C: Xác minh response, xây principal, tạo session
-    C-->>U: 302 /private hoặc URL đích
-    U->>C: GET /private với session
+    C->>C: Validate response, build principal, create session
+    C-->>U: 302 /private or target URL
+    U->>C: GET /private with session
     C->>R: Authorization: Bearer access_token
-    R-->>C: Dữ liệu hoặc lỗi theo scope/token
-    C-->>U: Response nghiệp vụ
+    R-->>C: Data or error per scope/token
+    C-->>U: Business response
 ```
 
-Không phải ứng dụng nào cũng gọi resource server ngay sau login; sơ đồ mô tả một trường hợp đầy đủ. Khi test OAuth2 Client, các nhánh quan trọng nằm ở **redirect**, **callback**, **token endpoint**, **user identity mapping**, **lưu token** và **gọi API ra ngoài**.
+Not every application calls a resource server immediately after login; the diagram illustrates a full case. When testing an OAuth2 Client, the critical branches lie in **redirect**, **callback**, **token endpoint**, **user identity mapping**, **token storage**, and **outbound API calls**.
 
-Nếu bài test bắt đầu bằng:
+If a test starts with:
 
 ```java
 mockMvc.perform(get("/private").with(oidcLogin()));
 ```
 
-thì toàn bộ đoạn từ `/authorize` đến `/token` trong sơ đồ đã được **thay thế bằng fixture**. Đó là chủ đích tốt khi test business logic; đó cũng là lý do không được dùng test này để kết luận giao thức đã được triển khai đúng toàn bộ.
+then the entire segment from `/authorize` through `/token` in the diagram has been **replaced by a fixture**. That is intentional and good when testing business logic; it is also why you must never use this test to conclude that the entire protocol is implemented correctly.
 
-## 6. Kiểm thử điểm khởi tạo redirect với cấu hình Spring thật
+## 6. Testing Redirect Initiation with Real Spring Configuration
 
-Trước khi thử callback, có thể xác minh ứng dụng thực xây authorization request như thế nào.
+Before testing callbacks, you can verify how the real application builds the authorization request.
 
 ```java
 @SpringBootTest
@@ -350,9 +350,9 @@ class OAuth2RedirectIT {
 }
 ```
 
-Ví dụ giả định `registrationId=org`, endpoint này được xử lý bởi OAuth2 Authorization Request Redirect Filter và client registration hợp lệ đã cấu hình. Spring MVC có thể tạo redirect tới authorization endpoint của IdP mà **không thực hiện HTTP call đến IdP** trong chính bài test này. Khi dự án dùng scheme riêng cho IdP giả lập cục bộ, thay kỳ vọng `https` bằng scheme được định nghĩa hợp lệ trong môi trường test.
+The example assumes `registrationId=org`, and that this endpoint is handled by `OAuth2AuthorizationRequestRedirectFilter` and a valid configured client registration. Spring MVC can produce the redirect to the IdP's authorization endpoint **without making any HTTP call to the IdP** in this test. When a project uses a different scheme for a local simulated IdP, replace the `https` expectation with the scheme validly defined in the test environment.
 
-Các import bổ sung:
+Additional imports:
 
 ```java
 import java.net.URI;
@@ -364,38 +364,38 @@ import static org.springframework.test.web.servlet.result
         .MockMvcResultMatchers.status;
 ```
 
-Test trên chứng minh **cấu hình redirect đầu vào**, chưa chứng minh server nhận request hay callback được xử lý. Để tăng giá trị của test:
+The test above proves **initial redirect configuration**, not that a server receives the request or that callbacks are processed. To increase the value of the test:
 
-- Parse query parameters thành cấu trúc để kiểm **giá trị** `client_id`, `redirect_uri`, `scope` và `response_type`, không chỉ kiểm sự có mặt.
-- Lấy `state` của lần thứ nhất, khởi tạo lần thứ hai và xác minh tính khác nhau theo thiết kế; không hardcode giá trị `state`.
-- Nếu ứng dụng áp dụng PKCE, xác minh có `code_challenge` và `code_challenge_method=S256`, đồng thời chứng minh `code_verifier` tương ứng chỉ xuất hiện ở token request. Không giả định mọi confidential client đều tự bật PKCE khi không cấu hình.
-- Kiểm tra callback/redirect URI phải là URI đã đăng ký với IdP theo cấu hình; không được biến một tham số người dùng điều khiển thành open redirect.
-- Nếu ứng dụng có nhiều IdP, xác minh mỗi registration dùng authorization/token endpoint và issuer tương ứng, không trộn giao dịch giữa hai nhà cung cấp.
+- Parse query parameters structurally to check the **values** of `client_id`, `redirect_uri`, `scope`, and `response_type`, not merely their presence.
+- Capture `state` from the first initiation, trigger a second initiation, and verify they differ by design; never hardcode `state` values.
+- If the application uses PKCE, verify `code_challenge` and `code_challenge_method=S256` are present, and prove the matching `code_verifier` only appears in the token request. Do not assume every confidential client enables PKCE automatically without configuration.
+- Verify that the callback/redirect URI matches the URI registered with the IdP per configuration; never turn a user-controlled parameter into an open redirect.
+- If the application supports multiple IdPs, verify each registration uses its corresponding authorization/token endpoint and issuer without mixing transactions across providers.
 
-Theo [OAuth 2.0 Security Best Current Practice, RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html), public clients phải sử dụng PKCE cho authorization code; confidential clients được khuyến nghị sử dụng PKCE, và authorization servers phải hỗ trợ PKCE. Cùng tài liệu nêu yêu cầu bảo vệ callback chống CSRF, so khớp redirect URI chính xác (với ngoại lệ được chỉ định) và phòng chống mix-up khi tương tác nhiều authorization server. **Một redirect có chứa tham số PKCE chưa chứng minh token endpoint đã kiểm chứng `code_verifier`.**
+According to [OAuth 2.0 Security Best Current Practice, RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html), public clients must use PKCE for authorization codes; confidential clients are recommended to use PKCE, and authorization servers must support PKCE. The same document specifies protecting callbacks against CSRF, exact redirect URI matching (with defined exceptions), and preventing mix-up when interacting with multiple authorization servers. **A redirect containing PKCE parameters does not yet prove the token endpoint verifies `code_verifier`.**
 
-## 7. Kiểm thử callback và trao đổi code bằng authorization server test
+## 7. Testing Callbacks and Code Exchange with a Test Authorization Server
 
-Đây là cấp độ khác hẳn `.with(oauth2Login())`. Bạn cần mô phỏng **giao thức HTTP** ở ranh giới IdP, trong khi để code Spring Security làm việc thật. Có thể dùng một authorization server cục bộ hoặc HTTP stub/JWKS server ở loopback, phù hợp với các tính năng mà ứng dụng cần.
+This is a fundamentally different level from `.with(oauth2Login())`. You simulate the **HTTP protocol** at the IdP boundary while letting Spring Security code run for real. You can use a local authorization server or a loopback HTTP stub/JWKS server matching the features the application needs.
 
-### 7.1. Luồng kiểm thử đề nghị
+### 7.1. Recommended Test Flow
 
-1. Nạp cấu hình `ClientRegistration` thật của ứng dụng với issuer/authorization/token/UserInfo/JWKS URL được trỏ tới các endpoint test.
-2. Tạo HTTP session/browser giả lập còn lưu cookie và state xuyên các request.
-3. Gọi `/oauth2/authorization/org`, bắt redirect, trích `state`, `redirect_uri`, PKCE challenge và các tham số khác.
-4. Cho browser gửi authorization request tới authorization server test.
-5. Server test cấp một authorization code **đúng giao dịch** và redirect browser về callback với `code` và `state`.
-6. Gọi callback vào Spring Security với cùng session đã khởi tạo; theo dõi token request tới server test.
-7. Server test xác minh code, client binding, redirect URI và PKCE theo chính sách rồi trả token response.
-8. Nếu dùng OIDC, client tải JWKS/metadata hoặc dùng thông tin cấu hình đã có, xác minh ID token, nonce, issuer/audience, lấy UserInfo nếu ứng dụng yêu cầu.
-9. Assert session/principal/authorities/authorized client được tạo; gọi một endpoint được bảo vệ để chứng minh login hoạt động sau callback.
-10. Chạy các ca lỗi riêng biệt: state sai, code sai/hết hạn/tái sử dụng, token endpoint lỗi, ID token chữ ký sai/nonce sai, userinfo mâu thuẫn, quyền bị thu hẹp.
+1. Load the application's real `ClientRegistration` config with issuer/authorization/token/UserInfo/JWKS URLs pointed at the test endpoints.
+2. Create a simulated HTTP session/browser that preserves cookies and state across requests.
+3. Call `/oauth2/authorization/org`, capture the redirect, and extract `state`, `redirect_uri`, PKCE challenge, and other parameters.
+4. Have the browser send the authorization request to the test authorization server.
+5. The test server issues an authorization code **bound to the transaction** and redirects the browser back to the callback with `code` and `state`.
+6. Invoke the callback on Spring Security with the exact initiated session; monitor the token request reaching the test server.
+7. The test server validates code, client binding, redirect URI, and PKCE per policy and returns the token response.
+8. If using OIDC, the client fetches JWKS/metadata or uses preconfigured data, validates the ID token, nonce, issuer/audience, and fetches UserInfo if required by the application.
+9. Assert that session/principal/authorities/authorized client were created; call a protected endpoint to prove login works after the callback.
+10. Run isolated negative cases: wrong state, wrong/expired/reused code, token endpoint error, ID token wrong signature/wrong nonce, conflicting userinfo, narrowed permissions.
 
-**Mục tiêu quan sát** là request và response đi qua đúng bộ lọc/filter, converter và manager của ứng dụng. Không tự dựng `OAuth2AuthenticationToken` cho bước cuối nếu đang muốn kiểm chứng code exchange thật, vì làm vậy loại bỏ chính phần cần thử.
+**The observation target** is requests and responses flowing through the application's actual filters, converters, and managers. Do not construct an `OAuth2AuthenticationToken` manually for the final step when trying to verify real code exchange, because doing so removes the exact piece under test.
 
-### 7.2. HTTP stub là bằng chứng ở đâu?
+### 7.2. Where Is an HTTP Stub Evidence?
 
-Nếu sử dụng `MockWebServer`, WireMock hoặc một authorization server riêng trong container, có thể kiểm tra HTTP request tới token endpoint:
+When using `MockWebServer`, WireMock, or a standalone authorization server in a container, you can inspect the HTTP request to the token endpoint:
 
 ```text
 POST /oauth2/token
@@ -404,207 +404,207 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code
 &code=code-for-current-session
 &redirect_uri=https%3A%2F%2Fclient.example.invalid%2Flogin%2Foauth2%2Fcode%2Forg
-&code_verifier=<verifier tương ứng nếu dùng PKCE>
+&code_verifier=<matching verifier if using PKCE>
 ```
 
-Ở ví dụ, cách client authentication (HTTP Basic, `private_key_jwt`, mTLS...) phụ thuộc vào `ClientRegistration` và profile được chọn. Không ép gửi `client_secret` trong body nếu policy sử dụng phương thức khác.
+In this example, the client authentication method (HTTP Basic, `private_key_jwt`, mTLS, etc.) depends on the selected `ClientRegistration` and profile. Do not force sending `client_secret` in the body if policy uses another method.
 
-Nếu stub chỉ trả token mới mà **không kiểm giá trị `code_verifier`**, test dương có thể chứng minh Spring gửi request chứa trường ấy, nhưng không chứng minh authorization server thực thi PKCE. Khi cần kiểm tra PKCE end-to-end, authorization server test phải từ chối verifier sai, hoặc một test conformance phù hợp phải đánh giá authorization server.
+If the stub blindly returns new tokens **without checking `code_verifier`**, a positive test proves Spring sends a request containing that field, yet does not prove the authorization server enforces PKCE. When testing PKCE end-to-end, the test authorization server must reject a wrong verifier, or an appropriate conformance suite must evaluate the authorization server.
 
-### 7.3. Những phản hồi lỗi tối thiểu cần kiểm tra
+### 7.3. Minimum Error Responses to Test
 
-| Biến thể | Phía tạo lỗi | Kỳ vọng ở Spring Client | Điều có thể chứng minh |
+| Variant | Fault Source | Expectation at Spring Client | What Can Be Proved |
 |---|---|---|---|
-| Callback sai `state` | Browser/test | Bị từ chối, không tạo session xác thực mới | Client kiểm liên kết state/giao dịch |
-| Callback không có session khởi tạo | Browser/test | Không chấp nhận một code không thuộc transaction | Client không tin code độc lập |
-| Token endpoint trả `invalid_grant` | AS test | Login không thành công; không lưu authorized client hợp lệ | Xử lý lỗi đổi code |
-| Token endpoint timeout | AS test | Xử lý lỗi kiểm soát được; không coi login thành công | Xử lý lỗi mạng |
-| ID token ký bằng khóa khác | OP test | OIDC login bị từ chối | Client xác minh chữ ký |
-| ID token `iss`/`aud` sai | OP test | OIDC login bị từ chối | Client xác minh issuer/audience |
-| ID token nonce sai, khi flow dùng nonce | OP test | OIDC login bị từ chối | Client kiểm nonce đúng transaction |
-| UserInfo có `sub` không khớp ID token | OP test | Không liên kết sai người dùng | Client đối chiếu danh tính OIDC |
-| Token response thiếu dữ liệu bắt buộc | AS test | Không chấp nhận response lỗi | Client xử lý cấu trúc response |
+| Callback with wrong `state` | Browser/test | Rejected; no new authenticated session created | Client verifies state/transaction binding |
+| Callback without initiated session | Browser/test | Does not accept a code lacking a transaction | Client does not trust codes in isolation |
+| Token endpoint returns `invalid_grant` | Test AS | Login fails; no valid authorized client saved | Code-exchange error handling |
+| Token endpoint timeout | Test AS | Controlled error handling; does not treat login as succeeded | Network failure handling |
+| ID token signed by another key | Test OP | OIDC login rejected | Client verifies signatures |
+| ID token wrong `iss`/`aud` | Test OP | OIDC login rejected | Client verifies issuer/audience |
+| ID token wrong nonce when flow uses nonce | Test OP | OIDC login rejected | Client validates transaction nonce |
+| UserInfo `sub` mismatches ID token | Test OP | Does not mis-link users | Client cross-checks OIDC identity |
+| Token response missing required fields | Test AS | Rejects malformed response | Client handles response structure |
 
-Không tuyên bố một test `state` sai chứng minh toàn bộ CSRF protection nếu chưa thử session binding, nhiều tab, replay và các nguồn callback khác. Tương tự, một test nonce sai chưa chứng minh toàn bộ kiểm tra OIDC ID token.
+Do not claim a single wrong-`state` test proves full CSRF protection without testing session binding, multiple tabs, replay, and alternative callback origins. Likewise, a single wrong-nonce test does not prove full OIDC ID token validation.
 
-### 7.4. OAuth2 không đồng nhất với OIDC
+### 7.4. OAuth2 Is Not Identical to OIDC
 
-**OAuth2** chủ yếu quy định ủy quyền cấp token cho client. **OIDC** bổ sung lớp xác thực danh tính người dùng với ID token và các yêu cầu như `sub`, validation ID token, nonce tùy luồng, UserInfo và discovery. Vì vậy:
+**OAuth2** primarily specifies authorization for issuing tokens to clients. **OIDC** adds a user identity authentication layer via ID tokens and requirements such as `sub`, ID token validation, flow-dependent nonce, UserInfo, and discovery. Therefore:
 
-- Test `.with(oauth2Login())` không tự kiểm chứng OIDC ID token.
-- Test `.with(oidcLogin())` chỉ cung cấp `OidcUser` giả lập; không gọi issuer/JWKS thật.
-- Một JWT access token hợp lệ không mặc định là **ID token** hợp lệ để đăng nhập.
-- Một ID token hợp lệ không mặc định là **access token** được resource server chấp nhận.
+- A `.with(oauth2Login())` test does not automatically test OIDC ID tokens.
+- A `.with(oidcLogin())` test only supplies a mocked `OidcUser`; it does not call a real issuer/JWKS.
+- A valid JWT access token is not by default a valid **ID token** for logging in.
+- A valid ID token is not by default an **access token** accepted by a resource server.
 
-Khi hệ thống dùng OIDC, thiết kế ca riêng cho việc **liên kết user theo `(issuer, subject)`**, tránh dùng email như định danh duy nhất khi policy không cho phép; email có thể thay đổi hoặc chưa xác minh.
+When a system uses OIDC, write dedicated test cases for **linking users by `(issuer, subject)`**, avoiding treating email as a sole unique identifier when policy forbids it; emails can change or be unverified.
 
-## 8. Phân biệt kiểm thử ứng dụng Client với kiểm thử Authorization Server
+## 8. Distinguishing Client Application Testing from Authorization Server Testing
 
-Giả sử ứng dụng Spring OAuth2 Client gửi code verifier đúng và đã đăng nhập thành công với một authorization server test. Điều đó không chứng minh authorization server mục tiêu:
+Suppose a Spring OAuth2 Client application sends the right code verifier and logs in successfully against a test authorization server. That does not prove the target authorization server:
 
-- luôn từ chối `redirect_uri` không khớp;
-- gắn authorization code đúng client/redirect URI;
-- chặn việc dùng lại authorization code;
-- kiểm tra PKCE trên token endpoint cho mọi public client;
-- bảo vệ refresh token và phát hiện rotation/reuse theo profile;
-- thực thi đầy đủ consent và chính sách scope.
+- always rejects mismatched `redirect_uri` values;
+- binds authorization codes to the right client/redirect URI;
+- blocks authorization code reuse;
+- enforces PKCE at the token endpoint for every public client;
+- protects refresh tokens and detects rotation/reuse per profile;
+- fully enforces consent and scope policies.
 
-Những trách nhiệm đó nằm ở **AS**, không nằm ở controller của client.
+Those responsibilities belong to the **AS**, not to the client's controllers.
 
-Ví dụ test OAuth2 Client:
+Example OAuth2 Client test:
 
 ```java
-// Chỉ kiểm rằng client gửi code_verifier trong request token.
-// Chưa kiểm AS có thật sự từ chối verifier sai hay không.
+// Only verifies that the client sends code_verifier in the token request.
+// Does not yet verify whether the AS actually rejects a wrong verifier.
 assertThat(tokenRequestBody)
         .contains("grant_type=authorization_code")
         .contains("code_verifier=");
 ```
 
-Một test dành cho Authorization Server phải tạo hai giao dịch với code challenge khác nhau, gửi verifier sai tới token endpoint và xác minh server **từ chối** theo giao thức; sau đó kiểm code không thể bị đổi trái phép. Đây là test cho **bên cấp token**, không thể thay bằng `.with(oauth2Login())`.
+A test for an Authorization Server must create two transactions with different code challenges, send the wrong verifier to the token endpoint, and verify that the server **rejects** per protocol; then verify codes cannot be exchanged illicitly. This tests the **token-issuing party** and cannot be replaced by `.with(oauth2Login())`.
 
-### Cùng lỗi, hai nơi chịu trách nhiệm
+### Same Vulnerability, Two Responsible Parties
 
-| Lỗ hổng | Test ở Client | Test ở Authorization Server |
+| Vulnerability | Client-Side Test | Authorization Server-Side Test |
 |---|---|---|
-| PKCE | Client phát challenge/verifier đúng transaction | Server kiểm verifier, chống downgrade và injection |
-| `redirect_uri` | Client gửi URI đã đăng ký, không open redirect | Server đối chiếu URI theo chính sách |
-| `state` | Client gắn callback vào transaction/user agent | AS trả state theo request; trách nhiệm CSRF client vẫn phải tự thực thi |
-| Authorization code | Client đổi code một lần, xử lý lỗi/replay | AS ràng buộc code với client/redirect và chặn reuse |
-| Client authentication | Client dùng đúng phương thức được đăng ký | AS từ chối client chưa xác thực/sai khóa |
-| Scope | Client yêu cầu và xử lý scope được cấp | AS giới hạn cấp scope theo policy |
-| Access token | Client lưu/gửi token đúng | RS/AS xác minh, thu hồi hoặc introspection theo kiến trúc |
+| PKCE | Client emits challenge/verifier bound to transaction | Server validates verifier, prevents downgrade and injection |
+| `redirect_uri` | Client sends registered URI, no open redirect | Server validates URI per policy |
+| `state` | Client binds callback to transaction/user agent | AS echoes state per request; CSRF responsibility remains on the client |
+| Authorization code | Client exchanges code once, handles errors/replay | AS binds code to client/redirect and blocks reuse |
+| Client authentication | Client uses the registered method properly | AS rejects unauthenticated/wrong-key clients |
+| Scope | Client requests and handles granted scopes | AS restricts scope issuance per policy |
+| Access token | Client stores/sends tokens properly | RS/AS verifies, revokes, or introspects per architecture |
 
-Khi cần đánh giá **toàn bộ giao thức**, phải xác định chính xác sản phẩm đang là Client, AS, RS, OP hay RP; những profile nào được tuyên bố hỗ trợ; và bộ kiểm thử nào bao phủ từng bên.
+When evaluating **full-protocol compliance**, explicitly identify whether the product is acting as Client, AS, RS, OP, or RP; which profiles are claimed; and which test suite covers each party.
 
-## 9. Khi nào gọi là conformance test?
+## 9. When Is It Called a Conformance Test?
 
-**Conformance** nghĩa là một triển khai được đánh giá trên **các yêu cầu xác định của một tiêu chuẩn/profile và vai trò cụ thể**, với tập ca kiểm thử phù hợp. Trong bối cảnh OAuth2/OIDC, yêu cầu có thể đến từ RFC nền tảng, OAuth Security Best Current Practice (BCP), OIDC Core/Discovery hoặc một security profile như FAPI.
+**Conformance** means an implementation is evaluated against **defined requirements of a specific standard/profile and role**, using an appropriate test suite. In the OAuth2/OIDC context, requirements may come from foundational RFCs, OAuth Security Best Current Practice (BCP), OIDC Core/Discovery, or a security profile such as FAPI.
 
-Ví dụ:
+Examples:
 
-- Một **OIDC Relying Party** cần test các chức năng của RP theo profile áp dụng.
-- Một **OpenID Provider** cần test các yêu cầu của OP, bao gồm phát hành ID token và metadata nếu profile yêu cầu.
-- Một **FAPI 2.0 OAuth Client** phải được đánh giá theo profile client tương ứng với các cơ chế bảo mật mà profile đó yêu cầu.
-- Một **FAPI 2.0 Authorization Server** phải được đánh giá theo profile AS riêng; việc client hoạt động với AS không tự chứng minh AS đủ conformance.
+- An **OIDC Relying Party** needs to test RP capabilities per the applicable profile.
+- An **OpenID Provider** needs to test OP requirements, including ID token issuance and metadata if required by the profile.
+- A **FAPI 2.0 OAuth Client** must be evaluated against the corresponding client profile with all security mechanisms required by that profile.
+- A **FAPI 2.0 Authorization Server** must be evaluated against the separate AS profile; a client working with the AS does not by itself prove AS conformance.
 
-**Không có một bộ “test OAuth2” duy nhất chứng nhận mọi vai trò, mọi grant, mọi extension và mọi môi trường**. Một profile có thể chỉ áp dụng một tập grant, client authentication, token type, endpoint và security feature nhất định.
+**There is no single "OAuth2 test" suite that certifies every role, every grant, every extension, and every environment.** A profile may cover only a specific set of grants, client authentication methods, token types, endpoints, and security features.
 
-### 9.1. OpenID Foundation có bộ công cụ và quy trình riêng
+### 9.1. OpenID Foundation Has Its Own Tooling and Process
 
-OpenID Foundation công bố bộ **conformance testing** và chương trình **certification** cho những profile được hỗ trợ. Bộ test này có thể giả lập OP/AS để đánh giá RP/Client, hoặc đóng vai client để đánh giá OP/AS, tùy vai trò. Người triển khai chọn test plan/profile, cấu hình endpoint, chạy toàn bộ test được yêu cầu, xem kết quả và thực hiện các bước nộp/xem xét theo chương trình chứng nhận nếu muốn sử dụng tuyên bố/nhãn chứng nhận.
+The OpenID Foundation publishes **conformance testing** suites and a **certification** program for supported profiles. This suite can simulate an OP/AS to evaluate an RP/Client, or act as a client to evaluate an OP/AS, depending on the role. Implementers select a test plan/profile, configure endpoints, run all required tests, review results, and complete submission/review steps under the certification program if they wish to use certification claims/marks.
 
-Tài liệu tham khảo:
+References:
 
 - [OpenID Foundation — Certification](https://openid.net/certification/)
 - [OpenID Foundation — Testing OpenID Connect Relying Parties](https://openid.net/certification/connect_rp_testing/)
 - [OpenID Foundation — Testing OpenID Connect Providers](https://openid.net/certification/connect_op_testing/)
 - [OpenID Foundation — How to certify your implementation](https://openid.net/certification/how-to-certify-your-implementation/)
 
-Việc **chạy thử một số ca** của conformance suite và việc **được chứng nhận** là hai trạng thái khác nhau. Chỉ tuyên bố “OpenID Certified” hoặc một chứng nhận FAPI tương ứng sau khi có kết quả và quy trình chấp thuận hợp lệ cho đúng **sản phẩm, phiên bản và profile**. Tài liệu/chi phí/quy trình có thể được tổ chức chứng nhận cập nhật, nên tham chiếu trang chính thức khi chuẩn bị nộp.
+**Running a few cases** of the conformance suite and **being certified** are two different states. Only claim "OpenID Certified" or an equivalent FAPI certification after obtaining valid results and formal approval for the exact **product, version, and profile**. Documentation/fees/processes may be updated by the certification body, so consult the official pages when preparing a submission.
 
-### 9.2. FAPI 2.0 không đồng nghĩa OAuth2 thông thường
+### 9.2. FAPI 2.0 Is Not Ordinary OAuth2
 
-[FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) hướng đến các API đòi hỏi mức bảo mật cao, có những yêu cầu cụ thể như sender-constrained access token bằng DPoP hoặc mTLS, cơ chế client authentication phù hợp, ràng buộc chặt với metadata và các biện pháp chống tấn công theo profile.
+The [FAPI 2.0 Security Profile](https://openid.net/specs/fapi-security-profile-2_0-final.html) targets high-security APIs and imposes concrete requirements such as sender-constrained access tokens via DPoP or mTLS, specific client authentication mechanisms, tight metadata binding, and profile-defined attack mitigations.
 
-Một ứng dụng đăng nhập bằng `oauth2Login()` và nhận `200` **không tự động đạt FAPI**. Cả một luồng Authorization Code + PKCE chạy thật cũng chưa đủ nếu profile đòi hỏi thêm sender-constrained token, PAR/JAR/JARM hoặc các cơ chế khác tùy profile đã chọn.
+An application logging in with `oauth2Login()` and returning `200` **does not automatically satisfy FAPI**. Even a real Authorization Code + PKCE flow is insufficient if the profile also mandates sender-constrained tokens, PAR/JAR/JARM, or other mechanisms depending on the chosen profile.
 
-OpenID Foundation đã công bố bộ test/chứng nhận cho FAPI 2.0 Security Profile và Message Signing với phạm vi vai trò/profile rõ ràng. Khi có yêu cầu FAPI, cần xác định phiên bản final của profile và test plan tương ứng, không thêm nhãn “FAPI compliant” cho một bộ test Spring Security thông thường.
+The OpenID Foundation has published test/certification suites for the FAPI 2.0 Security Profile and Message Signing with explicit role/profile scopes. When FAPI is required, identify the final profile version and corresponding test plan; never slap a "FAPI compliant" label onto an ordinary Spring Security test suite.
 
-### 9.3. OAuth Security BCP là tiêu chuẩn thực hành an toàn, không phải giấy chứng nhận chung
+### 9.3. OAuth Security BCP Is a Best-Practice Standard, Not a Blanket Certificate
 
-[RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html) là tài liệu BCP (cập nhật hướng dẫn bảo mật cho OAuth2). Nó nêu các ràng buộc và khuyến nghị như bảo vệ redirect, PKCE, tránh các grant kém an toàn, xử lý CSRF/mix-up và quản lý token.
+[RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html) is a BCP document (updating security guidance for OAuth2). It specifies constraints and recommendations such as redirect protection, PKCE, avoiding weaker grants, mitigating CSRF/mix-up, and token management.
 
-Kiểm tra theo RFC/BCP rất có giá trị, nhưng kết quả của một bộ test nội bộ **không tự sinh ra “chứng nhận RFC 9700”**. Khi báo cáo, hãy nói chính xác các yêu cầu/điều khoản đã kiểm thử và giới hạn thử nghiệm.
+Testing against RFC/BCP requirements is highly valuable, yet passing an internal test suite **does not automatically generate an "RFC 9700 certificate."** When reporting, state precisely which requirements/clauses were tested and the boundaries of testing.
 
-## 10. Ma trận bằng chứng theo lớp bảo vệ
+## 10. Evidence Matrix by Protection Layer
 
-Để một báo cáo kiểm thử có ích, mỗi dòng nên ghi **cơ chế**, **vị trí kiểm**, **dữ liệu đầu vào**, **kỳ vọng** và **giới hạn**.
+To make a test report useful, each row should state **mechanism**, **inspection point**, **input data**, **expectation**, and **limits**.
 
-| Hành vi cần chứng minh | Test phù hợp | Dữ liệu/thao tác | Kết luận được phép |
+| Behavior to Prove | Appropriate Test | Data / Action | Allowed Conclusion |
 |---|---|---|---|
-| Endpoint chỉ cho `REPORT_VIEWER` | MockMvc với `@WithMockUser`/`oidcLogin()` | Authorities hợp lệ và thiếu quyền | Rule endpoint hoạt động |
-| Chỉ đọc hồ sơ của chính mình | Service/MockMvc integration + DB test | Alice truy cập dữ liệu Bob | Không vượt quyền đối tượng trong ca thử |
-| Controller đọc `sub` OIDC đúng | `oidcLogin()` / `mockOidcLogin()` | Claim `sub=alice` | Logic mapping principal đúng |
-| Redirect có `response_type=code` | MockMvc với config OAuth2 Client thật | `/oauth2/authorization/org` | URL khởi tạo được xây đúng |
-| PKCE challenge phát ra | Integration với authorization-request resolver thật | Bắt redirect và session | Client tạo challenge theo policy |
-| PKCE verifier được gửi | Fake AS/token endpoint nhận HTTP | Ghi token request | Client gửi verifier cho code đúng transaction |
-| AS từ chối verifier sai | Test trên AS/conformance | Code/challenge/verifier không khớp | AS thực thi kiểm PKCE trong ca thử |
-| Client chặn callback state sai | Integration với cùng session | Thay `state` ở callback | Client không chấp nhận giao dịch sai |
-| ID token issuer sai bị chặn | OIDC integration, OP test | JWT ký hợp lệ nhưng `iss` khác | Client validator issuer hoạt động |
-| JWT access token sai chữ ký bị chặn | Resource Server integration | Bearer token ký bằng khóa lạ | Decoder/validator chặn chữ ký sai |
-| Scope thiếu trên outbound token | OAuth2 Client + downstream stub | Token không có `reports.read` | Cách client/RS xử lý scope trong ca thử |
-| Token hết hạn được cấp lại | Authorized-client manager + token stub | Token cũ hết hạn, refresh token hợp lệ | Logic re-authorization hoạt động |
-| Login với IdP thật | Browser E2E với môi trường test | Toàn bộ redirect/callback | Tích hợp của hai bên hoạt động trong môi trường thử |
-| Đạt profile OIDC RP | Conformance suite dành cho RP | Toàn bộ test plan hiện hành | Mức conformance đúng profile |
-| Đạt chứng nhận OIDC RP | Quy trình chứng nhận chính thức | Kết quả hợp lệ được nộp/chấp thuận | Có chứng nhận cho profile/triển khai cụ thể |
+| Endpoint allows only `REPORT_VIEWER` | MockMvc with `@WithMockUser`/`oidcLogin()` | Valid and insufficient authorities | Endpoint rule works |
+| Reads only own profile | Service/MockMvc integration + DB test | Alice accesses Bob's data | No object-level privilege escalation in tested case |
+| Controller reads OIDC `sub` properly | `oidcLogin()` / `mockOidcLogin()` | Claim `sub=alice` | Principal mapping logic is right |
+| Redirect includes `response_type=code` | MockMvc with real OAuth2 Client config | `/oauth2/authorization/org` | Initiation URL built properly |
+| PKCE challenge emitted | Integration with real authorization-request resolver | Capture redirect and session | Client generates challenge per policy |
+| PKCE verifier sent | Fake AS/token endpoint receiving HTTP | Record token request | Client sends verifier for code matching transaction |
+| AS rejects wrong verifier | AS/conformance test | Mismatched code/challenge/verifier | AS enforces PKCE in tested case |
+| Client blocks wrong-state callback | Integration sharing session | Alter `state` in callback | Client rejects mismatched transaction |
+| ID token with wrong issuer blocked | OIDC integration, test OP | Validly signed JWT with different `iss` | Client issuer validator works |
+| JWT access token with wrong signature blocked | Resource Server integration | Bearer token signed by unknown key | Decoder/validator blocks invalid signature |
+| Outbound token missing scope | OAuth2 Client + downstream stub | Token lacks `reports.read` | How client/RS handles scope in tested case |
+| Expired token refreshed | Authorized-client manager + token stub | Old token expired, valid refresh token | Re-authorization logic works |
+| Login with real IdP | Browser E2E in test environment | Full redirect/callback | Two-party integration works in test environment |
+| Meets OIDC RP profile | Conformance suite for RP | Full current test plan | Conformance status for profile |
+| Achieves OIDC RP certification | Formal certification process | Valid results submitted/approved | Certified for specific profile/implementation |
 
-Một test có thể thuộc **nhiều lớp**, nhưng không nên mở rộng kết luận vượt những quan sát thật. Ví dụ test JWT chữ ký thật ở resource server không chứng minh logout OIDC, dynamic registration hoặc việc AS chống authorization code reuse.
+One test may span **multiple layers**, but conclusions must never extend beyond actual observations. For example, testing real JWT signatures at a resource server does not prove OIDC logout, dynamic registration, or that the AS prevents authorization code reuse.
 
-## 11. Thực hành thiết kế một tầng integration test “luồng thật”
+## 11. Practice Designing a "Real Flow" Integration Test Layer
 
-Dùng một authorization server test có thể điều khiển giúp cân bằng tốc độ và độ tin cậy. Cấu trúc bài test nên minh bạch:
+Using a controllable test authorization server balances speed and confidence. Test layout should be transparent:
 
 ```text
 src/test/java/.../oauth2/
-    LoginPolicyTest.java           (principal giả lập)
-    AuthorizationRedirectIT.java   (Spring redirect thật)
-    AuthorizationCodeFlowIT.java   (callback + token endpoint giả lập)
-    OidcTokenValidationIT.java     (ID token/JWKS/claims có chữ ký)
-    ResourceServerJwtIT.java       (Bearer JWT thật)
-    AuthorizedClientRefreshIT.java (refresh provider/manager thật)
-    BrowserLoginE2E.java           (nếu cần browser/IdP test)
+    LoginPolicyTest.java           (mocked principal)
+    AuthorizationRedirectIT.java   (real Spring redirect)
+    AuthorizationCodeFlowIT.java   (callback + simulated token endpoint)
+    OidcTokenValidationIT.java     (signed ID token/JWKS/claims)
+    ResourceServerJwtIT.java       (real Bearer JWT)
+    AuthorizedClientRefreshIT.java (real refresh provider/manager)
+    BrowserLoginE2E.java           (if browser/test IdP is needed)
 ```
 
-Đây là cấu trúc gợi ý về loại test, không phải yêu cầu tạo các file trong bài STEP 4.
+This is a suggested layout of test types, not a requirement to create the files in STEP 4.
 
-### 11.1. Chuẩn bị test IdP đúng mục tiêu
+### 11.1. Preparing the Test IdP for the Right Target
 
-- Nếu mục tiêu chỉ là đọc **request của client**, một HTTP stub có thể đủ.
-- Nếu cần thử code binding/PKCE/replay như một giao thức, dùng một **authorization server test có logic thực thi** các kiểm tra ấy hoặc conformance suite có ca tương ứng.
-- Nếu cần xác minh ID token/JWKS, server có thể trả token **ký thật bằng khóa test**, app giữ decoder/validators production.
-- Nếu cần chứng minh tương tác người dùng, dùng browser test có cookie, redirect và session; `MockMvc` cũng có thể kiểm nhiều request nhưng phải giữ session/correlation tương ứng.
-- Nếu cần đánh giá interoperability với nhà cung cấp mục tiêu, thêm một suite E2E trên tenant/sandbox của IdP với credential test có vòng đời riêng.
+- If the goal is solely inspecting **client requests**, an HTTP stub may suffice.
+- If you need to test code binding/PKCE/replay as a protocol, use a **test authorization server with logic enforcing** those checks or a conformance suite with matching cases.
+- If you need to verify ID tokens/JWKS, the server can return tokens **genuinely signed with test keys**, while the app keeps production decoders/validators.
+- If you need to prove user interaction, use browser tests with cookies, redirects, and sessions; `MockMvc` can also test multi-request flows provided it preserves corresponding sessions/correlation.
+- If you need to evaluate interoperability with a target provider, add an E2E suite on the IdP's tenant/sandbox using dedicated-lifecycle test credentials.
 
-### 11.2. Tách ca lỗi theo nguyên nhân
+### 11.2. Separating Negative Cases by Cause
 
-Một ca xấu nên làm **sai đúng một điều kiện**. Ví dụ để kiểm nonce sai, dùng ID token với chữ ký đúng, issuer/audience đúng, chưa hết hạn, nhưng nonce sai; nếu cùng lúc chữ ký sai, kết quả từ chối chưa chứng minh nonce đã được kiểm tra.
+A negative test should break **exactly one condition**. For example, to test a wrong nonce, use an ID token with a valid signature, valid issuer/audience, and unexpired timestamps, changing only the nonce; if the signature is also invalid, rejection does not prove nonce was checked.
 
-Tương tự, để kiểm anti-CSRF ở callback, đừng gửi request không có session *và* code không hợp lệ *và* state sai rồi chỉ assert login thất bại. Hãy tạo nhiều ca, mỗi ca giữ nguyên các điều kiện còn lại để biết cơ chế nào đang hoạt động.
+Similarly, to test anti-CSRF on the callback, do not send a request missing a session *and* with an invalid code *and* with a wrong state and merely assert login failed. Write separate cases holding all other conditions constant so you know which defense triggered.
 
-### 11.3. Kiểm chứng hậu điều kiện
+### 11.3. Verifying Post-Conditions
 
-Với đăng nhập/ủy quyền thất bại, assert thêm:
+For authentication/authorization failures, assert additionally:
 
-- Không có `Authentication` đáng tin cậy mới được gắn cho session.
-- Không lưu `OAuth2AuthorizedClient` hợp lệ từ token response đã bị từ chối.
-- Không tạo liên kết tài khoản mới giữa user nội bộ và `sub` sai.
-- Không lộ `authorization_code`, access/refresh token hoặc ID token trong body, log, cookie không phù hợp hoặc redirect ngoài phạm vi cho phép.
-- Không phát event nghiệp vụ đăng nhập thành công khi xác thực thất bại.
-- Không gọi resource server bằng token bị coi là không hợp lệ.
+- No new trusted `Authentication` is attached to the session.
+- No valid `OAuth2AuthorizedClient` is saved from a rejected token response.
+- No new account link is created between an internal user and a wrong `sub`.
+- No `authorization_code`, access/refresh token, or ID token is leaked in bodies, logs, inappropriate cookies, or disallowed redirects.
+- No login-success business events are emitted when authentication fails.
+- No resource server calls are made using a token deemed invalid.
 
-Dùng database/repository test hoặc spy ở đúng cổng ngoài để quan sát. Một status `401`/`403`/redirect thất bại tự nó chưa chứng minh các hậu điều kiện này.
+Use test databases/repositories or spies at proper outbound ports to observe. A `401`/`403`/failure redirect status alone does not prove these post-conditions.
 
-## 12. Khác biệt Servlet và Reactive
+## 12. Servlet vs. Reactive Differences
 
-| Chủ đề | Servlet | Reactive |
+| Topic | Servlet | Reactive |
 |---|---|---|
-| Công cụ HTTP test | `MockMvc` | `WebTestClient` |
-| Mock người dùng | `@WithMockUser`, `user()` | `mockUser()` hoặc annotation tương ứng tùy cách bind |
-| OAuth2 Login giả lập | `oauth2Login()` | `mockOAuth2Login()` |
-| OIDC Login giả lập | `oidcLogin()` | `mockOidcLogin()` |
-| Authorized client giả lập | `oauth2Client()` | `mockOAuth2Client()` |
-| JWT Authentication giả lập | `jwt()` | `mockJwt()` |
+| HTTP test tool | `MockMvc` | `WebTestClient` |
+| Mock user | `@WithMockUser`, `user()` | `mockUser()` or corresponding annotation depending on binding |
+| Mock OAuth2 Login | `oauth2Login()` | `mockOAuth2Login()` |
+| Mock OIDC Login | `oidcLogin()` | `mockOidcLogin()` |
+| Mock authorized client | `oauth2Client()` | `mockOAuth2Client()` |
+| Mock JWT Authentication | `jwt()` | `mockJwt()` |
 | Security config | `SecurityFilterChain` | `SecurityWebFilterChain` |
-| Nơi giữ security context | Servlet security context | Reactor context |
-| Thành phần authorized client | `OAuth2AuthorizedClientManager` | `ReactiveOAuth2AuthorizedClientManager` |
+| Where security context lives | Servlet security context | Reactor context |
+| Authorized client component | `OAuth2AuthorizedClientManager` | `ReactiveOAuth2AuthorizedClientManager` |
 
-**Cả hai kiểu mock đều bỏ qua flow thật**. Vì vậy, muốn thử giao thức ở WebFlux cũng phải gửi Bearer header/JWT ký thật hoặc chạy redirect/token HTTP với authorization server test và bảo đảm request đi qua `SecurityWebFilterChain`.
+**Both mock approaches bypass the real flow.** Therefore, to test the protocol in WebFlux, you must likewise send a genuinely signed Bearer header/JWT or run HTTP redirects/token exchange against a test authorization server, ensuring requests pass through `SecurityWebFilterChain`.
 
-Ví dụ Reactive:
+Reactive example:
 
 ```java
-// Chính sách ứng dụng với principal giả lập:
+// Application policy with mocked principal:
 client.mutateWith(mockOidcLogin()
         .idToken(token ->
                 token.claim("sub", "alice")))
@@ -613,7 +613,7 @@ client.mutateWith(mockOidcLogin()
     .exchange()
     .expectStatus().isOk();
 
-// Luồng thực cần dùng HTTP và token do endpoint test phát:
+// Real flow requires HTTP and a token issued by a test endpoint:
 client.get()
     .uri("/api/reports")
     .header(HttpHeaders.AUTHORIZATION,
@@ -622,99 +622,99 @@ client.get()
     .expectStatus().isOk();
 ```
 
-Đoạn thứ hai chỉ thực sự kiểm JWT validation nếu server đích là resource server được cấu hình decoder/validator thật; test phải cấp một JWT đã ký hợp lệ qua đường HTTP và có JWKS/keys tương ứng. Nếu không, `200` có thể đến từ cấu hình bỏ qua bảo mật, nên phải bổ sung các ca JWT sai chữ ký/scope bị từ chối.
+The second snippet only truly tests JWT validation if the target server is a resource server configured with a real decoder/validator; the test must supply a validly signed JWT over HTTP alongside matching JWKS/keys. Otherwise, `200` could result from bypassed security, so add cases where invalidly signed or insufficient-scope JWTs are rejected.
 
-Khi `WebTestClient` gửi HTTP đến một server đang chạy qua mạng (kể cả localhost), các đột biến security context kiểu `mockOidcLogin()` trên mock client không tự chuyển thành đăng nhập tại server. Dùng các API mock khi test bind vào ứng dụng cùng runtime và đã tích hợp `springSecurity()` phù hợp.
+When `WebTestClient` sends HTTP over the network to a running server (even localhost), security-context mutations like `mockOidcLogin()` on the mock client do not automatically log in on the server. Use mock APIs when the test binds directly to the application in the same runtime with `springSecurity()` properly integrated.
 
-## 13. Những tuyên bố cần tránh trong tài liệu kiểm thử
+## 13. Claims to Avoid in Test Documentation
 
-| Tuyên bố quá rộng | Vì sao không đúng | Cách viết có căn cứ |
+| Overbroad Claim | Why It Is Incorrect | Evidence-Based Phrasing |
 |---|---|---|
-| “App tuân thủ OAuth2 vì mọi `@WithMockUser` test đều PASS.” | Không thử token/redirect/callback | “Rule của các endpoint đã kiểm thử hoạt động với mock principal.” |
-| “OIDC login chuẩn vì `oidcLogin()` trả `200`.” | Đã dựng sẵn OIDC principal | “Controller xử lý các claims OIDC giả lập theo yêu cầu.” |
-| “PKCE an toàn vì redirect có `code_challenge`.” | Chưa thử verifier/binding ở AS | “Client tạo challenge; AS enforcement cần test riêng.” |
-| “Token được xác thực vì `.with(jwt())` thành công.” | Không chạy decoder thật | “Authorization đúng khi `JwtAuthenticationToken` được dựng trước.” |
-| “Tích hợp với một IdP thành công nên hỗ trợ mọi IdP.” | Khác metadata, claims, phương thức auth | “Interop PASS với IdP X và cấu hình Y.” |
-| “PASS 10 test OIDC nghĩa là OpenID Certified.” | Chứng nhận có profile, toàn test plan và quy trình | “10 ca nội bộ PASS; chưa có chứng nhận chính thức.” |
-| “Ứng dụng được chứng nhận toàn bộ OAuth2.” | Chứng nhận dựa trên vai trò/profile cụ thể | “Triển khai X đạt chứng nhận profile Y theo hồ sơ Z.” |
-| “Test FAPI bằng DPoP token mẫu là đủ.” | FAPI yêu cầu nhiều hành vi và thử nghiệm âm tính | “Đã thử cơ chế DPoP trong tình huống A; cần conformance test theo FAPI profile.” |
-| “Response `403` chứng minh đã chặn mọi tác động.” | Có thể đã ghi DB hoặc phát sự kiện | “Đã kiểm response và các hậu điều kiện X, Y, Z.” |
+| "App is OAuth2 compliant because every `@WithMockUser` test PASSES." | Does not test tokens/redirects/callbacks | "Rules for tested endpoints work with mock principals." |
+| "OIDC login is compliant because `oidcLogin()` returns `200`." | Pre-built OIDC principal | "Controller handles mocked OIDC claims as specified." |
+| "PKCE is secure because the redirect has `code_challenge`." | Did not test verifier/binding at the AS | "Client generates challenge; AS enforcement requires separate testing." |
+| "Tokens are validated because `.with(jwt())` succeeds." | Does not run the real decoder | "Authorization works given a pre-built `JwtAuthenticationToken`." |
+| "Integrated with one IdP, so all IdPs are supported." | Metadata, claims, and auth methods differ | "Interop PASS with IdP X and configuration Y." |
+| "10 OIDC tests PASS means OpenID Certified." | Certification requires profile, full test plan, and process | "10 internal cases PASS; no formal certification yet." |
+| "Application is fully OAuth2 certified." | Certification is scoped to specific roles/profiles | "Implementation X achieved certification for profile Y under record Z." |
+| "Testing FAPI with a sample DPoP token is enough." | FAPI mandates numerous behaviors and negative tests | "Tested DPoP mechanism in scenario A; conformance testing per FAPI profile needed." |
+| "A `403` response proves all side effects were blocked." | DB writes or events may still have occurred | "Verified response and post-conditions X, Y, Z." |
 
-Cách dùng từ cũng thể hiện mức độ kiểm chứng. `Tested`, `verified for scenarios`, `interoperable with`, `conformant to profile X` và `certified for profile X` có ý nghĩa khác nhau; chỉ dùng mỗi cụm khi có bằng chứng tương ứng.
+Wording also reflects verification depth. `Tested`, `verified for scenarios`, `interoperable with`, `conformant to profile X`, and `certified for profile X` carry distinct meanings; use each phrase only when backed by matching evidence.
 
-## 14. Checklist lựa chọn bộ test cho dự án thực tế
+## 14. Checklist for Selecting a Test Suite in a Real Project
 
-Trước khi bắt đầu, trả lời:
+Before starting, answer:
 
-1. **Vai trò:** Ứng dụng là Client, RS, AS, RP hay OP? Có bao nhiêu vai trò trong cùng codebase?
-2. **Flow được hỗ trợ:** Authorization Code + PKCE, Client Credentials, refresh token, logout, OIDC UserInfo/Discovery? Những flow nào **thật sự bật**?
-3. **Mối đe dọa:** CSRF callback, code injection, mix-up, replay, open redirect, token leakage, sai issuer/audience, thiếu quyền đối tượng?
-4. **Test mục tiêu:** Chỉ business rules, tương tác HTTP, flow tích hợp hay conformance một profile chính thức?
-5. **Ranh giới giả lập:** Principal và token nào được dựng sẵn? Thành phần nào phải chạy nguyên bản?
-6. **Dữ liệu quan sát:** Redirect URL, session/state/nonce, token request, JWKS, principal, authority, DB và event?
-7. **Ca âm tính:** Mỗi điều kiện lỗi có test riêng với các điều kiện khác hợp lệ không?
-8. **Ca đối chứng dương:** Cùng route/flow với dữ liệu hợp lệ có thành công không?
-9. **Bằng chứng kết quả:** Có log test đã che credential, cấu hình/profile, môi trường, phiên bản code và tập assertion rõ ràng không?
-10. **Nhu cầu chứng nhận:** Có cần một profile OIDC/FAPI chính thức và nộp conformance results hay chỉ cần QA nội bộ?
+1. **Role:** Is the application a Client, RS, AS, RP, or OP? How many roles coexist in the same codebase?
+2. **Supported flows:** Authorization Code + PKCE, Client Credentials, refresh token, logout, OIDC UserInfo/Discovery? Which flows are **actually enabled**?
+3. **Threats:** Callback CSRF, code injection, mix-up, replay, open redirect, token leakage, wrong issuer/audience, object-level privilege escalation?
+4. **Test goal:** Business rules only, HTTP interaction, integrated flow, or formal profile conformance?
+5. **Mock boundary:** Which principals and tokens are pre-built? Which components must run unmodified?
+6. **Observable artifacts:** Redirect URLs, session/state/nonce, token requests, JWKS, principals, authorities, DB, and events?
+7. **Negative cases:** Does each failure condition have an isolated test with all other conditions valid?
+8. **Positive controls:** Does the same route/flow succeed with valid inputs?
+9. **Result evidence:** Do test logs mask credentials and clearly capture configuration/profile, environment, code version, and assertions?
+10. **Certification needs:** Is an official OIDC/FAPI profile and conformance submission needed, or only internal QA?
 
-### Ví dụ phân phối thời gian kiểm thử
+### Example Test Time Allocation
 
-| Mục tiêu | Tầng được ưu tiên | Tần suất hợp lý |
+| Goal | Prioritized Tier | Reasonable Cadence |
 |---|---|---|
-| Nhiều tổ hợp role/claim, kiểm HTTP status/data | `spring-security-test` với mock | Mỗi commit/PR |
-| Redirect URI, state/PKCE wiring, converter, validation | Spring integration + IdP/JWKS test | Mỗi PR liên quan bảo mật; thường xuyên trên CI |
-| Refresh token, token endpoint và API outbound | Integration với stub có kiểm request | Trên CI hoặc build integration |
-| Browser, callback, cookie, session và IdP sandbox | Browser E2E | Build phù hợp hoặc lịch kiểm thử |
-| Conformance theo profile | Suite chính thức | Theo vòng phát hành/chứng nhận và khi profile/triển khai thay đổi |
+| Many role/claim combinations, HTTP status/data checks | `spring-security-test` with mocks | Every commit/PR |
+| Redirect URI, state/PKCE wiring, converters, validation | Spring integration + test IdP/JWKS | Every security-related PR; frequent CI runs |
+| Refresh tokens, token endpoint, and outbound APIs | Integration with request-verifying stubs | On CI or integration builds |
+| Browser, callback, cookies, session, and IdP sandbox | Browser E2E | Appropriate builds or scheduled runs |
+| Profile conformance | Official suite | Per release/certification cycle and when profile/implementation changes |
 
-Tần suất là ví dụ cho một quy trình kỹ thuật, không phải yêu cầu tiêu chuẩn. Sự phù hợp phụ thuộc rủi ro hệ thống và chi phí chạy test; **không được thay lớp test conformance bằng hàng nghìn test mock** chỉ vì chúng chạy nhanh.
+Cadences are examples of an engineering workflow, not mandatory standards. Appropriateness depends on system risk and test execution cost; **never replace conformance testing with thousands of mock tests** just because they run fast.
 
-## 15. Bài thực hành: hai kết luận từ cùng một ứng dụng
+## 15. Practice Exercise: Two Conclusions from the Same Application
 
-Giả sử có một Spring Boot app dùng OIDC đăng nhập qua registration `org` và API `/api/reports` yêu cầu `ROLE_REPORT_VIEWER`.
+Suppose a Spring Boot app uses OIDC login via registration `org` and `/api/reports` requires `ROLE_REPORT_VIEWER`.
 
-**Bài A — Kiểm thử chính sách ứng dụng:**
+**Part A — Testing application policy:**
 
-- Dùng `.with(oidcLogin().authorities(new SimpleGrantedAuthority("ROLE_REPORT_VIEWER")))` để gọi `/api/reports`.
-- Gọi lại cùng endpoint với authority khác; assert yêu cầu bị từ chối.
-- Tạo hai fixture `sub=alice` và `sub=bob`; kiểm tra phân quyền đối tượng theo dữ liệu DB.
-- Kiểm tra request bị từ chối không làm thay đổi dữ liệu và không rò rỉ tài nguyên.
-- **Kết luận:** “Ứng dụng xử lý đúng các danh tính/quyền giả lập đã kiểm.”
+- Use `.with(oidcLogin().authorities(new SimpleGrantedAuthority("ROLE_REPORT_VIEWER")))` to call `/api/reports`.
+- Call the same endpoint again with a different authority; assert the request is denied.
+- Create two fixtures `sub=alice` and `sub=bob`; verify object-level authorization against DB data.
+- Verify rejected requests neither mutate data nor leak resources.
+- **Conclusion:** "The application properly handles the tested mocked identities/permissions."
 
-**Bài B — Kiểm thử tích hợp luồng OAuth2/OIDC:**
+**Part B — Testing OAuth2/OIDC flow integration:**
 
-- Dùng cấu hình `ClientRegistration` thật trỏ tới IdP test.
-- Bắt redirect `/oauth2/authorization/org`, xác minh `response_type=code`, `state`, callback URI và PKCE nếu được dùng.
-- Gọi callback với state sai, cùng session; assert không tạo login.
-- Gọi callback hợp lệ, kiểm tra token request đến IdP test.
-- Trả ID token ký thật với các claims hợp lệ rồi assert login, principal và session.
-- Thử ID token sai issuer hoặc nonce (trong flow có nonce) và xác minh bị chặn.
-- **Kết luận:** “Những bước luồng cụ thể đã chạy thật qua Spring Security và qua các thử nghiệm đã định.”
+- Use real `ClientRegistration` config pointed at a test IdP.
+- Capture `/oauth2/authorization/org` redirect, verifying `response_type=code`, `state`, callback URI, and PKCE if used.
+- Call the callback with wrong state, same session; assert no login is created.
+- Call a valid callback; inspect the token request reaching the test IdP.
+- Return a genuinely signed ID token with valid claims, then assert login, principal, and session.
+- Try an ID token with wrong issuer or nonce (in flows using nonce) and verify it is blocked.
+- **Conclusion:** "The specific flow steps ran for real through Spring Security and passed the defined checks."
 
-**Bài C — Đánh giá conformance:**
+**Part C — Conformance evaluation:**
 
-- Xác định ứng dụng là OIDC RP đang hỗ trợ profile nào.
-- Chọn đúng conformance plan của OpenID Foundation, cấu hình RP đối diện với conformance suite.
-- Chạy đủ các ca theo plan và lưu kết quả/evidence; xử lý các ca thất bại.
-- Nếu cần tuyên bố được chứng nhận, hoàn thành quy trình chứng nhận của tổ chức.
-- **Kết luận:** Chỉ nêu `conformant/certified` trong phạm vi profile, vai trò, phiên bản và quy trình có chứng cứ.
+- Identify which profile the application supports as an OIDC RP.
+- Select the appropriate OpenID Foundation conformance plan, configuring the RP against the conformance suite.
+- Execute all required cases per plan and archive results/evidence; resolve any failures.
+- If certification claims are needed, complete the organization's certification process.
+- **Conclusion:** State `conformant/certified` strictly within the scope of the evidenced profile, role, version, and process.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1.** Test `.with(oidcLogin())` trả `200`: có chứng minh ID token đã được xác minh chữ ký không? **Không.** Test đã cung cấp OIDC principal giả lập.
+**1.** An `.with(oidcLogin())` test returns `200`: does that prove the ID token signature was verified? **No.** The test supplied a mocked OIDC principal.
 
-**2.** HTTP redirect có `code_challenge_method=S256`: có chứng minh authorization server từ chối verifier sai không? **Không.** Phải thử token endpoint của AS tương ứng.
+**2.** An HTTP redirect contains `code_challenge_method=S256`: does that prove the authorization server rejects a wrong verifier? **No.** You must test the corresponding AS's token endpoint.
 
-**3.** Đăng nhập thành công với IdP sandbox: ứng dụng có được tự gọi là “OpenID Certified” không? **Không.** Tích hợp thành công là bằng chứng interoperability cho các ca đã thử.
+**3.** Login succeeds against an IdP sandbox: can the application call itself "OpenID Certified"? **No.** Successful integration is interoperability evidence for the tested cases.
 
-**4.** Unit test resource server dùng `.with(jwt())` nhận `403` khi thiếu scope: có chứng minh JWT có `aud` sai bị chặn trước authorization không? **Không.** Cần test token ký thật qua decoder và validator.
+**4.** A resource server unit test using `.with(jwt())` returns `403` when missing a scope: does that prove a JWT with a wrong `aud` is blocked before authorization? **No.** You must test genuinely signed tokens through the decoder and validator.
 
-**5.** Bộ test conformance dùng để thử RP có thể chứng nhận OP không? **Không.** Mỗi vai trò/profile có test plan và điều kiện riêng.
+**5.** Can a conformance suite designed to test an RP certify an OP? **No.** Each role/profile has its own test plan and criteria.
 
-## 16. Tài liệu chuẩn để đối chiếu
+## 16. Authoritative References
 
-- [Spring Security — Testing OAuth 2.0 với MockMvc (Servlet)](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
-- [Spring Security — Testing OAuth 2.0 với WebTestClient (Reactive)](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html)
+- [Spring Security — Testing OAuth 2.0 with MockMvc (Servlet)](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
+- [Spring Security — Testing OAuth 2.0 with WebTestClient (Reactive)](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html)
 - [Spring Security — OAuth 2.0 Client (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/index.html)
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html)
 - [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636.html)
@@ -724,4 +724,4 @@ Giả sử có một Spring Boot app dùng OIDC đăng nhập qua registration `
 - [OpenID Foundation — Certification & Conformance Testing](https://openid.net/certification/)
 - [FAPI 2.0 Security Profile — Final](https://openid.net/specs/fapi-security-profile-2_0-final.html)
 
-Một bộ kiểm thử được thiết kế đúng sẽ dùng mock OAuth2/OIDC để kiểm **logic ứng dụng** một cách nhanh chóng, dùng các endpoint/token/JWKS thật hoặc giả lập ở ranh giới HTTP để kiểm **luồng tích hợp**, và chỉ dùng thuật ngữ **conformance/chứng nhận** khi đang đánh giá đúng profile với quy trình tương ứng. Phân biệt rõ phạm vi này làm cho mỗi lần test xanh có giá trị: người đọc biết chính xác cơ chế nào đã được kiểm chứng, cơ chế nào còn cần kiểm tra và mức kết luận nào có thể tin cậy.
+A well-designed test suite uses mocked OAuth2/OIDC to verify **application logic** rapidly, uses real or simulated endpoints/tokens/JWKS at the HTTP boundary to verify **integration flows**, and reserves **conformance/certification** terminology strictly for evaluating the target profile through its proper process. Separating these scopes clearly makes every green test run meaningful: readers know exactly which mechanisms have been proven, which still need verification, and what level of conclusion can be trusted.

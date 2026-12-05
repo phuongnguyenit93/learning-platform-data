@@ -1,61 +1,61 @@
-# Assembler chứa nghiệp vụ
+# Business logic inside the assembler
 
-## Mục tiêu
+## Objectives
 
-RepresentationModelAssembler có nhiệm vụ chuyển một đối tượng hoặc projection thành representation model, sau đó gắn các links cần thiết. Khi assembler bắt đầu truy vấn repository, gọi dịch vụ từ xa, thay đổi entity hoặc tự quyết định quy tắc nghiệp vụ, nó đang gánh trách nhiệm của application service và domain layer.
+A RepresentationModelAssembler is responsible for converting an object or projection into a representation model and attaching the necessary links. When an assembler begins querying repositories, calling remote services, mutating entities, or making business rule decisions itself, it is taking on the responsibilities of the application service and domain layer.
 
-Đây là anti-pattern vì logic nghiệp vụ bị trộn với cách biểu diễn HTTP. Một assembler có thể chạy trong nhiều controller hoặc được tái sử dụng cho nhiều client, nhưng các quyết định nghiệp vụ lại phụ thuộc transaction, người gọi, tenant và trạng thái dữ liệu. Kết quả thường là code khó kiểm thử, phát sinh N+1 queries và tạo representation không nhất quán.
+This is an anti-pattern because business logic gets mixed with HTTP representation logic. An assembler may run across multiple controllers or be reused by multiple clients, while business decisions depend on transactions, the caller, tenant, and data state. The usual result is code that is hard to test, N+1 queries, and inconsistent representations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện dấu hiệu assembler đang chứa nghiệp vụ.
-- Phân biệt mapping representation với quyết định nghiệp vụ.
-- Đưa truy vấn và policy vào application/domain service.
-- Truyền projection đã chuẩn bị vào assembler.
-- Tạo conditional links từ kết quả policy mà không gọi lại nghiệp vụ.
-- Kiểm thử riêng policy, assembler và HTTP representation.
+- Identify signs that an assembler contains business logic.
+- Distinguish representation mapping from business decision-making.
+- Move queries and policies into application/domain services.
+- Pass prepared projections into the assembler.
+- Build conditional links from policy results without re-invoking business logic.
+- Test policies, assemblers, and HTTP representations separately.
 
-## Trách nhiệm đúng của assembler
+## The proper responsibility of an assembler
 
-Trong Spring HATEOAS, RepresentationModelAssembler<T, D> nhận một đối tượng nguồn kiểu T và chuyển thành representation model kiểu D. Phương thức chính là toModel(T). Interface cũng hỗ trợ chuyển một tập nguồn thành CollectionModel thông qua toCollectionModel(...).
+In Spring HATEOAS, RepresentationModelAssembler<T, D> takes a source object of type T and converts it into a representation model of type D. Its primary method is toModel(T). The interface also supports converting a source collection into a CollectionModel via toCollectionModel(...).
 
-Một assembler thường làm các việc sau:
+An assembler typically performs the following tasks:
 
-- Chọn những field cần công bố trong response.
-- Chuyển kiểu dữ liệu domain/projection thành DTO hoặc representation model.
-- Tạo self link và các resource links theo controller mapping.
-- Thêm links theo những khả năng đã được application layer xác định.
-- Tạo collection representation từ các item representation.
+- Select the fields to publish in the response.
+- Convert domain/projection data into a DTO or representation model.
+- Construct the self link and resource links based on controller mappings.
+- Attach links according to capabilities already determined by the application layer.
+- Build a collection representation from item representations.
 
-Assembler có thể quyết định cách trình bày một kết quả đã có. Ví dụ, nếu OrderView có canCancel=true, assembler thêm relation cancel. Nó không nên tự tải đơn hàng, kiểm tra quyền trong database, tính điều kiện chuyển trạng thái rồi mới quyết định giá trị canCancel.
+An assembler may decide how to present an already-computed result. For example, if OrderView has canCancel=true, the assembler adds the cancel relation. It should not load the order itself, query permissions in the database, evaluate state transition conditions, and only then decide the value of canCancel.
 
-Ranh giới thực tế:
+Practical boundaries:
 
-| Trách nhiệm | Nơi phù hợp |
+| Responsibility | Appropriate place |
 |---|---|
-| Tải order và dữ liệu liên quan | Repository/query service |
-| Kiểm tra tenant, owner và quyền nghiệp vụ | Authorization/domain policy |
-| Kiểm tra trạng thái có thể hủy hay không | Domain model hoặc domain policy |
-| Điều phối các truy vấn và policy cho một use case | Application service |
-| Chọn field DTO, tạo self/action links | Representation assembler |
-| Xác thực và phân quyền request thực tế | Spring Security và application/domain layer |
+| Loading orders and related data | Repository/query service |
+| Checking tenant, owner, and business permissions | Authorization/domain policy |
+| Checking whether the state permits cancellation | Domain model or domain policy |
+| Coordinating queries and policies for a use case | Application service |
+| Selecting DTO fields, building self/action links | Representation assembler |
+| Authenticating and authorizing actual requests | Spring Security and application/domain layer |
 
-Không cần tách một method mapping đơn giản thành nhiều lớp. Vấn đề xuất hiện khi assembler trở thành nơi thực hiện use case hoặc chứa các quyết định có ý nghĩa nghiệp vụ.
+You do not need to split a trivial mapping method into multiple layers. The problem arises when the assembler becomes the place where use cases execute or where decisions with business meaning are made.
 
-## Dấu hiệu của assembler chứa nghiệp vụ
+## Signs of business logic inside an assembler
 
-Một số dấu hiệu dễ nhận biết:
+Common indicators include:
 
-- Inject repository chỉ để tìm entity hoặc dữ liệu liên quan trong toModel(...).
-- Inject REST client hoặc WebClient để gọi service khác cho từng item.
-- Mở transaction, lưu entity hoặc gọi method làm thay đổi trạng thái.
-- Tự quyết định đơn hàng có được hủy, hoàn tiền, duyệt hay không.
-- Đọc security context rồi tự thực hiện truy vấn phân quyền phức tạp.
-- Tính tổng tiền, phí, hạn mức hoặc chính sách giá trong lúc tạo representation.
-- Tạo một query riêng cho mỗi item khi dựng collection.
-- Có nhiều nhánh nghiệp vụ lồng nhau khiến toModel(...) khó đọc và khó kiểm thử.
+- Injecting repositories just to look up entities or related data inside toModel(...).
+- Injecting a REST client or WebClient to call another service per item.
+- Opening transactions, saving entities, or invoking state-mutating methods.
+- Deciding on its own whether an order can be cancelled, refunded, or approved.
+- Reading the security context and executing complex authorization queries itself.
+- Calculating totals, fees, limits, or pricing rules while building representations.
+- Issuing a separate query per item when assembling a collection.
+- Containing deeply nested business branches that make toModel(...) hard to read and test.
 
-Ví dụ assembler đang làm quá nhiều việc:
+Example of an assembler doing too much:
 
 ~~~java
 @Component
@@ -92,22 +92,22 @@ class OrderAssembler {
 }
 ~~~
 
-Đoạn code này có nhiều vấn đề:
+This snippet has several flaws:
 
-1. toModel nhận ID thay vì một đối tượng đã được query service chuẩn bị.
-2. Mỗi lần lắp ráp có thể phát sinh truy vấn và network call.
-3. Kết quả phụ thuộc latency và lỗi của CustomerClient.
-4. Chỉ đọc representation lại có thể thay đổi trạng thái đơn hàng.
-5. Quy tắc hủy đơn bị đặt trong lớp chuyên chuyển đổi dữ liệu.
-6. Khó tạo collection lớn mà không phát sinh N+1 queries.
+1. toModel accepts an ID instead of an object already prepared by a query service.
+2. Every assembly can trigger database queries and network calls.
+3. The outcome depends on CustomerClient latency and failures.
+4. Simply reading a representation can mutate the order's state.
+5. Cancellation rules live inside a class meant for data conversion.
+6. Building large collections without triggering N+1 queries becomes difficult.
 
-Đặc biệt, điều kiện canCancel không nên dẫn tới side effect trong assembler. Việc công bố một action link chỉ mô tả khả năng; nó không phải lệnh thực hiện hành động.
+In particular, a canCancel condition must never cause a side effect inside an assembler. Publishing an action link merely describes a capability; it is not an instruction to execute the action.
 
-## Tách application service và policy
+## Separating application services and policies
 
-Application service điều phối dữ liệu cần cho use case đọc representation. Domain policy hoặc domain model quyết định các điều kiện nghiệp vụ. Assembler nhận kết quả đã chuẩn bị và chỉ chuyển nó thành representation.
+The application service orchestrates the data required for the representation-reading use case. The domain policy or domain model evaluates business conditions. The assembler receives the prepared result and simply turns it into a representation.
 
-Ví dụ một policy thuần:
+Example of a pure policy:
 
 ~~~java
 class OrderPolicy {
@@ -121,9 +121,9 @@ class OrderPolicy {
 }
 ~~~
 
-Policy chỉ đọc trạng thái và trả về quyết định. Nó không tạo link, không phụ thuộc Spring MVC và không biết response sẽ dùng HAL hay media type khác.
+The policy only inspects state and returns a decision. It creates no links, does not depend on Spring MVC, and has no awareness of whether the response uses HAL or another media type.
 
-Query service tải dữ liệu và tạo projection dành cho representation:
+The query service loads data and builds a projection dedicated to the representation:
 
 ~~~java
 import java.math.BigDecimal;
@@ -179,13 +179,13 @@ class OrderQueryService {
 }
 ~~~
 
-Ví dụ giả định repository có truy vấn lấy đủ dữ liệu cần dùng và giới hạn theo tenant ngay ở database. Nếu customer nằm ở service khác, application service có thể điều phối việc lấy dữ liệu theo batch hoặc dùng một read model phù hợp. Không nên gọi service ngoài một lần cho từng item trong assembler.
+This example assumes the repository has a query that fetches all needed data and filters by tenant directly at the database. If customer data resides in another service, the application service can coordinate batch retrieval or use an appropriate read model. Avoid calling an external service once per item inside the assembler.
 
-Projection OrderView chứa kết quả policy canCancel. Giá trị này được tính trong use case đọc, không phải được assembler tự suy ra từ tên role hoặc trạng thái đơn hàng.
+The OrderView projection contains the policy outcome canCancel. This value is computed during the read use case, not inferred by the assembler from role names or order statuses.
 
-## Assembler chỉ ánh xạ và tạo links
+## Keeping the assembler focused on mapping and links
 
-Assembler nhận OrderView, chuyển các field thành response DTO và tạo links từ controller mapping:
+The assembler receives OrderView, maps fields to the response DTO, and builds links from controller mappings:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -223,9 +223,9 @@ class OrderModelAssembler
 }
 ~~~
 
-Assembler không cần biết cách canCancel được tính. Nó chỉ dùng kết quả để quyết định có công bố relation hay không. addIf(...) trì hoãn việc tạo link cho tới khi điều kiện đúng, nhưng quyết định nghiệp vụ đã được chuẩn bị trước khi gọi assembler.
+The assembler does not need to know how canCancel was computed. It uses the boolean solely to decide whether to publish the relation. addIf(...) defers link construction until the condition holds, while the business decision itself was already prepared before calling the assembler.
 
-Controller điều phối hai lớp:
+The controller coordinates the two layers:
 
 ~~~java
 import java.util.UUID;
@@ -273,9 +273,9 @@ class OrderController {
 }
 ~~~
 
-OrderCommandService.cancel(...) phải kiểm tra lại quyền và trạng thái trong use case ghi. canCancel trong projection chỉ giúp representation công bố đúng khả năng tại thời điểm đọc; nó không thay thế authorization trên command endpoint.
+OrderCommandService.cancel(...) must re-check permissions and state inside the write use case. canCancel in the projection only helps the representation advertise accurate capabilities at read time; it does not replace authorization on the command endpoint.
 
-Ví dụ command service dùng lại policy nhưng vẫn tải trạng thái mới nhất trong transaction:
+Example of a command service reusing the policy while loading the latest state inside a transaction:
 
 ~~~java
 import java.util.UUID;
@@ -311,13 +311,13 @@ class OrderCommandService {
 }
 ~~~
 
-Domain method order.cancel() vẫn phải bảo vệ invariant chuyển trạng thái. Nếu nhiều request có thể cập nhật cùng đơn hàng đồng thời, dùng optimistic locking hoặc cơ chế concurrency phù hợp để tránh hai lệnh cùng dựa trên một trạng thái cũ.
+The domain method order.cancel() must still protect state transition invariants. If multiple requests can update the same order concurrently, use optimistic locking or an appropriate concurrency mechanism to avoid acting on stale state.
 
-## Không đưa side effect vào quá trình tạo representation
+## Avoid side effects during representation assembly
 
-Assembler có thể được gọi nhiều lần cho cùng một entity: trong endpoint detail, collection, embedded resource, test hoặc một tác vụ xuất dữ liệu. Vì vậy, toModel(...) nên có tính chất chuyển đổi ổn định: cùng input và cùng request context thì tạo ra representation tương ứng, không làm thay đổi trạng thái nghiệp vụ.
+An assembler may be invoked multiple times for the same entity: in detail endpoints, collections, embedded resources, tests, or export jobs. Therefore, toModel(...) should act as a deterministic transformation: given the same input and request context, it produces the corresponding representation without modifying business state.
 
-Tránh những hành vi sau trong assembler:
+Avoid the following inside an assembler:
 
 ~~~java
 order.cancel();
@@ -326,19 +326,19 @@ paymentClient.refund(order.id());
 eventPublisher.publishEvent(new OrderViewedEvent(order.id()));
 ~~~
 
-Nếu việc đọc resource cần ghi audit log hoặc cập nhật lastViewedAt, hãy thể hiện đó là hành vi của use case trong application service. Đừng giấu side effect trong assembler, vì caller có thể không biết việc tạo JSON đã làm thay đổi dữ liệu.
+If reading a resource must write an audit log or update lastViewedAt, model that explicitly as use-case behavior in the application service. Do not hide side effects inside an assembler, because callers will not expect JSON serialization to mutate data.
 
-Một số thao tác tạo representation có thể cần format ngày, tiền tệ hoặc trạng thái hiển thị. Những phép chuyển đổi thuần, không làm thay đổi domain và không gọi hạ tầng, vẫn có thể đặt trong mapper hoặc assembler nếu đơn giản. Khi logic format lớn hoặc dùng chung, tách thành mapper/presentation component.
+Some representation steps may need to format dates, currencies, or display statuses. Pure conversions that neither mutate the domain nor call infrastructure can remain in a mapper or assembler when simple. When formatting logic grows large or is shared, extract it into a mapper/presentation component.
 
-## Tránh N+1 queries khi tạo collection
+## Avoiding N+1 queries when building collections
 
-Assembler chứa repository thường tạo ra N+1 query:
+An assembler holding repositories frequently triggers N+1 queries:
 
-1. Query lấy danh sách 100 đơn hàng.
-2. toModel của mỗi đơn hàng query thêm customer.
-3. Mỗi lần có thể query shipment, permission hoặc invoice.
+1. A query fetches a list of 100 orders.
+2. Each order's toModel call queries its customer.
+3. Each iteration may also query shipment, permissions, or invoice data.
 
-Thay vì vậy, query service nên lấy dữ liệu cần thiết theo batch, dùng projection, fetch join hoặc query phù hợp. Sau đó assembler chỉ chuyển từng view thành model.
+Instead, the query service should fetch needed data in batches using projections, fetch joins, or targeted queries. Afterward, the assembler simply converts each view into a model.
 
 ~~~java
 import java.util.List;
@@ -354,38 +354,38 @@ CollectionModel<EntityModel<OrderResponse>> collection =
         assembler.toCollectionModel(views);
 ~~~
 
-Nếu cần collection self link hoặc pagination links, controller hoặc một lớp resource assembler có thể bổ sung chúng sau khi collection được tạo. Không truy vấn lại dữ liệu chỉ để tạo link.
+If a collection self link or pagination links are needed, the controller or a dedicated resource assembler can add them after the collection is built. Never re-query data just to construct a link.
 
-Không dùng fetch join tùy tiện với mọi quan hệ khi phân trang. Hãy kiểm tra query plan và số lượng bản ghi thực tế; projection hoặc batch loading thường phù hợp hơn cho read model.
+Do not blindly apply fetch joins to every association when paginating. Check the actual query plan and row counts; projections or batch loading are often better suited for read models.
 
-## Khi cần conditional links theo quyền
+## Handling permission-based conditional links
 
-Conditional links là một phần hợp lệ của representation. Điều cần tránh là để assembler tự xây dựng toàn bộ security policy.
+Conditional links are a valid part of representations. What to avoid is having the assembler build or execute the entire security policy itself.
 
-Có hai cách phổ biến:
+Two common approaches exist:
 
-1. Application query service tính canCancel, canApprove hoặc tập action khả dụng và đưa vào view.
-2. Một policy service chuyên biệt được gọi ở application layer, sau đó kết quả được chuyển vào assembler.
+1. The application query service computes canCancel, canApprove, or the set of available actions and places them in the view.
+2. A dedicated policy service is called at the application layer, and its result is passed into the assembler.
 
-Với collection lớn, không gọi một remote authorization service cho từng item. Hãy dùng batch policy evaluation, scope truy vấn theo tenant hoặc lấy quyền một lần cho request nếu semantics cho phép.
+For large collections, do not call a remote authorization service per item. Use batch policy evaluation, scope queries by tenant, or resolve permissions once per request when semantics permit.
 
-Không nên để assembler tự đọc SecurityContextHolder rồi query role/tenant cho từng item. Cách đó làm phụ thuộc ngầm vào request context, khiến unit test khó hơn và khó tái sử dụng assembler ngoài HTTP request.
+Avoid having the assembler read SecurityContextHolder directly and query roles/tenants per item. Doing so creates hidden dependencies on the request context, making unit tests harder and limiting reuse outside HTTP requests.
 
-Ngay cả khi action link không được công bố, command service vẫn phải kiểm tra lại authorization và domain invariant. Người dùng có thể gọi endpoint trực tiếp hoặc dùng một link đã lưu từ response cũ.
+Even when an action link is omitted, the command service must still verify authorization and domain invariants. Users can call the endpoint directly or follow a link saved from an older response.
 
-## Kiểm thử theo đúng ranh giới
+## Testing along the proper boundaries
 
-Tách test giúp phát hiện lớp nào đang nhận quá nhiều trách nhiệm:
+Separating tests helps detect which layer is taking on too many responsibilities:
 
-| Lớp | Nội dung kiểm thử |
+| Layer | What to test |
 |---|---|
-| Domain policy | Quy tắc quyền, tenant, owner và trạng thái. |
-| Query/application service | Truy vấn đúng phạm vi, kết hợp dữ liệu và trả projection chính xác. |
-| Assembler | Mapping field và thêm/bỏ relation dựa trên projection. |
-| Controller/MockMvc | HTTP status, media type, href và serialization HAL. |
-| Command service | Request trực tiếp vẫn bị từ chối khi thiếu quyền hoặc trạng thái không hợp lệ. |
+| Domain policy | Permission, tenant, owner, and state rules. |
+| Query/application service | Properly scoped queries, data assembly, and accurate projections. |
+| Assembler | Field mapping and adding/omitting relations based on the projection. |
+| Controller/MockMvc | HTTP status, media type, hrefs, and HAL serialization. |
+| Command service | Direct requests are still rejected when permissions are missing or state is invalid. |
 
-Ví dụ unit test policy:
+Example policy unit test:
 
 ~~~java
 @Test
@@ -397,7 +397,7 @@ void cannotCancelOrderFromAnotherTenant() {
 }
 ~~~
 
-Ví dụ test query service xác minh projection chứa kết quả policy:
+Example query service test verifying the projection includes the policy outcome:
 
 ~~~java
 @Test
@@ -412,7 +412,7 @@ void returnsCancelAvailabilityInOrderView() {
 }
 ~~~
 
-Ví dụ MockMvc test xác minh representation:
+Example MockMvc test verifying the representation:
 
 ~~~java
 import java.util.List;
@@ -427,8 +427,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Test fixture cung cấp CurrentUser làm principal và cấu hình query service
-// trả về OrderView có canCancel=true.
+// Test fixture provides CurrentUser as principal and configures the query service
+// to return an OrderView with canCancel=true.
 mockMvc.perform(get("/api/orders/{id}", orderId)
                 .with(authentication(
                         new UsernamePasswordAuthenticationToken(
@@ -441,37 +441,37 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$._links.cancel.href").exists());
 ~~~
 
-Với trường hợp canCancel=false, kiểm tra $._links.cancel không tồn tại. Cần có thêm test POST trực tiếp tới cancel endpoint để xác minh authorization được thực thi ở server, kể cả khi relation bị ẩn.
+For the case where canCancel=false, assert that $._links.cancel does not exist. Also add a direct POST test to the cancel endpoint to verify server-side authorization is enforced even when the relation is hidden.
 
-Không cần mock repository trong assembler test vì assembler không nên phụ thuộc repository. Nếu muốn test URI được tạo đúng từ mapping, dùng MockMvc để có request context thực tế.
+There is no need to mock repositories in assembler tests because the assembler should not depend on repositories. When you want to verify that URIs are generated accurately from controller mappings, use MockMvc so a real request context is present.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Assembler nhận ID rồi tự tải entity:** chuyển truy vấn sang query/application service và truyền projection hoặc entity đã tải vào assembler.
-- **Assembler gọi REST client:** điều phối dữ liệu ngoài ở application layer, ưu tiên batch hoặc read model.
-- **Assembler thay đổi entity:** side effect thuộc command/use case, không thuộc quá trình biểu diễn.
-- **Assembler tự quyết định nghiệp vụ:** đưa policy vào domain/application layer và truyền kết quả vào view.
-- **Assembler tự đọc SecurityContextHolder:** truyền user context rõ ràng vào use case; không tạo phụ thuộc request ngầm.
-- **Assembler tạo N+1 queries:** tải dữ liệu theo batch hoặc projection trước khi gọi toCollectionModel(...).
-- **Dùng link visibility làm authorization:** command endpoint vẫn phải kiểm tra quyền và trạng thái.
-- **Mock quá nhiều trong assembler test:** giữ assembler đơn giản để test mapping; kiểm tra hạ tầng ở query service và HTTP boundary.
-- **Nhồi mọi phép format vào application service:** các chuyển đổi trình bày thuần có thể thuộc mapper/assembler; chỉ tách khi logic đủ phức tạp hoặc dùng chung.
+- **Assembler accepts an ID and loads the entity itself:** move the query to a query/application service and pass the prepared projection or entity to the assembler.
+- **Assembler calls a REST client:** coordinate external data at the application layer, preferring batching or read models.
+- **Assembler mutates entities:** side effects belong to commands/use cases, not representation assembly.
+- **Assembler makes business decisions itself:** place policies in the domain/application layer and pass results in the view.
+- **Assembler reads SecurityContextHolder directly:** pass user context explicitly into the use case; avoid hidden request dependencies.
+- **Assembler triggers N+1 queries:** load data in batches or projections before calling toCollectionModel(...).
+- **Relying on link visibility as authorization:** command endpoints must still check permissions and state.
+- **Excessive mocking in assembler tests:** keep the assembler simple so mapping is easy to test; test infrastructure at the query service and HTTP boundary.
+- **Pushing every formatting helper into application services:** pure presentation conversions can stay in mappers/assemblers; extract them only when logic is complex or shared.
 
-## Quy trình refactor assembler chứa nghiệp vụ
+## Roadmap for refactoring an assembler containing business logic
 
-1. Liệt kê mọi dependency mà assembler đang inject.
-2. Phân loại từng hành vi: query, policy, command, integration call hay mapping.
-3. Chuyển truy vấn và điều phối sang application/query service.
-4. Chuyển invariant và quyết định nghiệp vụ sang domain model hoặc policy.
-5. Tạo projection/view chứa dữ liệu và các kết quả khả năng cần cho representation.
-6. Giữ assembler tập trung vào field mapping và link construction.
-7. Kiểm tra collection path để loại bỏ N+1 queries.
-8. Tách unit test cho policy, application service và assembler; thêm MockMvc contract test.
-9. Xác minh command endpoint vẫn kiểm tra authorization và trạng thái độc lập với links.
+1. List all dependencies currently injected into the assembler.
+2. Classify each behavior: query, policy, command, integration call, or mapping.
+3. Move queries and orchestration into the application/query service.
+4. Move invariants and business decisions into the domain model or policy.
+5. Create a projection/view holding the data and capability flags required by the representation.
+6. Keep the assembler focused on field mapping and link construction.
+7. Audit collection paths to eliminate N+1 queries.
+8. Split unit tests for policies, application services, and assemblers; add MockMvc contract tests.
+9. Verify that command endpoints enforce authorization and state checks independently of links.
 
-Assembler không phải nơi thực hiện use case. Nó là ranh giới chuyển dữ liệu đã được chuẩn bị thành representation mà client có thể hiểu và điều hướng. Khi application service điều phối dữ liệu, domain policy quyết định nghiệp vụ và assembler chỉ ánh xạ cùng tạo links, code dễ kiểm thử hơn, collection tránh được truy vấn lặp và representation không gây side effect bất ngờ.
+An assembler is not the place to execute use cases. It is the boundary that converts prepared data into a representation clients can understand and navigate. When application services coordinate data, domain policies decide business rules, and assemblers focus strictly on mapping and link creation, code becomes easier to test, collections avoid repeated queries, and representations never trigger unexpected side effects.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS Reference Documentation, Representation models: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models
 - Spring HATEOAS API, RepresentationModelAssembler: https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html

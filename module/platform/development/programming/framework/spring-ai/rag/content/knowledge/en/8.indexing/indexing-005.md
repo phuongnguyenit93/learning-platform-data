@@ -1,83 +1,83 @@
-# Phát hiện tài liệu mới, sửa đổi hoặc bị xóa
+# Detecting New, Modified, or Deleted Documents
 
-Kho tri thức của một ứng dụng Retrieval-Augmented Generation (RAG) luôn thay đổi. Tài liệu mới được phát hành, chính sách cũ được cập nhật, tệp bị thu hồi hoặc quyền truy cập thay đổi. Nếu vector store chỉ nhận dữ liệu thêm vào mà không theo dõi thay đổi từ nguồn, kết quả truy xuất có thể chứa nội dung lỗi thời, bản trùng lặp hoặc thông tin đã bị xóa.
+The knowledge base of a Retrieval-Augmented Generation (RAG) application is constantly changing. New documents are published, old policies are updated, files are revoked, or access permissions change. If a vector store only accepts appended data without tracking source changes, retrieval results can contain outdated content, duplicates, or deleted information.
 
-Vì vậy, lập chỉ mục cần có cơ chế đồng bộ vòng đời của tài liệu nguồn với các dữ liệu dẫn xuất như nội dung trích xuất, chunk, embedding và metadata trong chỉ mục. Cơ chế đó phải nhận diện được tài liệu mới, xác định nội dung thực sự thay đổi và xử lý xóa một cách an toàn. Nó cũng cần chịu được event trùng, event đến sai thứ tự, job bị gián đoạn và lỗi tạm thời của nguồn hoặc vector store.
+Therefore, indexing needs a mechanism to synchronize the lifecycle of source documents with derived artifacts such as extracted content, chunks, embeddings, and index metadata. That mechanism must recognize new documents, determine which content genuinely changed, and handle deletions safely. It must also tolerate duplicate events, out-of-order events, interrupted jobs, and transient failures of the source or vector store.
 
-Bài học thuộc chương **Lập chỉ mục** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Indexing** chapter of the **SPRING_AI_RAG** module. The module covers building Retrieval-Augmented Generation applications with Spring AI, combining document loading and splitting, embeddings, vector stores, retrieval, and context augmentation for language models. It emphasizes answer quality evaluation, citations, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Thiết kế cơ chế phát hiện tài liệu mới, sửa đổi, đổi tên và bị xóa.
-- Kết hợp polling, change event và đối soát định kỳ.
-- Dùng version, ETag, timestamp và content hash đúng mục đích.
-- Đồng bộ chunk và embedding theo phiên bản nguồn, tránh dữ liệu cũ xuất hiện trong truy xuất.
-- Xử lý tombstone, event trùng, event sai thứ tự và job có thể chạy lại.
-- Tích hợp quy trình đồng bộ với Spring AI `Document` và `VectorStore`.
+- Design mechanisms to detect new, modified, renamed, and deleted documents.
+- Combine polling, change events, and periodic reconciliation.
+- Use versions, ETags, timestamps, and content hashes for their intended purposes.
+- Synchronize chunks and embeddings by source version, preventing stale data from appearing in retrieval.
+- Handle tombstones, duplicate events, out-of-order events, and safely re-runnable jobs.
+- Integrate synchronization workflows with Spring AI `Document` and `VectorStore`.
 
-## 1. Vì sao cần phát hiện thay đổi ở nguồn?
+## 1. Why Detect Changes at the Source?
 
-Một pipeline RAG thường tạo ra nhiều dữ liệu từ một tài liệu gốc:
+A RAG pipeline typically produces multiple artifacts from one original document:
 
 ```text
-Tài liệu nguồn
-    -> Nội dung trích xuất
-    -> Chunk và metadata
-    -> Embedding
+Source document
+    -> Extracted content
+    -> Chunks and metadata
+    -> Embeddings
     -> Vector store / search index
 ```
 
-Các dữ liệu này là bản dẫn xuất. Khi nguồn thay đổi, chúng cần được cập nhật hoặc loại bỏ theo một quy trình nhất quán. Nếu ứng dụng chỉ thực hiện thao tác thêm, những vấn đề sau có thể xảy ra:
+These artifacts are derived data. When the source changes, they must be updated or removed through a consistent workflow. If the application only performs additions, the following issues arise:
 
-- **Tài liệu mới chưa được tìm thấy:** người dùng hỏi về chính sách vừa phát hành nhưng vector store chưa có nội dung đó.
-- **Nội dung cũ vẫn được trả về:** tài liệu đã sửa nhưng chunk của phiên bản trước vẫn còn trong chỉ mục.
-- **Chunk bị nhân đôi:** mỗi lần chạy job lại thêm một bộ chunk mới mà không nhận diện dữ liệu đã nạp.
-- **Nguồn đã xóa vẫn bị truy xuất:** tệp gốc bị thu hồi nhưng embedding vẫn tồn tại.
-- **Quyền truy cập bị lỗi thời:** tài liệu chuyển từ công khai nội bộ sang giới hạn cho một nhóm, nhưng metadata quyền trên chunk chưa được cập nhật.
-- **Dữ liệu giữa các hệ thống lệch nhau:** kho tài liệu đã cập nhật nhưng vector store chưa hoàn tất đồng bộ.
+- **New documents go unfound:** users ask about a newly published policy, yet the vector store lacks that content.
+- **Old content keeps being returned:** the document was edited, but chunks from the previous version remain in the index.
+- **Chunks get duplicated:** each job run inserts a fresh set of chunks without recognizing already-ingested data.
+- **Deleted sources still get retrieved:** the original file was revoked, yet its embeddings persist.
+- **Access permissions become stale:** a document shifts from company-wide to a restricted group, yet chunk permission metadata goes un-updated.
+- **Systems drift out of sync:** the document repository updated, while the vector store has not finished syncing.
 
-Phát hiện thay đổi là bước điều phối giữa hệ thống nguồn và pipeline ingest. Nó xác định tài liệu nào cần nạp mới, tài liệu nào cần xử lý lại, và tài liệu nào cần ngừng xuất hiện trong kết quả tìm kiếm.
+Change detection coordinates between the source system and the ingestion pipeline. It determines which documents need initial ingestion, which need reprocessing, and which must stop appearing in search results.
 
-## 2. Các trạng thái thay đổi của tài liệu
+## 2. Document Change States
 
-Đối với một nguồn đã được quản lý, có thể phân loại thay đổi như sau:
+For a managed source, changes can be classified as follows:
 
-| Trạng thái | Ý nghĩa | Hành động lập chỉ mục |
+| State | Meaning | Indexing Action |
 |---|---|---|
-| `NEW` | Nguồn chưa có trong trạng thái đồng bộ | Đọc, trích xuất, chia chunk, tạo embedding và ghi chỉ mục |
-| `UNCHANGED` | Nội dung và thuộc tính ảnh hưởng đến chỉ mục không đổi | Bỏ qua embedding; cập nhật lần kiểm tra nếu cần |
-| `MODIFIED` | Nội dung hoặc thuộc tính cần lập chỉ mục đã thay đổi | Tạo bản dẫn xuất mới và thay thế bản cũ |
-| `DELETED` | Nguồn đã bị xóa hoặc thu hồi theo xác nhận đáng tin cậy | Xóa hoặc vô hiệu hóa toàn bộ dữ liệu dẫn xuất theo chính sách |
-| `RENAMED` / `MOVED` | Đường dẫn hoặc tên nguồn thay đổi | Cập nhật định danh vị trí; xác định có cần tạo lại nội dung hay không |
-| `ACCESS_CHANGED` | ACL, tenant, classification hoặc phạm vi truy cập thay đổi | Cập nhật metadata quyền hoặc lập chỉ mục lại theo thiết kế |
-| `ERROR` | Không thể xác định trạng thái do nguồn hoặc hệ thống lỗi | Giữ trạng thái đồng bộ trước đó, ghi lỗi và thử lại theo chính sách |
+| `NEW` | Source is absent from sync state | Read, extract, chunk, embed, and write to index |
+| `UNCHANGED` | Content and index-affecting attributes are unchanged | Skip embedding; update last-checked timestamp if needed |
+| `MODIFIED` | Content or indexable attributes changed | Build new derived artifacts and replace old ones |
+| `DELETED` | Source deleted or revoked per authoritative confirmation | Delete or deactivate all derived data per policy |
+| `RENAMED` / `MOVED` | Source path or name changed | Update location identifier; decide if content regeneration is needed |
+| `ACCESS_CHANGED` | ACL, tenant, classification, or access scope changed | Update permission metadata or re-index per design |
+| `ERROR` | Cannot determine state due to source or system failure | Preserve prior sync state, log error, and retry per policy |
 
-Không phải mọi thay đổi metadata đều yêu cầu tạo embedding mới. Ví dụ, thay đổi tên hiển thị có thể chỉ cần cập nhật metadata; thay đổi nội dung văn bản hoặc cấu hình chunker có thể cần tạo lại chunk và embedding. Thay đổi quyền truy cập thường cần cập nhật bộ lọc hoặc metadata quyền ngay cả khi text không đổi.
+Not every metadata change requires regenerating embeddings. For example, changing a display title may only require a metadata update; changing text content or chunker configuration may require regenerating chunks and embeddings. Changing access permissions typically requires updating filters or permission metadata even when text is unchanged.
 
-Nên lưu trạng thái của nguồn và trạng thái của lần xử lý chỉ mục riêng biệt. Một tài liệu có thể đang ở phiên bản nguồn mới nhất nhưng chỉ mục vẫn đang xử lý, hoặc đã thất bại khi cập nhật. Gộp hai trạng thái thành một cờ `indexed=true/false` sẽ khó biểu diễn các tình huống này.
+Store source state and index-processing state separately. A document may be at the latest source version while the index is still processing or failed to update. Collapsing both states into a single `indexed=true/false` flag makes these scenarios hard to represent.
 
-## 3. Định danh ổn định và dấu vết đồng bộ
+## 3. Stable Identifiers and Sync Watermarks
 
-Để so sánh qua nhiều lần chạy, ứng dụng cần một định danh nguồn ổn định. Không nên dùng riêng tên tệp hoặc đường dẫn làm ID nếu nguồn có thể đổi tên hoặc di chuyển.
+To compare across runs, the application needs a stable source identifier. Avoid relying solely on file names or paths as IDs if sources can be renamed or moved.
 
-Ví dụ một bản ghi quản lý nguồn:
+Example of a source management record:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| `sourceId` | `policy-042` | ID ổn định của tài liệu logic |
-| `sourceUri` | `hr/policies/leave.pdf` | Vị trí hiện tại của nguồn |
-| `sourceVersion` | `v4` | Version hoặc revision do nguồn cung cấp |
-| `etag` | `"a1b2c3"` | Validator do nguồn cung cấp, nếu hỗ trợ |
-| `lastModified` | `2026-10-10T08:30:00Z` | Thời điểm nguồn báo sửa đổi gần nhất |
-| `contentHash` | SHA-256 của nội dung chuẩn hóa | So sánh nội dung thực tế |
-| `metadataHash` | Hash của metadata liên quan đến chỉ mục | Phát hiện thay đổi thuộc tính cần đồng bộ |
-| `pipelineVersion` | `ingestion-v3` | Phiên bản parser/chunker và quy tắc xử lý |
-| `embeddingModel` | ID model và revision | Xác định vector được tạo bởi model nào |
-| `indexedVersion` | `v4` | Phiên bản nguồn đã được đưa vào chỉ mục thành công |
-| `syncStatus` | `SUCCEEDED` | Trạng thái xử lý gần nhất |
-| `checkedAt` | Thời điểm kiểm tra | Theo dõi lần polling gần nhất |
+| `sourceId` | `policy-042` | Stable ID of the logical document |
+| `sourceUri` | `hr/policies/leave.pdf` | Current location of the source |
+| `sourceVersion` | `v4` | Version or revision supplied by the source |
+| `etag` | `"a1b2c3"` | Source-supplied validator, if supported |
+| `lastModified` | `2026-10-10T08:30:00Z` | Last modification timestamp reported by the source |
+| `contentHash` | SHA-256 of normalized content | Compare actual text content |
+| `metadataHash` | Hash of index-relevant metadata | Detect attribute changes needing sync |
+| `pipelineVersion` | `ingestion-v3` | Version of parser/chunker and processing rules |
+| `embeddingModel` | Model ID and revision | Identify which model generated the vectors |
+| `indexedVersion` | `v4` | Source version successfully indexed |
+| `syncStatus` | `SUCCEEDED` | Most recent processing status |
+| `checkedAt` | Inspection timestamp | Track the last polling check |
 
-Định danh chunk nên gắn với tài liệu và phiên bản, ví dụ:
+Chunk identifiers should bind to both document and version, for example:
 
 ```text
 policy-042:v4:chunk:0001
@@ -85,62 +85,62 @@ policy-042:v4:chunk:0002
 policy-042:v4:chunk:0003
 ```
 
-Nhờ đó, ứng dụng có thể xóa hoặc thay thế đúng tập chunk thuộc phiên bản cũ. Nếu chỉ dùng `chunk:0001`, nhiều tài liệu có thể trùng ID. Nếu ID chỉ dựa vào đường dẫn, việc đổi tên có thể tạo bản ghi mới trong khi dữ liệu cũ vẫn còn.
+This lets the application delete or replace the exact chunk set belonging to an old version. Using only `chunk:0001` causes ID collisions across documents. Basing IDs solely on paths can create duplicate records on rename while leaving old data intact.
 
-Với nguồn không có ID ổn định, cần tạo khóa nội bộ từ định danh hệ thống nguồn và một khóa logic đã được xác định. Hash đường dẫn có thể dùng làm một phần khóa vị trí, nhưng không nên mặc định đường dẫn là danh tính lâu dài của tài liệu.
+For sources without stable native IDs, build an internal key from the source system identifier and a well-defined logical key. A path hash can form part of a location key, but paths should not be assumed to represent long-term document identity.
 
-## 4. Phát hiện tài liệu mới
+## 4. Detecting New Documents
 
-Một tài liệu được xem là mới khi hệ thống nguồn trả về một ID chưa có trong sổ đăng ký đồng bộ, hoặc một lần quét đầy đủ xác nhận nguồn tồn tại nhưng chưa có bản ghi tương ứng.
+A document is considered new when the source system returns an ID absent from the sync registry, or when a full scan confirms the source exists without a corresponding record.
 
-Quy trình nạp mới:
+New ingestion workflow:
 
-1. Nhận diện `sourceId` và xác thực quyền đọc nguồn.
-2. Lấy nội dung cùng version, ETag hoặc metadata nguồn nếu có.
-3. Tạo content hash và metadata fingerprint.
-4. Ghi nhận một ingestion job với ID ổn định.
-5. Trích xuất, chuẩn hóa, chia chunk và gắn metadata nguồn.
-6. Tạo embedding và ghi chunk vào vùng chỉ mục dành cho phiên bản mới.
-7. Kiểm tra kết quả, sau đó đánh dấu phiên bản đã lập chỉ mục thành công.
+1. Identify `sourceId` and verify source read permissions.
+2. Fetch content along with version, ETag, or source metadata if available.
+3. Compute the content hash and metadata fingerprint.
+4. Register an ingestion job with a deterministic ID.
+5. Extract, normalize, split into chunks, and attach source metadata.
+6. Generate embeddings and write chunks to the index area for the new version.
+7. Verify results, then mark the version as successfully indexed.
 
-Nếu cùng một event tạo mới được gửi nhiều lần, job phải idempotent. Có thể dùng khóa duy nhất như `(sourceId, sourceVersion, pipelineVersion, embeddingModel)` để nhận diện lần xử lý tương đương. Trước khi tạo thêm dữ liệu, kiểm tra trạng thái job hoặc sử dụng thao tác upsert theo ID chunk.
+If the same creation event is delivered multiple times, the job must be idempotent. A unique key such as `(sourceId, sourceVersion, pipelineVersion, embeddingModel)` can identify equivalent runs. Before generating additional data, check job state or use chunk-ID upsert operations.
 
-## 5. Phát hiện tài liệu sửa đổi
+## 5. Detecting Modified Documents
 
-Không phải cứ `lastModified` thay đổi là nội dung văn bản chắc chắn cần tạo embedding lại. Ngược lại, timestamp không đổi cũng không bảo đảm nội dung không đổi nếu hệ thống nguồn không cập nhật timestamp đúng cách. Nên kết hợp nhiều tín hiệu và xác định rõ độ tin cậy của từng tín hiệu.
+A changed `lastModified` does not always mean text content requires re-embedding. Conversely, an unchanged timestamp does not guarantee unchanged content if the source system updates timestamps inconsistently. Combine multiple signals and clearly define the reliability of each.
 
-### 5.1. Version hoặc revision từ hệ thống nguồn
+### 5.1. Version or revision from the source system
 
-Nếu nguồn cung cấp version tăng đơn điệu, revision ID hoặc sequence number, đây thường là tín hiệu tốt để phát hiện thay đổi. Version cho biết nguồn đã phát hành một revision khác, nhưng ứng dụng vẫn cần quyết định thay đổi đó ảnh hưởng đến text, metadata, quyền hay chỉ trạng thái.
+If the source provides monotonically increasing versions, revision IDs, or sequence numbers, these are usually strong change-detection signals. A version indicates the source published another revision, though the application still decides whether the change affects text, metadata, permissions, or status only.
 
-Ví dụ:
+Example:
 
 ```text
 policy-042: version v3 -> v4
 ```
 
-Khi version thay đổi, ứng dụng lấy bản mới và so sánh hash nội dung cùng metadata cần lập chỉ mục. Không giả định version mới luôn đồng nghĩa nội dung text khác; có thể chỉ có metadata hoặc trạng thái hiệu lực thay đổi.
+When the version changes, the application fetches the new version and compares content hashes alongside indexable metadata. Never assume a new version always implies changed text; only metadata or effective status might have changed.
 
-### 5.2. ETag và conditional request
+### 5.2. ETag and conditional requests
 
-HTTP server có thể cung cấp `ETag` như một validator đại diện cho phiên bản của resource. Ứng dụng lưu ETag sau lần tải thành công và gửi lại trong `If-None-Match` ở lần kiểm tra tiếp theo. Nếu resource không thay đổi theo validator, server có thể trả `304 Not Modified` để tránh tải toàn bộ body.
+An HTTP server can provide an `ETag` as a validator representing a resource's version. The application stores the ETag after a successful fetch and sends it back in `If-None-Match` on the next check. If unchanged according to the validator, the server may return `304 Not Modified` to avoid transferring the full body.
 
 ```http
 GET /documents/policy-042 HTTP/1.1
 If-None-Match: "a1b2c3"
 ```
 
-Kết quả `304 Not Modified` cho biết representation tương ứng chưa thay đổi theo validator. ETag có thể là hash nội dung, nhưng không phải mọi server đều định nghĩa ETag như content hash; không tự diễn giải cấu trúc hoặc so sánh ETag giữa các nguồn khác nhau.
+A `304 Not Modified` response indicates the representation has not changed per the validator. An ETag may be a content hash, though not all servers define ETags as content hashes; do not parse ETag structure or compare ETags across distinct sources.
 
-### 5.3. Last-Modified và If-Modified-Since
+### 5.3. Last-Modified and If-Modified-Since
 
-Một số HTTP source cung cấp `Last-Modified`. Client có thể gửi `If-Modified-Since` để yêu cầu server chỉ trả nội dung khi resource đã thay đổi kể từ thời điểm đã lưu.
+Some HTTP sources supply `Last-Modified`. Clients can send `If-Modified-Since` asking the server to return content only if the resource changed since the saved timestamp.
 
-Timestamp có thể có độ phân giải hạn chế, sai lệch đồng hồ hoặc không được cập nhật đúng. Vì vậy, `Last-Modified` hữu ích cho polling tiết kiệm băng thông nhưng không nên là bằng chứng duy nhất cho tính toàn vẹn của nội dung.
+Timestamps can have coarse resolution, clock skew, or unreliable updates. Thus, `Last-Modified` is helpful for bandwidth-saving polling but should not be the sole proof of content integrity.
 
 ### 5.4. Content hash
 
-Content hash được tính từ byte hoặc nội dung sau một bước chuẩn hóa đã xác định. Nếu hash khác nhau, nội dung đầu vào của phép hash đã thay đổi. Ví dụ dùng SHA-256:
+A content hash is computed from raw bytes or text after a defined normalization step. If hashes differ, the hash input changed. Example using SHA-256:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -155,47 +155,47 @@ static String sha256(String text) throws NoSuchAlgorithmException {
 }
 ```
 
-Hash từ byte gốc phát hiện mọi thay đổi byte, kể cả metadata nhúng hoặc newline. Hash từ văn bản chuẩn hóa chỉ phát hiện thay đổi trong representation sau chuẩn hóa. Hai cách phục vụ mục đích khác nhau; cần ghi rõ hash được tính trên lớp dữ liệu nào.
+Hashing raw bytes detects every byte change, including embedded metadata or newlines. Hashing normalized text detects changes only in the post-normalization representation. Both serve distinct purposes; document clearly which data layer the hash covers.
 
-Không nên chỉ hash nội dung text nếu metadata ảnh hưởng đến kết quả truy xuất hoặc quyền. Có thể tính thêm `metadataHash` từ các trường được chọn như title, source URI, ACL, tenant, classification, trạng thái hiệu lực và các thuộc tính hiển thị nguồn.
+Do not hash text alone if metadata impacts retrieval results or permissions. Compute an additional `metadataHash` over selected fields such as title, source URI, ACL, tenant, classification, effective status, and source display attributes.
 
-## 6. Phân biệt thay đổi nội dung với thay đổi metadata
+## 6. Distinguishing Content Changes from Metadata Changes
 
-Một tài liệu có nhiều thuộc tính. Mỗi thuộc tính có thể tác động đến một phần khác nhau của chỉ mục.
+A document has multiple attributes, each potentially affecting a different part of the index.
 
-| Loại thay đổi | Ví dụ | Hành động gợi ý |
+| Change Type | Example | Suggested Action |
 |---|---|---|
-| Nội dung text | Sửa điều khoản trong PDF | Trích xuất và tạo lại chunk/embedding liên quan |
-| Cấu trúc hoặc parser | Parser mới đọc được bảng trước đây bị bỏ sót | Trích xuất và lập chỉ mục lại theo pipeline version mới |
-| Chunker | Đổi kích thước chunk hoặc chiến lược overlap | Tạo lại chunk và embedding cho tài liệu thuộc phạm vi thay đổi |
-| Embedding model | Chuyển sang model hoặc dimension khác | Re-embed và re-index theo namespace/collection tương thích |
-| Tiêu đề hoặc URI | Đổi tên hiển thị hoặc di chuyển vị trí | Cập nhật metadata hoặc tham chiếu nguồn; không nhất thiết embed lại text |
-| ACL hoặc tenant | Tài liệu chuyển sang nhóm giới hạn | Cập nhật quyền và lọc truy xuất ngay; xác minh không còn truy cập qua metadata cũ |
-| Trạng thái hiệu lực | Chính sách hết hiệu lực | Cập nhật trạng thái để loại khỏi truy xuất hiện hành |
+| Text content | Editing a clause inside a PDF | Extract and regenerate affected chunks/embeddings |
+| Structure or parser | New parser reads a previously missed table | Re-extract and re-index under new pipeline version |
+| Chunker | Changing chunk size or overlap strategy | Regenerate chunks and embeddings for affected scope |
+| Embedding model | Switching to another model or dimension | Re-embed and re-index in a compatible namespace/collection |
+| Title or URI | Renaming display title or moving path | Update metadata or source reference; re-embedding text unnecessary |
+| ACL or tenant | Document moves to a restricted group | Update permissions and retrieval filters immediately; verify old metadata no longer grants access |
+| Effective status | Policy expires | Update status to exclude from active retrieval |
 
-Để phân loại thay đổi, có thể duy trì các fingerprint riêng:
+To classify changes, maintain separate fingerprints:
 
-- `contentHash`: nội dung đã trích xuất và chuẩn hóa.
-- `retrievalMetadataHash`: các metadata dùng để lọc, xếp hạng hoặc hiển thị.
-- `accessPolicyHash`: thông tin tenant, ACL và classification.
-- `pipelineFingerprint`: phiên bản parser, chunker, cấu hình embedding và các quy tắc chuyển đổi.
+- `contentHash`: extracted and normalized content.
+- `retrievalMetadataHash`: metadata used for filtering, ranking, or display.
+- `accessPolicyHash`: tenant, ACL, and classification details.
+- `pipelineFingerprint`: parser version, chunker, embedding config, and transformation rules.
 
-Khi chỉ `accessPolicyHash` thay đổi, ứng dụng phải ưu tiên cập nhật quyền. Không cần tạo embedding mới nếu text và model không đổi, nhưng không được trì hoãn việc cập nhật ACL chỉ vì job embedding chưa chạy.
+When only `accessPolicyHash` changes, prioritize updating permissions. Re-embedding is unnecessary when text and model are unchanged, but never delay ACL updates waiting on an embedding job.
 
-## 7. Phát hiện tài liệu bị xóa
+## 7. Detecting Deleted Documents
 
-Xóa là thay đổi cần xử lý cẩn thận vì nó có thể khiến dữ liệu không còn được phép sử dụng tiếp tục xuất hiện trong câu trả lời. Có hai nguồn tín hiệu thường gặp:
+Deletion must be handled carefully so data no longer authorized for use does not keep appearing in answers. Two common signal sources exist:
 
-1. **Delete event hoặc tombstone:** hệ thống nguồn gửi thông báo rõ ràng rằng `sourceId` đã bị xóa hoặc thu hồi.
-2. **Đối soát danh sách:** ứng dụng quét toàn bộ tập nguồn có thẩm quyền, so sánh với sổ đăng ký và phát hiện ID đã biến mất.
+1. **Delete events or tombstones:** the source system sends explicit notice that `sourceId` was deleted or revoked.
+2. **List reconciliation:** the application scans the authoritative source set, compares against the registry, and identifies vanished IDs.
 
-Không nên coi một lần truy vấn nguồn bị lỗi, timeout, thiếu quyền hoặc trả về danh sách chưa hoàn chỉnh là bằng chứng tài liệu đã bị xóa. Chỉ đánh dấu xóa khi có tín hiệu có thẩm quyền hoặc một lần đối soát đầy đủ đã xác nhận theo chính sách.
+Never treat a failed source query, timeout, missing permission, or incomplete listing as proof a document was deleted. Mark deletion only upon an authoritative signal or a complete reconciliation run confirmed per policy.
 
-### 7.1. Tombstone
+### 7.1. Tombstones
 
-Tombstone là bản ghi cho biết một tài liệu đã bị xóa hoặc ngừng sử dụng. Thay vì xóa ngay mọi dấu vết quản lý, ứng dụng ghi lại sự kiện xóa với ID nguồn, version hoặc sequence, thời điểm và trạng thái xử lý.
+A tombstone is a record stating a document was deleted or retired. Rather than erasing every management trace immediately, the application records the deletion event with source ID, version or sequence, timestamp, and processing status.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -207,36 +207,36 @@ Ví dụ:
 }
 ```
 
-Tombstone giúp xử lý event trùng, ngăn một event cập nhật cũ khôi phục dữ liệu đã xóa và hỗ trợ retry xóa các chunk còn sót. Thời gian lưu tombstone cần phù hợp với thời gian có thể nhận event trễ và yêu cầu kiểm toán.
+Tombstones handle duplicate events, block late update events from resurrecting deleted documents, and support retrying cleanup of leftover chunks. Tombstone retention must span the window during which late events may arrive plus auditing requirements.
 
-### 7.2. Xóa dữ liệu dẫn xuất
+### 7.2. Deleting derived data
 
-Khi xác nhận xóa, ứng dụng cần xác định toàn bộ dữ liệu thuộc `sourceId` và các version của nó:
+Upon confirming deletion, locate all data belonging to `sourceId` and its versions:
 
-- Chunk và vector trong vector store.
-- Bản trích xuất hoặc cache nội dung.
-- Tài liệu trong chỉ mục từ khóa hoặc search engine khác.
-- Bản sao ở các collection, namespace hoặc môi trường thử nghiệm theo phạm vi chính sách.
-- Cache câu trả lời hoặc cache retrieval có thể chứa nội dung đã xóa.
-- Log và trace chứa nội dung nguồn, theo chính sách lưu giữ dữ liệu.
+- Chunks and vectors in the vector store.
+- Extracted text or content caches.
+- Documents in keyword indexes or other search engines.
+- Copies across collections, namespaces, or staging environments within policy scope.
+- Answer caches or retrieval caches that may retain deleted content.
+- Logs and traces containing source content, per data retention policy.
 
-Nếu vector store hỗ trợ xóa theo ID, lưu danh sách ID chunk đã tạo cho mỗi version sẽ giúp xóa chính xác. Nếu xóa theo metadata filter, phải xác nhận filter khớp đúng tài liệu và tenant. Không dùng một filter rộng có thể xóa nhầm dữ liệu của nguồn khác.
+If the vector store supports deletion by ID, storing the chunk ID list generated for each version enables precise removal. If deleting by metadata filter, verify the filter matches the exact document and tenant. Never use a broad filter that could delete another source's data.
 
-Trong Spring AI, `VectorStore` có các thao tác xóa theo ID hoặc filter tùy API và implementation. Cần kiểm tra khả năng của vector store cụ thể, đặc biệt khi xóa theo metadata hoặc khi dữ liệu được lưu ở nhiều collection. Xóa record trong một vector store không tự xóa bản gốc trong object storage hoặc cache của ứng dụng.
+In Spring AI, `VectorStore` exposes deletion by ID or filter depending on the API and implementation. Verify the specific vector store's capabilities, especially for metadata deletion or multi-collection storage. Deleting records in a vector store does not automatically delete original objects in object storage or application caches.
 
-## 8. Polling, event-driven và đối soát định kỳ
+## 8. Polling, Event-Driven, and Periodic Reconciliation
 
-Có ba cách phổ biến để phát hiện thay đổi. Hệ thống thực tế thường kết hợp chúng.
+Three common patterns detect changes. Production systems typically combine them.
 
-| Cơ chế | Cách hoạt động | Ưu điểm | Hạn chế |
+| Mechanism | How It Works | Pros | Cons |
 |---|---|---|---|
-| Polling | Định kỳ hỏi nguồn về danh sách, version hoặc validator | Dễ triển khai với nguồn không có webhook | Có độ trễ phát hiện, tốn request và cần phân trang/đối soát |
-| Change event | Nguồn gửi webhook, message hoặc notification khi thay đổi | Phát hiện nhanh, giảm việc quét toàn bộ | Event có thể trùng, trễ, sai thứ tự hoặc bị mất |
-| Reconciliation | Định kỳ so sánh trạng thái nguồn với trạng thái đã lập chỉ mục | Phát hiện sai lệch do event bị mất hoặc job lỗi | Có thể tốn thời gian với kho lớn; cần snapshot hoặc cursor đáng tin cậy |
+| Polling | Periodically queries the source for lists, versions, or validators | Easy to implement for sources without webhooks | Detection lag, extra requests, needs pagination/reconciliation |
+| Change events | Source emits webhooks, messages, or notifications on change | Fast detection, avoids full scans | Events can duplicate, lag, arrive out of order, or drop |
+| Reconciliation | Periodically compares source state against indexed state | Catches drift from missed events or failed jobs | Expensive on large stores; requires reliable snapshots or cursors |
 
-### 8.1. Polling theo cursor hoặc thời gian
+### 8.1. Cursor- or time-based polling
 
-Nếu nguồn hỗ trợ API liệt kê thay đổi từ một cursor hoặc timestamp, ứng dụng lưu checkpoint sau khi xử lý thành công. Lần chạy tiếp theo tiếp tục từ checkpoint đó.
+If the source exposes an API listing changes since a cursor or timestamp, store a checkpoint after successful processing. The next run resumes from that checkpoint.
 
 ```text
 checkpoint = loadCheckpoint(source)
@@ -249,33 +249,33 @@ for change in changes:
 commitCheckpoint(changes.lastPosition)
 ```
 
-Không cập nhật checkpoint trước khi các thay đổi tương ứng được lưu bền vững hoặc có thể khôi phục. Nếu job dừng giữa chừng, checkpoint sớm có thể khiến những event chưa xử lý bị bỏ qua.
+Never advance the checkpoint before corresponding changes are durably persisted or recoverable. If a job halts midway, premature checkpointing skips unprocessed events.
 
-Với nguồn chỉ hỗ trợ listing, cần xử lý pagination nhất quán. Snapshot có thể thay đổi trong lúc quét; nên dùng cursor/snapshot token của nguồn nếu có. Chỉ kết luận tài liệu bị xóa sau khi hoàn thành toàn bộ lần quét hợp lệ.
+For sources supporting listing only, handle pagination consistently. Snapshots may shift mid-scan; use a source cursor/snapshot token if available. Conclude a document is deleted only after completing a full valid scan.
 
-### 8.2. Change event và webhook
+### 8.2. Change events and webhooks
 
-Event nên chứa ID nguồn, loại thay đổi, version hoặc sequence, thời điểm phát sinh và thông tin định vị cần thiết. Tránh gửi toàn bộ nội dung tài liệu qua event nếu chỉ cần thông báo để worker tải phiên bản mới.
+Events should carry source ID, change type, version or sequence, occurrence timestamp, and locator metadata. Avoid sending entire document bodies inside events when notifying workers to fetch the new version suffices.
 
-Webhook cần xác thực chữ ký hoặc cơ chế xác thực của nguồn, giới hạn kích thước, chống replay và ghi nhận event ID để khử trùng lặp. Khi nhận event, thường nên ghi vào hàng đợi bền vững rồi trả xác nhận nhanh; worker nền mới thực hiện tải, parse, embedding và cập nhật vector store.
+Webhooks must verify signatures or source authentication, bound payload sizes, guard against replay, and record event IDs for deduplication. Upon receiving an event, enqueue it durably and return a quick acknowledgment; background workers then fetch, parse, embed, and update the vector store.
 
 ### 8.3. Reconciliation
 
-Đối soát định kỳ là lớp kiểm tra độc lập với event. Nó có thể phát hiện:
+Periodic reconciliation acts as an independent check alongside events. It detects:
 
-- Nguồn đã thay đổi nhưng webhook bị mất.
-- Job ingest thất bại sau khi nguồn đã phát hành version mới.
-- Chunk cũ còn sót sau lần cập nhật hoặc xóa không hoàn tất.
-- Metadata quyền trong vector store khác với chính sách nguồn.
-- Tài liệu có trong sổ đăng ký nhưng không còn tồn tại ở nguồn có thẩm quyền.
+- Source changes whose webhooks were lost.
+- Ingestion jobs that failed after the source published a new version.
+- Stale chunks left over from incomplete updates or deletions.
+- Permission metadata in the vector store diverging from source policies.
+- Documents present in the registry that no longer exist in the authoritative source.
 
-Reconciliation cần có báo cáo số lượng nguồn, version, chunk và trạng thái; các chênh lệch nên được đưa vào queue xử lý thay vì sửa hàng loạt không có kiểm soát.
+Reconciliation should report source counts, versions, chunks, and states; discrepancies should be queued for repair rather than fixed in uncontrolled bulk sweeps.
 
-## 9. Quy trình đồng bộ có thể chạy lại an toàn
+## 9. Safely Re-runnable Synchronization Workflow
 
-Một quy trình đồng bộ cần chịu được việc worker bị restart, event đến nhiều lần hoặc một bước hoàn thành còn bước kế tiếp thất bại.
+A sync workflow must withstand worker restarts, duplicate event deliveries, or a step succeeding while the next step fails.
 
-Một state machine đơn giản:
+A simple state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -283,64 +283,64 @@ stateDiagram-v2
     DISCOVERED --> FETCHING
     FETCHING --> PROCESSING
     PROCESSING --> STAGING
-    STAGING --> ACTIVE: kiểm tra thành công
-    FETCHING --> RETRY_WAIT: lỗi tạm thời
-    PROCESSING --> RETRY_WAIT: lỗi tạm thời
-    STAGING --> RETRY_WAIT: lỗi ghi chỉ mục
+    STAGING --> ACTIVE: checks passed
+    FETCHING --> RETRY_WAIT: transient error
+    PROCESSING --> RETRY_WAIT: transient error
+    STAGING --> RETRY_WAIT: index write error
     RETRY_WAIT --> FETCHING
     DISCOVERED --> DELETING: tombstone
-    ACTIVE --> DELETING: nguồn bị xóa
-    DELETING --> DELETED: xác minh xóa
-    ACTIVE --> DISCOVERED: phát hiện version mới
+    ACTIVE --> DELETING: source deleted
+    DELETING --> DELETED: deletion verified
+    ACTIVE --> DISCOVERED: new version detected
 ```
 
-Các bước cho một tài liệu sửa đổi:
+Steps for a modified document:
 
-1. **Discover:** nhận event hoặc kết quả polling, xác định `sourceId` và version mới.
-2. **Fetch:** tải đúng representation của version đó; kiểm tra validator và quyền đọc.
-3. **Fingerprint:** tính hash nội dung, metadata và pipeline configuration cần thiết.
-4. **Decide:** phân loại thay đổi để quyết định chỉ cập nhật metadata hay phải trích xuất, chunk và embedding lại.
-5. **Process:** tạo nội dung dẫn xuất và kiểm tra chất lượng.
-6. **Stage:** ghi chunk mới vào vùng chỉ mục chưa được truy xuất công khai hoặc namespace/version mới.
-7. **Validate:** xác nhận số chunk, metadata, embedding dimension và truy xuất thử.
-8. **Activate:** chuyển trạng thái version mới thành hiện hành theo cơ chế nguyên tử hoặc có kiểm soát.
-9. **Retire:** xóa hoặc vô hiệu hóa chunk cũ khi version mới đã sẵn sàng và chính sách cho phép.
-10. **Record:** cập nhật checkpoint, trạng thái job và audit record.
+1. **Discover:** receive event or poll result; determine `sourceId` and new version.
+2. **Fetch:** download the exact representation of that version; verify validators and read permissions.
+3. **Fingerprint:** compute content hash, metadata hash, and required pipeline configuration hash.
+4. **Decide:** classify the change to decide between metadata-only update vs. full re-extraction, re-chunking, and re-embedding.
+5. **Process:** produce derived content and run quality checks.
+6. **Stage:** write new chunks into a non-public index area or new namespace/version.
+7. **Validate:** verify chunk counts, metadata, embedding dimensions, and sample retrieval.
+8. **Activate:** switch the new version to active via an atomic or controlled mechanism.
+9. **Retire:** delete or deactivate old chunks once the new version is ready and policy permits.
+10. **Record:** update checkpoints, job status, and audit records.
 
-Không nên xóa toàn bộ chunk cũ trước khi phiên bản mới đã được xử lý thành công nếu hệ thống cần duy trì khả năng truy xuất liên tục. Với yêu cầu xóa khẩn cấp hoặc thu hồi quyền, ưu tiên vô hiệu hóa truy cập ngay; quy trình tái tạo chỉ mục có thể tiếp tục sau.
+Avoid deleting all old chunks before the new version succeeds if the system needs continuous retrieval availability. For urgent deletions or permission revocations, prioritize blocking access immediately; index cleanup can follow.
 
-## 10. Xử lý event trùng và sai thứ tự
+## 10. Handling Duplicate and Out-of-Order Events
 
-Message broker và webhook thường có thể gửi lại event. Event cũng có thể đến sai thứ tự: thông báo `MODIFIED v4` có thể đến sau `DELETED v5`. Nếu worker chỉ xử lý theo thời điểm nhận, dữ liệu cũ có thể được kích hoạt trở lại.
+Message brokers and webhooks often redeliver events. Events can also arrive out of order: a `MODIFIED v4` notice might arrive after `DELETED v5`. If a worker processes purely by arrival time, old data could be reactivated.
 
-Một số biện pháp:
+Countermeasures include:
 
-- Dùng event ID hoặc idempotency key để khử trùng lặp.
-- So sánh `sourceVersion` hoặc `eventSequence` với trạng thái đã xử lý.
-- Chỉ áp dụng event có version mới hơn theo quy tắc của nguồn.
-- Giữ tombstone để từ chối event cũ hơn có thể khôi phục tài liệu đã xóa.
-- Dùng compare-and-set hoặc transaction khi cập nhật trạng thái hiện hành.
-- Nếu nguồn không có sequence đáng tin cậy, fetch lại trạng thái mới nhất từ nguồn trước khi activate.
+- Deduplicate using event ID or idempotency key.
+- Compare `sourceVersion` or `eventSequence` against processed state.
+- Apply only events with newer versions according to source ordering rules.
+- Retain tombstones to reject older events that would resurrect deleted documents.
+- Use compare-and-set or transactions when updating active state.
+- If the source lacks reliable sequence numbers, re-fetch latest source state before activation.
 
-Ví dụ:
+Example:
 
 ```text
-Đã xử lý: MODIFIED v4
-Event đến: DELETED v5
-Event đến muộn: MODIFIED v4
+Processed: MODIFIED v4
+Incoming event: DELETED v5
+Late event: MODIFIED v4
 
-Kết quả mong muốn:
-    trạng thái vẫn là DELETED v5
-    event MODIFIED v4 được ghi nhận là stale và không activate
+Expected outcome:
+    status remains DELETED v5
+    the MODIFIED v4 event is recorded as stale and not activated
 ```
 
-Không nên dùng timestamp nhận event làm thứ tự duy nhất. Đồng hồ giữa hệ thống có thể lệch, event có thể bị queue giữ lâu và một tài liệu có thể được sửa nhiều lần trong thời gian ngắn.
+Do not rely solely on event receipt timestamps for ordering. Clocks across systems can skew, queues can delay events, and a single document can be edited rapidly multiple times.
 
-## 11. Đồng bộ với Spring AI `Document` và `VectorStore`
+## 11. Syncing with Spring AI `Document` and `VectorStore`
 
-Spring AI cung cấp các abstraction để ứng dụng thao tác với `Document` và `VectorStore`. Phần phát hiện thay đổi thường thuộc service ingest hoặc lớp tích hợp với hệ thống nguồn; `VectorStore` đảm nhiệm lưu, tìm và xóa các bản ghi vector theo khả năng của implementation.
+Spring AI provides abstractions to work with `Document` and `VectorStore`. Change detection typically lives in the ingestion service or source integration layer; `VectorStore` handles storing, searching, and deleting vector records per implementation capabilities.
 
-Một `Document` trong chỉ mục nên giữ metadata truy ngược:
+An indexed `Document` should keep traceable metadata:
 
 ```java
 Map<String, Object> metadata = new HashMap<>();
@@ -352,133 +352,133 @@ metadata.put("isCurrent", true);
 
 Document chunk = Document.builder()
     .id("policy-042:v4:chunk:0001")
-    .text("Nội dung chunk đã được trích xuất và chuẩn hóa...")
+    .text("Extracted and normalized chunk content...")
     .metadata(metadata)
     .build();
 
 vectorStore.add(List.of(chunk));
 ```
 
-Ví dụ minh họa metadata và thao tác thêm; API cụ thể, kiểu metadata filter và khả năng upsert phụ thuộc phiên bản Spring AI cùng vector store được chọn.
+This example illustrates metadata and addition; exact APIs, metadata filter syntax, and upsert support depend on your Spring AI version and chosen vector store.
 
-Khi thay thế phiên bản, ứng dụng cần một cách xác định tập ID chunk cũ. Có thể lưu danh sách ID trong bảng quản lý ingest, hoặc dùng metadata filter nếu vector store hỗ trợ biểu thức lọc chính xác. Ví dụ về thao tác xóa theo ID trong những implementation hỗ trợ:
+When replacing versions, the application needs a way to identify old chunk IDs. Store the ID list in an ingestion tracking table, or use metadata filters if the vector store supports exact filter expressions. Example of ID-based deletion in implementations that support it:
 
 ```java
 vectorStore.delete(oldChunkIds);
 ```
 
-Không nên giả định mọi vector store có cùng semantics khi xóa, cập nhật hoặc filter. Cần kiểm tra implementation cụ thể, đặc biệt nếu thao tác xóa bất đồng bộ hoặc eventual consistency. Sau xóa, nên kiểm tra lại rằng chunk cũ không còn được truy xuất.
+Do not assume every vector store shares identical semantics for delete, update, or filtering. Verify the specific implementation, especially if deletion is asynchronous or eventually consistent. After deleting, re-verify that old chunks no longer appear in retrieval.
 
-Một chiến lược an toàn là dùng collection/namespace hoặc version field riêng cho mỗi đợt index. Khi tất cả chunk mới đã được nạp và kiểm tra, ứng dụng chuyển pointer hoặc trạng thái active sang version mới. Cách activate phụ thuộc kiến trúc; không phải vector store nào cũng hỗ trợ alias hoặc transaction nhiều bản ghi.
+A safe strategy is using a separate collection/namespace or version field per indexing pass. Once all new chunks are loaded and verified, switch the pointer or active flag to the new version. Activation mechanics depend on architecture; not every vector store supports aliases or multi-record transactions.
 
-## 12. Thay đổi quyền truy cập cũng là thay đổi cần đồng bộ
+## 12. Permission Changes Are Also Changes to Sync
 
-Một tài liệu có thể không thay đổi text nhưng quyền truy cập thay đổi. Ví dụ, một quy trình trước đây mọi nhân viên đều xem được nay chỉ dành cho bộ phận nhân sự. Nếu metadata ACL trong vector store vẫn giữ giá trị cũ, người dùng có thể truy xuất chunk mà họ không còn quyền đọc.
+A document's text may stay unchanged while its access permissions change. For example, a procedure previously visible to all employees becomes restricted to HR. If ACL metadata in the vector store retains old values, users can retrieve chunks they are no longer permitted to read.
 
-Khi nhận thay đổi ACL:
+Upon receiving an ACL change:
 
-1. Cập nhật trạng thái quyền trong hệ thống quản lý tài liệu.
-2. Cập nhật hoặc vô hiệu hóa metadata quyền trên toàn bộ chunk của tài liệu.
-3. Bảo đảm truy vấn mới áp dụng bộ lọc từ nguồn quyền đáng tin cậy.
-4. Xóa cache retrieval và cache câu trả lời liên quan nếu chúng có thể chứa dữ liệu đã bị hạn chế.
-5. Kiểm tra bằng danh tính thuộc nhóm được phép và nhóm không được phép.
+1. Update permission state in the document management system.
+2. Update or invalidate permission metadata across all chunks of the document.
+3. Ensure new queries apply filters from a trusted authorization source.
+4. Purge related retrieval and answer caches that might contain restricted data.
+5. Test using identities from both authorized and unauthorized groups.
 
-Đối với thu hồi quyền khẩn cấp, nên có cơ chế deny hoặc block theo `sourceId` ở lớp truy xuất trong khi metadata của toàn bộ chunk đang được cập nhật. Điều này giảm khoảng thời gian dữ liệu cũ còn khả năng được trả về.
+For urgent revocations, enforce a deny/block list by `sourceId` at the retrieval layer while chunk metadata is being updated across the store. This narrows the window during which old permissions could return restricted data.
 
-Không giao việc quyết định quyền cho LLM. Nội dung được truy xuất chỉ là dữ liệu tham khảo; quyền phải được thực thi ở backend trước khi chunk được đưa vào context.
+Never delegate authorization decisions to the LLM. Retrieved content is reference data only; access checks must be enforced in the backend before chunks enter the context.
 
-## 13. Đối soát và kiểm tra tính đầy đủ
+## 13. Reconciliation and Completeness Verification
 
-Một lần đồng bộ được đánh dấu thành công khi trạng thái nguồn và chỉ mục đã đạt điều kiện nhất quán do hệ thống quy định. Chỉ kiểm tra rằng `VectorStore.add` không ném exception là chưa đủ.
+A sync run is marked successful only when source state and index state satisfy system-defined consistency conditions. Checking only that `VectorStore.add` throws no exception is insufficient.
 
-Các kiểm tra nên có:
+Recommended checks:
 
-- Số chunk dự kiến và số chunk thực tế đã lưu.
-- ID chunk không trùng và tất cả đều liên kết đúng `sourceId`, version.
-- Metadata nguồn, vị trí, tenant và ACL đầy đủ.
-- Embedding có đúng dimension và được tạo bởi model đã cấu hình.
-- Truy xuất thử trả về chunk mới theo câu hỏi đại diện.
-- Chunk của version cũ không còn xuất hiện trong truy xuất hiện hành.
-- Tài liệu bị xóa không còn vector hoặc cache trong phạm vi cần xóa.
-- Checkpoint chỉ tiến lên sau khi công việc tương ứng đã được ghi nhận bền vững.
+- Expected chunk count vs. actual persisted chunk count.
+- Non-duplicate chunk IDs all linked to the right `sourceId` and version.
+- Complete source, positional, tenant, and ACL metadata.
+- Embeddings have matching dimensions and were generated by the configured model.
+- Sample retrieval returns new chunks for representative queries.
+- Chunks from old versions no longer surface in active retrieval.
+- Deleted documents leave no remaining vectors or caches in scope.
+- Checkpoints advance only after corresponding work is durably recorded.
 
-Nên định kỳ so sánh danh sách nguồn hiện tại với bảng quản lý ingest, và so sánh ID chunk được quản lý với các ID trong vector store nếu hạ tầng hỗ trợ. Chênh lệch cần được đưa vào hàng đợi sửa chữa, có audit log và có giới hạn tốc độ để tránh tạo một đợt re-index ngoài dự kiến.
+Periodically compare current source listings against the ingestion tracking table, and compare tracked chunk IDs against vector store IDs if infrastructure permits. Queue discrepancies for repair with audit logging and rate limits to prevent unexpected re-index storms.
 
-## 14. Quan sát pipeline và xử lý lỗi
+## 14. Pipeline Observability and Error Handling
 
-Để theo dõi quá trình đồng bộ, nên ghi nhận:
+To monitor synchronization, track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Sources discovered | Số nguồn được phát hiện trong khoảng thời gian |
-| New / modified / deleted | Số nguồn theo từng loại thay đổi |
-| Unchanged ratio | Tỷ lệ nguồn không cần xử lý lại |
-| Ingestion lag | Thời gian từ khi nguồn thay đổi đến khi chỉ mục được activate |
-| Processing duration | Thời gian fetch, parse, chunk, embed và write |
-| Failed jobs / retries | Số job lỗi và số lần thử lại |
-| Orphan chunks | Chunk không còn nguồn quản lý tương ứng |
-| Stale versions | Chunk thuộc version không còn hiện hành |
-| Deletion completion time | Thời gian từ tombstone đến khi xóa được xác minh |
-| ACL propagation lag | Độ trễ cập nhật quyền từ nguồn xuống chỉ mục |
+| Sources discovered | Number of sources discovered in the interval |
+| New / modified / deleted | Source counts by change category |
+| Unchanged ratio | Share of sources requiring no reprocessing |
+| Ingestion lag | Time from source change until index activation |
+| Processing duration | Duration of fetch, parse, chunk, embed, and write |
+| Failed jobs / retries | Failed job count and retry count |
+| Orphan chunks | Chunks lacking a corresponding managed source |
+| Stale versions | Chunks belonging to non-current versions |
+| Deletion completion time | Time from tombstone until verified deletion |
+| ACL propagation lag | Delay updating permissions from source to index |
 
-Các lỗi như timeout, lỗi mạng, rate limit hoặc lỗi vector store tạm thời có thể retry có giới hạn. Lỗi parse, charset, schema hoặc quyền truy cập cần phân loại riêng để sửa nguyên nhân. Không đánh dấu nguồn đã xóa chỉ vì không tải được nó trong một lần fetch.
+Transient errors such as timeouts, network glitches, rate limits, or temporary vector store errors can use bounded retries. Parse, charset, schema, or permission errors must be categorized separately to fix root causes. Never mark a source deleted solely because a single fetch failed.
 
-Log và trace nên có `sourceId`, version, event ID, job ID, pipeline version, số chunk và mã lỗi. Hạn chế ghi toàn bộ nội dung tài liệu hoặc thông tin cá nhân vào log. Bảo vệ checkpoint, tombstone và bảng trạng thái vì chúng quyết định dữ liệu nào được đưa vào chỉ mục.
+Logs and traces should include `sourceId`, version, event ID, job ID, pipeline version, chunk count, and error codes. Avoid logging full document text or personal information. Protect checkpoints, tombstones, and state tables since they govern what enters the index.
 
-## 15. Ví dụ xuyên suốt: cập nhật chính sách nghỉ phép
+## 15. End-to-End Example: Updating a Leave Policy
 
-Giả sử hệ thống lưu chính sách nghỉ phép `leave-policy` và vector store hiện chứa các chunk của version `v3`.
+Suppose the system stores a leave policy `leave-policy` and the vector store currently holds chunks for version `v3`.
 
-**Tài liệu được sửa đổi:**
+**Document modified:**
 
-1. Nguồn phát event `MODIFIED` với version `v4`.
-2. Worker kiểm tra event ID và version; event đã xử lý thì bỏ qua.
-3. Worker tải nội dung `v4`, tính hash và phát hiện text thay đổi.
-4. Pipeline trích xuất, chuẩn hóa, chunk và tạo embedding cho `v4`.
-5. Các chunk mới được ghi vào vùng staging với `sourceVersion=v4`.
-6. Hệ thống kiểm tra số chunk, metadata, quyền và truy xuất mẫu.
-7. Chuyển `v4` thành phiên bản hiện hành; `v3` bị loại khỏi truy xuất và được xóa theo chính sách.
-8. Ghi trạng thái `SUCCEEDED` cùng checkpoint.
+1. Source emits a `MODIFIED` event with version `v4`.
+2. Worker checks event ID and version; already-processed events are skipped.
+3. Worker downloads `v4` content, hashes it, and detects text changes.
+4. Pipeline extracts, normalizes, chunks, and embeds `v4`.
+5. New chunks are written to staging with `sourceVersion=v4`.
+6. System validates chunk counts, metadata, permissions, and sample retrieval.
+7. Switches `v4` to active; `v3` is excluded from retrieval and deleted per policy.
+8. Persists `SUCCEEDED` status alongside the checkpoint.
 
-**Tài liệu bị xóa:**
+**Document deleted:**
 
-1. Nguồn gửi tombstone `DELETED` cho `leave-policy` ở sequence mới hơn.
-2. Worker ghi tombstone và ngăn event `MODIFIED v3` đến muộn activate lại tài liệu.
-3. Lớp truy xuất chặn `sourceId=leave-policy` ngay theo chính sách thu hồi.
-4. Worker xóa toàn bộ chunk và cache liên quan đến các version.
-5. Reconciliation xác nhận không còn chunk có thể truy xuất và đánh dấu `DELETED`.
+1. Source sends a `DELETED` tombstone for `leave-policy` at a newer sequence.
+2. Worker persists the tombstone and prevents a late `MODIFIED v3` event from reactivating the document.
+3. Retrieval layer immediately blocks `sourceId=leave-policy` per revocation policy.
+4. Worker deletes all chunks and caches across versions.
+5. Reconciliation confirms zero retrievable chunks remain and marks `DELETED`.
 
-Nếu bước xóa vector store gặp lỗi tạm thời, tombstone vẫn giữ trạng thái chặn truy xuất và job xóa được retry. Nhờ vậy, tài liệu không quay trở lại chỉ vì một thao tác cleanup chưa hoàn tất.
+If vector store deletion hits a transient error, the tombstone preserves the retrieval block while the deletion job retries. Thus, a document never resurfaces due to an incomplete cleanup operation.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Chỉ cần thêm tài liệu mới vào vector store | Phải phát hiện sửa đổi và xóa để tránh nội dung cũ hoặc đã thu hồi |
-| Timestamp thay đổi luôn có nghĩa text thay đổi | Có thể chỉ thay metadata; cần fingerprint theo lớp dữ liệu |
-| Timestamp không đổi nghĩa là nội dung không đổi | Nguồn có thể không cập nhật timestamp đúng; hash hoặc version có thể cần thiết |
-| ETag luôn là content hash | ETag là validator theo semantics của server; không tự giả định cách tạo |
-| Không thấy tài liệu trong một lần listing là đã xóa | Listing có thể lỗi, phân trang chưa hết hoặc thiếu quyền; cần xác nhận bằng snapshot/đối soát đầy đủ |
-| Event chỉ đến một lần và đúng thứ tự | Event có thể trùng, trễ hoặc sai thứ tự; cần idempotency và version/sequence |
-| Xóa tài liệu gốc tự xóa embedding | Dữ liệu dẫn xuất cần được xóa hoặc vô hiệu hóa riêng |
-| Chỉ text thay đổi mới cần cập nhật index | ACL, tenant, trạng thái hiệu lực, parser hoặc embedding model cũng có thể yêu cầu đồng bộ |
-| Job ingest thành công khi vector store nhận lệnh add | Cần xác minh đủ chunk, metadata, version và khả năng truy xuất |
+| Only adding new documents to the vector store is enough | Modifications and deletions must be detected to avoid stale or revoked content |
+| A changed timestamp always means text changed | Only metadata may have changed; fingerprint per data layer |
+| An unchanged timestamp means content is unchanged | Sources may fail to update timestamps; hashes or versions may be needed |
+| An ETag is always a content hash | ETag is a server-defined validator; never assume how it is constructed |
+| Missing from one listing means deleted | Listings may error, truncate pagination, or lack permissions; confirm via full snapshot/reconciliation |
+| Events arrive once and in order | Events can duplicate, lag, or reorder; enforce idempotency and version/sequence |
+| Deleting the source automatically deletes embeddings | Derived data must be deleted or invalidated separately |
+| Only text edits require index updates | ACL, tenant, effective status, parser, or embedding model changes may also require sync |
+| Ingestion succeeded once vector store accepts add | Verify chunk counts, metadata, version, and retrievability |
 
-## 17. Checklist triển khai đồng bộ tài liệu
+## 17. Document Sync Implementation Checklist
 
-- [ ] Có ID ổn định cho từng tài liệu nguồn.
-- [ ] Lưu version, ETag hoặc validator phù hợp với khả năng của nguồn.
-- [ ] Có content hash và fingerprint cho metadata/pipeline khi cần.
-- [ ] Phân loại rõ `NEW`, `UNCHANGED`, `MODIFIED`, `DELETED` và `ACCESS_CHANGED`.
-- [ ] Kết hợp event hoặc polling với reconciliation định kỳ.
-- [ ] Xác nhận đầy đủ trước khi kết luận tài liệu đã bị xóa.
-- [ ] Có tombstone và cơ chế chống event cũ khôi phục tài liệu.
-- [ ] Job ingest idempotent, có checkpoint và trạng thái bền vững.
-- [ ] Chunk ID gắn với source ID và version.
-- [ ] Phiên bản mới được kiểm tra trước khi activate; version cũ được retire theo chính sách.
-- [ ] Xóa chunk, vector, cache và bản sao dẫn xuất theo đúng phạm vi.
-- [ ] Thay đổi ACL được lan truyền kịp thời và kiểm tra ở backend.
-- [ ] Có đối soát orphan chunk, stale version và trạng thái xóa.
-- [ ] Theo dõi ingestion lag, retry, deletion completion và ACL propagation.
+- [ ] Stable ID exists for every source document.
+- [ ] Version, ETag, or validator stored according to source capabilities.
+- [ ] Content hashes and metadata/pipeline fingerprints computed where needed.
+- [ ] Clear classification of `NEW`, `UNCHANGED`, `MODIFIED`, `DELETED`, and `ACCESS_CHANGED`.
+- [ ] Events or polling paired with periodic reconciliation.
+- [ ] Authoritative confirmation required before concluding a document is deleted.
+- [ ] Tombstones and safeguards block stale events from restoring deleted docs.
+- [ ] Ingestion jobs are idempotent with checkpoints and durable state.
+- [ ] Chunk IDs bind to source ID and version.
+- [ ] New versions are verified before activation; old versions retired per policy.
+- [ ] Chunks, vectors, caches, and derived copies deleted within proper scope.
+- [ ] ACL changes propagate promptly and are enforced in the backend.
+- [ ] Reconciliation checks for orphan chunks, stale versions, and deletion status.
+- [ ] Ingestion lag, retries, deletion completion, and ACL propagation monitored.
 
-Phát hiện tài liệu mới, sửa đổi hoặc bị xóa là một phần thiết yếu của vận hành RAG liên tục. Hãy dùng ID nguồn ổn định, version hoặc validator, content hash và metadata fingerprint để xác định đúng phạm vi thay đổi; kết hợp event, polling và reconciliation; xử lý job theo cách idempotent; đồng thời dùng tombstone để bảo vệ trạng thái xóa. Khi tích hợp Spring AI `Document` và `VectorStore`, mỗi chunk cần truy ngược được về nguồn và version để ứng dụng cập nhật, thu hồi, phân quyền và kiểm chứng chỉ mục một cách đáng tin cậy.
+Detecting new, modified, or deleted documents is essential for continuous RAG operations. Use stable source IDs, versions or validators, content hashes, and metadata fingerprints to scope changes accurately; combine events, polling, and reconciliation; run jobs idempotently; and guard deletions with tombstones. When integrating Spring AI `Document` and `VectorStore`, every chunk must trace back to its source and version so the application can reliably update, revoke, authorize, and verify the index.

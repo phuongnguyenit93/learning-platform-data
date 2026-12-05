@@ -1,32 +1,32 @@
-# Định danh tham chiếu, dữ liệu dẫn xuất và tránh sao chép quá nhiều dữ liệu
+# Reference Identifiers, Derived Data, and Avoiding Excessive Data Duplication
 
-Khi dùng Spring Session, dữ liệu phiên có thể được lưu trong Redis hoặc JDBC để nhiều instance của ứng dụng cùng đọc và cập nhật. Mỗi thuộc tính đặt vào `HttpSession` vì thế trở thành dữ liệu cần được tuần tự hóa, truyền qua mạng hoặc ghi xuống kho lưu trữ, rồi đọc lại trong những request tiếp theo. Thiết kế tốt thường giữ session nhỏ: lưu các định danh cần thiết và một ít trạng thái giao diện; truy vấn dữ liệu nghiệp vụ từ nơi đang quản lý dữ liệu đó.
+When using Spring Session, session data can be stored in Redis or JDBC so multiple application instances can read and update it together. Every attribute placed in `HttpSession` therefore becomes data that must be serialized, transmitted over the network or written to the store, and read back on subsequent requests. Good design usually keeps the session small: store the necessary identifiers and a bit of UI state; query business data from wherever that data is managed.
 
-Bài này tập trung vào cách chọn dữ liệu đưa vào session, cách dùng định danh tham chiếu an toàn, cách cân nhắc dữ liệu dẫn xuất và cách tránh sao chép nguyên đối tượng nghiệp vụ. Các nguyên tắc áp dụng cho Spring Session khi dùng kho chia sẻ như Redis hoặc JDBC, dù cấu hình Servlet, cookie và repository cụ thể của ứng dụng có thể khác nhau.
+This article focuses on how to choose data to place in the session, how to use reference identifiers safely, how to evaluate derived data, and how to avoid copying entire business objects. These principles apply to Spring Session when using a shared store such as Redis or JDBC, even though specific Servlet, cookie, and repository configurations may vary by application.
 
-## 1. Phân biệt session ID, định danh tham chiếu và dữ liệu phiên
+## 1. Distinguishing session ID, reference identifiers, and session data
 
-Ba khái niệm này có liên quan nhưng không thể thay thế cho nhau.
+These three concepts are related, not interchangeable.
 
-| Thành phần | Ví dụ | Mục đích | Nơi nên quản lý |
+| Component | Example | Purpose | Where it should be managed |
 |---|---|---|---|
-| Session ID | Giá trị opaque trong cookie phiên | Giúp máy chủ tìm đúng phiên của trình duyệt | Cookie và Spring Session repository |
-| Định danh tham chiếu | `userId`, `cartId`, `workflowId`, `tenantId` | Trỏ đến một bản ghi hoặc ngữ cảnh nghiệp vụ | Session có thể giữ ID; kho dữ liệu nghiệp vụ giữ bản ghi |
-| Dữ liệu dẫn xuất | Tên hiển thị, locale, bước hiện tại, bản tóm tắt quyền | Giúp tránh tính toán hoặc truy vấn lặp lại | Có thể lưu tạm trong session nếu chấp nhận được độ cũ |
+| Session ID | Opaque value in the session cookie | Helps the server locate the browser's session | Cookie and Spring Session repository |
+| Reference identifier | `userId`, `cartId`, `workflowId`, `tenantId` | Points to a business record or context | Session can hold the ID; business store holds the record |
+| Derived data | Display name, locale, current step, permission summary | Helps avoid repeated computation or queries | Can be temporarily stored in the session if staleness is acceptable |
 
-**Session ID không phải là định danh người dùng hoặc dữ liệu nghiệp vụ.** Trình duyệt gửi cookie phiên; Spring Session dùng giá trị đó để tìm phiên trong repository. Khi chạy nhiều instance, instance nhận request có thể tải cùng phiên từ kho chia sẻ. Không nên tự phân tích, sửa, dùng lại hoặc coi session ID là một mã định danh nghiệp vụ.
+**The session ID is not a user identifier or business data.** The browser sends the session cookie; Spring Session uses that value to look up the session in the repository. When running multiple instances, whichever instance receives a request can load the same session from the shared store. Do not parse, modify, reuse, or treat the session ID as a business identifier.
 
-**Định danh tham chiếu là giá trị ứng dụng lưu bên trong session.** Ví dụ, session có thể giữ ID của giỏ hàng đang được chọn. Bản thân giỏ hàng vẫn nằm trong cơ sở dữ liệu nghiệp vụ. Khi cần hiển thị giỏ hàng, ứng dụng dùng ID để tải dữ liệu và kiểm tra người dùng hiện tại có quyền truy cập hay không.
+**A reference identifier is a value the application stores inside the session.** For example, the session can hold the ID of the currently selected shopping cart. The cart itself remains in the business database. When displaying the cart, the application uses the ID to load the data and verify whether the current user has permission to access it.
 
-**Dữ liệu dẫn xuất là bản sao hoặc kết quả tính từ dữ liệu khác.** Ví dụ, tên hiển thị được suy ra từ hồ sơ người dùng; quyền hiệu lực được suy ra từ vai trò và chính sách; tổng tiền được tính từ các dòng hàng. Những giá trị này có thể hữu ích để tối ưu một số luồng, nhưng cần có chiến lược làm mới và kiểm tra tính hợp lệ.
+**Derived data is a copy or result computed from other data.** For example, a display name derived from the user profile; effective permissions derived from roles and policies; totals computed from line items. Such values can be helpful for optimizing certain flows, but require a refresh and validation strategy.
 
-Một quy tắc dễ áp dụng là: session giữ ngữ cảnh của một phiên tương tác; cơ sở dữ liệu hoặc dịch vụ miền giữ trạng thái nghiệp vụ có thẩm quyền.
+An easy rule to apply is: the session holds the context of an interaction session; the database or domain service holds the authoritative business state.
 
-## 2. Ưu tiên lưu định danh tham chiếu
+## 2. Prefer storing reference identifiers
 
-Thay vì lưu cả đối tượng `Cart`, session chỉ cần giữ `cartId`. Cách này giảm kích thước phiên, tránh tuần tự hóa cả đồ thị đối tượng và giúp dữ liệu mới nhất luôn được lấy từ nguồn có thẩm quyền.
+Instead of storing the entire `Cart` object, the session only needs to hold `cartId`. This reduces session size, avoids serializing an entire object graph, and ensures the freshest data is always retrieved from the authoritative source.
 
-Ví dụ, khi người dùng chọn giỏ hàng, ứng dụng kiểm tra quyền truy cập trước rồi mới lưu tham chiếu:
+For example, when a user selects a cart, the application verifies access permissions first and then stores the reference:
 
 ```java
 public final class SessionAttributeNames {
@@ -44,7 +44,7 @@ public void selectCart(
         HttpSession session,
         @AuthenticationPrincipal AppPrincipal principal) {
 
-    // Phải xác nhận giỏ hàng thuộc quyền truy cập của người dùng hiện tại.
+    // Must verify that the cart is accessible by the current user.
     Cart cart = cartService.requireAccessible(cartId, principal.userId());
 
     session.setAttribute(
@@ -53,7 +53,7 @@ public void selectCart(
 }
 ```
 
-Khi xử lý request sau, ứng dụng đọc ID, kiểm tra định dạng và yêu cầu dịch vụ nghiệp vụ tải giỏ hàng theo người dùng hiện tại:
+When handling a subsequent request, the application reads the ID, validates the format, and asks the business service to load the cart for the current user:
 
 ```java
 @GetMapping("/cart")
@@ -65,7 +65,7 @@ public CartView currentCart(
             SessionAttributeNames.ACTIVE_CART_ID);
 
     if (!(value instanceof String cartIdText)) {
-        throw new IllegalStateException("Chưa có giỏ hàng đang hoạt động");
+        throw new IllegalStateException("No active cart");
     }
 
     final UUID cartId;
@@ -73,197 +73,196 @@ public CartView currentCart(
         cartId = UUID.fromString(cartIdText);
     } catch (IllegalArgumentException ex) {
         session.removeAttribute(SessionAttributeNames.ACTIVE_CART_ID);
-        throw new IllegalStateException("Định danh giỏ hàng trong phiên không hợp lệ", ex);
+        throw new IllegalStateException("Invalid cart identifier in session", ex);
     }
 
-    // Dịch vụ phải kiểm tra quyền sở hữu hoặc quyền truy cập ở mỗi lần tải.
+    // The service must verify ownership or access rights on every load.
     return cartService.getViewForUser(cartId, principal.userId());
 }
 ```
 
-`AppPrincipal`, `CartService` và các kiểu trả về trong ví dụ là kiểu của ứng dụng minh họa. Điểm quan trọng là `getViewForUser` phải thực hiện kiểm tra quyền trên dữ liệu hiện tại. Việc một ID xuất hiện trong session không chứng minh người dùng được phép đọc bản ghi đó.
+`AppPrincipal`, `CartService`, and the return types in the example are illustrative application types. The key point is that `getViewForUser` must perform authorization checks against the current data. The mere presence of an ID in the session does not prove the user is permitted to read that record.
 
-### Những nguyên tắc khi dùng tham chiếu
+### Principles when using references
 
-- **Kiểm tra quyền ở nơi tải dữ liệu.** Kiểm tra lúc lưu ID là cần thiết, nhưng quyền có thể thay đổi sau đó. Mỗi thao tác đọc hoặc ghi vẫn phải kiểm tra người dùng, tenant và trạng thái bản ghi.
-- **Không xem ID khó đoán là cơ chế phân quyền.** UUID hoặc ID opaque có thể giảm khả năng dò đoán, nhưng không thay thế kiểm tra quyền truy cập.
-- **Xử lý tham chiếu hết hiệu lực.** Bản ghi có thể bị xóa, đóng, chuyển chủ sở hữu hoặc hết hạn trong khi session vẫn còn. Ứng dụng cần xóa thuộc tính không còn hợp lệ và phản hồi theo quy tắc nghiệp vụ.
-- **Dùng định dạng ổn định.** Chuỗi UUID, mã trạng thái ngắn hoặc kiểu vô hướng đơn giản thường dễ tuần tự hóa và tương thích giữa các phiên bản ứng dụng hơn đối tượng phức tạp.
-- **Đặt tên thuộc tính có namespace.** Các tên như `app.activeCartId` hoặc `app.checkout.step` giảm nguy cơ va chạm với thuộc tính do thư viện hoặc phần khác của ứng dụng đặt.
+- **Check permissions where data is loaded.** Checking when storing the ID is necessary, but permissions can change afterward. Every read or write operation must still verify the user, tenant, and record state.
+- **Do not treat hard-to-guess IDs as an authorization mechanism.** UUIDs or opaque IDs reduce guessability, but they do not replace access control checks.
+- **Handle stale or invalid references.** A record may be deleted, closed, transferred to another owner, or expired while the session remains active. The application should remove invalid attributes and respond according to business rules.
+- **Use stable formats.** UUID strings, short status codes, or simple scalar types generally serialize more easily and remain more compatible across application versions than complex objects.
+- **Namespace attribute names.** Names like `app.activeCartId` or `app.checkout.step` reduce the risk of colliding with attributes set by libraries or other parts of the application.
 
-Với người dùng đã đăng nhập bằng Spring Security, danh tính thường đã có trong `SecurityContext` được tích hợp với session. Trước khi thêm `userId` riêng vào session, hãy xác định rõ lý do. Nếu chỉ cần biết người dùng hiện tại, hãy lấy danh tính từ principal hoặc dịch vụ bảo mật đang dùng. Lưu trùng một giá trị có thẩm quyền ở hai nơi tạo thêm nguy cơ không đồng nhất.
+For users logged in with Spring Security, identity is typically already present in the session-integrated `SecurityContext`. Before adding a separate `userId` to the session, establish a clear reason. If you only need to know the current user, retrieve the identity from the principal or active security service. Duplicating an authoritative value in two places introduces inconsistency risk.
 
-## 3. Dùng dữ liệu dẫn xuất có chủ đích
+## 3. Use derived data intentionally
 
-Không phải dữ liệu nào không phải nguồn gốc cũng cần loại bỏ khỏi session. Một số giá trị nhỏ, ít thay đổi và có chi phí tính toán hoặc truy vấn đáng kể có thể được lưu như snapshot. Quyết định này cần dựa trên ba câu hỏi:
+Not all non-authoritative data has to be excluded from the session. Certain small values that change infrequently and carry meaningful computation or query cost can be stored as a snapshot. This decision should be based on three questions:
 
-1. Giá trị có thay đổi thường xuyên không?
-2. Nếu giá trị cũ được dùng thêm một khoảng thời gian, hậu quả là gì?
-3. Có cách đơn giản và đáng tin cậy để làm mới hoặc vô hiệu hóa giá trị không?
+1. Does the value change frequently?
+2. If an older value continues to be used for a period of time, what is the impact?
+3. Is there a simple and reliable way to refresh or invalidate the value?
 
-Ví dụ:
+Examples:
 
-| Dữ liệu | Có thể lưu trong session? | Cách xử lý |
+| Data | Suitable to store in session? | How to handle |
 |---|---|---|
-| Locale hoặc chủ đề giao diện | Thường phù hợp | Cập nhật khi người dùng đổi tùy chọn |
-| Bước hiện tại của một wizard ngắn | Phù hợp nếu trạng thái nhỏ | Kiểm tra bước hợp lệ; lưu dữ liệu quan trọng lâu dài ở nơi bền vững |
-| Tên hiển thị | Có thể, nếu chấp nhận trễ | Làm mới khi hồ sơ đổi hoặc khi tải hồ sơ |
-| Danh sách quyền | Chỉ khi có chính sách snapshot rõ ràng | Có phiên bản hoặc thời hạn ngắn; kiểm tra lại khi quyền thay đổi |
-| Số dư, giá, tồn kho, trạng thái thanh toán | Không nên dùng snapshot làm căn cứ quyết định | Đọc từ nguồn nghiệp vụ có thẩm quyền khi xử lý |
-| Kết quả tìm kiếm lớn | Không phù hợp | Lưu tiêu chí tìm kiếm hoặc mã truy vấn; tải kết quả theo nhu cầu |
+| UI locale or theme | Usually suitable | Update when the user changes preferences |
+| Current step of a short wizard | Suitable if state is small | Validate the step; store important long-term data durably |
+| Display name | Possible, if delay is acceptable | Refresh when the profile changes or when loading the profile |
+| Permission list | Only with a clear snapshot policy | Include version or short lifetime; re-check when permissions change |
+| Balance, price, inventory, payment status | Should not use snapshots for decisions | Read from the authoritative business source during processing |
+| Large search results | Not suitable | Store search criteria or a query ID; load results on demand |
 
-Ví dụ lưu locale:
+Example storing locale:
 
 ```java
 session.setAttribute("app.uiLocale", locale.toLanguageTag());
 ```
 
-Giá trị này nhỏ, không nhạy cảm và thường chỉ thay đổi khi người dùng chủ động chọn ngôn ngữ. Trái lại, nếu lưu danh sách quyền vào session, ứng dụng phải tính đến trường hợp quản trị viên thu hồi quyền trong khi session cũ vẫn tồn tại.
+This value is small, non-sensitive, and typically changes only when the user explicitly selects a language. By contrast, if storing a permission list in the session, the application must account for an administrator revoking permissions while an older session remains active.
 
-### Làm mới snapshot và xử lý dữ liệu cũ
+### Refreshing snapshots and handling stale data
 
-Nếu một snapshot thực sự cần thiết, hãy ghi rõ điều kiện còn hiệu lực. Có thể dùng thời điểm tạo, phiên bản dữ liệu hoặc cả hai:
+If a snapshot is genuinely needed, explicitly record its validity conditions. You can use a creation timestamp, a data version, or both:
 
 ```java
 session.setAttribute("app.permissionSnapshot.version", permissionVersion);
 session.setAttribute("app.permissionSnapshot.createdAt", Instant.now().toString());
 ```
 
-Trước khi dùng snapshot cho thao tác nhạy cảm, ứng dụng có thể so sánh phiên bản với nguồn dữ liệu hiện tại hoặc truy vấn lại quyền. Nếu không thể xác định snapshot còn hợp lệ, hãy bỏ snapshot và tính lại.
+Before using a snapshot for a sensitive operation, the application can compare the version against the current data source or re-query permissions. If it cannot determine whether the snapshot is still valid, discard the snapshot and recompute.
 
-Thời hạn của snapshot nên ngắn hơn hoặc phù hợp với mức chấp nhận dữ liệu cũ của nghiệp vụ. TTL của session chỉ quyết định thời gian phiên có thể tồn tại; nó không tự động đảm bảo mọi thuộc tính bên trong đều mới. Một session còn hiệu lực vẫn có thể chứa tên hiển thị, cấu hình hoặc quyền đã lỗi thời.
+The snapshot's lifetime should be shorter than or aligned with the business tolerance for stale data. Session TTL only controls how long the session can exist; it does not automatically ensure every attribute inside is fresh. A still-valid session can hold outdated display names, settings, or permissions.
 
-Khi dữ liệu gốc thay đổi, cần chọn cơ chế vô hiệu hóa thích hợp: xóa thuộc tính ở luồng cập nhật, tăng phiên bản dữ liệu để snapshot cũ bị phát hiện, hoặc không cache giá trị đó trong session. Nếu người dùng có thể đăng nhập trên nhiều thiết bị, chỉ xóa thuộc tính trong một session không nhất thiết làm mới các session khác. Với dữ liệu bảo mật, phải xác định phạm vi vô hiệu hóa trên tất cả phiên liên quan.
+When source data changes, choose an appropriate invalidation mechanism: remove the attribute in the update flow, increment the data version so old snapshots are detected, or avoid caching that value in the session altogether. If users can log in across multiple devices, removing an attribute in one session does not necessarily refresh other sessions. For security-related data, determine the invalidation scope across all affected sessions.
 
-## 4. Tránh sao chép đối tượng nghiệp vụ vào session
+## 4. Avoid copying business objects into the session
 
-Lưu nguyên đối tượng thường có vẻ tiện vì controller có thể lấy lại ngay mà không cần gọi repository. Tuy nhiên, đối tượng nghiệp vụ thường chứa nhiều dữ liệu hơn màn hình hiện tại cần, có quan hệ lồng nhau và thay đổi theo thời gian.
+Storing an entire object often seems convenient because a controller can retrieve it immediately without calling a repository. However, business objects typically contain far more data than the current screen needs, have nested relationships, and change over time.
 
-Những trường hợp nên tránh:
+Cases to avoid:
 
-- **Entity JPA hoặc Hibernate.** Entity có thể mang proxy, quan hệ lazy, tham chiếu vòng hoặc trạng thái persistence. Tuần tự hóa chúng có thể gây lỗi, kéo theo truy vấn ngoài dự kiến hoặc lưu một ảnh chụp đã lỗi thời.
-- **Danh sách lớn hoặc kết quả tìm kiếm.** Chúng làm tăng kích thước phiên, chi phí đọc/ghi và thời gian tuần tự hóa. Kết quả cũng có thể không còn đúng sau khi dữ liệu nguồn thay đổi.
-- **Đối tượng chứa tài nguyên đang mở.** Không lưu `HttpServletRequest`, `EntityManager`, kết nối cơ sở dữ liệu, stream, service hoặc đối tượng phụ thuộc vòng đời request vào session.
-- **Tệp và dữ liệu nhị phân lớn.** Lưu khóa đối tượng trong object storage hoặc mã bản ghi trong cơ sở dữ liệu; không nhét nội dung tệp vào session.
-- **Thông tin xác thực hoặc bí mật.** Không lưu mật khẩu. Tránh sao chép access token, refresh token hoặc bí mật vào thuộc tính tùy tiện; nếu kiến trúc xác thực yêu cầu giữ token, phải dùng cơ chế chuyên biệt với chính sách bảo vệ, thời hạn và thu hồi phù hợp.
+- **JPA or Hibernate entities.** Entities can carry proxies, lazy associations, circular references, or persistence state. Serializing them can fail, trigger unexpected queries, or store an outdated snapshot.
+- **Large lists or search results.** They inflate session size, read/write cost, and serialization time. Results may also become wrong after underlying data changes.
+- **Objects holding open resources.** Do not store `HttpServletRequest`, `EntityManager`, database connections, streams, services, or objects tied to the request lifecycle in the session.
+- **Files and large binary payloads.** Store object keys in object storage or record IDs in the database; do not stuff file contents into the session.
+- **Credentials or secrets.** Do not store passwords. Avoid copying access tokens, refresh tokens, or secrets into arbitrary attributes; if the authentication architecture requires holding tokens, use a dedicated mechanism with appropriate protection, expiration, and revocation policies.
 
-Một DTO nhỏ, ổn định có thể hợp lý nếu nó biểu diễn đúng ngữ cảnh riêng của phiên và không chứa dữ liệu lớn hoặc nhạy cảm. Tuy vậy, DTO vẫn phải có cấu trúc tương thích với cơ chế tuần tự hóa và các phiên bản ứng dụng đang chạy. Đổi kiểu thuộc tính từ `String` sang một lớp mới trong khi session cũ còn tồn tại có thể khiến việc đọc phiên thất bại.
+A small, stable DTO can make sense if it accurately represents session-specific context and holds no large or sensitive data. Even then, the DTO must have a structure compatible with the serialization mechanism and running application versions. Changing an attribute's type from `String` to a new class while older sessions still exist can cause session reads to fail.
 
-### Ví dụ so sánh
+### Comparison example
 
-Không nên lưu cả giỏ hàng:
+Avoid storing the entire cart:
 
 ```java
-// Tránh: toàn bộ đồ thị dữ liệu được gắn với vòng đời session.
+// Avoid: the entire data graph is tied to the session lifecycle.
 session.setAttribute("app.cart", cart);
 ```
 
-Nên lưu tham chiếu nhỏ:
+Prefer storing a small reference:
 
 ```java
-// Ưu tiên: lưu ID dạng chuỗi; tải dữ liệu mới khi cần.
+// Prefer: store ID as a string; load fresh data when needed.
 session.setAttribute("app.cartId", cart.id().toString());
 ```
 
-Nếu cần lưu trạng thái wizard, hãy lưu các trường nhỏ thực sự cần để tiếp tục luồng, chẳng hạn `app.checkout.step` và `app.checkout.draftId`. Nếu bản nháp chứa địa chỉ, giá, lựa chọn thanh toán hoặc dữ liệu cần tồn tại qua nhiều thiết bị, hãy lưu bản nháp trong kho nghiệp vụ và chỉ giữ `draftId` trong session.
+If wizard state must be stored, store only the small fields genuinely needed to continue the flow, such as `app.checkout.step` and `app.checkout.draftId`. If the draft contains addresses, prices, payment choices, or data that needs to survive across devices, store the draft in the business store and keep only `draftId` in the session.
 
-## 5. Tính đến tuần tự hóa và triển khai nhiều instance
+## 5. Account for serialization and multi-instance deployments
 
-Spring Session lưu các thuộc tính phiên thông qua repository. Với Redis hoặc JDBC, dữ liệu cần đi qua cơ chế tuần tự hóa và lưu trữ tương ứng. Kiểu dữ liệu càng đơn giản, việc triển khai nhiều instance và nâng cấp ứng dụng càng dễ kiểm soát.
+Spring Session persists session attributes through a repository. With Redis or JDBC, data passes through the corresponding serialization and storage mechanisms. The simpler the data types, the easier multi-instance deployment and application upgrades are to manage.
 
-Nên ưu tiên:
+Prefer:
 
-- Chuỗi, số, boolean, enum được biểu diễn bằng mã ổn định và các giá trị nhỏ.
-- ID được chuẩn hóa thành chuỗi nếu cần định dạng trao đổi rõ ràng.
-- DTO nhỏ có cấu trúc được quản lý và có chiến lược tương thích khi thay đổi.
-- Hạn chế collection; nếu cần, đặt giới hạn số phần tử và kích thước.
+- Strings, numbers, booleans, and enums represented by stable codes and small values.
+- IDs normalized to strings when a clear interchange format is needed.
+- Small DTOs with managed structure and a compatibility strategy for changes.
+- Limited collections; if needed, enforce element count and size bounds.
 
-Không nên mặc định rằng mọi lớp Java đều có thể được tuần tự hóa an toàn chỉ vì chúng có thể được đặt vào `HttpSession`. Khả năng đọc lại còn phụ thuộc serializer và cấu hình repository. Nếu dùng Java serialization hoặc serializer phụ thuộc tên lớp, thay đổi package, kiểu trường hoặc phiên bản lớp có thể ảnh hưởng đến session còn tồn tại sau khi triển khai.
+Do not assume every Java class can be serialized safely merely because it can be placed into `HttpSession`. Readability also depends on the serializer and repository configuration. If using Java serialization or a class-name-dependent serializer, changing packages, field types, or class versions can break sessions still alive after deployment.
 
-Khi thay đổi cấu trúc thuộc tính:
+When changing attribute structures:
 
-1. Xác định session cũ có thể tồn tại bao lâu theo timeout và TTL đang cấu hình.
-2. Ưu tiên thay đổi tương thích, ví dụ đọc cả định dạng cũ trong giai đoạn chuyển tiếp.
-3. Nếu định dạng cũ không thể dùng nữa, đặt tên khóa mới có phiên bản như `app.v2.activeCartId`, hoặc chủ động loại bỏ khóa cũ.
-4. Kiểm thử việc đọc session được tạo bởi phiên bản ứng dụng trước.
-5. Theo dõi lỗi deserialize và lỗi tải session sau khi triển khai.
+1. Determine how long old sessions can remain alive under configured timeout and TTL.
+2. Prefer backward-compatible changes, such as supporting both old and new formats during a transition period.
+3. If the old format can no longer be used, introduce a versioned key name such as `app.v2.activeCartId`, or proactively purge the old key.
+4. Test reading sessions created by the previous application version.
+5. Monitor deserialization errors and session load failures after deployment.
 
-Trong môi trường nhiều instance, các node cần hiểu cùng một định dạng thuộc tính. Triển khai rolling update có thể khiến phiên được ghi bởi node phiên bản mới rồi đọc bởi node phiên bản cũ. Hãy thiết kế thay đổi theo hướng tương thích trong khoảng thời gian hai phiên bản cùng hoạt động.
+In a multi-instance environment, nodes must understand the same attribute format. Rolling updates can result in a session written by a new-version node and read by an old-version node. Design changes to remain compatible while both versions run concurrently.
 
-## 6. TTL, đăng xuất và vòng đời của tham chiếu
+## 6. TTL, logout, and reference lifecycles
 
-Session và bản ghi được tham chiếu có vòng đời riêng. Session có thể hết hạn trong khi giỏ hàng vẫn còn; giỏ hàng có thể bị xóa trong khi session vẫn đang hoạt động. Vì vậy, mỗi lần dùng tham chiếu đều cần xử lý trường hợp không còn bản ghi hoặc người dùng mất quyền truy cập.
+The session and the referenced record have independent lifecycles. The session may expire while the cart still exists; the cart may be deleted while the session remains active. Therefore, every use of a reference must handle cases where the record no longer exists or the user lost access.
 
-Khi người dùng đổi ngữ cảnh, hãy xóa thuộc tính cũ nếu nó không còn phù hợp:
+When a user switches context, remove the old attribute if it is no longer relevant:
 
 ```java
 session.removeAttribute(SessionAttributeNames.ACTIVE_CART_ID);
 ```
 
-Khi đăng xuất, luồng đăng xuất của Spring Security thường quản lý việc kết thúc session theo cấu hình bảo mật. Nếu ứng dụng có thao tác dọn dẹp riêng, hãy bảo đảm thao tác đó an toàn khi chạy lặp lại. Không dựa vào việc trình duyệt đã xóa cookie để kết luận dữ liệu trong kho session đã được xóa.
+On logout, Spring Security's logout flow normally handles terminating the session according to security configuration. If the application performs custom cleanup, make sure that cleanup is safe to run repeatedly. Do not rely on the browser having deleted its cookie to conclude that data in the session store has been removed.
 
-Các sự kiện tạo, xóa hoặc hết hạn session của Spring Session có thể hữu ích để giải phóng tài nguyên phụ hoặc ghi nhận hoạt động. Listener nên xử lý nhanh và idempotent, nghĩa là nhận cùng một sự kiện nhiều lần cũng không gây sai lệch. Không dùng một listener hết hạn session làm cơ chế duy nhất để thực hiện giao dịch nghiệp vụ quan trọng; các thay đổi quan trọng cần được lưu bằng cơ chế bền vững của chính nghiệp vụ.
+Spring Session's session created, deleted, or expired events can be useful for releasing auxiliary resources or recording activity. Listeners should execute quickly and be idempotent, meaning receiving the same event multiple times causes no inconsistencies. Do not use a session expiration listener as the sole mechanism for executing critical business transactions; critical changes must be persisted using the business domain's own durable mechanisms.
 
-Nếu tài khoản bị khóa, quyền bị thu hồi hoặc tenant bị thay đổi, hãy có chiến lược vô hiệu hóa các phiên liên quan hoặc kiểm tra lại trạng thái tại các điểm truy cập nhạy cảm. Việc chỉ đặt TTL ngắn hơn không thay thế được kiểm tra trạng thái và quyền hiện tại.
+If an account is locked, permissions are revoked, or a tenant changes, establish a strategy to invalidate affected sessions or re-check state at sensitive access points. Simply shortening TTL does not replace checking current state and permissions.
 
-## 7. Cẩn thận với request đồng thời
+## 7. Be careful with concurrent requests
 
-Một người dùng có thể gửi nhiều request gần như cùng lúc từ nhiều tab hoặc từ trình duyệt và thiết bị khác nhau. Các request đó có thể đọc cùng một trạng thái session rồi ghi các thay đổi khác nhau. Kho session dùng chung giúp các instance nhìn thấy cùng dữ liệu, nhưng không tự biến mọi chuỗi đọc-sửa-ghi thành một giao dịch nghiệp vụ nguyên tử.
+A user may send multiple requests nearly simultaneously from multiple tabs or different browsers and devices. Those requests may read the same session state and write back different changes. A shared session store lets instances see the same data, but does not automatically turn every read-modify-write sequence into an atomic business transaction.
 
-Ví dụ, hai request cùng đọc một collection trong session, mỗi request thêm một phần tử rồi ghi lại. Tùy cách thay đổi object và cấu hình lưu session, một cập nhật có thể ghi đè kết quả của cập nhật còn lại. Các bộ đếm, số dư, tồn kho, trạng thái đơn hàng hoặc thao tác thanh toán không nên dựa vào việc cập nhật object trong session.
+For example, two requests read a collection in the session, each adds an item, and both write it back. Depending on how the object is mutated and how session saving is configured, one update can overwrite the other's result. Counters, balances, inventory, order status, or payment operations should not rely on mutating objects in the session.
 
-Với dữ liệu cần nhất quán:
+For data requiring consistency:
 
-- Lưu trạng thái trong cơ sở dữ liệu nghiệp vụ.
-- Dùng transaction, optimistic locking hoặc cơ chế đồng bộ phù hợp với nghiệp vụ.
-- Dùng thao tác atomic của kho dữ liệu khi thật sự cần một phép cập nhật nguyên tử.
-- Giữ session cho tham chiếu hoặc lựa chọn giao diện; tải lại trạng thái nghiệp vụ trước khi xác nhận thao tác.
+- Store state in the business database.
+- Use transactions, optimistic locking, or synchronization mechanisms appropriate for the business domain.
+- Use atomic data store operations when an atomic update is genuinely required.
+- Reserve the session for references or UI selections; reload business state before confirming operations.
 
-Nếu session chỉ lưu một ID và mỗi request tải trạng thái hiện tại từ dịch vụ nghiệp vụ, nguy cơ ghi đè một bản sao lớn trong session sẽ giảm đáng kể. Tuy nhiên, dịch vụ nghiệp vụ vẫn phải xử lý đồng thời đúng cách.
+If the session stores only an ID and each request loads current state from the business service, the risk of overwriting a large copy in the session drops substantially. However, the business service must still handle concurrency properly.
 
-## 8. Kiểm thử và quan sát
+## 8. Testing and observability
 
-Kiểm thử không nên chỉ xác nhận rằng `setAttribute` và `getAttribute` hoạt động trong một request. Hãy kiểm tra cách ứng dụng xử lý vòng đời và thay đổi dữ liệu.
+Tests should not only confirm that `setAttribute` and `getAttribute` work within a single request. Verify how the application handles lifecycle and data changes.
 
-Các tình huống nên có trong kiểm thử:
+Scenarios to include in tests:
 
-- Request tiếp theo đọc được tham chiếu đã lưu trong session.
-- Một session khác không thể dùng ID để đọc dữ liệu của người dùng hoặc tenant khác.
-- Bản ghi được tham chiếu đã bị xóa hoặc hết hiệu lực được xử lý có kiểm soát.
-- Thuộc tính có kiểu hoặc định dạng sai được loại bỏ và không làm request sau tiếp tục dùng dữ liệu lỗi.
-- Snapshot đã cũ được làm mới hoặc bị từ chối theo chính sách.
-- Session hết hạn hoặc đăng xuất thì luồng ứng dụng yêu cầu xác thực lại và không tiếp tục dùng tham chiếu cũ.
-- Session được tạo bởi phiên bản ứng dụng trước vẫn đọc được trong giai đoạn nâng cấp tương thích.
-- Hai request đồng thời không làm mất cập nhật nghiệp vụ quan trọng.
+- A subsequent request reads a reference stored in the session.
+- Another session cannot use an ID to read data belonging to another user or tenant.
+- A deleted or invalidated referenced record is handled gracefully.
+- An attribute with the wrong type or format is discarded so subsequent requests do not keep using bad data.
+- A stale snapshot is refreshed or rejected according to policy.
+- When the session expires or the user logs out, the application flow requires re-authentication and does not continue using the old reference.
+- Sessions created by the previous application version remain readable during a compatible upgrade window.
+- Two concurrent requests do not lose important business updates.
 
-Ở mức tích hợp, có thể dùng repository Spring Session và kho Redis/JDBC thử nghiệm để xác nhận session tồn tại qua các request được xử lý bởi những instance khác nhau. `MockHttpSession` hữu ích cho kiểm thử controller, nhưng bản thân nó không chứng minh cấu hình Redis/JDBC, serializer hoặc hành vi giữa nhiều node hoạt động đúng.
+At the integration level, use a Spring Session repository backed by a test Redis/JDBC store to confirm sessions persist across requests handled by different instances. `MockHttpSession` is helpful for controller tests, but by itself does not prove Redis/JDBC configuration, serializers, or multi-node behavior work correctly.
 
-Nên theo dõi kích thước thuộc tính hoặc session, thời gian đọc/ghi repository, lỗi tuần tự hóa, lỗi tải session, số tham chiếu không còn hợp lệ và số lần snapshot phải làm mới. Khi ghi log, không ghi nguyên cookie hoặc session ID; chỉ ghi mã tương quan đã được kiểm soát và thông tin chẩn đoán cần thiết.
+Monitor attribute or session sizes, repository read/write latency, serialization errors, session load errors, invalid reference counts, and snapshot refresh frequency. When logging, never log full cookies or session IDs; log only controlled correlation IDs and necessary diagnostic information.
 
-## 9. Quy trình chọn dữ liệu trước khi thêm vào session
+## 9. Process for selecting data before adding it to the session
 
-Trước khi gọi `session.setAttribute`, hãy đi qua các bước sau:
+Before calling `session.setAttribute`, walk through these steps:
 
-1. **Xác định mục đích.** Giá trị này có mô tả trạng thái riêng của phiên tương tác không? Nếu chỉ là dữ liệu nghiệp vụ, hãy để dịch vụ nghiệp vụ quản lý.
-2. **Tìm nguồn có thẩm quyền.** Nếu giá trị là ID, xác định repository hoặc service nào sẽ tải bản ghi và kiểm tra quyền.
-3. **Đánh giá kích thước và độ nhạy cảm.** Ưu tiên giá trị nhỏ; loại bỏ bí mật và dữ liệu không cần thiết.
-4. **Đánh giá độ cũ.** Nếu là snapshot, xác định thời hạn, phiên bản hoặc sự kiện làm mới.
-5. **Đánh giá tương thích.** Kiểm tra serializer và khả năng đọc session cũ khi nâng cấp nhiều instance.
-6. **Đánh giá đồng thời.** Nếu giá trị cần cập nhật nguyên tử, đặt nó trong kho nghiệp vụ có cơ chế nhất quán phù hợp.
-7. **Kiểm thử vòng đời.** Bao gồm hết hạn, đăng xuất, bản ghi bị xóa, quyền bị thu hồi và request đồng thời.
+1. **Define the purpose.** Does this value describe state specific to the interaction session? If it is purely business data, let the business service manage it.
+2. **Identify the authoritative source.** If the value is an ID, identify which repository or service will load the record and check permissions.
+3. **Evaluate size and sensitivity.** Prefer small values; exclude secrets and unnecessary data.
+4. **Evaluate staleness.** If it is a snapshot, define its lifetime, version, or refresh event.
+5. **Evaluate compatibility.** Check the serializer and ability to read older sessions during multi-instance upgrades.
+6. **Evaluate concurrency.** If the value needs atomic updates, place it in a business store with appropriate consistency guarantees.
+7. **Test the lifecycle.** Include expiration, logout, deleted records, revoked permissions, and concurrent requests.
 
-Luồng điển hình khi dùng tham chiếu có thể hình dung như sau:
+A typical flow using a reference can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Trình duyệt gửi cookie phiên] --> B[Instance Spring nhận request]
-    B --> C[Spring Session tải thuộc tính từ Redis hoặc JDBC]
-    C --> D[Đọc cartId từ session]
-    D --> E[Dịch vụ nghiệp vụ tải giỏ hàng]
-    E --> F{Người dùng hiện tại có quyền?}
-    F -->|Có| G[Trả dữ liệu hiện tại]
-    F -->|Không| H[Từ chối và xử lý tham chiếu không hợp lệ]
+    A[Browser sends session cookie] --> B[Spring instance receives request]
+    B --> C[Spring Session loads attributes from Redis or JDBC]
+    C --> D[Read cartId from session]
+    D --> E[Business service loads cart]
+    E --> F{Current user has permission?}
+    F -->|Yes| G[Return current data]
+    F -->|No| H[Reject and handle invalid reference]
 ```
 
-Trong mô hình này, session giúp ứng dụng nhớ người dùng đang làm việc với giỏ hàng nào. Kho nghiệp vụ vẫn quyết định giỏ hàng hiện có dữ liệu gì và người dùng có được phép truy cập hay không. Đây là ranh giới quan trọng khi triển khai Spring Session trên nhiều instance: chia sẻ session giúp các node cùng tiếp tục một tương tác, còn tính đúng đắn và quyền truy cập của dữ liệu vẫn phải được bảo đảm ở tầng nghiệp vụ.
-
+In this model, the session helps the application remember which cart the user is working with. The business store still determines what data the cart currently contains and whether the user is allowed to access it. This is an essential boundary when deploying Spring Session across multiple instances: sharing sessions lets nodes continue an interaction together, while data correctness and access control must still be guaranteed at the business layer.

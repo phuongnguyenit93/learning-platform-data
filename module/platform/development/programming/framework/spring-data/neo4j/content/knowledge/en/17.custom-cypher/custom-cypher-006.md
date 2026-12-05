@@ -1,12 +1,12 @@
-# Phân biệt tham số giá trị với label, kiểu quan hệ và cấu trúc Cypher
+# Distinguishing Value Parameters from Labels, Relationship Types, and Cypher Structure
 
-Khi viết Cypher tùy chỉnh trong Spring Data Neo4j (SDN), bạn thường truyền dữ liệu đầu vào bằng tham số như `$email`, `$status` hoặc `$createdAfter`. Các tham số này đại diện cho **giá trị** trong truy vấn. Chúng không mặc nhiên thay thế được mọi thành phần của cú pháp Cypher như label node, kiểu relationship, tên property hay từ khóa sắp xếp.
+When writing custom Cypher in Spring Data Neo4j (SDN), you often pass input data using parameters such as `$email`, `$status`, or `$createdAfter`. These parameters represent **values** in the query. They do not automatically substitute for every part of Cypher syntax, such as node labels, relationship types, property names, or sorting keywords.
 
-Phân biệt hai nhóm này rất quan trọng. Bind giá trị giúp truy vấn an toàn, dễ tái sử dụng và tránh lỗi khi dữ liệu chứa ký tự đặc biệt. Trong khi đó, những thành phần định hình cấu trúc truy vấn cần được viết tường minh, hoặc sử dụng cú pháp dynamic label/type/property được Neo4j hỗ trợ ở phiên bản tương ứng. Nếu phải xây dựng cấu trúc truy vấn động, ứng dụng cần kiểm soát chặt các lựa chọn được phép.
+Distinguishing between these two groups is critical. Value binding keeps queries safe, reusable, and free from errors when data contains special characters. Meanwhile, elements shaping query structure must be written explicitly, or use dynamic label/type/property syntax supported by the corresponding Neo4j version. When building dynamic query structure is necessary, the application must strictly control the permitted choices.
 
-## 1. Tham số giá trị trong Cypher
+## 1. Value Parameters in Cypher
 
-Tham số giá trị được đặt sau dấu `$` và dùng ở vị trí biểu thức nhận giá trị. Ví dụ:
+Value parameters are prefixed with `$` and used in expression positions that accept values. For example:
 
 ```cypher
 MATCH (p:Person)
@@ -15,17 +15,17 @@ WHERE p.email = $email
 RETURN p;
 ```
 
-Trong truy vấn này:
+In this query:
 
-- `Person` là label cố định trong cú pháp.
-- `email` và `active` là property key cố định.
-- `$email` và `$active` là giá trị được truyền khi thực thi.
+- `Person` is a fixed label in the syntax.
+- `email` and `active` are fixed property keys.
+- `$email` and `$active` are values supplied at execution time.
 
-Giá trị có thể là chuỗi, số, boolean, ngày giờ, danh sách hoặc map phù hợp với vị trí sử dụng. Ví dụ, tham số `$email` có thể nhận chuỗi `an@example.com`; Cypher không cần thay đổi cấu trúc khi giá trị thay đổi.
+Values can be strings, numbers, booleans, dates/times, lists, or maps appropriate for the usage position. For instance, the `$email` parameter can accept the string `an@example.com`; Cypher does not need structural changes when the value changes.
 
-## 2. Bind tham số trong Spring Data Neo4j
+## 2. Binding Parameters in Spring Data Neo4j
 
-Với repository method dùng `@Query`, tham số Java được liên kết với placeholder Cypher. Nên dùng `@Param` để thể hiện rõ tên liên kết, đặc biệt khi tên tham số Java không được lưu metadata lúc biên dịch.
+With repository methods using `@Query`, Java parameters are linked to Cypher placeholders. Use `@Param` to make binding names explicit, especially when Java parameter names are not retained as compile-time metadata.
 
 ```java
 import java.util.Optional;
@@ -45,9 +45,9 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Khi gọi `findByEmail("an@example.com")`, SDN bind chuỗi đầu vào vào `$email`. Không cần nối email vào chuỗi Cypher. Cách này vừa giữ truy vấn ổn định, vừa tránh để nội dung người dùng nhập bị diễn giải thành cú pháp Cypher.
+When calling `findByEmail("an@example.com")`, SDN binds the input string to `$email`. There is no need to concatenate the email into the Cypher string. This keeps the query stable while preventing user input from being interpreted as Cypher syntax.
 
-Với `Neo4jClient`, bạn có thể bind tham số theo chuỗi fluent API:
+With `Neo4jClient`, you can bind parameters via the fluent API:
 
 ```java
 return neo4jClient.query("""
@@ -61,31 +61,31 @@ return neo4jClient.query("""
     .all();
 ```
 
-Tên trong `.to("email")` phải khớp với `$email` trong Cypher. Dữ liệu được truyền riêng khỏi câu lệnh, kể cả khi giá trị chứa dấu nháy, dấu cách hoặc ký tự đặc biệt.
+The name in `.to("email")` must match `$email` in Cypher. Data is transmitted separately from the statement, even when values contain quotes, spaces, or special characters.
 
-## 3. Vì sao không thể dùng `$label` như một giá trị thông thường?
+## 3. Why `$label` Cannot Be Used Like a Regular Value
 
-Một cách viết dễ gây nhầm lẫn là:
+A misleading pattern is:
 
 ```cypher
 MATCH (n:$label)
 RETURN n;
 ```
 
-Ở dạng cú pháp Cypher thông thường, `$label` là placeholder cho một giá trị. Label `Person` lại là thành phần cấu trúc của pattern node. Vì vậy, không thể mặc định truyền chuỗi `"Person"` vào `$label` để thay thế label như cách truyền email vào `$email`.
+In standard Cypher syntax, `$label` is a placeholder for a value. The label `Person`, however, is a structural element of the node pattern. Therefore, you cannot simply pass the string `"Person"` into `$label` to swap labels the way an email is passed into `$email`.
 
-Điều tương tự áp dụng cho kiểu relationship:
+The same applies to relationship types:
 
 ```cypher
 MATCH (a)-[r:$relationshipType]->(b)
 RETURN a, r, b;
 ```
 
-Không nên giả định `$relationshipType` sẽ được thay thế thành tên kiểu relationship. Cú pháp parameter thông thường không phải cơ chế thay thế token cú pháp tùy ý.
+Do not assume `$relationshipType` will be substituted into a relationship type name. Standard parameter syntax is not an arbitrary syntax-token replacement mechanism.
 
-## 4. Dynamic label và dynamic relationship type
+## 4. Dynamic Labels and Dynamic Relationship Types
 
-Các phiên bản Neo4j mới hỗ trợ cú pháp dynamic label và dynamic relationship type thông qua biểu thức `$(...)`. Ví dụ:
+Recent Neo4j versions support dynamic label and dynamic relationship type syntax via `$(...)` expressions. For example:
 
 ```cypher
 MATCH (n:$($label))
@@ -93,7 +93,7 @@ WHERE n.name = $name
 RETURN n;
 ```
 
-Và với relationship:
+And for relationships:
 
 ```cypher
 MATCH (a)-[r:$($relationshipType)]->(b)
@@ -101,9 +101,9 @@ WHERE a.name = $sourceName
 RETURN a, r, b;
 ```
 
-Trong các ví dụ này, `$(...)` là cú pháp biểu thức dynamic label/type; `$label` và `$relationshipType` là tham số được bind. Đây là tính năng phụ thuộc phiên bản Neo4j/Cypher. Dynamic label và relationship type trong pattern `MATCH` được hỗ trợ từ Neo4j 5.26; hãy kiểm tra phiên bản server và chế độ Cypher của môi trường trước khi sử dụng.
+In these examples, `$(...)` is the dynamic label/type expression syntax; `$label` and `$relationshipType` are bound parameters. This feature depends on the Neo4j/Cypher version. Dynamic labels and relationship types in `MATCH` patterns are supported starting in Neo4j 5.26; check the server version and Cypher mode of your environment before using it.
 
-Khi tính năng được hỗ trợ, có thể bind giá trị qua `Neo4jClient`:
+When supported, values can be bound via `Neo4jClient`:
 
 ```java
 return neo4jClient.query("""
@@ -118,13 +118,13 @@ return neo4jClient.query("""
     .all();
 ```
 
-Không phải mọi môi trường Neo4j đều có cùng khả năng dynamic label/type. Nếu ứng dụng phải hỗ trợ server cũ hơn, hãy chọn một trong các phương án có kiểm soát được trình bày ở phần tiếp theo.
+Not every Neo4j environment has the same dynamic label/type capabilities. If the application must support older servers, choose one of the controlled approaches shown in the later section.
 
-## 5. Tên property và truy cập property động
+## 5. Property Names and Dynamic Property Access
 
-Tên property viết trực tiếp trong biểu thức như `n.email` là một phần cấu trúc truy vấn. Nếu tên property cần thay đổi theo đầu vào, không thể dùng cách viết `n.$propertyName` như một placeholder thông thường.
+A property name written directly in an expression like `n.email` is part of the query structure. If the property name needs to vary based on input, you cannot write `n.$propertyName` like a regular placeholder.
 
-Cypher hỗ trợ truy cập property động bằng dấu ngoặc vuông:
+Cypher supports dynamic property access using square brackets:
 
 ```cypher
 MATCH (n:Person)
@@ -132,7 +132,7 @@ WHERE n[$propertyKey] = $value
 RETURN n;
 ```
 
-Ở đây `$propertyKey` cung cấp tên property cần đọc và `$value` cung cấp giá trị so sánh. Khi cần cập nhật một property động, cú pháp tương ứng có thể được dùng trong `SET`:
+Here `$propertyKey` provides the property name to read and `$value` provides the comparison value. When updating a dynamic property, the corresponding syntax can be used in `SET`:
 
 ```cypher
 MATCH (n:Person {id: $id})
@@ -140,18 +140,18 @@ SET n[$propertyKey] = $value
 RETURN n;
 ```
 
-Ví dụ này vẫn cần giới hạn các key được phép sửa theo nghiệp vụ. Không nên cho client tùy ý cập nhật mọi property trên node chỉ vì Cypher có thể truy cập key động.
+This example still requires restricting editable keys according to business rules. Do not let clients arbitrarily update every property on a node simply because Cypher supports dynamic key access.
 
-## 6. Tham số map và danh sách giá trị
+## 6. Map and List Value Parameters
 
-Tham số có thể mang map hoặc danh sách, không chỉ giá trị scalar. Ví dụ tạo node với một map property:
+Parameters can hold maps or lists, not only scalar values. For example, creating a node with a property map:
 
 ```cypher
 CREATE (p:Person $properties)
 RETURN p;
 ```
 
-Tham số `$properties` có thể chứa các cặp key/value như `name`, `email` và `active`. Label `Person` vẫn được viết tường minh trong pattern. Với một tập giá trị cần so khớp, dùng `IN`:
+The `$properties` parameter can contain key/value pairs such as `name`, `email`, and `active`. The `Person` label is still written explicitly in the pattern. For matching against a set of values, use `IN`:
 
 ```cypher
 MATCH (p:Person)
@@ -159,25 +159,25 @@ WHERE p.email IN $emails
 RETURN p;
 ```
 
-Ứng dụng truyền `$emails` dưới dạng danh sách, chẳng hạn `List<String>`. Hãy xác thực nội dung map và danh sách ở tầng ứng dụng để tránh ghi các field ngoài phạm vi hoặc truy vấn với tập dữ liệu đầu vào quá lớn.
+The application passes `$emails` as a list, such as `List<String>`. Validate map and list contents at the application layer to avoid writing out-of-scope fields or querying with excessively large input sets.
 
-## 7. Những thành phần cấu trúc cần xử lý riêng
+## 7. Structural Elements Requiring Special Handling
 
-| Thành phần | Ví dụ viết cố định | Cách xử lý khi cần động |
+| Element | Fixed Example | How to Handle When Dynamic |
 |---|---|---|
-| Giá trị property | `p.email = $email` | Bind tham số giá trị bình thường |
-| Danh sách giá trị | `p.status IN $statuses` | Bind list hoặc collection |
-| Map property khi tạo node | `CREATE (p:Person $properties)` | Bind map đã được kiểm tra |
-| Label node | `MATCH (n:Person)` | Dùng dynamic label `:$(...)` nếu phiên bản hỗ trợ; nếu không, chọn từ allow-list và tạo query theo lựa chọn đã kiểm tra |
-| Relationship type | `MATCH (a)-[:KNOWS]->(b)` | Dùng dynamic type `:$(...)` nếu phiên bản hỗ trợ; nếu không, chọn từ allow-list |
-| Property key | `p.email` | Dùng truy cập động `p[$propertyKey]` khi phù hợp, đồng thời giới hạn key |
-| Từ khóa và cấu trúc truy vấn | `ORDER BY p.name DESC` | Không bind token cú pháp; chọn cấu trúc từ các nhánh truy vấn được định nghĩa trước hoặc dùng API sort có kiểm soát |
+| Property value | `p.email = $email` | Bind normal value parameter |
+| Value list | `p.status IN $statuses` | Bind list or collection |
+| Property map on node creation | `CREATE (p:Person $properties)` | Bind validated map |
+| Node label | `MATCH (n:Person)` | Use dynamic label `:$(...)` if supported; otherwise pick from an allow-list and construct query from the validated choice |
+| Relationship type | `MATCH (a)-[:KNOWS]->(b)` | Use dynamic type `:$(...)` if supported; otherwise pick from an allow-list |
+| Property key | `p.email` | Use dynamic access `p[$propertyKey]` when appropriate, while restricting allowed keys |
+| Keywords and query structure | `ORDER BY p.name DESC` | Never bind syntax tokens; choose structure from predefined query branches or controlled sorting APIs |
 
-Một nguyên tắc thực tế: tham số hóa dữ liệu, còn cấu trúc truy vấn phải nằm trong tập lựa chọn mà ứng dụng kiểm soát. Dynamic syntax là ngoại lệ có cú pháp riêng được Neo4j hỗ trợ; nó không biến mọi phần của Cypher thành placeholder tùy ý.
+A practical rule: parameterize data, while query structure must remain within choices controlled by the application. Dynamic syntax is an exception with dedicated Cypher support; it does not turn every part of Cypher into an arbitrary placeholder.
 
-## 8. Xây dựng query động an toàn trên server cũ
+## 8. Building Safe Dynamic Queries on Older Servers
 
-Nếu phiên bản Neo4j chưa hỗ trợ dynamic label/type ở vị trí cần dùng, hãy tạo các nhánh truy vấn cố định theo danh sách cho phép. Ví dụ:
+If the Neo4j version does not yet support dynamic labels/types at the desired position, build fixed query branches against an allow-list. For example:
 
 ```java
 String query = switch (entityKind) {
@@ -193,9 +193,9 @@ return neo4jClient.query(query)
     .all();
 ```
 
-`entityKind` được đối chiếu với allow-list thông qua `switch`; chuỗi query chỉ được chọn từ các mẫu do ứng dụng định nghĩa. Giá trị `$value` vẫn được bind riêng. Không nối trực tiếp một label, relationship type hoặc đoạn Cypher do người dùng gửi vào query.
+`entityKind` is checked against an allow-list via `switch`; the query string is selected exclusively from application-defined templates. The `$value` parameter is still bound separately. Never concatenate a user-supplied label, relationship type, or Cypher fragment directly into the query.
 
-Nếu có nhiều biến thể, có thể dùng enum thay cho chuỗi tự do:
+If there are several variants, an enum can be used instead of free-form strings:
 
 ```java
 enum EntityKind {
@@ -204,17 +204,17 @@ enum EntityKind {
 }
 ```
 
-Enum giúp giới hạn đầu vào ở một tập lựa chọn hợp lệ. Tương tự, sort field và sort direction nên được ánh xạ từ enum hoặc allow-list thay vì lấy nguyên văn từ request.
+Enums constrain input to a valid set of choices. Similarly, sort fields and sort directions should be mapped from enums or allow-lists rather than taken verbatim from requests.
 
-## 9. Rủi ro bảo mật khi nối chuỗi Cypher
+## 9. Security Risks of Concatenating Cypher Strings
 
-Nối chuỗi đầu vào vào query có thể khiến dữ liệu bị diễn giải thành cú pháp. Ví dụ không an toàn:
+Concatenating input strings into queries can cause data to be interpreted as syntax. Unsafe example:
 
 ```java
 String query = "MATCH (p:Person) WHERE p.email = '" + email + "' RETURN p";
 ```
 
-Nếu `email` chứa dấu nháy và phần Cypher bổ sung, cấu trúc truy vấn có thể bị thay đổi. Cách đúng là dùng tham số:
+If `email` contains quotes and additional Cypher syntax, the query structure can be altered. The right approach is using parameters:
 
 ```java
 String query = "MATCH (p:Person) WHERE p.email = $email RETURN p";
@@ -224,39 +224,39 @@ return neo4jClient.query(query)
     .fetch().all();
 ```
 
-Với label/type động, cú pháp `$(...)` được hỗ trợ có thể tránh phải nối identifier vào query, nhưng ứng dụng vẫn cần allow-list theo quyền nghiệp vụ. Người dùng không nên được phép chọn tùy ý label hoặc relationship type chỉ vì tham số đã được bind.
+For dynamic labels/types, supported `$(...)` syntax avoids concatenating identifiers into the query, yet the application still needs an allow-list aligned with business permissions. Users should not be able to choose arbitrary labels or relationship types merely because parameters are bound.
 
-## 10. Hiệu năng và khả năng sử dụng index
+## 10. Performance and Index Utilization
 
-Truy vấn có label hoặc relationship type cố định giúp planner nhận diện cấu trúc rõ ràng và có thể tận dụng index tương ứng. Dynamic label/type có thể làm thay đổi cách planner lập kế hoạch hoặc khả năng tận dụng index tùy phiên bản Neo4j. Vì vậy:
+Queries with fixed labels or relationship types let the planner recognize structure clearly and leverage corresponding indexes. Dynamic labels/types can alter how the planner builds execution plans or utilizes indexes depending on the Neo4j version. Therefore:
 
-- Dùng label và relationship type cố định khi nghiệp vụ không cần thay đổi chúng.
-- Chỉ dùng dynamic label/type khi yêu cầu thực sự cần và server hỗ trợ.
-- Kiểm tra kế hoạch với `EXPLAIN` hoặc `PROFILE` trên phiên bản Neo4j đang chạy.
-- Đo hiệu năng với dữ liệu đại diện, không suy luận chỉ từ việc query có bind tham số.
-- Với query động theo nhiều dạng entity, so sánh một query dynamic với các query cố định được chọn từ allow-list.
+- Use fixed labels and relationship types when business rules do not require changing them.
+- Only use dynamic labels/types when genuinely required and supported by the server.
+- Inspect execution plans with `EXPLAIN` or `PROFILE` on the target Neo4j version.
+- Measure performance with representative datasets rather than assuming performance solely because parameters are bound.
+- For queries dynamic across multiple entity kinds, compare a single dynamic query against fixed queries selected from an allow-list.
 
-Parameterization cải thiện an toàn và khả năng tái sử dụng query; nó không tự đảm bảo truy vấn nhanh. Index vẫn phải phù hợp với label và property được truy vấn.
+Parameterization improves safety and query reuse; it does not automatically guarantee fast queries. Indexes must still align with the queried labels and properties.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 |---|---|---|
-| Viết `MATCH (n:$label)` | Dùng placeholder giá trị tại vị trí cú pháp label | Dùng `:$(...)` nếu Neo4j hỗ trợ hoặc chọn query từ allow-list |
-| Viết `[r:$type]` cho relationship type | Nhầm tham số thường với token cấu trúc | Dùng dynamic relationship type có cú pháp được hỗ trợ hoặc query cố định |
-| Nối email hoặc tên vào chuỗi Cypher | Không bind giá trị đầu vào | Dùng `$parameter` và `.bind(...).to(...)` hoặc `@Param` |
-| Dùng raw input làm label/type | Có thể tạo cấu trúc truy vấn ngoài phạm vi nghiệp vụ | Kiểm tra allow-list hoặc enum |
-| Dùng dynamic syntax trên server không hỗ trợ | Cú pháp không tương thích phiên bản | Kiểm tra phiên bản Neo4j/Cypher và chọn query cố định nếu cần |
-| Cho phép dynamic property key không giới hạn | Có thể sửa nhầm property nhạy cảm hoặc field hệ thống | Chỉ cho phép các key nằm trong allow-list |
-| Cho rằng bind parameter làm query luôn nhanh | Parameterization không thay thế index và query planning | Dùng `EXPLAIN`/`PROFILE` để đánh giá |
+| Writing `MATCH (n:$label)` | Using a value placeholder in a label syntax position | Use `:$(...)` if supported by Neo4j or select a query from an allow-list |
+| Writing `[r:$type]` for a relationship type | Confusing regular parameters with structural tokens | Use supported dynamic relationship type syntax or fixed queries |
+| Concatenating emails or names into Cypher strings | Not binding input values | Use `$parameter` with `.bind(...).to(...)` or `@Param` |
+| Using raw input as a label/type | Can form query structures outside business scope | Validate against an allow-list or enum |
+| Using dynamic syntax on an unsupported server | Version-incompatible syntax | Check the Neo4j/Cypher version and fall back to fixed queries if needed |
+| Allowing unrestricted dynamic property keys | Could modify sensitive properties or system fields | Restrict keys using an allow-list |
+| Assuming bound parameters always make queries fast | Parameterization does not replace indexes and query planning | Use `EXPLAIN`/`PROFILE` to evaluate |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Vì sao `$email` có thể dùng làm giá trị điều kiện nhưng `$label` không thể mặc định thay thế label trong `MATCH`?
-2. Cú pháp `:$(...)` giải quyết trường hợp dynamic label/type như thế nào?
-3. Khi nào nên dùng `n[$propertyKey]` thay cho `n.propertyName`?
-4. Nếu phải hỗ trợ Neo4j chưa có dynamic label/type, làm sao tạo query động an toàn?
-5. Vì sao không nên nối trực tiếp dữ liệu người dùng vào chuỗi Cypher?
-6. Parameterization có tự đảm bảo query tận dụng index và chạy nhanh không?
+1. Why can `$email` be used as a condition value while `$label` cannot replace a label in `MATCH` by default?
+2. How does `:$(...)` syntax address dynamic labels and relationship types?
+3. When should you use `n[$propertyKey]` instead of `n.propertyName`?
+4. If you must support a Neo4j version without dynamic labels/types, how do you build safe dynamic queries?
+5. Why should user data never be concatenated directly into Cypher strings?
+6. Does parameterization automatically ensure a query uses indexes and runs fast?
 
-Hãy nhớ phân biệt dữ liệu đầu vào với cấu trúc của truy vấn. Bind giá trị bằng tham số Cypher; dùng dynamic syntax chỉ khi server hỗ trợ và có kiểm soát; còn những lựa chọn cấu trúc khác cần được giới hạn trong các mẫu query do ứng dụng quản lý.
+Remember to distinguish input data from query structure. Bind values using Cypher parameters; use dynamic syntax only when supported by the server and properly controlled; and confine other structural choices to query templates managed by the application.

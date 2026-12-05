@@ -1,12 +1,12 @@
-# allowOverride, overrideNone và overrideSystemProperties trong bootstrap cũ
+# allowOverride, overrideNone, and overrideSystemProperties in Legacy Bootstrap
 
-Spring Cloud Config Client có thể nhận cấu hình từ Config Server đồng thời với các nguồn cục bộ của Spring Boot như `bootstrap.yml`, `application.yml`, biến môi trường, thuộc tính JVM và tham số dòng lệnh. Trong cơ chế **bootstrap context** cũ, cấu hình từ xa thường được đưa vào `Environment` với mức ưu tiên cao để bảo đảm server quản lý được giá trị dùng chung. Khi cần cho phép một số nguồn cục bộ ghi đè cấu hình từ xa, Spring Cloud Config cung cấp ba thuộc tính: `allowOverride`, `overrideNone` và `overrideSystemProperties`.
+A Spring Cloud Config Client can receive configuration from Config Server alongside local Spring Boot sources such as `bootstrap.yml`, `application.yml`, environment variables, JVM properties, and command-line arguments. In the legacy **bootstrap context** mechanism, remote configuration is placed into the `Environment` with high precedence so the server can control shared values. When certain local sources need to override remote configuration, Spring Cloud Config provides three properties: `allowOverride`, `overrideNone`, and `overrideSystemProperties`.
 
-Ba thuộc tính này phối hợp để quyết định vị trí ưu tiên của remote property source so với các nguồn cục bộ. Hiểu đúng nơi khai báo và tác động của từng thuộc tính giúp đội vận hành kiểm soát được chính sách cấu hình, chẳng hạn cho phép biến môi trường production ghi đè một giá trị từ xa nhưng vẫn giữ cấu hình trong file cục bộ dưới quyền quản lý của Config Server.
+These three properties work together to determine the precedence position of the remote property source relative to local sources. Understanding where they must be declared and how each one behaves helps operations teams enforce configuration policy—for example, allowing production environment variables to override a remote value while keeping local configuration files under Config Server control.
 
-## 1. Bootstrap context và remote property source
+## 1. Bootstrap Context and Remote Property Sources
 
-Trong mô hình cũ, Spring Cloud Config Client dùng bootstrap context để tải cấu hình từ Config Server trước khi hoàn tất việc tạo application context chính. Client thường khai báo địa chỉ Config Server và tên ứng dụng trong `bootstrap.yml`:
+In the legacy model, Spring Cloud Config Client uses a bootstrap context to fetch configuration from Config Server before finishing the main application context. The client typically declares the Config Server address and application name in `bootstrap.yml`:
 
 ```yaml
 spring:
@@ -17,30 +17,30 @@ spring:
       uri: http://config-server:8888
 ```
 
-Bootstrap context khởi tạo quá trình lấy cấu hình từ xa. Config Server trả về một `Environment` chứa các `PropertySource`; client đưa các nguồn đó vào `Environment` của ứng dụng. Ngoài nguồn từ xa, ứng dụng vẫn có thể có cấu hình cục bộ như:
+The bootstrap context initiates fetching remote configuration. Config Server returns an `Environment` containing `PropertySource` entries; the client adds those sources to the application's `Environment`. Alongside remote sources, the application may still have local configuration such as:
 
 ```yaml
-# application.yml của client
+# Client's application.yml
 app:
   payment:
     timeout: 5s
 ```
 
-Khi `app.payment.timeout` đồng thời tồn tại trong remote config và `application.yml`, Spring phải chọn một giá trị theo thứ tự ưu tiên property source. Chính sách mặc định của Spring Cloud Config bảo vệ nguồn từ xa: local property source không tự động ghi đè remote property source. Ba thuộc tính trong bài học cho phép thay đổi hành vi đó theo chính sách được server cấp quyền.
+When `app.payment.timeout` exists in both remote configuration and `application.yml`, Spring must select one value according to property source precedence. Spring Cloud Config's default policy protects the remote source: local property sources do not automatically override the remote property source. The three properties covered in this lesson allow modifying that behavior under server-authorized policy.
 
-## 2. Vai trò và nơi khai báo ba thuộc tính
+## 2. Roles and Declaration Location of the Three Properties
 
-Ba thuộc tính có ý nghĩa khác nhau:
+Each of the three properties has a distinct meaning:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.cloud.config.allowOverride` | Cho phép các nguồn cục bộ có cơ hội ghi đè cấu hình từ xa. Mặc định là `false`. |
-| `spring.cloud.config.overrideNone` | Khi `true`, mọi local property source có thể ghi đè remote property source. Mặc định là `false`. |
-| `spring.cloud.config.overrideSystemProperties` | Điều khiển quan hệ ưu tiên giữa remote source với system properties, biến môi trường và tham số dòng lệnh. Mặc định là `true`; khi đặt `false`, các nguồn hệ thống này có thể ghi đè remote, còn file cấu hình cục bộ vẫn không được ưu tiên hơn remote nếu `overrideNone` vẫn là `false`. |
+| `spring.cloud.config.allowOverride` | Gives local sources the opportunity to override remote configuration. Defaults to `false`. |
+| `spring.cloud.config.overrideNone` | When `true`, all local property sources can override the remote property source. Defaults to `false`. |
+| `spring.cloud.config.overrideSystemProperties` | Controls precedence between the remote source and system properties, environment variables, and command-line arguments. Defaults to `true`; when set to `false`, those system sources can override remote properties, while local configuration files still do not take precedence over remote if `overrideNone` remains `false`. |
 
-Điểm quan trọng nhất: **`allowOverride` phải được khai báo trong property source từ xa do Config Server trả về**. Ví dụ, có thể đặt nó trong `application.yml` hoặc file cấu hình ứng dụng trong Git repository cấu hình. Chỉ đặt `allowOverride` trong `bootstrap.yml` hoặc `application.yml` cục bộ của client không cấp quyền ghi đè cho local source.
+The most important point: **`allowOverride` must be declared in the remote property source returned by Config Server**. For instance, you can place it in `application.yml` or an application-specific configuration file in the configuration Git repository. Placing `allowOverride` only in the client's local `bootstrap.yml` or `application.yml` does not grant override permission to local sources.
 
-Ví dụ cấu hình từ xa trong Git repository:
+Example remote configuration in the Git repository:
 
 ```yaml
 spring:
@@ -55,27 +55,27 @@ app:
     timeout: 3s
 ```
 
-Config Server trả các thuộc tính này cho `orders-service`. Client khi nhận remote property source mới có thể áp dụng chính sách ghi đè đã được cấp.
+Config Server returns these properties for `orders-service`. Only when the client receives the remote property source can it apply the granted override policy.
 
-## 3. Hiểu allowOverride
+## 3. Understanding allowOverride
 
-`allowOverride` là cổng cho phép local property source ghi đè remote property source. Giá trị mặc định `false` giữ cấu hình từ xa ở mức ưu tiên cao hơn các nguồn cục bộ theo cơ chế bootstrap.
+`allowOverride` is the gate that permits local property sources to override the remote property source. Its default value `false` keeps remote configuration at higher precedence than local sources in the bootstrap mechanism.
 
-Khi `allowOverride: false`:
+When `allowOverride: false`:
 
-- Giá trị do Config Server cung cấp tiếp tục có ưu tiên.
-- Một giá trị trùng khóa trong `application.yml` cục bộ không tự động thay thế giá trị từ xa.
-- Các thuộc tính `overrideNone` và `overrideSystemProperties` không thể tự cấp quyền ghi đè nếu `allowOverride` chưa bật.
+- Values supplied by Config Server retain precedence.
+- A matching key in local `application.yml` does not automatically replace the remote value.
+- `overrideNone` and `overrideSystemProperties` cannot grant override permission on their own if `allowOverride` is not enabled.
 
-Khi đặt `allowOverride: true`, client được phép áp dụng một trong các chính sách chi tiết hơn thông qua hai thuộc tính còn lại. Điều này không có nghĩa mọi local source lập tức thắng remote; kết quả còn phụ thuộc `overrideNone` và `overrideSystemProperties`.
+When `allowOverride: true`, the client is permitted to apply one of the finer-grained policies controlled by the remaining two properties. This does not mean every local source immediately wins over remote; the outcome also depends on `overrideNone` and `overrideSystemProperties`.
 
-Ví dụ: remote config đặt `app.payment.timeout: 3s`, còn local `application.yml` đặt `5s`. Nếu remote không cấp `allowOverride`, ứng dụng vẫn dùng `3s` theo chính sách bootstrap. Đổi giá trị trong file cục bộ mà không đổi chính sách từ xa sẽ không tạo ra kết quả mong muốn.
+For example: remote configuration sets `app.payment.timeout: 3s`, while local `application.yml` sets `5s`. If remote configuration does not grant `allowOverride`, the application continues using `3s` per bootstrap policy. Changing the value in the local file without changing the remote policy will not produce the expected result.
 
-## 4. Hiểu overrideNone
+## 4. Understanding overrideNone
 
-`overrideNone` mặc định là `false`. Khi đặt `true` cùng với `allowOverride: true`, mọi local property source có thể ghi đè remote property source.
+`overrideNone` defaults to `false`. When set to `true` together with `allowOverride: true`, all local property sources can override the remote property source.
 
-Ví dụ trong cấu hình từ xa:
+Example in remote configuration:
 
 ```yaml
 spring:
@@ -85,19 +85,19 @@ spring:
       overrideNone: true
 ```
 
-Khi chính sách này được áp dụng, các nguồn cục bộ như `application.yml`, biến môi trường, system properties và tham số dòng lệnh đều có thể tham gia ghi đè cấu hình từ xa. Thứ tự giữa các nguồn cục bộ vẫn theo quy tắc ưu tiên của Spring Boot.
+When this policy applies, local sources such as `application.yml`, environment variables, system properties, and command-line arguments can all participate in overriding remote configuration. The relative order among local sources still follows Spring Boot's precedence rules.
 
-Chế độ này phù hợp khi ứng dụng cần quyền tự chủ lớn ở từng môi trường hoặc khi local config được coi là nguồn điều khiển chính. Tuy nhiên, nếu bật rộng rãi cho nhiều dịch vụ, cấu hình tập trung có thể mất tính nhất quán vì mỗi instance có thể dùng các giá trị cục bộ khác nhau.
+This mode fits when applications need high autonomy per environment or when local config is treated as the primary control source. However, enabling it broadly across many services can reduce consistency of centralized configuration because individual instances may use different local values.
 
-## 5. Hiểu overrideSystemProperties
+## 5. Understanding overrideSystemProperties
 
-Khi `allowOverride` là `true` và `overrideNone` là `false`, `overrideSystemProperties` xác định liệu các nguồn hệ thống có thể ghi đè remote property source hay không.
+When `allowOverride` is `true` and `overrideNone` is `false`, `overrideSystemProperties` determines whether system sources can override the remote property source.
 
 ### overrideSystemProperties = false
 
-Với giá trị `false`, các nguồn hệ thống như biến môi trường, Java system properties và tham số dòng lệnh có thể ghi đè cấu hình từ xa. Các file cấu hình cục bộ như `application.yml` vẫn nằm dưới remote property source.
+With `false`, system sources such as environment variables, Java system properties, and command-line arguments can override remote configuration. Local configuration files such as `application.yml` remain below the remote property source.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -108,43 +108,43 @@ spring:
       overrideSystemProperties: false
 ```
 
-Chế độ này thường hữu ích khi Config Server giữ cấu hình chuẩn, còn đội vận hành cần một cách override có kiểm soát qua biến môi trường hoặc tham số khởi chạy.
+This mode is commonly useful when Config Server holds standard configuration while operations teams need a controlled way to override via environment variables or launch arguments.
 
 ### overrideSystemProperties = true
 
-Giá trị mặc định là `true`. Trong chính sách này, remote property source vẫn có thể đứng trên các nguồn hệ thống. Khi `overrideNone` vẫn là `false`, file cấu hình cục bộ cũng không được tự động đưa lên trên remote source.
+The default value is `true`. Under this policy, the remote property source can still take precedence over system sources. When `overrideNone` remains `false`, local configuration files are not automatically elevated above the remote source either.
 
-Chế độ này phù hợp khi Config Server cần giữ quyền kiểm soát chặt chẽ đối với giá trị từ xa, kể cả khi môi trường chạy có biến môi trường hoặc system property trùng khóa.
+This mode fits when Config Server must maintain strict control over remote values even if the runtime environment contains matching environment variables or system properties.
 
-## 6. Bảng quyết định thứ tự ưu tiên
+## 6. Precedence Decision Table
 
-Bảng sau tóm tắt quan hệ giữa remote property source và local property source trong cơ chế bootstrap cũ:
+The following table summarizes the relationship between remote and local property sources in the legacy bootstrap mechanism:
 
-| allowOverride | overrideNone | overrideSystemProperties | Kết quả đối với remote source |
+| allowOverride | overrideNone | overrideSystemProperties | Outcome for Remote Source |
 |---|---|---|---|
-| `false` (mặc định) | Bất kỳ | Bất kỳ | Remote source được bảo vệ; local sources không được phép ghi đè theo chính sách này. |
-| `true` | `true` | Không còn quyết định chính | Mọi local property source có thể ghi đè remote source. |
-| `true` | `false` | `false` | System properties, biến môi trường và command-line arguments có thể ghi đè remote; local config files không ghi đè remote. |
-| `true` | `false` | `true` (mặc định) | Remote source vẫn có ưu tiên trước system properties; local config files cũng không ghi đè remote. |
+| `false` (default) | Any | Any | Remote source is protected; local sources are not permitted to override under this policy. |
+| `true` | `true` | Not decisive | All local property sources can override the remote source. |
+| `true` | `false` | `false` | System properties, environment variables, and command-line arguments can override remote; local config files do not override remote. |
+| `true` | `false` | `true` (default) | Remote source retains precedence ahead of system properties; local config files also do not override remote. |
 
-Có thể hình dung chính sách như sau:
+You can visualize the policy as follows:
 
 ```mermaid
 flowchart TD
-    A[Remote property source nhận từ Config Server] --> B{allowOverride = true?}
-    B -- Không --> R[Remote giữ ưu tiên]
-    B -- Có --> C{overrideNone = true?}
-    C -- Có --> L[Mọi local property source có thể override]
-    C -- Không --> D{overrideSystemProperties = false?}
-    D -- Có --> S[System properties, environment và CLI có thể override]
-    D -- Không --> R2[Remote vẫn ưu tiên trước các nguồn hệ thống]
+    A[Remote property source received from Config Server] --> B{allowOverride = true?}
+    B -- No --> R[Remote retains precedence]
+    B -- Yes --> C{overrideNone = true?}
+    C -- Yes --> L[All local property sources can override]
+    C -- No --> D{overrideSystemProperties = false?}
+    D -- Yes --> S[System properties, environment, and CLI can override]
+    D -- No --> R2[Remote retains precedence over system sources]
 ```
 
-Đây là cách diễn giải quan hệ ưu tiên của các cờ bootstrap. Thứ tự chính xác giữa những nguồn cục bộ với nhau vẫn tuân theo thứ tự externalized configuration của Spring Boot.
+This illustrates the precedence semantics of the bootstrap flags. The exact ordering among local sources themselves continues to follow Spring Boot's externalized configuration order.
 
-## 7. Ví dụ thực tế với cùng một khóa
+## 7. Practical Example with the Same Key
 
-Giả sử Config Server trả về:
+Suppose Config Server returns:
 
 ```yaml
 app:
@@ -152,7 +152,7 @@ app:
     timeout: 3s
 ```
 
-Client có file cục bộ:
+The client has a local file:
 
 ```yaml
 # application.yml
@@ -161,32 +161,32 @@ app:
     timeout: 5s
 ```
 
-Và môi trường triển khai có biến:
+And the deployment environment sets a variable:
 
 ```bash
 APP_PAYMENT_TIMEOUT=8s
 ```
 
-Nếu tiến trình được khởi chạy với tham số:
+If the process is launched with the argument:
 
 ```bash
 java -jar orders-service.jar --app.payment.timeout=10s
 ```
 
-Kết quả phụ thuộc chính sách từ xa:
+The outcome depends on the remote policy:
 
-| Chính sách từ xa | Giá trị được chọn trong tình huống minh họa |
+| Remote Policy | Selected Value in This Scenario |
 |---|---|
-| `allowOverride: false` | Remote `3s` giữ ưu tiên. |
-| `allowOverride: true`, `overrideNone: true` | Local sources được phép override; theo thứ tự local thông thường, tham số command line `10s` có thể thắng. |
-| `allowOverride: true`, `overrideNone: false`, `overrideSystemProperties: false` | System/environment/CLI được phép override; command line `10s` có thể thắng, còn local file `5s` không thắng remote nếu không có nguồn hệ thống ghi đè. |
-| `allowOverride: true`, `overrideNone: false`, `overrideSystemProperties: true` | Remote `3s` giữ ưu tiên trước các nguồn hệ thống và local config file. |
+| `allowOverride: false` | Remote `3s` retains precedence. |
+| `allowOverride: true`, `overrideNone: true` | Local sources are allowed to override; following normal local ordering, command-line argument `10s` can win. |
+| `allowOverride: true`, `overrideNone: false`, `overrideSystemProperties: false` | System/environment/CLI are allowed to override; command-line argument `10s` can win, whereas local file `5s` does not beat remote unless no system source overrides it. |
+| `allowOverride: true`, `overrideNone: false`, `overrideSystemProperties: true` | Remote `3s` retains precedence over system sources and local config files. |
 
-Ví dụ này chỉ xét các nguồn được nêu và giả định chúng đều được nạp đúng trong ứng dụng. Nếu có thêm profile-specific file, command-line property khác hoặc custom property source, cần xem thứ tự thực tế trong `Environment`.
+This example only considers the stated sources and assumes all of them are loaded properly by the application. If additional profile-specific files, other command-line properties, or custom property sources exist, inspect the actual order in `Environment`.
 
-## 8. Đặt cờ trong cấu hình từ xa như thế nào?
+## 8. How to Place Flags in Remote Configuration
 
-Ví dụ cấu trúc Git repository:
+Example Git repository layout:
 
 ```text
 config-repo/
@@ -195,7 +195,7 @@ config-repo/
 └── orders-service-prod.yml
 ```
 
-Nếu muốn chính sách override áp dụng cho nhiều ứng dụng, có thể đặt trong `application.yml` từ xa:
+If you want the override policy to apply across multiple applications, place it in the remote `application.yml`:
 
 ```yaml
 spring:
@@ -206,17 +206,17 @@ spring:
       overrideSystemProperties: false
 ```
 
-Nếu chính sách chỉ dành cho một ứng dụng, có thể đặt các cờ trong file riêng của ứng dụng, ví dụ `orders-service.yml` hoặc file profile tương ứng. Cần xác nhận Config Server thực sự trả property source chứa các cờ đó cho request của ứng dụng.
+If the policy applies to only one application, place the flags in that application's file, such as `orders-service.yml` or the corresponding profile file. Confirm that Config Server actually returns a property source containing those flags for the application's request.
 
-Không đặt các cờ chỉ trong `bootstrap.yml` của client rồi kỳ vọng chúng thay đổi quyền ưu tiên của remote source. Client không thể tự cấp cho mình quyền ghi đè mà Config Server chưa cho phép.
+Do not put these flags solely in the client's `bootstrap.yml` and expect them to change remote source precedence. A client cannot grant itself override permissions that Config Server has not allowed.
 
-## 9. Bootstrap cũ khác Config Data API
+## 9. Legacy Bootstrap vs. Config Data API
 
-Các thuộc tính `allowOverride`, `overrideNone` và `overrideSystemProperties` được thiết kế cho mô hình bootstrap cũ của Spring Cloud Config Client. Mô hình này sử dụng bootstrap context và cơ chế `PropertySourceLocator` để nạp cấu hình từ xa.
+`allowOverride`, `overrideNone`, and `overrideSystemProperties` were designed for Spring Cloud Config Client's legacy bootstrap model. That model uses a bootstrap context and `PropertySourceLocator` to load remote configuration.
 
-Với ứng dụng cũ, bootstrap có thể được kích hoạt bằng dependency `spring-cloud-starter-bootstrap` hoặc cơ chế tương ứng của phiên bản Spring Cloud đang dùng. Địa chỉ Config Server thường được khai báo bằng `spring.cloud.config.uri` trong `bootstrap.yml`.
+In legacy applications, bootstrap can be enabled via the `spring-cloud-starter-bootstrap` dependency or the equivalent mechanism for the Spring Cloud version in use. The Config Server URL is typically declared via `spring.cloud.config.uri` in `bootstrap.yml`.
 
-Các ứng dụng Spring Boot hiện đại thường dùng Config Data API:
+Modern Spring Boot applications typically use the Config Data API:
 
 ```yaml
 spring:
@@ -226,50 +226,50 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Config Data API có quy tắc nạp và sắp xếp property source riêng. Không nên sao chép nguyên bộ cờ bootstrap cũ vào ứng dụng dùng `spring.config.import` rồi giả định hành vi giống hệt. Khi chuyển đổi từ bootstrap sang Config Data API, cần kiểm tra tài liệu của release train đang sử dụng, xem thứ tự property source thực tế và kiểm thử các trường hợp override quan trọng.
+The Config Data API has its own property source loading and ordering rules. Do not copy legacy bootstrap flags wholesale into an application using `spring.config.import` and assume identical behavior. When migrating from bootstrap to the Config Data API, consult the documentation for your release train, inspect the actual property source order, and test key override scenarios.
 
-## 10. Kiểm tra property source và giá trị cuối cùng
+## 10. Inspecting Property Sources and Final Values
 
-Khi một thuộc tính có giá trị khác dự kiến, cần kiểm tra cả nơi khai báo cờ và thứ tự property source:
+When a property has an unexpected value, check both where the flags are declared and the property source order:
 
-1. Xác nhận ứng dụng thực sự dùng bootstrap context cũ.
-2. Gọi Config Server với đúng application/profile/label để xem remote source có chứa `allowOverride`, `overrideNone` và `overrideSystemProperties` hay không.
-3. Xác nhận `allowOverride` nằm trong nguồn từ xa được trả về cho client, không chỉ trong file local.
-4. Kiểm tra các giá trị boolean có được viết đúng và thuộc đúng application/profile không.
-5. Xác định khóa bị tranh chấp xuất hiện trong những property source nào.
-6. Kiểm tra thứ tự `Environment` sau khi bootstrap hoàn tất và xem nguồn nào thắng.
-7. Kiểm tra biến môi trường, JVM properties và tham số dòng lệnh của tiến trình đang chạy.
+1. Confirm that the application actually uses the legacy bootstrap context.
+2. Call Config Server with the exact application/profile/label to verify whether the remote source includes `allowOverride`, `overrideNone`, and `overrideSystemProperties`.
+3. Confirm `allowOverride` resides in the remote source returned to the client, not just in a local file.
+4. Check that the boolean values are spelled properly and belong to the right application/profile.
+5. Identify which property sources contain the disputed key.
+6. Inspect the `Environment` order after bootstrap completes and see which source wins.
+7. Check environment variables, JVM properties, and command-line arguments of the running process.
 
-Actuator có thể cung cấp endpoint `env` nếu được bật và bảo vệ phù hợp. Endpoint này giúp xem nguồn của thuộc tính và giá trị được chọn, nhưng có thể tiết lộ dữ liệu nhạy cảm. Chỉ mở cho người vận hành được ủy quyền, bật sanitization và tránh chia sẻ response chứa secret.
+Actuator can provide the `env` endpoint if enabled and properly secured. This endpoint helps inspect property sources and selected values, though it can expose sensitive data. Only open it to authorized operators, enable sanitization, and avoid sharing responses containing secrets.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Local `application.yml` không ghi đè remote | `allowOverride` chưa bật trong remote property source. | Đặt `spring.cloud.config.allowOverride: true` trong cấu hình mà Config Server trả về. |
-| Đã bật `allowOverride` nhưng file local vẫn không thắng | `overrideNone` đang là `false`; file local không thuộc nhóm system properties/environment/CLI được phép override. | Nếu muốn mọi local source ghi đè, đặt `overrideNone: true` từ xa. |
-| Biến môi trường không ghi đè remote | `overrideSystemProperties` vẫn là `true`, hoặc `allowOverride` chưa được cấp. | Xác nhận `allowOverride: true` và đặt `overrideSystemProperties: false` nếu chỉ muốn system/environment/CLI override. |
-| Cờ được đặt trong bootstrap.yml nhưng không có tác dụng | Cờ quyền ghi đè được đọc từ remote property source. | Chuyển cờ vào cấu hình do Config Server trả về. |
-| Cấu hình hoạt động khác sau khi nâng cấp | Ứng dụng đã chuyển sang Config Data API hoặc phiên bản Spring Cloud thay đổi cơ chế nạp. | Xác nhận bootstrap còn được dùng và kiểm tra tài liệu phiên bản mới. |
-| Giá trị vẫn khác dù cờ đúng | Có nhiều nguồn cùng khai báo khóa hoặc có profile-specific source. | Kiểm tra property source và thứ tự thực tế trong Environment. |
+| Local `application.yml` does not override remote | `allowOverride` is not enabled in the remote property source. | Set `spring.cloud.config.allowOverride: true` in the configuration returned by Config Server. |
+| `allowOverride` is enabled, but local file still does not win | `overrideNone` is `false`; local files are not in the system properties/environment/CLI group allowed to override. | If all local sources should override, set `overrideNone: true` remotely. |
+| Environment variable does not override remote | `overrideSystemProperties` is still `true`, or `allowOverride` was not granted. | Confirm `allowOverride: true` and set `overrideSystemProperties: false` if only system/environment/CLI should override. |
+| Flags set in `bootstrap.yml` have no effect | Override permission flags are read from the remote property source. | Move the flags into the configuration returned by Config Server. |
+| Configuration behaves differently after an upgrade | Application switched to Config Data API or Spring Cloud version changed loading behavior. | Confirm whether bootstrap is still active and check documentation for the new version. |
+| Value still differs even with right flags | Multiple sources declare the key or a profile-specific source is present. | Inspect actual property sources and ordering in `Environment`. |
 
-## 12. Nguyên tắc chọn chính sách override
+## 12. Guidelines for Choosing an Override Policy
 
-Không có một chính sách override phù hợp cho mọi dịch vụ. Hãy quyết định dựa trên mức độ tập trung mà hệ thống cần và quyền điều chỉnh mà môi trường triển khai được phép có:
+No single override policy fits every service. Decide based on how much centralization the system requires and what level of tuning deployment environments are permitted:
 
-- **Cấu hình tập trung có thẩm quyền:** giữ `allowOverride: false` để các client không tự ghi đè remote config.
-- **Cho phép vận hành override qua environment/CLI:** đặt `allowOverride: true`, `overrideNone: false`, `overrideSystemProperties: false`.
-- **Cho phép local config hoàn toàn tự chủ:** đặt `allowOverride: true`, `overrideNone: true` và quản lý chặt các nguồn local.
-- **Muốn remote thắng cả system properties:** khi đã cấp override, giữ `overrideNone: false` và `overrideSystemProperties: true`.
+- **Authoritative centralized configuration:** keep `allowOverride: false` so clients cannot override remote configuration on their own.
+- **Allow operational overrides via environment/CLI:** set `allowOverride: true`, `overrideNone: false`, `overrideSystemProperties: false`.
+- **Allow full local config autonomy:** set `allowOverride: true`, `overrideNone: true` and tightly govern local sources.
+- **Let remote beat even system properties:** when overrides are granted, keep `overrideNone: false` and `overrideSystemProperties: true`.
 
-Nên review chính sách này như một thay đổi bảo mật và vận hành. Nếu local source có thể ghi đè các khóa quan trọng như endpoint thanh toán, giới hạn truy cập hoặc cờ bảo vệ dữ liệu, đội vận hành cần biết chính xác nguồn nào có quyền thay đổi chúng.
+Review this policy as a security and operational change. If local sources can override critical keys such as payment endpoints, access limits, or data protection flags, operations teams must know exactly which sources are authorized to change them.
 
-## 13. Tổng kết
+## 13. Summary
 
-- Trong bootstrap context cũ, Config Client nạp remote property source trước khi hoàn tất application context.
-- `allowOverride` phải được khai báo trong remote property source; mặc định `false` giữ ưu tiên cho cấu hình từ xa.
-- `overrideNone: true` cho phép mọi local property source ghi đè remote source.
-- Khi `overrideNone: false`, `overrideSystemProperties: false` cho phép system properties, biến môi trường và command line ghi đè remote, còn local config files không được ưu tiên hơn remote.
-- `overrideSystemProperties: true` là mặc định và giữ remote source ở trên các nguồn hệ thống.
-- Ba cờ này thuộc cơ chế bootstrap cũ; Config Data API có quy tắc nạp cấu hình riêng cần được kiểm tra khi di chuyển.
-- Khi chẩn đoán, xác minh cờ trong remote source và xem thứ tự property source thực tế của client.
+- In the legacy bootstrap context, Config Client loads remote property sources before completing the application context.
+- `allowOverride` must be declared in the remote property source; the default `false` preserves remote precedence.
+- `overrideNone: true` lets all local property sources override the remote source.
+- When `overrideNone: false`, `overrideSystemProperties: false` allows system properties, environment variables, and command-line arguments to override remote, while local config files do not take precedence over remote.
+- `overrideSystemProperties: true` is the default and keeps the remote source ahead of system sources.
+- These three flags belong to the legacy bootstrap mechanism; the Config Data API has its own configuration loading rules that must be verified during migration.
+- When diagnosing issues, verify the flags in the remote source and inspect the client's actual property source order.

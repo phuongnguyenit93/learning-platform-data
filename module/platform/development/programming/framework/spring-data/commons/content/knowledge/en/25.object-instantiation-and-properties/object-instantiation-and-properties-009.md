@@ -1,47 +1,47 @@
-# Điều kiện dùng bộ khởi tạo/accessor sinh tự động và fallback reflection
+# Conditions for Generated Instantiators/Accessors and Reflection Fallback
 
-Khi đọc dữ liệu từ một kho lưu trữ, hạ tầng mapping phải biến dữ liệu đó thành một đối tượng Java. Công việc này thường gồm hai phần: tạo instance qua constructor hoặc factory method, rồi gán những property chưa được cung cấp trong bước tạo đối tượng.
+When reading data from a datastore, the mapping infrastructure must turn that data into a Java object. This job usually has two parts: creating an instance via a constructor or factory method, and then populating properties not supplied during object creation.
 
-Spring Data Commons có hạ tầng hỗ trợ cả hai phần. Với những kiểu đáp ứng điều kiện, framework có thể sinh lớp hỗ trợ để giảm chi phí truy cập động. Nếu không áp dụng được cơ chế sinh mã, framework có thể dùng đường xử lý dựa trên reflection.
+Spring Data Commons provides infrastructure supporting both parts. For types meeting specific criteria, the framework can generate helper classes to reduce dynamic-access overhead. When code generation cannot be applied, the framework can use a reflection-based path.
 
-Hai cơ chế tối ưu này có điều kiện khác nhau. Không nên kết luận rằng một entity dùng constructor sinh tự động thì mọi property của nó cũng được truy cập bằng accessor sinh tự động, hoặc reflection fallback sẽ sửa được mọi mô hình đối tượng thiếu thông tin.
+These two optimizations have different conditions. You should not conclude that because an entity uses a generated constructor instantiator, all its properties are accessed via a generated accessor—or that reflection fallback fixes any model missing required metadata.
 
-## 1. Hai bước materialization và hai điểm tối ưu
+## 1. Two Materialization Steps and Two Optimization Points
 
-Materialization là quá trình tạo đối tượng từ dữ liệu đã đọc. Một mô hình khái quát:
+Materialization is the process of creating an object from read data. A conceptual model:
 
 ```mermaid
 flowchart TD
-    D[Dữ liệu do module store đọc và chuyển đổi] --> M[Metadata entity và property]
-    M --> C[Chọn constructor hoặc factory method]
-    C --> I[Tạo instance]
-    I --> P[Gán property chưa được creator cung cấp]
-    P --> R[Đối tượng kết quả]
-    C -. khi đủ điều kiện .-> GI[Bộ khởi tạo sinh mã]
-    C -. khi không áp dụng được .-> RI[Bộ khởi tạo dựa trên reflection]
-    P -. khi đủ điều kiện .-> GP[Property accessor sinh mã]
-    P -. khi không áp dụng được .-> RP[Property accessor dựa trên reflection]
+    D[Data read and converted by store module] --> M[Entity and property metadata]
+    M --> C[Select constructor or factory method]
+    C --> I[Create instance]
+    I --> P[Populate properties not supplied by creator]
+    P --> R[Resulting object]
+    C -. when eligible .-> GI[Generated instantiator]
+    C -. when ineligible .-> RI[Reflection-based instantiator]
+    P -. when eligible .-> GP[Generated property accessor]
+    P -. when ineligible .-> RP[Reflection-based property accessor]
 ```
 
-Sơ đồ không quy định mọi store phải thực hiện đúng cùng một chuỗi. Nó mô tả hạ tầng object mapping của Commons và các module sử dụng hạ tầng đó.
+The diagram does not require every store to execute the exact same sequence. It describes Commons' object mapping infrastructure and the modules built on it.
 
-| Thành phần | Trách nhiệm | Không có nghĩa là |
+| Component | Responsibility | Does not mean |
 | --- | --- | --- |
-| Entity instantiator | Gọi creator để tạo instance | Tự động chuyển mọi dữ liệu store thành tham số hợp lệ |
-| Property accessor | Đọc, ghi hoặc thay thế instance khi cập nhật property | Mọi field đều có thể sửa, kể cả khi thiết kế không có đường cập nhật |
-| Converter của module | Chuyển representation của store sang kiểu Java phù hợp và ngược lại | Đối tượng luôn được tạo bằng reflection |
-| Metadata mapping | Mô tả creator, property và cách truy cập | Một ORM hoặc một persistence context hoàn chỉnh |
+| Entity instantiator | Invokes creator to produce an instance | Automatically turns any store data into valid parameters |
+| Property accessor | Reads, writes, or replaces the instance when updating a property | Every field is mutable even if design provides no update path |
+| Module converter | Converts store representations to Java types and back | Objects are always created via reflection |
+| Mapping metadata | Describes creator, properties, and access paths | A full ORM or persistence context |
 
-Trước khi tối ưu lời gọi constructor, framework vẫn cần biết constructor nào được chọn và tham số nào tương ứng với property nào. Trước khi tối ưu ghi property, nó vẫn cần biết property được cập nhật qua field, setter, wither hay cơ chế khác.
+Before optimizing a constructor call, the framework still needs to know which constructor is selected and which parameter corresponds to which property. Before optimizing property writes, it still needs to know whether a property is updated via field, setter, wither, or another mechanism.
 
-## 2. “Sinh tự động” diễn ra ở đâu?
+## 2. Where Does "Automatic Generation" Happen?
 
-Trong môi trường JVM thông thường, hạ tầng của Spring Data có thể tạo lớp hỗ trợ trong quá trình chạy ứng dụng. Lớp đó phục vụ một kiểu domain nhất định và được dùng lại cho việc mapping.
+In a standard JVM environment, Spring Data infrastructure can generate helper classes at application runtime. Such a class serves a specific domain type and is reused for mapping.
 
-Một bộ khởi tạo sinh mã có ý tưởng tương tự:
+A generated instantiator follows an idea similar to:
 
 ```java
-// Mã khái niệm, không phải API hoặc mã được framework sinh chính xác.
+// Conceptual code, not exact framework API or generated bytecode.
 Object instantiate(Object[] arguments) {
     return new Customer(
             (Long) arguments[0],
@@ -49,10 +49,10 @@ Object instantiate(Object[] arguments) {
 }
 ```
 
-Đường reflection có ý tưởng tương tự:
+The reflection path follows a similar idea:
 
 ```java
-// Mã khái niệm; bỏ qua xử lý truy cập và ngoại lệ.
+// Conceptual code; omits accessibility handling and exceptions.
 Object instantiate(
         java.lang.reflect.Constructor<?> constructor,
         Object[] arguments) throws ReflectiveOperationException {
@@ -61,36 +61,36 @@ Object instantiate(
 }
 ```
 
-Cả hai đều phải truyền đúng kiểu và đúng giá trị theo metadata. Chúng khác cách thực hiện lời gọi, không khác hợp đồng nghiệp vụ của constructor.
+Both must pass the right types and values according to metadata. They differ in how the invocation is performed, not in the constructor's business contract.
 
-Lớp hỗ trợ sinh mã không phải:
+A generated helper class is not:
 
-- Mã nguồn Java bắt buộc xuất hiện trong thư mục dự án.
-- Entity class mới thay thế kiểu domain của ứng dụng.
-- Proxy repository được dùng để ghép CRUD, derived query và fragment.
-- Mã do Lombok sinh lúc biên dịch.
-- Bằng chứng mọi lần truy cập field đều là một phép gán trực tiếp.
+- Java source code required to appear in project directories.
+- A new entity class replacing the application's domain type.
+- A repository proxy used to compose CRUD, derived queries, and fragments.
+- Code generated by Lombok at compile time.
+- Proof that every field access is a direct field assignment.
 
-Đặc biệt, một property accessor sinh mã có thể sử dụng method handle cho những field không thể truy cập trực tiếp. “Không dùng đường reflection accessor” không có nghĩa “không còn bất kỳ cơ chế truy cập động nào”.
+In particular, a generated property accessor may use method handles for fields that cannot be accessed directly. "Not using the reflection accessor path" does not mean "no dynamic access mechanism exists".
 
-## 3. Chọn đúng creator trước khi xét tối ưu
+## 3. Select the Right Creator Before Considering Optimization
 
-Creator là constructor hoặc factory method mà mapping dùng để tạo đối tượng.
+A creator is the constructor or factory method the mapping uses to instantiate an object.
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Thiết kế kiểu Java | Điều cần làm rõ |
+| Java type design | What must be clarified |
 | --- | --- |
-| Có một constructor phù hợp duy nhất | Framework có thể xác định creator theo quy tắc của module và Commons |
-| Có nhiều constructor | Cần tránh nhập nhằng; có thể chỉ định creator bằng `@PersistenceCreator` |
-| Có static factory dành cho đọc dữ liệu | Có thể dùng `@PersistenceCreator` nếu tích hợp hỗ trợ |
-| Có constructor không tham số | Có thể đi theo đường tạo rỗng rồi population theo quy tắc chọn creator |
-| Java record | Canonical constructor là điểm tạo đối tượng quan trọng trong tích hợp có hỗ trợ |
-| Kotlin data class | Có quy tắc riêng về primary constructor, giá trị mặc định và materialization |
+| Single eligible constructor | Framework can identify creator per module and Commons rules |
+| Multiple constructors | Avoid ambiguity; creator can be designated with `@PersistenceCreator` |
+| Static factory dedicated to reading data | Can use `@PersistenceCreator` if integration supports it |
+| No-arg constructor | May follow empty-creation plus population path per creator selection rules |
+| Java record | Canonical constructor is the primary instantiation point in supporting integrations |
+| Kotlin data class | Has dedicated rules for primary constructors, default values, and materialization |
 
-Không nên dùng bảng này như một thứ tự ưu tiên đầy đủ cho mọi ngôn ngữ hoặc mọi phiên bản. Điểm cần giữ là creator phải được xác định hợp lệ trước khi framework chọn chiến lược gọi nhanh hay reflection.
+Do not use this table as a complete precedence order for every language or every version. The key rule is that the creator must be validly resolved before the framework chooses a fast-invocation strategy or reflection.
 
-### Ví dụ chỉ định persistence constructor
+### Example Designating a Persistence Constructor
 
 ```java
 package com.example.customer;
@@ -130,40 +130,40 @@ public final class Customer {
 }
 ```
 
-Ví dụ dùng annotation định danh của Commons cho một module có hỗ trợ nó. Đây không phải một entity JPA hoàn chỉnh.
+The example uses Commons' identifier annotation for a module that supports it. This is not a complete JPA entity.
 
-Constructor hai tham số là đường khôi phục trạng thái persistent. Constructor một tham số là tiện ích tạo đối tượng mới trong ứng dụng. `@PersistenceCreator` giúp phân biệt ý định.
+The two-parameter constructor is the path for restoring persistent state. The one-parameter constructor is a convenience for creating new objects in the application. `@PersistenceCreator` distinguishes the two intents.
 
-Các tham số `id` và `email` phải được liên hệ đúng với persistent property. Với Java, cần giữ metadata tên tham số theo cách framework hỗ trợ, thường bằng tùy chọn biên dịch `-parameters`; `@ConstructorProperties` cũng là một cách mô tả tên tham số trong những trường hợp được hỗ trợ.
+Parameters `id` and `email` must be properly associated with persistent properties. In Java, retain parameter name metadata in a way supported by the framework, typically via the `-parameters` compiler flag; `@ConstructorProperties` is also a way to describe parameter names in supported scenarios.
 
-Tên tham số là tên property của mô hình Java. Không tự đổi nó thành tên cột hoặc tên field vật lý chỉ vì store dùng representation khác.
+Parameter names are the Java model's property names. Do not rename them to physical column or field names just because the store uses a different representation.
 
-Nếu framework không biết tên tham số, việc constructor là `public` vẫn chưa đủ để materialization thành công. Chuyển từ bộ khởi tạo sinh mã sang reflection cũng không tạo ra metadata tên đã bị thiếu.
+If the framework does not know parameter names, making the constructor `public` is still not enough for materialization to succeed. Switching from a generated instantiator to reflection will not conjure missing name metadata either.
 
-### Validation vẫn chạy trong creator
+### Validation Still Runs Inside the Creator
 
-Trong ví dụ, `Objects.requireNonNull(email)` được thực thi khi đối tượng được khôi phục. Dữ liệu cũ có email null có thể làm quá trình đọc thất bại dù đọc từ store thành công.
+In the example, `Objects.requireNonNull(email)` executes when the object is rehydrated. Legacy data with a null email can cause reading to fail even though the store read succeeded.
 
-Đường sinh mã và reflection đều không nên được xem là cách bỏ qua quy tắc đó. Khi thiết kế creator, cần tính đến cả dữ liệu mới lẫn dữ liệu đã tồn tại.
+Neither code generation nor reflection should be viewed as a way to bypass that rule. When designing a creator, account for both new data and existing stored data.
 
-## 4. Điều kiện cho bộ khởi tạo sinh mã
+## 4. Conditions for a Generated Instantiator
 
-Đối với cơ chế khởi tạo sinh mã thông thường của Commons, các giới hạn quan trọng gồm:
+For Commons' standard generated instantiator mechanism, key constraints include:
 
-| Điều kiện | Lý do liên quan |
+| Condition | Underlying reason |
 | --- | --- |
-| Kiểu domain không phải class `private` | Lớp hỗ trợ cần có đường truy cập hợp lệ đến kiểu |
-| Không phải inner class không `static` | Inner class này còn cần tham chiếu đến instance bao ngoài |
-| Không phải class proxy CGLIB | Kiểu proxy không phải hình dạng domain thông thường mà cơ chế tối ưu hướng đến |
-| Constructor được dùng không phải `private` | Lớp sinh mã cần gọi được constructor theo cơ chế hỗ trợ |
-| Creator hợp lệ và kiểu có thể được khởi tạo | Sinh mã không làm interface hoặc kiểu không thể tạo instance trở thành đối tượng hợp lệ |
-| Runtime cho phép cơ chế sinh và nạp lớp tương ứng | Quyền truy cập và class loading vẫn phải hợp lệ |
+| Domain type is not a `private` class | Helper class needs valid access to the type |
+| Not a non-`static` inner class | Such inner classes require an enclosing instance reference |
+| Not a CGLIB proxy class | Proxy types are not ordinary domain shapes targeted by optimization |
+| Used constructor is not `private` | Generated class must be able to invoke the constructor under supported rules |
+| Valid creator and instantiable type | Code generation cannot make interfaces or uninstantiable types valid objects |
+| Runtime permits generating and loading the class | Visibility and class loading rules still apply |
 
-Nếu dùng static factory method, khả năng áp dụng đường sinh mã cũng phụ thuộc metadata creator và khả năng truy cập method đó. Một factory `public static` là thiết kế dễ diễn đạt; không mặc định rằng method `private` sẽ được gọi bằng mã trực tiếp.
+When using a static factory method, eligibility for code generation also depends on creator metadata and visibility of that method. A `public static` factory is clean to express; do not assume a `private` method will be invoked via direct generated code.
 
-Các điều kiện về quyền truy cập phải được hiểu cùng package, kiểu bao ngoài, class loader và module. Một nested class có modifier phù hợp nhưng nằm sau một kiểu bao ngoài không truy cập được vẫn có thể gặp giới hạn.
+Visibility constraints must be understood together with packages, enclosing types, class loaders, and modules. A nested class with suitable modifiers placed inside an inaccessible enclosing type can still face restrictions.
 
-### Mẫu khó tối ưu: inner class không static
+### Hard-to-Optimize Pattern: Non-Static Inner Class
 
 ```java
 public class CustomerContainer {
@@ -179,9 +179,9 @@ public class CustomerContainer {
 }
 ```
 
-`CustomerRow` gắn với một instance `CustomerContainer`. Constructor ở mức JVM còn mang thông tin về instance bao ngoài, nên đây không phải một dạng domain model thuận lợi cho materialization thông thường.
+`CustomerRow` is tied to a `CustomerContainer` instance. At the JVM level, its constructor also carries the enclosing instance parameter, making this an awkward domain model shape for normal materialization.
 
-Nếu không có nhu cầu gắn lifecycle với đối tượng bao ngoài, hãy dùng một top-level class hoặc nested class `static`:
+If there is no need to tie lifecycle to an enclosing object, use a top-level class or a `static` nested class:
 
 ```java
 public class CustomerContainer {
@@ -201,62 +201,62 @@ public class CustomerContainer {
 }
 ```
 
-Đổi sang `static` giải quyết phụ thuộc instance bao ngoài. Nó chưa tự bảo đảm mọi điều kiện khác về metadata, creator và runtime đều đạt.
+Changing to `static` eliminates the enclosing-instance dependency. It does not by itself guarantee all other conditions regarding metadata, creators, and runtime are satisfied.
 
-### Public là lựa chọn đơn giản, nhưng hai tối ưu có điều kiện khác nhau
+### Public Is a Simple Choice, Yet the Two Optimizations Have Different Conditions
 
-Điều kiện của instantiator không đồng nhất với điều kiện của property accessor. Chẳng hạn, “constructor không private” là yêu cầu khác với “kiểu và constructor public” trong điều kiện sinh property accessor được trình bày ở phần tiếp theo.
+Instantiator conditions are not identical to property accessor conditions. For instance, "non-private constructor" differs from "public type and constructor" in the generated property accessor conditions covered in the next section.
 
-Không nên suy ngược rằng mọi class không `public` đều không thể dùng bộ khởi tạo sinh mã, hoặc chỉ cần constructor `public` là accessor chắc chắn được sinh.
+Do not conclude backward that every non-`public` class cannot use a generated instantiator, or that simply making a constructor `public` guarantees an accessor will be generated.
 
-## 5. Điều kiện cho property accessor sinh mã
+## 5. Conditions for a Generated Property Accessor
 
-Property accessor sinh mã có tập giới hạn riêng, thường chặt hơn về khả năng truy cập và nơi khai báo kiểu.
+Generated property accessors have their own set of restrictions, typically stricter regarding visibility and where the type is declared.
 
-| Điều kiện của cơ chế accessor sinh mã thông thường | Hướng thiết kế thuận lợi |
+| Condition of standard generated accessor mechanism | Favorable design direction |
 | --- | --- |
-| Kiểu không nằm trong default package | Khai báo package có tên rõ ràng |
-| Kiểu không nằm trong package `java.*` | Dùng package của ứng dụng |
-| Kiểu và constructor đáp ứng yêu cầu `public` | Dùng domain type và constructor public khi phù hợp |
-| Nested type là `static` | Tránh phụ thuộc instance bao ngoài |
-| Runtime cho phép khai báo lớp trong class loader phù hợp | Kiểm tra giới hạn loader, module và môi trường triển khai |
+| Type is not in the default package | Declare an explicit named package |
+| Type is not in a `java.*` package | Use an application package |
+| Type and constructor meet `public` requirements | Make domain type and constructor public where appropriate |
+| Nested types are `static` | Avoid enclosing-instance dependencies |
+| Runtime permits defining classes in an appropriate class loader | Check loader, module, and deployment environment constraints |
 
-Đây là các điều kiện để đủ tư cách áp dụng cơ chế tối ưu, không phải một cam kết rằng ứng dụng sẽ luôn chọn nó. Module, phiên bản framework, factory accessor được cấu hình và môi trường chạy còn có thể ảnh hưởng quyết định.
+These are eligibility conditions for applying the optimization, not a guarantee the application will always select it. Module, framework version, configured accessor factory, and runtime environment can still affect the choice.
 
-Nếu framework phát hiện giới hạn, nó có thể sử dụng property accessor dựa trên reflection. Cần phân biệt “framework đã chọn fallback hỗ trợ được kiểu này” với “mọi hạn chế truy cập của JVM đã được bỏ qua”.
+If the framework detects a limitation, it can use a reflection-based property accessor. Distinguish "the framework chose a fallback that supports this type" from "all JVM access restrictions were bypassed".
 
-### Vì sao private field không tự loại bỏ accessor sinh mã?
+### Why Do Private Fields Not Automatically Disqualify Generated Accessors?
 
-Một domain class thông thường có field `private`. Điều đó không mâu thuẫn với khả năng dùng accessor sinh mã.
+An ordinary domain class has `private` fields. That does not conflict with using generated accessors.
 
-Framework có thể kết hợp:
+The framework can combine:
 
-- Lời gọi method trực tiếp khi có method truy cập phù hợp.
-- Method handle cho field cần truy cập theo cơ chế hỗ trợ.
-- Lời gọi wither để nhận một instance mới.
-- Cơ chế khác theo metadata và accessor implementation.
+- Direct method invocations when suitable accessor methods exist.
+- Method handles for fields needing access under supported mechanisms.
+- Wither invocations to receive a new instance.
+- Other mechanisms depending on metadata and accessor implementation.
 
-Do đó, mở mọi field thành `public` không phải điều kiện bắt buộc hay một khuyến nghị thiết kế chỉ để có tối ưu.
+Therefore, opening every field to `public` is neither a requirement nor recommended design merely to gain optimization.
 
-Ngược lại, một class `private` hoặc một cấu trúc class loader không tương thích có thể là giới hạn ở cấp kiểu, dù một số method bên trong được khai báo `public`.
+Conversely, a `private` class or an incompatible class loader hierarchy can be a type-level blocker, even if some methods inside are declared `public`.
 
-## 6. Access strategy quyết định hành vi, sinh mã quyết định cách thực hiện
+## 6. Access Strategy Decides Behavior; Code Generation Decides Execution
 
-Trong các module dùng property population của Commons, cách cập nhật property phụ thuộc metadata access strategy và tính mutable của mô hình.
+In modules using Commons property population, how properties are updated depends on access strategy metadata and model mutability.
 
-Một cách nhìn khái quát:
+An overview:
 
-| Thiết kế property | Đường cập nhật có thể được dùng |
+| Property design | Update path that may be used |
 | --- | --- |
-| Mutable field, field access | Ghi field bằng cơ chế accessor phù hợp |
-| Property access | Gọi setter tương ứng |
-| Immutable property có wither được nhận diện | Gọi wither và thay instance hiện tại |
-| Property được cung cấp qua creator | Không cần gán lại chỉ vì có một field tương ứng |
-| Immutable property không có đường cập nhật trực tiếp | Có thể cần dựng lại qua creator nếu hạ tầng hỗ trợ và metadata đầy đủ |
+| Mutable field, field access | Write field using appropriate accessor mechanism |
+| Property access | Invoke corresponding setter |
+| Immutable property with recognized wither | Invoke wither and replace current instance |
+| Property supplied via creator | No need to reassign merely because a field exists |
+| Immutable property without direct update path | May need reconstruction via creator if infrastructure supports and metadata is complete |
 
-Fallback reflection phải làm việc trong cùng mô hình mapping được hỗ trợ. Không nên nghĩ rằng nó mặc nhiên thay setter bằng gán field, hoặc được quyền phá vỡ hợp đồng immutable của kiểu.
+Reflection fallback must operate within the same supported mapping model. Do not assume it silently replaces setters with field writes, or has permission to break a type's immutability contract.
 
-### Property access và setter
+### Property Access and Setters
 
 ```java
 package com.example.delivery;
@@ -291,17 +291,17 @@ public class Delivery {
 }
 ```
 
-Trong module áp dụng metadata này, `id` được cung cấp qua constructor; `status` là property còn lại có thể được population qua setter theo property access.
+In a module applying this metadata, `id` is supplied via constructor; `status` is the remaining property that can be populated via its setter under property access.
 
-Nếu `status` cũng đã được creator nhận và gán, không nên mặc định setter sẽ tiếp tục được gọi chỉ để “đi qua validation”. Hãy đặt invariant tại đường khởi tạo và thay đổi thực sự mà thiết kế cho phép.
+If `status` were also received and assigned by the creator, do not assume the setter will continue to be called just to "pass through validation". Place invariants at instantiation and real mutation points permitted by the design.
 
-Setter phục vụ materialization cũng không nên gửi email, xuất domain event hoặc gọi dịch vụ bên ngoài. Một lần đọc dữ liệu không nên vô tình thực hiện lại các tác vụ nghiệp vụ của lần tạo ban đầu.
+Setters used for materialization should also not send emails, emit domain events, or call external services. Reading data should not accidentally replay business tasks from initial creation.
 
-## 7. Immutable entity, wither và việc instance có thể thay đổi
+## 7. Immutable Entities, Withers, and How Instances Can Change
 
-Đối tượng immutable không có nghĩa framework không thể cung cấp giá trị mới. Thay vì sửa instance cũ, wither tạo một instance mới với một property được thay thế.
+An immutable object does not mean the framework cannot supply new values. Instead of mutating the old instance, a wither creates a new instance with one property replaced.
 
-Ví dụ `Customer.withId(...)` ở phần trước:
+The `Customer.withId(...)` example above:
 
 ```java
 public Customer withId(Long id) {
@@ -309,7 +309,7 @@ public Customer withId(Long id) {
 }
 ```
 
-Giả sử một module hỗ trợ đường cập nhật này và cần gán identifier sau khi lưu:
+Suppose a module supports this update path and needs to assign an identifier after saving:
 
 ```text
 Customer A: id = null, email = "an@example.com"
@@ -317,11 +317,11 @@ Customer A: id = null, email = "an@example.com"
 Customer B: id = 42L, email = "an@example.com"
 ```
 
-A và B có thể là hai instance khác nhau. Accessor cần theo dõi instance hiện tại để các thao tác tiếp theo dùng đúng đối tượng.
+A and B may be two distinct instances. The accessor must track the current instance so subsequent operations use the right object.
 
-### Khi làm việc trực tiếp với abstraction accessor
+### Working Directly with the Accessor Abstraction
 
-Đoạn sau minh họa ý nghĩa của `getBean()`. Nó không phải yêu cầu ứng dụng phải tự gán identifier thay cho repository.
+The snippet below illustrates the meaning of `getBean()`. It is not a requirement for application code to assign identifiers manually instead of repositories.
 
 ```java
 import org.springframework.data.mapping.PersistentEntity;
@@ -350,179 +350,179 @@ public final class PropertyUpdateExample {
 }
 ```
 
-Nếu accessor dùng wither hoặc một đường tái tạo instance được hỗ trợ, giá trị trả về từ `getBean()` mới phản ánh đối tượng hiện tại.
+If the accessor uses a wither or a supported instance-reconstruction path, only the value returned from `getBean()` reflects the current object.
 
-Ở mức repository, cũng nên sử dụng đối tượng trả về từ `save` khi cần tiếp tục làm việc với kết quả. Không dựa vào giả định rằng instance truyền vào luôn bị sửa tại chỗ.
+At the repository level, also use the object returned from `save` when further work on the result is needed. Do not rely on the assumption that the passed-in instance is always mutated in place.
 
-### Constructor đầy đủ giảm nhu cầu population
+### Full Constructors Reduce Population Needs
 
-Với immutable model, một creator nhận đủ trạng thái persistent thường làm đường materialization rõ ràng hơn. Hạ tầng không cần tìm cách gán lại các final property đã được creator cung cấp.
+With immutable models, a creator accepting full persistent state usually makes the materialization path clearer. The infrastructure does not have to find ways to reassign final properties already supplied by the creator.
 
-Điều này đặc biệt quan trọng với property dẫn xuất. Nếu một field vừa được coi là persistent, vừa chỉ được tính bên trong constructor mà không có tham số hoặc đường cập nhật phù hợp, dữ liệu đọc từ store có thể không có chỗ để gán.
+This matters especially for derived properties. If a field is treated as persistent while only computed inside the constructor without a corresponding parameter or update path, data read from the store may have nowhere to be assigned.
 
-Cần quyết định property đó là:
+Decide whether that property is:
 
-- Trạng thái thực sự được lưu và phải khôi phục.
-- Giá trị dẫn xuất được tính từ trạng thái khác.
-- Property bị loại khỏi mapping theo cơ chế của module.
+- State genuinely stored that must be restored.
+- A derived value computed from other state.
+- A property excluded from mapping via the module's mechanism.
 
-Không dùng reflection fallback làm cách trì hoãn quyết định mô hình này.
+Do not use reflection fallback as an excuse to postpone this modeling decision.
 
-## 8. Hai lựa chọn tối ưu có thể độc lập
+## 8. The Two Optimization Choices Can Be Independent
 
-Một ứng dụng có thể gặp các tổ hợp sau:
+An application may encounter the following combinations:
 
-| Khởi tạo | Truy cập property | Cách hiểu |
+| Instantiation | Property access | Interpretation |
 | --- | --- | --- |
-| Sinh mã | Sinh mã | Cả hai cơ chế đủ điều kiện và được lựa chọn |
-| Sinh mã | Reflection | Kiểu có thể đủ điều kiện gọi creator nhanh nhưng không đạt điều kiện accessor |
-| Reflection | Sinh mã hoặc cơ chế accessor khác được hỗ trợ | Quyết định gọi creator và quyết định accessor không phải một lựa chọn duy nhất |
-| Reflection | Reflection | Mô hình vẫn có thể hoạt động đúng nếu reflection được hỗ trợ và metadata hợp lệ |
-| Không thể tạo instance hoặc cập nhật property | Không áp dụng | Đây là lỗi mapping hoặc truy cập thực sự, không phải một chế độ tối ưu khác |
+| Generated | Generated | Both mechanisms are eligible and selected |
+| Generated | Reflection | Type qualifies for fast creator calls but not accessor generation |
+| Reflection | Generated or other supported accessor | Creator invocation choice and accessor choice are not a single coupled decision |
+| Reflection | Reflection | Model can still work properly if reflection is supported and metadata is valid |
+| Cannot instantiate or update property | N/A | Real mapping or access error, not another optimization mode |
 
-Bảng mô tả sự tách biệt về trách nhiệm. Nó không khẳng định mọi tổ hợp đều xuất hiện với mọi class hoặc mọi factory trong mọi phiên bản.
+The table illustrates separation of responsibilities. It does not claim every combination occurs for every class or every factory in every version.
 
-Quan sát một property được gán thành công không đủ để biết instantiator nào đã được sử dụng. Tương tự, thấy constructor được gọi không cho biết lời gọi đi qua bytecode sinh ra hay reflection.
+Observing that a property was assigned successfully is not enough to tell which instantiator was used. Likewise, seeing a constructor invoked does not tell whether the call went through generated bytecode or reflection.
 
-Ứng dụng thường không cần phụ thuộc vào class nội bộ cụ thể. Khi điều tra hiệu năng, nên quan sát cấu hình, stack hoặc công cụ profiling trong đúng môi trường đang chạy thay vì suy đoán từ modifier của một field.
+Applications usually do not need to depend on internal generated classes. When investigating performance, inspect configuration, stack traces, or profiling tools in the actual running environment rather than guessing from field modifiers.
 
-## 9. Reflection fallback giải quyết gì và không giải quyết gì?
+## 9. What Reflection Fallback Solves and What It Does Not
 
-### Những trường hợp fallback có thể hỗ trợ
+### Cases Fallback Can Support
 
-Khi cơ chế sinh mã không áp dụng được nhưng framework có thể truy cập creator và property bằng reflection hợp lệ, fallback cho phép mô hình tiếp tục được đọc và ghi.
+When code generation cannot apply yet the framework can access the creator and properties via valid reflection, fallback allows the model to keep being read and written.
 
-Các tình huống có thể liên quan đến:
+Situations may involve:
 
-- Creator hoặc kiểu không đáp ứng điều kiện tối ưu.
-- Giới hạn tạo hoặc nạp lớp hỗ trợ.
-- Hình dạng domain model mà accessor factory mặc định không tối ưu được.
-- Cấu hình sử dụng chiến lược reflection phù hợp với môi trường.
+- Creator or type not meeting optimization conditions.
+- Restrictions on generating or loading helper classes.
+- Domain model shapes that the default accessor factory cannot optimize.
+- Configurations using a reflection strategy suited to the environment.
 
-Fallback như vậy là một đường thực thi được framework hỗ trợ. Nó không tự đồng nghĩa với dữ liệu sai hoặc một lỗi cần sửa gấp.
+Such fallback is an execution path supported by the framework. It does not automatically signify corrupted data or an urgent bug to fix.
 
-### Những việc fallback không thể hứa hẹn
+### Things Fallback Cannot Promise
 
-| Vấn đề | Vì sao reflection chưa giải quyết được |
+| Problem | Why reflection does not solve it |
 | --- | --- |
-| Không xác định được creator | Thiếu quyết định mapping trước cả bước gọi |
-| Thiếu tên hoặc binding của tham số | Reflection không tự suy ra đúng ngữ nghĩa dữ liệu |
-| Giá trị không chuyển được sang kiểu tham số | Cần converter hoặc dữ liệu phù hợp |
-| Constructor ném ngoại lệ vì invariant | Đường gọi khác không loại bỏ validation |
-| Interface hoặc abstract type không có cách materialize hợp lệ | Cần kiểu cụ thể hoặc chiến lược được hỗ trợ |
-| Final property không có đường khôi phục trạng thái | Cần creator, wither hoặc thiết kế immutable phù hợp |
-| Module JVM không cho truy cập member | Reflection cũng chịu kiểm tra và giới hạn của runtime |
-| Class phụ thuộc instance bao ngoài | Vẫn thiếu một phần của mô hình khởi tạo |
+| Cannot identify creator | Missing mapping decision even before invocation |
+| Missing parameter names or binding | Reflection cannot infer domain data semantics on its own |
+| Value cannot convert to parameter type | Needs compatible converter or data |
+| Constructor throws exception due to invariant | A different call mechanism does not remove validation |
+| Interface or abstract type has no valid materialization path | Needs concrete type or supported strategy |
+| Final property has no state-restoration path | Needs appropriate creator, wither, or immutable design |
+| JVM module denies member access | Reflection is also subject to runtime checks and restrictions |
+| Class depends on enclosing instance | Still missing part of the instantiation model |
 
-Không thiết kế dựa trên giả định “reflection sửa được mọi field final”. Hành vi chỉnh sửa final field có nhiều giới hạn và không thay thế các cơ chế immutable mapping được framework hỗ trợ.
+Do not design on the assumption that "reflection can mutate any final field". Mutating final fields carries heavy restrictions and does not replace framework-supported immutable mapping mechanisms.
 
-Nếu gặp lỗi truy cập module, cần xác định đúng package, module và tích hợp đang bị ảnh hưởng. Không thêm tùy chọn mở toàn bộ package một cách rộng rãi chỉ vì thấy từ “reflection” trong stack trace.
+If you hit a module access error, identify the exact package, module, and integration affected. Do not add broad flags opening entire packages merely because the word "reflection" appeared in a stack trace.
 
-## 10. JVM, module, class loader và native image
+## 10. JVM, Modules, Class Loaders, and Native Images
 
-### Class loader và quyền truy cập
+### Class Loaders and Access Rights
 
-Lớp hỗ trợ cần được định nghĩa và liên kết trong một ngữ cảnh có thể truy cập kiểu domain. Các môi trường có class loader riêng hoặc ranh giới module chặt có thể khác môi trường chạy trực tiếp trên classpath.
+Helper classes must be defined and linked in a context that can access the domain type. Environments with custom class loaders or strict module boundaries can differ from running directly on the classpath.
 
-Hai package có cùng tên không tự bảo đảm cùng quyền truy cập nếu lớp nằm trong các ngữ cảnh class loading không tương thích.
+Two packages with the same name do not guarantee mutual access if classes sit in incompatible class loading contexts.
 
-Vì vậy, điều kiện “class public” là một phần cần xem xét, không phải lời giải đầy đủ cho mọi lỗi nạp lớp.
+Therefore, the "public class" condition is one piece to check, not a complete cure for all class-loading failures.
 
-### Java module system
+### Java Module System
 
-Hệ module có thể giới hạn truy cập sâu và việc tạo liên kết đến member. Một cơ chế tối ưu hoặc reflection hoạt động trên classpath chưa chắc hoạt động nguyên trạng trong một ứng dụng module hóa.
+The module system can restrict deep reflection and linking to members. An optimization or reflection path working on the classpath may not work unchanged in a modularized application.
 
-Cần dùng cấu hình và khả năng hỗ trợ của phiên bản framework đang triển khai. Chỉ điều chỉnh quyền truy cập sau khi đã xác định đúng nhu cầu.
+Use the configuration and capabilities supported by the deployed framework version. Adjust access permissions only after identifying the exact requirement.
 
-### AOT và native image
+### AOT and Native Images
 
-Native image không có cùng điều kiện sinh mã động như một JVM thông thường. Framework và module có thể dùng chiến lược AOT, generated artifacts hoặc metadata truy cập được chuẩn bị trước.
+Native images do not share the same dynamic code-generation conditions as a standard JVM. Frameworks and modules may use AOT strategies, generated artifacts, or precomputed access metadata.
 
-Không nên giả định một trong hai điều sau:
+Do not assume either of these:
 
-- Runtime sẽ luôn sinh được lớp hỗ trợ giống khi chạy JVM.
-- Chỉ cần fallback reflection là mọi kiểu domain tự hoạt động trong native image.
+- Runtime will always generate helper classes just like on a JVM.
+- Reflection fallback alone makes every domain type work automatically in a native image.
 
-Môi trường native còn cần metadata và hỗ trợ tích hợp tương ứng. Khi triển khai, phải kiểm tra đường materialization trong chính loại artifact sẽ chạy.
+Native environments also require matching metadata and integration support. When deploying, test materialization in the exact artifact form that will run in production.
 
-## 11. Ranh giới áp dụng theo module lưu trữ
+## 11. Applicability Boundaries by Store Module
 
-Hạ tầng khởi tạo và accessor của Commons đặc biệt có ý nghĩa với các module dùng mapping engine dựa trên các abstraction này. Tuy nhiên, mỗi module có thể cung cấp converter, entity instantiator hoặc property accessor riêng.
+Commons' instantiation and accessor infrastructure is especially relevant to modules using a mapping engine built on these abstractions. Still, each module may provide its own converters, entity instantiators, or property accessors.
 
-### JPA không tự chuyển quyền tạo entity cho Commons
+### JPA Does Not Hand Entity Creation Over to Commons
 
-Trong Spring Data JPA, JPA provider quản lý việc materialize entity, access strategy, persistence context và nhiều dạng proxy hoặc enhancement.
+In Spring Data JPA, the JPA provider manages entity materialization, access strategies, persistence context, and various forms of proxies or bytecode enhancement.
 
-Các điều kiện tối ưu của instantiator Commons không thay thế các quy tắc entity của JPA. Ví dụ:
+Commons instantiator optimization conditions do not replace JPA entity rules. Examples:
 
-- `@PersistenceCreator` không tự thay constructor requirements của JPA.
-- `@AccessType` của Commons không phải `jakarta.persistence.Access`.
-- Khả năng dùng immutable model ở một module document không bảo đảm cùng kiểu đó phù hợp làm entity JPA.
-- Một proxy do ORM tạo không phải lý do để sửa domain theo điều kiện CGLIB của một instantiator Commons chưa chắc đang được dùng.
+- `@PersistenceCreator` does not replace JPA constructor requirements by itself.
+- Commons' `@AccessType` is not `jakarta.persistence.Access`.
+- Being able to use an immutable model in a document module does not guarantee that same type fits as a JPA entity.
+- An ORM-generated proxy is no reason to modify a domain class for CGLIB rules of a Commons instantiator that may not even be in use.
 
-Cần xác định ai đang thực sự tạo instance trước khi áp dụng hướng tối ưu.
+Identify who actually creates instances before applying optimization advice.
 
-### DTO projection là một ngữ cảnh khác
+### DTO Projections Are a Different Context
 
-Một query trả về DTO có thể đi qua cơ chế constructor expression, converter hoặc projection của module. Không nên thấy DTO có constructor public rồi kết luận hạ tầng entity accessor của Commons chắc chắn đang sử dụng nó.
+A query returning a DTO may go through constructor expressions, converters, or module projection mechanisms. Do not see a DTO with a public constructor and conclude Commons' entity accessor infrastructure is definitely using it.
 
-Khi phân tích, luôn ghi rõ đang nói đến domain entity, DTO, interface projection hay đối tượng kết quả đặc thù của store.
+When analyzing, always state clearly whether you mean a domain entity, DTO, interface projection, or store-specific result object.
 
-## 12. Thiết kế thuận lợi mà vẫn giữ đúng mô hình domain
+## 12. Favorable Design While Keeping the Domain Model Clean
 
-Các lựa chọn thường giúp materialization rõ ràng:
+Choices that typically keep materialization clean:
 
-1. Đặt kiểu persistent trong package có tên.
-2. Ưu tiên top-level class hoặc nested class `static`.
-3. Dùng creator dễ xác định; chỉ định `@PersistenceCreator` khi cần phân biệt ý định.
-4. Giữ metadata tham số để liên hệ creator với persistent property.
-5. Cung cấp một đường khôi phục đầy đủ trạng thái của immutable model.
-6. Dùng wither đúng quy ước nếu module hỗ trợ và cần cập nhật một property bằng cách tạo bản sao.
-7. Tách side effect nghiệp vụ khỏi constructor hoặc setter được gọi khi đọc dữ liệu.
-8. Tuân thủ mapping và lifecycle của module thực sự dùng để lưu đối tượng.
+1. Place persistent types in a named package.
+2. Prefer top-level classes or `static` nested classes.
+3. Use an unambiguous creator; specify `@PersistenceCreator` when disambiguating intent.
+4. Retain parameter metadata to bind the creator to persistent properties.
+5. Provide a path restoring full state for immutable models.
+6. Use conventional withers if the module supports them and a property must be updated by copying.
+7. Keep business side effects out of constructors and setters invoked during data reads.
+8. Follow the mapping and lifecycle rules of the module actually storing the object.
 
-Đây là hướng thiết kế, không phải yêu cầu mở toàn bộ API thành mutable. Một final field có ý nghĩa vẫn có thể được cung cấp qua constructor. Một constructor không public có thể là lựa chọn domain có chủ đích, chấp nhận đường thực thi khác nếu tích hợp hỗ trợ.
+These are design guidelines, not a requirement to open every API to mutability. Meaningful final fields can still be supplied via constructors. Non-public constructors can be an intentional domain choice, accepting an alternative execution path if the integration supports it.
 
-Quyết định điều chỉnh modifier chỉ để tối ưu nên dựa trên nhu cầu thực tế. Giữ invariant của domain quan trọng hơn việc đạt một đường truy cập nhanh mà chưa có bằng chứng là nút thắt.
+Decisions to relax visibility modifiers solely for optimization should be driven by real measured need. Preserving domain invariants matters more than hitting a fast access path without evidence of a bottleneck.
 
-## 13. Chẩn đoán và đánh giá hiệu năng
+## 13. Diagnosis and Performance Evaluation
 
-| Dấu hiệu | Điều cần phân biệt | Hướng kiểm tra |
+| Symptom | What to distinguish | Where to check |
 | --- | --- | --- |
-| Lỗi khi chọn constructor | Creator không hợp lệ hay lời gọi creator bị lỗi? | Xem danh sách constructor/factory và metadata chỉ định |
-| Không tìm được tên tham số | Vấn đề binding, không nhất thiết là quyền truy cập | Kiểm tra cấu hình biên dịch và metadata tham số |
-| Lỗi invocation hoặc mapping instantiation | Constructor có được gọi và ném lỗi không? | Xem ngoại lệ gốc và dữ liệu đầu vào |
-| Không gán được immutable property | Có wither hoặc creator đầy đủ không? | Kiểm tra thiết kế property và khả năng module |
-| Lỗi truy cập member | Do modifier hay ranh giới module/loader? | Xác định kiểu, member và runtime cụ thể |
-| Setter không được gọi | Property đã được creator cung cấp hay dùng field access? | Kiểm tra access metadata và population path |
-| Có đối tượng kết quả mới sau cập nhật | Accessor có dùng wither/copy không? | Sử dụng instance hiện tại hoặc giá trị trả về |
-| Mapping đúng nhưng chậm | Chi phí nằm ở materialization hay ở truy vấn/network? | Đo trong luồng đọc thực tế |
+| Error selecting constructor | Invalid creator or creator invocation threw? | Inspect constructor/factory list and selection metadata |
+| Parameter names not found | Binding issue, not necessarily visibility | Check compiler configuration and parameter metadata |
+| Invocation or mapping instantiation error | Was constructor called and threw an exception? | Check root exception and input data |
+| Cannot populate immutable property | Does a wither or full creator exist? | Check property design and module capabilities |
+| Member access error | Caused by modifiers or module/loader boundary? | Identify exact type, member, and runtime |
+| Setter not invoked | Property already supplied by creator or using field access? | Check access metadata and population path |
+| New resulting object after update | Does accessor use wither/copy? | Use current instance or returned value |
+| Mapping works but is slow | Is cost in materialization or in query/network? | Measure in the real read flow |
 
-Không nên suy ra mức tăng tốc cố định cho ứng dụng từ việc framework có code generation. Tổng thời gian có thể chủ yếu nằm ở I/O, conversion, số object, truy vấn hoặc xử lý nghiệp vụ.
+Do not infer a fixed speedup factor for an application merely because the framework has code generation. Total latency may be dominated by I/O, conversions, object counts, queries, or business logic.
 
-Một phép đo có ý nghĩa cần:
+A meaningful benchmark needs to:
 
-- So sánh cùng dữ liệu và cùng kết quả mapping.
-- Tách chi phí khởi tạo metadata ban đầu khỏi chi phí ổn định sau warm-up.
-- Dùng đúng JVM hoặc artifact triển khai.
-- Quan sát cả CPU, allocation và tổng thời gian của use case.
-- Giữ đường correctness trước khi so sánh các lựa chọn tối ưu.
+- Compare identical data and identical mapping results.
+- Separate one-time metadata initialization cost from steady-state post-warmup cost.
+- Run on the target JVM or deployed artifact.
+- Observe CPU, allocations, and end-to-end use-case latency together.
+- Verify correctness first before comparing optimization choices.
 
-Không dùng một vòng lặp `new Customer(...)` đơn lẻ để kết luận hiệu năng của toàn bộ repository. Nó bỏ qua binding tham số, conversion, property population và chi phí store.
+Do not use an isolated `new Customer(...)` loop to draw conclusions about repository performance. It skips parameter binding, conversion, property population, and store costs.
 
-## 14. Bài thực hành củng cố
+## 14. Reinforcement Exercise
 
-Trong một module dùng mapping của Commons, chuẩn bị một kiểu domain đơn giản và giải thích các biến thể sau trước khi chạy ứng dụng:
+In a module using Commons mapping, prepare a simple domain type and explain each variant below before running the application:
 
-1. Kiểu `public`, constructor public nhận đủ property và giữ tên tham số: điều kiện nào đã thuận lợi cho instantiator và accessor?
-2. Giữ creator nhưng chuyển kiểu vào default package: vì sao đây là vấn đề riêng cần xem xét với accessor sinh mã?
-3. Đổi nested type từ `static` sang không static: constructor còn phụ thuộc đối tượng nào?
-4. Thêm constructor thứ hai: làm sao xác định persistence creator mà không dựa vào thứ tự khai báo?
-5. Đổi ID thành final và bổ sung `withId`: vì sao phải sử dụng instance trả về?
-6. Chuyển một property từ setter access sang field access: side effect nào trong setter sẽ không còn là giả định hợp lệ?
-7. Bỏ metadata tên tham số: vì sao fallback reflection không tự khôi phục binding?
-8. Đem cùng class sang JPA: điều kiện nào phải được đánh giá lại theo ORM?
+1. `public` type, public constructor taking all properties, and retained parameter names: which conditions favor instantiator and accessor generation?
+2. Keep the creator but move the type into the default package: why is this a separate concern for generated accessors?
+3. Change a nested type from `static` to non-static: what additional object does the constructor depend on?
+4. Add a second constructor: how do you identify the persistence creator without relying on declaration order?
+5. Make ID final and add `withId`: why must the returned instance be used?
+6. Switch a property from setter access to field access: which side effects inside the setter are no longer valid assumptions?
+7. Remove parameter name metadata: why does reflection fallback not restore binding automatically?
+8. Bring the same class to JPA: which conditions must be re-evaluated under ORM rules?
 
-Tiêu chí giải thích là chỉ ra được ba lớp quyết định: metadata chọn hành vi mapping, chiến lược instantiator/accessor chọn cách thực thi, và runtime cùng module quyết định khả năng áp dụng.
+The explanation standard is identifying the three decision layers: metadata chooses mapping behavior, instantiator/accessor strategy chooses execution mechanism, and runtime plus module determine applicability.
 
-Nhờ phân biệt ba lớp đó, có thể thiết kế đối tượng dễ khôi phục, hiểu đúng fallback reflection và tối ưu materialization khi có bằng chứng cần thiết.
+By distinguishing these three layers, you can design objects that rehydrate cleanly, understand reflection fallback accurately, and optimize materialization when evidence warrants it.

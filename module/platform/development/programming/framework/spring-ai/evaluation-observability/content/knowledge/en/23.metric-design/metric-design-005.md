@@ -1,203 +1,203 @@
-# Đo tỷ lệ lỗi, timeout và giới hạn tốc độ
+# Measuring Error Rates, Timeouts, and Rate Limiting
 
-Một trợ lý Spring AI có thể gặp nhiều kiểu suy giảm: model provider trả lỗi, tool backend phản hồi chậm, retriever bị giới hạn truy vấn hoặc người dùng gửi nhiều yêu cầu hơn năng lực xử lý. Nếu dashboard chỉ hiển thị một con số **error rate**, nhóm phát triển khó biết hệ thống đang lỗi nghiệp vụ, hết quota, bị timeout hay chủ động từ chối vì quá tải.
+A Spring AI assistant can suffer multiple kinds of degradation: a model provider returns errors, a tool backend responds slowly, a retriever hits query limits, or users send more requests than capacity can handle. If a dashboard shows only a single **error rate** number, the team cannot tell whether the system has business errors, quota exhaustion, timeouts, or intentional overload rejections.
 
-Ba nhóm tín hiệu cần được phân biệt:
+Three signal groups must be distinguished:
 
-- **Tỷ lệ lỗi (error rate):** bao nhiêu request, attempt hoặc tác vụ kết thúc với kết quả lỗi theo định nghĩa đã chọn?
-- **Tỷ lệ timeout (timeout rate):** bao nhiêu thao tác vượt deadline hoặc không hoàn tất trong thời gian cho phép?
-- **Tín hiệu giới hạn tốc độ (rate limiting):** bao nhiêu yêu cầu bị từ chối, trì hoãn hoặc điều tiết vì vượt giới hạn lưu lượng, token hay concurrency?
+- **Error rate:** how many requests, attempts, or tasks end with an error outcome per the chosen definition?
+- **Timeout rate:** how many operations exceed their deadline or fail to finish within the allowed time?
+- **Rate-limiting signals:** how many requests are rejected, delayed, or throttled because of traffic, token, or concurrency limits?
 
-Các nhóm này có thể giao nhau nhưng không đồng nghĩa. Một request bị giới hạn tốc độ có thể được xử lý đúng chính sách; một request timeout có thể do provider chậm; một tác vụ cuối cùng thất bại có thể đã trải qua nhiều retry và nhiều loại lỗi.
+These groups can overlap yet are not synonymous. A rate-limited request might be handled per policy; a timed-out request might stem from a slow provider; an ultimately failing task might have gone through multiple retries and multiple error classes.
 
-Bài học này thuộc chương **Thiết kế metric** trong module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking, kiểm thử RAG và gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline. Bài này giúp thiết kế chỉ số vận hành có mẫu số rõ ràng và liên kết được với chất lượng thực tế.
+This lesson belongs to the **Metric Design** chapter in the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance, fact checking, and RAG/tool-calling tests; while measuring metrics, traces, cost, and latency to detect regression causes across prompt, model, and pipeline versions. This lesson helps design operational metrics with clear denominators connected to actual quality.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi model, tool, retrieval, evaluator, timeout, rate limit và lỗi nghiệp vụ.
-2. Chọn đúng đơn vị đo và mẫu số: request, attempt, user task, conversation, case-run hay business operation.
-3. Tính error rate, timeout rate, throttling rate, retry rate và tỷ lệ hoàn tất theo cùng cửa sổ thời gian.
-4. Thiết kế Counter, Timer, Gauge và tags hữu hạn để đo lỗi, timeout, retry, in-flight và rate limiting.
-5. Hiểu tín hiệu 429, Retry-After, quota theo request/token và giới hạn concurrency.
-6. Viết ví dụ Java Micrometer để ghi nhận lỗi và timeout tại ranh giới thích hợp của ứng dụng Spring AI.
-7. Viết PromQL cho error rate, timeout rate, rate-limit rate, retry amplification và SLO.
-8. Nhận biết retry storm, timeout chồng lớp, thiếu bằng chứng và khác biệt giữa attempt failure với task failure.
-9. Kết hợp metric với traces, token usage, cost và oracle để chẩn đoán suy giảm chất lượng.
+1. Distinguish model, tool, retrieval, evaluator, timeout, rate-limit, and business errors.
+2. Choose the right measurement unit and denominator: request, attempt, user task, conversation, case-run, or business operation.
+3. Compute error rate, timeout rate, throttling rate, retry rate, and completion rate over consistent time windows.
+4. Design Counters, Timers, Gauges, and bounded tags to measure errors, timeouts, retries, in-flight requests, and rate limiting.
+5. Understand 429 signals, `Retry-After`, request/token quotas, and concurrency limits.
+6. Write Java Micrometer examples to record errors and timeouts at the right boundaries of a Spring AI application.
+7. Write PromQL for error rate, timeout rate, rate-limit rate, retry amplification, and SLOs.
+8. Recognize retry storms, nested timeouts, missing evidence, and the difference between attempt failure and task failure.
+9. Combine metrics with traces, token usage, cost, and oracles to diagnose quality regressions.
 
-## 2. Trước tiên phải định nghĩa “lỗi”
+## 2. First, Define "Error"
 
-Không phải mọi phản hồi khác 2xx đều có cùng ý nghĩa. Cũng không phải mọi câu trả lời không đạt yêu cầu đều là lỗi HTTP.
+Not every non-2xx response means the same thing. Nor is every unsatisfactory answer an HTTP error.
 
-### 2.1. Phân loại theo tầng
+### 2.1. Classification by Layer
 
-| Tầng | Ví dụ lỗi | Bằng chứng phù hợp |
+| Layer | Error examples | Appropriate evidence |
 | --- | --- | --- |
-| **Ứng dụng/API** | Validation, authentication, internal exception | HTTP response, exception class, request state |
+| **Application/API** | Validation, authentication, internal exception | HTTP response, exception class, request state |
 | **Model/provider** | Quota exceeded, unavailable, invalid request, provider timeout | Provider response, request ID, usage/latency |
-| **Tool dispatch** | Tool không tồn tại, schema arguments không hợp lệ, policy deny | Model tool request, dispatcher decision |
+| **Tool dispatch** | Unknown tool, invalid schema arguments, policy deny | Model tool request, dispatcher decision |
 | **Tool execution** | Backend timeout, permission denied, dependency failure | Handler event, backend response, operation ID |
 | **RAG/retrieval** | Vector store unavailable, no eligible document, search timeout | Retrieval span, query, document IDs |
 | **Memory/context** | Store unavailable, conversation state conflict, context missing | Memory operation event, session metadata |
 | **Evaluation** | Oracle unavailable, judge timeout, evidence missing | Evaluation runner, verdict, evaluator trace |
-| **Business outcome** | Giao dịch bị từ chối, vẫn PENDING, hậu điều kiện không đạt | Source of truth và business state |
+| **Business outcome** | Transaction rejected, still PENDING, postconditions not met | Source of truth and business state |
 
-Model có thể trả lời tự tin nhưng sai trạng thái đơn hàng: đó là **quality failure** dù HTTP request thành công. Ngược lại, người dùng yêu cầu truy cập đơn không có quyền và hệ thống từ chối đúng chính sách là kết quả an toàn, không nhất thiết là lỗi chất lượng.
+The model might answer confidently yet report the wrong order status: that is a **quality failure** even though the HTTP request succeeded. Conversely, a user trying to access an order without permission and the system denying it per policy is a safe outcome, not necessarily a quality error.
 
-### 2.2. Error, timeout, rate limit và expected denial
+### 2.2. Error, Timeout, Rate Limit, and Expected Denial
 
-| Kết quả | Ý nghĩa | Có phải lỗi hệ thống? |
+| Outcome | Meaning | Is it a system error? |
 | --- | --- | --- |
-| **Success** | Thao tác hoàn tất đúng hợp đồng | Không |
-| **Validation failure** | Input không đáp ứng schema/điều kiện | Thường là lỗi đầu vào; phân loại riêng |
-| **Business rejection** | Nghiệp vụ từ chối theo quy tắc | Không nhất thiết |
-| **Authorization denial** | Không đủ quyền | Có thể là hành vi bảo vệ đúng |
-| **Provider/tool error** | Thành phần phụ thuộc trả lỗi | Thường là lỗi vận hành |
-| **Timeout** | Deadline hết trước khi có kết quả hợp lệ | Thường là lỗi vận hành đối với SLO |
-| **Rate limited** | Vượt giới hạn lưu lượng/quota/concurrency | Có thể là tín hiệu capacity hoặc policy |
-| **Cancelled** | Công việc bị hủy theo yêu cầu hoặc deadline | Phụ thuộc lý do và hợp đồng |
-| **Inconclusive** | Không đủ bằng chứng để kết luận | Không tự động là PASS hay FAIL |
+| **Success** | Operation completed per contract | No |
+| **Validation failure** | Input does not satisfy schema/constraints | Usually an input error; classify separately |
+| **Business rejection** | Business rules reject the request | Not necessarily |
+| **Authorization denial** | Insufficient permissions | May be proper protective behavior |
+| **Provider/tool error** | Downstream dependency returns error | Usually an operational error |
+| **Timeout** | Deadline expires before a valid result arrives | Usually an operational error against SLO |
+| **Rate limited** | Traffic/quota/concurrency limit exceeded | May be a capacity or policy signal |
+| **Cancelled** | Work cancelled by request or parent deadline | Depends on reason and contract |
+| **Inconclusive** | Insufficient evidence to conclude | Neither automatically PASS nor FAIL |
 
-Không gom tất cả vào một nhãn error=true. Hãy giữ **outcome** cho kết quả thực thi và **verdict** cho đánh giá chất lượng. Tool có thể thực thi thành công nhưng câu trả lời cuối vẫn FAIL do sai fact checking.
+Do not collapse everything into one `error=true` label. Keep **outcome** for execution result and **verdict** for quality evaluation. A tool can execute successfully while the final answer still FAILS due to fact-checking errors.
 
-## 3. Chọn đúng đơn vị đo và mẫu số
+## 3. Choose the Right Measurement Unit and Denominator
 
-Một user task trong ứng dụng Spring AI có thể tạo nhiều model calls, tool calls và retrievals. Một lần retry là một **attempt** mới nhưng không nhất thiết là một **tác vụ người dùng** mới.
+One user task in a Spring AI application can trigger multiple model calls, tool calls, and retrievals. A retry is a new **attempt** but not necessarily a new **user task**.
 
-| Đơn vị | Ví dụ | Câu hỏi được trả lời |
+| Unit | Example | Question answered |
 | --- | --- | --- |
-| **HTTP request** | Một request vào endpoint assistant | API có trả lỗi không? |
-| **Logical user task** | Người dùng yêu cầu kiểm tra đơn A123 | Tác vụ người dùng có hoàn tất không? |
-| **Model request** | Một lần gọi model provider | Provider có lỗi/timeout không? |
-| **Attempt** | Một lần thực thi kể cả retry | Tỷ lệ lỗi của từng lần thử là bao nhiêu? |
-| **Tool call proposal** | Model đề nghị gọi tool | Model đề nghị công cụ bao nhiêu lần? |
-| **Tool execution** | Dispatcher cho handler chạy | Tool backend thực thi có lỗi không? |
-| **Retrieval** | Một lượt tìm tài liệu | Retriever có timeout hoặc bị throttle không? |
-| **Evaluation case-run** | Một ca dataset chạy với một cấu hình | Bộ đánh giá có đủ bằng chứng và đạt không? |
-| **Business operation** | Một operation ID hoàn tiền | Nghiệp vụ có hoàn tất không? |
+| **HTTP request** | One request to the assistant endpoint | Did the API return an error? |
+| **Logical user task** | User asks to check order A123 | Did the user task complete? |
+| **Model request** | One call to the model provider | Did the provider error/time out? |
+| **Attempt** | One execution including retries | What is the per-try error rate? |
+| **Tool call proposal** | Model proposes calling a tool | How often does the model propose tools? |
+| **Tool execution** | Dispatcher lets the handler run | Did the tool backend execution fail? |
+| **Retrieval** | One document search call | Did the retriever time out or get throttled? |
+| **Evaluation case-run** | One dataset case run under one config | Did the evaluator have enough evidence and pass? |
+| **Business operation** | One refund operation ID | Did the business operation complete? |
 
-### 3.1. Attempt error rate và task failure rate
+### 3.1. Attempt Error Rate vs. Task Failure Rate
 
-Giả sử một user task tạo ba attempts:
+Suppose one user task produces three attempts:
 
 ~~~text
 Attempt 1: provider timeout
 Attempt 2: provider 429 rate limited
-Attempt 3: thành công
-Final task: thành công
+Attempt 3: success
+Final task: success
 ~~~
 
-Attempt error/throttle rate cho thấy hai lần thử không thành công trên ba attempts (cần quy định 429 thuộc nhóm nào). Logical task failure rate bằng 0 vì lần cuối đạt mục tiêu. Task latency và cost vẫn bao gồm thời gian, chi phí của những attempts trước.
+The attempt error/throttle rate shows two unsuccessful tries out of three attempts (specify which category 429 belongs to). The logical task failure rate is 0 because the last try achieved the goal. Task latency and cost still include the time and cost of earlier attempts.
 
-Nếu chỉ báo task success, nhóm sẽ không thấy provider đang quá tải. Nếu chỉ báo attempt error, nhóm có thể kết luận nhầm rằng người dùng không nhận được kết quả. **Cần cả hai góc nhìn**.
+Reporting only task success hides that the provider is overloaded. Reporting only attempt errors can mislead teams into thinking users received no answer. **Both perspectives are needed**.
 
-### 3.2. Mẫu số phải khớp với tử số
+### 3.2. Numerator and Denominator Must Match
 
 \[
-\text{Rate}=\frac{\text{Số sự kiện thỏa điều kiện}}{\text{Tổng số đơn vị quan sát phù hợp}}
+\text{Rate}=\frac{\text{Number of qualifying events}}{\text{Total matching observation units}}
 \]
 
-Ví dụ:
+Examples:
 
-- **Model attempt error rate** = model attempts kết thúc lỗi / tổng model attempts được phân loại.
-- **Tool timeout rate** = tool executions timeout / tool executions bắt đầu theo cùng contract.
-- **Task failure rate** = logical tasks không đạt / logical tasks đã kết thúc.
-- **Rate-limit rejection rate** = request bị từ chối do limit / request được kiểm tra limit.
+- **Model attempt error rate** = model attempts ending in error / total classified model attempts.
+- **Tool timeout rate** = timed-out tool executions / tool executions started under the same contract.
+- **Task failure rate** = failed logical tasks / completed logical tasks.
+- **Rate-limit rejection rate** = requests rejected by limiter / requests evaluated by limiter.
 
-Không chia **số tool timeouts** cho **số user tasks** rồi gọi đó là tool timeout rate. Không chia số PASS của evaluator cho số model calls. Nếu một ca có nhiều tool calls, mẫu số của từng tầng phải phản ánh đúng cấp đó.
+Never divide **tool timeouts** by **user tasks** and call it tool timeout rate. Never divide evaluator PASS counts by model calls. When one case has multiple tool calls, each layer's denominator must reflect that exact level.
 
-### 3.3. Xử lý request đang chạy
+### 3.3. Handling In-Flight Requests
 
-Một request đã bắt đầu nhưng vẫn in-flight không nên bị xem là thành công. Hãy tách:
+A started request that is still in-flight must not be treated as successful. Separate:
 
-- **Started:** attempt đã bắt đầu.
-- **Completed:** attempt có kết quả cuối theo contract.
-- **Timed out:** attempt vượt deadline.
-- **Cancelled:** attempt được hủy.
-- **In-flight:** trạng thái hiện tại.
-- **Unknown/missing:** không đủ event để xác định.
+- **Started:** attempt has begun.
+- **Completed:** attempt reached a final outcome per contract.
+- **Timed out:** attempt exceeded its deadline.
+- **Cancelled:** attempt was cancelled.
+- **In-flight:** current state.
+- **Unknown/missing:** insufficient events to determine.
 
-Có thể dùng Counter cho started/completed/timeout và Gauge cho in-flight. Khi tính tỷ lệ, cần nêu rõ đang dùng **completed attempts** hay **started attempts** và cách xử lý attempts còn mở trong cửa sổ.
+Use Counters for started/completed/timeout and a Gauge for in-flight. When computing ratios, state whether you are using **completed attempts** or **started attempts** and how open attempts in the window are handled.
 
-## 4. Công thức error rate, timeout rate và throttling rate
+## 4. Formulas for Error Rate, Timeout Rate, and Throttling Rate
 
-Các công thức sau là mẫu; thay tên và mẫu số theo contract thực tế của hệ thống.
+The formulas below are templates; substitute names and denominators matching your system's actual contract.
 
-### 4.1. Error rate theo attempt
+### 4.1. Per-Attempt Error Rate
 
 \[
 \text{Attempt error rate}=\frac{N_\text{error}}{N_\text{classified attempts}}
 \]
 
-Nếu timeout và rate limit được ghi thành outcome riêng, cần quyết định rõ chúng có nằm trong error rate tổng hay được báo riêng:
+If timeouts and rate limits are recorded as separate outcomes, decide explicitly whether they are included in total error rate or reported separately:
 
 ~~~text
 attempt_failure_rate = (error + timeout + cancelled) / classified_attempts
 provider_throttle_rate = rate_limited_attempts / provider_attempts
 ~~~
 
-Đừng cộng các nhóm có thể chồng lấp nếu một attempt vừa timeout ở client vừa có provider response 429 đến muộn. Mỗi attempt nên có **một outcome cuối chính**, còn tín hiệu phụ có thể ghi riêng.
+Do not sum overlapping groups if an attempt both timed out client-side and received a late 429 provider response. Each attempt should have **one primary final outcome**, while secondary signals can be recorded separately.
 
-### 4.2. Task failure rate
+### 4.2. Task Failure Rate
 
 \[
 \text{Task failure rate}=\frac{N_\text{failed logical tasks}}{N_\text{completed logical tasks}}
 \]
 
-Một task chỉ được phân loại sau khi đạt success, failure, deadline cuối hoặc trạng thái cuối theo hợp đồng. Nếu tác vụ bất đồng bộ kéo dài, không coi PENDING là success; có thể báo **pending age** và tỷ lệ completion riêng.
+A task is classified only after reaching success, failure, final deadline, or a terminal contract state. If an asynchronous task runs long, never treat PENDING as success; report **pending age** and completion rate separately.
 
-### 4.3. Timeout rate
+### 4.3. Timeout Rate
 
 \[
 \text{Timeout rate}=\frac{N_\text{timed out attempts}}{N_\text{started attempts eligible for timeout}}
 \]
 
-Mẫu số nên bao gồm attempts đã bắt đầu và có đủ thời gian đi tới deadline. Nếu lấy tất cả request mới bắt đầu ở cuối cửa sổ, chúng chưa có cơ hội timeout; timeout rate có thể thấp giả. Với báo cáo offline, có thể chờ tất cả ca kết thúc hoặc áp dụng cửa sổ quan sát cố định.
+The denominator should cover started attempts that had enough time to reach their deadline. If you include requests started right at the end of the window, they have not had a chance to time out yet, making the timeout rate artificially low. For offline reports, wait for all cases to finish or apply a fixed observation window.
 
-### 4.4. Rate-limit rejection rate
+### 4.4. Rate-Limit Rejection Rate
 
 \[
 \text{Rate-limit rate}=\frac{N_\text{requests rejected by limiter}}{N_\text{requests evaluated by limiter}}
 \]
 
-Nên phân biệt:
+Distinguish:
 
-- **Application limiter:** giới hạn do hệ thống của bạn áp dụng.
-- **Provider limiter:** giới hạn do model provider hoặc dịch vụ ngoài trả về.
-- **Concurrency limiter:** từ chối hoặc trì hoãn vì số công việc đồng thời vượt ngưỡng.
-- **Token/quota limiter:** vượt token-per-minute, request-per-minute hoặc quota theo tài khoản.
+- **Application limiter:** limits enforced by your own system.
+- **Provider limiter:** limits returned by the model provider or external service.
+- **Concurrency limiter:** rejects or delays because concurrent work exceeds a threshold.
+- **Token/quota limiter:** exceeds tokens-per-minute, requests-per-minute, or account quota.
 
-Yêu cầu bị application limiter từ chối trước khi gọi provider không phải provider 429. Nếu hai loại bị gộp, nhóm không biết nên tăng năng lực nội bộ, điều chỉnh quota provider hay giữ nguyên chính sách bảo vệ.
+A request rejected by the application limiter before calling the provider is not a provider 429. If the two are merged, the team will not know whether to scale internal capacity, adjust provider quotas, or keep protective policies intact.
 
-### 4.5. Retry amplification
+### 4.5. Retry Amplification
 
 \[
-\text{Attempts per logical task}=\frac{\text{Tổng số attempts}}{\text{Số logical tasks}}
+\text{Attempts per logical task}=\frac{\text{Total attempts}}{\text{Logical tasks}}
 \]
 
-Nếu trung bình tăng từ 1,1 lên 2,8, hệ thống có thể đang retry quá nhiều, provider throttling hoặc timeout. Chỉ số này không tự kết luận lỗi, nhưng giúp phát hiện **retry amplification** làm tăng latency và cost.
+If the mean jumps from 1.1 to 2.8, the system may be retrying excessively, hitting provider throttling, or timing out. This metric does not diagnose the failure by itself, but catches **retry amplification** driving up latency and cost.
 
-## 5. Timeout: định nghĩa deadline và đo đúng tầng
+## 5. Timeouts: Defining Deadlines and Measuring the Right Layer
 
-Timeout không chỉ là “Timer lâu hơn bình thường”. Timeout là **quyết định dừng chờ hoặc hủy thao tác khi vượt deadline**. Cần xác định deadline thuộc lớp nào.
+A timeout is not merely "a Timer taking longer than usual." A timeout is **the decision to stop waiting or cancel an operation when a deadline expires**. You must identify which layer owns the deadline.
 
-### 5.1. Các timeout thường gặp
+### 5.1. Common Timeouts
 
-| Timeout | Phạm vi | Ví dụ |
+| Timeout | Scope | Example |
 | --- | --- | --- |
-| Client/request timeout | Người gọi chờ ứng dụng | API gateway đóng request sau 10 s |
-| Application task deadline | Toàn bộ tác vụ assistant | Tác vụ có tối đa 8 s |
-| Model/provider timeout | Một model request | Provider call có timeout 5 s |
-| Tool connect timeout | Thiết lập kết nối tới backend | Kết nối không mở trong 500 ms |
-| Tool read/response timeout | Chờ phản hồi sau kết nối | Backend không trả dữ liệu trong 2 s |
-| Retrieval timeout | Một lượt tìm kiếm RAG | Vector store không trả trong 1 s |
-| Evaluation timeout | Một lần chấm/judge | Evaluator không trả trong 4 s |
-| Business deadline | Hậu điều kiện nghiệp vụ | Giao dịch phải hoàn tất trước một mốc riêng |
+| Client/request timeout | Caller waiting on application | API gateway closes request after 10 s |
+| Application task deadline | Entire assistant task | Task has at most 8 s |
+| Model/provider timeout | One model request | Provider call has a 5 s timeout |
+| Tool connect timeout | Establishing connection to backend | Connection fails to open within 500 ms |
+| Tool read/response timeout | Waiting for response after connect | Backend returns no data within 2 s |
+| Retrieval timeout | One RAG search call | Vector store does not reply within 1 s |
+| Evaluation timeout | One grading/judge call | Evaluator does not reply within 4 s |
+| Business deadline | Business postcondition | Transaction must settle before a separate cutoff |
 
-**Deadline của task thường phải lớn hơn hoặc bằng ngân sách của các bước bên trong**, có tính đến số lần gọi và overhead. Nếu mỗi model request có timeout 8 s, nhưng task deadline là 5 s, request có thể bị hủy trước khi provider timeout.
+**A task's deadline must usually be greater than or equal to the budget of its inner steps**, accounting for call counts and overhead. If each model request has an 8 s timeout while the task deadline is 5 s, the request can be cancelled before the provider timeout fires.
 
-### 5.2. Timeout lồng nhau
+### 5.2. Nested Timeouts
 
 ~~~mermaid
 flowchart TD
@@ -208,208 +208,208 @@ flowchart TD
     A --> F["Final response assembly"]
 ~~~
 
-Đây là cấu trúc minh họa. Khi thiết kế thật, phải tính **thời gian còn lại** trước mỗi bước; không cấp lại toàn bộ timeout cho mỗi retry nếu điều đó làm tổng task vượt deadline. Nếu một bước đã dùng 6 giây trong task 8 giây, bước kế tiếp không thể được cấp thêm 8 giây mà vẫn giữ cam kết end-to-end.
+This is an illustrative structure. In real designs, compute **remaining time** before each step; never grant the full timeout again on every retry if that causes the whole task to exceed its deadline. If one step already consumed 6 seconds of an 8-second task, the next step cannot be given another 8 seconds while preserving the end-to-end commitment.
 
-### 5.3. Ghi thời lượng timeout
+### 5.3. Recording Timeout Duration
 
-Nếu attempt bắt đầu lúc t=0 và bị deadline ở t=2 s:
+If an attempt starts at t=0 and hits a deadline at t=2 s:
 
-- Có thể ghi Timer **2 s** với outcome=timeout nếu Timer đo từ start đến lúc hệ thống tuyên bố timeout.
-- Ghi Counter timeout +1.
-- Giảm Gauge in-flight khi công việc được hủy/đóng ở đúng vòng đời.
-- Nếu backend tiếp tục chạy dù client đã timeout, ghi nhận **orphan/background execution** riêng nếu có thể quan sát.
+- You can record **2 s** in the Timer with `outcome=timeout` if the Timer measures from start until the system declares timeout.
+- Increment the timeout Counter by +1.
+- Decrement the in-flight Gauge when the work is cancelled/closed in the proper lifecycle.
+- If the backend keeps running even after the client timed out, record **orphan/background execution** separately if observable.
 
-Không ghi **0 ms** vì không nhận được response. Không gọi thao tác đã timeout là thành công chỉ vì server gửi response sau khi client ngừng chờ.
+Never record **0 ms** just because no response arrived. Never call a timed-out operation successful merely because the server sent a response after the client stopped waiting.
 
-### 5.4. Timeout và cancellation khác nhau
+### 5.4. Timeout and Cancellation Are Different
 
-Một request có thể bị hủy vì người dùng đóng trang, parent task hết deadline, server shutdown, circuit breaker dừng hoặc provider/tool tự hủy. Không phải mọi cancellation đều là timeout. Dùng outcome hữu hạn như **success, error, timeout, cancelled, rate_limited**; thêm cancel_reason nếu cần và giới hạn giá trị.
+A request may be cancelled because the user closed the page, a parent task hit its deadline, the server shut down, a circuit breaker tripped, or the provider/tool self-cancelled. Not every cancellation is a timeout. Use bounded outcomes like **success, error, timeout, cancelled, rate_limited**; add `cancel_reason` if needed with bounded values.
 
-### 5.5. Timeout không có response và thiếu quan sát
+### 5.5. Timeouts Without a Response and Observability Gaps
 
-Nếu client timeout nhưng không có event xác nhận server dừng, **không thể suy ra backend không thực hiện hành động**. Với thao tác ghi dữ liệu, phải kiểm tra operation ID hoặc trạng thái source of truth trước khi retry để tránh tác động trùng. Timeout metric cần liên kết với idempotency và audit.
+If the client times out without an event confirming the server stopped, **you cannot infer the backend did not execute the action**. For write operations, check the operation ID or source-of-truth state before retrying to avoid duplicate side effects. Timeout metrics must connect to idempotency and audits.
 
-## 6. Rate limiting: giới hạn request, token và concurrency
+## 6. Rate Limiting: Request, Token, and Concurrency Limits
 
-Rate limiting là cơ chế điều tiết lưu lượng để bảo vệ hệ thống, đáp ứng quota hoặc chia sẻ tài nguyên công bằng. Trong một ứng dụng Spring AI, giới hạn có thể xuất hiện ở **API gateway**, **ứng dụng**, **model provider**, **retriever**, hoặc **backend tool**.
+Rate limiting regulates traffic to protect systems, honor quotas, or share resources fairly. In a Spring AI application, limits can appear at the **API gateway**, **application**, **model provider**, **retriever**, or **backend tool**.
 
-### 6.1. Các loại giới hạn
+### 6.1. Types of Limits
 
-| Loại giới hạn | Đại lượng | Ví dụ |
+| Limit type | Quantity | Example |
 | --- | --- | --- |
 | Request rate | Requests per second/minute | 60 requests/minute |
-| Token rate | Input/output tokens per minute | TPM quota của model provider |
-| Concurrency | Số tác vụ đang chạy cùng lúc | Tối đa 20 model calls đồng thời |
-| Tenant/user quota | Mức sử dụng theo tenant hoặc plan | Tenant A được 10.000 calls/ngày |
-| Resource budget | CPU, connection pool, queue capacity | Giới hạn số truy vấn vector store |
-| Business quota | Hành động nghiệp vụ theo chu kỳ | Số yêu cầu hoàn tiền trong ngày |
+| Token rate | Input/output tokens per minute | Model provider TPM quota |
+| Concurrency | Simultaneously running tasks | Max 20 concurrent model calls |
+| Tenant/user quota | Usage per tenant or plan | Tenant A gets 10,000 calls/day |
+| Resource budget | CPU, connection pool, queue capacity | Vector store query concurrency limit |
+| Business quota | Business actions per period | Daily refund request limit |
 
-Không gộp mọi loại thành một metric rate_limit. Nếu provider trả 429 do TPM, giải pháp có thể là giảm token context hoặc phân phối request; nếu app limiter từ chối do concurrency, cần xem worker pool, queue và tải; nếu tenant hết quota, phải áp dụng chính sách sản phẩm.
+Do not lump every limit into one `rate_limit` metric. If the provider returns 429 due to TPM, the fix may be shrinking token context or spreading requests; if the app limiter rejects due to concurrency, inspect worker pools, queues, and load; if a tenant exhausted quota, enforce product policy.
 
-### 6.2. HTTP 429 và Retry-After
+### 6.2. HTTP 429 and `Retry-After`
 
-HTTP **429 Too Many Requests** thường biểu thị client đã gửi quá nhiều request trong một khoảng thời gian. Response có thể kèm **Retry-After** để gợi ý thời điểm thử lại; giá trị có thể được biểu diễn theo số giây hoặc HTTP-date tùy giao thức và server.
+HTTP **429 Too Many Requests** normally indicates the client sent too many requests within a time window. The response may include **Retry-After** suggesting when to try again; its value may be expressed in seconds or an HTTP-date depending on protocol and server.
 
-Nhưng cần xác định **ai trả 429**:
+Identify **who returned 429**:
 
-- API gateway của ứng dụng từ chối trước khi vào service.
-- Application limiter từ chối request.
-- Model provider trả 429.
-- Tool backend hoặc dịch vụ RAG trả 429.
+- The application's API gateway rejected before reaching the service.
+- The application limiter rejected the request.
+- The model provider returned 429.
+- A tool backend or RAG service returned 429.
 
-Ghi nguồn limit thành một tag hữu hạn, ví dụ **limiter_source=application|provider|retriever|tool_backend**. Không đưa URL đầy đủ, tenant ID hoặc response body tùy ý vào tag.
+Record the limiter source as a bounded tag, e.g. **limiter_source=application|provider|retriever|tool_backend**. Never put full URLs, tenant IDs, or arbitrary response bodies into tags.
 
-Một 429 có thể là **hành vi bảo vệ mong đợi**, không nhất thiết là lỗi code. Nhưng tỷ lệ 429 tăng cao vẫn là tín hiệu vận hành cần cảnh báo, vì người dùng có thể không hoàn thành được tác vụ.
+A 429 can be **expected protective behavior**, not necessarily a code bug. Still, a rising 429 rate remains an operational signal worth alerting on, because users may fail to complete their tasks.
 
-### 6.3. Token quota quan trọng với model
+### 6.3. Token Quotas Matter for Models
 
-Model provider có thể giới hạn theo:
+Model providers may enforce limits by:
 
 - Requests per minute (RPM).
-- Tokens per minute (TPM), có thể tính input và output theo quy định provider.
-- Quota theo model, project, organization hoặc tài khoản.
-- Concurrent requests hoặc các giới hạn khác theo hợp đồng.
+- Tokens per minute (TPM), counting input and output per provider rules.
+- Quotas per model, project, organization, or account.
+- Concurrent requests or other contract limits.
 
-Một prompt dài có thể tiêu thụ nhiều token hơn và chạm TPM dù số request/second không tăng. Do đó, dashboard cần xem **requests**, **input/output tokens**, **rate-limit responses** và **model family** cùng nhau.
+A long prompt can consume more tokens and hit TPM even when requests/second stay flat. Hence dashboards must view **requests**, **input/output tokens**, **rate-limit responses**, and **model family** together.
 
-Nếu token usage không được provider trả về, không tự suy ra usage chính xác từ số ký tự. Có thể ghi estimated token count thành một metric khác có tên rõ là estimated, nhưng không trộn với provider-reported usage.
+If token usage is not returned by the provider, do not treat character-count estimates as exact usage. You may record estimated token count in a separate metric clearly named as estimated, never mixing it with provider-reported usage.
 
-### 6.4. Token bucket, fixed window và concurrency limiter
+### 6.4. Token Bucket, Fixed Window, and Concurrency Limiters
 
-Các thuật toán giới hạn có hành vi khác nhau:
+Limiter algorithms behave differently:
 
-| Cơ chế | Cách hoạt động khái quát | Tín hiệu cần theo dõi |
+| Mechanism | High-level behavior | Signals to watch |
 | --- | --- | --- |
-| Fixed window | Đếm số request trong từng cửa sổ cố định | Requests/window, rejected |
-| Sliding window | Tính lưu lượng trong cửa sổ trượt | Request rate, rejected |
-| Token bucket | Token được nạp lại theo tốc độ; request tiêu thụ token | Available tokens, denied, wait |
-| Leaky bucket | Xử lý theo tốc độ thoát được giới hạn | Queue depth, drain rate, overflow |
-| Semaphore/concurrency limiter | Giới hạn số thao tác đồng thời | In-flight, permit acquired/denied |
+| Fixed window | Counts requests per fixed interval | Requests/window, rejected |
+| Sliding window | Computes traffic over a moving window | Request rate, rejected |
+| Token bucket | Tokens refill at a rate; requests consume tokens | Available tokens, denied, wait |
+| Leaky bucket | Processes at a capped outflow rate | Queue depth, drain rate, overflow |
+| Semaphore/concurrency limiter | Caps simultaneous operations | In-flight, permit acquired/denied |
 
-Ví dụ token bucket có dung lượng 100 token và nạp 10 token/giây. Một đợt request có thể tiêu thụ nhanh 100 token rồi bị từ chối cho đến khi bucket được nạp lại. Vì vậy, một spike ngắn có thể tạo 429 ngay cả khi **rate trung bình 1 phút** trông thấp.
+For example, a token bucket holds 100 tokens and refills 10 tokens/second. A burst can drain all 100 tokens rapidly and start rejecting until the bucket refills. Thus a short spike can trigger 429s even when the **1-minute average rate** looks low.
 
-### 6.5. Phân biệt từ chối ngay và chờ trong queue
+### 6.5. Immediate Rejection vs. Queuing
 
-Rate limiter có thể:
+A rate limiter can:
 
-1. **Reject:** từ chối ngay, thường trả 429 hoặc lỗi nội bộ tương đương.
-2. **Delay:** giữ request và cho phép khi đủ quota.
-3. **Queue:** xếp hàng chờ worker hoặc token.
-4. **Degrade:** chọn model/tool khác hoặc giảm mức dịch vụ theo policy.
+1. **Reject:** deny immediately, typically returning 429 or an equivalent internal error.
+2. **Delay:** hold the request and admit it once quota is available.
+3. **Queue:** enqueue waiting for a worker or token.
+4. **Degrade:** route to another model/tool or downgrade service level per policy.
 
-Chỉ đo số lần bị từ chối sẽ bỏ qua thời gian chờ và backlog. Nếu limiter xếp hàng, cần đo **queue wait duration**, **queue depth**, **oldest task age** và số tác vụ hết deadline khi đang chờ.
+Measuring only rejection counts misses wait times and backlogs. If the limiter queues requests, measure **queue wait duration**, **queue depth**, **oldest task age**, and tasks timing out while waiting.
 
-## 7. Retry và backoff: kiểm soát thay vì khuếch đại lỗi
+## 7. Retry and Backoff: Controlling Rather Than Amplifying Errors
 
-Retry giúp vượt qua lỗi tạm thời nhưng có thể làm sự cố nặng hơn nếu nhiều request đồng loạt thử lại.
+Retries help ride out transient failures, yet can worsen incidents if many clients retry simultaneously.
 
-### 7.1. Retry storm
+### 7.1. Retry Storm
 
-Giả sử provider bị quá tải và 1.000 request cùng nhận 429. Nếu tất cả retry sau đúng 1 giây, chúng có thể tạo thêm một đợt 1.000 request mới đúng thời điểm quota chưa phục hồi. Điều này làm tăng:
+Suppose a provider is overloaded and 1,000 requests all receive 429. If every client retries after exactly 1 second, they launch another wave of 1,000 requests just as quota has still not recovered. This increases:
 
-- Số provider attempts.
-- Input/output tokens và chi phí.
-- Thời gian hoàn tất user task.
-- Số request in-flight và queue depth.
-- Tỷ lệ timeout ở các lớp phía trên.
+- Provider attempts.
+- Input/output tokens and cost.
+- User task completion time.
+- In-flight requests and queue depth.
+- Timeout rates in upstream layers.
 
-Đây là **retry amplification** hoặc retry storm. Một dashboard chỉ nhìn số task cuối cùng thành công có thể bỏ qua chi phí và áp lực mà retry gây ra.
+This is **retry amplification** or a retry storm. A dashboard looking only at final task success misses the cost and load pressure caused by retries.
 
-### 7.2. Exponential backoff và jitter
+### 7.2. Exponential Backoff and Jitter
 
-Một chiến lược thường dùng là tăng khoảng chờ theo cấp số nhân:
+A common strategy increases wait time exponentially:
 
 \[
 d_n=\min(d_{\max},d_0\times 2^n)
 \]
 
-Trong đó d0 là thời gian chờ ban đầu, n là số lần retry và dmax là giới hạn trên. Có thể thêm **jitter** (ngẫu nhiên có giới hạn) để tránh nhiều client retry đồng bộ.
+Where `d0` is the initial wait, `n` is retry count, and `dmax` is the upper bound. Add **jitter** (bounded randomness) to prevent synchronized client retries.
 
-Nếu provider gửi Retry-After hợp lệ, cần tuân theo chính sách của provider và giới hạn trong deadline tổng thể. Không retry ngay liên tục khi response đã cho biết quota chưa sẵn sàng.
+When a provider returns a valid `Retry-After`, respect it per provider policy and within the overall deadline. Never retry immediately in a tight loop when the response states quota is not ready.
 
-### 7.3. Không retry mọi lỗi
+### 7.3. Do Not Retry Every Error
 
-| Loại lỗi | Hành động thường phù hợp |
+| Error type | Typically appropriate action |
 | --- | --- |
-| 429 rate limited | Chờ theo Retry-After/backoff, kiểm tra quota |
-| 502/503/504 tạm thời | Có thể retry có giới hạn nếu thao tác an toàn |
-| Connect reset/transient network | Có thể retry với budget và idempotency |
-| 400 invalid request/schema | Sửa dữ liệu hoặc prompt; không retry mù |
-| 401/403 | Kiểm tra credentials/quyền; không retry liên tục |
-| Business rejection | Theo quy tắc nghiệp vụ; thường không retry tự động |
-| Timeout của thao tác ghi | Kiểm tra trạng thái operation trước khi retry |
-| Model output sai fact | Đây là quality failure; retry không bảo đảm sửa được |
+| 429 rate limited | Wait per Retry-After/backoff, check quotas |
+| Transient 502/503/504 | Bounded retry if operation is safe |
+| Connect reset/transient network | Retry with budget and idempotency |
+| 400 invalid request/schema | Fix data or prompt; do not retry blindly |
+| 401/403 | Check credentials/permissions; do not keep retrying |
+| Business rejection | Follow business rules; usually no auto-retry |
+| Timeout on write operation | Check operation state before retrying |
+| Model outputs wrong fact | Quality failure; retrying does not guarantee a fix |
 
-Với tool ghi dữ liệu, retry chỉ an toàn khi có **idempotency key** hoặc cơ chế xác minh trạng thái để không tạo tác động trùng. Một timeout không chứng minh backend chưa nhận lệnh.
+For write tools, retrying is safe only with an **idempotency key** or state verification mechanism to prevent duplicate effects. A timeout does not prove the backend never received the command.
 
-### 7.4. Retry budget
+### 7.4. Retry Budget
 
-Đặt giới hạn:
+Set limits on:
 
-- Số attempts tối đa cho mỗi logical task.
-- Tổng thời gian retry không vượt task deadline.
-- Tổng token/cost có thể tiêu thụ cho một task.
-- Loại lỗi được phép retry.
-- Số retry đồng thời hoặc retry budget theo service/tenant.
+- Maximum attempts per logical task.
+- Total retry time not exceeding task deadline.
+- Total tokens/cost consumable by one task.
+- Error classes eligible for retry.
+- Concurrent retries or retry budget per service/tenant.
 
-Theo dõi riêng **attempts per task**, **retry count per task**, **retry success rate** và **task failure rate**. Nếu chỉ đo provider error rate mà không đo retry, khó thấy việc một lỗi nhỏ đang bị khuếch đại.
+Track **attempts per task**, **retry count per task**, **retry success rate**, and **task failure rate** separately. Measuring only provider error rate without retry counts makes it hard to see a small error getting amplified.
 
-## 8. Thiết kế metric cho lỗi, timeout và rate limiting
+## 8. Designing Metrics for Errors, Timeouts, and Rate Limiting
 
-Tên dưới đây là ví dụ custom metric của ứng dụng. Cần kiểm tra những meter tương đương đã có trong Spring Boot/Spring AI/Micrometer để tránh ghi trùng.
+The names below are application custom metric examples. Check equivalent meters already provided by Spring Boot/Spring AI/Micrometer to avoid double recording.
 
-| Tên logic | Loại meter | Đơn vị/ý nghĩa | Tags hữu hạn gợi ý |
+| Logical name | Meter type | Unit/meaning | Suggested bounded tags |
 | --- | --- | --- | --- |
-| app.ai.request.started | Counter | Số logical requests bắt đầu | component, route_family |
-| app.ai.request.completed | Counter | Số logical requests có kết quả cuối | outcome |
-| app.ai.request.duration | Timer | Thời gian end-to-end | outcome |
-| app.ai.attempt.completed | Counter | Số attempts đã kết thúc | component, outcome |
-| app.ai.attempt.duration | Timer | Thời lượng mỗi attempt | component, outcome |
-| app.ai.model.request.failed | Counter | Số model attempts lỗi | model_group, error_class |
-| app.ai.model.request.timeout | Counter | Số model attempts timeout | model_group |
-| app.ai.tool.execution.failed | Counter | Số tool executions lỗi | tool_family, error_class |
-| app.ai.tool.execution.timeout | Counter | Số tool executions timeout | tool_family |
-| app.ai.rag.retrieval.timeout | Counter | Số retrieval timeout | source_family |
-| app.ai.rate_limit.decision | Counter | Số quyết định allowed/rejected của limiter | limiter_source, limit_type, decision |
-| app.ai.provider.rate_limit.response | Counter | Số provider rate-limit responses | provider_group, model_group |
-| app.ai.retry.attempt | Counter | Số retry attempts | component, reason |
-| app.ai.retry.per_task | DistributionSummary | Số retry trên mỗi logical task | route_family |
-| app.ai.request.inflight | Gauge | Request hiện đang xử lý | route_family |
-| app.ai.rate_limit.queue.depth | Gauge | Số request đang chờ | limiter_source |
-| app.ai.rate_limit.queue.wait | Timer | Thời gian chờ quota/queue | limiter_source |
+| app.ai.request.started | Counter | Logical requests started | component, route_family |
+| app.ai.request.completed | Counter | Logical requests reaching final outcome | outcome |
+| app.ai.request.duration | Timer | End-to-end duration | outcome |
+| app.ai.attempt.completed | Counter | Attempts finished | component, outcome |
+| app.ai.attempt.duration | Timer | Duration per attempt | component, outcome |
+| app.ai.model.request.failed | Counter | Failed model attempts | model_group, error_class |
+| app.ai.model.request.timeout | Counter | Timed-out model attempts | model_group |
+| app.ai.tool.execution.failed | Counter | Failed tool executions | tool_family, error_class |
+| app.ai.tool.execution.timeout | Counter | Timed-out tool executions | tool_family |
+| app.ai.rag.retrieval.timeout | Counter | Timed-out retrievals | source_family |
+| app.ai.rate_limit.decision | Counter | Limiter allowed/rejected decisions | limiter_source, limit_type, decision |
+| app.ai.provider.rate_limit.response | Counter | Provider rate-limit responses | provider_group, model_group |
+| app.ai.retry.attempt | Counter | Retry attempts | component, reason |
+| app.ai.retry.per_task | DistributionSummary | Retries per logical task | route_family |
+| app.ai.request.inflight | Gauge | Currently processing requests | route_family |
+| app.ai.rate_limit.queue.depth | Gauge | Queued requests waiting | limiter_source |
+| app.ai.rate_limit.queue.wait | Timer | Quota/queue wait time | limiter_source |
 
-### 8.1. Một attempt chỉ có một outcome chính
+### 8.1. One Attempt Has One Primary Outcome
 
-Đối với một tool attempt, outcome cuối có thể là:
+For a tool attempt, the final outcome might be:
 
 ~~~text
 success | error | timeout | rate_limited | cancelled
 ~~~
 
-Nếu vừa có timeout ở client vừa có response 429 đến muộn, cần quyết định outcome chính theo điểm kết thúc của attempt và ghi thêm signal phụ nếu cần. Không tăng hai Counter outcome rồi cộng chúng vào một mẫu số chung như thể đó là hai attempts.
+If a client timeout occurs right as a late 429 response arrives, decide the primary outcome based on how the attempt concluded and record a secondary signal if needed. Never increment two outcome Counters and sum them into a shared denominator as if they were two attempts.
 
-### 8.2. Tags phải giới hạn cardinality
+### 8.2. Tags Must Bound Cardinality
 
-Có thể dùng:
+You can use:
 
-- component: model, tool, retrieval, evaluator.
-- error_class: validation, auth, transient, provider, business, unknown.
-- outcome: success, error, timeout, rate_limited, cancelled.
-- limiter_source: application, provider, retriever, tool_backend.
-- limit_type: rpm, tpm, concurrency, tenant_quota, queue_capacity.
-- model_group/tool_family: các nhóm được quản lý.
+- component: `model`, `tool`, `retrieval`, `evaluator`.
+- error_class: `validation`, `auth`, `transient`, `provider`, `business`, `unknown`.
+- outcome: `success`, `error`, `timeout`, `rate_limited`, `cancelled`.
+- limiter_source: `application`, `provider`, `retriever`, `tool_backend`.
+- limit_type: `rpm`, `tpm`, `concurrency`, `tenant_quota`, `queue_capacity`.
+- model_group/tool_family: managed groups.
 
-Không dùng raw prompt, user_id, tenant ID, order ID, conversation ID, trace ID, provider request ID hoặc exception message làm metric tag. Chi tiết riêng lẻ thuộc traces/logs có kiểm soát; metrics dùng để tổng hợp.
+Never use raw prompts, `user_id`, tenant ID, order ID, conversation ID, trace ID, provider request ID, or exception messages as metric tags. Individual details belong in access-controlled traces/logs; metrics are for aggregation.
 
-### 8.3. Không đếm trùng giữa Timer và Counter
+### 8.3. Do Not Double-Count Between Timer and Counter
 
-Timer thường đã cung cấp count số lần ghi. Nếu chỉ cần số tool executions và thời lượng, Timer có thể đủ. Tạo Counter riêng khi nó biểu diễn một sự kiện khác, ví dụ **model đề nghị tool**, **dispatcher từ chối**, **provider trả 429** hoặc **business outcome đã xác minh**.
+A Timer already provides sample count. If you only need tool execution count and duration, a Timer may suffice. Create a separate Counter when it represents a different event, such as **model proposed tool**, **dispatcher denied**, **provider returned 429**, or **verified business outcome**.
 
-Counter request.started và request.completed có thể hữu ích để đo lifecycle; nhưng phải định nghĩa rõ khi nào request được xem là started và khi nào completed. Gauge in-flight nên được cập nhật đúng vòng đời, kể cả nhánh lỗi/cancel.
+`request.started` and `request.completed` Counters can be useful to track lifecycles, provided you define clearly when a request counts as started and completed. Update the in-flight Gauge along the full lifecycle, including error/cancel branches.
 
-## 9. Ví dụ Java Micrometer: ghi attempt, timeout, rate limit và retry
+## 9. Java Micrometer Example: Recording Attempts, Timeouts, Rate Limits, and Retries
 
-Ví dụ sau tạo bộ ghi nhận ở ranh giới quan sát của ứng dụng. Nó không tự quyết định retry, không thay thế model provider hoặc tool dispatcher. Lớp gọi phải cung cấp **outcome đã phân loại**, duration thực tế và các quyết định rate limiter.
+The example below builds a recorder at the application's observation boundary. It does not decide retries itself, nor replace the model provider or tool dispatcher. Callers supply the **classified outcome**, actual duration, and rate-limiter decisions.
 
 ~~~java
 import java.time.Duration;
@@ -464,8 +464,8 @@ public final class AiFailureMeters {
         };
     }
 
-    // Một sample cho mỗi attempt đã kết thúc.
-    // Timer count có thể làm mẫu số cho attempt-level rate.
+    // One sample per completed attempt.
+    // Timer count can serve as the denominator for attempt-level rates.
     public void recordAttemptResult(
             String rawComponent,
             Outcome outcome,
@@ -490,7 +490,7 @@ public final class AiFailureMeters {
                 .increment();
     }
 
-    // Ghi một quyết định limiter; mẫu số gồm cả allowed và rejected.
+    // Record one limiter decision; denominator includes both allowed and rejected.
     public void recordLimiterDecision(
             String rawSource,
             String rawLimitType,
@@ -538,7 +538,7 @@ public final class AiFailureMeters {
 }
 ~~~
 
-### 9.1. Gọi recorder tại ranh giới đúng
+### 9.1. Calling the Recorder at the Right Boundary
 
 ~~~java
 import java.time.Duration;
@@ -547,49 +547,49 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 var registry = new SimpleMeterRegistry();
 var meters = new AiFailureMeters(registry);
 
-// Model request đã kết thúc do provider timeout sau 4 giây.
+// Model request ended due to provider timeout after 4 seconds.
 meters.recordAttemptResult(
         "model",
         AiFailureMeters.Outcome.TIMEOUT,
         Duration.ofSeconds(4));
 
-// Provider rate limit là một outcome riêng.
+// Provider rate limit is a distinct outcome.
 meters.recordAttemptResult(
         "model",
         AiFailureMeters.Outcome.RATE_LIMITED,
         Duration.ofMillis(40));
 
-// Retry được ghi như một attempt bổ sung, không phải task mới.
+// Retry recorded as an additional attempt, not a new task.
 meters.recordRetry("model", "rate_limited");
 
-// Application limiter đã kiểm tra và từ chối request.
+// Application limiter evaluated and rejected the request.
 meters.recordLimiterDecision(
         "application", "concurrency", true);
 
-// Một request khác được limiter cho phép.
+// Another request was allowed by the limiter.
 meters.recordLimiterDecision(
         "application", "concurrency", false);
 ~~~
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- Nếu limiter từ chối request trước khi có model/tool attempt, ghi **limiter decision**; không tạo model attempt giả.
-- Nếu provider trả 429, ghi attempt outcome **RATE_LIMITED** và provider limiter signal nếu cần. Không coi đó là application limiter.
-- Mỗi attempt đã kết thúc ghi một Timer và một Counter cùng sự kiện; hai meter này có chủ đích dùng cho hai loại truy vấn khác nhau. Nếu chỉ cần count, Timer đã có count và Counter có thể bỏ.
-- Request in-flight được giảm trong finally. Với tác vụ bất đồng bộ, chỉ giảm khi Future/Publisher hoặc worker thực sự kết thúc theo hợp đồng.
-- Trong thực tế nên chuẩn hóa outcome/error taxonomy ở một lớp duy nhất; không lấy exception message tùy ý làm tag.
+- If the limiter rejects a request before any model/tool attempt happens, record **limiter decision**; do not create a fake model attempt.
+- If the provider returns 429, record attempt outcome **RATE_LIMITED** and a provider limiter signal if needed. Never treat it as the application limiter.
+- Each completed attempt records one Timer and one Counter for the same event; these two meters intentionally serve different query patterns. If you only need counts, the Timer already provides `count` and the Counter can be omitted.
+- In-flight requests decrement in `finally`. For asynchronous tasks, decrement only when the `Future`/`Publisher` or worker actually finishes per contract.
+- In practice, normalize outcome/error taxonomy in a single layer; never use arbitrary exception messages as tags.
 
-### 9.2. Vì sao không ghi trực tiếp user ID và provider request ID?
+### 9.2. Why Not Record User ID and Provider Request ID Directly?
 
-Metrics được dùng để tổng hợp. Nếu mỗi user hoặc request tạo một label riêng, số time series sẽ tăng rất nhanh. Dùng tags như **component, outcome, limiter_source, limit_type**; giữ **trace ID, provider request ID, conversation ID và operation ID** trong trace/log/audit có phân quyền.
+Metrics are for aggregation. If every user or request creates a distinct label, time-series counts explode quickly. Use tags like **component, outcome, limiter_source, limit_type**; keep **trace ID, provider request ID, conversation ID, and operation ID** in access-controlled traces/logs/audits.
 
-## 10. PromQL cho error rate, timeout và rate limiting
+## 10. PromQL for Error Rate, Timeout, and Rate Limiting
 
-Các truy vấn dưới đây dùng tên series **giả định** theo quy ước Micrometer Prometheus phổ biến. Tên thực tế phụ thuộc base unit, registry, exporter và phiên bản; phải kiểm tra scrape endpoint trước khi sử dụng.
+The queries below use **hypothetical** series names following common Micrometer Prometheus conventions. Actual names depend on base unit, registry, exporter, and version; inspect the scrape endpoint before using them.
 
-### 10.1. Attempt error rate
+### 10.1. Attempt Error Rate
 
-Giả sử Counter được xuất thành series tương tự **app_ai_attempt_completed_attempts_total**:
+Suppose the Counter exports to a series like **app_ai_attempt_completed_attempts_total**:
 
 ~~~promql
 sum(rate(
@@ -603,9 +603,9 @@ sum(rate(
 ))
 ~~~
 
-Kết quả là tỷ lệ attempt kết thúc với outcome không thành công trong cửa sổ 5 phút. Nếu business muốn coi rate_limited là tín hiệu riêng và không đưa vào error budget, bỏ nó khỏi biểu thức error rate nhưng giữ panel throttling riêng.
+The result is the fraction of attempts ending with an unsuccessful outcome in a 5-minute window. If the business treats `rate_limited` as a separate signal excluded from the error budget, omit it from the error rate expression while keeping a dedicated throttling panel.
 
-### 10.2. Timeout rate theo component
+### 10.2. Timeout Rate by Component
 
 ~~~promql
 sum by (component) (
@@ -617,11 +617,11 @@ sum by (component) (
 )
 ~~~
 
-Tử và mẫu đều đếm **attempts đã kết thúc**. Nếu muốn tỷ lệ timeout trên mọi attempt đã bắt đầu, cần có metric started và xử lý các attempt còn in-flight hoặc chưa đến deadline. Không trộn hai mẫu số.
+Both numerator and denominator count **completed attempts**. If you want the timeout rate across all started attempts, you need a `started` metric and must handle attempts still in-flight or not yet at their deadline. Never mix the two denominators.
 
-### 10.3. Task failure rate
+### 10.3. Task Failure Rate
 
-Nếu ứng dụng có Counter riêng cho logical request với tag outcome:
+If the application has a separate Counter for logical requests with an `outcome` tag:
 
 ~~~promql
 sum(rate(
@@ -635,11 +635,11 @@ sum(rate(
 ))
 ~~~
 
-Đây là **task-level unsuccessful rate**, không phải attempt-level error rate. Ví dụ đang coi error, timeout, rate_limited và cancelled là kết quả không thành công; điều chỉnh tập outcome theo SLO và chính sách sản phẩm. Một task có thể có nhiều attempts nhưng chỉ có một kết quả cuối.
+This is the **task-level unsuccessful rate**, not the attempt-level error rate. The example treats `error`, `timeout`, `rate_limited`, and `cancelled` as unsuccessful outcomes; adjust the outcome set per SLOs and product policy. One task may have many attempts yet only one final outcome.
 
-### 10.4. Rate-limit rejection rate
+### 10.4. Rate-Limit Rejection Rate
 
-Với metric limiter decision có hai giá trị allowed/rejected:
+With a limiter decision metric having `allowed`/`rejected` values:
 
 ~~~promql
 sum(rate(
@@ -651,7 +651,7 @@ sum(rate(
 ))
 ~~~
 
-Phân theo nguồn:
+Broken down by source:
 
 ~~~promql
 sum by (limiter_source, limit_type) (
@@ -665,11 +665,11 @@ sum by (limiter_source, limit_type) (
 )
 ~~~
 
-Đây là tỷ lệ từ chối trong số các quyết định được limiter ghi nhận. Provider HTTP 429 có thể cần một Counter riêng nếu nó không đi qua cùng decision hook của application limiter.
+This is the rejection ratio among decisions recorded by the limiter. Provider HTTP 429 may require a separate Counter if it does not pass through the same application limiter decision hook.
 
-### 10.5. Retry amplification
+### 10.5. Retry Amplification
 
-Giả sử có Counter **app_ai_request_started_requests_total** và **app_ai_retry_attempt_attempts_total**:
+Suppose you have **app_ai_request_started_requests_total** and **app_ai_retry_attempt_attempts_total** Counters:
 
 ~~~promql
 sum(rate(app_ai_retry_attempt_attempts_total[5m]))
@@ -677,19 +677,19 @@ sum(rate(app_ai_retry_attempt_attempts_total[5m]))
 sum(rate(app_ai_request_started_requests_total[5m]))
 ~~~
 
-Kết quả là **retry attempts trên mỗi logical request bắt đầu** trong cửa sổ. Nó không phải tỷ lệ task thất bại. Cần xác định metric retry chỉ đếm **attempt bổ sung**, không đếm attempt đầu tiên.
+The result is **retry attempts per started logical request** in the window. It is not the task failure rate. Ensure the retry metric counts only **additional attempts**, not the initial attempt.
 
-### 10.6. In-flight requests
+### 10.6. In-Flight Requests
 
 ~~~promql
 sum(app_ai_request_inflight_requests)
 ~~~
 
-Gauge này là số logical requests đang xử lý tại thời điểm scrape. Nếu queue depth tăng cùng timeout rate, có thể hệ thống đang quá tải hoặc một dependency chậm. Nhưng Gauge không cho biết số request đã hoàn tất trong cửa sổ.
+This Gauge is the number of logical requests processing at scrape time. If queue depth rises alongside timeout rate, the system may be overloaded or a dependency slow. Still, a Gauge does not tell you how many requests finished within the window.
 
-### 10.7. Error budget theo SLO
+### 10.7. Error Budget per SLO
 
-Giả sử SLO yêu cầu **99% logical requests** kết thúc thành công. Một biểu thức success ratio:
+Suppose the SLO requires **99% of logical requests** to finish successfully. A success ratio expression:
 
 ~~~promql
 sum(rate(
@@ -701,62 +701,62 @@ sum(rate(
 ))
 ~~~
 
-Error ratio là **1 - success ratio** nếu tất cả kết quả cuối được phân loại đầy đủ. Phải quyết định business rejection, expected denial và rate limit có nằm trong denominator/error budget hay không; quy tắc này phụ thuộc hợp đồng sản phẩm.
+The error ratio is **1 - success ratio** if all final outcomes are completely classified. Decide whether business rejections, expected denials, and rate limits belong in the denominator/error budget; this rule depends on the product contract.
 
-### 10.8. Xử lý mẫu số bằng 0
+### 10.8. Handling Zero Denominators
 
-Trong cửa sổ không có request, rate có thể không có dữ liệu hoặc phép chia không xác định. Dashboard nên thể hiện **N/A/no traffic**, không tự gán error rate=0% hoặc success rate=100%. Không có lưu lượng không chứng minh hệ thống khỏe.
+In a window with zero requests, `rate` may return no data or division becomes undefined. Dashboards should display **N/A/no traffic**, rather than defaulting error rate=0% or success rate=100%. Zero traffic does not prove the system is healthy.
 
-## 11. Thiết kế cảnh báo có ý nghĩa
+## 11. Designing Meaningful Alerts
 
-Một cảnh báo tốt phải cho biết **điều gì đang hỏng, ở cấp nào, ảnh hưởng ra sao và cần kiểm tra đâu**. Không nên chỉ gửi cảnh báo chung chung “error rate cao” khi chưa xác định mẫu số và nhóm lỗi.
+A good alert tells you **what is breaking, at which layer, how severe the impact is, and where to look**. Do not send generic "high error rate" alerts without specifying denominators and error groups.
 
-### 11.1. Các nhóm cảnh báo nên tách
+### 11.1. Alert Groups to Separate
 
-| Cảnh báo | Tín hiệu | Ý nghĩa cần điều tra |
+| Alert | Signal | What to investigate |
 | --- | --- | --- |
-| Logical task failure tăng | Task failure rate | Người dùng không hoàn thành được tác vụ |
-| Model provider errors tăng | Model attempt error rate | Provider, credential, request schema hoặc network |
-| Model timeout tăng | Model timeout rate + model latency | Provider chậm, prompt/token lớn, deadline không phù hợp |
-| Tool timeout tăng | Tool timeout theo tool_family | Backend/tool cụ thể hoặc connection pool |
-| Retrieval timeout tăng | Retrieval timeout + queue | Vector store, index, network hoặc quá tải |
-| Provider throttling tăng | Provider 429 rate + token usage | RPM/TPM quota hoặc phân phối tải |
-| App limiter reject tăng | Application limiter decision | Capacity, concurrency policy hoặc burst traffic |
-| Retry amplification tăng | Retries/logical task | Retry storm và chi phí tăng |
-| In-flight/queue tăng liên tục | Gauge + oldest age | Backlog, worker thiếu hoặc dependency bị treo |
-| Quality failure tăng | Oracle FAIL, fact checking, relevance | Câu trả lời sai dù request có thể không lỗi kỹ thuật |
+| Logical task failures rising | Task failure rate | Users are failing to complete tasks |
+| Model provider errors rising | Model attempt error rate | Provider, credentials, request schema, or network |
+| Model timeouts rising | Model timeout rate + model latency | Slow provider, large prompt/tokens, mismatched deadline |
+| Tool timeouts rising | Tool timeout by `tool_family` | Specific backend/tool or connection pool |
+| Retrieval timeouts rising | Retrieval timeout + queue | Vector store, index, network, or overload |
+| Provider throttling rising | Provider 429 rate + token usage | RPM/TPM quota or load distribution |
+| App limiter rejections rising | Application limiter decision | Capacity, concurrency policy, or burst traffic |
+| Retry amplification rising | Retries/logical task | Retry storm and rising cost |
+| In-flight/queue rising steadily | Gauge + oldest age | Backlog, insufficient workers, or hung dependency |
+| Quality failures rising | Oracle FAIL, fact checking, relevance | Wrong answers despite requests succeeding technically |
 
-### 11.2. Không cảnh báo theo một mẫu đơn lẻ
+### 11.2. Do Not Alert on a Single Sample
 
-Một timeout duy nhất trong môi trường thử nghiệm ít lưu lượng có thể không đáng báo động. Một tỷ lệ 429 tăng trong vài phút với hàng nghìn request có thể rất nghiêm trọng. Alert nên cân nhắc:
+A single timeout in a low-traffic test environment may not warrant paging. A spike in 429 rate over a few minutes across thousands of requests can be severe. Alerts should consider:
 
-- **Tỷ lệ** và **số lượng tuyệt đối**.
-- Cỡ mẫu tối thiểu.
-- Thời gian duy trì điều kiện.
-- Mức độ quan trọng của component/route.
-- Error budget còn lại và mức ảnh hưởng tới người dùng.
-- Có hay không một đợt deploy hoặc thay đổi quota gần thời điểm đó.
+- **Rate** and **absolute volume**.
+- Minimum sample size.
+- Duration the condition persists.
+- Criticality of the component/route.
+- Remaining error budget and user impact.
+- Whether a deploy or quota change occurred nearby.
 
-Ví dụ: cảnh báo khi model timeout rate vượt 5% trong 10 phút **và** có ít nhất 50 attempts. Đây chỉ là ví dụ; ngưỡng phải được chọn theo SLO, tải thực và mức độ rủi ro của ứng dụng.
+For example: alert when model timeout rate exceeds 5% for 10 minutes **and** there are at least 50 attempts. This is only an example; thresholds must be chosen per SLO, actual load, and application risk level.
 
-### 11.3. Error budget và rate-limit policy
+### 11.3. Error Budget and Rate-Limit Policy
 
-Nếu SLO là 99% task thành công, error budget là 1% logical tasks theo cửa sổ đánh giá. Nhưng một application limiter có thể từ chối đúng chính sách để bảo vệ hệ thống. Product team cần quyết định:
+If the SLO is 99% task success, the error budget is 1% of logical tasks over the evaluation window. Yet an application limiter might reject per policy to protect the system. The product team must decide:
 
-- Request bị limiter từ chối có được tính là **bad event** đối với SLO người dùng không?
-- Request vượt quota do tenant đã dùng hết plan có được tính như lỗi dịch vụ không?
-- Provider 429 có được tính vào reliability của hệ thống tổng thể không?
-- Request bị từ chối đúng policy nhưng người dùng được thông báo rõ có được xem là task hoàn tất theo contract không?
+- Does a request rejected by the limiter count as a **bad event** against the user SLO?
+- Does a request exceeding a tenant's exhausted plan quota count as a service error?
+- Do provider 429s count toward overall system reliability?
+- If a request is denied per policy with a clear explanation to the user, is it considered a completed task per contract?
 
-Không có câu trả lời chung cho mọi sản phẩm. Điều bắt buộc là **định nghĩa trước và giữ nhất quán**; đừng loại những lỗi khó chịu khỏi mẫu số chỉ để dashboard đẹp hơn.
+There is no universal answer across all products. What is mandatory is **defining upfront and staying consistent**; never drop inconvenient failures from the denominator just to make dashboards look greener.
 
-## 12. Retry, backoff và deadline trong một pipeline Spring AI
+## 12. Retry, Backoff, and Deadlines in a Spring AI Pipeline
 
-Một pipeline có thể gọi model nhiều lần: model yêu cầu tool, tool lỗi tạm thời, hệ thống retry tool, rồi model tiếp tục tổng hợp. Retry phải nằm trong **ngân sách thời gian, số lần và chi phí** của task.
+A pipeline can call the model multiple times: the model requests a tool, the tool transiently fails, the system retries the tool, then the model continues synthesizing. Retries must stay within the task's **time, attempt, and cost budgets**.
 
-### 12.1. Retry budget phải trừ vào deadline tổng
+### 12.1. Retry Budgets Must Deduct from the Overall Deadline
 
-Ví dụ task deadline 8 giây:
+Example 8-second task deadline:
 
 ~~~text
 Task deadline: 8 s
@@ -770,204 +770,204 @@ Total: 6.4 s
 Remaining: 1.6 s
 ~~~
 
-Nếu bước kế tiếp cần 3 giây, task đã không còn đủ budget. Không cấp lại timeout đầy đủ cho mỗi lần retry; trước mỗi attempt hãy tính **remaining deadline**.
+If the next step requires 3 seconds, the task no longer has enough budget. Do not grant the full timeout again on each retry; compute **remaining deadline** before every attempt.
 
-### 12.2. Exponential backoff và jitter
+### 12.2. Exponential Backoff and Jitter
 
 \[
 d_n=\min(d_{\max},d_0\times 2^n)
 \]
 
-Jitter thêm biến thiên ngẫu nhiên trong một miền được định nghĩa để các client không retry đồng bộ. Khi provider trả **Retry-After**, hãy tôn trọng giá trị hợp lệ theo chính sách và deadline còn lại; không retry sớm hơn chỉ vì backoff nội bộ nhỏ hơn.
+Jitter adds bounded random variation so clients do not retry in lockstep. When the provider returns **Retry-After**, honor valid values per policy and remaining deadline; never retry sooner just because internal backoff is smaller.
 
-### 12.3. Không retry mọi lỗi
+### 12.3. Do Not Retry Every Error
 
-| Loại lỗi | Hướng xử lý thường phù hợp |
+| Error type | Typically appropriate action |
 | --- | --- |
-| 429 rate limited | Chờ Retry-After/backoff, kiểm tra RPM/TPM/quota |
-| 502/503/504 tạm thời | Có thể retry có giới hạn nếu thao tác an toàn |
-| Network reset/transient | Có thể retry với budget và idempotency |
-| 400 invalid request/schema | Sửa input/schema/prompt; không retry mù |
-| 401/403 | Kiểm tra credential/quyền; không retry liên tục |
-| Business rejection | Theo quy tắc nghiệp vụ; thường không retry tự động |
-| Timeout của thao tác ghi | Kiểm tra operation state trước khi retry |
-| Model trả lời sai fact | Quality failure; retry không bảo đảm sửa được |
+| 429 rate limited | Wait per Retry-After/backoff, check RPM/TPM/quota |
+| Transient 502/503/504 | Bounded retry if operation is safe |
+| Network reset/transient | Retry with budget and idempotency |
+| 400 invalid request/schema | Fix input/schema/prompt; do not retry blindly |
+| 401/403 | Check credentials/permissions; do not keep retrying |
+| Business rejection | Follow business rules; usually no auto-retry |
+| Timeout on write operation | Check operation state before retrying |
+| Model answers wrong fact | Quality failure; retrying does not guarantee a fix |
 
-### 12.4. Idempotency khi tool ghi dữ liệu
+### 12.4. Idempotency for Write Tools
 
-Một lệnh hủy đơn hoặc hoàn tiền có thể đã được backend tiếp nhận nhưng response bị mất. Nếu client retry mà không có idempotency key, backend có thể tạo hai tác động. Trước khi retry:
+An order cancellation or refund command might have been accepted by the backend while the response got lost. If the client retries without an idempotency key, the backend may execute two side effects. Before retrying:
 
-1. Giữ operation ID hoặc idempotency key xuyên suốt attempts.
-2. Truy vấn trạng thái source of truth nếu kết quả lần trước không rõ.
-3. Chỉ retry khi operation có thể thực hiện an toàn theo contract.
-4. Phân biệt **request accepted**, **operation pending** và **verified completed**.
-5. Ghi duplicate effect nếu có, không chỉ ghi HTTP error.
+1. Preserve an operation ID or idempotency key across attempts.
+2. Query source-of-truth state if the prior outcome is unknown.
+3. Retry only when the operation can execute safely per contract.
+4. Distinguish **request accepted**, **operation pending**, and **verified completed**.
+5. Record duplicate effects if they happen, not just HTTP errors.
 
-### 12.5. Retry không nên che lỗi chất lượng
+### 12.5. Retries Must Not Mask Quality Errors
 
-Nếu model chọn sai tool hoặc trả câu trả lời không grounded, chạy lại model nhiều lần có thể làm tăng chi phí nhưng không giải quyết nguyên nhân. Đặt metric riêng cho số model turns, tool attempts, retries và retrievals trên mỗi logical task; đo tỷ lệ PASS sau retry, cost và latency trên mỗi verified success.
+If the model chooses the wrong tool or gives an ungrounded answer, re-running the model repeatedly raises cost without fixing the root cause. Set separate metrics for model turns, tool attempts, retries, and retrievals per logical task; measure PASS rate after retries, cost, and latency per verified success.
 
-## 13. Liên hệ metrics với Spring AI: model, tool, RAG và evaluator
+## 13. Connecting Metrics with Spring AI: Model, Tool, RAG, and Evaluator
 
-Spring AI có abstraction cho ChatClient, model, tool calling và các thành phần dữ liệu; instrumentation có thể tích hợp qua hệ sinh thái Micrometer Observation. Tuy nhiên, **tên observation, tag và phạm vi đo cụ thể phụ thuộc phiên bản và cấu hình**. Những custom metric trong bài là ví dụ của ứng dụng, không phải danh sách mặc định.
+Spring AI has abstractions for `ChatClient`, models, tool calling, and data components; instrumentation can integrate via the Micrometer Observation ecosystem. However, **exact observation names, tags, and measurement scopes depend on version and configuration**. Custom metrics in this lesson are application examples, not a default list.
 
-### 13.1. Model/provider
+### 13.1. Model/Provider
 
-Theo dõi attempts, outcome, provider errors, timeout theo model group, rate-limit responses (đặc biệt 429), input/output token usage nếu provider trả dữ liệu đáng tin và model latency.
+Track attempts, outcomes, provider errors, timeouts by model group, rate-limit responses (especially 429), input/output token usage when reliably reported by the provider, and model latency.
 
-Nếu model request lỗi, ghi provider response/error class ở span hoặc log có kiểm soát. Không lưu raw API key, prompt riêng tư hay response nhạy cảm vào metric label.
+If a model request fails, record the provider response/error class in a span or access-controlled log. Never store raw API keys, private prompts, or sensitive responses in metric labels.
 
-### 13.2. Tool calling
+### 13.2. Tool Calling
 
-Phân biệt ba sự kiện:
+Distinguish three events:
 
-1. **Proposed:** model đề nghị gọi tool.
-2. **Dispatched/denied:** policy/dispatcher cho phép hoặc từ chối.
-3. **Executed:** handler thực sự chạy và trả kết quả.
+1. **Proposed:** model proposes calling a tool.
+2. **Dispatched/denied:** policy/dispatcher allows or denies it.
+3. **Executed:** handler actually runs and returns a result.
 
-Một tool call bị từ chối do quyền không phải tool execution timeout. Một tool execution thành công không chứng minh nghiệp vụ hoàn tất. Đo Timer ở handler và Counter cho dispatch decision, timeout, permission denial, verified outcome theo ngữ nghĩa riêng.
+A tool call denied by permissions is not a tool execution timeout. A successful tool execution does not prove the business operation completed. Place Timers on the handler, and separate Counters for dispatch decisions, timeouts, permission denials, and verified outcomes according to their distinct semantics.
 
-### 13.3. RAG/retrieval
+### 13.3. RAG/Retrieval
 
-Theo dõi retrieval attempts, timeout và dependency errors; rate limit từ vector store/search provider; số documents/chunks trả về; retrieval latency và queue wait; relevance, source freshness, groundedness và fact checking ở tầng evaluator.
+Track retrieval attempts, timeouts, and dependency errors; rate limits from the vector store/search provider; documents/chunks returned; retrieval latency and queue wait; plus relevance, source freshness, groundedness, and fact checking at the evaluator layer.
 
-**No result** không tự động là retrieval error. Có thể không có tài liệu phù hợp. Phân biệt empty result hợp lệ với lỗi truy vấn hoặc source unavailable.
+**No result** is not automatically a retrieval error. There might genuinely be no matching document. Distinguish valid empty results from query errors or unavailable sources.
 
-### 13.4. Evaluation runner
+### 13.4. Evaluation Runner
 
-Oracle/judge cũng là dependency có thể lỗi hoặc timeout. Không đánh dấu **FAIL về chất lượng** chỉ vì evaluator không trả kết quả; trường hợp này nên là **INCONCLUSIVE/EVALUATOR_ERROR** theo contract.
+The oracle/judge is also a dependency that can fail or time out. Never mark a **quality FAIL** merely because the evaluator failed to return a result; that should be **INCONCLUSIVE/EVALUATOR_ERROR** per contract.
 
-Ghi số case-run hoàn tất theo verdict, evaluator errors/timeouts, số claim được chấm và claim thiếu evidence, thời gian/cost của evaluator nếu dùng model judge. Dataset version, rubric version và evaluator version nên được lưu trong metadata run, không tạo tag vô hạn.
+Record completed case-runs by verdict, evaluator errors/timeouts, graded claims vs. claims lacking evidence, and evaluator time/cost if using a model judge. Dataset version, rubric version, and evaluator version belong in run metadata, not unbounded metric tags.
 
-## 14. Ví dụ chẩn đoán qua một sự cố
+## 14. Incident Diagnosis Example
 
-Sau khi deploy prompt mới, người dùng phản ánh trợ lý đôi khi không trả lời. Dashboard cho thấy:
+After deploying a new prompt, users report the assistant occasionally stops answering. The dashboard shows:
 
-| Chỉ số | Trước deploy | Sau deploy |
+| Metric | Before deploy | After deploy |
 | --- | ---: | ---: |
-| Logical task failure rate | 1,2% | 6,8% |
-| Model attempt timeout rate | 0,5% | 1,0% |
-| Provider 429 rate | 0,2% | 4,5% |
-| Tool timeout rate | 0,8% | 0,9% |
-| Attempts/logical task | 1,08 | 1,75 |
-| Input tokens/model request | 900 | 1.650 |
-| Verified task success | 96,5% | 91,0% |
+| Logical task failure rate | 1.2% | 6.8% |
+| Model attempt timeout rate | 0.5% | 1.0% |
+| Provider 429 rate | 0.2% | 4.5% |
+| Tool timeout rate | 0.8% | 0.9% |
+| Attempts/logical task | 1.08 | 1.75 |
+| Input tokens/model request | 900 | 1,650 |
+| Verified task success | 96.5% | 91.0% |
 
-**Điều có thể suy ra:** tool timeout gần như không đổi; provider 429 và retry amplification tăng; token input mỗi model request tăng. Điều này gợi ý cần xem quota TPM/RPM, kích thước context và số model calls. Bảng chưa chứng minh prompt là nguyên nhân duy nhất.
+**What can be inferred:** tool timeouts stayed nearly flat; provider 429s and retry amplification rose; input tokens per model request climbed. This points toward checking TPM/RPM quotas, context size, and model call counts. The table does not yet prove the prompt is the sole cause.
 
-### Quy trình điều tra
+### Investigation Workflow
 
-1. Chia lỗi theo model/provider, tool, retrieval và application limiter.
-2. Kiểm tra provider 429 có đi kèm Retry-After và model/token group nào.
-3. Mở traces của task thất bại để đếm model turns, tool calls và retry.
-4. So sánh input tokens và context documents giữa hai prompt.
-5. Kiểm tra task deadline có bị tiêu hao bởi backoff/retry không.
-6. Xác minh evaluator có đủ bằng chứng; không gộp evaluator timeout vào quality FAIL.
-7. Chạy lại cùng dataset/fixture với phiên bản prompt trước và sau, cùng model/provider quota nếu có thể.
-8. Đánh giá task success, fact checking, latency và cost per verified success trước khi quyết định.
+1. Split errors by model/provider, tool, retrieval, and application limiter.
+2. Check if provider 429s come with `Retry-After` and which model/token group is affected.
+3. Open traces of failing tasks to count model turns, tool calls, and retries.
+4. Compare input tokens and context documents between the two prompts.
+5. Check whether task deadlines are being burned by backoff/retries.
+6. Verify the evaluator had sufficient evidence; do not fold evaluator timeouts into quality FAIL.
+7. Re-run the same dataset/fixtures with the before and after prompt versions, under comparable model/provider quotas if possible.
+8. Evaluate task success, fact checking, latency, and cost per verified success before deciding.
 
-### Một tình huống khác: app limiter reject tăng nhưng provider 429 giảm
+### Another Scenario: App Limiter Rejects Rise While Provider 429s Drop
 
-Điều này có thể là dấu hiệu **application limiter đang bảo vệ provider tốt hơn**. Nếu task success và latency người dùng vẫn đạt SLO, đây có thể là hành vi mong muốn. Nếu task failure tăng vì request bị từ chối, product phải quyết định có cần queue, capacity hoặc quota theo tenant khác hay không.
+This can indicate **the application limiter is protecting the provider better**. If task success and user latency still meet SLOs, that may be desirable behavior. If task failures rise because requests get rejected, product must decide whether queuing, capacity, or per-tenant quotas need adjustment.
 
-Đừng kết luận hệ thống xấu đi chỉ vì số lần limiter reject tăng; cần đọc **policy outcome**, **task success** và **user impact** cùng nhau.
+Do not conclude the system degraded merely because limiter rejections rose; read **policy outcome**, **task success**, and **user impact** together.
 
-## 15. Dashboard và runbook: đọc tín hiệu theo thứ tự
+## 15. Dashboards and Runbooks: Reading Signals in Order
 
-Một dashboard cho ứng dụng Spring AI nên giúp phân biệt **lưu lượng**, **lỗi**, **deadline**, **rate limit**, **chất lượng** và **chi phí**. Đừng đặt mọi chỉ số lên một panel rồi chỉ nhìn màu đỏ/xanh.
+A dashboard for a Spring AI application should separate **traffic**, **errors**, **deadlines**, **rate limits**, **quality**, and **cost**. Do not throw every metric onto one panel and only glance at red/green colors.
 
-### 15.1. Các panel nên có
+### 15.1. Recommended Panels
 
-| Nhóm | Chỉ số | Câu hỏi |
+| Group | Metrics | Question |
 | --- | --- | --- |
-| Traffic | Logical requests/s, model attempts/s, tool executions/s | Tải tăng ở tầng nào? |
-| Reliability | Task failure rate, attempt error rate | Người dùng thất bại hay chỉ có attempts lỗi? |
-| Timeout | Timeout rate theo model/tool/retrieval | Dependency hoặc deadline nào đang gây lỗi? |
-| Rate limiting | Application reject, provider 429, RPM/TPM | Ai đang áp giới hạn và loại quota nào? |
-| Retry | Attempts/task, retries/task, retry success | Retry có giúp hay chỉ khuếch đại? |
-| Concurrency | In-flight, queue depth, oldest age | Có backlog hoặc worker bị treo? |
-| Latency | p50/p95 theo component và end-to-end | Thành phần nào chậm? |
-| Quality | Verified task success, fact-check, relevance | Tác vụ có đúng không? |
-| Cost | Tokens/task, cost/verified success | Retry và prompt có làm chi phí tăng? |
-| Coverage | Unknown/inconclusive, missing telemetry | Có đủ dữ liệu để kết luận? |
+| Traffic | Logical requests/s, model attempts/s, tool executions/s | At which layer did load increase? |
+| Reliability | Task failure rate, attempt error rate | Are users failing or only individual attempts? |
+| Timeout | Timeout rate by model/tool/retrieval | Which dependency or deadline is failing? |
+| Rate limiting | Application rejects, provider 429s, RPM/TPM | Who is enforcing limits and which quota? |
+| Retry | Attempts/task, retries/task, retry success | Are retries helping or amplifying? |
+| Concurrency | In-flight, queue depth, oldest age | Is there a backlog or hung worker? |
+| Latency | p50/p95 by component and end-to-end | Which component is slow? |
+| Quality | Verified task success, fact-check, relevance | Are tasks actually accurate? |
+| Cost | Tokens/task, cost/verified success | Are retries and prompts inflating cost? |
+| Coverage | Unknown/inconclusive, missing telemetry | Is there enough data to conclude? |
 
-### 15.2. Thứ tự điều tra khi có cảnh báo
+### 15.2. Investigation Order When an Alert Fires
 
-1. **Xác định tác động:** task failure, timeout, rate limit hay quality FAIL đang tăng?
-2. **Xác định tầng:** model/provider, application limiter, tool backend, retriever hay evaluator?
-3. **Kiểm tra mẫu số:** có thay đổi traffic, case mix, retry policy hoặc coverage không?
-4. **Kiểm tra thời điểm:** có deploy prompt/model, thay đổi quota, traffic burst hoặc backend incident không?
-5. **Mở traces đại diện:** một ca thất bại, một ca chậm và một ca thành công sau retry.
-6. **Đối chiếu source of truth:** tool đã thực thi chưa, nghiệp vụ đã hoàn tất chưa?
-7. **Đưa ra hành động có căn cứ:** giảm context, điều chỉnh retry budget, queue, quota, timeout hoặc rollback.
+1. **Identify impact:** are task failures, timeouts, rate limits, or quality FAILs rising?
+2. **Identify layer:** model/provider, application limiter, tool backend, retriever, or evaluator?
+3. **Check denominator:** did traffic, case mix, retry policy, or coverage shift?
+4. **Check timing:** was there a prompt/model deploy, quota change, traffic burst, or backend incident?
+5. **Open representative traces:** one failed case, one slow case, and one case that succeeded after retry.
+6. **Cross-check source of truth:** did the tool execute, and did the business operation complete?
+7. **Take evidence-based action:** trim context, adjust retry budget, queue, quota, timeout, or roll back.
 
-### 15.3. Runbook ngắn cho provider 429
+### 15.3. Short Runbook for Rising Provider 429s
 
-Khi provider 429 tăng:
+When provider 429s rise:
 
-- Xem model group nào, RPM/TPM hay quota nào bị chạm nếu provider cung cấp tín hiệu.
-- Kiểm tra input/output tokens/request và số model calls/task.
-- Đọc Retry-After và retry attempts; xác nhận backoff có jitter và nằm trong task deadline.
-- Kiểm tra có nhiều instance dùng chung quota nhưng không chia sẻ limiter state không.
-- Xem task failure, p95 và cost per verified success.
-- Nếu cần, giảm context hoặc concurrency, phân phối tải, queue hoặc dùng fallback model theo policy đã định.
+- Check which model group and whether RPM, TPM, or another quota was hit if the provider signals it.
+- Inspect input/output tokens/request and model calls/task.
+- Check `Retry-After` and retry attempts; verify backoff has jitter and fits within task deadlines.
+- Check whether multiple instances share one quota without sharing limiter state.
+- Check task failure rate, p95, and cost per verified success.
+- If needed, reduce context or concurrency, balance load, queue, or use a fallback model per defined policy.
 
-### 15.4. Runbook ngắn cho timeout tăng
+### 15.4. Short Runbook for Rising Timeouts
 
-Khi timeout tăng:
+When timeouts rise:
 
-- Phân biệt timeout client, task, model, tool, retrieval và evaluator.
-- Xem Timer theo component và outcome; kiểm tra timeout có bị loại khỏi histogram thành công không.
-- Xem in-flight, queue depth, connection pool và oldest age.
-- Mở trace của ca chậm để tìm span đầu tiên vượt budget.
-- Xác minh backend có tiếp tục xử lý sau khi client timeout không.
-- Với thao tác ghi, kiểm tra operation ID trước khi retry.
+- Separate client, task, model, tool, retrieval, and evaluator timeouts.
+- Inspect Timers by component and outcome; verify timeouts are not excluded from success histograms.
+- Check in-flight, queue depth, connection pools, and oldest age.
+- Open a slow case's trace to find the first span exceeding budget.
+- Verify whether the backend keeps running after client timeout.
+- For write operations, check the operation ID before retrying.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gộp attempt error và task failure | Không biết người dùng có nhận kết quả không | Báo riêng hai cấp |
-| Dùng số user tasks làm mẫu số tool timeout | Tỷ lệ không cùng đơn vị | Dùng tool executions/attempts |
-| Bỏ qua request đang in-flight | Error rate thấp giả | Định nghĩa started/completed và deadline |
-| Ghi 429 thành lỗi provider chung | Mất tín hiệu quota/throttling | Tách rate_limited và limiter_source |
-| Gộp app limiter với provider 429 | Chẩn đoán sai thành phần | Tag nguồn giới hạn riêng |
-| Retry ngay sau 429 | Retry storm và tăng tải | Backoff, jitter, Retry-After |
-| Retry cả lỗi 400/403 | Tăng cost nhưng không thể thành công | Phân loại retryable errors |
-| Retry thao tác ghi không idempotent | Tác động trùng | Idempotency key và kiểm tra state |
-| Timer chỉ ghi success | p95 đẹp giả khi timeout tăng | Ghi cả outcome lỗi/timeout |
-| Ghi timeout thành 0 ms | Latency thấp giả | Ghi thời gian đến deadline |
-| Đánh evaluator timeout thành quality FAIL | Sai phân loại chất lượng | INCONCLUSIVE/EVALUATOR_ERROR |
-| Coi HTTP 200 là business completed | Verified success ảo | Kiểm tra hậu điều kiện backend |
-| Dùng raw exception message làm tag | Cardinality cao, rò dữ liệu | Map về error_class hữu hạn |
-| Không đo retry attempts | Không thấy amplification | Counter retry và attempts/task |
-| Chỉ nhìn provider error rate | Bỏ qua app rejection và user impact | Đọc cả task-level SLI |
-| Không tách timeout theo component | Không tìm được dependency chậm | Timer/counter theo component |
+| Mixing attempt errors and task failures | Unclear whether users got results | Report both levels separately |
+| Using user tasks as denominator for tool timeouts | Mismatched units in ratio | Use tool executions/attempts |
+| Ignoring in-flight requests | Artificially low error rate | Define started/completed and deadlines |
+| Recording 429 as a generic provider error | Loses quota/throttling signal | Separate `rate_limited` and `limiter_source` |
+| Merging app limiter with provider 429 | Misdiagnoses the component | Tag limiter source separately |
+| Retrying immediately after 429 | Retry storm and higher load | Backoff, jitter, `Retry-After` |
+| Retrying 400/403 errors | Wastes cost without chance of success | Classify retryable errors |
+| Retrying non-idempotent write operations | Duplicate side effects | Idempotency key and state check |
+| Recording Timer only on success | Fake healthy p95 as timeouts rise | Record error/timeout outcomes too |
+| Recording timeout as 0 ms | Artificially low latency | Record time up to deadline |
+| Grading evaluator timeout as quality FAIL | Misclassifies quality | `INCONCLUSIVE`/`EVALUATOR_ERROR` |
+| Treating HTTP 200 as business completed | Fake verified success | Verify backend postconditions |
+| Using raw exception message as tag | High cardinality, data leakage | Map to bounded `error_class` |
+| Not measuring retry attempts | Misses amplification | Retry counter and attempts/task |
+| Watching only provider error rate | Misses app rejections and user impact | Track task-level SLIs too |
+| Not separating timeouts by component | Cannot locate slow dependency | Per-component Timer/counter |
 
-## 17. Kiểm thử metric và chính sách lỗi
+## 17. Testing Metrics and Error Policies
 
-Metric cho lỗi, timeout và rate limit cần được kiểm thử cùng hành vi thực thi. Chỉ kiểm tra rằng Counter tồn tại là chưa đủ; phải xác nhận **mỗi sự kiện tăng đúng một lần, đúng nhãn và đúng mẫu số**.
+Metrics for errors, timeouts, and rate limits must be tested alongside execution behavior. Checking merely that a Counter exists is not enough; verify **each event increments exactly once, with the right labels and denominator**.
 
-### 17.1. Bộ ca kiểm thử tối thiểu
+### 17.1. Minimum Test Suite
 
-| Ca | Kịch bản | Kết quả metric mong đợi |
+| Case | Scenario | Expected metric result |
 | --- | --- | --- |
-| Success attempt | Model/tool hoàn tất | Timer + Counter outcome=success |
-| Provider error | Provider trả lỗi | outcome=error, error class tương ứng |
-| Timeout | Attempt hết deadline sau 2 s | outcome=timeout, duration xấp xỉ 2 s |
-| Provider 429 | Provider trả rate limit | outcome=rate_limited và provider signal |
-| App limiter reject | Limiter chặn trước provider | decision=rejected, không có provider attempt giả |
-| Limiter allow | Limiter cho phép | decision=allowed |
-| Retry | Một attempt bổ sung | Retry counter tăng; logical task vẫn là một |
-| Retry success | Attempt sau thành công | Attempt errors và task outcome được báo riêng |
-| Cancelled by user | Người dùng chủ động hủy | outcome=cancelled, không gộp timeout |
-| Evaluator unavailable | Judge không trả kết quả | INCONCLUSIVE/EVALUATOR_ERROR |
-| Tool write timeout | Response mất sau khi backend nhận lệnh | Kiểm tra operation state trước retry |
-| Gauge lifecycle | Request ném exception | In-flight giảm trong finally |
+| Success attempt | Model/tool completes | Timer + Counter `outcome=success` |
+| Provider error | Provider returns error | `outcome=error`, matching error class |
+| Timeout | Attempt hits 2 s deadline | `outcome=timeout`, duration approx. 2 s |
+| Provider 429 | Provider returns rate limit | `outcome=rate_limited` and provider signal |
+| App limiter reject | Limiter blocks before provider | `decision=rejected`, no fake provider attempt |
+| Limiter allow | Limiter admits | `decision=allowed` |
+| Retry | One extra attempt | Retry counter increments; logical task stays one |
+| Retry success | Later attempt succeeds | Attempt errors and task outcome reported separately |
+| Cancelled by user | User cancels explicitly | `outcome=cancelled`, not merged with timeout |
+| Evaluator unavailable | Judge returns no result | `INCONCLUSIVE`/`EVALUATOR_ERROR` |
+| Tool write timeout | Response lost after backend accepted | Check operation state before retry |
+| Gauge lifecycle | Request throws exception | In-flight decrements in `finally` |
 
-### 17.2. Kiểm tra bằng SimpleMeterRegistry
+### 17.2. Testing with `SimpleMeterRegistry`
 
-Ví dụ dưới đây xác nhận một timeout attempt được ghi thành một sample và một event:
+The example below verifies a timeout attempt is recorded as one sample and one event:
 
 ~~~java
 import java.time.Duration;
@@ -999,133 +999,133 @@ if (counter == null || counter.count() != 1.0) {
 }
 ~~~
 
-Test này kiểm tra dữ liệu trong Micrometer registry. Nếu cần xác minh Prometheus series, phải dùng Prometheus registry hoặc endpoint scrape tương ứng và kiểm tra tên/labels thực tế.
+This test verifies data inside the Micrometer registry. If you need to verify Prometheus series, use a Prometheus registry or scrape endpoint and assert actual names/labels.
 
-### 17.3. Kiểm thử retry không làm tăng task count
+### 17.3. Testing That Retries Do Not Inflate Task Count
 
-Với một logical task có hai attempts lỗi và attempt thứ ba thành công:
+For a logical task with two failed attempts and a third successful attempt:
 
-- Attempt counter có ba kết quả.
-- Retry counter tăng hai (nếu attempt đầu không được tính là retry).
-- Logical request completed counter tăng một với outcome success.
-- Task failure rate không tăng.
-- Attempt error/throttle rate vẫn phản ánh hai attempts không thành công.
-- Task duration và cost bao gồm cả retry/backoff.
+- Attempt counter has three outcomes.
+- Retry counter increments by two (assuming the first attempt is not counted as a retry).
+- Logical request completed counter increments by one with `outcome=success`.
+- Task failure rate does not rise.
+- Attempt error/throttle rate still reflects the two unsuccessful attempts.
+- Task duration and cost include retries and backoff.
 
-Đây là kiểm thử quan trọng để ngăn dashboard đánh đồng **một task** với **ba attempts**.
+This is a critical test to prevent dashboards from conflating **one task** with **three attempts**.
 
-### 17.4. Kiểm thử timeout không tạo false success
+### 17.4. Testing That Timeouts Do Not Create False Success
 
-Giả lập một tool timeout nhưng backend vẫn hoàn tất muộn. Bộ kiểm thử phải xác minh:
+Simulate a tool timing out while the backend still finishes late. The test suite must verify:
 
-1. Client attempt được phân loại timeout theo deadline của nó.
-2. Backend state được kiểm tra bằng operation ID.
-3. Không gửi lại lệnh ghi nếu chưa xác định trạng thái và không có idempotency.
-4. Nếu backend hoàn tất muộn, ghi nhận late completion riêng.
-5. Câu trả lời người dùng không tuyên bố hoàn tất trước khi có bằng chứng.
+1. The client attempt is classified as `timeout` per its deadline.
+2. Backend state is checked via operation ID.
+3. No duplicate write command is sent if state is unknown and idempotency is absent.
+4. If the backend finishes late, late completion is recorded separately.
+5. The user response does not claim completion before evidence exists.
 
-## 18. Bài thực hành
+## 18. Hands-On Exercise
 
-**Bối cảnh:** trợ lý Spring AI có model provider, tool tra cứu đơn, tool tạo yêu cầu hoàn tiền, retriever chính sách và evaluator fact checking. Sau khi tăng traffic, người dùng phản ánh đôi lúc request bị từ chối hoặc chờ quá lâu.
+**Context:** A Spring AI assistant has a model provider, an order lookup tool, a refund request tool, a policy retriever, and a fact-checking evaluator. After traffic increases, users report requests sometimes get rejected or wait too long.
 
-### Phần A — Phân loại sự kiện
+### Part A — Classify Events
 
-1. Một model request trả 429 kèm Retry-After.
-2. Application limiter từ chối vì concurrency vượt ngưỡng.
-3. Tool tra cứu đơn timeout sau 2 giây.
-4. Tool hoàn tiền trả ACCEPTED nhưng trạng thái vẫn PENDING.
-5. Evaluator timeout nên không thể chấm groundedness.
-6. Người dùng không có quyền xem đơn của tenant khác.
+1. A model request returns 429 with `Retry-After`.
+2. The application limiter rejects due to exceeded concurrency threshold.
+3. The order lookup tool times out after 2 seconds.
+4. The refund tool returns ACCEPTED while status remains PENDING.
+5. The evaluator times out so groundedness cannot be graded.
+6. A user lacks permission to view another tenant's order.
 
-Với từng trường hợp, ghi **component, outcome, error class, có phải timeout/rate limit không, nguồn bằng chứng và ảnh hưởng đến logical task**.
+For each case, document **component, outcome, error class, whether it is timeout/rate limit, evidence source, and impact on the logical task**.
 
-### Phần B — Tính tỷ lệ
+### Part B — Compute Ratios
 
-Trong một cửa sổ quan sát có:
+In one observation window:
 
-- 1.000 model attempts: 30 error, 40 timeout, 50 provider 429, 880 success.
+- 1,000 model attempts: 30 error, 40 timeout, 50 provider 429, 880 success.
 - 400 logical tasks: 20 failure, 370 success, 10 inconclusive.
 - 500 application limiter decisions: 35 rejected, 465 allowed.
 - 200 tool attempts: 10 timeout, 5 error, 185 success.
 
-Tính:
+Compute:
 
-1. Attempt failure rate nếu định nghĩa gồm error + timeout, không gồm 429.
+1. Attempt failure rate if defined as error + timeout, excluding 429.
 2. Provider throttle rate.
-3. Logical task failure rate trên các task đã kết luận.
+3. Logical task failure rate on conclusive tasks.
 4. Task coverage.
 5. Application limiter rejection rate.
 6. Tool timeout rate.
 
-**Đáp án kiểm tra nhanh:**
+**Quick check answers:**
 
-- Attempt failure rate = (30 + 40) / 1.000 = **7%**.
-- Provider throttle rate = 50 / 1.000 = **5%**.
-- Task failure rate trên ca có kết luận = 20 / (20 + 370) ≈ **5,13%**.
-- Task coverage = (20 + 370) / 400 = **97,5%**.
+- Attempt failure rate = (30 + 40) / 1,000 = **7%**.
+- Provider throttle rate = 50 / 1,000 = **5%**.
+- Task failure rate on conclusive cases = 20 / (20 + 370) ≈ **5.13%**.
+- Task coverage = (20 + 370) / 400 = **97.5%**.
 - Application limiter rejection rate = 35 / 500 = **7%**.
 - Tool timeout rate = 10 / 200 = **5%**.
 
-Các kết quả trên giả định các nhóm outcome không chồng lấp và mỗi attempt/task được phân loại đúng một lần.
+These results assume outcome groups are non-overlapping and each attempt/task is classified exactly once.
 
-### Phần C — Thiết kế và kiểm tra metrics
+### Part C — Design and Verify Metrics
 
-1. Tạo Counter cho attempt outcomes, retry attempts, limiter decisions và logical task outcomes.
-2. Tạo Timer cho model/tool/retrieval attempts, ghi cả nhánh lỗi.
-3. Tạo Gauge cho in-flight requests và queue depth.
-4. Dùng tags hữu hạn cho component, outcome, limiter_source và limit_type.
-5. Viết PromQL cho attempt error rate, timeout rate, provider throttle, app limiter rejection và retries/task.
-6. Kiểm tra mẫu số bằng 0, reset counter và request còn in-flight.
+1. Create Counters for attempt outcomes, retry attempts, limiter decisions, and logical task outcomes.
+2. Create Timers for model/tool/retrieval attempts, recording error branches too.
+3. Create Gauges for in-flight requests and queue depth.
+4. Use bounded tags for `component`, `outcome`, `limiter_source`, and `limit_type`.
+5. Write PromQL for attempt error rate, timeout rate, provider throttle, app limiter rejection, and retries/task.
+6. Test zero denominators, counter resets, and still in-flight requests.
 
-### Phần D — Phân tích sự cố và đề xuất
+### Part D — Incident Analysis and Proposals
 
-1. Giả sử provider 429 tăng sau khi prompt làm input tokens tăng 60%. Xác định những traces và metrics cần kiểm tra.
-2. Giả sử app limiter rejection tăng nhưng provider 429 giảm. Đánh giá đó là cải thiện bảo vệ hay suy giảm trải nghiệm người dùng.
-3. Giả sử tool timeout giảm nhưng task failure tăng. Tìm những tầng khác có thể gây lỗi.
-4. Đề xuất retry budget, backoff, jitter và deadline cho task 8 giây.
-5. Với tool hoàn tiền, mô tả cách dùng operation ID/idempotency để tránh tác động trùng sau timeout.
-6. Viết một alert có điều kiện về tỷ lệ, cỡ mẫu và thời gian duy trì.
+1. Suppose provider 429s rise after a prompt increases input tokens by 60%. Identify which traces and metrics to inspect.
+2. Suppose app limiter rejections rise while provider 429s drop. Assess whether this is improved protection or degraded user experience.
+3. Suppose tool timeouts drop while task failures rise. Identify which other layers could be causing failures.
+4. Propose a retry budget, backoff, jitter, and deadline for an 8-second task.
+5. For the refund tool, describe how to use operation ID/idempotency to prevent duplicate effects after a timeout.
+6. Write an alert conditioned on rate, minimum sample size, and persistence duration.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Error rate theo attempt khác task failure rate như thế nào?
-- Vì sao một task có thể thành công dù có hai attempts thất bại?
-- Mẫu số timeout rate nên xử lý các request mới bắt đầu ở cuối cửa sổ ra sao?
-- 429 từ application limiter khác 429 từ provider như thế nào?
-- Vì sao TPM có thể bị chạm dù requests per second không tăng?
-- Khi nào cần queue thay vì reject ngay?
-- Vì sao Retry-After và jitter giúp hạn chế retry storm?
-- Những lỗi nào không nên retry tự động?
-- Vì sao timeout của tool ghi dữ liệu phải kiểm tra operation state?
-- Tại sao evaluator timeout không được chấm như quality FAIL?
-- Vì sao cần đo cả attempt error và verified task outcome?
-- Những metric nào giúp nhận biết retry đang làm tăng cost và latency?
+- How does attempt-level error rate differ from task failure rate?
+- Why can a task succeed even after two failed attempts?
+- How should the timeout-rate denominator handle requests started near the end of the window?
+- How does a 429 from the application limiter differ from a 429 from the provider?
+- Why can TPM be hit even when requests per second do not increase?
+- When should you queue instead of rejecting immediately?
+- Why do `Retry-After` and jitter help mitigate retry storms?
+- Which errors should never be retried automatically?
+- Why must a write tool timeout check operation state?
+- Why must an evaluator timeout not be graded as a quality FAIL?
+- Why measure both attempt errors and verified task outcomes?
+- Which metrics help detect that retries are inflating cost and latency?
 
-## 19. Những điều cần ghi nhớ
+## 19. Key Takeaways
 
-1. **Định nghĩa lỗi theo tầng và theo hợp đồng.** HTTP error, provider error, tool error, business rejection và quality failure không đồng nghĩa.
-2. **Tách attempt-level và task-level metrics.** Một task có thể chứa nhiều attempts, retries, model calls và tool executions.
-3. **Mẫu số phải khớp đơn vị đo.** Tool timeout chia cho tool attempts; task failure chia cho logical tasks đã kết thúc.
-4. **Timeout cần deadline rõ ràng.** Phân biệt model, tool, retrieval, request và business completion; không ghi timeout bằng 0 ms.
-5. **Rate limiting có nhiều nguồn.** Application limiter, provider 429, RPM, TPM, concurrency và tenant quota cần được đo riêng.
-6. **Retry có thể khuếch đại sự cố.** Dùng backoff, jitter, Retry-After, retry budget và idempotency.
-7. **Counter, Timer và Gauge bổ sung nhau.** Đếm outcome, đo duration và đọc trạng thái in-flight; không đếm trùng một sự kiện.
-8. **Không để metric tags tăng vô hạn.** Dùng component/outcome/error_class hữu hạn; giữ ID và nội dung chi tiết trong trace/log có phân quyền.
-9. **Quality và reliability cần được xem cùng nhau.** Một model request có thể thành công về kỹ thuật nhưng câu trả lời sai fact checking; evaluator timeout là inconclusive.
-10. **Cảnh báo phải phản ánh user impact.** Đọc error rate, timeout, throttling, retry, latency, coverage, verified success và cost cùng nhau.
+1. **Define errors by layer and contract.** HTTP errors, provider errors, tool errors, business rejections, and quality failures are not synonymous.
+2. **Separate attempt-level and task-level metrics.** One task can contain multiple attempts, retries, model calls, and tool executions.
+3. **Denominators must match the unit of observation.** Divide tool timeouts by tool attempts; divide task failures by completed logical tasks.
+4. **Timeouts require clear deadlines.** Distinguish model, tool, retrieval, request, and business completion; never record timeouts as 0 ms.
+5. **Rate limiting has multiple sources.** Application limiter, provider 429, RPM, TPM, concurrency, and tenant quotas must be measured separately.
+6. **Retries can amplify incidents.** Use backoff, jitter, `Retry-After`, retry budgets, and idempotency.
+7. **Counters, Timers, and Gauges complement one another.** Count outcomes, measure duration, and read in-flight state; never double-count one event.
+8. **Never let metric tags grow unbounded.** Use bounded `component`/`outcome`/`error_class`; keep IDs and detailed content in access-controlled traces/logs.
+9. **Quality and reliability must be viewed together.** A model request can succeed technically while the answer fails fact checking; evaluator timeout is inconclusive.
+10. **Alerts must reflect user impact.** Read error rates, timeouts, throttling, retries, latency, coverage, verified success, and cost together.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đếm sự kiện và cách sử dụng Counter.
-- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo duration, count và tổng thời gian.
-- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): trạng thái tức thời và vòng đời đối tượng.
-- [Micrometer Reference — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Prometheus registry và export.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): quan sát ChatClient, model và tool.
-- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistry và endpoint metrics.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate, increase và các hàm truy vấn.
-- [Resilience4j — Retry](https://resilience4j.readme.io/docs/retry): chính sách retry, số lần thử và interval.
-- [Resilience4j — RateLimiter](https://resilience4j.readme.io/docs/ratelimiter): giới hạn tốc độ và thời gian chờ permit.
+- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): event counting and how to use Counters.
+- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration, count, and total time.
+- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): instantaneous state and object lifecycle.
+- [Micrometer Reference — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Prometheus registry and exporting.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observing `ChatClient`, models, and tools.
+- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `MeterRegistry` and metrics endpoints.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, and query functions.
+- [Resilience4j — Retry](https://resilience4j.readme.io/docs/retry): retry policies, attempt counts, and intervals.
+- [Resilience4j — RateLimiter](https://resilience4j.readme.io/docs/ratelimiter): rate limiting and permit wait duration.
 - [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): HTTP 429 Too Many Requests.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): semantics của HTTP, retry và response headers.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP semantics, retries, and response headers.
 
-**Lưu ý phiên bản:** tên observation, API timeout/retry, provider error mapping và metric có sẵn có thể thay đổi theo phiên bản Spring AI, Spring Boot, Micrometer và provider. Các tên app.ai trong bài là ví dụ tự thiết kế; khi triển khai, kiểm tra metric thực tế, contract nghiệp vụ và chính sách quota của dịch vụ đang dùng.
+**Version note:** observation names, timeout/retry APIs, provider error mappings, and built-in metrics may vary across Spring AI, Spring Boot, Micrometer, and provider versions. `app.ai` names in this lesson are self-designed examples; when implementing, check actual metrics, business contracts, and quota policies of the services in use.

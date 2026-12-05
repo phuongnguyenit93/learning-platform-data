@@ -1,72 +1,72 @@
-# Bật method security bằng cơ chế của phiên bản mục tiêu
+# Enabling Method Security Using the Target Version's Mechanism
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong một ứng dụng Spring, cấu hình bảo vệ URL chỉ quyết định ai được đi qua tầng HTTP. Một thao tác nghiệp vụ có thể còn được gọi từ controller khác, message consumer, scheduler hoặc một bean nội bộ. **Method security** đặt chính sách truy cập ngay tại phương thức của bean do Spring quản lý, để lời gọi được kiểm tra trước hoặc sau khi thực thi theo chính sách đã khai báo.
+In a Spring application, URL protection configuration only decides who can pass through the HTTP layer. A business operation can also be called from another controller, a message consumer, a scheduler, or an internal bean. **Method security** places access policies directly on methods of Spring-managed beans, so invocations are checked before or after execution according to the declared policy.
 
-Bài học thuộc chương **Bảo mật phương thức** của module **SPRING_SECURITY_TESTING**. Trọng tâm là bật đúng cơ chế method security theo thế hệ Spring Security đang dùng, nhận biết cơ chế thực thi và kiểm chứng bằng `spring-security-test` trên ứng dụng Servlet hoặc Reactive. Sau bài này, bạn có thể:
+This lesson belongs to the **Method Security** chapter of the **SPRING_SECURITY_TESTING** module. The focus is on enabling the right method security mechanism for the Spring Security generation in use, understanding how enforcement works, and verifying it with `spring-security-test` on Servlet or Reactive applications. After this lesson, you will be able to:
 
-- Chọn `@EnableMethodSecurity` hoặc `@EnableReactiveMethodSecurity` phù hợp với stack và phiên bản, thay vì sao chép cấu hình cũ theo thói quen.
-- Phân biệt chính sách ở `SecurityFilterChain`/`SecurityWebFilterChain` với chính sách trên phương thức; hiểu vì sao cần kiểm thử cả hai.
-- Viết và kiểm thử `@PreAuthorize`, hiểu ý nghĩa của `@PostAuthorize`, `@Secured`, `@RolesAllowed` và authority thực tế trong `SecurityContext`.
-- Dùng `@WithMockUser`, MockMvc, WebTestClient và các đối tượng xác thực giả lập để chứng minh ca được phép, bị từ chối, chưa xác thực.
-- Chẩn đoán các trường hợp annotation có mặt nhưng không có hiệu lực, đặc biệt là bean không qua Spring proxy và self-invocation.
+- Choose `@EnableMethodSecurity` or `@EnableReactiveMethodSecurity` appropriate to your stack and version, rather than copying legacy configurations out of habit.
+- Distinguish policies on `SecurityFilterChain`/`SecurityWebFilterChain` from policies on methods, and understand why both need to be tested.
+- Write and test `@PreAuthorize`, and understand the semantics of `@PostAuthorize`, `@Secured`, `@RolesAllowed`, and actual authorities in `SecurityContext`.
+- Use `@WithMockUser`, MockMvc, WebTestClient, and mock authentication objects to prove allowed, denied, and unauthenticated cases.
+- Diagnose cases where an annotation is present but has no effect, especially beans bypassing Spring proxies and self-invocation.
 
-> **Quy tắc chọn phiên bản:** Phiên bản *Spring Security* thực tế trong dependency graph quyết định annotation/cơ chế có sẵn. Spring Boot thường quản lý phiên bản thông qua BOM, nhưng bản Boot không phải là tên của annotation. Các ví dụ Java chính tập trung vào API hiện đại của Spring Security 6.x; nguyên tắc lựa chọn cũng áp dụng cho dòng 7.x. Khi dùng Boot 4.x/Security 7.x, cần đối chiếu import dành cho test auto-configuration với phiên bản Boot của dự án.
+> **Version Selection Rule:** The actual *Spring Security* version in the dependency graph determines which annotations and mechanisms are available. Spring Boot usually manages versions via a BOM, but the Boot version is not the name of the annotation. The main Java examples focus on the modern Spring Security 6.x API; the same selection principles apply to the 7.x line. When using Boot 4.x/Security 7.x, check the imports for test auto-configuration against your project's Boot version.
 
-## 2. Method security giải quyết vấn đề gì?
+## 2. What Problem Does Method Security Solve?
 
-Giả sử API `GET /invoices/42` được phép cho người dùng đã đăng nhập. Đây mới là điều kiện truy cập URL. Chính sách nghiệp vụ có thể yêu cầu quyền `invoice:read`, hoặc chỉ cho chủ sở hữu hóa đơn đọc nội dung.
+Suppose the API `GET /invoices/42` is permitted for logged-in users. That is only the URL access condition. The business policy might require the `invoice:read` authority, or allow only the invoice owner to read its contents.
 
 ```text
 Client / test
      |
      v
 Spring Security HTTP filter chain
-     |  Kiểm tra authentication, URL, CSRF, ...
+     |  Check authentication, URL, CSRF, ...
      v
-Controller  ---> InvoiceService (Spring bean qua proxy)
-                        |
-                        v
-                  Method interceptor
-                  @PreAuthorize(...)
-                        |
-              +---------+---------+
-              |                   |
-          Cho phép             Từ chối
-              |                   |
-              v                   v
-         Business method     AccessDeniedException
+Controller  ---> InvoiceService (Spring bean via proxy)
+                       |
+                       v
+                 Method interceptor
+                 @PreAuthorize(...)
+                       |
+             +---------+---------+
+             |                   |
+           Allow                Deny
+             |                   |
+             v                   v
+        Business method     AccessDeniedException
 ```
 
-Chính sách HTTP và method security là **hai lớp kiểm soát khác nhau**. Một URL có thể qua kiểm tra HTTP rồi bị chặn ở service. Ngược lại, nếu chỉ bảo vệ URL mà service không có chính sách riêng, lời gọi ngoài luồng HTTP có thể không được kiểm tra theo yêu cầu nghiệp vụ.
+HTTP policies and method security are **two distinct layers of control**. A URL may pass the HTTP check and then be blocked at the service layer. Conversely, if only the URL is protected and the service has no policy of its own, calls outside the HTTP flow may not be checked according to business requirements.
 
-`@PreAuthorize` kiểm tra **trước** khi thân phương thức chạy. `@PostAuthorize` kiểm tra **sau** khi có kết quả, thích hợp với một số chính sách phụ thuộc dữ liệu trả về; vì thân phương thức đã chạy nên không nên dùng riêng `@PostAuthorize` để bảo vệ thao tác có tác dụng phụ như chuyển tiền, xóa dữ liệu hay gửi thông báo.
+`@PreAuthorize` checks **before** the method body runs. `@PostAuthorize` checks **after** a result is returned, which is suitable for certain policies that depend on the returned data; because the method body has already executed, `@PostAuthorize` should not be used alone to protect operations with side effects such as transferring money, deleting data, or sending notifications.
 
-## 3. Chọn annotation theo phiên bản và stack
+## 3. Choosing Annotations by Version and Stack
 
-| Môi trường | Cơ chế bật method security | Ghi chú |
+| Environment | Method security enablement mechanism | Notes |
 |---|---|---|
-| Servlet, Spring Security 6.x (thường cùng Boot 3.x) | `@EnableMethodSecurity` | Cơ chế hiện đại dựa trên `AuthorizationManager`; `@PreAuthorize`/`@PostAuthorize` được bật mặc định. |
-| Servlet, Spring Security 7.x (thường cùng Boot 4.x) | `@EnableMethodSecurity` | Giữ mô hình method security hiện đại; kiểm tra sự tương thích của các thư viện và import khi nâng Boot. |
-| Reactive WebFlux, Spring Security 6.x/7.x | `@EnableReactiveMethodSecurity` | Method security hoạt động cùng reactive security context trên Reactor; phương thức bảo vệ thường trả về `Mono`/`Flux`. |
-| Dự án đời cũ dùng Spring Security 5.x | Có thể gặp `@EnableGlobalMethodSecurity(prePostEnabled = true)` | Đây là cấu hình cũ. `@EnableMethodSecurity` đã xuất hiện từ Spring Security 5.6 và là hướng chuyển đổi cho dự án đủ phiên bản. |
+| Servlet, Spring Security 6.x (typically with Boot 3.x) | `@EnableMethodSecurity` | Modern mechanism based on `AuthorizationManager`; `@PreAuthorize`/`@PostAuthorize` are enabled by default. |
+| Servlet, Spring Security 7.x (typically with Boot 4.x) | `@EnableMethodSecurity` | Retains the modern method security model; verify library and import compatibility when upgrading Boot. |
+| Reactive WebFlux, Spring Security 6.x/7.x | `@EnableReactiveMethodSecurity` | Method security operates with the reactive security context on Reactor; protected methods typically return `Mono`/`Flux`. |
+| Legacy projects using Spring Security 5.x | May encounter `@EnableGlobalMethodSecurity(prePostEnabled = true)` | Legacy configuration. `@EnableMethodSecurity` appeared in Spring Security 5.6 and is the migration path for projects on supported versions. |
 
-Ví dụ chuyển từ cấu hình cũ:
+Example migrating from the legacy configuration:
 
 ```java
-// Cách cũ trong một số dự án Spring Security 5.x:
+// Legacy approach in some Spring Security 5.x projects:
 @Configuration
 @EnableGlobalMethodSecurity(prePostEnabled = true)
 class LegacyMethodSecurityConfig { }
 
-// Cách sử dụng với Spring Security hiện đại:
+// Usage in modern Spring Security:
 @Configuration
 @EnableMethodSecurity
 class MethodSecurityConfig { }
 ```
 
-Điểm khác biệt dễ bỏ sót: `@EnableMethodSecurity` đã bật các annotation pre/post theo mặc định, vì vậy không cần `prePostEnabled = true`. Tuy nhiên, **`@Secured` và JSR-250 `@RolesAllowed` không tự bật theo cấu hình mặc định**; nếu cần các annotation này, chủ động cấu hình:
+An easily overlooked difference: `@EnableMethodSecurity` enables pre/post annotations by default, so `prePostEnabled = true` is not needed. However, **`@Secured` and JSR-250 `@RolesAllowed` are not enabled by default**; if you need these annotations, configure them explicitly:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -78,13 +78,13 @@ public class MethodSecurityConfig {
 }
 ```
 
-Với Spring Security 6+/Spring Boot 3+, `@RolesAllowed` sử dụng package `jakarta.annotation.security.RolesAllowed`. Các ví dụ rất cũ dùng `javax.annotation.security` có thể phải đổi import khi nâng cấp lên thế hệ Jakarta.
+With Spring Security 6+/Spring Boot 3+, `@RolesAllowed` uses the `jakarta.annotation.security.RolesAllowed` package. Very old examples using `javax.annotation.security` may need their imports updated when upgrading to the Jakarta generation.
 
-**Không trộn hai cơ chế cấu hình cũ và mới trong cùng ứng dụng.** Hãy kiểm tra bản Spring Security đã được resolve, chọn cơ chế tương ứng và giữ đúng một nguồn cấu hình method security có chủ đích. Annotation trên service sẽ không có hiệu lực chỉ vì đã thêm `spring-boot-starter-security`: ứng dụng cần thực sự bật method security.
+**Do not mix the legacy and modern configuration mechanisms in the same application.** Check the resolved Spring Security version, choose the corresponding mechanism, and maintain a single intentional source of method security configuration. Annotations on a service will not take effect merely because `spring-boot-starter-security` was added: the application must actually enable method security.
 
-## 4. Chuẩn bị dependency và cấu hình Servlet
+## 4. Preparing Dependencies and Servlet Configuration
 
-Trong một dự án Spring Boot dùng Maven, dependency chính và test thường là:
+In a Spring Boot project using Maven, the main and test dependencies are typically:
 
 ```xml
 <dependencies>
@@ -105,7 +105,7 @@ Trong một dự án Spring Boot dùng Maven, dependency chính và test thườ
 </dependencies>
 ```
 
-Gradle Kotlin DSL tương đương:
+Equivalent Gradle Kotlin DSL:
 
 ```kotlin
 implementation("org.springframework.boot:spring-boot-starter-security")
@@ -113,9 +113,9 @@ testImplementation("org.springframework.boot:spring-boot-starter-test")
 testImplementation("org.springframework.security:spring-security-test")
 ```
 
-Trong dự án Boot được quản lý dependency bằng BOM, thường **không khai báo phiên bản riêng** cho `spring-security-test`; để BOM chọn phiên bản phù hợp với các module Spring Security khác. Nếu không dùng BOM, phải đồng bộ phiên bản các module theo dependency management của dự án.
+In a Boot project whose dependencies are managed by a BOM, you typically **do not declare a separate version** for `spring-security-test`; let the BOM select the version matching the other Spring Security modules. If you do not use a BOM, you must align module versions according to the project's dependency management.
 
-Bật method security bằng một class được component scan hoặc `@Import` vào application context:
+Enable method security with a class that is component-scanned or imported via `@Import` into the application context:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -127,9 +127,9 @@ public class MethodSecurityConfig {
 }
 ```
 
-Annotation này đăng ký các interceptor cho method authorization. Tại runtime, Spring AOP thường tạo proxy cho bean cần bảo vệ; lời gọi đi **qua proxy** mới được interceptor kiểm tra. Không cần viết một `MethodSecurityInterceptor` thủ công chỉ để dùng `@PreAuthorize` thông thường.
+This annotation registers the interceptors for method authorization. At runtime, Spring AOP typically creates a proxy for the bean to be protected; calls going **through the proxy** are checked by the interceptor. You do not need to write a `MethodSecurityInterceptor` manually just to use standard `@PreAuthorize`.
 
-Ví dụ service kiểm soát cả authority cụ thể và vai trò quản trị:
+Example service enforcing both a specific authority and an admin role:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -140,25 +140,25 @@ public class InvoiceService {
 
     @PreAuthorize("hasAuthority('invoice:read')")
     public String read(String invoiceId) {
-        // Minh họa; dự án thật sẽ đọc dữ liệu từ repository.
+        // Illustration; a real project would read data from a repository.
         return "INV-" + invoiceId;
     }
 
     @PreAuthorize("hasRole('ADMIN')")
     public String approve(String invoiceId) {
-        // Minh họa; dự án thật sẽ thực hiện nghiệp vụ phê duyệt.
+        // Illustration; a real project would perform approval business logic.
         return "APPROVED-" + invoiceId;
     }
 }
 ```
 
-`hasAuthority('invoice:read')` so khớp **chính xác** authority được cấp. `hasRole('ADMIN')` mặc định kiểm tra authority `ROLE_ADMIN`. Vì thế `@WithMockUser(roles = "ADMIN")` phù hợp với `hasRole('ADMIN')`, còn `@WithMockUser(authorities = "invoice:read")` phù hợp với `hasAuthority('invoice:read')`. Không tự thêm tiền tố `ROLE_` vào đối số `roles` của `@WithMockUser`.
+`hasAuthority('invoice:read')` matches the granted authority **literally**. `hasRole('ADMIN')` checks for the `ROLE_ADMIN` authority by default. Therefore `@WithMockUser(roles = "ADMIN")` matches `hasRole('ADMIN')`, while `@WithMockUser(authorities = "invoice:read")` matches `hasAuthority('invoice:read')`. Do not manually add the `ROLE_` prefix to the `roles` argument of `@WithMockUser`.
 
-Nếu hệ thống cấp quyền qua OAuth2 access token, converter mặc định của JWT resource server thường chuyển scope như `invoices.read` thành authority `SCOPE_invoices.read`. Khi đó biểu thức cần khớp convention thực tế, chẳng hạn `hasAuthority('SCOPE_invoices.read')`; đừng mặc định rằng `invoice:read`, `ROLE_ADMIN` và `SCOPE_invoices.read` là các quyền tương đương.
+If the system grants permissions via an OAuth2 access token, the default JWT resource server converter typically maps a scope like `invoices.read` to the authority `SCOPE_invoices.read`. In that case the expression must match the actual convention, such as `hasAuthority('SCOPE_invoices.read')`; do not assume `invoice:read`, `ROLE_ADMIN`, and `SCOPE_invoices.read` are equivalent permissions.
 
-## 5. Vì sao cần kiểm tra cả HTTP lẫn phương thức?
+## 5. Why Test Both HTTP and Method Layers?
 
-Thêm controller để có đường đi HTTP tới service:
+Add a controller to provide an HTTP path to the service:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -182,7 +182,7 @@ public class InvoiceController {
 }
 ```
 
-Để cô lập hiệu ứng của method security trong ví dụ, cấu hình HTTP cho phép request đi đến controller và bật HTTP Basic để phản hồi rõ ràng khi chưa xác thực:
+To isolate the effect of method security in this example, configure HTTP to allow requests to reach the controller and enable HTTP Basic for a clear response when unauthenticated:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -204,21 +204,21 @@ public class HttpSecurityConfig {
 }
 ```
 
-`permitAll()` ở đây là thiết kế **chỉ dành cho minh họa kiểm thử**: request được chuyển tiếp đến service, nhưng `@PreAuthorize` vẫn buộc principal có `invoice:read`. Trong sản phẩm thật, hãy định nghĩa chính sách HTTP phù hợp thay vì mở rộng `permitAll()` toàn ứng dụng. Với ví dụ GET, CSRF không phải là điều kiện gây nhiễu; khi thêm POST/PUT/DELETE, test phải xử lý CSRF và các chính sách HTTP tương ứng.
+`permitAll()` here is designed **for testing illustration only**: requests are forwarded to the service, yet `@PreAuthorize` still requires the principal to have `invoice:read`. In production, define an appropriate HTTP policy rather than applying `permitAll()` application-wide. For the GET example, CSRF is not an interfering condition; when adding POST/PUT/DELETE, tests must handle CSRF and the corresponding HTTP policies.
 
-Với stack Servlet, kết quả kỳ vọng khi gọi `GET /invoices/42` qua filter chain như sau:
+On the Servlet stack, the expected outcomes when calling `GET /invoices/42` through the filter chain are as follows:
 
-| Người gọi | Authority | Kết quả dự kiến | Nguồn quyết định |
+| Caller | Authority | Expected outcome | Decision source |
 |---|---|---|---|
-| Chưa đăng nhập | Không có | **401 Unauthorized** với cấu hình HTTP Basic ở trên | Không có authentication được phương thức chấp nhận; entry point HTTP Basic trả 401. |
-| Đã đăng nhập | `invoice:write` | **403 Forbidden** | Authentication hợp lệ nhưng `@PreAuthorize` từ chối. |
-| Đã đăng nhập | `invoice:read` | **200 OK**, nội dung `INV-42` | Method interceptor cho phép gọi service. |
+| Unauthenticated | None | **401 Unauthorized** with the HTTP Basic configuration above | No authentication accepted by the method; the HTTP Basic entry point returns 401. |
+| Authenticated | `invoice:write` | **403 Forbidden** | Authentication is valid, but `@PreAuthorize` denies access. |
+| Authenticated | `invoice:read` | **200 OK**, body `INV-42` | The method interceptor allows the service call. |
 
-**Lưu ý:** 401 và 403 là mã phản hồi ở **tầng HTTP**, không phải kết quả trực tiếp của lời gọi Java tới service. Với test service thuần, hãy kỳ vọng exception tương ứng (chẳng hạn `AccessDeniedException`), không kỳ vọng một mã HTTP.
+**Note:** 401 and 403 are response codes at the **HTTP layer**, not the direct result of a Java call to a service. In pure service tests, expect the corresponding exception (such as `AccessDeniedException`), not an HTTP status code.
 
-## 6. Kiểm thử trực tiếp method security bằng `@WithMockUser`
+## 6. Testing Method Security Directly with `@WithMockUser`
 
-Đây là cách ngắn để chứng minh rằng interceptor đã được đăng ký và hoạt động. Test cần khởi tạo Spring context để lấy bean đã được proxy; tự `new InvoiceService()` sẽ bỏ qua method security.
+This is a concise way to prove that the interceptor is registered and active. The test must initialize a Spring context to obtain the proxied bean; instantiating `new InvoiceService()` yourself bypasses method security.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -264,15 +264,15 @@ class InvoiceServiceSecurityTest {
 }
 ```
 
-`@WithMockUser` tạo một `Authentication` thử nghiệm trong `SecurityContext`, không cần truy vấn database người dùng và không chứng minh password, OAuth2 token hay chữ ký JWT thật đã được xác minh. Test service này trả lời câu hỏi: **với authentication có tập quyền cho trước, annotation method security cho phép hay chặn lời gọi?**
+`@WithMockUser` creates a test `Authentication` in `SecurityContext` without querying a user database and without proving that a real password, OAuth2 token, or JWT signature was verified. This service test answers the question: **given an authentication with a certain set of authorities, does the method security annotation allow or block the call?**
 
-Có thể thêm ca `@WithAnonymousUser` hoặc không gắn annotation để kiểm tra trường hợp chưa xác thực. Exception cụ thể ở lớp method có thể khác theo trạng thái security context, nhưng nguyên tắc cần chứng minh là người gọi không được thực thi nghiệp vụ khi chính sách yêu cầu quyền mà họ không có.
+You can add a `@WithAnonymousUser` case or omit the annotation to test unauthenticated calls. The specific exception at the method layer may vary depending on the security context state, but the principle to prove is that callers cannot execute business logic when the policy requires permissions they lack.
 
-Một test tốt nên bao gồm cả **ca được phép lẫn ca bị từ chối**. Chỉ kiểm tra `200 OK` hoặc chỉ gọi service thành công chưa đủ để phát hiện trường hợp `@EnableMethodSecurity` bị quên: khi không bật interceptor, một số lời gọi trái quyền cũng có thể thành công.
+A good test suite should include both **allowed and denied cases**. Checking only `200 OK` or only successful service calls is not enough to detect a forgotten `@EnableMethodSecurity`: when the interceptor is not enabled, unauthorized calls can also succeed.
 
-## 7. Kiểm chứng end-to-end ở HTTP Servlet với MockMvc
+## 7. End-to-End Verification on HTTP Servlet with MockMvc
 
-Để kiểm chứng thêm chuỗi HTTP, dùng `@SpringBootTest`, `@AutoConfigureMockMvc` và `spring-security-test`. Với Spring Boot 3.x, import của `@AutoConfigureMockMvc` là `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc`; các package test auto-configuration của Boot 4.x được tổ chức lại, nên sử dụng import tương ứng phiên bản đang chạy.
+To also verify the HTTP chain, use `@SpringBootTest`, `@AutoConfigureMockMvc`, and `spring-security-test`. In Spring Boot 3.x, the import for `@AutoConfigureMockMvc` is `org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc`; test auto-configuration packages in Boot 4.x are reorganized, so use the import matching your running version.
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -316,28 +316,28 @@ class InvoiceHttpSecurityTest {
 }
 ```
 
-Các kỳ vọng 401/403/200 ở trên dựa vào **đúng cấu hình HTTP Basic minh họa ở mục 5** và service có `@PreAuthorize` ở mục 4. Nếu thay bằng form login, exception handler riêng, resource server hoặc chính sách URL khác, kết quả HTTP có thể khác. Luôn xác minh theo cấu hình thực tế thay vì giả định mọi ứng dụng đều phải trả cùng một status.
+The 401/403/200 expectations above depend on **the exact HTTP Basic configuration shown in section 5** and the `@PreAuthorize` service in section 4. If replaced by form login, a custom exception handler, a resource server, or a different URL policy, the HTTP result may differ. Always verify against the actual configuration rather than assuming every application must return the same status.
 
-Với `MockMvcBuilders.webAppContextSetup(context)` tự tạo, cần tích hợp Spring Security test, chẳng hạn `.apply(springSecurity())`, để filter chain và request post-processors hoạt động như mong muốn. `@AutoConfigureMockMvc` trong ứng dụng Boot có Spring Security thường xử lý việc tích hợp này.
+When building `MockMvcBuilders.webAppContextSetup(context)` manually, you must integrate Spring Security test, such as `.apply(springSecurity())`, so the filter chain and request post-processors work as expected. `@AutoConfigureMockMvc` in a Boot application with Spring Security usually handles this integration.
 
-Khi kiểm thử resource server dùng JWT, có thể tạo authentication giả lập từ request:
+When testing a resource server using JWT, you can synthesize a mock authentication on the request:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
-// Trong một test MockMvc, khi service yêu cầu SCOPE_invoices.read:
+// In a MockMvc test, when the service requires SCOPE_invoices.read:
 mvc.perform(get("/invoices/42")
         .with(jwt().authorities(
             new SimpleGrantedAuthority("SCOPE_invoices.read"))))
     .andExpect(status().isOk());
 ```
 
-Đoạn JWT trên **chỉ hợp lệ nếu chính sách của service cũng dùng** `hasAuthority('SCOPE_invoices.read')`; service minh họa ở mục 4 đang đòi `invoice:read`, nên cần sửa biểu thức hoặc cấp đúng authority trước khi chạy test. `jwt()` giả lập kết quả xác thực để kiểm tra authorization; nó không kiểm tra chữ ký token, issuer, audience hoặc network call đến identity provider. Với OAuth2 Login/OIDC trên Servlet, `oauth2Login()` và `oidcLogin()` cũng cung cấp trạng thái xác thực giả lập phù hợp cho các bài test theo flow đó.
+The JWT snippet above **is only valid if the service's policy also uses** `hasAuthority('SCOPE_invoices.read')`; the example service in section 4 requires `invoice:read`, so you need to update the expression or grant the matching authority before running the test. `jwt()` mocks the authentication result to test authorization; it does not verify token signatures, issuer, audience, or network calls to an identity provider. For OAuth2 Login/OIDC on Servlet, `oauth2Login()` and `oidcLogin()` similarly provide mock authentication state suited to tests for those flows.
 
-## 8. Bật method security trên WebFlux/Reactive
+## 8. Enabling Method Security on WebFlux/Reactive
 
-Reactive WebFlux dùng cơ chế bật riêng, **không dùng `@EnableMethodSecurity` của Servlet** để kỳ vọng bảo vệ các luồng reactive. Cấu hình tối thiểu:
+Reactive WebFlux uses its own enablement mechanism; **do not use Servlet's `@EnableMethodSecurity`** and expect it to protect reactive flows. Minimal configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -349,7 +349,7 @@ public class ReactiveMethodSecurityConfig {
 }
 ```
 
-Service trả về kiểu reactive và khai báo chính sách:
+A service returning reactive types and declaring a policy:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -366,9 +366,9 @@ public class ReactiveInvoiceService {
 }
 ```
 
-Trong reactive stack, security context được truyền theo **Reactor Context** thay vì chỉ dựa vào `ThreadLocal` của servlet. Không tự `block()` bên trong phương thức reactive để cố lấy authentication. Chính sách được đánh giá khi publisher được subscribe trong ngữ cảnh tương ứng; một test chỉ tạo `Mono` mà không subscribe sẽ không kiểm chứng được kết quả.
+In the reactive stack, the security context is propagated via **Reactor Context** rather than relying solely on servlet `ThreadLocal`. Do not call `block()` inside a reactive method to try to retrieve authentication. The policy is evaluated when the publisher is subscribed to within the corresponding context; a test that only creates a `Mono` without subscribing will not verify the outcome.
 
-Nếu endpoint WebFlux đã gọi `ReactiveInvoiceService.read()`, có thể kiểm chứng với WebTestClient và security mock configurer:
+If a WebFlux endpoint already calls `ReactiveInvoiceService.read()`, you can verify it with WebTestClient and the security mock configurer:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -378,7 +378,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
-// webTestClient được tạo từ Spring WebFlux application context:
+// webTestClient is created from the Spring WebFlux application context:
 WebTestClient webTestClient = WebTestClient
     .bindToApplicationContext(applicationContext)
     .apply(springSecurity())
@@ -398,63 +398,63 @@ webTestClient.mutateWith(mockUser("lan").authorities(
     .expectStatus().isForbidden();
 ```
 
-Đây là **mẫu đoạn test**: `applicationContext` cần được inject trong test, ứng dụng cần controller/route reactive `/invoices/{id}` gọi đúng service và HTTP security phải cho request tới service để kiểm tra method policy. WebTestClient đã tự thực hiện request và subscribe; với test trực tiếp `Mono`/`Flux`, dùng `StepVerifier` để xác minh tín hiệu hoàn thành hoặc lỗi. Khi dùng JWT/OIDC giả lập với WebTestClient, `mockJwt()`/`mockOidcLogin()` thuộc nhóm *reactive server test configurer*, khác API `jwt()`/`oidcLogin()` dùng cho MockMvc Servlet.
+This is a **test snippet pattern**: `applicationContext` must be injected into the test, the application needs a reactive controller/route `/invoices/{id}` calling that service, and HTTP security must let the request reach the service to check the method policy. WebTestClient executes the request and subscribes automatically; when testing `Mono`/`Flux` directly, use `StepVerifier` to assert completion or error signals. When mocking JWT/OIDC with WebTestClient, `mockJwt()`/`mockOidcLogin()` belong to the *reactive server test configurer* group, distinct from the `jwt()`/`oidcLogin()` APIs used for Servlet MockMvc.
 
-## 9. Các bẫy thường gặp khi bật annotation
+## 9. Common Pitfalls When Enabling Annotations
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | How to check/fix |
 |---|---|---|
-| Có `@PreAuthorize` nhưng user sai quyền vẫn chạy được | Chưa có `@EnableMethodSecurity` hoặc `@EnableReactiveMethodSecurity` phù hợp | Kiểm tra annotation nằm trong Spring context và viết test **denied** gọi bean thật. |
-| Test tạo `new InvoiceService()` rồi annotation không chặn | Instance không do Spring quản lý | Inject bean từ Spring test context. |
-| Gọi trực tiếp từ phương thức khác cùng bean mà không bị kiểm tra | **Self-invocation** bỏ qua AOP proxy theo cấu hình proxy thông dụng | Chuyển phương thức được bảo vệ sang bean riêng, gọi qua bean được inject. |
-| Một số phương thức không bị chặn | Method là `private`/`final` hoặc đối tượng/proxy không thể advise phù hợp | Đặt ranh giới bảo mật ở public method của Spring bean và kiểm tra cơ chế proxy. |
-| `@Secured`/`@RolesAllowed` không có tác dụng | Chưa bật `securedEnabled`/`jsr250Enabled` | Khai báo cờ rõ ràng trên `@EnableMethodSecurity`. |
-| `@WithMockUser(roles = "ADMIN")` không qua `hasAuthority('ADMIN')` | Role có tiền tố mặc định `ROLE_` nhưng authority được kiểm tra nguyên văn | Đồng bộ biểu thức với quyền thật; phân biệt `hasRole` và `hasAuthority`. |
-| Test MockMvc nhận 302 thay vì 401 | Ứng dụng sử dụng form login hoặc entry point khác HTTP Basic | Kiểm tra `SecurityFilterChain` và exception handling thay vì sửa assert tùy tiện. |
-| Test `@WebMvcTest` báo service không áp chính sách | Service thật bị thay bằng mock hoặc không được nạp vào slice test | Dùng test context nạp bean service thật cho bài toán method security. |
-| Reactive test không thể hiện lỗi quyền | Không subscribe publisher hoặc security context không vào Reactor Context | Dùng WebTestClient tích hợp `springSecurity()`/`mockUser()` hoặc StepVerifier với reactive context. |
+| `@PreAuthorize` is present, yet a user with the wrong authority still succeeds | Missing appropriate `@EnableMethodSecurity` or `@EnableReactiveMethodSecurity` | Verify the enablement annotation is in the Spring context and write a **denied** test calling the real bean. |
+| Test creates `new InvoiceService()` and the annotation does not block | Instance is not managed by Spring | Inject the bean from the Spring test context. |
+| Direct call from another method in the same bean is not checked | **Self-invocation** bypasses the AOP proxy in standard proxy configurations | Move the protected method to a separate bean and call it through the injected bean. |
+| Certain methods are not intercepted | Method is `private`/`final` or the object/proxy cannot be advised properly | Place security boundaries on public methods of Spring beans and check the proxy mechanism. |
+| `@Secured`/`@RolesAllowed` have no effect | `securedEnabled`/`jsr250Enabled` not enabled | Explicitly declare those flags on `@EnableMethodSecurity`. |
+| `@WithMockUser(roles = "ADMIN")` fails `hasAuthority('ADMIN')` | Roles have the default `ROLE_` prefix, whereas authorities are checked verbatim | Align the expression with the real authority; distinguish `hasRole` and `hasAuthority`. |
+| MockMvc test receives 302 instead of 401 | The application uses form login or an entry point other than HTTP Basic | Inspect `SecurityFilterChain` and exception handling instead of arbitrarily changing assertions. |
+| `@WebMvcTest` reports the service does not enforce policies | The real service was replaced by a mock or not loaded into the slice test | Use a test context that loads the real service bean for method security tests. |
+| Reactive test does not show an authorization error | Publisher was not subscribed to, or security context did not enter Reactor Context | Use WebTestClient integrated with `springSecurity()`/`mockUser()`, or StepVerifier with a reactive context. |
 
-Ví dụ self-invocation cần nhận diện:
+Example of self-invocation to recognize:
 
 ```java
 @Service
 class InvoiceBatchService {
 
     public void runBatch() {
-        approveInternal();  // Lời gọi "this" trong cùng bean: dễ bỏ qua proxy.
+        approveInternal();  // "this" call within the same bean: easily bypasses the proxy.
     }
 
     @PreAuthorize("hasRole('ADMIN')")
     public void approveInternal() {
-        // Tác vụ cần bảo vệ.
+        // Task to be protected.
     }
 }
 ```
 
-Trong proxy mode mặc định, gọi `runBatch()` từ bên ngoài đi qua proxy không đồng nghĩa lời gọi nội bộ `approveInternal()` cũng đi qua proxy. Cách rõ ràng là đặt `approveInternal()` trên bean nghiệp vụ riêng và inject bean đó vào batch service, rồi viết test trái quyền đi qua đúng đường gọi thực tế.
+In default proxy mode, calling `runBatch()` from outside through the proxy does not mean the internal call `approveInternal()` also goes through the proxy. The clean approach is to place `approveInternal()` on a separate business bean, inject that bean into the batch service, and write an unauthorized test along the actual call path.
 
-Nếu chính sách phụ thuộc quyền sở hữu bản ghi, chỉ kiểm tra `hasRole('USER')` là chưa đủ. Có thể đặt chính sách lên một bean chuyên kiểm tra tài nguyên, ví dụ `@PreAuthorize("@invoicePolicy.canRead(authentication, #invoiceId)")`, sau đó kiểm thử đủ trường hợp **đúng người/đúng hóa đơn**, **đúng role nhưng hóa đơn người khác** và **không có quyền**. Với SpEL tham chiếu tên tham số `#invoiceId`, bảo đảm tên tham số được giữ lại trong bytecode (`-parameters`) hoặc dùng cơ chế đặt tên tham số được Spring Security hỗ trợ.
+If the policy depends on record ownership, checking `hasRole('USER')` alone is not enough. You can place the policy on a dedicated resource-checking bean, such as `@PreAuthorize("@invoicePolicy.canRead(authentication, #invoiceId)")`, and then test **right user/right invoice**, **right role but another user's invoice**, and **unauthorized**. With SpEL referencing parameter names like `#invoiceId`, ensure parameter names are preserved in bytecode (`-parameters`) or use a parameter-naming mechanism supported by Spring Security.
 
-## 10. Ma trận kiểm thử tối thiểu
+## 10. Minimum Testing Matrix
 
-Khi hoàn tất cấu hình cho một phương thức nhạy cảm, đối chiếu các tầng sau:
+When finishing configuration for a sensitive method, verify against the following layers:
 
-| Ca thử | Test service với `@WithMockUser` | Test HTTP MockMvc/WebTestClient | Bảo đảm điều gì? |
+| Test case | Service test with `@WithMockUser` | HTTP test with MockMvc/WebTestClient | What does it guarantee? |
 |---|---|---|---|
-| Principal có đúng authority | Lời gọi thành công | 200 khi HTTP cho phép | Cấu hình và biểu thức chấp nhận đúng quyền. |
-| Principal thiếu authority | `AccessDeniedException` hoặc lỗi authorization tương ứng | 403 khi đã xác thực | Interceptor thực sự hoạt động. |
-| Chưa xác thực | Không được gọi nghiệp vụ | Thường 401 với HTTP Basic/Bearer, hoặc hành vi entry point đã cấu hình | Không có đường bỏ qua yêu cầu xác thực. |
-| Có role nhưng không có quyền sở hữu tài nguyên | Từ chối theo policy đối tượng | 403 theo handler thực tế | Tránh lộ dữ liệu giữa người dùng. |
-| Đường gọi nội bộ/không qua controller | Từ chối trên bean thật | Không nhất thiết có HTTP test | Chính sách không chỉ dựa vào URL. |
+| Principal with the right authority | Call succeeds | 200 when HTTP allows | Configuration and expression accept the right authority. |
+| Principal lacking the authority | `AccessDeniedException` or corresponding authorization error | 403 when authenticated | Interceptor is genuinely active. |
+| Unauthenticated | Business logic is not executed | Typically 401 with HTTP Basic/Bearer, or configured entry point behavior | No path bypasses authentication requirements. |
+| Has role but lacks resource ownership | Denied by object policy | 403 per actual handler | Prevents cross-user data exposure. |
+| Internal / non-controller call path | Denied on real bean | Not necessarily an HTTP test | Policy does not rely solely on URLs. |
 
-Đối với request thay đổi trạng thái, bổ sung kiểm tra CSRF trên Servlet khi có áp dụng, kiểm tra nội dung phản hồi và xác minh nghiệp vụ **không bị thực thi** khi bị từ chối (ví dụ repository không thay đổi dữ liệu). Với JWT/OAuth2/OIDC, phân biệt rõ test mock authentication phục vụ authorization với integration test xác thực token thật.
+For state-changing requests, add Servlet CSRF checks where applicable, assert response content, and verify that business logic **was not executed** when denied (e.g., repository data did not change). With JWT/OAuth2/OIDC, clearly separate mock-authentication tests for authorization from integration tests that validate real tokens.
 
-## 11. Thực hành tự kiểm tra
+## 11. Self-Check Practice
 
-1. Trong một ứng dụng Servlet dùng Spring Security 6.x, tạo `@EnableMethodSecurity` và service có `@PreAuthorize("hasAuthority('invoice:read')")`. Dùng `@WithMockUser` chứng minh một test được phép và một test bị từ chối. Tạm thời bỏ annotation enable để quan sát vì sao test bị từ chối phải thất bại; sau đó khôi phục cấu hình.
-2. Bổ sung controller gọi service, kiểm thử MockMvc theo ba trường hợp `401`, `403`, `200` với cấu hình HTTP Basic đã nêu. Đổi sang cấu hình form login hoặc JWT của dự án và giải thích vì sao status/entry point có thể khác.
-3. Thử `@Secured("ROLE_ADMIN")`: xác minh annotation chỉ hoạt động sau khi bật `securedEnabled = true`. So sánh với `@PreAuthorize("hasRole('ADMIN')")`.
-4. Thử gọi phương thức được bảo vệ từ một phương thức khác trong cùng bean, sau đó tách sang bean riêng. Viết một test gọi theo đường nghiệp vụ thật để chứng minh sự khác biệt.
-5. Với WebFlux, dùng `@EnableReactiveMethodSecurity`, `Mono<String>` và WebTestClient có `springSecurity()`. Chứng minh `mockUser` với `invoice:read` được phép, còn `invoice:write` bị từ chối; giải thích vai trò Reactor Context.
+1. In a Servlet application using Spring Security 6.x, add `@EnableMethodSecurity` and a service with `@PreAuthorize("hasAuthority('invoice:read')")`. Use `@WithMockUser` to prove one allowed test and one denied test. Temporarily remove the enablement annotation to observe why the denied test fails, then restore the configuration.
+2. Add a controller calling the service and write MockMvc tests for the three cases `401`, `403`, and `200` with the HTTP Basic configuration shown above. Switch to your project's form login or JWT configuration and explain why the status or entry point may differ.
+3. Try `@Secured("ROLE_ADMIN")`: verify the annotation only works after enabling `securedEnabled = true`. Compare with `@PreAuthorize("hasRole('ADMIN')")`.
+4. Try calling a protected method from another method in the same bean, then extract it into a separate bean. Write a test following the real business call path to demonstrate the difference.
+5. With WebFlux, use `@EnableReactiveMethodSecurity`, `Mono<String>`, and WebTestClient with `springSecurity()`. Prove that `mockUser` with `invoice:read` is allowed while `invoice:write` is denied; explain the role of Reactor Context.
 
-**Tiêu chí hoàn thành:** Một phương thức nhạy cảm phải chặn được người gọi sai quyền khi được truy cập qua Spring bean thật, và test HTTP phải phản ánh đúng filter chain/entry point đang cấu hình. Nếu test trái quyền vẫn thành công, trước hết hãy kiểm tra annotation enable, bean/proxy và đường gọi; đó thường là lỗi cấu hình method security, không phải lỗi của dữ liệu mock.
+**Completion criteria:** A sensitive method must block callers with insufficient permissions when accessed through the real Spring bean, and HTTP tests must reflect the actual configured filter chain and entry point. If an unauthorized test still passes, check the enablement annotation, bean/proxy, and call path first; that is usually a method security configuration error rather than a mock data issue.

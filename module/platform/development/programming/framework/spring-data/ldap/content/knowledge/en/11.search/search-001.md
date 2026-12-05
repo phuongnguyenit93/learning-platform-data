@@ -1,20 +1,20 @@
-# Ba phạm vi tìm kiếm LDAP: OBJECT, ONELEVEL và SUBTREE
+# Three LDAP Search Scopes: OBJECT, ONELEVEL, and SUBTREE
 
-## 1. Vì sao cần xác định phạm vi tìm kiếm?
+## 1. Why Define a Search Scope?
 
-Trong **Spring Data LDAP**, dữ liệu được tổ chức thành các *entry* trong cây thư mục. Mỗi entry có **Distinguished Name (DN)** để xác định vị trí, các thuộc tính như `uid`, `cn`, `mail` và các `objectClass` mô tả kiểu dữ liệu được phép lưu. Khi sử dụng repository hoặc `LdapTemplate`, ta thường muốn lấy một entry, các entry trực tiếp thuộc một nhánh, hoặc mọi entry nằm sâu dưới nhánh đó.
+In **Spring Data LDAP**, data is organized as *entries* in a directory tree. Each entry has a **Distinguished Name (DN)** to identify its location, attributes such as `uid`, `cn`, and `mail`, and `objectClass` values describing the types of data allowed to be stored. When using a repository or `LdapTemplate`, we often want to retrieve a single entry, the entries directly under a branch, or every entry nested beneath that branch.
 
-Một phép tìm kiếm LDAP cần phân biệt ba thành phần:
+An LDAP search needs to distinguish three components:
 
-1. **Base DN**: điểm bắt đầu trong cây thư mục, chẳng hạn `ou=people,dc=example,dc=org`.
-2. **Search scope**: phạm vi tương đối với base DN, gồm `OBJECT`, `ONELEVEL` và `SUBTREE`.
-3. **Search filter**: điều kiện một entry phải thỏa mãn mới được trả về, chẳng hạn `(objectClass=inetOrgPerson)` hoặc `(&(objectClass=inetOrgPerson)(uid=alice))`.
+1. **Base DN**: the starting point in the directory tree, such as `ou=people,dc=example,dc=org`.
+2. **Search scope**: the scope relative to the base DN, consisting of `OBJECT`, `ONELEVEL`, and `SUBTREE`.
+3. **Search filter**: the condition an entry must satisfy to be returned, such as `(objectClass=inetOrgPerson)` or `(&(objectClass=inetOrgPerson)(uid=alice))`.
 
-Scope quyết định **entry nào được xem xét**; filter quyết định **entry nào trong số đó khớp điều kiện**. Một filter đúng không thể trả về entry nằm ngoài scope. Tương tự, mở rộng scope không có nghĩa là mọi entry đều được trả về: chúng vẫn phải khớp filter và phải được quyền truy cập LDAP cho phép đọc.
+The scope determines **which entries are evaluated**; the filter determines **which of those entries match the condition**. A valid filter cannot return an entry outside the scope. Similarly, widening the scope does not mean every entry will be returned: they must still match the filter and be readable under LDAP access permissions.
 
-## 2. Ví dụ cây thư mục
+## 2. Example Directory Tree
 
-Giả sử directory có cấu trúc sau:
+Suppose the directory has the following structure:
 
 ```text
 dc=example,dc=org
@@ -25,73 +25,73 @@ dc=example,dc=org
         └── uid=carol              [inetOrgPerson]
 ```
 
-DN đầy đủ của Carol là `uid=carol,ou=interns,ou=people,dc=example,dc=org`. Chọn **base DN** chung là `ou=people,dc=example,dc=org` và filter `(objectClass=*)` (khớp các entry có thuộc tính `objectClass`), ta có ba phạm vi khác nhau:
+Carol's full DN is `uid=carol,ou=interns,ou=people,dc=example,dc=org`. Choosing a common **base DN** of `ou=people,dc=example,dc=org` and the filter `(objectClass=*)` (matching entries that have an `objectClass` attribute), we get three different scopes:
 
-| Phạm vi | Có xét chính entry `ou=people`? | Có xét con trực tiếp? | Có xét các cấp sâu hơn? | Kết quả trong cây ví dụ |
+| Scope | Evaluates `ou=people` itself? | Evaluates direct children? | Evaluates deeper levels? | Result in the example tree |
 | --- | :---: | :---: | :---: | --- |
-| **OBJECT** | Có | Không | Không | `ou=people` |
-| **ONELEVEL** | Không | Có | Không | `uid=alice`, `uid=bob`, `ou=interns` |
-| **SUBTREE** | Có | Có | Có | `ou=people`, `uid=alice`, `uid=bob`, `ou=interns`, `uid=carol` |
+| **OBJECT** | Yes | No | No | `ou=people` |
+| **ONELEVEL** | No | Yes | No | `uid=alice`, `uid=bob`, `ou=interns` |
+| **SUBTREE** | Yes | Yes | Yes | `ou=people`, `uid=alice`, `uid=bob`, `ou=interns`, `uid=carol` |
 
-Các tên ngắn trong bảng được hiểu tương đối với cây trên. Trong giao thức LDAPv3, ba tên tương ứng là `baseObject`, `singleLevel` và `wholeSubtree`.
+The short names in the table are understood relative to the tree above. In the LDAPv3 protocol, the three corresponding names are `baseObject`, `singleLevel`, and `wholeSubtree`.
 
-### 2.1. OBJECT: chỉ chính entry tại base DN
+### 2.1. OBJECT: only the entry itself at the base DN
 
-**OBJECT** (còn gọi là *base scope*) chỉ kiểm tra entry có DN **bằng đúng base DN**; nó không tự động truy tìm entry con. Phạm vi này phù hợp khi đã biết DN của đối tượng và muốn đọc thuộc tính hoặc xác minh đối tượng có thỏa mãn filter hay không.
+**OBJECT** (also called *base scope*) only checks the entry whose DN **equals the exact base DN**; it does not automatically traverse child entries. This scope is suitable when you already know the target entry's DN and want to read its attributes or verify whether it satisfies a filter.
 
-Với base `ou=people,...`:
+With base `ou=people,...`:
 
-- Filter `(objectClass=organizationalUnit)` trả về `ou=people`.
-- Filter `(objectClass=inetOrgPerson)` trả về **không có entry nào** vì chính `ou=people` không thuộc lớp `inetOrgPerson`, dù bên dưới có nhiều người dùng.
+- The filter `(objectClass=organizationalUnit)` returns `ou=people`.
+- The filter `(objectClass=inetOrgPerson)` returns **no entries** because `ou=people` itself is not of class `inetOrgPerson`, even though there are many users underneath it.
 
-Nếu cần đọc Alice theo DN đã biết, có thể đặt base trực tiếp thành `uid=alice,ou=people,dc=example,dc=org` và chọn OBJECT. Scope OBJECT không có nghĩa là tìm theo thuộc tính `uid` trên toàn cây; nó luôn giới hạn ở **một DN cụ thể**.
+If you need to read Alice by a known DN, you can set the base directly to `uid=alice,ou=people,dc=example,dc=org` and choose OBJECT. OBJECT scope does not mean searching by the `uid` attribute across the entire tree; it is always restricted to **one specific DN**.
 
-### 2.2. ONELEVEL: chỉ các entry con trực tiếp
+### 2.2. ONELEVEL: only direct child entries
 
-**ONELEVEL** kiểm tra các entry nằm **đúng một cấp dưới** base DN. Chính entry base không thuộc phạm vi này; mọi cháu, chắt bên dưới cũng không thuộc phạm vi.
+**ONELEVEL** checks entries located **exactly one level below** the base DN. The base entry itself is not included in this scope; any grandchildren or deeper descendants below are also excluded.
 
-Với base `ou=people,...`:
+With base `ou=people,...`:
 
-- Filter `(objectClass=*)` khớp Alice, Bob và nhánh `ou=interns`.
-- Filter `(objectClass=inetOrgPerson)` chỉ khớp **Alice và Bob**.
-- Carol không thể xuất hiện với ONELEVEL vì DN của Carol nằm dưới `ou=interns` thêm một cấp.
+- The filter `(objectClass=*)` matches Alice, Bob, and the `ou=interns` branch.
+- The filter `(objectClass=inetOrgPerson)` matches only **Alice and Bob**.
+- Carol cannot appear with ONELEVEL because Carol's DN lies one level deeper under `ou=interns`.
 
-ONELEVEL hữu ích khi hiển thị danh sách thành viên trực tiếp của một đơn vị hoặc liệt kê các nhánh con trước khi cho phép người dùng duyệt tiếp.
+ONELEVEL is useful when displaying a list of direct members of a unit or listing child branches before allowing users to browse further.
 
-### 2.3. SUBTREE: base DN và toàn bộ hậu duệ
+### 2.3. SUBTREE: the base DN and all descendants
 
-**SUBTREE** duyệt phạm vi bắt đầu từ **chính base DN**, gồm con trực tiếp và các cấp sâu hơn. Với cùng base `ou=people,...`:
+**SUBTREE** searches starting from **the base DN itself**, including direct children and deeper levels. With the same base `ou=people,...`:
 
-- Filter `(objectClass=*)` khớp cả năm entry trong nhánh `people`.
-- Filter `(objectClass=inetOrgPerson)` khớp **Alice, Bob và Carol**; hai entry `organizationalUnit` bị filter loại ra.
+- The filter `(objectClass=*)` matches all five entries in the `people` branch.
+- The filter `(objectClass=inetOrgPerson)` matches **Alice, Bob, and Carol**; the two `organizationalUnit` entries are excluded by the filter.
 
-SUBTREE phù hợp khi cần tìm nhân sự ở nhiều đơn vị con mà không biết trước họ đang thuộc OU nào. Đổi lại, nhánh càng lớn thì số entry phải duyệt và lượng dữ liệu có thể trả về càng nhiều.
+SUBTREE is suitable when you need to find personnel across multiple sub-units without knowing in advance which OU they belong to. In return, the larger the branch, the more entries must be scanned and the larger the amount of data that may be returned.
 
-> **Quy tắc ghi nhớ:** OBJECT = đúng điểm gốc; ONELEVEL = các con ngay dưới điểm gốc; SUBTREE = điểm gốc cùng toàn bộ nhánh bên dưới.
+> **Rule of thumb:** OBJECT = the exact root point; ONELEVEL = immediate children under the root point; SUBTREE = the root point plus the entire branch beneath it.
 
-## 3. Tách bạch scope và filter bằng một bài toán
+## 3. Separating Scope and Filter with a Concrete Example
 
-Giả sử chức năng tìm tài khoản có filter `(objectClass=inetOrgPerson)` và cùng base `ou=people,dc=example,dc=org`:
+Suppose an account lookup feature uses the filter `(objectClass=inetOrgPerson)` and the same base `ou=people,dc=example,dc=org`:
 
-| Scope | Entry trả về | Vì sao? |
+| Scope | Returned entries | Why? |
 | --- | --- | --- |
-| OBJECT | Không có | Base là `organizationalUnit`, không khớp filter người dùng. |
-| ONELEVEL | Alice, Bob | Hai entry người dùng là con trực tiếp; Carol nằm sâu hơn. |
-| SUBTREE | Alice, Bob, Carol | Cả ba đều nằm trong nhánh và khớp filter. |
+| OBJECT | None | The base is an `organizationalUnit`, which does not match the user filter. |
+| ONELEVEL | Alice, Bob | Both user entries are direct children; Carol is nested deeper. |
+| SUBTREE | Alice, Bob, Carol | All three are within the branch and match the filter. |
 
-Nếu thay filter thành `(&(objectClass=inetOrgPerson)(uid=carol))`, ONELEVEL vẫn không thể tìm thấy Carol, nhưng SUBTREE có thể. Đây là lý do khi truy vấn trả về rỗng, cần kiểm tra **cả base DN, scope và filter** trước khi kết luận dữ liệu không tồn tại.
+If we change the filter to `(&(objectClass=inetOrgPerson)(uid=carol))`, ONELEVEL still cannot find Carol, whereas SUBTREE can. That is why when a query returns empty, you should check **the base DN, scope, and filter** before concluding that the data does not exist.
 
-## 4. Thực hiện với `LdapTemplate` trong Spring Data LDAP
+## 4. Implementing with `LdapTemplate` in Spring Data LDAP
 
-`LdapTemplate` của Spring LDAP cung cấp các overload `search(...)` cho phép chỉ định `SearchControls`, trong đó `setSearchScope(...)` nhận một trong ba hằng số thuộc `javax.naming.directory.SearchControls`:
+Spring LDAP's `LdapTemplate` provides `search(...)` overloads that accept `SearchControls`, where `setSearchScope(...)` takes one of three constants from `javax.naming.directory.SearchControls`:
 
-| Khái niệm | Hằng số Java | Giá trị giao thức |
+| Concept | Java constant | Protocol value |
 | --- | --- | :---: |
 | OBJECT | `SearchControls.OBJECT_SCOPE` | `0` |
 | ONELEVEL | `SearchControls.ONELEVEL_SCOPE` | `1` |
 | SUBTREE | `SearchControls.SUBTREE_SCOPE` | `2` |
 
-Ví dụ sau sử dụng một `LdapTemplate` đã được cấu hình kết nối đến LDAP server. Giả sử `ContextSource` có base `dc=example,dc=org`, nên tham số `"ou=people"` là DN **tương đối với base cấu hình**, tương ứng DN đầy đủ `ou=people,dc=example,dc=org`.
+The following example uses an `LdapTemplate` already configured to connect to an LDAP server. Suppose the `ContextSource` has base `dc=example,dc=org`, so the parameter `"ou=people"` is a DN **relative to the configured base**, corresponding to the full DN `ou=people,dc=example,dc=org`.
 
 ```java
 import java.util.List;
@@ -114,7 +114,7 @@ public class PeopleDirectory {
                 : SearchControls.ONELEVEL_SCOPE);
         controls.setReturningAttributes(new String[] { "uid" });
         controls.setCountLimit(200);
-        controls.setTimeLimit(3000); // mili giây (giới hạn phía client)
+        controls.setTimeLimit(3000); // milliseconds (client-side limit)
 
         AttributesMapper<String> uidMapper = attributes ->
                 (String) attributes.get("uid").get();
@@ -129,16 +129,16 @@ public class PeopleDirectory {
 }
 ```
 
-Theo cây minh họa (giả sử server cho phép đọc):
+Based on the example tree (assuming the server allows reading):
 
 ```java
 directory.findUserIds(false); // ONELEVEL: [alice, bob]
 directory.findUserIds(true);  // SUBTREE:  [alice, bob, carol]
 ```
 
-Thứ tự entry do server trả về **không được đảm bảo**, nên các danh sách trên chỉ minh họa tập kết quả. `uidMapper` chỉ đọc `uid` vì filter đã giới hạn ở entry `inetOrgPerson` có `uid` trong dữ liệu ví dụ; khi dùng schema khác, cần kiểm tra sự tồn tại của thuộc tính trước khi gọi `get()`.
+The order of entries returned by the server is **not guaranteed**, so the lists above only illustrate the result sets. `uidMapper` reads only `uid` because the filter restricts results to `inetOrgPerson` entries that have `uid` in the sample data; when working with other schemas, check that the attribute exists before calling `get()`.
 
-Để kiểm tra **chính entry base** thay vì người dùng bên dưới, thay filter và scope như sau:
+To inspect **the base entry itself** instead of the users underneath it, change the filter and scope as follows:
 
 ```java
 SearchControls controls = new SearchControls();
@@ -153,18 +153,18 @@ List<String> groups = ldapTemplate.search(
         "(objectClass=organizationalUnit)",
         controls,
         ouMapper
-); // [people] nếu base tồn tại và tài khoản có quyền đọc
+); // [people] if the base exists and the account has read permission
 ```
 
-Chỉ định scope **tường minh** giúp tránh phụ thuộc vào mặc định: một đối tượng `SearchControls` mới mặc định dùng ONELEVEL, trong khi các overload `LdapTemplate.search(...)` không truyền scope có thể dùng scope mặc định của `LdapTemplate` (thường là SUBTREE). Với yêu cầu cần đúng một cấp, nên thiết lập rõ `ONELEVEL_SCOPE`.
+Specifying the scope **explicitly** avoids relying on defaults: a new `SearchControls` instance defaults to ONELEVEL, whereas `LdapTemplate.search(...)` overloads that do not pass a scope may use `LdapTemplate`'s default scope (typically SUBTREE). When you specifically need a single level, explicitly set `ONELEVEL_SCOPE`.
 
-### Khi nào dùng repository, khi nào dùng `LdapTemplate`?
+### When to use a repository, when to use `LdapTemplate`?
 
-Spring Data LDAP repository hữu ích cho thao tác với entity được ánh xạ từ entry, tìm kiếm theo thuộc tính và thực hiện CRUD. Khi yêu cầu bắt buộc phân biệt **một DN**, **con trực tiếp** hay **toàn bộ nhánh**, `LdapTemplate` với `SearchControls` cho phép thể hiện phạm vi ngay tại lời gọi. Đừng suy đoán rằng tên method repository như `findByUid(...)` tự thể hiện search scope; cần xem cấu hình và cách truy vấn thực tế của phương thức đó.
+A Spring Data LDAP repository is useful for working with entities mapped from entries, searching by attributes, and performing CRUD operations. When a requirement strictly distinguishes between **a single DN**, **direct children**, or **an entire branch**, `LdapTemplate` with `SearchControls` lets you express the scope right at the call site. Do not assume that a repository method name like `findByUid(...)` implies a specific search scope on its own; check the configuration and actual query behavior of that method.
 
-## 5. Đối chiếu bằng `ldapsearch`
+## 5. Verifying with `ldapsearch`
 
-Có thể kiểm chứng kết quả trực tiếp với lệnh `ldapsearch` (đổi URL và tài khoản bind cho phù hợp môi trường):
+You can verify the results directly with the `ldapsearch` command (adjust the URL and bind account for your environment):
 
 ```bash
 ldapsearch -LLL -H ldaps://ldap.example.org:636 \
@@ -173,47 +173,47 @@ ldapsearch -LLL -H ldaps://ldap.example.org:636 \
   -s one "(objectClass=inetOrgPerson)" dn uid
 ```
 
-Tham số `-b` xác định base DN; `-s` xác định phạm vi tìm kiếm:
+The `-b` option specifies the base DN; `-s` specifies the search scope:
 
-| Tùy chọn `ldapsearch` | Tương ứng Java | Diễn giải |
+| `ldapsearch` option | Java equivalent | Description |
 | --- | --- | --- |
-| `-s base` | `OBJECT_SCOPE` | Chỉ tìm entry tại base DN. |
-| `-s one` | `ONELEVEL_SCOPE` | Chỉ tìm các con trực tiếp. |
-| `-s sub` | `SUBTREE_SCOPE` | Tìm base và mọi cấp hậu duệ. |
+| `-s base` | `OBJECT_SCOPE` | Search only the entry at the base DN. |
+| `-s one` | `ONELEVEL_SCOPE` | Search only direct children. |
+| `-s sub` | `SUBTREE_SCOPE` | Search the base and all descendant levels. |
 
-Giữ nguyên `-b`, filter và các tùy chọn còn lại, lần lượt đổi `-s base`, `-s one`, `-s sub` để so sánh. Tùy chọn `-W` yêu cầu nhập mật khẩu thay vì ghi mật khẩu vào lịch sử lệnh. Máy chủ cần hỗ trợ TLS và tài khoản bind cần có quyền đọc các entry được truy vấn.
+Keep `-b`, the filter, and the remaining options unchanged, and switch `-s base`, `-s one`, and `-s sub` in turn to compare. The `-W` option prompts for a password instead of recording the password in shell history. The server must support TLS and the bind account must have read permission for the queried entries.
 
-## 6. Chọn scope theo nhu cầu và lưu ý vận hành
+## 6. Choosing a Scope by Use Case and Operational Notes
 
-| Nhu cầu | Scope thường phù hợp | Lưu ý |
+| Use case | Usually appropriate scope | Notes |
 | --- | --- | --- |
-| Kiểm tra một DN đã biết | OBJECT | Filter vẫn phải khớp với entry tại DN đó. |
-| Liệt kê nhân viên trực thuộc một OU | ONELEVEL | Không lấy nhân viên ở OU con sâu hơn. |
-| Duyệt các OU con của một phòng ban | ONELEVEL | Filter `objectClass=organizationalUnit` để loại người dùng. |
-| Tìm nhân viên ở tất cả OU con | SUBTREE | Giới hạn nhánh gốc, filter và kích thước kết quả. |
-| Tìm toàn bộ directory | SUBTREE với base đủ cao | Chỉ dùng khi nghiệp vụ thực sự yêu cầu và quyền truy cập cho phép. |
+| Checking a known DN | OBJECT | The filter must still match the entry at that DN. |
+| Listing employees directly under an OU | ONELEVEL | Does not retrieve employees in deeper child OUs. |
+| Browsing child OUs of a department | ONELEVEL | Filter `objectClass=organizationalUnit` to exclude users. |
+| Finding employees across all child OUs | SUBTREE | Limit the root branch, filter, and result size. |
+| Searching the entire directory | SUBTREE with a sufficiently high base | Use only when business logic truly requires it and access permissions allow. |
 
-Một số tình huống dễ gây nhầm lẫn:
+Several situations that commonly cause confusion:
 
-- **Dữ liệu có nhưng không thấy:** DN nằm sâu hơn một cấp trong khi truy vấn dùng ONELEVEL; hoặc filter không khớp `objectClass`/thuộc tính của entry.
-- **Vô tình trả về cả OU cha:** SUBTREE bao gồm chính base DN nếu base khớp filter; ONELEVEL thì không.
-- **Không có kết quả khác với base không tồn tại:** Nếu base DN sai hoặc không tồn tại, server có thể trả lỗi LDAP như `noSuchObject`, không đơn thuần là danh sách rỗng.
-- **Scope rộng nhưng vẫn thiếu entry:** ACL, giới hạn kích thước/thời gian của server, referral hoặc quy tắc xử lý alias có thể ảnh hưởng kết quả. Scope không vượt qua quyền truy cập LDAP.
-- **Truy vấn tốn tài nguyên:** SUBTREE từ một DN quá cao có thể duyệt rất nhiều entry; chọn nhánh nhỏ nhất phù hợp, dùng filter có thuộc tính được đánh chỉ mục khi có thể, chỉ lấy các thuộc tính cần thiết và dùng giới hạn/phân trang nếu cần.
-- **Filter có dữ liệu nhập từ người dùng:** Không ghép chuỗi trực tiếp vào LDAP filter. Hãy dùng bộ dựng filter của Spring LDAP (ví dụ `LdapQueryBuilder`, `EqualsFilter`) để escape giá trị đúng quy tắc. Phạm vi tìm kiếm hẹp không thay thế được filter an toàn.
-- **Bảo mật kết nối:** Với dữ liệu directory thực, sử dụng LDAPS hoặc StartTLS đã xác thực chứng chỉ, cấp quyền đọc tối thiểu cho tài khoản bind, và không ghi mật khẩu trong source code.
+- **Data exists but is not returned:** The DN is nested more than one level deep while the query uses ONELEVEL; or the filter does not match the entry's `objectClass`/attributes.
+- **Accidentally returning the parent OU as well:** SUBTREE includes the base DN itself if the base matches the filter; ONELEVEL does not.
+- **No results is different from a nonexistent base:** If the base DN is wrong or does not exist, the server may return an LDAP error such as `noSuchObject`, not merely an empty list.
+- **Wide scope still misses entries:** ACLs, server size/time limits, referrals, or alias handling rules can affect results. Scope does not bypass LDAP access permissions.
+- **Resource-intensive queries:** SUBTREE from too high a DN can scan a very large number of entries; choose the smallest suitable branch, filter on indexed attributes when possible, request only needed attributes, and use limits/pagination if necessary.
+- **Filters containing user input:** Do not concatenate strings directly into an LDAP filter. Use Spring LDAP's filter builders (for example `LdapQueryBuilder`, `EqualsFilter`) to escape values properly. A narrow search scope is no substitute for a safe filter.
+- **Connection security:** For real directory data, use LDAPS or StartTLS with verified certificates, grant least-privilege read access to the bind account, and do not hardcode passwords in source code.
 
-## 7. Tự kiểm tra kiến thức
+## 7. Self-Check Questions
 
-1. Với base `ou=people,dc=example,dc=org`, dùng filter `(objectClass=inetOrgPerson)`, vì sao ONELEVEL không trả về Carol nhưng SUBTREE có thể?
-2. Nếu cần kiểm tra `uid=alice,ou=people,dc=example,dc=org` đã biết trước, bạn chọn base DN và scope nào để không tìm sang entry khác?
-3. Vì sao `SUBTREE` kết hợp filter `(objectClass=*)` có thể trả về `ou=people`, nhưng filter `(objectClass=inetOrgPerson)` không trả về OU đó?
-4. Một truy vấn ONELEVEL cho kết quả rỗng. Bạn sẽ kiểm tra base DN, filter, độ sâu, quyền truy cập theo thứ tự nào để xác định nguyên nhân?
+1. With base `ou=people,dc=example,dc=org` and filter `(objectClass=inetOrgPerson)`, why does ONELEVEL not return Carol while SUBTREE can?
+2. If you need to inspect a previously known `uid=alice,ou=people,dc=example,dc=org`, which base DN and scope do you choose so you do not search other entries?
+3. Why can `SUBTREE` combined with filter `(objectClass=*)` return `ou=people`, whereas filter `(objectClass=inetOrgPerson)` does not return that OU?
+4. A ONELEVEL query returns empty results. In what order would you check the base DN, filter, depth, and access permissions to determine the cause?
 
-**Kết luận:** Khi truy vấn LDAP qua Spring Data LDAP, hãy bắt đầu từ base DN đúng, chọn **OBJECT** cho đúng một entry, **ONELEVEL** cho các entry con trực tiếp, **SUBTREE** cho toàn nhánh, rồi áp dụng filter và giới hạn kết quả phù hợp với nghiệp vụ.
+**Conclusion:** When querying LDAP via Spring Data LDAP, start with the right base DN, choose **OBJECT** for a single exact entry, **ONELEVEL** for direct child entries, and **SUBTREE** for an entire branch, then apply filters and result limits suited to your business needs.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 – LDAPv3, mục 4.5.1.2: SearchRequest.scope](https://www.rfc-editor.org/rfc/rfc4511#section-4.5.1.2).
+- [RFC 4511 – LDAPv3, Section 4.5.1.2: SearchRequest.scope](https://www.rfc-editor.org/rfc/rfc4511#section-4.5.1.2).
 - [Java `SearchControls` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.naming/javax/naming/directory/SearchControls.html).
 - [Spring LDAP `LdapTemplate` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).

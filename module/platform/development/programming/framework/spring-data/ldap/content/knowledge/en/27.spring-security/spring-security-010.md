@@ -1,125 +1,125 @@
-# Tách chi tiết lỗi nội bộ khỏi phản hồi đăng nhập công khai
+# Separating Internal Error Details from Public Login Responses
 
-Khi ứng dụng dùng **Spring Security kết hợp Spring Data LDAP**, một lần đăng nhập thất bại có thể đến từ nhiều nguyên nhân: người dùng nhập sai mật khẩu, không tìm thấy DN, tài khoản bị khóa, tài khoản bị vô hiệu hóa, mật khẩu hết hạn, LDAP server không phản hồi, chứng chỉ TLS lỗi hoặc cấu hình search/bind sai. Những nguyên nhân này cần được phân loại để vận hành và điều tra sự cố. Tuy nhiên, nếu trả nguyên nhân chi tiết về trình duyệt, API có thể tiết lộ tài khoản có tồn tại hay không, trạng thái khóa, cấu trúc directory hoặc thông tin nội bộ của hạ tầng.
+When an application uses **Spring Security with Spring Data LDAP**, a login failure can stem from many causes: the user entered the wrong password, no DN was found, the account is locked, the account is disabled, the password expired, the LDAP server is unresponsive, the TLS certificate failed, or the search/bind configuration is wrong. These causes must be classified for operations and incident investigation. However, returning detailed causes to the browser lets the API reveal whether an account exists, lockout status, directory structure, or internal infrastructure details.
 
-Bài thuộc chương **Spring Security**, tập trung vào chủ đề **“Tách chi tiết lỗi nội bộ khỏi phản hồi đăng nhập công khai”**. Mục tiêu là xây dựng hai lớp thông tin riêng: **phản hồi công khai ổn định, tối thiểu** cho người đăng nhập và **diagnostic nội bộ có kiểm soát** cho audit, cảnh báo và xử lý sự cố. Bài cũng chỉ ra vị trí của `AuthenticationFailureHandler`, `AuthenticationEntryPoint`, `AccessDeniedHandler` và authentication events trong luồng Spring Security.
+This lesson belongs to the **Spring Security** chapter and focuses on **"Separating Internal Error Details from Public Login Responses"**. The goal is to build two separate layers of information: **a consistent, minimal public response** for the logging-in user and **controlled internal diagnostics** for auditing, alerting, and troubleshooting. The lesson also shows where `AuthenticationFailureHandler`, `AuthenticationEntryPoint`, `AccessDeniedHandler`, and authentication events sit in the Spring Security flow.
 
-Trong phạm vi **SPRING_DATA_LDAP**, ứng dụng tìm DN, xác thực bằng bind qua LDAP server, đọc attribute và lấy authorities. Directory server có thể trả diagnostic khác nhau theo sản phẩm và phiên bản; ứng dụng cần phân loại theo adapter đã xác minh, không chuyển raw exception hoặc LDAP diagnostic trực tiếp thành nội dung HTTP.
+Within **SPRING_DATA_LDAP**, the application locates DNs, authenticates via LDAP bind, reads attributes, and loads authorities. Directory servers can return different diagnostics depending on product and version; the application should classify them via a verified adapter and never pass raw exceptions or LDAP diagnostics straight into HTTP payloads.
 
-> **Nguyên tắc:** người dùng cần biết lần đăng nhập không thành công hoặc dịch vụ xác thực tạm thời không sẵn sàng. Nhân viên vận hành cần biết nhóm nguyên nhân, bước LDAP bị lỗi và correlation ID. Hai nhu cầu này không cần dùng chung một thông điệp.
+> **Principle:** Users need to know whether login failed or the authentication service is temporarily unavailable. Operators need to know the failure category, which LDAP step failed, and a correlation ID. Those two needs do not have to share the same message.
 
-## 1. Rủi ro khi trả nguyên nhân lỗi LDAP cho client
+## 1. Risks of Returning LDAP Error Causes to Clients
 
-Một API đăng nhập có thể vô tình tiết lộ nhiều thông tin nếu phản hồi dựa trực tiếp trên exception:
+A login API can accidentally leak extensive information if its responses rely directly on exceptions:
 
-| Phản hồi công khai | Thông tin bị tiết lộ |
+| Public response | Information leaked |
 |---|---|
-| “Không tìm thấy user u1001” | Có thể kiểm tra username nào tồn tại trong directory |
-| “Tài khoản u1002 đang bị khóa” | Xác nhận tài khoản tồn tại và đang locked |
-| “Tài khoản đã bị vô hiệu hóa” | Tiết lộ trạng thái nhân sự hoặc provisioning |
-| “Password hết hạn ngày 30/11” | Tiết lộ policy và dữ liệu vòng đời tài khoản |
-| “Bind DN cn=manager,dc=example,dc=org sai mật khẩu” | Tiết lộ cấu trúc DN và danh tính service account |
-| “LDAP server ldap01.internal:636 từ chối kết nối” | Tiết lộ hostname, topology và cổng nội bộ |
-| Trả raw diagnostic của AD/OpenLDAP | Tiết lộ mã lỗi vendor, trạng thái account hoặc chi tiết cấu hình |
+| "User u1001 not found" | Allows probing which usernames exist in the directory |
+| "Account u1002 is locked" | Confirms the account exists and is currently locked |
+| "Account has been disabled" | Reveals HR or provisioning state |
+| "Password expired on 30/11" | Reveals policy and account lifecycle data |
+| "Bind DN cn=manager,dc=example,dc=org wrong password" | Leaks DN structure and service account identity |
+| "LDAP server ldap01.internal:636 refused connection" | Leaks internal hostname, topology, and port |
+| Returning raw AD/OpenLDAP diagnostics | Leaks vendor error codes, account status, or config details |
 
-Kẻ tấn công có thể tự động gửi nhiều username và so sánh status code, body, header hoặc thời gian phản hồi. Nếu mỗi trạng thái có một response khác nhau, endpoint đăng nhập trở thành **account enumeration oracle**.
+Attackers can automatically submit many usernames and compare status codes, bodies, headers, or response times. Whenever each state produces a different response, the login endpoint becomes an **account enumeration oracle**.
 
-Thông tin chi tiết không chỉ xuất hiện trong body. Cũng cần kiểm tra:
+Details do not appear only in the body. Also check:
 
-- HTTP status khác nhau giữa user không tồn tại và mật khẩu sai.
-- Redirect đến trang “account locked” chỉ với username hợp lệ.
-- Header hoặc error code riêng cho từng trạng thái.
-- Response time khác biệt rõ rệt giữa search miss và bind failure.
-- GraphQL error, validation error hoặc tracing metadata vô tình chứa exception message.
-- Frontend hiển thị nguyên nội dung exception message.
+- Different HTTP status codes between a non-existent user and a wrong password.
+- Redirecting to an "account locked" page only for valid usernames.
+- Distinct headers or error codes per state.
+- Noticeable response-time differences between a search miss and a bind failure.
+- GraphQL errors, validation errors, or tracing metadata inadvertently embedding exception messages.
+- Frontends displaying raw exception messages verbatim.
 
-## 2. Tách các lớp kết quả xác thực
+## 2. Separating Authentication Outcome Categories
 
-Không nên gom mọi thất bại thành một biến boolean duy nhất. Hãy phân loại nội bộ theo nhóm nguyên nhân:
+Never collapse every failure into a single boolean. Classify internally by cause category:
 
-| Nhóm nội bộ | Ví dụ | Ý nghĩa vận hành |
+| Internal category | Example | Operational meaning |
 |---|---|---|
-| `BAD_CREDENTIALS` | Password không khớp | Credential không hợp lệ |
-| `USER_NOT_FOUND` | Search không tìm được DN | Principal không được định vị |
-| `ACCOUNT_LOCKED` | Server xác nhận account bị khóa | Cần xử lý lockout theo policy |
-| `ACCOUNT_DISABLED` | Account bị admin disable | Cần kiểm tra vòng đời/provisioning |
-| `ACCOUNT_EXPIRED` | Account hết hạn | Cần workflow gia hạn |
-| `PASSWORD_EXPIRED` | Password hết hạn | Có thể cần luồng đổi password |
-| `DIRECTORY_UNAVAILABLE` | Timeout, connection refused, server unavailable | Dependency không sẵn sàng |
-| `TLS_FAILURE` | Trust chain hoặc hostname verification lỗi | Cần kiểm tra TLS/certificate |
-| `DIRECTORY_CONFIGURATION` | Search base, bind identity hoặc schema sai | Lỗi cấu hình/triển khai |
-| `AMBIGUOUS_PRINCIPAL` | Search trả nhiều DN | Định danh không duy nhất, cần điều tra |
-| `UNKNOWN` | Không phân loại được | Cần điều tra nội bộ |
+| `BAD_CREDENTIALS` | Password mismatch | Invalid credentials |
+| `USER_NOT_FOUND` | Search finds no DN | Principal could not be located |
+| `ACCOUNT_LOCKED` | Server confirms account is locked | Requires lockout handling per policy |
+| `ACCOUNT_DISABLED` | Account disabled by admin | Check lifecycle/provisioning |
+| `ACCOUNT_EXPIRED` | Account expired | Requires renewal workflow |
+| `PASSWORD_EXPIRED` | Password expired | May require password-change flow |
+| `DIRECTORY_UNAVAILABLE` | Timeout, connection refused, server unavailable | Dependency unavailable |
+| `TLS_FAILURE` | Trust chain or hostname verification error | Inspect TLS/certificates |
+| `DIRECTORY_CONFIGURATION` | Wrong search base, bind identity, or schema | Configuration/deployment error |
+| `AMBIGUOUS_PRINCIPAL` | Search returns multiple DNs | Non-unique identifier; requires investigation |
+| `UNKNOWN` | Cannot be classified | Requires internal investigation |
 
-Đây là taxonomy của ứng dụng, không phải một tập LDAP result code chuẩn. Một số provider có thể gom nhiều lỗi account thành `BadCredentialsException`; server khác có thể cung cấp diagnostic chi tiết. Chỉ phân loại sâu khi có nguồn dữ liệu đáng tin và adapter theo đúng directory product/version.
+This is an application taxonomy, not a standard set of LDAP result codes. Some providers collapse multiple account errors into `BadCredentialsException`; other servers provide detailed diagnostics. Only classify deeply when backed by a trusted data source and a product/version-specific adapter.
 
-### Ba kết quả cần phân biệt
+### Three Outcomes to Distinguish
 
-1. **Authentication failure do người dùng:** credential hoặc trạng thái account không cho phép bind.
-2. **Authentication unavailable do hạ tầng:** không thể kết nối hoặc xác minh với directory.
-3. **Authorization failure:** người dùng đã xác thực nhưng không có quyền truy cập tài nguyên.
+1. **User-driven authentication failure:** credentials or account state forbid binding.
+2. **Infrastructure-driven authentication unavailability:** unable to connect to or verify with the directory.
+3. **Authorization failure:** user is authenticated but lacks permission to access the resource.
 
-Không đổi lỗi hạ tầng thành “sai mật khẩu”. Điều đó làm người dùng hiểu sai, có thể kích hoạt quy trình reset password hoặc tăng số lần đăng nhập thất bại không cần thiết.
+Never turn an infrastructure failure into "wrong password". Doing so misleads users, may trigger password-reset flows, or needlessly increments failure counts.
 
-## 3. Phản hồi công khai nên giữ ổn định
+## 3. Keep Public Responses Consistent
 
-Đối với lỗi liên quan đến trạng thái hoặc credential của một tài khoản, dùng cùng một response:
+For errors related to an account's credentials or state, return the exact same response:
 
 ```json
 {
   "code": "AUTHENTICATION_FAILED",
-  "message": "Tên đăng nhập hoặc thông tin xác thực không hợp lệ."
+  "message": "Invalid username or credentials."
 }
 ```
 
-Dùng cùng contract cho các trường hợp:
+Use the same contract across these cases:
 
-- Username không tồn tại.
-- Password sai.
+- Username does not exist.
+- Wrong password.
 - Account locked.
 - Account disabled.
 - Account expired.
-- Password expired, nếu luồng đăng nhập hiện tại không hỗ trợ password-change challenge.
+- Password expired, if the current login flow does not support a password-change challenge.
 
-Không trả `404 User not found`, `423 Locked`, `403 Disabled` hoặc các mã riêng cho từng trạng thái trong endpoint đăng nhập công khai. Các trạng thái này có thể được hiển thị trong kênh quản trị đã xác thực và phân quyền.
+Never return `404 User not found`, `423 Locked`, `403 Disabled`, or state-specific codes on a public login endpoint. Those states may be shown inside an authenticated, authorized administrative channel.
 
-Một response chung không có nghĩa bỏ qua trạng thái thật. Backend vẫn ghi nhận category nội bộ để audit và hỗ trợ người dùng qua quy trình phù hợp.
+A generic response does not mean ignoring the real state. The backend still records the internal category for auditing and supports the user through the appropriate workflow.
 
-### Khi nào có thể trả thông báo khác?
+### When Can a Different Message Be Returned?
 
-Lỗi phụ thuộc hạ tầng có thể dùng response riêng, ví dụ:
+Infrastructure-dependency errors may use a distinct response, for example:
 
 ```json
 {
   "code": "AUTHENTICATION_UNAVAILABLE",
-  "message": "Hiện không thể xác thực. Vui lòng thử lại sau."
+  "message": "Authentication is currently unavailable. Please try again later."
 }
 ```
 
-Thông báo này cho biết dịch vụ tạm thời không sẵn sàng, không xác nhận username có tồn tại hay không. Không gửi hostname, exception class, LDAP result code hoặc diagnostic raw.
+This message indicates the service is temporarily unavailable without confirming whether the username exists. Never send hostnames, exception classes, LDAP result codes, or raw diagnostics.
 
-## 4. Chọn HTTP status theo loại lỗi
+## 4. Choosing HTTP Status Codes by Error Type
 
-Một quy ước có thể áp dụng cho REST API:
+A convention suitable for REST APIs:
 
-| HTTP status | Trường hợp | Response công khai |
+| HTTP status | Scenario | Public response |
 |---|---|---|
-| `400 Bad Request` | Request thiếu field bắt buộc hoặc sai định dạng | Lỗi input chung, không phản ánh trạng thái directory |
-| `401 Unauthorized` | Credential hoặc account không được chấp nhận | `AUTHENTICATION_FAILED` |
-| `403 Forbidden` | Đã xác thực nhưng không có quyền | Thông báo truy cập bị từ chối |
-| `429 Too Many Requests` | Rate limit hoặc throttling | Yêu cầu thử lại sau |
-| `503 Service Unavailable` | LDAP dependency hoặc authentication service tạm thời không sẵn sàng | `AUTHENTICATION_UNAVAILABLE` |
-| `500 Internal Server Error` | Lỗi ứng dụng ngoài dự kiến | Thông báo lỗi chung và request ID nếu có |
+| `400 Bad Request` | Request missing required field or malformed | Generic input error, not reflecting directory state |
+| `401 Unauthorized` | Credentials or account rejected | `AUTHENTICATION_FAILED` |
+| `403 Forbidden` | Authenticated but lacking permission | Access denied message |
+| `429 Too Many Requests` | Rate limiting or throttling | Ask caller to retry later |
+| `503 Service Unavailable` | LDAP dependency or auth service temporarily down | `AUTHENTICATION_UNAVAILABLE` |
+| `500 Internal Server Error` | Unexpected application error | Generic error message and request ID if present |
 
-Không dùng status `401` cho mọi lỗi LDAP bất kể nguyên nhân. Nếu LDAP server mất kết nối nhưng API trả “sai mật khẩu”, client có thể yêu cầu đổi password và người vận hành khó nhận ra sự cố hạ tầng.
+Never return `401` for every LDAP error regardless of cause. If the LDAP server loses connectivity and the API returns "wrong password", clients may initiate password resets and operators struggle to spot the infrastructure outage.
 
-Ngược lại, không trả `503` cho account locked hay user không tồn tại. Các lỗi này là kết quả xác thực của principal, không phải directory outage.
+Conversely, never return `503` for a locked account or non-existent user. Those errors are principal authentication outcomes, not directory outages.
 
-HTTP status là một phần của public contract. Hãy kiểm thử body, status và header cùng nhau; chỉ kiểm tra nội dung message là chưa đủ.
+HTTP status codes are part of the public contract. Test the body, status, and headers together; checking the message text alone is insufficient.
 
-## 5. Luồng Spring Security: ai xử lý lỗi ở đâu?
+## 5. Spring Security Flow: Who Handles Errors Where?
 
-Trong servlet authentication, luồng phổ biến gồm:
+In servlet authentication, the typical flow includes:
 
 ```text
 HTTP login request
@@ -140,37 +140,37 @@ LdapAuthenticationProvider
 LdapAuthenticator
 (search DN / bind user)
        │
-       ├── thành công → Authentication → SecurityContext
+       ├── success → Authentication → SecurityContext
        │
-       └── thất bại → AuthenticationException
+       └── failure → AuthenticationException
                             │
                             ▼
                   AuthenticationFailureHandler
                             │
                             ▼
-                  Public response ổn định
+                  Consistent public response
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Components have distinct responsibilities:
 
-- `AuthenticationProvider` thực hiện một loại xác thực.
-- `ProviderManager` điều phối các provider.
-- `LdapAuthenticationProvider` dùng `LdapAuthenticator` để xác thực và `LdapAuthoritiesPopulator` để lấy authorities.
-- `AuthenticationFailureHandler` xử lý phản hồi khi authentication filter thất bại.
-- `AuthenticationEventPublisher` có thể phát event để listener ghi nhận kết quả nội bộ.
+- `AuthenticationProvider` executes one authentication mechanism.
+- `ProviderManager` coordinates providers.
+- `LdapAuthenticationProvider` uses `LdapAuthenticator` to authenticate and `LdapAuthoritiesPopulator` to load authorities.
+- `AuthenticationFailureHandler` produces the response when an authentication filter fails.
+- `AuthenticationEventPublisher` can publish events so listeners record internal outcomes.
 
-**Không đặt logic hiển thị lỗi LDAP rải rác trong repository, controller và mapper.** Provider/service nên phân loại nguyên nhân nội bộ; failure handler quyết định public response.
+**Never scatter LDAP error-presentation logic across repositories, controllers, and mappers.** Providers/services should classify internal causes; the failure handler decides the public response.
 
-## 6. Spring Security LDAP không đọc password từ directory để so sánh
+## 6. Spring Security LDAP Does Not Read Passwords from the Directory to Compare
 
-Với bind authentication, ứng dụng gửi credential người dùng tới LDAP server qua kết nối được bảo vệ. Server thực hiện xác minh. Spring Security LDAP dùng `LdapAuthenticator`; nó không dựa vào `UserDetailsService` để đọc password hoặc hash password từ LDAP rồi tự so sánh.
+With bind authentication, the application sends the user's credentials to the LDAP server over a secured connection. The server performs verification. Spring Security LDAP uses `LdapAuthenticator`; it does not rely on `UserDetailsService` to read passwords or hashes from LDAP and compare them locally.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Ứng dụng không nên đọc `userPassword` hoặc attribute tương tự để tự xác minh password.
-2. Một số trạng thái account hoặc diagnostic chỉ được biết qua kết quả bind, response control hoặc thuộc tính server-specific mà service account được phép đọc.
+1. The application should not read `userPassword` or similar attributes to verify passwords itself.
+2. Some account states or diagnostics are known only from the bind outcome, response controls, or server-specific attributes readable by the service account.
 
-Ví dụ cấu hình bind theo search filter:
+Search-filter bind configuration example:
 
 ```java
 @Bean
@@ -188,29 +188,29 @@ AuthenticationManager ldapAuthenticationManager(
 }
 ```
 
-Đoạn code cấu hình cơ chế search user rồi bind. Nó không tự đảm bảo mọi diagnostic của AD/OpenLDAP sẽ được giữ nguyên hoặc map thành exception cụ thể. Hành vi phụ thuộc server, client provider và phiên bản Spring Security/Spring LDAP.
+This snippet configures user search followed by bind. It does not guarantee that all AD/OpenLDAP diagnostics are preserved or mapped to specific exceptions. Behavior depends on the server, client provider, and Spring Security/Spring LDAP versions.
 
-## 7. Phân biệt AuthenticationFailureHandler, AuthenticationEntryPoint và AccessDeniedHandler
+## 7. Distinguishing `AuthenticationFailureHandler`, `AuthenticationEntryPoint`, and `AccessDeniedHandler`
 
-Ba thành phần này thường bị dùng nhầm:
+These three components are often confused:
 
-| Thành phần | Khi nào chạy? | Trách nhiệm |
+| Component | When does it run? | Responsibility |
 |---|---|---|
-| `AuthenticationFailureHandler` | Authentication filter nhận credential nhưng xác thực thất bại | Xử lý kết quả login failure |
-| `AuthenticationEntryPoint` | Request cần authentication nhưng caller chưa được xác thực | Yêu cầu credential hoặc trả challenge/401 |
-| `AccessDeniedHandler` | Caller đã xác thực nhưng không đủ quyền | Trả 403 hoặc xử lý access denied |
+| `AuthenticationFailureHandler` | Authentication filter received credentials, but authentication failed | Handles login failure response |
+| `AuthenticationEntryPoint` | Request requires authentication, but caller is unauthenticated | Requests credentials or returns challenge/401 |
+| `AccessDeniedHandler` | Caller is authenticated, but lacks permission | Returns 403 or handles access denied |
 
-Ví dụ:
+Examples:
 
-- `POST /login` với password sai: `AuthenticationFailureHandler`.
-- `GET /api/private` không có token/session: `AuthenticationEntryPoint`.
-- User đã đăng nhập nhưng không có `ROLE_ADMIN`: `AccessDeniedHandler`.
+- `POST /login` with a wrong password: `AuthenticationFailureHandler`.
+- `GET /api/private` with no token/session: `AuthenticationEntryPoint`.
+- Logged-in user lacking `ROLE_ADMIN`: `AccessDeniedHandler`.
 
-Nếu dùng `AuthenticationEntryPoint` để xử lý mọi login failure, có thể làm mất phân biệt giữa credential submission và request truy cập tài nguyên được bảo vệ.
+Using `AuthenticationEntryPoint` for every login failure can blur the distinction between credential submission and unauthenticated access to a protected resource.
 
-## 8. Cấu hình failure handler trả JSON chung
+## 8. Configuring a Failure Handler Returning Consistent JSON
 
-Ví dụ sau dùng `AuthenticationFailureHandler` để trả JSON cho form login hoặc authentication filter tương ứng:
+The following example uses `AuthenticationFailureHandler` to return JSON for form login or a matching authentication filter:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -260,10 +260,10 @@ public final class PublicLoginFailureHandler
         LoginFailureResponse body = unavailable
                 ? new LoginFailureResponse(
                         "AUTHENTICATION_UNAVAILABLE",
-                        "Hiện không thể xác thực. Vui lòng thử lại sau.")
+                        "Authentication is currently unavailable. Please try again later.")
                 : new LoginFailureResponse(
                         "AUTHENTICATION_FAILED",
-                        "Tên đăng nhập hoặc thông tin xác thực không hợp lệ.");
+                        "Invalid username or credentials.");
 
         objectMapper.writeValue(response.getOutputStream(), body);
     }
@@ -272,21 +272,21 @@ public final class PublicLoginFailureHandler
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Handler không trả `exception.getMessage()`.
-- Handler không đọc raw LDAP diagnostic để tạo message.
-- Các trạng thái user-level có cùng body và status.
-- Lỗi dependency được phân loại thành `503` bằng classifier có kiểm soát.
-- `Cache-Control: no-store` tránh lưu response đăng nhập trong cache thông thường.
+- The handler never returns `exception.getMessage()`.
+- The handler never reads raw LDAP diagnostics to build messages.
+- All user-level states return the exact same body and status.
+- Dependency outages are classified as `503` through a controlled classifier.
+- `Cache-Control: no-store` prevents login responses from being stored in standard caches.
 
-Nếu endpoint là REST login tự viết thay vì filter form login, cần tích hợp cùng policy vào authentication flow của endpoint. Không gọi `AuthenticationFailureHandler` từ mọi controller một cách tùy tiện; hãy dùng filter hoặc một service/response mapper dùng chung, có test rõ ràng.
+If the endpoint is a custom REST login controller rather than a form-login filter, enforce the exact same policy in that endpoint's authentication flow. Never call `AuthenticationFailureHandler` arbitrarily from every controller; use a filter or a shared, well-tested response mapper/service.
 
-## 9. Phân loại lỗi hạ tầng bằng allowlist nguyên nhân
+## 9. Classifying Infrastructure Failures via a Cause Allowlist
 
-Một classifier không nên suy luận lỗi từ chuỗi message. Hãy kiểm tra exception type/cause đã biết và những exception mà provider thực sự phát ra trong phiên bản đang dùng.
+A classifier must not infer errors from message strings. Inspect known exception types/causes and the exceptions actually thrown by the provider in your target version.
 
-Ví dụ minh họa cho một số lỗi transport:
+Illustrative example for common transport errors:
 
 ```java
 import javax.naming.CommunicationException;
@@ -327,31 +327,31 @@ public final class LoginFailureClassifier {
 }
 ```
 
-Đây là điểm bắt đầu, không phải classifier dùng nguyên xi cho mọi hệ thống. Một số provider bọc exception trong loại khác; một số lỗi TLS là lỗi cấu hình cần xử lý như incident thay vì retry. Hãy kiểm tra cause chain của đúng client/provider, viết test cho từng tình huống và mở rộng allowlist theo bằng chứng.
+This is a starting point, not a turnkey classifier for every system. Some providers wrap exceptions in different types; some TLS errors are configuration incidents that need immediate remediation rather than retries. Inspect the cause chain of your exact client/provider, write tests for each scenario, and expand the allowlist based on evidence.
 
-Không làm:
+Never do this:
 
 ```java
-// Không an toàn và không ổn định giữa các version/server.
+// Unsafe and unstable across versions/servers.
 if (exception.getMessage().contains("49")) {
     return false;
 }
 ```
 
-Message có thể được dịch, thay đổi, bị provider rút gọn hoặc chứa dữ liệu nhạy cảm. Dùng exception type, LDAP result code/control có cấu trúc hoặc adapter vendor-specific; nếu không đủ bằng chứng, phân loại `UNKNOWN`.
+Messages can be localized, altered, truncated by providers, or contain sensitive data. Rely on exception types, structured LDAP result codes/controls, or vendor-specific adapters; without clear evidence, classify as `UNKNOWN`.
 
-## 10. Không để exception chi tiết đi thẳng tới HTTP
+## 10. Never Let Detailed Exceptions Reach HTTP Directly
 
-Các anti-pattern thường gặp:
+Common anti-patterns:
 
 ```java
-// Không trả nguyên message nội bộ cho client.
+// Never return the internal message directly to the client.
 return ResponseEntity.status(401)
         .body(exception.getMessage());
 ```
 
 ```java
-// Không đưa raw cause vào JSON.
+// Never put the raw cause into JSON.
 return ResponseEntity.status(401)
         .body(Map.of(
                 "error", exception.toString(),
@@ -359,24 +359,24 @@ return ResponseEntity.status(401)
 ```
 
 ```java
-// Không chuyển diagnostic LDAP thành mã công khai trực tiếp.
+// Never turn LDAP diagnostics directly into public codes.
 return ResponseEntity.status(401)
         .body(Map.of("ldapError", ldapResult.getDiagnosticMessage()));
 ```
 
-Thay vào đó, tạo một lớp chuyển đổi có allowlist:
+Instead, introduce an allowlisted translation layer:
 
-- Nhận exception hoặc failure category nội bộ.
-- Phân loại thành `AUTHENTICATION_FAILED`, `AUTHENTICATION_UNAVAILABLE` hoặc lỗi public contract đã định.
-- Chỉ chọn status code và message từ hằng số.
-- Tạo request/correlation ID từ middleware tin cậy.
-- Ghi diagnostic nội bộ ở sink được bảo vệ.
+- Accepts the exception or internal failure category.
+- Classifies into `AUTHENTICATION_FAILED`, `AUTHENTICATION_UNAVAILABLE`, or a defined public contract error.
+- Picks status codes and messages strictly from constants.
+- Generates or binds a request/correlation ID from trusted middleware.
+- Writes internal diagnostics to a protected sink.
 
-Không serialize toàn bộ `AuthenticationException`, `Authentication`, `DirContext`, `NamingException` hoặc `LdapResult` vào response.
+Never serialize full `AuthenticationException`, `Authentication`, `DirContext`, `NamingException`, or `LdapResult` objects into responses.
 
-## 11. Giữ diagnostic nội bộ có cấu trúc
+## 11. Keeping Internal Diagnostics Structured
 
-Một record nội bộ có thể biểu diễn những gì vận hành cần:
+An internal record can capture what operations need:
 
 ```java
 public enum DirectoryFailureCategory {
@@ -402,45 +402,45 @@ public record AuthenticationDiagnostic(
 ) {}
 ```
 
-Các field này giúp trả lời:
+These fields help answer:
 
-- Lỗi xảy ra ở search DN, user bind hay group lookup?
-- Directory logical alias nào gặp sự cố?
-- Có phải lỗi transport, TLS, account state hay credential?
-- Request nào tương ứng với log/trace?
-- Adapter nào đã phân loại lỗi?
+- Did the failure occur during DN search, user bind, or group lookup?
+- Which logical directory alias encountered the issue?
+- Was it transport, TLS, account state, or credentials?
+- Which request corresponds to the log/trace?
+- Which adapter classified the failure?
 
-Không cần đưa toàn bộ diagnostic LDAP vào record. Nếu cần điều tra sâu, có thể lưu result code đã chuẩn hóa hoặc mã vendor đã xác minh trong hệ thống log có quyền truy cập riêng.
+You do not need to stuff the entire LDAP diagnostic into the record. For deep investigation, store normalized result codes or verified vendor codes in a separately access-controlled log store.
 
-## 12. Ánh xạ diagnostic theo server/version
+## 12. Mapping Diagnostics by Server and Version
 
-Một directory server có thể cung cấp mã hoặc control riêng. Ví dụ Active Directory có thể trả result code `invalidCredentials` cùng diagnostic `data` code; OpenLDAP có thể hỗ trợ Password Policy response control khi ppolicy overlay được cấu hình.
+Directory servers may expose proprietary codes or controls. For instance, Active Directory can return result code `invalidCredentials` alongside a diagnostic `data` code; OpenLDAP can return a Password Policy response control when the `ppolicy` overlay is active.
 
-Quy trình phân loại nên là:
+The classification process should follow:
 
-1. Xác định product và version của directory.
-2. Xác minh diagnostic/control thực tế bằng integration test.
-3. Tạo adapter riêng cho server đó.
-4. Map tín hiệu đã xác minh sang failure category nội bộ.
-5. Giữ `UNKNOWN` nếu diagnostic thiếu, không hợp lệ hoặc không được expose.
-6. Không để adapter thay đổi public response trực tiếp.
+1. Identify the directory product and version.
+2. Verify real diagnostics/controls with integration tests.
+3. Build a dedicated adapter for that server.
+4. Map verified signals onto internal failure categories.
+5. Keep `UNKNOWN` if diagnostics are missing, invalid, or unexposed.
+6. Never let the adapter alter the public response directly.
 
-Ví dụ mapping khái niệm:
+Conceptual mapping example:
 
-| Tín hiệu nội bộ đã xác minh | Category nội bộ |
+| Verified internal signal | Internal category |
 |---|---|
-| AD diagnostic code đã xác minh cho locked | `ACCOUNT_LOCKED` |
-| AD diagnostic code đã xác minh cho disabled | `ACCOUNT_DISABLED` |
-| Ppolicy response xác nhận password expired | `PASSWORD_EXPIRED` |
-| Connection timeout đến LDAP | `DIRECTORY_UNAVAILABLE` |
+| Verified AD diagnostic code for locked | `ACCOUNT_LOCKED` |
+| Verified AD diagnostic code for disabled | `ACCOUNT_DISABLED` |
+| Ppolicy response confirming password expired | `PASSWORD_EXPIRED` |
+| Connection timeout to LDAP | `DIRECTORY_UNAVAILABLE` |
 | TLS certificate/hostname validation failure | `TLS_FAILURE` |
-| Không hiểu response | `UNKNOWN` |
+| Unrecognized response | `UNKNOWN` |
 
-Các mã vendor không phải LDAP result code portable. Không copy bảng mã từ một môi trường AD sang OpenLDAP hoặc một sản phẩm khác. Đặc biệt, đừng parse chuỗi diagnostic bằng regex chung trong controller.
+Vendor codes are not portable LDAP result codes. Never copy a code table from an AD environment to OpenLDAP or another product. In particular, never parse diagnostic strings with generic regexes inside controllers.
 
-## 13. Dùng Authentication Events cho quan sát nội bộ
+## 13. Using Authentication Events for Internal Observability
 
-Spring Security có authentication events cho thành công và thất bại. Một số failure events gồm:
+Spring Security provides authentication events for both successes and failures. Common failure events include:
 
 - `AuthenticationFailureBadCredentialsEvent`.
 - `AuthenticationFailureLockedEvent`.
@@ -450,9 +450,9 @@ Spring Security có authentication events cho thành công và thất bại. M�
 - `AuthenticationFailureServiceExceptionEvent`.
 - `AuthenticationFailureProviderNotFoundEvent`.
 
-Các event này có thể hỗ trợ metrics, audit và cảnh báo. Chúng phản ánh loại exception mà `AuthenticationManager` phát ra; chúng không đảm bảo provider đã phân biệt mọi diagnostic vendor-specific của LDAP.
+These events support metrics, auditing, and alerting. They reflect the exception types emitted by `AuthenticationManager`; they do not guarantee the provider already distinguished every vendor-specific LDAP diagnostic.
 
-Để publish event, có thể cấu hình `DefaultAuthenticationEventPublisher` với Spring `ApplicationEventPublisher` theo tài liệu Spring Security:
+To publish events, configure `DefaultAuthenticationEventPublisher` with Spring's `ApplicationEventPublisher` per Spring Security documentation:
 
 ```java
 @Bean
@@ -464,11 +464,11 @@ AuthenticationEventPublisher authenticationEventPublisher(
 }
 ```
 
-Đảm bảo publisher được gắn vào `AuthenticationManager`/`ProviderManager` thực tế của ứng dụng. Cách cấu hình cụ thể phụ thuộc cách bạn tạo manager (auto-configuration, DSL hay factory riêng).
+Ensure the publisher is attached to the application's actual `AuthenticationManager`/`ProviderManager`. Exact wiring depends on how your manager is built (auto-configuration, DSL, or custom factory).
 
-## 14. Listener ghi audit mà không lộ credential
+## 14. Audit Listeners That Do Not Leak Credentials
 
-Một listener có thể ghi nhận failure event:
+A listener can record failure events:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -500,152 +500,152 @@ public final class AuthenticationAuditListener {
 }
 ```
 
-Ví dụ dùng HMAC có khóa để tạo subject reference ổn định cho audit. Không dùng plain hash của username nếu có thể dò ngược bằng dictionary. Khóa HMAC cần được bảo vệ và có quy trình rotation.
+This example uses a keyed HMAC to build a stable subject reference for audits. Never use an unsalted plain hash of a username if dictionary reversal is possible. Protect the HMAC key and rotate it periodically.
 
-Trong hệ thống thật, bổ sung request ID, logical directory alias, operation và timestamp. Không log `event.toString()`, toàn bộ `Authentication` hoặc `event.getException().getMessage()` vì các object này có thể chứa credential hoặc dữ liệu nhạy cảm.
+In production systems, add the request ID, logical directory alias, operation, and timestamp. Never log `event.toString()`, the entire `Authentication`, or `event.getException().getMessage()`, as these objects may hold credentials or sensitive data.
 
-## 15. Những gì không được ghi vào log/trace/metric
+## 15. What Must Never Be Written to Logs, Traces, or Metrics
 
-| Dữ liệu | Cách xử lý |
+| Data | How to handle |
 |---|---|
-| Password người dùng | Tuyệt đối không ghi |
-| Service account password | Tuyệt đối không ghi |
-| `Authentication.getCredentials()` | Không log hoặc đưa vào trace |
-| Raw LDAP filter chứa input | Không log nguyên văn; redact hoặc log template đã chuẩn hóa |
-| Full DN | Chỉ ghi nếu thực sự cần, giới hạn quyền và retention |
-| Raw vendor diagnostic | Chỉ lưu ở sink hạn chế, đã scrub; ưu tiên mã đã chuẩn hóa |
-| Username/email | Hạn chế; dùng keyed pseudonymous reference khi phù hợp |
-| LDAP hostname/IP nội bộ | Dùng logical alias trong log phổ thông |
-| Exception message | Kiểm tra và scrub trước khi ghi |
-| Session ID/token | Không ghi raw token; chỉ ghi identifier an toàn nếu cần |
+| User password | Strictly never log |
+| Service account password | Strictly never log |
+| `Authentication.getCredentials()` | Never log or attach to traces |
+| Raw LDAP filter containing user input | Never log verbatim; redact or log normalized template |
+| Full DN | Log only when strictly required, with restricted access and retention |
+| Raw vendor diagnostics | Store only scrubbed values in restricted sinks; prefer normalized codes |
+| Username/email | Minimize; use keyed pseudonymous references where suitable |
+| Internal LDAP hostname/IP | Use logical aliases in general logs |
+| Exception message | Inspect and scrub before logging |
+| Session ID/token | Never log raw tokens; log safe identifiers if needed |
 
-### Metrics phải có cardinality thấp
+### Metrics Must Have Low Cardinality
 
-Không dùng username, DN, email, IP hoặc request ID làm metric label. Chúng tạo cardinality rất lớn và có thể làm lộ dữ liệu cá nhân.
+Never use usernames, DNs, emails, IPs, or request IDs as metric labels. They create huge cardinality and can leak personal data.
 
-Label phù hợp hơn:
+Better labels:
 
 - `outcome=success|failure|unavailable`.
 - `category=bad_credentials|locked|directory_unavailable|unknown`.
 - `operation=search|bind|group_lookup`.
 - `directory=primary|secondary`.
 
-Metrics giúp phát hiện tỷ lệ lỗi tăng; audit log giúp điều tra từng request. Hai loại dữ liệu có mục đích và retention khác nhau.
+Metrics detect rising error rates; audit logs investigate individual requests. The two datasets have different purposes and retention periods.
 
-## 16. Correlation ID nối public response với log nội bộ
+## 16. Correlation IDs Linking Public Responses to Internal Logs
 
-Khi response cần hỗ trợ người dùng liên hệ helpdesk, có thể trả một request ID do server tạo:
+When a response needs to help users contact a helpdesk, return a server-generated request ID:
 
 ```json
 {
   "code": "AUTHENTICATION_UNAVAILABLE",
-  "message": "Hiện không thể xác thực. Vui lòng thử lại sau.",
+  "message": "Authentication is currently unavailable. Please try again later.",
   "requestId": "01JQ..."
 }
 ```
 
-ID này chỉ là tham chiếu để tra cứu, không chứa username, DN, host hoặc error code. Server ghi cùng ID trong structured log, trace và audit event.
+This ID is strictly a lookup reference containing no username, DN, host, or error code. The server writes the exact same ID to structured logs, traces, and audit events.
 
-Không tin một correlation ID tùy ý do client gửi rồi dùng nó làm định danh duy nhất. Nếu chấp nhận request ID từ gateway, phải xác minh gateway là nguồn tin cậy và chuẩn hóa giá trị. Nếu không, tạo ID phía server.
+Never trust an arbitrary client-supplied correlation ID as the sole identifier. If accepting a request ID from a gateway, verify the gateway is trusted and normalize the value; otherwise generate it server-side.
 
-Không đưa exception message vào trường request ID hoặc mã lỗi.
+Never put exception messages into the request ID or error code fields.
 
-## 17. Chống account enumeration và timing side-channel
+## 17. Preventing Account Enumeration and Timing Side-Channels
 
-Cùng response body/status là cần thiết nhưng chưa đủ. Kẻ tấn công còn có thể so sánh thời gian phản hồi.
+Identical response bodies and status codes are necessary but insufficient. Attackers can also compare response times.
 
-Ví dụ:
+For example:
 
-- User không tồn tại: search trả ngay.
-- User tồn tại: search xong mới bind, mất thêm thời gian.
-- User locked: server trả diagnostic sớm.
-- Directory unavailable: timeout vài giây.
+- Non-existent user: search returns immediately.
+- Existing user: search completes and then bind runs, taking longer.
+- Locked user: server returns a diagnostic early.
+- Directory unavailable: times out after several seconds.
 
-Không thể bảo đảm mọi request có thời gian tuyệt đối bằng nhau vì network, server load và policy khác nhau. Tuy vậy, có thể giảm tín hiệu dễ khai thác:
+You cannot guarantee identical wall-clock timing for every request because of network, server load, and policies. Still, you can reduce exploitable signals:
 
-1. Dùng cùng message/status cho user-not-found, bad-password và account-state failures.
-2. Không thực hiện truy vấn status bổ sung chỉ để tạo response khác cho một username.
-3. Tránh trả chi tiết theo từng nhánh exception.
-4. Áp dụng rate limit theo IP, client và subject reference đã chuẩn hóa.
-5. Theo dõi phân bố latency để phát hiện chênh lệch quá rõ.
-6. Không thêm delay cố định lớn một cách máy móc; nó có thể tạo DoS và làm tăng tải.
-7. Không xác nhận account tồn tại qua endpoint “check username” công khai.
+1. Use the same message/status for user-not-found, bad-password, and account-state failures.
+2. Never run extra status queries solely to produce a different response for a given username.
+3. Avoid branching public details by exception subtype.
+4. Apply rate limiting by IP, client, and normalized subject reference.
+5. Monitor latency distributions to spot glaring discrepancies.
+6. Never add huge fixed sleeps mechanically; that creates DoS vectors and inflates load.
+7. Never confirm account existence via a public "check username" endpoint.
 
-Rate limit phải phối hợp với lockout policy của LDAP. Một lần nhập sai không nên kích hoạt retry tự động nhiều lần; ứng dụng không được khuếch đại lockout bằng retry loop.
+Rate limiting must coordinate with LDAP's lockout policy. A single mistyped password must not trigger multiple automatic retries; the application must never amplify lockouts with retry loops.
 
-## 18. Password expired và account locked cần luồng hỗ trợ riêng
+## 18. Expired Passwords and Locked Accounts Need Dedicated Support Flows
 
-Response đăng nhập công khai có thể trung tính, nhưng sản phẩm vẫn cần hỗ trợ người dùng hợp lệ:
+Public login responses stay neutral, yet products still need to assist legitimate users:
 
-- Password expired: cung cấp quy trình đổi password sau khi xác minh danh tính qua kênh được phép.
-- Must change password: không cấp session đầy đủ trước khi hoàn tất bước đổi password theo policy.
-- Account locked: hướng dẫn liên hệ helpdesk hoặc chờ lockout duration theo policy, nhưng không xác nhận account đang locked chỉ từ public login response.
-- Account disabled/expired: workflow HR/IAM hoặc directory admin xử lý.
-- Directory unavailable: thông báo thử lại sau, không yêu cầu đổi password.
+- Password expired: provide a password-change workflow after verifying identity over an approved channel.
+- Must change password: do not issue a full session until the policy password change finishes.
+- Account locked: instruct users to contact the helpdesk or wait out the lockout duration per policy, without confirming lockout status from the public login response alone.
+- Account disabled/expired: handled by HR/IAM or directory admin workflows.
+- Directory unavailable: advise retrying later without prompting for a password change.
 
-Một endpoint reset password cũng không nên trả “username này không tồn tại”. Với request reset, có thể dùng response chung như “Nếu tài khoản đủ điều kiện, hướng dẫn sẽ được gửi qua kênh đã đăng ký.” Cách gửi thông báo và chống lạm dụng cần được thiết kế riêng.
+A password-reset endpoint must likewise never return "this username does not exist". Use a generic response such as "If the account is eligible, instructions will be sent via the registered channel." Notification delivery and abuse prevention must be designed separately.
 
-## 19. Tách lỗi authentication khỏi lỗi authorization
+## 19. Separating Authentication Errors from Authorization Errors
 
-Sau khi bind thành công, Spring Security có thể tạo `Authentication` và đặt nó vào `SecurityContext`. Authorities thường được lấy từ group lookup hoặc mapper.
+After a successful bind, Spring Security can create an `Authentication` and place it into `SecurityContext`. Authorities usually come from group lookup or a mapper.
 
-Nếu user đã đăng nhập nhưng truy cập chức năng không có quyền:
+If a logged-in user accesses a feature without permission:
 
-- Đây là authorization failure.
-- Không ghi nhận như password sai.
-- Không tăng bộ đếm login failure.
-- Dùng `AccessDeniedHandler` cho HTTP 403.
-- Audit resource/action bị từ chối theo policy.
+- This is an authorization failure.
+- Do not record it as a wrong password.
+- Do not increment login failure counters.
+- Use `AccessDeniedHandler` for HTTP 403.
+- Audit the denied resource/action per policy.
 
-Ngược lại, request chưa được xác thực truy cập tài nguyên bảo vệ sẽ đi qua `AuthenticationEntryPoint`. Phân biệt rõ hai trường hợp giúp log và metrics không làm sai tỷ lệ authentication failure.
+Conversely, unauthenticated requests hitting protected resources go through `AuthenticationEntryPoint`. Keeping these two cases distinct prevents logs and metrics from distorting authentication failure rates.
 
-## 20. Kiểm thử public contract và internal diagnostics
+## 20. Testing the Public Contract and Internal Diagnostics
 
-Kiểm thử phải chứng minh cả hai phía: client không nhận chi tiết nhạy cảm, còn vận hành vẫn nhận category đủ dùng.
+Tests must prove both sides: clients receive no sensitive details, while operations still receive actionable categories.
 
-### 20.1 Ma trận phản hồi công khai
+### 20.1 Public Response Matrix
 
-| Tình huống | HTTP | Code công khai | Có lộ trạng thái account? |
+| Scenario | HTTP | Public code | Leaks account state? |
 |---|---:|---|---|
-| User không tồn tại | 401 | `AUTHENTICATION_FAILED` | Không |
-| Password sai | 401 | `AUTHENTICATION_FAILED` | Không |
-| Account locked | 401 | `AUTHENTICATION_FAILED` | Không |
-| Account disabled | 401 | `AUTHENTICATION_FAILED` | Không |
-| Account expired | 401 | `AUTHENTICATION_FAILED` | Không |
-| Password expired | 401 hoặc flow challenge đã xác minh | Theo contract chung | Không lộ trước khi xác minh |
-| LDAP timeout | 503 | `AUTHENTICATION_UNAVAILABLE` | Không |
-| TLS trust failure | 503 hoặc lỗi dịch vụ theo policy | `AUTHENTICATION_UNAVAILABLE` | Không |
-| User đã đăng nhập nhưng thiếu role | 403 | `ACCESS_DENIED` | Không liên quan account state |
-| Rate limit | 429 | `TOO_MANY_REQUESTS` | Không |
+| User does not exist | 401 | `AUTHENTICATION_FAILED` | No |
+| Wrong password | 401 | `AUTHENTICATION_FAILED` | No |
+| Account locked | 401 | `AUTHENTICATION_FAILED` | No |
+| Account disabled | 401 | `AUTHENTICATION_FAILED` | No |
+| Account expired | 401 | `AUTHENTICATION_FAILED` | No |
+| Password expired | 401 or verified challenge flow | Per common contract | Not leaked before verification |
+| LDAP timeout | 503 | `AUTHENTICATION_UNAVAILABLE` | No |
+| TLS trust failure | 503 or service error per policy | `AUTHENTICATION_UNAVAILABLE` | No |
+| Logged-in user missing role | 403 | `ACCESS_DENIED` | Unrelated to account state |
+| Rate limit | 429 | `TOO_MANY_REQUESTS` | No |
 
-### 20.2 Unit test cho handler
+### 20.2 Unit Tests for the Handler
 
-Các assertion nên bao gồm:
+Assertions should cover:
 
-- Body của bad credentials và locked account giống nhau.
-- Body của user-not-found và disabled account giống nhau.
-- Không có `exception.getMessage()` trong JSON.
-- Không có raw DN, hostname, LDAP result code hoặc diagnostic.
-- `Cache-Control` là `no-store`.
-- Directory unavailable trả status/body theo contract đã chọn.
-- Cause chain không nhận diện được thì đi vào fallback an toàn, không tự phân loại từ message.
+- Responses for bad credentials and locked accounts have identical bodies.
+- Responses for user-not-found and disabled accounts have identical bodies.
+- No `exception.getMessage()` appears in JSON.
+- No raw DN, hostname, LDAP result code, or diagnostic appears.
+- `Cache-Control` is `no-store`.
+- Directory unavailable returns the chosen contract status/body.
+- Unrecognized cause chains fall back safely without guessing from message strings.
 
-### 20.3 Integration test với LDAP server
+### 20.3 Integration Tests with an LDAP Server
 
-Chuẩn bị user active, locked, disabled và expired trong lab phù hợp:
+Provision active, locked, disabled, and expired test users in a suitable lab:
 
-1. Thử user không tồn tại và password sai; so sánh status/body/header.
-2. Thử account locked và disabled; xác minh public response không phân biệt.
-3. Gây timeout hoặc dừng test directory; xác minh lỗi dependency không bị báo là password sai.
-4. Thử TLS với truststore/hostname sai; xác minh không có credential bị log.
-5. Cấu hình service account thiếu quyền search; xác minh internal category là configuration/ACL issue, public response không lộ chi tiết.
-6. Kiểm tra event publisher phát event khi đã cấu hình.
-7. Kiểm tra listener không log credentials, raw authentication object hoặc raw diagnostic.
-8. Thử rate limit và lockout policy để tránh retry khuếch đại failure.
-9. So sánh response time ở mức phân bố; tìm chênh lệch quá rõ có thể dùng để enumerate.
-10. Kiểm tra request ID xuất hiện trong response và internal log nhưng không chứa dữ liệu người dùng.
+1. Test non-existent user and wrong password; compare status, body, and headers.
+2. Test locked and disabled accounts; verify public responses are indistinguishable.
+3. Induce a timeout or stop the test directory; verify dependency errors are not reported as wrong passwords.
+4. Test TLS with an invalid truststore/hostname; verify no credentials are logged.
+5. Configure a service account lacking search permissions; verify the internal category is a configuration/ACL issue while the public response leaks nothing.
+6. Verify the event publisher emits events when configured.
+7. Verify listeners never log credentials, raw authentication objects, or raw diagnostics.
+8. Exercise rate limits and lockout policies to confirm retries do not amplify failures.
+9. Compare response-time distributions; check for obvious gaps usable for enumeration.
+10. Verify the request ID appears in both the response and internal logs without embedding user data.
 
-### 20.4 Ví dụ test contract
+### 20.4 Contract Test Example
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -658,53 +658,53 @@ class PublicLoginResponsePolicyTest {
     void userSpecificFailuresUseSamePublicCode() {
         var badCredentials = new LoginFailureResponse(
                 "AUTHENTICATION_FAILED",
-                "Tên đăng nhập hoặc thông tin xác thực không hợp lệ.");
+                "Invalid username or credentials.");
 
         var lockedAccount = new LoginFailureResponse(
                 "AUTHENTICATION_FAILED",
-                "Tên đăng nhập hoặc thông tin xác thực không hợp lệ.");
+                "Invalid username or credentials.");
 
         assertEquals(badCredentials, lockedAccount);
     }
 }
 ```
 
-Test trên minh họa contract object. Trong dự án thật, nên test trực tiếp HTTP response của failure handler và kiểm tra cả status, body, header.
+This test illustrates the contract object. In a real project, test the failure handler's HTTP response directly and verify status, body, and headers.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-Trước khi phát hành luồng đăng nhập LDAP:
+Before releasing the LDAP login flow:
 
-- [ ] Phân biệt credential/account failure, directory unavailable và authorization failure.
-- [ ] Dùng cùng public response cho user-not-found, bad-password, locked, disabled và expired.
-- [ ] Không trả `exception.getMessage()`, raw LDAP diagnostic hoặc full DN.
-- [ ] Dùng `AuthenticationFailureHandler` cho login filter failure.
-- [ ] Dùng `AuthenticationEntryPoint` cho request chưa xác thực và `AccessDeniedHandler` cho authorization failure.
-- [ ] Không nhầm web login failure với directory dependency outage.
-- [ ] Phân loại lỗi hạ tầng bằng exception/control đã xác minh, không parse message tùy tiện.
-- [ ] Có adapter riêng cho AD/OpenLDAP và fallback `UNKNOWN`.
-- [ ] Publish authentication events nếu cần audit/metrics; xác minh publisher được gắn vào manager thực tế.
-- [ ] Listener không log raw `Authentication`, credentials hoặc exception message.
-- [ ] Dùng structured log với request ID, operation và category nội bộ.
-- [ ] Hạn chế username/DN; dùng keyed pseudonymous reference khi phù hợp.
-- [ ] Không dùng PII/request ID làm metric labels.
-- [ ] Có rate limit và kiểm soát retry để tránh lockout amplification.
-- [ ] Có quy trình password reset/unlock/enable được xác minh và phân quyền.
-- [ ] Có test response equality giữa các trạng thái account.
-- [ ] Có integration test với directory server, TLS, ACL và outage.
-- [ ] Kiểm tra log/trace/metric không chứa password, raw filter hoặc token.
-- [ ] Đánh giá timing side-channel và không tạo endpoint username enumeration.
-- [ ] Có retention/access policy cho audit log và diagnostic nội bộ.
+- [ ] Separated credential/account failures, directory unavailability, and authorization failures.
+- [ ] Used the identical public response for user-not-found, bad-password, locked, disabled, and expired.
+- [ ] Never returned `exception.getMessage()`, raw LDAP diagnostics, or full DNs.
+- [ ] Used `AuthenticationFailureHandler` for login filter failures.
+- [ ] Used `AuthenticationEntryPoint` for unauthenticated requests and `AccessDeniedHandler` for authorization failures.
+- [ ] Never confused web login failures with directory dependency outages.
+- [ ] Classified infrastructure errors via verified exceptions/controls, never arbitrary message parsing.
+- [ ] Built server-specific adapters for AD/OpenLDAP with an `UNKNOWN` fallback.
+- [ ] Published authentication events if needed for audits/metrics; verified the publisher is wired to the active manager.
+- [ ] Ensured listeners never log raw `Authentication`, credentials, or exception messages.
+- [ ] Used structured logs with request ID, operation, and internal category.
+- [ ] Restricted usernames/DNs; used keyed pseudonymous references where appropriate.
+- [ ] Avoided PII/request IDs in metric labels.
+- [ ] Configured rate limiting and retry controls to prevent lockout amplification.
+- [ ] Established verified, authorized password-reset/unlock/enable workflows.
+- [ ] Added response-equality tests across account states.
+- [ ] Added integration tests with a directory server, TLS, ACLs, and outages.
+- [ ] Verified logs, traces, and metrics contain no passwords, raw filters, or tokens.
+- [ ] Evaluated timing side-channels and avoided username-enumeration endpoints.
+- [ ] Defined retention/access policies for audit logs and internal diagnostics.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — bind authentication và `LdapAuthenticator`.
-- [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html) — `AuthenticationManager`, filter và failure handler.
-- [Spring Security — Authentication Events](https://docs.spring.io/spring-security/reference/servlet/authentication/events.html) — publish và lắng nghe authentication events.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html) — bind authentication and `LdapAuthenticator`.
+- [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html) — `AuthenticationManager`, filters, and failure handlers.
+- [Spring Security — Authentication Events](https://docs.spring.io/spring-security/reference/servlet/authentication/events.html) — publishing and listening to authentication events.
 - [Spring Security API — AbstractAuthenticationFailureEvent](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/authentication/event/AbstractAuthenticationFailureEvent.html).
 - [Spring Security API — AuthenticationFailureServiceExceptionEvent](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/authentication/event/AuthenticationFailureServiceExceptionEvent.html).
 - [Spring Security API — LdapAuthenticationProvider](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/authentication/LdapAuthenticationProvider.html).
 - [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511).
 - [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513).
 
-**Kết luận:** phân loại lỗi chi tiết là việc của backend, còn phản hồi đăng nhập công khai cần ổn định và tối thiểu. Dùng `AuthenticationFailureHandler` để tạo response chung, phân biệt lỗi credential với lỗi directory availability, dùng authentication events và structured audit cho vận hành, đồng thời bảo vệ log/trace khỏi password, DN và raw diagnostic. Khi các lớp này được tách rõ, ứng dụng vừa hỗ trợ điều tra sự cố LDAP vừa hạn chế account enumeration và rò rỉ thông tin nội bộ.
+**Conclusion:** detailed error classification belongs on the backend, while public login responses must stay consistent and minimal. Use `AuthenticationFailureHandler` to emit generic responses, distinguish credential errors from directory availability failures, use authentication events and structured auditing for operations, and keep passwords, DNs, and raw diagnostics out of logs and traces. With these layers cleanly separated, the application supports thorough LDAP incident investigation while curbing account enumeration and internal data leaks.

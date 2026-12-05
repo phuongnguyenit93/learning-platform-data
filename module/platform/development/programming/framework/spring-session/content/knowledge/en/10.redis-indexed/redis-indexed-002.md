@@ -1,65 +1,65 @@
-# @EnableRedisIndexedHttpSession và lựa chọn repository theo phiên bản
+# @EnableRedisIndexedHttpSession and Choosing a Repository by Version
 
-Spring Session có thể lưu `HttpSession` trong Redis để nhiều instance Spring cùng tra cứu một phiên. Redis có hai hướng repository cần phân biệt: repository cơ bản tối ưu cho thao tác theo session ID và repository có chỉ mục hỗ trợ tìm phiên theo principal. Từ Spring Session 3.5, hai lựa chọn này được thể hiện rõ qua `@EnableRedisHttpSession` và `@EnableRedisIndexedHttpSession`. Việc chọn annotation hoặc cấu hình Boot không đúng phiên bản có thể làm mất khả năng tra cứu session theo người dùng dù ứng dụng vẫn khởi động và đăng nhập bình thường.
+Spring Session can store `HttpSession` in Redis so multiple Spring instances can look up the same session. Redis has two repository approaches to distinguish: a basic repository optimized for session ID operations and an indexed repository that supports looking up sessions by principal. Starting in Spring Session 3.5, these two choices are explicitly reflected through `@EnableRedisHttpSession` and `@EnableRedisIndexedHttpSession`. Choosing the wrong annotation or Boot configuration for your version can break user-based session lookups even when the application starts up and signs in normally.
 
-Bài này giải thích khác biệt giữa repository Redis có chỉ mục và không có chỉ mục, cách chọn theo phiên bản Spring Session/Spring Boot, cách cấu hình tường minh và cách kiểm tra tính năng sau khi nâng cấp.
+This lesson explains the differences between the indexed and non-indexed Redis repositories, how to choose based on your Spring Session and Spring Boot versions, how to configure them explicitly, and how to verify behavior after an upgrade.
 
-## 1. Vì sao có hai loại Redis session repository?
+## 1. Why Are There Two Types of Redis Session Repositories?
 
-Spring Session tách API `HttpSession` khỏi nơi lưu dữ liệu. Trong ứng dụng Servlet, `SessionRepositoryFilter` đọc session ID từ request, tìm session trong repository và ghi các thay đổi trở lại kho dữ liệu. Với Redis, repository dùng `RedisConnectionFactory` để thao tác với Redis.
+Spring Session decouples the `HttpSession` API from where data is stored. In a Servlet application, `SessionRepositoryFilter` reads the session ID from the request, looks up the session in the repository, and writes changes back to the backing store. With Redis, the repository uses `RedisConnectionFactory` to interact with Redis.
 
-Một ứng dụng có thể chỉ cần các thao tác cơ bản:
+An application may only need basic operations:
 
-- Tìm session theo ID do client gửi.
-- Tạo session mới.
-- Lưu thay đổi thuộc tính.
-- Xóa session khi logout hoặc invalidate.
-- Áp dụng thời hạn không hoạt động.
+- Look up a session by the ID sent by the client.
+- Create a new session.
+- Save attribute changes.
+- Delete a session on logout or invalidation.
+- Enforce an inactivity timeout.
 
-Những nhu cầu này không nhất thiết cần chỉ mục theo người dùng. Tuy nhiên, một số nghiệp vụ cần tìm tất cả session đang hoạt động của một principal, chẳng hạn:
+These requirements do not necessarily need a per-user index. However, some business workflows need to find all active sessions belonging to a principal, such as:
 
-- Hiển thị danh sách thiết bị đang đăng nhập.
-- Giới hạn số phiên đăng nhập đồng thời.
-- Đăng xuất người dùng khỏi mọi thiết bị.
-- Thu hồi các phiên của một tài khoản khi có sự cố bảo mật.
-- Tích hợp Spring Security với `SpringSessionBackedSessionRegistry` để quản lý phiên đồng thời.
+- Displaying a list of signed-in devices.
+- Limiting the number of concurrent sign-in sessions.
+- Signing a user out from all devices.
+- Revoking all sessions of an account during a security incident.
+- Integrating Spring Security with `SpringSessionBackedSessionRegistry` to manage concurrent sessions.
 
-Repository có chỉ mục duy trì thêm dữ liệu để hỗ trợ các truy vấn này. Chi phí đó cần được cân nhắc theo lưu lượng và nhu cầu nghiệp vụ.
+The indexed repository maintains additional data to support these queries. That overhead should be weighed against traffic volume and business requirements.
 
-## 2. Hai repository và khác biệt chức năng
+## 2. The Two Repositories and Their Functional Differences
 
-Spring Session Redis có hai implementation chính:
+Spring Session Redis provides two main implementations:
 
-| Repository | Chức năng chính | Khi nên cân nhắc |
+| Repository | Primary Capability | When to Consider |
 |---|---|---|
-| `RedisSessionRepository` | Lưu và tìm session theo session ID; không duy trì principal index | Ứng dụng chỉ cần tiếp tục phiên bằng ID, không cần tìm session theo người dùng |
-| `RedisIndexedSessionRepository` | Lưu session và duy trì chỉ mục, trong đó có thể tìm theo principal | Ứng dụng cần liệt kê hoặc thu hồi session theo tài khoản, hoặc tích hợp quản lý phiên đồng thời |
+| `RedisSessionRepository` | Stores and looks up sessions by session ID; does not maintain a principal index | Applications that only need to resume sessions by ID and do not need user-based session lookups |
+| `RedisIndexedSessionRepository` | Stores sessions and maintains indexes, including lookups by principal | Applications that need to list or revoke sessions by account, or integrate concurrent session management |
 
-Cả hai đều có thể dùng Redis dùng chung giữa nhiều instance. Sự khác biệt không nằm ở việc repository nào “cluster” hơn; khác biệt chính là khả năng lập chỉ mục và các cơ chế phụ trợ đi kèm.
+Both can share Redis across multiple instances. The difference is not about which repository is more "cluster-ready"; the main difference is indexing capability and the supporting mechanisms that come with it.
 
-`RedisSessionRepository` thường có cấu trúc đơn giản hơn và ít chi phí duy trì chỉ mục. `RedisIndexedSessionRepository` cần cập nhật các key/index phụ trợ khi session được tạo, thay đổi principal hoặc bị xóa. Điều đó làm tăng số thao tác Redis và dung lượng lưu trữ, nhưng đổi lại hỗ trợ truy vấn theo principal.
+`RedisSessionRepository` generally has a simpler structure and lower index maintenance cost. `RedisIndexedSessionRepository` must update auxiliary keys and indexes whenever a session is created, its principal changes, or it is deleted. That increases Redis operations and storage footprint, but in return supports queries by principal.
 
-Không nên chọn repository indexed chỉ vì ứng dụng chạy nhiều instance. Nếu mọi request đều đã có session ID và chỉ cần tra cứu đúng phiên đó, repository cơ bản có thể đáp ứng. Chọn indexed khi có yêu cầu thực tế về tra cứu theo người dùng hoặc tính năng phụ thuộc vào interface indexed.
+Do not choose the indexed repository merely because the application runs multiple instances. If every request already carries a session ID and only needs to look up that exact session, the basic repository can handle it. Choose the indexed repository when there is an actual requirement for user-based lookup or features depending on the indexed interface.
 
-## 3. Thay đổi quan trọng từ Spring Session 3.5
+## 3. Important Change Starting in Spring Session 3.5
 
-Tên annotation có ý nghĩa khác nhau tùy phiên bản. Đây là điểm cần kiểm tra đầu tiên khi nâng cấp.
+Annotation names carry different meanings depending on the version. This is the first point to check when upgrading.
 
-| Phiên bản Spring Session | Annotation | Repository được cấu hình |
+| Spring Session Version | Annotation | Configured Repository |
 |---|---|---|
-| Trước 3.5 | `@EnableRedisHttpSession` | `RedisIndexedSessionRepository` |
-| Từ 3.5 trở lên | `@EnableRedisHttpSession` | `RedisSessionRepository` (không indexed) |
-| Từ 3.5 trở lên | `@EnableRedisIndexedHttpSession` | `RedisIndexedSessionRepository` |
+| Before 3.5 | `@EnableRedisHttpSession` | `RedisIndexedSessionRepository` |
+| 3.5 and later | `@EnableRedisHttpSession` | `RedisSessionRepository` (non-indexed) |
+| 3.5 and later | `@EnableRedisIndexedHttpSession` | `RedisIndexedSessionRepository` |
 
-Từ Spring Session 3.5, annotation `@EnableRedisIndexedHttpSession` được dùng để yêu cầu rõ repository indexed. `@EnableRedisHttpSession` chọn repository Redis cơ bản. Vì vậy, ứng dụng cũ đang dùng `@EnableRedisHttpSession` và dựa vào `findByPrincipalName` hoặc tính năng quản lý phiên theo principal cần rà soát khi nâng cấp lên 3.5.
+Starting in Spring Session 3.5, `@EnableRedisIndexedHttpSession` is used to explicitly request the indexed repository, while `@EnableRedisHttpSession` selects the basic Redis repository. Therefore, existing applications using `@EnableRedisHttpSession` that rely on `findByPrincipalName` or principal-based session management must be reviewed when upgrading to 3.5.
 
-Nếu nâng dependency nhưng giữ nguyên annotation cũ, ứng dụng có thể tiếp tục tạo session và đọc session theo ID thành công, trong khi tính năng tìm session theo principal không còn được cung cấp. Đây là kiểu thay đổi dễ lọt qua kiểm thử đăng nhập cơ bản.
+If you upgrade the dependency while keeping the old annotation, the application may continue creating and reading sessions by ID without issue, while principal-based session lookup is no longer available. This is the kind of regression that easily slips past basic login tests.
 
-Bảng trên áp dụng cho các annotation của Spring Session Redis. Cấu hình auto-configuration của Spring Boot có thể chọn repository thông qua thuộc tính riêng; cần phân biệt annotation cấu hình tường minh với lựa chọn tự động của Boot.
+The table above applies to Spring Session Redis annotations. Spring Boot auto-configuration can select the repository via its own property; distinguish explicit annotation configuration from Boot's automatic selection.
 
-## 4. Dùng @EnableRedisIndexedHttpSession trong cấu hình Servlet
+## 4. Using @EnableRedisIndexedHttpSession in Servlet Configuration
 
-Khi ứng dụng cần repository indexed và muốn bật cấu hình tường minh, có thể dùng annotation mới:
+When the application needs the indexed repository and wants explicit configuration, you can use the new annotation:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -74,9 +74,9 @@ public class RedisSessionConfiguration {
 }
 ```
 
-`maxInactiveIntervalInSeconds` đặt thời gian không hoạt động tối đa của session, tính bằng giây. Ví dụ `1800` tương ứng 30 phút. `redisNamespace` tách key của ứng dụng khỏi ứng dụng khác dùng cùng Redis.
+`maxInactiveIntervalInSeconds` sets the maximum inactivity interval of a session in seconds. For example, `1800` corresponds to 30 minutes. `redisNamespace` isolates this application's keys from other applications sharing the same Redis.
 
-Cấu hình này cần một `RedisConnectionFactory` hợp lệ. Trong Spring Boot, bean factory thường được tạo từ cấu hình Redis nếu dependency và auto-configuration tương ứng có mặt. Ví dụ:
+This configuration requires a valid `RedisConnectionFactory`. In Spring Boot, the factory bean is typically created from Redis configuration properties if the appropriate dependency and auto-configuration are present. For example:
 
 ```yaml
 spring:
@@ -87,13 +87,13 @@ spring:
       password: ${REDIS_PASSWORD:}
 ```
 
-Nếu ứng dụng tự tạo `RedisConnectionFactory`, cần bảo đảm cấu hình pool, TLS, xác thực, timeout và topology Redis phù hợp với môi trường. Annotation không tự tạo Redis server và không thay thế việc cấu hình kết nối.
+If the application creates `RedisConnectionFactory` itself, ensure pool settings, TLS, authentication, timeouts, and Redis topology match the environment. The annotation does not start a Redis server and does not replace connection configuration.
 
-Các thuộc tính của annotation có thể thay đổi theo phiên bản. Hãy kiểm tra Javadoc của đúng phiên bản Spring Session được quản lý bởi dự án, đặc biệt nếu ứng dụng dùng thêm flush mode, save mode, cleanup cron hoặc serializer.
+Annotation attributes may vary across versions. Check the Javadoc for the exact Spring Session version managed by your project, especially if the application also configures flush mode, save mode, cleanup cron, or serializers.
 
-## 5. Dùng @EnableRedisHttpSession khi chỉ cần repository cơ bản
+## 5. Using @EnableRedisHttpSession When Only the Basic Repository Is Needed
 
-Từ Spring Session 3.5 trở lên, nếu ứng dụng chỉ cần lưu và tìm session theo ID, có thể dùng:
+In Spring Session 3.5 and later, if the application only needs to store and look up sessions by ID, you can use:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -108,15 +108,15 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Cấu hình này chọn `RedisSessionRepository` trong dòng Spring Session 3.5+. Không nên dùng nó khi nghiệp vụ cần principal index, nếu không có cơ chế lập chỉ mục khác được thiết kế và kiểm thử riêng.
+This configuration selects `RedisSessionRepository` in the Spring Session 3.5+ line. Do not use it when business logic requires a principal index unless a separate indexing mechanism is explicitly designed and tested.
 
-Với các phiên bản Spring Session trước 3.5, `@EnableRedisHttpSession` cấu hình `RedisIndexedSessionRepository`. Không thể áp dụng kết luận của phiên bản mới cho ứng dụng cũ. Hãy kiểm tra phiên bản dependency đang chạy trước khi diễn giải annotation.
+In Spring Session versions prior to 3.5, `@EnableRedisHttpSession` configures `RedisIndexedSessionRepository`. You cannot apply conclusions from newer versions to legacy applications. Always verify the dependency version actually running before interpreting annotations.
 
-Không khai báo đồng thời `@EnableRedisHttpSession` và `@EnableRedisIndexedHttpSession` trong cùng một ApplicationContext. Hai cấu hình cùng cố gắng thiết lập cơ chế Redis session, có thể gây trùng bean hoặc tạo cấu hình không rõ ràng.
+Do not declare both `@EnableRedisHttpSession` and `@EnableRedisIndexedHttpSession` in the same `ApplicationContext`. Both configurations attempt to set up Redis session infrastructure, which can cause bean conflicts or ambiguous configuration.
 
-## 6. Chọn repository qua Spring Boot auto-configuration
+## 6. Selecting the Repository via Spring Boot Auto-Configuration
 
-Nếu ứng dụng dùng Spring Boot và muốn để Boot cấu hình session, có thể chọn loại repository bằng thuộc tính `spring.session.redis.repository-type` ở các phiên bản Boot hỗ trợ thuộc tính này, chẳng hạn dòng Boot 3.5 trở lên:
+If the application uses Spring Boot and you want Boot to configure sessions, you can select the repository type using the `spring.session.redis.repository-type` property in Boot versions that support it, such as Boot 3.5 and later:
 
 ```yaml
 spring:
@@ -131,16 +131,16 @@ spring:
       repository-type: indexed
 ```
 
-Các giá trị repository type thường dùng là:
+Common values for the repository type are:
 
-- `default`: repository Redis cơ bản, không indexed.
-- `indexed`: repository `RedisIndexedSessionRepository`.
+- `default`: basic, non-indexed Redis repository.
+- `indexed`: `RedisIndexedSessionRepository`.
 
-Thuộc tính này thuộc cấu hình auto-configuration của Spring Boot. Tên, giá trị hợp lệ và phiên bản hỗ trợ cần được xác minh trong configuration metadata của đúng phiên bản Boot. Không giả định một file `application.yml` của Boot cũ sẽ hiểu thuộc tính mới.
+This property belongs to Spring Boot auto-configuration. Its exact name, valid values, and supported versions should be verified against the configuration metadata of your specific Boot version. Do not assume an older Boot `application.yml` understands newer properties.
 
-Khi dùng auto-configuration, thông thường không cần thêm `@EnableRedisHttpSession` hoặc `@EnableRedisIndexedHttpSession` vào lớp cấu hình ứng dụng. Chỉ dùng annotation nếu chủ động chọn cấu hình tường minh và đã hiểu auto-configuration nào sẽ back off.
+When relying on auto-configuration, you usually do not add `@EnableRedisHttpSession` or `@EnableRedisIndexedHttpSession` to an application configuration class. Only add an annotation if you intentionally choose explicit configuration and understand which auto-configurations will back off.
 
-Ví dụ dependency Maven cho Spring Session Redis:
+Example Maven dependencies for Spring Session Redis:
 
 ```xml
 <dependencies>
@@ -155,13 +155,13 @@ Ví dụ dependency Maven cho Spring Session Redis:
 </dependencies>
 ```
 
-Nên để Spring Boot dependency management quản lý phiên bản Spring Data Redis và Spring Session tương thích. Tránh nâng riêng `spring-session-data-redis` mà không kiểm tra tương thích với Spring Framework, Spring Data và Boot đang dùng.
+Let Spring Boot dependency management control compatible versions of Spring Data Redis and Spring Session. Avoid upgrading `spring-session-data-redis` independently without verifying compatibility with your Spring Framework, Spring Data, and Boot versions.
 
-## 7. Khi nào nghiệp vụ thật sự cần repository indexed?
+## 7. When Does Business Logic Truly Need the Indexed Repository?
 
-Một dấu hiệu rõ ràng là ứng dụng cần tìm session theo principal. Interface `FindByIndexNameSessionRepository` cung cấp khả năng truy vấn theo tên index và giá trị index. Spring Session định nghĩa tên index principal phổ biến qua `PRINCIPAL_NAME_INDEX_NAME`.
+A clear indicator is when the application needs to look up sessions by principal. The `FindByIndexNameSessionRepository` interface provides querying by index name and index value. Spring Session defines the standard principal index name via `PRINCIPAL_NAME_INDEX_NAME`.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```java
 @Autowired
@@ -172,114 +172,113 @@ public Map<String, ? extends Session> sessionsFor(String principalName) {
 }
 ```
 
-Đoạn code trên giả định repository thực tế triển khai `FindByIndexNameSessionRepository`. Không phải mọi `SessionRepository` đều hỗ trợ method này.
+This snippet assumes the active repository actually implements `FindByIndexNameSessionRepository`. Not every `SessionRepository` supports this method.
 
-Để principal index có dữ liệu, repository phải nhận diện được principal của session. Với Spring Security, Spring Session có thể tích hợp để xác định principal từ security context. Với ứng dụng tự quản lý đăng nhập, cần lưu hoặc cung cấp thông tin principal theo quy ước index mà repository sử dụng.
+For the principal index to hold data, the repository must be able to identify the session's principal. With Spring Security, Spring Session can integrate to determine the principal from the security context. In applications managing login themselves, principal information must be stored or supplied according to the index convention used by the repository.
 
-Không nên mặc định rằng session nào cũng được index chỉ vì repository là indexed. Hãy xác minh cách principal được ghi nhận trong session và kiểm tra truy vấn `findByPrincipalName` trả đúng kết quả trong integration test.
+Do not assume every session is automatically indexed just because the repository is indexed. Verify how the principal is recorded in the session and confirm `findByPrincipalName` returns expected results in integration tests.
 
-Một số ứng dụng không cần liệt kê session nhưng vẫn muốn giới hạn số phiên đồng thời. Khi đó có thể tích hợp Spring Security với `SpringSessionBackedSessionRegistry` nếu repository đáp ứng interface cần thiết. Tính năng này cần được kiểm tra end-to-end vì việc index principal là một phần quan trọng của cơ chế tìm các phiên đang hoạt động.
+Some applications do not need to list sessions directly but still want to limit concurrent sessions. In that case, Spring Security can integrate with `SpringSessionBackedSessionRegistry` if the repository implements the required interface. This feature should be tested end-to-end because principal indexing is a core part of finding active sessions.
 
-## 8. Chi phí và vận hành của repository indexed
+## 8. Cost and Operations of the Indexed Repository
 
-Chỉ mục làm tăng chi phí lưu trữ và cập nhật. Khi session được tạo, thay đổi hoặc xóa, repository có thể cần cập nhật thêm key index và các cấu trúc phụ trợ. Với số lượng session lớn, cần tính đến:
+Indexing increases storage and update costs. When a session is created, modified, or deleted, the repository may need to update additional index keys and auxiliary structures. At high session volumes, account for:
 
-- Số key Redis trên mỗi session.
-- Kích thước session và thuộc tính principal.
-- Số thao tác ghi bổ sung khi cập nhật index.
-- Chi phí cleanup khi session hết hạn hoặc bị xóa.
-- Bộ nhớ cho các key hết hạn và index phụ trợ.
-- Độ trễ khi tìm session theo principal.
+- Number of Redis keys per session.
+- Session size and principal attributes.
+- Additional write operations when updating indexes.
+- Cleanup cost when sessions expire or are deleted.
+- Memory usage for expiration tracking and auxiliary index keys.
+- Latency when looking up sessions by principal.
 
-Namespace Redis cần tách theo ứng dụng và môi trường, ví dụ `shop:dev:session` và `shop:prod:session`. Các instance trong cùng cụm phải dùng cùng namespace, còn ứng dụng độc lập không nên vô tình chia sẻ namespace.
+The Redis namespace should be isolated per application and environment, such as `shop:dev:session` and `shop:prod:session`. Instances in the same cluster must share the same namespace, while independent applications must not accidentally share one.
 
-Không lưu đối tượng lớn hoặc dữ liệu nghiệp vụ không cần thiết trong session. Session càng lớn, chi phí đọc/ghi Redis càng cao và quá trình serialize/deserialize càng tốn thời gian. Chỉ mục theo principal không thay thế database nghiệp vụ hoặc một hệ thống quản lý thiết bị chuyên dụng.
+Do not store large objects or unnecessary business data in the session. The larger the session, the higher the Redis read/write cost and serialization/deserialization overhead. A principal index does not replace a business database or a dedicated device management system.
 
-## 9. Redis keyspace notifications và vòng đời session
+## 9. Redis Keyspace Notifications and Session Lifecycle
 
-`RedisIndexedSessionRepository` sử dụng các cơ chế Redis để xử lý thông tin hết hạn và phát các sự kiện vòng đời session. Một phần hành vi này dựa trên Redis keyspace notifications, đặc biệt là thông báo hết hạn key.
+`RedisIndexedSessionRepository` uses Redis mechanisms to handle expiration metadata and publish session lifecycle events. Part of this behavior relies on Redis keyspace notifications, especially key expiration notifications.
 
-Redis có thuộc tính `notify-keyspace-events` để bật nhóm sự kiện cần thiết. Trong cấu hình Spring Session Redis, giá trị thường cần hỗ trợ sự kiện hết hạn và các sự kiện thao tác key tương ứng; `Egx` là một cấu hình thường gặp. Hãy đối chiếu tài liệu của đúng phiên bản và môi trường Redis trước khi thay đổi giá trị vì cấu hình này có thể ảnh hưởng các ứng dụng khác.
+Redis provides the `notify-keyspace-events` setting to enable the required event groups. In Spring Session Redis setups, the setting generally needs to support expiration events and the relevant key operation events; `Egx` is a commonly used configuration. Check the documentation for your exact Redis version and environment before changing this value, as it can affect other applications.
 
-Một số dịch vụ Redis managed giới hạn lệnh `CONFIG SET`. Khi đó, cần bật keyspace notifications qua cấu hình của nhà cung cấp và thiết lập hành vi Spring Session không cố thay đổi cấu hình Redis nếu phiên bản đang dùng cung cấp tùy chọn tương ứng.
+Some managed Redis services restrict the `CONFIG SET` command. In that case, enable keyspace notifications through your provider's configuration and configure Spring Session not to attempt modifying Redis configuration if your version provides that option.
 
-Không coi keyspace notification là hàng đợi bền vững. Subscriber có thể bỏ lỡ thông báo khi mất kết nối; thời điểm thông báo đến có thể trễ so với lúc TTL đạt ngưỡng. Nếu nghiệp vụ cần audit đầy đủ hoặc đảm bảo một side effect chỉ xảy ra một lần, hãy dùng outbox hoặc message broker bền vững và thiết kế idempotency.
+Do not treat keyspace notifications as a durable queue. Subscribers can miss notifications during disconnections, and delivery can lag behind the actual TTL expiration moment. If business logic requires complete auditing or exactly-once side effects, use an outbox or durable message broker with idempotency.
 
-Với repository cơ bản, không nên giả định các tính năng index hoặc event có cùng hành vi như repository indexed. Hãy kiểm tra API và tài liệu phiên bản đang chạy trước khi phụ thuộc vào event listener.
+With the basic repository, do not assume index or event capabilities behave the same way as in the indexed repository. Check the API and documentation of your running version before depending on event listeners.
 
-## 10. Nâng cấp từ phiên bản cũ: điều cần rà soát
+## 10. Upgrading from Older Versions: What to Review
 
-Khi nâng Spring Session từ dòng trước 3.5 lên 3.5 trở lên, cần xác định ứng dụng đang dựa vào repository nào trước khi thay đổi dependency.
+When upgrading Spring Session from pre-3.5 to 3.5 or later, determine which repository the application depends on before changing dependencies.
 
-Quy trình rà soát:
+Review checklist:
 
-1. Xác định phiên bản Spring Boot và phiên bản Spring Session thực tế trong runtime.
-2. Tìm cấu hình `@EnableRedisHttpSession` hoặc auto-configuration Redis session đang sử dụng.
-3. Kiểm tra mã nguồn có gọi `findByPrincipalName`, `findByIndexNameAndIndexValue` hoặc dùng `SpringSessionBackedSessionRegistry` không.
-4. Xác định ứng dụng có cần session events hoặc tra cứu theo principal không.
-5. Nếu cần index, dùng `@EnableRedisIndexedHttpSession` hoặc chọn `repository-type: indexed` trong Boot có hỗ trợ.
-6. Nếu chỉ cần tra cứu theo session ID, repository cơ bản có thể phù hợp.
-7. Kiểm tra namespace, cấu trúc key, serializer và khả năng tương thích dữ liệu khi triển khai rolling update.
-8. Chạy integration test với session đã tồn tại và session mới trước khi phát hành.
+1. Identify the actual Spring Boot and Spring Session versions at runtime.
+2. Locate existing `@EnableRedisHttpSession` configuration or Redis session auto-configuration.
+3. Search the codebase for calls to `findByPrincipalName`, `findByIndexNameAndIndexValue`, or usage of `SpringSessionBackedSessionRegistry`.
+4. Determine whether the application needs session events or principal-based lookups.
+5. If indexing is needed, use `@EnableRedisIndexedHttpSession` or set `repository-type: indexed` in supported Boot versions.
+6. If only session ID lookup is needed, the basic repository may be appropriate.
+7. Verify namespace, key layout, serializer, and data compatibility during rolling updates.
+8. Run integration tests covering both pre-existing and newly created sessions before release.
 
-Không giả định hai repository có thể đọc và ghi mọi dữ liệu session theo cùng một định dạng trong mọi phiên bản. Khi triển khai rolling update với nhiều instance, tránh để các phiên bản hoặc loại repository không tương thích cùng ghi vào một namespace. Có thể cần kế hoạch buộc đăng nhập lại, tách namespace hoặc chuyển đổi dữ liệu có kiểm soát tùy mức độ tương thích đã xác minh.
+Do not assume the two repositories can read and write all session data in the exact same format across every version. During multi-instance rolling updates, avoid having incompatible versions or repository types write to the same namespace simultaneously. You may need a forced re-login plan, namespace separation, or controlled migration depending on verified compatibility.
 
-Nếu ứng dụng không còn dùng principal index, có thể chuyển sang repository cơ bản để giảm chi phí. Trước khi làm, hãy tìm toàn bộ điểm phụ thuộc ở tầng nghiệp vụ và Spring Security, rồi kiểm thử các chức năng quản lý phiên.
+If the application no longer uses the principal index, you can switch to the basic repository to reduce overhead. Before doing so, locate all dependencies in the business layer and Spring Security, then test session management features thoroughly.
 
-## 11. Các lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-### Dùng annotation cũ sau khi nâng lên Spring Session 3.5
+### Keeping the Old Annotation After Upgrading to Spring Session 3.5
 
-Ứng dụng vẫn khởi động với `@EnableRedisHttpSession`, nhưng repository được cấu hình là loại không indexed theo semantics mới. Các tính năng cần principal index có thể không còn hoạt động. Kiểm tra loại bean thực tế và đổi sang `@EnableRedisIndexedHttpSession` khi cần.
+The application still boots with `@EnableRedisHttpSession`, but the configured repository is now non-indexed under the new semantics. Features requiring a principal index may silently stop working. Inspect the actual bean type and switch to `@EnableRedisIndexedHttpSession` when needed.
 
-### Dùng annotation không tồn tại trong phiên bản cũ
+### Using an Annotation That Does Not Exist in an Older Version
 
-`@EnableRedisIndexedHttpSession` không có trong các dòng Spring Session trước khi annotation này được giới thiệu. Nếu compile báo không tìm thấy class, kiểm tra dependency và BOM trước khi đổi import hoặc tự tạo annotation thay thế.
+`@EnableRedisIndexedHttpSession` does not exist in Spring Session releases prior to its introduction. If compilation fails with class not found, check your dependencies and BOM before changing imports or creating a custom replacement annotation.
 
-### Chọn indexed nhưng principal index rỗng
+### Choosing Indexed but Having an Empty Principal Index
 
-Repository indexed không thể tìm session theo principal nếu không xác định được principal tương ứng. Kiểm tra session có lưu security context hoặc thuộc tính principal theo cơ chế mà repository hỗ trợ hay không. Kiểm tra thêm việc đăng nhập có thực sự tạo session và repository đã ghi index.
+The indexed repository cannot look up sessions by principal if the corresponding principal cannot be determined. Verify whether the session stores a security context or principal attribute using a mechanism supported by the repository. Also verify that login actually creates a session and that the repository writes the index.
 
-### Dùng thuộc tính Boot ở phiên bản không hỗ trợ
+### Using a Boot Property in an Unsupported Version
 
-Một thuộc tính mới có thể bị bỏ qua hoặc không được bind trong Boot cũ. Kiểm tra configuration metadata và log binding; nếu cần, dùng cách cấu hình được phiên bản đó hỗ trợ.
+A newer property may be ignored or fail to bind in an older Boot version. Check configuration metadata and binding logs; if necessary, use a configuration approach supported by that version.
 
-### Bật auto-configuration và annotation tường minh cùng lúc
+### Enabling Both Auto-Configuration and Explicit Annotations Simultaneously
 
-Cả hai cơ chế có thể cố tạo repository hoặc filter. Chọn một đường cấu hình rõ ràng và kiểm tra ApplicationContext chỉ có một repository cùng một `SessionRepositoryFilter` phù hợp.
+Both mechanisms may attempt to create repositories or filters. Choose one clear configuration path and verify that the `ApplicationContext` contains only one appropriate repository and one `SessionRepositoryFilter`.
 
-### Các instance dùng repository type hoặc namespace khác nhau
+### Instances Using Different Repository Types or Namespaces
 
-Một instance có thể ghi session theo cơ chế hoặc namespace mà instance khác không đọc đúng. Đảm bảo cấu hình được triển khai đồng nhất trên toàn cụm trước khi đưa traffic vào.
+One instance may write sessions using a format or namespace that another instance cannot read properly. Ensure configuration is deployed uniformly across the entire cluster before routing traffic.
 
-## 12. Kiểm thử repository selection
+## 12. Testing Repository Selection
 
-Một bài kiểm thử khởi động đơn giản chưa đủ để chứng minh repository được chọn đúng. Nên kiểm tra cả loại bean và hành vi nghiệp vụ.
+A simple startup test is not enough to prove the right repository was selected. Verify both the bean type and functional behavior.
 
-Với ứng dụng cần indexed repository:
+For applications requiring the indexed repository:
 
-- Xác nhận ApplicationContext có `RedisIndexedSessionRepository` hoặc bean triển khai `FindByIndexNameSessionRepository`.
-- Tạo session gắn với một principal.
-- Truy vấn `findByPrincipalName` và xác nhận session được tìm thấy.
-- Xóa session và xác nhận truy vấn không còn trả phiên đó.
-- Kiểm thử tính năng giới hạn session đồng thời nếu Spring Security sử dụng repository này.
-- Kiểm tra Redis keyspace notifications nếu ứng dụng phụ thuộc event hết hạn.
+- Confirm the `ApplicationContext` contains `RedisIndexedSessionRepository` or a bean implementing `FindByIndexNameSessionRepository`.
+- Create a session associated with a principal.
+- Query `findByPrincipalName` and confirm the session is returned.
+- Delete the session and confirm subsequent queries no longer return it.
+- Test concurrent session limits if Spring Security relies on this repository.
+- Verify Redis keyspace notifications if the application depends on expiration events.
 
-Với repository cơ bản:
+For the basic repository:
 
-- Xác nhận bean là `RedisSessionRepository` trong phiên bản hỗ trợ implementation này.
-- Tạo session, lưu thuộc tính và đọc lại bằng cùng session ID.
-- Xác nhận request đến instance khác đọc được cùng session khi hai instance dùng chung Redis.
-- Kiểm tra timeout, logout và xử lý lỗi Redis.
-- Xác nhận ứng dụng không vô tình gọi API chỉ có ở repository indexed.
+- Confirm the bean is `RedisSessionRepository` in versions supporting this implementation.
+- Create a session, store attributes, and read it back with the same session ID.
+- Confirm requests routed to another instance read the same session when both share Redis.
+- Test timeouts, logout, and Redis error handling.
+- Confirm the application does not accidentally invoke APIs available only on the indexed repository.
 
-Có thể kiểm tra bean qua test ApplicationContext hoặc Spring Boot integration test. Với Redis, nên dùng Redis thật trong môi trường test, ví dụ container dùng chung cho test suite, để kiểm tra TTL, notification và cấu trúc dữ liệu thay vì chỉ mock repository.
+You can verify beans via an `ApplicationContext` test or a Spring Boot integration test. For Redis, use a real Redis instance in the test environment—such as a shared test container—to validate TTLs, notifications, and data structures instead of mocking the repository alone.
 
-## 13. Quyết định lựa chọn trong dự án
+## 13. Making the Choice in Your Project
 
-Dùng `RedisSessionRepository` khi ứng dụng cần lưu session dùng chung và truy xuất theo session ID, đồng thời không có yêu cầu tìm phiên theo principal. Dùng `RedisIndexedSessionRepository` khi cần tra cứu các phiên của người dùng, quản lý đăng nhập đồng thời hoặc chức năng dựa trên principal index.
+Use `RedisSessionRepository` when the application needs shared session storage with retrieval by session ID and has no requirement to search sessions by principal. Use `RedisIndexedSessionRepository` when you need per-user session lookup, concurrent login management, or features built on the principal index.
 
-Với Spring Session trước 3.5, `@EnableRedisHttpSession` cấu hình repository indexed. Từ Spring Session 3.5 trở lên, hãy dùng `@EnableRedisIndexedHttpSession` nếu cần indexed repository; dùng `@EnableRedisHttpSession` cho repository Redis cơ bản. Khi để Spring Boot auto-configure, chọn `spring.session.redis.repository-type` theo giá trị được phiên bản Boot hỗ trợ.
+In Spring Session before 3.5, `@EnableRedisHttpSession` configures the indexed repository. From Spring Session 3.5 onward, use `@EnableRedisIndexedHttpSession` when you need the indexed repository, and `@EnableRedisHttpSession` for the basic Redis repository. When using Spring Boot auto-configuration, set `spring.session.redis.repository-type` according to the values supported by your Boot version.
 
-Trước khi nâng cấp, rà soát các API tìm session theo principal, cấu hình Spring Security, session events, namespace và dữ liệu đang tồn tại trong Redis. Chỉ khi repository, cấu hình và các instance trong cụm thống nhất, Spring Session mới duy trì được hành vi phiên dự kiến qua các lần triển khai.
-
+Before upgrading, review principal lookup APIs, Spring Security configuration, session events, namespaces, and existing data in Redis. Only when the repository, configuration, and all cluster instances align will Spring Session maintain predictable session behavior across deployments.

@@ -1,16 +1,16 @@
-# Giới hạn dữ liệu, theo dõi bộ nhớ và tránh giữ đối tượng vô hạn
+# Bounding Data, Monitoring Memory, and Avoiding Unbounded Object Retention
 
-Spring Data KeyValue cung cấp abstraction để lưu và truy vấn entity theo keyspace và ID. Khi dùng Map adapter, các entity được giữ trong bộ nhớ của tiến trình JVM. Nếu ứng dụng liên tục thêm dữ liệu mà không có chính sách giới hạn hoặc xóa dữ liệu cũ, heap sẽ tăng dần cho đến khi garbage collector phải làm việc nhiều hơn hoặc ứng dụng gặp OutOfMemoryError.
+Spring Data KeyValue provides an abstraction to store and query entities by keyspace and ID. When using the Map adapter, entities are held in the memory of the JVM process. If the application continuously adds data without a bounding policy or deletion of old data, the heap will grow steadily until the garbage collector has to work harder or the application hits an OutOfMemoryError.
 
-Muốn vận hành an toàn, cần quản lý cả **dữ liệu được lưu trong adapter** lẫn **các tham chiếu do code ứng dụng giữ lại**. Xóa một biến cục bộ, đóng một request hay chờ TTL logic hết hạn không bảo đảm object được giải phóng nếu vẫn còn tham chiếu sống.
+To operate safely, you need to manage both **the data stored inside the adapter** and **the references retained by application code**. Clearing a local variable, closing a request, or waiting for a logical TTL to expire does not guarantee the object is freed if live references remain.
 
-Bài viết tập trung vào cách giới hạn lượng dữ liệu, theo dõi heap và GC, thiết kế thời hạn lưu trữ, dọn dữ liệu theo lô và nhận biết thời điểm Map adapter không còn phù hợp.
+This article focuses on how to bound data volume, monitor heap and GC, design retention durations, clean up data in batches, and recognize when the Map adapter is no longer suitable.
 
-## 1. Dữ liệu trong Map adapter nằm ở đâu?
+## 1. Where Does Data in the Map Adapter Live?
 
-MapKeyValueAdapter lưu dữ liệu trong các cấu trúc Map thuộc tiến trình JVM. Keyspace phân nhóm entity; ID dùng để tìm một entity trong keyspace. Khi một entity được lưu, adapter giữ tham chiếu tới object hoặc dữ liệu đã được mapping theo implementation cụ thể.
+MapKeyValueAdapter stores data in Map structures belonging to the JVM process. Keyspaces group entities; IDs locate an entity within a keyspace. When an entity is saved, the adapter holds a reference to the object or mapped data depending on the specific implementation.
 
-Ví dụ entity Session:
+Example Session entity:
 
 ```java
 import java.time.Instant;
@@ -50,9 +50,9 @@ public class Session {
 }
 ```
 
-Khi một Session được lưu bằng repository hoặc KeyValueTemplate, bản ghi được giữ trong keyspace sessions của adapter. Nếu không xóa nó, tham chiếu từ Map vẫn tồn tại và object tiếp tục reachable từ GC root thông qua bean adapter.
+When a Session is saved via a repository or KeyValueTemplate, the record is held in the adapter's sessions keyspace. Without deleting it, the reference from the Map remains and the object stays reachable from GC roots through the adapter bean.
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ```mermaid
 flowchart TD
@@ -61,81 +61,81 @@ flowchart TD
     C["Map keyspace: sessions"]
     D["Entry: session ID"]
     E["Session object"]
-    F["Các object được Session tham chiếu"]
+    F["Objects referenced by Session"]
 
     A --> B --> C --> D --> E --> F
 ```
 
-Garbage collector chỉ thu hồi object khi object không còn reachable từ GC root. Vì adapter vẫn giữ entry, Session chưa thể được thu hồi dù request đã kết thúc từ lâu.
+The garbage collector only reclaims objects when they are no longer reachable from GC roots. Because the adapter still holds the entry, Session cannot be reclaimed even long after the request has finished.
 
-## 2. Hiểu object graph và retained memory
+## 2. Understanding the Object Graph and Retained Memory
 
-Một entity không chỉ chiếm bộ nhớ bằng các field nhìn thấy trong source code. Nó có thể tham chiếu tới:
+An entity does not occupy only the memory of the fields visible in source code. It may reference:
 
-- String và mảng ký tự/byte.
-- Collection lồng nhau.
-- Object con hoặc value object.
-- Map, Set và cấu trúc index phụ.
-- Metadata, wrapper hoặc object được tạo trong quá trình mapping.
-- Các object khác được giữ bởi listener hoặc service.
+- Strings and character/byte arrays.
+- Nested collections.
+- Child objects or value objects.
+- Maps, Sets, and secondary index structures.
+- Metadata, wrappers, or objects created during mapping.
+- Other objects held by listeners or services.
 
-Do đó, kích thước field nông (shallow size) của một object không phản ánh toàn bộ bộ nhớ mà object khiến JVM phải giữ lại. Khi phân tích heap, cần quan tâm retained size: lượng bộ nhớ có thể được giải phóng nếu một tham chiếu hoặc một nhóm object không còn được giữ.
+Therefore, the shallow size of an object does not reflect the total memory that the object forces the JVM to retain. When analyzing the heap, focus on retained size: the amount of memory that can be freed if a reference or a group of objects is no longer held.
 
-Ví dụ một Session có thể tham chiếu tới một UserProfile, danh sách quyền và metadata. Nếu Map giữ Session, toàn bộ object graph có thể tiếp tục sống.
+For example, a Session might reference a UserProfile, a permission list, and metadata. If the Map holds the Session, the entire object graph can remain alive.
 
-Không nên ước lượng heap chỉ bằng cách nhân số lượng entity với số byte của vài field. Hãy đo trên dữ liệu thực tế bằng profiler hoặc heap dump.
+Do not estimate heap usage merely by multiplying entity count by the byte size of a few fields. Measure with realistic data using a profiler or heap dump.
 
-## 3. Vì sao dữ liệu tăng không giới hạn?
+## 3. Why Does Data Grow Without Bound?
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-1. Ứng dụng tạo entity mới nhưng không có luồng xóa hoặc hết hạn.
-2. Session, token, cache entry hoặc job result được lưu mãi dù chỉ cần tồn tại trong thời gian ngắn.
-3. Dữ liệu test hoặc dữ liệu phát sinh từ request không được dọn sau khi hoàn tất.
-4. Index phụ giữ ID cũ sau khi entity bị xóa.
-5. Một collection khác giữ lại entity ngoài adapter.
-6. Listener, callback hoặc queue giữ tham chiếu tới payload lớn.
-7. Job cleanup không chạy, chạy quá chậm hoặc thất bại nhưng không có cảnh báo.
-8. Retry tạo bản ghi mới với ID mới thay vì cập nhật cùng một entity.
-9. Mỗi tenant hoặc request tạo một keyspace/nhóm dữ liệu riêng mà không có quota.
-10. Ứng dụng tải toàn bộ dữ liệu vào một collection và giữ collection đó lâu hơn dự kiến.
+1. The application creates new entities with no deletion or expiration flow.
+2. Sessions, tokens, cache entries, or job results are stored forever even though they are only needed briefly.
+3. Test data or request-generated data is not cleaned up after completion.
+4. Secondary indexes retain old IDs after an entity is deleted.
+5. Another collection retains entities outside the adapter.
+6. Listeners, callbacks, or queues hold references to large payloads.
+7. Cleanup jobs do not run, run too slowly, or fail without alerts.
+8. Retries create new records with new IDs instead of updating the same entity.
+9. Each tenant or request creates its own keyspace/data group without a quota.
+10. The application loads all data into a collection and keeps that collection longer than intended.
 
-Map adapter không tự biết bản ghi nào đã lỗi thời về mặt nghiệp vụ. Nếu ứng dụng cần thời hạn lưu trữ, giới hạn dung lượng hoặc eviction, cần thiết kế chính sách đó ở tầng ứng dụng hoặc chọn backend có tính năng phù hợp.
+The Map adapter does not know on its own which records are business-obsolete. If the application needs retention periods, capacity limits, or eviction, you must design that policy at the application layer or choose a backend with suitable features.
 
-## 4. Phân biệt TTL, eviction và delete
+## 4. Distinguishing TTL, Eviction, and Delete
 
-Ba khái niệm này có liên quan nhưng không giống nhau:
+These three concepts are related but not identical:
 
-| Cơ chế | Ý nghĩa | Kết quả đối với bộ nhớ |
+| Mechanism | Meaning | Effect on memory |
 |---|---|---|
-| TTL (time to live) | Bản ghi được xem là hết hạn sau một thời điểm | Chưa chắc giải phóng heap nếu chưa bị xóa vật lý |
-| Eviction | Loại entry khỏi vùng lưu trữ theo chính sách như LRU hoặc giới hạn dung lượng | Có thể giải phóng tham chiếu nếu không còn nơi khác giữ object |
-| Delete | Xóa bản ghi khỏi keyspace | Adapter bỏ tham chiếu; GC thu hồi sau khi không còn tham chiếu khác |
+| TTL (time to live) | A record is considered expired after a point in time | Does not necessarily free heap if not physically deleted |
+| Eviction | Removes entries from storage based on a policy such as LRU or size limits | Can release references if nothing else holds the object |
+| Delete | Removes the record from the keyspace | Adapter drops the reference; GC reclaims it once no other references remain |
 
-Đặt expiresAt trong entity chỉ lưu lại thời điểm hết hạn. Nó không tự làm MapKeyValueAdapter xóa entry vào thời điểm đó.
+Setting expiresAt on an entity only records the expiration timestamp. It does not automatically make MapKeyValueAdapter delete the entry at that time.
 
-Tương tự, kiểm tra expiresAt < now khi đọc có thể ngăn trả về bản ghi hết hạn nhưng không xóa entry khỏi Map. Nếu chỉ đánh dấu dữ liệu hết hạn mà không có cleanup, heap vẫn tăng.
+Similarly, checking expiresAt < now on read can prevent returning expired records but does not remove entries from the Map. If you only mark data as expired without cleanup, the heap still grows.
 
-Với backend có TTL native, hãy xác minh TTL được áp dụng cho đúng key và có semantics phù hợp. Với Map adapter, cần tự triển khai cơ chế xóa hoặc dùng một cache có eviction nếu bài toán thực sự là cache.
+For backends with native TTL, verify that TTL is applied to the right keys and has the appropriate semantics. For the Map adapter, you must implement a deletion mechanism yourself or use a cache with eviction if the problem is truly caching.
 
-## 5. Xác định chính sách retention trước khi lưu
+## 5. Defining a Retention Policy Before Storing
 
-Mỗi loại dữ liệu nên có chính sách vòng đời rõ ràng:
+Each data type should have a clear lifecycle policy:
 
-| Loại dữ liệu | Retention gợi ý | Cách quản lý |
+| Data type | Suggested retention | Management approach |
 |---|---|---|
-| Session đăng nhập | Theo thời hạn phiên và gia hạn | expiresAt, cleanup định kỳ |
-| OTP hoặc token tạm | Thời gian ngắn, giới hạn số lần dùng | TTL logic và xóa sau khi dùng |
-| Kết quả job | Theo nhu cầu tra cứu và điều tra | Giữ trong khoảng thời gian xác định |
-| Cache response | Theo độ mới và ngân sách bộ nhớ | TTL, size limit, eviction |
-| Dữ liệu nghiệp vụ chính | Theo yêu cầu nghiệp vụ và lưu trữ | Backend bền vững, retention theo chính sách |
-| Audit record | Theo yêu cầu kiểm toán | Lưu ở hệ thống có độ bền, không dùng Map làm kho duy nhất |
+| Login session | Based on session duration and renewal | expiresAt, periodic cleanup |
+| OTP or temporary token | Short duration, limited usage count | Logical TTL and delete after use |
+| Job results | Based on lookup and investigation needs | Retain for a defined period |
+| Response cache | Based on freshness and memory budget | TTL, size limit, eviction |
+| Primary business data | Based on business and storage requirements | Durable backend, policy-based retention |
+| Audit record | Based on audit requirements | Store in a durable system, do not use Map as the sole store |
 
-Retention phải dựa trên nhu cầu sản phẩm, pháp lý và vận hành. Không nên đặt một TTL chung cho mọi entity trong module vì Session, dữ liệu nghiệp vụ và audit có vòng đời khác nhau.
+Retention must be grounded in product, legal, and operational needs. Avoid applying a single TTL to every entity in a module because sessions, business data, and audit records have different lifecycles.
 
-## 6. Lưu thời điểm hết hạn trên entity
+## 6. Storing Expiration Time on the Entity
 
-Một cách đơn giản là lưu expiresAt:
+A simple approach is to store expiresAt:
 
 ```java
 import java.time.Instant;
@@ -152,11 +152,11 @@ public class Session {
     private String userId;
     private Instant expiresAt;
 
-    // Constructor và accessor được lược bớt.
+    // Constructors and accessors omitted.
 }
 ```
 
-Có thể thêm repository query để tìm các session đã hết hạn:
+You can add a repository query to find expired sessions:
 
 ```java
 import java.time.Instant;
@@ -171,9 +171,9 @@ public interface SessionRepository
 }
 ```
 
-Method query ở trên minh họa derived query theo property. Cần xác minh keyword và kiểu trả về được hỗ trợ bởi phiên bản Spring Data KeyValue đang dùng. Với Map adapter, truy vấn này có thể cần duyệt các entity nếu không có index trên expiresAt; nó không tự tạo TTL index.
+The query method above illustrates a property-based derived query. Verify that the keyword and return type are supported by the Spring Data KeyValue version in use. With the Map adapter, this query may need to scan entities if there is no index on expiresAt; it does not automatically create a TTL index.
 
-Khi đọc session, service cũng nên kiểm tra thời điểm hết hạn trước khi trả về:
+When reading a session, the service should also check the expiration timestamp before returning it:
 
 ```java
 import java.time.Instant;
@@ -191,11 +191,11 @@ public Session getActiveSession(String id) {
 }
 ```
 
-Đây là kiểm tra ở đường đọc để tránh sử dụng session hết hạn. Cleanup định kỳ vẫn cần thiết vì những session không bao giờ được đọc lại sẽ còn nằm trong Map.
+This is a read-path check to prevent using expired sessions. Periodic cleanup is still necessary because sessions that are never read again would remain in the Map.
 
-## 7. Dọn dữ liệu hết hạn theo lịch
+## 7. Scheduled Cleanup of Expired Data
 
-Có thể dùng Spring Scheduling để chạy cleanup định kỳ:
+You can use Spring Scheduling to run periodic cleanup:
 
 ```java
 import java.time.Instant;
@@ -227,22 +227,22 @@ public class SessionCleanupJob {
 }
 ```
 
-Bật scheduling bằng `@EnableScheduling` trong cấu hình ứng dụng. Ví dụ trên phù hợp để minh họa với tập dữ liệu nhỏ. Nếu keyspace lớn, findByExpiresAtBefore có thể scan và materialize toàn bộ kết quả vào List, làm tăng bộ nhớ tạm đúng lúc ứng dụng đang chịu áp lực.
+Enable scheduling with `@EnableScheduling` in the application configuration. The example above is suitable for illustrating small datasets. If a keyspace is large, findByExpiresAtBefore may scan and materialize all results into a List, increasing temporary memory right when the application is under pressure.
 
-Trong production, hãy dọn theo batch hoặc cursor nếu adapter/backend hỗ trợ. Nếu không có API batch/cursor, cần giới hạn kích thước keyspace, chia phạm vi công việc hoặc chuyển cleanup sang backend có khả năng phù hợp.
+In production, clean up by batch or cursor if the adapter/backend supports it. If no batch/cursor API exists, bound keyspace size, shard the workload, or move cleanup to a backend with suitable capabilities.
 
-## 8. Tránh xóa nhầm bản ghi vừa được gia hạn
+## 8. Avoiding Accidental Deletion of Newly Renewed Records
 
-Cleanup có thể chạy đồng thời với request gia hạn session:
+Cleanup can run concurrently with session renewal requests:
 
-1. Job đọc session và thấy expiresAt đã cũ.
-2. Request khác gia hạn session và ghi expiresAt mới.
-3. Job dùng snapshot cũ để xóa session.
-4. Session vừa gia hạn bị xóa nhầm.
+1. The job reads the session and sees an old expiresAt.
+2. Another request renews the session and writes a new expiresAt.
+3. The job uses the stale snapshot to delete the session.
+4. The newly renewed session is mistakenly deleted.
 
-Vì vậy, việc tìm bản ghi hết hạn rồi delete theo ID không luôn an toàn khi có cập nhật đồng thời.
+Therefore, finding expired records and then deleting by ID is not always safe under concurrent updates.
 
-Một biện pháp cơ bản là đọc lại và kiểm tra điều kiện trước khi xóa:
+A basic safeguard is to re-read and check the condition before deleting:
 
 ```java
 Session current = repository.findById(candidate.getId()).orElse(null);
@@ -253,41 +253,41 @@ if (current != null
 }
 ```
 
-Đoạn này giảm nguy cơ xóa dựa trên snapshot cũ nhưng vẫn có race window giữa lần đọc lại và delete. Nếu cần bảo đảm mạnh, backend phải cung cấp compare-and-delete, conditional update hoặc optimistic locking/transaction phù hợp. Không phải mọi KeyValueAdapter đều hỗ trợ các primitive đó.
+This snippet reduces the risk of deleting based on a stale snapshot, but a race window still exists between the re-read and the delete. If strong guarantees are needed, the backend must provide compare-and-delete, conditional updates, or appropriate optimistic locking/transactions. Not every KeyValueAdapter supports those primitives.
 
-## 9. Giới hạn dung lượng và quota theo keyspace
+## 9. Capacity Limits and Per-Keyspace Quotas
 
-TTL không phải chính sách duy nhất. Một hệ thống còn có thể giới hạn:
+TTL is not the only policy. A system can also limit:
 
-- Tổng số entity trong một keyspace.
-- Số entity trên mỗi tenant.
-- Số session đang hoạt động của một user.
-- Kích thước tối đa của payload.
-- Số job result được giữ cùng lúc.
-- Tổng ngân sách bộ nhớ cho từng nhóm dữ liệu.
+- Total number of entities in a keyspace.
+- Number of entities per tenant.
+- Number of active sessions for a user.
+- Maximum payload size.
+- Number of job results retained concurrently.
+- Total memory budget for each data group.
 
-Ví dụ, trước khi tạo một session mới, ứng dụng có thể kiểm tra số session hiện tại của user và áp dụng giới hạn. Cách triển khai cần chú ý concurrency: hai request cùng đọc quota còn trống rồi cùng tạo record có thể vượt giới hạn.
+For example, before creating a new session, the application can check the user's current session count and enforce a limit. Implementation must account for concurrency: two requests that simultaneously read remaining quota and both create records can exceed the limit.
 
-Nếu quota là một ràng buộc cứng, cần thao tác nguyên tử tại backend hoặc một cơ chế điều phối đáng tin cậy. Một chuỗi count rồi save không tự bảo đảm quota khi nhiều request chạy đồng thời.
+If the quota is a hard constraint, you need atomic operations at the backend or a reliable coordination mechanism. A count-then-save sequence does not enforce quotas on its own when multiple requests run concurrently.
 
-Đối với dữ liệu tạm có thể loại bỏ, có thể dùng cache giới hạn kích thước với eviction policy. Đối với dữ liệu nghiệp vụ cần giữ chính xác, không được âm thầm eviction chỉ để bảo vệ heap; cần từ chối tải mới, chuyển sang backend bền vững hoặc áp dụng retention đã được nghiệp vụ phê duyệt.
+For disposable temporary data, you can use a size-bounded cache with an eviction policy. For business data that must be retained accurately, never silently evict solely to protect the heap; reject new load, switch to a durable backend, or apply a business-approved retention policy.
 
-## 10. Tránh giữ object reference ngoài adapter
+## 10. Avoiding Object References Held Outside the Adapter
 
-Ngay cả khi đã delete entity khỏi repository, object vẫn có thể còn sống nếu một thành phần khác giữ tham chiếu.
+Even after an entity is deleted from the repository, the object can remain alive if another component holds a reference.
 
-Các nguồn giữ reference thường gặp:
+Common sources of retained references:
 
-- Static Map hoặc static List trong ứng dụng.
-- Cache không có giới hạn.
-- Queue chứa message hoặc payload lớn.
-- Listener lưu event đã nhận vào collection.
-- ThreadLocal không được remove trong thread pool.
-- CompletableFuture hoặc callback giữ closure và object graph.
-- Scheduled task giữ danh sách entity lâu dài.
-- Log buffer hoặc diagnostic collection giữ payload.
+- Static Maps or static Lists in the application.
+- Unbounded caches.
+- Queues holding large messages or payloads.
+- Listeners storing received events in collections.
+- ThreadLocals not removed in a thread pool.
+- CompletableFutures or callbacks capturing closures and object graphs.
+- Scheduled tasks retaining entity lists long-term.
+- Log buffers or diagnostic collections holding payloads.
 
-Ví dụ cache không giới hạn:
+Example of an unbounded cache:
 
 ```java
 import java.util.HashMap;
@@ -303,9 +303,9 @@ public class CustomerLookupCache {
 }
 ```
 
-Nếu không có giới hạn kích thước hoặc cơ chế xóa, cache này giữ Customer kể cả sau khi repository đã xóa bản ghi. Cache ứng dụng và Map adapter là hai nơi lưu tham chiếu độc lập.
+Without a size limit or removal mechanism, this cache retains Customer even after the repository has deleted the record. The application cache and the Map adapter are two independent reference holders.
 
-Với ThreadLocal trong thread pool, cần gọi remove trong finally:
+With ThreadLocal in a thread pool, call remove in a finally block:
 
 ```java
 try {
@@ -316,54 +316,54 @@ try {
 }
 ```
 
-Đừng giữ entity đầy đủ nếu chỉ cần ID hoặc một projection nhỏ. Event queue và asynchronous task nên truyền dữ liệu tối thiểu cần thiết.
+Do not retain the full entity if only an ID or a small projection is needed. Event queues and asynchronous tasks should pass the minimum required data.
 
-## 11. Tránh materialize toàn bộ keyspace
+## 11. Avoiding Materializing an Entire Keyspace
 
-Các thao tác trả về collection lớn có thể tạo áp lực heap:
+Operations that return large collections can create heap pressure:
 
 ```java
 List<Session> sessions = repository.findAll();
 ```
 
-List giữ tham chiếu tới toàn bộ Session được trả về. Nếu code tiếp tục tạo một List khác bằng filter/map, heap có thể chứa nhiều collection tham chiếu tới cùng entity hoặc nhiều object đã chuyển đổi.
+The List holds references to every returned Session. If code goes on to create another List via filter/map, the heap can hold multiple collections referencing the same entities or many transformed objects.
 
-Với dữ liệu lớn:
+For large datasets:
 
-- Tránh gọi findAll() chỉ để xử lý một phần dữ liệu.
-- Dùng query có điều kiện để thu hẹp tập dữ liệu.
-- Xử lý theo batch/cursor nếu adapter hỗ trợ.
-- Giải phóng reference tới batch trước khi tải batch tiếp theo.
-- Không gom tất cả kết quả vào một collection cuối cùng nếu không cần.
-- Giới hạn concurrency của job quét dữ liệu.
+- Avoid calling findAll() just to process a subset of data.
+- Use conditional queries to narrow the dataset.
+- Process by batch/cursor if the adapter supports it.
+- Release references to a batch before loading the next batch.
+- Do not aggregate all results into a final collection if unnecessary.
+- Limit the concurrency of scanning jobs.
 
-Pagination chỉ giúp giảm bộ nhớ nếu implementation thực sự đọc và trả từng phần. Một query implementation có thể vẫn scan toàn bộ keyspace hoặc materialize kết quả trước khi cắt trang. Hãy đo behavior của adapter thay vì suy luận từ kiểu Page hoặc Pageable.
+Pagination only reduces memory if the implementation actually reads and returns chunks incrementally. A query implementation may still scan the entire keyspace or materialize results before slicing a page. Measure adapter behavior rather than inferring it from the Page or Pageable types.
 
-## 12. Theo dõi heap, non-heap và GC
+## 12. Monitoring Heap, Non-Heap, and GC
 
-JVM có nhiều vùng bộ nhớ. Với Map adapter, object entity chủ yếu nằm trong heap, nhưng tổng bộ nhớ tiến trình còn bao gồm metaspace, thread stack, direct buffer, code cache và native allocation.
+The JVM has multiple memory regions. With the Map adapter, entity objects mainly reside in the heap, but total process memory also includes metaspace, thread stacks, direct buffers, code cache, and native allocations.
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-| Metric | Điều cần quan sát |
+| Metric | What to observe |
 |---|---|
-| jvm.memory.used | Heap/non-heap đang sử dụng theo pool |
-| jvm.memory.max | Giới hạn vùng bộ nhớ nếu JVM báo được |
-| jvm.gc.pause | Thời gian dừng do GC |
-| jvm.gc.live.data.size | Dữ liệu sống sau GC nếu metric có sẵn |
-| jvm.threads.live | Số thread đang sống |
-| Process RSS | Bộ nhớ resident của toàn tiến trình |
-| Số entity theo keyspace | Tốc độ tăng dữ liệu và hiệu quả cleanup |
-| Số entity hết hạn | Khối lượng retention cần dọn |
-| Cleanup duration/failures | Job có theo kịp tốc độ tạo dữ liệu không |
+| jvm.memory.used | Heap/non-heap usage by pool |
+| jvm.memory.max | Memory region limit if reported by the JVM |
+| jvm.gc.pause | Pause duration caused by GC |
+| jvm.gc.live.data.size | Live data after GC if the metric is available |
+| jvm.threads.live | Number of live threads |
+| Process RSS | Resident memory of the entire process |
+| Entity count per keyspace | Data growth rate and cleanup effectiveness |
+| Expired entity count | Retention backlog needing cleanup |
+| Cleanup duration/failures | Whether jobs keep pace with data creation |
 
-Tên và tính sẵn có của metric phụ thuộc phiên bản Spring Boot, Micrometer, JVM và registry. Với Spring Boot Actuator/Micrometer, cần bật endpoint và export registry phù hợp trước khi dashboard có thể đọc các metric đó.
+Metric names and availability depend on the Spring Boot, Micrometer, JVM, and registry versions. With Spring Boot Actuator/Micrometer, you need to enable endpoints and configure the appropriate export registry before dashboards can read those metrics.
 
-Không chỉ quan sát phần trăm heap đã dùng. Hãy xem xu hướng sau GC: nếu mức heap live sau các chu kỳ GC liên tục tăng, có thể có dữ liệu được giữ lại lâu dài. Một lần heap tăng trong lúc xử lý request lớn chưa đủ để kết luận memory leak.
+Do not observe only the percentage of heap used. Watch the post-GC trend: if live heap after consecutive GC cycles keeps climbing, data may be retained long-term. A single heap spike while processing a large request is not enough to conclude a memory leak.
 
-## 13. Đọc thông tin heap bằng JMX
+## 13. Reading Heap Information via JMX
 
-Có thể đọc heap usage qua MemoryMXBean:
+You can read heap usage through MemoryMXBean:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -392,95 +392,92 @@ public class HeapSnapshot {
 }
 ```
 
-used là lượng heap đang được dùng tại thời điểm lấy mẫu; committed là lượng heap JVM đã nhận từ hệ điều hành; max là giới hạn tối đa được JVM báo cáo hoặc giá trị âm nếu không xác định.
+used is the amount of heap currently in use at sampling time; committed is the amount of heap the JVM has obtained from the operating system; max is the maximum limit reported by the JVM or a negative value if undefined.
 
-Đây là snapshot tức thời, không thay thế metrics theo thời gian. Nên lấy mẫu định kỳ qua hệ thống monitoring và so sánh với số entity, request rate, cleanup rate và GC pause.
+This is an instantaneous snapshot, not a substitute for time-series metrics. Sample periodically via your monitoring system and compare against entity counts, request rates, cleanup rates, and GC pauses.
 
-Không gọi System.gc() như một cách cleanup định kỳ. Đây chỉ là gợi ý cho JVM và có thể gây pause; nó cũng không giải phóng object còn reachable từ Map hoặc collection.
+Do not call System.gc() as a periodic cleanup method. It is only a hint to the JVM and can cause pauses; it also will not free objects still reachable from the Map or collections.
 
-## 14. Dùng heap dump và Java Flight Recorder để tìm object bị giữ
+## 14. Using Heap Dumps and Java Flight Recorder to Find Retained Objects
 
-Khi heap tăng bất thường, cần xác định object nào chiếm nhiều retained memory và ai đang giữ chúng.
+When the heap grows abnormally, you need to identify which objects consume the most retained memory and who is holding them.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Ghi nhận heap usage, GC và tốc độ tăng số entity.
-2. Chụp heap dump tại thời điểm đại diện khi có thể làm an toàn.
-3. Dùng Eclipse MAT hoặc công cụ tương đương để xem dominator tree.
-4. Tìm MapKeyValueAdapter, keyspace Map và các collection lớn.
-5. Xem path to GC roots để biết tham chiếu nào giữ object.
-6. Kiểm tra cache, listener, queue, ThreadLocal và collection của ứng dụng.
-7. So sánh hai heap dump ở các thời điểm khác nhau để xác định nhóm object tăng liên tục.
+1. Record heap usage, GC behavior, and entity count growth rate.
+2. Capture a heap dump at a representative moment when it can be done safely.
+3. Use Eclipse MAT or an equivalent tool to inspect the dominator tree.
+4. Locate MapKeyValueAdapter, keyspace Maps, and large collections.
+5. Inspect paths to GC roots to see which references keep the objects alive.
+6. Check application caches, listeners, queues, ThreadLocals, and collections.
+7. Compare two heap dumps taken at different times to identify object groups growing continuously.
 
-Java Flight Recorder giúp quan sát allocation, GC pause, object allocation hotspot và hoạt động của thread. Nó hữu ích để xác định code path tạo nhiều object; heap dump hữu ích hơn khi cần biết object nào đang được giữ và bởi tham chiếu nào.
+Java Flight Recorder helps observe allocations, GC pauses, object allocation hotspots, and thread activity. It is useful for identifying code paths allocating many objects; heap dumps are more useful when you need to know which objects are retained and by which references.
 
-Heap dump có thể chứa dữ liệu nghiệp vụ trong heap. Hãy lưu trữ và chia sẻ file dump theo chính sách bảo vệ dữ liệu của môi trường.
+Heap dumps may contain business data present in the heap. Store and share dump files according to your environment's data protection policy.
 
-## 15. Đo số entity và tốc độ tăng dữ liệu
+## 15. Measuring Entity Counts and Data Growth Rate
 
-Ngoài metric JVM, nên theo dõi số entity trong từng keyspace. Nếu ứng dụng không có API count phù hợp cho từng adapter, có thể duy trì metric nghiệp vụ tại điểm ghi/xóa, nhưng cần xử lý sai lệch khi thao tác thất bại hoặc chạy lặp.
+In addition to JVM metrics, track entity counts in each keyspace. If the application lacks a suitable count API for each adapter, you can maintain business metrics at write/delete points, though you must handle drift when operations fail or retry.
 
-Một số metric hữu ích:
+Useful metrics:
 
-- keyvalue.entities{keyspace="sessions"}: số entity hiện có.
-- keyvalue.entities.created: số entity được tạo trong khoảng thời gian.
-- keyvalue.entities.deleted: số entity được xóa.
-- keyvalue.cleanup.deleted: số bản ghi cleanup đã xóa.
-- keyvalue.cleanup.duration: thời gian job cleanup.
-- keyvalue.cleanup.failures: số lần cleanup thất bại.
-- keyvalue.expired.pending: số bản ghi đã hết hạn nhưng chưa xóa.
+- keyvalue.entities{keyspace="sessions"}: current entity count.
+- keyvalue.entities.created: number of entities created in the interval.
+- keyvalue.entities.deleted: number of entities deleted.
+- keyvalue.cleanup.deleted: number of records deleted by cleanup.
+- keyvalue.cleanup.duration: cleanup job duration.
+- keyvalue.cleanup.failures: number of cleanup failures.
+- keyvalue.expired.pending: number of expired records awaiting deletion.
 
-Đây là tên metric gợi ý do ứng dụng định nghĩa, không phải tên metric mặc định của Spring Data KeyValue. Nếu dùng Micrometer, tránh gắn ID hoặc userId làm tag vì cardinality rất cao. Chỉ dùng các tag có tập giá trị giới hạn như keyspace, operation hoặc outcome.
+These are suggested application-defined metric names, not default Spring Data KeyValue metric names. If using Micrometer, avoid attaching ID or userId as tags because of very high cardinality. Use only tags with bounded value sets such as keyspace, operation, or outcome.
 
-## 16. Thiết kế cảnh báo và ngưỡng
+## 16. Designing Alerts and Thresholds
 
-Một cảnh báo hữu ích nên dựa trên xu hướng và thời gian duy trì, không chỉ một mẫu đơn lẻ.
+A useful alert should be based on trends and sustained duration, not a single sample.
 
-Ví dụ tín hiệu cần cảnh báo:
+Example alert signals:
 
-- Heap live sau GC tăng liên tục qua nhiều cửa sổ.
-- Heap usage tiến sát giới hạn trong một khoảng thời gian.
-- GC pause hoặc tần suất GC tăng vượt ngân sách.
-- Số entity trong keyspace vượt quota.
-- Tốc độ tạo entity lớn hơn tốc độ cleanup trong thời gian dài.
-- Cleanup job thất bại hoặc thời gian chạy vượt chu kỳ.
-- Số bản ghi hết hạn chờ xóa tăng liên tục.
-- RSS tăng dù heap ổn định, gợi ý kiểm tra native memory hoặc thread.
+- Live heap after GC increases continuously across multiple windows.
+- Heap usage stays near the limit over a period of time.
+- GC pauses or GC frequency exceed budget.
+- Entity count in a keyspace exceeds quota.
+- Entity creation rate exceeds cleanup rate over a sustained period.
+- Cleanup job fails or runtime exceeds its schedule interval.
+- Number of expired records awaiting deletion grows continuously.
+- RSS increases even while heap is stable, suggesting investigation of native memory or threads.
 
-Ngưỡng cụ thể phải dựa trên heap sizing, latency SLO, GC collector và tải thực tế. Không nên đặt một ngưỡng phần trăm chung cho mọi ứng dụng. Cảnh báo cần kèm runbook: xác định keyspace tăng, kiểm tra job cleanup, xem GC log và quyết định giới hạn ghi hoặc chuyển workload.
+Specific thresholds must be based on heap sizing, latency SLOs, the GC collector, and actual load. Avoid setting a single percentage threshold for every application. Alerts should come with a runbook: identify the growing keyspace, inspect the cleanup job, check GC logs, and decide whether to throttle writes or move workloads.
 
-## 17. Giới hạn Map adapter trong vận hành
+## 17. Operational Limitations of the Map Adapter
 
-Map adapter phù hợp cho học tập, test, prototype hoặc dữ liệu nhỏ có thể tái tạo. Nó có các giới hạn quan trọng:
+The Map adapter is suitable for learning, testing, prototyping, or small regenerable datasets. It has important limitations:
 
-- Dữ liệu nằm trong heap của tiến trình.
-- Dữ liệu mất khi JVM kết thúc hoặc ứng dụng restart.
-- Nhiều instance không tự chia sẻ cùng một Map.
-- Không có replication hoặc backup tự động.
-- Không có TTL/eviction policy chung được bảo đảm bởi KeyValueRepository.
-- Không có giới hạn dung lượng tự động theo keyspace.
-- Quét và giữ collection lớn có thể tạo áp lực heap/GC.
-- Một instance có thể OOM dù các instance khác còn nhiều bộ nhớ.
+- Data resides in the process heap.
+- Data is lost when the JVM exits or the application restarts.
+- Multiple instances do not automatically share the same Map.
+- There is no automatic replication or backup.
+- There is no universal TTL/eviction policy guaranteed by KeyValueRepository.
+- There is no automatic per-keyspace capacity limit.
+- Scanning and holding large collections can create heap/GC pressure.
+- One instance can OOM even while other instances have plenty of memory.
 
-KeyValueTemplate và repository cung cấp API truy cập thống nhất, nhưng không biến Map adapter thành một cache phân tán hoặc database bền vững. Nếu cần persistence, TTL native, eviction, giới hạn bộ nhớ và chia sẻ nhiều instance, hãy chọn backend được thiết kế cho các yêu cầu đó và dùng Spring Data module/adapter tương ứng.
+KeyValueTemplate and repositories provide a unified access API, but they do not turn the Map adapter into a distributed cache or a durable database. If you need persistence, native TTL, eviction, memory bounds, and multi-instance sharing, choose a backend designed for those requirements and use the corresponding Spring Data module/adapter.
 
-## 18. Checklist giới hạn dữ liệu và bộ nhớ
+## 18. Data Bounding and Memory Checklist
 
-1. Phân loại entity theo vòng đời: tạm thời, cache, nghiệp vụ hoặc audit.
-2. Đặt retention/TTL rõ ràng cho dữ liệu tạm.
-3. Xóa vật lý bản ghi hết hạn; không chỉ đánh dấu expiresAt.
-4. Giới hạn số entity, payload và quota theo keyspace/tenant.
-5. Không dùng count rồi save như một quota nguyên tử khi có concurrent writer.
-6. Dọn dữ liệu theo batch/cursor nếu backend hỗ trợ.
-7. Tránh findAll() và collection kết quả quá lớn.
-8. Xem xét cache, queue, listener và ThreadLocal giữ reference ngoài adapter.
-9. Theo dõi heap used/max, GC pause, RSS và số entity theo keyspace.
-10. Dùng heap dump/JFR để tìm object giữ bộ nhớ khi xu hướng bất thường.
-11. Kiểm tra cleanup job có chạy đủ nhanh và không xóa nhầm dữ liệu vừa gia hạn.
-12. Đặt cảnh báo theo xu hướng heap live và tốc độ tăng dữ liệu.
-13. Chuyển sang backend phù hợp khi cần durability, TTL native, quota hoặc nhiều instance.
+1. Classify entities by lifecycle: temporary, cache, business, or audit.
+2. Set clear retention/TTL for temporary data.
+3. Physically delete expired records; do not merely set expiresAt.
+4. Bound entity counts, payloads, and quotas per keyspace/tenant.
+5. Do not use count-then-save as an atomic quota under concurrent writers.
+6. Clean up data in batches/cursors if the backend supports it.
+7. Avoid findAll() and overly large result collections.
+8. Audit caches, queues, listeners, and ThreadLocals holding references outside the adapter.
+9. Monitor heap used/max, GC pauses, RSS, and entity counts per keyspace.
+10. Use heap dumps/JFR to find retained objects when trends look abnormal.
+11. Verify that cleanup jobs run fast enough and do not accidentally delete newly renewed data.
+12. Set alerts on live heap trends and data growth rates.
+13. Migrate to a suitable backend when durability, native TTL, quotas, or multi-instance support is required.
 
-Map adapter giữ dữ liệu trong bộ nhớ nên ứng dụng phải chủ động giới hạn số entity và thời gian lưu. Theo dõi heap cùng GC giúp phát hiện tăng trưởng bất thường, còn cleanup và chính sách retention giúp loại bỏ tham chiếu không còn cần thiết. Khi dữ liệu cần tồn tại lâu, chia sẻ giữa nhiều instance hoặc được quản lý bằng TTL/eviction có bảo đảm, hãy chọn backend có khả năng lưu trữ và vận hành tương ứng thay vì dựa vào một Map không giới hạn.
-
-
-
+Because the Map adapter keeps data in memory, the application must proactively bound entity counts and retention durations. Monitoring the heap alongside GC helps detect abnormal growth, while cleanup and retention policies eliminate unnecessary references. When data must persist long-term, be shared across multiple instances, or be managed with guaranteed TTL/eviction, choose a backend with corresponding storage and operational capabilities rather than relying on an unbounded Map.

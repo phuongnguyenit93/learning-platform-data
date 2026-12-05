@@ -1,24 +1,24 @@
-# Kiểm tra đầu vào rỗng, giới hạn token và tính hợp lệ của vector đầu ra
+# Validating Empty Inputs, Token Limits, and Output Vector Validity
 
-`EmbeddingModel` chuyển văn bản thành vector số để ứng dụng lập chỉ mục và tìm kiếm theo ngữ nghĩa. Chất lượng của vector phụ thuộc trực tiếp vào nội dung được gửi, giới hạn mà mô hình hỗ trợ và tính đúng đắn của kết quả nhận về. Một chuỗi rỗng, một chunk vượt giới hạn token hoặc một vector sai số chiều đều có thể làm hỏng quá trình lập chỉ mục hay khiến truy xuất trả về kết quả không đáng tin cậy.
+`EmbeddingModel` converts text into numeric vectors so applications can index and search semantically. Vector quality depends directly on the content sent, the limits supported by the model, and the validity of returned results. An empty string, a chunk exceeding token limits, or a vector with mismatched dimensions can corrupt indexing or cause retrieval to return unreliable results.
 
-Trong ứng dụng Spring AI, cần kiểm tra dữ liệu ở cả ba thời điểm: trước khi gọi mô hình, khi chia lô đầu vào và sau khi nhận embedding. Việc kiểm tra này đặc biệt quan trọng khi nội dung đến từ file người dùng, bộ thu thập dữ liệu tự động hoặc pipeline xử lý tài liệu số lượng lớn.
+In a Spring AI application, data must be validated at three points: before calling the model, when batching inputs, and after receiving embeddings. This validation is especially critical when content comes from user-uploaded files, automated crawlers, or high-volume document processing pipelines.
 
-## 1. Ba nhóm điều kiện cần bảo vệ
+## 1. Three Groups of Conditions to Guard
 
-| Thời điểm | Điều kiện cần kiểm tra | Hậu quả nếu bỏ qua |
+| Stage | Conditions to Verify | Consequence If Skipped |
 |---|---|---|
-| Trước khi gọi model | Nội dung `null`, rỗng, chỉ có khoảng trắng hoặc không có ý nghĩa sau tiền xử lý | Gọi API vô ích, lỗi từ provider hoặc lưu vector đại diện cho nội dung không có giá trị |
-| Trước và trong khi chia lô | Số token của từng input và tổng token của một request nằm trong giới hạn model/provider | Request bị từ chối, bị cắt cụt hoặc phải gửi lại nhiều lần |
-| Sau khi nhận kết quả | Response có đủ số vector; vector không rỗng, đúng số chiều và chứa các giá trị hữu hạn | Lỗi khi lưu vector, sai phép đo khoảng cách hoặc kết quả tìm kiếm không chính xác |
+| Before calling the model | Content is `null`, empty, whitespace-only, or meaningless after preprocessing | Wasted API calls, provider errors, or storing vectors representing worthless content |
+| Before and during batching | Token count per input and total tokens per request stay within model/provider limits | Requests rejected, truncated, or forced into repeated retries |
+| After receiving results | Response contains the expected vector count; vectors are non-empty, match expected dimensions, and hold finite values | Vector persistence failures, broken distance calculations, or inaccurate search results |
 
-Các điều kiện này có liên quan nhưng không thay thế nhau. Một văn bản hợp lệ vẫn có thể quá dài; một request hợp lệ vẫn có thể nhận response lỗi; một vector có đúng số chiều vẫn có thể được tạo từ sai model hoặc sai không gian embedding.
+These conditions are related but do not substitute for one another. A valid text can still be too long; a valid request can still receive an error response; a vector with the right dimensions can still come from the wrong model or embedding space.
 
-## 2. Kiểm tra đầu vào trước khi embedding
+## 2. Validating Inputs Before Embedding
 
-### Phân biệt `null`, chuỗi rỗng và chuỗi chỉ có khoảng trắng
+### Distinguishing `null`, Empty Strings, and Whitespace-Only Strings
 
-Ba trường hợp sau có ý nghĩa khác nhau ở tầng Java:
+The following three cases carry different meanings at the Java layer:
 
 ```java
 String missing = null;
@@ -26,28 +26,28 @@ String empty = "";
 String whitespace = "   \t\n  ";
 ```
 
-- `null` cho biết không có giá trị chuỗi.
-- `""` là chuỗi có độ dài bằng 0.
-- `isBlank()` trả về `true` với chuỗi rỗng hoặc chỉ chứa whitespace.
+- `null` indicates no string value exists.
+- `""` is a string of length 0.
+- `isBlank()` returns `true` for empty strings or strings containing only whitespace.
 
-Không nên gửi các trường hợp này đến embedding provider. Với tài liệu được trích xuất từ PDF, HTML hoặc Office, nội dung rỗng có thể xuất hiện khi trang chỉ có hình ảnh, parser không đọc được text layer hoặc bước làm sạch đã xóa toàn bộ nội dung. Hãy bỏ qua chunk rỗng và ghi nhận nguyên nhân để có thể xử lý lại tài liệu nguồn.
+Never send these cases to an embedding provider. For documents extracted from PDF, HTML, or Office files, empty content can occur when a page contains only images, the parser fails to read the text layer, or a cleaning step strips all content. Skip empty chunks and record the reason so the source document can be reprocessed.
 
-Spring AI cung cấp các shortcut như `EmbeddingModel.embed(String)` và `embed(List<String>)`. Trong implementation mặc định, `embed(String)` kiểm tra chuỗi khác `null`, còn `embed(List<String>)` kiểm tra danh sách khác `null`. Những kiểm tra đó không thay thế validation nghiệp vụ cho chuỗi trắng, danh sách rỗng, số token hoặc giới hạn riêng của provider. Vì vậy, ứng dụng nên xác thực trước khi gọi model.
+Spring AI provides shortcuts such as `EmbeddingModel.embed(String)` and `embed(List<String>)`. In the default implementation, `embed(String)` checks that the string is non-`null`, and `embed(List<String>)` checks that the list is non-`null`. Those checks do not replace business validation for blank strings, empty lists, token counts, or provider-specific limits. Therefore, applications should validate inputs before calling the model.
 
-### Quy tắc kiểm tra đầu vào
+### Input Validation Rules
 
-Một hàm validation cơ bản có thể thực hiện các bước sau:
+A basic validation function can perform these steps:
 
-1. Từ chối danh sách `null` hoặc không có phần tử.
-2. Từ chối phần tử `null`.
-3. Loại bỏ hoặc từ chối chuỗi chỉ có whitespace theo chính sách của ứng dụng.
-4. Chuẩn hóa nội dung theo quy tắc đã thống nhất, chẳng hạn bỏ khoảng trắng thừa ở đầu/cuối và chuẩn hóa newline.
-5. Kiểm tra giới hạn ký tự để bảo vệ API và tài nguyên ứng dụng trước khi ước lượng token.
-6. Ước lượng token bằng tokenizer phù hợp với embedding model trước khi gửi request.
+1. Reject `null` or empty lists.
+2. Reject `null` elements.
+3. Strip or reject whitespace-only strings per application policy.
+4. Normalize content according to agreed rules, such as trimming leading/trailing whitespace and normalizing newlines.
+5. Check character length limits to protect APIs and application resources before estimating tokens.
+6. Estimate tokens using a tokenizer matching the embedding model prior to sending requests.
 
-Không nên tự động nối các chuỗi rỗng vào văn bản lân cận mà không lưu lại ranh giới chunk. Với pipeline tài liệu, mỗi chunk cần có nguồn và vị trí để truy vết khi embedding thất bại.
+Do not automatically merge empty strings into adjacent text without preserving chunk boundaries. In a document pipeline, each chunk needs source and position metadata for traceability when embedding fails.
 
-Ví dụ validation ở tầng service:
+Service-layer validation example:
 
 ```java
 import java.util.List;
@@ -60,7 +60,7 @@ public final class EmbeddingInputValidator {
     public static void validate(List<String> texts) {
         if (texts == null || texts.isEmpty()) {
             throw new IllegalArgumentException(
-                "Danh sách văn bản embedding không được rỗng"
+                "Embedding text list must not be empty"
             );
         }
 
@@ -69,13 +69,13 @@ public final class EmbeddingInputValidator {
 
             if (text == null) {
                 throw new IllegalArgumentException(
-                    "Văn bản tại vị trí " + i + " không được null"
+                    "Text at index " + i + " must not be null"
                 );
             }
 
             if (text.isBlank()) {
                 throw new IllegalArgumentException(
-                    "Văn bản tại vị trí " + i + " không được rỗng hoặc chỉ có khoảng trắng"
+                    "Text at index " + i + " must not be blank"
                 );
             }
         }
@@ -83,44 +83,44 @@ public final class EmbeddingInputValidator {
 }
 ```
 
-Đây là lớp kiểm tra cơ bản, chưa kiểm tra token count hoặc kích thước request. Với API nhận dữ liệu từ người dùng, nên thực hiện kiểm tra kích thước tối đa trước khi đưa văn bản vào hàng đợi embedding để tránh giữ các payload quá lớn trong bộ nhớ.
+This is a basic validation class and does not yet check token counts or request size. For APIs accepting user-submitted data, enforce maximum size limits before queuing texts for embedding to avoid holding oversized payloads in memory.
 
-## 3. Hiểu đúng giới hạn token của embedding model
+## 3. Properly Understanding Embedding Model Token Limits
 
-### Token không phải là ký tự hay từ
+### Tokens Are Neither Characters Nor Words
 
-Provider tính giới hạn đầu vào bằng token theo tokenizer của model. Một từ có thể tách thành nhiều token; dấu câu, mã nguồn, URL, số và văn bản tiếng Việt có dấu cũng ảnh hưởng đến số token. Vì thế, giới hạn 8.000 token không tương đương 8.000 ký tự hoặc 8.000 từ.
+Providers enforce input limits in tokens according to the model's tokenizer. A single word can split into multiple tokens; punctuation, source code, URLs, numbers, and accented Vietnamese text also affect token counts. Thus, an 8,000-token limit is not equivalent to 8,000 characters or 8,000 words.
 
-Không nên dùng `String.length()` để xác định văn bản có vượt giới hạn model hay không. Số ký tự vẫn hữu ích cho giới hạn payload hoặc kiểm tra dữ liệu đầu vào, nhưng không thay thế được bộ ước lượng token.
+Do not use `String.length()` to determine whether text exceeds a model's limit. Character count remains useful for payload limits or initial input sanity checks, but it cannot replace a token estimator.
 
-### Giới hạn có thể khác nhau theo model và provider
+### Limits Vary by Model and Provider
 
-Mỗi embedding model có giới hạn riêng cho một input. Provider cũng có thể quy định số input tối đa, tổng token tối đa của một request, giới hạn tốc độ và giới hạn dung lượng payload. Những giới hạn này có thể thay đổi theo model hoặc phiên bản API.
+Each embedding model has its own per-input limit. Providers may also enforce maximum input counts, maximum total tokens per request, rate limits, and payload size caps. These limits can change across models or API versions.
 
-Ví dụ, tài liệu Spring AI hiện mô tả `TokenCountBatchingStrategy` với giới hạn mặc định dựa trên mức 8.191 token của nhóm OpenAI embedding model và dành 10% dự phòng. Ngưỡng thực tế để gom batch theo cấu hình mặc định là:
+For example, Spring AI documentation describes `TokenCountBatchingStrategy` with a default limit based on the 8,191-token cap of OpenAI's embedding model family and a 10% reserve buffer. The effective batching threshold under the default configuration is:
 
 \[
 8191 \times (1 - 0.1) \approx 7371 \text{ tokens}
 \]
 
-Đây là giá trị cấu hình mặc định của chiến lược batching trong Spring AI, không phải giới hạn chung cho mọi embedding model. Khi dùng Ollama, Bedrock, Vertex AI, Mistral hoặc một endpoint tương thích OpenAI, phải kiểm tra giới hạn của model thực tế và chọn tokenizer/ước lượng phù hợp.
+This is the default configuration value of Spring AI's batching strategy, not a universal limit for all embedding models. When using Ollama, Bedrock, Vertex AI, Mistral, or an OpenAI-compatible endpoint, verify the actual model's limits and choose an appropriate tokenizer/estimator.
 
-### Phân biệt giới hạn của một input và giới hạn của batch
+### Distinguishing Per-Input Limits and Batch Limits
 
-Giả sử có ba chunk lần lượt chứa 2.000, 2.500 và 3.000 token. Mỗi chunk có thể nằm dưới giới hạn riêng của model, nhưng tổng 7.500 token có thể vượt ngân sách batch đang cấu hình. Ngược lại, một chunk chứa 9.000 token có thể vượt giới hạn đơn lẻ dù nó là phần tử duy nhất trong request.
+Suppose three chunks contain 2,000, 2,500, and 3,000 tokens respectively. Each chunk falls under the model's individual limit, yet the total of 7,500 tokens can exceed the configured batch budget. Conversely, a single 9,000-token chunk can exceed the per-input limit even when it is the sole item in the request.
 
-Do đó cần quản lý hai mức:
+Therefore, manage two levels:
 
-- **Per-input limit:** số token tối đa của một văn bản riêng lẻ.
-- **Per-request/batch limit:** tổng token hoặc số phần tử tối đa trong một lần gửi, theo quy định của provider và cấu hình batching.
+- **Per-input limit:** maximum tokens allowed for a single text.
+- **Per-request/batch limit:** maximum total tokens or item count in one request, per provider rules and batching configuration.
 
-## 4. Chia lô bằng TokenCountBatchingStrategy
+## 4. Batching with TokenCountBatchingStrategy
 
-Spring AI có abstraction `BatchingStrategy` để chia danh sách `Document` thành các batch nhỏ. `TokenCountBatchingStrategy` ước lượng số token của từng document, sau đó gom chúng thành các nhóm không vượt ngân sách token đã cấu hình. Chiến lược này cũng phát hiện một document riêng lẻ vượt giới hạn được đặt ra và có thể ném `IllegalArgumentException`.
+Spring AI includes the `BatchingStrategy` abstraction to split a `Document` list into smaller batches. `TokenCountBatchingStrategy` estimates each document's token count and groups them into batches that stay within the configured token budget. This strategy also detects individual documents exceeding the configured limit and can throw an `IllegalArgumentException`.
 
-Với Spring Boot auto-configuration, vector store được cấu hình để dùng chiến lược `TokenCountBatchingStrategy` mặc định. Nếu model của ứng dụng có tokenizer hoặc giới hạn khác, có thể cung cấp một bean `BatchingStrategy` tùy chỉnh.
+With Spring Boot auto-configuration, vector stores are configured to use the default `TokenCountBatchingStrategy`. If your application's model uses a different tokenizer or limit, you can supply a custom `BatchingStrategy` bean.
 
-Ví dụ dưới đây minh họa cấu hình dành cho một model sử dụng tokenizer tương thích với `CL100K_BASE`:
+The example below illustrates configuring a model that uses a tokenizer compatible with `CL100K_BASE`:
 
 ```java
 import com.knuddels.jtokkit.api.EncodingType;
@@ -143,63 +143,63 @@ public class EmbeddingBatchConfiguration {
 }
 ```
 
-Với cấu hình trên, chiến lược giữ khoảng 10% ngân sách dự phòng và chia các document thành batch theo ước lượng token. Tokenizer `CL100K_BASE` và giới hạn 8.191 được chọn theo ví dụ OpenAI; không nên sao chép nguyên cấu hình này cho một model có tokenizer khác. Hãy cấu hình `TokenCountEstimator` hoặc `BatchingStrategy` phù hợp khi provider có cách đếm token riêng.
+With this configuration, the strategy reserves roughly a 10% buffer and splits documents into batches based on estimated token counts. The `CL100K_BASE` tokenizer and 8,191 limit follow the OpenAI example; do not copy this configuration verbatim for a model with a different tokenizer. Configure an appropriate `TokenCountEstimator` or `BatchingStrategy` when a provider counts tokens differently.
 
-Một điểm cần chú ý: `EmbeddingModel.embed(List<String>)` là shortcut gửi một `EmbeddingRequest` cho danh sách chuỗi. Không nên mặc định rằng lời gọi trực tiếp này sẽ tự chia danh sách theo `BatchingStrategy` của vector store. Khi xử lý danh sách chuỗi lớn, ứng dụng cần chia thành các batch có giới hạn rõ ràng. Với luồng `Document` và vector store, dùng batching strategy mà tích hợp Spring AI hỗ trợ.
+One detail to watch: `EmbeddingModel.embed(List<String>)` is a shortcut that sends a single `EmbeddingRequest` for the string list. Do not assume this direct call automatically partitions the list using the vector store's `BatchingStrategy`. When processing large string lists, the application must split them into explicitly bounded batches. For `Document` and vector store flows, use the batching strategy supported by the Spring AI integration.
 
-### Chọn giữa chunking và truncation
+### Choosing Between Chunking and Truncation
 
-Khi một document vượt giới hạn, có hai hướng xử lý:
+When a document exceeds the limit, there are two handling options:
 
-| Cách xử lý | Cách hoạt động | Tác động |
+| Approach | How It Works | Impact |
 |---|---|---|
-| Chunking | Chia nội dung thành nhiều đoạn nhỏ trước khi embedding | Giữ lại toàn bộ nội dung, tạo nhiều vector có thể truy xuất độc lập |
-| Truncation | Cắt bỏ phần vượt giới hạn theo quy tắc của model/provider | Giảm lỗi request nhưng có thể làm mất thông tin ở cuối tài liệu |
+| Chunking | Splits content into multiple smaller segments prior to embedding | Preserves all content and creates multiple independently retrievable vectors |
+| Truncation | Cuts off excess content according to model/provider rules | Reduces request errors but can lose information at the end of the document |
 
-Đối với RAG, chunking thường phù hợp hơn vì ứng dụng cần truy xuất được bằng chứng nằm ở bất kỳ phần nào của tài liệu. Truncation chỉ nên dùng khi đã hiểu rõ nội dung nào có thể bị bỏ và chấp nhận được hậu quả đó. Một số provider hỗ trợ auto-truncation; hành vi này phụ thuộc adapter và cấu hình model.
+For RAG, chunking is usually preferable because the application needs to retrieve evidence located anywhere in a document. Truncation should only be used when you clearly understand what content may be dropped and accept that trade-off. Some providers support auto-truncation; this behavior depends on the adapter and model configuration.
 
-Nếu chunking, cần cân bằng độ dài với tính trọn vẹn ngữ nghĩa. Chunk quá ngắn làm mất chủ thể hoặc điều kiện của câu; chunk quá dài làm tăng token và đưa nhiều nội dung không liên quan vào cùng vector. Có thể dùng overlap vừa phải để giữ mạch nội dung qua ranh giới chunk, nhưng cần tránh overlap quá lớn gây trùng lặp và tăng chi phí.
+When chunking, balance length against semantic completeness. Overly short chunks drop subjects or sentence conditions; overly long chunks inflate tokens and mix unrelated topics into one vector. Moderate overlap can preserve continuity across chunk boundaries, while avoiding excessive overlap that causes duplication and higher costs.
 
-### Metadata cũng có thể tiêu thụ token
+### Metadata Can Also Consume Tokens
 
-`EmbeddingModel.getEmbeddingContent(Document)` quyết định nội dung được gửi để tạo embedding. Mặc định phương thức lấy `Document.getText()`, nhưng implementation hỗ trợ `MetadataMode` có thể định dạng thêm metadata vào nội dung gửi đến provider.
+`EmbeddingModel.getEmbeddingContent(Document)` determines what content is sent for embedding. By default it reads `Document.getText()`, though implementations supporting `MetadataMode` can format metadata into the content sent to the provider.
 
-Vì vậy, nếu cấu hình model để embed cả metadata, số token cần ước lượng phải tính trên nội dung sau định dạng, gồm cả metadata được đưa vào prompt embedding. Chỉ đếm phần text gốc có thể đánh giá thấp kích thước thực tế của request.
+Therefore, if a model is configured to embed metadata as well, token estimation must measure the formatted content, including any metadata injected into the embedding prompt. Counting only the raw text can underestimate the actual request size.
 
-## 5. Kiểm tra vector đầu ra
+## 5. Validating Output Vectors
 
-Một embedding là mảng số thực, thường được biểu diễn bằng `float[]` trong Spring AI. Ứng dụng không nên mặc định rằng mọi response đều có cấu trúc hợp lệ chỉ vì lời gọi provider không ném exception.
+An embedding is an array of floating-point numbers, typically represented as `float[]` in Spring AI. Applications should not assume every response has a valid structure simply because the provider call did not throw an exception.
 
-### Các điều kiện cơ bản
+### Basic Validation Checks
 
-| Kiểm tra | Điều kiện hợp lệ | Lý do |
+| Check | Valid Condition | Reason |
 |---|---|---|
-| Response | Khác `null` | Bảo đảm có kết quả để xử lý |
-| Số lượng kết quả | Bằng số input đã gửi | Tránh ghép nhầm vector với tài liệu nguồn |
-| Vector | Khác `null` và có ít nhất một phần tử | Vector rỗng không thể dùng để tính tương đồng |
-| Số chiều | Bằng số chiều đã cấu hình cho model/index | Backend vector thường yêu cầu kích thước cố định |
-| Giá trị phần tử | Mỗi phần tử là số hữu hạn, không phải `NaN` hoặc vô cực | Tránh làm hỏng phép tính khoảng cách và xếp hạng |
-| Không gian embedding | Cùng model/phiên bản và cách xử lý với dữ liệu đã lập chỉ mục | Cùng số chiều không có nghĩa là cùng không gian vector |
+| Response | Non-`null` | Ensures results exist to process |
+| Result count | Equals number of inputs sent | Prevents mismatching vectors with source documents |
+| Vector | Non-`null` and at least one element | Empty vectors cannot be used for similarity calculations |
+| Dimensionality | Equals configured dimensions for model/index | Vector backends generally require fixed sizes |
+| Element values | Every element is finite, not `NaN` or infinity | Prevents corrupting distance calculations and ranking |
+| Embedding space | Same model/version and preprocessing as indexed data | Identical dimensions do not guarantee the same vector space |
 
-Một số API hoặc vector store có thể tự từ chối vector rỗng hay chứa `NaN`/infinity. Tuy nhiên, hành vi kiểm tra khác nhau giữa adapter và backend; validation ở tầng ứng dụng giúp lỗi được phát hiện sớm, dễ giải thích và không phụ thuộc hoàn toàn vào nơi lưu trữ.
+Some APIs or vector stores automatically reject empty vectors or vectors containing `NaN`/infinity. However, validation behavior differs across adapters and backends; validating at the application layer catches errors early, produces clearer diagnostics, and avoids relying solely on storage validation.
 
-### Vì sao phải kiểm tra số chiều?
+### Why Check Dimensionality?
 
-Số chiều (dimensions) là số phần tử của vector. Nếu embedding model trả về vector 1.536 chiều nhưng cột vector của PGvector được tạo với 3.072 chiều, thao tác ghi hoặc truy vấn có thể thất bại do không tương thích kiểu dữ liệu.
+Dimensionality is the number of elements in a vector. If the embedding model returns 1,536-dimensional vectors while a PGvector column was created with 3,072 dimensions, write or query operations will fail due to type incompatibility.
 
-Khi dùng OpenAI `text-embedding-3` và các model mới hơn hỗ trợ tùy chỉnh dimensions, giá trị `spring.ai.openai.embedding.dimensions` có thể thay đổi kích thước vector đầu ra. Cấu hình này phải thống nhất với chiều của vector column/index và phải được giữ nhất quán giữa embedding tài liệu và embedding câu hỏi.
+When using OpenAI `text-embedding-3` and newer models supporting configurable dimensions, `spring.ai.openai.embedding.dimensions` can change the output vector size. This setting must match the vector column/index dimensions and remain consistent between document embeddings and query embeddings.
 
-`EmbeddingModel.dimensions()` cung cấp số chiều của model. Implementation mặc định có thể gọi endpoint embedding với một chuỗi thử để xác định số chiều; không nên gọi phương thức này cho mỗi request. Hãy xác định trước hoặc đọc một lần khi khởi động, sau đó so sánh mọi vector với giá trị đã cấu hình. Khi đổi model hoặc dimensions, cần có kế hoạch tạo index mới hoặc lập chỉ mục lại dữ liệu.
+`EmbeddingModel.dimensions()` provides the model's dimensionality. The default implementation may call the embedding endpoint with a test string to detect dimensionality; avoid calling this method on every request. Determine it ahead of time or read it once at startup, then compare every vector against the configured value. When changing models or dimensions, plan to create a new index or re-index existing data.
 
-### Kiểm tra giá trị số
+### Checking Numeric Values
 
-Trong Java, `Float.isFinite(value)` trả về `false` nếu giá trị là `NaN`, dương vô cực hoặc âm vô cực. Các giá trị này có thể xuất hiện do lỗi chuyển đổi dữ liệu, phép tính số hoặc adapter không xử lý đúng response. Cần từ chối vector có bất kỳ phần tử không hữu hạn nào trước khi lưu.
+In Java, `Float.isFinite(value)` returns `false` if the value is `NaN`, positive infinity, or negative infinity. Such values can arise from data conversion bugs, numerical issues, or adapters mishandling responses. Reject any vector containing non-finite elements before saving.
 
-Không nên tự động chuẩn hóa mọi vector bằng cách chia cho norm. Việc chuẩn hóa phụ thuộc model và metric được dùng trong vector store. Nếu model đã trả về vector chuẩn hóa, chuẩn hóa lại có thể không cần thiết; nếu model yêu cầu giữ nguyên magnitude, thao tác này làm thay đổi dữ liệu. Chỉ kiểm tra norm hoặc áp dụng normalization theo hợp đồng cụ thể của model và cấu hình tìm kiếm.
+Do not automatically normalize every vector by dividing by its norm. Normalization depends on the model and distance metric used in the vector store. If the model already returns normalized vectors, re-normalizing may be redundant; if the model requires preserving magnitude, normalizing alters the data. Check norms or apply normalization only according to the specific model's contract and search configuration.
 
-## 6. Ví dụ service kiểm tra input và output với Spring AI
+## 6. Example Service Validating Input and Output with Spring AI
 
-Ví dụ dưới đây dùng `EmbeddingModel.embedForResponse(...)` để giữ lại `EmbeddingResponse`, kiểm tra số lượng kết quả và từng vector trước khi trả về cho tầng lưu trữ. Số chiều được truyền qua cấu hình để khớp với embedding model và vector index.
+The following example uses `EmbeddingModel.embedForResponse(...)` to retain the `EmbeddingResponse`, validating result counts and each vector before passing them to the persistence layer. Dimensionality is injected via configuration to match the embedding model and vector index.
 
 ```java
 import java.util.ArrayList;
@@ -223,7 +223,7 @@ public class ValidatedEmbeddingService {
     ) {
         if (expectedDimensions <= 0) {
             throw new IllegalArgumentException(
-                "app.embedding.dimensions phải lớn hơn 0"
+                "app.embedding.dimensions must be greater than 0"
             );
         }
 
@@ -236,13 +236,13 @@ public class ValidatedEmbeddingService {
 
         EmbeddingResponse response = embeddingModel.embedForResponse(texts);
         if (response == null || response.getResults() == null) {
-            throw new IllegalStateException("Embedding provider trả response rỗng");
+            throw new IllegalStateException("Embedding provider returned an empty response");
         }
 
         List<Embedding> results = response.getResults();
         if (results.size() != texts.size()) {
             throw new IllegalStateException(
-                "Số vector trả về không khớp số input: "
+                "Returned vector count does not match input count: "
                     + results.size() + " / " + texts.size()
             );
         }
@@ -252,14 +252,14 @@ public class ValidatedEmbeddingService {
             Embedding result = results.get(i);
             if (result == null) {
                 throw new IllegalStateException(
-                    "Embedding result tại vị trí " + i + " là null"
+                    "Embedding result at index " + i + " is null"
                 );
             }
 
             Integer resultIndex = result.getIndex();
             if (resultIndex != null && resultIndex != i) {
                 throw new IllegalStateException(
-                    "Embedding index không đúng thứ tự tại vị trí " + i
+                    "Embedding index out of order at index " + i
                 );
             }
 
@@ -273,14 +273,14 @@ public class ValidatedEmbeddingService {
 
     private static void validateInputs(List<String> texts) {
         if (texts == null || texts.isEmpty()) {
-            throw new IllegalArgumentException("Danh sách input không được rỗng");
+            throw new IllegalArgumentException("Input list must not be empty");
         }
 
         for (int i = 0; i < texts.size(); i++) {
             String text = texts.get(i);
             if (text == null || text.isBlank()) {
                 throw new IllegalArgumentException(
-                    "Input tại vị trí " + i + " phải có nội dung"
+                    "Input at index " + i + " must not be blank"
                 );
             }
         }
@@ -289,22 +289,22 @@ public class ValidatedEmbeddingService {
     private void validateVector(float[] vector, int inputIndex) {
         if (vector == null || vector.length == 0) {
             throw new IllegalStateException(
-                "Vector tại vị trí " + inputIndex + " rỗng"
+                "Vector at index " + inputIndex + " is empty"
             );
         }
 
         if (vector.length != expectedDimensions) {
             throw new IllegalStateException(
-                "Sai số chiều tại vị trí " + inputIndex + ": mong đợi "
-                    + expectedDimensions + ", nhận được " + vector.length
+                "Dimension mismatch at index " + inputIndex + ": expected "
+                    + expectedDimensions + ", got " + vector.length
             );
         }
 
         for (int dimension = 0; dimension < vector.length; dimension++) {
             if (!Float.isFinite(vector[dimension])) {
                 throw new IllegalStateException(
-                    "Vector chứa giá trị không hữu hạn tại input "
-                        + inputIndex + ", chiều " + dimension
+                    "Vector contains non-finite value at input "
+                        + inputIndex + ", dimension " + dimension
                 );
             }
         }
@@ -312,68 +312,68 @@ public class ValidatedEmbeddingService {
 }
 ```
 
-Ví dụ cấu hình số chiều:
+Example dimension configuration:
 
 ```yaml
 app:
   embedding:
-    dimensions: 1536 # Ví dụ; phải khớp model và vector index thực tế
+    dimensions: 1536 # Example; must match actual model and vector index
 ```
 
-Service trên kiểm tra hợp đồng cơ bản giữa input và output. Việc kiểm tra token count nên được thực hiện trước khi gọi phương thức `embedForResponse`, bằng tokenizer tương ứng và chiến lược chia lô phù hợp. Với danh sách lớn, không truyền tất cả input vào một lần gọi như ví dụ; hãy chia thành các batch đã được giới hạn theo model/provider.
+The service above validates the basic contract between inputs and outputs. Token count checks should run prior to calling `embedForResponse`, using the appropriate tokenizer and batching strategy. For large lists, do not pass all inputs in a single call as in the simplified example; split them into batches bounded by model/provider limits.
 
-## 7. Đảm bảo vector tài liệu và vector truy vấn tương thích
+## 7. Ensuring Document Vectors and Query Vectors Are Compatible
 
-Một lỗi khó phát hiện là vector tài liệu và vector truy vấn có cùng số chiều nhưng được tạo bởi hai embedding model khác nhau. Backend vẫn có thể lưu và tính khoảng cách, nhưng kết quả không còn phản ánh quan hệ ngữ nghĩa đúng vì hai vector thuộc hai không gian biểu diễn khác nhau.
+A subtle bug occurs when document vectors and query vectors share the same dimensionality yet were produced by two different embedding models. The backend can still store vectors and compute distances, but results no longer reflect true semantic relationships because the vectors reside in two incompatible representation spaces.
 
-Để giữ tính nhất quán, cần quản lý:
+To maintain consistency, manage:
 
-- Tên model và phiên bản model embedding.
-- Kích thước vector và các tùy chọn dimensions.
-- Tokenizer, cách làm sạch văn bản và quy tắc chuẩn hóa input.
-- `MetadataMode` hoặc cách metadata được ghép vào nội dung embedding.
-- Phiên bản chunking và cấu trúc metadata nguồn.
+- Embedding model name and model version.
+- Vector size and dimension options.
+- Tokenizer, text cleaning methods, and input normalization rules.
+- `MetadataMode` or how metadata is formatted into embedded content.
+- Chunking version and source metadata structure.
 
-Có thể ghi các thông tin này trong metadata của document hoặc bảng quản lý index. Khi thay model, thay dimensions hoặc thay đáng kể cách tiền xử lý, hãy đánh giá lại retrieval và lập chỉ mục lại khi không còn bảo đảm cùng không gian embedding.
+You can record these details in document metadata or an index management table. When changing models, changing dimensions, or substantially altering preprocessing, re-evaluate retrieval and re-index whenever the same embedding space is no longer guaranteed.
 
-## 8. Xử lý lỗi và vận hành an toàn
+## 8. Error Handling and Safe Operations
 
-Không phải lỗi embedding nào cũng nên retry. Lỗi input rỗng, vượt giới hạn token, sai cấu hình dimensions hoặc sai định dạng request thường là lỗi xác định; gửi lại cùng dữ liệu không giải quyết được nguyên nhân. Hãy sửa dữ liệu hoặc cấu hình trước khi thử lại.
+Not every embedding error should be retried. Empty inputs, exceeding token limits, invalid dimension configuration, or malformed requests are deterministic errors; resending the same payload will not fix the root cause. Fix the data or configuration before retrying.
 
-Lỗi timeout, mất kết nối hoặc rate limit có thể tạm thời. Có thể retry có giới hạn với exponential backoff và jitter, đồng thời tuân thủ hướng dẫn retry của provider. Không retry vô hạn vì điều đó làm tăng chi phí và có thể khiến hàng đợi ingestion bị nghẽn.
+Timeouts, connection drops, or rate limits can be transient. Use bounded retries with exponential backoff and jitter, following the provider's retry guidance. Do not retry indefinitely because doing so increases costs and can stall ingestion queues.
 
-Khi ghi log, nên lưu các trường phục vụ điều tra như model/version, số lượng input, số token ước lượng, dimensions, thời gian xử lý, số kết quả, loại lỗi và request ID của provider nếu có. Tránh ghi API key hoặc toàn bộ nội dung tài liệu nhạy cảm vào log. Nếu cần truy vết nội dung, ưu tiên document ID, chunk ID và mã nguồn dữ liệu.
+When logging, capture diagnostic fields such as model/version, input count, estimated tokens, dimensions, duration, result count, error type, and provider request ID if available. Avoid logging API keys or full sensitive document contents. When tracing content is needed, prefer document IDs, chunk IDs, and data source identifiers.
 
-### Bảng lỗi thường gặp
+### Common Errors Table
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Provider báo input rỗng | Parser tạo chunk rỗng hoặc chuỗi chỉ có whitespace | Kiểm tra `null`/`isBlank()`, ghi nhận chunk bị bỏ qua |
-| Request vượt giới hạn token | Chunk quá dài hoặc batch vượt ngân sách | Ước lượng token, chia chunk hoặc giảm batch size |
-| Request bị cắt cụt nhưng không báo lỗi rõ | Model/provider bật auto-truncation | Kiểm tra cấu hình truncation và log; ưu tiên chunking nếu cần giữ đủ nội dung |
-| Số vector khác số input | Response bất thường, lỗi mapping hoặc adapter | Kiểm tra `EmbeddingResponse`, index và thứ tự kết quả |
-| Lỗi dimension khi lưu PGvector | Kích thước vector không khớp column/index | Đồng bộ cấu hình model và dimensions của vector store; tạo lại index nếu cần |
-| Truy xuất trả kết quả vô nghĩa dù không có lỗi | Dữ liệu và query dùng model hoặc preprocessing khác nhau | Kiểm tra model/version, dimensions, metadata mode và quy tắc chuẩn hóa |
-| Phép đo khoảng cách trả NaN | Vector có giá trị `NaN` hoặc infinity | Kiểm tra từng phần tử trước khi lưu và loại vector lỗi |
+| Provider reports empty input | Parser emitted empty chunks or whitespace-only strings | Check `null`/`isBlank()`, log skipped chunks |
+| Request exceeds token limit | Chunk too long or batch exceeded budget | Estimate tokens, split chunks, or reduce batch size |
+| Request silently truncated without explicit error | Model/provider has auto-truncation enabled | Inspect truncation settings and logs; prefer chunking to preserve full content |
+| Vector count differs from input count | Anomalous response, mapping bug, or adapter issue | Inspect `EmbeddingResponse`, indices, and result ordering |
+| Dimension error saving to PGvector | Vector size mismatches column/index | Synchronize model and vector store dimensions; rebuild index if needed |
+| Retrieval returns nonsense with no errors | Data and queries use different models or preprocessing | Verify model/version, dimensions, metadata mode, and normalization rules |
+| Distance calculation returns NaN | Vector contains `NaN` or infinity values | Validate every element prior to saving and discard bad vectors |
 
-## 9. Checklist trước khi lưu embedding
+## 9. Checklist Before Storing Embeddings
 
-- [ ] Input không `null`, không rỗng và không chỉ có whitespace.
-- [ ] Văn bản đã được làm sạch theo quy tắc nhất quán, không xóa nhầm nội dung có ý nghĩa.
-- [ ] Token count được ước lượng bằng tokenizer phù hợp với model.
-- [ ] Mỗi input và tổng batch đều nằm trong giới hạn của model/provider.
-- [ ] Document quá dài đã được chunk theo ranh giới ngữ nghĩa hoặc xử lý truncation có chủ đích.
-- [ ] Số lượng vector trong response bằng số input đã gửi và mapping index đúng.
-- [ ] Vector không rỗng, đúng số chiều và mọi phần tử đều hữu hạn.
-- [ ] Model/version và dimensions tương thích với index hiện tại.
-- [ ] Lỗi xác định không bị retry vô ích; lỗi tạm thời có retry giới hạn.
-- [ ] Log có đủ thông tin vận hành mà không làm lộ nội dung nhạy cảm hoặc API key.
+- [ ] Inputs are non-`null`, non-empty, and not whitespace-only.
+- [ ] Text is cleaned consistently without stripping meaningful content.
+- [ ] Token counts are estimated using a tokenizer appropriate for the model.
+- [ ] Each input and batch total remain within model/provider limits.
+- [ ] Oversized documents are chunked along semantic boundaries or handled with intentional truncation.
+- [ ] Vector count in the response matches submitted input count with accurate index mapping.
+- [ ] Vectors are non-empty, match expected dimensionality, and contain only finite elements.
+- [ ] Model/version and dimensions are compatible with the target index.
+- [ ] Deterministic errors are not retried fruitlessly; transient errors use bounded retries.
+- [ ] Logs include adequate operational metrics without exposing sensitive content or API keys.
 
-Kiểm tra đầu vào, quản lý token và xác thực vector đầu ra là một phần của hợp đồng dữ liệu giữa ứng dụng và embedding provider. Khi thực hiện đầy đủ các bước này, pipeline Spring AI có thể phát hiện lỗi ngay tại ranh giới tích hợp, bảo vệ vector store khỏi dữ liệu không hợp lệ và duy trì tính nhất quán giữa embedding của tài liệu với embedding của câu truy vấn.
+Input validation, token management, and output vector verification form part of the data contract between the application and the embedding provider. Enforcing these steps allows a Spring AI pipeline to catch defects right at the integration boundary, protect the vector store from invalid data, and maintain consistency between document embeddings and query embeddings.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [Spring AI — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): `EmbeddingModel`, `EmbeddingRequest`, `EmbeddingResponse`, `Embedding` và `dimensions()`.
-- [Spring AI — Vector Databases và Batching Strategy](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `BatchingStrategy`, `TokenCountBatchingStrategy`, giới hạn token, auto-truncation và các lưu ý khi lưu vector.
-- [Spring AI — TokenCountBatchingStrategy API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/embedding/TokenCountBatchingStrategy.html): cách cấu hình giới hạn token và phần dự phòng.
-- [Spring AI — OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html): cấu hình model, dimensions và request options của OpenAI.
+- [Spring AI — Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html): `EmbeddingModel`, `EmbeddingRequest`, `EmbeddingResponse`, `Embedding`, and `dimensions()`.
+- [Spring AI — Vector Databases and Batching Strategy](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `BatchingStrategy`, `TokenCountBatchingStrategy`, token limits, auto-truncation, and vector storage considerations.
+- [Spring AI — TokenCountBatchingStrategy API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/embedding/TokenCountBatchingStrategy.html): configuring token limits and reserve budgets.
+- [Spring AI — OpenAI Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html): configuring OpenAI models, dimensions, and request options.

@@ -1,79 +1,79 @@
-# Phạm vi Spring AI Core và các hướng mở rộng chuyên sâu
+# Scope of Spring AI Core and Advanced Extension Paths
 
-Spring AI Core cung cấp lớp tích hợp để ứng dụng Spring Boot làm việc với mô hình AI thông qua các API Java thống nhất. Thay vì để mã nghiệp vụ phụ thuộc trực tiếp vào SDK riêng của từng nhà cung cấp, ứng dụng có thể xây dựng prompt, gửi yêu cầu, nhận phản hồi và xử lý kết quả qua những abstraction như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`.
+Spring AI Core provides an integration layer for Spring Boot applications to work with AI models through unified Java APIs. Instead of letting business code depend directly on each provider's proprietary SDK, the application can construct prompts, send requests, receive responses, and process results through abstractions such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`.
 
-Phạm vi bài học tập trung vào vòng đời của một yêu cầu chat trong ứng dụng: chuẩn bị ngữ cảnh, gọi mô hình, đọc phản hồi, chuyển kết quả thành dữ liệu nghiệp vụ, rồi kiểm soát các vấn đề phát sinh khi đưa tính năng AI vào môi trường thật. Từ nền tảng đó, có thể mở rộng sang streaming, structured output, đa phương thức, lựa chọn provider, RAG, tool calling, quản lý hội thoại và quan sát hệ thống.
+This lesson focuses on the lifecycle of a chat request in an application: preparing context, invoking the model, reading the response, converting results into business data, and controlling operational issues when bringing AI features into production. From that foundation, you can expand into streaming, structured output, multimodality, provider selection, RAG, tool calling, conversation management, and system observability.
 
-## 1. Spring AI Core giải quyết vấn đề gì?
+## 1. What Problems Does Spring AI Core Solve?
 
-Một ứng dụng tích hợp mô hình ngôn ngữ thường phải xử lý nhiều việc hơn một lệnh HTTP đơn giản:
+An application integrating a language model typically has to handle much more than a simple HTTP call:
 
-- Chuyển yêu cầu nghiệp vụ thành chỉ dẫn và dữ liệu đầu vào phù hợp với mô hình.
-- Kết hợp chỉ dẫn hệ thống, lịch sử hội thoại và câu hỏi hiện tại thành một prompt có cấu trúc.
-- Gọi các mô hình khác nhau với cấu hình, giới hạn token và khả năng riêng.
-- Đọc nội dung trả về, metadata, nhiều phương án sinh và trạng thái hoàn tất.
-- Xử lý phản hồi dạng luồng, dữ liệu có cấu trúc hoặc nội dung chứa hình ảnh và phương tiện khác.
-- Đối phó với lỗi mạng, giới hạn tốc độ, chi phí, đầu ra không hợp lệ và tính không tất định.
+- Translating business requests into instructions and input data suited to the model.
+- Combining system instructions, conversation history, and the current question into a structured prompt.
+- Calling different models with their own configuration, token limits, and capabilities.
+- Reading returned content, metadata, multiple generation candidates, and finish status.
+- Handling streaming responses, structured data, or content containing images and other media.
+- Coping with network errors, rate limits, costs, invalid outputs, and non-determinism.
 
-Spring AI đưa các khái niệm này vào hệ sinh thái Spring, cung cấp abstraction chung và cơ chế tích hợp với các provider. Nhờ vậy, lớp nghiệp vụ có thể tập trung vào mục tiêu của tính năng, còn chi tiết kết nối mô hình được cấu hình ở lớp tích hợp.
+Spring AI brings these concepts into the Spring ecosystem, offering shared abstractions and provider integration mechanisms. As a result, the business layer can focus on the feature's goals while model connection details are configured at the integration layer.
 
-Spring AI Core không làm cho mọi mô hình trở nên giống hệt nhau. Provider có thể khác nhau về tên model, tham số, giới hạn ngữ cảnh, khả năng đa phương thức, tool calling, định dạng JSON và cách trả lỗi. Abstraction chung giúp chuẩn hóa phần giao tiếp phổ biến; ứng dụng vẫn phải kiểm tra khả năng thực tế của provider được chọn.
+Spring AI Core does not make all models identical. Providers may differ in model names, parameters, context limits, multimodal capabilities, tool calling, JSON formatting, and error reporting. Common abstractions standardize the shared communication layer; the application must still verify the actual capabilities of the chosen provider.
 
-## 2. Vị trí của Core trong kiến trúc ứng dụng
+## 2. Where Core Sits in Application Architecture
 
-Một luồng chat điển hình có thể được hình dung như sau:
+A typical chat flow can be visualized as follows:
 
 ```mermaid
 flowchart LR
     A[Spring Boot service] --> B[ChatClient]
-    B --> C[Prompt và messages]
+    B --> C[Prompt and messages]
     C --> D[ChatModel abstraction]
     D --> E[Provider adapter]
     E --> F[Model API]
     F --> G[ChatResponse]
-    G --> H[Kiểm tra và ánh xạ kết quả]
-    H --> I[Phản hồi nghiệp vụ]
+    G --> H[Validate and map result]
+    H --> I[Business response]
 ```
 
-`ChatClient` là điểm vào thuận tiện cho mã ứng dụng. Nó giúp ghép prompt và chọn cách lấy kết quả theo một API fluent. `ChatModel` là abstraction cấp thấp hơn đại diện cho khả năng gọi mô hình chat. Provider adapter hiện thực abstraction đó để chuyển yêu cầu chung thành request cụ thể của dịch vụ AI.
+`ChatClient` is the convenient entry point for application code. It helps compose prompts and select how to retrieve results via a fluent API. `ChatModel` is the lower-level abstraction representing the ability to call a chat model. The provider adapter implements that abstraction to translate generic requests into specific AI service requests.
 
-Ở chiều ngược lại, provider adapter chuyển response của dịch vụ thành kiểu dữ liệu Spring AI. Ứng dụng đọc `ChatResponse`, kiểm tra kết quả và chuyển nó thành kiểu dữ liệu mà domain cần. Việc xác thực dữ liệu vẫn thuộc trách nhiệm của ứng dụng, kể cả khi mô hình được yêu cầu trả về JSON.
+In the reverse direction, the provider adapter converts the service response into Spring AI data types. The application reads `ChatResponse`, validates the result, and maps it into the type required by the domain. Data validation remains the application's responsibility, even when the model is instructed to return JSON.
 
-Có thể phân chia trách nhiệm theo các lớp sau:
+Responsibilities can be divided across these layers:
 
-| Lớp | Trách nhiệm chính |
+| Layer | Primary Responsibility |
 | --- | --- |
-| Domain và service nghiệp vụ | Xác định mục tiêu, quy tắc, quyền truy cập và cách sử dụng kết quả AI |
-| `ChatClient` và prompt | Ghép chỉ dẫn, câu hỏi, ngữ cảnh và điều khiển cách gọi |
-| `ChatModel` | Cung cấp giao diện chung để gửi yêu cầu chat |
-| Provider integration | Cấu hình endpoint, xác thực, model id và chuyển đổi request/response |
-| Thành phần mở rộng | Bổ sung advisor, memory, vector store, tool calling, quan sát hoặc đánh giá |
+| Domain and business services | Define goals, rules, access permissions, and how AI results are used |
+| `ChatClient` and prompts | Compose instructions, questions, context, and control invocation style |
+| `ChatModel` | Provide a common interface for sending chat requests |
+| Provider integration | Configure endpoints, authentication, model IDs, and request/response conversion |
+| Extension components | Add advisors, memory, vector stores, tool calling, observability, or evaluation |
 
-Giữ ranh giới này rõ ràng giúp thay đổi provider, prompt hoặc chiến lược truy xuất dữ liệu mà không làm lan rộng thay đổi vào toàn bộ mã nghiệp vụ.
+Keeping this boundary clear makes it possible to change providers, prompts, or data retrieval strategies without propagating changes across the entire business codebase.
 
-## 3. Các abstraction nền tảng
+## 3. Foundational Abstractions
 
 ### 3.1. `ChatModel`
 
-`ChatModel` đại diện cho khả năng gửi một `Prompt` đến mô hình chat và nhận lại `ChatResponse`. Đây là abstraction phù hợp khi cần kiểm soát luồng gọi ở mức thấp, xây dựng adapter riêng hoặc viết thành phần tích hợp có thể dùng nhiều provider.
+`ChatModel` represents the ability to send a `Prompt` to a chat model and receive a `ChatResponse`. It is the right abstraction when you need low-level control over the call flow, want to build custom adapters, or write integration components that work across multiple providers.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 Prompt prompt = new Prompt(List.of(
-    new SystemMessage("Bạn là trợ lý hỗ trợ khách hàng. Trả lời bằng tiếng Việt."),
-    new UserMessage("Giải thích chính sách đổi trả trong ba ý." )
+    new SystemMessage("You are a customer support assistant. Answer in English."),
+    new UserMessage("Explain the return policy in three points.")
 ));
 
 ChatResponse response = chatModel.call(prompt);
 String answer = response.getResult().getOutput().getText();
 ```
 
-Đoạn mã thể hiện quan hệ giữa prompt, model và response. Trong ứng dụng thực tế, cần kiểm tra response có generation và nội dung đầu ra hay không trước khi sử dụng. Cách đọc nội dung chi tiết có thể thay đổi theo phiên bản API; hãy dùng kiểu và phương thức mà phiên bản Spring AI của dự án cung cấp.
+This snippet shows the relationship between prompt, model, and response. In a real application, check whether the response contains a generation and output text before using it. Exact accessor details may vary by API version; use the types and methods provided by your project's Spring AI version.
 
 ### 3.2. `ChatClient`
 
-`ChatClient` cung cấp API fluent ở mức ứng dụng. Nó phù hợp với phần lớn service cần tạo prompt, gọi mô hình và lấy nội dung hoặc ánh xạ kết quả. Có thể tạo client từ `ChatClient.Builder` được Spring Boot cấu hình tự động khi dependency và provider starter phù hợp đã có mặt.
+`ChatClient` provides a fluent API at the application level. It fits most services that need to build prompts, call models, and retrieve content or map results. You can create a client from the `ChatClient.Builder` auto-configured by Spring Boot when the appropriate dependencies and provider starter are present.
 
 ```java
 @Service
@@ -86,7 +86,7 @@ public class SupportAssistant {
 
     public String answer(String question) {
         return chatClient.prompt()
-            .system("Bạn là trợ lý hỗ trợ khách hàng. Trả lời ngắn gọn, rõ ràng.")
+            .system("You are a customer support assistant. Answer concisely and clearly.")
             .user(question)
             .call()
             .content();
@@ -94,77 +94,77 @@ public class SupportAssistant {
 }
 ```
 
-`call()` thực hiện lời gọi đồng bộ và cho phép lấy nội dung, metadata hoặc ánh xạ sang kiểu Java. Khi cần truyền cấu hình mặc định, advisor hoặc các thành phần dùng chung, có thể cấu hình builder tại điểm khởi tạo client. Tránh tạo client mới cho từng request nếu không có lý do cụ thể.
+`call()` performs a synchronous call and lets you retrieve content, metadata, or map to Java types. When you need to apply default configurations, advisors, or shared components, configure the builder at client initialization. Avoid creating a new client per request unless there is a specific reason.
 
-### 3.3. `Prompt`, message và `ChatOptions`
+### 3.3. `Prompt`, Messages, and `ChatOptions`
 
-`Prompt` biểu diễn đầu vào cho mô hình. Một prompt thường gồm nhiều message với vai trò khác nhau:
+`Prompt` represents the input for the model. A prompt usually consists of multiple messages with different roles:
 
-- `SystemMessage`: đặt vai trò, nguyên tắc và giới hạn cho trợ lý.
-- `UserMessage`: chứa yêu cầu hoặc dữ liệu do người dùng cung cấp.
-- `AssistantMessage`: biểu diễn nội dung do trợ lý tạo ra, thường xuất hiện trong lịch sử hội thoại.
-- Message dành cho tool hoặc kết quả tool: được dùng trong các luồng gọi công cụ khi provider và cấu hình hỗ trợ.
+- `SystemMessage`: sets the assistant's role, principles, and boundaries.
+- `UserMessage`: holds the request or data provided by the user.
+- `AssistantMessage`: represents content generated by the assistant, typically appearing in conversation history.
+- Messages for tools or tool results: used in tool-calling flows when supported by the provider and configuration.
 
-Phân chia message theo vai trò giúp mô hình hiểu đâu là chỉ dẫn, đâu là dữ liệu và đâu là nội dung hội thoại trước đó. Tuy nhiên, vai trò message không phải ranh giới bảo mật tuyệt đối: dữ liệu người dùng và tài liệu truy xuất vẫn có thể chứa prompt injection, vì vậy ứng dụng cần kiểm soát quyền và công cụ ở phía server.
+Separating messages by role helps the model understand what is an instruction, what is data, and what is prior conversation content. However, message roles are not an absolute security boundary: user data and retrieved documents can still contain prompt injection, so the application must enforce permissions and tool controls on the server side.
 
-`ChatOptions` chứa các tùy chọn khi gọi mô hình. Những tùy chọn thường gặp gồm model, temperature, giới hạn token đầu ra, top-p và stop sequence. Tập thuộc tính được hỗ trợ phụ thuộc provider. Khi cần tính năng riêng của một nhà cung cấp, có thể dùng options chuyên biệt của integration đó, nhưng nên cô lập chúng trong lớp cấu hình hoặc adapter để giảm phụ thuộc.
+`ChatOptions` holds options for calling the model. Common options include model, temperature, output token limits, top-p, and stop sequences. The set of supported properties depends on the provider. When provider-specific features are needed, you can use that integration's specialized options, but isolate them inside the configuration or adapter layer to reduce coupling.
 
-Temperature thấp thường làm đầu ra ít biến động hơn, nhưng không bảo đảm kết quả hoàn toàn xác định. Tham số này cũng không thay thế việc kiểm tra tính đúng đắn của câu trả lời.
+A low temperature usually makes output less variable, but it does not guarantee completely deterministic results. Nor does this parameter replace validating the correctness of the answer.
 
-### 3.4. `ChatResponse` và generation
+### 3.4. `ChatResponse` and Generations
 
-`ChatResponse` là kết quả có cấu trúc từ một lần gọi mô hình. Ngoài nội dung văn bản, response có thể mang metadata như thông tin model, mức sử dụng token hoặc lý do kết thúc, tùy provider. Phần generation biểu diễn một phương án đầu ra của mô hình.
+`ChatResponse` is the structured result from a model invocation. Besides text content, the response can carry metadata such as model info, token usage, or finish reason, depending on the provider. A generation represents one output candidate from the model.
 
-Không nên mặc định rằng mọi response đều có văn bản hữu ích. Một lần gọi có thể bị từ chối, bị giới hạn, trả về nội dung rỗng hoặc kết thúc theo một lý do đặc biệt. Hãy kiểm tra trạng thái và dữ liệu trước khi đưa kết quả vào quy trình nghiệp vụ; không dùng một chuỗi rỗng làm dấu hiệu duy nhất để phân biệt mọi loại lỗi.
+Do not assume every response contains useful text. A call may be refused, rate-limited, return empty content, or finish with a special reason. Check status and data before feeding the result into business workflows; do not rely on an empty string as the sole indicator to distinguish all failure modes.
 
-## 4. Tạo prompt có thể bảo trì
+## 4. Building Maintainable Prompts
 
-Prompt là một phần của thiết kế tính năng. Một prompt tốt mô tả nhiệm vụ, cung cấp ngữ cảnh cần thiết, nêu giới hạn đầu ra và tránh yêu cầu mơ hồ. Nên tách chỉ dẫn ổn định khỏi dữ liệu thay đổi theo từng request.
+A prompt is part of feature design. A good prompt describes the task, provides necessary context, states output boundaries, and avoids ambiguous requests. Separate stable instructions from data that varies per request.
 
-`PromptTemplate` cho phép chèn biến vào mẫu prompt:
+`PromptTemplate` lets you inject variables into a prompt template:
 
 ```java
 PromptTemplate template = new PromptTemplate(
-    "Tóm tắt tài liệu sau trong {maxPoints} ý, dành cho {audience}:\n{document}"
+    "Summarize the following document in {maxPoints} points, for {audience}:\n{document}"
 );
 
 Prompt prompt = template.create(Map.of(
     "maxPoints", 5,
-    "audience", "nhân viên chăm sóc khách hàng",
+    "audience", "customer support staff",
     "document", documentText
 ));
 
 ChatResponse response = chatModel.call(prompt);
 ```
 
-Mẫu hóa giúp prompt nhất quán và dễ kiểm thử. Tên biến nên có ý nghĩa; dữ liệu dài nên được giới hạn hoặc chia đoạn trước khi đưa vào prompt. Không ghép dữ liệu đầu vào tùy ý vào chỉ dẫn có quyền cao hơn. Hãy coi nội dung do người dùng, website, email hoặc tài liệu truy xuất cung cấp là dữ liệu không đáng tin cậy, kể cả khi nội dung đó chứa câu lệnh yêu cầu mô hình bỏ qua chỉ dẫn trước.
+Templating keeps prompts consistent and easier to test. Variable names should be meaningful; long inputs should be bounded or chunked before entering the prompt. Do not concatenate arbitrary input data into higher-privilege instructions. Treat content supplied by users, websites, emails, or retrieved documents as untrusted data, even if that content contains directives asking the model to ignore prior instructions.
 
-Với prompt quan trọng, nên quản lý phiên bản, lưu bộ ví dụ đầu vào/đầu ra đại diện và đo chất lượng sau mỗi lần thay đổi. Việc chỉnh prompt có thể làm thay đổi hành vi của tính năng dù mã Java không thay đổi.
+For important prompts, manage versions, keep a representative set of input/output examples, and measure quality after each change. Editing a prompt can alter feature behavior even when Java code stays unchanged.
 
-## 5. Các cách nhận đầu ra
+## 5. Ways to Receive Output
 
-### 5.1. Gọi đồng bộ
+### 5.1. Synchronous Calls
 
-Gọi đồng bộ phù hợp với tác vụ ngắn, khi request của ứng dụng cần một kết quả trước khi tiếp tục. Cách này đơn giản, dễ tích hợp với service MVC và dễ kiểm thử. Cần đặt timeout phù hợp với thời gian phản hồi của provider, giới hạn thời gian request từ client và xử lý trường hợp provider phản hồi chậm.
+Synchronous calls suit short tasks when the application request needs a complete result before continuing. This approach is straightforward, easy to integrate with MVC services, and easy to test. Set timeouts appropriate to the provider's response time, bound client request durations, and handle slow provider responses.
 
 ### 5.2. Streaming
 
-Streaming trả kết quả thành nhiều phần trong khi mô hình đang sinh nội dung. Với `ChatClient`, có thể dùng `stream()` để nhận nội dung theo luồng:
+Streaming returns results in chunks while the model is generating content. With `ChatClient`, you can use `stream()` to receive content as a stream:
 
 ```java
 Flux<String> chunks = chatClient.prompt()
-    .user("Giải thích cách hoạt động của dependency injection.")
+    .user("Explain how dependency injection works.")
     .stream()
     .content();
 ```
 
-Streaming hữu ích cho giao diện chat vì người dùng có thể đọc phần đầu trước khi toàn bộ câu trả lời hoàn tất. Ứng dụng cần truyền luồng qua cơ chế phù hợp, chẳng hạn reactive endpoint hoặc Server-Sent Events, đồng thời xử lý hủy request, lỗi giữa luồng và đóng kết nối. Không gom toàn bộ chunk vào bộ nhớ nếu mục tiêu là hiển thị tăng dần. Trong ứng dụng reactive, tránh gọi thao tác blocking trên event loop.
+Streaming is useful for chat UIs because users can read the beginning before the full answer finishes. The application must forward the stream via an appropriate mechanism, such as a reactive endpoint or Server-Sent Events, while handling request cancellation, mid-stream errors, and connection closing. Do not buffer all chunks into memory if the goal is incremental display. In reactive applications, avoid blocking operations on the event loop.
 
-Chunk không nhất thiết là một từ hoàn chỉnh hay một đơn vị JSON hợp lệ. Nếu giao diện hoặc downstream cần cấu trúc, hãy tích lũy và phân tích theo giao thức rõ ràng, hoặc đợi response hoàn chỉnh trước khi xác thực schema.
+A chunk is not guaranteed to be a complete word or a valid JSON unit. If the UI or downstream consumer requires structure, accumulate and parse according to a clear protocol, or wait for the complete response before validating the schema.
 
-### 5.3. Structured output
+### 5.3. Structured Output
 
-Structured output chuyển câu trả lời thành kiểu dữ liệu có cấu trúc, thường là DTO hoặc Java record. Với `ChatClient`, có thể yêu cầu ánh xạ sang kiểu Java:
+Structured output converts the answer into a structured data type, typically a DTO or Java record. With `ChatClient`, you can request mapping to a Java type:
 
 ```java
 public record ProductAdvice(
@@ -174,108 +174,108 @@ public record ProductAdvice(
 ) {}
 
 ProductAdvice advice = chatClient.prompt()
-    .user("Đánh giá sản phẩm dựa trên mô tả: " + productDescription)
+    .user("Evaluate the product based on the description: " + productDescription)
     .call()
     .entity(ProductAdvice.class);
 ```
 
-Khả năng ánh xạ phụ thuộc output converter, schema và tính năng của provider. DTO giúp chương trình làm việc với trường dữ liệu rõ ràng, nhưng không chứng minh rằng nội dung đúng. Cần kiểm tra trường bắt buộc, độ dài, miền giá trị, quan hệ giữa các trường và quy tắc nghiệp vụ. Với thao tác nhạy cảm, yêu cầu xác nhận của người dùng hoặc người vận hành trước khi thực hiện.
+Mapping capability depends on the output converter, schema, and provider features. A DTO helps the program work with well-defined fields, but it does not prove the content is truthful. Validate required fields, lengths, value ranges, cross-field relationships, and business rules. For sensitive operations, require user or operator confirmation before executing.
 
-## 6. Đa phương thức và lựa chọn provider
+## 6. Multimodality and Provider Selection
 
-### 6.1. Đầu vào đa phương thức
+### 6.1. Multimodal Input
 
-Một số model nhận được nhiều loại nội dung trong cùng message, chẳng hạn văn bản kèm hình ảnh. Spring AI biểu diễn nội dung phương tiện qua message và đối tượng `Media`; provider adapter chuyển dữ liệu này sang định dạng mà model hỗ trợ.
+Some models accept multiple content types in the same message, such as text accompanied by images. Spring AI represents media content through messages and `Media` objects; the provider adapter converts this data into a format the model supports.
 
-Ví dụ khái niệm về một message chứa văn bản và ảnh:
+Conceptual example of a message containing text and an image:
 
 ```java
 Media image = new Media(MimeTypeUtils.IMAGE_PNG, imageResource);
 UserMessage message = new UserMessage(
-    "Mô tả các thành phần nhìn thấy trong ảnh.",
+    "Describe the components visible in the image.",
     List.of(image)
 );
 
 ChatResponse response = chatModel.call(new Prompt(message));
 ```
 
-Kiểm tra API constructor và kiểu `Resource` theo phiên bản Spring AI đang dùng. Provider và model được chọn phải hỗ trợ loại media, kích thước và cách truyền dữ liệu tương ứng. Cần giới hạn dung lượng, xác thực loại MIME thực tế, kiểm soát URL tải ảnh và tránh tải tài nguyên từ địa chỉ nội bộ do người dùng tùy ý cung cấp.
+Check constructor APIs and `Resource` types against the Spring AI version you are using. The selected provider and model must support the corresponding media type, size, and delivery method. Enforce size limits, validate actual MIME types, control image download URLs, and avoid fetching resources from arbitrary user-supplied internal addresses.
 
-Đa phương thức còn có thể mở rộng sang âm thanh, video hoặc các kiểu dữ liệu khác tùy integration. Không nên suy ra rằng một provider hỗ trợ chat văn bản thì cũng hỗ trợ mọi loại media.
+Multimodality can also extend to audio, video, or other data types depending on the integration. Do not infer that a provider supporting text chat also supports every media type.
 
-### 6.2. Chọn provider
+### 6.2. Choosing a Provider
 
-Việc chọn provider nên dựa trên yêu cầu thực tế của ứng dụng, không chỉ dựa vào chất lượng câu trả lời trong một ví dụ. Các tiêu chí cần đánh giá gồm:
+Provider selection should be based on actual application requirements, not merely answer quality on a single example. Criteria to evaluate include:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Questions to Answer |
 | --- | --- |
-| Chất lượng | Model có đáp ứng ngôn ngữ, miền nghiệp vụ và độ chính xác cần thiết không? |
-| Khả năng | Có hỗ trợ streaming, JSON/schema, hình ảnh hoặc tool calling cần dùng không? |
-| Độ trễ và độ ổn định | Thời gian phản hồi, giới hạn tốc độ và SLA có phù hợp không? |
-| Chi phí | Giá input/output token, giới hạn sử dụng và chi phí khi retry là bao nhiêu? |
-| Dữ liệu và tuân thủ | Dữ liệu được xử lý ở đâu, lưu bao lâu và có đáp ứng chính sách của tổ chức không? |
-| Vận hành | Có cơ chế xác thực, quan sát, quản lý phiên bản và hỗ trợ sự cố phù hợp không? |
+| Quality | Does the model meet the required language, business domain, and accuracy? |
+| Capabilities | Does it support the required streaming, JSON/schema, images, or tool calling? |
+| Latency and Stability | Are response times, rate limits, and SLA acceptable? |
+| Cost | What are input/output token prices, usage limits, and retry costs? |
+| Data and Compliance | Where is data processed, how long is it retained, and does it meet organizational policies? |
+| Operations | Are authentication, observability, version management, and incident support adequate? |
 
-Nên thử nghiệm bằng bộ prompt và dữ liệu đại diện của chính ứng dụng. Khi chuyển provider, cần kiểm tra lại các tham số, giới hạn token, format đầu ra, hành vi từ chối và khả năng đa phương thức. Abstraction chung giúp giảm chi phí chuyển đổi, nhưng không loại bỏ nhu cầu kiểm thử tương thích.
+Test using a representative suite of prompts and data from your own application. When switching providers, re-verify parameters, token limits, output formatting, refusal behavior, and multimodal capabilities. Common abstractions reduce switching cost, but they do not eliminate compatibility testing.
 
-## 7. Mở rộng từ Core sang tính năng AI chuyên sâu
+## 7. Extending from Core to Advanced AI Features
 
-Core là nền móng để ghép các năng lực khác thành một quy trình hoàn chỉnh:
+Core is the foundation for assembling other capabilities into a complete workflow:
 
-1. **Advisors và quản lý hội thoại:** bổ sung logic trước/sau lời gọi, đưa lịch sử hội thoại vào prompt, áp dụng bộ lọc hoặc ghi nhận ngữ cảnh theo phiên. Lịch sử cần có giới hạn độ dài, chính sách hết hạn và phân tách dữ liệu giữa người dùng.
-2. **RAG và vector store:** tạo embedding cho tài liệu, lưu vector, truy xuất các đoạn liên quan rồi đưa chúng vào prompt. Cần xử lý phân quyền tài liệu, nguồn trích dẫn, cập nhật chỉ mục và giới hạn ngữ cảnh; việc truy xuất được tài liệu không đồng nghĩa nội dung đó đáng tin.
-3. **Tool/function calling:** cho phép model đề xuất gọi hàm hoặc công cụ để lấy dữ liệu và thực hiện hành động. Server phải kiểm tra danh tính, quyền, tham số và phạm vi cho từng lần gọi; các hành động ghi dữ liệu, thanh toán hoặc gửi thông tin cần cơ chế xác nhận phù hợp.
-4. **Embeddings và các model chuyên biệt:** dùng model embedding cho tìm kiếm ngữ nghĩa, hoặc các abstraction khác cho tác vụ như tạo ảnh khi ứng dụng cần. Không nên dùng `ChatModel` cho mọi loại tác vụ AI.
-5. **MCP và tích hợp hệ thống:** trong các phiên bản và module có hỗ trợ, có thể kết nối công cụ hoặc nguồn dữ liệu qua Model Context Protocol. Cần quản lý quyền truy cập, danh sách công cụ được phép và vòng đời kết nối.
-6. **Quan sát và đánh giá:** ghi nhận độ trễ, token, chi phí, provider/model, tỷ lệ lỗi và kết quả đánh giá. Có thể xây dựng bộ dữ liệu đánh giá để theo dõi chất lượng qua các lần đổi model hoặc prompt.
+1. **Advisors and conversation management:** add pre/post-call logic, inject conversation history into prompts, apply filters, or track per-session context. History needs length limits, expiration policies, and data isolation across users.
+2. **RAG and vector stores:** generate document embeddings, store vectors, retrieve relevant chunks, and inject them into prompts. Handle document permissions, citations, index updates, and context limits; retrieving a document does not mean its content is trustworthy.
+3. **Tool/function calling:** allow the model to propose calling functions or tools to fetch data and perform actions. The server must verify identity, permissions, parameters, and scope for each call; actions that write data, process payments, or send communications need appropriate confirmation mechanisms.
+4. **Embeddings and specialized models:** use embedding models for semantic search, or other abstractions for tasks like image generation when needed. Do not use `ChatModel` for every type of AI task.
+5. **MCP and system integration:** in supported versions and modules, connect tools or data sources via the Model Context Protocol. Manage access permissions, allowed tool lists, and connection lifecycles.
+6. **Observability and evaluation:** record latency, tokens, cost, provider/model, error rates, and evaluation results. Build evaluation datasets to track quality across model or prompt changes.
 
-Các năng lực này có thể được cung cấp bởi module hoặc integration riêng của Spring AI. Hãy kiểm tra dependency, phiên bản và tài liệu tương ứng trước khi dùng; không mặc định mọi chức năng đều nằm trong một artifact Core duy nhất.
+These capabilities may be provided by separate Spring AI modules or integrations. Check dependencies, versions, and corresponding documentation before using them; do not assume every feature lives in a single Core artifact.
 
-## 8. Xử lý lỗi và khả năng phục hồi
+## 8. Error Handling and Resilience
 
-Lỗi khi gọi AI thường thuộc một số nhóm:
+Errors during AI calls typically fall into several groups:
 
-- **Cấu hình và xác thực:** thiếu API key, sai endpoint, sai model id hoặc quyền không đủ. Đây thường là lỗi cấu hình cần sửa, không nên retry liên tục.
-- **Giới hạn và quota:** provider trả về rate limit hoặc hết quota. Có thể retry khi lỗi tạm thời, theo thời gian chờ và giới hạn đã định.
-- **Mạng và timeout:** kết nối gián đoạn hoặc provider phản hồi quá chậm. Dùng timeout, retry có giới hạn, exponential backoff kèm jitter và circuit breaker khi phù hợp.
-- **Request không hợp lệ:** prompt quá dài, tham số không hỗ trợ, media sai định dạng hoặc schema không tương thích. Cần sửa đầu vào hoặc cấu hình.
-- **Nội dung và đầu ra:** model từ chối, trả kết quả rỗng, không đúng schema hoặc không đáp ứng yêu cầu. Xử lý như một trạng thái nghiệp vụ có thể quan sát, không coi là lỗi mạng.
+- **Configuration and authentication:** missing API key, wrong endpoint, invalid model ID, or insufficient permissions. These are usually configuration issues to fix, not errors to retry continuously.
+- **Limits and quotas:** the provider returns rate limits or quota exhaustion. Transient errors can be retried according to defined wait times and limits.
+- **Network and timeouts:** interrupted connections or slow provider responses. Use timeouts, bounded retries, exponential backoff with jitter, and circuit breakers where appropriate.
+- **Invalid requests:** prompt too long, unsupported parameters, invalid media format, or incompatible schema. Fix the input or configuration.
+- **Content and output:** model refusal, empty results, schema mismatch, or failure to satisfy requirements. Handle this as an observable business state rather than treating it as a network error.
 
-Chỉ retry các lỗi có khả năng tạm thời. Mỗi lần retry có thể phát sinh thêm chi phí và thời gian; cần giới hạn số lần, tổng thời gian và ngân sách token. Nếu thao tác có side effect, phải thiết kế idempotency trước khi tự động retry. Có thể cung cấp fallback hoặc thông báo thử lại sau, nhưng cần ghi nhận rõ model nào đã xử lý request và tránh âm thầm hạ chất lượng mà không có chính sách.
+Retry only errors likely to be transient. Each retry can incur additional cost and latency; bound retry counts, total duration, and token budgets. If an operation has side effects, design idempotency before enabling automatic retries. Fallbacks or retry-later messages can be provided, but record clearly which model processed the request and avoid silently degrading quality without an explicit policy.
 
-## 9. Bảo mật và quyền riêng tư
+## 9. Security and Privacy
 
-API key phải được nạp từ biến môi trường, secret manager hoặc cơ chế quản lý bí mật của nền tảng. Không commit key vào mã nguồn, không đưa key vào prompt và không ghi key vào log. Chỉ gửi lượng dữ liệu cần thiết cho tác vụ; cân nhắc che hoặc loại bỏ thông tin cá nhân, bí mật kinh doanh và dữ liệu nhạy cảm theo chính sách của tổ chức.
+API keys must be loaded from environment variables, a secret manager, or the platform's secret-management mechanism. Never commit keys to source code, put keys in prompts, or write keys to logs. Send only the data required for the task; consider masking or stripping personal information, trade secrets, and sensitive data per organizational policy.
 
-Prompt injection có thể xuất hiện trong câu hỏi, file đính kèm hoặc kết quả RAG. Hãy phân tách chỉ dẫn với dữ liệu, giới hạn quyền của tool, kiểm tra mọi tham số ở server và không để model tự quyết định quyền truy cập. Đầu ra của model luôn là dữ liệu cần xác thực: escape khi hiển thị HTML, kiểm tra URL, giới hạn kích thước và xác nhận trước các hành động quan trọng.
+Prompt injection can appear in user questions, attached files, or RAG results. Separate instructions from data, restrict tool permissions, validate all parameters on the server, and never let the model decide access control on its own. Model output is always data requiring validation: escape when rendering HTML, validate URLs, enforce size limits, and confirm before critical actions.
 
-Log và trace nên đủ để điều tra lỗi nhưng phải tránh lưu toàn bộ prompt/response nếu chứa dữ liệu riêng tư. Có thể ghi model, provider, thời gian, số token, mã tương quan, trạng thái và nhóm lỗi; nội dung nhạy cảm cần được che hoặc bỏ qua.
+Logs and traces should suffice for debugging failures while avoiding storing full prompts/responses if they contain private data. You can record model, provider, duration, token counts, correlation IDs, status, and error categories; sensitive content must be masked or omitted.
 
-## 10. Kiểm thử và quan sát đầu ra không tất định
+## 10. Testing and Observing Non-Deterministic Outputs
 
-Kiểm thử tích hợp AI cần tách thành nhiều lớp:
+AI integration testing should be split across multiple layers:
 
-- **Unit test:** mock `ChatModel` hoặc lớp bao quanh để xác minh service tạo prompt, truyền dữ liệu và xử lý response đúng. Các bài test này không cần gọi mạng.
-- **Contract/configuration test:** kiểm tra cấu hình provider, options, timeout, converter và khả năng tương thích với phiên bản dependency.
-- **Integration test:** gọi provider thật với bộ dữ liệu nhỏ, có giới hạn chi phí và chỉ chạy ở môi trường phù hợp.
-- **Evaluation test:** dùng tập câu hỏi đại diện, tiêu chí chấm và ngưỡng chấp nhận để theo dõi chất lượng câu trả lời, trích dẫn hoặc structured output.
+- **Unit tests:** mock `ChatModel` or the wrapper layer to verify the service builds prompts, passes data, and handles responses properly. These tests require no network calls.
+- **Contract/configuration tests:** verify provider configuration, options, timeouts, converters, and compatibility with dependency versions.
+- **Integration tests:** call a real provider with a small dataset, bounded cost, and run only in appropriate environments.
+- **Evaluation tests:** use representative question sets, scoring criteria, and acceptance thresholds to monitor answer quality, citations, or structured output.
 
-Đầu ra của mô hình có thể thay đổi giữa các lần chạy do model version, sampling, dữ liệu ngữ cảnh hoặc thay đổi phía provider. Vì vậy, tránh viết unit test yêu cầu một câu trả lời tự do phải khớp từng ký tự. Thay vào đó, kiểm tra các thuộc tính ổn định: trường bắt buộc tồn tại, định dạng hợp lệ, kết quả nằm trong giới hạn, không vi phạm quy tắc nghiệp vụ và có nguồn tham chiếu khi yêu cầu.
+Model outputs can vary across runs due to model version, sampling, context data, or provider changes. Avoid writing unit tests requiring a free-form answer to match character-for-character. Instead, check stable properties: required fields exist, format is valid, results stay within bounds, business rules are not violated, and references are included when required.
 
-Với tính năng quan trọng, cần theo dõi chất lượng trên tập dữ liệu thực tế đã được phép sử dụng, có đánh giá của con người cho các trường hợp rủi ro và có cách quay lại model/prompt đã biết ổn định. Temperature thấp có thể giảm biến động nhưng không thay thế đánh giá. Structured output làm cho hình dạng dữ liệu dễ kiểm tra hơn, không bảo đảm dữ liệu bên trong là sự thật.
+For critical features, monitor quality on permitted real-world datasets, include human review for high-risk cases, and maintain a way to roll back to a known stable model/prompt. Low temperature can reduce variance, but it does not replace evaluation. Structured output makes data shape easier to validate, without guaranteeing that the content inside is factual.
 
-Các chỉ số vận hành hữu ích gồm độ trễ theo percentile, tỷ lệ timeout, tỷ lệ lỗi theo provider, số token đầu vào/đầu ra, chi phí ước tính, tỷ lệ response rỗng/từ chối và tỷ lệ vượt qua đánh giá. Theo dõi các chỉ số này theo model và phiên bản prompt giúp phát hiện hồi quy sau khi thay đổi cấu hình.
+Useful operational metrics include percentile latency, timeout rate, error rate by provider, input/output token counts, estimated cost, empty/refusal response rate, and evaluation pass rate. Tracking these metrics by model and prompt version helps detect regressions after configuration changes.
 
-## 11. Quy trình thiết kế một tính năng dùng Spring AI Core
+## 11. Workflow for Designing a Feature with Spring AI Core
 
-Khi triển khai một tính năng AI mới, có thể đi theo trình tự sau:
+When implementing a new AI feature, you can follow this sequence:
 
-1. Xác định tác vụ, dữ liệu đầu vào, đầu ra mong đợi và trường hợp cần chuyển cho con người.
-2. Chọn provider/model dựa trên chất lượng, khả năng, độ trễ, chi phí và chính sách dữ liệu.
-3. Thiết kế prompt, message role, giới hạn ngữ cảnh và DTO đầu ra nếu cần structured output.
-4. Tạo service sử dụng `ChatClient` hoặc `ChatModel`; cô lập cấu hình provider khỏi domain.
-5. Bổ sung timeout, giới hạn retry, kiểm tra đầu ra, kiểm soát quyền và log đã loại bỏ dữ liệu nhạy cảm.
-6. Viết unit test với model giả, sau đó chạy integration/evaluation test có kiểm soát.
-7. Đưa vào vận hành với theo dõi độ trễ, token, chi phí, lỗi và chất lượng; đánh giá lại khi đổi model hoặc prompt.
+1. Define the task, input data, expected output, and cases that require escalation to a human.
+2. Select a provider/model based on quality, capabilities, latency, cost, and data policies.
+3. Design prompts, message roles, context limits, and output DTOs if structured output is needed.
+4. Build a service using `ChatClient` or `ChatModel`; isolate provider configuration from the domain.
+5. Add timeouts, retry limits, output validation, permission checks, and logs stripped of sensitive data.
+6. Write unit tests with a fake model, then run controlled integration/evaluation tests.
+7. Operate in production while monitoring latency, tokens, cost, errors, and quality; re-evaluate whenever changing models or prompts.
 
-Một thiết kế tốt giữ cho quyết định nghiệp vụ ở phía ứng dụng, xem model như một thành phần bên ngoài có thể chậm, lỗi và trả lời không chắc chắn. Spring AI Core cung cấp API chung để tổ chức giao tiếp đó; độ tin cậy cuối cùng đến từ cách ứng dụng kiểm soát dữ liệu, quyền, đầu ra và vận hành toàn bộ luồng.
+A solid design keeps business decisions on the application side and treats the model as an external component that can be slow, fail, and give uncertain answers. Spring AI Core provides the shared APIs to structure that communication; ultimate reliability comes from how the application controls data, permissions, outputs, and end-to-end operations.

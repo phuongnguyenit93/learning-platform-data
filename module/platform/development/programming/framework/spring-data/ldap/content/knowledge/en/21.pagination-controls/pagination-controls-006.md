@@ -1,72 +1,72 @@
-# Chọn kích thước trang theo giới hạn máy chủ và ứng dụng
+# Choosing Page Size Based on Server and Application Limits
 
-Khi đọc danh bạ LDAP lớn qua Spring Data LDAP, chúng ta thường nghe đề xuất: “Cứ đặt page size bằng 1.000 để giảm số lần gọi server”. Con số đó có thể phù hợp với một môi trường nhưng quá lớn với môi trường khác. Một entry chỉ có `uid` và `cn` rất nhỏ; một entry tải ảnh, chứng chỉ, thuộc tính nhiều giá trị và hàng trăm DN nhóm có thể lớn hơn nhiều. Mạng giữa ứng dụng và directory cũng có thể có độ trễ vài mili giây hoặc hàng trăm mili giây. Ngoài ra, mỗi request phân trang cần được xử lý và giữ kết nối trong suốt chuỗi truy vấn.
+When reading large LDAP directories through Spring Data LDAP, we often hear the advice: "Just set the page size to 1,000 to reduce server calls." That number might fit one environment while being far too large for another. An entry containing only `uid` and `cn` is tiny; an entry carrying photos, certificates, multi-valued attributes, and hundreds of group DNs can be dramatically larger. The network between the application and directory may also have latency of a few milliseconds or hundreds of milliseconds. Moreover, each paged request must be processed while holding a connection open for the duration of the query sequence.
 
-Trong chương **Phân trang và controls** của module **SPRING_DATA_LDAP**, bài này tập trung vào quyết định **chọn kích thước trang (LDAP page size)** khi sử dụng Simple Paged Results Control của **RFC 2696**. Spring Data LDAP cung cấp repository, ODM và mô hình entry/DN; `LdapTemplate` của Spring LDAP cho phép thực hiện search và gắn các LDAP controls cần thiết. Lựa chọn page size phải kết hợp **giới hạn LDAP server**, **bộ nhớ ứng dụng**, **độ trễ mạng**, **tốc độ xử lý từng entry**, **số job đồng thời** và **yêu cầu hoàn tất dữ liệu**.
+In the **Pagination and Controls** chapter of the **SPRING_DATA_LDAP** module, this lesson focuses on deciding **the LDAP page size** when using the Simple Paged Results Control from **RFC 2696**. Spring Data LDAP provides repositories, ODM, and entry/DN modeling; Spring LDAP's `LdapTemplate` enables executing searches and attaching the required LDAP controls. Choosing a page size must balance **LDAP server limits**, **application memory**, **network latency**, **per-entry processing speed**, **concurrent job count**, and **data completeness requirements**.
 
-**Nguyên tắc cốt lõi:** page size là một tham số vận hành cần **đo lường và giới hạn**, không phải một con số “tối ưu cho mọi hệ thống”. Bài sử dụng số liệu giả định để minh họa phép tính; các giá trị không phải mặc định bắt buộc của LDAP hoặc Spring.
+**Core principle:** page size is an operational parameter to be **measured and bounded**, not a single "optimal number for every system." This lesson uses hypothetical numbers to illustrate calculations; those values are not mandatory LDAP or Spring defaults.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `page size` của RFC 2696 với `countLimit`, size limit server, batch size ghi database và HTTP pagination.
-2. Xác định các giới hạn mà LDAP server áp dụng cho paged search, bao gồm hỗ trợ control, policy kích thước trang và giới hạn tài nguyên.
-3. Ước tính mức sử dụng heap theo **page size × kích thước entry × số scan đồng thời × hệ số overhead**.
-4. Giải thích khi nào page nhỏ tốt hơn page lớn và ngược lại theo RTT, thời gian search, GC và throughput.
-5. Chọn page size khởi đầu qua một bảng quyết định, sau đó hiệu chỉnh dựa trên số liệu p50/p95, timeout, heap và tiến độ scan.
-6. Cấu hình page size có chặn biên ở Spring Boot, sử dụng với `LdapTemplate`/paged control và xử lý cookie đúng.
-7. Xây bài kiểm thử áp lực và tiêu chí chấp nhận mà không nhầm một kết quả thiếu thành một lần quét hoàn chỉnh.
+1. Distinguish RFC 2696 `page size` from `countLimit`, server size limits, database write batch sizes, and HTTP pagination.
+2. Identify the limits an LDAP server applies to paged searches, including control support, page size policies, and resource limits.
+3. Estimate heap usage using **page size × entry size × concurrent scans × overhead factor**.
+4. Explain when smaller pages beat larger pages and vice versa based on RTT, search time, GC, and throughput.
+5. Choose a starting page size via a decision table, then tune based on p50/p95 metrics, timeouts, heap, and scan progress.
+6. Configure bounded page sizes in Spring Boot, use them with `LdapTemplate`/paged controls, and handle cookies properly.
+7. Build load tests and acceptance criteria without mistaking an incomplete result for a full scan.
 
-## 2. Page size thực sự kiểm soát điều gì?
+## 2. What Does Page Size Actually Control?
 
-**Simple Paged Results** (RFC 2696) cho client gửi kích thước trang được đề nghị và một cookie tiếp tục. Server phản hồi các entry phù hợp cùng cookie mới nếu còn kết quả. Control có OID:
+**Simple Paged Results** (RFC 2696) lets the client send a requested page size and a continuation cookie. The server returns matching entries along with a new cookie if more results remain. The control has OID:
 
 ~~~text
 1.2.840.113556.1.4.319
 ~~~
 
-Sơ đồ ví dụ một lần quét `N = 2.505` entry, `S = 250`:
+Diagram of an example scan with `N = 2,505` entries, `S = 250`:
 
 ~~~mermaid
 flowchart TD
-    A["Client yêu cầu 250 entry, cookie ban đầu rỗng"] --> B["LDAP server kiểm tra filter, scope, ACL và policy"]
-    B --> C["Trả trang 1 + cookie 1"]
-    C --> D["Client xử lý trang, dùng cookie mới"]
-    D --> E{"Cookie còn cho trang tiếp?"}
-    E -- "Có" --> F["Gửi search tiếp theo trên cùng connection"]
+    A["Client requests 250 entries, initial empty cookie"] --> B["LDAP server checks filter, scope, ACL, and policy"]
+    B --> C["Returns page 1 + cookie 1"]
+    C --> D["Client processes page, uses new cookie"]
+    D --> E{"Does cookie remain for next page?"}
+    E -- "Yes" --> F["Send next search on same connection"]
     F --> B
-    E -- "Không" --> G["Quét hoàn chỉnh nếu không có lỗi"]
+    E -- "No" --> G["Scan complete if no errors occurred"]
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `S = 250` nghĩa là **đề nghị server trả khoảng 250 entry trong một lần phản hồi**, không yêu cầu server lưu một số thứ tự trang ổn định.
-- Server có thể điều chỉnh số entry thực trả, áp đặt policy riêng, hoặc từ chối control/operation theo cấu hình. **Không cam kết mỗi trang đúng S entry**.
-- Cookie là **opaque token**, không phải offset như `LIMIT/OFFSET` trong SQL.
-- Cần giữ cùng search base, scope, filter và context theo hợp đồng thư viện/server. Khi sử dụng Spring LDAP, cơ chế `SingleContextSource` giúp giữ cùng kết nối xuyên suốt một chuỗi paged search.
-- Chỉ khi response control cho biết **không còn trang** và tất cả trang đều được xử lý không lỗi, ứng dụng mới được đánh dấu scan hoàn tất.
+- `S = 250` means **requesting the server to return roughly 250 entries in one response**, not asking the server to maintain stable page numbers.
+- The server may adjust the actual entry count returned, enforce its own policies, or reject the control/operation per configuration. **There is no guarantee every page contains exactly S entries**.
+- A cookie is an **opaque token**, not an offset like `LIMIT/OFFSET` in SQL.
+- You must keep the same search base, scope, filter, and context per the library/server contract. When using Spring LDAP, `SingleContextSource` helps hold the same connection throughout a paged search sequence.
+- Only when the response control indicates **no more pages** and all pages have been processed error-free may the application mark the scan as complete.
 
-### 2.1. Không nhầm với các giới hạn khác
+### 2.1. Do Not Confuse with Other Limits
 
-| Tham số | Nó giới hạn gì? | Có tự cho phép lấy trang tiếp theo? |
+| Parameter | What does it limit? | Automatically enables fetching the next page? |
 | --- | --- | --- |
-| **LDAP page size** | Kích thước trang yêu cầu trong RFC 2696. | Có, qua paging cookie nếu server hỗ trợ. |
-| `LdapQueryBuilder.countLimit(...)` | Giới hạn số kết quả của một truy vấn theo API. | **Không** tạo cookie. |
-| `SearchControls.setCountLimit(...)` | Giới hạn số kết quả theo JNDI search controls. | **Không** thay thế paged control. |
-| **Server size limit / search limit** | Policy của directory, có thể khác theo tài khoản, query hoặc cơ chế paging. | Phụ thuộc server; không tự được vô hiệu hóa khi bật paging. |
-| **Database batch size** | Số dòng ghi trong một transaction/batch ở hệ downstream. | Không quyết định LDAP page size. |
-| **HTTP page size** | Số item API trả cho người dùng. | Không đồng nhất với cookie LDAP và có vòng đời khác. |
+| **LDAP page size** | Requested page size in RFC 2696. | Yes, via paging cookie if supported by server. |
+| `LdapQueryBuilder.countLimit(...)` | Result count limit for a single query at the API level. | **Does not** produce a cookie. |
+| `SearchControls.setCountLimit(...)` | Result count limit in JNDI search controls. | **Does not** replace the paged control. |
+| **Server size limit / search limit** | Directory policy, which may vary by account, query, or paging mechanism. | Server-dependent; not automatically disabled when paging is enabled. |
+| **Database batch size** | Number of rows written per transaction/batch in a downstream system. | Does not dictate LDAP page size. |
+| **HTTP page size** | Number of items an API returns to end users. | Not identical to LDAP cookies and has a different lifecycle. |
 
-Ví dụ, một ứng dụng có thể **đọc 250 entry LDAP mỗi trang**, chuyển thành DTO rồi **ghi database theo batch 100 dòng**. Hai tham số đáp ứng hai mục tiêu khác nhau; không cần bắt buộc trùng nhau.
+For example, an application can **read 250 LDAP entries per page**, map them to DTOs, and then **write to a database in batches of 100 rows**. The two parameters serve different goals and do not need to match.
 
-## 3. Các ràng buộc phía LDAP server
+## 3. LDAP Server-Side Constraints
 
-Trước khi chọn `S`, phải biết hệ thống directory đang cung cấp những gì.
+Before choosing `S`, you must know what the directory system provides.
 
-### 3.1. Server có hỗ trợ RFC 2696 không?
+### 3.1. Does the Server Support RFC 2696?
 
-Truy vấn root DSE, nơi nhiều LDAP server công bố `supportedControl`:
+Query the root DSE, where many LDAP servers advertise `supportedControl`:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -75,9 +75,9 @@ ldapsearch -LLL -x \
   -b "" -s base "(objectClass=*)" supportedControl
 ~~~
 
-Tìm OID `1.2.840.113556.1.4.319`. `-W` hỏi password qua prompt; không đưa secret vào command-line. Nếu không thấy, xác minh với quản trị viên và thử control trên directory test được cấp quyền. Việc OID không hiển thị trong một câu trả lời chưa đủ để tự sửa ACL hay cho rằng có thể dùng bất kỳ kích thước nào.
+Look for OID `1.2.840.113556.1.4.319`. `-W` prompts for the password interactively; never put secrets on the command line. If it is missing, verify with the administrator and test the control on an authorized test directory. Not seeing the OID in one query is not a reason to alter ACLs arbitrarily or assume any size will work.
 
-Kiểm tra bằng OpenLDAP command-line client (trên server hỗ trợ):
+Test with the OpenLDAP command-line client (on a supporting server):
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -88,24 +88,24 @@ ldapsearch -LLL -x \
   "(&(objectClass=inetOrgPerson)(uid=*))" dn uid cn
 ~~~
 
-`-E pr=250/noprompt` khiến công cụ thử Simple Paged Results và tự tiếp tục khi có cookie. Đây là cách kiểm chứng **capability** và tập dữ liệu; chưa phải kết luận về hiệu năng của code Spring Boot.
+`-E pr=250/noprompt` makes the tool test Simple Paged Results and continue automatically when a cookie is returned. This verifies **capability** and dataset coverage; it is not yet a performance benchmark of Spring Boot code.
 
-### 3.2. Chính sách kích thước trang không giống nhau giữa các sản phẩm
+### 3.2. Page Size Policies Differ Across Products
 
-Mỗi directory có các tham số và giới hạn riêng. Ví dụ:
+Each directory has its own parameters and limits. For example:
 
-| Môi trường | Những điều cần xác minh | Không nên suy luận |
+| Environment | What to verify | What not to infer |
 | --- | --- | --- |
-| **Microsoft Active Directory** | LDAP query policies như `MaxPageSize`, quyền account, khả năng paging và topology domain controller. | Giá trị thường gặp **1.000** không phải mức cố định của mọi domain/chính sách. |
-| **OpenLDAP** | `sizelimit`/`timelimit`, khả năng paged results, overlay/cấu hình và giới hạn thao tác. | Không mặc nhiên giống cấu hình AD hoặc bỏ mọi giới hạn khi dùng paging. |
-| **LDAP proxy/load balancer** | Policy tại proxy, backend thực, stickiness, timeout và khả năng duy trì cookie. | Kết nối vào một VIP không bảo đảm cookie của A dùng được trên B. |
-| **Directory dịch vụ quản lý** | Tài liệu provider, quota, page size tối đa, rate limit và khả năng truy cập root DSE. | Không tự chọn 5.000/10.000 vì endpoint phản hồi nhanh một lần. |
+| **Microsoft Active Directory** | LDAP query policies such as `MaxPageSize`, account permissions, paging support, and domain controller topology. | The common value **1,000** is not a fixed constant across every domain/policy. |
+| **OpenLDAP** | `sizelimit`/`timelimit`, paged results capability, overlays/configuration, and operation limits. | Do not assume it matches AD settings or drops all limits when paging is used. |
+| **LDAP proxy/load balancer** | Proxy policies, actual backends, stickiness, timeouts, and cookie preservation. | Connecting to one VIP does not guarantee a cookie from A works on B. |
+| **Managed directory services** | Provider docs, quotas, max page size, rate limits, and root DSE visibility. | Do not pick 5,000/10,000 just because an endpoint responded quickly once. |
 
-**Kích thước trang hợp lệ phụ thuộc server và chính sách của tài khoản đang bind.** Một server có thể giới hạn page size, trả ít entry hơn yêu cầu, từ chối truy vấn, áp tổng giới hạn hoặc timeout. Phải quan sát hành vi thực tế, không dùng kết quả từ một môi trường dev để khẳng định production cũng vậy.
+**Valid page sizes depend on the server and the policy of the bound account.** A server may cap page size, return fewer entries than requested, reject queries, enforce total limits, or time out. Observe real behavior instead of assuming dev results apply identically to production.
 
-### 3.3. Giới hạn của search query quan trọng không kém page size
+### 3.3. Search Query Scope Matters as Much as Page Size
 
-Hai truy vấn dưới đây có rủi ro khác nhau dù cùng `S = 500`:
+The two queries below carry different risks even with the same `S = 500`:
 
 ~~~text
 Query A:
@@ -119,54 +119,54 @@ Query B:
   filter= (objectClass=*)
 ~~~
 
-Query B có thể duyệt cả account dịch vụ, nhóm và các OU khác. Chọn trang nhỏ hơn không biến query B thành an toàn. **Search base, scope, filter và authorization** phải được thiết kế trước khi tối ưu page size.
+Query B may scan service accounts, groups, and other OUs. Picking a smaller page size does not make Query B safe. **Search base, scope, filter, and authorization** must be designed before tuning page size.
 
-## 4. Các ràng buộc phía ứng dụng
+## 4. Application-Side Constraints
 
-Một Spring Boot service có bộ nhớ, CPU, connection pool và thời gian xử lý hữu hạn. Mỗi trang có thể gồm kết quả JNDI, object `Attributes`, DTO Java, dữ liệu tạm của mapper và batch ghi database.
+A Spring Boot service has finite memory, CPU, connection pools, and processing time. Each page can hold JNDI results, `Attributes` objects, Java DTOs, temporary mapper data, and database write batches.
 
-### 4.1. Kích thước mỗi entry
+### 4.1. Size per Entry
 
-Không có một “kích thước entry LDAP” dùng được cho mọi ứng dụng:
+There is no universal "LDAP entry size" that fits every application:
 
-| Kiểu projection | Ví dụ attribute | Tác động tới page size |
+| Projection type | Example attributes | Impact on page size |
 | --- | --- | --- |
-| **Danh bạ tối giản** | `uid`, `cn`. | Thường nhỏ; có thể thử page lớn hơn. |
-| **Danh bạ liên hệ** | `uid`, `cn`, `mail`, `telephoneNumber`. | Mỗi entry lớn hơn một chút; cần đo. |
-| **Nhóm nhiều thành viên** | `member`/`uniqueMember` chứa hàng trăm hoặc hàng nghìn DN. | Có thể rất lớn và biến động mạnh. |
-| **Đối tượng có ảnh/chứng chỉ** | `thumbnailPhoto`, `jpegPhoto`, `userCertificate`. | Có thể làm page lớn tạo áp lực heap/network. |
-| **Metadata nhị phân** | `objectGUID`, `objectSid`. | Cần mapper đúng kiểu; chỉ thêm khi nghiệp vụ cần. |
+| **Minimal directory** | `uid`, `cn`. | Usually small; can test larger pages. |
+| **Contact directory** | `uid`, `cn`, `mail`, `telephoneNumber`. | Each entry is slightly larger; measure it. |
+| **Groups with many members** | `member`/`uniqueMember` containing hundreds or thousands of DNs. | Can be very large and highly variable. |
+| **Objects with photos/certs** | `thumbnailPhoto`, `jpegPhoto`, `userCertificate`. | Large pages can cause heap/network pressure. |
+| **Binary metadata** | `objectGUID`, `objectSid`. | Requires proper codec/mapper; include only when business logic needs it. |
 
-Nếu chỉ cần hiển thị tên và email, dùng `.attributes("uid", "cn", "mail")` hoặc `SearchControls.setReturningAttributes(...)` để yêu cầu đúng các thuộc tính. **Projection nhỏ thường cải thiện hiệu năng hơn việc tăng page size một cách mù quáng.**
+If you only need to display names and emails, use `.attributes("uid", "cn", "mail")` or `SearchControls.setReturningAttributes(...)` to request only those attributes. **Narrow projections often improve performance more than blindly increasing page size.**
 
-### 4.2. Page size nhân với mức đồng thời
+### 4.2. Page Size Multiplied by Concurrency
 
-Giả sử mỗi trang sau khi map có `S` DTO; một job có thể giữ cả dữ liệu JNDI lẫn DTO cùng lúc. Nếu có `C` job chạy song song, tác động bộ nhớ xấp xỉ:
+Suppose each mapped page contains `S` DTOs; a job may hold both JNDI data and DTOs simultaneously. With `C` jobs running in parallel, the approximate memory impact is:
 
 \[
 M_{\text{paging}} \approx S \times B_{\text{entry}} \times C \times K
 \]
 
-Trong đó:
+Where:
 
-- `S`: số entry mỗi trang yêu cầu.
-- `B_entry`: mức dùng bộ nhớ **ước tính** cho một entry đã ánh xạ, đo bằng profiler hoặc thống kê thực nghiệm.
-- `C`: số chuỗi scan đồng thời tối đa.
-- `K`: hệ số an toàn cho kết quả trung gian, object overhead, GC và dao động kích thước entry (ví dụ `2`–`3` để lập kế hoạch sơ bộ, không phải hằng số JVM).
+- `S`: requested entries per page.
+- `B_entry`: **estimated** memory used per mapped entry, measured with a profiler or empirical statistics.
+- `C`: maximum number of concurrent scan sequences.
+- `K`: safety factor for intermediate results, object overhead, GC, and entry size variance (e.g., `2`–`3` for rough planning, not a JVM constant).
 
-Đây là **ước lượng hoạch định**, không phải công thức đo chính xác dung lượng heap Java. Bộ nhớ thực phụ thuộc implementation, charset, số lượng attribute, collection, heap layout, mapper và tốc độ downstream giải phóng page.
+This is a **planning estimate**, not an exact Java heap measurement formula. Actual memory depends on implementation, charset, attribute counts, collections, heap layout, mappers, and how quickly downstream releases each page.
 
-**Điểm quan trọng:** đừng lấy toàn bộ `-Xmx` làm ngân sách paging. Heap còn dùng cho HTTP requests, cache, thread, JIT/runtime, các job khác và những phần của ứng dụng không liên quan LDAP.
+**Important point:** do not allocate all of `-Xmx` as your paging budget. Heap is also needed for HTTP requests, caches, threads, JIT/runtime, other jobs, and non-LDAP parts of the application.
 
-### 4.3. Độ trễ mạng và số round-trip
+### 4.3. Network Latency and Round-Trip Count
 
-Nếu directory có tổng `N` entry và server trả khoảng `S` mỗi trang, số lượt search tối thiểu để nhận tất cả entry thường xấp xỉ:
+If the directory has `N` total entries and the server returns roughly `S` per page, the minimum number of search round trips to fetch all entries is approximately:
 
 \[
 P \approx \left\lceil\frac{N}{S}\right\rceil
 \]
 
-Ước lượng thời gian:
+Estimated duration:
 
 \[
 T_{\text{scan}} \approx P\,(T_{\text{roundtrip}} + T_{\text{fixed-server}})
@@ -174,92 +174,92 @@ T_{\text{scan}} \approx P\,(T_{\text{roundtrip}} + T_{\text{fixed-server}})
        + T_{\text{downstream}}
 \]
 
-Số hạng `T_per-entry` có thể bao gồm truyền dữ liệu, decode và map từng entry. Công thức chỉ là mô hình gần đúng: server có thể thực hiện công việc thay đổi theo filter/index, trả số lượng không đúng yêu cầu và có thể phát sinh thêm thao tác kiểm tra kết thúc.
+The `T_per-entry` term can cover data transfer, decoding, and mapping per entry. This formula is only an approximation: the server may perform variable work depending on filters/indexes, return a different count than requested, and perform extra completion checks.
 
-Khi RTT lớn, page quá nhỏ gây nhiều round-trip. Khi entry lớn hoặc downstream chậm, page quá lớn gây áp lực RAM, GC và latency. **Không có một S tối ưu độc lập với môi trường.**
+When RTT is high, overly small pages cause excessive round trips. When entries are large or downstream is slow, overly large pages cause RAM pressure, GC pauses, and latency spikes. **There is no environment-independent optimal S.**
 
-## 5. Ví dụ tính kích thước trang từ ngân sách bộ nhớ
+## 5. Example: Calculating Page Size from a Memory Budget
 
-Giả sử quản trị viên xác nhận server thử nghiệm hỗ trợ paging và chính sách hiện tại cho phép **tối đa 1.000 entry/trang**. Đội ứng dụng quyết định:
+Suppose an administrator confirms the test server supports paging and current policy permits **at most 1,000 entries/page**. The application team decides:
 
-| Thông số | Giá trị giả định |
+| Parameter | Assumed value |
 | --- | --- |
-| Giới hạn page từ directory | `1.000` entry. |
-| Số scan chạy song song tối đa | `3`. |
-| Ngân sách heap dành riêng cho paging | `20 MiB` cho cả ba scan. |
-| Bộ nhớ đo/ước lượng mỗi DTO cùng dữ liệu thường trú | `3,5 KiB` mỗi entry. |
-| Hệ số an toàn cho dữ liệu trung gian | `2,5`. |
-| Giới hạn cấu hình nghiệp vụ | `500` entry/trang. |
+| Directory page cap | `1,000` entries. |
+| Max concurrent scans | `3`. |
+| Heap budget dedicated to paging | `20 MiB` across all three scans. |
+| Measured/estimated memory per DTO + resident data | `3.5 KiB` per entry. |
+| Safety factor for intermediate data | `2.5`. |
+| Business configuration cap | `500` entries/page. |
 
-Tính giới hạn từ bộ nhớ:
+Calculate the memory-based cap:
 
 \[
 S_{\text{heap}} =
 \left\lfloor
 \frac{20 \times 1024 \times 1024}
-{3 \times 3{,}5 \times 1024 \times 2{,}5}
+{3 \times 3.5 \times 1024 \times 2.5}
 \right\rfloor \approx 780
 \]
 
-Ta lấy giá trị nhỏ nhất giữa **server cap 1.000**, **heap cap khoảng 780** và **application cap 500**:
+Take the minimum of the **server cap (1,000)**, **heap cap (~780)**, and **application cap (500)**:
 
 \[
-S_{\text{chọn}} = \min(1000, 780, 500) = 500
+S_{\text{selected}} = \min(1000, 780, 500) = 500
 \]
 
-**Lưu ý:** 20 MiB là ngân sách giả định cho phần dữ liệu paging, không phải khuyến nghị đặt heap của Spring Boot bằng 20 MiB.
+**Note:** 20 MiB is a hypothetical budget for the paging data portion, not a recommendation to set Spring Boot's total heap to 20 MiB.
 
-### 5.1. So sánh page size trong cùng dataset
+### 5.1. Comparing Page Sizes on the Same Dataset
 
-Với `N = 2.505` entry, số trang **lý thuyết tối thiểu** nếu server trả đủ `S` entry mỗi lượt:
+With `N = 2,505` entries, the **theoretical minimum** number of pages if the server returns full `S` entries each time:
 
-| S (entry/trang) | Số trang xấp xỉ | Đặc điểm dự kiến |
+| S (entries/page) | Approx. pages | Expected characteristics |
 | --- | --- | --- |
-| 50 | 51 | Ít RAM mỗi trang, nhiều round-trip. |
-| 100 | 26 | Phù hợp thử ban đầu ở mạng RTT thấp hoặc entry lớn. |
-| 250 | 11 | Cân bằng tương đối cho bài lab. |
-| 500 | 6 | Ít lượt gọi hơn, RAM mỗi trang lớn hơn. |
-| 1.000 | 3 | Ít round-trip nhất trong bảng nhưng có thể gần server cap và tạo spike bộ nhớ. |
+| 50 | 51 | Low RAM per page, many round trips. |
+| 100 | 26 | Good starting test on low-RTT networks or with large entries. |
+| 250 | 11 | Relatively balanced for lab testing. |
+| 500 | 6 | Fewer calls, higher RAM per page. |
+| 1,000 | 3 | Fewest round trips in the table, but nears server cap and can spike memory. |
 
-Con số trên là phép tính `ceil(N/S)` để ước tính. **Không phải hợp đồng rằng server luôn trả đúng số trang ấy**; một server có thể trả ít entry hơn page size hoặc cần bước kiểm tra kết thúc tùy response control. Không lấy “trang cuối có ít entry” thay cho tín hiệu cookie.
+The numbers above are `ceil(N/S)` estimates. **They are not a contract that the server will always return that exact number of pages**; a server may return fewer entries than requested or require an extra termination check depending on the response control. Never treat "a final page with fewer entries" as a substitute for the cookie signal.
 
-### 5.2. Không chọn S chỉ từ bộ nhớ
+### 5.2. Do Not Choose S Based on Memory Alone
 
-Dù tính toán cho phép `500`, vẫn phải chạy phép đo:
+Even if calculations allow `500`, you must still measure:
 
-- `S = 500` có tạo lỗi timeout, `sizeLimitExceeded`, lỗi control hay giới hạn policy không?
-- p95 thời gian nhận/xử lý một trang có vượt budget?
-- GC pause và heap peak có tăng mạnh khi nhiều scan cùng chạy?
-- Batch ghi database có xử lý kịp hay tạo backlog?
-- Tổng thời gian quét và mức tiêu thụ LDAP connection có đáp ứng vận hành?
+- Does `S = 500` trigger timeouts, `sizeLimitExceeded`, control errors, or policy limits?
+- Does p95 time to receive/process one page exceed budget?
+- Do GC pauses and peak heap jump sharply when multiple scans run concurrently?
+- Can database batch writes keep up without building a backlog?
+- Do total scan time and LDAP connection consumption meet operational requirements?
 
-Nếu có lỗi, giảm S và kiểm tra nguyên nhân; nếu không có lỗi, thử tăng/giảm có kiểm soát và đo lại. **Một page size làm scan nhanh hơn trên laptop không đương nhiên tốt hơn khi có nhiều request HTTP ở production.**
+If errors occur, lower S and investigate the root cause; if error-free, test controlled increases/decreases and re-measure. **A page size that scans faster on a laptop is not automatically better alongside production HTTP traffic.**
 
-## 6. Thiết kế thuật toán chọn page size
+## 6. Designing a Page Size Selection Algorithm
 
-Page size ứng dụng nên bị chặn bởi các giới hạn có nguồn xác thực:
+Application page size should be bounded by verified constraints:
 
 ~~~text
                  Server policy / capability
                             |
-                     cap phía server
+                     server-side cap
                             |
  App page cap --+------------+------------+-- Heap/concurrency cap
                 |                         |
-                +----- lấy MIN ----------+
+                +----- take MIN ----------+
                             |
-                    Page size khởi đầu
+                    Initial page size
                             |
-             Benchmark và điều chỉnh có kiểm soát
+             Controlled benchmarking & tuning
                             |
-                 Page size được vận hành
+                 Production page size
 ~~~
 
-Đây là chiến lược **chọn giá trị trước khi bắt đầu một chuỗi paging**. Để việc so sánh dữ liệu đáng tin cậy, hãy giữ page size cùng base/filter/scope ổn định trong một scan. Nếu muốn thay đổi S để benchmark, bắt đầu **scan mới**; không tự đổi tham số giữa một chuỗi cookie đang hoạt động và coi như kết quả có thể so sánh trực tiếp.
+This is a strategy for **selecting a value before starting a paging sequence**. For reliable data comparisons, keep page size along with base/filter/scope stable throughout a scan. If you want to change S to benchmark, start a **new scan**; do not change parameters mid-way through an active cookie sequence and treat the results as directly comparable.
 
-### 6.1. Một hàm Java chọn kích thước trang
+### 6.1. A Java Function for Choosing Page Size
 
-Code dưới đây là **bộ tính toán hoạch định**, không tự dò policy của LDAP server và không tự đo heap:
+The code below is a **planning calculator**; it does not probe LDAP server policies or measure heap automatically:
 
 ~~~java
 public final class PageSizePlanner {
@@ -283,7 +283,7 @@ public final class PageSizePlanner {
                 || c.concurrentScans() < 1
                 || !Double.isFinite(c.safetyFactor())
                 || c.safetyFactor() < 1) {
-            throw new IllegalArgumentException("Budget khong hop le");
+            throw new IllegalArgumentException("Invalid budget");
         }
 
         double bytesPerPageEntryAcrossScans =
@@ -300,32 +300,32 @@ public final class PageSizePlanner {
 
         if (selected < 1) {
             throw new IllegalArgumentException(
-                    "Khong du budget de xu ly mot entry");
+                    "Insufficient budget to process one entry");
         }
         return (int) selected;
     }
 }
 ~~~
 
-Ví dụ gọi:
+Example invocation:
 
 ~~~java
 var budget = new PageSizePlanner.Constraints(
-        1000,                 // server cap từ vận hành
+        1000,                 // server cap from operations
         500,                  // application cap
         20L * 1024 * 1024,  // paging heap budget: 20 MiB
-        3584,                 // 3,5 KiB/entry ước lượng
-        3,                    // tối đa ba job đồng thời
-        2.5                   // hệ số an toàn
+        3584,                 // 3.5 KiB/entry estimated
+        3,                    // max three concurrent jobs
+        2.5                   // safety factor
 );
 
 int pageSize = PageSizePlanner.choose(budget);
 System.out.println(pageSize);  // 500
 ~~~
 
-**Đây là công cụ đưa ra giá trị khởi đầu, không phải “auto-tuner tối ưu”.** Bộ nhớ mỗi entry và số job đồng thời phải được đo hoặc ràng buộc từ hệ thống thật; nếu giá trị không chính xác, kết quả có thể quá lớn. Khi entry kích thước biến động mạnh, nên dùng percentile cao và tính thêm headroom.
+**This tool produces a starting value, not an "optimal auto-tuner."** Per-entry memory and concurrent job counts must be measured or enforced in the real system; if estimates are inaccurate, the output can be too large. When entry sizes vary widely, use a high percentile and include headroom.
 
-### 6.2. Unit test cho giới hạn
+### 6.2. Unit Tests for Bounds
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -359,11 +359,11 @@ class PageSizePlannerTest {
 }
 ~~~
 
-Các test xác nhận chính sách số học trong hàm chọn S, **không chứng minh directory chấp nhận S** hoặc paging control hoạt động. Điều đó cần integration test.
+These tests verify the arithmetic policy inside the S-selection function; they **do not prove the directory accepts S** or that the paging control works. That requires integration tests.
 
-## 7. Đưa page size thành cấu hình có kiểm soát
+## 7. Turning Page Size into Validated Configuration
 
-Với Spring Boot, có thể đặt:
+In Spring Boot, you can configure:
 
 ~~~yaml
 spring:
@@ -382,9 +382,9 @@ directory:
     max-pages: 1000
 ~~~
 
-Các thông số `directory.paging.*` là **thuộc tính tùy biến của ứng dụng**, không phải thuộc tính mặc định của Spring Data LDAP. Cần code đọc/validate chúng, không mặc định Spring Boot tự lấy `directory.paging.page-size` rồi đưa vào paged control.
+The `directory.paging.*` keys are **custom application properties**, not built-in Spring Data LDAP properties. You must write code to read and validate them; do not assume Spring Boot automatically passes `directory.paging.page-size` into the paged control.
 
-Ví dụ component cấu hình:
+Sample configuration component:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -400,11 +400,11 @@ public class DirectoryPagingSettings {
             @Value("${directory.paging.max-pages:1000}") int maxPages) {
         if (pageSize < 1 || pageSize > 500) {
             throw new IllegalArgumentException(
-                    "page-size phai nam trong khoang 1..500");
+                    "page-size must be in range 1..500");
         }
         if (maxPages < 1 || maxPages > 10000) {
             throw new IllegalArgumentException(
-                    "max-pages phai nam trong khoang 1..10000");
+                    "max-pages must be in range 1..10000");
         }
         this.pageSize = pageSize;
         this.maxPages = maxPages;
@@ -415,11 +415,11 @@ public class DirectoryPagingSettings {
 }
 ~~~
 
-Giới hạn `500` được chọn cho **môi trường ví dụ** theo `application cap`, không phải thông số chung của Spring LDAP. Nếu server policy thay đổi, cập nhật cấu hình và benchmark; không tăng giới hạn bằng một HTTP query parameter chưa phân quyền.
+The cap `500` is chosen for this **example environment** as the `application cap`, not a universal Spring LDAP parameter. If server policy changes, update configuration and re-benchmark; never let an unvalidated HTTP query parameter raise the cap.
 
-### 7.1. Dùng page size với Spring LDAP
+### 7.1. Using Page Size with Spring LDAP
 
-Trên Spring LDAP 4.1+ có thể dùng `PagedResultsControlExchangeDirContextProcessor` và `SingleContextSource`. API cũ hơn dùng `PagedResultsDirContextProcessor` với cơ chế cookie tương ứng; **chọn theo version thực tế**.
+On Spring LDAP 4.1+, you can use `PagedResultsControlExchangeDirContextProcessor` and `SingleContextSource`. Older APIs use `PagedResultsDirContextProcessor` with the corresponding cookie mechanism; **choose according to your actual version**.
 
 ~~~java
 import java.util.List;
@@ -468,7 +468,7 @@ public class BoundedDirectoryScanner {
                     do {
                         if (pages >= settings.maxPages()) {
                             throw new IllegalStateException(
-                                    "Scan vuot max-pages, KHONG hoan tat");
+                                    "Scan exceeded max-pages, NOT complete");
                         }
 
                         List<PersonRow> page = ops.search(
@@ -479,8 +479,8 @@ public class BoundedDirectoryScanner {
                                 pager);
                         pages++;
 
-                        // Minh họa: xử lý tại đây rồi giải phóng từng page.
-                        // Production: chuyển từng trang sang consumer/batch idempotent.
+                        // Illustration: process here then release each page.
+                        // Production: pass each page to an idempotent consumer/batch.
                         entries += page.size();
                     } while (pager.hasMore());
 
@@ -492,223 +492,223 @@ public class BoundedDirectoryScanner {
 }
 ~~~
 
-**Phạm vi ví dụ:** chương trình này đếm các entry có `uid`/`cn` dưới `ou=people` và giả định dữ liệu hợp lệ. Nếu entry thiếu attribute do schema/ACL, mapper sẽ lỗi; trong ứng dụng thật cần hợp đồng trường bắt buộc/tùy chọn, DTO, xử lý exception và quy trình đối soát đầy đủ. Đoạn code minh họa **page size có giới hạn và vòng đời connection**, không phải toàn bộ quy trình đồng bộ production.
+**Scope of example:** this program counts entries with `uid`/`cn` under `ou=people` and assumes valid data. If an entry lacks an attribute due to schema/ACL, the mapper will fail; real applications need required/optional field contracts, DTOs, exception handling, and full reconciliation workflows. This snippet illustrates **bounded page size and connection lifecycle**, not a complete production sync pipeline.
 
-Phân tích:
+Analysis:
 
-1. `settings.pageSize()` được validate trước khi tạo processor. Không nhận `pageSize=1000000` trực tiếp từ client HTTP.
-2. `SearchControls` giới hạn scope/attributes/time limit. **Page size không thay thế các giới hạn này.**
-3. `SingleContextSource.doWithSingleContext` giúp các lượt search chia sẻ cùng underlying LDAP connection; cookie không được mang tùy ý sang context/server khác.
-4. Một processor duy trì trạng thái paging xuyên suốt vòng lặp; kết thúc theo `pager.hasMore()`, không theo `page.size()`.
-5. Đạt `maxPages` khi còn cookie là **scan bị chặn**, phải báo lỗi; không âm thầm trả một con số thiếu và gọi là thành công.
-6. Nếu cần thực hiện xử lý nghiệp vụ trên từng entry, đặt consumer/batch rõ ràng và kiểm soát bộ nhớ. **Không tích lũy tất cả các trang vào một `List`** chỉ để sau đó trả HTTP.
+1. `settings.pageSize()` is validated before constructing the processor. Never accept `pageSize=1000000` directly from an HTTP client.
+2. `SearchControls` bounds scope/attributes/time limit. **Page size does not replace these limits.**
+3. `SingleContextSource.doWithSingleContext` ensures searches share the same underlying LDAP connection; cookies must not be carried arbitrarily across different contexts/servers.
+4. One processor maintains paging state across the loop; terminate on `pager.hasMore()`, not on `page.size()`.
+5. Reaching `maxPages` while a cookie still exists means **the scan was aborted** and must raise an error; never silently return a truncated count and report success.
+6. When running business logic per entry, define a clear consumer/batch and bound memory. **Do not accumulate all pages into a `List`** just to return over HTTP.
 
-## 8. Chọn page size theo số đo thực tế
+## 8. Choosing Page Size from Real Measurements
 
-**Một phép đo tốt phải dùng cùng dữ liệu, cùng account, cùng filter/base/scope và môi trường so sánh được.** Thực hiện phép thử trên directory test hoặc cửa sổ hiệu năng được quản trị viên cho phép, tránh tạo tải bất ngờ lên production.
+**A valid benchmark must use the same data, same account, same filter/base/scope, and comparable environments.** Run tests against a test directory or during an administrator-approved performance window to avoid unexpected load on production.
 
-### 8.1. Kế hoạch benchmark
+### 8.1. Benchmark Plan
 
-Giả sử application cap là 500; những giá trị cần thử là:
+Suppose the application cap is 500; candidate values to test are:
 
 ~~~text
 S = 50, 100, 250, 500
 ~~~
 
-Không thử `S=1000` chỉ vì server hỗ trợ nếu ngân sách heap và application cap đang là 500. Với mỗi S:
+Do not test `S=1000` just because the server supports it when your heap budget and application cap are 500. For each S:
 
-1. Xác nhận account bind và LDAP control hoạt động bằng `ldapsearch -E pr=...`.
-2. Dùng cùng dataset và **projection nhỏ** (`uid`, `cn`, thêm stable ID nếu cần).
-3. Chạy một hoặc nhiều lượt warm-up trước khi đo, nếu không ảnh hưởng test data.
-4. Chạy nhiều lần có kiểm soát, ghi `p50/p95` thời gian mỗi trang, **thời gian quét toàn bộ**, số page, tổng entry và số lỗi.
-5. Ghi heap peak, GC pause, CPU, network bytes, server load và số LDAP connections đồng thời.
-6. Thử `C=1` rồi `C=2/3` nếu chính sách hạ tầng cho phép; kiểm tra cạnh tranh với HTTP traffic.
-7. Đối chiếu tổng entry và stable ID; không công nhận phép đo nếu scan chưa hoàn tất đúng.
-8. Giảm S nếu có timeout/GC spike/quá tải hoặc tăng thử nếu RTT chiếm phần lớn và hệ thống còn headroom.
+1. Confirm bind account and LDAP control functionality with `ldapsearch -E pr=...`.
+2. Use the same dataset and a **minimal projection** (`uid`, `cn`, plus a stable ID if needed).
+3. Run one or more warm-up passes before measuring, if it does not impact test data.
+4. Run multiple controlled trials, recording `p50/p95` per-page latency, **total scan duration**, page count, total entries, and error count.
+5. Record peak heap, GC pauses, CPU, network bytes, server load, and concurrent LDAP connections.
+6. Test `C=1` then `C=2/3` if infrastructure policy permits; check contention with HTTP traffic.
+7. Reconcile total entries and stable IDs; invalidate any benchmark run where the scan did not finish cleanly.
+8. Lower S if timeouts/GC spikes/overload occur, or test increasing it if RTT dominates and headroom remains.
 
-**Đừng chỉ so thời gian một trang.** Với S nhỏ, trang có thể nhanh nhưng tổng số trang lớn; với S lớn, một trang có thể chậm hơn nhưng tổng scan lại nhanh. Mục tiêu đúng là tổng throughput **trong mức dùng tài nguyên và SLO chấp nhận được**.
+**Do not compare only single-page latency.** With a small S, each page is fast but total pages are high; with a large S, each page may be slower while the overall scan is faster. The right target is total throughput **within acceptable resource usage and SLOs**.
 
-### 8.2. Những metric nên đo
+### 8.2. Metrics to Collect
 
-| Metric | Giải thích | Điều cần quan sát |
+| Metric | Explanation | What to watch for |
 | --- | --- | --- |
-| `ldap_page_request_count` | Số search request của một scan. | S giảm thường làm số request tăng. |
-| `ldap_page_duration_p95` | p95 thời gian search + nhận/mapping một trang. | Có spike khi S lớn hay server bận không? |
-| `ldap_scan_duration` | Tổng thời gian quét hoàn chỉnh. | Có cải thiện khi tăng S không? |
-| `ldap_scan_entries_total` | Tổng entry xử lý. | Có bị thiếu, trùng bất thường hay giới hạn? |
-| `ldap_scan_failed_total` | Số scan không hoàn tất. | Phân loại timeout, ACL, control, downstream. |
-| `paging_heap_peak_bytes` | Bộ nhớ tăng thêm trong scan. | Có vượt ngân sách hoặc kéo dài GC không? |
-| `jvm_gc_pause` | Pause do GC. | S lớn có làm p95 hoặc tail latency xấu đi? |
-| `ldap_active_contexts` | Context/connection đang hoạt động. | Scan có chiếm hết connection phục vụ HTTP không? |
-| `downstream_batch_latency` | Thời gian xử lý batch sau đọc. | DB có phải bottleneck thay vì LDAP không? |
+| `ldap_page_request_count` | Number of search requests in one scan. | Lowering S generally increases request count. |
+| `ldap_page_duration_p95` | p95 duration to search + receive/map one page. | Does it spike when S is large or the server is busy? |
+| `ldap_scan_duration` | Total time for a full scan. | Does it improve when increasing S? |
+| `ldap_scan_entries_total` | Total entries processed. | Are any missing, unexpectedly duplicated, or capped? |
+| `ldap_scan_failed_total` | Number of incomplete scans. | Break down by timeout, ACL, control, downstream. |
+| `paging_heap_peak_bytes` | Additional memory used during a scan. | Does it exceed budget or lengthen GC? |
+| `jvm_gc_pause` | GC pause duration. | Does a large S worsen p95 or tail latency? |
+| `ldap_active_contexts` | Active contexts/connections. | Are scans starving connections needed for HTTP traffic? |
+| `downstream_batch_latency` | Time spent processing batches after reading. | Is the DB the bottleneck rather than LDAP? |
 
-Các metric có thể được triển khai qua Micrometer/JVM metrics và instrument service. Không gắn UID, DN hoặc email làm metric label vì cardinality cao và rò rỉ thông tin cá nhân. Ghi hostname/endpoint ở mức phù hợp với chính sách log và giảm dữ liệu nhạy cảm.
+Metrics can be implemented using Micrometer/JVM metrics and service instrumentation. Never attach UIDs, DNs, or emails as metric labels due to high cardinality and personal data leakage. Log hostnames/endpoints at a level compliant with logging and data-minimization policies.
 
-### 8.3. Bảng ví dụ để diễn giải số đo
+### 8.3. Sample Table for Interpreting Measurements
 
-Giả sử một lần thử có các kết quả **giả lập**:
+Suppose a trial produces the following **illustrative** results:
 
-| Page size | Số trang | Scan duration | Heap tăng tối đa | p95/page | Đánh giá |
+| Page size | Pages | Scan duration | Max heap delta | p95/page | Assessment |
 | --- | --- | --- | --- | --- | --- |
-| 50 | 51 | 18,4 s | 3 MiB | 0,55 s | Đủ dữ liệu, nhưng nhiều round-trip. |
-| 100 | 26 | 11,8 s | 4 MiB | 0,62 s | Cân bằng, ít tải bộ nhớ. |
-| 250 | 11 | 8,7 s | 8 MiB | 1,15 s | Nhanh hơn, còn headroom. |
-| 500 | 6 | 8,1 s | 15 MiB | 2,40 s | Tổng nhanh hơn ít, p95 tăng; sát budget nếu chạy đồng thời. |
+| 50 | 51 | 18.4 s | 3 MiB | 0.55 s | Complete data, but many round trips. |
+| 100 | 26 | 11.8 s | 4 MiB | 0.62 s | Balanced, low memory overhead. |
+| 250 | 11 | 8.7 s | 8 MiB | 1.15 s | Faster, headroom remains. |
+| 500 | 6 | 8.1 s | 15 MiB | 2.40 s | Slightly faster overall, higher p95; near budget under concurrency. |
 
-**Đây là bảng số liệu minh họa, không phải kết quả benchmark đã thực hiện.** Nếu S=500 chỉ nhanh hơn 0,6 giây nhưng ảnh hưởng p95/heap lớn trong giờ cao điểm, S=250 có thể là lựa chọn tốt hơn cho hệ thống. Nếu job chạy ban đêm một mình và headroom đủ, S=500 có thể hợp lý. **Quyết định phải dựa trên SLO của môi trường thật.**
+**This is an illustrative table, not an executed benchmark result.** If S=500 is only 0.6 seconds faster overall while inflating p95 and heap during peak hours, S=250 may be the better choice for the system. If the job runs alone overnight with ample headroom, S=500 may be reasonable. **Decisions must follow your real environment's SLOs.**
 
-## 9. Những quy tắc điều chỉnh page size thực tế
+## 9. Practical Rules for Tuning Page Size
 
-### 9.1. Nếu mạng có RTT cao
+### 9.1. If Network RTT Is High
 
-Trang quá nhỏ tạo nhiều round-trip. Ví dụ directory ở trung tâm dữ liệu khác vùng, RTT cao hơn bình thường. Tăng S **trong giới hạn server/heap** có thể giảm phần chi phí cố định trên mỗi request.
+Overly small pages generate too many round trips. For example, if the directory sits in another region's data center, RTT is higher than usual. Increasing S **within server/heap limits** can amortize the per-request fixed overhead.
 
-Trước khi tăng, kiểm tra kết nối TLS và proxy, timeout JNDI, chính sách directory; page size không giải quyết một kết nối không ổn định.
+Before increasing, inspect TLS and proxy connections, JNDI timeouts, and directory policies; page size cannot fix an unstable connection.
 
-### 9.2. Nếu entry lớn hoặc có thuộc tính nhị phân
+### 9.2. If Entries Are Large or Have Binary Attributes
 
-Giảm S, thu hẹp returning attributes và cân nhắc tách query chuyên biệt để lấy ảnh/chứng chỉ theo nhu cầu. Tăng page size trong khi projection mang ảnh lớn có thể gây RAM spike và GC pause.
+Lower S, narrow returning attributes, and consider splitting out a dedicated query to fetch photos/certificates on demand. Increasing page size while projections carry large images can cause RAM spikes and GC pauses.
 
-### 9.3. Nếu nhiều job quét song song
+### 9.3. If Multiple Scan Jobs Run Concurrently
 
-Tổng bộ nhớ tăng theo `C`. Khi tăng concurrency, page size tối đa an toàn thường phải giảm hoặc cần tăng ngân sách paging. Không coi việc mỗi worker riêng lẻ qua test là bằng chứng ba worker cùng chạy sẽ qua.
+Total memory scales with `C`. As concurrency grows, the safe maximum page size usually must shrink, or the paging heap budget must grow. Never treat one worker passing a test alone as proof that three concurrent workers will pass.
 
-### 9.4. Nếu database downstream xử lý chậm
+### 9.4. If the Downstream Database Processes Slowly
 
-Đừng chỉ tăng S. Hãy thiết kế **bounded batch queue/backpressure**, số worker và batch size ghi database. Nếu producer đọc LDAP nhanh hơn consumer ghi DB, mọi page size vẫn có thể làm queue phình to khi không giới hạn. Có thể xử lý/commit một trang trước khi yêu cầu trang kế tiếp hoặc dùng queue bounded và rate limit rõ ràng.
+Do not simply increase S. Design a **bounded batch queue/backpressure**, worker count, and database write batch size. If the LDAP producer reads faster than the DB consumer writes, any page size can still bloat an unbounded queue. Process/commit one page before requesting the next, or use a bounded queue with explicit rate limits.
 
-### 9.5. Nếu server áp giới hạn thấp hơn dự kiến
+### 9.5. If the Server Enforces Lower Limits Than Expected
 
-Đừng tăng `countLimit` hoặc bỏ paged control để “vượt hạn mức”. Kiểm tra policy với quản trị viên, giảm S nếu phù hợp và xem lại filter/index. Nếu server không hỗ trợ RFC 2696, dùng phương án đồng bộ/phân vùng truy vấn được thiết kế riêng; không tự ghép nhiều query rời rạc rồi giả định có snapshot.
+Do not increase `countLimit` or drop the paged control to "bypass limits." Review policy with the administrator, lower S if appropriate, and inspect filters/indexes. If the server lacks RFC 2696 support, use a purpose-built sync/query-partitioning approach; do not stitch disparate queries together and pretend you have a snapshot.
 
-### 9.6. Nếu cần nhiều attribute hơn theo thời gian
+### 9.6. If More Attributes Are Needed Over Time
 
-Khi thêm `memberOf`, `thumbnailPhoto` hoặc metadata khác vào projection, kích thước entry thay đổi; **benchmark page size cũ không còn đủ cơ sở**. Phải đo lại heap và latency. Tương tự, thay đổi schema, ACL, index hoặc directory provider có thể làm hiệu năng khác đáng kể.
+When adding `memberOf`, `thumbnailPhoto`, or other metadata to the projection, entry size changes; **old page size benchmarks are no longer valid**. Re-measure heap and latency. Similarly, changes to schema, ACLs, indexes, or directory providers can significantly alter performance.
 
-## 10. Các tình huống cần từ chối hoặc đánh dấu scan thất bại
+## 10. Situations Requiring Rejection or Marking a Scan Failed
 
-| Tình huống | Vì sao không được coi là hoàn tất? | Xử lý đúng |
+| Situation | Why can't it be treated as complete? | Proper handling |
 | --- | --- | --- |
-| Không có RFC 2696 support. | Một search thường có thể bị size limit. | Báo thiếu capability; không tự fallback thành dữ liệu đầy đủ. |
-| Page size vượt policy server. | Server có thể từ chối/giảm số entry/trả lỗi. | Đọc thông báo, hạ S theo policy và thử lại từ đầu. |
-| `pager.hasMore()` vẫn true khi đạt `maxPages`. | Còn trang chưa đọc. | Đánh dấu FAILED/PARTIAL, không báo thành công. |
-| Lỗi mạng/timeout ở trang n. | Không biết còn bao nhiêu entry. | Kết thúc job lỗi, khởi tạo scan mới nếu cần. |
-| Tự chuyển sang server B giữa chuỗi. | Cookie có thể gắn với server A/connection. | Không tái sử dụng cookie A tùy tiện. |
-| Hết bộ nhớ do page quá lớn. | Kết quả không hoàn chỉnh và ảnh hưởng process. | Giảm S/projection/concurrency, tăng giám sát. |
-| Consumer/DB ghi batch thất bại. | Một phần entry đã xử lý, phần sau chưa xử lý. | Idempotent upsert, checkpoint nghiệp vụ và đối soát. |
-| Bỏ qua `PartialResultException`/referral. | Có thể thiếu vùng dữ liệu. | Chính sách referral rõ, không âm thầm công nhận full scan. |
+| No RFC 2696 support. | A plain search can hit size limits. | Report missing capability; do not silently fall back and treat as full data. |
+| Page size exceeds server policy. | Server may reject/cap entries/return an error. | Read error message, lower S to comply with policy, and retry from scratch. |
+| `pager.hasMore()` still true when reaching `maxPages`. | Unread pages remain. | Mark FAILED/PARTIAL; do not report success. |
+| Network error/timeout on page n. | Unknown how many entries remain. | Fail the job; start a new scan if needed. |
+| Switched to server B mid-sequence. | Cookie may be bound to server A/connection. | Do not arbitrarily reuse cookie A. |
+| Out of memory due to oversized pages. | Incomplete results and process instability. | Lower S/projection/concurrency, add monitoring. |
+| Consumer/DB batch write failed. | Earlier entries processed, later ones not. | Idempotent upserts, business checkpoints, and reconciliation. |
+| Ignored `PartialResultException`/referrals. | Entire regions of data may be missing. | Explicit referral policy; do not silently accept as a full scan. |
 
-**Cookie không phải checkpoint lâu dài.** Không lưu cookie vào database rồi đợi một ngày sau hoặc đổi endpoint LDAP và giả định có thể tiếp tục. Nếu cần resume sau crash, phải thiết kế đồng bộ dựa trên stable ID, trạng thái job và cơ chế incremental của provider (nếu có), không dựa vào token của một kết nối đã kết thúc.
+**Cookies are not long-term checkpoints.** Never persist a cookie to a database, wait a day or switch LDAP endpoints, and expect to resume. If crash recovery is required, design sync around stable IDs, job state, and provider incremental mechanisms (if available), not a token from a terminated connection.
 
-## 11. Phân trang và tính nhất quán dữ liệu
+## 11. Pagination and Data Consistency
 
-Ngay cả khi page size đã tối ưu, Simple Paged Results **không cung cấp snapshot toàn directory**. Giữa hai trang, entry có thể được thêm, xóa, đổi DN/RDN hoặc thay đổi thuộc tính; một replica có thể chưa đồng bộ. Các lần search của một scan không nhất thiết đại diện cho trạng thái ở cùng một thời điểm.
+Even with an optimal page size, Simple Paged Results **does not provide a directory-wide snapshot**. Between pages, entries may be added, deleted, renamed (DN/RDN), or have attributes modified; a replica may lag behind. Separate search calls in a scan do not necessarily reflect a single point in time.
 
 ~~~text
-T0: Bắt đầu scan (cookie ban đầu rỗng)
-T1: Trang 1 trả uid=lan, uid=minh
-T2: Admin chuyển uid=an từ ou=archive sang ou=people
-T3: Các trang sau được đọc
-T4: Hết cookie
+T0: Start scan (initial empty cookie)
+T1: Page 1 returns uid=lan, uid=minh
+T2: Admin moves uid=an from ou=archive to ou=people
+T3: Subsequent pages are read
+T4: Cookie exhausted
 ~~~
 
-**Không suy ra** kết quả đúng với toàn bộ dữ liệu tại T0 hay T4. Trong đồng bộ hệ thống:
+**Do not infer** that the results accurately represent all data at T0 or T4. In system synchronization:
 
-- Sử dụng stable ID theo provider (`entryUUID`, `objectGUID` với codec đúng, hoặc định danh đáng tin cậy khác), không dùng username/email/DN là khóa bất biến mặc định.
-- Dùng unique constraint theo `(provider_key, external_id)` và upsert idempotent.
-- Lưu `last_seen_run_id` và chỉ đối soát entry vắng sau khi **full scan đã hoàn tất không lỗi** và chính sách nhất quán cho phép.
-- Không hard-delete account nghiệp vụ chỉ vì một lần scan thiếu entry.
-- Nếu cần theo dõi thay đổi liên tục, xem xét cơ chế change log, DirSync hoặc đồng bộ theo provider, thay vì xem paging là change data capture.
+- Use provider-stable IDs (`entryUUID`, `objectGUID` with the proper codec, or another reliable identifier), rather than treating username/email/DN as immutable keys by default.
+- Enforce a unique constraint on `(provider_key, external_id)` and perform idempotent upserts.
+- Record `last_seen_run_id` and reconcile missing entries only after a **full scan completes error-free** and consistency policy permits.
+- Never hard-delete business accounts merely because one failed/partial scan missed entries.
+- If continuous change tracking is required, evaluate change logs, DirSync, or provider-native sync rather than treating paging as change data capture.
 
-Page size lớn hay nhỏ không xóa bỏ giới hạn nhất quán này. Đó là vấn đề ngữ nghĩa dữ liệu, không phải bài toán hiệu năng thuần túy.
+Neither large nor small page sizes eliminate this consistency limitation. It is a data-semantics property, not purely a performance problem.
 
-## 12. Bảo mật và quản trị tài nguyên
+## 12. Security and Resource Governance
 
-### 12.1. Quyền LDAP và phân quyền ứng dụng
+### 12.1. LDAP Permissions and Application Authorization
 
-Spring Data LDAP repository/`LdapTemplate` thông thường truy cập bằng **bind account** của `ContextSource`. Một HTTP user được xác thực không tự động được quyền quét directory chỉ vì tài khoản dịch vụ có ACL đọc.
+Spring Data LDAP repositories/`LdapTemplate` typically connect using `ContextSource`'s **bind account**. An authenticated HTTP user must not automatically gain permission to scan the directory simply because the service account has read ACLs.
 
-Hãy áp dụng:
+Apply:
 
-1. **Spring Security/service authorization** cho chức năng kích hoạt full scan, tách khỏi API xem hồ sơ một người.
-2. **LDAP ACL tối thiểu** theo OU và attribute cần đọc; scan không cần quyền ghi.
-3. **LDAPS/StartTLS**, xác minh CA và hostname; giữ secret trong hệ thống quản lý bí mật, không log mật khẩu.
-4. **Base/filter/scope cố định hoặc allowlist**, không nhận raw DN và attribute từ HTTP client.
-5. **Giới hạn page size, max pages, concurrency, deadline và rate limit** cho mỗi loại job.
-6. **Logging an toàn**: số page, duration, lỗi và thông số hệ thống, tránh PII và raw cookie.
+1. **Spring Security/service authorization** for triggering full scans, separate from single-profile lookup APIs.
+2. **Least-privilege LDAP ACLs** scoped to the required OUs and attributes; scans need no write access.
+3. **LDAPS/StartTLS**, CA and hostname verification; store secrets in a secret manager, never log passwords.
+4. **Fixed or allowlisted base/filter/scope**, never accepting raw DNs and attributes from HTTP clients.
+5. **Caps on page size, max pages, concurrency, deadlines, and rate limits** per job type.
+6. **Safe logging**: page numbers, duration, errors, and system metrics, avoiding PII and raw cookies.
 
-### 12.2. Query builder không tự giới hạn quyền
+### 12.2. Query Builders Do Not Enforce Authorization
 
-`LdapQueryBuilder.where("uid").is(input)` giúp escape giá trị filter, nhưng không có nghĩa caller được phép tự chọn `objectClass`, search base hoặc `SUBTREE` từ root. Tương tự, một page size nhỏ không bảo đảm một truy vấn qua toàn bộ directory là được phép.
+`LdapQueryBuilder.where("uid").is(input)` escapes filter values, but does not mean callers should freely pick `objectClass`, search base, or `SUBTREE` from root. Similarly, a small page size does not guarantee a directory-wide query is authorized.
 
-Đối với scan toàn bộ OU, dùng tài khoản, audit, quota và khung giờ được quản trị viên phê duyệt. Nếu nhiều dịch vụ cùng quét LDAP, nên phối hợp lịch để tránh dồn tải lên directory controller.
+For full-OU scans, use administrator-approved accounts, auditing, quotas, and time windows. If multiple services scan LDAP, coordinate schedules to avoid piling load onto directory controllers.
 
-## 13. Ma trận kiểm thử quyết định page size
+## 13. Test Matrix for Page Size Decisions
 
-| Trường hợp | Thao tác test | Kỳ vọng |
+| Case | Test action | Expected result |
 | --- | --- | --- |
-| Server policy cap=500, config đề nghị 1.000. | Chạy validation của ứng dụng. | Chặn hoặc giảm S theo giới hạn được duyệt; không gửi request quá cap một cách vô ý. |
-| Heap budget nhỏ. | Chạy `PageSizePlanner` với per-entry lớn. | S giảm tương ứng; không trả 0 hoặc âm. |
-| S=50, 100, 250, 500. | Benchmark cùng OU/filter/account. | Có dữ liệu tổng scan, p95/page, heap, lỗi để so sánh. |
-| N=2.505 entry test. | Chạy paged search và đếm theo stable ID. | Đủ 2.505 nếu dataset cố định; không suy hoàn tất từ số trang lý thuyết. |
-| Server trả ít entry hơn yêu cầu nhưng còn cookie. | Giả lập/kiểm thử server hỗ trợ. | Tiếp tục theo `hasMore()`, không break vì size trang nhỏ. |
-| N là bội số page size. | Dataset 500 entry, S=250. | Xử lý đúng cookie kết thúc, kể cả server có phản hồi đặc biệt ở cuối. |
-| S=500 với 3 job đồng thời. | Stress test theo budget. | Không vượt heap/connection SLA, không làm xấu latency HTTP. |
-| Đọc ảnh/chứng chỉ ngoài nhu cầu. | Thêm field nhị phân lớn vào projection trong test. | Thấy ảnh hưởng heap/latency, thiết kế lại projection hoặc S. |
-| Lỗi ở trang cuối. | Mô phỏng timeout/DB failure. | Scan FAILED; không dùng dữ liệu partial để xóa account. |
-| Server A mất giữa scan. | Kiểm thử failover trong directory test. | Không coi cookie trên A tự hợp lệ ở B. |
-| User HTTP xin page size 100.000. | Gọi endpoint nếu có. | Không được dùng giá trị tùy ý; policy ứng dụng phải chặn. |
-| Entry bị rename trong scan. | Test đổi DN. | Không suy snapshot; đối soát theo stable ID. |
+| Server policy cap=500, config proposes 1,000. | Run application validation. | Block or clamp S to approved limit; never accidentally send above cap. |
+| Small heap budget. | Run `PageSizePlanner` with large per-entry size. | S shrinks proportionally; never returns 0 or negative. |
+| S=50, 100, 250, 500. | Benchmark same OU/filter/account. | Produce total scan, p95/page, heap, error metrics for comparison. |
+| N=2,505 test entries. | Run paged search and count by stable ID. | Exactly 2,505 if dataset is static; do not infer completion from theoretical page count. |
+| Server returns fewer entries than requested with cookie remaining. | Mock/test against supporting server. | Continue per `hasMore()`, do not break on small page size. |
+| N is an exact multiple of page size. | 500-entry dataset, S=250. | Properly handles termination cookie, even if server sends a special final response. |
+| S=500 with 3 concurrent jobs. | Budget stress test. | Stays within heap/connection SLAs; does not degrade HTTP latency. |
+| Reading unnecessary photos/certs. | Add large binary field to projection in test. | Observe heap/latency impact; redesign projection or S. |
+| Error on last page. | Simulate timeout/DB failure. | Scan FAILED; do not use partial data to delete accounts. |
+| Server A drops mid-scan. | Test failover in test directory. | Do not assume cookie from A works on B. |
+| HTTP user requests page size 100,000. | Call endpoint if exposed. | Arbitrary value rejected; application policy enforces cap. |
+| Entry renamed during scan. | Test DN rename. | Do not assume snapshot; reconcile via stable ID. |
 
-### 13.1. Chia kiểm thử theo lớp
+### 13.1. Layering Tests
 
-**Unit test** dùng để kiểm tra toán học và validation của `PageSizePlanner`/`DirectoryPagingSettings`, mapper xử lý attribute thiếu, xử lý `maxPages` và consumer idempotency.
+**Unit tests** verify the math and validation of `PageSizePlanner`/`DirectoryPagingSettings`, mapper handling of missing attributes, `maxPages` enforcement, and consumer idempotency.
 
-**Integration test** mới xác minh được:
+**Integration tests** are needed to verify:
 
-- Server hỗ trợ OID RFC 2696 và trả response controls đúng.
-- Paging processor sử dụng cookie trên cùng connection.
-- Kích thước trang server thực trả và giới hạn policy.
-- Tổng entry đầy đủ khi dataset cố định.
-- TLS, bind, ACL, referrals, timeout và hành vi khi backend chuyển đổi.
+- Server support for the RFC 2696 OID and proper response controls.
+- Paging processor reusing cookies on the same connection.
+- Actual page sizes returned by the server and policy caps.
+- Complete entry counts when the dataset is static.
+- TLS, bind, ACLs, referrals, timeouts, and behavior during backend failover.
 
-**Load test có kiểm soát** cần thêm số liệu heap/GC, throughput, p95, áp lực connection pool và tải directory. Đừng chỉ chạy một unit test trả danh sách giả rồi tuyên bố page size 500 đã tối ưu.
+**Controlled load tests** add heap/GC metrics, throughput, p95, connection pool pressure, and directory load. Never run a single unit test returning a mock list and declare page size 500 optimal.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một đội phát triển xây job đồng bộ danh bạ 80.000 người dùng từ LDAP sang database ứng dụng. Mỗi entry trả `uid`, `cn`, `mail` và stable ID. Quản trị viên cho biết server thử nghiệm đang áp `page cap=1.000`; nhóm chỉ muốn dành 24 MiB heap cho dữ liệu paging, có thể chạy tối đa hai job đồng thời. Sau đo đạc sơ bộ, mỗi entry cần trung bình 4 KiB trong bộ nhớ và nhóm dùng hệ số an toàn 2,5. Cấu hình ứng dụng giới hạn page size tối đa 500.
+A development team is building a job to sync a directory of 80,000 users from LDAP to an application database. Each entry returns `uid`, `cn`, `mail`, and a stable ID. The administrator states the test server enforces `page cap=1,000`; the team wants to dedicate at most 24 MiB of heap to paging data, with up to two concurrent jobs. Preliminary measurements show each entry uses an average of 4 KiB in memory, and the team applies a safety factor of 2.5. Application configuration caps page size at 500.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính page cap theo bộ nhớ và page size hợp lệ từ ba giới hạn: server, heap và application.
-2. Ước lượng số trang cho `S=100`, `S=250` và `S=500` với 80.000 entry. Vì sao số thực tế có thể khác?
-3. Nếu RTT tăng gấp ba trong khi heap vẫn dư, thử điều chỉnh S theo hướng nào? Cần đo metric gì trước khi quyết định?
-4. Nếu thêm `thumbnailPhoto` làm entry lớn gấp 10 lần, có nên giữ S cũ không? Nên sửa projection hay tăng heap thế nào?
-5. Vì sao tăng số job đồng thời từ hai lên bốn có thể buộc hạ S?
-6. Nếu server trả một trang chỉ 170 entry với `S=250` nhưng cookie vẫn còn, vòng lặp phải làm gì?
-7. Nếu vòng lặp đến `maxPages` mà cookie vẫn còn, job nên trả `COMPLETED` hay `FAILED/PARTIAL`?
-8. Nếu backend LDAP đổi sau trang thứ tư, có được dùng lại cookie cũ trên server mới không?
-9. Nếu job đang dùng để phát hiện tài khoản đã nghỉ việc, tại sao không nên xóa user khỏi database sau một lần scan thất bại?
-10. Hãy đề xuất bảng đo gồm `page size`, `duration`, `p95 per page`, `heap peak`, `GC pause`, `entries processed`, `completed` và `server errors` để chọn S.
+1. Compute the memory-based page cap and the valid page size from the three bounds: server, heap, and application.
+2. Estimate the page count for `S=100`, `S=250`, and `S=500` across 80,000 entries. Why can the actual count differ?
+3. If RTT triples while heap still has headroom, which direction should you test adjusting S? Which metrics must you measure before deciding?
+4. If adding `thumbnailPhoto` makes entries 10x larger, should you keep the old S? How should you adjust projection or heap?
+5. Why might increasing concurrent jobs from two to four force lowering S?
+6. If the server returns a page of only 170 entries with `S=250` while a cookie still remains, what must the loop do?
+7. If the loop hits `maxPages` while a cookie still remains, should the job return `COMPLETED` or `FAILED/PARTIAL`?
+8. If the LDAP backend switches after page four, can you reuse the old cookie on the new server?
+9. If the job is used to detect departed accounts, why shouldn't you delete users from the database after a failed scan?
+10. Propose a measurement table containing `page size`, `duration`, `p95 per page`, `heap peak`, `GC pause`, `entries processed`, `completed`, and `server errors` to select S.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- Ngân sách bộ nhớ: `24 MiB / (2 × 4 KiB × 2,5) ≈ 1.228 entry/trang`. Chọn `min(1.000, 1.228, 500) = 500` làm giới hạn khởi đầu, rồi benchmark.
-- Với `N=80.000`, số trang lý thuyết lần lượt `800`, `320`, `160`; server có thể trả khác kích thước đề nghị, cần dựa vào cookie.
-- RTT cao thường làm việc tăng page size hấp dẫn hơn vì giảm round-trip, nhưng phải giữ p95, memory, ACL và server policy trong giới hạn.
-- Entry lớn gấp 10 làm mô hình heap cap giảm mạnh; ưu tiên bỏ ảnh khỏi projection nếu không cần, đo lại và giảm S phù hợp.
-- C tăng làm số page cùng thường trú trong heap tăng; tăng concurrency mà giữ S có thể vượt ngân sách.
-- Trang 170 vẫn phải tiếp tục nếu `hasMore()` true. Hết `maxPages` mà còn cookie là **FAILED/PARTIAL**, không hoàn tất.
-- Cookie không phải bookmark bền vững hoặc dùng chung giữa LDAP servers; lỗi giữa scan cần đối soát hoặc scan lại theo policy.
-- Chỉ đánh dấu vắng/xóa khi scan hoàn tất đáng tin cậy và đã áp quy trình kiểm tra; dữ liệu partial không chứng minh account không còn.
+- Memory budget: `24 MiB / (2 × 4 KiB × 2.5) ≈ 1,228 entries/page`. Choose `min(1,000, 1,228, 500) = 500` as the starting limit, then benchmark.
+- With `N=80,000`, theoretical page counts are `800`, `320`, and `160` respectively; the server may return different counts than requested, so rely on the cookie.
+- High RTT generally makes increasing page size attractive to reduce round trips, provided p95, memory, ACLs, and server policy remain within bounds.
+- 10x larger entries sharply reduce the modeled heap cap; prefer removing photos from the projection if unneeded, re-measure, and reduce S accordingly.
+- Increasing C increases the number of pages resident in heap simultaneously; raising concurrency while keeping S can exceed budget.
+- The 170-entry page must still continue if `hasMore()` is true. Reaching `maxPages` with a cookie remaining is **FAILED/PARTIAL**, not complete.
+- Cookies are not durable bookmarks or shared across LDAP servers; mid-scan errors require reconciliation or rescanning per policy.
+- Only mark missing/delete when a full scan finishes reliably and verification checks pass; partial data does not prove an account is gone.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Chọn page size là bài toán cân bằng giữa giới hạn LDAP server và tài nguyên ứng dụng.** Page size nhỏ tiết kiệm bộ nhớ mỗi trang nhưng tăng số round-trip; page size lớn giảm số request nhưng có thể tăng heap, GC, p95 và rủi ro vượt policy server. Hãy xác minh RFC 2696, chọn **giá trị nhỏ nhất giữa server cap, heap/concurrency cap và application cap**, rồi đo lường trên đúng dataset và hạ tầng.
+**Choosing a page size balances LDAP server limits against application resources.** Small page sizes save per-page memory but increase round trips; large page sizes reduce requests but can increase heap, GC, p95, and server-policy violations. Verify RFC 2696 support, select **the minimum of server cap, heap/concurrency cap, and application cap**, and benchmark on your actual dataset and infrastructure.
 
-Khi triển khai với Spring LDAP, dùng paging control và cookie trên **cùng connection**, giữ base/filter/scope cố định, chỉ đọc projection cần thiết và giới hạn max pages/deadline. **Kích thước trang không làm kết quả trở thành snapshot nhất quán, không thay thế ACL/authorization và không bảo đảm khôi phục sau crash.** Một quyết định page size tốt luôn đi kèm đo throughput, memory, completion và lỗi, không chỉ dựa trên con số số trang.
+When implementing with Spring LDAP, apply the paging control and cookies over **the same connection**, keep base/filter/scope constant, read only the needed projection, and enforce `maxPages`/deadlines. **Page size does not turn results into a consistent snapshot, does not bypass ACLs/authorization, and does not guarantee crash recovery.** A sound page size decision always rests on measuring throughput, memory, completion, and errors—not page count arithmetic alone.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 2696 — LDAP Control Extension for Simple Paged Results Manipulation](https://www.rfc-editor.org/rfc/rfc2696)
 - [RFC 4511 — LDAPv3 Search Operation](https://www.rfc-editor.org/rfc/rfc4511)

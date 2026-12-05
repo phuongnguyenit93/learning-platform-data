@@ -1,8 +1,8 @@
-# Cấu trúc Map theo keyspace bên trong MapKeyValueAdapter
+# Keyspace-Based Map Structure Inside MapKeyValueAdapter
 
-`MapKeyValueAdapter` là adapter lưu trữ của Spring Data KeyValue dựa trên cấu trúc Map trong bộ nhớ. Dữ liệu được tổ chức theo hai cấp: Map bên ngoài phân chia theo **keyspace**, còn Map bên trong định vị đối tượng theo **ID**. Mỗi entry của Map bên trong giữ một đối tượng miền tương ứng với cặp `(keyspace, id)`.
+`MapKeyValueAdapter` is Spring Data KeyValue's storage adapter based on an in-memory Map structure. Data is organized into two levels: the outer Map partitions by **keyspace**, while the inner Map locates objects by **ID**. Each entry in the inner Map holds a domain object corresponding to the `(keyspace, id)` pair.
 
-Có thể hình dung cấu trúc logic như sau:
+The logical structure can be visualized as follows:
 
 ```text
 MapKeyValueAdapter
@@ -15,14 +15,14 @@ MapKeyValueAdapter
         └── "C-200" -> Customer(...)
 ```
 
-Map ngoài dùng tên keyspace làm khóa. Giá trị tương ứng là một Map khác, trong đó khóa là ID và giá trị là đối tượng được lưu. Cách tổ chức này cho phép hai keyspace có cùng một ID mà không tranh cùng một vị trí, đồng thời giúp adapter thực hiện thao tác đọc, ghi, kiểm tra tồn tại và xóa trong đúng phạm vi dữ liệu.
+The outer Map uses the keyspace name as its key. The corresponding value is another Map, where the key is the ID and the value is the stored object. This organization allows two keyspaces to have the same ID without competing for the same slot, while helping the adapter perform read, write, existence check, and delete operations within the right data scope.
 
-## 1. Vị trí của MapKeyValueAdapter trong Spring Data KeyValue
+## 1. Role of MapKeyValueAdapter in Spring Data KeyValue
 
-Spring Data KeyValue tách API thao tác dữ liệu khỏi cách lưu trữ cụ thể. Trong một ứng dụng dùng Map repository, các thành phần thường phối hợp theo luồng:
+Spring Data KeyValue separates the data-manipulation API from the specific storage implementation. In an application using Map repositories, components typically collaborate along this flow:
 
 ```text
-Ứng dụng / Service
+Application / Service
        |
        v
 ProductRepository
@@ -34,46 +34,46 @@ KeyValueTemplate (KeyValueOperations)
 MapKeyValueAdapter
        |
        v
-Map theo keyspace và ID
+Map by keyspace and ID
 ```
 
-Mỗi thành phần có một trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-- **Entity/POJO** mô tả dữ liệu nghiệp vụ, định danh bằng `@Id` và có thể khai báo keyspace bằng `@KeySpace`.
-- **Repository** cung cấp API thao tác theo kiểu miền, chẳng hạn `save`, `findById`, `findAll` và `deleteById`.
-- **`KeyValueTemplate`** cung cấp API ở tầng template và phối hợp metadata, truy vấn với adapter.
-- **`MapKeyValueAdapter`** hiện thực hợp đồng `KeyValueAdapter` bằng cách thao tác với cấu trúc Map trong bộ nhớ.
-- **Map store** giữ các entry thực tế trong thời gian vùng lưu trữ còn tồn tại.
+- **Entity/POJO** describes business data, identified with `@Id` and optionally declaring a keyspace with `@KeySpace`.
+- **Repository** provides a domain-style API, such as `save`, `findById`, `findAll`, and `deleteById`.
+- **`KeyValueTemplate`** provides the template-layer API and coordinates metadata and queries with the adapter.
+- **`MapKeyValueAdapter`** implements the `KeyValueAdapter` contract by operating on an in-memory Map structure.
+- **Map store** holds the actual entries as long as the storage area remains alive.
 
-Repository không cần biết cấu trúc Map lồng nhau. Nó làm việc qua abstraction của Spring Data KeyValue. Nhờ vậy, ứng dụng có thể dùng cùng mô hình entity và API repository khi thay đổi sang một adapter khác, miễn là adapter mới hỗ trợ các kiểu dữ liệu và thao tác cần thiết.
+The repository does not need to know about the nested Map structure. It works through Spring Data KeyValue's abstraction. Consequently, the application can use the same entity model and repository API when switching to another adapter, provided the new adapter supports the required data types and operations.
 
-Trong cấu hình Map repositories, Spring Data có thể tạo hạ tầng repository và adapter thông qua cấu hình `@EnableMapRepositories`. Khi cần kiểm soát rõ việc tạo adapter hoặc dùng một Map store được cung cấp từ ứng dụng, có thể cấu hình tầng KeyValue riêng theo API của phiên bản đang sử dụng.
+In a Map repositories configuration, Spring Data can create the repository infrastructure and adapter via the `@EnableMapRepositories` configuration. When you need explicit control over adapter creation or want to use an application-provided Map store, you can configure the KeyValue layer separately according to the API of the version in use.
 
-## 2. Hai cấp Map: keyspace và ID
+## 2. Two Map Levels: Keyspace and ID
 
-Kiểu cấu trúc thường dùng để minh họa cho store là:
+The structure commonly used to illustrate the store is:
 
 ```java
 Map<String, Map<Object, Object>> store;
 ```
 
-Hai cấp có ý nghĩa khác nhau:
+The two levels have different meanings:
 
-| Cấp | Kiểu khóa | Giá trị | Vai trò |
+| Level | Key Type | Value | Role |
 |---|---|---|---|
-| Map ngoài | `String` | Map bên trong | Chọn keyspace |
-| Map trong | `Object` | Đối tượng miền | Chọn bản ghi bằng ID |
+| Outer Map | `String` | Inner Map | Selects the keyspace |
+| Inner Map | `Object` | Domain object | Selects the record by ID |
 
-Ví dụ một store có hai keyspace:
+Example of a store with two keyspaces:
 
 ```java
 store.get("products").get("P-100");
 store.get("customers").get("C-100");
 ```
 
-Lệnh đầu tiên tìm sản phẩm có ID `P-100` trong keyspace `products`. Lệnh thứ hai tìm khách hàng có ID `C-100` trong keyspace `customers`.
+The first call looks up the product with ID `P-100` in the `products` keyspace. The second call looks up the customer with ID `C-100` in the `customers` keyspace.
 
-Địa chỉ đầy đủ của bản ghi là cặp `(keyspace, id)`. Chỉ có ID thì chưa đủ để phân biệt dữ liệu nếu nhiều keyspace cùng chứa giá trị đó.
+The full address of a record is the `(keyspace, id)` pair. The ID alone is not sufficient to distinguish data if multiple keyspaces contain that same value.
 
 ```text
 store
@@ -83,13 +83,13 @@ store
     └── "42" -> Customer(id="42")
 ```
 
-Hai entry ở trên độc lập vì nằm trong hai Map bên trong khác nhau. Nếu cả `Product` và `Customer` cùng dùng keyspace `records` và cùng ID `42`, chúng sẽ cạnh tranh cùng một entry. Trong mô hình Map, khóa của Map bên trong xác định một vị trí; một Map không thể giữ hai giá trị độc lập dưới cùng một khóa tại cùng thời điểm.
+The two entries above are independent because they reside in two different inner Maps. If both `Product` and `Customer` use the `records` keyspace and the same ID `42`, they will contend for the same entry. In the Map model, the key of the inner Map identifies a single slot; a Map cannot hold two independent values under the same key at the same time.
 
-## 3. Map ngoài lưu trữ keyspace như thế nào?
+## 3. How the Outer Map Stores Keyspaces
 
-Keyspace là tên vùng dữ liệu logic. Trong mô hình hai cấp, Map ngoài ánh xạ tên keyspace sang Map chứa các bản ghi của vùng đó.
+A keyspace is the name of a logical data region. In the two-level model, the outer Map maps the keyspace name to the Map containing the records of that region.
 
-Ví dụ:
+For example:
 
 ```text
 "products"  -> Map<ID, Product>
@@ -97,24 +97,24 @@ Ví dụ:
 "sessions"  -> Map<ID, Session>
 ```
 
-Khi thao tác với một kiểu miền, Spring Data lấy keyspace từ metadata mapping, chẳng hạn annotation `@KeySpace`, hoặc từ cơ chế phân giải keyspace đang được cấu hình. Adapter nhận tên keyspace trong thao tác lưu trữ và truy cập Map tương ứng.
+When operating on a domain type, Spring Data obtains the keyspace from mapping metadata, such as the `@KeySpace` annotation, or from the configured keyspace resolution mechanism. The adapter receives the keyspace name during the storage operation and accesses the corresponding Map.
 
-Không nên nhầm keyspace với tên lớp Java. Một keyspace có thể được đặt tên theo miền nghiệp vụ và có thể khác tên lớp. Ví dụ, lớp `CatalogItem` có thể dùng keyspace `products`. Đặt tên tường minh giúp tránh việc đổi tên lớp vô tình làm thay đổi vùng dữ liệu nếu ứng dụng dùng cơ chế mặc định dựa trên kiểu.
+You should not confuse a keyspace with a Java class name. A keyspace can be named after the business domain and can differ from the class name. For example, a `CatalogItem` class can use the `products` keyspace. Explicit naming prevents renaming a class from inadvertently changing the data region if the application relies on a type-based default mechanism.
 
-Keyspace cũng không đồng nghĩa với database, schema hoặc table vật lý. Map adapter biểu diễn keyspace bằng một Map lồng nhau; một adapter khác có thể ánh xạ cùng khái niệm đó thành collection, namespace, prefix hoặc cấu trúc riêng.
+A keyspace is also not synonymous with a physical database, schema, or table. The Map adapter represents a keyspace as a nested Map; another adapter may map the same concept to a collection, namespace, prefix, or custom structure.
 
-## 4. Map bên trong lưu trữ ID và đối tượng
+## 4. The Inner Map Stores IDs and Objects
 
-Map bên trong ánh xạ ID sang đối tượng miền. Ví dụ keyspace `products` có thể chứa:
+The inner Map maps an ID to a domain object. For example, the `products` keyspace might contain:
 
 ```text
 products
-├── "P-100" -> Product(id="P-100", name="Ban phim co")
-├── "P-200" -> Product(id="P-200", name="Chuot khong day")
-└── "P-300" -> Product(id="P-300", name="Man hinh")
+├── "P-100" -> Product(id="P-100", name="Mechanical keyboard")
+├── "P-200" -> Product(id="P-200", name="Wireless mouse")
+└── "P-300" -> Product(id="P-300", name="Monitor")
 ```
 
-Kiểu khóa ID được khai báo tổng quát ở mức `Object` để adapter có thể làm việc với các kiểu định danh khác nhau, ví dụ `String`, `Long` hoặc `UUID`. Trong từng repository, kiểu ID nên được khai báo cụ thể và khớp với thuộc tính `@Id` của entity:
+The ID key type is declared generically as `Object` so the adapter can work with different identifier types, such as `String`, `Long`, or `UUID`. In each repository, the ID type should be declared concretely and match the entity's `@Id` property:
 
 ```java
 public interface ProductRepository
@@ -122,63 +122,63 @@ public interface ProductRepository
 }
 ```
 
-Trong ví dụ này, ID của `Product` là `String`, nên các lời gọi repository truyền ID cùng kiểu:
+In this example, the ID of `Product` is `String`, so repository calls pass IDs of the same type:
 
 ```java
-products.save(new Product("P-100", "KB-100", "Ban phim", "ACTIVE"));
+products.save(new Product("P-100", "KB-100", "Keyboard", "ACTIVE"));
 
 Product product = products.findById("P-100").orElseThrow();
 ```
 
-Map sử dụng quy tắc so sánh khóa của implementation cụ thể. Với các Map dựa trên `equals` và `hashCode`, hai ID là cùng khóa khi chúng được xem là bằng nhau theo các quy tắc đó. Dùng các kiểu ID bất biến như `String`, `UUID` hoặc wrapper số giúp việc tra cứu ổn định và dễ hiểu.
+The Map uses the key-comparison rules of its specific implementation. For Maps based on `equals` and `hashCode`, two IDs are the same key when they are considered equal according to those rules. Using immutable ID types such as `String`, `UUID`, or numeric wrappers keeps lookups stable and predictable.
 
-Nếu dùng một object tùy chỉnh làm ID, cần triển khai `equals` và `hashCode` nhất quán. Không thay đổi các trường tham gia hai phương thức này sau khi object được dùng làm khóa Map; nếu không, Map có thể không tìm thấy entry ở vị trí bucket đã lưu trước đó.
+If you use a custom object as an ID, you must implement `equals` and `hashCode` consistently. Do not mutate the fields participating in these two methods after the object has been used as a Map key; otherwise, the Map may fail to find the entry in the bucket where it was previously stored.
 
-## 5. Các thao tác cơ bản được ánh xạ vào Map
+## 5. Basic Operations Mapped to the Map
 
-Ở mức khái niệm, những thao tác của adapter tương ứng với các thao tác Map thông thường. Đoạn mã sau minh họa ý tưởng xử lý, không phải bản sao mã nguồn hay chữ ký API bắt buộc của một phiên bản Spring Data cụ thể:
+Conceptually, adapter operations correspond to standard Map operations. The following code illustrates the processing idea, not an exact copy of the source code or required API signatures of a specific Spring Data version:
 
 ```java
 Map<String, Map<Object, Object>> store = new HashMap<>();
 
-// Tạo hoặc lấy Map của keyspace.
+// Create or get the Map for the keyspace.
 Map<Object, Object> products = store.computeIfAbsent(
         "products",
         key -> new HashMap<>()
 );
 
-// Ghi một đối tượng theo ID.
+// Write an object by ID.
 products.put("P-100", product);
 
-// Đọc theo ID.
+// Read by ID.
 Object loaded = products.get("P-100");
 
-// Kiểm tra sự tồn tại.
+// Check existence.
 boolean exists = products.containsKey("P-100");
 
-// Xóa một đối tượng theo ID.
+// Delete an object by ID.
 products.remove("P-100");
 ```
 
-Có thể liên hệ các thao tác này với trách nhiệm của adapter:
+These operations can be related to the adapter's responsibilities:
 
-| Thao tác logic | Ý nghĩa trong Map |
+| Logical Operation | Meaning in the Map |
 |---|---|
-| Put/save | Lấy Map của keyspace rồi đặt giá trị tại ID |
-| Get/find by ID | Lấy Map của keyspace rồi đọc giá trị tại ID |
-| Contains/exists | Kiểm tra Map bên trong có khóa ID hay không |
-| Delete by ID | Xóa entry có ID khỏi Map bên trong |
-| Get all of keyspace | Lấy các giá trị trong Map bên trong của keyspace |
-| Count keyspace | Đếm số entry của Map bên trong |
-| Clear store | Xóa dữ liệu khỏi vùng lưu trữ theo phạm vi API cung cấp |
+| Put/save | Get the keyspace's Map and place the value at the ID |
+| Get/find by ID | Get the keyspace's Map and read the value at the ID |
+| Contains/exists | Check whether the inner Map contains the ID key |
+| Delete by ID | Remove the entry with the ID from the inner Map |
+| Get all of keyspace | Retrieve the values in the keyspace's inner Map |
+| Count keyspace | Count the number of entries in the inner Map |
+| Clear store | Remove data from the storage area according to the scope of the provided API |
 
-Khi ghi một giá trị vào cùng keyspace và cùng ID, Map có một entry cho khóa đó. Với ngữ nghĩa `put` thông thường, giá trị mới thay thế giá trị cũ tại cùng vị trí. Do đó, nếu hai luồng cùng ghi một ID, kết quả cuối cùng có thể phụ thuộc thứ tự các thao tác. Nếu nghiệp vụ yêu cầu từ chối ID trùng, ứng dụng cần kiểm tra và có cơ chế đồng bộ hoặc adapter hỗ trợ ghi có điều kiện.
+When writing a value to the same keyspace and same ID, the Map holds a single entry for that key. Under standard `put` semantics, the new value replaces the old value at the same slot. Therefore, if two threads write the same ID concurrently, the final outcome may depend on operation ordering. If business rules require rejecting duplicate IDs, the application needs checks and synchronization, or an adapter that supports conditional writes.
 
-Việc xóa một ID chỉ tác động tới Map của keyspace được chỉ định. Xóa `P-100` trong `products` không có lý do gì để xóa `P-100` trong `customers`.
+Deleting an ID affects only the Map of the specified keyspace. Deleting `P-100` in `products` has no reason to delete `P-100` in `customers`.
 
-## 6. Keyspace được xác định từ metadata entity
+## 6. Keyspace Is Determined from Entity Metadata
 
-Entity có thể khai báo keyspace tường minh bằng `@KeySpace` và ID bằng `@Id`:
+An entity can declare its keyspace explicitly using `@KeySpace` and its ID using `@Id`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -210,13 +210,13 @@ public class Product {
 }
 ```
 
-Khi repository lưu `Product`, mapping metadata xác định keyspace `products` và lấy ID từ thuộc tính `id`. Có thể hình dung thao tác cuối cùng là ghi `Product` vào entry tương ứng trong Map của keyspace `products`.
+When the repository saves a `Product`, mapping metadata determines the `products` keyspace and extracts the ID from the `id` property. The final operation can be thought of as writing `Product` into the corresponding entry in the Map of the `products` keyspace.
 
-Nếu không khai báo `@KeySpace`, Spring Data sử dụng cơ chế phân giải keyspace của mapping context hoặc resolver đang cấu hình. Tên keyspace mặc định và cách tùy biến có thể phụ thuộc phiên bản. Với dữ liệu cần giữ ổn định qua thời gian, nên khai báo rõ ràng hoặc kiểm tra resolver thực tế thay vì dựa vào giả định về tên được sinh ra.
+If `@KeySpace` is not declared, Spring Data uses the keyspace resolution mechanism of the mapping context or configured resolver. The default keyspace name and customization behavior may depend on the version. For data that must remain stable over time, declare it explicitly or verify the actual resolver rather than relying on assumptions about the generated name.
 
-## 7. Truy vấn và duyệt dữ liệu trong một keyspace
+## 7. Querying and Iterating Over Data in a Keyspace
 
-Map bên trong cung cấp tập các giá trị của một keyspace. Repository hoặc `KeyValueTemplate` có thể dùng tập dữ liệu này cho các thao tác tìm kiếm phù hợp. Ví dụ repository cơ bản:
+The inner Map provides the collection of values in a keyspace. A repository or `KeyValueTemplate` can use this dataset for appropriate lookup operations. Example of a basic repository:
 
 ```java
 public interface ProductRepository
@@ -224,7 +224,7 @@ public interface ProductRepository
 }
 ```
 
-Các thao tác thường dùng:
+Commonly used operations:
 
 ```java
 products.findById("P-100");
@@ -233,11 +233,11 @@ products.count();
 products.existsById("P-100");
 ```
 
-`findById` có thể tra cứu trực tiếp theo ID trong phạm vi keyspace của repository. `findAll` trả về các đối tượng của kiểu miền trong keyspace đó. `count` đếm các bản ghi thuộc phạm vi repository.
+`findById` can look up directly by ID within the repository's keyspace scope. `findAll` returns the objects of the domain type in that keyspace. `count` counts the records within the repository's scope.
 
-Với truy vấn theo thuộc tính không phải ID, adapter Map không tương đương một database có index tùy ý. Tùy cách truy vấn và query engine, hệ thống có thể phải xét các đối tượng trong keyspace để lọc kết quả. Vì vậy, chi phí truy vấn có thể tăng theo số lượng entry. Không nên giả định rằng một phương thức tìm theo `name` sẽ có độ phức tạp như tra cứu trực tiếp theo khóa Map.
+For queries on non-ID properties, the Map adapter is not equivalent to a database with arbitrary indexes. Depending on the query method and query engine, the system may have to inspect the objects in the keyspace to filter results. Therefore, query cost can grow with the number of entries. You should not assume that a finder method on `name` will have the same complexity as a direct Map key lookup.
 
-Ví dụ minh họa lọc các sản phẩm đang hoạt động sau khi lấy dữ liệu:
+Example illustrating filtering active products after retrieving the data:
 
 ```java
 List<Product> activeProducts = StreamSupport.stream(
@@ -246,11 +246,11 @@ List<Product> activeProducts = StreamSupport.stream(
         .collect(Collectors.toList());
 ```
 
-Đoạn code này cần các import `java.util.List`, `java.util.stream.StreamSupport` và `java.util.stream.Collectors`; nó thể hiện rõ việc duyệt tập giá trị rồi lọc ở phía ứng dụng. Với dữ liệu lớn, hãy cân nhắc adapter có chỉ mục hoặc khả năng truy vấn phù hợp hơn, thay vì dựa vào Map trong bộ nhớ như một kho dữ liệu tổng quát.
+This snippet requires the imports `java.util.List`, `java.util.stream.StreamSupport`, and `java.util.stream.Collectors`; it clearly shows iterating over the value set and filtering on the application side. For large datasets, consider an adapter with indexing or better-suited querying capabilities instead of relying on an in-memory Map as a general-purpose data store.
 
-## 8. Quan hệ giữa keyspace và phạm vi duy nhất của ID
+## 8. Relationship Between Keyspace and ID Uniqueness Scope
 
-Hai keyspace khác nhau có thể chứa cùng ID:
+Two different keyspaces can contain the same ID:
 
 ```text
 products
@@ -260,91 +260,91 @@ customers
 └── "42" -> Customer
 ```
 
-Nhưng nếu hai đối tượng cùng dùng một keyspace và cùng ID, chúng cùng định vị một entry:
+However, if two objects share the same keyspace and the same ID, they point to the same storage slot:
 
 ```text
 records
-└── "42" -> một giá trị tại một thời điểm
+└── "42" -> one value at a time
 ```
 
-Điều này quan trọng khi thiết kế nhiều kiểu miền. Nếu `Product` và `Customer` cùng được ánh xạ vào `records`, ứng dụng phải thiết kế ID không va chạm và quy tắc biểu diễn kiểu dữ liệu tương thích. Cách đơn giản hơn thường là dùng keyspace riêng cho mỗi tập dữ liệu độc lập.
+This is important when designing multiple domain types. If `Product` and `Customer` are both mapped into `records`, the application must design collision-free IDs and compatible type-representation rules. A simpler approach is usually to use a separate keyspace for each independent dataset.
 
-Không nên xem keyspace là cơ chế phân quyền. Việc chia dữ liệu vào các Map khác nhau không thay thế xác thực, authorization hoặc cô lập tenant. Nếu ứng dụng đa tenant, mọi thao tác phải xác định tenant từ ngữ cảnh đã được xác thực và kiểm soát quyền trước khi chọn phạm vi dữ liệu.
+Keyspaces should not be treated as an authorization mechanism. Separating data into different Maps does not replace authentication, authorization, or tenant isolation. In a multi-tenant application, every operation must determine the tenant from an authenticated context and verify permissions before selecting the data scope.
 
-## 9. Vòng đời của Map store
+## 9. Lifecycle of the Map Store
 
-Map store tồn tại trong bộ nhớ của tiến trình. Nếu ứng dụng dùng một adapter singleton do Spring quản lý, các repository sử dụng cùng adapter có thể truy cập cùng vùng Map trong vòng đời application context đó.
+The Map store lives in the process's memory. If the application uses a Spring-managed singleton adapter, repositories using the same adapter can access the same Map region during the lifetime of that application context.
 
-Điều này có các hệ quả:
+This has several implications:
 
-- Dữ liệu được giữ khi ứng dụng còn sống và vùng Map chưa bị xóa hoặc thay thế.
-- Khởi động lại tiến trình thường làm mất dữ liệu vì Map không tự ghi xuống đĩa.
-- Nhiều tiến trình hoặc nhiều instance ứng dụng thường có store riêng, không tự chia sẻ dữ liệu.
-- Dữ liệu có thể tăng dần theo số entry và chiếm heap của JVM.
-- Khi application context bị hủy, vùng nhớ do context sở hữu có thể được giải phóng nếu không còn tham chiếu khác.
+- Data is retained while the application is alive and the Map region has not been cleared or replaced.
+- Restarting the process typically loses data because the Map does not automatically persist to disk.
+- Multiple processes or multiple application instances normally have separate stores and do not automatically share data.
+- Data can grow with the number of entries and consume JVM heap.
+- When the application context is destroyed, the memory owned by the context can be reclaimed if no other references remain.
 
-Map adapter phù hợp cho học tập, prototype, dữ liệu tạm thời và kiểm thử các thao tác cơ bản. Nếu cần lưu dữ liệu lâu dài, phục hồi sau sự cố hoặc chia sẻ giữa nhiều instance, cần chọn hệ thống lưu trữ có độ bền và khả năng phối hợp phù hợp.
+The Map adapter is suitable for learning, prototyping, temporary data, and testing basic operations. If you need durable data persistence, crash recovery, or sharing across multiple instances, choose a storage system with appropriate durability and coordination capabilities.
 
-## 10. Concurrency và tính nhất quán
+## 10. Concurrency and Consistency
 
-Map là cấu trúc dữ liệu trong bộ nhớ. Tính an toàn luồng phụ thuộc implementation Map được adapter sử dụng hoặc Map mà ứng dụng cung cấp. Một implementation concurrent có thể hỗ trợ thao tác đơn lẻ từ nhiều luồng, nhưng điều đó không tự biến một chuỗi thao tác gồm đọc, kiểm tra rồi ghi thành một transaction nguyên tử.
+A Map is an in-memory data structure. Thread safety depends on the Map implementation used by the adapter or supplied by the application. A concurrent implementation can support individual operations from multiple threads, but that does not automatically turn a sequence of read, check, and write operations into an atomic transaction.
 
-Ví dụ tình huống tranh chấp:
+Example of a race condition:
 
 ```text
-Thread A: kiểm tra ID P-100 chưa tồn tại
-Thread B: kiểm tra ID P-100 chưa tồn tại
-Thread A: ghi Product A vào P-100
-Thread B: ghi Product B vào P-100
+Thread A: checks that ID P-100 does not exist yet
+Thread B: checks that ID P-100 does not exist yet
+Thread A: writes Product A to P-100
+Thread B: writes Product B to P-100
 ```
 
-Nếu cả hai luồng đều thực hiện thành công, thao tác ghi sau có thể thay thế giá trị trước trong Map thông thường. Kết quả này có thể vi phạm quy tắc nghiệp vụ nếu ID phải được tạo mới duy nhất.
+If both threads succeed, the later write can overwrite the earlier value in a standard Map. This result can violate business rules if IDs must be uniquely created.
 
-Khi cần bảo đảm không ghi đè, hãy chọn một trong các hướng sau tùy adapter:
+When you need to guarantee no overwriting, choose one of the following approaches depending on the adapter:
 
-- Dùng thao tác insert-if-absent hoặc compare-and-set nếu adapter cung cấp.
-- Đồng bộ hóa thao tác tạo mới theo keyspace và ID trong phạm vi phù hợp.
-- Dùng kho dữ liệu có ràng buộc duy nhất và transaction nếu nghiệp vụ yêu cầu bảo đảm mạnh hơn.
-- Tránh dùng Map adapter làm nguồn dữ liệu đồng thời cho nhiều instance.
+- Use an insert-if-absent or compare-and-set operation if the adapter provides one.
+- Synchronize creation operations by keyspace and ID within an appropriate scope.
+- Use a data store with unique constraints and transactions if the business logic requires stronger guarantees.
+- Avoid using the Map adapter as a shared concurrent data source across multiple instances.
 
-Không nên mặc định adapter luôn dùng `HashMap` hoặc `ConcurrentHashMap`; hãy kiểm tra phiên bản và cấu hình thực tế. Nếu constructor cho phép truyền Map tùy chỉnh, trách nhiệm chọn cấu trúc phù hợp với concurrency cũng thuộc về ứng dụng.
+Do not assume the adapter always uses `HashMap` or `ConcurrentHashMap`; check the actual version and configuration. If the constructor allows passing a custom Map, the responsibility for choosing a concurrency-appropriate structure also belongs to the application.
 
-## 11. Tham chiếu đối tượng và thay đổi dữ liệu
+## 11. Object References and Data Mutation
 
-Map có thể lưu trực tiếp tham chiếu tới object. Khi đó, nếu ứng dụng giữ cùng tham chiếu và sửa đối tượng sau khi lưu, nội dung quan sát được qua Map có thể thay đổi mà không có một lời gọi `save` mới. Hành vi cụ thể cần được xác nhận với phiên bản adapter và mapping đang dùng, nhưng không nên giả định Map adapter tự tuần tự hóa hoặc tạo bản sao sâu cho mọi object.
+The Map can store direct references to objects. In that case, if the application holds the same reference and mutates the object after saving, the content observed through the Map may change without a new `save` call. Exact behavior should be verified against the adapter and mapping version in use, but you should not assume the Map adapter automatically serializes or deep-copies every object.
 
-Ví dụ minh họa vấn đề tham chiếu:
+Example illustrating the reference issue:
 
 ```java
-Product product = new Product("P-100", "Ban phim");
+Product product = new Product("P-100", "Keyboard");
 products.save(product);
 
-// Nếu adapter giữ cùng object reference, thay đổi này có thể
-// được quan sát qua lần đọc tiếp theo mà không gọi save lại.
-product.setName("Ban phim co");
+// If the adapter keeps the same object reference, this change may
+// be observed on the next read without calling save again.
+product.setName("Mechanical keyboard");
 ```
 
-Với mô hình mutable, hãy xác định ranh giới nơi dữ liệu được cập nhật và tránh chia sẻ tham chiếu không kiểm soát. Có thể dùng immutable object, tạo bản sao hoặc chỉ cho phép thay đổi qua service quản lý nghiệp vụ.
+With a mutable model, define clear boundaries for where data is updated and avoid sharing references uncontrollably. You can use immutable objects, create copies, or allow mutations only through business-managed services.
 
-Map adapter không tự tạo bản snapshot lịch sử của mỗi lần cập nhật. Nếu cần audit, version history hoặc khả năng khôi phục trạng thái cũ, ứng dụng phải bổ sung cơ chế tương ứng hoặc chọn kho lưu trữ hỗ trợ các yêu cầu đó.
+The Map adapter does not automatically create historical snapshots for each update. If you need auditing, version history, or the ability to restore prior state, the application must add the corresponding mechanism or choose a store that supports those requirements.
 
-## 12. Quản lý bộ nhớ và dọn dữ liệu
+## 12. Memory Management and Data Cleanup
 
-Mỗi entry trong Map chiếm bộ nhớ cho khóa, giá trị và cấu trúc quản lý nội bộ. Khi số lượng bản ghi tăng, heap sử dụng cũng tăng. Vì Map không tự đẩy dữ liệu ra đĩa, một lượng dữ liệu lớn có thể gây áp lực bộ nhớ và làm tăng thời gian garbage collection.
+Each entry in the Map consumes memory for the key, value, and internal management structures. As the number of records grows, heap usage increases as well. Because the Map does not automatically spill data to disk, a large dataset can cause memory pressure and increase garbage collection time.
 
-Một số cách quản lý:
+Several ways to manage memory:
 
-1. Chỉ lưu dữ liệu cần thiết trong Map adapter.
-2. Xóa entry khi dữ liệu hết vòng đời nghiệp vụ.
-3. Dùng TTL hoặc cơ chế dọn định kỳ ở tầng ứng dụng nếu dữ liệu có hạn sử dụng; Map adapter cơ bản không nên được mặc định là tự hết hạn entry.
-4. Theo dõi số lượng entry và mức sử dụng heap trong môi trường chạy.
-5. Chuyển sang adapter có khả năng lưu trữ và quản lý dung lượng phù hợp nếu tập dữ liệu vượt quá giới hạn bộ nhớ của tiến trình.
+1. Store only necessary data in the Map adapter.
+2. Delete entries when the data reaches the end of its business lifecycle.
+3. Use a TTL or periodic cleanup mechanism at the application layer if data expires; the basic Map adapter should not be assumed to automatically expire entries.
+4. Monitor entry counts and heap usage in the runtime environment.
+5. Switch to an adapter with suitable storage and capacity management if the dataset exceeds process memory limits.
 
-Phạm vi của thao tác dọn dữ liệu cần rõ ràng. Xóa một ID trong một keyspace khác với xóa toàn bộ keyspace hoặc xóa toàn bộ store. Chỉ dùng thao tác xóa toàn cục trong ngữ cảnh đã xác định rõ, chẳng hạn khởi tạo dữ liệu kiểm thử.
+The scope of cleanup operations must be clear. Deleting one ID in one keyspace is different from clearing an entire keyspace or clearing the entire store. Use global clear operations only in well-defined contexts, such as initializing test data.
 
-## 13. Cấu hình Map repositories trong ứng dụng
+## 13. Configuring Map Repositories in an Application
 
-Một ứng dụng Spring Boot có thể bật Map repositories bằng annotation cấu hình:
+A Spring Boot application can enable Map repositories with a configuration annotation:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -361,7 +361,7 @@ public class KeyValueApplication {
 }
 ```
 
-Repository trong package được chỉ định sẽ được Spring Data phát hiện. Ví dụ:
+Repositories in the specified package will be detected by Spring Data. For example:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -371,7 +371,7 @@ public interface ProductRepository
 }
 ```
 
-Với entity:
+With the entity:
 
 ```java
 @KeySpace("products")
@@ -387,26 +387,26 @@ public class Product {
 }
 ```
 
-Spring Data sử dụng metadata để xác định keyspace và ID. Ứng dụng gọi repository mà không cần thao tác trực tiếp với Map lồng nhau. Đây là lợi ích của abstraction: code nghiệp vụ không phải tự quản lý `computeIfAbsent`, `put` hoặc `get` trên từng Map.
+Spring Data uses metadata to determine the keyspace and ID. The application calls the repository without directly manipulating the nested Maps. This is the benefit of the abstraction: business code does not have to manually manage `computeIfAbsent`, `put`, or `get` on individual Maps.
 
-Tên package, dependency và cấu hình cụ thể có thể thay đổi theo phiên bản Spring Data. Hãy dùng bộ dependency tương thích với Spring Boot của dự án và kiểm tra API của phiên bản đang cài đặt.
+Specific package names, dependencies, and configurations may vary by Spring Data version. Use a dependency set compatible with your project's Spring Boot version and check the API of the installed version.
 
-## 14. Kiểm thử cấu trúc keyspace và ID
+## 14. Testing the Keyspace and ID Structure
 
-Kiểm thử repository nên xác nhận hai thuộc tính quan trọng: cùng ID ở hai keyspace có thể tồn tại độc lập; cùng keyspace và cùng ID chỉ đại diện một vị trí lưu trữ.
+Repository tests should verify two important properties: the same ID in two different keyspaces can exist independently; the same keyspace and same ID represent a single storage slot.
 
-Ví dụ với hai repository:
+Example with two repositories:
 
 ```java
 @Test
 void sameIdCanExistInDifferentKeyspaces() {
-    products.save(new Product("42", "Ban phim"));
+    products.save(new Product("42", "Keyboard"));
     customers.save(new Customer("42", "An"));
 
     assertThat(products.findById("42"))
             .get()
             .extracting(Product::getName)
-            .isEqualTo("Ban phim");
+            .isEqualTo("Keyboard");
 
     assertThat(customers.findById("42"))
             .get()
@@ -415,47 +415,47 @@ void sameIdCanExistInDifferentKeyspaces() {
 }
 ```
 
-Ví dụ giả định `Product` và `Customer` có keyspace khác nhau, hai repository đã được cấu hình và test context sử dụng cùng hạ tầng Map repository. Cần dọn dữ liệu trước mỗi bài test nếu context được tái sử dụng.
+The example assumes `Product` and `Customer` have different keyspaces, both repositories are configured, and the test context uses the same Map repository infrastructure. Data should be cleaned up before each test if the context is reused.
 
-Các tình huống nên kiểm thử:
+Scenarios to test:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Cùng ID, khác keyspace | Hai entity được lưu và đọc độc lập |
-| Khác ID, cùng keyspace | Cả hai entry cùng tồn tại |
-| Cùng ID, cùng keyspace | Hành vi ghi trùng đúng với chính sách của adapter và ứng dụng |
-| Xóa một ID | Chỉ entry trong keyspace mục tiêu bị xóa |
-| Keyspace không có entry | Đọc danh sách và đếm trả kết quả phù hợp |
-| Dữ liệu sau khi restart | Xác nhận giới hạn không bền vững của Map store |
-| Ghi đồng thời | Xác nhận chính sách xung đột và đồng bộ của ứng dụng |
-| Object mutable sau khi lưu | Xác nhận adapter giữ tham chiếu hay tạo bản sao |
+| Same ID, different keyspace | Both entities are stored and read independently |
+| Different ID, same keyspace | Both entries coexist |
+| Same ID, same keyspace | Overwrite behavior matches the adapter and application policy |
+| Delete one ID | Only the entry in the target keyspace is deleted |
+| Empty keyspace | Listing and counting return appropriate results |
+| Data after restart | Confirm the non-persistent limitation of the Map store |
+| Concurrent writes | Confirm the application's conflict and synchronization policy |
+| Mutable object after save | Confirm whether the adapter keeps a reference or makes a copy |
 
-Đừng chỉ kiểm tra số lượng tổng. Hãy đọc lại từng keyspace và ID để phát hiện trường hợp một kiểu miền vô tình ghi vào vùng dữ liệu của kiểu khác.
+Do not just check the total count. Read back each keyspace and ID to catch cases where one domain type accidentally writes into another type's data region.
 
-## 15. Những điều không nên giả định về MapKeyValueAdapter
+## 15. What Not to Assume About MapKeyValueAdapter
 
-Map adapter có cấu trúc đơn giản, nhưng vẫn có những khác biệt giữa phiên bản và cấu hình. Trước khi dựa vào một hành vi cụ thể, hãy kiểm tra API và implementation đang dùng.
+The Map adapter has a simple structure, yet differences exist across versions and configurations. Before relying on a specific behavior, inspect the API and implementation in use.
 
-- Không giả định tên keyspace mặc định nếu entity không khai báo `@KeySpace`.
-- Không giả định Map bên trong có thứ tự ổn định khi duyệt.
-- Không giả định mọi thao tác ghép nhiều bước đều nguyên tử.
-- Không giả định Map store được chia sẻ giữa nhiều tiến trình.
-- Không giả định dữ liệu được tuần tự hóa hoặc sao chép sâu.
-- Không giả định entry tự hết hạn theo TTL.
-- Không giả định Map adapter cung cấp transaction, durability hoặc backup.
-- Không giả định truy vấn theo thuộc tính có index như trong database.
+- Do not assume the default keyspace name if an entity does not declare `@KeySpace`.
+- Do not assume the inner Map has a stable iteration order.
+- Do not assume multi-step composite operations are atomic.
+- Do not assume the Map store is shared across multiple processes.
+- Do not assume data is serialized or deep-copied.
+- Do not assume entries automatically expire by TTL.
+- Do not assume the Map adapter provides transactions, durability, or backups.
+- Do not assume property-based queries are indexed like in a database.
 
-Map adapter là một cách hiện thực hóa KeyValue trong bộ nhớ. Những bảo đảm về lưu trữ, đồng bộ và truy vấn cần được đánh giá theo adapter cụ thể thay vì suy ra chỉ từ API repository.
+The Map adapter is an in-memory KeyValue implementation. Guarantees regarding storage, concurrency, and querying must be evaluated against the specific adapter rather than inferred solely from the repository API.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Vì sao `Map<String, Map<Object, Object>>` cần hai cấp thay vì chỉ một `Map<Object, Object>`?
-2. Nếu `products` và `customers` cùng có ID `42`, vì sao hai entry vẫn độc lập?
-3. Điều gì xảy ra nếu hai entity cùng keyspace và cùng ID được ghi liên tiếp?
-4. Vì sao một object ID mutable có thể gây lỗi tra cứu khi được dùng làm khóa Map?
-5. Tại sao truy vấn theo thuộc tính không nhất thiết có hiệu năng như `findById`?
-6. Map adapter có bảo đảm dữ liệu tồn tại sau khi JVM khởi động lại không? Giải thích.
-7. Vì sao `ConcurrentMap` cũng không tự làm cho chuỗi `exists` rồi `put` thành một thao tác nguyên tử?
-8. Khi nào nên chuyển từ Map adapter sang một adapter có lưu trữ bền vững?
+1. Why does `Map<String, Map<Object, Object>>` need two levels instead of just a single `Map<Object, Object>`?
+2. If `products` and `customers` both have ID `42`, why do the two entries remain independent?
+3. What happens if two entities with the same keyspace and same ID are written consecutively?
+4. Why can a mutable ID object cause lookup failures when used as a Map key?
+5. Why do property-based queries not necessarily perform like `findById`?
+6. Does the Map adapter guarantee data survives a JVM restart? Explain.
+7. Why does `ConcurrentMap` not automatically make an `exists`-then-`put` sequence an atomic operation?
+8. When should you switch from the Map adapter to an adapter with persistent storage?
 
-**Gợi ý:** Hãy mô phỏng một thao tác bằng cách xác định Map ngoài, Map bên trong, khóa được dùng ở mỗi cấp và entry bị tác động. Cách lần theo hai cấp Map sẽ giúp giải thích chính xác phạm vi của từng thao tác.
+**Hint:** Trace an operation by identifying the outer Map, the inner Map, the key used at each level, and the affected entry. Tracing across both Map levels helps explain the exact scope of each operation.

@@ -1,37 +1,37 @@
-# Cấu hình Spring Security cho Spring MVC hoặc Spring WebFlux
+# Configuring Spring Security for Spring MVC or Spring WebFlux
 
-Service broker cung cấp các endpoint HTTP theo Open Service Broker API (OSB API), chẳng hạn `GET /v2/catalog`, provision service instance, update, bind, unbind và deprovision. Những endpoint này được platform gọi bằng cơ chế xác thực machine-to-machine đã cấu hình khi đăng ký broker. Spring Security cần xác thực platform, kiểm tra quyền gọi API và bảo vệ các endpoint quản trị, trong khi vẫn giữ đúng hợp đồng HTTP mà OSB API yêu cầu.
+A service broker exposes HTTP endpoints per the Open Service Broker API (OSB API), such as `GET /v2/catalog`, provisioning a service instance, updating, binding, unbinding, and deprovisioning. These endpoints are called by the platform using the machine-to-machine authentication mechanism configured when registering the broker. Spring Security needs to authenticate the platform, verify API access permissions, and protect administrative endpoints while preserving the HTTP contract required by the OSB API.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, có hai cách triển khai web phổ biến: Spring MVC chạy trên Servlet stack và Spring WebFlux chạy trên reactive stack. Cả hai đều dùng Spring Security nhưng cấu hình filter chain và kiểu authentication khác nhau. Ứng dụng cần chọn cấu hình khớp với web stack đang chạy; không đăng ký đồng thời hai cấu hình như thể chúng thay thế được cho nhau. Bài này trình bày hai phương án riêng để bảo vệ OSB API, credential của broker, Actuator và các endpoint nội bộ.
+With `SPRING_CLOUD_SERVICE_BROKER`, there are two common web deployment models: Spring MVC running on the Servlet stack and Spring WebFlux running on the reactive stack. Both use Spring Security, but their filter chain configuration and authentication types differ. An application must choose the configuration that matches the active web stack; do not register both configurations simultaneously as if they were interchangeable. This lesson presents two separate approaches for protecting the OSB API, broker credentials, Actuator, and internal endpoints.
 
-## 1. Xác định ranh giới bảo mật của broker
+## 1. Defining the Broker's Security Boundaries
 
-Trước khi viết cấu hình, hãy xác định các nhóm endpoint và caller:
+Before writing configuration, identify the endpoint groups and callers:
 
-| Nhóm endpoint | Caller dự kiến | Chính sách |
+| Endpoint Group | Expected Caller | Policy |
 |---|---|---|
-| `/v2/**` | Cloud platform hoặc OSB client đã đăng ký | Xác thực broker client; chỉ cho phép các thao tác thuộc hợp đồng OSB API. |
-| `/actuator/health` | Load balancer/orchestrator hoặc hệ thống giám sát | Chỉ công khai thông tin health tối thiểu nếu cần. |
-| Actuator còn lại | Operator hoặc hệ thống monitoring được ủy quyền | Giới hạn theo role, mạng quản trị hoặc management port riêng. |
-| `/admin/**` hoặc API nội bộ | Operator/service nội bộ | Xác thực riêng, phân quyền rõ ràng và audit. |
-| Static/UI endpoint (nếu có) | Người vận hành qua browser | Có thể dùng session, form login và CSRF theo nhu cầu ứng dụng. |
+| `/v2/**` | Cloud platform or registered OSB client | Authenticate the broker client; allow only operations within the OSB API contract. |
+| `/actuator/health` | Load balancer/orchestrator or monitoring system | Expose only minimal health status if needed. |
+| Remaining Actuator endpoints | Authorized operator or monitoring system | Restrict by role, management network, or dedicated management port. |
+| `/admin/**` or internal APIs | Operator/internal service | Separate authentication, explicit authorization, and auditing. |
+| Static/UI endpoints (if any) | Operator via browser | May use sessions, form login, and CSRF according to application needs. |
 
-Không mặc định toàn bộ ứng dụng chỉ có OSB API. Nếu có trang quản trị, actuator hoặc API nội bộ, cần tách quy tắc bảo mật để cấu hình cho OSB không vô tình mở các endpoint còn lại.
+Do not assume the entire application consists only of the OSB API. If there is an admin UI, actuator, or internal API, separate the security rules so that OSB configuration does not accidentally leave the remaining endpoints open.
 
-## 2. OSB API và cơ chế xác thực
+## 2. The OSB API and Authentication Mechanisms
 
-OSB API định nghĩa giao thức và các thao tác broker, còn cách platform xác thực với broker phụ thuộc cấu hình tích hợp. Một mô hình phổ biến là HTTP Basic Authentication qua TLS; một số môi trường có thể đặt reverse proxy, mTLS hoặc cơ chế xác thực khác theo khả năng platform và broker.
+The OSB API defines the protocol and broker operations, while how the platform authenticates to the broker depends on integration configuration. One common model is HTTP Basic Authentication over TLS; some environments may place a reverse proxy, mTLS, or another authentication mechanism depending on platform and broker capabilities.
 
-Các nguyên tắc cần giữ:
+Principles to maintain:
 
-- Chỉ nhận request từ platform/client được đăng ký và xác thực.
-- Truyền credential qua HTTPS/TLS; không gửi Basic credentials qua HTTP thuần.
-- Mỗi platform hoặc môi trường nên có credential riêng để có thể thu hồi/rotate độc lập.
-- Lưu credential trong secret manager hoặc secret store của môi trường triển khai, không hardcode trong source code hay commit vào YAML.
-- Không log `Authorization`, cookie, token hoặc request header nhạy cảm.
-- Xác thực broker client không thay thế kiểm tra quyền ở cấp service instance, tenant hoặc binding.
+- Accept requests only from registered and authenticated platforms/clients.
+- Transmit credentials over HTTPS/TLS; never send Basic credentials over plain HTTP.
+- Each platform or environment should have separate credentials so they can be revoked/rotated independently.
+- Store credentials in a secret manager or the deployment environment's secret store; never hardcode them in source code or commit them to YAML.
+- Never log `Authorization`, cookies, tokens, or sensitive request headers.
+- Broker client authentication does not replace authorization checks at the service instance, tenant, or binding level.
 
-Ví dụ request dùng Basic Authentication:
+Example request using Basic Authentication:
 
 ```http
 GET /v2/catalog HTTP/1.1
@@ -41,27 +41,27 @@ Authorization: Basic <base64-credentials>
 Accept: application/json
 ```
 
-Base64 chỉ là encoding, không phải mã hóa. TLS bảo vệ dữ liệu trên đường truyền; Spring Security xác minh thông tin xác thực ở phía server.
+Base64 is only encoding, not encryption. TLS protects data in transit; Spring Security verifies authentication credentials on the server side.
 
-## 3. Chọn đúng web stack: MVC hay WebFlux
+## 3. Choosing the Right Web Stack: MVC or WebFlux
 
-Spring MVC chạy trên Servlet API và dùng `SecurityFilterChain` cùng `HttpSecurity`. Spring WebFlux dùng reactive runtime và cấu hình bằng `SecurityWebFilterChain` cùng `ServerHttpSecurity`.
+Spring MVC runs on the Servlet API and uses `SecurityFilterChain` with `HttpSecurity`. Spring WebFlux uses the reactive runtime and is configured with `SecurityWebFilterChain` and `ServerHttpSecurity`.
 
-| Thành phần | Spring MVC | Spring WebFlux |
+| Component | Spring MVC | Spring WebFlux |
 |---|---|---|
-| Runtime | Servlet container | Reactive server (ví dụ Reactor Netty) |
+| Runtime | Servlet container | Reactive server (e.g., Reactor Netty) |
 | Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Configurer | `HttpSecurity` | `ServerHttpSecurity` |
 | Authorization DSL | `authorizeHttpRequests` | `authorizeExchange` |
 | User details | `UserDetailsService` | `ReactiveUserDetailsService` |
 | Authentication manager | `AuthenticationManager` | `ReactiveAuthenticationManager` |
-| Kiểm thử HTTP | MockMvc | WebTestClient |
+| HTTP testing | MockMvc | WebTestClient |
 
-Kiểu dependency và auto-configuration quyết định web application thực tế chạy theo stack nào. Không trộn `HttpSecurity` với `ServerHttpSecurity`, không dùng Servlet filter cho WebFlux và không dùng reactive security chain cho ứng dụng MVC thuần. Nếu dự án có cả hai starter do dependency kéo theo, cần kiểm tra loại application context mà Spring Boot khởi tạo.
+The dependency types and auto-configuration determine which stack the web application actually runs on. Never mix `HttpSecurity` with `ServerHttpSecurity`, never use Servlet filters for WebFlux, and never use reactive security chains for a pure MVC application. If a project pulls in both starters transitively via dependencies, inspect the type of application context that Spring Boot initializes.
 
-## 4. Cấu hình Spring Security cho Spring MVC
+## 4. Configuring Spring Security for Spring MVC
 
-Với Spring MVC, tạo một `SecurityFilterChain` bảo vệ toàn bộ OSB API. Ví dụ sau dùng HTTP Basic để minh họa; credential thực tế cần lấy từ nguồn cấu hình bảo mật và user store phù hợp.
+With Spring MVC, create a `SecurityFilterChain` protecting the entire OSB API. The following example uses HTTP Basic for illustration; actual credentials must come from secure configuration sources and an appropriate user store.
 
 ```java
 @Configuration
@@ -85,21 +85,21 @@ public class OsbMvcSecurityConfiguration {
 }
 ```
 
-Đoạn cấu hình trên có ý nghĩa:
+What this configuration does:
 
-- `securityMatcher("/v2/**")` giới hạn chain vào các endpoint OSB API.
-- `anyRequest().authenticated()` yêu cầu mọi request trong chain đã xác thực.
-- `httpBasic(...)` bật Basic Authentication cho platform nếu đó là cơ chế đã cấu hình.
-- `STATELESS` không tạo session HTTP để lưu trạng thái đăng nhập.
-- CSRF được tắt trong chain API machine-to-machine này; chỉ làm vậy khi endpoint không dựa vào cookie/session hoặc browser ambient credentials. Nếu API có thể được gọi bằng credential tự động gửi từ browser, phải đánh giá lại CSRF hoặc dùng cơ chế bảo vệ phù hợp.
+- `securityMatcher("/v2/**")` restricts this chain to OSB API endpoints.
+- `anyRequest().authenticated()` requires every request in this chain to be authenticated.
+- `httpBasic(...)` enables Basic Authentication for the platform if that is the configured mechanism.
+- `STATELESS` avoids creating HTTP sessions to store login state.
+- CSRF is disabled in this machine-to-machine API chain; only do this when endpoints do not rely on cookies/sessions or browser ambient credentials. If the API could be called with credentials automatically sent by a browser, re-evaluate CSRF or apply appropriate protections.
 
-Nếu ứng dụng có UI quản trị, tạo chain riêng cho UI và giữ CSRF theo yêu cầu của session-based browser flow. Không tắt CSRF toàn cục cho toàn ứng dụng chỉ vì OSB API là machine-to-machine.
+If the application has an admin UI, create a separate chain for the UI and keep CSRF enabled as required for session-based browser flows. Never disable CSRF globally across the entire application just because the OSB API is machine-to-machine.
 
-### Cấu hình user và password encoder
+### Configuring Users and Password Encoder
 
-Không lưu password dạng rõ hoặc dùng password hardcode. Spring Security nên so sánh password đã được mã hóa bằng `PasswordEncoder` với giá trị lấy từ secret store hoặc kho credential đã bảo vệ.
+Never store plaintext passwords or use hardcoded passwords. Spring Security should compare passwords encoded with `PasswordEncoder` against values retrieved from a secret store or protected credential store.
 
-Ví dụ cấu trúc cho một broker client:
+Structural example for a broker client:
 
 ```java
 @Configuration
@@ -123,13 +123,13 @@ public class BrokerClientAuthenticationConfiguration {
 }
 ```
 
-`BrokerCredentialRepository` là thành phần domain do ứng dụng định nghĩa. Bản ghi chỉ nên lưu password hash hoặc reference tới secret store, trạng thái active, thời điểm hết hạn và metadata rotation. Không lưu password thô để tiện so sánh.
+`BrokerCredentialRepository` is an application-defined domain component. Records should store only password hashes or references to a secret store, active status, expiration timestamp, and rotation metadata. Never store raw passwords for convenient comparison.
 
-Nếu cần nhiều platform credentials, mỗi credential nên có username/client ID riêng và quyền được cấp phù hợp. Khi rotate, có thể cho phép giai đoạn chuyển tiếp ngắn với hai credential hợp lệ, sau đó revoke credential cũ.
+If multiple platform credentials are needed, each credential should have its own username/client ID and appropriately granted permissions. During rotation, a short transition period may allow two valid credentials, after which the old credential is revoked.
 
-## 5. Cấu hình chain riêng cho UI và actuator trong MVC
+## 5. Configuring Separate Chains for UI and Actuator in MVC
 
-Nếu cùng ứng dụng có endpoint quản trị, không để fallback chain vô tình cho phép anonymous truy cập. Có thể tạo chain ưu tiên cho OSB, chain cho actuator và chain cuối cho các endpoint còn lại.
+If the same application hosts management endpoints, ensure no fallback chain accidentally permits anonymous access. You can define a higher-priority chain for OSB, a chain for actuator, and a final chain for remaining endpoints.
 
 ```java
 @Configuration
@@ -174,11 +174,11 @@ public class ApplicationSecurityConfiguration {
 }
 ```
 
-Đây là ví dụ minh họa. Các chain dùng chung authentication provider/user store phù hợp với cấu hình ứng dụng. Nếu actuator chạy trên management port hoặc management context riêng, cấu hình thực tế có thể cần được đặt trong context tương ứng. Không công khai toàn bộ actuator chỉ vì `/actuator/health` cần được load balancer truy cập.
+This is an illustrative example. Chains share an authentication provider/user store appropriate for the application's configuration. If actuator runs on a separate management port or management context, actual configuration may need to be placed in that context. Never expose the entire actuator just because `/actuator/health` needs to be reached by a load balancer.
 
-## 6. Cấu hình Spring Security cho Spring WebFlux
+## 6. Configuring Spring Security for Spring WebFlux
 
-Với WebFlux, dùng `SecurityWebFilterChain` và `ServerHttpSecurity`. Không khai báo `SecurityFilterChain` Servlet cho reactive endpoint.
+With WebFlux, use `SecurityWebFilterChain` and `ServerHttpSecurity`. Never declare a Servlet `SecurityFilterChain` for reactive endpoints.
 
 ```java
 @Configuration
@@ -202,19 +202,19 @@ public class OsbWebFluxSecurityConfiguration {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `authorizeExchange` áp dụng authorization theo reactive exchange.
-- `pathMatchers("/v2/**").authenticated()` bảo vệ endpoint OSB.
-- `anyExchange().denyAll()` từ chối các route chưa được khai báo trong chain này.
-- `NoOpServerSecurityContextRepository` tránh lưu security context trong session server-side.
-- CSRF chỉ được tắt khi chain dành cho API machine-to-machine không dùng cookie/session authentication; nếu có browser flow, cần cấu hình CSRF riêng.
+- `authorizeExchange` applies authorization per reactive exchange.
+- `pathMatchers("/v2/**").authenticated()` protects OSB endpoints.
+- `anyExchange().denyAll()` denies routes not declared in this chain.
+- `NoOpServerSecurityContextRepository` avoids storing the security context in a server-side session.
+- CSRF is disabled only when the chain serves a machine-to-machine API that does not use cookie/session authentication; if there is a browser flow, configure CSRF separately.
 
-Nếu ứng dụng WebFlux có nhiều nhóm endpoint, nên tạo security chain có matcher/ordering rõ ràng hoặc khai báo path authorization cụ thể. Không dùng một rule `permitAll()` rộng cho `/v2/**` để sửa lỗi tích hợp.
+If a WebFlux application has multiple endpoint groups, create security chains with explicit matchers/ordering or declare specific path authorizations. Never apply a broad `permitAll()` rule to `/v2/**` to work around integration errors.
 
-### Reactive user details
+### Reactive User Details
 
-WebFlux dùng `ReactiveUserDetailsService` và reactive authentication provider. Ví dụ:
+WebFlux uses `ReactiveUserDetailsService` and a reactive authentication provider. Example:
 
 ```java
 @Configuration
@@ -232,26 +232,26 @@ public class ReactiveBrokerAuthenticationConfiguration {
 }
 ```
 
-Đây chỉ là ví dụ cấu trúc cho môi trường phát triển. Không để placeholder hoặc password literal trong source khi triển khai. Với production, dùng reactive repository/identity store hoặc authentication manager phù hợp; không dùng in-memory user store làm kho credential production.
+This is only a structural example for development environments. Never leave placeholders or literal passwords in source code when deploying. For production, use a reactive repository/identity store or an appropriate authentication manager; never use an in-memory user store as a production credential store.
 
-Nếu repository dùng JDBC blocking, không gọi trực tiếp trên event loop. Chọn R2DBC hoặc cô lập thao tác blocking trên scheduler phù hợp. Reactive API không tự làm cho password lookup hoặc provider call trở thành non-blocking.
+If the repository uses blocking JDBC, never call it directly on the event loop. Choose R2DBC or isolate blocking operations on an appropriate scheduler. A reactive API does not automatically make password lookups or provider calls non-blocking.
 
-## 7. Phân quyền: authentication không đủ
+## 7. Authorization: Authentication Is Not Enough
 
-Authentication trả lời câu hỏi “caller là ai?”. Authorization trả lời “caller được phép làm gì?”. Sau khi platform xác thực thành công, broker vẫn cần kiểm tra quyền trên từng service instance và binding.
+Authentication answers "who is the caller?". Authorization answers "what is the caller allowed to do?". After the platform authenticates successfully, the broker must still verify permissions on each service instance and binding.
 
-Ví dụ các lớp kiểm tra:
+Example verification layers:
 
-- Broker client có quyền gọi OSB API.
-- Request tham chiếu đúng service ID và plan ID đã provision.
-- Instance thuộc đúng organization/space hoặc tenant context đã xác thực.
-- Binding ID thuộc đúng instance và consumer.
-- Instance đang ở trạng thái cho phép update, bind hoặc deprovision.
-- Operation quản trị chỉ dành cho role phù hợp.
+- The broker client is authorized to call the OSB API.
+- The request references the exact provisioned service ID and plan ID.
+- The instance belongs to the authenticated organization/space or tenant context.
+- The binding ID belongs to the right instance and consumer.
+- The instance is in a state that allows update, bind, or deprovision.
+- Administrative operations are restricted to the appropriate role.
 
-Không dùng `hasRole("BROKER_PLATFORM")` như bằng chứng caller được truy cập mọi instance. Nếu có nhiều platform hoặc tenant, lưu principal/client ID và scope trong security context, sau đó kiểm tra ownership của resource trong service layer.
+Never use `hasRole("BROKER_PLATFORM")` as proof that the caller can access every instance. If there are multiple platforms or tenants, store the principal/client ID and scope in the security context, then verify resource ownership in the service layer.
 
-Có thể bật method security cho các service nghiệp vụ:
+Method security can be enabled for business services:
 
 ```java
 @Configuration
@@ -260,7 +260,7 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-Ví dụ method authorization cho API quản trị nội bộ:
+Example method authorization for an internal management API:
 
 ```java
 @PreAuthorize("hasRole('OPS')")
@@ -269,32 +269,32 @@ public Mono<BrokerOperation> retryFailedOperation(String operationId) {
 }
 ```
 
-Method security là lớp bảo vệ bổ sung. Service vẫn cần kiểm tra operation thuộc phạm vi operator được phép quản lý và ghi audit khi thực hiện retry.
+Method security is an additional defense layer. The service must still verify that the operation falls within the operator's allowed management scope and record an audit event when executing a retry.
 
-## 8. CSRF và CORS cho OSB API
+## 8. CSRF and CORS for the OSB API
 
-CSRF và CORS giải quyết hai vấn đề khác nhau:
+CSRF and CORS solve two different problems:
 
-- **CSRF** bảo vệ ứng dụng khỏi request giả mạo được browser gửi kèm credential tự động, thường liên quan cookie/session hoặc cơ chế xác thực ambient.
-- **CORS** là chính sách browser kiểm soát JavaScript từ origin khác có được đọc response hay gửi một số loại request hay không. CORS không phải cơ chế xác thực caller.
+- **CSRF** protects an application from forged requests sent by a browser along with automatic credentials, typically involving cookies/sessions or ambient authentication mechanisms.
+- **CORS** is a browser policy controlling whether JavaScript from another origin may read responses or send certain types of requests. CORS is not a caller authentication mechanism.
 
-OSB API thường được platform gọi server-to-server, không phải JavaScript chạy trong browser. Vì vậy, một chain riêng cho OSB có thể không cần CSRF token nếu dùng credential machine-to-machine, không dựa vào cookie/session và không mở flow đăng nhập browser. Nếu cùng host có UI quản trị hoặc Basic credentials có thể được browser tự động gửi, phải xem xét CSRF theo mô hình thực tế; không tắt CSRF toàn ứng dụng theo thói quen.
+The OSB API is normally called server-to-server by the platform, not by JavaScript running in a browser. Therefore, a dedicated chain for OSB may not need CSRF tokens if it uses machine-to-machine credentials, does not rely on cookies/sessions, and does not open browser login flows. If the same host serves an admin UI or Basic credentials could be sent automatically by a browser, evaluate CSRF according to the actual threat model; never disable CSRF application-wide out of habit.
 
-CORS thường có thể giữ tắt cho OSB API nếu không có browser client hợp lệ cần gọi trực tiếp. Nếu cần bật, chỉ allowlist origin, method và header thực sự cần thiết. Không dùng wildcard origin cùng credentials. Không cho phép mọi origin chỉ để khắc phục lỗi từ browser console.
+CORS can usually stay disabled for the OSB API if no valid browser client needs to call it directly. If it must be enabled, allowlist only the origins, methods, and headers genuinely required. Never use a wildcard origin together with credentials. Never allow all origins just to clear a browser console error.
 
-## 9. Bảo vệ endpoint OSB và xử lý HTTP error
+## 9. Protecting OSB Endpoints and Handling HTTP Errors
 
-Security filter chạy trước controller/service. Nếu caller chưa xác thực, Spring Security thường trả `401 Unauthorized`; nếu caller đã xác thực nhưng không có quyền, trả `403 Forbidden`. Các status/body cần tương thích với contract và cách platform tích hợp broker.
+Security filters run before controllers/services. If the caller is unauthenticated, Spring Security typically returns `401 Unauthorized`; if the caller is authenticated but lacks permission, it returns `403 Forbidden`. Status codes and bodies must remain compatible with the contract and how the platform integrates with the broker.
 
-Các nguyên tắc:
+Principles:
 
-- Không chuyển lỗi xác thực thành `200 OK` với body báo lỗi.
-- Không trả stack trace, password hash, username enumeration hoặc chi tiết identity store trong response.
-- Không để exception handler toàn cục ghi đè response `401/403` của Spring Security hoặc error mapping OSB.
-- Nếu platform cần JSON error body theo quy ước riêng, cấu hình `AuthenticationEntryPoint` và `AccessDeniedHandler` có kiểm soát, rồi kiểm thử qua endpoint thật.
-- Không giả định mọi OSB client xử lý challenge Basic hoặc error body giống nhau; kiểm tra behavior platform mục tiêu.
+- Never convert authentication errors into `200 OK` with an error body.
+- Never return stack traces, password hashes, username enumeration cues, or identity store details in responses.
+- Never let a global exception handler overwrite Spring Security's `401/403` responses or OSB error mapping.
+- If the platform requires a custom JSON error body format, configure `AuthenticationEntryPoint` and `AccessDeniedHandler` carefully, then test against real endpoints.
+- Never assume every OSB client handles Basic challenges or error bodies identically; verify target platform behavior.
 
-Ví dụ handler MVC trả body tối thiểu:
+Example MVC handler returning a minimal body:
 
 ```java
 @Component
@@ -312,47 +312,47 @@ public class OsbAuthenticationEntryPoint implements AuthenticationEntryPoint {
 }
 ```
 
-Đây là ví dụ cho Servlet stack; cần đăng ký entry point trong đúng chain và bảo đảm JSON literal được escape/serialize an toàn. Nếu dùng Spring Cloud Open Service Broker error model, hãy kiểm tra response thực tế để không phá hợp đồng lỗi của framework. Với WebFlux, dùng `ServerAuthenticationEntryPoint` và `ServerAccessDeniedHandler`, không dùng Servlet interfaces.
+This is an example for the Servlet stack; register the entry point in the right chain and ensure JSON literals are safely escaped/serialized. When using the Spring Cloud Open Service Broker error model, verify actual responses so you do not break the framework's error contract. With WebFlux, use `ServerAuthenticationEntryPoint` and `ServerAccessDeniedHandler`, not the Servlet interfaces.
 
-## 10. Bảo vệ credential và cấu hình môi trường
+## 10. Protecting Credentials and Environment Configuration
 
-Credential broker và credential dùng để gọi provider là hai loại secret khác nhau:
+Broker credentials and credentials used to call providers are two different secret types:
 
-| Secret | Dùng cho | Vị trí quản lý |
+| Secret | Used For | Storage Location |
 |---|---|---|
-| Broker client credential | Platform xác thực với broker | Secret store/configuration được bảo vệ của broker. |
-| Provider API credential | Broker gọi cloud/database provider | Secret manager hoặc workload identity; scope quyền tối thiểu. |
-| Binding credential | Ứng dụng consumer kết nối service | Secret store hoặc kho credential có encryption và lifecycle riêng. |
-| Signing/encryption key | Ký token hoặc mã hóa dữ liệu | Key management service/HSM hoặc secret store chuyên dụng. |
+| Broker client credential | Platform authenticating to the broker | Broker's protected secret store/configuration. |
+| Provider API credential | Broker calling cloud/database provider | Secret manager or workload identity; least-privilege scope. |
+| Binding credential | Consumer application connecting to service | Secret store or credential store with encryption and dedicated lifecycle. |
+| Signing/encryption key | Signing tokens or encrypting data | Key management service/HSM or dedicated secret store. |
 
-Không dùng chung một password cho broker API và provider admin. Không đặt secret trong `application.yml` được commit, Docker image, command line argument hoặc log startup. Nếu dùng environment variable, bảo vệ quyền đọc process/environment và ưu tiên tích hợp secret manager theo nền tảng.
+Never share the same password between the broker API and provider admin. Never put secrets in a committed `application.yml`, Docker image, command-line arguments, or startup logs. When using environment variables, protect process/environment read permissions and prefer platform-native secret manager integration.
 
-Credential cần có quy trình rotation:
+Credentials require a rotation workflow:
 
-1. Tạo credential mới và cập nhật platform/secret store theo kế hoạch.
-2. Có giai đoạn chuyển tiếp nếu platform hỗ trợ hai credential.
-3. Theo dõi xác thực thành công bằng credential mới.
-4. Thu hồi credential cũ.
-5. Ghi audit event không chứa giá trị secret.
+1. Create a new credential and update the platform/secret store per plan.
+2. Provide a transition window if the platform supports two credentials.
+3. Monitor successful authentication with the new credential.
+4. Revoke the old credential.
+5. Record an audit event without including the secret value.
 
-## 11. TLS, reverse proxy và mạng quản trị
+## 11. TLS, Reverse Proxy, and Management Networks
 
-Spring Security xác thực request ở ứng dụng, nhưng TLS có thể được kết thúc tại ingress, load balancer hoặc reverse proxy. Cần bảo đảm:
+Spring Security authenticates requests at the application level, but TLS may be terminated at an ingress, load balancer, or reverse proxy. Ensure:
 
-- Kết nối từ platform tới edge dùng TLS với chứng chỉ hợp lệ.
-- Nếu TLS terminate tại proxy, kết nối proxy tới broker cũng được bảo vệ theo threat model.
-- Broker chỉ tin forwarded headers từ proxy đáng tin cậy; không chấp nhận `X-Forwarded-Proto` hoặc client IP do Internet client tự gửi.
-- Không expose management port hoặc actuator ra mạng public nếu không cần.
-- Network policy/firewall chỉ cho phép platform và thành phần vận hành cần thiết truy cập broker.
-- Không để endpoint provider nội bộ hoặc database admin được truy cập qua OSB API ngoài ý muốn.
+- Connections from the platform to the edge use TLS with valid certificates.
+- If TLS terminates at the proxy, the proxy-to-broker connection is also protected according to the threat model.
+- The broker trusts forwarded headers only from trusted proxies; never accept `X-Forwarded-Proto` or client IP headers sent directly by Internet clients.
+- Do not expose the management port or actuator on public networks unnecessarily.
+- Network policies/firewalls allow only the platform and required operational components to reach the broker.
+- Never allow internal provider endpoints or database admin interfaces to be reached unintentionally through the OSB API.
 
-Nếu ứng dụng cần biết request gốc là HTTPS sau proxy, cấu hình forwarded-header strategy đúng với kiến trúc. Không dùng header do client tùy ý gửi để quyết định bỏ qua TLS hoặc authorization.
+If the application needs to know the original request was HTTPS behind a proxy, configure a forwarded-header strategy matching the architecture. Never use arbitrary client-supplied headers to decide to bypass TLS or authorization.
 
-## 12. Actuator và endpoint quản trị
+## 12. Actuator and Management Endpoints
 
-Actuator có thể cung cấp health, metrics, env, beans, mappings, loggers và các thông tin nhạy cảm khác tùy endpoint được expose. Chỉ expose những endpoint thật sự cần.
+Actuator can expose health, metrics, env, beans, mappings, loggers, and other sensitive details depending on exposed endpoints. Expose only the endpoints genuinely needed.
 
-Ví dụ cấu hình giới hạn exposure:
+Example configuration restricting exposure:
 
 ```yaml
 management:
@@ -365,13 +365,13 @@ management:
       show-details: when_authorized
 ```
 
-Các property và endpoint có sẵn tùy Spring Boot version/dependency. Dù đã giới hạn exposure, vẫn cần security chain hoặc management network/port phù hợp. Không expose `env`, `configprops`, `heapdump`, `loggers` hoặc endpoint thay đổi runtime cho mạng public nếu không có nhu cầu và kiểm soát chặt.
+Available properties and endpoints depend on the Spring Boot version/dependencies. Even after limiting exposure, an appropriate security chain or management network/port is still required. Never expose `env`, `configprops`, `heapdump`, `loggers`, or runtime-mutating endpoints to public networks without strict necessity and tight controls.
 
-`/actuator/health` có thể được phép truy cập bởi load balancer nếu response chỉ chứa trạng thái tối thiểu. Health detail và thông tin provider/database nên yêu cầu role quản trị hoặc chỉ có trên management network.
+`/actuator/health` may be accessed by a load balancer if the response contains only minimal status. Health details and provider/database information should require an administrative role or be accessible only on the management network.
 
-## 13. Kiểm thử Spring MVC bằng MockMvc
+## 13. Testing Spring MVC with MockMvc
 
-Với MVC, dùng `@SpringBootTest` kết hợp `@AutoConfigureMockMvc` hoặc test slice phù hợp để kiểm tra security filter thực tế.
+With MVC, use `@SpringBootTest` combined with `@AutoConfigureMockMvc` or an appropriate test slice to exercise the actual security filters.
 
 ```java
 @SpringBootTest
@@ -396,11 +396,11 @@ class OsbMvcSecurityTest {
 }
 ```
 
-Đây là ví dụ test; user/password phải đến từ test configuration riêng và endpoint catalog phải có test fixture hợp lệ. Không dùng credential production trong test. Nếu cấu hình không dùng Basic, thay request post-processor bằng cơ chế auth thực tế.
+This is a test example; usernames/passwords must come from dedicated test configuration and the catalog endpoint must have valid test fixtures. Never use production credentials in tests. If the configuration does not use Basic auth, replace the request post-processor with the actual auth mechanism.
 
-## 14. Kiểm thử Spring WebFlux bằng WebTestClient
+## 14. Testing Spring WebFlux with WebTestClient
 
-Với WebFlux, dùng `WebTestClient` và security test support tương ứng:
+With WebFlux, use `WebTestClient` and its corresponding security test support:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -429,57 +429,57 @@ class OsbWebFluxSecurityTest {
 }
 ```
 
-Ví dụ này minh họa kiểm thử reactive server. Nếu dùng `@WebFluxTest`, cần import security configuration và mock các service/controller dependency. Không chạy MockMvc test như bằng chứng cho WebFlux chain hoặc ngược lại.
+This example illustrates testing a reactive server. If using `@WebFluxTest`, import the security configuration and mock service/controller dependencies. Never run a MockMvc test as proof for a WebFlux chain or vice versa.
 
-## 15. Ma trận kiểm thử bảo mật
+## 15. Security Testing Matrix
 
-Ngoài happy path, nên kiểm tra:
+Beyond the happy path, verify:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Không gửi credential tới `/v2/catalog` | `401` hoặc challenge theo auth scheme đã cấu hình. |
-| Credential sai | Bị từ chối, không gọi service nghiệp vụ. |
-| Credential hợp lệ | Request đi qua authorization và handler OSB. |
-| Caller thiếu role quản trị gọi `/admin/**` | `403` hoặc từ chối theo policy. |
-| Request tham chiếu instance của tenant khác | Service-level authorization từ chối. |
-| Gọi actuator nhạy cảm từ mạng public | Không truy cập được. |
-| CSRF request tới UI/session endpoint | CSRF được kiểm tra theo policy UI. |
-| OSB machine-to-machine request không dùng cookie | Không bị yêu cầu CSRF token nếu chain được thiết kế stateless đúng cách. |
-| CORS từ origin không được allowlist | Browser policy không cho phép origin đó. |
-| Authorization header xuất hiện trong log | Test phải phát hiện và thất bại. |
-| Credential đã rotate/revoke | Credential cũ không còn xác thực được sau thời gian chuyển tiếp. |
+| Sending no credentials to `/v2/catalog` | `401` or challenge per the configured auth scheme. |
+| Incorrect credentials | Rejected without calling business services. |
+| Valid credentials | Request passes authorization and reaches the OSB handler. |
+| Caller lacking admin role calling `/admin/**` | `403` or denied per policy. |
+| Request referencing another tenant's instance | Denied by service-level authorization. |
+| Calling sensitive actuator endpoints from public network | Inaccessible. |
+| CSRF request to UI/session endpoint | CSRF enforced per UI policy. |
+| OSB machine-to-machine request without cookies | No CSRF token required if the chain is properly designed as stateless. |
+| CORS from non-allowlisted origin | Browser policy blocks that origin. |
+| `Authorization` header appearing in logs | Test must detect and fail. |
+| Rotated/revoked credential | Old credential no longer authenticates after the transition window. |
 
-Kiểm thử nên xác minh cả status HTTP lẫn side effect: request chưa xác thực không được gọi provider, không tạo operation và không làm thay đổi database.
+Tests should verify both HTTP status and side effects: unauthenticated requests must not call providers, create operations, or modify the database.
 
-## 16. Lỗi cấu hình thường gặp
+## 16. Common Configuration Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `SecurityFilterChain` cho WebFlux | Security không bảo vệ reactive route như mong đợi | Dùng `SecurityWebFilterChain`. |
-| Dùng `SecurityWebFilterChain` cho MVC | Servlet endpoints không được cấu hình đúng | Dùng `SecurityFilterChain`. |
-| `permitAll()` cho `/v2/**` để platform gọi được | OSB API bị mở cho caller không xác thực | Cấu hình auth đúng và kiểm tra credential phía platform. |
-| Chỉ kiểm tra role platform | Tenant/instance khác có thể bị truy cập | Kiểm tra ownership ở service layer. |
-| Tắt CSRF toàn ứng dụng | UI/session endpoint có thể bị CSRF | Tách API chain và UI chain. |
-| Cho phép CORS `*` | Mở rộng bề mặt truy cập browser | Tắt nếu không cần hoặc allowlist origin cụ thể. |
-| Expose toàn bộ Actuator | Lộ cấu hình, environment và dữ liệu vận hành | Giới hạn exposure, auth và management network. |
-| Hardcode password trong YAML/source | Secret bị lộ qua repo/image | Dùng secret manager và rotation. |
-| Reverse proxy headers không được kiểm soát | Có thể giả mạo scheme/IP hoặc bypass policy | Chỉ tin proxy được chỉ định và cấu hình forwarded headers đúng. |
-| Exception handler ghi đè 401/403 | Platform nhận response không đúng contract | Kiểm thử security entry point và OSB error mapping. |
+| Using `SecurityFilterChain` for WebFlux | Security does not protect reactive routes as expected | Use `SecurityWebFilterChain`. |
+| Using `SecurityWebFilterChain` for MVC | Servlet endpoints are not configured properly | Use `SecurityFilterChain`. |
+| Setting `permitAll()` on `/v2/**` so the platform can call it | OSB API left open to unauthenticated callers | Configure auth properly and verify platform-side credentials. |
+| Checking only the platform role | Other tenants/instances can be accessed | Check ownership in the service layer. |
+| Disabling CSRF application-wide | UI/session endpoints become vulnerable to CSRF | Separate API chains and UI chains. |
+| Allowing CORS `*` | Expands browser attack surface | Disable if unnecessary or allowlist specific origins. |
+| Exposing all Actuator endpoints | Leaks configuration, environment, and operational data | Restrict exposure, auth, and management network. |
+| Hardcoding passwords in YAML/source | Secrets leaked via repo/image | Use a secret manager and rotation. |
+| Uncontrolled reverse proxy headers | Possible scheme/IP spoofing or policy bypass | Trust only designated proxies and configure forwarded headers properly. |
+| Exception handler overriding 401/403 | Platform receives responses violating the contract | Test security entry points and OSB error mapping. |
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- Xác định ứng dụng chạy Spring MVC hay Spring WebFlux.
-- Dùng đúng security chain cho web stack đang chạy.
-- Bảo vệ toàn bộ `/v2/**` bằng cơ chế platform/broker đã thống nhất.
-- Dùng TLS và quản lý broker credentials ngoài source code.
-- Cấu hình stateless cho OSB machine-to-machine API khi phù hợp.
-- Chỉ tắt CSRF trong chain không dùng cookie/session; giữ CSRF cho UI cần bảo vệ.
-- CORS tắt nếu không cần browser cross-origin; nếu bật thì allowlist cụ thể.
-- Authentication và authorization được tách rõ; có kiểm tra tenant/instance ownership.
-- Endpoint quản trị và Actuator có role/network policy riêng.
-- Reverse proxy chỉ được tin khi nằm trong trust boundary.
-- 401/403 và error response tương thích platform/OSB contract.
-- Có integration test cho MVC hoặc WebFlux đúng với runtime.
-- Kiểm tra request không xác thực không gây side effect và secret không xuất hiện trong log.
+- Determine whether the application runs Spring MVC or Spring WebFlux.
+- Use the right security chain for the active web stack.
+- Protect all of `/v2/**` with the agreed platform/broker mechanism.
+- Use TLS and manage broker credentials outside source code.
+- Configure stateless handling for the OSB machine-to-machine API where appropriate.
+- Disable CSRF only in chains not using cookies/sessions; keep CSRF for UIs requiring protection.
+- Keep CORS disabled if cross-origin browser access is unneeded; if enabled, use explicit allowlists.
+- Keep authentication and authorization distinct; enforce tenant/instance ownership checks.
+- Apply dedicated role/network policies for management endpoints and Actuator.
+- Trust reverse proxies only when inside the trust boundary.
+- Ensure 401/403 and error responses match the platform/OSB contract.
+- Provide integration tests for MVC or WebFlux matching the runtime.
+- Verify unauthenticated requests cause no side effects and secrets never appear in logs.
 
-Spring Security bảo vệ service broker ở lớp HTTP, nhưng tính an toàn hoàn chỉnh còn phụ thuộc authorization trong service layer, quản lý secret, TLS, mạng triển khai và quy trình vận hành. Khi tách cấu hình MVC và WebFlux rõ ràng, bảo vệ toàn bộ OSB endpoints, giới hạn Actuator và kiểm tra quyền trên từng instance/binding, broker có thể tiếp nhận request từ platform mà vẫn giữ được ranh giới giữa API công khai và các chức năng quản trị nội bộ.
+Spring Security protects the service broker at the HTTP layer, but complete security also depends on authorization in the service layer, secret management, TLS, deployment networking, and operational procedures. By cleanly separating MVC and WebFlux configurations, protecting all OSB endpoints, restricting Actuator, and enforcing permissions on each instance/binding, the broker can accept platform requests while maintaining the boundary between public APIs and internal administrative functions.

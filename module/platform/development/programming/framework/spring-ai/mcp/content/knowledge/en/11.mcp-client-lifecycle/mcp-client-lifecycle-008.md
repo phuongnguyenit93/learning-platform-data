@@ -1,43 +1,43 @@
-# Tùy biến client bằng customizer theo từng kết nối
+# Customizing clients per connection with customizers
 
-Trong chương **Xây dựng MCP Client và quản lý vòng đời** của module **SPRING_AI_MCP**, chúng ta tìm hiểu cách tùy biến **MCP Client riêng cho từng kết nối** thay vì áp dụng một cấu hình giống hệt cho mọi server. Trong kiến trúc Spring AI, một ứng dụng có thể cùng lúc kết nối một MCP Server cục bộ qua `stdio` để đọc tài liệu, một MCP Server từ xa qua Streamable HTTP để truy vấn đơn hàng, và một server nội bộ khác để lấy mẫu prompt. Mỗi server có tốc độ, mức tin cậy, khả năng và rủi ro riêng.
+In the **Building an MCP Client and Managing Its Lifecycle** chapter of the **SPRING_AI_MCP** module, we explore how to customize **MCP Clients per individual connection** rather than applying one identical configuration to every server. In a Spring AI architecture, one application might simultaneously connect to a local MCP Server over `stdio` to read documents, a remote MCP Server over Streamable HTTP to query orders, and another internal server to fetch prompt templates. Each server has its own speed, trust level, capabilities, and risks.
 
-**Customizer** là điểm mở rộng cho phép điều chỉnh đặc tả xây dựng MCP Client, chẳng hạn timeout hoặc một số thiết lập năng lực client, theo **tên kết nối** mà ứng dụng đang tạo. Nó đặc biệt hữu ích khi Spring Boot auto-configuration quản lý nhiều MCP Client. Tuy nhiên, **customizer không thay thế transport configuration, hệ thống xác thực, kiểm tra quyền hay logic nghiệp vụ**. Sử dụng đúng sẽ giúp ứng dụng ổn định khi kết nối nhiều MCP Server, kiểm soát hành vi tool callbacks trong `ChatClient` và chẩn đoán lỗi theo từng nguồn.
+A **Customizer** is an extension point for tuning the MCP Client builder specification—such as timeouts or certain client capability settings—by the **connection name** the application is instantiating. It is especially useful when Spring Boot auto-configuration manages multiple MCP Clients. However, **a customizer does not replace transport configuration, authentication systems, authorization checks, or business logic**. Used properly, it keeps the application stable across multiple MCP Servers, governs tool callback behavior in `ChatClient`, and isolates diagnostics by source.
 
-> **Lưu ý phiên bản:** Bài trình bày mô hình thường gặp của **Spring AI MCP Client Boot Starter 1.x** với hai điểm mở rộng `McpSyncClientCustomizer` và `McpAsyncClientCustomizer`. Package import, kiểu builder/spec, chữ ký callback, thuộc tính cấu hình và khả năng chỉnh sửa sau khởi tạo có thể khác giữa các phiên bản Spring AI/MCP Java SDK. Các đoạn cấu hình dùng để minh họa cách thiết kế; mã Java customizer ở phần thực hành **cần đối chiếu đúng API của dependency đang cài** trước khi biên dịch. Không đưa metadata hoặc phương thức chưa được phiên bản hỗ trợ vào production.
+> **Version note:** This lesson presents the common pattern of **Spring AI MCP Client Boot Starter 1.x** with the two extension points `McpSyncClientCustomizer` and `McpAsyncClientCustomizer`. Import packages, builder/spec types, callback signatures, configuration properties, and post-initialization mutability can differ across Spring AI/MCP Java SDK releases. Configuration snippets illustrate design patterns; Java customizer code in the practice sections **must be checked against the exact API of your installed dependencies** before compiling. Do not ship metadata or methods unsupported by your version into production.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **MCP Client**, **transport**, **client builder/spec**, **customizer** và **ToolCallbackProvider**.
-2. Giải thích vòng đời tạo client: đọc cấu hình → tạo transport → áp dụng customizer → xây client → khởi tạo giao thức → khám phá capability → sử dụng → đóng.
-3. Cấu hình hai kết nối MCP có tên riêng bằng `stdio` và Streamable HTTP, không ghi bí mật vào source code.
-4. Tạo chính sách timeout và năng lực riêng cho từng kết nối qua `McpSyncClientCustomizer` hoặc `McpAsyncClientCustomizer` nếu phiên bản hỗ trợ.
-5. Phân biệt cấu hình **lúc tạo client** với dữ liệu thay đổi **theo từng request/người dùng**, nhất là OAuth/access token.
-6. Quyết định khi nào cần tự tạo transport/client thay vì cố giải quyết mọi thứ bằng customizer.
-7. Tích hợp các client vào `ChatClient` qua tool callbacks mà không vô tình công bố công cụ của server ngoài phạm vi.
-8. Kiểm thử thứ tự tùy biến, server lỗi, timeout, reconnect, đổi credential và xung đột tên tool.
-9. Thiết kế vận hành, quan sát và an toàn khi một host phải dùng nhiều MCP Server.
+1. Distinguish **MCP Client**, **transport**, **client builder/spec**, **customizer**, and **`ToolCallbackProvider`**.
+2. Explain the client creation lifecycle: read config → create transport → apply customizer → build client → initialize protocol → discover capabilities → use → close.
+3. Configure two distinctly named MCP connections using `stdio` and Streamable HTTP without placing secrets in source code.
+4. Define per-connection timeout and capability policies via `McpSyncClientCustomizer` or `McpAsyncClientCustomizer` when supported by your version.
+5. Distinguish **client-creation-time** configuration from data that varies **per request/user**, especially OAuth/access tokens.
+6. Decide when to construct transports/clients manually rather than trying to force everything into a customizer.
+7. Integrate clients into `ChatClient` via tool callbacks without accidentally exposing out-of-scope server tools.
+8. Test customization ordering, failing servers, timeouts, reconnection, credential rotation, and tool name collisions.
+9. Design operations, observability, and security when a single host uses multiple MCP Servers.
 
-## 2. Bối cảnh: một ứng dụng có nhiều MCP Server
+## 2. Context: an application with multiple MCP Servers
 
-Giả sử trợ lý vận hành bán hàng kết nối hai nguồn:
+Suppose a sales operations assistant connects to two sources:
 
-- **`orders-http`**: MCP Server từ xa, cung cấp `lookup_order` và `get_order_history` qua **Streamable HTTP**. Server truy cập hệ thống nghiệp vụ, có thể cần xác thực người dùng/tenant và chịu độ trễ mạng.
-- **`policy-local`**: MCP Server cục bộ, cung cấp tài liệu và mẫu prompt qua **stdio**. Server do chính ứng dụng khởi chạy, truy cập kho chính sách đã được đóng gói.
+- **`orders-http`**: Remote MCP Server exposing `lookup_order` and `get_order_history` over **Streamable HTTP**. It accesses business systems, may require user/tenant authentication, and incurs network latency.
+- **`policy-local`**: Local MCP Server exposing documents and prompt templates over **stdio**. Launched by the application itself, it accesses a packaged policy repository.
 
-Hai connection có yêu cầu khác nhau. `policy-local` có thể có thời gian phản hồi ngắn và không cần token HTTP. `orders-http` cần timeout phù hợp với mạng, TLS, giới hạn quyền và cơ chế quản lý token. Nếu dùng một bộ giá trị global, dễ xảy ra hai thái cực: server cục bộ chờ quá lâu khi lỗi, còn server từ xa bị ngắt quá sớm khi nghiệp vụ xử lý chậm.
+The two connections have different requirements. `policy-local` can use a short response deadline and needs no HTTP token. `orders-http` needs network-appropriate timeouts, TLS, permission bounds, and token management. Using one global setting creates two extremes: the local server waits far too long on failure, while the remote server cuts off prematurely on slower business queries.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> H[Ứng dụng Spring AI Host]
+    U[User] --> H[Spring AI Host Application]
     H --> CC[ChatClient]
-    CC <-->|API model| M[ChatModel]
+    CC <-->|model API| M[ChatModel]
     H --> A[MCP Client: policy-local]
     H --> B[MCP Client: orders-http]
-    A -->|stdio| S1[MCP Server tài liệu]
-    B -->|HTTPS / Streamable HTTP| S2[MCP Server đơn hàng]
+    A -->|stdio| S1[Docs MCP Server]
+    B -->|HTTPS / Streamable HTTP| S2[Orders MCP Server]
     S1 --> R[Resources / Prompts]
     S2 --> T[Tools]
     H -.-> P[Customizer / Policies per connection]
@@ -45,45 +45,45 @@ flowchart LR
     P -.-> B
 ```
 
-**Hai loại tùy biến phải tách biệt:**
+**Two kinds of customization must stay separate:**
 
-- **Đặc tính MCP Client:** thời gian chờ một request, metadata client, một số callback/capability mà client công bố hoặc sử dụng, tùy API được hỗ trợ.
-- **Đặc tính transport:** lệnh và arguments để tạo tiến trình `stdio`; URL, TLS, proxy, HTTP headers, OAuth, connection pool và session cho Streamable HTTP.
+- **MCP Client properties:** request timeout, client metadata, and certain callbacks/capabilities advertised or handled by the client, depending on supported APIs.
+- **Transport properties:** command and arguments to spawn a `stdio` process; URL, TLS, proxy, HTTP headers, OAuth, connection pool, and sessions for Streamable HTTP.
 
-Không phải mọi đặc tính transport đều sửa được từ `McpSyncClientCustomizer`; nhiều thiết lập phải đặt **trước khi** tạo client, tại transport hoặc HTTP client builder.
+Not every transport setting can be changed inside `McpSyncClientCustomizer`; many must be set **before** creating the client, at the transport or HTTP client builder level.
 
-## 3. Customizer tham gia vòng đời ở bước nào?
+## 3. Where in the lifecycle does a customizer run?
 
-Spring AI MCP Client starter thường đọc cấu hình Spring Boot rồi tạo đối tượng MCP Client dựa trên các connection được khai báo. Customizer là một **điểm can thiệp vào spec/builder khi client đang được xây dựng**, không phải một vòng callback tự động chạy trước mọi `tools/call`.
+The Spring AI MCP Client starter typically reads Spring Boot configuration and builds MCP Client objects from declared connections. A customizer is an **intervention hook into the spec/builder while the client is being constructed**, not an automatic callback loop executed before every `tools/call`.
 
 ```mermaid
 flowchart TD
-    A[Spring Boot đọc application.yml và môi trường] --> B[Định danh từng connection]
-    B --> C[Khởi tạo transport stdio / HTTP]
-    C --> D[Khởi tạo MCP Client builder/spec]
-    D --> E{Có customizer phù hợp?}
-    E -- Có --> F[Áp dụng chính sách theo connection name]
-    E -- Không --> G[Giữ mặc định starter / SDK]
+    A[Spring Boot reads application.yml and environment] --> B[Identify each connection]
+    B --> C[Initialize stdio / HTTP transport]
+    C --> D[Initialize MCP Client builder/spec]
+    D --> E{Matching customizer?}
+    E -- Yes --> F[Apply policy by connection name]
+    E -- No --> G[Keep starter / SDK defaults]
     F --> H[Build MCP Client]
     G --> H
-    H --> I[Khởi tạo giao thức nếu phiên bản yêu cầu]
-    I --> J[Khám phá tools, resources, prompts]
-    J --> K[Client hoạt động: RPC / callbacks]
-    K --> L[Ngắt kết nối, cleanup, đóng client]
+    H --> I[Initialize protocol if required by version]
+    I --> J[Discover tools, resources, prompts]
+    J --> K[Client active: RPC / callbacks]
+    K --> L[Disconnect, cleanup, close client]
 ```
 
-| Thời điểm | Tác vụ | Có phù hợp với customizer? |
+| Stage | Task | Suitable for a customizer? |
 |---|---|---|
-| Trước khi tạo transport | Chọn URL, command, TLS, credential provider | Chủ yếu ở cấu hình transport riêng |
-| Khi xây client spec | Đặt request timeout hoặc cấu hình client-level được hỗ trợ | **Có** |
-| Khi handshake MCP | Thương lượng protocol version và capabilities | Spec/cấu hình ảnh hưởng; kết quả phải được kiểm tra |
-| Sau handshake | `tools/list`, `resources/list`, `prompts/list` | Dùng MCP Client; không mặc định là nhiệm vụ customizer |
-| Mỗi tool request | Định danh user, quyền, tracing, token động | Nên xử lý ở request/transport/security layer |
-| Reconnect / shutdown | Đóng session, khởi tạo lại, giải phóng process/connections | Lifecycle manager và SDK đảm trách, customizer có thể ảnh hưởng cấu hình |
+| Before transport creation | Select URL, command, TLS, credential provider | Mostly in dedicated transport config |
+| While building client spec | Set request timeout or supported client-level settings | **Yes** |
+| During MCP handshake | Negotiate protocol version and capabilities | Affected by spec/config; outcome must be verified |
+| After handshake | `tools/list`, `resources/list`, `prompts/list` | Uses MCP Client; not a customizer's default job |
+| Each tool request | User identity, permissions, tracing, dynamic tokens | Handle in request/transport/security layer |
+| Reconnect / shutdown | Close session, reinitialize, release processes/connections | Managed by lifecycle manager and SDK; customizer may influence config |
 
-**Điểm cốt lõi:** customizer thường chạy **một lần cho mỗi client được tạo**. Nó không thay thế cơ chế token refresh, authorization theo từng người dùng hay cập nhật danh mục tool khi server thay đổi.
+**Core point:** a customizer typically runs **once per created client**. It does not replace token refresh mechanisms, per-user authorization, or refreshing tool catalogs when a server changes.
 
-### 3.1. Vòng đời ở mức kiến trúc
+### 3.1. Architectural lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -92,28 +92,28 @@ sequenceDiagram
     participant SDK as MCP Client
     participant Server as MCP Server
     participant Host as ChatClient Host
-    Boot->>Boot: Đọc connections
-    loop Từng connection
+    Boot->>Boot: Read connections
+    loop Each connection
         Boot->>Policy: customize(connectionName, clientSpec)
-        Policy-->>Boot: Điều chỉnh timeout/capabilities
-        Boot->>SDK: Build client với transport tương ứng
-        SDK->>Server: initialize / discovery theo phiên bản
-        Server-->>SDK: Capability + metadata
+        Policy-->>Boot: Adjust timeout/capabilities
+        Boot->>SDK: Build client with matching transport
+        SDK->>Server: initialize / discovery per version
+        Server-->>SDK: Capabilities + metadata
     end
-    Host->>SDK: tools/list hoặc tools/call
-    SDK->>Server: Request trên connection được chọn
+    Host->>SDK: tools/list or tools/call
+    SDK->>Server: Request on selected connection
     Server-->>SDK: Result / error
     SDK-->>Host: MCP result
-    Boot->>SDK: close() theo lifecycle
+    Boot->>SDK: close() per lifecycle
 ```
 
-Sơ đồ mô tả nguyên tắc chung của dòng giao thức có `initialize`. Nếu dùng thế hệ MCP mới có quy trình discovery khác, bước handshake phải thay bằng quy trình tương ứng. **Không tự giả định mọi version đều gọi `initialize` giống nhau.**
+The diagram depicts the general pattern of protocol generations that use `initialize`. If using a newer MCP generation with a different discovery flow, the handshake step is replaced by the corresponding flow. **Never assume every version calls `initialize` identically.**
 
-## 4. Cấu hình hai connection có tên riêng
+## 4. Configuring two named connections
 
-### 4.1. Dependency cần cho ứng dụng host
+### 4.1. Dependencies needed for the host application
 
-Ứng dụng **host** cần một starter MCP Client phù hợp, và nếu thực sự dùng `ChatClient` thì cần starter cho một model provider. Trích đoạn Maven minh họa:
+The **host** application needs an appropriate MCP Client starter, and if it actually uses `ChatClient`, a starter for a model provider. Illustrative Maven snippet:
 
 ```xml
 <properties>
@@ -144,11 +144,11 @@ Sơ đồ mô tả nguyên tắc chung của dòng giao thức có `initialize`.
 </dependencies>
 ```
 
-Đây là **một phần POM**, không phải file dự án đầy đủ. `spring-ai-starter-mcp-client` không có vai trò chạy MCP Server. Với Spring AI phiên bản khác, tên artifact và kiểu client customization có thể thay đổi.
+This is a **partial POM**, not a complete project file. `spring-ai-starter-mcp-client` does not run an MCP Server. Across Spring AI versions, artifact names and client customization styles may change.
 
 ### 4.2. application.yml
 
-Ví dụ cấu hình hai kết nối trong một host, dùng client đồng bộ:
+Example configuration for two connections in one host using synchronous clients:
 
 ```yaml
 spring:
@@ -176,59 +176,59 @@ spring:
               url: ${ORDERS_MCP_URL}
 ```
 
-Trong ví dụ:
+In this example:
 
-- `policy-local` và `orders-http` là **tên connection do ứng dụng đặt** để quản trị và áp chính sách.
-- `POLICY_MCP_JAR_PATH` phải trỏ tới JAR server thực trên **máy/container chạy host**.
-- `ORDERS_MCP_URL` là **endpoint Streamable HTTP đầy đủ**, ví dụ `https://orders-mcp.example.internal/mcp`.
-- `OPENAI_API_KEY` là credential của model provider, **không phải token của MCP Server**.
-- `AI_CHAT_MODEL` phải là model phù hợp với khả năng tool calling khi hệ thống muốn mô hình gọi MCP tools.
+- `policy-local` and `orders-http` are **application-chosen connection names** for governance and policy matching.
+- `POLICY_MCP_JAR_PATH` must point to an actual server JAR on the **host machine/container**.
+- `ORDERS_MCP_URL` is the **full Streamable HTTP endpoint**, e.g., `https://orders-mcp.example.internal/mcp`.
+- `OPENAI_API_KEY` is the model provider credential, **not an MCP Server token**.
+- `AI_CHAT_MODEL` must be a model supporting tool calling if the system expects the model to invoke MCP tools.
 
-Nếu phiên bản starter chỉ hỗ trợ một loại transport/cấu hình cho một application context, cần chia cấu hình hoặc tạo client thủ công theo API được hỗ trợ. **Không coi mẫu YAML là bảo đảm rằng mọi bản Spring AI tự động tạo đồng thời cả hai transport.** Kiểm tra thực tế số client/connection được khởi tạo.
+If your starter version only supports one transport/configuration style per application context, split configurations or build clients manually via supported APIs. **Do not treat a YAML snippet as proof that every Spring AI release automatically starts both transports simultaneously.** Verify the actual number of initialized clients/connections.
 
-### 4.3. Không đưa bí mật vào file
+### 4.3. Keep secrets out of config files
 
-Giá trị nên cấp ở môi trường hoặc secret manager:
+Supply values via environment variables or a secret manager:
 
 ```text
-OPENAI_API_KEY      = <model secret do runtime cấp>
-AI_CHAT_MODEL       = <model ID hợp lệ>
-POLICY_MCP_JAR_PATH = <đường dẫn JAR trên host>
+OPENAI_API_KEY      = <runtime-supplied model secret>
+AI_CHAT_MODEL       = <valid model ID>
+POLICY_MCP_JAR_PATH = <JAR path on host>
 ORDERS_MCP_URL      = https://orders-mcp.example.internal/mcp
-ORDERS_MCP_TOKEN    = <token MCP nếu hạ tầng yêu cầu>
+ORDERS_MCP_TOKEN    = <MCP token if required by infrastructure>
 ```
 
-`ORDERS_MCP_TOKEN` chỉ là **tên biến đề xuất của ứng dụng**, không phải tự động trở thành header `Authorization` vì đã khai báo. Để sử dụng token cần cấu hình HTTP transport/auth đúng SDK và có quy trình refresh. Không gắn token vào URL, log, command line hoặc prompt.
+`ORDERS_MCP_TOKEN` is only a **suggested application variable name**; declaring it does not automatically turn it into an `Authorization` header. To use a token, configure HTTP transport/auth per SDK mechanisms with proper refresh. Never embed tokens in URLs, logs, command lines, or prompts.
 
-## 5. Định danh connection: không nhầm ba loại tên
+## 5. Connection identifiers: do not confuse three distinct names
 
-Trong ứng dụng nhiều MCP Server có ít nhất ba tên khác nhau:
+In a multi-server MCP application, at least three distinct names exist:
 
-| Loại tên | Nguồn | Ví dụ | Công dụng |
+| Name type | Source | Example | Purpose |
 |---|---|---|---|
-| **Connection name** | Khóa cấu hình Spring Boot hoặc registry host | `orders-http` | Chọn policy, log, quản lý transport/client |
-| **Server info name** | Metadata server trả trong handshake/discovery | `commerce-orders-mcp` | Nhận biết server ở mức MCP |
-| **Tool name** | Định nghĩa từ `tools/list` | `lookup_order` | Chọn và gọi một tool cụ thể |
+| **Connection name** | Spring Boot config key or host registry | `orders-http` | Policy selection, logging, transport/client management |
+| **Server info name** | Metadata returned by server during handshake/discovery | `commerce-orders-mcp` | Identifying the server at the MCP layer |
+| **Tool name** | Definition from `tools/list` | `lookup_order` | Selecting and invoking a specific tool |
 
-**Không giả định chúng luôn trùng nhau.** Một connection `orders-http` có thể nhận server info `commerce-orders-mcp`. Hai MCP Server khác nhau có thể đều công bố tool tên `search`; host phải có chiến lược tránh xung đột khi gộp các tool callbacks.
+**Do not assume they always match.** An `orders-http` connection may receive server info `commerce-orders-mcp`. Two different MCP Servers may both expose a tool named `search`; the host needs a strategy to prevent collisions when merging tool callbacks.
 
-Trong những phiên bản có interface customizer nhận tham số tên, hãy xác minh tham số đó đang biểu diễn **connection/client name nào** trong auto-config. Không dùng trực tiếp tên này làm bằng chứng định danh bảo mật; server thực cần được xác minh qua TLS, credentials và kênh kết nối.
+In versions where the customizer interface receives a name parameter, verify **which connection/client name** auto-configuration passes. Never use this name directly as security identity proof; the real server must be verified via TLS, credentials, and connection channel.
 
-### 5.1. Chính sách ánh xạ theo tên
+### 5.1. Policy mapping by name
 
-Đối với bài thực hành, ta muốn:
+For the hands-on scenario, we want:
 
-| Connection | Request timeout minh họa | Cách sử dụng | Chính sách liên quan |
+| Connection | Illustrative request timeout | Usage | Related policies |
 |---|---:|---|---|
-| `policy-local` | 3 giây | Tài liệu/public prompt cục bộ | Chỉ mở quyền file cần thiết, xử lý process exit |
-| `orders-http` | 15 giây | Tool đọc dữ liệu nghiệp vụ | HTTPS, OAuth/token, kiểm tra tenant và quota |
-| Connection khác | 8 giây | Chỉ khi được cấu hình hợp lệ | Giới hạn mặc định, không tự bật capability nhạy cảm |
+| `policy-local` | 3 seconds | Local public docs/prompts | Grant only needed file permissions; handle process exit |
+| `orders-http` | 15 seconds | Business data lookup tools | HTTPS, OAuth/tokens, tenant and quota checks |
+| Other connections | 8 seconds | Only when validly configured | Default limits; never auto-enable sensitive capabilities |
 
-Các số trên là **giá trị ví dụ**, không phải ngưỡng được Spring AI hoặc MCP quy định. Khi production cần đo p95/p99, thời gian xử lý backend, độ trễ mạng và ngân sách thời gian toàn request.
+These numbers are **illustrative values**, not thresholds prescribed by Spring AI or MCP. In production, tune using p95/p99 latency, backend processing times, network latency, and total request budgets.
 
-## 6. Tách chính sách ra khỏi customizer
+## 6. Separating policy from the customizer
 
-Để dễ kiểm thử, nên tạo một thành phần Java thuần chịu trách nhiệm tra cứu policy theo tên. Customizer chỉ lấy policy đó và áp dụng vào spec.
+To simplify testing, create a plain Java component responsible for looking up policies by name. The customizer simply fetches that policy and applies it to the spec.
 
 ### 6.1. Policy record
 
@@ -246,16 +246,16 @@ public record McpConnectionPolicy(
         if (requestTimeout == null || requestTimeout.isNegative()
                 || requestTimeout.isZero()) {
             throw new IllegalArgumentException(
-                "requestTimeout phải dương"
+                "requestTimeout must be positive"
             );
         }
     }
 }
 ```
 
-`allowSampling` và `allowRoots` là **cờ chính sách của ứng dụng**, chưa phải thuộc tính tự được SDK bật. Chúng giúp tách quyết định bảo mật khỏi thao tác chỉnh spec; chỉ khi SDK thực sự hỗ trợ cơ chế tương ứng mới đăng ký callback/capability.
+`allowSampling` and `allowRoots` are **application policy flags**, not properties automatically enabled by the SDK. They separate security decisions from spec mutation; register callbacks/capabilities only when the SDK genuinely supports them and policy approves.
 
-### 6.2. Registry theo connection name
+### 6.2. Registry by connection name
 
 ```java
 package example.client;
@@ -285,11 +285,11 @@ public class McpConnectionPolicies {
 }
 ```
 
-Bộ chính sách này không phụ thuộc transport hay builder, nên có thể kiểm thử bằng unit test. Nếu ứng dụng cần **chỉ chấp nhận danh sách connection đã phê duyệt**, thay `default` bằng lỗi cấu hình rõ ràng thay vì tự tạo policy cho server không quen biết.
+This policy lookup has no dependency on transports or builders, so it is unit-testable. If the application must **only accept an approved allowlist of connections**, replace `default` with an explicit configuration error instead of generating a fallback policy for unknown servers.
 
-### 6.3. Đưa giá trị ra ngoài mã nguồn
+### 6.3. Externalizing values out of source code
 
-Với dự án cần thay timeout theo môi trường, có thể tạo namespace **do ứng dụng sở hữu**:
+For projects that vary timeouts per environment, create an **application-owned** namespace:
 
 ```yaml
 app:
@@ -301,15 +301,15 @@ app:
         request-timeout: 15s
 ```
 
-`app.mcp.policies` **không phải property built-in của Spring AI**. Nó chỉ hoạt động khi ứng dụng có `@ConfigurationProperties` hoặc cơ chế bind riêng để đọc map và chuyển thành `McpConnectionPolicy`. Không đưa một property tự đặt vào YAML rồi kỳ vọng MCP starter nhận ra.
+`app.mcp.policies` is **not a built-in Spring AI property**. It only works if the application defines `@ConfigurationProperties` or custom binding to read the map into `McpConnectionPolicy`. Do not invent a property in YAML and expect the MCP starter to recognize it.
 
-Nên có validation lúc khởi động: timeout dương, không trùng tên, mọi connection được khai báo có policy hợp lệ, các cấu hình bí mật đến từ nguồn được bảo vệ.
+Validate at startup: positive timeouts, no duplicate names, every declared connection has a valid policy, and secret configs come from protected sources.
 
-## 7. McpSyncClientCustomizer: tùy biến client đồng bộ
+## 7. McpSyncClientCustomizer: customizing synchronous clients
 
-Trong các bản Spring AI MCP Client starter hỗ trợ extension point này, `McpSyncClientCustomizer` cho phép áp dụng cấu hình tới **client spec đồng bộ** trước khi client được build. Một số API trình bày callback theo dạng `(name, syncSpec)`; tên đầy đủ, kiểu spec và các phương thức khả dụng phải kiểm tra trong dependency version thực tế.
+In Spring AI MCP Client starter releases supporting this extension point, `McpSyncClientCustomizer` lets you apply settings to a **synchronous client spec** before the client is built. Some APIs define the callback as `(name, syncSpec)`; verify exact package names, spec types, and available methods against your actual dependency version.
 
-### 7.1. Ví dụ customizer theo connection name
+### 7.1. Example customizer by connection name
 
 ```java
 package example.client;
@@ -318,8 +318,8 @@ import java.time.Duration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-// Import McpSyncClientCustomizer từ package của bản Spring AI đang dùng.
-// Chữ ký minh họa: customize(String connectionName, SyncSpec spec).
+// Import McpSyncClientCustomizer from the Spring AI version package in use.
+// Illustrative signature: customize(String connectionName, SyncSpec spec).
 @Configuration
 public class McpClientCustomization {
 
@@ -337,45 +337,45 @@ public class McpClientCustomization {
 }
 ```
 
-**Cách đọc ví dụ:**
+**How to read this example:**
 
-- `@Bean` đăng ký customizer cho auto-config của **client đồng bộ**.
-- `connectionName` dùng để tìm policy, ví dụ `policy-local` hoặc `orders-http`.
-- `spec.requestTimeout(...)` minh họa phương thức được họ SDK MCP client builder hỗ trợ để đặt **timeout của request client**.
-- Không sử dụng `policy.allowSampling()` hay `policy.allowRoots()` ở đây vì **mặc định không bật các capability nhạy cảm**. Chỉ bật qua API được kiểm tra khi có yêu cầu cụ thể.
+- `@Bean` registers the customizer for **synchronous client** auto-configuration.
+- `connectionName` looks up the policy, e.g., `policy-local` or `orders-http`.
+- `spec.requestTimeout(...)` illustrates the method supported by the MCP SDK client builder family to configure the **client request timeout**.
+- `policy.allowSampling()` and `policy.allowRoots()` are deliberately unused here because **sensitive capabilities stay off by default**. Enable them only via verified APIs when explicitly required.
 
-Ví dụ cố ý **không đóng đinh import `McpSyncClientCustomizer`**: package của điểm mở rộng này khác nhau giữa một số phiên bản auto-config Spring AI. Khi triển khai, IDE sẽ định vị đúng interface trong dependency. Nếu API customizer dùng tên kiểu khác hoặc không có `requestTimeout(...)`, cần áp dụng cách builder mà **đúng phiên bản** hỗ trợ; đừng tự thêm một method không tồn tại.
+This snippet deliberately **does not pin the `McpSyncClientCustomizer` import**: its package varies across some Spring AI auto-config versions. When implementing, let your IDE resolve the exact interface from your dependency. If the customizer API uses a different type name or lacks `requestTimeout(...)`, use the builder methods supported by **that exact version**; never invent non-existent methods.
 
-### 7.2. Customizer có thể đặt gì?
+### 7.2. What can a customizer configure?
 
-Tùy thế hệ MCP Java SDK, client builder có thể hỗ trợ một số nhóm thiết lập như:
+Depending on the MCP Java SDK generation, the client builder may support settings such as:
 
-- Thời gian chờ RPC (`requestTimeout`).
-- Tên và phiên bản của MCP Client ở metadata giao thức (`clientInfo`).
-- Callback xử lý logging, progress hoặc notifications.
-- Capability phía client, ví dụ roots, sampling hoặc elicitation khi được hỗ trợ và được cấp quyền.
-- Các bộ lọc/callback tùy biến khác tại spec của SDK.
+- RPC wait duration (`requestTimeout`).
+- MCP Client name and version in protocol metadata (`clientInfo`).
+- Callbacks for logging, progress, or notifications.
+- Client-side capabilities such as roots, sampling, or elicitation when supported and authorized.
+- Other custom filters/callbacks on the SDK spec.
 
-**Không phải mọi bản đều có tất cả API hoặc cho phép tùy biến từng thứ từ Spring Boot auto-config.** Chỉ sử dụng các phương thức được IDE/compiler của dependency version xác nhận.
+**Not every version provides all APIs or allows customizing every setting from Spring Boot auto-config.** Use only methods confirmed by the IDE/compiler for your dependency version.
 
-### 7.3. Trường hợp cần thay tên clientInfo
+### 7.3. When `clientInfo` needs customization
 
-Nếu thư viện hỗ trợ `clientInfo` theo client spec, có thể cần metadata khác nhau cho hai connection để dễ chẩn đoán:
+If the library supports per-spec `clientInfo`, you may want distinct metadata across two connections for diagnostics:
 
 ```java
-// Minh họa ý tưởng, không phải toàn bộ API chắc chắn ở mọi bản:
+// Illustrates the idea, not the guaranteed full API across all versions:
 if ("orders-http".equals(connectionName)) {
-    spec.clientInfo(/* client implementation metadata đã kiểm chứng */);
+    spec.clientInfo(/* verified client implementation metadata */);
 }
 ```
 
-Tên/phiên bản client gửi cho MCP Server là **thông tin mô tả**, không phải cơ chế xác thực. Một client tự khai `name="trusted-admin"` không có nghĩa được trao quyền admin.
+Client name/version sent to the MCP Server is **descriptive metadata**, not an authentication mechanism. A client claiming `name="trusted-admin"` is never granted admin privileges for that reason.
 
-## 8. McpAsyncClientCustomizer: nguyên tắc với client bất đồng bộ
+## 8. McpAsyncClientCustomizer: principles for asynchronous clients
 
-Nếu ứng dụng chọn `type: ASYNC` ở dòng starter hỗ trợ, cơ chế tương ứng có thể dùng `McpAsyncClientCustomizer`. Đặc tả của async client có khả năng và kiểu callback khác sync client; không phải việc đổi chữ `Sync` thành `Async` luôn làm toàn bộ mã còn lại tương thích.
+If the application selects `type: ASYNC` in a supporting starter line, the matching mechanism may use `McpAsyncClientCustomizer`. Async client specs have different capabilities and callback types than sync clients; replacing `Sync` with `Async` does not automatically make the rest of the code compatible.
 
-### 8.1. Ví dụ định hướng
+### 8.1. Directional example
 
 ```java
 package example.client;
@@ -383,8 +383,8 @@ package example.client;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-// Import McpAsyncClientCustomizer từ phiên bản Spring AI thực tế.
-// Mẫu chỉ minh họa ý tưởng callback theo tên kết nối.
+// Import McpAsyncClientCustomizer from your actual Spring AI version.
+// Sample illustrates the callback concept by connection name.
 @Configuration
 public class AsyncClientCustomization {
 
@@ -402,174 +402,174 @@ public class AsyncClientCustomization {
 }
 ```
 
-Chỉ tạo bean async nếu ứng dụng **thực sự dùng async client auto-config** và dependency hỗ trợ. Khi `spring.ai.mcp.client.type: SYNC`, customizer async có thể không được áp dụng. Ngược lại, customizer sync có thể không tác động đến một async client.
+Only create the async bean if the application **genuinely uses async client auto-config** and the dependency supports it. When `spring.ai.mcp.client.type: SYNC`, an async customizer may never run. Conversely, a sync customizer will not affect an async client.
 
-### 8.2. Đồng bộ và bất đồng bộ không phải transport
+### 8.2. Synchronous vs. asynchronous is not the transport
 
-| Khía cạnh | SYNC | ASYNC |
+| Aspect | SYNC | ASYNC |
 |---|---|---|
-| Cách gọi SDK | Thường chờ kết quả theo API đồng bộ | Thường trả kiểu phản ứng/bất đồng bộ |
-| Customizer | `McpSyncClientCustomizer` (nếu hỗ trợ) | `McpAsyncClientCustomizer` (nếu hỗ trợ) |
-| Transport | Có thể là stdio hoặc HTTP | Có thể là stdio hoặc HTTP |
-| Thích hợp | Logic nghiệp vụ đồng bộ, tích hợp `ChatClient` sync | Pipeline reactive và quản lý concurrency rõ |
-| Rủi ro | Blocking quá lâu, thread chờ | Sai context, hủy request và backpressure phức tạp |
+| SDK invocation style | Typically waits for results via blocking API | Typically returns reactive/async types |
+| Customizer | `McpSyncClientCustomizer` (if supported) | `McpAsyncClientCustomizer` (if supported) |
+| Transport | Can be stdio or HTTP | Can be stdio or HTTP |
+| Best suited for | Synchronous business logic, sync `ChatClient` integration | Reactive pipelines with explicit concurrency control |
+| Risk | Prolonged blocking, waiting threads | Context loss, complex cancellation and backpressure |
 
-**Không chạy logic blocking dài trên Reactor event loop** chỉ vì client/transport hoạt động bất đồng bộ. Mặt khác, nếu handler MCP Server dùng JDBC blocking, async client ở host **không tự làm backend nhanh hơn**.
+**Never run long blocking logic on the Reactor event loop** just because the client/transport is asynchronous. Conversely, if the MCP Server handler uses blocking JDBC, an async client on the host **does not automatically make the backend faster**.
 
-## 9. Những gì không nên đưa vào client customizer
+## 9. What should NOT be put into a client customizer
 
-Đây là phần quyết định khả năng vận hành an toàn.
+This section determines safe operability.
 
-### 9.1. Xác thực HTTP và token của từng người dùng
+### 9.1. HTTP authentication and per-user tokens
 
-Một MCP Client có thể được Spring quản lý dưới dạng bean dùng chung. Nếu customizer chạy lúc tạo bean và lưu token của người dùng A, request của người dùng B có nguy cơ sử dụng **sai principal/tenant**.
+An MCP Client may be managed by Spring as a shared bean. If a customizer runs at bean creation time and bakes in user A's token, user B's requests risk executing under the **wrong principal/tenant**.
 
-**Sai về thiết kế:**
+**Broken design:**
 
 ```text
-Tạo MCP Client singleton:
-    đọc access token từ request người dùng đầu tiên
-    giữ token đó trong spec
-    tái sử dụng client cho mọi người dùng
+Create singleton MCP Client:
+    read access token from first user's request
+    store that token inside spec
+    reuse client for all users
 ```
 
-**Hướng đúng:** tách các mối quan tâm:
+**Right approach:** separate concerns:
 
-1. Client customizer chọn đặc tính client-level ổn định cho từng connection.
-2. HTTP transport hoặc lớp bảo mật cấp credential theo danh tính/phiên được xác minh, theo API SDK hỗ trợ.
-3. MCP Server kiểm tra quyền ở mỗi `tools/call`, `resources/read` hoặc `prompts/get`.
-4. Nếu phải tạo client theo user/tenant, có registry có vòng đời rõ ràng, giới hạn tài nguyên và cleanup; không dùng chung session vô điều kiện.
-5. Token refresh phải hoạt động **sau khi client đã được tạo**, không chờ ứng dụng restart để lấy credential mới.
+1. The client customizer sets stable client-level properties per connection.
+2. The HTTP transport or security layer supplies credentials per verified identity/session, as supported by SDK APIs.
+3. The MCP Server enforces authorization on every `tools/call`, `resources/read`, or `prompts/get`.
+4. If per-user/per-tenant clients must be created, use a lifecycle-managed registry with resource bounds and cleanup; never share sessions unconditionally.
+5. Token refresh must work **after the client has been created**, without waiting for an application restart to pick up new credentials.
 
-Không giả định `requestTimeout` hoặc `clientInfo` có thể tự giải quyết `Authorization`, TLS hay OAuth. **Transport customization và security customization là lớp khác**.
+Do not assume `requestTimeout` or `clientInfo` can solve `Authorization`, TLS, or OAuth. **Transport customization and security customization belong to different layers**.
 
-### 9.2. Cấu hình TLS, proxy và HTTP headers
+### 9.2. TLS, proxies, and HTTP headers
 
-Các nhu cầu này thuộc lớp kết nối HTTP:
+These needs belong to the HTTP connection layer:
 
-| Nhu cầu | Nơi nên xử lý |
+| Need | Where it should be handled |
 |---|---|
-| Chọn MCP Server URL | Connection configuration |
+| Selecting the MCP Server URL | Connection configuration |
 | TLS certificates / truststore / mTLS | HTTP client/transport/security layer |
-| Proxy và connection pool | HTTP transport |
-| Header `Authorization` | Credential provider/HTTP interceptor bảo mật |
-| Xoay vòng OAuth token | Authentication client/token manager |
-| Thời gian chờ MCP request | Client spec/customizer nếu SDK hỗ trợ |
-| Thời gian chờ kết nối TCP/TLS | HTTP client/transport |
-| Chọn command và args cho stdio | Stdio transport configuration |
-| Giới hạn OS và sandbox của process | Triển khai/vận hành host và server |
+| Proxies and connection pools | HTTP transport |
+| `Authorization` header | Credential provider / secure HTTP interceptor |
+| OAuth token rotation | Authentication client / token manager |
+| MCP request timeout | Client spec/customizer if supported by SDK |
+| TCP/TLS connect timeout | HTTP client/transport |
+| Selecting command and args for stdio | Stdio transport configuration |
+| Process OS limits and sandboxing | Host and server deployment/operations |
 
-Với custom HTTP client factory, có thể cần tự xây transport và cung cấp cho MCP client. **Không cố dùng một property hoặc callback không tồn tại** chỉ vì customizer có thể thay đổi một số client options.
+With a custom HTTP client factory, you may need to construct the transport manually and pass it to the MCP client. **Do not try to force a non-existent property or callback** simply because a customizer can tweak a few client options.
 
-### 9.3. Tên kết nối không phải danh tính bảo mật
+### 9.3. Connection names are not security identities
 
-Connection name dễ bị nhầm với server identity. `orders-http` chỉ là nhãn cục bộ; một endpoint độc hại có thể tự nhận serverInfo name giống server thật. Phải xác minh endpoint TLS, credential, hạ tầng tin cậy và giới hạn truy cập mạng.
+Connection names are easy to confuse with server identity. `orders-http` is only a local label; a malicious endpoint can self-report the same `serverInfo.name` as a real server. Verify endpoints via TLS, credentials, trusted infrastructure, and network access controls.
 
-Không lấy mô tả tool nhận được từ server bên ngoài làm lý do **mặc định cấp thêm quyền** cho client, ví dụ quyền truy cập filesystem roots hay khả năng sampling.
+Never treat tool descriptions received from an external server as a reason to **grant extra permissions by default** to the client, such as filesystem roots or sampling capability.
 
-## 10. Tùy biến capabilities có kiểm soát
+## 10. Controlled capability customization
 
-Ngoài timeout, một client có thể **công bố capabilities** hoặc đăng ký handler tương ứng cho một số yêu cầu từ server. Đây là vùng cần thận trọng hơn việc thay thời gian chờ.
+Beyond timeouts, a client can **advertise capabilities** or register handlers for certain server-initiated requests. This area requires more caution than adjusting wait times.
 
 ### 10.1. Roots
 
-Trong một số phiên bản MCP, client có thể cung cấp thông tin về **roots** (phạm vi tài nguyên/thư mục mà server được gợi ý quan tâm). Đây **không phải** quyền OS tự động; MCP Server vẫn bị giới hạn bởi quyền process và kiến trúc truy cập.
+In some MCP versions, the client can provide information about **roots** (resource/directory scopes suggested for the server's attention). This is **not** an automatic OS permission; the MCP Server remains bounded by its process permissions and access architecture.
 
-Nếu host cung cấp root tới một server không đáng tin, có thể làm lộ đường dẫn hoặc cấu trúc nội bộ. Chỉ áp dụng khi có nhu cầu, đã xác minh server và chính sách dữ liệu:
+If the host shares roots with an untrusted server, it may leak internal paths or directory layouts. Apply only when needed and approved by server trust and data policies:
 
-- `policy-local` có thể được phép biết một thư mục tài liệu công khai đã được khoanh vùng.
-- `orders-http` không nên được cấp danh sách thư mục nội bộ chỉ để tra cứu đơn hàng.
+- `policy-local` might be allowed to see a scoped public documentation directory.
+- `orders-http` should never receive internal host directory lists just to look up orders.
 
-Việc hỗ trợ `roots` và chữ ký callback khác nhau theo phiên bản. Chỉ áp dụng thông qua API MCP Java SDK được xác nhận và test trên đúng transport.
+`roots` support and callback signatures vary by version. Apply only through verified MCP Java SDK APIs and test on the actual transport.
 
 ### 10.2. Sampling
 
-**Sampling** cho phép MCP Server (khi giao thức và client hỗ trợ) yêu cầu client/host thực hiện một tác vụ liên quan tới model. Bật sampling cho một server đồng nghĩa trao một quyền tương tác bổ sung cần kiểm soát.
+**Sampling** lets an MCP Server (when supported by protocol and client) ask the client/host to perform a model-related generation task. Enabling sampling for a server grants an extra interactive privilege that must be governed.
 
-Rủi ro cần xét:
+Risks to evaluate:
 
-- Server có thể tạo lời gọi làm tăng chi phí token.
-- Nội dung yêu cầu sampling có thể chứa dữ liệu nhạy cảm.
-- Prompt của server không được vượt ranh giới chính sách host.
-- Cần giới hạn model, quota, mức tin cậy và cơ chế phê duyệt.
+- The server could issue calls that inflate token costs.
+- Sampling requests could exfiltrate sensitive data.
+- Server prompts must never bypass host policy boundaries.
+- Model choice, quotas, trust levels, and approval workflows must be bounded.
 
-Vì vậy, ví dụ policy ở trên đặt `allowSampling = false` cho cả hai kết nối. Chỉ bật khi host thực sự triển khai handler an toàn, SDK hỗ trợ và có yêu cầu sản phẩm rõ ràng.
+That is why the policy example above sets `allowSampling = false` for both connections. Enable it only when the host implements a safe handler, the SDK supports it, and product requirements explicitly call for it.
 
-### 10.3. Elicitation và các yêu cầu hướng ngược
+### 10.3. Elicitation and reverse-direction requests
 
-Một số phiên bản MCP hỗ trợ **elicitation**: server yêu cầu người dùng cung cấp thông tin bổ sung thông qua client. Host cần kiểm soát giao diện xác nhận, dữ liệu nhạy cảm, loại yêu cầu và quyền. Không bật chỉ vì server tuyên bố hỗ trợ.
+Some MCP versions support **elicitation**: the server asks the user for additional information via the client. The host must control confirmation UIs, sensitive inputs, request types, and permissions. Never enable it just because the server claims support.
 
-**Nguyên tắc chung:** mỗi capability phía client là một năng lực mà MCP Server có thể khai thác trong phạm vi giao thức. Việc bật phải dựa trên **phạm vi được duyệt của từng kết nối**, không trên một cờ global tiện tay.
+**General rule:** every client-side capability is power an MCP Server can invoke within the protocol. Enabling one must rely on **the approved scope of each individual connection**, not a convenient global flag.
 
-## 11. Customizer và thời gian chờ: thiết kế thực tế
+## 11. Customizers and timeouts: practical design
 
-Đặt timeout theo connection cần xét cả **thời gian chờ của model**, **thời gian chờ MCP**, **thời gian xử lý tool** và **ngân sách của toàn HTTP request** mà người dùng đang đợi.
+Setting per-connection timeouts requires accounting for **model latency**, **MCP overhead**, **tool execution time**, and the **overall HTTP request budget** the user is waiting on.
 
-Giả sử một lượt `ChatClient` cần gọi model hai lần và MCP tool một lần:
+Suppose a single `ChatClient` turn calls the model twice and an MCP tool once:
 
 \[
 T_{\mathrm{total}}\approx T_{\mathrm{model1}} + T_{\mathrm{MCP}} + T_{\mathrm{tool}} + T_{\mathrm{model2}} + T_{\mathrm{other}}
 \]
 
-Ở đây `T_MCP` là phần trao đổi transport/protocol và `T_tool` là thời gian server thực thi nghiệp vụ. Khi thực hành đo, một số SDK tính timeout bao gồm cả thời gian thực thi tool; không cộng chồng một giới hạn hai lần nếu nó đã bao gồm nhau.
+Here `T_MCP` is transport/protocol exchange overhead and `T_tool` is server-side business execution time. When measuring in practice, some SDK timeouts already cover tool execution time; do not double-count limits that already nest inside one another.
 
-### 11.1. Ví dụ lựa chọn timeout minh họa
+### 11.1. Illustrative timeout choices
 
-| Connection | Tính chất | Timeout MCP request minh họa |
+| Connection | Characteristics | Illustrative MCP request timeout |
 |---|---|---:|
-| `policy-local` | Tài liệu nhỏ trên máy host | 3 giây |
-| `orders-http` | Đọc order service qua mạng nội bộ | 15 giây |
-| `analytics-http` | Tác vụ truy vấn có thể chậm hơn | 30 giây, nếu policy cho phép |
+| `policy-local` | Small docs on host machine | 3 seconds |
+| `orders-http` | Order service lookup over internal network | 15 seconds |
+| `analytics-http` | Queries that may run slower | 30 seconds, if policy permits |
 
-**Các giá trị chỉ minh họa.** Hãy dùng SLO, p95/p99, giới hạn proxy và thời gian xử lý backend để điều chỉnh. Không nên tăng timeout thành nhiều phút để che lỗi server, pool hoặc deadlock.
+**Values are illustrative only.** Tune using SLOs, p95/p99 metrics, proxy limits, and backend processing times. Do not raise timeouts to several minutes to hide server bugs, exhausted pools, or deadlocks.
 
-### 11.2. Timeout không bảo đảm hủy thao tác đã chạy
+### 11.2. Timeouts do not guarantee cancelling in-flight actions
 
-Nếu MCP Client timeout sau khi gửi `tools/call`, backend có thể vẫn đang xử lý. Với tool **chỉ đọc** và idempotent, retry giới hạn có thể phù hợp. Với tool tạo đơn hàng, hủy đơn hoặc thanh toán, timeout **không chứng minh thao tác chưa xảy ra**.
+If the MCP Client times out after sending `tools/call`, the backend may still be running. For **read-only**, idempotent tools, bounded retries may be fine. For tools creating orders, cancelling orders, or processing payments, a timeout **does not prove the action never occurred**.
 
-Cần:
-- Kiểm tra trạng thái nghiệp vụ trước khi retry.
-- Dùng idempotency key khi backend hỗ trợ.
-- Đặt giới hạn retry và backoff theo từng tool, không chỉ theo connection.
-- Trả trạng thái chưa xác minh nếu không có bằng chứng chắc chắn.
+You must:
+- Check business state before retrying.
+- Use idempotency keys when supported by the backend.
+- Set retry limits and backoff per tool, not merely per connection.
+- Return an unverified status if definitive evidence is absent.
 
-Customizer đặt `requestTimeout` **không thay cho** cơ chế idempotency ở backend.
+A customizer setting `requestTimeout` **does not replace** backend idempotency mechanisms.
 
-## 12. Vòng đời khi server lỗi và reconnect
+## 12. Lifecycle during server failures and reconnection
 
-Một MCP Client có thể được tạo thành công nhưng không hoàn tất được handshake do server tắt, sai transport hoặc credential lỗi. Cũng có thể kết nối thành công rồi mất phiên.
+An MCP Client may be instantiated cleanly yet fail to complete its handshake because the server is down, the transport is wrong, or credentials fail. Or it may connect successfully and later lose its session.
 
-### 12.1. Lỗi khi khởi tạo
+### 12.1. Initialization failures
 
-Các tình huống:
-- `policy-local` có JAR sai đường dẫn hoặc tiến trình thiếu quyền thực thi.
-- `orders-http` trỏ endpoint không tồn tại, TLS lỗi hoặc gateway từ chối token.
-- Client và server dùng phiên bản/transport không tương thích.
-- Server không công bố capability như host kỳ vọng.
+Scenarios:
+- `policy-local` has a bad JAR path or the process lacks execute permissions.
+- `orders-http` points to a non-existent endpoint, fails TLS, or the gateway rejects the token.
+- Client and server use incompatible versions/transports.
+- The server does not advertise capabilities expected by the host.
 
-Với Spring Boot auto-config, tùy cơ chế khởi tạo eager/lazy của phiên bản, **một connection lỗi có thể ảnh hưởng tới khởi động ứng dụng** hoặc chỉ gây lỗi khi được sử dụng. Đừng mặc định mọi phiên bản starter bỏ qua server không sẵn sàng. Kiểm tra hành vi thực trong integration test.
+With Spring Boot auto-config, depending on the version's eager/lazy initialization behavior, **a broken connection may fail application startup** or only surface when used. Do not assume every starter version silently skips unreachable servers. Verify actual behavior in integration tests.
 
-### 12.2. Reconnect
+### 12.2. Reconnection
 
-Khi `stdio` process chết, client có thể phải tạo transport/process mới và khởi tạo lại. Với Streamable HTTP, lỗi session hoặc server restart có thể đòi hỏi tạo session mới và khám phá lại capability. Việc reconnect do SDK/lifecycle manager hoặc code ứng dụng đảm trách tùy thiết lập.
+When a `stdio` process dies, the client may have to spawn a new transport/process and reinitialize. With Streamable HTTP, session errors or server restarts may require establishing a new session and rediscovering capabilities. Reconnection is handled by the SDK/lifecycle manager or application code depending on configuration.
 
-**Không giả định** customizer sẽ tự động chạy lại hoặc server capabilities giữ nguyên sau reconnect. Nếu client mới được tạo, policy theo connection phải áp dụng lại. Nếu chỉ nối lại transport, phải kiểm tra hành vi SDK để tránh dùng metadata/tool cache quá hạn.
+**Do not assume** the customizer automatically re-runs or server capabilities stay unchanged after reconnection. If a new client is created, per-connection policies must be reapplied. If only the transport reconnects, inspect SDK behavior to avoid serving stale metadata/tool caches.
 
-### 12.3. Caching tool catalog
+### 12.3. Caching tool catalogs
 
-MCP Client thường khám phá tool definitions qua `tools/list`. Khi server thay đổi danh mục, callback đã cache ở host có thể cũ. Nếu version hỗ trợ notification thay đổi danh mục, dùng cơ chế refresh thích hợp; nếu không, làm mới theo vòng đời/reconnect hoặc policy TTL.
+An MCP Client typically discovers tool definitions via `tools/list`. When a server updates its catalog, callbacks cached on the host may go stale. If your version supports catalog-change notifications, use the appropriate refresh mechanism; otherwise, refresh by lifecycle/reconnect or a TTL policy.
 
-Đặc biệt với `tools/list` có `nextCursor`, phải đọc hết các trang và không tái sử dụng cursor sai server/session. Customizer cho timeout **không tự xử lý** phân trang catalog.
+Especially when `tools/list` returns `nextCursor`, read every page and never reuse cursors across servers or sessions. A timeout customizer **does not handle** catalog pagination automatically.
 
-### 12.4. Shutdown đúng cách
+### 12.4. Clean shutdown
 
-Ứng dụng cần đóng MCP Clients, transport HTTP hoặc tiến trình con khi Spring context dừng, tránh rò rỉ connection/process. Khi có client tạo thủ công theo user/tenant, cần explicit ownership và thời điểm cleanup. Không tạo client mới cho mỗi request mà không giới hạn số lượng.
+The application must close MCP Clients, HTTP transports, and child processes when the Spring context stops to prevent connection/process leaks. For manually created per-user/per-tenant clients, maintain explicit ownership and cleanup timing. Never spawn a new client per request without an upper bound.
 
-## 13. Tích hợp các MCP Client với ChatClient
+## 13. Integrating MCP Clients with ChatClient
 
-Tùy biến kết nối không đồng nghĩa tất cả tools từ mọi server đều phải được đưa cho model. `ChatClient` có thể nhận tool callbacks từ MCP Client integration, nhưng host phải **chọn callback theo nghiệp vụ và quyền**.
+Customizing connections does not mean every tool from every server belongs in the model's context. `ChatClient` can consume tool callbacks from MCP Client integration, but the host must **select callbacks by business purpose and permissions**.
 
-### 13.1. Ví dụ tích hợp
+### 13.1. Integration example
 
 ```java
 package example.assistant;
@@ -589,8 +589,8 @@ public class AssistantConfiguration {
 
         return builder
             .defaultSystem(
-                "Chỉ sử dụng công cụ được phép; "
-                + "không bịa dữ liệu nếu MCP Server lỗi."
+                "Only use authorized tools; "
+                + "do not fabricate data if the MCP Server fails."
             )
             .defaultToolCallbacks(approvedMcpTools)
             .build();
@@ -598,73 +598,73 @@ public class AssistantConfiguration {
 }
 ```
 
-Đoạn này **giả định** `approvedMcpTools` đã được ứng dụng lựa chọn từ những client/connection hợp lệ, hoặc có qualifier tương ứng. Nếu auto-config tạo nhiều provider, phải tránh inject mơ hồ. Việc lấy **tất cả tool** từ một provider chung có thể không phù hợp nếu người dùng có quyền khác nhau.
+This snippet **assumes** `approvedMcpTools` has already been selected by the application from valid clients/connections or via a qualifier. If auto-config creates multiple providers, avoid ambiguous injection. Pulling **all tools** from one shared provider may be inappropriate when users have different privileges.
 
-### 13.2. Xung đột tên tool
+### 13.2. Tool name collisions
 
-Hai MCP Server có thể cùng công bố `search`. Nếu host gộp callbacks vào một mô hình và chỉ phân biệt theo tên tool, có thể xảy ra xung đột hoặc gọi sai server.
+Two MCP Servers may both expose `search`. If the host merges callbacks into one model and distinguishes tools only by name, collisions or wrong-server invocations can happen.
 
-Chính sách cần có:
+Required policies:
 
-1. Sử dụng tên công cụ rõ ý nghĩa như `lookup_order`, `search_policy`.
-2. Dùng namespace/alias theo cơ chế Spring AI MCP integration **thực sự hỗ trợ**.
-3. Lọc tool dựa trên connection nguồn và quyền user.
-4. Không đổi tên schema ở host mà quên cập nhật adapter ánh xạ `tools/call` sang tên gốc trên server.
-5. Kiểm thử cùng lúc hai connection có tool trùng tên để phát hiện xung đột từ khởi tạo.
+1. Use descriptive tool names such as `lookup_order`, `search_policy`.
+2. Apply namespacing/aliasing via mechanisms **genuinely supported** by Spring AI MCP integration.
+3. Filter tools based on source connection and user permissions.
+4. Never rename a schema on the host while forgetting to keep the adapter mapping `tools/call` back to the original server name.
+5. Test two connections with colliding tool names together to catch conflicts at initialization.
 
-Customizer không mặc nhiên có trách nhiệm hoặc khả năng đổi tên tool; việc này thuộc lớp **tool discovery/adapter**.
+A customizer is not inherently responsible for or capable of renaming tools; that belongs to the **tool discovery/adapter** layer.
 
-### 13.3. Resources và prompts đi qua API khác
+### 13.3. Resources and prompts use different APIs
 
-Một server `policy-local` có thể chỉ công bố resources/prompts, không có tools. Đưa `ToolCallbackProvider` của nó vào `ChatClient` không tự nạp tài liệu hay prompt. Host cần chủ động gọi:
+A `policy-local` server might expose only resources/prompts and zero tools. Wiring its `ToolCallbackProvider` into `ChatClient` does not automatically load documents or prompts. The host must explicitly invoke:
 
-- `resources/list` / `resources/read` để lấy dữ liệu.
-- `prompts/list` / `prompts/get` để lấy mẫu prompt.
-- `tools/list` / `tools/call` cho công cụ.
+- `resources/list` / `resources/read` to fetch data.
+- `prompts/list` / `prompts/get` to fetch prompt templates.
+- `tools/list` / `tools/call` for tools.
 
-Mỗi nhóm có thể cần timeout, cache và quyền riêng; việc đó không thay đổi yêu cầu customizer phải áp dụng đúng connection.
+Each group may need its own timeouts, caching, and authorization; none of that changes the need for customizers to target the right connection.
 
-## 14. Bảo mật khi tùy biến nhiều kết nối
+## 14. Security when customizing multiple connections
 
-### 14.1. Phân tầng kiểm soát
+### 14.1. Layered controls
 
-| Tầng | Ví dụ kiểm soát |
+| Layer | Example controls |
 |---|---|
-| Cấu hình connection | URL/command nằm trong allowlist, không cho model chọn endpoint tùy ý |
-| Transport | TLS, certificate, OAuth, proxy, sandbox của `stdio` |
-| Client customizer | Timeout và capability phía client theo connection |
-| Host | Chọn tools/resources/prompts theo mục đích, quyền người dùng |
-| MCP Server | Xác thực, phân quyền tool/resource theo user/tenant, kiểm tra tham số |
-| Nghiệp vụ | Idempotency, transaction, audit, validation |
-| Logging | Không xuất API key/token, nội dung riêng tư hoặc bí mật |
+| Connection config | URLs/commands restricted to an allowlist; model cannot pick arbitrary endpoints |
+| Transport | TLS, certificates, OAuth, proxies, `stdio` sandboxing |
+| Client customizer | Per-connection timeouts and client-side capabilities |
+| Host | Select tools/resources/prompts by purpose and user permissions |
+| MCP Server | Authentication, tool/resource authorization per user/tenant, parameter checks |
+| Business logic | Idempotency, transactions, audit, validation |
+| Logging | Never emit API keys/tokens, private payloads, or secrets |
 
-Tên connection chỉ là **nhãn**. Đừng cấp quyền cao hơn cho một endpoint chỉ vì cấu hình gọi nó là `trusted-server`. Identity cần được xác minh ở lớp kết nối/bảo mật.
+A connection name is just a **label**. Never grant higher privileges to an endpoint merely because configuration calls it `trusted-server`. Identity must be verified at the connection/security layer.
 
-### 14.2. Thông tin từ MCP Server là dữ liệu bên ngoài
+### 14.2. Information from an MCP Server is external data
 
-Mô tả tool, resource hoặc prompt do server cung cấp có thể chứa chỉ dẫn độc hại. Một server mới được thêm vào cấu hình không tự động đáng tin để:
-- Yêu cầu host bật sampling hay roots.
-- Gửi dữ liệu riêng tư tới một model provider.
-- Gọi tool có tác dụng phụ mà người dùng chưa cho phép.
-- Tự viết lại system message của `ChatClient`.
+Tool, resource, or prompt descriptions supplied by a server may contain malicious instructions. Adding a new server to config does not automatically make it trusted to:
+- Ask the host to enable sampling or roots.
+- Exfiltrate private data to a model provider.
+- Invoke side-effecting tools without user consent.
+- Rewrite `ChatClient`'s system message.
 
-Host phải giữ ranh giới tin cậy và chính sách của ứng dụng. **Customizer không phải lớp bảo vệ prompt injection**; nó chỉ điều chỉnh client spec theo API khả dụng.
+The host must enforce trust boundaries and application policy. **A customizer is not a prompt-injection defense layer**; it only tunes the client spec via available APIs.
 
-### 14.3. Quản lý secret theo từng connection
+### 14.3. Managing secrets per connection
 
-Ví dụ:
-- `OPENAI_API_KEY` được cấp cho model provider ở host.
-- `ORDERS_MCP_TOKEN` cấp cho remote HTTP MCP Server.
-- `POLICY_MCP_JAR_PATH` là đường dẫn executable, không phải secret nhưng cần kiểm soát integrity.
-- Nếu local server cần secret riêng, chỉ cấp biến môi trường tối thiểu cho child process.
+Example:
+- `OPENAI_API_KEY` is supplied to the host's model provider.
+- `ORDERS_MCP_TOKEN` is supplied for the remote HTTP MCP Server.
+- `POLICY_MCP_JAR_PATH` is an executable path—not a secret, but requires integrity controls.
+- If a local server needs its own secret, pass only minimal environment variables to the child process.
 
-Không sao chép token remote sang môi trường của `stdio` server nếu nó không cần. Không gắn bí mật vào `clientInfo` hoặc log customizer.
+Never copy a remote token into a `stdio` server's environment if it does not need it. Never embed secrets in `clientInfo` or customizer logs.
 
-## 15. Kiểm thử customizer theo từng kết nối
+## 15. Testing per-connection customizers
 
-### 15.1. Unit test chính sách không cần MCP Server
+### 15.1. Unit-testing policies without an MCP Server
 
-Vì `McpConnectionPolicies` là Java thuần, có thể kiểm tra với JUnit mà không khởi động cả Spring context:
+Because `McpConnectionPolicies` is plain Java, you can test it with JUnit without booting the full Spring context:
 
 ```java
 package example.client;
@@ -701,141 +701,141 @@ class McpConnectionPoliciesTest {
 }
 ```
 
-Unit test này chứng minh **mapping policy** đúng, chưa chứng minh starter đã **gọi customizer với connection name như dự kiến**.
+This unit test proves the **policy mapping** is right, not that the starter actually **invoked the customizer with the expected connection name**.
 
-### 15.2. Integration test auto-configuration
+### 15.2. Auto-configuration integration tests
 
-Khi chạy ứng dụng test, kiểm tra:
+When running the test application, verify:
 
-1. Có đúng số connection/client mong muốn.
-2. Customizer sync được gọi cho `policy-local` và `orders-http` ở mode SYNC.
-3. Mỗi spec nhận timeout khác nhau theo policy.
-4. Không có bean customizer async bị áp sai cho sync.
-5. Server nhận đúng client metadata/capability nếu các tính năng này được cấu hình.
-6. Một connection không tồn tại hoặc lỗi TLS trả lỗi rõ, không lấy dữ liệu từ connection khác.
-7. Client có thể `tools/list` / `resources/list` qua đúng transport và tên connection.
-8. Nếu server đổi tool danh mục, client refresh đúng theo SDK/flow.
-9. Khi Spring context đóng, process `stdio` và HTTP transport được dọn dẹp.
-10. Không lộ secret khi log debug cấu hình.
+1. The expected number of connections/clients exist.
+2. The sync customizer is invoked for `policy-local` and `orders-http` in SYNC mode.
+3. Each spec receives its distinct timeout per policy.
+4. No async customizer bean is misapplied to sync clients.
+5. The server receives expected client metadata/capabilities if configured.
+6. A non-existent connection or TLS failure surfaces a clear error rather than pulling data from another connection.
+7. Clients can run `tools/list` / `resources/list` over the right transport and connection name.
+8. When the server updates its tool catalog, the client refreshes per SDK/flow.
+9. When the Spring context closes, `stdio` processes and HTTP transports are cleaned up.
+10. Config debug logs leak no secrets.
 
-Có thể tạo một **MCP Server giả lập** tại local cho từng loại transport. Không dùng endpoint production để test retry hoặc lỗi mạng.
+You can run a local **simulated MCP Server** per transport type. Never test retries or network faults against production endpoints.
 
-### 15.3. Ma trận kiểm thử thực tế
+### 15.3. Practical test matrix
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected outcome |
 |---|---|---|
-| C01 | Chỉ khai báo `policy-local` | Client lấy policy 3 giây theo chính sách |
-| C02 | Chỉ khai báo `orders-http` | Client lấy policy 15 giây theo chính sách |
-| C03 | Có cả hai connection | Đúng hai policy, không áp chéo |
-| C04 | Dùng `type: SYNC` | Chỉ customizer dành cho sync được áp dụng nếu auto-config thiết kế vậy |
-| C05 | Chuyển `type: ASYNC` bằng bản hỗ trợ | Dùng customizer async tương ứng; không bỏ qua callback |
-| C06 | Đổi connection name trong YAML | Phát hiện policy bị miss hoặc áp default theo thiết kế |
-| C07 | HTTP token hết hạn | Cơ chế auth/transport xử lý; không lộ token |
-| C08 | Đặt sai đường dẫn `stdio` JAR | Lỗi khởi tạo được phản ánh rõ |
-| C09 | HTTP endpoint trả `401`/`403` | Phân biệt xác thực/quyền với timeout |
-| C10 | Remote server phản hồi chậm | Request timeout theo connection; host xử lý lỗi có kiểm soát |
-| C11 | Remote MCP Server restart / mất session | Reinitialize/discovery thích hợp, không dùng cache sai |
-| C12 | Hai server có cùng tool name | Host phát hiện xung đột và chọn cách ánh xạ đúng |
-| C13 | `tools/list` có `nextCursor` | Client duyệt đủ trang |
-| C14 | User A/B dùng cùng host | Không lẫn principal/access token/tenant |
-| C15 | Tool có tác dụng phụ timeout | Không retry gây thao tác trùng |
-| C16 | Server yêu cầu sampling/roots trái chính sách | Host không cấp capability ngoài phạm vi được duyệt |
-| C17 | Shutdown application | Process, session, HTTP client được giải phóng |
-| C18 | Nâng cấp Spring AI/MCP SDK | Tham số customizer và contract vận hành vẫn phù hợp |
+| C01 | Declare only `policy-local` | Client receives 3-second timeout per policy |
+| C02 | Declare only `orders-http` | Client receives 15-second timeout per policy |
+| C03 | Both connections present | Exact two policies applied with no cross-talk |
+| C04 | Using `type: SYNC` | Only sync customizer applies if auto-config is designed that way |
+| C05 | Switch to `type: ASYNC` on supporting version | Corresponding async customizer runs; callback not skipped |
+| C06 | Rename connection in YAML | Detects missing policy or applies default per design |
+| C07 | HTTP token expired | Auth/transport mechanism handles it; token not leaked |
+| C08 | Wrong `stdio` JAR path | Startup/init error surfaced clearly |
+| C09 | HTTP endpoint returns `401`/`403` | Auth/permission failure distinguished from timeout |
+| C10 | Remote server responds slowly | Per-connection request timeout triggers; host handles error cleanly |
+| C11 | Remote MCP Server restarts / loses session | Reinitializes/rediscovers appropriately; no stale cache |
+| C12 | Two servers share a tool name | Host detects conflict and applies right mapping |
+| C13 | `tools/list` returns `nextCursor` | Client traverses all pages |
+| C14 | User A and B share host | No mixed principals, access tokens, or tenants |
+| C15 | Side-effecting tool times out | No retry causing duplicate execution |
+| C16 | Server requests sampling/roots against policy | Host refuses capabilities outside approved scope |
+| C17 | Application shutdown | Processes, sessions, and HTTP clients released |
+| C18 | Spring AI/MCP SDK upgrade | Customizer parameters and operational contracts still match |
 
-### 15.4. Quan sát thời gian thực
+### 15.4. Real-time observability
 
-Nên log những thông tin **không chứa bí mật**:
-- Connection name logic, transport, model hệ thống (nếu liên quan).
-- Thời gian khởi tạo, kết quả discovery, timeout đã chọn.
-- Số lần gọi `tools/call`, `resources/read`, `prompts/get` theo connection.
-- Độ trễ p50/p95/p99, timeout rate, reconnect count và lỗi protocol.
-- Correlation ID để nối câu hỏi người dùng tới các lần gọi model/MCP.
+Log **non-secret** diagnostics:
+- Logical connection name, transport, and system model (if relevant).
+- Initialization duration, discovery result, and chosen timeout.
+- Invocation counts of `tools/call`, `resources/read`, `prompts/get` per connection.
+- p50/p95/p99 latency, timeout rate, reconnect count, and protocol errors.
+- Correlation ID linking a user question to model/MCP calls.
 
-Không ghi token, HTTP Authorization header, password, private resource contents hoặc thông tin người dùng chưa được phép vào log. Một cái tên như `orders-http` có thể ghi log, nhưng với tên connection chứa định danh nhạy cảm vẫn cần chính sách che.
+Never write tokens, HTTP `Authorization` headers, passwords, private resource contents, or unauthorized user data into logs. A name like `orders-http` is safe to log, whereas connection names embedding sensitive identifiers require masking policies.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-### 16.1. Đặt một timeout cho mọi server
+### 16.1. Using one timeout for every server
 
-Một giá trị global có thể không phù hợp với cả `stdio` và HTTP. Customizer theo connection giúp đặt giới hạn riêng, nhưng phải dựa trên đo đạc và ngân sách request.
+A single global value rarely fits both `stdio` and HTTP. Per-connection customizers establish tailored bounds, though they must still be grounded in measurements and request budgets.
 
-### 16.2. Cố cấu hình HTTP Authorization bằng clientInfo
+### 16.2. Trying to configure HTTP Authorization via clientInfo
 
-`clientInfo` là metadata mô tả client, không phải credential. Truyền API key qua metadata hoặc description có thể làm lộ bí mật và **không chứng minh quyền**. Dùng security/transport layer.
+`clientInfo` is descriptive client metadata, not a credential. Passing API keys in metadata or descriptions leaks secrets and **proves no authorization**. Use the security/transport layer.
 
-### 16.3. Tin rằng tên config luôn bằng serverInfo name
+### 16.3. Assuming config names always equal serverInfo names
 
-Có thể khác nhau. Trước khi áp một policy, cần biết customizer nhận **connection name từ registry nào**, không so sánh với tên do remote server tự khai và coi là đáng tin.
+They can differ. Before applying a policy, verify **which registry connection name** the customizer receives, instead of comparing against the self-reported remote server name and trusting it.
 
-### 16.4. Bật sampling/roots cho mọi connection
+### 16.4. Enabling sampling/roots for every connection
 
-Capability này mở rộng quyền trao đổi của MCP Server với host. Chỉ bật theo connection đã được đánh giá và handler đã được kiểm soát.
+These capabilities expand how an MCP Server can interact with the host. Enable them only for evaluated connections with controlled handlers.
 
-### 16.5. Áp customizer sync cho một ứng dụng async
+### 16.5. Applying a sync customizer to an async application
 
-Bean `McpSyncClientCustomizer` có thể không tác động khi đang dùng async client. Kiểm tra `type` thực tế và điều kiện auto-config của phiên bản.
+An `McpSyncClientCustomizer` bean may have no effect when running async clients. Verify the active `type` and your version's auto-config conditions.
 
-### 16.6. Tạo customizer nhiều nơi không kiểm soát thứ tự
+### 16.6. Scattering customizers with uncontrolled ordering
 
-Nếu hai customizer cùng sửa `requestTimeout`, kết quả phụ thuộc quy tắc áp dụng của starter và thứ tự bean. Nên có một đầu mối chính sách hoặc dùng thứ tự được framework hỗ trợ và test rõ ràng. Không dựa vào thứ tự tình cờ của classpath.
+If two customizers both mutate `requestTimeout`, the winner depends on starter rules and bean ordering. Keep one policy source of truth or use explicit framework-supported ordering and test it—never rely on accidental classpath order.
 
-### 16.7. Cho rằng request timeout có nghĩa server đã dừng xử lý
+### 16.7. Assuming a request timeout means the server stopped processing
 
-Không chắc. Đặc biệt với `tools/call` có tác dụng phụ, timeout có thể xảy ra **sau khi backend hoàn tất**, nên cần idempotency và kiểm tra trạng thái nghiệp vụ.
+Not guaranteed. Especially for side-effecting `tools/call` operations, timeouts can happen **after the backend already committed**, requiring idempotency and business-state checks.
 
-### 16.8. Biến customizer thành lớp policy theo người dùng
+### 16.8. Turning the customizer into a per-user policy layer
 
-Customizer thường tạo cấu hình **cho client connection**, không phải **cho request user**. Nếu principal/token/tenant thay đổi theo user, phải xử lý bằng lớp bảo mật, context propagation hoặc client registry theo identity; không lưu context một người vào singleton.
+Customizers normally configure **client connections**, not **user requests**. Whenever principal, token, or tenant varies by user, handle it via security layers, context propagation, or identity-scoped client registries—never store one user's context in a singleton.
 
-## 17. Bài thực hành: chính sách riêng cho ba MCP Server
+## 17. Hands-on exercise: dedicated policies for three MCP Servers
 
-**Bối cảnh:** một ứng dụng Spring AI dùng `ChatClient` để hỗ trợ doanh nghiệp. Host cần kết nối:
+**Scenario:** A Spring AI application uses `ChatClient` for enterprise support. The host must connect to:
 
-1. `policy-local`: MCP Server `stdio` cung cấp tài liệu công khai, phản hồi nhanh.
-2. `orders-http`: MCP Server Streamable HTTP tra cứu đơn hàng, yêu cầu quyền theo user/tenant.
-3. `analytics-http`: MCP Server Streamable HTTP trả số liệu tổng hợp, có thể chạy truy vấn chậm hơn.
+1. `policy-local`: `stdio` MCP Server providing public documentation, fast responses.
+2. `orders-http`: Streamable HTTP MCP Server for order lookups, requiring per-user/per-tenant authorization.
+3. `analytics-http`: Streamable HTTP MCP Server returning aggregated metrics, where queries may run slower.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Khai báo connection có tên rõ ràng và endpoint/executable từ biến môi trường.
-2. Tạo một `McpConnectionPolicies` ánh xạ timeout ví dụ `3s`, `15s` và `30s`, không bật sampling/roots cho các connection chưa phê duyệt.
-3. Viết bean `McpSyncClientCustomizer` trong ứng dụng sync; nếu chọn async, dùng `McpAsyncClientCustomizer` tương ứng.
-4. Phân biệt những thuộc tính customizer thực sự cấu hình được ở client spec và những thuộc tính phải đặt ở HTTP transport/secret manager.
-5. Chạy thử MCP Server local và server remote giả lập; xác nhận mỗi connection được áp timeout đúng.
-6. Dùng MCP Client khám phá `tools/list`, `resources/list` hoặc `prompts/list` theo capability server.
-7. Cung cấp cho `ChatClient` chỉ những tool callbacks hợp lệ của user; không tự đưa tài liệu/prompt vào model nếu chưa đọc/kiểm tra.
-8. Mô phỏng remote server không kết nối, sai token, timeout, mất session, xung đột tên tool và tắt ứng dụng.
-9. Thiết kế cơ chế đảm bảo token theo user không bị dùng chéo, và retry tool có tác dụng phụ không tạo thao tác lặp.
-10. Lưu báo cáo thử nghiệm: mapping name → policy, độ trễ p95, lỗi, trạng thái cleanup và những khác biệt API phụ thuộc phiên bản SDK.
+1. Declare clearly named connections with endpoints/executables supplied from environment variables.
+2. Create an `McpConnectionPolicies` mapping illustrative timeouts of `3s`, `15s`, and `30s`, keeping sampling/roots disabled for unapproved connections.
+3. Write an `McpSyncClientCustomizer` bean for a sync app; if choosing async, use `McpAsyncClientCustomizer` accordingly.
+4. Distinguish properties the customizer actually configures on the client spec from properties that belong in HTTP transport or secret managers.
+5. Run a local MCP Server and simulated remote servers; confirm each connection receives its expected timeout.
+6. Use the MCP Client to discover `tools/list`, `resources/list`, or `prompts/list` based on server capabilities.
+7. Supply `ChatClient` with only the user's valid tool callbacks; do not inject documents or prompts into the model without reading and inspecting them first.
+8. Simulate an unreachable remote server, bad token, timeout, lost session, tool name collision, and application shutdown.
+9. Design safeguards ensuring per-user tokens never leak across requests and retrying side-effecting tools never creates duplicate actions.
+10. Save a test report: name → policy mapping, p95 latency, errors, cleanup status, and SDK version-dependent API differences.
 
-**Tiêu chí hoàn thành:** từng client nhận policy riêng có thể kiểm chứng; cấu hình giao thức/transport đúng vai trò; không có bí mật trong mã nguồn/log; host không cấp công cụ ngoài quyền; mất kết nối được phản ánh trung thực; vòng đời client/process được giải phóng đúng cách.
+**Acceptance criteria:** each client verifiably receives its own policy; protocol/transport settings stay in their proper layers; no secrets appear in source code or logs; the host exposes no unauthorized tools; disconnects are reported honestly; client/process lifecycles clean up properly.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-deployment checklist
 
-- [ ] Tên connection ổn định, khác nhau và có mapping policy rõ ràng.
-- [ ] Dùng Spring AI MCP Client starter/BOM tương thích với MCP Java SDK.
-- [ ] Xác định dùng `SYNC` hay `ASYNC`; đăng ký customizer đúng loại.
-- [ ] Xác minh chữ ký và package customizer của **phiên bản thực tế**.
-- [ ] Có timeout riêng theo connection và ngưỡng tổng cho người dùng.
-- [ ] Phân biệt timeout client với TCP/TLS/proxy timeout ở transport.
-- [ ] Không đặt token người dùng trong client singleton hoặc `clientInfo`.
-- [ ] Cấu hình HTTPS/stdio executable và quyền process với nguyên tắc quyền tối thiểu.
-- [ ] Không bật sampling, roots hoặc elicitation ngoài phạm vi được duyệt.
-- [ ] Duyệt đủ trang danh mục MCP, xử lý reconnect/session/cache.
-- [ ] Chọn tool callback theo connection và quyền; kiểm tra trùng tên tool.
-- [ ] Xử lý lỗi không bịa kết quả, retry có giới hạn, idempotency cho thao tác có tác dụng phụ.
-- [ ] Kiểm thử shutdown giải phóng process, session và kết nối.
-- [ ] Log correlation ID/metric theo connection nhưng không lộ bí mật.
+- [ ] Connection names are stable, distinct, and mapped clearly to policies.
+- [ ] Spring AI MCP Client starter/BOM matches the MCP Java SDK version.
+- [ ] `SYNC` vs. `ASYNC` is decided; matching customizer bean type is registered.
+- [ ] Customizer signature and package are verified against the **actual installed version**.
+- [ ] Per-connection timeouts and overall user request budgets are defined.
+- [ ] Client timeouts are distinguished from transport TCP/TLS/proxy timeouts.
+- [ ] User tokens are never stored in singleton clients or `clientInfo`.
+- [ ] HTTPS/`stdio` executables and process permissions follow least privilege.
+- [ ] Sampling, roots, and elicitation stay disabled outside approved scopes.
+- [ ] MCP catalog pagination, reconnection, sessions, and caches are handled properly.
+- [ ] Tool callbacks are filtered by connection and permissions; duplicate tool names checked.
+- [ ] Errors never fabricate results; bounded retries and idempotency protect side-effecting operations.
+- [ ] Shutdown tests verify processes, sessions, and connections are released.
+- [ ] Correlation IDs and per-connection metrics are logged without leaking secrets.
 
-## 19. Tổng kết
+## 19. Summary
 
-- **MCP Client customizer** cho phép điều chỉnh **client spec tại lúc xây dựng**, với chính sách có thể khác nhau cho từng connection mà Spring AI quản lý.
-- `McpSyncClientCustomizer` và `McpAsyncClientCustomizer` là hai hướng mở rộng cần dùng **đúng loại client** và đúng phiên bản starter.
-- Tên kết nối trong ứng dụng là khóa hữu ích để tra policy; nó **không phải** danh tính bảo mật của MCP Server và không nhất thiết trùng `serverInfo.name`.
-- **Client-level timeout/capabilities** khác với **transport-level TLS/OAuth/proxy/stdio command**. Không cố dùng customizer để thay mọi tầng.
-- Customizer thường không chạy mỗi request và không phù hợp để chứa access token hoặc principal riêng của người dùng.
-- Khi nhiều MCP Server cùng công bố tools, host phải quản lý **quyền, tên công cụ, cache và lỗi từng kết nối** trước khi đưa callback vào `ChatClient`.
-- Đo p95/p99, kiểm thử server lỗi, sai credential, reconnect, timeout và cleanup để chứng minh customizer tạo ra hành vi đúng trong vận hành.
+- **MCP Client customizers** adjust **the client spec at build time**, enabling distinct policies per Spring AI-managed connection.
+- `McpSyncClientCustomizer` and `McpAsyncClientCustomizer` are two extension points that must match **the active client type** and starter version.
+- An application connection name is a useful policy lookup key; it is **not** the MCP Server's security identity and does not necessarily match `serverInfo.name`.
+- **Client-level timeouts/capabilities** differ from **transport-level TLS/OAuth/proxy/`stdio` commands**. Never try to make a customizer handle every layer.
+- Customizers generally do not run per request and are unsuitable for holding per-user access tokens or principals.
+- When multiple MCP Servers expose tools, the host must manage **permissions, tool names, caching, and errors per connection** before passing callbacks to `ChatClient`.
+- Measure p95/p99 latency and test server failures, bad credentials, reconnection, timeouts, and cleanup to prove the customizer delivers reliable operational behavior.
 
-**Câu hỏi tự kiểm tra:** Trong một ứng dụng có `policy-local` và `orders-http`, bạn đặt customizer timeout 3 giây cho `policy-local` và 15 giây cho `orders-http`. Sau đó hai người dùng truy cập `orders-http` nhưng nhận dữ liệu chéo tenant. Có nên sửa timeout customizer để giải quyết? **Không.** Timeout chỉ giới hạn thời gian chờ, không kiểm tra danh tính. Cần xem lại cơ chế xác thực/token theo request, truyền principal tới backend, kiểm tra quyền ở MCP Server và chính sách chia sẻ client/session giữa người dùng.
+**Self-check question:** In an application with `policy-local` and `orders-http`, you configure customizer timeouts of 3 seconds for `policy-local` and 15 seconds for `orders-http`. Later, two users access `orders-http` and receive cross-tenant data. Should you fix this by adjusting the timeout customizer? **No.** Timeouts only bound wait duration; they do not verify identity. Review per-request authentication/token handling, principal propagation to the backend, authorization checks on the MCP Server, and client/session sharing policies across users.

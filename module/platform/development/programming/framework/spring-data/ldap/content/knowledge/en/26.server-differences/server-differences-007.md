@@ -1,35 +1,35 @@
-# Giới hạn kích thước kết quả và đọc thuộc tính nhóm nhiều giá trị
+# Result Size Limits and Reading Multi-Valued Group Attributes
 
-Khi chuyển một ứng dụng Spring Data LDAP từ directory thử nghiệm sang **OpenLDAP** hoặc **Microsoft Active Directory (AD DS)**, truy vấn thành viên nhóm có thể gặp một hiện tượng khó nhận biết: API tìm được **một entry nhóm** nhưng danh sách `member` trả về chỉ chứa **một phần** thành viên. Đồng thời, một truy vấn liệt kê nhiều nhóm có thể bị giới hạn số **entry** trước khi kịp đi hết danh sách.
+When migrating a Spring Data LDAP application from a test directory to **OpenLDAP** or **Microsoft Active Directory (AD DS)**, querying group memberships can exhibit a subtle issue: the API finds **one group entry**, yet the returned `member` list contains only a **subset** of members. At the same time, a query listing many groups may be truncated at a maximum number of **entries** before reaching the end of the list.
 
-Đây là **hai loại giới hạn khác nhau**, đòi hỏi hai cách giải quyết khác nhau:
+These are **two separate limits**, requiring two separate solutions:
 
-- **Giới hạn số entry của LDAP Search**: dùng filter/base/scope phù hợp, điều chỉnh `countLimit` và khi cần thì dùng **Simple Paged Results Control** (RFC 2696).
-- **Giới hạn số giá trị trong một thuộc tính đa trị**: đặc biệt với Active Directory, dùng **range retrieval** qua tên thuộc tính như `member;range=0-999`, đọc tiếp cho tới khi server trả dấu `*` ở khoảng cuối.
+- **LDAP Search entry limit**: use an appropriate filter/base/scope, tune `countLimit`, and when needed use the **Simple Paged Results Control** (RFC 2696).
+- **Limit on values inside a single multi-valued attribute**: especially with Active Directory, use **range retrieval** via attribute descriptions like `member;range=0-999`, reading sequentially until the server returns `*` in the final range.
 
-Tăng `countLimit` hoặc bật phân trang Search **không khiến AD tự trả hết hàng nghìn giá trị `member` trong một entry**. Ngược lại, đọc đủ một nhóm lớn bằng `member;range` **không tự phân trang danh sách hàng nghìn entry nhóm**.
+Increasing `countLimit` or enabling Search paging **will not make AD return thousands of `member` values inside a single entry**. Conversely, reading one large group with `member;range` **does not paginate a search returning thousands of group entries**.
 
-Bài thuộc chương **Khác biệt máy chủ** của mô-đun `SPRING_DATA_LDAP`, sử dụng Spring LDAP `LdapTemplate`, Spring Data LDAP repository/ODM, JNDI, DN, `objectClass`, schema, bộ lọc an toàn và kiểm thử với directory để xây một giải pháp đúng và có thể đối soát.
+This lesson belongs to the **Server Differences** chapter of the `SPRING_DATA_LDAP` module and uses Spring LDAP `LdapTemplate`, Spring Data LDAP repositories/ODM, JNDI, DNs, `objectClass`, schemas, safe filters, and directory testing to build a correct, auditable solution.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Search result entry**, **giá trị của một LDAP attribute** và **kích thước dữ liệu truyền qua mạng**.
-2. Hiểu `sizeLimit`/`countLimit`, `timeLimit` và giới hạn quản trị của server.
-3. Giải thích vì sao AD DS thường có chính sách **`MaxPageSize`** và **`MaxValRange`** riêng.
-4. Phân biệt **LDAP paging** với **AD range retrieval**, tránh sử dụng sai control/attribute.
-5. Đọc đúng attribute ID động `member;range=low-high` và `member;range=low-*`.
-6. Viết Java/JNDI qua `ContextSource` để đọc các range của một nhóm lớn, đóng context và giới hạn tài nguyên.
-7. Xác định sự khác nhau giữa đọc `groupOfNames.member` ở OpenLDAP và đọc `group.member` ở AD.
-8. Biết khi nào chỉ nên **Search kiểm tra một thành viên** thay vì tải toàn bộ danh sách nhóm.
-9. Tránh sự cố khi Spring Data LDAP repository/ODM ánh xạ `member` thành `Set<Name>` nhưng dữ liệu bị cắt.
-10. Kiểm thử 0, ít, đúng ngưỡng, vượt ngưỡng, thay đổi đồng thời, ACL, TLS, partial result và failure.
-11. Đảm bảo chức năng phân quyền không nhầm **danh sách thiếu** với “người dùng không thuộc nhóm”.
+1. Distinguish **Search result entries**, **values of an LDAP attribute**, and **network payload size**.
+2. Understand `sizeLimit`/`countLimit`, `timeLimit`, and server-enforced administrative limits.
+3. Explain why AD DS typically configures separate **`MaxPageSize`** and **`MaxValRange`** policies.
+4. Distinguish **LDAP paging** from **AD range retrieval** and avoid misusing controls/attributes.
+5. Read dynamic attribute IDs `member;range=low-high` and `member;range=low-*` accurately.
+6. Write Java/JNDI code using `ContextSource` to read ranges of a large group, close contexts, and bound resources.
+7. Identify differences between reading `groupOfNames.member` in OpenLDAP and `group.member` in AD.
+8. Know when to **Search to verify a single member** instead of downloading the entire group list.
+9. Avoid bugs when Spring Data LDAP repository/ODM maps `member` into `Set<Name>` with truncated data.
+10. Test 0, few, exact-threshold, over-threshold, concurrent modification, ACL, TLS, partial-result, and failure cases.
+11. Ensure authorization logic never mistakes a **truncated list** for "the user is not in the group."
 
-## 2. Vì sao truy vấn một nhóm có thể thiếu thành viên?
+## 2. Why Can Querying One Group Miss Members?
 
-Giả sử directory có:
+Suppose the directory contains:
 
 ~~~text
 DC=example,DC=org
@@ -38,14 +38,14 @@ DC=example,DC=org
 │   ├── CN=Minh
 │   └── ...
 ├── OU=Groups
-│   ├── CN=Engineering-All       (3.200 members)
+│   ├── CN=Engineering-All       (3,200 members)
 │   ├── CN=Platform-Admins       (20 members)
-│   └── ... 2.000 nhóm khác
+│   └── ... 2,000 other groups
 └── OU=Service
     └── CN=svc-group-reader
 ~~~
 
-Một entry nhóm Active Directory minh họa:
+An illustrative Active Directory group entry:
 
 ~~~ldif
 dn: CN=Engineering-All,OU=Groups,DC=example,DC=org
@@ -56,7 +56,7 @@ member: CN=Lan,OU=People,DC=example,DC=org
 member: CN=Minh,OU=People,DC=example,DC=org
 ~~~
 
-Trong AD, `group` và `member` thuộc schema riêng của AD. Trong OpenLDAP, một mô hình tương đương thường sử dụng `groupOfNames`:
+In AD, `group` and `member` belong to AD's own schema. In OpenLDAP, an equivalent model typically uses `groupOfNames`:
 
 ~~~ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -67,104 +67,104 @@ member: uid=lan,ou=people,dc=example,dc=org
 member: uid=minh,ou=people,dc=example,dc=org
 ~~~
 
-Không thể chỉ đổi tên kết nối mà giữ nguyên giả định `objectClass=groupOfNames` trên mọi Active Directory: schema, DN, thuộc tính thành viên và các cơ chế trả kết quả phụ thuộc loại máy chủ.
+You cannot simply swap connection strings while keeping the assumption `objectClass=groupOfNames` against Active Directory: schemas, DNs, membership attributes, and result-retrieval mechanisms depend on server type.
 
-### Hai truy vấn nhìn giống nhau nhưng khác đối tượng bị giới hạn
+### Two Similar-Looking Queries That Hit Different Limits
 
-| Truy vấn | Có bao nhiêu entry? | Có bao nhiêu giá trị? | Cơ chế cần xét |
+| Query | How Many Entries? | How Many Values? | Mechanism to Consider |
 | --- | ---: | ---: | --- |
-| Tìm tất cả nhóm trong `OU=Groups` | Có thể 2.000 entry | Mỗi entry có thuộc tính riêng | **Paged Results Control** khi vượt giới hạn entry. |
-| Đọc `member` của `CN=Engineering-All` | **1 entry** | Có thể 3.200 DN | **Range retrieval** nếu AD cắt số giá trị. |
-| Tìm nhóm nào chứa Lan | Có thể vài entry | Không cần đọc mọi `member` | Search filter `(member=DN_Lan)`. |
-| Đọc 2.000 nhóm và toàn bộ thành viên | 2.000 entry | Nhiều nghìn giá trị trên từng entry | Có thể cần **cả paging và range**. |
+| Find all groups in `OU=Groups` | Possibly 2,000 entries | Each entry has its own attributes | **Paged Results Control** when exceeding entry limits. |
+| Read `member` of `CN=Engineering-All` | **1 entry** | Possibly 3,200 DNs | **Range retrieval** if AD caps returned values. |
+| Find which groups contain Lan | Possibly a few entries | No need to read all `member` values | Search filter `(member=DN_Lan)`. |
+| Read 2,000 groups and all their members | 2,000 entries | Thousands of values per entry | May need **both paging and range retrieval**. |
 
-**Một `SearchResultEntry` không tương đương một thành viên nhóm.** `member` là một attribute có thể chứa nhiều giá trị DN trong **cùng entry nhóm**.
+**One `SearchResultEntry` is not equivalent to one group member.** `member` is a single attribute capable of holding thousands of DN values inside **one group entry**.
 
-## 3. Ba tầng giới hạn kích thước
+## 3. Three Layers of Size Limits
 
 ~~~mermaid
 flowchart TB
-    A["Yêu cầu đọc dữ liệu LDAP"] --> B["Giới hạn số ENTRY trả về của Search"]
-    A --> C["Giới hạn số VALUE trong một ATTRIBUTE"]
-    A --> D["Giới hạn tài nguyên / timeout client và server"]
+    A["LDAP data read request"] --> B["Limit on Search returned ENTRY count"]
+    A --> C["Limit on VALUE count within one ATTRIBUTE"]
+    A --> D["Client and server resource / timeout limits"]
     B --> E["sizeLimit, MaxPageSize,<br/>Simple Paged Results"]
     C --> F["AD MaxValRange,<br/>member;range=low-high/*"]
     D --> G["timeLimit, read timeout,<br/>memory, connection, API deadline"]
-    E --> H["Kết quả đủ hay chưa đủ?"]
+    E --> H["Complete or incomplete result?"]
     F --> H
     G --> H
 ~~~
 
-| Tầng | Tham số/máy chủ | Tác động khi vượt |
+| Layer | Parameter / Server Setting | Impact When Exceeded |
 | --- | --- | --- |
-| **Số entry** | LDAP `SearchRequest.sizeLimit`, AD `MaxPageSize`, OpenLDAP `sizelimit` | Search có thể trả ít entry hơn tập phù hợp, có thể có `sizeLimitExceeded (4)`. |
-| **Số giá trị/attribute** | AD `MaxValRange` | Một entry vẫn được trả, nhưng `member` chỉ là **một range** giá trị. |
-| **Thời gian/tài nguyên** | `timeLimit`, `MaxQueryDuration`, timeout mạng, giới hạn byte/CPU | Search có thể lỗi, chỉ hoàn tất một phần hoặc chậm hơn SLA API. |
+| **Entry count** | LDAP `SearchRequest.sizeLimit`, AD `MaxPageSize`, OpenLDAP `sizelimit` | Search may return fewer entries than matched and/or `sizeLimitExceeded (4)`. |
+| **Values per attribute** | AD `MaxValRange` | The entry is still returned, but `member` contains only **one range** of values. |
+| **Time / resources** | `timeLimit`, `MaxQueryDuration`, network timeouts, byte/CPU limits | Search may fail, return partial results, or violate API SLAs. |
 
-Không giải quyết mọi vấn đề bằng cách tăng giới hạn server. Giới hạn là công cụ bảo vệ directory và những ứng dụng khác cùng sử dụng.
+Do not solve every issue by raising server limits. Limits exist to protect the directory and all other applications sharing it.
 
-## 4. LDAP Search sizeLimit: giới hạn số entry
+## 4. LDAP Search sizeLimit: Limiting Entry Count
 
-Theo RFC 4511, `SearchRequest.sizeLimit` là số **entry** tối đa client yêu cầu directory trả về.
+Per RFC 4511, `SearchRequest.sizeLimit` specifies the maximum number of **entries** the client requests the directory to return.
 
-- `sizeLimit=0`: không đặt giới hạn **do client yêu cầu**.
-- `sizeLimit=100`: client yêu cầu tối đa 100 entry.
-- Server vẫn có thể áp chính sách thấp hơn.
-- Khi vượt, server có thể trả một số entry rồi trả `sizeLimitExceeded (4)`.
-- `sizeLimitExceeded` khác `adminLimitExceeded (11)`; thông điệp chẩn đoán phụ thuộc server.
+- `sizeLimit=0`: no limit **requested by the client**.
+- `sizeLimit=100`: client requests at most 100 entries.
+- The server may still enforce a lower policy ceiling.
+- When exceeded, the server may return some entries followed by `sizeLimitExceeded (4)`.
+- `sizeLimitExceeded` differs from `adminLimitExceeded (11)`; diagnostic messages depend on the server.
 
-Trong Spring LDAP:
+In Spring LDAP:
 
 ~~~java
 LdapQuery query = LdapQueryBuilder.query()
         .base("ou=groups")
         .searchScope(SearchScope.ONELEVEL)
         .countLimit(100)
-        .timeLimit(2_000) // mili giây ở Spring LDAP/JNDI
+        .timeLimit(2_000) // milliseconds in Spring LDAP/JNDI
         .where("objectClass").is("groupOfNames");
 ~~~
 
-Đoạn trên áp cho **ví dụ nhóm OpenLDAP**, chưa phải filter AD. `countLimit(100)` yêu cầu tối đa 100 **entry nhóm**, không phải tối đa 100 giá trị `member` trên mỗi nhóm.
+This snippet targets the **OpenLDAP group example**, not an AD filter. `countLimit(100)` requests at most 100 **group entries**, not at most 100 `member` values per group.
 
-**Đơn vị thời gian dễ nhầm:** `LdapQueryBuilder.timeLimit(2_000)` dùng **mili giây**; trường `timeLimit` của LDAP SearchRequest ở giao thức dùng **giây**. Ngoài ra cần connect/read timeout riêng.
+**Easily confused time units:** `LdapQueryBuilder.timeLimit(2_000)` uses **milliseconds**; the protocol-level `SearchRequest.timeLimit` field uses **seconds**. You also need separate connect/read timeouts.
 
-### 4.1. Chính sách của từng directory
+### 4.1. Per-Directory Policies
 
-- **AD DS** có LDAP policy `MaxPageSize`, thường mặc định **1.000 entry** cho Search không phân trang; giá trị thực tế có thể được quản trị viên thay đổi theo DC/policy.
-- **OpenLDAP** có thể cấu hình `sizelimit` và các hạn chế theo người dùng, filter hoặc backend; không mặc định dùng tên `MaxPageSize` của AD.
-- Directory khác có thể áp giới hạn/tính năng khác, ngay cả khi đều hỗ trợ LDAPv3.
+- **AD DS** defines the `MaxPageSize` LDAP policy, commonly defaulting to **1,000 entries** for non-paged searches; administrators can change the actual value per DC/policy.
+- **OpenLDAP** configures `sizelimit` and per-user, filter, or backend restrictions; it does not use AD's `MaxPageSize` name.
+- Other directories impose their own limits and features even though they all speak LDAPv3.
 
-Không hardcode “LDAP luôn trả tối đa 1.000 entry”. Đây là **chính sách phổ biến ở một loại server**, không phải giới hạn chung của giao thức.
+Never hardcode "LDAP always returns at most 1,000 entries." That is a **common default on one server product**, not a universal protocol limit.
 
-### 4.2. Search trả đúng N entry không chứng minh toàn bộ dữ liệu đã được lấy
+### 4.2. Returning Exactly N Entries Does Not Prove All Data Was Retrieved
 
-Giả sử có 2.000 nhóm nhưng client đặt `countLimit=100`. Nhận 100 nhóm **không được suy luận** còn đúng 1.900 nhóm, rằng đây là “100 nhóm đầu” theo thứ tự ổn định, hoặc rằng kết quả đã đầy đủ.
+Suppose 2,000 groups exist, and the client sets `countLimit=100`. Receiving 100 groups **does not let you infer** that exactly 1,900 remain, that these are the "first 100 groups" in a stable order, or that the result is complete.
 
-Ứng dụng cần mô hình trạng thái như `complete`/`mayBeTruncated` và thiết kế paging nếu nghiệp vụ thực sự cần tất cả nhóm.
+Applications need a status model such as `complete`/`mayBeTruncated` and must implement paging whenever the use case genuinely requires all groups.
 
-## 5. Simple Paged Results Control xử lý nhiều entry
+## 5. Simple Paged Results Control for Handling Many Entries
 
-RFC 2696 định nghĩa control **Simple Paged Results**. Client xin một `pageSize`, server trả các **entry** và một **cookie**; client gửi lại cookie để tiếp tục cho đến khi cookie rỗng.
+RFC 2696 defines the **Simple Paged Results** control. The client requests a `pageSize`, and the server returns **entries** plus an opaque **cookie**; the client sends the cookie back on subsequent searches until an empty cookie is returned.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Java/Spring LDAP
     participant D as LDAP server
-    C->>D: Search + paged control(size=200, cookie rỗng)
+    C->>D: Search + paged control(size=200, empty cookie)
     D-->>C: 200 SearchResultEntry + cookie A
     C->>D: Search + paged control(size=200, cookie A)
     D-->>C: 200 SearchResultEntry + cookie B
-    C->>D: ... các trang tiếp theo ...
-    D-->>C: Trang cuối + cookie rỗng
+    C->>D: ... subsequent pages ...
+    D-->>C: Last page + empty cookie
 ~~~
 
-Cookie là **opaque**: không tự phân tích hoặc tăng một số offset như SQL. Server cũng không bảo đảm kết quả là snapshot bất biến khi các entry thay đổi giữa các trang. `pageSize` khác `SearchRequest.sizeLimit` và phải được kiểm thử cùng giới hạn server.
+The cookie is **opaque**: never parse it or increment an integer offset like SQL. Nor does the server guarantee an immutable snapshot if entries change between pages. `pageSize` is distinct from `SearchRequest.sizeLimit` and must be tested alongside server limits.
 
-### Paged search trong Spring LDAP
+### Paged Search in Spring LDAP
 
-Spring LDAP có `DirContextProcessor` hỗ trợ paged results. Tài liệu Spring LDAP mới sử dụng `PagedResultsControlExchangeDirContextProcessor`; ở một số nhánh cũ là `PagedResultsDirContextProcessor`. Hãy đối chiếu class chính xác với **phiên bản thư viện đang chạy**, vì API có thể thay đổi hoặc bị deprecated.
+Spring LDAP provides `DirContextProcessor` implementations for paged results. Recent Spring LDAP documentation uses `PagedResultsControlExchangeDirContextProcessor`, while older branches used `PagedResultsDirContextProcessor`. Match the exact class name to the **library version you are running**, as APIs may change or be deprecated.
 
-Ví dụ minh họa cho **Spring LDAP 4.1+**, nơi có `PagedResultsControlExchangeDirContextProcessor`:
+Example for **Spring LDAP 4.1+**, which provides `PagedResultsControlExchangeDirContextProcessor`:
 
 ~~~java
 import java.util.ArrayList;
@@ -177,7 +177,7 @@ import org.springframework.ldap.core.ContextSource;
 import org.springframework.ldap.core.support.SingleContextSource;
 import org.springframework.ldap.control.PagedResultsControlExchangeDirContextProcessor;
 
-// Sử dụng page control để đọc ENTRY nhóm, không đọc từng value member.
+// Use page control to read group ENTRIES, not individual member values.
 public List<String> allGroupNames(ContextSource source) {
 
     return SingleContextSource.doWithSingleContext(
@@ -205,92 +205,92 @@ public List<String> allGroupNames(ContextSource source) {
             return List.copyOf(all);
         },
         true,  // useReadOnly context
-        false, // không bỏ qua PartialResultException
-        false  // không bỏ qua NameNotFoundException
+        false, // do not ignore PartialResultException
+        false  // do not ignore NameNotFoundException
     );
 }
 ~~~
 
-Ví dụ dùng `objectClass=groupOfNames` cho directory có schema đó; với **AD** nên thay bằng filter/nhánh nhóm phù hợp, chẳng hạn `(objectClass=group)`. Mỗi page cần timeout, trần tổng số entry và exception policy trong ứng dụng thật.
+This example uses `objectClass=groupOfNames` for directories with that schema; on **AD**, substitute the appropriate group filter and branch, such as `(objectClass=group)`. In real applications, each page needs a timeout, a total-entry cap, and an exception policy.
 
-**Yêu cầu quan trọng:** paging thường cần **giữ cùng kết nối LDAP** xuyên các lời gọi có cookie; `SingleContextSource` được Spring LDAP cung cấp để giải quyết đúng nhu cầu này.
+**Critical requirement:** paging usually requires **keeping the same LDAP connection** across cookie-carrying calls; Spring LDAP provides `SingleContextSource` specifically for this purpose.
 
-`PagedResultsControlExchangeDirContextProcessor`/`PagedResultsDirContextProcessor` không tự giải quyết thuộc tính `member` bị cắt trong **một entry nhóm**. Đây là điểm chuyển sang nội dung tiếp theo.
+`PagedResultsControlExchangeDirContextProcessor`/`PagedResultsDirContextProcessor` does not resolve a truncated `member` attribute inside **a single group entry**. That brings us to the next topic.
 
-## 6. Giới hạn nhiều giá trị trong Active Directory: MaxValRange
+## 6. Multi-Valued Attribute Limits in Active Directory: MaxValRange
 
-Trong AD DS, một attribute đa trị như `member` có thể chứa rất nhiều DN. AD có LDAP policy `MaxValRange` quy định tối đa bao nhiêu **giá trị** được trả trong một request.
+In AD DS, a multi-valued attribute like `member` can contain thousands of DNs. AD enforces the `MaxValRange` LDAP policy specifying how many **values** may be returned in a single request.
 
-Tài liệu Microsoft mô tả giá trị cấu hình phổ biến **1.500 giá trị** đối với các phiên bản AD hiện đại; một số máy chủ cũ sử dụng **1.000**, và cấu hình thực tế có thể khác. Vì vậy:
+Microsoft documentation notes a common setting of **1,500 values** on modern AD versions; some older servers use **1,000**, and actual settings can differ. Therefore:
 
-- Không giả định luôn có đúng 1.500 giá trị mỗi lần đọc.
-- Không lấy `member.size()==1500` làm dấu hiệu kết thúc.
-- Không dùng `countLimit(5000)` để “lấy hết 5.000 member”.
-- Dùng **cơ chế range retrieval** và đọc **tên attribute mà server thực sự trả về**.
+- Never assume every read always returns 1,500 values.
+- Never treat `member.size()==1500` as an end-of-list indicator.
+- Never set `countLimit(5000)` hoping to "fetch all 5,000 members."
+- Use **range retrieval** and inspect the **exact attribute name returned by the server**.
 
-### 6.1. Range retrieval là gì?
+### 6.1. What Is Range Retrieval?
 
-AD hỗ trợ cú pháp mở rộng trên **tên thuộc tính được yêu cầu**:
+AD supports an extended syntax on **requested attribute names**:
 
 ~~~text
 member;range=low-high
 ~~~
 
-Trong đó:
+Where:
 
-- `low` là chỉ số bắt đầu, **tính từ 0**.
-- `high` là chỉ số kết thúc **bao gồm cả chỉ số đó**.
-- Có thể dùng `*` ở `high` để yêu cầu **toàn bộ phần còn lại trong phạm vi server cho phép**.
-- Server có thể trả ít giá trị hơn yêu cầu.
-- Tên attribute **trả về** cũng chứa `range=...` để báo chính xác đoạn đã gửi.
-- Khi đã trả phần cuối của attribute, server dùng `*` ở **high** để đánh dấu **không còn giá trị tiếp theo**.
+- `low` is the **0-based** starting index.
+- `high` is the **inclusive** ending index.
+- You can pass `*` as `high` to request **all remaining values up to what the server allows**.
+- The server may return fewer values than requested.
+- The **returned** attribute name also contains `range=...` indicating the exact slice sent.
+- Once the final slice of the attribute is returned, the server puts `*` in **high** to indicate **no more values follow**.
 
-Đây là **khả năng mở rộng của Active Directory**, không phải cú pháp phân trang attribute được LDAPv3/RFC 2696 yêu cầu mọi directory hỗ trợ.
+This is an **Active Directory extension**, not an attribute-paging syntax required of all directories by LDAPv3/RFC 2696.
 
-### 6.2. Vì sao JNDI get("member") có thể không trả dữ liệu?
+### 6.2. Why Can JNDI `get("member")` Return No Data?
 
-Nếu client yêu cầu attribute `member` không kèm `range` và nhóm có quá nhiều giá trị, Microsoft mô tả server có thể trả:
+If a client requests `member` without a range specifier and the group exceeds the value limit, Microsoft documents that the server may return:
 
-1. Một attribute tên `member` nhưng **không có giá trị**.
-2. Một attribute khác tên dạng `member;range=0-1499` chứa các giá trị đầu tiên.
+1. An attribute named `member` with **no values**.
+2. Another attribute named like `member;range=0-1499` containing the first slice of values.
 
-Một số thư viện/map có thể không hiển thị attribute không có giá trị. Nếu Java chỉ viết:
+Some libraries or maps omit attributes that have no values. If Java simply writes:
 
 ~~~java
 Attribute member = attributes.get("member");
 ~~~
 
-thì có thể nhận `null`/một tập rỗng, mặc dù nhóm thực tế có hàng nghìn thành viên. Nếu Spring LDAP mapper chỉ lấy `@Attribute(name="member")`, phần `member;range=...` **không nhất thiết được tự gộp** vào trường `members`.
+it may get `null` or an empty set even though the group actually has thousands of members. If a Spring LDAP mapper only binds `@Attribute(name="member")`, `member;range=...` **is not necessarily folded automatically** into the `members` field.
 
-**Kết luận quan trọng:** thiếu `attributes.get("member")` không chứng minh nhóm rỗng. Cần xem **toàn bộ attribute IDs** và khả năng range retrieval của server.
+**Key takeaway:** missing `attributes.get("member")` does not prove a group is empty. Inspect **all returned attribute IDs** and the server's range-retrieval behavior.
 
-## 7. Minh họa đọc một nhóm 3.200 thành viên
+## 7. Walkthrough: Reading a 3,200-Member Group
 
-Giả sử AD group `CN=Engineering-All,...` có đúng **3.200** DN trong `member`. Client chủ động yêu cầu mỗi lần 1.000 giá trị:
+Suppose AD group `CN=Engineering-All,...` holds **3,200** DNs in `member`. The client requests 1,000 values per round trip:
 
 ~~~text
 REQUEST 1:
   member;range=0-999
 RESPONSE 1:
-  member;range=0-999        (1.000 DN)
+  member;range=0-999        (1,000 DNs)
 
 REQUEST 2:
   member;range=1000-1999
 RESPONSE 2:
-  member;range=1000-1999    (1.000 DN)
+  member;range=1000-1999    (1,000 DNs)
 
 REQUEST 3:
   member;range=2000-2999
 RESPONSE 3:
-  member;range=2000-2999    (1.000 DN)
+  member;range=2000-2999    (1,000 DNs)
 
 REQUEST 4:
   member;range=3000-3999
 RESPONSE 4:
-  member;range=3000-*       (200 DN, kết thúc)
+  member;range=3000-*       (200 DNs, end)
 ~~~
 
-Đây là ví dụ khi server chấp nhận kích thước trang 1.000 và dữ liệu nhóm không thay đổi. Một AD DC có limit thấp hơn có thể trả **range ngắn hơn yêu cầu**, ví dụ client xin `0-999` nhưng server trả `0-499`. Khi đó **lần tiếp phải bắt đầu từ 500**, không phải từ 1000.
+This illustrates the flow when the server permits a slice size of 1,000 and the group does not change. An AD DC with a lower cap may return a **shorter range than requested**—for instance, the client asks for `0-999` and the server returns `0-499`. In that case, **the next request must start at 500**, not 1,000.
 
 ~~~mermaid
 sequenceDiagram
@@ -298,45 +298,45 @@ sequenceDiagram
     participant AD as Active Directory
     App->>AD: getAttributes(group, member;range=0-999)
     AD-->>App: member;range=0-499
-    Note over App: Bước tiếp theo = high thực tế + 1
+    Note over App: Next step = actual high + 1
     App->>AD: getAttributes(group, member;range=500-1499)
     AD-->>App: member;range=500-999
     App->>AD: getAttributes(group, member;range=1000-1999)
     AD-->>App: member;range=1000-*
-    Note over App: Dấu * báo đã đọc range cuối
+    Note over App: Asterisk * indicates final range read
 ~~~
 
-Trong sơ đồ thứ hai, số lượng và điểm kết thúc chỉ là minh họa cho một nhóm có số thành viên thích hợp.
+In the second diagram, the counts and termination point simply illustrate a group of that size.
 
-### Quy tắc không được bỏ qua
+### Rules You Must Not Skip
 
-1. Đọc tên attribute **response**, không suy ra từ tên **request**.
-2. Chỉ số `high` của response là **inclusive**: `nextLow=high+1`.
-3. `*` ở response là **dấu hoàn tất**, không phải ký tự wildcard của filter.
-4. Đọc mọi range trên **cùng kết nối tới cùng DC** khi có thể.
-5. Không coi thứ tự các giá trị là thứ tự ổn định lâu dài; AD không cam kết sắp xếp member.
-6. Nếu nhóm bị sửa giữa hai lượt, có thể bị lặp hoặc thiếu DN; không xem range retrieval là snapshot giao dịch.
-7. Khi response không có range mong đợi, không trả danh sách đã có với nhãn `complete=true`.
+1. Parse the **response** attribute name; never assume it matches the **request** name.
+2. The response's `high` index is **inclusive**: `nextLow = high + 1`.
+3. `*` in the response is a **completion marker**, not a filter wildcard.
+4. Read all ranges over the **same connection to the same DC** whenever possible.
+5. Never treat value ordering as stable long-term; AD does not guarantee sorted members.
+6. If the group is modified between round trips, duplicates or omissions can occur; never treat range retrieval as a transactional snapshot.
+7. If the response lacks the expected range, never return the partial list labeled `complete=true`.
 
-## 8. Vì sao hai cơ chế paging và range không thể thay thế nhau?
+## 8. Why Paging and Range Retrieval Cannot Replace Each Other
 
-| Tiêu chí | Simple Paged Results | AD range retrieval |
+| Criterion | Simple Paged Results | AD Range Retrieval |
 | --- | --- | --- |
-| Đối tượng bị chia | **Các SearchResultEntry** của Search. | **Các giá trị** trong một attribute của một entry. |
-| Cách gọi | LDAP control RFC 2696. | Attribute description `member;range=...`. |
-| Tiến trình | Cookie opaque từ server. | `low`/`high` trong tên attribute response. |
-| Kết thúc | Cookie rỗng. | `member;range=low-*`. |
-| Phạm vi hỗ trợ | Directory có hỗ trợ RFC 2696. | Cơ chế Microsoft AD, không được giả định ở OpenLDAP. |
-| Vấn đề giải quyết | Search có nhiều entry nhóm/người dùng. | Một nhóm có quá nhiều giá trị `member`. |
-| Rủi ro | Bỏ trang, cookie hết hạn, dữ liệu đổi giữa trang. | Bỏ range, dùng sai offset, nhóm đổi trong lúc đọc. |
+| What is chunked | **SearchResultEntries** of a Search. | **Values** inside a single attribute of one entry. |
+| How it is invoked | RFC 2696 LDAP control. | Attribute description `member;range=...`. |
+| Progress tracking | Opaque server cookie. | `low`/`high` in response attribute name. |
+| Termination | Empty cookie. | `member;range=low-*`. |
+| Support scope | Directories supporting RFC 2696. | Microsoft AD mechanism; do not assume on OpenLDAP. |
+| Problem solved | Searches matching many user/group entries. | One group holding too many `member` values. |
+| Risks | Skipped pages, expired cookies, mid-scan changes. | Skipped ranges, wrong offset math, mid-read group edits. |
 
-**Ví dụ:** Search tất cả nhóm có 2.000 entry, trong đó một nhóm có 3.200 thành viên. Client có thể cần **paging** để lấy 2.000 nhóm, sau đó dùng **range retrieval** để lấy đủ 3.200 `member` của nhóm lớn.
+**Example:** Search all groups returning 2,000 entries, where one group has 3,200 members. The client may need **paging** to retrieve all 2,000 group entries, and then **range retrieval** to collect all 3,200 `member` values for the large group.
 
-Nếu nghiệp vụ chỉ kiểm tra “Lan có thuộc Engineering-All không?”, tải toàn bộ 3.200 DN có thể **không cần thiết**; xem mục 14.
+If the business logic only needs to check "Is Lan in Engineering-All?", downloading all 3,200 DNs may be **unnecessary**; see section 14.
 
-## 9. Đọc mọi attribute ID từ JNDI để phát hiện range
+## 9. Reading All Attribute IDs from JNDI to Detect Ranges
 
-Trong JNDI, một entry được biểu diễn bởi `javax.naming.directory.Attributes`, bên trong có `Attribute`. Thay vì chỉ gọi `get("member")`, hãy liệt kê attribute ID mà server đã trả.
+In JNDI, an entry is represented by `javax.naming.directory.Attributes`, containing `Attribute` instances. Instead of only calling `get("member")`, iterate over the attribute IDs returned by the server.
 
 ~~~java
 import javax.naming.NamingEnumeration;
@@ -360,9 +360,9 @@ public void inspectMemberAttributes(
             Attribute attr = all.next();
             String id = attr.getID();
             int count = attr.size();
-            // In test: id có thể là "member" hoặc
+            // In tests: id may be "member" or
             // "member;range=0-1499".
-            // Không đưa DN member thật ra log production.
+            // Never log real member DNs in production.
         }
     } finally {
         all.close();
@@ -370,38 +370,38 @@ public void inspectMemberAttributes(
 }
 ~~~
 
-`Attribute.getID()` trả về tên thực của attribute. Để lấy các giá trị của một `Attribute`:
+`Attribute.getID()` returns the actual attribute name. To read values from an `Attribute`:
 
 ~~~java
 NamingEnumeration<?> values = memberAttr.getAll();
 try {
     while (values.hasMore()) {
         Object value = values.next();
-        // Với member AD/groupOfNames, thường là String DN.
+        // For AD/groupOfNames member, typically a DN String.
     }
 } finally {
     values.close();
 }
 ~~~
 
-Không đoán attribute ID bằng `attributes.get("member;range=0-1499")` nếu chưa biết server thực tế trả tên gì. Có thể server trả `member;range=0-499` hoặc `member;range=0-*`.
+Never guess attribute IDs with `attributes.get("member;range=0-1499")` without checking what the server actually returned. The server might return `member;range=0-499` or `member;range=0-*`.
 
-### Không phụ thuộc vào thứ tự attribute
+### Do Not Rely on Attribute Ordering
 
-`Attributes` không bảo đảm thứ tự liệt kê. Khi đọc range:
+`Attributes` guarantees no enumeration order. When reading ranges:
 
-- Tìm ID khớp dạng `member;range=low-high` hoặc `member;range=low-*`.
-- Parse chỉ số theo regex **giới hạn đúng attribute cần đọc**.
-- Xác minh `low` chính xác bằng vị trí client đang yêu cầu.
-- Xác minh `high` hợp lệ, không âm và không đi lùi.
-- Nếu thiếu hoặc nhiều attribute ranged mâu thuẫn, dừng và đánh dấu lỗi.
-- Đóng cả `NamingEnumeration` của attributes và values.
+- Find the ID matching `member;range=low-high` or `member;range=low-*`.
+- Parse bounds using a regex **strictly scoped to the target attribute**.
+- Verify `low` equals the exact start index requested by the client.
+- Verify `high` is valid, non-negative, and never moves backward.
+- If missing or if multiple conflicting ranged attributes appear, abort and signal an error.
+- Close both the attributes `NamingEnumeration` and the values `NamingEnumeration`.
 
-## 10. Ví dụ đầy đủ: đọc mọi member của một nhóm lớn trên AD
+## 10. Complete Example: Reading All Members of a Large AD Group
 
-Đoạn dưới là một service **dành cho AD DS** qua Spring LDAP `ContextSource` và JNDI. Nó dùng tên DN **tương đối với `ContextSource.base`**, một context xuyên các range, không lấy credential từ HTTP client và **chỉ trả về danh sách nếu nhận được range cuối**.
+Below is an **AD DS-specific** service using Spring LDAP `ContextSource` and JNDI. It expects a DN **relative to `ContextSource.base`**, reuses one context across ranges, never accepts credentials from HTTP clients, and **returns the list only upon receiving the terminal range**.
 
-Đây là ví dụ thực thi theo API Java/JNDI phổ biến; tên package/bean cần điều chỉnh theo dự án.
+This is a practical Java/JNDI implementation; adjust package and bean names to fit your project.
 
 `service/ActiveDirectoryGroupMemberReader.java`:
 
@@ -430,8 +430,8 @@ import org.springframework.stereotype.Service;
 @Service
 public final class ActiveDirectoryGroupMemberReader {
 
-    // 1000 là mức tương thích thận trọng, KHÔNG khẳng định
-    // server luôn trả đúng 1000 giá trị trong một response.
+    // 1000 is a conservative compatibility size; NEVER assume
+    // the server always returns exactly 1000 values per response.
     private static final int REQUEST_VALUES = 1_000;
     private static final int MAX_REQUESTS = 60;
     private static final int MAX_MEMBERS = 50_000;
@@ -456,9 +456,8 @@ public final class ActiveDirectoryGroupMemberReader {
             throw new IllegalArgumentException("Group DN required");
         }
 
-        // Caller nội bộ phải cung cấp DN được xây từ group ID
-        // đã được authorization và validate, không nhận DN tùy ý
-        // từ HTTP client.
+        // Internal callers must pass a DN built from an authorized,
+        // validated group ID, never an arbitrary DN from an HTTP client.
         DirContext ctx = null;
         try {
             ctx = source.getReadOnlyContext();
@@ -520,8 +519,8 @@ public final class ActiveDirectoryGroupMemberReader {
                 all.close();
             }
 
-            // Thiếu range có thể là server không hỗ trợ
-            // hoặc ACL giấu thuộc tính, KHÔNG tự coi nhóm rỗng.
+            // A missing range may mean the server lacks support or ACLs
+            // hide the attribute; NEVER treat it as an empty group.
             if (ranged == null || matched == null) {
                 throw new IllegalStateException(
                         "Expected ranged member attribute was absent");
@@ -572,7 +571,7 @@ public final class ActiveDirectoryGroupMemberReader {
             }
 
             if (last) {
-                // Chỉ công bố COMPLETE khi server báo khoảng cuối.
+                // Only declare COMPLETE when the server returns the final slice.
                 return List.copyOf(members);
             }
 
@@ -581,8 +580,8 @@ public final class ActiveDirectoryGroupMemberReader {
                         "Range metadata and values disagree");
             }
 
-            // Dựa vào HIGH THỰC TẾ của server, không dựa
-            // vào số lượng mà client đã xin.
+            // Advance using the server's ACTUAL HIGH, not
+            // the requested size from the client.
             next = upper + 1;
         }
 
@@ -592,32 +591,32 @@ public final class ActiveDirectoryGroupMemberReader {
 }
 ~~~
 
-### Cách đọc logic trong service
+### How to Read the Service Logic
 
-1. Lấy **một `DirContext`** bằng reader service account.
-2. Bắt đầu `low=0`, xin tối đa 1.000 giá trị.
-3. Liệt kê tên các attribute trả về, tìm `member;range=...`.
-4. Parse `low`, `high` hoặc `*` từ **response**.
-5. Xác minh khoảng bắt đầu khớp yêu cầu và response không bất thường.
-6. Đọc từng DN từ `Attribute.getAll()`, chặn dữ liệu null/không hợp lệ.
-7. Nếu `high=*`, trả về bản sao bất biến và coi quá trình đọc range hoàn tất.
-8. Nếu chưa phải cuối, đặt `next=high+1`.
-9. Nếu lỗi ACL, timeout, range không hợp lệ, giới hạn số lượt hoặc thiếu attribute, **ném lỗi** chứ không trả danh sách thiếu.
-10. Dù thành công, đóng context trong `finally`.
+1. Acquire **one `DirContext`** using the reader service account.
+2. Start at `low=0`, requesting up to 1,000 values.
+3. Enumerate returned attribute IDs to find `member;range=...`.
+4. Parse `low`, `high`, or `*` from the **response**.
+5. Verify the returned start matches the requested offset and the response is sane.
+6. Read each DN from `Attribute.getAll()`, rejecting null/invalid entries.
+7. If `high=*`, return an immutable copy and treat range reading as complete.
+8. Otherwise, set `next = high + 1`.
+9. On ACL denial, timeout, invalid range, attempt cap, or missing attribute, **throw an exception** rather than returning an incomplete list.
+10. Close the context in `finally` regardless of success or failure.
 
-### Các giới hạn quan trọng của ví dụ
+### Important Limitations of This Example
 
-- Chỉ hỗ trợ **AD range retrieval**, không dùng làm hàm chung cho mọi directory.
-- `approvedRelativeGroupDn` phải được xây và phê duyệt bởi tầng service; truyền trực tiếp giá trị tùy ý từ HTTP là nguy hiểm.
-- Việc giữ một kết nối qua các lượt giúp đáp ứng khuyến nghị Microsoft rằng thứ tự giá trị ổn định **trên cùng connection nếu attribute không thay đổi**. Đây **không** phải bảo đảm snapshot khi concurrent writes.
-- Giới hạn tổng `50.000`, `60` lượt và `15 giây` là **policy minh họa**; chọn theo quy mô thực tế. Deadline kiểm tra trước lượt mới, không hủy một thao tác JNDI bị treo giữa lượt: vẫn cần connect/read timeout.
-- Dùng `HashSet` để phát hiện DN trùng theo chuỗi. DN có thể tương đương về ngữ nghĩa dù khác chữ hoa/escaping; nếu ứng dụng cần đối soát định danh tuyệt đối, chuẩn hóa bằng parser DN/case rules thích hợp.
-- Khi nhóm thực sự không có `member`, code **cố ý báo trạng thái không xác định** thay vì coi null là rỗng, vì một ACL cũng có thể che attribute. Xử lý nhóm rỗng cần quy trình xác minh ACL và schema riêng.
-- Nếu server trả range không như hợp đồng AD, cần điều tra server/provider; không tự điều chỉnh offset theo `members.size()` mà bỏ qua thông tin tên attribute.
+- Supports **AD range retrieval** only; do not use as a generic reader across all directory products.
+- `approvedRelativeGroupDn` must be constructed and authorized by the service layer; passing arbitrary HTTP input directly is dangerous.
+- Reusing one connection across rounds satisfies Microsoft's guidance that value ordering stays consistent **on the same connection if the attribute is not modified**. This is **not** a snapshot guarantee under concurrent writes.
+- Caps of `50,000` members, `60` requests, and `15 seconds` are **illustrative policies**; tune to actual scale. The deadline check runs before each round and cannot abort a hung JNDI call mid-round, so configure connect/read timeouts too.
+- `HashSet` detects duplicate DNs by string equality. DNs can be semantically equivalent with different casing or escaping; if strict identity reconciliation is needed, normalize with an appropriate DN parser and case rules.
+- When a group genuinely has zero `member` values, the code **deliberately fails** instead of assuming null means empty, because ACLs can also hide the attribute. Handling empty groups requires dedicated ACL and schema verification.
+- If the server returns ranges that violate the AD contract, investigate the server/provider rather than guessing offsets from `members.size()` while ignoring attribute names.
 
-## 11. Bean Spring LDAP riêng cho truy vấn nhóm
+## 11. Dedicated Spring LDAP Beans for Group Queries
 
-Trong môi trường AD, có thể cấu hình Spring Boot dùng tài khoản dịch vụ đọc nhóm với quyền tối thiểu.
+In an AD environment, configure Spring Boot to use a least-privilege group-reader service account.
 
 `application.yml`:
 
@@ -630,7 +629,7 @@ directory:
     password: "${LDAP_GROUP_READER_PASSWORD}"
 ~~~
 
-Đây là namespace tự định nghĩa, được đọc qua `@Value` trong JavaConfig.
+This is a custom namespace read via `@Value` in JavaConfig.
 
 `config/DirectoryContextConfig.java`:
 
@@ -674,28 +673,28 @@ public class DirectoryContextConfig {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
 - `ContextSource.base=DC=example,DC=org`.
-- DN nhóm đầy đủ là `CN=Engineering-All,OU=Groups,DC=example,DC=org`.
-- DN **tương đối** truyền vào `ctx.getAttributes(...)` là `CN=Engineering-All,OU=Groups`.
-- `setReferral("throw")` tránh tự follow một đích chưa phê duyệt và chuyển credential.
-- `setIgnoreSizeLimitExceededException(false)` quan trọng cho Search nhiều **entry**, nhưng **không tự sửa dữ liệu `member` bị range-limit**.
-- Cần cấu hình timeout JNDI và truststore/TLS, không chỉ đặt timeout của từng Search.
+- Full group DN is `CN=Engineering-All,OU=Groups,DC=example,DC=org`.
+- **Relative** DN passed to `ctx.getAttributes(...)` is `CN=Engineering-All,OU=Groups`.
+- `setReferral("throw")` prevents silently following an unapproved destination and forwarding credentials.
+- `setIgnoreSizeLimitExceededException(false)` is critical for searches returning many **entries**, though it **does not fix range-limited `member` values**.
+- Also configure JNDI timeouts and truststore/TLS, not just per-search time limits.
 
-### Không dùng admin/root để khắc phục lỗi
+### Never Use Admin/Root to Work Around Errors
 
-Nếu một reader không thấy `member` do ACL:
+If a reader cannot see `member` due to ACLs:
 
-- Không đổi ngay sang tài khoản directory administrator.
-- Kiểm tra permission đọc `member` và `cn` trên nhánh được phê duyệt.
-- Đối chiếu cùng Bind DN bằng `ldapsearch`.
-- Đánh giá privacy vì danh sách thành viên nhóm có thể tiết lộ tổ chức và quyền truy cập.
-- Giữ credential trong secret manager; không in vào log.
+- Do not switch straight to a directory administrator account.
+- Verify read permissions for `member` and `cn` on the approved branch.
+- Reproduce with the exact same Bind DN via `ldapsearch`.
+- Evaluate privacy impact, as group membership lists can expose org structure and access privileges.
+- Keep credentials in a secret manager; never print them to logs.
 
-## 12. Đọc thuộc tính đa trị ở OpenLDAP
+## 12. Reading Multi-Valued Attributes in OpenLDAP
 
-Trong OpenLDAP với `groupOfNames`, dữ liệu nhóm thường được trả trực tiếp dưới attribute `member` khi tài khoản có quyền đọc và server không áp thêm hạn chế riêng.
+In OpenLDAP with `groupOfNames`, group membership is normally returned directly under the `member` attribute when the account has read permission and the server imposes no custom limits.
 
 ~~~java
 import java.util.ArrayList;
@@ -716,8 +715,8 @@ public List<String> readStandardMembers(
 
     Attribute member = attrs.get("member");
     if (member == null) {
-        // Phân biệt: không có member, ACL không cho đọc,
-        // projection sai, hoặc directory không đúng schema.
+        // Distinguish: no members, ACL blocks read,
+        // wrong projection, or directory schema mismatch.
         throw new IllegalStateException(
                 "member attribute was not readable");
     }
@@ -740,23 +739,23 @@ public List<String> readStandardMembers(
 }
 ~~~
 
-**Không tự đưa `member;range=...` vào OpenLDAP** khi chưa có chứng cứ server hỗ trợ extension đó. Nếu server không nhận option range, một phản hồi thiếu attribute **không phải bằng chứng nhóm rỗng**.
+**Do not send `member;range=...` to OpenLDAP** without evidence that the server supports that extension. If the server does not recognize the range option, an omitted attribute in the response **is not proof that the group is empty**.
 
-### Khác biệt schema và semantics
+### Schema and Semantic Differences
 
-| Directory / model | Object class phổ biến | Thuộc tính thành viên | Lưu ý |
+| Directory / Model | Common Object Class | Membership Attribute | Notes |
 | --- | --- | --- | --- |
-| OpenLDAP nhóm tên DN | `groupOfNames` | `member` | Giá trị DN, schema thường yêu cầu ít nhất một member. |
-| LDAP nhóm `groupOfUniqueNames` | `groupOfUniqueNames` | `uniqueMember` | Kiểu giá trị và quy tắc có thể khác. |
-| POSIX LDAP | `posixGroup` | `memberUid` | Thường chứa UID, **không phải DN**. |
-| Active Directory | `group` | `member` | Giá trị DN; nhóm lớn có thể cần `range`. |
-| Active Directory reverse membership | Thuộc tính liên quan `memberOf` trên user | `memberOf` | Không mặc định đồng nghĩa toàn bộ quyền, nested groups hoặc primary group. |
+| OpenLDAP DN-based groups | `groupOfNames` | `member` | DN values; schema typically requires at least one member. |
+| LDAP `groupOfUniqueNames` | `groupOfUniqueNames` | `uniqueMember` | Value syntax and rules can differ. |
+| POSIX LDAP | `posixGroup` | `memberUid` | Usually stores UIDs, **not DNs**. |
+| Active Directory | `group` | `member` | DN values; large groups may require `range`. |
+| Active Directory reverse membership | `memberOf` attribute on user | `memberOf` | Does not automatically equate to all roles, nested groups, or primary group. |
 
-**Không thay tên `member` bằng `memberUid` trong một filter rồi mong semantics giống nhau.** DN và UID là hai loại định danh khác nhau.
+**Do not replace `member` with `memberUid` in a filter and expect identical semantics.** DNs and UIDs are two distinct identifier types.
 
-## 13. Spring Data LDAP ODM có thể âm thầm ánh xạ thiếu member
+## 13. Spring Data LDAP ODM Can Silently Map Truncated Members
 
-Ví dụ entity mô tả một nhóm LDAP:
+Example entity representing an LDAP group:
 
 ~~~java
 import java.util.Set;
@@ -781,7 +780,7 @@ public class DirectoryGroup {
     @Attribute(name = "member")
     private Set<Name> members;
 
-    // Constructor/getter/setter trong project thực tế.
+    // Constructors/getters/setters in a real project.
 }
 ~~~
 
@@ -795,23 +794,23 @@ public interface DirectoryGroupRepository
 }
 ~~~
 
-Entity này phù hợp với **schema `groupOfNames` thông thường**, nhưng không phải bảo đảm có thể lấy đủ mọi `member` trên tất cả server.
+This entity fits a **standard `groupOfNames` schema**, but it does not guarantee retrieving all `member` values across all server types.
 
-### Vì sao phải thận trọng ở AD?
+### Why Be Careful on AD?
 
-Một số luồng ODM/repository yêu cầu hoặc map attribute tên **`member`**. AD có thể trả thực tế `member;range=0-1499`. Tùy phiên bản mapper/provider, trường `members` có thể chỉ chứa một phần, rỗng hoặc không được map như dự kiến.
+ODM/repository flows request and map the attribute named **`member`**. AD may actually return `member;range=0-1499`. Depending on the mapper/provider version, the `members` field may end up partial, empty, or mapped unexpectedly.
 
-Do đó:
+Therefore:
 
-- Không lấy `repository.findById(groupDn).get().getMembers().size()` làm số thành viên đúng tuyệt đối của nhóm AD lớn.
-- Không dùng entity map thiếu để ghi đè toàn bộ danh sách `member`.
-- Không gọi `repository.save(group)` sau khi tải group lớn mà chưa xác minh dữ liệu đầy đủ, vì update có thể làm mất giá trị hoặc gây lỗi schema/concurrency.
-- Nếu cần duyệt đầy đủ, tạo **reader chuyên biệt cho AD range** hoặc một adapter tương thích được kiểm thử.
-- Nếu chỉ cần kiểm tra membership của một user, tránh tải toàn danh sách như mục kế tiếp.
+- Never treat `repository.findById(groupDn).get().getMembers().size()` as the exact member count of a large AD group.
+- Never use a partially mapped entity to overwrite the full `member` list.
+- Never call `repository.save(group)` after loading a large group without verifying data completeness, as an update could drop values or cause schema/concurrency errors.
+- If full enumeration is required, build a **dedicated AD range reader** or a tested compatible adapter.
+- If you only need to check one user's membership, avoid downloading the full list as shown in the next section.
 
-### DTO không nên lộ toàn danh sách
+### DTOs Should Not Expose the Full List
 
-Một endpoint `GET /groups/{id}` cho giao diện quản trị có thể chỉ trả:
+A `GET /groups/{id}` admin API endpoint might return only:
 
 ~~~json
 {
@@ -822,15 +821,15 @@ Một endpoint `GET /groups/{id}` cho giao diện quản trị có thể chỉ t
 }
 ~~~
 
-Đây là **hợp đồng HTTP ví dụ**, không phải LDAP response chuẩn. Nếu nghiệp vụ cần tổng số chính xác, phải có quy trình lấy đầy đủ và kiểm tra quyền, không tự suy ra từ một range.
+This is an **example HTTP contract**, not a standard LDAP response. If the business requires an exact total, implement a complete retrieval workflow with permission checks instead of extrapolating from one range.
 
-## 14. Kiểm tra một người có thuộc nhóm: không phải lúc nào cũng cần range
+## 14. Checking Whether One User Belongs to a Group: Ranges Are Not Always Needed
 
-Nếu mục tiêu chỉ là “Lan có thuộc nhóm Engineering-All không?”, tải 3.200 hoặc 30.000 DN là tốn kém và có thể làm lộ dữ liệu thành viên khác.
+If the goal is merely "Does Lan belong to Engineering-All?", fetching 3,200 or 30,000 DNs is expensive and risks exposing other members' data.
 
-Thay vì duyệt mọi `member`, có thể yêu cầu LDAP server **Search tại chính entry nhóm** với filter so sánh `member` bằng **DN đầy đủ của Lan**.
+Instead of downloading every `member`, ask the LDAP server to **Search the group entry itself** with a filter matching `member` against **Lan's full DN**.
 
-### Ví dụ dùng LdapTemplate
+### Example Using LdapTemplate
 
 ~~~java
 import java.util.List;
@@ -877,138 +876,138 @@ public boolean isDirectMember(
 }
 ~~~
 
-**Điều kiện quan trọng:** ví dụ áp cho **AD** và giả định DN của người dùng thực tế có RDN `CN=<validatedUid>` dưới `OU=People`. Trong AD, tên đăng nhập `sAMAccountName` **không nhất thiết trùng giá trị CN/RDN**. Vì vậy, trong ứng dụng thật, `fullUserDn` phải được lấy qua một bước **resolve DN đã xác minh** (chẳng hạn Search đúng `sAMAccountName`/`objectGUID` trong base được phê duyệt), không tạo DN bằng cách đoán username.
+**Important precondition:** this example targets **AD** and assumes the user's actual DN has RDN `CN=<validatedUid>` under `OU=People`. In AD, the `sAMAccountName` login name **does not necessarily match CN/RDN**. Therefore, in a real application, obtain `fullUserDn` through a **verified DN resolution step** (such as searching by `sAMAccountName`/`objectGUID` in an approved base) rather than constructing DNs by guessing from usernames.
 
-Đối với OpenLDAP, đổi objectClass/base/kiểu group theo schema đang dùng. LDAP filter trên `member` phải có quyền **search/compare** phù hợp; thiếu quyền có thể tạo kết quả trông như không phải thành viên.
+For OpenLDAP, adjust objectClass, base, and group attributes to match your schema. LDAP filters on `member` require proper **search/compare** permissions; insufficient rights can produce results that look like non-membership.
 
-### Ưu điểm
+### Advantages
 
-- Chỉ Search **một entry nhóm** bằng scope `OBJECT`.
-- Không truyền mọi DN thành viên qua mạng.
-- Không cần xử lý range khi server có thể đánh giá trực tiếp filter `(member=userDN)`.
-- Giảm nguy cơ lộ danh sách thành viên nhóm lớn.
-- Dễ giới hạn request và bảo vệ API bằng ACL.
+- Searches only **one group entry** using `OBJECT` scope.
+- Avoids transferring thousands of member DNs over the network.
+- Avoids range handling whenever the server can evaluate `(member=userDN)` directly.
+- Reduces exposure of large group membership lists.
+- Easier to bound requests and enforce API-level ACLs.
 
-### Giới hạn
+### Limitations
 
-- Chỉ chứng minh **membership trực tiếp** dựa trên attribute/filter được server hỗ trợ.
-- Không mặc định tính nested groups, primary group hoặc mọi chính sách role của AD.
-- Kết quả rỗng có thể xuất phát từ ACL/filter/base sai, không chỉ “không phải thành viên”.
-- Nếu đây là quyết định phân quyền nhạy cảm, phải có một dịch vụ xác thực/ủy quyền đáng tin, không tin boolean trả về từ truy vấn không kiểm soát được tính đầy đủ.
+- Proves only **direct membership** based on attributes/filters supported by the server.
+- Does not automatically evaluate nested groups, primary groups, or AD role policies.
+- An empty result can stem from wrong ACLs, filters, or bases—not only "not a member."
+- For sensitive authorization decisions, rely on a trustworthy authentication/authorization service rather than trusting a boolean from a query whose completeness isn't verified.
 
-Có thể dùng capability riêng của AD để xét membership lồng nhau (ví dụ matching rule LDAP `1.2.840.113556.1.4.1941`), nhưng đây **không phải tính năng LDAP chung** và cần kiểm chứng trên DC/schema/ACL thực tế.
+You can use AD-specific capabilities for nested membership (such as LDAP matching rule `1.2.840.113556.1.4.1941`), but that is **not a generic LDAP feature** and must be verified against the real DC, schema, and ACLs.
 
-## 15. Một điểm dễ sai: get("member") và get("member;range=0-1499")
+## 15. An Easy Trap: `get("member")` vs. `get("member;range=0-1499")`
 
-Giả sử Java nhận:
+Suppose Java receives:
 
 ~~~text
 Attributes:
   cn: Engineering-All
-  member: <không có giá trị>
-  member;range=0-1499: 1.500 giá trị
+  member: <no values>
+  member;range=0-1499: 1,500 values
 ~~~
 
-Khi đó:
+Then:
 
 ~~~java
-attrs.get("member");             // có thể null hoặc rỗng
-attrs.get("member;range=0-1499"); // chỉ đúng nếu ID đúng y hệt response
+attrs.get("member");             // may be null or empty
+attrs.get("member;range=0-1499"); // only matches if the ID matches the response verbatim
 ~~~
 
-Nhưng server có thể trả:
+However, the server may return:
 
 ~~~text
 member;range=0-999
 member;range=1000-*
 ~~~
 
-Tốt hơn nên liệt kê `attrs.getAll()` và parse ID theo quy tắc **case-insensitive**. Không coi `member;range` là một attribute schema hoàn toàn mới cần mapping vào `@Attribute(name="member;range=0-1499")` cố định: offset thay đổi, tên attribute cũng thay đổi.
+It is much safer to iterate `attrs.getAll()` and parse IDs **case-insensitively**. Do not treat `member;range` as a fixed new schema attribute mapped statically via `@Attribute(name="member;range=0-1499")`: as offsets change, the attribute name changes too.
 
-### Vì sao dùng `next = returnedHigh + 1`?
+### Why Use `next = returnedHigh + 1`?
 
-Client xin `member;range=0-1499` nhưng server có thể trả `member;range=0-999` vì policy thấp hơn. Nếu client tăng offset **1500**, các giá trị 1000–1499 sẽ bị bỏ sót. **Luôn đọc `high` của tên attribute response.**
+The client requests `member;range=0-1499`, yet the server may return `member;range=0-999` due to a lower policy cap. If the client increments the offset to **1500**, values 1000–1499 are skipped. **Always read `high` from the response attribute name.**
 
-### Vì sao cần nhận ra `*`?
+### Why Recognize `*`?
 
-Nếu response là `member;range=1500-*`, đó là dấu **phần cuối**; không phải yêu cầu tiếp `member;range=3000-4499` hay tự lấy `*` làm số.
+If the response is `member;range=1500-*`, that marks the **final slice**; do not keep requesting `member;range=3000-4499` or treat `*` as a number.
 
-### Không gắn ý nghĩa vào thứ tự
+### Do Not Attach Meaning to Ordering
 
-Microsoft mô tả thứ tự giá trị ở range retrieval có thể tùy ý, chỉ ổn định trên cùng kết nối khi attribute không đổi. Do đó, không được dùng “member thứ 1200” như một ID nghiệp vụ; khi cần lưu trữ/đối soát, dùng DN hoặc stable object ID theo directory.
+Microsoft documents that value order in range retrieval can be arbitrary, remaining stable only on the same connection while the attribute is unmodified. Never use "the 1,200th member" as a business ID; when storing or reconciling records, use DNs or directory-specific stable object IDs.
 
-## 16. Khi nhóm thay đổi trong lúc đọc nhiều range
+## 16. When a Group Changes While Reading Multiple Ranges
 
-Giả sử trước lượt 1, nhóm có 3.200 DN. Trong lúc client vừa đọc `0-999`, một quản trị viên xóa 10 thành viên ở đầu danh sách. Các chỉ số của những giá trị tiếp theo có thể thay đổi; dữ liệu ở range sau có thể bỏ sót hoặc trùng dù response từng lượt trông hợp lệ.
+Suppose before round 1, the group holds 3,200 DNs. Right after the client reads `0-999`, an administrator removes 10 members from the front of the list. Indices of remaining values shift; subsequent range reads may miss or duplicate members even though every individual response looks valid.
 
-**Range retrieval không phải một transaction snapshot.**
+**Range retrieval is not a transactional snapshot.**
 
-Các biện pháp:
+Mitigations:
 
-1. Giữ cùng kết nối tới cùng DC trong quá trình đọc.
-2. Giảm thời gian giữa các lượt; giới hạn số lượt và tổng thời gian.
-3. Nếu có yêu cầu kiểm toán/tính nhất quán cao, ghi một dấu phiên bản thay đổi của group trước/sau (theo khả năng server) và làm lại nếu có thay đổi.
-4. Nếu nghiệp vụ cho phép, tạm hạn chế thao tác ghi membership trong một cửa sổ xuất/đối soát.
-5. Có bước kiểm tra chéo hoặc reconciliation, không chỉ dựa vào một lần đọc.
-6. Không dùng toàn bộ danh sách đọc dang dở để đưa ra quyết định **cấp quyền**.
-7. Lỗi hoặc thông tin thiếu phải đánh dấu `incomplete`, không trả danh sách đã có như một kết quả chắc chắn đầy đủ.
+1. Reuse the same connection to the same DC throughout the read.
+2. Minimize elapsed time between rounds; cap total rounds and total duration.
+3. For strict audit or consistency needs, capture a group change marker before/after (where supported by the server) and retry if modified.
+4. If business operations allow, temporarily pause membership writes during an export/reconciliation window.
+5. Add cross-checks or reconciliation rather than trusting a single read pass.
+6. Never use a partially read list to make **grant-permission** decisions.
+7. Mark errors or gaps as `incomplete`; never return a partial list as definitively complete.
 
-Ví dụ AD có metadata như `uSNChanged` và `whenChanged` để hỗ trợ phát hiện thay đổi, nhưng việc kiểm tra những giá trị đó **không tự tạo snapshot xuyên nhiều DC**. Quyền đọc operational attributes cũng khác giữa directory, nên phải kiểm thử.
+For instance, AD provides metadata like `uSNChanged` and `whenChanged` to help detect changes, though checking them **does not create a cross-DC snapshot**. Permissions to read operational attributes also differ across directories and must be tested.
 
-## 17. Bảo mật khi đọc nhóm lớn
+## 17. Security When Reading Large Groups
 
-Một danh sách group member có thể là thông tin nhạy cảm: lộ cơ cấu nhân sự, tài khoản quản trị, thành viên nhóm đặc quyền hoặc quan hệ tổ chức.
+Group membership lists can be sensitive: they expose org charts, admin accounts, privileged group members, and organizational relationships.
 
-### Tối thiểu phải thực hiện
+### Minimum Safeguards
 
-- **Tách service account reader và writer**; reader không có quyền thêm/xóa `member` hoặc sửa nhóm.
-- **Không Bind bằng rootdn/Domain Admin** cho chức năng đọc thông thường.
-- Dùng **LDAPS hoặc StartTLS** đã xác minh CA/hostname trước Simple Bind.
-- Không log raw `member` DN, mật khẩu, LDAP diagnostic hoặc directory entry toàn phần vào log công khai.
-- Dùng DTO với scope nhỏ, không trả toàn bộ group membership cho client không được phép.
-- Đặt giới hạn số range, số entry, kích thước dữ liệu, timeouts và quyền endpoint HTTP.
-- Không để HTTP client gửi `baseDn`/`groupDn`/`range` tùy ý; xây DN từ ID đã xác minh và OU được phê duyệt.
-- Khi nhận LDAP referral, không tự chuyển credential sang server khác ngoài allowlist.
-- Nếu Search trả kết quả thiếu do ACL, không fallback sang admin credential.
-- Ghi request ID, group ID được phép, số range, elapsed time và trạng thái `COMPLETE/INCOMPLETE/FAILED`.
+- **Separate reader and writer service accounts**; readers must not have permission to add/remove `member` or modify groups.
+- **Never Bind as rootdn/Domain Admin** for ordinary reads.
+- Use **LDAPS or StartTLS** with CA/hostname verification before Simple Bind.
+- Never log raw `member` DNs, passwords, raw LDAP diagnostics, or full directory entries in public logs.
+- Use tightly scoped DTOs; never expose full group memberships to unauthorized clients.
+- Enforce limits on range count, entry count, payload size, timeouts, and HTTP endpoint authorization.
+- Never let HTTP clients supply arbitrary `baseDn`/`groupDn`/`range` values; construct DNs from verified IDs and approved OUs.
+- When receiving LDAP referrals, never forward credentials to unapproved servers outside an allowlist.
+- If a Search returns incomplete data due to ACLs, never fall back to admin credentials.
+- Log request ID, authorized group ID, range count, elapsed time, and status (`COMPLETE/INCOMPLETE/FAILED`).
 
-Một quyền đọc `member` chưa chắc là quyền xem danh sách đó trên API. **HTTP authorization**, **Bind identity** và **LDAP ACL** đều phải được áp dụng.
+Permission to read `member` in LDAP does not equal permission to view that list via an API. **HTTP authorization**, **Bind identity**, and **LDAP ACLs** must all be enforced.
 
-## 18. Lỗi thường gặp và cách phân loại
+## 18. Common Errors and Classification
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Tìm 1 nhóm nhưng chỉ có 1.500 member | AD `MaxValRange` | Đọc `member;range` qua nhiều lượt; không tăng `countLimit`. |
-| Search chỉ có 1.000 entry nhóm | AD `MaxPageSize` hoặc policy Search | Dùng Paged Results Control, kiểm tra cookie. |
-| `attrs.get("member")==null` | AD trả tên ranged, ACL ẩn attr, hoặc attribute không tồn tại | Liệt kê attribute IDs; không tự kết luận nhóm rỗng. |
-| Xin `0-1499` nhưng nhận `0-999` | Giới hạn thực tế thấp hơn request | Xin tiếp từ **1000**, không từ 1500. |
-| Response `member;range=1500-*` | Khoảng cuối | Dừng, không tự request thêm. |
-| Không có range response | Server không hỗ trợ/ACL/entry sai/empty attribute | Báo lỗi hoặc xác minh schema/ACL; không trả COMPLETE. |
-| Range ID không đúng offset kỳ vọng | Server/provider bất thường hoặc data thay đổi | Fail closed, kiểm tra kết nối và thay đổi đồng thời. |
-| Giá trị member bị trùng qua range | Thay đổi đồng thời hoặc mapping không ổn định | Không coi kết quả là snapshot; đối soát/retry có giới hạn. |
-| LDAP resultCode `4` | Search bị sizeLimitExceeded | Không dùng kết quả partial như đầy đủ. |
-| LDAP resultCode `3` | Search vượt timeLimit | Tối ưu filter/index, giới hạn time và xử lý timeout. |
-| LDAP resultCode `11` | Giới hạn quản trị | Kiểm tra server policy, không cố vượt bằng query vô hạn. |
-| Không thấy group vì không đúng class | AD `group` khác `groupOfNames` | Dùng objectClass đúng server. |
-| `memberOf` không có/thiếu | Directory không cung cấp đầy đủ hoặc tính toán khác | Không suy ra toàn membership; kiểm chứng server. |
-| Query membership không trả group dù DN đúng | ACL không cho Search trên member | Kiểm tra Bind identity/ACL và filter, không nâng quyền. |
-| Paging lặp trang đầu | Quên cookie hoặc dùng connection khác | Giữ cookie và cùng underlying connection. |
-| TLS handshake lỗi | CA/hostname/SAN sai | Không tắt xác minh certificate để retry. |
-| Directory offline | DNS/TCP/SSL/network failure | Không bịa `LDAP 49`/`LDAP 4` nếu chưa nhận resultCode. |
+| Found 1 group with only 1,500 members | AD `MaxValRange` | Read `member;range` across multiple rounds; do not increase `countLimit`. |
+| Search returns only 1,000 group entries | AD `MaxPageSize` or Search policy | Use Paged Results Control and preserve cookie. |
+| `attrs.get("member")==null` | AD returned ranged name, ACL hid attr, or attr absent | Enumerate attribute IDs; do not assume empty group. |
+| Requested `0-1499` but got `0-999` | Server cap lower than request | Next request starts at **1000**, not 1500. |
+| Response `member;range=1500-*` | Final slice | Stop; do not issue further requests. |
+| No range response | Unsupported server/ACL/wrong entry/empty attribute | Error or verify schema/ACL; never return COMPLETE. |
+| Range ID offset mismatches expectation | Server/provider anomaly or concurrent edit | Fail closed; check connection and concurrent changes. |
+| Duplicate member values across ranges | Concurrent modification or unstable mapping | Do not treat as snapshot; reconcile/bounded retry. |
+| LDAP resultCode `4` | Search hit `sizeLimitExceeded` | Do not treat partial results as complete. |
+| LDAP resultCode `3` | Search exceeded `timeLimit` | Optimize filter/indexes, bound time, handle timeouts. |
+| LDAP resultCode `11` | Administrative limit exceeded | Check server policy; do not retry unboundedly. |
+| Group not found due to wrong class | AD `group` differs from `groupOfNames` | Use the server-appropriate `objectClass`. |
+| `memberOf` missing/incomplete | Directory does not populate it fully or computes differently | Do not infer full membership; verify server behavior. |
+| Membership query returns no group despite valid DN | ACL blocks Search on `member` | Check Bind identity/ACLs and filter; do not escalate privileges. |
+| Paging repeats page 1 | Dropped cookie or switched connections | Preserve cookie on the same underlying connection. |
+| TLS handshake error | Invalid CA/hostname/SAN | Never disable certificate verification to retry. |
+| Directory offline | DNS/TCP/SSL/network failure | Never fabricate `LDAP 49`/`LDAP 4` when no resultCode arrived. |
 
-### Client exception không phải luôn là LDAP resultCode
+### Client Exceptions Are Not Always LDAP Result Codes
 
-JNDI có thể ném `javax.naming.SizeLimitExceededException`, `TimeLimitExceededException` hoặc `CommunicationException`. Spring LDAP thường dịch sang exception unchecked thuộc `org.springframework.ldap.*`.
+JNDI may throw `javax.naming.SizeLimitExceededException`, `TimeLimitExceededException`, or `CommunicationException`. Spring LDAP typically translates them into unchecked exceptions under `org.springframework.ldap.*`.
 
-`LdapTemplate` có tùy chọn `ignoreSizeLimitExceededException`; theo tài liệu API một số nhánh mặc định `true`, khiến ứng dụng có thể nhận danh sách **đã bị cắt** mà không có lỗi nổi lên. Với luồng cần completeness, nên cấu hình strict và kiểm thử.
+`LdapTemplate` provides an `ignoreSizeLimitExceededException` option; per API docs, some versions default it to `true`, allowing applications to silently receive **truncated** lists without raising an error. For completeness-sensitive flows, configure strict handling and test it.
 
-**Không có cách khẳng định mọi nhóm đã được đọc đủ chỉ từ kích thước `List`.** Cần bằng chứng kết thúc range cuối hoặc cookie cuối, tùy cơ chế.
+**There is no way to prove all groups were read solely from `List.size()`.** You need proof of the terminal range or terminal empty cookie, depending on the mechanism.
 
-## 19. Thực hành với LDAP CLI
+## 19. Practicing with LDAP CLI Tools
 
-Có thể kiểm tra hành vi trên directory test bằng `ldapsearch`. Dùng `-W` để nhập password theo prompt; không đưa secret trên command line.
+Test directory behavior with `ldapsearch`. Use `-W` to prompt interactively for passwords; keep secrets off the command line.
 
-### 19.1. Active Directory: xem tên member ranged
+### 19.1. Active Directory: Inspecting Ranged Member Attribute Names
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -1019,7 +1018,7 @@ ldapsearch -LLL -x \
   "member;range=0-999"
 ~~~
 
-Nếu có nhiều giá trị, quan sát tên attribute được server trả, ví dụ:
+When multiple values exist, inspect the attribute name returned by the server, e.g.:
 
 ~~~text
 member;range=0-999: CN=Lan,OU=People,DC=example,DC=org
@@ -1027,11 +1026,11 @@ member;range=0-999: CN=Minh,OU=People,DC=example,DC=org
 ...
 ~~~
 
-Nếu đây là khoảng cuối, có thể nhận `member;range=0-*`. Không khẳng định server luôn trả đúng 1.000 giá trị.
+If this is the last slice, you may see `member;range=0-*`. Never assume the server always returns exactly 1,000 values.
 
-### 19.2. Active Directory: lấy range tiếp theo
+### 19.2. Active Directory: Fetching the Next Range
 
-Nếu response kết thúc ở `member;range=0-999`, chạy:
+If the response ends at `member;range=0-999`, run:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -1042,9 +1041,9 @@ ldapsearch -LLL -x \
   "member;range=1000-1999"
 ~~~
 
-Lưu ý: hai lời gọi CLI minh họa độc lập có thể sử dụng **hai connection khác nhau**; vì thế trong môi trường có concurrent updates, chúng **không** bảo đảm kết quả giống một vòng range có cùng connection trong Java.
+Note: two separate CLI invocations may open **two separate connections**; therefore, under concurrent updates, they **do not** match the same-connection behavior of a Java range loop.
 
-### 19.3. AD: nhiều entry cần paged results
+### 19.3. AD: Many Entries Require Paged Results
 
 ~~~bash
 ldapsearch -x \
@@ -1055,9 +1054,9 @@ ldapsearch -x \
   "(objectClass=group)" dn cn
 ~~~
 
-`-E pr=200/noprompt` là cú pháp của **OpenLDAP ldapsearch client** cho paged-results control; server vẫn phải hỗ trợ RFC 2696. Nó giúp chia **entry nhóm** theo trang, không tự range `member` trong từng nhóm.
+`-E pr=200/noprompt` is the **OpenLDAP `ldapsearch` client** syntax for the paged-results control; the server must still support RFC 2696. It paginates **group entries**, not `member` ranges within each group.
 
-### 19.4. OpenLDAP: đọc giá trị member thông thường
+### 19.4. OpenLDAP: Reading Standard Member Values
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -1067,203 +1066,203 @@ ldapsearch -LLL -x \
   -s base "(objectClass=groupOfNames)" member
 ~~~
 
-Đừng dùng filter `(objectClass=group)` cho nhóm OpenLDAP kiểu `groupOfNames` nếu server không có class tương ứng.
+Do not use `(objectClass=group)` for OpenLDAP `groupOfNames` entries unless the server defines that class.
 
-## 20. Ma trận kiểm thử trên từng directory
+## 20. Per-Directory Testing Matrix
 
-Để bài kiểm thử có ý nghĩa, chuẩn bị **hai loại server test** hoặc mô hình fixture tương ứng và ghi nhận rõ khả năng của từng server. Không yêu cầu OpenLDAP trả `member;range` chỉ để giống AD.
+For meaningful tests, prepare **both test server types** (or matching fixture models) and document each server's capabilities. Do not try to force OpenLDAP to emit `member;range` just to mimic AD.
 
-| Ca kiểm thử | AD DS | OpenLDAP | Điều phải kiểm chứng |
+| Test Case | AD DS | OpenLDAP | What to Verify |
 | --- | --- | --- | --- |
-| Nhóm ít thành viên | Đọc bình thường hoặc terminal range | `member` bình thường | Không làm mất member. |
-| Nhóm đúng ngưỡng hiệu dụng | Kiểm tra response ID thực | Không mặc định có AD range | Không đoán từ `size()`. |
-| Nhóm vượt ngưỡng | Nhiều `member;range` | Đọc/giới hạn tùy server | Lấy đủ hoặc trả INCOMPLETE. |
-| Server trả ít hơn yêu cầu | Có thể xảy ra | Không áp dụng range AD | Lượt sau bắt đầu từ high+1. |
-| Server trả `member;range=low-*` | Kết thúc | Không áp dụng | Dừng đúng. |
-| Response không có attribute | ACL/empty/unsupported | ACL/empty/schema | Không tự coi COMPLETE. |
-| Group thay đổi giữa các lượt | Cần đối soát | Có thể thay đổi trong lúc đọc | Không cam kết snapshot. |
-| Search nhiều hơn số entry giới hạn | MaxPageSize/server policy | sizelimit/server policy | Paged Results khi hỗ trợ. |
-| Cookie paged search rỗng | Hết trang | Hết trang | Kết thúc pagination. |
-| Paged search dùng connection khác | Có thể mất state | Tùy server | Giữ đúng connection. |
-| Reader thiếu quyền Search `member` | Có thể không thấy kết quả | Có thể không thấy kết quả | Phân biệt ACL với không thuộc nhóm. |
-| Reader thiếu quyền Read `member` | Giá trị có thể bị ẩn | Giá trị có thể bị ẩn | Không nâng quyền tự động. |
-| Người dùng nằm trong nhóm gián tiếp | Chính sách nested groups riêng | Tùy schema/overlay | Không tự đồng nhất direct/transitive. |
-| Tài khoản nhóm ở sai naming context | Search sai base | Search sai base | Không kết luận không tồn tại. |
-| Referral sang server khác | Kiểm soát destination | Kiểm soát destination | Không chuyển credential ngoài policy. |
-| LDAP connection/TLS timeout | Có thể không nhận LDAPResult | Tương tự | Không bịa sizeLimit error. |
-| Group rỗng | Có thể không có `member` | `groupOfNames` thường đòi member | Có policy rõ về empty/hidden. |
-| Gia tăng thành viên đồng thời | Range có thể biến động | Đọc thường cũng không là snapshot | Phát hiện/đối soát. |
+| Small group | Normal or terminal range read | Standard `member` | No missing members. |
+| Exact effective-threshold group | Inspect actual response ID | Does not assume AD range | Never infer completeness from `size()`. |
+| Over-threshold group | Multiple `member;range` rounds | Read/limit depends on server | Retrieves all or returns INCOMPLETE. |
+| Server returns fewer than requested | Can happen | AD range N/A | Next round starts at `high+1`. |
+| Server returns `member;range=low-*` | Terminal range | N/A | Stops cleanly. |
+| Response lacks attribute | ACL/empty/unsupported | ACL/empty/schema | Never assumes COMPLETE. |
+| Group modified between rounds | Requires reconciliation | Can also shift during read | Never promises snapshot. |
+| Search exceeds entry limit | MaxPageSize/server policy | sizelimit/server policy | Paged Results when supported. |
+| Empty paged search cookie | End of pages | End of pages | Stops pagination. |
+| Paged search switches connections | May lose state | Depends on server | Reuses same connection. |
+| Reader lacks Search on `member` | May return no matches | May return no matches | Distinguish ACL from non-membership. |
+| Reader lacks Read on `member` | Values may be hidden | Values may be hidden | Never escalate privileges automatically. |
+| Indirectly nested member | Separate nested group policy | Depends on schema/overlay | Never conflate direct and transitive. |
+| Group in wrong naming context | Search uses wrong base | Search uses wrong base | Do not conclude entry does not exist. |
+| Referral to another server | Control destination | Control destination | Never forward credentials outside policy. |
+| LDAP connection/TLS timeout | May receive no LDAPResult | Same | Never fabricate sizeLimit error. |
+| Empty group | May have no `member` | `groupOfNames` usually requires a member | Explicit policy for empty/hidden. |
+| Concurrent member additions | Ranges may shift | Standard reads aren't snapshots either | Detect/reconcile. |
 
-### 20.1. Unit test cho hàm parse range
+### 20.1. Unit Testing the Range Parser
 
-Tách logic parse response ID thành một helper thuần Java để unit test độc lập với AD thật. Các trường hợp tối thiểu:
+Extract response-ID parsing into a pure Java helper so it can be unit-tested independently of a live AD server. Minimum cases:
 
 ~~~text
 member;range=0-999      -> low=0, high=999, not last
 member;range=1000-*     -> low=1000, last=true
 member;range=0-499      -> nextLow=500
 member;range=0-*        -> low=0, last=true
-MEMBER;RANGE=0-999      -> tùy policy case-insensitive
-member                  -> không phải ranged attribute
+MEMBER;RANGE=0-999      -> depending on case-insensitive policy
+member                  -> not a ranged attribute
 member;range=abc-*      -> invalid
 member;range=-1-999     -> invalid
 member;range=500-100    -> invalid
 ~~~
 
-Thêm test số quá lớn gây `NumberFormatException`, hai ranged attributes mâu thuẫn, no values, duplicate member và giới hạn `MAX_REQUESTS`. **Không** cho những lỗi này biến thành danh sách hoàn chỉnh.
+Add tests for oversized integers causing `NumberFormatException`, two conflicting ranged attributes, no values, duplicate members, and hitting `MAX_REQUESTS`. **Never** let those errors produce a complete list.
 
-### 20.2. Integration test với nhóm trên 1.500 người
+### 20.2. Integration Testing with Groups Over 1,500 Members
 
-Trong AD test environment, tạo group có số lượng thành viên vượt `MaxValRange` đang áp dụng. Không phụ thuộc vào 1.500 như hằng số tuyệt đối; đọc/ghi nhận policy thực và thay số fixture phù hợp.
+In an AD test environment, create a group exceeding the active `MaxValRange`. Do not rely on 1,500 as an absolute constant; inspect the actual policy and size your test fixture accordingly.
 
-Quy trình:
+Procedure:
 
-1. Xác minh Bind DN đọc được `member` khi nhóm ít người.
-2. Tạo hoặc dùng group thử nghiệm lớn có số member đã biết.
-3. Đọc một lượt `member` và liệt kê attribute IDs.
-4. Đọc từng range bằng cùng một context, tới `*`.
-5. So sánh tập DN với fixture chuẩn; không chỉ so số lượng.
-6. Thử giới hạn trả ít hơn request nếu môi trường cho phép cấu hình.
-7. Kiểm tra tài khoản reader không được Modify `member`.
-8. Thu thập metrics số lượt/độ trễ, không log DN thật.
-9. Dọn dữ liệu test; không thay đổi nhóm quyền production.
+1. Verify the Bind DN can read `member` on a small group.
+2. Create or pick a large test group with a known member count.
+3. Read `member` once and list returned attribute IDs.
+4. Read every range on a single context until `*`.
+5. Compare the full DN set against the expected fixture—not just the count.
+6. Test a smaller server-imposed slice if your test environment allows configuring it.
+7. Verify the reader account cannot Modify `member`.
+8. Capture round-count and latency metrics without logging real DNs.
+9. Clean up test data; never modify production authorization groups.
 
-### 20.3. Kiểm thử một vòng xử lý đầy đủ
+### 20.3. Testing a Complete Sync Cycle
 
-Đối với chức năng đồng bộ quyền, hoàn tất chỉ khi:
+For a permission sync job, completion holds only when:
 
-- Search các entry mục tiêu đã đọc **đủ các trang**;
-- Với mọi group cần xuất danh sách, attribute member đã đọc **đủ range** nếu server yêu cầu;
-- Không có exception size/time/admin limit hoặc referral chưa xử lý;
-- Có đối soát khi nhóm thay đổi đồng thời;
-- Không vượt giới hạn tài nguyên của ứng dụng.
+- The entry search read **all pages**;
+- For every group requiring a member list, `member` read **all ranges** where required by the server;
+- No size/time/admin limit exceptions or unhandled referrals occurred;
+- Concurrent group changes are reconciled;
+- Application resource limits were respected.
 
-Nếu không bảo đảm được các điều kiện trên, trạng thái phải là **FAILED/INCOMPLETE**, không lưu checkpoint “đã đồng bộ tất cả thành viên”.
+If any condition cannot be guaranteed, record status **FAILED/INCOMPLETE**—never persist a "synced all members" checkpoint.
 
-## 21. Cấu hình giới hạn và khả năng vận hành
+## 21. Limit Configuration and Operability
 
-### Các tham số cần theo dõi
+### Metrics to Monitor
 
-| Chỉ số | Lý do |
+| Metric | Why |
 | --- | --- |
-| `ldap.search.entry.count` | Phát hiện truy vấn trả nhiều entry. |
-| `ldap.search.page.count` | Chi phí paging. |
-| `ldap.group.range.request.count` | Số lượt đọc attribute nhiều giá trị. |
-| `ldap.group.member.value.count` | Kích thước nhóm thực tế, không dùng làm nhãn metric. |
-| `ldap.group.read.duration` | Phát hiện nhóm quá lớn hoặc server chậm. |
-| `ldap.group.read.incomplete` | Báo động nếu quá trình lấy thành viên không hoàn tất. |
-| `ldap.error.size_limit` | Phân biệt policy từ server với ứng dụng. |
-| `ldap.error.tls_or_network` | Không nhầm lỗi transport với kết quả thiếu. |
+| `ldap.search.entry.count` | Detect queries returning large numbers of entries. |
+| `ldap.search.page.count` | Track paging overhead. |
+| `ldap.group.range.request.count` | Track round trips for multi-valued attributes. |
+| `ldap.group.member.value.count` | Track actual group size (never use as a metric tag/label). |
+| `ldap.group.read.duration` | Detect oversized groups or slow servers. |
+| `ldap.group.read.incomplete` | Alert whenever member retrieval fails to finish. |
+| `ldap.error.size_limit` | Distinguish server policy limits from app errors. |
+| `ldap.error.tls_or_network` | Avoid confusing transport failures with missing results. |
 
-### Timeout theo lớp
+### Layered Timeouts
 
-- `SearchRequest.timeLimit` (giao thức): **giây**.
-- `LdapQueryBuilder.timeLimit(...)`: **mili giây** ở Java/JNDI.
-- JNDI connect/read timeout: cấu hình theo provider/JDK.
-- Tổng thời gian duyệt nhiều range và trang: ứng dụng phải tự giới hạn.
-- HTTP deadline: không tự được bảo đảm chỉ vì một Search có `timeLimit`.
+- `SearchRequest.timeLimit` (protocol): **seconds**.
+- `LdapQueryBuilder.timeLimit(...)`: **milliseconds** in Java/JNDI.
+- JNDI connect/read timeouts: configured per provider/JDK.
+- Total traversal duration across ranges and pages: must be bounded by the application.
+- HTTP deadline: not automatically enforced just because a single Search sets `timeLimit`.
 
-Duyệt 30 range, mỗi range 2 giây, có thể kéo dài vượt SLA. Giới hạn mỗi request và tổng deadline **đều cần**.
+Reading 30 ranges at 2 seconds each can easily breach API SLAs. **Both** per-request timeouts and an overall deadline are required.
 
-### Giới hạn kích thước bộ nhớ
+### Memory Limits
 
-Một nhóm có 100.000 member DN dài có thể chiếm đáng kể bộ nhớ Java khi đưa vào `List<String>`. Với dữ liệu quá lớn, có thể cần xử lý theo batch và lưu tới một sink được kiểm soát, song vẫn phải ghi **trạng thái incomplete** cho tới khi nhận terminal range. Không phát tán một phần danh sách cho hệ thống phân quyền như dữ liệu hoàn chỉnh.
+A group with 100,000 long member DNs consumes significant Java heap if loaded into a `List<String>`. For very large datasets, process in batches into a controlled sink while still tracking **incomplete status** until the terminal range arrives. Never publish a partial list to an authorization system as complete data.
 
-## 22. Lựa chọn chiến lược cho từng use case
+## 22. Choosing the Right Strategy per Use Case
 
-| Mục tiêu | Giải pháp ưu tiên | Vì sao |
+| Goal | Preferred Solution | Why |
 | --- | --- | --- |
-| Tìm 20 nhóm theo tên | Search với base/filter/countLimit | Không cần paging phức tạp nếu ít entry. |
-| Liệt kê tất cả nhóm trong OU lớn | Simple Paged Results | Giải quyết giới hạn **entry**. |
-| Hiển thị toàn bộ member nhóm AD lớn | AD range retrieval | Giải quyết giới hạn **value** của một entry. |
-| Kiểm tra một user có thuộc group không | Filter `(member=fullUserDn)` tại group entry | Tránh tải mọi member; còn tùy ACL và schema. |
-| Xuất toàn bộ nhóm và member | Paging + range + đối soát | Hai giới hạn độc lập. |
-| Nhóm OpenLDAP nhỏ | Đọc `member` thường | Không giả định AD extension. |
-| Nhóm POSIX | Đọc `memberUid` và ánh xạ UID | Khác về schema và loại định danh. |
-| Cấp quyền nhạy cảm cho API | Luồng authorization đáng tin, fail closed | Không dùng danh sách bị cắt để cấp quyền. |
+| Find 20 groups by name | Search with base/filter/`countLimit` | No complex paging needed for few entries. |
+| List all groups in a large OU | Simple Paged Results | Solves the **entry** limit. |
+| Display all members of a large AD group | AD range retrieval | Solves the **value** limit on one entry. |
+| Check if one user belongs to a group | Filter `(member=fullUserDn)` on the group entry | Avoids fetching all members; subject to ACLs and schema. |
+| Export all groups and members | Paging + range + reconciliation | Two independent limits. |
+| Small OpenLDAP group | Standard `member` read | Avoids assuming AD extensions. |
+| POSIX group | Read `memberUid` and map UIDs | Different schema and identifier type. |
+| Sensitive API authorization | Reliable authorization flow, fail closed | Never grant access from truncated lists. |
 
-## 23. Những sai lầm phổ biến
+## 23. Common Mistakes
 
-1. **Đặt `countLimit(10_000)` rồi nghĩ AD sẽ trả 10.000 member**: countLimit đếm **entry**, không đếm attribute values.
-2. **Dùng LDAP paging cookie để đọc tiếp `member`**: cookie dành cho các **entry** Search, không phải offset của member.
-3. **Hardcode 1.500 vào ứng dụng**: server có thể trả ít hơn, và MaxValRange có thể thay đổi.
-4. **Tăng offset theo request thay vì response**: dễ bỏ sót DN khi server cắt range ngắn hơn.
-5. **Không kiểm tra `*`**: có thể request vô hạn hoặc đánh dấu nhầm chưa/đã hoàn tất.
-6. **Chỉ đọc `attrs.get("member")`**: có thể bỏ qua attribute ranged do AD trả.
-7. **Giả định attribute absent = group rỗng**: có thể do ACL hoặc sai schema.
-8. **Dùng groupOfNames trên AD mà không xác minh schema**: objectClass khác nhau giữa hệ thống.
-9. **Dùng `memberOf` như toàn bộ tập nhóm hiệu lực**: có khác biệt về direct/nested/primary group và quyền đọc.
-10. **Ánh xạ kết quả thiếu vào `Set<Name>` rồi `save`**: nguy cơ làm hỏng nhóm hoặc thay đổi dữ liệu không mong đợi.
-11. **Dùng DN của nhóm do HTTP client gửi nguyên văn**: nguy cơ truy vấn ngoài scope và tiết lộ dữ liệu.
-12. **Đọc từng range trên DC ngẫu nhiên khác nhau**: thứ tự/replication có thể khiến kết quả không nhất quán.
-13. **Để người dùng tìm toàn bộ group member tự do**: rủi ro lộ dữ liệu tổ chức và gây tải.
-14. **Fallback sang admin khi reader bị ACL từ chối**: vượt chính sách truy cập.
-15. **Bỏ qua `SizeLimitExceededException` trong job cần dữ liệu đầy đủ**: checkpoint sai.
-16. **Tin rằng range retrieval là snapshot ACID**: thay đổi đồng thời vẫn gây mất/trùng.
-17. **Chỉ test nhóm 3 người**: không hề kiểm chứng vấn đề MaxValRange.
-18. **Không giới hạn tổng số lượt read**: có thể tạo request tốn tài nguyên hoặc lặp vô hạn.
+1. **Setting `countLimit(10_000)` expecting AD to return 10,000 members**: `countLimit` counts **entries**, not attribute values.
+2. **Using an LDAP paging cookie to fetch more `member` values**: cookies paginate Search **entries**, not member offsets.
+3. **Hardcoding 1,500 in the application**: servers may return fewer, and `MaxValRange` is configurable.
+4. **Incrementing offsets by requested count instead of response**: risks skipping DNs when the server returns a shorter slice.
+5. **Not checking for `*`**: causes infinite loops or misclassifying completion.
+6. **Reading only `attrs.get("member")`**: misses ranged attributes returned by AD.
+7. **Assuming absent attribute = empty group**: may be caused by ACLs or schema mismatch.
+8. **Using `groupOfNames` against AD without verifying schema**: `objectClass` differs between directory products.
+9. **Treating `memberOf` as the complete effective group set**: misses direct/nested/primary group differences and read restrictions.
+10. **Mapping partial results into `Set<Name>` and calling `save`**: risks corrupting the group or dropping members.
+11. **Using raw group DNs supplied by HTTP clients**: risks out-of-scope queries and data exposure.
+12. **Reading sequential ranges from random DCs**: replication/ordering differences can yield inconsistent slices.
+13. **Letting users query full group memberships freely**: exposes org data and creates heavy server load.
+14. **Falling back to admin when reader hits ACLs**: violates least-privilege policy.
+15. **Ignoring `SizeLimitExceededException` in completeness-critical jobs**: corrupts checkpoints.
+16. **Believing range retrieval is an ACID snapshot**: concurrent edits still cause omissions/duplicates.
+17. **Testing only with 3-person groups**: fails to exercise `MaxValRange` behavior.
+18. **Not capping total range read attempts**: risks resource exhaustion or infinite loops.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bài 1 — Hai giới hạn độc lập.** Directory có 2.500 entry nhóm; một group chứa 3.200 member. Giải thích tại sao Paged Results cần cho danh sách nhóm và range retrieval cần cho group lớn. Mô tả hai luồng riêng.
+**Exercise 1 — Two independent limits.** A directory holds 2,500 group entries; one group has 3,200 members. Explain why Paged Results is needed for the group list and range retrieval is needed for the large group. Outline both flows separately.
 
-**Bài 2 — Đọc response range.** Client xin `member;range=0-1499` nhưng server trả `member;range=0-999`. Viết phép tính `nextLow`, thiết kế request tiếp theo và giải thích vì sao không được lấy 1500.
+**Exercise 2 — Parsing response ranges.** The client requests `member;range=0-1499`, and the server returns `member;range=0-999`. Show how to compute `nextLow`, construct the next request, and explain why starting at 1,500 is wrong.
 
-**Bài 3 — Terminal marker.** Với response `member;range=2000-*`, nêu ý nghĩa và cách dừng. Tại sao `*` ở đây không phải wildcard của LDAP search filter?
+**Exercise 3 — Terminal marker.** Given response `member;range=2000-*`, state its meaning and termination rule. Why is `*` here not an LDAP search filter wildcard?
 
-**Bài 4 — Java range reader.** Đóng gói code mục 10 thành component nhận **group ID đã xác minh**, xây DN bằng `LdapNameBuilder`, có max member/range/time và trả trạng thái complete hoặc exception. Viết unit test cho parser.
+**Exercise 4 — Java range reader.** Package the code from section 10 into a component accepting a **verified group ID**, building the DN with `LdapNameBuilder`, enforcing max members/ranges/duration, and returning complete status or throwing an exception. Write unit tests for the parser.
 
-**Bài 5 — Kiểm thử ACL.** Reader service account chỉ đọc `cn`/`member` dưới `OU=Groups`. Thử Modify `member` và xác nhận LDAP từ chối. Sau đó dùng chính account reader kiểm tra group lớn không bị trả dữ liệu thiếu do ACL.
+**Exercise 5 — ACL verification.** A reader service account only has read access to `cn`/`member` under `OU=Groups`. Attempt to Modify `member` and confirm LDAP rejects it. Then use that same reader account to verify a large group is not truncated due to ACLs.
 
-**Bài 6 — Server capabilities.** Dựng AD test (hoặc dùng directory thử nghiệm được phép), so sánh nó với OpenLDAP. Ghi lại `objectClass`, attribute member, hành vi Search nhiều entry và cách trả nhóm nhiều giá trị. Không ép OpenLDAP phải hỗ trợ range.
+**Exercise 6 — Server capabilities.** Set up a test AD instance (or authorized test directory) and compare it with OpenLDAP. Document `objectClass`, member attributes, multi-entry search behavior, and large multi-valued attribute responses. Do not force OpenLDAP to support ranges.
 
-**Bài 7 — Không tải toàn bộ nhóm.** Viết Search trên chính entry nhóm với `(member=fullUserDn)` để kiểm tra membership trực tiếp. So sánh số request và dữ liệu truyền về với cách duyệt mọi range.
+**Exercise 7 — Avoiding full group downloads.** Write a Search targeting the group entry itself with `(member=fullUserDn)` to check direct membership. Compare request count and bytes transferred against reading all ranges.
 
-**Bài 8 — Concurrent updates.** Trong directory test, thêm/xóa thành viên giữa các lượt range. Phát hiện duplicate/missing, thảo luận dấu thay đổi và cơ chế đối soát nếu kết quả dùng cho phân quyền.
+**Exercise 8 — Concurrent updates.** In a test directory, add/remove members between range reads. Observe duplicates/omissions, and discuss change markers and reconciliation mechanisms when results feed authorization.
 
-**Bài 9 — Repository thiếu dữ liệu.** Tạo entity ODM `@Attribute(name="member") Set<Name>`, đọc nhóm AD vượt MaxValRange rồi so sánh với range reader. Chỉ thực hiện **read**, không `repository.save` lên nhóm thật.
+**Exercise 9 — Truncated repository mapping.** Create an ODM entity with `@Attribute(name="member") Set<Name>`, read an AD group exceeding `MaxValRange`, and compare against the range reader. Perform **reads only**—do not call `repository.save` on real groups.
 
-**Bài 10 — Paging + range.** Viết sơ đồ hai tầng: duyệt tất cả group bằng cookie rồi đọc `member;range` cho từng group. Xác định lúc nào một batch mới được đánh dấu COMPLETE.
+**Exercise 10 — Paging + range.** Diagram a two-tier pipeline: iterate through all groups using paging cookies, then read `member;range` for each group. Define when a batch may be marked COMPLETE.
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-Assessment Questions
 
-1. LDAP `sizeLimit` giới hạn số entry hay số giá trị của attribute `member`?
-2. Active Directory `MaxPageSize` và `MaxValRange` khác nhau ở điểm nào?
-3. Khi một Search trả một group entry, tại sao vẫn có thể thiếu member?
-4. `member;range=0-1499` có bao nhiêu **chỉ số** nếu trả đủ?
-5. Nếu response là `member;range=0-499`, request tiếp theo nên bắt đầu từ đâu?
-6. `member;range=1500-*` báo điều gì?
-7. Tại sao không được hardcode 1500 cho mọi DC?
-8. Vì sao `attributes.get("member")` có thể null dù AD group có hàng nghìn thành viên?
-9. Vì sao phải đọc `Attribute.getID()` trước khi xác định range thực tế?
-10. Paging cookie có thay thế `member;range` được không?
-11. Thế nào là sự khác nhau giữa `groupOfNames.member` và `posixGroup.memberUid`?
-12. Với Active Directory, vì sao `objectClass=group` phù hợp hơn `groupOfNames` khi tra cứu nhóm AD?
-13. Vì sao range retrieval cùng kết nối vẫn không bảo đảm snapshot nếu group đang được cập nhật?
-14. Nếu không có attribute ranged response, có được kết luận group rỗng ngay không?
-15. Vì sao Spring Data LDAP `@Attribute(name="member")` có thể không đủ cho nhóm AD rất lớn?
-16. Tại sao không nên `repository.save(group)` khi entity chỉ chứa một phần `member`?
-17. Nếu chỉ muốn biết một người thuộc group không, có cách nào tránh đọc toàn bộ member?
-18. `memberOf` có luôn bao gồm nested group/primary group trên mọi server không?
-19. Vì sao `SearchResultDone` thành công với 1 entry không đồng nghĩa member values đầy đủ?
-20. Cần test những gì để chứng minh một workflow đồng bộ nhóm đã đọc đủ dữ liệu?
+1. Does LDAP `sizeLimit` bound the number of entries or the number of values in `member`?
+2. How do Active Directory's `MaxPageSize` and `MaxValRange` differ?
+3. When a Search returns one group entry, why might members still be missing?
+4. How many **indices** does `member;range=0-1499` span if fully returned?
+5. If the response is `member;range=0-499`, where must the next request start?
+6. What does `member;range=1500-*` indicate?
+7. Why must you never hardcode 1,500 across all DCs?
+8. Why can `attributes.get("member")` be null even when an AD group has thousands of members?
+9. Why must you inspect `Attribute.getID()` before determining the actual returned range?
+10. Can a paging cookie replace `member;range`?
+11. What is the difference between `groupOfNames.member` and `posixGroup.memberUid`?
+12. For Active Directory, why is `objectClass=group` more appropriate than `groupOfNames` when querying AD groups?
+13. Why does range retrieval on a single connection still not guarantee a snapshot if the group is modified concurrently?
+14. If the response lacks a ranged attribute, can you immediately conclude the group is empty?
+15. Why can Spring Data LDAP `@Attribute(name="member")` fall short on very large AD groups?
+16. Why should you never call `repository.save(group)` when the entity holds only a subset of `member` values?
+17. If you only want to know whether one user belongs to a group, how can you avoid reading all members?
+18. Does `memberOf` always include nested groups and primary groups across all servers?
+19. Why does a successful `SearchResultDone` with 1 entry not mean all `member` values were returned?
+20. What tests are required to prove a group-sync workflow read complete data?
 
-**Ghi nhớ:** giới hạn số **entry** của LDAP Search và giới hạn số **giá trị** trong một attribute là **hai vấn đề khác nhau**. Với nhiều entry, dùng Paged Results Control. Với nhóm Active Directory có `member` quá lớn, đọc lần lượt `member;range=low-high`, tăng offset theo **high thực tế trả về** và chỉ kết thúc khi nhận `member;range=low-*`. Đừng coi thuộc tính thiếu, Search trả đúng cap hoặc repository mapping chưa kiểm chứng là bằng chứng dữ liệu nhóm đã đầy đủ. Bảo mật, schema, ACL, TLS, timeout và thay đổi đồng thời phải được tính vào thiết kế.
+**Takeaway:** Limiting the number of **entries** returned by an LDAP Search and limiting the number of **values** inside a single attribute are **two distinct problems**. For many entries, use the Simple Paged Results Control. For Active Directory groups with oversized `member` lists, read `member;range=low-high` iteratively, advance offsets using the **actual returned `high`**, and finish only upon receiving `member;range=low-*`. Never treat missing attributes, capped Search results, or unverified repository mappings as proof of complete group data. Security, schemas, ACLs, TLS, timeouts, and concurrent updates must all be factored into the design.
 
-### Tài liệu tham khảo
+### References
 
-- [Microsoft MS-ADTS — Range Retrieval of Attribute Values](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e27b48db-6f82-44cd-9038-2e54f790cc1f): cú pháp `range=low-high`, dấu `*`, metadata response và thứ tự giá trị.
-- [Microsoft MS-ADTS — LDAP Policies](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3f0137a1-63df-400c-bf97-e1040f055a99): `MaxPageSize`, `MaxValRange`, `MaxQueryDuration` và cấu hình policy.
-- [Microsoft — Enumerating Groups That Contain Many Members](https://learn.microsoft.com/en-us/windows/win32/ad/enumerating-groups-that-contain-many-members): lý do phải dùng range retrieval trên AD.
-- [Microsoft — Paging Search Results](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ldap/paging-search-results): Simple Paged Results và giới hạn entry trên AD.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, SearchResultEntry, sizeLimit, timeLimit và resultCode.
-- [RFC 2696 — LDAP Control Extension for Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): cookie và cơ chế phân trang entry.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, attribute, DN và schema.
+- [Microsoft MS-ADTS — Range Retrieval of Attribute Values](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e27b48db-6f82-44cd-9038-2e54f790cc1f): `range=low-high` syntax, `*` marker, response metadata, and value ordering.
+- [Microsoft MS-ADTS — LDAP Policies](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3f0137a1-63df-400c-bf97-e1040f055a99): `MaxPageSize`, `MaxValRange`, `MaxQueryDuration`, and policy configuration.
+- [Microsoft — Enumerating Groups That Contain Many Members](https://learn.microsoft.com/en-us/windows/win32/ad/enumerating-groups-that-contain-many-members): why range retrieval is required on AD.
+- [Microsoft — Paging Search Results](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ldap/paging-search-results): Simple Paged Results and entry limits on AD.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): SearchRequest, SearchResultEntry, sizeLimit, timeLimit, and resultCode.
+- [RFC 2696 — LDAP Control Extension for Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696): cookies and entry pagination mechanics.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, attributes, DNs, and schemas.
 - [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN escaping.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter escaping khi kiểm tra membership.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `groupOfNames`, `member` và `groupOfUniqueNames`.
-- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, paged results và `SingleContextSource`.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `lookup`, `search`, count limit và exception policy.
-- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, `@Entry`, `@Attribute` và repository.
-- [Java SE — Attributes API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/Attributes.html): `getAll`, `get` và attribute ID.
-- [Java SE — DirContext API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/DirContext.html): `getAttributes` và các thao tác directory.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter escaping when checking membership.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `groupOfNames`, `member`, and `groupOfUniqueNames`.
+- [Spring LDAP — Processing the DirContext](https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html): `DirContextProcessor`, paged results, and `SingleContextSource`.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `lookup`, `search`, count limits, and exception policies.
+- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, `@Entry`, `@Attribute`, and repositories.
+- [Java SE — Attributes API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/Attributes.html): `getAll`, `get`, and attribute IDs.
+- [Java SE — DirContext API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/DirContext.html): `getAttributes` and directory operations.

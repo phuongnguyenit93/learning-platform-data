@@ -1,12 +1,12 @@
-# Link khi có nhiều mapping
+# Links with Multiple Mappings
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể giải thích cách Spring MVC kết hợp mapping ở cấp controller và phương thức, nhận diện những tình huống một phương thức có nhiều đường dẫn hoặc nhiều điều kiện mapping, tạo link đến đúng endpoint bằng Spring HATEOAS và thiết kế link rõ ràng khi API có alias hoặc nhiều phiên bản. Bạn cũng có thể kiểm thử href để phát hiện link trỏ nhầm mapping.
+After this lesson, you will be able to explain how Spring MVC combines controller-level and method-level mappings, identify situations where a method has multiple paths or multiple mapping conditions, build links to the right endpoint with Spring HATEOAS, and design clear links when an API has aliases or multiple versions. You will also be able to test hrefs to detect links pointing to the wrong mapping.
 
-## 1. Vì sao nhiều mapping làm link khó xác định?
+## 1. Why Multiple Mappings Make Links Harder to Resolve
 
-Một controller có thể có mapping ở cấp lớp và cấp phương thức. Ví dụ:
+A controller can have mappings at both the class and method levels. For example:
 
 ```java
 @RestController
@@ -20,36 +20,36 @@ public class OrderController {
 }
 ```
 
-Mapping đầy đủ của phương thức là `/orders/{id}`: phần `/orders` đến từ lớp, phần `/{id}` đến từ phương thức.
+The method's full mapping is `/orders/{id}`: the `/orders` part comes from the class, and the `/{id}` part comes from the method.
 
-Trong ứng dụng thực tế, cùng một tài nguyên có thể được truy cập qua nhiều đường dẫn:
+In real applications, the same resource may be accessible via multiple paths:
 
-- Đường dẫn chuẩn: `/orders/42`.
-- Đường dẫn cũ để tương thích: `/legacy/orders/42`.
-- Đường dẫn theo phiên bản: `/v1/orders/42` và `/v2/orders/42`.
+- Canonical path: `/orders/42`.
+- Legacy path for compatibility: `/legacy/orders/42`.
+- Versioned paths: `/v1/orders/42` and `/v2/orders/42`.
 
-Spring MVC cho phép một handler khai báo nhiều path pattern hoặc nhiều điều kiện mapping. Điều này thuận tiện khi nhiều URL cùng gọi một xử lý. Tuy nhiên, khi tạo link, ứng dụng phải xác định rõ URL nào cần được công bố cho client.
+Spring MVC allows a single handler to declare multiple path patterns or multiple mapping conditions. This is convenient when multiple URLs invoke the same handling logic. However, when generating links, the application must clearly determine which URL should be advertised to clients.
 
-## 2. Các kiểu mapping có thể xuất hiện cùng một handler
+## 2. Mapping Types That Can Appear on the Same Handler
 
-Spring MVC hỗ trợ nhiều thuộc tính mapping:
+Spring MVC supports several mapping attributes:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 |---|---|---|
-| `path` hoặc `value` | `@GetMapping({"/{id}", "/legacy/{id}"})` | Một handler nhận nhiều đường dẫn |
-| `params` | `@GetMapping(value="/search", params="view=full")` | Chọn handler theo query parameter |
-| `headers` | `headers="X-Client=mobile"` | Chọn handler theo header |
-| `consumes` | `consumes="application/json"` | Chọn handler theo media type của request body |
-| `produces` | `produces="application/hal+json"` | Giới hạn media type của response |
-| `method` | `method=RequestMethod.GET` | Giới hạn HTTP method |
+| `path` or `value` | `@GetMapping({"/{id}", "/legacy/{id}"})` | One handler accepts multiple paths |
+| `params` | `@GetMapping(value="/search", params="view=full")` | Selects handler by query parameter |
+| `headers` | `headers="X-Client=mobile"` | Selects handler by header |
+| `consumes` | `consumes="application/json"` | Selects handler by request body media type |
+| `produces` | `produces="application/hal+json"` | Restricts response media type |
+| `method` | `method=RequestMethod.GET` | Restricts HTTP method |
 
-Các điều kiện này có vai trò khác nhau. Path pattern xác định những URI có thể đi đến handler. Các điều kiện `params`, `headers`, `consumes` và `produces` giúp Spring chọn handler hoặc representation phù hợp với request.
+These conditions serve different roles. Path patterns define which URIs can reach the handler. Conditions like `params`, `headers`, `consumes`, and `produces` help Spring select the handler or representation matching the request.
 
-Một link HAL thông thường chứa relation và href. Chỉ riêng href không mô tả đầy đủ mọi điều kiện mapping, chẳng hạn header bắt buộc hoặc HTTP method cần dùng. Khi client cần biết cách tương tác, hãy bổ sung affordance hoặc metadata phù hợp với media type mà API hỗ trợ.
+A regular HAL link contains a relation and an href. The href alone does not fully describe every mapping condition, such as required headers or the HTTP method to use. When clients need to know how to interact, supplement with affordances or metadata suitable for the media types supported by the API.
 
-## 3. Tạo link khi mỗi phương thức có một mapping rõ ràng
+## 3. Building Links When Each Method Has One Clear Mapping
 
-Với Spring HATEOAS, `linkTo(methodOn(...))` là cách thông dụng để tạo href theo mapping của phương thức controller.
+With Spring HATEOAS, `linkTo(methodOn(...))` is the standard way to build an href from a controller method's mapping.
 
 ```java
 Link self = linkTo(methodOn(OrderController.class)
@@ -57,9 +57,9 @@ Link self = linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ```
 
-`methodOn` tham chiếu đúng phương thức Java và truyền các giá trị như path variable hoặc request parameter. Spring HATEOAS đọc mapping tương ứng để xây link.
+`methodOn` references the exact Java method and passes values such as path variables or request parameters. Spring HATEOAS reads the corresponding mapping to build the link.
 
-Ví dụ controller có một đường dẫn chuẩn và một alias riêng:
+Example of a controller with a canonical path and a separate alias:
 
 ```java
 @RestController
@@ -88,7 +88,7 @@ public class OrderController {
 }
 ```
 
-Hai phương thức dùng chung service nhưng có mapping riêng. Vì vậy, assembler có thể tham chiếu chính xác phương thức cần công bố:
+The two methods share the same service but have separate mappings. Thus, the assembler can reference the exact method to expose:
 
 ```java
 @Component
@@ -110,9 +110,9 @@ public class OrderModelAssembler
 }
 ```
 
-Trong ví dụ, `self` luôn trỏ đến đường dẫn chuẩn `/orders/{id}`. Relation mở rộng `legacy` công bố đường dẫn tương thích cũ nếu client hoặc hệ thống tích hợp còn cần dùng. Nếu không cần công bố alias, có thể bỏ link `legacy` và chỉ giữ `self`.
+In this example, `self` always points to the canonical path `/orders/{id}`. The extension relation `legacy` exposes the backward-compatibility path if clients or integrating systems still need it. If you do not need to publish the alias, omit the `legacy` link and keep only `self`.
 
-Các import liên quan:
+Related imports:
 
 ```java
 import java.util.UUID;
@@ -125,11 +125,11 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ```
 
-Việc tách phương thức giúp ý định tạo link rõ ràng. Các phương thức có thể gọi chung một private method hoặc service để tránh lặp logic nghiệp vụ.
+Separating the methods makes link-building intent explicit. The methods can delegate to a shared private helper or service to avoid duplicating business logic.
 
-## 4. Khi một phương thức khai báo nhiều path pattern
+## 4. When a Single Method Declares Multiple Path Patterns
 
-Spring MVC cho phép một handler nhận nhiều đường dẫn:
+Spring MVC allows one handler to accept multiple paths:
 
 ```java
 @GetMapping({"/{id}", "/legacy/{id}"})
@@ -138,22 +138,22 @@ public EntityModel<Order> getOrder(@PathVariable UUID id) {
 }
 ```
 
-Cả `/orders/{id}` và `/orders/legacy/{id}` đều gọi cùng một phương thức. Cách này phù hợp khi hai URL chỉ là alias kỹ thuật và ứng dụng không cần phân biệt chúng ở tầng controller.
+Both `/orders/{id}` and `/orders/legacy/{id}` invoke the same method. This works well when the two URLs are purely technical aliases and the application does not need to distinguish them at the controller layer.
 
-Tuy nhiên, lời gọi:
+However, the call:
 
 ```java
 linkTo(methodOn(OrderController.class).getOrder(orderId))
         .withSelfRel();
 ```
 
-tham chiếu đến phương thức `getOrder`, không mang thông tin về path pattern nào đã được client sử dụng để đến handler. Vì thế, không nên xem `methodOn` như một cơ chế chọn alias theo request hiện tại. Nếu hợp đồng yêu cầu công bố một đường dẫn cụ thể, hãy tạo mapping riêng có phương thức tham chiếu riêng hoặc tạo URI tường minh theo cấu hình đã quản lý.
+references the `getOrder` method, carrying no information about which path pattern the client used to reach the handler. Therefore, do not treat `methodOn` as a mechanism to select an alias based on the current request. If the contract requires publishing a specific path, create a separate mapping with its own referenced method or build the URI explicitly from managed configuration.
 
-Đặc biệt, nếu muốn response luôn có `self` là URL chuẩn, hãy tham chiếu phương thức có mapping chuẩn. Đừng để lựa chọn alias phụ thuộc vào thứ tự khai báo các path pattern hay hành vi nội bộ mà client không thể biết.
+In particular, if you want responses to always have `self` as the canonical URL, reference the method that carries the canonical mapping. Do not let alias selection depend on the declaration order of path patterns or internal behavior unknown to clients.
 
-## 5. Nhiều mapping phân biệt bằng query parameter
+## 5. Multiple Mappings Distinguished by Query Parameters
 
-Một số API dùng query parameter để chọn biến thể xử lý:
+Some APIs use query parameters to select a handling variant:
 
 ```java
 @GetMapping(value = "/search", params = "view=summary")
@@ -169,7 +169,7 @@ public CollectionModel<EntityModel<Order>> searchFull(
 }
 ```
 
-Hai handler có cùng path nhưng được chọn theo giá trị `view`. Khi tạo link đến một biến thể cụ thể, hãy tham chiếu đúng phương thức và cung cấp giá trị query parameter tương ứng:
+The two handlers share the same path but are selected based on the value of `view`. When building a link to a specific variant, reference the right method and pass the corresponding query parameter value:
 
 ```java
 Link summary = linkTo(methodOn(OrderController.class)
@@ -181,13 +181,13 @@ Link full = linkTo(methodOn(OrderController.class)
         .withRel("full");
 ```
 
-Trong trường hợp này, query parameter là một phần quan trọng của đích. Kiểm tra href được tạo để chắc chắn nó có `view=summary` hoặc `view=full` đúng với điều kiện mapping. Nếu điều kiện mapping dùng `params="view=summary"` nhưng phương thức không nhận tham số tương ứng, link builder không có giá trị đối số để thể hiện điều kiện đó; hãy tạo link tường minh hoặc thiết kế lại chữ ký phương thức sao cho điều kiện được thể hiện rõ.
+In this case, the query parameter is an essential part of the destination. Verify the generated href to confirm it includes `view=summary` or `view=full` matching the mapping condition. If a mapping condition specifies `params="view=summary"` without the method accepting a corresponding parameter, the link builder has no argument value to represent that condition; create the link explicitly or redesign the method signature so the condition is clearly expressed.
 
-Không nên công bố hai link có cùng href rồi kỳ vọng client tự suy ra biến thể nào cần dùng. Relation cần diễn đạt mục đích và href cần chứa đủ thông tin để request được định tuyến đúng.
+Do not publish two links with the same href and expect clients to guess which variant to use. Relations must convey purpose and hrefs must contain enough information for requests to route properly.
 
-## 6. Mapping phụ thuộc header và media type
+## 6. Mappings Dependent on Headers and Media Types
 
-Mapping có thể phụ thuộc header hoặc content negotiation:
+Mappings can depend on headers or content negotiation:
 
 ```java
 @GetMapping(value = "/{id}", produces = "application/hal+json")
@@ -201,22 +201,22 @@ public Order getOrderJson(@PathVariable UUID id) {
 }
 ```
 
-Hai handler có cùng path nhưng response format khác nhau. Trong trường hợp này, href có thể giống nhau; client chọn representation qua header `Accept`. Link builder chủ yếu giúp xác định URI theo mapping. Một link thông thường không tự bảo đảm client đã gửi đúng `Accept`.
+The two handlers share the same path but produce different response formats. In this case, the href can be identical; the client chooses the representation via the `Accept` header. Link builders mainly help determine the URI from mappings. A plain link does not by itself guarantee the client sent the right `Accept` header.
 
-Với các hành động có request body, điều kiện `consumes` và HTTP method cũng ảnh hưởng đến việc gọi endpoint. Nếu cần mô tả thao tác, hãy dùng affordance để công bố method và kiểu đầu vào; nếu cần định hướng representation, hãy ghi rõ media type mà client phải yêu cầu.
+For actions with a request body, `consumes` conditions and the HTTP method also affect invoking the endpoint. If you need to describe the operation, use affordances to expose the method and input type; if you need to guide representation selection, document the media type clients must request.
 
-Không nên tạo hai URI khác nhau chỉ để phân biệt `produces` nếu hợp đồng API đã dùng content negotiation. Ngược lại, nếu hai biến thể là tài nguyên hoặc phiên bản hợp đồng khác nhau, URL versioned riêng có thể dễ hiểu hơn.
+Avoid creating two different URIs just to distinguish `produces` if the API contract already uses content negotiation. Conversely, if two variants are distinct resources or contract versions, separate versioned URLs may be clearer.
 
-## 7. Nhiều phiên bản API
+## 7. Multiple API Versions
 
-API có thể duy trì nhiều phiên bản trong cùng một thời gian:
+An API may maintain multiple versions concurrently:
 
 ```text
 /v1/orders/42
 /v2/orders/42
 ```
 
-Nếu mỗi phiên bản có representation hoặc semantics khác nhau, nên tách mapping thành phương thức hoặc controller rõ ràng:
+If each version has different representations or semantics, split mappings into distinct methods or controllers:
 
 ```java
 @RestController
@@ -234,17 +234,17 @@ public class VersionedOrderController {
 }
 ```
 
-Mỗi assembler nên tạo `self` theo phiên bản mà representation đang đại diện. Client đang dùng hợp đồng v1 sẽ tiếp tục theo link v1; client dùng v2 sẽ nhận link v2.
+Each assembler should create `self` according to the version that the representation stands for. Clients using the v1 contract will continue following v1 links; clients using v2 will receive v2 links.
 
-Nếu hai phiên bản chỉ khác cách trình bày nhưng dùng chung một tài nguyên chuẩn, hãy quyết định rõ `self` đại diện cho URI nào theo hợp đồng. Không nên vô tình trả self link v1 trong response v2 chỉ vì assembler dùng chung mà không nhận biết phiên bản.
+If two versions differ only in presentation while sharing a single canonical resource, decide clearly which URI `self` represents per the contract. Avoid accidentally returning a v1 self link inside a v2 response simply because a shared assembler lacks version awareness.
 
-Với versioning qua header hoặc media type, URL có thể giống nhau và client chọn phiên bản bằng `Accept` hoặc header chuyên biệt. Khi đó, hãy kiểm thử content negotiation và mô tả media type/profile tương ứng; `methodOn` không tự thay thế quy tắc versioning qua header.
+With versioning via headers or media types, the URL may be identical and clients pick the version via `Accept` or a custom header. In that case, test content negotiation and document the corresponding media types/profiles; `methodOn` does not replace header-based versioning rules.
 
-## 8. Kiểm thử link khi có nhiều mapping
+## 8. Testing Links with Multiple Mappings
 
-Kiểm thử cần xác nhận link được tạo trỏ đến đúng mapping mong muốn, không chỉ xác nhận link tồn tại.
+Tests must confirm that generated links point to the intended mapping, not merely that a link exists.
 
-Với ví dụ đường dẫn chuẩn và alias:
+For the canonical path and alias example:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -258,7 +258,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
                     "/orders/legacy/" + orderId)));
 ```
 
-Cũng cần kiểm tra truy cập alias:
+Also verify accessing the alias:
 
 ```java
 mockMvc.perform(get("/orders/legacy/{id}", orderId)
@@ -269,42 +269,41 @@ mockMvc.perform(get("/orders/legacy/{id}", orderId)
                     "/orders/" + orderId)));
 ```
 
-Nếu mapping được phân biệt bằng query parameter, kiểm tra href có đúng giá trị điều kiện. Nếu mapping được phân biệt bằng `produces`, gửi các header `Accept` khác nhau và xác nhận đúng media type được trả về. Với versioned route, kiểm tra self link của từng phiên bản.
+If mappings are distinguished by query parameters, verify the href contains the right condition value. If mappings are distinguished by `produces`, send different `Accept` headers and assert the expected media type is returned. For versioned routes, test each version's self link.
 
-Một số tình huống nên có trong bộ kiểm thử:
+Scenarios to include in the test suite:
 
-1. Mapping chuẩn tạo self href chuẩn.
-2. Alias trỏ đến cùng tài nguyên nhưng response vẫn công bố canonical self link theo hợp đồng.
-3. Link alias chỉ xuất hiện khi API có chủ đích công bố alias.
-4. Query parameter hoặc header cần thiết được thể hiện đúng trong request.
-5. Mỗi phiên bản API tạo link đến đúng phiên bản representation.
-6. Đường dẫn thực tế vẫn truy cập được sau khi mapping thay đổi.
+1. The canonical mapping generates the canonical self href.
+2. Accessing an alias reaches the same resource while the response still exposes the canonical self link per contract.
+3. Alias links appear only when the API intentionally publishes aliases.
+4. Required query parameters or headers are properly reflected in requests.
+5. Each API version generates links pointing to the corresponding representation version.
+6. Actual paths remain reachable after mapping changes.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-**Dùng một method có nhiều path rồi kỳ vọng methodOn chọn alias theo request.** Lời gọi methodOn tham chiếu phương thức, không ghi nhớ URL client đã gọi. Tách phương thức khi cần công bố alias cụ thể.
+**Using one method with multiple paths and expecting methodOn to pick the alias per request.** A methodOn call references the method, not the URL the client called. Separate methods when specific aliases must be published.
 
-**Dùng cùng relation cho nhiều ý nghĩa khác nhau.** Nếu một relation trỏ đến các đích có semantics khác nhau, client khó quyết định hành động. Chọn relation rõ ràng như `self`, `legacy`, `summary` hoặc `full` theo hợp đồng.
+**Using the same relation for different meanings.** If one relation points to targets with different semantics, clients struggle to decide how to act. Choose clear relations such as `self`, `legacy`, `summary`, or `full` per the contract.
 
-**Quên query parameter điều kiện.** Handler có thể chỉ được chọn khi có `view=summary`, nhưng href lại thiếu tham số. Hãy thể hiện điều kiện trong chữ ký phương thức và kiểm tra URI sau khi build.
+**Forgetting conditional query parameters.** A handler may only match when `view=summary` is present, yet the href omits the parameter. Express the condition in the method signature and verify the built URI.
 
-**Nhầm produces với URL khác nhau.** Nếu chỉ khác representation, content negotiation thường là cơ chế phù hợp. Client cần gửi đúng `Accept`.
+**Confusing produces with different URLs.** If only the representation differs, content negotiation is usually the right mechanism. Clients need to send the right `Accept` header.
 
-**Dùng assembler chung nhưng không biết phiên bản.** Self link có thể trỏ sang phiên bản khác. Tách assembler hoặc truyền rõ ngữ cảnh phiên bản khi hợp đồng yêu cầu.
+**Using a shared assembler without version awareness.** Self links can end up pointing to another version. Separate assemblers or pass version context explicitly when required by the contract.
 
-**Dùng alias cũ làm self link ngoài ý muốn.** Chọn một canonical mapping rõ ràng và tạo self link bằng phương thức tương ứng.
+**Unintentionally using a legacy alias as the self link.** Choose a clear canonical mapping and build the self link from its corresponding method.
 
-## 10. Nguyên tắc thiết kế
+## 10. Design Principles
 
-- Tạo một phương thức controller riêng cho mỗi mapping cần được tham chiếu rõ ràng từ link builder.
-- Dùng chung service hoặc private helper để tránh lặp logic nghiệp vụ giữa các alias.
-- Xác định canonical URI cho mỗi representation và công bố bằng relation `self`.
-- Dùng relation mở rộng có tài liệu khi cần công bố alias hoặc biến thể nghiệp vụ.
-- Đưa query parameter cần thiết vào lời gọi link builder hoặc URI được tạo tường minh.
-- Dùng content negotiation cho các representation khác nhau trên cùng URI khi phù hợp.
-- Kiểm thử href, relation, header và phiên bản API như một phần hợp đồng hypermedia.
+- Create a dedicated controller method for each mapping that must be referenced explicitly from link builders.
+- Share services or private helpers to avoid duplicating business logic across aliases.
+- Establish a canonical URI for each representation and publish it via the `self` relation.
+- Use documented extension relations when aliases or domain variants need to be published.
+- Include necessary query parameters in link builder calls or explicitly constructed URIs.
+- Use content negotiation for distinct representations at the same URI when appropriate.
+- Test hrefs, relations, headers, and API versions as part of the hypermedia contract.
 
-## Kết luận
+## Conclusion
 
-Khi một controller có nhiều mapping, Spring HATEOAS cần được cung cấp tham chiếu rõ ràng đến endpoint mà API muốn công bố. `linkTo(methodOn(...))` tạo href từ phương thức và mapping, nhưng một lời gọi phương thức không cho biết client đã dùng alias nào nếu cùng handler khai báo nhiều path pattern. Tách mapping thành các phương thức riêng khi cần kiểm soát URL, xác định canonical self link, thể hiện điều kiện query/header phù hợp và kiểm thử từng biến thể sẽ giúp link luôn trỏ đúng hợp đồng API.
-
+When a controller has multiple mappings, Spring HATEOAS needs an explicit reference to the endpoint the API intends to expose. `linkTo(methodOn(...))` generates hrefs from methods and mappings, but a single method invocation does not indicate which alias the client used if the same handler declares multiple path patterns. Splitting mappings into separate methods when URL control is needed, establishing a canonical self link, expressing query/header conditions appropriately, and testing each variant ensures links always match the API contract.

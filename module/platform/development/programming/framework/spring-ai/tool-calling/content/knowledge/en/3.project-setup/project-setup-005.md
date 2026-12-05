@@ -1,37 +1,37 @@
-# Tổ chức ChatClient, lớp công cụ và dịch vụ nghiệp vụ
+# Organizing ChatClient, Tool Classes, and Business Services
 
-Khi đưa tool calling vào một ứng dụng Spring AI, cách tổ chức mã nguồn quyết định mức độ dễ kiểm soát của hệ thống. `ChatClient` điều phối hội thoại với mô hình; lớp công cụ công bố những thao tác mà mô hình có thể yêu cầu; dịch vụ nghiệp vụ thực hiện quy tắc và truy cập dữ liệu của hệ thống. Ba phần này nên có ranh giới rõ ràng để quyền truy cập, transaction, kiểm thử và thay đổi nghiệp vụ vẫn được quản lý như trong một ứng dụng Spring thông thường.
+When introducing tool calling into a Spring AI application, how you organize your code determines how controllable the system remains. `ChatClient` orchestrates conversations with the model; tool classes expose the operations the model can request; business services enforce rules and access system data. These three parts should maintain clear boundaries so authorization, transactions, testing, and business changes can still be managed just as in a standard Spring application.
 
-Trong module `SPRING_AI_TOOL_CALLING`, mục tiêu là để mô hình có thể yêu cầu gọi công cụ thông qua `@Tool`, `ToolCallback`, schema đầu vào và `ToolContext`. Mô hình chỉ đề xuất tên công cụ cùng đối số. Ứng dụng quyết định công cụ nào được đăng ký cho từng yêu cầu, xác thực dữ liệu và danh tính, rồi mới cho phép mã thực thi gọi dịch vụ nghiệp vụ.
+In the `SPRING_AI_TOOL_CALLING` module, the goal is to allow the model to request tool invocations via `@Tool`, `ToolCallback`, input schemas, and `ToolContext`. The model only proposes a tool name and arguments. The application decides which tools are registered for each request, validates data and identity, and only then allows execution code to invoke business services.
 
-Một cách tổ chức dễ duy trì là giữ luồng hội thoại ở tầng ứng dụng, đặt các phương thức `@Tool` trong những adapter mỏng theo năng lực nghiệp vụ, và để service/domain xử lý quy tắc thực tế. Lớp công cụ không nên trở thành nơi chứa toàn bộ logic đơn hàng, thanh toán hay khách hàng; `ChatClient` cũng không nên bị gọi ngược từ chính callback mà nó đang điều phối.
+A maintainable organization keeps conversation orchestration in the application layer, places `@Tool` methods inside thin adapters grouped by business capability, and lets services/domain logic handle the actual rules. Tool classes should not become dumping grounds for all order, payment, or customer logic; nor should `ChatClient` be called back from the very callback it is orchestrating.
 
-## 1. Phân chia trách nhiệm giữa các lớp
+## 1. Dividing responsibilities across layers
 
-Một ứng dụng trợ lý tra cứu đơn hàng có thể chia thành các trách nhiệm sau:
+An order-lookup assistant application can divide responsibilities as follows:
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary responsibility | Example |
 |---|---|---|
-| API / Controller | Nhận yêu cầu HTTP, xác thực người gọi và chuyển yêu cầu vào application service | `OrderAssistantController` |
-| Application service | Điều phối use case, chuẩn bị prompt, ngữ cảnh tin cậy và danh sách công cụ được phép | `OrderAssistantService` |
-| ChatClient configuration | Tạo và cấu hình `ChatClient`, các mặc định hội thoại dùng chung | `ChatClientConfiguration` |
-| Tool adapter | Công bố thao tác qua `@Tool`, mô tả đầu vào, nhận `ToolContext`, chuyển yêu cầu đến service | `OrderTools` |
-| Business application service | Áp dụng quy tắc nghiệp vụ, xác thực quyền trên tài nguyên, quản lý transaction | `OrderQueryService` |
-| Domain / Repository | Biểu diễn quy tắc miền và lưu trữ, truy vấn dữ liệu | `Order`, `OrderRepository` |
+| API / Controller | Receives HTTP requests, authenticates the caller, and delegates to the application service | `OrderAssistantController` |
+| Application service | Orchestrates the use case, prepares prompts, trusted context, and the list of permitted tools | `OrderAssistantService` |
+| ChatClient configuration | Creates and configures `ChatClient` and shared conversation defaults | `ChatClientConfiguration` |
+| Tool adapter | Exposes operations via `@Tool`, describes inputs, receives `ToolContext`, and forwards requests to the service | `OrderTools` |
+| Business application service | Enforces business rules, authorizes resource access, and manages transactions | `OrderQueryService` |
+| Domain / Repository | Models domain rules and persists/queries data | `Order`, `OrderRepository` |
 
-Luồng phụ thuộc nên đi từ lớp giao tiếp AI về phía dịch vụ nghiệp vụ:
+Dependencies should flow from the AI integration layer toward business services:
 
 ```mermaid
 flowchart TD
-    U[Người dùng] --> C[Controller]
+    U[User] --> C[Controller]
     C --> A[Application service]
     A --> CC[ChatClient]
-    CC --> M[Mô hình ngôn ngữ]
+    CC --> M[Language model]
     M -->|Tool call| CC
     CC --> T[Tool adapter]
     T --> B[Business service]
-    B --> D[Domain và repository]
-    D --> DB[(Cơ sở dữ liệu)]
+    B --> D[Domain and repository]
+    D --> DB[(Database)]
     B --> T
     T --> CC
     CC --> A
@@ -39,13 +39,13 @@ flowchart TD
     C --> U
 ```
 
-Sơ đồ thể hiện đường đi của một yêu cầu có tool call. Trong thực tế, `ChatClient` gửi tool definition đến model provider; khi nhận tool call, cơ chế điều phối của Spring AI ánh xạ tên công cụ đến callback. Callback gọi service, nhận kết quả và đưa kết quả vào lịch sử hội thoại để mô hình tiếp tục tạo câu trả lời.
+The diagram shows the path of a request involving a tool call. In practice, `ChatClient` sends tool definitions to the model provider; upon receiving a tool call, Spring AI's orchestration maps the tool name to a callback. The callback invokes the service, receives the result, and places it into conversation history so the model can continue generating the final answer.
 
-Các lớp AI không nên sở hữu quy tắc miền. Nếu sau này cần gọi `OrderQueryService` từ REST API, batch job hoặc một message consumer, service vẫn hoạt động độc lập mà không cần khởi tạo `ChatClient`.
+AI classes should not own domain rules. If you later need to call `OrderQueryService` from a REST API, a batch job, or a message consumer, the service still works independently without initializing `ChatClient`.
 
-## 2. Gợi ý cấu trúc package
+## 2. Suggested package structure
 
-Với một ứng dụng Spring Boot vừa phải, có thể bắt đầu bằng cấu trúc theo năng lực nghiệp vụ:
+For a moderately sized Spring Boot application, you can start with a structure organized by business capability:
 
 ```text
 src/main/java/com/example/shop/
@@ -73,13 +73,13 @@ src/main/java/com/example/shop/
         └── OrderRepository.java
 ```
 
-Đây là một ví dụ tổ chức, không phải cấu trúc bắt buộc của Spring. Dự án lớn có thể gom các thành phần theo feature như `order`, `customer`, `inventory`, trong đó mỗi feature có application, domain và infrastructure riêng. Điểm cần giữ là tool adapter thuộc lớp tích hợp AI, còn service và domain không phụ thuộc vào API của Spring AI.
+This is an organizational example, not a mandatory Spring structure. Large projects can group components by feature such as `order`, `customer`, and `inventory`, with each feature having its own application, domain, and infrastructure packages. The key rule to preserve is that tool adapters belong to the AI integration layer, while services and domain classes have no dependency on Spring AI APIs.
 
-Nên đặt tên công cụ theo hành động nghiệp vụ cụ thể, ví dụ `getOrderStatus`, `findCustomerProfile` hoặc `checkProductAvailability`. Tránh tạo một công cụ tổng quát như `executeBusinessAction` nhận tên service và tên phương thức từ mô hình. Công cụ càng cụ thể, schema càng rõ và ứng dụng càng dễ kiểm tra quyền.
+Name tools after specific business actions, such as `getOrderStatus`, `findCustomerProfile`, or `checkProductAvailability`. Avoid creating a generic tool like `executeBusinessAction` that accepts a service name and method name from the model. The more specific the tool, the clearer its schema and the easier it is for the application to enforce permissions.
 
-## 3. Cấu hình ChatClient dùng chung
+## 3. Configuring a shared ChatClient
 
-Spring Boot auto-configuration có thể cung cấp `ChatClient.Builder` khi ứng dụng đã khai báo starter cho model provider. Từ builder này, tạo một `ChatClient` để application service sử dụng:
+Spring Boot auto-configuration can provide a `ChatClient.Builder` once the application declares a model provider starter. From this builder, create a `ChatClient` for application services to use:
 
 ```java
 package com.example.shop.ai.config;
@@ -95,25 +95,25 @@ public class ChatClientConfiguration {
     ChatClient shopChatClient(ChatClient.Builder builder) {
         return builder
                 .defaultSystem("""
-                        Bạn là trợ lý hỗ trợ khách hàng của cửa hàng.
-                        Chỉ sử dụng công cụ được cung cấp để tra cứu dữ liệu nghiệp vụ.
-                        Không suy đoán trạng thái đơn hàng hoặc dữ liệu khách hàng.
-                        Nếu thiếu thông tin, hãy hỏi lại người dùng.
+                        You are a store customer support assistant.
+                        Only use the provided tools to look up business data.
+                        Do not guess order statuses or customer data.
+                        If information is missing, ask the user for clarification.
                         """)
                 .build();
     }
 }
 ```
 
-System prompt định hướng cách mô hình giao tiếp và sử dụng công cụ. Nó không phải cơ chế bảo mật. Dù prompt yêu cầu chỉ tra cứu dữ liệu được phép, ứng dụng vẫn phải xác minh quyền trong service trước khi trả dữ liệu.
+The system prompt guides how the model communicates and uses tools. It is not a security mechanism. Even if the prompt instructs the model to only look up authorized data, the application must still verify permissions inside the service before returning data.
 
-Giữ `ChatClient` dùng chung cho những cấu hình hội thoại giống nhau. Những công cụ có thể sử dụng nên được đăng ký theo từng yêu cầu ở application service. Cách này cho phép use case tra cứu đơn hàng chỉ mở `OrderTools`, trong khi use case tra cứu tồn kho chỉ mở `InventoryTools`. Nếu một công cụ được đăng ký mặc định toàn cục, mọi luồng dùng client đó có thể vô tình nhìn thấy khả năng gọi công cụ không cần thiết.
+Keep a shared `ChatClient` for uniform conversation settings. Available tools should be registered per request in the application service. This lets an order-lookup use case expose only `OrderTools`, while an inventory-lookup use case exposes only `InventoryTools`. If a tool is registered globally by default, every flow sharing that client could unintentionally see unnecessary tool capabilities.
 
-Nếu ứng dụng có nhiều nhóm trợ lý với system prompt, model option hoặc chính sách khác nhau, có thể tạo nhiều bean `ChatClient` có tên rõ ràng. Không đưa dữ liệu người dùng, tenant hoặc quyền hạn vào `defaultSystem`; đó là dữ liệu theo từng request và cần được truyền qua ngữ cảnh tin cậy.
+If the application has multiple assistant roles with different system prompts, model options, or policies, create multiple clearly named `ChatClient` beans. Do not put user data, tenant identifiers, or permissions into `defaultSystem`; those are per-request values and must be passed through trusted context.
 
-## 4. Application service điều phối yêu cầu hội thoại
+## 4. Application service orchestrating conversation requests
 
-Application service nhận câu hỏi cùng danh tính đã xác thực từ tầng API. Nó chọn công cụ cho use case và cung cấp dữ liệu ngữ cảnh do server xác định:
+The application service receives the question along with the authenticated identity from the API layer. It selects tools for the use case and supplies server-determined contextual data:
 
 ```java
 package com.example.shop.application.order;
@@ -153,15 +153,15 @@ public class OrderAssistantService {
 }
 ```
 
-`AuthenticatedUser` trong ví dụ là đối tượng ứng dụng tạo từ security principal đã được xác thực, chẳng hạn một record có `userId` và `tenantId`. Không lấy các giá trị này từ phần văn bản câu hỏi hoặc DTO do người dùng gửi lên. Nếu ứng dụng không đa tenant, có thể chỉ truyền `userId` hoặc định danh phù hợp với chính sách của hệ thống.
+`AuthenticatedUser` in the example is an application object constructed from the authenticated security principal, such as a record containing `userId` and `tenantId`. Do not extract these values from the question text or from DTOs submitted by the user. If the application is not multi-tenant, you can pass only `userId` or identifiers matching your system's policy.
 
-`toolContext(...)` chuyển ngữ cảnh đến các phương thức công cụ trong chu trình thực thi. `.tools(orderTools)` đăng ký các phương thức `@Tool` trên đối tượng đó cho prompt hiện tại. Cả hai đều gắn với yêu cầu đang xử lý, giúp tránh lưu trạng thái người dùng trong field của bean singleton.
+`toolContext(...)` passes context to tool methods during the execution cycle. `.tools(orderTools)` registers the `@Tool` methods on that object for the current prompt. Both are scoped to the active request, avoiding storing user state in fields of singleton beans.
 
-Application service cũng là nơi thích hợp để áp dụng timeout tổng thể, chọn model option theo use case, ghi correlation ID và xử lý trạng thái lỗi ở cấp hội thoại. Không nên đặt logic truy vấn repository hoặc kiểm tra trạng thái đơn hàng trực tiếp ở đây; phần đó thuộc service nghiệp vụ.
+The application service is also the right place to apply overall timeouts, select per-use-case model options, attach correlation IDs, and handle conversation-level error states. Do not place repository query logic or order status validation directly here; that belongs in the business service.
 
-## 5. Tool adapter chỉ làm nhiệm vụ chuyển tiếp có kiểm soát
+## 5. Tool adapters acting solely as controlled forwarders
 
-Tool adapter công bố một thao tác nhỏ, mô tả rõ ý nghĩa và chuyển dữ liệu đã nhận sang business service. Ví dụ:
+A tool adapter exposes a small operation, describes its meaning clearly, and forwards received data to a business service. Example:
 
 ```java
 package com.example.shop.ai.tool.order;
@@ -183,9 +183,9 @@ public class OrderTools {
         this.orderQueryService = orderQueryService;
     }
 
-    @Tool(description = "Tra cứu trạng thái một đơn hàng mà người dùng hiện tại được phép xem.")
+    @Tool(description = "Look up the status of an order that the current user is permitted to view.")
     public OrderStatusView getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId,
+            @ToolParam(description = "Order ID to look up") String orderId,
             ToolContext toolContext) {
 
         String userId = requiredContextValue(toolContext, "userId");
@@ -197,26 +197,26 @@ public class OrderTools {
     private String requiredContextValue(ToolContext toolContext, String key) {
         Object value = toolContext.getContext().get(key);
         if (!(value instanceof String text) || text.isBlank()) {
-            throw new AccessDeniedException("Thiếu ngữ cảnh xác thực cần thiết.");
+            throw new AccessDeniedException("Missing required authentication context.");
         }
         return text;
     }
 }
 ```
 
-Các điểm quan trọng trong ví dụ:
+Key points in the example:
 
-- `@Tool` mô tả công cụ để Spring AI tạo tool definition.
-- `@ToolParam` giúp mô hình hiểu ý nghĩa của `orderId`.
-- `ToolContext` nhận `userId` và `tenantId` do application service cung cấp. Đây không phải tham số mà mô hình được quyền tự khai báo.
-- Tool adapter không truy cập repository và không tự quyết định một đơn hàng có thuộc người dùng hay không. Nó chuyển yêu cầu sang service chịu trách nhiệm nghiệp vụ.
-- Giá trị trong `ToolContext` vẫn cần được kiểm tra trước khi sử dụng. Nếu thiếu ngữ cảnh, callback phải từ chối thực thi.
+- `@Tool` describes the tool so Spring AI can generate the tool definition.
+- `@ToolParam` helps the model understand the meaning of `orderId`.
+- `ToolContext` receives `userId` and `tenantId` supplied by the application service. This is not a parameter the model is allowed to specify on its own.
+- The tool adapter does not access the repository and does not decide on its own whether an order belongs to a user. It delegates the request to the service responsible for business logic.
+- Values in `ToolContext` still must be validated before use. If context is missing, the callback must refuse execution.
 
-Tool adapter thường là bean không trạng thái. Không lưu `currentUserId`, `currentTenantId`, câu hỏi hiện tại hoặc tool arguments vào field của component, vì bean Spring thường được dùng đồng thời bởi nhiều request. Truyền dữ liệu theo tham số phương thức hoặc context của từng lần gọi.
+Tool adapters should generally be stateless beans. Do not store `currentUserId`, `currentTenantId`, the current question, or tool arguments in component fields, because Spring beans are typically shared concurrently across many requests. Pass data via method parameters or per-call context.
 
-## 6. Business service giữ quy tắc và quyền truy cập
+## 6. Business services holding rules and access control
 
-Service nghiệp vụ không cần biết yêu cầu đến từ REST, batch job hay tool calling. Nó nhận đầu vào rõ ràng, kiểm tra quyền trên tài nguyên và trả về một kiểu dữ liệu mà caller được phép sử dụng:
+A business service does not need to know whether a request comes from REST, a batch job, or tool calling. It accepts explicit inputs, checks permissions on the resource, and returns a data type the caller is permitted to use:
 
 ```java
 package com.example.shop.order.application;
@@ -247,9 +247,9 @@ public class OrderQueryService {
 }
 ```
 
-`findStatusVisibleTo` là phương thức repository minh họa: truy vấn cần giới hạn theo mã đơn hàng, người dùng và tenant trong cùng một phạm vi truy cập. Không nên truy vấn đơn hàng chỉ theo `orderId`, sau đó tin rằng mô hình đã chọn đúng mã thì người dùng có quyền xem.
+`findStatusVisibleTo` is an illustrative repository method: queries should be scoped by order ID, user, and tenant within the same access boundary. Do not query an order solely by `orderId` and then assume that because the model picked the ID, the user is authorized to view it.
 
-Kết quả trả về nên là DTO giới hạn dữ liệu cần thiết:
+The return value should be a DTO restricting data to what is needed:
 
 ```java
 package com.example.shop.order.application;
@@ -262,13 +262,13 @@ public record OrderStatusView(
 }
 ```
 
-Không trả trực tiếp JPA entity hoặc object nội bộ lớn cho mô hình. DTO rõ ràng giúp kiểm soát trường dữ liệu được đưa vào prompt, giảm rủi ro lộ thông tin và tránh phụ thuộc vào cấu trúc persistence.
+Do not return JPA entities or large internal objects directly to the model. A narrow DTO controls which fields enter the prompt, reduces the risk of leaking sensitive information, and avoids coupling to persistence structure.
 
-Với thao tác ghi, business service vẫn phải kiểm tra trạng thái hiện tại, quyền thực hiện, điều kiện chuyển trạng thái và transaction. Tool adapter có thể yêu cầu một thao tác hủy đơn, nhưng service quyết định đơn đó có được phép hủy hay không. Nếu thao tác có tác động lớn, ứng dụng cần quy trình xác nhận riêng và mã idempotency do server quản lý.
+For write operations, the business service must still verify current state, execution permissions, state-transition preconditions, and transactions. A tool adapter may request an order cancellation, but the service decides whether that order is eligible for cancellation. If an operation has major side effects, the application needs a dedicated confirmation flow and server-managed idempotency keys.
 
-## 7. Controller chỉ xử lý giao tiếp HTTP
+## 7. Controller handling only HTTP communication
 
-Controller lấy principal đã xác thực, kiểm tra request cơ bản và gọi application service. Ví dụ dưới đây minh họa ranh giới, các kiểu `AuthenticatedUser` và cách chuyển đổi principal phụ thuộc cấu hình bảo mật của dự án:
+The controller extracts the authenticated principal, performs basic request validation, and invokes the application service. The example below illustrates the boundary; `AuthenticatedUser` types and principal conversion depend on your project's security setup:
 
 ```java
 @RestController
@@ -296,11 +296,11 @@ public record AskOrderRequest(String question) {}
 public record AskOrderResponse(String answer) {}
 ```
 
-Trong ứng dụng thực tế, hãy kiểm tra `question` không rỗng, giới hạn độ dài, áp dụng rate limit và xử lý lỗi ở tầng HTTP. Controller không nên tự tạo tool schema, phân tích tool call JSON hoặc gọi trực tiếp `OrderRepository`.
+In a real application, validate that `question` is non-empty, enforce length limits, apply rate limiting, and handle errors at the HTTP layer. The controller should not build tool schemas, parse tool call JSON, or call `OrderRepository` directly.
 
-## 8. Chọn cách đăng ký công cụ phù hợp
+## 8. Choosing the right tool registration approach
 
-Spring AI hỗ trợ khai báo công cụ bằng `@Tool` và tạo callback theo cách lập trình. Với một nhóm công cụ ổn định, đối tượng có phương thức `@Tool` thường dễ đọc và dễ bảo trì:
+Spring AI supports declaring tools with `@Tool` and creating callbacks programmatically. For a stable set of tools, objects with `@Tool` methods are usually clean and easy to maintain:
 
 ```java
 return chatClient.prompt()
@@ -310,83 +310,83 @@ return chatClient.prompt()
         .content();
 ```
 
-Khi cần cấu hình callback động, ứng dụng có thể xây dựng `ToolCallback` từ function hoặc method rồi đăng ký callback tương ứng cho yêu cầu. `ToolCallbackProvider` hữu ích khi muốn đóng gói và cung cấp một nhóm callback theo feature hoặc cấu hình. Dù dùng cách nào, application service vẫn phải quyết định callback nào được phép xuất hiện trong từng prompt.
+When dynamic callback configuration is needed, the application can construct `ToolCallback` instances from functions or methods and register the matching callbacks for the request. `ToolCallbackProvider` is useful when packaging and providing a group of callbacks by feature or configuration. Whichever approach you use, the application service must still decide which callbacks are allowed in each prompt.
 
-Không tạo một danh sách công cụ khổng lồ rồi gửi cho mọi yêu cầu. Hãy chia theo năng lực: `OrderTools`, `CustomerTools`, `InventoryTools`, `ShippingTools`. Nếu một use case cần nhiều nhóm, application service có thể đăng ký đúng các nhóm đó. Mô tả công cụ nên tránh trùng tên và tránh các chức năng chồng lấn khiến mô hình khó chọn.
+Do not create one giant tool list and send it with every request. Split tools by capability: `OrderTools`, `CustomerTools`, `InventoryTools`, `ShippingTools`. If a use case needs multiple groups, the application service can register just those groups. Tool descriptions should avoid duplicate names and overlapping functionality that make it hard for the model to choose.
 
-Với các công cụ nhạy cảm, nên tách riêng quyền đọc và quyền ghi. Ví dụ `getOrderStatus` chỉ đọc dữ liệu; `requestOrderCancellation` yêu cầu service kiểm tra trạng thái và quyền hủy. Không gom tra cứu, cập nhật và xóa vào một callback tổng quát.
+For sensitive tools, separate read and write privileges. For example, `getOrderStatus` only reads data; `requestOrderCancellation` requires the service to check state and cancellation eligibility. Do not combine lookups, updates, and deletes into a single generic callback.
 
-## 9. Giữ dữ liệu theo request và bảo vệ ranh giới bảo mật
+## 9. Keeping data request-scoped and protecting security boundaries
 
-Một cấu trúc tốt phân biệt dữ liệu do mô hình đề xuất với dữ liệu do server xác định:
+A solid design distinguishes data proposed by the model from data determined by the server:
 
-| Dữ liệu | Nguồn | Nơi xử lý |
+| Data | Source | Where handled |
 |---|---|---|
-| `orderId` | Đối số tool call do mô hình tạo | Tool adapter kiểm tra định dạng; business service kiểm tra tài nguyên và quyền |
-| `userId` | Principal đã xác thực | Application service đưa vào `ToolContext`; business service dùng để giới hạn truy vấn |
-| `tenantId` | Phiên hoặc security context phía server | Application service đưa vào `ToolContext`; service áp dụng phạm vi tenant |
-| Vai trò / quyền | Hệ thống xác thực và phân quyền | Security layer và business service kiểm tra theo hành động |
-| Câu hỏi hội thoại | Người dùng | Application service giới hạn kích thước và đưa vào prompt |
+| `orderId` | Tool call argument generated by the model | Tool adapter checks format; business service verifies resource and permissions |
+| `userId` | Authenticated principal | Application service puts it in `ToolContext`; business service uses it to scope queries |
+| `tenantId` | Server-side session or security context | Application service puts it in `ToolContext`; service enforces tenant scope |
+| Roles / permissions | Authentication and authorization system | Security layer and business service verify per action |
+| Conversation question | User | Application service bounds size and places into the prompt |
 
-Một số nguyên tắc cần duy trì:
+Several principles to maintain:
 
-1. Chỉ đưa công cụ cần thiết vào prompt hiện tại. Danh sách tool callback là một phần của bề mặt quyền mà mô hình có thể yêu cầu.
-2. Không nhận `userId`, `tenantId`, `role` hoặc `isAdmin` từ tool arguments do mô hình tạo.
-3. Kiểm tra quyền trong service trên tài nguyên cụ thể. Việc ẩn một công cụ khỏi prompt không thay thế authorization.
-4. Không trả bí mật, access token, entity nội bộ hoặc dữ liệu cá nhân không cần thiết vào kết quả công cụ.
-5. Giữ callback không trạng thái; context phải thuộc đúng request đang chạy.
-6. Đặt timeout, giới hạn kết quả và ngân sách cho toàn bộ chu trình hội thoại.
+1. Only pass necessary tools into the current prompt. The list of tool callbacks is part of the permission surface the model can request.
+2. Never accept `userId`, `tenantId`, `role`, or `isAdmin` from model-generated tool arguments.
+3. Enforce authorization inside the service on the specific resource. Hiding a tool from the prompt does not replace authorization.
+4. Do not return secrets, access tokens, internal entities, or unnecessary personal data in tool results.
+5. Keep callbacks stateless; context must belong strictly to the active request.
+6. Set timeouts, result size limits, and budgets for the entire conversation loop.
 
-Nội dung tool result sẽ được đưa lại vào prompt ở lượt tiếp theo. Vì vậy, dữ liệu từ database, hệ thống bên ngoài và thông điệp lỗi cũng cần được xử lý như dữ liệu đầu vào không đáng tin cậy đối với mô hình. Không để một trường dữ liệu lưu trữ có thể biến thành chỉ thị điều khiển công cụ.
+The content of a tool result is fed back into the prompt on the next turn. Therefore, data from databases, external systems, and error messages must also be treated as untrusted input to the model. Never allow a stored data field to turn into an instruction controlling tools.
 
-## 10. Tránh các kiểu tổ chức gây khó bảo trì
+## 10. Avoiding hard-to-maintain organizational patterns
 
-| Cách tổ chức không phù hợp | Vấn đề | Cách tổ chức nên dùng |
+| Unsuitable pattern | Problem | Recommended pattern |
 |---|---|---|
-| Controller gọi trực tiếp `ChatModel`, tự phân tích JSON tool call và truy cập repository | HTTP, giao thức model và nghiệp vụ bị trộn trong một lớp | Controller → application service → ChatClient / tool adapter → business service |
-| Tool class chứa toàn bộ truy vấn và quy tắc nghiệp vụ | Logic khó tái sử dụng, khó kiểm thử ngoài AI | Tool adapter gọi business service |
-| Business service phụ thuộc `ChatClient` | Nghiệp vụ bị khóa vào công nghệ AI và dễ tạo vòng phụ thuộc | Để application service điều phối ChatClient; domain service độc lập |
-| Tool bean lưu user hiện tại trong field | Request đồng thời có thể dùng nhầm danh tính | Truyền `ToolContext` theo từng lần gọi |
-| Mọi prompt đều nhận toàn bộ callback | Mô hình có thể yêu cầu thao tác ngoài use case | Đăng ký tool theo yêu cầu và vai trò |
-| Trả JPA entity làm tool result | Lộ trường không cần thiết và phụ thuộc persistence | Trả DTO hẹp, có cấu trúc |
-| Chỉ kiểm tra quyền trong prompt hoặc tool description | Prompt không phải ranh giới bảo mật | Kiểm tra quyền trong business service |
-| Dùng một callback `executeAnything` | Schema rộng, khó allowlist và khó kiểm toán | Công cụ nhỏ theo hành động nghiệp vụ |
+| Controller calls `ChatModel` directly, parses tool call JSON, and accesses repositories | HTTP, model protocol, and business logic are mixed in one class | Controller → application service → ChatClient / tool adapter → business service |
+| Tool class contains all queries and business rules | Logic is hard to reuse and hard to test outside AI | Tool adapter calls business service |
+| Business service depends on `ChatClient` | Business logic becomes coupled to AI technology and risks circular dependencies | Let application service orchestrate ChatClient; keep domain services independent |
+| Tool bean stores the current user in a field | Concurrent requests can mix up identities | Pass `ToolContext` per invocation |
+| Every prompt receives all callbacks | Model can request operations outside the use case | Register tools per request and role |
+| Returning JPA entities as tool results | Exposes unnecessary fields and couples to persistence | Return narrow, structured DTOs |
+| Checking permissions only in prompts or tool descriptions | Prompts are not a security boundary | Check permissions inside business services |
+| Using a single `executeAnything` callback | Broad schema, hard to allowlist, and hard to audit | Small tools scoped to specific business actions |
 
-## 11. Kiểm thử theo từng ranh giới
+## 11. Testing across each boundary
 
-Không nên chỉ kiểm thử bằng cách gửi câu hỏi đến model thật. Mỗi lớp có trách nhiệm riêng và cần được kiểm thử ở mức phù hợp.
+Do not test solely by sending questions to a live model. Each layer has its own responsibility and should be tested at the appropriate level.
 
-| Phạm vi | Nội dung cần xác minh |
+| Scope | What to verify |
 |---|---|
-| `OrderQueryService` | Trả dữ liệu đúng; không truy cập đơn hàng của người dùng hoặc tenant khác; áp dụng quy tắc trạng thái |
-| `OrderTools` | Tên và mô tả công cụ đúng; nhận `orderId`; lấy user/tenant từ `ToolContext`; chuyển lời gọi đến đúng service |
-| `OrderAssistantService` | Đăng ký đúng tool group; truyền context lấy từ principal; tạo prompt và xử lý kết quả hội thoại |
-| `ChatClientConfiguration` | Bean được khởi tạo với model provider và system prompt dự kiến |
-| Controller | Xác thực, validation request, status code và định dạng response |
-| Luồng tích hợp | Model giả lập phát tool call; callback được thực thi; kết quả quay lại mô hình; câu trả lời cuối được trả về |
+| `OrderQueryService` | Returns accurate data; blocks access to orders of other users or tenants; enforces state rules |
+| `OrderTools` | Tool name and description are accurate; accepts `orderId`; reads user/tenant from `ToolContext`; delegates to the right service |
+| `OrderAssistantService` | Registers the right tool group; passes context from the principal; builds prompts and handles conversation results |
+| `ChatClientConfiguration` | Bean initializes with the expected model provider and system prompt |
+| Controller | Authentication, request validation, status codes, and response format |
+| Integration flow | Mock model emits tool call; callback executes; result returns to the model; final answer is returned |
 
-Một số ca kiểm thử bảo mật quan trọng:
+Important security test cases:
 
-- Người dùng A yêu cầu mã đơn hàng của người dùng B: service từ chối hoặc trả kết quả không tiết lộ sự tồn tại của tài nguyên.
-- Mô hình đưa `tenantId` hoặc `userId` giả vào đối số: schema không cần trường này và service không sử dụng nó làm danh tính.
-- `ToolContext` thiếu `userId` hoặc `tenantId`: tool từ chối thực thi.
-- Callback gặp lỗi nghiệp vụ: ứng dụng không tạo câu trả lời thành công giả.
-- Hai request đồng thời từ hai người dùng: context không bị trộn giữa các lần gọi.
-- Tool ghi bị retry sau timeout: idempotency ngăn tạo tác động trùng.
+- User A requests an order ID belonging to User B: the service denies access or returns a result without leaking the resource's existence.
+- The model injects a fake `tenantId` or `userId` in arguments: the schema does not declare those fields and the service never uses them as identity.
+- `ToolContext` is missing `userId` or `tenantId`: the tool refuses execution.
+- The callback encounters a business error: the application does not fabricate a successful answer.
+- Two concurrent requests from two users: context does not bleed across calls.
+- A write tool is retried after a timeout: idempotency prevents duplicate side effects.
 
-Ở kiểm thử tích hợp, có thể thay model thật bằng model giả hoặc mock phù hợp với phiên bản Spring AI đang dùng. Điều cần xác minh là chu trình message và callback, không phải khả năng ngôn ngữ của một model cụ thể. Kiểm thử với model thật nên được dùng bổ sung để đánh giá mô hình có chọn đúng công cụ và tạo đối số phù hợp với mô tả hay không.
+In integration tests, you can replace the live model with a fake or mock model compatible with your Spring AI version. What needs verification is the message and callback loop, not the linguistic quality of a particular model. Live-model tests should be used separately to evaluate whether the model selects the right tools and produces arguments matching the descriptions.
 
-## 12. Checklist trước khi đưa cấu trúc vào sử dụng
+## 12. Checklist before putting the structure into production
 
-Trước khi hoàn tất tích hợp, hãy kiểm tra:
+Before finalizing the integration, check:
 
-- `ChatClient` được cấu hình bằng Spring bean và không chứa dữ liệu người dùng theo request.
-- Application service là nơi chọn tool group và truyền `ToolContext` lấy từ danh tính đã xác thực.
-- Tool adapter có tên, mô tả và schema hẹp; không chứa logic persistence hoặc quy tắc miền phức tạp.
-- Business service độc lập với Spring AI, kiểm tra quyền và transaction ở đúng ranh giới.
-- Tool result là DTO tối thiểu, không trả entity hoặc dữ liệu nhạy cảm.
-- Tool bean không giữ trạng thái request trong field.
-- Công cụ đọc và ghi được phân tách; hành động quan trọng có xác nhận và idempotency.
-- Có kiểm thử cho quyền, tenant, lỗi, request đồng thời và chu trình tool calling.
+- `ChatClient` is configured as a Spring bean and contains no per-request user data.
+- The application service is where tool groups are selected and `ToolContext` from the authenticated identity is passed.
+- Tool adapters have narrow names, descriptions, and schemas; they contain no persistence logic or complex domain rules.
+- Business services are independent of Spring AI and enforce authorization and transactions at the proper boundary.
+- Tool results are minimal DTOs, returning no entities or sensitive data.
+- Tool beans hold no request state in fields.
+- Read and write tools are separated; critical actions have confirmation and idempotency.
+- Tests cover permissions, tenants, errors, concurrent requests, and the tool calling loop.
 
-Khi `ChatClient`, tool adapter và business service được tổ chức theo các trách nhiệm này, Spring AI trở thành lớp giao tiếp hội thoại với hệ thống. Mô hình có thể chọn một hành động và cung cấp dữ liệu đầu vào; ứng dụng giữ quyền quyết định việc thực thi, còn service nghiệp vụ bảo vệ dữ liệu và tính nhất quán của hệ thống.
+When `ChatClient`, tool adapters, and business services are organized around these responsibilities, Spring AI becomes the conversational interface to your system. The model can choose an action and supply input arguments; the application retains control over execution, while business services protect system data and consistency.

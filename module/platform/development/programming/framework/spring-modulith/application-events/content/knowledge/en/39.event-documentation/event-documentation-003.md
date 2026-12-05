@@ -1,93 +1,93 @@
-# Danh mục consumer
+# Consumer Catalog
 
-Trong hệ thống hướng sự kiện, một event có thể được nhiều listener trong ứng dụng hoặc nhiều dịch vụ bên ngoài tiêu thụ. Khi số lượng module, topic và consumer tăng, nhóm phát triển cần biết ai đang nhận event nào, nhận qua cơ chế gì, xử lý với contract phiên bản nào và ai chịu trách nhiệm khi có lỗi. **Danh mục consumer** là bản kiểm kê có cấu trúc về các subscriber của event, giúp quản lý dependency, thay đổi contract, vận hành và điều tra sự cố.
+In an event-driven system, a single event can be consumed by multiple listeners within the application or multiple external services. As the number of modules, topics, and consumers grows, development teams need to know who is receiving which event, through which mechanism, with which contract version, and who is responsible when errors occur. A **consumer catalog** is a structured inventory of event subscribers that helps manage dependencies, contract changes, operations, and incident investigation.
 
-Danh mục này cần bao quát cả consumer nội bộ Spring Modulith lẫn consumer qua broker như Kafka. Một listener trong cùng ứng dụng có thể được định danh bằng module và bean/method; consumer bên ngoài thường được định danh bằng service, topic và consumer group. Hai loại có cách triển khai khác nhau nhưng đều cần owner, mục đích, contract, delivery semantics và vòng đời rõ ràng.
+This catalog should cover both internal Spring Modulith consumers and broker-based consumers such as Kafka. An in-application listener can be identified by module and bean/method; an external consumer is typically identified by service, topic, and consumer group. The two types differ in implementation, yet both require a clear owner, purpose, contract, delivery semantics, and lifecycle.
 
-## 1. Vì sao cần danh mục consumer?
+## 1. Why a consumer catalog is needed
 
-Khi một producer thay đổi event, câu hỏi đầu tiên thường là những ai đang sử dụng event đó. Nếu không có inventory, nhóm phát triển có thể chỉ biết các consumer đang hoạt động trong môi trường hiện tại mà bỏ sót batch job chạy hàng tháng, replay worker, data pipeline hoặc ứng dụng đối tác đang tạm ngừng.
+When a producer changes an event, the first question is usually who is using that event. Without an inventory, development teams might only know about consumers active in the current environment while missing monthly batch jobs, replay workers, data pipelines, or temporarily paused partner applications.
 
-Danh mục consumer giúp:
+A consumer catalog helps to:
 
-- Xác định tác động trước khi đổi event schema hoặc ngừng một trường.
-- Biết module hoặc dịch vụ nào phụ thuộc vào event.
-- Tìm owner chịu trách nhiệm xử lý lỗi và xác nhận thay đổi.
-- Kiểm soát consumer group, topic, partition và quyền truy cập.
-- Đánh giá version compatibility và kế hoạch rollout.
-- Theo dõi retry, dead-letter, lag và SLA xử lý.
-- Nhận diện consumer cũ, trùng lặp hoặc không còn được sử dụng.
-- Hỗ trợ replay, migration và kiểm toán dữ liệu.
+- Assess impact before changing an event schema or deprecating a field.
+- Know which modules or services depend on an event.
+- Find the owner responsible for handling errors and approving changes.
+- Govern consumer groups, topics, partitions, and access permissions.
+- Evaluate version compatibility and rollout plans.
+- Monitor retries, dead-letter queues, lag, and processing SLAs.
+- Identify stale, duplicate, or unused consumers.
+- Support replays, migrations, and data audits.
 
-Danh mục không chỉ là danh sách topic. Một topic có thể được nhiều consumer group đọc độc lập; một consumer logic có thể đọc nhiều topic; một module có thể có nhiều listener cho cùng event. Vì vậy, cần ghi rõ quan hệ giữa event, subscription và consumer thay vì gộp tất cả thành một dòng tên topic.
+The catalog is not just a list of topics. One topic can be read independently by multiple consumer groups; one logical consumer can read multiple topics; one module can have multiple listeners for the same event. Therefore, document the relationships among event, subscription, and consumer explicitly rather than collapsing everything into a single line with a topic name.
 
-## 2. Phân biệt producer, event, subscription và consumer
+## 2. Distinguishing producer, event, subscription, and consumer
 
-Các thực thể sau cần được phân biệt:
+The following entities should be distinguished:
 
-| Thực thể | Ý nghĩa | Ví dụ |
+| Entity | Meaning | Example |
 |---|---|---|
-| Producer | Thành phần phát event | Module Orders |
-| Event contract | Hợp đồng dữ liệu và ý nghĩa nghiệp vụ | OrderPaid v2 |
-| Destination | Nơi event được công bố | Logical target hoặc Kafka topic |
-| Subscription | Quan hệ đăng ký nhận một event/destination | Listener OrdersProjection nhận OrderPaid |
-| Consumer | Thành phần thực hiện xử lý | Bean listener hoặc service Inventory |
-| Consumer group | Nhóm instance cùng chia tải một subscription Kafka | inventory-projection |
-| Owner | Nhóm hoặc vai trò chịu trách nhiệm | Team Inventory |
+| Producer | Component that emits the event | Orders module |
+| Event contract | Data contract and business meaning | OrderPaid v2 |
+| Destination | Where the event is published | Logical target or Kafka topic |
+| Subscription | Registration to receive an event/destination | Listener OrdersProjection receiving OrderPaid |
+| Consumer | Component performing the processing | Listener bean or Inventory service |
+| Consumer group | Group of instances sharing the load of a Kafka subscription | inventory-projection |
+| Owner | Responsible team or role | Team Inventory |
 
-Trong Spring Modulith, consumer nội bộ có thể là method được đánh dấu bằng @ApplicationModuleListener hoặc listener phù hợp khác. Publication được theo dõi theo listener, vì vậy hai listener khác nhau trong cùng module có thể là hai subscriber độc lập.
+In Spring Modulith, an internal consumer can be a method annotated with `@ApplicationModuleListener` or another suitable listener. Publications are tracked per listener, so two different listeners in the same module can act as two independent subscribers.
 
-Với Kafka, consumer group biểu diễn một subscription logic có các instance chia partition. Các instance trong cùng group thường không nhận mỗi record một lần cho từng instance; chúng chia nhau công việc. Hai group khác nhau có thể đọc độc lập cùng một topic.
+With Kafka, a consumer group represents a logical subscription whose instances share partitions. Instances in the same group generally do not each receive every record once per instance; they divide the work. Two different groups can independently read the same topic.
 
-Không coi tên class event, logical target, topic và consumer group là cùng một định danh. Chúng nằm ở các lớp khác nhau và có vòng đời khác nhau.
+Do not treat the event class name, logical target, topic, and consumer group as the same identifier. They sit at different layers and have different lifecycles.
 
-## 3. Phạm vi cần kiểm kê
+## 3. Scope to inventory
 
-Một danh mục đầy đủ nên bao gồm các loại consumer sau:
+A complete catalog should include the following consumer types:
 
-- Listener nội bộ trong cùng ứng dụng Spring Modulith.
-- Consumer service đọc Kafka hoặc broker khác.
-- Worker xử lý event từ inbox hoặc database staging.
-- Batch job, scheduled job và replay tool đọc event lịch sử.
-- Data warehouse, analytics pipeline và search indexer.
-- Adapter tích hợp với hệ thống đối tác.
-- Consumer tạm thời phục vụ migration, backfill hoặc reconciliation.
-- Consumer vận hành như audit, notification hoặc monitoring.
+- Internal listeners within the same Spring Modulith application.
+- Consumer services reading from Kafka or another broker.
+- Workers processing events from an inbox or staging database.
+- Batch jobs, scheduled jobs, and replay tools reading historical events.
+- Data warehouses, analytics pipelines, and search indexers.
+- Integration adapters for partner systems.
+- Temporary consumers supporting migrations, backfills, or reconciliations.
+- Operational consumers such as audit, notification, or monitoring.
 
-Không chỉ kiểm kê consumer đang chạy. Một job theo lịch có thể không xuất hiện trong telemetry nhiều tuần nhưng vẫn là subscriber hợp lệ. Hãy kết hợp source code, cấu hình triển khai, topic ACL, schema registry, tài liệu tích hợp và xác nhận của owner.
+Do not inventory only currently running consumers. A scheduled job might not appear in telemetry for weeks yet still be a valid subscriber. Combine source code, deployment configurations, topic ACLs, schema registries, integration documentation, and owner confirmation.
 
-Cần ghi rõ trạng thái consumer: planned, active, deprecated, paused hoặc retired. Một consumer paused vẫn có thể cần đọc lại dữ liệu khi được bật lại; trạng thái này ảnh hưởng tới retention và replay plan.
+Explicitly record the consumer's state: `planned`, `active`, `deprecated`, `paused`, or `retired`. A paused consumer may still need to read backlog data when resumed; this state affects retention and replay plans.
 
-## 4. Các trường thông tin tối thiểu
+## 4. Minimum required fields
 
-Mỗi consumer nên có một bản ghi với các trường sau:
+Each consumer should have a record with the following fields:
 
-| Nhóm | Trường | Mục đích |
+| Group | Field | Purpose |
 |---|---|---|
-| Identity | Consumer ID | Định danh ổn định trong catalog |
-| Identity | Name | Tên dễ đọc của subscriber |
-| Ownership | Owner team/contact | Nhóm chịu trách nhiệm |
-| Ownership | Business purpose | Lý do consumer cần event |
-| Source | Producer/module | Module phát event |
-| Contract | Event type và version | Loại event, schema/contract version hỗ trợ |
-| Subscription | Logical target/topic | Destination mà consumer đọc |
-| Subscription | Consumer group | Group ID nếu dùng broker |
-| Implementation | Module/service và handler | Vị trí code thực hiện xử lý |
-| Processing | Delivery semantics | At-least-once, retry, idempotency |
-| Processing | Ordering/key | Khóa hoặc sequence cần giữ thứ tự |
-| Operations | Retry/DLT policy | Cách xử lý lỗi và event poison |
-| Operations | SLA/lag target | Thời gian xử lý và ngưỡng backlog |
-| Security | Data classification/access | Phân loại dữ liệu và quyền đọc |
-| Lifecycle | Status/deprecation date | Trạng thái và kế hoạch ngừng |
-| Governance | Last reviewed | Thời điểm owner xác nhận gần nhất |
+| Identity | Consumer ID | Stable identifier in the catalog |
+| Identity | Name | Human-readable subscriber name |
+| Ownership | Owner team/contact | Responsible team |
+| Ownership | Business purpose | Reason the consumer needs the event |
+| Source | Producer/module | Module emitting the event |
+| Contract | Event type and version | Event type and supported schema/contract version |
+| Subscription | Logical target/topic | Destination from which the consumer reads |
+| Subscription | Consumer group | Group ID if using a broker |
+| Implementation | Module/service and handler | Code location performing processing |
+| Processing | Delivery semantics | At-least-once, retries, idempotency |
+| Processing | Ordering/key | Key or sequence requiring ordering |
+| Operations | Retry/DLT policy | Failure and poison-event handling |
+| Operations | SLA/lag target | Processing time and backlog thresholds |
+| Security | Data classification/access | Data classification and read permissions |
+| Lifecycle | Status/deprecation date | State and retirement plan |
+| Governance | Last reviewed | Most recent time the owner confirmed the entry |
 
-Không phải trường nào cũng áp dụng cho mọi consumer. Ví dụ listener nội bộ không có Kafka group ID; consumer đọc topic compacted có thể cần ghi rõ semantics tombstone. Nên giữ schema catalog thống nhất nhưng cho phép trường không áp dụng được để trống kèm lý do.
+Not every field applies to every consumer. For example, an internal listener has no Kafka group ID; a consumer reading a compacted topic may need to document tombstone semantics. Keep the catalog schema consistent, allowing non-applicable fields to be omitted or left blank with a reason.
 
-## 5. Định danh consumer ổn định
+## 5. Stable consumer identifiers
 
-Consumer ID cần ổn định qua lần deploy và không phụ thuộc instance ID hoặc pod name. Instance có thể được tạo/xóa tự động; catalog mô tả subscription logic.
+A Consumer ID must remain stable across deployments and not depend on instance IDs or pod names. Instances can be created and destroyed automatically; the catalog describes the logical subscription.
 
-Ví dụ:
+Examples:
 
 ~~~text
 orders.order-summary-listener
@@ -96,13 +96,13 @@ analytics.order-events-sink
 operations.event-replay-worker
 ~~~
 
-Nếu một service có hai subscription độc lập với policy hoặc owner khác nhau, hãy tạo hai consumer ID. Nếu nhiều instance cùng group chỉ chia tải một subscription, thường ghi một consumer entry với group ID và số instance là thông tin runtime.
+If a service has two independent subscriptions with different policies or owners, create two consumer IDs. If multiple instances in the same group merely share the load of one subscription, usually record a single consumer entry with the group ID and treat instance count as runtime information.
 
-Không dùng tên người cụ thể làm owner lâu dài. Ghi team hoặc vai trò chịu trách nhiệm và một kênh liên hệ vận hành được quản lý. Khi nhân sự thay đổi, ownership của consumer không nên biến mất.
+Do not use individual people's names as long-term owners. Record the responsible team or role and a managed operational contact channel. When staff changes, consumer ownership should not disappear.
 
-## 6. Lập danh mục consumer nội bộ Spring Modulith
+## 6. Cataloging internal Spring Modulith consumers
 
-Với consumer nội bộ, ghi nhận module sở hữu handler, event type, listener method và semantics xử lý. Ví dụ:
+For internal consumers, record the module owning the handler, the event type, the listener method, and processing semantics. Example:
 
 ~~~java
 package com.example.inventory;
@@ -112,48 +112,48 @@ class StockProjectionListener {
 
     @ApplicationModuleListener
     void on(StockReserved event) {
-        // Cập nhật read model của Inventory.
+        // Update Inventory's read model.
     }
 }
 ~~~
 
-Một dòng catalog tương ứng có thể chứa:
+A corresponding catalog entry might contain:
 
 - Consumer ID: inventory.stock-projection.
 - Consumer kind: modulith-listener.
-- Producer module: inventory hoặc module phát event thực tế.
+- Producer module: inventory or the actual event-emitting module.
 - Event type: StockReserved.
 - Handler: StockProjectionListener#on.
-- Transaction behavior: xử lý theo semantics của ApplicationModuleListener và cấu hình hiện tại.
-- Idempotency: event ID hoặc aggregate version được dùng để chống xử lý lặp.
-- Owner: team sở hữu module Inventory.
+- Transaction behavior: handled according to `ApplicationModuleListener` semantics and current configuration.
+- Idempotency: event ID or aggregate version used to prevent duplicate processing.
+- Owner: team owning the Inventory module.
 
-Không suy luận producer module từ package của consumer. Ghi đúng module phát event theo contract. Nếu một event được phát từ module khác, đó là dependency cần được phản ánh trong catalog.
+Do not infer the producer module from the consumer's package. Record the actual event-emitting module according to the contract. If an event is emitted from another module, that is a dependency that must be reflected in the catalog.
 
-Spring Modulith Event Publication Registry theo dõi publication tới từng listener. Khi một event có nhiều listener, mỗi publication cần được điều tra theo subscriber tương ứng. Danh mục consumer giúp ánh xạ listener ID/handler tới owner và mục đích nghiệp vụ.
+The Spring Modulith Event Publication Registry tracks publications per listener. When an event has multiple listeners, each publication must be investigated per corresponding subscriber. The consumer catalog helps map listener IDs/handlers to owners and business purposes.
 
-## 7. Lập danh mục consumer qua Kafka
+## 7. Cataloging Kafka consumers
 
-Với consumer bên ngoài, cần ghi thêm các thông tin transport:
+For external consumers, additional transport details should be recorded:
 
-- Kafka cluster hoặc môi trường áp dụng.
-- Topic vật lý và event type/schema version.
+- Applicable Kafka cluster or environment.
+- Physical topic and event type/schema version.
 - Consumer group ID.
-- Service và deployment owner.
-- Partition assignment/concurrency dự kiến.
-- Key strategy và ordering requirement.
+- Owning service and deployment.
+- Expected partition assignment/concurrency.
+- Key strategy and ordering requirements.
 - Deserializer/schema registry subject.
 - Offset/acknowledgment policy.
-- Retry topic hoặc dead-letter topic.
-- ACL principal và quyền đọc topic/group.
+- Retry topic or dead-letter topic.
+- ACL principal and topic/group read permissions.
 
-Ví dụ một consumer group có thể có nhiều instance để chia partition. Catalog mô tả group như một subscription logic và có thể liên kết tới deployment/service quản lý các instance.
+For instance, a consumer group can have multiple instances dividing partitions. The catalog describes the group as a logical subscription and can link to the deployment/service managing those instances.
 
-Nếu một service đọc nhiều topic trong cùng group, ghi từng topic subscription hoặc dùng một consumer entry có danh sách destination rõ ràng. Không chỉ ghi group ID mà bỏ qua topic vì group có thể subscribe nhiều luồng với contract khác nhau.
+If a service reads multiple topics within the same group, record each topic subscription or use a single consumer entry with an explicit destination list. Do not record only the group ID while omitting topics, because a group can subscribe to multiple streams with different contracts.
 
-## 8. Ví dụ catalog dạng YAML
+## 8. YAML catalog example
 
-Một bản ghi có cấu trúc có thể được biểu diễn như sau:
+A structured record can be represented as follows:
 
 ~~~yaml
 consumerId: inventory.stock-projection
@@ -164,7 +164,7 @@ status: active
 ownership:
   team: inventory-platform
   contact: "#inventory-oncall"
-  purpose: Cập nhật read model tồn kho sau khi reservation được xác nhận
+  purpose: Update inventory read model after reservation is confirmed
 
 subscription:
   producerModule: inventory
@@ -192,186 +192,185 @@ operations:
   lastReviewed: 2026-11-25
 ~~~
 
-Đây là ví dụ minh họa, không phải cấu hình mà Spring Modulith tự đọc. Các field như contact, dashboard, SLA và status là metadata do tổ chức quản lý. Với listener nội bộ, topic và consumer group có thể không áp dụng; dùng null hoặc bỏ field theo schema catalog đã thống nhất.
+This is an illustrative example, not a configuration automatically read by Spring Modulith. Fields such as `contact`, `dashboard`, `SLA`, and `status` are organization-managed metadata. For internal listeners, `topic` and `consumerGroup` may not apply; use `null` or omit the fields according to the agreed catalog schema.
 
-Không lưu secret, credential hoặc payload thực trong catalog. Chỉ ghi tên secret reference hoặc hệ thống quản lý quyền nếu cần.
+Never store secrets, credentials, or real payloads in the catalog. Record only secret reference names or permission management systems if needed.
 
-## 9. Liên kết consumer với event contract
+## 9. Linking consumers to event contracts
 
-Một consumer entry cần trỏ tới contract cụ thể, không chỉ ghi “đọc order events”. Nên ghi:
+A consumer entry should point to a specific contract rather than simply saying "reads order events". Record:
 
-- Event type ổn định.
-- Contract/schema version được hỗ trợ.
-- Required và optional fields mà consumer sử dụng.
-- Enum values hoặc unknown-value behavior.
-- Ý nghĩa của timestamp, amount, currency và identifier.
-- Có hỗ trợ event cũ qua upcaster hay không.
-- Có thể bỏ qua field mới hay không.
-- Chính sách xử lý payload không tương thích.
+- Stable event type.
+- Supported contract/schema versions.
+- Required and optional fields used by the consumer.
+- Enum values or unknown-value behavior.
+- Meaning of timestamps, amounts, currencies, and identifiers.
+- Whether older events are supported via upcasters.
+- Whether new fields can be ignored.
+- Policy for handling incompatible payloads.
 
-Nếu consumer chỉ hỗ trợ v1, catalog cần thể hiện rõ để producer biết khi nào có thể ngừng phát v1. Nếu consumer hỗ trợ v1 và v2 qua upcaster, ghi phạm vi hỗ trợ và phiên bản code đã xác nhận.
+If a consumer only supports v1, the catalog should make this explicit so the producer knows when v1 can stop being emitted. If a consumer supports both v1 and v2 via an upcaster, document the support scope and verified code version.
 
-Không coi việc deserializer không ném exception là bằng chứng consumer hiểu đúng contract. Consumer có thể đọc được payload nhưng diễn giải sai đơn vị hoặc semantics. Contract tests cần kiểm tra cả ý nghĩa dữ liệu.
+Do not treat a deserializer not throwing an exception as proof that the consumer understands the contract correctly. A consumer can parse a payload yet misinterpret units or semantics. Contract tests must verify data meaning as well.
 
-## 10. Delivery semantics và idempotency
+## 10. Delivery semantics and idempotency
 
-Catalog nên nêu cách consumer xử lý redelivery:
+The catalog should specify how the consumer handles redelivery:
 
-| Semantics | Ý nghĩa cần ghi |
+| Semantics | Meaning to document |
 |---|---|
-| At-most-once | Event có thể bị mất nếu xác nhận trước khi xử lý hoàn tất |
-| At-least-once | Event có thể được giao nhiều lần; handler cần idempotent |
-| Exactly-once trong phạm vi Kafka | Cần mô tả rõ transaction và phạm vi Kafka-to-Kafka; không mặc định bao gồm database ngoài |
-| Manual acknowledgment | Thời điểm commit/ack được kiểm soát bởi handler hoặc container |
+| At-most-once | Events may be lost if acknowledged before processing completes |
+| At-least-once | Events may be delivered multiple times; the handler must be idempotent |
+| Exactly-once within Kafka scope | Explicitly describe transactions and Kafka-to-Kafka scope; does not include external databases by default |
+| Manual acknowledgment | Commit/ack timing is controlled by the handler or container |
 
-Ghi rõ idempotency key hoặc cơ chế deduplication. Với database consumer, có thể dùng inbox table unique theo consumer ID và event ID; với projection trạng thái, có thể dùng aggregate version guard.
+Document the idempotency key or deduplication mechanism. For database consumers, an inbox table unique on consumer ID and event ID can be used; for state projections, an aggregate version guard can be used.
 
-Nếu event có side effect bên ngoài như gửi email, thanh toán hoặc gọi API, catalog nên nêu idempotency key ở hệ thống đích hoặc quy trình reconciliation. Không ghi “exactly once” chung chung nếu chỉ có producer idempotence hoặc consumer group offset.
+If an event triggers external side effects such as sending emails, processing payments, or calling APIs, the catalog should state the idempotency key at the target system or the reconciliation procedure. Do not write generic "exactly once" when only producer idempotence or consumer group offsets are in place.
 
-## 11. Ordering, partition và concurrency
+## 11. Ordering, partitions, and concurrency
 
-Một số consumer cần xử lý event theo thứ tự của aggregate; một số consumer chỉ cần trạng thái cuối cùng. Catalog cần ghi:
+Some consumers must process events in aggregate order; others only need the final state. The catalog should document:
 
-- Ordering scope: global, per aggregate, per key hoặc không yêu cầu.
-- Key được dùng để định tuyến.
-- Có version/sequence hay không.
-- Concurrency tối đa hoặc cách phân chia partition.
-- Hành vi khi nhận version gap hoặc event cũ.
-- Có thể xử lý song song giữa các aggregate hay không.
+- Ordering scope: global, per aggregate, per key, or none required.
+- Key used for routing.
+- Whether a version/sequence exists.
+- Maximum concurrency or how partitions are distributed.
+- Behavior when encountering a version gap or stale event.
+- Whether processing can run in parallel across different aggregates.
 
-Ví dụ consumer cập nhật tồn kho theo reservation ID có thể cần thứ tự trong phạm vi reservation. Consumer analytics có thể chấp nhận xử lý song song nếu phép tổng hợp idempotent.
+For example, a consumer updating inventory by reservation ID may require ordering within each reservation. An analytics consumer can tolerate parallel processing if its aggregations are idempotent.
 
-Không suy ra ordering toàn cục từ Kafka. Kafka bảo đảm thứ tự trong một partition; nhiều partition không có một thứ tự tổng thể. Nếu catalog ghi ordering là per aggregate, cần ghi cả key strategy và điều kiện bảo đảm.
+Do not infer global ordering from Kafka. Kafka guarantees ordering within a single partition; multiple partitions do not have a single global order. If the catalog states ordering is per aggregate, also document the key strategy and conditions under which it is guaranteed.
 
-## 12. Retry, quarantine và dead-letter ownership
+## 12. Retry, quarantine, and dead-letter ownership
 
-Mỗi consumer cần có owner cho công việc lỗi. Catalog nên ghi:
+Every consumer needs an owner for failed work. The catalog should record:
 
 - Retryable error categories.
-- Max attempts và backoff policy.
-- Deadline hoặc thời gian tối đa event được chờ.
+- Max attempts and backoff policy.
+- Deadline or maximum time an event may wait.
 - Quarantine/DLT destination.
-- Owner nhận cảnh báo.
-- Runbook điều tra và replay.
-- Điều kiện skip hoặc compensation nếu có.
+- Owner receiving alerts.
+- Investigation and replay runbook.
+- Skip or compensation conditions, if applicable.
 
-Dead-letter topic có thể được nhiều nhóm vận hành theo dõi; ghi rõ ai chịu trách nhiệm quyết định replay, sửa dữ liệu hoặc bỏ qua. Không coi việc record đã vào DLT là hoàn tất nghiệp vụ.
+A dead-letter topic may be monitored by multiple operational groups; explicitly state who is responsible for deciding to replay, fix data, or skip. Do not treat a record landing in a DLT as business completion.
 
-Với Spring Modulith listener nội bộ, Event Publication Registry có thể giúp tìm publication incomplete và resubmit. Catalog nên ghi handler owner và quy trình phục hồi tương ứng. Registry không tự thay thế retry policy hoặc kho quarantine của ứng dụng.
+For internal Spring Modulith listeners, the Event Publication Registry can help locate incomplete publications and resubmit them. The catalog should document the handler owner and corresponding recovery procedure. The registry does not replace the application's retry policy or quarantine store.
 
-## 13. Security và phân loại dữ liệu
+## 13. Security and data classification
 
-Consumer có thể đọc dữ liệu nhạy cảm ngay cả khi chỉ sử dụng một vài trường. Catalog cần nêu:
+A consumer can access sensitive data even when it uses only a few fields. The catalog should specify:
 
-- Data classification của event.
-- Trường nhạy cảm được consumer sử dụng.
-- Mục đích xử lý và căn cứ truy cập theo chính sách nội bộ.
-- Kafka ACL/topic/group permission hoặc quyền truy cập nội bộ.
-- Môi trường được phép tiêu thụ.
-- Quy tắc masking và log redaction.
-- Retention của bản sao hoặc read model do consumer tạo.
+- Data classification of the event.
+- Sensitive fields used by the consumer.
+- Processing purpose and access justification under internal policy.
+- Kafka ACL/topic/group permissions or internal access rights.
+- Permitted consumption environments.
+- Masking and log redaction rules.
+- Retention of copies or read models created by the consumer.
 
-Áp dụng quyền tối thiểu: consumer chỉ được đọc topic và group cần thiết. Không cấp quyền đọc toàn bộ cluster chỉ để thuận tiện. Với listener nội bộ, kiểm soát dependency module và package boundary giúp giới hạn nơi có thể sử dụng contract.
+Apply least privilege: consumers should only be allowed to read the topics and groups they need. Do not grant cluster-wide read permissions merely for convenience. For internal listeners, controlling module dependencies and package boundaries helps restrict where a contract can be used.
 
-Không đưa payload, token, customer secret hoặc dữ liệu cá nhân vào catalog. Nếu cần tham chiếu schema hoặc data dictionary, dùng link tới tài liệu được phân quyền.
+Do not put payloads, tokens, customer secrets, or personal data into the catalog. When referencing schemas or data dictionaries, link to access-controlled documents.
 
-## 14. Lifecycle: planned, active, deprecated và retired
+## 14. Lifecycle: planned, active, deprecated, and retired
 
-Consumer catalog cần phản ánh vòng đời subscription:
+The consumer catalog should reflect the subscription lifecycle:
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển |
+| State | Meaning | Transition condition |
 |---|---|---|
-| Planned | Đã thiết kế nhưng chưa nhận event production | Owner, contract và rollout được xác định |
-| Active | Đang được hỗ trợ và có thể nhận event | Đã triển khai và có monitoring |
-| Paused | Tạm dừng có chủ đích | Có kế hoạch backlog, retention và resume |
-| Deprecated | Đã thông báo sẽ ngừng | Có replacement hoặc migration plan |
-| Retiring | Đang chuyển traffic hoặc drain backlog | Xác minh consumer mới đã nhận trách nhiệm |
-| Retired | Không còn subscription hợp lệ | ACL, deployment và tài liệu đã được dọn theo policy |
+| Planned | Designed but not yet receiving production events | Owner, contract, and rollout are defined |
+| Active | Supported and able to receive events | Deployed with monitoring in place |
+| Paused | Intentionally paused | Backlog, retention, and resume plan exist |
+| Deprecated | Announced for shutdown | Replacement or migration plan exists |
+| Retiring | Shifting traffic or draining backlog | Verified that new consumer has taken over |
+| Retired | No longer a valid subscription | ACLs, deployments, and docs cleaned up per policy |
 
-Không đánh dấu retired chỉ vì không thấy consumer trong một khoảng thời gian ngắn. Một consumer theo lịch có thể chỉ chạy mỗi tháng hoặc chỉ hoạt động khi replay. Cần xác nhận owner và thời gian quan sát đủ dài.
+Do not mark a consumer retired simply because no activity was seen for a short period. A scheduled consumer might run only monthly or activate only during replays. Confirm with the owner and observe over a sufficiently long window.
 
-Khi ngừng consumer, kiểm tra group lag, offset cuối, retry/DLT backlog, quyền truy cập, dashboard, alert, schema support và các tài liệu tích hợp. Nếu consumer có thể được bật lại, giữ retention hoặc archive đủ để phục hồi.
+When retiring a consumer, inspect group lag, last committed offsets, retry/DLT backlogs, access permissions, dashboards, alerts, schema support, and integration docs. If the consumer might be re-enabled later, retain sufficient retention or archives for recovery.
 
-## 15. Khám phá và duy trì danh mục
+## 15. Discovering and maintaining the catalog
 
-Có thể tạo inventory bằng cách kết hợp nhiều nguồn:
+An inventory can be built by combining multiple sources:
 
-1. Source code: tìm @ApplicationModuleListener, @EventListener, @KafkaListener và adapter consumer.
-2. Configuration: topic, group ID, deserializer, retry và listener container.
-3. Modulith metadata: module ownership, named interface và event contract.
-4. Broker metadata: topic, consumer group, ACL và runtime lag.
-5. Schema Registry: subject, schema version và compatibility.
-6. Deployment metadata: service, namespace, owner và lịch chạy.
-7. Runtime telemetry: consumer đang hoạt động, throughput và lag.
-8. Owner review: xác nhận consumer theo lịch, replay hoặc ít khi chạy.
+1. Source code: find `@ApplicationModuleListener`, `@EventListener`, `@KafkaListener`, and consumer adapters.
+2. Configuration: topics, group IDs, deserializers, retries, and listener containers.
+3. Modulith metadata: module ownership, named interfaces, and event contracts.
+4. Broker metadata: topics, consumer groups, ACLs, and runtime lag.
+5. Schema Registry: subjects, schema versions, and compatibility.
+6. Deployment metadata: services, namespaces, owners, and schedules.
+7. Runtime telemetry: active consumers, throughput, and lag.
+8. Owner reviews: confirm scheduled, replay, or infrequently run consumers.
 
-Không nguồn nào đơn lẻ đầy đủ. Source code có thể chứa consumer chưa deploy; broker telemetry không thấy consumer đang dừng; ACL có thể còn quyền cũ dù subscriber đã nghỉ. Đối chiếu các nguồn và đánh dấu mức xác minh của từng bản ghi.
+No single source is complete on its own. Source code may contain undeployed consumers; broker telemetry misses stopped consumers; ACLs may retain stale permissions after a subscriber has been retired. Cross-check sources and mark the verification level of each record.
 
-Nên cập nhật catalog cùng pull request thay đổi event subscription. Khi thêm listener, thay topic, đổi group ID hoặc ngừng consumer, yêu cầu cập nhật owner, contract version và vận hành trong cùng thay đổi.
+Update the catalog in the same pull request that changes an event subscription. When adding a listener, changing a topic, updating a group ID, or retiring a consumer, require updating owner, contract version, and operational details in the same change.
 
-## 16. Phát hiện consumer không được khai báo hoặc đã lỗi thời
+## 16. Detecting undeclared or stale consumers
 
-Một số dấu hiệu cần điều tra:
+Warning signs that warrant investigation include:
 
-- Consumer group xuất hiện trên broker nhưng không có entry trong catalog.
-- Catalog có consumer active nhưng không thấy deployment hoặc source code.
-- Consumer đọc topic không thuộc event contract đã đăng ký.
-- Một topic có consumer không rõ owner.
-- Group lag tăng nhưng không có dashboard hoặc runbook.
-- Consumer vẫn giữ ACL sau khi đã retired.
-- Schema cũ còn được hỗ trợ nhưng không biết consumer nào cần nó.
-- Nhiều consumer làm cùng một projection hoặc side effect mà không có lý do rõ.
+- A consumer group appears on the broker with no catalog entry.
+- The catalog lists an active consumer with no matching deployment or source code.
+- A consumer reads a topic that does not belong to a registered event contract.
+- A topic has a consumer with no clear owner.
+- Group lag grows without a dashboard or runbook.
+- A consumer retains ACLs after being retired.
+- Legacy schemas remain supported without knowing which consumer still needs them.
+- Multiple consumers build the same projection or perform the same side effect for no clear reason.
 
-Các dấu hiệu này là đầu mối, không phải kết luận tự động. Consumer có thể chạy theo lịch hoặc dùng group ID thay đổi theo môi trường. Trước khi xóa entry, thu hồi ACL hoặc ngừng topic, xác nhận với owner và kiểm tra replay window.
+These signs are leads, not automatic conclusions. A consumer may run on a schedule or use environment-specific group IDs. Before deleting an entry, revoking ACLs, or retiring a topic, confirm with the owner and check the replay window.
 
-## 17. Dùng catalog khi thay đổi event
+## 17. Using the catalog when changing an event
 
-Trước khi đổi event schema hoặc logical target:
+Before changing an event schema or logical target:
 
-1. Tìm tất cả consumer đăng ký event đó.
-2. Xác định owner và mức độ quan trọng của từng consumer.
-3. Kiểm tra version consumer hỗ trợ và event cũ còn cần đọc.
-4. Phân loại thay đổi backward/forward compatibility.
-5. Lập thứ tự rollout consumer và producer.
-6. Xác định dual-read, dual-write, upcasting hoặc topic versioning nếu cần.
-7. Theo dõi consumer lag, error và fallback trong giai đoạn chuyển tiếp.
-8. Chỉ ngừng contract cũ sau khi mọi consumer đã chuyển và owner xác nhận.
+1. Find all consumers subscribed to that event.
+2. Identify the owner and criticality of each consumer.
+3. Check supported consumer versions and whether older events still need to be read.
+4. Classify backward/forward compatibility of the change.
+5. Sequence the rollout of consumers and producers.
+6. Plan dual-read, dual-write, upcasting, or topic versioning if required.
+7. Monitor consumer lag, errors, and fallbacks during the transition period.
+8. Retire the old contract only after every consumer has migrated and owners confirm.
 
-Catalog cũng giúp tìm consumer cần kiểm thử khi thay đổi producer. Nếu một consumer không thể được kiểm thử cùng repository, contract fixture hoặc integration contract test cần được duy trì ở ranh giới giữa hai hệ thống.
+The catalog also helps identify which consumers require testing when a producer changes. If a consumer cannot be tested in the same repository, contract fixtures or integration contract tests should be maintained across the boundary between the two systems.
 
-## 18. Mẫu review consumer entry
+## 18. Consumer entry review template
 
-Khi review một consumer mới hoặc thay đổi, người review nên xác nhận:
+When reviewing a new or modified consumer, reviewers should confirm:
 
-- Consumer ID có ổn định và duy nhất không?
-- Owner và mục đích nghiệp vụ có rõ không?
-- Producer module, event type và contract version có chính xác không?
-- Logical target/topic và consumer group có đúng không?
-- Handler hoặc service implementation có được chỉ ra không?
-- Delivery semantics và idempotency có mô tả không?
-- Ordering/key/concurrency có phù hợp không?
-- Retry, DLT/quarantine và replay có owner không?
-- Data classification, ACL và retention có được xem xét không?
-- SLA, dashboard, alert và runbook có sẵn không?
-- Status và last reviewed có được cập nhật không?
+- Is the Consumer ID stable and unique?
+- Are the owner and business purpose clear?
+- Are the producer module, event type, and contract version accurate?
+- Are the logical target/topic and consumer group correct?
+- Is the handler or service implementation specified?
+- Are delivery semantics and idempotency described?
+- Are ordering, keys, and concurrency appropriate?
+- Do retries, DLT/quarantine, and replays have an owner?
+- Have data classification, ACLs, and retention been reviewed?
+- Are SLAs, dashboards, alerts, and runbooks available?
+- Are status and `lastReviewed` up to date?
 
-Nếu một trường chưa biết, ghi rõ TBD cùng owner và ngày cần hoàn tất. Không để placeholder tồn tại vô thời hạn mà không có trách nhiệm xử lý.
+If a field is currently unknown, explicitly record `TBD` with an owner and target completion date. Do not leave placeholders indefinitely without clear ownership to resolve them.
 
-## 19. Checklist quản trị danh mục consumer
+## 19. Consumer catalog governance checklist
 
-Một consumer catalog có thể được xem là hữu ích khi:
+A consumer catalog can be considered effective when:
 
-- Bao gồm listener nội bộ, broker consumer, batch job, replay và downstream pipeline.
-- Mỗi consumer có ID ổn định, owner và mục đích nghiệp vụ.
-- Event contract, version và producer được liên kết chính xác.
-- Topic/logical target và group ID được ghi riêng biệt.
-- Delivery semantics, idempotency, ordering và retry được mô tả.
-- Security, data classification và retention có thông tin.
-- Lifecycle status cùng kế hoạch deprecation được duy trì.
-- Source code, broker metadata và owner review được đối chiếu.
-- Mọi thay đổi subscription cập nhật catalog trong cùng quy trình review.
-- Có quy trình xử lý entry không owner, stale hoặc không còn hoạt động.
-- Catalog có thể dùng để lập impact analysis trước migration và incident response.
+- It covers internal listeners, broker consumers, batch jobs, replays, and downstream pipelines.
+- Every consumer has a stable ID, owner, and business purpose.
+- Event contracts, versions, and producers are accurately linked.
+- Topics/logical targets and group IDs are recorded separately.
+- Delivery semantics, idempotency, ordering, and retries are documented.
+- Security, data classification, and retention information are included.
+- Lifecycle status and deprecation plans are maintained.
+- Source code, broker metadata, and owner reviews are reconciled.
+- Every subscription change updates the catalog in the same review workflow.
+- A process exists for handling unowned, stale, or inactive entries.
+- The catalog can be used for impact analysis prior to migrations and during incident response.
 
-Danh mục consumer là bản đồ dependency của luồng event. Khi ghi nhận đúng subscriber, owner, contract, transport và cách phục hồi, nhóm phát triển có thể biết một thay đổi event ảnh hưởng tới ai, ai cần phối hợp và nơi cần theo dõi sau rollout. Duy trì catalog cùng source code và xác nhận định kỳ giúp hệ thống Spring Modulith phát triển mà không mất dấu các consumer phụ thuộc vào event.
-
+A consumer catalog serves as the dependency map of event flows. By accurately documenting subscribers, owners, contracts, transports, and recovery procedures, development teams know who is affected by an event change, whom to coordinate with, and where to monitor after rollout. Keeping the catalog in sync with source code and reviewing it periodically allows a Spring Modulith system to grow without losing track of dependent event consumers.

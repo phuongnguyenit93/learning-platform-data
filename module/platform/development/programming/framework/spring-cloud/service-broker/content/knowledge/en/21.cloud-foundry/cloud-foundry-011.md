@@ -1,26 +1,26 @@
-# Đối chiếu context, tổ chức, không gian và quyền truy cập dịch vụ
+# Mapping Context, Organizations, Spaces, and Service Access Permissions
 
-Khi tích hợp service broker với Cloud Foundry, request Open Service Broker API (OSB API) mang theo thông tin về tổ chức (organization), không gian (space), service instance và ứng dụng consumer. Broker dùng những dữ liệu này để xác định phạm vi tài nguyên, lưu mapping với provider và quyết định binding nào được phép truy cập tài nguyên nào.
+When integrating a service broker with Cloud Foundry, Open Service Broker API (OSB API) requests carry information about the organization, space, service instance, and consumer application. The broker uses this data to determine resource scope, store provider mappings, and decide which bindings are permitted to access which resources.
 
-Tuy nhiên, ba khái niệm thường bị nhầm lẫn:
+However, three concepts are often confused:
 
-1. **Context** mô tả môi trường Cloud Foundry nơi service instance hoặc binding được sử dụng.
-2. **Service plan access** quyết định tổ chức hoặc người dùng nào được phép nhìn thấy và provision một plan trên marketplace.
-3. **Service instance sharing** cho phép ứng dụng ở space hoặc organization khác bind vào một instance đã tồn tại.
+1. **Context** describes the Cloud Foundry environment where a service instance or binding is used.
+2. **Service plan access** determines which organizations or users are permitted to see and provision a plan in the marketplace.
+3. **Service instance sharing** allows applications in another space or organization to bind to an already existing instance.
 
-Đây là ba lớp khác nhau. `context` không cấp quyền sử dụng plan; việc plan xuất hiện trong marketplace không chứng minh một instance thuộc space nào; và việc một instance được chia sẻ không có nghĩa mọi app nhận cùng một quyền truy cập. Broker cần đối chiếu đúng từng lớp để tránh cấp nhầm tài nguyên hoặc credentials.
+These are three separate layers. `context` does not grant permission to use a plan; a plan appearing in the marketplace does not prove which space an instance belongs to; and sharing an instance does not mean every app receives the same access rights. The broker must match each layer accurately to avoid granting the wrong resources or credentials.
 
-## 1. Mô hình organization, space và service trong Cloud Foundry
+## 1. Organization, Space, and Service Model in Cloud Foundry
 
-Cloud Foundry tổ chức tài nguyên theo cấu trúc organization và space:
+Cloud Foundry organizes resources in an organization and space hierarchy:
 
-- **Organization (org):** tài khoản phát triển cấp cao, nơi các cộng tác viên chia sẻ quota, ứng dụng, khả năng sử dụng service và domain.
-- **Space:** vùng làm việc nằm trong một org. Mỗi app, service instance và route thuộc một space. Role được gán ở cấp space chỉ có hiệu lực trong space đó.
-- **Service broker:** tích hợp service bên ngoài với Cloud Controller qua Service Broker API.
-- **Service offering:** loại dịch vụ được broker công bố, ví dụ PostgreSQL hoặc Redis.
-- **Service plan:** cấu hình hoặc mức dịch vụ của một offering, ví dụ `small`, `standard` hoặc `high-availability`.
-- **Service instance:** tài nguyên thực tế được provision theo một plan trong một space.
-- **Service binding:** liên kết service instance với app hoặc consumer khác để cung cấp credentials hay thông tin kết nối.
+- **Organization (org):** a top-level development account where collaborators share quotas, applications, service availability, and domains.
+- **Space:** a workspace within an org. Every app, service instance, and route belongs to a space. Roles assigned at space level apply only within that space.
+- **Service broker:** integrates external services with Cloud Controller via the Service Broker API.
+- **Service offering:** a service type published by a broker, such as PostgreSQL or Redis.
+- **Service plan:** a configuration or tier of an offering, such as `small`, `standard`, or `high-availability`.
+- **Service instance:** an actual resource provisioned under a plan within a space.
+- **Service binding:** links a service instance to an app or other consumer to deliver credentials or connection details.
 
 ```mermaid
 flowchart TD
@@ -44,42 +44,42 @@ flowchart TD
     SI -. shared instance .-> B2
 ```
 
-Một org có thể có nhiều space. App và service instance thường thuộc một space cụ thể. Nếu broker hỗ trợ service instance sharing, instance được tạo ở một space có thể được bind từ app ở space khác hoặc org khác. Vì vậy, broker cần lưu cả phạm vi gốc của instance và phạm vi consumer của từng binding.
+An org can contain many spaces. Apps and service instances normally belong to a specific space. If the broker supports service instance sharing, an instance created in one space can be bound by apps in another space or org. Therefore, the broker must persist both the instance's origin scope and each binding's consumer scope.
 
-## 2. `context` trong OSB API và Cloud Foundry
+## 2. `context` in the OSB API and Cloud Foundry
 
-OSB định nghĩa `context` là một JSON object chứa thông tin môi trường của platform hoặc application. Đây là object có cấu trúc mở; platform và broker cần thống nhất các field theo profile của platform.
+OSB defines `context` as a JSON object containing platform or application environment information. It is an open-structured object; platforms and brokers must agree on fields according to a platform profile.
 
-Cloud Foundry profile là hướng dẫn mở rộng theo platform và có tính optional trong OSB API chung. Khi broker tích hợp theo Cloud Foundry profile, hai phía nên tuân thủ các field và semantics được mô tả trong profile để dữ liệu org/space được hiểu thống nhất.
+The Cloud Foundry profile is a platform-specific extension guideline and is optional in the generic OSB API. When a broker integrates with the Cloud Foundry profile, both sides should follow the fields and semantics described in the profile so org/space data is interpreted consistently.
 
-Trong Cloud Foundry profile, field chung bắt buộc của context là:
+In the Cloud Foundry profile, the required common field in `context` is:
 
 ```json
 "platform": "cloudfoundry"
 ```
 
-Các field Cloud Foundry quan trọng:
+Key Cloud Foundry fields:
 
-| Field | Ý nghĩa | Phiên bản profile giới thiệu | Cách sử dụng |
-|---|---|---:|---|
-| `organization_guid` | GUID của org gắn với service instance | OSB 2.11 | Khóa phạm vi org; nên lưu làm định danh ổn định |
-| `organization_name` | Tên org | OSB 2.15 | Hiển thị, audit và hỗ trợ vận hành |
-| `space_guid` | GUID của space gắn với service instance | OSB 2.11 | Khóa phạm vi space gốc |
-| `space_name` | Tên space | OSB 2.15 | Hiển thị; tên có thể thay đổi |
-| `instance_name` | Tên service instance trong Cloud Foundry | OSB 2.15 | Hiển thị; không dùng làm khóa chính |
-| `organization_annotations` | Annotations của org | OSB 2.16 | Metadata bổ sung, có thể thay đổi |
-| `space_annotations` | Annotations của space | OSB 2.16 | Metadata bổ sung, có thể thay đổi |
-| `instance_annotations` | Annotations của service instance | OSB 2.16 | Metadata bổ sung, có thể thay đổi |
+| Field | Meaning | Profile Version Introduced | How to Use |
+|---|---|---|---|
+| `organization_guid` | GUID of the org associated with the service instance | OSB 2.11 | Org scope key; store as stable identifier |
+| `organization_name` | Org name | OSB 2.15 | Display, auditing, and operational support |
+| `space_guid` | GUID of the space associated with the service instance | OSB 2.11 | Origin space scope key |
+| `space_name` | Space name | OSB 2.15 | Display; names can change |
+| `instance_name` | Service instance name in Cloud Foundry | OSB 2.15 | Display; do not use as primary key |
+| `organization_annotations` | Org annotations | OSB 2.16 | Additional metadata; mutable |
+| `space_annotations` | Space annotations | OSB 2.16 | Additional metadata; mutable |
+| `instance_annotations` | Service instance annotations | OSB 2.16 | Additional metadata; mutable |
 
-Cloud Foundry profile xác định các field được gửi theo từng endpoint:
+The Cloud Foundry profile specifies which fields are sent per endpoint:
 
-| OSB request | Các field context của Cloud Foundry |
+| OSB Request | Cloud Foundry Context Fields |
 |---|---|
 | `PUT /v2/service_instances/{instance_id}` | `organization_guid`, `organization_name`, `space_guid`, `space_name`, `instance_name` |
 | `PATCH /v2/service_instances/{instance_id}` | `organization_guid`, `organization_name`, `space_guid`, `space_name`, `instance_name` |
 | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `organization_guid`, `organization_name`, `space_guid`, `space_name` |
 
-Ví dụ context khi provision:
+Example `context` during provisioning:
 
 ```json
 {
@@ -103,41 +103,41 @@ Ví dụ context khi provision:
 }
 ```
 
-Annotations là optional metadata. Cloud Foundry gửi các annotation này đến broker trên những installation dùng Cloud Controller API v1.108.0 trở lên; không nên giả định mọi phiên bản Cloud Foundry đều gửi đủ các field annotation.
+Annotations are optional metadata. Cloud Foundry sends these annotations to brokers on installations running Cloud Controller API v1.108.0 or higher; do not assume every Cloud Foundry version sends all annotation fields.
 
-### 2.1. GUID và tên có vai trò khác nhau
+### 2.1. GUIDs and Names Have Different Roles
 
-GUID là định danh để broker lưu mapping. Tên org, space và instance có thể thay đổi, nên chỉ dùng cho hiển thị hoặc audit.
+GUIDs are the identifiers brokers use to store mappings. Org, space, and instance names can change, so use them only for display or auditing.
 
-Ví dụ, org `payments` được đổi tên thành `finance-platform`. GUID của org vẫn là `org-8f12`; broker không được tạo tenant mới hoặc chuyển resource sang provider account khác chỉ vì tên thay đổi.
+For example, the `payments` org is renamed to `finance-platform`. The org's GUID remains `org-8f12`; the broker must not create a new tenant or move resources to another provider account merely because the name changed.
 
-Một bản ghi broker có thể lưu:
+A broker record can store:
 
-| Field nội bộ | Nguồn | Vai trò |
+| Internal Field | Source | Role |
 |---|---|---|
-| `platform_id` | Broker xác định từ cấu hình/credential của Cloud Foundry foundation | Phân biệt foundation nếu broker phục vụ nhiều foundation |
-| `organization_guid` | `context.organization_guid` | Khóa tenant/org |
-| `organization_name` | `context.organization_name` | Tên hiển thị gần nhất |
-| `space_guid` | `context.space_guid` | Khóa space gốc của instance |
-| `space_name` | `context.space_name` | Tên hiển thị gần nhất |
-| `service_instance_id` | ID trong OSB request path | Khóa service instance do platform cấp |
-| `instance_name` | `context.instance_name` | Tên hiển thị; có thể được đổi tên |
+| `platform_id` | Determined by broker from Cloud Foundry foundation config/credentials | Distinguishes foundations when broker serves multiple foundations |
+| `organization_guid` | `context.organization_guid` | Tenant/org key |
+| `organization_name` | `context.organization_name` | Latest display name |
+| `space_guid` | `context.space_guid` | Instance's origin space key |
+| `space_name` | `context.space_name` | Latest display name |
+| `service_instance_id` | ID in the OSB request path | Platform-assigned service instance key |
+| `instance_name` | `context.instance_name` | Display name; may be renamed |
 
-Không dùng tên org, tên space hoặc tên instance để tạo unique key. Hai org khác nhau có thể có cùng tên; một org cũng có thể đổi tên theo thời gian.
+Do not use org names, space names, or instance names to form unique keys. Two different orgs might have similar names over time, and an org can be renamed.
 
-### 2.2. Tương thích field cũ `organization_guid` và `space_guid`
+### 2.2. Compatibility with Legacy `organization_guid` and `space_guid` Fields
 
-Trong OSB API, các field `organization_guid` và `space_guid` ở cấp cao nhất của request provision đã được đánh dấu deprecated để chuyển sang `context`. Đặc tả khuyến nghị platform gửi cả field cũ và context trong giai đoạn chuyển tiếp nhằm tương thích với implementation cũ và mới.
+In the OSB API, top-level `organization_guid` and `space_guid` fields on provision requests have been deprecated in favor of `context`. The specification recommends platforms send both legacy fields and `context` during transition to maintain compatibility with old and new implementations.
 
-Broker nên áp dụng các quy tắc:
+Brokers should apply these rules:
 
-1. Ưu tiên `context.organization_guid` và `context.space_guid` khi xử lý Cloud Foundry profile.
-2. Có thể đọc field top-level cũ để tương thích với platform/client phiên bản cũ.
-3. Nếu cả hai dạng cùng xuất hiện, kiểm tra chúng phải khớp nhau.
-4. Nếu hai giá trị mâu thuẫn, từ chối request hoặc đưa vào luồng xử lý lỗi rõ ràng; không âm thầm chọn một giá trị.
-5. Không lưu hai bản sao như hai tenant khác nhau.
+1. Prefer `context.organization_guid` and `context.space_guid` when handling the Cloud Foundry profile.
+2. Optionally read legacy top-level fields for compatibility with older platform/client versions.
+3. If both forms appear, verify they match.
+4. If the two values conflict, reject the request or route it to explicit error handling; never silently pick one value.
+5. Never store the two copies as two different tenants.
 
-Ví dụ request tương thích có thể chứa:
+A compatible request example might contain:
 
 ```json
 {
@@ -156,28 +156,28 @@ Ví dụ request tương thích có thể chứa:
 }
 ```
 
-## 3. Phân biệt context, request identity và quyền truy cập
+## 3. Distinguishing Context, Request Identity, and Access Rights
 
-`context` cho broker biết request thuộc môi trường Cloud Foundry nào và resource gắn với org/space nào. Nó không phải credential và không chứng minh caller có quyền trên org hoặc space đó.
+`context` tells the broker which Cloud Foundry environment a request belongs to and which org/space owns the resource. It is not a credential and does not prove the caller has permissions in that org or space.
 
-| Thành phần | Mục đích | Không được dùng để |
+| Component | Purpose | Must Not Be Used To |
 |---|---|---|
-| `context.platform` | Xác định profile platform, ví dụ `cloudfoundry` | Xác thực Cloud Controller |
-| `context.organization_guid` | Xác định org gắn với instance | Chứng minh caller là Org Manager |
-| `context.space_guid` | Xác định space gắn với instance | Chứng minh caller là Space Developer |
-| `X-Broker-API-Originating-Identity` | Chuyển tiếp danh tính người khởi tạo request | Thay thế xác thực platform hoặc kiểm tra role |
-| HTTP Basic credential hoặc cơ chế xác thực broker đã cấu hình | Xác thực Cloud Controller/platform khi gọi broker | Tự động cấp quyền cho mọi resource ID |
-| `service_id`, `plan_id` | Xác định offering và plan được yêu cầu | Chứng minh plan đã được enable cho org |
+| `context.platform` | Identifies platform profile, e.g. `cloudfoundry` | Authenticate Cloud Controller |
+| `context.organization_guid` | Identifies org tied to instance | Prove caller is an Org Manager |
+| `context.space_guid` | Identifies space tied to instance | Prove caller is a Space Developer |
+| `X-Broker-API-Originating-Identity` | Forwards identity of the user initiating the request | Replace platform authentication or role checks |
+| HTTP Basic credentials or configured broker auth mechanism | Authenticates Cloud Controller/platform calling the broker | Automatically grant access to arbitrary resource IDs |
+| `service_id`, `plan_id` | Identifies requested offering and plan | Prove the plan is enabled for the org |
 
-Khi đăng ký standard broker, Cloud Controller lưu username/password được cung cấp dưới dạng mã hóa và sử dụng chúng để xác thực các API call đến broker. Broker vẫn phải kiểm tra credential trên từng request; nếu không, người ngoài có thể gọi trực tiếp endpoint để xóa instance hoặc tạo tài nguyên.
+When registering a standard broker, Cloud Controller stores the supplied username/password in encrypted form and uses them to authenticate API calls to the broker. The broker must still verify credentials on every request; otherwise, external callers could invoke endpoints directly to delete instances or create resources.
 
-Nếu broker phục vụ nhiều Cloud Foundry foundation, `context.platform` vẫn chỉ là chuỗi `cloudfoundry`, không đủ để phân biệt foundation. Có thể dùng URL riêng hoặc credential riêng cho từng foundation. Cloud Foundry cũng cung cấp header `X-Api-Info-Location` chứa URL `/v2/info` của foundation gửi request; broker có thể dùng cơ chế này nếu đã thiết kế mapping và bảo vệ phù hợp.
+If a broker serves multiple Cloud Foundry foundations, `context.platform` is still just the string `cloudfoundry`, insufficient to distinguish foundations. Use separate URLs or separate credentials per foundation. Cloud Foundry also sends the `X-Api-Info-Location` header containing the `/v2/info` URL of the originating foundation; brokers may use this mechanism if designed with appropriate mappings and protections.
 
-### 3.1. Originating Identity của Cloud Foundry
+### 3.1. Cloud Foundry Originating Identity
 
-Cloud Foundry profile định nghĩa `X-Broker-API-Originating-Identity` với platform value `cloudfoundry`. Phần value là JSON đã serialize và Base64 encode; field bắt buộc là `user_id` lấy từ Cloud Foundry JWT token. Platform có thể gửi thêm thuộc tính khác.
+The Cloud Foundry profile defines `X-Broker-API-Originating-Identity` with platform value `cloudfoundry`. The value part is serialized and Base64-encoded JSON; the required field is `user_id` taken from the Cloud Foundry JWT token. The platform may send additional attributes.
 
-Ví dụ JSON trước khi encode:
+Example JSON before encoding:
 
 ```json
 {
@@ -185,123 +185,123 @@ Ví dụ JSON trước khi encode:
 }
 ```
 
-Header có dạng:
+Header format:
 
 ```http
 X-Broker-API-Originating-Identity: cloudfoundry <base64-encoded-json>
 ```
 
-Đây là danh tính người dùng khởi tạo thao tác, khác với danh tính Cloud Controller dùng để xác thực request đến broker. Broker chỉ nên sử dụng header này sau khi xác thực kênh gọi từ Cloud Foundry và kiểm tra format. Base64 chỉ là encoding, không phải chữ ký hay mã hóa. Nếu header và context cùng xuất hiện, `platform` trong hai nơi phải khớp.
+This is the identity of the user initiating the operation, distinct from Cloud Controller's identity used to authenticate the request to the broker. The broker should use this header only after authenticating the Cloud Foundry channel and validating its format. Base64 is merely encoding, not a signature or encryption. If both the header and `context` appear, `platform` in both places must match.
 
-Không phải mọi nghiệp vụ broker đều cần biết người dùng cuối. Nếu broker chỉ cần quản lý tài nguyên theo org/space, có thể lưu `user_id` trong audit khi header có mặt. Nếu cần quyết định quyền theo user, phải có hợp đồng rõ ràng về độ tin cậy và cách xác minh identity; không tự suy ra role từ `user_id`.
+Not every broker business flow needs to know the end user. If the broker only manages resources per org/space, it can store `user_id` in audit logs when the header is present. If making per-user authorization decisions, establish a clear contract on trust and identity verification; never infer roles from `user_id` alone.
 
-## 4. Organization và space quyết định phạm vi tài nguyên
+## 4. Organizations and Spaces Determine Resource Scope
 
-Cloud Foundry sử dụng RBAC để quản lý quyền. Org là vùng chia sẻ quota, service availability và domain. Space là phạm vi chứa app, service instance và route; role ở space chỉ áp dụng trong space tương ứng.
+Cloud Foundry uses RBAC to manage permissions. An org is the sharing unit for quotas, service availability, and domains. A space holds apps, service instances, and routes; space roles apply only within their respective space.
 
-Một số role quan trọng:
+Important roles:
 
-| Role | Phạm vi | Quyền liên quan service |
+| Role | Scope | Service-Related Permissions |
 |---|---|---|
-| Admin | Toàn foundation | Quản lý global service broker và service plan access |
-| Org Manager | Một org | Quản trị org, quota và space; không mặc nhiên được bind service hoặc quản lý app trong space |
-| Space Manager | Một space | Quản lý space và các thành viên/thiết lập trong phạm vi được phép |
-| Space Developer | Một space | Quản lý app, service; được provision instance và bind service vào app trong space |
-| Space Auditor | Một space | Đọc thông tin trong space |
-| Space Supporter | Một space, tùy CAPI | Hỗ trợ troubleshoot app và service binding |
+| Admin | Entire foundation | Manages global service brokers and service plan access |
+| Org Manager | Single org | Administers org, quotas, and spaces; cannot by default bind services or manage apps in spaces |
+| Space Manager | Single space | Manages the space and members/settings within allowed scope |
+| Space Developer | Single space | Manages apps and services; can provision instances and bind services to apps in the space |
+| Space Auditor | Single space | Read-only visibility in the space |
+| Space Supporter | Single space, CAPI-dependent | Assists troubleshooting apps and service bindings |
 
-Một người dùng có thể có nhiều role. Org Manager không tự động có quyền push app hoặc bind service; các thao tác đó cần role phù hợp ở space, ví dụ Space Developer. UAA client cũng có thể là principal không phải người dùng và được gán org/space role để chạy automation hoặc CI/CD.
+A user can hold multiple roles. An Org Manager does not automatically have permission to push apps or bind services; those actions require appropriate space roles such as Space Developer. A UAA client can also act as a non-human principal assigned org/space roles for automation or CI/CD.
 
-Điều này quan trọng với service broker vì request OSB không phải bản sao đầy đủ của Cloud Foundry RBAC. Cloud Controller thực hiện kiểm tra quyền người dùng trước khi chấp nhận thao tác. Broker cần xác thực Cloud Controller, kiểm tra mapping resource và tenant scope của mình; không nên giả định chỉ vì request có `space_guid` là caller đã có Space Developer role.
+This matters to service brokers because OSB requests are not a full mirror of Cloud Foundry RBAC. Cloud Controller performs user authorization checks before accepting operations. The broker must authenticate Cloud Controller and verify its own resource mappings and tenant scope; do not assume that merely having `space_guid` in a request proves the caller holds the Space Developer role.
 
-## 5. Service plan access: ai được phép provision plan?
+## 5. Service Plan Access: Who Can Provision a Plan?
 
-Service plan access là quyền nhìn thấy và tạo instance của plan trong marketplace. Đây là chính sách do Cloud Foundry quản lý, độc lập với việc broker có service definition/plan trong catalog.
+Service plan access is the right to see and create instances of a plan in the marketplace. It is a policy managed by Cloud Foundry, independent of whether the broker defines the service/plan in its catalog.
 
-### 5.1. Standard broker
+### 5.1. Standard Broker
 
-Với standard broker:
+For a standard broker:
 
-- Admin tạo và quản lý broker bằng `cf create-service-broker`.
-- Cloud Controller tải catalog từ broker, validate và lưu vào database.
-- Service plan mới mặc định ở trạng thái private (`none`).
-- Admin phải bật quyền cho tất cả org hoặc một số org/plan cụ thể trước khi user sử dụng.
+- Admin creates and manages the broker with `cf create-service-broker`.
+- Cloud Controller loads the catalog from the broker, validates it, and stores it in its database.
+- New service plans default to private (`none`).
+- Admin must enable access for all orgs or specific orgs/plans before users can use them.
 
-Ví dụ đăng ký broker:
+Example broker registration:
 
 ```bash
 cf create-service-broker orders-broker broker-user broker-password https://broker.example.com
 ```
 
-Cloud Controller gọi catalog và lưu cấu hình broker. Khi broker URL dùng HTTPS, Cloud Controller gọi broker qua HTTPS. Broker phải xác thực username/password mà Cloud Controller gửi trong các request.
+Cloud Controller calls the catalog and saves the broker configuration. When the broker URL uses HTTPS, Cloud Controller calls the broker over HTTPS. The broker must authenticate the username/password sent by Cloud Controller on requests.
 
-### 5.2. Kiểm tra quyền truy cập plan
+### 5.2. Checking Plan Access
 
-Admin có thể xem trạng thái bằng:
+Admins can view access state with:
 
 ```bash
 cf service-access
 ```
 
-Lệnh hiển thị trạng thái access:
+The command displays access states:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `all` | Plan công khai cho mọi org/user |
-| `none` | Plan private, không org nào được sử dụng |
-| `limited` | Plan chỉ khả dụng trong các org được liệt kê |
+| `all` | Plan is public to all orgs/users |
+| `none` | Plan is private; no org can use it |
+| `limited` | Plan is available only in the listed orgs |
 
-Để bật plan `standard` cho org `payments`:
+To enable the `standard` plan for the `payments` org:
 
 ```bash
 cf enable-service-access postgresql -p standard -o payments
 ```
 
-Các cách dùng flag:
+Flag usage patterns:
 
-| Lệnh | Kết quả |
+| Command | Outcome |
 |---|---|
-| `cf enable-service-access SERVICE` | Bật tất cả plan của service cho mọi org |
-| `cf enable-service-access SERVICE -p PLAN` | Bật một plan cho mọi org |
-| `cf enable-service-access SERVICE -o ORG` | Bật tất cả plan của service cho một org |
-| `cf enable-service-access SERVICE -p PLAN -o ORG` | Bật một plan cho một org |
+| `cf enable-service-access SERVICE` | Enables all plans of the service for all orgs |
+| `cf enable-service-access SERVICE -p PLAN` | Enables one plan for all orgs |
+| `cf enable-service-access SERVICE -o ORG` | Enables all plans of the service for one org |
+| `cf enable-service-access SERVICE -p PLAN -o ORG` | Enables one plan for one org |
 
-Tắt quyền của một plan trong một org:
+Disable access for a plan in an org:
 
 ```bash
 cf disable-service-access postgresql -p standard -o payments
 ```
 
-Các lệnh `enable-service-access` và `disable-service-access` yêu cầu quyền admin. Khi plan được enable cho một org, user trong org nhìn thấy plan qua `cf marketplace`; Space Developer trong space của org có thể provision instance của plan đó.
+`enable-service-access` and `disable-service-access` require admin privileges. Once a plan is enabled for an org, users in that org see the plan via `cf marketplace`; Space Developers in spaces of that org can provision instances of that plan.
 
-Nếu nhiều broker công bố service trùng tên, cần dùng thêm `-b BROKER` để xác định broker đích.
+If multiple brokers publish the same service name, add `-b BROKER` to specify the target broker.
 
-### 5.3. Space-scoped broker
+### 5.3. Space-Scoped Broker
 
-Cloud Foundry hỗ trợ space-scoped broker. Broker loại này được đăng ký trong một space bởi Space Developer bằng tùy chọn `--space-scoped`:
+Cloud Foundry supports space-scoped brokers. This broker type is registered within a space by a Space Developer using the `--space-scoped` option:
 
 ```bash
 cf create-service-broker local-orders-broker broker-user broker-password https://broker.example.com --space-scoped
 ```
 
-Các plan của space-scoped broker chỉ hiển thị cho user trong space nơi broker được tạo. Quyền hiển thị không được quản lý riêng bằng `cf enable-service-access`; plan mới được công bố cho các user trong space đó.
+Plans of a space-scoped broker are visible only to users in the space where the broker was created. Visibility is not managed separately via `cf enable-service-access`; new plans are published to users in that space.
 
-Không nhầm standard broker với space-scoped broker. Standard broker phù hợp với dịch vụ được admin quản lý và phân phối cho nhiều org; space-scoped broker phù hợp với broker do Space Developer quản lý trong một space.
+Do not confuse standard brokers with space-scoped brokers. Standard brokers suit services managed by admins and distributed to multiple orgs; space-scoped brokers suit brokers managed by Space Developers within a single space.
 
-### 5.4. Service plan access không phải service instance sharing
+### 5.4. Service Plan Access Is Not Service Instance Sharing
 
-Hai tính năng có mục đích khác nhau:
+These two features serve different purposes:
 
-| Cơ chế | Câu hỏi được trả lời | Phạm vi |
+| Mechanism | Question Answered | Scope |
 |---|---|---|
-| Service plan access | Org nào được nhìn thấy và tạo instance mới từ plan? | Marketplace/plan access |
-| Service instance sharing | App ở space/org nào được bind vào một instance đã tạo? | Một service instance cụ thể |
+| Service plan access | Which orgs can see and create new instances from a plan? | Marketplace/plan access |
+| Service instance sharing | Apps in which spaces/orgs can bind to an existing instance? | A specific service instance |
 
-Enable plan cho org không tự chia sẻ instance đã có. Share instance cũng không tự làm mọi plan của service xuất hiện trong marketplace của org đích.
+Enabling a plan for an org does not automatically share an existing instance. Sharing an instance also does not make every plan of the service appear in the target org's marketplace.
 
-## 6. Luồng provision từ marketplace đến broker
+## 6. Provisioning Flow from Marketplace to Broker
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 sequenceDiagram
@@ -312,28 +312,28 @@ sequenceDiagram
     participant P as Resource provider
 
     U->>CF: cf marketplace / create-service
-    CF->>CF: Kiểm tra org, space role và plan access
+    CF->>CF: Check org, space role, and plan access
     CF->>B: PUT /v2/service_instances/{instance_id}
     Note over CF,B: context: platform, organization_guid, space_guid, names
-    B->>B: Xác thực Cloud Controller và validate context
-    B->>DB: Lưu platform/org/space/resource mapping
-    B->>P: Provision resource trong provider scope
+    B->>B: Authenticate Cloud Controller and validate context
+    B->>DB: Save platform/org/space/resource mapping
+    B->>P: Provision resource in provider scope
     P-->>B: Provider resource ID
-    B->>DB: Lưu trạng thái và operation result
-    B-->>CF: 200 OK hoặc 202 Accepted
-    CF-->>U: Service instance được tạo / đang xử lý
+    B->>DB: Save state and operation result
+    B-->>CF: 200 OK or 202 Accepted
+    CF-->>U: Service instance created / in progress
 ```
 
-Cloud Controller kiểm tra user có thể sử dụng plan trong org/space trước khi gọi broker. Broker vẫn phải validate:
+Cloud Controller verifies whether the user can use the plan in the org/space before calling the broker. The broker must still validate:
 
-- `service_id` có phải offering broker đang quản lý không.
-- `plan_id` có thuộc service definition tương ứng và đang được broker hỗ trợ không.
-- `organization_guid` và `space_guid` có hợp lệ theo profile không.
-- Instance ID đã tồn tại chưa và có thuộc cùng platform/org/space không.
-- Parameters có hợp lệ theo schema/policy của plan không.
-- Provider account/region/namespace nào sẽ được dùng cho org/space đó.
+- Is `service_id` an offering managed by the broker?
+- Does `plan_id` belong to that service definition and remain supported by the broker?
+- Are `organization_guid` and `space_guid` valid per the profile?
+- Does the instance ID already exist, and does it belong to the same platform/org/space?
+- Are parameters valid against the plan's schema/policy?
+- Which provider account/region/namespace will be used for that org/space?
 
-Ví dụ CLI:
+CLI example:
 
 ```bash
 cf target -o payments -s production
@@ -342,13 +342,13 @@ cf create-service postgresql standard orders-db
 cf services
 ```
 
-`cf marketplace` chỉ hiển thị service/plan mà org hiện tại được phép truy cập. `cf create-service` gửi yêu cầu provision và Cloud Controller chuyển context phù hợp đến broker.
+`cf marketplace` displays only services/plans that the current org is permitted to access. `cf create-service` submits the provision request and Cloud Controller forwards the appropriate `context` to the broker.
 
-## 7. Binding và service instance sharing
+## 7. Binding and Service Instance Sharing
 
-Khi app được bind với instance, Cloud Foundry gửi request tạo binding. Context của binding mô tả org/space gắn với service instance; `bind_resource` mô tả consumer/platform resource được bind.
+When an app binds to an instance, Cloud Foundry sends a binding creation request. The binding's `context` describes the org/space associated with the service instance; `bind_resource` describes the consumer/platform resource being bound.
 
-Ví dụ binding trong cùng space:
+Example binding within the same space:
 
 ```json
 {
@@ -371,20 +371,20 @@ Ví dụ binding trong cùng space:
 }
 ```
 
-Trong Cloud Foundry profile:
+In the Cloud Foundry profile:
 
-- `bind_resource.app_guid` là GUID của app liên quan đến binding và duy nhất trong phạm vi platform.
-- `bind_resource.space_guid` là space chứa app được bind, nếu platform gửi field này.
-- `bind_resource.app_annotations` là metadata annotations của app, được gửi bởi các phiên bản Cloud Controller hỗ trợ.
-- `context.space_guid` là space nơi service instance được tạo.
+- `bind_resource.app_guid` is the GUID of the app involved in the binding, unique within the platform.
+- `bind_resource.space_guid` is the space containing the bound app, if sent by the platform.
+- `bind_resource.app_annotations` is the app's metadata annotations, sent by supported Cloud Controller versions.
+- `context.space_guid` is the space where the service instance was created.
 
-`app_annotations` là optional metadata của ứng dụng, không phải bằng chứng quyền truy cập. Broker có thể dùng nó cho routing, policy metadata hoặc audit sau khi xác thực request; không dùng annotation để thay thế kiểm tra platform role.
+`app_annotations` is optional application metadata, not proof of access rights. The broker can use it for routing, policy metadata, or auditing after authenticating the request; do not use annotations to replace platform role checks.
 
-Nếu hai space GUID giống nhau, app nằm trong space gốc của instance. Nếu khác nhau, có thể đây là binding đến một instance đã được chia sẻ.
+If both space GUIDs match, the app resides in the instance's origin space. If they differ, this may be a binding to a shared instance.
 
-### 7.1. Bật service instance sharing
+### 7.1. Enabling Service Instance Sharing
 
-Broker phải chủ động công bố service offering có thể share bằng metadata Cloud Foundry-specific:
+The broker must explicitly advertise that a service offering is shareable using Cloud Foundry-specific metadata:
 
 ```json
 {
@@ -409,34 +409,34 @@ Broker phải chủ động công bố service offering có thể share bằng m
 }
 ```
 
-`metadata.shareable` là extension của Cloud Foundry. Nếu giá trị là `false` hoặc không có, service instance sharing bị tắt. Đây không phải field bắt buộc của OSB API chung.
+`metadata.shareable` is a Cloud Foundry extension. If the value is `false` or omitted, service instance sharing is disabled. This is not a mandatory field in the generic OSB API.
 
-Khi instance được tạo ở `development` và chia sẻ sang `production`, app trong cả hai space có thể bind vào cùng instance nếu platform cho phép. Broker nên phân biệt nguồn và consumer:
+When an instance is created in `development` and shared to `production`, apps in both spaces can bind to the same instance if permitted by the platform. The broker should distinguish origin from consumer:
 
 ```text
 context.space_guid      = space-development
 bind_resource.space_guid = space-production
 ```
 
-### 7.2. Cấp quyền binding theo space
+### 7.2. Granting Binding Permissions by Space
 
-Broker có thể cấp credentials khác nhau tùy app được bind từ space gốc hay space được chia sẻ.
+The broker can issue different credentials depending on whether an app binds from the origin space or a shared space.
 
-Ví dụ cho dịch vụ messaging:
+Example for a messaging service:
 
-| Binding từ | Quyền có thể cấp |
+| Binding From | Permissions That Can Be Granted |
 |---|---|
-| Space gốc `development` | Read và write |
-| Space được chia sẻ `production` | Chỉ read |
-| Không xác định được consumer space | Không tự suy đoán quyền; xử lý theo policy hoặc từ chối nếu field bắt buộc |
+| Origin space `development` | Read and write |
+| Shared space `production` | Read-only |
+| Consumer space unknown | Do not guess permissions; handle per policy or reject if field is required |
 
-Điều này giúp app trong space chia sẻ không có quyền ghi hoặc quản trị dữ liệu mà app ở space gốc sở hữu. Broker có thể dùng `app_guid` để tạo credential riêng cho mỗi binding và lưu quan hệ giữa binding, instance và consumer.
+This ensures apps in a shared space do not gain write or admin rights over data owned by apps in the origin space. The broker can use `app_guid` to create dedicated credentials per binding and persist the relationship between binding, instance, and consumer.
 
-Không nên chỉ cấp một database admin user dùng chung cho mọi binding. Nếu mỗi binding có credentials riêng, broker có thể thu hồi quyền của một app mà không làm gián đoạn các app khác.
+Do not simply issue a shared database admin user for every binding. When each binding has separate credentials, the broker can revoke one app's access without disrupting other apps.
 
-### 7.3. Service key và CredHub
+### 7.3. Service Keys and CredHub
 
-Cloud Foundry có thể tạo service key mà không gắn với app. Trong trường hợp request là service key, `bind_resource` có thể chứa:
+Cloud Foundry can create service keys without attaching to an app. When the request is for a service key, `bind_resource` may contain:
 
 ```json
 {
@@ -444,19 +444,19 @@ Cloud Foundry có thể tạo service key mà không gắn với app. Trong trư
 }
 ```
 
-Field `credential_client_id` là CredHub client ID mà broker cần cấp quyền đọc nếu broker chọn lưu credentials trong CredHub và trả về reference thay vì credentials plaintext. Broker phải được cấu hình quyền CredHub out-of-band và cấp quyền đọc cho đúng client ID. Không nhầm `credential_client_id` với `app_guid`: một field phục vụ service key/CredHub, field kia định danh app binding.
+`credential_client_id` is the CredHub client ID to which the broker must grant read access if the broker chooses to store credentials in CredHub and return a reference instead of plaintext credentials. The broker must be configured with CredHub permissions out-of-band and grant read access to the exact client ID. Do not confuse `credential_client_id` with `app_guid`: one serves the service key/CredHub flow, while the other identifies an app binding.
 
-### 7.4. Hành vi khi unshare
+### 7.4. Behavior on Unshare
 
-Cloud Foundry có thể xóa các binding và thu hồi quyền truy cập credentials tương ứng khi unshare một service instance. Tuy nhiên, service key có quy tắc riêng: chỉ developer có quyền ở space gốc mới có thể tạo service key, và unshare không tự xóa các service key đã tồn tại. Broker cần thiết kế credential lifecycle và cleanup phù hợp, không giả định unshare luôn xóa mọi dạng credential.
+Cloud Foundry may delete bindings and revoke corresponding credential access when unsharing a service instance. However, service keys follow a different rule: only developers with permissions in the origin space can create service keys, and unsharing does not automatically delete existing service keys. The broker must design credential lifecycles and cleanup appropriately rather than assuming unsharing always removes every form of credential.
 
-## 8. Xử lý context trong Spring Cloud Open Service Broker
+## 8. Handling Context in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp request model cho các operation OSB. Broker nên tách việc đọc context thành một adapter riêng, sau đó chuyển sang model nội bộ ổn định. Không rải việc đọc raw JSON map ở nhiều service implementation.
+Spring Cloud Open Service Broker provides request models for OSB operations. The broker should isolate context extraction into a dedicated adapter and convert it into a stable internal model. Do not scatter raw JSON map lookups across service implementations.
 
-### 8.1. Model Cloud Foundry context nội bộ
+### 8.1. Internal Cloud Foundry Context Model
 
-Ví dụ model ứng dụng:
+Example application model:
 
 ```java
 public record CloudFoundryScope(
@@ -468,11 +468,11 @@ public record CloudFoundryScope(
 }
 ```
 
-`CloudFoundryScope` là model do ứng dụng định nghĩa, không phải class OSB bắt buộc. Adapter đọc `context` từ request model của framework và chuyển thành `Map<String, Object>` hoặc DTO tương đương.
+`CloudFoundryScope` is an application-defined model, not a mandatory OSB class. The adapter reads `context` from the framework's request model and converts it into a `Map<String, Object>` or equivalent DTO.
 
-### 8.2. Validate và chuẩn hóa context
+### 8.2. Validating and Normalizing Context
 
-Ví dụ resolver dùng `Map` để minh họa quy tắc kiểm tra. `legacyOrganizationGuid` và `legacySpaceGuid` là các field top-level cũ nếu request model có cung cấp:
+Example resolver using `Map` to illustrate validation rules. `legacyOrganizationGuid` and `legacySpaceGuid` are legacy top-level fields if provided by the request model:
 
 ```java
 import java.util.Map;
@@ -531,11 +531,11 @@ public final class CloudFoundryContextResolver {
 }
 ```
 
-Đây là resolver minh họa cho Cloud Foundry profile. Trong ứng dụng thực tế, nên dùng exception validation/domain phù hợp để framework ánh xạ thành lỗi OSB. Nếu broker phải hỗ trợ client Cloud Foundry cũ không gửi đủ context field, tạo một compatibility policy riêng và chỉ cho phép fallback đã được xác định; không âm thầm nhận một context thiếu hoặc mâu thuẫn.
+This is an illustrative resolver for the Cloud Foundry profile. In a real application, use appropriate validation/domain exceptions so the framework maps them to OSB errors. If the broker must support older Cloud Foundry clients that omit some context fields, establish an explicit compatibility policy permitting only well-defined fallbacks; never silently accept missing or conflicting context.
 
-### 8.3. Gắn scope vào provision
+### 8.3. Attaching Scope to Provisioning
 
-Service implementation có thể gọi resolver qua adapter:
+The service implementation can call the resolver through an adapter:
 
 ```java
 @Service
@@ -572,13 +572,13 @@ public class CloudFoundryInstanceService implements ServiceInstanceService {
 }
 ```
 
-`CloudFoundryRequestContextMapper` và `InstanceProvisioner` là abstraction do ứng dụng xây dựng. Mapper chịu trách nhiệm chuyển model context của phiên bản Spring Cloud Open Service Broker đang dùng sang `Map`; nhờ vậy, logic nghiệp vụ không phụ thuộc chi tiết cách framework biểu diễn context. Code trên chỉ minh họa luồng create; class production cần triển khai các phương thức `ServiceInstanceService` khác theo catalog và capability đã công bố.
+`CloudFoundryRequestContextMapper` and `InstanceProvisioner` are application-defined abstractions. The mapper translates the context model of the active Spring Cloud Open Service Broker version into a `Map`, keeping business logic independent of how the framework represents context. The code above illustrates only the create flow; production classes must implement the other `ServiceInstanceService` methods according to the published catalog and capabilities.
 
-Trong repository, lưu GUID làm khóa và lưu name/annotations như metadata có thể cập nhật. Khi nhận request update chỉ thay đổi tên hoặc annotations, broker có thể cập nhật metadata nội bộ mà không tạo provider resource mới.
+In the repository, store GUIDs as keys and store names/annotations as updatable metadata. When receiving an update request that changes only names or annotations, the broker can update internal metadata without creating a new provider resource.
 
-### 8.4. Xử lý context khi bind service instance được share
+### 8.4. Handling Context When Binding a Shared Service Instance
 
-Tạo một model binding riêng:
+Create a dedicated binding model:
 
 ```java
 public enum BindingLocation {
@@ -596,7 +596,7 @@ public record CloudFoundryBindingScope(
 }
 ```
 
-Resolver cần phân biệt `context.space_guid` và `bind_resource.space_guid`:
+The resolver must distinguish `context.space_guid` and `bind_resource.space_guid`:
 
 ```java
 public CloudFoundryBindingScope resolveBinding(
@@ -619,68 +619,68 @@ public CloudFoundryBindingScope resolveBinding(
 }
 ```
 
-Nếu `consumerSpaceGuid` không được gửi, kết quả là `UNKNOWN`, không được coi là shared-space hay origin-space. Nếu policy cần biết consumer space, hãy từ chối hoặc yêu cầu platform cung cấp field đó.
+If `consumerSpaceGuid` is omitted, the result is `UNKNOWN`; never treat it as `SHARED_SPACE` or `ORIGIN_SPACE`. If policy requires knowing the consumer space, reject the request or require the platform to supply that field.
 
-Sau khi xác định scope, binding use case chọn role/permission cho credential. Ví dụ app trong origin space được quyền read-write, app trong shared space chỉ read-only. Không nên suy ra quyền chỉ từ tên space hoặc `app_guid`.
+Once scope is determined, the binding use case selects roles/permissions for credentials. For example, apps in the origin space receive read-write permissions, whereas apps in a shared space receive read-only permissions. Do not infer permissions solely from space name or `app_guid`.
 
-## 9. Context có thể thay đổi theo thời gian
+## 9. Context Can Change Over Time
 
-Cloud Foundry cho phép đổi tên org, space và service instance. Annotations cũng có thể được thêm, sửa hoặc xóa. Vì vậy, context không phải snapshot bất biến của toàn bộ thông tin hiển thị.
+Cloud Foundry allows renaming orgs, spaces, and service instances. Annotations can also be added, edited, or deleted. Therefore, `context` is not an immutable snapshot of all display attributes.
 
-Broker nên phân loại:
+The broker should classify fields as:
 
-| Field | Có thể thay đổi? | Cách lưu |
+| Field | Mutable? | How to Store |
 |---|---|---|
-| `organization_guid` | Không nên xem là giá trị đổi khi rename | Stable org identity |
-| `space_guid` | Không nên xem là giá trị đổi khi rename | Stable space identity |
-| `organization_name` | Có | Cập nhật display metadata |
-| `space_name` | Có | Cập nhật display metadata |
-| `instance_name` | Có | Cập nhật display metadata |
-| `organization_annotations` | Có | Thay snapshot metadata theo policy |
-| `space_annotations` | Có | Thay snapshot metadata theo policy |
-| `instance_annotations` | Có | Thay snapshot metadata theo policy |
+| `organization_guid` | Should not change on rename | Stable org identity |
+| `space_guid` | Should not change on rename | Stable space identity |
+| `organization_name` | Yes | Update display metadata |
+| `space_name` | Yes | Update display metadata |
+| `instance_name` | Yes | Update display metadata |
+| `organization_annotations` | Yes | Replace metadata snapshot per policy |
+| `space_annotations` | Yes | Replace metadata snapshot per policy |
+| `instance_annotations` | Yes | Replace metadata snapshot per policy |
 
-Nếu broker hỗ trợ platform gửi update chỉ để thay đổi context, broker phải công bố `allow_context_updates: true` trong catalog endpoint theo OSB profile. Khi nhận context-only update, chỉ cập nhật các metadata được phép; không diễn giải việc tên org hoặc space thay đổi thành yêu cầu migrate provider resource.
+If the broker supports platforms sending updates solely to change context, it must advertise `allow_context_updates: true` in the catalog endpoint per the OSB profile. Upon receiving a context-only update, update only permitted metadata; never interpret an org or space name change as a request to migrate provider resources.
 
-Nếu GUID thay đổi bất ngờ, đây không phải rename thông thường. Broker cần xác minh request, mapping và chính sách move/share của platform trước khi cập nhật tenant scope. Không chuyển ownership của resource chỉ vì một request mới mang GUID khác.
+If a GUID changes unexpectedly, that is not a normal rename. The broker must verify the request, mappings, and the platform's move/share policy before updating tenant scope. Never transfer resource ownership merely because a new request carries a different GUID.
 
-## 10. Bảo vệ context và tenant boundary
+## 10. Protecting Context and Tenant Boundaries
 
-Context do platform gửi qua request body. Broker chỉ nên tin nó sau khi đã xác thực Cloud Controller bằng credential đã đăng ký hoặc cơ chế tương đương. Các biện pháp quan trọng:
+`context` is sent by the platform in the request body. The broker should trust it only after authenticating Cloud Controller using registered credentials or an equivalent mechanism. Key measures:
 
-1. Xác thực mọi request đến endpoint broker; không chỉ bảo vệ provision mà bỏ qua bind, update hoặc delete.
-2. Gắn platform/foundation ID với credential hoặc endpoint đã xác thực; không dùng `platform: cloudfoundry` để phân biệt nhiều foundation.
-3. Query repository theo platform ID + org GUID + instance ID, không chỉ theo instance ID.
-4. Với binding, kiểm tra instance owner scope và consumer scope riêng.
-5. Không dùng org/space name làm authorization key.
-6. Không tin annotations như role hoặc quyền. Annotation là metadata do platform quản lý, không phải credential.
-7. Không log raw parameters, credentials hoặc originating identity nếu không cần thiết.
-8. Khi context và legacy fields mâu thuẫn, từ chối request và ghi audit đã redact.
+1. Authenticate every request to broker endpoints; do not protect only provision while skipping bind, update, or delete.
+2. Tie the platform/foundation ID to authenticated credentials or endpoints; do not use `platform: cloudfoundry` to distinguish multiple foundations.
+3. Query repositories by platform ID + org GUID + instance ID, not solely by instance ID.
+4. For bindings, check instance owner scope and consumer scope separately.
+5. Never use org/space names as authorization keys.
+6. Never trust annotations as roles or permissions. Annotations are platform-managed metadata, not credentials.
+7. Never log raw parameters, credentials, or originating identity unnecessarily.
+8. When `context` and legacy fields conflict, reject the request and record a redacted audit log.
 
-Nếu broker cần gọi Cloud Controller API để đọc thêm dữ liệu, dùng UAA client riêng và cấp role tối thiểu. Cloud Foundry hỗ trợ UAA client không phải người dùng với client credentials; có thể gán org/space roles cho client. Không dùng token admin toàn foundation chỉ để tra cứu một org hoặc space.
+If the broker needs to call the Cloud Controller API to read additional data, use a dedicated UAA client with least-privilege roles. Cloud Foundry supports non-user UAA clients with client credentials; org/space roles can be assigned to the client. Never use a foundation-wide admin token merely to look up one org or space.
 
-## 11. Kiểm thử đối chiếu org, space và service access
+## 11. Testing Context, Org, Space, and Service Access Alignment
 
-Nên kiểm thử cả request OSB và cấu hình marketplace Cloud Foundry:
+Test both OSB requests and Cloud Foundry marketplace configuration:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Provision với context `platform=cloudfoundry` và GUID hợp lệ | Broker lưu đúng platform/org/space scope |
-| Thiếu `organization_guid` hoặc `space_guid` theo profile | Request bị từ chối rõ ràng |
-| Context và legacy top-level GUID giống nhau | Request được chuẩn hóa thành một scope |
-| Context và legacy GUID khác nhau | Request bị từ chối; không gọi provider |
-| Org hoặc space đổi tên, GUID giữ nguyên | Cập nhật display metadata, không tạo tenant/resource mới |
-| Annotation không được gửi từ CAPI cũ | Broker vẫn xử lý được vì annotation optional |
-| Standard broker plan chưa enable | Plan không xuất hiện cho user org và không thể provision từ marketplace |
-| Admin enable plan cho một org | Space Developer trong org nhìn thấy plan và có thể provision trong space |
-| Org Manager không có Space Developer role | Không mặc định cho phép bind hoặc instantiate service trong space |
-| Space-scoped broker | Plan chỉ hiển thị trong space đăng ký broker |
-| Instance shareable, app bind từ origin space | Broker nhận diện consumer trong space gốc |
-| Instance shareable, app bind từ space khác | Broker so sánh `context.space_guid` với `bind_resource.space_guid` và áp dụng policy shared-space |
-| Service key có `credential_client_id` | Broker cấp quyền CredHub cho đúng client nếu dùng credential reference |
-| Một foundation khác gọi cùng broker URL/credential không được phân biệt | Kiến trúc phải bổ sung URL hoặc credential riêng trước khi dùng multi-foundation |
+| Provision with `platform=cloudfoundry` context and valid GUIDs | Broker persists exact platform/org/space scope |
+| Missing `organization_guid` or `space_guid` per profile | Request is explicitly rejected |
+| `context` and legacy top-level GUIDs match | Request is normalized into a single scope |
+| `context` and legacy GUIDs differ | Request is rejected; provider is not called |
+| Org or space renamed, GUID unchanged | Display metadata updated; no new tenant/resource created |
+| Annotations omitted by older CAPI | Broker still succeeds since annotations are optional |
+| Standard broker plan not enabled | Plan does not appear to org users and cannot be provisioned from marketplace |
+| Admin enables plan for an org | Space Developers in the org see the plan and can provision in spaces |
+| Org Manager without Space Developer role | Not permitted by default to bind or instantiate services in a space |
+| Space-scoped broker | Plan appears only in the space where the broker was registered |
+| Shareable instance, app binds from origin space | Broker recognizes consumer in the origin space |
+| Shareable instance, app binds from another space | Broker compares `context.space_guid` with `bind_resource.space_guid` and enforces shared-space policy |
+| Service key has `credential_client_id` | Broker grants CredHub permission to that exact client if using credential references |
+| Another foundation calls same broker URL/credentials without isolation | Architecture must add dedicated URLs or credentials before multi-foundation use |
 
-Ví dụ kiểm thử resolver:
+Example resolver test:
 
 ```java
 class CloudFoundryContextResolverTests {
@@ -705,43 +705,43 @@ class CloudFoundryContextResolverTests {
 }
 ```
 
-Test trên dùng JUnit và AssertJ; import và test fixture có thể được bổ sung theo cấu hình project. Ngoài unit test, nên có integration test với Cloud Controller hoặc test environment để xác minh service access, role và sharing được platform áp dụng đúng.
+The test above uses JUnit and AssertJ; imports and test fixtures can be added per project setup. Beyond unit tests, run integration tests with Cloud Controller or a test environment to verify service access, roles, and sharing are enforced properly by the platform.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `organization_name` làm tenant ID | Rename org có thể tạo tenant mới hoặc mất mapping | Dùng `organization_guid` |
-| Dùng `space_name` làm resource scope | Space rename làm lệch ownership | Dùng `space_guid` |
-| Coi context là authentication | Caller giả mạo org/space trong JSON | Xác thực Cloud Controller và kiểm tra resource ownership |
-| Coi `context.platform` là foundation ID | Nhiều Cloud Foundry foundation bị gộp chung | Dùng URL hoặc credential riêng cho từng foundation |
-| Nhầm service plan access với instance sharing | Mở plan không đúng org hoặc cấp quyền binding quá rộng | Quản lý hai cơ chế riêng |
-| Cho rằng Org Manager tự có quyền bind service | User có thể bị từ chối thao tác trong space | Kiểm tra Space Developer hoặc role phù hợp |
-| Chỉ lưu context của instance, bỏ consumer space | Không thể phân biệt binding từ origin/shared space | Lưu `bind_resource.space_guid` và app GUID theo binding |
-| Coi annotation là quyền | Metadata có thể thay đổi và không phải bằng chứng role | Chỉ dùng annotation cho policy metadata đã xác minh |
-| Mọi binding dùng chung credentials | Unbind một app ảnh hưởng app khác | Credentials riêng cho mỗi binding khi phù hợp |
-| Coi `credential_client_id` là app GUID | Cấp quyền CredHub sai principal | Phân biệt service key và app binding |
-| Cho rằng disable plan sẽ xóa instance cũ | Có thể gây cleanup sai hoặc gián đoạn không mong muốn | Phân biệt quyền provision mới với lifecycle instance hiện có |
+| Using `organization_name` as tenant ID | Org renames create new tenants or break mappings | Use `organization_guid` |
+| Using `space_name` as resource scope | Space renames break ownership | Use `space_guid` |
+| Treating `context` as authentication | Callers spoof org/space in JSON | Authenticate Cloud Controller and verify resource ownership |
+| Treating `context.platform` as foundation ID | Multiple Cloud Foundry foundations collide | Use dedicated URLs or credentials per foundation |
+| Confusing service plan access with instance sharing | Opens plans to wrong orgs or grants overly broad binding access | Manage the two mechanisms separately |
+| Assuming Org Managers automatically have bind rights | Users get rejected when operating in spaces | Check Space Developer or appropriate role |
+| Storing only instance context while ignoring consumer space | Cannot distinguish origin-space vs. shared-space bindings | Store `bind_resource.space_guid` and app GUID per binding |
+| Treating annotations as permissions | Metadata can change and is not proof of role | Use annotations only for verified policy metadata |
+| Sharing credentials across all bindings | Unbinding one app breaks other apps | Separate credentials per binding when appropriate |
+| Treating `credential_client_id` as app GUID | Grants CredHub access to the wrong principal | Distinguish service keys from app bindings |
+| Assuming disabling a plan deletes old instances | Can cause accidental cleanup or unexpected outage | Separate new provisioning access from existing instance lifecycles |
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Xác thực Cloud Controller trước khi xử lý OSB request.
-- [ ] Đọc `context.platform` và xác nhận là `cloudfoundry` khi áp dụng Cloud Foundry profile.
-- [ ] Lưu org/space GUID làm định danh; tên chỉ dùng hiển thị.
-- [ ] Kiểm tra context GUID với top-level legacy GUID khi cả hai cùng có mặt.
-- [ ] Xử lý annotation như metadata optional, không phải quyền truy cập.
-- [ ] Gắn platform/foundation ID với credential hoặc URL đã xác thực.
-- [ ] Kiểm tra service plan access ở Cloud Foundry trước khi provision.
-- [ ] Phân biệt standard broker và space-scoped broker.
-- [ ] Hiểu role Space Developer, Space Manager, Org Manager và Admin.
-- [ ] Nếu hỗ trợ sharing, công bố `metadata.shareable: true` và kiểm tra consumer space khi bind.
-- [ ] Lưu riêng origin space và consumer space của binding.
-- [ ] Cấp credentials theo binding và revoke đúng scope khi unbind/unshare.
-- [ ] Chỉ dùng `credential_client_id` cho luồng service key/CredHub tương ứng.
-- [ ] Nếu hỗ trợ context-only update, công bố `allow_context_updates: true`.
-- [ ] Kiểm thử rename, plan access, role, sharing, multi-foundation và context conflict.
+- [ ] Authenticate Cloud Controller before processing any OSB request.
+- [ ] Read `context.platform` and verify it is `cloudfoundry` when applying the Cloud Foundry profile.
+- [ ] Persist org/space GUIDs as identifiers; use names only for display.
+- [ ] Cross-check `context` GUIDs against top-level legacy GUIDs when both are present.
+- [ ] Treat annotations as optional metadata, never as access permissions.
+- [ ] Bind platform/foundation ID to authenticated credentials or URLs.
+- [ ] Check service plan access in Cloud Foundry before provisioning.
+- [ ] Distinguish standard brokers from space-scoped brokers.
+- [ ] Understand Space Developer, Space Manager, Org Manager, and Admin roles.
+- [ ] If supporting sharing, advertise `metadata.shareable: true` and verify consumer space on bind.
+- [ ] Persist origin space and consumer space separately for bindings.
+- [ ] Issue per-binding credentials and revoke the exact scope on unbind/unshare.
+- [ ] Use `credential_client_id` only for corresponding service key/CredHub flows.
+- [ ] If supporting context-only updates, advertise `allow_context_updates: true`.
+- [ ] Test renames, plan access, roles, sharing, multi-foundation isolation, and context conflicts.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Open Service Broker API v2.17 Specification](https://github.com/cloudfoundry/servicebroker/blob/v2.17/spec.md)
 - [Open Service Broker API Profile — Cloud Foundry Context Object](https://github.com/cloudfoundry/servicebroker/blob/master/profile.md#cloud-foundry-context-object)
@@ -752,4 +752,4 @@ Test trên dùng JUnit và AssertJ; import và test fixture có thể được b
 - [Cloud Foundry — Using metadata](https://docs.cloudfoundry.org/adminguide/metadata.html)
 - [Cloud Foundry — Managing service instances with the cf CLI](https://docs.cloudfoundry.org/devguide/services/managing-services.html)
 
-Các field `context`, `bind_resource` và `X-Broker-API-Originating-Identity` trong bài dựa trên Open Service Broker API Profile cho Cloud Foundry. Quyền marketplace, service plan access, role và sharing dựa trên tài liệu Cloud Foundry; hành vi cụ thể có thể khác theo phiên bản Cloud Controller và cf CLI mà foundation đang vận hành.
+The `context`, `bind_resource`, and `X-Broker-API-Originating-Identity` fields in this lesson are based on the Open Service Broker API Profile for Cloud Foundry. Marketplace permissions, service plan access, roles, and sharing are based on Cloud Foundry documentation; exact behavior may vary depending on the Cloud Controller and `cf` CLI versions operated by the foundation.

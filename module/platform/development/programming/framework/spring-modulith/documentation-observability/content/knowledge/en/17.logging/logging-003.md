@@ -1,45 +1,45 @@
-# Correlation ID trong log
+# Correlation IDs in Logs
 
-## 1. Bối cảnh: tìm đúng log của một lần xử lý
+## 1. Context: Finding the Right Logs for an Execution
 
-Một ứng dụng Spring Boot chia thành các application module như `orders`, `inventory` và `payments` có thể ghi hàng nghìn dòng log mỗi phút. Khi một đơn hàng gặp lỗi, nhóm phát triển cần tìm các dòng log liên quan trong toàn bộ luồng xử lý: request đi vào module nào, module nào gọi module nào, listener nào xử lý event và bước nào phát sinh exception.
+A Spring Boot application split into application modules such as `orders`, `inventory`, and `payments` can write thousands of log lines per minute. When an order fails, development teams need to find the relevant log lines across the entire processing flow: which module received the request, which module called which module, which listener processed the event, and which step threw the exception.
 
-Tìm theo thời gian hoặc nội dung message thường không đủ chính xác khi nhiều request chạy đồng thời. **Correlation ID** giúp liên kết các log thuộc cùng một hoạt động. Khi ứng dụng dùng Micrometer Tracing, Spring Boot có thể đưa **trace ID** và **span ID** vào logging context để các dòng log liên kết được với trace tương ứng.
+Searching by timestamp or message text is often imprecise when many requests run concurrently. A **Correlation ID** links logs belonging to the same activity. When an application uses Micrometer Tracing, Spring Boot can place the **trace ID** and **span ID** into the logging context so log lines link directly to the corresponding trace.
 
-Bài **“Correlation ID trong log”** thuộc chương **Logging** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Học phần dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation.
+The lesson **"Correlation IDs in Logs"** belongs to the **Logging** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The module uses Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application via the module graph, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt correlation ID do ứng dụng tạo, trace ID, span ID và request ID.
-2. Hiểu Spring Boot đưa trace/span IDs vào MDC như thế nào.
-3. Cấu hình log pattern để hiển thị correlation ID với Logback.
-4. Tìm các log của cùng một trace và phân biệt các span trong trace.
-5. Tạo request ID riêng khi nghiệp vụ cần một mã tương quan ngoài tracing.
-6. Giữ MDC đúng vòng đời, tránh rò rỉ context giữa các request trên thread pool.
-7. Truyền trace context qua HTTP, `@Async` và Reactor.
-8. Kết hợp correlation ID với module metadata của Spring Modulith mà không đưa dữ liệu nhạy cảm vào log.
-9. Kiểm thử và xử lý lỗi khi log thiếu correlation ID.
+1. Distinguish between application-generated correlation IDs, trace IDs, span IDs, and request IDs.
+2. Understand how Spring Boot places trace/span IDs into MDC.
+3. Configure log patterns to display correlation IDs with Logback.
+4. Search for logs belonging to the same trace and distinguish spans within a trace.
+5. Generate a separate request ID when the business requires a correlation identifier outside tracing.
+6. Maintain proper MDC lifecycle, avoiding context leaks across requests on thread pools.
+7. Propagate trace context across HTTP, `@Async`, and Reactor.
+8. Combine correlation IDs with Spring Modulith module metadata without logging sensitive data.
+9. Test and troubleshoot cases where logs are missing correlation IDs.
 
-> **Phạm vi:** Ví dụ tập trung vào Spring Boot với Micrometer Tracing và logging mặc định dùng Logback. Các property tracing/logging có thể thay đổi giữa các dòng Spring Boot; hãy xác minh với phiên bản ứng dụng. Ví dụ log và ID trong bài là dữ liệu giả định, không phải log của một hệ thống thật.
+> **Scope:** Examples focus on Spring Boot with Micrometer Tracing and default logging using Logback. Tracing/logging properties may vary across Spring Boot releases; verify against your application's version. Log examples and IDs in this lesson are illustrative data, not logs from a real system.
 
-## 2. Correlation ID, trace ID, span ID và request ID
+## 2. Correlation ID, Trace ID, Span ID, and Request ID
 
-### 2.1. Correlation ID là mục đích, không phải một chuẩn ID duy nhất
+### 2.1. Correlation ID Is a Purpose, Not a Single ID Standard
 
-**Correlation ID** là một mã dùng để liên kết các bản ghi hoặc sự kiện có liên quan. Tùy hệ thống, mã này có thể là:
+A **Correlation ID** is an identifier used to link related records or events. Depending on the system, this identifier may be:
 
-- Trace ID do distributed tracing tạo ra.
-- Request ID do gateway hoặc ứng dụng sinh cho một HTTP request.
-- Job ID để liên kết các bước của một tác vụ nền.
-- Business correlation key để nối các sự kiện của một quy trình nghiệp vụ.
+- A trace ID generated by distributed tracing.
+- A request ID generated by a gateway or application for an HTTP request.
+- A job ID linking steps of a background task.
+- A business correlation key connecting events in a business process.
 
-Do đó, khi một tài liệu nói “tìm correlation ID”, cần xác định **mã nào đang được sử dụng và được truyền qua những ranh giới nào**.
+Therefore, when documentation says "search by correlation ID", you must clarify **which identifier is being used and across which boundaries it is propagated**.
 
-### 2.2. Trace ID liên kết toàn bộ trace
+### 2.2. Trace ID Links the Entire Trace
 
-**Trace ID** nhận diện một trace, tức một hành trình xử lý có liên quan. Các spans thuộc cùng trace thường mang cùng trace ID, kể cả khi đi qua nhiều module hoặc nhiều service.
+A **Trace ID** identifies a trace, i.e., a correlated processing journey. Spans belonging to the same trace typically carry the same trace ID, even across multiple modules or services.
 
-Ví dụ:
+Example:
 
 ```text
 traceId = 4bf92f3577b34da6a3ce929d0e0e4736
@@ -49,11 +49,11 @@ inventory.reserve       traceId=4bf92f3577b34da6a3ce929d0e0e4736
 payments.authorize      traceId=4bf92f3577b34da6a3ce929d0e0e4736
 ```
 
-Khi cần tìm **tất cả log của một lần xử lý**, trace ID thường là khóa tìm kiếm phù hợp nhất.
+When you need to find **all logs of a single execution**, trace ID is usually the most suitable search key.
 
-### 2.3. Span ID phân biệt từng thao tác trong trace
+### 2.3. Span ID Distinguishes Individual Operations Within a Trace
 
-Một **span ID** nhận diện một span cụ thể. Trong cùng một trace, mỗi span có span ID riêng; vì vậy span ID có thể thay đổi khi luồng xử lý đi từ thao tác cha sang thao tác con.
+A **span ID** identifies a specific span. Within the same trace, each span has its own span ID; therefore, span ID can change as execution moves from a parent operation to a child operation.
 
 ```text
 Trace ID: 4bf92f3577b34da6a3ce929d0e0e4736
@@ -66,41 +66,41 @@ c3d4e5f6      inventory.reserve
 d4e5f607      payments.authorize
 ```
 
-Trong ví dụ, trace ID giữ nguyên còn span ID thay đổi. Điều này giúp trả lời hai câu hỏi khác nhau:
+In this example, trace ID stays constant while span ID changes. This helps answer two distinct questions:
 
-- **Trace ID:** Những log nào thuộc cùng một luồng xử lý?
-- **Span ID:** Dòng log này được ghi trong thao tác/span cụ thể nào?
+- **Trace ID:** Which logs belong to the same processing flow?
+- **Span ID:** Which specific operation/span recorded this log line?
 
-### 2.4. Request ID là mã riêng do hệ thống quy định
+### 2.4. Request ID Is a System-Defined Custom Identifier
 
-Một ứng dụng hoặc API gateway có thể tạo `requestId` và trả về header `X-Request-ID` cho client. Request ID có thể hữu ích khi:
+An application or API gateway may generate a `requestId` and return an `X-Request-ID` header to the client. A request ID can be useful when:
 
-- Hệ thống chưa bật tracing.
-- Một yêu cầu nghiệp vụ cần mã tra cứu hiển thị cho bộ phận hỗ trợ.
-- Một request đi qua thành phần chưa hỗ trợ W3C/B3 propagation.
-- Cần đối chiếu log ở tầng gateway với log ứng dụng theo một hợp đồng riêng.
+- Tracing is not yet enabled in the system.
+- A business requirement needs a lookup code displayed to support teams.
+- A request passes through a component that does not yet support W3C/B3 propagation.
+- Gateway logs need to be reconciled with application logs under a custom contract.
 
-Request ID **không tự động trở thành trace ID**. Nếu tự sinh request ID ở mỗi service mà không truyền tiếp, mỗi service có thể ghi một mã khác nhau. Khi đã có distributed tracing, trace ID thường phù hợp hơn để liên kết xuyên service; request ID riêng chỉ nên bổ sung khi có nhu cầu nghiệp vụ rõ.
+A request ID **does not automatically become a trace ID**. If each service generates its own request ID without forwarding it, each service may log a different value. When distributed tracing is already present, trace ID is usually better suited for cross-service correlation; a separate request ID should only be added when there is a clear business need.
 
-### 2.5. So sánh các loại ID
+### 2.5. Comparing ID Types
 
-| Loại ID | Phạm vi | Thay đổi trong cùng trace? | Nguồn tạo thường gặp |
+| ID Type | Scope | Changes Within the Same Trace? | Common Origin |
 | --- | --- | --- | --- |
-| `traceId` | Toàn bộ trace | Không | Tracer hoặc context nhận từ upstream |
-| `spanId` | Một span/operation | Có, mỗi span một ID | Tracer |
-| `parentSpanId` | Quan hệ span cha-con | Khác nhau theo span | Tracer |
-| `requestId` | Một request theo hợp đồng ứng dụng | Tùy cách thiết kế | Gateway hoặc ứng dụng |
-| `correlationId` nghiệp vụ | Một quy trình nghiệp vụ | Tùy domain | Hệ thống nghiệp vụ |
+| `traceId` | Entire trace | No | Tracer or context received from upstream |
+| `spanId` | One span/operation | Yes, one ID per span | Tracer |
+| `parentSpanId` | Parent-child span relationship | Varies per span | Tracer |
+| `requestId` | One request per application contract | Depends on design | Gateway or application |
+| Business `correlationId` | One business workflow | Domain-dependent | Business system |
 
-Không dùng một thuật ngữ chung để giả định mọi hệ thống đều lưu cùng một loại ID. Hãy ghi rõ tên field, nguồn tạo và quy tắc truyền trong tài liệu vận hành.
+Do not use one generic term to assume every system stores the same ID type. Document exact field names, origins, and propagation rules clearly in operational runbooks.
 
-## 3. MDC: logging context hoạt động thế nào?
+## 3. MDC: How Does the Logging Context Work?
 
-### 3.1. MDC lưu metadata gắn với dòng thực thi
+### 3.1. MDC Stores Metadata Attached to the Execution Flow
 
-**Mapped Diagnostic Context (MDC)** là một map key-value mà logging framework có thể đưa vào mỗi log event. Với SLF4J, mã ứng dụng truy cập MDC qua `org.slf4j.MDC`.
+**Mapped Diagnostic Context (MDC)** is a key-value map that the logging framework can attach to each log event. With SLF4J, application code accesses MDC via `org.slf4j.MDC`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.slf4j.MDC;
@@ -110,33 +110,33 @@ logger.info("Starting order processing");
 MDC.remove("requestId");
 ```
 
-Nếu log pattern có `%X{requestId}`, dòng log có thể hiển thị giá trị request ID mà không cần truyền tham số đó vào từng câu lệnh logger.
+If the log pattern contains `%X{requestId}`, the log line can display the request ID value without passing that parameter to every logger call.
 
-MDC thường được triển khai dựa trên **ThreadLocal**. Điều này thuận tiện với xử lý đồng bộ trên cùng thread, nhưng cần chú ý khi công việc chuyển sang executor, thread pool hoặc reactive pipeline.
+MDC is typically implemented on top of **ThreadLocal**. This works cleanly for synchronous processing on the same thread, but requires attention when work moves to executors, thread pools, or reactive pipelines.
 
-### 3.2. Spring Boot và Micrometer Tracing tự thêm trace/span IDs
+### 3.2. Spring Boot and Micrometer Tracing Automatically Add Trace/Span IDs
 
-Khi Micrometer Tracing được cấu hình, Spring Boot mặc định đưa correlation ID vào log. Correlation ID mặc định được tạo từ hai giá trị MDC:
+When Micrometer Tracing is configured, Spring Boot includes correlation IDs in logs by default. The default correlation ID is built from two MDC values:
 
 - `traceId`
 - `spanId`
 
-Một log minh họa:
+Illustrative log:
 
 ```text
 [4bf92f3577b34da6a3ce929d0e0e4736-a1b2c3d4] INFO
 c.e.shop.orders.OrderManagement - Order accepted
 ```
 
-Định dạng trên có thể khác theo logging configuration và phiên bản. Ý nghĩa cốt lõi là trace ID giúp nhóm các spans, còn span ID chỉ ra ngữ cảnh thao tác đang ghi log.
+The exact format may vary depending on logging configuration and version. The core idea is that trace ID groups spans, while span ID points to the operation context currently logging.
 
-**Không cần tự gọi `MDC.put("traceId", ...)` để ghi trace ID** khi Micrometer Tracing đã quản lý context. Việc tự đặt hoặc ghi đè các key này có thể làm log không còn khớp với span thật.
+**Do not call `MDC.put("traceId", ...)` manually to write a trace ID** when Micrometer Tracing is already managing context. Manually setting or overwriting these keys can cause logs to no longer match real spans.
 
-### 3.3. Context được cập nhật theo span hiện hành
+### 3.3. Context Updates According to the Current Span
 
-Khi một span con bắt đầu, logging context có thể hiển thị cùng trace ID nhưng span ID của span con. Khi scope span con kết thúc, context được khôi phục về span cha.
+When a child span starts, the logging context can display the same trace ID with the child span's span ID. When the child span scope ends, the context is restored to the parent span.
 
-Vì vậy, trong một trace:
+Thus, within one trace:
 
 ```text
 [trace-A-span-root] HTTP request received
@@ -145,29 +145,29 @@ Vì vậy, trong một trace:
 [trace-A-span-order] Order accepted
 ```
 
-Một trace có thể có nhiều span ID. Khi tìm toàn bộ luồng, lọc theo **trace ID**; khi muốn tập trung vào một thao tác, lọc thêm **span ID**.
+A single trace can have multiple span IDs. When searching the entire flow, filter by **trace ID**; when focusing on a specific operation, filter additionally by **span ID**.
 
-### 3.4. Log ngoài trace có thể không có ID
+### 3.4. Logs Outside a Trace May Have No ID
 
-Các log ở startup, shutdown, scheduled job độc lập hoặc code chạy trước khi có tracing context có thể không có `traceId`/`spanId`. Pattern thường hiển thị dấu thay thế như `-` hoặc để trống.
+Logs during startup, shutdown, standalone scheduled jobs, or code running before a tracing context exists may lack `traceId`/`spanId`. Patterns usually render a placeholder such as `-` or leave it blank.
 
-Đây không tự động là lỗi. Chỉ coi là bất thường khi log thuộc một request/operation đáng lẽ được instrument nhưng lại không có context.
+This is not automatically an error. It is only abnormal when a log belongs to a request/operation that should have been instrumented yet has no context.
 
-## 4. Cấu hình correlation ID trong Spring Boot
+## 4. Configuring Correlation IDs in Spring Boot
 
-### 4.1. Dùng mặc định trước khi tùy chỉnh
+### 4.1. Use the Default Before Customizing
 
-Khi Micrometer Tracing đã được cấu hình, Spring Boot tự thêm correlation ID vào log mặc định. Trước khi thay đổi pattern, hãy chạy ứng dụng và xác nhận log có dạng:
+When Micrometer Tracing is configured, Spring Boot automatically adds correlation IDs to default logs. Before changing the pattern, run the application and verify logs look like:
 
 ```text
 [traceId-spanId] INFO ... - message
 ```
 
-Nếu đã có định dạng phù hợp, không cần tạo thêm filter chỉ để ghi trace ID. Việc bổ sung cấu hình không cần thiết có thể làm log khó đọc hoặc vô tình ghi trùng trường.
+If the default format already meets your needs, avoid creating extra filters just to log a trace ID. Unnecessary configuration can make logs harder to read or accidentally duplicate fields.
 
-### 4.2. Tùy chỉnh format bằng `logging.pattern.correlation`
+### 4.2. Customizing the Format with `logging.pattern.correlation`
 
-Nếu muốn hiển thị application name cùng trace/span IDs:
+If you want to display the application name alongside trace/span IDs:
 
 ```yaml
 spring:
@@ -179,23 +179,23 @@ logging:
     correlation: "[%X{traceId:-},%X{spanId:-}] "
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 ```text
 [4bf92f3577b34da6a3ce929d0e0e4736,a1b2c3d4] INFO ...
 ```
 
-Trong ví dụ:
+In this example:
 
-- `%X{traceId:-}` đọc MDC key `traceId`, dùng `-` nếu chưa có giá trị.
-- `%X{spanId:-}` đọc MDC key `spanId`.
-- Dấu cách ở cuối pattern giúp tách correlation ID khỏi logger name theo default logging pattern.
+- `%X{traceId:-}` reads MDC key `traceId`, defaulting to empty (or `-` if configured) when absent.
+- `%X{spanId:-}` reads MDC key `spanId`.
+- The trailing space in the pattern separates the correlation ID from the logger name per the default logging pattern.
 
-`logging.pattern.correlation` là property Spring Boot hỗ trợ cho correlation ID; nếu ứng dụng dùng cấu hình Logback tùy chỉnh hoàn toàn, phải kiểm tra pattern thực tế có sử dụng correlation pattern hay chưa.
+`logging.pattern.correlation` is a Spring Boot property for correlation IDs; if the application uses a completely custom Logback configuration, verify whether the actual pattern references the correlation pattern.
 
-### 4.3. Tùy chỉnh MDC key names
+### 4.3. Customizing MDC Key Names
 
-Spring Boot cho phép đổi tên MDC keys của trace ID và span ID:
+Spring Boot allows renaming the MDC keys for trace ID and span ID:
 
 ```yaml
 management:
@@ -205,7 +205,7 @@ management:
       span-id-key: span_id
 ```
 
-Khi đó, log pattern tùy chỉnh phải tham chiếu đúng key mới:
+When doing so, custom log patterns must reference the exact new keys:
 
 ```yaml
 logging:
@@ -213,11 +213,11 @@ logging:
     correlation: "[%X{trace_id:-},%X{span_id:-}] "
 ```
 
-Nếu chỉ đổi MDC key nhưng vẫn đọc `%X{traceId}`, correlation ID có thể trống. Khi đổi tên, hãy cập nhật cả log pattern, parser, dashboard, alert và các truy vấn tìm kiếm.
+If you rename the MDC keys while keeping `%X{traceId}` in the pattern, the correlation ID may appear blank. When renaming keys, update log patterns, parsers, dashboards, alerts, and search queries together.
 
-### 4.4. Lưu ý khi dùng Brave
+### 4.4. Note When Using Brave
 
-Tài liệu Spring Boot hiện hành lưu ý rằng với **Brave**, MDC key names được áp dụng khi baggage được bật. Nếu đặt:
+Current Spring Boot documentation notes that with **Brave**, MDC key names are applied when baggage is enabled. If you set:
 
 ```yaml
 management:
@@ -226,26 +226,26 @@ management:
       enabled: false
 ```
 
-Brave có thể ngừng ghi trace/span IDs vào MDC theo cơ chế mặc định, khiến log correlation không còn hoạt động như mong đợi. Nếu đang dùng Brave và log mất IDs sau khi thay cấu hình baggage, kiểm tra property này trước khi tự ghi trace ID bằng code.
+Brave may stop writing trace/span IDs to MDC by default, causing log correlation to stop working as expected. If you are using Brave and logs lose IDs after changing baggage configuration, check this property before adding manual trace ID code.
 
-Không nên bật baggage chỉ vì muốn log có thêm một field mà chưa hiểu tác động propagation. Hãy chọn cấu hình tracer và baggage theo nhu cầu, rồi kiểm thử cả log lẫn trace.
+Do not enable baggage solely to get an extra field in logs without understanding propagation effects. Choose tracer and baggage settings based on requirements, then test both logs and traces.
 
-## 5. Thêm request ID riêng khi nghiệp vụ cần
+## 5. Adding a Custom Request ID When Required by Business Needs
 
-### 5.1. Khi nào cần request ID ngoài trace ID?
+### 5.1. When Is a Request ID Needed Beyond Trace ID?
 
-Trace ID phù hợp để liên kết trace xuyên service. Request ID riêng có thể hữu ích nếu tổ chức cần:
+Trace ID is suited for linking traces across services. A separate request ID can be helpful if your organization needs:
 
-- Mã tra cứu được trả cho người dùng hoặc support team.
-- Liên kết request ở gateway và hệ thống không dùng cùng tracing protocol.
-- Một mã theo hợp đồng API tồn tại ngay cả khi tracing bị tắt hoặc sampling loại trace.
-- Đối chiếu một yêu cầu với hệ thống ticket/CS nội bộ.
+- A lookup code returned to users or support teams.
+- Linking requests across a gateway and a system that do not share the same tracing protocol.
+- An API-contract identifier that exists even when tracing is disabled or a trace is sampled out.
+- Reconciling a request with an internal ticketing/customer support system.
 
-Nếu không có nhu cầu như vậy, trace ID thường đã đáp ứng mục tiêu tìm log. Tránh tạo thêm nhiều ID cùng ý nghĩa khiến người vận hành không biết nên tìm theo trường nào.
+Without such requirements, trace ID usually satisfies log lookup needs. Avoid creating multiple IDs with overlapping meanings that leave operators unsure which field to search.
 
-### 5.2. Tạo request ID an toàn trong servlet filter
+### 5.2. Generating a Request ID Safely in a Servlet Filter
 
-Ví dụ filter dùng Spring MVC/Servlet:
+Example filter using Spring MVC/Servlet:
 
 ```java
 package com.example.shop.logging;
@@ -278,8 +278,8 @@ public class RequestIdFilter extends OncePerRequestFilter {
 
         String supplied = request.getHeader("X-Request-ID");
 
-        // Chỉ chấp nhận giá trị theo allowlist và độ dài giới hạn.
-        // Nếu không hợp lệ, tạo ID mới ở phía server.
+        // Accept only allowlisted values within the length limit.
+        // If invalid, generate a new ID on the server.
         String requestId = supplied != null
                 && SAFE_ID.matcher(supplied).matches()
                 ? supplied
@@ -293,8 +293,8 @@ public class RequestIdFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
         }
         finally {
-            // Khôi phục context trước đó để tránh rò rỉ
-            // sang request tiếp theo dùng lại servlet thread.
+            // Restore the previous context to prevent leaking
+            // into the next request reusing the servlet thread.
             if (previous == null) {
                 MDC.remove("requestId");
             }
@@ -306,19 +306,19 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ```
 
-Ví dụ cần các dependency Spring Web/Servlet tương ứng. Nếu ứng dụng dùng WebFlux, hãy dùng cơ chế reactive context/filter phù hợp, không bê nguyên servlet filter sang reactive stack.
+This example requires the corresponding Spring Web/Servlet dependencies. If the application uses WebFlux, use an appropriate reactive context/filter mechanism; do not copy a servlet filter directly into a reactive stack.
 
-Những điểm cần lưu ý:
+Key points to keep in mind:
 
-- Không chấp nhận chuỗi tùy ý làm header value; validate allowlist và giới hạn độ dài.
-- Nếu chỉ tin header từ gateway đã xác thực, hãy giới hạn mạng/nguồn gửi theo hợp đồng triển khai.
-- Không dùng request ID làm bằng chứng xác thực hoặc phân quyền.
-- Luôn khôi phục MDC trong `finally` vì servlet threads được tái sử dụng.
-- Không ghi request ID chứa email, số điện thoại hoặc dữ liệu nhận diện cá nhân.
+- Do not accept arbitrary strings as header values; validate against an allowlist and enforce a length limit.
+- If trusting headers only from an authenticated gateway, restrict network/source origins per your deployment contract.
+- Do not use request ID as proof of authentication or authorization.
+- Always restore MDC in `finally` because servlet threads are reused.
+- Do not log request IDs containing emails, phone numbers, or personally identifiable data.
 
-### 5.3. Đưa request ID vào log pattern
+### 5.3. Including Request ID in the Log Pattern
 
-Có thể ghép request ID với trace/span IDs:
+You can combine request ID with trace/span IDs:
 
 ```yaml
 logging:
@@ -326,30 +326,30 @@ logging:
     correlation: "[%X{traceId:-},%X{spanId:-},requestId=%X{requestId:-}] "
 ```
 
-Một log có thể trông như:
+A log line might look like:
 
 ```text
 [4bf92f3577b34da6a3ce929d0e0e4736-a1b2c3d4,requestId=req-7f2a]
 INFO ... OrderManagement - Order accepted
 ```
 
-Giá trị request ID và trace ID có thể khác nhau. Ghi rõ ý nghĩa từng trường để support team không nhầm lẫn.
+Request ID and trace ID values may differ. Document each field's meaning clearly so support teams do not confuse them.
 
-### 5.4. Truyền request ID qua service khác
+### 5.4. Propagating Request ID to Other Services
 
-Request ID tùy chỉnh không tự được Micrometer Tracing truyền qua HTTP. Nếu cần giữ mã này xuyên nhiều service, cần một hợp đồng header rõ ràng và cơ chế truyền được kiểm soát.
+Custom request IDs are not automatically propagated over HTTP by Micrometer Tracing. If you need to preserve this identifier across multiple services, you need an explicit header contract and controlled propagation mechanism.
 
-Với trace context, hãy dùng W3C `traceparent` hoặc B3 qua HTTP client builder được Spring Boot auto-configure. Không tự sao chép trace ID vào header tùy chỉnh rồi ghi đè tracing context.
+For trace context, use W3C `traceparent` or B3 via Spring Boot auto-configured HTTP client builders. Do not manually copy trace ID into a custom header and overwrite the tracing context.
 
-Nếu cần truyền một business correlation key, có thể dùng baggage có allowlist khi phù hợp. Baggage được truyền rộng, nên chỉ dùng field không nhạy cảm và có quy tắc giới hạn giá trị.
+If you need to propagate a business correlation key, you can use allowlisted baggage when appropriate. Baggage is propagated widely, so restrict it to non-sensitive fields with strict value constraints.
 
-## 6. Ghi module metadata cùng correlation ID
+## 6. Logging Module Metadata Alongside Correlation IDs
 
-### 6.1. Vì sao log nên cho biết module?
+### 6.1. Why Should Logs Indicate the Module?
 
-Trong Spring Modulith, module graph mô tả các application module và dependency giữa chúng. Khi điều tra một trace, ngoài trace ID/span ID, tên module giúp người đọc hiểu dòng log đến từ phần nào của ứng dụng.
+In Spring Modulith, the module graph describes application modules and dependencies between them. When investigating a trace, beyond trace ID/span ID, the module name helps readers see which part of the application produced a log line.
 
-Ví dụ:
+Example:
 
 ```text
 [trace-A-span-1] INFO module=orders method=placeOrder - Order accepted
@@ -357,11 +357,11 @@ Ví dụ:
 [trace-A-span-3] INFO module=payments method=authorize - Payment authorized
 ```
 
-Các giá trị `module` và `method` là metadata có thể lấy từ code/module context. Hãy ưu tiên tên module và operation ổn định, không dùng order ID hoặc payload động làm module label.
+The `module` and `method` values are metadata obtainable from code/module context. Prefer stable module and operation names; do not use order IDs or dynamic payloads as module labels.
 
-### 6.2. Log có cấu trúc bằng SLF4J
+### 6.2. Structured Logging with SLF4J
 
-Với SLF4J 2, có thể dùng fluent logging để thêm key-value:
+With SLF4J 2, you can use fluent logging to add key-value pairs:
 
 ```java
 logger.atInfo()
@@ -371,38 +371,38 @@ logger.atInfo()
     .log("Order accepted");
 ```
 
-Cú pháp trên giúp logging backend có thể lưu field riêng thay vì phải parse nội dung message. Cách serialize key-values phụ thuộc logging provider và cấu hình encoder; kiểm tra output thực tế trước khi viết query cho log platform.
+This syntax lets the logging backend store separate fields instead of parsing message text. How key-values are serialized depends on the logging provider and encoder configuration; verify actual output before writing queries for your log platform.
 
-Nếu logger chỉ in chuỗi message, key-values có thể không xuất hiện theo định dạng mong muốn. Hãy cấu hình structured encoder hoặc pattern phù hợp với logging stack.
+If a logger only prints the message string, key-values may not appear in the desired format. Configure a structured encoder or pattern suited to your logging stack.
 
-### 6.3. Đối chiếu với Spring Modulith module-entry spans
+### 6.3. Cross-Referencing with Spring Modulith Module-Entry Spans
 
-Khi Spring Modulith Observability instrument module API, span có thể mang metadata như:
+When Spring Modulith Observability instruments a module API, spans can carry metadata such as:
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `module.identifier` | Technical identifier của module |
-| `module.name` | Tên hiển thị module |
-| `module.invocation-type` | Kiểu invocation, ví dụ bean/event listener |
-| `module.method` | Method được gọi |
+| `module.identifier` | Technical identifier of the module |
+| `module.name` | Display name of the module |
+| `module.invocation-type` | Invocation type, e.g., bean/event listener |
+| `module.method` | Invoked method |
 
-Log có thể ghi cùng module/method để người vận hành đối chiếu trace với module graph. Không cần tự ghi mọi attribute vào mọi dòng log nếu MDC hoặc trace backend đã cung cấp đủ thông tin.
+Logs can record matching module/method information so operators can compare traces against the module graph. There is no need to manually log every attribute on every log line if MDC or the trace backend already provides sufficient detail.
 
-### 6.4. Đừng biến logs thành bản sao của trace
+### 6.4. Do Not Turn Logs into Copies of Traces
 
-Logs và traces phục vụ hai góc nhìn:
+Logs and traces serve two complementary perspectives:
 
-- **Log:** message, lỗi, trạng thái nghiệp vụ và ngữ cảnh cần thiết để giải thích.
-- **Trace:** thời gian, parent-child, đường đi và metadata của từng span.
-- **Metrics:** xu hướng, tần suất và phân phối tổng hợp.
+- **Logs:** messages, errors, business states, and necessary explanatory context.
+- **Traces:** timing, parent-child structure, execution path, and per-span metadata.
+- **Metrics:** trends, rates, and aggregate distributions.
 
-Nếu mỗi dòng log chứa toàn bộ baggage, payload, tags và stack trace, hệ thống sẽ tăng chi phí và có nguy cơ lộ dữ liệu. Ghi đủ thông tin để hiểu sự kiện, rồi dùng trace ID để mở trace chi tiết.
+If every log line dumps all baggage, payloads, tags, and stack traces, system costs rise and data exposure risks increase. Log enough information to understand the event, then use trace ID to open the detailed trace.
 
-## 7. Correlation ID khi gọi HTTP service khác
+## 7. Correlation IDs When Calling Another HTTP Service
 
-### 7.1. Dùng HTTP client builder do Spring Boot cấu hình
+### 7.1. Use Spring Boot Auto-Configured HTTP Client Builders
 
-Micrometer Tracing tự truyền trace context khi sử dụng các HTTP client đã được Spring Boot instrument. Ví dụ `RestClient`:
+Micrometer Tracing automatically propagates trace context when using Spring Boot-instrumented HTTP clients. Example `RestClient`:
 
 ```java
 @Bean
@@ -413,7 +413,7 @@ RestClient inventoryClient(RestClient.Builder builder) {
 }
 ```
 
-Hoặc `WebClient`:
+Or `WebClient`:
 
 ```java
 @Bean
@@ -424,25 +424,25 @@ WebClient inventoryWebClient(WebClient.Builder builder) {
 }
 ```
 
-Với Spring Boot 3.x, `RestTemplateBuilder` auto-configured cũng là lựa chọn cho `RestTemplate`. Hãy dùng builder được inject từ Spring thay vì tự tạo client rời.
+With Spring Boot 3.x, an auto-configured `RestTemplateBuilder` is also an option for `RestTemplate`. Use the Spring-injected builder rather than instantiating standalone clients manually.
 
-### 7.2. Không tự truyền trace ID bằng cách copy MDC
+### 7.2. Do Not Manually Propagate Trace ID by Copying MDC
 
-Không làm theo kiểu:
+Avoid patterns like:
 
 ```java
-// Không nên: tự copy traceId vào header tùy chỉnh.
+// Avoid: manually copying traceId into a custom header.
 String traceId = MDC.get("traceId");
 request.header("X-Trace-Id", traceId);
 ```
 
-Cách này bỏ qua tracer context, span hiện tại, sampling flags và propagation format. Dùng builder auto-configured để Micrometer Tracing tạo đúng `traceparent` hoặc B3 headers.
+This bypasses the tracer context, current span, sampling flags, and propagation format. Use the auto-configured builder so Micrometer Tracing generates proper `traceparent` or B3 headers.
 
-Nếu đối tác yêu cầu `X-Request-ID` riêng, truyền request ID theo hợp đồng riêng; đừng nhầm nó với W3C/B3 trace context.
+If a partner requires a separate `X-Request-ID`, pass the request ID per a separate contract; do not confuse it with W3C/B3 trace context.
 
-### 7.3. Xác minh hai service cùng trace
+### 7.3. Verifying Two Services Share the Same Trace
 
-Giả sử `orders` gọi `inventory-service`:
+Suppose `orders` calls `inventory-service`:
 
 ```text
 orders-service:
@@ -454,17 +454,17 @@ inventory-service:
   spanId  = 222...
 ```
 
-Trace ID giống nhau chứng tỏ hai log có thể được liên kết vào cùng trace. Span ID khác nhau là bình thường vì mỗi service có span riêng.
+Matching trace IDs prove the two logs can be correlated into the same trace. Different span IDs are normal because each service creates its own spans.
 
-Nếu trace ID khác, kiểm tra client builder, propagation headers, định dạng W3C/B3 mà hai bên consume/produce và tracing context tại thời điểm gọi.
+If trace IDs differ, check the client builder, propagation headers, W3C/B3 formats produced and consumed by both sides, and the active tracing context at the call site.
 
-## 8. Correlation ID qua @Async, executor và Reactor
+## 8. Correlation IDs Across @Async, Executors, and Reactor
 
-### 8.1. MDC không tự truyền qua thread pool
+### 8.1. MDC Does Not Propagate Across Thread Pools Automatically
 
-MDC thường dựa trên ThreadLocal. Khi request thread gửi task sang thread khác, thread mới không tự có cùng MDC context. Log trong task có thể thiếu trace ID/request ID, hoặc tệ hơn, dùng giá trị còn sót lại nếu code tự quản lý MDC sai.
+MDC is usually based on ThreadLocal. When a request thread submits a task to another thread, the new thread does not automatically receive the same MDC context. Logs in the task may lack trace ID/request ID, or worse, carry leftover values if code manages MDC improperly.
 
-Ví dụ tình huống:
+Example scenario:
 
 ```text
 HTTP thread:
@@ -478,11 +478,11 @@ Async worker:
   requestId=-
 ```
 
-Đây là dấu hiệu context chưa được propagate. Không sửa bằng cách đọc MDC ở thread cha rồi ghi vĩnh viễn vào thread worker; phải dùng cơ chế capture/restore context theo vòng đời task.
+This indicates context was not propagated. Do not fix it by reading MDC on the parent thread and permanently writing it to the worker thread; use a capture/restore context mechanism tied to the task lifecycle.
 
-### 8.2. Auto-configured AsyncTaskExecutor
+### 8.2. Auto-Configured AsyncTaskExecutor
 
-Với Spring Boot hiện hành, nếu dùng `AsyncTaskExecutor` auto-configured, có thể opt-in context propagation:
+In current Spring Boot versions, when using an auto-configured `AsyncTaskExecutor`, you can opt in to context propagation:
 
 ```yaml
 spring:
@@ -491,11 +491,11 @@ spring:
       propagate-context: true
 ```
 
-Property này giúp truyền context phù hợp qua executor do Boot quản lý. Hãy xác nhận ứng dụng thực sự sử dụng auto-configured executor đó; nếu đã khai báo executor riêng, auto-configuration có thể lùi lại.
+This property propagates supported context across the Boot-managed executor. Confirm the application actually uses that auto-configured executor; if a custom executor bean is declared, auto-configuration may back off.
 
-### 8.3. Executor tự cấu hình với ContextPropagatingTaskDecorator
+### 8.3. Custom Executor with ContextPropagatingTaskDecorator
 
-Nếu ứng dụng tạo executor riêng, có thể đăng ký `ContextPropagatingTaskDecorator`:
+If the application creates its own executor, register `ContextPropagatingTaskDecorator`:
 
 ```java
 package com.example.shop.config;
@@ -521,13 +521,13 @@ class AsyncConfiguration {
 }
 ```
 
-Decorator capture context ở thread gửi task và khôi phục trong quá trình thực thi. Nó hỗ trợ cả logging context và observation context thông qua Micrometer Context Propagation.
+The decorator captures context on the submitting thread and restores it during execution. It supports both logging context and observation context via Micrometer Context Propagation.
 
-Việc capture/restore có chi phí nhất định. Với các task cực nhỏ hoặc thông lượng rất cao, hãy đo overhead và chỉ bật ở executor thực sự cần context.
+Capture/restore carries some overhead. For tiny tasks or very high throughput, measure overhead and enable it only on executors that truly need context.
 
-### 8.4. Reactor context propagation
+### 8.4. Reactor Context Propagation
 
-Trong reactive pipeline, context không thể được xem như ThreadLocal thông thường vì một chuỗi xử lý có thể chuyển thread. Spring Boot hỗ trợ chế độ automatic context propagation:
+In a reactive pipeline, context cannot be treated as a plain ThreadLocal because a processing chain may switch threads. Spring Boot supports automatic context propagation mode:
 
 ```yaml
 spring:
@@ -535,30 +535,30 @@ spring:
     context-propagation: auto
 ```
 
-Khi bật, context được truyền qua Reactor operators theo cơ chế hỗ trợ của Spring/Micrometer. Nếu ứng dụng dùng mode khác hoặc thư viện reactive riêng, cần kiểm tra tương thích và viết test ở đúng pipeline.
+When enabled, context propagates through Reactor operators via Spring/Micrometer mechanisms. If the application uses a different mode or custom reactive libraries, check compatibility and write tests on the actual pipeline.
 
-### 8.5. Event listener bất đồng bộ trong Spring Modulith
+### 8.5. Asynchronous Event Listeners in Spring Modulith
 
-Nếu listener xử lý event trên executor khác, trace context có thể không tiếp tục như mong đợi nếu executor không propagate context hoặc cơ chế event publication không mang context theo.
+If a listener handles events on another executor, trace context may not continue as expected unless the executor propagates context or the event publication mechanism carries context along.
 
-Khi log listener thiếu correlation ID:
+When listener logs lack a correlation ID:
 
-1. Xác định listener là đồng bộ hay bất đồng bộ.
-2. Xác định executor thực tế được dùng.
-3. Kiểm tra context propagation ở executor/reactive boundary.
-4. So sánh trace ID ở publisher và listener.
-5. Kiểm tra module-entry span và invocation type nếu có.
-6. Không giả định event publication counter tăng đồng nghĩa listener đã có cùng trace.
+1. Determine whether the listener is synchronous or asynchronous.
+2. Identify the actual executor being used.
+3. Check context propagation at the executor/reactive boundary.
+4. Compare the trace ID on the publisher and listener.
+5. Check the module-entry span and invocation type if available.
+6. Do not assume an increasing event publication counter means the listener ran in the same trace.
 
-Nếu listener cố ý chạy độc lập, có thể tạo một trace mới và ghi liên kết nghiệp vụ phù hợp. Việc này phải là quyết định rõ ràng, không phải lỗi cần che bằng cách copy ID vào MDC.
+If a listener intentionally runs independently, it can start a new trace and record an appropriate business link. That should be an explicit design decision, not a bug masked by copying IDs into MDC.
 
-## 9. Truyền baggage vào MDC khi cần
+## 9. Propagating Baggage into MDC When Needed
 
-### 9.1. Baggage là context có thể lan qua dịch vụ
+### 9.1. Baggage Is Context That Can Span Services
 
-Micrometer Tracing cho phép tạo baggage bằng `Tracer`. Baggage có thể mang một số metadata xuyên service; một số field có thể được đưa vào MDC để log.
+Micrometer Tracing allows creating baggage via `Tracer`. Baggage can carry selected metadata across services; specific fields can be placed into MDC for logging.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 management:
@@ -571,154 +571,154 @@ management:
           - tenant-tier
 ```
 
-Với cấu hình này, field `tenant-tier` có thể được truyền qua network theo propagation support và được đưa vào logging context. Baggage field chỉ nên chứa metadata đã được allowlist, có tập giá trị kiểm soát và không nhạy cảm.
+With this configuration, the `tenant-tier` field can be transmitted over the network per propagation support and placed into the logging context. Baggage fields should only hold allowlisted, bounded, non-sensitive metadata.
 
-### 9.2. Brave và B3 có khác biệt
+### 9.2. Differences Between Brave and B3
 
-Khi dùng W3C propagation, baggage có thể được truyền theo cơ chế W3C baggage. Khi dùng B3, baggage không tự được truyền giống W3C; cần khai báo `management.tracing.baggage.remote-fields` để truyền field theo cơ chế được Spring Boot hỗ trợ.
+When using W3C propagation, baggage can be propagated via W3C baggage mechanisms. When using B3, baggage is not automatically propagated like W3C; you must declare `management.tracing.baggage.remote-fields` to transmit fields via Spring Boot's supported mechanism.
 
-Nếu dùng Brave, việc ghi trace/span IDs vào MDC còn liên quan đến baggage setting của tracer. Đọc tài liệu đúng version trước khi tắt baggage; một thay đổi tưởng như chỉ giảm metadata có thể làm mất log correlation.
+If using Brave, writing trace/span IDs to MDC is also tied to the tracer's baggage setting. Read the documentation for your exact version before disabling baggage; a change intended only to trim metadata can break log correlation.
 
-### 9.3. Không biến baggage thành kho dữ liệu
+### 9.3. Do Not Turn Baggage into a Data Store
 
-Không đưa các dữ liệu sau vào baggage chỉ để chúng xuất hiện trong log:
+Do not place the following into baggage solely to make them appear in logs:
 
-- Access token, cookie, password hoặc API key.
-- Email, số điện thoại, địa chỉ hoặc dữ liệu cá nhân.
-- Số thẻ, payment details hoặc payload nghiệp vụ nhạy cảm.
-- Order ID/customer ID có giá trị riêng cho từng request nếu không có lý do và chính sách rõ.
-- Nội dung do người dùng nhập chưa được kiểm soát.
+- Access tokens, cookies, passwords, or API keys.
+- Emails, phone numbers, addresses, or personal data.
+- Card numbers, payment details, or sensitive business payloads.
+- Per-request order IDs/customer IDs without a clear rationale and policy.
+- Unvalidated user-supplied content.
 
-Baggage được truyền qua nhiều dịch vụ và có thể được thêm vào spans hoặc MDC. Hãy coi nó là một phần của bề mặt dữ liệu observability.
+Baggage travels across multiple services and may be added to spans or MDC. Treat it as part of your observability data surface.
 
-## 10. Tìm log theo correlation ID
+## 10. Searching Logs by Correlation ID
 
-### 10.1. Tìm toàn bộ log của trace
+### 10.1. Searching All Logs for a Trace
 
-Khi có trace ID, tìm theo chính xác trường trace ID trong log platform. Ví dụ một truy vấn khái niệm:
+When you have a trace ID, search by the exact trace ID field in your log platform. Conceptual query example:
 
 ```text
 traceId = "4bf92f3577b34da6a3ce929d0e0e4736"
 ```
 
-Nếu log lưu correlation ID gộp `traceId-spanId` thành một chuỗi, có thể tìm theo phần trace ID hoặc parse thành hai field riêng. Structured logging với `traceId` và `spanId` riêng thường dễ truy vấn hơn.
+If logs store a combined `traceId-spanId` correlation string, search by the trace ID portion or parse them into two separate fields. Structured logging with separate `traceId` and `spanId` fields is usually easier to query.
 
-### 10.2. Tìm log của một span
+### 10.2. Searching Logs for a Specific Span
 
-Khi cần xem riêng thao tác `inventory.reserve`, lọc:
+When you need to inspect only `inventory.reserve`, filter by:
 
 ```text
 traceId = "4bf92f3577b34da6a3ce929d0e0e4736"
 AND spanId = "c3d4e5f6"
 ```
 
-Điều này giúp thu hẹp log theo operation cụ thể. Nếu span ID được thay đổi theo từng dòng log do span scope khác nhau, một thao tác con có thể có nhiều child spans; hãy dùng trace UI để xem quan hệ chính xác.
+This narrows logs to a specific operation. If span ID changes across log lines due to nested span scopes, a sub-operation may have multiple child spans; use the trace UI to see exact relationships.
 
-### 10.3. Tìm request ID nghiệp vụ
+### 10.3. Searching by Business Request ID
 
-Nếu hệ thống dùng request ID riêng:
+If the system uses a separate request ID:
 
 ```text
 requestId = "req-7f2a"
 ```
 
-Hãy bảo đảm request ID được truyền và ghi nhất quán qua các service cần tìm. Nếu chỉ service đầu tiên ghi request ID, truy vấn toàn hệ thống sẽ không tìm đủ kết quả. Trace ID vẫn nên được dùng cho distributed trace khi có tracing.
+Ensure request ID is propagated and logged consistently across every service you need to search. If only the first service logs the request ID, system-wide queries will miss downstream logs. Trace ID should still be used for distributed traces when tracing is enabled.
 
-### 10.4. Đối chiếu log với Zipkin/trace backend
+### 10.4. Cross-Referencing Logs with Zipkin/Trace Backend
 
-Quy trình điều tra một request:
+Investigation workflow for a request:
 
-1. Tìm log đầu tiên theo request ID hoặc trace ID.
-2. Lấy trace ID đầy đủ.
-3. Mở trace backend và tìm trace theo ID.
-4. Đọc spans, parent-child và thời lượng.
-5. Quay lại log theo trace ID để xem message/exception chi tiết.
-6. Dùng module attributes để nhận diện module.
-7. Nếu thiếu log của listener async, kiểm tra propagation và executor.
+1. Find the initial log by request ID or trace ID.
+2. Extract the full trace ID.
+3. Open the trace backend and look up the trace by ID.
+4. Read spans, parent-child relationships, and durations.
+5. Return to logs filtered by trace ID to examine detailed messages/exceptions.
+6. Use module attributes to identify modules.
+7. If async listener logs are missing, check propagation and executors.
 
-Logs giải thích **điều gì được ghi nhận**, traces giải thích **các bước liên kết theo thời gian**.
+Logs explain **what was recorded**; traces explain **how steps connect over time**.
 
-## 11. Kiểm soát bảo mật và chất lượng correlation IDs
+## 11. Security and Quality Controls for Correlation IDs
 
-### 11.1. Không log dữ liệu nhạy cảm
+### 11.1. Do Not Log Sensitive Data
 
-Correlation IDs giúp tìm dữ liệu; chúng không phải lý do để log toàn bộ request/response. Không đưa vào MDC hoặc log:
+Correlation IDs help locate data; they are not an excuse to log entire requests/responses. Never put into MDC or logs:
 
-- Password, access token, refresh token, API key.
-- Cookie/session secret.
+- Passwords, access tokens, refresh tokens, API keys.
+- Cookie/session secrets.
 - Payment card data.
-- PII không cần thiết.
-- Nội dung request body có thể chứa bí mật.
-- Raw baggage do người dùng tự gửi mà chưa được kiểm soát.
+- Unnecessary PII.
+- Request body contents that might hold secrets.
+- Unvalidated raw user-supplied baggage.
 
-### 11.2. Không tin correlation header tùy ý
+### 11.2. Do Not Trust Arbitrary Correlation Headers
 
-Nếu nhận `X-Request-ID` từ client, validate độ dài và ký tự. Với hệ thống yêu cầu tin cậy cao, chỉ nhận giá trị từ gateway đáng tin hoặc tạo ID mới ở edge. Tránh cho phép header chứa ký tự điều khiển/newline có thể gây log injection.
+If accepting `X-Request-ID` from clients, validate length and allowed characters. In high-trust systems, accept values only from a trusted gateway or generate a fresh ID at the edge. Prevent headers from containing control/newline characters that could cause log injection.
 
-Trace context cũng cần được xử lý theo tracing library; không tự dùng header tùy ý để ghi đè context hiện hành.
+Trace context must also be handled by the tracing library; do not use arbitrary headers to overwrite the current context manually.
 
-### 11.3. Cardinality và chi phí log
+### 11.3. Cardinality and Log Costs
 
-Trace ID/span ID là các giá trị có cardinality cao trong log, nhưng điều đó không giống metric tags. Logs được tìm kiếm theo ID là một mục đích bình thường của logging platform, song vẫn có chi phí indexing và retention.
+Trace ID/span ID are high-cardinality values in logs, which differs from metric tags. Searching logs by ID is a normal logging platform use case, though indexing and retention still incur cost.
 
-Không đưa trace ID, span ID, request ID hoặc order ID vào **metric labels**. Metrics cần tags có tập giá trị thấp; logs/traces mới là nơi thích hợp hơn để điều tra từng hoạt động.
+Never put trace ID, span ID, request ID, or order ID into **metric labels**. Metrics require low-cardinality tags; logs/traces are the appropriate place to investigate individual executions.
 
-### 11.4. Giữ ID ổn định nhưng không dùng lại sai phạm vi
+### 11.4. Keep IDs Stable Without Reusing Them Across Wrong Scopes
 
-Một request ID không nên được tái sử dụng cho một request độc lập khác. Trace ID do tracer tạo/nhận theo propagation context. Không dùng lại trace ID của request cũ cho một job mới chỉ để log có vẻ liên tục.
+A request ID should not be reused for another independent request. Trace IDs are created/received by the tracer via propagation context. Never reuse an old request's trace ID for a new job just to make logs look continuous.
 
-Nếu một quy trình nghiệp vụ kéo dài qua nhiều request/event, hãy định nghĩa business correlation key riêng và ghi nó theo chính sách; không kéo dài một trace tùy tiện qua nhiều giờ/ngày nếu mô hình tracing không hỗ trợ mục đích đó.
+If a business process spans multiple requests/events, define a separate business correlation key and log it per policy; do not artificially stretch a single trace across hours or days if your tracing model does not support that pattern.
 
-## 12. Kiểm thử correlation ID
+## 12. Testing Correlation IDs
 
-### 12.1. Kiểm thử filter tạo request ID
+### 12.1. Testing a Request ID Generator Filter
 
-Với filter tự tạo request ID, kiểm tra các trường hợp:
+For a custom request ID filter, test these cases:
 
-| Đầu vào `X-Request-ID` | Kết quả kỳ vọng |
+| `X-Request-ID` Input | Expected Result |
 | --- | --- |
-| Không có header | Server tạo ID mới |
-| `req-123` hợp lệ | Giữ lại nếu chính sách cho phép |
-| Chuỗi vượt 64 ký tự | Bỏ qua và tạo ID mới |
-| Có ký tự newline/control | Bỏ qua và tạo ID mới |
-| Header rỗng | Tạo ID mới |
-| Hai request độc lập | Có hai request IDs khác nhau |
+| Header absent | Server generates a new ID |
+| Valid `req-123` | Retained if policy permits |
+| String exceeding 64 characters | Ignored and new ID generated |
+| Contains newline/control characters | Ignored and new ID generated |
+| Empty header | New ID generated |
+| Two independent requests | Receive two distinct request IDs |
 
-Test cần xác minh cả response header và MDC được dọn sau khi request kết thúc. Đừng chỉ assert ID xuất hiện ở một log mà bỏ qua trường hợp thread được tái sử dụng.
+Tests must verify both the response header and that MDC is cleaned up after the request completes. Do not assert only that an ID appeared in one log while ignoring thread reuse.
 
-### 12.2. Kiểm tra MDC không bị rò rỉ
+### 12.2. Testing That MDC Does Not Leak
 
-Một test ở cùng thread có thể đặt request ID, thực thi filter, sau đó kiểm tra MDC đã được khôi phục. Với executor, chạy hai task liên tiếp có context khác nhau và xác minh task thứ hai không nhìn thấy giá trị task thứ nhất.
+A single-thread test can set a request ID, invoke the filter, and then verify MDC was restored. For an executor, run two consecutive tasks with different contexts and verify the second task does not observe values from the first task.
 
-Nếu dùng `ContextPropagatingTaskDecorator`, test cả hai điều:
+When using `ContextPropagatingTaskDecorator`, test both conditions:
 
-- Task nhận đúng context được capture từ thread gửi.
-- Context được khôi phục/xóa sau khi task hoàn tất.
+- The task receives the context captured from the submitting thread.
+- Context is restored/cleared after the task completes.
 
-### 12.3. Integration test với Micrometer Tracing
+### 12.3. Integration Testing with Micrometer Tracing
 
-Để xác minh trace/span IDs xuất hiện trong log:
+To verify trace/span IDs appear in logs:
 
-1. Khởi tạo Spring Boot test context với tracing support.
-2. Gọi một endpoint hoặc service đã được instrument.
-3. Capture log event bằng appender/test logging tool phù hợp.
-4. Xác nhận MDC có trace ID/span ID hoặc log correlation field.
-5. Gọi một operation con và xác nhận trace ID giữ nguyên, span ID phù hợp với span context.
-6. Kiểm tra không có ID ở log ngoài request nếu không có context.
+1. Boot a Spring Boot test context with tracing support.
+2. Call an instrumented endpoint or service.
+3. Capture log events with an appropriate appender/test logging utility.
+4. Assert MDC or the log correlation field contains trace ID/span ID.
+5. Invoke a child operation and verify trace ID remains unchanged while span ID reflects the span context.
+6. Verify logs outside requests have no ID when no context is active.
 
-Không giả định `@SpringBootTest` luôn tự bật reporter/export. Nếu chỉ kiểm tra MDC, có thể dùng test tracer/observation handler phù hợp; nếu kiểm tra trace tới backend, cần test exporter/backend riêng.
+Do not assume `@SpringBootTest` always enables reporters/exporters automatically. If testing only MDC, use an appropriate test tracer/observation handler; if testing export to a backend, write dedicated exporter/backend tests.
 
-### 12.4. Kiểm tra HTTP propagation
+### 12.4. Testing HTTP Propagation
 
-Dùng mock HTTP server hoặc request recorder để xác nhận HTTP client auto-configured gửi W3C `traceparent` hoặc B3 headers. Sau đó kiểm tra service nhận tạo log có cùng trace ID.
+Use a mock HTTP server or request recorder to confirm the auto-configured HTTP client sends W3C `traceparent` or B3 headers. Then verify the receiving service produces logs with the same trace ID.
 
-Không tự copy MDC trace ID sang header trong test vì điều đó bỏ qua cơ chế đang cần kiểm tra.
+Do not manually copy MDC trace ID into a header in tests, as that bypasses the mechanism under test.
 
-## 13. Tình huống thực tế: điều tra một đơn hàng
+## 13. Real-World Scenario: Investigating an Order
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Một request đặt hàng đi qua ba module:
+An order placement request traverses three modules:
 
 ```text
 orders
@@ -726,11 +726,11 @@ orders
   -> payments
 ```
 
-Người dùng nhận thông báo lỗi “Không thể xác nhận đơn hàng”. Nhóm vận hành có request ID `req-7f2a` và trace ID `4bf92f...`.
+The user sees the error message "Unable to confirm order". Operations has request ID `req-7f2a` and trace ID `4bf92f...`.
 
-### 13.2. Tìm log
+### 13.2. Finding Logs
 
-Truy vấn theo trace ID cho thấy:
+Querying by trace ID returns:
 
 ```text
 [trace-A-span-1] INFO  orders.OrderManagement - Order accepted
@@ -739,172 +739,172 @@ Truy vấn theo trace ID cho thấy:
 [trace-A-span-3] ERROR payments.PaymentService - Authorization failed
 ```
 
-Log cho thấy inventory đã giữ hàng, còn payments gặp timeout. Trace UI cho biết span payments kéo dài 3.2 giây và có child HTTP client span.
+Logs show inventory reserved stock while payments timed out. The trace UI shows the payments span lasted 3.2 seconds and contains a child HTTP client span.
 
-### 13.3. Đối chiếu trace và module graph
+### 13.3. Cross-Referencing Trace and Module Graph
 
-- Module graph xác nhận `orders` có dependency tới `inventory` và event/listener dependency tới `payments` theo cấu trúc mã nguồn.
-- Trace cho thấy một lần thực thi thực tế đã đi qua orders và inventory.
-- Logs cho thấy message và exception của payments.
-- Event publication counter chỉ cho biết event được công bố, không xác nhận payment listener thành công.
+- The module graph confirms `orders` has a dependency on `inventory` and an event/listener dependency on `payments` in source structure.
+- The trace confirms a live execution flowed through orders and inventory.
+- Logs provide the payments error message and exception.
+- The event publication counter only indicates the event was published; it does not confirm the payment listener succeeded.
 
-Nếu log payments có trace ID khác, kiểm tra listener chạy async và context propagation. Nếu log payments không có trace ID, kiểm tra MDC, executor và baggage setting trước khi thêm code tự ghi ID.
+If payments logs show a different trace ID, check async listener execution and context propagation. If payments logs lack a trace ID, check MDC, the executor, and baggage settings before adding manual ID-logging code.
 
-### 13.4. Kết luận điều tra
+### 13.4. Investigation Conclusion
 
-Kết luận có thể là: **request đặt hàng được tiếp nhận, inventory đã giữ hàng, bước authorize của payments timeout**. Cần dựa vào business state và retry policy để quyết định có giải phóng hàng hay thử lại. Correlation ID chỉ giúp tìm đúng bằng chứng; nó không tự quyết định trạng thái giao dịch.
+A sound conclusion is: **the order request was accepted, inventory reserved stock, and the payments authorization step timed out**. Next actions depend on authoritative business state and retry policy to decide whether to release stock or retry. Correlation IDs only locate the evidence; they do not determine transaction state on their own.
 
-## 14. Các lỗi thường gặp và cách xử lý
+## 14. Common Issues and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Log request không có trace ID | Tracing chưa bật, không có active span hoặc log ở ngoài scope | Dependency, sampling, observation, MDC |
-| Trace UI có span nhưng log thiếu ID | Pattern không đọc MDC, logging config tùy chỉnh | `logging.pattern.correlation` và appender pattern |
-| Correlation ID trống sau đổi MDC key | Pattern vẫn đọc tên key cũ | `management.tracing.mdc.*` và `%X{...}` |
-| Brave không ghi IDs vào MDC | Baggage bị tắt | `management.tracing.baggage.enabled` |
-| Log async không có correlation | Context không được propagate qua executor | Auto executor property hoặc TaskDecorator |
-| Log reactive thiếu context | Reactor context propagation chưa bật/phù hợp | `spring.reactor.context-propagation` |
-| Hai service có trace ID khác nhau | HTTP client không instrument hoặc propagation mismatch | Builder, `traceparent`, B3 headers |
-| Request ID thay đổi giữa các service | Header riêng không được truyền theo hợp đồng | Gateway/client filters và allowlist |
-| Log của request sau có ID request trước | MDC không được cleanup | `finally`, thread reuse, decorator |
-| Tìm request ID nhưng thiếu một số logs | Chỉ một số service ghi ID | Kiểm tra propagation và field mapping |
-| Có hai correlation IDs trong một log | Pattern ghi mặc định và custom field trùng | Kiểm tra logging pattern |
-| Log chứa chuỗi header độc hại | Không validate request ID | Allowlist, length limit, log sanitization |
-| Không thấy log trong cùng trace nhưng trace có span | Logger/appender/level hoặc log pipeline lọc mất | Log level, routing, ingestion |
-| Một trace có nhiều span IDs | Bình thường: mỗi span có ID riêng | Lọc theo trace ID để xem toàn bộ trace |
+| Request logs lack trace ID | Tracing disabled, no active span, or logged out of scope | Dependencies, sampling, observation, MDC |
+| Trace UI has spans but logs lack IDs | Pattern does not read MDC, custom logging config | `logging.pattern.correlation` and appender pattern |
+| Correlation ID blank after renaming MDC keys | Pattern still reads old key names | `management.tracing.mdc.*` and `%X{...}` |
+| Brave does not write IDs into MDC | Baggage disabled | `management.tracing.baggage.enabled` |
+| Async logs lack correlation | Context not propagated across executor | Auto executor property or TaskDecorator |
+| Reactive logs lack context | Reactor context propagation disabled/misconfigured | `spring.reactor.context-propagation` |
+| Two services have different trace IDs | Uninstrumented HTTP client or propagation mismatch | Builder, `traceparent`, B3 headers |
+| Request ID changes across services | Custom header not forwarded per contract | Gateway/client filters and allowlist |
+| Subsequent request logs show previous request's ID | MDC not cleaned up | `finally`, thread reuse, decorator |
+| Searching request ID misses some logs | Only some services log the ID | Check propagation and field mapping |
+| Two correlation IDs in a single log | Default pattern and custom field duplicated | Check logging pattern |
+| Logs contain malicious header strings | Unvalidated request ID | Allowlist, length limit, log sanitization |
+| Missing logs in same trace though trace has spans | Filtered out by logger/appender/level or log pipeline | Log level, routing, ingestion |
+| Single trace has multiple span IDs | Normal: each span has its own ID | Filter by trace ID to view full trace |
 
-### 14.1. Trình tự chẩn đoán
+### 14.1. Diagnostic Sequence
 
-1. Xác nhận request thực sự có active trace.
-2. Kiểm tra log raw có MDC `traceId`/`spanId` không.
-3. Kiểm tra pattern có in các key đúng không.
-4. Nếu dùng Brave, kiểm tra baggage enabled.
-5. Nếu log trong async/reactive, kiểm tra context propagation.
-6. Nếu qua HTTP, kiểm tra auto-configured client và propagation headers.
-7. Nếu có request ID riêng, kiểm tra header contract và filter.
-8. Đối chiếu trace backend với logs theo trace ID.
-9. Kiểm tra log pipeline có parse/loại bỏ correlation field hay không.
+1. Confirm the request actually has an active trace.
+2. Check whether raw logs have MDC `traceId`/`spanId`.
+3. Check whether the pattern prints the right keys.
+4. If using Brave, check whether baggage is enabled.
+5. If logging in async/reactive code, check context propagation.
+6. If crossing HTTP, check auto-configured clients and propagation headers.
+7. If using a custom request ID, check the header contract and filter.
+8. Cross-reference the trace backend with logs by trace ID.
+9. Check whether the log pipeline parses or strips correlation fields.
 
-Không sửa exporter nếu trace đã tồn tại trong backend nhưng appender không hiển thị correlation ID. Đây là hai chặng khác nhau.
+Do not modify the exporter if the trace already exists in the backend while the appender is failing to display correlation IDs. Those are two separate stages.
 
-## 15. Bài thực hành: bật và xác minh correlation ID
+## 15. Hands-On Exercise: Enabling and Verifying Correlation IDs
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Ứng dụng Spring Boot có module `orders` gọi API `inventory` và phát event cho `payments`. Yêu cầu:
+A Spring Boot application has module `orders` calling the `inventory` API and publishing an event for `payments`. Requirements:
 
-- Log có trace ID/span ID mặc định.
-- Log có tên module ở các điểm nghiệp vụ quan trọng.
-- HTTP client truyền trace context tự động.
-- Async listener không mất correlation context nếu được thiết kế tiếp tục trace.
-- Request ID riêng chỉ được dùng khi có nhu cầu API/support.
+- Logs have default trace ID/span ID.
+- Logs include module names at key business checkpoints.
+- HTTP clients propagate trace context automatically.
+- Async listeners do not lose correlation context if designed to continue the trace.
+- A custom request ID is used only when required by API/support contracts.
 
-### 15.2. Các bước
+### 15.2. Steps
 
-1. Cấu hình Micrometer Tracing và backend phù hợp với Spring Boot version.
-2. Gọi một endpoint đặt hàng với sampling phù hợp trong môi trường thử nghiệm.
-3. Xem log đầu request, xác nhận trace ID và span ID.
-4. Xem log trong `orders` và `inventory`, xác nhận trace ID giống nhau nếu cùng trace.
-5. Xác nhận span ID đổi theo operation.
-6. Nếu có listener async `payments`, kiểm tra trace ID và context propagation.
-7. Tìm trace trong Zipkin/OTLP backend bằng trace ID.
-8. Dùng log query theo trace ID để lấy toàn bộ message liên quan.
-9. Kiểm tra không có order ID/email/token trong metric tags hoặc baggage ngoài chính sách.
-10. Nếu có request ID riêng, xác minh header được validate, trả về và cleanup MDC.
+1. Configure Micrometer Tracing and a backend compatible with your Spring Boot version.
+2. Call an order placement endpoint with appropriate sampling in a test environment.
+3. Inspect initial request logs and verify trace ID and span ID.
+4. Inspect logs in `orders` and `inventory` and verify they share the same trace ID if in the same trace.
+5. Verify span ID changes per operation.
+6. If there is an async `payments` listener, verify trace ID and context propagation.
+7. Look up the trace in Zipkin/OTLP backend using the trace ID.
+8. Query logs by trace ID to retrieve all related messages.
+9. Verify no order IDs/emails/tokens appear in metric tags or out-of-policy baggage.
+10. If a custom request ID is used, verify header validation, response echoing, and MDC cleanup.
 
-### 15.3. Bảng kết quả mẫu
+### 15.3. Sample Results Table
 
-| Kiểm tra | Kỳ vọng | Trạng thái minh họa |
+| Check | Expectation | Illustrative Status |
 | --- | --- | --- |
-| Log HTTP request | Có trace ID và span ID | PASS |
-| Log orders | Cùng trace ID | PASS |
-| Log inventory | Cùng trace ID, span ID riêng | PASS |
-| Log payments listener async | Có context theo thiết kế | Cần kiểm tra |
-| Trace backend | Tìm được trace theo ID | PASS |
-| Request ID header | Giá trị hợp lệ và nhất quán | PASS |
-| MDC cleanup | Không rò rỉ sang request khác | PASS |
-| Dữ liệu nhạy cảm | Không xuất hiện trong correlation fields | PASS |
+| HTTP request logs | Has trace ID and span ID | PASS |
+| Orders logs | Same trace ID | PASS |
+| Inventory logs | Same trace ID, distinct span ID | PASS |
+| Async payments listener logs | Has context per design | Needs verification |
+| Trace backend | Trace found by ID | PASS |
+| Request ID header | Valid and consistent value | PASS |
+| MDC cleanup | No leak to other requests | PASS |
+| Sensitive data | Absent from correlation fields | PASS |
 
-Các trạng thái chỉ là ví dụ để minh họa cách ghi kết quả. Phải thực hiện test trên ứng dụng thật trước khi kết luận.
+Statuses are examples illustrating how to record results. You must run tests against the real application before drawing conclusions.
 
-## 16. Checklist vận hành
+## 16. Operational Checklist
 
-### Khi phát triển
+### During Development
 
-- [ ] Dùng trace ID làm khóa tìm toàn bộ trace khi Micrometer Tracing đã bật.
-- [ ] Hiểu span ID thay đổi theo span, không coi đó là request-wide ID.
-- [ ] Dùng request ID riêng chỉ khi có hợp đồng nghiệp vụ/API rõ.
-- [ ] Dùng module name/operation ổn định trong log có cấu trúc.
-- [ ] Không tự ghi đè MDC traceId/spanId.
-- [ ] Dùng builder auto-configured cho HTTP clients.
-- [ ] Thiết lập context propagation cho executor/reactive khi cần.
+- [ ] Use trace ID as the search key for an entire trace when Micrometer Tracing is enabled.
+- [ ] Understand span ID changes per span; do not treat it as a request-wide ID.
+- [ ] Use a custom request ID only when there is a clear business/API contract.
+- [ ] Use stable module names/operations in structured logs.
+- [ ] Do not manually overwrite MDC traceId/spanId.
+- [ ] Use auto-configured builders for HTTP clients.
+- [ ] Configure context propagation for executors/reactive flows when needed.
 
-### Trước production
+### Before Production
 
-- [ ] Logging pattern hiển thị trace ID/span ID đúng.
-- [ ] MDC key names và pattern khớp nhau.
-- [ ] Baggage setting không vô tình làm mất correlation.
-- [ ] Request ID header được validate và giới hạn độ dài.
-- [ ] MDC được cleanup trong mọi đường kết thúc.
-- [ ] Async listener được kiểm tra trên executor thực tế.
-- [ ] Không log PII, secrets hoặc raw payload không cần thiết.
-- [ ] Log platform parse được correlation fields.
-- [ ] Có runbook tìm log theo trace ID và mở trace backend.
+- [ ] Logging pattern outputs trace ID/span ID accurately.
+- [ ] MDC key names and pattern match.
+- [ ] Baggage settings do not accidentally break correlation.
+- [ ] Request ID headers are validated and length-limited.
+- [ ] MDC is cleaned up on all exit paths.
+- [ ] Async listeners are tested on the actual executor.
+- [ ] No PII, secrets, or unnecessary raw payloads are logged.
+- [ ] Log platform parses correlation fields properly.
+- [ ] Runbook exists for searching logs by trace ID and opening the trace backend.
 
-### Khi điều tra sự cố
+### During Incident Investigation
 
-- [ ] Ghi trace ID đầy đủ, không chỉ span ID.
-- [ ] Lọc logs theo trace ID trước, sau đó thu hẹp bằng span ID.
-- [ ] Mở trace và đối chiếu timestamps/parent-child.
-- [ ] Dùng module attributes để xác định ranh giới.
-- [ ] Kiểm tra listener async nếu trace bị tách.
-- [ ] Phân biệt event publication với listener outcome.
-- [ ] Ghi lại kết luận dựa trên log, trace và business state.
+- [ ] Record the full trace ID, not just the span ID.
+- [ ] Filter logs by trace ID first, then narrow by span ID.
+- [ ] Open the trace and compare timestamps/parent-child links.
+- [ ] Use module attributes to identify boundaries.
+- [ ] Check async listeners if the trace splits.
+- [ ] Distinguish event publication from listener outcome.
+- [ ] Base conclusions on logs, traces, and business state.
 
-## 17. Những hiểu lầm cần tránh
+## 17. Misconceptions to Avoid
 
-1. **Correlation ID luôn là request ID.** Trong Spring Boot tracing, correlation ID mặc định thường được tạo từ trace ID và span ID.
-2. **Trace ID và span ID giống nhau.** Trace ID chung cho trace; mỗi span có ID riêng.
-3. **Chỉ cần thêm `%X{traceId}` vào pattern là tracing hoạt động.** Pattern chỉ đọc MDC; tracer vẫn phải tạo và đưa context vào MDC.
-4. **MDC tự truyền qua mọi thread.** MDC thường gắn với thread; async/reactive cần context propagation.
-5. **Tự copy trace ID vào HTTP header là cách propagation chuẩn.** Dùng HTTP client builder auto-configured và W3C/B3 propagation.
-6. **Request ID riêng tự động có trên service khác.** Phải có hợp đồng truyền header hoặc cơ chế context riêng.
-7. **Baggage có thể chứa mọi dữ liệu.** Baggage lan qua hệ thống và có thể xuất hiện trong log/span.
-8. **Tắt baggage không ảnh hưởng log correlation khi dùng Brave.** Với Brave, setting này có thể khiến trace/span IDs không còn được ghi vào MDC theo mặc định.
-9. **Mọi log đều phải có trace ID.** Startup, scheduled jobs và hoạt động ngoài trace có thể không có.
-10. **Một trace chỉ có một span ID.** Mỗi span có span ID riêng; lọc toàn bộ luồng bằng trace ID.
-11. **Đưa trace ID vào metric tag giúp truy vấn dễ hơn.** Điều đó làm cardinality metrics tăng mạnh; dùng logs/traces cho ID riêng.
-12. **Có correlation ID đồng nghĩa nghiệp vụ thành công.** ID chỉ liên kết bằng chứng, không chứng minh transaction đã commit hay listener đã xử lý.
+1. **Correlation ID is always a request ID.** In Spring Boot tracing, the default correlation ID is usually built from trace ID and span ID.
+2. **Trace ID and span ID are the same.** Trace ID is shared across the trace; each span has its own ID.
+3. **Just adding `%X{traceId}` to the pattern enables tracing.** The pattern only reads MDC; a tracer must still create and populate context into MDC.
+4. **MDC propagates automatically across all threads.** MDC is usually thread-bound; async/reactive execution requires context propagation.
+5. **Manually copying trace ID into an HTTP header is standard propagation.** Use auto-configured HTTP client builders and W3C/B3 propagation.
+6. **A custom request ID automatically appears on other services.** You need an explicit header forwarding contract or dedicated context mechanism.
+7. **Baggage can hold any data.** Baggage spreads across systems and can surface in logs/spans.
+8. **Disabling baggage has no effect on log correlation when using Brave.** With Brave, this setting can stop trace/span IDs from being written to MDC by default.
+9. **Every log must have a trace ID.** Startup, scheduled jobs, and out-of-trace activities may have none.
+10. **A trace has only one span ID.** Each span has its own span ID; filter the whole flow by trace ID.
+11. **Putting trace ID in a metric tag makes querying easier.** That causes metric cardinality explosion; use logs/traces for individual IDs.
+12. **Having a correlation ID proves business success.** The ID only links evidence; it does not prove the transaction committed or the listener succeeded.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Correlation ID là gì và tại sao nó không nhất thiết là một loại ID cố định?
-2. Trace ID và span ID khác nhau như thế nào?
-3. Vì sao Spring Boot có thể tự đưa trace/span IDs vào log khi Micrometer Tracing được cấu hình?
-4. MDC lưu dữ liệu theo cơ chế nào và vì sao thread pool có thể làm mất context?
-5. `logging.pattern.correlation` có vai trò gì?
-6. Khi đổi `management.tracing.mdc.trace-id-key`, log pattern cần thay đổi thế nào?
-7. Vì sao cấu hình `management.tracing.baggage.enabled=false` có thể ảnh hưởng log correlation với Brave?
-8. Khi nào nên tạo request ID riêng thay vì chỉ dùng trace ID?
-9. Vì sao request ID từ client cần được validate trước khi đưa vào MDC?
-10. Cần làm gì để MDC không rò rỉ request ID sang request tiếp theo?
-11. Vì sao dùng `RestClient.Builder`/`WebClient.Builder` do Boot cấu hình quan trọng cho trace propagation?
-12. `ContextPropagatingTaskDecorator` giải quyết vấn đề gì?
-13. Correlation fields trong baggage cần được chọn theo nguyên tắc nào?
-14. Khi một trace có nhiều span IDs, nên tìm log toàn bộ request theo trường nào?
-15. Correlation ID có chứng minh listener đã xử lý thành công hoặc transaction đã commit không?
-16. Làm thế nào kết hợp log, trace và module graph để điều tra một lỗi xuyên module?
+1. What is a correlation ID, and why is it not necessarily one fixed ID type?
+2. How do trace ID and span ID differ?
+3. Why can Spring Boot automatically insert trace/span IDs into logs when Micrometer Tracing is configured?
+4. How does MDC store data, and why can thread pools lose context?
+5. What role does `logging.pattern.correlation` play?
+6. When changing `management.tracing.mdc.trace-id-key`, how must the log pattern change?
+7. Why can setting `management.tracing.baggage.enabled=false` affect log correlation with Brave?
+8. When should you generate a separate request ID instead of relying solely on trace ID?
+9. Why must a client-supplied request ID be validated before putting it into MDC?
+10. What must be done to prevent MDC from leaking a request ID to the next request?
+11. Why is using Boot-configured `RestClient.Builder`/`WebClient.Builder` important for trace propagation?
+12. What problem does `ContextPropagatingTaskDecorator` solve?
+13. What principles govern choosing correlation fields in baggage?
+14. When a trace has multiple span IDs, which field should you use to retrieve all logs for the request?
+15. Does a correlation ID prove a listener succeeded or a transaction committed?
+16. How do you combine logs, traces, and the module graph to investigate a cross-module failure?
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): logging correlation IDs, MDC keys, `logging.pattern.correlation`, HTTP trace propagation và baggage.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): context propagation qua thread và reactive pipeline.
-- [Spring Boot — Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html): AsyncTaskExecutor và cấu hình executor.
-- [Spring Framework — ContextPropagatingTaskDecorator API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): capture/restore context cho task.
-- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): tracer, baggage và propagation.
-- [SLF4J — MDC](https://www.slf4j.org/manual.html#mdc): logging context map và cách sử dụng MDC.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): chuẩn `traceparent`/`tracestate` cho distributed tracing.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry observability và metadata module.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): cấu hình logging pattern và logging framework.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): logging correlation IDs, MDC keys, `logging.pattern.correlation`, HTTP trace propagation, and baggage.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): context propagation across threads and reactive pipelines.
+- [Spring Boot — Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html): AsyncTaskExecutor and executor configuration.
+- [Spring Framework — ContextPropagatingTaskDecorator API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): capturing/restoring context for tasks.
+- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): tracers, baggage, and propagation.
+- [SLF4J — MDC](https://www.slf4j.org/manual.html#mdc): logging context map and MDC usage.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`/`tracestate` standard for distributed tracing.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry observability and module metadata.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): logging pattern configuration and logging frameworks.
 
-> **Ghi nhớ:** Correlation ID giúp tìm đúng log; với Micrometer Tracing, Spring Boot mặc định dùng **trace ID + span ID trong MDC** để liên kết log với spans. Dùng trace ID để tìm toàn bộ luồng, span ID để thu hẹp một thao tác, và chỉ tạo request ID riêng khi có hợp đồng rõ ràng. Hãy giữ MDC đúng vòng đời, truyền context qua HTTP/async/reactive bằng cơ chế được hỗ trợ, bảo vệ dữ liệu và đối chiếu logs với trace/module metadata khi điều tra sự cố.
+> **Key Takeaway:** Correlation IDs help you find the right logs; with Micrometer Tracing, Spring Boot defaults to **trace ID + span ID in MDC** to link logs with spans. Use trace ID to find the entire flow, span ID to narrow down one operation, and only generate a separate request ID when an explicit contract requires it. Keep MDC lifecycle clean, propagate context across HTTP/async/reactive using supported mechanisms, protect sensitive data, and cross-reference logs with trace/module metadata when investigating incidents.

@@ -1,63 +1,63 @@
-# Xây dựng ToolDefinition với JSON Schema riêng
+# Building ToolDefinition with a Custom JSON Schema
 
-`ToolDefinition` là hợp đồng mà Spring AI gửi cho mô hình để mô hình biết một công cụ có tên gì, dùng để làm gì và cần cung cấp những tham số nào. Khi công cụ có cấu trúc đầu vào đặc biệt, cần ràng buộc schema cụ thể hoặc không thể mô tả chính xác bằng chữ ký Java, ứng dụng có thể tự xây dựng `ToolDefinition` với JSON Schema riêng.
+`ToolDefinition` is the contract Spring AI sends to the model so the model knows what a tool is named, what it is used for, and which parameters must be provided. When a tool has a special input structure, needs specific schema constraints, or cannot be accurately described by a Java method signature, the application can construct a `ToolDefinition` with a custom JSON Schema.
 
-`ToolDefinition` chỉ mô tả công cụ. Nó không thực thi logic nghiệp vụ và không xác thực dữ liệu runtime. Phần thực thi thuộc về `ToolCallback`. Vì vậy, khi xây dựng công cụ tùy chỉnh, cần thiết kế cả hai phần: schema rõ ràng để mô hình tạo arguments phù hợp và callback đủ chặt chẽ để kiểm tra arguments trước khi gọi service.
+`ToolDefinition` only describes the tool. It does not execute business logic and does not validate runtime data. Execution belongs to `ToolCallback`. Therefore, when building a custom tool, you need to design both parts: a clear schema so the model generates appropriate arguments, and a callback strict enough to validate arguments before invoking the service.
 
-## ToolDefinition mô tả điều gì?
+## What Does ToolDefinition Describe?
 
-Trong Spring AI, `ToolDefinition` có ba thành phần:
+In Spring AI, `ToolDefinition` has three components:
 
-| Thành phần | Ý nghĩa | Tác động đến tool calling |
+| Component | Meaning | Impact on Tool Calling |
 | --- | --- | --- |
-| `name` | Tên định danh của công cụ | Mô hình dùng tên này trong tool call; tên phải duy nhất trong tập công cụ của một request. |
-| `description` | Mô tả mục đích và cách sử dụng công cụ | Giúp mô hình quyết định khi nào nên gọi công cụ và chọn công cụ nào. |
-| `inputSchema` | JSON Schema mô tả arguments | Hướng dẫn mô hình tạo JSON đầu vào theo cấu trúc, kiểu dữ liệu và trường bắt buộc. |
+| `name` | Identifier name of the tool | The model uses this name in a tool call; the name must be unique within a request's tool set. |
+| `description` | Description of the tool's purpose and usage | Helps the model decide when to call the tool and which tool to choose. |
+| `inputSchema` | JSON Schema describing arguments | Guides the model to generate input JSON with the right structure, data types, and required fields. |
 
-`ToolDefinition` được cung cấp bởi `ToolCallback.getToolDefinition()`. Khi mô hình trả về yêu cầu gọi công cụ, Spring AI dùng tên công cụ để phân giải callback tương ứng; callback nhận chuỗi JSON arguments và trả về kết quả dạng chuỗi để đưa vào vòng hội thoại.
+`ToolDefinition` is provided by `ToolCallback.getToolDefinition()`. When the model returns a tool call request, Spring AI uses the tool name to resolve the corresponding callback; the callback receives a JSON arguments string and returns a string result to feed back into the conversation loop.
 
-Ranh giới trách nhiệm có thể tóm tắt như sau:
+The boundary of responsibilities can be summarized as follows:
 
-- `ToolDefinition`: mô tả công cụ cho mô hình.
-- `ToolCallback`: thực thi công cụ trong ứng dụng.
-- Service nghiệp vụ: kiểm tra quyền, áp dụng quy tắc miền và truy cập hệ thống dữ liệu.
+- `ToolDefinition`: describes the tool to the model.
+- `ToolCallback`: executes the tool in the application.
+- Business service: enforces permissions, applies domain rules, and accesses data systems.
 
-Mô hình chỉ đề xuất lời gọi và arguments. Ứng dụng chịu trách nhiệm thực hiện hoặc từ chối yêu cầu đó.
+The model only proposes the call and arguments. The application is responsible for executing or rejecting that request.
 
-## Khi nào cần JSON Schema riêng?
+## When Do You Need a Custom JSON Schema?
 
-Spring AI có thể tự sinh schema từ chữ ký phương thức, record hoặc kiểu input của `FunctionToolCallback`. Cách tự sinh phù hợp với phần lớn công cụ thông thường. Schema riêng hữu ích khi:
+Spring AI can auto-generate a schema from a method signature, record, or input type of `FunctionToolCallback`. Auto-generation works well for most standard tools. A custom schema is useful when:
 
-- Cần cấu trúc lồng nhau, union type, enum hoặc ràng buộc định dạng cụ thể.
-- Hợp đồng đầu vào phải tương thích với một API hoặc giao thức đã tồn tại.
-- Cần kiểm soát chính xác tên trường, trường bắt buộc và mô tả mà mô hình nhìn thấy.
-- Định nghĩa công cụ được tạo động từ cấu hình hoặc metadata bên ngoài.
-- Callback là adapter đến dịch vụ từ xa, MCP server hoặc hệ thống không có method Java tương ứng.
-- Chữ ký Java đơn giản không thể thể hiện đầy đủ hợp đồng mà provider yêu cầu.
+- You need nested structures, union types, enums, or specific format constraints.
+- The input contract must remain compatible with an existing API or protocol.
+- You need exact control over field names, required fields, and descriptions seen by the model.
+- The tool definition is generated dynamically from configuration or external metadata.
+- The callback is an adapter to a remote service, an MCP server, or a system without a corresponding Java method.
+- A simple Java signature cannot fully express the contract required by the provider.
 
-Nếu schema chỉ gồm một vài trường đơn giản, nên ưu tiên cơ chế tự sinh từ `inputType` và `@ToolParam`. Khi dùng schema riêng, ứng dụng phải tự bảo đảm schema và phần parser trong callback luôn đồng bộ.
+If the schema only has a few simple fields, prefer auto-generation from `inputType` and `@ToolParam`. When using a custom schema, the application must ensure the schema and the callback's parser always stay in sync.
 
-## Xây dựng ToolDefinition bằng builder
+## Building ToolDefinition with the Builder
 
-Spring AI cung cấp `ToolDefinition.builder()` để tạo implementation mặc định `DefaultToolDefinition`. Ví dụ một công cụ tra cứu tồn kho theo mã SKU và mã kho tùy chọn:
+Spring AI provides `ToolDefinition.builder()` to create the default implementation `DefaultToolDefinition`. Here is an example of an inventory lookup tool taking an SKU code and an optional warehouse code:
 
 ```java
 import org.springframework.ai.tool.definition.ToolDefinition;
 
 ToolDefinition definition = ToolDefinition.builder()
         .name("lookupInventory")
-        .description("Tra cứu số lượng tồn kho của một sản phẩm tại kho được chỉ định. Dùng khi cần kiểm tra khả năng đáp ứng đơn hàng.")
+        .description("Look up the inventory quantity of a product at the specified warehouse. Use when checking order fulfillment availability.")
         .inputSchema("""
                 {
                   "type": "object",
                   "properties": {
                     "sku": {
                       "type": "string",
-                      "description": "Mã SKU chính xác của sản phẩm, ví dụ SKU-100"
+                      "description": "Exact product SKU code, for example SKU-100"
                     },
                     "warehouseCode": {
                       "type": "string",
-                      "description": "Mã kho cần tra cứu; bỏ qua để dùng kho mặc định của ứng dụng"
+                      "description": "Warehouse code to look up; omit to use the application's default warehouse"
                     }
                   },
                   "required": ["sku"],
@@ -67,13 +67,13 @@ ToolDefinition definition = ToolDefinition.builder()
         .build();
 ```
 
-`name` và `description` là thông tin mô hình dùng để nhận diện công cụ. `inputSchema` là một chuỗi JSON Schema. Trong ví dụ, `sku` là trường bắt buộc; `warehouseCode` có thể vắng mặt. `additionalProperties: false` thể hiện schema không chấp nhận thuộc tính ngoài danh sách đã công bố.
+`name` and `description` are the information the model uses to identify the tool. `inputSchema` is a JSON Schema string. In the example, `sku` is a required field; `warehouseCode` may be omitted. `additionalProperties: false` states that the schema does not accept properties outside the declared list.
 
-Builder kiểm tra và đóng gói các giá trị thành `ToolDefinition`; việc tạo builder không có nghĩa schema đã được provider xác nhận hoặc arguments thực tế sẽ hợp lệ. Hãy kiểm tra JSON Schema độc lập và thử với đúng model/provider mà ứng dụng sử dụng.
+The builder checks and packages the values into a `ToolDefinition`; creating it with the builder does not mean the schema has been validated by the provider or that actual arguments will be valid. Validate the JSON Schema independently and test with the exact model/provider your application uses.
 
-## Những phần quan trọng trong JSON Schema
+## Important Parts of a JSON Schema
 
-Một schema đầu vào thường bắt đầu bằng object, khai báo `properties` và danh sách `required`:
+An input schema usually starts with an object, declaring `properties` and a `required` list:
 
 ```json
 {
@@ -81,12 +81,12 @@ Một schema đầu vào thường bắt đầu bằng object, khai báo `proper
   "properties": {
     "orderId": {
       "type": "string",
-      "description": "Mã đơn hàng, ví dụ ORD-2026-001",
+      "description": "Order ID, for example ORD-2026-001",
       "pattern": "^ORD-[A-Z0-9-]+$"
     },
     "includeItems": {
       "type": "boolean",
-      "description": "Có đưa danh sách mặt hàng vào kết quả hay không"
+      "description": "Whether to include the list of items in the result"
     },
     "status": {
       "type": "string",
@@ -97,25 +97,25 @@ Một schema đầu vào thường bắt đầu bằng object, khai báo `proper
 }
 ```
 
-Các từ khóa thường dùng:
+Commonly used keywords:
 
-| Từ khóa | Mục đích | Ví dụ |
+| Keyword | Purpose | Example |
 | --- | --- | --- |
-| `type` | Kiểu JSON của object hoặc thuộc tính | `object`, `string`, `integer`, `boolean`, `array` |
-| `properties` | Khai báo các thuộc tính hợp lệ của object | `sku`, `warehouseCode` |
-| `required` | Danh sách tên trường phải xuất hiện | `["sku"]` |
-| `description` | Giải thích mục đích hoặc định dạng của trường | `Mã SKU chính xác` |
-| `enum` | Giới hạn một trường vào tập giá trị hữu hạn | `PENDING`, `CONFIRMED`, `CANCELLED` |
-| `pattern` | Ràng buộc chuỗi theo biểu thức chính quy | `^ORD-[A-Z0-9-]+$` |
-| `minimum`, `maximum` | Giới hạn số | Số lượng từ 1 đến 50 |
-| `items` | Schema của phần tử trong mảng | Mỗi phần tử là chuỗi hoặc object |
-| `additionalProperties` | Kiểm soát trường ngoài `properties` | `false` để từ chối trường không khai báo nếu provider hỗ trợ |
+| `type` | JSON type of the object or property | `object`, `string`, `integer`, `boolean`, `array` |
+| `properties` | Declares valid properties of the object | `sku`, `warehouseCode` |
+| `required` | List of field names that must appear | `["sku"]` |
+| `description` | Explains the purpose or format of the field | `Exact SKU code` |
+| `enum` | Restricts a field to a finite set of values | `PENDING`, `CONFIRMED`, `CANCELLED` |
+| `pattern` | Constrains a string with a regular expression | `^ORD-[A-Z0-9-]+$` |
+| `minimum`, `maximum` | Numeric bounds | Quantity from 1 to 50 |
+| `items` | Schema for array elements | Each element is a string or object |
+| `additionalProperties` | Controls fields outside `properties` | `false` to reject undeclared fields if supported by the provider |
 
-### Required, optional và nullable
+### Required, Optional, and Nullable
 
-Trong JSON Schema, `required` là mảng ở cấp object, không phải thuộc tính boolean bên trong mỗi property. Trường không xuất hiện trong mảng `required` là optional. Optional không đồng nghĩa nullable: nếu property có `type: "string"`, giá trị `null` vẫn không hợp lệ khi trường xuất hiện.
+In JSON Schema, `required` is an array at the object level, not a boolean attribute inside each property. A field that does not appear in the `required` array is optional. Optional is not synonymous with nullable: if a property has `type: "string"`, the value `null` is still invalid when the field is present.
 
-Để một trường nhận chuỗi hoặc `null`, schema JSON Schema tổng quát có thể dùng:
+To allow a field to accept a string or `null`, general JSON Schema can use:
 
 ```json
 {
@@ -123,15 +123,15 @@ Trong JSON Schema, `required` là mảng ở cấp object, không phải thuộc
 }
 ```
 
-Một số provider hoặc chế độ strict chỉ hỗ trợ một tập con JSON Schema và có thể yêu cầu cách biểu diễn khác, ví dụ union bằng `anyOf` hoặc bắt buộc khai báo tất cả thuộc tính trong `required`. Hãy xem tài liệu của endpoint/model và schema cuối cùng mà integration gửi đi. Không nên giả định mọi từ khóa JSON Schema đều được mọi provider chấp nhận.
+Some providers or strict modes only support a subset of JSON Schema and may require a different representation, such as a union via `anyOf` or requiring every property to be listed in `required`. Consult the endpoint/model documentation and inspect the final schema sent by the integration. Do not assume every JSON Schema keyword is accepted by every provider.
 
-### Schema phải mô tả đúng hợp đồng nghiệp vụ
+### Schema Must Accurately Describe the Business Contract
 
-Mô tả càng rõ thì mô hình càng dễ tạo arguments đúng. Hãy ghi rõ định dạng mã, đơn vị, múi giờ, phạm vi số, giá trị enum và ý nghĩa khi bỏ qua trường. Không đưa thông tin bí mật hoặc thông tin xác thực vào schema. Schema là dữ liệu gửi đến nhà cung cấp mô hình.
+The clearer the description, the easier it is for the model to generate correct arguments. Explicitly document ID formats, units, time zones, numeric ranges, enum values, and what omitting a field means. Do not put secrets or authentication credentials into the schema. The schema is data sent to the model provider.
 
-## ToolCallback thực thi theo ToolDefinition riêng
+## ToolCallback Executing Against a Custom ToolDefinition
 
-Để sử dụng schema riêng và kiểm soát cách phân tích arguments, có thể triển khai `ToolCallback`. Ví dụ sau minh họa công cụ tra cứu tồn kho bằng Jackson:
+To use a custom schema and control how arguments are parsed, you can implement `ToolCallback`. The following example demonstrates an inventory lookup tool using Jackson:
 
 ```java
 import java.util.Iterator;
@@ -158,19 +158,19 @@ public final class InventoryLookupTool implements ToolCallback {
         this.inventoryService = inventoryService;
         this.toolDefinition = ToolDefinition.builder()
                 .name("lookupInventory")
-                .description("Tra cứu số lượng tồn kho theo SKU và mã kho tùy chọn")
+                .description("Look up inventory quantity by SKU and optional warehouse code")
                 .inputSchema("""
                         {
                           "type": "object",
                           "properties": {
                             "sku": {
                               "type": "string",
-                              "description": "Mã SKU chính xác, ví dụ SKU-100",
+                              "description": "Exact SKU code, for example SKU-100",
                               "pattern": "^SKU-[A-Z0-9-]{1,32}$"
                             },
                             "warehouseCode": {
                               "type": "string",
-                              "description": "Mã kho; bỏ qua để dùng kho mặc định"
+                              "description": "Warehouse code; omit to use the default warehouse"
                             }
                           },
                           "required": ["sku"],
@@ -188,7 +188,7 @@ public final class InventoryLookupTool implements ToolCallback {
     @Override
     public String call(String toolInput) {
         if (toolInput == null || toolInput.isBlank()) {
-            throw new IllegalArgumentException("Arguments không được để trống");
+            throw new IllegalArgumentException("Arguments must not be blank");
         }
 
         final JsonNode arguments;
@@ -196,36 +196,36 @@ public final class InventoryLookupTool implements ToolCallback {
             arguments = this.objectMapper.readTree(toolInput);
         }
         catch (JsonProcessingException ex) {
-            throw new IllegalArgumentException("Arguments của lookupInventory không phải JSON hợp lệ", ex);
+            throw new IllegalArgumentException("Arguments for lookupInventory are not valid JSON", ex);
         }
 
         if (arguments == null || !arguments.isObject()) {
-            throw new IllegalArgumentException("Arguments phải là một JSON object");
+            throw new IllegalArgumentException("Arguments must be a JSON object");
         }
 
         Iterator<String> fieldNames = arguments.fieldNames();
         while (fieldNames.hasNext()) {
             String fieldName = fieldNames.next();
             if (!ALLOWED_FIELDS.contains(fieldName)) {
-                throw new IllegalArgumentException("Thuộc tính không được hỗ trợ: " + fieldName);
+                throw new IllegalArgumentException("Unsupported property: " + fieldName);
             }
         }
 
         JsonNode skuNode = arguments.get("sku");
         if (skuNode == null || !skuNode.isTextual() || skuNode.asText().isBlank()) {
-            throw new IllegalArgumentException("sku là chuỗi bắt buộc và không được để trống");
+            throw new IllegalArgumentException("sku is a required string and must not be blank");
         }
 
         String sku = skuNode.asText();
         if (!sku.matches("SKU-[A-Z0-9-]{1,32}")) {
-            throw new IllegalArgumentException("sku không đúng định dạng");
+            throw new IllegalArgumentException("sku does not match the expected format");
         }
 
         String warehouseCode = null;
         JsonNode warehouseNode = arguments.get("warehouseCode");
         if (warehouseNode != null) {
             if (!warehouseNode.isTextual() || warehouseNode.asText().isBlank()) {
-                throw new IllegalArgumentException("warehouseCode phải là chuỗi không rỗng nếu được cung cấp");
+                throw new IllegalArgumentException("warehouseCode must be a non-blank string when provided");
             }
             warehouseCode = warehouseNode.asText();
         }
@@ -235,19 +235,19 @@ public final class InventoryLookupTool implements ToolCallback {
             return this.objectMapper.writeValueAsString(summary);
         }
         catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Không thể chuyển kết quả tồn kho thành JSON", ex);
+            throw new IllegalStateException("Unable to serialize inventory result to JSON", ex);
         }
     }
 }
 ```
 
-`InventoryService` và `InventorySummary` là kiểu nghiệp vụ do ứng dụng định nghĩa. Ví dụ cố ý kiểm tra arguments trong callback dù schema đã mô tả `pattern`, trường bắt buộc và `additionalProperties`. Schema hướng dẫn mô hình và provider; callback phải bảo vệ ranh giới thực thi vì request vẫn có thể sai, bị gọi trực tiếp hoặc đến từ một integration có mức kiểm tra khác.
+`InventoryService` and `InventorySummary` are business types defined by the application. The example intentionally validates arguments inside the callback even though the schema already specifies `pattern`, required fields, and `additionalProperties`. The schema guides the model and provider; the callback must guard the execution boundary because requests can still be malformed, invoked directly, or come from an integration with different validation levels.
 
-Trong ví dụ, `call(String toolInput)` nhận JSON arguments. `getToolDefinition()` trả về cùng một định nghĩa đã tạo trong constructor. `getToolMetadata()` có implementation mặc định trong Spring AI; chỉ cần cấu hình metadata riêng khi muốn thay đổi hành vi như `returnDirect` hoặc result converter.
+In the example, `call(String toolInput)` receives JSON arguments. `getToolDefinition()` returns the same definition built in the constructor. `getToolMetadata()` has a default implementation in Spring AI; you only need to configure custom metadata when you want to change behavior such as `returnDirect` or the result converter.
 
-## Đăng ký callback với ChatClient
+## Registering the Callback with ChatClient
 
-Có thể đăng ký callback bằng Spring bean để tái sử dụng và inject service cần thiết:
+You can register the callback as a Spring bean for reuse and dependency injection of required services:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -267,63 +267,63 @@ class InventoryToolConfiguration {
 }
 ```
 
-Sau đó truyền callback vào request:
+Then pass the callback into a request:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Kiểm tra tồn kho sản phẩm SKU-100 tại kho HN-01")
+        .user("Check inventory for product SKU-100 at warehouse HN-01")
         .toolCallbacks(inventoryLookupTool)
         .call()
         .content();
 ```
 
-Khi truyền trực tiếp bằng `.toolCallbacks(...)`, công cụ được gắn vào request cụ thể. Cách này giúp kiểm soát rõ công cụ nào được cung cấp trong từng luồng hội thoại. Tránh đăng ký callback có quyền rộng làm công cụ mặc định cho mọi request nếu không cần thiết.
+When passed directly with `.toolCallbacks(...)`, the tool is attached to that specific request. This approach gives you clear control over which tools are exposed in each conversation flow. Avoid registering broadly privileged callbacks as default tools for every request unless necessary.
 
-## ToolDefinition và ToolMetadata có vai trò khác nhau
+## ToolDefinition and ToolMetadata Have Different Roles
 
-`ToolDefinition` chứa thông tin mô hình nhìn thấy: tên, mô tả và input schema. `ToolMetadata` chứa các thiết lập điều khiển cách Spring AI xử lý callback, chẳng hạn kết quả có được trả thẳng cho client hay gửi lại mô hình để tiếp tục tổng hợp.
+`ToolDefinition` holds the information the model sees: name, description, and input schema. `ToolMetadata` holds settings that control how Spring AI processes the callback, such as whether the result is returned straight to the client or sent back to the model for further synthesis.
 
-| Thành phần | Chứa gì? | Ví dụ |
+| Component | What Does It Contain? | Example |
 | --- | --- | --- |
-| `ToolDefinition` | Contract công khai cho mô hình | `lookupInventory`, mô tả tra cứu tồn kho, schema có `sku` và `warehouseCode`. |
-| `ToolMetadata` | Metadata điều khiển xử lý | `returnDirect`, result converter. |
-| `ToolCallback` | Hành vi thực thi | Parse JSON, kiểm tra arguments, gọi `InventoryService`, serialize kết quả. |
+| `ToolDefinition` | Public contract for the model | `lookupInventory`, inventory lookup description, schema with `sku` and `warehouseCode`. |
+| `ToolMetadata` | Processing control metadata | `returnDirect`, result converter. |
+| `ToolCallback` | Execution behavior | Parse JSON, validate arguments, call `InventoryService`, serialize result. |
 
-Không đưa logic phân quyền vào `ToolDefinition`. Mô tả và schema không phải ranh giới bảo mật. Callback và service cần xác thực người gọi, kiểm tra tenant và quyền truy cập tài nguyên dựa trên ngữ cảnh tin cậy của ứng dụng.
+Do not put authorization logic into `ToolDefinition`. Descriptions and schemas are not security boundaries. The callback and service must authenticate the caller and verify tenant and resource access permissions based on trusted application context.
 
-## Thiết kế schema dễ hiểu và ổn định
+## Designing an Understandable and Stable Schema
 
-Một schema tốt nên đáp ứng các nguyên tắc sau:
+A good schema should follow these principles:
 
-1. **Tên công cụ duy nhất và có ý nghĩa:** dùng động từ và đối tượng, ví dụ `lookupInventory`, `cancelOrder`, `searchCustomers`.
-2. **Description nêu rõ mục đích:** nói công cụ làm gì, khi nào nên gọi và giới hạn quan trọng.
-3. **Trường đầu vào có tên cụ thể:** ưu tiên `customerId`, `fromDate`, `warehouseCode` thay vì `value`, `type` hoặc `arg1`.
-4. **Required tối thiểu nhưng chính xác:** chỉ bắt buộc trường thật sự cần thiết; mô hình không nên phải bịa giá trị cho trường không có dữ liệu.
-5. **Ràng buộc kiểu và miền giá trị:** dùng `enum`, `pattern`, `minimum`, `maximum`, `items` khi provider hỗ trợ.
-6. **Tránh trường dư thừa:** không đưa `tenantId`, `userId`, API key hoặc dữ liệu lấy được từ context xác thực vào schema.
-7. **Giữ schema đồng bộ với parser:** mọi field được công bố phải có quy tắc xử lý trong callback; mọi field callback dùng phải được mô tả.
-8. **Kiểm tra tương thích provider:** một số model/API hỗ trợ JSON Schema ở mức khác nhau; schema quá phức tạp có thể bị từ chối.
+1. **Unique and meaningful tool names:** use a verb and noun, such as `lookupInventory`, `cancelOrder`, `searchCustomers`.
+2. **Description clearly states purpose:** explain what the tool does, when to call it, and important limitations.
+3. **Specific input field names:** prefer `customerId`, `fromDate`, `warehouseCode` over `value`, `type`, or `arg1`.
+4. **Minimal but accurate required fields:** require only truly necessary fields; the model should not have to fabricate values for unavailable data.
+5. **Type and domain constraints:** use `enum`, `pattern`, `minimum`, `maximum`, `items` when supported by the provider.
+6. **Avoid redundant fields:** do not include `tenantId`, `userId`, API keys, or data obtainable from the authenticated context in the schema.
+7. **Keep schema in sync with parser:** every advertised field must have handling rules in the callback; every field used by the callback must be documented.
+8. **Check provider compatibility:** models/APIs support JSON Schema to varying degrees; overly complex schemas may be rejected.
 
-Nếu schema thay đổi theo phiên bản API, nên quản lý như một hợp đồng có version. Khi đổi tên trường, kiểu dữ liệu hoặc ý nghĩa của trường, cần cập nhật parser, kiểm thử và mô tả công cụ cùng lúc.
+If a schema changes across API versions, manage it like a versioned contract. When renaming a field, changing a data type, or altering a field's meaning, update the parser, tests, and tool description together.
 
-## Xác thực đầu vào và bảo vệ service
+## Validating Input and Protecting the Service
 
-JSON Schema không thay thế xác thực runtime. Callback cần kiểm tra:
+JSON Schema does not replace runtime validation. The callback must check:
 
-- JSON có hợp lệ và root có phải object hay không.
-- Các trường required có mặt và đúng kiểu không.
-- Giá trị có đúng định dạng, giới hạn và tập lựa chọn không.
-- Có thuộc tính ngoài schema không, nếu hợp đồng cấm thuộc tính bổ sung.
-- Tài nguyên có tồn tại và nằm trong phạm vi người dùng/tenant được phép không.
-- Thao tác có cần xác nhận, idempotency, timeout hoặc audit không.
+- Whether the JSON is valid and the root is an object.
+- Whether required fields are present and have the right types.
+- Whether values match the expected format, limits, and allowed choices.
+- Whether undeclared properties are present, if the contract forbids additional properties.
+- Whether the resource exists and falls within the user/tenant's permitted scope.
+- Whether the operation requires confirmation, idempotency, timeouts, or auditing.
 
-Thông tin xác thực như principal và tenant nên được truyền qua cơ chế context của ứng dụng, không yêu cầu mô hình tạo ra. Nếu callback cần `ToolContext`, có thể override `call(String toolInput, ToolContext toolContext)` để nhận context và chuyển thông tin tin cậy đến service. Không ghi token hoặc credential vào log và không đưa chúng vào kết quả trả lại mô hình.
+Authentication information such as principal and tenant should be passed via the application's context mechanism rather than asking the model to generate it. If the callback needs `ToolContext`, override `call(String toolInput, ToolContext toolContext)` to receive the context and forward trusted information to the service. Do not log tokens or credentials and never include them in results returned to the model.
 
-## Kiểm thử ToolDefinition và callback
+## Testing ToolDefinition and the Callback
 
-Nên kiểm tra schema và hành vi thực thi độc lập trước khi chạy integration với model thật.
+Test the schema and execution behavior independently before running integration tests with a real model.
 
-### Kiểm tra ToolDefinition
+### Testing ToolDefinition
 
 ```java
 ToolDefinition definition = inventoryLookupTool.getToolDefinition();
@@ -334,9 +334,9 @@ assertThat(definition.inputSchema()).contains("\"required\": [\"sku\"]");
 assertThat(definition.inputSchema()).contains("warehouseCode");
 ```
 
-Ngoài kiểm tra chuỗi, nên parse schema bằng thư viện JSON và dùng JSON Schema validator tương thích dialect/schema mà provider yêu cầu để xác nhận các ví dụ hợp lệ và không hợp lệ.
+In addition to string assertions, parse the schema with a JSON library and use a JSON Schema validator compatible with the dialect/schema required by your provider to verify valid and invalid examples.
 
-### Kiểm tra callback
+### Testing the Callback
 
 ```java
 String result = inventoryLookupTool.call("""
@@ -347,46 +347,46 @@ assertThat(result).contains("SKU-100");
 verify(inventoryService).findStock("SKU-100", "HN-01");
 ```
 
-Các ca kiểm thử quan trọng:
+Important test cases:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| JSON hợp lệ với `sku` | Callback gọi service với SKU đúng. |
-| Bỏ qua `warehouseCode` | Callback chuyển `null` để service dùng kho mặc định theo hợp đồng. |
-| Thiếu `sku` | Callback từ chối trước khi gọi service. |
-| `sku` sai kiểu hoặc sai định dạng | Callback từ chối đầu vào. |
-| JSON không phải object hoặc JSON sai cú pháp | Callback trả lỗi đầu vào có kiểm soát. |
-| Có thuộc tính ngoài schema | Callback từ chối trường không được hỗ trợ. |
-| Service timeout hoặc không tìm thấy dữ liệu | Lỗi được xử lý theo hợp đồng ứng dụng, không lộ stack trace. |
-| Người dùng không có quyền truy cập kho | Service từ chối dù JSON hợp lệ. |
+| Valid JSON with `sku` | Callback invokes service with the correct SKU. |
+| `warehouseCode` omitted | Callback passes `null` so the service uses the default warehouse per contract. |
+| Missing `sku` | Callback rejects before calling the service. |
+| `sku` wrong type or invalid format | Callback rejects the input. |
+| Non-object JSON or malformed JSON | Callback returns a controlled input error. |
+| Extra property outside schema | Callback rejects the unsupported property. |
+| Service timeout or data not found | Error is handled per application contract without leaking stack traces. |
+| User lacks permission for warehouse | Service rejects even when JSON is valid. |
 
-Integration test với model thật hoặc model giả có thể xác nhận provider nhận schema và tạo tool call đúng. Tuy nhiên, unit test của callback vẫn cần thiết vì logic xác thực và quyền phải đúng ngay cả khi không có mô hình tham gia.
+Integration tests with a real or mock model can confirm the provider accepts the schema and generates valid tool calls. However, unit tests on the callback remain essential because validation and authorization logic must be correct even without a model involved.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Mô hình không gọi công cụ | Tên/mô tả không rõ hoặc công cụ không được gắn vào request | Cải thiện description, kiểm tra `.toolCallbacks(...)` và khả năng tool calling của model. |
-| Provider từ chối schema | Dùng từ khóa hoặc cấu trúc không được endpoint hỗ trợ | Kiểm tra dialect và giới hạn schema của provider; giản lược schema nếu cần. |
-| Mô hình gửi field sai tên | Schema và parser không đồng bộ hoặc tên field mơ hồ | Dùng một tên chuẩn trong schema, ví dụ và parser; kiểm thử JSON thực tế. |
-| Callback không tìm thấy | `name` không khớp tên tool call hoặc trùng với callback khác | Bảo đảm tên duy nhất trong tập công cụ và giữ tên ổn định. |
-| JSON hợp lệ nhưng service vẫn nhận dữ liệu sai | Chỉ dựa vào schema, thiếu kiểm tra runtime | Xác thực kiểu, định dạng, giới hạn và quy tắc miền trong callback/service. |
-| Kết quả không được mô hình hiểu | Output quá lớn, thiếu cấu trúc hoặc chứa dữ liệu không cần thiết | Trả DTO/JSON tối thiểu với trường và trạng thái rõ ràng. |
+| Model does not call the tool | Unclear name/description or tool not attached to request | Improve description, verify `.toolCallbacks(...)` and model tool-calling capability. |
+| Provider rejects schema | Using keywords or structures unsupported by the endpoint | Check the provider's JSON Schema dialect and limits; simplify the schema if needed. |
+| Model sends wrong field names | Schema and parser out of sync or ambiguous field names | Use one canonical name in schema, examples, and parser; test with actual JSON. |
+| Callback not found | `name` does not match tool call name or collides with another callback | Ensure unique names in the tool set and keep names stable. |
+| Valid JSON still passes bad data to service | Relying solely on schema without runtime checks | Validate types, formats, limits, and domain rules in callback/service. |
+| Result not understood by model | Output too large, unstructured, or full of unnecessary data | Return minimal DTO/JSON with clear fields and status. |
 
-## Quy trình triển khai
+## Implementation Workflow
 
-1. Xác định hợp đồng input mà mô hình cần nhìn thấy.
-2. Viết JSON Schema và kiểm tra tính hợp lệ độc lập.
-3. Tạo `ToolDefinition` với tên, mô tả và schema.
-4. Triển khai `ToolCallback` để parse, xác thực và gọi service.
-5. Đăng ký callback theo phạm vi request phù hợp bằng `.toolCallbacks(...)`.
-6. Kiểm thử schema, dữ liệu hợp lệ/không hợp lệ, lỗi service và quyền truy cập.
-7. Chạy integration test với model/provider mục tiêu để xác nhận schema được chấp nhận và mô hình gọi đúng công cụ.
-8. Theo dõi lỗi, thời gian thực thi và kết quả callback trong môi trường vận hành.
+1. Define the input contract that the model needs to see.
+2. Write the JSON Schema and validate it independently.
+3. Create `ToolDefinition` with name, description, and schema.
+4. Implement `ToolCallback` to parse, validate, and invoke the service.
+5. Register the callback at the appropriate request scope using `.toolCallbacks(...)`.
+6. Test the schema, valid/invalid inputs, service errors, and access permissions.
+7. Run integration tests with the target model/provider to confirm the schema is accepted and the model calls the tool correctly.
+8. Monitor errors, execution duration, and callback results in production.
 
-Khi tách riêng định nghĩa và thực thi, ứng dụng có thể thay đổi JSON Schema mà không phải thay đổi toàn bộ cấu trúc service, miễn là callback tiếp tục đáp ứng hợp đồng mới. `ToolDefinition` giúp mô hình hiểu cách gọi; `ToolCallback` và service bảo đảm lời gọi được kiểm tra và thực hiện đúng trong ứng dụng.
+By separating definition from execution, the application can evolve the JSON Schema without rewriting the entire service structure, as long as the callback continues to satisfy the new contract. `ToolDefinition` helps the model understand how to call the tool; `ToolCallback` and the service ensure the call is validated and executed properly in the application.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI 1.0.x API — ToolDefinition](https://docs.spring.io/spring-ai/docs/1.0.x/api/org/springframework/ai/tool/definition/ToolDefinition.html)

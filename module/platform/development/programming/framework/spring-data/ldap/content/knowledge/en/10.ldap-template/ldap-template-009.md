@@ -1,43 +1,43 @@
-# Lựa chọn Template hay Repository theo mức kiểm soát cần thiết
+# Choosing Template or Repository Based on Needed Control
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java có thể thao tác với directory bằng hai cách phổ biến: **Spring Data LDAP repository** và **Spring LDAP LdapTemplate**. Cả hai đều giúp làm việc với entry, DN, objectClass và thuộc tính LDAP, nhưng chúng giải quyết những mức nhu cầu khác nhau.
+In **SPRING_DATA_LDAP**, Java applications can interact with a directory in two common ways: **Spring Data LDAP repositories** and **Spring LDAP's LdapTemplate**. Both help work with entries, DNs, objectClasses, and LDAP attributes, yet they address different levels of need.
 
-**Repository** phù hợp khi nghiệp vụ xoay quanh một loại entry đã được ánh xạ thành Java object và các thao tác CRUD/truy vấn thông dụng. **LdapTemplate** phù hợp khi cần kiểm soát trực tiếp search base, scope, projection, filter, modification, rename hoặc các chi tiết của LDAP operation.
+**Repositories** fit when business logic revolves around a mapped Java entry type and standard CRUD/finder operations. **LdapTemplate** fits when you need direct control over search base, scope, projection, filters, modifications, renames, or low-level LDAP operation details.
 
-Bài thuộc chương **LdapTemplate**, tập trung vào cách lựa chọn theo mức kiểm soát cần thiết. Thay vì chỉ ghi nhớ định nghĩa, bạn sẽ xem cùng một use case tìm user bằng hai cách, sau đó mở rộng sang các tình huống cần Template.
+This lesson in the **LdapTemplate** chapter focuses on choosing according to the level of control required. Instead of only memorizing definitions, you will see the same user-lookup use case implemented both ways, then extend into scenarios where Template is needed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của **LdapRepository** và **LdapTemplate**.
-- Chọn repository cho CRUD và finder đơn giản dựa trên ODM entity.
-- Chọn Template khi cần filter phức tạp, search scope, projection, thuộc tính nhiều giá trị hoặc operation đặc thù.
-- Hiểu **@Entry, @Id Name, @Attribute** và mối quan hệ giữa DN với ContextSource base.
-- Viết cùng một truy vấn theo repository và LdapQueryBuilder.
-- Thực hiện lookup, search, modify, rename và delete bằng LdapTemplate.
-- Kết hợp Repository và Template trong cùng application mà không nhân đôi business logic.
-- Đánh giá bảo mật, hiệu năng, khả năng kiểm thử và giới hạn transaction trước khi chọn cách triển khai.
+- Distinguish the roles of **LdapRepository** and **LdapTemplate**.
+- Choose repositories for simple CRUD and finders backed by ODM entities.
+- Choose Template when you need complex filters, search scopes, projections, multi-valued attributes, or specialized operations.
+- Understand **@Entry, @Id Name, @Attribute** and the relationship between DNs and ContextSource base.
+- Write the same query using a repository and using LdapQueryBuilder.
+- Perform lookup, search, modify, rename, and delete with LdapTemplate.
+- Combine Repository and Template in the same application without duplicating business logic.
+- Evaluate security, performance, testability, and transaction boundaries before choosing an implementation approach.
 
-## 1. Quyết định nhanh: chọn công cụ theo use case
+## 1. Quick Decision: Choosing the Tool by Use Case
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Usually Appropriate Choice | Reason |
 | --- | --- | --- |
-| CRUD entry theo mô hình Java đã ổn định | **LdapRepository** | API CRUD rõ ràng, ít mã lặp |
-| Tìm user theo một thuộc tính như uid hoặc sn | **Repository finder** | Derived query dễ đọc |
-| Đọc một entry theo DN đã biết | Cả hai | Repository findById; Template lookup |
-| Filter kết hợp nhiều điều kiện | **Repository hoặc LdapTemplate** | LdapRepository có thể nhận LdapQuery; Template phù hợp khi cần kiểm soát search/mapping sâu hơn |
-| Chỉ lấy một số thuộc tính để tạo projection | **LdapTemplate** | Kiểm soát attributes được trả về |
-| Đọc thuộc tính đa trị hoặc binary | Thường **LdapTemplate** | Làm việc trực tiếp với Attributes/DirContextOperations |
-| Sửa một vài thuộc tính theo LDAP Modify | **LdapTemplate** | Chọn ADD/REMOVE/REPLACE rõ ràng |
-| Rename hoặc move entry theo DN | **LdapTemplate** | Có operation rename(oldDn, newDn) |
-| Dùng LDAP control, paging hoặc thao tác provider-specific | **LdapTemplate** hoặc API chuyên biệt | Cần quyền điều khiển LDAP operation |
-| Mô hình hóa nhiều use case CRUD đơn giản | **Repository** | Tập trung vào entity và finder |
-| Cần truy vấn linh hoạt nhưng vẫn giữ ODM | **Kết hợp cả hai** | Repository cho luồng phổ thông, Template cho luồng đặc biệt |
+| Entry CRUD on a stable Java model | **LdapRepository** | Clear CRUD API with minimal boilerplate |
+| Find users by an attribute such as uid or sn | **Repository finder** | Readable derived queries |
+| Read an entry by a known DN | Both | Repository `findById`; Template `lookup` |
+| Multi-condition combined filters | **Repository or LdapTemplate** | LdapRepository can accept `LdapQuery`; Template fits deeper search/mapping control |
+| Fetch only specific attributes as a projection | **LdapTemplate** | Controls returned attributes |
+| Read multi-valued or binary attributes | Usually **LdapTemplate** | Works directly with `Attributes`/`DirContextOperations` |
+| Modify specific attributes via LDAP Modify | **LdapTemplate** | Explicitly chooses ADD/REMOVE/REPLACE |
+| Rename or move an entry by DN | **LdapTemplate** | Provides `rename(oldDn, newDn)` |
+| Use LDAP controls, paging, or provider-specific operations | **LdapTemplate** or specialized APIs | Needs direct control over LDAP operations |
+| Model many simple CRUD use cases | **Repository** | Focuses on entities and finders |
+| Need flexible queries while retaining ODM | **Combine both** | Repository for standard flows, Template for specialized flows |
 
-**Quy tắc thực dụng:** bắt đầu từ repository khi mô hình entry và truy vấn đơn giản đã diễn đạt đủ use case. Chuyển sang Template khi yêu cầu cần điều khiển rõ operation hoặc dữ liệu trả về. Không chọn Template chỉ vì nó có nhiều API hơn; mỗi đoạn code vẫn cần đúng base DN, filter, ACL và schema.
+**Pragmatic rule:** start with a repository when the entry model and simple queries express the use case cleanly. Switch to Template when requirements call for explicit control over operations or returned data. Never pick Template merely because it exposes more methods; every piece of code still requires the right base DN, filter, ACLs, and schema.
 
-## 2. Hai lớp abstraction làm việc ở đâu?
+## 2. Where Do the Two Abstraction Layers Operate?
 
 ~~~mermaid
 flowchart TD
@@ -50,30 +50,30 @@ flowchart TD
     SOURCE --> SERVER["LDAP directory<br/>entries, DN, schema, ACL"]
 ~~~
 
-**LdapRepository** cung cấp abstraction theo entity và repository contract. Entity được ánh xạ bằng Spring LDAP ODM, thường dùng @Entry, @Id và @Attribute. Các finder method giúp biểu đạt truy vấn phổ biến theo property.
+**LdapRepository** provides an entity- and repository-contract abstraction. Entities are mapped via Spring LDAP ODM, typically using `@Entry`, `@Id`, and `@Attribute`. Finder methods express common property-based queries.
 
-**LdapTemplate** cung cấp abstraction thao tác LDAP ở mức thấp hơn. Bạn chọn search base, scope, attributes, filter, mapper và loại modification. Template cũng hỗ trợ các operation như lookup, bind, unbind, modifyAttributes và rename.
+**LdapTemplate** provides a lower-level LDAP operation abstraction. You specify search base, scope, attributes, filter, mapper, and modification types. Template also supports operations such as `lookup`, `bind`, `unbind`, `modifyAttributes`, and `rename`.
 
-Cả hai đều cần cấu hình kết nối directory thông qua **ContextSource**. Chúng không thay thế schema, ACL, naming context hoặc chính sách bảo mật do LDAP server quản lý.
+Both rely on directory connection configuration through **ContextSource**. Neither replaces schema, ACLs, naming contexts, or security policies enforced by the LDAP server.
 
-### 2.1. Repository không phải JPA repository
+### 2.1. A Repository Is Not a JPA Repository
 
-Tên gọi repository có thể khiến bạn liên tưởng đến JPA, nhưng LDAP là directory phân cấp:
+The name repository may remind you of JPA, but LDAP is a hierarchical directory:
 
-- **DN** xác định vị trí entry trong cây; không phải khóa số tự tăng.
-- **objectClass** và schema quyết định các attribute bắt buộc/được phép.
-- Không có mô hình quan hệ và join như JPA.
-- Built-in LdapRepository dùng một generic type cho entity và mặc định ID là javax.naming.Name; DN là ID theo mô hình ODM.
-- Spring Data LDAP repository không hỗ trợ paging và sorting theo đặc thù giao thức LDAP.
-- Không nên giả định có persistence context, dirty checking hoặc cascade như ORM quan hệ.
-- Thay đổi Java object trong bộ nhớ không tự ghi về LDAP; phải gọi operation lưu tương ứng.
-- Giao dịch nhiều entry không tự trở thành một transaction ACID chỉ vì code chạy trong @Transactional.
+- **DN** defines the entry's position in the tree; it is not an auto-incrementing numeric key.
+- **objectClass** and schemas govern required and allowed attributes.
+- There is no relational model or joins like JPA.
+- Built-in `LdapRepository` takes a single entity generic type and defaults ID to `javax.naming.Name`; DN serves as the ID in ODM.
+- Spring Data LDAP repositories do not support paging and sorting due to LDAP protocol characteristics.
+- Do not assume a persistence context, dirty checking, or cascading like a relational ORM.
+- Mutating a Java object in memory does not automatically write back to LDAP; you must invoke the corresponding save operation.
+- Multi-entry operations do not become an ACID transaction simply by running inside `@Transactional`.
 
-Repository giúp code gọn hơn, nhưng không biến LDAP thành relational database.
+Repositories make code cleaner, but they do not turn LDAP into a relational database.
 
-## 3. Cấu hình chung và mô hình entry
+## 3. Shared Configuration and Entry Model
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~groovy
 dependencies {
@@ -82,7 +82,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ cấu hình ContextSource qua Spring Boot:
+Example ContextSource configuration in Spring Boot:
 
 ~~~yaml
 spring:
@@ -93,9 +93,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Giữ secret trong secret manager hoặc cơ chế cấp secret của môi trường. JVM phải xác minh certificate chain và hostname; không tắt TLS validation để vượt lỗi kết nối.
+Keep secrets in a secret manager or environment secret mechanism. The JVM must validate the certificate chain and hostname; never disable TLS validation to bypass connection errors.
 
-Kích hoạt quét repository bằng cấu hình Java nếu ứng dụng chưa bật sẵn:
+Enable repository scanning via Java configuration if not already enabled:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -107,11 +107,11 @@ public class LdapRepositoryConfiguration {
 }
 ~~~
 
-Đồng thời bảo đảm ứng dụng có ContextSource/LdapTemplate bean tương ứng. Khi dùng Spring Boot auto-configuration, kiểm tra bean đã được tạo theo cấu hình; với nhiều directory hoặc nhiều Template, khai báo và gắn repository với đúng Template bằng thuộc tính ldapTemplateRef của @EnableLdapRepositories.
+Also ensure the application has the appropriate ContextSource/LdapTemplate beans. When using Spring Boot auto-configuration, verify beans are created as configured; with multiple directories or multiple Templates, declare and bind repositories to the right Template using the `ldapTemplateRef` attribute of `@EnableLdapRepositories`.
 
-### 3.1. Ánh xạ một người dùng bằng ODM
+### 3.1. Mapping a User with ODM
 
-Giả sử entry:
+Suppose the entry is:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -173,17 +173,17 @@ public class PersonEntry {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **@Entry** khai báo base và objectClass dùng để ánh xạ loại entry.
-- **@Id Name dn** giữ DN của entry.
-- **@Attribute** ánh xạ property Java sang attribute LDAP tương ứng.
+- **@Entry** declares the base and objectClasses used to map this entry type.
+- **@Id Name dn** holds the entry's DN.
+- **@Attribute** maps a Java property to its corresponding LDAP attribute.
 
-@Entry.base và ContextSource.base phải được phối hợp đúng. DN mà repository/ODM sử dụng phải theo quy ước tương đối/đầy đủ mà cấu hình mapping của ứng dụng yêu cầu; không tự nối suffix dc=example,dc=org hai lần.
+`@Entry.base` and `ContextSource.base` must align properly. The DN used by repositories/ODM must follow the relative/full convention expected by the application's mapping configuration; never append the `dc=example,dc=org` suffix twice.
 
-## 4. Cách 1 — Repository cho CRUD và finder đơn giản
+## 4. Approach 1 — Repository for Simple CRUD and Finders
 
-Khai báo repository:
+Declare the repository:
 
 ~~~java
 package org.example.directory.persistence;
@@ -200,20 +200,20 @@ public interface PersonRepository
 }
 ~~~
 
-Các finder trên biểu đạt điều kiện theo property của entity. Repository giúp caller không phải tự viết ContextMapper hoặc xử lý Attributes cho mỗi truy vấn thông thường. Khi cần một filter cụ thể hơn nhưng vẫn muốn nhận ODM entity, LdapRepository còn có các phương thức nhận LdapQuery như findAll(query) và findOne(query).
+These finders express criteria based on entity properties. Repositories save callers from writing `ContextMapper` or handling `Attributes` for every routine query. When a more specific filter is needed while still returning ODM entities, `LdapRepository` also provides methods accepting `LdapQuery` such as `findAll(query)` and `findOne(query)`.
 
-### 4.1. Đọc theo DN
+### 4.1. Reading by DN
 
-Khi đã có ID/DN theo đúng quy ước ODM:
+When you already have an ID/DN following ODM conventions:
 
 ~~~java
 PersonEntry person = personRepository.findById(dn)
         .orElseThrow(UserNotFoundException::new);
 ~~~
 
-findById dùng DN làm định danh entry. Nó không tìm theo uid trừ khi uid chính là DN mà bạn truyền vào, điều này thường không đúng.
+`findById` uses the DN as the entry identifier. It does not search by `uid` unless `uid` happens to be the DN you pass in, which is usually not the case.
 
-### 4.2. Tìm theo thuộc tính
+### 4.2. Searching by Attribute
 
 ~~~java
 List<PersonEntry> matches = personRepository.findByUid("an");
@@ -228,44 +228,44 @@ if (matches.size() != 1) {
 PersonEntry person = matches.get(0);
 ~~~
 
-Không gọi get(0) mà bỏ qua uniqueness. LDAP schema không mặc định bảo đảm uid duy nhất trên toàn directory; quy tắc này còn phụ thuộc search base, tenant, naming context và policy.
+Never call `get(0)` while ignoring uniqueness. LDAP schemas do not guarantee `uid` is unique across the whole directory by default; uniqueness also depends on search base, tenant, naming context, and policy.
 
-### 4.3. Ghi và xóa entry
+### 4.3. Writing and Deleting Entries
 
-Repository có thể dùng cho các thao tác CRUD thông dụng:
+Repositories can handle standard CRUD operations:
 
 ~~~java
-// Tạo hoặc lưu entity theo semantics của repository/ODM
-// person là PersonEntry đã được tạo, gán DN và validate theo schema.
+// Create or save entity per repository/ODM semantics
+// person is a PersonEntry already created, assigned a DN, and schema-validated.
 PersonEntry saved = personRepository.save(person);
 
-// Đọc lại theo DN
+// Read back by DN
 PersonEntry loaded = personRepository.findById(saved.getDn())
         .orElseThrow(UserNotFoundException::new);
 
-// Xóa entry đã xác định
+// Delete the identified entry
 personRepository.delete(loaded);
 ~~~
 
-Đảm bảo entity có DN hợp lệ và các thuộc tính đáp ứng schema server, ví dụ inetOrgPerson cần cn và sn. Hành vi lưu một entry đã tồn tại, bind/rebind và xử lý xung đột phụ thuộc implementation/version và trạng thái DN; hãy kiểm thử rõ create/update/conflict với server đích.
+Ensure the entity has a valid DN and attributes satisfying the server schema—for example, `inetOrgPerson` requires `cn` and `sn`. Behavior when saving an existing entry, bind/rebind, and conflict handling depend on implementation/version and DN state; test create/update/conflict explicitly against the target server.
 
-**Repository không cung cấp dirty checking.** Sau khi sửa field trên loaded, thay đổi chỉ nằm trong object Java cho đến khi bạn gọi save hoặc một operation ghi rõ ràng. Không giả định chỉ cần mutate entity là LDAP tự cập nhật.
+**Repositories do not provide dirty checking.** After mutating a field on `loaded`, changes exist only on the Java object until you invoke `save` or an explicit write operation. Never assume mutating an entity automatically updates LDAP.
 
-### 4.4. Khi repository là lựa chọn tốt
+### 4.4. When Repository Is a Good Fit
 
-Chọn repository nếu:
+Choose a repository when:
 
-- Mỗi use case làm việc với một loại entry đã có ODM mapping.
-- CRUD là thao tác chính.
-- Finder dựa trên một số property ổn định và dễ đọc.
-- Ứng dụng không cần tùy chỉnh nhiều LDAP control hoặc response projection.
-- Bạn muốn service tập trung vào nghiệp vụ thay vì chi tiết JNDI.
+- Each use case operates on an entry type with an existing ODM mapping.
+- CRUD is the primary workload.
+- Finders rely on a few stable, readable properties.
+- The application does not need extensive LDAP control or response-projection customization.
+- You want services focused on business logic rather than JNDI details.
 
-## 5. Cách 2 — LdapTemplate cho truy vấn cần kiểm soát
+## 5. Approach 2 — LdapTemplate for Queries Needing Control
 
-Khi cần kiểm soát search base, scope, filter và danh sách attribute trả về, dùng **LdapQueryBuilder** cùng **LdapTemplate**.
+When you need to control search base, scope, filter, and returned attribute list, use **LdapQueryBuilder** with **LdapTemplate**.
 
-### 5.1. Tìm cùng user theo uid
+### 5.1. Finding the Same User by uid
 
 ~~~java
 package org.example.directory.service;
@@ -289,7 +289,7 @@ public class PersonSearchService {
 
     public List<PersonSummary> findByUid(String uid) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
         return ldapTemplate.search(
@@ -314,32 +314,32 @@ public class PersonSearchService {
 }
 ~~~
 
-Truy vấn có các phần rõ ràng:
+The query has clear parts:
 
-- **base("ou=people")**: search base tương đối với base của ContextSource.
-- **searchScope(SUBTREE)**: tìm trong nhánh people và các OU con.
-- **attributes("uid", "cn")**: chỉ yêu cầu projection cần thiết.
-- **countLimit** và **timeLimit**: giới hạn tài nguyên cho truy vấn.
-- **where(...).and(...)**: xây filter bằng query builder, không nối chuỗi input vào raw filter.
-- **ContextMapper**: chuyển mỗi kết quả sang projection Java mong muốn.
+- **base("ou=people")**: search base relative to the ContextSource base.
+- **searchScope(SUBTREE)**: searches inside the `people` branch and child OUs.
+- **attributes("uid", "cn")**: requests only the projection needed.
+- **countLimit** and **timeLimit**: resource limits for the query.
+- **where(...).and(...)**: builds the filter via the query builder without concatenating input into a raw filter.
+- **ContextMapper**: transforms each result into the desired Java projection.
 
-### 5.2. So sánh hai cách tìm cùng một user
+### 5.2. Comparing Both Ways to Find the Same User
 
-| Tiêu chí | Repository | LdapTemplate |
+| Criterion | Repository | LdapTemplate |
 | --- | --- | --- |
-| Điều kiện tìm | findByUid(uid) | where("uid").is(uid) |
-| Base DN | Theo ODM/repository mapping | Chỉ định rõ bằng .base(...) |
-| Scope | Theo semantics finder/repository | Chọn OBJECT/ONELEVEL/SUBTREE |
-| Projection | Trả entity ODM đã map | Chỉ định attribute và mapper |
-| Kiểu kết quả | PersonEntry | DTO/projection tùy chọn |
-| Mã lặp | Ít | Nhiều hơn, nhưng kiểm soát cao |
-| Filter phức tạp | Finder hoặc findAll/findOne với LdapQuery; trả entity ODM | Query builder với mapper/projection tùy ý |
+| Search condition | `findByUid(uid)` | `where("uid").is(uid)` |
+| Base DN | Per ODM/repository mapping | Explicitly set via `.base(...)` |
+| Scope | Per finder/repository semantics | Choose `OBJECT`/`ONELEVEL`/`SUBTREE` |
+| Projection | Returns mapped ODM entity | Specify attributes and mapper |
+| Return type | `PersonEntry` | Custom DTO/projection |
+| Boilerplate | Low | More verbose, higher control |
+| Complex filters | Finder or `findAll`/`findOne` with `LdapQuery`; returns ODM entity | Query builder with arbitrary mapper/projection |
 
-Nếu chỉ cần tìm uid và trả entity, repository thường dễ bảo trì hơn. Nếu chỉ cần uid và cn, không cần toàn bộ entity, hoặc cần scope khác, Template thường diễn đạt chính xác hơn.
+If you only need to look up `uid` and return an entity, a repository is usually easier to maintain. If you only need `uid` and `cn` without the entire entity, or need a specific scope, Template usually expresses it more accurately.
 
-### 5.3. Dùng LdapQuery với Repository khi vẫn muốn trả ODM entity
+### 5.3. Using LdapQuery with a Repository When You Still Want ODM Entities
 
-Không phải filter có nhiều điều kiện nào cũng bắt buộc chuyển sang Template. Nếu kết quả vẫn là entity ODM, có thể tạo LdapQuery rồi đưa vào repository:
+Not every multi-condition filter forces you to switch to Template. If the output is still an ODM entity, you can build an `LdapQuery` and pass it to the repository:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -354,22 +354,22 @@ LdapQuery ldapQuery = query()
 List<PersonEntry> matches = personRepository.findAll(ldapQuery);
 ~~~
 
-Nếu nghiệp vụ yêu cầu đúng một entry:
+If business logic requires exactly one entry:
 
 ~~~java
 PersonEntry person = personRepository.findOne(ldapQuery)
         .orElseThrow(UserNotFoundException::new);
 ~~~
 
-findOne trả Optional và ném lỗi nếu có nhiều hơn một kết quả. Dùng nó khi uniqueness là một invariant của use case; nếu cần xử lý riêng 0/1/nhiều kết quả, dùng findAll và kiểm tra số lượng như phần 4.2.
+`findOne` returns `Optional` and throws an exception if more than one result matches. Use it when uniqueness is a use-case invariant; if you need custom handling for 0/1/many results, call `findAll` and inspect the count as in section 4.2.
 
-Repository vẫn trả entity theo ODM mapping. Chọn Template khi bạn cần projection tùy chỉnh, ContextMapper/AttributesMapper, thao tác trực tiếp với Attributes hoặc LDAP control/processor.
+Repositories still return entities via ODM mapping. Choose Template when you need custom projections, `ContextMapper`/`AttributesMapper`, direct `Attributes` manipulation, or LDAP controls/processors.
 
-## 6. Khi nào cần LdapTemplate thay repository?
+## 6. When Do You Need LdapTemplate Instead of a Repository?
 
-### 6.1. Filter nhiều điều kiện
+### 6.1. Multi-Condition Filters
 
-Ví dụ tìm người dùng có objectClass phù hợp, uid bằng một giá trị và mail thuộc domain công ty:
+For example, finding users matching an objectClass, a specific `uid`, and a company email domain:
 
 ~~~java
 List<PersonSearchService.PersonSummary> results = ldapTemplate.search(
@@ -387,11 +387,11 @@ List<PersonSearchService.PersonSummary> results = ldapTemplate.search(
         });
 ~~~
 
-Query builder xử lý escaping **giá trị filter** theo cú pháp LDAP filter. Nếu tên attribute hoặc operator được chọn động, phải dùng allowlist; không cho caller truyền tên attribute hoặc biểu thức filter tùy ý.
+The query builder escapes **filter values** per LDAP filter syntax. If attribute names or operators are selected dynamically, enforce an allowlist; never let callers pass arbitrary attribute names or raw filter expressions.
 
-### 6.2. Khác biệt giữa OBJECT, ONELEVEL và SUBTREE
+### 6.2. Differences Between OBJECT, ONELEVEL, and SUBTREE
 
-Với cây:
+Given the tree:
 
 ~~~text
 dc=example,dc=org
@@ -402,27 +402,27 @@ dc=example,dc=org
         └── uid=chi
 ~~~
 
-| Scope | Kết quả khi base là ou=people |
+| Scope | Result When Base Is `ou=people` |
 | --- | --- |
-| **OBJECT** | Chỉ entry ou=people |
-| **ONELEVEL** | Các entry con trực tiếp: An, Binh và OU contractors |
-| **SUBTREE** | Toàn bộ descendants, gồm cả Chi trong contractors |
+| **OBJECT** | Only the `ou=people` entry |
+| **ONELEVEL** | Direct child entries: An, Binh, and OU `contractors` |
+| **SUBTREE** | All descendants, including Chi inside `contractors` |
 
-Chọn scope là một phần của hợp đồng truy vấn. ONELEVEL có thể bỏ sót người dùng trong OU lồng nhau; SUBTREE trên suffix rộng có thể tìm cả service account hoặc nhóm ngoài use case.
+Choosing scope is part of the query contract. `ONELEVEL` can miss users in nested OUs; `SUBTREE` on a broad suffix may include service accounts or groups outside the use case.
 
-### 6.3. Projection để giảm dữ liệu
+### 6.3. Projections to Reduce Data
 
-Repository trả ODM entity theo mapping. Với một endpoint chỉ cần username và display name, Template có thể yêu cầu đúng hai attribute:
+Repositories return ODM entities according to mapping. For an endpoint needing only username and display name, Template can request just those two attributes:
 
 ~~~java
 .attributes("uid", "cn")
 ~~~
 
-Projection giúp giảm dữ liệu truyền qua network và tránh vô tình tải những attribute không cần thiết. Nó không thay thế ACL: service account vẫn cần quyền phù hợp và response API vẫn phải qua DTO/authorization.
+Projections reduce network payload and avoid fetching unnecessary attributes. They do not replace ACLs: the service account still needs appropriate permissions and API responses still pass through DTOs and authorization.
 
-### 6.4. Thuộc tính nhiều giá trị
+### 6.4. Multi-Valued Attributes
 
-Một LDAP entry có thể chứa:
+An LDAP entry can contain:
 
 ~~~ldif
 mail: an@example.org
@@ -431,33 +431,33 @@ telephoneNumber: +84-28-5550-0101
 telephoneNumber: +84-90-555-0101
 ~~~
 
-Khi cần giữ đủ giá trị, LdapTemplate cho phép đọc Attributes hoặc DirContextOperations:
+When you need all values, LdapTemplate lets you read `Attributes` or `DirContextOperations`:
 
 ~~~java
 String[] emails = entry.getStringAttributes("mail");
 String[] phones = entry.getStringAttributes("telephoneNumber");
 ~~~
 
-Không ánh xạ một attribute đa trị thành String rồi mặc định chỉ giá trị đầu tiên là giá trị chính. Hãy xác định API/domain cần List hay một primary value theo policy.
+Never map a multi-valued attribute to a single `String` and assume the first value is primary. Define explicitly whether the API/domain needs a `List` or a primary value per policy.
 
-### 6.5. Cần operation LDAP cụ thể
+### 6.5. Needing Specific LDAP Operations
 
-Các use case sau thường phù hợp với Template:
+These use cases usually suit Template:
 
-- Thay một hoặc nhiều attribute bằng modifyAttributes.
-- Thêm/xóa một value của multi-valued attribute.
-- Rename RDN hoặc move entry bằng rename.
-- Bind/unbind entry khi làm việc trực tiếp với Attributes.
-- Lookup và map một tập thuộc tính cụ thể.
-- Dùng control hoặc processor riêng của Spring LDAP.
+- Updating one or more attributes with `modifyAttributes`.
+- Adding/removing a single value on a multi-valued attribute.
+- Renaming an RDN or moving an entry with `rename`.
+- Binding/unbinding entries directly with `Attributes`.
+- Looking up and mapping a specific subset of attributes.
+- Using Spring LDAP controls or custom processors.
 
-## 7. CRUD với LdapTemplate khi cần kiểm soát operation
+## 7. CRUD with LdapTemplate When Operation Control Matters
 
-Repository che bớt phần thao tác directory. Template cho phép bạn chỉ rõ DN, Attributes và LDAP modification.
+Repositories abstract away directory operations. Template lets you explicitly control DN, Attributes, and LDAP modifications.
 
-### 7.1. Tạo entry bằng bind
+### 7.1. Creating an Entry with bind
 
-Ví dụ tạo một người dùng mới:
+Example creating a new user:
 
 ~~~java
 import javax.naming.Name;
@@ -490,11 +490,11 @@ public void createPerson(LdapTemplate ldapTemplate) {
 }
 ~~~
 
-DN trong ví dụ là tương đối với ContextSource base đã cấu hình. Nếu server đã có entry cùng DN, bind sẽ thất bại; không dùng bind như một lệnh ghi đè. Với objectClass inetOrgPerson, các thuộc tính MUST như cn và sn phải có theo schema server.
+The DN in this example is relative to the configured ContextSource base. If an entry already exists at the same DN, `bind` fails; never treat `bind` as an overwrite. With `inetOrgPerson`, MUST attributes such as `cn` and `sn` must be present per the server schema.
 
-### 7.2. Đọc entry bằng lookup
+### 7.2. Reading an Entry with lookup
 
-Khi đã biết DN, lookup đọc đúng entry:
+When the DN is known, `lookup` reads that exact entry:
 
 ~~~java
 import javax.naming.Name;
@@ -513,11 +513,11 @@ public PersonSearchService.PersonSummary lookupPerson(
 }
 ~~~
 
-**lookup** phù hợp khi DN đã biết. Nếu chỉ biết uid hoặc email, cần search để tìm entry/DN trước. Không tự dựng DN từ username nếu RDN không được bảo đảm trùng username.
+**lookup** fits when the DN is known. If you only know `uid` or `email`, search first to locate the entry/DN. Never construct a DN from a username unless the RDN is guaranteed to match the username.
 
-### 7.3. Sửa một attribute bằng Modify
+### 7.3. Updating an Attribute with Modify
 
-Ví dụ thay email:
+Example changing an email:
 
 ~~~java
 import javax.naming.Name;
@@ -537,25 +537,25 @@ public void updateEmail(
 }
 ~~~
 
-Các operation thường dùng:
+Commonly used operations:
 
-| Operation | Ý nghĩa | Tình huống |
+| Operation | Meaning | Scenario |
 | --- | --- | --- |
-| **ADD_ATTRIBUTE** | Thêm attribute hoặc value | Thêm một email vào attribute đa trị |
-| **REMOVE_ATTRIBUTE** | Xóa attribute hoặc một value | Gỡ một số điện thoại cũ |
-| **REPLACE_ATTRIBUTE** | Thay giá trị hiện có bằng giá trị mới | Cập nhật email chính |
+| **ADD_ATTRIBUTE** | Add attribute or value | Add an email to a multi-valued attribute |
+| **REMOVE_ATTRIBUTE** | Remove attribute or a single value | Remove an old phone number |
+| **REPLACE_ATTRIBUTE** | Replace existing values with new value | Update primary email |
 
-Với attribute đa trị, cần xác định rõ muốn thêm một value hay thay toàn bộ tập value. REPLACE có thể xóa các giá trị khác ngoài ý muốn. Schema và server cũng có thể từ chối xóa giá trị cuối cùng của một attribute bắt buộc.
+For multi-valued attributes, explicitly decide whether to add one value or replace the entire value set. `REPLACE` can unintentionally wipe other values. Schemas and servers may also reject removing the last value of a required attribute.
 
-### 7.4. Xóa entry bằng unbind
+### 7.4. Deleting an Entry with unbind
 
 ~~~java
 ldapTemplate.unbind(dn);
 ~~~
 
-Unbind xóa entry theo DN. Server có thể từ chối nếu entry còn children (non-leaf), ACL không cho phép hoặc policy khác ngăn thao tác. Xóa một entry không đồng nghĩa ứng dụng đã xóa các tham chiếu trong database/cache hoặc mọi group trên server khác.
+`unbind` deletes the entry at the DN. The server may reject it if the entry still has children (non-leaf), ACLs disallow it, or another policy blocks deletion. Deleting an entry does not automatically purge references in databases, caches, or groups on other servers.
 
-### 7.5. Rename hoặc move bằng rename
+### 7.5. Renaming or Moving with rename
 
 ~~~java
 Name oldDn = LdapNameBuilder
@@ -571,35 +571,35 @@ Name newDn = LdapNameBuilder
 ldapTemplate.rename(oldDn, newDn);
 ~~~
 
-Rename có thể thay RDN hoặc parent DN theo quy tắc của operation và server. Nó không tự bảo đảm mọi reference, cache hoặc dữ liệu ở hệ thống khác được cập nhật. Trước khi dùng, kiểm tra naming context, quyền, entry đích, children và referential integrity của directory.
+`rename` can change the RDN or parent DN according to operation and server rules. It does not automatically guarantee all references, caches, or data in external systems are updated. Before using it, check naming contexts, permissions, target entry, children, and directory referential integrity.
 
-### 7.6. Tương đương ở repository và Template
+### 7.6. Equivalents in Repository and Template
 
-| Thao tác | Repository | LdapTemplate |
+| Operation | Repository | LdapTemplate |
 | --- | --- | --- |
-| Tạo/lưu entity | save(entity) | bind(dn, object, attributes) |
-| Đọc theo DN | findById(dn) | lookup(dn, mapper) |
-| Tìm theo property | findByUid(uid) | search(query, mapper) |
-| Cập nhật | save(entity) theo ODM semantics | modifyAttributes(dn, changes) |
-| Xóa | delete(entity)/deleteById(dn) | unbind(dn) |
-| Rename/move | Không phải abstraction chính cho use case này | rename(oldDn, newDn) |
+| Create/save entity | `save(entity)` | `bind(dn, object, attributes)` |
+| Read by DN | `findById(dn)` | `lookup(dn, mapper)` |
+| Find by property | `findByUid(uid)` | `search(query, mapper)` |
+| Update | `save(entity)` per ODM semantics | `modifyAttributes(dn, changes)` |
+| Delete | `delete(entity)`/`deleteById(dn)` | `unbind(dn)` |
+| Rename/move | Not the primary abstraction for this case | `rename(oldDn, newDn)` |
 
-Hai cột không phải lúc nào cũng tương đương hoàn toàn về semantics. Repository thao tác trên entity theo mapping; Template biểu diễn operation LDAP cụ thể. Hãy đọc tài liệu phiên bản đang dùng và kiểm thử create/update/delete/conflict trên server đích.
+The two columns are not always semantically identical. Repositories operate on entities via mapping; Template expresses concrete LDAP operations. Read the documentation for your version and test create/update/delete/conflict against the target server.
 
-## 8. Kết hợp Repository và Template trong cùng ứng dụng
+## 8. Combining Repository and Template in the Same Application
 
-Không cần chọn duy nhất một công cụ cho toàn module. Một cách tổ chức thực tế:
+You do not need to pick a single tool for an entire module. A practical organization:
 
-| Layer/use case | Công cụ | Ví dụ |
+| Layer / Use Case | Tool | Example |
 | --- | --- | --- |
-| Hồ sơ người dùng CRUD phổ thông | PersonRepository | Tìm theo uid, đọc entity, lưu thay đổi |
-| Danh sách gọn cho API | LdapTemplate | Chỉ đọc uid/cn và map summary |
-| Tìm kiếm nhiều điều kiện | LdapTemplate | objectClass + uid + trạng thái |
-| Cập nhật email đơn giản | Repository hoặc Template | Chọn theo semantics ODM và yêu cầu field-level update |
-| Sửa một value của group.member | LdapTemplate | ADD/REMOVE một DN |
-| Rename/move user | LdapTemplate | Modify DN rõ ràng |
+| Standard user profile CRUD | `PersonRepository` | Find by uid, read entity, save changes |
+| Lightweight list for API | `LdapTemplate` | Read only `uid`/`cn` and map summary |
+| Multi-condition searches | `LdapTemplate` | `objectClass` + `uid` + status |
+| Simple email update | Repository or Template | Choose per ODM semantics and field-level update needs |
+| Edit one `group.member` value | `LdapTemplate` | ADD/REMOVE a single DN |
+| Rename/move user | `LdapTemplate` | Explicit Modify DN |
 
-Ví dụ service có thể dùng repository để tìm entity, rồi dùng Template cho operation cần kiểm soát:
+For example, a service can use a repository to locate an entity, then use Template for an operation requiring tight control:
 
 ~~~java
 import java.util.List;
@@ -647,57 +647,57 @@ public class DirectoryProfileService {
 }
 ~~~
 
-Repository chịu trách nhiệm tìm entry theo mô hình; Template chịu trách nhiệm sửa đúng attribute. Business rule, authorization, validation và error mapping vẫn thuộc application service.
+The repository handles finding the entry per the domain model; Template handles modifying the exact attribute. Business rules, authorization, validation, and error mapping remain in the application service.
 
-**Tránh hai đường ghi không thống nhất.** Nếu một use case dùng repository.save và use case khác dùng modifyAttributes cho cùng một field, hãy định nghĩa rõ semantics và test để tránh hai luồng ghi đè hoặc làm mất multi-value.
+**Avoid inconsistent dual write paths.** If one use case uses `repository.save` and another uses `modifyAttributes` on the same field, clearly define semantics and test both to avoid overwrites or lost multi-values.
 
-## 9. Cây quyết định khi chọn
+## 9. Decision Tree for Choosing
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu từ use case"] --> B{"Đã có ODM entity ổn định?"}
-    B -->|Chưa| C["Dùng LdapTemplate<br/>lookup/search và mapper"]
-    B -->|Có| D{"CRUD/finder đơn giản đủ dùng?"}
-    D -->|Có| E["Dùng LdapRepository"]
-    D -->|Không| F{"Cần kiểm soát filter, scope,<br/>projection hoặc LDAP operation?"}
-    F -->|Có| G["Dùng LdapTemplate"]
-    F -->|Không| H["Kiểm tra khả năng finder<br/>của repository/version"]
-    E --> I{"Có use case đặc thù?"}
+    A["Start from use case"] --> B{"Stable ODM entity already exists?"}
+    B -->|No| C["Use LdapTemplate<br/>lookup/search and mapper"]
+    B -->|Yes| D{"Simple CRUD/finders sufficient?"}
+    D -->|Yes| E["Use LdapRepository"]
+    D -->|No| F{"Need control over filter, scope,<br/>projection, or LDAP operation?"}
+    F -->|Yes| G["Use LdapTemplate"]
+    F -->|No| H["Check finder capabilities<br/>of repository/version"]
+    E --> I{"Any specialized use cases?"}
     G --> I
     H --> I
-    I -->|Có| J["Kết hợp Repository + Template"]
-    I -->|Không| K["Giữ một abstraction nhất quán"]
+    I -->|Yes| J["Combine Repository + Template"]
+    I -->|No| K["Keep one consistent abstraction"]
 ~~~
 
-Hãy tự hỏi:
+Ask yourself:
 
-1. Kết quả cần là entity đầy đủ hay projection nhỏ?
-2. Search base và scope có cố định theo ODM mapping không?
-3. Finder đơn giản có diễn đạt đủ điều kiện không?
-4. Có cần sửa một attribute/value cụ thể mà không ghi lại cả entity không?
-5. Có cần rename, LDAP control, paging hoặc server-specific behavior không?
-6. Có cần kiểm soát số lượng attribute trả về và giới hạn kết quả không?
+1. Does the result need to be a full entity or a small projection?
+2. Are the search base and scope fixed by ODM mapping?
+3. Do simple finders express all filter conditions?
+4. Do you need to edit a specific attribute/value without rewriting the whole entity?
+5. Do you need rename, LDAP controls, paging, or server-specific behavior?
+6. Do you need to control returned attribute sets and result limits?
 
-Nếu câu trả lời cho các câu 4–6 là có, Template thường phù hợp hơn.
+If the answer to questions 4–6 is yes, Template is usually the better fit.
 
-## 10. Bảo mật khi dùng cả hai abstraction
+## 10. Security When Using Both Abstractions
 
-Repository không tự động an toàn hơn Template, và Template không tự động nguy hiểm hơn repository. Cả hai cùng thực thi quyền của bind identity và phải tuân theo chính sách directory.
+Repositories are not automatically safer than Template, and Template is not automatically riskier than repositories. Both execute under the bind identity's privileges and must obey directory policies.
 
-Các nguyên tắc:
+Principles:
 
-- **Filter:** dùng query builder hoặc Filter API; không nối raw input thành filter.
-- **Attribute name:** nếu chọn động, dùng allowlist; query builder chủ yếu bảo vệ giá trị, không hợp thức hóa tên attribute tùy ý.
-- **DN:** dùng Name/LdapNameBuilder/Rdn; không ghép chuỗi từ dữ liệu client.
-- **Search base/scope:** cố định hoặc allowlist theo use case; không để client tìm toàn suffix tùy ý.
-- **Projection:** chỉ yêu cầu các attribute cần thiết.
-- **ACL:** service account chỉ có quyền đọc/ghi tối thiểu.
-- **Credentials:** lấy từ secret manager/environment; không hardcode hoặc log password.
-- **TLS:** xác minh CA và hostname khi dùng LDAPS/StartTLS.
-- **Authorization:** kiểm tra caller có quyền thao tác user/group đích; service bind quyền rộng không thay thế authorization ở ứng dụng.
-- **Error:** không trả raw LDAP diagnostic message, DN nội bộ hoặc stack trace cho client.
+- **Filters:** use the query builder or Filter API; never concatenate raw input into filters.
+- **Attribute names:** if selected dynamically, use an allowlist; query builders mainly protect values, not arbitrary attribute names.
+- **DNs:** use `Name`/`LdapNameBuilder`/`Rdn`; never concatenate strings from client data.
+- **Search base/scope:** fix or allowlist per use case; never let clients search the entire suffix arbitrarily.
+- **Projections:** request only necessary attributes.
+- **ACLs:** grant the service account least-privilege read/write permissions.
+- **Credentials:** obtain from a secret manager/environment; never hardcode or log passwords.
+- **TLS:** verify CA and hostname when using LDAPS/StartTLS.
+- **Authorization:** verify the caller is allowed to act on the target user/group; broad service bind permissions do not replace application-level authorization.
+- **Errors:** never return raw LDAP diagnostic messages, internal DNs, or stack traces to clients.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -710,7 +710,7 @@ ldapTemplate.search(
         mapper);
 ~~~
 
-Ví dụ dùng query builder:
+Example using the query builder:
 
 ~~~java
 ldapTemplate.search(
@@ -719,52 +719,52 @@ ldapTemplate.search(
         mapper);
 ~~~
 
-Query builder escape giá trị filter; vẫn cần validation nghiệp vụ, giới hạn base/scope và authorization.
+The query builder escapes filter values; you still need business validation, base/scope restrictions, and authorization.
 
-## 11. Hiệu năng và khả năng mở rộng
+## 11. Performance and Scalability
 
-### 11.1. Chỉ đọc những gì cần thiết
+### 11.1. Read Only What You Need
 
-Repository thường trả entity theo ODM mapping. Template có thể chỉ yêu cầu:
+Repositories typically return full entities per ODM mapping. Template can request only:
 
 ~~~java
 .attributes("uid", "cn")
 ~~~
 
-Projection giảm lượng dữ liệu đọc, đặc biệt khi entry có binary/photo, certificate hoặc nhiều attribute không cần cho use case.
+Projections reduce read volume, especially when entries hold binaries/photos, certificates, or many attributes unneeded by the use case.
 
-### 11.2. Giới hạn search
+### 11.2. Bound Searches
 
-Với Template, đặt search base hẹp, scope phù hợp và count/time limit theo ngân sách của request. Không dùng SUBTREE trên naming context rộng nếu chỉ cần một OU. **Spring Data LDAP repository không hỗ trợ paging/sorting**; khi cần paging LDAP, dùng cơ chế paging/control của Spring LDAP như DirContextProcessor phù hợp với server và phiên bản đang dùng. Đừng tự tải toàn bộ directory vào memory.
+With Template, set a narrow search base, appropriate scope, and count/time limits within the request budget. Never use `SUBTREE` across a broad naming context when only one OU is needed. **Spring Data LDAP repositories do not support paging/sorting**; when LDAP paging is needed, use Spring LDAP's paging/control mechanisms such as `DirContextProcessor` appropriate for your server and version. Never load an entire directory into memory.
 
-### 11.3. Tránh N+1 search
+### 11.3. Avoid N+1 Searches
 
-Nếu một group có hàng nghìn member DN, không lookup từng member một cách tuần tự. Cân nhắc batch resolution, search theo nhóm điều kiện, cache có TTL và giới hạn kích thước response. Phải xử lý member DN stale, referral, ACL và các member nằm ở naming context khác.
+If a group has thousands of member DNs, do not look up each member sequentially one by one. Consider batch resolution, grouped search conditions, TTL-bounded caching, and response size limits. Handle stale member DNs, referrals, ACLs, and members located in other naming contexts.
 
-### 11.4. Không giả định nhiều thao tác là transaction
+### 11.4. Do Not Assume Multiple Operations Form a Transaction
 
-Một service có thể thực hiện:
+A service might run:
 
 1. Search user.
 2. Modify user.
 3. Modify group membership.
-4. Ghi audit vào database.
+4. Write audit log to database.
 
-Các thao tác này không tự tạo transaction ACID xuyên LDAP và database. Nếu bước 3 hoặc 4 thất bại sau bước 2, cần workflow có checkpoint, retry có điều kiện hoặc reconciliation. @Transactional của Spring không tự biến nhiều LDAP operation thành một transaction phân tán.
+These operations do not automatically form an ACID transaction across LDAP and the database. If step 3 or 4 fails after step 2, you need checkpointed workflows, conditional retries, or reconciliation. Spring's `@Transactional` does not turn multiple LDAP operations into a distributed transaction.
 
-## 12. Kiểm thử: test abstraction và test server
+## 12. Testing: Testing the Abstraction and Testing the Server
 
-Nên chia kiểm thử thành các lớp:
+Split testing into layers:
 
-| Loại test | Điều cần xác minh | Cách tiếp cận |
+| Test Type | What to Verify | Approach |
 | --- | --- | --- |
-| Unit test service | Quy tắc chọn repository/Template, xử lý 0/1/nhiều kết quả | Mock repository/Template |
-| Repository integration | ODM mapping, finder, CRUD và DN | LDAP server test thật hoặc embedded phù hợp |
-| Template integration | Base, scope, filter, projection, modify, rename | Directory test có schema tương ứng |
-| Security test | ACL, TLS, bind identity, filter escaping | Cấu hình server test theo quyền |
-| Compatibility test | Khác biệt vendor/version | Chạy trên cùng loại server với production |
+| Service unit tests | Repository/Template selection rules, handling 0/1/many results | Mock repository/Template |
+| Repository integration | ODM mapping, finders, CRUD, and DNs | Real test LDAP server or suitable embedded LDAP |
+| Template integration | Base, scope, filter, projection, modify, rename | Test directory with matching schema |
+| Security tests | ACLs, TLS, bind identity, filter escaping | Configure test server with restricted permissions |
+| Compatibility tests | Vendor/version differences | Run on the same server type as production |
 
-### 12.1. Test repository finder
+### 12.1. Testing a Repository Finder
 
 ~~~java
 import java.util.List;
@@ -787,9 +787,9 @@ class PersonRepositoryIntegrationTest {
 }
 ~~~
 
-Fixture phải được seed trước test và cleanup sau test. Test này xác minh finder trên directory thực tế, không chỉ xác minh method được gọi.
+Fixtures must be seeded before tests and cleaned up afterward. This test verifies the finder against a real directory, not just that a method was called.
 
-### 12.2. Test Template scope và projection
+### 12.2. Testing Template Scope and Projection
 
 ~~~java
 import java.util.List;
@@ -813,69 +813,69 @@ class PersonSearchIntegrationTest {
 }
 ~~~
 
-Để xác minh projection, có thể thêm test fixture với một attribute nhạy cảm và kiểm tra DTO không chứa field đó. Projection ở LDAP query và DTO ở API là hai lớp bảo vệ khác nhau.
+To verify projection, add a test fixture containing a sensitive attribute and verify the DTO does not contain that field. LDAP query projection and API DTOs serve as two distinct protective layers.
 
-### 12.3. Ma trận kiểm thử lựa chọn
+### 12.3. Selection Test Matrix
 
-| Ca | Repository | LdapTemplate |
+| Case | Repository | LdapTemplate |
 | --- | --- | --- |
-| Finder đơn giản theo uid | Xác minh derived query và uniqueness | Xác minh filter tương đương |
-| Username không tồn tại | Trả empty/not found theo contract | Search trả empty |
-| Username trùng | Service phát hiện nhiều kết quả | Search trả nhiều kết quả |
-| OU lồng nhau | Kiểm tra base/finder behavior | Kiểm tra OBJECT/ONELEVEL/SUBTREE |
-| Attribute nhiều giá trị | ODM collection mapping nếu được cấu hình | Đọc đủ values từ Attributes |
-| Attribute không có trong schema | Mapping/ghi bị server từ chối theo schema | Modify bị server từ chối theo schema |
-| DN có ký tự đặc biệt | ID Name được map đúng | LdapNameBuilder tạo DN đúng |
-| Cập nhật một attribute | Save semantics được xác minh | ModifyAttribute đúng loại |
-| Rename/move | Kiểm tra giới hạn abstraction | Rename và đọc lại old/new DN |
-| ACL thiếu quyền | Repository trả lỗi phù hợp | Template trả lỗi phù hợp |
-| Filter input đặc biệt | Derived finder an toàn theo implementation | Query builder escape giá trị |
+| Simple finder by uid | Verify derived query and uniqueness | Verify equivalent filter |
+| Nonexistent username | Returns empty/not found per contract | Search returns empty |
+| Duplicate username | Service detects multiple results | Search returns multiple results |
+| Nested OUs | Verify base/finder behavior | Verify `OBJECT`/`ONELEVEL`/`SUBTREE` |
+| Multi-valued attribute | ODM collection mapping if configured | Read all values from `Attributes` |
+| Attribute absent in schema | Mapping/write rejected by server per schema | Modify rejected by server per schema |
+| DN with special characters | ID `Name` mapped properly | `LdapNameBuilder` builds valid DN |
+| Update one attribute | Verify save semantics | Correct `ModifyAttribute` type |
+| Rename/move | Check abstraction limits | Rename and re-read old/new DN |
+| Missing ACL permission | Repository returns appropriate error | Template returns appropriate error |
+| Special filter input | Derived finder safe per implementation | Query builder escapes value |
 
-Mocking giúp test logic ứng dụng nhưng không chứng minh LDAP server áp dụng schema, ACL, control hoặc semantics rename đúng như production.
+Mocking tests application logic, but does not prove the LDAP server enforces schemas, ACLs, controls, or rename semantics identically to production.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Repository không tìm thấy user | Finder search trong base không phù hợp hoặc uid không nằm trong ODM mapping | Kiểm tra @Entry.base, ContextSource base và attribute mapping |
-| findById nhận username nhưng không có kết quả | findById cần DN, không phải uid | Dùng finder theo uid hoặc Template search |
-| Search Template bỏ sót OU con | Dùng ONELEVEL thay vì SUBTREE | Chọn scope đúng nghiệp vụ |
-| Search trả quá nhiều entry | Base DN quá rộng hoặc filter thiếu điều kiện | Thu hẹp base/filter và đặt limit |
-| Attribute không được trả về | Projection không yêu cầu hoặc ACL không cho đọc | Kiểm tra attributes(...) và quyền |
-| Save ghi đè/mất giá trị | Hiểu sai semantics ODM hoặc multi-value | Test create/update và dùng modifyAttributes khi cần field-level |
-| Bind báo entry exists | DN đã có entry | Xử lý conflict; không coi bind là upsert |
-| Modify bị schema violation | Thiếu MUST hoặc sai objectClass/syntax | Kiểm tra schema và attributes |
-| Rename thất bại | Sai DN/base, DN đích tồn tại, ACL hoặc server restriction | Đọc result code và kiểm tra server policy |
-| Chạy nhiều operation nhưng dữ liệu dở dang | Không có transaction đa-entry | Thiết kế journal/reconciliation |
-| Raw filter bị injection | Nối chuỗi input vào filter | Dùng LdapQueryBuilder/Filter API |
+| Repository does not find user | Finder searches wrong base or `uid` missing from ODM mapping | Check `@Entry.base`, `ContextSource` base, and attribute mapping |
+| `findById` receives username and finds nothing | `findById` expects a DN, not `uid` | Use a `uid` finder or Template search |
+| Template search misses child OUs | Used `ONELEVEL` instead of `SUBTREE` | Choose the scope matching business rules |
+| Search returns too many entries | Base DN too broad or filter under-constrained | Narrow base/filter and set limits |
+| Attribute missing from result | Projection omitted it or ACL hides it | Check `attributes(...)` and permissions |
+| `save` overwrites/loses values | Misunderstood ODM or multi-value semantics | Test create/update and use `modifyAttributes` for field-level edits |
+| `bind` reports entry exists | DN already has an entry | Handle conflict; do not treat `bind` as upsert |
+| `modify` fails with schema violation | Missing MUST attribute or wrong `objectClass`/syntax | Verify schema and attributes |
+| `rename` fails | Wrong DN/base, target DN exists, ACL, or server restriction | Inspect result code and check server policy |
+| Multiple operations leave partial data | No multi-entry transactions | Design journal/reconciliation |
+| Raw filter suffers injection | Concatenated input into filter string | Use `LdapQueryBuilder`/Filter API |
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-1. Viết một PersonEntry và PersonRepository có finder findByUid. Nêu những giả định về base DN và uniqueness.
-2. Viết cùng truy vấn bằng LdapTemplate với SUBTREE và projection chỉ gồm uid/cn. So sánh số dòng code và quyền kiểm soát.
-3. Tìm user theo uid trong hai OU khác nhau. Vì sao cần xử lý kết quả nhiều entry?
-4. Dùng lookup khi biết DN và search khi chỉ biết email. So sánh hai operation.
-5. Tạo entry inetOrgPerson bằng bind. Những attribute MUST nào cần có theo schema?
-6. Cập nhật một giá trị mail bằng modifyAttributes. Khi nào dùng ADD, REMOVE và REPLACE?
-7. Chuyển user sang OU khác bằng rename. Cần kiểm tra điều gì về naming context, ACL và DN references?
-8. Thiết kế một use case kết hợp repository và Template mà không lặp business logic.
-9. Viết integration test chứng minh scope ONELEVEL không tìm thấy user trong OU cháu nhưng SUBTREE tìm được.
-10. Giải thích vì sao @Transactional không bảo đảm rollback nhiều LDAP operations.
+1. Write a `PersonEntry` and `PersonRepository` with finder `findByUid`. State your assumptions about base DN and uniqueness.
+2. Write the same query with `LdapTemplate` using `SUBTREE` and a projection of only `uid`/`cn`. Compare line count and control.
+3. Find a user with `uid` across two different OUs. Why must you handle multi-entry results?
+4. Use `lookup` when the DN is known and `search` when only the email is known. Compare the two operations.
+5. Create an `inetOrgPerson` entry using `bind`. Which MUST attributes are required by the schema?
+6. Update a `mail` value using `modifyAttributes`. When should you use ADD, REMOVE, and REPLACE?
+7. Move a user to another OU with `rename`. What should you check regarding naming contexts, ACLs, and DN references?
+8. Design a use case combining a repository and Template without duplicating business logic.
+9. Write an integration test proving `ONELEVEL` scope does not find a user in a grandchild OU while `SUBTREE` does.
+10. Explain why `@Transactional` does not guarantee rollback across multiple LDAP operations.
 
-## 15. Tổng kết
+## 15. Summary
 
-**LdapRepository** phù hợp với CRUD và finder đơn giản trên ODM entity. Nó giúp code theo mô hình entry, giảm phần mapping lặp và làm service dễ đọc. **LdapTemplate** phù hợp khi use case cần kiểm soát rõ search base, scope, filter, projection, multi-valued attributes hoặc LDAP operations như modify, rename và unbind.
+**LdapRepository** suits simple CRUD and finders on ODM entities. It keeps code entry-oriented, reduces repetitive mapping, and makes services easier to read. **LdapTemplate** suits use cases requiring explicit control over search base, scope, filters, projections, multi-valued attributes, or LDAP operations such as `modify`, `rename`, and `unbind`.
 
-Hai abstraction có thể cùng tồn tại trong một application. Hãy dùng repository cho luồng entity-centric phổ thông và Template cho những thao tác cần quyền kiểm soát LDAP rõ ràng. Dù chọn cách nào, ứng dụng vẫn phải quản lý DN, schema, ACL, TLS, filter escaping, giới hạn truy vấn và lỗi directory. Repository không tạo dirty checking hay transaction ACID kiểu JPA; Template cũng không tự làm cho truy vấn an toàn nếu base, filter và quyền không được kiểm soát.
+Both abstractions can coexist in the same application. Use repositories for common entity-centric flows and Template for operations needing explicit LDAP control. Whichever you choose, the application must still manage DNs, schemas, ACLs, TLS, filter escaping, query limits, and directory errors. Repositories do not provide JPA-style dirty checking or ACID transactions, and Template does not make queries safe if bases, filters, and permissions are left unchecked.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — LdapRepository, ODM mapping và query methods.
-- [Spring Data LDAP — LDAP Repositories](https://docs.spring.io/spring-data/ldap/reference/ldap.html) — ID kiểu Name, LdapQuery, giới hạn paging/sorting và repository support.
-- [Spring Data LDAP — LdapRepository API](https://docs.spring.io/spring-data/ldap/docs/current/api/org/springframework/data/ldap/repository/LdapRepository.html) — findAll(LdapQuery), findOne(LdapQuery) và CRUD contract.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — LdapTemplate, query builder, ContextMapper và LDAP operations.
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html) — base, scope, projection, count/time limit và filter criteria của LdapQueryBuilder.
-- [Spring LDAP — LdapTemplate Javadoc](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — lookup, search, bind, modifyAttributes, rename và unbind.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — LDAP Search, Modify, Modify DN và result codes.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — DN, entry, attribute types và objectClass.
-- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — cú pháp và escaping của LDAP filter.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — `LdapRepository`, ODM mapping, and query methods.
+- [Spring Data LDAP — LDAP Repositories](https://docs.spring.io/spring-data/ldap/reference/ldap.html) — `Name` IDs, `LdapQuery`, paging/sorting limits, and repository support.
+- [Spring Data LDAP — LdapRepository API](https://docs.spring.io/spring-data/ldap/docs/current/api/org/springframework/data/ldap/repository/LdapRepository.html) — `findAll(LdapQuery)`, `findOne(LdapQuery)`, and CRUD contract.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) — `LdapTemplate`, query builder, `ContextMapper`, and LDAP operations.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html) — base, scope, projection, count/time limits, and `LdapQueryBuilder` filter criteria.
+- [Spring LDAP — LdapTemplate Javadoc](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — `lookup`, `search`, `bind`, `modifyAttributes`, `rename`, and `unbind`.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — LDAP Search, Modify, Modify DN, and result codes.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — DN, entry, attribute types, and `objectClass`.
+- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — LDAP filter syntax and escaping.

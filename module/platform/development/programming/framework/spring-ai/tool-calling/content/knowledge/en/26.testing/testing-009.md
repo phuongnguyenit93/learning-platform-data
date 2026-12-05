@@ -1,75 +1,75 @@
-# Kiểm thử hành động lũy đẳng khi nhận yêu cầu trùng
+# Testing Idempotent Actions Against Duplicate Requests
 
-Trong ứng dụng dùng Spring AI tool calling, mô hình có thể yêu cầu một công cụ thực hiện hành động như hoàn tiền, đăng ký khóa học, gửi email hoặc tạo đơn hàng. Một yêu cầu được thực thi thành công không có nghĩa caller chắc chắn nhận được phản hồi: kết nối có thể đứt, worker có thể khởi động lại hoặc người dùng nhấn “Xác nhận” lần nữa. Mô hình cũng có thể đề xuất lại cùng hành động ở một lượt tiếp theo vì nó không nhìn thấy kết quả cũ.
+In an application using Spring AI tool calling, the model can ask a tool to perform actions such as issuing a refund, enrolling in a course, sending an email, or creating an order. Successful execution does not guarantee the caller received the response: a connection can drop, a worker can restart, or a user can click "Confirm" a second time. The model can also propose the exact same action again on a subsequent turn if it did not see the earlier result.
 
-Nếu mỗi lần gọi `ToolCallback` đều tạo thêm một giao dịch, cùng một ý định có thể gây **nhiều side effect**: hoàn tiền hai lần, đăng ký học trùng, gửi hai email hoặc tạo hai thanh toán. Vì thế, khả năng **lũy đẳng** (*idempotency*) cần được thiết kế ở service và kiểm thử ở nhiều mức, không dựa vào lời nhắc “chỉ gọi công cụ một lần”.
+If every `ToolCallback` invocation creates a new transaction, one intent can cause **multiple side effects**: double refunds, duplicate enrollments, two emails, or double charges. Therefore, **idempotency** must be designed into the service and tested across multiple layers, rather than relying on a prompt instruction saying "only call this tool once."
 
-Trong phạm vi module **SPRING_AI_TOOL_CALLING**, mô hình chỉ yêu cầu gọi công cụ qua `@Tool`, `ToolCallback` và input schema; **ứng dụng chịu trách nhiệm thực thi, xác thực quyền, xử lý lỗi và bảo vệ side effect**. `ToolContext` có thể chuyển danh tính và định danh workflow do backend tạo, nhưng không tự chống trùng. Bài học này xây dựng chiến lược kiểm thử từ lời gọi trùng tuần tự cho tới race condition, timeout sau commit, replay của confirmation và tác động tới dịch vụ ngoài.
+Within the **SPRING_AI_TOOL_CALLING** module, the model only proposes tool calls via `@Tool`, `ToolCallback`, and input schemas; **the application owns execution, authorization, error handling, and side-effect protection**. `ToolContext` can pass identity and backend-generated workflow identifiers, yet does not prevent duplicates on its own. This lesson builds a testing strategy from sequential duplicate calls to race conditions, post-commit timeouts, confirmation replays, and external service side effects.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **lệnh được gọi lặp**, **nghiệp vụ được thực hiện một lần** và **kết quả được trả lại nhất quán**.
-- Nhận diện các nguồn duplicate trong client, mạng, hàng đợi, model loop và human approval.
-- Xây dựng idempotency key có scope, ổn định qua retry nhưng khác nhau giữa hai ý định độc lập.
-- Kiểm tra request fingerprint để chặn tái sử dụng một key cho hai lệnh khác nhau.
-- Dùng unique constraint, transaction, state transition và execution ledger chống thực thi đồng thời.
-- Xử lý side effect ở hệ thống ngoài bằng idempotency downstream, outbox và reconciliation.
-- Viết unit test, integration test với database thật và concurrency test có thể tái lập.
-- Kiểm thử trường hợp crash tại các điểm khác nhau, stale proposal và quyền bị thu hồi.
+- Distinguish **repeatedly invoked commands**, **once-executed business operations**, and **consistently replayed results**.
+- Identify duplicate sources across clients, networks, queues, model loops, and human approvals.
+- Build scoped idempotency keys that stay stable across retries while differing across independent intents.
+- Validate request fingerprints to block reusing a key for two different commands.
+- Use unique constraints, transactions, state transitions, and an execution ledger to prevent concurrent duplicate execution.
+- Handle external system side effects with downstream idempotency, outboxes, and reconciliation.
+- Write unit tests, real-database integration tests, and reproducible concurrency tests.
+- Test crashes at different points, stale proposals, and revoked permissions.
 
-## 1. Lũy đẳng là gì?
+## 1. What Is Idempotency?
 
-Một phép toán `f` được gọi là lũy đẳng nếu áp dụng nó thêm một lần không làm thay đổi trạng thái so với sau lần áp dụng đầu tiên:
+An operation `f` is idempotent if applying it an additional time produces no further state change beyond the first application:
 
 ```text
 f(f(state, operation), operation) = f(state, operation)
 ```
 
-Trong ứng dụng nghiệp vụ, ta thường mong muốn:
+In business applications, we typically want:
 
-- **Cùng ý định và cùng idempotency key**: tạo tối đa **một tác động nghiệp vụ được chấp nhận**.
-- **Retry sau khi thành công**: không chạy lại side effect; trả kết quả đã ghi nhận hoặc tham chiếu đến kết quả đó.
-- **Cùng key nhưng arguments khác**: từ chối bằng lỗi conflict; không dùng lặng lẽ kết quả của lệnh cũ.
-- **Một ý định mới**: dùng key mới để cho phép thực hiện hành động mới, dù nội dung trùng lặp.
+- **Same intent and same idempotency key:** produce at most **one committed business effect**.
+- **Retry after success:** never re-run the side effect; return the recorded result or a reference to it.
+- **Same key with different arguments:** reject with a conflict error; never silently return the old command's result.
+- **A new intent:** use a fresh key to permit a new action, even if the content is identical.
 
-Ví dụ: “Gửi email nhắc học phí cho người A” có thể được phép gửi lần thứ hai **nếu người dùng chủ ý tạo một lệnh gửi mới**. Hệ thống không được suy ra mọi email giống nhau đều là duplicate. Ranh giới cần bảo vệ là **định danh của hành động nghiệp vụ**, không đơn thuần là nội dung giống nhau.
+For example, "Send a tuition reminder email to Person A" may legitimately run a second time **if the user intentionally creates a new send command**. The system must not infer that every identical email is a duplicate. The boundary to protect is the **identity of the business action**, not merely identical content.
 
-**Điểm kiểm thử:** một `ToolCallback` có thể được *invoke* ba lần, nhưng database chỉ tạo một bản ghi thanh toán và external gateway chỉ nhận một thao tác có hiệu lực. Đếm số lần gọi method không phải là thước đo duy nhất.
+**Testing takeaway:** a `ToolCallback` may be *invoked* three times, yet the database records only one payment row and the external gateway receives only one effective operation. Counting method invocations is not the sole metric.
 
-## 2. Những nguồn tạo ra yêu cầu trùng
+## 2. Sources of Duplicate Requests
 
-| Nguồn | Điều gì xảy ra? | Rủi ro |
+| Source | What happens? | Risk |
 |---|---|---|
-| Người dùng nhấn nút hai lần | Hai HTTP requests gửi cùng proposal | Tạo hai hành động nếu không có atomic claim |
-| Client retry khi timeout | Server đã commit nhưng response mất | Thực hiện lại hành động vốn đã thành công |
-| Gateway/load balancer retry | Request bị gửi lại cho instance khác | Lock trong một JVM không ngăn được |
-| Message queue giao nhận lại | Consumer thấy cùng event nhiều lần | Side effect trùng sau crash hoặc visibility timeout |
-| Mô hình gọi lại tool | Model không thấy hoặc không hiểu tool response | Callback bị gọi lần nữa ở vòng mới |
-| Model tạo nhiều tool call | Hai call trỏ tới cùng proposal trong một assistant reply | Hai lần thực thi trong cùng batch |
-| Human approval replay | Cùng paused reply và decision được resume hai lần | Công cụ được chạy lại |
-| Worker restart/failover | Job mới lấy lại công việc cũ | Gửi lại lệnh tới dịch vụ bên ngoài |
-| Retry ở nhiều tầng | HTTP, service và workflow đều tự retry | Số lần thực hiện có thể nhân lên |
+| User clicks a button twice | Two HTTP requests submit the same proposal | Creates two actions without an atomic claim |
+| Client retries on timeout | Server already committed, but response was lost | Re-executes an already succeeded action |
+| Gateway/load balancer retry | Request is resent to another instance | An in-JVM lock cannot stop it |
+| Message queue redelivery | Consumer sees the same event multiple times | Duplicate side effects after crash or visibility timeout |
+| Model re-invokes the tool | Model misses or misunderstands the tool response | Callback runs again on a later round |
+| Model emits multiple tool calls | Two calls target the same proposal in one assistant reply | Two executions inside the same batch |
+| Human approval replay | Same paused reply and decision are resumed twice | Tool runs again |
+| Worker restart/failover | A new job picks up old work | Resends command to an external service |
+| Multi-layer retries | HTTP, service, and workflow each retry independently | Execution count multiplies |
 
-Đừng kỳ vọng `parallelToolCalls` của model giải quyết tính trùng lặp. Nó liên quan tới khả năng mô hình phát nhiều tool call trong một response, không phải cơ chế đồng bộ giao dịch hoặc idempotency của hệ thống nghiệp vụ.
+Do not expect the model's `parallelToolCalls` setting to solve duplication. It governs whether the model emits multiple tool calls in a single response, not transaction synchronization or business-system idempotency.
 
-## 3. Phân biệt idempotent operation và idempotent transport
+## 3. Distinguishing Idempotent Operations from Idempotent Transport
 
-Một HTTP request bị gửi lại không phải lúc nào cũng là một **ý định nghiệp vụ mới**. Mỗi tầng có thể có ID riêng:
+A resent HTTP request is not always a **new business intent**. Each layer may have its own ID:
 
-| ID | Mục đích | Có phù hợp làm idempotency key duy nhất? |
+| ID | Purpose | Suitable as the sole idempotency key? |
 |---|---|---|
-| HTTP request ID | Tương quan một lần truyền | Không nếu retry tạo request ID mới |
-| Conversation ID | Nhóm nhiều lượt hội thoại | Không: quá rộng, nhiều hành động cùng conversation |
-| Model tool-call ID | Ghép tool request với response | Không đủ: model có thể tạo ID mới khi đề xuất lại |
-| Workflow ID | Nhóm tiến trình dài | Có thể quá rộng nếu workflow có nhiều side effect |
-| Proposal ID | Định danh hành động cụ thể đã được server lưu | Thường phù hợp khi một proposal chỉ thực hiện một lần |
-| Business operation ID | Định danh một ý định thực thi bất biến | Phù hợp nhất khi scope rõ ràng |
+| HTTP request ID | Correlates one transport attempt | No, if retries mint a fresh request ID |
+| Conversation ID | Groups multiple dialog turns | No: too broad, many actions share one conversation |
+| Model tool-call ID | Matches a tool request to its response | Insufficient: model may mint a new ID when re-proposing |
+| Workflow ID | Groups a long-running process | Often too broad if the workflow has multiple side effects |
+| Proposal ID | Identifies a specific server-stored action | Often suitable when one proposal executes at most once |
+| Business operation ID | Identifies an immutable execution intent | Best choice when scope is explicit |
 
-Để chống trùng hiệu quả, **ứng dụng sinh operation ID** lúc tạo ý định và lưu nó bền vững. Khi retry, dùng lại ID đó. Nếu muốn thực hiện hành động thứ hai, tạo operation ID mới, kể cả khi số tiền, người nhận và nội dung giống nhau.
+To deduplicate reliably, **the application generates the operation ID** when creating the intent and persists it durably. Retries reuse that ID. To perform a second action, mint a new operation ID—even if amount, recipient, and payload match.
 
-`ToolCall.id()` do model/provider tạo có ích cho lịch sử hội thoại, nhưng một model response được sinh lại có thể dùng ID khác cho cùng ý định. Vì vậy không được xem ID của tool call là khóa duy nhất cho side effect tài chính.
+`ToolCall.id()` generated by the model/provider is helpful for conversation history, yet a regenerated model response can emit a different ID for the same intent. Therefore, never treat a tool-call ID as the unique key for financial side effects.
 
-## 4. Một quy trình lũy đẳng an toàn
+## 4. A Safe Idempotent Flow
 
 ```mermaid
 flowchart TD
@@ -87,30 +87,30 @@ flowchart TD
     F -->|Stale / unauthorized / invalid| M[Reject without side effect]
 ```
 
-Hình trên mô tả **đường ghi dữ liệu trong một transaction local**. Nếu side effect là gọi ngân hàng hoặc email service, không thể đưa transaction database và API ngoài vào cùng một ACID transaction thông thường. Ta cần biến thể có state, downstream idempotency key và bước đối soát (ở phần sau).
+The diagram above illustrates **writes within a single local transaction**. If the side effect calls a bank or email provider, a local database transaction and an external API cannot share a standard ACID transaction. You need a state-driven variant with downstream idempotency keys and reconciliation (covered below).
 
-Có hai ranh giới quan trọng:
+Two critical boundaries:
 
-1. **Kiểm tra đúng ý định:** cùng key nhưng payload khác phải bị từ chối.
-2. **Kiểm tra đồng thời:** hai request cùng key không được cùng vượt qua bước “chưa chạy” rồi thực hiện side effect.
+1. **Intent verification:** the same key with a different payload must be rejected.
+2. **Concurrency control:** two requests carrying the same key must never both pass the "not yet run" check and execute the side effect.
 
-Một câu lệnh `SELECT` để kiểm tra trùng, sau đó mới `INSERT` mà không có unique constraint hoặc lock **không đủ an toàn** trước race condition.
+Issuing a `SELECT` to check for duplicates followed by an `INSERT` without a unique constraint or lock is **unsafe** against race conditions.
 
-## 5. Tạo khóa theo phạm vi nghiệp vụ
+## 5. Scoping Keys by Business Context
 
-Một idempotency key nên có scope rõ ràng:
+An idempotency key should carry an explicit scope:
 
 ```text
 tenantId + actionType + businessOperationId
 ```
 
-Ví dụ:
+For example:
 
 ```text
 tenant-08 / payments_execute_refund / proposal-rf-173
 ```
 
-Nếu hệ thống hỗ trợ nhiều tenant, đừng để key `proposal-rf-173` của tenant A đè lên record tenant B. Với một đề xuất có nhiều side effect riêng, thêm `actionStepId` hoặc `effectType` để phân biệt mỗi bước.
+In a multi-tenant system, never let tenant A's `proposal-rf-173` key collide with tenant B's records. When a single proposal triggers multiple distinct side effects, include `actionStepId` or `effectType` to separate each step.
 
 ```java
 public record ActionIdentity(
@@ -128,17 +128,17 @@ public record ActionIdentity(
 }
 ```
 
-Các ID trong ví dụ phải được lấy từ **proposal/operation đã lưu server-side và caller đã xác thực**, không lấy từ câu lệnh “hãy đặt key X” do mô hình tự tạo.
+The IDs in this example must come from a **server-stored proposal/operation and authenticated caller**, never from a model-fabricated instruction like "use key X."
 
-**Sai:** tạo UUID mới **mỗi lần retry**. Khi đó request lặp luôn có key khác và hệ thống không phát hiện trùng.
+**Wrong:** generating a new UUID **on every retry**. Each retry then carries a different key and the system misses the duplicate.
 
-**Cũng sai:** dùng duy nhất `userId` hoặc `conversationId` làm key. Những khóa này có thể chặn nhầm các hành động hợp lệ tiếp theo của cùng người dùng.
+**Also wrong:** using `userId` or `conversationId` alone as the key. Such keys falsely block legitimate follow-up actions by the same user.
 
-## 6. Gắn key với fingerprint của payload
+## 6. Binding the Key to a Payload Fingerprint
 
-Cùng một key nhưng đổi nội dung là một hành động khác, không nên xem là retry.
+Reusing the same key while changing the payload represents a different action and must not be treated as a retry.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -150,9 +150,9 @@ Ví dụ:
 }
 ```
 
-Nếu request kế tiếp giữ `operationId` nhưng đổi `amount` thành `500000.00`, hệ thống phải báo `IDEMPOTENCY_KEY_REUSED` hoặc HTTP `409 Conflict` theo hợp đồng API.
+If a subsequent request keeps `operationId` but changes `amount` to `500000.00`, the system must return `IDEMPOTENCY_KEY_REUSED` or HTTP `409 Conflict` per the API contract.
 
-Có thể lưu fingerprint như SHA-256 của **dạng canonical** của command:
+You can store the fingerprint as a SHA-256 hash of the command's **canonical form**:
 
 ```text
 fingerprint = SHA-256(
@@ -160,33 +160,33 @@ fingerprint = SHA-256(
 )
 ```
 
-Cần xác định rõ quy tắc canonicalization:
+Define canonicalization rules explicitly:
 
-- Sắp xếp key của object nếu thứ tự field không mang nghĩa.
-- Chuẩn hóa định dạng tiền tệ và `BigDecimal` theo quy định (ví dụ hai chữ số thập phân); không để `250000.0` và `250000.00` bị coi khác khi nghiệp vụ xem chúng tương đương.
-- Với danh sách có thứ tự nghiệp vụ, **giữ thứ tự**; chỉ sort nếu tập hợp thực sự không có thứ tự.
-- Không hash những metadata biến đổi theo retry như timestamp nhận request hoặc trace ID.
-- Đưa tất cả trường ảnh hưởng side effect vào fingerprint, kể cả scope/resource/version nếu phù hợp.
+- Sort object keys when field order has no semantic meaning.
+- Normalize currency formatting and `BigDecimal` scale per policy (e.g., two decimal places); do not treat `250000.0` and `250000.00` as different when the domain considers them equivalent.
+- For ordered lists, **preserve order**; sort only genuinely unordered sets.
+- Exclude per-attempt metadata such as receive timestamps or trace IDs from the hash.
+- Include every field affecting the side effect in the fingerprint, including scope, resource, and expected version where relevant.
 
-Fingerprint giúp **so khớp request**, không phải bằng chứng authorization. Cần kiểm tra quyền riêng, kể cả khi trả kết quả đã hoàn tất từ ledger. Không log payload thô hoặc fingerprint kèm thông tin nhạy cảm một cách không cần thiết.
+Fingerprints verify **request equivalence**, not authorization. Always check permissions separately, even when replaying a completed result from the ledger. Avoid logging raw payloads or fingerprints alongside sensitive details unnecessarily.
 
-## 7. Dùng execution ledger làm nguồn sự thật
+## 7. Using an Execution Ledger as the Source of Truth
 
-Một execution ledger ghi **trạng thái hành động** thay vì chỉ giữ một Boolean `alreadyProcessed`.
+An execution ledger records **action state** rather than a mere `alreadyProcessed` boolean.
 
-| Trường | Mục đích |
+| Column | Purpose |
 |---|---|
-| `tenant_id`, `action_type`, `idempotency_key` | Khóa duy nhất theo phạm vi |
-| `request_fingerprint` | Phát hiện cùng key nhưng thay arguments |
-| `status` | `PROCESSING`, `SUCCEEDED`, `RETRYABLE`, `UNKNOWN` hoặc `FAILED_FINAL` |
-| `result_json` hoặc `receipt_id` | Trả lại kết quả đã thực thi |
-| `external_operation_id` | Đối soát với downstream service |
-| `created_at`, `updated_at` | Theo dõi vòng đời |
-| `lease_owner`, `lease_until` | Thu hồi tác vụ kẹt một cách có kiểm soát |
-| `expires_at` | Chính sách lưu trữ/dọn dẹp key |
-| `last_error_code` | Chẩn đoán mà không lưu stack trace/secret |
+| `tenant_id`, `action_type`, `idempotency_key` | Scoped unique key |
+| `request_fingerprint` | Detects same key with altered arguments |
+| `status` | `PROCESSING`, `SUCCEEDED`, `RETRYABLE`, `UNKNOWN`, or `FAILED_FINAL` |
+| `result_json` or `receipt_id` | Replays the recorded execution result |
+| `external_operation_id` | Reconciles with downstream services |
+| `created_at`, `updated_at` | Tracks lifecycle |
+| `lease_owner`, `lease_until` | Reclaims stalled tasks cleanly |
+| `expires_at` | Retention and key cleanup policy |
+| `last_error_code` | Diagnostics without storing stack traces or secrets |
 
-Các trạng thái là **hợp đồng do ứng dụng thiết kế**, không phải enum mặc định trong Spring AI.
+These statuses are an **application-designed contract**, not a built-in Spring AI enum.
 
 ```mermaid
 stateDiagram-v2
@@ -202,11 +202,11 @@ stateDiagram-v2
     FAILED_FINAL --> [*]
 ```
 
-**Không** tự chuyển từ `UNKNOWN` sang `RETRYABLE` chỉ vì request đã timeout. Downstream có thể đã commit rồi làm mất response.
+**Never** transition automatically from `UNKNOWN` to `RETRYABLE` merely because a request timed out. Downstream may have committed and lost the response.
 
-## 8. Cưỡng chế duy nhất ở database
+## 8. Enforcing Uniqueness in the Database
 
-Với PostgreSQL, có thể dùng unique constraint hoặc composite primary key:
+With PostgreSQL, use a unique constraint or composite primary key:
 
 ```sql
 CREATE TABLE tool_action_ledger (
@@ -224,7 +224,7 @@ CREATE TABLE tool_action_ledger (
 );
 ```
 
-Một phiên thực thi thử giành quyền claim:
+An execution attempt tries to acquire the claim:
 
 ```sql
 INSERT INTO tool_action_ledger (
@@ -238,18 +238,18 @@ ON CONFLICT (tenant_id, action_type, idempotency_key)
 DO NOTHING;
 ```
 
-Ứng dụng kiểm tra số dòng được thêm:
+The application inspects the inserted row count:
 
-- **1 dòng:** đây là lần claim đầu tiên; có thể thực hiện nhánh nghiệp vụ của transaction.
-- **0 dòng:** đã tồn tại một key cùng scope; đọc bản ghi hiện có, kiểm tra fingerprint và trạng thái rồi quyết định replay/conflict/in-progress.
+- **1 row:** this is the first claim; proceed with the transaction's business branch.
+- **0 rows:** a scoped key already exists; read the existing record, verify fingerprint and status, and choose replay, conflict, or in-progress.
 
-Unique constraint là cơ chế đồng bộ xuyên nhiều instance. `synchronized` hoặc `ConcurrentHashMap` trong một JVM không thể thay thế nó nếu có nhiều pod, retry ở worker khác hoặc ứng dụng restart.
+Unique constraints synchronize across multiple instances. In-JVM `synchronized` blocks or `ConcurrentHashMap` cannot replace them across multiple pods, cross-worker retries, or application restarts.
 
-## 9. Cùng transaction cho claim, side effect local và receipt
+## 9. Same Transaction for Claim, Local Side Effect, and Receipt
 
-Nếu side effect chỉ là thay đổi dữ liệu trong **cùng database**, một thiết kế mạnh là thực hiện claim, cập nhật nghiệp vụ và ghi receipt trong **một transaction**.
+When the side effect only mutates data inside **the same database**, a strong design runs the claim, domain update, and receipt write in **one transaction**.
 
-Ví dụ service minh họa sử dụng `JdbcTemplate` và một `ProposalRepository` của ứng dụng:
+Illustrative service using `JdbcTemplate` and an application `ProposalRepository`:
 
 ```java
 @Service
@@ -261,7 +261,7 @@ public class EnrollmentExecutionService {
     private final ObjectMapper json;
     private final EnrollmentAuthorization authorization;
 
-    // Constructor inject các dependency ở trên.
+    // Constructor injects the dependencies above.
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public EnrollmentReceipt execute(
@@ -333,9 +333,9 @@ public class EnrollmentExecutionService {
                SET status = 'SUCCEEDED',
                    result_json = CAST(? AS jsonb),
                    updated_at = CURRENT_TIMESTAMP
-             WHERE tenant_id = ?
-               AND action_type = ?
-               AND idempotency_key = ?
+              WHERE tenant_id = ?
+                AND action_type = ?
+                AND idempotency_key = ?
             """,
             json.writeValueAsString(receipt),
             caller.tenantId(), action, key);
@@ -345,30 +345,30 @@ public class EnrollmentExecutionService {
 }
 ```
 
-**Đây là mã thiết kế minh họa**, giả định `ProposalRepository`/`ActionLedgerReader`/domain exceptions do ứng dụng xây dựng. Trên dự án thật phải xử lý các checked exceptions của Jackson hoặc dùng helper serialize có hợp đồng rõ ràng. Ngoài ra phải ghi trạng thái proposal `EXECUTED` trong cùng transaction và ràng buộc số dòng update/receipt đúng như chính sách.
+**This is illustrative design code**, assuming application-built `ProposalRepository`, `ActionLedgerReader`, and domain exceptions. In real projects, handle Jackson checked exceptions or wrap serialization in a helper with an explicit contract. Also mark the proposal as `EXECUTED` inside the same transaction and verify affected row counts per policy.
 
-Điểm cốt lõi: nếu bước cập nhật nghiệp vụ thất bại bằng **runtime exception** thì transaction rollback cả claim. Nếu thành công, ledger và bản ghi đăng ký học cùng commit. Với PostgreSQL, request khác tranh cùng unique key sẽ phải chờ xử lý xung đột; theo `READ COMMITTED`, sau commit nó có thể đọc receipt và trả lại thay vì chạy side effect lần hai.
+Core insight: if the business update fails with a **runtime exception**, the transaction rolls back the claim too. If it succeeds, both the ledger and enrollment record commit together. In PostgreSQL, a concurrent request contending on the same unique key waits for the lock; under `READ COMMITTED`, once committed it reads the receipt and replays it instead of running the side effect twice.
 
-Không bắt exception bên trong transaction rồi trả `SUCCESS`. Spring mặc định rollback cho `RuntimeException`/`Error`; nếu domain exception là checked exception, cần cấu hình rollback rule phù hợp. Tránh self-invocation làm `@Transactional` bị bỏ qua Spring proxy.
+Never catch exceptions inside the transaction and return `SUCCESS`. Spring rolls back by default on `RuntimeException`/`Error`; if domain exceptions are checked, configure rollback rules accordingly. Avoid self-invocation that bypasses the `@Transactional` Spring proxy.
 
-## 10. Một phiên bị trùng đang `PROCESSING` thì trả gì?
+## 10. What Should a Duplicate Return While `PROCESSING`?
 
-Không phải lúc nào lần gọi trùng cũng nên chờ vô hạn. Có các chính sách hợp lệ:
+Duplicates should not always block indefinitely. Valid policies include:
 
-| Tình huống | Cách trả có thể chọn | Yêu cầu |
+| Situation | Possible response | Requirement |
 |---|---|---|
-| Request đầu đã thành công | Trả receipt cũ | Phải so fingerprint và kiểm tra quyền |
-| Request đầu vẫn chạy | `IN_PROGRESS` / HTTP `202`, kèm operation reference | Có API tra cứu trạng thái |
-| Request đầu đang chạy, thời gian chờ ngắn | Chờ boundedly rồi replay receipt | Deadline rõ ràng; không giữ thread vô hạn |
-| Cùng key nhưng payload khác | `409 Conflict` | Không thực hiện side effect thứ hai |
-| Hành động bị từ chối nghiệp vụ | Trả trạng thái cuối đã lưu | Định nghĩa `FAILED_FINAL`/`REJECTED` rõ ràng |
-| Kết quả downstream chưa xác định | `UNKNOWN` / `PENDING_RECONCILIATION` | Không gửi lệnh mới mù quáng |
+| First request already succeeded | Return stored receipt | Must match fingerprint and check permissions |
+| First request still running | `IN_PROGRESS` / HTTP `202`, with operation reference | Status lookup API available |
+| First request running, short duration | Wait boundedly then replay receipt | Explicit deadline; never block threads indefinitely |
+| Same key, different payload | `409 Conflict` | Never execute a second side effect |
+| Action rejected by business rules | Return stored terminal status | Clear `FAILED_FINAL`/`REJECTED` definition |
+| Downstream outcome unclear | `UNKNOWN` / `PENDING_RECONCILIATION` | Never issue a new command blindly |
 
-Nếu dùng transaction local trong phần trước, bản ghi `PROCESSING` có thể chưa thấy từ transaction khác cho tới commit. Với workflow dài hoặc gọi mạng, nên **tách claim bền vững khỏi thực thi** và có lease/outbox rõ ràng; khi đó duplicate có thể thấy `PROCESSING` và nhận `202`. Hai mô hình này không được trộn lẫn tùy tiện.
+With the local transaction pattern above, a `PROCESSING` row may not be visible to another transaction until commit. For long workflows or network calls, **separate durable claim from execution** with explicit leases/outboxes; duplicates can then observe `PROCESSING` and receive `202`. Never mix these two models carelessly.
 
-## 11. Tách execution ledger khỏi `ToolCallback`
+## 11. Separating the Execution Ledger from `ToolCallback`
 
-Một callback nên mỏng: lấy proposal ID và caller rồi chuyển cho service chịu trách nhiệm lũy đẳng.
+Keep the callback thin: extract the proposal ID and caller, then delegate to the service responsible for idempotency.
 
 ```java
 @Component
@@ -382,12 +382,12 @@ public class EnrollmentTools {
 
     @Tool(
         name = "enrollments_execute_change",
-        description = "Áp dụng đề xuất đổi lớp đã được phê duyệt; "
-            + "mỗi proposal chỉ có một hiệu lực nghiệp vụ.",
+        description = "Apply an approved class change proposal; "
+            + "each proposal takes effect at most once.",
         requiresConfirmation = true
     )
     public EnrollmentReceipt executeChange(
-            @ToolParam(description = "Mã proposal do server tạo")
+            @ToolParam(description = "Server-generated proposal ID")
             String proposalId,
             ToolContext toolContext) {
 
@@ -403,34 +403,34 @@ public class EnrollmentTools {
 }
 ```
 
-`requiresConfirmation` chỉ yêu cầu phê duyệt trước khi thực thi. **Nó không tự cung cấp idempotency**. Nếu một approval bị gửi hai lần, callback có thể được gọi hai lần; execution service mới là nơi ngăn duplicate side effect.
+`requiresConfirmation` only demands approval prior to execution. **It does not provide idempotency on its own.** If an approval is submitted twice, the callback can run twice; the execution service is what blocks duplicate side effects.
 
-Nếu nhận `proposalId` trực tiếp từ model, vẫn phải tải proposal từ server, kiểm tra owner/tenant/approver, trạng thái và nội dung đã được người dùng xác nhận. Không dùng `idempotencyKey` do model tùy ý đặt để vượt qua policy hoặc “đổi key” sau lần gọi đầu.
+When accepting `proposalId` from the model, still load the proposal from the server, verify owner/tenant/approver, status, and the exact payload the user confirmed. Never let a model-supplied `idempotencyKey` bypass policy or "rotate keys" after the first call.
 
-## 12. Lặp lại một tool call khác với ý định nghiệp vụ mới
+## 12. Repeated Tool Calls Differ from a New Business Intent
 
-Hãy phân biệt bốn trường hợp:
+Distinguish four scenarios:
 
-| Tình huống | Cùng key? | Hành động nên có hiệu lực? |
+| Scenario | Same key? | Should another effect occur? |
 |---|---|---|
-| Model gửi lại cùng proposal trong vòng sau | Có | Không lặp side effect |
-| User nhấn xác nhận lại một proposal | Có | Không lặp side effect |
-| User tạo proposal **mới** cho hành động giống hệt | Không | Có thể có, tùy policy nghiệp vụ |
-| Hai tool call khác nhau trong một batch nhưng cùng proposal | Có | Một hiệu lực; response nhất quán cho từng call |
+| Model resends the same proposal in a later round | Yes | No duplicate side effect |
+| User clicks confirm again on one proposal | Yes | No duplicate side effect |
+| User creates a **new** proposal for an identical action | No | Possibly yes, per business policy |
+| Two distinct tool calls in one batch target the same proposal | Yes | Single effect; consistent response for each call |
 
-Đừng dùng `ToolCall.id()` làm operation key duy nhất. Hai model responses có thể có ID khác nhau nhưng cùng chỉ tới proposal cũ. Cũng không được gộp hai proposal mới độc lập chỉ vì input JSON giống nhau.
+Do not use `ToolCall.id()` as the sole operation key. Two model responses can carry different IDs while pointing to the same existing proposal. Conversely, never merge two independent new proposals merely because their input JSON looks identical.
 
-Một cách đặt key cho nhiều bước trong cùng workflow:
+One way to key multiple steps inside a workflow:
 
 ```text
 tenant / workflowId / actionStepId
 ```
 
-Ví dụ `send_invoice_email` và `charge_payment` phải có key khác nhau; retry mỗi bước giữ nguyên key của bước đó.
+For example, `send_invoice_email` and `charge_payment` must have distinct keys; retries of each step keep that step's key.
 
-## 13. Mô hình có thể gửi nhiều tool call trong cùng response
+## 13. Models Can Emit Duplicate Tool Calls in the Same Response
 
-Giả sử response của mô hình gồm:
+Suppose the model responds with:
 
 ```json
 [
@@ -441,61 +441,61 @@ Giả sử response của mô hình gồm:
 ]
 ```
 
-Hai ID khác nhau nhưng đều là yêu cầu thực hiện **cùng một proposal P-42**. Nếu hệ thống kiểm tra trùng theo `toolCallId`, nó không nhận ra điều đó. Nếu service dùng `P-42` làm business operation ID và có unique constraint, chỉ một thao tác được commit.
+Two distinct IDs still ask to execute **the exact same proposal P-42**. Deduplicating by `toolCallId` misses this. If the service keys on `P-42` with a unique constraint, only one mutation commits.
 
-Spring AI `ToolCallingManager` vẫn cần tạo **hai tool response** tương ứng `call-1` và `call-2` để giữ lịch sử tool request/response hợp lệ. Không tự gộp hoặc làm mất một tool result; việc gộp chỉ diễn ra ở **business effect**, không phải bằng cách xóa một message khỏi giao thức hội thoại.
+Spring AI's `ToolCallingManager` still needs to generate **two tool responses** for `call-1` and `call-2` to keep the tool request/response history valid. Never drop or merge away a tool result; deduplication occurs at the **business effect** level, not by deleting a message from the conversation protocol.
 
-## 14. Replay sau `ToolCallConfirmation`
+## 14. Replays After `ToolCallConfirmation`
 
-Spring AI **2.1.0** cho phép `@Tool(requiresConfirmation = true)` và `ToolCallingManager.executeToolCalls(prompt, reply, decisions)`. Khi một response cần phê duyệt, manager pause trước khi chạy các call trong response đó.
+Spring AI **2.1.0** supports `@Tool(requiresConfirmation = true)` and `ToolCallingManager.executeToolCalls(prompt, reply, decisions)`. When a response needs approval, the manager pauses before running any call in that response.
 
-**Giới hạn phải kiểm thử:** framework không tự chống replay của paused reply. Nếu ứng dụng gọi `executeToolCalls` hai lần với cùng reply và quyết định `ALLOW`, callback có thể thực sự chạy **hai lần**.
+**Limitation to test:** the framework does not automatically prevent replays of a paused reply. If an application calls `executeToolCalls` twice with the same reply and an `ALLOW` decision, the callback can genuinely execute **twice**.
 
-Thiết kế application layer cần:
+Application-layer design should:
 
-1. Lưu paused reply ở server cùng `workflowId`/`proposalId` và trạng thái `PENDING_APPROVAL`.
-2. Khi duyệt, xác thực approver và từng tool call; không nhận paused reply từ browser.
-3. Ghi một quyết định `APPROVED` với compare-and-set hoặc transaction, gắn với reply/operation ID.
-4. Đảm bảo execution service lũy đẳng ngay cả khi bước resume bị gọi lặp.
-5. Khi retry, trả trạng thái hoặc receipt đã lưu, không chạy lại side effect.
-6. Nếu denied, cũng lưu trạng thái resolved để không biến một deny đã hoàn tất thành allow trong lần gọi lại.
+1. Persist the paused reply server-side alongside `workflowId`/`proposalId` and state `PENDING_APPROVAL`.
+2. On approval, verify the approver and each tool call; never trust a paused reply sent from the browser.
+3. Record an `APPROVED` decision with compare-and-set or a transaction tied to the reply/operation ID.
+4. Keep the execution service idempotent even if the resume step runs repeatedly.
+5. On retry, return the saved status or receipt without repeating the side effect.
+6. When denied, persist the resolved state too so a finalized denial cannot flip into an allow on replay.
 
-`ToolCallDecisions.toolCallKeys(...)` dùng tool call ID khi ID có mặt và duy nhất; nếu provider không có ID hoặc có ID trùng, có thể dùng khóa vị trí `#0`, `#1`. Những khóa đó giúp **ánh xạ quyết định tới các call trong reply**, không phải định danh bền vững cho side effect sau restart.
+`ToolCallDecisions.toolCallKeys(...)` uses the tool call ID when present and unique; if a provider omits IDs or duplicates them, it falls back to positional keys `#0`, `#1`. Those keys **map decisions to calls inside the reply**, not durable side-effect identities across restarts.
 
-## 15. Không tin solely vào trạng thái hội thoại
+## 15. Never Rely Solely on Conversation State
 
-Memory hoặc conversation history giúp mô hình biết công cụ đã được gọi, nhưng lịch sử **không phải hàng rào transaction**:
+Memory or conversation history helps the model know a tool already ran, yet history is **not a transaction barrier**:
 
-- Model có thể không thấy một tool result vì kết nối đứt hoặc turn bị compact.
-- Model có thể chủ động gọi lại vì chưa chắc kết quả.
-- Một request mới có thể chạy trên instance chưa đọc history mới nhất.
-- History có thể bị replay hoặc lấy lại ở một thời điểm cũ.
+- The model might miss a tool result due to a dropped connection or turn compaction.
+- The model might proactively retry if unsure of the outcome.
+- A new request might hit an instance that has not read the latest history.
+- History might be replayed or restored from an earlier snapshot.
 
-Giữ idempotency trong domain service/database, độc lập với việc model có “nhớ” lệnh trước đó hay không. Khi nhận duplicate, response vẫn phải có định dạng hợp lệ cho `ToolResponseMessage` của lần gọi hiện tại.
+Enforce idempotency inside the domain service/database regardless of whether the model "remembers" the prior command. When handling a duplicate, still return a valid `ToolResponseMessage` format for the current call.
 
-Với hành động chỉ đọc, chạy lại thường an toàn về side effect nhưng vẫn có thể tốn chi phí. Có thể cache theo user/tenant/scope và TTL phù hợp; không cần ghi execution ledger cho mọi truy vấn đọc.
+For read-only actions, re-running is safe regarding side effects though still costs latency/quota. Cache by user/tenant/scope with an appropriate TTL; there is no need to write an execution ledger row for every read query.
 
-## 16. Giao dịch local và tác động tới hệ thống ngoài
+## 16. Local Transactions vs. External System Side Effects
 
-Với thay đổi chỉ trong **một database**, ta có thể commit ledger và dữ liệu nghiệp vụ trong cùng transaction. Nhưng khi callback gọi API bên ngoài (ngân hàng, email provider, hệ thống học phí), `@Transactional` local không thể rollback hành động đã xảy ra bên ngoài.
+When changes live inside **a single database**, you can commit the ledger and business data in one transaction. When a callback calls an external API (bank, email provider, tuition billing system), local `@Transactional` cannot roll back effects already committed outside.
 
-Ví dụ:
+Example:
 
 ```text
 1. Local DB claim: PROCESSING
-2. Gửi lệnh hoàn tiền tới payment gateway
-3. Gateway đã commit hoàn tiền
-4. Connection timeout, ứng dụng không nhận response
-5. Worker restart rồi thử gửi lệnh lần nữa
+2. Send refund command to payment gateway
+3. Gateway commits refund
+4. Connection times out; app receives no response
+5. Worker restarts and tries sending the command again
 ```
 
-Ở bước 4, kết quả thật là **UNKNOWN**, không phải `FAILED` một cách chắc chắn. Retry bằng một key khác có thể hoàn tiền hai lần.
+At step 4, the true outcome is **UNKNOWN**, not definitively `FAILED`. Retrying with a fresh key risks refunding twice.
 
-Để bảo vệ, dùng **cùng downstream idempotency key** và API tra cứu theo operation ID nếu provider hỗ trợ. Nếu provider không hỗ trợ, cần reconciliation theo transaction reference, hoặc một quy trình vận hành để xử lý trạng thái không chắc chắn trước khi thực hiện lại.
+To protect against this, pass the **same downstream idempotency key** and query status by operation ID if the provider supports it. If the provider lacks idempotency support, run reconciliation by transaction reference or an operational workflow to resolve uncertain states before retrying.
 
-## 17. Outbox và inbox cho xử lý không đồng bộ
+## 17. Outbox and Inbox for Asynchronous Processing
 
-Với hệ thống gửi sự kiện hoặc worker:
+For event-driven or background-worker architectures:
 
 ```mermaid
 sequenceDiagram
@@ -513,48 +513,48 @@ sequenceDiagram
     Note over W,EXT: Redelivery may happen; downstream must deduplicate
 ```
 
-**Outbox** bảo đảm việc ghi trạng thái local và ghi một ý định gửi message nằm trong cùng transaction. **Inbox** hoặc dedup ledger ở consumer dùng unique message/business operation key để ngăn xử lý trùng khi broker giao lại.
+An **outbox** ensures writing local state and recording a send intent happen in the same transaction. An **inbox** or consumer deduplication ledger uses a unique message/business operation key to prevent duplicate processing when a broker redelivers.
 
-Một worker có thể gửi lại vì không nhận ACK. Vì vậy outbox **không tự mang lại exactly-once side effect** nếu downstream không có cơ chế idempotent. Kiểm thử phải bao gồm redelivery và timeout sau khi downstream đã thực hiện.
+A worker may resend because it missed an ACK. Thus an outbox **does not by itself deliver exactly-once side effects** if downstream lacks idempotency. Tests must cover redelivery and timeouts after downstream execution.
 
-## 18. Lease và khả năng tiếp quản sau crash
+## 18. Leases and Crash Recovery
 
-Với hành động lâu, một worker có thể claim `PROCESSING` rồi chết. Nếu không có cơ chế phục hồi, operation kẹt mãi. Nếu worker khác lập tức chạy lại, có thể side effect đầu đã xảy ra.
+For long-running actions, a worker may claim `PROCESSING` and crash. Without recovery, the operation hangs forever. If another worker immediately reruns it, the first side effect may already have happened.
 
-Thiết kế thường có:
+Typical design elements:
 
-- `lease_owner` và `lease_until` để biểu diễn ai được phép xử lý trong khoảng thời gian nào.
-- `attempt` hoặc **fencing token** tăng đơn điệu khi chuyển chủ sở hữu, nếu hệ thống đích hỗ trợ từ chối worker cũ.
-- Kiểm tra trạng thái external operation trước khi reclaim một task có kết quả không chắc chắn.
-- Phân biệt `RETRYABLE` đã xác minh **chưa** tạo hiệu lực với `UNKNOWN` cần đối soát.
+- `lease_owner` and `lease_until` showing who owns processing during a window.
+- Monotonically increasing `attempt` or **fencing token** on ownership handoff if the target system can reject stale workers.
+- Querying external operation status before reclaiming an uncertain task.
+- Distinguishing `RETRYABLE` (verified **no** effect yet) from `UNKNOWN` (needs reconciliation).
 
-**Lease hết hạn không chứng minh side effect chưa xảy ra.** Đó chỉ là tín hiệu worker cũ không còn giữ quyền độc quyền theo chính sách lease. Cần downstream idempotency hoặc reconciliation trước khi gửi lại lệnh.
+**An expired lease does not prove a side effect never occurred.** It only signals the old worker no longer holds exclusive lease rights. Enforce downstream idempotency or reconciliation before resending commands.
 
-## 19. Transaction và rollback phải được kiểm thử đúng
+## 19. Transactions and Rollbacks Must Be Tested Properly
 
-Có hai kiểu lỗi phải phân biệt:
+Distinguish two failure timings:
 
-**Lỗi trước commit local.** Ví dụ vi phạm version của enrollment, service ném `StaleProposalException` chưa tạo side effect ngoài. Transaction rollback, gồm cả ledger claim. Có thể báo proposal stale; không được cố commit payload cũ.
+**Failure before local commit.** For example, an enrollment version mismatch causes `StaleProposalException` before any external side effect. The transaction rolls back, including the ledger claim. Report the proposal stale; never force-commit stale payloads.
 
-**Lỗi sau commit nhưng trước trả response.** Transaction đã thành công. Retry cùng key phải đọc ledger `SUCCEEDED` và replay receipt; không chạy lại ghi dữ liệu.
+**Failure after commit before returning response.** The transaction succeeded. A retry with the same key must read `SUCCEEDED` from the ledger and replay the receipt without re-writing data.
 
-Trong Spring Framework, `@Transactional` mặc định rollback cho unchecked `RuntimeException` và `Error`; checked exception cần rollback rule phù hợp. Không dùng một `@Transactional` bọc cả cuộc gọi model, thời gian người dùng phê duyệt và external HTTP request; transaction nên ngắn quanh thay đổi local cần tính nguyên tử.
+In Spring Framework, `@Transactional` rolls back by default on unchecked `RuntimeException` and `Error`; checked exceptions require explicit rollback rules. Never wrap model calls, human approval waits, and external HTTP requests inside a single `@Transactional`; keep transactions short around local atomic state changes.
 
-## 20. Thiết kế API phản hồi cho duplicate
+## 20. Designing API Responses for Duplicates
 
-Một API thực thi có thể quy định:
+An execution API might define:
 
-| Kết quả | HTTP minh họa | Ý nghĩa |
+| Outcome | Illustrative HTTP | Meaning |
 |---|---|---|
-| Thực hiện thành công lần đầu | `200` hoặc `201` | Trả receipt mới |
-| Retry trùng đã thành công | `200` và receipt đã lưu | Không thực thi lại |
-| Lệnh đang được xử lý | `202 Accepted` | Cho phép tra cứu theo operation ID |
-| Cùng key nhưng fingerprint khác | `409 Conflict` | Từ chối sử dụng key cho lệnh khác |
-| Caller không có quyền | `403` hoặc `404` theo policy | Không tiết lộ kết quả của người khác |
-| Proposal đã hết hạn hoặc version cũ | `409` / `412` tùy API | Cần tạo proposal mới |
-| Downstream chưa xác định kết quả | `202` với trạng thái `UNKNOWN` | Chờ reconciliation, không tạo lệnh mới |
+| First-time success | `200` or `201` | Returns new receipt |
+| Duplicate retry after success | `200` with saved receipt | No re-execution |
+| Command still running | `202 Accepted` | Enables status polling by operation ID |
+| Same key, different fingerprint | `409 Conflict` | Rejects key reuse for a different command |
+| Unauthorized caller | `403` or `404` per policy | Never leaks another caller's result |
+| Expired proposal or stale version | `409` / `412` per API | Must create a new proposal |
+| Uncertain downstream outcome | `202` with `UNKNOWN` status | Await reconciliation, issue no new command |
 
-Đây là ví dụ thiết kế HTTP API của ứng dụng, **không phải** status code Spring AI tự gán cho tool result. Trong hội thoại tool calling, callback có thể trả một DTO tương ứng để mô hình diễn giải:
+These illustrate application HTTP API design, **not** status codes assigned by Spring AI to tool results. Inside tool calling conversations, the callback can return an equivalent DTO for the model to interpret:
 
 ```json
 {
@@ -562,27 +562,27 @@ Một API thực thi có thể quy định:
   "operationId": "proposal-rf-173",
   "receiptId": "refund-r-282",
   "alreadyProcessed": true,
-  "message": "Hành động đã được thực hiện trước đó; không thực hiện lại."
+  "message": "Action was already executed previously; not executing again."
 }
 ```
 
-`alreadyProcessed` chỉ giúp caller hiểu retry đã nhận kết quả cũ; nó không phải điều kiện để service quyết định có được chạy side effect hay không. Không để model tự đặt field này trong arguments.
+`alreadyProcessed` merely helps the caller see the retry returned an existing result; it is not the condition the service relies on to decide whether to run side effects. Never let the model supply this field in arguments.
 
-## 21. Phương pháp kiểm thử: ba tầng
+## 21. Three-Layer Testing Approach
 
-| Tầng | Mục tiêu | Công cụ kiểm thử phù hợp |
+| Layer | Goal | Appropriate tools |
 |---|---|---|
-| **Unit test** | Phân nhánh key/fingerprint/status, quyền, business rule | JUnit 5, AssertJ, Mockito, fake clock |
-| **Integration test với DB** | Unique constraint, transaction, rollback, race, idempotency receipt | Spring Boot Test, JDBC/JPA, Testcontainers PostgreSQL |
-| **End-to-end tool calling** | Model tạo call, callback chạy, replay reply/confirmation và tool response chính xác | Fake `ChatModel`, `ToolCallingManager`, callback stub, test application context |
+| **Unit tests** | Key/fingerprint/status branching, authorization, business rules | JUnit 5, AssertJ, Mockito, fake clock |
+| **DB integration tests** | Unique constraints, transactions, rollbacks, races, idempotent receipts | Spring Boot Test, JDBC/JPA, Testcontainers PostgreSQL |
+| **End-to-end tool calling** | Model emits calls, callbacks run, reply/confirmation replays, accurate tool responses | Fake `ChatModel`, `ToolCallingManager`, stub callbacks, test app context |
 
-Chỉ test bằng Mockito rằng `paymentGateway.charge()` được gọi một lần **không chứng minh** hai transaction trên hai instance cùng tranh khóa sẽ an toàn. Concurrency và unique constraint cần integration test với database thực sự tương thích production.
+Testing solely with Mockito that `paymentGateway.charge()` ran once **does not prove** two transactions across two instances racing for the lock are safe. Concurrency and unique constraints require integration tests against a production-compatible database.
 
-Ngược lại, một DB integration test cũng không chứng minh history của Spring AI giữ đủ tool response ID khi có hai duplicate calls. Cần kiểm thử giao thức hội thoại riêng.
+Conversely, a DB integration test does not prove Spring AI's history retains matching tool response IDs across two duplicate calls. Test conversation protocol behavior separately.
 
-## 22. Test 1 — Cùng key, cùng payload, hai lần tuần tự
+## 22. Test 1 — Same Key, Same Payload, Two Sequential Calls
 
-Lần thứ nhất tạo receipt, lần thứ hai trả cùng receipt và database chỉ có một hiệu lực.
+The first call creates a receipt; the second returns the same receipt while the database records only one effect.
 
 ```java
 @Test
@@ -608,13 +608,13 @@ void duplicateSequentialRequestReturnsSameReceipt() {
 }
 ```
 
-Đây là khung integration test với các fixtures/repository của ứng dụng. Nếu domain không tạo bảng `change` riêng, assert version/chuyển trạng thái hoặc transaction record thực tế. Không chỉ assert hai response có cùng text; phải kiểm tra side effect đã commit.
+This is an integration test skeleton using application fixtures/repositories. If your domain has no separate `change` table, assert version increments, state transitions, or actual transaction rows. Never assert only that two responses have matching text; assert the committed side effect.
 
-**Một bổ sung quan trọng:** nếu người dùng bị thu hồi quyền sau lần thực thi đầu, request retry không được tự động đọc receipt có dữ liệu nhạy cảm. Kiểm tra quyền trước khi replay hoặc trả một trạng thái đã được redact theo policy.
+**Important addition:** if the user's permissions are revoked after the first execution, a retry must not automatically return a receipt containing sensitive data. Re-check permissions before replaying, or return a redacted status per policy.
 
-## 23. Test 2 — Cùng key nhưng payload khác
+## 23. Test 2 — Same Key with Different Payload
 
-Khi key bị dùng lại cho command khác, không được trả receipt cũ như thể nó tương ứng với command mới:
+When a key is reused for a different command, never return the old receipt as if it applied to the new command:
 
 ```java
 @Test
@@ -635,11 +635,11 @@ void rejectsSameKeyWithDifferentFingerprint() {
 }
 ```
 
-`actionExecutor`, `fingerprintOf` và `commandFor` là fixtures/abstractions của ứng dụng, không phải API Spring AI. Test này phải đi vào đường xử lý trùng **trước** khi gọi downstream lần hai.
+`actionExecutor`, `fingerprintOf`, and `commandFor` are application fixtures/abstractions, not Spring AI APIs. This test must enter the duplicate-handling branch **before** calling downstream a second time.
 
-## 24. Test 3 — Nhiều request đồng thời
+## 24. Test 3 — Concurrent Duplicate Requests
 
-Dùng nhiều thread và **database thực** để ép các request tranh cùng một unique key:
+Use multiple threads and a **real database** to force requests to contend on the same unique key:
 
 ```java
 @Test
@@ -680,62 +680,62 @@ void concurrentDuplicatesCommitOnlyOneBusinessEffect()
 }
 ```
 
-Ví dụ giả định đường local-transaction chọn chính sách **chờ conflict commit rồi replay receipt**. Nếu implementation trả `IN_PROGRESS` thay vì chờ, sửa phần kiểm tra: các request được phép trả `IN_PROGRESS`, rồi poll đến `SUCCEEDED` bằng cùng key; assertion cốt lõi vẫn là **đúng một hiệu lực**.
+This example assumes the local-transaction path waits on the conflicting commit and replays the receipt. If your implementation returns `IN_PROGRESS` instead of waiting, adjust the assertions: requests may return `IN_PROGRESS`, then poll until `SUCCEEDED` using the same key; the core invariant remains **exactly one effect**.
 
-Để test có ý nghĩa:
+To make concurrency tests effective:
 
-- Không bọc toàn bộ test method bằng transaction chung khiến mỗi worker nhìn một snapshot sai.
-- Mỗi thread phải gọi service qua Spring proxy để `@Transactional` thực sự áp dụng.
-- Dùng barrier/latch ở vị trí **sau khi claim và trước khi commit** để cưỡng bức overlap, không dựa hoàn toàn vào timing ngẫu nhiên.
-- Chạy lặp test nhiều lần hoặc dùng fault injection nếu cần bắt race hiếm.
-- Không dùng `Thread.sleep(...)` như bằng chứng chắc chắn rằng hai transaction đã giao nhau.
+- Do not wrap the entire test method in a single outer transaction causing workers to see stale snapshots.
+- Each thread must invoke the service through the Spring proxy so `@Transactional` actually applies.
+- Place barriers/latches **after claim and before commit** to force overlap rather than relying purely on timing luck.
+- Repeat tests multiple times or inject faults when hunting rare races.
+- Never use `Thread.sleep(...)` as proof that two transactions actually overlapped.
 
-## 25. Test 4 — Timeout sau commit trước khi trả kết quả
+## 25. Test 4 — Post-Commit Timeout Before Returning Response
 
-Đây là trường hợp kiểm thử quan trọng nhất vì client không biết request đầu đã thành công.
+This is the most critical test case because the client has no idea the first request succeeded.
 
-Kịch bản:
+Scenario:
 
 ```text
-1. Client gửi operation-P-104.
-2. Server commit thay đổi lớp + ledger SUCCEEDED.
-3. Test proxy cắt kết nối hoặc ném lỗi trước khi response tới client.
-4. Client retry cùng operation-P-104.
-5. Server đọc ledger, trả receipt cũ.
-6. Assert chỉ một thay đổi lớp được commit.
+1. Client sends operation-P-104.
+2. Server commits class change + ledger SUCCEEDED.
+3. Test proxy drops connection or throws before response reaches client.
+4. Client retries the same operation-P-104.
+5. Server reads ledger and returns saved receipt.
+6. Assert only one class change was committed.
 ```
 
-Với integration test, đặt fault hook **sau commit nhưng trước response serialization** ở HTTP/application boundary. Đừng ném exception bên trong transaction rồi gọi đó là “timeout sau commit”: exception trong transaction có thể làm rollback, và test sẽ kiểm tra một tình huống khác.
+In integration tests, place the fault hook **after commit and before response serialization** at the HTTP/application boundary. Never throw an exception inside the transaction calling it a "post-commit timeout": throwing inside a transaction triggers rollback and tests a completely different scenario.
 
-Nếu domain có payment gateway, sau khi nhận timeout cần kiểm tra trạng thái downstream theo operation ID. Một stub luôn trả timeout **trước** khi xử lý giao dịch không đủ để kiểm tra trường hợp gateway đã commit nhưng client mất response.
+If the domain involves a payment gateway, query downstream status by operation ID after a timeout. A stub that always times out **before** processing the transaction is insufficient to test the case where the gateway committed but the client lost the response.
 
-## 26. Test 5 — Crash, restart và replay hàng đợi
+## 26. Test 5 — Crashes, Restarts, and Queue Replays
 
-Một hệ thống nhiều instance phải tồn tại qua restart:
+A multi-instance system must survive restarts:
 
-- Claim được lưu bền vững; worker A chết khi `PROCESSING`.
-- Worker B nhìn ledger và lease, không tự chạy lại nếu kết quả external chưa rõ.
-- Outbox event được giao lại sau khi worker đã gửi thành công nhưng chưa ACK.
-- Consumer deduplicate theo business operation ID.
-- Nếu downstream đã commit, reconciliation chuyển ledger sang `SUCCEEDED` mà không gửi lại một hành động với key mới.
+- Claims are durably persisted; worker A dies while `PROCESSING`.
+- Worker B inspects the ledger and lease and never auto-reruns if external outcome is uncertain.
+- Outbox events redeliver after a worker sent successfully without committing its ACK.
+- Consumers deduplicate by business operation ID.
+- If downstream already committed, reconciliation transitions the ledger to `SUCCEEDED` without resending an action under a fresh key.
 
-Có thể dùng Testcontainers để khởi động lại application context hoặc worker trong test; database/outbox phải tồn tại xuyên qua vòng đời worker. Với external mock server, giữ trạng thái nhận key/operation giữa các lần ứng dụng restart.
+Use Testcontainers to restart the application context or worker inside tests; the database/outbox must persist across worker lifetimes. On external mock servers, retain received keys/operations across application restarts.
 
-Kết quả mong đợi là **một effect** hoặc trạng thái `UNKNOWN` đang được đối soát, không phải tự suy ra `FAILED` rồi phát lệnh mới.
+The expected outcome is **one effect** or an `UNKNOWN` status undergoing reconciliation—never blindly assuming `FAILED` and issuing a fresh command.
 
-## 27. Test 6 — Replay quyết định xác nhận Spring AI
+## 27. Test 6 — Replaying Spring AI Confirmation Decisions
 
-Test phải tái tạo đúng flow:
+Tests must faithfully reproduce the flow:
 
-1. Fake model trả `ChatResponse` chứa `ToolCall` tới công cụ `requiresConfirmation=true`.
-2. `ToolCallingManager` pause và báo yêu cầu quyết định; assert callback **chưa chạy**.
-3. Ứng dụng lưu paused reply phía server.
-4. Approver được xác thực và lưu quyết định `ALLOW`.
-5. Gọi `executeToolCalls(prompt, savedReply, decisions)`.
-6. Mô phỏng client gửi lại cùng approval hoặc worker resume lần hai.
-7. Assert execution ledger có một `SUCCEEDED` và side effect chỉ commit một lần.
+1. Fake model returns a `ChatResponse` containing a `ToolCall` to a `requiresConfirmation=true` tool.
+2. `ToolCallingManager` pauses and signals awaiting decision; assert the callback **has not run**.
+3. Application persists the paused reply server-side.
+4. Approver is authenticated and an `ALLOW` decision is saved.
+5. Call `executeToolCalls(prompt, savedReply, decisions)`.
+6. Simulate the client resending the same approval or a worker resuming a second time.
+7. Assert the execution ledger holds one `SUCCEEDED` entry and the side effect committed once.
 
-Ví dụ test tầng nghiệp vụ:
+Business-layer test example:
 
 ```java
 @Test
@@ -756,181 +756,181 @@ void reusingApprovedProposalDoesNotRepeatSideEffect() {
 }
 ```
 
-`resumeService` và `PausedReply` là các thành phần do ứng dụng xây dựng. Một implementation có thể từ chối lần resume thứ hai ngay ở workflow state machine; đó cũng là kết quả đúng. Tuy nhiên, **vẫn phải** giữ idempotency ở service vì có thể có đường gọi trực tiếp khác bỏ qua resume guard.
+`resumeService` and `PausedReply` are application-built components. An implementation may reject the second resume right at the workflow state machine; that is also a valid outcome. Even so, **still** keep the service idempotent in case another direct path bypasses the resume guard.
 
-Đừng nhận `ChatResponse` hoặc arguments do browser gửi lại làm nguồn sự thật. Người dùng có thể sửa công cụ hoặc payload; ứng dụng cần lấy paused reply từ server storage.
+Never accept a browser-submitted `ChatResponse` or arguments as the source of truth. Users can tamper with tools or payloads; load the paused reply from server storage.
 
-## 28. Test 7 — Hai tool call trùng trong cùng assistant response
+## 28. Test 7 — Two Duplicate Tool Calls in the Same Assistant Response
 
-Fake model có thể tạo hai call cùng proposal nhưng tool call ID khác nhau:
+A fake model can emit two calls targeting the same proposal with different tool call IDs:
 
 ```text
 ToolCall(id=call-1, name=enrollments_execute_change, proposal=P-104)
 ToolCall(id=call-2, name=enrollments_execute_change, proposal=P-104)
 ```
 
-Test xác nhận:
+Tests verify:
 
-- Hai `ToolResponse` đều được tạo, với `id` tương ứng `call-1` và `call-2`.
-- Cùng business operation `P-104` chỉ commit một lần.
-- Response thứ hai biểu diễn kết quả đã xử lý hoặc trạng thái in-progress, không tạo side effect mới.
-- Nếu cả hai call cùng nằm trong batch có confirmation, không có call nào chạy trước khi quyết định được cung cấp.
+- Both `ToolResponse` entries are created with matching IDs `call-1` and `call-2`.
+- Business operation `P-104` commits only once.
+- The second response reflects the already-processed result or in-progress state without creating a new side effect.
+- If both calls sit in a batch requiring confirmation, neither executes before decisions arrive.
 
-Không “fix” test bằng cách bỏ result của call thứ hai khỏi history. Việc đó có thể phá giao thức tool request/response mà model provider yêu cầu.
+Never "fix" a test by omitting the second call's result from history. That breaks the tool request/response protocol expected by model providers.
 
-## 29. Test 8 — Quyền, tenant và thay đổi trạng thái
+## 29. Test 8 — Permissions, Tenants, and State Changes
 
-Idempotency không tạo ra quyền cho request mới. Một key tồn tại không có nghĩa bất kỳ caller nào biết key cũng được xem receipt hoặc gọi lại hành động.
+Idempotency does not grant permissions to new requests. Having an existing key does not mean any caller knowing that key may view the receipt or replay the action.
 
-Kiểm thử:
+Test cases:
 
-| Trường hợp | Kết quả |
+| Case | Outcome |
 |---|---|
-| Cùng operation ID ở tenant A và B | Tách scope; không dùng nhầm receipt |
-| User khác trong cùng tenant đoán được key | Không xem kết quả nếu không có quyền trên resource |
-| Caller bị thu hồi quyền sau lần đầu | Lần retry không được lộ receipt trái quyền |
-| Proposal bị sửa sau phê duyệt | Fingerprint/digest không khớp; từ chối |
-| Resource đổi version trước commit | Stale/conflict, không ghi và không coi là duplicate success |
-| Cùng key, cùng payload nhưng action type khác | Hai namespace độc lập theo policy |
-| Key hợp lệ nhưng không thuộc caller | Không claim hoặc replay trái quyền |
+| Same operation ID across tenants A and B | Scoped separately; never cross-reads receipts |
+| Another user in the same tenant guesses the key | Cannot view result without resource permissions |
+| Caller loses permission after first execution | Retry never leaks an unauthorized receipt |
+| Proposal modified after approval | Fingerprint/digest mismatch; rejected |
+| Resource version changed before commit | Stale/conflict; no write and not treated as duplicate success |
+| Same key and payload, different action type | Two independent namespaces per policy |
+| Valid key not owned by caller | Cannot claim or replay without authorization |
 
-Khi retry trên operation đã `SUCCEEDED`, một implementation có thể trả receipt đã lưu; vẫn cần kiểm tra dữ liệu nào được phép trả cho caller hiện tại. Có thể trả mã trạng thái tối giản thay vì thông tin nhạy cảm nếu quyền đã đổi.
+When retrying a `SUCCEEDED` operation, an implementation may return the saved receipt; always verify which fields the current caller is authorized to see. Return a minimal status code instead of sensitive details if permissions changed.
 
-## 30. Test 9 — TTL, hết hạn key và dọn dẹp ledger
+## 30. Test 9 — TTL, Key Expiration, and Ledger Cleanup
 
-Nếu xóa execution ledger quá sớm, một yêu cầu cũ có thể đến lại sau khi key không còn tồn tại. Hệ thống sẽ coi nó là hành động mới và tạo side effect trùng.
+If the execution ledger is purged too early, an old request arriving after key eviction looks like a brand-new action and causes duplicate side effects.
 
-Hãy xác định retention theo nghiệp vụ:
+Determine retention based on business requirements:
 
-- Thời gian tối đa client/gateway có thể retry.
-- Thời gian message queue có thể redeliver.
-- Thời gian pause/resume và workflow recovery.
-- Quy định đối soát, chargeback, audit và lưu hồ sơ tài chính.
-- Khả năng downstream còn nhận diện idempotency key.
+- Maximum window during which clients/gateways can retry.
+- Maximum message queue redelivery window.
+- Pause/resume and workflow recovery windows.
+- Reconciliation, chargeback, audit, and financial record-keeping rules.
+- How long downstream still recognizes the idempotency key.
 
-Không có TTL chung phù hợp cho mọi hành động. Với nghiệp vụ tài chính, có thể cần giữ định danh operation/receipt lâu hơn thời gian cache response. Nếu phải dọn payload nhạy cảm, giữ một tombstone hoặc business operation reference đủ ngăn duplicate được xác định trong giới hạn retention đã công bố.
+No universal TTL fits every action. Financial operations may need to retain operation/receipt identifiers longer than cached responses. When purging sensitive payloads, keep a tombstone or business operation reference long enough to reject duplicates within the published retention window.
 
-Test nên mô phỏng clock thay vì chờ thời gian thực. Sau khi “hết hạn”, xác minh hệ thống từ chối key cũ, yêu cầu tạo operation mới hoặc vẫn nhận diện đã thực thi theo policy; không vô tình chạy lại side effect.
+Tests should simulate clock advances rather than waiting in real time. After "expiration," verify the system rejects stale keys, requires a new operation, or still detects prior execution per policy—never accidentally re-executing the side effect.
 
-## 31. Test 10 — Lỗi phân loại và retry policy
+## 31. Test 10 — Error Classification and Retry Policy
 
-Không phải lỗi nào cũng được retry:
+Not every failure is retryable:
 
-| Trạng thái | Retry? | Điều kiện |
+| Status | Retry? | Condition |
 |---|---|---|
-| Validation error | Không | Sửa payload, cần operation phù hợp |
-| Không đủ quyền | Không | Authorization phải được kiểm tra lại |
-| Proposal stale | Không tự retry lệnh cũ | Tạo proposal mới và xác nhận lại |
-| Database transaction rollback trước commit | Có thể | Cùng key, có giới hạn và kiểm tra trạng thái |
-| Deadlock/serialization failure | Có thể | Retry bounded với toàn bộ transaction, cùng key |
-| HTTP timeout từ external service | Không mù quáng | Query status / same downstream idempotency key |
-| Đã `SUCCEEDED` | Không chạy lại | Replay result |
-| `PROCESSING` đang có worker | Không chạy thêm | Chờ bounded hoặc trả `IN_PROGRESS` |
-| `UNKNOWN` | Không cho tới khi đối soát | Chờ reconciliation |
+| Validation error | No | Fix payload; requires an appropriate operation |
+| Insufficient permissions | No | Authorization must be re-evaluated |
+| Stale proposal | Never auto-retry old command | Create a new proposal and re-confirm |
+| DB transaction rollback before commit | Possibly | Same key, bounded, with state check |
+| Deadlock/serialization failure | Possibly | Bounded retry of full transaction with same key |
+| HTTP timeout from external service | Never blindly | Query status / reuse downstream idempotency key |
+| Already `SUCCEEDED` | Never rerun | Replay result |
+| `PROCESSING` by active worker | Never run concurrently | Wait boundedly or return `IN_PROGRESS` |
+| `UNKNOWN` | Not until reconciled | Wait for reconciliation |
 
-Không cho model tự quyết định số lần retry hoặc tạo key mới cho một lần thử. Áp dụng retry ở **một tầng có trách nhiệm rõ ràng** để tránh nested retries giữa HTTP client, callback, advisor và job queue.
+Never let the model decide retry counts or mint new keys for retries. Apply retries at **a single clearly responsible layer** to avoid nested retries across HTTP clients, callbacks, advisors, and job queues.
 
-## 32. Quan sát và kiểm thử số lần thực thi thật
+## 32. Observing and Testing Real Execution Counts
 
-Một dashboard idempotency có thể theo dõi:
+An idempotency dashboard may track:
 
-| Metric/event | Ý nghĩa |
+| Metric/event | Meaning |
 |---|---|
-| `tool.invocations` | Số lần callback được gọi |
-| `business.operation.committed` | Số side effect thực sự được commit |
-| `idempotency.duplicate_detected` | Số request cùng key bị nhận diện là duplicate |
-| `idempotency.key_conflict` | Cùng key, khác fingerprint |
-| `idempotency.in_progress` | Các lần gọi tới operation đang chạy |
-| `idempotency.reconciled` | Số operation `UNKNOWN` được đối soát |
-| `business.operation.failed` | Lỗi nghiệp vụ/kỹ thuật phân loại |
+| `tool.invocations` | Number of times callbacks were invoked |
+| `business.operation.committed` | Number of side effects actually committed |
+| `idempotency.duplicate_detected` | Requests sharing a key identified as duplicates |
+| `idempotency.key_conflict` | Same key, mismatched fingerprint |
+| `idempotency.in_progress` | Calls hitting an active operation |
+| `idempotency.reconciled` | `UNKNOWN` operations resolved by reconciliation |
+| `business.operation.failed` | Classified business/technical failures |
 
-Có thể ghi `operationId` hoặc `requestId` ở audit log/trace có phân quyền, nhưng **không** dùng các ID cá biệt đó làm label metric có cardinality cao. Dùng action type, workflow và outcome (tập hữu hạn) cho metrics.
+You can log `operationId` or `requestId` in access-controlled audit logs/traces, yet **never** attach unique IDs as high-cardinality metric labels. Use bounded dimensions like action type, workflow, and outcome for metrics.
 
-Khi test, so sánh **invocation count** với **committed count**. Một test có thể chứng minh `tool.invocations = 5` và `business.operation.committed = 1` — đó là tín hiệu cơ chế chống trùng hoạt động. Tuy nhiên việc ghi metrics phải phản ánh kết quả commit đáng tin cậy; một counter tăng **trước** commit có thể đếm cả giao dịch rollback.
+In tests, compare **invocation count** against **committed count**. A test showing `tool.invocations = 5` and `business.operation.committed = 1` confirms deduplication works. Ensure metric recording reflects actual commits; incrementing a counter **before** commit will miscount rolled-back transactions.
 
-## 33. Bộ ma trận kiểm thử tối thiểu
+## 33. Minimum Testing Matrix
 
-| # | Tình huống | Assertion quan trọng |
+| # | Scenario | Key assertion |
 |---|---|---|
-| 1 | Một request hợp lệ | Một receipt, một effect |
-| 2 | Retry tuần tự cùng key/payload | Cùng receipt, effect không tăng |
-| 3 | Cùng key khác payload | Conflict, effect không tăng |
-| 4 | 10–20 request đồng thời | Một winner; các request khác replay/pending |
-| 5 | Timeout trước commit | Không có effect; retry an toàn nếu policy cho phép |
-| 6 | Timeout sau commit | Retry replay result, không chạy lại |
-| 7 | Worker crash sau claim | Lease/recovery không gây double effect |
-| 8 | Broker redelivery | Consumer inbox dedup |
-| 9 | Model tool call lặp với ID mới | Business key cũ vẫn dedup |
-| 10 | Hai tool call cùng proposal một response | Hai tool results, một effect |
-| 11 | Confirmation ALLOW bị replay | Không thực thi hai lần |
-| 12 | Confirmation DENY bị replay | Không sinh side effect |
-| 13 | Key của tenant khác | Không đọc/ghi chéo tenant |
-| 14 | Quyền caller bị thu hồi | Không lộ receipt/không thực thi trái quyền |
-| 15 | Expired proposal | Không tái dùng approval cũ |
-| 16 | Ledger retention/TTL | Không vô tình xử lý lại operation cũ |
-| 17 | External API timeout sau xử lý | Reconcile hoặc dùng downstream key ổn định |
-| 18 | Nested retry nhiều tầng | Giới hạn tổng attempt, effect vẫn một |
-| 19 | DB rollback/serialization failure | Retry transaction có kiểm soát, cùng key |
-| 20 | App restart với cùng operation | Ledger bền vững và kết quả nhất quán |
+| 1 | Single valid request | One receipt, one effect |
+| 2 | Sequential retry, same key/payload | Same receipt, effect count stays 1 |
+| 3 | Same key, different payload | Conflict, effect count stays 1 |
+| 4 | 10–20 concurrent requests | Single winner; others replay or see pending |
+| 5 | Timeout before commit | Zero effects; safe retry if policy allows |
+| 6 | Timeout after commit | Retry replays result without re-running |
+| 7 | Worker crash after claim | Lease/recovery creates no double effect |
+| 8 | Broker redelivery | Consumer inbox deduplicates |
+| 9 | Model repeats tool call with new ID | Existing business key still deduplicates |
+| 10 | Two tool calls for same proposal in one reply | Two tool results, one effect |
+| 11 | Replayed `ALLOW` confirmation | Never executes twice |
+| 12 | Replayed `DENY` confirmation | Zero side effects |
+| 13 | Another tenant's key | No cross-tenant read or write |
+| 14 | Caller permissions revoked | No leaked receipt / no unauthorized execution |
+| 15 | Expired proposal | Old approval cannot be reused |
+| 16 | Ledger retention/TTL | Old operations are never accidentally re-run |
+| 17 | External API timeout after processing | Reconciles or uses stable downstream key |
+| 18 | Multi-layer nested retries | Bounded total attempts, still one effect |
+| 19 | DB rollback/serialization failure | Controlled transaction retry, same key |
+| 20 | App restart on same operation | Durable ledger and consistent result |
 
-**Tiêu chí pass**: không chỉ “test không ném exception”, mà phải chứng minh state cuối, số effect, đúng receipt, đúng quyền, đúng tool response và hành vi recovery.
+**Pass criteria:** not merely "no exception thrown," but proving final state, effect count, exact receipt, authorization, valid tool responses, and recovery behavior.
 
-## 34. Những lỗi triển khai thường gặp
+## 34. Common Implementation Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `toolCallId` như business key | Model sinh ID mới rồi lệnh chạy lại | Dùng proposal/business operation ID server-side |
-| Tạo UUID mới trên mỗi retry | Mọi retry được coi là lệnh mới | Giữ key từ ý định gốc |
-| `SELECT` rồi `INSERT` không unique | Hai thread đều thấy “chưa tồn tại” | Unique constraint + atomic claim |
-| Lock trong JVM | Không chặn request trên instance khác | Ledger bền vững ở DB |
-| Ghi `SUCCEEDED` trước side effect | Có thể trả thành công dù chưa thực hiện | Commit outcome gắn với effect |
-| Không lưu fingerprint | Cùng key bị đổi số tiền | So canonical payload, reject conflict |
-| Cho phép key từ model tự tạo | Prompt injection tạo key mới dễ dàng | Server sở hữu operation identity |
-| Xem timeout là failed chắc chắn | Double charge/refund/email | UNKNOWN + reconcile |
-| Dùng `@Transactional` bao API ngoài | Rollback DB không rollback remote effect | Downstream key/outbox/saga |
-| Chỉ test Mockito `times(1)` | Không phát hiện race giữa hai transaction | Integration test DB thật + concurrent calls |
-| Dọn ledger quá sớm | Old retry trở thành new operation | Retention/tombstone theo nghiệp vụ |
-| Replay cached receipt không kiểm tra quyền | Lộ thông tin sau thu hồi quyền | Reauthorize trước replay |
-| Duplicate tool call không tạo tool response | Hỏng conversation history | Một result cho mỗi tool-call ID |
+| Using `toolCallId` as business key | Model mints a new ID and command runs again | Use server-side proposal/business operation ID |
+| Generating a new UUID on every retry | Every retry looks like a brand-new command | Preserve the key from the original intent |
+| `SELECT` then `INSERT` without unique key | Both threads see "not yet present" | Unique constraint + atomic claim |
+| In-JVM locking | Fails across multiple instances | Durable ledger in the database |
+| Writing `SUCCEEDED` before side effect | May report success when nothing executed | Commit outcome atomically with the effect |
+| Omitting payload fingerprint | Key reused with altered monetary amount | Compare canonical payload, reject conflicts |
+| Accepting model-generated keys | Prompt injection easily invents fresh keys | Server owns operation identity |
+| Treating timeouts as definite failures | Double charge/refund/email | Record `UNKNOWN` and reconcile |
+| Wrapping external APIs in `@Transactional` | DB rollback does not undo remote effects | Downstream key / outbox / saga |
+| Testing only Mockito `times(1)` | Misses races between concurrent transactions | Real DB integration tests + concurrent callers |
+| Purging ledger too early | Old retries execute as new operations | Business-aligned retention/tombstones |
+| Replaying cached receipts without authz | Leaks data after permission revocation | Re-authorize before replaying |
+| Skipping tool response on duplicate calls | Corrupts conversation history | Emit one result per tool-call ID |
 
-## 35. Checklist khi áp dụng vào Spring AI
+## 35. Spring AI Adoption Checklist
 
-- Xác định **một ý định nghiệp vụ** tương ứng với **một operation ID** do server tạo.
-- Truyền `CallerContext` qua `ToolContext`, không giao model tự đặt identity hoặc idempotency key.
-- Tách `@Tool` adapter khỏi service có transaction/ledger.
-- Định nghĩa scope `tenant + action + operationId`.
-- Canonicalize command và lưu fingerprint; reject cùng key khác payload.
-- Dùng unique constraint/atomic claim xuyên nhiều instance.
-- Với local DB effect, commit claim, domain update và receipt trong cùng transaction.
-- Với external effect, dùng downstream idempotency key, outbox/inbox và reconciliation.
-- Có state machine cho `PROCESSING`, `SUCCEEDED`, `UNKNOWN`, `RETRYABLE` và `FAILED_FINAL`.
-- Kiểm tra quyền trước khi chạy **và** trước khi replay kết quả nhạy cảm.
-- Với `requiresConfirmation`, lưu paused reply server-side và chống replay ở application/service.
-- Không dùng tool-call ID hoặc conversation ID làm khóa duy nhất cho mọi hành động.
-- Retry cùng key và có giới hạn; không để model tự tạo lệnh mới khi một hiệu lực chưa rõ.
-- Test tuần tự, cạnh tranh, timeout sau commit, restart, duplicate batch và approval replay.
-- Assert side effect ở database/downstream, không chỉ số lần gọi method hoặc câu trả lời cuối.
-- Đo duplicate detection và committed effects mà không đưa operation ID vào metric labels.
+- Map **one business intent** to **one server-generated operation ID**.
+- Pass `CallerContext` via `ToolContext`; never let the model pick identities or idempotency keys.
+- Separate thin `@Tool` adapters from services managing transactions and ledgers.
+- Define scoped keys: `tenant + action + operationId`.
+- Canonicalize commands and store fingerprints; reject key reuse with mismatched payloads.
+- Enforce unique constraints / atomic claims across instances.
+- For local DB effects, commit the claim, domain update, and receipt in one transaction.
+- For external effects, use downstream idempotency keys, outbox/inbox, and reconciliation.
+- Implement an explicit state machine for `PROCESSING`, `SUCCEEDED`, `UNKNOWN`, `RETRYABLE`, and `FAILED_FINAL`.
+- Check authorization both before execution **and** before replaying sensitive results.
+- With `requiresConfirmation`, persist paused replies server-side and guard against replays in the application/service.
+- Never use tool-call IDs or conversation IDs as the sole key across all actions.
+- Retry with the same key under bounded policies; never let the model invent new commands when an outcome is uncertain.
+- Test sequential calls, concurrency, post-commit timeouts, restarts, duplicate batches, and approval replays.
+- Assert side effects in the database/downstream systems rather than counting method calls or final answers alone.
+- Track duplicate detections and committed effects without putting operation IDs into metric labels.
 
-## 36. Ghi nhớ
+## 36. Key Takeaways
 
-- **Lũy đẳng không có nghĩa callback chỉ được gọi một lần**; nó nghĩa là cùng ý định được retry mà không tạo thêm hiệu lực nghiệp vụ.
-- Spring AI tạo và thực thi tool calls nhưng **không tự bảo đảm** idempotency cho tool nghiệp vụ.
-- `ToolCall.id()` giúp ghép request/response, không phải luôn là business operation ID bền vững.
-- `@Tool(requiresConfirmation = true)` là cổng phê duyệt, không tự chống replay của quyết định `ALLOW`.
-- Sử dụng key có scope, fingerprint, durable ledger và unique constraint để chống duplicate tuần tự/đồng thời.
-- `@Transactional` bảo vệ thay đổi local, không tự rollback external HTTP side effect.
-- Timeout sau commit là trường hợp phải test; outcome có thể **chưa rõ**, không phải chắc chắn thất bại.
-- Một yêu cầu trùng có thể cần tool response riêng dù chỉ có một business effect.
-- Test phải quan sát **effect thực**, receipt, quyền và recovery, không chỉ call count.
+- **Idempotency does not mean a callback is invoked only once**; it means the same intent can be retried without creating additional business effects.
+- Spring AI creates and invokes tool calls, yet **does not automatically guarantee** idempotency for business tools.
+- `ToolCall.id()` correlates requests and responses, not necessarily durable business operation identities.
+- `@Tool(requiresConfirmation = true)` is an approval gate, not automatic protection against replaying `ALLOW` decisions.
+- Use scoped keys, fingerprints, durable ledgers, and unique constraints to defeat sequential and concurrent duplicates.
+- `@Transactional` protects local changes and does not roll back external HTTP side effects.
+- Post-commit timeouts must be tested; outcomes may be **unknown**, not guaranteed failures.
+- Duplicate requests may each require their own tool response even though only one business effect occurs.
+- Tests must observe **actual effects**, receipts, authorization, and recovery—not just call counts.
 
-Khi viết tool có khả năng thay đổi dữ liệu, hãy coi duplicate là tình huống bình thường của một hệ thống phân tán. Thiết kế operation identity, trạng thái thực thi và transaction trước; sau đó cố tình tạo retry, race, crash và replay trong test. Nếu mọi đường đều giữ **một hiệu lực được phép cho cùng một ý định**, assistant mới có thể tích hợp hành động nghiệp vụ một cách an toàn dù mô hình hoặc hạ tầng lặp lại lời gọi.
+When building tools capable of mutating data, treat duplicates as normal behavior in distributed systems. Design operation identity, execution states, and transactions first; then deliberately inject retries, races, crashes, and replays in tests. Only when every path preserves **at most one authorized effect per intent** can an assistant safely execute business actions even when models or infrastructure repeat calls.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 — Tool Call Confirmation và giới hạn chống replay](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
+- [Spring AI 2.1.0 — Tool Call Confirmation and replay prevention limits](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html)
 - [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)
 - [Spring Framework — Rollback Rules](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html)
-- [PostgreSQL — INSERT và ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html)
+- [PostgreSQL — INSERT and ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html)
 - [OWASP API Security — Unrestricted Access to Sensitive Business Flows](https://owasp.org/API-Security/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/)

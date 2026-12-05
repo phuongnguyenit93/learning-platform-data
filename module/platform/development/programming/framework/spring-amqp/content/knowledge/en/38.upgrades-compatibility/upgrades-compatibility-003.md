@@ -1,14 +1,14 @@
-# Di chuyển converter Jackson 2 sang Jackson 3 theo dòng phiên bản
+# Migrating Jackson 2 Converters to Jackson 3 by Version Line
 
-Trong một ứng dụng **Spring AMQP**, producer thường gọi `RabbitTemplate.convertAndSend(...)` để gửi DTO tới RabbitMQ, còn consumer nhận DTO bằng `@RabbitListener`. Để truyền object Java thành JSON, nhiều dự án Spring Boot 3.x / Spring AMQP 3.x đã cấu hình `Jackson2JsonMessageConverter`. Khi chuyển sang dòng **Spring Boot 4.x và Spring AMQP 4.x**, Jackson 3 trở thành hướng tích hợp mới, cùng converter **`JacksonJsonMessageConverter`**.
+In a **Spring AMQP** application, producers typically call `RabbitTemplate.convertAndSend(...)` to send DTOs to RabbitMQ, while consumers receive DTOs with `@RabbitListener`. To serialize Java objects as JSON, many Spring Boot 3.x / Spring AMQP 3.x projects configured `Jackson2JsonMessageConverter`. When moving to the **Spring Boot 4.x and Spring AMQP 4.x** line, Jackson 3 becomes the new integration path, alongside **`JacksonJsonMessageConverter`**.
 
-Việc đổi tên class chỉ là bước đầu. Một deployment thực tế có thể có producer phiên bản cũ, consumer phiên bản mới, message cũ nằm trong queue, retry queue và dead-letter queue. Nếu thay mapper làm đổi JSON, `__TypeId__`, content type, enum/date format hoặc cách giải mã dữ liệu thiếu trường, hệ thống có thể gặp `MessageConversionException`, retry vô hạn hoặc chuyển nhầm message hợp lệ vào DLQ.
+Renaming the class is only the first step. A real deployment may have old-version producers, new-version consumers, legacy messages sitting in queues, retry queues, and dead-letter queues. If changing the mapper alters the JSON, `__TypeId__`, content type, enum/date format, or how missing fields are decoded, the system may encounter `MessageConversionException`, infinite retries, or valid messages wrongly routed to the DLQ.
 
-Bài học thuộc chương **Nâng cấp và tương thích** của module **SPRING_AMQP**: học tích hợp RabbitMQ với `RabbitTemplate`, `@RabbitListener`, exchange/queue/binding, routing, xác nhận publish/ACK, retry, dead-letter, giao dịch và giám sát. Ta sẽ học **lộ trình theo dòng phiên bản**, các thay đổi dependency/API, cấu hình converter ở **cả producer lẫn listener**, cách giữ hợp đồng JSON ổn định, viết kiểm thử tương thích hai chiều, và rollout không làm mất message.
+This lesson belongs to the **Upgrades and Compatibility** chapter of the **SPRING_AMQP** module: learning RabbitMQ integration with `RabbitTemplate`, `@RabbitListener`, exchanges/queues/bindings, routing, publish confirms/ACKs, retries, dead-lettering, transactions, and monitoring. We will cover the **version-line roadmap**, dependency/API changes, converter configuration on **both producers and listeners**, keeping JSON contracts stable, writing bidirectional compatibility tests, and rolling out without message loss.
 
-**Mục tiêu sau bài:** Có thể đọc dependency graph để biết hệ thống đang dùng Jackson 2 hay 3, chọn đúng `MessageConverter`, chuyển `ObjectMapper`/type mapper đúng phiên bản, đồng thời đưa ứng dụng mới lên production mà không bắt message cũ phải được viết lại.
+**Lesson goal:** Be able to read a dependency graph to tell whether the system uses Jackson 2 or 3, choose the right `MessageConverter`, migrate `ObjectMapper`/type mappers accurately per version, and deploy the new application to production without forcing old messages to be rewritten.
 
-## 1. Phân biệt ba lớp: Jackson, Spring AMQP và RabbitMQ
+## 1. Distinguishing Three Layers: Jackson, Spring AMQP, and RabbitMQ
 
 ~~~mermaid
 flowchart LR
@@ -21,77 +21,77 @@ flowchart LR
     L --> DB["Business transaction + ACK"]
 ~~~
 
-| Lớp | Chịu trách nhiệm | Điều **không** tự thay đổi khi nâng Jackson |
+| Layer | Responsibility | What Does **Not** Change Automatically on Jackson Upgrade |
 |---|---|---|
-| **Jackson 2/3** | Ánh xạ Java object ↔ JSON; annotation, modules, serializer/deserializer | Không quản lý RabbitMQ connection/channel |
-| **Spring AMQP `MessageConverter`** | Ánh xạ DTO ↔ `org.springframework.amqp.core.Message`; xử lý content type, encoding và type headers | Không định nghĩa exchange, queue, binding, retry policy |
-| **RabbitMQ** | Lưu và route bytes + headers, delivery, publisher confirms và consumer ACK/NACK | Broker **không** biết một byte JSON được tạo bởi Jackson 2 hay 3 |
-| **Business layer** | Kiểm tra schema, ghi DB, idempotency và xử lý lỗi | Không tự nhận exactly-once chỉ vì converter parse thành công |
+| **Jackson 2/3** | Maps Java objects ↔ JSON; annotations, modules, serializers/deserializers | Does not manage RabbitMQ connections/channels |
+| **Spring AMQP `MessageConverter`** | Maps DTO ↔ `org.springframework.amqp.core.Message`; handles content type, encoding, and type headers | Does not define exchanges, queues, bindings, or retry policies |
+| **RabbitMQ** | Stores and routes bytes + headers, deliveries, publisher confirms, and consumer ACK/NACK | The broker **does not** know whether JSON bytes were produced by Jackson 2 or 3 |
+| **Business layer** | Schema validation, DB writes, idempotency, and error handling | Does not automatically get exactly-once just because the converter parsed successfully |
 
-Việc đổi converter **không yêu cầu đổi RabbitMQ queue type**, cũng không tự thay đổi routing key. Nhưng một consumer parse lỗi sẽ tác động trực tiếp đến hành vi ACK/NACK, retry và DLQ, vì exception thường xảy ra **trước khi method nghiệp vụ được gọi**.
+Changing the converter **does not require changing the RabbitMQ queue type**, nor does it automatically alter routing keys. However, a consumer parsing failure directly affects ACK/NACK, retry, and DLQ behavior, because the exception typically happens **before the business method is invoked**.
 
-## 2. Lộ trình theo phiên bản Spring AMQP và Spring Boot
+## 2. Roadmap by Spring AMQP and Spring Boot Version
 
-Thông tin dưới đây là hướng chuyển đổi cho các **nhánh phiên bản**, không khuyến khích tự trộn các bản jar:
+The guidance below shows the migration path across **version branches**, without recommending ad-hoc mixing of JAR versions:
 
-| Dòng ứng dụng | JSON mặc định/ưu tiên trong hệ Spring | Spring AMQP converter điển hình | Hành động khi migration |
+| Application Line | Default/Preferred JSON in Spring Ecosystem | Typical Spring AMQP Converter | Migration Action |
 |---|---|---|---|
-| **Spring Boot 3.x** với Spring AMQP 3.x (ví dụ 3.2) | **Jackson 2** | `Jackson2JsonMessageConverter` | Giữ ổn định producer/consumer, chuẩn bị golden messages và API inventory |
-| **Spring AMQP 4.0+** | Có converter **Jackson 3** mới | `JacksonJsonMessageConverter`; API Jackson 2 được đánh dấu deprecated for removal từ **4.0** | Chuyển code sang converter mới, type mapper mới và Jackson 3 mapper |
-| **Spring Boot 4.0+** (dựa trên Spring Framework 7) | **Jackson 3** là hướng auto-configuration ưu tiên | Dùng converter Jackson 3 khi tích hợp RabbitMQ | Nâng nền tảng đồng bộ và kiểm tra khác biệt serialization |
-| **Giai đoạn quá độ Boot 4** | Có thể tồn tại Jackson 2 **song song** Jackson 3 trong classpath | Có thể dùng hỗ trợ Jackson 2 tạm thời nếu nhánh còn cung cấp | Chỉ làm cầu nối có kế hoạch xóa, không xem là đích lâu dài |
-| **Các bản vá/nhánh tiếp theo** | Tính năng và ngày loại bỏ có thể đổi theo release | Xác minh Javadoc/BOM của nhánh đích | Không giả định API deprecated sẽ tồn tại mãi |
+| **Spring Boot 3.x** with Spring AMQP 3.x (e.g., 3.2) | **Jackson 2** | `Jackson2JsonMessageConverter` | Keep producers/consumers stable; prepare golden messages and API inventory |
+| **Spring AMQP 4.0+** | Introduces the new **Jackson 3** converter | `JacksonJsonMessageConverter`; Jackson 2 APIs marked deprecated for removal starting **4.0** | Migrate code to the new converter, new type mapper, and Jackson 3 mapper |
+| **Spring Boot 4.0+** (based on Spring Framework 7) | **Jackson 3** is the preferred auto-configuration path | Use the Jackson 3 converter for RabbitMQ integration | Upgrade platform dependencies together and test serialization differences |
+| **Boot 4 transition phase** | Jackson 2 may coexist **alongside** Jackson 3 on the classpath | Temporary Jackson 2 support may be used if the branch still provides it | Treat only as a planned bridge for removal, not a long-term target |
+| **Subsequent patches/branches** | Features and removal dates may change by release | Verify target branch Javadoc/BOM | Never assume deprecated APIs stay around forever |
 
-**Mốc chính xác cần nhớ:**
+**Exact milestones to remember:**
 
-- Ở **Spring AMQP 3.2**, `Jackson2JsonMessageConverter` sử dụng `com.fasterxml.jackson.databind.ObjectMapper` thuộc Jackson 2.
-- Từ **Spring AMQP 4.0**, xuất hiện `JacksonJsonMessageConverter` sử dụng Jackson 3; `AbstractJackson2MessageConverter`, `Jackson2JsonMessageConverter`, `Jackson2JavaTypeMapper` và các API liên quan được **đánh dấu deprecated for removal** — *không đồng nghĩa lập tức bị xóa ở 4.0*.
-- **Spring Boot 4** ưu tiên `tools.jackson.databind.json.JsonMapper`/Jackson 3. Boot có cơ chế tương thích Jackson 2 tạm thời, nhưng dự án cần lên kế hoạch chuyển hẳn.
+- In **Spring AMQP 3.2**, `Jackson2JsonMessageConverter` uses `com.fasterxml.jackson.databind.ObjectMapper` from Jackson 2.
+- Starting in **Spring AMQP 4.0**, `JacksonJsonMessageConverter` uses Jackson 3; `AbstractJackson2MessageConverter`, `Jackson2JsonMessageConverter`, `Jackson2JavaTypeMapper`, and related APIs are **marked deprecated for removal** — *which does not mean immediately deleted in 4.0*.
+- **Spring Boot 4** prefers `tools.jackson.databind.json.JsonMapper`/Jackson 3. Boot provides temporary Jackson 2 compatibility mechanisms, but projects should plan a full migration.
 
-Với nâng cấp lớn, hãy nâng đến **bản vá cuối phù hợp của dòng cũ**, đọc migration guide của cả **Spring Boot lẫn Spring AMQP**, sau đó chọn phiên bản đích từ **BOM nhất quán**. Không nâng riêng một jar `spring-amqp` lên 4.x trong ứng dụng Boot 3.x chỉ để có converter mới.
+For major upgrades, first upgrade to an **appropriate latest patch of the old line**, read the migration guides of both **Spring Boot and Spring AMQP**, and then select the target version from a **consistent BOM**. Never upgrade a standalone `spring-amqp` JAR to 4.x inside a Boot 3.x application just to get the new converter.
 
-### 2.1. Bản đồ đổi tên class
+### 2.1. Class Rename Map
 
-| Dòng Jackson 2 | Dòng Jackson 3 | Nhận xét |
+| Jackson 2 Line | Jackson 3 Line | Remarks |
 |---|---|---|
-| `Jackson2JsonMessageConverter` | **`JacksonJsonMessageConverter`** | Converter JSON cho Spring AMQP |
-| `AbstractJackson2MessageConverter` | `AbstractJacksonMessageConverter` | Base class, thường không dùng trực tiếp |
-| `Jackson2XmlMessageConverter` | `JacksonXmlMessageConverter` | Nếu ứng dụng có XML, cũng cần chuyển |
-| `Jackson2JavaTypeMapper` | `JacksonJavaTypeMapper` | API quản lý type metadata |
-| `DefaultJackson2JavaTypeMapper` | `DefaultJacksonJavaTypeMapper` | Type mapper được dùng với Jackson 3 |
-| `com.fasterxml.jackson.databind.ObjectMapper` | `tools.jackson.databind.json.JsonMapper` hoặc Jackson 3 `tools.jackson.databind.ObjectMapper` tùy API | **Khác package và binary type**, không thể truyền mapper cũ vào converter mới |
-| Các Jackson 2 modules/serializers | Tương ứng Jackson 3 modules/serializers | Kiểm tra APIs, signatures và modules tương thích trước khi đổi |
+| `Jackson2JsonMessageConverter` | **`JacksonJsonMessageConverter`** | JSON converter for Spring AMQP |
+| `AbstractJackson2MessageConverter` | `AbstractJacksonMessageConverter` | Base class, usually not used directly |
+| `Jackson2XmlMessageConverter` | `JacksonXmlMessageConverter` | If the app uses XML, migrate this too |
+| `Jackson2JavaTypeMapper` | `JacksonJavaTypeMapper` | Type metadata management API |
+| `DefaultJackson2JavaTypeMapper` | `DefaultJacksonJavaTypeMapper` | Type mapper used with Jackson 3 |
+| `com.fasterxml.jackson.databind.ObjectMapper` | `tools.jackson.databind.json.JsonMapper` or Jackson 3 `tools.jackson.databind.ObjectMapper` depending on API | **Different package and binary type**; cannot pass old mapper into the new converter |
+| Jackson 2 modules/serializers | Corresponding Jackson 3 modules/serializers | Check APIs, signatures, and compatible modules before switching |
 
-**Điểm ngoại lệ cần nhớ:** Jackson 3 chuyển nhiều group ID và package từ `com.fasterxml.jackson` sang `tools.jackson`, **nhưng annotation module vẫn có namespace `com.fasterxml.jackson.annotation`** theo migration guide Spring Boot 4. Đừng thay mọi import `@JsonProperty`, `@JsonIgnore` bằng một package tưởng tượng `tools.jackson.annotation`.
+**Important exception to remember:** Jackson 3 moved many group IDs and packages from `com.fasterxml.jackson` to `tools.jackson`, **but the annotations module keeps the `com.fasterxml.jackson.annotation` namespace** per the Spring Boot 4 migration guide. Do not replace all `@JsonProperty` or `@JsonIgnore` imports with a fictional `tools.jackson.annotation` package.
 
-## 3. Kiểm kê cấu hình và dependency trước khi sửa
+## 3. Inventory Configuration and Dependencies Before Editing
 
-### 3.1. Truy tìm mọi chỗ dùng JSON trong ứng dụng
+### 3.1. Trace Every JSON Usage in the Application
 
-Không chỉ tìm trong một `@Configuration`. Các điểm cần kiểm kê:
+Do not look in just one `@Configuration` class. Places to inventory:
 
-- Producer `RabbitTemplate` và các bean `RabbitTemplate` đặt tên riêng.
-- `SimpleRabbitListenerContainerFactory` / `DirectRabbitListenerContainerFactory` và `@RabbitListener(messageConverter=...)` nếu có override.
-- `RabbitMessagingTemplate`, message adapter, Spring Integration AMQP gateways, stream converter hoặc listener batch.
-- `ObjectMapper`/`JsonMapper` được khai báo thủ công, module Java Time, Kotlin, custom serializer/deserializer.
-- `DefaultClassMapper`, `DefaultJackson2JavaTypeMapper`, `__TypeId__`, `__ContentTypeId__`, `__KeyTypeId__` và các enum/type discriminator.
-- Header/body từ non-Java producers, message còn trong **retry/DLQ**, outbox archive và request/reply.
+- Producer `RabbitTemplate` and custom-named `RabbitTemplate` beans.
+- `SimpleRabbitListenerContainerFactory` / `DirectRabbitListenerContainerFactory` and `@RabbitListener(messageConverter=...)` overrides if any.
+- `RabbitMessagingTemplate`, message adapters, Spring Integration AMQP gateways, stream converters, or batch listeners.
+- Manually declared `ObjectMapper`/`JsonMapper` beans, Java Time modules, Kotlin modules, and custom serializers/deserializers.
+- `DefaultClassMapper`, `DefaultJackson2JavaTypeMapper`, `__TypeId__`, `__ContentTypeId__`, `__KeyTypeId__`, and enum/type discriminators.
+- Headers/bodies from non-Java producers, messages still in **retry/DLQ**, outbox archives, and request/reply flows.
 
-Một ứng dụng có thể đang sử dụng **converter khác nhau cho producer và consumer**. Nếu chỉ đổi bean producer thì `@RabbitListener` vẫn có thể dùng `SimpleMessageConverter`; method nhận `byte[]` hoặc lỗi convert thay vì DTO mong đợi.
+An application may currently use **different converters for producer and consumer**. If you only swap the producer bean, `@RabbitListener` might still fall back to `SimpleMessageConverter`, causing the method to receive `byte[]` or throw a conversion error instead of the expected DTO.
 
-### 3.2. Đọc dependency đã được resolve
+### 3.2. Inspect Resolved Dependencies
 
-Ví dụ Maven (để người học chạy trong dự án của họ):
+Maven example (to run in your own project):
 
 ~~~bash
 mvn dependency:tree \
   -Dincludes=org.springframework.amqp:*,com.fasterxml.jackson.core:*,tools.jackson.core:*
 
-# Khi cần xem đầy đủ nguồn kéo dependency:
+# When you need to see the full source pulling in dependencies:
 mvn dependency:tree
 ~~~
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency jackson-databind \
@@ -101,11 +101,11 @@ Ví dụ Gradle:
   --configuration runtimeClasspath
 ~~~
 
-Các lệnh này để **minh họa workflow**, không phải lệnh đã chạy trên repository. Kiểm tra cả runtime classpath của artifact container, không chỉ dependency được khai báo trực tiếp. Có thể có **cả Jackson 2 và 3 cùng tồn tại** trong giai đoạn chuyển đổi; do package khác nhau, sự tồn tại đồng thời không có nghĩa code tự động chọn đúng mapper.
+These commands **illustrate the workflow**, not commands already executed against a repository. Inspect the runtime classpath of the packaged artifact as well, not only directly declared dependencies. **Both Jackson 2 and 3 may coexist** during the transition; because their packages differ, coexisting does not mean code automatically picks the right mapper.
 
-### 3.3. Dùng BOM thay vì vá bằng version rời rạc
+### 3.3. Use the BOM Instead of Patching Individual Versions
 
-Ví dụ Maven trong dự án Spring Boot (không ghim version cho các dependency được BOM quản lý):
+Maven example in a Spring Boot project (do not pin versions for BOM-managed dependencies):
 
 ~~~xml
 <dependencies>
@@ -113,8 +113,8 @@ Ví dụ Maven trong dự án Spring Boot (không ghim version cho các dependen
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-amqp</artifactId>
     </dependency>
-    <!-- Đảm bảo Jackson 3 đã có trên classpath thông qua
-         starter hoặc dependency management phù hợp của ứng dụng. -->
+    <!-- Ensure Jackson 3 is on the classpath via
+         the appropriate starter or application dependency management. -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-json</artifactId>
@@ -122,16 +122,16 @@ Ví dụ Maven trong dự án Spring Boot (không ghim version cho các dependen
 </dependencies>
 ~~~
 
-`spring-boot-starter-json` minh họa cách bổ sung hỗ trợ JSON cho ứng dụng Boot; không có nghĩa mọi microservice phải khai báo đúng hai starter này. Kiểm tra tổ hợp Spring Boot/AMQP/Framework và Java runtime được nhánh đích hỗ trợ. Với dự án đa module hoặc dùng Gradle, thống nhất dependency management để tránh một module kéo `spring-rabbit` cũ trong khi module khác sử dụng converter mới.
+`spring-boot-starter-json` illustrates adding JSON support to a Boot app; it does not mean every microservice must declare these exact two starters. Verify the Spring Boot/AMQP/Framework combination and Java runtime supported by your target branch. For multi-module or Gradle projects, unify dependency management so one module does not pull an old `spring-rabbit` while another uses the new converter.
 
-## 4. Trước và sau: thay converter nhưng giữ hợp đồng JSON
+## 4. Before and After: Swap the Converter While Keeping the JSON Contract
 
-Giả sử hai service trao đổi một DTO ổn định:
+Suppose two services exchange a stable DTO:
 
 ~~~java
 package com.example.messaging.dto;
 
-// DTO truyền trên message bus, không phải JPA entity.
+// DTO sent over the message bus, not a JPA entity.
 public record OrderCreated(
         String eventId,
         String orderId,
@@ -139,7 +139,7 @@ public record OrderCreated(
 }
 ~~~
 
-Trên wire, ứng dụng mong đợi một record JSON:
+On the wire, the application expects a JSON record:
 
 ~~~json
 {
@@ -149,9 +149,9 @@ Trên wire, ứng dụng mong đợi một record JSON:
 }
 ~~~
 
-**Hợp đồng nằm ở bytes + metadata, không ở tên Java converter.** Nếu cùng DTO cho ra JSON tương thích và consumer giải mã được type an toàn, producer Jackson 2 và consumer Jackson 3 có thể giao tiếp qua RabbitMQ. Nhưng đây là một **khả năng phải test**, không phải cam kết mặc định cho mọi serializer, module và trường hợp polymorphic.
+**The contract lives in bytes + metadata, not in the Java converter class name.** If both DTOs yield compatible JSON and the consumer safely resolves types, a Jackson 2 producer and a Jackson 3 consumer can communicate over RabbitMQ. However, this is a **capability you must test**, not a blind guarantee for every serializer, module, or polymorphic case.
 
-### 4.1. Cấu hình cũ: Spring AMQP 3.x và Jackson 2
+### 4.1. Old Configuration: Spring AMQP 3.x and Jackson 2
 
 ~~~java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -164,18 +164,18 @@ class LegacyRabbitJsonConfig {
 
     @Bean
     MessageConverter rabbitJsonConverter() {
-        // Định nghĩa vùng class được phép giải mã từ type headers.
+        // Defines the class packages allowed to deserialize from type headers.
         return new Jackson2JsonMessageConverter(
                 "com.example.messaging.dto");
     }
 }
 ~~~
 
-Ở nhánh cũ, một mapper tùy chỉnh thường là `com.fasterxml.jackson.databind.ObjectMapper` và có thể được truyền cho `Jackson2JsonMessageConverter(ObjectMapper, String...)`. Khi chuyển lên Spring AMQP 4.x, code cũ có thể vẫn biên dịch nếu nhánh đó **còn** giữ API deprecated và dependency Jackson 2, nhưng đó là **cầu nối quá độ**, không phải đường nâng cấp mục tiêu.
+In the legacy branch, a custom mapper was typically `com.fasterxml.jackson.databind.ObjectMapper` passed to `Jackson2JsonMessageConverter(ObjectMapper, String...)`. When upgrading to Spring AMQP 4.x, old code may still compile if that branch **still** keeps deprecated APIs and Jackson 2 dependencies, but that is a **transitional bridge**, not the target upgrade end state.
 
-### 4.2. Cấu hình mới: Spring AMQP 4.x và Jackson 3
+### 4.2. New Configuration: Spring AMQP 4.x and Jackson 3
 
-Ví dụ một ứng dụng **Spring Boot 4** có bean `JsonMapper` được Boot cấu hình (với hỗ trợ JSON trên classpath):
+Example of a **Spring Boot 4** application with a Boot-configured `JsonMapper` bean (with JSON support on the classpath):
 
 ~~~java
 import java.util.Map;
@@ -196,7 +196,7 @@ class RabbitJson3Config {
         classMapper.setIdClassMapping(Map.of(
                 "order.created.v1", OrderCreated.class));
 
-        // DefaultClassMapper được tạo thủ công, không là Spring bean riêng.
+        // DefaultClassMapper is instantiated manually, not as a separate Spring bean.
         classMapper.afterPropertiesSet();
 
         JacksonJsonMessageConverter converter =
@@ -208,19 +208,19 @@ class RabbitJson3Config {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `JacksonJsonMessageConverter` thuộc `org.springframework.amqp.support.converter`, **không có số 2 trong tên**.
-- `JsonMapper` thuộc package **`tools.jackson.databind.json`**, không phải `com.fasterxml.jackson.databind`.
-- `DefaultClassMapper` ánh xạ một **type ID ổn định** `order.created.v1` sang DTO. Khi publish qua converter, metadata `__TypeId__` có thể dùng alias này thay vì tên class đầy đủ; khi nhận, alias giúp giải mã trong bối cảnh Java package thay đổi.
-- `setTrustedPackages(...)` chỉ cho phép resolver nạp class từ nhóm package đã được phép. **Không dùng `"*"` để trust toàn bộ packages** trong hệ thống nhận message không tin cậy.
-- `afterPropertiesSet()` xây dựng mapping class → type ID. Khi để Spring quản lý `DefaultClassMapper` như một bean độc lập, Spring thực hiện lifecycle; khi tạo thủ công như ví dụ, ta gọi tường minh.
+- `JacksonJsonMessageConverter` is in `org.springframework.amqp.support.converter`, **with no `2` in the name**.
+- `JsonMapper` is in package **`tools.jackson.databind.json`**, not `com.fasterxml.jackson.databind`.
+- `DefaultClassMapper` maps a **stable type ID** `order.created.v1` to the DTO. When publishing through the converter, `__TypeId__` metadata can carry this alias instead of the full class name; when receiving, the alias keeps decoding working even if Java packages change.
+- `setTrustedPackages(...)` restricts the resolver to load classes only from allowed packages. **Never use `"*"` to trust all packages** in systems receiving untrusted messages.
+- `afterPropertiesSet()` builds the class → type ID map. When `DefaultClassMapper` is managed by Spring as a standalone bean, Spring invokes lifecycle callbacks; when instantiated manually as shown, call it explicitly.
 
-**Giới hạn:** nếu bạn tạo `JacksonJsonMessageConverter()` với mapper nội bộ, nó **không tự đồng nhất mọi setting** với `JsonMapper` do Spring Boot tạo. Nếu ứng dụng dùng module Java Time, Kotlin, custom serializers, naming strategy hay format ngày giờ, nên truyền mapper đã cấu hình phù hợp và kiểm tra output. Đừng cho rằng `spring.jackson.*` áp dụng cho mọi mapper được new thủ công.
+**Limitation:** if you call `new JacksonJsonMessageConverter()` with an internal mapper, it **does not automatically inherit all settings** from the Spring Boot-managed `JsonMapper`. If your application uses Java Time modules, Kotlin, custom serializers, naming strategies, or date/time formats, inject the properly configured mapper and verify the output. Do not assume `spring.jackson.*` applies to manually instantiated mappers.
 
-### 4.3. Gắn converter vào đúng cả hai đường
+### 4.3. Wiring the Converter on Both Paths
 
-Với Spring AMQP không dựa hoàn toàn vào auto-configuration, có thể nối converter vào producer và listener factory:
+In Spring AMQP setups not relying entirely on auto-configuration, wire the converter into both the producer and the listener factory:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -259,7 +259,7 @@ class RabbitJson3Wiring {
 }
 ~~~
 
-Đoạn này bổ sung cho `RabbitJson3Config` ở trên và giả định đã có `ConnectionFactory`. Trong Spring Boot, auto-configuration có thể tạo `RabbitTemplate` và listener factory; **không vừa để Boot tự tạo vừa đăng ký hai bean cùng tên**. Hãy chọn phương án sử dụng bean converter do Boot auto-wire **hoặc** cấu hình factory/template tường minh như trên; xác minh bean thực được injection bằng integration test.
+This complements `RabbitJson3Config` above and assumes a `ConnectionFactory` bean already exists. In Spring Boot, auto-configuration may create `RabbitTemplate` and the listener factory; **do not let Boot auto-create them while also registering duplicate beans of the same name**. Pick either letting Boot auto-wire your converter bean **or** explicitly configuring the factory/template as above, and verify the actual injected beans via an integration test.
 
 Consumer:
 
@@ -283,44 +283,44 @@ class OrderCreatedListener {
 }
 ~~~
 
-`OrderService` và `applyIdempotently(...)` là code nghiệp vụ giả định; xử lý event trùng phải được bảo vệ ở mức database/side effects. Khi converter báo lỗi **trước khi gọi listener**, exception có thể được phân loại là lỗi conversion và đi qua handler/recoverer khác lỗi nghiệp vụ; phải thử riêng.
+`OrderService` and `applyIdempotently(...)` represent hypothetical business code; duplicate event handling must be guarded at the database/side-effect level. When the converter fails **before the listener is called**, the exception may be classified as a conversion error and take a different handler/recoverer path than business errors; test that separately.
 
-### 4.4. Hai bước chuyển đổi ở @RabbitListener
+### 4.4. Two Conversion Stages in @RabbitListener
 
-Khi Spring gọi một listener method, có thể có **hai giai đoạn**:
+When Spring invokes a listener method, there can be **two stages**:
 
-1. Spring AMQP `MessageConverter` chuyển `org.springframework.amqp.core.Message` (bytes + properties) thành payload object.
-2. Bộ chuyển đổi argument ở tầng Spring Messaging chọn/ép kiểu payload để khớp tham số method `@RabbitListener`.
+1. The Spring AMQP `MessageConverter` converts `org.springframework.amqp.core.Message` (bytes + properties) into a payload object.
+2. The Spring Messaging argument converter selects/coerces the payload to match the `@RabbitListener` method parameter.
 
-Vì vậy, cấu hình sai converter giai đoạn 1 có thể làm listener nhận `byte[]` thay vì DTO, còn một số lỗi chỉ xuất hiện ở bước argument conversion. Nếu một method nhận `Message` hoặc raw bytes để debug, việc nó hoạt động **không chứng minh** typed listener có thể giải mã cùng message.
+Consequently, misconfiguring the stage-1 converter can cause the listener to receive `byte[]` instead of a DTO, while certain errors only surface during argument conversion. If a method accepts `Message` or raw bytes for debugging, the fact that it works **does not prove** a typed listener can decode the same message.
 
-Khi khai báo `@RabbitListener` ở method với một tham số DTO **concrete**, Spring thường suy luận type từ tham số và có thể ưu tiên type đó hơn header `__TypeId__`. Khi khai báo listener ở **class-level** cùng nhiều `@RabbitHandler`, lựa chọn handler dựa nhiều hơn vào type sau conversion. Cần kiểm thử cả hai kiểu khi migration.
+When declaring `@RabbitListener` at the method level with a **concrete** DTO parameter, Spring often infers the type from the parameter and may prioritize it over the `__TypeId__` header. When declaring a **class-level** listener with multiple `@RabbitHandler` methods, handler selection relies more heavily on the post-conversion type. Test both patterns during migration.
 
-## 5. Type metadata và type mapper là vùng dễ vỡ nhất
+## 5. Type Metadata and Type Mappers Are the Most Fragile Area
 
-JSON bytes bản thân có thể tương thích, nhưng Spring AMQP còn đặt type metadata trong `MessageProperties`:
+The JSON bytes themselves may be compatible, yet Spring AMQP also places type metadata in `MessageProperties`:
 
-| Header / property | Dùng để làm gì? | Rủi ro khi nâng cấp |
+| Header / Property | Purpose | Upgrade Risk |
 |---|---|---|
-| `contentType` | Chỉ JSON, ví dụ `application/json` hoặc vendor `application/*+json` | Converter có thể trả raw `byte[]` nếu không nhận ra content type |
-| `contentEncoding` hoặc `charset` trong media type | Xác định charset decode | Chuỗi Unicode hỏng khi producer/consumer dùng encoding khác |
-| `__TypeId__` | Định danh type payload | Tên class/package thay đổi, class không có ở consumer mới |
-| `__ContentTypeId__` | Type phần tử collection (nếu được dùng) | `List<OrderCreated>` thành list of map hoặc lỗi type |
-| `__KeyTypeId__` | Type key của map (nếu được dùng) | Mất thông tin key hoặc không resolve type |
-| `inferredArgumentType` | Type Spring suy ra từ method `@RabbitListener` | Method signature có thể override thông tin `__TypeId__` |
-| Custom headers `eventType`/`schemaVersion` | Hợp đồng nghiệp vụ độc lập Java package | Phải duy trì versioning và mapping rõ ràng |
+| `contentType` | Identifies JSON, e.g., `application/json` or vendor `application/*+json` | Converter may return raw `byte[]` if content type is unrecognized |
+| `contentEncoding` or `charset` in media type | Determines decoding charset | Unicode strings corrupt if producer/consumer use different encodings |
+| `__TypeId__` | Identifies payload type | Class/package name changed; class absent on new consumer |
+| `__ContentTypeId__` | Collection element type (when used) | `List<OrderCreated>` becomes list of maps or type error |
+| `__KeyTypeId__` | Map key type (when used) | Key type info lost or unresolvable |
+| `inferredArgumentType` | Type Spring infers from `@RabbitListener` method | Method signature may override `__TypeId__` metadata |
+| Custom headers `eventType`/`schemaVersion` | Business contract independent of Java packages | Must maintain explicit versioning and mapping |
 
-### 5.1. Ưu tiên alias ổn định thay vì FQN của Java class
+### 5.1. Prefer Stable Aliases Over Java Class FQNs
 
-Ví dụ **dễ vỡ**:
+**Fragile** example:
 
 ~~~text
 __TypeId__ = com.oldcompany.order.messages.OrderCreated
 ~~~
 
-Sau khi tách module hoặc đổi package thành `com.example.messaging.dto.OrderCreated`, consumer có thể không tìm thấy class cũ. Trong thời gian migration, cần hỗ trợ alias hoặc map FQN cũ đến DTO mới **theo danh sách cho phép**, không cho phép nạp tùy ý class từ header.
+After splitting modules or renaming packages to `com.example.messaging.dto.OrderCreated`, the consumer may fail to find the old class. During migration, support aliases or map legacy FQNs to the new DTO **via an explicit allowlist**, never allowing arbitrary classes to be loaded from headers.
 
-Ví dụ **ổn định hơn**:
+**More stable** example:
 
 ~~~text
 contentType   = application/json
@@ -330,13 +330,13 @@ schemaVersion = 1
 eventId       = event-7
 ~~~
 
-Type alias có thể được đặt bằng `DefaultClassMapper.setIdClassMapping(...)` hoặc `DefaultJacksonJavaTypeMapper.setIdClassMapping(...)` theo chiến lược type mapper bạn chọn. Nếu converter cũ đã phát FQN trong nhiều ngày, đừng đổi sang alias mới mà không kiểm tra consumer cũ có hiểu alias đó hay không.
+Type aliases can be configured with `DefaultClassMapper.setIdClassMapping(...)` or `DefaultJacksonJavaTypeMapper.setIdClassMapping(...)` depending on your chosen type mapper strategy. If the old converter emitted FQNs for days, do not switch to publishing a new alias without verifying that legacy consumers still understand it.
 
-### 5.2. INFERRED hay TYPE_ID?
+### 5.2. INFERRED or TYPE_ID?
 
-Theo mặc định, type **inferred** của một parameter concrete tại method-level `@RabbitListener` có thể được ưu tiên hơn type header. Điều này có ích nếu producer gửi class DTO khác tên Java package nhưng consumer vẫn nhận đúng DTO riêng của nó.
+By default, the **inferred** type of a concrete parameter on a method-level `@RabbitListener` can take precedence over the type header. This helps when a producer sends a DTO from another Java package while the consumer binds to its own DTO.
 
-Khi cần deserialize một **subclass** theo `__TypeId__` (ví dụ listener nhận base class hoặc một event hierarchy), có thể đổi precedence:
+When you need to deserialize a **subclass** based on `__TypeId__` (e.g., a listener accepting a base class or event hierarchy), you can change precedence:
 
 ~~~java
 import org.springframework.amqp.support.converter.JacksonJavaTypeMapper;
@@ -348,45 +348,45 @@ converter.setTypePrecedence(
         JacksonJavaTypeMapper.TypePrecedence.TYPE_ID);
 ~~~
 
-**Không bật `TYPE_ID` toàn hệ thống theo thói quen.** Nó làm thông tin từ message header quan trọng hơn type của method, có rủi ro bảo mật và lỗi mapping nếu producer không đáng tin. Nếu sử dụng custom `DefaultJacksonJavaTypeMapper`, đặt precedence trên mapper hoặc xác minh setter của converter không bị bỏ qua.
+**Do not enable `TYPE_ID` globally out of habit.** It lets message headers override the method's parameter type, creating security and mapping risks if producers are untrusted. If using a custom `DefaultJacksonJavaTypeMapper`, configure precedence on the mapper or verify the converter's setter is not ignored.
 
-### 5.3. Class mapper và Java type mapper không thay nhau một cách vô thức
+### 5.3. Class Mapper and Java Type Mapper Are Not Blindly Interchangeable
 
-`DefaultClassMapper` phù hợp khi muốn map đơn giản alias → class DTO; `DefaultJacksonJavaTypeMapper` biểu diễn cả `JavaType` cho collection/generic type. Cùng thuộc tầng type metadata nhưng **không tự tương đương trong mọi trường hợp**:
+`DefaultClassMapper` fits simple alias → DTO class mappings; `DefaultJacksonJavaTypeMapper` also represents `JavaType` for collections and generic types. Although both handle type metadata, **they are not equivalent in all cases**:
 
-- Với DTO đơn giản, một class alias thường đủ.
-- Với `List<OrderCreated>`, `Map<String, OrderCreated>`, nested generics hoặc polymorphic events, cần test headers element/key và generic type resolution.
-- Khi đổi `DefaultJackson2JavaTypeMapper` sang `DefaultJacksonJavaTypeMapper`, các type tùy chỉnh trả về/nhận vào dùng **Jackson 3 `tools.jackson.databind.JavaType`**, không phải `com.fasterxml.jackson.databind.JavaType`.
-- Nếu hệ thống gửi event cho consumer không sử dụng Java, nên dựa vào **schema/eventType/version rõ ràng** thay vì yêu cầu consumer hiểu tên lớp trong header Spring.
+- For simple DTOs, a class alias is usually sufficient.
+- For `List<OrderCreated>`, `Map<String, OrderCreated>`, nested generics, or polymorphic events, test element/key headers and generic type resolution.
+- When migrating `DefaultJackson2JavaTypeMapper` to `DefaultJacksonJavaTypeMapper`, custom types returned/accepted use **Jackson 3 `tools.jackson.databind.JavaType`**, not `com.fasterxml.jackson.databind.JavaType`.
+- If the system sends events to non-Java consumers, rely on **explicit `schema`/`eventType`/`version` headers** instead of expecting consumers to interpret Spring Java class headers.
 
-### 5.4. Trusted packages: không dùng wildcard rộng
+### 5.4. Trusted Packages: Avoid Broad Wildcards
 
-Các mapper có `trustedPackages` để giới hạn class có thể resolve từ type headers. Đặt `"*"` có nghĩa **trust all**, không phải “mở một tính năng Jackson 3 bắt buộc”. Một producer bên ngoài có thể tự đặt header kiểu Java; việc tin cậy mọi package làm tăng bề mặt deserialization.
+Mappers provide `trustedPackages` to restrict which classes can be resolved from type headers. Setting `"*"` means **trust all**, not "enable a required Jackson 3 feature". An external producer could spoof Java type headers; trusting every package widens the deserialization surface.
 
-Với message chỉ có type cụ thể, ưu tiên mapping alias allowlist. Kiểm thử message có header `__TypeId__` trỏ tới một class không được phép: consumer phải **từ chối an toàn**, log đủ thông tin nhận diện message (không lộ payload nhạy cảm), và route tới kênh lỗi theo policy.
+For known message types, prefer an allowlisted alias mapping. Test messages carrying a `__TypeId__` header pointing to a disallowed class: the consumer must **reject safely**, log enough metadata to identify the message (without leaking sensitive payloads), and route to the error channel per policy.
 
-## 6. Các khác biệt JSON cần so sánh bằng dữ liệu thực
+## 6. JSON Differences to Compare Against Real Data
 
-**Jackson 3 không cam kết tạo từng byte giống Jackson 2** khi hai bên dùng các cấu hình và module khác nhau. Ngay cả khi cùng deserialize thành DTO, thay đổi format có thể phá consumer bên ngoài, chữ ký số payload hoặc logic dùng JSON string làm idempotency key.
+**Jackson 3 does not guarantee byte-for-byte identical output to Jackson 2** when the two sides use different settings and modules. Even when deserializing into the same DTO, formatting changes can break external consumers, payload digital signatures, or logic using raw JSON strings as idempotency keys.
 
-| Nhóm dữ liệu | Ví dụ | Kiểm tra khi migration |
+| Data Category | Example | What to Check on Migration |
 |---|---|---|
-| **Ngày giờ** | `Instant`, `LocalDateTime`, offset/timezone | ISO-8601 hay timestamp, milliseconds/nanoseconds, timezone và module hỗ trợ |
-| **Số thập phân** | `BigDecimal("10.00")` | Precision/scale, notation, rounding, giữ tiền tệ dưới dạng chuỗi hay số |
-| **Enum** | `PAID`, `paid`, renamed constants | Case sensitivity, unknown enum, giá trị legacy |
-| **Tên field** | `orderId` vs `order_id` | Naming strategy, `@JsonProperty`, alias và versioning |
-| **Null/missing** | `couponCode: null` hoặc thiếu field | Default value, null handling, primitive 0 vs thiếu |
-| **Unknown fields** | Producer mới thêm `campaignId` | Consumer cũ xử lý trường mới như thế nào |
-| **Polymorphism** | `PaymentEvent` có nhiều subtype | Discriminator, `__TypeId__`, `@JsonTypeInfo` và trust allowlist |
-| **Collection/generic** | `List<OrderItem>`, `Map<String, Long>` | Type headers, element type và inferred method parameter |
-| **Binary/Unicode** | Tiếng Việt, emoji, base64, escape | UTF-8, contentEncoding, escape và downstream không dùng default charset sai |
-| **Custom serializer** | Một field được serialize theo format công ty | Module đã chuyển sang Jackson 3 và cùng output |
-| **Mix-ins / views** | Ẩn field trong JSON View | Mapping khác do default hoặc mix-in không được nạp |
-| **Payload signed/hashed** | Chữ ký dựa trên bytes hoặc JSON canonical | Thứ tự field/whitespace có thể đổi, cần định nghĩa canonicalization riêng |
+| **Dates & times** | `Instant`, `LocalDateTime`, offset/timezone | ISO-8601 vs. timestamp, milliseconds/nanoseconds, timezones, and active modules |
+| **Decimals** | `BigDecimal("10.00")` | Precision/scale, scientific notation, rounding, money serialized as string vs. number |
+| **Enums** | `PAID`, `paid`, renamed constants | Case sensitivity, unknown enum values, legacy values |
+| **Field names** | `orderId` vs. `order_id` | Naming strategy, `@JsonProperty`, aliases, and versioning |
+| **Null/missing** | `couponCode: null` or omitted field | Default values, null handling, primitive `0` vs. missing |
+| **Unknown fields** | New producer adds `campaignId` | How legacy consumers handle unknown properties |
+| **Polymorphism** | `PaymentEvent` with multiple subtypes | Discriminator, `__TypeId__`, `@JsonTypeInfo`, and trust allowlist |
+| **Collections/generics** | `List<OrderItem>`, `Map<String, Long>` | Type headers, element types, and inferred method parameters |
+| **Binary/Unicode** | Vietnamese text, emoji, base64, escaping | UTF-8, `contentEncoding`, escaping, and downstream default charsets |
+| **Custom serializers** | A field formatted per company convention | Module migrated to Jackson 3 and producing identical output |
+| **Mix-ins / views** | Hiding fields via JSON Views | Mapping differences caused by defaults or unconfigured mix-ins |
+| **Signed/hashed payloads** | Signatures computed over bytes or canonical JSON | Field ordering/whitespace may change; define explicit canonicalization |
 
-### 6.1. Không dùng byte equality làm tiêu chí duy nhất
+### 6.1. Do Not Rely on Byte Equality Alone
 
-Hai JSON sau **có thể có ý nghĩa dữ liệu giống nhau** nhưng không giống bytes:
+The following two JSON payloads **can carry identical data meaning** without having identical bytes:
 
 ~~~json
 {"eventId":"e42","amount":10.00}
@@ -396,11 +396,11 @@ Hai JSON sau **có thể có ý nghĩa dữ liệu giống nhau** nhưng không 
 {"amount":10.0,"eventId":"e42"}
 ~~~
 
-Với consumer JSON thông thường, có thể so **semantic equality** sau deserialize. Nhưng nếu hệ thống hash/kiểm chữ ký trên body, khác bytes là khác hợp đồng: cần canonical serialization hoặc định nghĩa schema chính xác, không chỉ mong Jackson 2/3 “tình cờ” in cùng thứ tự.
+For ordinary JSON consumers, you can assert **semantic equality** after deserialization. However, if your system hashes or signs the body, different bytes break the contract: implement canonical serialization or strict schema definitions rather than hoping Jackson 2 and 3 "happen" to emit keys in the same order.
 
-### 6.2. Mặc định Jackson 3 và compatibility mode của Boot
+### 6.2. Jackson 3 Defaults and Boot's Compatibility Mode
 
-Spring Boot 4 giới thiệu cấu hình sau để đưa mapper **do Boot auto-configure** gần các defaults Jackson 2 từng dùng trong Boot 3:
+Spring Boot 4 introduces the following property to bring **Boot-auto-configured** mappers closer to the Jackson 2 defaults used in Boot 3:
 
 ~~~yaml
 spring:
@@ -408,66 +408,66 @@ spring:
     use-jackson2-defaults: true
 ~~~
 
-Đây là **công cụ hỗ trợ quá độ**, không phải phép biến Jackson 3 thành Jackson 2 và không bảo đảm mọi module/custom serializer cho cùng bytes. Quan trọng hơn, property này áp dụng cho **JsonMapper do Boot cấu hình**; nếu ứng dụng `new JacksonJsonMessageConverter()` hoặc `JsonMapper.builder().build()` riêng, hãy cấu hình và kiểm tra mapper đó, không suy đoán property tự lan sang mọi instance.
+This is a **transitional aid**, not a magic switch turning Jackson 3 into Jackson 2, and it does not guarantee every module or custom serializer emits identical bytes. More importantly, this property applies to the **Boot-configured `JsonMapper`**; if the app calls `new JacksonJsonMessageConverter()` or `JsonMapper.builder().build()` directly, configure and test that mapper yourself rather than assuming the property propagates everywhere.
 
-Theo migration guide Boot 4, Jackson auto-configuration còn:
+Per the Boot 4 migration guide, Jackson auto-configuration also:
 
-- Ưu tiên `JsonMapper` cho JSON (và `XmlMapper` cho XML); khai báo `com.fasterxml.jackson.databind.ObjectMapper` bean không tự thay thế `JsonMapper` mới.
-- Có thể phát hiện/đăng ký các Jackson modules trên classpath khác với cách Boot 3 xử lý. Nếu thay đổi output, kiểm tra module được nạp thực tế, không chỉ mapper feature.
-- Có một số property điều khiển JSON read/write chuyển vị trí, và các customizer class được đổi tên. Đối chiếu migration guide trước khi copy các `spring.jackson.*` cũ.
+- Prefers `JsonMapper` for JSON (and `XmlMapper` for XML); declaring a `com.fasterxml.jackson.databind.ObjectMapper` bean does not automatically replace the new `JsonMapper`.
+- May discover/register Jackson modules on the classpath differently from Boot 3. If output changes, verify which modules are actually loaded, not just mapper features.
+- Moves some JSON read/write properties and renames customizer classes. Check the migration guide before copying old `spring.jackson.*` properties.
 
-Nếu muốn giữ Jackson 2 trong giai đoạn tạm thời, **Spring Boot 4.0** cung cấp module deprecated `spring-boot-jackson2` với các cấu hình `spring.jackson2.*`. Đây là **phương án ngắn hạn** khi dependency chưa migrate, không nên xem là chiến lược dài hạn. Nó cũng **không tự thay đổi converter Spring AMQP bạn đã khai báo**: vẫn phải chọn converter Jackson 2 và cung cấp các dependency tương ứng.
+If you need to keep Jackson 2 temporarily, **Spring Boot 4.0** provides the deprecated `spring-boot-jackson2` module with `spring.jackson2.*` properties. This is a **short-term workaround** when dependencies have not migrated yet, not a long-term strategy. It also **does not automatically change the Spring AMQP converter you declared**: you still must select the Jackson 2 converter and provide the matching dependencies.
 
-### 6.3. Jackson 3 serializer API và annotations
+### 6.3. Jackson 3 Serializer APIs and Annotations
 
-Thay đổi có thể không dừng ở `ObjectMapper` → `JsonMapper`:
+Changes may go beyond `ObjectMapper` → `JsonMapper`:
 
-- Custom serializers/deserializers của Jackson 2 có thể cần chuyển sang `tools.jackson.databind.ValueSerializer` / `ValueDeserializer`, với chữ ký method tương ứng.
-- JSON parser/generator, codec, `JsonNode` và module API sử dụng `tools.jackson.*` trong Jackson 3.
-- Các annotation phổ biến `@JsonProperty`, `@JsonIgnore`, `@JsonCreator` tiếp tục thuộc `com.fasterxml.jackson.annotation` theo hướng dẫn di chuyển; **đừng rename toàn bộ annotations bằng regex**.
-- Các module của framework ngoài (Kotlin, Hibernate, Spring Security, Java Time hoặc thư viện bên thứ ba) phải kiểm tra có phiên bản Jackson 3 tương thích hay chưa. Không nạp một Jackson 2 module cũ bằng ép kiểu vào `tools.jackson` API mới.
+- Custom Jackson 2 serializers/deserializers may need to migrate to `tools.jackson.databind.ValueSerializer` / `ValueDeserializer`, with corresponding method signatures.
+- JSON parsers/generators, codecs, `JsonNode`, and module APIs use `tools.jackson.*` in Jackson 3.
+- Common annotations like `@JsonProperty`, `@JsonIgnore`, and `@JsonCreator` remain in `com.fasterxml.jackson.annotation` per the migration guide; **do not regex-rename every annotation package**.
+- External framework modules (Kotlin, Hibernate, Spring Security, Java Time, or third-party libraries) must be checked for Jackson 3-compatible releases. Never cast or force a legacy Jackson 2 module into the new `tools.jackson` API.
 
-Với custom code, hãy tạo **golden input/output tests** cho từng serializer trước khi nâng thư viện; sau khi thay, chạy lại cùng fixtures để tìm khác biệt có chủ ý hay lỗi.
+For custom code, create **golden input/output tests** for every serializer before upgrading libraries; afterward, re-run the same fixtures to spot intentional differences vs. bugs.
 
-## 7. Content type, charset và trường hợp không có type header
+## 7. Content Type, Charset, and Missing Type Headers
 
-Một JSON message nên có tối thiểu:
+A JSON message should include at minimum:
 
 ~~~text
 contentType = application/json
 body        = UTF-8 JSON bytes
-__TypeId__  = order.created.v1      (nếu dùng Spring type mapping)
-eventType   = order.created        (hợp đồng nghiệp vụ)
+__TypeId__  = order.created.v1      (if using Spring type mapping)
+eventType   = order.created        (business contract)
 schemaVersion = 1
 ~~~
 
-Trong Spring AMQP, `JacksonJsonMessageConverter` phát metadata JSON tương ứng khi `convertAndSend(dto)` và converter đã được gắn vào template. Nếu producer là hệ thống khác Spring hoặc gửi raw bytes, cần **chủ động đặt `contentType`** cùng những headers đã quy định.
+In Spring AMQP, `JacksonJsonMessageConverter` emits the corresponding JSON metadata when `convertAndSend(dto)` is called with the converter wired into the template. If the producer is a non-Spring system or sends raw bytes, **explicitly set `contentType`** along with the agreed headers.
 
-### 7.1. Tại sao consumer nhận byte[]?
+### 7.1. Why Does the Consumer Receive byte[]?
 
-Một converter có thể không coi content type là JSON (ví dụ `application/octet-stream` hoặc custom media type không nhận biết). Tùy setting và phiên bản, nó có thể:
+A converter may not recognize a content type as JSON (for example `application/octet-stream` or an unrecognized custom media type). Depending on settings and version, it may:
 
-- Giả định JSON cho content type bị thiếu hoặc ở giá trị mặc định nhất định.
-- Trả raw body `byte[]` khi content type không được hỗ trợ.
-- Ném lỗi khi parse JSON, type header hoặc charset không hợp lệ.
+- Assume JSON when content type is missing or matches a specific default.
+- Return the raw `byte[]` body when the content type is unsupported.
+- Throw an exception on invalid JSON, type headers, or charsets.
 
-Đừng dựa vào fallback mặc định như một hợp đồng lâu dài. Spring AMQP có `setAssumeSupportedContentType(boolean)` và `setSupportedContentType(...)` trong họ Jackson converters, nhưng quyết định nới hay chặt phải dựa trên **producer thực tế và chính sách validation**.
+Do not rely on fallback defaults as a permanent contract. Spring AMQP exposes `setAssumeSupportedContentType(boolean)` and `setSupportedContentType(...)` on Jackson converters, but whether to loosen or tighten them should be decided from **real producers and validation policy**.
 
-### 7.2. Charset và Unicode
+### 7.2. Charset and Unicode
 
-Ưu tiên **UTF-8** và khai báo rõ content type khi nhiều ngôn ngữ cùng gửi message. Nếu legacy producer dùng UTF-16 hay `contentEncoding` khác, test phải bao gồm tên khách hàng tiếng Việt, emoji và ký tự đặc biệt; tránh một bản vá biến chuỗi hợp lệ thành chữ bị lỗi.
+Prefer **UTF-8** and declare the content type explicitly when multiple languages publish messages. If a legacy producer sends UTF-16 or another `contentEncoding`, tests must include Vietnamese customer names, emojis, and special characters to prevent a patch from corrupting valid text.
 
-Tài liệu Spring AMQP mô tả việc converter xem `contentEncoding`, `charset` trong `contentType` và charset mặc định theo quy tắc cụ thể. Hãy kiểm tra nhánh version: thứ tự ưu tiên và phạm vi MIME type có thể thay đổi qua các bản.
+Spring AMQP documentation describes exact precedence rules for how converters inspect `contentEncoding`, `charset` in `contentType`, and the default charset. Check your version branch: precedence and supported MIME types can evolve across releases.
 
-### 7.3. Không có __TypeId__ không có nghĩa luôn parse được DTO
+### 7.3. Missing __TypeId__ Does Not Always Mean DTO Parsing Succeeds
 
-Khi method-level `@RabbitListener` nhận một tham số DTO concrete, Spring có thể suy luận class đích để deserialize dù không có `__TypeId__`. Nhưng khi gọi `converter.fromMessage(message)` trực tiếp hoặc nhận một interface, collection generic hay class-level handler, type inference có thể không đủ: kết quả có thể là `Map` hoặc lỗi mapping.
+When a method-level `@RabbitListener` accepts a concrete DTO parameter, Spring can infer the target class for deserialization even without `__TypeId__`. However, when calling `converter.fromMessage(message)` directly or accepting an interface, generic collection, or class-level handler, type inference may be insufficient: the result may be a `Map` or a mapping failure.
 
-Vì thế cần có **hai loại test**: test một converter nhận message thuần `MessageProperties`, và test listener thật sau adapter/argument conversion. Một trong hai pass không bảo đảm loại kia pass.
+Therefore, write **both kinds of tests**: test the converter directly against plain `MessageProperties`, and test the real listener after adapter/argument conversion. Passing one does not guarantee the other passes.
 
-## 8. Kiểm thử tương thích hai chiều không cần broker
+## 8. Bidirectional Compatibility Tests Without a Broker
 
-Trong **giai đoạn chuyển đổi khi class Jackson 2 deprecated còn tồn tại ở nhánh Spring AMQP 4.x đang dùng**, có thể chạy thử cả hai converter trong cùng test classpath (với dependencies Jackson 2/3 tương thích). Bài test dưới kiểm chứng hai phía trao đổi cùng DTO và type alias:
+During the **transition period when deprecated Jackson 2 classes still exist in your Spring AMQP 4.x branch**, you can test both converters in the same test classpath (with compatible Jackson 2/3 dependencies). The test below verifies both sides exchanging the same DTO and type alias:
 
 ~~~java
 package com.example.messaging.dto;
@@ -485,7 +485,7 @@ import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 class JacksonMigrationContractTest {
 
     @Test
-    @SuppressWarnings("removal") // Chỉ cho migration test bridge.
+    @SuppressWarnings("removal") // For the migration test bridge only.
     void oldAndNewConvertersReadEachOthersMessages() {
         DefaultClassMapper aliases = new DefaultClassMapper();
         aliases.setTrustedPackages("com.example.messaging.dto");
@@ -518,32 +518,32 @@ class JacksonMigrationContractTest {
 }
 ~~~
 
-**Điều kiện thực hiện:** DTO `OrderCreated` từ phần 4 nằm trong package như test; JUnit 5 và cả Jackson 2/3 phải có mặt. `Jackson2JsonMessageConverter` được sử dụng **chỉ trong test bridge**, không phải lời khuyên giữ mã deprecated ở production. Test này **chưa** kiểm tra queue routing, ACK, DLQ hoặc sự khác biệt của hai deployment độc lập.
+**Execution prerequisites:** the `OrderCreated` DTO from Section 4 resides in the same package as the test; JUnit 5 and both Jackson 2 and 3 must be present. `Jackson2JsonMessageConverter` is used **only in this bridge test**, not as advice to keep deprecated code in production. This test **does not yet** verify queue routing, ACKs, DLQs, or differences between two independent deployments.
 
-Khi bản Spring AMQP tương lai **không còn** class Jackson 2, vẫn có thể duy trì contract test bằng **golden message fixture** do service cũ phát, hoặc chạy producer cũ và consumer mới trong hai tiến trình/test containers riêng. Không giữ dependency lỗi thời chỉ để duy trì một bài test nếu có cách kiểm chứng wire contract an toàn hơn.
+When a future Spring AMQP release **removes** Jackson 2 classes, you can still maintain contract tests using **golden message fixtures** captured from the old service, or by running the old producer and new consumer in separate processes/test containers. Never retain obsolete dependencies solely for one test when safer wire-contract verification exists.
 
-### 8.1. Golden messages nên lưu gì?
+### 8.1. What Should Golden Messages Store?
 
-Một fixture nên chứa:
+A fixture should record:
 
 ~~~text
 event id / schema version
-body bytes (UTF-8 JSON, có thể encoded để giữ nguyên byte)
+body bytes (UTF-8 JSON, optionally encoded to preserve exact bytes)
 contentType / contentEncoding
 __TypeId__ / __ContentTypeId__ / __KeyTypeId__
-business headers và expected DTO
-expected result khi field thiếu, enum lạ, null hoặc sai schema
+business headers and expected DTO
+expected result for missing fields, unknown enums, null, or invalid schema
 ~~~
 
-Tạo ít nhất các case: *producer cũ → consumer mới*, *producer mới → consumer cũ*, *message không có type header*, *type alias khác*, *header FQN legacy*, *date/time*, *BigDecimal*, *unknown field*, *Unicode*, *polymorphism*, *collection* và *payload không hợp lệ*.
+Create cases covering at least: *old producer → new consumer*, *new producer → old consumer*, *message without type header*, *different type alias*, *legacy FQN header*, *date/time*, *BigDecimal*, *unknown field*, *Unicode*, *polymorphism*, *collections*, and *invalid payloads*.
 
-**Quan trọng:** so **giá trị được parse, contract/version và side effects**, không chỉ việc `newConverter.fromMessage` không ném exception. Một DTO có `amount=0` do missing field vẫn deserialize “thành công” nhưng sai nghiệp vụ.
+**Important:** compare **parsed values, contract/version, and side effects**, not merely whether `newConverter.fromMessage` completes without throwing. A DTO getting `amount=0` from a missing field still deserializes "successfully" while breaking business logic.
 
-## 9. Kiểm thử integration với RabbitMQ thật
+## 9. Integration Testing with a Real RabbitMQ Broker
 
-Unit test converter chưa chứng minh `RabbitTemplate` và `@RabbitListener` dùng cùng mapper. Bài integration test cần chạy trên **RabbitMQ thực** (broker staging hoặc Testcontainers) với topology riêng, không dùng queue production.
+Converter unit tests do not prove `RabbitTemplate` and `@RabbitListener` use the same mapper. Integration tests must run against **real RabbitMQ** (a staging broker or Testcontainers) using isolated topology, never production queues.
 
-### 9.1. Kiến trúc kiểm thử hai phiên bản
+### 9.1. Dual-Version Test Architecture
 
 ~~~mermaid
 flowchart TD
@@ -559,20 +559,20 @@ flowchart TD
     C3 --> PARK
 ~~~
 
-Để mỗi consumer độc lập nhận được cùng event trong test, dùng **hai queues được bind** đến exchange; không đặt hai consumer vào một queue rồi mong cả hai đều nhận từng message. Khi kiểm tra **rolling upgrade trên một competing-consumer queue thật**, lại cần một test riêng nơi cả pods cũ/mới có thể nhận bất kỳ delivery nào trong cửa sổ triển khai.
+So each independent consumer receives the same event in tests, bind **two separate queues** to the exchange; do not point two consumers at one queue and expect both to get every message. When testing a **rolling upgrade on a real competing-consumer queue**, write a separate test where both old and new pods can receive any delivery during the rollout window.
 
-### 9.2. Các bước test đầu-cuối
+### 9.2. End-to-End Test Steps
 
-1. Khởi động broker, tạo exchange/queues/bindings và parking/DLX riêng cho test.
-2. Khởi động listener Jackson 2 và Jackson 3 với converter đã cấu hình rõ ràng.
-3. Publish các golden event bằng cả producer Jackson 2 lẫn Jackson 3, giữ `eventId` và `schemaVersion`.
-4. Chờ **business state** được commit ở consumer, không chỉ chờ `RabbitTemplate.convertAndSend(...)` trở về.
-5. Xác nhận cả hai listener giải mã đúng payload, type alias, Unicode/date/time; so sánh kết quả.
-6. Test một event malformed JSON và một type header không được trust; theo dõi xử lý lỗi và DLQ/parking.
-7. Restart consumer khi có message chưa ACK; xác minh redelivery và idempotency.
-8. Test publisher confirm + mandatory return khi exchange/binding sai, vì đổi converter có thể trùng thời điểm thay topology.
+1. Start the broker and create dedicated test exchange/queues/bindings and parking/DLX topology.
+2. Start the Jackson 2 and Jackson 3 listeners with explicitly configured converters.
+3. Publish golden events from both the Jackson 2 and Jackson 3 producers, preserving `eventId` and `schemaVersion`.
+4. Wait for **business state** to commit at the consumer, not merely for `RabbitTemplate.convertAndSend(...)` to return.
+5. Verify both listeners decode payloads, type aliases, and Unicode/date/time correctly; compare outcomes.
+6. Test a malformed JSON event and an untrusted type header; observe error handling and DLQ/parking routing.
+7. Restart a consumer while unacked messages exist; verify redelivery and idempotency.
+8. Test publisher confirms + mandatory returns for misconfigured exchanges/bindings, as converter swaps can coincide with topology changes.
 
-Ví dụ gửi message trong một test có topology và `RabbitTemplate` đã cấu hình:
+Example sending a message in a test with configured topology and `RabbitTemplate`:
 
 ~~~java
 OrderCreated event =
@@ -591,130 +591,130 @@ rabbitTemplate.convertAndSend(
         });
 ~~~
 
-Nếu `RabbitTemplate` chưa được gắn `JacksonJsonMessageConverter`, lời gọi trên **không** bảo đảm gửi được record JSON đúng contract. Nên assert `contentType` và `__TypeId__` qua test producer cùng consumer state, không dựa riêng vào conversion thành công ở local.
+If `RabbitTemplate` does not have `JacksonJsonMessageConverter` wired, the call above **does not** guarantee a contract-compliant JSON record is sent. Assert `contentType` and `__TypeId__` via producer tests alongside consumer state rather than relying solely on local conversion.
 
-### 9.3. Vì sao test chỉ dùng broker cũ hoặc chỉ dùng converter mới là thiếu?
+### 9.3. Why Testing Only with the Old Broker or Only with the New Converter Is Incomplete
 
-Trong deployment thực, thường còn:
+In a real deployment, there are often:
 
-- Message cũ đã publish và chờ trong queue.
-- Message ở retry queue với TTL dài, vài giờ/ngày sau mới quay lại main queue.
-- Message bị đẩy tới DLQ và được replay thủ công sau khi code đã đổi.
-- Producer phiên bản cũ hoặc một bên đối tác chưa nâng Jackson.
-- Event trong outbox có payload lưu trước khi nâng và được relay phát sau khi nâng.
+- Old messages already published and waiting in queues.
+- Messages in retry queues with long TTLs returning to the main queue hours or days later.
+- Messages sent to the DLQ and replayed manually after code changes.
+- Legacy-version producers or partner systems that have not upgraded Jackson yet.
+- Events in an outbox whose payloads were stored before the upgrade and published by a relay afterward.
 
-Nếu bộ test chỉ gửi event **mới** từ producer mới vào consumer mới, các nguồn trên sẽ trở thành **lỗi production bị bỏ sót**.
+If your test suite only sends **new** events from the new producer to the new consumer, those sources become **missed production bugs**.
 
-### 9.4. Phân biệt conversion failure với lỗi nghiệp vụ
+### 9.4. Distinguishing Conversion Failures from Business Errors
 
-Với `@RabbitListener`, message có thể lỗi **trước khi method chạy**: JSON malformed, type không được trust hoặc converter không hiểu schema. Khi đó transaction nghiệp vụ chưa bắt đầu, nhưng listener container vẫn phải quyết định reject/requeue/recover.
+With `@RabbitListener`, a message can fail **before the method executes**: malformed JSON, untrusted types, or schema mismatches. No business transaction has started yet, yet the listener container must still decide whether to reject, requeue, or recover.
 
-Spring AMQP thường dùng `ConditionalRejectingErrorHandler` để nhận diện một số exception **fatal** như lỗi conversion và tránh requeue vô hạn trong cấu hình mặc định, nhưng hành vi thực tế còn phụ thuộc version, `defaultRequeueRejected`, recoverer, retry advice, manual ACK và topology. **Không coi mọi `MessageConversionException` mặc nhiên được chuyển vào đúng DLQ.**
+Spring AMQP commonly uses `ConditionalRejectingErrorHandler` to recognize certain **fatal** exceptions such as conversion errors and avoid infinite requeuing in default setups, though actual behavior depends on version, `defaultRequeueRejected`, recoverers, retry advice, manual ACKs, and topology. **Do not assume every `MessageConversionException` automatically lands in the right DLQ.**
 
-Test cần kiểm chứng:
+Tests should verify:
 
-- Lỗi schema vĩnh viễn không tạo **hot requeue loop**.
-- Thông điệp lỗi được cách ly bền vững khi policy yêu cầu.
-- DLX, routing key và parking queue tồn tại; không để message biến mất vì DLX không route.
-- Payload lỗi đủ metadata để sửa và replay có kiểm soát, nhưng log không in credential/PII.
-- Không ACK thành công một payload chưa áp dụng được nghiệp vụ chỉ vì handler bắt exception rồi return.
+- Permanent schema errors do not cause a **hot requeue loop**.
+- Failed messages are durably quarantined when required by policy.
+- The DLX, routing key, and parking queue exist; messages must not vanish due to an unroutable DLX.
+- Failed messages retain enough metadata for controlled repair and replay, without logging credentials or PII.
+- Unprocessable payloads are never falsely ACKed because a handler caught an exception and returned normally.
 
-## 10. Kế hoạch rolling migration cho nhiều producer/consumer
+## 10. Rolling Migration Plan for Multiple Producers/Consumers
 
-Khi triển khai nhiều pod, có thể đồng thời tồn tại:
+When deploying multiple pods, you can simultaneously have:
 
 ~~~text
 Producer Jackson 2  ─┐
                      ├── RabbitMQ queue ───┬── Consumer Jackson 2
-Producer Jackson 3  ─┘                    └── Consumer Jackson 3
+Producer Jackson 3  ─┘                     └── Consumer Jackson 3
 ~~~
 
-Trên một queue với competing consumers, **không có bảo đảm message cũ chỉ đến consumer cũ**, hoặc message mới chỉ đến consumer mới. Vì vậy cần một **khoảng giao nhau về khả năng đọc**, không được nâng tất cả bằng cách hy vọng tỷ lệ pod routing đúng.
+On a single queue with competing consumers, **there is no guarantee that old messages only go to old consumers** or new messages only to new consumers. Therefore you need an **overlap window of read compatibility**, rather than upgrading everything and hoping pod routing distributes by version.
 
-### 10.1. Thứ tự triển khai giảm rủi ro
+### 10.1. Risk-Reducing Deployment Order
 
-**Giai đoạn 0 — Kiểm kê và đóng băng wire contract.** Chốt event names, DTO schema, `contentType`, type aliases, date/enum policies; lưu golden fixtures từ traffic cũ; ghi lại retry/DLQ đang có.
+**Phase 0 — Inventory and freeze the wire contract.** Lock down event names, DTO schemas, `contentType`, type aliases, and date/enum policies; save golden fixtures from legacy traffic; record active retry/DLQ contents.
 
-**Giai đoạn 1 — Consumer mới đọc được message cũ.** Deploy canary consumer Jackson 3 có khả năng đọc **cả JSON và type metadata legacy**. Producer vẫn phát payload cũ. Kiểm tra conversion error, duplicate rate và DLQ.
+**Phase 1 — New consumers read old messages.** Deploy a canary Jackson 3 consumer capable of reading **both legacy and new JSON and type metadata**. Producers continue emitting the old payload. Watch conversion errors, duplicate rates, and DLQ depth.
 
-**Giai đoạn 2 — Mọi consumer cần tương thích đã sẵn sàng.** Nâng dần consumer còn lại; giữ producer cũ. Nếu cả phiên bản consumer cùng nằm trên một queue, canary phải xử lý được mọi message đang còn; không dùng routing giả định.
+**Phase 2 — All required consumers are compatible.** Roll out remaining consumers while keeping old producers. If both consumer versions share one queue, the canary must handle every remaining backlog message; never assume version-based routing.
 
-**Giai đoạn 3 — Bật producer Jackson 3 với wire format tương thích.** Có thể giữ chính schema/alias cũ trước, chỉ đổi thư viện; đối chiếu p95/p99, bytes/headers và lỗi parse. Nếu cần phát `schemaVersion=2` không tương thích, tách **hai thay đổi**: thư viện migration trước, schema evolution sau.
+**Phase 3 — Enable Jackson 3 producers with a compatible wire format.** Keep the old schema/aliases first, changing only the library; compare p95/p99, bytes/headers, and parse errors. If an incompatible `schemaVersion=2` must be emitted, split into **two separate changes**: library migration first, schema evolution second.
 
-**Giai đoạn 4 — Dọn dependency/bridge cũ.** Chỉ gỡ Jackson 2 converter/mapping tạm khi không còn producer cũ, message tồn đọng, retry/DLQ hoặc archive cần đọc theo contract cũ. Với DLQ lâu dài, có thể phải giữ một **offline repair tool** hiểu schema cũ mà không giữ Jackson 2 trong ứng dụng chính.
+**Phase 4 — Remove legacy dependencies/bridges.** Remove Jackson 2 converters/temporary mappings only after no legacy producers, queued backlogs, retry/DLQ messages, or archives need reading under the old contract. For long-lived DLQs, keep an **offline repair tool** that understands legacy schemas instead of keeping Jackson 2 in the main app.
 
 ~~~mermaid
 flowchart LR
-    BASE["Chốt contract & golden tests"] --> C3["Nâng consumer đọc legacy + new"]
-    C3 --> COK{"Conversion/DLQ/DB đúng?"}
-    COK -->|Không| STOP["Dừng rollout; rollback consumer"]
-    COK -->|Có| ALL["Nâng tất cả consumers"]
-    ALL --> P3["Nâng producers; giữ wire tương thích"]
-    P3 --> POK{"Chỉ số ổn định?"}
-    POK -->|Không| REST["Quay về producer cũ"]
-    POK -->|Có| CLEAN["Dọn bridge; schema change sau"]
+    BASE["Lock contract & golden tests"] --> C3["Upgrade consumers to read legacy + new"]
+    C3 --> COK{"Conversion/DLQ/DB healthy?"}
+    COK -->|No| STOP["Halt rollout; roll back consumers"]
+    COK -->|Yes| ALL["Upgrade all consumers"]
+    ALL --> P3["Upgrade producers; keep wire compatible"]
+    P3 --> POK{"Metrics stable?"}
+    POK -->|No| REST["Revert to old producers"]
+    POK -->|Yes| CLEAN["Remove bridge; evolve schema later"]
 ~~~
 
-**Quy tắc:** kiểm soát **producer compatibility** và **consumer compatibility** là hai phép thử khác nhau. Nếu consumer cũ không hiểu header/field mới, không bật producer mới trong khi consumer cũ còn cạnh tranh cùng queue.
+**Rule:** verifying **producer compatibility** and **consumer compatibility** are two distinct checks. If legacy consumers do not understand new headers/fields, do not turn on new producers while legacy consumers still compete on the same queue.
 
-### 10.2. Nếu producer mới cần gửi schema v2
+### 10.2. If the New Producer Needs to Send Schema v2
 
-Không nên gắn việc đổi converter với việc đổi schema trong cùng một release không thể đảo ngược. Ưu tiên một trong các chiến lược:
+Do not bundle a converter upgrade with a breaking schema change in one irreversible release. Prefer one of these strategies:
 
-- **Expand/contract:** consumer chấp nhận cả v1 và v2 trước, sau đó producer mới gửi v2; chỉ loại v1 sau khi dữ liệu cũ không còn.
-- **Versioned event:** dùng `eventType` và `schemaVersion` rõ ràng, upcaster hoặc mapper theo version. Không phụ thuộc FQN trong `__TypeId__`.
-- **Route song song có kiểm soát:** queue/binding hoặc routing key v1/v2 riêng khi cần cách ly consumer không tương thích, nhưng phải giải quyết dual publication và idempotency.
-- **Tách adapter:** một service chuyển đổi message legacy thành format mới với log/metrics, có kế hoạch rollback và bounded retry.
+- **Expand/contract:** consumers accept both v1 and v2 first, then producers emit v2; remove v1 only after legacy data is gone.
+- **Versioned events:** use explicit `eventType` and `schemaVersion`, with upcasters or per-version mappers. Avoid relying on FQNs in `__TypeId__`.
+- **Controlled parallel routing:** dedicated v1/v2 queues/bindings or routing keys when incompatible consumers must be isolated, while solving dual publication and idempotency.
+- **Adapter separation:** a dedicated translator converting legacy messages into the new format with logging/metrics, a rollback plan, and bounded retries.
 
-Một DTO v2 thêm trường có default an toàn không tự bảo đảm backward compatibility: consumer v1 có thể bật `FAIL_ON_UNKNOWN_PROPERTIES` hoặc dùng enum unknown, mapper tùy chỉnh và signature khác. Cần chạy test trên **binary thật của consumer v1**.
+Adding a field with a safe default to a v2 DTO does not automatically guarantee backward compatibility: v1 consumers may enable `FAIL_ON_UNKNOWN_PROPERTIES` or use strict enums, custom mappers, and different signatures. Test against the **actual v1 consumer binary**.
 
-### 10.3. Rollback không có nghĩa restore message đã lỗi
+### 10.3. Rollback Does Not Mean Restoring Failed Messages
 
-Nếu producer mới phát message không tương thích, rollback image **không làm các message đó tự biến mất** khỏi queue, DLQ hoặc outbox. Một producer cũ có thể còn phát lại event theo schema cũ khi relay restart. Runbook rollback phải xác định:
+If a new producer emits incompatible messages, rolling back the container image **does not erase those messages** from queues, DLQs, or outboxes. An old producer may also re-emit events in the old schema when an outbox relay restarts. The rollback runbook must answer:
 
-1. Những event ID nào đã được phát với schema mới?
-2. Event nào đang ready, unacked, trong retry và DLQ?
-3. Consumer cũ có đọc được tất cả message đang chờ sau rollback?
-4. Có cần pause consumer, quarantine hoặc đưa adapter tạm thời vào xử lý?
-5. Có idempotency protection khi cùng event được replay lần nữa không?
+1. Which event IDs were emitted under the new schema?
+2. Which events are sitting in ready, unacked, retry, or DLQ states?
+3. Can the old consumer read all pending messages after rollback?
+4. Do we need to pause consumers, quarantine messages, or deploy a temporary adapter?
+5. Is idempotency protection active if the same events are replayed again?
 
-Nếu không thể đảm bảo an toàn khi rollback, chuyển sang **roll-forward có kiểm soát** hoặc repair bằng bản đọc được cả hai format. Không purge queue để “làm sạch” lỗi migration.
+If rollback safety cannot be guaranteed, perform a **controlled roll-forward** or repair with a version capable of reading both formats. Never purge a queue to "clean up" a migration error.
 
-## 11. Bảng chẩn đoán lỗi thường gặp
+## 11. Common Troubleshooting Matrix
 
-| Dấu hiệu sau migration | Khả năng nguyên nhân | Cách xác minh | Hướng xử lý |
+| Post-Migration Symptom | Likely Cause | How to Verify | Remediation |
 |---|---|---|---|
-| `ClassNotFoundException` với `com.old...OrderCreated` | `__TypeId__` đang chứa Java FQN cũ | Kiểm tra type header trên message lỗi | Map alias/FQN legacy → DTO mới bằng danh sách cho phép |
-| `MessageConversionException` khi consumer mới đọc message cũ | Content type, type mapping, custom serializer hoặc JSON shape khác | Replay golden fixture qua converter mới | Giữ contract, bật reader tương thích trước producer |
-| `ClassCastException` `byte[]` → DTO | Converter không được gắn vào listener hoặc content type không được hỗ trợ | Kiểm tra listener factory/`@RabbitListener` và raw properties | Cấu hình đúng `MessageConverter`, contentType |
-| `NoSuchMethodError` / `NoClassDefFoundError` ở Jackson | Mix Jackson 2/3 APIs hoặc BOM lệch | Dependency tree, classloader, resolved artifact | Đồng bộ Boot/AMQP/Jackson; không ép version transitive |
-| DTO parse được nhưng `Instant` hoặc `BigDecimal` thay đổi | Mapper feature/module/format không đồng nhất | So golden semantic và JSON bytes | Cấu hình `JsonMapper` tương thích, schema rõ ràng |
-| Unknown enum làm listener fail | Producer phát giá trị mới mà consumer chưa hỗ trợ | Test binary consumer cũ với payload mới | Expand/contract hoặc versioning |
-| `@RabbitHandler` không được chọn | Class-level handler dựa vào type sau conversion | Xem headers/type mapping và method signatures | Kiểm thử polymorphism, mapping và factory |
-| Header `__TypeId__` không được trust | Trusted packages/alias mapping thiếu | Log exception, kiểm tra whitelist | Thêm đúng DTO/package; **không** mở `"*"` |
-| Nhiều message vào DLQ sau deploy | Consumer không đọc được payload cũ hoặc error handler reject | Đối chiếu thời điểm deploy với conversion failures | Dừng rollout, sửa mapper, replay DLQ có kiểm soát |
-| Retry loop nóng, CPU/broker tăng | Parse lỗi vĩnh viễn nhưng requeue=true | `redelivered`, listener errors và queue rates | Phân loại fatal, giới hạn retry, DLX/parking |
-| Payload kiểu `Map` thay vì DTO | Không suy luận được target type hoặc thiếu type header | Test `converter.fromMessage` và listener typed | Cấu hình class mapper hoặc explicit type contract |
-| `@JsonProperty` bị báo import không tồn tại | Đổi sai annotations sang `tools.jackson.annotation` | Compile/Javadoc dependencies | Giữ `com.fasterxml.jackson.annotation` theo migration guide |
-| Boot4 property đã bật nhưng AMQP JSON không đổi | Converter tạo `JsonMapper` nội bộ khác Boot | So identity/config của mapper được inject | Inject `JsonMapper` auto-configured vào converter |
-| Jackson 2 converter warning deprecated | Code còn dùng API quá độ trên Spring AMQP 4.x | Compiler deprecation report và search | Chuyển sang `JacksonJsonMessageConverter`, lên lịch gỡ bridge |
-| Message đã gửi nhưng DB không được cập nhật | Listener parse lỗi trước method hoặc business exception | Trace eventId → publish → conversion → DB → ACK | Không đồng nhất publisher confirm với consumer success |
+| `ClassNotFoundException` for `com.old...OrderCreated` | `__TypeId__` still carries legacy Java FQN | Inspect type header on failed message | Allowlist-map legacy alias/FQN → new DTO |
+| `MessageConversionException` when new consumer reads old message | Different content type, type mapping, custom serializer, or JSON shape | Replay golden fixture through new converter | Preserve contract; enable compatible reader before producer |
+| `ClassCastException` `byte[]` → DTO | Converter not wired to listener or unsupported content type | Check listener factory/`@RabbitListener` and raw properties | Configure matching `MessageConverter` and `contentType` |
+| `NoSuchMethodError` / `NoClassDefFoundError` in Jackson | Mixed Jackson 2/3 APIs or mismatched BOM | Dependency tree, classloader, resolved artifacts | Align Boot/AMQP/Jackson; avoid forcing transitive versions |
+| DTO parses, but `Instant` or `BigDecimal` changed | Mismatched mapper features/modules/formats | Compare semantic and JSON bytes against golden fixtures | Configure compatible `JsonMapper` and explicit schema |
+| Unknown enum causes listener failure | Producer emitted new value not supported by consumer | Test old consumer binary against new payload | Expand/contract or versioning |
+| `@RabbitHandler` not selected | Class-level handler relies on post-conversion type | Inspect headers/type mapping and method signatures | Test polymorphism, mappings, and factory |
+| `__TypeId__` header untrusted | Missing trusted packages/alias mapping | Inspect exception logs and allowlist | Add exact DTO/package; **never** open `"*"` |
+| Surge of DLQ messages after deploy | Consumer fails on legacy payload or error handler rejects | Correlate deploy time with conversion failures | Halt rollout, fix mapper, replay DLQ safely |
+| Hot retry loop, rising CPU/broker load | Permanent parse error with `requeue=true` | Check `redelivered`, listener errors, and queue rates | Classify as fatal, bound retries, route to DLX/parking |
+| Payload decoded as `Map` instead of DTO | Target type could not be inferred or missing type header | Test `converter.fromMessage` and typed listener | Configure class mapper or explicit type contract |
+| `@JsonProperty` import not found | Wrongly renamed annotations to `tools.jackson.annotation` | Compile/check dependency Javadocs | Keep `com.fasterxml.jackson.annotation` per migration guide |
+| Boot 4 property set, yet AMQP JSON unchanged | Converter built an internal `JsonMapper` bypassing Boot | Compare injected mapper identity/configuration | Inject Boot's auto-configured `JsonMapper` into converter |
+| Deprecation warnings on Jackson 2 converter | Code still uses transitional APIs on Spring AMQP 4.x | Compiler deprecation report and code search | Migrate to `JacksonJsonMessageConverter`; schedule bridge removal |
+| Message sent, yet DB not updated | Listener failed parsing before method or business exception | Trace eventId → publish → conversion → DB → ACK | Never equate publisher confirms with consumer success |
 
-### 11.1. Một số lỗi xuất hiện ở nơi không ngờ
+### 11.1. Failures That Surface in Unexpected Places
 
-**Producer vẫn chạy nhưng consumer lỗi:** producer có thể tạo JSON bình thường, broker xác nhận publish ACK, exchange vẫn route vào queue. `MessageConversionException` xảy ra *sau đó*, tại listener. Vì thế dashboard chỉ theo dõi publisher confirms sẽ không phát hiện migration thất bại.
+**Producer healthy while consumers fail:** the producer emits valid JSON, the broker sends publisher confirm ACK, and the exchange routes to the queue. `MessageConversionException` happens *later* at the listener. Dashboards tracking only publisher confirms will miss this migration failure.
 
-**Message cũ quay lại sau vài ngày:** một retry queue TTL hoặc parking queue có thể giữ event do Jackson 2 tạo. Thay đổi class/package làm event cũ lỗi khi được redrive dù traffic mới đã ổn. Luôn test **redrive và backlog cũ**.
+**Old messages returning days later:** a TTL retry queue or parking queue may hold events created by Jackson 2. Renaming classes/packages breaks those old events on redrive even when live traffic looks healthy. Always test **redrive and aged backlogs**.
 
-**Một service dùng nhiều converter:** producer của HTTP API có thể dùng Jackson 3 `JsonMapper`, nhưng RabbitMQ listener vẫn sử dụng `SimpleMessageConverter` hoặc `Jackson2JsonMessageConverter` do factory riêng cấu hình. Kiểm tra **đúng bean đang được dùng ở runtime**, không chỉ code import.
+**Multiple converters in one service:** an HTTP API producer may use Jackson 3 `JsonMapper`, while a RabbitMQ listener still uses `SimpleMessageConverter` or `Jackson2JsonMessageConverter` configured on a separate factory. Verify the **exact bean active at runtime**, not only source imports.
 
-**Lỗi không mất dữ liệu ngay nhưng gây nghẽn:** nếu hàng đợi requeue vô hạn, consumer xử lý cùng message lỗi hàng nghìn lần, chiếm CPU, làm tăng channel churn và khiến message hợp lệ phải chờ. Recovery policy cần dựa trên loại lỗi.
+**No immediate data loss, yet severe congestion:** infinite requeuing forces consumers to process the same bad message thousands of times, burning CPU, churning channels, and starving valid messages. Recovery policies must depend on error classification.
 
-## 12. Bảo toàn độ tin cậy khi chuyển converter
+## 12. Preserving Reliability While Switching Converters
 
-Mặc dù bài tập trung vào JSON, mục tiêu cuối vẫn là message được **route, xử lý, ACK/retry và ghi DB** một cách đáng tin cậy.
+Although this lesson focuses on JSON, the ultimate goal remains reliable **routing, processing, ACK/retry, and DB writes**.
 
-### 12.1. Publisher confirm không chứng minh deserialize thành công
+### 12.1. Publisher Confirms Do Not Prove Successful Deserialization
 
 ~~~mermaid
 sequenceDiagram
@@ -725,74 +725,74 @@ sequenceDiagram
     P->>B: Publish JSON + headers
     B-->>P: Publisher confirm ACK
     B->>C: Delivery
-    alt JSON / type metadata hợp lệ
-        C->>DB: COMMIT nghiệp vụ (idempotent)
+    alt Valid JSON / type metadata
+        C->>DB: Business COMMIT (idempotent)
         C-->>B: Consumer ACK
-    else Không parse được
-        C-->>B: Reject / retry / DLQ theo policy
+    else Cannot parse
+        C-->>B: Reject / retry / DLQ per policy
     end
 ~~~
 
-Một producer không nhận publisher confirm có thể retry và publish duplicate. Một consumer đã commit DB nhưng kết nối mất trước khi ACK có thể được redeliver. **Đổi Jackson 2 → 3 không thay các failure window này**.
+A producer missing a publisher confirm may retry and publish a duplicate. A consumer that commits to the DB and loses its connection before sending ACK may receive a redelivery. **Migrating Jackson 2 → 3 does not eliminate these failure windows**.
 
-Nên giữ:
+Keep in place:
 
-- `eventId`/`commandId` ổn định qua retry và qua hai phiên bản producer.
-- Transactional outbox nếu event xuất phát từ DB transaction và không được mất ý định gửi.
-- Consumer inbox/unique constraint hoặc idempotency mechanism tương đương.
-- Giới hạn retry, backoff và parking queue cho lỗi vĩnh viễn.
-- Publisher confirms và mandatory returns để phân biệt broker nhận publish với message thực sự được route.
-- Monitoring end-to-end từ producer đến business commit/ACK.
+- Stable `eventId`/`commandId` across retries and both producer versions.
+- Transactional outbox when events originate from DB transactions and publish intent must not be lost.
+- Consumer inbox/unique constraints or equivalent idempotency mechanisms.
+- Bounded retries, backoff, and parking queues for permanent failures.
+- Publisher confirms and mandatory returns to distinguish broker acceptance from actual queue routing.
+- End-to-end monitoring from producer through business commit/ACK.
 
-### 12.2. Không tự động replay DLQ vô hạn khi sửa converter
+### 12.2. Do Not Blindly Replay the DLQ After Fixing the Converter
 
-Sau khi sửa class mapper, có thể redrive message cũ từ DLQ; tuy nhiên một event từng đi DLQ vì validation nghiệp vụ không nên được gửi lại vô điều kiện.
+After fixing a class mapper, you can redrive old messages from the DLQ; however, events that entered the DLQ due to business validation failures should not be unconditionally re-sent.
 
-Quy trình redrive có kiểm soát:
+Controlled redrive procedure:
 
-1. Phân loại lỗi do **converter** hay **business validation**.
-2. Xác minh code consumer mới có thể parse payload lỗi bằng golden test.
-3. Giữ `eventId`, `schemaVersion`, original payload và correlation metadata.
-4. Chọn một batch nhỏ, redrive qua đường routing được phép.
-5. Theo dõi committed effects, duplicate detection và DLQ mới.
-6. Tăng tốc dần, tránh gây bão retry hoặc làm vượt capacity downstream.
+1. Separate failures caused by **converter** vs. **business validation**.
+2. Verify the new consumer code can parse failed payloads using golden tests.
+3. Preserve `eventId`, `schemaVersion`, original payload, and correlation metadata.
+4. Select a small batch and redrive through an authorized route.
+5. Monitor committed effects, duplicate detection, and new DLQ entries.
+6. Ramp speed gradually to avoid retry storms or overwhelming downstream capacity.
 
-Nếu một message được redrive sau nhiều tuần, schema/DTO mới phải hiểu format cũ hoặc có **upcaster/version adapter**; không dựa vào việc class cũ còn tình cờ nằm trên classpath.
+If a message is redriven weeks later, the new schema/DTO must understand the old format or have an **upcaster/version adapter**; do not rely on old classes happening to remain on the classpath.
 
-## 13. Quan sát, phát hiện lỗi sớm và tiêu chí dừng rollout
+## 13. Observability, Early Detection, and Rollout Halt Criteria
 
-| Nhóm chỉ số | Cần theo dõi | Vì sao |
+| Metric Group | What to Monitor | Why |
 |---|---|---|
-| **Converter** | `MessageConversionException` theo queue/eventType/schemaVersion; unsupported contentType; forbidden type headers | Phát hiện sai JSON/type mapper ngay khi canary |
-| **Publisher** | Confirm ACK/NACK/timeout, mandatory returns, outbox pending | Phân biệt JSON encode lỗi và lỗi broker/routing |
-| **Consumer** | Delivery/ACK/NACK, redelivery, unacked count, listener invocation | Phát hiện consumer không bắt đầu được nghiệp vụ |
-| **Retry/DLQ** | Retry attempts, parking queue depth và tuổi message | Phát hiện poison record sau deploy |
-| **Business** | Số event IDs đã commit, dedup hits, số invoice/order updates | Bảo đảm dữ liệu không mất/ghi trùng |
-| **Runtime** | Classloading errors, Jackson2/Jackson3 warnings, heap/GC, CPU | Phát hiện lệch dependency hoặc mapper bất thường |
-| **Deployment** | Version mỗi pod, canary share, % consumers đã nâng | Biết chính xác khoảng chạy mixed-version |
+| **Converter** | `MessageConversionException` by queue/eventType/schemaVersion; unsupported contentType; forbidden type headers | Catch JSON/type mapper mismatches immediately in canary |
+| **Publisher** | Confirm ACK/NACK/timeout, mandatory returns, outbox pending | Separate JSON encoding bugs from broker/routing issues |
+| **Consumer** | Delivery/ACK/NACK, redelivery, unacked count, listener invocations | Detect consumers failing before business logic |
+| **Retry/DLQ** | Retry attempts, parking queue depth, and message age | Spot poison records after deployment |
+| **Business** | Committed event IDs, dedup hits, invoice/order update counts | Ensure no lost or duplicated data |
+| **Runtime** | Classloading errors, Jackson2/Jackson3 warnings, heap/GC, CPU | Spot dependency drift or abnormal mapper overhead |
+| **Deployment** | Version per pod, canary traffic share, % consumers upgraded | Know the exact mixed-version window |
 
-**Không nên in toàn bộ payload** khi gặp lỗi JSON, đặc biệt nếu chứa thông tin cá nhân/thanh toán. Log `eventId`, `schemaVersion`, queue, type ID (đã sanitize), exception class và deployment version là đủ để điều tra nhiều tình huống.
+**Never print entire payloads** on JSON errors, especially if they contain personal or payment data. Logging `eventId`, `schemaVersion`, queue, sanitized type ID, exception class, and deployment version is sufficient for most investigations.
 
-### 13.1. Các ngưỡng dừng gợi ý
+### 13.1. Suggested Halt Thresholds
 
-Giá trị cụ thể phải theo SLO, nhưng rollout nên **dừng ngay** khi:
+Exact thresholds depend on your SLOs, but rollouts should **stop immediately** when:
 
-- Xuất hiện lỗi JSON/type mapping tăng đột ngột so với baseline.
-- DLQ/parking queue tăng theo canary traffic mà không có nguyên nhân nghiệp vụ hợp lệ.
-- Số event IDs commit thấp hơn số delivery thành công trong thời gian đối chiếu thích hợp.
-- Có khác biệt về số tiền, timezone, enum hoặc trường quan trọng giữa consumer cũ và mới.
-- Có bằng chứng consumer ACK trước khi hoàn tất business effect.
-- Publisher mới phát schema mà consumer cũ còn chạy trên competing queue không thể đọc.
+- JSON/type mapping errors spike sharply above baseline.
+- DLQ/parking queue depth grows with canary traffic without a valid business reason.
+- Committed event IDs fall below successful deliveries over an appropriate reconciliation window.
+- Amounts, timezones, enums, or critical fields diverge between old and new consumers.
+- Evidence shows consumers ACKing before completing business side effects.
+- New producers emit schemas that legacy consumers still sharing a competing queue cannot parse.
 
-Một bản nâng cấp “không crash pod” vẫn có thể **thất bại về dữ liệu**. Dùng business assertions và log/metrics đối chiếu là điều kiện mở rộng rollout, không chỉ health check HTTP.
+An upgrade that "does not crash pods" can still **fail on data correctness**. Require business assertions and reconciled logs/metrics—not just HTTP health checks—before expanding rollout.
 
-## 14. Bài thực hành tổng hợp
+## 14. End-to-End Practical Exercise
 
-**Bài toán:** dịch vụ order đang dùng Spring AMQP 3.x và Jackson 2. Ta muốn lên Spring Boot 4 / Spring AMQP 4 với Jackson 3 nhưng trong nhiều giờ sẽ tồn tại consumer mới và producer cũ. Queue `orders.created.q` có backlog, retry queue giữ dữ liệu tối đa 24 giờ.
+**Problem:** an order service runs Spring AMQP 3.x and Jackson 2. We want to upgrade to Spring Boot 4 / Spring AMQP 4 with Jackson 3, while new consumers and old producers will coexist for several hours. Queue `orders.created.q` has a backlog, and a retry queue retains messages for up to 24 hours.
 
-### Bước 1: Lưu hợp đồng cũ
+### Step 1: Capture the Old Contract
 
-Từ producer đang chạy, thu thập message thử nghiệm **không chứa dữ liệu thật nhạy cảm**:
+From a running producer, capture test messages **free of sensitive production data**:
 
 ~~~text
 contentType: application/json
@@ -802,14 +802,14 @@ schemaVersion: 1
 body: {"eventId":"e-100","orderId":"o-10","schemaVersion":1}
 ~~~
 
-Lưu các mẫu có ngày giờ, BigDecimal, null, enum và Unicode. Xác nhận custom serializer/modules của ứng dụng thực tế trước khi định nghĩa output đích.
+Include samples covering dates/times, `BigDecimal`, nulls, enums, and Unicode. Confirm real application custom serializers/modules before defining target output.
 
-### Bước 2: Viết consumer Jackson 3 đọc legacy
+### Step 2: Build the Jackson 3 Consumer to Read Legacy Messages
 
-Chọn cách xử lý header legacy:
+Choose how to handle legacy headers:
 
-- Trong một listener nhận **DTO concrete**, nếu phù hợp, type inferred có thể giải quyết dù `__TypeId__` khác tên class; **vẫn phải test**.
-- Với class mapper, thêm một **mapping tường minh** từ token legacy được phép đến DTO mới. Ví dụ:
+- On a listener accepting a **concrete DTO**, inferred typing may work even when `__TypeId__` holds a different class name; **still test it**.
+- With a class mapper, add an **explicit mapping** from allowed legacy tokens to the new DTO. Example:
 
 ~~~java
 DefaultClassMapper mapper = new DefaultClassMapper();
@@ -826,71 +826,71 @@ JacksonJsonMessageConverter converter =
 converter.setClassMapper(mapper);
 ~~~
 
-Vì hai IDs cùng map tới một class, **đừng dựa vào reverse mapping để đoán converter sẽ phát ra alias nào** nếu không kiểm thử. Khi cần publisher luôn phát một alias duy nhất, dùng mapping/serializer được xây riêng cho đường producer và xác nhận `__TypeId__` trên message thực tế.
+Because two IDs map to the same class, **do not guess via reverse mapping which alias the converter will emit** without testing. When a publisher must emit one canonical alias, use a dedicated producer mapping/serializer and assert `__TypeId__` on actual emitted messages.
 
-### Bước 3: Test backward/forward compatibility
+### Step 3: Test Backward/Forward Compatibility
 
-| Hướng | Test | Kết quả mong đợi |
+| Direction | Test | Expected Result |
 |---|---|---|
-| Old producer → new consumer | JSON + legacy FQN header | Consumer mới parse và xử lý đúng |
-| New producer → old consumer | Alias hoặc header/JSON được định nghĩa | Chỉ bật nếu consumer cũ thật sự đọc được |
-| Old retry/DLQ → new consumer | Payload đã giữ 24 giờ | Có thể redrive và dedup |
-| New consumer → DB | Event hợp lệ/duplicate | Một tác dụng nghiệp vụ cho mỗi eventId |
-| Malformed JSON → handler | JSON thiếu cấu trúc | Lỗi được phân loại; không retry vô hạn |
-| Forbidden type → handler | `__TypeId__` không được trust | Reject/quarantine an toàn |
+| Old producer → new consumer | JSON + legacy FQN header | New consumer parses and processes accurately |
+| New producer → old consumer | Defined alias or header/JSON | Enable only if old consumers truly parse it |
+| Old retry/DLQ → new consumer | Payloads aged 24 hours | Redrives and deduplicates cleanly |
+| New consumer → DB | Valid/duplicate events | Exactly one business effect per `eventId` |
+| Malformed JSON → handler | Broken JSON structure | Error classified; no infinite retry |
+| Forbidden type → handler | Untrusted `__TypeId__` | Safely rejected/quarantined |
 
-### Bước 4: Triển khai canary
+### Step 4: Canary Deployment
 
-Giữ producer cũ; triển khai một consumer mới trong môi trường có kiểm soát, theo dõi mapping failures và DLQ. Sau khi xác nhận mọi consumer mới đọc được backlog/legacy, triển khai tiếp cho toàn bộ consumer. **Chỉ sau đó** mới đổi producer sang Jackson 3 với schema tương thích.
+Keep old producers running; deploy one new consumer in a controlled environment and watch mapping failures and the DLQ. Once verified that new consumers handle backlog/legacy messages, roll out to all consumers. **Only afterward** switch producers to Jackson 3 with a compatible wire schema.
 
-### Bước 5: Tháo bridge
+### Step 5: Remove the Bridge
 
-Chỉ sau khi producer cũ không còn, retry/DLQ/backup đã được giải quyết và không còn FQN legacy cần đọc trong live path, mới gỡ mapper/dependency tương thích. Đặt ngày đánh giá và người chịu trách nhiệm trong ADR/upgrade record.
+Only after no old producers remain, retry/DLQ/backups are resolved, and no legacy FQNs appear on the live path should you remove compatibility mappers/dependencies. Record a review date and owner in the ADR/upgrade log.
 
-## 15. Những hiểu lầm phải tránh
+## 15. Misconceptions to Avoid
 
-| Nhận định sai | Điều đúng |
+| Misconception | Reality |
 |---|---|
-| “Chỉ đổi import Jackson2JsonMessageConverter thành JacksonJsonMessageConverter là xong” | Còn mapper type, runtime dependencies, JSON defaults, consumer wiring và wire compatibility |
-| “Spring AMQP 4.0 đã xóa toàn bộ Jackson 2 API” | Từ 4.0 chúng được **deprecated for removal**; kiểm tra bản vá/nhánh mục tiêu để biết còn tồn tại không |
-| “Jackson 3 dùng mọi class trong com.fasterxml.jackson như cũ” | Nhiều nhóm chuyển sang `tools.jackson`; annotations là ngoại lệ quan trọng |
-| “Boot 4 JsonMapper tự cấu hình mọi converter tạo thủ công” | Mapper mới tạo riêng có thể có settings khác; nên inject mapper đúng |
-| “`spring.jackson.use-jackson2-defaults` bảo đảm JSON giống tuyệt đối” | Chỉ hỗ trợ tương thích mặc định của mapper Boot; custom code/modules vẫn phải test |
-| “Message là JSON thì mọi consumer đọc được” | Content type, charset, schema, type header và custom converter đều quan trọng |
-| “`__TypeId__` nên chứa FQN để dễ debug” | FQN làm coupling với Java package; alias/schema version ổn định hơn |
-| “Có `@RabbitListener(OrderCreated)` thì header type không cần quan tâm” | Inferred type có điều kiện; direct converter, interface và class-level handlers khác |
-| “Trust all `*` để sửa lỗi type” | Mở rộng bề mặt deserialization; mapping allowlist an toàn hơn |
-| “Thấy confirm ACK là Jackson 3 migration thành công” | Broker ACK publish không chứng minh consumer deserialize/commit |
-| “Canary 1 pod với 1 queue chỉ đọc message của canary producer” | Competing consumers nhận phân phối từ queue chung, không có ràng buộc version |
-| “Rollback image là khôi phục toàn bộ message” | Message mới đã ở queue/outbox/DLQ; cần rollback contract và repair plan |
-| “Giữ Jackson 2 vô thời hạn trên Boot 4 là chiến lược chuẩn” | Bridge deprecated chỉ dùng tạm để migration |
+| "Just change the import from `Jackson2JsonMessageConverter` to `JacksonJsonMessageConverter` and you're done" | You must also handle mapper types, runtime dependencies, JSON defaults, consumer wiring, and wire compatibility |
+| "Spring AMQP 4.0 already deleted all Jackson 2 APIs" | Starting in 4.0 they are **deprecated for removal**; check your target patch/branch to see whether they remain |
+| "Jackson 3 keeps every class in `com.fasterxml.jackson` as before" | Many modules moved to `tools.jackson`; annotations are a key exception |
+| "Boot 4's `JsonMapper` auto-configures every manually created converter" | Manually instantiated mappers can have different defaults; inject the configured mapper |
+| "`spring.jackson.use-jackson2-defaults` guarantees identical JSON" | Only assists Boot mapper defaults; custom code/modules must still be tested |
+| "If a message is JSON, every consumer can read it" | Content type, charset, schema, type headers, and custom converters all matter |
+| "`__TypeId__` should contain the FQN for easier debugging" | FQNs couple services to Java packages; aliases/schema versions are far more stable |
+| "With `@RabbitListener(OrderCreated)`, type headers don't matter" | Inferred typing is conditional; direct converters, interfaces, and class-level handlers behave differently |
+| "Trust all `*` to fix type errors" | Widens the deserialization attack surface; allowlist mappings are safer |
+| "Seeing confirm ACK means the Jackson 3 migration succeeded" | Broker publish ACK does not prove consumer deserialization or DB commit |
+| "A 1-pod canary on 1 queue only reads messages from the canary producer" | Competing consumers pull from the shared queue regardless of version |
+| "Rolling back the image restores all messages" | New messages are already in queues/outboxes/DLQs; you need contract rollback and a repair plan |
+| "Keeping Jackson 2 indefinitely on Boot 4 is a standard strategy" | Deprecated bridges are temporary migration aids only |
 
-## 16. Checklist trước khi đóng đợt nâng cấp
+## 16. Pre-Closure Upgrade Checklist
 
-1. **Dòng version:** Spring Boot, Spring AMQP, Framework và Java tương thích theo BOM/release notes.
-2. **Resolved dependencies:** xác định classpath thực tế chứa Jackson 2/3, phiên bản modules và không có conflict.
-3. **Producer converter:** `RabbitTemplate` đang dùng `JacksonJsonMessageConverter` với `JsonMapper` đúng cấu hình.
-4. **Consumer converter:** `@RabbitListener` factory/override bean phù hợp; không còn `SimpleMessageConverter` ngoài ý muốn.
-5. **Type mapping:** `__TypeId__`/collection headers được map bằng alias/trusted packages; FQN legacy có kế hoạch hỗ trợ/gỡ.
-6. **Wire contract:** UTF-8, contentType, schemaVersion, eventId, null/enum/date/decimal, field naming đã qua golden test.
-7. **Custom Jackson modules:** mọi serializer/deserializer/mix-in cần thiết đã chuyển và được nạp đúng.
-8. **Mixed-version tests:** old → new và new → old pass khi rollout yêu cầu; old backlog/DLQ cũng được kiểm tra.
-9. **Integration test:** broker thật xác minh exchange/queue/binding, listener conversion, business commit và ACK.
-10. **Failure handling:** malformed/untrusted messages không hot-requeue, DLQ có đường phục hồi an toàn.
-11. **Idempotency:** duplicate sau timeout/redelivery không ghi DB hoặc gọi API nghiệp vụ lặp.
-12. **Observability:** conversion failure rate, type header, schemaVersion, publisher results, retry/DLQ và business outcomes có dashboard/alerts.
-13. **Rollout:** consumer-first, canary metrics, feature flag và rollback/roll-forward playbook có owner.
-14. **Cleanup:** bỏ compatibility module Jackson 2 và mapper bridge sau khi không còn dữ liệu legacy; tránh nợ deprecated kéo dài.
+1. **Version line:** Spring Boot, Spring AMQP, Framework, and Java are aligned per BOM/release notes.
+2. **Resolved dependencies:** Actual runtime classpath verified for Jackson 2/3, module versions, and zero conflicts.
+3. **Producer converter:** `RabbitTemplate` uses `JacksonJsonMessageConverter` with a properly configured `JsonMapper`.
+4. **Consumer converter:** `@RabbitListener` factories/overrides use the right bean; no unintended `SimpleMessageConverter` remains.
+5. **Type mapping:** `__TypeId__`/collection headers use aliases and trusted packages; legacy FQNs have a support/removal plan.
+6. **Wire contract:** UTF-8, `contentType`, `schemaVersion`, `eventId`, null/enum/date/decimal, and field naming pass golden tests.
+7. **Custom Jackson modules:** All required serializers/deserializers/mix-ins migrated and registered properly.
+8. **Mixed-version tests:** Old → new and new → old pass when required by rollout; aged backlog/DLQ payloads tested too.
+9. **Integration tests:** Real broker verifies exchange/queue/binding, listener conversion, business commit, and ACK.
+10. **Failure handling:** Malformed/untrusted messages do not hot-requeue; DLQ has a safe recovery path.
+11. **Idempotency:** Duplicates from timeouts/redeliveries never double-write DB state or repeat business API calls.
+12. **Observability:** Conversion failure rates, type headers, `schemaVersion`, publisher outcomes, retry/DLQ, and business outcomes have dashboards/alerts.
+13. **Rollout:** Consumer-first order, canary metrics, feature flags, and a rollback/roll-forward playbook with an owner.
+14. **Cleanup:** Remove Jackson 2 compatibility modules and mapper bridges once legacy data is gone to avoid lingering deprecated debt.
 
-### Tài liệu chính thức để đối chiếu với đúng phiên bản
+### Official Documentation for Exact Version Cross-Checking
 
-- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): converter Jackson 2, type inference và headers.
-- [Spring AMQP 4.0 — Message Converters](https://docs.spring.io/spring-amqp/reference/4.0/amqp/message-converters.html): converter Jackson 3 và deprecation của API Jackson 2.
-- [Spring AMQP — JacksonJsonMessageConverter Javadoc](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/support/converter/JacksonJsonMessageConverter.html): constructor với `JsonMapper`, trusted packages.
-- [Spring AMQP — DefaultJacksonJavaTypeMapper Javadoc](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/support/converter/DefaultJacksonJavaTypeMapper.html): type ID mapping, type precedence và trusted packages.
-- [Spring AMQP — DefaultClassMapper Javadoc](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/support/converter/DefaultClassMapper.html): alias → class, default type, afterPropertiesSet.
+- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): Jackson 2 converter, type inference, and headers.
+- [Spring AMQP 4.0 — Message Converters](https://docs.spring.io/spring-amqp/reference/4.0/amqp/message-converters.html): Jackson 3 converter and Jackson 2 API deprecation.
+- [Spring AMQP — JacksonJsonMessageConverter Javadoc](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/support/converter/JacksonJsonMessageConverter.html): constructors with `JsonMapper`, trusted packages.
+- [Spring AMQP — DefaultJacksonJavaTypeMapper Javadoc](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/support/converter/DefaultJacksonJavaTypeMapper.html): type ID mapping, type precedence, and trusted packages.
+- [Spring AMQP — DefaultClassMapper Javadoc](https://docs.spring.io/spring-amqp/docs/current/api/org/springframework/amqp/support/converter/DefaultClassMapper.html): alias → class, default type, `afterPropertiesSet`.
 - [Spring Boot 4.0 Migration Guide — Jackson](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide#upgrading-jackson): `tools.jackson`, compatibility properties, `spring-boot-jackson2` bridge.
-- [Spring Boot — JSON](https://docs.spring.io/spring-boot/reference/features/json.html): auto-configured `JsonMapper`, modules và Jackson 2 compatibility.
-- [Jackson 3 Support in Spring](https://spring.io/blog/2025/10/07/introducing-jackson-3-support-in-spring/): nguyên tắc đồng tồn tại Jackson 2/3 và định hướng migration.
+- [Spring Boot — JSON](https://docs.spring.io/spring-boot/reference/features/json.html): auto-configured `JsonMapper`, modules, and Jackson 2 compatibility.
+- [Jackson 3 Support in Spring](https://spring.io/blog/2025/10/07/introducing-jackson-3-support-in-spring/): principles for Jackson 2/3 coexistence and migration direction.
 
-**Kết luận:** Di chuyển converter Jackson 2 → Jackson 3 không phải bài toán thay một tên class. Hãy xác định đúng **dòng Spring AMQP 3.x/4.x và Spring Boot 3.x/4.x**, thay `Jackson2JsonMessageConverter` bằng `JacksonJsonMessageConverter` với `JsonMapper` Jackson 3 đúng cấu hình, duy trì **JSON bytes + contentType + type alias/schemaVersion** như một hợp đồng ổn định, và kiểm chứng **cả hai chiều** khi producer/consumer chạy mixed versions. Triển khai consumer tương thích trước producer, xem xét backlog/retry/DLQ, bảo vệ trusted packages và idempotency, rồi tháo bridge Jackson 2 sau khi đã có bằng chứng dữ liệu legacy được xử lý an toàn.
+**Conclusion:** Migrating Jackson 2 → Jackson 3 converters is not just swapping a class name. Identify your exact **Spring AMQP 3.x/4.x and Spring Boot 3.x/4.x line**, replace `Jackson2JsonMessageConverter` with `JacksonJsonMessageConverter` backed by a properly configured Jackson 3 `JsonMapper`, treat **JSON bytes + `contentType` + type aliases/`schemaVersion`** as a stable contract, and test **bidirectionally** while producers/consumers run mixed versions. Deploy compatible consumers before producers, account for backlogs/retry/DLQ, safeguard trusted packages and idempotency, and retire the Jackson 2 bridge once legacy data is proven safely handled.

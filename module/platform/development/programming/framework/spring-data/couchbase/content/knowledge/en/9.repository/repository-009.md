@@ -1,27 +1,27 @@
-# Xóa theo khóa, xóa theo điều kiện và phạm vi dữ liệu bị ảnh hưởng
+# Deleting by Key, Deleting by Condition, and Affected Data Scope
 
-Trong chương **Repository** của **SPRING_DATA_COUCHBASE**, thao tác xóa có thể rất đơn giản nếu ứng dụng đã biết chính xác **document key**, chẳng hạn `customer::tenant-a::C102`. Nhưng khi yêu cầu là “xóa mọi khách hàng INACTIVE của tenant A”, ứng dụng cần **lọc theo dữ liệu** và phải xác định rõ những document nào thực sự nằm trong phạm vi xóa.
+In the **Repository** chapter of **SPRING_DATA_COUCHBASE**, deletion can be straightforward when the application already knows the exact **document key**, such as `customer::tenant-a::C102`. However, when the requirement is "delete all INACTIVE customers of tenant A", the application needs to **filter by data** and must clearly define which documents actually fall inside the deletion scope.
 
-Spring Data Couchbase cung cấp các thao tác repository như `deleteById`, `delete(entity)`, `deleteAllById` và `deleteAll`. Đối với xóa theo điều kiện trên các trường JSON, ứng dụng có thể chọn truy vấn **SQL++ DELETE**, hoặc truy vấn lấy danh sách key rồi xóa các key đó. Các cách này khác nhau về đường thực thi, yêu cầu chỉ mục, khả năng chạy đồng thời, chi phí và cách xử lý lỗi. **Một lệnh xóa tác động nhiều document không mặc nhiên là một transaction nguyên tử.**
+Spring Data Couchbase provides repository operations such as `deleteById`, `delete(entity)`, `deleteAllById`, and `deleteAll`. For conditional deletion on JSON fields, the application can choose a **SQL++ DELETE** query, or query to collect keys and then delete those keys. These options differ in execution path, index requirements, concurrency characteristics, cost, and error handling. **A delete command affecting multiple documents is not implicitly an atomic transaction.**
 
-Bài học kết nối document mapping, bucket/scope/collection, repository, `CouchbaseTemplate` và SQL++; đồng thời giải thích tác động của TTL, CAS, giao dịch và API reactive đối với tính nhất quán và vận hành.
+This lesson connects document mapping, bucket/scope/collection, repositories, `CouchbaseTemplate`, and SQL++, while explaining the impact of TTL, CAS, transactions, and reactive APIs on consistency and operations.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt xóa **một document theo key** với xóa **nhiều document được chọn bởi điều kiện SQL++**.
-- Biết phạm vi tác động của `deleteById`, `deleteAllById`, `delete(entity)` và `deleteAll()`.
-- Thiết kế điều kiện xóa có kiểm soát: đúng bucket/scope/collection, đúng tenant, đúng loại entity và đúng trạng thái.
-- Viết SQL++ `DELETE ... WHERE ... RETURNING` có tham số, đồng thời kiểm tra điều kiện bằng `SELECT`/`EXPLAIN` trước khi vận hành.
-- Giải thích giới hạn của quy trình “chọn key rồi xóa”, bao gồm **TOCTOU**, index chưa đồng bộ và xóa thành công một phần.
-- Phân biệt xóa vật lý, soft delete và hết hạn TTL; hiểu trường hợp cần giữ audit.
-- Sử dụng CAS/optimistic locking hoặc transaction thích hợp khi điều kiện nghiệp vụ yêu cầu.
-- Thiết kế xử lý lỗi, retry và xác minh kết quả sau khi xóa, kể cả với API reactive.
+- Distinguish deleting **a single document by key** from deleting **multiple documents selected by SQL++ predicates**.
+- Know the impact scope of `deleteById`, `deleteAllById`, `delete(entity)`, and `deleteAll()`.
+- Design controlled deletion criteria: right bucket/scope/collection, right tenant, right entity type, and right status.
+- Write parameterized SQL++ `DELETE ... WHERE ... RETURNING`, while checking predicates with `SELECT`/`EXPLAIN` before running operationally.
+- Explain limits of the "select keys then delete" workflow, including **TOCTOU**, stale indexes, and partial deletion success.
+- Distinguish hard delete, soft delete, and TTL expiration; understand when audit trails must be kept.
+- Use CAS/optimistic locking or appropriate transactions when business conditions require them.
+- Design error handling, retries, and post-delete verification, including with reactive APIs.
 
-## 2. Document key quyết định đích xóa KV
+## 2. The Document Key Determines the KV Delete Target
 
-Giả sử dữ liệu nằm trong:
+Suppose the data resides in:
 
 ```text
 Bucket:      appdata
@@ -31,7 +31,7 @@ Collection:  customers
 Document key: customer::tenant-a::C102
 ```
 
-Nội dung JSON:
+JSON content:
 
 ```json
 {
@@ -42,11 +42,11 @@ Nội dung JSON:
 }
 ```
 
-Couchbase quản lý **document key** riêng với giá trị JSON. Trong Spring Data Couchbase, thuộc tính `@Id` ánh xạ đến key; trường `customerCode` chỉ là dữ liệu nghiệp vụ, trừ khi ứng dụng có quy tắc ánh xạ cố định từ mã đó sang key.
+Couchbase manages the **document key** separately from the JSON value. In Spring Data Couchbase, the `@Id` property maps to the key; the `customerCode` field is merely business data unless the application enforces a fixed mapping rule from that code to the key.
 
-Đối với `deleteById("customer::tenant-a::C102")`, đích xóa là **một key xác định** trong collection mà repository ánh xạ. Không có thao tác “xóa tất cả document bắt đầu bằng tiền tố” chỉ vì key có chứa `tenant-a`.
+For `deleteById("customer::tenant-a::C102")`, the delete target is **one exact key** in the collection mapped by the repository. There is no "delete all documents starting with a prefix" operation merely because the key contains `tenant-a`.
 
-Hai collection có thể có cùng chuỗi key:
+Two collections can hold the same key string:
 
 ```text
 appdata.sales.customers:
@@ -56,26 +56,26 @@ appdata.sales.archived:
     customer::tenant-a::C102
 ```
 
-Đây là **hai document độc lập**. Xóa ở `customers` không tự xóa bản trong `archived`.
+These are **two independent documents**. Deleting in `customers` does not automatically delete the copy in `archived`.
 
-## 3. Các cơ chế xóa: so sánh nhanh
+## 3. Deletion Mechanisms: Quick Comparison
 
-| Cách xóa | Đầu vào | Phạm vi dự kiến | Đường thực thi / yêu cầu |
+| Deletion approach | Input | Expected scope | Execution path / requirements |
 | --- | --- | --- | --- |
-| `repository.deleteById(id)` | Một document key | Một document theo key | KV; không cần chỉ mục SQL++ để xác định key |
-| `repository.delete(entity)` | Entity, thường có ID | Document do entity định danh | Xóa theo mapping; khả năng kiểm tra version phụ thuộc đường ghi |
-| `repository.deleteAllById(ids)` | Nhiều key chính xác | Những document có key trong danh sách | Nhiều thao tác xóa; **không tự all-or-nothing** |
-| `repository.deleteAll(entities)` | Nhiều entity | Những document được định danh bởi các entity | Không tự all-or-nothing |
-| `repository.deleteAll()` | Không truyền điều kiện | Phạm vi dữ liệu mà repository quản lý theo triển khai | Rất rộng; cần xem implementation và phạm vi thực tế |
-| SQL++ `DELETE ... WHERE` | Điều kiện JSON hoặc metadata | Tập document thỏa điều kiện trong keyspace | Query Service, index và tính nhất quán truy vấn |
-| `SELECT` key rồi `deleteAllById` | Điều kiện để tìm key, rồi danh sách key | Những key đã chọn, kể cả nếu dữ liệu đổi sau bước SELECT | Hai giai đoạn, có khoảng trống cạnh tranh |
-| Soft delete bằng `status = "DELETED"` | Key hoặc điều kiện | Document vẫn tồn tại, thay trạng thái nghiệp vụ | Ghi/cập nhật, không xóa vật lý |
+| `repository.deleteById(id)` | One document key | One document by key | KV; no SQL++ index needed to locate key |
+| `repository.delete(entity)` | Entity, usually with ID | Document identified by the entity | Mapping-based delete; version-check behavior depends on write path |
+| `repository.deleteAllById(ids)` | Multiple exact keys | Documents whose keys are in the list | Multiple delete operations; **not implicitly all-or-nothing** |
+| `repository.deleteAll(entities)` | Multiple entities | Documents identified by those entities | Not implicitly all-or-nothing |
+| `repository.deleteAll()` | No predicate passed | Data scope managed by the repository per implementation | Very broad; inspect implementation and real scope |
+| SQL++ `DELETE ... WHERE` | JSON or metadata predicates | Documents matching predicates in the keyspace | Query Service, indexes, and scan consistency |
+| `SELECT` keys then `deleteAllById` | Predicates to find keys, then key list | Selected keys, even if data changes after SELECT | Two-phase, has a concurrency window |
+| Soft delete via `status = "DELETED"` | Key or condition | Document still exists, business status updated | Write/update, not physical removal |
 
-Các phương thức xóa repository được gọi qua API Java, nhưng tên phương thức **không tự bảo đảm** điều kiện “chưa bị thay đổi”, “thuộc tenant đã xác thực” hoặc “cùng rollback nếu có lỗi”. Các điều kiện đó phải được bảo vệ ở tầng ứng dụng và/hoặc thao tác lưu trữ.
+Repository delete methods are invoked via Java APIs, yet method names **do not automatically guarantee** "unchanged since read", "belongs to authenticated tenant", or "roll back together on failure". Those conditions must be enforced at the application layer and/or storage operation.
 
-## 4. Khai báo entity và repository minh họa
+## 4. Illustrative Entity and Repository Declaration
 
-Giả sử ứng dụng đã thiết lập kết nối tới bucket `appdata`, và scope `sales` cùng collection `customers` tồn tại.
+Assume the application has configured a connection to bucket `appdata`, and scope `sales` and collection `customers` exist.
 
 ### 4.1. Entity
 
@@ -151,7 +151,7 @@ public class Customer {
 }
 ```
 
-`@Id` đánh dấu document key. `@Version` hỗ trợ optimistic locking dựa trên CAS cho các thao tác ghi phù hợp; nó **không khiến mọi kiểu xóa đều tự kiểm tra CAS**, đặc biệt nếu API chỉ nhận key. Khi cần xóa có điều kiện phiên bản, phải chọn đường ghi có hỗ trợ CAS rõ ràng.
+`@Id` marks the document key. `@Version` supports CAS-based optimistic locking for applicable write operations; it **does not make every delete style check CAS automatically**, especially when an API accepts only a key. When version-conditioned deletion is needed, pick a path with explicit CAS support.
 
 ### 4.2. Repository
 
@@ -169,9 +169,9 @@ public interface CustomerRepository
 }
 ```
 
-Kiểu `String` của repository phải khớp `@Id String id`. `findByTenantIdAndStatus` là derived query theo JSON, thường thực thi qua SQL++. Phần xóa theo key lấy từ các phương thức CRUD kế thừa.
+The repository's `String` type must match `@Id String id`. `findByTenantIdAndStatus` is a derived query on JSON fields, normally executed via SQL++. Key-based deletion comes from the inherited CRUD methods.
 
-## 5. Xóa một document theo key
+## 5. Deleting a Single Document by Key
 
 ### 5.1. `deleteById`
 
@@ -180,16 +180,16 @@ String id = "customer::tenant-a::C102";
 repository.deleteById(id);
 ```
 
-Đây là lựa chọn tự nhiên khi:
+This is the natural choice when:
 
-- Ứng dụng đã xác định được key đầy đủ.
-- Chỉ muốn xóa **đúng một document** ở collection của entity.
-- Không cần lọc thêm theo status hay trường JSON tại thời điểm xóa.
-- Đã thực hiện kiểm tra quyền của người gọi tại tầng service.
+- The application already knows the complete key.
+- You want to delete **exactly one document** in the entity's collection.
+- No additional check on status or JSON fields is needed at delete time.
+- Caller authorization has already been verified at the service layer.
 
-`deleteById("C102")` không tương đương với `deleteById("customer::tenant-a::C102")`. Nếu quy tắc key bao gồm tenant và loại entity, mọi đường CRUD phải dùng cùng một hàm tạo key.
+`deleteById("C102")` is not equivalent to `deleteById("customer::tenant-a::C102")`. If the key rule includes tenant and entity type, all CRUD paths must use the same key-builder function.
 
-### 5.2. Service giới hạn key theo tenant đã xác thực
+### 5.2. Service Constraining Keys to the Authenticated Tenant
 
 ```java
 package com.example.customer;
@@ -209,8 +209,8 @@ public class CustomerDeletionService {
             String authorizedTenantId,
             String customerCode) {
 
-        // authorizedTenantId phải lấy từ ngữ cảnh xác thực/
-        // ủy quyền đã kiểm tra, không tin trực tiếp query param.
+        // authorizedTenantId must come from a verified authentication/
+        // authorization context, never trust a query param directly.
         String id = keyOf(authorizedTenantId, customerCode);
         repository.deleteById(id);
     }
@@ -220,33 +220,33 @@ public class CustomerDeletionService {
         if (tenantId == null || tenantId.isBlank()
                 || customerCode == null || customerCode.isBlank()) {
             throw new IllegalArgumentException(
-                    "Tenant và mã khách hàng phải có giá trị");
+                    "Tenant and customer code must have a value");
         }
         if (tenantId.contains("::") || customerCode.contains("::")) {
             throw new IllegalArgumentException(
-                    "Thành phần key chứa dấu phân cách không hợp lệ");
+                    "Key component contains invalid delimiter");
         }
         return "customer::" + tenantId + "::" + customerCode;
     }
 }
 ```
 
-Dùng tiền tố tenant trong key giúp phân tách định danh, nhưng **không tự tạo phân quyền**. Với API quản trị, vẫn phải kiểm tra người gọi được phép thao tác tenant đó. Nếu customer có thể bị chuyển tenant hoặc key không phản ánh tenant hiện tại, chỉ kiểm tra prefix chưa đủ; cần cơ chế xác minh dữ liệu và chính sách truy cập tương ứng.
+Using a tenant prefix in keys separates identifiers, yet **does not enforce authorization on its own**. For admin APIs, still verify that the caller is permitted to act on that tenant. If customers can change tenants or keys do not reflect the current tenant, checking only the prefix is insufficient; apply corresponding data verification and access policies.
 
-### 5.3. Document không tồn tại và xóa lặp lại
+### 5.3. Missing Documents and Repeated Deletes
 
-Với một thao tác xóa, có thể gặp:
+A delete operation may encounter:
 
-- Key tồn tại và xóa thành công.
-- Key đã bị xóa bởi request khác hoặc hết hạn TTL trước khi xóa.
-- Timeout hoặc lỗi kết nối khiến ứng dụng **chưa biết chắc** thao tác đã hoàn tất.
-- Lỗi quyền, mapping hoặc điều kiện ghi.
+- The key exists and deletion succeeds.
+- The key was already deleted by another request or expired via TTL prior to deletion.
+- A timeout or connection failure leaves the application **uncertain** whether the operation completed.
+- Permission, mapping, or write-condition errors.
 
-Không nên dựa vào một giả định cố định rằng mọi phiên bản Spring Data Couchbase của `deleteById` sẽ ném cùng ngoại lệ hoặc bỏ qua key không tồn tại giống nhau. Hãy kiểm tra hành vi thực tế của version đang dùng, rồi định nghĩa chính sách API: trả `204 No Content` cho yêu cầu xóa lặp lại, hay trả `404 Not Found` nếu nghiệp vụ cần phân biệt.
+Do not rely on a fixed assumption that every Spring Data Couchbase version of `deleteById` throws the same exception or ignores missing keys identically. Check the actual behavior of the version in use, then define your API policy: return `204 No Content` for repeated deletes, or return `404 Not Found` if business rules require distinguishing them.
 
-HTTP DELETE được thiết kế theo ngữ nghĩa idempotent ở mức trạng thái tài nguyên; điều đó không có nghĩa mọi lần gọi nhất thiết trả cùng mã HTTP. Đồng thời, việc gửi sự kiện hoặc tác động phụ bên ngoài phải có cơ chế tránh phát trùng khi retry.
+HTTP DELETE is designed around idempotent semantics at the resource-state level; that does not mean every call must return the exact same HTTP status code. Likewise, emitting events or external side effects must prevent duplicate emission on retries.
 
-## 6. Xóa bằng entity và trường phiên bản
+## 6. Deleting by Entity and Version Field
 
 ```java
 Customer current = repository.findById(
@@ -255,19 +255,19 @@ Customer current = repository.findById(
 repository.delete(current);
 ```
 
-Đọc rồi xóa bằng entity cho phép service **kiểm tra dữ liệu nghiệp vụ trước khi yêu cầu xóa**, chẳng hạn trạng thái, quyền sở hữu hoặc tham chiếu liên quan. Tuy nhiên, có một khoảng thời gian từ lúc đọc đến lúc ghi xóa:
+Reading then deleting by entity allows the service to **inspect business fields before requesting deletion**, such as status, ownership, or related references. However, there is a time window between read and delete:
 
 ```text
-T1: đọc customer với status = INACTIVE
-T2: request khác chuyển status = ACTIVE
-T3: service gọi delete(current)
+T1: read customer with status = INACTIVE
+T2: another request transitions status = ACTIVE
+T3: service calls delete(current)
 ```
 
-Nếu nghiệp vụ yêu cầu “chỉ xóa nếu document vẫn là phiên bản INACTIVE vừa kiểm tra”, thao tác xóa phải **áp dụng điều kiện tại thời điểm mutation**. Đừng mặc định chỉ vì entity có `@Version` nên mọi cách xóa đều kiểm tra version như nhau. Tùy API và phiên bản Spring Data, cần xác minh hỗ trợ CAS hoặc dùng KV remove có điều kiện.
+If business logic requires "delete only if the document is still the INACTIVE version just inspected", the delete operation must **enforce the condition at mutation time**. Do not assume every delete method checks `@Version` identically just because the entity declares it. Depending on API and Spring Data version, verify CAS support or use conditional KV remove.
 
-### 6.1. Xóa có điều kiện CAS bằng Couchbase Java SDK
+### 6.1. CAS-Conditioned Deletion with the Couchbase Java SDK
 
-Ví dụ về nguyên tắc “đọc một phiên bản, chỉ xóa nếu phiên bản đó chưa đổi”:
+Example of the principle "read a version, delete only if that version has not changed":
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -278,8 +278,8 @@ import static com.couchbase.client.java.kv.RemoveOptions.removeOptions;
 public void deleteIfUnchanged(Collection collection, String key) {
     GetResult current = collection.get(key);
 
-    // Có thể kiểm tra JSON/điều kiện nghiệp vụ từ current.contentAsObject().
-    // Phải thực hiện kiểm tra trước khi gọi remove.
+    // You can inspect JSON/business conditions from current.contentAsObject().
+    // Must perform checks before calling remove.
 
     collection.remove(
             key,
@@ -287,13 +287,13 @@ public void deleteIfUnchanged(Collection collection, String key) {
 }
 ```
 
-Nếu document đã thay đổi sau lần `get`, CAS cũ không còn khớp và lần `remove` sẽ bị từ chối. Nếu document đã bị xóa, thao tác cũng không thể xóa bản mà client đã đọc. Bắt và phân loại ngoại lệ CAS mismatch/không tồn tại theo SDK đang sử dụng.
+If the document changed after `get`, the old CAS no longer matches and `remove` is rejected. If the document was already deleted, the operation also cannot delete the version the client read. Catch and classify CAS mismatch / not-found exceptions per the SDK in use.
 
-**CAS bảo vệ một document.** Nó không tự bảo đảm việc xóa document A và sửa document B thành một hành động nguyên tử; yêu cầu đó cần transaction hoặc quy trình nhất quán phù hợp.
+**CAS protects one document.** It does not automatically turn deleting document A and updating document B into a single atomic action; that requirement needs a transaction or an appropriate consistency workflow.
 
-## 7. Xóa nhiều key: `deleteAllById` và `deleteAll(entities)`
+## 7. Deleting Multiple Keys: `deleteAllById` and `deleteAll(entities)`
 
-### 7.1. Xóa một danh sách key đã biết
+### 7.1. Deleting a Known List of Keys
 
 ```java
 List<String> ids = List.of(
@@ -304,58 +304,58 @@ List<String> ids = List.of(
 repository.deleteAllById(ids);
 ```
 
-Đây là lựa chọn phù hợp khi hệ thống đã có danh sách key đầy đủ và mỗi document có thể được xóa độc lập. Một số lưu ý:
+This fits when the system already has the full list of keys and each document can be deleted independently. Important notes:
 
-1. **Không mặc định all-or-nothing:** một số document có thể đã bị xóa khi xảy ra lỗi với các document còn lại.
-2. **Không giả định thứ tự:** implementation có thể tối ưu, chạy song song hoặc tuần tự tùy phiên bản.
-3. **Không suy ra kết quả chi tiết từ `void`:** nếu API chỉ trả `void`, muốn biết key nào còn lại phải đối chiếu theo chính sách phù hợp.
-4. **Key không tồn tại:** cần kiểm tra quy tắc lỗi của repository version đang dùng.
-5. **Tránh danh sách quá lớn:** giới hạn kích thước batch và số thao tác đồng thời để dễ giám sát và phục hồi.
-6. **Không tự xóa liên kết:** tham chiếu đến các key ở document khác vẫn do ứng dụng chịu trách nhiệm.
+1. **Do not assume all-or-nothing:** some documents may already be deleted when an error hits the remaining ones.
+2. **Do not assume order:** implementations may optimize, parallelize, or run sequentially depending on version.
+3. **Do not infer detailed outcomes from `void`:** if the API returns `void`, knowing which keys remain requires reconciling according to an appropriate policy.
+4. **Non-existent keys:** check the error rules of your repository version.
+5. **Avoid oversized lists:** bound batch sizes and concurrency for easier monitoring and recovery.
+6. **Does not auto-delete references:** references to keys in other documents remain the application's responsibility.
 
-`deleteAll(entities)` nhận các entity thay cho danh sách key. Với tác vụ bảo vệ version hoặc kiểm tra thông tin entity, phải xác minh đường xóa có thực hiện điều kiện mong muốn; không suy đoán từ tên phương thức.
+`deleteAll(entities)` takes entities instead of a key list. For tasks requiring version protection or entity inspection, verify whether the delete path enforces the intended conditions; do not guess from method names.
 
-### 7.2. Xóa hàng loạt không đồng nghĩa transaction
+### 7.2. Batch Deletion Does Not Mean Transaction
 
 ```mermaid
 flowchart TD
-    A["deleteAllById: C201, C202, C203"] --> B["Yêu cầu xóa các key"]
-    B --> C{"Mỗi mutation thành công?"}
-    C -->|"Tất cả"| D["Các key được xóa"]
-    C -->|"Có lỗi giữa chừng"| E["Có thể xóa thành công một phần"]
-    E --> F["Đối chiếu từng key và xử lý lại có kiểm soát"]
+    A["deleteAllById: C201, C202, C203"] --> B["Request deletion of keys"]
+    B --> C{"Did every mutation succeed?"}
+    C -->|"All"| D["Keys are deleted"]
+    C -->|"Error partway through"| E["Partial deletion success may occur"]
+    E --> F["Reconcile each key and reprocess cleanly"]
 ```
 
-Sơ đồ chỉ mô tả **khả năng thành công một phần**. Nó không khẳng định thứ tự thực thi cố định hay thời điểm nào mỗi mutation hoàn tất.
+The diagram only illustrates **the possibility of partial success**. It does not assert a fixed execution order or when each mutation finishes.
 
-Nếu xóa một nhóm document là nghiệp vụ “hoặc xóa toàn bộ hoặc giữ nguyên toàn bộ”, một batch repository thông thường **không đủ** để thực thi bất biến đó. Cần transaction đúng ngữ cảnh và API được hỗ trợ.
+If deleting a group of documents is an "either delete all or keep all" business rule, a standard repository batch is **not enough** to enforce that invariant. You need a transaction in the proper context and supported API.
 
-## 8. `deleteAll()`: phạm vi rộng, cần rất thận trọng
+## 8. `deleteAll()`: Broad Scope, Use Extreme Caution
 
-`repository.deleteAll()` không có điều kiện truyền từ caller. Đây là phương thức rất rộng, đặc biệt nếu collection chứa dữ liệu nhiều tenant.
+`repository.deleteAll()` accepts no caller-supplied condition. It is a very broad method, especially if the collection stores multi-tenant data.
 
 ```java
-// Không dùng trên môi trường production khi chưa kiểm soát phạm vi:
+// Do not run in production without controlling scope:
 repository.deleteAll();
 ```
 
-Đừng tự suy diễn nó chắc chắn tương đương “xóa đúng customer của tenant hiện tại”. Với các repository Spring Data, tập document được thao tác có thể phụ thuộc entity mapping, type discriminator và cách implementation duyệt dữ liệu. Vì vậy, trước khi chọn API này trong tác vụ vận hành, phải hiểu đầy đủ:
+Never assume it automatically equals "delete only customers of the current tenant". With Spring Data repositories, the affected document set can depend on entity mapping, type discriminators, and how the implementation iterates data. Therefore, before choosing this API in operational tasks, understand fully:
 
-- Bucket, scope, collection mà repository trỏ tới.
-- Collection chỉ chứa một loại entity hay chứa nhiều loại.
-- Có bao nhiêu tenant hoặc nhóm dữ liệu dùng chung collection.
-- Tên method có được implementation chuyển thành một lệnh SQL++ rộng hay phải duyệt/xóa từng document.
-- Cách đo phạm vi thực tế và kiểm soát rollback/khôi phục nếu lỡ xóa sai.
+- Which bucket, scope, and collection the repository targets.
+- Whether the collection holds one entity type or multiple types.
+- How many tenants or data groups share the collection.
+- Whether the method translates into a broad SQL++ command or scans/deletes document by document.
+- How to measure actual scope and handle rollback/recovery if the wrong data is deleted.
 
-Đối với thao tác nghiệp vụ thông thường, ưu tiên **key cụ thể** hoặc **điều kiện có tenant xác thực** và sử dụng những API thể hiện rõ phạm vi.
+For normal business operations, prefer **specific keys** or **conditions with a verified tenant** and use APIs that express scope explicitly.
 
-## 9. Xóa theo điều kiện bằng SQL++
+## 9. Conditional Deletion with SQL++
 
-Bài toán: “Xóa các customer có `tenantId = "tenant-a"` và `status = "INACTIVE"` trong collection `sales.customers`.”
+Problem: "Delete customers with `tenantId = "tenant-a"` and `status = "INACTIVE"` in collection `sales.customers`."
 
-Không thể thực hiện bằng `deleteById("tenant-a")` hoặc `deleteById("customer::tenant-a::")`, vì `deleteById` cần **một key hoàn chỉnh**, không phải prefix hay biểu thức SQL++.
+This cannot be done with `deleteById("tenant-a")` or `deleteById("customer::tenant-a::")`, because `deleteById` requires **one complete key**, not a prefix or SQL++ predicate.
 
-### 9.1. Trước hết xem tập dữ liệu sẽ bị ảnh hưởng
+### 9.1. First Preview the Affected Dataset
 
 ```sql
 SELECT
@@ -370,9 +370,9 @@ ORDER BY META(c).id
 LIMIT 100;
 ```
 
-`SELECT` với `LIMIT 100` chỉ cho **mẫu 100 bản ghi đầu**, không chứng minh tổng số chỉ có 100. Nếu cần ước lượng phạm vi, dùng thêm `COUNT(*)` với điều kiện tương ứng; cần lưu ý kết quả count có thể chịu ảnh hưởng scan consistency và ghi đồng thời.
+`SELECT` with `LIMIT 100` only shows **a sample of the first 100 records**; it does not prove the total count is only 100. If you need a scope estimate, also run `COUNT(*)` with the matching condition, noting that count results can be affected by scan consistency and concurrent writes.
 
-### 9.2. SQL++ `DELETE` có điều kiện
+### 9.2. Conditional SQL++ `DELETE`
 
 ```sql
 DELETE FROM `appdata`.`sales`.`customers` AS c
@@ -381,13 +381,13 @@ WHERE c.tenantId = $tenantId
 RETURNING META(c).id AS documentKey;
 ```
 
-Câu lệnh tác động lên **các document thỏa WHERE trong collection được chỉ định**. `RETURNING` trả metadata của những document được mutation xử lý, giúp quan sát key bị xóa theo ngữ nghĩa SQL++ của phiên bản đang dùng.
+The statement acts on **documents matching WHERE in the specified collection**. `RETURNING` returns metadata of documents processed by the mutation, letting you observe deleted keys under your version's SQL++ semantics.
 
-Điều kiện `tenantId` và `status` là **cả hai ràng buộc**. Nếu bỏ WHERE hoặc chỉ giữ `status = "INACTIVE"`, lệnh có thể tác động lên các tenant khác. Vì vậy, phần điều kiện và keyspace quan trọng hơn việc chỉ nhìn thấy từ khóa DELETE.
+Both `tenantId` and `status` predicates are **mandatory constraints**. Omitting WHERE or keeping only `status = "INACTIVE"` can impact other tenants. Thus, the predicate and keyspace matter more than merely seeing the DELETE keyword.
 
-Một câu SQL++ DELETE có thể tác động **nhiều document**; bản thân việc đó không mặc nhiên cung cấp tính nguyên tử xuyên toàn bộ tập, cũng không tự tạo transaction cho các thao tác khác trong service.
+A single SQL++ DELETE can affect **multiple documents**; by itself that does not implicitly provide cross-set atomicity, nor does it turn other operations in the service into a transaction.
 
-### 9.3. Thực thi bằng Couchbase Java SDK với tham số
+### 9.3. Executing with Parameterized Couchbase Java SDK
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -396,7 +396,7 @@ import com.couchbase.client.java.query.QueryResult;
 
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// cluster được cấu hình và quản lý vòng đời bởi ứng dụng.
+// cluster is configured and lifecycle-managed by the application.
 QueryResult result = cluster.query(
         "DELETE FROM `appdata`.`sales`.`customers` AS c " +
         "WHERE c.tenantId = $tenantId " +
@@ -411,18 +411,18 @@ result.rowsAsObject().forEach(row ->
         System.out.println(row.getString("documentKey")));
 ```
 
-Đây là ví dụ **SDK truy vấn SQL++** trong một ứng dụng có Spring Data Couchbase. Lệnh DELETE đi qua Query Service, không phải `repository.deleteById`. Nên đóng gói nó trong một service/repository tùy chỉnh, có quyền và tham số được kiểm soát, thay vì ghép SQL++ trực tiếp từ request HTTP.
+This is a **SQL++ SDK query** example inside an application that also uses Spring Data Couchbase. The DELETE goes through the Query Service, not `repository.deleteById`. Encapsulate it inside a custom service/repository with controlled permissions and parameters rather than building SQL++ directly from HTTP requests.
 
-- **Bind giá trị** như `tenantId` và `status` bằng tham số; không nối chuỗi dữ liệu người dùng vào WHERE.
-- **Keyspace cố định hoặc theo allowlist tin cậy**; thông thường không thể bind tên bucket/scope/collection như một giá trị dữ liệu.
-- **Không in toàn bộ ID ở log nhạy cảm**; ghi nhận operation ID, tenant đã ủy quyền, số lượng và trạng thái xử lý.
-- **Xem xét tải và kích thước kết quả RETURNING**; với tập rất lớn, trả tất cả key về client cũng tốn tài nguyên.
+- **Bind values** like `tenantId` and `status` as parameters; never concatenate user input into WHERE.
+- **Keep keyspace fixed or allowlisted**; bucket/scope/collection names generally cannot be bound as data values.
+- **Avoid printing sensitive IDs in unguarded logs**; log operation ID, authorized tenant, counts, and processing status.
+- **Watch load and `RETURNING` result size**; for very large sets, returning every key to the client also consumes resources.
 
-API query của SDK có thể cấu hình độ nhất quán, timeout và các tùy chọn khác. Cần kiểm tra hành vi của phiên bản Couchbase/SDK triển khai, đặc biệt nếu truy vấn xóa phụ thuộc secondary index vừa được cập nhật.
+The SDK's query API can configure scan consistency, timeouts, and other options. Test behavior on your deployed Couchbase/SDK version, especially if the delete query relies on recently updated secondary indexes.
 
-### 9.4. Index cho điều kiện WHERE
+### 9.4. Indexes for the WHERE Condition
 
-Truy vấn xóa theo trường JSON thường cần con đường truy cập được optimizer chấp nhận. Ví dụ:
+Conditional deletes on JSON fields typically need an access path accepted by the optimizer. Example:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status
@@ -432,7 +432,7 @@ ON `appdata`.`sales`.`customers` (
 );
 ```
 
-Trước khi chạy xóa số lượng lớn, kiểm tra kế hoạch:
+Before running large deletes, inspect the plan:
 
 ```sql
 EXPLAIN
@@ -441,19 +441,19 @@ WHERE c.tenantId = "tenant-a"
   AND c.status = "INACTIVE";
 ```
 
-Chú ý index nào được chọn, số mục phải quét, sự cần thiết của bước fetch và tải Query Service. Không coi `CREATE INDEX` minh họa là thiết kế tối ưu cho mọi workload; cần kiểm tra trên dữ liệu, type discriminator và bộ lọc thực tế.
+Check which index is chosen, how many entries are scanned, whether fetch is required, and Query Service load. Do not treat an illustrative `CREATE INDEX` as optimal for every workload; verify against real data, type discriminators, and predicates.
 
-### 9.5. Xóa theo điều kiện không tự kiểm tra mọi quy tắc nghiệp vụ
+### 9.5. Conditional Delete Does Not Automatically Check All Business Rules
 
-SQL++ DELETE WHERE chỉ thể hiện những điều kiện ghi trong câu lệnh. Nếu nghiệp vụ còn yêu cầu “khách hàng không có đơn hàng đang mở”, “không bị khóa bởi giao dịch khác” hoặc “thuộc quyền của người gọi”, phải biểu diễn và bảo vệ những quy tắc đó bằng cách phù hợp.
+SQL++ DELETE WHERE enforces only the predicates written in the statement. If business rules also require "customer has no open orders", "not locked by another transaction", or "caller is authorized", express and enforce those rules appropriately.
 
-Nếu tập dữ liệu cùng collection chứa nhiều loại entity, cần giới hạn loại document bằng điều kiện nhận diện đúng của mapping. SQL++ viết trực tiếp có thể **không tự kế thừa** bộ lọc type mà Spring Data thêm khi truy vấn entity; chỉ giới hạn tenant/status có thể chưa đủ.
+If the same collection stores multiple entity types, restrict document types with the exact mapping discriminator predicate. Hand-written SQL++ may **not automatically inherit** the type filter Spring Data adds to entity queries; limiting by tenant/status alone may not be enough.
 
-## 10. Chọn key bằng SQL++ rồi xóa bằng repository
+## 10. Selecting Keys via SQL++ Then Deleting via Repository
 
-Một lựa chọn khác là dùng SQL++ để tìm **key của các ứng viên**, sau đó xóa bằng KV. Cách này hữu ích khi cần kiểm soát batch hoặc áp dụng kiểm tra riêng cho từng phần tử.
+Another option is using SQL++ to find **candidate keys**, then deleting via KV. This is useful when batch control or per-item checks are needed.
 
-### 10.1. Truy vấn key của ứng viên
+### 10.1. Querying Candidate Keys
 
 ```sql
 SELECT RAW META(c).id
@@ -464,9 +464,9 @@ ORDER BY META(c).id
 LIMIT 100;
 ```
 
-Kết quả là các chuỗi key. Ứng dụng có thể đưa chúng vào `repository.deleteAllById(ids)`.
+The result is key strings. The application can pass them to `repository.deleteAllById(ids)`.
 
-Ví dụ ở mức Java, khi đã nhận một danh sách key được xác minh:
+Java-level example once a verified key list is received:
 
 ```java
 List<String> candidateKeys = List.of(
@@ -476,49 +476,49 @@ List<String> candidateKeys = List.of(
 repository.deleteAllById(candidateKeys);
 ```
 
-### 10.2. Khoảng trống TOCTOU
+### 10.2. The TOCTOU Gap
 
-Quy trình hai bước có thể gặp cạnh tranh:
-
-```text
-T1: SELECT thấy C301 có status = INACTIVE
-T2: request khác chuyển C301 sang ACTIVE
-T3: deleteAllById xóa C301 theo key
-```
-
-Ở T3, xóa bằng key **không tự kiểm tra lại** điều kiện status từ T1. Nếu cần chỉ xóa khi vẫn đúng trạng thái đã xem, phải dùng điều kiện ở **thời điểm mutation**: chẳng hạn xóa có CAS sau khi đọc và kiểm tra bản hiện tại, hoặc giao dịch chứa các bước cần thiết.
-
-Ngoài ra, SQL++ index có thể chưa bắt kịp mutation mới; tập ứng viên ban đầu không mặc nhiên là snapshot hoàn chỉnh của mọi document thỏa điều kiện ở thời điểm cuối batch.
-
-### 10.3. Không xóa theo offset khi tập kết quả đang co lại
-
-Giả sử lặp:
+The two-step workflow can experience races:
 
 ```text
-Trang 1: OFFSET 0 LIMIT 100  → xóa 100 bản
-Trang 2: OFFSET 100 LIMIT 100 → xóa tiếp
+T1: SELECT observes C301 with status = INACTIVE
+T2: another request changes C301 to ACTIVE
+T3: deleteAllById deletes C301 by key
 ```
 
-Sau khi xóa trang đầu, phần còn lại có thể dịch lên đầu tập kết quả. Dùng OFFSET tăng dần trên tập đang bị xóa có nguy cơ **bỏ sót** document. Nếu cần xử lý số lượng lớn:
+At T3, key-based deletion **does not automatically re-check** the status predicate from T1. If deletion must proceed only when the previously observed status still holds, enforce the condition at **mutation time**: e.g., remove with CAS after reading and verifying the current state, or a transaction containing the required steps.
 
-- Dùng chiến lược keyset/cursor với một thứ tự ổn định và checkpoint hợp lý.
-- Hoặc liên tục lấy một lô đầu với điều kiện nhất quán, xóa rồi đối chiếu, kèm giới hạn vòng lặp và xử lý document thay đổi.
-- Ghi nhận operation ID và key đã xử lý để retry an toàn.
-- Kiểm soát tốc độ và kích thước lô theo tải cluster.
+Additionally, SQL++ indexes can lag behind new mutations; the initial candidate set is not implicitly a complete snapshot of every qualifying document by the end of the batch.
 
-Không có một phương án phân trang duy nhất bảo đảm snapshot xuyên tất cả mutation đang diễn ra. Nếu cần tập ảnh hưởng **cố định tại một mốc**, phải thiết kế ranh giới nghiệp vụ và chiến lược nhất quán rõ ràng.
+### 10.3. Do Not Delete by Offset While the Result Set Is Shrinking
 
-## 11. Xóa vật lý, soft delete và TTL
+Suppose you loop:
 
-Ba tình huống này có thể dẫn đến việc người dùng “không thấy dữ liệu” nhưng khác nhau về lưu trữ:
+```text
+Page 1: OFFSET 0 LIMIT 100   → deletes 100 rows
+Page 2: OFFSET 100 LIMIT 100 → deletes next
+```
 
-| Cách xử lý | Document vẫn tồn tại theo key? | Khả năng khôi phục và rủi ro |
+After deleting the first page, remaining rows shift toward the front of the result set. Increasing OFFSET over a shrinking set risks **skipping** documents. When processing large volumes:
+
+- Use a keyset/cursor strategy with stable ordering and checkpoints.
+- Or repeatedly fetch a leading batch with suitable consistency, delete, and reconcile, with loop limits and handling for changing documents.
+- Record operation IDs and processed keys for safe retries.
+- Throttle speed and batch size according to cluster load.
+
+No single pagination technique guarantees a snapshot across ongoing mutations. If the affected set must be **fixed at a point in time**, establish clear business boundaries and consistency strategies.
+
+## 11. Physical Delete, Soft Delete, and TTL
+
+These three approaches all make data "disappear from user views" yet differ in storage behavior:
+
+| Approach | Does the document still exist by key? | Recoverability and risks |
 | --- | --- | --- |
-| **Hard delete** bằng KV/SQL++ DELETE | Sau khi xóa có hiệu lực: không | Cần backup/audit/nguồn phục hồi riêng nếu muốn khôi phục |
-| **Soft delete** cập nhật `status = "DELETED"` | Có | Có thể khôi phục trạng thái, nhưng phải lọc ở mọi đường đọc nghiệp vụ |
-| **TTL/expiration** | Có thể biến mất khi hết hạn | Thời điểm phụ thuộc expiration; không dùng TTL như bản ghi audit |
+| **Hard delete** via KV/SQL++ DELETE | Once effective: no | Requires separate backup/audit/recovery source to restore |
+| **Soft delete** updating `status = "DELETED"` | Yes | Status can be restored, but must be filtered on all business read paths |
+| **TTL/expiration** | May vanish upon expiration | Timing depends on expiration; never use TTL as an audit log |
 
-### 11.1. Soft delete là một lần ghi
+### 11.1. Soft Delete Is a Write Operation
 
 ```java
 Customer customer = repository.findById(id)
@@ -528,133 +528,133 @@ customer.setStatus("DELETED");
 repository.save(customer);
 ```
 
-Entity vẫn có document key; vì vậy `repository.existsById(id)` có thể trả `true` sau soft delete. Các truy vấn nghiệp vụ phải loại trạng thái `DELETED` nếu không muốn hiển thị document này.
+The entity retains its document key; hence `repository.existsById(id)` can still return `true` after a soft delete. Business queries must exclude `DELETED` if those documents should not appear.
 
-Khi có `@Version`, cập nhật trạng thái soft delete có thể dùng optimistic locking để phát hiện bản cũ, nhưng không tự giải quyết các tham chiếu hoặc số liệu tổng hợp phụ thuộc vào customer.
+With `@Version`, updating soft-delete status can use optimistic locking to catch stale reads, yet it does not automatically resolve references or summary counters depending on the customer.
 
-### 11.2. TTL là hết hạn, không phải chính sách lưu vết
+### 11.2. TTL Is Expiration, Not an Audit Policy
 
-TTL có thể khiến document không còn được truy cập sau khi hết hạn, không cần `deleteById`. Nhưng nếu phải giải thích **ai xóa, vì sao xóa, lúc nào xóa**, chỉ dựa vào việc document biến mất là không đủ. Cần event/audit hoặc quy trình retention theo yêu cầu nghiệp vụ.
+TTL can make a document inaccessible after expiration without calling `deleteById`. However, if you need to explain **who deleted it, why, and when**, relying solely on the document's disappearance is insufficient. Maintain events/audit records or retention workflows per business requirements.
 
-Khi cập nhật soft delete hoặc chuyển sang archive, cần kiểm tra chính sách expiration của API ghi. Không mặc định mọi lệnh `save` giữ nguyên TTL cũ.
+When updating soft deletes or moving to an archive, check the expiration policy of the write API. Never assume every `save` call preserves the previous TTL.
 
-### 11.3. Archive trước khi xóa
+### 11.3. Archiving Before Deletion
 
-Quy trình:
+The workflow:
 
 ```text
-1. Ghi document archive sang collection khác
-2. Xóa document gốc khỏi customers
+1. Write archive document to another collection
+2. Delete original document from customers
 ```
 
-gồm ít nhất **hai mutation** và có thể hoàn tất một phần. Nếu nghiệp vụ yêu cầu không mất và không nhân đôi dữ liệu ở trạng thái commit, cần transaction phù hợp hoặc thiết kế idempotent, reconciliation và bù trừ.
+consists of at least **two mutations** and can complete partially. If business rules forbid losing or duplicating data in committed state, use an appropriate transaction or an idempotent, reconciled, compensating design.
 
-## 12. Tính nguyên tử, CAS và giao dịch khi xóa
+## 12. Atomicity, CAS, and Transactions in Deletion
 
-### 12.1. Một document khác một tập document
+### 12.1. One Document Differs from a Group of Documents
 
-KV `remove(key)` là mutation của một document. CAS có thể bảo vệ điều kiện phiên bản của document đó. Nhưng:
+KV `remove(key)` mutates a single document. CAS can guard that document's version condition. However:
 
 ```java
 repository.deleteById(keyA);
 repository.deleteById(keyB);
 ```
 
-không tự mang hợp đồng “cả A và B đều bị xóa, hoặc cả hai vẫn tồn tại”. Nếu xóa A thành công và xóa B lỗi, A không tự phục hồi.
+does not carry the contract "both A and B are deleted, or both remain". If deleting A succeeds and deleting B fails, A does not automatically come back.
 
-SQL++ `DELETE WHERE` cũng không được mặc định là transaction nhiều document chỉ vì được gửi thành **một statement**. Khi tác động lên nhiều document, cần hiểu bảo đảm và giới hạn của SQL++/server version, và xem xét transaction nếu có bất biến all-or-nothing.
+SQL++ `DELETE WHERE` is also not implicitly a multi-document transaction merely because it is sent as **one statement**. When affecting multiple documents, understand the guarantees and limits of your SQL++/server version, and consider transactions when an all-or-nothing invariant exists.
 
-### 12.2. Khi nào cần Couchbase transactions?
+### 12.2. When Are Couchbase Transactions Needed?
 
-Ví dụ:
+Examples:
 
-- Xóa đơn hàng và cập nhật số lượng giữ chỗ ở document tồn kho như một đơn vị.
-- Xóa customer cùng document chỉ mục tra cứu nghiệp vụ tự quản lý, nếu không được phép tồn tại lệch nhau.
-- Di chuyển document giữa `customers` và `archived` khi không được phép mất hoặc nhân đôi ở trạng thái commit.
-- Xóa nhiều phần tử mà hợp đồng nghiệp vụ yêu cầu **tất cả cùng thành công hoặc cùng thất bại**.
+- Deleting an order and updating reserved stock in an inventory document as one atomic unit.
+- Deleting a customer together with a self-managed business lookup index document when divergence is unacceptable.
+- Moving a document between `customers` and `archived` when neither loss nor duplication is allowed in committed state.
+- Deleting multiple items where the business contract requires **all succeed or all fail**.
 
-Couchbase có transaction API cho các thao tác được hỗ trợ trong đúng transaction context. Khi dùng Spring, phải xác minh transaction manager, phạm vi API và phiên bản tương ứng. **Chỉ thêm `@Transactional` trên service chưa đủ** nếu những thao tác Couchbase không được thực thi bằng cơ chế giao dịch đã cấu hình.
+Couchbase provides a transaction API for supported operations inside the proper transaction context. With Spring, verify the transaction manager, API scope, and version. **Adding `@Transactional` on a service alone is not enough** if the Couchbase calls do not execute via the configured transaction mechanism.
 
-Không đặt side effect ngoài Couchbase (gửi email, thu phí, xuất sự kiện không idempotent) trực tiếp trong đoạn callback có thể được transaction retry. Đối với nhiều hệ thống, cân nhắc outbox/saga hoặc quy trình bù trừ.
+Never place external side effects (sending emails, charging cards, emitting non-idempotent events) directly inside a callback that transactions may retry. Across multiple systems, consider outbox/saga or compensating workflows.
 
-### 12.3. CAS bảo vệ điều kiện thay đổi, transaction bảo vệ bất biến nhóm
+### 12.3. CAS Guards Change Conditions; Transactions Guard Group Invariants
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 | --- | --- |
-| Chỉ xóa C102 nếu chưa ai sửa từ lúc đọc | Remove có CAS phù hợp |
-| Xóa C101 và C102 như một đơn vị | Transaction nhiều document được hỗ trợ |
-| Xóa mọi customer có `status = "INACTIVE"` | SQL++ DELETE có bộ lọc rõ ràng; nếu còn điều kiện nguyên tử khác, thiết kế thêm |
-| Archive một customer rồi xóa bản gốc mà không thất lạc | Transaction hoặc quy trình phục hồi/idempotency |
-| Xóa hàng triệu document độc lập, chấp nhận thành công một phần | Batch có checkpoint, throttling, đối chiếu, retry phù hợp |
+| Delete C102 only if unmodified since read | Remove with matching CAS |
+| Delete C101 and C102 as one atomic unit | Supported multi-document transaction |
+| Delete all customers with `status = "INACTIVE"` | SQL++ DELETE with explicit filters; add design if cross-document atomicity is needed |
+| Archive a customer then delete original without loss | Transaction or idempotent/recovery workflow |
+| Delete millions of independent documents, partial success acceptable | Batch with checkpoints, throttling, reconciliation, and safe retries |
 
-## 13. Kiểm tra tác động trước và sau xóa
+## 13. Impact Checks Before and After Deletion
 
-Đối với thao tác xóa theo điều kiện, cần có quy trình quan sát rõ ràng.
+For conditional deletions, follow a clear operational verification procedure.
 
-### 13.1. Trước khi xóa
+### 13.1. Before Deleting
 
-1. **Khóa phạm vi:** xác định bucket, scope, collection, tenant đã xác thực, loại entity, trạng thái và tiêu chí thời gian.
-2. **Chạy SELECT mẫu:** xem các key và thuộc tính của một tập ứng viên với cùng WHERE dự kiến.
-3. **Đếm ứng viên:** dùng `COUNT(*)` cùng WHERE để ước tính số document, và ghi thời điểm/mức scan consistency. Đây là **ước tính tại thời điểm truy vấn**, không phải lời hứa số delete thực tế.
-4. **Kiểm tra plan:** dùng `EXPLAIN` để bảo đảm câu DELETE không gây quét rộng ngoài dự kiến.
-5. **Quyết định phục hồi:** backup/archival/audit, mức rủi ro cho phép, transaction hay lô độc lập.
-6. **Giới hạn tác động:** đảm bảo tenant/filter bắt buộc không bị bỏ qua khi dùng automation hoặc job.
+1. **Lock scope:** confirm bucket, scope, collection, verified tenant, entity type, status, and time criteria.
+2. **Run a sample SELECT:** inspect keys and attributes of candidate documents using the exact planned WHERE clause.
+3. **Count candidates:** run `COUNT(*)` with the same WHERE to estimate volume, recording timestamp and scan consistency. This is a **point-in-time estimate**, not a promise of exact deletes.
+4. **Check plan:** run `EXPLAIN` to confirm the DELETE does not trigger an unexpectedly broad scan.
+5. **Plan recovery:** backup/archival/audit, acceptable risk, transaction vs. independent batches.
+6. **Guard scope:** ensure mandatory tenant/filter constraints cannot be bypassed in automation or jobs.
 
-### 13.2. Trong khi xóa
+### 13.2. During Deletion
 
-- Dùng tham số binding, không nối chuỗi user input vào SQL++.
-- Ghi nhận operation ID, phạm vi và số key được xác nhận.
-- Hạn chế tải nếu xóa nhiều; tránh làm nghẽn Query Service hoặc KV.
-- Phân loại lỗi thiếu quyền, xung đột CAS, timeout, key không tồn tại và lỗi index.
-- Không giả định mọi document chưa được xác nhận đều chắc chắn chưa bị xóa.
+- Use parameter binding; never concatenate user input into SQL++.
+- Log operation ID, scope, and confirmed counts.
+- Throttle large deletions to avoid saturating Query Service or KV.
+- Classify errors: missing permissions, CAS conflicts, timeouts, missing keys, and index errors.
+- Do not assume unconfirmed documents were definitely not deleted.
 
-### 13.3. Sau khi xóa
+### 13.3. After Deleting
 
-Có thể đọc từng key đã biết bằng KV để đối chiếu hoặc chạy truy vấn kiểm tra theo điều kiện với mức consistency được chọn. Tuy nhiên:
+You can read known keys via KV to reconcile, or run a verification query with an appropriate scan consistency. However:
 
-- `COUNT trước − COUNT sau` không luôn bằng đúng số document bị xóa nếu có **ghi, xóa, cập nhật hoặc TTL đồng thời**.
-- SQL++ query kiểm tra có thể chưa nhìn thấy toàn bộ mutation theo tiến độ index/scan consistency.
-- `RETURNING` và metadata query giúp quan sát, nhưng nếu phản hồi bị mất do timeout, ứng dụng phải **đối chiếu trạng thái** thay vì tự khẳng định không có thao tác nào đã thành công.
-- Nếu dữ liệu có tham chiếu, kiểm tra các bất biến nghiệp vụ liên quan: đơn hàng còn tồn tại, chỉ mục tra cứu đã được cập nhật, báo cáo có được tái tính đúng không.
+- `COUNT before − COUNT after` does not always equal the exact number of deleted documents if **concurrent writes, deletes, updates, or TTL expirations** occur.
+- Verification SQL++ queries may lag behind mutations depending on index progress and scan consistency.
+- `RETURNING` and query metadata help observability, yet if responses are lost on timeout, the application must **reconcile state** instead of assuming nothing succeeded.
+- If data has references, verify related business invariants: remaining orders, updated lookup indexes, and recalculated reports.
 
-Đối với tác vụ vận hành quan trọng, lưu báo cáo có operation ID, phạm vi, thời điểm bắt đầu/kết thúc, kết quả xác nhận và danh sách cần reconciliation. Không đưa nội dung JSON nhạy cảm vào log không kiểm soát.
+For critical operational jobs, save a report with operation ID, scope, start/end timestamps, confirmed outcomes, and keys needing reconciliation. Never dump sensitive JSON payloads into unrestricted logs.
 
-## 14. Xử lý lỗi và retry an toàn
+## 14. Error Handling and Safe Retries
 
-| Trạng thái | Điều biết được | Hướng xử lý |
+| Status | What is known | Handling |
 | --- | --- | --- |
-| Xóa KV được xác nhận thành công | Key đã bị remove theo lời gọi đó | Ghi nhận kết quả |
-| Key không tồn tại hoặc hết hạn trước khi xóa | Không còn document theo key ở thời điểm kiểm tra/ghi | Chọn chính sách idempotent hoặc báo `404` |
-| CAS mismatch | Document đã thay đổi từ phiên bản quan sát | Không xóa bừa; đọc lại và đánh giá điều kiện |
-| SQL++ báo thiếu index | Query không thể định vị tập dữ liệu theo plan có thể chạy | Thiết kế index trên đúng collection |
-| Thiếu quyền | Identity không được phép truy cập/xóa | Báo lỗi phân quyền, không đổi thành `0 deleted` |
-| Timeout/mất phản hồi | Chưa xác định chắc kết quả | Đối chiếu key, ghi trạng thái `UNKNOWN` |
-| Batch lỗi giữa chừng | Có thể xóa thành công một phần | Kiểm tra từng key và tiếp tục theo chính sách |
+| KV delete confirmed successful | Key was removed by that call | Record outcome |
+| Key absent or expired before deletion | Document no longer present at check/write time | Apply idempotent policy or report `404` |
+| CAS mismatch | Document changed since observed version | Do not force delete; re-read and re-evaluate conditions |
+| SQL++ reports missing index | Query lacks a runnable index plan | Design index on the right collection |
+| Missing permissions | Identity lacks access/delete permission | Report authorization error; do not turn into `0 deleted` |
+| Timeout / lost response | Outcome uncertain | Reconcile by key; record `UNKNOWN` state |
+| Batch fails mid-way | Partial deletion may have succeeded | Inspect per key and continue per policy |
 
-### 14.1. Retry idempotent có giới hạn
+### 14.1. Bounded Idempotent Retries
 
-Lệnh xóa lại cùng một key thường vẫn hướng đến trạng thái cuối “key không tồn tại”. Tuy vậy, kết quả HTTP, exception và **side effect** có thể khác nhau. Đặc biệt, không retry một lần xóa theo **điều kiện động** mà không kiểm tra lại phạm vi: giữa hai lần chạy, document mới có thể bắt đầu thỏa điều kiện và bị xóa thêm.
+Re-running a delete on the same exact key still aims toward the final state "key does not exist". Still, HTTP statuses, exceptions, and **side effects** can differ. Above all, never retry a **dynamic conditional** delete without re-checking scope: between runs, new documents may begin matching the condition and also get deleted.
 
-Đối với tác vụ có yêu cầu xóa đúng **tập ứng viên tại thời điểm phê duyệt**, nên có snapshot danh sách key/mốc dữ liệu theo chính sách phù hợp và kiểm tra CAS hoặc transaction khi cần. Retry trên một WHERE rộng có thể thay đổi đối tượng bị xóa.
+For jobs required to delete only the **approved candidate set at approval time**, capture an approved key list/snapshot per policy and apply CAS or transactions where needed. Retrying a broad WHERE clause can shift which documents are removed.
 
-### 14.2. Không bắt mọi lỗi thành “không tìm thấy”
+### 14.2. Never Catch All Errors as "Not Found"
 
-Cách không nên dùng:
+Pattern to avoid:
 
 ```java
 try {
     repository.deleteById(key);
 } catch (RuntimeException exception) {
-    // Sai: timeout/CAS/permission bị che giấu.
+    // Wrong: timeout/CAS/permission errors are hidden.
     return;
 }
 ```
 
-Một thao tác thất bại do Couchbase chưa sẵn sàng khác với key đã bị xóa. Service phải phân loại lỗi để client biết nên làm gì, và để hệ thống giám sát phát hiện lỗi thực tế.
+A failure because Couchbase is unavailable is different from an already-deleted key. The service must classify errors so clients know how to respond and monitoring detects real failures.
 
-## 15. Reactive: xóa nhiều không tự có transaction
+## 15. Reactive: Multiple Deletes Do Not Automatically Form a Transaction
 
-Khi dùng `ReactiveCouchbaseRepository`, thao tác xóa theo key có thể tham gia pipeline reactive:
+With `ReactiveCouchbaseRepository`, key-based deletion can participate in a reactive pipeline:
 
 ```java
 package com.example.customer;
@@ -669,26 +669,26 @@ public interface ReactiveCustomerRepository
 ```java
 import reactor.core.publisher.Mono;
 
-// reactiveRepository được inject từ cấu hình Spring.
+// reactiveRepository is injected from Spring configuration.
 Mono<Void> deletion = reactiveRepository.deleteById(
         "customer::tenant-a::C102");
 ```
 
-Một `Mono<Void>` hoàn thành không phát entity; lỗi từ thao tác xóa đi qua tín hiệu `onError`. Các API xóa nhiều phần tử và chữ ký của chúng phụ thuộc các interface và phiên bản thư viện được dùng.
+A completing `Mono<Void>` emits no entity; errors from deletion propagate through the `onError` signal. Multi-item delete APIs and their signatures depend on the interfaces and library version in use.
 
-Reactive chỉ thay đổi cách phối hợp bất đồng bộ; nó không:
+Reactive only changes asynchronous coordination; it does **not**:
 
-- Tự kiểm tra tenant hoặc status trước khi xóa.
-- Tự tạo SQL++ index.
-- Biến một chuỗi nhiều mutation thành giao dịch.
-- Bảo đảm retry không gây side effect lặp.
-- Thay thế CAS khi cần bảo vệ phiên bản.
+- Automatically verify tenant or status before deleting.
+- Automatically create SQL++ indexes.
+- Turn a sequence of mutations into a transaction.
+- Guarantee retries cause no duplicate side effects.
+- Replace CAS when version protection is required.
 
-Không gọi `block()` tùy tiện trong luồng WebFlux; nếu cần transaction, chọn transaction API reactive được hỗ trợ đúng phiên bản và bảo đảm mọi thao tác tham gia context đó.
+Never call `block()` arbitrarily inside a WebFlux flow; if transactions are needed, pick a version-supported reactive transaction API and ensure all operations run inside that context.
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-Trong Couchbase thử nghiệm, chuẩn bị collection `appdata.sales.customers` với dữ liệu:
+In a test Couchbase instance, prepare collection `appdata.sales.customers` with this data:
 
 | Document key | tenantId | customerCode | status |
 | --- | --- | --- | --- |
@@ -698,37 +698,37 @@ Trong Couchbase thử nghiệm, chuẩn bị collection `appdata.sales.customers
 | `customer::tenant-b::C102` | tenant-b | C102 | INACTIVE |
 | `customer::tenant-a::C104` | tenant-a | C104 | DELETED |
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. **Xóa theo key:** dùng `deleteById("customer::tenant-a::C101")`, rồi xác minh bằng `findById`. Quan sát hành vi khi gọi lại cùng key ở repository version đang dùng.
-2. **Giới hạn tenant:** viết service lấy tenant từ ngữ cảnh đã ủy quyền, xác minh thao tác trên tenant A không xóa được key của tenant B chỉ vì cùng `customerCode`.
-3. **Xem trước phạm vi:** `SELECT` các customer `tenant-a` có `status = "INACTIVE"`; ghi lại key dự kiến là C102 và C103.
-4. **Kiểm tra index:** tạo index phù hợp trên `tenantId`/`status` trong môi trường thử nghiệm, dùng `EXPLAIN DELETE` kiểm tra kế hoạch.
-5. **SQL++ DELETE:** chạy `DELETE ... WHERE tenantId = "tenant-a" AND status = "INACTIVE" RETURNING META(c).id`; xác minh C102/C103 bị xóa, còn `tenant-b::C102` không bị ảnh hưởng.
-6. **Thử TOCTOU:** chọn trước key của C102 khi INACTIVE, sau đó đổi status thành ACTIVE trước bước xóa key; giải thích vì sao deleteById có thể xóa sai điều kiện ban đầu.
-7. **Thử CAS:** đọc C102 lấy CAS, sửa document qua request khác, rồi thử remove với CAS cũ; quan sát lỗi xung đột.
-8. **Thử soft delete:** cập nhật `status = "DELETED"` và xác minh `existsById` vẫn có thể true.
-9. **Xóa nhiều key:** gọi `deleteAllById` với nhóm key thử nghiệm, kiểm tra kết quả từng key khi một thao tác bị lỗi có kiểm soát.
-10. **Archive/transaction:** thiết kế quy trình chuyển document giữa hai collection có yêu cầu giữ bất biến. Dùng transaction SDK/Spring Data phù hợp nếu môi trường hỗ trợ; thử tình huống lỗi trước commit.
-11. **Reactive:** gọi `deleteById` qua reactive repository, quan sát `onComplete` và `onError`; không coi Mono hoàn thành là bằng chứng cho các document liên quan cũng được xóa.
+1. **Delete by key:** call `deleteById("customer::tenant-a::C101")`, then verify with `findById`. Observe behavior when calling again with the same key in your repository version.
+2. **Tenant boundary:** write a service taking the tenant from an authorized context; verify operations on tenant A cannot delete tenant B's key just for sharing `customerCode`.
+3. **Preview scope:** `SELECT` `tenant-a` customers with `status = "INACTIVE"`; confirm expected keys are C102 and C103.
+4. **Verify index:** create an appropriate index on `tenantId`/`status` in the test environment and inspect the plan with `EXPLAIN DELETE`.
+5. **SQL++ DELETE:** run `DELETE ... WHERE tenantId = "tenant-a" AND status = "INACTIVE" RETURNING META(c).id`; verify C102/C103 are deleted while `tenant-b::C102` is untouched.
+6. **Test TOCTOU:** select C102's key while INACTIVE, then change its status to ACTIVE before the key deletion step; explain why `deleteById` can delete contrary to the original condition.
+7. **Test CAS:** read C102 to capture its CAS, modify the document via another request, then attempt remove with the stale CAS; observe the conflict error.
+8. **Test soft delete:** update `status = "DELETED"` and verify `existsById` can still return true.
+9. **Delete multiple keys:** call `deleteAllById` on a test key group, and check per-key outcomes when one operation fails in a controlled way.
+10. **Archive/transaction:** design a workflow moving a document between two collections while preserving invariants. Use the appropriate SDK/Spring Data transaction if supported; test an error before commit.
+11. **Reactive:** call `deleteById` via reactive repository, observe `onComplete` and `onError`; do not treat Mono completion as proof that related documents were also deleted.
 
-Chỉ thao tác trên dữ liệu thử nghiệm có thể tạo lại. Không chạy các câu DELETE minh họa trên collection vận hành thực tế mà chưa kiểm soát đầy đủ phạm vi và phương án phục hồi.
+Operate only on reproducible test data. Never run illustrative DELETE statements against live operational collections without full scope control and recovery plans.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao `deleteById("customer::tenant-a::")` không xóa mọi customer của tenant A?
-2. Phạm vi tác động của `deleteAll()` có thể khác `deleteAllById(ids)` ở điểm nào?
-3. SQL++ `DELETE WHERE tenantId = ...` cần bảo vệ thêm điều kiện gì nếu collection chứa nhiều loại entity?
-4. Vì sao `SELECT` key rồi `deleteAllById` có thể xóa document không còn thỏa điều kiện ban đầu?
-5. Vì sao `deleteAllById` hoặc một câu SQL++ DELETE nhiều document không nên được mặc định là all-or-nothing?
-6. Khi nào CAS đủ để bảo vệ xóa, và khi nào cần transaction nhiều document?
-7. Nếu trước khi xóa đếm được 100 document nhưng sau khi xóa chỉ thấy count giảm 95, có thể kết luận đúng 95 key bị xóa không?
-8. Soft delete khác hard delete và TTL ra sao khi gọi `existsById`?
-9. Vì sao retry một lệnh xóa theo status sau timeout có thể ảnh hưởng thêm document mới?
-10. Khi xóa theo tenant, tại sao prefix trong key không thể thay thế kiểm tra phân quyền?
+1. Why does `deleteById("customer::tenant-a::")` not delete all customers of tenant A?
+2. How can the impact scope of `deleteAll()` differ from `deleteAllById(ids)`?
+3. What extra predicate must SQL++ `DELETE WHERE tenantId = ...` guard against if a collection contains multiple entity types?
+4. Why can `SELECT` keys followed by `deleteAllById` delete a document that no longer matches the original condition?
+5. Why should `deleteAllById` or a multi-document SQL++ DELETE statement not be assumed all-or-nothing?
+6. When is CAS sufficient to guard deletion, and when is a multi-document transaction needed?
+7. If you counted 100 documents before deletion and see the count drop by 95 afterward, can you conclude exactly 95 keys were deleted?
+8. How do soft delete, hard delete, and TTL differ when calling `existsById`?
+9. Why can retrying a status-based delete after a timeout affect additional new documents?
+10. When deleting by tenant, why can a key prefix never replace authorization checks?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Xóa theo key** là thao tác định vị một document chính xác trong collection; **xóa theo điều kiện** đòi hỏi xác định tập document phù hợp qua SQL++, chỉ mục và bộ lọc nghiệp vụ. `deleteById`, `deleteAllById`, `delete(entity)` và `deleteAll()` có phạm vi khác nhau. Không dùng chúng thay thế lẫn nhau khi chưa rõ những document có thể bị ảnh hưởng.
+**Deleting by key** locates an exact document in a collection; **conditional deletion** identifies qualifying documents via SQL++, indexes, and business predicates. `deleteById`, `deleteAllById`, `delete(entity)`, and `deleteAll()` have different scopes. Never use them interchangeably without knowing which documents can be affected.
 
-Khi xóa dữ liệu trong Spring Data Couchbase, luôn xác định đúng **bucket/scope/collection, tenant, loại entity, điều kiện và khả năng phục hồi**. Dùng CAS khi cần xác minh document chưa thay đổi; dùng transaction khi phải bảo toàn bất biến xuyên nhiều document. Kiểm tra lỗi, scan consistency, TTL và kết quả thành công một phần giúp thao tác xóa rõ ràng, nhất quán và có thể vận hành an toàn, dù dùng repository, `CouchbaseTemplate`, SQL++ hay API reactive.
+When deleting data in Spring Data Couchbase, always verify **bucket/scope/collection, tenant, entity type, conditions, and recoverability**. Use CAS when verifying a document has not changed; use transactions when preserving cross-document invariants. Checking errors, scan consistency, TTL, and partial outcomes keeps deletions explicit, consistent, and safe to operate across repositories, `CouchbaseTemplate`, SQL++, and reactive APIs.

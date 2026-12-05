@@ -1,104 +1,104 @@
-# Khai báo stream bằng QueueBuilder hoặc StreamAdmin theo cách kết nối
+# Declaring a Stream with QueueBuilder or StreamAdmin Based on Connection Type
 
-## 1. Bài toán: cùng một RabbitMQ Stream, hai đường khai báo
+## 1. The Problem: One RabbitMQ Stream, Two Declaration Paths
 
-Trong chương **RabbitMQ Streams** của module **SPRING_AMQP**, chúng ta tích hợp RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding và các cơ chế xác nhận, retry, dead-letter, theo dõi. Khi ứng dụng chuyển từ queue công việc thông thường sang **stream**, vấn đề đầu tiên là: **ai sẽ tạo stream trên broker, và việc tạo đó đi qua kết nối nào?**
+In the **RabbitMQ Streams** chapter of the **SPRING_AMQP** module, we integrate RabbitMQ using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, and mechanisms for confirmation, retries, dead-lettering, and monitoring. When an application moves from standard work queues to **streams**, the first question is: **what creates the stream on the broker, and which connection carries that declaration?**
 
-Spring AMQP hỗ trợ hai phương án chính:
+Spring AMQP supports two primary options:
 
-- **`QueueBuilder.durable(name).stream()` + `RabbitAdmin`:** khai báo một queue có kiểu `stream` qua **AMQP 0.9.1**. Phù hợp khi ứng dụng có kết nối AMQP (ví dụ `RabbitTemplate`, `SimpleMessageListenerContainer`, `DirectMessageListenerContainer`).
-- **`StreamAdmin` + `com.rabbitmq.stream.Environment`:** khai báo bằng **RabbitMQ Stream protocol**. Phù hợp khi ứng dụng chỉ dùng `RabbitStreamTemplate`/`StreamListenerContainer`, không mở kết nối AMQP truyền thống, hoặc cần nhiều tùy chọn stream từ native client.
+- **`QueueBuilder.durable(name).stream()` + `RabbitAdmin`:** declares a `stream`-type queue over **AMQP 0-9-1**. Appropriate when the application opens an AMQP connection (e.g., `RabbitTemplate`, `SimpleMessageListenerContainer`, `DirectMessageListenerContainer`).
+- **`StreamAdmin` + `com.rabbitmq.stream.Environment`:** declares via the **RabbitMQ Stream protocol**. Appropriate when the application uses only `RabbitStreamTemplate`/`StreamListenerContainer`, opens no traditional AMQP connection, or needs native client stream options.
 
-**Cùng là một tài nguyên stream trong RabbitMQ**, nhưng hai con đường khởi tạo có **giao thức, dependency và thời điểm kích hoạt admin khác nhau**. Nếu chọn nhầm, bạn có thể thấy ứng dụng khởi động thành công mà stream chưa tồn tại, hoặc listener/producer không tìm được stream cần dùng.
+**Both create the same stream resource in RabbitMQ**, yet the two initialization paths differ in **protocol, dependencies, and when admin declaration runs**. Choosing the wrong one can leave your application starting up cleanly while the stream does not yet exist, or leave producers/listeners unable to find the stream they need.
 
-> **Quy tắc nhanh:** Có luồng AMQP hoạt động và `RabbitAdmin` → dùng `QueueBuilder.stream()`. Chỉ sử dụng native Stream client hoặc cần cấu hình nâng cao → dùng `StreamAdmin`. Khi sử dụng cả hai, phải có **một nguồn sở hữu cấu hình** để tránh khai báo chồng chéo.
+> **Quick rule:** Active AMQP flow and `RabbitAdmin` → use `QueueBuilder.stream()`. Using only the native Stream client or needing advanced stream configuration → use `StreamAdmin`. When using both, designate **a single owner of configuration** to avoid overlapping declarations.
 
-## 2. RabbitMQ Stream là gì?
+## 2. What Is a RabbitMQ Stream?
 
-RabbitMQ Stream là một **log append-only**: publisher ghi message nối tiếp vào log; consumer đọc theo **offset**, có thể bắt đầu ở vị trí đã lưu hoặc đọc lại một khoảng lịch sử còn được retention giữ. Việc một consumer đọc message **không xóa** message khỏi stream như cách phổ biến ở work queue kiểu classic/quorum.
+A RabbitMQ Stream is an **append-only log**: publishers append messages sequentially to the log; consumers read by **offset**, starting from a saved position or re-reading a historical range still retained by policy. A consumer reading a message **does not delete** it from the stream, unlike typical classic/quorum work queues.
 
-Điều này phù hợp cho:
+This fits workloads such as:
 
-- Ghi sự kiện hoạt động, audit log, event streaming.
-- Nhiều nhóm consumer độc lập cùng đọc một lịch sử.
-- Reprocessing sau thay đổi logic nghiệp vụ.
-- Thông lượng lớn, dữ liệu được giữ theo thời gian/kích thước.
+- Recording domain events, audit logs, and event streaming.
+- Multiple independent consumer groups reading the same history.
+- Reprocessing after business-logic changes.
+- High throughput with data retained by age or size.
 
-Stream **không phải** lựa chọn mặc định cho mọi queue: xử lý công việc một lần với retry/DLQ theo semantics queue thông thường vẫn có thể phù hợp hơn với **quorum queue** hoặc classic queue tùy yêu cầu.
+Streams are **not** the default choice for every queue: single-execution task processing with queue-style retries/DLQ may still fit **quorum queues** or classic queues better depending on requirements.
 
-| Thuộc tính | Queue công việc thông thường | RabbitMQ Stream |
+| Property | Standard work queue | RabbitMQ Stream |
 | --- | --- | --- |
-| Lưu trữ | Hàng chờ message; ack thường cho phép broker loại message khỏi queue | Log append-only; dữ liệu được giữ cho đến khi chính sách retention xóa các đoạn cũ |
-| Theo dõi tiến độ | Consumer acknowledgment / trạng thái delivery | Offset hoặc cơ chế tracking của stream consumer; người đọc có thể phát lại |
-| Nhiều nhóm độc lập đọc lịch sử | Cần thiết kế thêm exchange/queue riêng | Có thể đọc cùng stream từ offset riêng |
-| Giới hạn dung lượng | TTL, queue length, các chính sách tương ứng | `max-age`, `max-length-bytes`, segment size |
-| Giao thức | Thường AMQP 0.9.1 cổng 5672 | Có thể truy cập bằng AMQP 0.9.1 hoặc native Stream protocol cổng thường 5552 |
+| Storage | Message queue; ACKs normally let the broker drop messages from the queue | Append-only log; data is kept until retention deletes older segments |
+| Progress tracking | Consumer acknowledgment / delivery state | Offset or stream consumer tracking; readers can replay |
+| Multiple independent groups reading history | Requires designing additional exchanges/queues | Can read the same stream from independent offsets |
+| Capacity limits | TTL, queue length, related policies | `max-age`, `max-length-bytes`, segment size |
+| Protocol | Typically AMQP 0-9-1 on port 5672 | Accessible over AMQP 0-9-1 or native Stream protocol typically on port 5552 |
 
-Một stream khi được khai báo bằng AMQP vẫn là **queue type `stream`**, có thể bind vào exchange. Đó không phải cùng semantics với queue type `classic` chỉ vì cả hai đều dùng lớp `Queue` trong Spring.
+When declared over AMQP, a stream is still a **queue of type `stream`** and can bind to exchanges. That does not give it `classic` queue semantics simply because both use Spring's `Queue` class.
 
-## 3. Chọn admin theo kết nối: sơ đồ quyết định
+## 3. Choosing the Admin by Connection Type: Decision Diagram
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng cần khai báo RabbitMQ Stream"] --> B{"Ứng dụng có AMQP 0.9.1 connection<br/>và RabbitAdmin sẽ chạy?"}
-    B -->|Có| C["QueueBuilder.durable(...).stream()<br/>+ RabbitAdmin"]
-    B -->|Không| D{"Có Environment của native<br/>Stream client?"}
-    D -->|Có| E["StreamAdmin(Environment, callback)"]
-    D -->|Không| F["Thêm cấu hình Environment<br/>hoặc triển khai provisioning riêng"]
+    A["Application needs to declare a RabbitMQ Stream"] --> B{"Does the app have an AMQP 0-9-1 connection<br/>where RabbitAdmin will run?"}
+    B -->|Yes| C["QueueBuilder.durable(...).stream()<br/>+ RabbitAdmin"]
+    B -->|No| D{"Is there a native Stream client<br/>Environment?"}
+    D -->|Yes| E["StreamAdmin(Environment, callback)"]
+    D -->|No| F["Add Environment configuration<br/>or use separate provisioning"]
     C --> G["RabbitMQ stream resource"]
     E --> G
-    G --> H["Publisher / consumer<br/>qua AMQP hoặc Stream protocol"]
+    G --> H["Publisher / consumer<br/>via AMQP or Stream protocol"]
 ```
 
-Bảng so sánh:
+Comparison table:
 
-| Tiêu chí | `QueueBuilder.stream()` + `RabbitAdmin` | `StreamAdmin` |
+| Criterion | `QueueBuilder.stream()` + `RabbitAdmin` | `StreamAdmin` |
 | --- | --- | --- |
-| Giao thức khai báo | AMQP 0.9.1 qua `ConnectionFactory` | Native RabbitMQ Stream protocol qua `Environment` |
+| Declaration protocol | AMQP 0-9-1 via `ConnectionFactory` | Native RabbitMQ Stream protocol via `Environment` |
 | Client/factory | `CachingConnectionFactory`/`RabbitAdmin` | `com.rabbitmq.stream.Environment`/`StreamAdmin` |
-| Port thường dùng | `5672` (AMQP), `5671` khi TLS | `5552` (Stream), `5551` khi TLS |
-| Tạo khi nào | `RabbitAdmin` quét declarables khi **AMQP connection được mở** và admin được phép khai báo | `StreamAdmin` là `SmartLifecycle`, chạy callback trong quá trình khởi động lifecycle |
-| Cấu hình cơ bản | `QueueBuilder.durable(name).stream().build()` | `creator.stream(name).create()` |
-| Cấu hình nâng cao | Queue arguments của AMQP, bind exchange và các declarable AMQP | API `StreamCreator`: `maxAge`, `maxLengthBytes`, `maxSegmentSizeBytes`, một số tùy chọn stream khác |
-| Tình huống lý tưởng | App hỗn hợp AMQP + stream; đã có `RabbitAdmin` | App chỉ có `RabbitStreamTemplate`, `StreamListenerContainer` hoặc muốn quản lý theo Stream protocol |
-| Điểm dễ lỗi | Không có AMQP connection mở → admin chưa kích hoạt | Không có native `Environment`, thiếu plugin/port Stream, lỗi discovery topology |
+| Common ports | `5672` (AMQP), `5671` for TLS | `5552` (Stream), `5551` for TLS |
+| When created | `RabbitAdmin` scans declarables when an **AMQP connection opens** and declaration is enabled | `StreamAdmin` implements `SmartLifecycle` and runs its callback during lifecycle startup |
+| Basic configuration | `QueueBuilder.durable(name).stream().build()` | `creator.stream(name).create()` |
+| Advanced configuration | AMQP queue arguments, exchange bindings, and AMQP declarables | `StreamCreator` API: `maxAge`, `maxLengthBytes`, `maxSegmentSizeBytes`, and other stream options |
+| Ideal scenario | Mixed AMQP + stream app; `RabbitAdmin` already present | App with only `RabbitStreamTemplate`/`StreamListenerContainer`, or managing via Stream protocol |
+| Common pitfall | No AMQP connection opens → admin never triggers | Missing native `Environment`, disabled Stream plugin/port, topology discovery errors |
 
-### Mốc phiên bản
+### Version Milestones
 
-- Spring AMQP **2.4** đưa vào hỗ trợ ban đầu cho RabbitMQ Stream Java client và có `QueueBuilder.stream()`.
-- Lớp `StreamAdmin` (package `org.springframework.rabbit.stream.support`) có từ **Spring AMQP 2.4.13**. Nếu dự án đang ở 2.4.0–2.4.12, không thể dùng nguyên ví dụ với lớp này.
-- Để dùng native Stream client trong Spring AMQP, thêm dependency **`org.springframework.amqp:spring-rabbit-stream`** cùng phiên bản Spring AMQP mà dự án đã quản lý. RabbitMQ Java Stream client là phần phụ thuộc của tích hợp này.
-- Kiểm tra dependency tree thực tế trước khi sao chép mã; Spring Boot có thể quản lý version thông qua BOM. Tên starter/auto-configuration có thể khác giữa các thế hệ Spring Boot.
+- Spring AMQP **2.4** introduced initial support for the RabbitMQ Stream Java client and added `QueueBuilder.stream()`.
+- The `StreamAdmin` class (`org.springframework.rabbit.stream.support` package) was introduced in **Spring AMQP 2.4.13**. Projects on 2.4.0–2.4.12 cannot use examples featuring this class as-is.
+- To use the native Stream client in Spring AMQP, add the **`org.springframework.amqp:spring-rabbit-stream`** dependency aligned with the Spring AMQP version managed by your project. The RabbitMQ Java Stream client comes as a transitive dependency of this integration.
+- Inspect your actual dependency tree before copying code; Spring Boot may manage versions via its BOM. Starter names and auto-configuration can differ across Spring Boot generations.
 
-## 4. Điều kiện phía RabbitMQ trước khi khai báo
+## 4. RabbitMQ Prerequisites Before Declaring
 
-Dù dùng cách nào, RabbitMQ phải hỗ trợ **stream queue type**. Nếu dùng native Stream protocol, broker cần bật **RabbitMQ Stream plugin** và mở Stream listener.
+Either way, RabbitMQ must support the **stream queue type**. If using the native Stream protocol, the broker must enable the **RabbitMQ Stream plugin** and expose the Stream listener.
 
-Ví dụ ở môi trường phát triển:
+Example in a development environment:
 
 ```bash
 rabbitmq-plugins enable rabbitmq_stream
 ```
 
-Về port:
+Regarding ports:
 
-| Tài nguyên | Port mặc định thường gặp | Khi nào cần |
+| Resource | Typical default port | When needed |
 | --- | ---: | --- |
-| AMQP 0.9.1 | 5672 | `RabbitTemplate`, `RabbitAdmin`, `QueueBuilder` qua AMQP |
-| AMQP TLS | 5671 | AMQP qua TLS nếu broker bật listener TLS |
+| AMQP 0-9-1 | 5672 | `RabbitTemplate`, `RabbitAdmin`, `QueueBuilder` over AMQP |
+| AMQP TLS | 5671 | AMQP over TLS if the broker enables a TLS listener |
 | Native Stream protocol | 5552 | `Environment`, `StreamAdmin`, `RabbitStreamTemplate` |
-| Native Stream TLS | 5551 | Stream protocol qua TLS nếu broker bật listener TLS |
-| RabbitMQ Management | 15672 | Giao diện quản trị; không phải AMQP/Stream protocol |
+| Native Stream TLS | 5551 | Stream protocol over TLS if the broker enables a TLS listener |
+| RabbitMQ Management | 15672 | Management UI; not an AMQP/Stream protocol port |
 
-**Đừng trỏ `Environment` tới 5672** hoặc `CachingConnectionFactory` tới 5552. Đây là hai wire protocols khác nhau. Việc bật Stream plugin phục vụ native protocol; khai báo kiểu queue stream bằng AMQP chịu điều kiện hỗ trợ queue type của phiên bản broker.
+**Never point `Environment` at 5672** or `CachingConnectionFactory` at 5552. Those are two different wire protocols. Enabling the Stream plugin enables the native protocol; declaring a stream queue type over AMQP depends on your broker version's stream queue support.
 
-Quyền truy cập cũng quan trọng: user/vhost phải có quyền tạo queue/stream; native Stream client phải nhìn thấy các node được broker thông báo trong metadata. Khi chạy container/Kubernetes, chỉ publish port 5552 của một node mà không giải quyết địa chỉ node khác có thể làm native producer/consumer thất bại sau bước discovery leader/replica.
+Access permissions also matter: the user/vhost must have permission to declare queues/streams, and the native Stream client must be able to reach the nodes advertised in broker metadata. In containers/Kubernetes, publishing port 5552 for only one node without resolving other nodes' advertised addresses can cause native producers/consumers to fail after leader/replica discovery.
 
-## 5. Cách A: QueueBuilder.stream() và RabbitAdmin qua AMQP
+## 5. Option A: QueueBuilder.stream() and RabbitAdmin over AMQP
 
-### 5.1. Khai báo stream bằng bean Queue
+### 5.1. Declaring a Stream with a Queue Bean
 
-Khi ứng dụng đã dùng kết nối AMQP, khai báo queue type `stream` rất ngắn:
+When the app already uses an AMQP connection, declaring a `stream`-type queue is concise:
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -118,9 +118,9 @@ public class AmqpStreamDeclaration {
 }
 ```
 
-`QueueBuilder.stream()` bổ sung queue argument tương đương **`x-queue-type=stream`**. Spring cung cấp một `Queue` bean là **định nghĩa cần khai báo**; bean này tự nó không mở kết nối và không gửi `queue.declare` tới broker.
+`QueueBuilder.stream()` adds the queue argument equivalent to **`x-queue-type=stream`**. Providing a `Queue` bean in Spring is a **declaration definition**; the bean itself neither opens a connection nor sends `queue.declare` to the broker.
 
-Để broker thực sự tạo stream, cần **`RabbitAdmin` đang hoạt động** với AMQP `ConnectionFactory`. Trong ứng dụng Spring Boot với `spring-boot-starter-amqp` thuộc thế hệ Boot hỗ trợ starter này, `AmqpAdmin` thường được tự cấu hình nếu điều kiện auto-configuration thỏa mãn. Nếu cấu hình Spring AMQP thủ công, có thể tạo:
+For the broker to actually create the stream, an **active `RabbitAdmin`** wired to an AMQP `ConnectionFactory` is required. In Spring Boot apps with `spring-boot-starter-amqp` (on Boot generations supporting that starter), `AmqpAdmin` is typically auto-configured when auto-configuration conditions match. When configuring Spring AMQP manually, you can define:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -133,11 +133,11 @@ RabbitAdmin rabbitAdmin(ConnectionFactory amqpConnectionFactory) {
 }
 ```
 
-**Điểm quan trọng:** `RabbitAdmin` khai báo các `Queue`, `Exchange`, `Binding` bean khi **AMQP connection được mở** (theo cấu hình admin). Nếu ứng dụng **chỉ dùng native Stream protocol**, không có hoạt động nào khiến AMQP connection được tạo, thì chỉ thêm `QueueBuilder.stream()` có thể chưa tạo tài nguyên trên broker. Đó chính là lý do Spring AMQP đề xuất `StreamAdmin` cho app stream-only.
+**Crucial point:** `RabbitAdmin` declares `Queue`, `Exchange`, and `Binding` beans when an **AMQP connection is opened** (per admin configuration). If the application **uses only the native Stream protocol** and nothing opens an AMQP connection, simply adding `QueueBuilder.stream()` may never create the resource on the broker. That is precisely why Spring AMQP recommends `StreamAdmin` for stream-only apps.
 
-### 5.2. Gắn stream vào exchange và routing key
+### 5.2. Binding the Stream to an Exchange and Routing Key
 
-Vì stream vẫn là queue type của RabbitMQ, nó có thể được bind vào exchange bằng AMQP:
+Because a stream is still a RabbitMQ queue type, it can be bound to an exchange over AMQP:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -175,9 +175,9 @@ public class AuditStreamTopology {
 }
 ```
 
-Đây là **cấu hình hoàn chỉnh thay thế** ví dụ Queue-only ở phần 5.1; trong một ứng dụng chỉ định nghĩa **một bean sở hữu `audit.events.stream`** (không kích hoạt hai cấu hình khai báo trùng).
+This is a **complete replacement configuration** for the Queue-only snippet in section 5.1; within one application, define **only one bean owning `audit.events.stream`** (do not activate both duplicate declarations).
 
-Publisher AMQP có thể gửi qua exchange:
+An AMQP publisher can then send through the exchange:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -202,11 +202,11 @@ public class AuditAmqpPublisher {
 }
 ```
 
-`RabbitTemplate` dùng AMQP kết nối tới exchange; stream nhận message nhờ binding. **Cơ chế đọc lại từ offset** và khả năng quản lý consumer hiệu quả nhất khi dùng native Stream client cần được cấu hình riêng, không suy ra từ mỗi `@RabbitListener` kiểu queue truyền thống.
+`RabbitTemplate` uses AMQP to send to the exchange; the stream receives the message via the binding. **Offset-based replay** and efficient consumer management with the native Stream client must be configured separately, rather than inferred from a traditional queue-style `@RabbitListener`.
 
-### 5.3. Cấu hình retention ngay khi khai báo bằng QueueBuilder
+### 5.3. Configuring Retention at Declaration Time with QueueBuilder
 
-Stream là log được giữ theo chính sách retention, vì vậy nên đặt giới hạn dung lượng/thời gian để tránh chiếm đầy đĩa:
+A stream is a log governed by retention policies, so set size/time limits to avoid filling disk:
 
 ```java
 @Bean
@@ -220,29 +220,29 @@ Queue auditStreamWithRetention() {
 }
 ```
 
-Các tham số:
+Parameters:
 
-- `x-max-age`: tuổi giữ dữ liệu tối đa theo cú pháp thời lượng mà RabbitMQ hỗ trợ, ví dụ `24h`.
-- `x-max-length-bytes`: giới hạn tổng dung lượng stream tính theo byte.
-- `x-stream-max-segment-size-bytes`: kích thước segment file, ảnh hưởng thời điểm và độ hạt của việc xóa dữ liệu cũ.
+- `x-max-age`: maximum data retention age using RabbitMQ-supported duration syntax, e.g., `24h`.
+- `x-max-length-bytes`: total stream size cap in bytes.
+- `x-stream-max-segment-size-bytes`: segment file size, affecting when and how granularly older data is purged.
 
-**Chỉ dùng bean ở phần 5.3 thay cho bean `auditStream()` ở 5.2**, không đăng ký hai bean khai báo cùng tên stream với tham số khác nhau. Stream retention xóa theo **segment**, nên giới hạn tuổi/kích thước không nhất thiết được thực thi chính xác đến từng message hoặc từng byte; broker có thể giữ nhiều hơn ngưỡng ngắn hạn đến khi segment rollover.
+**Use this bean in 5.3 instead of `auditStream()` in 5.2**—never register two beans declaring the same stream name with differing arguments. Stream retention deletes by **segment**, so age/size caps are not enforced strictly to the single message or byte; the broker can temporarily hold more until segment rollover.
 
-Đặc biệt:
+Specifically:
 
-- **`QueueBuilder.maxLength(...)`** mô tả số lượng message trong queue theo semantics queue truyền thống; **không dùng** để thay cho retention theo dung lượng của stream. Với stream hãy chỉ rõ `x-max-length-bytes` nếu muốn giữ tối đa theo byte.
-- `x-queue-type=stream` là thuộc tính được quyết định lúc khai báo; không thể đổi một queue classic/quorum đang tồn tại thành stream bằng cách sửa bean rồi restart.
-- Nếu thay các argument bất biến/không tương thích của queue đang tồn tại, broker có thể trả **`PRECONDITION_FAILED`** do tham số khai báo không tương đương. Cần có kế hoạch migration và chính sách retention qua broker policy nếu thuộc tính đó hỗ trợ policy.
+- **`QueueBuilder.maxLength(...)`** specifies message count under traditional queue semantics; **do not use** it as a substitute for stream byte retention. For streams, explicitly set `x-max-length-bytes` when capping by bytes.
+- `x-queue-type=stream` is fixed at declaration time; you cannot turn an existing classic/quorum queue into a stream by editing a bean and restarting.
+- Changing immutable or incompatible arguments on an existing queue can cause the broker to return **`PRECONDITION_FAILED`** due to inequivalent declaration arguments. Plan migrations properly and manage mutable retention settings via broker policies where policies support them.
 
-## 6. Cách B: StreamAdmin và Environment qua native Stream protocol
+## 6. Option B: StreamAdmin and Environment over Native Stream Protocol
 
-Khi ứng dụng chỉ phát/đọc bằng `RabbitStreamTemplate` và `StreamListenerContainer`, nên khai báo trực tiếp bằng `StreamAdmin` thay vì chờ một AMQP connection được mở.
+When an application only publishes/consumes using `RabbitStreamTemplate` and `StreamListenerContainer`, declare directly with `StreamAdmin` rather than waiting for an AMQP connection to open.
 
-### 6.1. Tạo native Environment
+### 6.1. Creating a Native Environment
 
-`Environment` là điểm vào của RabbitMQ Stream Java client, quản lý connection, stream metadata, producer và consumer. Một ứng dụng thường dùng một `Environment` cho một cluster, sau đó đóng khi shutdown.
+`Environment` is the entry point for the RabbitMQ Stream Java client, managing connections, stream metadata, producers, and consumers. An application typically uses one `Environment` per cluster and closes it on shutdown.
 
-Ví dụ Spring Bean cho môi trường thực hành (cần dependency `spring-rabbit-stream` tương thích):
+Spring Bean example for a practice environment (requires a compatible `spring-rabbit-stream` dependency):
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -265,13 +265,13 @@ public class NativeStreamConnectionConfig {
 }
 ```
 
-`guest/guest` dùng ở đây **chỉ để minh họa môi trường local**; RabbitMQ mặc định hạn chế truy cập remote bằng tài khoản `guest`. Production cần dùng user riêng, secret management, TLS và các địa chỉ node thực tế.
+`guest/guest` is used here **strictly for local illustration**; RabbitMQ restricts remote logins with the `guest` account by default. Production deployments need dedicated users, secret management, TLS, and real node addresses.
 
-Nếu dùng Spring Boot phiên bản có **auto-configuration của Stream Environment**, có thể tận dụng bean `Environment` được Boot tạo và tùy chỉnh bằng các property/bean được hỗ trợ, thay vì đăng ký thủ công hai bean cạnh tranh. Đọc tài liệu theo **phiên bản Boot đang dùng**, bởi tên starter và property cấu hình Stream protocol có thể thay đổi.
+If using a Spring Boot version with **Stream Environment auto-configuration**, leverage Boot's `Environment` bean and customize it via supported properties/beans instead of registering two competing beans manually. Check documentation for **your exact Boot version**, since starter names and Stream protocol properties can vary.
 
-### 6.2. Khai báo bằng StreamAdmin
+### 6.2. Declaring with StreamAdmin
 
-Đây là dạng do Spring AMQP khuyến nghị:
+This is the Spring AMQP–recommended pattern:
 
 ```java
 import com.rabbitmq.stream.ByteCapacity;
@@ -297,19 +297,19 @@ public class NativeStreamDeclaration {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `new StreamAdmin(env, callback)` nhận `Environment` đã được cấu hình và callback dùng `StreamCreator`.
-- `creator.stream(name)` chọn tên tài nguyên stream.
-- `maxAge`, `maxLengthBytes`, `maxSegmentSizeBytes` xác định retention và segment size thông qua native API.
-- `create()` yêu cầu RabbitMQ tạo stream; theo RabbitMQ Stream client, thao tác **idempotent khi tên và cấu hình tương thích với stream đã tồn tại**.
-- `StreamAdmin` triển khai `SmartLifecycle` và có thể tự chạy trong vòng đời Spring application; có thể điều chỉnh `autoStartup`/`phase` nếu có lý do điều phối startup rõ ràng.
+- `new StreamAdmin(env, callback)` takes a configured `Environment` and a callback using `StreamCreator`.
+- `creator.stream(name)` sets the stream resource name.
+- `maxAge`, `maxLengthBytes`, and `maxSegmentSizeBytes` configure retention and segment size through the native API.
+- `create()` asks RabbitMQ to create the stream; per the RabbitMQ Stream client, this operation is **idempotent when the name and configuration match the existing stream**.
+- `StreamAdmin` implements `SmartLifecycle` and runs automatically during the Spring application lifecycle; you can adjust `autoStartup`/`phase` if you have specific startup ordering needs.
 
-**Mốc phiên bản:** `StreamAdmin` có từ **Spring AMQP 2.4.13**. Nếu ứng dụng dùng 2.4 trước mốc này, có thể khai báo bằng native `Environment.streamCreator()` với lifecycle tự quản lý hoặc nâng phiên bản phù hợp. Không giả định lớp này có trong mọi bản 2.4.
+**Version milestone:** `StreamAdmin` was added in **Spring AMQP 2.4.13**. On 2.4 releases prior to that milestone, declare via native `Environment.streamCreator()` with manual lifecycle management or upgrade to a compatible version. Do not assume this class exists in every 2.4 release.
 
-### 6.3. Tạo stream hoàn toàn bằng native client khi không dùng StreamAdmin
+### 6.3. Creating a Stream Purely with the Native Client Without StreamAdmin
 
-Trong một ứng dụng đã tự quản lý lifecycle của `Environment`, bạn có thể gọi trực tiếp:
+In an application already managing `Environment`'s lifecycle manually, you can invoke directly:
 
 ```java
 environment.streamCreator()
@@ -318,11 +318,11 @@ environment.streamCreator()
         .create();
 ```
 
-Tuy nhiên, đoạn trên tự nó không đảm bảo được gọi **đúng thời điểm** trong Spring application. `StreamAdmin` tích hợp phần provisioning vào vòng đời bean một cách rõ ràng, thường dễ quản lý hơn.
+However, this call on its own does not guarantee **proper timing** inside a Spring application. `StreamAdmin` integrates provisioning cleanly into the bean lifecycle and is generally easier to manage.
 
-### 6.4. Producer và listener native để kiểm chứng đường kết nối
+### 6.4. Native Producer and Listener to Verify Connectivity
 
-Ví dụ cấu hình `RabbitStreamTemplate` trực tiếp gửi vào stream mà không cần exchange/binding AMQP:
+Example configuring `RabbitStreamTemplate` to send directly to a stream without AMQP exchanges/bindings:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -340,7 +340,7 @@ class NativeStreamMessagingConfig {
 }
 ```
 
-Service gửi:
+Publisher service:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -361,7 +361,7 @@ class AuditStreamPublisher {
 }
 ```
 
-`convertAndSend` trả về `CompletableFuture<Boolean>` để ứng dụng theo dõi kết quả publish qua native client. **Không được mặc định coi việc gọi method là đã commit nghiệp vụ**: xử lý future thất bại và retry với message/event ID ổn định khi cần.
+`convertAndSend` returns a `CompletableFuture<Boolean>` so the app can track native publish outcomes. **Never assume calling the method means business state is committed**: handle failed futures and retry with a stable message/event ID when needed.
 
 Listener:
 
@@ -395,21 +395,21 @@ class AuditStreamConsumer {
             queues = "audit.events.stream",
             containerFactory = "nativeStreamListenerFactory")
     public void onEvent(String payload) {
-        // Phần nghiệp vụ: xác thực, ghi nhận, chống trùng nếu cần.
+        // Business logic: validate, persist, deduplicate if needed.
         System.out.println("Event: " + payload);
     }
 }
 ```
 
-**Ràng buộc đáng nhớ của Stream listener:** `StreamRabbitListenerContainerFactory` sử dụng `Environment` của native client. Không nên gán các kỳ vọng từ `SimpleRabbitListenerContainerFactory` như prefetch, ack/requeue hay `concurrency` của `@RabbitListener` sang stream container mà không kiểm tra tài liệu version đang dùng. Stream có **offset, tracking và replay** riêng; các thuộc tính annotation hỗ trợ hạn chế hơn container AMQP truyền thống.
+**Important constraint of Stream listeners:** `StreamRabbitListenerContainerFactory` uses the native client's `Environment`. Do not carry over `SimpleRabbitListenerContainerFactory` expectations such as prefetch, ACK/requeue, or `@RabbitListener` `concurrency` to a stream container without checking the documentation for your version. Streams have their own **offsets, tracking, and replay**, and annotation attributes are more limited than on traditional AMQP containers.
 
-Ví dụ chỉ chứng minh **đường khai báo và kết nối**; ứng dụng thật cần thiết kế vị trí bắt đầu đọc (`first`/`next`/`last`/offset lưu), tracking, idempotency, xử lý lỗi và quan sát consumer.
+This example only verifies **declaration and connectivity**; real applications must design starting read positions (`first`/`next`/`last`/saved offset), tracking, idempotency, error handling, and consumer observability.
 
-## 7. Hai hình thức khai báo có cần dùng đồng thời không?
+## 7. Do You Need Both Declaration Forms Together?
 
-**Thông thường không.** Bạn nên xác định một bên làm **chủ sở hữu provisioning** cho mỗi stream.
+**Normally no.** Designate a single **provisioning owner** per stream.
 
-Ví dụ app vừa có:
+For example, suppose an app defines both:
 
 ```java
 @Bean
@@ -421,7 +421,7 @@ Queue auditStream() {
 }
 ```
 
-vừa có:
+and:
 
 ```java
 @Bean
@@ -433,131 +433,131 @@ StreamAdmin streamAdmin(Environment env) {
 }
 ```
 
-Hai bên đang tuyên bố **hai retention khác nhau cho cùng stream**. Nếu stream được tạo bởi một bên trước, bên còn lại có thể gặp lỗi không tương thích khi khai báo. Chọn **một cấu hình duy nhất**, hoặc tách ownership: ví dụ hạ tầng quản lý stream còn ứng dụng chỉ publish/consume.
+The two beans declare **two different retentions for the same stream**. Once one side creates the stream, the other side can fail with an incompatible declaration error. Pick **one single configuration**, or separate ownership—for example, infrastructure provisions the stream while the app only publishes/consumes.
 
-### 7.1. Quy tắc phối hợp producer/consumer khác giao thức
+### 7.1. Rules for Mixing Protocols Across Declaration, Publishing, and Consumption
 
-| Khai báo bằng | Publish bằng | Consume bằng | Có thể? | Điểm cần nhớ |
+| Declared with | Published with | Consumed with | Possible? | Key points to remember |
 | --- | --- | --- | --- | --- |
-| `QueueBuilder.stream()` / AMQP | `RabbitTemplate` / AMQP | Stream client / native | Có | Stream đã tồn tại và port 5552 sẵn sàng; consumer dùng offset |
-| `StreamAdmin` / native | `RabbitStreamTemplate` / native | Stream client / native | Có | Không cần AMQP connection chỉ để tạo stream |
-| `StreamAdmin` / native | `RabbitTemplate` / AMQP tới exchange | Stream client / native | Có, khi có exchange/binding AMQP phù hợp | `StreamAdmin` tạo stream nhưng **không tự tạo binding AMQP** |
-| `QueueBuilder.stream()` / AMQP | `RabbitStreamTemplate` / native | Stream client / native | Có | Chỉ khi `RabbitAdmin` đã chạy và khai báo stream thật sự |
-| `QueueBuilder.stream()` / AMQP nhưng không có AMQP connection | Native producer | Native consumer | Không bảo đảm | Queue bean tồn tại trong Spring nhưng stream có thể chưa được khai báo trên broker |
+| `QueueBuilder.stream()` / AMQP | `RabbitTemplate` / AMQP | Stream client / native | Yes | Stream already exists and port 5552 is ready; consumer uses offsets |
+| `StreamAdmin` / native | `RabbitStreamTemplate` / native | Stream client / native | Yes | No AMQP connection needed just to create the stream |
+| `StreamAdmin` / native | `RabbitTemplate` / AMQP to exchange | Stream client / native | Yes, if matching AMQP exchange/binding exists | `StreamAdmin` creates the stream but **does not create AMQP bindings** |
+| `QueueBuilder.stream()` / AMQP | `RabbitStreamTemplate` / native | Stream client / native | Yes | Only when `RabbitAdmin` has run and actually declared the stream |
+| `QueueBuilder.stream()` / AMQP with no AMQP connection | Native producer | Native consumer | Not guaranteed | The Spring Queue bean exists, but the stream may never be declared on the broker |
 
-Không nhầm lẫn giữa **“đường khai báo”** và **“đường gửi message”**: có thể tạo stream qua AMQP nhưng gửi native, hoặc tạo qua native rồi gửi AMQP (nếu routing được cấu hình). Tuy nhiên, cần đảm bảo thống nhất tên, vhost, quyền và trạng thái broker.
+Do not confuse **“declaration path”** with **“messaging path”**: you can create a stream over AMQP and publish natively, or create it natively and publish over AMQP (with routing configured). Just ensure consistent naming, vhosts, permissions, and broker state.
 
-## 8. Sự khác nhau giữa queue arguments và StreamCreator
+## 8. Differences Between Queue Arguments and StreamCreator
 
-| Mục đích | AMQP / `QueueBuilder` | Native / `StreamCreator` |
+| Purpose | AMQP / `QueueBuilder` | Native / `StreamCreator` |
 | --- | --- | --- |
-| Chọn queue type | `.stream()` ⇒ `x-queue-type=stream` | `.stream("audit.events.stream").create()` |
-| Giữ tối đa 24 giờ | `.withArgument("x-max-age", "24h")` | `.maxAge(Duration.ofHours(24))` |
-| Giới hạn khoảng 2 GiB | `.withArgument("x-max-length-bytes", 2147483648L)` | `.maxLengthBytes(ByteCapacity.GB(2))` |
-| Segment khoảng 128 MiB | `.withArgument("x-stream-max-segment-size-bytes", 134217728L)` | `.maxSegmentSizeBytes(ByteCapacity.MB(128))` |
-| Tùy chọn mở rộng | `withArgument(key, value)` nếu broker hỗ trợ | Các method do RabbitMQ Stream Java client cung cấp |
-| Binding với exchange | `BindingBuilder` + `RabbitAdmin` | Là thao tác AMQP riêng; `StreamAdmin` không thay thế việc khai báo binding |
+| Choose queue type | `.stream()` ⇒ `x-queue-type=stream` | `.stream("audit.events.stream").create()` |
+| Retain max 24 hours | `.withArgument("x-max-age", "24h")` | `.maxAge(Duration.ofHours(24))` |
+| Cap around 2 GiB | `.withArgument("x-max-length-bytes", 2147483648L)` | `.maxLengthBytes(ByteCapacity.GB(2))` |
+| Segment ~128 MiB | `.withArgument("x-stream-max-segment-size-bytes", 134217728L)` | `.maxSegmentSizeBytes(ByteCapacity.MB(128))` |
+| Extended options | `withArgument(key, value)` if supported by broker | Methods provided by RabbitMQ Stream Java client |
+| Exchange binding | `BindingBuilder` + `RabbitAdmin` | Separate AMQP operation; `StreamAdmin` does not replace binding declarations |
 
-**Lưu ý về đơn vị:** kiểu `ByteCapacity.GB(2)` biểu diễn dung lượng theo API của native client; khi so sánh với số byte cụ thể ở AMQP cần kiểm tra chính xác cách thư viện tính đơn vị. Không lấy ví dụ “2 GB” và “2 GiB” làm chứng minh các giá trị hoàn toàn bằng nhau nếu chưa kiểm tra conversion.
+**Unit note:** `ByteCapacity.GB(2)` expresses capacity using the native client API; when comparing against raw byte counts in AMQP, verify how the library computes units. Never assume “2 GB” and “2 GiB” are identical numbers without checking the conversion.
 
-**Retention không đồng nghĩa xác nhận tiêu thụ:** offset cho phép consumer nhớ vị trí đọc, nhưng dữ liệu đã vượt retention có thể bị xóa ngay cả khi một consumer chưa kịp xử lý. Nếu cần lưu lâu để phục vụ nghiệp vụ, xác định RPO, độ trễ consumer, tốc độ phát và budget lưu trữ.
+**Retention is not consumption confirmation:** offsets let consumers remember their read position, yet data older than retention can be deleted even if a consumer has not processed it yet. When long retention is required for business reasons, define RPO, consumer lag tolerances, publish rates, and storage budgets.
 
-### 8.1. Khi stream đã tồn tại với kiểu khác
+### 8.1. When the Name Already Exists with Another Queue Type
 
-Giả sử trước đó có queue tên `audit.events.stream` nhưng loại `classic`. Thêm `.stream()` vào cấu hình rồi restart **không nâng cấp queue này thành stream**. Queue type được xác định khi khai báo; broker có thể trả lỗi kiểu `PRECONDITION_FAILED` hoặc tương đương.
+Suppose a `classic` queue named `audit.events.stream` already exists. Adding `.stream()` to config and restarting **will not upgrade that queue into a stream**. Queue type is fixed at creation; the broker will reject the redeclaration with `PRECONDITION_FAILED` or an equivalent error.
 
-Cách xử lý:
+How to handle it:
 
-1. Xác minh loại queue hiện tại và dữ liệu đang có.
-2. Tạo stream mới với tên riêng (ví dụ `audit.events.v2.stream`).
-3. Thiết kế việc chuyển publisher, consumer, routing, retention và dữ liệu tồn.
-4. Chuyển traffic có kiểm soát, kiểm thử dữ liệu và độ trễ.
-5. Chỉ xóa tài nguyên cũ khi đã xác minh migration và chính sách lưu trữ.
+1. Verify the existing queue type and any data inside it.
+2. Create a new stream with a distinct name (e.g., `audit.events.v2.stream`).
+3. Plan the cutover for publishers, consumers, routing, retention, and remaining backlog.
+4. Shift traffic cleanly, validating data integrity and lag.
+5. Delete the old resource only after verifying migration and archival policies.
 
-Không xóa một queue/stream production chỉ để giải quyết lỗi khai báo, vì điều đó có thể làm mất dữ liệu không thể khôi phục.
+Never delete a production queue/stream just to clear a declaration error, as that can permanently lose data.
 
-## 9. Độ tin cậy khi stream được tạo và sử dụng
+## 9. Reliability When Streams Are Created and Used
 
-### 9.1. Lúc startup
+### 9.1. At Startup
 
-`RabbitAdmin` và `StreamAdmin` khác nhau về lifecycle:
+`RabbitAdmin` and `StreamAdmin` differ in lifecycle behavior:
 
-- `RabbitAdmin` thường khai báo khi **AMQP connection được mở**. Với ứng dụng chỉ dùng native client, bean Queue có thể tồn tại mà broker chưa tạo stream.
-- `StreamAdmin` thực hiện provisioning qua `Environment` và callback trong lifecycle Spring. Nếu broker chưa sẵn sàng, việc startup có thể gặp exception theo chính sách và phiên bản. Không nên ngầm tin rằng consumer native tự tạo stream thay admin.
-- Khi triển khai đồng thời nhiều replica, nhiều instance cùng khai báo **cùng cấu hình** cần được kiểm tra tính idempotent và cách xử lý racing. Nếu mỗi instance có tùy chọn retention khác nhau, khó tránh lỗi startup.
+- `RabbitAdmin` typically declares when an **AMQP connection opens**. In native-only apps, a `Queue` bean may exist without the broker ever creating the stream.
+- `StreamAdmin` provisions via `Environment` and its callback during the Spring lifecycle. If the broker is unavailable, startup can raise exceptions depending on configuration and version. Never silently assume a native consumer auto-creates a missing stream in place of an admin.
+- When deploying multiple replicas concurrently, verify idempotency and race behavior when instances declare **identical configs**. If instances specify differing retention values, startup errors are hard to avoid.
 
-Trong production, một số tổ chức chọn **provisioning tách khỏi application startup** (infrastructure as code, deployment job, RabbitMQ definitions), sau đó ứng dụng chỉ xác minh stream tồn tại. Cách này giúp tránh tình trạng một phiên bản app cũ và mới cùng tranh nhau chỉnh topology.
+In production, some teams **separate provisioning from application startup** (infrastructure as code, deployment jobs, RabbitMQ definitions), leaving applications to merely verify the stream exists. That prevents old and new app versions from racing over topology definitions.
 
-### 9.2. Khi publish và consume
+### 9.2. During Publishing and Consuming
 
-- **Publisher confirm** (AMQP) hoặc kết quả native publish cho biết trạng thái publish ở lớp broker/client; **không** chứng minh consumer đã áp dụng nghiệp vụ.
-- **Offset/stream consumer tracking** cho phép consumer nhớ và phát lại vị trí đọc. Việc lưu offset và commit DB thường **không có transaction phân tán tự động**: crash sau commit DB nhưng trước lưu offset có thể khiến cùng event được xử lý lại.
-- Dùng **eventId/business key + idempotent consumer** cho nghiệp vụ quan trọng. Ví dụ bảng inbox/unique constraint được commit cùng cập nhật DB để giảm tác dụng lặp.
-- **Retry/DLQ** của work queue AMQP và **replay/offset** của stream có semantics khác. Không tự động gắn giả định `basicNack(requeue=true)` và dead-letter behavior của queue thường cho native stream consumer.
-- **Retention** là giới hạn lưu trữ log; khi consumer chạy chậm hơn tốc độ xóa segment, lịch sử cần đọc có thể không còn. Theo dõi offset lag và oldest retained offset.
+- **Publisher confirms** (AMQP) or native publish results reflect broker/client publish status; they **do not** prove the consumer has applied business logic.
+- **Offset/stream consumer tracking** lets consumers persist and replay read positions. Storing an offset and committing to a DB **do not automatically form a distributed transaction**: crashing after DB commit but before storing the offset can reprocess the same event.
+- Use **`eventId`/business key + idempotent consumers** for critical workflows. For example, commit an inbox/unique-constraint row in the same DB transaction as the business update to prevent duplicate effects.
+- **Retry/DLQ** on AMQP work queues and **replay/offsets** on streams have different semantics. Do not assume classic queue `basicNack(requeue=true)` or dead-letter routing applies to a native stream consumer.
+- **Retention** bounds log storage; if a consumer falls behind segment deletion speed, needed history may disappear. Monitor offset lag and the oldest retained offset.
 
-### 9.3. Nếu broker/cluster có nhiều node
+### 9.3. Multi-Node Brokers and Clusters
 
-Native Stream client cần tới **stream leader/replica** theo metadata; client `Environment` có thể thử địa chỉ node và nhận gợi ý node từ broker. Với Docker/Kubernetes hay load balancer, cần bảo đảm **địa chỉ được broker quảng bá** có thể kết nối từ nơi chạy client hoặc cấu hình address resolver phù hợp.
+The native Stream client connects to the **stream leader/replica** advertised in metadata; client `Environment` tries entry addresses and follows node hints from the broker. In Docker, Kubernetes, or behind load balancers, ensure **broker-advertised addresses** are reachable from client hosts or configure an appropriate address resolver.
 
-Có nhiều địa chỉ port 5552 **không tự nhân bản dữ liệu**, cũng không bảo đảm stream có quorum khả dụng sau khi mất node. Cần xét loại stream, replica count, node placement và phần dung lượng disk.
+Exposing port 5552 on multiple nodes **does not automatically replicate data** nor guarantee quorum availability after node loss. Account for stream type, replica count, node placement, and disk capacity.
 
-## 10. Cách kiểm chứng hai phương án
+## 10. Verifying Both Approaches
 
-### 10.1. Kiểm chứng cách A (AMQP + RabbitAdmin)
+### 10.1. Verifying Option A (AMQP + RabbitAdmin)
 
-1. Bật broker hỗ trợ stream queue type; cấu hình AMQP `localhost:5672`.
-2. Chạy ứng dụng có `QueueBuilder.durable("audit.events.stream").stream()` và `RabbitAdmin`.
-3. **Đảm bảo AMQP connection thực sự mở** — ví dụ `RabbitTemplate` hoặc listener AMQP khởi chạy; chỉ chạy native client không đủ để kích hoạt RabbitAdmin.
-4. Dùng RabbitMQ Management hoặc CLI xem queue `audit.events.stream` có **type = stream** và arguments tương ứng.
-5. Bind stream vào exchange, gửi một sự kiện bằng `RabbitTemplate`; kiểm tra stream đã nhận dữ liệu.
-6. Dừng AMQP connection, thử lại để quan sát thời điểm `RabbitAdmin` tái khai báo theo lifecycle; không kết luận app sẵn sàng chỉ vì có Queue bean.
+1. Start a broker supporting stream queues; configure AMQP at `localhost:5672`.
+2. Run an app with `QueueBuilder.durable("audit.events.stream").stream()` and `RabbitAdmin`.
+3. **Ensure an AMQP connection actually opens**—for instance, start `RabbitTemplate` or an AMQP listener; running only a native client will not trigger `RabbitAdmin`.
+4. Use RabbitMQ Management or CLI to verify `audit.events.stream` shows **type = stream** with matching arguments.
+5. Bind the stream to an exchange, send an event via `RabbitTemplate`, and confirm the stream receives it.
+6. Bounce the AMQP connection and observe when `RabbitAdmin` re-declares per its lifecycle; do not assume readiness merely from having a `Queue` bean.
 
-### 10.2. Kiểm chứng cách B (native + StreamAdmin)
+### 10.2. Verifying Option B (Native + StreamAdmin)
 
-1. Bật `rabbitmq_stream` plugin và native listener cổng 5552; cấu hình `Environment` đúng credentials/vhost.
-2. Chạy ứng dụng **không cần tạo AMQP connection**, có `StreamAdmin` cùng callback `creator.stream(...).create()`.
-3. Kiểm tra stream đã xuất hiện trên broker, type đúng và retention đúng.
-4. Publish một event bằng `RabbitStreamTemplate` rồi consume bằng `StreamRabbitListenerContainerFactory`.
-5. Kiểm thử offset: đọc lại từ vị trí chỉ định, restart consumer và theo dõi tracking (nếu đã cấu hình).
-6. Ngắt native port hoặc làm node leader không khả dụng trong môi trường thử nghiệm; quan sát connect/discovery/recovery và chính sách xử lý publish lỗi.
+1. Enable the `rabbitmq_stream` plugin and native listener on port 5552; configure `Environment` with valid credentials/vhost.
+2. Run an app **without opening an AMQP connection**, configured with `StreamAdmin` and `creator.stream(...).create()`.
+3. Verify the stream appears on the broker with the right type and retention.
+4. Publish an event via `RabbitStreamTemplate` and consume it via `StreamRabbitListenerContainerFactory`.
+5. Test offsets: re-read from an explicit position, restart the consumer, and observe tracking (when configured).
+6. Block the native port or stop the leader node in a test environment; observe connection/discovery/recovery and publish error handling.
 
-**Không chạy đồng thời hai bài kiểm chứng vào cùng tên stream với retention khác nhau.** Dùng tên stream thử nghiệm riêng hoặc thiết lập cùng cấu hình để kết luận chính xác.
+**Do not run both verification tests simultaneously against the same stream name with differing retention.** Use separate test stream names or identical settings to draw accurate conclusions.
 
-### 10.3. Ma trận triệu chứng
+### 10.3. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Có `Queue` bean nhưng broker không có stream | `RabbitAdmin` chưa được kích hoạt vì chưa có AMQP connection | Xem lifecycle kết nối/khai báo; chọn `StreamAdmin` nếu app stream-only |
-| `StreamAdmin` không kết nối được | Plugin native chưa bật, sai port 5552, TLS, username/vhost | Kiểm tra Stream listener, logs, network policy và credentials |
-| Lỗi queue type inequivalent | Queue cùng tên đã được khai báo classic/quorum | Xác nhận queue type hiện tại; migration sang tên mới |
-| Retention không giống mong muốn | Tùy chọn hai admin khác nhau hoặc segment chưa rollover | Kiểm tra arguments/policy và size/age của segment |
-| `RabbitStreamTemplate` gửi thất bại | Stream chưa tạo, sai name/vhost hoặc metadata leader không truy cập được | Xác minh create lifecycle, topology và network |
-| `RabbitTemplate` gửi nhưng stream không có dữ liệu | Thiếu exchange/binding hoặc routing key sai | Kiểm tra topology AMQP và publisher returns |
-| Consumer native không đọc từ đầu | Offset mặc định không phải offset mong muốn | Cấu hình offset lúc tạo consumer và tracking |
-| Consumer đọc lại event cũ sau restart | Offset chưa được lưu trước crash | Idempotency và kiểm tra chiến lược offset tracking |
-| Lỗi từ hai instance khi deploy | Hai cấu hình khai báo khác nhau hoặc chạy song song với policy xung đột | Giao một owner quản lý provisioning |
+| `Queue` bean exists, stream missing on broker | `RabbitAdmin` never ran because no AMQP connection opened | Inspect connection/declaration lifecycle; use `StreamAdmin` if stream-only |
+| `StreamAdmin` cannot connect | Native plugin disabled, wrong port 5552, TLS, username/vhost | Check Stream listener, logs, network policy, and credentials |
+| Queue type inequivalent error | Queue with same name already exists as classic/quorum | Check existing queue type; migrate to a new name |
+| Retention differs from expected | Two admins have different settings or segments haven't rolled over | Inspect arguments/policies and segment size/age |
+| `RabbitStreamTemplate` send fails | Stream not created, wrong name/vhost, or leader metadata unreachable | Verify create lifecycle, topology, and networking |
+| `RabbitTemplate` sends, stream stays empty | Missing exchange/binding or wrong routing key | Inspect AMQP topology and publisher returns |
+| Native consumer does not read from start | Default offset is not the intended starting offset | Configure offset and tracking at consumer creation |
+| Consumer re-reads old events on restart | Offset wasn't stored before crash | Enforce idempotency and review offset tracking strategy |
+| Errors across two instances on deploy | Conflicting declarations or parallel startup with mismatched policies | Assign a single provisioning owner |
 
-## 11. Checklist lựa chọn trong dự án
+## 11. Project Selection Checklist
 
-1. **Phân biệt đường kết nối:** AMQP 0.9.1 qua `ConnectionFactory`/`RabbitAdmin` hay Stream protocol qua `Environment`?
-2. Nếu app có **AMQP connection thật sự được mở**, chọn `QueueBuilder.durable(...).stream()` với `RabbitAdmin` để tận dụng bean declarables và binding.
-3. Nếu app **chỉ dùng native Stream components**, chọn `StreamAdmin` (Spring AMQP **2.4.13+**) cùng `Environment` để provisioning không phụ thuộc AMQP connection.
-4. Bảo đảm RabbitMQ hỗ trợ stream queue và bật Stream plugin, mở port native khi dùng native protocol.
-5. Chọn **một nguồn sở hữu cấu hình** stream; không tạo hai định nghĩa cùng tên với retention khác nhau.
-6. Khai báo retention (`maxAge`, `maxLengthBytes`, segment size) theo dung lượng và thời gian replay; đo offset lag, đĩa và số segment.
-7. Nếu publish bằng `RabbitTemplate` qua exchange, khai báo **binding** tương ứng; `StreamAdmin` không tự tạo AMQP exchange/binding.
-8. Kiểm tra queue type bất biến; cần đổi từ classic/quorum sang stream thì **migration**, không đổi tại chỗ.
-9. Xác định khi nào consumer bắt đầu đọc, cách lưu offset, xử lý replay, xác nhận và idempotency.
-10. Đọc lại trạng thái broker khi startup và thử nghiệm failover, publisher errors, offset recovery, retention xóa dữ liệu cũ.
+1. **Distinguish connection paths:** AMQP 0-9-1 via `ConnectionFactory`/`RabbitAdmin`, or Stream protocol via `Environment`?
+2. If the app **actively opens an AMQP connection**, choose `QueueBuilder.durable(...).stream()` with `RabbitAdmin` to leverage Spring AMQP declarables and bindings.
+3. If the app **uses only native Stream components**, choose `StreamAdmin` (Spring AMQP **2.4.13+**) with `Environment` so provisioning does not depend on an AMQP connection.
+4. Ensure RabbitMQ supports stream queues, has the Stream plugin enabled, and exposes the native port when using the native protocol.
+5. Designate **one configuration owner** per stream; never define two beans for the same name with conflicting retention.
+6. Set retention (`maxAge`, `maxLengthBytes`, segment size) for capacity and replay needs; monitor offset lag, disk usage, and segment count.
+7. If publishing via `RabbitTemplate` through an exchange, declare the **binding** explicitly; `StreamAdmin` does not create AMQP exchanges/bindings.
+8. Remember queue type is immutable; moving from classic/quorum to stream requires **migration**, not in-place conversion.
+9. Define where consumers start reading, how offsets are stored, and how replay, confirmations, and idempotency work.
+10. Verify broker state on startup and test failover, publisher failures, offset recovery, and retention purging.
 
-**Kết luận:** `QueueBuilder.stream()` và `StreamAdmin` đều tạo RabbitMQ Stream, nhưng **không cùng đường khai báo**. `QueueBuilder` phụ thuộc `RabbitAdmin` và hoạt động của kết nối AMQP; `StreamAdmin` dùng trực tiếp `Environment`/Stream protocol, thích hợp cho ứng dụng thuần stream và các lựa chọn cấu hình chuyên sâu. Chọn đúng cách kết nối sẽ giúp stream được provision nhất quán, producer/consumer hoạt động đúng và hệ thống xử lý bất đồng bộ có thể quan sát, phục hồi và phát lại an toàn.
+**Conclusion:** Both `QueueBuilder.stream()` and `StreamAdmin` create RabbitMQ Streams, but **they do not share the same declaration path**. `QueueBuilder` relies on `RabbitAdmin` and an active AMQP connection; `StreamAdmin` speaks directly through `Environment`/Stream protocol, fitting stream-only apps and rich stream configuration. Choosing the right mechanism for your connection model ensures streams provision reliably, producers and consumers connect cleanly, and asynchronous processing remains observable, recoverable, and safely replayable.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `QueueBuilder.stream()`, `RabbitAdmin` và `StreamAdmin`, native Stream template/listener.
-- [Spring AMQP — QueueBuilder API](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/amqp/core/QueueBuilder.html): method `stream()` có từ 2.4, queue arguments.
-- [Spring AMQP — StreamAdmin API](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/rabbit/stream/support/StreamAdmin.html): constructor, `SmartLifecycle` và mốc 2.4.13.
-- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): queue type `stream`, `x-max-age`, `x-max-length-bytes`, retention, AMQP access.
-- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): native protocol listener, port 5552 và kích hoạt plugin.
-- [RabbitMQ Stream Java Client — Reference](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `Environment`, `StreamCreator`, retention, create semantics và offset tracking.
+- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `QueueBuilder.stream()`, `RabbitAdmin`, `StreamAdmin`, and native Stream templates/listeners.
+- [Spring AMQP — QueueBuilder API](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/amqp/core/QueueBuilder.html): `stream()` method (since 2.4) and queue arguments.
+- [Spring AMQP — StreamAdmin API](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/rabbit/stream/support/StreamAdmin.html): constructor, `SmartLifecycle`, and 2.4.13 milestone.
+- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): `stream` queue type, `x-max-age`, `x-max-length-bytes`, retention, and AMQP access.
+- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): native protocol listener, port 5552, and enabling the plugin.
+- [RabbitMQ Stream Java Client — Reference](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `Environment`, `StreamCreator`, retention, creation semantics, and offset tracking.

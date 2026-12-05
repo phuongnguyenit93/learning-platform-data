@@ -1,41 +1,41 @@
-# Score, Similarity và ScoringFunction theo phiên bản
+# Score, Similarity, and ScoringFunction by version
 
-## 1. Một con số chưa đủ để hiểu mức độ liên quan
+## 1. A single number is not enough to understand relevance
 
-Một kết quả tìm kiếm có điểm `0.8` chưa cho biết nó tốt hay xấu. Giá trị đó có thể là:
+A search result with a score of `0.8` does not tell you whether it is good or bad. That value could be:
 
-- Khoảng cách, trong đó nhỏ hơn thường gần hơn.
-- Độ tương đồng, trong đó lớn hơn thường giống hơn.
-- Điểm đã được backend biến đổi từ một phép đo gốc.
-- Giá trị chuẩn hóa mà ứng dụng dùng cho một hợp đồng tìm kiếm cụ thể.
+- A distance, where smaller usually means closer.
+- A similarity, where larger usually means more similar.
+- A score transformed by the backend from an underlying metric.
+- A normalized value used by the application for a specific search contract.
 
-Trong chương **Kiểu dữ liệu dùng chung** của module **SPRING_DATA_COMMONS**, ba abstraction giúp giữ lại ngữ cảnh quan trọng này là:
+In the **Shared Data Types** chapter of the **SPRING_DATA_COMMONS** module, three abstractions help preserve this essential context:
 
-| Kiểu | Vai trò chính |
+| Type | Primary role |
 | --- | --- |
-| `Score` | Một giá trị số cùng thông tin về hàm chấm điểm |
-| `Similarity` | Một dạng `Score` mang ngữ nghĩa tương đồng chuẩn hóa trong khoảng `[0, 1]` |
-| `ScoringFunction` | Mô tả hàm chấm điểm được sử dụng hoặc được yêu cầu |
+| `Score` | A numeric value paired with scoring function metadata |
+| `Similarity` | A `Score` subtype carrying normalized similarity semantics in `[0, 1]` |
+| `ScoringFunction` | Describes the scoring function used or requested |
 
-Chúng thường xuất hiện trong vector search, nhưng việc thực hiện phép tìm kiếm vẫn thuộc module lưu trữ và backend. Các kiểu dùng chung không tự tạo vector index hoặc làm mọi repository hỗ trợ cùng một phép tìm kiếm.
+They commonly appear in vector search, though executing the search itself still belongs to the storage module and backend. The shared types do not automatically create vector indexes or make every repository support the same search operation.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định mốc phiên bản có các API này.
-- Phân biệt raw score với normalized similarity.
-- Chọn chiều so sánh và ngưỡng theo ngữ nghĩa của điểm.
-- Dùng factory cùng range đúng mục đích.
-- Giữ metadata cần thiết khi đưa điểm từ repository ra service hoặc API.
+- Identify the version milestone introducing these APIs.
+- Distinguish a raw score from a normalized similarity.
+- Choose comparison direction and thresholds according to score semantics.
+- Use factories and ranges for their intended purposes.
+- Preserve required metadata when passing scores from repositories to services or APIs.
 
-## 2. Mốc phiên bản và package cần dùng
+## 2. Version milestone and package to use
 
-Ba API trong bài thuộc package:
+The three APIs in this article belong to the package:
 
 ```java
 org.springframework.data.domain
 ```
 
-Import tương ứng:
+Corresponding imports:
 
 ```java
 import org.springframework.data.domain.Score;
@@ -43,23 +43,23 @@ import org.springframework.data.domain.Similarity;
 import org.springframework.data.domain.ScoringFunction;
 ```
 
-Chúng được giới thiệu từ **Spring Data Commons 4.0**. Mốc `Since: 4.0` được ghi trong [API Score 4.0.0](https://docs.spring.io/spring-data/commons/docs/4.0.0/api/org/springframework/data/domain/Score.html), [Similarity tại tag 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/Similarity.java) và [ScoringFunction tại tag 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/ScoringFunction.java).
+They were introduced in **Spring Data Commons 4.0**. The `Since: 4.0` milestone is documented in [Score 4.0.0 API](https://docs.spring.io/spring-data/commons/docs/4.0.0/api/org/springframework/data/domain/Score.html), [Similarity at tag 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/Similarity.java), and [ScoringFunction at tag 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/ScoringFunction.java).
 
-| Phiên bản Commons | Cách áp dụng |
+| Commons version | How to apply |
 | --- | --- |
-| Dòng 3.x và các dòng cũ hơn | Không sử dụng ba class/interface mới trong package trên; dùng abstraction của ứng dụng hoặc API riêng mà module đang hỗ trợ |
-| Từ 4.0, với API được mô tả trong bài | Có thể dùng `Score`, `Similarity`, `ScoringFunction` và các kiểu liên quan |
-| Khi chuyển sang bản khác | Kiểm tra đúng API, overload và tích hợp vector search của module lưu trữ tương ứng |
+| 3.x and earlier lines | Do not use these three new classes/interfaces in that package; use application abstractions or module-specific APIs currently supported |
+| From 4.0 onward, with APIs described here | You can use `Score`, `Similarity`, `ScoringFunction`, and related types |
+| When migrating across versions | Check the exact APIs, overloads, and vector search integration of the corresponding storage module |
 
-Một module có thể đã trả điểm tìm kiếm qua API riêng từ trước Commons 4.0. Điều đó không có nghĩa điểm ấy đã là `org.springframework.data.domain.Score`.
+A module may already have returned search scores via its own API prior to Commons 4.0. That does not mean those scores were `org.springframework.data.domain.Score`.
 
-Các ví dụ Java dưới đây lấy API ở **tag 4.0.0** làm mốc cụ thể. Không suy ra sự hiện diện của API chỉ từ tên phiên bản Spring Boot hoặc từ một tài liệu `current` đang mô tả dòng khác.
+The Java examples below take the API at **tag 4.0.0** as a concrete baseline. Do not infer an API's presence solely from a Spring Boot version name or a `current` doc page describing a different release line.
 
-Khi triển khai, cần kiểm tra dependency được resolve và nền tảng quản lý phiên bản. Nâng riêng Commons trong một hệ sinh thái chưa tương thích không phải là bước cấu hình đủ để có vector search hoạt động.
+When implementing, inspect the resolved dependencies and version management platform. Upgrading Commons alone inside an incompatible ecosystem is not sufficient configuration for working vector search.
 
-## 3. Score: giá trị và hàm chấm điểm đi cùng nhau
+## 3. Score: numeric value and scoring function together
 
-### 3.1. Tạo và đọc Score
+### 3.1. Creating and reading Score
 
 ```java
 ScoringFunction cosine = ScoringFunction.cosine();
@@ -70,56 +70,56 @@ double value = rawScore.getValue();
 String functionName = rawScore.getFunction().getName();
 ```
 
-Trong API 4.0, `Score` là value object bất biến. Nó giữ giá trị kiểu `double` và một `ScoringFunction`. Factory trên đóng gói thông tin; nó không tính cosine từ hai vector.
+In the 4.0 API, `Score` is an immutable value object. It holds a `double` value and a `ScoringFunction`. The factory above packages the metadata; it does not compute cosine from two vectors.
 
-Có thể tạo score không chỉ định hàm:
+You can create a score without specifying a function:
 
 ```java
 Score scoreWithoutFunction = Score.of(0.8);
 ```
 
-Factory một tham số sử dụng `ScoringFunction.unspecified()`. Giá trị này diễn đạt việc chưa có mô tả hàm cụ thể, không phải mặc định chọn cosine hoặc Euclidean.
+The single-parameter factory uses `ScoringFunction.unspecified()`. This value expresses that no specific function description was supplied, not a default choice of cosine or Euclidean.
 
-Thông tin factory và accessor được mô tả trong [API Score](https://docs.spring.io/spring-data/commons/docs/4.0.0/api/org/springframework/data/domain/Score.html).
+Factory and accessor details are documented in the [Score API](https://docs.spring.io/spring-data/commons/docs/4.0.0/api/org/springframework/data/domain/Score.html).
 
-### 3.2. Không áp cùng miền giá trị cho mọi score
+### 3.2. Do not assume the same value range for all scores
 
-Ví dụ, raw cosine similarity có thể âm với hai vector thực khác không. Trong khi đó, khoảng cách Euclidean thuần túy không âm và có thể lớn hơn 1.
+For example, raw cosine similarity can be negative for two non-zero real vectors. Meanwhile, pure Euclidean distance is non-negative and can exceed 1.
 
 ```java
 Score rawCosine = Score.of(-0.2, ScoringFunction.cosine());
 Score distance = Score.of(2.4, ScoringFunction.euclidean());
 ```
 
-Hai giá trị trên không mang cùng ngữ nghĩa dù cùng có kiểu `Score`. Không áp một quy tắc chung như “score phải từ 0 đến 1” cho toàn bộ điểm backend trả về.
+Those two values do not carry the same semantics even though both have type `Score`. Do not apply a blanket rule such as "score must be between 0 and 1" to every backend-returned score.
 
-Trong code ứng dụng, vẫn cần kiểm tra giá trị có hữu hạn và có phù hợp với hợp đồng backend không. Factory value object không thay thế validation nghiệp vụ hoặc việc xác minh metric.
+In application code, still verify that values are finite and conform to the backend contract. A value-object factory does not replace business validation or metric verification.
 
-Ví dụ một lớp biên có thể tự yêu cầu:
+Example of a boundary layer enforcing its own requirement:
 
 ```java
 import java.util.Objects;
 
 static Score finiteScore(double value, ScoringFunction function) {
     if (!Double.isFinite(value)) {
-        throw new IllegalArgumentException("Score phải là số hữu hạn");
+        throw new IllegalArgumentException("Score must be a finite number");
     }
 
     return Score.of(value, Objects.requireNonNull(function));
 }
 ```
 
-Đây là policy của ứng dụng trong ví dụ. Nó không khẳng định mọi backend đều trả cùng miền giá trị.
+This is the application policy in the example. It does not claim every backend returns the same value range.
 
-### 3.3. Score thường là metadata của một lần tìm kiếm
+### 3.3. Score is typically metadata for a single search run
 
-Cùng một tài liệu có thể có điểm khác nhau khi query vector khác nhau. Điểm không nhất thiết là một thuộc tính bền vững của chính entity.
+The same document can have different scores for different query vectors. A score is not necessarily a durable attribute of the entity itself.
 
-Vì vậy, thường nên giữ điểm trong kết quả tìm kiếm hoặc DTO kết quả, thay vì tự lưu đè vào domain mỗi khi đọc. Các dữ liệu như ID, trạng thái, metadata auditing và điểm liên quan có vòng đời khác nhau.
+Therefore, it is usually better to keep scores in search results or result DTOs rather than overwriting the domain entity on every read. Data such as IDs, status, auditing metadata, and relevance scores have different lifecycles.
 
-## 4. ScoringFunction: mô tả phép đo, không phải bộ tính vector tại chỗ
+## 4. ScoringFunction: describes the measure, not an in-place vector calculator
 
-### 4.1. Các factory thường dùng
+### 4.1. Common factories
 
 ```java
 ScoringFunction euclidean = ScoringFunction.euclidean();
@@ -128,23 +128,23 @@ ScoringFunction dotProduct = ScoringFunction.dotProduct();
 ScoringFunction unspecified = ScoringFunction.unspecified();
 ```
 
-Interface cung cấp `getName()` cùng các factory mô tả những lựa chọn phổ biến. API ở mốc 4.0 không có một phương thức như `calculate(vectorA, vectorB)` trên interface này.
+The interface provides `getName()` along with factories describing common options. At the 4.0 milestone, this interface does not expose a method like `calculate(vectorA, vectorB)`.
 
-Tạo `ScoringFunction.cosine()` không thực hiện truy vấn, không sinh embedding và không tính một ma trận độ tương đồng. Backend hoặc adapter thực thi mới chịu trách nhiệm áp dụng phép đo.
+Creating `ScoringFunction.cosine()` does not run a query, generate embeddings, or compute a similarity matrix. The executing backend or adapter is responsible for applying the measure.
 
-Chi tiết interface có trong [ScoringFunction 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/ScoringFunction.java).
+Interface details are in [ScoringFunction 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/ScoringFunction.java).
 
-### 4.2. Các hàm có ngữ nghĩa khác nhau
+### 4.2. Functions have different semantics
 
-| Phép đo toán học gốc | Ý nghĩa | Chiều thường dùng để chọn kết quả tốt hơn |
+| Underlying mathematical measure | Meaning | Typical direction for choosing better results |
 | --- | --- | --- |
-| Euclidean distance | Khoảng cách L2 giữa hai vector | Nhỏ hơn |
-| Cosine similarity | Mức cùng hướng, độc lập với độ lớn khi đã chia theo chuẩn | Lớn hơn |
-| Dot product | Tổng tích từng thành phần, chịu ảnh hưởng của độ lớn | Lớn hơn trong bài toán tối đa hóa inner product |
+| Euclidean distance | L2 distance between two vectors | Smaller |
+| Cosine similarity | Directional alignment, magnitude-independent after norm division | Larger |
+| Dot product | Sum of element-wise products, influenced by magnitude | Larger in maximum inner product search |
 
-Bảng nói về phép đo toán học gốc. Backend có thể trả một score đã biến đổi, chẳng hạn từ distance sang một giá trị tăng khi mức liên quan tăng. Phải kiểm tra ý nghĩa giá trị thực tế, không chỉ nhìn tên cấu hình.
+This table describes the raw mathematical measures. A backend may return a transformed score, such as turning distance into a value that increases as relevance increases. Always verify the actual meaning of returned values rather than looking only at config names.
 
-Ở tag 4.0.0, enum `VectorScoringFunctions` còn có `TAXICAB` và `HAMMING`, ngoài `EUCLIDEAN`, `COSINE` và `DOT_PRODUCT`:
+At tag 4.0.0, the `VectorScoringFunctions` enum also includes `TAXICAB` and `HAMMING`, in addition to `EUCLIDEAN`, `COSINE`, and `DOT_PRODUCT`:
 
 ```java
 import org.springframework.data.domain.VectorScoringFunctions;
@@ -152,33 +152,33 @@ import org.springframework.data.domain.VectorScoringFunctions;
 ScoringFunction hamming = VectorScoringFunctions.HAMMING;
 ```
 
-Sự hiện diện của constant không bảo đảm module lưu trữ hỗ trợ metric đó trong index hoặc query. Xem [VectorScoringFunctions 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/VectorScoringFunctions.java).
+The presence of a constant does not guarantee the storage module supports that metric in its indexes or queries. See [VectorScoringFunctions 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/VectorScoringFunctions.java).
 
-### 4.3. Mô tả hàm không tự thay cấu hình index
+### 4.3. Describing a function does not change index configuration
 
-Một score được gắn nhãn cosine không làm index đang cấu hình Euclidean chuyển sang cosine. Tương tự, viết một implementation `ScoringFunction` có tên mới không tự dạy backend cách thực thi phép đo đó.
+A score labeled cosine does not turn an index configured for Euclidean into cosine. Likewise, writing a `ScoringFunction` implementation with a new name does not teach the backend how to execute that measure.
 
-Cần giữ nhất quán giữa:
+Maintain consistency across:
 
-- Metric mà index hoặc truy vấn thực sự sử dụng.
-- Giá trị backend trả về.
-- Cách adapter diễn giải hoặc chuẩn hóa điểm.
-- Metadata mà service và client nhận được.
+- The metric the index or query actually uses.
+- The value returned by the backend.
+- How the adapter interprets or normalizes scores.
+- The metadata received by services and clients.
 
-Tên hàm giúp mang ngữ cảnh, nhưng không chứa toàn bộ ngữ cảnh tìm kiếm như embedding model, phiên bản index, bộ dữ liệu và chính sách chuẩn hóa.
+A function name helps carry context, yet it does not capture the entire search context such as embedding model, index version, dataset, and normalization policy.
 
-## 5. Similarity: một dạng score đã có ngữ nghĩa chuẩn hóa
+## 5. Similarity: a score subtype with normalized semantics
 
-### 5.1. Miền giá trị và chiều diễn giải
+### 5.1. Value range and interpretation direction
 
-`Similarity` là subclass cuối cùng của `Score`. Ý nghĩa chuẩn của nó là:
+`Similarity` is a final subclass of `Score`. Its standard semantics are:
 
 ```text
-0.0: ít tương đồng nhất trên thang đo được sử dụng
-1.0: tương đồng cao nhất trên thang đo được sử dụng
+0.0: least similar on the active scale
+1.0: most similar on the active scale
 ```
 
-Factory thông thường:
+Standard factory:
 
 ```java
 Similarity similarity = Similarity.of(
@@ -186,43 +186,43 @@ Similarity similarity = Similarity.of(
         ScoringFunction.cosine());
 ```
 
-`Similarity.of(...)` kiểm tra giá trị thuộc khoảng `[0, 1]` ở mốc API của bài. Các giá trị ngoài miền bị từ chối bằng `IllegalArgumentException`. Chi tiết có trong [mã nguồn Similarity 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/Similarity.java).
+`Similarity.of(...)` checks that the value lies in `[0, 1]` at the API milestone covered here. Values outside the range are rejected with `IllegalArgumentException`. Details are in the [Similarity 4.0.0 source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/Similarity.java).
 
-Ví dụ để phân biệt:
+Example to contrast:
 
 ```java
 Score raw = Score.of(-0.2, ScoringFunction.cosine());
 
-// Không phù hợp với factory normalized similarity:
+// Not suitable for the normalized similarity factory:
 // Similarity.of(-0.2, ScoringFunction.cosine());
 ```
 
-Một raw cosine âm có thể hợp lệ về toán học. Nó cần được diễn giải hoặc biến đổi theo hợp đồng phù hợp trước khi dùng dưới dạng normalized similarity.
+A negative raw cosine value can be mathematically valid. It must be interpreted or transformed under an appropriate contract before being used as a normalized similarity.
 
-### 5.2. of không tự thực hiện chuẩn hóa
+### 5.2. `of` does not perform normalization itself
 
-Lời gọi:
+The call:
 
 ```java
 Similarity.of(0.8, ScoringFunction.euclidean());
 ```
 
-nhận một giá trị `0.8` đã được hiểu là normalized similarity gắn với hàm được chỉ định. Nó không nhận distance `0.8` rồi tự tính một công thức để đổi distance sang similarity.
+accepts a value `0.8` already interpreted as a normalized similarity associated with the specified function. It does not take a raw distance of `0.8` and apply a formula to convert distance to similarity.
 
-Tương tự:
+Similarly:
 
 ```java
 Score.of(0.8, ScoringFunction.cosine());
 Similarity.of(0.8, ScoringFunction.cosine());
 ```
 
-có thể mang cùng giá trị số và mô tả hàm nhưng khác cách diễn giải: một giá trị được đóng gói như score, giá trị kia được khai báo là normalized similarity.
+can hold the same numeric value and function descriptor yet differ in interpretation: one is packaged as a score, while the other is declared to be a normalized similarity.
 
-Đừng chuyển raw score thành similarity chỉ bằng cách gọi một constructor/factory khác mà chưa biết backend hoặc adapter định nghĩa thang đo ra sao.
+Do not convert a raw score into a similarity simply by calling a different constructor/factory without knowing how the backend or adapter defines the scale.
 
-### 5.3. raw bỏ validation, không phải bộ chuyển đổi
+### 5.3. `raw` skips validation; it is not a converter
 
-API còn có:
+The API also provides:
 
 ```java
 Similarity trusted = Similarity.raw(
@@ -230,50 +230,50 @@ Similarity trusted = Similarity.raw(
         ScoringFunction.cosine());
 ```
 
-Factory `raw` tạo đối tượng mà không chạy validation miền giá trị như `of`, dành cho dữ liệu đã được nguồn tin cậy bảo đảm. Nó không biến raw distance hoặc raw cosine thành normalized similarity.
+The `raw` factory constructs an instance without running the range validation that `of` performs, intended for data already guaranteed by a trusted source. It does not transform a raw distance or raw cosine into a normalized similarity.
 
-Ở ranh giới nhận giá trị từ client hoặc một nguồn chưa được kiểm tra, nên xác thực rõ tính hữu hạn, miền giá trị và hàm được phép dùng. Không dùng `raw` để né lỗi validation.
+At boundaries accepting values from clients or unverified sources, explicitly validate finiteness, value range, and permitted functions. Do not use `raw` to bypass validation errors.
 
-### 5.4. Chuẩn hóa không đồng nghĩa xác suất
+### 5.4. Normalized does not mean probability
 
-Một similarity `0.9` không tự có nghĩa “90% khả năng tài liệu trả lời đúng”. Đây là giá trị trên một thang tương đồng, không phải xác suất đã được hiệu chuẩn.
+A similarity of `0.9` does not inherently mean "90% chance the document answers correctly". It is a value on a similarity scale, not a calibrated probability.
 
-Hai hệ thống cùng trả `[0, 1]` có thể dùng mô hình embedding, phép biến đổi và phân phối dữ liệu khác nhau. Cùng định dạng giúp xử lý thống nhất, nhưng không tự bảo đảm cùng một giá trị có cùng chất lượng nghiệp vụ.
+Two systems both returning `[0, 1]` can use different embedding models, transformations, and data distributions. Sharing the same format enables uniform handling, but does not guarantee that equal numbers mean equal business quality.
 
-## 6. Ví dụ số: cùng vector nhưng điểm có ý nghĩa khác nhau
+## 6. Numeric example: same vectors, different score meanings
 
-Cho query vector `q = (1, 0)` và bốn ứng viên:
+Given query vector `q = (1, 0)` and four candidates:
 
-| Ứng viên | Vector | Raw cosine similarity | Euclidean distance | Dot product |
+| Candidate | Vector | Raw cosine similarity | Euclidean distance | Dot product |
 | --- | --- | --- | --- | --- |
 | A | `(1, 0)` | `1.0` | `0.0` | `1.0` |
-| B | `(0.8, 0.6)` | `0.8` | Khoảng `0.63246` | `0.8` |
+| B | `(0.8, 0.6)` | `0.8` | Approximately `0.63246` | `0.8` |
 | C | `(-1, 0)` | `-1.0` | `2.0` | `-1.0` |
 | D | `(2, 0)` | `1.0` | `1.0` | `2.0` |
 
-Các con số trong bảng là phép tính toán học minh họa, chưa qua phép biến đổi score riêng của một backend.
+Numbers in the table illustrate the raw mathematical formulas before any backend-specific score transformation.
 
-Ba công thức gốc:
+The three underlying formulas:
 
 ```text
-dot(q, x) = tổng của q[i] * x[i]
+dot(q, x) = sum of q[i] * x[i]
 
 cosine(q, x) = dot(q, x) / (norm(q) * norm(x))
 
-euclidean(q, x) = sqrt(tổng của (q[i] - x[i])^2)
+euclidean(q, x) = sqrt(sum of (q[i] - x[i])^2)
 ```
 
-Cosine yêu cầu hai vector có chuẩn khác 0 để công thức trên xác định.
+Cosine requires both vectors to have non-zero norms for the formula above to be defined.
 
-Ứng viên D cho thấy sự khác biệt:
+Candidate D highlights the differences:
 
-- Nó cùng hướng với query nên cosine bằng 1.
-- Nó khác query về độ lớn nên Euclidean distance bằng 1.
-- Độ lớn của nó làm dot product bằng 2.
+- It points in the same direction as the query, so cosine is 1.
+- It differs from the query in magnitude, so Euclidean distance is 1.
+- Its magnitude makes the dot product equal 2.
 
-Do đó, không chuyển từ metric này sang metric khác mà vẫn giữ nguyên cách hiểu ngưỡng và thứ tự.
+Therefore, do not switch from one metric to another while keeping the same threshold interpretation and ordering assumptions.
 
-Một ví dụ biểu diễn điểm của D:
+An example representing D's scores:
 
 ```java
 Score cosineOfD = Score.of(1.0, ScoringFunction.cosine());
@@ -281,24 +281,24 @@ Score distanceOfD = Score.of(1.0, ScoringFunction.euclidean());
 Score dotProductOfD = Score.of(2.0, ScoringFunction.dotProduct());
 ```
 
-### 6.1. Một công thức chuẩn hóa minh họa
+### 6.1. An illustrative normalization formula
 
-Giả sử ứng dụng tự công bố một quy tắc:
+Suppose an application defines its own rule:
 
 ```text
 normalizedSimilarity = (rawCosine + 1) / 2
 ```
 
-Với quy tắc riêng này:
+Under this custom rule:
 
-| Raw cosine | Normalized similarity của ví dụ |
+| Raw cosine | Example's normalized similarity |
 | --- | --- |
 | `-1.0` | `0.0` |
 | `0.0` | `0.5` |
 | `0.8` | `0.9` |
 | `1.0` | `1.0` |
 
-Code adapter minh họa:
+Illustrative adapter code:
 
 ```java
 static Similarity normalizeCosineForThisApi(double rawCosine) {
@@ -306,7 +306,7 @@ static Similarity normalizeCosineForThisApi(double rawCosine) {
             || rawCosine < -1.0
             || rawCosine > 1.0) {
         throw new IllegalArgumentException(
-                "Raw cosine phải nằm trong [-1, 1]");
+                "Raw cosine must lie in [-1, 1]");
     }
 
     double normalized = (rawCosine + 1.0) / 2.0;
@@ -314,33 +314,33 @@ static Similarity normalizeCosineForThisApi(double rawCosine) {
 }
 ```
 
-Tên phương thức cố tình gắn với hợp đồng của API ví dụ. Đây không phải lời khẳng định rằng Commons hoặc mọi database luôn dùng công thức đó.
+The method name is intentionally tied to the example API's contract. This is not a claim that Commons or every database always uses that formula.
 
-Nếu backend đã trả normalized similarity, áp thêm phép biến đổi có thể làm sai ngưỡng. Nếu backend trả cosine distance thay vì cosine similarity, đầu vào cũng không còn có cùng ý nghĩa với hàm trên.
+If the backend already returns normalized similarity, applying an extra transformation can skew thresholds. If the backend returns cosine distance instead of cosine similarity, the input no longer matches the meaning expected by the function above either.
 
-### 6.2. Ngưỡng không được giữ nguyên một cách máy móc
+### 6.2. Thresholds cannot be carried over mechanically
 
-Theo công thức riêng của ví dụ, yêu cầu:
+Under the example's custom formula, requiring:
 
 ```text
 normalizedSimilarity >= 0.8
 ```
 
-tương ứng:
+corresponds to:
 
 ```text
 rawCosine >= 0.6
 ```
 
-Nó không tương đương `rawCosine >= 0.8`.
+It is not equivalent to `rawCosine >= 0.8`.
 
-Tương tự, nếu một backend dùng bình phương khoảng cách L2, ngưỡng trên distance và squared distance phải được diễn giải khác nhau dù thứ tự có thể giống nhau.
+Similarly, if a backend uses squared L2 distance, thresholds on distance and squared distance must be interpreted differently even though the ordering may match.
 
-Khi đổi index hoặc backend, cần xác nhận phép biến đổi trước khi mang một ngưỡng nghiệp vụ cũ sang hệ thống mới.
+When changing indexes or backends, verify the transformation before carrying an old business threshold into the new system.
 
-## 7. Range, ngưỡng và thứ tự so sánh
+## 7. Ranges, thresholds, and comparison ordering
 
-### 7.1. Tạo range cho raw score
+### 7.1. Creating a range for raw scores
 
 ```java
 import org.springframework.data.domain.Range;
@@ -352,13 +352,13 @@ Range<Score> distanceBand = Score.between(
         Score.of(0.5, euclidean));
 ```
 
-Ở API 4.0, `Score.between(...)` tạo range có hai cận bao gồm. Ví dụ diễn đạt khoảng giá trị từ `0.0` đến `0.5` cho raw distance theo hợp đồng đã chọn.
+In the 4.0 API, `Score.between(...)` creates a range inclusive at both bounds. The example expresses the value interval from `0.0` to `0.5` for raw distance under the chosen contract.
 
-Tạo range không tự chạy tìm kiếm. Module lưu trữ phải có đường query hỗ trợ nhận và diễn giải range tương ứng.
+Creating a range does not run a search. The storage module must have a query path that supports accepting and interpreting the corresponding range.
 
-Trong ứng dụng, hãy kiểm tra hai cận có cùng loại điểm, cùng hàm, đúng thứ tự và cùng ngữ cảnh. Không coi việc tạo được một `Range` là bằng chứng rằng hai score có thể so sánh.
+In the application, verify that both bounds share the same score type, same function, proper order, and same context. Do not treat the ability to create a `Range` as proof that two scores are comparable.
 
-### 7.2. Tạo range cho normalized similarity
+### 7.2. Creating a range for normalized similarity
 
 ```java
 ScoringFunction cosine = ScoringFunction.cosine();
@@ -367,11 +367,11 @@ Range<Similarity> similarityBand =
         Similarity.between(0.8, 1.0, cosine);
 ```
 
-Cận trong ví dụ cũng là cận bao gồm. Nếu backend hỗ trợ normalized threshold, adapter hoặc module phải chuyển nó sang biểu thức native đúng với hàm của query/index.
+Bounds in this example are also inclusive. If the backend supports normalized thresholds, the adapter or module must translate them into the native expression matching the query/index function.
 
-`Similarity` kế thừa `Score`, nhưng generic không có quan hệ tương đương tự động giữa `Range<Similarity>` và `Range<Score>`.
+`Similarity` extends `Score`, yet Java generics do not make `Range<Similarity>` assignable to `Range<Score>`.
 
-Khi một hợp đồng Java cần `Range<Score>`, có thể tạo đúng kiểu range bằng các cận là `Similarity`:
+When a Java contract requires `Range<Score>`, you can construct the right range type using `Similarity` bounds:
 
 ```java
 Similarity minimum = Similarity.of(0.8, cosine);
@@ -380,15 +380,15 @@ Similarity maximum = Similarity.of(1.0, cosine);
 Range<Score> boundsAsScore = Score.between(minimum, maximum);
 ```
 
-Điều này chỉ giải quyết kiểu Java. Khả năng module hiểu những cận normalized similarity vẫn phải được kiểm tra theo API tìm kiếm của module đó.
+This only satisfies the Java type system. Whether the module understands normalized similarity bounds still must be verified against that module's search API.
 
-Các factory range được thể hiện trong mã nguồn [Score](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/Score.java) và [Similarity](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/Similarity.java).
+The range factories are shown in the source for [Score](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/Score.java) and [Similarity](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/Similarity.java).
 
-### 7.3. Chọn comparator có ý nghĩa
+### 7.3. Choosing a meaningful comparator
 
-`Score` ở mốc API này không cung cấp natural ordering qua `Comparable`. Nếu sắp xếp tại ứng dụng, cần comparator và ngữ cảnh rõ ràng.
+At this API milestone, `Score` does not provide a natural ordering via `Comparable`. If sorting in the application, an explicit comparator and context are required.
 
-Ví dụ chỉ gồm raw Euclidean distances của cùng một lần tìm kiếm:
+Example containing only raw Euclidean distances from a single search:
 
 ```java
 import java.util.ArrayList;
@@ -403,9 +403,9 @@ List<Score> distances = new ArrayList<>(List.of(
 distances.sort(Comparator.comparingDouble(Score::getValue));
 ```
 
-Khoảng cách gần nhất đứng trước khi sắp tăng dần.
+The nearest distance comes first when sorted ascending.
 
-Với normalized similarity đã được xác nhận:
+For verified normalized similarities:
 
 ```java
 List<Similarity> similarities = new ArrayList<>(List.of(
@@ -418,21 +418,21 @@ similarities.sort(
                 (Similarity value) -> value.getValue()).reversed());
 ```
 
-Không trộn vào cùng danh sách so sánh một raw distance, một raw cosine và một normalized similarity rồi chỉ sắp theo `getValue()`.
+Do not mix a raw distance, a raw cosine, and a normalized similarity into the same list and sort solely by `getValue()`.
 
-Ngay cả khi hai giá trị cùng mô tả hàm cosine, một bên là raw score và một bên là normalized similarity vẫn có thể khác thang đo. Cần xem cả loại điểm và chính sách chuẩn hóa.
+Even when two values both describe the cosine function, one being a raw score and the other a normalized similarity can still differ in scale. Both score type and normalization policy must be checked.
 
-### 7.4. Top-k khác với ngưỡng
+### 7.4. Top-k differs from a threshold
 
-Top-k giới hạn số kết quả; ngưỡng quyết định kết quả nào đủ điều kiện. Một truy vấn lấy tối đa 10 kết quả với ngưỡng similarity tối thiểu có thể trả ít hơn 10.
+Top-k caps the number of results; a threshold determines which results qualify. A query requesting at most 10 results with a minimum similarity threshold can return fewer than 10.
 
-Ở các hệ thống tìm kiếm gần đúng, chất lượng tập ứng viên còn phụ thuộc index và các tham số tìm kiếm. Không xem ngưỡng hoặc giới hạn số lượng là lời hứa tìm được mọi tài liệu đáp ứng điều kiện trên toàn bộ dữ liệu.
+In approximate search systems, candidate set quality also depends on index structure and search parameters. Do not treat a threshold or count limit as a guarantee of finding every qualifying document across the entire dataset.
 
-## 8. Giữ Score cùng từng kết quả tìm kiếm
+## 8. Keeping Score with each search result
 
-Commons 4.0 có `SearchResult<T>` để giữ nội dung cùng score của chính kết quả đó.
+Commons 4.0 provides `SearchResult<T>` to hold content alongside that exact result's score.
 
-Ví dụ nhỏ, chưa truy vấn database:
+Small example without querying a database:
 
 ```java
 package example.search;
@@ -461,40 +461,40 @@ public class ScoreExample {
 }
 ```
 
-Các giá trị là dữ liệu minh họa. Code không suy ra `0.9` từ `0.8`; ứng dụng phải có một chính sách chuẩn hóa hợp lệ nếu muốn liên hệ hai giá trị đó.
+The values are illustrative data. The code does not derive `0.9` from `0.8`; the application must have a valid normalization policy if those two values are related.
 
-Ở tag 4.0.0, constructor `SearchResult(content, Score)` giữ đối tượng score được cung cấp. Constructor nhận `double` tạo score không chỉ định hàm. Nếu đã biết hàm hoặc loại normalized similarity, truyền đối tượng tương ứng sẽ giữ được ngữ cảnh tốt hơn. Xem [SearchResult 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/SearchResult.java).
+At tag 4.0.0, the `SearchResult(content, Score)` constructor retains the supplied score object. The `double` constructor creates a score with an unspecified function. When the function or normalized similarity type is known, passing the corresponding object preserves better context. See [SearchResult 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/domain/SearchResult.java).
 
-Trong một luồng repository thực tế:
+In a real repository flow:
 
 ```text
-Query vector và bộ lọc nghiệp vụ
+Query vector and business filters
         |
         v
-Module lưu trữ chọn hoặc xác định metric
+Storage module selects or identifies metric
         |
         v
-Backend thực thi vector search
+Backend executes vector search
         |
         v
-Adapter đọc native score và metadata
+Adapter reads native score and metadata
         |
         v
-Score hoặc Similarity gắn với từng SearchResult<T>
+Score or Similarity attached to each SearchResult<T>
         |
         v
-Service áp dụng hợp đồng nghiệp vụ và tạo response
+Service applies business contract and builds response
 ```
 
-Khi dùng query khai báo hoặc API riêng của module, cần biết score có được backend trả về hay không, hàm nào đã dùng và adapter có thực hiện chuẩn hóa không.
+When using declarative queries or module-specific APIs, verify whether the backend returns a score, which function was used, and whether the adapter performs normalization.
 
-Sự có mặt của class trong Commons không tự làm một derived query bất kỳ trở thành vector search. Keyword, tham số đặc biệt, index và kiểu trả về cần tuân theo khả năng của module; xem [tổng quan vector search của Spring Data](https://docs.spring.io/spring-data/commons/reference/repositories/vector-search.html).
+The presence of classes in Commons does not turn an arbitrary derived query into vector search. Keywords, special parameters, indexes, and return types must follow module capabilities; see the [Spring Data Vector Search overview](https://docs.spring.io/spring-data/commons/reference/repositories/vector-search.html).
 
-CRUD, derived queries truyền thống, phân trang, projection, Query by Example và auditing vẫn có vai trò riêng. Đưa thêm score vào kết quả không tự cấu hình những chức năng đó hoặc làm chúng có cùng khả năng trên mọi store.
+CRUD, traditional derived queries, pagination, projections, Query by Example, and auditing still retain their own roles. Adding scores to results does not automatically configure those features or give them uniform capabilities across all stores.
 
-## 9. Hợp đồng dữ liệu khi đưa score ra ngoài
+## 9. Data contract when exposing scores externally
 
-Nếu response chỉ có:
+If a response contains only:
 
 ```json
 {
@@ -502,9 +502,9 @@ Nếu response chỉ có:
 }
 ```
 
-client có thể không biết nên sắp tăng hay giảm, giá trị đã chuẩn hóa chưa hoặc ngưỡng nào có ý nghĩa.
+clients may not know whether to sort ascending or descending, whether the value is normalized, or which thresholds are meaningful.
 
-Ứng dụng có thể dùng DTO rõ ràng hơn:
+The application can use a clearer DTO:
 
 ```java
 public record ScoreView(
@@ -515,7 +515,7 @@ public record ScoreView(
 }
 ```
 
-Ví dụ DTO cho normalized similarity:
+Example DTO for normalized similarity:
 
 ```java
 ScoreView scoreView = new ScoreView(
@@ -525,9 +525,9 @@ ScoreView scoreView = new ScoreView(
         "higher-is-better");
 ```
 
-`similarity` trong đoạn này là đối tượng `Similarity` đã được adapter xác nhận đúng ngữ nghĩa.
+`similarity` in this snippet is a `Similarity` object whose semantics have been verified by the adapter.
 
-Một response minh họa:
+An illustrative response:
 
 ```json
 {
@@ -542,17 +542,17 @@ Một response minh họa:
 }
 ```
 
-`COSINE` là tên của enum ở mốc phiên bản đang minh họa. Nếu tên hàm là một phần hợp đồng công khai cần ổn định lâu dài, ứng dụng có thể ánh xạ tên SDK sang tên do API quản lý.
+`COSINE` is the enum constant name at the version milestone illustrated here. If function names are part of a public contract requiring long-term stability, the application can map SDK names to API-managed names.
 
-Với raw score, chiều diễn giải nên đến từ hợp đồng adapter/backend. Không luôn đặt `higher-is-better` chỉ vì field có tên `score`.
+For raw scores, the interpretation direction should come from the adapter/backend contract. Do not always set `higher-is-better` simply because a field is named `score`.
 
-Trong nội bộ, có thể cần giữ thêm embedding model, phiên bản index hoặc phiên bản chuẩn hóa để phục vụ đánh giá. Hai query khác ngữ cảnh không nên được trộn điểm rồi xếp hạng chỉ dựa vào cùng khoảng số.
+Internally, you may also need to retain the embedding model, index version, or normalization version for evaluation. Scores from two queries with different contexts should not be mixed and ranked merely because they share a numeric range.
 
-Khi ngữ nghĩa score thay đổi, hãy xem đó là thay đổi hợp đồng dữ liệu, dù field `value` vẫn có kiểu `double`.
+When score semantics change, treat it as a data contract change even though the `value` field still has type `double`.
 
-## 10. Dự án chưa dùng Commons 4.0
+## 10. Projects not yet on Commons 4.0
 
-Nếu dự án còn ở Commons 3.x, có thể tạo abstraction của ứng dụng để giữ ngữ nghĩa thay vì thay score bằng một `double` không ngữ cảnh:
+If a project is still on Commons 3.x, you can create an application abstraction to preserve semantics instead of replacing scores with an uncontextualized `double`:
 
 ```java
 package example.search;
@@ -565,66 +565,66 @@ public record RelevanceValue(
 }
 ```
 
-Đây là kiểu của ứng dụng, không phải một bản cài đặt thay thế đặt vào package của Spring Data.
+This is an application type, not a replacement implementation placed in Spring Data's package.
 
-Adapter của từng backend chịu trách nhiệm:
+Each backend adapter is responsible for:
 
-1. Đọc điểm theo API mà module hiện tại hỗ trợ.
-2. Xác định đó là distance, similarity hay giá trị đã biến đổi.
-3. Kiểm tra tính hợp lệ theo hợp đồng.
-4. Giữ thông tin cần thiết trong kiểu nội bộ hoặc response DTO.
+1. Reading the score via the API supported by the current module.
+2. Identifying whether it is a distance, similarity, or transformed value.
+3. Validating compliance with the contract.
+4. Retaining required metadata in the internal type or response DTO.
 
-Khi nâng nền tảng sang dòng có API mới, có thể ánh xạ abstraction cũ sang `Score` hoặc `Similarity` tại biên adapter. Không đổi tên kiểu rồi giả định ngữ nghĩa cũng đã được chuyển đổi.
+When upgrading the platform to a release line with the new APIs, you can map the legacy abstraction to `Score` or `Similarity` at the adapter boundary. Do not rename the type and assume semantics have also been converted.
 
-Một kế hoạch nâng cấp cần kiểm tra đồng thời Commons, module lưu trữ, driver, backend và index. Có API `Score` mới không chứng minh query hoặc cấu hình index cũ đã được nâng cấp tương thích.
+An upgrade plan must check Commons, the storage module, driver, backend, and indexes together. Having the new `Score` API does not prove old queries or index configurations have been compatibly upgraded.
 
-## 11. Thực hành xác minh ngữ nghĩa
+## 11. Practice verifying semantics
 
-### 11.1. Quan sát các trường hợp cơ bản
+### 11.1. Observing fundamental cases
 
-| Thao tác hoặc tình huống | Điều cần xác minh |
+| Operation or scenario | What to verify |
 | --- | --- |
-| `Score.of(0.8)` | Hàm là unspecified; không tự chọn metric |
-| `Score.of(-0.2, cosine)` | Raw score có thể mang giá trị âm theo metric phù hợp |
-| `Similarity.of(0.0, cosine)` và `of(1.0, cosine)` | Hai biên của normalized similarity |
-| `Similarity.of(-0.01, cosine)` | Factory thông thường từ chối giá trị ngoài miền |
-| `Similarity.of(1.01, cosine)` | Không được coi là normalized similarity hợp lệ |
-| Giá trị `NaN` hoặc vô hạn ở biên ứng dụng | Policy số hữu hạn được thực thi |
-| `Similarity.raw(...)` | Hiểu rõ bước validation bị bỏ qua; không dùng như normalization |
-| Range có cận dưới lớn hơn cận trên | Ứng dụng phải có chính sách validation rõ |
-| Điểm dùng hàm khác nhau | Không được xếp hạng chung khi chưa có quy tắc so sánh |
+| `Score.of(0.8)` | Function is unspecified; does not auto-select a metric |
+| `Score.of(-0.2, cosine)` | Raw score can be negative under the right metric |
+| `Similarity.of(0.0, cosine)` and `of(1.0, cosine)` | Both endpoints of normalized similarity |
+| `Similarity.of(-0.01, cosine)` | Standard factory rejects out-of-range values |
+| `Similarity.of(1.01, cosine)` | Not accepted as a valid normalized similarity |
+| `NaN` or infinite value at application boundary | Finite-number policy is enforced |
+| `Similarity.raw(...)` | Understand validation is skipped; do not use as normalization |
+| Range with lower bound exceeding upper bound | Application has an explicit validation policy |
+| Scores using different functions | Not ranked together without a defined comparison rule |
 
-Trong phép kiểm tra giá trị tính toán, dùng sai số phù hợp với số thực thay vì phụ thuộc vào so sánh chuỗi hoặc đòi mọi phép tính dấu phẩy động bằng tuyệt đối.
+When testing computed values, use an appropriate floating-point tolerance rather than relying on string comparisons or requiring exact floating-point equality everywhere.
 
-### 11.2. Kiểm tra cùng module và backend thực tế
+### 11.2. Testing with the actual module and backend
 
-Với một truy vấn tìm kiếm đã hoạt động, cần xác nhận:
+For an active search query, verify:
 
-- Metric của index hoặc query trùng với ngữ cảnh adapter công bố.
-- Điểm trả về là raw score hay normalized similarity.
-- Ngưỡng được dịch theo đúng chiều và đúng công thức.
-- Thứ tự kết quả theo độ liên quan đúng với hợp đồng.
-- Bộ lọc tenant và điều kiện nghiệp vụ không bị bỏ khi tìm theo vector.
-- Phiên bản embedding model và số chiều vector phù hợp với index.
-- DTO kết quả vẫn giữ đúng nội dung và score tương ứng.
+- The index or query metric matches the context declared by the adapter.
+- Whether returned scores are raw scores or normalized similarities.
+- Thresholds are translated in the right direction and with the right formula.
+- Relevance ordering matches the contract.
+- Tenant filters and business conditions are not bypassed during vector search.
+- Embedding model version and vector dimensions match the index.
+- Result DTOs keep content paired with their corresponding scores.
 
-Một phép kiểm tra chỉ tạo `Score.of(...)` trong bộ nhớ không chứng minh backend hỗ trợ metric hoặc thực thi ngưỡng đúng.
+A test that merely calls `Score.of(...)` in memory does not prove the backend supports the metric or enforces thresholds accurately.
 
-Không chọn một ngưỡng như `0.8` chỉ vì nó trông quen thuộc. Cần đánh giá trên dữ liệu đại diện và giữ lại ngữ cảnh để biết khi nào ngưỡng cần hiệu chỉnh lại.
+Do not pick a threshold like `0.8` merely because it looks familiar. Evaluate it against representative data and retain context so you know when the threshold needs recalibration.
 
-## 12. Lỗi thường gặp
+## 12. Common mistakes
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to investigate | Resolution |
 | --- | --- | --- |
-| Không import được các kiểu trong bài | Commons thực tế chưa đến mốc 4.0 hoặc dùng sai package | Kiểm tra dependency được resolve và API đúng phiên bản |
-| Cho rằng tạo ScoringFunction sẽ tính điểm | Nhầm mô tả metric với engine tính toán | Dùng backend hoặc thuật toán tính toán phù hợp |
-| Kết quả xa hơn lại đứng trước | Sắp sai chiều của raw distance | Xác định ngữ nghĩa native score trước khi chọn comparator |
-| Similarity từ chối raw cosine âm | Đưa giá trị chưa chuẩn hóa vào factory normalized | Áp dụng phép biến đổi đúng hợp đồng hoặc giữ raw Score |
-| Dùng raw để bỏ lỗi validation | Nhầm factory tin cậy với bước chuyển thang điểm | Kiểm tra nguồn và ngữ nghĩa, không bỏ validation để ép dữ liệu |
-| Đổi metric nhưng giữ nguyên ngưỡng | Thang đo và chiều diễn giải đã thay đổi | Hiệu chỉnh và kiểm tra threshold theo metric mới |
-| Ghép điểm từ nhiều model rồi sort | Cùng miền số nhưng chưa được hiệu chuẩn chung | Giữ ngữ cảnh và thiết kế quy tắc kết hợp rõ ràng |
-| Thấy constant nhưng backend từ chối | Commons mô tả được hàm mà module/index chưa hỗ trợ | Kiểm tra khả năng thực tế của module và backend |
-| Client hiểu 0.9 là xác suất 90% | Hợp đồng response thiếu ngữ nghĩa | Công bố representation và ý nghĩa nghiệp vụ rõ |
-| API mới biên dịch nhưng query không chạy | Mới cập nhật value type, chưa có tích hợp vector search phù hợp | Kiểm tra toàn bộ nền tảng, adapter và index |
+| Cannot import types from this article | Commons is actually pre-4.0 or wrong package used | Check resolved dependencies and version-matching APIs |
+| Assuming creating ScoringFunction computes scores | Confused metric descriptor with computation engine | Use a suitable backend or computation algorithm |
+| Farther results appear first | Sorted raw distance in the wrong direction | Identify native score semantics before choosing a comparator |
+| Similarity rejects negative raw cosine | Passed unnormalized value into normalized factory | Apply contract-compliant transformation or keep raw Score |
+| Using raw to bypass validation errors | Confused trusted factory with scale conversion | Validate source and semantics; do not skip validation to force data |
+| Changed metric while keeping old threshold | Scale and interpretation direction changed | Recalibrate and test thresholds for the new metric |
+| Merging and sorting scores from multiple models | Same numeric range without shared calibration | Preserve context and design explicit fusion rules |
+| Constant exists, yet backend rejects it | Commons can describe a function the module/index does not support | Check actual module and backend capabilities |
+| Client interprets 0.9 as 90% probability | Response contract lacks semantics | Document representation and business meaning clearly |
+| New API compiles, yet query fails to run | Updated only value types without compatible vector search integration | Inspect the full stack, adapter, and indexes |
 
-Khi sử dụng một điểm tìm kiếm, hãy xác định phiên bản API, hàm chấm điểm, loại giá trị, chiều “tốt hơn” và nơi thực hiện chuẩn hóa. Những thông tin đó giúp `Score`, `Similarity` và `ScoringFunction` phục vụ đúng vai trò dùng chung mà vẫn tôn trọng khả năng của từng kho dữ liệu.
+When using a search score, identify the API version, scoring function, value kind, "better" direction, and where normalization occurs. Those details allow `Score`, `Similarity`, and `ScoringFunction` to fulfill their shared role while respecting each data store's capabilities.

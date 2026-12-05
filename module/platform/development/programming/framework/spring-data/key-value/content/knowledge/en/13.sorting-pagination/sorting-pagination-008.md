@@ -1,41 +1,41 @@
-# Phân biệt tổng số phần tử, kích thước trang và số trang
+# Distinguishing Total Elements, Page Size, and Page Count
 
-Khi phân trang trong Spring Data, ba con số thường bị nhầm lẫn là **tổng số phần tử**, **kích thước trang** và **tổng số trang**. Chúng trả lời ba câu hỏi khác nhau:
+When paginating in Spring Data, three numbers are frequently confused: **total elements**, **page size**, and **total pages**. They answer three different questions:
 
-- **Tổng số phần tử** cho biết có bao nhiêu bản ghi thỏa điều kiện truy vấn.
-- **Kích thước trang** cho biết mỗi trang được yêu cầu chứa tối đa bao nhiêu bản ghi.
-- **Tổng số trang** cho biết cần bao nhiêu trang để chứa toàn bộ kết quả với kích thước đã chọn.
+- **Total elements** tells you how many records match the query criteria.
+- **Page size** tells you the maximum number of records requested per page.
+- **Total pages** tells you how many pages are needed to hold all results at the selected page size.
 
-Spring Data biểu diễn yêu cầu phân trang bằng `Pageable` và kết quả bằng `Page<T>`. Repository có thể nhận `Pageable` để đọc một phần dữ liệu, rồi trả `Page` chứa nội dung hiện tại cùng metadata về tập kết quả.
+Spring Data represents a pagination request using `Pageable` and the result using `Page<T>`. A repository can accept `Pageable` to read a slice of data and return a `Page` containing the current content along with metadata about the result set.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `totalElements`, `pageSize`, `totalPages` và số phần tử thực tế của trang.
-- Tính số trang từ tổng số phần tử và kích thước trang.
-- Tạo yêu cầu phân trang bằng `PageRequest`.
-- Đọc metadata từ `Page<T>`.
-- Kết hợp sắp xếp với phân trang để có thứ tự kết quả ổn định.
-- Nhận biết ảnh hưởng của trang cuối, trang rỗng và dữ liệu thay đổi.
-- Hiểu chi phí phân trang khi dùng MapKeyValueAdapter.
+- Distinguish `totalElements`, `pageSize`, `totalPages`, and the actual element count on a page.
+- Calculate total pages from total elements and page size.
+- Create pagination requests using `PageRequest`.
+- Read metadata from `Page<T>`.
+- Combine sorting with pagination for stable result ordering.
+- Recognize the impact of the last page, empty pages, and changing data.
+- Understand pagination cost when using MapKeyValueAdapter.
 
-## 1. Bốn con số cần phân biệt
+## 1. Four Numbers to Distinguish
 
-Giả sử truy vấn tìm được **47 sản phẩm** và ứng dụng yêu cầu mỗi trang có tối đa **10 sản phẩm**.
+Suppose a query finds **47 products** and the application requests at most **10 products** per page.
 
-| Khái niệm | Giá trị ví dụ | Ý nghĩa |
+| Concept | Example Value | Meaning |
 |---|---:|---|
-| Tổng số phần tử (`totalElements`) | 47 | Tổng số sản phẩm thỏa điều kiện |
-| Kích thước trang (`pageSize`) | 10 | Số sản phẩm tối đa được yêu cầu trên một trang |
-| Tổng số trang (`totalPages`) | 5 | Số trang cần để hiển thị đủ 47 sản phẩm |
-| Số phần tử trang hiện tại (`numberOfElements`) | 10 hoặc 7 | Số sản phẩm thực tế được trả về trong trang đang xem |
+| Total elements (`totalElements`) | 47 | Total number of products matching the criteria |
+| Page size (`pageSize`) | 10 | Maximum number of products requested per page |
+| Total pages (`totalPages`) | 5 | Number of pages needed to display all 47 products |
+| Current page elements (`numberOfElements`) | 10 or 7 | Actual number of products returned on the viewed page |
 
-Kích thước trang là giới hạn yêu cầu, không phải số phần tử luôn có trong mọi trang. Bốn trang đầu trong ví dụ có thể có 10 sản phẩm; trang cuối chỉ còn 7.
+Page size is a requested limit, not a guarantee of how many elements appear on every page. The first four pages in the example can have 10 products; the last page only has 7 left.
 
-### Công thức tính tổng số trang
+### Formula for Total Pages
 
-Với kích thước trang lớn hơn 0:
+With a page size greater than 0:
 
 \[
 \text{totalPages} =
@@ -44,29 +44,29 @@ Với kích thước trang lớn hơn 0:
 \right\rceil
 \]
 
-Ví dụ:
+Example:
 
 \[
 \left\lceil \frac{47}{10} \right\rceil = 5
 \]
 
-Nếu tổng số phần tử chia hết cho kích thước trang, không cần thêm trang dư:
+If total elements divide evenly by page size, no remainder page is needed:
 
 \[
 \left\lceil \frac{50}{10} \right\rceil = 5
 \]
 
-Nếu không có phần tử phù hợp, tổng số trang là 0:
+If there are no matching elements, total pages is 0:
 
 \[
 \left\lceil \frac{0}{10} \right\rceil = 0
 \]
 
-Trong ứng dụng, hãy để Spring Data cung cấp `getTotalPages()` thay vì tự tính lại khi đã có đối tượng Page.
+In applications, let Spring Data provide `getTotalPages()` rather than recomputing it manually once you already have a Page object.
 
-## 2. PageRequest và Pageable
+## 2. PageRequest and Pageable
 
-`Pageable` mô tả yêu cầu đọc một trang. `PageRequest` là một implementation phổ biến để tạo yêu cầu đó.
+`Pageable` describes a request to read a page. `PageRequest` is a common implementation for creating that request.
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -75,34 +75,34 @@ import org.springframework.data.domain.Pageable;
 Pageable pageable = PageRequest.of(0, 10);
 ~~~
 
-Hai tham số lần lượt là:
+The two parameters are respectively:
 
-1. Page index: vị trí trang, bắt đầu từ **0**.
-2. Page size: số phần tử tối đa được yêu cầu trong trang.
+1. Page index: page position, starting from **0**.
+2. Page size: maximum number of elements requested in the page.
 
-Do đó:
+Therefore:
 
-- `PageRequest.of(0, 10)`: trang đầu tiên, tối đa 10 phần tử.
-- `PageRequest.of(1, 10)`: trang thứ hai, tối đa 10 phần tử.
-- `PageRequest.of(2, 10)`: trang thứ ba, tối đa 10 phần tử.
+- `PageRequest.of(0, 10)`: first page, up to 10 elements.
+- `PageRequest.of(1, 10)`: second page, up to 10 elements.
+- `PageRequest.of(2, 10)`: third page, up to 10 elements.
 
-Page index bắt đầu từ 0, còn cách đánh số trang hiển thị cho người dùng thường bắt đầu từ 1. Nếu API nhận `page=1` để chỉ trang đầu tiên, controller cần chuyển về index 0 trước khi tạo PageRequest.
+Page indexes start at 0, whereas page numbers shown to users typically start at 1. If an API receives `page=1` to mean the first page, the controller must convert it to index 0 before creating a PageRequest.
 
-### Offset của một trang
+### Offset of a Page
 
-Với phân trang theo offset, vị trí bắt đầu được tính bằng:
+With offset-based pagination, the starting position is calculated by:
 
 \[
 \text{offset} = \text{pageNumber} \times \text{pageSize}
 \]
 
-Ví dụ `PageRequest.of(2, 10)` có offset bằng 20, nghĩa là yêu cầu bắt đầu từ phần tử thứ 21 trong thứ tự kết quả (nếu đếm vị trí từ 1).
+For example, `PageRequest.of(2, 10)` has an offset of 20, meaning it requests starting from the 21st element in the result order (when counting positions from 1).
 
-Không nên tự truyền offset như page index. PageRequest nhận số trang, sau đó cung cấp offset tương ứng qua `getOffset()`.
+Do not pass an offset as a page index. PageRequest takes the page number and then provides the corresponding offset via `getOffset()`.
 
-## 3. Đọc metadata từ Page
+## 3. Reading Metadata from Page
 
-Repository có thể trả về `Page<Product>`:
+A repository can return `Page<Product>`:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -118,23 +118,23 @@ Pageable pageable = PageRequest.of(0, 10);
 Page<Product> page = products.findAll(pageable);
 ~~~
 
-Các phương thức metadata quan trọng:
+Key metadata methods:
 
-| Phương thức | Kiểu trả về | Ý nghĩa |
+| Method | Return Type | Meaning |
 |---|---|---|
-| `getTotalElements()` | `long` | Tổng số phần tử phù hợp với truy vấn |
-| `getSize()` | `int` | Kích thước trang được yêu cầu |
-| `getTotalPages()` | `int` | Tổng số trang |
-| `getNumber()` | `int` | Index trang hiện tại, bắt đầu từ 0 |
-| `getNumberOfElements()` | `int` | Số phần tử thực tế trong trang hiện tại |
-| `getContent()` | `List<T>` | Nội dung của trang hiện tại |
-| `getOffset()` | `long` | Offset của trang hiện tại |
-| `hasNext()` | `boolean` | Có trang tiếp theo hay không |
-| `hasPrevious()` | `boolean` | Có trang trước hay không |
-| `isFirst()` | `boolean` | Có phải trang đầu không |
-| `isLast()` | `boolean` | Có phải trang cuối không |
+| `getTotalElements()` | `long` | Total number of elements matching the query |
+| `getSize()` | `int` | Requested page size |
+| `getTotalPages()` | `int` | Total number of pages |
+| `getNumber()` | `int` | Current page index, starting from 0 |
+| `getNumberOfElements()` | `int` | Actual number of elements on the current page |
+| `getContent()` | `List<T>` | Content of the current page |
+| `getOffset()` | `long` | Offset of the current page |
+| `hasNext()` | `boolean` | Whether a next page exists |
+| `hasPrevious()` | `boolean` | Whether a previous page exists |
+| `isFirst()` | `boolean` | Whether this is the first page |
+| `isLast()` | `boolean` | Whether this is the last page |
 
-Ví dụ đọc các giá trị:
+Example reading the values:
 
 ~~~java
 long totalElements = page.getTotalElements();
@@ -146,15 +146,15 @@ int currentElementCount = page.getNumberOfElements();
 List<Product> content = page.getContent();
 ~~~
 
-Không nhầm `getSize()` với `getNumberOfElements()`. Một trang cuối có thể có kích thước yêu cầu là 10 nhưng chỉ chứa 7 phần tử.
+Do not confuse `getSize()` with `getNumberOfElements()`. A last page can have a requested size of 10 while containing only 7 elements.
 
-## 4. Minh họa 47 phần tử với page size 10
+## 4. Illustrating 47 Elements with Page Size 10
 
-Giả sử dữ liệu sau khi lọc và sắp xếp có 47 sản phẩm. Khi chia thành các trang kích thước 10:
+Suppose after filtering and sorting there are 47 products. When divided into pages of size 10:
 
-Mỗi ô dưới đây biểu diễn một phần tử. Trang cuối chỉ còn 7 phần tử.
+Each row below represents a page. The last page only has 7 elements left.
 
-| Trang | Page index | Vị trí phần tử | Số phần tử thực tế |
+| Page | Page index | Element positions | Actual elements |
 |---:|---:|---:|---:|
 | 1 | 0 | 1–10 | 10 |
 | 2 | 1 | 11–20 | 10 |
@@ -162,21 +162,21 @@ Mỗi ô dưới đây biểu diễn một phần tử. Trang cuối chỉ còn 
 | 4 | 3 | 31–40 | 10 |
 | 5 | 4 | 41–47 | 7 |
 
-Tổng cộng: **47 phần tử**, **5 trang**, kích thước trang yêu cầu là **10**.
+In total: **47 elements**, **5 pages**, requested page size is **10**.
 
-Ở trang cuối:
+On the last page:
 
-- `getSize()` trả về 10.
-- `getNumberOfElements()` trả về 7.
-- `getTotalElements()` trả về 47.
-- `getTotalPages()` trả về 5.
-- `isLast()` trả về true.
+- `getSize()` returns 10.
+- `getNumberOfElements()` returns 7.
+- `getTotalElements()` returns 47.
+- `getTotalPages()` returns 5.
+- `isLast()` returns true.
 
-Đây là ví dụ quan trọng để hiểu page size là giới hạn yêu cầu, còn số phần tử thực tế phụ thuộc dữ liệu còn lại.
+This is an important example for understanding that page size is a requested upper bound, while actual element count depends on remaining data.
 
-## 5. Tính toán kết quả trong các trường hợp khác nhau
+## 5. Calculating Results in Various Cases
 
-| Tổng phần tử | Page size | Tổng số trang | Số phần tử trang cuối |
+| Total elements | Page size | Total pages | Last page elements |
 |---:|---:|---:|---:|
 | 0 | 10 | 0 | 0 |
 | 7 | 10 | 1 | 7 |
@@ -187,7 +187,7 @@ Tổng cộng: **47 phần tử**, **5 trang**, kích thước trang yêu cầu 
 | 47 | 10 | 5 | 7 |
 | 100 | 25 | 4 | 25 |
 
-Công thức số phần tử trang cuối khi tổng số phần tử lớn hơn 0:
+Formula for last page element count when total elements is greater than 0:
 
 \[
 \text{lastPageElements} =
@@ -196,17 +196,17 @@ Công thức số phần tử trang cuối khi tổng số phần tử lớn hơ
 (\text{totalPages}-1)\times\text{pageSize}
 \]
 
-Ví dụ với 47 phần tử và page size 10:
+Example with 47 elements and page size 10:
 
 \[
 47 - (5-1)\times 10 = 7
 \]
 
-Nếu tổng phần tử chia hết cho page size, trang cuối có đủ phần tử theo kích thước yêu cầu.
+If total elements divide evenly by page size, the last page has the full requested count of elements.
 
-## 6. Kết hợp Sort với Pageable
+## 6. Combining Sort with Pageable
 
-Phân trang thường cần thứ tự rõ ràng để các phần tử không thay đổi vị trí tùy ý giữa các lần đọc. Có thể truyền Sort khi tạo PageRequest:
+Pagination generally needs an explicit order so elements do not arbitrarily shift positions across reads. You can pass Sort when creating PageRequest:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -224,13 +224,13 @@ Pageable pageable = PageRequest.of(0, 10, sort);
 Page<Product> page = products.findAll(pageable);
 ~~~
 
-Ví dụ sắp xếp theo tên tăng dần, sau đó theo ID tăng dần.
+This example sorts by name ascending, then by ID ascending.
 
-### Vì sao nên có tiêu chí phụ?
+### Why Include a Secondary Criterion?
 
-Nếu nhiều sản phẩm có cùng tên, chỉ sắp xếp theo `name` có thể tạo ra thứ tự không xác định giữa các sản phẩm bằng nhau. Khi chuyển sang trang tiếp theo, dữ liệu có thể bị lặp hoặc bỏ sót nếu thứ tự giữa các lần truy vấn thay đổi.
+If multiple products share the same name, sorting only by `name` can produce an undefined order among equal products. When moving to the next page, data can be duplicated or skipped if order changes between queries.
 
-Thêm một tiêu chí phụ duy nhất như ID giúp tạo thứ tự xác định hơn:
+Adding a unique secondary criterion like ID produces a more deterministic order:
 
 ~~~java
 Sort sort = Sort.by(
@@ -239,22 +239,22 @@ Sort sort = Sort.by(
 );
 ~~~
 
-ID cần có giá trị và duy nhất trong phạm vi dữ liệu đang truy vấn. Cách sắp xếp này giúp phân trang offset ổn định hơn khi dữ liệu không thay đổi.
+The ID must be present and unique within the queried data scope. This sorting approach makes offset pagination more stable when data does not change.
 
-### Thứ tự xử lý
+### Processing Order
 
-Về mặt logic, truy vấn phân trang thường gồm các bước:
+Logically, a paginated query generally consists of these steps:
 
-1. Áp dụng điều kiện lọc để xác định tập phần tử phù hợp.
-2. Sắp xếp tập kết quả theo Sort.
-3. Chọn đoạn dữ liệu tương ứng với page index và page size.
-4. Tạo Page chứa nội dung cùng metadata.
+1. Apply filter criteria to determine the matching element set.
+2. Sort the result set according to Sort.
+3. Select the data slice corresponding to page index and page size.
+4. Build the Page containing content and metadata.
 
-Sort không làm thay đổi tổng số phần tử phù hợp; nó chỉ thay đổi thứ tự. Page size quyết định lượng nội dung lấy ra mỗi lần.
+Sort does not alter the total number of matching elements; it only changes order. Page size determines how much content is retrieved each time.
 
-## 7. Phân trang cho truy vấn có điều kiện
+## 7. Paginating Conditional Queries
 
-Nếu repository có phương thức tìm theo trạng thái, có thể thêm tham số Pageable và trả về Page:
+If a repository has a method finding by status, you can add a Pageable parameter and return Page:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -268,7 +268,7 @@ public interface ProductRepository
 }
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~java
 Pageable pageable = PageRequest.of(
@@ -281,79 +281,79 @@ Page<Product> activeProducts =
     products.findByStatus("ACTIVE", pageable);
 ~~~
 
-Trong ví dụ này, `totalElements` là tổng số sản phẩm có status ACTIVE, không phải tổng số sản phẩm trong mọi trạng thái. Bộ lọc được áp dụng trước khi phân trang.
+In this example, `totalElements` is the total number of products with status ACTIVE, not the total number of products across all statuses. Filtering is applied before pagination.
 
-Nếu có 47 sản phẩm trong kho nhưng chỉ 23 sản phẩm ACTIVE, với page size 10 thì:
+If there are 47 products in stock but only 23 are ACTIVE, with page size 10 then:
 
 \[
 \text{totalPages} = \left\lceil \frac{23}{10} \right\rceil = 3
 \]
 
-Metadata Page mô tả tập kết quả của truy vấn sau khi lọc.
+Page metadata describes the query's result set after filtering.
 
-## 8. Trang rỗng và page index vượt phạm vi
+## 8. Empty Pages and Out-of-Range Page Indexes
 
-Có hai trường hợp khác nhau cần xử lý.
+There are two distinct cases to handle.
 
-**Không có bản ghi phù hợp:** truy vấn có tổng số phần tử bằng 0. Nội dung trang rỗng, `totalElements` bằng 0 và `totalPages` bằng 0.
+**No matching records:** the query has a total element count of 0. Page content is empty, `totalElements` is 0, and `totalPages` is 0.
 
-**Page index vượt phạm vi:** dữ liệu có thể tồn tại nhưng caller yêu cầu trang nằm ngoài phạm vi hiện tại. Ví dụ có 47 phần tử, page size 10 nên index hợp lệ là 0 đến 4; yêu cầu index 5 không có nội dung.
+**Out-of-range page index:** data may exist, yet the caller requests a page outside the current range. For example, with 47 elements and page size 10, valid indexes are 0 through 4; requesting index 5 yields no content.
 
-Trong trường hợp thứ hai, cần phân biệt trang rỗng với kho dữ liệu rỗng. Nếu Page implementation cung cấp metadata tổng số phần tử, `totalElements` vẫn cho biết có 47 kết quả phù hợp.
+In the second case, distinguish an empty page from an empty datastore. If the Page implementation provides total element metadata, `totalElements` still indicates there are 47 matching results.
 
 ~~~java
 Pageable pageable = PageRequest.of(5, 10);
 Page<Product> page = products.findAll(pageable);
 
 if (page.isEmpty()) {
-    // Trang hiện tại không có phần tử.
+    // Current page has no elements.
 }
 
 long total = page.getTotalElements();
 ~~~
 
-Không nên tự động coi trang rỗng là lỗi 404 nếu API muốn cho phép client yêu cầu một trang chưa có dữ liệu. Quy tắc phản hồi tùy hợp đồng API.
+Do not automatically treat an empty page as a 404 error if the API wants to allow clients to request a page that has no data yet. Response rules depend on the API contract.
 
-## 9. Dữ liệu thay đổi giữa các lần đọc trang
+## 9. Data Changing Between Page Reads
 
-Phân trang theo page index và offset có thể bị dịch chuyển khi dữ liệu thay đổi.
+Pagination by page index and offset can shift when data changes.
 
-Ví dụ:
+For example:
 
-1. Client đọc trang đầu với 10 phần tử.
-2. Một sản phẩm mới được chèn vào đầu danh sách đã sắp xếp.
-3. Client yêu cầu trang tiếp theo.
-4. Một phần tử đã xuất hiện ở trang đầu có thể bị lặp lại ở trang hai, hoặc một phần tử bị đẩy sang vị trí khác.
+1. The client reads the first page with 10 elements.
+2. A new product is inserted at the start of the sorted list.
+3. The client requests the next page.
+4. An element that appeared on the first page may repeat on the second page, or an element may be pushed to another position.
 
-Thêm sort phụ theo ID giúp thứ tự ổn định khi dữ liệu không đổi, nhưng không ngăn được việc dịch chuyển offset khi có insert hoặc delete giữa các lần đọc.
+Adding a secondary sort by ID stabilizes order when data is unchanged, but cannot prevent offset shifts when inserts or deletes happen between reads.
 
-Với dữ liệu thay đổi thường xuyên, hãy cân nhắc:
+For frequently changing data, consider:
 
-- Chấp nhận eventual consistency của các trang và thiết kế giao diện phù hợp.
-- Giới hạn thời gian giữa các lần yêu cầu trang.
-- Dùng cursor/keyset pagination nếu adapter và API hỗ trợ.
-- Dùng snapshot hoặc transaction đọc nhất quán nếu kho dữ liệu cung cấp.
+- Accepting eventual consistency across pages and designing the UI accordingly.
+- Limiting the time window between page requests.
+- Using cursor/keyset pagination if supported by the adapter and API.
+- Using snapshots or consistent-read transactions if provided by the datastore.
 
-Không nên giả định mọi repository KeyValue đều hỗ trợ cursor pagination. Cần kiểm tra API và khả năng của adapter cụ thể.
+Do not assume every KeyValue repository supports cursor pagination. Check the API and capabilities of the specific adapter.
 
-## 10. Giới hạn hiệu năng với MapKeyValueAdapter
+## 10. Performance Limits with MapKeyValueAdapter
 
-MapKeyValueAdapter giữ dữ liệu trong bộ nhớ của tiến trình. Repository có thể cung cấp API `Pageable`, nhưng điều đó không bảo đảm adapter chỉ đọc đúng số phần tử của trang.
+MapKeyValueAdapter holds data in process memory. A repository may expose a `Pageable` API, yet that does not guarantee the adapter reads only the exact elements of the requested page.
 
-Để tính Page, implementation có thể cần:
+To compute a Page, the implementation may need to:
 
-- Duyệt các entity trong keyspace để xác định phần tử phù hợp.
-- Đếm tổng số phần tử phù hợp.
-- Sắp xếp các kết quả theo yêu cầu.
-- Chọn phần tử theo offset và page size.
+- Scan entities in the keyspace to identify matching elements.
+- Count the total number of matching elements.
+- Sort results as requested.
+- Select elements according to offset and page size.
 
-Do đó, page size bằng 10 không đồng nghĩa với chỉ xử lý 10 object. Với tập dữ liệu lớn, chi phí lọc, đếm và sort vẫn có thể tăng theo kích thước tập dữ liệu.
+Therefore, a page size of 10 does not mean only 10 objects are processed. For large datasets, the cost of filtering, counting, and sorting can still grow with dataset size.
 
-Trong một database có index phù hợp, hệ thống có thể tận dụng index để lọc và sắp xếp hiệu quả hơn. Với Map adapter, hãy xem phân trang là cách thực hành API và xác minh hiệu năng trên quy mô dữ liệu thực tế.
+In a database with proper indexes, the system can leverage indexes to filter and sort more efficiently. With the Map adapter, treat pagination as an API practice and verify performance at realistic data scales.
 
-## 11. Ví dụ service trả metadata phân trang
+## 11. Example Service Returning Pagination Metadata
 
-Service có thể trả Page trực tiếp cho tầng gọi:
+A service can return Page directly to the caller layer:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -373,12 +373,12 @@ public class ProductQueryService {
 
     public Page<Product> findPage(int pageNumber, int pageSize) {
         if (pageNumber < 0) {
-            throw new IllegalArgumentException("Page index phải >= 0");
+            throw new IllegalArgumentException("Page index must be >= 0");
         }
 
         if (pageSize < 1 || pageSize > 100) {
             throw new IllegalArgumentException(
-                "Page size phải nằm trong khoảng 1 đến 100"
+                "Page size must be between 1 and 100"
             );
         }
 
@@ -396,7 +396,7 @@ public class ProductQueryService {
 }
 ~~~
 
-Tầng API có thể chuyển Page thành DTO chứa nội dung và metadata:
+The API layer can map Page into a DTO containing content and metadata:
 
 ~~~java
 public record PageResponse<T>(
@@ -411,7 +411,7 @@ public record PageResponse<T>(
 }
 ~~~
 
-Ánh xạ:
+Mapping:
 
 ~~~java
 PageResponse<Product> response = new PageResponse<>(
@@ -425,22 +425,21 @@ PageResponse<Product> response = new PageResponse<>(
 );
 ~~~
 
-DTO này giúp client biết tổng số kết quả, kích thước trang, vị trí hiện tại và có thể yêu cầu trang tiếp theo hay không.
+This DTO lets clients know total results, page size, current position, and whether a next page can be requested.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. `getTotalElements()` và `getNumberOfElements()` khác nhau thế nào?
-2. Nếu có 47 phần tử và page size là 10, tổng số trang là bao nhiêu?
-3. Vì sao trang cuối có thể có 7 phần tử dù `getSize()` trả về 10?
-4. PageRequest bắt đầu đánh số trang từ 0 hay 1?
-5. Sort có làm thay đổi `totalElements` không?
-6. Vì sao thêm ID làm tiêu chí sort phụ giúp phân trang ổn định hơn?
-7. Trang rỗng do không có kết quả khác gì trang rỗng do page index vượt phạm vi?
-8. Vì sao MapKeyValueAdapter có thể phải xử lý nhiều entity dù page size nhỏ?
+1. How do `getTotalElements()` and `getNumberOfElements()` differ?
+2. If there are 47 elements and the page size is 10, what is the total number of pages?
+3. Why can the last page have 7 elements even though `getSize()` returns 10?
+4. Does PageRequest start page numbering from 0 or 1?
+5. Does Sort change `totalElements`?
+6. Why does adding ID as a secondary sort criterion make pagination more stable?
+7. How does an empty page due to zero results differ from an empty page due to an out-of-range page index?
+8. Why might MapKeyValueAdapter have to process many entities even when page size is small?
 
-**Gợi ý trả lời:** totalElements là tổng kết quả còn numberOfElements là số phần tử của trang hiện tại; 47/10 cần 5 trang; trang cuối còn 7 phần tử; page index bắt đầu từ 0; sort chỉ thay đổi thứ tự; ID duy nhất tạo thứ tự xác định hơn; tổng phần tử giúp phân biệt kho rỗng với trang ngoài phạm vi; adapter có thể phải lọc, đếm và sắp xếp cả tập trong bộ nhớ.
+**Answer Hints:** totalElements is the total query result count while numberOfElements is the element count on the current page; 47/10 requires 5 pages; the last page has 7 elements remaining; page index starts at 0; sort only changes order; a unique ID creates a more deterministic order; totalElements distinguishes an empty store from an out-of-range page; the adapter may have to filter, count, and sort the whole set in memory.
 
-## Kết luận
+## Conclusion
 
-`totalElements` là tổng số bản ghi phù hợp, `pageSize` là số bản ghi tối đa được yêu cầu trong một trang, còn `totalPages` là số trang cần để chứa toàn bộ kết quả. `numberOfElements` cho biết số phần tử thực tế của trang hiện tại, đặc biệt hữu ích khi đọc trang cuối. Hãy dùng Page và Pageable thay vì tự tính metadata, đánh số page index từ 0, sắp xếp theo tiêu chí xác định và đánh giá chi phí lọc, đếm, sort theo adapter thực tế.
-
+`totalElements` is the total number of matching records, `pageSize` is the maximum number of records requested per page, and `totalPages` is the number of pages required to hold all results. `numberOfElements` reports the actual number of elements on the current page, which is especially useful when reading the last page. Use Page and Pageable instead of computing metadata manually, index pages starting from 0, sort by deterministic criteria, and evaluate filtering, counting, and sorting costs against the actual adapter.

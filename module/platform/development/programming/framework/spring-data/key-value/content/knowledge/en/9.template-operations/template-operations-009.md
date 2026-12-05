@@ -1,20 +1,20 @@
-# Xóa toàn bộ dữ liệu theo kiểu và phạm vi keyspace liên quan
+# Deleting All Data by Type and Associated Keyspace Scope
 
-Spring Data KeyValue cung cấp nhiều mức thao tác xóa qua `KeyValueOperations`, được triển khai bởi `KeyValueTemplate`. Ứng dụng có thể xóa một entity theo ID, xóa toàn bộ dữ liệu thuộc keyspace được suy ra từ kiểu entity hoặc xóa toàn bộ dữ liệu trong một keyspace được chỉ định trực tiếp. Chọn đúng mức phạm vi rất quan trọng vì keyspace là một phần của địa chỉ lưu trữ và có thể được nhiều kiểu entity dùng chung.
+Spring Data KeyValue provides multiple levels of delete operations through `KeyValueOperations`, implemented by `KeyValueTemplate`. Applications can delete a single entity by ID, delete all data belonging to the keyspace inferred from an entity type, or delete all data in a directly specified keyspace. Choosing the right scope level is important because the keyspace is part of the storage address and may be shared by multiple entity types.
 
-Điểm cần nhớ là kiểu Java được truyền vào một thao tác không nhất thiết tạo ra một ranh giới xóa độc lập. Với adapter key-value dựa trên keyspace, thao tác xóa toàn bộ theo kiểu thường phân giải keyspace từ metadata của kiểu rồi yêu cầu adapter xóa nội dung của keyspace đó. Nếu nhiều kiểu entity dùng chung keyspace, dữ liệu của tất cả các kiểu trong namespace có thể bị ảnh hưởng.
+Remember that the Java type passed to an operation does not necessarily create an independent deletion boundary. For keyspace-based key-value adapters, deleting all by type usually resolves the keyspace from the type's metadata and asks the adapter to clear that keyspace's contents. If multiple entity types share a keyspace, data for all types in the namespace may be affected.
 
-## Ba mức phạm vi xóa
+## Three Deletion Scope Levels
 
-Một địa chỉ lưu trữ key-value được xác định bởi cặp `(keyspace, key)`. Từ mô hình này, có thể phân biệt ba nhu cầu:
+A key-value storage address is identified by the `(keyspace, key)` pair. From this model, three needs can be distinguished:
 
-| Nhu cầu | API thường dùng | Phạm vi |
+| Need | Common API | Scope |
 |---|---|---|
-| Xóa một entity | `delete(id, type)` hoặc `delete(object)` | Một key trong keyspace của entity |
-| Xóa toàn bộ theo kiểu entity | `deleteAll(type)` | Keyspace được phân giải từ metadata của kiểu |
-| Xóa toàn bộ keyspace chỉ định | `deleteAllOf(keyspace)` | Toàn bộ nội dung namespace được truyền vào |
+| Delete a single entity | `delete(id, type)` or `delete(object)` | A single key within the entity's keyspace |
+| Delete all by entity type | `deleteAll(type)` | The keyspace resolved from the type's metadata |
+| Delete an entire specified keyspace | `deleteAllOf(keyspace)` | All contents of the passed-in namespace |
 
-Ví dụ, entity sản phẩm có keyspace `products`:
+For example, a product entity with the `products` keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -28,15 +28,15 @@ public class Product {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Với entity này, sản phẩm có ID `p-100` được định vị tại `(products, p-100)`. Xóa theo ID chỉ nhắm đến key đó; xóa toàn bộ theo kiểu sẽ sử dụng keyspace `products`; xóa toàn bộ keyspace cũng nhắm đến namespace `products`, nhưng nhận tên namespace trực tiếp từ mã gọi.
+With this entity, the product with ID `p-100` is located at `(products, p-100)`. Deleting by ID targets only that key; deleting all by type uses the `products` keyspace; deleting an entire keyspace also targets the `products` namespace, but takes the namespace name directly from calling code.
 
-## Xóa một entity theo ID hoặc object
+## Deleting One Entity by ID or Object
 
-Khi chỉ muốn xóa một bản ghi, dùng thao tác theo ID và kiểu entity:
+When you only want to delete a single record, use the operation by ID and entity type:
 
 ```java
 public void removeProduct(String id) {
@@ -44,7 +44,7 @@ public void removeProduct(String id) {
 }
 ```
 
-Kiểu `Product.class` giúp template xác định keyspace thông qua metadata. Nếu đã có object, có thể dùng overload nhận object:
+The `Product.class` type lets the template resolve the keyspace via metadata. If you already hold the object, you can use the object-taking overload:
 
 ```java
 public void removeProduct(Product product) {
@@ -52,13 +52,13 @@ public void removeProduct(Product product) {
 }
 ```
 
-Thao tác nhận object cần lấy được định danh từ metadata của entity. Vì vậy, object phải có ID hợp lệ. Nếu ID null hoặc entity không có metadata định danh phù hợp, thao tác không thể xác định chính xác key cần xóa.
+The object-taking operation must extract the identifier from the entity's metadata. Therefore, the object must carry a valid ID. If the ID is null or the entity lacks valid identifier metadata, the operation cannot accurately determine which key to delete.
 
-Xóa theo ID phù hợp khi ứng dụng đã biết định danh và muốn thể hiện rõ bản ghi mục tiêu. Xóa theo object phù hợp khi luồng nghiệp vụ đang giữ entity cần loại bỏ. Cả hai cách đều giới hạn vào một key theo keyspace được xác định từ kiểu entity.
+Deleting by ID suits cases where the application already knows the identifier and wants to name the target record explicitly. Deleting by object suits cases where the business flow already holds the entity to be removed. Both approaches are scoped to one key within the keyspace resolved from the entity type.
 
-## Xóa toàn bộ dữ liệu theo kiểu entity
+## Deleting All Data by Entity Type
 
-`KeyValueOperations.deleteAll(Class<?> type)` nhận kiểu entity và sử dụng metadata để xác định keyspace tương ứng. Ví dụ:
+`KeyValueOperations.deleteAll(Class<?> type)` accepts an entity type and uses metadata to resolve the corresponding keyspace. Example:
 
 ```java
 public void clearProducts() {
@@ -66,15 +66,15 @@ public void clearProducts() {
 }
 ```
 
-Với `Product` khai báo `@KeySpace("products")`, lời gọi trên yêu cầu xóa toàn bộ nội dung keyspace `products` theo cơ chế của adapter.
+With `Product` declaring `@KeySpace("products")`, the call above requests removing the entire contents of the `products` keyspace using the adapter's mechanism.
 
-Tên phương thức có tham số kiểu entity dễ khiến người đọc nghĩ thao tác chỉ xóa những object có đúng lớp đó. Nhưng ranh giới mà adapter key-value nhận để xóa toàn bộ là keyspace. Vì vậy, nếu `Product` và `Customer` cùng dùng keyspace `records`, việc gọi `deleteAll(Product.class)` có thể xóa cả dữ liệu `Customer` trong cùng namespace. Không nên dùng phương thức này như một bộ lọc theo kiểu Java khi nhiều kiểu entity chia sẻ keyspace.
+A method name taking an entity type parameter easily leads readers to think the operation only deletes objects of that exact class. Yet the boundary the key-value adapter receives for bulk deletion is the keyspace. Therefore, if `Product` and `Customer` share the `records` keyspace, calling `deleteAll(Product.class)` can also delete `Customer` data in the same namespace. Do not use this method as a Java-type filter when multiple entity types share a keyspace.
 
-Trước khi gọi, cần kiểm tra metadata của entity và resolver đang được cấu hình để biết chính xác keyspace nào sẽ bị xóa. Đừng chỉ dựa vào tên lớp hoặc tên phương thức.
+Before calling it, inspect the entity's metadata and the configured resolver to know exactly which keyspace will be cleared. Do not rely solely on the class name or method name.
 
-## Xóa toàn bộ theo tên keyspace
+## Deleting All by Keyspace Name
 
-`KeyValueOperations.deleteAllOf(String keyspace)` cho phép chỉ định trực tiếp namespace:
+`KeyValueOperations.deleteAllOf(String keyspace)` lets you specify the namespace directly:
 
 ```java
 public void clearProductKeyspace() {
@@ -82,27 +82,27 @@ public void clearProductKeyspace() {
 }
 ```
 
-Thao tác này xóa tất cả dữ liệu trong keyspace `products`, bất kể dữ liệu được ghi bởi repository hay service nào đang dùng cùng namespace. Đây là lựa chọn phù hợp khi chủ đích nghiệp vụ là dọn sạch toàn bộ một keyspace, ví dụ reset kho dữ liệu tạm hoặc xóa toàn bộ dữ liệu của một nhóm được quản lý riêng.
+This operation removes all data in the `products` keyspace, regardless of which repository or service wrote data using the same namespace. This is the right choice when the business intent is to wipe an entire keyspace, such as resetting a temporary data store or clearing all data for a separately managed group.
 
-Với keyspace dùng chung, `deleteAllOf` tác động đến mọi kiểu entity trong namespace đó. Nó không nhận tham số kiểu entity nên không có cơ sở để chỉ giữ lại các value thuộc kiểu khác. Chỉ gọi khi phạm vi namespace đã được xác nhận và toàn bộ dữ liệu trong đó có thể bị xóa.
+With a shared keyspace, `deleteAllOf` affects every entity type in that namespace. It does not accept an entity type parameter, so it has no basis for preserving values of other types. Call it only when the namespace scope has been confirmed and all data inside it may be deleted.
 
-## Khác biệt giữa deleteAll(type) và deleteAllOf(keyspace)
+## Difference Between deleteAll(type) and deleteAllOf(keyspace)
 
-Hai API có cách chỉ định phạm vi khác nhau:
+The two APIs specify scope differently:
 
-| Tiêu chí | `deleteAll(type)` | `deleteAllOf(keyspace)` |
+| Criterion | `deleteAll(type)` | `deleteAllOf(keyspace)` |
 |---|---|---|
-| Đầu vào | Lớp Java của entity | Tên keyspace |
-| Cách xác định namespace | Metadata/resolver của kiểu entity | Chuỗi keyspace được truyền trực tiếp |
-| Phạm vi ở tầng adapter | Toàn bộ keyspace đã phân giải | Toàn bộ keyspace được chỉ định |
-| Rủi ro khi nhiều kiểu dùng chung keyspace | Có thể xóa dữ liệu của các kiểu cùng namespace | Xóa tất cả kiểu trong namespace theo chủ đích |
-| Phù hợp khi | Muốn xóa namespace gắn với kiểu entity và đã xác nhận mapping | Muốn dọn toàn bộ một namespace cụ thể |
+| Input | Entity Java class | Keyspace name |
+| How namespace is resolved | Entity type metadata/resolver | Keyspace string passed directly |
+| Adapter-layer scope | Entire resolved keyspace | Entire specified keyspace |
+| Risk when multiple types share a keyspace | Can delete data of sibling types in the namespace | Intentionally deletes all types in the namespace |
+| Suitable when | Wanting to clear the namespace bound to an entity type after verifying mapping | Wanting to clear a specific namespace completely |
 
-Sự khác nhau chủ yếu nằm ở cách xác định keyspace. Không nên hiểu `deleteAll(type)` là thao tác lọc và xóa từng object theo lớp nếu adapter chỉ nhận yêu cầu xóa toàn bộ keyspace.
+The difference lies mainly in how the keyspace is determined. Do not interpret `deleteAll(type)` as filtering and deleting objects one by one by class if the adapter only receives a request to clear the entire keyspace.
 
-## Vì sao chia sẻ keyspace làm tăng rủi ro?
+## Why Sharing a Keyspace Increases Risk
 
-Giả sử hai entity cùng dùng keyspace `records`:
+Suppose two entities share the `records` keyspace:
 
 ```java
 @KeySpace("records")
@@ -120,28 +120,28 @@ public class Customer {
 }
 ```
 
-Nếu ứng dụng lưu `Product("p-10")` và `Customer("c-20")`, hai key khác nhau nhưng vẫn thuộc cùng keyspace. Khi gọi:
+If the application stores `Product("p-10")` and `Customer("c-20")`, the two keys differ yet still belong to the same keyspace. When calling:
 
 ```java
 operations.deleteAll(Product.class);
 ```
 
-template phân giải keyspace `records` từ metadata của `Product`. Adapter nhận yêu cầu xóa toàn bộ namespace `records`, nên record `Customer("c-20")` cũng có thể bị xóa. Việc hai lớp có thuộc tính khác nhau hoặc repository riêng không tự tạo ranh giới xóa ở tầng adapter.
+the template resolves the `records` keyspace from `Product`'s metadata. The adapter receives a request to clear the entire `records` namespace, so the `Customer("c-20")` record may also be deleted. Having two classes with different properties or separate repositories does not automatically create a deletion boundary at the adapter layer.
 
-Đây là lý do keyspace nên phản ánh nhóm dữ liệu có chung vòng đời và phạm vi quản trị. Nếu sản phẩm và khách hàng cần được xóa độc lập, hãy dùng keyspace riêng như `products` và `customers`.
+This is why keyspaces should reflect data groups that share a common lifecycle and administrative scope. If products and customers must be cleared independently, use separate keyspaces such as `products` and `customers`.
 
-## Nếu cần xóa một kiểu trong keyspace dùng chung
+## If You Need to Delete One Type Inside a Shared Keyspace
 
-Không dùng `deleteAll(Product.class)` với giả định nó chỉ xóa Product nếu Product và Customer dùng chung namespace. Có một số hướng thiết kế:
+Do not call `deleteAll(Product.class)` assuming it only deletes Products if Product and Customer share a namespace. Several design options exist:
 
-1. **Tách keyspace:** lựa chọn đơn giản nhất khi mỗi kiểu có vòng đời hoặc chính sách dọn dẹp riêng.
-2. **Dùng ID có tiền tố kiểu:** ví dụ `product:p-10` và `customer:c-20`, đồng thời lưu đúng ID đó trong thuộc tính định danh.
-3. **Dùng discriminator và cơ chế lọc rõ ràng:** nếu backend hỗ trợ truy vấn theo kiểu dữ liệu, hãy lấy đúng các ID cần xóa rồi xóa từng bản ghi.
-4. **Tạo lớp quản lý namespace riêng:** tập trung quy tắc tạo key, lọc dữ liệu và xóa theo loại vào một thành phần có thể kiểm thử.
+1. **Separate keyspaces:** the simplest choice when each type has its own lifecycle or cleanup policy.
+2. **Use type-prefixed IDs:** such as `product:p-10` and `customer:c-20`, while storing that exact ID in the identifier property.
+3. **Use a discriminator and explicit filtering:** if the backend supports querying by data type, fetch the exact IDs to delete and delete each record individually.
+4. **Create a dedicated namespace management layer:** centralize key construction, filtering, and type-scoped deletion rules in a testable component.
 
-Với các hướng dùng chung keyspace, việc xóa chọn lọc phụ thuộc query engine và adapter. Cần xác minh rằng truy vấn thực sự phân biệt được loại dữ liệu, và việc xóa từng ID dùng đúng keyspace. Một trường `type` trong object không tự khiến adapter lọc theo trường đó.
+With shared-keyspace approaches, selective deletion depends on the query engine and adapter. Verify that queries truly distinguish data types and that per-ID deletes target the right keyspace. A `type` field on the object does not make the adapter filter by that field automatically.
 
-Ví dụ, nếu đã có danh sách ID Product được xác định an toàn, có thể xóa từng ID bằng thao tác theo kiểu:
+For example, once you have a safely identified list of Product IDs, you can delete each ID using the type-scoped operation:
 
 ```java
 public void removeProducts(Collection<String> productIds) {
@@ -151,26 +151,26 @@ public void removeProducts(Collection<String> productIds) {
 }
 ```
 
-Trong ví dụ này, mỗi lần xóa chỉ nhắm một key, nhưng keyspace vẫn được phân giải từ `Product.class`. Cần bảo đảm danh sách ID chỉ chứa ID Product và không trùng với ID của kiểu khác đang dùng chung namespace. Nếu không thể bảo đảm điều đó, tách keyspace là phương án rõ ràng hơn.
+In this example, each delete targets only one key, while the keyspace is still resolved from `Product.class`. Ensure the ID list contains only Product IDs and does not collide with IDs of other types sharing the namespace. If that cannot be guaranteed, separating keyspaces is the clearer option.
 
-## Thận trọng với xóa hàng loạt
+## Caution with Bulk Deletion
 
-Xóa toàn bộ keyspace là thao tác có ảnh hưởng lớn. Trước khi thực hiện trong ứng dụng thật, hãy xác minh:
+Clearing an entire keyspace is a high-impact operation. Before executing it in a real application, verify:
 
-- Tên keyspace được phân giải hoặc truyền vào là chính xác.
-- Có những kiểu entity nào đang dùng chung keyspace.
-- Có dữ liệu nào cần giữ lại, kể cả dữ liệu được ghi bởi thành phần khác không.
-- Adapter có transaction, backup, snapshot hoặc cơ chế khôi phục phù hợp không.
-- Ứng dụng có đang đọc/ghi cùng keyspace trong lúc xóa không.
-- Quy trình có thể chạy lặp lại an toàn hay không.
+- The resolved or passed keyspace name is exact.
+- Which entity types share the keyspace.
+- Whether any data must be retained, including data written by other components.
+- Whether the adapter has transactions, backups, snapshots, or an appropriate recovery mechanism.
+- Whether the application is actively reading/writing the same keyspace during deletion.
+- Whether the workflow can be safely re-run.
 
-Không phải adapter nào cũng cung cấp transaction hoặc rollback cho thao tác xóa toàn bộ. Nếu xóa đã hoàn tất ở backend không hỗ trợ khôi phục, ứng dụng không thể lấy lại dữ liệu chỉ bằng cách gọi repository hoặc template.
+Not every adapter offers transactions or rollback for bulk deletions. Once deletion completes on a backend without recovery support, the application cannot restore the data merely by calling repository or template methods.
 
-Với dữ liệu quan trọng, nên có bước kiểm tra phạm vi trước khi xóa: ghi log keyspace và loại thao tác, đếm hoặc liệt kê dữ liệu bằng API được hỗ trợ, xác nhận điều kiện nghiệp vụ, rồi mới thực hiện. Việc đếm trước chỉ hỗ trợ kiểm tra; nếu có ghi đồng thời, số lượng có thể thay đổi giữa bước kiểm tra và bước xóa.
+For critical data, include a pre-deletion scope check: log the keyspace and operation type, count or list data via supported APIs, confirm business preconditions, and only then execute. Pre-counting is only an inspection aid; if concurrent writes occur, counts can change between the check and the delete.
 
-## Ví dụ service quản lý phạm vi xóa
+## Service Example Managing Deletion Scope
 
-Có thể đặt các thao tác xóa sau một service có tên thể hiện rõ phạm vi:
+You can place delete operations behind a service whose method names clarify the scope:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -199,24 +199,24 @@ public class ProductCleanupService {
 }
 ```
 
-Các phương thức có tên riêng giúp người gọi phân biệt xóa một bản ghi với xóa toàn bộ namespace. Tuy nhiên, tên phương thức ở service không thay đổi ngữ nghĩa của adapter. Nếu `Product` chia sẻ keyspace với entity khác, `deleteAllProducts()` vẫn có thể xóa toàn bộ dữ liệu của namespace dùng chung. Hãy giữ keyspace riêng nếu muốn phạm vi xóa toàn bộ tương ứng với một kiểu entity.
+Distinct method names help callers tell single-record deletion apart from clearing an entire namespace. However, service method names do not change adapter semantics. If `Product` shares a keyspace with another entity, `deleteAllProducts()` can still wipe all data in the shared namespace. Keep keyspaces separate if you want bulk deletion scope to match a single entity type.
 
-## Kiểm thử phạm vi xóa
+## Testing Deletion Scope
 
-Nên kiểm thử bằng dữ liệu đại diện cho các kiểu entity và keyspace thực tế:
+Test with data representing your actual entity types and keyspaces:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Xóa một Product theo ID | Chỉ key tương ứng bị xóa |
-| Xóa Product theo object | ID được lấy đúng từ metadata entity |
-| `deleteAll(Product.class)` với keyspace riêng | Toàn bộ dữ liệu của keyspace Product bị xóa |
-| Product và Customer dùng chung keyspace rồi gọi `deleteAll(Product.class)` | Xác minh dữ liệu Customer có bị xóa cùng hay không |
-| Gọi `deleteAllOf("records")` | Toàn bộ nội dung namespace records bị xóa |
-| Truyền sai keyspace | Xác minh thao tác không ảnh hưởng namespace ngoài dự kiến |
-| Có thao tác ghi đồng thời | Xác minh adapter xử lý yêu cầu ghi và xóa theo hợp đồng nào |
+| Delete one Product by ID | Only the corresponding key is removed |
+| Delete Product by object | ID is extracted properly from entity metadata |
+| `deleteAll(Product.class)` with dedicated keyspace | All data in the Product keyspace is removed |
+| Product and Customer share a keyspace, then `deleteAll(Product.class)` is called | Verify whether Customer data is also deleted |
+| Call `deleteAllOf("records")` | All contents of the `records` namespace are removed |
+| Pass an incorrect keyspace | Verify the operation does not affect unintended namespaces |
+| Concurrent write operations occur | Verify the contract under which the adapter handles concurrent writes and deletes |
 
-Kiểm thử trên Map adapter hữu ích để hiểu phạm vi keyspace trong một tiến trình. Với backend khác, cần chạy kiểm thử tích hợp trên adapter thực tế vì khả năng transaction, đồng thời và phục hồi có thể khác.
+Testing against the Map adapter is helpful for understanding keyspace scope within a single process. For other backends, run integration tests against the actual adapter because transaction, concurrency, and recovery capabilities may differ.
 
-## Kết luận
+## Conclusion
 
-`delete(id, type)` và `delete(object)` nhắm đến một entity; `deleteAll(type)` xóa toàn bộ keyspace được phân giải từ metadata của kiểu; `deleteAllOf(keyspace)` xóa toàn bộ namespace được chỉ định trực tiếp. Nếu nhiều kiểu entity dùng chung keyspace, xóa toàn bộ theo một kiểu có thể ảnh hưởng đến tất cả kiểu trong namespace. Hãy thiết kế keyspace theo vòng đời dữ liệu, xác nhận phạm vi trước khi xóa hàng loạt và kiểm thử với adapter thực tế.
+`delete(id, type)` and `delete(object)` target a single entity; `deleteAll(type)` clears the entire keyspace resolved from the type's metadata; `deleteAllOf(keyspace)` clears the entire directly specified namespace. If multiple entity types share a keyspace, bulk deletion by one type can affect every type in the namespace. Design keyspaces around data lifecycles, confirm scope before bulk deletes, and test against your actual adapter.

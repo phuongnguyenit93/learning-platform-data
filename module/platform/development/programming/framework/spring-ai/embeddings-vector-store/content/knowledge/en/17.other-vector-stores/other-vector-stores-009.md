@@ -1,41 +1,41 @@
-# Lập bảng đối chiếu khả năng và xác định thao tác cần client gốc
+# Building a Capability Matrix and Identifying Operations Requiring Native Clients
 
-Spring AI hỗ trợ nhiều vector store để ứng dụng có thể dùng chung các thao tác ingestion và similarity search. Tuy nhiên, một API chung không làm cho các backend có cùng mô hình dữ liệu hoặc cùng khả năng. Redis có thể kết hợp vector search với full-text search; Elasticsearch và OpenSearch có query DSL, analyzer và aggregation; Neo4j kết hợp vector với quan hệ đồ thị; MongoDB Atlas tìm vector trong document; Pinecone tổ chức dữ liệu theo index và namespace; Weaviate hỗ trợ hybrid retrieval và named vectors.
+Spring AI supports many vector stores so applications can share ingestion and similarity search operations. However, a common API does not give every backend the same data model or identical capabilities. Redis can combine vector search with full-text search; Elasticsearch and OpenSearch offer query DSL, analyzers, and aggregations; Neo4j links vectors with graph relationships; MongoDB Atlas searches vectors inside documents; Pinecone organizes data by index and namespace; Weaviate supports hybrid retrieval and named vectors.
 
-VectorStore giúp mã nghiệp vụ gọi các thao tác phổ biến mà không phụ thuộc trực tiếp vào từng database. Khi cần một khả năng riêng của backend, ứng dụng có thể dùng native client mà integration cung cấp qua getNativeClient(), hoặc cấu hình client riêng nếu integration không expose client đó. Quyết định này nên dựa trên capability matrix: thao tác nào đã được API chung hỗ trợ, thao tác nào có cấu hình riêng trong Spring AI, và thao tác nào thực sự cần API gốc.
+`VectorStore` lets business code invoke common operations without depending directly on each database. When a backend-specific capability is needed, an application can access the native client exposed by the integration via `getNativeClient()`, or configure a separate client if the integration does not expose one. This decision should rest on a capability matrix: which operations are supported by the common API, which have dedicated Spring AI configuration, and which truly require the native API.
 
-Bài học sử dụng Spring AI 2.1.0 làm mốc tham chiếu. Danh sách integration, starter và khả năng cụ thể có thể thay đổi theo phiên bản Spring AI, server và client library. Khi triển khai, hãy đối chiếu đúng phiên bản đang dùng.
+This lesson uses Spring AI 2.1.0 as its reference baseline. Integration lists, starters, and specific capabilities can change across Spring AI, server, and client library versions. When implementing, cross-check against the exact version in use.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt API VectorStore với API native của backend.
-- Nhóm các vector store theo mô hình dữ liệu và thế mạnh tìm kiếm.
-- Đối chiếu filter, hybrid search, index, namespace, partition và graph retrieval.
-- Nhận biết các thao tác có thể dùng API chung và thao tác cần native client.
-- Kiểm tra getNativeClient() an toàn bằng Optional.
-- Nhận diện các capability opt-in như upsert và tìm kiếm bằng query embedding tự cung cấp.
-- Thiết kế adapter để giới hạn phụ thuộc backend trong ứng dụng Spring Boot.
-- Chọn vector store dựa trên workload, dữ liệu, vận hành và khả năng mở rộng.
+- Distinguish the `VectorStore` API from a backend's native API.
+- Group vector stores by data model and search strengths.
+- Compare filters, hybrid search, indexes, namespaces, partitions, and graph retrieval.
+- Identify operations suited for the common API versus operations requiring a native client.
+- Check `getNativeClient()` safely using `Optional`.
+- Identify opt-in capabilities such as `upsert` and searching with application-supplied query embeddings.
+- Design adapters to isolate backend dependencies in Spring Boot applications.
+- Select a vector store based on workload, data, operations, and scalability.
 
-## 1. Ranh giới giữa VectorStore API và native client
+## 1. The Boundary Between the VectorStore API and Native Clients
 
-### 1.1. Các thao tác phổ biến của VectorStore
+### 1.1. Common VectorStore Operations
 
-VectorStore là abstraction ở tầng ứng dụng. Các thao tác cốt lõi gồm:
+`VectorStore` is an application-layer abstraction. Core operations include:
 
-| Thao tác | Mục đích |
+| Operation | Purpose |
 |---|---|
-| add(List<Document>) | Ghi Document; store dùng EmbeddingModel đã cấu hình để tạo vector |
-| upsert(List<EmbeddedDocument>) | Ghi Document cùng embedding đã có sẵn; chỉ hoạt động ở store đã triển khai capability này |
-| delete(List<String>) | Xóa theo ID |
-| delete(Filter.Expression) | Xóa theo metadata filter nếu backend hỗ trợ biểu thức tương ứng |
-| similaritySearch(SearchRequest) | Tìm kiếm theo query text, topK, threshold và filter |
-| similaritySearch(float[], SearchRequest) | Tìm kiếm bằng query vector do ứng dụng cung cấp; chỉ hoạt động ở store đã triển khai |
-| getNativeClient() | Trả về native client dưới dạng Optional nếu implementation cung cấp |
+| `add(List<Document>)` | Writes `Document`s; the store uses the configured `EmbeddingModel` to generate vectors |
+| `upsert(List<EmbeddedDocument>)` | Writes `Document`s alongside precomputed embeddings; works only on stores implementing this capability |
+| `delete(List<String>)` | Deletes by ID |
+| `delete(Filter.Expression)` | Deletes by metadata filter if the backend supports the expression |
+| `similaritySearch(SearchRequest)` | Searches by query text, `topK`, threshold, and filter |
+| `similaritySearch(float[], SearchRequest)` | Searches using an application-supplied query vector; works only on supporting stores |
+| `getNativeClient()` | Returns the native client wrapped in `Optional` if provided by the implementation |
 
-VectorStoreRetriever cung cấp bề mặt chỉ đọc để thành phần chỉ cần tìm kiếm không có quyền gọi các thao tác mutation. Có thể inject VectorStoreRetriever vào RAG service và giữ VectorStore ở ingestion service.
+`VectorStoreRetriever` exposes a read-only surface so components that only search cannot invoke mutating operations. You can inject `VectorStoreRetriever` into RAG services and keep `VectorStore` restricted to ingestion services.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -80,32 +80,32 @@ class DocumentRetriever {
 }
 ~~~
 
-Việc tách interface giúp giới hạn quyền. Một service chỉ truy xuất không cần phụ thuộc vào add hoặc delete.
+Separating interfaces enforces least privilege. A retrieval-only service does not depend on `add` or `delete`.
 
-### 1.2. API chung không đồng nghĩa mọi capability đều có
+### 1.2. A Common API Does Not Mean Every Capability Exists
 
-Các thao tác phổ biến có thể dùng chung, nhưng API không thể mô tả hết các tính năng riêng của từng backend. Ví dụ:
+Common operations are shared, yet the API cannot express every backend-specific feature. For example:
 
-- Tạo hoặc xóa index, collection, namespace, partition hay search pipeline.
-- Chọn analyzer, scoring profile, sparse vector, named vector hoặc hybrid query.
-- Chạy aggregation, facet, graph traversal hoặc SQL/CQL tùy biến.
-- Điều khiển consistency, durability, replica, TTL hoặc transaction.
-- Tối ưu tham số HNSW, IVF, quantization hoặc query plan ở cấp server.
-- Quản lý tenant, alias, backup, snapshot và lifecycle.
+- Creating or deleting indexes, collections, namespaces, partitions, or search pipelines.
+- Selecting analyzers, scoring profiles, sparse vectors, named vectors, or hybrid queries.
+- Running aggregations, facets, graph traversals, or custom SQL/CQL.
+- Controlling consistency, durability, replicas, TTL, or transactions.
+- Tuning server-level HNSW, IVF, quantization, or query plan parameters.
+- Managing tenants, aliases, backups, snapshots, and lifecycles.
 
-Trước khi lấy native client, hãy kiểm tra thứ tự sau:
+Before reaching for a native client, check in order:
 
-1. VectorStore hoặc VectorStoreRetriever đã có thao tác cần dùng chưa?
-2. Integration có property hoặc builder option để cấu hình capability đó chưa?
-3. Có API chuyên biệt của Spring AI cho capability đó không?
-4. Nếu vẫn chưa đủ, integration có expose native client qua getNativeClient() không?
-5. Nếu không có, có thể inject client SDK riêng dùng chung connection/authentication không?
+1. Does `VectorStore` or `VectorStoreRetriever` already provide the required operation?
+2. Does the integration offer a property or builder option to configure that capability?
+3. Is there a specialized Spring AI API for that capability?
+4. If still insufficient, does the integration expose a native client via `getNativeClient()`?
+5. If not, can you inject a separate SDK client sharing connection/authentication settings?
 
-Không nên dùng native client chỉ vì nó có nhiều method hơn. Mỗi lần đi qua native API, mã ứng dụng phải tự chịu trách nhiệm về cú pháp query, mapping, version compatibility và semantics riêng của backend.
+Do not use the native client merely because it exposes more methods. Whenever you drop down to a native API, application code takes direct responsibility for query syntax, mappings, version compatibility, and backend-specific semantics.
 
-### 1.3. getNativeClient() là capability tùy chọn
+### 1.3. getNativeClient() Is an Optional Capability
 
-Trong Spring AI 2.1, VectorStore có method generic:
+In Spring AI 2.1, `VectorStore` defines a generic method:
 
 ~~~java
 default <T> Optional<T> getNativeClient() {
@@ -113,15 +113,15 @@ default <T> Optional<T> getNativeClient() {
 }
 ~~~
 
-Implementation có thể override method này để trả native client. Vì vậy:
+Implementations may override this method to return a native client. Therefore:
 
-- Không giả định mọi VectorStore đều trả client.
-- Luôn xử lý trường hợp Optional.empty().
-- Lấy đúng kiểu client theo implementation cụ thể.
-- Không ép kiểu Object tùy tiện hoặc dùng reflection để gọi API.
-- Không đưa native client vào mọi service; giữ nó sau một adapter theo backend.
+- Never assume every `VectorStore` returns a client.
+- Always handle the `Optional.empty()` case.
+- Expect the exact client type for that specific implementation.
+- Never cast `Object` blindly or use reflection to invoke APIs.
+- Keep native clients out of general business services; place them behind backend-specific adapters.
 
-Ví dụ với một bean Redis cụ thể:
+Example with a concrete Redis bean:
 
 ~~~java
 @Service
@@ -138,8 +138,8 @@ class RedisIndexAdministration {
 
         nativeClient.ifPresentOrElse(
             client -> {
-                // Dùng Redis client cho lệnh Redis-specific,
-                // chẳng hạn kiểm tra thông tin search index.
+                // Use the Redis client for Redis-specific commands,
+                // such as inspecting search index information.
             },
             () -> {
                 throw new IllegalStateException(
@@ -151,150 +151,150 @@ class RedisIndexAdministration {
 }
 ~~~
 
-Đoạn code minh họa cách xử lý Optional; phần gọi lệnh Redis cụ thể phụ thuộc client version được Spring AI quản lý trong dự án.
+This snippet illustrates `Optional` handling; specific Redis command invocations depend on the client version managed by Spring AI in your project.
 
-## 2. Các nhóm vector store trong Spring AI
+## 2. Vector Store Categories in Spring AI
 
-Spring AI 2.1.0 có nhiều integration, có thể nhóm theo hệ thống dữ liệu nền:
+Spring AI 2.1.0 includes numerous integrations, which can be grouped by underlying data system:
 
-| Nhóm | Backend tiêu biểu | Đặc điểm dữ liệu |
+| Category | Representative Backends | Data Characteristics |
 |---|---|---|
-| Search engine | Elasticsearch, OpenSearch, Redis, Typesense | Vector search kết hợp full-text, filter, aggregation hoặc query DSL |
-| Document database | MongoDB Atlas, Couchbase | Vector nằm trong document; có thể kết hợp truy vấn document và field |
-| Graph database | Neo4j | Vector gắn với node; có thể mở rộng bằng quan hệ và Cypher |
-| Distributed database | Apache Cassandra | CQL, partition/clustering key, SAI và vector similarity |
-| Vector database chuyên dụng | Pinecone, Weaviate, Chroma | Tập trung vào collection/index, vector, metadata và retrieval |
-| Cloud search/managed retrieval | Azure AI Search, Amazon Bedrock Knowledge Bases | Dịch vụ quản lý index hoặc retrieval pipeline |
-| Database có vector capability | MariaDB, Oracle, Oracle Coherence, GemFire | Kết hợp vector với dữ liệu và cơ chế truy vấn của nền tảng |
-| Object storage vector | Amazon S3 Vectors | Vector storage tích hợp dịch vụ lưu trữ AWS |
+| Search engines | Elasticsearch, OpenSearch, Redis, Typesense | Vector search combined with full-text, filters, aggregations, or query DSL |
+| Document databases | MongoDB Atlas, Couchbase | Vectors stored inside documents; supports combined document and field queries |
+| Graph databases | Neo4j | Vectors attached to nodes; expandable via relationships and Cypher |
+| Distributed databases | Apache Cassandra | CQL, partition/clustering keys, SAI, and vector similarity |
+| Dedicated vector databases | Pinecone, Weaviate, Chroma | Focused on collections/indexes, vectors, metadata, and retrieval |
+| Cloud search / managed retrieval | Azure AI Search, Amazon Bedrock Knowledge Bases | Managed index or retrieval pipeline services |
+| Vector-capable databases | MariaDB, Oracle, Oracle Coherence, GemFire | Combines vectors with native platform data and query engines |
+| Object storage vectors | Amazon S3 Vectors | Vector storage integrated into AWS storage services |
 
-Ngoài ra, SimpleVectorStore phục vụ demo và kiểm thử; không được thiết kế cho production. Azure Cosmos DB có integration bên ngoài do nhóm Azure Cosmos DB duy trì, không nên nhầm nó với starter vector store nằm trong core Spring AI.
+Additionally, `SimpleVectorStore` serves demos and testing; it is not designed for production. Azure Cosmos DB has an external integration maintained by the Azure Cosmos DB team and should not be confused with starters included in Spring AI core.
 
-Danh sách trên mô tả các integration được tài liệu Spring AI công bố tại mốc 2.1.0. Không phải mọi integration đều có cùng mức hỗ trợ upsert, query embedding tự cung cấp, filter hoặc native client.
+This list reflects integrations documented as of Spring AI 2.1.0. Not every integration offers identical support for `upsert`, precomputed query embeddings, filters, or native clients.
 
-## 3. Bảng đối chiếu capability theo backend
+## 3. Capability Comparison Matrix by Backend
 
-Các cột thế mạnh và khi cần native dưới đây là định hướng lựa chọn. Một capability có thể cần cấu hình builder hoặc property riêng trước khi phải gọi native API.
+The strengths and native-client columns below serve as selection guidance. A capability may have a builder or property option before requiring native API calls.
 
-| Backend | Mô hình và thế mạnh | API chung phù hợp | Khi nên dùng native client |
+| Backend | Model and Strengths | Suitable Common API | When to Use the Native Client |
 |---|---|---|---|
-| Redis | Hash/JSON, HNSW hoặc FLAT, KNN/range search và full-text | Add, similarity search, filter trên metadata field đã khai báo | FT.CREATE, FT.INFO, FT.SEARCH, aggregation, quản lý index/key/TTL và truy vấn Redis Search đặc thù |
-| Elasticsearch | Document index, dense vector, lexical search, analyzer và aggregation | Vector search, filter portable, upsert ở integration hỗ trợ | Custom mapping, analyzer, alias, rescore, script score, aggregation/facet và query DSL |
-| OpenSearch | k-NN, lexical/hybrid search, index pipeline và analytics | Vector search, filter portable, lựa chọn exact/approximate qua cấu hình | Query DSL nâng cao, search pipeline, hybrid score normalization, alias, index settings và aggregation |
-| MongoDB Atlas | Vector nằm trong document, $vectorSearch và full-text search | Add/search/filter, upsert ở phiên bản hỗ trợ | Aggregation pipeline, compound filter, index definition, projection, join bằng $lookup và thao tác document phức tạp |
-| Couchbase | JSON document, Search Service, SQL++ và vector search | Add/search/filter qua SQL++ filter translation | SQL++ tùy biến, SearchIndexManager, FTS/hybrid query, facet và key-value durability |
-| Neo4j | Embedding trên node, vector index và graph relationships | Similarity search và filter cơ bản | Cypher traversal, path query, graph expansion, transaction và kết hợp vector result với quan hệ |
-| Cassandra | CQL table, partition/clustering key, SAI và JVector | Add/search/filter theo schema hỗ trợ | CQL tùy biến, schema/keyspace, TTL, consistency, batch, partition design và truy vấn dữ liệu nghiệp vụ |
-| Pinecone | Index, namespace, dense/sparse vector và metadata | Add/search/filter; namespace cấu hình theo store | Quản lý index/namespace, index statistics, sparse-dense hybrid, query option và thao tác quản trị |
-| Weaviate | Collection/object, vector, metadata, hybrid search và multi-tenancy | Add/search/filter theo field đã cấu hình | Named vectors, tenant lifecycle, hybrid BM25/vector, generative search, consistency và query object đặc thù |
-| Chroma | Collection, embedding, metadata và vector query | Add/search/filter cơ bản | where_document, include fields, collection lifecycle, persistence và query option riêng |
-| Azure AI Search | Search index, vector field, OData filter, lexical/semantic search | Add/search/filter portable | Semantic configuration, scoring profile, facet, suggester, vector profile, index admin và hybrid query nâng cao |
-| Amazon Bedrock Knowledge Bases | Retrieval trên knowledge base được AWS quản lý | Similarity search theo cấu hình store | BedrockAgentRuntimeClient cho Retrieve/RetrieveAndGenerate và API quản lý knowledge base bằng control-plane client riêng |
-| Typesense | Collection, vector query và text search | Add/search/filter trong phạm vi integration | Multi-search, facet, typo tolerance, sort, grouping và query parameter riêng |
-| MariaDB / Oracle / GemFire / Coherence | Vector search nằm trong database hoặc data platform tương ứng | Các thao tác VectorStore mà integration triển khai | SQL, stored procedure, graph/relational join, index management, transaction và tính năng riêng của nền tảng |
+| Redis | Hash/JSON, HNSW or FLAT, KNN/range search, and full-text | Add, similarity search, filters on declared metadata fields | `FT.CREATE`, `FT.INFO`, `FT.SEARCH`, aggregations, index/key/TTL management, and specialized Redis Search queries |
+| Elasticsearch | Document index, dense vectors, lexical search, analyzers, and aggregations | Vector search, portable filters, upsert on supporting integrations | Custom mappings, analyzers, aliases, rescoring, script scores, aggregations/facets, and query DSL |
+| OpenSearch | k-NN, lexical/hybrid search, index pipelines, and analytics | Vector search, portable filters, exact/approximate selection via config | Advanced query DSL, search pipelines, hybrid score normalization, aliases, index settings, and aggregations |
+| MongoDB Atlas | Vectors inside documents, `$vectorSearch`, and full-text search | Add/search/filter, upsert in supporting versions | Aggregation pipelines, compound filters, index definitions, projections, `$lookup` joins, and complex document operations |
+| Couchbase | JSON documents, Search Service, SQL++, and vector search | Add/search/filter via SQL++ filter translation | Custom SQL++, `SearchIndexManager`, FTS/hybrid queries, facets, and key-value durability |
+| Neo4j | Embeddings on nodes, vector indexes, and graph relationships | Basic similarity search and filtering | Cypher traversal, path queries, graph expansion, transactions, and combining vector hits with relationships |
+| Cassandra | CQL tables, partition/clustering keys, SAI, and JVector | Add/search/filter per supported schema | Custom CQL, schema/keyspaces, TTL, consistency, batching, partition design, and business table queries |
+| Pinecone | Indexes, namespaces, dense/sparse vectors, and metadata | Add/search/filter; store-scoped namespace configuration | Index/namespace management, index statistics, sparse-dense hybrid queries, query options, and admin operations |
+| Weaviate | Collections/objects, vectors, metadata, hybrid search, and multi-tenancy | Add/search/filter on configured fields | Named vectors, tenant lifecycle, BM25/vector hybrid, generative search, consistency, and specialized object queries |
+| Chroma | Collections, embeddings, metadata, and vector queries | Basic add/search/filter | `where_document`, `include` fields, collection lifecycle, persistence, and custom query options |
+| Azure AI Search | Search indexes, vector fields, OData filters, lexical/semantic search | Portable add/search/filter | Semantic configurations, scoring profiles, facets, suggesters, vector profiles, index admin, and advanced hybrid queries |
+| Amazon Bedrock Knowledge Bases | Retrieval over AWS-managed knowledge bases | Store-configured similarity search | `BedrockAgentRuntimeClient` for `Retrieve`/`RetrieveAndGenerate`, and separate control-plane clients for knowledge base management |
+| Typesense | Collections, vector queries, and text search | Add/search/filter within integration scope | Multi-search, facets, typo tolerance, sorting, grouping, and custom query parameters |
+| MariaDB / Oracle / GemFire / Coherence | Vector search inside the corresponding database or data platform | `VectorStore` operations implemented by each integration | SQL, stored procedures, graph/relational joins, index management, transactions, and platform-specific features |
 
-### 3.1. Redis: khi cần cả cache, text và vector
+### 3.1. Redis: When You Need Cache, Text, and Vectors Together
 
-Redis Search có thể lưu vector cùng metadata trong Hash hoặc JSON. Integration Spring AI cho phép chọn HNSW hoặc FLAT, distance metric và một số tham số HNSW. Filter portable được chuyển thành Redis query syntax.
+Redis Search can store vectors alongside metadata in Hashes or JSON. The Spring AI integration lets you select HNSW or FLAT, distance metrics, and several HNSW parameters. Portable filters translate into Redis query syntax.
 
-Một chi tiết cần lưu ý: metadata field dùng trong filter phải được khai báo với kiểu phù hợp như TAG, TEXT hoặc NUMERIC. RedisVectorStore cũng chỉ trả về những metadata field đã đăng ký trong metadataFields; nếu cần một field xuất hiện trong kết quả, phải khai báo field đó, không chỉ khai báo field lọc.
+One important detail: metadata fields used in filters must be declared with appropriate types such as `TAG`, `TEXT`, or `NUMERIC`. `RedisVectorStore` also returns only metadata fields registered in `metadataFields`; if a field must appear in search results, register it explicitly rather than declaring only filter fields.
 
-Native Redis client phù hợp khi cần quản lý index ngoài cấu hình Spring AI, kiểm tra FT.INFO, chạy full-text query, aggregation, radius search hoặc kết hợp với các cấu trúc Redis khác như TTL, stream và cache. Nếu chỉ add Document và similarity search, VectorStore thường đã đủ.
+The native Redis client fits when you need index management outside Spring AI config, `FT.INFO` inspection, full-text queries, aggregations, radius search, or combining vectors with other Redis structures like TTL, streams, and caches. For simple `Document` additions and similarity search, `VectorStore` is usually sufficient.
 
-### 3.2. Elasticsearch và OpenSearch: khi retrieval là một phần của search platform
+### 3.2. Elasticsearch and OpenSearch: When Retrieval Is Part of a Search Platform
 
-Hai hệ thống này phù hợp với ứng dụng đã có search index, analyzer, lexical query và observability. Spring AI ánh xạ metadata filter portable sang query riêng của từng engine. Điều này không có nghĩa toàn bộ Elasticsearch Query DSL hoặc OpenSearch Query DSL đã được biểu diễn trong SearchRequest.
+These two engines fit applications that already use search indexes, analyzers, lexical queries, and search observability. Spring AI maps portable metadata filters to each engine's query syntax. This does not mean the entire Elasticsearch Query DSL or OpenSearch Query DSL is represented inside `SearchRequest`.
 
-Native client nên được dùng khi cần:
+Use the native client when you need to:
 
-- Tạo mapping với field type, analyzer hoặc vector configuration đặc thù.
-- Quản lý index alias và rollover.
-- Dùng hybrid search kết hợp BM25 và vector score theo chiến lược riêng.
-- Dùng rescore, script score, pipeline hoặc aggregation/facet.
-- Điều khiển exact/approximate k-NN và index settings ở mức thấp.
+- Create mappings with specialized field types, analyzers, or vector configurations.
+- Manage index aliases and rollovers.
+- Run hybrid searches combining BM25 and vector scores with custom strategies.
+- Use rescoring, script scores, pipelines, or aggregations/facets.
+- Control exact/approximate k-NN and low-level index settings.
 
-Elasticsearch và OpenSearch có client SDK riêng. Không dùng client của một engine cho engine còn lại chỉ vì API có nhiều điểm tương tự.
+Elasticsearch and OpenSearch have distinct client SDKs. Never use one engine's client against the other merely because their APIs look similar.
 
-### 3.3. MongoDB Atlas và Couchbase: khi vector gắn với document nghiệp vụ
+### 3.3. MongoDB Atlas and Couchbase: When Vectors Belong to Business Documents
 
-MongoDB Atlas Vector Search lưu embedding trong document và dùng $vectorSearch trong aggregation pipeline. Spring AI hỗ trợ schema/index cơ bản, filter field được khai báo và truy xuất Document. Nếu cần compound aggregation, $lookup, projection tùy chỉnh hoặc quản trị index phức tạp, native MongoDB client phù hợp hơn.
+MongoDB Atlas Vector Search stores embeddings inside documents and uses `$vectorSearch` in aggregation pipelines. Spring AI supports basic schema/index setup, declared filter fields, and `Document` retrieval. When compound aggregations, `$lookup`, custom projections, or complex index administration are needed, the native MongoDB client is more suitable.
 
-Couchbase lưu Document trong bucket/scope/collection và sử dụng Search Service. Integration hỗ trợ filter expression được chuyển thành SQL++ filter. Native Couchbase SDK hữu ích khi cần join bằng SQL++, quản lý search index, kết hợp FTS và vector search, hoặc dùng key-value API với durability level.
+Couchbase stores `Document`s in buckets/scopes/collections and uses the Search Service. The integration supports filter expressions translated into SQL++ filters. The native Couchbase SDK helps when joining via SQL++, managing search indexes, combining FTS and vector search, or using key-value APIs with durability levels.
 
-### 3.4. Neo4j: khi câu trả lời cần quan hệ giữa các thực thể
+### 3.4. Neo4j: When Answers Require Entity Relationships
 
-Neo4j lưu embedding trên node và dùng vector index để tìm node gần query. Điểm mạnh riêng là sau khi tìm được node, ứng dụng có thể đi theo relationship để lấy hệ thống liên quan, chủ sở hữu, dependency, sự kiện hoặc tài liệu tham chiếu.
+Neo4j stores embeddings on nodes and uses vector indexes to find nodes close to a query. Its distinct strength is traversing relationships after finding nodes to retrieve related systems, owners, dependencies, events, or referenced documents.
 
-VectorStore chỉ trả Document theo abstraction. Nếu nghiệp vụ cần truy vấn dạng “tìm dịch vụ tương tự rồi lấy các node phụ thuộc trong hai bước quan hệ”, hãy dùng Neo4j Driver và Cypher qua một graph retrieval adapter.
+`VectorStore` returns only `Document`s through the abstraction. When business logic needs queries like “find similar services and fetch dependent nodes within two relationship hops,” use the Neo4j Driver and Cypher inside a graph retrieval adapter.
 
-### 3.5. Cassandra: khi cần phân phối dữ liệu và kiểm soát partition
+### 3.5. Cassandra: When You Need Distributed Data and Partition Control
 
-CassandraVectorStore làm việc với keyspace/table, partition key, clustering key và metadata column. Filter trên metadata column cần cột đó là primary key hoặc có SAI index theo hướng dẫn integration.
+`CassandraVectorStore` operates on keyspaces/tables, partition keys, clustering keys, and metadata columns. Filtering on a metadata column requires that column to be part of the primary key or backed by an SAI index per integration guidance.
 
-Native CqlSession cần thiết khi muốn kiểm soát schema, CQL, TTL, consistency, partition key hoặc kết hợp vector retrieval với bảng nghiệp vụ khác. Cần thiết kế partition key theo access pattern của Cassandra; không dùng vector search để thay thế tư duy phân vùng dữ liệu.
+A native `CqlSession` is necessary to control schemas, CQL, TTL, consistency, partition keys, or combine vector retrieval with other business tables. Design partition keys around Cassandra access patterns; do not expect vector search to replace proper data partitioning.
 
-### 3.6. Pinecone, Weaviate và Chroma: khi dùng vector database chuyên dụng
+### 3.6. Pinecone, Weaviate, and Chroma: When Using Dedicated Vector Databases
 
-Pinecone tổ chức dữ liệu theo index và namespace. Namespace có thể dùng để tách logical scope, còn metadata filter dùng để giới hạn ứng viên. Native Pinecone client phù hợp với quản trị index, namespace, thống kê, sparse-dense query và các tham số không có trong SearchRequest.
+Pinecone organizes data by indexes and namespaces. Namespaces separate logical scopes, while metadata filters narrow candidates. The native Pinecone client fits index/namespace administration, index stats, sparse-dense queries, and parameters absent from `SearchRequest`.
 
-Weaviate tổ chức object trong collection, hỗ trợ vector configuration, metadata filter và các khả năng hybrid. Khi cần named vector, tenant lifecycle, BM25/vector fusion hoặc consistency option, kiểm tra builder/API của integration trước; nếu chưa expose, dùng WeaviateClient.
+Weaviate organizes objects inside collections and supports vector configuration, metadata filters, and hybrid capabilities. When you need named vectors, tenant lifecycles, BM25/vector fusion, or consistency options, check the integration's builder/API first; if unexposed, use `WeaviateClient`.
 
-Chroma phù hợp với mô hình collection và thao tác vector cơ bản. Native client có ích khi cần where_document, các field include, collection lifecycle, persistence hoặc query option riêng mà VectorStore không biểu diễn.
+Chroma fits collection-based models and basic vector operations. The native client helps when you need `where_document`, `include` fields, collection lifecycles, persistence, or custom query options not represented by `VectorStore`.
 
-### 3.7. Azure AI Search và Bedrock Knowledge Bases: khi muốn dùng dịch vụ quản lý
+### 3.7. Azure AI Search and Bedrock Knowledge Bases: When Choosing Managed Services
 
-Azure AI Search kết hợp vector search với full-text, semantic ranking, OData filter, scoring profile và facet. AzureVectorStore phù hợp cho ingestion và similarity search cơ bản. SearchClient hoặc SearchIndexClient cần thiết khi thiết kế index nâng cao, semantic configuration, scoring profile, suggester hoặc hybrid query.
+Azure AI Search combines vector search with full-text, semantic ranking, OData filters, scoring profiles, and facets. `AzureVectorStore` fits basic ingestion and similarity search. `SearchClient` or `SearchIndexClient` is necessary for advanced index design, semantic configurations, scoring profiles, suggesters, or hybrid queries.
 
-Amazon Bedrock Knowledge Bases là trường hợp khác: AWS quản lý nhiều phần của ingestion và retrieval pipeline. Spring AI integration tập trung vào similarity search. Khi ứng dụng cần Retrieve hoặc RetrieveAndGenerate với cấu hình riêng, dùng BedrockAgentRuntimeClient; thao tác tạo/sửa knowledge base và data source thuộc control plane, cần client quản lý tương ứng thay vì runtime client.
+Amazon Bedrock Knowledge Bases is a different model: AWS manages large portions of the ingestion and retrieval pipeline. The Spring AI integration focuses on similarity search. When an application needs `Retrieve` or `RetrieveAndGenerate` with custom configurations, use `BedrockAgentRuntimeClient`; creating or modifying knowledge bases and data sources belongs to the control plane and requires dedicated management clients rather than the runtime client.
 
-## 4. Bảng quyết định: thao tác nào cần client gốc?
+## 4. Decision Table: Which Operations Need a Native Client?
 
-| Nhu cầu | Dùng API chung trước? | Khi cần native |
+| Need | Use Common API First? | When Native Is Needed |
 |---|---|---|
-| Thêm Document và tạo embedding | Có: VectorStore.add | Khi cần bulk API hoặc write option đặc thù |
-| Xóa theo ID | Có: VectorStore.delete(List<String>) | Khi cần xóa theo query phức tạp hoặc xóa hàng loạt native |
-| Similarity search topK | Có: similaritySearch(SearchRequest) | Khi cần query vector đặc thù, search profile hoặc ranking option riêng |
-| Filter metadata cơ bản | Có: Filter.Expression | Khi cần filter operator không portable, nested query hoặc backend-specific expression |
-| Upsert embedding có sẵn | Kiểm tra support trước | Khi store chưa triển khai hoặc cần bulk/upsert semantics riêng |
-| Tìm kiếm bằng query vector tự cung cấp | Kiểm tra support trước | Khi store chưa triển khai hoặc cần query parameter riêng |
-| Hybrid lexical + vector | Chỉ khi integration có expose | Khi cần BM25/vector fusion, RRF, reranking hoặc query pipeline riêng |
-| Sparse/named/multiple vectors | Chỉ khi integration có expose | Khi cần chọn vector field, named vector hoặc sparse query |
-| Quản lý collection/index/schema | Thường không phải nhiệm vụ của VectorStore API | Dùng client quản trị hoặc migration |
-| Aggregation/facet/grouping | Chỉ khi integration có expose | Dùng query DSL hoặc native aggregation |
-| Graph traversal/SQL/CQL/joins | Không | Dùng native query API của database |
-| Consistency, TTL, durability, replica | Tùy cấu hình integration | Dùng native client khi cần điều khiển vượt cấu hình có sẵn |
-| Backup, snapshot, alias, reindex | Không | Dùng API quản trị backend hoặc hạ tầng |
+| Add `Document`s and generate embeddings | Yes: `VectorStore.add` | When bulk APIs or specialized write options are needed |
+| Delete by ID | Yes: `VectorStore.delete(List<String>)` | When complex query-based deletion or native bulk delete is needed |
+| Top-K similarity search | Yes: `similaritySearch(SearchRequest)` | When custom query vectors, search profiles, or custom ranking options are needed |
+| Basic metadata filtering | Yes: `Filter.Expression` | When non-portable operators, nested queries, or backend-specific expressions are needed |
+| Upsert precomputed embeddings | Check support first | When the store lacks support or custom bulk/upsert semantics are needed |
+| Search with precomputed query vector | Check support first | When the store lacks support or custom query parameters are needed |
+| Hybrid lexical + vector | Only if exposed by integration | When BM25/vector fusion, RRF, reranking, or custom query pipelines are needed |
+| Sparse/named/multiple vectors | Only if exposed by integration | When selecting vector fields, named vectors, or sparse queries |
+| Collection/index/schema management | Usually outside `VectorStore` API scope | Use admin client or migrations |
+| Aggregations/facets/grouping | Only if exposed by integration | Use query DSL or native aggregations |
+| Graph traversal/SQL/CQL/joins | No | Use the database's native query API |
+| Consistency, TTL, durability, replicas | Depends on integration config | Use native client when control beyond exposed options is required |
+| Backups, snapshots, aliases, reindexing | No | Use backend admin or infrastructure APIs |
 
-Nguyên tắc là giữ thao tác phổ biến ở API chung và chuyển sang native đúng tại ranh giới capability. Không cần viết lại toàn bộ retrieval service chỉ vì một bước quản trị index cần native client.
+The guiding rule is to keep common operations on the shared API and switch to native APIs precisely at capability boundaries. Never rewrite an entire retrieval service simply because one index-management step needs a native client.
 
-## 5. Capability opt-in: upsert và query embedding tự cung cấp
+## 5. Opt-In Capabilities: Upsert and Precomputed Query Embeddings
 
-Spring AI 2.1 bổ sung hai thao tác hữu ích khi ứng dụng có embedding pipeline riêng:
+Spring AI 2.1 introduces two useful operations when an application runs its own embedding pipeline:
 
-- upsert(List<EmbeddedDocument>): ghi Document cùng vector đã tính.
-- similaritySearch(float[] queryEmbedding, SearchRequest): tìm kiếm bằng query vector đã tính.
+- `upsert(List<EmbeddedDocument>)`: persists `Document`s alongside precomputed vectors.
+- `similaritySearch(float[] queryEmbedding, SearchRequest)`: searches using a precomputed query vector.
 
-Hai thao tác này không được bảo đảm bởi mọi VectorStore. Mặc định của interface có thể ném UnsupportedOperationException; chỉ gọi sau khi xác nhận implementation có hỗ trợ.
+Neither operation is guaranteed across all `VectorStore` implementations. The interface defaults may throw `UnsupportedOperationException`; invoke them only after confirming your implementation supports them.
 
-Theo tài liệu Spring AI 2.1.0, hai thao tác này được triển khai ở các store sau:
+Per Spring AI 2.1.0 documentation, these two operations are implemented on the following stores:
 
-| Store | Upsert vector có sẵn | Search bằng query vector có sẵn |
+| Store | Upsert Precomputed Vectors | Search with Precomputed Query Vector |
 |---|---:|---:|
-| PGVector | Có | Có |
-| Redis | Có | Có |
-| Elasticsearch | Có | Có |
-| Qdrant | Có | Có |
-| OpenSearch | Có | Có |
-| Neo4j | Có | Có |
-| MongoDB Atlas | Có | Có |
-| Typesense | Có | Có |
-| MariaDB | Có | Có |
-| Chroma | Có | Có |
-| Couchbase | Có | Có |
+| PGVector | Yes | Yes |
+| Redis | Yes | Yes |
+| Elasticsearch | Yes | Yes |
+| Qdrant | Yes | Yes |
+| OpenSearch | Yes | Yes |
+| Neo4j | Yes | Yes |
+| MongoDB Atlas | Yes | Yes |
+| Typesense | Yes | Yes |
+| MariaDB | Yes | Yes |
+| Chroma | Yes | Yes |
+| Couchbase | Yes | Yes |
 
-Danh sách này là trạng thái theo Spring AI 2.1.0; cần kiểm tra release đang dùng trước khi dựa vào capability. Không suy luận rằng Cassandra, Pinecone, Weaviate, Azure hoặc Bedrock cũng hỗ trợ chỉ vì chúng implement VectorStore.
+This table reflects Spring AI 2.1.0 status; check your exact release before relying on these capabilities. Do not infer that Cassandra, Pinecone, Weaviate, Azure, or Bedrock support them merely because they implement `VectorStore`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -335,26 +335,26 @@ public class PrecomputedEmbeddingService {
 }
 ~~~
 
-Ví dụ giả định backend được chọn đã triển khai cả hai capability. Nếu không, hãy xử lý UnsupportedOperationException hoặc chọn một integration hỗ trợ.
+This example assumes the chosen backend implements both capabilities. Otherwise, handle `UnsupportedOperationException` or pick a supporting integration.
 
-### 5.1. Đảm bảo cùng embedding space
+### 5.1. Guaranteeing a Shared Embedding Space
 
-Vector có cùng số chiều chưa chắc thuộc cùng không gian embedding. Nếu ghi vector từ model A nhưng query bằng model B có cùng dimensions, database có thể vẫn chấp nhận truy vấn nhưng thứ hạng không còn ý nghĩa.
+Vectors sharing the same dimension do not necessarily inhabit the same embedding space. Writing vectors from model A and querying with model B of the same dimension may still execute without error in the database, yet rankings become meaningless.
 
-Cần quản lý:
+Track and govern:
 
-- Model ID và version.
+- Model ID and version.
 - Dimensions.
-- Cấu hình normalize.
-- Input type riêng cho document và query nếu provider yêu cầu.
-- Metric của index.
-- Phiên bản pipeline tiền xử lý.
+- Normalization settings.
+- Distinct input types for documents and queries if required by the provider.
+- Index similarity metric.
+- Preprocessing pipeline version.
 
-Nên lưu embedding_model và embedding_version trong metadata hoặc catalog của collection/index. Khi thay model, cần migration hoặc tách index/namespace phù hợp; không trộn vector space chỉ vì dimensions trùng nhau.
+Store `embedding_model` and `embedding_version` in metadata or a collection/index catalog. When changing models, run migrations or separate indexes/namespaces properly; never mix vector spaces just because dimensions match.
 
-## 6. Metadata filter: portable syntax nhưng không portable tuyệt đối
+## 6. Metadata Filters: Portable Syntax, Not Absolute Portability
 
-Spring AI có filter DSL để tránh viết query riêng cho từng backend:
+Spring AI provides a filter DSL to avoid writing per-backend queries:
 
 ~~~java
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -363,7 +363,7 @@ import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 FilterExpressionBuilder b = new FilterExpressionBuilder();
 
 SearchRequest request = SearchRequest.builder()
-    .query("Quy trình thu hồi quyền truy cập")
+    .query("Access revocation procedure")
     .topK(10)
     .filterExpression(
         b.and(
@@ -374,29 +374,29 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ~~~
 
-Integration chuyển expression thành cú pháp riêng: Redis query syntax, Elasticsearch query string, OpenSearch query, Azure OData, Cassandra CQL, Couchbase SQL++ hoặc filter object của Pinecone. Vì vậy, cùng một biểu thức Java không đảm bảo cùng hiệu năng hoặc cùng semantics ở mọi backend.
+Each integration translates the expression into native syntax: Redis query syntax, Elasticsearch query string, OpenSearch query, Azure OData, Cassandra CQL, Couchbase SQL++, or Pinecone filter objects. Consequently, the exact same Java expression does not guarantee identical performance or semantics across every backend.
 
-Các khác biệt cần kiểm tra:
+Differences to verify:
 
-- Kiểu dữ liệu: TAG/TEXT/NUMERIC, keyword/text, JSON/scalar.
-- So sánh null và field không tồn tại.
-- Mảng, nested object và toán tử membership.
-- Phân biệt case-sensitive/case-insensitive.
-- Filter trước hay sau ANN search.
-- Field nào cần khai báo hoặc tạo index trước.
-- Toán tử nào chưa được integration triển khai.
+- Data types: `TAG`/`TEXT`/`NUMERIC`, `keyword`/`text`, JSON/scalars.
+- Null comparisons and missing fields.
+- Arrays, nested objects, and membership operators.
+- Case sensitivity vs. case insensitivity.
+- Pre-filtering vs. post-filtering relative to ANN search.
+- Which fields must be pre-declared or pre-indexed.
+- Which operators are not yet implemented by a given integration.
 
-Tài liệu Spring AI lưu ý một số toán tử như IS NULL và IS NOT NULL chưa có ở mọi vector store. Với Redis, metadata field phải khai báo rõ tên và kiểu; với Cassandra, metadata column cần là primary key hoặc có SAI index; với MongoDB Atlas, metadata filter fields phải được khai báo trong cấu hình index.
+Spring AI documentation notes that some operators such as `IS NULL` and `IS NOT NULL` are not available across all vector stores. In Redis, metadata fields must declare explicit names and types; in Cassandra, metadata columns need a primary key or SAI index; in MongoDB Atlas, filterable metadata fields must be declared in the index definition.
 
-### 6.1. Authorization không được giao cho client
+### 6.1. Authorization Must Never Be Delegated to the Client
 
-Filter tenant và quyền truy cập phải được tạo từ security context phía server. Không ghép chuỗi filter từ input người dùng. Native client cũng không được bỏ qua hard constraint đã xác thực.
+Tenant filters and access permissions must be constructed from the server-side security context. Never concatenate filter strings from user input. Native clients must likewise never bypass authenticated hard constraints.
 
-Nếu một truy vấn nghiệp vụ cần filter không portable, hãy xây adapter nhận đối tượng điều kiện đã kiểm tra và chuyển sang native query. Không nhận raw query DSL từ HTTP request.
+If a business query requires a non-portable filter, build an adapter that accepts validated criteria objects and translates them into native queries. Never accept raw query DSL from HTTP requests.
 
-## 7. Ví dụ thiết kế adapter cho native capability
+## 7. Example Adapter Design for Native Capabilities
 
-Một service nghiệp vụ không nên biết toàn bộ class của Redis, Elasticsearch, Neo4j hoặc Pinecone. Đặt phần phụ thuộc đó trong adapter riêng:
+Business services should not know concrete classes from Redis, Elasticsearch, Neo4j, or Pinecone. Isolate those dependencies inside a dedicated adapter:
 
 ~~~java
 public interface KnowledgeSearchExtensions {
@@ -409,7 +409,7 @@ public interface KnowledgeSearchExtensions {
 }
 ~~~
 
-Một implementation cho Elasticsearch có thể dùng ElasticsearchVectorStore cho truy vấn thông thường và ElasticsearchClient cho hybrid query nâng cao:
+An Elasticsearch implementation can use `ElasticsearchVectorStore` for standard searches and `ElasticsearchClient` for advanced hybrid queries:
 
 ~~~java
 public class ElasticsearchKnowledgeSearchExtensions
@@ -428,10 +428,10 @@ public class ElasticsearchKnowledgeSearchExtensions
             SearchScope scope,
             int topK) {
 
-        // 1. Lấy candidate pool bằng VectorStore.
-        // 2. Dùng native ElasticsearchClient nếu cần query DSL,
-        //    lexical retrieval, rescore hoặc aggregation.
-        // 3. Map kết quả về Document của ứng dụng.
+        // 1. Fetch candidate pool via VectorStore.
+        // 2. Use native ElasticsearchClient if query DSL,
+        //    lexical retrieval, rescoring, or aggregations are needed.
+        // 3. Map results back to application Documents.
         throw new UnsupportedOperationException(
             "Implement the Elasticsearch-specific query for this deployment"
         );
@@ -439,150 +439,150 @@ public class ElasticsearchKnowledgeSearchExtensions
 }
 ~~~
 
-Đoạn adapter là skeleton minh họa ranh giới kiến trúc, không phải query production hoàn chỉnh. Cấu trúc query DSL phải dựa trên mapping và Elasticsearch Java Client version của dự án.
+This adapter snippet is a structural skeleton illustrating architectural boundaries, not a complete production query. Actual query DSL structure must match your project's mappings and Elasticsearch Java Client version.
 
-Lợi ích:
+Benefits:
 
-- Service nghiệp vụ chỉ phụ thuộc interface của ứng dụng.
-- Có thể thay backend mà không thay toàn bộ luồng nghiệp vụ.
-- Native query được gom vào một nơi để kiểm thử và nâng cấp.
-- Dễ áp dụng authorization, logging, timeout và error mapping nhất quán.
+- Business services depend only on application interfaces.
+- Backends can be swapped without rewriting core business flows.
+- Native queries are centralized for testing and upgrades.
+- Authorization, logging, timeouts, and error mapping are applied consistently.
 
-### 7.1. Không dùng native client để tạo đường đi thứ hai cho mọi thao tác
+### 7.1. Do Not Create a Second Native Path for Every Operation
 
-Nếu một thao tác đã có trong VectorStore, hãy dùng nó trừ khi có lý do đo được để chuyển sang native. Việc duy trì hai đường ghi có thể tạo khác biệt ID, metadata mapping, retry, transaction và observability.
+When an operation already exists on `VectorStore`, use it unless there is a measured reason to drop down to native APIs. Maintaining two write paths risks divergence in IDs, metadata mappings, retries, transactions, and observability.
 
-Native path nên được đặt tên theo capability, ví dụ:
+Name native operations after business capabilities, such as:
 
-- searchWithHybridRanking
-- traverseRelatedEntities
-- createSearchIndex
-- fetchDocumentAggregates
-- configureTenantNamespace
+- `searchWithHybridRanking`
+- `traverseRelatedEntities`
+- `createSearchIndex`
+- `fetchDocumentAggregates`
+- `configureTenantNamespace`
 
-Tránh một interface mơ hồ như executeNativeQuery(String query) vì nó khiến tầng nghiệp vụ phụ thuộc trực tiếp vào query language và dễ tạo lỗ hổng injection.
+Avoid vague interfaces like `executeNativeQuery(String query)` that couple the business layer directly to a query language and open injection risks.
 
-## 8. Bảng chọn backend theo workload
+## 8. Backend Shortlist by Workload
 
-| Workload | Backend nên đưa vào shortlist | Lý do cần xem xét |
+| Workload | Shortlist Candidates | Why Consider |
 |---|---|---|
-| Đã có Redis và cần cache + vector + text | Redis | Dùng chung hạ tầng, Redis Search có KNN và full-text |
-| Đã có Elasticsearch/OpenSearch | Elasticsearch hoặc OpenSearch | Kết hợp lexical, vector, analyzer và aggregation |
-| Dữ liệu nghiệp vụ đã ở MongoDB | MongoDB Atlas | Vector nằm cùng document và aggregation pipeline |
-| Cần truy vấn quan hệ nhiều bước | Neo4j | Kết hợp vector candidate với graph traversal |
-| Dữ liệu phân tán, write throughput cao | Cassandra | Phân phối theo partition và vector search |
-| Muốn dịch vụ vector managed | Pinecone hoặc Weaviate Cloud | Giảm công vận hành database |
-| Cần hybrid search và schema object linh hoạt | Weaviate | Vector, metadata và lexical/hybrid retrieval |
-| Muốn vector search trong cloud search enterprise | Azure AI Search | OData filter, semantic ranking, scoring profile |
-| Đã vận hành Couchbase | Couchbase | Tận dụng document model, SQL++ và Search Service |
-| Retrieval do AWS Knowledge Base quản lý | Bedrock Knowledge Bases | Dùng pipeline managed và API runtime của AWS |
+| Already running Redis and need cache + vectors + text | Redis | Shared infrastructure; Redis Search offers KNN and full-text |
+| Already running Elasticsearch/OpenSearch | Elasticsearch or OpenSearch | Combines lexical, vector, analyzers, and aggregations |
+| Business data already in MongoDB | MongoDB Atlas | Co-located vectors with documents and aggregation pipelines |
+| Multi-hop relationship queries needed | Neo4j | Combines vector candidates with graph traversal |
+| Distributed data, high write throughput | Cassandra | Partitioned distribution and vector search |
+| Want a managed vector service | Pinecone or Weaviate Cloud | Minimizes database operations |
+| Need hybrid search and flexible object schemas | Weaviate | Vector, metadata, and lexical/hybrid retrieval |
+| Want vector search within enterprise cloud search | Azure AI Search | OData filters, semantic ranking, scoring profiles |
+| Already operating Couchbase | Couchbase | Leverages document model, SQL++, and Search Service |
+| Retrieval managed by AWS Knowledge Base | Bedrock Knowledge Bases | Uses managed pipeline and AWS runtime APIs |
 
-Shortlist không thay thế benchmark. Hãy đánh giá cùng dữ liệu, cùng EmbeddingModel, cùng query set, filter, topK, Recall@K, p95 latency, ingestion throughput và chi phí vận hành.
+A shortlist never replaces benchmarking. Evaluate candidates on identical data, `EmbeddingModel`, query sets, filters, `topK`, Recall@K, p95 latency, ingestion throughput, and operational cost.
 
-## 9. Quy trình quyết định có cần native client
+## 9. Decision Process for Adopting a Native Client
 
-Trước khi thêm native client vào service, trả lời các câu hỏi:
+Before introducing a native client into a service, answer these questions:
 
-1. Thao tác có nằm trong VectorStore hoặc VectorStoreRetriever không?
-2. Nếu chưa, integration có property hoặc builder option không?
-3. Backend có expose native client bằng getNativeClient() không?
-4. Native operation có cần thực hiện trong cùng transaction hoặc cùng security scope không?
-5. Có thể map kết quả native về Document hoặc DTO của ứng dụng không?
-6. Có test cho filter, tenant, version và error handling không?
-7. Có theo dõi được latency và lỗi của native path không?
-8. Khi nâng Spring AI hoặc SDK, ai chịu trách nhiệm cập nhật adapter?
+1. Is the operation already covered by `VectorStore` or `VectorStoreRetriever`?
+2. If not, does the integration expose a property or builder option?
+3. Does the backend expose a native client via `getNativeClient()`?
+4. Must the native operation share the same transaction or security scope?
+5. Can native results be cleanly mapped back to `Document`s or application DTOs?
+6. Are tests in place for filters, tenants, versions, and error handling?
+7. Are latency and errors on the native path observable?
+8. When upgrading Spring AI or SDKs, who owns updating the adapter?
 
-Chỉ thêm native client khi capability đó mang lại giá trị rõ ràng hoặc API chung không thể biểu diễn yêu cầu. Đừng chuyển toàn bộ code sang native API chỉ để truy cập một tính năng nhỏ.
+Introduce a native client only when that capability delivers clear value or cannot be expressed through the common API. Never convert an entire codebase to native APIs just to access one minor feature.
 
-## 10. Bảo mật và vận hành khi dùng native client
+## 10. Security and Operations When Using Native Clients
 
-Native client có thể cung cấp quyền rộng hơn VectorStore. Cần quản lý:
+Native clients can grant broader permissions than `VectorStore`. Enforce strict controls:
 
-- Dùng service account với quyền tối thiểu.
-- Tách quyền read/search khỏi quyền create/delete index.
-- Không đưa API key, password hoặc raw connection string vào log.
-- Dùng TLS và secret manager phù hợp.
-- Áp timeout, retry và circuit breaker theo semantics của SDK.
-- Giữ tenant filter ở server và kiểm thử bằng nhiều tenant.
-- Parameterize query; không nối input vào SQL, CQL, Cypher, OData hoặc query DSL.
-- Ghi nhận backend, index/collection, query type và latency mà không log nội dung nhạy cảm.
-- Quản lý index/schema qua migration hoặc deployment pipeline.
+- Use least-privilege service accounts.
+- Separate read/search permissions from index create/delete permissions.
+- Never log API keys, passwords, or raw connection strings.
+- Enforce TLS and proper secret management.
+- Apply timeouts, retries, and circuit breakers matching SDK semantics.
+- Keep tenant filters server-side and test across multiple tenants.
+- Parameterize queries; never concatenate input into SQL, CQL, Cypher, OData, or query DSL.
+- Log backend, index/collection, query type, and latency without logging sensitive content.
+- Manage indexes and schemas via migrations or deployment pipelines.
 
-Nếu native operation thay đổi index mapping hoặc schema, phải đánh giá khả năng tương thích với Spring AI VectorStore. Một index tùy biến có thể không còn phù hợp với giả định schema mặc định của integration.
+If a native operation alters index mappings or schemas, evaluate compatibility with Spring AI's `VectorStore`. A heavily customized index may violate the integration's default schema assumptions.
 
-## 11. Migration giữa các vector store
+## 11. Migrating Between Vector Stores
 
-Chuyển từ backend A sang B không chỉ là thay dependency. Cần ánh xạ:
+Moving from backend A to backend B involves more than swapping a dependency. Map every dimension:
 
-| Thành phần | Cần kiểm tra khi migrate |
+| Component | What to Verify During Migration |
 |---|---|
-| ID | Định dạng và tính ổn định |
-| Content | Field lưu nội dung và quy tắc null/empty |
-| Metadata | Nested object, array, kiểu số, null và reserved field |
-| Embedding | Dimensions, model/version, normalize và metric |
-| Filter | Toán tử được hỗ trợ, null semantics và index metadata |
-| Ranking | Similarity/distance score, threshold và tie-breaking |
-| ANN index | Loại index, build parameters, recall và latency |
-| Multi-tenancy | Namespace, partition, payload filter hoặc tenant key |
-| Consistency | Read-after-write, replica và visibility |
-| Lifecycle | Delete, upsert, TTL, compaction, backup và restore |
+| ID | Format and determinism |
+| Content | Content field mapping and null/empty rules |
+| Metadata | Nested objects, arrays, numeric types, nulls, and reserved fields |
+| Embedding | Dimensions, model/version, normalization, and metric |
+| Filter | Supported operators, null semantics, and metadata indexes |
+| Ranking | Similarity/distance scores, thresholds, and tie-breaking |
+| ANN index | Index type, build parameters, recall, and latency |
+| Multi-tenancy | Namespaces, partitions, payload filters, or tenant keys |
+| Consistency | Read-after-write guarantees, replicas, and visibility |
+| Lifecycle | Deletes, upserts, TTL, compaction, backups, and restores |
 
-Quy trình migration an toàn:
+Safe migration workflow:
 
-1. Chốt schema trung lập ở cấp ứng dụng.
-2. Xuất dữ liệu kèm stable ID, metadata và embedding profile.
-3. Tạo collection/index đích theo dimensions và metric.
-4. Nạp dữ liệu và xác minh count, ID, metadata, vector dimension.
-5. Chạy query set chuẩn trên cả hai backend.
-6. So sánh Recall@K, nDCG, latency và filter correctness.
-7. Chạy shadow traffic hoặc canary.
-8. Chuyển traffic khi đạt ngưỡng chất lượng.
-9. Giữ rollback và chỉ xóa backend cũ sau khi xác nhận phục hồi.
+1. Lock down a backend-neutral application-level schema.
+2. Export data with deterministic IDs, metadata, and embedding profiles.
+3. Provision target collections/indexes with matching dimensions and metrics.
+4. Ingest data and verify counts, IDs, metadata, and vector dimensions.
+5. Run a standard evaluation query suite on both backends.
+6. Compare Recall@K, nDCG, latency, and filter correctness.
+7. Run shadow traffic or canary rollouts.
+8. Cut over traffic once quality thresholds are met.
+9. Keep a rollback path and retire the old backend only after verifying recovery.
 
-Không so sánh raw similarity score giữa hai backend nếu cách chuẩn hóa khác nhau. Hãy so sánh thứ hạng, relevance judgments và hành vi truy vấn.
+Do not compare raw similarity scores across two backends if normalization rules differ. Compare ranking order, relevance judgments, and query behavior instead.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng mọi VectorStore có cùng tính năng | Gọi method không được implementation hỗ trợ | Kiểm tra capability theo phiên bản |
-| Gọi upsert trên mọi store | Có thể nhận UnsupportedOperationException | Xác nhận danh sách store hỗ trợ |
-| Gọi getNativeClient() mà không kiểm tra Optional | Không có client hoặc code phụ thuộc implementation | Kiểm tra Optional và dùng đúng kiểu |
-| Dùng native client trong mọi service | Phụ thuộc backend lan rộng | Đặt native operation sau adapter |
-| Nghĩ filter DSL có semantics giống nhau ở mọi DB | Kết quả lọc khác hoặc query lỗi | Kiểm tra translator và test từng backend |
-| Không khai báo metadata field/index | Filter không hoạt động hoặc chậm | Khai báo field và tạo index theo yêu cầu |
-| Dùng cùng dimensions nhưng khác embedding model | Search trả kết quả có vẻ hợp lý nhưng sai ngữ nghĩa | Quản lý embedding space/version |
-| Dùng query DSL nối chuỗi từ user input | Injection và truy cập sai dữ liệu | Parameterize và tạo filter từ server |
-| Dùng SimpleVectorStore trong production | Mất khả năng scale và độ bền dữ liệu | Chọn backend production |
-| Đổi backend nhưng giữ nguyên threshold | Similarity score khác semantics | Hiệu chỉnh lại trên relevance set |
-| Dùng Bedrock Knowledge Base như store CRUD | Kỳ vọng mutation mà integration không cung cấp | Dùng API quản lý knowledge base phù hợp |
-| Quản lý index bằng ứng dụng lúc mọi instance khởi động | Race condition và thay đổi schema ngoài ý muốn | Dùng migration/deployment step |
+| Assuming all `VectorStore`s share identical features | Calling methods unsupported by the implementation | Check capabilities per version |
+| Calling `upsert` on every store | Risk of `UnsupportedOperationException` | Verify the list of supporting stores |
+| Calling `getNativeClient()` without checking `Optional` | Missing client errors or implementation-coupled code | Inspect `Optional` and use the right type |
+| Using native clients directly across every service | Backend coupling spreads through the codebase | Place native operations behind an adapter |
+| Assuming filter DSL has identical semantics in all DBs | Different filter results or query errors | Verify translators and test per backend |
+| Failing to declare metadata fields/indexes | Filters fail or perform poorly | Declare fields and create required indexes |
+| Sharing dimensions across different embedding models | Queries return plausible-looking yet semantically wrong hits | Govern embedding spaces and versions |
+| Building query DSL strings via user input concatenation | Injection vulnerabilities and unauthorized data access | Parameterize and construct filters server-side |
+| Using `SimpleVectorStore` in production | No scalability or data durability | Select a production-grade backend |
+| Keeping the same threshold after switching backends | Different similarity score semantics | Recalibrate thresholds on a relevance set |
+| Treating Bedrock Knowledge Base as a CRUD store | Expecting mutations not provided by the integration | Use appropriate knowledge base management APIs |
+| Letting apps initialize indexes on every instance startup | Race conditions and unintended schema changes | Use migrations or explicit deployment steps |
 
-## Ghi nhớ
+## Takeaways
 
-- VectorStore chuẩn hóa add, delete và similarity search; VectorStoreRetriever chỉ cung cấp thao tác đọc.
-- getNativeClient() là capability tùy chọn và trả Optional; không phải mọi store đều expose client.
-- API chung không thay thế query DSL, graph traversal, aggregation, namespace, partition, consistency hay index management.
-- Redis phù hợp khi cần kết hợp vector, full-text và cache; Elasticsearch/OpenSearch khi search DSL và hybrid ranking là trọng tâm.
-- MongoDB Atlas và Couchbase phù hợp khi vector gắn với document; Neo4j khi cần graph traversal; Cassandra khi cần CQL và phân phối theo partition.
-- Pinecone, Weaviate và Chroma có mô hình collection/vector riêng; Azure AI Search và Bedrock Knowledge Bases là các lựa chọn managed.
-- Spring AI 2.1.0 hỗ trợ upsert và query embedding tự cung cấp ở một nhóm store cụ thể; luôn xác minh trước khi gọi.
-- Metadata filter portable nhưng kiểu dữ liệu, toán tử và hiệu năng vẫn phụ thuộc backend.
-- Dùng native client qua adapter, giữ authorization và tenant scope ở server.
-- Chọn backend và quyết định native API bằng benchmark cùng workload, không chỉ dựa trên danh sách tính năng.
+- `VectorStore` standardizes `add`, `delete`, and `similaritySearch`; `VectorStoreRetriever` provides read-only access.
+- `getNativeClient()` is an optional capability returning `Optional`; not every store exposes a client.
+- A common API cannot replace query DSL, graph traversal, aggregations, namespaces, partitions, consistency controls, or index management.
+- Redis fits combining vectors, full-text, and caching; Elasticsearch/OpenSearch fit when search DSL and hybrid ranking are central.
+- MongoDB Atlas and Couchbase fit document-centric vectors; Neo4j fits graph traversal; Cassandra fits CQL and partitioned distribution.
+- Pinecone, Weaviate, and Chroma each carry distinct collection/vector models; Azure AI Search and Bedrock Knowledge Bases offer managed options.
+- Spring AI 2.1.0 supports `upsert` and precomputed query embeddings on a specific subset of stores; always verify before calling.
+- Metadata filters are portable syntactically, yet data types, operators, and performance remain backend-dependent.
+- Encapsulate native clients behind adapters, keeping authorization and tenant scoping strictly server-side.
+- Select backends and native API boundaries by benchmarking identical workloads rather than relying solely on feature checklists.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 – Vector Stores Reference](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): VectorStore API, VectorStoreRetriever, native client và các integration.
-- [Spring AI 2.1.0 GA announcement](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): thay đổi về upsert và tìm kiếm bằng embedding do ứng dụng cung cấp.
-- [Spring AI – Redis](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html): metadata field, HNSW/FLAT, full-text search và native Redis client.
-- [Spring AI – Elasticsearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/elasticsearch.html): index mapping, similarity, metadata filter và Elasticsearch client.
-- [Spring AI – OpenSearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html): exact/approximate k-NN, filter và OpenSearch client.
-- [Spring AI – MongoDB Atlas](https://docs.spring.io/spring-ai/reference/api/vectordbs/mongodb.html): $vectorSearch, index, metadata filter và MongoClient.
-- [Spring AI – Couchbase](https://docs.spring.io/spring-ai/reference/api/vectordbs/couchbase.html): bucket/scope/collection, SQL++ filter và Search Service.
-- [Spring AI – Neo4j](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html): vector index, graph database và native Driver.
-- [Spring AI – Apache Cassandra](https://docs.spring.io/spring-ai/reference/api/vectordbs/apache-cassandra.html): CQL, partition keys, SAI và native CqlSession.
-- [Spring AI – Pinecone](https://docs.spring.io/spring-ai/reference/api/vectordbs/pinecone.html): index, namespace, metadata filter và native client.
-- [Spring AI – Weaviate](https://docs.spring.io/spring-ai/reference/api/vectordbs/weaviate.html): collection/object, metadata filter và native WeaviateClient.
-- [Spring AI – Azure AI Search](https://docs.spring.io/spring-ai/reference/api/vectordbs/azure.html): OData filter, index fields và SearchClient.
-- [Spring AI – Amazon Bedrock Knowledge Bases](https://docs.spring.io/spring-ai/reference/api/vectordbs/bedrock-knowledge-base.html): managed retrieval và BedrockAgentRuntimeClient.
+- [Spring AI 2.1 – Vector Stores Reference](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore` API, `VectorStoreRetriever`, native clients, and integrations.
+- [Spring AI 2.1.0 GA announcement](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): changes around `upsert` and searching with application-provided embeddings.
+- [Spring AI – Redis](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html): metadata fields, HNSW/FLAT, full-text search, and native Redis client.
+- [Spring AI – Elasticsearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/elasticsearch.html): index mappings, similarity, metadata filters, and Elasticsearch client.
+- [Spring AI – OpenSearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html): exact/approximate k-NN, filters, and OpenSearch client.
+- [Spring AI – MongoDB Atlas](https://docs.spring.io/spring-ai/reference/api/vectordbs/mongodb.html): `$vectorSearch`, indexes, metadata filters, and `MongoClient`.
+- [Spring AI – Couchbase](https://docs.spring.io/spring-ai/reference/api/vectordbs/couchbase.html): bucket/scope/collection, SQL++ filters, and Search Service.
+- [Spring AI – Neo4j](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html): vector indexes, graph database, and native `Driver`.
+- [Spring AI – Apache Cassandra](https://docs.spring.io/spring-ai/reference/api/vectordbs/apache-cassandra.html): CQL, partition keys, SAI, and native `CqlSession`.
+- [Spring AI – Pinecone](https://docs.spring.io/spring-ai/reference/api/vectordbs/pinecone.html): indexes, namespaces, metadata filters, and native client.
+- [Spring AI – Weaviate](https://docs.spring.io/spring-ai/reference/api/vectordbs/weaviate.html): collections/objects, metadata filters, and native `WeaviateClient`.
+- [Spring AI – Azure AI Search](https://docs.spring.io/spring-ai/reference/api/vectordbs/azure.html): OData filters, index fields, and `SearchClient`.
+- [Spring AI – Amazon Bedrock Knowledge Bases](https://docs.spring.io/spring-ai/reference/api/vectordbs/bedrock-knowledge-base.html): managed retrieval and `BedrockAgentRuntimeClient`.

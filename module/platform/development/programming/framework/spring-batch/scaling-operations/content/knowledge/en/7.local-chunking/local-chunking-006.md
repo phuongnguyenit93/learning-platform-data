@@ -1,70 +1,70 @@
-# Retry và skip không tự động trong writer của Spring Batch
+# No Automatic Retry and Skip in Spring Batch Writers
 
-> **Chương:** Local Chunking  
-> **Mục tiêu:** Hiểu tại sao lỗi ở `ItemWriter` có thể làm rollback cả chunk, cách cấu hình **retry** và **skip** có chủ đích, cách Spring Batch xác định item gây lỗi ghi, và các điều kiện an toàn khi mở rộng số worker. Các ví dụ dùng **Spring Batch 5.2.x** theo mô hình transaction imperative (JDBC).
+> **Chapter:** Local Chunking  
+> **Goal:** Understand why an error in `ItemWriter` can roll back an entire chunk, how to configure deliberate **retry** and **skip** logic, how Spring Batch isolates failing write items, and safety conditions when scaling worker counts. Examples use **Spring Batch 5.2.x** with the imperative (JDBC) transaction model.
 
-## 1. Bài toán thực tế: 1 item lỗi trong chunk 100 item
+## 1. Real-World Problem: 1 Bad Item in a 100-Item Chunk
 
-Một job nhập 5 triệu hóa đơn theo quy trình `read → process → write`. Mỗi chunk gồm tối đa 100 hóa đơn. Writer gửi các bản ghi của chunk vào PostgreSQL. Trong một chunk, hóa đơn thứ 67 có giá trị không được chấp nhận; một lúc khác, kết nối DB bị timeout hoặc deadlock.
+A job imports 5 million invoices following `read → process → write`. Each chunk holds up to 100 invoices. The writer sends the chunk's records to PostgreSQL. In one chunk, the 67th invoice carries an unacceptable value; at another moment, the DB connection hits a timeout or deadlock.
 
-Nếu ứng dụng xử lý hai trường hợp ấy như nhau, kết quả có thể là:
+If the application treats both cases identically, the consequences can include:
 
-- **Dừng toàn bộ job** vì một dòng dữ liệu lỗi có thể sửa được;
-- **Bỏ qua sai dữ liệu** khi hệ thống DB thật ra đang lỗi;
-- **Ghi trùng hoặc tạo side effect lặp lại** vì retry cả chunk mà writer không idempotent;
-- **Báo COMPLETED với dữ liệu thiếu**, vì skip quá rộng mà không đo chất lượng.
+- **Halting the entire job** over a single fixable data row;
+- **Silently skipping data** when the DB is actually failing;
+- **Writing duplicates or repeating side effects** because the chunk retried with a non-idempotent writer;
+- **Reporting COMPLETED with missing data** because overly broad skipping ran without quality checks.
 
-Yêu cầu nghiệp vụ nên phân biệt:
+Business rules should distinguish:
 
-| Loại tình huống | Hướng xử lý ưu tiên | Ví dụ |
+| Scenario type | Preferred handling | Example |
 | --- | --- | --- |
-| Dữ liệu sai đã được xác định và chấp nhận loại bỏ | Skip có quota, ghi nhận quarantine | Hóa đơn có lượng âm theo quy tắc import |
-| Lỗi tạm thời có khả năng phục hồi | Retry hữu hạn, backoff khi phù hợp | Deadlock, timeout thoáng qua |
-| Vi phạm tính toàn vẹn hoặc lỗi hạ tầng kéo dài | Fail step và điều tra | Schema sai, thiếu quyền, DB unavailable |
-| Side effect ngoài transaction | Idempotency/outbox, chính sách phục hồi riêng | Gọi API thu tiền, phát message, gửi email |
+| Known bad data acceptable to discard | Skip with quota, record to quarantine | Invoice with negative amount per import rules |
+| Recoverable transient error | Bounded retry with backoff where appropriate | Deadlock, transient timeout |
+| Integrity violation or persistent infra failure | Fail the step and investigate | Bad schema, missing permissions, DB unavailable |
+| Out-of-transaction side effect | Idempotency/outbox, dedicated recovery policy | Payment API call, publishing messages, sending email |
 
-**Điểm chính:** `ItemWriter` **không tự quyết định** item nào được retry hoặc skip chỉ vì step dùng chunk processing hay có nhiều worker thread. Các quyết định ấy thuộc về cấu hình fault tolerance, cơ chế transaction và hợp đồng của writer.
+**Key point:** `ItemWriter` **does not decide on its own** which items to retry or skip simply because the step uses chunk processing or multiple worker threads. Those decisions belong to fault-tolerance configuration, transaction boundaries, and the writer's contract.
 
-## 2. Mặc định: Exception ở writer làm rollback chunk
+## 2. Default Behavior: A Writer Exception Rolls Back the Chunk
 
-Với một chunk-oriented step thông thường:
+In a standard chunk-oriented step:
 
-1. `ItemReader` trả về các item.
-2. `ItemProcessor` (nếu có) biến đổi hoặc lọc item.
-3. `ItemWriter.write(Chunk<? extends T>)` nhận **cả chunk**, thực hiện các thao tác ghi.
-4. Nếu tất cả thành công, transaction của chunk được commit.
-5. Nếu writer ném exception, **mặc định transaction chunk bị rollback**; nếu lỗi không được xử lý bằng retry/skip, step thất bại.
+1. `ItemReader` returns items.
+2. `ItemProcessor` (if present) transforms or filters items.
+3. `ItemWriter.write(Chunk<? extends T>)` receives the **entire chunk** and performs write operations.
+4. If everything succeeds, the chunk transaction commits.
+5. If the writer throws an exception, **by default the chunk transaction rolls back**; if the error is not handled by retry/skip, the step fails.
 
-`chunk(100)` **không có nghĩa** “mỗi item có transaction riêng”. Trong đường xử lý bình thường, các thao tác ghi thuộc cùng chunk transaction, tùy transaction manager và tài nguyên được sử dụng.
+`chunk(100)` **does not mean** "each item has its own transaction." On the standard path, write operations belong to the same chunk transaction, depending on the transaction manager and resources in use.
 
 ```mermaid
 flowchart TD
-    R["Đọc + xử lý tối đa 100 item"] --> W["ItemWriter.write(chunk)"]
-    W -->|Thành công| C["COMMIT chunk"]
-    W -->|Ném exception| RB["ROLLBACK transaction chunk"]
-    RB --> F{"Step có cấu hình fault tolerance?"}
-    F -->|Không| FAIL["Step FAILED"]
-    F -->|Có| POLICY["Phân loại retry / skip / fail"]
-    POLICY -->|Retry| AGAIN["Thử lại theo policy"]
-    POLICY -->|Skip được phép| ISO["Cô lập item lỗi và tiếp tục"]
-    POLICY -->|Không được phép| FAIL
+    R["Read + process up to 100 items"] --> W["ItemWriter.write(chunk)"]
+    W -->|Success| C["COMMIT chunk"]
+    W -->|Throws exception| RB["ROLLBACK chunk transaction"]
+    RB --> F{"Does Step have fault tolerance?"}
+    F -->|No| FAIL["Step FAILED"]
+    F -->|Yes| POLICY["Classify retry / skip / fail"]
+    POLICY -->|Retry| AGAIN["Retry per policy"]
+    POLICY -->|Skip allowed| ISO["Isolate failing item and continue"]
+    POLICY -->|Not allowed| FAIL
 ```
 
-Ví dụ: writer ghi item A, B vào DB rồi gặp lỗi ở C. **Nếu cả ba thao tác cùng tham gia transaction JDBC của chunk**, rollback hủy cả A và B, dù các lệnh INSERT cho chúng đã trả về thành công trước đó. Khi retry hoặc skip, framework có thể gọi lại writer cho A và B.
+Example: the writer writes items A and B to the DB, then fails on C. **If all three operations participate in the chunk's JDBC transaction**, rolling back undoes both A and B, even though their INSERT statements had already succeeded. During retry or skip handling, the framework may invoke the writer again for A and B.
 
-Tuy nhiên, rollback **không tự hoàn tác** cuộc gọi HTTP, message đã phát hành, file ngoài transaction hay transaction độc lập được mở trong writer. Đây là lý do phải phân biệt “rollback SQL thành công” với “mọi side effect đều được rollback”.
+However, a rollback **does not automatically undo** HTTP calls, published messages, out-of-transaction files, or independent transactions opened inside the writer. This is why you must distinguish "SQL rollback succeeded" from "all side effects rolled back."
 
-## 3. Vì sao lỗi ghi khó skip hơn lỗi đọc/xử lý?
+## 3. Why Write Errors Are Harder to Skip Than Read/Process Errors
 
-Với lỗi ở `read()`, framework biết lời gọi đọc thất bại. Với lỗi ở `process(item)`, framework biết **item nào** gây exception. Nhưng `ItemWriter.write(chunk)` thường nhận **nhiều item cùng lúc**. Một exception từ thao tác bulk JDBC không luôn cho biết bản ghi nghiệp vụ nào là nguyên nhân.
+For errors in `read()`, the framework knows the read call failed. For errors in `process(item)`, the framework knows **which item** threw the exception. But `ItemWriter.write(chunk)` typically receives **multiple items at once**. An exception from a bulk JDBC operation does not always identify which business record caused it.
 
-Xét chunk `[A, B, C, D]`:
+Consider chunk `[A, B, C, D]`:
 
-- Writer ghi A, B, đến C thì DB báo lỗi.
-- Transaction của lần ghi chunk ban đầu rollback.
-- Nếu loại lỗi **được cấu hình skippable** và quota còn, framework có thể chuyển sang bước **scan/cô lập**, thử lại bằng các lượt ghi nhỏ để nhận diện C.
-- A, B và D có thể được ghi thành công trong các transaction hợp lệ; C được ghi nhận là **write skip**.
-- Nếu không thể quy lỗi cho một item hoặc lỗi tiếp tục xảy ra ở các item khác, step có thể thất bại hoặc vượt skip limit.
+- The writer writes A and B, then the DB throws an error on C.
+- The initial chunk write transaction rolls back.
+- If the error type is **configured as skippable** and quota remains, the framework can enter a **scan/isolation** phase, retrying smaller writes to pinpoint C.
+- A, B, and D can commit successfully in valid transactions; C is recorded as a **write skip**.
+- If the error cannot be isolated to a single item or keeps occurring on others, the step may fail or exceed the skip limit.
 
 ```mermaid
 sequenceDiagram
@@ -72,35 +72,35 @@ sequenceDiagram
     participant W as Writer
     participant DB as Database
     S->>W: write([A,B,C,D])
-    W->>DB: Ghi A, B rồi C lỗi
+    W->>DB: Write A, B then C fails
     DB-->>S: Exception
     S->>DB: ROLLBACK chunk
-    Note over S: Lỗi được đánh dấu skippable
-    S->>W: Thử lại để xác định item lỗi
-    W->>DB: Ghi các item hợp lệ theo cơ chế scan
-    S->>S: Ghi nhận write skip cho C
-    Note over S: Không được giả định mọi lần thử đều thành công
+    Note over S: Error marked skippable
+    S->>W: Retry to isolate failing item
+    W->>DB: Write valid items via scan mechanism
+    S->>S: Record write skip for C
+    Note over S: Do not assume every attempt succeeds
 ```
 
-**Hệ quả cần chuẩn bị:**
+**Consequences to prepare for:**
 
-- Writer có thể được gọi **nhiều lần cho cùng item** sau rollback; số lần gọi `write()` không đồng nghĩa số item được commit.
-- Đối tượng đầu ra của processor có thể được tạo lại khi xử lý lại chunk; nếu writer sửa trực tiếp những đối tượng đó, cần thận trọng với cache.
-- Một lỗi hạ tầng toàn cục (DB mất kết nối) không thể được giải quyết an toàn bằng cách “skip từng item” vì tất cả item đều thất bại do cùng nguyên nhân.
-- Cơ chế scan tốn thời gian và transaction hơn đường bình thường, nhất là chunk lớn. Dữ liệu không hợp lệ xuất hiện thường xuyên nên được xác thực **trước writer** khi có thể.
+- The writer can be called **multiple times for the same item** after rollbacks; `write()` invocation count does not equal committed item count.
+- Processor output objects may be regenerated during chunk reprocessing; if the writer mutates those objects directly, be careful with caches.
+- A global infrastructure failure (DB disconnected) cannot be solved safely by "skipping item by item" because every item fails for the same reason.
+- Scanning takes more time and transactions than the normal path, especially for large chunks. Frequently occurring invalid data should be validated **before the writer** whenever possible.
 
-## 4. Retry, skip, rollback và fail khác nhau
+## 4. Retry, Skip, Rollback, and Fail Are Distinct
 
-| Quyết định | Điều kiện | Hành vi | Mục tiêu |
+| Decision | Condition | Behavior | Goal |
 | --- | --- | --- | --- |
-| **Rollback** | Writer ném lỗi theo quy tắc transaction | Hủy thay đổi chưa commit trong transaction chunk | Khôi phục trạng thái nhất quán |
-| **Retry** | Exception thuộc nhóm retryable, chưa hết retry policy | Thử lại thao tác; có thể rollback/reprocess theo cơ chế step | Vượt qua lỗi tạm thời |
-| **Skip** | Exception thuộc nhóm skippable và còn quota | Không ghi thành công item lỗi, tiếp tục với item hợp lệ | Chấp nhận lỗi dữ liệu có kiểm soát |
-| **Fail** | Exception fatal, hết retry hoặc hết skip quota | Dừng step với trạng thái lỗi, xử lý restart theo metadata | Tránh báo thành công sai |
+| **Rollback** | Writer throws an error per transaction rules | Discards uncommitted changes in the chunk transaction | Restore consistent state |
+| **Retry** | Exception is retryable and retry policy has attempts left | Retries the operation; may roll back/reprocess per step rules | Overcome transient errors |
+| **Skip** | Exception is skippable and quota remains | Does not commit the bad item, continues with valid items | Tolerate bounded data errors |
+| **Fail** | Fatal exception, retry exhausted, or skip quota exhausted | Stops step in failed state, handles restart via metadata | Avoid false success |
 
-Một exception có thể thuộc cả nhóm retryable và skippable. Khi đó framework có thể thử lại trước, rồi mới xét khả năng skip sau khi không phục hồi. Quyết định này phải được thiết kế và kiểm thử cho từng loại exception; không nên dùng `.retry(Exception.class)` hoặc `.skip(Exception.class)` để “cứ chạy tiếp”.
+An exception can belong to both retryable and skippable categories. In that case, the framework can retry first and then evaluate skipping if it still fails. This interaction must be designed and tested for each exception type; avoid `.retry(Exception.class)` or `.skip(Exception.class)` just to "keep running."
 
-### Cấu hình cơ bản trong Spring Batch 5.2
+### Basic Configuration in Spring Batch 5.2
 
 ```java
 return new StepBuilder("importInvoicesStep", jobRepository)
@@ -115,20 +115,20 @@ return new StepBuilder("importInvoicesStep", jobRepository)
         .build();
 ```
 
-Trong đó:
+Where:
 
-- `TransientDataAccessException` thuộc hệ thống Spring DAO, dùng để đại diện các lỗi truy cập dữ liệu **tạm thời**; cần xem loại lỗi thực tế của driver và cơ chế chuyển đổi exception.
-- `InvalidInvoiceForWriteException` là exception nghiệp vụ **do ứng dụng định nghĩa** cho dữ liệu bị từ chối khi ghi, không phải exception hệ thống.
-- `retryLimit(3)` giới hạn retry theo policy; không hiểu đó là “ba transaction bổ sung chắc chắn thành công”.
-- `skipLimit(10)` cho phép **tối đa 10 lần skip** của toàn bộ `StepExecution` theo read + process + write. Khi cần skip lần thứ 11, step thất bại.
-- `faultTolerant()` **cho phép cấu hình** retry/skip; chính các lời gọi `retry(...)` và `skip(...)` quyết định loại exception được xử lý.
-- Nếu dùng `skipPolicy(customPolicy)`, custom policy phải tự kiểm soát hạn mức; không mặc định dựa vào `skipLimit(...)` thay cho policy tùy chỉnh.
+- `TransientDataAccessException` belongs to Spring's DAO hierarchy representing **transient** data access errors; inspect actual driver error types and exception translation behavior.
+- `InvalidInvoiceForWriteException` is an **application-defined** business exception for rejected write data, not a system exception.
+- `retryLimit(3)` bounds retries per policy; do not interpret it as "three extra transactions guaranteed to succeed."
+- `skipLimit(10)` permits **at most 10 skips** across the entire `StepExecution` across read + process + write. On the 11th skip, the step fails.
+- `faultTolerant()` **enables** retry/skip configuration; the `retry(...)` and `skip(...)` calls determine which exception classes are handled.
+- If using `skipPolicy(customPolicy)`, the custom policy must enforce its own limit; do not rely on `skipLimit(...)` alongside a custom policy by default.
 
-Đây là một đoạn cấu hình rút gọn. Phần tiếp theo cung cấp ví dụ bean và writer cụ thể.
+This is an abbreviated snippet. The next section provides complete beans and a concrete writer example.
 
-## 5. Ví dụ Java: Writer chủ động ném lỗi nghiệp vụ, step quyết định skip
+## 5. Java Example: Writer Throws Business Errors, Step Decides Skip
 
-Ví dụ dùng **Spring Batch 5.2.x**, **Java 17**, JDBC và **PostgreSQL**. Giả định bảng đích:
+The example uses **Spring Batch 5.2.x**, **Java 17**, JDBC, and **PostgreSQL**. Assume the target table:
 
 ```sql
 CREATE TABLE invoice_import (
@@ -137,7 +137,7 @@ CREATE TABLE invoice_import (
 );
 ```
 
-Một hóa đơn có `amount < 0` là lỗi nghiệp vụ có thể loại bỏ trong ví dụ; retry chỉ dành cho lỗi tạm thời ở hạ tầng. Writer không tự nuốt exception. Để giảm thiểu duplicate khi restart, câu lệnh ghi được minh họa bằng upsert theo khóa `invoice_id`.
+An invoice with `amount < 0` is a skippable business error in this example; retries apply only to transient infrastructure errors. The writer never swallows exceptions. To minimize duplicates on restart, the write statement uses an upsert keyed by `invoice_id`.
 
 ```java
 package com.example.batch;
@@ -177,13 +177,13 @@ public class InvoiceImportConfig {
     public ItemWriter<Invoice> invoiceWriter(JdbcTemplate jdbc) {
         return chunk -> {
             for (Invoice item : chunk) {
-                // Kiểm tra chỉ biết được tại ranh giới ghi của ví dụ.
+                // Validation only knowable at the write boundary in this example.
                 if (item.amount() == null ||
                         item.amount().signum() < 0) {
                     throw new InvalidInvoiceForWriteException(item.id());
                 }
 
-                // Cú pháp PostgreSQL: ghi có khóa nghiệp vụ ổn định.
+                // PostgreSQL syntax: write using a stable business key.
                 jdbc.update("""
                     INSERT INTO invoice_import (invoice_id, amount)
                     VALUES (?, ?)
@@ -243,10 +243,10 @@ public class InvoiceImportConfig {
                 .reader(reader)
                 .writer(writer)
                 .faultTolerant()
-                // Lỗi dữ liệu có thể loại bỏ, với giới hạn tổng.
+                // Skippable data errors, subject to total limit.
                 .skip(InvalidInvoiceForWriteException.class)
                 .skipLimit(10)
-                // Lỗi DB thoáng qua được thử lại trước khi fail.
+                // Transient DB errors retried before failing.
                 .retry(TransientDataAccessException.class)
                 .retryLimit(3)
                 .listener(skipListener)
@@ -256,97 +256,97 @@ public class InvoiceImportConfig {
 }
 ```
 
-**Các giả định để dùng đúng mẫu:**
+**Assumptions for applying this pattern properly:**
 
-1. Ứng dụng đã tạo `invoiceReader`, `JdbcTemplate`, `JobRepository`, `PlatformTransactionManager` và job gọi step. `invoiceReader` phải được thiết kế để chạy cùng executor; không chia sẻ reader có con trỏ một cách tùy tiện.
-2. `JdbcTemplate` phải dùng `DataSource` có transaction manager tương ứng; nếu DB của writer khác transaction manager của step, rollback chunk có thể không bao trùm thao tác ghi.
-3. Writer dùng biến cục bộ, không giữ danh sách mutable giữa các chunk. `JdbcTemplate` được thiết kế để sử dụng đồng thời sau khi cấu hình.
-4. `ON CONFLICT DO UPDATE` là ví dụ idempotent cho **cùng dữ liệu đầu vào**; có thể **ghi đè giá trị mới hơn** nếu upstream phát nhiều phiên bản của cùng invoice. Production cần điều kiện version, source timestamp hoặc quy tắc immutable thích hợp.
-5. `amount < 0` có thể kiểm tra ở processor; nếu chuyển kiểm tra sang processor, lỗi sẽ là **process skip** thay vì **write skip**. Đặt ở writer trong bài này để minh họa thuật toán xử lý lỗi ghi.
-6. `ThreadPoolTaskExecutor` được Spring quản lý vòng đời; với Spring Batch 5.x, concurrency hiệu dụng còn phụ thuộc cơ chế throttle/step operations, không chỉ kích cỡ pool.
-7. Ví dụ chưa kèm số liệu đầu vào, cấu hình Job hay test DB; cần kiểm chứng bằng integration test trên PostgreSQL và transaction manager thực tế trước khi vận hành.
+1. The application defines `invoiceReader`, `JdbcTemplate`, `JobRepository`, `PlatformTransactionManager`, and a job invoking the step. `invoiceReader` must be designed for use with the executor; never share a cursor reader carelessly.
+2. `JdbcTemplate` must use the `DataSource` managed by the step's transaction manager; if the writer's DB differs from the step's transaction manager, chunk rollbacks may not cover the writes.
+3. The writer uses only local variables and holds no mutable lists across chunks. `JdbcTemplate` is thread-safe once configured.
+4. `ON CONFLICT DO UPDATE` is an idempotent example for **replaying identical inputs**; it can **overwrite newer values** if upstream emits multiple versions of the same invoice. Production needs version checks, source timestamps, or immutability rules as appropriate.
+5. `amount < 0` could be checked in the processor; moving it there turns the error into a **process skip** instead of a **write skip**. It sits in the writer here to illustrate write-error handling.
+6. `ThreadPoolTaskExecutor` has its lifecycle managed by Spring; in Spring Batch 5.x, effective concurrency also depends on throttle/step operations, not pool size alone.
+7. The example omits sample inputs, Job configuration, and DB tests; verify with integration tests against PostgreSQL and the real transaction manager before operating in production.
 
-**Không biến việc skip thành hành vi trong writer** như:
+**Never implement skipping directly inside the writer** like this:
 
 ```java
-// Phản ví dụ: writer tự nuốt lỗi khiến Spring Batch không biết đã bỏ item.
+// Anti-pattern: writer swallows errors so Spring Batch never knows an item was dropped.
 for (Invoice item : chunk) {
     try {
         writeOne(item);
     } catch (Exception ignored) {
-        // Sai: skipCount không được cập nhật, loại lỗi bị che giấu.
+        // Wrong: skipCount is not updated and error types are hidden.
     }
 }
 ```
 
-Khi writer “nuốt” lỗi, step có thể commit và báo thành công mà không có `writeSkipCount`. Trách nhiệm phân loại lỗi và quyết định có được phép mất item hay không nên nằm ở fault-tolerant step; writer cần ném exception có ý nghĩa.
+When a writer "swallows" errors, the step may commit and report success with zero `writeSkipCount`. Error classification and permission to drop items belong in the fault-tolerant step; the writer should throw meaningful exceptions.
 
-## 6. Thứ tự xử lý một chunk có writer error
+## 6. Processing Order of a Chunk with a Writer Error
 
-Giả sử chunk có A, B, C, D; C mang `amount = -10`:
+Suppose a chunk has A, B, C, D, and C has `amount = -10`:
 
-| Bước | Chuyện gì xảy ra | Dữ liệu sau bước |
+| Step | What happens | Data after step |
 | --- | --- | --- |
-| 1 | Writer nhận `[A,B,C,D]` | Chưa commit |
-| 2 | Writer ghi A, B, ném `InvalidInvoiceForWriteException` tại C | A/B chỉ tồn tại trong transaction chưa commit |
-| 3 | Spring Batch rollback chunk | A/B của lần thử này được hoàn tác nếu cùng DB transaction |
-| 4 | Fault-tolerant step thấy lỗi được phép skip | Bắt đầu quá trình xác định item lỗi |
-| 5 | Framework thử lại theo đường scan/recovery phù hợp | A/B/D có thể được commit thành công; C bị bỏ |
-| 6 | `onSkipInWrite(C, exception)` được gọi theo hợp đồng listener | Có thể ghi dấu vết quarantine |
-| 7 | Step tiếp tục cho đến khi hoàn thành hoặc lỗi khác | `writeSkipCount` phản ánh item đã skip |
+| 1 | Writer receives `[A,B,C,D]` | Uncommitted |
+| 2 | Writer writes A, B, throws `InvalidInvoiceForWriteException` at C | A/B exist only inside uncommitted transaction |
+| 3 | Spring Batch rolls back the chunk | A/B from this attempt are undone if sharing the DB transaction |
+| 4 | Fault-tolerant step sees a skippable error | Begins isolating the failing item |
+| 5 | Framework retries via scan/recovery path | A/B/D can commit successfully; C is skipped |
+| 6 | `onSkipInWrite(C, exception)` runs per listener contract | Can record to quarantine |
+| 7 | Step continues until completion or another failure | `writeSkipCount` reflects skipped items |
 
-**Không cam kết** số lần `write()` chính xác bằng một con số cố định: retry, rollback, cách framework cô lập item và điều kiện transaction đều có thể tạo các lời gọi bổ sung. Nếu mọi lần thử đều vẫn thất bại do DB down, skip không biến lỗi ấy thành “dòng dữ liệu không hợp lệ”.
+**Never assume a fixed number of `write()` calls:** retries, rollbacks, item isolation, and transaction conditions can all generate extra calls. If every attempt still fails because the DB is down, skipping will not turn that outage into "bad data rows."
 
-### Trường hợp bulk writer
+### Bulk Writer Considerations
 
-Với `JdbcBatchItemWriter` hoặc writer ghép SQL batch, một ngoại lệ như `BatchUpdateException` có thể được Spring bọc thành `DataAccessException`; exception này **không nhất thiết nêu chính xác item lỗi**. Không tự động đánh dấu cả chunk là dữ liệu xấu. Muốn skip từng item, cần phân loại exception phù hợp và kiểm tra framework có thể quét/cô lập item khi rollback.
+With `JdbcBatchItemWriter` or writers batching SQL statements, an exception like `BatchUpdateException` may be wrapped by Spring as a `DataAccessException`; that exception **does not necessarily identify the exact bad item**. Do not blindly mark the whole chunk as bad data. To skip individual items, classify exceptions carefully and verify the framework can scan/isolate items after rollback.
 
-Cũng cần nhớ: một số DB đánh dấu transaction không còn sử dụng được sau một câu lệnh lỗi. Vì vậy các lần thử để cô lập item cần một transaction hợp lệ mới; cố tiếp tục SQL trong transaction đã lỗi có thể khiến mọi item tiếp theo thất bại.
+Also remember: some DBs mark a transaction as unusable after any failed statement. Isolation attempts therefore require a fresh valid transaction; continuing SQL inside an aborted transaction causes every subsequent item to fail.
 
-## 7. Vì sao writer phải có tính idempotent?
+## 7. Why Must the Writer Be Idempotent?
 
-**Idempotent** có nghĩa là việc áp dụng lại cùng thao tác với cùng định danh nghiệp vụ không tạo tác dụng ngoài ý muốn mới. Nó quan trọng vì writer có thể bị gọi lại sau:
+**Idempotent** means reapplying the same operation for the same business identifier produces no new unintended effects. This matters because the writer may be re-invoked after:
 
-- rollback và retry một chunk;
-- scan để cô lập lỗi write;
-- restart JobInstance bị thất bại;
-- worker crash sau khi ghi nhưng trước khi metadata được lưu đồng bộ;
-- message/partition được xử lý lại trong mô hình phân tán.
+- rolling back and retrying a chunk;
+- scanning to isolate a write error;
+- restarting a failed `JobInstance`;
+- a worker crashing after writing but before metadata persists synchronously;
+- re-delivering a message/partition in distributed execution.
 
-| Kiểu writer | Rủi ro khi gọi lại | Cách thiết kế |
+| Writer style | Risk on replay | Design solution |
 | --- | --- | --- |
-| `INSERT` không có khóa duy nhất | Duplicate row | Unique business key, upsert/merge có điều kiện |
-| `UPDATE balance = balance + amount` | Cộng tiền hai lần | Bảng ledger có event ID duy nhất, kiểm tra version hoặc dedup |
-| Gửi email trong `write()` | Gửi lặp khi DB rollback | Transactional outbox và worker gửi có idempotency |
-| Gọi API charge credit card | Thu tiền nhiều lần | Idempotency key end-to-end; tránh gắn trực tiếp vào retry chunk |
-| Ghi file ngoài DB transaction | File đã đổi trong khi DB rollback | Ghi tạm, finalize theo giao thức riêng, đối soát/reconcile |
-| Writer sửa đối tượng item mutable | Retry dùng object đã đổi dở | Giữ output immutable, tránh mutate đầu vào |
+| `INSERT` without unique key | Duplicate rows | Unique business key, conditional upsert/merge |
+| `UPDATE balance = balance + amount` | Double-crediting or double-debiting | Ledger table with unique event ID, version checks, or deduplication |
+| Sending emails inside `write()` | Duplicate emails when DB rolls back | Transactional outbox and idempotent delivery worker |
+| Calling credit-card charge API | Multiple charges | End-to-end idempotency key; avoid coupling directly to chunk retry |
+| Writing files outside DB transaction | File changed while DB rolled back | Stage temporary files, finalize via protocol, reconcile |
+| Writer mutates item objects | Retry uses partially mutated objects | Keep outputs immutable; avoid mutating inputs |
 
-**Một transaction per chunk không có nghĩa exactly-once end-to-end.** DB transaction bảo vệ các thay đổi **tham gia transaction ấy**. Side effect ngoài DB và metadata ở transaction/resource khác vẫn cần cơ chế phục hồi riêng.
+**One transaction per chunk does not mean end-to-end exactly-once.** A DB transaction protects changes **participating in that transaction**. Out-of-DB side effects and metadata in separate transactions/resources still require their own recovery mechanisms.
 
-### `processorNonTransactional()` không phải tối ưu mặc định
+### `processorNonTransactional()` Is Not a Default Optimization
 
-Trong fault-tolerant step, khi writer rollback, framework có thể xử lý lại item qua processor. Có thể dùng `processorNonTransactional()` để cache kết quả processor khi output đủ an toàn để tái sử dụng. Nhưng nếu writer đã **thay đổi state của output** (ví dụ JPA entity nhận ID trong lần flush thất bại), cache kết quả có thể làm lần retry tiếp theo thất bại theo cách khác.
+In a fault-tolerant step, when the writer rolls back, the framework may re-run items through the processor. `processorNonTransactional()` can cache processor outputs when those outputs are safe to reuse. However, if the writer **mutated output state** (such as a JPA entity assigned an ID during a failed flush), caching that result can make the next retry fail differently.
 
-Chỉ bật tối ưu này khi đã kiểm chứng output của processor **bất biến hoặc an toàn để ghi lại**, và writer không làm thay đổi nó theo cách gây lỗi.
+Enable this optimization only after verifying that processor outputs are **immutable or safe to rewrite**, and that the writer does not mutate them in breaking ways.
 
-## 8. Phân loại exception: Đừng skip toàn bộ DataAccessException
+## 8. Exception Classification: Do Not Skip All `DataAccessException`s
 
-Một số ví dụ phân loại để bắt đầu thiết kế (cần đối chiếu exception thực tế do driver/ORM ném):
+Starter classification examples for design (verify against actual exceptions thrown by your driver/ORM):
 
-| Exception hoặc nhóm lỗi | Retry? | Skip? | Ghi chú |
+| Exception or error family | Retry? | Skip? | Notes |
 | --- | --- | --- | --- |
-| `InvalidInvoiceForWriteException` | Không | Có giới hạn | Lỗi dữ liệu xác định; lý tưởng kiểm tra sớm |
-| `DeadlockLoserDataAccessException` / nhóm transient phù hợp | Có giới hạn | Không | Lỗi DB tạm thời; retry có thể giúp |
-| `CannotGetJdbcConnectionException` | Tùy chính sách và thời hạn phục hồi | Không | Mất kết nối kéo dài phải làm step fail |
-| `DuplicateKeyException` | Thường không | Chỉ khi được nghiệp vụ xác nhận | Duplicate có thể là bug/replay, không nên tự bỏ qua |
-| `DataIntegrityViolationException` tổng quát | Thường không | Không mặc định | Có thể biểu thị khóa ngoại, schema hoặc inconsistency |
-| `OutOfMemoryError` / lỗi JVM nặng | Không | Không | Không cố skip/retry trong writer |
-| Exception không nhận diện | Không mặc định | Không | Fail để điều tra |
+| `InvalidInvoiceForWriteException` | No | Bounded | Deterministic data error; ideally caught earlier |
+| `DeadlockLoserDataAccessException` / fitting transient errors | Bounded | No | Transient DB contention; retries can help |
+| `CannotGetJdbcConnectionException` | Depends on policy and recovery window | No | Prolonged outage must fail the step |
+| `DuplicateKeyException` | Usually no | Only if business-approved | Duplicates may indicate a bug/replay; do not blindly skip |
+| Generic `DataIntegrityViolationException` | Usually no | Not by default | May indicate foreign key, schema, or consistency bugs |
+| `OutOfMemoryError` / severe JVM errors | No | No | Never retry or skip in the writer |
+| Unclassified exceptions | Not by default | No | Fail fast to investigate |
 
-Không nhất thiết cấu hình retry cho **mọi** `TransientDataAccessException` trong mọi dịch vụ. Có những thao tác không idempotent hoặc đã tạo side effect khi DB báo lỗi, nên cần phân loại sâu hơn và kiểm tra tính an toàn khi lặp.
+You should not blindly retry **every** `TransientDataAccessException` in every service. Some operations are non-idempotent or may already have produced side effects when the DB returns an error, requiring deeper classification and replay safety checks.
 
-Tránh:
+Avoid:
 
 ```java
 .faultTolerant()
@@ -354,61 +354,61 @@ Tránh:
 .skipLimit(1000000)
 ```
 
-Cấu hình này có thể che giấu lỗi driver, timeout, lỗi logic hoặc bug của writer. Nếu cần loại trừ cụ thể, `noSkip(SomeException.class)` có thể tinh chỉnh chính sách theo cây kế thừa exception. Giới hạn skip phải thể hiện **ngưỡng chấp nhận dữ liệu bị mất**, không chỉ là giá trị để job tiếp tục chạy.
+This configuration hides driver errors, timeouts, logic flaws, and writer bugs. When specific exclusions are needed, `noSkip(SomeException.class)` refines the policy along the exception hierarchy. A skip limit must represent an **acceptable data-loss threshold**, not merely a large number to keep the job moving.
 
-### Rollback tùy chỉnh cần sự thận trọng
+### Custom Rollback Rules Require Caution
 
-Trong Spring Batch, **writer exception mặc định gây rollback**, kể cả khi có cơ chế skip/retry. Có thể dùng `noRollback(SomeException.class)` với một số loại exception đã biết không làm hỏng transaction; nhưng làm vậy khi DB đã ở trạng thái rollback-only hoặc khi writer đã ghi một phần dữ liệu có thể dẫn tới kết quả không nhất quán.
+In Spring Batch, **writer exceptions trigger rollback by default**, even with skip/retry enabled. `noRollback(SomeException.class)` can be used for known exceptions that do not corrupt the transaction; however, doing so when the DB has already marked the transaction rollback-only or after partial writes can cause inconsistent state.
 
-`noRollback` **không thay thế** `skip` hay `retry` và không biến exception thành “lỗi vô hại”. Chỉ cân nhắc sau khi hiểu chính xác hiệu ứng của exception trên resource/transaction được sử dụng.
+`noRollback` **does not replace** `skip` or `retry` and does not turn an exception into a "harmless error." Consider it only after verifying the exact effect of that exception on your resource and transaction.
 
-## 9. Khác biệt khi chạy local chunking nhiều thread
+## 9. Differences Under Multi-Threaded Local Chunking
 
-Thêm `.taskExecutor(executor)` vào step không tự thêm retry/skip. Nó chỉ làm nhiều **lượt xử lý chunk** chạy trên các worker thread; fault-tolerance vẫn cần cấu hình riêng.
+Adding `.taskExecutor(executor)` to a step does not add retry/skip automatically. It merely runs multiple **chunk executions** across worker threads; fault tolerance still requires explicit configuration.
 
 ```mermaid
 flowchart LR
-    STEP["Một StepExecution"] --> POOL["TaskExecutor pool"]
+    STEP["One StepExecution"] --> POOL["TaskExecutor pool"]
     POOL --> A["Thread A: chunk 1 / TX-A"]
     POOL --> B["Thread B: chunk 2 / TX-B"]
     POOL --> C["Thread C: chunk 3 / TX-C"]
-    B --> FAIL["Writer lỗi → rollback TX-B"]
+    B --> FAIL["Writer error → rollback TX-B"]
     A --> OK1["Commit TX-A"]
     C --> OK2["Commit TX-C"]
-    FAIL --> REC["Retry / skip / fail theo policy"]
+    FAIL --> REC["Retry / skip / fail per policy"]
 ```
 
-Điểm quan trọng khi kết hợp writer fault tolerance với concurrency:
+Key considerations when combining writer fault tolerance with concurrency:
 
-1. **Transaction độc lập:** Chunk A commit rồi thì lỗi ở chunk B không rollback A. Nếu phải restart, dữ liệu đã commit phải xử lý lại được an toàn.
-2. **Reader stateful:** Một reader chia sẻ con trỏ có thể không thread-safe. `SynchronizedItemStreamReader` giúp đồng bộ `read()`, nhưng **không tự bảo đảm checkpoint chính xác** khi các chunk commit lệch thứ tự.
-3. **Writer thread safety:** `ItemWriter` singleton hoặc step-scoped có thể được gọi đồng thời bởi các worker; không đặt danh sách đệm mutable chia sẻ nếu không có đồng bộ và hợp đồng rõ ràng.
-4. **Step-scoped không đồng nghĩa thread-scoped:** Một `StepExecution` dùng chung cho nhiều thread/chunk; `@StepScope` không tạo writer độc lập cho mỗi thread.
-5. **Thống kê skip:** `readSkipCount`, `processSkipCount` và `writeSkipCount` được tổng hợp theo `StepExecution`, không phải bộ đếm riêng mỗi worker thread. Với partitioning, mỗi partition thường có một `StepExecution` riêng, cần tổng hợp quota toàn job nếu nghiệp vụ yêu cầu.
-6. **Quota và in-flight work:** Nhiều chunk đã được dispatch có thể hoàn thành khác thứ tự. Đừng dựa vào thời điểm xuất hiện log của lần skip thứ N để suy ra tất cả worker sẽ dừng ngay lập tức.
-7. **Downstream contention:** Retry có thể khuếch đại lock wait, số connection và transaction khi pool đang bận. Giới hạn concurrency theo DB pool và đặc tính workload.
-8. **Thread-local context:** Transaction và MDC phục vụ logging thuộc thread xử lý hiện tại; không tự truyền sang một async worker khác do writer tạo ra.
+1. **Independent transactions:** Once chunk A commits, a failure in chunk B does not roll back A. On restart, already-committed data must be safe to re-encounter.
+2. **Stateful readers:** A cursor-sharing reader may not be thread-safe. `SynchronizedItemStreamReader` serializes `read()`, yet **does not guarantee accurate checkpoints** when chunks commit out of order.
+3. **Writer thread safety:** A singleton or step-scoped `ItemWriter` may be invoked concurrently by workers; never keep shared mutable buffer lists without synchronization and a clear contract.
+4. **Step-scoped does not mean thread-scoped:** One `StepExecution` is shared across multiple threads/chunks; `@StepScope` does not give each thread an independent writer.
+5. **Skip statistics:** `readSkipCount`, `processSkipCount`, and `writeSkipCount` are aggregated per `StepExecution`, not per worker thread. With partitioning, each partition typically gets its own `StepExecution`, so aggregate across partitions if business rules track a job-wide quota.
+6. **Quotas and in-flight work:** Dispatched chunks can finish out of order. Do not assume from the log timestamp of the Nth skip that every worker will halt instantaneously.
+7. **Downstream contention:** Retries can amplify lock waits, open connections, and transaction load when the pool is busy. Size concurrency to DB pool capacity and workload behavior.
+8. **Thread-local context:** Transactions and logging MDC belong to the executing thread; they do not propagate automatically to another async thread spawned by the writer.
 
-Nếu yêu cầu dữ liệu đầu ra phải được xử lý đúng một lần với checkpoint nghiêm ngặt, cân nhắc **partitioning theo range/key cố định** với reader riêng, writer idempotent và quy trình đối soát. Multi-threaded step là lựa chọn cần kiểm thử restart thực tế, nhất là với reader/cursor chia sẻ.
+If output must be processed strictly once with tight checkpointing, consider **partitioning by fixed range/key** with isolated readers, an idempotent writer, and reconciliation. Multi-threaded steps require real restart testing, especially with shared readers/cursors.
 
-## 10. Retry và restart: Chạy lại không có nghĩa khôi phục tự động toàn bộ
+## 10. Retry and Restart: Re-Running Does Not Mean Automatic Full Recovery
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Retry:** Cùng lần chạy step, thử lại một thao tác thất bại theo policy. Writer có thể nhận lại item đã thử trước đó.
-- **Skip:** Chấp nhận không xử lý thành công một item cụ thể. Job có thể hoàn thành nhưng dữ liệu đầu ra **không đủ mọi item nguồn**.
-- **Restart:** Sau khi `JobInstance` thất bại/dừng, chạy tiếp theo metadata của `JobRepository` và khả năng restart của reader/writer. Các step đã `COMPLETED` được bỏ qua theo cấu hình mặc định khi restart cùng instance.
-- **Replay quarantine:** Một job riêng đưa các item đã skip trở lại sau khi sửa dữ liệu, **không tự xảy ra** chỉ vì restart.
+- **Retry:** Within the same step execution, re-attempting a failed operation per policy. The writer may receive previously attempted items again.
+- **Skip:** Accepting failure to process a specific item. The job may complete, yet output data **lacks some source items**.
+- **Restart:** After a `JobInstance` fails or stops, resuming via `JobRepository` metadata and reader/writer restart state. Steps already `COMPLETED` are skipped by default when restarting the same instance.
+- **Quarantine replay:** A separate job re-submitting skipped items after data fixes; it **does not happen automatically** on restart.
 
-Ví dụ có ba chunk A, B, C. A đã commit, B rollback và step FAILED, C có thể đã commit vì đang chạy đồng thời. Khi restart, **đừng giả định** mọi item nằm giữa checkpoint của A và C đều đã commit. Với writer có khóa idempotent và có kiểm tra đủ/không trùng business key, ứng dụng có thể phát hiện và xử lý việc đọc/ghi lại; nếu reader/checkpoint không đủ mạnh, cần đổi cách chia dữ liệu.
+Suppose chunks A, B, and C run concurrently: A committed, B rolled back leaving the step FAILED, and C may have committed. On restart, **never assume** every item between A's and C's checkpoints was committed. With an idempotent writer and business-key completeness/uniqueness checks, the application can handle re-reads and re-writes safely; if reader/checkpoint guarantees are insufficient, change the data-splitting strategy.
 
-Nếu `JobRepository` và database nghiệp vụ dùng **các transaction manager khác nhau**, cập nhật metadata và dữ liệu nghiệp vụ cũng có thể lệch nhau trong sự cố. Cần thiết kế idempotency, đối soát hoặc transaction coordination phù hợp, không coi step status là bằng chứng duy nhất mọi row đã tồn tại.
+If `JobRepository` and the business database use **separate transaction managers**, metadata updates and business data can also diverge during a crash. Design idempotency, reconciliation, or transaction coordination accordingly rather than treating step status as sole proof every row exists.
 
-## 11. Quan sát đúng bằng SkipListener và StepExecution
+## 11. Observing Properly with `SkipListener` and `StepExecution`
 
-Đừng dùng `ItemWriteListener.onWriteError` để kết luận item đã skip. Callback ấy có thể chạy khi lỗi được retry và **sau đó ghi thành công**. Trong khi đó, `SkipListener.onSkipInWrite(item, throwable)` phản ánh item được bỏ qua ở pha ghi theo hợp đồng framework.
+Never use `ItemWriteListener.onWriteError` to conclude an item was skipped. That callback can fire when an error is retried and **later writes successfully**. By contrast, `SkipListener.onSkipInWrite(item, throwable)` reflects items actually skipped in the write phase per the framework contract.
 
-Có thể theo dõi bộ đếm của `StepExecution` sau khi step chạy:
+You can inspect `StepExecution` counters after the step finishes:
 
 ```java
 long writeSkipped = stepExecution.getWriteSkipCount();
@@ -427,96 +427,96 @@ log.info("stepExecutionId={} writeCount={} " +
         allSkipped, committed, rolledBack);
 ```
 
-Đoạn trên giả định `stepExecution` lấy từ `StepExecutionListener.afterStep` hoặc nơi có đúng context step, và `log` là logger ứng dụng. Các bộ đếm giúp điều tra nhưng không thay thế đối soát bản ghi nguồn/đích khi có restart bất thường.
+The snippet assumes `stepExecution` comes from `StepExecutionListener.afterStep` or an equivalent step context, and `log` is the application logger. Counters aid diagnostics, but do not replace source-to-target record reconciliation after abnormal restarts.
 
-Với workload lớn, nên lưu quarantine gồm:
+For large workloads, persist a quarantine record containing:
 
-| Trường | Công dụng |
+| Field | Purpose |
 | --- | --- |
-| `sourceRecordId` / `invoiceId` | Định danh item nguồn ổn định |
-| `jobInstanceId`, `stepExecutionId` | Truy vết lần xử lý và restart |
-| `phase=WRITE`, `exceptionType` | Biết lỗi xuất hiện ở pha nào |
-| `errorCode` / mô tả được làm sạch | Hỗ trợ sửa dữ liệu, tránh lộ PII |
-| `payloadReference` | Dẫn tới bản gốc ở kho có kiểm soát truy cập |
-| `recoveryStatus` | Theo dõi NEW, FIXED, REPLAYED, REJECTED |
+| `sourceRecordId` / `invoiceId` | Stable source item identifier |
+| `jobInstanceId`, `stepExecutionId` | Execution and restart traceability |
+| `phase=WRITE`, `exceptionType` | Identifies the failing phase and error type |
+| `errorCode` / sanitized message | Supports data remediation without leaking PII |
+| `payloadReference` | Pointer to original payload in access-controlled storage |
+| `recoveryStatus` | Tracks NEW, FIXED, REPLAYED, REJECTED |
 
-Cần khóa chống trùng cho quarantine. Spring Batch gọi skip listener gần thời điểm commit để hỗ trợ ghi audit transactional; tuy nhiên crash/restart, resource khác transaction hoặc cách lưu audit không idempotent vẫn có thể tạo event lặp.
+Deduplicate quarantine entries by key. Spring Batch invokes skip listeners near commit time to support transactional audit persistence; however, crashes/restarts, out-of-transaction stores, or non-idempotent audit writes can still emit duplicates.
 
-### Cảnh báo nên có
+### Alerts Worth Having
 
-- Tỷ lệ `writeSkipCount / số bản ghi nguồn` vượt SLA (mẫu số cần thống nhất).
-- Số lần rollback tăng bất thường so với baseline.
-- Retry DB tăng đột biến, có liên hệ với connection pool pending/lock wait.
-- Lỗi writer lặp cùng exception trên nhiều item/chunk, dấu hiệu **lỗi hệ thống** chứ không phải item cụ thể.
-- Job COMPLETED nhưng số invoice ghi thành công khác số hợp lệ dự kiến.
+- `writeSkipCount / source record count` ratio exceeds SLA (agree on the denominator).
+- Unusual spike in rollback count relative to baseline.
+- Sudden surge in DB retries correlated with connection-pool pending counts or lock waits.
+- Repeated writer errors with the same exception across multiple items/chunks—signaling a **systemic error** rather than bad individual items.
+- Job `COMPLETED`, yet successfully written invoice count differs from the expected valid count.
 
-Trong Prometheus/Micrometer, tránh đưa `stepExecutionId` hay `invoiceId` làm metric label vì độ phân biệt quá cao. Giữ ID ở **structured log**, truy vấn metadata qua `JobRepository`; metric dùng nhãn ổn định như job name, step name, phase, error family.
+In Prometheus/Micrometer, avoid putting `stepExecutionId` or `invoiceId` in metric labels due to unbounded cardinality. Keep IDs in **structured logs** and query metadata via `JobRepository`; keep metric labels low-cardinality such as job name, step name, phase, and error family.
 
-## 12. Chi phí của retry/skip và cách đo nút thắt
+## 12. Cost of Retry/Skip and Measuring Bottlenecks
 
-Một writer ghi chunk 500 item bằng batch SQL có thể rất nhanh khi tất cả dữ liệu hợp lệ. Nếu chỉ 1 item lỗi nhưng framework phải rollback và scan để cô lập, throughput có thể giảm mạnh so với cấu hình chunk nhỏ hơn hoặc validation trước writer.
+A writer inserting 500-item chunks via batch SQL can be very fast when all data is clean. If just 1 item fails and forces the framework to roll back and scan to isolate it, throughput can drop sharply compared to smaller chunks or pre-writer validation.
 
-Ví dụ các giá trị **minh họa**:
+Illustrative example values:
 
-| Kịch bản | Chunk size | Số lỗi dữ liệu | Throughput giả định | Nhận xét |
+| Scenario | Chunk size | Data errors | Hypothetical throughput | Notes |
 | --- | ---: | ---: | ---: | --- |
-| Dữ liệu sạch | 100 | 0 | 25.000 item/s | Baseline |
-| 0,01% lỗi write | 100 | 100 / 1 triệu | 20.000 item/s | Có rollback/scan phát sinh |
-| 2% lỗi write | 100 | 20.000 / 1 triệu | 4.000 item/s | Scan chiếm nhiều thời gian; có thể vượt skip quota |
-| Dữ liệu được validate trước write | 100 | lỗi chuyển sang process skip | 22.000 item/s | Giảm lỗi bulk write, vẫn cần quota chất lượng |
+| Clean data | 100 | 0 | 25,000 items/s | Baseline |
+| 0.01% write errors | 100 | 100 / 1M | 20,000 items/s | Occasional rollback/scan overhead |
+| 2% write errors | 100 | 20,000 / 1M | 4,000 items/s | Scanning dominates runtime; may hit skip quota |
+| Validated before write | 100 | errors shifted to process skip | 22,000 items/s | Avoids bulk write failures; quality quota still required |
 
-Bảng không phải benchmark và không định nghĩa tốc độ chuẩn. Hãy đo thật trên dữ liệu và database của ứng dụng:
+This table is not a benchmark and defines no standard speed. Measure directly on your application's data and database:
 
-1. Tạo baseline tuần tự, dữ liệu sạch và các mức lỗi thực tế.
-2. Ghi `writeCount`, `writeSkipCount`, `rollbackCount`, elapsed time, số lần gọi writer và số transaction.
-3. Theo dõi thời gian `ItemWriter.write`, DB lock/connection wait, số worker active và executor queue.
-4. Thử các chunk size (50, 100, 500) và concurrency hiệu dụng (1, 2, 4), giữ nguyên điều kiện đầu vào.
-5. Chủ động gây deadlock/timeout/kill giữa lúc xử lý để kiểm tra dữ liệu sau retry/restart.
-6. Nếu dữ liệu lỗi thường xuyên, chuyển kiểm tra xác định được sang processor hoặc bước validation riêng, thay vì dựa vào write scan.
+1. Establish a sequential baseline on clean data and realistic error rates.
+2. Record `writeCount`, `writeSkipCount`, `rollbackCount`, elapsed time, writer call counts, and transaction counts.
+3. Monitor `ItemWriter.write` duration, DB lock/connection waits, active workers, and executor queue depth.
+4. Sweep chunk sizes (50, 100, 500) and effective concurrency (1, 2, 4) under identical inputs.
+5. Deliberately inject deadlocks, timeouts, and mid-run kills to verify data after retry/restart.
+6. If data errors occur frequently, move deterministic checks into the processor or an earlier validation step instead of relying on write scanning.
 
-**Không tăng số thread để che chi phí rollback.** Khi DB đã bão hòa, nhiều chunk + nhiều retry có thể làm số connection đang chờ và deadlock tăng, kéo throughput xuống.
+**Do not add threads to mask rollback overhead.** When the DB is already saturated, more concurrent chunks and retries raise pending connections and deadlocks, dragging throughput down.
 
-## 13. Sự cố thường gặp
+## 13. Common Incidents
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Likely cause | Action |
 | --- | --- | --- |
-| Writer lỗi một dòng, cả step FAILED | Chưa cấu hình `faultTolerant` / loại lỗi không nằm trong skip policy | Xác định class exception thực tế, cấu hình whitelist đúng |
-| Đã có `retryLimit` nhưng không retry | Thiếu `retry(ExceptionClass.class)` hoặc exception bị bọc thành loại khác | Kiểm tra stack trace, phân loại theo exception thực tế |
-| Writer bị gọi nhiều lần cho một invoice | Retry, rollback và write scan là hành vi dự kiến | Thiết kế idempotent; không đếm invocation là commit |
-| `writeSkipCount=0` dù có item không được ghi | Writer tự `catch` rồi nuốt lỗi, hoặc processor filter bằng `null` | Để exception đi tới step; phân biệt filter và skip |
-| Cấu hình `skipLimit(10)` mà custom policy skip nhiều hơn | `skipPolicy(custom)` thay cơ chế limit mặc định | Tự thực thi quota bằng `skipCount` trong policy |
-| Chunk ghi một phần dù báo rollback | Writer dùng resource ngoài transaction hoặc side effect không transactional | Đồng nhất TX boundary, dùng outbox/idempotency |
-| DB mất kết nối nhưng job vẫn COMPLETED | Đã đánh dấu nhóm lỗi DB skippable quá rộng | Bỏ skip lỗi hệ thống, dùng retry hạn chế rồi fail |
-| Write skip làm job rất chậm | Chunk lớn, scan từng item và rollback nhiều | Validate sớm, thu hẹp whitelist, giảm dữ liệu lỗi |
-| Multi-threaded step ghi thiếu/trùng khi restart | Reader chia sẻ state/checkpoint lệch commit, writer không idempotent | Test kill/restart, dùng partitioning với reader riêng nếu cần |
-| `onWriteError` log liên tục nhưng không tăng write skip | Lỗi được retry và ghi thành công, hoặc cuối cùng step fail | Dùng `SkipListener.onSkipInWrite` và metadata để xác định skip thật |
+| Single bad row in writer fails the entire step | `faultTolerant` not configured or exception missing from skip policy | Check actual exception class and configure an explicit whitelist |
+| `retryLimit` configured yet no retries occur | Missing `retry(ExceptionClass.class)` or exception wrapped in another type | Inspect stack trace and classify the actual thrown exception |
+| Writer called multiple times for one invoice | Retries, rollbacks, and write scanning are expected behavior | Make writes idempotent; do not treat invocations as commits |
+| `writeSkipCount=0` even though items were not written | Writer catches and swallows exceptions, or processor filters with `null` | Let exceptions reach the step; distinguish filtering from skipping |
+| `skipLimit(10)` set yet custom policy skips more | `skipPolicy(custom)` replaces the default limit mechanism | Enforce quota via `skipCount` inside the custom policy |
+| Chunk partially written despite rollback | Writer used an out-of-transaction resource or non-transactional side effect | Align TX boundaries; use outbox/idempotency |
+| DB connection lost yet job ends `COMPLETED` | DB exception family marked skippable too broadly | Remove system errors from skip list; use bounded retries then fail |
+| Write skips make the job extremely slow | Large chunks, item-by-item scanning, and frequent rollbacks | Validate early, narrow the skip whitelist, clean bad input |
+| Multi-threaded step drops/duplicates records on restart | Shared reader state/checkpoint out of sync with commits, non-idempotent writer | Test kill/restart; switch to partitioning with dedicated readers if needed |
+| `onWriteError` logs repeatedly while write skips stay zero | Errors retried and succeeded, or step eventually failed | Use `SkipListener.onSkipInWrite` and metadata to verify real skips |
 
-## 14. Thực hành
+## 14. Hands-On Exercises
 
-**Bài A — Đo hành vi mặc định.** Cấu hình step `chunk(4)` không có `faultTolerant()`. Tạo 4 invoice, trong đó invoice thứ ba có amount âm, writer ném exception. Quan sát rollback của chunk, trạng thái FAILED và DB không chứa thay đổi của chunk đó nếu mọi lệnh dùng cùng transaction.
+**Exercise A — Measure default behavior.** Configure a step with `chunk(4)` without `faultTolerant()`. Supply 4 invoices where the 3rd has a negative amount and the writer throws an exception. Observe chunk rollback, `FAILED` status, and confirm the DB contains no changes from that chunk when all statements share the transaction.
 
-**Bài B — Bật write skip có quota.** Thêm `faultTolerant().skip(InvalidInvoiceForWriteException.class).skipLimit(2)`. Dùng 1 invoice âm, kiểm tra item hợp lệ có thể ghi được và `writeSkipCount` tăng. Dùng 3 invoice âm, kiểm tra step thất bại khi cần skip vượt quota.
+**Exercise B — Enable bounded write skips.** Add `faultTolerant().skip(InvalidInvoiceForWriteException.class).skipLimit(2)`. With 1 negative invoice, verify valid items commit and `writeSkipCount` increments. With 3 negative invoices, verify the step fails once skips exceed the quota.
 
-**Bài C — Retry lỗi tạm thời.** Mô phỏng lỗi `TransientDataAccessException` có thể phục hồi (ví dụ writer ném giả lập 2 lượt rồi thành công) và cấu hình retry có giới hạn. Xác nhận success không tăng `writeSkipCount`. Tiếp đó giả lập lỗi kéo dài và kiểm tra step fail.
+**Exercise C — Retry transient failures.** Simulate a recoverable `TransientDataAccessException` (e.g., writer fails twice then succeeds) with bounded retry configured. Confirm success does not increment `writeSkipCount`. Next, simulate a persistent failure and verify the step fails.
 
-**Bài D — Chứng minh idempotency.** Cho một chunk thành công rồi lỗi xảy ra ở chunk khác; restart đúng JobInstance hoặc chạy lại input theo kịch bản có kiểm soát. So sánh số dòng, business key và giá trị cuối, đảm bảo không có ghi trùng, không ghi đè phiên bản mới ngoài ý muốn.
+**Exercise D — Prove idempotency.** Let one chunk succeed and trigger failure in another; restart the exact `JobInstance` or replay inputs under controlled scenarios. Compare row counts, business keys, and final values to ensure no duplicate writes or unintended overwrites occur.
 
-**Bài E — Local chunking.** Bật pool 4 worker với reader/writer phù hợp concurrent use, sinh lỗi xác định trong một chunk và lỗi DB thoáng qua trong chunk khác. Quan sát `thread`, `stepExecutionId`, các lần commit/rollback. Đối chiếu kết quả nguồn/đích và số skip cuối step; không suy ra thứ tự commit từ thứ tự xuất hiện log.
+**Exercise E — Local chunking.** Enable a 4-worker pool with concurrency-safe reader/writer, trigger a deterministic error in one chunk and a transient DB error in another. Observe `thread`, `stepExecutionId`, and commit/rollback counts. Reconcile source/target records and final skip counts; never infer commit order from log order.
 
-**Bài F — Quarantine và replay.** Ghi nhận `onSkipInWrite` theo business key vào bảng quarantine có unique constraint. Sửa invoice lỗi, chạy job replay chuyên biệt và chạy lại replay lần hai. Đảm bảo việc chạy bù không tạo duplicate.
+**Exercise F — Quarantine and replay.** Persist `onSkipInWrite` events keyed by business key into a quarantine table with a unique constraint. Fix the bad invoices, run a dedicated replay job, and run replay a second time. Ensure backfilling creates no duplicates.
 
-### Checklist chấp nhận đưa vào production
+### Production Readiness Checklist
 
-- [ ] Exception được chia thành **retryable**, **skippable** và **fatal** theo nghiệp vụ.
-- [ ] Có quota skip tuyệt đối, ngưỡng chất lượng dữ liệu và cảnh báo.
-- [ ] Writer **không nuốt lỗi** và chỉ ghi qua transaction/resource đã hiểu rõ.
-- [ ] Writer an toàn khi được gọi lại; side effect ngoài transaction có idempotency/outbox.
-- [ ] Có `SkipListener` và quarantine để xử lý các item bị loại.
-- [ ] Đã kiểm tra write scan, rollback, retry exhaustion, skip exhaustion, restart.
-- [ ] Reader/processor/writer được kiểm chứng thread safety khi bật `TaskExecutor`.
-- [ ] Đã đo throughput item ghi **thành công**, số rollback, DB waits và chi phí scan.
+- [ ] Exceptions are classified into **retryable**, **skippable**, and **fatal** per business rules.
+- [ ] Hard skip quotas, data-quality thresholds, and alerts are defined.
+- [ ] Writer **never swallows errors** and writes only through well-understood transactions/resources.
+- [ ] Writer is safe under re-execution; out-of-transaction side effects use idempotency/outbox.
+- [ ] `SkipListener` and quarantine handling exist for rejected items.
+- [ ] Tested write scanning, rollbacks, retry exhaustion, skip exhaustion, and restarts.
+- [ ] Reader/processor/writer verified thread-safe whenever `TaskExecutor` is enabled.
+- [ ] Measured throughput of **successfully committed** items, rollbacks, DB waits, and scan overhead.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
 - [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html)
 - [Spring Batch 5.2 — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring-skip.html)
@@ -526,6 +526,6 @@ Bảng không phải benchmark và không định nghĩa tốc độ chuẩn. H�
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html)
 - [Spring Batch 5.2 — FaultTolerantStepBuilder Javadoc](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/step/builder/FaultTolerantStepBuilder.html)
 
-> **Giới hạn phiên bản:** Code ở đây chọn Spring Batch **5.2.x** (`chunk(size, transactionManager)`, `faultTolerant()`, `TaskExecutor`). Spring Batch 6 có thay đổi builder và package nên cần đối chiếu Javadoc của phiên bản dùng thật; tránh trộn API 5.x và 6.x trong cùng ví dụ.
+> **Version scope:** Code here targets Spring Batch **5.2.x** (`chunk(size, transactionManager)`, `faultTolerant()`, `TaskExecutor`). Spring Batch 6 changes builders and packages, so verify against the Javadoc for your exact version; avoid mixing 5.x and 6.x APIs in the same example.
 
-**Ghi nhớ:** `ItemWriter` có thể nhận nhiều item trong **một transaction chunk**. Lỗi writer mặc định rollback và có thể làm step fail. Muốn retry hoặc skip phải phân loại exception và khai báo policy rõ ràng; ngay cả khi đã cấu hình, writer vẫn có thể được gọi lại và phải an toàn về transaction, idempotency, restart và xử lý song song.
+**Takeaway:** `ItemWriter` can receive multiple items within **one chunk transaction**. Writer errors roll back by default and can fail the step. Retry and skip require explicit exception classification and policies; even when configured, the writer may be invoked multiple times and must remain safe across transactions, idempotency, restarts, and concurrent execution.

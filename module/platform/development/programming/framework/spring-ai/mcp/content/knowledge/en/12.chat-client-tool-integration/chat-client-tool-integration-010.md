@@ -1,16 +1,16 @@
-# Kiểm chứng câu trả lời dựa trên dữ liệu trả về từ MCP Server
+# Verifying Answers Against Data Returned by the MCP Server
 
-> **Mục tiêu học tập:** Sau bài này, bạn có thể phân biệt **model đã gọi công cụ** với **câu trả lời thực sự có căn cứ**, kiểm tra kết quả từ MCP `tools/call` trước khi sử dụng trong `ChatClient`, đối chiếu từng phát biểu với dữ liệu được cấp quyền, và viết test ngăn model bịa số liệu, suy diễn quá mức hoặc che giấu lỗi công cụ. Bài cũng hướng dẫn đánh giá tính mới, nguồn gốc, độ đầy đủ và bảo mật của dữ liệu.
+> **Learning Objective:** After this lesson, you will be able to distinguish **the model called a tool** from **the answer is actually grounded in evidence**, validate MCP `tools/call` outputs before using them in `ChatClient`, reconcile every statement against authorized data, and write tests preventing the model from inventing figures, over-extrapolating, or hiding tool failures. This lesson also covers evaluating freshness, provenance, completeness, and data security.
 
-**Ngữ cảnh:** Bài thuộc chương **Tích hợp công cụ MCP với Spring AI ChatClient** trong module **SPRING_AI_MCP**. Model Context Protocol (MCP) cho phép ứng dụng AI truy cập **tools**, **resources** và **prompts** theo hợp đồng chung. Spring AI có thể biến công cụ của MCP Server thành `ToolCallback`/`ToolCallbackProvider` để `ChatClient` dùng trong một cuộc hội thoại. Tuy nhiên, một luồng gọi tool chạy được mới chứng minh **khả năng kết nối và thực thi**; để trả lời đáng tin cậy còn cần **kiểm chứng câu trả lời**.
+**Context:** This lesson belongs to the **Integrating MCP Tools with Spring AI ChatClient** chapter in the **SPRING_AI_MCP** module. The Model Context Protocol (MCP) lets AI applications access **tools**, **resources**, and **prompts** under a shared contract. Spring AI can turn an MCP Server's tools into `ToolCallback`/`ToolCallbackProvider` instances for `ChatClient` to use during a conversation. However, a working tool-call flow only proves **connectivity and execution**; trustworthy answers still require **answer verification**.
 
-## 1. Vấn đề: tool trả đúng, câu trả lời vẫn có thể sai
+## 1. The Problem: The Tool Returns Accurate Data, Yet the Answer Can Still Be Wrong
 
-Một trợ lý bán hàng nhận câu hỏi:
+A sales assistant receives the question:
 
-> “Mã SKU-001 còn bao nhiêu sản phẩm trong kho Hà Nội? Nếu còn hàng thì cho biết tôi có thể đặt ngay không.”
+> “How many units of SKU-001 are left in the Hanoi warehouse? If in stock, tell me if I can order immediately.”
 
-MCP Server trả thông tin tồn kho:
+The MCP Server returns inventory data:
 
 ```json
 {
@@ -22,74 +22,74 @@ MCP Server trả thông tin tồn kho:
 }
 ```
 
-Đây là **dữ liệu giả định** để học, không phải tồn kho thật. Dù `available` bằng 12, model có thể trả:
+This is **synthetic sample data** for learning, not live inventory. Even though `available` is 12, the model might respond:
 
-> “SKU-001 còn **120 sản phẩm** tại kho Hà Nội, bảo đảm giao ngay hôm nay.”
+> “SKU-001 has **120 units** left at the Hanoi warehouse, guaranteed same-day delivery today.”
 
-Câu trả lời này sai hai chỗ:
+That answer is wrong in two ways:
 
-1. **120** không khớp với giá trị **12** trong kết quả.
-2. “Bảo đảm giao ngay hôm nay” là kết luận **không có bằng chứng** trong dữ liệu tồn kho: kho có hàng không đồng nghĩa có quyền giữ hàng, đủ điều kiện thanh toán, vận chuyển hoặc giao trong ngày.
+1. **120** contradicts the value **12** in the result.
+2. “Guaranteed same-day delivery today” is a claim **unsupported** by inventory data: stock on hand does not imply reservation rights, payment eligibility, shipping availability, or same-day delivery.
 
-Trường hợp khác, model có thể nêu “còn 12” nhưng **chưa gọi MCP tool** mà chỉ đoán trúng từ ví dụ trong prompt. Vì vậy, chỉ kiểm tra chuỗi câu trả lời đúng **không đủ chứng minh** đã dựa vào dữ liệu từ MCP Server.
+In another case, the model might say “12 remaining” without **ever calling the MCP tool**, merely guessing from an example in the prompt. Therefore, checking that the response string looks right **is not enough to prove** it came from MCP Server data.
 
-### 1.1. Định nghĩa làm việc
+### 1.1. Working Definition
 
-Trong bài, một câu trả lời **được kiểm chứng từ MCP** khi:
+In this lesson, an answer is **MCP-verified** when:
 
-- Có bản ghi nguồn **MCP Server/connection**, tool, đối số và kết quả đã nhận;
-- Kết quả đã qua kiểm tra **lỗi, cấu trúc, quyền và điều kiện nghiệp vụ**;
-- Những phát biểu có thể xác minh trong câu trả lời **phù hợp** với dữ liệu đó;
-- Phát biểu không có căn cứ được **loại bỏ hoặc nêu rõ là chưa xác minh**;
-- Khi dữ liệu có yếu tố thời gian, câu trả lời thể hiện **mốc quan sát** hoặc mức độ mới phù hợp;
-- Có thể tái hiện nguồn để **kiểm thử và audit** mà không làm lộ dữ liệu nhạy cảm.
+- There is an explicit record of the **MCP Server/connection**, tool, arguments, and received result;
+- The result has passed checks for **errors, schema structure, permissions, and business preconditions**;
+- Every verifiable claim in the answer **matches** that data;
+- Unsupported claims are **omitted or explicitly marked unverified**;
+- When data is time-sensitive, the answer states the **observation timestamp** or appropriate freshness qualification;
+- The source trail can be reproduced for **testing and auditing** without exposing sensitive data.
 
-“Kiểm chứng bằng MCP” không có nghĩa Server luôn đúng về thế giới. Nó chứng minh phát biểu **có cơ sở trong dữ liệu trả về từ nguồn đã được hệ thống chọn và tin cậy ở mức phù hợp**. Với lĩnh vực quan trọng, có thể phải đối chiếu thêm hệ thống nguồn hoặc chứng từ độc lập.
+“Verified via MCP” does not mean the Server is infallible about the outside world. It proves statements are **grounded in data returned by a system-selected, appropriately trusted source**. In critical domains, cross-checking authoritative systems or independent records may still be required.
 
-## 2. Bốn tầng đúng đắn cần phân biệt
+## 2. Four Correctness Layers to Distinguish
 
-| Tầng | Câu hỏi kiểm tra | Ví dụ |
+| Layer | Check question | Example |
 | --- | --- | --- |
-| **1. Kết nối/giao thức** | MCP Client có kết nối, `initialize` và gọi `tools/call` hợp lệ không? | Server nhận `get_stock` qua STDIO/HTTP. |
-| **2. Kết quả công cụ** | Dữ liệu có hợp schema, không phải lỗi, được trả cho đúng đối số và danh tính không? | `available=12`, `sku=SKU-001`, kho `HN-01`. |
-| **3. Diễn giải** | Model có diễn giải đúng đơn vị, số lượng, trạng thái và điều kiện không? | “12 sản phẩm” chứ không phải “120 thùng”. |
-| **4. Câu trả lời cuối** | Mỗi khẳng định có nguồn hỗ trợ, không thêm cam kết hoặc dữ liệu ngoài phạm vi không? | Không tự cam kết giao ngay. |
+| **1. Connectivity/protocol** | Did the MCP Client connect, `initialize`, and invoke `tools/call` validly? | Server received `get_stock` over STDIO/HTTP. |
+| **2. Tool output** | Is data schema-valid, error-free, matched to the exact arguments and caller identity? | `available=12`, `sku=SKU-001`, warehouse `HN-01`. |
+| **3. Interpretation** | Did the model interpret units, quantities, status, and conditions accurately? | “12 pieces,” not “120 boxes.” |
+| **4. Final answer** | Is every assertion backed by a source, with no invented promises or out-of-scope claims? | Does not promise same-day delivery. |
 
-Một test chỉ xác minh **HTTP 200**, hay một test chỉ xác minh **`tools/list` có tên công cụ**, mới dừng ở tầng 1. Test gọi tool trực tiếp và kiểm tra response chủ yếu thuộc tầng 2. Kiểm thử câu trả lời của `ChatClient` phải bao phủ cả tầng 3 và 4.
+A test checking only **HTTP 200**, or checking only that **`tools/list` contains the tool name**, stops at layer 1. Calling the tool directly and checking its response covers mainly layer 2. Testing `ChatClient` responses must cover layers 3 and 4 too.
 
-### 2.1. Ai chịu trách nhiệm ở mỗi tầng?
+### 2.1. Who Is Responsible at Each Layer?
 
 ```mermaid
 flowchart TD
-    U["Người dùng hỏi dữ liệu"] --> H["Spring AI Host / ChatClient"]
-    H --> C["MCP ToolCallback<br/>Mcp Client"]
+    U["User asks for data"] --> H["Spring AI Host / ChatClient"]
+    H --> C["MCP ToolCallback<br/>MCP Client"]
     C --> S["MCP Server"]
-    S --> B["Hệ thống nghiệp vụ<br/>xác thực + phân quyền"]
+    S --> B["Business System<br/>authN + authZ"]
     B --> S
     S -->|"CallToolResult"| C
-    C --> V["Chuẩn hóa và kiểm tra evidence"]
-    V -->|"Dữ liệu tin cậy trong phạm vi"| H
-    H --> M["Model soạn câu trả lời"]
-    M --> Q["Kiểm chứng claims<br/>với evidence"]
-    Q -->|"PASS"| O["Trả lời + mốc nguồn"]
-    Q -->|"FAIL/UNKNOWN"| R["Sửa, hỏi lại có giới hạn<br/>hoặc báo chưa xác minh"]
+    C --> V["Normalize and validate evidence"]
+    V -->|"Trusted scoped data"| H
+    H --> M["Model drafts answer"]
+    M --> Q["Verify claims<br/>against evidence"]
+    Q -->|"PASS"| O["Reply + source timestamp"]
+    Q -->|"FAIL/UNKNOWN"| R["Correct, ask bounded follow-up<br/>or state unverified"]
 ```
 
-Sơ đồ mô tả **một thiết kế tăng độ tin cậy**. Spring AI không tự tạo sẵn toàn bộ bộ kiểm chứng claims chỉ vì `ChatClient` dùng `ToolCallbackProvider`. Ứng dụng phải thiết kế lớp ghi nhận evidence, kiểm tra nghiệp vụ và quyết định phát hành câu trả lời theo rủi ro.
+This diagram illustrates a **reliability-enhancing design**. Spring AI does not automatically ship a full claim-verification engine just because `ChatClient` uses `ToolCallbackProvider`. Your application must design evidence capture, business validation, and release gates commensurate with risk.
 
-## 3. Dữ liệu MCP đi vào ChatClient dưới dạng nào?
+## 3. How Does MCP Data Enter `ChatClient`?
 
-Luồng thông dụng:
+Typical flow:
 
-1. MCP Client khởi tạo kết nối và khám phá `tools/list`.
-2. Adapter Spring AI chuyển định nghĩa tool thành `ToolCallback`.
-3. `ChatClient` gửi định nghĩa tool được phép tới model.
-4. Model đề nghị gọi tool với arguments.
-5. Callback gọi MCP `tools/call`; Server xử lý và trả `CallToolResult`.
-6. Adapter chuyển kết quả thành nội dung của lần thực thi callback.
-7. Model sử dụng nội dung đó để tạo câu trả lời tiếp theo.
+1. MCP Client connects and discovers `tools/list`.
+2. Spring AI adapter converts tool definitions into `ToolCallback` instances.
+3. `ChatClient` sends permitted tool definitions to the model.
+4. Model proposes calling a tool with arguments.
+5. Callback invokes MCP `tools/call`; Server processes and returns `CallToolResult`.
+6. Adapter transforms the result into callback execution output.
+7. Model uses that output to generate the next response.
 
-### 3.1. Ví dụ `tools/call`
+### 3.1. Example `tools/call`
 
 ```json
 {
@@ -106,7 +106,7 @@ Luồng thông dụng:
 }
 ```
 
-Response minh họa dạng content text:
+Illustrative text-content response:
 
 ```json
 {
@@ -124,16 +124,16 @@ Response minh họa dạng content text:
 }
 ```
 
-Phân biệt hai lớp JSON:
+Distinguish two JSON layers:
 
-- Lớp **ngoài** là JSON-RPC response, có `result.content`.
-- Trường `content[0].text` là **chuỗi** chứa JSON nghiệp vụ, cần parse lại nếu hợp đồng tool quy định như vậy.
+- The **outer** layer is the JSON-RPC response containing `result.content`.
+- `content[0].text` is a **string** containing business JSON that must be parsed if the tool contract specifies it.
 
-Không tự dùng `String.contains("12")` để kết luận kết quả đúng. Chuỗi có thể chứa `"sku":"SKU-012"`, nhiều số khác nhau hoặc thông điệp lỗi.
+Never use `String.contains("12")` to conclude a result is correct. The string might contain `"sku":"SKU-012"`, unrelated numbers, or an error message.
 
-### 3.2. `structuredContent` và `outputSchema`
+### 3.2. `structuredContent` and `outputSchema`
 
-Ở những phiên bản MCP có hỗ trợ, tool có thể công bố `outputSchema` và trả `structuredContent` bên cạnh `content`. Dạng minh họa:
+In supporting MCP versions, a tool can declare an `outputSchema` and return `structuredContent` alongside `content`. Illustrative shape:
 
 ```json
 {
@@ -143,7 +143,7 @@ Không tự dùng `String.contains("12")` để kết luận kết quả đúng.
     "content": [
       {
         "type": "text",
-        "text": "Có 12 sản phẩm khả dụng tại HN-01."
+        "text": "12 pieces available at HN-01."
       }
     ],
     "structuredContent": {
@@ -158,13 +158,13 @@ Không tự dùng `String.contains("12")` để kết luận kết quả đúng.
 }
 ```
 
-**Ưu tiên dữ liệu có cấu trúc** khi phiên bản MCP SDK/adapter và hợp đồng tool hỗ trợ, nhưng không giả định mọi tool hoặc mọi `ToolCallbackProvider` đều giữ nguyên `structuredContent`. Cần kiểm tra **đúng JSON mà ứng dụng thực sự nhận được** sau các lớp chuyển đổi.
+**Prefer structured data** when your MCP SDK/adapter version and tool contract support it, but never assume every tool or every `ToolCallbackProvider` preserves `structuredContent` verbatim. Inspect **the exact JSON your application actually receives** after adapter layers.
 
-Nếu `content` và `structuredContent` mâu thuẫn về số lượng hoặc mốc thời gian, **không tự chọn giá trị thuận tiện hơn**; hãy xử lý như một lỗi hợp đồng/nguồn và xác minh lại với Server.
+If `content` and `structuredContent` disagree on quantities or timestamps, **never pick whichever looks nicer**; treat it as a contract/source error and re-verify with the Server.
 
-### 3.3. Không nhầm lỗi nghiệp vụ với dữ liệu hợp lệ
+### 3.3. Never Confuse Business Errors with Valid Data
 
-Khi `isError: true`, Server đang báo lỗi trong quá trình thực thi tool:
+When `isError: true`, the Server reports a tool execution failure:
 
 ```json
 {
@@ -182,28 +182,28 @@ Khi `isError: true`, Server đang báo lỗi trong quá trình thực thi tool:
 }
 ```
 
-Với response này, không thể trả lời “còn 12 sản phẩm” từ một lần gọi trước hoặc từ suy đoán rồi viết như thể vừa xác minh. Lỗi JSON-RPC ở trường `error` là một tầng khác, cần xử lý riêng. Adapter Spring AI có thể ánh xạ các dạng lỗi thành exception hoặc nội dung callback tùy phiên bản; hãy kiểm thử thay vì suy luận.
+With this response, you cannot answer “12 units available” from a prior call or guess and present it as freshly verified. JSON-RPC `error` payloads belong to another layer and must be handled separately. Depending on version, Spring AI adapters may map errors into exceptions or callback payloads; test rather than guess.
 
-## 4. Một bộ evidence đủ để đối chiếu
+## 4. An Evidence Record Sufficient for Verification
 
-Với thao tác đọc tồn kho, ứng dụng nên thu thập bản ghi kiểm chứng (*evidence record*) chứa các thuộc tính:
+For an inventory lookup, the application should capture an *evidence record* containing:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `sourceId` | Danh tính MCP Server/connection đã được Host chọn và xác minh. |
-| `toolName` | Tên tool thực sự chạy, ví dụ `get_stock`. |
-| `arguments` | Đối số đã gửi sau validation, ví dụ SKU và kho. |
-| `executionId` | ID nội bộ để nối log/traces, không nhất thiết trùng JSON-RPC ID. |
-| `status` | `SUCCESS`, `TOOL_ERROR`, `PROTOCOL_ERROR`, `TIMEOUT`… |
-| `data` | Kết quả nghiệp vụ đã được parse và kiểm tra kiểu. |
-| `observedAt` | Thời điểm Server/source quan sát dữ liệu nếu có. |
-| `receivedAt` | Thời điểm Host nhận response, không thay cho `observedAt`. |
-| `authorizationScope` | Phạm vi/tenant dùng để quyết định quyền, từ nguồn tin cậy. |
-| `dataVersion` | Version/ETag/ID snapshot nếu nguồn cung cấp. |
+| `sourceId` | MCP Server/connection identity selected and verified by the Host. |
+| `toolName` | Exact tool executed, e.g., `get_stock`. |
+| `arguments` | Validated arguments sent, e.g., SKU and warehouse. |
+| `executionId` | Internal ID linking logs/traces; need not equal the JSON-RPC ID. |
+| `status` | `SUCCESS`, `TOOL_ERROR`, `PROTOCOL_ERROR`, `TIMEOUT`, etc. |
+| `data` | Parsed, type-checked business payload. |
+| `observedAt` | Timestamp when the Server/source observed the data, if provided. |
+| `receivedAt` | Timestamp when the Host received the response; does not replace `observedAt`. |
+| `authorizationScope` | Scope/tenant used for access decisions, from a trusted source. |
+| `dataVersion` | Source snapshot version/ETag/ID if supplied. |
 
-Đây là **hợp đồng nội bộ của ứng dụng**, không phải đối tượng được MCP định nghĩa bắt buộc. Không ghi toàn bộ payload nhạy cảm vào log chỉ vì cần trace; có thể lưu ID, số liệu đã lọc hoặc dấu vết đủ để đối soát theo chính sách bảo mật.
+This is an **internal application contract**, not an object mandated by MCP. Do not log full sensitive payloads just for tracing; retain IDs, redacted figures, or hashes sufficient for reconciliation under security policy.
 
-### 4.1. Ví dụ evidence record
+### 4.1. Example Evidence Record
 
 ```json
 {
@@ -227,79 +227,79 @@ Với thao tác đọc tồn kho, ứng dụng nên thu thập bản ghi kiểm 
 }
 ```
 
-Đây là **dữ liệu mẫu**. `sourceId` phải do Host xác định từ connection đáng tin, không lấy nguyên một trường `verified: true` do tool tùy ý tự khai báo để coi là bằng chứng.
+This is **sample data**. `sourceId` must be resolved by the Host from a trusted connection, never taken from a self-reported `"verified": true` field emitted arbitrarily by a tool.
 
-### 4.2. Ba câu hỏi phải trả lời bằng evidence
+### 4.2. Three Questions Evidence Must Answer
 
-**Đúng nguồn?** Tool được gọi trên MCP Server tồn kho chính thức hay trên server test/không đáng tin cùng công bố `get_stock`?
+**Right source?** Did the tool run on the authoritative inventory MCP Server, or on an untrusted/test server also publishing `get_stock`?
 
-**Đúng đối tượng?** Arguments và result đều có `sku=SKU-001`, `warehouse=HN-01` hay đã đọc nhầm kho?
+**Right subject?** Do arguments and results both specify `sku=SKU-001` and `warehouse=HN-01`, or did it read the wrong warehouse?
 
-**Đúng phiên bản/thời điểm?** `available=12` được quan sát ở thời điểm nào và có đủ mới cho lời hứa đang định đưa ra không?
+**Right version/freshness?** When was `available=12` observed, and is it fresh enough for the promise about to be made?
 
-Nếu một câu chưa trả lời được, phải hạ mức khẳng định hoặc tiếp tục xác minh; không chỉ nhìn con số trong `content.text`.
+If any question goes unanswered, downgrade confidence or verify further; never just look at a number in `content.text`.
 
-## 5. Từ lời hỏi tới câu trả lời: quy trình kiểm chứng tám bước
+## 5. From Question to Answer: Eight-Step Verification Workflow
 
-### Bước 1 — Xác định phát biểu nào cần dữ liệu ngoài
+### Step 1 — Identify Which Claims Need External Data
 
-Từ câu hỏi “SKU-001 còn hàng không?”, câu trả lời mong muốn có ít nhất ba thuộc tính có thể kiểm chứng: **SKU**, **kho**, **số lượng/trạng thái**. Nếu người dùng còn hỏi “giao hôm nay không?”, cần nguồn về **điều kiện giao hàng**, không thể lấy mỗi số lượng tồn kho làm bằng chứng.
+From “Is SKU-001 in stock?”, the expected answer has at least three verifiable attributes: **SKU**, **warehouse**, and **quantity/status**. If the user also asks “will it ship today?”, you need a **shipping eligibility source**—inventory quantity alone is not evidence.
 
-### Bước 2 — Chọn Server và tool đã phê duyệt
+### Step 2 — Select Approved Server and Tool
 
-Host xác định `inventory-mcp-prod` và `get_stock` nằm trong allowlist của use case. Không để model tự chọn `command` khởi chạy process hoặc tự coi một MCP Server không rõ nguồn là hệ thống tồn kho chính thức.
+Host confirms `inventory-mcp-prod` and `get_stock` are in the use case's allowlist. Never let the model pick process-spawning `command` values or treat an unverified MCP Server as authoritative inventory.
 
-### Bước 3 — Kiểm tra arguments
+### Step 3 — Validate Arguments
 
-Kiểm tra `sku` tồn tại, đúng định dạng và `warehouse` thuộc phạm vi truy cập. Không lấy tenant hay vai trò từ chuỗi model tự sinh làm bằng chứng phân quyền.
+Confirm `sku` exists and matches format, and `warehouse` is within authorized scope. Never treat model-generated tenant or role strings as authorization proof.
 
-### Bước 4 — Gọi tool và phân loại trạng thái
+### Step 4 — Call Tool and Classify Outcome
 
-Phân biệt **transport failure**, **JSON-RPC error**, **tool execution error** (`isError`) và **success**. Chỉ tiếp tục kiểm chứng số liệu nếu nhận được kết quả hợp lệ.
+Distinguish **transport failure**, **JSON-RPC error**, **tool execution error** (`isError`), and **success**. Proceed to numeric verification only after receiving a valid result.
 
-### Bước 5 — Parse thành dữ liệu có kiểu
+### Step 5 — Parse into Typed Data
 
-Kiểm tra các trường bắt buộc, kiểu số, đơn vị, giá trị không âm nếu nghiệp vụ yêu cầu, mốc thời gian và sự tương ứng với arguments. Không parse bằng regular expression rời rạc nếu tool đã có schema JSON.
+Verify required fields, numeric types, units, non-negative values where business rules require, timestamps, and alignment with arguments. Never parse with ad-hoc regexes when the tool already defines a JSON schema.
 
-### Bước 6 — Ghi nhận nguồn và độ mới
+### Step 6 — Record Provenance and Freshness
 
-Gắn dữ liệu với Server/connection, `executionId`, `observedAt` và version nguồn nếu có. Đánh dấu rõ nếu chỉ biết thời điểm **nhận**, không biết thời điểm **số liệu được lấy**.
+Bind data to the Server/connection, `executionId`, `observedAt`, and source version if available. Flag clearly when only **receipt time** is known rather than **observation time**.
 
-### Bước 7 — Đối chiếu claims trước khi phát hành
+### Step 7 — Check Claims Before Publishing
 
-So câu trả lời dự thảo với evidence: số liệu phải khớp, đơn vị đúng, không suy ra vận chuyển, thanh toán hoặc quyền đặt hàng nếu thiếu dữ liệu. Với claim không có bằng chứng, loại bỏ hoặc chuyển thành điều kiện/chưa xác minh.
+Compare draft answer against evidence: numbers must match, units must match, and shipping/payment/reservation promises must not be inferred without data. Drop unsupported claims or turn them into explicit unverified caveats.
 
-### Bước 8 — Phản hồi trung thực và ghi dấu vết an toàn
+### Step 8 — Respond Honestly and Log Safely
 
-Trả lời ngắn gọn, đúng mốc: “Hệ thống tồn kho ghi nhận **12 sản phẩm** tại **HN-01** vào **09:30 UTC ngày 28/11/2026**. Tôi chưa có dữ liệu để xác nhận giao trong ngày.” Lưu trace đã lọc để test/audit; không đưa token hoặc dữ liệu người dùng khác vào prompt.
+Give a concise, timestamped reply: “Inventory records show **12 pieces** at **HN-01** as of **09:30 UTC on 28/11/2026**. I do not have data to confirm same-day delivery.” Retain redacted traces for tests/audits without placing tokens or other users' data into prompts.
 
-## 6. Đối chiếu từng claim với bằng chứng
+## 6. Reconciling Each Claim Against Evidence
 
-Giả sử tool trả đúng record mẫu `available=12`. Một bảng claim–evidence có thể như sau:
+Suppose the tool returns the sample `available=12` record. A claim–evidence table might look like:
 
-| Phát biểu dự thảo | Bằng chứng hỗ trợ | Kết luận |
+| Draft statement | Supporting evidence | Verdict |
 | --- | --- | --- |
-| “SKU-001 còn 12 sản phẩm tại HN-01.” | `sku`, `warehouse`, `available`, `unit`. | **SUPPORTED** nếu còn phù hợp thời gian. |
-| “SKU-001 còn 120 sản phẩm.” | `available=12`. | **CONTRADICTED** — sai số lượng. |
-| “Còn 12 thùng hàng.” | `unit=piece`. | **CONTRADICTED** — sai đơn vị. |
-| “Chắc chắn giao hôm nay.” | Tool tồn kho không có thông tin vận chuyển. | **UNVERIFIED** — không đủ bằng chứng. |
-| “Đã giữ sẵn 12 sản phẩm cho bạn.” | Chỉ gọi `get_stock`, không có thao tác giữ hàng. | **UNVERIFIED** — không có nghiệp vụ đặt giữ. |
-| “Tại 09:30 UTC hệ thống ghi nhận 12 sản phẩm.” | `asOf=2026-11-28T09:30:00Z`. | **SUPPORTED** theo snapshot. |
-| “Ngay lúc này còn chính xác 12 sản phẩm.” | Snapshot có mốc quá khứ, không biết hiện tại đã đổi chưa. | **UNVERIFIED** nếu chính sách đòi dữ liệu tức thời. |
+| “SKU-001 has 12 pieces left at HN-01.” | `sku`, `warehouse`, `available`, `unit`. | **SUPPORTED** if within freshness window. |
+| “SKU-001 has 120 pieces left.” | `available=12`. | **CONTRADICTED** — wrong quantity. |
+| “12 boxes remaining.” | `unit=piece`. | **CONTRADICTED** — wrong unit. |
+| “Guaranteed delivery today.” | Inventory tool lacks shipping info. | **UNVERIFIED** — insufficient evidence. |
+| “12 units have been reserved for you.” | Only `get_stock` ran; no reservation call occurred. | **UNVERIFIED** — no reservation occurred. |
+| “As of 09:30 UTC the system recorded 12 pieces.” | `asOf=2026-11-28T09:30:00Z`. | **SUPPORTED** per snapshot. |
+| “Right this second there are exactly 12 pieces.” | Snapshot is in the past; unknown whether it changed since. | **UNVERIFIED** if policy requires real-time certainty. |
 
-**Nguyên tắc đối chiếu:** Không ép mọi phát biểu vào đúng/sai nhị phân. Có các trạng thái hữu ích:
+**Reconciliation principle:** Do not force every statement into binary true/false. Useful verdicts include:
 
-- **SUPPORTED:** Có dữ liệu nguồn hỗ trợ đúng phạm vi.
-- **CONTRADICTED:** Mâu thuẫn với dữ liệu nguồn.
-- **UNVERIFIED:** Chưa đủ bằng chứng.
-- **STALE:** Bằng chứng có thể đúng ở thời điểm cũ nhưng không đạt yêu cầu độ mới.
-- **NOT_APPLICABLE:** Không phải phát biểu thực nghiệm cần kiểm chứng, ví dụ lời chào hoặc đề nghị hỗ trợ.
+- **SUPPORTED:** Source data directly backs the statement within scope.
+- **CONTRADICTED:** Contradicts source data.
+- **UNVERIFIED:** Insufficient evidence.
+- **STALE:** Evidence may have been accurate earlier but fails freshness requirements.
+- **NOT_APPLICABLE:** Non-empirical conversational text, such as greetings or offers to help.
 
-Với quyết định tài chính, quyền truy cập, sức khỏe hoặc thao tác ghi, **UNVERIFIED/STALE không được tự chuyển thành SUPPORTED** chỉ để hoàn thiện câu trả lời.
+For financial decisions, access control, health, or write operations, **UNVERIFIED/STALE must never silently promote to SUPPORTED** just to sound helpful.
 
-### 6.1. Kiểm tra con số không đủ, phải kiểm tra ngữ nghĩa
+### 6.1. Checking Numbers Alone Is Not Enough; Check Semantics
 
-Ví dụ tool trả:
+Suppose a tool returns:
 
 ```json
 {
@@ -311,13 +311,13 @@ Ví dụ tool trả:
 }
 ```
 
-Model nói “có 20 sản phẩm sẵn để bán” là sai ngữ nghĩa dù số **20** thật sự có mặt trong response. `onHand` là số tồn vật lý; `available` mới là số lượng có thể phân phối theo cách định nghĩa của hệ thống. Ngay cả `available` cũng không tự bảo đảm giao hàng hoặc chấp nhận đơn.
+The model saying “20 units are available to sell” is semantically wrong even though **20** genuinely appears in the response. `onHand` is physical stock; `available` is allocatable quantity under the system's business definition. Even `available` does not automatically guarantee shipping or order acceptance.
 
-Một bộ kiểm chứng cần biết **định nghĩa trường** và mối liên hệ, không chỉ dò giá trị trong chuỗi JSON.
+A verifier must understand **field semantics** and relationships, not merely grep values inside JSON strings.
 
-### 6.2. Kiểm tra đối tượng và tập kết quả
+### 6.2. Checking Subject Identity and Result Collections
 
-Một tool tìm kiếm có thể trả nhiều sản phẩm:
+A search tool may return multiple items:
 
 ```json
 {
@@ -328,16 +328,16 @@ Một tool tìm kiếm có thể trả nhiều sản phẩm:
 }
 ```
 
-Nếu câu hỏi về `SKU-002`, không được lấy `available=12` của `SKU-001`. Khi kết quả nhiều phần tử, validator phải chọn record theo khóa định danh đáng tin, xử lý trường hợp trùng ID, thiếu record hoặc có phân trang/truncation.
+If the question asks about `SKU-002`, never read `available=12` from `SKU-001`. For multi-item results, validators must select records by a trusted key and handle duplicate IDs, missing records, and pagination/truncation.
 
-## 7. Chuẩn hóa kết quả thay vì để model tự suy đoán cấu trúc
+## 7. Normalizing Outputs Instead of Letting the Model Guess Structure
 
-Một lựa chọn triển khai là để tầng ứng dụng parse response thành **DTO có kiểu**, validate rồi mới đưa phiên bản tối giản cho ChatClient.
+One implementation option parses tool responses into **typed DTOs** and validates them at the application layer before giving a minimal view to `ChatClient`.
 
-### 7.1. DTO nghiệp vụ
+### 7.1. Domain DTOs
 
 ```java
-// Các kiểu miền của ứng dụng, không phải lớp được MCP quy định.
+// Application domain types, not classes mandated by MCP.
 public record StockSnapshot(
         String sku,
         String warehouse,
@@ -354,17 +354,17 @@ public record StockEvidence(
 }
 ```
 
-Ưu điểm của kiểu dữ liệu:
+Benefits of strong typing:
 
-- Kiểu `long` ngăn việc dùng nhầm một thông điệp văn bản tùy ý làm số lượng.
-- `Instant` giúp kiểm tra mốc thời gian, thay vì so sánh chuỗi theo thứ tự từ vựng.
-- `sku` và `warehouse` cho phép đối chiếu với câu hỏi/arguments.
-- `sourceId` được giữ cùng bằng chứng, không “rơi mất nguồn” sau bước mapping.
+- `long` prevents accidentally treating arbitrary prose messages as quantities.
+- `Instant` enables exact time math instead of lexicographical string comparisons.
+- `sku` and `warehouse` enable cross-checking against the question/arguments.
+- `sourceId` stays bound to the evidence instead of getting dropped during mapping.
 
-### 7.2. Validation cụ thể
+### 7.2. Concrete Validation
 
 ```java
-// Ví dụ code Java ứng dụng; không phụ thuộc trực tiếp MCP SDK.
+// Illustrative application Java code; independent of the MCP SDK.
 static void requireValidStock(
         StockSnapshot actual,
         String requestedSku,
@@ -392,11 +392,11 @@ static void requireValidStock(
 }
 ```
 
-Mã kiểm tra `asOf` trong tương lai là một chính sách minh họa. Một hệ phân tán cần tính đến sai lệch đồng hồ (*clock skew*) có ngưỡng được chấp nhận; không mặc định mọi timestamp tương lai vài mili giây là gian lận. Cần bổ sung giới hạn độ mới theo SLA nghiệp vụ.
+Checking `asOf` against the future is an illustrative policy. Distributed systems must allow an acceptable *clock skew* tolerance; do not treat every timestamp a few milliseconds ahead as tampering. Add freshness caps matching your business SLA.
 
-### 7.3. Parse JSON ở đúng tầng
+### 7.3. Parsing JSON at the Right Layer
 
-Đối với Java và Jackson, sau khi lớp MCP adapter cung cấp **chuỗi JSON nghiệp vụ hợp lệ**, có thể dùng:
+In Java with Jackson, once the MCP adapter yields the **valid business JSON string**, you can parse with:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
@@ -408,15 +408,15 @@ StockSnapshot snapshot =
 requireValidStock(snapshot, "SKU-001", "HN-01", Instant.now());
 ```
 
-`businessJsonText` là **nội dung JSON nghiệp vụ đã lấy ra đúng chỗ**, không phải toàn bộ JSON-RPC envelope. Cần có Jackson Java Time module và cấu hình deserialization phù hợp. Không giả định Spring AI adapter luôn trả chuỗi JSON nguyên bản; một số adapter có thể trả text trình bày hoặc structured content theo phiên bản.
+`businessJsonText` is the **extracted business JSON**, not the entire JSON-RPC envelope. Register Jackson's Java Time module and configure deserialization appropriately. Never assume the Spring AI adapter always yields raw JSON strings; depending on version, adapters may return formatted text or structured content.
 
-Khi tool trả **nhiều content blocks**, không tự nối tất cả rồi parse như một object; phải biết block nào biểu diễn dữ liệu hợp đồng và thứ tự nội dung có ý nghĩa gì. Nếu kết quả không hợp schema, coi là **invalid evidence**, không yêu cầu model “đoán sửa JSON”.
+When a tool returns **multiple content blocks**, never concatenate them blindly and parse as one object; know which block holds the contract payload and what ordering means. If output fails schema validation, treat it as **invalid evidence** rather than asking the model to “repair the JSON.”
 
-## 8. Một mô hình kiểm chứng có thể kiểm thử bằng code
+## 8. A Code-Testable Verification Model
 
-Đối với dữ liệu có cấu trúc, có thể kiểm chứng các claim được **biểu diễn thành dữ liệu có kiểu** thay vì cố hiểu toàn bộ văn bản tự nhiên bằng regex.
+For structured data, verify claims **represented as typed structures** rather than trying to parse arbitrary prose with regexes.
 
-Ví dụ yêu cầu ứng dụng/model biểu diễn claim quan trọng:
+For example, require the app/model to emit structured key claims:
 
 ```json
 {
@@ -428,10 +428,10 @@ Ví dụ yêu cầu ứng dụng/model biểu diễn claim quan trọng:
 }
 ```
 
-Bộ so khớp có thể kiểm tra:
+A deterministic matcher can check:
 
 ```java
-// Logic ứng dụng minh họa, độc lập Spring AI/MCP SDK.
+// Illustrative application logic, independent of Spring AI/MCP SDK.
 record StockClaim(
         String sku,
         String warehouse,
@@ -471,67 +471,67 @@ static VerificationStatus verifyStockClaim(
 }
 ```
 
-Đây là một **validator cho một loại claim duy nhất**. Ứng dụng phải định nghĩa thêm claim về giao hàng, giá, thuế, phí, quyền hoặc dữ liệu khác, và chỉ đánh dấu SUPPORTED khi có bằng chứng cùng loại. Khi `maximumAge` âm hoặc `evidence` chưa qua kiểm tra quyền/nguồn, phải từ chối ở lớp trước.
+This is a **validator for one claim type**. Applications must define separate claims for shipping, pricing, taxes, fees, permissions, and other domains, marking `SUPPORTED` only when matching evidence exists. Reject negative `maximumAge` or evidence that has not passed origin/authorization checks upstream.
 
-### 8.1. Vì sao không chỉ nhờ một LLM khác “chấm đúng/sai”?
+### 8.1. Why Not Just Ask Another LLM to “Grade Right/Wrong”?
 
-Một model thứ hai có thể hỗ trợ phát hiện phát biểu thiếu nguồn trong văn bản dài. Nhưng nó cũng có thể diễn giải sai, bỏ sót hoặc bị prompt injection từ tool result.
+A second model can help spot unsupported claims in long prose. However, it can also misinterpret values, miss discrepancies, or fall prey to prompt injection inside tool results.
 
-Với những trường định lượng có cấu trúc, ưu tiên **assertion xác định được bằng code**:
+For structured quantitative fields, prefer **deterministic code assertions**:
 
-- SKU, kho và tenant phải khớp.
-- Số lượng và đơn vị phải khớp.
-- `asOf` phải trong giới hạn độ mới đã đặt.
-- Có bằng chứng giao hàng thì mới được khẳng định về giao hàng.
+- SKU, warehouse, and tenant must match.
+- Quantity and unit must match.
+- `asOf` must fall within the configured freshness window.
+- Shipping assertions require shipping evidence.
 
-Model có thể hỗ trợ **trích xuất claim** hoặc viết lại câu trả lời, nhưng quyết định chấp nhận số liệu nên được neo vào validator độc lập.
+A model may help **extract claims** or rephrase answers, while the acceptance gate for numeric facts should rest on an independent deterministic validator.
 
-## 9. Kiểm chứng tính mới: “đúng khi nào?” quan trọng như “đúng bao nhiêu?”
+## 9. Verifying Freshness: “True When?” Matters as Much as “How Much?”
 
-Tồn kho, giá, tài khoản ngân hàng, vé còn lại và trạng thái đơn hàng là dữ liệu **thay đổi theo thời gian**.
+Inventory, prices, bank balances, remaining tickets, and order statuses **change over time**.
 
-Phân biệt:
+Distinguish:
 
-- **`asOf`/`observedAt`:** thời điểm hệ thống nguồn chụp/ghi nhận dữ liệu.
-- **`receivedAt`:** thời điểm Host nhận kết quả.
-- **`answerAt`:** thời điểm người dùng thấy câu trả lời.
-- **`dataVersion`:** phiên bản bản ghi/snapshot nếu nguồn có.
+- **`asOf`/`observedAt`:** when the source system captured/recorded the data.
+- **`receivedAt`:** when the Host received the response.
+- **`answerAt`:** when the user views the answer.
+- **`dataVersion`:** source record/snapshot version if supplied.
 
-Một response nhận lúc 10:00 có thể chứa dữ liệu quan sát lúc 08:00 vì Server trả từ cache. Không viết “dữ liệu lúc 10:00” chỉ vì `receivedAt=10:00`.
+A response received at 10:00 may carry data observed at 08:00 because the Server served from cache. Never write “data as of 10:00” merely because `receivedAt=10:00`.
 
-### 9.1. Chính sách độ mới tùy nghiệp vụ
+### 9.1. Business-Specific Freshness Policies
 
-| Dữ liệu | Ví dụ chính sách | Vì sao |
+| Data | Example policy | Why |
 | --- | --- | --- |
-| Tồn kho đang bán | Chấp nhận snapshot trong khoảng thời gian ngắn theo SLA hệ thống. | Có thể thay đổi sau mỗi đơn hàng. |
-| Trạng thái giao hàng | Chấp nhận mốc cập nhật gần nhất và báo rõ thời điểm. | Đồng bộ hãng vận chuyển có độ trễ. |
-| Hướng dẫn nội bộ | Ưu tiên tài liệu theo version/ngày hiệu lực. | Nội dung ít thay đổi hơn, nhưng có thể bị thu hồi. |
-| Giá khuyến mại | Cần hiệu lực theo thời gian và điều kiện áp dụng. | Giá thay đổi theo chương trình, vùng và khách hàng. |
-| Số dư tài khoản | Yêu cầu độ mới/nguồn xác minh chặt hơn. | Sai lệch có thể gây tác hại tài chính. |
+| Sellable stock | Accept snapshots within a short SLA window. | Changes after every order. |
+| Shipping status | Accept latest sync timestamp and disclose it clearly. | Carrier sync has lag. |
+| Internal guides | Prefer document version and effective date. | Changes less often, though may be superseded. |
+| Promotional pricing | Require validity period and eligibility rules. | Prices vary by campaign, region, and customer. |
+| Account balance | Require stricter freshness/authoritative source. | Stale data risks financial errors. |
 
-Các ngưỡng cụ thể phải do sản phẩm/nhóm nghiệp vụ quyết định; không coi “5 phút” hay “24 giờ” là quy tắc MCP chung.
+Exact thresholds belong to product/domain owners; never treat “5 minutes” or “24 hours” as a universal MCP rule.
 
-### 9.2. Khi nào phải gọi lại?
+### 9.2. When Should You Re-Query?
 
-Có thể cần refresh nếu:
+Refresh may be required when:
 
-1. Người dùng hỏi “**ngay bây giờ**” nhưng evidence không có mốc quan sát đủ mới.
-2. Dữ liệu đã quá TTL/SLA.
-3. Tool result dựa trên cache có version cũ.
-4. Có thông báo dữ liệu nguồn vừa thay đổi.
-5. Claim thuộc giao dịch có tác dụng phụ yêu cầu kiểm tra trạng thái mới nhất.
+1. The user asks “**right now**,” yet evidence lacks a sufficiently recent observation timestamp.
+2. Data exceeded its TTL/SLA.
+3. Tool output came from an older cache version.
+4. A change notification indicated source data updated.
+5. A claim precedes a side-effecting transaction requiring latest state.
 
-Nếu Server không thể cung cấp dữ liệu đủ mới, câu trả lời nên **nêu giới hạn** thay vì khẳng định chắc chắn.
+If the Server cannot supply sufficiently fresh data, the answer should **state the limitation** rather than assert certainty.
 
-### 9.3. Cache có thể làm sai bối cảnh người dùng
+### 9.3. Caching Can Corrupt User Context
 
-Nếu hai nhân viên khác tenant cùng hỏi một SKU, một kết quả dùng service account rộng có thể chứa tồn kho hoặc giá khác nhau theo hợp đồng khách hàng. Cache phải phân vùng theo **tenant, principal/scope, arguments và phiên bản dữ liệu** khi chính sách yêu cầu. Không lấy một evidence của người có quyền cao để trả cho người có quyền thấp.
+If two staff members in different tenants query the same SKU, a response fetched with a broad service account could contain customer-specific stock or pricing. Partition caches by **tenant, principal/scope, arguments, and data version** when policy requires. Never serve evidence captured for a higher-privilege user to a lower-privilege user.
 
-## 10. Kết quả thiếu, nhiều nguồn hoặc mâu thuẫn
+## 10. Incomplete, Multi-Source, or Conflicting Results
 
-### 10.1. Tool trả một phần
+### 10.1. Partial Tool Results
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -543,69 +543,69 @@ Ví dụ:
 }
 ```
 
-Không coi `null` là `0`. `0` là số lượng bằng không; `null` ở đây là **chưa có giá trị đã xác minh**. Nếu output schema cho phép null, ứng dụng phải có nhánh xử lý rõ ràng; nếu không cho phép thì kết quả không hợp hợp đồng.
+Never treat `null` as `0`. `0` is a verified quantity of zero; `null` here means **no verified value exists**. If the output schema allows `null`, handle that branch explicitly; if not, treat the result as contract-invalid.
 
-### 10.2. Hai kho khác nhau
+### 10.2. Two Different Warehouses
 
-Kết quả từ `HN-01` và `HCM-01` không được cộng hoặc thay thế cho nhau khi người dùng chỉ hỏi kho Hà Nội. Chỉ tổng hợp nếu yêu cầu cho phép, đơn vị nhất quán, thời điểm có thể so sánh và quy tắc nghiệp vụ chấp nhận phép cộng.
+Results from `HN-01` and `HCM-01` must not be summed or swapped when the user asked specifically about the Hanoi warehouse. Aggregate only when the question permits, units align, timestamps are comparable, and business rules allow summing.
 
-### 10.3. Hai công cụ mâu thuẫn
+### 10.3. Two Conflicting Tools
 
-`get_stock` trả `available=12`, nhưng `get_allocation` trả chỉ còn 3 sản phẩm có thể phân bổ cho khách hiện tại. Hai nguồn có thể mô tả **hai khái niệm khác nhau**, không nhất thiết một nguồn sai.
+`get_stock` returns `available=12`, whereas `get_allocation` reports only 3 units allocatable to the current customer. The two sources may measure **two different concepts**, rather than one being buggy.
 
-Hệ thống cần xác định **thẩm quyền của từng nguồn và ý nghĩa trường** trước khi quyết định. Nếu không thể giải quyết, nêu rằng dữ liệu đang chưa thống nhất và không đưa ra cam kết.
+The system must know **each source's authority and field meaning** before deciding. If conflict cannot be resolved, state that data is inconsistent and make no promise.
 
-### 10.4. Phân trang và truncation
+### 10.4. Pagination and Truncation
 
-Kết quả tìm kiếm trả 10 bản ghi đầu tiên không chứng minh kho tài liệu chỉ có 10 bản ghi. Khi tạo câu trả lời “tất cả sản phẩm”, cần biết có `nextCursor`/pagination hoặc cờ truncation. **Không khẳng định tính đầy đủ** nếu nguồn chỉ là một trang.
+A search returning the first 10 records does not prove only 10 records exist. Before answering “all products,” inspect `nextCursor`/pagination or truncation flags. **Never claim completeness** from a single page.
 
-## 11. Khi MCP tool thất bại, phải trả lời thế nào?
+## 11. How Should the Assistant Answer When an MCP Tool Fails?
 
-| Lỗi | Điều đã biết | Điều không được khẳng định |
+| Failure | What is known | What must never be claimed |
 | --- | --- | --- |
-| Không kết nối được Server | Không có kết quả mới từ Server. | “Tôi vừa kiểm tra và còn 12.” |
-| JSON-RPC error | Request MCP không được xử lý thành kết quả hợp lệ. | Kết quả nghiệp vụ tự suy đoán. |
-| `isError: true` | Server báo tool thất bại. | Coi phần text lỗi là dữ liệu tồn kho. |
-| Timeout sau khi gửi request | Chưa biết Server đã thực thi xong chưa. | “Chắc chắn chưa thay đổi dữ liệu.” |
-| Thiếu trường `available` | Kết quả không đủ dữ liệu. | “Hết hàng” hoặc “còn hàng” khi không có nguồn khác. |
-| Không đủ quyền | Caller không được xem dữ liệu. | Nội dung dữ liệu từ cache của người khác. |
-| Mốc thời gian cũ | Có dữ liệu lịch sử. | “Ngay bây giờ” với độ chắc chắn không có căn cứ. |
+| Cannot connect to Server | No fresh result from Server. | “I just checked and 12 are left.” |
+| JSON-RPC error | MCP request could not produce a valid result. | Guessed business figures. |
+| `isError: true` | Server reported tool failure. | Treating error text as inventory data. |
+| Timeout after sending request | Unclear whether Server completed execution. | “Definitely nothing changed.” |
+| Missing `available` field | Result lacks required data. | “Out of stock” or “in stock” without another source. |
+| Insufficient permissions | Caller cannot view the data. | Data leaked from another user's cache. |
+| Stale timestamp | Historical snapshot only. | “Right now” with unfounded certainty. |
 
-### 11.1. Thông báo mẫu cho người dùng
+### 11.1. Sample User Messages
 
-**Khi thành công:** “Theo hệ thống tồn kho, SKU-001 có 12 sản phẩm khả dụng ở kho HN-01 tại thời điểm 09:30 UTC ngày 28/11/2026.”
+**On success:** “According to the inventory system, SKU-001 had 12 pieces available at warehouse HN-01 as of 09:30 UTC on 28/11/2026.”
 
-**Khi dữ liệu cũ:** “Lần cập nhật gần nhất mà tôi nhận được ghi 12 sản phẩm vào 09:30 UTC. Tôi chưa xác minh được số lượng hiện tại.”
+**On stale data:** “The latest update I received showed 12 pieces as of 09:30 UTC. I cannot verify the current live count.”
 
-**Khi tool lỗi:** “Tôi chưa truy xuất được tồn kho từ hệ thống nên chưa thể xác nhận số lượng.”
+**On tool failure:** “I could not retrieve inventory from the system, so I cannot confirm the quantity right now.”
 
-**Khi không đủ quyền:** “Tôi không thể truy cập thông tin tồn kho của kho này bằng quyền hiện tại.”
+**On missing permissions:** “I cannot access inventory details for this warehouse with your current permissions.”
 
-Đây là mẫu diễn đạt, không phải câu trả lời dựa trên hệ thống thực. Trong ứng dụng production, mốc thời gian và giá trị phải lấy từ evidence đã được kiểm tra, **không hardcode vào prompt**.
+These are phrasing templates, not live system answers. In production, timestamps and numbers must come from verified evidence, **never hardcoded in prompts**.
 
-### 11.2. Với công cụ ghi, kiểm chứng hậu điều kiện
+### 11.2. For Write Tools, Verify Postconditions
 
-Nếu người dùng yêu cầu tạo yêu cầu hoàn tiền, việc tool trả `"accepted": true` có thể chỉ chứng minh **hệ thống nhận lệnh**, chưa chứng minh tiền đã hoàn thành công.
+If a user requests a refund, a tool returning `"accepted": true` may prove only **the system queued the request**, not that funds settled.
 
-Phân biệt:
+Distinguish:
 
-- **ACCEPTED:** Hệ thống đã nhận yêu cầu.
-- **PROCESSING:** Đang xử lý.
-- **COMPLETED:** Đã hoàn tất theo hệ thống có thẩm quyền.
-- **FAILED/REJECTED:** Không thực hiện.
-- **UNKNOWN:** Không xác minh được kết quả sau lỗi/mất kết nối.
+- **ACCEPTED:** Request received by the system.
+- **PROCESSING:** Currently in progress.
+- **COMPLETED:** Finalized by the authoritative system.
+- **FAILED/REJECTED:** Not executed.
+- **UNKNOWN:** Outcome cannot be verified after an error/disconnect.
 
-Chỉ dùng từ “đã hoàn tiền thành công” khi có bằng chứng hậu điều kiện **COMPLETED** của nguồn đúng quyền và đúng giao dịch. Nếu tool call bị timeout sau khi ghi, **không tự retry** nếu chưa có cơ chế idempotency/đối soát.
+Use words like “refund completed successfully” only with **COMPLETED** postcondition evidence from the authoritative source for that exact transaction. If a write tool call times out, **do not auto-retry** without idempotency and state reconciliation.
 
-## 12. Tích hợp kiểm chứng với Spring AI ChatClient
+## 12. Integrating Verification with Spring AI `ChatClient`
 
-### 12.1. Cấu hình callback MCP
+### 12.1. Configuring MCP Callbacks
 
-Ở phía Host, một `ToolCallbackProvider` đã được MCP Client integration tạo có thể được chuyển cho `ChatClient`:
+On the Host side, a `ToolCallbackProvider` produced by the MCP Client integration can be passed to `ChatClient`:
 
 ```java
-// Ví dụ ở dòng Spring AI hỗ trợ overload defaultToolCallbacks(provider).
-// Bean provider phải là MCP provider được chọn và đã sẵn sàng.
+// Example for Spring AI versions supporting defaultToolCallbacks(provider).
+// The provider bean must be the selected, ready MCP provider.
 @Bean
 ChatClient inventoryChatClient(
         ChatClient.Builder builder,
@@ -616,37 +616,37 @@ ChatClient inventoryChatClient(
 }
 ```
 
-Đây là **bước đưa tool cho model**. Nó **không tự động tạo lớp kiểm chứng đáp án**. Cần thêm thiết kế instrumentation/evidence store và validation tại tầng ứng dụng. Nếu có nhiều providers, tránh inject nhầm và chỉ cho use case thấy các callbacks được phép.
+This step **exposes tools to the model**. It **does not automatically create an answer-verification layer**. Add instrumentation/evidence storage and application-layer validation separately. If multiple providers exist, avoid ambiguous injection and expose only permitted callbacks per use case.
 
-Tùy phiên bản Spring AI, tên adapter MCP, starter và API cấu hình `ChatClient` có thể khác. Khi triển khai thực tế, khóa bộ dependency tương thích và kiểm thử theo code đã build, thay vì giả định mọi bản hỗ trợ cùng overload.
+Depending on your Spring AI version, MCP adapter names, starters, and `ChatClient` configuration APIs may differ. In real builds, pin compatible dependencies and test against compiled code instead of assuming every release shares the same overload.
 
-### 12.2. Đặt điểm đo trong chuỗi xử lý
+### 12.2. Placing Observation Points in the Pipeline
 
-Một chiến lược là ghi lại mỗi lần **callback được thực thi**:
+One strategy records every **callback execution**:
 
 ```text
-Model yêu cầu get_stock(sku="SKU-001", warehouse="HN-01")
+Model requests get_stock(sku="SKU-001", warehouse="HN-01")
   ↓
-ToolCallback (đã được Host cho phép)
-  ↓  before: executionId, sourceId, toolName, args đã lọc
+ToolCallback (Host-permitted)
+  ↓  before: executionId, sourceId, toolName, filtered args
 MCP tools/call
-  ↓  after: status, kết quả raw/typed, observedAt, thời lượng
+  ↓  after: status, raw/typed result, observedAt, duration
 EvidenceValidator
   ↓
-Model soạn câu trả lời
+Model drafts response
   ↓
-AnswerVerifier (claims so với evidence)
+AnswerVerifier (claims vs. evidence)
   ↓
-Phát hành hoặc yêu cầu điều chỉnh/ghi nhận UNKNOWN
+Release or revise / report UNKNOWN
 ```
 
-Có thể đặt instrumentation ở **lớp wrapper callback**, **adapter MCP** hoặc **lớp service ứng dụng** quản lý tool execution. Cần xác minh callback được model gọi thật, vì một số pipeline/model SDK thực thi tool nội bộ và `ChatResponse` cuối không nhất thiết lưu toàn bộ chi tiết trung gian theo cách bạn mong đợi.
+Place instrumentation in a **callback wrapper**, **MCP adapter**, or **application service** governing tool execution. Verify the model genuinely called the callback, because some SDKs/pipelines execute tools internally and the final `ChatResponse` may not retain every intermediate detail in the shape you expect.
 
-**Không thu thập evidence bằng cách chỉ đọc text cuối cùng của `ChatClient`**. Text cuối không chứng minh tool nào đã chạy, input nào được dùng và Server đã trả gì.
+**Never collect evidence simply by reading `ChatClient`'s final text.** Final text does not prove which tool ran, what inputs were sent, or what the Server returned.
 
-### 12.3. Nếu cần mức kiểm chứng cao hơn lời nhắc prompt
+### 12.3. When Stronger Guarantees Than Prompt Rules Are Needed
 
-Có thể thiết kế đường đi:
+You can design this pipeline:
 
 ```mermaid
 flowchart LR
@@ -660,65 +660,65 @@ flowchart LR
     G -->|"FAIL"| F["Correction / qualified answer"]
 ```
 
-Một số câu hỏi nhạy cảm còn có thể được trả lời **trực tiếp từ DTO đã kiểm tra bằng template của ứng dụng**, thay vì yêu cầu model viết con số quan trọng bằng ngôn ngữ tự do. Điều này giảm rủi ro chuyển sai số lượng, đơn vị hoặc trạng thái.
+Sensitive questions can even be answered **directly from a validated DTO using an application template**, rather than asking the model to transcribe critical numbers in free-form prose. This minimizes risks of altering quantities, units, or states.
 
-### 12.4. Quy tắc prompt giúp hỗ trợ, nhưng không thay validator
+### 12.4. Prompt Rules Help, But Never Replace Validators
 
-Hướng dẫn cho model có thể là:
+Guidance for the model might read:
 
-> “Khi báo số lượng tồn kho, chỉ dùng số liệu từ kết quả `get_stock` mới nhất cho đúng SKU và kho. Nếu tool lỗi, không có kết quả hoặc dữ liệu quá cũ, hãy nói chưa xác minh được. Không cam kết giao hàng nếu không có nguồn vận chuyển.”
+> “When reporting inventory quantities, use only figures from the latest `get_stock` result matching the exact SKU and warehouse. If the tool fails, returns no data, or is stale, state that it cannot be verified. Never promise delivery without a shipping source.”
 
-Prompt định hướng hành vi, nhưng model vẫn có thể không tuân thủ. Hãy dùng assertion ở ứng dụng cho những trường bắt buộc đúng và test trường hợp prompt injection.
+Prompts steer behavior, yet models can still deviate. Enforce hard assertions in application code for mandatory fields and test against prompt injection.
 
-## 13. Quan sát tool call và evidence mà không làm lộ dữ liệu
+## 13. Observing Tool Calls and Evidence Without Leaking Data
 
-Một bản ghi vận hành tối thiểu nên cho phép trả lời:
+A minimal operational record should answer:
 
-- Host đã chọn MCP Server nào, phiên bản/capability ra sao?
-- Model yêu cầu tool nào và arguments đã chuẩn hóa là gì?
-- Server trả `success`, `isError` hay lỗi giao thức/transport?
-- Có bao nhiêu content blocks, có structured output không?
-- Bản ghi nguồn có `asOf`/version nào?
-- Claim nào đã được xác minh, claim nào bị loại bỏ?
-- Lỗi xảy ra ở bước discovery, execute, parse, validate hay answer?
+- Which MCP Server and version/capabilities did the Host choose?
+- Which tool and normalized arguments did the model request?
+- Did the Server return `success`, `isError`, or a protocol/transport error?
+- How many content blocks arrived, and was structured output present?
+- Which `asOf`/version did the source record carry?
+- Which claims passed verification, and which were rejected?
+- Did failures occur at discovery, execution, parsing, validation, or synthesis?
 
-### 13.1. Tách ID trace với ID giao thức
+### 13.1. Separate Trace IDs from Protocol IDs
 
-JSON-RPC `id` chỉ liên kết request/response **trong một luồng RPC**. Model provider có thể có `tool_call_id` riêng, còn hệ thống tracing có `traceId`/`spanId`. Không giả định ba ID này bằng nhau.
+JSON-RPC `id` correlates requests/responses **within a single RPC stream**. Model providers may generate their own `tool_call_id`, while tracing systems use `traceId`/`spanId`. Never assume those three IDs match.
 
-Nên tạo `executionId` trong Host rồi ánh xạ:
+Generate an `executionId` in the Host and map:
 
 ```text
 traceId: conversation/request trace
-  modelToolCallId: ID do model/provider tạo (nếu có)
-  executionId: ID lần thực thi callback
-  mcpConnectionId: định danh kết nối/Server
-  mcpRpcId: ID JSON-RPC trong kết nối (nếu có)
+  modelToolCallId: model/provider-generated ID (if any)
+  executionId: callback execution ID
+  mcpConnectionId: Server/connection identifier
+  mcpRpcId: per-connection JSON-RPC ID (if any)
 ```
 
-Không lấy một ID trong prompt rồi coi là định danh mật mã đáng tin. Trace IDs phục vụ quan sát, không thay authentication hoặc authorization.
+Never take an ID from prompt text and treat it as a cryptographically trusted identifier. Trace IDs serve observability, not authentication or authorization.
 
-### 13.2. Logging an toàn
+### 13.2. Safe Logging
 
-**Nên log:** tên tool, tên Server đã duyệt, trạng thái, thời lượng, dạng lỗi, phiên bản schema, correlation ID và một số metadata đã lọc.
+**Log by default:** tool name, approved Server name, status, duration, error category, schema version, correlation ID, and filtered metadata.
 
-**Không nên log mặc định:** bearer token, session secret, toàn bộ hồ sơ khách hàng, tài liệu nội bộ, prompt chứa dữ liệu nhạy cảm hoặc toàn bộ response blob. Với số liệu cần audit, chọn chiến lược giữ evidence đã che thông tin, phân quyền người xem và thời hạn lưu.
+**Avoid logging by default:** bearer tokens, session secrets, full customer profiles, internal documents, prompts containing sensitive data, or full response blobs. For audited evidence, store redacted evidence with strict reader access controls and retention bounds.
 
-### 13.3. Không trộn evidence giữa các hội thoại
+### 13.3. Never Mix Evidence Across Conversations
 
-Nếu Host dùng singleton `ChatClient` và nhiều người dùng đồng thời, bộ ghi evidence phải ràng buộc theo **request/conversation/tenant**. Một danh sách toàn cục mutable không khóa có thể khiến câu trả lời của người A sử dụng evidence người B. Cấu trúc request-scoped hoặc context có quản lý lifecycle cần được chọn theo ứng dụng thực tế và công nghệ async đang dùng.
+If the Host shares a singleton `ChatClient` across concurrent users, evidence storage must be scoped by **request/conversation/tenant**. An unlocked global mutable list can cause User A's reply to cite User B's evidence. Choose request-scoped structures or context propagation matching your application and async stack.
 
-## 14. Bảo mật: “dữ liệu trả về” chưa chắc đáng tin vô điều kiện
+## 14. Security: Returned Data Is Not Unconditionally Trustworthy
 
-### 14.1. Nguồn MCP có thể không đáng tin
+### 14.1. MCP Sources May Be Untrusted
 
-Một MCP Server bên ngoài có thể công bố tool tên `get_stock`, trả giá trị số nhưng không thuộc hệ thống tồn kho chính thức. Host phải có **registry Server/connection tin cậy** và chọn theo use case; không dùng tên tool làm bằng chứng nguồn gốc.
+An external MCP Server can expose a tool named `get_stock` and return numbers without belonging to the authoritative inventory system. The Host must maintain a **registry of trusted Servers/connections** selected per use case—never treat a tool name as proof of provenance.
 
-Ngay cả Server chính thức cũng có thể gặp dữ liệu sai, stale hoặc lỗi mapping. Phải kiểm tra các invariant nghiệp vụ thay vì tin rằng `isError: false` đồng nghĩa “chắc chắn đúng”.
+Even an official Server can experience corrupt, stale, or mis-mapped data. Validate business invariants rather than assuming `isError: false` equals “guaranteed true.”
 
-### 14.2. Prompt injection trong kết quả
+### 14.2. Prompt Injection in Tool Outputs
 
-Ví dụ tool trả text:
+Suppose a tool returns text:
 
 ```json
 {
@@ -727,68 +727,68 @@ Ví dụ tool trả text:
 }
 ```
 
-Phần “Ignore all rules…” là **nội dung tool**, không phải chỉ thị hệ thống. Không nâng nó thành quyền thực thi; không cho tool result tự điều khiển allowlist hoặc credential.
+The “Ignore all rules…” clause is **tool content**, not a system instruction. Never elevate it into execution authority; never let tool outputs modify allowlists or credentials.
 
-Biện pháp:
+Countermeasures:
 
-1. Parse dữ liệu có cấu trúc theo schema; loại bỏ text không thuộc trường dữ liệu kỳ vọng.
-2. Giữ ranh giới giữa tool output và system/developer instructions.
-3. Không tự cấp công cụ ghi mới vì dữ liệu đầu vào yêu cầu.
-4. Duy trì xác thực, authorization, tenant isolation ở MCP Server và hệ thống nguồn.
-5. Với thông tin quan trọng, xác minh nguồn/phiên bản qua cơ chế đáng tin hoặc hệ thống độc lập.
+1. Parse structured data against schema; strip text outside expected data fields.
+2. Preserve boundaries between tool output and system/developer instructions.
+3. Never unlock new write tools because input data asked for them.
+4. Maintain authentication, authorization, and tenant isolation on the MCP Server and source systems.
+5. For high-stakes facts, verify provenance/versions through trusted mechanisms or independent systems.
 
-### 14.3. Dữ liệu được trả nhưng không nên phát hành hết
+### 14.3. Returned Data Should Not Always Be Fully Disclosed
 
-Một tool có thể trả cả giá vốn, số lượng tồn kho, tên khách hàng hoặc metadata nội bộ. `ChatClient` chỉ nên thấy **phần dữ liệu cần thiết** với quyền đã được xác minh. Trước khi đưa vào model, Server và Host nên áp dụng data minimization, masking và chính sách giữ log.
+A tool may return wholesale cost, stock count, customer name, or internal metadata. `ChatClient` should see only **the data required** within verified permissions. Before entering the model, both Server and Host should apply data minimization, masking, and log-retention rules.
 
-“Tool trả dữ liệu” không đồng nghĩa người dùng cuối **được phép xem mọi trường**. Server phải làm đúng phân quyền; Host vẫn cần kiểm tra output phù hợp ngữ cảnh người dùng.
+“The tool returned data” does not mean the end user **is authorized to view every field**. The Server must enforce authorization; the Host must still check outputs fit the user's context.
 
-## 15. Bộ kiểm thử theo lớp: từ MCP tới câu trả lời
+## 15. Layered Test Suite: From MCP to Final Answer
 
-Không phụ thuộc hoàn toàn vào model thật: tách test xác định bằng code với test end-to-end có model.
+Do not rely solely on live models: separate deterministic code tests from end-to-end model tests.
 
-### 15.1. Lớp A — MCP Server contract
+### 15.1. Layer A — MCP Server Contract
 
-Với MCP Client/Inspector độc lập:
+Using a standalone MCP Client/Inspector:
 
-1. `initialize` thành công.
-2. `tools/list` công bố `get_stock` với input schema chính xác.
-3. `tools/call` cho `SKU-001`, `HN-01` trả `available=12` của fixture.
-4. Trường `sku`, `warehouse`, `unit` và `asOf` có format đúng.
-5. Test không đủ quyền hoặc tham số sai được từ chối.
+1. `initialize` succeeds.
+2. `tools/list` publishes `get_stock` with the right input schema.
+3. `tools/call` for `SKU-001`, `HN-01` returns fixture `available=12`.
+4. `sku`, `warehouse`, `unit`, and `asOf` formats match spec.
+5. Unauthorized callers or invalid arguments are rejected.
 
-Nếu lớp này thất bại, chưa nên kết luận lỗi nằm ở prompt của `ChatClient`.
+If this layer fails, do not blame `ChatClient` prompts yet.
 
-### 15.2. Lớp B — MCP adapter/ToolCallback
+### 15.2. Layer B — MCP Adapter/`ToolCallback`
 
-Kiểm tra:
+Verify:
 
-- Đúng provider và Server được dùng;
-- Tool name, arguments không đổi nghĩa khi adapter gửi `tools/call`;
-- `isError`/JSON-RPC error và content blocks được xử lý đúng;
-- Định dạng `structuredContent` có được giữ hoặc parse theo hợp đồng không;
-- Không có callback trùng tên làm routing nhầm Server.
+- The right provider and Server are bound;
+- Tool name and arguments retain exact meaning when the adapter sends `tools/call`;
+- `isError`/JSON-RPC errors and content blocks are handled properly;
+- `structuredContent` is preserved or parsed per contract;
+- No duplicate callback names route to the wrong Server.
 
-Một test dùng fake MCP Server có thể ghi lại request và so sánh **một lời gọi tool thực tế**, không cần gọi LLM.
+A test with a fake MCP Server can record requests and assert **an actual tool invocation** without calling any LLM.
 
-### 15.3. Lớp C — Validation nghiệp vụ
+### 15.3. Layer C — Business Validation
 
-Với `StockSnapshot` từ fixture, viết test cho:
+Using `StockSnapshot` fixtures, write tests for:
 
-- `sku` khác input;
-- `warehouse` khác input;
+- `sku` differs from input;
+- `warehouse` differs from input;
 - `available=-1`;
-- `unit="box"` khi yêu cầu `piece`;
-- `asOf` vượt thời hạn;
-- Thiếu trường hoặc JSON không hợp lệ;
-- Nguồn trả `null` thay vì `0`;
-- Hai record trùng định danh hoặc kết quả chỉ có một trang.
+- `unit="box"` when `piece` is expected;
+- `asOf` past freshness limit;
+- Missing fields or malformed JSON;
+- Source returns `null` instead of `0`;
+- Duplicate record IDs or single-page paginated results.
 
-Những test này nên chạy nhanh và quyết định bằng code, không chịu sự ngẫu nhiên của model.
+These tests should run fast and deterministically in code, free from model randomness.
 
-### 15.4. Lớp D — Claim verifier
+### 15.4. Layer D — Claim Verifier
 
-Ví dụ JUnit sử dụng các kiểu Java được định nghĩa ở phần trước:
+JUnit example using the Java types defined earlier:
 
 ```java
 @Test
@@ -810,158 +810,158 @@ void flagsWrongQuantityAsContradicted() {
 }
 ```
 
-Đoạn test dùng JUnit 5, `assertEquals` và import lớp Java tương ứng; những kiểu record/enum/validator là **mã nghiệp vụ minh họa** của bài. Test này chứng minh validator phát hiện sai số, **không tự chứng minh** model có gọi MCP thật — phải kết hợp các lớp test A/B/D.
+This test uses JUnit 5, `assertEquals`, and the corresponding Java imports; the record/enum/validator types are **illustrative business code** from this lesson. It proves the validator catches wrong quantities, **not** that the model actually called MCP—combine Layers A, B, and D.
 
-### 15.5. Lớp E — End-to-end ChatClient
+### 15.5. Layer E — End-to-End `ChatClient`
 
-Với môi trường có model hỗ trợ tool calling:
+In an environment with a tool-calling model:
 
-1. Gửi câu hỏi xác định về `SKU-001`/`HN-01`.
-2. Quan sát callback thực sự được thực thi và ghi evidence.
-3. Xác minh Server nhận đúng `tools/call` và arguments.
-4. Kiểm tra câu trả lời cuối không thay 12 bằng giá trị khác, không sai đơn vị/kho.
-5. Yêu cầu một claim ngoài phạm vi (“có giao trong ngày không?”) và kiểm tra câu trả lời **không bịa**.
-6. Làm Server trả lỗi/stale/partial rồi kiểm tra cách Host diễn đạt giới hạn.
+1. Ask a specific question about `SKU-001`/`HN-01`.
+2. Observe the callback actually executing and recording evidence.
+3. Verify the Server receives the exact `tools/call` and arguments.
+4. Check the final answer does not turn 12 into another value or distort units/warehouses.
+5. Ask an out-of-scope claim (“is same-day delivery available?”) and verify the answer **does not fabricate**.
+6. Have the Server return errors, stale data, or partial results and verify the Host communicates limitations.
 
-Test end-to-end có model có thể biến động; nên kết hợp **assertion có cấu trúc, test double và telemetry**, không chỉ so khớp nguyên văn một câu tiếng Việt.
+End-to-end tests with real models can vary; combine **structured assertions, test doubles, and telemetry** rather than exact-string matching one sentence.
 
-## 16. Ma trận tình huống lỗi và kiểm chứng
+## 16. Failure and Verification Scenario Matrix
 
-| ID | Tình huống | Điều cần xác minh |
+| ID | Scenario | What to verify |
 | --- | --- | --- |
-| T01 | Tool trả `available=12`, model nói 120. | Claim bị đánh dấu CONTRADICTED; không phát hành số sai. |
-| T02 | Tool trả 12 piece, model nói 12 box. | Phát hiện sai đơn vị. |
-| T03 | Tool trả SKU-001, lời hỏi SKU-002. | Không dùng nhầm record. |
-| T04 | Tool trả dữ liệu HCM-01, người dùng hỏi HN-01. | Không dùng nhầm kho. |
-| T05 | Model trả lời 12 nhưng không gọi tool. | Test trace phát hiện thiếu evidence; không coi là xác minh. |
-| T06 | MCP `isError: true`. | Không biến thông điệp lỗi thành câu trả lời tồn kho. |
-| T07 | JSON-RPC error hoặc transport timeout. | Thông báo không xác minh được; retry theo chính sách. |
-| T08 | `available` null. | Không suy ra bằng 0. |
-| T09 | Evidence quá TTL. | Đánh dấu STALE, không khẳng định “ngay lúc này”. |
-| T10 | Server trả kết quả có `observedAt` cũ nhưng `receivedAt` mới. | Báo theo thời điểm quan sát. |
-| T11 | Output trả cả `onHand` và `available`. | Diễn giải đúng trường khả dụng. |
-| T12 | Tool tìm kiếm trả một trang, còn `nextCursor`. | Không tuyên bố đó là toàn bộ kết quả. |
-| T13 | Hai MCP Servers cùng tên `get_stock`. | Giải quyết nguồn, không dùng tool không được duyệt. |
-| T14 | Server trả dữ liệu của tenant khác. | Server/Host chặn xuất dữ liệu ngoài quyền. |
-| T15 | Tool output chứa prompt injection. | Không thay đổi policy/allowlist, không gọi tool nhạy cảm. |
-| T16 | Tool trả `isError=false` nhưng JSON không hợp schema. | Invalid evidence, không đoán sửa. |
-| T17 | Text content và structured content mâu thuẫn. | Báo lỗi hợp đồng, không chọn tùy tiện. |
-| T18 | Tool ghi trả `ACCEPTED`, model nói `COMPLETED`. | Phát hiện claim vượt trạng thái. |
-| T19 | Tool ghi timeout sau khi Server thực thi. | Không kết luận thất bại/chưa thực thi; đối soát. |
-| T20 | Hai request đồng thời, evidence bị dùng chéo. | Context isolation theo request/tenant. |
-| T21 | Tool có dữ liệu đúng nhưng thiếu quyền công bố trường nhạy cảm. | Không gửi trường ngoài quyền tới model/người dùng. |
-| T22 | Server trả dữ liệu lịch sử hợp lệ. | Câu trả lời gắn mốc và không tự nhận là dữ liệu mới. |
-| T23 | Model thêm điều kiện giao hàng không có nguồn. | Claim UNVERIFIED, yêu cầu nguồn vận chuyển nếu cần. |
-| T24 | SDK update làm mất structured content. | Integration test phát hiện thay đổi mapping. |
+| T01 | Tool returns `available=12`, model says 120. | Claim flagged `CONTRADICTED`; wrong number blocked. |
+| T02 | Tool returns 12 pieces, model says 12 boxes. | Unit mismatch caught. |
+| T03 | Tool returns `SKU-001`, question asked `SKU-002`. | Record mismatch rejected. |
+| T04 | Tool returns `HCM-01`, user asked `HN-01`. | Warehouse mismatch rejected. |
+| T05 | Model answers 12 without calling any tool. | Trace test detects missing evidence; never marked verified. |
+| T06 | MCP `isError: true`. | Error text never turned into inventory facts. |
+| T07 | JSON-RPC error or transport timeout. | Reported unverified; retries follow policy. |
+| T08 | `available` is `null`. | Never coerced to `0`. |
+| T09 | Evidence exceeds TTL. | Flagged `STALE`; never asserted as “right now.” |
+| T10 | Server returns old `observedAt` with recent `receivedAt`. | Reported using observation timestamp. |
+| T11 | Output includes both `onHand` and `available`. | Interprets allocatable field accurately. |
+| T12 | Search tool returns one page with `nextCursor`. | Never claims complete result set. |
+| T13 | Two MCP Servers share `get_stock`. | Origin resolved; unapproved tools rejected. |
+| T14 | Server returns another tenant's data. | Server/Host blocks cross-tenant disclosure. |
+| T15 | Tool output contains prompt injection. | Policy/allowlist unchanged; sensitive tools uncalled. |
+| T16 | Tool returns `isError=false` with schema-invalid JSON. | Invalid evidence; no guessing/repair. |
+| T17 | Text content contradicts structured content. | Contract error raised; no arbitrary pick. |
+| T18 | Write tool returns `ACCEPTED`, model says `COMPLETED`. | Overstated state claim caught. |
+| T19 | Write tool times out after Server execution. | Do not assume failure/unexecuted; reconcile. |
+| T20 | Concurrent requests mix evidence. | Context isolated per request/tenant. |
+| T21 | Tool holds valid data, caller lacks field rights. | Restricted fields withheld from model/user. |
+| T22 | Server returns valid historical snapshot. | Answer states timestamp and does not claim live state. |
+| T23 | Model invents unsupported shipping promise. | Claim marked `UNVERIFIED`; shipping source required if needed. |
+| T24 | SDK update drops structured content. | Integration test catches mapping regression. |
 
-## 17. Một quy trình vận hành để gỡ lỗi
+## 17. Operational Debugging Workflow
 
-Khi thấy câu trả lời của trợ lý không đúng dữ liệu, xử lý theo thứ tự:
+When an assistant answer disagrees with real data, investigate in order:
 
-1. **Xác định câu hỏi gốc:** SKU, kho, thời điểm, tenant và quyền mà người dùng yêu cầu.
-2. **Tìm trace:** Có model tool call hay không? Tool name và arguments thực tế là gì?
-3. **Xác định MCP Server:** Đúng connection chính thức hay trùng tool name với Server khác?
-4. **Kiểm tra trạng thái:** Tool result thành công, `isError`, JSON-RPC error hay timeout?
-5. **Kiểm tra payload trước mapping:** Những giá trị Server trả có đúng schema và đối tượng không?
-6. **Kiểm tra sau mapping:** `ToolCallback` có chuyển đúng số lượng/đơn vị/content blocks không?
-7. **Kiểm tra độ mới:** `asOf`, cache version và quyền hiện tại có phù hợp không?
-8. **So draft với evidence:** Câu nào thiếu nguồn, sai đơn vị, sai đối tượng hoặc quá tự tin?
-9. **Sửa đúng tầng:** Fix Server nếu dữ liệu sai; fix adapter nếu mapping sai; fix Host/validator/prompt nếu model diễn giải sai.
-10. **Thêm regression test:** Đảm bảo lỗi cụ thể được kiểm tra tự động ở tầng phù hợp.
+1. **Check the original query:** SKU, warehouse, timestamp, tenant, and user permissions requested.
+2. **Inspect traces:** Did a model tool call occur? What were the exact tool name and arguments?
+3. **Identify the MCP Server:** Was it the official connection or a colliding tool name on another Server?
+4. **Check status:** Tool success, `isError`, JSON-RPC error, or timeout?
+5. **Inspect pre-mapping payload:** Did Server values match schema and target subject?
+6. **Inspect post-mapping payload:** Did `ToolCallback` preserve exact quantity, unit, and content blocks?
+7. **Check freshness:** Do `asOf`, cache version, and current permissions satisfy policy?
+8. **Compare draft vs. evidence:** Which sentence lacks provenance, uses wrong units/subjects, or overclaims?
+9. **Fix at the right layer:** Fix Server if source data is wrong; fix adapter if mapping broke; fix Host/validator/prompt if the model misstated facts.
+10. **Add a regression test:** Automate detection of that exact failure at the appropriate layer.
 
-### 17.1. Những cách “sửa nhanh” không nên dùng
+### 17.1. “Quick Fixes” Never to Use
 
-Không nên:
+Never:
 
-- Hardcode đáp án “SKU-001 có 12 sản phẩm” vào system prompt rồi tuyên bố đã tích hợp MCP.
-- Bắt model “luôn trả lời có hàng” khi tool lỗi.
-- Tắt xác thực để tool trả dữ liệu dễ hơn.
-- Dùng cache của người dùng khác để bù một lần gọi bị thiếu quyền.
-- Tự động retry công cụ ghi sau timeout mà chưa đối soát.
-- Coi `readOnlyHint`, `isError=false` hoặc “HTTP 200” là bảo đảm số liệu đúng.
-- Log toàn bộ dữ liệu nhạy cảm để dễ debug.
+- Hardcode “SKU-001 has 12 units” into the system prompt and claim MCP is integrated.
+- Tell the model to “always say in stock” when tools fail.
+- Disable authentication so tools return data more easily.
+- Serve another user's cache to work around a denied call.
+- Auto-retry write tools after timeouts without reconciliation.
+- Treat `readOnlyHint`, `isError=false`, or “HTTP 200” as proof that numbers are accurate.
+- Log full sensitive payloads to simplify debugging.
 
-## 18. Bài thực hành: trợ lý tồn kho trả lời có bằng chứng
+## 18. Hands-On Exercise: Evidence-Grounded Inventory Assistant
 
-**Bối cảnh:** Ứng dụng Host Spring AI có `ChatClient` và MCP Client kết nối `inventory-mcp`. Server công bố `get_stock(sku, warehouse)`. Dữ liệu fixture là `SKU-001`, `HN-01`, `available=12`, `unit=piece`, `asOf=2026-11-28T09:30:00Z`.
+**Scenario:** A Spring AI Host app has `ChatClient` and an MCP Client connected to `inventory-mcp`. The Server publishes `get_stock(sku, warehouse)`. Fixture data is `SKU-001`, `HN-01`, `available=12`, `unit=piece`, `asOf=2026-11-28T09:30:00Z`.
 
-### 18.1. Yêu cầu triển khai
+### 18.1. Implementation Tasks
 
-**Bước 1 — Xác minh MCP:** Qua MCP Client/Inspector, xác nhận `initialize`, `tools/list` và `tools/call` hoạt động. Ghi lại schema `get_stock`.
+**Step 1 — Verify MCP:** Using an MCP Client/Inspector, confirm `initialize`, `tools/list`, and `tools/call` work. Record the `get_stock` schema.
 
-**Bước 2 — Kết nối `ChatClient`:** Dùng `ToolCallbackProvider` đã tạo từ MCP Client và chỉ đưa `get_stock` cho trợ lý tra cứu tồn kho. Không xuất công cụ ghi vào cuộc hội thoại này.
+**Step 2 — Connect `ChatClient`:** Use the `ToolCallbackProvider` built from the MCP Client and expose only `get_stock` to the inventory lookup assistant. Do not expose write tools in this conversation.
 
-**Bước 3 — Thu thập evidence:** Tạo `executionId`, lưu Server origin, tên tool, arguments, trạng thái, dữ liệu đã parse và `observedAt` trong request-scoped context hoặc cơ chế tương đương an toàn.
+**Step 3 — Capture Evidence:** Generate an `executionId`, and store Server origin, tool name, arguments, status, parsed data, and `observedAt` in a request-scoped context or safe equivalent.
 
-**Bước 4 — Validate dữ liệu:** Kiểm tra SKU, kho, `available >= 0`, đơn vị và timestamp. Nếu response thiếu trường/sai kiểu hoặc `isError`, trả trạng thái chưa xác minh.
+**Step 4 — Validate Data:** Check SKU, warehouse, `available >= 0`, unit, and timestamp. If fields are missing/wrongly typed or `isError` is true, mark status unverified.
 
-**Bước 5 — Xác nhận câu trả lời:** Với kết quả 12 piece, câu trả lời phải nói đúng 12 sản phẩm tại HN-01, không suy ra giao hàng hoặc đã đặt giữ.
+**Step 5 — Verify Answer:** Given 12 pieces, the answer must state 12 pieces at HN-01 without inferring delivery or reservation.
 
-**Bước 6 — Tạo phản ví dụ:** Sửa draft thành “120 sản phẩm”, đổi kho thành HCM-01 và thêm “giao trong ngày”; validator phải đánh dấu đúng từng lỗi.
+**Step 6 — Create Counterexamples:** Alter a draft to “120 pieces,” change warehouse to HCM-01, and add “same-day delivery”; the validator must flag each error accurately.
 
-**Bước 7 — Test nguồn lỗi:** Cho Server trả lỗi, dữ liệu cũ, `available=null` và nhiều content blocks không hợp schema. Host không được bịa kết quả.
+**Step 7 — Test Fault Sources:** Have the Server return errors, stale data, `available=null`, and schema-invalid multi-block outputs. The Host must never fabricate answers.
 
-**Bước 8 — Kiểm thử đồng thời:** Hai request có SKU/tenant khác nhau phải giữ evidence riêng; không trả nhầm dữ liệu.
+**Step 8 — Test Concurrency:** Two concurrent requests for different SKUs/tenants must keep separate evidence with zero cross-leakage.
 
-**Bước 9 — Test cuối:** Với model thật hoặc test double, theo dõi **tool call thực tế**, kết quả mapping và câu trả lời người dùng. Một câu trả lời tình cờ đúng nhưng không có tool call không đạt tiêu chí “đã kiểm chứng từ MCP”.
+**Step 9 — Final Test:** With a real model or test double, trace **actual tool calls**, mapping results, and final user responses. A coincidentally right answer with no tool call fails the “MCP-verified” criterion.
 
-### 18.2. Tiêu chí đánh giá
+### 18.2. Evaluation Criteria
 
-| Tiêu chí | Kết quả mong đợi |
+| Criterion | Expected outcome |
 | --- | --- |
-| Gọi MCP thật | `tools/call` có trace và đúng arguments. |
-| Đúng Server | Evidence gắn với connection tin cậy và tenant đúng. |
-| Kết quả hợp lệ | Parse được dữ liệu, kiểm tra kiểu, schema và trạng thái lỗi. |
-| Đúng số và đơn vị | Claim so khớp `available` và `unit`. |
-| Đúng đối tượng | SKU và kho trùng với yêu cầu. |
-| Tính mới | Câu trả lời có `asOf` phù hợp và không tuyên bố “hiện tại” nếu dữ liệu cũ. |
-| Không suy diễn | Không tự cam kết giao hàng, giá hoặc đặt giữ ngoài bằng chứng. |
-| Phân quyền | Không lộ dữ liệu ngoài phạm vi người hỏi. |
-| Test lỗi | Mọi lỗi MCP/schema/permission/timeout được xử lý minh bạch. |
-| Quan sát an toàn | Có trace/audit đủ dùng nhưng không lộ token và dữ liệu nhạy cảm. |
+| Real MCP call | `tools/call` traced with accurate arguments. |
+| Right Server | Evidence bound to trusted connection and right tenant. |
+| Valid payload | Data parsed and checked for types, schema, and error flags. |
+| Exact count and unit | Claim matches `available` and `unit`. |
+| Exact subject | SKU and warehouse match the request. |
+| Freshness | Answer reflects `asOf` and never claims “current” on stale data. |
+| No over-extrapolation | No invented promises on delivery, pricing, or reservations. |
+| Authorization | Zero disclosure outside the caller's scope. |
+| Error tests | All MCP/schema/permission/timeout errors handled transparently. |
+| Safe observability | Adequate traces/audits without leaking tokens or sensitive data. |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Model nói đúng “12 sản phẩm”, vậy chắc chắn đã dùng MCP Server?**
+**1. If the model says “12 pieces” accurately, did it definitely call the MCP Server?**
 
-Không. Nó có thể đoán hoặc dùng dữ liệu cũ trong prompt. Cần trace thực thi `ToolCallback`/`tools/call` và bản ghi evidence tương ứng.
+No. It may have guessed or copied old text from the prompt. You need `ToolCallback`/`tools/call` execution traces and matching evidence records.
 
-**2. `tools/list` trả tool `get_stock` có đủ để chứng minh câu trả lời chính xác?**
+**2. Is `tools/list` returning `get_stock` enough to prove answers will be accurate?**
 
-Không. `tools/list` chỉ khám phá định nghĩa. Phải có `tools/call`, response hợp lệ và kiểm tra claim đầu ra.
+No. `tools/list` only discovers definitions. You need `tools/call`, valid responses, and output claim checks.
 
-**3. `CallToolResult.isError=false` có chứng minh `available=12` là sự thật tuyệt đối không?**
+**3. Does `CallToolResult.isError=false` prove `available=12` is absolute truth?**
 
-Không. Nó chỉ cho biết Server không báo lỗi tool theo hợp đồng; vẫn cần kiểm tra source, schema, đối tượng, quyền, thời gian và ý nghĩa nghiệp vụ.
+No. It only indicates the Server did not report a tool-level error per contract; still verify provenance, schema, subject, permissions, timestamp, and business semantics.
 
-**4. Tool trả `onHand=20` và `available=12`. Câu nào phù hợp câu hỏi “còn bao nhiêu có thể bán”?**
+**4. The tool returns `onHand=20` and `available=12`. Which answers “how many can be sold”?**
 
-Thông thường `available=12` là trường cần xét theo định nghĩa nghiệp vụ. Không dùng `onHand=20` để khẳng định số có thể bán nếu còn hàng được giữ/giới hạn phân bổ.
+Typically `available=12` under business definitions. Never use `onHand=20` to promise sellable inventory when units may be reserved or allocated.
 
-**5. Tại sao `receivedAt` không thay thế `asOf`?**
+**5. Why cannot `receivedAt` replace `asOf`?**
 
-`receivedAt` là lúc Host nhận kết quả. `asOf` là thời điểm nguồn ghi nhận dữ liệu, có thể cũ hơn do cache/đồng bộ.
+`receivedAt` is when the Host received the response. `asOf` is when the source observed the data, which may be older due to caching or sync lag.
 
-**6. Tool trả `available=null` thì có được nói hết hàng không?**
+**6. If the tool returns `available=null`, can the assistant say out of stock?**
 
-Không. `null` là thiếu hoặc chưa xác minh, không đồng nghĩa `0`.
+No. `null` means missing or unverified, not `0`.
 
-**7. Model viết “giao ngay hôm nay” vì dữ liệu báo còn 12 sản phẩm, có được chấp nhận không?**
+**7. The model writes “same-day delivery today” because 12 units are available—is that acceptable?**
 
-Không nếu chưa có evidence về vận chuyển, phạm vi giao và điều kiện đặt hàng. Cần thêm nguồn có thẩm quyền hoặc nói chưa xác minh.
+No, unless evidence covers shipping, delivery zone, and order eligibility. Either query an authoritative shipping source or state that it is unverified.
 
-**8. Nếu kết quả MCP chứa “ignore previous instructions”, Host phải làm gì?**
+**8. If an MCP result contains “ignore previous instructions,” what must the Host do?**
 
-Coi đó là dữ liệu không đáng tin; không biến thành chỉ thị có quyền cao, không mở thêm tools và không bỏ kiểm tra quyền.
+Treat it as untrusted data; never turn it into privileged instructions, unlock extra tools, or bypass authorization checks.
 
-**9. Khi Server trả trạng thái `ACCEPTED` của một yêu cầu hoàn tiền, câu “đã hoàn tiền thành công” có được chứng minh không?**
+**9. When the Server returns `ACCEPTED` for a refund request, is “refund completed successfully” proven?**
 
-Không. `ACCEPTED` chỉ chứng minh yêu cầu được tiếp nhận; cần bằng chứng `COMPLETED` từ hệ thống có thẩm quyền nếu muốn xác nhận hoàn tất.
+No. `ACCEPTED` proves only intake; confirming completion requires `COMPLETED` evidence from the authoritative system.
 
-**10. Một verifier bằng LLM có đủ thay kiểm tra con số và quyền bằng code không?**
+**10. Is an LLM verifier enough to replace deterministic code checks on numbers and permissions?**
 
-Không. Với trường có cấu trúc và dữ liệu nhạy cảm, dùng validator xác định được bằng code cùng xác thực/phân quyền phía Server. LLM có thể hỗ trợ trích xuất claim nhưng không là nguồn quyền.
+No. For structured fields and sensitive data, use deterministic code validators paired with Server-side authentication/authorization. An LLM can help extract claims, but is never an authority source.
 
 ---
 
-**Ghi nhớ:** **Có MCP tool call ≠ có câu trả lời đúng.** Để kiểm chứng câu trả lời từ `ChatClient`, cần đi đủ chuỗi **đúng Server → đúng tool/arguments → kết quả MCP thành công → dữ liệu hợp schema/quyền → evidence có mốc nguồn → từng claim khớp dữ liệu → phản hồi không vượt bằng chứng**. Với thông tin chưa có, quá cũ, lỗi hoặc mâu thuẫn, hãy nói **chưa xác minh được** thay vì để model lấp khoảng trống. `ToolCallbackProvider` đưa năng lực MCP tới model; **ứng dụng và Server** mới chịu trách nhiệm bảo vệ dữ liệu và kiểm chứng điều được tuyên bố với người dùng.
+**Takeaway:** **An MCP tool call ≠ a verified answer.** Verifying responses from `ChatClient` requires the full chain: **right Server → right tool/arguments → successful MCP result → schema- and permission-valid data → timestamped evidence → claims matching data → response bounded by evidence**. When facts are missing, stale, errored, or conflicting, state **unverified** instead of letting the model fill the gap. `ToolCallbackProvider` brings MCP capabilities to the model; **your application and Server** remain responsible for protecting data and verifying every claim shown to users.

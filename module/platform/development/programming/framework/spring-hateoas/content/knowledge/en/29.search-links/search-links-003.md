@@ -1,14 +1,14 @@
-# Template cho search
+# Templates for Search
 
-Một API quản lý đơn hàng thường cung cấp endpoint tìm kiếm theo trạng thái, khách hàng hoặc khoảng ngày. Client cần biết endpoint tìm kiếm ở đâu và có thể truyền những điều kiện nào. Nếu server chỉ trả một URI cố định, client phải tự biết tên query parameter rồi ghép URL. Spring HATEOAS có thể công bố một search link dưới dạng URI template để client khám phá các biến truy vấn được hỗ trợ.
+An order management API often provides a search endpoint by status, customer, or date range. Clients need to know where the search endpoint is and which criteria they can pass. If the server only returns a fixed URI, the client must know query parameter names upfront and assemble the URL itself. Spring HATEOAS can advertise a search link as a URI template so clients can discover the supported query variables.
 
-Trong HAL, search link thường dùng relation `search` và có thuộc tính `templated: true`. URI template có thể chứa các biến query như `status`, `customerId`, `createdFrom` và `createdTo`. Client mở rộng template bằng giá trị cần tìm, gửi GET đến URI đã tạo và nhận collection representation. Các query variable là một phần của hợp đồng API nên tên, kiểu, format và semantics cần được giữ ổn định.
+In HAL, a search link typically uses the `search` relation and has the `templated: true` attribute. The URI template can contain query variables such as `status`, `customerId`, `createdFrom`, and `createdTo`. The client expands the template with the search values, sends a GET request to the resulting URI, and receives a collection representation. Query variables are part of the API contract, so their names, types, formats, and semantics must remain stable.
 
-## Search link và URI template
+## Search links and URI templates
 
-Search link là một hypermedia link dẫn đến chức năng tìm kiếm hoặc lọc resource. Relation `search` cho client biết mục đích của link; URI template mô tả các biến mà client có thể cung cấp để tạo URI cụ thể.
+A search link is a hypermedia link pointing to a search or resource filtering capability. The `search` relation tells the client the purpose of the link; the URI template describes the variables the client can supply to construct a concrete URI.
 
-Ví dụ HAL:
+HAL example:
 
 ```json
 {
@@ -24,44 +24,44 @@ Ví dụ HAL:
 }
 ```
 
-Client có thể mở rộng template thành một URI cụ thể:
+The client can expand the template into a concrete URI:
 
 ```text
 /api/orders/search?status=PENDING&customerId=cus-73&createdFrom=2026-11-01
 ```
 
-Trong đó:
+Where:
 
-- `search` là relation mô tả chức năng tìm kiếm.
-- `href` chứa URI template với biểu thức query `{?...}`.
-- `templated: true` cho biết `href` cần được mở rộng trước khi gửi request.
-- `status`, `customerId`, `createdFrom` và `createdTo` là tên biến mà client có thể cung cấp.
+- `search` is the relation describing the search capability.
+- `href` contains the URI template with the `{?...}` query expression.
+- `templated: true` indicates that `href` must be expanded before sending a request.
+- `status`, `customerId`, `createdFrom`, and `createdTo` are the variable names the client can provide.
 
-URI template tuân theo cú pháp RFC 6570. Biểu thức `{?status,customerId}` mở rộng thành query component, chỉ đưa các biến có giá trị vào URI. Client không nên tự nối chuỗi query vì việc mở rộng template phải xử lý encoding và delimiter đúng quy tắc.
+URI templates follow RFC 6570 syntax. The `{?status,customerId}` expression expands into a query component, including only variables that have values in the URI. Clients should not concatenate query strings manually because template expansion must handle encoding and delimiters according to the rules.
 
-## Vì sao nên công bố search link?
+## Why advertise a search link?
 
-Search link giúp client khám phá chức năng từ representation gốc thay vì phải hard-code endpoint tìm kiếm. Server có thể thay đổi URI cụ thể trong tương lai trong khi vẫn giữ relation `search` và cách client khám phá chức năng.
+A search link lets clients discover functionality from the root representation instead of hardcoding the search endpoint. The server can change the concrete URI in the future while keeping the `search` relation and the client's discovery mechanism intact.
 
-Lợi ích chính:
+Key benefits:
 
-- **Khám phá:** client tìm chức năng qua relation `search`.
-- **Giảm phụ thuộc URI:** client không phải tự ghép path hoặc query string.
-- **Hỗ trợ tiến hóa:** server có thể thay đổi URI hoặc thêm biến mới mà không buộc client viết lại mọi URL.
-- **Tái sử dụng:** nhiều client có thể dùng cùng relation và template.
-- **Kết hợp pagination:** link tìm kiếm có thể dẫn đến collection được phân trang, với các link `next`/`prev` giữ lại filter hiện tại.
+- **Discoverability:** clients find the capability through the `search` relation.
+- **Reduced URI coupling:** clients do not have to assemble paths or query strings manually.
+- **Evolvability:** the server can change URIs or add new variables without forcing clients to rewrite every URL.
+- **Reusability:** multiple clients can share the same relation and template.
+- **Pagination integration:** the search link can lead to a paginated collection, with `next`/`prev` links preserving the active filters.
 
-Search link không tự thực hiện tìm kiếm và không mô tả toàn bộ quy tắc nghiệp vụ. Nó chỉ cung cấp điểm vào và cấu trúc URI có thể mở rộng. Client vẫn cần biết ý nghĩa, kiểu và format của từng biến qua tài liệu API hoặc metadata bổ sung.
+A search link does not execute the search itself and does not describe every business rule. It only provides an entry point and an expandable URI structure. Clients still need to know the meaning, type, and format of each variable via API documentation or additional metadata.
 
-## Thiết kế endpoint tìm kiếm
+## Designing the search endpoint
 
-Giả sử API tìm đơn hàng theo trạng thái, khách hàng và khoảng ngày. Endpoint nên dùng GET vì thao tác đọc kết quả, không làm thay đổi trạng thái server:
+Suppose the API searches orders by status, customer, and date range. The endpoint should use GET because it is a read operation that does not change server state:
 
 ```http
 GET /api/orders/search?status=PENDING&customerId=cus-73
 ```
 
-Controller khai báo query parameter tùy chọn với tên công khai rõ ràng:
+The controller declares optional query parameters with explicit public names:
 
 ```java
 import java.time.LocalDate;
@@ -107,15 +107,15 @@ class OrderSearchController {
 }
 ```
 
-Đây là ví dụ cấu trúc; ứng dụng cần inject `OrderModelAssembler` và dùng kiểu service phù hợp. Các parameter được đánh dấu `required = false` để có thể bỏ qua điều kiện không cần lọc. `name` cố định tên công khai, không phụ thuộc tên biến Java. `@DateTimeFormat` quy định ngày theo ISO `yyyy-MM-dd`.
+This is a structural example; the application needs to inject `OrderModelAssembler` and use the appropriate service type. The parameters are marked `required = false` so unneeded filter criteria can be omitted. `name` fixes the public parameter name independently of the Java variable name. `@DateTimeFormat` specifies the ISO `yyyy-MM-dd` date format.
 
-Search endpoint nên xác định rõ semantics khi một parameter bị thiếu, rỗng hoặc sai định dạng. Ví dụ, thiếu `status` có thể nghĩa là tìm mọi trạng thái; `status=` có thể bị từ chối; literal `status=null` là một chuỗi cần được xử lý theo quy tắc API, không tự động có nghĩa là Java `null`.
+The search endpoint should clearly define the semantics when a parameter is missing, empty, or malformed. For example, omitting `status` might mean searching across all statuses; `status=` might be rejected; literal `status=null` is a string that must be handled according to API rules and does not automatically mean Java `null`.
 
-## Tạo URI template bằng WebMvcLinkBuilder
+## Creating a URI template with WebMvcLinkBuilder
 
-Spring HATEOAS có thể tạo link từ mapping controller. Khi method có các query parameter tùy chọn, việc tham chiếu method với giá trị placeholder `null` cho phép link builder tạo URI template cho các biến query.
+Spring HATEOAS can generate links from controller mappings. When a method has optional query parameters, referencing the method with `null` placeholder values lets the link builder produce a URI template for those query variables.
 
-Ví dụ thêm search link vào collection resource:
+Example adding a search link to a collection resource:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -131,21 +131,21 @@ Link search = linkTo(methodOn(OrderSearchController.class)
 collection.add(search);
 ```
 
-`methodOn(...)` tạo proxy để ghi nhận method mapping và tham số. Nó không thực thi thân controller, không gọi service và không gửi HTTP request. `linkTo(...)` sử dụng mapping của `OrderSearchController`; các tham số query tùy chọn được biểu diễn thành biến của URI template.
+`methodOn(...)` creates a proxy to record the method mapping and parameters. It does not execute the controller body, call the service, or send an HTTP request. `linkTo(...)` uses the mapping on `OrderSearchController`; optional query parameters are rendered as URI template variables.
 
-Kết quả dự kiến có dạng:
+The expected output has the form:
 
 ```text
 https://api.example.com/api/orders/search{?status,customerId,createdFrom,createdTo}
 ```
 
-Tên biến được lấy từ metadata mapping, đặc biệt là `@RequestParam(name = ...)`. Vì vậy nên khai báo tên parameter tường minh để hợp đồng không thay đổi khi refactor tên biến Java. Hãy kiểm tra link được serialize thực tế vì cấu hình MVC, mapping và phiên bản Spring HATEOAS ảnh hưởng đến URI cuối cùng.
+Variable names are taken from the mapping metadata, specifically `@RequestParam(name = ...)`. Therefore, declare parameter names explicitly so the contract does not change when refactoring Java variable names. Inspect the actually serialized link because MVC configuration, mappings, and the Spring HATEOAS version affect the final URI.
 
-## Tạo link tìm kiếm ở cấp collection
+## Creating a collection-level search link
 
-Một endpoint collection có thể trả về các item hiện có cùng search link:
+A collection endpoint can return existing items along with a search link:
 
-Đoạn method sau nằm trong controller đã có dependency `orders` và `orderAssembler`, cùng các static import `linkTo`/`methodOn` như ví dụ trước.
+The following method snippet belongs inside a controller that already has the `orders` and `orderAssembler` dependencies, along with the same `linkTo`/`methodOn` static imports as the previous example.
 
 ```java
 @GetMapping
@@ -164,13 +164,13 @@ CollectionModel<EntityModel<OrderView>> all() {
 }
 ```
 
-Trong ví dụ, `self` trỏ đến collection hiện tại còn `search` trỏ đến endpoint tìm kiếm có thể mở rộng. Hai link có mục đích khác nhau. Không dùng relation `self` cho search template vì URI tìm kiếm không phải representation hiện tại.
+In this example, `self` points to the current collection while `search` points to the expandable search endpoint. The two links have different purposes. Do not use the `self` relation for the search template because the search URI is not the current representation.
 
-Search link thường được công bố ở top-level `_links` của collection. Nếu một resource riêng có chức năng tìm kiếm các resource liên quan, search link cũng có thể nằm trên representation đó, miễn relation và phạm vi tìm kiếm được xác định rõ.
+A search link is usually advertised in the top-level `_links` of a collection. If an individual resource supports searching related resources, a search link can also be placed on that representation, provided the relation and search scope are clearly defined.
 
-## Đọc và mở rộng template
+## Reading and expanding the template
 
-Client HAL trước hết đọc relation `search`, sau đó kiểm tra `templated`. Nếu là template, client mở rộng bằng các biến đã chọn.
+A HAL client first reads the `search` relation, then checks `templated`. If it is a template, the client expands it with the chosen variables.
 
 Template:
 
@@ -178,7 +178,7 @@ Template:
 /api/orders/search{?status,customerId,createdFrom,createdTo}
 ```
 
-Giá trị đầu vào:
+Input values:
 
 ```json
 {
@@ -188,101 +188,101 @@ Giá trị đầu vào:
 }
 ```
 
-URI sau khi mở rộng:
+Expanded URI:
 
 ```text
 /api/orders/search?status=PENDING&customerId=cus-73&createdFrom=2026-11-01
 ```
 
-Biến không được cung cấp sẽ không xuất hiện trong query. Nếu client cung cấp chuỗi rỗng, kết quả có thể chứa parameter với giá trị rỗng; client chỉ nên làm vậy khi API quy định ý nghĩa cho giá trị đó.
+Variables that are not provided will not appear in the query. If the client provides an empty string, the result may include the parameter with an empty value; clients should only do so when the API defines a meaning for an empty value.
 
-Khi biến chứa ký tự đặc biệt như dấu cách, `&`, `+`, `%` hoặc ký tự Unicode, URI template processor cần encode đúng giá trị. Không thay biến bằng cách nối chuỗi thủ công vì có thể làm thay đổi ý nghĩa query hoặc tạo URI không hợp lệ.
+When a variable contains special characters such as spaces, `&`, `+`, `%`, or Unicode characters, the URI template processor must encode the value properly. Do not substitute variables via manual string concatenation, as this can alter query semantics or produce an invalid URI.
 
-## Nhiều giá trị cho một query variable
+## Multiple values for a query variable
 
-Một search filter có thể nhận nhiều giá trị, ví dụ tìm đơn hàng ở trạng thái `PENDING` hoặc `PAID`. API có thể chọn parameter lặp:
+A search filter may accept multiple values, such as finding orders in either `PENDING` or `PAID` status. The API can choose repeated parameters:
 
 ```http
 GET /api/orders/search?status=PENDING&status=PAID
 ```
 
-Trong RFC 6570, explode modifier `*` có thể được dùng trong URI template để mở rộng danh sách thành nhiều cặp query:
+In RFC 6570, the explode modifier `*` can be used in a URI template to expand a list into multiple query pairs:
 
 ```text
 /api/orders/search{?status*}
 ```
 
-Client và server phải thống nhất cardinality và semantics của filter. Parameter lặp có thể mang nghĩa OR giữa các giá trị; nếu API chọn cách phân tách bằng dấu phẩy hoặc một cấu trúc khác, cần mô tả riêng. Không giả định mọi URI template library tự động serialize list theo cùng một cách; hãy kiểm thử expansion của client và binding của Spring MVC.
+Client and server must agree on the cardinality and semantics of the filter. Repeated parameters may carry OR semantics across values; if the API chooses comma-separated values or another structure, document it separately. Do not assume every URI template library automatically serializes lists identically; test client expansion and Spring MVC binding.
 
-## Search template kết hợp pagination và sorting
+## Search templates combined with pagination and sorting
 
-Search result có thể rất lớn nên endpoint tìm kiếm thường hỗ trợ `page`, `size` và `sort`:
+Search results can be very large, so search endpoints commonly support `page`, `size`, and `sort`:
 
 ```http
 GET /api/orders/search?status=PENDING&page=0&size=20&sort=createdAt,desc
 ```
 
-Nếu muốn công bố các biến này trong search template, template có thể có dạng:
+If you want to advertise these variables in the search template, the template can look like:
 
 ```text
 /api/orders/search{?status,customerId,createdFrom,createdTo,page,size,sort}
 ```
 
-Tuy nhiên, không nên giả định `WebMvcLinkBuilder` tự nhận diện mọi query parameter được Spring Data thêm từ `Pageable`. Nếu controller nhận `Pageable`, cơ chế resolver có thể ánh xạ nhiều query parameter mà không xuất hiện như từng `@RequestParam` trong chữ ký method. Hãy kiểm tra template thực tế hoặc khai báo các biến theo cơ chế phù hợp với API.
+However, do not assume `WebMvcLinkBuilder` automatically recognizes all query parameters added by Spring Data from `Pageable`. If a controller accepts `Pageable`, the resolver mechanism can map multiple query parameters without them appearing as individual `@RequestParam` arguments in the method signature. Inspect the actual generated template or declare variables using an approach suited to your API.
 
-Sau khi client thực hiện tìm kiếm, server nên trả `PagedModel` và các link điều hướng `self`, `next`, `prev`, `first`, `last` khi phù hợp. Các page link phải giữ nguyên filter và sort của truy vấn hiện tại. Client theo `next.href` thay vì tự tăng `page` hoặc dựng lại query.
+After the client executes a search, the server should return a `PagedModel` and `self`, `next`, `prev`, `first`, and `last` navigation links where applicable. Page links must preserve the filters and sorting of the current query. Clients follow `next.href` instead of manually incrementing `page` or reconstructing the query.
 
-## URI template không phải form metadata
+## URI templates are not form metadata
 
-URI template chỉ mô tả cách tạo URI từ các biến. Nó không tự cho client biết:
+A URI template only describes how to construct a URI from variables. It does not tell the client by itself:
 
-- `status` là enum gồm những giá trị nào.
-- `createdFrom` cần theo format ngày nào.
-- `customerId` có kiểu UUID hay mã nghiệp vụ.
-- Filter nào bắt buộc hoặc chỉ được dùng trong một trạng thái nhất định.
-- Giá trị tối thiểu/tối đa hoặc prompt để hiển thị form.
+- Which enum values `status` supports.
+- Which date format `createdFrom` requires.
+- Whether `customerId` is a UUID or a business code.
+- Which filters are required or only valid in a particular state.
+- Minimum/maximum values or prompts for rendering a form.
 
-Ví dụ, template `{?status,createdFrom}` chỉ cho biết tên biến. Nếu client cần metadata form, HAL-FORMS có thể mô tả method, content type và property như `name`, `prompt`, `type`, `required`, `options` và các ràng buộc. Hai cơ chế bổ sung cho nhau: URI template giúp mở rộng URI tìm kiếm; HAL-FORMS mô tả thao tác và input ở mức phong phú hơn.
+For example, the template `{?status,createdFrom}` only reveals variable names. If the client needs form metadata, HAL-FORMS can describe the HTTP method, content type, and properties such as `name`, `prompt`, `type`, `required`, `options`, and constraints. The two mechanisms complement each other: URI templates help expand search URIs; HAL-FORMS describes operations and inputs in richer detail.
 
-Không nhầm search link GET với form POST/PATCH. Search thường là thao tác đọc, còn template HAL-FORMS có thể mô tả nhiều loại thao tác và request body.
+Do not confuse a GET search link with a POST/PATCH form. Search is normally a read operation, whereas HAL-FORMS templates can describe many kinds of operations and request bodies.
 
-## Đặt tên query variable ổn định
+## Naming query variables stably
 
-Tên biến trong URI template là một phần hợp đồng. Hãy chọn tên ngắn gọn, rõ nghĩa và giữ nhất quán giữa endpoint, tài liệu và link:
+Variable names in a URI template are part of the contract. Choose concise, meaningful names and keep them consistent across endpoints, documentation, and links:
 
-| Biến | Ý nghĩa | Format gợi ý |
+| Variable | Meaning | Suggested format |
 | --- | --- | --- |
-| `status` | Trạng thái đơn hàng | Mã enum ổn định như `PENDING` |
-| `customerId` | Định danh khách hàng | UUID hoặc mã được API công bố |
-| `createdFrom` | Ngày tạo bắt đầu | `yyyy-MM-dd` |
-| `createdTo` | Ngày tạo kết thúc | `yyyy-MM-dd` |
-| `page` | Chỉ số trang | Số nguyên, thường zero-based trong Spring Data |
-| `size` | Kích thước trang | Số nguyên dương trong giới hạn server |
-| `sort` | Thứ tự sắp xếp | Field và direction được allowlist |
+| `status` | Order status | Stable enum code such as `PENDING` |
+| `customerId` | Customer identifier | UUID or API-published identifier |
+| `createdFrom` | Creation start date | `yyyy-MM-dd` |
+| `createdTo` | Creation end date | `yyyy-MM-dd` |
+| `page` | Page index | Integer, typically zero-based in Spring Data |
+| `size` | Page size | Positive integer within server limits |
+| `sort` | Sort order | Allowlisted field and direction |
 
-Không đổi tên `customerId` thành `customer` chỉ trong template mà không thay đổi controller hoặc tài liệu. Nếu cần đổi tên, hãy duy trì alias cũ trong giai đoạn chuyển tiếp hoặc phát hành thay đổi versioned.
+Do not rename `customerId` to `customer` only in the template without updating the controller or documentation. If a rename is needed, keep the old alias during a transition period or release a versioned change.
 
-## Bảo mật và hiệu năng
+## Security and performance
 
-Search template không phải danh sách quyền. Việc một biến xuất hiện trong template không có nghĩa mọi người dùng được phép truy vấn mọi giá trị. Server phải xác thực, phân quyền và giới hạn tập kết quả trên mỗi request.
+A search template is not a permissions list. Having a variable appear in a template does not mean every user is allowed to query every value. The server must authenticate, authorize, and scope the result set on every request.
 
-Một số lưu ý:
+Key considerations:
 
-- Không công bố filter làm lộ dữ liệu nhạy cảm hoặc cấu trúc nội bộ.
-- Whitelist sort field; không đưa tên cột tùy ý từ client xuống SQL.
-- Giới hạn page size và độ phức tạp của filter.
-- Áp dụng tenant/user scope trong truy vấn trước pagination.
-- Không đưa token bí mật hoặc dữ liệu nhạy cảm vào query string vì URI có thể xuất hiện trong log, browser history và cache.
-- Với GET search, giữ semantics an toàn: request không làm thay đổi trạng thái nghiệp vụ.
-- Cache key cần tính đến các query variable ảnh hưởng đến kết quả và phạm vi authorization.
+- Do not expose filters that leak sensitive data or internal structure.
+- Allowlist sort fields; never pass arbitrary client-supplied column names into SQL.
+- Limit page size and filter complexity.
+- Apply tenant/user scoping in the query before pagination.
+- Do not put secret tokens or sensitive data in the query string, as URIs can appear in logs, browser history, and caches.
+- For GET searches, preserve safe semantics: requests must not mutate business state.
+- Cache keys must account for query variables that affect results and authorization scope.
 
-Nếu quyền hoặc trạng thái resource thay đổi, server có thể công bố hoặc ẩn search link phù hợp. Dù vậy, endpoint vẫn phải kiểm tra quyền ở phía server vì client có thể gọi URI trực tiếp.
+If permissions or resource states change, the server can advertise or omit the search link accordingly. Even so, the endpoint must still check permissions on the server side because clients can call the URI directly.
 
-## Kiểm thử search template
+## Testing search templates
 
-Kiểm thử cần xác nhận search link tồn tại, có relation đúng, được đánh dấu templated và chứa các biến dự kiến.
+Tests should verify that the search link exists, has the proper relation, is marked templated, and contains the expected variables.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ```java
 mockMvc.perform(get("/api/orders")
@@ -297,9 +297,9 @@ mockMvc.perform(get("/api/orders")
         .value(org.hamcrest.Matchers.containsString("createdFrom")));
 ```
 
-Ví dụ giả định collection endpoint trả HAL và có search relation. Cấu trúc URI template thực tế có thể khác về thứ tự biến hoặc encoding; test nên xác nhận tập biến và `templated: true`, không phụ thuộc thứ tự query variable nếu thứ tự không thuộc hợp đồng.
+The example assumes the collection endpoint returns HAL and includes a `search` relation. The exact URI template string may vary in variable order or encoding; tests should assert the set of variables and `templated: true` without depending on query variable order unless order is part of the contract.
 
-Tiếp theo, kiểm thử endpoint search với các tổ hợp biến:
+Next, test the search endpoint with combinations of variables:
 
 ```java
 mockMvc.perform(get("/api/orders/search")
@@ -309,33 +309,33 @@ mockMvc.perform(get("/api/orders/search")
     .andExpect(status().isOk());
 ```
 
-Nên kiểm tra service nhận đúng giá trị đã bind, response có embedded item và page links giữ filter. Ngoài ra cần kiểm thử parameter bị thiếu, rỗng, sai format, nhiều giá trị, ký tự đặc biệt, page size vượt giới hạn và người dùng không đủ quyền.
+Verify that the service receives the properly bound values, the response contains embedded items, and page links preserve the filters. Also test missing parameters, empty values, invalid formats, multiple values, special characters, oversized page requests, and unauthorized users.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Trả link search cố định không có template | Client phải tự biết và ghép query parameter. | Công bố URI template với các biến được hỗ trợ. |
-| Quên `templated: true` | Client có thể xem dấu ngoặc nhọn là một phần URI thông thường. | Dùng link builder hỗ trợ template và kiểm tra HAL output. |
-| Dùng tên biến khác với `@RequestParam` | Client mở rộng template nhưng server không bind đúng giá trị. | Khai báo `@RequestParam(name = ...)` tường minh. |
-| Nghĩ template mô tả type và validation | Client không biết enum, format hoặc giới hạn giá trị. | Dùng tài liệu API hoặc HAL-FORMS metadata bổ sung. |
-| Ghép query string thủ công | Sai encoding, delimiter hoặc mất filter. | Dùng URI template expansion và URI builder. |
-| Đưa `Pageable` vào template nhưng không kiểm tra biến thực tế | Thiếu `page`, `size` hoặc `sort` dù endpoint có hỗ trợ. | Kiểm thử template và bổ sung biến theo cơ chế phù hợp. |
-| Page link làm mất điều kiện search | Client chuyển sang tập kết quả khác khi theo `next`. | Giữ query context trong các page links. |
-| Xem search link là quyền truy cập | Client có thể gọi trực tiếp endpoint với giá trị tùy ý. | Authorization và validation ở server trên mọi request. |
+| Returning a fixed search link without a template | Clients must know and assemble query parameters manually. | Advertise a URI template with supported variables. |
+| Forgetting `templated: true` | Clients may treat curly braces as part of a literal URI. | Use a template-aware link builder and inspect HAL output. |
+| Using variable names different from `@RequestParam` | Clients expand the template, but the server fails to bind values. | Declare `@RequestParam(name = ...)` explicitly. |
+| Assuming templates describe types and validation | Clients do not know enums, formats, or value constraints. | Use API documentation or additional HAL-FORMS metadata. |
+| Concatenating query strings manually | Incorrect encoding, delimiters, or dropped filters. | Use URI template expansion and URI builders. |
+| Putting `Pageable` in a template without inspecting actual variables | Missing `page`, `size`, or `sort` even though the endpoint supports them. | Test the template and add variables using an appropriate mechanism. |
+| Page links dropping search criteria | Clients switch to a different result set when following `next`. | Preserve query context in page links. |
+| Treating a search link as access control | Clients can call the endpoint directly with arbitrary values. | Enforce server-side authorization and validation on every request. |
 
-## Ghi nhớ
+## Key takeaways
 
-- Search link dùng relation `search` để công bố chức năng tìm kiếm hoặc lọc resource.
-- URI template theo RFC 6570 mô tả các biến có thể mở rộng, ví dụ `{?status,customerId}`.
-- Trong HAL, link template được đánh dấu `templated: true`.
-- `WebMvcLinkBuilder` có thể tạo template từ mapping controller và các `@RequestParam` tùy chọn; dùng `methodOn(...)` để tham chiếu mapping, không gọi nghiệp vụ.
-- Tên query variable phải khớp hợp đồng endpoint và được giữ ổn định.
-- URI template không mô tả đầy đủ kiểu, prompt, options hoặc validation; dùng HAL-FORMS khi cần metadata form.
-- Với pagination, giữ filter/sort trong `self` và `next` links; client nên theo `href` thay vì tự tính page.
-- Kiểm tra encoding, repeated values, parameter sai định dạng, giới hạn truy vấn và quyền truy cập ở server.
+- A search link uses the `search` relation to advertise resource search or filtering capabilities.
+- RFC 6570 URI templates describe expandable variables, such as `{?status,customerId}`.
+- In HAL, templated links are marked with `templated: true`.
+- `WebMvcLinkBuilder` can generate templates from controller mappings and optional `@RequestParam` arguments; use `methodOn(...)` to reference mappings without invoking business logic.
+- Query variable names must match the endpoint contract and stay stable.
+- URI templates do not fully describe types, prompts, options, or validation; use HAL-FORMS when form metadata is needed.
+- With pagination, preserve filters and sorting in `self` and `next` links; clients should follow `href` rather than calculating pages manually.
+- Test encoding, repeated values, malformed parameters, query limits, and server-side access control.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Links and URI Templates](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS API – WebMvcLinkBuilder](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)

@@ -1,52 +1,52 @@
-# `opaqueToken()` tạo `BearerTokenAuthentication` cho `MockMvc`
+# `opaqueToken()` Creates `BearerTokenAuthentication` for `MockMvc`
 
-## 1. Khi endpoint nhận opaque bearer token
+## 1. When an endpoint receives an opaque bearer token
 
-Ứng dụng Spring Security Resource Server có thể nhận access token ở dạng JWT hoặc opaque token. Với JWT, resource server thường xác minh chữ ký và claims bằng `JwtDecoder`. Với opaque token, token thường là một chuỗi không mang claims có thể đọc trực tiếp; resource server hỏi một **introspection endpoint** hoặc một `OpaqueTokenIntrospector` để xác định token còn hiệu lực và lấy principal/attributes/authorities tương ứng.
+A Spring Security Resource Server application can receive access tokens in either JWT or opaque token format. With JWT, the resource server typically verifies the signature and claims using a `JwtDecoder`. With an opaque token, the token is usually a string that does not carry directly readable claims; the resource server queries an **introspection endpoint** or an `OpaqueTokenIntrospector` to determine whether the token is still valid and obtain the corresponding principal/attributes/authorities.
 
-Khi kiểm thử controller hoặc authorization rule, ta thường đã biết danh tính và quyền cần mô phỏng. Không cần gọi introspection server cho từng test chỉ để kiểm tra endpoint có cho phép `SCOPE_message:read` hay không. Spring Security Test cung cấp request post-processor `opaqueToken()` cho `MockMvc`; nó chuẩn bị một `BearerTokenAuthentication` cùng principal và authorities giả lập cho request.
+When testing a controller or authorization rule, we usually already know the identity and permissions to simulate. There is no need to call an introspection server for every test just to check whether an endpoint allows `SCOPE_message:read`. Spring Security Test provides the `opaqueToken()` request post-processor for `MockMvc`; it prepares a `BearerTokenAuthentication` along with a mocked principal and authorities for the request.
 
-Trong module **SPRING_SECURITY_TESTING**, mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào `opaqueToken()` trong MockMvc: cách tạo principal opaque-token, tùy chỉnh attributes/authorities, kiểm tra request được phép/bị từ chối và phân biệt test authorization với kiểm thử introspection runtime.
+In the **SPRING_SECURITY_TESTING** module, the goal is to verify real authentication, authorization, and HTTP protection using `spring-security-test` in Servlet and Reactive applications. This lesson focuses on `opaqueToken()` in MockMvc: how to create an opaque-token principal, customize attributes/authorities, test allowed/denied requests, and distinguish authorization tests from runtime introspection testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `opaqueToken()` tạo `BearerTokenAuthentication` cho request mock như thế nào.
-- Dùng `attributes(...)` để cung cấp subject, tenant hoặc claims mà controller cần đọc.
-- Dùng `authorities(...)` để kiểm tra các quyền `SCOPE_*` hoặc authority tùy biến.
-- Phân biệt `opaqueToken()` với `jwt()`, `@WithMockUser` và `authentication(...)`.
-- Kiểm tra `200`, `401`, `403` qua `MockMvc` và security filter chain.
-- Viết test riêng cho `OpaqueTokenIntrospector` và bearer-token runtime flow khi cần xác minh token thực sự được introspect.
+- Explain how `opaqueToken()` creates a `BearerTokenAuthentication` for a mock request.
+- Use `attributes(...)` to provide the subject, tenant, or claims that a controller needs to read.
+- Use `authorities(...)` to test `SCOPE_*` permissions or custom authorities.
+- Distinguish `opaqueToken()` from `jwt()`, `@WithMockUser`, and `authentication(...)`.
+- Test `200`, `401`, and `403` through `MockMvc` and the security filter chain.
+- Write dedicated tests for `OpaqueTokenIntrospector` and the bearer-token runtime flow when you need to verify that a token is actually introspected.
 
-## 2. `opaqueToken()` đặt authentication nào vào request?
+## 2. Which authentication does `opaqueToken()` place on the request?
 
-`SecurityMockMvcRequestPostProcessors.opaqueToken()` tạo một authentication phù hợp với Resource Server opaque-token support: `BearerTokenAuthentication`. Principal của nó triển khai `OAuth2AuthenticatedPrincipal`, chứa attributes và authorities. Vì vậy, controller có thể đọc principal qua `@AuthenticationPrincipal OAuth2AuthenticatedPrincipal`, hoặc code security có thể kiểm tra `Authentication`/authorities như khi nhận opaque token đã được xác thực.
+`SecurityMockMvcRequestPostProcessors.opaqueToken()` creates an authentication suitable for Resource Server opaque-token support: `BearerTokenAuthentication`. Its principal implements `OAuth2AuthenticatedPrincipal`, which holds attributes and authorities. Therefore, a controller can read the principal via `@AuthenticationPrincipal OAuth2AuthenticatedPrincipal`, or security code can inspect `Authentication`/authorities just as when receiving an authenticated opaque token.
 
 ```mermaid
 flowchart TD
     A[MockMvc request] --> B[.with(opaqueToken())]
-    B --> C[OAuth2AuthenticatedPrincipal giả lập]
+    B --> C[Mocked OAuth2AuthenticatedPrincipal]
     C --> D[Attributes + authorities]
     D --> E[BearerTokenAuthentication]
-    E --> F[SecurityContext của request]
+    E --> F[Request SecurityContext]
     F --> G[Authorization rules]
     G --> H[Controller / service]
 ```
 
-Helper này được dùng để **cấp sẵn kết quả xác thực** cho request mock. Nó không gọi introspection endpoint và không xác minh chuỗi token opaque thật. Đây là điểm quan trọng khi diễn giải kết quả: test có thể chứng minh endpoint xử lý đúng một `BearerTokenAuthentication` với attributes/authorities đã chọn, nhưng không chứng minh introspection server hoạt động.
+This helper is used to **pre-supply an authentication result** for a mock request. It does not call an introspection endpoint and does not verify a real opaque token string. This is an important point when interpreting results: a test can prove that an endpoint correctly handles a `BearerTokenAuthentication` with the chosen attributes/authorities, but it does not prove that the introspection server works.
 
-### Các kiểu dữ liệu cần phân biệt
+### Data types to distinguish
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Opaque access token | Chuỗi bearer token client gửi trong HTTP header | `Authorization: Bearer opaque-value` |
-| `OpaqueTokenIntrospector` | Kiểm tra token và trả về principal đã xác thực | `OAuth2AuthenticatedPrincipal` |
-| `OAuth2AuthenticatedPrincipal` | Principal có tên, attributes và authorities | `sub=alice`, `tenant_id=tenant-a` |
-| `BearerTokenAuthentication` | Authentication mà Resource Server tạo sau introspection | Principal + access token + authorities |
-| `opaqueToken()` | Helper tạo authentication giả lập trong MockMvc | Không gọi introspection server |
+| Opaque access token | Bearer token string sent by the client in the HTTP header | `Authorization: Bearer opaque-value` |
+| `OpaqueTokenIntrospector` | Validates the token and returns an authenticated principal | `OAuth2AuthenticatedPrincipal` |
+| `OAuth2AuthenticatedPrincipal` | Principal with name, attributes, and authorities | `sub=alice`, `tenant_id=tenant-a` |
+| `BearerTokenAuthentication` | Authentication created by the Resource Server after introspection | Principal + access token + authorities |
+| `opaqueToken()` | Helper that creates a mocked authentication in MockMvc | Does not call the introspection server |
 
-## 3. Thiết lập dependency và security filter chain
+## 3. Setting up dependencies and the security filter chain
 
-Trong ứng dụng Spring Boot Servlet dùng opaque-token Resource Server, dependency thường là:
+In a Spring Boot Servlet application using an opaque-token Resource Server, the dependencies are typically:
 
 ```gradle
 dependencies {
@@ -56,7 +56,7 @@ dependencies {
 }
 ```
 
-Một `SecurityFilterChain` tối giản có thể cấu hình opaque-token support như sau:
+A minimal `SecurityFilterChain` can configure opaque-token support as follows:
 
 ```java
 package com.example.security;
@@ -88,11 +88,11 @@ public class ApiSecurityConfiguration {
 }
 ```
 
-Trong production, `OpaqueTokenIntrospector` có thể được cấu hình từ issuer/introspection URI và client credentials. Trong test tích hợp runtime, ta có thể thay bean này bằng một test double. Khi dùng `opaqueToken()` để kiểm thử authorization, request post-processor chuẩn bị authentication trực tiếp; không cần token introspection chỉ để cấp principal cho request mock.
+In production, `OpaqueTokenIntrospector` can be configured from an issuer/introspection URI and client credentials. In runtime integration tests, we can replace this bean with a test double. When using `opaqueToken()` to test authorization, the request post-processor prepares the authentication directly; token introspection is not needed just to supply a principal for the mock request.
 
-## 4. Dùng `opaqueToken()` cho request đơn giản
+## 4. Using `opaqueToken()` for a simple request
 
-Với endpoint chỉ cần một bearer authentication và authority mặc định của helper, test có thể viết ngắn:
+For an endpoint that only requires a bearer authentication and the helper's default authority, the test can be written concisely:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -105,15 +105,15 @@ void opaqueBearerCanAccessProtectedEndpoint() throws Exception {
 }
 ```
 
-Đây là cách kiểm tra endpoint yêu cầu người dùng đã xác thực. Nếu endpoint còn yêu cầu một scope cụ thể, hãy cung cấp authority tương ứng một cách tường minh để test không phụ thuộc vào giá trị mặc định của helper.
+This is how you test an endpoint that requires an authenticated user. If the endpoint also requires a specific scope, provide the corresponding authority explicitly so the test does not depend on the helper's default value.
 
-`opaqueToken()` được import tĩnh từ `SecurityMockMvcRequestPostProcessors`. Nó là một `RequestPostProcessor`, nên được truyền vào `.with(...)` trên request builder của MockMvc.
+`opaqueToken()` is statically imported from `SecurityMockMvcRequestPostProcessors`. It is a `RequestPostProcessor`, so it is passed into `.with(...)` on the MockMvc request builder.
 
-## 5. Tùy chỉnh attributes của principal
+## 5. Customizing principal attributes
 
-Opaque token introspection thường trả về attributes như `sub`, `client_id`, `tenant_id`, `scope` hoặc các claim do authorization server định nghĩa. Khi controller đọc các attributes đó, dùng `attributes(...)` để tạo principal phù hợp.
+Opaque token introspection typically returns attributes such as `sub`, `client_id`, `tenant_id`, `scope`, or claims defined by the authorization server. When a controller reads those attributes, use `attributes(...)` to build the appropriate principal.
 
-Ví dụ endpoint đọc subject và tenant:
+For example, an endpoint that reads the subject and tenant:
 
 ```java
 package com.example.security;
@@ -138,7 +138,7 @@ public class MessageController {
 }
 ```
 
-Test cung cấp attributes:
+Test providing attributes:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -158,13 +158,13 @@ void principalAttributesAreAvailableToController() throws Exception {
 }
 ```
 
-`attributes(...)` nhận một consumer thao tác trên map attributes của principal. Hãy cung cấp đúng tên và kiểu dữ liệu mà controller, converter hoặc policy đọc. Nếu production kỳ vọng `tenant_id` là chuỗi nhưng test lại đưa vào một object khác kiểu, test có thể không đại diện đúng hợp đồng runtime.
+`attributes(...)` accepts a consumer that operates on the principal's attributes map. Be sure to provide the exact names and data types that the controller, converter, or policy reads. If production expects `tenant_id` to be a string but the test passes an object of a different type, the test may fail to represent the runtime contract accurately.
 
-## 6. Tùy chỉnh authorities cho authorization
+## 6. Customizing authorities for authorization
 
-Với Resource Server opaque token, authorities thường được tạo từ attributes introspection hoặc mapper tùy chỉnh. Một quy ước phổ biến là scope `message:read` được biểu diễn thành authority `SCOPE_message:read`.
+With an opaque-token Resource Server, authorities are typically created from introspection attributes or a custom mapper. A common convention is that the `message:read` scope is represented as the `SCOPE_message:read` authority.
 
-Nếu endpoint dùng:
+If an endpoint uses:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_message:read')")
@@ -173,7 +173,7 @@ public List<Message> readMessages() {
 }
 ```
 
-thì test nên cấp authority tương ứng:
+then the test should grant the corresponding authority:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -190,7 +190,7 @@ void scopeMessageReadAllowsAccess() throws Exception {
 }
 ```
 
-Khi test cần nhiều authority, truyền collection hoặc nhiều `GrantedAuthority` theo overload mà API cung cấp. Ví dụ:
+When a test needs multiple authorities, pass a collection or multiple `GrantedAuthority` instances according to the overload provided by the API. For example:
 
 ```java
 .with(opaqueToken().authorities(
@@ -198,15 +198,15 @@ Khi test cần nhiều authority, truyền collection hoặc nhiều `GrantedAut
         new SimpleGrantedAuthority("invoice:read")))
 ```
 
-Authorities được so sánh theo chuỗi chính xác. `SCOPE_message:read`, `message:read` và `ROLE_MESSAGE_READER` là các authority khác nhau. `hasRole('MESSAGE_READER')` theo mặc định kiểm tra `ROLE_MESSAGE_READER`, không tự khớp scope.
+Authorities are compared by exact string match. `SCOPE_message:read`, `message:read`, and `ROLE_MESSAGE_READER` are different authorities. `hasRole('MESSAGE_READER')` checks `ROLE_MESSAGE_READER` by default and does not automatically match a scope.
 
-### Attributes và authorities là hai phần riêng
+### Attributes and authorities are two separate parts
 
-`attributes(...)` mô tả dữ liệu principal; `authorities(...)` xác định quyền mà `Authentication` mang theo. Đặt attribute `scope` thành `message:read` không nên được hiểu là mọi test helper đều tự động chạy converter production để suy ra `SCOPE_message:read`. Khi mục tiêu là kiểm tra authorization, cấp authority rõ ràng. Khi mục tiêu là kiểm tra mapping attributes thành authorities, kiểm thử mapper/converter riêng hoặc đi qua runtime introspector/provider flow.
+`attributes(...)` describes the principal data; `authorities(...)` determines the permissions that the `Authentication` carries. Setting the `scope` attribute to `message:read` should not be assumed to make every test helper automatically run the production converter to derive `SCOPE_message:read`. When the goal is to test authorization, grant the authority explicitly. When the goal is to test mapping attributes to authorities, test the mapper/converter separately or go through the runtime introspector/provider flow.
 
-## 7. Ví dụ hoàn chỉnh: kiểm tra scope và tenant
+## 7. Complete example: checking scope and tenant
 
-Giả sử endpoint chỉ cho phép principal có scope `SCOPE_invoice:read` và `tenant_id` trùng tenant trên URL. Component kiểm tra tenant:
+Suppose an endpoint only allows a principal that has the `SCOPE_invoice:read` scope and a `tenant_id` matching the tenant in the URL. The tenant-checking component:
 
 ```java
 package com.example.security;
@@ -261,7 +261,7 @@ public class InvoiceController {
 }
 ```
 
-Test cho trường hợp được phép, thiếu scope và sai tenant:
+Tests for the allowed, missing-scope, and wrong-tenant cases:
 
 ```java
 package com.example.security;
@@ -324,34 +324,34 @@ class OpaqueInvoiceAuthorizationTests {
 }
 ```
 
-Các test trên giả định `@EnableMethodSecurity`, `SecurityFilterChain` và controller/policy được nạp. Cần import `SimpleGrantedAuthority`. Ca thiếu scope dùng authentication đã được tạo nhưng không có authority nên bị `403`; ca sai tenant có đúng scope nhưng policy từ chối phạm vi. Nếu request không có bearer authentication, entry point của Resource Server thường trả `401`.
+The tests above assume `@EnableMethodSecurity`, `SecurityFilterChain`, and the controller/policy are loaded. `SimpleGrantedAuthority` needs to be imported. The missing-scope case uses an already-created authentication without the authority, so it returns `403`; the wrong-tenant case has the right scope, but the policy denies access. If a request has no bearer authentication, the Resource Server's entry point typically returns `401`.
 
-## 8. So sánh `opaqueToken()`, `jwt()`, `@WithMockUser` và `authentication()`
+## 8. Comparing `opaqueToken()`, `jwt()`, `@WithMockUser`, and `authentication()`
 
-| Công cụ | Authentication được mô phỏng | Principal thường gặp | Khi nên dùng |
+| Tool | Simulated Authentication | Typical Principal | When to use |
 | --- | --- | --- | --- |
-| `opaqueToken()` | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` | Ứng dụng nhận opaque bearer token và code đọc token attributes/principal |
-| `jwt()` | `JwtAuthenticationToken` | `Jwt` | Ứng dụng dùng JWT Resource Server, đọc claims JWT |
-| `@WithMockUser` | `UsernamePasswordAuthenticationToken` | `UserDetails` mock | Chỉ cần username và role/authority đơn giản |
-| `.with(authentication(auth))` | Chính authentication mà test truyền vào | Tùy token được tạo | Cần kiểm tra subtype hoặc principal tùy biến cụ thể |
+| `opaqueToken()` | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` | Application receives opaque bearer tokens and code reads token attributes/principal |
+| `jwt()` | `JwtAuthenticationToken` | `Jwt` | Application uses a JWT Resource Server and reads JWT claims |
+| `@WithMockUser` | `UsernamePasswordAuthenticationToken` | Mock `UserDetails` | Only a simple username and roles/authorities are needed |
+| `.with(authentication(auth))` | The exact authentication passed by the test | Depends on the created token | Need to test a specific subtype or custom principal |
 
-Không thay `opaqueToken()` bằng `jwt()` chỉ vì cả hai đều là bearer token. Opaque-token Resource Server thường cung cấp `BearerTokenAuthentication`; JWT Resource Server thường cung cấp `JwtAuthenticationToken`. Nếu controller ép kiểu sang `Jwt` nhưng runtime đang dùng opaque token, code có thể lỗi dù test `jwt()` pass. Ngược lại, nếu code cần `OAuth2AuthenticatedPrincipal` hoặc `BearerTokenAuthentication`, hãy dùng helper đúng loại.
+Do not replace `opaqueToken()` with `jwt()` just because both are bearer tokens. An opaque-token Resource Server typically provides `BearerTokenAuthentication`; a JWT Resource Server typically provides `JwtAuthenticationToken`. If a controller casts to `Jwt` while production uses opaque tokens, the code can fail in production even though the `jwt()` test passes. Conversely, if the code needs `OAuth2AuthenticatedPrincipal` or `BearerTokenAuthentication`, use the matching helper.
 
-## 9. `opaqueToken()` không kiểm thử introspection runtime
+## 9. `opaqueToken()` does not test runtime introspection
 
-Đây là giới hạn quan trọng nhất của bài. Request post-processor `opaqueToken()` tạo authentication cho request mock; nó không gửi HTTP `Authorization: Bearer ...` qua `BearerTokenAuthenticationFilter` để gọi `OpaqueTokenIntrospector`. Vì thế, nó không xác minh:
+This is the most important limitation in this lesson. The `opaqueToken()` request post-processor creates an authentication for the mock request; it does not send an HTTP `Authorization: Bearer ...` header through `BearerTokenAuthenticationFilter` to call `OpaqueTokenIntrospector`. Therefore, it does not verify:
 
-- Token có đang active hay không.
-- Introspection endpoint có phản hồi đúng hoặc có thể truy cập không.
-- Client credentials dùng gọi introspection có hợp lệ không.
-- Claims trả về từ introspection có được ánh xạ đúng bởi introspector/mapper production không.
-- Token hết hạn, bị revoke hoặc thiếu scope có bị từ chối trong runtime flow không.
+- Whether the token is active.
+- Whether the introspection endpoint responds properly or is reachable.
+- Whether the client credentials used to call introspection are valid.
+- Whether claims returned from introspection are mapped properly by the production introspector/mapper.
+- Whether expired, revoked, or under-scoped tokens are rejected in the runtime flow.
 
-Nếu muốn kiểm tra `OpaqueTokenIntrospector`, viết unit test trực tiếp cho implementation/mapper. Nếu muốn xác nhận filter chain gọi introspector, gửi bearer header trong `MockMvc` và cung cấp một introspector test double.
+If you want to test `OpaqueTokenIntrospector`, write a direct unit test for the implementation/mapper. If you want to verify that the filter chain invokes the introspector, send a bearer header in `MockMvc` and provide an introspector test double.
 
-### 9.1. Test `OpaqueTokenIntrospector` riêng
+### 9.1. Testing `OpaqueTokenIntrospector` separately
 
-Một implementation introspector tùy biến có thể được kiểm tra như một bean/service thông thường:
+A custom introspector implementation can be tested like a regular bean/service:
 
 ```java
 @Test
@@ -366,11 +366,11 @@ void introspectorMapsActiveTokenToPrincipal() {
 }
 ```
 
-Test này cần import `OAuth2AuthenticatedPrincipal`, `GrantedAuthority` và AssertJ. Nó kiểm tra kết quả introspector nhưng không nhất thiết gọi endpoint HTTP. Thêm ca token inactive/unknown và xác nhận implementation ném `BadOpaqueTokenException` theo hợp đồng của Spring Security.
+This test requires importing `OAuth2AuthenticatedPrincipal`, `GrantedAuthority`, and AssertJ. It verifies the introspector's output without necessarily calling an HTTP endpoint. Add cases for inactive/unknown tokens and verify that the implementation throws `BadOpaqueTokenException` per Spring Security's contract.
 
-### 9.2. Test bearer token qua filter chain với introspector test double
+### 9.2. Testing a bearer token through the filter chain with an introspector test double
 
-Để xác minh runtime path, cấu hình một `OpaqueTokenIntrospector` test double trả principal cố định:
+To verify the runtime path, configure an `OpaqueTokenIntrospector` test double that returns a fixed principal:
 
 ```java
 @TestConfiguration
@@ -380,7 +380,7 @@ class OpaqueTokenTestConfiguration {
     OpaqueTokenIntrospector opaqueTokenIntrospector() {
         return token -> {
             if (!token.equals("opaque-test-token")) {
-                throw new BadOpaqueTokenException("Token không hợp lệ");
+                throw new BadOpaqueTokenException("Invalid token");
             }
 
             Map<String, Object> attributes = Map.of(
@@ -396,7 +396,7 @@ class OpaqueTokenTestConfiguration {
 }
 ```
 
-Khi `SecurityFilterChain` nhận bean introspector này, test gửi header bearer token thật qua MockMvc:
+When `SecurityFilterChain` receives this introspector bean, the test sends a real bearer token header through MockMvc:
 
 ```java
 @SpringBootTest
@@ -423,52 +423,52 @@ class OpaqueTokenRuntimeTests {
 }
 ```
 
-Đoạn code cần import `OpaqueTokenIntrospector`, `BadOpaqueTokenException`, `DefaultOAuth2AuthenticatedPrincipal`, `OAuth2AuthenticatedPrincipal`, `GrantedAuthority`, `Collection`, `List`, `Map`, `HttpHeaders`, `@TestConfiguration`, `@Bean`, `@Import`, `MockMvc` và các matcher. Cấu hình `SecurityFilterChain` phải dùng `.opaqueToken(opaque -> opaque.introspector(introspector))` hoặc tự động lấy bean introspector theo cấu hình ứng dụng. Test này đi qua bearer filter, authentication provider và introspector test double; nó xác minh kết nối runtime, nhưng không gọi authorization server thật.
+This snippet requires importing `OpaqueTokenIntrospector`, `BadOpaqueTokenException`, `DefaultOAuth2AuthenticatedPrincipal`, `OAuth2AuthenticatedPrincipal`, `GrantedAuthority`, `Collection`, `List`, `Map`, `HttpHeaders`, `@TestConfiguration`, `@Bean`, `@Import`, `MockMvc`, and the matchers. The `SecurityFilterChain` configuration must use `.opaqueToken(opaque -> opaque.introspector(introspector))` or automatically pick up the introspector bean per the application's configuration. This test goes through the bearer filter, authentication provider, and introspector test double; it verifies runtime wiring, though it does not call a real authorization server.
 
-Để kiểm thử giao tiếp introspection thực, dùng test server hoặc môi trường identity provider chuyên dụng và credential test. Không đưa client secret production vào test hoặc log.
+To test real introspection communication, use a test server or a dedicated identity provider environment with test credentials. Never put production client secrets into tests or logs.
 
-## 10. Lỗi thường gặp
+## 10. Common errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Controller không nhận `OAuth2AuthenticatedPrincipal` | Test dùng `@WithMockUser` hoặc `jwt()` tạo sai loại principal | Dùng `opaqueToken()` hoặc `BearerTokenAuthentication` phù hợp |
-| `hasAuthority('SCOPE_invoice:read')` bị từ chối | Authorities chưa được cấp hoặc sai prefix/chuỗi | Dùng `.authorities(new SimpleGrantedAuthority("SCOPE_invoice:read"))` |
-| Attribute `tenant_id` trả `null` | Test không cấu hình attribute hoặc sai tên claim | Dùng `.attributes(attrs -> attrs.put("tenant_id", ...))` |
-| Test `opaqueToken()` pass nhưng token thật bị `401` | Helper bỏ qua introspection runtime | Test `OpaqueTokenIntrospector` và bearer filter chain riêng |
-| Token sai vẫn được chấp nhận trong test helper | `opaqueToken()` không nhận/kiểm tra token value thực | Dùng header bearer với introspector test double để test runtime |
-| Test `jwt()` pass nhưng production opaque token lỗi kiểu principal | Hai helper tạo authentication subtype khác nhau | Dùng đúng `opaqueToken()` cho opaque-token resource server |
-| Request trả `403` | Token đã được mô phỏng/xác thực nhưng thiếu quyền hoặc sai tenant | Kiểm tra authorities, attributes và policy |
-| Request trả `401` | Không có authentication hoặc introspector từ chối token | Kiểm tra bearer header và kết quả introspection |
+| Controller does not receive `OAuth2AuthenticatedPrincipal` | Test uses `@WithMockUser` or `jwt()`, creating the wrong principal type | Use `opaqueToken()` or an appropriate `BearerTokenAuthentication` |
+| `hasAuthority('SCOPE_invoice:read')` is denied | Authorities were not granted or have the wrong prefix/string | Use `.authorities(new SimpleGrantedAuthority("SCOPE_invoice:read"))` |
+| `tenant_id` attribute returns `null` | Test did not configure the attribute or used the wrong claim name | Use `.attributes(attrs -> attrs.put("tenant_id", ...))` |
+| `opaqueToken()` test passes, but real token returns `401` | The helper bypasses runtime introspection | Test `OpaqueTokenIntrospector` and the bearer filter chain separately |
+| Wrong token is still accepted in test helper | `opaqueToken()` does not receive/validate a real token value | Use a bearer header with an introspector test double to test runtime |
+| `jwt()` test passes, but production opaque token fails with principal type error | The two helpers create different authentication subtypes | Use `opaqueToken()` for an opaque-token resource server |
+| Request returns `403` | Token is simulated/authenticated, but lacks permission or has wrong tenant | Check authorities, attributes, and policy |
+| Request returns `401` | Missing authentication or introspector rejected the token | Check the bearer header and introspection result |
 
-Khi debug, kiểm tra theo thứ tự: request đang dùng helper nào; `Authentication` có phải `BearerTokenAuthentication` không; principal có attributes cần thiết không; authorities có đúng chuỗi không; policy có so sánh tenant hoặc scope khác không. Đừng suy ra introspection hoạt động chỉ từ một test dùng `opaqueToken()`.
+When debugging, check in order: which helper the request uses; whether `Authentication` is a `BearerTokenAuthentication`; whether the principal has the required attributes; whether the authorities match the exact strings; and whether the policy compares a different tenant or scope. Do not infer that introspection works based solely on a test using `opaqueToken()`.
 
-## 11. Bài thực hành
+## 11. Practice exercises
 
-Với endpoint `GET /api/tenants/{tenantId}/invoices`, hoàn thành các ca sau:
+For the `GET /api/tenants/{tenantId}/invoices` endpoint, complete the following cases:
 
-1. Dùng `opaqueToken()` với `sub=alice`, `tenant_id=tenant-a` và `SCOPE_invoice:read`; request đến `tenant-a` được phép.
-2. Giữ principal nhưng bỏ authority; request trả `403`.
-3. Giữ authority nhưng đổi `tenant_id` thành `tenant-b`; request đến `tenant-a` trả `403`.
-4. Thêm assertion controller nhận principal là `OAuth2AuthenticatedPrincipal` và đọc đúng `sub`.
-5. Viết unit test cho introspector mapping attributes thành authorities.
-6. Thay introspector bằng test double và gửi `Authorization: Bearer opaque-test-token` qua MockMvc; xác minh runtime filter chain gọi introspector.
-7. Cho introspector từ chối token không hợp lệ và kiểm tra entry point trả `401`.
-8. So sánh kết quả khi dùng `jwt()` hoặc `@WithMockUser` để thấy khác biệt authentication/principal type.
+1. Use `opaqueToken()` with `sub=alice`, `tenant_id=tenant-a`, and `SCOPE_invoice:read`; requests to `tenant-a` are allowed.
+2. Keep the principal but omit the authority; the request returns `403`.
+3. Keep the authority but change `tenant_id` to `tenant-b`; requests to `tenant-a` return `403`.
+4. Add an assertion verifying that the controller receives an `OAuth2AuthenticatedPrincipal` and reads `sub` properly.
+5. Write a unit test for an introspector mapping attributes to authorities.
+6. Replace the introspector with a test double and send `Authorization: Bearer opaque-test-token` via MockMvc; verify that the runtime filter chain invokes the introspector.
+7. Have the introspector reject an invalid token and verify that the entry point returns `401`.
+8. Compare the result when using `jwt()` or `@WithMockUser` to observe the difference in authentication/principal type.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- `opaqueToken()` tạo loại `Authentication` nào và principal triển khai interface nào?
-- Vì sao `attributes(...)` và `authorities(...)` là hai cấu hình riêng?
-- Một test dùng `opaqueToken()` chứng minh được gì về authorization và không chứng minh được gì về introspection?
-- Khi nào nên dùng `opaqueToken()` thay cho `jwt()`?
-- Làm thế nào kiểm tra `BearerTokenAuthenticationFilter` và `OpaqueTokenIntrospector` được gọi trong runtime path?
-- Vì sao token không tồn tại trong fixture khác với token tồn tại nhưng thiếu authority?
+- Which `Authentication` type does `opaqueToken()` create, and which interface does its principal implement?
+- Why are `attributes(...)` and `authorities(...)` two separate configurations?
+- What does a test using `opaqueToken()` prove about authorization, and what does it not prove about introspection?
+- When should you use `opaqueToken()` instead of `jwt()`?
+- How do you verify that `BearerTokenAuthenticationFilter` and `OpaqueTokenIntrospector` are called in the runtime path?
+- Why is a token missing from a fixture different from an existing token that lacks an authority?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing OAuth 2.0 Opaque Token](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
 - [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html)
 - [Spring Security — MockMvc Request Post Processors](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/request-post-processors.html)
 - [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)
 
-`opaqueToken()` là lựa chọn phù hợp khi cần kiểm thử một request như thể Resource Server đã introspect opaque token và tạo `BearerTokenAuthentication`. Hãy cấu hình attributes cùng authorities đúng với hợp đồng mà endpoint sử dụng. Khi cần chứng minh token thực sự được introspect, hãy kiểm thử `OpaqueTokenIntrospector` và gửi bearer header qua filter chain; hai lớp test này bổ sung cho nhau.
+`opaqueToken()` is the right choice when you need to test a request as if the Resource Server had introspected an opaque token and created a `BearerTokenAuthentication`. Configure attributes and authorities to match the contract used by your endpoint. When you need to prove that a token is actually introspected, test `OpaqueTokenIntrospector` and send a bearer header through the filter chain; these two test layers complement each other.

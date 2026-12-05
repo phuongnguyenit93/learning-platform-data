@@ -1,57 +1,57 @@
-# CommandParser và điểm tùy biến quy tắc phân tích trong 4.x
+# CommandParser and Parsing Rule Customization Points in 4.x
 
-Khi người dùng nhập một dòng lệnh, Spring Shell cần xác định tên command, subcommand, option và đối số trước khi gọi phần xử lý. Trong Spring Shell 4.x, `CommandParser` là API chịu trách nhiệm phân tích chuỗi input thô thành một cấu trúc `ParsedInput`. Nếu cú pháp mặc định không phù hợp với ứng dụng, có thể thay thế parser bằng một implementation riêng được đăng ký trong Spring application context.
+When a user enters a command line, Spring Shell must identify the command name, subcommands, options, and arguments before invoking the handler. In Spring Shell 4.x, `CommandParser` is the API responsible for parsing a raw input string into a `ParsedInput` structure. If the default syntax does not fit your application, you can replace the parser with a custom implementation registered in the Spring application context.
 
-Bài học thuộc chương **Cú pháp dòng lệnh** của Spring Shell. Nội dung giải thích vai trò của `CommandParser`, quy tắc mặc định, cấu trúc kết quả phân tích và cách tùy biến parser bằng cách bọc `DefaultCommandParser` hoặc tự xây dựng `ParsedInput`.
+This lesson belongs to the **Command-Line Syntax** chapter of Spring Shell. It explains the role of `CommandParser`, the default rules, the parsed result structure, and how to customize parsing by wrapping `DefaultCommandParser` or constructing `ParsedInput` directly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vị trí của bước parsing trong luồng thực thi command.
-- Đọc cú pháp option, argument, quoting và escaping mặc định của Spring Shell 4.x.
-- Giải thích vai trò của `CommandParser`, `DefaultCommandParser` và `ParsedInput`.
-- Đăng ký parser tùy chỉnh dưới dạng Spring bean.
-- Mở rộng cú pháp bằng cách chuẩn hóa input rồi ủy quyền phần còn lại cho parser mặc định.
-- Nhận biết khi nào cần tự tạo `ParsedInput` và cách kiểm thử parser.
+- Describe where the parsing step sits in the command execution flow.
+- Read the default option, argument, quoting, and escaping syntax of Spring Shell 4.x.
+- Explain the roles of `CommandParser`, `DefaultCommandParser`, and `ParsedInput`.
+- Register a custom parser as a Spring bean.
+- Extend syntax by normalizing input and delegating the rest to the default parser.
+- Recognize when you need to construct `ParsedInput` manually and how to test the parser.
 
-## Parsing nằm ở đâu trong luồng thực thi?
+## Where does parsing sit in the execution flow?
 
-Parser nằm giữa bước đăng ký command và bước thực thi. Command registry chứa các định nghĩa command, gồm tên, alias, option và argument. Parser sử dụng input thô cùng các định nghĩa đó để tạo ra kết quả phân tích. Sau đó, command executor dựa trên kết quả này để tìm command phù hợp và gọi phần xử lý.
+The parser sits between command registration and command execution. The command registry holds command definitions, including names, aliases, options, and arguments. The parser uses raw input together with those definitions to produce a parsed result. Then the command executor uses that result to locate the matching command and invoke the handler.
 
 ```mermaid
 flowchart TD
-    A[Người dùng nhập dòng lệnh] --> B[CommandParser.parse input]
-    C[CommandRegistry: command và metadata] --> B
+    A[User enters command line] --> B[CommandParser.parse input]
+    C[CommandRegistry: commands and metadata] --> B
     B --> D[ParsedInput]
     D --> E[CommandExecutor]
     C --> E
-    E --> F[CommandContext và tham số đã ánh xạ]
+    E --> F[CommandContext and mapped parameters]
     F --> G[Validation]
-    G --> H[Thực thi command]
-    H --> I[Kết quả và exit status]
+    G --> H[Execute command]
+    H --> I[Result and exit status]
 ```
 
-Ví dụ người dùng nhập:
+Suppose the user enters:
 
 ```text
 report export --format=csv monthly.csv
 ```
 
-Parser cần xác định:
+The parser must identify:
 
-- Command chính: `report`.
+- Primary command: `report`.
 - Subcommand: `export`.
-- Option `format` có giá trị `csv`.
-- Đối số vị trí thứ nhất có giá trị `monthly.csv`.
+- Option `format` with value `csv`.
+- First positional argument with value `monthly.csv`.
 
-Parser xử lý cú pháp và cấu trúc của input. Việc gọi nghiệp vụ thuộc execution target. Các ràng buộc dữ liệu như độ dài mật khẩu hoặc giới hạn số lượng được kiểm tra ở bước validation của tham số command.
+The parser handles input syntax and structure. Executing business logic belongs to the execution target. Data constraints such as password length or quantity bounds are checked at the command-parameter validation step.
 
-## Quy tắc mặc định của Spring Shell 4.x
+## Default rules in Spring Shell 4.x
 
-`DefaultCommandParser` là implementation mặc định của `CommandParser`. Nó hỗ trợ command có nhiều cấp, option dạng ngắn hoặc dài và positional argument.
+`DefaultCommandParser` is the default implementation of `CommandParser`. It supports multi-level commands, short or long options, and positional arguments.
 
-### Cú pháp command, option và argument
+### Command, option, and argument syntax
 
-Mô hình cú pháp tổng quát:
+General syntax model:
 
 ```text
 CommandSyntax ::= CommandName [SubCommandName]* [Option | Argument]*
@@ -63,7 +63,7 @@ LongOption ::= '--' String ['=' | ' ']? String
 Argument ::= String
 ```
 
-Các cách truyền option sau đều hợp lệ:
+All of the following ways to pass options are valid:
 
 ```text
 report export --format=csv
@@ -72,25 +72,25 @@ report export -f=csv
 report export -f csv
 ```
 
-Option và argument có thể xuất hiện ở các vị trí khác nhau trong phần input còn lại:
+Options and arguments can appear in different positions in the remaining input:
 
 ```text
 report export --format=csv monthly.csv --compress true
 report export monthly.csv --compress=true --format csv
 ```
 
-Các argument được đánh chỉ số từ `0` theo thứ tự xuất hiện trong nhóm argument. Option là dữ liệu có tên; argument là dữ liệu theo vị trí. Với command có subcommand hoặc nhiều tham số, option có tên thường giúp câu lệnh rõ nghĩa hơn.
+Arguments are indexed starting at `0` in order of appearance within the argument group. Options are named data; arguments are positional data. For commands with subcommands or many parameters, named options usually make commands clearer.
 
-Một số quy tắc cần nhớ:
+Key rules to remember:
 
-- Option luôn được kỳ vọng có giá trị, kể cả option kiểu boolean. Ví dụ `--compress true` hoặc `--compress=false`.
-- Không hỗ trợ gộp nhiều short option thành một chuỗi như `-abc`.
-- Tên option dài bắt đầu bằng `--`; short option dùng một ký tự sau `-`.
-- Argument là token không được nhận diện như option và được đánh chỉ số theo thứ tự xuất hiện.
+- Options are always expected to have a value, including boolean options. For example, `--compress true` or `--compress=false`.
+- Bundling multiple short options into one string such as `-abc` is not supported.
+- Long option names start with `--`; short options use a single character after `-`.
+- Arguments are tokens not recognized as options and are indexed in order of appearance.
 
-### Quoting và escaping
+### Quoting and escaping
 
-Input được tách thành từ theo khoảng trắng. Nếu giá trị chứa dấu cách, đặt toàn bộ giá trị trong dấu nháy đơn hoặc nháy kép:
+Input is split into words by whitespace. If a value contains spaces, wrap the entire value in single or double quotes:
 
 ```text
 message send --text="Hello Spring Shell"
@@ -98,48 +98,48 @@ message send --text='Hello Spring Shell'
 file inspect "monthly report.csv"
 ```
 
-Hai loại dấu nháy cho phép chứa loại dấu nháy còn lại trong giá trị:
+Either quote type allows the other quote type to appear inside the value:
 
 ```text
 message send --text="I'm ready"
 message send --text='He said "Hello"'
 ```
 
-Nếu cần đưa chính loại dấu nháy đang bao quanh vào giá trị, dùng backslash để escape:
+If you need to include the same quote character used to enclose the value, escape it with a backslash:
 
 ```text
 message send --text="He said \"Hello\""
 message send --text='I\'m ready'
 ```
 
-Spring Shell chỉ loại bỏ dấu nháy khi toàn bộ giá trị được bao bởi cặp dấu nháy đó. Dấu nháy xuất hiện ở giữa một token vẫn được giữ nguyên. Escape sequence cũng chỉ được giải quyết bên trong giá trị có dấu nháy. Nếu dấu nháy mở mà không có dấu đóng tương ứng, parser từ chối input và báo lỗi.
+Spring Shell only strips quotes when the entire value is enclosed by that pair of quotes. Quotes appearing mid-token are preserved verbatim. Escape sequences are also only resolved inside quoted values. If an opening quote has no matching closing quote, the parser rejects the input and reports an error.
 
-## CommandParser và ParsedInput
+## CommandParser and ParsedInput
 
-Trong Spring Shell 4.x, `CommandParser` nằm trong package:
+In Spring Shell 4.x, `CommandParser` resides in package:
 
 ```java
 org.springframework.shell.core.command.CommandParser
 ```
 
-Interface này có một phương thức chính:
+This interface has one primary method:
 
 ```java
 ParsedInput parse(String input);
 ```
 
-Phương thức nhận dòng input thô và trả về `ParsedInput`. Kết quả này là record gồm bốn thành phần:
+The method takes a raw input string and returns `ParsedInput`. This result is a record consisting of four components:
 
-| Thành phần | Kiểu | Ý nghĩa |
+| Component | Type | Meaning |
 | --- | --- | --- |
-| `commandName` | `String` | Tên command chính được nhận diện. |
-| `subCommands` | `List<String>` | Các cấp subcommand theo thứ tự. |
-| `options` | `List<CommandOption>` | Các option được nhận diện và giá trị tương ứng. |
-| `arguments` | `List<CommandArgument>` | Các argument cùng chỉ số và giá trị. |
+| `commandName` | `String` | Recognized primary command name. |
+| `subCommands` | `List<String>` | Subcommand levels in order. |
+| `options` | `List<CommandOption>` | Recognized options and their corresponding values. |
+| `arguments` | `List<CommandArgument>` | Arguments with their indices and values. |
 
-`CommandOption` lưu metadata và giá trị runtime như short name, long name, mô tả, tính bắt buộc, giá trị mặc định, giá trị người dùng truyền và kiểu dữ liệu. `CommandArgument` lưu index và value của argument.
+`CommandOption` holds metadata and runtime values such as short name, long name, description, required status, default value, user-supplied value, and data type. `CommandArgument` holds the index and value of an argument.
 
-Ví dụ tạo một kết quả phân tích bằng builder:
+Example creating a parsed result with the builder:
 
 ```java
 import org.springframework.shell.core.command.CommandArgument;
@@ -162,33 +162,33 @@ ParsedInput parsed = ParsedInput.builder()
     .build();
 ```
 
-Đoạn code minh họa cấu trúc kết quả mà parser cần trả về. Khi tự xây parser, phải bảo đảm tên command, subcommand, option và argument phù hợp với các định nghĩa đã đăng ký trong `CommandRegistry`.
+This code snippet illustrates the structure a parser must return. When building a custom parser, ensure command names, subcommands, options, and arguments match the definitions registered in `CommandRegistry`.
 
 ## DefaultCommandParser
 
-`DefaultCommandParser` là implementation có sẵn của `CommandParser`. Constructor nhận `CommandRegistry`:
+`DefaultCommandParser` is the built-in implementation of `CommandParser`. Its constructor accepts `CommandRegistry`:
 
 ```java
 CommandParser parser = new DefaultCommandParser(commandRegistry);
 ParsedInput parsed = parser.parse("report export --format=csv monthly.csv");
 ```
 
-Parser mặc định sử dụng registry để hiểu metadata của command và các option đã đăng ký. Nó cũng xử lý việc tách token, dấu nháy và escape theo cú pháp của Spring Shell.
+The default parser uses the registry to understand command metadata and registered options. It also handles token splitting, quotes, and escapes according to Spring Shell syntax.
 
-Trong hầu hết ứng dụng, parser mặc định đáp ứng đủ nhu cầu. Chỉ nên thay đổi khi ứng dụng thực sự cần một cú pháp riêng, ví dụ muốn hỗ trợ dấu `:` làm dấu phân cách option hoặc cần một quy ước input tương thích với công cụ nội bộ.
+In most applications, the default parser meets all needs. Replace it only when the application truly requires custom syntax, such as supporting `:` as an option separator or conforming to an internal tool's input convention.
 
-## Tùy biến bằng cách bọc DefaultCommandParser
+## Customizing by wrapping DefaultCommandParser
 
-Một cách mở rộng an toàn là chuẩn hóa phần cú pháp riêng rồi giao input đã chuẩn hóa cho `DefaultCommandParser`. Cách này giữ lại các quy tắc mặc định về subcommand, option, argument, dấu nháy và escaping.
+A safe extension pattern is to normalize the custom syntax portion and then delegate the normalized input to `DefaultCommandParser`. This preserves default rules for subcommands, options, arguments, quotes, and escaping.
 
-Ví dụ, ứng dụng muốn chấp nhận cú pháp:
+For example, suppose an application wants to accept:
 
 ```text
 deploy --region:ap-southeast-1
 deploy --message:"Deploy to staging"
 ```
 
-Trong đó, dấu `:` sau tên option dài có ý nghĩa tương đương dấu `=`. Ta có thể chuẩn hóa dấu phân cách trước khi gọi parser mặc định:
+where `:` after a long option name means the same as `=`. You can normalize the separator before calling the default parser:
 
 ```java
 import java.util.regex.Pattern;
@@ -221,23 +221,23 @@ class ColonOptionCommandParser implements CommandParser {
 }
 ```
 
-Pattern chỉ nhận diện dấu `:` ngay sau một tên long option ở đầu token và khi có giá trị theo sau. Nó không thay dấu `:` nằm bên trong giá trị. Sau khi chuẩn hóa, parser mặc định tiếp tục xử lý phần còn lại.
+The pattern only matches `:` immediately after a long option name at the start of a token when a value follows. It does not replace `:` characters inside values. After normalization, the default parser handles the rest.
 
-Với implementation này, các lệnh sau được chuẩn hóa như sau:
+With this implementation, the following commands are normalized as:
 
-| Input người dùng | Input chuyển cho parser mặc định |
+| User input | Input forwarded to default parser |
 | --- | --- |
 | `deploy --region:prod` | `deploy --region=prod` |
 | `deploy --message:"Hello world"` | `deploy --message="Hello world"` |
 | `deploy --path:reports:daily.csv` | `deploy --path=reports:daily.csv` |
 
-Ví dụ này cố ý chỉ hỗ trợ long option và không cho phép khoảng trắng giữa dấu `:` với giá trị. Nếu cần một ngữ pháp rộng hơn, hãy định nghĩa rõ tokenization và quy tắc escape thay vì mở rộng biểu thức chính quy một cách tùy tiện.
+This example intentionally supports only long options and disallows spaces between `:` and the value. If a broader grammar is needed, define explicit tokenization and escaping rules instead of arbitrarily expanding regular expressions.
 
-### Đăng ký parser tùy chỉnh
+### Registering a custom parser
 
-Spring Shell sử dụng `CommandParser` được cung cấp dưới dạng bean trong application context. Trong ứng dụng Spring Boot, auto-configuration có bean parser mặc định được khai báo với `@ConditionalOnMissingBean`. Khi có bean `CommandParser` của ứng dụng, cấu hình mặc định sẽ nhường chỗ cho implementation tùy chỉnh.
+Spring Shell uses the `CommandParser` provided as a bean in the application context. In a Spring Boot application, auto-configuration declares the default parser bean with `@ConditionalOnMissingBean`. When an application-defined `CommandParser` bean is present, auto-configuration yields to the custom implementation.
 
-Có thể khai báo parser bằng `@Component` như ví dụ trên hoặc bằng `@Bean` trong lớp cấu hình:
+You can declare the parser with `@Component` as shown above or with `@Bean` in a configuration class:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -260,94 +260,94 @@ class ShellParserConfiguration {
 }
 ```
 
-Chỉ chọn một cách đăng ký cho parser tùy chỉnh. Không đăng ký đồng thời nhiều bean cùng kiểu `CommandParser`, vì runner cần một parser xác định để phân tích input.
+Choose only one way to register the custom parser. Do not register multiple beans of type `CommandParser` simultaneously, because the runner needs a single unambiguous parser to analyze input.
 
-Trong ứng dụng Spring Framework thuần, hãy bảo đảm cấu hình tạo `CommandRegistry`, parser và `ShellRunner` cùng thuộc application context. Tài liệu Spring Shell hướng dẫn đăng ký parser tùy chỉnh thành bean; nếu ứng dụng tự cấu hình runner, cần truyền parser đó vào runner được tạo.
+In a plain Spring Framework application, make sure the configuration creating `CommandRegistry`, the parser, and `ShellRunner` all belong to the application context. Spring Shell documentation instructs registering the custom parser as a bean; if the application configures runners manually, pass that parser into the created runner.
 
-### Phân biệt API parser giữa Spring Shell 3.x và 4.x
+### Distinguishing the parser API between Spring Shell 3.x and 4.x
 
-`CommandParser` trong bài này là API của Spring Shell 4.x, thuộc package `org.springframework.shell.core.command` và trả về `ParsedInput`. Ở Spring Shell 3.x, cũng có interface tên `CommandParser` trong package `org.springframework.shell.command`, nhưng API đó phục vụ `CommandRegistration` và mô hình parser AST của dòng 3.x. Hai interface cùng tên nhưng khác package, kiểu dữ liệu và mô hình command; cần dùng đúng API theo phiên bản dependency của dự án.
+The `CommandParser` in this article is the Spring Shell 4.x API, residing in package `org.springframework.shell.core.command` and returning `ParsedInput`. Spring Shell 3.x also has an interface named `CommandParser` in package `org.springframework.shell.command`, but that API serves `CommandRegistration` and the 3.x AST parser model. The two interfaces share the same name yet differ in package, data types, and command model; always use the API matching your project's dependency version.
 
-## Tự triển khai CommandParser hoàn toàn
+## Implementing CommandParser from scratch
 
-Nếu ngữ pháp khác biệt lớn, có thể triển khai trực tiếp `CommandParser` mà không dùng `DefaultCommandParser`. Implementation phải tự chịu trách nhiệm:
+If the grammar differs substantially, you can implement `CommandParser` directly without using `DefaultCommandParser`. The implementation is responsible for:
 
-1. Tách input thành token mà không làm mất nội dung của giá trị có dấu nháy.
-2. Nhận diện command chính và các cấp subcommand.
-3. Nhận diện option dài, option ngắn và giá trị tương ứng.
-4. Xác định argument theo thứ tự và gán index bắt đầu từ `0`.
-5. Đối chiếu tên option với metadata command trong registry.
-6. Trả về `ParsedInput` có đủ các thành phần cần thiết.
-7. Phát hiện input không hợp lệ, chẳng hạn option thiếu giá trị hoặc dấu nháy không cân bằng.
+1. Splitting input into tokens without losing content inside quoted values.
+2. Recognizing the primary command and subcommand levels.
+3. Recognizing long options, short options, and their corresponding values.
+4. Identifying arguments in order and assigning indices starting from `0`.
+5. Matching option names against command metadata in the registry.
+6. Returning `ParsedInput` populated with all required components.
+7. Detecting invalid input, such as an option missing a value or unbalanced quotes.
 
-Một parser tự viết có thể tạo kết quả bằng `ParsedInput.builder()`, `CommandOption.with()` và `CommandArgument.with()`. Ví dụ ở phần trước minh họa cách tạo từng thành phần. Khi parser tự tạo `CommandOption`, cần giữ đúng `longName`, `shortName`, `type`, `required`, `defaultValue` và `value` theo định nghĩa command; nếu thiếu hoặc sai metadata, bước binding và thực thi phía sau có thể không hoạt động đúng.
+A custom parser can construct results using `ParsedInput.builder()`, `CommandOption.with()`, and `CommandArgument.with()`. The earlier example illustrates creating each component. When a parser builds `CommandOption` manually, keep `longName`, `shortName`, `type`, `required`, `defaultValue`, and `value` aligned with the command definition; if metadata is missing or incorrect, downstream binding and execution may malfunction.
 
-Không nên đưa logic nghiệp vụ vào parser. Parser không nên truy vấn cơ sở dữ liệu, kiểm tra quyền người dùng hoặc thực hiện thao tác triển khai. Các công việc đó thuộc command handler hoặc service. Parser chỉ quyết định chuỗi input có nghĩa gì theo ngữ pháp CLI.
+Do not place business logic inside the parser. The parser should not query databases, check user permissions, or perform deployment actions. Those belong in the command handler or service. The parser only determines what an input string means according to CLI grammar.
 
-## Parsing, chuyển đổi kiểu và validation là các bước khác nhau
+## Parsing, type conversion, and validation are separate steps
 
-Ba bước này có liên quan nhưng đảm nhiệm các trách nhiệm riêng:
+These three steps are related but carry distinct responsibilities:
 
-| Bước | Câu hỏi cần trả lời | Ví dụ |
+| Step | Question to answer | Example |
 | --- | --- | --- |
-| Parsing | Token nào là command, option hay argument? | `--limit=20` là option `limit` với giá trị `20`. |
-| Binding và chuyển đổi | Giá trị đã phân tích được đưa vào tham số Java nào và có kiểu gì? | Chuỗi `20` được chuyển thành `Integer`. |
-| Validation | Giá trị có thỏa điều kiện của tham số không? | `@Min(1)` từ chối giá trị `0`. |
+| Parsing | Which token is the command, option, or argument? | `--limit=20` is option `limit` with value `20`. |
+| Binding and conversion | Which Java parameter receives the parsed value and with what type? | String `20` is converted to `Integer`. |
+| Validation | Does the value satisfy parameter constraints? | `@Min(1)` rejects the value `0`. |
 
-Spring Shell tích hợp Bean Validation để kiểm tra constraint trên tham số command trước khi method được thực thi. Vì vậy, không nên viết parser để kiểm tra các điều kiện như độ dài mật khẩu hoặc giới hạn số trang. Nếu parser cố gắng thực hiện những việc này, nó sẽ bị gắn chặt với từng command và khó tái sử dụng.
+Spring Shell integrates Bean Validation to check constraints on command parameters before executing the method. Therefore, do not write parser logic to enforce rules like password length or page limits. If the parser tries to handle those checks, it becomes tightly coupled to individual commands and hard to reuse.
 
-## Kiểm thử parser tùy chỉnh
+## Testing a custom parser
 
-Parser là thành phần xử lý cú pháp, vì vậy nên kiểm thử trực tiếp với các chuỗi input đại diện. Với parser bọc `DefaultCommandParser`, cần kiểm tra cả cú pháp mở rộng và những cú pháp mặc định vẫn phải hoạt động:
+Because a parser handles syntax, test it directly against representative input strings. For a parser wrapping `DefaultCommandParser`, test both the extended syntax and the default syntax forms that must continue to work:
 
-| Nhóm kiểm thử | Input ví dụ | Kết quả mong đợi |
+| Test group | Example input | Expected result |
 | --- | --- | --- |
-| Dấu `:` tùy chỉnh | `deploy --region:prod` | Option `region` có giá trị `prod`. |
-| Giá trị có khoảng trắng | `deploy --message:"Hello world"` | Giá trị được giữ thành một token `Hello world`. |
-| Dấu `:` trong value | `deploy --path:reports:daily.csv` | Giá trị là `reports:daily.csv`. |
-| Cú pháp mặc định | `deploy --region=prod` | Vẫn phân tích được như trước. |
-| Option tách giá trị | `deploy --region prod` | Vẫn phân tích được như trước. |
-| Short option | `deploy -r prod` | Vẫn nhận diện short option nếu command khai báo nó. |
-| Argument vị trí | `report export monthly.csv` | Argument có index `0`. |
-| Dấu nháy không cân bằng | `deploy --message="hello` | Parser từ chối input với lỗi cú pháp. |
-| Option không tồn tại | `deploy --unknown=value` | Không được âm thầm chuyển thành argument; phải xử lý theo định nghĩa command và thông báo lỗi. |
+| Custom `:` separator | `deploy --region:prod` | Option `region` has value `prod`. |
+| Value with spaces | `deploy --message:"Hello world"` | Value is preserved as one token `Hello world`. |
+| `:` inside value | `deploy --path:reports:daily.csv` | Value is `reports:daily.csv`. |
+| Default syntax | `deploy --region=prod` | Still parses as before. |
+| Space-separated option value | `deploy --region prod` | Still parses as before. |
+| Short option | `deploy -r prod` | Still recognizes short option if declared by the command. |
+| Positional argument | `report export monthly.csv` | Argument has index `0`. |
+| Unbalanced quote | `deploy --message="hello` | Parser rejects input with a syntax error. |
+| Non-existent option | `deploy --unknown=value` | Must not silently turn into an argument; handled per command definition and reported as an error. |
 
-Ngoài unit test cho parser, cần kiểm thử tích hợp bằng `ShellTestClient` hoặc runner thực tế để xác nhận parser được Spring inject đúng và command nhận đúng giá trị. Nên chạy kiểm thử với cả input tương tác lẫn input không tương tác hoặc script nếu ứng dụng hỗ trợ các chế độ đó.
+Beyond parser unit tests, write integration tests with `ShellTestClient` or the real runner to verify Spring injects the parser properly and commands receive expected values. Run tests against both interactive input and non-interactive or script input if the application supports those modes.
 
-## Lỗi thường gặp khi tùy biến parser
+## Common pitfalls when customizing the parser
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Parser tùy chỉnh không được sử dụng | Bean parser không có trong context hoặc có nhiều bean cùng kiểu. | Kiểm tra cấu hình bean và bảo đảm chỉ có một parser được runner sử dụng. |
-| Command không được tìm thấy | Parser trả về sai `commandName` hoặc `subCommands`. | Đối chiếu cấu trúc input với tên command đã đăng ký. |
-| Option không đến được handler | Parser tạo option sai tên, short name hoặc giá trị. | Đối chiếu `CommandOption` với metadata command trong registry. |
-| Giá trị có dấu cách bị tách | Parser tự viết không giữ nhóm token có dấu nháy. | Giữ nguyên quoting/escaping hoặc ủy quyền phần tokenize cho `DefaultCommandParser`. |
-| Dấu nháy không đóng làm ứng dụng chạy sai | Parser không phát hiện input chưa hoàn chỉnh. | Báo lỗi cú pháp rõ ràng và không trả kết quả phân tích giả định. |
-| Boolean option không hoạt động | Parser giả định boolean là flag không cần giá trị, trái với cú pháp mặc định. | Tuân thủ quy tắc giá trị boolean của ứng dụng hoặc định nghĩa rõ cú pháp riêng và kiểm thử. |
-| Cú pháp mới làm hỏng script cũ | Parser thay thế toàn bộ ngữ pháp mặc định. | Bọc parser mặc định khi chỉ cần mở rộng nhỏ; kiểm thử hồi quy script. |
-| Validation nghiệp vụ xuất hiện trong parser | Trộn parsing với xử lý nghiệp vụ. | Chuyển constraint sang Bean Validation hoặc service của command. |
+| Custom parser is not used | Parser bean is missing from context or multiple beans of the same type exist. | Check bean configuration and ensure only one parser is used by the runner. |
+| Command is not found | Parser returns incorrect `commandName` or `subCommands`. | Compare input structure against registered command names. |
+| Option does not reach handler | Parser produces wrong option name, short name, or value. | Compare `CommandOption` against command metadata in the registry. |
+| Value with spaces gets split | Custom parser fails to keep quoted token groups intact. | Preserve quoting/escaping or delegate tokenization to `DefaultCommandParser`. |
+| Unclosed quote causes misbehavior | Parser fails to detect incomplete input. | Report a clear syntax error instead of returning a guessed parse result. |
+| Boolean option fails to work | Parser assumes booleans are valueless flags, contradicting default syntax. | Follow the application's boolean value rules or clearly define and test custom syntax. |
+| New syntax breaks legacy scripts | Parser replaces the entire default grammar. | Wrap the default parser when only a minor extension is needed; run script regression tests. |
+| Business validation appears in parser | Mixing parsing with business logic. | Move constraints to Bean Validation or command services. |
 
-## Khi nào nên tùy biến?
+## When should you customize?
 
-Hãy dùng `DefaultCommandParser` nếu cú pháp mặc định đáp ứng yêu cầu. Chỉ nên triển khai parser riêng khi có một lý do cụ thể như:
+Use `DefaultCommandParser` if default syntax meets your requirements. Implement a custom parser only when there is a specific reason, such as:
 
-- Cần tương thích với cú pháp CLI đã tồn tại trong tổ chức.
-- Muốn hỗ trợ một dấu phân cách option riêng cho công cụ nội bộ.
-- Cần quy tắc tokenization đặc biệt mà parser mặc định không hỗ trợ.
-- Muốn tích hợp một DSL nhỏ hoặc cú pháp miền nghiệp vụ vào dòng lệnh.
+- Maintaining compatibility with an existing CLI syntax in your organization.
+- Supporting a custom option separator for an internal tool.
+- Requiring special tokenization rules not supported by the default parser.
+- Embedding a small DSL or domain-specific syntax into the command line.
 
-Nếu chỉ cần đổi tên command, thêm alias, thêm option hoặc argument, hãy khai báo ở metadata command. Không cần thay parser cho những nhu cầu đã được mô hình command hỗ trợ.
+If you only need to rename commands, add aliases, or add options or arguments, declare them in command metadata. There is no need to replace the parser for capabilities already supported by the command model.
 
-## Ghi nhớ
+## Summary
 
-Trong Spring Shell 4.x, `CommandParser` là điểm mở rộng chính thức cho cú pháp dòng lệnh. `DefaultCommandParser` đã xử lý command nhiều cấp, option dài/ngắn, argument, thứ tự token, quoting và escaping. Khi chỉ cần thay đổi nhỏ, hãy chuẩn hóa phần input riêng rồi ủy quyền cho parser mặc định. Khi tự viết hoàn toàn, phải trả về `ParsedInput` nhất quán với metadata trong `CommandRegistry` và giữ parsing tách biệt với binding, validation cùng nghiệp vụ.
+In Spring Shell 4.x, `CommandParser` is the official extension point for command-line syntax. `DefaultCommandParser` already handles multi-level commands, long/short options, arguments, token ordering, quoting, and escaping. When only a small tweak is needed, normalize the custom input portion and delegate to the default parser. When writing one from scratch, return a `ParsedInput` consistent with `CommandRegistry` metadata and keep parsing separate from binding, validation, and business logic.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.3 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): cú pháp mặc định, quoting, escaping và tùy biến `CommandParser`.
-- [Spring Shell 4.x API — CommandParser](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html): interface và phương thức `parse(String)`.
-- [Spring Shell 4.x API — DefaultCommandParser](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/DefaultCommandParser.html): parser mặc định và constructor nhận `CommandRegistry`.
-- [Spring Shell 4.x API — ParsedInput](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ParsedInput.html): cấu trúc kết quả phân tích.
-- [Spring Shell 4.x API — CommandOption](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): metadata và giá trị runtime của option.
-- [Spring Shell 4.x API — ShellRunnerAutoConfiguration](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/ShellRunnerAutoConfiguration.html): bean parser mặc định được tạo khi chưa có `CommandParser` khác.
-- [Spring Shell 4.0.3 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html): validation tham số trước khi command thực thi.
+- [Spring Shell 4.0.3 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): default syntax, quoting, escaping, and `CommandParser` customization.
+- [Spring Shell 4.x API — CommandParser](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html): interface and `parse(String)` method.
+- [Spring Shell 4.x API — DefaultCommandParser](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/DefaultCommandParser.html): default parser and constructor taking `CommandRegistry`.
+- [Spring Shell 4.x API — ParsedInput](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ParsedInput.html): parsed result structure.
+- [Spring Shell 4.x API — CommandOption](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): option metadata and runtime values.
+- [Spring Shell 4.x API — ShellRunnerAutoConfiguration](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/ShellRunnerAutoConfiguration.html): default parser bean created when no other `CommandParser` is present.
+- [Spring Shell 4.0.3 — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html): parameter validation prior to command execution.

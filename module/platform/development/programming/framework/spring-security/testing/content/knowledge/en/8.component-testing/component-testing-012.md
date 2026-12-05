@@ -1,31 +1,31 @@
-# Đối chiếu unit test với ít nhất một ca đi qua cấu hình tích hợp thực
+# Contrasting Unit Tests with At Least One Case Going Through Real Integration Configuration
 
-## 1. Vì sao cần cả unit test và integration test?
+## 1. Why Do You Need Both Unit Tests and Integration Tests?
 
-Một unit test có thể chứng minh một lớp xử lý đúng khi nhận đầu vào đã biết. Ví dụ, policy cho phép người dùng có authority `REPORT_READ` đọc báo cáo và từ chối người không có quyền đó. Nhưng test riêng policy không chứng minh ứng dụng đã gắn policy vào đúng URL, filter chain đang được sử dụng, `AuthenticationProvider` được cấu hình với đúng `PasswordEncoder`, hay request HTTP thực sự đi qua các thành phần đó.
+A unit test can prove a class behaves properly when given known inputs. For example, a policy allows users with authority `REPORT_READ` to read reports and denies users without that authority. Yet testing the policy alone does not prove the application attached that policy to the right URL, that the filter chain is active, that `AuthenticationProvider` is configured with the right `PasswordEncoder`, or that HTTP requests actually flow through those components.
 
-Ngược lại, integration test khởi động Spring context và gửi request qua `MockMvc` có thể kiểm tra nhiều thành phần cùng phối hợp: `SecurityFilterChain`, authentication filter, provider, `UserDetailsService`, `PasswordEncoder`, authorization rule và controller. Test này phát hiện lỗi wiring và cấu hình, nhưng thường chậm hơn và khó khoanh vùng nguyên nhân hơn unit test.
+Conversely, an integration test that starts the Spring context and sends requests through `MockMvc` can verify multiple components working together: `SecurityFilterChain`, authentication filters, providers, `UserDetailsService`, `PasswordEncoder`, authorization rules, and controllers. Such tests catch wiring and configuration bugs, though they run slower and isolate failures less sharply than unit tests.
 
-Trong mô-đun **SPRING_SECURITY_TESTING**, ta cần cả hai mức bằng chứng. Mô-đun kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive; các công cụ như `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập hỗ trợ những mục tiêu khác nhau. Bài này dùng một API đọc báo cáo làm ví dụ xuyên suốt để so sánh unit test với ít nhất một ca đi qua cấu hình tích hợp thực.
+In the **SPRING_SECURITY_TESTING** module, we need both levels of evidence. The module verifies real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications; tools such as `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC serve distinct goals. This lesson uses a report-reading API as a running example to contrast unit tests with at least one case running through real integration configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng ranh giới cho unit test, component test và integration test.
-- Viết unit test cho policy hoặc service mà không khởi động Spring context.
-- Cấu hình một `SecurityFilterChain` thực với `DaoAuthenticationProvider` và `PasswordEncoder`.
-- Dùng `MockMvc` gửi HTTP Basic credentials để kiểm tra request được cho phép, bị từ chối và chưa xác thực.
-- Giải thích bằng chứng mà `@WithMockUser` cung cấp và những bước nó bỏ qua.
-- Giảm thời gian chạy test bằng cách phân tầng bộ kiểm thử thay vì lặp lại mọi trường hợp ở tầng tích hợp.
+- Pick the right boundaries for unit tests, component tests, and integration tests.
+- Write unit tests for a policy or service without starting a Spring context.
+- Configure a real `SecurityFilterChain` with `DaoAuthenticationProvider` and `PasswordEncoder`.
+- Use `MockMvc` to send HTTP Basic credentials to test allowed, denied, and unauthenticated requests.
+- Explain what evidence `@WithMockUser` provides and which steps it skips.
+- Reduce test runtime by layering your test suite instead of repeating every case at the integration layer.
 
-## 2. Ba mức kiểm thử và bằng chứng tương ứng
+## 2. Three Testing Levels and Their Corresponding Evidence
 
-Các tên unit, component và integration đôi khi được dùng khác nhau giữa các nhóm. Trong bài này, ta dùng cách phân biệt theo phạm vi phụ thuộc:
+The terms unit, component, and integration are sometimes used differently across teams. In this lesson, we distinguish them by dependency scope:
 
-| Mức | Phạm vi chạy | Ví dụ Spring Security | Bằng chứng nhận được |
+| Level | Execution Scope | Spring Security Example | Evidence Obtained |
 | --- | --- | --- | --- |
-| Unit test | Một lớp hoặc một hàm, phụ thuộc ngoài được thay bằng fake/mock | Kiểm tra policy quyết định dựa trên `Authentication` | Logic riêng của lớp đúng với đầu vào đã cho |
-| Component test | Một nhóm bean hoặc thành phần bảo mật được kiểm tra cùng nhau | `JwtAuthenticationConverter`, `DaoAuthenticationProvider` với encoder thật | Các thành phần trong phạm vi nhỏ phối hợp đúng |
-| Integration test | Spring context và cấu hình thực của ứng dụng, gửi request qua filter chain | `@SpringBootTest` + `MockMvc` + `SecurityFilterChain` thật | Cấu hình, wiring, filter và response HTTP phối hợp đúng |
+| Unit test | A single class or method, with external dependencies replaced by fakes/mocks | Testing a decision policy based on `Authentication` | The class's own logic is correct for given inputs |
+| Component test | A small group of beans or security components tested together | `JwtAuthenticationConverter`, `DaoAuthenticationProvider` with a real encoder | Components in a narrow scope cooperate properly |
+| Integration test | Real application Spring context and config, sending requests through the filter chain | `@SpringBootTest` + `MockMvc` + real `SecurityFilterChain` | Configuration, wiring, filters, and HTTP responses work together |
 
 ~~~mermaid
 flowchart TD
@@ -35,30 +35,30 @@ flowchart TD
     D --> E["HTTP status + body + headers"]
 ~~~
 
-Không phải mọi test đều cần khởi động cả ứng dụng. Unit test phù hợp để kiểm tra nhiều tổ hợp đầu vào nhanh chóng. Integration test nên tập trung vào một số luồng đại diện có rủi ro cấu hình cao: credentials đúng, credentials sai, thiếu quyền và endpoint công khai.
+Not every test needs to boot the entire application. Unit tests excel at covering many input combinations quickly. Integration tests should focus on a few representative high-risk configuration paths: valid credentials, invalid credentials, insufficient permissions, and public endpoints.
 
-Một test có tên `@SpringBootTest` chưa tự động chứng minh mọi thứ là “thực”. Nếu test thay `AuthenticationManager`, `JwtDecoder`, `SecurityFilterChain` hoặc handler bằng mock, nó không kiểm tra hành vi thật của thành phần đã thay thế. Hãy ghi rõ test đang dùng bean thật, bean giả lập hay một phần cấu hình được thay thế.
+A test annotated with `@SpringBootTest` does not automatically prove everything is "real." If the test replaces `AuthenticationManager`, `JwtDecoder`, `SecurityFilterChain`, or handlers with mocks, it is not testing the real behavior of the replaced component. Be explicit about whether a test uses real beans, simulated beans, or overridden configuration.
 
-## 3. Kịch bản xuyên suốt: API đọc báo cáo
+## 3. Running Scenario: Report-Reading API
 
-Giả sử ứng dụng có endpoint `GET /api/reports/{id}`. Quy tắc bảo mật:
+Suppose the application exposes `GET /api/reports/{id}`. Security rules:
 
-- Tài khoản `lan` có authority `REPORT_READ`, được phép đọc báo cáo.
-- Tài khoản `minh` có authority `REPORT_WRITE`, không có `REPORT_READ`, nên không được đọc endpoint này.
-- Request anonymous phải xác thực trước khi đọc.
+- Account `lan` has authority `REPORT_READ` and is allowed to read reports.
+- Account `minh` has authority `REPORT_WRITE`, without `REPORT_READ`, so he cannot read this endpoint.
+- Anonymous requests must authenticate before reading.
 
-Ma trận kỳ vọng:
+Expected matrix:
 
-| Người gọi | Credentials | Authority | Kết quả |
+| Caller | Credentials | Authority | Result |
 | --- | --- | --- | --- |
-| `lan` | Đúng | `REPORT_READ` | `200 OK` |
-| `minh` | Đúng | `REPORT_WRITE` | `403 Forbidden` |
-| `lan` | Sai password | Không tạo được Authentication thành công | `401 Unauthorized` với HTTP Basic |
-| Anonymous | Không gửi credentials | Chưa xác thực | `401 Unauthorized` với HTTP Basic |
+| `lan` | Valid | `REPORT_READ` | `200 OK` |
+| `minh` | Valid | `REPORT_WRITE` | `403 Forbidden` |
+| `lan` | Wrong password | Cannot produce a successful Authentication | `401 Unauthorized` with HTTP Basic |
+| Anonymous | No credentials sent | Unauthenticated | `401 Unauthorized` with HTTP Basic |
 
-Ở đây, `401` và `403` giả định ứng dụng dùng HTTP Basic với entry point phù hợp. Form login có thể redirect; API tùy chỉnh có thể trả JSON. Điều quan trọng của bài test là phân biệt request không xác thực với request đã xác thực nhưng thiếu authority.
+Here, `401` and `403` assume the application uses HTTP Basic with an appropriate entry point. Form login may redirect; custom APIs may return JSON. The crucial point of the test is distinguishing unauthenticated requests from authenticated requests lacking the required authority.
 
-Controller tối giản:
+Minimal controller:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -78,11 +78,11 @@ class ReportController {
 }
 ~~~
 
-Controller chỉ mô phỏng response để bài học tập trung vào security. Trong ứng dụng thực, phần truy cập dữ liệu và xử lý nghiệp vụ có thể được kiểm thử riêng bằng unit test/service test.
+The controller only returns a sample response so the lesson stays focused on security. In a real application, data access and business logic can be tested separately with unit/service tests.
 
-## 4. Unit test: kiểm tra policy độc lập
+## 4. Unit Test: Testing the Policy Independently
 
-Đầu tiên, tách quy tắc kiểm tra quyền thành một lớp thuần Java. Lớp này không cần Spring context, HTTP request hay MockMvc:
+First, isolate the authorization rule in a plain Java class. This class requires no Spring context, HTTP request, or MockMvc:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -102,7 +102,7 @@ final class ReportReadPolicy {
 }
 ~~~
 
-Unit test tạo `Authentication` trực tiếp:
+The unit test constructs `Authentication` directly:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -145,13 +145,13 @@ class ReportReadPolicyTest {
 }
 ~~~
 
-Các test này nhanh và chỉ tập trung vào hợp đồng của `ReportReadPolicy`. Chúng không chứng minh rằng Spring Security gọi policy này cho `/api/reports/**`, không kiểm tra credentials, và cũng không chứng minh filter chain trả status HTTP nào.
+These tests run quickly and focus solely on `ReportReadPolicy`'s contract. They do not prove that Spring Security invokes this policy for `/api/reports/**`, do not check credentials, and do not prove which HTTP status the filter chain returns.
 
-Trong ứng dụng thực, nếu policy được dùng bởi một `AuthorizationManager` tùy chỉnh, hãy unit test cả adapter manager nếu nó có logic riêng. Nếu DSL dùng trực tiếp `hasAuthority("REPORT_READ")`, unit test policy là một quy tắc nghiệp vụ riêng; integration test bên dưới mới chứng minh DSL đang bảo vệ đúng endpoint.
+In a real application, if the policy is invoked by a custom `AuthorizationManager`, unit test that manager adapter as well if it holds custom logic. If the DSL uses `hasAuthority("REPORT_READ")` directly, unit testing the policy covers an independent business rule while the integration test below proves the DSL protects the right endpoint.
 
-## 5. Cấu hình tích hợp thực cho Servlet
+## 5. Real Integration Configuration for Servlet
 
-Để integration test có ý nghĩa, cấu hình cần có bean thật cho encoder, user store, provider và filter chain. Ví dụ dưới đây dùng `InMemoryUserDetailsManager` để không phụ thuộc database; `DaoAuthenticationProvider` và `BCryptPasswordEncoder` vẫn là triển khai thật của Spring Security.
+For an integration test to be meaningful, the configuration needs real beans for the encoder, user store, provider, and filter chain. The example below uses `InMemoryUserDetailsManager` to avoid database dependencies; `DaoAuthenticationProvider` and `BCryptPasswordEncoder` are still real Spring Security implementations.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -217,20 +217,20 @@ class ReportSecurityConfiguration {
 }
 ~~~
 
-Các điểm cần quan sát:
+Key points to observe:
 
-- `PasswordEncoder` mã hóa password lúc tạo user và xác minh password khi đăng nhập.
-- `DaoAuthenticationProvider` dùng `UserDetailsService` để tìm tài khoản và encoder để kiểm tra credentials.
-- `SecurityFilterChain` áp dụng rule cho HTTP GET `/api/reports/**`.
-- HTTP Basic cho phép `MockMvc` gửi credentials qua header theo đúng cơ chế filter.
+- `PasswordEncoder` hashes passwords when creating users and verifies passwords at login.
+- `DaoAuthenticationProvider` uses `UserDetailsService` to locate accounts and the encoder to verify credentials.
+- `SecurityFilterChain` applies the rule to HTTP GET `/api/reports/**`.
+- HTTP Basic lets `MockMvc` send credentials in headers through the real filter mechanism.
 
-`InMemoryUserDetailsManager` ở đây là kho người dùng thật trong phạm vi test, nhưng không phải database production. Nếu ứng dụng dùng JDBC/JPA, hãy giữ repository/user service thực của ứng dụng hoặc dùng test database để kiểm tra wiring tương ứng.
+`InMemoryUserDetailsManager` here acts as a real user store within the test scope, though it is not a production database. If the application uses JDBC/JPA, keep the application's real repository/user service or use a test database to verify that wiring.
 
-Constructor `DaoAuthenticationProvider(UserDetailsService)` có trong các phiên bản Spring Security hiện đại. Với phiên bản cũ hơn, cách khởi tạo provider có thể khác; hãy điều chỉnh theo phiên bản dependency của dự án, nhưng vẫn giữ provider và encoder thật trong integration test.
+The `DaoAuthenticationProvider(UserDetailsService)` constructor exists in modern Spring Security versions. With older versions, provider initialization may differ; adapt to your project's dependency version while keeping a real provider and encoder in the integration test.
 
-## 6. Integration test: đi qua SecurityFilterChain bằng MockMvc
+## 6. Integration Test: Passing Through SecurityFilterChain with MockMvc
 
-Test dưới đây khởi động Spring Boot context và dùng `MockMvc` để gửi HTTP Basic request. Không dùng `@WithMockUser`: request phải cung cấp credentials để `BasicAuthenticationFilter`, `AuthenticationManager` và provider thực hiện xác thực.
+The test below boots the Spring Boot context and uses `MockMvc` to send HTTP Basic requests. Do not use `@WithMockUser`: requests must supply credentials so `BasicAuthenticationFilter`, `AuthenticationManager`, and the provider perform real authentication.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -287,35 +287,35 @@ class ReportSecurityIntegrationTest {
 }
 ~~~
 
-Đây là integration test quan trọng nhất của bài. Nó chứng minh:
+This is the most important integration test in the lesson. It proves:
 
-1. Credentials đúng được xử lý bởi cơ chế HTTP Basic.
-2. `UserDetailsService` tìm được người dùng và `PasswordEncoder` xác minh password.
-3. `AuthenticationProvider` tạo `Authentication` đã xác thực.
-4. Rule `hasAuthority("REPORT_READ")` trong filter chain cho phép hoặc từ chối request.
-5. Response HTTP và controller được thực thi theo kết quả bảo mật.
+1. Valid credentials are processed by the HTTP Basic mechanism.
+2. `UserDetailsService` finds the user and `PasswordEncoder` verifies the password.
+3. `AuthenticationProvider` produces an authenticated `Authentication`.
+4. The `hasAuthority("REPORT_READ")` rule in the filter chain permits or denies the request.
+5. The HTTP response and controller execute according to the security outcome.
 
-Các status `401` giả định entry point mặc định của HTTP Basic. Nếu ứng dụng cấu hình entry point JSON, test có thể bổ sung assertion về content type và body. Nếu controller trả response khác, điều chỉnh assertion thành hợp đồng API thực tế.
+The `401` statuses assume HTTP Basic's default entry point. If the application configures a JSON entry point, tests can also assert content type and body. If the controller returns a different response, adjust assertions to match the real API contract.
 
-## 7. Đối chiếu hai bài test
+## 7. Contrasting the Two Tests
 
-| Khía cạnh | `ReportReadPolicyTest` | `ReportSecurityIntegrationTest` |
+| Aspect | `ReportReadPolicyTest` | `ReportSecurityIntegrationTest` |
 | --- | --- | --- |
-| Khởi động Spring context | Không | Có |
-| Gửi HTTP request | Không | Có, qua MockMvc |
-| Chạy filter chain | Không | Có |
-| Kiểm tra password | Không | Có |
-| Dùng `UserDetailsService` thật | Không cần | Có |
-| Kiểm tra `PasswordEncoder` | Không | Có |
-| Kiểm tra rule URL trong DSL | Không | Có |
-| Kiểm tra status/body HTTP | Không | Có |
-| Tốc độ và khả năng khoanh vùng | Nhanh, tập trung | Chậm hơn, bao phủ nhiều tích hợp |
+| Boots Spring context | No | Yes |
+| Sends HTTP requests | No | Yes, via MockMvc |
+| Runs filter chain | No | Yes |
+| Checks passwords | No | Yes |
+| Uses real `UserDetailsService` | Not needed | Yes |
+| Verifies `PasswordEncoder` | No | Yes |
+| Tests URL rules in DSL | No | Yes |
+| Checks HTTP status/body | No | Yes |
+| Speed and fault isolation | Fast, focused | Slower, covers wide integration |
 
-Một unit test xanh không thay thế integration test. Nếu rule trong `SecurityFilterChain` bị xóa hoặc matcher bị đổi sang URL khác, `ReportReadPolicyTest` vẫn xanh vì nó không chạy cấu hình đó. Ngược lại, nếu integration test thất bại, nguyên nhân có thể nằm ở nhiều lớp; unit test giúp khoanh vùng policy hoặc service nhanh hơn.
+A passing unit test does not replace an integration test. If the rule in `SecurityFilterChain` is deleted or its matcher changes to another URL, `ReportReadPolicyTest` still passes because it never runs that configuration. Conversely, if an integration test fails, the cause could lie across many layers; unit tests narrow down policy or service bugs much faster.
 
-## 8. @WithMockUser: khi nào nên dùng?
+## 8. @WithMockUser: When Should You Use It?
 
-`@WithMockUser` đặt một `Authentication` giả lập vào `SecurityContext` cho test. Ví dụ:
+`@WithMockUser` places a simulated `Authentication` into `SecurityContext` for a test. Example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -353,49 +353,49 @@ class ReportAuthorizationWithMockUserTest {
 }
 ~~~
 
-Các test này vẫn đi qua `MockMvc` và filter chain, nên hữu ích để kiểm tra authorization rule. Tuy nhiên, danh tính và authority đã được tạo sẵn; test bỏ qua:
+These tests still run through `MockMvc` and the filter chain, making them useful for testing authorization rules. However, identity and authorities are pre-populated; the tests skip:
 
-- Đọc username từ `UserDetailsService`.
-- Kiểm tra password bằng `PasswordEncoder`.
-- `AuthenticationProvider` xác thực credentials.
-- Chuyển đổi claims/token thật thành `Authentication`.
+- Loading the username from `UserDetailsService`.
+- Verifying the password with `PasswordEncoder`.
+- Authenticating credentials via `AuthenticationProvider`.
+- Converting real claims/tokens into `Authentication`.
 
-Do đó, hãy dùng `@WithMockUser` cho nhiều tổ hợp quyền nhanh, còn giữ một số ca HTTP Basic/form login hoặc bearer token đi qua cơ chế xác thực thực để kiểm tra wiring.
+Therefore, use `@WithMockUser` to test many permission combinations quickly, while keeping a handful of HTTP Basic/form login or bearer token tests going through the real authentication mechanism to verify wiring.
 
-## 9. Khi nào dùng @WebMvcTest thay cho @SpringBootTest?
+## 9. When to Use @WebMvcTest Instead of @SpringBootTest
 
-`@WebMvcTest` tạo một MVC slice, chỉ nạp một phần bean web. Nó phù hợp để kiểm tra controller, MVC binding, validation và một phần cấu hình web khi import security config rõ ràng. Nhưng slice test có thể thiếu service, provider, decoder hoặc bean cấu hình cần thiết; nhiều nhóm thay chúng bằng mock.
+`@WebMvcTest` creates an MVC slice that loads only web-layer beans. It fits testing controllers, MVC binding, validation, and partial web config when importing security configuration explicitly. However, slice tests may lack services, providers, decoders, or required configuration beans; many teams replace them with mocks.
 
-Nếu mục tiêu là kiểm tra controller cùng authorization filter chain nhưng không cần toàn bộ ứng dụng, có thể dùng `@WebMvcTest` và import `SecurityFilterChain` cùng các bean cần thiết. Cần xác nhận filter chain thực sự được bật trong slice, không bị `@AutoConfigureMockMvc(addFilters = false)` hoặc cấu hình test vô hiệu hóa.
+If your goal is testing a controller together with the authorization filter chain without the whole application, you can use `@WebMvcTest` and import `SecurityFilterChain` plus needed beans. Confirm the filter chain is actually active in the slice and not disabled by `@AutoConfigureMockMvc(addFilters = false)` or test config.
 
-Nếu mục tiêu là chứng minh `UserDetailsService`, `PasswordEncoder`, `AuthenticationProvider` và `SecurityFilterChain` của ứng dụng phối hợp thật, `@SpringBootTest` thường rõ ràng hơn. Chi phí khởi động context cao hơn nên chỉ dùng cho số lượng luồng đại diện.
+If your goal is proving the application's `UserDetailsService`, `PasswordEncoder`, `AuthenticationProvider`, and `SecurityFilterChain` really work together, `@SpringBootTest` is usually clearer. Context startup is heavier, so reserve it for representative flows.
 
-## 10. Một test tích hợp không nhất thiết phải dùng database production
+## 10. An Integration Test Does Not Have to Use a Production Database
 
-Từ “cấu hình tích hợp thực” nghĩa là dùng các thành phần và wiring thực mà test muốn kiểm tra; không có nghĩa phải kết nối database production hoặc Identity Provider bên ngoài.
+"Real integration configuration" means using the actual components and wiring the test intends to verify; it does not mean connecting to a production database or an external Identity Provider.
 
-| Phụ thuộc | Lựa chọn kiểm thử |
+| Dependency | Testing Choice |
 | --- | --- |
-| `UserDetailsService` | `InMemoryUserDetailsManager`, repository thật với test database hoặc test fixture |
-| `PasswordEncoder` | Encoder thật như BCrypt với test password |
-| `AuthenticationProvider` | Provider thật, không mock |
-| `SecurityFilterChain` | Bean thật của ứng dụng |
-| `JwtDecoder` | Decoder thật với test key/JWK hoặc decoder stub nếu chỉ kiểm tra wiring sau decode |
-| External OAuth2/OIDC provider | Mock server hoặc test provider; không gọi tài khoản production |
-| Database | Testcontainers, embedded database hoặc repository test phù hợp |
+| `UserDetailsService` | `InMemoryUserDetailsManager`, a real repository with a test database, or test fixtures |
+| `PasswordEncoder` | Real encoder such as BCrypt with test passwords |
+| `AuthenticationProvider` | Real provider, not mocked |
+| `SecurityFilterChain` | Real application bean |
+| `JwtDecoder` | Real decoder with test key/JWK, or a stubbed decoder if testing only post-decode wiring |
+| External OAuth2/OIDC provider | Mock server or test provider; never call production accounts |
+| Database | Testcontainers, embedded database, or appropriate repository tests |
 
-Nếu dùng mock cho một phụ thuộc, hãy mô tả rõ giới hạn. Ví dụ, `JwtDecoder` mock giúp chứng minh bearer filter gọi converter và authorization rule, nhưng không chứng minh chữ ký JWT thật được xác minh. Một test decoder riêng cần xác minh issuer, audience, thời hạn và chữ ký theo cấu hình.
+If mocking a dependency, state the limitation clearly. For example, a mocked `JwtDecoder` proves the bearer filter calls your converter and authorization rules, but does not prove real JWT signatures are verified. A separate decoder test must verify issuer, audience, expiration, and signatures as configured.
 
-## 11. Reactive: đối chiếu unit test và WebTestClient integration test
+## 11. Reactive: Contrasting Unit Tests and WebTestClient Integration Tests
 
-Với WebFlux, cùng nguyên tắc áp dụng nhưng stack khác:
+For WebFlux, the same principles apply on a different stack:
 
-- Unit test policy/service vẫn có thể chạy thuần Java.
-- Integration test cần `SecurityWebFilterChain` thật và `WebTestClient`.
-- Dùng `mockUser(...)` để kiểm tra authorization với danh tính dựng sẵn.
-- Dùng cơ chế xác thực Reactive thật nếu cần kiểm tra password/token và converter.
+- Policy/service unit tests can still run as plain Java.
+- Integration tests require a real `SecurityWebFilterChain` and `WebTestClient`.
+- Use `mockUser(...)` to test authorization with a pre-built identity.
+- Use the real Reactive authentication mechanism when verifying passwords/tokens and converters.
 
-Ví dụ test authorization Reactive với user giả lập:
+Example Reactive authorization test with a simulated user:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -437,26 +437,26 @@ class ReactiveReportAuthorizationTest {
 }
 ~~~
 
-Đoạn code minh họa việc tạo authorities tùy chỉnh cho `mockUser`; cú pháp builder có thể khác giữa các phiên bản Spring Security. Dùng overload nhận `GrantedAuthority` theo API phiên bản dự án. Những test này kiểm tra authorization Reactive; chúng không chứng minh password hoặc bearer token thật được xác minh.
+This snippet illustrates supplying custom authorities to `mockUser`; builder syntax can vary across Spring Security versions. Use the `GrantedAuthority` overload matching your project's API version. These tests verify Reactive authorization; they do not prove real passwords or bearer tokens are verified.
 
-Khi cần kiểm tra xác thực Reactive thật, dùng `WebTestClient` gửi credentials qua endpoint/cơ chế đăng nhập đã cấu hình, hoặc gửi bearer token qua Resource Server với decoder phù hợp. Không dùng `MockMvc` để kiểm tra `SecurityWebFilterChain`.
+When testing real Reactive authentication, use `WebTestClient` to send credentials through the configured login endpoint/mechanism, or send bearer tokens through a Resource Server with a suitable decoder. Never use `MockMvc` to test `SecurityWebFilterChain`.
 
-## 12. Tổ chức bộ kiểm thử hiệu quả
+## 12. Structuring an Effective Test Suite
 
-Một bộ test cân bằng có thể được tổ chức như sau:
+A balanced test suite can be organized as follows:
 
-| Nhóm | Ví dụ số lượng | Mục tiêu |
+| Group | Example Volume | Goal |
 | --- | ---: | --- |
-| Unit test policy/service | Nhiều | Bao phủ biên logic, authority, dữ liệu sai và nhánh nghiệp vụ |
-| Component test provider/encoder/converter | Vừa phải | Xác minh tương tác bảo mật chuyên biệt |
-| Integration test filter chain | Một số luồng đại diện | Chứng minh cấu hình và wiring thực |
-| End-to-end với hệ thống ngoài | Ít, chọn lọc | Xác minh tích hợp thật với database/IdP/gateway khi cần |
+| Policy/service unit tests | Many | Cover logic boundaries, authorities, bad inputs, and business branches |
+| Provider/encoder/converter component tests | Moderate | Verify specialized security interactions |
+| Filter-chain integration tests | A few representative flows | Prove real configuration and wiring |
+| End-to-end with external systems | Few, selective | Verify real integration with DB/IdP/gateway when needed |
 
-Không cần nhân bản mọi tổ hợp authority ở cả bốn tầng. Ví dụ, có thể kiểm tra 10 tổ hợp quyền bằng unit test policy, rồi chỉ giữ ba ca integration quan trọng: quyền đúng, thiếu quyền và credentials sai. Nếu thay đổi cấu hình matcher hoặc provider, mở rộng integration test đúng phạm vi bị ảnh hưởng.
+You do not need to duplicate every authority combination across all four layers. For example, you might test 10 permission combinations with policy unit tests, then keep three critical integration cases: valid permission, missing permission, and invalid credentials. Whenever matcher or provider config changes, expand integration tests to cover the affected scope.
 
-### Đặt tên test theo bằng chứng
+### Naming Tests After the Evidence They Provide
 
-Tên test nên nói rõ điều kiện và kết quả:
+Test names should state the condition and expected outcome clearly:
 
 - `allowsUserWithReportReadAuthority`
 - `deniesWriterWithoutReportReadAuthority`
@@ -464,46 +464,46 @@ Tên test nên nói rõ điều kiện và kết quả:
 - `authenticatedWriterWithoutReadAuthorityGetsForbidden`
 - `invalidPasswordIsRejectedBeforeAuthorization`
 
-Tránh tên chung như `securityWorks()` vì không cho reviewer biết test chứng minh điều gì.
+Avoid vague names like `securityWorks()` that fail to tell reviewers what the test actually proves.
 
-### Dùng dữ liệu test ổn định
+### Using Stable Test Data
 
-Hash BCrypt có salt ngẫu nhiên; không assert hash tạo ra bằng một chuỗi cố định. Tạo hash bằng encoder trong fixture và kiểm tra hành vi `matches(...)`. Nếu integration test dùng password encoder thật, dùng password giả dành riêng cho test và không ghi credentials vào log.
+BCrypt hashes include a random salt; never assert that a generated hash equals a fixed string. Generate hashes with the encoder in test fixtures and verify `matches(...)` behavior. When an integration test uses a real password encoder, use dummy test-only passwords and never log credentials.
 
-### Kiểm tra đúng response
+### Asserting the Right Response
 
-Một test status `403` có thể được tạo bởi authorization, CSRF hoặc handler khác. Khi cần chứng minh rule quyền, hãy dùng GET hoặc cung cấp CSRF token hợp lệ cho request thay đổi trạng thái. Khi test chưa xác thực, kiểm tra entry point và status `401` theo cơ chế đăng nhập. Khi test người dùng thiếu quyền, bảo đảm `Authentication` đã xác thực.
+A `403` status can come from authorization, CSRF, or another handler. To prove an authorization rule, use GET or send a valid CSRF token on state-changing requests. When testing unauthenticated access, check the entry point and `401` per the login mechanism. When testing insufficient permissions, confirm `Authentication` is already authenticated.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-**Chỉ viết unit test rồi kết luận filter chain đúng.** Unit test không chạy matcher, filter hoặc cấu hình provider. Bổ sung ít nhất một integration test qua `MockMvc` hoặc `WebTestClient`.
+**Writing only unit tests and concluding the filter chain is right.** Unit tests do not exercise matchers, filters, or provider wiring. Add at least one integration test via `MockMvc` or `WebTestClient`.
 
-**Chỉ viết integration test cho mọi nhánh.** Test context khởi động chậm và lỗi khó khoanh vùng. Dùng unit test cho logic thuần và component test cho thành phần chuyên biệt.
+**Writing only integration tests for every branch.** Test contexts boot slowly and failures are harder to pinpoint. Use unit tests for pure logic and component tests for specialized security pieces.
 
-**Dùng @WithMockUser để kiểm tra PasswordEncoder.** Annotation bỏ qua xác thực credentials. Dùng HTTP Basic/form login với provider và encoder thật.
+**Using @WithMockUser to test PasswordEncoder.** The annotation bypasses credential verification. Use HTTP Basic/form login with a real provider and encoder.
 
-**Mock SecurityFilterChain trong test cần xác minh cấu hình.** Mock filter chain loại bỏ chính thành phần cần kiểm tra. Giữ bean thật và gửi request qua filter.
+**Mocking SecurityFilterChain in tests meant to verify configuration.** Mocking the filter chain removes the exact component under test. Keep the real bean and send requests through the filter.
 
-**Tắt filter trong MockMvc.** `@AutoConfigureMockMvc(addFilters = false)` làm request bỏ qua Spring Security filter chain. Chỉ dùng khi chủ đích test MVC không liên quan bảo mật; không dùng trong integration test bảo mật.
+**Disabling filters in MockMvc.** `@AutoConfigureMockMvc(addFilters = false)` makes requests skip the Spring Security filter chain. Use it only when intentionally testing non-security MVC behavior, never in security integration tests.
 
-**Dùng @WebMvcTest nhưng quên import security config.** Slice test có thể không nạp bean cấu hình thật. Xác minh bean chain hiện diện hoặc chuyển sang `@SpringBootTest` nếu mục tiêu là toàn bộ wiring.
+**Using @WebMvcTest and forgetting to import security config.** Slice tests may not load real configuration beans. Confirm the filter chain bean is present or switch to `@SpringBootTest` when testing full wiring.
 
-**Dùng JWT mock để kết luận chữ ký hợp lệ.** `jwt()` tạo authentication giả lập. Dùng decoder/validator thật hoặc test riêng để chứng minh xác minh token.
+**Using mock JWTs to claim signatures are valid.** `jwt()` creates a simulated authentication. Use a real decoder/validator or dedicated tests to prove token verification.
 
-**Nhầm 401 và 403.** `401` là chưa xác thực/credentials không hợp lệ trong cấu hình Basic; `403` là đã xác thực nhưng thiếu quyền. Hãy kiểm tra trạng thái authentication trước khi kết luận.
+**Confusing 401 and 403.** `401` means unauthenticated/invalid credentials in Basic setups; `403` means authenticated but lacking permission. Check authentication status before drawing conclusions.
 
-**Không gửi CSRF token cho POST trong test authorization.** Request có thể bị chặn trước khi đến rule quyền. Gửi CSRF hợp lệ nếu muốn kiểm tra authorization của POST.
+**Omitting CSRF tokens on POSTs in authorization tests.** Requests can be blocked before reaching permission rules. Supply valid CSRF when testing POST authorization.
 
-**Integration test phụ thuộc hệ thống ngoài không ổn định.** Không cần gọi production IdP hoặc database dùng chung để chứng minh filter chain. Dùng test fixture, test database hoặc mock server có kiểm soát và mô tả giới hạn.
+**Coupling integration tests to unstable external systems.** You do not need a production IdP or shared database to prove the filter chain works. Use test fixtures, test databases, or controlled mock servers and state their limits.
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-1. Viết `ReportReadPolicyTest` với ít nhất bốn trường hợp: có quyền, thiếu quyền, authentication null và authority gần giống nhưng không khớp.
-2. Cấu hình `SecurityFilterChain` với HTTP Basic, `DaoAuthenticationProvider`, `UserDetailsService` và BCrypt thật. Viết `MockMvc` integration test cho user có quyền đọc.
-3. Thêm user đã xác thực nhưng chỉ có `REPORT_WRITE`; xác minh request đọc báo cáo nhận `403`.
-4. Gửi password sai và request anonymous; xác minh chúng nhận `401` trong cấu hình HTTP Basic.
-5. Thay một test `httpBasic(...)` bằng `@WithMockUser`. Ghi rõ các bước xác thực nào bị bỏ qua và test nào nên giữ lại để chứng minh provider hoạt động.
-6. Thử thay matcher `/api/reports/**` thành một URL khác. Quan sát unit test policy vẫn xanh trong khi integration test phát hiện lỗi cấu hình.
-7. Với WebFlux, viết unit test cho policy và một test `WebTestClient` qua `SecurityWebFilterChain`. So sánh bằng chứng với test `mockUser(...)`.
+1. Write `ReportReadPolicyTest` with at least four cases: permitted authority, missing authority, null authentication, and a similar-looking non-matching authority.
+2. Configure `SecurityFilterChain` with HTTP Basic, `DaoAuthenticationProvider`, `UserDetailsService`, and real BCrypt. Write a `MockMvc` integration test for an authorized reader.
+3. Add an authenticated user holding only `REPORT_WRITE`; verify that reading a report returns `403`.
+4. Send a wrong password and an anonymous request; verify both receive `401` under HTTP Basic configuration.
+5. Replace one `httpBasic(...)` test with `@WithMockUser`. Note which authentication steps are skipped and which test should remain to prove the provider works.
+6. Temporarily change the `/api/reports/**` matcher to another URL. Observe how the policy unit test stays green while the integration test catches the configuration bug.
+7. For WebFlux, write a policy unit test and a `WebTestClient` test running through `SecurityWebFilterChain`. Compare the evidence with a `mockUser(...)` test.
 
-Một chiến lược kiểm thử Spring Security vững chắc dùng **unit test để chứng minh logic riêng, component test để chứng minh thành phần bảo mật và integration test để chứng minh cấu hình thật hoạt động qua HTTP**. Một số ca tích hợp đại diện, kết hợp nhiều unit test nhanh, tạo bằng chứng rõ ràng mà vẫn giữ bộ test dễ bảo trì.
+A strong Spring Security testing strategy uses **unit tests to prove isolated logic, component tests to prove security pieces, and integration tests to prove real configuration works over HTTP**. A handful of representative integration cases paired with many fast unit tests delivers clear evidence while keeping the suite maintainable.

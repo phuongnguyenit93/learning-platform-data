@@ -1,29 +1,29 @@
-# Thêm event listener và quan sát dependency graph
+# Adding an Event Listener and Inspecting the Dependency Graph
 
-Trong modular monolith, một module có thể thông báo rằng nghiệp vụ của nó vừa xảy ra bằng application event. Module khác đăng ký listener để phản ứng với sự kiện đó. Cách tích hợp này giúp module phát sự kiện không phải biết trước có những module nào đang quan tâm.
+In a modular monolith, a module can announce that a business action has occurred by publishing an application event. Other modules register listeners to react to that event. This integration style lets the publishing module remain unaware of which modules are interested.
 
-Trong bài thực hành này, module **orders** phát sự kiện **OrderPlaced**; module **inventory** lắng nghe và giữ hàng. Sau khi triển khai, bạn sẽ dùng Spring Modulith để quan sát dependency graph và phân biệt hai hướng:
+In this hands-on exercise, the **orders** module publishes an **OrderPlaced** event; the **inventory** module listens and reserves stock. After implementing it, you will use Spring Modulith to inspect the dependency graph and distinguish two directions:
 
-- **Dependency ở mã nguồn:** **inventory** phụ thuộc vào hợp đồng sự kiện được công bố bởi **orders**.
-- **Luồng sự kiện lúc chạy:** **orders** phát **OrderPlaced**, sau đó listener trong **inventory** nhận sự kiện.
+- **Source-code dependency:** **inventory** depends on the event contract exposed by **orders**.
+- **Runtime event flow:** **orders** publishes **OrderPlaced**, then the listener in **inventory** receives the event.
 
-Hai hướng này khác nhau. Hiểu được sự khác biệt là mục tiêu quan trọng của bài thực hành.
+These two directions differ. Understanding this distinction is a key goal of the exercise.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Công bố event type trong Named Interface của module phát sự kiện.
-2. Phát event bằng **ApplicationEventPublisher** bên trong transaction nghiệp vụ.
-3. Đăng ký listener bằng **@ApplicationModuleListener** trong module nhận sự kiện.
-4. Khai báo **allowedDependencies** đúng với Named Interface chứa event.
-5. Kiểm tra dependency có loại **DependencyType.EVENT_LISTENER**.
-6. Quan sát dependency graph và giải thích vì sao hướng dependency khác hướng truyền event.
-7. Chẩn đoán các lỗi thường gặp khi event type chưa được công bố hoặc dependency chưa được cho phép.
+1. Expose an event type in a Named Interface of the publishing module.
+2. Publish an event via **ApplicationEventPublisher** inside a business transaction.
+3. Register a listener with **@ApplicationModuleListener** in the consuming module.
+4. Declare **allowedDependencies** matching the Named Interface containing the event.
+5. Inspect dependencies of type **DependencyType.EVENT_LISTENER**.
+6. Inspect the dependency graph and explain why dependency direction differs from event flow direction.
+7. Diagnose common errors when an event type is unexposed or a dependency is not permitted.
 
-## Chuẩn bị dependency
+## Preparing Dependencies
 
-Ví dụ sử dụng **ApplicationModuleListener** từ Spring Modulith Events API. Nếu dự án chưa có artifact này, thêm dependency trong Maven; version có thể được quản lý bởi Spring Modulith BOM:
+The example uses **ApplicationModuleListener** from the Spring Modulith Events API. If your project does not already include this artifact, add the Maven dependency; the version can be managed by the Spring Modulith BOM:
 
 ~~~xml
 <dependency>
@@ -32,11 +32,11 @@ Ví dụ sử dụng **ApplicationModuleListener** từ Spring Modulith Events A
 </dependency>
 ~~~
 
-Các API **ApplicationModules**, **ApplicationModule** và **DependencyType** thuộc core module của Spring Modulith. Bài thực hành giả định dự án đã có core module và Spring transaction support.
+The **ApplicationModules**, **ApplicationModule**, and **DependencyType** APIs belong to Spring Modulith's core module. This exercise assumes the project already has the core module and Spring transaction support.
 
-## 2. Kịch bản và cấu trúc ban đầu
+## 2. Scenario and Initial Structure
 
-Giả sử ứng dụng có hai Application Module nằm dưới package root **com.acme.shop**:
+Assume an application with two Application Modules under root package **com.acme.shop**:
 
 ~~~text
 com.acme.shop
@@ -52,9 +52,9 @@ com.acme.shop
         └── OrderPlacedListener.java
 ~~~
 
-Module **orders** chịu trách nhiệm tạo và quản lý đơn hàng. Module **inventory** quản lý lượng hàng có thể giữ cho đơn hàng.
+The **orders** module is responsible for creating and managing orders. The **inventory** module manages stock available to reserve for orders.
 
-Trong quá trình phát triển, giả sử **OrderManagement** gọi trực tiếp bean **InventoryService**:
+Suppose during development **OrderManagement** directly calls the **InventoryService** bean:
 
 ~~~java
 @Service
@@ -68,32 +68,32 @@ public class OrderManagement {
 
     @Transactional
     public void placeOrder(UUID orderId) {
-        // Lưu đơn hàng.
+        // Save order.
         inventory.reserve(orderId);
     }
 }
 ~~~
 
-Đây là một component dependency từ **orders** sang **inventory**. Module orders phải biết bean của inventory để hoàn thành use case. Nếu sau này có thêm module gửi email, tính điểm thưởng hoặc cập nhật phân tích bán hàng, **OrderManagement** có thể tiếp tục tích lũy các dependency mới.
+This is a component dependency from **orders** to **inventory**. The orders module must know about inventory's bean to complete its use case. Later, if modules for sending emails, calculating loyalty points, or updating sales analytics are added, **OrderManagement** would keep accumulating new dependencies.
 
-Ta sẽ thay lời gọi trực tiếp đó bằng một event có ý nghĩa nghiệp vụ.
+We will replace that direct call with a meaningful business event.
 
-## 3. Bước 1 — Công bố event contract trong module orders
+## 3. Step 1 — Expose the Event Contract in the orders Module
 
-Tạo package dành cho event contract:
+Create a package dedicated to event contracts:
 
 ~~~text
 src/main/java/com/acme/shop/orders/events
 ~~~
 
-Đặt **package-info.java** tại package này:
+Place **package-info.java** in this package:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ~~~
 
-Named Interface **events** công bố các event type mà module khác được phép tham chiếu. Tạo event **OrderPlaced.java**:
+The Named Interface **events** exposes event types that other modules are permitted to reference. Create the **OrderPlaced.java** event:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -104,13 +104,13 @@ public record OrderPlaced(UUID orderId) {
 }
 ~~~
 
-Event chỉ mang dữ liệu cần thiết để consumer xử lý. Trong ví dụ này, **orderId** là đủ để inventory tìm dữ liệu thuộc quyền sở hữu của nó. Tránh đưa JPA entity hoặc repository của orders vào event vì điều đó sẽ làm consumer phụ thuộc vào chi tiết triển khai của module phát sự kiện.
+An event carries only the data consumers need to process it. In this example, **orderId** is enough for inventory to look up data it owns. Avoid embedding JPA entities or repositories from orders inside the event, as that couples consumers to the publisher's implementation details.
 
-**Điểm kiểm tra:** **OrderPlaced** nằm trong **com.acme.shop.orders.events**, và package đó được công bố bằng **@NamedInterface("events")**.
+**Checkpoint:** **OrderPlaced** lives in **com.acme.shop.orders.events**, and that package is exposed with **@NamedInterface("events")**.
 
-## 4. Bước 2 — Khai báo dependency được phép ở module inventory
+## 4. Step 2 — Declare the Permitted Dependency in the inventory Module
 
-Module inventory là consumer vì nó sẽ import event type từ orders. Đặt allowlist ở package gốc của inventory, trong **inventory/package-info.java**:
+The inventory module is the consumer because it imports the event type from orders. Place the allowlist on inventory's root package in **inventory/package-info.java**:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -119,20 +119,20 @@ Module inventory là consumer vì nó sẽ import event type từ orders. Đặt
 package com.acme.shop.inventory;
 ~~~
 
-Biểu thức **orders :: events** gồm:
+The **orders :: events** expression consists of:
 
-- **orders**: logical identifier của module phát sự kiện.
-- **events**: tên Named Interface công bố event type.
+- **orders**: logical identifier of the event-publishing module.
+- **events**: name of the Named Interface exposing the event type.
 
-Khai báo này cho phép inventory tham chiếu event contract. Nó không cho phép inventory truy cập repository hoặc package **orders.internal**.
+This declaration allows inventory to reference the event contract. It does not grant inventory access to repositories or the **orders.internal** package.
 
-Nếu module inventory đã có **allowedDependencies**, hãy thêm **orders :: events** vào danh sách hiện có thay vì thay thế các dependency hợp lệ khác.
+If the inventory module already declares **allowedDependencies**, append **orders :: events** to the existing list rather than replacing other valid dependencies.
 
-## 5. Bước 3 — Phát event từ module orders
+## 5. Step 3 — Publish the Event from the orders Module
 
-Thay dependency trực tiếp tới **InventoryService** bằng Spring **ApplicationEventPublisher**.
+Replace the direct dependency on **InventoryService** with Spring's **ApplicationEventPublisher**.
 
-Ví dụ **OrderManagement.java**:
+Example **OrderManagement.java**:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -156,20 +156,20 @@ public class OrderManagement {
 
     @Transactional
     public void placeOrder(UUID orderId) {
-        // 1. Tạo và lưu đơn hàng.
-        // 2. Hoàn tất các thay đổi nghiệp vụ của orders.
+        // 1. Create and save the order.
+        // 2. Complete orders's business state changes.
         events.publishEvent(new OrderPlaced(orderId));
     }
 }
 ~~~
 
-**OrderManagement** không import **InventoryService** và không cần biết có bao nhiêu listener đang quan tâm **OrderPlaced**. Nó chỉ công bố sự kiện sau khi thực hiện thay đổi nghiệp vụ của mình.
+**OrderManagement** does not import **InventoryService** and needs no knowledge of how many listeners care about **OrderPlaced**. It simply publishes the event after performing its own business state changes.
 
-Đặt việc phát event bên trong transaction giúp listener dạng transactional chỉ xử lý sau khi transaction phát sự kiện commit thành công. Nếu transaction rollback, listener **@TransactionalEventListener** không xử lý event theo phase mặc định **AFTER_COMMIT**.
+Publishing the event inside a transaction ensures transactional listeners only execute once the publishing transaction commits successfully. If the transaction rolls back, **@TransactionalEventListener** listeners using the default **AFTER_COMMIT** phase do not fire.
 
-## 6. Bước 4 — Thêm event listener trong module inventory
+## 6. Step 4 — Add an Event Listener in the inventory Module
 
-Tạo listener ở package nội bộ của inventory, ví dụ **inventory/internal/OrderPlacedListener.java**:
+Create the listener in inventory's internal package, for example **inventory/internal/OrderPlacedListener.java**:
 
 ~~~java
 package com.acme.shop.inventory.internal;
@@ -195,9 +195,9 @@ public class OrderPlacedListener {
 }
 ~~~
 
-Listener sử dụng **InventoryService** thuộc cùng module inventory. Dependency liên module duy nhất trong ví dụ là event type **OrderPlaced** thuộc Named Interface **orders :: events**.
+The listener uses **InventoryService** from the same inventory module. The only cross-module dependency in the example is the **OrderPlaced** event type belonging to the **orders :: events** Named Interface.
 
-**@ApplicationModuleListener** của Spring Modulith là shortcut cho một transactional event listener chạy bất đồng bộ và trong transaction riêng với propagation **REQUIRES_NEW**. Listener được gọi sau khi transaction phát event commit thành công. Nếu ứng dụng chưa bật hỗ trợ async, hãy bật bằng **@EnableAsync** tại cấu hình ứng dụng:
+Spring Modulith's **@ApplicationModuleListener** is a shortcut for an asynchronous transactional event listener running in its own transaction with **REQUIRES_NEW** propagation. The listener runs after the publishing transaction commits. If the application has not enabled async support yet, enable it with **@EnableAsync** on the application configuration:
 
 ~~~java
 package com.acme.shop;
@@ -211,13 +211,13 @@ public class ShopApplication {
 }
 ~~~
 
-Nếu ứng dụng đã cấu hình async execution, không cần khai báo **@EnableAsync** lần nữa.
+If the application already configures async execution, there is no need to add **@EnableAsync** again.
 
-**Lưu ý:** vì listener chạy bất đồng bộ, phương thức **placeOrder()** có thể kết thúc trước khi **inventory.reserve()** hoàn tất. Đừng viết test runtime giả định listener đã chạy ngay tại thời điểm publisher trả về.
+**Note:** because the listener runs asynchronously, **placeOrder()** may return before **inventory.reserve()** finishes. Do not write runtime tests assuming the listener has already executed the moment the publisher returns.
 
-## 7. Bước 5 — Kiểm tra dependency graph bằng ApplicationModules
+## 7. Step 5 — Verify the Dependency Graph with ApplicationModules
 
-Tạo architecture test trong test source set:
+Create an architecture test in the test source set:
 
 ~~~java
 package com.acme.shop;
@@ -252,16 +252,16 @@ class ModuleDependencyGraphTests {
 }
 ~~~
 
-Test thực hiện các việc:
+What the test checks:
 
-1. **ApplicationModules.of(ShopApplication.class)** tạo application model từ class ứng dụng.
-2. **verify()** kiểm tra dependency graph, API exposure và **allowedDependencies**.
-3. **getModuleByName("inventory")** lấy module consumer.
-4. **getDirectDependencies(modules, DependencyType.EVENT_LISTENER)** chỉ lấy các dependency trực tiếp được nhận diện là event listener.
-5. **containsModuleNamed("orders")** xác nhận inventory có dependency kiểu event listener tới orders.
-6. Kiểm tra **USES_COMPONENT** để xác nhận ví dụ không còn dependency component trực tiếp từ inventory tới orders.
+1. **ApplicationModules.of(ShopApplication.class)** constructs the application model from the application class.
+2. **verify()** validates the dependency graph, API exposure, and **allowedDependencies**.
+3. **getModuleByName("inventory")** retrieves the consumer module.
+4. **getDirectDependencies(modules, DependencyType.EVENT_LISTENER)** retrieves only direct dependencies recognized as event listeners.
+5. **containsModuleNamed("orders")** confirms inventory has an event-listener dependency on orders.
+6. Checking **USES_COMPONENT** confirms the example no longer has a direct component dependency from inventory to orders.
 
-Có thể xác nhận event type mà inventory lắng nghe:
+You can also assert which event type inventory listens to:
 
 ~~~java
 import com.acme.shop.orders.events.OrderPlaced;
@@ -271,13 +271,13 @@ assertThat(inventory.getEventsListenedTo(modules))
     .contains(OrderPlaced.class.getName());
 ~~~
 
-**getEventsListenedTo(modules)** trả về các event type mà module hiện tại khai báo listener. Đây là cách kiểm tra event contract đã được nhận diện trong application model, độc lập với việc listener đã chạy lúc runtime hay chưa.
+**getEventsListenedTo(modules)** returns the event types for which the current module declares listeners. This verifies that the event contract is recognized in the application model, independent of whether the listener has fired at runtime.
 
-## 8. Bước 6 — In chi tiết cạnh dependency
+## 8. Step 6 — Print Dependency Edge Details
 
-**ApplicationModuleDependencies.stream()** cung cấp các **ApplicationModuleDependency** để quan sát source type, target type và dependency type.
+**ApplicationModuleDependencies.stream()** yields **ApplicationModuleDependency** objects to inspect source type, target type, and dependency type.
 
-Thêm đoạn sau vào test hoặc một phương thức chẩn đoán:
+Add the following snippet to the test or a diagnostic method:
 
 ~~~java
 eventDependencies.stream().forEach(dependency ->
@@ -292,7 +292,7 @@ eventDependencies.stream().forEach(dependency ->
 );
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~text
 inventory --[EVENT_LISTENER]--> orders
@@ -300,20 +300,20 @@ inventory --[EVENT_LISTENER]--> orders
   target=com.acme.shop.orders.events.OrderPlaced
 ~~~
 
-Kết quả cho thấy:
+The output shows:
 
-- **Source type** là type trong module inventory khai báo listener.
-- **Target type** là event type được công bố bởi orders.
-- **Target module** là module sở hữu event contract.
-- **Dependency type** là **EVENT_LISTENER**.
+- **Source type** is the type in inventory declaring the listener.
+- **Target type** is the event type exposed by orders.
+- **Target module** is the module owning the event contract.
+- **Dependency type** is **EVENT_LISTENER**.
 
-Mũi tên trong dependency graph đi từ module consumer tới module sở hữu type mà consumer tham chiếu. Vì vậy, cạnh là **inventory -> orders**.
+Arrows in the dependency graph point from the consuming module to the module owning the referenced type. Therefore, the edge is **inventory -> orders**.
 
-## 9. Phân biệt dependency graph với luồng event lúc runtime
+## 9. Distinguishing the Dependency Graph from Runtime Event Flow
 
-Đây là điểm cần quan sát kỹ nhất trong bài thực hành.
+This is the single most important observation in this exercise.
 
-**Dependency graph ở mã nguồn:**
+**Source-code dependency graph:**
 
 ~~~text
 inventory
@@ -323,7 +323,7 @@ inventory
 orders :: events
 ~~~
 
-**Luồng event lúc runtime:**
+**Runtime event flow:**
 
 ~~~text
 orders
@@ -336,20 +336,20 @@ inventory listener
 InventoryService.reserve(...)
 ~~~
 
-Hai hình biểu diễn hai câu hỏi khác nhau:
+The two diagrams answer two different questions:
 
-| Góc nhìn | Hướng | Ý nghĩa |
+| Perspective | Direction | Meaning |
 |---|---|---|
-| Dependency graph | **inventory -> orders** | Listener trong inventory tham chiếu event contract do orders sở hữu |
-| Runtime event flow | **orders -> inventory** | Orders phát event, inventory nhận và xử lý |
+| Dependency graph | **inventory -> orders** | The listener in inventory references the event contract owned by orders |
+| Runtime event flow | **orders -> inventory** | Orders publishes the event; inventory receives and processes it |
 
-Module phát event không cần tham chiếu bean hoặc class của consumer. Vì thế, khi chỉ dùng event contract, orders không tạo dependency component tới inventory.
+The event-publishing module does not need to reference any consumer bean or class. Thus, when using only event contracts, orders creates no component dependency on inventory.
 
-**DependencyType.EVENT_LISTENER** cũng khác **DependencyType.USES_COMPONENT**. Với **USES_COMPONENT**, module đích cần được bootstrap để module nguồn sử dụng component của nó. Với **EVENT_LISTENER**, dependency được tạo bởi listener cho event được expose; module đích không cần bootstrap như một component dependency để chạy module nguồn.
+**DependencyType.EVENT_LISTENER** also differs from **DependencyType.USES_COMPONENT**. With **USES_COMPONENT**, the target module must be bootstrapped for the source module to use its component. With **EVENT_LISTENER**, the dependency arises from listening to an exposed event; the target module does not need to be bootstrapped as a component dependency to run the source module.
 
-## 10. Bước 7 — Quan sát toàn bộ module graph
+## 10. Step 7 — Observing the Full Module Graph
 
-Có thể in dependency trực tiếp của từng module:
+You can print each module's direct dependencies:
 
 ~~~java
 modules.stream().forEach(module -> {
@@ -366,9 +366,9 @@ modules.stream().forEach(module -> {
 });
 ~~~
 
-Để tạo component diagram bằng PlantUML, sử dụng **Documenter**:
+To generate PlantUML component diagrams, use **Documenter**:
 
-Đoạn này là tùy chọn và cần artifact **spring-modulith-docs** trong test classpath:
+This snippet is optional and requires the **spring-modulith-docs** artifact on the test classpath:
 
 ~~~xml
 <dependency>
@@ -386,106 +386,106 @@ new Documenter(modules)
     .writeIndividualModulesAsPlantUml();
 ~~~
 
-Diagram tổng quan thể hiện các Application Module và quan hệ giữa chúng. Diagram riêng của module giúp tập trung vào module cùng những module mà nó phụ thuộc trực tiếp. Có thể đối chiếu diagram với kết quả in **ApplicationModuleDependencies** để xác định cạnh nào là **EVENT_LISTENER**.
+The overview diagram displays all Application Modules and their relationships. Individual module diagrams focus on a single module and the modules it directly depends on. You can compare the diagrams with the printed **ApplicationModuleDependencies** output to identify which edges are **EVENT_LISTENER**.
 
-Documenter mặc định ghi diagram vào thư mục **spring-modulith-docs** trong build directory, ví dụ **target/spring-modulith-docs** với Maven.
+By default, Documenter writes diagrams to the **spring-modulith-docs** directory inside the build directory, such as **target/spring-modulith-docs** with Maven.
 
-## 11. Bước 8 — So sánh trước và sau khi dùng event
+## 11. Step 8 — Comparing Before and After Using Events
 
-Nếu trước bài thực hành, orders gọi trực tiếp bean inventory:
+If prior to this exercise orders directly called an inventory bean:
 
 ~~~text
 orders --[USES_COMPONENT]--> inventory
 ~~~
 
-Sau khi chuyển sang publish event và listener:
+After switching to publishing an event and listening:
 
 ~~~text
 inventory --[EVENT_LISTENER]--> orders
 ~~~
 
-Ở runtime, event vẫn được phát từ orders tới inventory. Việc chuyển đổi thay đổi cách module tham chiếu nhau trong mã nguồn:
+At runtime, the event still flows from orders to inventory. The refactoring changes how modules reference each other in source code:
 
-- Orders chỉ phụ thuộc **ApplicationEventPublisher** của Spring và event type do chính nó sở hữu.
-- Inventory phụ thuộc event contract công khai **orders :: events**.
-- Inventory không cần import **OrderManagement** hoặc gọi trực tiếp bean của orders.
-- Orders không cần biết **OrderPlacedListener** tồn tại.
+- Orders depends only on Spring's **ApplicationEventPublisher** and the event type it owns.
+- Inventory depends on the public event contract **orders :: events**.
+- Inventory does not need to import **OrderManagement** or call an orders bean directly.
+- Orders does not need to know **OrderPlacedListener** exists.
 
-Nếu vẫn còn một class trong orders inject **InventoryService**, dependency **orders -> inventory** vẫn tồn tại. Thêm event listener không tự xóa các lời gọi trực tiếp cũ; hãy tìm và loại bỏ chúng nếu mục tiêu là tích hợp qua event.
+If any class in orders still injects **InventoryService**, the **orders -> inventory** dependency persists. Adding an event listener does not automatically remove old direct calls; locate and remove them if your goal is event-driven integration.
 
-## 12. Thử nghiệm âm để hiểu quy tắc bảo vệ
+## 12. Negative Experiments to Understand Enforcement Rules
 
-Thực hiện từng thay đổi dưới đây một lần, chạy lại architecture test và khôi phục cấu hình sau khi quan sát lỗi.
+Apply each change below one at a time, re-run the architecture test, and restore configuration after observing the error.
 
-### Thử nghiệm A — Bỏ Named Interface events
+### Experiment A — Remove the events Named Interface
 
-Tạm xóa hoặc đổi tên **@NamedInterface("events")** khỏi **orders/events/package-info.java**.
+Temporarily remove or rename **@NamedInterface("events")** from **orders/events/package-info.java**.
 
-Kỳ vọng: inventory đang import **OrderPlaced** từ một package chưa được expose. **ApplicationModules.verify()** sẽ báo access violation.
+Expected: inventory is importing **OrderPlaced** from an unexposed package. **ApplicationModules.verify()** reports an access violation.
 
-Khôi phục **@NamedInterface("events")** để event contract được công bố trở lại.
+Restore **@NamedInterface("events")** so the event contract is exposed again.
 
-### Thử nghiệm B — Bỏ allowlist của inventory
+### Experiment B — Remove inventory's Allowlist Entry
 
-Tạm bỏ **orders :: events** khỏi **allowedDependencies** của inventory trong khi module vẫn khai báo allowlist.
+Temporarily remove **orders :: events** from inventory's **allowedDependencies** while the module still declares an allowlist.
 
-Kỳ vọng: dependency tới orders không còn nằm trong danh sách được phép, verification sẽ báo disallowed dependency.
+Expected: the dependency on orders is no longer in the allowed list, so verification reports a disallowed dependency.
 
-Khôi phục entry **orders :: events**.
+Restore the **orders :: events** entry.
 
-### Thử nghiệm C — Đổi listener thành lời gọi bean trực tiếp
+### Experiment C — Replace the Listener with a Direct Bean Call
 
-Tạm inject một bean từ module orders vào inventory hoặc gọi **OrderManagement** trực tiếp.
+Temporarily inject a bean from the orders module into inventory or call **OrderManagement** directly.
 
-Kỳ vọng: dependency được nhận diện theo loại component/type reference tương ứng, không còn chỉ là **EVENT_LISTENER**. Nếu module consumer chưa cho phép dependency đó, verification sẽ thất bại.
+Expected: the dependency is detected under the corresponding component/type reference type rather than purely **EVENT_LISTENER**. If the consuming module has not permitted that dependency, verification fails.
 
-Khôi phục listener event để giữ thiết kế ban đầu.
+Restore the event listener to preserve the original design.
 
-## 13. Lưu ý về transaction và độ tin cậy của event
+## 13. Notes on Transactions and Event Reliability
 
-**@ApplicationModuleListener** kết hợp xử lý bất đồng bộ, transactional event listener và transaction riêng với **REQUIRES_NEW**. Điều này giúp listener chạy sau khi transaction phát event commit thành công và tách transaction xử lý của inventory khỏi transaction ban đầu của orders.
+**@ApplicationModuleListener** combines asynchronous processing, a transactional event listener, and a separate transaction with **REQUIRES_NEW**. This ensures the listener runs after the publishing transaction commits and isolates inventory's processing transaction from orders's original transaction.
 
-Một số hệ quả cần nhớ:
+Several consequences to keep in mind:
 
-- Nếu không có transaction đang hoạt động khi publish event, listener dựa trên **@TransactionalEventListener** không được kích hoạt theo phase mặc định.
-- Vì listener bất đồng bộ, lỗi xử lý không nhất thiết làm transaction ban đầu của orders rollback.
-- Khi listener có thể thất bại hoặc tiến trình dừng giữa lúc event được phát và listener xử lý, nên cân nhắc Event Publication Registry của Spring Modulith để ghi nhận publication và hỗ trợ phục hồi.
-- Event Publication Registry cần persistence implementation phù hợp nếu muốn lưu publication bền vững. Chỉ thêm listener không tự chứng minh rằng mọi event đã được lưu trữ bền vững.
+- If no transaction is active when publishing the event, a **@TransactionalEventListener**-based listener does not fire under the default phase.
+- Because the listener is asynchronous, a processing failure does not necessarily roll back orders's original transaction.
+- When listeners can fail or the process can crash between event publication and listener execution, consider Spring Modulith's Event Publication Registry to record publications and support recovery.
+- The Event Publication Registry requires an appropriate persistence implementation to store publications durably. Simply adding a listener does not guarantee durable event persistence.
 
-Trong bài thực hành này, architecture test chỉ xác nhận event contract và dependency graph. Nó không chứng minh listener đã thực thi thành công trong một Spring ApplicationContext.
+In this exercise, the architecture test verifies only event contracts and the dependency graph. It does not prove that the listener successfully executed inside a Spring ApplicationContext.
 
-## 14. Checklist hoàn thành
+## 14. Completion Checklist
 
-- [ ] **OrderPlaced** là event type public trong package **orders.events**.
-- [ ] Package **orders.events** được công bố bằng **@NamedInterface("events")**.
-- [ ] Module inventory cho phép **orders :: events**.
-- [ ] **OrderManagement** publish event qua **ApplicationEventPublisher** trong transaction.
-- [ ] **OrderPlacedListener** dùng **@ApplicationModuleListener**.
-- [ ] Listener chỉ gọi service nội bộ của inventory.
-- [ ] **ApplicationModules.verify()** PASS.
-- [ ] **inventory.getDirectDependencies(modules, EVENT_LISTENER)** chứa orders.
-- [ ] **inventory.getDirectDependencies(modules, USES_COMPONENT)** không chứa orders trong kịch bản đã loại bỏ lời gọi trực tiếp.
-- [ ] Đã giải thích được vì sao dependency graph có hướng **inventory -> orders** trong khi runtime event flow đi từ **orders -> inventory**.
-- [ ] Đã quan sát dependency chi tiết hoặc component diagram.
+- [ ] **OrderPlaced** is a public event type in package **orders.events**.
+- [ ] Package **orders.events** is exposed with **@NamedInterface("events")**.
+- [ ] The inventory module permits **orders :: events**.
+- [ ] **OrderManagement** publishes the event via **ApplicationEventPublisher** inside a transaction.
+- [ ] **OrderPlacedListener** uses **@ApplicationModuleListener**.
+- [ ] The listener calls only inventory's internal service.
+- [ ] **ApplicationModules.verify()** PASSES.
+- [ ] **inventory.getDirectDependencies(modules, EVENT_LISTENER)** contains orders.
+- [ ] **inventory.getDirectDependencies(modules, USES_COMPONENT)** does not contain orders once direct calls are removed.
+- [ ] Can explain why the dependency graph points **inventory -> orders** while runtime event flow moves **orders -> inventory**.
+- [ ] Inspected detailed dependency edges or component diagrams.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao **OrderPlaced** cần nằm trong Named Interface nếu inventory import event type đó?
-2. Module nào sở hữu event contract và module nào sở hữu listener?
-3. Vì sao dependency graph ghi **inventory -> orders** trong khi event được phát từ orders sang inventory?
-4. **EVENT_LISTENER** khác **USES_COMPONENT** ở điểm nào khi bootstrap module?
-5. Nếu inventory vẫn inject **OrderManagement**, graph sẽ xuất hiện thêm loại dependency nào?
-6. Vì sao **ApplicationModules.verify()** có thể PASS dù listener runtime chưa từng được gọi?
-7. Điều gì có thể xảy ra nếu publish event ngoài transaction trong khi listener dùng **@ApplicationModuleListener**?
-8. Khi listener xử lý thất bại, Event Publication Registry hỗ trợ điều gì?
+1. Why must **OrderPlaced** belong to a Named Interface if inventory imports that event type?
+2. Which module owns the event contract and which module owns the listener?
+3. Why does the dependency graph show **inventory -> orders** when events are published from orders to inventory?
+4. How does **EVENT_LISTENER** differ from **USES_COMPONENT** when bootstrapping modules?
+5. If inventory still injects **OrderManagement**, what additional dependency type appears in the graph?
+6. Why can **ApplicationModules.verify()** PASS even if the runtime listener has never been invoked?
+7. What can happen if an event is published outside a transaction when the listener uses **@ApplicationModuleListener**?
+8. When a listener fails to process an event, how does the Event Publication Registry help?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): publish event, **@ApplicationModuleListener**, transaction semantics và Event Publication Registry.
-- [Spring Modulith Javadoc — ApplicationModuleListener](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html): annotation kết hợp async transactional event listener và transaction **REQUIRES_NEW**.
-- [Spring Modulith Javadoc — DependencyType](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html): ý nghĩa **EVENT_LISTENER**, **USES_COMPONENT**, **ENTITY** và **DEFAULT**.
-- [Spring Modulith Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): **getDirectDependencies()**, **getEventsListenedTo()** và các API dependency.
-- [Spring Modulith Javadoc — ApplicationModuleDependencies](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html): **containsModuleNamed()**, **stream()** và **uniqueModules()**.
-- [Spring Modulith Javadoc — ApplicationModuleDependency](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html): source type, target type, target module và dependency type.
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): **ApplicationModules.verify()** và các quy tắc module boundary.
-- [Spring Modulith Javadoc — Documenter](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/docs/Documenter.html): tạo component diagram PlantUML cho toàn bộ module và từng module.
+- [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): publishing events, **@ApplicationModuleListener**, transaction semantics, and the Event Publication Registry.
+- [Spring Modulith Javadoc — ApplicationModuleListener](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html): annotation combining async transactional event listener and **REQUIRES_NEW** transaction.
+- [Spring Modulith Javadoc — DependencyType](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html): meaning of **EVENT_LISTENER**, **USES_COMPONENT**, **ENTITY**, and **DEFAULT**.
+- [Spring Modulith Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): **getDirectDependencies()**, **getEventsListenedTo()**, and dependency APIs.
+- [Spring Modulith Javadoc — ApplicationModuleDependencies](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependencies.html): **containsModuleNamed()**, **stream()**, and **uniqueModules()**.
+- [Spring Modulith Javadoc — ApplicationModuleDependency](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html): source type, target type, target module, and dependency type.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): **ApplicationModules.verify()** and module boundary rules.
+- [Spring Modulith Javadoc — Documenter](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/docs/Documenter.html): generating PlantUML component diagrams for all modules and individual modules.

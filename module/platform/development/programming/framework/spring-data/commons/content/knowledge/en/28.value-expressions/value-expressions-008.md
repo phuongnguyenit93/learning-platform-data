@@ -1,44 +1,44 @@
-# Cache, thời điểm đánh giá và chi phí thực thi
+# Caching, evaluation timing, and execution cost
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Biểu thức giá trị** của module **Spring Data Commons**, bài này giải thích một vấn đề thường gây nhầm lẫn: khi biểu thức được cache, phần nào thực sự được giữ lại và phần nào vẫn phải chạy ở mỗi lần sử dụng?
+In the **Value Expressions** chapter of the **Spring Data Commons** module, this lesson explains a common source of confusion: when an expression is cached, what is actually retained and what still has to run on every use?
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt cache biểu thức đã parse với cache kết quả đánh giá.
-- Xác định thời điểm đánh giá theo điểm tích hợp của repository hoặc mapper.
-- Nhận diện chi phí tạo context, phân giải placeholder và thực thi SpEL.
-- Tối ưu biểu thức mà vẫn giữ đúng dữ liệu của từng lần gọi.
-- Thiết kế phép đo để chứng minh một thay đổi có ích.
+- Distinguish caching a parsed expression from caching an evaluation result.
+- Determine evaluation timing based on the repository or mapper integration point.
+- Identify the costs of context creation, placeholder resolution, and SpEL execution.
+- Optimize expressions while keeping per-invocation data accurate.
+- Design measurements to prove that a change helps.
 
-Spring Data Commons cung cấp abstraction chung. Module store quyết định cách tích hợp abstraction đó vào truy vấn và mapping metadata. Vì vậy, không có một lịch đánh giá duy nhất áp dụng cho mọi annotation, mọi repository và mọi loại kho dữ liệu.
+Spring Data Commons provides the shared abstraction. Store modules decide how to integrate that abstraction into queries and mapping metadata. Therefore, there is no single evaluation schedule that applies to every annotation, every repository, and every kind of data store.
 
-## 2. Tách ba đối tượng trước khi nói về cache
+## 2. Separate three artifacts before talking about caching
 
-Xét biểu thức:
+Consider the expression:
 
 ```text
 orders-${app.stage:dev}-#{#tenant}
 ```
 
-Giả sử `app.stage=qa` và biến SpEL `tenant=shop-a`. Kết quả mong đợi là chuỗi `orders-qa-shop-a`.
+Suppose `app.stage=qa` and the SpEL variable `tenant=shop-a`. The expected result is the string `orders-qa-shop-a`.
 
-Trong quá trình xử lý có ba đối tượng khác nhau:
+During processing, there are three distinct artifacts:
 
-| Đối tượng | Nội dung | Có phụ thuộc dữ liệu của lần gọi không? |
+| Artifact | Content | Depends on per-invocation data? |
 | --- | --- | --- |
-| Chuỗi khai báo | Văn bản chứa literal, placeholder và SpEL | Có thể cố định trong mã hoặc metadata |
-| Biểu thức đã parse | Cấu trúc có thể được đánh giá với context | Có thể tái sử dụng cho nhiều context |
-| Kết quả đánh giá | Ví dụ `orders-qa-shop-a` | Có thể phụ thuộc tenant, cấu hình và dữ liệu khác |
+| Declaration string | Text containing literals, placeholders, and SpEL | Can be fixed in code or metadata |
+| Parsed expression | Structure that can be evaluated with a context | Can be reused across multiple contexts |
+| Evaluation result | For example `orders-qa-shop-a` | Can depend on tenant, configuration, and other data |
 
-Tài liệu [Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html) nêu rằng các instance `ValueExpression` có thể được cache để tránh parse lặp lại, còn việc đánh giá vẫn có chi phí ở những lần sử dụng.
+The [Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html) documentation states that `ValueExpression` instances can be cached to avoid repeated parsing, while evaluation still incurs cost on each use.
 
-Từ đó cần phân biệt hai thao tác:
+From this, distinguish two operations:
 
 ```text
 parse("orders-${app.stage:dev}-#{#tenant}")
-    -> một ValueExpression
+    -> one ValueExpression
 
 expression.evaluate(contextA)
     -> "orders-qa-shop-a"
@@ -47,171 +47,171 @@ expression.evaluate(contextB)
     -> "orders-qa-shop-b"
 ```
 
-Cùng một biểu thức đã parse vẫn có thể tạo ra nhiều kết quả đúng với các context khác nhau.
+The same parsed expression can still produce multiple correct results under different contexts.
 
-### 2.1. Cache biểu thức đã parse
+### 2.1. Caching the parsed expression
 
-Mục tiêu là tránh phân tích lại một chuỗi khai báo quen thuộc.
+The goal is to avoid re-parsing a familiar declaration string.
 
-Cache giữ một đối tượng có thể thực thi lại. Nó không cần đóng băng giá trị `tenant` hoặc `app.stage` tại lần đầu tiên gặp biểu thức.
+The cache stores an object that can be executed repeatedly. It does not need to freeze the values of `tenant` or `app.stage` the first time the expression is seen.
 
-Đây thường là điểm bắt đầu phù hợp khi ứng dụng có tập biểu thức khai báo ổn định.
+This is usually the right starting point when the application has a stable set of declared expressions.
 
-### 2.2. Cache kết quả đánh giá
+### 2.2. Caching the evaluation result
 
-Mục tiêu là bỏ qua cả bước đánh giá nếu đã có kết quả phù hợp.
+The goal is to skip the evaluation step itself if a suitable result already exists.
 
-Việc này làm thay đổi câu hỏi thiết kế. Ngoài chuỗi biểu thức, bạn phải xác định những đầu vào nào ảnh hưởng đến kết quả, chúng thay đổi lúc nào và cache được làm mới ra sao.
+This changes the design questions. Beyond the expression string, you must determine which inputs affect the result, when they change, and how the cache is invalidated.
 
-Nếu chỉ dùng chuỗi khai báo làm khóa cho kết quả, hai tenant có thể nhận cùng một tên đích dù context của họ khác nhau.
+If you key the result solely on the declaration string, two tenants may receive the same target name even though their contexts differ.
 
-### 2.3. Các loại cache ở tầng khác
+### 2.3. Caches at other layers
 
-| Loại cache | Thứ được giữ lại | Không được suy ra từ đó |
+| Cache type | What is retained | What must not be inferred from it |
 | --- | --- | --- |
-| Cache metadata repository | Thông tin phương thức và cấu trúc truy vấn | Mọi tham số động đã được tính sẵn |
-| Cache parse biểu thức | ValueExpression hoặc cấu trúc tương ứng | Kết quả không còn phụ thuộc context |
-| Cache kết quả biểu thức | Giá trị đã tính với chính sách cache cụ thể | Đó là hành vi mặc định của Commons |
-| Cache plan hoặc statement của database/driver | Kế hoạch hay đối tượng phục vụ truy vấn | SpEL không còn phải chạy |
-| Cache dữ liệu nghiệp vụ | Dữ liệu ứng dụng đọc được | Biểu thức định tuyến đã được cache đúng |
+| Repository metadata cache | Method information and query structure | That all dynamic parameters are already computed |
+| Parsed expression cache | `ValueExpression` or equivalent structure | That results no longer depend on context |
+| Expression result cache | Computed value under a specific cache policy | That this is Commons' default behavior |
+| Database/driver plan or statement cache | Query plan or prepared object | That SpEL no longer has to run |
+| Business data cache | Data read by the application | That routing expressions were cached properly |
 
-Một ứng dụng có thể sử dụng nhiều loại cache cùng lúc. Khi phân tích hiệu năng, cần gọi đúng tên phần đang được đo.
+An application may use multiple cache layers simultaneously. When analyzing performance, name the exact piece being measured.
 
-## 3. Biểu thức được đánh giá lúc nào?
+## 3. When is an expression evaluated?
 
-### 3.1. Parse và evaluate có vòng đời riêng
+### 3.1. Parse and evaluate have separate lifecycles
 
-Có thể hình dung luồng xử lý như sau:
+The processing flow can be visualized as follows:
 
 ```text
-Đọc chuỗi khai báo
-    -> parse khi cần
-    -> giữ biểu thức đã parse
+Read declaration string
+    -> parse when needed
+    -> retain parsed expression
 
-Khi nơi tích hợp cần giá trị:
-    -> lấy dữ liệu và context phù hợp
-    -> evaluate biểu thức
-    -> dùng kết quả cho truy vấn hoặc mapping
+When the integration point needs the value:
+    -> obtain appropriate data and context
+    -> evaluate expression
+    -> use result for query or mapping
 ```
 
-Parse có thể diễn ra khi khởi tạo hạ tầng, khi tạo metadata hoặc ở lần sử dụng đầu tiên. Chi tiết tùy module, cấu hình khởi tạo và phiên bản.
+Parsing may occur during infrastructure initialization, metadata construction, or on first use. Details depend on the module, startup configuration, and version.
 
-Không xem việc ứng dụng khởi động thành công là bằng chứng mọi biểu thức đã được đánh giá với đầy đủ dữ liệu thực tế. Một biểu thức đúng cú pháp vẫn có thể lỗi khi thiếu property, thiếu biến hoặc gọi một phương thức không hợp lệ trong context.
+Do not treat successful application startup as proof that every expression has been evaluated with complete real-world data. A syntactically valid expression can still fail when a property or variable is missing or an invalid method is called in the context.
 
-### 3.2. Query method của repository
+### 3.2. Repository query methods
 
-Khi biểu thức phụ thuộc tham số phương thức, context dùng để tính giá trị cần phản ánh những tham số của lần gọi tương ứng.
+When an expression depends on method parameters, the context used to compute the value must reflect the arguments of the corresponding invocation.
 
-Ví dụ, một biểu thức tham chiếu mã tenant của lần gọi không thể được thay bằng kết quả tính từ tenant đầu tiên chỉ vì metadata phương thức đã được cache.
+For instance, an expression referencing the invocation's tenant code cannot be replaced with the result computed from the first tenant just because method metadata was cached.
 
-`ValueExpressionDelegate` phối hợp parser với cơ chế tạo context provider cho tham số query method. API của nó phân biệt tạo provider theo metadata tham số và tạo context dựa trên giá trị tham số thực tế; xem [ValueExpressionDelegate](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/ValueExpressionDelegate.html).
+`ValueExpressionDelegate` coordinates the parser with the mechanism for creating context providers for query method parameters. Its API distinguishes creating a provider from parameter metadata from creating a context based on actual argument values; see [ValueExpressionDelegate](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/ValueExpressionDelegate.html).
 
-Tuy nhiên, không đặt giả định “một lần gọi repository luôn bằng đúng một lần evaluate”:
+However, do not assume "one repository call always equals exactly one evaluation":
 
-- Một thao tác có thể sử dụng nhiều biểu thức.
-- Truy vấn phân trang có thể có nhánh lấy dữ liệu và nhánh count tùy trường hợp.
-- Những đường xử lý bổ sung hoặc cách tái sử dụng context khác nhau có thể thay đổi số lần đánh giá.
+- One operation may use multiple expressions.
+- A paged query may run both a data branch and a count branch depending on the case.
+- Additional processing paths or different context reuse patterns can change the evaluation count.
 
-Cần đo đường thực thi cụ thể của module đang dùng. Không đưa tác dụng phụ vào biểu thức rồi dựa vào một số lần gọi ngầm định.
+Measure the actual execution path of the module you use. Do not put side effects inside an expression and rely on an implicit call count.
 
-### 3.3. Mapping metadata của store
+### 3.3. Store mapping metadata
 
-Annotation là nơi khai báo biểu thức, nhưng không tự quyết định rằng biểu thức chỉ được đánh giá một lần khi khởi động.
+An annotation is where an expression is declared, but it does not by itself dictate that the expression is evaluated only once at startup.
 
-Một ví dụ cụ thể: API `@Document` của Spring Data MongoDB mô tả thuộc tính `collection` hỗ trợ SpEL để tính tên collection theo từng operation. Xem [Document.collection](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/Document.html).
+A concrete example: Spring Data MongoDB's `@Document` API documents that the `collection` attribute supports SpEL to compute the collection name per operation. See [Document.collection](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/mapping/Document.html).
 
-Như vậy, trong trường hợp được module hỗ trợ, tên đích động có thể cần được tính khi thực hiện thao tác, dù metadata entity đã tồn tại từ trước.
+Thus, when supported by the module, a dynamic target name may need to be computed when executing an operation, even though entity metadata already existed beforehand.
 
-Không suy rộng hợp đồng này sang mọi annotation mapping hoặc store khác. Những nơi xử lý tên trường, chỉ mục, tên bảng hay giá trị thuộc tính có thể có thời điểm và cơ chế riêng.
+Do not generalize this contract to every mapping annotation or other stores. Places handling field names, indexes, table names, or property values may have their own timing and mechanisms.
 
-### 3.4. Luồng reactive
+### 3.4. Reactive flows
 
-Với API reactive, cần phân biệt thời điểm:
+With reactive APIs, distinguish three points in time:
 
-1. Gọi phương thức để tạo publisher.
-2. Subscribe publisher.
-3. Thực thi đoạn pipeline cần đến giá trị biểu thức.
+1. Calling the method to build the publisher.
+2. Subscribing to the publisher.
+3. Executing the pipeline stage that needs the expression value.
 
-Thời điểm cụ thể do đường tích hợp quyết định. Không chỉ nhìn kiểu trả về `Mono` hoặc `Flux` rồi kết luận biểu thức luôn được đánh giá tại cùng một mốc.
+The exact timing is determined by the integration path. Do not look only at a `Mono` or `Flux` return type and conclude the expression is always evaluated at the same point.
 
-Nếu giá trị phụ thuộc context của subscriber, cần xác minh dữ liệu được lấy tại đúng thời điểm. Cache kết quả ở bước tạo publisher có thể giữ một giá trị không còn phù hợp khi publisher được sử dụng về sau.
+If a value depends on subscriber context, verify that data is read at the right time. Caching a result when building the publisher can retain a value that is no longer appropriate when the publisher is subscribed later.
 
-## 4. Chi phí vẫn còn sau khi cache parse
+## 4. Costs that remain after caching parsed expressions
 
-Cache parse chỉ loại bỏ một phần công việc.
+Caching the parse step removes only part of the work.
 
-| Thành phần | Công việc có thể xảy ra | Cache parse có loại bỏ không? |
+| Component | Work that can occur | Eliminated by parse cache? |
 | --- | --- | --- |
-| Parse | Phân tích cú pháp và tạo cấu trúc biểu thức | Có thể tránh khi cache hit |
-| Tra cache | Tìm biểu thức đã parse | Vẫn có nếu dùng cache tra theo khóa |
-| Tạo context | Chuẩn bị root object, biến, extension, provider | Thường vẫn cần theo đường tích hợp |
-| Placeholder | Tìm property qua Environment | Vẫn có khi đánh giá placeholder |
-| SpEL | Truy cập thuộc tính, toán tử, điều kiện, gọi phương thức | Vẫn có khi đánh giá |
-| Công việc trong phương thức được gọi | Tính toán, truy vấn hoặc I/O do ứng dụng viết | Không bị loại bỏ bởi cache parse |
-| Tạo kết quả | Nối chuỗi, tạo đối tượng, xử lý kiểu | Vẫn có theo biểu thức |
-| Database chính | Gửi và thực thi truy vấn của thao tác repository | Là chi phí riêng |
+| Parse | Parsing syntax and building expression structure | Can be avoided on cache hit |
+| Cache lookup | Looking up the parsed expression | Still present if using a keyed cache |
+| Context creation | Preparing root object, variables, extensions, provider | Usually still needed per integration path |
+| Placeholders | Looking up properties via Environment | Still runs when evaluating placeholders |
+| SpEL | Property access, operators, conditionals, method calls | Still runs during evaluation |
+| Work inside called methods | Computation, queries, or I/O written by the application | Not eliminated by parse cache |
+| Result construction | String concatenation, object creation, type handling | Still runs per expression |
+| Primary database | Sending and executing the repository operation's query | A separate cost |
 
-Hai biểu thức có độ dài tương tự có thể có chi phí rất khác:
+Two expressions of similar length can have vastly different costs:
 
 ```text
 #{#tenant}
 #{#policy.resolveTarget(#tenant)}
 ```
 
-Biểu thức đầu chỉ đọc một biến. Biểu thức sau còn thực thi logic của `policy`. Nếu `resolveTarget` gọi database hoặc dịch vụ mạng, chi phí đó có thể lớn hơn nhiều so với parse.
+The first expression only reads a variable. The second also executes `policy` logic. If `resolveTarget` calls a database or network service, that cost can dwarf parsing.
 
-Cache đối tượng biểu thức không làm phương thức `resolveTarget` tự trở thành hàm ghi nhớ kết quả.
+Caching the expression object does not automatically turn the `resolveTarget` method into a memoized function.
 
-### 4.1. Mô hình chi phí đơn giản
+### 4.1. A simple cost model
 
-Đặt:
+Let:
 
-- `N`: số lần đánh giá thực tế.
-- `M`: số lần parse do cache miss.
-- `P`: chi phí parse trung bình.
-- `L`: chi phí tra cache trung bình.
-- `C`: chi phí chuẩn bị context trung bình.
-- `E`: chi phí đánh giá biểu thức, gồm logic được nó gọi.
-- `F`: chi phí tạo hoặc xử lý kết quả.
+- `N`: actual number of evaluations.
+- `M`: number of parses due to cache misses.
+- `P`: average parse cost.
+- `L`: average cache lookup cost.
+- `C`: average context preparation cost.
+- `E`: expression evaluation cost, including logic it invokes.
+- `F`: result creation or processing cost.
 
-Một mô hình gần đúng:
+An approximate model:
 
 ```text
-Parse lại mỗi lần:
+Re-parse every time:
 T ≈ N × (P + C + E + F)
 
-Cache biểu thức đã parse:
+Cache parsed expression:
 T ≈ M × P + N × (L + C + E + F)
 ```
 
-Nếu giữ trực tiếp một biểu thức trong field, có thể không cần bước tra cache theo chuỗi ở mỗi lần gọi. Mô hình này chưa tính mọi chi phí quản lý bộ nhớ, cạnh tranh giữa thread hoặc database bên ngoài phần biểu thức.
+If an expression is held directly in a field, a string-keyed cache lookup on every call may not even be needed. This model excludes memory management overhead, thread contention, or database work outside the expression itself.
 
-Nếu `E` rất lớn do I/O, chỉ giảm `P` sẽ có tác dụng giới hạn. Nếu có nhiều biểu thức đơn giản được gọi liên tục, giảm parse lặp lại có thể đáng kể hơn.
+If `E` is huge due to I/O, reducing `P` alone has limited effect. If many simple expressions are evaluated continuously, eliminating repeated parsing can matter more.
 
-### 4.2. Ví dụ bằng số lần công việc
+### 4.2. Example by work counts
 
-Giả sử thực thi tuần tự 10.000 lượt, chỉ có 5 chuỗi khai báo khác nhau, cache đủ giữ cả 5 và không có eviction:
+Suppose 10,000 sequential executions occur across only 5 distinct declaration strings, with a cache large enough to hold all 5 and no eviction:
 
-| Công việc | Parse lại mỗi lượt | Cache parse sau khi được làm nóng |
+| Work item | Re-parse every run | Parse cache after warm-up |
 | --- | --- | --- |
-| Parse | 10.000 lần | 5 lần cache miss ban đầu |
-| Evaluate | 10.000 lần | 10.000 lần |
-| Chuẩn bị context riêng cho từng lượt trong kịch bản | 10.000 lần | 10.000 lần |
-| Gọi phương thức trong biểu thức, nếu mỗi evaluate gọi nó một lần | 10.000 lần | 10.000 lần |
+| Parse | 10,000 times | 5 initial cache misses |
+| Evaluate | 10,000 times | 10,000 times |
+| Preparing a per-run context in this scenario | 10,000 times | 10,000 times |
+| Calling a method in the expression, if each evaluate calls it once | 10,000 times | 10,000 times |
 
-Đây là mô hình minh họa, không phải số liệu benchmark. Với đồng thời, eviction hoặc cách tổ chức khác, số lần parse có thể khác; không dùng bảng này như cam kết “mỗi khóa chỉ parse đúng một lần” cho mọi cache.
+This is an illustrative model, not benchmark data. With concurrency, eviction, or different organization, parse counts can differ; do not treat this table as a guarantee of "each key parses only once" for every cache.
 
-## 5. Ví dụ: parse một lần, đánh giá theo từng context
+## 5. Example: parse once, evaluate per context
 
-Ví dụ sau dùng API Commons để minh họa vòng đời rõ ràng. Nó không tự đăng ký vào mapper hoặc repository của một store.
+The following example uses the Commons API to illustrate an explicit lifecycle. It does not register itself into a store's mapper or repository.
 
-Biểu thức cố định:
+Fixed expression:
 
 ```text
 orders-${app.stage:dev}-#{#tenant}
 ```
 
-Biến `tenant` là chuỗi trong mỗi context. Cả placeholder và đoạn SpEL của mẫu đều tạo các mảnh chuỗi.
+The `tenant` variable is a string in each context. Both the placeholder and the SpEL segment of the template produce string pieces.
 
 ```java
 package com.example.expressions;
@@ -290,7 +290,7 @@ public final class OrderTargetResolver {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 orders-qa-shop-a
@@ -298,26 +298,26 @@ orders-qa-shop-b
 orders-prod-shop-a
 ```
 
-Với một instance `resolver` trong ví dụ:
+With a single `resolver` instance in the example:
 
-- Constructor gọi parse một lần.
-- Mỗi lần `resolve` đánh giá lại cùng đối tượng biểu thức.
-- Dữ liệu tenant được đặt vào context riêng của lần gọi.
-- Lần cuối đọc được property source đã được thay tường minh.
+- The constructor calls parse once.
+- Each `resolve` call re-evaluates the same expression object.
+- Tenant data is placed into a per-call context.
+- The last call reads the property source that was explicitly replaced.
 
-Việc thay property source trong `main` chỉ minh họa rằng cache parse không đóng băng giá trị cấu hình. Nó không có nghĩa sửa file cấu hình trên đĩa sẽ tự cập nhật Environment của mọi ứng dụng.
+Replacing the property source in `main` only illustrates that parse caching does not freeze configuration values. It does not mean editing a config file on disk automatically updates the Environment of every application.
 
-Nếu tạo lại `OrderTargetResolver` cho từng request, lợi ích parse một lần theo instance cũng bị mất. Vòng đời đối tượng giữ biểu thức phải phù hợp với cách ứng dụng sử dụng.
+If you recreate `OrderTargetResolver` on every request, the per-instance parse-once benefit is also lost. The lifecycle of the object holding the expression must match how the application uses it.
 
-Các API `ValueExpression`, `ValueExpressionParser` và `ValueEvaluationContext` xuất hiện từ Spring Data Commons 3.3; khi áp dụng, đối chiếu dependency của dự án.
+The `ValueExpression`, `ValueExpressionParser`, and `ValueEvaluationContext` APIs were introduced in Spring Data Commons 3.3; verify your project dependencies when applying them.
 
-## 6. Những cơ chế cache có sẵn trong Commons
+## 6. Built-in caching mechanisms in Commons
 
 ### 6.1. CachingValueExpressionDelegate
 
-Spring Data Commons cung cấp `CachingValueExpressionDelegate`, một biến thể có cache của `ValueExpressionDelegate`. Nó có từ phiên bản 3.4; xem [CachingValueExpressionDelegate API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/CachingValueExpressionDelegate.html).
+Spring Data Commons provides `CachingValueExpressionDelegate`, a caching variant of `ValueExpressionDelegate`. It has been available since version 3.4; see [CachingValueExpressionDelegate API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/CachingValueExpressionDelegate.html).
 
-Ví dụ khởi tạo parser có cache để tái sử dụng:
+Example of initializing a caching parser for reuse:
 
 ```java
 import org.springframework.data.expression.ValueExpression;
@@ -336,45 +336,45 @@ ValueExpression next =
         cachedParser.parse("orders-#{#tenant}");
 ```
 
-Đoạn này minh họa cache ở thao tác parse. Kết quả đánh giá vẫn chỉ được tạo khi gọi `evaluate` với context thích hợp.
+This snippet illustrates caching at the parse operation. Evaluation results are still only produced when calling `evaluate` with an appropriate context.
 
-Không khởi tạo `cachedParser` mới ở mỗi lần sử dụng rồi kỳ vọng các lần gọi chia sẻ cache cũ.
+Do not instantiate a new `cachedParser` on every use and expect calls to share the old cache.
 
-Factory `ValueExpressionDelegate.create()` cung cấp cấu hình mặc định, không tự thay thế parser và context provider của repository đang chạy. Nếu cần Environment hoặc extension của ứng dụng, phải dùng đúng điểm tích hợp của hạ tầng thực tế.
+The `ValueExpressionDelegate.create()` factory provides default configuration; it does not replace the parser and context provider of a running repository. If you need the application's Environment or extensions, use the actual infrastructure's integration point.
 
-Trong mã nguồn nhánh 3.5.x, delegate này dùng `ConcurrentLruCache<String, ValueExpression>` với dung lượng 256; xem [CachingValueExpressionDelegate 3.5.x](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/java/org/springframework/data/repository/query/CachingValueExpressionDelegate.java). Đây là chi tiết của implementation và phiên bản được dẫn, không phải quy tắc dung lượng cho mọi cache biểu thức của Spring.
+In the 3.5.x source branch, this delegate uses a `ConcurrentLruCache<String, ValueExpression>` with a capacity of 256; see [CachingValueExpressionDelegate 3.5.x](https://github.com/spring-projects/spring-data-commons/blob/3.5.x/src/main/java/org/springframework/data/repository/query/CachingValueExpressionDelegate.java). That is an implementation detail of the cited version, not a capacity rule for every Spring expression cache.
 
 ### 6.2. CachingValueExpressionEvaluatorFactory
 
-Ở hạ tầng mapping, `CachingValueExpressionEvaluatorFactory` là một thành phần khác. Factory tạo evaluator gắn với source/root object và có cấu hình kích thước cache; xem [CachingValueExpressionEvaluatorFactory API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/CachingValueExpressionEvaluatorFactory.html).
+In the mapping infrastructure, `CachingValueExpressionEvaluatorFactory` is another component. This factory creates evaluators bound to a source/root object and has configurable cache size; see [CachingValueExpressionEvaluatorFactory API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/CachingValueExpressionEvaluatorFactory.html).
 
-Không đánh đồng việc factory tồn tại lâu dài với việc root object của lần đọc trước sẽ được dùng cho mọi lần đọc tiếp theo. Cần phân biệt hạ tầng có thể dùng chung và evaluator/context gắn với dữ liệu cụ thể.
+Do not equate a long-lived factory with reusing the previous read's root object for all subsequent reads. Distinguish shared infrastructure from evaluators/contexts bound to specific data.
 
-Thông thường, trước khi thêm cache tự viết, hãy kiểm tra store đã sử dụng cơ chế nào. Xếp thêm nhiều tầng cache parse cho cùng một tập biểu thức có thể chỉ tăng bộ nhớ và độ phức tạp mà không giải quyết nút thắt thực tế.
+Typically, before adding a custom cache, check what mechanism the store already uses. Stacking multiple parse-cache layers for the same set of expressions may simply increase memory and complexity without addressing the real bottleneck.
 
-## 7. Context, dependency và tính đúng khi chạy đồng thời
+## 7. Context, dependencies, and concurrency correctness
 
-### 7.1. Chia sẻ biểu thức không có nghĩa chia sẻ mọi trạng thái
+### 7.1. Sharing an expression does not mean sharing all state
 
-Một đối tượng biểu thức đã parse có thể tái sử dụng, nhưng việc đánh giá còn phụ thuộc:
+A parsed expression object can be reused, but evaluation still depends on:
 
-- Root object.
-- Biến gắn với từng lần gọi.
-- Bean, function hoặc extension được expose.
-- Environment và các property source.
-- Trạng thái mà những phương thức được gọi tiếp tục đọc.
+- The root object.
+- Per-invocation variables.
+- Exposed beans, functions, or extensions.
+- Environment and property sources.
+- State subsequently read by invoked methods.
 
-Nếu hai thread sửa cùng một biến `tenant` trong một context dùng chung, cache parse đúng vẫn không đảm bảo kết quả đúng cho từng thread.
+If two threads mutate the same `tenant` variable in a shared context, a valid parse cache still cannot guarantee accurate results per thread.
 
-Ví dụ ở mục 5 chủ động tạo context riêng cho mỗi lần gọi để làm rõ vòng đời dữ liệu. Không phải mọi ứng dụng đều bắt buộc tạo mới toàn bộ hạ tầng context; việc tái sử dụng context chỉ phù hợp khi trạng thái và cách truy cập của nó đã được kiểm soát.
+The example in section 5 deliberately creates a separate context per call to make the data lifecycle clear. Not every application must recreate the entire context infrastructure; reusing a context is only safe when its state and access pattern are properly controlled.
 
-Các phương thức được biểu thức gọi cũng phải phù hợp với việc thực thi đồng thời. Tính chất của đối tượng biểu thức không biến dependency có trạng thái thay đổi thành dependency an toàn để dùng chung.
+Methods invoked by expressions must also be safe for concurrent execution. Properties of the expression object do not make mutable dependencies thread-safe to share.
 
-### 7.2. ExpressionDependencies hỗ trợ context, không chứng minh tính thuần
+### 7.2. ExpressionDependencies aids context creation, not purity proof
 
-`ValueExpression` có API `getExpressionDependencies()`. `ValueEvaluationContextProvider` có overload nhận dependency để tạo context phù hợp với những phần biểu thức cần truy cập; xem [ValueExpression API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html) và [ValueEvaluationContextProvider API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueEvaluationContextProvider.html).
+`ValueExpression` has the `getExpressionDependencies()` API. `ValueEvaluationContextProvider` has an overload accepting dependencies to create a context tailored to what the expression accesses; see [ValueExpression API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueExpression.html) and [ValueEvaluationContextProvider API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/expression/ValueEvaluationContextProvider.html).
 
-Mẫu sử dụng ở mức ý tưởng:
+Conceptual usage pattern:
 
 ```java
 ValueEvaluationContext context =
@@ -385,150 +385,150 @@ ValueEvaluationContext context =
 Object value = expression.evaluate(context);
 ```
 
-Mức tối ưu phụ thuộc implementation của provider. Việc truyền dependency không tự đảm bảo mọi chi phí tạo context đã biến mất.
+The degree of optimization depends on the provider implementation. Passing dependencies does not guarantee all context-creation cost disappears.
 
-Ngoài ra, danh sách dependency được phát hiện không phải bằng chứng rằng kết quả chỉ phụ thuộc một vài tên xuất hiện trong biểu thức. Một phương thức như `policy.resolveTarget(...)` có thể đọc cấu hình, thời gian hoặc dữ liệu bên ngoài.
+Moreover, the discovered dependency list is not proof that the result depends solely on a few names appearing in the expression. A method like `policy.resolveTarget(...)` may read configuration, time, or external data.
 
-Không dùng thông tin dependency này như một khóa cache kết quả hoàn chỉnh nếu chưa kiểm tra hợp đồng nghiệp vụ.
+Do not use this dependency info as a complete result-cache key without checking the business contract.
 
-## 8. Khi nào có thể giữ lại kết quả?
+## 8. When can results be retained?
 
-Chỉ giữ kết quả khi có chính sách rõ ràng về phạm vi hợp lệ của nó.
+Only retain results when there is an explicit policy for their validity scope.
 
-| Dữ liệu ảnh hưởng kết quả | Câu hỏi phải giải quyết trước khi giữ kết quả |
+| Data affecting result | Question to resolve before retaining result |
 | --- | --- |
-| Cấu hình cố định trong vòng đời ứng dụng | Ứng dụng có chủ đích dùng snapshot cấu hình từ lúc khởi tạo không? |
-| Tenant hoặc tham số phương thức | Khóa và phạm vi cache có phân biệt đúng dữ liệu của lần gọi không? |
-| Người dùng và chính sách quyền | Khi trạng thái chính sách thay đổi, kết quả cũ còn hợp lệ không? |
-| Cấu hình định tuyến có phiên bản | Cơ chế invalidation hoặc thay phiên bản hoạt động thế nào? |
-| Thời gian hiện tại hoặc dữ liệu biến động | Hợp đồng nghiệp vụ có cho phép dùng giá trị cũ trong khoảng thời gian nào? |
+| Configuration fixed for app lifetime | Does the application intentionally use a startup config snapshot? |
+| Tenant or method parameters | Do the cache key and scope properly distinguish per-call data? |
+| Users and permission policies | When policy state changes, is the cached result still valid? |
+| Versioned routing configuration | How does invalidation or version switching work? |
+| Current time or volatile data | Does the business contract tolerate stale values for any window? |
 
-Một TTL bất kỳ chỉ giới hạn tuổi dữ liệu. Nó không tự chứng minh kết quả là đúng trong thời gian đó.
+An arbitrary TTL only bounds data age. It does not by itself prove the result is correct during that window.
 
-### 8.1. Cấu hình được đọc một lần phải là quyết định có chủ đích
+### 8.1. Reading configuration once must be an intentional decision
 
-Có những giá trị ứng dụng muốn cố định trong suốt vòng đời một component. Khi đó, đọc và xác thực chúng lúc khởi tạo có thể là thiết kế phù hợp.
+There are values an application wants fixed for the lifetime of a component. In that case, reading and validating them at initialization can be an appropriate design.
 
-Tuy nhiên, cần gọi đúng bản chất: đây là một snapshot cấu hình theo vòng đời đã chọn. Nó khác với tối ưu cache parse trong khi vẫn đánh giá lại mỗi lần.
+However, call it what it is: a configuration snapshot scoped to a chosen lifecycle. It differs from optimizing parse caching while still re-evaluating on every call.
 
-Nếu hệ thống hỗ trợ refresh cấu hình, phải xác định component nào được tạo lại hoặc kết quả nào phải bị loại bỏ khi cấu hình thay đổi.
+If the system supports configuration refresh, identify which components are recreated or which results must be invalidated when configuration changes.
 
-### 8.2. Tránh cache kết quả chỉ theo chuỗi biểu thức
+### 8.2. Avoid caching results keyed only by the expression string
 
-Ví dụ một thiết kế sai về phạm vi:
+Example of an improperly scoped design:
 
 ```text
-Khóa:
+Key:
 "orders-${app.stage}-#{#tenant}"
 
-Giá trị cache sau lần đầu:
+Cached value after first run:
 "orders-qa-shop-a"
 ```
 
-Tenant `shop-b` dùng cùng chuỗi khai báo nhưng cần kết quả khác. Chuỗi biểu thức là khóa phù hợp cho cấu trúc đã parse trong một cấu hình parser ổn định; nó thường không đủ để định danh kết quả đánh giá.
+Tenant `shop-b` uses the same declaration string but needs a different result. The expression string is a suitable key for the parsed structure under a stable parser configuration; it is usually insufficient to identify the evaluation result.
 
-Ngay cả cache parse tự viết cũng cần có phạm vi rõ ràng. Nếu cùng một chuỗi được parse với các cấu hình ngôn ngữ khác nhau, không trộn các cấu hình đó trong một cache toàn cục chỉ có khóa chuỗi.
+Even a custom parse cache needs a clear scope. If the same string is parsed with different language configurations, do not mix those configurations in a single global string-keyed cache.
 
-## 9. Tối ưu theo thứ tự có ích
+## 9. Optimize in the order that helps
 
-### 9.1. Giữ ổn định nguồn biểu thức
+### 9.1. Keep the expression source stable
 
-Thay vì tạo một chuỗi khai báo riêng cho từng giá trị tenant, dùng một biểu thức ổn định và truyền dữ liệu qua context:
+Instead of generating a separate declaration string per tenant value, use one stable expression and pass data via context:
 
 ```text
-Một biểu thức:
+One expression:
 orders-#{#tenant}
 
-Nhiều context:
+Multiple contexts:
 tenant = shop-a
 tenant = shop-b
 tenant = shop-c
 ```
 
-Cách này giữ số lượng khóa parse nhỏ và thể hiện rõ phần nào là dữ liệu.
+This keeps the number of parse keys small and makes clear which part is data.
 
-Nếu liên tục sinh nhiều chuỗi mới, cache có giới hạn có thể phải loại bỏ các biểu thức cũ. Lúc đó cache miss tăng dù ứng dụng đã bật cache.
+If many new strings are generated continuously, a bounded cache may evict older expressions. Cache misses then rise even though caching is enabled.
 
-Nguồn biểu thức cũng nên do ứng dụng kiểm soát. Dữ liệu của request được truyền như giá trị, không cần biến thành mã SpEL mới.
+The expression source should also be controlled by the application. Request data is passed as values, without turning it into new SpEL code.
 
-### 9.2. Đưa công việc nặng ra khỏi biểu thức
+### 9.2. Move heavy work out of expressions
 
-Biểu thức ngắn gọn có thể phù hợp cho việc chọn một giá trị, truy cập tham số hoặc tạo một nhãn đơn giản.
+Short expressions fit selecting a value, accessing a parameter, or building a simple label.
 
-Nếu biểu thức gọi một chuỗi xử lý dài, truy vấn dữ liệu lặp lại hoặc thực hiện I/O, hãy xem xét tính toán ở tầng nghiệp vụ rồi cung cấp kết quả cần thiết vào context. Khi đó có thể quản lý rõ hơn:
+If an expression invokes a long processing chain, queries data repeatedly, or performs I/O, consider computing it in the business layer and supplying the needed result into the context. That lets you manage more clearly:
 
-- Số lần truy cập dữ liệu.
-- Vòng đời và phạm vi tái sử dụng kết quả.
-- Lỗi, timeout và hành vi khi dữ liệu thay đổi.
-- Khả năng quan sát và đo hiệu năng.
+- Number of data accesses.
+- Lifecycle and reuse scope of results.
+- Errors, timeouts, and behavior when data changes.
+- Observability and performance measurement.
 
-Đây là thay đổi cách tổ chức công việc, không phải chỉ tăng kích thước cache.
+This is a change in how work is organized, not merely increasing cache size.
 
-### 9.3. Tránh biểu thức cho giá trị cố định không cần tính toán
+### 9.3. Avoid expressions for fixed values needing no computation
 
-Literal `orders` không cần viết thành `#{'orders'}` chỉ để tạo ra cùng một chuỗi.
+The literal `orders` does not need to be written as `#{'orders'}` just to produce the same string.
 
-`isLiteral()` giúp nhận diện biểu thức literal theo API. Đừng chỉ thấy một SpEL có vẻ đơn giản rồi giả định nó được framework tự tính sẵn một lần hoặc tự chuyển thành cache kết quả.
+`isLiteral()` helps detect literal expressions via the API. Do not look at a seemingly simple SpEL expression and assume the framework automatically pre-evaluates it once or converts it into a cached result.
 
-### 9.4. Đừng tối ưu bằng cách làm sai thời điểm
+### 9.4. Do not optimize by breaking evaluation timing
 
-Những thay đổi như lấy tenant một lần lúc khởi tạo, giữ context request trong singleton hoặc tính tên đích trước khi context thực tế có mặt có thể làm giảm số lần chạy nhưng cũng làm sai dữ liệu.
+Changes such as capturing the tenant once at startup, storing request context in a singleton, or computing target names before the real context exists may reduce execution counts while corrupting data.
 
-Một tối ưu hợp lệ phải giữ nguyên hợp đồng về dữ liệu đầu vào, thời điểm cần giá trị và phạm vi sử dụng kết quả.
+A valid optimization must preserve the contract for input data, when the value is needed, and the result's usage scope.
 
-## 10. Đo chi phí và xác minh kết quả
+## 10. Measuring cost and verifying results
 
-### 10.1. Tách cold path và warm path
+### 10.1. Separate the cold path and warm path
 
-Cần phân biệt:
+Distinguish:
 
-- Lần đầu: có thể gồm khởi tạo class, parse và chuẩn bị hạ tầng.
-- Sau khi làm nóng: biểu thức có thể đã có trong cache.
-- Khi cache bị thay thế nhiều khóa: hành vi có thể khác cả hai trường hợp trên.
+- First run: may include class initialization, parsing, and infrastructure setup.
+- After warm-up: expressions may already sit in the cache.
+- When the cache churns across many keys: behavior may differ from both cases above.
 
-Đo duy nhất lần gọi đầu không phản ánh toàn bộ lưu lượng ổn định. Ngược lại, chỉ đo một biểu thức lặp lại mãi có thể bỏ qua chi phí do tập biểu thức thực tế quá lớn.
+Measuring only the first call does not reflect steady-state traffic. Conversely, measuring a single expression in a tight loop can miss costs caused by an overly large real-world expression set.
 
-### 10.2. Đếm đúng loại công việc
+### 10.2. Count the right kind of work
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 | --- | --- |
-| Số lần gọi parser thật | Cache đã tránh được bao nhiêu lần parse? |
-| Số lần evaluate | Điểm tích hợp thực sự cần giá trị bao nhiêu lần? |
-| Số lần tạo context hoặc truy cập extension | Chi phí còn lại tập trung ở đâu? |
-| Số lần gọi service trong SpEL | Có công việc lặp lại ẩn sau biểu thức không? |
-| Cache hit/miss/eviction nếu cơ chế cho phép quan sát | Dung lượng có phù hợp với tập biểu thức không? |
-| Phân bổ bộ nhớ và thời gian xử lý | Lợi ích CPU có đi kèm chi phí bộ nhớ không? |
-| Thời gian operation và truy vấn database | Tối ưu biểu thức có cải thiện toàn đường đi không? |
+| Actual parser invocations | How many parses did the cache avoid? |
+| Evaluation count | How many times did the integration point actually need the value? |
+| Context creations or extension accesses | Where is the remaining cost concentrated? |
+| Service calls inside SpEL | Is repeated work hidden behind the expression? |
+| Cache hit/miss/eviction if observable | Does capacity match the expression set? |
+| Memory allocation and processing time | Do CPU gains come with memory cost? |
+| Operation duration and database queries | Does optimizing expressions improve the whole path? |
 
-Có thể dùng parser trang trí để đếm parse thật khi thiết kế phép thử, nhưng phải đặt bộ đếm ở phía sau lớp cache. Nếu chỉ đếm số lần gọi phương thức parse của wrapper cache, bạn có thể đang đếm cả cache hit.
+You can use a decorating parser to count actual parses in test harnesses, placing the counter behind the cache layer. Counting calls to the caching wrapper's parse method only counts cache hits as well.
 
-Không đưa `System.out.println` vào vòng lặp rồi xem thời gian đó là chi phí riêng của biểu thức. Với phép đo vi mô, cần công cụ và cách làm nóng phù hợp; với repository, cần thêm phép đo trên hạ tầng store thật.
+Do not put `System.out.println` inside a loop and treat that timing as expression cost alone. For microbenchmarks, use proper tooling and warm-up; for repositories, measure against real store infrastructure as well.
 
-### 10.3. Kiểm tra tính đúng song song với hiệu năng
+### 10.3. Verify correctness alongside performance
 
-Một tập kiểm tra hữu ích cho ví dụ định tuyến gồm:
+A useful test suite for the routing example includes:
 
-1. Cùng biểu thức, hai tenant khác nhau cho kết quả khác nhau.
-2. Cùng tenant, cấu hình đã được cập nhật theo cơ chế được hỗ trợ cho kết quả mong đợi.
-3. Hai lượt thực thi đồng thời không dùng lẫn biến của nhau.
-4. Property bắt buộc bị thiếu vẫn báo lỗi theo hợp đồng.
-5. Khi cache bị eviction, kết quả vẫn đúng dù phải parse lại.
-6. Lời gọi phương thức trong biểu thức không bị giả định chỉ chạy một lần nếu framework cần đánh giá lại.
+1. Same expression, two different tenants produce different results.
+2. Same tenant, configuration updated via a supported mechanism produces the expected result.
+3. Two concurrent executions do not leak variables into each other.
+4. Missing required properties still fail according to contract.
+5. After cache eviction, results remain accurate despite re-parsing.
+6. Method calls inside expressions are not assumed to run only once if the framework needs to re-evaluate.
 
-Các phép kiểm tra này chứng minh vòng đời và phạm vi dữ liệu. Một con số thời gian nhỏ hơn không thể thay thế chúng.
+These checks prove lifecycle and data scope contracts. Faster execution time cannot replace them.
 
-## 11. Bài thực hành
+## 11. Practice exercise
 
-Bắt đầu với `OrderTargetResolver` ở mục 5:
+Start with `OrderTargetResolver` in section 5:
 
-1. Giữ một instance resolver và gọi nhiều lần với các tenant khác nhau.
-2. Ghi nhận số lần constructor parse và số lần `resolve` evaluate.
-3. So sánh với một biến thể tạo lại resolver cho từng lần gọi.
-4. Thay property source tường minh rồi giải thích vì sao đối tượng biểu thức không cần parse lại trong ví dụ.
-5. Thử một tập nhỏ biểu thức cố định và một tập lớn chuỗi khai báo khác nhau để quan sát hành vi cache có giới hạn.
-6. Thêm một phương thức tính toán được biểu thức gọi, đếm số lần gọi đó và xác minh cache parse không tự loại bỏ nó.
-7. Chọn một điểm tích hợp thật của store đang học, xác định thời điểm đánh giá bằng tài liệu và bằng phép quan sát thực tế.
+1. Keep a single resolver instance and call it multiple times with different tenants.
+2. Record how many times the constructor parses and how many times `resolve` evaluates.
+3. Compare against a variant that recreates the resolver on every call.
+4. Explicitly replace the property source, then explain why the expression object does not need re-parsing in the example.
+5. Test a small fixed set of expressions and a large set of distinct declaration strings to observe bounded cache behavior.
+6. Add a computation method invoked by the expression, count its invocations, and verify that parse caching does not eliminate those calls.
+7. Pick a real integration point in the store you are studying, determine evaluation timing from documentation, and verify it through actual observation.
 
-Bài thực hành đạt yêu cầu khi bạn chỉ rõ **đối tượng được cache**, **dữ liệu của context**, **thời điểm đánh giá** và **chi phí thực sự được giảm**, đồng thời chứng minh kết quả vẫn đúng cho các lần gọi khác nhau.
+The exercise is complete when you can clearly identify **what is cached**, **what context data is used**, **when evaluation occurs**, and **which cost is actually reduced**, while proving results remain accurate across different calls.

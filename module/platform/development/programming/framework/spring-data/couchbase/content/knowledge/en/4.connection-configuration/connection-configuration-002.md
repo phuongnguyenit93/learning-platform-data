@@ -1,25 +1,25 @@
-# Khai báo chuỗi kết nối, thông tin xác thực và bucket
+# Declaring Connection String, Credentials, and Bucket
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goals and Context
 
-Trong **Spring Data Couchbase**, cấu hình truy cập dữ liệu bắt đầu từ ba câu hỏi: ứng dụng sẽ kết nối tới **cluster nào**, dùng **danh tính nào**, và đọc/ghi dữ liệu trong **bucket nào**. Ba câu hỏi tương ứng với connection string, thông tin xác thực và bucket mặc định. Nếu chỉ một giá trị sai, tầng document mapping, `CouchbaseRepository` hoặc `CouchbaseTemplate` có thể khởi tạo không thành công hoặc thất bại khi thực hiện thao tác đầu tiên.
+In **Spring Data Couchbase**, configuring data access starts with three questions: **which cluster** the application connects to, **which identity** it uses, and **which bucket** it reads/writes data in. These three questions correspond to the connection string, credentials, and default bucket. If even one value is wrong, the document mapping layer, `CouchbaseRepository`, or `CouchbaseTemplate` may fail to initialize or fail on the first operation.
 
-Bài học thuộc chương **Cấu hình kết nối** của module `SPRING_DATA_COUCHBASE`. Sau khi học, bạn có thể:
+This lesson belongs to the **Connection Configuration** chapter of the `SPRING_DATA_COUCHBASE` module. After studying it, you can:
 
-- Cấu hình `spring.couchbase.connection-string`, `spring.couchbase.username`, `spring.couchbase.password` và `spring.data.couchbase.bucket-name`.
-- Phân biệt cluster, bucket, scope, collection; hiểu Couchbase SDK sử dụng connection string như thế nào.
-- Chọn giao thức cho môi trường nội bộ hoặc kết nối TLS; tránh nhúng mật khẩu vào mã nguồn.
-- Tách cấu hình local/production bằng biến môi trường hoặc Spring profiles.
-- Kiểm tra quyền truy cập và khoanh vùng lỗi DNS, xác thực, bucket, collection, chỉ mục SQL++.
+- Configure `spring.couchbase.connection-string`, `spring.couchbase.username`, `spring.couchbase.password`, and `spring.data.couchbase.bucket-name`.
+- Distinguish cluster, bucket, scope, and collection; understand how the Couchbase SDK uses the connection string.
+- Choose the right protocol for local environments or TLS connections; avoid embedding passwords in source code.
+- Separate local/production configuration using environment variables or Spring profiles.
+- Verify access permissions and isolate DNS, authentication, bucket, collection, and SQL++ index errors.
 
-Các ví dụ sử dụng **Spring Boot 3.x** với starter Spring Data Couchbase và phiên bản Couchbase Java SDK do Spring Boot quản lý. Với hệ sinh thái khác phiên bản, xác nhận lại tên thuộc tính trong configuration metadata của phiên bản đang triển khai.
+The examples use **Spring Boot 3.x** with the Spring Data Couchbase starter and the Couchbase Java SDK version managed by Spring Boot. For another ecosystem version, verify the property names in the configuration metadata of the deployed version.
 
-## 2. Hiểu đúng ba lớp cấu hình
+## 2. Understanding the Three Configuration Layers
 
-Giả sử một ứng dụng quản lý đơn hàng có cấu trúc dữ liệu:
+Suppose an order management application has the following data structure:
 
 ~~~text
-Couchbase Cluster (các node và dịch vụ)
+Couchbase Cluster (nodes and services)
 └── Bucket: sales
     ├── Scope: commerce
     │   ├── Collection: orders
@@ -28,19 +28,19 @@ Couchbase Cluster (các node và dịch vụ)
         └── Collection: _default
 ~~~
 
-Ba tham số kết nối cơ bản không cùng vai trò:
+The three basic connection parameters do not share the same role:
 
-| Giá trị | Ví dụ | Vai trò |
+| Value | Example | Role |
 | --- | --- | --- |
-| Connection string | `couchbase://127.0.0.1` | Điểm bắt đầu để SDK tìm và kết nối các node/dịch vụ thuộc cluster |
-| Username và password | `sales_app` / secret runtime | Xác thực danh tính và quyết định những thao tác được phép qua RBAC |
-| Bucket | `sales` | Không gian dữ liệu mặc định mà Spring Data Couchbase truy cập |
+| Connection string | `couchbase://127.0.0.1` | Starting point for the SDK to discover and connect to nodes/services belonging to the cluster |
+| Username and password | `sales_app` / runtime secret | Authenticates identity and determines permitted operations via RBAC |
+| Bucket | `sales` | Default data space accessed by Spring Data Couchbase |
 
-**Bucket khác scope và collection.** Bucket được chọn qua property của Spring Data. Scope và collection có thể được định danh bởi mapping entity, chẳng hạn `@Scope("commerce")` và `@Collection("orders")`. Nếu entity không chỉ định hai giá trị này, cần hiểu rõ quy tắc mặc định trước khi thao tác để tránh ghi vào `_default._default`.
+**A bucket is distinct from a scope and a collection.** The bucket is selected via a Spring Data property. Scope and collection can be specified by entity mapping, such as `@Scope("commerce")` and `@Collection("orders")`. If an entity does not specify these two values, understand the default rules clearly before performing operations to avoid writing into `_default._default`.
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Spring Boot"] --> B["Connection string<br/>Cluster bootstrap"]
+    A["Spring Boot Application"] --> B["Connection string<br/>Cluster bootstrap"]
     A --> C["Username / password<br/>Authentication"]
     A --> D["Bucket: sales<br/>Spring Data"]
     B --> E["Couchbase Cluster"]
@@ -50,11 +50,11 @@ flowchart LR
     E --> F
 ~~~
 
-**Không đặt tên bucket vào phần path của connection string** theo thói quen từ một số cơ sở dữ liệu quan hệ. Với Spring Data Couchbase, connection string chỉ phục vụ bootstrap cluster; bucket mặc định có thuộc tính riêng.
+**Do not place the bucket name in the path of the connection string** out of habit from some relational databases. In Spring Data Couchbase, the connection string only serves cluster bootstrap; the default bucket has its own property.
 
-## 3. Các thuộc tính chuẩn của Spring Boot
+## 3. Standard Spring Boot Properties
 
-Để Spring Boot tự cấu hình `Cluster`, mapping, template và repository, cần starter Couchbase có trên classpath:
+For Spring Boot to auto-configure `Cluster`, mapping, templates, and repositories, the Couchbase starter must be on the classpath:
 
 ~~~xml
 <dependency>
@@ -63,9 +63,9 @@ flowchart LR
 </dependency>
 ~~~
 
-Với mô hình truy cập reactive, có thể dùng `spring-boot-starter-data-couchbase-reactive`. Cả hai mô hình dùng cùng các nhóm thuộc tính kết nối cốt lõi.
+For the reactive access model, you can use `spring-boot-starter-data-couchbase-reactive`. Both models use the same core connection property groups.
 
-Ví dụ `src/main/resources/application.yml`:
+Example `src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -80,70 +80,70 @@ spring:
       bucket-name: "${COUCHBASE_BUCKET:sales}"
 ~~~
 
-| Property | Có bắt buộc trong ví dụ? | Công dụng |
+| Property | Required in Example? | Purpose |
 | --- | --- | --- |
-| `spring.couchbase.connection-string` | Có, có thể dùng giá trị mặc định local | Địa chỉ bootstrap cluster Couchbase |
-| `spring.couchbase.username` | Có | Username của user Couchbase |
-| `spring.couchbase.password` | Có | Mật khẩu, lấy từ nguồn secret |
-| `spring.data.couchbase.bucket-name` | Có, có thể dùng giá trị mặc định local | Bucket mà Spring Data sử dụng mặc định |
+| `spring.couchbase.connection-string` | Yes, can use a local default | Couchbase cluster bootstrap address |
+| `spring.couchbase.username` | Yes | Couchbase user's username |
+| `spring.couchbase.password` | Yes | Password, retrieved from a secret source |
+| `spring.data.couchbase.bucket-name` | Yes, can use a local default | Bucket used by default by Spring Data |
 
-**Cách đọc placeholder:** biểu thức `${COUCHBASE_CONNECTION_STRING:couchbase://127.0.0.1}` lấy biến môi trường `COUCHBASE_CONNECTION_STRING`; nếu không có, dùng giá trị local sau dấu `:`. Biểu thức `${COUCHBASE_USERNAME}` không có fallback: thiếu biến này là lỗi cấu hình cần xử lý, thay vì dùng tài khoản mặc định thiếu an toàn.
+**How to read placeholders:** the expression `${COUCHBASE_CONNECTION_STRING:couchbase://127.0.0.1}` reads the `COUCHBASE_CONNECTION_STRING` environment variable; if absent, it uses the local value after `:`. The expression `${COUCHBASE_USERNAME}` has no fallback: missing this variable is a configuration error to fix rather than using an insecure default account.
 
-Ở ví dụ trên, bốn tên `COUCHBASE_*` là **quy ước biến môi trường do ứng dụng chọn**, không phải tên property cố định của Spring Boot. Spring Boot thay placeholder tại runtime.
+In the example above, the four `COUCHBASE_*` names are **environment variable conventions chosen by the application**, not fixed Spring Boot property names. Spring Boot substitutes placeholders at runtime.
 
-Có một cách tương đương nếu muốn cấu hình hoàn toàn bằng biến môi trường chuẩn của Spring Boot mà không dùng placeholder trong YAML:
+There is an equivalent approach if you want to configure everything purely with standard Spring Boot environment variables without YAML placeholders:
 
 ~~~text
 SPRING_COUCHBASE_CONNECTION_STRING=couchbase://127.0.0.1
-SPRING_COUCHBASE_USERNAME=<tên tài khoản>
-SPRING_COUCHBASE_PASSWORD=<lấy từ secret manager>
+SPRING_COUCHBASE_USERNAME=<account name>
+SPRING_COUCHBASE_PASSWORD=<retrieved from secret manager>
 SPRING_DATA_COUCHBASE_BUCKET_NAME=sales
 ~~~
 
-Cơ chế *relaxed binding* ánh xạ các tên viết hoa bằng dấu gạch dưới thành các property tương ứng. Với cách này, không bắt buộc khai báo lại cả bốn giá trị trong `application.yml`. Chọn một quy ước nhất quán trong dự án để giảm nhầm lẫn giữa các nguồn cấu hình.
+*Relaxed binding* maps uppercase underscore-separated names to the corresponding properties. With this approach, it is not mandatory to re-declare all four values in `application.yml`. Choose one consistent convention in your project to reduce confusion across configuration sources.
 
-## 4. Khai báo connection string
+## 4. Declaring the Connection String
 
-### 4.1. Connection string là địa chỉ bootstrap
+### 4.1. The Connection String Is a Bootstrap Address
 
-Couchbase Java SDK dùng connection string để liên hệ một hoặc nhiều seed node, lấy thông tin topology rồi mở kết nối tới các dịch vụ cần thiết như Key-Value hoặc Query. Nó **không phải** URL của giao diện quản trị Couchbase và cũng không bảo đảm toàn bộ đường đi mạng đã sẵn sàng chỉ vì một hostname phản hồi.
+The Couchbase Java SDK uses the connection string to contact one or more seed nodes, fetch topology information, and then open connections to required services such as Key-Value or Query. It is **not** the URL of the Couchbase Admin UI and does not guarantee that the entire network path is ready just because one hostname responds.
 
-Một số dạng minh họa:
+Illustrative forms:
 
 ~~~text
-# Couchbase Server chạy ở máy local (không TLS)
+# Couchbase Server running locally (no TLS)
 couchbase://127.0.0.1
 
-# Nhiều seed node trong mạng nội bộ
+# Multiple seed nodes in an internal network
 couchbase://cb-node-1.internal,cb-node-2.internal
 
-# Cluster yêu cầu TLS
+# Cluster requiring TLS
 couchbases://cb.example.internal
 ~~~
 
-| Prefix | Ý nghĩa | Khi sử dụng |
+| Prefix | Meaning | When to Use |
 | --- | --- | --- |
-| `couchbase://` | Bootstrap theo giao thức Couchbase không bật TLS ở URL | Môi trường local hoặc mạng tự quản lý phù hợp chính sách bảo mật |
-| `couchbases://` | Bootstrap qua TLS | Môi trường cloud/managed cluster hoặc kết nối yêu cầu mã hóa |
+| `couchbase://` | Bootstrap via Couchbase protocol without TLS in the URL | Local environments or self-managed networks compliant with security policy |
+| `couchbases://` | Bootstrap over TLS | Cloud/managed clusters or connections requiring encryption |
 
-Tên miền trong ví dụ là giả định. Đối với Couchbase Capella hoặc một cluster quản lý, lấy chính xác chuỗi kết nối được nhà cung cấp cấp phát; đồng thời cấu hình các điều kiện mạng và tin cậy chứng chỉ tương ứng.
+The domain names in the examples are hypothetical. For Couchbase Capella or a managed cluster, obtain the exact connection string provided by the vendor, and configure the corresponding network conditions and certificate trust.
 
-**Vì sao có thể kết nối một seed node nhưng vẫn timeout?** SDK có thể nhận topology chứa địa chỉ các node khác. Khi cluster nằm sau NAT, Docker, proxy hoặc mạng private/public tách biệt, các địa chỉ được quảng bá có thể không truy cập được từ nơi chạy ứng dụng. Cần kiểm tra cấu hình alternate addresses, DNS và đường mạng của cả các dịch vụ mà ứng dụng thực sự dùng, thay vì chỉ thử giao diện web.
+**Why can connecting to one seed node still time out?** The SDK may receive a topology containing addresses of other nodes. When the cluster sits behind NAT, Docker, a proxy, or split private/public networks, advertised addresses might be unreachable from where the application runs. You need to inspect alternate addresses, DNS, and network paths for all services the application actually uses, rather than only testing the web UI.
 
-### 4.2. TLS, hostname và chứng chỉ
+### 4.2. TLS, Hostname, and Certificates
 
-Với `couchbases://`, kết nối cần xác thực chứng chỉ máy chủ theo cấu hình trust của JVM/SDK và môi trường triển khai. Một kết nối được bảo vệ đúng cần đồng thời thỏa mãn:
+With `couchbases://`, the connection needs to validate the server certificate according to the trust configuration of the JVM/SDK and deployment environment. A properly secured connection must simultaneously satisfy:
 
-1. Endpoint mà ứng dụng dùng phân giải được và được phép kết nối qua mạng.
-2. Chứng chỉ máy chủ hợp lệ đối với hostname được sử dụng.
-3. Chuỗi CA/certificates được client tin cậy.
-4. Tài khoản Couchbase có quyền truy cập các tài nguyên dự định dùng.
+1. The endpoint used by the application resolves and is permitted over the network.
+2. The server certificate is valid for the hostname being used.
+3. The CA/certificate chain is trusted by the client.
+4. The Couchbase account has permission to access the intended resources.
 
-Không chuyển sang `couchbase://` hoặc tắt xác minh chứng chỉ chỉ để vượt qua lỗi TLS trong production. Cách khai báo chứng chỉ/trust store có thể khác nhau theo bản Spring Boot và SDK; áp dụng đúng hướng dẫn của phiên bản đang chạy.
+Do not switch to `couchbase://` or disable certificate verification just to bypass TLS errors in production. How certificates/trust stores are configured can vary by Spring Boot and SDK version; apply the exact instructions for the version in use.
 
-## 5. Username, password và phân quyền
+## 5. Username, Password, and Authorization
 
-Couchbase thường dùng xác thực theo danh tính user và phân quyền dựa trên vai trò (RBAC). Trong Spring Boot, username/password được khai báo **tách** khỏi connection string:
+Couchbase typically uses user-identity authentication and role-based access control (RBAC). In Spring Boot, username/password are declared **separately** from the connection string:
 
 ~~~yaml
 spring:
@@ -156,33 +156,33 @@ spring:
       bucket-name: "${COUCHBASE_BUCKET}"
 ~~~
 
-**Không** ghép username và password vào connection string rồi kỳ vọng Spring Boot tự tách; cách đó cũng làm lộ secret khi URL xuất hiện trong log, trace hoặc bản chụp cấu hình.
+**Do not** embed username and password inside the connection string expecting Spring Boot to parse them out; doing so also risks exposing secrets when URLs appear in logs, traces, or configuration snapshots.
 
-Thiết kế quyền theo nhu cầu thực tế:
+Design permissions according to actual needs:
 
-| Chức năng ứng dụng | Quyền cần xem xét |
+| Application Function | Permissions to Consider |
 | --- | --- |
-| `findById` theo document ID | Quyền đọc KV trên collection đích |
-| `save`, `deleteById` | Quyền ghi/xóa KV phù hợp |
-| Repository query theo thuộc tính, SQL++ | Quyền chạy truy vấn trên keyspace được truy cập và index thích hợp |
-| Tạo index, thay đổi scope/collection | Quyền quản trị riêng; thường dành cho tài khoản migration/DBA |
+| `findById` by document ID | KV read permission on the target collection |
+| `save`, `deleteById` | Appropriate KV write/delete permissions |
+| Property-based repository queries, SQL++ | Query execution permissions on the accessed keyspace and appropriate indexes |
+| Creating indexes, modifying scopes/collections | Separate administrative permissions; typically reserved for migration/DBA accounts |
 
-Quyền đọc/ghi document không đồng nghĩa với quyền tạo index hoặc quản trị bucket. Nên tạo **tài khoản ứng dụng với quyền tối thiểu** trên những bucket/scope/collection cần thiết, đồng thời dùng tài khoản quản trị khác cho bước provision hạ tầng.
+Read/write document permissions do not imply permission to create indexes or administer buckets. Create an **application account with least-privilege permissions** on the needed buckets/scopes/collections, and use a separate administrative account for infrastructure provisioning steps.
 
-### 5.1. Quản lý secret
+### 5.1. Secret Management
 
-- Ở local, truyền biến môi trường qua cấu hình chạy của IDE, terminal hoặc công cụ phát triển; không commit password thật.
-- Ở production, ưu tiên secret manager hoặc cơ chế inject secrets của môi trường chạy (ví dụ Kubernetes Secret tích hợp hệ thống quản lý bí mật).
-- Không in `spring.couchbase.password` ra log, endpoint chẩn đoán, báo cáo lỗi hoặc output build.
-- Khi xoay vòng password, triển khai lại hoặc làm mới cấu hình của instance theo cơ chế vận hành; kiểm tra các kết nối hiện có và quyền của tài khoản mới.
+- Locally, pass environment variables via your IDE run configuration, terminal, or development tools; never commit real passwords.
+- In production, prefer a secret manager or the runtime environment's secret-injection mechanism (for example, Kubernetes Secrets integrated with a secret management system).
+- Do not print `spring.couchbase.password` to logs, diagnostic endpoints, error reports, or build output.
+- When rotating passwords, redeploy or refresh instance configuration per operational procedures; verify existing connections and permissions of the new account.
 
-Một file `application.yml` được commit với placeholder không chứa secret. Tuy nhiên, bản thân biến môi trường và secret mount cũng cần được kiểm soát quyền truy cập; không đưa chúng vào báo cáo hỗ trợ kỹ thuật hoặc ảnh chụp màn hình.
+An `application.yml` committed with placeholders contains no secrets. However, environment variables and secret mounts themselves must also have access controls; do not include them in technical support reports or screenshots.
 
-## 6. Chọn bucket mặc định
+## 6. Selecting the Default Bucket
 
-### 6.1. Bucket phải tồn tại trước
+### 6.1. The Bucket Must Already Exist
 
-Thuộc tính:
+The property:
 
 ~~~yaml
 spring:
@@ -191,18 +191,18 @@ spring:
       bucket-name: sales
 ~~~
 
-chỉ **chọn** bucket có tên `sales`. Nó không yêu cầu Couchbase Server tự tạo bucket. Trước khi chạy ứng dụng cần bảo đảm:
+only **selects** the bucket named `sales`. It does not instruct Couchbase Server to create the bucket automatically. Before running the application, ensure:
 
-- Bucket `sales` đã được tạo trên đúng cluster.
-- Tài khoản sử dụng có quyền truy cập bucket và những collection cần dùng.
-- Dung lượng, persistence và các chính sách vận hành của bucket đã được thiết lập bởi người quản trị.
-- Scope/collection mà entity trỏ tới cũng đã tồn tại nếu không dùng vùng mặc định.
+- The `sales` bucket has already been created on the target cluster.
+- The account in use has permissions to access the bucket and the required collections.
+- Capacity, persistence, and operational policies of the bucket have been configured by an administrator.
+- The scope/collection targeted by entities also exists if not using the default area.
 
-**Bucket sai tên** có thể biểu hiện khác nhau tùy thời điểm SDK thực hiện I/O. Startup không báo lỗi không đồng nghĩa ứng dụng đã đọc/ghi thành công; cần có kiểm thử thực tế.
+A **wrong bucket name** can manifest differently depending on when the SDK performs I/O. Startup without errors does not guarantee the application can read/write successfully; actual verification is required.
 
-### 6.2. Bucket, scope và collection trong entity
+### 6.2. Bucket, Scope, and Collection in an Entity
 
-Ví dụ bucket `sales` chứa scope `commerce` và collection `orders`. Cấu hình `bucket-name: sales` đi cùng entity:
+For example, bucket `sales` contains scope `commerce` and collection `orders`. The configuration `bucket-name: sales` pairs with the entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -236,7 +236,7 @@ public class OrderDocument {
 }
 ~~~
 
-Repository truy cập entity:
+Repository accessing the entity:
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -246,7 +246,7 @@ public interface OrderRepository
 }
 ~~~
 
-Khi gọi `repository.save(new OrderDocument("order::1001", "customer::42"))`, mapping dự định ghi vào keyspace:
+When calling `repository.save(new OrderDocument("order::1001", "customer::42"))`, the mapping intends to write to the keyspace:
 
 ~~~text
 bucket = sales
@@ -255,13 +255,13 @@ collection = orders
 document key = order::1001
 ~~~
 
-`@Id` biểu diễn document key, **không** phải một cột khóa chính quan hệ. Ghi/đọc theo ID thông qua KV thường không đòi hỏi secondary index. Ngược lại, các query theo thuộc tính (ví dụ tìm theo `customerId`) thường sử dụng SQL++ và cần Query service, quyền tương ứng và index trên collection chính xác.
+`@Id` represents the document key, **not** a relational primary key column. Reading/writing by ID via KV generally does not require a secondary index. Conversely, queries by attribute (such as searching by `customerId`) typically use SQL++ and require the Query service, corresponding permissions, and an index on the exact collection.
 
-Nếu một ứng dụng cần truy cập nhiều bucket, property `spring.data.couchbase.bucket-name` vẫn chỉ là **bucket mặc định**. Các tình huống nhiều bucket yêu cầu cấu hình client factory/template hoặc chiến lược truy cập thích hợp theo thiết kế dự án; không thể thay bucket bằng cách đổi `@Collection`.
+If an application needs to access multiple buckets, `spring.data.couchbase.bucket-name` remains only the **default bucket**. Multi-bucket scenarios require configuring client factories/templates or an appropriate access strategy per project design; you cannot switch buckets by changing `@Collection`.
 
-## 7. Tách cấu hình local và production
+## 7. Separating Local and Production Configuration
 
-Một cách dễ kiểm soát là giữ phần cấu hình chung trong `application.yml`, sau đó đặt khác biệt không nhạy cảm vào profile.
+A controllable approach is to keep shared configuration in `application.yml`, then put non-sensitive differences into profiles.
 
 `application.yml`:
 
@@ -296,30 +296,30 @@ spring:
       bucket-name: "${COUCHBASE_PROD_BUCKET}"
 ~~~
 
-Ứng dụng chọn profile bằng `spring.profiles.active` hoặc biến `SPRING_PROFILES_ACTIVE` do môi trường cung cấp. Cấu hình trên chỉ là ví dụ: cả local và production vẫn phải cung cấp `COUCHBASE_USERNAME` và `COUCHBASE_PASSWORD`; production cần thêm connection string và bucket tương ứng.
+The application selects the profile via `spring.profiles.active` or the `SPRING_PROFILES_ACTIVE` environment variable provided by the environment. The configuration above is only an example: both local and production still must supply `COUCHBASE_USERNAME` and `COUCHBASE_PASSWORD`; production also requires the corresponding connection string and bucket.
 
-**Lưu ý về thứ tự ưu tiên:** các nguồn cấu hình Spring Boot có thứ tự ưu tiên khác nhau; biến môi trường có thể ghi đè giá trị được định nghĩa trong file YAML. Khi kiểm tra một cấu hình có vẻ “không ăn”, xác định profile đang active và nguồn cuối cùng của property, thay vì sửa nhiều file theo phỏng đoán. Không dump toàn bộ environment trong log vì có thể làm lộ password.
+**Note on precedence:** Spring Boot configuration sources have a defined order of precedence; environment variables can override values defined in YAML files. When troubleshooting a setting that appears "not to take effect", identify the active profile and the final source of the property rather than editing multiple files by guesswork. Do not dump the entire environment into logs, as that could expose passwords.
 
-## 8. Kết nối cluster chưa đồng nghĩa truy cập bucket thành công
+## 8. Connecting to the Cluster Does Not Guarantee Bucket Access Succeeds
 
-Cấu hình có thể được parse và bean được tạo, nhưng I/O đầu tiên vẫn thất bại nếu network, credentials, bucket hay quyền bị sai. Việc xác minh nên tách thành các lớp:
+Configuration can be parsed and beans created, yet the first I/O can still fail if the network, credentials, bucket, or permissions are wrong. Verification should be separated into layers:
 
 ~~~mermaid
 flowchart TD
-    A["Đọc cấu hình & khởi tạo bean"] --> B{"Bootstrap cluster?"}
-    B -- "Không" --> C["Kiểm tra DNS, seed node, TLS, network"]
-    B -- "Có" --> D{"Xác thực?"}
-    D -- "Không" --> E["Kiểm tra username, password, secret"]
-    D -- "Có" --> F{"Mở bucket & thực hiện KV?"}
-    F -- "Không" --> G["Kiểm tra bucket, RBAC, scope, collection"]
-    F -- "Có" --> H{"Chạy truy vấn SQL++?"}
-    H -- "Không" --> I["Kiểm tra Query service, index, quyền"]
-    H -- "Có" --> J["Cấu hình truy cập đã được kiểm chứng"]
+    A["Read config & initialize beans"] --> B{"Cluster bootstrap?"}
+    B -- "No" --> C["Check DNS, seed nodes, TLS, network"]
+    B -- "Yes" --> D{"Authenticated?"}
+    D -- "No" --> E["Check username, password, secrets"]
+    D -- "Yes" --> F{"Open bucket & perform KV?"}
+    F -- "No" --> G["Check bucket, RBAC, scope, collection"]
+    F -- "Yes" --> H{"Run SQL++ query?"}
+    H -- "No" --> I["Check Query service, index, permissions"]
+    H -- "Yes" --> J["Access configuration verified"]
 ~~~
 
-### 8.1. Kiểm thử KV tối thiểu
+### 8.1. Minimal KV Verification
 
-Trong dự án nhỏ, có thể kiểm tra repository trên môi trường local bằng một lệnh đọc ID không tồn tại. Nếu trả về `Optional.empty()` mà không ném lỗi, ứng dụng đã thực thi được thao tác đọc KV trên collection mà entity ánh xạ.
+In a small project, you can check the repository in a local environment by reading a non-existent ID. If it returns `Optional.empty()` without throwing an exception, the application has successfully executed a KV read on the collection mapped by the entity.
 
 ~~~java
 import org.springframework.boot.ApplicationRunner;
@@ -334,7 +334,7 @@ class LocalCouchbaseProbe {
     @Bean
     ApplicationRunner checkCouchbase(OrderRepository orders) {
         return args -> {
-            // ID cố ý không tồn tại: mong đợi Optional.empty().
+            // Intentionally non-existent ID: expects Optional.empty().
             orders.findById("probe::missing");
             System.out.println("Couchbase KV read completed");
         };
@@ -342,62 +342,61 @@ class LocalCouchbaseProbe {
 }
 ~~~
 
-Đoạn này chỉ là smoke test **dành cho local**, không phải endpoint health production. Lệnh đọc theo ID không cần tự tạo dữ liệu thử và không yêu cầu secondary index. Nếu lệnh ném lỗi, hãy kiểm tra đúng bucket, scope, collection, quyền KV và kết nối tới Data service.
+This snippet is only a **local smoke test**, not a production health endpoint. Reading by ID does not require creating test data and does not require a secondary index. If the call throws an error, verify the bucket, scope, collection, KV permissions, and connectivity to the Data service.
 
-Không dùng `findAll()` làm kiểm thử bootstrap đầu tiên: thao tác đó thường liên quan Query service và index, khiến khó phân biệt lỗi kết nối với lỗi truy vấn.
+Do not use `findAll()` as the initial bootstrap test: that operation typically involves the Query service and indexes, making it harder to separate connection errors from query errors.
 
-### 8.2. Kiểm thử truy vấn sau KV
+### 8.2. Query Verification After KV
 
-Khi KV đã hoạt động, mới tiếp tục xác nhận truy vấn SQL++ và index bằng truy vấn nghiệp vụ thực tế. Ví dụ tìm đơn hàng theo `customerId` cần index trên đúng collection:
+Once KV works, proceed to verify SQL++ queries and indexes with a real business query. For example, finding orders by `customerId` requires an index on the exact collection:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_id
 ON `sales`.`commerce`.`orders`(`customerId`);
 ~~~
 
-Việc tạo index nên nằm trong quy trình migration/hạ tầng có quyền phù hợp, không tự động chạy bằng tài khoản ứng dụng ở mỗi lần startup. Khi cần nhất quán ngay sau ghi đối với kết quả SQL++, đánh giá scan consistency thích hợp; thao tác KV theo ID và truy vấn SQL++ có đặc tính quan sát dữ liệu khác nhau.
+Index creation should belong in a migration/infrastructure workflow with appropriate permissions, not run automatically by the application account on every startup. When read-your-own-writes consistency is needed for SQL++ results, evaluate the appropriate scan consistency; KV operations by ID and SQL++ queries have different data visibility characteristics.
 
-## 9. Bảng chẩn đoán nhanh
+## 9. Quick Troubleshooting Table
 
-| Triệu chứng | Cần kiểm tra trước | Hướng xử lý |
+| Symptom | Check First | Resolution Path |
 | --- | --- | --- |
-| Không phân giải được hostname | `spring.couchbase.connection-string`, DNS | Xác minh domain, endpoint và mạng mà tiến trình sử dụng |
-| Bootstrap timeout | Seed node, topology, địa chỉ các node được quảng bá, port dịch vụ | Đảm bảo SDK tới được tất cả dịch vụ cần dùng |
-| TLS handshake/certificate error | Prefix `couchbases://`, hostname, trust chain | Sửa trust/certificate hoặc endpoint hợp lệ |
-| Authentication failed | `username`, `password`, nguồn secret | Kiểm tra thông tin đăng nhập và thời điểm rotation |
-| Access denied | Quyền RBAC trên bucket/scope/collection | Cấp đúng quyền dữ liệu cho tài khoản ứng dụng |
-| Bucket not found | `spring.data.couchbase.bucket-name` và cluster | Xác minh bucket tồn tại trên cluster đang kết nối |
-| `findById` được nhưng truy vấn repository lỗi | Query service, index, quyền SQL++ | Kiểm tra keyspace, index và quyền truy vấn |
-| Ghi sai collection | `@Scope`, `@Collection`, bucket mặc định | Đối chiếu mapping với thiết kế dữ liệu |
-| Hoạt động local, thất bại trên môi trường khác | Profile active, env override, mạng/TLS | Xác nhận giá trị effective config nhưng che secrets |
+| Cannot resolve hostname | `spring.couchbase.connection-string`, DNS | Verify domain, endpoint, and network used by the process |
+| Bootstrap timeout | Seed nodes, topology, advertised node addresses, service ports | Ensure the SDK can reach all required services |
+| TLS handshake/certificate error | `couchbases://` prefix, hostname, trust chain | Fix trust/certificate or use a valid endpoint |
+| Authentication failed | `username`, `password`, secret source | Check credentials and rotation timing |
+| Access denied | RBAC permissions on bucket/scope/collection | Grant appropriate data permissions to the application account |
+| Bucket not found | `spring.data.couchbase.bucket-name` and cluster | Verify the bucket exists on the connected cluster |
+| `findById` works, repository query fails | Query service, index, SQL++ permissions | Check keyspace, index, and query permissions |
+| Writes to wrong collection | `@Scope`, `@Collection`, default bucket | Compare mapping against data design |
+| Works locally, fails in another environment | Active profile, env overrides, network/TLS | Verify effective config values while masking secrets |
 
-**Nguyên tắc chẩn đoán:** lần lượt xác định **đang chạy với cấu hình nào → kết nối được cluster chưa → xác thực được chưa → thao tác KV trên đúng collection được chưa → truy vấn SQL++ được chưa**. Các lớp này có ranh giới lỗi khác nhau; tránh tăng timeout hoặc thay đổi index khi vấn đề thực tế nằm ở DNS hay password.
+**Diagnostic principle:** determine step by step **which configuration is running → whether the cluster can be reached → whether authentication succeeds → whether KV operations work on the right collection → whether SQL++ queries work**. These layers have distinct failure boundaries; avoid increasing timeouts or changing indexes when the real issue lies in DNS or passwords.
 
-## 10. Tình huống thực hành: thay đổi môi trường triển khai
+## 10. Practice Scenario: Changing Deployment Environments
 
-Nhóm phát triển đã chạy thành công ứng dụng trên laptop với:
+A development team has successfully run the application on a laptop with:
 
 ~~~text
 connection string = couchbase://127.0.0.1
 bucket = sales_local
 ~~~
 
-Khi triển khai lên cluster có TLS, nhóm phải khai báo kết nối và quyền của môi trường mới; nếu vẫn dùng giá trị fallback local, tiến trình sẽ cố kết nối về chính máy/container đang chạy.
+When deploying to a cluster with TLS, the team must declare the new environment's connection details and permissions; if local fallback values are still used, the process will try to connect to the host/container it is running on.
 
-Quy trình thực hành:
+Practice workflow:
 
-1. Chuẩn bị một bucket `sales_prod`, scope `commerce`, collection `orders` trên cluster mục tiêu; cấp quyền cần thiết cho `sales_app_prod`.
-2. Cấp `COUCHBASE_PROD_CONNECTION_STRING` với endpoint `couchbases://...` và `COUCHBASE_PROD_BUCKET=sales_prod`; cung cấp username/password qua secret manager.
-3. Chọn profile `prod` và xác nhận runtime dùng đúng property sources.
-4. Kiểm tra DNS, TLS và đường mạng từ máy/container chạy ứng dụng tới cluster mục tiêu.
-5. Thực hiện phép đọc KV theo một ID thử nghiệm trên collection đích, rồi kiểm chứng truy vấn theo `customerId` sau khi index đã sẵn sàng.
-6. Xác nhận application logs không chứa password và tài khoản ứng dụng không cần quyền tạo bucket hay index.
+1. Prepare a `sales_prod` bucket, `commerce` scope, and `orders` collection on the target cluster; grant necessary permissions to `sales_app_prod`.
+2. Supply `COUCHBASE_PROD_CONNECTION_STRING` with a `couchbases://...` endpoint and `COUCHBASE_PROD_BUCKET=sales_prod`; supply username/password via a secret manager.
+3. Select the `prod` profile and verify that runtime uses the intended property sources.
+4. Check DNS, TLS, and network paths from the host/container running the application to the target cluster.
+5. Perform a KV read by a test ID on the target collection, then verify querying by `customerId` once the index is ready.
+6. Confirm that application logs contain no passwords and the application account does not need permissions to create buckets or indexes.
 
-**Tiêu chí hoàn thành:** kết nối đúng cluster, xác thực bằng user ứng dụng, đọc/ghi đúng bucket/scope/collection, truy vấn hoạt động với index phù hợp và toàn bộ credentials được truyền an toàn theo từng môi trường.
+**Completion criteria:** connects to the right cluster, authenticates as the application user, reads/writes to the right bucket/scope/collection, queries work with an appropriate index, and all credentials are passed securely per environment.
 
-## 11. Tổng kết kiến thức
+## 11. Knowledge Summary
 
-Trong Spring Data Couchbase, `spring.couchbase.connection-string` mô tả **cluster cần kết nối**, `spring.couchbase.username/password` cung cấp **danh tính để xác thực**, còn `spring.data.couchbase.bucket-name` quyết định **bucket mặc định**. Scope và collection thuộc tầng mapping hoặc cấu hình truy cập cụ thể. Spring Boot starter giúp tự tạo những bean cần thiết, nhưng không tạo bucket hay cấp quyền phía Couchbase.
+In Spring Data Couchbase, `spring.couchbase.connection-string` describes **the cluster to connect to**, `spring.couchbase.username/password` provides **the identity for authentication**, and `spring.data.couchbase.bucket-name` determines **the default bucket**. Scope and collection belong to the mapping layer or specific access configuration. The Spring Boot starter creates the necessary beans automatically, but does not create buckets or grant permissions on the Couchbase side.
 
-Thiết kế cấu hình tốt cần đi cùng thực hành vận hành: secret tách khỏi mã nguồn, TLS và kết nối mạng đúng môi trường, RBAC ở phạm vi tối thiểu, profile rõ ràng và smoke test KV trước khi kiểm tra các truy vấn SQL++. Đây là nền tảng để đi tiếp tới document mapping, repository, `CouchbaseTemplate`, index, TTL, CAS, giao dịch và lựa chọn API reactive mà không nhầm lỗi cấu hình với lỗi logic dữ liệu.
-
+Good configuration design goes hand in hand with operational practices: keeping secrets out of source code, environment-appropriate TLS and networking, least-privilege RBAC, clear profiles, and KV smoke tests before testing SQL++ queries. This lays the foundation for moving on to document mapping, repositories, `CouchbaseTemplate`, indexes, TTL, CAS, transactions, and reactive API choices without confusing configuration errors with data logic errors.

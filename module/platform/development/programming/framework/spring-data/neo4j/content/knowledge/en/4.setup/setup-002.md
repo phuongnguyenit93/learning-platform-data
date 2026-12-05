@@ -1,34 +1,34 @@
-# Khai báo spring-boot-starter-data-neo4j và quản lý dependency
+# Declaring spring-boot-starter-data-neo4j and Managing Dependencies
 
-Spring Data Neo4j (SDN) cung cấp mô hình entity, repository và cơ chế ánh xạ giữa Java object với node, relationship trong Neo4j. Trong một ứng dụng Spring Boot, cách khởi đầu thông dụng là khai báo starter có tọa độ:
+Spring Data Neo4j (SDN) provides the entity model, repository abstraction, and mapping mechanism between Java objects and nodes/relationships in Neo4j. In a Spring Boot application, the standard way to get started is to declare the starter with the coordinates:
 
 ~~~text
 org.springframework.boot:spring-boot-starter-data-neo4j
 ~~~
 
-Starter tập hợp các dependency cần thiết để tích hợp Spring Data Neo4j với Spring Boot, bao gồm Spring Data Neo4j và Neo4j Java Driver tương ứng với bộ phiên bản mà Spring Boot quản lý. Nhờ vậy, ứng dụng có thể sử dụng repository và cấu hình tự động của Spring Boot mà không phải tự ghép từng thư viện nền tảng.
+The starter aggregates the dependencies required to integrate Spring Data Neo4j with Spring Boot, including Spring Data Neo4j and Neo4j Java Driver matching the version set managed by Spring Boot. As a result, the application can use repositories and Spring Boot auto-configuration without manually assembling each underlying library.
 
-Bài học này trình bày cách khai báo starter bằng Maven và Gradle, cách để Spring Boot quản lý phiên bản thư viện, và cách kiểm tra dependency sau khi thêm vào dự án.
+This lesson covers how to declare the starter with Maven and Gradle, how to let Spring Boot manage library versions, and how to verify dependencies after adding them to the project.
 
-## 1. Chọn phiên bản Spring Boot trước khi thêm starter
+## 1. Choose the Spring Boot Version Before Adding the Starter
 
-Starter thuộc hệ sinh thái Spring Boot. Phiên bản của nó cần đi cùng phiên bản Spring Boot mà dự án đang sử dụng. Spring Boot cung cấp một bộ phiên bản đã được kiểm thử và quản lý qua Spring Boot dependency management (BOM). BOM này cũng quản lý phiên bản của Spring Data và nhiều thư viện nền tảng khác.
+The starter belongs to the Spring Boot ecosystem. Its version must match the Spring Boot version used by the project. Spring Boot provides a tested and coordinated set of versions via Spring Boot dependency management (BOM). This BOM also manages the versions of Spring Data and many other foundational libraries.
 
-Khi tạo dự án mới, hãy xác định:
+When creating a new project, identify:
 
-- Phiên bản Spring Boot phù hợp với JDK và nền tảng triển khai.
-- Phiên bản Neo4j Server mà ứng dụng sẽ kết nối.
-- Công cụ build mà dự án sử dụng: Maven hay Gradle.
+- The Spring Boot version compatible with your JDK and deployment platform.
+- The Neo4j Server version the application will connect to.
+- The build tool used by the project: Maven or Gradle.
 
-Sau đó chọn phiên bản Spring Boot có hỗ trợ JDK của dự án và kiểm tra ma trận tương thích giữa Neo4j Java Driver với Neo4j Server. Driver thường được quản lý gián tiếp qua BOM của Spring Boot; không nên tự chọn một phiên bản driver khác chỉ vì đó là phiên bản mới nhất.
+Next, select a Spring Boot version that supports your project's JDK and check the compatibility matrix between Neo4j Java Driver and Neo4j Server. The driver is usually managed transitively through the Spring Boot BOM; do not manually pick another driver version just because it is the latest release.
 
-Không trộn các phiên bản Spring Boot, Spring Data Neo4j và Neo4j Java Driver một cách tùy tiện. Việc ghi đè dependency có thể gây lỗi liên kết lúc chạy, ví dụ NoSuchMethodError hoặc NoClassDefFoundError, dù dự án vẫn biên dịch thành công.
+Do not arbitrarily mix Spring Boot, Spring Data Neo4j, and Neo4j Java Driver versions. Overriding dependencies can cause runtime linkage errors such as NoSuchMethodError or NoClassDefFoundError, even if the project compiles cleanly.
 
-## 2. Khai báo dependency với Maven
+## 2. Declaring the Dependency with Maven
 
-### 2.1. Dùng Spring Boot parent
+### 2.1. Using the Spring Boot Parent
 
-Nếu dự án có thể kế thừa từ Spring Boot parent, khai báo parent trong pom.xml. Thay giá trị phiên bản minh họa bằng một phiên bản Spring Boot đã được dự án lựa chọn:
+If the project can inherit from the Spring Boot parent, declare the parent in pom.xml. Replace the placeholder version with the Spring Boot version chosen for your project:
 
 ~~~xml
 <parent>
@@ -46,13 +46,13 @@ Nếu dự án có thể kế thừa từ Spring Boot parent, khai báo parent t
 </dependencies>
 ~~~
 
-Điểm cần chú ý là dependency starter không khai báo thẻ version. Spring Boot parent đã nhập BOM và cung cấp dependency management, vì vậy Maven tự chọn phiên bản phù hợp với bộ phiên bản của Spring Boot đang dùng.
+Notice that the starter dependency does not declare a version tag. The Spring Boot parent already imports the BOM and provides dependency management, so Maven automatically selects the version matching the Spring Boot version in use.
 
-Nếu dự án đã có một parent POM của tổ chức và không thể khai báo thêm parent, không thể đặt hai phần tử parent trong cùng một POM. Khi đó, dùng cách nhập BOM ở phần tiếp theo.
+If the project already has an organizational parent POM and cannot declare another parent, you cannot put two parent elements in the same POM. In that case, use the BOM import approach in the next section.
 
-### 2.2. Nhập Spring Boot BOM khi không dùng Spring Boot parent
+### 2.2. Importing the Spring Boot BOM Without the Spring Boot Parent
 
-Một POM chỉ có thể kế thừa trực tiếp một parent. Với dự án có parent riêng, có thể nhập BOM của Spring Boot trong dependencyManagement. Ví dụ:
+A POM can directly inherit from only one parent. For projects with their own parent, you can import the Spring Boot BOM inside dependencyManagement. For example:
 
 ~~~xml
 <properties>
@@ -79,13 +79,13 @@ Một POM chỉ có thể kế thừa trực tiếp một parent. Với dự án
 </dependencies>
 ~~~
 
-Giá trị 3.x.y là chỗ giữ chỗ trong ví dụ; hãy thay bằng phiên bản Spring Boot thực tế của dự án. BOM được nhập với scope import và type pom. Từ đó, các dependency được BOM quản lý có thể bỏ thẻ version trong phần dependencies.
+The value 3.x.y is a placeholder in the example; replace it with the actual Spring Boot version of your project. The BOM is imported with scope import and type pom. From then on, dependencies managed by the BOM can omit the version tag in the dependencies section.
 
-Nếu dự án cần đóng gói và chạy theo quy ước Spring Boot, có thể cấu hình spring-boot-maven-plugin trong build/plugins. Plugin đóng gói ứng dụng và BOM quản lý phiên bản dependency là hai vai trò liên quan nhưng khác nhau.
+If the project needs to be packaged and run using Spring Boot conventions, you can configure spring-boot-maven-plugin under build/plugins. The application packaging plugin and the BOM for dependency version management serve two related but distinct roles.
 
-### 2.3. Dự án Maven nhiều module
+### 2.3. Multi-Module Maven Projects
 
-Trong dự án nhiều module, nên đặt phiên bản Spring Boot và phần nhập BOM tại POM cha dùng chung. Module cần truy cập Neo4j chỉ khai báo starter:
+In a multi-module project, place the Spring Boot version and BOM import in the shared parent POM. Modules that need Neo4j access only declare the starter:
 
 ~~~xml
 <dependencies>
@@ -96,11 +96,11 @@ Trong dự án nhiều module, nên đặt phiên bản Spring Boot và phần n
 </dependencies>
 ~~~
 
-Cách tổ chức này giúp các module dùng chung một bộ phiên bản, giảm nguy cơ mỗi module kéo vào một phiên bản Spring Data hoặc Neo4j Driver khác nhau.
+This structure ensures all modules share the same version set, reducing the risk of different modules pulling in conflicting Spring Data or Neo4j Driver versions.
 
-## 3. Khai báo dependency với Gradle
+## 3. Declaring the Dependency with Gradle
 
-Gradle có thể dùng Spring Boot plugin cùng BOM của Spring Boot để quản lý dependency. Ví dụ với build.gradle dùng Groovy DSL:
+Gradle can use the Spring Boot plugin together with the Spring Boot BOM to manage dependencies. Example with build.gradle using the Groovy DSL:
 
 ~~~groovy
 plugins {
@@ -114,9 +114,9 @@ dependencies {
 }
 ~~~
 
-Thay cả hai giá trị 3.x.y bằng cùng phiên bản Spring Boot đã chọn. Dòng platform nhập BOM vào cấu hình dependency của Gradle; starter nhờ đó nhận phiên bản được BOM quản lý. Nếu dự án đã có cơ chế dependency management do convention plugin hoặc nền tảng nội bộ cung cấp, hãy kiểm tra cơ chế đó trước khi nhập thêm BOM.
+Replace both 3.x.y values with the same chosen Spring Boot version. The platform line imports the BOM into Gradle's dependency configuration, so the starter receives the version managed by the BOM. If the project already has a dependency management mechanism provided by a convention plugin or internal platform, check that mechanism before importing another BOM.
 
-Với Kotlin DSL trong build.gradle.kts, cú pháp tương ứng là:
+With Kotlin DSL in build.gradle.kts, the corresponding syntax is:
 
 ~~~kotlin
 plugins {
@@ -130,26 +130,26 @@ dependencies {
 }
 ~~~
 
-Có thể khai báo phiên bản BOM trong một biến dùng chung của build logic hoặc version catalog để tránh lặp lại. Điều quan trọng là phiên bản plugin Spring Boot và BOM cần được quản lý nhất quán.
+You can declare the BOM version in a shared variable in build logic or a version catalog to avoid repetition. What matters is keeping the Spring Boot plugin version and the BOM version managed consistently.
 
-## 4. Starter cung cấp những gì?
+## 4. What Does the Starter Provide?
 
-Khi thêm spring-boot-starter-data-neo4j, dự án nhận các thư viện nền tảng cần cho tích hợp SDN. Các thành phần thường gặp gồm:
+When you add spring-boot-starter-data-neo4j, the project receives the foundational libraries needed for SDN integration. Common components include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Spring Data Neo4j | Ánh xạ node và relationship, cung cấp repository abstraction và hỗ trợ truy vấn Cypher |
-| Neo4j Java Driver | Tạo kết nối và trao đổi dữ liệu với Neo4j Server qua giao thức Bolt |
-| Spring Boot auto-configuration | Tự cấu hình các thành phần Neo4j dựa trên dependency và thuộc tính ứng dụng |
-| Spring Boot starter dependencies | Cung cấp các thành phần Spring cần thiết để ứng dụng hoạt động |
+| Spring Data Neo4j | Maps nodes and relationships, provides the repository abstraction, and supports Cypher queries |
+| Neo4j Java Driver | Establishes connections and exchanges data with Neo4j Server over the Bolt protocol |
+| Spring Boot auto-configuration | Auto-configures Neo4j components based on dependencies and application properties |
+| Spring Boot starter dependencies | Provides the core Spring components required for the application to run |
 
-Vì starter đã kéo các dependency nền tảng theo bộ phiên bản tương thích, ứng dụng thông thường không cần khai báo riêng spring-data-neo4j hoặc neo4j-java-driver. Chỉ thêm trực tiếp một thư viện riêng khi có yêu cầu kỹ thuật cụ thể và đã xác minh tính tương thích.
+Because the starter already pulls in foundational dependencies using a compatible version set, applications typically do not need to declare spring-data-neo4j or neo4j-java-driver separately. Only add a specific library directly when there is a concrete technical requirement and compatibility has been verified.
 
-Starter chỉ giải quyết việc đưa thư viện vào classpath và kích hoạt cơ chế cấu hình tự động phù hợp. Nó không tự cài đặt Neo4j Server, không tạo database cho ứng dụng và không thay thế cấu hình địa chỉ kết nối hoặc thông tin xác thực.
+The starter only handles adding libraries to the classpath and enabling the appropriate auto-configuration. It does not install Neo4j Server, create a database for the application, or replace configuring the connection address and credentials.
 
-## 5. Cấu hình kết nối sau khi thêm starter
+## 5. Configuring the Connection After Adding the Starter
 
-Sau khi dependency đã có trong dự án, ứng dụng cần biết địa chỉ Neo4j và cách xác thực. Ví dụ application.yml:
+Once the dependencies are in the project, the application needs to know the Neo4j address and how to authenticate. Example application.yml:
 
 ~~~yaml
 spring:
@@ -160,15 +160,15 @@ spring:
       password: ${NEO4J_PASSWORD}
 ~~~
 
-Địa chỉ bolt://localhost:7687 là ví dụ cho Neo4j đang chạy trên cùng máy và dùng cổng Bolt mặc định. Thay URI theo môi trường thực tế, chẳng hạn máy chủ phát triển, môi trường kiểm thử hoặc dịch vụ Neo4j được quản lý.
+The address bolt://localhost:7687 is an example for Neo4j running on the same machine using the default Bolt port. Adjust the URI for your actual environment, such as a development server, test environment, or managed Neo4j service.
 
-Đặt mật khẩu trong biến môi trường NEO4J_PASSWORD hoặc kho bí mật của môi trường triển khai. Không commit mật khẩu thật vào mã nguồn hay file cấu hình được chia sẻ. Nếu cấu hình xác thực không đúng, dependency vẫn có thể được resolve và ứng dụng vẫn có thể biên dịch, nhưng kết nối sẽ thất bại khi ứng dụng truy cập Neo4j.
+Store the password in the NEO4J_PASSWORD environment variable or your deployment environment's secret store. Never commit real passwords into source code or shared configuration files. If authentication settings are incorrect, dependencies may still resolve and the application may still compile, yet connecting will fail when the application accesses Neo4j.
 
-## 6. Kiểm tra dependency đã được resolve
+## 6. Verifying Resolved Dependencies
 
-Sau khi chỉnh sửa build file, hãy tải dependency và kiểm tra cây dependency.
+After editing the build file, download dependencies and inspect the dependency tree.
 
-Với Maven:
+With Maven:
 
 ~~~bash
 mvn dependency:tree
@@ -176,7 +176,7 @@ mvn dependency:tree -Dincludes=org.springframework.data:spring-data-neo4j,org.ne
 mvn clean test
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -185,29 +185,29 @@ Với Gradle:
 ./gradlew test
 ~~~
 
-Hãy xác nhận starter xuất hiện trong runtime classpath, Spring Data Neo4j và Neo4j Java Driver được resolve về phiên bản dự kiến, đồng thời không có dependency conflict ngoài ý muốn. Trên Windows, có thể dùng mvnw.cmd hoặc gradlew.bat tương ứng với wrapper của dự án.
+Verify that the starter appears on the runtime classpath, that Spring Data Neo4j and Neo4j Java Driver resolve to the expected versions, and that there are no unintended dependency conflicts. On Windows, you can use mvnw.cmd or gradlew.bat corresponding to the project's wrapper.
 
-Kiểm tra dependency tree không chứng minh rằng Neo4j Server có thể truy cập. Sau khi build thành công, cần chạy ứng dụng trong môi trường có Neo4j và xác minh kết nối bằng một thao tác truy cập dữ liệu phù hợp.
+Checking the dependency tree does not prove that Neo4j Server is reachable. After a successful build, run the application in an environment with Neo4j and verify the connection with an appropriate data access operation.
 
-## 7. Các lỗi khai báo thường gặp
+## 7. Common Declaration Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Maven báo thiếu version cho starter | POM chưa kế thừa Spring Boot parent hoặc chưa nhập BOM | Kiểm tra parent và dependencyManagement |
-| Gradle không resolve được dependency | Sai tọa độ artifact, repository hoặc cấu hình BOM | Kiểm tra group, artifact, phiên bản plugin và repository |
-| Spring Data Neo4j hoặc driver có phiên bản bất ngờ | Có dependency khác ghi đè hoặc nhiều BOM quản lý cùng thư viện | Xem dependency tree và loại bỏ override không cần thiết |
-| Build thành công nhưng ứng dụng không kết nối được | URI, cổng, thông tin xác thực hoặc trạng thái Neo4j Server chưa đúng | Kiểm tra cấu hình spring.neo4j và khả năng truy cập server |
-| Lỗi NoSuchMethodError hoặc NoClassDefFoundError | Các thư viện Spring Data, Spring Framework hoặc Neo4j Driver không tương thích | Dùng bộ phiên bản do cùng một Spring Boot BOM quản lý, sau đó kiểm tra lại dependency tree |
+| Maven reports missing version for starter | POM does not inherit from Spring Boot parent or has not imported the BOM | Check parent and dependencyManagement |
+| Gradle fails to resolve dependency | Incorrect artifact coordinates, repository, or BOM configuration | Check group, artifact, plugin version, and repositories |
+| Spring Data Neo4j or driver has an unexpected version | Another dependency overrides it or multiple BOMs manage the same library | Inspect the dependency tree and remove unnecessary overrides |
+| Build succeeds but application cannot connect | Incorrect URI, port, credentials, or Neo4j Server state | Check spring.neo4j configuration and server reachability |
+| NoSuchMethodError or NoClassDefFoundError | Incompatible Spring Data, Spring Framework, or Neo4j Driver libraries | Use a version set managed by the same Spring Boot BOM, then re-check the dependency tree |
 
-Tránh thêm đồng thời nhiều phiên bản của cùng thư viện bằng cách khai báo starter rồi lại khai báo một phiên bản Spring Data Neo4j hoặc Neo4j Driver riêng mà không có lý do rõ ràng. Nếu cần ghi đè phiên bản vì một yêu cầu tương thích đã xác định, hãy ghi lại lý do, kiểm tra ma trận tương thích và chạy kiểm thử tích hợp với Neo4j Server mục tiêu.
+Avoid introducing multiple versions of the same library by declaring the starter and then adding a separate Spring Data Neo4j or Neo4j Driver version without a clear reason. If you must override a version for a known compatibility requirement, document the reason, check the compatibility matrix, and run integration tests against the target Neo4j Server.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercises
 
-1. Tìm tọa độ Maven của starter dùng để tích hợp Spring Data Neo4j với Spring Boot.
-2. Trong Maven, giải thích sự khác nhau giữa kế thừa spring-boot-starter-parent và nhập spring-boot-dependencies BOM.
-3. Vì sao dependency starter thông thường không cần khai báo thẻ version khi BOM đã được cấu hình?
-4. Trong Gradle, platform có vai trò gì khi nhập Spring Boot BOM?
-5. Dùng dependency tree để xác định phiên bản spring-data-neo4j và neo4j-java-driver mà dự án thực sự sử dụng.
-6. Giải thích vì sao thêm starter thành công chưa có nghĩa ứng dụng đã kết nối được Neo4j Server.
+1. Find the Maven coordinates of the starter used to integrate Spring Data Neo4j with Spring Boot.
+2. In Maven, explain the difference between inheriting from spring-boot-starter-parent and importing the spring-boot-dependencies BOM.
+3. Why does a starter dependency normally not need a version tag when the BOM is configured?
+4. In Gradle, what role does platform play when importing the Spring Boot BOM?
+5. Use the dependency tree to identify the exact versions of spring-data-neo4j and neo4j-java-driver that your project uses.
+6. Explain why adding the starter successfully does not mean the application can already connect to Neo4j Server.
 
-Khi hoàn thành bài học, bạn cần có thể thêm đúng starter vào Maven hoặc Gradle, để Spring Boot quản lý phiên bản thư viện một cách nhất quán và xác minh được dependency đã resolve trước khi chuyển sang cấu hình entity, repository và truy vấn Cypher.
+By completing this lesson, you should be able to add the right starter to Maven or Gradle, let Spring Boot manage library versions consistently, and verify resolved dependencies before moving on to configuring entities, repositories, and Cypher queries.

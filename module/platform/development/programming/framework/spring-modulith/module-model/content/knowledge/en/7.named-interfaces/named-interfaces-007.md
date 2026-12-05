@@ -1,32 +1,32 @@
-# SPI package và API package trong cùng module
+# SPI Package and API Package in the Same Module
 
-Một Application Module có thể công bố API cho các module khác gọi và đồng thời cung cấp một SPI để module khác bổ sung cách triển khai. Hai loại hợp đồng này có thể cùng tồn tại trong một module vì chúng phục vụ hai hướng mở rộng khác nhau:
+An Application Module can expose an API for other modules to call while also providing an SPI so other modules can supply implementations. Both kinds of contracts can coexist in the same module because they serve two different extension directions:
 
-- **API package** chứa các hợp đồng mà module cung cấp để consumer sử dụng.
-- **SPI package** chứa các hợp đồng mở rộng mà module sở hữu định nghĩa, còn module khác có thể triển khai.
+- **API package** contains the contracts a module provides for consumers to use.
+- **SPI package** contains extension contracts defined by the owning module that other modules can implement.
 
-Trong Spring Modulith, API package mặc định là package gốc của module. SPI thường được đặt trong một subpackage và công bố bằng **@NamedInterface**. Bài học này dùng một ví dụ module **orders** để cho thấy cách tổ chức hai hợp đồng, cách các module tiêu thụ khai báo phụ thuộc và cách Spring đưa implementation vào module sở hữu SPI.
+In Spring Modulith, the default API package is the module's root package. An SPI is typically placed in a subpackage and exposed with **@NamedInterface**. This lesson uses an **orders** module example to show how to organize both contracts, how consuming modules declare dependencies, and how Spring injects an implementation into the SPI-owning module.
 
-## 1. API và SPI giải quyết hai nhu cầu khác nhau
+## 1. API and SPI solve two different needs
 
-Giả sử ứng dụng bán hàng có module **orders**. Module này cần công bố chức năng đặt hàng để **checkout** sử dụng. Đồng thời, **orders** muốn cho phép module **promotions** cung cấp chính sách điều chỉnh giá.
+Suppose an e-commerce application has an **orders** module. This module needs to expose ordering functionality for **checkout** to use. At the same time, **orders** wants to let the **promotions** module supply a pricing adjustment policy.
 
-Hai hợp đồng có vai trò khác nhau:
+The two contracts play different roles:
 
-| Hợp đồng | Ai định nghĩa? | Ai sử dụng? | Ai triển khai? |
+| Contract | Who defines it? | Who uses it? | Who implements it? |
 |---|---|---|---|
-| API **OrderManagement** | Module **orders** | Module **checkout** | Module **orders** |
-| SPI **OrderPricingPolicy** | Module **orders** | Module **orders** | Module **promotions** |
+| API **OrderManagement** | **orders** module | **checkout** module | **orders** module |
+| SPI **OrderPricingPolicy** | **orders** module | **orders** module | **promotions** module |
 
-API trả lời câu hỏi: “Module này cung cấp chức năng gì cho consumer?”
+An API answers the question: "What functionality does this module provide to consumers?"
 
-SPI trả lời câu hỏi: “Module này cho phép thành phần bên ngoài cung cấp hoặc thay thế hành vi nào?”
+An SPI answers the question: "What behavior does this module allow an external component to supply or replace?"
 
-SPI vẫn là hợp đồng thuộc quyền sở hữu của module **orders**. Module **promotions** triển khai hợp đồng đó, nhưng không sở hữu định nghĩa của nó.
+The SPI remains a contract owned by the **orders** module. The **promotions** module implements that contract, but it does not own its definition.
 
-## 2. Tổ chức API package và SPI package trong cùng module
+## 2. Organizing an API package and an SPI package in the same module
 
-Một cấu trúc package có thể như sau:
+A package structure can look like this:
 
 ~~~text
 com.acme.shop
@@ -44,18 +44,18 @@ com.acme.shop
     └── PromotionalPricingPolicy.java
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **com.acme.shop.orders** là base package của Application Module **orders**. Các type public ở đây thuộc API package mặc định (unnamed interface).
-- **com.acme.shop.orders.spi** là subpackage của cùng module **orders**. Khi được khai báo Named Interface, type trong package này trở thành một phần API được công bố có tên **spi**.
-- **com.acme.shop.orders.internal** chứa implementation nội bộ.
-- **checkout** và **promotions** là các module tiêu thụ những hợp đồng khác nhau của **orders**.
+- **com.acme.shop.orders** is the base package of the **orders** Application Module. Public types here belong to the default API package (the unnamed interface).
+- **com.acme.shop.orders.spi** is a subpackage of the same **orders** module. When declared as a Named Interface, types in this package become part of an exposed API named **spi**.
+- **com.acme.shop.orders.internal** contains internal implementations.
+- **checkout** and **promotions** are modules consuming different contracts of **orders**.
 
-**spi** không phải Application Module riêng. Nó là một Named Interface nằm bên trong module **orders**. Việc công bố SPI không làm thay đổi quyền sở hữu nghiệp vụ của module.
+**spi** is not a separate Application Module. It is a Named Interface residing inside the **orders** module. Exposing an SPI does not alter the module's business ownership.
 
-## 3. Khai báo API ở package gốc
+## 3. Declaring the API in the root package
 
-Module **orders** công bố chức năng đặt hàng qua một interface trong base package:
+The **orders** module exposes ordering functionality through an interface in its base package:
 
 ~~~java
 package com.acme.shop.orders;
@@ -68,9 +68,9 @@ public interface OrderManagement {
 }
 ~~~
 
-Đây là API mà module khác có thể sử dụng. Theo quy tắc mặc định, Spring Modulith xem package gốc của module là unnamed interface. Vì vậy, không cần tạo **@NamedInterface** cho package gốc.
+This is the API that other modules can use. By default rules, Spring Modulith treats the module's root package as the unnamed interface. Therefore, you do not need to add **@NamedInterface** to the root package.
 
-Module **checkout** sử dụng API:
+The **checkout** module uses the API:
 
 ~~~java
 package com.acme.shop.checkout;
@@ -94,11 +94,11 @@ class CheckoutFacade {
 }
 ~~~
 
-**checkout** chỉ cần biết hợp đồng **OrderManagement**. Module này không cần biết class triển khai, repository hoặc cấu trúc dữ liệu nội bộ của **orders**.
+**checkout** only needs to know the **OrderManagement** contract. This module does not need to know the implementation classes, repositories, or internal data structures of **orders**.
 
-## 4. Khai báo SPI trong Named Interface
+## 4. Declaring the SPI in a Named Interface
 
-Module **orders** định nghĩa điểm mở rộng để module khác cung cấp chính sách giá:
+The **orders** module defines an extension point so another module can provide a pricing policy:
 
 ~~~java
 package com.acme.shop.orders.spi;
@@ -111,20 +111,20 @@ public interface OrderPricingPolicy {
 }
 ~~~
 
-Để công bố package **com.acme.shop.orders.spi**, thêm annotation trong file **package-info.java**:
+To expose the **com.acme.shop.orders.spi** package, add the annotation in **package-info.java**:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.orders.spi;
 ~~~
 
-Sau khai báo, **OrderPricingPolicy** là một type thuộc Named Interface **spi**. Module khác có thể tham chiếu type này nếu dependency rule của consumer cho phép.
+After this declaration, **OrderPricingPolicy** is a type belonging to the **spi** Named Interface. Other modules can reference this type if the consumer's dependency rules permit it.
 
-Annotation **@NamedInterface("spi")** chỉ đánh dấu package là giao diện được công bố có tên. Nó không tự tìm implementation, không đăng ký Spring bean và không kích hoạt Java **ServiceLoader**. Việc tạo và lựa chọn bean vẫn do Spring hoặc cơ chế mở rộng do ứng dụng thiết kế đảm nhiệm.
+The **@NamedInterface("spi")** annotation only marks the package as a named exposed interface. It does not discover implementations, register Spring beans, or activate Java **ServiceLoader**. Bean creation and selection remain handled by Spring or by the extension mechanism designed by the application.
 
-## 5. Module sở hữu sử dụng SPI của chính nó
+## 5. The owning module uses its own SPI
 
-Implementation nội bộ của **orders** có thể inject **OrderPricingPolicy** để thực hiện use case:
+The internal implementation of **orders** can inject **OrderPricingPolicy** to execute the use case:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -146,17 +146,17 @@ class DefaultOrderManagement implements OrderManagement {
     @Override
     public String placeOrder(String customerId, BigDecimal subtotal) {
         BigDecimal finalPrice = pricingPolicy.apply(customerId, subtotal);
-        // Lưu đơn hàng với finalPrice trong phần triển khai thực tế.
+        // Persist the order with finalPrice in the real implementation.
         return "order-" + customerId;
     }
 }
 ~~~
 
-Ở đây, **DefaultOrderManagement** thuộc module **orders** và tham chiếu SPI cũng thuộc module **orders**. Đây là quan hệ nội bộ trong cùng module. **orders** không cần import class **PromotionalPricingPolicy** hoặc biết module nào cung cấp implementation.
+Here, **DefaultOrderManagement** belongs to the **orders** module and references an SPI that also belongs to the **orders** module. This is an internal relationship within the same module. **orders** does not need to import the **PromotionalPricingPolicy** class or know which module provides the implementation.
 
-## 6. Module khác triển khai SPI
+## 6. Another module implements the SPI
 
-Module **promotions** cung cấp implementation cho **OrderPricingPolicy**:
+The **promotions** module provides an implementation for **OrderPricingPolicy**:
 
 ~~~java
 package com.acme.shop.promotions;
@@ -175,15 +175,15 @@ class PromotionalPricingPolicy implements OrderPricingPolicy {
 }
 ~~~
 
-Class này thuộc module **promotions**, nhưng triển khai interface do **orders** sở hữu. Vì mã nguồn **promotions** import **OrderPricingPolicy**, dependency graph có cạnh từ **promotions** đến Named Interface **orders :: spi**.
+This class belongs to the **promotions** module, yet it implements an interface owned by **orders**. Because the **promotions** source code imports **OrderPricingPolicy**, the dependency graph has an edge from **promotions** to the **orders :: spi** Named Interface.
 
-Khi ứng dụng khởi động, Spring cần phát hiện bean **PromotionalPricingPolicy** trong component scan và inject bean đó vào **DefaultOrderManagement**. Nếu không có bean phù hợp, ứng dụng sẽ không tạo được service cần SPI. Nếu có nhiều implementation, cần thiết kế cách chọn rõ ràng, chẳng hạn dùng **@Primary**, **@Qualifier**, **@Order** hoặc inject danh sách provider và áp dụng quy tắc lựa chọn.
+When the application starts, Spring needs to detect the **PromotionalPricingPolicy** bean during component scanning and inject it into **DefaultOrderManagement**. If no matching bean exists, the application cannot instantiate the service that requires the SPI. If multiple implementations exist, you must design a clear selection strategy, such as using **@Primary**, **@Qualifier**, **@Order**, or injecting a list of providers and applying selection rules.
 
-Điểm quan trọng là chiều phụ thuộc mã nguồn vẫn đi từ module triển khai SPI đến module định nghĩa SPI. Việc Spring inject implementation lúc chạy không có nghĩa **orders** phải phụ thuộc mã nguồn vào module **promotions**.
+The crucial point is that the source-code dependency direction still flows from the module implementing the SPI to the module defining the SPI. The fact that Spring injects the implementation at runtime does not mean **orders** has a source-code dependency on the **promotions** module.
 
-## 7. Khai báo allowedDependencies riêng cho từng consumer
+## 7. Declaring separate allowedDependencies for each consumer
 
-**checkout** sử dụng API package mặc định của **orders**, nên khai báo ở package gốc của **checkout**:
+**checkout** uses the default API package of **orders**, so it declares this in **checkout**'s root package:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -192,7 +192,7 @@ Khi ứng dụng khởi động, Spring cần phát hiện bean **PromotionalPri
 package com.acme.shop.checkout;
 ~~~
 
-**promotions** triển khai type thuộc Named Interface **spi**, nên khai báo:
+**promotions** implements a type belonging to the **spi** Named Interface, so it declares:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -201,14 +201,14 @@ package com.acme.shop.checkout;
 package com.acme.shop.promotions;
 ~~~
 
-Hai module tiêu thụ có quyền phụ thuộc khác nhau:
+The two consuming modules have different dependency permissions:
 
-| Module tiêu thụ | Hợp đồng cần dùng | Khai báo |
+| Consuming module | Contract needed | Declaration |
 |---|---|---|
-| **checkout** | API package mặc định | **"orders"** |
+| **checkout** | Default API package | **"orders"** |
 | **promotions** | Named Interface **spi** | **"orders :: spi"** |
 
-Nếu một consumer cần cả API mặc định và SPI, có thể khai báo cả hai:
+If a consumer needs both the default API and the SPI, it can declare both:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -217,11 +217,11 @@ Nếu một consumer cần cả API mặc định và SPI, có thể khai báo c
 package com.acme.shop.someconsumer;
 ~~~
 
-**allowedDependencies** được khai báo ở module tiêu thụ vì nó mô tả outgoing dependencies mà module đó được phép có. Khai báo này không làm package nội bộ của **orders** trở thành API.
+**allowedDependencies** is declared on the consuming module because it describes the outgoing dependencies that the module is permitted to have. This declaration does not turn **orders**'s internal packages into an API.
 
-## 8. Dependency graph và luồng injection lúc chạy
+## 8. Dependency graph and runtime injection flow
 
-Với ví dụ trên, dependency graph ở mức mã nguồn có thể biểu diễn như sau:
+With the example above, the source-level dependency graph can be represented as follows:
 
 ~~~text
 checkout ───────────────> orders (API package)
@@ -229,10 +229,10 @@ checkout ───────────────> orders (API package)
 promotions ─────────────> orders :: spi
 
 orders.internal ────────> orders.spi
-       (cùng một module)
+       (same module)
 ~~~
 
-Khi ứng dụng chạy, Spring tạo các bean và kết nối chúng:
+When the application runs, Spring creates the beans and wires them together:
 
 ~~~text
 CheckoutFacade
@@ -247,37 +247,37 @@ DefaultOrderManagement
 OrderPricingPolicy <──── PromotionalPricingPolicy
 ~~~
 
-Sơ đồ thứ nhất mô tả phụ thuộc type giữa các module. Sơ đồ thứ hai mô tả kết nối bean lúc chạy. Hai góc nhìn có liên quan nhưng không đồng nhất: bean implementation có thể được inject vào module sở hữu SPI mà không tạo import từ module sở hữu sang module triển khai.
+The first diagram describes type dependencies between modules. The second diagram describes bean wiring at runtime. The two views are related but not identical: an implementation bean can be injected into the SPI-owning module without creating an import from the owning module to the implementing module.
 
-## 9. Khi nào nên dùng API package và SPI package?
+## 9. When should you use an API package vs. an SPI package?
 
-| Nhu cầu | Cách tổ chức phù hợp |
+| Need | Appropriate structure |
 |---|---|
-| Module khác gọi chức năng nghiệp vụ ổn định | API package mặc định |
-| Module khác cung cấp implementation cho một điểm mở rộng | Named Interface **spi** |
-| Nhiều module cần lắng nghe event nghiệp vụ | Named Interface **events** |
-| Type chỉ phục vụ implementation của module | Subpackage nội bộ như **internal** |
-| Consumer cần cả chức năng và điểm mở rộng | Cho phép cả API package và Named Interface tương ứng |
+| Another module calls stable business functionality | Default API package |
+| Another module supplies an implementation for an extension point | Named Interface **spi** |
+| Multiple modules need to listen to domain events | Named Interface **events** |
+| Types serving only the module's internal implementation | Internal subpackage such as **internal** |
+| A consumer needs both functionality and extension points | Allow both the API package and the corresponding Named Interface |
 
-Không phải module nào cũng cần SPI. Nếu module không có nhu cầu nhận implementation từ bên ngoài, không cần tạo package **spi** chỉ để làm cấu trúc trông đồng đều. Một SPI được công bố là hợp đồng mà module phải duy trì; chỉ nên tạo khi có điểm mở rộng thực sự.
+Not every module needs an SPI. If a module does not need to accept external implementations, do not create an **spi** package just to make the structure look uniform. An exposed SPI is a contract the module must maintain; only create one when there is a real extension point.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-**Đặt SPI trong package gốc cùng API mà không phân biệt mục đích.** Khi API gọi từ consumer và SPI dành cho provider bị trộn lẫn, người đọc khó nhận ra ai gọi và ai triển khai hợp đồng. Có thể tách SPI vào subpackage có Named Interface riêng.
+**Putting the SPI in the root package alongside the API without distinguishing purpose.** When APIs called by consumers and SPIs meant for providers are mixed together, readers struggle to tell who calls and who implements each contract. You can separate the SPI into a subpackage with its own Named Interface.
 
-**Tưởng tên spi tự động làm package được expose.** Tên package chỉ là quy ước. Cần khai báo **@NamedInterface("spi")** để công bố subpackage.
+**Assuming the name `spi` automatically exposes the package.** Package names are merely conventions. You must declare **@NamedInterface("spi")** to expose the subpackage.
 
-**Cho consumer quyền truy cập toàn bộ module dù chỉ cần SPI.** Nếu **promotions** chỉ triển khai **OrderPricingPolicy**, hãy giới hạn bằng **orders :: spi**. Điều này giúp bề mặt phụ thuộc của consumer rõ ràng.
+**Granting a consumer access to the entire module when it only needs the SPI.** If **promotions** only implements **OrderPricingPolicy**, restrict it with **orders :: spi**. This keeps the consumer's dependency surface clear.
 
-**Để module sở hữu SPI import implementation cụ thể.** Khi **orders** import **PromotionalPricingPolicy**, hướng phụ thuộc bị đảo ngược và module nghiệp vụ bị gắn với provider. Hãy để **orders** phụ thuộc vào interface của chính nó và để Spring inject implementation.
+**Letting the SPI-owning module import a concrete implementation.** When **orders** imports **PromotionalPricingPolicy**, the dependency direction is inverted and the core domain module becomes coupled to the provider. Have **orders** depend on its own interface and let Spring inject the implementation.
 
-**Nhầm Named Interface với plugin loader.** **@NamedInterface** công bố hợp đồng kiến trúc. Nó không tự đăng ký provider hoặc chọn implementation. Hãy cấu hình Spring bean và chiến lược lựa chọn riêng.
+**Confusing a Named Interface with a plugin loader.** **@NamedInterface** exposes an architectural contract. It does not register providers or pick implementations automatically. Configure Spring beans and selection strategies separately.
 
-**Công bố SPI không có consumer hoặc provider.** Một interface chưa có nhu cầu mở rộng thực tế làm tăng bề mặt API và chi phí bảo trì. Hãy bắt đầu từ use case và chỉ tạo SPI khi có lý do rõ ràng.
+**Exposing an SPI with no consumer or provider.** An interface with no real extension need increases the API surface and maintenance cost. Start from a concrete use case and only create an SPI when there is a clear reason.
 
-## 11. Kiểm chứng ranh giới module
+## 11. Verifying module boundaries
 
-Có thể kiểm tra dependency rule bằng bài test kiến trúc:
+You can check dependency rules with an architecture test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -292,17 +292,17 @@ class ModularityTests {
 }
 ~~~
 
-Kiểm chứng này giúp phát hiện:
+This verification helps detect:
 
-1. **checkout** truy cập type nội bộ của **orders** thay vì API package được công bố.
-2. **promotions** truy cập package **orders.spi** khi chưa khai báo Named Interface hoặc dependency rule phù hợp.
-3. Consumer tạo dependency ngoài danh sách **allowedDependencies**.
-4. Các chu trình phụ thuộc giữa Application Module.
+1. **checkout** accessing internal types of **orders** instead of the exposed API package.
+2. **promotions** accessing the **orders.spi** package when the Named Interface or matching dependency rule has not been declared.
+3. A consumer creating dependencies outside its **allowedDependencies** list.
+4. Dependency cycles between Application Modules.
 
-Test kiến trúc kiểm tra ranh giới module, còn việc Spring có tạo được bean provider hay không cần được xác nhận bằng context test hoặc integration test phù hợp. Hai loại kiểm tra bảo vệ hai vấn đề khác nhau: quyền phụ thuộc ở mức kiến trúc và khả năng kết nối implementation lúc chạy.
+Architecture tests check module boundaries, whereas whether Spring can instantiate the provider bean must be confirmed with an appropriate context test or integration test. The two kinds of tests protect different concerns: architectural dependency permissions and runtime implementation wiring.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): API package mặc định, Named Interface và Application Module.
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm tra dependency rule và ranh giới module.
-- [Spring Modulith Javadoc — NamedInterface](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/NamedInterface.html): khai báo Named Interface cho package.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): default API package, Named Interfaces, and Application Modules.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): checking dependency rules and module boundaries.
+- [Spring Modulith Javadoc — NamedInterface](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/NamedInterface.html): declaring a Named Interface for a package.

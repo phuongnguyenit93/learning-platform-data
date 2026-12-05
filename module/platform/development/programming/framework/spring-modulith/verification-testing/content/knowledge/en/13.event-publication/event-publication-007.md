@@ -1,33 +1,33 @@
-# Kiểm tra event được publish đúng một lần
+# Verifying That an Event Is Published Exactly Once
 
-## 1. “Đúng một lần” đang nói đến điều gì?
+## 1. What Does "Exactly Once" Refer To?
 
-Trong ứng dụng Spring Modulith, một yêu cầu phổ biến là **mỗi chuyển trạng thái nghiệp vụ hợp lệ chỉ phát đúng một sự kiện tương ứng**. Ví dụ: khi đơn hàng chuyển từ `CREATED` sang `COMPLETED`, module `orders` cần phát một `OrderCompleted`. Nếu người dùng gửi lại request hoặc service bị gọi lặp, hệ thống không nên phát thêm `OrderCompleted` cho cùng lần hoàn tất.
+In a Spring Modulith application, a common requirement is that **each valid business state transition publishes exactly one corresponding event**. For example, when an order transitions from `CREATED` to `COMPLETED`, the `orders` module should publish one `OrderCompleted`. If a user resends a request or the service is invoked repeatedly, the system should not publish additional `OrderCompleted` events for the same completion.
 
-Tuy nhiên, câu “event được publish đúng một lần” có thể được hiểu theo ba tầng khác nhau:
+However, the statement "the event is published once" can be interpreted at three distinct layers:
 
-| Tầng | Câu hỏi kiểm chứng | Kỹ thuật phù hợp |
+| Layer | Verification question | Appropriate technique |
 | --- | --- | --- |
-| **Publication tại nguồn** | Use case có gọi phát đúng **một** `OrderCompleted` cho chuyển trạng thái này không? | `@ApplicationModuleTest` + `PublishedEvents`, test unit với mock publisher. |
-| **Ghi nhận/giao tới listener** | Khi có nhiều transactional listener, từng publication có được ghi nhận và theo dõi đúng không? | Integration test với Event Publication Registry và database. |
-| **Tác động nghiệp vụ ở consumer** | Dù nhận lại event hoặc retry, listener có cập nhật dữ liệu/gửi yêu cầu ra ngoài đúng số lần cho phép không? | Integration test, khóa duy nhất, idempotency key, kiểm tra dữ liệu cuối cùng. |
+| **Publication at the source** | Did the use case call publish for **one** `OrderCompleted` for this transition? | `@ApplicationModuleTest` + `PublishedEvents`, unit tests with a mock publisher. |
+| **Tracking / delivery to listeners** | When multiple transactional listeners exist, is each publication recorded and tracked properly? | Integration tests with Event Publication Registry and database. |
+| **Business effect at consumers** | Even if an event is redelivered or retried, does the listener update data / send external requests only the allowed number of times? | Integration tests, unique constraints, idempotency keys, checking final data. |
 
-Ba tầng **không tương đương**. Một event được phát đúng một lần nhưng được giao lại cho listener sau lỗi vẫn có thể làm consumer chạy nhiều lần. Ngược lại, một listener idempotent có thể chỉ ghi một bản ghi dù producer đã phát trùng hai event. Vì thế bài kiểm thử phải nói rõ mình đang bảo vệ tầng nào.
+These three layers are **not equivalent**. An event published once yet redelivered to a listener after an error can still run the consumer multiple times. Conversely, an idempotent listener might write only one record even if the producer accidentally published two events. Therefore, tests must make clear which layer they are protecting.
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu là rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, kiểm thử hành vi module bằng `@ApplicationModuleTest`, kiểm thử sự kiện/database và tích hợp các kiểm tra vào quality gate trong CI. Bài này tập trung vào **số lần phát event tại nguồn**, sau đó mở rộng để tránh hiểu nhầm với exactly-once delivery.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, the goal is to build proficiency in verifying architectural boundaries with `ApplicationModules`, testing module behavior with `@ApplicationModuleTest`, testing events/databases, and integrating checks into CI quality gates. This lesson focuses on **publication counts at the source**, then broadens out to prevent confusion with exactly-once delivery.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Can
 
-1. Viết assertion đếm chính xác event theo **kiểu sự kiện và khóa nghiệp vụ** bằng `PublishedEvents`.
-2. Kiểm tra trường hợp gọi một lần, gọi lặp, điều kiện không hợp lệ và nhiều đơn hàng khác nhau.
-3. Bảo vệ việc phát một event cho một chuyển trạng thái bằng guard nghiệp vụ, transaction và chiến lược xử lý đồng thời.
-4. Phân biệt “đã được publish” với “transaction đã commit” và “listener đã xử lý thành công”.
-5. Kiểm tra idempotency của listener khi publication được xử lý lại.
-6. Đưa test kiến trúc, test module phát và integration test vào quality gate CI.
+1. Write assertions that accurately count events by **event type and business key** using `PublishedEvents`.
+2. Test single-call, repeated-call, invalid-condition, and multi-order scenarios.
+3. Guard single-event emission per state transition using business guards, transactions, and concurrency strategies.
+4. Distinguish "published" from "transaction committed" and "listener succeeded."
+5. Test listener idempotency when a publication is reprocessed.
+6. Integrate architecture tests, publisher module tests, and integration tests into CI quality gates.
 
-## 2. Mô hình ví dụ: một sự kiện cho một lần hoàn tất đơn hàng
+## 2. Example Model: One Event per Order Completion
 
-Giả sử ứng dụng có package gốc `com.example.shop`. Theo cách phát hiện module mặc định của Spring Modulith, các package con trực tiếp `orders` và `notifications` là application module:
+Assume the application has root package `com.example.shop`. Under Spring Modulith's default module detection, direct sub-packages `orders` and `notifications` are application modules:
 
 ~~~text
 com.example.shop
@@ -45,28 +45,28 @@ com.example.shop
     └── package-info.java
 ~~~
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Đơn hàng mới có trạng thái chưa hoàn tất.
-- Lần gọi `complete(orderId)` đầu tiên chuyển trạng thái sang hoàn tất và phát **một** event.
-- Lần gọi tiếp theo với cùng `orderId`, nếu đơn hàng đã hoàn tất, không tạo chuyển trạng thái mới và **không phát event mới**.
-- Với `orderId` không tồn tại, use case báo lỗi và không phát `OrderCompleted`.
-- Hai đơn hàng khác nhau hoàn tất hợp lệ thì **mỗi đơn có một event**, tổng cộng hai event.
+- A new order starts in an incomplete state.
+- The first `complete(orderId)` call transitions the state to completed and publishes **one** event.
+- Subsequent calls with the same `orderId`, if the order is already completed, perform no new transition and **publish no new event**.
+- For a nonexistent `orderId`, the use case fails with an error and publishes no `OrderCompleted`.
+- Two different orders completing validly produce **one event each**, totaling two events.
 
 ~~~mermaid
 flowchart TD
-    A["orders.complete(orderId)"] --> B{"Đơn hàng tồn tại?"}
-    B -->|"Không"| E["Báo lỗi; không publish"]
-    B -->|"Có"| C{"Đã COMPLETED?"}
-    C -->|"Có"| F["Trả về; không publish thêm"]
-    C -->|"Chưa"| D["Chuyển trạng thái"]
+    A["orders.complete(orderId)"] --> B{"Order exists?"}
+    B -->|"No"| E["Throw error; do not publish"]
+    B -->|"Yes"| C{"Already COMPLETED?"}
+    C -->|"Yes"| F["Return; do not publish again"]
+    C -->|"No"| D["Transition state"]
     D --> G["publishEvent(OrderCompleted)"]
-    G --> H["Transaction commit"]
+    G --> H["Transaction commits"]
 ~~~
 
-Sơ đồ mô tả đường nghiệp vụ đơn giản. Nếu transaction thất bại sau khi `publishEvent` đã được gọi, một test đếm event vẫn có thể thấy lời gọi phát đó; điều này **không có nghĩa trạng thái đơn hàng đã commit**.
+The diagram shows a simple business path. If the transaction fails after `publishEvent` was invoked, an event-counting test might still observe that publish call; this **does not mean the order state committed**.
 
-### 2.1. Event payload nên đủ để nhận diện sự kiện
+### 2.1. The Event Payload Should Uniquely Identify the Event
 
 File `orders/events/OrderCompleted.java`:
 
@@ -90,13 +90,13 @@ public record OrderCompleted(
 }
 ~~~
 
-Ba trường có ý nghĩa khác nhau:
+The three fields have distinct meanings:
 
-- `orderId`: khóa nghiệp vụ cho phép lọc các event liên quan đến **một đơn hàng**.
-- `eventId`: định danh một **lần phát event nghiệp vụ**; nếu consumer nhận lại cùng event, giá trị này phải được giữ nguyên.
-- `occurredAt`: thời điểm nguồn tạo event; không phải bằng chứng listener đã xử lý.
+- `orderId`: business key allowing filtering of events belonging to **one order**.
+- `eventId`: identifier of a **business event emission**; if a consumer receives the same event again, this value must remain unchanged.
+- `occurredAt`: timestamp when the source created the event; not proof that a listener processed it.
 
-Không dùng `eventId` mới được sinh trong **mỗi lần nhận lại** ở listener. Một thông điệp được retry phải giữ danh tính sự kiện để consumer phát hiện đã xử lý.
+Do not generate a fresh `eventId` on **each redelivery** inside a listener. A retried message must retain its event identity so consumers can detect it was already processed.
 
 File `orders/events/package-info.java`:
 
@@ -105,13 +105,13 @@ File `orders/events/package-info.java`:
 package com.example.shop.orders.events;
 ~~~
 
-Named interface công bố kiểu event như API của module `orders`. Việc phát event giúp `orders` không cần gọi trực tiếp service nội bộ của `notifications`, nhưng module nhận vẫn phụ thuộc vào kiểu `OrderCompleted` được công bố.
+The named interface exposes the event type as part of the `orders` module's API. Publishing events frees `orders` from calling `notifications`'s internal services directly, though the receiving module still depends on the exposed `OrderCompleted` type.
 
-## 3. Chặn phát trùng từ chính nghiệp vụ
+## 3. Preventing Duplicate Publication in Business Logic
 
-Đếm một event trong test chỉ xác minh hành vi hiện tại. Muốn **ngăn phát trùng khi service được gọi lặp**, cần quy tắc nghiệp vụ rõ ràng.
+Counting one event in a test only verifies current behavior. To **prevent duplicate emissions on repeated service calls**, clear business rules are required.
 
-### 3.1. Entity quản lý chuyển trạng thái
+### 3.1. Entity Managing State Transitions
 
 File `orders/internal/OrderEntity.java`:
 
@@ -130,7 +130,7 @@ public class OrderEntity {
     private UUID id;
     private boolean completed;
 
-    protected OrderEntity() {} // Constructor cho JPA.
+    protected OrderEntity() {} // Constructor for JPA.
 
     public OrderEntity(UUID id) {
         this.id = Objects.requireNonNull(id);
@@ -146,9 +146,9 @@ public class OrderEntity {
 }
 ~~~
 
-`completeIfNeeded()` trả về `true` **chỉ khi có chuyển trạng thái**. Không nên để service phát event vô điều kiện rồi kỳ vọng listener tự xử lý trùng cho mọi tình huống.
+`completeIfNeeded()` returns `true` **only when a state transition occurs**. Never let a service publish events unconditionally and expect listeners to deduplicate every scenario.
 
-### 3.2. Repository đọc có khóa khi cần chống gọi đồng thời
+### 3.2. Locking Repository Reads When Concurrent Calls Must Be Prevented
 
 File `orders/internal/OrderJpaRepository.java`:
 
@@ -173,11 +173,11 @@ public interface OrderJpaRepository
 }
 ~~~
 
-`PESSIMISTIC_WRITE` yêu cầu database khóa hàng đang xử lý khi transaction hoạt động. Hai yêu cầu hoàn tất **cùng đơn hàng** sẽ không được đồng thời đọc một trạng thái chưa hoàn tất rồi cùng phát event, miễn là mọi đường đi nghiệp vụ liên quan tuân thủ cùng cơ chế khóa, transaction hoạt động và database thực sự hỗ trợ lock. Với hệ thống khác có thể dùng optimistic locking cùng retry hợp lệ, cập nhật có điều kiện hoặc cơ chế idempotency key.
+`PESSIMISTIC_WRITE` asks the database to lock the target row during an active transaction. Two completion requests for the **same order** cannot simultaneously read an incomplete state and both publish events, provided every relevant code path follows the same locking strategy, transactions are active, and the database actually supports the lock. In other systems, you might use optimistic locking with proper retries, conditional updates, or idempotency keys.
 
-Lưu ý rằng lớp `OrderJpaRepository` là `public` ở mức Java để service import được, nhưng vẫn nằm trong package **nội bộ của module `orders`**; module khác không nên import nó.
+Note that `OrderJpaRepository` is `public` in Java so the service can import it, yet it still resides in an **internal package of the `orders` module**; other modules must not import it.
 
-### 3.3. Service chỉ phát event khi state chuyển thành công
+### 3.3. Service Publishes Only When the Transition Succeeds
 
 File `orders/OrderService.java`:
 
@@ -213,25 +213,25 @@ public class OrderService {
                         new NoSuchElementException("Order not found"));
 
         if (!order.completeIfNeeded()) {
-            return; // Đã hoàn tất: không tạo event mới.
+            return; // Already completed: do not publish a new event.
         }
 
-        // JPA dirty checking lưu thay đổi của entity khi commit.
+        // JPA dirty checking persists entity changes on commit.
         events.publishEvent(new OrderCompleted(
                 UUID.randomUUID(), orderId, Instant.now()));
     }
 }
 ~~~
 
-Mã trên dựa trên **JPA managed entity** và transaction thật. `@Transactional` hoạt động khi lời gọi đi qua Spring proxy. Trong test cần có datasource, transaction manager, schema JPA và các Spring Modulith test dependency tương ứng.
+This code relies on **JPA managed entities** and real transactions. `@Transactional` applies when invoked via the Spring proxy. Tests require a datasource, transaction manager, JPA schema, and the corresponding Spring Modulith test dependencies.
 
-**Tại sao không đưa `publishEvent` ra ngoài `if`?** Vì mỗi lần API bị gọi lặp đều sẽ tạo thêm event dù không có sự thật nghiệp vụ mới. **Tại sao lock quan trọng?** Vì guard `if (completed)` một mình không bảo vệ khi hai transaction cùng đọc dữ liệu cũ; race condition có thể làm cả hai quyết định phát.
+**Why not move `publishEvent` outside the `if`?** Because every repeated API call would emit another event with no new business fact. **Why does locking matter?** Because an `if (completed)` guard alone does not protect against two concurrent transactions reading stale data; a race condition could cause both to publish.
 
-Khi dùng database phân tán, retry sau lỗi, optimistic locking hoặc lệnh `UPDATE ... WHERE completed=false`, thiết kế bảo vệ concurrency có thể khác; hãy kiểm chứng đúng transaction semantics của hệ thống.
+When using distributed databases, failure retries, optimistic locking, or `UPDATE ... WHERE completed=false` queries, concurrency protection designs vary; verify the exact transaction semantics of your system.
 
-## 4. Kiểm tra publish đúng một lần bằng @ApplicationModuleTest
+## 4. Verifying Single Publication with @ApplicationModuleTest
 
-Spring Modulith cung cấp `PublishedEvents` để quan sát các event được phát trong một module test. Đặt test ở package `com.example.shop.orders` để `@ApplicationModuleTest` bootstrap module `orders`:
+Spring Modulith provides `PublishedEvents` to observe events emitted during a module test. Place the test in package `com.example.shop.orders` so `@ApplicationModuleTest` bootstraps the `orders` module:
 
 ~~~java
 package com.example.shop.orders;
@@ -318,9 +318,9 @@ class OrderPublicationTests {
 }
 ~~~
 
-### 4.1. Assertion nào thực sự chứng minh “một lần”?
+### 4.1. Which Assertion Actually Proves "Once"?
 
-Trọng tâm là:
+The core assertion is:
 
 ~~~java
 assertThat(events.ofType(OrderCompleted.class)
@@ -328,15 +328,15 @@ assertThat(events.ofType(OrderCompleted.class)
         .hasSize(1);
 ~~~
 
-- `events.ofType(OrderCompleted.class)` chỉ lấy những sự kiện đúng kiểu.
-- `matching(OrderCompleted::orderId, id)` lọc đúng **đơn hàng đang test**, tránh đếm nhầm event của đơn khác.
-- `hasSize(1)` thất bại nếu không có event hoặc có từ **hai event phù hợp trở lên**.
+- `events.ofType(OrderCompleted.class)` selects only events of the target type.
+- `matching(OrderCompleted::orderId, id)` filters to **the order under test**, avoiding miscounting events from other orders.
+- `hasSize(1)` fails if zero events or **two or more matching events** were published.
 
-Không chỉ viết `isNotEmpty()`: cả một và nhiều sự kiện đều qua được assertion này. Cũng không chỉ dùng `ofType(...).hasSize(1)` trong một test xử lý nhiều đơn hàng, vì event của đơn khác không thuộc đối tượng cần xác minh.
+Never write only `isNotEmpty()`: both one and multiple events pass that assertion. Nor should you rely solely on `ofType(...).hasSize(1)` in a test involving multiple orders, since events for unrelated orders are not what you intend to assert.
 
-### 4.2. Vì sao phải test gọi lặp?
+### 4.2. Why Must You Test Repeated Calls?
 
-Test “gọi một lần rồi thấy một event” sẽ **không bắt được** lỗi:
+A test that "calls once and sees one event" **fails to catch** this bug:
 
 ~~~java
 @Transactional
@@ -344,19 +344,19 @@ public void complete(UUID id) {
     var order = orders.findByIdForUpdate(id).orElseThrow();
     order.completeIfNeeded();
 
-    // Lỗi: bất kể order đã completed hay chưa, vẫn phát event.
+    // Bug: publishes an event even if the order was already completed.
     events.publishEvent(new OrderCompleted(
             UUID.randomUUID(), id, Instant.now()));
 }
 ~~~
 
-Lần gọi đầu tiên vẫn tạo đúng một event nên test happy path vẫn pass. Test gọi `complete(id)` **hai lần** rồi đếm tổng một event sẽ bắt được hồi quy này.
+The first call still emits one event, so happy-path tests pass. A test calling `complete(id)` **twice** and asserting a total count of one catches this regression.
 
-Nếu nghiệp vụ cho phép nhiều lần hoàn tất sau khi **mở lại đơn hàng**, yêu cầu cần đổi từ “một event cho mỗi order ID mãi mãi” thành **một event cho mỗi chuyển trạng thái hợp lệ**. Khi đó payload nên có `transitionId`, version hoặc correlation key khác để test đúng vòng đời, tránh khóa cứng sai quy tắc nghiệp vụ.
+If the domain allows completing an order multiple times after **reopening the order**, the requirement shifts from "one event per order ID forever" to **one event per valid state transition**. In that case, include a `transitionId`, version, or another correlation key in the payload to test the lifecycle accurately instead of hardcoding the wrong business constraint.
 
-### 4.3. Kiểm tra field event thay vì chỉ đếm
+### 4.3. Inspecting Event Fields Instead of Only Counting
 
-Đếm đúng một event chưa bảo đảm payload đúng. Có thể thêm assertion với AssertJ:
+Counting one event does not guarantee the payload is valid. Add AssertJ checks:
 
 ~~~java
 assertThat(events.ofType(OrderCompleted.class)
@@ -368,11 +368,11 @@ assertThat(events.ofType(OrderCompleted.class)
         });
 ~~~
 
-`singleElement()` vừa xác nhận chỉ có một phần tử phù hợp, vừa cho phép kiểm tra payload. Với các nghiệp vụ có số phiên bản/trạng thái, nên assert thêm những field ấy.
+`singleElement()` both asserts that exactly one matching element exists and lets you validate the payload. For domains carrying version or status fields, assert those fields as well.
 
-## 5. Test đếm publication không đồng nghĩa transaction đã commit
+## 5. Counting a Publication Does Not Mean the Transaction Committed
 
-Giả sử code phát event **bên trong transaction** rồi transaction rollback:
+Suppose code publishes an event **inside a transaction** and the transaction then rolls back:
 
 ~~~java
 transactions.executeWithoutResult(status -> {
@@ -382,24 +382,24 @@ transactions.executeWithoutResult(status -> {
 });
 ~~~
 
-Lời gọi `publishEvent` **đã xảy ra** nên một bộ quan sát event ở thời điểm phát có thể vẫn đếm được event. Nhưng dữ liệu thay đổi trong transaction nguồn đã rollback, và một `@TransactionalEventListener(AFTER_COMMIT)` sẽ **không được gọi**.
+The `publishEvent` call **occurred**, so an observer capturing events at publish time can still count it. Yet data changes in the source transaction rolled back, and a `@TransactionalEventListener(AFTER_COMMIT)` will **not be invoked**.
 
-Vì vậy cần xác định ý nghĩa của assertion:
+Therefore, clarify what each assertion proves:
 
-| Assertion | Chứng minh được | Chưa chứng minh được |
+| Assertion | What it proves | What it does not prove |
 | --- | --- | --- |
-| `PublishedEvents` có đúng một event | Use case có **một lần publish phù hợp** trong test. | Transaction nguồn đã commit; listener xử lý thành công. |
-| Kiểm tra trạng thái đơn hàng trong database sau service call trả về | Kết quả lưu dữ liệu sau transaction của lời gọi hiện tại. | Event có được ghi nhận bền vững cho listener hay không. |
-| Event Publication Registry có publication cho target | Có bản ghi theo dõi giao event cho listener. | Side effect ngoài hệ thống đã thực hiện đúng một lần. |
-| Listener có bản ghi xử lý với unique key | Consumer đã lưu dấu công việc trong database. | Email/API bên ngoài chưa bao giờ nhận trùng khi có lỗi giữa chừng. |
+| `PublishedEvents` has one event | The use case made **one matching publish call** in the test. | That the source transaction committed or listeners succeeded. |
+| Checking order status in the DB after service returns | Persistence result of the current call's transaction. | Whether the event was durably recorded for listeners. |
+| Event Publication Registry has a publication for target | A delivery tracking record exists for the listener. | That external side effects executed exactly once. |
+| Listener has a processing record with unique key | Consumer recorded a marker in its database. | That external email/API calls were never duplicated on mid-flight crashes. |
 
-Không nên gắn `@Transactional` lên **toàn bộ test class** ở mục 4 nếu mục tiêu là để mỗi lần gọi `orders.complete(id)` tạo transaction rồi commit độc lập. Spring Test có thể mở một transaction bao ngoài test và rollback khi kết thúc; khi đó transaction của service thường tham gia transaction test và không có commit thật giữa hai lời gọi.
+Do not annotate the **entire test class** in Section 4 with `@Transactional` if your goal is for each `orders.complete(id)` call to run and commit in its own transaction. Spring Test may wrap the test in an outer transaction that rolls back at the end; in that setup, the service's transaction typically joins the test transaction and no real commit happens between calls.
 
-Nếu cần chủ động kiểm tra commit và rollback, viết một test riêng **không có transaction bao ngoài**, dùng `TransactionTemplate` hoặc `TestTransaction` với commit được điều khiển rõ ràng.
+If you need to explicitly test commits and rollbacks, write a separate test **without an enclosing test transaction**, using `TransactionTemplate` or `TestTransaction` with explicit commit control.
 
-### 5.1. Dùng TransactionTemplate để minh họa hai pha khác nhau
+### 5.1. Using TransactionTemplate to Illustrate the Two Phases
 
-Đoạn sau đặt trong một test đã được cấu hình `PlatformTransactionManager`, `ApplicationEventPublisher` và `PublishedEvents`. Nó xác nhận **một lần phát được quan sát ngay cả khi rollback**:
+This snippet belongs in a test configured with `PlatformTransactionManager`, `ApplicationEventPublisher`, and `PublishedEvents`. It confirms that **a publish call is observed even when rolled back**:
 
 ~~~java
 @Test
@@ -421,58 +421,58 @@ void publishingBeforeRollbackIsStillAnAttempt(
 }
 ~~~
 
-Đây là **ví dụ bổ sung**, không phải test class hoàn chỉnh: các bean và import cần được khai báo. Kết quả này không phải lỗi framework. Bộ quan sát `PublishedEvents` đang trả lời câu hỏi “đã publish bao nhiêu lần trong test”, còn rollback/commit là một phép đo khác.
+This is an **additional example**, not a complete test class: beans and imports must be declared. This outcome is not a framework bug. `PublishedEvents` answers "how many times was publish called during the test," whereas rollback/commit is a separate measurement.
 
-Đối với yêu cầu publication bền vững sau commit, hãy dùng integration test với registry/persistence và listener thật; chỉ dựa vào `PublishedEvents` là chưa đủ.
+For durable post-commit publication requirements, use integration tests with the registry/persistence and real listeners; `PublishedEvents` alone is insufficient.
 
-## 6. Gọi đồng thời: test tuần tự chưa bảo vệ race condition
+## 6. Concurrent Calls: Sequential Tests Do Not Protect Against Race Conditions
 
-Đây là lỗi có thể xảy ra khi chỉ có guard kiểm tra trạng thái mà **không có khóa hoặc cơ chế kiểm soát cập nhật đồng thời**:
+This bug occurs when code checks a status guard **without locking or concurrency control**:
 
 ~~~text
 Transaction A                  Transaction B
-Đọc completed=false           Đọc completed=false
-Kiểm tra: cần hoàn tất        Kiểm tra: cần hoàn tất
-Đổi completed=true            Đổi completed=true
-publish OrderCompleted        publish OrderCompleted
+Read completed=false           Read completed=false
+Check: needs completion        Check: needs completion
+Set completed=true             Set completed=true
+publish OrderCompleted         publish OrderCompleted
 COMMIT                         COMMIT
-=> Có thể phát hai event cho một chuyển trạng thái logic.
+=> Can emit two events for a single logical state transition.
 ~~~
 
-Test gọi `orders.complete(id)` hai lần **tuần tự** có thể vẫn pass, vì lời gọi thứ hai thấy dữ liệu đã completed. Để phát hiện lỗi đồng thời, cần integration test cho hai lời gọi chạy song song thật.
+A test calling `orders.complete(id)` twice **sequentially** will still pass, because the second call sees the already-completed state. To catch concurrency bugs, you need an integration test executing two calls truly in parallel.
 
-**Cách xây dựng test cạnh tranh có ý nghĩa:**
+**How to build a meaningful concurrency test:**
 
-1. Tạo một order trong database test thật, trạng thái `completed=false`.
-2. Khởi động hai luồng qua một cổng đồng bộ như `CountDownLatch` để chúng đồng thời gọi `orders.complete(sameId)`.
-3. Để mỗi lời gọi đi qua Spring service proxy và có transaction **riêng**; không chạy cả hai trong transaction test bao ngoài.
-4. Chờ cả hai luồng kết thúc bằng `Future.get`/timeout, kiểm tra exception theo chính sách đã định.
-5. Assert database có một đơn hàng đã completed và số sự kiện được ghi nhận cho **cùng lần chuyển trạng thái** không vượt một. Dùng một listener ghi dấu bền vững, outbox/registry hoặc counter đồng bộ có kiểm soát; không mặc định `PublishedEvents` thu mọi event phát từ các thread khác theo cùng phạm vi test.
-6. Chạy test với engine database hỗ trợ đúng kiểu lock/isolation dự kiến của production; H2 hoặc mock repository có thể không phản ánh lock behavior của PostgreSQL/MySQL.
+1. Insert an order in a real test database with `completed=false`.
+2. Start two threads behind a synchronization gate such as `CountDownLatch` so they concurrently call `orders.complete(sameId)`.
+3. Ensure each call goes through the Spring service proxy in its **own transaction**; do not run both inside an outer test transaction.
+4. Wait for both threads via `Future.get`/timeout and assert exceptions according to the expected policy.
+5. Assert the database has one completed order and that recorded events for **the same transition** do not exceed one. Use a durable listener marker, outbox/registry, or synchronized counter; do not assume `PublishedEvents` captures every event from arbitrary background threads under the same test scope.
+6. Run the test on a database engine supporting the expected production locking/isolation behavior; H2 or mock repositories may not accurately reflect PostgreSQL/MySQL lock behavior.
 
-Với ví dụ ở mục 3, `PESSIMISTIC_WRITE` khiến hai transaction truy cập cùng hàng theo thứ tự. Transaction thứ hai đọc trạng thái sau khi transaction thứ nhất đã commit, sau đó trả về mà không publish thêm.
+In the Section 3 example, `PESSIMISTIC_WRITE` serializes the two transactions accessing the same row. The second transaction reads the state after the first commits, then returns without publishing again.
 
-Nếu dùng optimistic locking, một lời gọi có thể thất bại do conflict. Cần định nghĩa nó sẽ retry như thế nào; retry không được phát thêm một event mới cho cùng chuyển trạng thái đã thành công. Lưu ý test đếm publish **trước commit** có thể quan sát cả attempt bị rollback; để khẳng định một **event bền vững sau commit**, hãy kết hợp kiểm tra registry/outbox và trạng thái nghiệp vụ.
+If using optimistic locking, one call may fail due to conflict. Define how retries behave; retries must not emit a second event for an already-completed transition. Note that tests counting publications **before commit** may observe rolled-back attempts; to assert **durable post-commit events**, check the registry/outbox alongside business state.
 
-## 7. Một event, nhiều target: không nhầm số publication trong registry
+## 7. One Event, Multiple Targets: Do Not Confuse Registry Publication Counts
 
-Giả sử `orders` phát **một** `OrderCompleted`, còn hai listener:
+Suppose `orders` publishes **one** `OrderCompleted`, with two listeners:
 
 ~~~java
 // Module inventory
 @ApplicationModuleListener
 void on(OrderCompleted event) {
-    // Cập nhật tồn kho.
+    // Update inventory.
 }
 
 // Module notifications
 @ApplicationModuleListener
 void on(OrderCompleted event) {
-    // Gửi thông báo.
+    // Send notification.
 }
 ~~~
 
-Nếu Event Publication Registry được cấu hình với persistence và cả hai listener có mặt trong application context, có thể có **hai target publication** cho cùng một business event. Đây là hành vi đúng:
+If the Event Publication Registry is configured with persistence and both listeners are in the application context, there can be **two target publications** for the same business event. This is expected behavior:
 
 ~~~mermaid
 flowchart LR
@@ -481,26 +481,26 @@ flowchart LR
     R --> P1["Publication #1: inventory"]
     R --> P2["Publication #2: notifications"]
     P1 --> C1["COMPLETED"]
-    P2 --> C2["Chưa hoàn tất / cần xử lý lại"]
+    P2 --> C2["Incomplete / needs reprocessing"]
 ~~~
 
-**Không dùng số dòng registry để khẳng định số lần service gọi publish.** Một event có nhiều target có thể tạo nhiều publication. Và khi target không nằm trong context test, registry có thể không tạo publication nào cho target đó dù service đã phát event.
+**Do not use registry row counts to assert how many times the service called publish.** One event with multiple targets creates multiple publications. Conversely, when a target is absent from the test context, the registry may create no publication for it even though the service published the event.
 
-Test đúng nên tách:
+Proper testing separates responsibilities:
 
-- Ở **module nguồn**, `@ApplicationModuleTest` + `PublishedEvents` khẳng định số event được phát cho một khóa nghiệp vụ.
-- Ở **integration test** có listener và registry thật, xác nhận publication theo từng target, trạng thái completed/incomplete và khả năng đọc lại event sau commit.
-- Ở **module nhận**, test tác động nghiệp vụ của từng listener, bao gồm việc xử lý lặp.
+- In the **source module**, `@ApplicationModuleTest` + `PublishedEvents` verifies the count of events emitted for a business key.
+- In **integration tests** with real listeners and the registry, verify per-target publications, completed/incomplete status, and event deserialization after commit.
+- In **receiving modules**, test the business side effects of each listener, including duplicate processing.
 
-Registry hỗ trợ theo dõi publication và có cơ chế recovery khi được cấu hình; nó **không cam kết “exactly once” ở mọi tầng**. Listener có thể bị gọi lại sau lỗi hay restart; số lần callback chạy có thể lớn hơn số lần event ban đầu được phát.
+The registry tracks publications and provides recovery when configured; it **does not promise "exactly once" across every layer**. Listeners can be invoked again after errors or restarts; callback execution counts can exceed the number of times the event was originally published.
 
-## 8. Consumer phải idempotent nếu event có thể được xử lý lại
+## 8. Consumers Must Be Idempotent If Events Can Be Reprocessed
 
-Xem một `OrderCompleted(eventId, orderId, ...)`. Nếu listener xử lý thành công nhưng tiến trình dừng trước khi registry đánh dấu completed, hệ thống có thể resubmit publication và listener nhận **lại cùng event**.
+Consider `OrderCompleted(eventId, orderId, ...)`. If a listener finishes processing yet the process crashes before the registry marks the publication completed, the system may resubmit the publication and the listener receives **the same event again**.
 
-Một chiến lược phổ biến là ghi dấu `eventId` cùng transaction với thay đổi database của module nhận.
+A common strategy is storing `eventId` in the same transaction as the receiving module's database changes.
 
-### 8.1. Ví dụ lưu dấu xử lý
+### 8.1. Example: Persisting a Processing Marker
 
 File `notifications/ProcessedEvent.java`:
 
@@ -565,18 +565,18 @@ class OrderCompletionHandler {
             return;
         }
 
-        // Ghi kết quả nghiệp vụ và dấu xử lý trong cùng transaction.
+        // Persist business outcome and processing marker in the same transaction.
         logs.save(new NotificationLog(event.orderId()));
         processed.save(new ProcessedEvent(event.eventId()));
     }
 }
 ~~~
 
-`NotificationLogRepository` và `NotificationLog` là các thành phần mẫu của module `notifications` cần triển khai với database thật. Ví dụ minh họa đường **xử lý tuần tự**: sau lần đầu thành công, xử lý lại cùng `eventId` sẽ không ghi thêm log.
+`NotificationLogRepository` and `NotificationLog` are sample components of the `notifications` module to implement against a real database. The example illustrates the **sequential path**: after the first success, reprocessing the same `eventId` does not write another log entry.
 
-**Giới hạn cạnh tranh:** Hai transaction đồng thời đều có thể thấy `existsById=false` trước khi ghi dấu. Phải dùng unique constraint (khóa chính `eventId`), transaction bao quanh cả cập nhật nghiệp vụ lẫn marker, và xử lý đúng lỗi constraint/rollback theo database để không commit side effect trùng. Nếu gửi email hoặc gọi API ngoài, giao dịch database **không tự rollback** side effect ấy; dùng idempotency key ở phía provider hoặc một cơ chế outbox/dispatch phù hợp.
+**Concurrency limitation:** Two concurrent transactions may both see `existsById=false` before either inserts the marker. Rely on a unique constraint (the `eventId` primary key), a transaction enclosing both the business update and the marker, and proper constraint/rollback handling so duplicate side effects never commit. For sending emails or calling external APIs, database transactions **do not automatically roll back** external side effects; use provider-side idempotency keys or an appropriate outbox/dispatch design.
 
-### 8.2. Listener theo transaction trong Spring Modulith
+### 8.2. Transactional Listener in Spring Modulith
 
 ~~~java
 package com.example.shop.notifications;
@@ -601,7 +601,7 @@ class OrderCompletedListener {
 }
 ~~~
 
-`@ApplicationModuleListener` có ngữ nghĩa transactional listener, xử lý bất đồng bộ và transaction riêng trong Spring Modulith. Việc gọi thêm một service `@Transactional` với propagation mặc định `REQUIRED` thường tham gia transaction đang có; cần đối chiếu cấu hình transaction thực tế. Module `notifications` chỉ nên import event type thuộc API công khai của `orders`, không import repository nội bộ từ module nguồn.
+`@ApplicationModuleListener` provides transactional listener, asynchronous execution, and new-transaction semantics in Spring Modulith. Calling a `@Transactional` service with default `REQUIRED` propagation typically joins the active listener transaction; verify against your actual transaction configuration. The `notifications` module should only import event types from `orders`'s public API, never internal repositories from the source module.
 
 File `notifications/package-info.java`:
 
@@ -612,9 +612,9 @@ File `notifications/package-info.java`:
 package com.example.shop.notifications;
 ~~~
 
-### 8.3. Kiểm thử xử lý trùng ở consumer
+### 8.3. Testing Duplicate Handling in the Consumer
 
-Trong integration/module test có `OrderCompletionHandler` và database:
+In an integration/module test with `OrderCompletionHandler` and a database:
 
 ~~~java
 @Test
@@ -624,20 +624,20 @@ void processingSameEventTwiceCreatesOneLog() {
             UUID.randomUUID(), id, Instant.now());
 
     handler.handle(event);
-    handler.handle(event); // Retry của chính eventId.
+    handler.handle(event); // Retry of the same eventId.
 
     assertThat(logs.countByOrderId(id)).isEqualTo(1);
     assertThat(processed.existsById(event.eventId())).isTrue();
 }
 ~~~
 
-Đây là **đoạn test minh họa**: cần test fixture, inject `handler`, `logs`, `processed`, các import JUnit/AssertJ/Java và repository `countByOrderId`. Kiểm tra số bản ghi nghiệp vụ **kết hợp** marker idempotency; một assertion về marker đơn lẻ chưa chứng minh side effect không trùng.
+This is an **illustrative test snippet**: you need test fixtures, injected `handler`, `logs`, `processed`, JUnit/AssertJ/Java imports, and `countByOrderId` on the repository. Assert business record counts **alongside** the idempotency marker; asserting only the marker does not prove side effects were not duplicated.
 
-Đoạn test xử lý lặp không thay thế test của module phát. Một producer có thể phát trùng hai event với **hai `eventId` khác nhau** nhưng cùng `orderId`; consumer chặn trùng theo event ID riêng lẻ sẽ coi chúng là hai sự kiện hợp lệ. Bởi vậy, cần cả **guard nghiệp vụ ở producer** và **idempotency ở consumer**.
+Consumer deduplication tests do not replace producer tests. A producer could accidentally emit two events with **two different `eventId` values** for the same `orderId`; a consumer deduplicating solely by `eventId` would treat them as two valid events. Thus, you need both **business guards at the producer** and **idempotency at the consumer**.
 
-## 9. Kiểm chứng ranh giới module với ApplicationModules
+## 9. Verifying Module Boundaries with ApplicationModules
 
-Trong Spring Modulith, việc dùng event không có nghĩa mọi loại phụ thuộc bị xóa. `notifications` import `OrderCompleted` từ `orders.events`, vì vậy package `events` phải là API được công bố, và `allowedDependencies` của module nhận phải cho phép quan hệ này.
+In Spring Modulith, using events does not mean all dependencies vanish. `notifications` imports `OrderCompleted` from `orders.events`, so the `events` package must be part of the exposed API, and the receiving module's `allowedDependencies` must permit it.
 
 ~~~java
 package com.example.shop;
@@ -654,22 +654,22 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`verify()` phát hiện các vi phạm phụ thuộc kiến trúc được Spring Modulith kiểm tra, ví dụ import một implementation class trong `orders.internal` từ `notifications` hoặc chu trình module không hợp lệ.
+`verify()` catches architectural dependency violations checked by Spring Modulith, such as `notifications` importing an implementation class in `orders.internal` or introducing invalid module cycles.
 
-**Đừng suy ra rằng test kiến trúc pass tức là event được phát đúng một lần.** `verify()` kiểm tra cấu trúc phụ thuộc, không thực thi `OrderService.complete`. Ngược lại, test `PublishedEvents` pass cũng không tự chứng minh module listener chỉ dùng public API. Hai nhóm test bổ sung cho nhau.
+**Never infer that passing the architecture test means the event is published once.** `verify()` inspects dependency structure; it does not execute `OrderService.complete`. Conversely, a passing `PublishedEvents` test does not automatically prove listener modules only use public APIs. The two test groups complement each other.
 
-## 10. Các anti-pattern làm phép đếm event sai hoặc thiếu giá trị
+## 10. Anti-Patterns That Make Event Counts Wrong or Weak
 
-### 10.1. Chỉ kiểm tra có ít nhất một event
+### 10.1. Checking Only That at Least One Event Exists
 
 ~~~java
-// Quá yếu: hai hoặc ba event vẫn pass.
+// Too weak: two or three events still pass.
 assertThat(events.ofType(OrderCompleted.class)).isNotEmpty();
 ~~~
 
-Nếu yêu cầu là **chính xác một** event cho đơn hàng hiện tại, phải lọc `orderId` rồi `hasSize(1)`.
+If the requirement is **exactly one** event for the current order, filter by `orderId` and assert `hasSize(1)`.
 
-### 10.2. Chỉ kiểm tra một lần gọi đầu tiên
+### 10.2. Testing Only the First Single Call
 
 ~~~java
 orders.complete(id);
@@ -677,26 +677,26 @@ assertThat(events.ofType(OrderCompleted.class)
         .matching(OrderCompleted::orderId, id)).hasSize(1);
 ~~~
 
-Test này hữu ích nhưng chưa chứng minh idempotency. Thêm test **gọi lặp** để bắt lỗi phát lại khi entity đã `completed`.
+This test is useful, yet does not prove idempotency. Add a **repeated-call** test to catch re-emission when the entity is already `completed`.
 
-### 10.3. Đếm tất cả event cùng kiểu của cả test suite
+### 10.3. Counting All Events of That Type Across the Entire Test Suite
 
-Nếu các test share context, dữ liệu hoặc listener test không được cô lập, đếm mọi `OrderCompleted` mà không lọc theo ID có thể gây lỗi ngẫu nhiên. Tạo `UUID` mới cho mỗi test, lọc chính xác trường nghiệp vụ và làm sạch fixture database khi cần.
+If tests share a context, data, or non-isolated listeners, counting all `OrderCompleted` events without filtering by ID causes flaky failures. Generate a fresh `UUID` per test, filter strictly on business keys, and clean up database fixtures as needed.
 
-`PublishedEvents` của Spring Modulith được dùng để quan sát event thuộc ngữ cảnh một test; không tự thay thế cho cơ chế lưu trữ bền vững hoặc bộ đếm cross-thread trong test concurrency.
+Spring Modulith's `PublishedEvents` observes events within a single test's scope; it is not a replacement for durable persistence or cross-thread counters in concurrency tests.
 
-### 10.4. Dựa vào số dòng của registry để đếm lời gọi publish
+### 10.4. Using Registry Row Counts to Count Publish Calls
 
-Một event có nhiều transactional listener có thể tạo nhiều publication, mỗi publication theo target riêng. Số dòng không phải số lần gọi `publishEvent`.
+One event with multiple transactional listeners creates multiple publications, one per target. Row counts do not equal `publishEvent` call counts.
 
-### 10.5. Assert callback async hoàn tất ngay
+### 10.5. Asserting Async Callbacks Immediately
 
 ~~~java
 orders.complete(id);
 assertThat(notificationLogs.countByOrderId(id)).isEqualTo(1);
 ~~~
 
-Với `@ApplicationModuleListener`, callback có thể chạy sau trên executor khác. Assertion ngay lập tức có thể flaky. Hãy chờ theo điều kiện bằng API `Scenario` của Spring Modulith hoặc Awaitility nếu dự án có dependency:
+With `@ApplicationModuleListener`, the callback may run later on another executor. Immediate assertions can be flaky. Wait on conditions using Spring Modulith's `Scenario` API or Awaitility if included in the project:
 
 ~~~java
 await().atMost(Duration.ofSeconds(10))
@@ -705,17 +705,17 @@ await().atMost(Duration.ofSeconds(10))
                         .isEqualTo(1));
 ~~~
 
-Đây là đoạn assertion của integration test. Trong bài toán chống trùng, còn cần gửi lại event/trigger retry rồi kiểm tra side effect vẫn không tăng.
+This is an integration-test assertion snippet. For deduplication verification, also replay the event / trigger retry and assert side effects do not increase.
 
-### 10.6. Chặn trùng chỉ bằng biến trong bộ nhớ
+### 10.6. Deduplicating Only with an In-Memory Collection
 
 ~~~java
 private final Set<UUID> processed = ConcurrentHashMap.newKeySet();
 ~~~
 
-Bộ nhớ trong một instance không giải quyết trường hợp restart hoặc nhiều replica. Một bộ nhớ đệm có thể hữu ích cho tối ưu, nhưng quyết định chống trùng nghiệp vụ cần cơ chế nhất quán và bền vững phù hợp.
+In-memory state in a single instance fails across restarts or multiple replicas. An in-memory cache can optimize lookups, yet business deduplication decisions require a consistent, durable mechanism.
 
-### 10.7. Nuốt lỗi listener rồi coi hoàn tất
+### 10.7. Swallowing Listener Exceptions and Treating Them as Completed
 
 ~~~java
 @ApplicationModuleListener
@@ -723,34 +723,34 @@ void on(OrderCompleted event) {
     try {
         externalService.call(event);
     } catch (Exception ignored) {
-        // Sai nếu muốn registry tiếp tục xem đây là thất bại để retry.
+        // Wrong if you want the registry to treat this as failed for retry.
     }
 }
 ~~~
 
-Nếu listener trả về bình thường, hạ tầng có thể đánh dấu publication hoàn tất dù side effect đã thất bại. Thay vì bỏ qua exception, hãy xử lý lỗi theo chính sách, phân loại lỗi có thể retry và bảo đảm registry/monitoring phản ánh đúng kết quả.
+If a listener returns normally, infrastructure may mark the publication completed even though the side effect failed. Rather than ignoring exceptions, handle errors per policy, classify retryable errors, and ensure the registry and monitoring reflect actual outcomes.
 
-## 11. Đề xuất ma trận test trong CI
+## 11. Suggested CI Test Matrix
 
-| Test | Tình huống | Assertion chính |
+| Test | Scenario | Primary assertion |
 | --- | --- | --- |
-| **Module publication test** | Hoàn tất một order mới. | `PublishedEvents` có đúng một `OrderCompleted` theo `orderId`. |
-| **Idempotent command test** | Gọi `complete(id)` hai lần tuần tự. | Tổng event theo ID vẫn bằng một. |
-| **Negative-path test** | Order không tồn tại hoặc quy tắc nghiệp vụ từ chối. | Không có `OrderCompleted` phù hợp. |
-| **Multiple-aggregate test** | Hoàn tất hai order riêng biệt. | Mỗi order có một event, tổng hai event. |
-| **Concurrent-transition test** | Hai transaction cùng hoàn tất một order. | Chỉ một chuyển trạng thái được xác nhận; số event bền vững phù hợp chính sách. |
-| **Commit/rollback test** | Publish trong transaction rồi rollback. | Tách việc gọi publish khỏi publication bền vững và side effect `AFTER_COMMIT`. |
-| **Consumer idempotency test** | Cùng `eventId` được xử lý hai lần. | Một kết quả dữ liệu nghiệp vụ cuối cùng. |
-| **Registry integration test** | Một event có hai target. | Publication theo từng target, completion độc lập, retry đúng target. |
-| **Architecture test** | Thay đổi dependency module. | `ApplicationModules.verify()` phát hiện truy cập nội bộ trái quy tắc. |
+| **Module publication test** | Complete a new order. | `PublishedEvents` has exactly one `OrderCompleted` matching `orderId`. |
+| **Idempotent command test** | Call `complete(id)` twice sequentially. | Total events for that ID remains one. |
+| **Negative-path test** | Order does not exist or business rule rejects it. | Zero matching `OrderCompleted` events. |
+| **Multiple-aggregate test** | Complete two distinct orders. | One event per order, two events total. |
+| **Concurrent-transition test** | Two transactions complete the same order concurrently. | Only one transition commits; durable event count matches policy. |
+| **Commit/rollback test** | Publish inside a transaction and roll back. | Separates publish calls from durable publications and `AFTER_COMMIT` side effects. |
+| **Consumer idempotency test** | Same `eventId` is processed twice. | One final business data outcome. |
+| **Registry integration test** | One event has two targets. | Per-target publications, independent completion, accurate target retry. |
+| **Architecture test** | Module dependencies change. | `ApplicationModules.verify()` catches unauthorized internal access. |
 
-Chạy các test liên quan trong quality gate CI của dự án. Ví dụ dùng tác vụ `test` của Gradle/Maven cùng cơ chế tích hợp database riêng khi cần. Test dùng lock/concurrency nên chạy trên database có transaction semantics tương đương production; không phải mọi mock hoặc database nhúng đều mô phỏng được tình huống race condition thực tế.
+Run these tests in your project's CI quality gate. For example, use the Gradle/Maven `test` task with real database integration where needed. Lock/concurrency tests should run against a database with production-equivalent transaction semantics; mocks or embedded databases may not reproduce real race conditions.
 
-**Không đặt mục tiêu “exactly once delivery” chỉ bằng một assertion `hasSize(1)`.** Kết quả đó có ý nghĩa hẹp và hữu ích: đúng một sự kiện phù hợp được publish trong use case/test. Exactly-once effect ở consumer đòi hỏi các ràng buộc bổ sung.
+**Do not claim "exactly once delivery" from a single `hasSize(1)` assertion.** That check proves something narrower and valuable: exactly one matching event was published in that use case/test. Exactly-once effects at consumers require additional guarantees.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercise
 
-Module `payment` có API:
+The `payment` module has this API:
 
 ~~~java
 @Transactional
@@ -762,39 +762,39 @@ public void capture(UUID paymentId) {
 }
 ~~~
 
-Một UI gọi `capture(paymentId)` hai lần vì request đầu tiên timeout. Có hai transactional listener: `ledger` ghi sổ và `receipt` gửi hóa đơn.
+A UI calls `capture(paymentId)` twice because the first request timed out. Two transactional listeners exist: `ledger` posts an accounting entry and `receipt` sends an invoice.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Test chỉ gọi `capture` một lần rồi assert `PublishedEvents.hasSize(1)` có phát hiện lỗi phát trùng khi retry không?
-2. Có cần guard trạng thái hoặc khóa giao dịch trên `Payment` không?
-3. Nếu producer thực sự phát một event nhưng có hai listener, số publication trong registry có thể là bao nhiêu?
-4. Nếu `receipt` đã gửi email nhưng registry chưa đánh dấu completed, email có thể bị gửi lại không?
-5. Nên dùng test nào để chứng minh **publish đúng một lần**, test nào để chứng minh **ghi sổ đúng một lần**?
-6. `ApplicationModules.verify()` đóng vai trò gì trong tình huống này?
+1. Will a test that calls `capture` once and asserts `PublishedEvents.hasSize(1)` catch duplicate publication on retry?
+2. Is a state guard or transaction lock needed on `Payment`?
+3. If the producer truly emits one event yet two listeners exist, how many publications can appear in the registry?
+4. If `receipt` already sent the email yet the registry did not mark completion, could the email be sent again?
+5. Which test proves **published once**, and which test proves **posted to ledger once**?
+6. What role does `ApplicationModules.verify()` play in this scenario?
 
-**Đáp án tham khảo:**
+**Suggested Answers:**
 
-1. Không. Test happy path một lời gọi chưa bao phủ hành vi retry. Cần gọi `capture(paymentId)` lặp rồi kiểm tra tổng event phù hợp chỉ bằng một.
-2. Có. Kiểm tra trạng thái `CAPTURED` và xử lý cạnh tranh giúp tránh hai transaction cùng phát event cho một chuyển trạng thái nghiệp vụ.
-3. Có thể là **hai publication**, mỗi transactional listener một bản ghi, dù chỉ một event nghiệp vụ được phát.
-4. Có. Một lần giao lại có thể chạy listener lần nữa; cần idempotency key/ghi dấu bền vững hoặc cơ chế phòng trùng từ bên gửi thư.
-5. `@ApplicationModuleTest` + `PublishedEvents` ở `payment` xác nhận publication tại nguồn. Integration test ở `ledger` với một `eventId` được xử lý lại xác nhận hiệu ứng ghi sổ không trùng.
-6. `verify()` kiểm tra `ledger` và `receipt` chỉ phụ thuộc vào API event đã công bố của `payment`, không import repository/service nội bộ của module nguồn.
+1. No. A single-call happy-path test does not cover retry calls. Call `capture(paymentId)` repeatedly and assert the total matching events equals one.
+2. Yes. Checking a `CAPTURED` state guard and handling concurrency prevents two transactions from both emitting events for a single business transition.
+3. There can be **two publications**, one per transactional listener, even though only one business event was published.
+4. Yes. A redelivery can run the listener again; an idempotency key / durable processing marker or provider-side deduplication is needed.
+5. `@ApplicationModuleTest` + `PublishedEvents` in `payment` verifies publication at the source. An integration test in `ledger` reprocessing the same `eventId` verifies non-duplicated accounting effects.
+6. `verify()` checks that `ledger` and `receipt` depend only on `payment`'s exposed event API and do not import internal repositories/services from the source module.
 
-## 13. Checklist khi kiểm chứng event chỉ phát một lần
+## 13. Checklist for Verifying Single Event Publication
 
-- [ ] Xác định rõ “một lần” là **mỗi request**, **mỗi order ID**, **mỗi chuyển trạng thái**, hay **mỗi event ID**.
-- [ ] Use case có guard chống phát trùng nếu trạng thái nghiệp vụ đã được xác nhận.
-- [ ] Có chiến lược cho hai lời gọi đồng thời: pessimistic/optimistic lock, cập nhật có điều kiện hoặc khóa idempotency.
-- [ ] `@ApplicationModuleTest` gọi use case thật; `PublishedEvents` lọc **đúng kiểu và khóa nghiệp vụ**.
-- [ ] Dùng `hasSize(1)` hoặc `singleElement()` thay cho chỉ `isNotEmpty()`.
-- [ ] Có test gọi lặp, trường hợp từ chối và nhiều aggregate.
-- [ ] Phân biệt việc `publishEvent` được gọi với transaction đã commit thành công.
-- [ ] Nếu dùng Event Publication Registry, hiểu một event có nhiều publication theo các listener target.
-- [ ] Consumer xử lý lại cùng event bằng idempotency; test cả marker lẫn side effect.
-- [ ] Test async chờ theo điều kiện; test concurrent dùng transaction/database thực.
-- [ ] Event type thuộc API công khai và các phụ thuộc module được `ApplicationModules.verify()` kiểm tra.
-- [ ] Tích hợp module test, integration test và architecture test trong CI.
+- [ ] Clearly define whether "once" means **per request**, **per order ID**, **per state transition**, or **per event ID**.
+- [ ] The use case has a guard preventing duplicate publication when the business state is already reached.
+- [ ] A concurrency strategy is in place for parallel calls: pessimistic/optimistic locking, conditional update, or idempotency key.
+- [ ] `@ApplicationModuleTest` invokes the real use case; `PublishedEvents` filters by **exact type and business key**.
+- [ ] Use `hasSize(1)` or `singleElement()` rather than just `isNotEmpty()`.
+- [ ] Tests cover repeated calls, rejection paths, and multiple aggregates.
+- [ ] Distinguish `publishEvent` invocation from a committed transaction.
+- [ ] If using Event Publication Registry, account for one event creating multiple publications across listener targets.
+- [ ] Consumers handle reprocessing of the same event idempotently; test both markers and side effects.
+- [ ] Async tests use condition-based waits; concurrency tests use real transactions/databases.
+- [ ] Event types belong to public APIs and module dependencies are checked by `ApplicationModules.verify()`.
+- [ ] Module tests, integration tests, and architecture tests are integrated into CI.
 
-**Kết luận:** Để chứng minh **một chuyển trạng thái chỉ publish đúng một event**, hãy kích hoạt nghiệp vụ và dùng `PublishedEvents` lọc theo kiểu event cùng định danh nghiệp vụ, rồi assert **chính xác một**. Bổ sung test gọi lặp, transaction và cạnh tranh để ngăn phát trùng tại nguồn. Nếu yêu cầu là **xử lý nghiệp vụ đúng một lần ở listener**, cần kiểm tra idempotency và trạng thái dữ liệu riêng, bởi cơ chế retry không tự mang lại exactly-once effect.
+**Conclusion:** To prove **a state transition publishes exactly one event**, execute the business operation and filter `PublishedEvents` by event type and business identifier, then assert **exactly one**. Complement this with repeated-call, transaction, and concurrency tests to prevent duplicate publication at the source. When the requirement is **exactly-once business processing at listeners**, test idempotency and final data state separately, because retry mechanisms alone do not produce exactly-once effects.

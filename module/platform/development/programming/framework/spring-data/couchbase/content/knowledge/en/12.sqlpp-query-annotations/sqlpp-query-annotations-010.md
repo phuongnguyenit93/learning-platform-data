@@ -1,99 +1,99 @@
-# #n1ql.filter và lọc đúng kiểu entity trong Spring Data Couchbase
+# #n1ql.filter and Filtering the Right Entity Type in Spring Data Couchbase
 
-> **Mục tiêu:** Hiểu `#{#n1ql.filter}` giúp Spring Data Couchbase giới hạn document theo **loại entity** như thế nào; phân biệt discriminator với metadata Couchbase, điều kiện nghiệp vụ và điều kiện phân quyền; viết `@Query` đúng khi nhiều loại document nằm chung collection; xử lý dữ liệu thiếu trường loại và kiểm tra kết quả khi dùng Repository, chỉ mục hoặc API reactive.
+> **Goal:** Understand how `#{#n1ql.filter}` helps Spring Data Couchbase restrict documents by **entity type**; distinguish discriminators from Couchbase metadata, business predicates, and authorization predicates; write proper `@Query` statements when multiple document types share a collection; handle documents lacking a type field; and verify results with Repositories, indexes, or reactive APIs.
 
-Trong module **SPRING_DATA_COUCHBASE**, Spring Data ánh xạ Java object thành JSON document tại một **bucket/scope/collection** của Couchbase. Repository và `CouchbaseTemplate` giúp truy cập document bằng mapping; truy vấn SQL++ cho phép tìm theo thuộc tính, JSON lồng nhau và mảng. Khi đã biết document ID, đường Key/Value thường phù hợp; khi cần tìm theo điều kiện, Query Service xử lý câu SQL++ thông qua các chỉ mục.
+In the **SPRING_DATA_COUCHBASE** module, Spring Data maps Java objects to JSON documents in a Couchbase **bucket/scope/collection**. Repositories and `CouchbaseTemplate` provide mapped document access; SQL++ queries allow searching by attributes, nested JSON, and arrays. When the document ID is already known, the Key/Value path is usually appropriate; when searching by conditions, the Query Service executes SQL++ using indexes.
 
-Vì Couchbase lưu JSON bán cấu trúc, cùng một collection có thể chứa nhiều **loại dữ liệu**. Ví dụ collection `documents` có thể lưu cả `Product` và `Promotion`. Hai document có cùng trường `category`, nhưng một bên là sản phẩm để bán, bên kia là chương trình khuyến mại. Repository trả `Product` không nên vô tình đọc cả `Promotion` chỉ vì cả hai khớp điều kiện `category = "keyboard"`.
+Because Couchbase stores semi-structured JSON, a single collection can contain multiple **data types**. For instance, a `documents` collection might hold both `Product` and `Promotion`. Both documents may have a `category` field, yet one is a product for sale while the other is a promotional campaign. A Repository returning `Product` should not accidentally read `Promotion` documents just because both match `category = "keyboard"`.
 
-Spring Data Couchbase cung cấp biểu thức **Spring Expression Language (SpEL)** `#{#n1ql.filter}` nhằm tạo điều kiện lọc theo thông tin kiểu entity do mapping quản lý. Tên `n1ql` được giữ theo tên cũ **N1QL**; ngôn ngữ truy vấn Couchbase hiện được gọi là **SQL++**.
+Spring Data Couchbase provides the **Spring Expression Language (SpEL)** expression `#{#n1ql.filter}` to generate a filter condition based on the entity type metadata managed by mapping. The `n1ql` name is kept from the legacy **N1QL** name; the Couchbase query language is now called **SQL++**.
 
-**Phân biệt ba câu hỏi:**
+**Distinguish three questions:**
 
-| Câu hỏi | Cơ chế cần xét | Ví dụ |
+| Question | Mechanism to Consider | Example |
 | --- | --- | --- |
-| Đây có phải document của entity `Product` không? | **Type discriminator**, hỗ trợ bởi `#{#n1ql.filter}` | Loại `Promotion` khi query `ProductRepository` |
-| Đây có phải sản phẩm keyboard đang bán không? | **Điều kiện nghiệp vụ SQL++** | `category = $category AND active = true` |
-| Người gọi có quyền nhìn thấy document này không? | **Authorization/tenant filter** của ứng dụng | `tenantId = $trustedTenantId`, quyền truy cập theo vai trò |
+| Is this a `Product` entity document? | **Type discriminator**, assisted by `#{#n1ql.filter}` | Excludes `Promotion` when querying `ProductRepository` |
+| Is this an active keyboard product? | **SQL++ business predicate** | `category = $category AND active = true` |
+| Is the caller allowed to view this document? | Application **authorization/tenant filter** | `tenantId = $trustedTenantId`, role-based access rules |
 
-**`#n1ql.filter` chỉ giải quyết câu hỏi về kiểu entity** theo quy tắc mapping. Nó không tự kiểm tra trạng thái hoạt động, quyền của người dùng, tenant hay khóa định danh nghiệp vụ.
+**`#n1ql.filter` only answers the entity-type question** per mapping rules. It does not check active flags, user permissions, tenant boundaries, or business identifiers.
 
-## 1. Bộ dữ liệu mẫu: nhiều loại document trong cùng collection
+## 1. Sample Dataset: Multiple Document Types in One Collection
 
-Giả sử ứng dụng có bucket `catalog`, scope `commerce` và collection `documents`. Hai kiểu entity `Product` và `Promotion` cùng được lưu ở đây để làm rõ bài toán. Đây là một **thiết kế minh họa**, không phải khuyến nghị mọi hệ thống phải trộn tất cả entity trong một collection.
+Suppose an application uses bucket `catalog`, scope `commerce`, and collection `documents`. Two entity types, `Product` and `Promotion`, are stored together here to illustrate the problem. This is an **illustrative design**, not a recommendation that every system mix all entities into a single collection.
 
-**Document ID: `product::KB-100` — sản phẩm**
+**Document ID: `product::KB-100` — product**
 
 ```json
 {
   "_class": "catalog-product",
   "sku": "KB-100",
   "category": "keyboard",
-  "name": "Bàn phím cơ TKL",
+  "name": "TKL Mechanical Keyboard",
   "price": 1500000,
   "active": true,
   "tenantId": "shop-a"
 }
 ```
 
-**Document ID: `product::KB-200` — sản phẩm**
+**Document ID: `product::KB-200` — product**
 
 ```json
 {
   "_class": "catalog-product",
   "sku": "KB-200",
   "category": "keyboard",
-  "name": "Bàn phím không dây",
+  "name": "Wireless Keyboard",
   "price": 1900000,
   "active": false,
   "tenantId": "shop-a"
 }
 ```
 
-**Document ID: `product::KB-300` — sản phẩm của tenant khác**
+**Document ID: `product::KB-300` — product belonging to another tenant**
 
 ```json
 {
   "_class": "catalog-product",
   "sku": "KB-300",
   "category": "keyboard",
-  "name": "Bàn phím gọn nhẹ",
+  "name": "Compact Keyboard",
   "price": 950000,
   "active": true,
   "tenantId": "shop-b"
 }
 ```
 
-**Document ID: `promotion::BLACKFRIDAY` — chương trình khuyến mại**
+**Document ID: `promotion::BLACKFRIDAY` — promotional campaign**
 
 ```json
 {
   "_class": "catalog-promotion",
   "code": "BLACKFRIDAY",
   "category": "keyboard",
-  "name": "Khuyến mại bàn phím",
+  "name": "Keyboard Promotion",
   "active": true,
   "discountRate": 0.15,
   "tenantId": "shop-a"
 }
 ```
 
-**Document ID: `legacy::KB-OLD` — dữ liệu nhập thủ công, thiếu type**
+**Document ID: `legacy::KB-OLD` — manually imported data, missing type**
 
 ```json
 {
   "sku": "KB-OLD",
   "category": "keyboard",
-  "name": "Bàn phím đời cũ",
+  "name": "Legacy Model Keyboard",
   "price": 400000,
   "active": true,
   "tenantId": "shop-a"
 }
 ```
 
-Các giá trị `"_class": "catalog-product"` và `"_class": "catalog-promotion"` trên **minh họa** một cấu hình dùng alias kiểu trong Spring Data. **Không giả định mọi ứng dụng thực tế đều có chính xác các chuỗi này**: giá trị discriminator có thể là tên class đầy đủ, alias hoặc tên trường khác tùy cách mapping được cấu hình. Khi tự chèn JSON ngoài Spring Data, cần bảo đảm type information tương thích với converter.
+The values `"_class": "catalog-product"` and `"_class": "catalog-promotion"` above **illustrate** a configuration using type aliases in Spring Data. **Do not assume every real application uses these exact strings**: discriminator values may be full class names, aliases, or another field name depending on mapping configuration. When manually inserting JSON outside Spring Data, ensure type information is compatible with the converter.
 
-Nếu chạy một câu SQL++ không lọc kiểu:
+If you run a SQL++ query without type filtering:
 
 ```sql
 SELECT META(d).id AS documentId,
@@ -104,33 +104,33 @@ WHERE d.category = "keyboard"
 ORDER BY documentId;
 ```
 
-thì **cả năm** document đều có thể được chọn: ba `Product`, một `Promotion` và một document legacy không có discriminator. Nhưng `ProductRepository` cần trả đúng loại entity mà nó quản lý, không thể lấy trường `category` làm bằng chứng rằng document là `Product`.
+then **all five** documents can be selected: three `Product` documents, one `Promotion`, and one legacy document without a discriminator. Yet `ProductRepository` must return only the entity type it manages and cannot treat the `category` field as proof that a document is a `Product`.
 
-### Vì sao hai loại dữ liệu có thể trùng tên trường?
+### Why Can Two Data Types Share the Same Field Names?
 
-Document là JSON: tên trường `name`, `category` và `active` không được dành riêng cho một Java class. Bất kỳ document nào có thể chứa các trường đó. Nếu bộ lọc chỉ dùng:
+Documents are JSON: field names like `name`, `category`, and `active` are not reserved for one Java class. Any document can contain those fields. If a filter only checks:
 
 ```sql
 WHERE d.category = "keyboard" AND d.active = true
 ```
 
-thì `Promotion` vẫn có thể thỏa. Đối với repository dự kiến trả `Product`, điều kiện theo **loại entity** cần được áp dụng độc lập với điều kiện nghiệp vụ.
+then `Promotion` can still match. For a repository expected to return `Product`, an **entity type** predicate must be applied independently of business predicates.
 
-## 2. Type discriminator là gì? Có phải metadata Couchbase không?
+## 2. What Is a Type Discriminator? Is It Couchbase Metadata?
 
-**Discriminator** là thông tin phân biệt loại document mà Spring Data dùng trong ánh xạ object. Theo cấu hình mặc định thường gặp, Spring Data ghi một thuộc tính JSON như `_class` khi lưu entity.
+A **discriminator** is document-type metadata used by Spring Data during object mapping. Under common default settings, Spring Data writes a JSON property such as `_class` when saving an entity.
 
-Đừng nhầm trường này với **metadata nội tại** của Couchbase:
+Do not confuse this field with Couchbase's **built-in metadata**:
 
-| Đặc điểm | Discriminator `_class` (thường gặp) | Metadata `META(d)` |
+| Characteristic | `_class` Discriminator (Common) | `META(d)` Metadata |
 | --- | --- | --- |
-| Nằm ở đâu? | Thường là một trường JSON body | Metadata do Couchbase quản lý ngoài body |
-| Mục đích | Hỗ trợ xác định/khôi phục kiểu Java | ID, CAS, expiration và thông tin document |
-| Có thể đọc bằng | `d._class` nếu field được lưu như vậy | `META(d).id`, `META(d).cas` |
-| Có phụ thuộc converter Spring Data? | Có | Không phụ thuộc tên class Java |
-| `#n1ql.filter` thường dựa vào | **Type discriminator** của mapping | Không phải một so sánh CAS/ID |
+| Where is it located? | Typically a JSON body field | Metadata managed by Couchbase outside the body |
+| Purpose | Helps identify/reconstruct the Java type | ID, CAS, expiration, and document metadata |
+| How can it be read? | `d._class` if stored under that field | `META(d).id`, `META(d).cas` |
+| Depends on Spring Data converters? | Yes | Independent of Java class names |
+| `#n1ql.filter` typically relies on | Mapping **type discriminator** | Not a CAS/ID comparison |
 
-Ví dụ truy vấn quan sát:
+Observation query example:
 
 ```sql
 SELECT META(d).id AS documentId,
@@ -141,16 +141,16 @@ FROM `catalog`.`commerce`.`documents` AS d
 WHERE d.category = "keyboard";
 ```
 
-Ở các document mẫu, `storedType` có thể là `"catalog-product"`, `"catalog-promotion"` hoặc **MISSING** (document legacy). `META(d).id` vẫn có ID cho mọi document. `META(d).cas` có giá trị hiện tại do Couchbase quản lý; nó không phải trường thể hiện loại entity.
+In the sample documents, `storedType` can be `"catalog-product"`, `"catalog-promotion"`, or **MISSING** (legacy document). `META(d).id` still holds an ID for every document. `META(d).cas` holds the current Couchbase-managed value; it is not a field denoting entity type.
 
-**Hai điều cần nhớ:**
+**Two things to remember:**
 
-- Trường type do Spring Data ghi **có thể thay đổi theo cấu hình converter**, trong khi `META(d).id` là document key thực.
-- `_class` có thể là một field JSON hợp lệ, nhưng **không nên hardcode giả định về nó** khi có sẵn biểu thức mapping `#{#n1ql.filter}` dành cho Repository.
+- The type field written by Spring Data **can change depending on converter configuration**, whereas `META(d).id` is the actual document key.
+- `_class` can be a valid JSON field, yet **you should not hardcode assumptions about it** when the Repository mapping expression `#{#n1ql.filter}` is available.
 
-## 3. Định nghĩa hai entity dùng chung collection
+## 3. Defining Two Entities Sharing a Collection
 
-Ví dụ Java minh họa dùng annotation `@TypeAlias` để biểu đạt tên kiểu ngắn. Với Spring Data, alias giúp tránh phụ thuộc vào tên class Java đầy đủ trong dữ liệu lưu, nhưng vẫn cần cấu hình mapping và converter nhất quán.
+The illustrative Java example uses `@TypeAlias` to assign short type names. In Spring Data, aliases avoid tying stored data to fully qualified Java class names, though mapping and converter configuration must still stay consistent.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -174,11 +174,11 @@ public class Product {
     private String tenantId;
 
     public Product() {}
-    // Bổ sung getters/setters hoặc constructor theo convention dự án.
+    // Add getters/setters or constructors per project convention.
 }
 ```
 
-Entity chương trình khuyến mại dùng cùng scope/collection:
+Promotion entity sharing the same scope/collection:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -202,17 +202,17 @@ public class Promotion {
     private String tenantId;
 
     public Promotion() {}
-    // Bổ sung getters/setters hoặc constructor theo convention dự án.
+    // Add getters/setters or constructors per project convention.
 }
 ```
 
-Bucket `catalog` được chọn từ cấu hình kết nối Spring Data. Annotation `@Scope` và `@Collection` định tuyến entity tới cùng collection `documents`. Khi lưu đúng thông qua converter, Spring Data có thể ghi discriminator tương ứng với alias của mỗi loại.
+Bucket `catalog` is selected from Spring Data connection configuration. `@Scope` and `@Collection` route both entities to the same `documents` collection. When saved properly via converters, Spring Data writes the discriminator matching each entity's alias.
 
-**Lưu ý kỹ thuật:** `@TypeAlias` chỉ có hiệu lực đúng khi Spring Data biết entity và mapping context/converter được cấu hình phù hợp. Hãy xác minh trường type thực tế sau khi lưu một document mẫu; không tự mặc định mọi phiên bản và tùy biến converter đều ghi `_class` với cùng giá trị.
+**Technical note:** `@TypeAlias` works properly only when Spring Data is aware of the entity and the mapping context/converter is configured properly. Verify the actual type field after saving a sample document; never assume every version or custom converter writes `_class` with the exact same value.
 
-## 4. `#{#n1ql.filter}` xuất hiện ở đâu trong `@Query`?
+## 4. Where Does `#{#n1ql.filter}` Appear in `@Query`?
 
-Trong phương thức Repository trả về **full entity**, Spring Data Couchbase cung cấp mẫu thường dùng:
+In a Repository method returning **full entities**, Spring Data Couchbase provides the standard pattern:
 
 ```java
 import java.util.List;
@@ -231,48 +231,48 @@ public interface ProductRepository
 }
 ```
 
-Gọi:
+Call:
 
 ```java
 List<Product> keyboards =
     repository.findByCategoryWithTypeFilter("keyboard");
 ```
 
-Với mapping và type alias của dữ liệu mẫu được lưu nhất quán qua Spring Data, danh sách nghiệp vụ chứa ba sản phẩm **KB-100**, **KB-200**, **KB-300**. Document `Promotion` mang `category = "keyboard"` vẫn không thuộc loại `Product`. Document legacy `KB-OLD` thiếu discriminator phù hợp cũng có thể bị loại theo cách Spring Data tạo type filter.
+With sample data saved consistently via Spring Data mapping and type aliases, the business list contains the three products **KB-100**, **KB-200**, and **KB-300**. The `Promotion` document with `category = "keyboard"` is not of type `Product`. The legacy `KB-OLD` document lacking a matching discriminator may also be excluded depending on how Spring Data builds the type filter.
 
-### Đọc đúng ba lớp của câu truy vấn
+### Reading the Three Layers of the Query Properly
 
 ```text
 #{#n1ql.selectEntity}  WHERE  #{#n1ql.filter}   AND  category = $category
 └───── Spring Data ───┘         └─────┬──────┘       └────────┬────────┘
-  Sinh SELECT / FROM         Điều kiện kiểu       Điều kiện nghiệp vụ
-                            (Spring Data)        (giá trị binding)
+  Generate SELECT/FROM          Type condition        Business condition
+                                (Spring Data)         (bound value)
 ```
 
-- `#{#n1ql.selectEntity}` tạo phần `SELECT/FROM` thích hợp để ánh xạ entity, bao gồm thông tin cần cho ID và CAS.
-- `WHERE` là từ khóa SQL++ do người viết đặt **một lần**.
-- `#{#n1ql.filter}` là SpEL sinh **điều kiện theo kiểu entity** mà Spring Data quản lý.
-- `AND category = $category` là điều kiện nghiệp vụ, giá trị `$category` được ràng buộc từ tham số `@Param("category")`.
+- `#{#n1ql.selectEntity}` generates the `SELECT/FROM` portion suited for entity mapping, including info needed for ID and CAS.
+- `WHERE` is the SQL++ keyword placed **once** by the author.
+- `#{#n1ql.filter}` is SpEL generating **the entity-type condition** managed by Spring Data.
+- `AND category = $category` is the business condition, with `$category` bound from `@Param("category")`.
 
-**Không thêm một từ khóa `WHERE` ngay trước `AND category ...`** nếu đã có `WHERE #{#n1ql.filter}`. Câu SQL++ chỉ có một mệnh đề `WHERE`, bên trong có thể kết hợp nhiều điều kiện bằng `AND`/`OR`.
+**Do not add another `WHERE` keyword right before `AND category ...`** when `WHERE #{#n1ql.filter}` is already present. A SQL++ statement has only one `WHERE` clause, inside which multiple predicates combine with `AND`/`OR`.
 
-### Minh họa ý nghĩa SQL++ sau khi Spring Data xử lý SpEL
+### Illustrating SQL++ Meaning After Spring Data Resolves SpEL
 
-Không có lý do để hardcode chuỗi mà `#n1ql.filter` sinh ra, nhưng với mô hình `_class` minh họa, có thể hiểu logic tương đương ở mức nghiệp vụ như sau:
+There is no reason to hardcode the string generated by `#n1ql.filter`, yet under the illustrative `_class` model, its business-level logical equivalent looks like:
 
 ```sql
--- Minh họa ý nghĩa; KHÔNG phải lời cam kết về SQL++ do Spring Data sinh.
+-- Illustrative meaning only; NOT a guarantee of the exact SQL++ generated by Spring Data.
 SELECT META(d).id AS documentId, d.sku, d.category
 FROM `catalog`.`commerce`.`documents` AS d
 WHERE d._class = "catalog-product"
   AND d.category = "keyboard";
 ```
 
-**Không sao chép truy vấn minh họa thành định nghĩa cố định cho `#n1ql.filter`.** Spring Data có thể dùng tên thuộc tính discriminator khác, biểu thức type khác hoặc xử lý entity hierarchy tùy metadata và phiên bản. Điều quan trọng là Repository có thêm **bộ lọc kiểu** mà câu `WHERE category = ...` đơn thuần không thể hiện.
+**Do not copy this illustrative query as a fixed definition of `#n1ql.filter`.** Spring Data may use a different discriminator property name, different type expression, or handle entity hierarchies differently depending on metadata and version. What matters is that the Repository adds a **type filter** that a plain `WHERE category = ...` does not express.
 
-### Cách viết cho Repository khác
+### Writing It for Another Repository
 
-Khi Repository quản lý `Promotion`, cùng một mẫu dùng mapping của `Promotion`:
+When a Repository manages `Promotion`, the same pattern uses `Promotion`'s mapping:
 
 ```java
 import java.util.List;
@@ -291,11 +291,11 @@ public interface PromotionRepository
 }
 ```
 
-Gọi `promotionRepository.findByCategory("keyboard")` chỉ cần trả các document thuộc loại `Promotion`, ở dữ liệu mẫu là chương trình `BLACKFRIDAY`. **Cùng điều kiện nghiệp vụ không có nghĩa cùng tập kết quả**, vì mỗi Repository có metadata entity khác nhau.
+Calling `promotionRepository.findByCategory("keyboard")` should return only documents of type `Promotion`, which in the sample data is `BLACKFRIDAY`. **Identical business predicates do not yield identical result sets**, because each Repository carries its own entity metadata.
 
-## 5. Kết hợp filter kiểu với điều kiện nghiệp vụ
+## 5. Combining Type Filters With Business Predicates
 
-`#n1ql.filter` không tự kiểm tra `active`. Để lấy các sản phẩm keyboard đang hoạt động:
+`#n1ql.filter` does not check `active` on its own. To fetch active keyboard products:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -306,25 +306,25 @@ List<Product> findActiveByCategory(
 );
 ```
 
-Trong dữ liệu mẫu, **KB-100** và **KB-300** là `Product` đang hoạt động thuộc keyboard; KB-200 bị loại vì `active = false`. `Promotion BLACKFRIDAY` có `active = true` và `category = "keyboard"` nhưng vẫn không phải `Product`.
+In the sample data, **KB-100** and **KB-300** are active `Product` documents in `keyboard`; KB-200 is excluded because `active = false`. `Promotion BLACKFRIDAY` has `active = true` and `category = "keyboard"` yet is still not a `Product`.
 
-### Khác nhau giữa type filter, `WHERE` và phép chiếu
+### Differences Between Type Filter, `WHERE`, and Projection
 
-| Thành phần | Tác dụng | Không tự làm gì? |
+| Component | Effect | What It Does Not Do Automatically |
 | --- | --- | --- |
-| `#{#n1ql.filter}` | Xác định document thuộc kiểu entity nào | Không xác định hoạt động, giá, quyền truy cập |
-| `AND active = true` | Lọc trạng thái kinh doanh | Không phân biệt `Product` và `Promotion` |
-| `AND category = $category` | Lọc danh mục theo dữ liệu người gọi | Không áp dụng type discriminator |
-| `#{#n1ql.selectEntity}` | Chiếu các trường/metadata cần dựng entity | Không thay cho toàn bộ điều kiện `WHERE` |
+| `#{#n1ql.filter}` | Identifies which entity type a document belongs to | Does not check active status, price, or access permissions |
+| `AND active = true` | Filters business status | Does not distinguish `Product` from `Promotion` |
+| `AND category = $category` | Filters category by caller input | Does not enforce type discrimination |
+| `#{#n1ql.selectEntity}` | Projects fields/metadata needed to hydrate the entity | Does not replace `WHERE` predicates |
 
-Một truy vấn chỉ có `WHERE #{#n1ql.filter}` có thể trả **mọi document của loại entity đó**, kể cả đã tắt hoặc thuộc tenant khác. Không được nhầm “đúng loại entity” với “được phép sử dụng cho tác vụ đang làm”.
+A query with only `WHERE #{#n1ql.filter}` can return **every document of that entity type**, including disabled ones or ones belonging to other tenants. Never confuse "right entity type" with "authorized for the current operation".
 
-### Viết điều kiện có `OR` đúng ngoặc
+### Parenthesizing `OR` Conditions Properly
 
-Giả sử cần lấy `Product` đang hoạt động nếu thuộc danh mục keyboard **hoặc** có giá không quá 1 triệu. Câu sau có thể sai ý định:
+Suppose you need active `Product` records that are either in the keyboard category **or** priced at most 1 million. The following can violate intent:
 
 ```java
-// KHÔNG đúng ý định: một nhánh OR có thể vượt qua type filter.
+// NOT as intended: an OR branch can bypass the type filter.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND active = true AND category = $category "
      + "OR price <= $maxPrice")
@@ -334,9 +334,9 @@ List<Product> incorrectOr(
 );
 ```
 
-SQL++ áp dụng ưu tiên `AND` trước `OR`. Vì vậy, nhánh `price <= $maxPrice` có thể được đánh giá độc lập với discriminator. Nếu một document kiểu khác có trường `price` thỏa điều kiện, nó có thể lọt vào tập kết quả trước khi mapper cố dựng `Product`.
+SQL++ evaluates `AND` before `OR`. Therefore, the `price <= $maxPrice` branch can evaluate independently of the discriminator. If a document of another type happens to have a `price` field matching the threshold, it can slip into the result set before the mapper attempts to instantiate `Product`.
 
-Cách đúng là **giữ toàn bộ điều kiện nghiệp vụ trong ngoặc sau type filter**:
+The right way is to **keep all business `OR` conditions parenthesized after the type filter**:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -348,23 +348,23 @@ List<Product> findActiveMatchingCategoryOrPrice(
 );
 ```
 
-Với dữ liệu mẫu và lời gọi `("keyboard", 1000000L)`, kết quả `Product` đang hoạt động là KB-100 và KB-300. KB-200 không hoạt động. Document `Promotion` bị loại bởi discriminator.
+With the sample data and call `("keyboard", 1000000L)`, the active `Product` results are KB-100 and KB-300. KB-200 is inactive. The `Promotion` document is excluded by the discriminator.
 
-**Quy tắc bảo trì:** khi thêm `OR`, `ANY` hoặc những điều kiện phức tạp, đặt ngoặc sao cho **mọi nhánh hợp lệ đều phải đi qua bộ lọc kiểu entity** và các ràng buộc bảo mật.
+**Maintenance rule:** whenever adding `OR`, `ANY`, or complex conditions, place parentheses so that **every valid branch must pass through the entity type filter** and security constraints.
 
-## 6. Type filter không phải tenant filter hoặc phân quyền
+## 6. Type Filters Are Not Tenant Filters or Authorization
 
-Trong dữ liệu mẫu, `KB-100` và `KB-200` thuộc `tenantId = "shop-a"`, còn `KB-300` thuộc `tenantId = "shop-b"`. Cả ba đều mang type `Product`.
+In the sample data, `KB-100` and `KB-200` belong to `tenantId = "shop-a"`, while `KB-300` belongs to `tenantId = "shop-b"`. All three carry type `Product`.
 
-Nếu một request của `shop-a` gọi:
+If a request from `shop-a` calls:
 
 ```java
 repository.findByCategoryWithTypeFilter("keyboard");
 ```
 
-thì **`#n1ql.filter` không tự loại sản phẩm của `shop-b`**. Type discriminator chỉ xác định loại entity, không chứng minh caller được xem document.
+then **`#n1ql.filter` does not filter out `shop-b`'s products**. The type discriminator only identifies entity type; it does not prove the caller is allowed to see the document.
 
-Để phục vụ mô hình multi-tenant, yêu cầu tenant phải được ràng buộc từ **security context đã xác thực**, không được tin trực tiếp tham số tenant do client tự khai báo:
+In a multi-tenant model, the tenant requirement must be bound from an **authenticated security context**, never blindly trusted from a client-supplied parameter:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -377,7 +377,7 @@ List<Product> findVisibleActiveProducts(
 );
 ```
 
-Service minh họa:
+Illustrative service:
 
 ```java
 public List<Product> listVisibleKeyboards() {
@@ -388,21 +388,21 @@ public List<Product> listVisibleKeyboards() {
 }
 ```
 
-`currentTenantProvider` chỉ là tên phụ thuộc minh họa; ứng dụng thật phải lấy tenant từ thông tin xác thực/ủy quyền và bảo đảm các thao tác ghi, đọc theo ID, query khác cũng kiểm soát tenant. Không có phương thức có sẵn mặc định tên `requireAuthorizedTenant()` trong Spring Data.
+`currentTenantProvider` is merely an illustrative dependency name; real applications must obtain the tenant from authentication/authorization context and enforce tenant checks on writes, ID reads, and other queries as well. There is no built-in default method named `requireAuthorizedTenant()` in Spring Data.
 
-Với caller đã được phép truy cập `shop-a`, kết quả còn **KB-100**. KB-200 bị loại vì không active; KB-300 bị loại vì khác tenant. `Promotion` bị loại bởi `#n1ql.filter`.
+For a caller authorized for `shop-a`, the result leaves only **KB-100**. KB-200 is excluded as inactive; KB-300 is excluded for belonging to another tenant; `Promotion` is excluded by `#n1ql.filter`.
 
-### Bộ lọc tenant vẫn không phải toàn bộ authorization
+### A Tenant Filter Still Is Not Complete Authorization
 
-Nếu hệ thống có nhiều mức quyền, ví dụ sản phẩm nháp chỉ quản trị viên được xem, còn cần thêm điều kiện theo role hoặc chính sách truy cập. Dùng mỗi `tenantId` cũng chưa đủ nếu caller không được phép xem mọi document trong tenant.
+If the system has multiple permission tiers—for example, draft products visible only to admins—additional role predicates or access policies are needed. Filtering solely by `tenantId` is insufficient when a caller is not permitted to view every document inside a tenant.
 
-Các thao tác `findById` qua KV không tự thừa hưởng điều kiện `WHERE` trong `@Query`. Vì vậy, phải bảo vệ cả **đường truy cập theo ID** và **đường tìm kiếm theo thuộc tính**. `#n1ql.filter` không phải cơ chế cô lập dữ liệu an toàn để thay thế thiết kế quyền truy cập.
+KV `findById` operations do not automatically inherit `WHERE` clauses from `@Query`. Therefore, both **ID-based access paths** and **attribute-based search paths** must be secured. `#n1ql.filter` is not a security isolation mechanism replacing access-control design.
 
-## 7. Khi document thiếu discriminator hoặc discriminator không khớp
+## 7. When Documents Lack a Discriminator or Have a Mismatched Discriminator
 
-Tài liệu Couchbase có thể được tạo từ nhiều nguồn: ứng dụng Spring Data, Couchbase SDK, Query Workbench, tiến trình nhập CSV/JSON hoặc một phiên bản phần mềm cũ. Những cách ghi khác nhau **không nhất thiết dùng cùng converter và type key**.
+Couchbase documents can originate from multiple sources: Spring Data apps, Couchbase SDKs, Query Workbench, CSV/JSON import jobs, or legacy software versions. Different writers **do not necessarily share the same converter and type key**.
 
-Trong bộ dữ liệu mẫu, document `legacy::KB-OLD` thiếu `_class`. Câu SQL++ thuần:
+In the sample dataset, `legacy::KB-OLD` lacks `_class`. Pure SQL++:
 
 ```sql
 SELECT META(d).id AS id,
@@ -413,50 +413,50 @@ FROM `catalog`.`commerce`.`documents` AS d
 WHERE d.category = "keyboard";
 ```
 
-có thể trả document legacy dù không có `storedType` trong JSON result vì biểu thức `d._class` là **MISSING**. Nhưng một truy vấn Spring Data có type filter có thể không chọn document này.
+returns the legacy document even without `storedType` in the JSON output, because `d._class` evaluates to **MISSING**. However, a Spring Data query with a type filter may skip this document.
 
-### Một bảng chẩn đoán theo trạng thái dữ liệu
+### Diagnostic Table by Data State
 
-| Document | Trường phân loại | Điều kiện `category = "keyboard"` | Repository `Product` có type filter |
+| Document | Classification Field | `category = "keyboard"` | `Product` Repository With Type Filter |
 | --- | --- | --- | --- |
-| KB-100 | Alias `catalog-product` | TRUE | Phù hợp |
-| KB-200 | Alias `catalog-product` | TRUE | Phù hợp |
-| KB-300 | Alias `catalog-product` | TRUE | Phù hợp, nhưng vẫn cần tenant filter |
-| BLACKFRIDAY | Alias `catalog-promotion` | TRUE | Bị loại theo kiểu |
-| KB-OLD | `MISSING` | TRUE | Có thể bị loại vì thiếu type key |
+| KB-100 | Alias `catalog-product` | TRUE | Matches |
+| KB-200 | Alias `catalog-product` | TRUE | Matches |
+| KB-300 | Alias `catalog-product` | TRUE | Matches, though still requires tenant filter |
+| BLACKFRIDAY | Alias `catalog-promotion` | TRUE | Excluded by type |
+| KB-OLD | `MISSING` | TRUE | May be excluded for lacking type key |
 
-Đây là kết quả **theo mô hình type mapping trong bài**, không phải lời cam kết cho mọi converter tùy biến. Khi thấy Repository và Workbench trả số lượng khác nhau, đừng vội xóa `#n1ql.filter`: hãy xác định nguyên nhân dữ liệu không đồng nhất.
+These outcomes reflect **the type mapping model in this lesson**, not a guarantee for every custom converter. When Repository and Workbench return different counts, do not rush to delete `#n1ql.filter`: investigate the root cause of inconsistent data.
 
-### Các bước xác minh
+### Verification Steps
 
-1. Lưu **một** `Product` bằng chính `ProductRepository.save(...)` trong môi trường test.
-2. Dùng Query Workbench đọc JSON body và kiểm tra trường phân loại thực tế của document vừa lưu.
-3. Đối chiếu với các document được nhập bằng SDK, script hoặc phiên bản cũ.
-4. Xác minh Repository chọn đúng bucket/scope/collection.
-5. Chạy câu `@Query` có `#n1ql.filter` và một câu SQL++ thuần tương đương về điều kiện nghiệp vụ để so sánh.
-6. Nếu thấy khác biệt, rà soát alias, cấu hình type key và cách converter quản lý class/hierarchy trước khi sửa dữ liệu.
+1. Save **one** `Product` using `ProductRepository.save(...)` itself in a test environment.
+2. Read the JSON body in Query Workbench and inspect the actual type field stored on that newly saved document.
+3. Compare it against documents imported via SDK, scripts, or older versions.
+4. Confirm the Repository targets the exact bucket/scope/collection.
+5. Run the `@Query` with `#n1ql.filter` alongside an equivalent pure SQL++ statement for business predicates to compare.
+6. If discrepancies appear, inspect aliases, type-key config, and how converters handle classes/hierarchies before modifying data.
 
-### Chiến lược xử lý dữ liệu legacy
+### Strategies for Handling Legacy Data
 
-Khi dữ liệu cũ thiếu type discriminator, có ba hướng cần đánh giá:
+When older data lacks a type discriminator, evaluate three approaches:
 
-- **Chuẩn hóa dữ liệu:** chuyển document sang định dạng mà Spring Data converter mong đợi thông qua quy trình migration có kiểm thử.
-- **Tách collection:** đưa từng loại document vào collection riêng để giảm sự nhập nhằng về schema, nhưng vẫn giữ metadata mapping và điều kiện truy vấn phù hợp.
-- **Đường truy cập legacy chuyên biệt:** dùng SDK/SQL++ được kiểm soát để đọc dữ liệu cũ và chuyển đổi, thay vì ép kết quả chưa có type key vào một Repository full entity có hợp đồng khác.
+- **Normalize the data:** migrate documents into the format expected by the Spring Data converter via a tested migration workflow.
+- **Separate collections:** place each document type into its own collection to reduce schema ambiguity, while keeping appropriate mapping metadata and query predicates.
+- **Dedicated legacy access path:** use controlled SDK/SQL++ queries to read and transform legacy records rather than forcing untyped records through a full-entity Repository with a different contract.
 
-Đừng sửa hàng loạt `_class` sang một chuỗi cố định chỉ để làm query trả dữ liệu: có thể biến document của loại khác thành `Product` giả hoặc phá vỡ ứng dụng còn dùng discriminator cũ.
+Never bulk-patch `_class` to a fixed string just to make a query return rows: you could turn documents of another type into fake `Product` records or break older applications still relying on the old discriminator.
 
-Nếu migration cần cập nhật từng document, cân nhắc **CAS**, log kiểm toán, idempotency và cách xử lý chạy song song. Trước khi thay đổi type key, sao lưu dữ liệu theo quy trình vận hành của hệ thống và thử trong môi trường cách ly.
+If migration updates documents individually, account for **CAS**, audit logs, idempotency, and concurrent traffic. Before changing type keys, back up data per your system's operational procedures and test in an isolated environment.
 
-## 8. `@TypeAlias`, đổi tên class và kế thừa entity
+## 8. `@TypeAlias`, Class Renames, and Entity Inheritance
 
-Khi không dùng alias, Spring Data thường lưu tên class Java trong trường phân loại; ví dụ một giá trị có thể giống `com.example.catalog.Product`. Nếu đổi package hoặc tên class sau khi triển khai, dữ liệu cũ có thể chứa tên không còn tương ứng với mapping mới.
+Without an alias, Spring Data typically stores the Java class name in the type field; for instance, a value might resemble `com.example.catalog.Product`. If you rename the package or class after deployment, older documents can hold a name that no longer matches the new mapping.
 
-`@TypeAlias("catalog-product")` cho phép biểu diễn một tên loại ổn định hơn, nhưng **không tự di chuyển dữ liệu cũ** từ tên class đầy đủ sang alias. Sau khi áp dụng alias, cần kiểm chứng converter nhận diện cả dữ liệu cũ và mới hoặc thực hiện migration tương thích.
+`@TypeAlias("catalog-product")` lets you store a more stable type name, yet **it does not automatically migrate old documents** from full class names to the alias. After introducing an alias, verify that converters recognize both old and new formats or perform a compatible migration.
 
-### Đổi tên entity không phải đổi tên nghiệp vụ
+### Renaming an Entity Without Renaming the Business Type
 
-Giả sử class `Product` sau này được đổi thành `CatalogItem`:
+Suppose class `Product` is later renamed to `CatalogItem`:
 
 ```java
 @Document
@@ -473,30 +473,30 @@ public class CatalogItem {
 }
 ```
 
-Nếu hệ thống vẫn dùng alias cũ nhất quán và converter biết class mới, việc đổi tên Java **có thể ít gây biến động type key** hơn trường hợp lưu FQCN. Tuy nhiên, phải kiểm thử cả đọc document cũ và `#n1ql.filter` trong Repository mới; không nên coi `@TypeAlias` là bảo đảm di chuyển class tự động.
+If the system already used the alias consistently and converters recognize the new class, renaming the Java class **can cause less type-key churn** than storing FQCNs. Still, test both reading old documents and `#n1ql.filter` in the new Repository; do not treat `@TypeAlias` as an automatic class-migration guarantee.
 
-### Hệ phân cấp class và interface
+### Class Hierarchies and Interfaces
 
-Giả sử `DigitalProduct extends Product` hoặc Repository quản lý kiểu cha. Một số mapper có thể dùng type information để khôi phục subtype; trong khi điều kiện `#n1ql.filter` của Repository có thể được sinh theo metadata của entity đang quản lý.
+Suppose `DigitalProduct extends Product` or a Repository manages a parent type. Some mappers can use type information to instantiate subtypes, whereas a Repository's `#n1ql.filter` condition may be generated from metadata of the managed entity type.
 
-Không suy diễn rằng `ProductRepository` luôn tìm **mọi subtype** chỉ vì Java có quan hệ kế thừa. Kiểm thử trực tiếp các tình huống:
+Do not assume `ProductRepository` always finds **every subtype** merely because Java inheritance exists. Test each scenario explicitly:
 
-- Document chỉ có type alias của `Product`.
-- Document có type alias của `DigitalProduct`.
-- Repository trả `Product` hay một kiểu con.
-- Collection có document cùng field nhưng không thuộc hệ phân cấp.
+- Documents carrying only `Product`'s type alias.
+- Documents carrying `DigitalProduct`'s type alias.
+- Whether the Repository returns `Product` or a subclass.
+- Collection containing documents with matching field names outside the hierarchy.
 
-Khi nghiệp vụ cần truy vấn tất cả các subtype, chọn chiến lược mapping hoặc truy vấn chuyên biệt phù hợp với **phiên bản Spring Data**, thay vì dựa vào một phép so sánh alias tự viết không phản ánh type hierarchy.
+When business logic needs to query across all subtypes, pick a mapping strategy or dedicated query aligned with your **Spring Data version**, instead of relying on a hand-written alias equality check that ignores the type hierarchy.
 
-### Tùy biến type key
+### Customizing the Type Key
 
-Một số dự án thay tên trường phân biệt loại hoặc sử dụng converter tùy biến. Nếu thay `_class` bằng một khóa khác, các câu SQL++ tự viết dạng `WHERE d._class = "..."` có thể lỗi ngữ nghĩa hoặc trả rỗng.
+Some projects rename the type discriminator field or configure a custom converter. If `_class` is replaced with another key, hand-written SQL++ like `WHERE d._class = "..."` will become semantically wrong or return empty.
 
-Ở tầng Repository, `#{#n1ql.filter}` có lợi vì liên kết với metadata mapping của Spring Data, giảm việc hardcode key và giá trị. Tuy nhiên, nếu bạn tự viết câu `SELECT/FROM`, phải bảo đảm keyspace và phần filter vẫn được phân giải đúng trong cấu hình tùy biến.
+At the Repository layer, `#{#n1ql.filter}` helps because it binds to Spring Data's mapping metadata, avoiding hardcoded keys and values. However, if you write `SELECT/FROM` manually, ensure both keyspace and filter still resolve accurately under custom configurations.
 
-## 9. `#n1ql.selectEntity`, `#n1ql.fields` và shape của kết quả
+## 9. `#n1ql.selectEntity`, `#n1ql.fields`, and Result Shape
 
-Trong một `@Query` trả về entity, type filter chỉ quyết định **document nào** được chọn. Còn ánh xạ kết quả cần phép chiếu phù hợp. Mẫu đầy đủ:
+In an entity-returning `@Query`, the type filter only decides **which documents** are selected. Mapping the output still needs an appropriate projection. Full pattern:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -504,9 +504,9 @@ Trong một `@Query` trả về entity, type filter chỉ quyết định **docu
 List<Product> findProducts(String category);
 ```
 
-`#{#n1ql.selectEntity}` sinh phần **`SELECT/FROM`** theo mapping; nó không chỉ là tên collection. Nó bao gồm các biểu thức cần cho việc dựng entity, trong đó có ID/CAS theo cơ chế Spring Data.
+`#{#n1ql.selectEntity}` generates the **`SELECT/FROM`** portion from mapping; it is not merely a collection name. It includes the expressions required to hydrate the entity, including ID/CAS per Spring Data's mechanism.
 
-Nếu cần tự khai báo `SELECT/FROM` theo cú pháp được tài liệu của phiên bản hỗ trợ, có thể dùng `#{#n1ql.fields}` để sinh **danh sách trường**, chứ không phải cả câu truy vấn:
+If you need to write `SELECT/FROM` manually using syntax supported by your version's docs, you can use `#{#n1ql.fields}` to generate **the field list**, not the entire query:
 
 ```java
 @Query("SELECT #{#n1ql.fields} "
@@ -515,23 +515,23 @@ Nếu cần tự khai báo `SELECT/FROM` theo cú pháp được tài liệu c�
 List<Product> findProductsWithExplicitSelect(String category);
 ```
 
-Đoạn này mang tính minh họa cho dạng cú pháp Spring Data được tài liệu hóa; khi cấu hình scope/collection hoặc query context, cần xác minh `#n1ql.collection` trỏ đúng keyspace. Với query entity thông thường, `#n1ql.selectEntity` là lựa chọn ngắn hơn, ít sai hơn.
+This illustrates documented Spring Data syntax; when configuring scope/collection or query context, verify that `#n1ql.collection` points to the right keyspace. For typical entity queries, `#n1ql.selectEntity` is shorter and less error-prone.
 
-### Những cách kết hợp cần tránh
+### Combinations to Avoid
 
-| Cách khai báo | Vấn đề |
+| Declaration | Issue |
 | --- | --- |
-| `SELECT #{#n1ql.selectEntity} FROM ...` | Chồng từ khóa `SELECT/FROM` lên macro đã tạo chúng |
-| `#{#n1ql.fields} WHERE ...` | Thiếu `SELECT` và `FROM` |
-| `SELECT * FROM ... WHERE ...` trả `List<Product>` | Dạng row và metadata có thể không hợp đồng mapping full entity |
-| `#{#n1ql.selectEntity} WHERE category = $1` không có type filter | Câu SQL++ có thể hợp lệ nhưng không giữ ràng buộc loại document |
-| `#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND ...` | Mẫu nhất quán cho full entity với điều kiện nghiệp vụ |
+| `SELECT #{#n1ql.selectEntity} FROM ...` | Layers `SELECT/FROM` keywords onto a macro that already produces them |
+| `#{#n1ql.fields} WHERE ...` | Missing `SELECT` and `FROM` |
+| `SELECT * FROM ... WHERE ...` returning `List<Product>` | Row shape and metadata may violate the full-entity mapping contract |
+| `#{#n1ql.selectEntity} WHERE category = $1` without type filter | SQL++ may be valid, yet loses document-type enforcement |
+| `#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND ...` | Consistent pattern for full entities with business predicates |
 
-`SELECT *` và `SELECT d.*` là các phép chiếu SQL++ hợp lệ trong những tình huống phù hợp, nhưng **không mặc định cung cấp alias ID/CAS và metadata mà Spring Data cần để khôi phục đầy đủ entity**.
+`SELECT *` and `SELECT d.*` are valid SQL++ projections in appropriate contexts, yet **they do not automatically provide the ID/CAS aliases and metadata Spring Data needs to reconstruct full entities**.
 
-### Khi câu query không trả full entity
+### When the Query Does Not Return Full Entities
 
-Nếu chỉ cần báo cáo:
+If you only need a report:
 
 ```sql
 SELECT d.category AS category, COUNT(*) AS total
@@ -540,21 +540,21 @@ WHERE d._class = "catalog-product"
 GROUP BY d.category;
 ```
 
-thì mỗi hàng là thống kê của một nhóm, **không phải một Product document** có ID/CAS riêng. Không dùng `#n1ql.selectEntity` để ép kết quả `GROUP BY COUNT(*)` thành `List<Product>`.
+each row is a group summary, **not a `Product` document** with its own ID/CAS. Do not use `#n1ql.selectEntity` to force `GROUP BY COUNT(*)` results into `List<Product>`.
 
-Có thể thiết kế DTO/projection:
+You can design a DTO/projection:
 
 ```java
 public record CategoryCount(String category, long total) {}
 ```
 
-Ánh xạ kết quả qua cơ chế API đã kiểm chứng của phiên bản Spring Data hoặc Couchbase Java SDK. Khi tự viết SQL++ scalar/aggregate, quyết định có đưa discriminator vào điều kiện dựa trên **phạm vi báo cáo**: đếm riêng `Product` khác với đếm tất cả document trong collection.
+Map results using the verified API mechanism of your Spring Data version or the Couchbase Java SDK. When writing scalar/aggregate SQL++ manually, decide whether to include the discriminator based on **report scope**: counting `Product` documents alone differs from counting all documents in the collection.
 
-## 10. Chỉ mục cho điều kiện discriminator và điều kiện nghiệp vụ
+## 10. Indexes for Discriminator and Business Predicates
 
-`#n1ql.filter` giúp truy vấn chọn đúng loại document, nhưng **không tự tạo secondary index**. Khi dùng SQL++ tìm sản phẩm theo loại, tenant, category và trạng thái, Query Service cần đường truy cập phù hợp với workload.
+`#n1ql.filter` ensures queries select the right document type, yet **it does not create secondary indexes automatically**. When querying products by type, tenant, category, and status via SQL++, the Query Service needs an access path matching the workload.
 
-Ví dụ một chỉ mục minh họa với type key `_class`:
+Example illustrative index with type key `_class`:
 
 ```sql
 CREATE INDEX idx_documents_type_tenant_category_active
@@ -566,9 +566,9 @@ ON `catalog`.`commerce`.`documents`(
 );
 ```
 
-Chỉ mục này chỉ có ý nghĩa khi dữ liệu thực sự dùng `_class` làm type key và truy vấn thường lọc các thuộc tính tương ứng. Với trường phân biệt kiểu tùy biến, biểu thức index phải thay đổi cho khớp. Thứ tự khóa còn phụ thuộc độ chọn lọc, cách lọc equality/range, thứ tự sắp xếp và các truy vấn khác, nên **không coi đây là chỉ mục tối ưu bắt buộc**.
+This index only makes sense when data actually uses `_class` as the type key and queries regularly filter those properties. With a custom type discriminator field, the index expression must match it. Key ordering also depends on selectivity, equality vs. range filters, sorting, and other queries, so **do not treat this as a universally mandatory optimal index**.
 
-Để hiểu kế hoạch, dùng `EXPLAIN`:
+To examine the plan, use `EXPLAIN`:
 
 ```sql
 EXPLAIN
@@ -580,13 +580,13 @@ WHERE d._class = "catalog-product"
   AND d.active = true;
 ```
 
-Ví dụ `EXPLAIN` dùng discriminator đúng như bộ dữ liệu mô phỏng; để đánh giá Repository thật, cần đối chiếu **SQL++ cuối cùng** do Spring Data sinh, bao gồm biểu thức `#n1ql.filter` và phần `SELECT` entity. Query optimizer có thể chọn chỉ mục khác nếu thống kê dữ liệu, query context hoặc phép chiếu khác.
+This `EXPLAIN` example uses the discriminator matching the simulated dataset; to evaluate a real Repository, inspect **the final SQL++** generated by Spring Data, including the `#n1ql.filter` expression and entity `SELECT` projection. The query optimizer may choose a different index if data statistics, query context, or projections differ.
 
-### Chỉ mục thông thường và document thiếu type key
+### Standard Indexes and Documents Missing the Type Key
 
-Một secondary index có khóa đầu `_class` có thể không lập mục cho document **MISSING** trường khóa đầu. Đây không nhất thiết là lỗi nếu mục đích index là tăng tốc truy vấn Spring Data **chỉ lấy document có type hợp lệ**.
+A secondary index whose leading key is `_class` may not index documents where the leading key is **MISSING**. That is not necessarily a bug if the index's goal is accelerating Spring Data queries that **only fetch typed documents**.
 
-Nhưng khi cần tìm document legacy thiếu type key bằng:
+However, when hunting for legacy documents missing a type key via:
 
 ```sql
 SELECT META(d).id
@@ -594,60 +594,60 @@ FROM `catalog`.`commerce`.`documents` AS d
 WHERE d._class IS MISSING;
 ```
 
-thì index trên `_class` có thể **không hỗ trợ tốt** điều kiện đó. Truy vấn migration hoặc kiểm tra chất lượng dữ liệu có nhu cầu index khác với truy vấn Repository thường ngày. Đừng kết luận không có document legacy chỉ vì một kiểu index hoặc kế hoạch truy vấn không phù hợp.
+an index on `_class` may **not support that condition efficiently**. Migration or data-quality audits have different indexing needs from routine Repository queries. Never conclude no legacy documents exist simply because a particular index or plan is ill-suited.
 
-### Khi nào cần tách collection?
+### When Should You Split Collections?
 
-Nếu `Product` và `Promotion` có nhu cầu index rất khác nhau, schema ít giao nhau hoặc vòng đời TTL khác nhau, chia chúng vào **hai collection riêng** có thể giúp thiết kế, phân quyền và vận hành rõ ràng hơn. Tuy nhiên, việc tách collection không tự thay `#n1ql.filter` trong một `@Query` hiện có; Repository vẫn cần đúng mapping và cú pháp.
+If `Product` and `Promotion` have very different indexing needs, largely disjoint schemas, or distinct TTL lifecycles, separating them into **two dedicated collections** can make design, access control, and operations much clearer. Still, splitting collections does not replace `#n1ql.filter` in existing `@Query` definitions; Repositories still require matching mapping and syntax.
 
-Khi chọn chia collection, cân nhắc:
+When deciding to split collections, consider:
 
-- Quy ước bucket/scope/collection cho từng domain.
-- Chi phí tạo/duy trì index theo từng collection.
-- Quyền truy cập và môi trường multi-tenant.
-- TTL theo từng loại document.
-- Đường dẫn dữ liệu và migration từ collection cũ.
-- Giao dịch khi thao tác trên nhiều document hoặc collection.
+- Bucket/scope/collection naming conventions per domain.
+- Index creation and maintenance overhead per collection.
+- Access permissions and multi-tenant isolation.
+- TTL policies per document type.
+- Data pipelines and migration from the old collection.
+- Transactions spanning multiple documents or collections.
 
-## 11. Scan consistency: lọc kiểu đúng nhưng chưa thấy document mới
+## 11. Scan Consistency: Type Filter Is Right, Yet New Documents Are Not Visible
 
-Khi lưu một `Product` mới bằng Repository, Key/Value API có thể xác nhận ghi trước khi chỉ mục SQL++ bắt kịp. Vì vậy, kết quả tìm kiếm qua `@Query` có thể khác đọc theo ID trong thời gian ngắn, **dù discriminator đã được ghi đúng**.
+When saving a new `Product` via Repository, the Key/Value API may acknowledge the write before the SQL++ index catches up. Consequently, `@Query` search results can briefly differ from ID lookups, **even when the discriminator was written properly**.
 
 ```java
 Product saved = productRepository.save(newProduct);
 
-// Khi có ID, cách đọc Key/Value trực tiếp thường phù hợp.
+// When ID is known, direct Key/Value reading is usually appropriate.
 productRepository.findById(saved.getId());
 
-// Truy vấn theo thuộc tính có thể phải dựa vào chỉ mục.
+// Attribute queries may need to rely on indexes.
 productRepository.findByCategoryWithTypeFilter("keyboard");
 ```
 
-Đoạn này giả định entity có `getId()` và đã được chuẩn bị đầy đủ trước khi `save`.
+This snippet assumes the entity has `getId()` and was properly populated before `save`.
 
-| Scan consistency | Kỳ vọng | Đánh đổi |
+| Scan Consistency | Expectation | Tradeoff |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Không bắt buộc đợi index cập nhật các ghi mới nhất | Thường có độ trễ thấp, nhưng có thể chưa thấy document vừa ghi |
-| `REQUEST_PLUS` | Query Service chờ index bắt kịp các thay đổi trước thời điểm truy vấn | Có thể tăng độ trễ |
+| `NOT_BOUNDED` | Does not wait for the index to incorporate the latest writes | Usually lower latency, though just-written documents may not appear yet |
+| `REQUEST_PLUS` | Query Service waits for the index to catch up to changes prior to the query | Can increase latency |
 
-Đối với luồng nghiệp vụ “vừa tạo rồi đọc lại **chính document ID đó**”, ưu tiên Key/Value. Đối với trang tìm kiếm hay dashboard, chọn scan consistency dựa trên yêu cầu độ mới và tải hệ thống.
+For "create and immediately read back **that exact document ID**" flows, prefer Key/Value. For search pages or dashboards, choose scan consistency based on freshness requirements and system load.
 
-**Quan trọng:** `#n1ql.filter` không kiểm soát scan consistency. Một truy vấn có type filter chính xác vẫn có thể tạm thời chưa thấy document; ngược lại, `REQUEST_PLUS` không biến một document có discriminator sai thành đúng loại entity.
+**Important:** `#n1ql.filter` does not control scan consistency. A query with an accurate type filter can still temporarily miss a document; conversely, `REQUEST_PLUS` does not turn a document with the wrong discriminator into the right entity type.
 
-### Kết hợp với CAS, TTL và giao dịch
+### Combining With CAS, TTL, and Transactions
 
-- **CAS:** nhận diện phiên bản document để phát hiện cập nhật xung đột; không có nhiệm vụ phân biệt `Product` và `Promotion`.
-- **TTL:** quyết định khi nào một document hết hạn; type filter không giữ cho document sống lâu hơn.
-- **Transactions:** hỗ trợ nhóm thao tác cần tính nguyên tử và kiểm soát nhất quán; một `@Query` có type filter không tạo transaction tự động.
-- **Query index:** quyết định việc tìm kiếm bằng thuộc tính nhanh đến đâu và mới đến mức nào; type discriminator chỉ là một điều kiện trong truy vấn.
+- **CAS:** identifies document version to detect conflicting updates; not responsible for distinguishing `Product` from `Promotion`.
+- **TTL:** determines when a document expires; type filters do not keep documents alive longer.
+- **Transactions:** support atomic, consistent multi-operation groups; a `@Query` with a type filter does not create a transaction automatically.
+- **Query index:** determines how fast and how fresh attribute searches are; the type discriminator is just one predicate in the query.
 
-Khi thay type key của một document đang hoạt động, cần xem xét tác động đến các repository khác, tính nhất quán khi ghi và các truy vấn đang chạy song song. Không dùng câu `UPDATE` hàng loạt thay đổi loại document nếu chưa có kế hoạch migration và kiểm thử.
+When changing an active document's type key, assess impacts on other repositories, write consistency, and concurrent queries. Never run bulk `UPDATE` statements altering document types without a tested migration plan.
 
-## 12. Repository reactive và `CouchbaseTemplate`
+## 12. Reactive Repositories and `CouchbaseTemplate`
 
-### Với Repository reactive
+### With Reactive Repositories
 
-Reactive repository cũng sử dụng SpEL `#n1ql` theo kiểu tương ứng:
+Reactive repositories also use `#n1ql` SpEL in the corresponding manner:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -666,80 +666,80 @@ public interface ReactiveProductRepository
 }
 ```
 
-`Flux<Product>` thể hiện cách tiêu thụ kết quả không chặn, nhưng **không đổi ngữ nghĩa SQL++ hay type discriminator**. Dù truy vấn đồng bộ hay reactive, nếu dữ liệu không có discriminator phù hợp, việc lọc kiểu vẫn là vấn đề cần giải quyết ở mapping/data migration.
+`Flux<Product>` reflects non-blocking result consumption, yet **it does not alter SQL++ or type discriminator semantics**. Whether synchronous or reactive, if documents lack a compatible discriminator, type filtering remains a mapping/data migration issue.
 
-### Với `CouchbaseTemplate`
+### With `CouchbaseTemplate`
 
-`CouchbaseTemplate` thích hợp cho truy cập document theo entity và xây dựng điều kiện linh hoạt theo API Spring Data. Tuy nhiên, **không mặc định rằng mọi truy vấn Template tự chèn đúng cùng một type filter trong mọi kiểu thao tác**; các thao tác mapper-driven và truy vấn SQL++ thô có thể khác hành vi.
+`CouchbaseTemplate` is well-suited for entity-based document access and building flexible predicates through Spring Data APIs. However, **do not assume every Template operation automatically injects the exact same type filter in every mode**; mapper-driven operations and raw SQL++ queries can behave differently.
 
-Khi tự viết SQL++ qua SDK `Cluster.query`, không có `#{#n1ql.filter}`: **SDK không có Spring Data SpEL context**. Muốn lọc theo type trong câu SQL++ thuần, cần tự viết điều kiện dựa trên quy tắc type key thực tế:
+When writing SQL++ directly through the SDK's `Cluster.query`, there is no `#{#n1ql.filter}`: **the SDK has no Spring Data SpEL context**. To filter by type in pure SQL++, write the condition explicitly based on your actual type-key rules:
 
 ```sql
--- Điều kiện minh họa cho JSON alias trong bài.
+-- Illustrative condition for the JSON alias in this lesson.
 SELECT d.sku, d.name
 FROM `catalog`.`commerce`.`documents` AS d
 WHERE d._class = "catalog-product"
   AND d.active = true;
 ```
 
-Không lấy chuỗi `"_class"` và `"catalog-product"` từ ví dụ rồi sử dụng vô điều kiện trên mọi project: trước hết kiểm tra converter và alias mà ứng dụng thực sự ghi.
+Do not blindly copy `"_class"` and `"catalog-product"` from this example into every project: inspect the converter and aliases your application actually writes first.
 
-### Derived query có cần `#n1ql.filter` trong mã không?
+### Do Derived Queries Need `#n1ql.filter` in Code?
 
-Phương thức suy diễn từ tên như `findByCategory(String category)` được Spring Data tạo câu truy vấn theo metadata repository; không đặt `#{#n1ql.filter}` trực tiếp trong tên phương thức.
+Derived methods like `findByCategory(String category)` have their queries generated by Spring Data from repository metadata; you do not put `#{#n1ql.filter}` inside method names.
 
-Khi chuyển một phương thức derived sang **`@Query` viết tay**, phải xem điều kiện kiểu entity nào cần giữ; mẫu `WHERE #{#n1ql.filter} AND ...` giúp biểu đạt rõ điều này. Hãy so sánh kết quả thực tế của hai dạng và kiểm tra SQL++ được sinh ở phiên bản Spring Data dùng trong dự án, thay vì giả định mọi trình tạo truy vấn có cùng đường xử lý nội bộ.
+When converting a derived method into a **hand-written `@Query`**, verify which entity-type conditions must be preserved; `WHERE #{#n1ql.filter} AND ...` makes this explicit. Compare actual behavior between both forms and inspect the SQL++ emitted by your project's Spring Data version rather than assuming all query builders share identical internal paths.
 
-## 13. Lỗi thường gặp khi lọc kiểu entity
+## 13. Common Errors When Filtering Entity Types
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Workbench tìm 5 document keyboard nhưng `ProductRepository` chỉ tìm 3 | Workbench chỉ lọc `category`, Repository còn lọc loại entity | So sánh discriminator và phân biệt kết quả đúng với yêu cầu |
-| Workbench tìm thấy document legacy nhưng Repository không thấy | JSON thiếu type key hoặc có alias không tương thích | Kiểm tra converter, migration hoặc đường truy cập legacy riêng |
-| `List<Product>` cố ánh xạ một `Promotion` | `@Query` viết tay thiếu type filter hoặc có điều kiện `OR` vượt qua filter | Thêm `#{#n1ql.filter}` đúng chỗ, đặt ngoặc cho các nhánh `OR` |
-| Tất cả document bị loại sau khi thêm `filter` | Repository mapping và discriminator lưu trong JSON không khớp | Kiểm tra `@TypeAlias`, cấu hình converter và source dữ liệu |
-| Đã đổi package Java, tài liệu cũ không còn được nhận | Discriminator lưu tên class cũ | Dùng chiến lược alias tương thích hoặc migration có kiểm thử |
-| Repository Product trả document tenant khác | Type filter không phải điều kiện tenant | Thêm ràng buộc tenant tin cậy và kiểm tra quyền |
-| `WHERE #{#n1ql.filter} WHERE category = ...` báo lỗi SQL++ | Viết hai mệnh đề `WHERE` | Chỉ viết một `WHERE`; nối điều kiện bằng `AND` |
-| `SELECT #{#n1ql.selectEntity} FROM ...` báo lỗi | `selectEntity` đã bao gồm `SELECT/FROM` | Bắt đầu câu bằng macro rồi tới `WHERE` |
-| Tự viết `SELECT *` khiến entity có metadata sai | Phép chiếu không theo hợp đồng entity mapping | Dùng `#{#n1ql.selectEntity}` cho full entity |
-| Tạo index trên `category` nhưng query vẫn chậm | Điều kiện type/tenant/active và Fetch chưa được tính tới | Dùng `EXPLAIN` trên SQL++ cuối cùng, xem workload thật |
-| `findById` đọc được document mới nhưng `@Query` chưa thấy | Index bất đồng bộ, scan consistency không chờ | Xem `NOT_BOUNDED`/`REQUEST_PLUS`; dùng KV cho ID đã biết |
-| Thử `_class = "catalog-product"` luôn trả rỗng | Type key hoặc alias trong dự án không giống ví dụ | Đọc document được lưu qua Spring Data để xác định field thực |
-| Truy vấn native SDK chứa `#{#n1ql.filter}` không chạy | SDK Query Service không phân giải Spring Data SpEL | Viết SQL++ thuần theo type mapping thực |
-| Entity con không xuất hiện trong Repository entity cha | Cách tạo type filter/hierarchy không bao gồm subtype đó | Kiểm chứng quy tắc inheritance/alias của phiên bản đang dùng |
-| Dữ liệu hiện đúng kiểu nhưng caller không có quyền | Type discriminator không kiểm soát authorization | Thực thi chính sách truy cập ở mọi đường đọc/ghi |
+| Workbench finds 5 keyboard documents, `ProductRepository` finds only 3 | Workbench filtered only `category`; Repository also filtered entity type | Check discriminators and distinguish valid matches from requirements |
+| Workbench finds legacy document, Repository does not | JSON lacks type key or has an incompatible alias | Check converters, plan migration, or add a dedicated legacy path |
+| `List<Product>` tries to map a `Promotion` | Hand-written `@Query` lacks type filter or has an `OR` bypassing filter | Add `#{#n1ql.filter}` properly and parenthesize `OR` branches |
+| All documents are filtered out after adding `filter` | Repository mapping and stored JSON discriminator mismatch | Check `@TypeAlias`, converter config, and data origin |
+| Java package was renamed, older documents are no longer matched | Discriminator stored the old class name | Use compatible alias strategy or tested migration |
+| Product Repository returns another tenant's documents | Type filter is not a tenant filter | Add trusted tenant binding and enforce authorization |
+| `WHERE #{#n1ql.filter} WHERE category = ...` throws SQL++ error | Wrote two `WHERE` clauses | Write only one `WHERE`; join predicates with `AND` |
+| `SELECT #{#n1ql.selectEntity} FROM ...` throws error | `selectEntity` already includes `SELECT/FROM` | Start the query with the macro followed by `WHERE` |
+| Hand-written `SELECT *` leaves entities with wrong metadata | Projection violates full-entity mapping contract | Use `#{#n1ql.selectEntity}` for full entities |
+| Created index on `category` yet query stays slow | Type/tenant/active predicates and Fetch weren't accounted for | Run `EXPLAIN` on the final SQL++ over real workloads |
+| `findById` sees new document, `@Query` does not | Asynchronous index updates under non-blocking consistency | Review `NOT_BOUNDED`/`REQUEST_PLUS`; use KV for known IDs |
+| Testing `_class = "catalog-product"` always returns empty | Type key or alias in project differs from the example | Inspect a document saved via Spring Data to find actual field |
+| Native SDK query containing `#{#n1ql.filter}` fails to run | SDK Query Service does not resolve Spring Data SpEL | Write pure SQL++ matching actual type mapping |
+| Child entity missing from parent entity Repository | Type filter/hierarchy generation excludes that subtype | Verify inheritance/alias rules of your active version |
+| Data has the right type, yet caller lacks permission | Type discriminator does not enforce authorization | Enforce access policies on all read/write paths |
 
-### Quy trình debug theo ba lớp
+### Three-Layer Debugging Workflow
 
-Đối với một query trả rỗng hoặc chọn nhầm document, hãy lần lượt xem:
+For a query returning empty or wrong documents, inspect each layer in order:
 
-1. **Lớp dữ liệu:** JSON body có discriminator không? Giá trị alias/type key thực tế là gì? Document được tạo bằng Repository hay import? Có đúng bucket/scope/collection không?
-2. **Lớp truy vấn:** `#n1ql.selectEntity` sinh phép chiếu gì? `#n1ql.filter` có nằm trong `WHERE` không? Các nhánh `AND/OR` có giữ filter? Tham số `$category`, `$tenantId` được binding đúng không?
-3. **Lớp vận hành:** index có phục vụ điều kiện thật không? `EXPLAIN` chọn kế hoạch gì? Scan consistency có phù hợp với ghi vừa xảy ra không? Người dùng có quyền truy cập document không?
+1. **Data layer:** Does the JSON body have a discriminator? What are the actual type key and alias values? Was the document created by a Repository or imported? Is it in the right bucket/scope/collection?
+2. **Query layer:** What projection does `#n1ql.selectEntity` emit? Is `#n1ql.filter` inside `WHERE`? Do `AND/OR` branches preserve the filter? Are `$category` and `$tenantId` bound properly?
+3. **Operations layer:** Does an index cover the actual predicates? What plan does `EXPLAIN` pick? Does scan consistency fit recent writes? Is the user authorized to access the document?
 
-Một test có thể nhìn thấy document nhờ dữ liệu cũ trong cùng collection dù mapping mới đã sai; vì vậy nên tạo **dữ liệu mới qua chính converter hiện tại** rồi so sánh với dữ liệu được nhập bên ngoài. Khi log SQL++ hoặc tham số, tránh ghi thông tin bí mật/tenant nhạy cảm ra log tùy tiện.
+A test might appear to find documents from stale records already sitting in the collection even after mapping breaks; always create **fresh records through the current converter** and compare them with externally imported records. When logging SQL++ or parameters, avoid leaking secrets or sensitive tenant info.
 
-## 14. Bài thực hành có đáp án
+## 14. Practice Exercises With Answers
 
-Các bài sau dùng **năm document** trong phần 1. Kết quả Repository giả định dữ liệu có discriminator tương thích với `@TypeAlias` đã mô tả và đã được chỉ mục SQL++ phản ánh đầy đủ.
+The following exercises use the **five documents** from Section 1. Repository results assume documents carry discriminators matching `@TypeAlias` and are reflected in SQL++ indexes.
 
-### Bài 1 — Đếm các tập document khác nhau
+### Exercise 1 — Count Different Document Subsets
 
-**Yêu cầu:** Dự đoán số document khớp với từng điều kiện.
+**Requirement:** Predict how many documents match each condition.
 
-| Điều kiện | Số document kỳ vọng | Document |
+| Condition | Expected Count | Documents |
 | --- | ---: | --- |
-| `category = "keyboard"` (không lọc type) | 5 | KB-100, KB-200, KB-300, BLACKFRIDAY, KB-OLD |
-| Type `catalog-product` và `category = "keyboard"` | 3 | KB-100, KB-200, KB-300 |
+| `category = "keyboard"` (no type filter) | 5 | KB-100, KB-200, KB-300, BLACKFRIDAY, KB-OLD |
+| Type `catalog-product` and `category = "keyboard"` | 3 | KB-100, KB-200, KB-300 |
 | Type `catalog-product`, `active = true`, category keyboard | 2 | KB-100, KB-300 |
 | Type `catalog-product`, tenant `shop-a`, active, keyboard | 1 | KB-100 |
 
-**Giải thích:** Type, active và tenant là **ba bộ lọc khác nhau**. Tính đúng đắn không nằm ở việc có nhiều hay ít hàng hơn, mà ở tập document đúng yêu cầu.
+**Explanation:** Type, active status, and tenant are **three distinct filters**. Correctness is not about getting more or fewer rows, but getting the exact set required.
 
-### Bài 2 — Viết Repository tìm sản phẩm đang hoạt động theo danh mục
+### Exercise 2 — Write a Repository Finding Active Products by Category
 
-**Yêu cầu:** Trả full entity `Product`, có binding danh mục và giữ bộ lọc loại entity.
+**Requirement:** Return full `Product` entities, bind category, and retain the entity type filter.
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -750,11 +750,11 @@ List<Product> findEnabledInCategory(
 );
 ```
 
-**Đáp án khi gọi `findEnabledInCategory("keyboard")`:** KB-100 và KB-300. Điều kiện type bảo vệ trước `Promotion`; điều kiện `active` loại KB-200; không có tenant filter nên cả hai tenant vẫn có thể xuất hiện.
+**Answer when calling `findEnabledInCategory("keyboard")`:** KB-100 and KB-300. The type predicate protects against `Promotion`; `active` excludes KB-200; without a tenant filter, both tenants remain eligible.
 
-### Bài 3 — Sửa truy vấn có `OR` vượt qua filter
+### Exercise 3 — Fix a Query Where `OR` Bypasses the Filter
 
-**Đầu bài:**
+**Prompt:**
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -762,9 +762,9 @@ List<Product> findEnabledInCategory(
 List<Product> unsafeGrouping(String category);
 ```
 
-**Vấn đề:** nhánh `active = true` có thể không còn phụ thuộc vào bộ lọc entity. Một `Promotion` có `active = true` có thể lọt vào kết quả truy vấn.
+**Issue:** The `active = true` branch can escape the entity type filter. A `Promotion` with `active = true` can slip into the query results.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -772,11 +772,11 @@ List<Product> unsafeGrouping(String category);
 List<Product> safeGrouping(String category);
 ```
 
-Phần type filter luôn đứng ngoài hai nhánh nghiệp vụ, bảo đảm những document được chọn vẫn phải thuộc entity `Product`. Tuy nhiên, nếu yêu cầu là “active và thuộc category”, hãy dùng `AND active = true AND category = $1` thay vì `OR`; việc đặt ngoặc không tự thay thế thiết kế nghiệp vụ.
+The type filter remains outside both business branches, ensuring selected documents still belong to `Product`. However, if the requirement meant "active AND matching category", use `AND active = true AND category = $1` instead of `OR`; parentheses alone do not replace sound business logic.
 
-### Bài 4 — Bảo vệ tenant trong Repository
+### Exercise 4 — Protect Tenants Inside a Repository
 
-**Yêu cầu:** Tenant `shop-a` được xác minh từ security context. Chỉ trả các sản phẩm đang hoạt động thuộc tenant đó và danh mục truyền vào.
+**Requirement:** Tenant `shop-a` is verified from security context. Return only active products belonging to that tenant and the supplied category.
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -789,17 +789,17 @@ List<Product> findAuthorizedProducts(
 );
 ```
 
-**Đáp án:** Khi gọi với tenant đã được xác thực `shop-a` và category keyboard, chỉ có KB-100. Không nhận tùy ý `trustedTenantId` từ một tham số HTTP mà không kiểm tra quyền. Đồng thời phải bảo vệ đường `findById` theo ID.
+**Answer:** When called with verified tenant `shop-a` and category keyboard, only KB-100 matches. Never accept `trustedTenantId` blindly from an HTTP parameter without authorization checks. Also secure the `findById` ID-lookup path.
 
-### Bài 5 — Giải thích document legacy không xuất hiện
+### Exercise 5 — Explain Why a Legacy Document Does Not Appear
 
-Một nhân viên nhập JSON `legacy::KB-OLD` bằng Workbench, không có `_class`. Câu SQL++ thuần theo `category` tìm thấy nó, nhưng một phương thức `@Query` có `#{#n1ql.filter}` không thấy.
+A staff member inserted JSON `legacy::KB-OLD` via Workbench without `_class`. Pure SQL++ filtering by `category` finds it, whereas a `@Query` method with `#{#n1ql.filter}` does not.
 
-**Đáp án:** Document legacy thiếu discriminator phù hợp với metadata type của `Product`. Đây không nhất thiết là lỗi tham số hay index. Cần xác minh bằng cách lưu một `Product` qua Spring Data rồi so sánh JSON; sau đó chọn migration được kiểm thử, hoặc đường đọc legacy riêng. Không nên bỏ type filter trên Repository chỉ để đón mọi JSON cùng trường `category`.
+**Answer:** The legacy document lacks a discriminator matching `Product` type metadata. This is not necessarily a parameter or index bug. Verify by saving a `Product` through Spring Data and comparing JSON; then choose a tested migration or a dedicated legacy read path. Do not strip the type filter off the Repository just to pull in every JSON document sharing the `category` field.
 
-### Bài 6 — Tìm đúng index cho truy vấn thường dùng
+### Exercise 6 — Find the Right Index for a Frequent Query
 
-**Yêu cầu:** Ứng dụng thường lọc `Product` theo tenant, category và active. Hãy đề xuất một index để **đánh giá** và câu `EXPLAIN`.
+**Requirement:** The app frequently filters `Product` by tenant, category, and active status. Propose a candidate index to **evaluate** along with an `EXPLAIN` query.
 
 ```sql
 CREATE INDEX idx_documents_report_candidate
@@ -818,54 +818,54 @@ WHERE d._class = "catalog-product"
   AND d.active = true;
 ```
 
-**Đáp án phân tích:** Đây là index ứng viên với type key của ví dụ. Việc có dùng đúng index, có covering không và hiệu năng thực tế ra sao phải được kiểm tra bằng `EXPLAIN` và dữ liệu production-like. Không kết luận chỉ từ bốn phép so sánh trong bộ dữ liệu năm document.
+**Analysis Answer:** This is a candidate index using the example's type key. Whether it is chosen, whether it covers the query, and how it performs in practice must be verified with `EXPLAIN` and production-like data. Never draw conclusions from four comparisons over a five-document dataset.
 
-### Bài 7 — Đổi Java class nhưng giữ document cũ
+### Exercise 7 — Rename Java Class While Keeping Old Documents
 
-`Product` được đổi tên thành `CatalogItem`; dữ liệu cũ lưu tên class Java đầy đủ trong `_class`. Có nên chỉ thêm `@TypeAlias("catalog-product")` trên class mới rồi coi như xong?
+`Product` is renamed to `CatalogItem`; older data stored the full Java class name in `_class`. Should you just add `@TypeAlias("catalog-product")` to the new class and consider it done?
 
-**Đáp án:** Không. Alias mới không tự sửa discriminator đã lưu. Cần lập kế hoạch tương thích/migration hoặc converter có thể nhận thông tin kiểu cũ, rồi kiểm thử cả truy vấn `#n1ql.filter`, đọc entity và thao tác ghi với `@Version`/CAS nếu có.
+**Answer:** No. A new alias does not update previously stored discriminators. Plan a compatibility/migration path or a converter capable of recognizing the legacy type info, then test `#n1ql.filter` queries, entity reads, and `@Version`/CAS writes if applicable.
 
-### Bài 8 — Kiểm thử tích hợp theo tập dữ liệu tối thiểu
+### Exercise 8 — Integration Testing on a Minimal Dataset
 
-Tạo một môi trường test có Couchbase Server/Capella, Spring Data và index phù hợp, sau đó:
+Set up a test environment with Couchbase Server/Capella, Spring Data, and appropriate indexes, then:
 
-1. Lưu hai `Product` và một `Promotion` bằng đúng Repository/converter.
-2. Kiểm tra type key thực sự lưu trong JSON (không tự giả định giá trị `_class`).
-3. Chạy SQL++ thuần lọc `category`, rồi chạy `ProductRepository` có `#n1ql.filter`; so sánh tập ID.
-4. Thêm document legacy thiếu discriminator; quan sát khác biệt Workbench/Repository.
-5. Thêm `active` và tenant filter, kiểm tra không trả document tenant khác.
-6. Thử câu có `OR` trước và sau khi đặt ngoặc; kiểm tra điều kiện kiểu không thể bị bỏ qua.
-7. Dùng `EXPLAIN` với type key/index thực tế và đo kết quả sau khi ghi mới theo scan consistency được chọn.
-8. Kiểm tra reactive repository nếu ứng dụng dùng WebFlux; xác minh cùng quy tắc lọc kiểu.
+1. Save two `Product` documents and one `Promotion` via their Repositories/converters.
+2. Inspect the actual type key stored in JSON (without assuming `_class`).
+3. Run pure SQL++ filtering by `category`, then run `ProductRepository` with `#n1ql.filter`; compare ID sets.
+4. Add a legacy document missing a discriminator; observe the Workbench vs. Repository difference.
+5. Add `active` and tenant filters; verify documents from other tenants are excluded.
+6. Test an `OR` query before and after adding parentheses; confirm type checks cannot be bypassed.
+7. Run `EXPLAIN` with your actual type key/index and test reads right after writes under your chosen scan consistency.
+8. Verify reactive repositories if using WebFlux; confirm identical type-filtering rules.
 
-Đây là **quy trình thực hành được đề xuất**, không phải các phép kiểm thử đã chạy trong tài liệu này. Khi so sánh tập kết quả, nên so sánh **document ID** thay vì dựa vào thứ tự hàng nếu không có `ORDER BY`.
+This is a **recommended practice workflow**, not tests executed inside this document. When comparing result sets, compare **document IDs** rather than relying on row order without `ORDER BY`.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-1. **`#n1ql.filter` dùng để lọc gì?** Loại document/entity theo metadata mapping của Spring Data.
-2. **Nó có tự bảo đảm `active = true` không?** Không; cần điều kiện nghiệp vụ riêng.
-3. **Discriminator `_class` có phải `META().id` không?** Không; một bên thường là trường JSON, một bên là metadata document.
-4. **Có nên hardcode `_class = "catalog-product"` vào mọi `@Query`?** Không; nếu có macro `#n1ql.filter`, hãy dùng metadata mapping thay vì giả định alias.
-5. **Tại sao cùng trường `category` không chứng minh hai document có cùng kiểu entity?** JSON là bán cấu trúc, nhiều loại document có thể dùng chung tên trường.
-6. **Vì sao Workbench thấy document legacy nhưng Repository không thấy?** Có thể thiếu hoặc khác discriminator.
-7. **`#n1ql.filter` có thay tenant filter không?** Không; quyền và tenant phải được kiểm soát riêng.
-8. **Điều kiện `OR` có thể gây lỗi gì?** Một nhánh có thể vượt qua type/tenant filter nếu đặt ngoặc sai.
-9. **`#n1ql.selectEntity` khác `#n1ql.filter` thế nào?** Biểu thức đầu tạo `SELECT/FROM` cho entity, biểu thức sau tạo điều kiện lọc kiểu.
-10. **Index có được tạo tự động từ `#n1ql.filter` không?** Không; phải thiết kế và quản lý chỉ mục phù hợp.
-11. **`@TypeAlias` có tự di chuyển document cũ không?** Không; cần kế hoạch tương thích hoặc migration.
-12. **Repository reactive có bỏ qua type filter không?** Không; ngữ nghĩa của SpEL và SQL++ giữ nguyên.
-13. **`REQUEST_PLUS` có sửa type key không phù hợp không?** Không; nó chỉ điều chỉnh độ mới của chỉ mục truy vấn.
-14. **Có thể bỏ type filter trong báo cáo không?** Có thể nếu chủ đích là báo cáo toàn collection và kiểu trả về phù hợp; phải quyết định rõ phạm vi dữ liệu.
+1. **What does `#n1ql.filter` filter on?** Document/entity type per Spring Data mapping metadata.
+2. **Does it automatically enforce `active = true`?** No; a separate business predicate is required.
+3. **Is the `_class` discriminator the same as `META().id`?** No; one is typically a JSON field, while the other is document metadata.
+4. **Should you hardcode `_class = "catalog-product"` in every `@Query`?** No; when `#n1ql.filter` is available, rely on mapping metadata instead of assuming aliases.
+5. **Why doesn't sharing a `category` field prove two documents share the same entity type?** JSON is semi-structured, so multiple document types can reuse identical field names.
+6. **Why does Workbench see legacy documents while a Repository does not?** The discriminator may be missing or mismatched.
+7. **Does `#n1ql.filter` replace a tenant filter?** No; permissions and tenant isolation must be enforced separately.
+8. **What bug can an `OR` condition introduce?** A branch can bypass type/tenant filters if parenthesized incorrectly.
+9. **How does `#n1ql.selectEntity` differ from `#n1ql.filter`?** The first generates `SELECT/FROM` for entities; the second generates the type filter predicate.
+10. **Are indexes created automatically by `#n1ql.filter`?** No; suitable indexes must be designed and managed explicitly.
+11. **Does `@TypeAlias` migrate existing documents automatically?** No; a compatibility or migration plan is required.
+12. **Do reactive Repositories skip type filters?** No; SpEL and SQL++ semantics remain unchanged.
+13. **Does `REQUEST_PLUS` fix mismatched type keys?** No; it only governs query index freshness.
+14. **Can type filters be omitted in reporting queries?** Yes, if intentionally reporting across the entire collection with an appropriate return type; clearly define the data scope.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, SpEL `#n1ql.selectEntity`, `#n1ql.filter`, tham số và Repository mapping.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): document entity, metadata, `@Id`, `@Version` và cách mapping dữ liệu.
-- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): ánh xạ bucket/scope/collection.
-- [Spring Data Commons — Object Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): metadata kiểu entity và `@TypeAlias` trong Spring Data.
-- [Couchbase Server — SQL++ SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): truy vấn theo JSON field và ý nghĩa mệnh đề `WHERE`.
-- [Couchbase Server — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): secondary index, thiết kế truy vấn và `EXPLAIN`.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): truy vấn qua SDK và tham số hóa giá trị.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `@Query`, SpEL `#n1ql.selectEntity`, `#n1ql.filter`, parameters, and Repository mapping.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): document entities, metadata, `@Id`, `@Version`, and data mapping.
+- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): bucket/scope/collection mapping.
+- [Spring Data Commons — Object Mapping](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): entity type metadata and `@TypeAlias` in Spring Data.
+- [Couchbase Server — SQL++ SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): querying JSON fields and `WHERE` semantics.
+- [Couchbase Server — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): secondary indexes, query design, and `EXPLAIN`.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): querying via SDK and value parameterization.
 
-**Ghi nhớ:** `#{#n1ql.filter}` là cơ chế Spring Data Couchbase hỗ trợ **lọc đúng loại entity** khi truy vấn SQL++ bằng `@Query`. Nó cần được đặt trong `WHERE` cùng với các điều kiện nghiệp vụ và không thể thay thế bộ lọc tenant, kiểm tra quyền hay chỉ mục. Khi dữ liệu được tạo từ nhiều nguồn, hãy xác minh type discriminator thực tế, alias và converter trước khi kết luận Repository sai. Kết hợp `#{#n1ql.selectEntity}` để ánh xạ full entity, parameter binding cho giá trị đầu vào và `EXPLAIN`/scan consistency để kiểm soát hiệu năng, độ mới dữ liệu.
+**Remember:** `#{#n1ql.filter}` is Spring Data Couchbase's mechanism for **filtering the right entity type** in SQL++ `@Query` methods. Place it inside `WHERE` alongside business predicates, and never use it as a substitute for tenant filters, authorization checks, or indexes. When documents come from multiple writers, verify actual type discriminators, aliases, and converters before concluding a Repository is wrong. Combine it with `#{#n1ql.selectEntity}` for full-entity mapping, parameter binding for inputs, and `EXPLAIN`/scan consistency to manage performance and data freshness.

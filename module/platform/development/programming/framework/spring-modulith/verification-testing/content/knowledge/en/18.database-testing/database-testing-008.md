@@ -1,68 +1,68 @@
-# Database isolation khi chạy song song
+# Database Isolation Under Parallel Execution
 
-Một bài `@ApplicationModuleTest` của Inventory chạy riêng luôn xanh: fixture tạo SKU có tồn `5`, test giữ `2`, sau đó xác minh tồn còn `3`. Nhưng khi CI bật chạy nhiều test class cùng lúc, bài này đôi khi không tìm thấy SKU, đôi khi nhận lỗi `duplicate key`, hoặc quan sát thấy tồn `1`. Một bài khác dùng `@Sql("DELETE FROM inventory_stock")` để “dọn cho sạch”, vô tình xóa fixture của test đang chạy trên thread khác.
+An Inventory `@ApplicationModuleTest` always passes when run alone: the fixture seeds a SKU with stock `5`, the test reserves `2`, and then asserts `3` remain. Yet when CI enables running multiple test classes concurrently, the test sometimes cannot find the SKU, sometimes hits a `duplicate key` error, or observes `1` remaining. Another test uses `@Sql("DELETE FROM inventory_stock")` to “start clean” and accidentally wipes fixtures belonging to a test running on another thread.
 
-Nguyên nhân không nhất thiết nằm ở logic Inventory. **Nhiều test đang cạnh tranh cùng một database state**, trong khi mỗi test tưởng mình sở hữu dữ liệu. Rollback của test A không dọn dữ liệu đã được transaction B commit; một `@ResourceLock` trong JUnit không ngăn job CI khác kết nối cùng database; và `@ApplicationModuleTest` chỉ kiểm soát phạm vi module/bean chứ **không tự tạo database riêng**.
+The root cause is not necessarily Inventory's logic. **Multiple tests are contending over the same database state** while each assumes exclusive ownership. Test A's rollback does not clean up rows committed by transaction B; a JUnit `@ResourceLock` does not stop another CI job from connecting to the same database; and `@ApplicationModuleTest` controls Spring bean/module scope without **automatically creating a separate database**.
 
-Bài **“Database isolation khi chạy song song”** thuộc chương **Database testing** của **SPRING_MODULITH_VERIFICATION_TESTING**. Trong bối cảnh rèn kỹ năng kiểm chứng ranh giới Spring Modulith bằng `ApplicationModules`, `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp, chúng ta sẽ thiết kế chính sách cô lập database khi chạy nhiều test, minh họa với PostgreSQL/Testcontainers, bảo vệ invariant qua transaction độc lập, rồi thiết lập quality gate CI không bị lỗi ngẫu nhiên.
+The lesson **“Database Isolation Under Parallel Execution”** belongs to the **Database testing** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. Within the broader goal of mastering Spring Modulith boundary verification via `ApplicationModules`, `@ApplicationModuleTest`, event testing, database testing, and integration testing, we will design database isolation policies for parallel runs, demonstrate them with PostgreSQL/Testcontainers, protect invariants through independent transactions, and establish flake-free CI quality gates.
 
-> **Quy tắc gốc:** Mỗi phép thử phải biết chính xác **dữ liệu nào nó sở hữu, ai khác có thể chạm vào dữ liệu đó, khi nào thao tác đã commit và cơ chế nào dọn những thay đổi**. “Có rollback” hoặc “có container” không tự trả lời đủ bốn câu hỏi.
+> **Root rule:** Every test must know precisely **which data it owns, who else can touch that data, when operations commit, and what mechanism cleans up changes**. Neither “we use rollback” nor “we use containers” answers all four questions on its own.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **song song giữa test method, test class, process/JVM, fork, module test và CI job**.
-2. Nhận dạng ba nhóm lỗi: **data collision**, **transaction visibility** và **shared infrastructure side effect**.
-3. So sánh năm chiến lược: rollback test, reset DB tuần tự, ID/namespace riêng, schema/database riêng và container riêng.
-4. Thiết kế fixture/cleanup có tính lặp lại, không xóa dữ liệu đang được test khác sử dụng.
-5. Dùng `@Execution`, `@ResourceLock`, cấu hình JUnit, Testcontainers và Spring context caching với đúng phạm vi bảo vệ của chúng.
-6. Chạy concurrency test thực sự với **hai transaction độc lập**, fixture đã commit và PostgreSQL tương đương engine production.
-7. Cô lập dữ liệu do event listener, `REQUIRES_NEW`, async worker và Event Publication Registry tạo ra.
-8. Kết hợp `ApplicationModules.verify()`, module/database tests và quality gate CI để chặn phụ thuộc sai và hồi quy.
+1. Distinguish **parallelism across test methods, test classes, processes/JVMs, forks, module tests, and CI jobs**.
+2. Identify three failure classes: **data collisions**, **transaction visibility**, and **shared infrastructure side effects**.
+3. Compare six strategies: test rollback, sequential DB resets, per-test IDs/namespaces, per-class/job schemas, per-class/job databases, and dedicated containers.
+4. Design repeatable fixtures and cleanup that never delete data currently used by another test.
+5. Apply `@Execution`, `@ResourceLock`, JUnit settings, Testcontainers, and Spring context caching within their actual enforcement scopes.
+6. Run genuine concurrency tests with **two independent transactions**, committed fixtures, and PostgreSQL matching the production engine.
+7. Isolate state produced by event listeners, `REQUIRES_NEW`, async workers, and the Event Publication Registry.
+8. Combine `ApplicationModules.verify()`, module/database tests, and CI quality gates to block bad dependencies and regressions.
 
-## 2. “Chạy song song” có ít nhất năm tầng
+## 2. “Running in Parallel” Has at Least Five Layers
 
-Khi nói hai test “chạy cùng lúc”, cần xác định phạm vi. Cơ chế khóa/cô lập có hiệu lực ở tầng thấp **không tự mở rộng** lên tầng cao.
+Whenever two tests “run at the same time,” clarify the scope. A locking/isolation mechanism valid at a lower layer **does not automatically extend** upward.
 
-| Tầng | Ví dụ | Tài nguyên có thể chia sẻ |
+| Layer | Example | Potentially shared resources |
 | --- | --- | --- |
-| **Test method** | Hai `@Test` trong cùng một class chạy concurrent | Spring context, datasource, schema, fixture, static fields |
-| **Test class** | `InventoryTests` và `OrderingTests` cùng JVM | Spring context cache, connection pool, container singleton, database |
-| **Test worker/JVM/fork** | Maven Surefire forks hoặc Gradle `maxParallelForks` | Database bên ngoài process, Docker daemon, broker |
-| **CI job/shard** | Hai job chạy cùng branch hoặc hai PR | Database test dùng chung, schema, queue, Redis, external sandbox |
-| **Thread bất đồng bộ của ứng dụng** | `@Async`, event listener, scheduler | Cùng schema nhưng transaction/connection độc lập |
+| **Test method** | Two `@Test` methods in the same class running concurrently | Spring context, datasource, schema, fixtures, static fields |
+| **Test class** | `InventoryTests` and `OrderingTests` in the same JVM | Spring context cache, connection pool, singleton container, database |
+| **Test worker/JVM/fork** | Maven Surefire forks or Gradle `maxParallelForks` | Out-of-process databases, Docker daemon, brokers |
+| **CI job/shard** | Two jobs on the same branch or two PRs | Shared test database, schemas, queues, Redis, external sandboxes |
+| **Async app threads** | `@Async`, event listeners, schedulers | Same schema, yet independent transactions/connections |
 
-Hai trường hợp thường bị lẫn:
+Two distinct concepts are frequently confused:
 
-- **Parallel test execution:** nhiều bài test độc lập phải chạy mà **không ảnh hưởng nhau**.
-- **Concurrency test:** một bài test chủ động tạo nhiều transaction cạnh tranh trên **cùng một đối tượng nghiệp vụ** để kiểm chứng locking, atomic update và invariant.
+- **Parallel test execution:** many independent tests run concurrently without **affecting each other**.
+- **Concurrency testing:** a single test intentionally spawns competing transactions on **the same business record** to verify locking, atomic updates, and invariants.
 
-Với parallel execution, ta muốn **cô lập** trạng thái. Với concurrency test, ta cố ý **chia sẻ một SKU/ghế** giữa các worker, nhưng **chỉ trong phạm vi một scenario có kiểm soát**. Nếu không phân biệt hai mục tiêu này, test hoặc quá tuần tự nên không bắt được race, hoặc quá chia sẻ nên cho lỗi ngẫu nhiên.
+For parallel execution, we want **isolation** of state. For concurrency testing, we intentionally **share one SKU/seat** among workers, yet **strictly inside one controlled scenario**. Failing to separate these goals yields suites that are either too sequential to catch races or too shared to avoid random flakes.
 
-### 2.1. Từ khóa để hỏi trước khi cấu hình
+### 2.1. Diagnostic Questions Before Configuring Parallelism
 
-1. Có bao nhiêu **process/JVM** cùng chạy test?
-2. Các test có sử dụng **cùng JDBC URL, database name và schema** không?
-3. Các test có **khóa định danh fixture giống nhau** không?
-4. Có bài nào chạy `DELETE`/`TRUNCATE` toàn bảng?
-5. Có dữ liệu nào được commit ngoài test-managed transaction không?
-6. Event consumer hoặc scheduler có thể còn chạy sau khi phương thức test kết thúc không?
+1. How many **processes/JVMs** execute tests concurrently?
+2. Do tests share **the same JDBC URL, database name, and schema**?
+3. Do tests reuse **identical fixture identifier keys**?
+4. Does any test execute whole-table `DELETE`/`TRUNCATE` statements?
+5. Is any data committed outside test-managed transactions?
+6. Can event consumers or schedulers keep running after a test method returns?
 
-Không nên bật `parallel=true` rồi trông chờ sửa từng test đỏ bằng `Thread.sleep(...)`. Trước tiên cần chính sách **sở hữu dữ liệu và hạ tầng**.
+Never enable `parallel=true` and try to patch red tests with `Thread.sleep(...)`. Establish a **data and infrastructure ownership** policy first.
 
-## 3. Ba kiểu lỗi làm test song song không đáng tin
+## 3. Three Failure Modes That Make Parallel Tests Unreliable
 
-### 3.1. Data collision
+### 3.1. Data Collision
 
-Hai test đều seed:
+Two tests both seed:
 
 ```sql
 INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-A', 5);
 ```
 
-Nếu một test đã commit hàng đó, test kia có thể gặp primary-key violation. Nếu hai test chạy `DELETE` trước seed, chúng có thể luân phiên xóa dữ liệu của nhau.
+If one test committed the row, the other hits a primary-key violation. If both run `DELETE` before seeding, they can wipe each other's rows mid-flight.
 
 ```mermaid
 sequenceDiagram
@@ -74,42 +74,42 @@ sequenceDiagram
     B->>DB: DELETE inventory_stock
     B->>DB: INSERT SKU-A (available=5)
     A->>DB: SELECT SKU-A
-    Note over A,DB: Kết quả phụ thuộc interleaving và transaction
+    Note over A,DB: Result depends on interleaving and transactions
 ```
 
-Sơ đồ minh họa một lịch xen kẽ có thể xảy ra khi các câu SQL **đã commit** hoặc chạy ở những transaction đủ nhìn thấy ảnh hưởng lẫn nhau. Lock của database có thể làm một trong các thao tác bị chờ hoặc lỗi; điều đó không bảo đảm test đúng. Kết quả vẫn phụ thuộc lịch chạy, chứ không chỉ vào input của từng test.
+This diagram illustrates an interleaving when SQL statements **commit** or execute in transactions able to observe each other's effects. Database locks may cause one operation to block or fail, which still does not make the test correct: outcomes depend on scheduling rather than solely on each test's inputs.
 
-### 3.2. Transaction visibility
+### 3.2. Transaction Visibility
 
-Test A mở `@Transactional`, seed SKU nhưng **chưa commit**. Một thread khác gọi service và không nhìn thấy SKU vì đang sử dụng transaction/connection khác theo isolation level. Bài test sau đó kết luận nhầm “service không tìm thấy hàng”.
+Test A opens `@Transactional`, seeds a SKU, and **has not committed**. Another thread invokes the service and cannot see the SKU because it runs on a separate transaction/connection under isolation rules. The test falsely concludes “the service failed to find the item.”
 
-Ngược lại, test A dùng `@SqlConfig(transactionMode = ISOLATED)` để seed đã commit. Test B có thể nhìn thấy fixture đó và vô tình dùng nhầm.
+Conversely, Test A uses `@SqlConfig(transactionMode = ISOLATED)` to commit its seed. Test B can now see that fixture and accidentally consume it.
 
-**Hai loại lỗi trái ngược:**
+**Two opposite failure modes:**
 
-- Dữ liệu **chưa commit nên test khác không thấy**.
-- Dữ liệu **đã commit nên test khác thấy hoặc sửa được**.
+- Data is **uncommitted so another thread cannot see it**.
+- Data is **committed so another test can see or mutate it**.
 
-Một chiến lược isolation phải kiểm soát cả hai.
+An isolation strategy must control both.
 
-### 3.3. Shared infrastructure side effects
+### 3.3. Shared Infrastructure Side Effects
 
-Test Inventory phát `StockReserved`; listener Fulfillment bất đồng bộ tạo một `picking_task`. Dù transaction test Inventory rollback, listener có thể đã commit trong transaction riêng, tùy pha xử lý/cấu hình. Test sau thấy picking task cũ hoặc unique constraint lỗi.
+An Inventory test emits `StockReserved`; an asynchronous Fulfillment listener creates a `picking_task`. Even if Inventory's test transaction rolls back, the listener may have committed in its own transaction depending on phase/configuration. Subsequent tests encounter stale picking tasks or unique constraint violations.
 
-Những tài nguyên còn dễ rò hơn:
+Even sneakier shared resources include:
 
-- Event publication registry.
-- Queue/message broker và những subscription cùng tên.
-- Redis/cache với key cố định.
-- Local filesystem hoặc object storage.
-- Đồng hồ giả/static singleton/probe giữ state.
-- Scheduled jobs chạy nền trong Spring context.
+- Event publication registries.
+- Queues/message brokers and shared subscription names.
+- Redis/caches with hardcoded keys.
+- Local filesystems or object storage.
+- Fake clocks/static singletons/stateful probe beans.
+- Background scheduled jobs inside the Spring context.
 
-**Database isolation chỉ là một lớp.** Với integration test có event, phải xét side effect xuyên tài nguyên theo cùng tiêu chí “được sở hữu bởi scenario nào?”.
+**Database isolation is only one layer.** For event-driven integration tests, evaluate cross-resource side effects by asking “which scenario owns this state?”.
 
-## 4. Transaction test rollback: hữu ích nhưng có điều kiện
+## 4. Test Transaction Rollback: Useful Under Clear Conditions
 
-Spring Test có thể mở test-managed transaction cho phương thức `@Transactional` và rollback mặc định sau test:
+Spring Test opens a test-managed transaction for `@Transactional` methods and rolls back by default on completion:
 
 ```java
 @ApplicationModuleTest
@@ -118,82 +118,82 @@ class InventoryRepositoryModuleTests {
 
     @Test
     void reservesStockInsideTestTransaction() {
-        // Nếu cùng transaction manager và propagation REQUIRED,
-        // những thay đổi phù hợp sẽ rollback sau test.
+        // When sharing the same transaction manager and REQUIRED propagation,
+        // qualifying changes roll back after the test.
     }
 }
 ```
 
-Rollback giúp dọn dữ liệu do chính test tạo **trong cùng physical transaction**. Nhưng không tự thu hồi:
+Rollback cleans up changes created by the test **inside the same physical transaction**. It does not undo:
 
-- Transaction `REQUIRES_NEW` đã commit.
-- Transaction mở ở thread `@Async`, scheduler hoặc event consumer khác.
-- HTTP request chạy trên server thread trong test `RANDOM_PORT`.
-- Message/email đã gửi, cache ngoài database đã cập nhật.
-- Dữ liệu fixture đã được commit bằng `@SqlConfig(ISOLATED)`.
-- PostgreSQL sequence values tăng từ `nextval()` (sequence không rollback như row).
+- Committed `REQUIRES_NEW` transactions.
+- Transactions opened on `@Async` threads, schedulers, or separate event consumers.
+- HTTP requests handled on server threads in `RANDOM_PORT` tests.
+- Dispatched messages/emails or out-of-DB cache writes.
+- Fixture rows committed via `@SqlConfig(ISOLATED)`.
+- PostgreSQL sequence increments from `nextval()` (sequences do not roll back like table rows).
 
-### 4.1. Rollback không phải khóa phân tán
+### 4.1. Rollback Is Not a Distributed Lock
 
-Nếu hai test cùng ghi một bảng trong hai transaction khác nhau, PostgreSQL có cơ chế isolation/locking của **DB engine**. Test rollback cuối cùng không biến hai ca thành độc lập về dữ liệu và lock:
+If two tests write to the same table in separate transactions, PostgreSQL enforces **engine-level locking and isolation**. End-of-test rollback does not make those two tests independent regarding locks and data:
 
-- Hai transaction có thể chờ nhau.
-- Có thể có deadlock/timeouts.
-- Có thể tranh cùng unique key.
-- Có thể quan sát phantom/serialization failure tùy isolation.
+- Transactions can block waiting on each other.
+- Deadlocks or timeouts can occur.
+- Both can contend on the same unique keys.
+- Serialization/phantom failures can arise depending on isolation level.
 
-Đừng coi việc `@Transactional` làm test xanh khi chạy đơn lẻ là bằng chứng chạy song song an toàn.
+Never treat a `@Transactional` test passing in isolation as proof that parallel execution is safe.
 
-### 4.2. Test transaction còn có thể che commit thật
+### 4.2. Test Transactions Can Also Mask Real Commits
 
-Một service `@Transactional(REQUIRED)` thường tham gia test transaction nếu đã có. Khi method trả về, DB chưa nhất thiết commit; listener `AFTER_COMMIT` có thể chưa chạy. Vì thế:
+A `@Transactional(REQUIRED)` service normally joins an existing test transaction. When the method returns, the DB has not necessarily committed yet, and `AFTER_COMMIT` listeners have not run. Hence:
 
-| Mục tiêu | Có thể dùng transaction bao ngoài của test? |
+| Goal | Safe to wrap the test in an enclosing transaction? |
 | --- | --- |
-| Test repository CRUD đơn giản và tự rollback fixture | **Có**, nếu mọi thao tác tham gia đúng transaction |
-| Test service tự commit, kiểm tra lỗi tại commit | **Không nên** |
-| Test event `AFTER_COMMIT` hoặc listener bất đồng bộ | **Không nên**, trừ khi chủ động commit test transaction |
-| Test hai worker threads tranh một hàng | **Không nên**, fixture cần được commit trước |
-| Test reset schema/migration version | **Không**, phải quản lý schema/database riêng |
+| Simple repository CRUD test with auto-rolled-back fixtures | **Yes**, if all operations join the transaction |
+| Testing that a service commits itself and catches commit errors | **Avoid** |
+| Testing `AFTER_COMMIT` events or async listeners | **Avoid**, unless committing `TestTransaction` explicitly |
+| Testing two worker threads contending on one row | **Avoid**, fixtures must commit beforehand |
+| Testing schema resets or migration versions | **No**, manage schemas/databases separately |
 
-### 4.3. `@DirtiesContext` không phải reset database
+### 4.3. `@DirtiesContext` Is Not a Database Reset
 
-`@DirtiesContext` làm Spring Test bỏ context cache theo phạm vi xác định. Nó có thể tạo một ApplicationContext mới, nhưng không mặc nhiên xóa những hàng đã commit trong một PostgreSQL container hoặc database external còn tồn tại. Dùng nó để “fix flakiness” sẽ làm test chậm mà chưa chắc xử lý nguyên nhân.
+`@DirtiesContext` tells Spring Test to evict the cached context within its configured scope. It may spin up a fresh `ApplicationContext`, yet does not wipe committed rows inside a persistent PostgreSQL container or external database. Using it to “fix flakiness” slows tests down without addressing the root cause.
 
-## 5. Chiến lược isolation: chọn theo phạm vi rủi ro
+## 5. Isolation Strategies: Choose by Risk Scope
 
-| Chiến lược | Phạm vi bảo vệ điển hình | Ưu điểm | Giới hạn |
+| Strategy | Typical protection scope | Pros | Limitations |
 | --- | --- | --- | --- |
-| **Test-managed rollback** | Những thao tác trong cùng test transaction | Nhanh, ít cleanup SQL | Không bao phủ transaction/side effect khác |
-| **Reset + chạy tuần tự** | Một nhóm test cùng schema | Đơn giản, dễ debug | Giảm parallelism; không khóa job/process khác |
-| **Dữ liệu phân vùng theo test key** | Những hàng/khóa thuộc scenario | Có thể chia sẻ một DB, tiết kiệm container | Code/query/cleanup phải giữ namespace nghiêm ngặt |
-| **Schema riêng theo class/job** | Các bảng cùng tên trong schema riêng | Chia sẻ một PostgreSQL server nhưng tách phần lớn SQL state | Cần cấu hình search path, Flyway, ORM và schema registry đúng |
-| **Database riêng theo class/job** | Database state và history độc lập | Isolation mạnh cho migration/commit test | Chi phí tạo DB/connection và quyền quản trị |
-| **Container riêng theo suite/class** | Engine + database process độc lập | Rất mạnh, gần production, dễ reset | Startup/RAM/CPU, context-cache/lifecycle cần quản lý |
+| **Test-managed rollback** | Operations inside the same test transaction | Fast, minimal cleanup SQL | Does not cover other transactions/side effects |
+| **Reset + sequential run** | One test group sharing a schema | Simple, easy to debug | Limits parallelism; does not lock other jobs/processes |
+| **Key-partitioned data** | Rows/keys belonging to a scenario | Shares one DB, saves containers | Queries/cleanup must strictly honor namespaces |
+| **Schema per class/job** | Same table names inside dedicated schemas | Shares one PostgreSQL server while separating most SQL state | Requires proper search path, Flyway, ORM, and registry config |
+| **Database per class/job** | Independent DB state and history | Strong isolation for migrations/commits | DB/connection provisioning and admin overhead |
+| **Container per suite/class** | Independent engine + DB process | Very strong, near-production, easy reset | Startup/RAM/CPU overhead; manage context cache/lifecycle |
 
-Không có một lựa chọn tối ưu cho toàn bộ test suite. **Tách test theo rủi ro**, ví dụ unit test chạy song song tự do; module test thuần transaction rollback có thể chia sẻ DB được kiểm soát; test commit/event/migration/concurrency dùng schema/database/container riêng.
+No single choice fits an entire suite. **Partition tests by risk**: pure unit tests run freely in parallel; pure rollback module tests can share a controlled DB; commit, event, migration, and concurrency tests use dedicated schemas, databases, or containers.
 
-### 5.1. Chọn theo loại test
+### 5.1. Choosing by Test Category
 
-| Loại test | Đề xuất mặc định | Khi cần nâng mức isolation |
+| Test category | Default recommendation | When to raise isolation |
 | --- | --- | --- |
-| Pure unit test không DB | Chạy song song | Nếu dùng static mutable state |
-| Repository slice test | Transaction rollback + fixture nhỏ | Khi có commit riêng hoặc SQL lock |
-| `@ApplicationModuleTest` với JPA | Fixture phân vùng; có test commit riêng | Khi listener/scheduler chạm cùng bảng |
-| Test migration version | Database/schema mới, không dựa rollback | Khi test nhiều đường upgrade song song |
-| Concurrency test | Một scenario DB cô lập, nhiều transaction trong scenario | Nếu còn suite khác dùng cùng business key |
-| Event publication/consumer | DB và event state cô lập | Nếu broker/cache/registry được chia sẻ |
-| HTTP integration `RANDOM_PORT` | DB/schema riêng, cleanup committed data | Vì test-level rollback không ôm server thread |
+| Pure unit tests without DB | Run in parallel | When touching mutable static state |
+| Repository slice tests | Transaction rollback + tiny fixtures | When explicit commits or SQL locks exist |
+| `@ApplicationModuleTest` with JPA | Partitioned fixtures; separate commit tests | When listeners/schedulers touch the same tables |
+| Migration version tests | Fresh database/schema, no rollback tricks | When testing multiple upgrade paths concurrently |
+| Concurrency tests | Isolated scenario DB, multiple transactions inside scenario | When other suites use identical business keys |
+| Event publication/consumers | Isolated DB and event state | When brokers/caches/registries are shared |
+| `RANDOM_PORT` HTTP integration | Dedicated DB/schema, clean up committed data | Because test-level rollback misses server threads |
 
-### 5.2. Quy tắc nâng cấp isolation
+### 5.2. Isolation Escalation Rule
 
-Nếu một bài test dùng **reset toàn bảng**, không thể vừa cho các bài khác ghi cùng bảng song song vừa kỳ vọng dữ liệu độc lập. Hoặc chuyển sang **reset theo namespace** và tôn trọng mọi truy vấn; hoặc cấp **schema/database riêng**; hoặc đánh dấu nhóm test không chạy chồng.
+If a test performs **whole-table resets**, you cannot let other tests write to the same table concurrently and expect deterministic state. Either switch to **namespace-scoped resets** honored by every query, allocate a **dedicated schema/database**, or serialize that group cleanly.
 
-Thay đổi cách chạy test phải có **lý do kỹ thuật**, không chỉ “chậm nhưng ít fail”.
+Changing execution mode must rest on **technical reasoning**, never “it's slower, yet fails less.”
 
-## 6. Ví dụ nghiệp vụ: Inventory, Ordering và Fulfillment
+## 6. Domain Example: Inventory, Ordering, and Fulfillment
 
-Ta xét modular monolith với các module:
+Consider a modular monolith with:
 
 ```text
 com/example/shop/
@@ -223,14 +223,14 @@ com/example/shop/
     └── internal/StockReservedListener.java
 ```
 
-Invariant của Inventory:
+Inventory invariants:
 
 - `available >= 0`.
-- Khi giữ `q` đơn vị, chỉ một giao dịch được chấp nhận nếu tồn không đủ cho tất cả.
-- Mỗi `requestId` được xử lý theo hợp đồng idempotency; không tạo hai reservation nghiệp vụ cho một request.
-- Nếu ghi reservation thất bại, giảm tồn phải rollback cùng giao dịch.
+- When reserving `q` units, at most one transaction succeeds if remaining stock cannot cover both.
+- Each `requestId` obeys the idempotency contract; never create two business reservations for one request.
+- If inserting the reservation fails, decrementing stock must roll back in the same transaction.
 
-Ordering **không được** inject repository nội bộ Inventory. Fulfillment nhận event công khai và sở hữu bảng `picking_task` của nó.
+Ordering **must not** inject Inventory's internal repositories. Fulfillment consumes public events and owns its `picking_task` table.
 
 ```mermaid
 flowchart LR
@@ -240,13 +240,13 @@ flowchart LR
     I -.->|"publish StockReserved"| E["inventory::events"]
     F["fulfillment"] -->|"event type"| E
     F --> P[("picking_task")]
-    T1["Test Inventory A"] --> D
-    T2["Test Inventory B"] --> D
+    T1["Inventory Test A"] --> D
+    T2["Inventory Test B"] --> D
 ```
 
-Hai đường test A/B đến cùng DB là điểm cần kiểm soát. Cả hai test có thể bootstrap Inventory độc lập nhưng **nếu trỏ cùng datasource/schema thì vẫn chia sẻ dữ liệu**.
+The two test paths A and B converging on the same DB mark the contention point. Both tests can bootstrap Inventory independently yet **still share data if pointed at the same datasource and schema**.
 
-### 6.1. Schema PostgreSQL tối giản
+### 6.1. Minimal PostgreSQL Schema
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -273,9 +273,9 @@ CREATE TABLE picking_task (
 );
 ```
 
-Đây là **DDL để học**. Trong dự án thật, schema nên được tạo từ Flyway/Liquibase migration production, không copy thủ công một file DDL riêng cho test rồi để drift. `picking_task` logic thuộc Fulfillment dù có thể nằm chung PostgreSQL.
+This is **learning DDL**. In a real project, schemas should come from production Flyway/Liquibase migrations rather than copying a separate test DDL file and letting it drift. Logically, `picking_task` belongs to Fulfillment even when sharing PostgreSQL.
 
-### 6.2. API công khai
+### 6.2. Public API
 
 ```java
 // inventory/reservations/package-info.java
@@ -293,7 +293,7 @@ public record ReserveStock(String sku, int quantity, UUID requestId) {
     public ReserveStock {
         if (sku == null || sku.isBlank() ||
             quantity <= 0 || requestId == null) {
-            throw new IllegalArgumentException("Lệnh giữ hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid reservation command");
         }
     }
 }
@@ -317,13 +317,13 @@ public interface InventoryReservations {
 }
 ```
 
-Thực thi Inventory cần update tồn an toàn, ghi reservation trong transaction cùng datasource và công bố event theo hợp đồng. Những record/interface trên là **mẫu API**, không phải implementation đầy đủ về release/expiry/idempotent replay.
+Inventory's implementation must update stock safely, persist the reservation in the same datasource transaction, and publish events per contract. These records/interfaces are **API samples**, not a full implementation covering release, expiration, or idempotent replay.
 
-## 7. Fixture test: sở hữu data theo một scenario
+## 7. Test Fixtures: Scoping Data Ownership to One Scenario
 
-Điều kiện để các bài test chạy song song là **mỗi bài không được sử dụng ngẫu nhiên dữ liệu của bài khác**.
+A prerequisite for parallel tests is that **no test ever accidentally touches another test's rows**.
 
-### 7.1. Phản mẫu: ID cố định + xóa toàn bảng
+### 7.1. Anti-Pattern: Hardcoded IDs + Whole-Table Deletes
 
 ```sql
 DELETE FROM stock_reservation;
@@ -333,27 +333,27 @@ INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-TEST', 5);
 ```
 
-Script này hợp lý **chỉ khi** database/schema được sở hữu riêng cho test suite tuần tự hoặc reset trước khi chạy một scenario có khóa. Nếu nhiều test class cùng DB thực thi script, chúng có thể xóa dữ liệu của nhau.
+This script is valid **only** when the database/schema belongs exclusively to a sequential suite or is reset per locked scenario. If multiple test classes run it concurrently against the same DB, they wipe each other's fixtures.
 
-### 7.2. Tạo test namespace có ý nghĩa
+### 7.2. Creating Meaningful Test Namespaces
 
-Ví dụ test A dùng:
+For example, Test A uses:
 
 ```text
 SKU = TEST_A_71FD_SKU
 requestId = 11111111-1111-4111-8111-111111111111
 ```
 
-Test B dùng:
+Test B uses:
 
 ```text
 SKU = TEST_B_34A2_SKU
 requestId = 22222222-2222-4222-8222-222222222222
 ```
 
-Các giá trị cố định **khác nhau** giúp test đọc được và chạy lặp lại khi DB sạch. Khi nhiều CI job có thể chia sẻ database, khóa cố định theo class **vẫn có thể trùng giữa hai job**; cần thêm `runId/shardId` hoặc cấp database/schema riêng.
+**Distinct** deterministic values keep tests readable and repeatable on a clean DB. When multiple CI jobs share a database, per-class hardcoded keys **still collide across jobs**; incorporate `runId/shardId` or allocate separate databases/schemas.
 
-Một helper test có thể tạo ID:
+A test helper can generate keys:
 
 ```java
 String runKey = UUID.randomUUID().toString().replace("-", "")
@@ -362,9 +362,9 @@ String sku = "test_" + runKey + "_sku";
 UUID requestId = UUID.randomUUID();
 ```
 
-Random ở đây dùng để **phân vùng định danh**, không dùng để quyết định lượng tồn hoặc giá trị kỳ vọng. Assert vẫn phải có kết quả **deterministic** theo input `available = 5`, `reserve = 2`.
+Randomness here **partitions identifiers**, never stock quantities or expected assertions. Assertions must stay **deterministic** for `available = 5`, `reserve = 2`.
 
-### 7.3. Fixture builder có scope rõ
+### 7.3. Scoped Fixture Builder
 
 ```java
 final class InventoryFixture {
@@ -388,9 +388,9 @@ final class InventoryFixture {
 }
 ```
 
-Khi dùng helper này, `namespace` phải là chuỗi hợp lệ và đủ duy nhất trong database được chia sẻ. Helper chỉ seed **bảng do Inventory sở hữu trong test infrastructure**, không nên bị Ordering production import thành API truy cập nội bộ.
+When using this helper, `namespace` must be valid and unique across the shared database. The helper only seeds **Inventory-owned tables inside test infrastructure**—never import it from Ordering production code as an internal shortcut.
 
-### 7.4. Cleanup đúng phạm vi
+### 7.4. Scoped Cleanup
 
 ```java
 void cleanupSku(JdbcTemplate jdbc, String sku) {
@@ -399,13 +399,13 @@ void cleanupSku(JdbcTemplate jdbc, String sku) {
 }
 ```
 
-Xóa bảng con trước bảng cha để đáp ứng foreign key. Điều này không đủ nếu listener đã tạo `picking_task` liên quan: cần cleanup dữ liệu consumer theo `reservationId` tương ứng **hoặc** cô lập database/schema đủ mạnh để toàn bộ trạng thái về một điểm xuất phát. Không dùng `DELETE FROM picking_task` toàn bảng khi test khác đang dùng cùng bảng.
+Delete child tables before parent tables to satisfy foreign keys. This still falls short if listeners created related `picking_task` rows: clean up consumer rows by `reservationId` as well, **or** isolate the database/schema cleanly so everything resets together. Never run blanket `DELETE FROM picking_task` while another test uses the same table.
 
-**Định danh unique giúp giảm collision, nhưng chỉ an toàn nếu mọi đường query/cleanup/event đều giữ được namespace.** Một câu SQL `SELECT count(*) FROM stock_reservation` không lọc theo scenario vẫn có thể đếm hàng của test khác và cho kết quả sai.
+**Unique identifiers reduce collisions, yet remain safe only if every query, cleanup, and event check honors the namespace.** A stray `SELECT count(*) FROM stock_reservation` without a scenario filter will count another test's rows and produce false assertions.
 
-## 8. `@Sql` và transaction mode khi chạy song song
+## 8. `@Sql` and Transaction Modes in Parallel Runs
 
-Với Spring Test, `@Sql` có thể seed trước test:
+In Spring Test, `@Sql` can seed data before tests:
 
 ```java
 @Sql(
@@ -414,9 +414,9 @@ Với Spring Test, `@Sql` có thể seed trước test:
 )
 ```
 
-Khi test có test-managed transaction, script thường tham gia transaction đó nếu có transaction manager phù hợp. Với một concurrency test cần worker thread **nhìn thấy fixture đã commit**, một script nằm trong transaction của thread JUnit có thể không đủ.
+When a test has a test-managed transaction, the script typically joins that transaction if an active transaction manager exists. For a concurrency test where worker threads **must see committed fixtures**, a script confined to the JUnit thread's uncommitted transaction is insufficient.
 
-### 8.1. Seed commit riêng
+### 8.1. Independent Committing Seeds
 
 ```java
 @Sql(
@@ -428,28 +428,28 @@ Khi test có test-managed transaction, script thường tham gia transaction đ�
 )
 ```
 
-`ISOLATED` yêu cầu chạy SQL trong transaction riêng và commit khi có cấu hình transaction manager tương ứng. Nhưng **rollback test không xóa fixture đã commit**. Cần cleanup tách biệt hoặc database/schema riêng.
+`ISOLATED` runs the SQL in its own transaction and commits immediately when configured with a transaction manager. However, **test rollback does not erase committed fixtures**. Supply separate cleanup or a dedicated database/schema.
 
-### 8.2. Cleanup theo namespace không chỉ theo thứ tự
+### 8.2. Scope Cleanup by Namespace, Not Just Ordering
 
-Giả sử `seed-stock.sql` dùng SKU cố định. Dù cleanup đã chạy ở `AFTER_TEST_METHOD`, một test khác có thể bị ảnh hưởng **trước khi** cleanup xảy ra. Vì vậy “có cleanup sau test” không đồng nghĩa “an toàn khi hai test chạy chồng”.
+Suppose `seed-stock.sql` uses a hardcoded SKU. Even with cleanup in `AFTER_TEST_METHOD`, another concurrent test can collide **before** cleanup executes. Thus “we clean up after the test” does not mean “safe when two tests overlap.”
 
-Nếu cần test song song, script chỉ được đụng dữ liệu nó sở hữu:
+For parallel runs, scripts must touch only owned rows:
 
 ```sql
 DELETE FROM stock_reservation WHERE sku = 'TEST_A_71FD_SKU';
 DELETE FROM inventory_stock WHERE sku = 'TEST_A_71FD_SKU';
 ```
 
-Ở cấp CI job, SKU còn phải phân vùng theo job hoặc có database riêng. Việc copy một script với SKU cứng sang nhiều job cùng DB không đủ.
+At the CI-job level, SKUs must also be partitioned per job or run in separate databases. Copying one script with a hardcoded SKU across parallel jobs on the same DB will still collide.
 
-### 8.3. Không trộn seed từ nhiều nguồn không kiểm soát
+### 8.3. Do Not Mix Uncontrolled Seed Sources
 
-Một test sử dụng cả `@Sql`, `@BeforeEach` JDBC và repository builder để seed cùng SKU rất khó xác định tiền điều kiện. Hãy chọn một cơ chế chính cho mỗi loại scenario; nếu cần kết hợp, ghi rõ từng loại dữ liệu do thành phần nào tạo.
+A test mixing `@Sql`, `@BeforeEach` JDBC inserts, and repository builders for the same SKU quickly obscures its preconditions. Pick one primary seeding mechanism per scenario type; if combining, document clearly which component owns which records.
 
-## 9. JUnit 5 parallel execution và phạm vi của khóa
+## 9. JUnit 5 Parallel Execution and Lock Scopes
 
-JUnit Jupiter hỗ trợ parallel execution theo cấu hình; khi bật, có thể cho test methods và classes chạy đồng thời. Ví dụ file `src/test/resources/junit-platform.properties`:
+JUnit Jupiter supports configurable parallel execution across test methods and classes. Example `src/test/resources/junit-platform.properties`:
 
 ```properties
 junit.jupiter.execution.parallel.enabled=true
@@ -457,9 +457,9 @@ junit.jupiter.execution.parallel.mode.default=concurrent
 junit.jupiter.execution.parallel.mode.classes.default=concurrent
 ```
 
-Đây là **cấu hình minh họa** để thấy mức độ cạnh tranh, không phải khuyến nghị bật cả hai dòng cho mọi suite ngay. Nên chia test theo nhóm và kiểm soát tài nguyên trước khi bật toàn cục.
+This is an **illustrative configuration** demonstrating concurrency levels—not a recommendation to flip both flags globally on every suite immediately. Group tests and isolate resources before enabling wide parallelism.
 
-### 9.1. `@Execution(SAME_THREAD)` cho một nhóm test
+### 9.1. `@Execution(SAME_THREAD)` for a Group of Tests
 
 ```java
 import org.junit.jupiter.api.parallel.Execution;
@@ -467,14 +467,14 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 
 @Execution(ExecutionMode.SAME_THREAD)
 class InventorySequentialTests {
-    // Những test methods trong class không chạy đồng thời với nhau
-    // theo mode của JUnit Jupiter.
+    // Test methods inside this class do not run concurrently
+    // under JUnit Jupiter's execution mode.
 }
 ```
 
-Điều này **không tự đảm bảo** một class khác dùng cùng database không chạy song song với class này. Nó cũng không khóa một Maven fork/CI job khác.
+This **does not automatically prevent** another class using the same database from running concurrently with this class. Nor does it lock another Maven fork or CI job.
 
-### 9.2. `@ResourceLock` khi nhiều test class chung tài nguyên
+### 9.2. `@ResourceLock` When Multiple Test Classes Share a Resource
 
 ```java
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
@@ -485,60 +485,60 @@ import org.junit.jupiter.api.parallel.ResourceLock;
     mode = ResourceAccessMode.READ_WRITE
 )
 class InventoryDatabaseTests {
-    // Các test/class dùng cùng lock name phối hợp trong
-    // phạm vi một JUnit Jupiter execution engine.
+    // Tests/classes declaring the same lock name coordinate
+    // within a single JUnit Jupiter execution engine.
 }
 ```
 
-Mọi test cạnh tranh cùng tài nguyên **phải áp cùng lock name** thì cơ chế này mới hữu ích. `@ResourceLock` chỉ phối hợp việc thực thi trong phạm vi JUnit engine tương ứng, **không phải distributed lock** giữa nhiều JVM, Maven/Gradle forks hoặc CI shards.
+Every test contending on that resource **must declare the exact same lock name** for this to work. `@ResourceLock` coordinates only within one JUnit engine—it is **not a distributed lock** across multiple JVMs, Maven/Gradle forks, or CI shards.
 
-### 9.3. Khác biệt giữa giới hạn parallelism và isolation
+### 9.3. Difference Between Limiting Parallelism and Isolation
 
-| Cách làm | Điều thực sự đảm bảo | Không đảm bảo |
+| Mechanism | What it actually guarantees | What it does not guarantee |
 | --- | --- | --- |
-| `@Execution(SAME_THREAD)` | Test methods trong phạm vi áp dụng tuân theo execution mode tuần tự | Class khác/JVM khác không đụng DB |
-| `@ResourceLock("db")` | Các test dùng cùng lock trong một engine được điều phối | Job CI/fork/process khác |
-| `forkCount=1` hoặc `maxParallelForks=1` | Giảm số JVM/fork của build test | Không tự tắt method parallel hoặc job CI khác |
-| Database/schema riêng | Tách bảng/transaction state theo phạm vi cấp phát | Không tự tách broker, static state hoặc tài nguyên ngoài |
-| Container riêng | Tách engine và DB state của container đó | Không tách external API/broker dùng chung hoặc lỗi code concurrency |
+| `@Execution(SAME_THREAD)` | Scoped test methods run sequentially | Other classes/JVMs not touching the DB |
+| `@ResourceLock("db")` | Tests sharing the lock in one engine coordinate access | Other CI jobs/forks/processes |
+| `forkCount=1` or `maxParallelForks=1` | Caps test build JVM/fork count | Does not disable method parallelism or other CI jobs |
+| Dedicated DB/schema | Isolates table/transaction state per allocation | Does not isolate shared brokers, static state, or external APIs |
+| Dedicated container | Isolates that container's engine and DB state | Does not isolate shared external brokers or fix app concurrency bugs |
 
-Một cách an toàn để bắt đầu là **giữ integration tests có cleanup toàn bảng chạy tuần tự trong DB dành riêng**, còn unit tests chạy song song. Sau đó dần chuyển integration tests sang isolation mạnh để tăng parallelism.
+A safe starting point is **keeping integration tests that do whole-table resets sequential in a dedicated DB**, while running unit tests in parallel. Gradually upgrade integration tests to stronger isolation to unlock more parallelism.
 
-## 10. Spring Test context cache không đồng nghĩa database cache
+## 10. Spring Test Context Cache Is Not a Database Cache
 
-Spring Test có thể **tái sử dụng `ApplicationContext`** giữa các test có cấu hình tương thích để tiết kiệm thời gian bootstrap. Context này có thể giữ datasource pool, transaction manager, scheduler, listener và beans. Nhưng dữ liệu trong PostgreSQL là một nguồn state **khác**.
+Spring Test **reuses `ApplicationContext` instances** across tests with matching configurations to save bootstrap time. Cached contexts hold datasource pools, transaction managers, schedulers, listeners, and beans. Yet rows in PostgreSQL live in a **separate** state store.
 
-Các tình huống cần cảnh giác:
+Watch out for these traps:
 
-- Test class A và B tái sử dụng context, trong khi A đã commit fixture mà B tưởng DB sạch.
-- Test class A có static `PostgreSQLContainer` rồi container đó bị dừng theo lifecycle JUnit; một Spring context được cache vẫn tham chiếu datasource URL của container cũ.
-- Hai test class tạo container khác nhau nhưng Spring context cache không được tách theo cấu hình cần thiết.
-- Một test dùng `@DirtiesContext` khiến context khởi động lại nhưng database vẫn giữ hàng cũ.
-- Listener/scheduler trong context sống giữa các test và tiếp tục xử lý message chưa xong.
+- Class A and Class B reuse a context while A committed fixtures that B assumes are clean.
+- Class A owns a static `PostgreSQLContainer` that stops per JUnit lifecycle; a cached Spring context still points at the stopped container's datasource URL.
+- Two test classes create different containers yet Spring's context cache key fails to differentiate them.
+- A test uses `@DirtiesContext` to restart the context while the database still retains old rows.
+- Listeners or schedulers inside a cached context stay alive between tests and keep draining leftover messages.
 
-### 10.1. Quy tắc tổ chức lifecycle
+### 10.1. Lifecycle Organization Rules
 
-1. Chọn **scope container** rõ: per class, per test suite hoặc singleton suốt quá trình test.
-2. Đảm bảo Spring context sử dụng datasource **còn sống** trong toàn bộ thời gian context được cache/sử dụng.
-3. Nếu chia sẻ container, mọi test phải biết có đang chia sẻ **cùng database/schema** hay không.
-4. Nếu chuyển schema/database, các datasource/Flyway/JPA configuration phải được tạo lại với cấu hình phù hợp; một context cũ không tự đổi datasource vì biến static đã đổi.
-5. Không dùng `@DirtiesContext` làm chiến lược duy nhất để dọn dữ liệu.
+1. Define an explicit **container scope**: per class, per suite, or singleton across the run.
+2. Ensure the Spring context uses a datasource that stays **alive** for the context's entire cached lifetime.
+3. Whenever sharing a container, every test must know whether it shares **the same database/schema**.
+4. When switching schemas/databases, rebuild datasource/Flyway/JPA config accordingly; a cached context will not swap datasources just because a static field changed.
+5. Never rely on `@DirtiesContext` as your primary data-cleanup mechanism.
 
-### 10.2. Một container dùng chung có thể tốt nhưng phải được thiết kế
+### 10.2. A Shared Container Can Work Well When Designed Properly
 
-Một PostgreSQL container singleton cho cả test suite có thể giảm chi phí startup. Nhưng nó đòi hỏi một trong các cách:
+A suite-wide singleton PostgreSQL container cuts startup cost, yet requires one of:
 
-- Schema/database riêng theo nhóm test để chạy song song an toàn.
-- Namespace dữ liệu nghiêm ngặt.
-- Chạy tuần tự với reset rõ ràng cho các nhóm dùng chung schema.
+- Dedicated schemas/databases per test group for safe parallelism.
+- Strict data namespacing.
+- Sequential execution with explicit resets for groups sharing a schema.
 
-**Chia sẻ engine** có thể là tối ưu hiệu năng; **chia sẻ dữ liệu không kiểm soát** là nguyên nhân flakiness.
+**Sharing an engine** can be a valid performance optimization; **uncontrolled data sharing** causes flakiness.
 
-## 11. Testcontainers: phân biệt container scope với database scope
+## 11. Testcontainers: Distinguishing Container Scope from Database Scope
 
-Testcontainers cho phép chạy PostgreSQL thật trong môi trường tạm thời, nhưng **không tự tạo isolation đến từng test method** nếu tất cả test methods dùng một container và một schema.
+Testcontainers runs real PostgreSQL in an ephemeral environment, yet **never isolates individual test methods automatically** if all methods hit the same container and schema.
 
-### 11.1. Một module test với container được quản lý theo class
+### 11.1. A Module Test with Class-Scoped Container
 
 ```java
 package com.example.shop.inventory;
@@ -558,41 +558,41 @@ class InventoryPostgresModuleTests {
     static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // @Test, fixture, repository/service và assertions được bổ sung bên dưới.
+    // Add @Test, fixtures, repository/service, and assertions below.
 }
 ```
 
-`@ServiceConnection` là tính năng của Spring Boot với tích hợp Testcontainers phù hợp (ví dụ Spring Boot 3.1+). Cần driver PostgreSQL, Testcontainers PostgreSQL/JUnit Jupiter, Spring Modulith test starter, container runtime và migration/schema.
+`@ServiceConnection` is a Spring Boot feature with matching Testcontainers integration (e.g., Spring Boot 3.1+). You need the PostgreSQL driver, Testcontainers PostgreSQL/JUnit Jupiter, Spring Modulith test starter, a container runtime, and migrations/schemas.
 
-Giải thích scope:
+Scope breakdown:
 
-- `static @Container` theo JUnit extension thường được start trước test class và stop sau test class.
-- Mọi test method trong class trỏ đến **cùng database** của container đó.
-- Nếu JUnit chạy các method concurrent, chúng vẫn có thể đụng nhau nếu fixture/cleanup chia sẻ khóa.
-- Nếu các class khác dùng **container khác**, state vật lý có thể tách; nhưng cần phối hợp với lifecycle của Spring context cache.
-- Nếu nhiều class dùng **cùng singleton container**, database **không tách** trừ khi cấp database/schema/namespace riêng.
+- `static @Container` under the JUnit extension typically starts before the test class and stops afterward.
+- Every test method in the class hits **the same database** inside that container.
+- If JUnit runs methods concurrently, they still collide if fixtures/cleanup share keys.
+- When other classes use **separate containers**, physical state separates—yet must align with Spring's context cache lifecycle.
+- When multiple classes share **one singleton container**, databases **are not isolated** unless given separate databases, schemas, or namespaces.
 
-`postgres:16-alpine` chỉ là phiên bản minh họa. Chọn PostgreSQL major version, extension và collation tương thích production; không coi một container chạy thành công là bằng chứng migration/constraint đúng nếu application đã tắt Flyway hoặc dùng Hibernate `create-drop`.
+`postgres:16-alpine` is an illustrative version. Match production's PostgreSQL major version, extensions, and collation; never treat a starting container as proof of valid migrations/constraints if the app disabled Flyway or used Hibernate `create-drop`.
 
-### 11.2. Vấn đề context cache và container lifecycle
+### 11.2. Context Cache and Container Lifecycle Conflicts
 
-Một lỗi khó: class A mở static container, Spring context A tạo datasource dùng URL đó; class A kết thúc và container stop. Class B tái sử dụng context được cache với datasource cũ, dẫn đến kết nối bị từ chối hoặc trạng thái khó đoán.
+A notorious bug: Class A opens a static container and caches a Spring context bound to that URL; Class A finishes and stops the container. Class B reuses the cached context with the dead datasource, resulting in connection refused errors or unpredictable failures.
 
-Chiến lược triển khai có thể là:
+Implementation strategies:
 
-1. **Per-class container + context scope phù hợp:** test class và context không sống lâu hơn container; cách tách cache phải được xác định và kiểm tra.
-2. **Singleton container toàn test suite/JVM:** container sống suốt khi context còn dùng, nhưng test phải tách data state rõ.
-3. **Một database/schema riêng cho mỗi nhóm trên container dùng chung:** giảm startup mà vẫn kiểm soát ownership.
+1. **Per-class container + aligned context scope:** test classes and contexts never outlive their containers; cache keys must separate cleanly and be verified.
+2. **Suite/JVM-wide singleton container:** the container stays alive as long as contexts use it, while tests explicitly partition data state.
+3. **Dedicated database/schema per group on a shared container:** minimizes startup while preserving ownership.
 
-Không chỉ sao chép `@Testcontainers` và `@ServiceConnection` vào hàng chục class rồi mặc định lifecycle/cache sẽ luôn an toàn trong mọi cấu hình. Kiểm tra thực tế bằng suite chạy nhiều class ngược thứ tự và với parallelism bật.
+Never copy `@Testcontainers` and `@ServiceConnection` into dozens of classes assuming caching/lifecycle will always behave safely. Verify by running the suite in reverse class order with parallelism enabled.
 
-### 11.3. Testcontainers reuse không đồng nghĩa data reset
+### 11.3. Testcontainers Reuse Is Not Data Reset
 
-Nếu cấu hình container reuse giữa các lần chạy, database có thể tồn tại lâu hơn mong đợi. Lúc đó test không nên giả định “container có nghĩa là database trống”. Với test migration từ đầu, ưu tiên container/database **thực sự mới** hoặc quy trình tạo schema mới có thể xác minh; không dùng `Flyway.clean()` tùy tiện trên tài nguyên chia sẻ.
+If container reuse across runs is enabled, databases outlive individual test runs. Tests must never assume “container means empty database.” For fresh-migration tests, prefer **genuinely fresh** containers/databases or verifiable schema creation; never run `Flyway.clean()` casually on shared resources.
 
-## 12. Schema-per-suite trên một PostgreSQL instance
+## 12. Schema-Per-Suite on a Single PostgreSQL Instance
 
-Khi chi phí khởi động container lớn, một lựa chọn là cấp **schema riêng** cho mỗi test suite/shard trên cùng server:
+When container startup overhead is high, one option is provisioning a **dedicated schema** per test suite/shard on the same server:
 
 ```text
 PostgreSQL instance
@@ -610,29 +610,29 @@ PostgreSQL instance
     └── ...
 ```
 
-Điều này **chỉ an toàn khi** migration và SQL/JPA thực sự sử dụng schema được cấp. Nếu migration có `public.inventory_stock` hard-coded, nó vẫn ghi vào `public` bất chấp test đang trỏ `it_inventory_7fd2`.
+This is **safe only when** migrations and SQL/JPA actually honor the assigned schema. If a migration hardcodes `public.inventory_stock`, it still writes into `public` even though tests point at `it_inventory_a98c`.
 
-### 12.1. Trình tự provisioning
+### 12.1. Provisioning Sequence
 
-1. Tạo một định danh schema duy nhất cho **một scope có đời sống rõ** (ví dụ CI job hoặc test suite).
-2. Dùng connection có quyền cần thiết để tạo schema.
-3. Cấu hình datasource/application search path hoặc default schema.
-4. Cấu hình Flyway/Liquibase chạy trong schema tương ứng, bao gồm history table.
-5. Khởi động module test context với những property **đã cố định**.
-6. Seed fixture, chạy test, xác minh không đụng schema khác.
-7. Chờ worker/listener hoàn tất, dọn schema của chính job khi không còn được dùng.
+1. Generate a unique schema identifier for a **well-defined lifetime** (e.g., CI job or suite).
+2. Create the schema using a connection with sufficient privileges.
+3. Configure datasource/application search path or default schema.
+4. Configure Flyway/Liquibase to run inside that schema, including its history table.
+5. Boot the module test context with **already-fixed** properties.
+6. Seed fixtures, run tests, verify zero touches to other schemas.
+7. Await all workers/listeners, then drop the job's own schema once unused.
 
-**Thứ tự quan trọng:** Không khởi động `ApplicationContext`/Flyway trước rồi mới tạo schema và đổi biến môi trường trong cùng context, vì datasource/connection pool đã được tạo. Cấp schema và cấu hình kết nối **trước** khi migration và bean JPA khởi động.
+**Ordering matters:** Never boot `ApplicationContext`/Flyway first and then create the schema or mutate properties inside the same context, because datasources and connection pools already initialized. Provision schemas and connection config **before** migrations and JPA beans start.
 
-### 12.2. Ví dụ thiết lập Flyway theo schema
+### 12.2. Example Flyway Setup per Schema
 
-Với PostgreSQL và datasource do một **test harness độc lập** tạo:
+With PostgreSQL and datasources built by a **standalone test harness**:
 
 ```java
 String schema = "it_inventory_a98c";
 
 if (!schema.matches("[a-z][a-z0-9_]*")) {
-    throw new IllegalArgumentException("Schema identifier không hợp lệ");
+    throw new IllegalArgumentException("Invalid schema identifier");
 }
 
 JdbcTemplate admin = new JdbcTemplate(adminDatasource);
@@ -648,43 +648,43 @@ flyway.migrate();
 flyway.validate();
 ```
 
-Đây là **trích đoạn provisioning**, không phải nguyên lớp test. `adminDatasource` phải có quyền tạo schema, `applicationDatasource` phải trỏ đúng database; cả hai cần được tạo từ cấu hình của suite. Chỉ tạo tên schema do code kiểm soát và validate chặt trước khi đưa vào câu SQL định danh; JDBC parameter `?` không dùng thay cho identifier schema trong DDL thông thường.
+This is a **provisioning excerpt**, not a full test class. `adminDatasource` needs schema-creation privileges and `applicationDatasource` must point to the right DB; both come from suite configuration. Only generate controlled schema names and validate strictly before interpolating identifiers into DDL; JDBC `?` placeholders cannot bind schema identifiers in ordinary DDL.
 
-`Flyway.schemas(...)`/`defaultSchema(...)` định vị schema migration và history theo cách cấu hình; nhưng các repository và native SQL của ứng dụng **cũng phải trỏ đúng schema**.
+`Flyway.schemas(...)`/`defaultSchema(...)` places migrations and history in the configured schema; application repositories and native SQL **must also target that schema**.
 
-### 12.3. Đồng bộ datasource, Flyway và Hibernate
+### 12.3. Aligning Datasource, Flyway, and Hibernate
 
-Ví dụ một kết nối PostgreSQL được cấu hình search path theo schema thử nghiệm:
+Example PostgreSQL connection configured with a test schema search path:
 
 ```properties
-# Các giá trị là ví dụ; test harness phải thay cùng một schema theo job.
+# Values are illustrative; the test harness must substitute the same per-job schema.
 spring.datasource.url=jdbc:postgresql://localhost:5432/shop_test?currentSchema=it_inventory_a98c
 spring.flyway.schemas=it_inventory_a98c
 spring.flyway.default-schema=it_inventory_a98c
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Khi dự án dùng Hibernate với schema được khai báo tường minh, có thể cần cấu hình `hibernate.default_schema` hoặc mapping phù hợp. Nếu entity dùng `@Table(schema = "public")` cố định, `currentSchema` có thể không đủ để chuyển mọi SQL.
+When Hibernate uses explicit schemas, configure `hibernate.default_schema` or mappings accordingly. If an entity hardcodes `@Table(schema = "public")`, `currentSchema` alone will not redirect all SQL.
 
-**Không có một property thần kỳ** làm tất cả Flyway, Hibernate, JDBC native SQL, event registry và stored procedure tự đổi schema nếu code/config đã hard-code `public`. Mỗi đường lưu trữ phải được xác minh.
+**No single magic property** redirects Flyway, Hibernate, native JDBC SQL, the event registry, and stored procedures if code/config hardcodes `public`. Verify every persistence path.
 
-### 12.4. Schema riêng vẫn có tài nguyên chung
+### 12.4. Separate Schemas Still Share Instance Resources
 
-Các schema trong cùng một PostgreSQL instance vẫn chia sẻ:
+Schemas on one PostgreSQL instance still share:
 
-- CPU, memory, I/O, connection capacity và một số lock/resource global.
-- Roles và extensions có phạm vi database.
-- Có thể chia sẻ advisory lock nếu code không namespace lock key.
-- Scheduled jobs hoặc consumer cố ý truy vấn nhiều schema.
-- Function/trigger/view đã được schema-qualify ngoài phạm vi test.
+- CPU, memory, I/O, connection limits, and certain global locks/resources.
+- Database-scoped roles and extensions.
+- Advisory locks unless lock keys are explicitly namespaced.
+- Scheduled jobs or consumers querying across schemas intentionally.
+- Schema-qualified functions, triggers, or views outside test scope.
 
-Schema-per-suite **cô lập phần lớn table state**, không tương đương container-per-suite cho mọi kịch bản load, migration lock hoặc cơ chế extension.
+Schema-per-suite **isolates most table state**, yet is not equivalent to container-per-suite for load tests, migration locks, or extension behavior.
 
-## 13. Database-per-shard và container-per-class: khi nào đáng chi phí?
+## 13. Database-Per-Shard and Container-Per-Class: When Is the Cost Worth It?
 
-Nếu một test cần đảm bảo database sạch để chạy migration `V1 → Vn`, hoặc test dùng `TRUNCATE`/DDL/transaction nhiều resource, **database riêng** thường dễ lý giải hơn namespace.
+If a test needs an empty database to run `V1 → Vn` migrations, or runs `TRUNCATE`/DDL/multi-resource transactions, a **dedicated database** is easier to reason about than namespaces.
 
-### 13.1. Database-per-shard
+### 13.1. Database-Per-Shard
 
 ```text
 CI_RUN_ID = run-8521
@@ -692,41 +692,41 @@ CI_SHARD = 03
 DATABASE = shop_test_run8521_shard03
 ```
 
-Mỗi shard nhận JDBC URL riêng. Phải bảo đảm database name được tạo bởi script provisioning an toàn, schema/migration được khởi tạo một lần đúng lifecycle, và cleanup chỉ xóa database thuộc đúng shard sau khi tất cả test/thread đã ngừng.
+Each shard gets its own JDBC URL. Ensure database names come from safe provisioning scripts, schemas/migrations initialize once at the right lifecycle point, and teardown drops only the shard's own database after all tests/threads stop.
 
-Không sử dụng tên `shop_test` toàn cục cho mọi PR khi nhiều CI jobs có thể chạy cùng lúc. Ngược lại, nếu mỗi CI job đã khởi tạo PostgreSQL container riêng trên runner độc lập, có thể không cần tạo thêm một database cho từng test class.
+Never hardcode a global `shop_test` database across all PRs when CI jobs run concurrently. Conversely, if each CI job already spins up its own PostgreSQL container on an isolated runner, creating another database per test class may be unnecessary.
 
-### 13.2. Container-per-class
+### 13.2. Container-Per-Class
 
-Lợi ích:
+Benefits:
 
-- Mỗi class có engine/process với database state độc lập.
-- Fresh migration dễ tái hiện.
-- Thích hợp cho test DDL, isolation level, lock và event integration nhiều bảng.
+- Each class gets an engine/process with isolated database state.
+- Fresh migrations are effortless to reproduce.
+- Ideal for DDL tests, isolation levels, locks, and multi-table event integration.
 
-Chi phí:
+Costs:
 
-- Tăng thời gian khởi động và tải CPU/RAM khi class chạy song song.
-- CI phải có container runtime và tài nguyên đủ.
-- Context lifecycle/cache phải tương thích với container lifecycle.
+- Higher startup latency and CPU/RAM usage when classes run in parallel.
+- CI needs a container runtime and adequate resources.
+- Context cache/lifecycle must align with container lifetime.
 
-**Đừng “càng nhiều container càng tốt”.** Thay vì 100 class đều khởi động PostgreSQL mới, có thể nhóm theo suite/mức rủi ro, dùng một container cho các test được cô lập bằng schema hoặc namespace.
+**Do not assume “more containers is always better.”** Instead of 100 classes booting 100 PostgreSQL instances, group by risk and share one container across tests isolated via schemas or namespaces.
 
-### 13.3. Quy tắc chọn theo scope
+### 13.3. Scope-Based Selection Guide
 
-| Nếu bạn cần... | Cân nhắc trước |
+| If you need... | Consider first |
 | --- | --- |
-| Chỉ test một query, không commit ngoài transaction | Rollback + schema chung được kiểm soát |
-| Hai class cùng DB nhưng phải chạy song song | Namespace dữ liệu hoặc schema riêng |
-| Hai JVM/fork cùng một PostgreSQL | Database/schema riêng theo fork |
-| Hai CI jobs chạy trên shared PostgreSQL service | Database/schema riêng theo job/run |
-| Test migration từ DB trống, nhiều version | Database hoặc schema mới, history độc lập |
-| Test lock/resource toàn instance | Container instance riêng nếu muốn loại trừ nhiễu |
-| Event registry/consumer và nhiều modules | DB/schema/queue namespaces theo toàn workflow |
+| Testing one query with no out-of-tx commits | Rollback + controlled shared schema |
+| Two classes sharing a DB while running in parallel | Data namespaces or separate schemas |
+| Two JVMs/forks hitting one PostgreSQL server | Dedicated database/schema per fork |
+| Two CI jobs hitting a shared PostgreSQL service | Dedicated database/schema per job/run |
+| Testing migrations from empty DB across versions | Fresh database or schema with independent history |
+| Testing instance-wide locks/resources | Dedicated container instance to eliminate noise |
+| Event registry/consumers across modules | DB/schema/queue namespaces spanning the workflow |
 
-## 14. Một module test PostgreSQL chạy tuần tự có chủ đích
+## 14. An Intentionally Sequential PostgreSQL Module Test
 
-Không phải tất cả test DB phải chạy song song. Nếu một lớp được thiết kế để **sử dụng database/schema riêng và reset toàn bảng**, có thể thực hiện như sau:
+Not every DB test has to run in parallel. When a class is designed to **own its database/schema and reset entire tables**, configure it explicitly:
 
 ```java
 package com.example.shop.inventory;
@@ -790,23 +790,23 @@ INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-ISOLATED', 5);
 ```
 
-Ví dụ giả định:
+Example assumptions:
 
-- Migration đã tạo hai bảng từ source được quản lý.
-- `InventoryReservations` có implementation thực và dùng transaction phù hợp.
-- Container/database không được một test class khác sử dụng đồng thời.
-- Nếu test không bọc trong `@Transactional`, service có thể commit, nên reset trước mỗi test là cách khôi phục baseline; cần cleanup sau class nếu tài nguyên được dùng lại.
-- `@Execution(SAME_THREAD)` giữ test methods của lớp tuần tự **nhưng không khóa các class/process khác**.
+- Managed migrations created both tables.
+- `InventoryReservations` has a real implementation with proper transactions.
+- No other test class accesses this container/database concurrently.
+- Without test-level `@Transactional`, the service commits, so pre-test resets restore baselines; clean up after the class if the resource is reused.
+- `@Execution(SAME_THREAD)` keeps this class's methods sequential **without locking other classes or processes**.
 
-Nếu test class khác dùng **cùng singleton database**, hãy thêm chiến lược isolation hoặc khóa phù hợp; không nên nghĩ annotation `@Execution` tự giải quyết.
+If another class uses **the same singleton database**, add proper isolation or locks rather than expecting `@Execution` to solve it automatically.
 
-## 15. Concurrency test đúng nghĩa: hai transaction tranh tồn cuối
+## 15. Real Concurrency Tests: Two Transactions Competing for the Last Unit
 
-Để bắt lỗi oversell, ta cần **cố ý cho hai worker cạnh tranh trên cùng SKU**, trong khi không có test khác chạm vào database state của scenario.
+To catch overselling, **deliberately have two workers race on the same SKU** while no outside test touches the scenario's database state.
 
-### 15.1. Implementation an toàn tối thiểu
+### 15.1. Minimal Safe Implementation
 
-Đường nghiệp vụ trong Inventory nên thực hiện một câu lệnh update có điều kiện:
+Inventory's business path should perform a conditional update:
 
 ```java
 // inventory/internal/persistence/StockRepository.java
@@ -832,7 +832,7 @@ public interface StockRepository extends JpaRepository<StockRow, String> {
 }
 ```
 
-Service thực hiện update và ghi reservation trong cùng transaction:
+The service updates stock and persists the reservation in the same transaction:
 
 ```java
 // inventory/internal/StockReservationService.java
@@ -869,9 +869,9 @@ class StockReservationService implements InventoryReservations {
 }
 ```
 
-Đây là **mã minh họa**, cần định nghĩa `StockRow`, `ReservationRow`, `ReservationRepository`, `InsufficientStock` công khai theo hợp đồng và import Spring types. Ví dụ cho thấy ý định: transaction thống nhất hai bước và thao tác update tồn tránh read-then-write đơn giản. Production còn phải xác định idempotency, thời hạn giữ, retry sau lỗi commit và isolation level thích hợp.
+This is **illustrative code**, requiring public `InsufficientStock`, internal `StockRow`/`ReservationRow`/`ReservationRepository`, and Spring imports. It shows the intent: one unified transaction across both steps and a conditional update avoiding naive read-then-write races. Production must also define idempotency, expiration, commit-retry handling, and appropriate isolation levels.
 
-### 15.2. Cấu hình test: fixture đã commit, không bọc transaction ngoài
+### 15.2. Test Configuration: Committed Fixture, No Wrapping Test Transaction
 
 ```java
 package com.example.shop.inventory;
@@ -923,7 +923,7 @@ class InventoryLastUnitConcurrencyTests {
         Callable<Boolean> attempt = () -> {
             ready.countDown();
             if (!start.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Worker không bắt đầu");
+                throw new IllegalStateException("Worker did not start");
             }
             try {
                 inventory.reserve(new ReserveStock(
@@ -967,7 +967,7 @@ class InventoryLastUnitConcurrencyTests {
 }
 ```
 
-Script `src/test/resources/fixtures/inventory/last-unit.sql` dùng cho **database/schema riêng hoặc một suite được khóa đúng**:
+Script `src/test/resources/fixtures/inventory/last-unit.sql` for a **dedicated database/schema or properly locked suite**:
 
 ```sql
 DELETE FROM stock_reservation;
@@ -976,25 +976,25 @@ INSERT INTO inventory_stock(sku, available)
 VALUES ('SKU-LAST-UNIT', 1);
 ```
 
-Điểm quan trọng:
+Key details:
 
-1. Không đặt `@Transactional` trên test class: worker threads phải gọi service qua Spring proxy và tự có transaction.
-2. `ISOLATED` giúp fixture được commit **trước** khi worker bắt đầu; test-level rollback không phụ trách cleanup.
-3. Hai request ID khác nhau, nhưng **cùng SKU** để thực sự cạnh tranh.
-4. `CountDownLatch` điều phối lúc bắt đầu; timeout làm lỗi có giới hạn, không treo CI vô hạn.
-5. `Future.get(...)` bảo đảm test chờ kết quả worker trước khi đọc trạng thái DB.
-6. `@ResourceLock` điều phối các bài **cùng khóa** trong một JUnit engine, không cấm một fork/job khác xóa bảng.
-7. Trước test tiếp theo cần reset/cleanup; khi test chạy cùng schema dùng khóa toàn suite hoặc cấp DB riêng.
+1. No `@Transactional` on the test class: worker threads must call the service through its Spring proxy with their own transactions.
+2. `ISOLATED` commits the fixture **before** workers begin; test-level rollback is not responsible for cleanup.
+3. Two distinct request IDs, yet the **exact same SKU** so they genuinely contend.
+4. `CountDownLatch` coordinates start timing; bounded timeouts fail deterministically instead of hanging CI.
+5. `Future.get(...)` guarantees workers finish before DB assertions run.
+6. `@ResourceLock` coordinates tests sharing **the same lock name** within one JUnit engine, without stopping other forks/jobs from wiping tables.
+7. Reset/clean up before the next test; when sharing a schema, lock across the suite or provision a dedicated DB.
 
-**Giới hạn:** Một lượt chạy hai thread **không chứng minh mọi interleaving**; nếu có deadlock, timeout hoặc serialization failure thì phải xét hợp đồng retry/lỗi thay vì giả định chỉ có `InsufficientStock`. Nên kết hợp invariant database, update atomic, test đa lần có kiểm soát và PostgreSQL version gần production.
+**Limitation:** A single two-thread run **does not prove every interleaving**; under deadlocks, timeouts, or serialization failures, examine retry/error contracts rather than assuming only `InsufficientStock` occurs. Combine database invariants, atomic updates, controlled repeated runs, and a PostgreSQL version close to production.
 
-### 15.3. Không nhầm concurrency test với parallel test
+### 15.3. Do Not Confuse Concurrency Tests with Parallel Tests
 
-Trong `onlyOneRequestCanReserveLastUnit()`, chia sẻ `SKU-LAST-UNIT` **là chủ đích**. Nhưng hai lượt chạy khác nhau của **chính test đó** không nên song song trên cùng bảng với cùng SKU và script reset. Isolation giữa các **scenarios** phải được bảo vệ, dù bên trong mỗi scenario có nhiều worker thread.
+In `onlyOneRequestCanReserveLastUnit()`, sharing `SKU-LAST-UNIT` is **intentional**. Yet two separate runs of **that test itself** must never run concurrently against the same table with the same SKU and reset script. Isolation between **scenarios** must hold even when multiple worker threads contend inside each scenario.
 
-## 16. Sự kiện, transaction riêng và state vượt vòng đời test
+## 16. Events, Separate Transactions, and State Outliving a Test Method
 
-Giả sử Inventory công bố `StockReserved` sau khi giữ thành công. Fulfillment có listener xử lý:
+Suppose Inventory publishes `StockReserved` after a successful hold, and Fulfillment handles it:
 
 ```java
 // inventory/events/StockReserved.java
@@ -1016,58 +1016,58 @@ class StockReservedListener {
 
     @ApplicationModuleListener
     void on(StockReserved event) {
-        // Tạo picking task theo reservationId, idempotent.
+        // Create picking task by reservationId, idempotent.
     }
 }
 ```
 
-Listener cần implementation thật, import và cấu hình event phù hợp với Spring Modulith phiên bản đang dùng. `@ApplicationModuleListener` hỗ trợ mô hình xử lý transactional/asynchronous theo cấu hình, nhưng **không tự bảo đảm exactly-once delivery**.
+Listeners require real implementations, imports, and event config matching your Spring Modulith version. `@ApplicationModuleListener` supports transactional/asynchronous handling per configuration, yet **never guarantees exactly-once delivery automatically**.
 
-### 16.1. Một listener có thể chạy sau phương thức test
+### 16.1. A Listener Can Outlive the Test Method
 
-Nếu test gọi `inventory.reserve(...)` rồi kết thúc ngay, listener bất đồng bộ có thể tiếp tục ghi `picking_task` sau khi assertion của test producer hoàn tất. Nếu test kế tiếp reset `picking_task` ngay lúc đó, ta có race giữa cleanup và consumer.
+If a test calls `inventory.reserve(...)` and returns right away, an async listener may still be writing `picking_task` after the producer test's assertions finish. If the next test resets `picking_task` right then, cleanup races against the consumer.
 
-Một integration test nên:
+An integration test should:
 
-1. Seed dữ liệu theo namespace.
-2. Gọi producer và cho transaction commit thật.
-3. Chờ consumer hoàn thành bằng **điều kiện quan sát** và timeout.
-4. Assert side effect thuộc đúng `reservationId`.
-5. Nếu cần test retry, phát lại cùng event và assert idempotency.
-6. Sau khi chắc chắn không còn worker liên quan, cleanup dữ liệu thuộc scenario.
+1. Seed namespaced data.
+2. Invoke the producer and let its transaction genuinely commit.
+3. Await consumer completion via an **observable condition** and timeout.
+4. Assert side effects matching the exact `reservationId`.
+5. If testing retries, replay the same event and assert idempotency.
+6. Only once all related workers finish, clean up the scenario's rows.
 
-Đừng giải quyết bằng `Thread.sleep(3000)` cố định; máy CI nhanh/chậm khác nhau khiến test lúc nào đó vẫn fail.
+Never patch with a fixed `Thread.sleep(3000)`; faster or slower CI runners will eventually make it fail.
 
-### 16.2. Event Publication Registry cũng cần isolation
+### 16.2. The Event Publication Registry Also Needs Isolation
 
-Nếu dự án bật cơ chế lưu publication của Spring Modulith, bảng registry có thể chứa những publication chưa hoàn thành. Một test consumer thất bại có chủ đích có thể để lại publication để retry. Trong shared DB:
+If the project enables Spring Modulith's persistent publication registry, the registry table holds incomplete publications. A test deliberately triggering consumer failure can leave behind publications awaiting retry. In a shared DB:
 
-- Test khác hoặc một cơ chế resubmission khi context khởi động có thể xử lý publication cũ.
-- Count `SELECT count(*) FROM event_publication` toàn bảng có thể gồm sự kiện từ scenario khác.
-- Các bản ghi cần được phân vùng/đối chiếu theo event ID/aggregate ID hoặc cô lập schema/database.
-- Schema migration của registry phải chạy đúng nơi; không chỉ migrate bảng nghiệp vụ Inventory.
+- Another test or context-startup resubmission can pick up old publications.
+- Unfiltered `SELECT count(*) FROM event_publication` counts events from other scenarios.
+- Records must be partitioned/matched by event ID or aggregate ID, or isolated by schema/database.
+- Registry schema migrations must run in the right place—not only Inventory's business tables.
 
-Tên bảng, schema và policy resubmission phụ thuộc **module persistence và phiên bản Spring Modulith**, nên không hard-code tên bảng registry khi chưa kiểm tra cấu hình của dự án.
+Exact table names, schemas, and resubmission policies depend on the **persistence module and Spring Modulith version**, so never hardcode registry table names without checking project configuration.
 
-### 16.3. Test `AFTER_COMMIT` khác test publication
+### 16.3. `AFTER_COMMIT` Tests Differ from Publication Tests
 
-`PublishedEvents` trong `@ApplicationModuleTest` có thể ghi nhận event được publish **trước khi transaction commit**. Listener `@TransactionalEventListener(phase = AFTER_COMMIT)` chỉ phản ứng khi transaction producer commit thành công phù hợp. Do đó:
+`PublishedEvents` inside `@ApplicationModuleTest` can capture events published **before the transaction commits**. `@TransactionalEventListener(phase = AFTER_COMMIT)` listeners react only when the producer transaction commits cleanly. Therefore:
 
-| Test | Cần chứng minh | Isolation cần thiết |
+| Test | What to prove | Isolation required |
 | --- | --- | --- |
-| Publication test | Một event đúng kiểu và payload đã publish | Scope event recorder/test đúng scenario |
-| Producer commit test | Database producer bền vững sau service transaction | Transaction thật và DB read sau commit |
-| Consumer test | Listener tạo state đúng và idempotent | Module consumer + DB/registry/queue được phân vùng |
-| Rollback test | Không có consumer side effect sau commit sai | Chủ động rollback và đọc state ngoài transaction |
-| Retry/restart test | Publication chưa hoàn thành được xử lý lại đúng | Hạ tầng persistence thật, test lifecycle cô lập |
+| Publication test | Event of right type and payload published | Scoped event recorder/test per scenario |
+| Producer commit test | Producer DB state durable after service tx | Real transaction and post-commit DB read |
+| Consumer test | Listener persists valid idempotent state | Partitioned consumer module + DB/registry/queue |
+| Rollback test | Zero consumer side effects on rolled-back tx | Explicit rollback and out-of-tx DB read |
+| Retry/restart test | Incomplete publications replay cleanly | Real persistence infrastructure, isolated lifecycle |
 
-Một test rollback mặc định **không** thay thế test listener sau commit; và test listener sau commit cũng **không** tự chứng minh dữ liệu của mọi module được dọn sạch giữa các test.
+A default-rollback test **never** replaces post-commit listener tests; and a post-commit listener test **never** automatically proves all modules' data is cleaned between tests.
 
-## 17. Module boundary vẫn phải được kiểm chứng độc lập
+## 17. Module Boundaries Still Need Independent Verification
 
-Database isolation kiểm soát **state**, không tự bảo vệ cấu trúc phụ thuộc Java giữa application modules. Dù mỗi module test có container riêng, `ordering` vẫn có thể đang import `inventory.internal.StockRepository` — đó là vi phạm kiến trúc.
+Database isolation governs **state**, not Java dependency structure between application modules. Even if each module test uses its own container, `ordering` could still be importing `inventory.internal.StockRepository`—an architectural violation.
 
-Khai báo Inventory API:
+Declaring Inventory's API:
 
 ```java
 // inventory/reservations/package-info.java
@@ -1075,7 +1075,7 @@ Khai báo Inventory API:
 package com.example.shop.inventory.reservations;
 ```
 
-Cho phép Ordering dùng đúng interface:
+Allowing Ordering to use that interface:
 
 ```java
 // ordering/package-info.java
@@ -1085,7 +1085,7 @@ Cho phép Ordering dùng đúng interface:
 package com.example.shop.ordering;
 ```
 
-Event công khai:
+Public events:
 
 ```java
 // inventory/events/package-info.java
@@ -1093,7 +1093,7 @@ Event công khai:
 package com.example.shop.inventory.events;
 ```
 
-Và Fulfillment chỉ phụ thuộc event API:
+And Fulfillment depending only on the event API:
 
 ```java
 // fulfillment/package-info.java
@@ -1103,7 +1103,7 @@ Và Fulfillment chỉ phụ thuộc event API:
 package com.example.shop.fulfillment;
 ```
 
-Bài test cấu trúc:
+Structural test:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -1121,11 +1121,11 @@ class ModularityTests {
 }
 ```
 
-`ApplicationModules.verify()` giúp phát hiện chu trình, tham chiếu package nội bộ của closed module và phụ thuộc vượt `allowedDependencies` đã khai báo. Nhưng công cụ **không tự kiểm tra SQL string**, `JdbcTemplate` cross-module, transaction isolation hoặc quyền truy cập table.
+`ApplicationModules.verify()` catches cycles, references to closed-module internals, and dependencies exceeding `allowedDependencies`. Yet it **does not inspect SQL strings**, cross-module `JdbcTemplate` writes, transaction isolation, or table privileges.
 
-### 17.1. Hạn chế của việc chỉ tách schema cho test
+### 17.1. Limitations of Isolating Schemas Only in Tests
 
-Nếu Ordering production chạy SQL:
+If production Ordering runs SQL:
 
 ```java
 jdbc.update(
@@ -1134,37 +1134,37 @@ jdbc.update(
 );
 ```
 
-Code vẫn là sai ownership dù test Ordering và Inventory có hai schema riêng trong CI. Khi chạy production chung DB, Ordering vẫn bypass business invariant của Inventory. Hãy chuyển thao tác về `InventoryReservations` và bổ sung review SQL, quyền database hoặc architecture rules khác nếu cần.
+Ownership is still violated even if Ordering and Inventory tests use separate schemas in CI. In production sharing one DB, Ordering bypasses Inventory's business invariants. Move the mutation into `InventoryReservations` and add SQL reviews, database privileges, or extra architectural rules.
 
-**Ranh giới code/nghiệp vụ và ranh giới dữ liệu kiểm thử là hai trục độc lập.** Chúng cần được xác minh cùng nhau.
+**Code/domain boundaries and test-data boundaries are two independent axes.** Verify both together.
 
-## 18. CI: parallelism có thể xuất hiện ngoài JUnit
+## 18. CI: Parallelism Can Happen Outside JUnit
 
-Ngay cả khi `junit.jupiter.execution.parallel.enabled=false`, CI vẫn có thể chạy song song qua:
+Even with `junit.jupiter.execution.parallel.enabled=false`, CI introduces concurrency through:
 
 - Maven test forks.
 - Gradle test worker processes.
-- Nhiều build modules/tasks chạy cùng lúc.
-- Ma trận JDK/OS/database version.
-- CI shards phân chia test classes.
-- Hai PR/job khởi động đồng thời nhưng trỏ cùng external DB.
-- Retry của một job cũ vẫn còn side effect khi job mới bắt đầu.
+- Multiple build modules/tasks running concurrently.
+- JDK/OS/database version matrices.
+- CI shards splitting test classes.
+- Two concurrent PRs/jobs pointing at one shared external DB.
+- Retries of an old job still emitting side effects as a new job starts.
 
-### 18.1. Maven Surefire và Gradle
+### 18.1. Maven Surefire and Gradle
 
-Trong Maven, cấu hình Surefire/Failsafe như `forkCount` có thể tạo nhiều process; cơ chế parallel execution của JUnit bên trong từng fork là một lớp khác. Với Gradle, `maxParallelForks` điều khiển số JVM worker cho task test; không tự thay đổi việc JUnit trong mỗi worker chạy concurrent methods.
+In Maven, Surefire/Failsafe `forkCount` spawns multiple processes; JUnit's parallel execution inside each fork is a separate layer. In Gradle, `maxParallelForks` controls worker JVMs per test task without disabling JUnit concurrent methods inside each worker.
 
-Do đó:
+Thus:
 
 ```text
 total concurrency ≈ CI jobs × forks/workers × test threads
 ```
 
-Đây là **mô hình xấp xỉ để lập kế hoạch tài nguyên**, không phải công thức chính xác cho lịch thực thi; một số tầng không chạy đồng thời hết và còn giới hạn CPU, connection pool, test scheduling.
+This is an **approximate resource-planning model**, not an exact scheduling formula; not all layers run at full saturation simultaneously, and CPU, connection pools, and scheduling constrain concurrency.
 
-### 18.2. Định danh môi trường theo run/shard
+### 18.2. Identifying Environments per Run/Shard
 
-Một chiến lược:
+A clean pattern:
 
 ```text
 run_id   = 8521
@@ -1173,43 +1173,43 @@ db_name  = shop_it_8521_03
 schema   = it_8521_03
 ```
 
-CI provisioning cấp DB/schema trước khi test context khởi động, truyền URL/credentials theo **job-local configuration**, sau đó teardown đúng tài nguyên thuộc job. Không lấy tên database bằng một biến môi trường mặc định chung cho mọi PR.
+CI provisions the DB/schema before test contexts boot, passes URL/credentials via **job-local configuration**, and tears down only that job's resources afterward. Never point every PR at one static shared database name via a global default variable.
 
-### 18.3. Không dùng production credentials
+### 18.3. Never Use Production Credentials
 
-Fixture thường chứa lệnh xóa/chèn rộng. Không trỏ chúng vào database production hay shared staging có dữ liệu thật. Dùng role/test account quyền tối thiểu và namespace được cấp riêng; teardown phải xác minh chính xác tài nguyên nó chuẩn bị xóa.
+Fixtures routinely run broad deletes and inserts. Never point them at production databases or shared staging environments with real data. Use least-privilege test accounts and dedicated namespaces; teardown scripts must verify the exact target before dropping anything.
 
-### 18.4. CI gate theo rủi ro
+### 18.4. Risk-Layered CI Gate
 
 ```text
 Pull request
   |
-  +-- Unit tests: chạy song song rộng, không chạm DB
+  +-- Unit tests: wide parallelism, no DB access
   |
   +-- Architecture tests: ApplicationModules.verify()
   |
-  +-- Repository/module tests: isolation bằng rollback hoặc namespace
+  +-- Repository/module tests: isolated via rollback or namespaces
   |
-  +-- PostgreSQL Testcontainers: migration + commit/rollback
+  +-- PostgreSQL Testcontainers: migrations + commits/rollbacks
   |
-  +-- Concurrency tests: nhiều worker trong scenario DB riêng
+  +-- Concurrency tests: multiple workers in dedicated scenario DBs
   |
-  +-- Event/integration tests: DB + publication registry + listener
+  +-- Event/integration tests: DB + publication registry + listeners
   |
-  +-- Parallelism verification: chạy suite với config CI thực tế
+  +-- Parallelism verification: run suite under real CI concurrency settings
   |
-  +-- Tất cả gate bắt buộc đạt → đủ điều kiện xem xét merge
+  +-- All required gates pass → eligible for merge review
 ```
 
-Một test đơn lẻ xanh **không** chứng minh cả suite song song an toàn. Nên có một job kiểm chứng tập các test có khả năng va chạm dưới cấu hình parallelism thực tế, đồng thời giữ khả năng chạy tuần tự để debug khi cần.
+A single test passing alone **never** proves the full parallel suite is safe. Maintain a job validating colliding suites under realistic CI parallelism while keeping sequential execution available for debugging.
 
-## 19. Cách chẩn đoán test flakey do database sharing
+## 19. Diagnosing Flaky Tests Caused by Database Sharing
 
-Một test đôi khi đỏ nhưng chạy lại xanh không nên được chữa bằng **retry vô hạn**. Trước khi điều chỉnh code, cần thu thập bằng chứng về **đúng database, đúng schema, transaction và lịch thực thi**.
+A test that fails intermittently and passes on rerun should never be “fixed” with **infinite retries**. Gather concrete evidence about **database identity, schema, transactions, and execution schedule** before touching code.
 
-### 19.1. Thông tin đáng log trong môi trường test
+### 19.1. Useful Facts to Log in Test Environments
 
-Với PostgreSQL, một test có thể đọc:
+With PostgreSQL, a test can inspect:
 
 ```sql
 SELECT
@@ -1220,137 +1220,137 @@ SELECT
 SHOW search_path;
 ```
 
-Lưu vào log test khi debug:
+Capture in debug logs:
 
-- Tên test method/class và CI run/shard.
-- JDBC URL **đã loại bỏ credentials/secrets**, database/schema thực.
-- Thread name và các ID nghiệp vụ được test sử dụng.
-- Thời điểm bắt đầu/kết thúc transaction theo log ở test scope.
-- Số liệu hàng theo **namespace của scenario**, không log toàn bộ dữ liệu nhạy cảm.
-- Listener/task nào còn đang xử lý khi test chuẩn bị cleanup.
+- Test class/method name and CI run/shard.
+- JDBC URL **scrubbed of credentials/secrets**, actual DB/schema.
+- Thread name and business IDs used by the test.
+- Transaction start/end timestamps at test scope.
+- Row counts scoped by **scenario namespace**, avoiding logging sensitive payloads.
+- Any listeners/tasks still running when the test prepares cleanup.
 
-`pg_backend_pid()` chỉ cho biết connection backend tại thời điểm truy vấn; hai câu SQL của cùng test có thể dùng connection khác khi pool cấp phát lại. Không dùng PID đơn lẻ làm cơ chế định danh test.
+`pg_backend_pid()` identifies only the backend connection at query time; two queries in the same test may receive different pooled connections. Never use PID alone as a test identifier.
 
-### 19.2. Kiểm tra có ghi sai schema không
+### 19.2. Checking for Wrong-Schema Writes
 
-Ví dụ một test được cấp schema `it_8521_03` nhưng vẫn thấy `current_schema() = public`. Điều đó cho thấy cần kiểm tra:
+Suppose a test assigned schema `it_8521_03` still observes `current_schema() = public`. Check:
 
-1. `spring.datasource.url` và `currentSchema`.
-2. Flyway `schemas/defaultSchema` và location.
-3. Hibernate `default_schema`, `@Table(schema=...)` cố định.
-4. Những native SQL có tiền tố `public.`.
-5. Connection pool có dùng `SET search_path` tùy thời điểm không được reset hay không.
+1. `spring.datasource.url` and `currentSchema`.
+2. Flyway `schemas/defaultSchema` and locations.
+3. Hibernate `default_schema` or hardcoded `@Table(schema=...)`.
+4. Native SQL statements prefixed with `public.`.
+5. Connection pool `SET search_path` statements not reset between pooled borrows.
 
-**Cảnh giác:** Nếu một test thay đổi `search_path` trên connection được pool tái sử dụng mà không khôi phục đúng trạng thái, test khác có thể sử dụng nhầm schema. Ưu tiên cấu hình schema **ổn định cho cả datasource/context** hơn là thay đổi schema tùy ý theo từng test method trên cùng pool.
+**Watch out:** If a test changes `search_path` on a pooled connection without restoring it, the next test inherits the wrong schema. Prefer **datasource/context-wide schema configuration** over mutating schemas per test method on a shared pool.
 
-### 19.3. Kiểm tra transaction visibility
+### 19.3. Checking Transaction Visibility
 
-Nếu thread B “không nhìn thấy” fixture do test A tạo:
+If thread B “cannot see” fixtures created by test A:
 
-- Fixture của A đã commit chưa?
-- Test A có `@Transactional` mặc định rollback không?
-- Seed `@Sql` có đang tham gia test-managed transaction không?
-- Thread B có dùng connection và transaction độc lập không?
-- Nếu dùng `REQUIRES_NEW`, transaction mới có đang chờ lock hoặc thiếu visibility?
-- Query có vô tình lọc sai namespace/tenant không?
+- Did A's fixture actually commit?
+- Does Test A carry default-rollback `@Transactional`?
+- Did `@Sql` join the test-managed transaction?
+- Does thread B use an independent connection and transaction?
+- Under `REQUIRES_NEW`, is the new transaction blocked on locks or lacking visibility?
+- Is a query filtering by the wrong namespace/tenant?
 
-Một bản ghi **không nhìn thấy** không nhất thiết là không tồn tại; nó có thể chưa commit, thuộc schema khác hoặc bị filter.
+An **invisible** record is not necessarily missing; it may be uncommitted, in another schema, or filtered out.
 
-### 19.4. Kiểm tra collision và cleanup race
+### 19.4. Checking Collisions and Cleanup Races
 
-| Triệu chứng | Tình huống nghi ngờ | Bằng chứng nên thu thập |
+| Symptom | Suspected issue | Evidence to collect |
 | --- | --- | --- |
-| `duplicate key (sku)` | Hai fixture dùng cùng SKU | Key, runId, test class, SQL seed |
-| `row not found` sau khi vừa seed | Test khác `DELETE/TRUNCATE` | Thời điểm cleanup, schema, table |
-| `could not serialize access` | Transaction concurrent với isolation phù hợp | Transaction boundaries và chính sách retry |
-| `deadlock detected` | Lock order xung đột giữa nhiều worker | SQL/lock order, số connection |
-| `relation does not exist` | Flyway chưa migrate hoặc schema sai | `search_path`, history, container lifecycle |
-| Listener xử lý “event lạ” | Publication còn từ test trước | Event ID, registry state, startup resubmission |
-| Context dùng URL container đã stop | Cache/lifecycle không khớp | Context key, container lifetime, datasource |
-| Test xanh tuần tự, đỏ khi 2 forks | JUnit lock không vượt process | Config Surefire/Gradle, URL của mỗi fork |
+| `duplicate key (sku)` | Two fixtures share a SKU | Key, runId, test class, seed SQL |
+| `row not found` right after seeding | Another test ran `DELETE/TRUNCATE` | Cleanup timestamps, schema, table |
+| `could not serialize access` | Concurrent transactions under strict isolation | Transaction boundaries and retry policy |
+| `deadlock detected` | Conflicting lock acquisition order across workers | SQL/lock order, connection counts |
+| `relation does not exist` | Flyway skipped or wrong schema | `search_path`, history, container lifecycle |
+| Listener handles “foreign event” | Leftover publication from earlier test | Event ID, registry state, startup resubmission |
+| Context uses stopped container URL | Cache/lifecycle mismatch | Context key, container lifetime, datasource |
+| Passes sequentially, fails across 2 forks | JUnit locks do not cross processes | Surefire/Gradle config, per-fork URLs |
 
-**Nguyên tắc debug:** Giữ nguyên dữ liệu lỗi và log cần thiết trong một test environment có thể tái hiện trước khi tự động dọn toàn bộ, nhưng không bao giờ đụng đến dữ liệu ngoài phạm vi test được cấp.
+**Debugging discipline:** Preserve failing rows and logs in a reproducible test environment before wiping state—yet never touch data outside your allocated test scope.
 
-## 20. Test dữ liệu khác test tính đúng đắn đồng thời
+## 20. Data Isolation Tests Differ from Concurrency Correctness Tests
 
-Không nên sửa một concurrency test đỏ bằng cách cho **mỗi worker một schema**: như vậy hai worker không còn tranh cùng một đơn vị tồn kho và test sẽ đánh mất mục tiêu.
+Never “fix” a failing concurrency test by giving **each worker its own schema**: the workers would no longer contend on the same stock unit and the test would lose its entire purpose.
 
-### 20.1. Hai trục độc lập
+### 20.1. Two Independent Axes
 
 ```text
-Trục A — giữa các scenarios:
-  Scenario 1       Scenario 2
-  DB/schema riêng  DB/schema riêng
-       |                 |
-       v                 v
+Axis A — between scenarios:
+  Scenario 1        Scenario 2
+  Separate DB/schema Separate DB/schema
+       |                  |
+       v                  v
 
-Trục B — bên trong Scenario 1:
+Axis B — inside Scenario 1:
   Worker A ----+
-               +----> cùng SKU, cùng Inventory DB
+               +----> same SKU, same Inventory DB
   Worker B ----+
 ```
 
-Cần **cô lập giữa scenarios** và **chia sẻ có chủ đích bên trong một scenario kiểm thử cạnh tranh**.
+You need **isolation between scenarios** and **deliberate sharing inside a contention scenario**.
 
-### 20.2. Kỳ vọng và loại kết quả
+### 20.2. Expected Outcomes and Diagnoses
 
-Giả sử hai worker cùng giữ `1` đơn vị còn lại:
+Suppose two workers try to reserve the last `1` unit:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| Một thành công, một `InsufficientStock`, tồn `0` | Đúng với contract từ chối ngay |
-| Hai thành công, tồn `-1` hoặc hai reservation trái invariant | Lỗi concurrency/invariant |
-| Hai thành công, tồn `0`, hai reservation | Vẫn có thể là lỗi; số reservation vượt lượng tồn |
-| Cả hai lỗi “không có SKU” | Có thể do fixture chưa commit/sai schema, chưa chứng minh locking |
-| Một lỗi DB timeout thay vì domain error | Cần xem policy retry/deadlock/timeout |
-| Test pass trong 1 lượt | Tín hiệu tốt nhưng chưa chứng minh mọi interleaving |
+| One succeeds, one throws `InsufficientStock`, stock `0` | Matches fail-fast contract |
+| Both succeed, stock `-1`, or two conflicting reservations | Concurrency/invariant bug |
+| Both succeed, stock `0`, two reservations | Still a bug; reservations exceed available stock |
+| Both fail with “SKU not found” | Uncommitted fixture or wrong schema; locking untested |
+| One hits DB timeout instead of domain error | Review retry/deadlock/timeout policy |
+| Test passes on 1 run | Positive signal, does not prove all interleavings |
 
-Đừng chỉ assert `available >= 0`: một implementation sai có thể trả thành công cho cả hai request nhưng lưu tồn `0` do lost update. Phải assert **số request được chấp nhận, số reservation và state cuối** cùng nhau.
+Never assert `available >= 0` alone: buggy code can tell both callers they succeeded while leaving `0` via lost update. Assert **accepted count, reservation count, and final DB state** together.
 
-### 20.3. Độ tin cậy của concurrency test
+### 20.3. Improving Concurrency Test Confidence
 
-- Dùng database production-type cho locking/isolation.
-- Đảm bảo fixture đã commit và có cùng business key.
-- Đảm bảo mọi worker thực sự chạy qua Spring bean/proxy production.
-- Dùng barrier/latch, timeout hữu hạn, không dựa vào sleep.
-- Ghi nhận cả kết quả accepted/rejected và exception không mong đợi.
-- Chờ mọi worker xong trước khi cleanup.
-- Có thể lặp nhiều lần trong môi trường cô lập để tăng xác suất bắt race.
-- Kết hợp invariant ở database và atomic SQL update/optimistic/pessimistic lock phù hợp.
+- Use a production-type engine for locking/isolation.
+- Commit fixtures with shared business keys beforehand.
+- Ensure every worker invokes production Spring beans/proxies.
+- Synchronize via barriers/latches and finite timeouts—never sleep.
+- Record accepted/rejected counts and unexpected exceptions.
+- Wait for all workers before cleanup.
+- Repeat controlled runs in isolation to raise race-detection odds.
+- Pair database invariants with atomic SQL updates or appropriate optimistic/pessimistic locks.
 
-## 21. Bài thực hành: Booking–SeatAllocation–Payment
+## 21. Hands-On Exercise: Booking–SeatAllocation–Payment
 
-Ứng dụng đặt vé có ba application modules:
+A ticketing app has three application modules:
 
-- `seatallocation`: sở hữu bảng `seat`, `seat_hold`, bảo vệ **không có hai phiếu giữ hiệu lực trên cùng ghế/suất diễn**.
-- `booking`: đặt vé qua API `SeatHolds.hold(...)`, không inject `SeatHoldRepository`.
-- `payment`: nghe `BookingPlaced`, ghi `payment_request` và phải idempotent theo `bookingId`.
+- `seatallocation`: owns `seat` and `seat_hold` tables, enforcing **no two active holds for the same seat/show**.
+- `booking`: books via `SeatHolds.hold(...)` without injecting `SeatHoldRepository`.
+- `payment`: listens to `BookingPlaced`, writes `payment_request`, and must be idempotent by `bookingId`.
 
-Nhóm CI chạy **4 shards**, mỗi shard có **2 JVM forks**, mỗi JVM có JUnit concurrent test classes. Hiện mọi shard trỏ cùng PostgreSQL database `tickets_test`, các fixture dùng chung `show_id` và `seat_id='A-01'`, mỗi `@AfterEach` chạy `DELETE FROM seat_hold`.
+CI runs **4 shards**, each with **2 JVM forks**, each running JUnit test classes concurrently. Currently all shards point to one PostgreSQL database `tickets_test`, fixtures share `show_id` and `seat_id='A-01'`, and every `@AfterEach` executes `DELETE FROM seat_hold`.
 
-### 21.1. Phân tích nguyên nhân
+### 21.1. Root-Cause Analysis
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao `@ResourceLock("seat-db")` không ngăn shard khác xóa `seat_hold`?
-2. Vì sao `@Transactional` trên test có thể không dọn payment request mà listener đã commit?
-3. Vì sao `DELETE FROM seat_hold` trong `@AfterEach` có thể gây lỗi ngay cả khi mọi test có teardown?
-4. Vì sao `@ApplicationModuleTest(STANDALONE)` không đảm bảo database chỉ chứa bảng Seating?
-5. Trong một concurrency test trên ghế A-01, nên phân vùng **giữa worker** hay **giữa scenario**?
+1. Why does `@ResourceLock("seat-db")` fail to stop another shard from deleting `seat_hold`?
+2. Why might test-level `@Transactional` fail to clean up payment requests committed by a listener?
+3. Why does `DELETE FROM seat_hold` in `@AfterEach` still break parallel tests even when every test has teardown?
+4. Why does `@ApplicationModuleTest(STANDALONE)` not guarantee the database contains only Seating tables?
+5. In a concurrency test on seat `A-01`, should you partition **between workers** or **between scenarios**?
 
-### 21.2. Thiết kế lại isolation
+### 21.2. Redesigning Isolation
 
-Một phương án:
+One clean layout:
 
 ```text
 CI job / run 8521
   |
   +-- shard 01: database tickets_it_8521_01
-  |              ├── suite Seating
-  |              └── suite Booking
+  |              ├── Seating suite
+  |              └── Booking suite
   |
   +-- shard 02: database tickets_it_8521_02
-  |              ├── suite Payment
+  |              ├── Payment suite
   |              └── event integration
   |
   +-- shard 03: database tickets_it_8521_03
@@ -1360,41 +1360,41 @@ CI job / run 8521
                  └── migration/version tests
 ```
 
-Nếu trong cùng shard có hai forks dùng cùng database, vẫn phải tiếp tục tách schema/namespace **theo fork**, hoặc bảo đảm các nhóm nguy cơ chạy tuần tự trong một process được phân quyền. Bảng trên minh họa tầng job/shard, **chưa tự giải quyết fork-level isolation**.
+If two forks inside the same shard share a database, further isolate schemas/namespaces **per fork**, or serialize conflicting groups inside one process. The diagram above addresses the job/shard layer and **does not automatically solve fork-level isolation**.
 
-### 21.3. Viết test cho hai loại song song
+### 21.3. Writing Tests for Both Kinds of Concurrency
 
 **Parallel independence:**
 
-- Tạo hai fixture ghế với `showId`/namespace khác nhau.
-- Chạy test giữ ghế của hai scenario cùng lúc.
-- Chứng minh kết quả của từng scenario chỉ phụ thuộc input của chính nó.
-- Cleanup theo scenario key, không `DELETE` toàn bảng.
+- Create two seat fixtures with distinct `showId`/namespaces.
+- Run seat-hold tests for both scenarios concurrently.
+- Prove each scenario's outcome depends strictly on its own inputs.
+- Clean up by scenario key—no whole-table `DELETE`.
 
 **Concurrency correctness:**
 
-- Tạo một suất diễn và một ghế A-01 với trạng thái khả dụng.
-- Commit fixture trước khi hai worker bắt đầu.
-- Hai worker gọi API `SeatHolds.hold(...)` cùng ghế.
-- Assert một phiếu giữ hợp lệ và số lời gọi thành công đúng contract.
-- Chờ hoàn tất transaction, consumer và cleanup theo scenario.
+- Create one show and one available seat `A-01`.
+- Commit the fixture before both workers start.
+- Have two workers call `SeatHolds.hold(...)` for the same seat.
+- Assert one valid hold and contract-compliant success count.
+- Await transaction and consumer completion, then clean up by scenario.
 
-Hai bài có mục tiêu **khác nhau** và nên cùng xuất hiện trong test suite.
+Both tests target **different** guarantees and belong in the suite together.
 
-### 21.4. Sự kiện và consumer
+### 21.4. Events and Consumers
 
-Khi Booking phát `BookingPlaced`:
+When Booking emits `BookingPlaced`:
 
-1. Schema của Payment đã được migrate trước listener xử lý.
-2. Payment listener chỉ tham chiếu event type công khai, không dùng `BookingRepository` nội bộ.
-3. `payment_request.booking_id` được bảo vệ unique/idempotent.
-4. Test chờ listener hoàn thành với timeout.
-5. Publication registry hoặc broker test được cô lập theo job/scenario.
-6. Test cleanup sau khi producer/consumer hoàn tất, tránh event từ test cũ chạy sang test mới.
+1. Payment's schema is migrated before listeners run.
+2. Payment listeners reference only public event types, never internal `BookingRepository`.
+3. `payment_request.booking_id` is protected by uniqueness/idempotency.
+4. Tests await listener completion with timeouts.
+5. Publication registries or test brokers are isolated per job/scenario.
+6. Cleanup runs only after producer/consumer finish so old events never bleed into the next test.
 
-### 21.5. Kiểm chứng architecture
+### 21.5. Architectural Verification
 
-Với:
+With:
 
 ```java
 // seatallocation/holds/package-info.java
@@ -1410,74 +1410,74 @@ package com.example.tickets.seatallocation.holds;
 package com.example.tickets.booking;
 ```
 
-Thêm một bài `ApplicationModules.of(TicketsApplication.class).verify()`. Sau đó cố tạo một field tham chiếu `seatallocation.internal.SeatHoldRepository` trong Booking để thấy vi phạm, rồi sửa bằng API `SeatHolds`.
+Add `ApplicationModules.of(TicketsApplication.class).verify()`. Then deliberately add a field referencing `seatallocation.internal.SeatHoldRepository` inside Booking to watch verification fail, and fix it using `SeatHolds`.
 
-**Bài nâng cao:** Chọn schema-per-shard trên một PostgreSQL instance; giải thích cách đảm bảo Flyway history, Hibernate mapping, JDBC `search_path` và Event Publication Registry đều ở đúng schema. Nêu ít nhất ba tình huống mà schema riêng chưa đủ isolation và phải dùng container/resource riêng.
+**Advanced task:** Design schema-per-shard on one PostgreSQL instance; explain how Flyway history, Hibernate mappings, JDBC `search_path`, and the Event Publication Registry all stay inside the right schema. Name at least three cases where separate schemas are still insufficient and dedicated containers/resources are required.
 
-## 22. Ma trận kiểm tra trước khi bật parallelism
+## 22. Verification Matrix Before Enabling Parallelism
 
-| Kiểm tra | Câu hỏi nghiệm thu | Nếu chưa đạt |
+| Check | Acceptance question | If failing |
 | --- | --- | --- |
-| Database identity | Mỗi job/fork đang dùng database/schema nào? | Cấp namespace/DB rõ ràng |
-| Fixture ownership | Có test nào tạo cùng PK/unique key không? | Sinh key theo scenario |
-| Reset strategy | `DELETE/TRUNCATE` có thể xóa dữ liệu test khác không? | Cô lập hoặc chạy tuần tự |
-| Transaction visibility | Worker cần thấy fixture đã commit chưa? | Seed commit độc lập |
-| Commit behavior | Test đang assert production commit hay state chưa commit? | Tách test không bọc transaction |
-| Async completion | Listener có thể còn chạy khi cleanup không? | Chờ điều kiện, timeout |
-| Event registry | Có publication cũ bị replay qua test khác không? | Registry/schema/ID riêng |
-| Schema migration | Flyway history có độc lập theo scope không? | Database/schema mới |
-| Spring context cache | Context có thể giữ datasource/container đã stop không? | Đồng bộ lifecycle |
-| JUnit lock | Mọi test chia sẻ state có dùng cùng lock không? | Khóa đúng hoặc tách DB |
-| Fork/CI sharding | Có process/job ngoài JUnit dùng cùng DB không? | Isolation theo run/shard |
-| Module boundary | Có import internal/cycle/allowedDependencies sai không? | Chạy `ApplicationModules.verify()` |
-| SQL ownership | Có module viết bảng của module khác qua JDBC string không? | Review SQL, DB permission |
-| Idempotency | Event/retry có thể tạo hai side effect không? | Constraint + consumer test |
-| Engine fidelity | H2 có thay thế PostgreSQL cho test lock không? | Testcontainers production-type |
-| Cleanup safety | Teardown có đụng database ngoài test scope không? | Chặn và kiểm tra đích |
+| Database identity | Which DB/schema does each job/fork use? | Allocate explicit namespaces/DBs |
+| Fixture ownership | Do any two tests share PK/unique keys? | Generate per-scenario keys |
+| Reset strategy | Can `DELETE/TRUNCATE` wipe another test's rows? | Isolate or run sequentially |
+| Transaction visibility | Must workers see committed fixtures? | Seed via isolated committed tx |
+| Commit behavior | Is the test asserting production commits or uncommitted state? | Separate non-transactional tests |
+| Async completion | Could listeners still run during cleanup? | Await conditions with timeouts |
+| Event registry | Can old publications replay into another test? | Separate registry/schema/IDs |
+| Schema migrations | Is Flyway history independent per scope? | Fresh DB/schema |
+| Spring context cache | Could a context hold a stopped container/datasource? | Align lifecycles |
+| JUnit locks | Do all tests sharing state use the exact same lock? | Fix lock names or split DBs |
+| Fork/CI sharding | Do processes/jobs outside JUnit share the DB? | Isolate per run/shard |
+| Module boundaries | Any internal imports, cycles, or disallowed dependencies? | Run `ApplicationModules.verify()` |
+| SQL ownership | Does any module write another's tables via JDBC strings? | Review SQL, DB privileges |
+| Idempotency | Can retries/duplicate events double side effects? | Constraints + consumer tests |
+| Engine fidelity | Is H2 substituting for PostgreSQL on locking tests? | Production-type Testcontainers |
+| Cleanup safety | Could teardown touch databases outside test scope? | Guard and verify targets |
 
-## 23. Checklist triển khai thực tế
+## 23. Practical Implementation Checklist
 
-- [ ] Phân biệt parallel **test execution** và concurrency **bên trong một business scenario**.
-- [ ] Biết số tầng thực thi: JUnit methods/classes, JVM forks, CI jobs và async workers.
-- [ ] Mỗi test có dữ liệu đầu vào và khóa định danh riêng hoặc sở hữu database/schema riêng.
-- [ ] Không dùng `DELETE`/`TRUNCATE` toàn bảng trên schema mà test khác có thể dùng đồng thời.
-- [ ] Cleanup xóa bảng con trước bảng cha và chỉ xóa các hàng thuộc scenario khi chia sẻ DB.
-- [ ] Hiểu rollback chỉ áp cho dữ liệu cùng transaction; không bao phủ `REQUIRES_NEW`, async hoặc broker.
-- [ ] Test commit/rollback thật không bị `@Transactional` ở cấp test che khuất.
-- [ ] Concurrency fixture đã commit và được cả worker nhìn thấy trước khi bắt đầu.
-- [ ] Mỗi worker concurrency đi qua Spring bean/proxy, transaction và connection phù hợp.
-- [ ] Kết quả concurrency assert cả số thành công, lỗi từ chối và state database.
-- [ ] `@ResourceLock` được dùng nhất quán trong cùng JUnit engine; không trông chờ nó khóa fork/job khác.
-- [ ] `@Execution(SAME_THREAD)` không bị hiểu nhầm là cô lập mọi class/process.
-- [ ] Testcontainers lifecycle tương thích với Spring context cache; không tham chiếu container đã stop.
-- [ ] Nếu chia sẻ PostgreSQL instance, datasource/Flyway/JPA/native SQL đều trỏ đúng schema.
-- [ ] Migration/version test dùng schema/database mới và history độc lập.
-- [ ] Event listener, scheduler, registry và external resources không để side effect sang scenario khác.
-- [ ] Async test chờ hoàn tất theo điều kiện với timeout thay vì sleep cố định.
-- [ ] ID nghiệp vụ và event ID được đối chiếu theo scenario, không chỉ `count(*)` toàn bảng.
-- [ ] CI shards/forks/jobs không vô tình sử dụng chung database test.
-- [ ] CI test không được dùng production credentials/database và teardown chỉ xóa tài nguyên được cấp.
-- [ ] Database engine production-type được dùng cho test locking/isolation rủi ro cao.
-- [ ] `@ApplicationModuleTest` được cấu hình bootstrap mode đúng mục tiêu, không nhầm với DB isolation.
-- [ ] `ApplicationModules.verify()` chạy trong CI để chặn import internal, vòng phụ thuộc và allowedDependencies sai.
-- [ ] Review SQL/JPA association xuyên module vì kiểm tra Java dependency không phát hiện mọi đường dữ liệu.
-- [ ] Suite được thử nghiệm cả khi chạy tuần tự để debug và khi chạy song song theo cấu hình CI thật.
-- [ ] Chỉ bật mức parallelism có thể quan sát và kiểm soát; lỗi race phải làm quality gate thất bại.
+- [ ] Distinguish parallel **test execution** from concurrency **inside one business scenario**.
+- [ ] Account for every execution layer: JUnit methods/classes, JVM forks, CI jobs, and async workers.
+- [ ] Give every test unique inputs/keys or its own dedicated database/schema.
+- [ ] Never run whole-table `DELETE`/`TRUNCATE` on schemas shared with concurrent tests.
+- [ ] Delete child tables before parent tables and scope deletes to scenario keys on shared DBs.
+- [ ] Remember rollback cleans only same-transaction work; it misses `REQUIRES_NEW`, async, and brokers.
+- [ ] Keep real commit/rollback tests free of test-level `@Transactional` masking.
+- [ ] Commit concurrency fixtures so all workers see them before starting.
+- [ ] Ensure every concurrency worker runs through Spring proxies, transactions, and proper connections.
+- [ ] Assert concurrency acceptance counts, rejections, and final database state together.
+- [ ] Use `@ResourceLock` consistently within one JUnit engine without expecting cross-fork/job locks.
+- [ ] Never mistake `@Execution(SAME_THREAD)` for cross-class or cross-process isolation.
+- [ ] Align Testcontainers lifecycles with Spring context caching so no test hits stopped containers.
+- [ ] When sharing a PostgreSQL instance, ensure datasource, Flyway, JPA, and native SQL honor the assigned schema.
+- [ ] Run migration/version tests against fresh schemas/databases with independent history.
+- [ ] Keep event listeners, schedulers, registries, and external resources from leaking across scenarios.
+- [ ] Await async tests via explicit conditions and timeouts rather than fixed sleeps.
+- [ ] Scope assertions by scenario business/event IDs instead of unfiltered table-wide `count(*)`.
+- [ ] Prevent CI shards/forks/jobs from accidentally sharing one test database.
+- [ ] Never run CI tests with production credentials/databases; verify teardown targets before deleting.
+- [ ] Use production-type database engines for high-risk locking and isolation tests.
+- [ ] Configure `@ApplicationModuleTest` bootstrap modes for bean scope without confusing them with DB isolation.
+- [ ] Run `ApplicationModules.verify()` in CI to block internal imports, cycles, and disallowed dependencies.
+- [ ] Review cross-module SQL and JPA associations since Java dependency checks do not inspect raw SQL.
+- [ ] Validate suites both sequentially for debugging and in parallel under real CI settings.
+- [ ] Enable only observable, controllable parallelism; race failures must fail the quality gate.
 
-## 24. Tóm tắt
+## 24. Summary
 
 ```mermaid
 flowchart TD
-    A["Muốn chạy test song song?"] --> B{"Chỉ dùng dữ liệu<br/>trong cùng test transaction?"}
-    B -->|"Có, không side effect khác"| C["Rollback test + fixture riêng"]
-    B -->|"Không / có commit hoặc async"| D{"Cần nhiều worker<br/>cùng tranh một business key?"}
-    D -->|"Không"| E["Namespace/schema/database riêng theo scenario"]
-    D -->|"Có"| F["Một scenario DB cô lập<br/>nhiều transaction cạnh tranh trong scenario"]
-    C --> G["Kiểm tra scope JUnit/fork/CI"]
+    A["Want parallel test execution?"] --> B{"Only using data inside<br/>the same test transaction?"}
+    B -->|"Yes, no other side effects"| C["Test rollback + separate fixtures"]
+    B -->|"No / involves commits or async"| D{"Do multiple workers<br/>contend on one business key?"}
+    D -->|"No"| E["Per-scenario namespace/schema/database"]
+    D -->|"Yes"| F["Isolated scenario DB<br/>competing transactions inside scenario"]
+    C --> G["Check JUnit/fork/CI scopes"]
     E --> G
     F --> G
-    G --> H["Event state + context lifecycle + migration"]
-    H --> I["ApplicationModules.verify() + CI quality gate"]
+    G --> H["Event state + context lifecycle + migrations"]
+    H --> I["ApplicationModules.verify() + CI quality gates"]
 ```
 
-**Ghi nhớ:** **Cô lập giữa các phép thử, nhưng chia sẻ có chủ đích bên trong phép thử đồng thời.** Test-managed rollback, `@ResourceLock`, namespace, schema riêng và Testcontainers đều hữu ích khi đúng phạm vi, nhưng không cách nào tự giải quyết mọi tầng từ JUnit thread đến CI job và event consumer. Thiết kế isolation bắt đầu từ **ai sở hữu dữ liệu**, **transaction nào đã commit**, **test nào có thể cùng truy cập** và **khi nào cleanup an toàn**. Khi kết hợp những câu hỏi đó với `@ApplicationModuleTest`, database production-type, kiểm thử sự kiện và `ApplicationModules.verify()`, ta có một quality gate Spring Modulith vừa chạy song song đáng tin vừa thực sự ngăn hồi quy nghiệp vụ và phụ thuộc sai giữa các module.
+**Takeaway:** **Isolate across tests, yet share intentionally inside concurrency tests.** Test-managed rollbacks, `@ResourceLock`, namespaces, dedicated schemas, and Testcontainers each solve specific problems within their scope, yet none automatically spans every layer from JUnit threads to CI jobs and event consumers. Designing isolation starts with **who owns the data**, **which transactions committed**, **which tests can overlap**, and **when cleanup is safe**. Combining those answers with `@ApplicationModuleTest`, production-type databases, event testing, and `ApplicationModules.verify()` yields a Spring Modulith quality gate that runs reliably in parallel while genuinely preventing regressions and invalid module dependencies.

@@ -1,35 +1,35 @@
-# Mô phỏng hai yêu cầu giữ chỗ cạnh tranh bằng LWT
+# Simulating Two Competing Seat-Hold Requests with LWT
 
-Trong hệ thống đặt vé, hai người dùng có thể cùng bấm **Giữ ghế A12** gần như đồng thời. Nếu ứng dụng chỉ đọc trạng thái ghế rồi ghi bằng `Repository.save(...)`, cả hai request có thể cùng thấy ghế trống và đều báo thành công. Bài thực hành này dùng **Lightweight Transaction (LWT)** của Apache Cassandra để mô phỏng đúng tình huống cạnh tranh và kiểm tra rằng **chỉ một yêu cầu giành được cùng một ghế**.
+In a ticketing system, two users can click **Hold seat A12** almost simultaneously. If the application merely reads the seat state and writes with `Repository.save(...)`, both requests might see the seat available and both report success. This practice uses Apache Cassandra's **Lightweight Transaction (LWT)** to simulate that exact race condition and verify that **only one request wins the same seat**.
 
-Bài thuộc chương **Bài thực hành** của `SPRING_DATA_CASSANDRA`. Ta sẽ dùng CQL, `CqlSession` do Spring Boot/Spring Data Cassandra quản lý, một bài test JUnit 5 với hai luồng đồng thời, và truy vấn kiểm chứng. Qua đó, người học luyện tập thiết kế partition key theo truy vấn, phân biệt consistency thông thường với *serial consistency*, xử lý kết quả `[applied]`, kiểm soát retry và quan sát chi phí LWT trong hệ dữ liệu phân tán.
+This exercise belongs to the **Practice** chapter of `SPRING_DATA_CASSANDRA`. We will use CQL, a `CqlSession` managed by Spring Boot/Spring Data Cassandra, a JUnit 5 test with two concurrent threads, and verification queries. Through this, learners practice query-driven partition key design, distinguishing regular consistency from *serial consistency*, handling `[applied]` results, controlling retries, and observing LWT costs in a distributed data store.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Sau khi làm bài, bạn cần chứng minh được các điều sau:
+After completing this exercise, you must be able to prove the following:
 
-1. Hai request **khác `request_id`** cùng giữ **một** cặp `(show_id, seat_id)` sẽ chỉ có **một** request nhận `[applied] = true`.
-2. Request còn lại nhận `[applied] = false`; không được trả kết quả "giữ chỗ thành công" cho cả hai.
-3. Bảng Cassandra cuối cùng chỉ có **một chủ sở hữu** của ghế, khớp `request_id` và `user_id` của request thắng.
-4. Lặp lại **cùng request** không tạo ra chủ sở hữu thứ hai; ứng dụng biết cách phân biệt *đã giữ chỗ trước đó bởi chính request này* với *ghế đã bị người khác giữ*.
-5. Có thể giải thích vì sao `SELECT` rồi `INSERT` thường, `ALLOW FILTERING`, `LOCAL_QUORUM` hay `Repository.save(...)` đơn lẻ **không thay thế** được điều kiện LWT.
+1. Given two requests with **different `request_id`s** attempting to hold **one** `(show_id, seat_id)` pair, only **one** request receives `[applied] = true`.
+2. The other request receives `[applied] = false`; "hold succeeded" must never be returned to both.
+3. The Cassandra table ultimately contains only **one owner** for the seat, matching the winning request's `request_id` and `user_id`.
+4. Retrying **the same request** does not create a second owner; the application knows how to distinguish *already held previously by this request* from *seat already held by someone else*.
+5. Can explain why `SELECT` followed by regular `INSERT`, `ALLOW FILTERING`, `LOCAL_QUORUM`, or `Repository.save(...)` alone **cannot replace** an LWT condition.
 
-**Phạm vi bài:** mỗi ghế được giữ bởi một bản ghi duy nhất; chưa triển khai thanh toán, đặt nhiều ghế nguyên tử hay tự động hết hạn. Phần nâng cao trình bày cách thêm TTL/thời hạn và những rủi ro phải giải quyết trước khi dùng trong production.
+**Exercise scope:** each seat is held by a single record; payment, atomic multi-seat reservations, and automatic expiration are not yet implemented. The advanced section explains adding TTL/expiration and the risks that must be addressed before production use.
 
-## 2. Vì sao cần LWT khi hai request cạnh tranh?
+## 2. Why Is LWT Needed When Two Requests Compete?
 
-Giả sử thực hiện bằng cách kiểm tra trước:
+Suppose you implement a check-then-write approach:
 
 ```text
-Request A: SELECT ghế A12 -> chưa có bản ghi
-Request B: SELECT ghế A12 -> chưa có bản ghi
-Request A: INSERT chủ sở hữu A -> thành công
-Request B: INSERT chủ sở hữu B -> thành công
+Request A: SELECT seat A12 -> no record yet
+Request B: SELECT seat A12 -> no record yet
+Request A: INSERT owner A -> succeeds
+Request B: INSERT owner B -> succeeds
 ```
 
-Ở Cassandra, `INSERT` thường có tính chất *upsert*: nếu khóa chính trùng nhau, giá trị có thể bị ghi đè theo cơ chế timestamp; hai ứng dụng vẫn có thể cùng tưởng mình đã giữ chỗ thành công. Thêm consistency level cao hơn cho hai thao tác riêng lẻ **không** tạo ra một kiểm tra-và-ghi nguyên tử.
+In Cassandra, a normal `INSERT` has *upsert* semantics: if the primary key matches, values can overwrite each other by timestamp; both callers can still think they succeeded in holding the seat. Raising consistency levels on two separate statements **does not** create an atomic check-and-write.
 
-LWT cung cấp thao tác **compare-and-set** (CAS) với điều kiện:
+LWT provides a conditional **compare-and-set** (CAS) operation:
 
 ```sql
 INSERT INTO practice_lwt.seat_holds_by_show_and_seat
@@ -38,60 +38,60 @@ VALUES (?, ?, ?, ?, ?)
 IF NOT EXISTS;
 ```
 
-Với **cùng primary key**, Cassandra điều phối truy vấn có điều kiện bằng giao thức đồng thuận Paxos. Trong tình huống chỉ có hai request cạnh tranh trên cùng ghế, nếu các request hoàn thành bình thường thì **một request được áp dụng**, request còn lại nhận kết quả điều kiện không thỏa. LWT thường đắt hơn ghi không điều kiện vì cần thêm bước trao đổi giữa các replica; chỉ nên dùng khi ngữ nghĩa cạnh tranh thực sự cần đến nó.
+For **the same primary key**, Cassandra coordinates conditional queries using the Paxos consensus protocol. When only two requests compete for the same seat and both complete normally, **one request is applied**, while the other receives a result indicating the condition was not met. LWT is generally more expensive than unconditional writes because it requires extra round-trips among replicas; use it only when contention semantics genuinely require it.
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
-    participant C as Cassandra (cùng khóa ghế)
+    participant C as Cassandra (same seat key)
     participant B as Request B
-    par Hai request cạnh tranh
+    par Two competing requests
         A->>C: INSERT ... IF NOT EXISTS (request A)
     and
         B->>C: INSERT ... IF NOT EXISTS (request B)
     end
-    Note over C: LWT quyết định một giá trị thắng
-    C-->>A: [applied] = true hoặc false
-    C-->>B: [applied] = false hoặc true
-    Note over A,B: Chính xác một true nếu không có lỗi/tác nhân khác
+    Note over C: LWT arbitrates one winning value
+    C-->>A: [applied] = true or false
+    C-->>B: [applied] = false or true
+    Note over A,B: Exactly one true barring errors/other actors
 ```
 
-**Không cố đoán A hay B sẽ thắng**. Lịch thực thi của thread, driver, mạng và coordinator không quyết định một thứ tự cố định mà test có thể dựa vào.
+**Do not try to predict whether A or B wins.** Thread scheduling, driver timing, network latency, and coordinator state do not enforce a fixed order that tests can rely on.
 
-## 3. Chuẩn bị môi trường thực hành
+## 3. Preparing the Practice Environment
 
-Môi trường gợi ý:
+Suggested environment:
 
-| Thành phần | Dùng để làm gì? |
+| Component | Purpose |
 | --- | --- |
-| Apache Cassandra 4.x/phiên bản tương thích | Thực thi CQL và LWT trên cơ sở dữ liệu thật. |
-| Java 17+, Spring Boot 3.x, Spring Data Cassandra | Tạo ứng dụng và nhận `CqlSession` được cấu hình sẵn. |
-| Cassandra Java Driver 4.x | Đặt consistency và đọc kết quả điều kiện. |
-| JUnit 5 | Chạy test mô phỏng hai request cạnh tranh. |
-| Docker/Testcontainers hoặc cluster test | Tạo môi trường Cassandra tách khỏi production. |
+| Apache Cassandra 4.x / compatible | Executes CQL and LWT on a real database. |
+| Java 17+, Spring Boot 3.x, Spring Data Cassandra | Builds the application and injects a configured `CqlSession`. |
+| Cassandra Java Driver 4.x | Sets consistency levels and reads conditional results. |
+| JUnit 5 | Runs tests simulating two competing requests. |
+| Docker / Testcontainers or test cluster | Runs Cassandra isolated from production. |
 
-Ví dụ nhanh với một Cassandra container dùng cho thực hành:
+Quick setup with a Cassandra container for practice:
 
 ```bash
 docker run --name cassandra-lwt-practice -p 9042:9042 -d cassandra:4.1
 
-# Sau khi node sẵn sàng nhận kết nối:
+# Once the node is ready for connections:
 docker exec -it cassandra-lwt-practice cqlsh
 ```
 
-Container có thể cần thời gian khởi động; nếu `cqlsh` chưa kết nối được, kiểm tra trạng thái/log thay vì lập tức quy lỗi cho câu CQL. Trên máy dùng Testcontainers, có thể để framework quản lý vòng đời container; quan trọng là **DDL phải chạy trước khi Spring tạo session gắn với keyspace chưa tồn tại**.
+The container can take some time to start; if `cqlsh` cannot connect yet, check container status/logs rather than blaming the CQL right away. On machines using Testcontainers, the framework can manage container lifecycle; importantly, **DDL must run before Spring creates a session bound to a non-existent keyspace**.
 
-Trước khi tạo keyspace, kiểm tra datacenter thực tế:
+Before creating the keyspace, check the actual datacenter name:
 
 ```sql
 SELECT data_center FROM system.local;
 ```
 
-Các ví dụ tiếp theo giả định tên datacenter là `datacenter1`. Nếu node của bạn trả tên khác, thay `datacenter1` **đồng nhất** trong `CREATE KEYSPACE`, cấu hình driver và môi trường test. Không dùng keyspace hoặc tài khoản production cho bài thực hành.
+Subsequent examples assume the datacenter name is `datacenter1`. If your node returns a different name, replace `datacenter1` **consistently** across `CREATE KEYSPACE`, driver configuration, and test setup. Never use production keyspaces or accounts for practice exercises.
 
-## 4. Tạo keyspace và bảng theo đúng khóa tranh chấp
+## 4. Creating the Keyspace and Table Around the Contention Key
 
-Chạy trong `cqlsh` bằng tài khoản có quyền tạo schema:
+Run in `cqlsh` using an account with schema creation privileges:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS practice_lwt
@@ -110,26 +110,26 @@ CREATE TABLE IF NOT EXISTS practice_lwt.seat_holds_by_show_and_seat (
 );
 ```
 
-Đây là **một partition cho mỗi ghế trong một suất chiếu**, với đúng một hàng được xác định bởi `(show_id, seat_id)`. Vì hai request cùng ghế có cùng khóa, chúng cạnh tranh trên cùng một điều kiện `IF NOT EXISTS`. Nếu chọn khóa sai, chẳng hạn thêm `request_id` vào primary key, mỗi request sẽ tạo **khóa khác nhau** và cả hai đều có thể thắng; LWT khi đó không bảo vệ tính duy nhất của ghế.
+This creates **one partition per seat per show**, with exactly one row identified by `(show_id, seat_id)`. Because two requests for the same seat share the exact same key, they contend on the same `IF NOT EXISTS` condition. Choosing the wrong key—such as adding `request_id` to the primary key—gives each request **a different key**, allowing both to succeed; LWT would then fail to protect seat uniqueness.
 
-| Cột | Vai trò | Quy tắc |
+| Column | Role | Rule |
 | --- | --- | --- |
-| `show_id` | Mã suất chiếu | Phần của partition key. |
-| `seat_id` | Mã ghế trong suất chiếu | Phần của partition key; phải chuẩn hóa (`A12` khác `a12`). |
-| `request_id` | Mã duy nhất và ổn định của yêu cầu giữ ghế | Dùng để đối soát khi timeout/retry. |
-| `user_id` | Người đưa ra yêu cầu | Thuộc tính của lần giữ thành công. |
-| `held_at` | Thời điểm ghi nhận giữ chỗ | Dùng hiển thị/kiểm tra; không tự tạo cơ chế hết hạn. |
+| `show_id` | Show identifier | Part of partition key. |
+| `seat_id` | Seat code within show | Part of partition key; must be canonicalized (`A12` differs from `a12`). |
+| `request_id` | Unique, stable ID for the hold intent | Used for reconciliation on timeout/retry. |
+| `user_id` | Requester identity | Attribute of the winning hold. |
+| `held_at` | Time hold was recorded | For display/inspection; does not auto-expire rows. |
 
-Khóa này phục vụ đúng đường truy cập *kiểm tra một ghế trong một suất chiếu*. Nếu cần liệt kê **toàn bộ ghế** của suất chiếu, ứng dụng có thể cần bảng đọc riêng hoặc thiết kế khác; không chọn một partition khổng lồ chỉ để dùng chung cho mọi truy vấn.
+This key serves the exact access path *check one seat in one show*. If you need to list **all seats** of a show, the application may require a separate read table or different design; never pick one huge partition just to share across every query.
 
-`IF NOT EXISTS` trong DDL giúp tránh lỗi nếu bảng đã tồn tại, nhưng **không kiểm tra** bảng cũ có đúng primary key hay không. Khi thực hành lần đầu, nên dùng một keyspace mới; nếu tái sử dụng, kiểm tra schema thật trước khi chạy test.
+`IF NOT EXISTS` in DDL avoids errors if the table already exists, but **does not verify** whether an existing table has the right primary key. When practicing for the first time, use a fresh keyspace; if reusing one, inspect the actual schema before running tests.
 
-## 5. Thử LWT thủ công trước khi viết Java
+## 5. Testing LWT Manually Before Writing Java
 
-Sử dụng một ghế mẫu và hai request khác nhau:
+Use a sample seat and two distinct requests:
 
 ```sql
--- Request A: giữ ghế A12 trong suất chiếu mẫu.
+-- Request A: hold seat A12 in the sample show.
 INSERT INTO practice_lwt.seat_holds_by_show_and_seat
     (show_id, seat_id, request_id, user_id, held_at)
 VALUES (
@@ -141,7 +141,7 @@ VALUES (
 )
 IF NOT EXISTS;
 
--- Request B: dùng cùng khóa ghế, nhưng chủ sở hữu khác.
+-- Request B: same seat key, different owner.
 INSERT INTO practice_lwt.seat_holds_by_show_and_seat
     (show_id, seat_id, request_id, user_id, held_at)
 VALUES (
@@ -154,7 +154,7 @@ VALUES (
 IF NOT EXISTS;
 ```
 
-Khi chạy **tuần tự** như ví dụ, A thường nhận:
+When run **sequentially** as shown, A normally receives:
 
 ```text
  [applied]
@@ -162,9 +162,9 @@ Khi chạy **tuần tự** như ví dụ, A thường nhận:
       True
 ```
 
-B nhận `[applied] = False` và có thể kèm thông tin hàng đã tồn tại. Đây là bước kiểm chứng cú pháp và khóa. Nó **chưa phải** bài kiểm thử cạnh tranh đồng thời; phần JUnit bên dưới sẽ cho hai request cùng chờ một tín hiệu bắt đầu.
+B receives `[applied] = False` along with the existing row details. This verifies syntax and key design. It is **not yet** a concurrency race test; the JUnit section below synchronizes two requests waiting on a start signal.
 
-Đọc dữ liệu cuối:
+Read final state:
 
 ```sql
 SELECT show_id, seat_id, request_id, user_id, held_at
@@ -173,11 +173,11 @@ WHERE show_id = 4ec9db10-1aa5-4b1d-aeba-9c9476eb54d5
   AND seat_id = 'A12';
 ```
 
-Truy vấn phải trả một hàng có `request_id` của A. Để làm lại phần thủ công, xóa **đúng khóa này** hoặc chọn một `show_id` mới. Không `TRUNCATE` nếu bộ kiểm thử khác đang chia sẻ cùng bảng.
+The query must return one row with A's `request_id`. To repeat the manual step, delete **this specific key** or pick a new `show_id`. Never `TRUNCATE` if other test suites share the table.
 
-## 6. Cấu hình kết nối Spring Data Cassandra
+## 6. Configuring Spring Data Cassandra Connection
 
-Với Spring Boot 3.x, ví dụ `application.yml` cho môi trường local:
+With Spring Boot 3.x, an example `application.yml` for a local setup:
 
 ```yaml
 spring:
@@ -188,13 +188,13 @@ spring:
     keyspace-name: practice_lwt
 ```
 
-Thêm dependency Spring Data Cassandra, JUnit 5 và driver tương thích theo cơ chế quản lý dependency của Spring Boot trong dự án. Nếu cluster bật authentication/TLS, cung cấp credentials và cấu hình TLS từ nguồn secret phù hợp; ví dụ local chỉ giả định cluster thực hành chấp nhận kết nối này.
+Add Spring Data Cassandra, JUnit 5, and compatible driver dependencies via your project's Spring Boot dependency management. If the cluster enables authentication/TLS, supply credentials and TLS settings from an appropriate secret source; the local example assumes the lab cluster accepts this connection.
 
-`CqlSession` là lớp Java Driver bên dưới Spring Data Cassandra; có thể inject chính session Spring đang quản lý. Ta dùng `CqlSession` trực tiếp ở bước LWT vì muốn nhìn rõ `IF NOT EXISTS`, consistency, kết quả `[applied]` và không vô tình thực hiện **upsert thông thường** qua `Repository.save(...)`. Entity mapping và `CassandraTemplate` vẫn hữu ích cho các đường CRUD không có điều kiện, nhưng code giữ chỗ phải bảo tồn ngữ nghĩa CAS.
+`CqlSession` is the Java Driver interface underlying Spring Data Cassandra; you can inject the Spring-managed session directly. We use `CqlSession` directly in the LWT step so `IF NOT EXISTS`, consistency levels, and `[applied]` results are explicit, and we do not accidentally trigger a **regular upsert** via `Repository.save(...)`. Entity mapping and `CassandraTemplate` remain useful for unconditional CRUD paths, but seat-hold code must preserve CAS semantics.
 
-## 7. Viết service giữ chỗ có điều kiện
+## 7. Writing the Conditional Seat-Hold Service
 
-Ví dụ Java 17, Spring Boot 3.x và Cassandra Java Driver 4.x:
+Example with Java 17, Spring Boot 3.x, and Cassandra Java Driver 4.x:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -229,7 +229,7 @@ public class SeatHoldService {
 
         Row result = session.execute(statement).one();
         if (result == null) {
-            throw new IllegalStateException("LWT khong tra ve ket qua");
+            throw new IllegalStateException("LWT returned no result");
         }
 
         boolean applied = result.getBoolean("[applied]");
@@ -240,20 +240,20 @@ public class SeatHoldService {
 }
 ```
 
-Những quyết định cần hiểu:
+Key decisions to understand:
 
-- **`IF NOT EXISTS`** là điều kiện tranh chấp; hai câu `INSERT` thường không có bảo đảm tương tự.
-- **`[applied]`** là kết quả CAS: `true` nghĩa là thao tác có điều kiện được áp dụng; `false` nghĩa điều kiện không thỏa tại thời điểm xử lý. Nó **không đơn thuần là HTTP 200 hay 409**; tầng service cần diễn giải theo nghiệp vụ.
-- **`LOCAL_QUORUM`** là consistency thông thường của lệnh ghi sau quá trình điều kiện; **`LOCAL_SERIAL`** điều khiển pha đồng thuận có điều kiện trong local datacenter. Hai mức này giải quyết phần khác nhau của LWT.
-- **`setIdempotent(false)`** tránh để driver mặc nhiên thực thi dự phòng những lần gửi giống nhau như một thao tác ghi hoàn toàn an toàn. Lệnh có điều kiện có thể cho kết quả `[applied]` khác nhau ở lần lặp, nên cần chủ động xử lý timeout và retry ở tầng nghiệp vụ.
-- **`request_id`** được tạo **một lần cho mỗi ý định giữ chỗ**, giữ ổn định khi cùng ý định được gửi lại; không sinh ID mới mỗi lần retry cùng request.
-- **`Instant.now()`** dùng minh họa thời điểm ghi; nếu cần dữ liệu đầu vào bất biến khi retry, truyền `heldAt` đã cố định cùng request. Ở đây một hàng đã giữ sẽ không bị thay chỉ vì thử lại.
+- **`IF NOT EXISTS`** is the contention condition; two normal `INSERT`s offer no comparable guarantee.
+- **`[applied]`** is the CAS outcome: `true` means the conditional mutation was applied; `false` means the condition was not satisfied when evaluated. It **does not simply map 1:1 to HTTP 200 or 409**; the service layer must interpret it according to business rules.
+- **`LOCAL_QUORUM`** is the normal write consistency after the condition passes; **`LOCAL_SERIAL`** governs the conditional Paxos consensus phase within the local datacenter. These two levels govern different phases of an LWT.
+- **`setIdempotent(false)`** prevents the driver from speculatively or automatically retrying duplicate sends as safe unconditional writes. Conditional statements can return different `[applied]` values on retries, so handle timeouts and retries explicitly at the business layer.
+- **`request_id`** is generated **once per hold intent** and kept stable across retries of the same intent; never generate a new ID on each retry of the same request.
+- **`Instant.now()`** illustrates the write timestamp; if inputs must remain immutable across retries, pass a fixed `heldAt` alongside the request. Here, an already-held row is not overwritten by a retry anyway.
 
-Đối với cluster một datacenter có RF = 1 ở local, `LOCAL_QUORUM` vẫn hoạt động nhưng không kiểm chứng đầy đủ chi phí và khả năng chịu lỗi của một cluster RF = 3. Khi phục vụ ghi LWT cạnh tranh từ **nhiều datacenter**, cần xem lại lựa chọn `LOCAL_SERIAL` so với `SERIAL` và kiến trúc route request; không giả định thiết lập của bài local bảo đảm đồng thuận toàn cầu theo cách production yêu cầu.
+On a local single-datacenter cluster with RF = 1, `LOCAL_QUORUM` works but does not exercise the cost and fault tolerance of an RF = 3 cluster. When serving competing LWT writes across **multiple datacenters**, re-evaluate `LOCAL_SERIAL` vs. `SERIAL` and request routing architecture; never assume a local setup guarantees global consensus as required by production.
 
-## 8. Test mô phỏng hai luồng tranh chấp thật
+## 8. Test Simulating Two Real Competing Threads
 
-Tạo một integration test với `@SpringBootTest`. Bài test giả định keyspace/bảng ở phần 4 **đã tồn tại** và Spring có thể kết nối. Hai task sử dụng cùng `showId`/`seatId`, nhưng mỗi task có `requestId` và `userId` khác nhau. `CountDownLatch` giúp chúng **sẵn sàng trước khi cùng được phát tín hiệu**.
+Create an integration test with `@SpringBootTest`. The test assumes the keyspace/table from section 4 **already exists** and Spring can connect. Both tasks use the same `showId`/`seatId`, while each uses a distinct `requestId` and `userId`. `CountDownLatch` helps them **get ready before receiving a simultaneous start signal**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -282,7 +282,7 @@ class SeatHoldConcurrencyTest {
 
     @Test
     void twoRequestsForSameSeatHaveExactlyOneWinner() throws Exception {
-        // Key ngẫu nhiên để không phụ thuộc dữ liệu của lần test trước.
+        // Random key so the test does not depend on previous runs.
         UUID showId = UUID.randomUUID();
         String seatId = "A12";
         UUID requestA = UUID.randomUUID();
@@ -297,7 +297,7 @@ class SeatHoldConcurrencyTest {
         Callable<SeatHoldService.HoldAttempt> taskA = () -> {
             ready.countDown();
             if (!start.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Task A khong nhan tin hieu");
+                throw new IllegalStateException("Task A did not receive start signal");
             }
             return holds.tryHold(showId, seatId, requestA, userA);
         };
@@ -305,7 +305,7 @@ class SeatHoldConcurrencyTest {
         Callable<SeatHoldService.HoldAttempt> taskB = () -> {
             ready.countDown();
             if (!start.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Task B khong nhan tin hieu");
+                throw new IllegalStateException("Task B did not receive start signal");
             }
             return holds.tryHold(showId, seatId, requestB, userB);
         };
@@ -315,13 +315,13 @@ class SeatHoldConcurrencyTest {
             Future<SeatHoldService.HoldAttempt> futureB = pool.submit(taskB);
             assertTrue(ready.await(10, TimeUnit.SECONDS));
 
-            // Mở cổng bắt đầu cho cả hai task.
+            // Release the starting gate for both tasks.
             start.countDown();
             var a = futureA.get(20, TimeUnit.SECONDS);
             var b = futureB.get(20, TimeUnit.SECONDS);
 
             long winners = (a.applied() ? 1 : 0) + (b.applied() ? 1 : 0);
-            assertEquals(1L, winners, "Chi mot request duoc giu ghe");
+            assertEquals(1L, winners, "Only one request may hold the seat");
 
             SimpleStatement check = SimpleStatement.builder("""
                     SELECT request_id, user_id
@@ -339,61 +339,61 @@ class SeatHoldConcurrencyTest {
             assertEquals(a.applied() ? userA : userB,
                          saved.getUuid("user_id"));
         } finally {
-            start.countDown(); // Không để thread treo nếu assertion trước đó lỗi.
+            start.countDown(); // Prevent hanging threads if an earlier assertion fails.
             pool.shutdownNow();
         }
     }
 }
 ```
 
-Test xác nhận **đúng một người thắng bất kể người đó là A hay B**. `CountDownLatch` tăng khả năng các lời gọi gần nhau về thời gian nhưng **không bảo đảm hai packet tới Cassandra cùng một nano-giây**; đây là mô phỏng cạnh tranh có kiểm soát, không phải phép đo benchmark LWT. Hai task có thể vẫn được scheduler chạy lệch nhau, và kết quả đúng vẫn phải là một lần áp dụng cho cùng khóa.
+The test verifies **exactly one winner regardless of whether it is A or B**. `CountDownLatch` increases the chance that calls overlap closely in time, but **does not guarantee both packets hit Cassandra in the exact same nanosecond**; this is a controlled contention simulation, not an LWT benchmark. The two tasks may still be scheduled slightly apart, and the correct outcome remains exactly one application for the same key.
 
-Nếu Cassandra không sẵn sàng, quyền không đủ, hoặc consistency không đáp ứng, test có thể nhận exception thay vì một cặp `true`/`false`. Đây là lỗi điều kiện môi trường hoặc hạ tầng cần được phân tích riêng; không đổi expected result thành "hai lần false" để cho test pass. Có thể dùng Testcontainers tạo schema **trước khi Spring context khởi tạo**, và dùng `UUID.randomUUID()` cho mỗi lượt để cô lập dữ liệu. Tránh `TRUNCATE` bảng dùng chung khi chạy test song song.
+If Cassandra is unavailable, lacks permissions, or cannot satisfy consistency, the test may throw an exception instead of returning a `true`/`false` pair. That is an environment or infrastructure failure to investigate separately; never change the expected result to "two falses" just to make the test pass. You can use Testcontainers to create the schema **before the Spring context initializes**, and use `UUID.randomUUID()` per run to isolate data. Avoid `TRUNCATE` on shared tables during parallel test execution.
 
-## 9. Diễn giải kết quả và tiêu chí pass/fail
+## 9. Interpreting Results and Pass/Fail Criteria
 
-Khi cả hai lời gọi **đều hoàn thành bình thường** và trước đó ghế chưa có người giữ, các trạng thái có thể gặp:
+When both calls **complete normally** and the seat was previously unheld, the possible outcomes are:
 
-| Kết quả A | Kết quả B | Diễn giải |
+| Result A | Result B | Interpretation |
 | --- | --- | --- |
-| `true` | `false` | **PASS**: A giữ ghế, B thất bại vì ghế đã tồn tại. |
-| `false` | `true` | **PASS**: B giữ ghế, A thất bại vì ghế đã tồn tại. |
-| `true` | `true` | **FAIL**: có thể hai request dùng khóa khác nhau, test sai hoặc thiết kế điều kiện sai. |
-| `false` | `false` | **FAIL đối với tiền điều kiện ghế trống**: có thể đã có hàng sẵn, thử nhầm khóa hoặc có tác nhân thứ ba. |
-| Một/both request lỗi timeout | Chưa kết luận winner chỉ từ exception | **INCONCLUSIVE**: cần kiểm tra dữ liệu theo khóa và đối soát `request_id`. |
+| `true` | `false` | **PASS**: A held the seat; B failed because the seat already existed. |
+| `false` | `true` | **PASS**: B held the seat; A failed because the seat already existed. |
+| `true` | `true` | **FAIL**: requests likely used different keys, test bug, or flawed condition design. |
+| `false` | `false` | **FAIL for empty-seat precondition**: a row already existed, wrong key checked, or a third actor interfered. |
+| One or both time out | Do not declare a winner from exceptions alone | **INCONCLUSIVE**: inspect persisted row by key and reconcile `request_id`. |
 
-Điều kiện test quan trọng là **cùng partition key và cùng logical seat**, không phải nhất thiết hai thread chạm đúng cùng coordinator. LWT giúp hai coordinator tuân thủ cơ chế đồng thuận cho cùng khóa theo cấu hình cluster thích hợp.
+The critical test condition is **same partition key and same logical seat**, not necessarily that both threads hit the exact same coordinator node. LWT ensures coordinators follow consensus for the same key under an appropriate cluster configuration.
 
-Nếu muốn tăng xác suất bắt gặp trường hợp cạnh tranh, có thể lặp bài test với **khóa mới ở mỗi vòng** trong một suite giới hạn quy mô. LWT tạo nhiều lượt giao tiếp với replica, vì vậy tránh stress hàng chục nghìn vòng trên cluster dùng chung chỉ để kiểm tra một invariant chức năng.
+To increase the odds of catching actual contention races, repeat the test with a **fresh key per iteration** in a bounded suite. LWT incurs multiple replica round-trips, so avoid stressing tens of thousands of iterations against a shared cluster solely to verify a functional invariant.
 
-## 10. Timeout và retry: phân biệt "không biết" với "thất bại"
+## 10. Timeouts and Retries: Distinguishing "Unknown" from "Failed"
 
-Một request LWT có thể **đã được áp dụng** nhưng response về client bị thất lạc. Ví dụ A `INSERT IF NOT EXISTS` thành công ở Cassandra, nhưng A nhận timeout; khi A thử lại, lần thứ hai có thể nhận `[applied] = false` vì hàng do **chính A** tạo đã tồn tại.
+An LWT request can **actually be applied** while its response back to the client is lost. For example, A's `INSERT IF NOT EXISTS` succeeds in Cassandra, yet A times out; when A retries, the second attempt receives `[applied] = false` because the row created by **A itself** already exists.
 
-Do đó, tầng nghiệp vụ nên phân biệt ít nhất ba trạng thái:
+Therefore, the business layer should distinguish at least three states:
 
-| Trạng thái | Nguồn thông tin | Hành động |
+| State | Source of Truth | Action |
 | --- | --- | --- |
-| `HELD_BY_THIS_REQUEST` | LWT trả `true`, hoặc đọc lại thấy `request_id` trùng request gốc. | Trả thành công cho chính ý định giữ chỗ đó. |
-| `HELD_BY_OTHER_REQUEST` | LWT trả `false` và hàng hiện có thuộc `request_id` khác. | Trả xung đột (`409 Conflict` là một lựa chọn API phù hợp). |
-| `UNKNOWN` | Timeout/lỗi không cho biết kết quả và chưa đọc xác minh được. | Không khẳng định đã giữ hay chưa; đối soát/retry có kiểm soát với cùng `request_id`. |
+| `HELD_BY_THIS_REQUEST` | LWT returns `true`, or a follow-up read shows `request_id` matches the original request. | Return success for that hold intent. |
+| `HELD_BY_OTHER_REQUEST` | LWT returns `false` and the existing row belongs to a different `request_id`. | Return conflict (`409 Conflict` is an appropriate API choice). |
+| `UNKNOWN` | Timeout/error leaves outcome unknown and verification read has not succeeded. | Do not assert held or not held; reconcile/retry safely using the same `request_id`. |
 
-Một quy trình đơn giản khi nhận `[applied] = false`:
+A simple flow when receiving `[applied] = false`:
 
 ```text
-Nếu hàng đang giữ có request_id == request_id của lời gọi hiện tại:
-    coi là yêu cầu lặp của cùng ý định, báo đã giữ thành công
-Ngược lại:
-    coi ghế đã được yêu cầu khác giữ, báo xung đột
+If the holding row has request_id == current call's request_id:
+    treat as a duplicate retry of the same intent, report hold succeeded
+Else:
+    treat seat as held by another request, report conflict
 ```
 
-Khi quan sát hàng hiện tại, phải đọc đúng khóa với consistency phù hợp. Ở hệ đa node/đa datacenter hoặc có cơ chế hết hạn, xóa và tái giữ, cần chính sách đối soát chặt hơn (phiên bản/lifecycle của lease, trạng thái thanh toán, thời hạn). **Không sinh `request_id` mới cho cùng một retry** vì khi đó ứng dụng tự xóa mất khả năng nhận biết thao tác trước có phải của mình hay không.
+When inspecting the current row, read by exact key with appropriate consistency. In multi-node/multi-DC systems or when holds can expire, be deleted, and re-acquired, stricter reconciliation policies are required (lease version/lifecycle, payment status, expiration). **Never generate a new `request_id` for a retry**, because doing so destroys the application's ability to recognize whether the prior write was its own.
 
-Trong Spring MVC/WebFlux, nếu bắt exception từ Cassandra rồi luôn trả "không giữ được ghế" hoặc lập tức tạo request mới, hệ thống có thể báo sai sự thật khi LWT đã commit nhưng ACK chưa đến client. Cần lưu correlation/request ID, kiểm tra trạng thái và báo kết quả chưa xác định nếu không thể xác minh trong deadline.
+In Spring MVC/WebFlux, catching a Cassandra exception and blindly returning "seat unavailable" or immediately issuing a fresh request can lie to callers if the LWT committed while the ACK was lost. Persist or track correlation/request IDs, check state, and return an indeterminate outcome if unable to verify within the deadline.
 
-## 11. Giải phóng ghế: cũng phải có điều kiện
+## 11. Releasing a Seat: Also Must Be Conditional
 
-Nếu ứng dụng cho phép hủy giữ chỗ, không nên gửi `DELETE` không điều kiện chỉ với khóa ghế khi có thể tồn tại thao tác tranh chấp hoặc lượt giữ mới. Ví dụ, chỉ cho yêu cầu có `request_id` đúng với chủ hiện tại giải phóng ghế:
+If the application allows canceling a hold, do not issue an unconditional `DELETE` using only the seat key when concurrent actions or new holds may exist. For instance, allow release only if `request_id` matches the current holder:
 
 ```sql
 DELETE FROM practice_lwt.seat_holds_by_show_and_seat
@@ -402,13 +402,13 @@ WHERE show_id = 4ec9db10-1aa5-4b1d-aeba-9c9476eb54d5
 IF request_id = 1269719e-9c12-414a-8454-6381a51c16c4;
 ```
 
-Đây cũng là LWT và cũng cần đọc `[applied]`. Nếu ghế đã chuyển sang chủ mới, một yêu cầu hủy cũ không nên xóa hàng của chủ mới. Không dựa vào một lệnh `SELECT` trước rồi `DELETE` thường vì quyền sở hữu có thể đổi giữa hai lời gọi.
+This is also an LWT and requires inspecting `[applied]`. If the seat has transitioned to a new holder, a stale cancellation must not delete the new owner's row. Never rely on a `SELECT` followed by an unconditional `DELETE`, because ownership can change between the two calls.
 
-Ở ứng dụng sản xuất, cần xác thực danh tính người yêu cầu hủy, kiểm tra quyền sở hữu và trạng thái nghiệp vụ, không cho client tự chỉ định tùy ý `request_id` của người khác. Việc hủy giữ chỗ và hoàn tiền là hai quy trình khác nhau; LWT trên một hàng Cassandra không tạo giao dịch nguyên tử với hệ thống thanh toán ngoài.
+In production, authenticate the requester, verify ownership and business state, and never let clients arbitrarily supply someone else's `request_id`. Canceling a hold and refunding a payment are separate workflows; an LWT on one Cassandra row does not form an atomic transaction with an external payment gateway.
 
-## 12. Bài nâng cao: giữ ghế có thời hạn
+## 12. Advanced Exercise: Time-Limited Seat Holds
 
-Trong thực tế, một lần giữ ghế thường chỉ có hiệu lực trong vài phút. Cassandra hỗ trợ TTL:
+In practice, a seat hold typically remains valid for only a few minutes. Cassandra supports TTL:
 
 ```sql
 INSERT INTO practice_lwt.seat_holds_by_show_and_seat
@@ -418,43 +418,43 @@ USING TTL 300
 IF NOT EXISTS;
 ```
 
-Đoạn trên minh họa TTL 300 giây và dùng bind markers cho các giá trị. Khi hàng đã hết hiệu lực theo TTL, một yêu cầu mới có thể giữ cùng ghế. Nhưng TTL làm nảy sinh các tình huống cần xử lý:
+This illustrates a 300-second TTL using bind markers for values. Once the row expires via TTL, a new request can claim the same seat. However, TTL introduces edge cases that must be handled:
 
-- Thời hạn thực tế được áp dụng từ lúc ghi vào Cassandra; ứng dụng cần công bố deadline và tính đến sai lệch đồng hồ/lưu lượng mạng.
-- Nếu khách thanh toán khi hold đã hết hạn, ghế có thể đã bị người khác giữ. Phải có bước xác nhận/cam kết phù hợp ở nghiệp vụ; **TTL không thay thế quy trình hoàn tất đặt vé**.
-- Retry cùng `request_id` sau khi TTL hết có thể tạo **một lượt giữ mới**. Nếu muốn ngăn điều này, phải có trạng thái yêu cầu hoặc idempotency record bền vững ngoài hàng tự hết hạn.
-- Việc chỉ nhìn `request_id` mà không phân biệt phiên bản/chu kỳ giữ có thể dẫn đến nhận diện nhầm một yêu cầu cũ sau khi ghế được mở bán lại.
-- TTL và xóa tạo tombstone; cần theo dõi lượng dữ liệu hết hạn, compaction và tốc độ tái sử dụng ghế trên cluster thật.
+- Actual expiration starts when written to Cassandra; the application should publish a deadline and account for clock skew and network latency.
+- If a customer pays after their hold expires, someone else may already hold the seat. A proper business confirmation/commit step is needed; **TTL does not replace checkout completion workflows**.
+- Retrying the same `request_id` after TTL expiration can create **a new hold**. To prevent this, maintain durable request state or an idempotency record outside the self-expiring row.
+- Checking `request_id` alone without distinguishing hold versions/cycles can misidentify a stale request after a seat goes back on sale.
+- TTL expirations and deletes create tombstones; monitor expired-data volume, compactions, and seat-reuse churn on a real cluster.
 
-Bài cốt lõi **không bật TTL** để việc kiểm chứng một winner rõ ràng. Chỉ thêm TTL sau khi phần tranh chấp đồng thời đã pass và đã thiết kế cách nhận biết một lượt giữ mới khác với lượt cũ.
+The core exercise **keeps TTL disabled** so verifying a single winner stays unambiguous. Add TTL only after the concurrency test passes and you have designed how to distinguish a new hold cycle from an old one.
 
-## 13. Những hiểu lầm thường gặp về LWT
+## 13. Common Misconceptions About LWT
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| `SELECT` ở `LOCAL_QUORUM` rồi `INSERT` là đủ chống đua | Hai lời gọi riêng vẫn có cửa sổ race; cần thao tác điều kiện nguyên tử. |
-| `Repository.save(...)` tự đảm bảo chỉ một người giữ được ghế | `save` thường là upsert; chỉ CQL có điều kiện/đường API triển khai CAS rõ ràng mới có ý nghĩa LWT. |
-| Mỗi người dùng có `request_id` riêng là đủ | Nếu `request_id` nằm trong primary key của bảng ghế, hai request vẫn ghi hai hàng khác nhau. Khóa tranh chấp phải là **ghế**. |
-| `[applied] = false` luôn là thất bại nghiệp vụ | Có thể là request trước của **chính** người đó đã thành công rồi phản hồi thất lạc. |
-| Timeout nghĩa là LWT không chạy | Client có thể mất kết quả dù mutation đã áp dụng; cần đọc/đối soát theo `request_id`. |
-| LWT trên một ghế đồng nghĩa nguyên tử cả giỏ 4 ghế | LWT không tự tạo transaction ACID xuyên nhiều partition và dịch vụ. |
-| Cứ tăng consistency thì không còn ghi trùng | Consistency và điều kiện CAS là hai cơ chế khác nhau. |
-| `LOCAL_SERIAL` cho bài test một DC phù hợp mọi kiến trúc đa DC | Cần đánh giá yêu cầu tranh chấp xuyên DC và dùng `SERIAL` khi ngữ nghĩa toàn cục đòi hỏi. |
-| LWT càng nhiều thì throughput càng cao | LWT tốn nhiều lượt phối hợp; phải đo latency `p95/p99`, contention và tải replica. |
+| `SELECT` at `LOCAL_QUORUM` then `INSERT` prevents races | Two separate calls still leave a race window; an atomic conditional write is required. |
+| `Repository.save(...)` guarantees only one winner | `save` is typically an upsert; only conditional CQL or explicit CAS APIs provide LWT semantics. |
+| Having per-user `request_id` is enough | If `request_id` is part of the seat table's primary key, two requests insert two separate rows. The contention key must be **the seat**. |
+| `[applied] = false` always means business failure | A prior request from **the same** caller may have succeeded before the response was lost. |
+| A timeout means the LWT did not run | The client may lose the result even though the mutation applied; read and reconcile by `request_id`. |
+| LWT on one seat makes a 4-seat cart atomic | LWT does not create ACID transactions across multiple partitions or services. |
+| Raising consistency eliminates duplicate overwrites | Consistency levels and CAS conditions are distinct mechanisms. |
+| `LOCAL_SERIAL` from a single-DC lab fits all multi-DC setups | Evaluate cross-DC contention requirements and use `SERIAL` when global semantics demand it. |
+| More LWTs yield higher throughput | LWT requires extra coordination round-trips; measure `p95/p99` latency, contention, and replica load. |
 
-## 14. Quan sát và chẩn đoán khi test thất bại
+## 14. Observing and Diagnosing Test Failures
 
-Nếu test không trả một `true` và một `false`, hãy kiểm tra theo thứ tự:
+If the test does not return one `true` and one `false`, check in order:
 
-1. **DDL và khóa chính:** `PRIMARY KEY ((show_id, seat_id))` có đúng không? Hai task có dùng cùng `showId` và `seatId`, khác `requestId`/`userId` không?
-2. **Dữ liệu sạch:** có giữ chỗ tồn tại từ test trước không? Mỗi test có dùng `showId` mới không?
-3. **Lệnh có điều kiện:** log *query shape* (ẩn bound values), xác nhận câu CQL chứa `IF NOT EXISTS` và kết quả được đọc từ `[applied]`.
-4. **Kết nối và consistency:** Spring đã dùng đúng keyspace/datacenter không? `LOCAL_QUORUM` và `LOCAL_SERIAL` có phù hợp với topology/replication không?
-5. **Ngoại lệ:** có timeout, `WriteTimeout`, `Unavailable` hoặc lỗi mạng không? Nếu có, không diễn giải là `false`; xác minh hàng thực tế và nguyên nhân theo driver/node log.
-6. **Số request thực:** retry hay speculative execution có được bật cho statement này không? Nên giữ `setIdempotent(false)` và quan sát policy của driver trong môi trường test.
-7. **Hiệu năng:** ghi latency `p95/p99` cho LWT khi contention cao; kiểm tra CPU/network, Paxos contention và số request chờ. Không dùng bài test một node để kết luận giới hạn tải production.
+1. **DDL and primary key:** is `PRIMARY KEY ((show_id, seat_id))` correct? Do both tasks share `showId` and `seatId` while having distinct `requestId`/`userId`?
+2. **Clean data:** was there a leftover hold from an earlier test? Does each test use a fresh `showId`?
+3. **Conditional statement:** log the *query shape* (hiding bound values) to confirm CQL includes `IF NOT EXISTS` and reads `[applied]`.
+4. **Connection and consistency:** is Spring targeting the right keyspace/datacenter? Do `LOCAL_QUORUM` and `LOCAL_SERIAL` match topology/replication?
+5. **Exceptions:** were there timeouts, `WriteTimeout`, `Unavailable`, or network errors? Never interpret exceptions as `false`; inspect actual table rows and driver/node logs.
+6. **Actual request count:** are retries or speculative executions enabled on this statement? Keep `setIdempotent(false)` and verify driver policies in the test environment.
+7. **Performance:** record `p95/p99` latency for LWT under high contention; check CPU/network, Paxos contention, and queued requests. Never extrapolate production capacity limits from single-node tests.
 
-Một mẫu log tối thiểu phù hợp để điều tra:
+A minimal log template suitable for investigation:
 
 ```text
 operation=seat.hold show_id=<redacted> seat_id=A12
@@ -462,29 +462,29 @@ request_id=<correlation-id> outcome=applied|not_applied|unknown
 latency_ms=<number> error_type=<class-if-any>
 ```
 
-Không ghi mật khẩu Cassandra, mã thanh toán hay dữ liệu cá nhân vào log. Khi dùng metric, chỉ gắn nhãn `operation`, `outcome`, loại lỗi với số lượng giá trị hữu hạn; **không** dùng UUID của suất chiếu, request hoặc user làm metric tag vì làm tăng cardinality rất lớn.
+Never log Cassandra passwords, payment tokens, or PII. For metrics, attach only low-cardinality labels like `operation`, `outcome`, and error category; **never** use show, request, or user UUIDs as metric tags because they cause extreme cardinality explosion.
 
-## 15. Bài tập mở rộng cho người học
+## 15. Extension Exercises for Learners
 
-Sau khi test cốt lõi pass, có thể tự mở rộng theo thứ tự sau:
+Once the core test passes, extend it in this order:
 
-1. **Khác ghế:** cho hai request cùng `showId` nhưng `seatId` là `A12` và `A13`. Xác minh cả hai có thể được áp dụng vì là **hai primary key khác nhau**.
-2. **Retry cùng ý định:** gọi `tryHold` hai lần với cùng `(showId, seatId, requestId, userId)`; kiểm tra lần sau có thể nhận `false`, nhưng hàng lưu thuộc cùng `requestId` nên API có thể trả kết quả idempotent.
-3. **Giải phóng đúng chủ:** thêm method dùng `DELETE ... IF request_id = ?`. Kiểm tra request khác không thể hủy ghế đang giữ.
-4. **Timeout không xác định:** tạo tình huống client timeout ở môi trường test có kiểm soát; chứng minh handler không tự kết luận mất ghế mà đọc/đối soát lại.
-5. **TTL 300 giây:** bổ sung thời hạn, kiểm tra quy tắc giữ lại sau khi hết hạn và idempotency record khi cần. Dùng điều khiển thời gian trong hạ tầng test phù hợp; không dùng bài stress với `Thread.sleep(300_000)` làm mặc định.
-6. **Nhiều datacenter:** thảo luận mức serial consistency và topology cần có khi request giữ cùng ghế có thể đến các datacenter khác nhau; triển khai kiểm thử thực tế trên cluster phù hợp trước khi kết luận.
+1. **Different seats:** send two requests with the same `showId` but `seatId` values `A12` and `A13`. Verify both succeed because they target **two distinct primary keys**.
+2. **Idempotent retry:** invoke `tryHold` twice with identical `(showId, seatId, requestId, userId)`; verify the second call can return `false`, yet the stored row carries the same `requestId` so the API can return an idempotent success.
+3. **Owner-only release:** add a method using `DELETE ... IF request_id = ?`. Verify another request cannot release the held seat.
+4. **Indeterminate timeout:** simulate a client timeout in a controlled test environment; demonstrate the handler does not prematurely claim the seat was lost, and instead reads/reconciles state.
+5. **300-second TTL:** add expiration, verify re-hold rules after expiration and idempotency records if needed. Use controlled clock/time infrastructure in tests; never rely on `Thread.sleep(300_000)` by default.
+6. **Multi-datacenter:** discuss serial consistency levels and topology required when competing requests for the same seat can land in different datacenters; run real tests on a matching cluster before drawing conclusions.
 
-## 16. Checklist nghiệm thu bài thực hành
+## 16. Practice Acceptance Checklist
 
-- [ ] Cassandra test đã kết nối được và keyspace `practice_lwt` có bảng với `PRIMARY KEY ((show_id, seat_id))`.
-- [ ] CQL `INSERT ... IF NOT EXISTS` được gửi với các giá trị bind đúng, `LOCAL_QUORUM` và `LOCAL_SERIAL` phù hợp topology bài local.
-- [ ] Service đọc `[applied]` và không dùng `Repository.save(...)` như phương pháp CAS thay thế.
-- [ ] Hai task JUnit có cùng `(showId, seatId)` nhưng `requestId/userId` khác, có `CountDownLatch` và `Future` để chờ kết quả.
-- [ ] Sau khi cả hai hoàn thành, có **chính xác một** `applied = true`, một `false`; không phụ thuộc A hay B thắng.
-- [ ] `SELECT` theo khóa ghế trả về `request_id`/`user_id` của người thắng.
-- [ ] Hiểu cách xử lý timeout và retry với **cùng `request_id`** mà không báo hai người thắng.
-- [ ] Có quy tắc giải phóng có điều kiện và, nếu thêm TTL, có kế hoạch xử lý hết hạn, thanh toán và yêu cầu lặp.
-- [ ] Không coi bài test một node là bằng chứng cho hiệu năng và đồng thuận của mọi cluster multi-node/multi-DC.
+- [ ] Test Cassandra is connected and keyspace `practice_lwt` has the table with `PRIMARY KEY ((show_id, seat_id))`.
+- [ ] CQL `INSERT ... IF NOT EXISTS` is sent with proper bind values, `LOCAL_QUORUM`, and `LOCAL_SERIAL` matching the local topology.
+- [ ] Service inspects `[applied]` and does not substitute `Repository.save(...)` for CAS.
+- [ ] Two JUnit tasks share `(showId, seatId)` with different `requestId/userId`, coordinated via `CountDownLatch` and `Future`.
+- [ ] After both finish, **exactly one** reports `applied = true` and one `false`, regardless of whether A or B wins.
+- [ ] `SELECT` by seat key returns the winner's `request_id`/`user_id`.
+- [ ] Understand how to handle timeouts and retries using **the same `request_id`** without declaring two winners.
+- [ ] Conditional release rules exist, and if TTL is added, plans cover expiration, checkout validation, and duplicate requests.
+- [ ] Single-node tests are not treated as proof of multi-node/multi-DC performance or consensus.
 
-**Ghi nhớ:** với hai yêu cầu giữ cùng một ghế, điều quyết định là **một primary key đại diện cho chính ghế cần tranh chấp** và một câu CQL **`INSERT ... IF NOT EXISTS`**. Spring Data Cassandra có thể dùng `CqlSession` để thực hiện LWT và đọc `[applied]`; JUnit xác minh chỉ có một người thắng. Khi chuyển sang sản phẩm thật, phải giải quyết thêm timeout không xác định, idempotency, hết hạn giữ chỗ và các tác dụng phụ ngoài Cassandra.
+**Takeaway:** when two requests race to hold the same seat, what decides correctness is **a primary key representing the contended seat itself** and a **`INSERT ... IF NOT EXISTS`** CQL statement. Spring Data Cassandra can use `CqlSession` to run the LWT and read `[applied]`, while JUnit verifies a single winner. Moving to production also requires handling indeterminate timeouts, idempotency, hold expiration, and external side effects outside Cassandra.

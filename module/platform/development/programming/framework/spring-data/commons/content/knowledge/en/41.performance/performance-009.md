@@ -1,83 +1,83 @@
-# Đo thời gian khởi tạo repository, parser và metadata
+# Measuring Repository Initialization, Parser, and Metadata Time
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Thời gian khởi động một ứng dụng Spring Data không chỉ là thời gian tạo repository proxy. Nó còn có thể bao gồm class loading, quét cấu hình, khởi tạo mapping, tạo hạ tầng store, kết nối backend và kiểm tra các phương thức truy vấn.
+The startup time of a Spring Data application is not just the time to create repository proxies. It can also include class loading, configuration scanning, mapping initialization, store infrastructure creation, backend connections, and validating query methods.
 
-Khi thấy ứng dụng khởi động chậm, câu hỏi “repository mất bao lâu?” cần được chuyển thành các phạm vi đo cụ thể.
+When an application starts up slowly, the question "how long do repositories take?" must be broken down into concrete measurement scopes.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt startup toàn ứng dụng, khởi tạo repository và lần gọi đầu tiên.
-- Nhận diện vai trò của parser derived query và các loại metadata.
-- Chọn công cụ quan sát phù hợp với từng phạm vi.
-- Thiết kế microbenchmark cho PartTree và RepositoryMetadata.
-- Tránh nhầm cache nóng, JIT hoặc thời gian truy cập store với chi phí parser.
-- Đề xuất thay đổi dựa trên số đo thay vì suy luận từ số lượng repository.
+- Distinguish full application startup, repository initialization, and first invocation.
+- Identify the role of the derived query parser and the different types of metadata.
+- Choose observation tools suited to each scope.
+- Design microbenchmarks for `PartTree` and `RepositoryMetadata`.
+- Avoid mistaking warm caches, JIT compilation, or store access time for parser cost.
+- Propose changes grounded in measurements rather than inferring from repository counts.
 
-Bài thuộc phạm vi Spring Data Commons. Các ví dụ JPA hoặc Spring Boot chỉ minh họa phần tích hợp; thời điểm tạo query và mapping cụ thể phụ thuộc module, phiên bản và cấu hình thực tế.
+This lesson sits within Spring Data Commons. JPA or Spring Boot examples only illustrate integration; exact query-creation and mapping timing depend on the actual module, version, and configuration.
 
-## 1. Tách các phạm vi trước khi bấm đồng hồ
+## 1. Separate Scopes Before Starting the Clock
 
-| Phạm vi | Câu hỏi đo | Những việc có thể nằm trong phạm vi |
+| Scope | Measurement Question | Work That May Sit Inside Scope |
 |---|---|---|
-| Tiến trình khởi động | Từ lúc hệ điều hành khởi chạy tới mốc đã chọn mất bao lâu? | Khởi động JVM, class loading, framework, hạ tầng store |
-| Application context | Context refresh mất bao lâu? | Tạo bean, dependency, callback và công việc trong vòng đời context |
-| Khởi tạo repository | Một nhóm repository sẵn sàng theo cấu hình khi nào? | Factory, metadata, proxy, fragment và query lookup |
-| Lần dùng đầu | Request đầu dùng repository mất bao lâu? | Công việc bị trì hoãn, query đầu, kết nối và I/O |
-| Parser riêng | Tạo mô hình derived query cho một method name mất bao lâu? | PartTree, phân tích property path và cấu trúc điều kiện |
-| Metadata riêng | Phân tích interface hoặc mô hình domain mất bao lâu? | Generic type, thông tin repository hoặc mapping tùy loại metadata |
-| Trạng thái ổn định | Các lần dùng sau có chi phí như thế nào? | Cache, mã đã JIT, connection pool đã hoạt động |
+| Process startup | How long from OS process launch until the chosen milestone? | JVM startup, class loading, framework, store infrastructure |
+| Application context | How long does context refresh take? | Bean creation, dependencies, callbacks, and context lifecycle work |
+| Repository initialization | When is a configured group of repositories ready? | Factories, metadata, proxies, fragments, and query lookup |
+| First use | How long does the first request using a repository take? | Deferred work, first query, connections, and I/O |
+| Parser in isolation | How long does building a derived query model for a method name take? | `PartTree`, property path parsing, and predicate structure |
+| Metadata in isolation | How long does inspecting an interface or domain model take? | Generic types, repository info, or mapping depending on metadata type |
+| Steady state | What do subsequent calls cost? | Caches, JIT-compiled code, active connection pool |
 
-Một số phạm vi lồng nhau hoặc có thể chạy song song. Không cộng các thời gian con một cách máy móc rồi coi đó là tổng startup.
+Some scopes nest or can execute in parallel. Do not sum sub-timings mechanically and treat that sum as total startup.
 
-Ví dụ:
-
-```text
-startup chậm
-    |
-    +-- EntityManagerFactory khởi tạo lâu
-    |
-    +-- repository phụ thuộc vào EntityManagerFactory
-```
-
-Một span tạo repository có thể bao gồm thời gian chờ dependency. Điều đó chưa chứng minh parser của repository đang tiêu tốn CPU trong toàn bộ khoảng đó.
-
-## 2. Hiểu đường đi khởi tạo ở mức khái niệm
-
-Một đường đi thường gặp:
+For example:
 
 ```text
-Đọc cấu hình và tìm repository interface
+slow startup
     |
-Xác định module store và domain type
+    +-- EntityManagerFactory takes long to initialize
     |
-Khởi tạo hạ tầng store cần thiết
-    |
-Tạo repository factory, metadata và các thành phần liên quan
-    |
-Ghép implementation cơ sở, fragment và proxy
-    |
-Tra cứu hoặc chuẩn bị query method theo chiến lược của module
-    |
-Repository được sử dụng
+    +-- repository depends on EntityManagerFactory
 ```
 
-Đây là mô hình để đặt câu hỏi, không phải thứ tự bắt buộc của mọi implementation.
+A repository-creation span may include time spent waiting on dependencies. That does not prove the repository parser is consuming CPU throughout that entire interval.
 
-Một số bước có thể:
+## 2. Understand the Initialization Path Conceptually
 
-- Được thực hiện sớm khi tạo context.
-- Chỉ xảy ra khi bean được yêu cầu.
-- Được trì hoãn tới lần gọi phương thức.
-- Sử dụng kết quả đã cache.
-- Chạy sau khi hạ tầng store được tạo bất đồng bộ.
+A common path:
 
-Vì vậy, cần quan sát vòng đời thực tế của ứng dụng đang đo. Không suy rằng mọi derived query luôn được parse lại ở mỗi request, hoặc mọi metadata chỉ được tạo đúng một lần trên toàn tiến trình.
+```text
+Read configuration and scan repository interfaces
+    |
+Identify store module and domain types
+    |
+Initialize required store infrastructure
+    |
+Create repository factories, metadata, and related components
+    |
+Compose base implementation, fragments, and proxy
+    |
+Look up or prepare query methods per module strategy
+    |
+Repository is used
+```
 
-## 3. Parser đang làm gì và không làm gì?
+This is a model for asking questions, not a mandatory sequence for every implementation.
 
-Với derived query:
+Some steps may:
+
+- Run eagerly during context creation.
+- Occur only when a bean is requested.
+- Be deferred until a method is invoked.
+- Reuse cached results.
+- Run after store infrastructure is initialized asynchronously.
+
+Therefore, observe the actual lifecycle of the application under measurement. Do not assume every derived query is re-parsed on every request, or that all metadata is created strictly once per process.
+
+## 3. What Does the Parser Do and Not Do?
+
+For derived queries:
 
 ```java
 findByEmail
@@ -85,68 +85,68 @@ findByAddress_CityAndActiveTrueOrderByIdDesc
 findTop20ByActiveTrueOrderByIdDesc
 ```
 
-Commons có các abstraction hỗ trợ phân tích tên phương thức, trong đó PartTree biểu diễn cấu trúc như:
+Commons provides abstractions to support method-name parsing, where `PartTree` represents structures such as:
 
-- Chủ thể của truy vấn.
-- Các phần điều kiện và toán tử.
-- Đường dẫn property.
-- Thông tin giới hạn hoặc distinct khi cú pháp hỗ trợ.
-- Sort tĩnh trong tên phương thức.
+- The query subject.
+- Predicate parts and operators.
+- Property paths.
+- Limit or distinct information where syntax supports it.
+- Static sorting in the method name.
 
-Kết quả parser chưa phải toàn bộ công việc thực thi query.
+The parser result is not the whole work of executing a query.
 
-Module store còn phải chuyển ý nghĩa đó thành truy vấn phù hợp với backend, mapping tham số và kiểu kết quả.
+The store module still must translate that meaning into a backend-appropriate query, map parameters, and map result types.
 
 ```text
-Tên phương thức
-    -> mô hình PartTree
-    -> query của module store
-    -> driver/backend thực thi
-    -> mapping kết quả
+Method name
+    -> PartTree model
+    -> store module query
+    -> driver/backend execution
+    -> result mapping
 ```
 
-Đo `new PartTree(...)` không đo:
+Measuring `new PartTree(...)` does not measure:
 
-- Khởi tạo Spring context.
-- Tạo một repository proxy hoàn chỉnh.
-- Khởi tạo connection pool.
-- Tạo SQL hoặc truy vấn backend của mọi module.
-- Thực thi truy vấn.
-- Projection, serialization hoặc I/O đầu ra.
+- Spring context initialization.
+- Building a complete repository proxy.
+- Connection pool initialization.
+- Generating SQL or backend queries for every module.
+- Query execution.
+- Projections, serialization, or output I/O.
 
-Nếu một method dùng query khai báo, named query hoặc fragment tùy biến, đường chuẩn bị query có thể khác derived query. Không gộp mọi chi phí query lookup thành chi phí PartTree.
+If a method uses a declared query, named query, or custom fragment, the query-preparation path can differ from a derived query. Do not lump all query lookup costs into `PartTree` cost.
 
-## 4. Metadata không phải một loại dữ liệu duy nhất
+## 4. Metadata Is Not a Single Kind of Data
 
-| Loại thông tin | Ví dụ câu hỏi |
+| Information Kind | Example Questions |
 |---|---|
-| RepositoryMetadata | Domain type là gì? ID type là gì? Interface repository nào đang được mô tả? |
-| RepositoryInformation | Những method nào thuộc repository và liên quan tới implementation như thế nào? |
-| Query method metadata | Kiểu trả về, tham số đặc biệt, projection hoặc annotation của method là gì? |
-| Persistent entity/property metadata | Domain có những property nào? ID, version, auditing và mapping được xác định ra sao? |
-| Store-specific metadata | Entity gắn với bảng, collection hoặc cơ chế lưu trữ nào? |
+| `RepositoryMetadata` | What is the domain type? What is the ID type? Which repository interface is being described? |
+| `RepositoryInformation` | Which methods belong to the repository and how do they relate to implementations? |
+| Query method metadata | What are the return type, special parameters, projection, or method annotations? |
+| Persistent entity/property metadata | Which properties does the domain have? How are ID, version, auditing, and mapping defined? |
+| Store-specific metadata | Which table, collection, or storage mechanism is the entity bound to? |
 
-Các lớp thông tin có liên hệ nhưng không thể thay thế nhau.
+These information layers are related but not interchangeable.
 
-Chẳng hạn, lấy RepositoryMetadata để biết `Customer` và `Long` không đồng nghĩa đã xây xong toàn bộ mapping JPA của Customer.
+For example, obtaining `RepositoryMetadata` to learn `Customer` and `Long` is not equivalent to having built the entire JPA mapping for `Customer`.
 
-Tương tự, xác định property auditing trong mapping không có nghĩa ứng dụng đã gọi auditor, ghi thời điểm hoặc thực hiện một lần lưu.
+Similarly, identifying an auditing property in mapping metadata does not mean the application has invoked the auditor, recorded a timestamp, or performed a save.
 
-Khi báo số đo, hãy dùng tên đủ cụ thể:
-
-```text
-Thời gian tạo RepositoryMetadata cho một interface
-```
-
-chính xác hơn:
+When reporting measurements, use specific enough labels:
 
 ```text
-Thời gian khởi tạo toàn bộ metadata Spring Data
+Time to build RepositoryMetadata for one interface
 ```
 
-## 5. Đo một mốc startup trong ứng dụng
+is more accurate than:
 
-Có thể bắt đầu bằng một mốc rõ ràng trong Spring Boot:
+```text
+Time to initialize all Spring Data metadata
+```
+
+## 5. Measuring a Startup Milestone in an Application
+
+You can start with an explicit milestone in Spring Boot:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -175,32 +175,32 @@ public class Application {
 }
 ```
 
-Đoạn mã giả định `ApplicationConfiguration` là cấu hình ứng dụng đã có.
+This snippet assumes `ApplicationConfiguration` is an existing application configuration.
 
-Phép đo này có ý nghĩa:
+This measurement means:
 
-> Thời gian từ mốc trong main tới lúc listener nhận ApplicationReadyEvent.
+> Time from that point in `main` until the listener receives `ApplicationReadyEvent`.
 
-Nó không bao gồm toàn bộ thời gian khởi chạy JVM trước khi vào main. Nó cũng không tự chứng minh mọi repository lazy hoặc mọi đường query đã được dùng.
+It does not include the full JVM launch time before entering `main`. Nor does it prove every lazy repository or every query path has been exercised.
 
-Nếu chạy ứng dụng có nhiều context hoặc event, cần bảo đảm listener chỉ ghi mốc thuộc ứng dụng đang đo.
+When running an application with multiple contexts or events, ensure the listener records only the milestone belonging to the application under measurement.
 
-Dùng `System.nanoTime()` để đo khoảng thời gian trong cùng tiến trình. Không lấy chênh lệch các timestamp từ nhiều máy rồi mặc định đó là thời gian xử lý chính xác.
+Use `System.nanoTime()` to measure intervals within the same process. Do not subtract timestamps from multiple machines and assume that gives accurate processing duration.
 
-### Khi cần mốc bên ngoài tiến trình
+### When an External Process Milestone Is Needed
 
-Có thể dùng công cụ chạy thử để đo từ lúc tạo process tới khi readiness theo hợp đồng được đáp ứng. Khi đó cần ghi rõ:
+A test harness can measure from process creation until readiness per contract is met. When doing so, document clearly:
 
-- Readiness được xác định bằng gì.
-- Có chờ backend hoặc dữ liệu chuẩn bị không.
-- Có tính thời gian khởi động container và tải image không.
-- Có request kiểm tra nào vô tình làm nóng repository trước khi ghi nhận readiness không.
+- What defines readiness.
+- Whether waiting on a backend or seed data is included.
+- Whether container startup and image pull time are included.
+- Whether any health-check request accidentally warms up repositories before readiness is recorded.
 
-Mốc bên ngoài tiến trình và mốc ApplicationReadyEvent trả lời hai câu hỏi khác nhau.
+An external process milestone and `ApplicationReadyEvent` answer two different questions.
 
-## 6. Quan sát startup bằng ApplicationStartup
+## 6. Observing Startup with `ApplicationStartup`
 
-Spring Framework có cơ chế ghi nhận các bước startup. Trong Spring Boot, một lựa chọn để thu thập timeline là BufferingApplicationStartup.
+Spring Framework provides a mechanism to record startup steps. In Spring Boot, one option for capturing a timeline is `BufferingApplicationStartup`.
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -220,56 +220,56 @@ public class Application {
 }
 ```
 
-Số 4096 là dung lượng buffer minh họa. Cần chọn phù hợp số lượng bước của ứng dụng và kiểm tra dữ liệu có bị thiếu do giới hạn buffer hay không.
+The number 4096 is an illustrative buffer capacity. Choose a value suited to the application's step count and check whether events are dropped due to buffer limits.
 
-Nếu ứng dụng có Spring Boot Actuator, có thể dùng khả năng startup endpoint khi được cấu hình và truy cập theo cơ chế quản trị của dự án. Chỉ đặt ApplicationStartup không có nghĩa mọi endpoint quan sát đã tự được bật.
+If the application includes Spring Boot Actuator, its startup endpoint can be used when configured and accessed under the project's governance policy. Setting `ApplicationStartup` alone does not automatically enable observation endpoints.
 
-Khi đọc timeline, cần phân biệt:
+When reading the timeline, distinguish:
 
-- Bước tạo bean repository.
-- Bước tạo dependency của repository.
-- Thời gian chờ.
-- Thời gian của bước cha và bước con.
-- Các bước chồng lấp vì thực thi song song.
+- Steps creating repository beans.
+- Steps creating repository dependencies.
+- Wait time.
+- Parent step duration versus child step duration.
+- Overlapping steps due to parallel execution.
 
-Tên step và mức chi tiết phụ thuộc phiên bản cùng các thành phần có instrumentation. Không mặc định timeline luôn có một step riêng cho từng lần PartTree được tạo.
+Step names and granularity depend on the version and instrumented components. Do not assume the timeline always has a separate step for every `PartTree` created.
 
-Một bước dài chỉ là điểm bắt đầu để điều tra. Muốn kết luận CPU đang ở parser, cần thêm bằng chứng như profile stack hoặc benchmark có phạm vi phù hợp.
+A long step is only a starting point for investigation. To conclude CPU sits in the parser, you need supporting evidence such as stack profiles or an appropriately scoped benchmark.
 
-## 7. Dùng JFR để hiểu CPU, allocation và thời gian chờ
+## 7. Using JFR to Understand CPU, Allocation, and Wait Time
 
-Java Flight Recorder có thể giúp phân biệt:
+Java Flight Recorder can help distinguish:
 
-- CPU thực sự dùng để phân tích metadata.
-- Class loading và initialization.
-- Allocation và garbage collection.
-- Lock hoặc thời gian thread chờ.
-- Hoạt động I/O có được recording thu thập.
-- Tương tác với startup step khi dùng tích hợp phù hợp.
+- CPU actually spent parsing metadata.
+- Class loading and initialization.
+- Allocation and garbage collection.
+- Lock or thread wait times.
+- I/O activity captured by the recording.
+- Integration with startup steps when using compatible instrumentation.
 
-Spring có FlightRecorderApplicationStartup cho cách ghi nhận startup qua JFR. Đây là một lựa chọn cấu hình ApplicationStartup khác với ví dụ buffer; cần chọn và cấu hình theo mục tiêu đo.
+Spring offers `FlightRecorderApplicationStartup` for recording startup via JFR. This is a different `ApplicationStartup` option from the buffering example; choose and configure it according to measurement goals.
 
-Một lệnh minh họa khi môi trường đã có JDK hỗ trợ:
+An illustrative command when the environment has a supporting JDK:
 
 ```text
 java -XX:StartFlightRecording=filename=repository-startup.jfr,settings=profile,dumponexit=true -jar application.jar
 ```
 
-Lệnh này chỉ minh họa cách chạy một phiên đo; bài không cung cấp kết quả recording đã thực hiện.
+This command only illustrates how to run a measurement session; this article does not include pre-recorded JFR results.
 
-Cần bảo đảm recording bắt đầu đủ sớm và kết thúc sau các mốc muốn quan sát. Một profile chỉ bắt đầu sau khi ứng dụng đã sẵn sàng sẽ không phản ánh startup trước đó.
+Ensure the recording starts early enough and ends after the milestones you wish to observe. A profile started only after the application is already ready will not reflect prior startup.
 
-### Đọc profile theo giả thuyết
+### Reading Profiles by Hypothesis
 
-Nếu repository bean mất nhiều thời gian nhưng stack cho thấy phần lớn đang chờ kết nối hoặc khởi tạo provider, tối ưu tên derived query khó giải quyết vấn đề chính.
+If a repository bean takes a long time yet stacks show most time spent waiting on connections or initializing the provider, optimizing derived query names is unlikely to address the main issue.
 
-Nếu allocation tập trung ở phân tích type hoặc property path, mới cần khoanh vùng metadata, cache hoặc số lượng cấu trúc được tạo.
+If allocations concentrate in type or property-path analysis, only then should you target metadata, caching, or the number of structures built.
 
-Sampling profile có giới hạn độ phân giải. Một thao tác rất ngắn có thể khó quan sát riêng lẻ; microbenchmark phù hợp hơn cho câu hỏi hẹp đó.
+Sampling profiles have resolution limits. A very short operation may be hard to observe individually; a microbenchmark fits that narrow question better.
 
-## 8. Đo bean lookup và lần gọi đầu tiên riêng nhau
+## 8. Measure Bean Lookup and First Invocation Separately
 
-Trong một môi trường đo đã cấu hình context và store, có thể tách hai mốc:
+In a measurement environment with context and store already configured, two milestones can be separated:
 
 ```java
 long lookupStarted = System.nanoTime();
@@ -286,31 +286,31 @@ repository.findByEmail("benchmark@example.invalid");
 long firstCallNanos = System.nanoTime() - firstCallStarted;
 ```
 
-Đoạn mã giả định:
+This snippet assumes:
 
-- `context` là context đã tạo theo cấu hình cần đo.
-- Repository có query method tương ứng.
-- Backend kiểm thử và dữ liệu được kiểm soát.
-- Kết quả và lỗi được kiểm tra, không bỏ qua lỗi để coi là thành công.
+- `context` is a context created under the configuration being measured.
+- The repository has the matching query method.
+- The test backend and data are controlled.
+- Results and errors are checked rather than ignoring errors and treating them as success.
 
-Hai phép đo không có cùng phạm vi:
+The two measurements do not cover the same scope:
 
-| Mốc | Có thể bao gồm |
+| Milestone | May Include |
 |---|---|
-| getBean | Lookup bean, tạo bean nếu chưa có hoặc trả một proxy |
-| Lần query đầu | Khởi tạo bị trì hoãn, chuẩn bị query, lấy connection, truy vấn và mapping |
+| `getBean` | Bean lookup, creating the bean if not yet created, or returning a proxy |
+| First query | Deferred initialization, query preparation, connection acquisition, query execution, and mapping |
 
-Với lazy proxy, getBean có thể trả nhanh nhưng chưa kích hoạt toàn bộ phần đích. Vì vậy, không dùng thời gian getBean làm bằng chứng repository đã hoàn toàn sẵn sàng.
+With a lazy proxy, `getBean` may return quickly without having triggered the entire target setup. Therefore, do not use `getBean` duration as proof that the repository is fully initialized.
 
-Lần gọi đầu cũng không phải phép đo parser riêng, vì nó có I/O và nhiều lớp khác.
+The first call is also not an isolated parser measurement, because it includes I/O and many other layers.
 
-Sau đó có thể đo các lần gọi cùng query trên trạng thái đã hoạt động để thấy mức chi phí chuyển từ startup sang request đầu. Không lấy “lần đầu trừ lần sau” rồi gọi toàn bộ chênh lệch là parser; chênh lệch còn có thể do JIT, cache, kết nối và backend.
+Afterward, you can measure subsequent calls to the same query in steady state to see the cost shift from startup to the first request. Do not take "first minus subsequent" and call the entire difference "parser"; the difference can also come from JIT, caches, connections, and backend state.
 
-## 9. Microbenchmark PartTree và RepositoryMetadata bằng JMH
+## 9. Microbenchmarking `PartTree` and `RepositoryMetadata` with JMH
 
-Đối với thao tác ngắn trong JVM, JMH giúp quản lý warmup, iteration, fork và việc tiêu thụ kết quả.
+For short JVM operations, JMH helps manage warm-up, iterations, forks, and result consumption.
 
-Ví dụ sau cần thư viện JMH và annotation processing được cấu hình trong môi trường benchmark. Đây là mã minh họa, không phải cấu hình build hay kết quả benchmark đã chạy.
+The following example requires JMH dependencies and annotation processing configured in the benchmark environment. This is illustrative code, not a build configuration or pre-run benchmark output.
 
 ```java
 import java.util.List;
@@ -407,83 +407,83 @@ public class RepositoryPlanningBenchmark {
 }
 ```
 
-Domain trong benchmark chỉ cần phục vụ type/property inspection của Commons. Nó không được cấu hình như một entity của một store.
+The domain classes in the benchmark only serve Commons type/property inspection. They are not configured as entities for any store.
 
-### Phép đo này trả lời gì?
+### What Does This Measurement Answer?
 
-`buildPartTree` đo việc tạo PartTree lặp lại cho một tên method và domain type trong điều kiện benchmark.
+`buildPartTree` measures repeatedly constructing `PartTree` for a method name and domain type under benchmark conditions.
 
-`inspectRepositoryInterface` đo việc lấy RepositoryMetadata qua API được gọi trong benchmark. Nó không tạo repository implementation hoặc proxy đầy đủ.
+`inspectRepositoryInterface` measures retrieving `RepositoryMetadata` via the API invoked in the benchmark. It does not create a full repository implementation or proxy.
 
-Kết quả được trả ra để harness JMH tiêu thụ. Không bỏ kết quả vào một biến không dùng rồi tự chạy vòng lặp lớn bằng đồng hồ thủ công.
+Results are returned for the JMH harness to consume. Do not discard the result into an unused variable and run a manual loop timed by hand.
 
-### Vì sao dùng state riêng cho parser?
+### Why Use Separate State for the Parser?
 
-Danh sách method name chỉ ảnh hưởng benchmark parser. Benchmark metadata không bị lặp thành nhiều tổ hợp tham số không liên quan, giúp kết quả dễ diễn giải hơn.
+The method name list affects only the parser benchmark. The metadata benchmark is not repeated across unrelated parameter combinations, making results easier to interpret.
 
-Các query name đều trỏ tới property có thật. Một lỗi đánh máy gây exception không nên bị lẫn vào phép đo đường parse thành công.
+All query names point to real properties. A typo that throws an exception should not be mixed into measurements of the successful parse path.
 
-## 10. Benchmark đã warm không phải startup lạnh
+## 10. A Warmed Benchmark Is Not Cold Startup
 
-Trong ví dụ JMH:
+In the JMH example:
 
-- Các class đã được tham chiếu trong quá trình chạy.
-- JIT có thời gian tối ưu.
-- Cache liên quan đến type hoặc property có thể đã được làm nóng.
-- Cùng một nhóm method name được dùng nhiều lần.
+- Classes have already been referenced during execution.
+- JIT has had time to optimize.
+- Caches related to types or properties may already be warm.
+- The same set of method names is reused repeatedly.
 
-Do đó, kết quả không đại diện cho toàn bộ chi phí gặp một domain type lần đầu trong một JVM mới.
+Therefore, the result does not represent the full cost of encountering a domain type for the first time in a fresh JVM.
 
-Có thể phân biệt:
+You can distinguish:
 
-| Thí nghiệm | Mục tiêu |
+| Experiment | Target |
 |---|---|
-| Lặp tạo PartTree cho cùng type | Chi phí lặp ở trạng thái đã hoạt động |
-| Lấy lại metadata từ hạ tầng có cache | Chi phí lookup trong phạm vi cache đó |
-| Mỗi lần chạy ứng dụng bằng process mới | Startup của JVM và ứng dụng theo mốc đã chọn |
-| Lần gọi repository đầu sau readiness | Chi phí mà client đầu tiên có thể phải chịu |
-| Nhiều domain/method khác nhau | Ảnh hưởng của kích thước và độ đa dạng mô hình |
+| Repeatedly building `PartTree` for the same type | Steady-state repeated cost |
+| Re-fetching metadata from cached infrastructure | Lookup cost within that cache's scope |
+| Launching the application in a fresh process each run | JVM and application startup up to the chosen milestone |
+| First repository call after readiness | Cost the first client may pay |
+| Many distinct domains/methods | Impact of model size and diversity |
 
-Một process mới tạo điều kiện tốt hơn để khảo sát trạng thái JVM mới, nhưng cache hệ điều hành, file và backend vẫn có thể nóng.
+A fresh process provides better conditions for studying fresh JVM state, though OS, filesystem, and backend caches may still be warm.
 
-Tạo classloader mới cũng không tự xóa mọi cache của JVM hay backend. Nó còn bổ sung chi phí và vấn đề vòng đời classloader, nên không được coi là cách mô phỏng startup lạnh một cách tự động.
+Creating a new classloader also does not clear all JVM or backend caches automatically. It adds classloader overhead and lifecycle issues, so it should not be treated as an automatic cold-startup simulator.
 
-Nếu dùng chế độ single-shot hoặc thay đổi warmup của JMH, hãy ghi rõ phạm vi còn được harness chuẩn bị trước phép đo. Không đổi tên kết quả thành “cold startup” chỉ vì bỏ warmup.
+If using JMH single-shot mode or changing warm-up, explicitly document what the harness still prepares before measurement. Do not rename results "cold startup" merely because warm-up was removed.
 
-## 11. Đo mapping metadata trong đúng context của store
+## 11. Measure Mapping Metadata in the Actual Store Context
 
-RepositoryMetadata không thay thế persistent entity metadata.
+`RepositoryMetadata` does not replace persistent entity metadata.
 
-Để khảo sát mapping, cần dùng mapping context thực sự của module đang đo và xác định:
+To examine mapping, use the actual mapping context of the module under measurement and determine:
 
-1. Domain đã được đăng ký hoặc khởi tạo trước đó chưa?
-2. Lần lấy entity metadata là lần tạo mới hay lookup lại?
-3. Mapping context đã khởi tạo toàn bộ domain từ trước chưa?
-4. Có callback hoặc store infrastructure nào chạy cùng thời điểm không?
-5. Có dependency nào đang bị trì hoãn và bị kích hoạt bởi phép đo không?
+1. Was the domain already registered or initialized beforehand?
+2. Is retrieving entity metadata a fresh creation or a repeat lookup?
+3. Did the mapping context pre-initialize all domains earlier?
+4. Are any callbacks or store infrastructure running at the same time?
+5. Is a deferred dependency being triggered by the measurement itself?
 
-Ví dụ về hai phạm vi khác nhau:
+Example of two different scopes:
 
 ```text
-A. Context refresh đã khởi tạo mapping.
-   Sau đó đo getPersistentEntity.
-   -> chủ yếu quan sát đường lấy thông tin đã có.
+A. Context refresh already initialized mapping.
+   Then measure getPersistentEntity.
+   -> mostly observes the path retrieving existing information.
 
-B. Đo giai đoạn mapping context lần đầu nhận domain.
-   -> có thể gồm introspection và xây mô hình property.
+B. Measure the stage where mapping context first receives a domain.
+   -> may include introspection and building the property model.
 ```
 
-Không báo A như thể đã đo B.
+Do not report A as if you had measured B.
 
-Với JPA, việc tạo metamodel của provider còn nằm trong hạ tầng JPA. Không mặc định thời gian tạo EntityManagerFactory bằng thời gian metadata của Commons.
+With JPA, building the provider's metamodel also lives inside JPA infrastructure. Do not assume `EntityManagerFactory` creation time equals Commons metadata time.
 
-Với auditing, projection hoặc custom conversion, metadata có thể phát sinh thêm nhu cầu xử lý. Cần so sánh mô hình thực tế thay vì chỉ benchmark một POJO rất nhỏ rồi suy rộng cho mọi domain.
+With auditing, projections, or custom conversions, metadata may incur additional processing needs. Compare realistic models rather than benchmarking one tiny POJO and extrapolating to all domains.
 
-## 12. Bootstrap mode có thể chuyển chi phí sang mốc khác
+## 12. Bootstrap Modes Can Shift Cost to Another Milestone
 
-Một số module cung cấp cách điều khiển thời điểm khởi tạo repository. Trong Spring Data JPA, có thể gặp các chế độ DEFAULT, LAZY và DEFERRED.
+Some modules offer ways to control when repositories are initialized. In Spring Data JPA, you may encounter `DEFAULT`, `LAZY`, and `DEFERRED` modes.
 
-Ví dụ cấu hình JPA minh họa:
+Illustrative JPA configuration example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -498,165 +498,165 @@ public class CustomerRepositoryConfiguration {
 }
 ```
 
-Cần đặt cấu hình này trong hạ tầng JPA phù hợp, không thêm một nhóm scan trùng với cấu hình đang tồn tại.
+Place this configuration in appropriate JPA infrastructure without adding a duplicate scan overlapping an existing configuration.
 
-Ý nghĩa cần xem xét:
+Semantics to examine:
 
-| Chế độ hoặc cách khởi tạo | Điều cần quan sát |
+| Mode or Initialization Approach | What to Observe |
 |---|---|
-| Khởi tạo sớm theo cấu hình thông thường | Bao nhiêu công việc được làm trước mốc startup đã chọn? |
-| Lazy | Công việc nào bị dời tới lần sử dụng đầu? |
-| Deferred của JPA | Việc khởi tạo được phối hợp với vòng đời context/hạ tầng JPA như thế nào? |
+| Eager initialization under default config | How much work happens before the chosen startup milestone? |
+| Lazy | Which work is shifted to first use? |
+| JPA `DEFERRED` | How is initialization coordinated with the context/JPA infrastructure lifecycle? |
 
-DEFERRED của JPA không đơn giản là bỏ qua mọi kiểm tra tới một request bất kỳ; nó gắn việc khởi tạo repository với giai đoạn vòng đời phù hợp để hoàn tất việc khởi tạo/kiểm tra trong quá trình startup.
+JPA `DEFERRED` does not simply skip all checks until an arbitrary request; it ties repository initialization to an appropriate lifecycle phase so initialization/validation completes during startup.
 
-Chi tiết và tương tác với cấu hình khác cần được xác minh trong module và phiên bản của dự án.
+Details and interactions with other configurations must be verified in the project's module and version.
 
-Khi so sánh, hãy đo ít nhất:
+When comparing, measure at least:
 
-- Mốc startup.
-- Mốc repository đã thực sự được khởi tạo.
-- Lần dùng đầu.
-- Thời điểm lỗi cấu hình được phát hiện.
+- The startup milestone.
+- When repositories are actually initialized.
+- First use.
+- When configuration errors are detected.
 
-Startup ngắn hơn nhưng request đầu chậm hơn có thể là chuyển chi phí, không phải loại bỏ chi phí.
+Shorter startup coupled with a slower first request may be cost shifting, not cost elimination.
 
-Global lazy initialization của ứng dụng và bootstrap mode của repository cũng không phải cùng một cơ chế.
+Application-wide global lazy initialization and repository bootstrap mode are also not the same mechanism.
 
-## 13. Thiết kế thí nghiệm để tìm nguyên nhân
+## 13. Design Experiments to Isolate Causes
 
-Thay đổi một yếu tố mỗi lần giúp kết quả có thể giải thích.
+Changing one factor at a time makes results explainable.
 
-| Yếu tố | Cách so sánh có chủ đích |
+| Factor | Intentional Comparison |
 |---|---|
-| Số repository | Cùng kiểu domain/query, tăng số interface thật sự cần tạo |
-| Số query method | Giữ hạ tầng store ổn định, thay số method cần chuẩn bị |
-| Cấu trúc method name | Property đơn, property lồng, nhiều điều kiện, sort tĩnh |
-| Mô hình domain | Domain nhỏ so với mô hình nhiều property và quan hệ |
-| Fragment | Có hoặc không có implementation tùy biến tương ứng |
-| Query lookup | Derived query và query khai báo trong cùng phạm vi phù hợp |
-| Cache | Lần đầu và lần lấy lại trong cùng context |
-| Bootstrap | Cùng cấu hình dữ liệu, đổi thời điểm khởi tạo |
-| Môi trường | Giữ JDK, tài nguyên và backend nhất quán giữa các mẫu |
+| Repository count | Same domain/query style, increasing the number of interfaces actually created |
+| Query method count | Keep store infrastructure stable, varying the number of methods to prepare |
+| Method name structure | Simple property, nested property, multiple predicates, static sort |
+| Domain model | Small domain versus model with many properties and relationships |
+| Fragments | With or without corresponding custom implementations |
+| Query lookup | Derived query versus declared query in the same appropriate scope |
+| Caching | First retrieval versus repeat retrieval in the same context |
+| Bootstrap | Same data config, changing initialization timing |
+| Environment | Keep JDK, resources, and backend consistent across samples |
 
-Tên method dài hơn không tự chứng minh thời gian tăng tuyến tính theo số ký tự. Đường dẫn property, kiểu domain, lookup và cache cũng ảnh hưởng.
+A longer method name does not automatically prove time grows linearly with character count. Property paths, domain types, lookup, and caching also matter.
 
-Dùng query khai báo không tự bảo đảm startup nhanh hơn derived query. Module hoặc provider có thể kiểm tra query khai báo và làm những công việc khác.
+Using a declared query does not automatically guarantee faster startup than a derived query. The module or provider may validate declared queries and perform different work.
 
-Nếu tạo nhiều interface hoặc class tổng hợp cho thí nghiệm, cần nêu rõ chúng là mô hình thử, không phải workload production đã được đo.
+If generating synthetic interfaces or classes for an experiment, explicitly state they are test models, not a measured production workload.
 
-## 14. Kiểm soát môi trường và nhiễu phép đo
+## 14. Control the Environment and Measurement Noise
 
-Các thông tin tối thiểu nên được giữ hoặc ghi lại:
+Minimum details to keep constant or record:
 
-- JDK và chế độ JVM.
-- Phiên bản Spring Data, Spring Framework và module store.
-- Số repository, domain và query method.
-- Cấu hình scan.
-- Bootstrap hoặc lazy configuration.
-- Backend cùng trạng thái dữ liệu.
-- Giới hạn CPU, bộ nhớ và hoạt động cạnh tranh.
-- Cơ chế quan sát được bật.
-- Mốc bắt đầu và kết thúc của từng phép đo.
+- JDK and JVM mode.
+- Spring Data, Spring Framework, and store module versions.
+- Counts of repositories, domains, and query methods.
+- Scan configuration.
+- Bootstrap or lazy configuration.
+- Backend and its data state.
+- CPU, memory limits, and competing activity.
+- Enabled observability mechanisms.
+- Start and end boundaries of each measurement.
 
-Các nguồn nhiễu thường gặp:
+Common sources of noise:
 
-| Nguồn nhiễu | Có thể làm sai diễn giải |
+| Noise Source | How It Can Skew Interpretation |
 |---|---|
-| Tải dependency hoặc image trong lần chạy đầu | Bị tính nhầm vào thời gian ứng dụng |
-| DNS, TLS và connection pool | Bị tính nhầm thành parser hoặc metadata |
-| Tạo schema/migration | Bị quy cho repository vì xảy ra trước khi repository sẵn sàng |
-| JIT và class loading | Làm lần đầu khác nhiều lần sau |
-| Cache backend và hệ điều hành | Làm “process mới” vẫn chưa phải mọi tầng đều lạnh |
-| Debugger hoặc log rất chi tiết | Tăng thời gian và thay đổi phân bố |
-| Profiling hoặc instrumentation | Có overhead cần hiểu khi so sánh |
-| Context kiểm thử được tái sử dụng | Che mất chi phí khởi tạo mà test tưởng đang đo |
+| Downloading dependencies or pulling images on first run | Mistakenly counted as application time |
+| DNS, TLS, and connection pool setup | Mistakenly attributed to parser or metadata |
+| Schema creation/migration | Attributed to repositories because it occurs before repositories become ready |
+| JIT and class loading | Makes first execution differ greatly from subsequent runs |
+| Backend and OS caches | Means a "fresh process" is still not cold across every layer |
+| Debugger or verbose logging | Adds time and alters distributions |
+| Profiling or instrumentation | Carries overhead that must be understood when comparing |
+| Reused test context | Hides initialization cost the test thinks it is measuring |
 
-Không dùng một vòng lặp lấy cùng bean từ cùng context để kết luận thời gian tạo repository mới. Sau lần tạo đầu, thao tác đó có thể chỉ là lookup bean đã có.
+Do not loop fetching the same bean from the same context to conclude how long creating a new repository takes. After the first creation, that operation may merely be looking up an existing bean.
 
-## 15. Đọc số đo và báo cáo đúng giới hạn
+## 15. Read Measurements and Report Limits Accurately
 
-Không chỉ báo một số nhỏ nhất từ một lần chạy.
+Do not report only the smallest number from a single run.
 
-Với startup process, nên có nhiều lần chạy độc lập và trình bày phân bố hoặc các mốc thống kê phù hợp. Với JMH, giữ kết quả theo fork, sai số và đơn vị của phép đo.
+For process startup, run multiple independent executions and present distributions or appropriate statistical summaries. For JMH, keep per-fork results, error margins, and measurement units.
 
-Một mẫu báo cáo có thể gồm:
+A report template may include:
 
-| Trường | Nội dung cần ghi |
+| Field | What to Record |
 |---|---|
-| Mục tiêu | Startup toàn ứng dụng hay thao tác Commons cụ thể |
-| Phạm vi | Mốc bắt đầu/kết thúc hoặc API được benchmark |
-| Điều kiện | Phiên bản, cấu hình và workload |
-| Trạng thái | Process mới, context mới hay cache đã nóng |
-| Kết quả | Số đo, đơn vị, số mẫu và biến thiên |
-| Phân tích | Bằng chứng cho phần chi phí chi phối |
-| Giới hạn | Những gì chưa được phép đo xác minh |
+| Objective | Full application startup or a specific Commons operation |
+| Scope | Start/end boundaries or benchmarked APIs |
+| Conditions | Versions, configuration, and workload |
+| State | Fresh process, fresh context, or warm cache |
+| Results | Measurements, units, sample count, and variance |
+| Analysis | Evidence for the dominant cost component |
+| Limitations | What the measurement cannot verify |
 
-Ví dụ cách diễn đạt đúng:
+Example of accurate phrasing:
 
-> Benchmark này đo tạo PartTree lặp lại trên ba method name với cùng domain type sau warmup. Nó không đo thời gian tạo repository proxy hoặc khởi động ứng dụng.
+> This benchmark measures repeated `PartTree` construction across three method names with the same domain type after warm-up. It does not measure repository proxy creation or application startup.
 
-Không dùng một microbenchmark rất ngắn để nhân với số method rồi khẳng định đó là tổng startup. Trong ứng dụng thật, cache, dependency dùng chung, class loading và hoạt động song song khiến phép nhân đó có thể sai.
+Do not take a tiny microbenchmark, multiply by method count, and claim that is total startup time. In real applications, caching, shared dependencies, class loading, and parallel activity make such multiplication wrong.
 
-Tương tự, một thay đổi vài phần trăm nhưng nằm trong biến thiên giữa các lần chạy chưa đủ để kết luận đã cải thiện.
+Similarly, a change of a few percent that falls within run-to-run variance is not enough to conclude an improvement.
 
-## 16. Tối ưu sau khi đã xác định phần chi phí chi phối
+## 16. Optimize After Identifying the Dominant Cost
 
-Một số hướng xem xét theo bằng chứng:
+Some directions to evaluate based on evidence:
 
-| Kết quả quan sát | Hướng cần đánh giá |
+| Observed Result | Direction to Evaluate |
 |---|---|
-| Scan quá rộng hoặc tạo repository không dùng | Giới hạn phạm vi cấu hình và loại bỏ đăng ký không cần |
-| Hạ tầng store hoặc migration chi phối | Điều tra phần đó thay vì chỉ sửa parser |
-| Khởi tạo repository sớm chi phối nhưng không phải đường cần ngay | Đánh giá bootstrap/lazy cùng request đầu và thời điểm phát hiện lỗi |
-| Mapping mô hình lớn chi phối | Kiểm tra số domain, metadata mở rộng và phạm vi thực sự cần |
-| Property/type inspection bị thực hiện lặp ngoài dự kiến | Xem vòng đời object và cách dùng hạ tầng hiện có |
-| Công việc bị lặp do nhiều context | Xác định context nào thật sự cần cùng nhóm repository |
+| Overly broad scanning or creating unused repositories | Narrow scan scope and remove unneeded registrations |
+| Store infrastructure or migrations dominate | Investigate those areas rather than tweaking only the parser |
+| Eager repository initialization dominates on non-urgent paths | Evaluate bootstrap/lazy modes alongside first-request and error-detection timing |
+| Large-model mapping dominates | Inspect domain count, extended metadata, and what scope is genuinely needed |
+| Unexpected repeated property/type inspection | Review object lifecycles and use of existing infrastructure |
+| Duplicated work across multiple contexts | Determine which contexts truly need the same repository group |
 
-Một generic base repository không phải repository độc lập có thể cần được đánh dấu hoặc tổ chức đúng theo cơ chế framework, chẳng hạn dùng NoRepositoryBean khi phù hợp. Không gắn annotation đó lên repository thật chỉ để làm số startup giảm rồi vô tình mất bean cần thiết.
+A generic base repository that is not a standalone repository may need to be marked or organized properly via the framework's mechanism, such as using `@NoRepositoryBean` when appropriate. Do not attach that annotation to real repositories just to lower startup numbers and accidentally lose needed beans.
 
-Không tự thêm một static cache giữ Class hoặc metadata vô hạn để cải thiện microbenchmark. Cách làm đó có thể gây vấn đề classloader, vòng đời, bộ nhớ và tính đúng của cấu hình.
+Do not add an unbounded static cache holding `Class` or metadata instances solely to boost microbenchmarks. Doing so can cause classloader, lifecycle, memory, and configuration-correctness issues.
 
-AOT hoặc native image cũng có thể chuyển một phần công việc sang thời điểm build. Khi so sánh, cần nêu rõ mô hình thực thi và mốc đo; không coi mọi chi phí đã biến mất chỉ vì không còn xuất hiện tại cùng một thời điểm runtime.
+AOT or native images can also shift some work to build time. When comparing, explicitly state the execution model and measurement boundaries; do not claim all cost disappeared simply because it no longer appears at the same runtime milestone.
 
-## 17. Các kết luận dễ sai
+## 17. Conclusions Easy to Get Wrong
 
-| Kết luận | Vì sao chưa đủ cơ sở? |
+| Conclusion | Why It Lacks Sufficient Basis |
 |---|---|
-| Repository bean mất lâu nên PartTree chậm | Thời gian có thể nằm ở dependency hoặc chờ I/O |
-| getBean rất nhanh nên repository đã khởi tạo đầy đủ | Có thể chỉ trả lazy proxy |
-| Lần query đầu chậm hơn nên chênh lệch là parser | Còn JIT, connection, backend và mapping |
-| Tạo RepositoryMetadata bằng tạo toàn bộ mapping | Hai phạm vi metadata khác nhau |
-| JMH sau warmup bằng startup lạnh | Điều kiện cache và JVM khác nhau |
-| Đổi sang lazy đã loại bỏ chi phí | Có thể chuyển chi phí sang request đầu |
-| Cộng mọi startup step là tổng startup | Step có thể lồng nhau hoặc chồng lấp |
-| Một lần chạy nhanh hơn là đã tối ưu | Chưa xét biến thiên và điều kiện môi trường |
-| Query khai báo luôn khởi tạo nhanh hơn derived query | Query lookup và validation của store có chi phí riêng |
-| Đo parser là đã đo được hiệu năng truy vấn | Parser không thực thi backend |
+| Repository bean takes long, so `PartTree` is slow | Time may lie in dependencies or I/O waits |
+| `getBean` is very fast, so repository is fully initialized | It may have returned only a lazy proxy |
+| First query is slower, so the gap is the parser | Also includes JIT, connections, backend, and mapping |
+| Creating `RepositoryMetadata` equals creating all mapping | Two different metadata scopes |
+| Post-warmup JMH equals cold startup | Cache and JVM conditions differ |
+| Switching to lazy eliminated the cost | May have shifted cost to the first request |
+| Summing all startup steps gives total startup | Steps can nest or overlap |
+| One faster run means it is optimized | Ignores variance and environmental conditions |
+| Declared queries always initialize faster than derived queries | Store query lookup and validation carry their own cost |
+| Measuring the parser measures query performance | The parser does not execute against the backend |
 
-Một kết luận tốt cần khớp với phạm vi phép đo và có bằng chứng từ đúng lớp xử lý.
+A sound conclusion must match the measurement scope and have evidence from the right processing layer.
 
-## 18. Bài thực hành
+## 18. Practice Exercise
 
-Với một ứng dụng Spring Data có cấu hình kiểm thử riêng:
+With a Spring Data application having an isolated test configuration:
 
-1. Định nghĩa mốc startup muốn đo và ghi rõ có tính JVM startup hay không.
-2. Thu thập timeline tạo context và các dependency quan trọng của repository.
-3. Đo lookup bean và query đầu như hai phạm vi khác nhau.
-4. Chạy một microbenchmark PartTree với property đơn và property lồng.
-5. Đo RepositoryMetadata riêng, không gộp với mapping của store.
-6. So sánh lần truy cập metadata đầu và lần lấy lại trong cùng vòng đời.
-7. Nếu module có bootstrap mode, đo cả readiness và first use khi thay đổi chế độ.
-8. Kiểm tra profile để phân biệt CPU, allocation và thời gian chờ.
-9. Ghi lại số mẫu, biến thiên và điều kiện cache.
-10. Đưa ra một đề xuất chỉ nhắm vào phần chi phí đã có bằng chứng.
+1. Define the startup milestone to measure and state whether JVM startup is included.
+2. Collect the context-creation timeline and key repository dependencies.
+3. Measure bean lookup and first query as two separate scopes.
+4. Run a `PartTree` microbenchmark with single properties and nested properties.
+5. Measure `RepositoryMetadata` separately without bundling store mapping.
+6. Compare initial metadata access against repeat retrieval in the same lifecycle.
+7. If the module supports bootstrap modes, measure both readiness and first use when changing modes.
+8. Inspect profiles to separate CPU, allocations, and wait time.
+9. Record sample counts, variance, and cache conditions.
+10. Propose one change targeting only the cost component backed by evidence.
 
-Các đoạn mã và công cụ trong bài phục vụ thiết kế phép đo. Bài không khẳng định đã chạy benchmark hoặc cung cấp con số hiệu năng thực tế cho một dự án cụ thể.
+The snippets and tools in this lesson support measurement design. This lesson does not claim to have executed benchmarks or provide actual performance numbers for a specific project.
 
-## 19. Những điều cần nắm vững
+## 19. Key Things to Master
 
-Đo startup repository cần bắt đầu từ phạm vi rõ ràng. Tạo context, tạo proxy, parse derived query, xây metadata và gọi backend lần đầu là những công việc khác nhau.
+Measuring repository startup must begin with a clear scope. Creating the context, creating proxies, parsing derived queries, building metadata, and making the first backend call are distinct pieces of work.
 
-Timeline và JFR giúp khoanh vùng chi phí trong ứng dụng thật. JMH phù hợp cho một thao tác JVM hẹp như tạo PartTree hoặc lấy RepositoryMetadata trong điều kiện được kiểm soát.
+Timelines and JFR help narrow down costs in real applications. JMH fits narrow JVM operations such as constructing `PartTree` or obtaining `RepositoryMetadata` under controlled conditions.
 
-Hãy báo đúng điều đã đo, phân biệt trạng thái mới với trạng thái đã nóng và kiểm tra nơi chi phí được chuyển đến khi thay đổi bootstrap. Tối ưu có ý nghĩa khi cải thiện mốc mà ứng dụng và người dùng thực sự cần.
+Report accurately what was measured, distinguish fresh state from warm state, and check where cost moves when changing bootstrap behavior. Optimization is meaningful when it improves the milestone the application and users actually care about.

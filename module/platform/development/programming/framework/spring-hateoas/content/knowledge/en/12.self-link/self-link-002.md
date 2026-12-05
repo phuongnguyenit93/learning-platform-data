@@ -1,12 +1,12 @@
-# Xác định URI hiện tại
+# Determining the Current URI
 
-Trong Spring HATEOAS, self link là liên kết trỏ tới chính tài nguyên đang được biểu diễn. URI của self link cho client biết địa chỉ để truy cập lại tài nguyên đó. Để tạo link đúng, ứng dụng cần xác định URI từ ánh xạ controller hoặc từ request HTTP hiện tại, tùy theo loại tài nguyên và ngữ cảnh response.
+In Spring HATEOAS, a self link points to the resource currently being represented. The URI of the self link tells the client where to re-access that resource. To generate the right link, the application must determine the URI either from a controller mapping or from the current HTTP request, depending on the resource type and response context.
 
-Với tài nguyên có định danh rõ ràng như một đơn hàng, cách ổn định thường là tạo URI từ phương thức controller bằng `WebMvcLinkBuilder`. Với collection tìm kiếm hoặc phân trang, URI hiện tại có thể cần giữ các query parameter của request như `status`, `page` và `size`. Spring HATEOAS và Spring Web cung cấp các công cụ để xử lý cả hai trường hợp.
+For resources with a clear identifier such as an order, the stable approach is usually to build the URI from the controller method using `WebMvcLinkBuilder`. For search or paginated collections, the current URI may need to preserve request query parameters such as `status`, `page`, and `size`. Spring HATEOAS and Spring Web provide tools to handle both cases.
 
-## Self link đại diện cho URI nào?
+## Which URI does the self link represent?
 
-Self link dùng relation chuẩn `self` để trỏ về tài nguyên hiện tại. Ví dụ, representation của đơn hàng `ORD-2048` có thể chứa:
+A self link uses the standard `self` relation to point to the current resource. For example, the representation of order `ORD-2048` might contain:
 
 ```json
 {
@@ -20,13 +20,13 @@ Self link dùng relation chuẩn `self` để trỏ về tài nguyên hiện t�
 }
 ```
 
-URI trong `href` cần xác định đúng tài nguyên đang được biểu diễn. Client có thể theo link này để tải lại tài nguyên hoặc dùng nó làm URI tham chiếu trong các thao tác tiếp theo.
+The URI in `href` must accurately identify the resource being represented. Clients can follow this link to reload the resource or use it as a reference URI in subsequent operations.
 
-Self link không nhất thiết phải giống URL của request đã tạo ra response. Ví dụ, một lệnh `POST /api/orders` tạo đơn hàng mới; response của lệnh đó biểu diễn đơn hàng vừa tạo, nên self link cần trỏ tới `GET /api/orders/{id}`. Tương tự, một response tìm kiếm có thể được tạo từ URL chứa bộ lọc và phân trang; self link của collection nên phản ánh truy vấn hiện tại nếu truy vấn đó là một phần của tài nguyên collection đang được biểu diễn.
+The self link does not necessarily match the request URL that produced the response. For example, a `POST /api/orders` call creates a new order; its response represents the newly created order, so the self link should point to `GET /api/orders/{id}`. Similarly, a search response may be produced from a URL containing filters and pagination; the collection's self link should reflect the current query if that query is part of the collection resource being represented.
 
-## Cách 1: Tạo URI từ mapping controller
+## Approach 1: Building the URI from a controller mapping
 
-Với tài nguyên có ID, nên tạo link từ mapping của controller bằng `linkTo(...)` và `methodOn(...)`. Spring HATEOAS đọc mapping và tham số của phương thức để xây dựng URI.
+For resources with an ID, you should build links from the controller mapping using `linkTo(...)` and `methodOn(...)`. Spring HATEOAS inspects the method's mapping and parameters to construct the URI.
 
 ```java
 import java.util.UUID;
@@ -64,13 +64,13 @@ public class OrderController {
 }
 ```
 
-`methodOn(OrderController.class).one(id)` tham chiếu phương thức đọc tài nguyên. `linkTo(...)` dựa trên mapping `@RequestMapping("/api/orders")` và `@GetMapping("/{id}")` để tạo URI; `withSelfRel()` gắn quan hệ `self`.
+`methodOn(OrderController.class).one(id)` references the resource retrieval method. `linkTo(...)` uses the `@RequestMapping("/api/orders")` and `@GetMapping("/{id}")` mappings to build the URI; `withSelfRel()` attaches the `self` relation.
 
-Ưu điểm của cách này là URI đi theo mapping controller. Nếu đường dẫn được đổi từ `/api/orders/{id}` sang `/api/v2/orders/{id}`, link builder sẽ dùng mapping mới sau khi ứng dụng được cập nhật. Mã tạo link không phải tự nối chuỗi URL hoặc tự định dạng ID.
+The benefit of this approach is that the URI tracks the controller mapping. If the path changes from `/api/orders/{id}` to `/api/v2/orders/{id}`, the link builder automatically uses the updated mapping once the application is updated. Link-building code does not have to concatenate URL strings or format IDs manually.
 
-### Tạo self link trong assembler
+### Creating the self link in an assembler
 
-Khi nhiều endpoint cùng biểu diễn một loại tài nguyên, hãy đặt logic tạo self link trong `RepresentationModelAssembler`:
+When multiple endpoints represent the same type of resource, place the self-link generation logic in a `RepresentationModelAssembler`:
 
 ```java
 import java.util.UUID;
@@ -103,11 +103,11 @@ public class OrderModelAssembler
 }
 ```
 
-Controller chỉ cần lấy dữ liệu và gọi `assembler.toModel(order)`. Nhờ đó, mọi response đơn hàng dùng cùng quy tắc xác định URI hiện tại.
+The controller simply fetches the data and calls `assembler.toModel(order)`. As a result, all order responses follow the same rules for determining the current URI.
 
-## Cách 2: Lấy URI từ HTTP request hiện tại
+## Approach 2: Reading the URI from the current HTTP request
 
-Trong một số trường hợp, cần dùng chính URI của request đang xử lý, bao gồm cả query parameter. Spring Web cung cấp `ServletUriComponentsBuilder` để đọc URI từ request hiện tại.
+In some cases, you need the exact URI of the request being processed, including query parameters. Spring Web provides `ServletUriComponentsBuilder` to read the URI from the current request.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -123,23 +123,23 @@ Link self = Link.of(currentUri).withSelfRel();
 EntityModel<SearchResult> model = EntityModel.of(result, self);
 ```
 
-`fromCurrentRequest()` lấy URI hiện tại cùng query string. Ví dụ, request:
+`fromCurrentRequest()` captures the current URI along with its query string. For instance, the request:
 
 ```http
 GET /api/orders?status=PENDING&page=0&size=20
 ```
 
-có thể tạo self link giữ lại các tham số:
+can produce a self link preserving the parameters:
 
 ```text
 /api/orders?status=PENDING&page=0&size=20
 ```
 
-Cách này phù hợp khi URI đầy đủ của request xác định collection kết quả, chẳng hạn endpoint tìm kiếm, lọc hoặc phân trang. Nó cũng hữu ích khi muốn phản ánh đúng query string đang được xử lý.
+This approach fits when the full request URI defines the result collection, such as search, filter, or pagination endpoints. It is also useful when you want to reflect the exact query string being processed.
 
-### Chỉ lấy URI, không lấy query string
+### Getting only the URI without the query string
 
-Nếu chỉ cần scheme, host, port và path của request, dùng `fromCurrentRequestUri()`:
+If you only need the request's scheme, host, port, and path, use `fromCurrentRequestUri()`:
 
 ```java
 String currentPathUri = ServletUriComponentsBuilder
@@ -148,26 +148,26 @@ String currentPathUri = ServletUriComponentsBuilder
         .toUriString();
 ```
 
-Phương thức này bỏ query string. Phân biệt hai lựa chọn:
+This method strips the query string. Compare the two options:
 
-| API | Thành phần được giữ | Trường hợp phù hợp |
+| API | Retained components | Suitable use cases |
 |---|---|---|
-| `fromCurrentRequest()` | URI và query parameter | Search, filter, pagination |
-| `fromCurrentRequestUri()` | URI path, không có query parameter | Tài nguyên được xác định bằng path |
+| `fromCurrentRequest()` | URI and query parameters | Search, filter, pagination |
+| `fromCurrentRequestUri()` | URI path, without query parameters | Resources identified by path |
 
-Không nên dùng nguyên URI request cho mọi self link. Nếu request tới endpoint hành động hoặc một alias nhưng response biểu diễn tài nguyên khác, hãy tạo URI từ endpoint đọc tài nguyên bằng controller mapping.
+Do not blindly use the raw request URI for every self link. If a request hits an action endpoint or an alias while the response represents another resource, build the URI from the resource-reading endpoint using controller mappings.
 
-## Giữ query parameter khi tạo self link cho collection
+## Preserving query parameters when building a collection self link
 
-Một collection có thể được xác định bởi bộ lọc và thứ tự sắp xếp. Ví dụ:
+A collection can be defined by filters and sort order. For example:
 
 ```http
 GET /api/orders?status=PENDING&sort=createdAt,desc&page=0&size=20
 ```
 
-Self link của collection nên cho phép client quay lại cùng kết quả. Có hai cách phổ biến.
+The collection's self link should let the client return to the same result set. There are two common approaches.
 
-**Dùng URI của request hiện tại:**
+**Using the current request URI:**
 
 ```java
 Link self = Link.of(
@@ -177,7 +177,7 @@ Link self = Link.of(
 ).withSelfRel();
 ```
 
-**Tạo link qua phương thức controller với các tham số tường minh:**
+**Building the link via a controller method with explicit parameters:**
 
 ```java
 Link self = linkTo(methodOn(OrderController.class)
@@ -185,7 +185,7 @@ Link self = linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ```
 
-Phương thức controller tương ứng có thể khai báo các query parameter:
+The corresponding controller method can declare the query parameters:
 
 ```java
 @GetMapping
@@ -195,17 +195,17 @@ public CollectionModel<OrderModel> search(
         @RequestParam(defaultValue = "0") int page,
         @RequestParam(defaultValue = "20") int size
 ) {
-    // Tìm dữ liệu theo tham số và tạo representation.
+    // Query data by parameters and build representation.
 }
 ```
 
-Cách tạo link từ phương thức controller giúp thể hiện rõ các tham số thuộc hợp đồng endpoint. Cách lấy request hiện tại giữ lại query string thực tế, kể cả những tham số mà controller không dùng để tìm dữ liệu. Hãy chọn theo ngữ nghĩa của collection và tránh vô tình đưa tham số theo dõi hoặc tham số không liên quan vào self link.
+Building the link from the controller method explicitly reflects the parameters that belong to the endpoint contract. Reading the current request preserves the actual query string, including parameters the controller does not use to fetch data. Choose based on the collection's semantics and avoid accidentally including tracking or unrelated parameters in the self link.
 
-Với phân trang Spring Data, `PagedResourcesAssembler` có thể tạo metadata và các liên kết `self`, `next`, `prev`, `first`, `last` dựa trên `Pageable` và request hiện tại. Dùng cơ chế tích hợp này thường đơn giản hơn tự ghép URL trang.
+With Spring Data pagination, `PagedResourcesAssembler` can generate metadata and `self`, `next`, `prev`, `first`, and `last` links based on `Pageable` and the current request. Using this built-in mechanism is usually simpler than assembling page URLs manually.
 
-## Self link khi tạo tài nguyên mới
+## Self link when creating a new resource
 
-Khi client gửi `POST` để tạo tài nguyên, URI request thường là URI collection. Response `201 Created` cần xác định URI của tài nguyên mới. Hãy tạo self link từ ID vừa được lưu:
+When a client sends a `POST` request to create a resource, the request URI is typically the collection URI. The `201 Created` response should identify the URI of the new resource. Build the self link from the newly persisted ID:
 
 ```java
 import java.net.URI;
@@ -230,36 +230,36 @@ public ResponseEntity<EntityModel<OrderResponse>> create(
 }
 ```
 
-Response vừa trả representation có link `self`, vừa đặt header `Location` trỏ tới URI của đơn hàng mới. Đây là cách thể hiện rõ tài nguyên vừa được tạo và cho client biết địa chỉ để truy cập tiếp.
+The response both returns a representation containing the `self` link and sets the `Location` header pointing to the URI of the newly created order. This clearly identifies the created resource and tells the client where to access it next.
 
-## URI khi ứng dụng chạy sau reverse proxy
+## URIs when running behind a reverse proxy
 
-Ứng dụng Spring thường chạy sau load balancer hoặc reverse proxy. Khi đó, request nội bộ có thể dùng `http://service:8080`, trong khi địa chỉ công khai mà client truy cập là `https://api.example.com`. Nếu ứng dụng không xử lý forwarded headers đúng cách, URI tạo từ request hiện tại có thể lộ hostname nội bộ hoặc sai scheme/port.
+Spring applications frequently run behind a load balancer or reverse proxy. In that setup, internal requests may use `http://service:8080`, whereas the public address clients access is `https://api.example.com`. If the application does not handle forwarded headers properly, URIs built from the current request can expose an internal hostname or have the wrong scheme or port.
 
-Để tạo link công khai chính xác:
+To generate accurate public links:
 
-1. Cấu hình proxy gửi các header chuyển tiếp phù hợp, chẳng hạn `Forwarded` hoặc `X-Forwarded-*`.
-2. Cấu hình Spring Boot/Spring MVC hoặc servlet container để xử lý forwarded headers theo phiên bản đang dùng.
-3. Chỉ tin các forwarded header từ reverse proxy đáng tin cậy; không cho client bên ngoài tự quyết định host hoặc scheme trong link.
-4. Kiểm thử self link qua đúng đường đi proxy ở môi trường triển khai.
+1. Configure the proxy to send appropriate forwarding headers, such as `Forwarded` or `X-Forwarded-*`.
+2. Configure Spring Boot/Spring MVC or the servlet container to process forwarded headers according to the version in use.
+3. Only trust forwarded headers from trusted reverse proxies; never let external clients dictate the host or scheme in generated links.
+4. Test self links through the actual proxy path in the deployment environment.
 
-`WebMvcLinkBuilder` và `ServletUriComponentsBuilder` dựa vào ngữ cảnh request và cấu hình xử lý forwarded headers của ứng dụng. Không nên tự nối hostname từ header `Host` hoặc `X-Forwarded-Host` mà chưa có cơ chế xác thực nguồn gửi.
+`WebMvcLinkBuilder` and `ServletUriComponentsBuilder` rely on the request context and the application's forwarded-header configuration. Do not manually concatenate hostnames from `Host` or `X-Forwarded-Host` headers without validating the sender.
 
-## Khi không có HTTP request hiện tại
+## When there is no current HTTP request
 
-`ServletUriComponentsBuilder.fromCurrentRequest()` cần request context đang tồn tại. Nó không phù hợp khi tạo representation trong background job, message consumer hoặc tác vụ chạy ngoài luồng HTTP.
+`ServletUriComponentsBuilder.fromCurrentRequest()` requires an active request context. It is not suitable when generating representations in background jobs, message consumers, or tasks running outside an HTTP thread.
 
-Trong các trường hợp đó, nên:
+In those scenarios, you should:
 
-- Tạo link bằng mapping controller nếu có thể thiết lập ngữ cảnh xây dựng URI phù hợp.
-- Dùng base URI công khai được cấu hình rõ ràng trong ứng dụng rồi kết hợp với route đã định nghĩa.
-- Lưu URI chuẩn của tài nguyên nếu đó là một phần dữ liệu nghiệp vụ và có yêu cầu lâu dài.
+- Build links using controller mappings if an appropriate URI-building context can be established.
+- Use a clearly configured public base URI in the application and combine it with defined routes.
+- Store the canonical URI of the resource if it is part of business data with long-term requirements.
 
-Tránh giả định rằng luôn có request hiện tại trong assembler. Nếu assembler được gọi cả từ controller và background process, hãy thiết kế cách cung cấp URI/base URI rõ ràng thay vì phụ thuộc ngầm vào request context.
+Avoid assuming a current request is always available in an assembler. If an assembler is called from both controllers and background processes, design an explicit way to supply the URI or base URI rather than implicitly depending on the request context.
 
-## Kiểm thử self link
+## Testing self links
 
-Kiểm thử nên xác nhận relation `self` tồn tại và URI trỏ tới đúng tài nguyên. Với MockMvc:
+Tests should verify that the `self` relation exists and that the URI points to the right resource. With MockMvc:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -276,7 +276,7 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
             .value(endsWith("/api/orders/" + orderId)));
 ```
 
-Với collection có bộ lọc và phân trang, kiểm tra self link giữ query parameter quan trọng:
+For collections with filtering and pagination, verify that the self link preserves important query parameters:
 
 ```java
 import static org.hamcrest.Matchers.allOf;
@@ -298,9 +298,9 @@ mockMvc.perform(get("/api/orders")
                   containsString("size=20"))));
 ```
 
-Các matcher `endsWith`, `allOf` và `containsString` là matcher của Hamcrest. Trong dự án, hãy thêm static import tương ứng. Nếu URL được tạo dưới dạng absolute URI, nên kiểm tra scheme/host theo cấu hình test hoặc chỉ kiểm tra path/query để tránh làm test phụ thuộc hostname của môi trường.
+`endsWith`, `allOf`, and `containsString` are Hamcrest matchers. In your project, add the corresponding static imports. If URLs are generated as absolute URIs, assert scheme/host according to test configuration or assert only the path/query so tests do not depend on environment hostnames.
 
-Với endpoint tạo tài nguyên, kiểm tra cả `Location` và link `self` trong body để bảo đảm hai giá trị trỏ tới cùng tài nguyên:
+For resource creation endpoints, verify both `Location` and the `self` link in the body to ensure both values point to the same resource:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -318,30 +318,30 @@ mockMvc.perform(post("/api/orders")
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Tự nối URL bằng ID | Link dễ sai khi mapping đổi | Dùng `linkTo(methodOn(...))` |
-| Dùng URL POST collection làm self của tài nguyên mới | Self link trỏ tới collection thay vì tài nguyên vừa tạo | Tạo link từ endpoint đọc tài nguyên và ID mới |
-| Dùng `fromCurrentRequestUri()` khi cần query | Mất filter hoặc pagination | Dùng `fromCurrentRequest()` hoặc tham số controller tường minh |
-| Dùng toàn bộ request URI cho endpoint hành động | Self link có thể trỏ tới action thay vì tài nguyên | Tạo link từ endpoint đọc tài nguyên |
-| Không xử lý forwarded headers | Link chứa host, scheme hoặc port nội bộ | Cấu hình proxy và forwarded header support |
-| Dùng request context trong background job | Không có request để suy ra URI | Cung cấp base URI rõ ràng hoặc dùng chiến lược tạo link khác |
-| Tin trực tiếp forwarded host từ client | Có thể tạo link trỏ tới host không đáng tin cậy | Chỉ tin header từ proxy được kiểm soát |
+| Concatenating URLs with IDs manually | Links easily break when mappings change | Use `linkTo(methodOn(...))` |
+| Using the collection POST URL as the new resource's self link | The self link points to the collection instead of the newly created resource | Build the link from the resource-reading endpoint and the new ID |
+| Using `fromCurrentRequestUri()` when query parameters are needed | Filter or pagination parameters are lost | Use `fromCurrentRequest()` or explicit controller parameters |
+| Using the full request URI for an action endpoint | The self link may point to the action instead of the resource | Build the link from the resource-reading endpoint |
+| Not handling forwarded headers | Links contain an internal host, scheme, or port | Configure the proxy and forwarded-header support |
+| Relying on the request context in background jobs | No request exists to derive the URI | Provide an explicit base URI or use a different link-building strategy |
+| Directly trusting forwarded host headers from clients | Links could point to an untrusted host | Only trust headers from controlled proxies |
 
-## Quy trình xác định URI hiện tại
+## Workflow for determining the current URI
 
-Khi tạo self link, hãy xác định loại URI cần biểu diễn trước:
+When creating a self link, determine which type of URI needs to be represented first:
 
-1. Với tài nguyên có ID, dùng `linkTo(methodOn(...))` để tạo URI từ mapping đọc tài nguyên.
-2. Với collection được xác định bởi query hiện tại, dùng `fromCurrentRequest()` hoặc truyền query parameter rõ ràng vào phương thức controller.
-3. Dùng `fromCurrentRequestUri()` khi chỉ cần path và không cần query string.
-4. Với response tạo tài nguyên, tạo self link từ ID mới và dùng URI đó cho header `Location`.
-5. Nếu chạy sau proxy, cấu hình forwarded headers và chỉ tin proxy đáng tin cậy.
-6. Không phụ thuộc request context trong background task; cung cấp base URI rõ ràng.
-7. Kiểm thử relation, path, query parameter và `Location` của response.
+1. For resources with an ID, use `linkTo(methodOn(...))` to build the URI from the resource-reading mapping.
+2. For collections defined by the current query, use `fromCurrentRequest()` or pass explicit query parameters to the controller method.
+3. Use `fromCurrentRequestUri()` when only the path is needed and the query string should be omitted.
+4. For resource creation responses, build the self link from the new ID and use that URI for the `Location` header.
+5. If running behind a proxy, configure forwarded headers and trust only trusted proxies.
+6. Do not rely on the request context in background tasks; supply an explicit base URI.
+7. Test the relation, path, query parameters, and response `Location` header.
 
-## Kết luận
+## Conclusion
 
-Xác định đúng URI hiện tại là điều kiện để self link trỏ tới đúng tài nguyên và giúp client điều hướng đáng tin cậy. Spring HATEOAS có thể tạo URI từ controller mapping bằng `WebMvcLinkBuilder`; Spring Web có thể lấy URI của request hiện tại bằng `ServletUriComponentsBuilder`. Chọn đúng cách theo tài nguyên, giữ query parameter khi cần, xử lý forwarded headers sau reverse proxy và kiểm thử self link cùng `Location` giúp hợp đồng hypermedia ổn định khi ứng dụng triển khai ở nhiều môi trường.
+Determining the current URI accurately is essential for ensuring self links point to the right resource and enabling reliable client navigation. Spring HATEOAS can build URIs from controller mappings via `WebMvcLinkBuilder`, while Spring Web can read the current request URI via `ServletUriComponentsBuilder`. Choosing the right approach per resource, preserving query parameters when needed, handling forwarded headers behind reverse proxies, and testing both self links and `Location` keep the hypermedia contract stable across deployment environments.

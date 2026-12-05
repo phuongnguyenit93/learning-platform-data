@@ -1,17 +1,17 @@
-# Luân chuyển mật khẩu tài khoản dịch vụ và kiểm tra pool
+# Service Account Password Rotation and Pool Verification
 
-> **Chương:** Triển khai  
-> **Module:** `SPRING_DATA_LDAP` — truy cập directory LDAP từ Spring Data LDAP qua repository, `LdapTemplate` và ánh xạ entry phân cấp sang entity Java.
+> **Chapter:** Deployment  
+> **Module:** `SPRING_DATA_LDAP` — accessing an LDAP directory from Spring Data LDAP via repositories, `LdapTemplate`, and mapping hierarchical entries to Java entities.
 
-Một ứng dụng Spring Data LDAP thường sử dụng **tài khoản dịch vụ** (*service account*, hay *bind account*) để kết nối directory, tìm entry, đọc thuộc tính và thực hiện các thao tác được cấp quyền. Mật khẩu tài khoản này cần được **luân chuyển định kỳ hoặc khi có sự cố bảo mật**. Tuy nhiên, cập nhật secret trên hệ thống quản lý bí mật chưa đủ để đảm bảo mọi instance của ứng dụng đang dùng credential mới.
+A Spring Data LDAP application typically uses a **service account** (or *bind account*) to connect to the directory, search entries, read attributes, and perform authorized operations. This account's password needs to be **rotated periodically or upon a security incident**. However, updating the secret in a secret management system is not enough to guarantee that every application instance is using the new credentials.
 
-Nguyên nhân là ứng dụng có thể đã khởi tạo `ContextSource` bằng mật khẩu cũ, trong khi **connection pool** còn giữ các `DirContext` đã bind thành công trước thời điểm đổi mật khẩu. Một phép tìm kiếm chạy được trên kết nối cũ có thể tạo cảm giác luân chuyển thành công, nhưng lần kết nối mới lại gặp lỗi `invalidCredentials`. Trường hợp ngược lại cũng xảy ra: credential mới hoạt động, nhưng các context cũ trong pool bị server từ chối hoặc mất kết nối, gây lỗi ngắt quãng.
+The reason is that an application may have initialized `ContextSource` with the old password, while the **connection pool** still holds `DirContext` instances that bound successfully before the password change. A search running on an old connection can give the false impression that rotation succeeded, while a new connection hits `invalidCredentials`. The reverse also happens: new credentials work, but old pooled contexts are rejected or disconnected by the server, causing intermittent errors.
 
-Bài này hướng dẫn cách lập kế hoạch luân chuyển mật khẩu, kiểm tra tài khoản dịch vụ bằng **fresh bind**, xử lý pool khi chuyển cấu hình, triển khai/rollback an toàn và giám sát hoạt động LDAP. Ví dụ sử dụng Spring Boot, Spring Data LDAP và Spring LDAP; cơ chế cụ thể có thể khác giữa OpenLDAP, Active Directory hoặc directory server khác.
+This lesson guides you through planning password rotation, verifying the service account with a **fresh bind**, handling the pool during configuration switches, safely deploying/rolling back, and monitoring LDAP activity. Examples use Spring Boot, Spring Data LDAP, and Spring LDAP; exact behavior may vary across OpenLDAP, Active Directory, or other directory servers.
 
-## 1. Phân biệt tài khoản dịch vụ với tài khoản người dùng
+## 1. Distinguishing Service Accounts from User Accounts
 
-Giả sử ứng dụng quản lý nhân sự có cây thư mục:
+Suppose an HR application has the following directory tree:
 
 ~~~text
 dc=example,dc=org
@@ -25,21 +25,21 @@ dc=example,dc=org
     └── uid=app-reader-b
 ~~~
 
-Hai tài khoản `app-reader-a` và `app-reader-b` có thể được chuẩn bị để chuyển đổi luân phiên. Ví dụ này giả định tổ chức cho phép tạo hai danh tính dịch vụ với phạm vi quyền tương đương.
+The two accounts `app-reader-a` and `app-reader-b` can be prepared to alternate during rotation. This example assumes the organization allows creating two service identities with equivalent permission scopes.
 
-| Loại danh tính | Mục đích | Credential được sử dụng khi nào? |
+| Identity Type | Purpose | When Are Credentials Used? |
 |---|---|---|
-| **Service/bind account** | Tìm kiếm hoặc CRUD entry theo quyền ứng dụng | Khi `ContextSource` lấy context phục vụ `LdapTemplate`/repository |
-| **Người dùng cuối** | Đăng nhập vào ứng dụng qua Spring Security LDAP | Khi xác thực người dùng bằng bind hoặc cơ chế xác thực phù hợp |
-| **Tài khoản quản trị directory** | Quản trị schema, ACL, tài khoản hoặc mật khẩu | Trong quy trình vận hành được kiểm soát; không dùng mặc định cho ứng dụng |
+| **Service/bind account** | Search or CRUD entries according to application permissions | When `ContextSource` acquires a context for `LdapTemplate`/repositories |
+| **End user** | Log into the application via Spring Security LDAP | When authenticating a user via bind or another authentication mechanism |
+| **Directory admin account** | Administer schema, ACLs, accounts, or passwords | In controlled operational workflows; never used as the default for applications |
 
-**Luân chuyển mật khẩu service account không đồng nghĩa đổi mật khẩu của người dùng cuối.** Nếu ứng dụng sử dụng Spring Security LDAP bind để xác thực người dùng, việc kiểm tra service account chủ yếu bảo đảm **khả năng tìm DN và nhóm**, không xác nhận mọi người dùng có thể đăng nhập. Luồng LDAP bind của user cần được kiểm tra riêng.
+**Rotating a service account password is not the same as changing end-user passwords.** If the application uses Spring Security LDAP bind to authenticate users, checking the service account mainly ensures **the ability to look up DNs and groups**, not that all users can log in. The user LDAP bind flow must be tested separately.
 
-Đừng dùng tài khoản quản trị directory làm credential chung cho tất cả repository. Một dịch vụ chỉ tìm người dùng có thể sử dụng tài khoản chỉ đọc, giới hạn ở các OU và thuộc tính cần thiết.
+Do not use a directory admin account as the shared credential for all repositories. A service that only looks up users can use a read-only account restricted to the necessary OUs and attributes.
 
-## 2. Vì sao cập nhật secret không tự làm mới kết nối?
+## 2. Why Updating a Secret Does Not Automatically Refresh Connections
 
-Trong một ứng dụng Spring Boot, cấu hình thường được cấp lúc khởi động:
+In a Spring Boot application, configuration is typically supplied at startup:
 
 ~~~yaml
 spring:
@@ -50,105 +50,105 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các giá trị có thể đến từ biến môi trường, secret manager hoặc nền tảng triển khai. `spring.ldap.username` và `spring.ldap.password` là credential cho `ContextSource` do Spring LDAP sử dụng theo cấu hình tương ứng.
+Values may come from environment variables, a secret manager, or the deployment platform. `spring.ldap.username` and `spring.ldap.password` are the credentials for the `ContextSource` used by Spring LDAP under that configuration.
 
-Đường đi thông thường:
+Typical path:
 
 ~~~mermaid
 flowchart TD
-    A["Secret manager / cấu hình triển khai"] --> B["Environment hoặc nguồn cấu hình của process"]
-    B --> C["LdapContextSource giữ bind DN và credential"]
-    C --> D["Pool (nếu được cấu hình)"]
-    D --> E["DirContext đã bind / kết nối mới"]
-    E --> F["LdapTemplate và LdapRepository"]
-    F --> G["Directory server kiểm tra quyền và xử lý truy vấn"]
+    A["Secret manager / deployment config"] --> B["Process environment or config source"]
+    B --> C["LdapContextSource holds bind DN and credentials"]
+    C --> D["Pool (if configured)"]
+    D --> E["Bound DirContext / new connection"]
+    E --> F["LdapTemplate and LdapRepository"]
+    F --> G["Directory server checks permissions and processes queries"]
 ~~~
 
-Những trạng thái cần phân biệt:
+States to distinguish:
 
-- **Secret đã được thay đổi trong secret manager:** nguồn dữ liệu bên ngoài ứng dụng có giá trị mới.
-- **Process đã nhận secret mới:** ứng dụng được khởi động lại, được cập nhật qua cơ chế refresh có hỗ trợ hoặc nhận cấu hình mới bằng phương pháp phù hợp.
-- **ContextSource sử dụng secret mới:** bean được tạo/cập nhật theo cơ chế thư viện; một biến môi trường thay đổi sau khi JVM khởi động không tự cập nhật bean cũ.
-- **Kết nối mới bind thành công:** server chấp nhận **DN + mật khẩu mới** ở phiên LDAP mới.
-- **Pool đã sử dụng kết nối phù hợp:** các context cũ đã được xử lý, pool không còn phụ thuộc trạng thái credential trước khi chuyển đổi.
-- **Nghiệp vụ hoạt động:** `LdapTemplate` và repository vẫn tìm đúng entry với ACL/schema và base DN của production.
+- **Secret changed in the secret manager:** the external source outside the application has the new value.
+- **Process received the new secret:** the application was restarted, updated via a supported refresh mechanism, or received new config through an appropriate method.
+- **ContextSource uses the new secret:** the bean was created/updated per the library's lifecycle; changing an environment variable after the JVM starts does not automatically update existing beans.
+- **New connection binds successfully:** the server accepts **the DN + new password** on a new LDAP session.
+- **Pool uses valid connections:** old contexts have been retired, and the pool no longer depends on the pre-rotation credential state.
+- **Business logic works:** `LdapTemplate` and repositories still find the right entries under production ACLs, schema, and base DN.
 
-**Không thể kết luận “mật khẩu mới hoạt động” chỉ vì một truy vấn từ pool trả dữ liệu.** Context đã bind từ trước có thể vẫn còn phiên xác thực hợp lệ cho đến khi server ngắt, hết hạn hoặc ứng dụng đóng kết nối. Cách server xử lý các phiên đã bind sau đổi mật khẩu là chi tiết triển khai, cần được kiểm thử thực tế.
+**You cannot conclude “the new password works” just because a pooled query returns data.** A previously bound context may still hold a valid authenticated session until the server disconnects it, expires it, or the application closes it. How a server treats already-bound sessions after a password change is an implementation detail that must be tested in practice.
 
-## 3. Kiểm kê trước khi luân chuyển
+## 3. Pre-Rotation Inventory
 
-Trước khi thay credential, cần xác định phạm vi ảnh hưởng:
+Before changing credentials, determine the blast radius:
 
-| Câu hỏi | Vì sao cần biết? |
+| Question | Why You Need to Know |
 |---|---|
-| Có bao nhiêu service hoặc instance dùng bind DN này? | Tránh đổi mật khẩu khi còn ứng dụng chưa được cập nhật |
-| Tài khoản có quyền gì và truy vấn trên OU nào? | Credential mới phải giữ đúng phạm vi nghiệp vụ |
-| Secret được lấy ở startup hay có cơ chế refresh? | Quyết định restart/rollout hoặc đổi context động |
-| Sử dụng `LdapContextSource` trực tiếp hay pool? | Quyết định cách xử lý các kết nối đang tồn tại |
-| Pool thuộc Spring LDAP hay JNDI native? | Cách kiểm tra, cấu hình và xả kết nối khác nhau |
-| Có nhiều LDAP URL/replica không? | Kiểm tra tính nhất quán credential trên các directory replica |
-| Có thể tạo **hai service account cùng quyền** không? | Có thể triển khai luân phiên mà không phải tranh chấp mật khẩu của cùng DN |
-| Có quy trình rollback mật khẩu/danh tính không? | Cần đường quay lại thực tế nếu chuyển đổi thất bại |
-| Ứng dụng có thao tác ghi, đổi DN hoặc xóa không? | Smoke test nên dùng phép đọc an toàn, còn kiểm tra ghi phải có fixture riêng |
+| How many services or instances use this bind DN? | Avoid changing the password while un-updated apps still rely on it |
+| What permissions does the account have and which OUs does it query? | The new credentials must preserve the exact business scope |
+| Is the secret loaded at startup or via a refresh mechanism? | Determines whether a restart/rollout or dynamic context swap is needed |
+| Is `LdapContextSource` used directly or via a pool? | Determines how existing connections are handled |
+| Is the pool Spring LDAP's or JNDI native? | Inspection, configuration, and connection draining differ |
+| Are there multiple LDAP URLs/replicas? | Verify credential consistency across directory replicas |
+| Can **two service accounts with equal permissions** be created? | Enables alternating rollouts without password contention on the same DN |
+| Is there a password/identity rollback procedure? | Needed for a realistic fallback if the switchover fails |
+| Does the application write, rename DNs, or delete entries? | Smoke tests should use safe reads, while write checks require dedicated fixtures |
 
-Ghi nhận **đường dẫn/tên secret**, bind DN, endpoint và người/phần mềm sở hữu quy trình. Không đưa giá trị mật khẩu vào ticket, log, chat hoặc Git. Lập danh sách consumer của tài khoản dịch vụ để tránh bỏ sót batch job, scheduled job, API service hay công cụ quản trị cùng sử dụng credential.
+Record the **secret path/name**, bind DN, endpoints, and the owning person/team. Never put password values in tickets, logs, chats, or Git. List all consumers of the service account so you do not miss batch jobs, scheduled jobs, API services, or admin tools sharing the credential.
 
-Với directory có replication, cần xác định nơi đổi mật khẩu được thực hiện, thời gian dữ liệu mới lan truyền và khả năng mỗi node chấp nhận credential mới. Không giả định một lần bind thành công tới một endpoint chứng minh toàn bộ replica đã đồng bộ.
+For replicated directories, determine where password changes occur, propagation latency, and whether each node accepts the new credentials. Do not assume a single successful bind against one endpoint proves every replica is synchronized.
 
-## 4. Hiểu connection pool trong Spring LDAP
+## 4. Understanding Connection Pools in Spring LDAP
 
-Spring LDAP có thể hoạt động **không pool**, sử dụng **pooling của JNDI/JDK** hoặc sử dụng **`PoolingContextSource`** của Spring LDAP. Cần biết chính xác cơ chế mà ứng dụng đang dùng.
+Spring LDAP can run **without a pool**, using **JNDI/JDK pooling**, or using Spring LDAP's **`PoolingContextSource`**. You must know exactly which mechanism the application uses.
 
-| Cơ chế | Đặc điểm | Điều cần xem khi rotate |
+| Mechanism | Characteristics | What to Check During Rotation |
 |---|---|---|
-| **Không pooling** | Tạo/đóng context theo mỗi lần sử dụng | Mỗi kết nối mới phản ánh credential mà `ContextSource` thực sự đang giữ |
-| **JNDI native pooling** | Kích hoạt thông qua cờ `pooled` và cấu hình JNDI/JVM; ít tùy chọn bảo trì | Kiểm tra cache kết nối theo danh tính, hành vi TLS và việc làm mới credential |
-| **Spring LDAP `PoolingContextSource`** | Bọc `ContextSource`, tái sử dụng `DirContext`, hỗ trợ validation/eviction | Kiểm tra context cũ, borrowed/idle, validation và lifecycle pool |
-| **Pool do thư viện/hạ tầng khác quản lý** | Có thể là một bean hoặc lớp proxy riêng | Dựa trên hướng dẫn và API thực tế để đóng/xả pool |
+| **No pooling** | Creates/closes a context per use | Each new connection reflects the credentials `ContextSource` currently holds |
+| **JNDI native pooling** | Enabled via the `pooled` flag and JNDI/JVM properties; limited maintenance options | Check identity-based connection caching, TLS behavior, and credential refresh |
+| **Spring LDAP `PoolingContextSource`** | Wraps `ContextSource`, reuses `DirContext`, supports validation/eviction | Check stale contexts, borrowed/idle counts, validation, and pool lifecycle |
+| **Pool managed by another library/framework** | May be a custom bean or proxy layer | Follow actual docs and APIs to close/drain the pool |
 
-Theo tài liệu Spring LDAP, cờ native `setPooled(boolean)` của `AbstractContextSource` mặc định là `false` trong cấu hình thông thường. Pool JNDI native có nhiều hạn chế và **không phù hợp khi dùng TLS theo cách mà cờ native pooling này không hỗ trợ**. Nếu cần connection pooling với khả năng kiểm tra context, ưu tiên đánh giá cơ chế pooling của Spring LDAP và kiểm thử trên phiên bản đang dùng.
+According to Spring LDAP documentation, the native `setPooled(boolean)` flag on `AbstractContextSource` defaults to `false` in standard setups. JNDI native pooling has many limitations and **is unsuitable when using TLS in ways that the native pooling flag does not support**. If you need connection pooling with context validation, evaluate Spring LDAP's pooling mechanism and test it on your target version.
 
-**Không tự thêm khóa `spring.ldap.pool.*` vào YAML rồi giả định Spring Boot sẽ cấu hình pool.** Các thuộc tính `spring.ldap.urls`, `base`, `username`, `password` được Spring Boot hỗ trợ; còn cấu hình pool phải dựa trên bean/API thực tế hoặc cơ chế tích hợp được dự án cung cấp.
+**Do not invent `spring.ldap.pool.*` keys in YAML assuming Spring Boot will configure a pool.** `spring.ldap.urls`, `base`, `username`, and `password` are supported by Spring Boot; pool configuration must rely on actual beans/APIs or integration mechanisms provided by your project.
 
-Một lỗi cấu hình đặc biệt nguy hiểm là sử dụng một pool `PoolingContextSource` chung cho nhiều danh tính người dùng thay đổi theo từng request. Cơ chế này giả định các context lấy từ cùng nhánh read-only/read-write có môi trường xác thực nhất quán; nếu bọc `AuthenticationSource` động theo từng người dùng mà không thiết kế đúng, pool có thể tái sử dụng context của danh tính trước. Trong ứng dụng có Spring Security LDAP bind của người dùng cuối, không gộp tùy tiện pool dịch vụ với cơ chế bind riêng của từng user.
+A particularly dangerous misconfiguration is sharing one `PoolingContextSource` pool across varying per-request user identities. This mechanism assumes contexts come from the same read-only/read-write branch with a consistent authentication environment; wrapping a per-user dynamic `AuthenticationSource` improperly can cause the pool to reuse the previous identity's context. In apps with Spring Security LDAP end-user binds, do not arbitrarily mix the service pool with per-user binds.
 
-## 5. Validation của pool kiểm tra gì?
+## 5. What Does Pool Validation Check?
 
-`PoolingContextSource` hỗ trợ các ý tưởng như:
+`PoolingContextSource` supports concepts such as:
 
-| Thiết lập | Ý nghĩa | Chú ý khi luân chuyển |
+| Setting | Meaning | Note During Rotation |
 |---|---|---|
-| `testOnBorrow` | Kiểm tra context trước khi đưa cho caller | Giúp phát hiện context đã hỏng; có chi phí kiểm tra |
-| `testOnReturn` | Kiểm tra context khi được trả về pool | Có thêm chi phí cho mỗi lần trả |
-| `testWhileIdle` | Kiểm tra context nhàn rỗi trong vòng dọn pool | Cần có tác vụ eviction/validation hoạt động |
-| **Validation query** | Phép tìm LDAP nhỏ dùng để xác minh context còn phục vụ được | Base/filter phải tồn tại, tài khoản có quyền đọc |
-| **Idle eviction** | Loại bỏ context nhàn rỗi theo thời gian và chính sách | Không thay thế quy trình làm mới toàn bộ credential |
-| **Pool size/wait** | Giới hạn số context đang được mượn và thời gian chờ | Thiết lập quá thấp có thể gây nghẽn request khi rollout |
+| `testOnBorrow` | Validates a context before handing it to a caller | Helps detect broken contexts; adds check overhead |
+| `testOnReturn` | Validates a context when returned to the pool | Adds overhead on every return |
+| `testWhileIdle` | Validates idle contexts during pool eviction sweeps | Requires an active eviction/validation task |
+| **Validation query** | Small LDAP search used to verify a context is still usable | Base/filter must exist and the account must have read access |
+| **Idle eviction** | Removes idle contexts based on age and policy | Does not replace full credential refresh |
+| **Pool size/wait** | Limits borrowed contexts and wait duration | Setting values too low can bottleneck requests during rollout |
 
-`DefaultDirContextValidator` của Spring LDAP dùng một phép search nhỏ để kiểm tra kết nối còn hoạt động; nếu query không trả kết quả như yêu cầu hoặc ném exception, validation có thể thất bại. Cần cấu hình validation base phù hợp với context base và quyền ACL. Nếu service account không được phép đọc entry kiểm tra, validator có thể đánh dấu lỗi dù mật khẩu đúng.
+Spring LDAP's `DefaultDirContextValidator` runs a small search to check whether a connection is still alive; if the query fails to return expected results or throws an exception, validation fails. Configure the validation base to match the context base and ACLs. If the service account lacks permission to read the test entry, the validator may mark healthy connections invalid even with the right password.
 
-**Đặc biệt:** `testOnBorrow=true` không xác nhận server sẽ chấp nhận **mật khẩu mới trên một phiên bind mới**. Nó có thể chỉ kiểm tra rằng context cũ vẫn thực hiện search thành công. Vì vậy quy trình rotation luôn cần một **fresh bind probe** độc lập với pool.
+**Crucially:** `testOnBorrow=true` does not verify that the server will accept **the new password on a new bind session**. It may only verify that an old context can still perform searches. Therefore, a rotation workflow always needs a **fresh bind probe** independent of the pool.
 
-### Ba phép kiểm tra không nên gộp thành một
+### Three Checks That Must Not Be Merged into One
 
 ~~~text
-A. Fresh bind  -> LDAP server chấp nhận credential mới khi mở kết nối mới
-B. Pool borrow -> Context lấy từ pool có còn hoạt động không
-C. Business    -> Repository/LdapTemplate truy cập đúng OU, ACL, schema
+A. Fresh bind  -> LDAP server accepts the new credentials when opening a new connection
+B. Pool borrow -> Context borrowed from the pool is still functional
+C. Business    -> Repository/LdapTemplate accesses the right OU, ACLs, and schema
 ~~~
 
-Cả A, B và C đều phải đạt yêu cầu trước khi kết luận đã chuyển đổi thành công. Một health endpoint chỉ kiểm tra bean `LdapTemplate` tồn tại không chứng minh bất kỳ phép kiểm tra kết nối nào.
+All three—A, B, and C—must pass before concluding the switchover succeeded. A health endpoint that only checks whether the `LdapTemplate` bean exists proves none of these connectivity checks.
 
-## 6. Cách an toàn nhất khi cần chuyển không gián đoạn: hai danh tính dịch vụ
+## 6. Safest Approach for Zero-Disruption Switching: Two Service Identities
 
-Nếu directory và chính sách tổ chức cho phép, hãy luân phiên giữa **hai service account độc lập** có quyền tương đương đã kiểm tra, ví dụ:
+If your directory and organizational policy allow it, alternate between **two independent service accounts** with equivalent verified permissions, for example:
 
 ~~~text
 uid=app-reader-a,ou=services,dc=example,dc=org
 uid=app-reader-b,ou=services,dc=example,dc=org
 ~~~
 
-Mục tiêu là giữ account A đang phục vụ traffic trong lúc chuẩn bị và kiểm thử account B. Mỗi account có DN và secret riêng; việc vô hiệu hóa A chỉ diễn ra khi chắc chắn không còn consumer hợp lệ cần A.
+The goal is to keep account A serving traffic while preparing and testing account B. Each account has its own DN and secret; disabling A happens only once you are certain no valid consumer still needs A.
 
 ~~~mermaid
 sequenceDiagram
@@ -158,55 +158,55 @@ sequenceDiagram
     participant D as LDAP directory
     participant P as Application pods
 
-    O->>D: Tạo/chuẩn bị account B với ACL cần thiết
-    O->>S: Lưu credential B dưới secret version mới
+    O->>D: Create/prepare account B with required ACLs
+    O->>S: Store credential B under a new secret version
     O->>D: Fresh bind B + read-only probe
-    D-->>O: Bind và đọc thành công
-    O->>P: Rollout instance mới với DN/secret B
-    P->>D: Kết nối mới bằng B
-    D-->>P: Truy vấn thành công
-    O->>P: Kiểm tra từng instance và toàn bộ consumer
-    O->>D: Vô hiệu hóa A sau thời gian quan sát
-    O->>S: Thu hồi secret A theo quy trình
+    D-->>O: Bind and read succeed
+    O->>P: Roll out new instances with DN/secret B
+    P->>D: Open new connections using B
+    D-->>P: Queries succeed
+    O->>P: Verify every instance and all consumers
+    O->>D: Disable A after the observation window
+    O->>S: Revoke secret A per policy
 ~~~
 
-Các bước vận hành:
+Operational steps:
 
-1. **Chuẩn bị B:** tạo account với đúng ACL, object class và policy cần thiết; không sao chép vô điều kiện đặc quyền quản trị từ A.
-2. **Lưu secret B:** cấp vào secret manager dưới danh tính/phiên bản mới; ghi audit event mà không lộ giá trị.
-3. **Kiểm tra độc lập:** từ cùng network/JVM hoặc môi trường gần production, mở **kết nối LDAP mới** bằng DN và mật khẩu B, đọc một entry chỉ dành cho health/probe.
-4. **Rollout từng đợt:** khởi tạo context và pool mới cho instance sử dụng B. Kiểm tra readiness và phép đọc thực tế sau mỗi đợt.
-5. **Giám sát:** theo dõi lỗi bind, timeout, số connection, độ trễ truy vấn, lỗi từ `LdapTemplate` và repository; không dùng credential cũ để che lỗi.
-6. **Đối soát consumer:** xác minh tất cả instance/job còn cần LDAP đã chuyển sang B, bao gồm tiến trình chạy nền.
-7. **Thu hồi A:** chỉ sau khi hoàn tất cutover, vô hiệu hóa A/secret A theo chính sách và theo dõi xem còn sự phụ thuộc bất ngờ nào xuất hiện.
+1. **Prepare B:** create the account with the exact ACLs, object classes, and policies needed; do not blindly copy administrative privileges from A.
+2. **Store secret B:** save it in the secret manager under a new identity/version; log an audit event without exposing the value.
+3. **Independent check:** from the same network/JVM or a production-like environment, open a **new LDAP connection** with B's DN and password, and read a dedicated health/probe entry.
+4. **Phased rollout:** initialize new contexts and pools for instances using B. Verify readiness and real read queries after each batch.
+5. **Monitor:** track bind errors, timeouts, connection counts, query latency, and `LdapTemplate`/repository errors; do not mask failures with the old credentials.
+6. **Reconcile consumers:** verify all instances/jobs needing LDAP have moved to B, including background workers.
+7. **Revoke A:** only after cutover completes, disable A/secret A per policy and monitor for any unexpected remaining dependencies.
 
-**Rollback:** trước khi thu hồi A, có thể triển khai trở lại cấu hình A nếu B gây lỗi và A vẫn còn hợp lệ. Sau khi A đã bị vô hiệu hóa, rollback không còn đơn giản là đổi biến môi trường về A; cần quy trình khôi phục danh tính/credential đã được phê duyệt.
+**Rollback:** before revoking A, you can roll back to configuration A if B causes errors and A is still valid. Once A is disabled, rollback is no longer as simple as flipping an env var back to A; you need an approved identity/credential recovery procedure.
 
-Phương án hai account không tự đảm bảo zero downtime. Kết quả còn phụ thuộc cách ứng dụng rollout, session, request đang chạy, pool, replication và ACL. Tuy nhiên, nó cho phép một khoảng **chồng lấn danh tính** có kiểm soát để xác minh B trước khi ngắt A.
+The two-account approach does not automatically guarantee zero downtime. Outcomes still depend on application rollout behavior, sessions, in-flight requests, pooling, replication, and ACLs. However, it provides a controlled **identity overlap** window to verify B before turning off A.
 
-## 7. Khi bắt buộc phải đổi mật khẩu trên cùng một bind DN
+## 7. When You Must Change the Password on a Single Bind DN
 
-Có hệ thống chỉ cấp một service account, ví dụ `uid=app-reader,ou=services,dc=example,dc=org`. Khi đó không thể mặc định cả mật khẩu cũ và mới đều được server chấp nhận đồng thời.
+Some systems only allow one service account, such as `uid=app-reader,ou=services,dc=example,dc=org`. In that case, you cannot assume the server accepts both old and new passwords simultaneously.
 
-Một trình tự được điều phối:
+A coordinated sequence:
 
-1. **Chuẩn bị secret mới ở chế độ chưa được ứng dụng sử dụng**; không ghi mật khẩu vào file, ticket hay log.
-2. **Lên cửa sổ triển khai** và thông báo rõ những consumer của account; chuẩn bị khả năng giảm traffic hoặc restart phù hợp yêu cầu dịch vụ.
-3. **Đổi mật khẩu trên directory** qua cơ chế quản trị có kiểm soát.
-4. **Cấp secret mới cho các instance** và khởi tạo lại `ContextSource`/pool theo thiết kế, thường bằng rolling restart hoặc rollout mới.
-5. **Thử fresh bind và phép đọc** từ từng lớp môi trường hoặc replica cần thiết.
-6. **Theo dõi tỷ lệ lỗi** trong thời gian chuyển tiếp; các context cũ có thể còn sống hoặc thất bại tùy server.
-7. **Xác nhận mọi consumer đã nhận secret mới**; hoàn thành kiểm tra pool và hoạt động nghiệp vụ.
+1. **Stage the new secret in an unused state**; never write passwords into files, tickets, or logs.
+2. **Schedule a deployment window** and clearly notify all consumers of the account; prepare for traffic reduction or restarts as required by the service.
+3. **Change the password in the directory** via a controlled administrative workflow.
+4. **Deliver the new secret to instances** and reinitialize `ContextSource`/pools per design, typically via a rolling restart or fresh rollout.
+5. **Run fresh bind and read probes** from each required environment tier or replica.
+6. **Monitor error rates** during the transition window; old contexts may remain alive or fail depending on the server.
+7. **Confirm every consumer received the new secret**; complete pool and business functionality checks.
 
-**Rủi ro:** trong khoảng sau khi directory đổi mật khẩu nhưng trước khi tất cả instance nhận secret mới, các kết nối mới do instance cũ tạo có thể bị từ chối. Restart pool bằng **mật khẩu cũ** cũng không sửa được vấn đề này.
+**Risk:** in the window after the directory changes the password and before all instances pick up the new secret, new connections opened by old instances may be rejected. Restarting the pool with the **old password** will not fix this either.
 
-Rollback với một bind DN **không có nghĩa chỉ khôi phục phiên bản secret cũ trong ứng dụng**. Nếu directory đã vô hiệu hóa mật khẩu cũ, cần đổi lại mật khẩu ở directory hoặc khôi phục một phương án credential hợp lệ khác rồi xác minh fresh bind. Do đó, phải định nghĩa phương án rollback trước khi đổi.
+Rollback with a single bind DN **does not mean simply restoring the old secret version in the app**. If the directory has already invalidated the old password, you must revert the password in the directory or restore another valid credential plan and verify with a fresh bind. Define the rollback plan before making the change.
 
-Nếu directory có cơ chế cho phép nhiều credential hoặc khoảng chuyển tiếp cho cùng một DN, cần xác minh bằng tài liệu/kiểm thử thực tế; không giả định tính năng đó tồn tại ở mọi LDAP server.
+If your directory offers a feature allowing multiple credentials or a grace window for the same DN, verify it in official docs and real tests; never assume every LDAP server supports it.
 
-## 8. Secrets và profile cho ứng dụng Spring Boot
+## 8. Secrets and Profiles for Spring Boot Applications
 
-Một cấu hình production tối giản:
+A minimal production configuration:
 
 ~~~yaml
 # application-prod.yml
@@ -222,24 +222,24 @@ app:
     probe-dn: ${LDAP_PROBE_DN:ou=people}
 ~~~
 
-`app.directory.probe-dn` là khóa **tùy chỉnh của ứng dụng** để chỉ định entry phục vụ phép đọc kiểm tra. Nó không phải thuộc tính Spring Boot tự động dùng. Đường dẫn probe được biểu diễn **tương đối với** `spring.ldap.base` trong ví dụ.
+`app.directory.probe-dn` is a **custom application key** specifying the entry used for read verification. It is not an auto-configured Spring Boot property. The probe path is expressed **relative to** `spring.ldap.base` in this example.
 
-Khi đang dùng `spring.ldap.base=dc=example,dc=org` và `probe-dn=ou=people`, phép lookup phải đọc:
+With `spring.ldap.base=dc=example,dc=org` and `probe-dn=ou=people`, the lookup targets:
 
 ~~~text
 ou=people,dc=example,dc=org
 ~~~
 
-Yêu cầu đối với cấu hình production:
+Requirements for production configuration:
 
-- URL phải trỏ đúng LDAP server của môi trường và sử dụng LDAPS hoặc StartTLS được cấu hình, kiểm chứng.
-- Bind DN rõ ràng, không trộn account của `dev`/`test` với `prod`.
-- Mật khẩu được inject từ secret manager; không có giá trị default dạng rõ trong Git.
-- Endpoint, base DN, chứng chỉ CA/truststore và ACL được kiểm tra trước rollout.
-- Nếu secret được đưa vào **environment variable của process**, sửa Secret bên ngoài thường **không cập nhật environment của process đang chạy**. Cần restart/rollout hoặc cơ chế nạp lại secret thật sự đã được triển khai.
-- Nếu dùng secret dạng tệp được cập nhật động, ứng dụng vẫn phải có cơ chế đọc lại tệp và thay thế context/pool. Việc mount tự thay file không làm bean `ContextSource` đang giữ mật khẩu cũ tự đổi theo.
+- The URL must point to the environment's right LDAP server and use properly configured, verified LDAPS or StartTLS.
+- Bind DN is explicit; never mix `dev`/`test` accounts with `prod`.
+- The password is injected from a secret manager; no plaintext defaults in Git.
+- Endpoints, base DN, CA/truststore certificates, and ACLs are verified before rollout.
+- If secrets are injected as **process environment variables**, updating the external Secret generally **does not update the environment of a running process**. A restart/rollout or a genuinely implemented reload mechanism is required.
+- If using dynamically updated file-mounted secrets, the application must still have logic to re-read the file and replace the context/pool. Updating a mounted file alone does not change an existing `ContextSource` bean holding the old password.
 
-### Ví dụ phần cấu hình container trên Kubernetes
+### Kubernetes Container Configuration Excerpt
 
 ~~~yaml
 env:
@@ -261,13 +261,13 @@ env:
         key: password
 ~~~
 
-Đây chỉ là phần `env` của container spec, không phải manifest Deployment hoàn chỉnh. Khi chuyển từ A sang B, một phương án là cập nhật nội dung hoặc tham chiếu secret, **rollout instance mới** và đảm bảo mỗi process/pool khởi tạo bằng DN và mật khẩu B. Quyền đọc Secret và rollout phải được kiểm soát; không in giá trị secret khi kiểm tra cấu hình.
+This is only the `env` block of a container spec, not a complete Deployment manifest. When migrating from A to B, one approach is to update the secret content or reference, **roll out new instances**, and ensure every process/pool initializes with B's DN and password. Secret read access and rollout permissions must be controlled; never print secret values during configuration checks.
 
-## 9. Fresh bind probe: kiểm tra credential mới độc lập với pool
+## 9. Fresh Bind Probe: Testing New Credentials Independently of the Pool
 
-Phép kiểm tra tốt nhất cho credential mới là tạo **`ContextSource` riêng không bật pooling**, thực hiện một LDAP bind mới và đọc một entry an toàn mà tài khoản dịch vụ phải có quyền xem.
+The best test for new credentials is to instantiate a **separate `ContextSource` with pooling disabled**, perform a fresh LDAP bind, and read a safe entry that the service account must be authorized to view.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import org.springframework.ldap.core.AttributesMapper;
@@ -292,7 +292,7 @@ public final class FreshServiceBindProbe {
         freshSource.setUserDn(serviceBindDn);
         freshSource.setPassword(newPassword);
 
-        // Không lấy lại context từ JNDI native pool.
+        // Do not reuse a context from the JNDI native pool.
         freshSource.setPooled(false);
         freshSource.afterPropertiesSet();
 
@@ -311,21 +311,21 @@ public final class FreshServiceBindProbe {
 }
 ~~~
 
-Với ví dụ directory có `dc=example,dc=org` và `ou=people`, truyền `probeDnRelativeToBase="ou=people"`. Nhánh probe phải thực sự tồn tại, tài khoản dịch vụ có quyền đọc `objectClass` và kết nối mới dùng TLS với xác minh chứng chỉ. Nếu service không có quyền đọc OU đó, hãy chọn **entry probe khác được cấp quyền rõ ràng**.
+Given a directory with `dc=example,dc=org` and `ou=people`, pass `probeDnRelativeToBase="ou=people"`. The probe branch must exist, the service account must have permission to read `objectClass`, and the new connection uses TLS with certificate verification. If the service lacks read access to that OU, pick **another probe entry explicitly authorized**.
 
-Ý nghĩa và giới hạn:
+Meaning and limitations:
 
-- Tạo `LdapContextSource` mới với `setPooled(false)` tránh tái sử dụng native JNDI pool trong phép thử này.
-- `lookup(...)` thực hiện thao tác LDAP thực tế để xác minh không chỉ khởi tạo bean, mà còn có bind và quyền đọc cần thiết.
-- Vì đây là context riêng, nó **không** chứng minh rằng pool chính của ứng dụng đã được thay thế hoặc làm mới.
-- Không log `newPassword`, không trả secret trong exception/metrics và không xuất giá trị qua endpoint công khai.
-- Phép probe đọc một entry đã biết, không thực hiện Add/Modify/Delete hoặc thử credential sai hàng loạt gây khóa account.
+- Creating a new `LdapContextSource` with `setPooled(false)` avoids reusing the native JNDI pool in this check.
+- `lookup(...)` executes a real LDAP operation, verifying not only bean initialization but also the bind and required read permissions.
+- Because this is a separate context, it **does not** prove the application's primary pool has been replaced or refreshed.
+- Never log `newPassword`, expose secrets in exceptions/metrics, or print values on public endpoints.
+- The probe reads a known entry; do not perform Add/Modify/Delete or repeatedly test wrong credentials that could trigger account lockout.
 
-Đối với một số directory hoặc trình xử lý xác thực có nhiều địa chỉ LDAP, cần thực hiện phép thử trên từng endpoint/replica theo chính sách. Thành công ở một server không đảm bảo credential đã lan truyền đến mọi server.
+For directories or authentication handlers with multiple LDAP addresses, run the probe against each endpoint/replica per policy. Success on one server does not guarantee credentials have replicated to every server.
 
-### Lệnh kiểm tra thủ công ở lớp LDAP
+### Manual LDAP-Layer Check Commands
 
-Có thể dùng `ldapwhoami` khi server hỗ trợ thao tác tương ứng:
+You can use `ldapwhoami` when supported by the server:
 
 ~~~bash
 ldapwhoami -x \
@@ -334,9 +334,9 @@ ldapwhoami -x \
   -W
 ~~~
 
-`-W` yêu cầu nhập mật khẩu tương tác, tránh ghi mật khẩu trong command line. Lệnh này giúp kiểm tra danh tính bind; nó **không** chứng minh account có quyền đọc các nhánh nghiệp vụ.
+`-W` prompts interactively for the password, keeping it out of the command line. This verifies the bind identity; it **does not** prove the account has read access to business branches.
 
-Để kiểm tra quyền đọc bằng thao tác không thay đổi dữ liệu:
+To verify read permissions with a non-mutating operation:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -347,45 +347,45 @@ ldapsearch -LLL -x \
   -s base "(objectClass=*)" dn objectClass
 ~~~
 
-Dùng cùng CA/truststore và network policy với ứng dụng khi có thể. `ldapsearch` nhận DN tuyệt đối ở `-b`, khác với `LdapTemplate` có thể dùng DN tương đối theo `spring.ldap.base`.
+Use the same CA/truststore and network policy as the application whenever possible. `ldapsearch` takes an absolute DN in `-b`, unlike `LdapTemplate`, which can use a DN relative to `spring.ldap.base`.
 
-## 10. Đưa cấu hình mới vào pool như thế nào?
+## 10. How to Apply New Configuration to the Pool
 
-Sau khi fresh bind bằng B hoặc mật khẩu mới thành công, phải đảm bảo kết nối thực tế của ứng dụng cũng chuyển sang credential đó.
+Once the fresh bind with B or the new password succeeds, ensure the application's live connections switch to those credentials as well.
 
-### Phương án restart/rollout (thường dễ xác minh nhất)
+### Restart/Rollout Approach (Usually Easiest to Verify)
 
-1. Cập nhật secret version hoặc tham chiếu secret của workload.
-2. Rollout instance mới và khởi tạo lại `ContextSource` bằng giá trị mới.
-3. Tạo pool mới với cấu hình hiện hành; không tái sử dụng pool cũ của process trước.
-4. Chạy readiness check bằng truy vấn đọc phù hợp (có thể mượn context từ **pool mới**).
-5. Chỉ nhận traffic khi instance đã được kiểm tra; rút dần traffic khỏi instance dùng cấu hình cũ.
-6. Chờ tác vụ đang chạy hoàn thành theo timeout và đóng resource/pool của instance cũ theo lifecycle của ứng dụng.
-7. Xác minh không còn process/job phụ thuộc DN/credential cũ trước khi thu hồi.
+1. Update the workload's secret version or secret reference.
+2. Roll out new instances and reinitialize `ContextSource` with the new values.
+3. Create a fresh pool with the current configuration; do not reuse a pool from the previous process.
+4. Run readiness checks using an appropriate read query (borrowing a context from the **new pool**).
+5. Accept traffic only after the instance passes checks; gradually drain traffic from instances on the old configuration.
+6. Wait for in-flight operations to finish within timeouts and close old instances' resources/pools per application lifecycle.
+7. Verify no processes/jobs still depend on the old DN/credentials before revoking them.
 
-Spring LDAP `PoolingContextSource` có lifecycle giải phóng tài nguyên khi bean bị hủy. Tuy nhiên, cách đóng chính xác còn phụ thuộc phiên bản, cấu hình và việc ứng dụng quản lý bean. **Không chỉ thay field mật khẩu của một contextsource đang có pool rồi mặc định mọi context trong pool sẽ tự bind lại.** Với ứng dụng có yêu cầu hot reload, phải thiết kế thay **toàn bộ cặp contextsource + pool** một cách nhất quán, ngăn request mới mượn pool cũ và xử lý request đang chạy.
+Spring LDAP's `PoolingContextSource` has lifecycle hooks to release resources when the bean is destroyed. However, exact shutdown behavior depends on version, configuration, and how the application manages beans. **Do not simply mutate the password field on a pooled ContextSource and assume every pooled context will rebind automatically.** For apps requiring hot reload, design an atomic swap of **the entire ContextSource + pool pair**, blocking new requests from borrowing the old pool while draining active requests.
 
-### Khi không có pool
+### When Not Using a Pool
 
-Ngay cả khi không dùng pooling, một bean `LdapContextSource` được tạo từ secret cũ vẫn có thể tiếp tục dùng mật khẩu cũ cho những kết nối sau đó. Vì vậy vẫn phải tái khởi tạo contextsource hoặc restart theo cơ chế cấu hình. Việc không có pool làm giảm số context đang sống, nhưng không giải quyết vấn đề stale configuration.
+Even without pooling, an `LdapContextSource` bean built from the old secret can continue using the old password for subsequent connections. You still need to recreate the `ContextSource` or restart according to your configuration strategy. Running without a pool reduces open contexts, but does not solve stale configuration.
 
-### Khi sử dụng Spring LDAP pool
+### When Using Spring LDAP Pooling
 
-Tùy phiên bản, có thể cấu hình `PoolingContextSource` để:
+Depending on the version, you can configure `PoolingContextSource` to:
 
-- Kiểm tra context khi borrow và khi idle.
-- Cấu hình `DefaultDirContextValidator` với một validation query nhỏ, được ACL cho phép.
-- Giới hạn số context hoạt động, số idle và thời gian chờ khi pool cạn.
-- Bảo trì/loại bỏ context hỏng bằng eviction và lifecycle phù hợp.
+- Validate contexts on borrow and while idle.
+- Configure `DefaultDirContextValidator` with a small validation query permitted by ACLs.
+- Cap active contexts, idle contexts, and wait time when the pool is exhausted.
+- Maintain/evict broken contexts via eviction and proper lifecycle management.
 
-Mã Java bên dưới chỉ minh họa **cấu hình pool**, giả định ứng dụng đã có bean `LdapContextSource` được cấu hình đúng từ secret và TLS; khi tích hợp thực tế cần chú ý bean nào được chọn làm `ContextSource` cho `LdapTemplate` và tránh tạo vòng phụ thuộc:
+The Java code below only illustrates **pool configuration**, assuming the application already has an `LdapContextSource` bean properly configured with secrets and TLS; in real integration, pay attention to which bean is wired as the `ContextSource` for `LdapTemplate` and avoid circular dependencies:
 
 ~~~java
 import org.springframework.ldap.core.support.LdapContextSource;
 import org.springframework.ldap.pool.factory.PoolingContextSource;
 import org.springframework.ldap.pool.validation.DefaultDirContextValidator;
 
-// Đoạn minh họa trong phương thức cấu hình bean:
+// Illustrative snippet inside a bean configuration method:
 PoolingContextSource pool = new PoolingContextSource();
 pool.setContextSource(rawLdapContextSource);
 pool.setDirContextValidator(new DefaultDirContextValidator());
@@ -396,107 +396,107 @@ pool.setMaxActive(8);
 pool.setMaxIdle(4);
 ~~~
 
-`rawLdapContextSource` là biến đã được định nghĩa từ cấu hình ứng dụng (không phải một biến mặc định của Spring). Để sử dụng các lớp này cần module hỗ trợ Spring LDAP pooling và dependency phù hợp với phiên bản Spring LDAP. Những giá trị `8`, `4` và `30_000L` chỉ là **số minh họa**, cần điều chỉnh theo lưu lượng, giới hạn kết nối của directory và đặc điểm workload.
+`rawLdapContextSource` is a variable already defined by your application configuration (not a Spring built-in). Using these classes requires the Spring LDAP pooling support module and dependencies matching your Spring LDAP version. Values like `8`, `4`, and `30_000L` are **illustrative numbers only** and must be tuned to traffic, directory connection limits, and workload traits.
 
-Pool validation thường kiểm tra **khả năng sử dụng của context**, không kiểm tra lại mật khẩu theo một bind mới cho từng lần borrow. Cần thực hiện fresh bind riêng trong quy trình luân chuyển.
+Pool validation generally checks **context usability**, not whether the password works on a new bind for every borrow. Run a dedicated fresh bind probe in your rotation workflow.
 
-## 11. Theo dõi pool sau khi đổi credential
+## 11. Monitoring the Pool After Credential Changes
 
-Một lần bind thành công không đảm bảo ứng dụng chịu tải ổn định. Cần theo dõi sự thay đổi theo thời gian:
+One successful bind does not guarantee the application handles load smoothly. Monitor changes over time:
 
-| Tín hiệu | Điều nó có thể cho thấy | Cách diễn giải |
+| Signal | What It May Indicate | How to Interpret |
 |---|---|---|
-| **Lỗi bind / invalid credentials** | Process còn secret cũ, replication chưa đồng bộ hoặc secret sai | Kiểm tra mới/từng instance; không in password |
-| **Số context active/in use** | Mức độ mượn pool | Tăng cao kéo dài có thể là nghẽn hoặc không trả resource |
-| **Số context idle** | Mức dự trữ kết nối | Giảm về 0 khi traffic tăng có thể bình thường; xem cùng active/wait |
-| **Wait time / pool exhaustion** | Request đang chờ context | Pool quá nhỏ, server chậm hoặc kết nối bị kẹt |
-| **Validation failures** | Context cũ/hỏng hoặc validation query thiếu quyền | Phân biệt lỗi network và lỗi ACL/probe |
-| **LDAP operation latency** | Chất lượng dịch vụ sau rollover | So sánh với baseline trước rollout |
-| **CommunicationException / timeout** | Kết nối bị ngắt, DNS, TLS, server quá tải | Kiểm tra endpoint, certificate, timeout |
-| **Lỗi `noSuchObject` hoặc ACL** | Base DN, quyền hoặc schema khác trước | Credential mới có thể khác quyền dù bind thành công |
-| **Độ lệch giữa các instance** | Chỉ một số pod/job còn dùng cấu hình cũ | Kiểm tra rollout revision và secret version |
+| **Bind errors / invalid credentials** | Process still holds old secret; replication lag; wrong secret | Inspect new/individual instances; never print passwords |
+| **Active/in-use contexts** | Pool borrow pressure | Sustained spikes may indicate bottlenecks or leaked resources |
+| **Idle contexts** | Connection reserve level | Dropping to 0 under load can be normal; view alongside active/wait |
+| **Wait time / pool exhaustion** | Requests waiting for contexts | Pool too small, slow server, or hung connections |
+| **Validation failures** | Stale/broken context or validation query lacks permissions | Distinguish network errors from ACL/probe errors |
+| **LDAP operation latency** | Service quality after rollover | Compare against pre-rollout baseline |
+| **CommunicationException / timeout** | Dropped connections, DNS, TLS, overloaded server | Check endpoints, certificates, timeouts |
+| **`noSuchObject` or ACL errors** | Base DN, permissions, or schema changed | New credentials may differ in permissions even when bind succeeds |
+| **Skew across instances** | Only some pods/jobs still run old config | Inspect rollout revision and secret version |
 
-Không phải mọi thư viện công bố sẵn tất cả metrics trên. Nếu `PoolingContextSource` có khả năng quan sát số active/idle, hãy tích hợp metric tại lớp pool theo API thực tế; không tự giả định có sẵn các tên metric Spring Boot Actuator cố định.
+Not every library exposes all of these metrics out of the box. If `PoolingContextSource` exposes active/idle counts, integrate metrics at the pool layer per the actual API; do not assume fixed Spring Boot Actuator metric names exist automatically.
 
-### Phân biệt ba trạng thái sau rollout
+### Distinguishing Three Post-Rollout States
 
-| Trạng thái | Kết luận |
+| State | Conclusion |
 |---|---|
-| Fresh bind thành công, pool cũ còn sống | Credential mới hợp lệ, nhưng rollout pool **chưa được chứng minh** |
-| Pool borrow thành công, fresh bind thất bại | Context cũ có thể vẫn hợp lệ; **không đạt yêu cầu rotation** |
-| Fresh bind, pool và phép đọc nghiệp vụ đều thành công | Đạt kiểm tra kỹ thuật cơ bản; tiếp tục theo dõi consumer và replica |
+| Fresh bind succeeds, old pool still alive | New credentials are valid, but pool rollout **is not yet proven** |
+| Pool borrow succeeds, fresh bind fails | Old contexts may still be valid; **rotation requirements not met** |
+| Fresh bind, pool, and business reads all succeed | Basic technical checks pass; continue monitoring consumers and replicas |
 
-Phép đọc ở bước cuối phải dùng đúng account và vùng dữ liệu mà ứng dụng thực sự cần. Nếu account mới chỉ bind được nhưng không tìm thấy `ou=people` do ACL, thay đổi vẫn chưa sẵn sàng.
+The final read check must use the exact account and data region the application needs. If the new account can bind yet fails to find `ou=people` due to ACLs, the change is not ready.
 
-## 12. Bảo mật khi xử lý mật khẩu và pool
+## 12. Security When Handling Passwords and Pools
 
-Luân chuyển mật khẩu liên quan tới cả bảo vệ secret và bảo vệ quá trình vận hành:
+Password rotation involves protecting both secrets and operational processes:
 
-- **Không log credential.** Không ghi `LDAP_BIND_PASSWORD`, giá trị secret, phần header nhạy cảm hoặc context environment có chứa mật khẩu.
-- **Tránh truyền mật khẩu trên command line.** Dùng cơ chế prompt `-W` hoặc secret injection; tránh tham số mật khẩu xuất hiện trong shell history và process list.
-- **Giới hạn quyền secret manager.** CI/CD, operator và ứng dụng chỉ đọc được secret của môi trường mà chúng phụ trách.
-- **Dùng TLS được xác minh.** Bind qua LDAPS hoặc StartTLS có CA/truststore và kiểm tra hostname; không tắt TLS verification khi thay đổi account.
-- **Giới hạn ACL của account mới.** Phân quyền theo OU/attribute và thao tác thực sự cần; không nhân cơ hội rotation mở quyền rộng.
-- **Không dùng pool chung cho danh tính user tùy ý.** Phân biệt bind của service với bind của người dùng cuối qua Spring Security LDAP.
-- **Không dùng phép kiểm tra ghi/xóa trên production** để xác minh rotation nếu không có fixture riêng được cấp phép; fresh bind và read-only lookup thường đủ cho smoke test.
-- **Ghi audit hợp lý.** Theo dõi thời điểm chuyển secret, actor, identity alias/secret version, trạng thái rollout và mã lỗi, nhưng không ghi bí mật.
-- **Thu hồi account cũ đúng thời điểm.** Không vô hiệu hóa trước khi xác nhận consumer; cũng không giữ vô thời hạn credential không còn dùng.
+- **Never log credentials.** Do not log `LDAP_BIND_PASSWORD`, secret values, sensitive headers, or context environments containing passwords.
+- **Avoid passing passwords on the command line.** Use `-W` prompts or secret injection; keep password arguments out of shell history and process lists.
+- **Restrict secret manager permissions.** CI/CD, operators, and applications should only read secrets for their assigned environments.
+- **Use verified TLS.** Bind over LDAPS or StartTLS with CA/truststore and hostname checks; never disable TLS verification during account rotation.
+- **Limit new account ACLs.** Grant permissions per OU/attribute and strictly needed operations; never widen privileges during rotation.
+- **Never share a general pool for arbitrary user identities.** Separate service binds from end-user binds via Spring Security LDAP.
+- **Do not run write/delete tests in production** to verify rotation without a dedicated authorized fixture; fresh binds and read-only lookups are usually enough for smoke tests.
+- **Maintain sensible audit logs.** Track rotation timestamps, actor, identity alias/secret version, rollout status, and error codes—never secrets.
+- **Revoke old accounts at the right time.** Do not disable before verifying all consumers; do not keep unused credentials indefinitely.
 
-Credential hợp lệ không chứng minh quyền truy cập hợp lệ cho mọi nghiệp vụ. Ví dụ account có quyền đọc `uid` nhưng không đọc `member` của nhóm có thể khiến Spring Security LDAP tìm được người dùng nhưng không xác định được quyền ứng dụng.
+Valid credentials do not prove valid access for every business operation. For example, an account allowed to read `uid` but blocked from reading group `member` attributes can let Spring Security LDAP locate a user yet fail to resolve application roles.
 
-## 13. Những lỗi vận hành thường gặp và cách xử lý
+## 13. Common Operational Failures and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| `invalidCredentials (49)` sau rotation | Instance còn mật khẩu cũ; secret mới chưa tới nơi; replica chưa cập nhật | Fresh bind trên endpoint liên quan, kiểm tra rollout và secret version |
-| Truy vấn đang chạy được nhưng mở kết nối mới thất bại | Pool còn context đã bind trước khi đổi mật khẩu | Kiểm tra credential mới riêng; tạo context/pool mới |
-| Fresh bind thành công nhưng repository lỗi ACL | Account mới thiếu quyền đọc OU/attribute hoặc quyền ghi | So sánh ACL, thử read-only lookup đúng vùng nghiệp vụ |
-| Một pod thất bại, pod khác thành công | Rollout chưa đồng bộ, pod giữ config/pool cũ | Kiểm tra từng instance và revision |
-| Lỗi kết nối chỉ khi traffic tăng | Pool size, timeout hoặc server connection limit | Theo dõi active/idle/wait, cân đối pool và giới hạn server |
-| `testOnBorrow` báo fail hàng loạt | Entry validation không đọc được, network/TLS lỗi hoặc context hỏng | Kiểm tra validation base/filter và quyền của account |
-| Lỗi TLS handshake sau đổi credential | Thay URL/CA/truststore sai trong cùng rollout | Tách chẩn đoán TLS khỏi mật khẩu; kiểm tra certificate |
-| LDAP đọc sai nhánh sau chuyển | `spring.ldap.base`/DN thay đổi ngoài ý muốn | So sánh cấu hình base DN và probe tương đối |
-| Rollback secret cũ không đăng nhập được | Mật khẩu cũ đã bị directory vô hiệu hóa | Khôi phục credential tại directory hoặc dùng account dự phòng đã chuẩn bị |
-| Nhóm/quyền người dùng không tải được | Account service mới không đọc được group OU | Kiểm tra `member`/ACL và search base của Spring Security |
-| Restart liên tục không sửa lỗi | Cả secret mới và/hoặc directory đang sai | Dừng retry hàng loạt, đối chiếu LDAP server diagnostics |
-| Lỗi JNDI pooling khi dùng TLS | Chọn native pooling không tương thích cấu hình | Đánh giá pooling Spring LDAP hoặc bỏ native pooling, kiểm thử TLS |
+| `invalidCredentials (49)` after rotation | Instance still has old password; new secret not delivered; replica lagging | Fresh bind on target endpoint, check rollout and secret version |
+| Running queries succeed but new connections fail | Pool still holds contexts bound before the password change | Test new credentials separately; create fresh context/pool |
+| Fresh bind succeeds but repository fails with ACL error | New account lacks OU/attribute read or write permissions | Compare ACLs, run read-only lookup on the target business branch |
+| One pod fails, another succeeds | Incomplete rollout; pod retains old config/pool | Inspect each instance and revision |
+| Connection errors appear only under traffic spikes | Pool size, timeouts, or server connection limits | Monitor active/idle/wait; balance pool and server limits |
+| Mass `testOnBorrow` failures | Validation entry unreadable, network/TLS failure, or broken contexts | Check validation base/filter and account permissions |
+| TLS handshake error after credential change | URL/CA/truststore misconfigured in the same rollout | Separate TLS diagnostics from password checks; inspect certificates |
+| LDAP reads wrong branch after switch | `spring.ldap.base`/DN changed unintentionally | Compare base DN config and relative probe |
+| Rollback to old secret fails to log in | Old password already invalidated by the directory | Restore credentials in the directory or use a prepared backup account |
+| User groups/roles fail to load | New service account cannot read the group OU | Check `member`/ACL and Spring Security search base |
+| Repeated restarts do not fix the error | Both new secret and/or directory state are wrong | Stop mass retries; check LDAP server diagnostics |
+| JNDI pooling error with TLS | Native pooling selected incompatibly with config | Evaluate Spring LDAP pooling or disable native pooling; test TLS |
 
-Các lỗi có thể là exception ở JNDI/Spring LDAP và mã trả về từ server; không giả định một exception Java luôn tương ứng duy nhất một nguyên nhân. Dùng log chẩn đoán server, metric và kiểm tra fresh bind để xác định vấn đề.
+Errors may surface as JNDI/Spring LDAP exceptions and server result codes; do not assume one Java exception always maps to a single cause. Use server diagnostic logs, metrics, and fresh bind probes to isolate the issue.
 
-**Không liên tục thử mật khẩu cũ và mới bằng một account** khi directory có chính sách khóa do đăng nhập sai. Hãy xác minh phiên bản secret và thời điểm cập nhật trước khi thử lại; giới hạn số lần thử.
+**Do not repeatedly try old and new passwords on a single account** when the directory enforces failed-login lockout policies. Verify the secret version and update timing before retrying; cap retry attempts.
 
-## 14. Kiểm thử rotation bằng directory thử nghiệm
+## 14. Testing Rotation with a Test Directory
 
-Một test directory độc lập nên mô phỏng tối thiểu:
+An isolated test directory should minimally simulate:
 
-- Một entry `ou=people` và vài entry `inetOrgPerson` có đủ `cn`, `sn`.
-- Service account A và B (nếu thực tế cho phép), có ACL gần giống production.
-- Kết nối TLS và chứng chỉ CA dùng trong test.
-- Spring Boot test profile, dùng secret/endpoint tách khỏi production.
-- Nếu cần kiểm tra pooling, một `PoolingContextSource` được cấu hình và quan sát được số context active/idle theo khả năng phiên bản thư viện.
+- An `ou=people` entry and several `inetOrgPerson` entries with full `cn` and `sn`.
+- Service accounts A and B (if realistic for your setup) with production-like ACLs.
+- TLS connections and test CA certificates.
+- A Spring Boot test profile using secrets and endpoints isolated from production.
+- If testing pooling, a `PoolingContextSource` configured and observable for active/idle context counts per library capabilities.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kịch bản | Cách thực hiện | Kết quả mong đợi |
+| Scenario | How to Execute | Expected Result |
 |---|---|---|
-| **Fresh bind A** | Tạo context mới với DN/secret A | Bind và lookup thành công |
-| **Chuẩn bị B** | Tạo account B có ACL cần thiết; fresh bind B | B có thể đọc entry probe và dữ liệu nghiệp vụ được phép |
-| **Rollout A → B** | Khởi chạy instance mới dùng B; pool mới | Từng instance readiness, LDAP query ổn định |
-| **Xóa A sau cutover** | Vô hiệu hóa A ở directory test | B tiếp tục hoạt động; các consumer còn A được phát hiện |
-| **Đổi mật khẩu cùng DN** | Đổi mật khẩu account A, giữ một context cũ nếu server cho phép | Fresh bind cũ có thể thất bại; fresh bind mới thành công; hành vi context cũ được ghi nhận |
-| **Pool stale** | Thay secret mà không tái tạo pool | Chứng minh một query trong pool không đảm bảo fresh bind mới |
-| **Validation lỗi** | Chặn entry probe hoặc ngắt mạng test | Validator/borrow báo lỗi theo cấu hình |
-| **ACL sai** | Bỏ quyền đọc một OU của B | Bind có thể thành công nhưng nghiệp vụ báo lỗi |
-| **Nhiều replica** | Thử từng LDAP URL phù hợp | Xác nhận thời điểm credential đồng bộ |
-| **Rollback** | Chuyển về A khi A còn hợp lệ hoặc khôi phục credential theo quy trình | Dịch vụ quay về trạng thái đã kiểm chứng |
-| **Credential cũ không hợp lệ** | Thử fresh bind với phiên bản cũ trong giới hạn an toàn | Xác minh kết quả từ chối, không dùng pool để suy luận |
-| **Không rò rỉ secret** | Xem log, exception, build artifact và health output | Không có mật khẩu dạng rõ |
+| **Fresh bind A** | Create fresh context with DN/secret A | Bind and lookup succeed |
+| **Prepare B** | Create account B with required ACLs; fresh bind B | B can read the probe entry and authorized business data |
+| **Rollout A → B** | Launch new instances using B; fresh pool | Instance readiness passes; LDAP queries remain stable |
+| **Disable A after cutover** | Disable A in the test directory | B keeps working; any consumer still on A is detected |
+| **Change password on same DN** | Change A's password while keeping an old context if server permits | Old fresh bind fails; new fresh bind succeeds; old context behavior recorded |
+| **Stale pool** | Change secret without recreating pool | Demonstrates that a pooled query does not guarantee a new fresh bind succeeds |
+| **Validation failure** | Block probe entry or sever test network | Validator/borrow reports errors as configured |
+| **Wrong ACL** | Remove B's read permission on an OU | Bind may succeed while business operations fail |
+| **Multiple replicas** | Probe each applicable LDAP URL | Confirms when credentials synchronize |
+| **Rollback** | Switch back to A while A is valid, or restore credentials per procedure | Service returns to a verified state |
+| **Invalid old credentials** | Attempt fresh bind with old version within safe retry limits | Confirm rejection without relying on the pool |
+| **No secret leaks** | Inspect logs, exceptions, build artifacts, and health output | No plaintext passwords anywhere |
 
-Các bài test cố tình tạo lỗi bind hoặc thay đổi mật khẩu phải chạy với account/directory test riêng, có giới hạn số lần thử để không kích hoạt chính sách khóa ngoài ý muốn.
+Tests that intentionally trigger bind failures or password changes must run against dedicated test accounts/directories with bounded attempts to avoid unintended lockouts.
 
-### Một bài test tích hợp cho credential mới
+### An Integration Test for New Credentials
 
-Ví dụ test sử dụng phương thức `FreshServiceBindProbe.verify(...)` ở mục 9, với giá trị đưa vào từ **test configuration/secret**:
+Example test using `FreshServiceBindProbe.verify(...)` from Section 9, supplied via **test configuration/secrets**:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -528,58 +528,58 @@ class ServiceAccountRotationIntegrationTest {
 }
 ~~~
 
-Bài kiểm tra này buộc tạo context riêng và thực hiện LDAP lookup thật. Nó không thay cho kiểm thử pool đang phục vụ `LdapTemplate`/repository, hoặc xác minh đường truyền TLS và ACL trong production. Nếu cấu hình `spring.ldap.urls` là nhiều LDAP URL, cần điều chỉnh hàm probe và kiểm thử endpoint theo yêu cầu thực tế.
+This test forces creating a separate context and executing a real LDAP lookup. It does not replace testing the active pool serving `LdapTemplate`/repositories, or verifying production TLS transport and ACLs. If `spring.ldap.urls` lists multiple LDAP URLs, adapt the probe and test each endpoint as required.
 
-## 15. Quy trình release và rollback để người vận hành sử dụng
+## 15. Release and Rollback Procedure for Operators
 
-Có thể dùng một runbook gọn với các mốc rõ ràng:
+Use a concise runbook with explicit checkpoints:
 
-| Giai đoạn | Việc cần làm | Điều kiện chuyển bước |
+| Phase | Actions | Gate to Proceed |
 |---|---|---|
-| **Chuẩn bị** | Kiểm kê consumer, contextsource/pool, ACL, secret, backup và kế hoạch rollback | Có danh sách consumer và owner |
-| **Tạo credential mới** | Chuẩn bị B hoặc mật khẩu mới trên cùng DN theo phương án đã chọn | Credential được lưu an toàn |
-| **Kiểm tra trước rollout** | Fresh bind và read-only probe, TLS và quyền LDAP | Probe hợp lệ trên các endpoint yêu cầu |
-| **Triển khai** | Cập nhật secret, restart/rollout instance, tạo contextsource/pool mới | Instance mới sẵn sàng |
-| **Quan sát** | So sánh lỗi bind, LDAP latency, active/idle/wait, query nghiệp vụ | Không có lỗi nghiêm trọng vượt ngưỡng đã thống nhất |
-| **Đối soát** | Kiểm tra mọi pod, batch job, scheduled job đã dùng credential mới | Không còn consumer hợp lệ trên A |
-| **Thu hồi** | Vô hiệu hóa credential cũ và xóa quyền truy cập secret cũ | Credential mới vẫn phục vụ tốt |
-| **Ghi nhận** | Lưu thời điểm, secret version, danh tính, kết quả và hành động rollback nếu có | Audit hoàn chỉnh, không lộ bí mật |
+| **Prepare** | Inventory consumers, ContextSource/pool, ACLs, secrets, backups, and rollback plan | Consumer list and owners confirmed |
+| **Create new credential** | Provision B or a new password on the same DN per chosen strategy | Credentials stored securely |
+| **Pre-rollout verification** | Fresh bind and read-only probe, TLS, and LDAP permissions | Probe passes on required endpoints |
+| **Deploy** | Update secrets, restart/roll out instances, initialize fresh ContextSource/pool | New instances ready |
+| **Observe** | Compare bind errors, LDAP latency, active/idle/wait, business queries | No critical errors above agreed thresholds |
+| **Reconcile** | Verify all pods, batch jobs, and scheduled jobs use the new credentials | Zero valid consumers left on A |
+| **Revoke** | Disable old credentials and remove access to the old secret | New credentials continue serving cleanly |
+| **Record** | Log timestamps, secret version, identity, outcome, and any rollback actions | Complete audit trail without exposing secrets |
 
-**Điểm quyết định rollback:** nếu fresh bind thất bại, không tiến hành rollout. Nếu rollout thất bại trước khi vô hiệu hóa A, chuyển traffic về phiên bản A đã kiểm chứng. Nếu đã đổi mật khẩu của **cùng DN**, rollback phải phối hợp thay đổi **tại directory** và ở ứng dụng; chỉ phục hồi Secret cũ không đủ.
+**Rollback decision points:** if fresh bind fails, do not proceed with rollout. If rollout fails before disabling A, route traffic back to verified version A. If you changed the password on the **same DN**, rollback must coordinate changing it **in the directory** and in the application; restoring the old Secret alone is insufficient.
 
-Cần xác định trước ngưỡng ra quyết định theo SLO thực tế, ví dụ tỷ lệ lỗi LDAP, độ trễ xác thực và thời gian chờ pool; không dùng một giá trị số chung cho mọi hệ thống.
+Define decision thresholds beforehand based on actual SLOs—such as LDAP error rate, authentication latency, and pool wait time—rather than relying on generic numbers for all systems.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercise
 
-**Bối cảnh:** service Spring Boot `employee-directory` dùng `LdapRepository` để tìm nhân sự trong `ou=people`, sử dụng `LdapContextSource` với bind account riêng. Ứng dụng đang chạy hai instance và có pool tái sử dụng context. Nhóm muốn chuyển từ account A sang B mà không đánh mất khả năng đọc directory.
+**Scenario:** A Spring Boot service `employee-directory` uses `LdapRepository` to search employees under `ou=people`, using `LdapContextSource` with a dedicated bind account. The application runs two instances and pools contexts. The team wants to rotate from account A to B without losing directory read capability.
 
-Hãy thực hiện trên **LDAP test độc lập**:
+Perform the following on an **isolated test LDAP**:
 
-1. Dựng `dc=example,dc=org`, `ou=people` và hai service account A/B với ACL chỉ đọc tương đương.
-2. Cấu hình profile `test` để ứng dụng dùng A; gọi repository và ghi nhận kết quả, độ trễ và số context pool.
-3. Viết hàm kiểm tra fresh bind B bằng context không pooling; kiểm tra đọc đúng entry probe.
-4. Tạo instance cấu hình B và pool mới; chạy truy vấn lặp lại, xác minh DN/base và kết quả vẫn đúng.
-5. Đặt instance A ở chế độ ngừng nhận request, chờ các thao tác đang chạy kết thúc, sau đó dừng instance A.
-6. Vô hiệu hóa A trong directory test; xác nhận B vẫn hoạt động và fresh bind A thất bại trong giới hạn thử hợp lý.
-7. Thử lại theo phương án **một DN**: đổi password mà chưa cập nhật process, quan sát sự khác biệt giữa context cũ và fresh bind.
-8. Kiểm tra tác dụng của `testOnBorrow`/`testWhileIdle` đối với context bị hỏng; giải thích vì sao chúng không chứng minh password mới.
-9. Thiết kế rollback cho hai trường hợp A/B và cùng DN, chỉ rõ ở bước nào có thể dùng lại credential cũ.
-10. Viết checklist release gồm secret version, TLS, ACL, readiness, pool metrics, LDAP search và thu hồi account cũ.
+1. Set up `dc=example,dc=org`, `ou=people`, and two service accounts A/B with equivalent read-only ACLs.
+2. Configure the `test` profile so the app uses A; invoke the repository and record results, latency, and pool context counts.
+3. Write a fresh bind check for B using an unpooled context; verify reading the probe entry.
+4. Launch an instance configured with B and a fresh pool; run repeated queries and verify DN/base and results remain accurate.
+5. Put instance A into drain mode, wait for in-flight operations to finish, and stop instance A.
+6. Disable A in the test directory; confirm B keeps working and fresh bind for A fails within safe retry limits.
+7. Repeat using the **single-DN** approach: change the password without updating the process, and observe the difference between an old pooled context and a fresh bind.
+8. Test the effect of `testOnBorrow`/`testWhileIdle` on broken contexts; explain why they do not verify a new password.
+9. Design rollback steps for both the A/B case and single-DN case, specifying at which steps old credentials can still be reused.
+10. Write a release checklist covering secret version, TLS, ACLs, readiness, pool metrics, LDAP search, and revoking the old account.
 
-**Tiêu chí hoàn thành:** người học phân biệt được cập nhật secret, fresh bind, làm mới contextsource/pool và kiểm tra nghiệp vụ; xác định đúng lý do rollback với cùng DN phức tạp; không dùng credential production trong test.
+**Completion criteria:** learners distinguish secret updates, fresh binds, ContextSource/pool replacement, and business checks; accurately explain why single-DN rollback is more complex; and never use production credentials in tests.
 
-## 17. Ghi nhớ và tài liệu tham khảo
+## 17. Key Takeaways and References
 
-**Luân chuyển mật khẩu LDAP chỉ hoàn tất khi credential mới được server chấp nhận trên kết nối mới, ứng dụng thực sự dùng cấu hình mới, pool không còn phụ thuộc vào context cũ và các thao tác nghiệp vụ vẫn thành công với ACL phù hợp.**
+**LDAP password rotation is only complete when the server accepts the new credentials on a fresh connection, the application actually loads the new configuration, the pool no longer relies on stale contexts, and business operations continue succeeding under proper ACLs.**
 
-Cách triển khai dùng hai service account độc lập thường giúp giảm rủi ro gián đoạn khi có thể duy trì A và B trong thời gian chuyển tiếp. Nếu buộc phải đổi mật khẩu trên cùng DN, cần điều phối thời điểm thay đổi ở directory và rollout ứng dụng, đồng thời chuẩn bị rollback thực tế. `PoolingContextSource` có validation và eviction hữu ích, nhưng **không thay thế fresh bind probe**.
+Using two independent service accounts generally reduces disruption risk when A and B can coexist during cutover. When forced to change the password on a single DN, coordinate directory updates with application rollout and prepare a realistic rollback plan. `PoolingContextSource` provides useful validation and eviction, but **does not replace a fresh bind probe**.
 
-Tài liệu chính thức để tra cứu theo phiên bản đang sử dụng:
+Official references for your specific version:
 
-- [Spring Boot — LDAP connection configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): `spring.ldap.urls`, `username`, `password` và cấu hình ứng dụng.
-- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): `PoolingContextSource`, validation/eviction, các hạn chế với `AuthenticationSource` động.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): cấu hình `ContextSource` và native Java LDAP pooling.
-- [Spring LDAP — PoolingContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool/factory/PoolingContextSource.html): các thuộc tính của pool và vòng đời context.
-- [Spring LDAP — LdapTemplate](https://docs.spring.io/spring-ldap/reference/): thao tác đọc, tìm kiếm và quản lý context trong Spring LDAP.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Bind, Search và mã kết quả LDAP.
-- [RFC 4513 — Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): bảo mật xác thực, bind và các yêu cầu bảo vệ credential.
+- [Spring Boot — LDAP connection configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): `spring.ldap.urls`, `username`, `password`, and application configuration.
+- [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html): `PoolingContextSource`, validation/eviction, and limitations with dynamic `AuthenticationSource`.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource` configuration and native Java LDAP pooling.
+- [Spring LDAP — PoolingContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool/factory/PoolingContextSource.html): pool properties and context lifecycle.
+- [Spring LDAP — LdapTemplate](https://docs.spring.io/spring-ldap/reference/): reading, searching, and context management in Spring LDAP.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Bind, Search, and LDAP result codes.
+- [RFC 4513 — Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): authentication security, bind, and credential protection requirements.

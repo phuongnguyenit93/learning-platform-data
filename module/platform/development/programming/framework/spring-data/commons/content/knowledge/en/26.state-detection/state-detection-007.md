@@ -1,16 +1,16 @@
-# Đánh dấu thuộc tính hỗ trợ isNew bằng @Transient khi cần
+# Marking Supporting isNew Properties with @Transient When Needed
 
-Trong chương **Phát hiện trạng thái** của Spring Data Commons, một entity có thể triển khai `Persistable<ID>` để tự cung cấp kết quả `isNew()`. Khi dùng một cờ hỗ trợ như `newEntity`, cần phân biệt trạng thái điều khiển persistence với dữ liệu nghiệp vụ cần lưu.
+In the **State Detection** chapter of Spring Data Commons, an entity can implement `Persistable<ID>` to supply the `isNew()` result itself. When using a supporting flag such as `newEntity`, you must distinguish persistence-control state from business data that needs to be stored.
 
-`@Transient` giúp loại thuộc tính hỗ trợ khỏi mapping của hạ tầng Spring Data có nhận diện annotation đó. Nó không tự tính toán trạng thái mới, không tự đổi cờ sau khi lưu và không thay thế các callback vòng đời của module.
+`@Transient` helps exclude the supporting property from mapping in Spring Data infrastructure that recognizes that annotation. It does not compute new state itself, does not automatically flip the flag after saving, and does not replace the module's lifecycle callbacks.
 
-Điểm dễ nhầm nhất xuất hiện khi dùng property access: phương thức `isNew()` cũng có hình dạng một getter boolean. Nếu không thể hiện rõ ý định loại khỏi persistence, nó có thể được phát hiện như một thuộc tính để lưu thay vì chỉ là phương thức phục vụ chiến lược nhận diện trạng thái.
+The easiest confusion arises when property access is used: the `isNew()` method also has the shape of a boolean getter. If the intent to exclude it from persistence is not expressed explicitly, it may be detected as a property to save rather than solely a method serving the state detection strategy.
 
-Bài học tập trung vào abstraction của Commons, sau đó dùng Spring Data MongoDB để minh họa một vòng đời hoàn chỉnh. Phần so sánh JPA được tách rõ vì annotation và cơ chế callback của JPA khác với hạ tầng mapping trực tiếp của Commons.
+This lesson focuses on Commons' abstraction, then uses Spring Data MongoDB to illustrate a complete lifecycle. The JPA comparison is separated clearly because JPA's annotations and callback mechanisms differ from Commons' direct mapping infrastructure.
 
-## 1. Persistable công bố trạng thái mới như thế nào?
+## 1. How Does Persistable Declare New State?
 
-Hợp đồng cốt lõi của `Persistable` gồm:
+The core contract of `Persistable` consists of:
 
 ```java
 public interface Persistable<ID> {
@@ -21,16 +21,16 @@ public interface Persistable<ID> {
 }
 ```
 
-Trong module và đường repository có sử dụng chiến lược này, việc triển khai `Persistable` cho phép Spring Data lấy thông tin mới từ `isNew()` thay vì chỉ suy luận theo giá trị ID hoặc version.
+In modules and repository paths that use this strategy, implementing `Persistable` allows Spring Data to obtain newness information from `isNew()` instead of inferring only from the ID or version value.
 
-Một nhu cầu thường gặp là ID được ứng dụng gán trước lần lưu đầu:
+A common need is an ID assigned by the application before the first save:
 
 ```text
 id = "product-100"
-chưa có bản ghi được lưu
+no record has been saved yet
 ```
 
-ID không null chưa thể hiện được đối tượng đã tồn tại. Entity có thể giữ một cờ trong bộ nhớ để trả lời câu hỏi đó:
+A non-null ID cannot express that the object already exists. The entity can keep an in-memory flag to answer that question:
 
 ```java
 private boolean newEntity;
@@ -41,49 +41,49 @@ public boolean isNew() {
 }
 ```
 
-Từ đây xuất hiện hai trách nhiệm độc lập:
+From this, two independent responsibilities emerge:
 
-1. Đảm bảo `newEntity` phản ánh đúng vòng đời đối tượng.
-2. Đảm bảo cờ hỗ trợ không vô tình trở thành một phần của dữ liệu lưu trữ.
+1. Ensure `newEntity` accurately reflects the object's lifecycle.
+2. Ensure the supporting flag does not accidentally become part of the persisted data.
 
-`@Transient` giải quyết ý định của trách nhiệm thứ hai. Trách nhiệm thứ nhất vẫn cần được thiết kế riêng.
+`@Transient` addresses the intent of the second responsibility. The first responsibility still needs to be designed separately.
 
-## 2. Cờ hỗ trợ không phải thuộc tính nghiệp vụ
+## 2. The Supporting Flag Is Not a Business Property
 
-Xét một sản phẩm có các giá trị:
+Consider a product with the following values:
 
-| Giá trị | Ý nghĩa | Có cần lưu trong ví dụ? |
+| Value | Meaning | Should Be Saved in the Example? |
 | --- | --- | --- |
-| `id` | Định danh sản phẩm | Có |
-| `name` | Tên sản phẩm | Có |
-| `newEntity` | Cờ hỗ trợ cho chiến lược `isNew` | Không |
+| `id` | Product identifier | Yes |
+| `name` | Product name | Yes |
+| `newEntity` | Supporting flag for the `isNew` strategy | No |
 
-Cờ này không nói sản phẩm có đang ở giai đoạn “mới ra mắt” hay không. Nó cũng không phải trạng thái như `DRAFT`, `PUBLISHED` hoặc `ARCHIVED`.
+This flag does not state whether the product is in a "newly launched" phase. Nor is it a status like `DRAFT`, `PUBLISHED`, or `ARCHIVED`.
 
-Một sản phẩm đã lưu có thể vẫn ở trạng thái nghiệp vụ `DRAFT`, nhưng `isNew()` phải trả false nếu vòng đời persistence đang xem nó là đối tượng đã có.
+An already-persisted product may still be in business status `DRAFT`, yet `isNew()` must return `false` if the persistence lifecycle treats it as an existing object.
 
-Ngược lại, một sản phẩm mới chuẩn bị ghi có thể được tạo ngay với trạng thái nghiệp vụ `PUBLISHED`, nhưng điều đó không làm bản ghi tự tồn tại trong kho dữ liệu.
+Conversely, a new product ready to be written may be created directly with business status `PUBLISHED`, yet that does not make the record automatically exist in the datastore.
 
-Không dùng cờ nhận diện trạng thái mới làm thuộc tính nghiệp vụ có cùng tên và ý nghĩa mơ hồ. Nếu nghiệp vụ thật sự có một thuộc tính cần lưu, hãy đặt tên riêng và giữ hợp đồng của nó độc lập với `Persistable.isNew()`.
+Do not use the new-state detection flag as a business property with an ambiguous name and meaning. If the business domain genuinely has a property that needs to be saved, give it its own name and keep its contract independent of `Persistable.isNew()`.
 
-## 3. Annotation nào được dùng?
+## 3. Which Annotation Is Used?
 
-Với cơ chế mapping Spring Data trực tiếp có hỗ trợ annotation của Commons:
+With direct Spring Data mapping mechanisms that support Commons annotations:
 
 ```java
 import org.springframework.data.annotation.Transient;
 ```
 
-Ý định của annotation là loại field hoặc property tương ứng khỏi persistence mapping.
+The annotation's intent is to exclude the corresponding field or property from persistence mapping.
 
-Ví dụ với field hỗ trợ:
+Example with a supporting field:
 
 ```java
 @Transient
 private boolean newEntity;
 ```
 
-Ví dụ với phương thức `isNew()` khi property access có thể phát hiện nó:
+Example with the `isNew()` method when property access could detect it:
 
 ```java
 @Override
@@ -93,36 +93,36 @@ public boolean isNew() {
 }
 ```
 
-Việc đánh dấu getter transient không làm Java ngừng gọi được phương thức đó. Spring Data vẫn có thể sử dụng hợp đồng `Persistable.isNew()` để nhận diện trạng thái, trong khi thuộc tính tương ứng không được xem là dữ liệu cần ghi.
+Marking the getter transient does not stop Java from calling that method. Spring Data can still use the `Persistable.isNew()` contract to detect state, while the corresponding property is not treated as data to write.
 
-Đây là hai đường sử dụng khác nhau:
+These are two different usage paths:
 
 ```text
-Đường nhận diện trạng thái:
-    gọi Persistable.isNew()
+State detection path:
+    calls Persistable.isNew()
 
-Đường ánh xạ dữ liệu:
-    loại thuộc tính hỗ trợ đã được đánh dấu transient
+Data mapping path:
+    excludes supporting property marked transient
 ```
 
-Không cần biến giá trị trả về của `isNew()` thành một cột hoặc trường lưu mới để chiến lược hoạt động.
+There is no need to turn the return value of `isNew()` into a column or saved field for the strategy to work.
 
-## 4. Field access và property access ảnh hưởng vị trí đặt annotation
+## 4. Field Access and Property Access Affect Where to Place the Annotation
 
-### 4.1. Khi truy cập qua field
+### 4.1. When Accessing via Field
 
-Nếu mapping làm việc với field hỗ trợ, cần loại đúng field đó:
+If mapping operates on the supporting field, you need to exclude that exact field:
 
 ```java
 @Transient
 private boolean newEntity;
 ```
 
-Đánh dấu một getter khác không phải lúc nào cũng đủ để loại một field có tên riêng khỏi metadata mà module đang sử dụng. Cần kiểm tra cấu hình và vị trí khai báo thực tế.
+Annotating a different getter is not always enough to exclude a separately named field from the metadata the module uses. You need to verify the actual configuration and declaration placement.
 
-### 4.2. Khi truy cập qua property
+### 4.2. When Accessing via Property
 
-Hình dạng getter boolean của JavaBeans thường là:
+A JavaBeans boolean getter typically has the shape:
 
 ```java
 public boolean isSomething() {
@@ -130,9 +130,9 @@ public boolean isSomething() {
 }
 ```
 
-Theo cách đặt tên đó, `isNew()` có thể biểu thị một property tên `new`. Tên vật lý cuối cùng còn phụ thuộc naming strategy và module.
+Under that naming convention, `isNew()` can represent a property named `new`. The final physical name also depends on the naming strategy and module.
 
-Nếu dùng property access, phải chú ý chính phương thức này:
+If using property access, pay attention to this exact method:
 
 ```java
 @Override
@@ -142,11 +142,11 @@ public boolean isNew() {
 }
 ```
 
-Chỉ đặt annotation trên field `newEntity` không tự làm rõ mọi thuộc tính có thể được phát hiện từ getter `isNew()`, vì tên logic của field và property có thể khác nhau.
+Placing the annotation only on the `newEntity` field does not automatically clarify every property that might be discovered from the `isNew()` getter, because the logical names of the field and property can differ.
 
-### 4.3. Khi mô hình có cả hai điểm cần loại
+### 4.3. When the Model Has Both Points Needing Exclusion
 
-Trong một lớp có field `newEntity` và phương thức `isNew()`, có thể đánh dấu cả field hỗ trợ lẫn getter theo ý định rõ ràng:
+In a class with both a `newEntity` field and an `isNew()` method, you can mark both the supporting field and the getter to express clear intent:
 
 ```java
 @Transient
@@ -159,20 +159,20 @@ public boolean isNew() {
 }
 ```
 
-Cách này không có nghĩa phải gắn annotation lên mọi phương thức của entity. Chỉ những khai báo thực sự phục vụ trạng thái hỗ trợ và có khả năng tham gia mapping mới cần được loại.
+This approach does not mean you must annotate every method of the entity. Only declarations that genuinely serve supporting state and could participate in mapping need to be excluded.
 
-| Điểm được mapping xem xét | Vị trí cần thể hiện ý định |
+| Point Inspected by Mapping | Where to Express Intent |
 | --- | --- |
-| Field hỗ trợ `newEntity` | Field đó |
-| Property từ `isNew()` | Getter `isNew()` |
-| Getter hỗ trợ khác, như `isNewEntity()` | Đánh giá và loại getter đó nếu không phải dữ liệu cần lưu |
-| Thuộc tính nghiệp vụ thực sự | Giữ mapping theo hợp đồng nghiệp vụ, không loại chỉ vì nó là boolean |
+| Supporting field `newEntity` | That field |
+| Property from `isNew()` | The `isNew()` getter |
+| Other supporting getters, like `isNewEntity()` | Evaluate and exclude that getter if it is not data to save |
+| Genuine business properties | Keep mapped per business contract; do not exclude just because it is boolean |
 
-Tránh thêm nhiều getter cho cùng một cờ nếu chúng không có mục đích rõ ràng. Mỗi accessor mới có thể tạo thêm một điểm mà hạ tầng dựa trên property cần xem xét.
+Avoid adding multiple getters for the same flag if they have no clear purpose. Each new accessor can create another point that property-based infrastructure must evaluate.
 
-## 5. @Transient không quản lý vòng đời cờ
+## 5. @Transient Does Not Manage the Flag Lifecycle
 
-Xét mẫu rút gọn:
+Consider the minimal snippet:
 
 ```java
 @Transient
@@ -184,42 +184,42 @@ public boolean isNew() {
 }
 ```
 
-Nếu không có cơ chế chuyển trạng thái:
+Without a state-transition mechanism:
 
-- Đối tượng có thể vẫn báo mới sau khi đã lưu.
-- Đối tượng đọc lại có thể được khởi tạo với cờ true.
-- Lần gọi lưu tiếp theo có thể đi vào đường tạo mới ngoài ý định.
+- The object may still report as new after being saved.
+- A reloaded object may be initialized with the flag set to `true`.
+- The next save call may enter the creation path unintentionally.
 
-Annotation chỉ loại dữ liệu khỏi mapping. Nó không có nghĩa:
+The annotation only excludes data from mapping. It does not mean:
 
 ```text
-sau save → tự gán false
-sau load → tự gán false
+after save → automatically set to false
+after load → automatically set to false
 ```
 
-Vòng đời mong muốn trong một mô hình dùng cờ thường là:
+The expected lifecycle in a flag-based model is usually:
 
-| Thời điểm | `isNew()` mong muốn |
+| Moment | Expected `isNew()` |
 | --- | --- |
-| Tạo đối tượng mới trong ứng dụng | `true` |
-| Đọc đối tượng đã có từ kho dữ liệu | `false` |
-| Sau thao tác lưu thành công theo callback đã chọn | `false` |
-| Thất bại hoặc rollback | Phải đánh giá trạng thái thực tế, không tự suy từ annotation |
+| Creating a new object in the application | `true` |
+| Reading an existing object from the datastore | `false` |
+| After a successful save operation per chosen callback | `false` |
+| Failure or rollback | Must evaluate actual state, not infer automatically from the annotation |
 
-Cần một factory, creator hoặc callback tương ứng để thiết lập các giá trị này. Cơ chế cụ thể phụ thuộc module lưu trữ.
+A corresponding factory, creator, or callback is needed to set these values. The exact mechanism depends on the storage module.
 
-## 6. Ví dụ hoàn chỉnh với Spring Data MongoDB
+## 6. Complete Example with Spring Data MongoDB
 
-Ví dụ sau dùng property access để thể hiện rõ nguy cơ phát hiện `isNew()` như một thuộc tính. Ứng dụng giả định đã cấu hình MongoDB, component scanning và repository scanning cho package `com.example.catalog`.
+The following example uses property access to clearly show the risk of `isNew()` being detected as a property. The application assumes MongoDB, component scanning, and repository scanning are configured for the `com.example.catalog` package.
 
-Thiết kế vòng đời:
+Lifecycle design:
 
-- Factory `create` tạo đối tượng mới với cờ true.
-- Creator dùng khi đọc dữ liệu thiết lập cờ false.
-- Callback sau lưu thiết lập cờ false trên kết quả thao tác.
-- Field hỗ trợ và getter `isNew()` đều được loại khỏi mapping.
+- The `create` factory constructs new objects with the flag set to `true`.
+- The creator used when reading data sets the flag to `false`.
+- A post-save callback sets the flag to `false` on the operation result.
+- Both the supporting field and the `isNew()` getter are excluded from mapping.
 
-### 6.1. Entity có ID do ứng dụng gán
+### 6.1. Entity with an Application-Assigned ID
 
 ```java
 package com.example.catalog;
@@ -243,13 +243,13 @@ public class Product implements Persistable<String> {
     @Transient
     private boolean newEntity;
 
-    // Đường tái tạo từ dữ liệu đã lưu.
+    // Reconstruction path from saved data.
     @PersistenceCreator
     public Product(String id, String name) {
         this(id, name, false);
     }
 
-    // Constructor nội bộ không phải creator được chọn cho persistence.
+    // Internal constructor, not the creator selected for persistence.
     private Product(String id, String name, boolean newEntity) {
         this.id = Objects.requireNonNull(id, "id must not be null");
         this.name = Objects.requireNonNull(
@@ -288,15 +288,15 @@ public class Product implements Persistable<String> {
 }
 ```
 
-Có ba điểm cần chú ý:
+Three points to note:
 
-1. `newEntity` không là tham số của creator persistence. Giá trị của nó được suy từ đường tái tạo, không lấy từ một trường trong document.
-2. Getter `getId()` vẫn được giữ trong mapping và được đánh dấu ID. Không loại ID chỉ vì nó cũng xuất hiện trong interface `Persistable`.
-3. `markNotNew()` là hành vi đổi cờ, không phải getter property phục vụ lưu trữ.
+1. `newEntity` is not a parameter of the persistence creator. Its value is inferred from the reconstruction path, not fetched from a field in the document.
+2. The `getId()` getter is still kept in mapping and marked as ID. Do not exclude the ID just because it also appears in the `Persistable` interface.
+3. `markNotNew()` is a flag-changing behavior, not a property getter for storage.
 
-Creator được chọn nhận đủ các giá trị persistent trong ví dụ là `id` và `name`. Tên tham số constructor cần có metadata phù hợp với cấu hình biên dịch hoặc cơ chế creator được module hỗ trợ.
+The selected creator accepts all persistent values in the example: `id` and `name`. Constructor parameter names need metadata matching the compiler configuration or creator mechanism supported by the module.
 
-### 6.2. Callback sau lưu của MongoDB
+### 6.2. MongoDB Post-Save Callback
 
 ```java
 package com.example.catalog;
@@ -320,11 +320,11 @@ public class ProductAfterSaveCallback
 }
 ```
 
-Đây là callback riêng của Spring Data MongoDB cho đường đồng bộ trong ví dụ. Không chép nguyên interface callback này sang JDBC hoặc JPA và kỳ vọng cùng một cơ chế đăng ký.
+This is a callback specific to Spring Data MongoDB for the synchronous path in the example. Do not copy this callback interface verbatim to JDBC or JPA and expect the same registration mechanism.
 
-Đường đọc trong ví dụ dùng creator để tạo entity với cờ false. Một thiết kế khác có thể thiết lập trạng thái sau đọc bằng callback chuyển đổi của module. Nếu chọn hướng đó, phải bảo đảm callback được đăng ký và thực sự chạy ở đường đọc đang dùng.
+The read path in the example uses the creator to build the entity with the flag set to `false`. Another design might set post-read state using the module's conversion callback. If choosing that approach, ensure the callback is registered and actually runs on the read path in use.
 
-### 6.3. Repository và cách sử dụng
+### 6.3. Repository and Usage
 
 ```java
 package com.example.catalog;
@@ -336,7 +336,7 @@ public interface ProductRepository
 }
 ```
 
-Trong một service đã inject repository:
+In a service with the repository injected:
 
 ```java
 Product draft = Product.create("product-100", "Spring Data Guide");
@@ -346,48 +346,48 @@ Product draft = Product.create("product-100", "Spring Data Guide");
 
 Product saved = productRepository.save(draft);
 
-// Với callback đã được đăng ký và chạy thành công:
+// With the callback registered and executed successfully:
 // saved.isNew() == false
 
 Product loaded = productRepository.findById(saved.getId())
         .orElseThrow();
 
-// Creator persistence thiết lập trạng thái đối tượng đã có:
+// Persistence creator sets the state of an existing object:
 // loaded.isNew() == false
 
 loaded.rename("Spring Data Guide - Revised");
 Product updated = productRepository.save(loaded);
 ```
 
-Dữ liệu mong muốn trong document gồm các thuộc tính persistent như ID và tên. Nó không cần có `newEntity` hoặc property từ `isNew()`.
+Expected data in the document includes persistent properties such as ID and name. It should not have `newEntity` or a property from `isNew()`.
 
-Không dùng việc nhìn thấy một giá trị false trong kết quả Java làm bằng chứng duy nhất rằng cờ đã được loại khỏi document. Cần kiểm tra cả mapping và dữ liệu thực tế khi tích hợp.
+Do not use seeing a `false` value in the Java result as the sole proof that the flag was excluded from the document. You need to inspect both mapping and actual stored data during integration.
 
-## 7. Callback sau lưu không đồng nghĩa sau commit
+## 7. Post-Save Callback Does Not Mean Post-Commit
 
-Trong ví dụ, callback đổi cờ sau khi module xử lý thao tác lưu tương ứng. Nếu thao tác đang ở trong một transaction lớn hơn, thời điểm đó không tự đồng nghĩa transaction đã commit.
+In the example, the callback flips the flag after the module handles the corresponding save operation. If the operation is inside a larger transaction, that moment does not automatically mean the transaction has committed.
 
-Có thể xảy ra chuỗi:
+The following sequence can occur:
 
 ```text
-entity báo mới
-→ thao tác ghi chạy
-→ callback đổi cờ thành false
-→ một bước khác gây lỗi
-→ transaction rollback
+entity reports new
+→ write operation runs
+→ callback flips flag to false
+→ another step causes an error
+→ transaction rolls back
 ```
 
-Đối tượng Java vẫn có thể giữ cờ false dù transaction không tạo được bản ghi bền vững. `@Transient` không làm thay đổi trong bộ nhớ tự rollback cùng cơ sở dữ liệu.
+The Java object may still keep the `false` flag even though the transaction failed to persist a durable record. `@Transient` does not cause in-memory changes to roll back automatically alongside the database.
 
-Không tái sử dụng một entity từ transaction thất bại rồi mặc định cờ còn đúng. Khi retry, cần tái tạo hoặc đọc lại trạng thái theo hợp đồng của ca sử dụng và tình trạng dữ liệu thực tế.
+Do not reuse an entity from a failed transaction and assume the flag is still accurate. On retry, reconstruct or reload state according to the use case contract and actual data condition.
 
-Ngược lại, nếu thao tác thất bại trước khi callback sau lưu chạy, callback đó chưa có cơ hội chuyển cờ. Điều này vẫn không đủ để kết luận mọi dạng lỗi mạng hoặc lỗi xác nhận ghi đều bảo đảm chưa có dữ liệu được ghi.
+Conversely, if the operation fails before the post-save callback runs, that callback never got a chance to flip the flag. Even that is not enough to conclude that every kind of network error or write-acknowledgment error guarantees no data was written.
 
-Cờ trong bộ nhớ là một phần của chiến lược nhận diện đối tượng; nó không phải nhật ký commit phân tán hoặc bằng chứng chắc chắn về kết quả của một lần ghi chưa xác định.
+An in-memory flag is part of an object-detection strategy; it is not a distributed commit log or definitive proof of the outcome of an indeterminate write.
 
-## 8. Tránh yêu cầu persistence cung cấp một thuộc tính đã loại
+## 8. Avoid Requiring Persistence to Supply an Excluded Property
 
-Một cấu hình dễ mâu thuẫn là:
+An easily contradictory configuration is:
 
 ```java
 @Transient
@@ -399,34 +399,34 @@ public Product(String id, String name, boolean newEntity) {
 }
 ```
 
-Nếu `newEntity` không thuộc dữ liệu persistent, không nên mặc định bộ ánh xạ sẽ tìm được một giá trị lưu để truyền vào tham số đó. Chỉ đánh dấu field transient không tự tạo một nguồn giá trị thay thế cho constructor.
+If `newEntity` is not part of persistent data, do not assume the mapper will find a stored value to pass to that parameter. Simply marking a field transient does not create an alternative value source for the constructor.
 
-Trong ví dụ hoàn chỉnh, constructor có ba tham số vẫn tồn tại nhưng là đường nội bộ; creator được chọn chỉ nhận `id` và `name`, rồi tự xác định false cho đối tượng đọc lại.
+In the complete example, the three-parameter constructor still exists, yet as an internal path; the selected creator accepts only `id` and `name`, and sets `false` itself for reloaded objects.
 
-Khi thiết kế immutable entity hoặc factory, giữ rõ hai nguồn thông tin:
+When designing an immutable entity or factory, keep two information sources distinct:
 
 ```text
-Thông tin lấy từ dữ liệu lưu:
-    id, name, các thuộc tính nghiệp vụ
+Information taken from stored data:
+    id, name, business properties
 
-Thông tin suy từ đường tạo đối tượng:
-    đây là đối tượng mới do ứng dụng tạo
-    hay đối tượng được khôi phục từ kho dữ liệu
+Information inferred from object construction path:
+    whether this is a new object created by the application
+    or an object reconstructed from the datastore
 ```
 
-Nếu thực sự cần một giá trị hỗ trợ được tính bởi cơ chế đặc biệt của module, phải cấu hình nguồn giá trị đó rõ ràng. Không xem `@Transient` là cơ chế cấp giá trị constructor.
+If a supporting value genuinely needs to be computed by a special module mechanism, configure that value source explicitly. Do not treat `@Transient` as a constructor value-supply mechanism.
 
-## 9. JPA dùng annotation và callback của JPA
+## 9. JPA Uses JPA Annotations and Callbacks
 
-Đối với entity JPA, thuộc tính không lưu thường dùng:
+For JPA entities, non-persisted properties typically use:
 
 ```java
 import jakarta.persistence.Transient;
 ```
 
-Không mặc định rằng `org.springframework.data.annotation.Transient` thay thế annotation JPA cho entity do JPA provider quản lý.
+Do not assume `org.springframework.data.annotation.Transient` replaces the JPA annotation for entities managed by a JPA provider.
 
-Ví dụ rút gọn cho một entity JPA dùng field access:
+Concise example for a JPA entity using field access:
 
 ```java
 package com.example.catalog;
@@ -480,112 +480,112 @@ public class JpaProduct implements Persistable<String> {
 }
 ```
 
-Trong ví dụ này, `@Id` đặt trên field xác định hướng field access theo mapping JPA thông thường. Annotation transient trên field loại cờ khỏi dữ liệu lưu; annotation trên `isNew()` cũng biểu đạt rõ đây là phương thức hỗ trợ, không phải dữ liệu nghiệp vụ.
+In this example, placing `@Id` on the field establishes field access under standard JPA mapping. The transient annotation on the field excludes the flag from stored data; the annotation on `isNew()` also clearly expresses that it is a supporting method, not business data.
 
-`@PostLoad` xử lý đối tượng được JPA provider đọc lại; `@PostPersist` chuyển cờ sau bước persist tương ứng. Cả hai đều không phải một cam kết rằng mọi transaction bao quanh đã commit. Lưu ý về rollback và tái sử dụng đối tượng vẫn còn nguyên.
+`@PostLoad` handles objects reloaded by the JPA provider; `@PostPersist` flips the flag after the corresponding persist step. Neither is a guarantee that every enclosing transaction has committed. The caveats about rollbacks and reusing objects still stand.
 
-Nếu entity JPA dùng property access, vị trí annotation phải được thiết kế nhất quán theo quy tắc JPA. `jakarta.persistence.Access` và `org.springframework.data.annotation.AccessType` là những cơ chế thuộc hai ngữ cảnh khác nhau; không thay thế chúng chỉ vì tên gần giống.
+If a JPA entity uses property access, annotation placement must be designed consistently according to JPA rules. `jakarta.persistence.Access` and `org.springframework.data.annotation.AccessType` are mechanisms from two different contexts; do not swap them just because their names look similar.
 
-## 10. Phân biệt với transient của Java và JSON serialization
+## 10. Distinguishing from Java transient and JSON Serialization
 
-Có ba câu hỏi khác nhau:
+There are three different questions:
 
-1. Thuộc tính có được lưu trong kho dữ liệu không?
-2. Thuộc tính có tham gia Java serialization không?
-3. Thuộc tính có xuất hiện trong JSON của API không?
+1. Is the property saved in the datastore?
+2. Does the property participate in Java serialization?
+3. Does the property appear in the API's JSON?
 
-| Cơ chế | Mục tiêu chính |
+| Mechanism | Primary Target |
 | --- | --- |
-| `org.springframework.data.annotation.Transient` | Mapping của hạ tầng Spring Data có hỗ trợ |
-| `jakarta.persistence.Transient` | Persistence mapping của JPA |
-| Từ khóa Java `transient` | Java serialization; framework mapping có thể có quy tắc riêng |
-| Cấu hình hoặc annotation JSON tương ứng | JSON serialization/deserialization theo thư viện đang dùng |
+| `org.springframework.data.annotation.Transient` | Mapping of Spring Data infrastructure that supports it |
+| `jakarta.persistence.Transient` | JPA persistence mapping |
+| Java `transient` keyword | Java serialization; mapping frameworks may have their own rules |
+| Corresponding JSON annotation or config | JSON serialization/deserialization per the library in use |
 
-Đánh dấu một thuộc tính transient cho persistence không nên được dùng làm hợp đồng rằng mọi thư viện JSON đều sẽ ẩn nó. Một getter `isNew()` vẫn cần được đánh giá riêng trong thiết kế DTO hoặc cấu hình JSON nếu API không muốn công bố thông tin đó.
+Marking a property transient for persistence should not be treated as a contract that every JSON library will hide it. An `isNew()` getter still needs to be evaluated separately in DTO design or JSON configuration if the API should not expose that information.
 
-Tương tự, một cờ không xuất hiện trong JSON chưa chứng minh nó không được ghi vào cơ sở dữ liệu. Mỗi đường cần đúng cơ chế cấu hình của nó.
+Similarly, a flag not appearing in JSON does not prove it is not written to the database. Each path needs its own proper configuration mechanism.
 
-## 11. Khi không cần thêm cờ isNew
+## 11. When Adding an isNew Flag Is Unnecessary
 
-Không phải entity nào cũng cần triển khai `Persistable` và giữ một boolean riêng. Các chiến lược mặc định dựa trên ID hoặc version có thể đã diễn đạt đúng vòng đời.
+Not every entity needs to implement `Persistable` and hold a separate boolean. Default strategies based on ID or version may already express the lifecycle properly.
 
-Ví dụ, ở module dùng một thuộc tính version boxed làm dấu hiệu mới, version null có thể phân biệt đối tượng chưa lưu với đối tượng đã có ngay cả khi ID được ứng dụng gán trước.
+For example, in a module that uses a boxed version property as the newness signal, a null version can distinguish an unsaved object from an existing object even when the ID is pre-assigned by the application.
 
-Nếu đã dùng một chiến lược đơn giản như vậy và nó đáp ứng yêu cầu, thêm cờ riêng tạo thêm trách nhiệm:
+If you are already using such a simple strategy and it meets your requirements, adding a separate flag creates extra responsibilities:
 
-- Cập nhật cờ sau lưu.
-- Khôi phục đúng trạng thái sau đọc.
-- Giữ cờ đúng khi tạo bản sao hoặc retry.
-- Loại cờ khỏi mapping ở đúng vị trí.
+- Updating the flag after saving.
+- Restoring the right state after reading.
+- Keeping the flag right when creating copies or retrying.
+- Excluding the flag from mapping in the right places.
 
-Chỉ thêm cơ chế tùy biến khi có lý do cụ thể. Khi `Persistable` đã được chọn, cũng không được giả định một version null sẽ tự sửa kết quả của `isNew()` nếu implementation của phương thức đó đang trả sai.
+Only add a custom mechanism when there is a specific reason. Once `Persistable` is chosen, also do not assume a null version will automatically fix the result of `isNew()` if that method's implementation is returning the wrong answer.
 
-Loại cờ bằng `@Transient` không tắt optimistic locking. Ngược lại, việc có một cờ `isNew` không tự bổ sung kiểm tra version cho mô hình chưa có cơ chế concurrency phù hợp.
+Excluding a flag with `@Transient` does not disable optimistic locking. Conversely, having an `isNew` flag does not automatically add version checking to a model that lacks an appropriate concurrency mechanism.
 
-## 12. DTO, sao chép đối tượng và các đường tạo khác
+## 12. DTOs, Object Copying, and Other Creation Paths
 
-Một mô hình dùng cờ có thể đúng ở repository nhưng sai ở một mapper hoặc factory khác:
+A flag-based model might be right in the repository yet wrong in another mapper or factory:
 
 ```text
-Đọc entity đã có
-→ chuyển sang DTO
-→ dựng lại bằng factory create(...)
-→ cờ true
-→ lưu lại như đối tượng mới
+Read existing entity
+→ convert to DTO
+→ reconstruct via create(...) factory
+→ flag is true
+→ saved again as a new object
 ```
 
-`@Transient` không ngăn lỗi này vì nó không quyết định factory nào được gọi.
+`@Transient` does not prevent this bug because it does not decide which factory gets called.
 
-Cần phân biệt đường tạo mới và đường xử lý cập nhật trong service. Khi cập nhật một entity đã tồn tại, có thể đọc entity rồi áp dụng thay đổi, hoặc dùng một đường khôi phục được thiết kế đầy đủ metadata cần thiết.
+You must separate the creation path and the update handling path in the service. When updating an existing entity, you can load the entity and apply changes, or use a reconstruction path designed with all necessary metadata.
 
-Nếu cần phát hiện client đang dùng dữ liệu cũ, vẫn phải có hợp đồng concurrency riêng, chẳng hạn expected version. Cờ `isNew` chỉ phân biệt ý định trạng thái mới và đã có; nó không thay thế điều kiện kiểm tra dữ liệu cũ.
+If you need to detect when a client is using stale data, you still need a separate concurrency contract, such as an expected version. The `isNew` flag only distinguishes new vs. existing state intent; it does not replace stale-data check conditions.
 
-Với bản sao immutable, phương thức tạo bản sao cũng phải giữ hoặc chuyển cờ đúng ý định. Một lần đổi tên không nên vô tình biến một entity đã lưu thành một entity mới chỉ vì constructor mặc định luôn gán true.
+With immutable copies, the copy method must also preserve or transition the flag as intended. A rename operation should not accidentally turn an already-persisted entity into a new entity just because a default constructor always assigns `true`.
 
-## 13. Triệu chứng và cách chẩn đoán
+## 13. Symptoms and Diagnosis
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to Check |
 | --- | --- |
-| Document hoặc bảng có thuộc tính `newEntity` ngoài dự kiến | Field hỗ trợ chưa bị loại khỏi mapping |
-| Xuất hiện thuộc tính từ getter `isNew()` | Property access đang phát hiện getter chưa được loại |
-| Vừa lưu xong vẫn báo mới | Callback chuyển trạng thái chưa có, chưa đăng ký hoặc không chạy ở đường dùng |
-| Đọc lại rồi lưu gặp lỗi ID trùng | Đường đọc khởi tạo cờ true, dẫn tới nhận diện mới sai |
-| Creator báo thiếu tham số hỗ trợ | Constructor đang đòi giá trị cho thuộc tính đã loại khỏi persistence |
-| Entity JPA vẫn cố lưu cờ | Sai import, sai access strategy hoặc annotation đặt sai khai báo |
-| Retry sau rollback có trạng thái lạ | Cờ trong bộ nhớ đã đổi nhưng transaction không commit |
+| Document or table unexpectedly has a `newEntity` property | Supporting field was not excluded from mapping |
+| A property from the `isNew()` getter appears | Property access is detecting the unexcluded getter |
+| Still reports new right after saving | State-transition callback is missing, unregistered, or does not run on the path used |
+| Reloading then saving hits a duplicate ID error | Read path initializes flag to `true`, causing false new detection |
+| Creator reports missing supporting parameter | Constructor is demanding a value for a property excluded from persistence |
+| JPA entity still tries to save the flag | Wrong import, wrong access strategy, or annotation placed on the wrong declaration |
+| Retry after rollback has strange state | In-memory flag changed while the transaction did not commit |
 
-Không chỉ chữa triệu chứng bằng cách luôn trả false từ `isNew()`. Cách đó có thể phá đường tạo mới khi ID được gán trước.
+Do not treat only the symptom by always returning `false` from `isNew()`. That approach can break the creation path when IDs are pre-assigned.
 
-Cũng không ép true để giải quyết mọi lỗi cập nhật. Nhận diện mới sai có thể dẫn tới lỗi duplicate key hoặc một đường ghi khác với hợp đồng cần thiết. Hành vi cụ thể phụ thuộc module; false không đồng nghĩa mọi module đều chạy đúng một câu `UPDATE` không có lựa chọn khác.
+Also do not force `true` to solve all update errors. False new detection can lead to duplicate-key errors or a write path differing from the required contract. Exact behavior depends on the module; `false` does not mean every module blindly runs a single `UPDATE` statement with no alternative.
 
-## 14. Cách kiểm chứng khi tích hợp
+## 14. How to Verify During Integration
 
-Cần kiểm chứng cả mapping lẫn vòng đời:
+You must verify both mapping and lifecycle:
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Tạo mới bằng factory ứng dụng | `isNew()` là true |
-| Lưu qua repository với callback phù hợp | Kết quả trả về được chuyển sang trạng thái đã có |
-| Đọc lại từ kho dữ liệu | `isNew()` là false |
-| Kiểm tra biểu diễn lưu trữ | Không có field hỗ trợ hoặc property từ `isNew()` ngoài hợp đồng |
-| Cập nhật tên rồi lưu lại | Không vô tình đi theo đường tạo mới |
-| Chuyển từ field access sang property access | Thuộc tính hỗ trợ vẫn bị loại đúng ý định |
-| Transaction rollback | Service không dùng lại cờ trong bộ nhớ như bằng chứng đã commit |
-| Mapper dựng lại entity | Giữ đúng ý nghĩa tạo mới hoặc cập nhật |
+| Create new via application factory | `isNew()` is `true` |
+| Save through repository with appropriate callback | Returned result transitions to existing state |
+| Reload from datastore | `isNew()` is `false` |
+| Inspect stored representation | No supporting field or property from `isNew()` outside the contract |
+| Update name then save again | Does not accidentally follow the creation path |
+| Switch from field access to property access | Supporting properties remain excluded as intended |
+| Transaction rolls back | Service does not reuse the in-memory flag as proof of commit |
+| Mapper reconstructs entity | Preserves correct create-new or update intent |
 
-Một unit test trực tiếp gọi `isNew()` chỉ chứng minh phương thức trả về cờ hiện tại. Nó không chứng minh annotation đã được module nhận diện, callback đã được gọi hoặc dữ liệu lưu không có thuộc tính thừa.
+A unit test directly calling `isNew()` only proves the method returns the current flag. It does not prove the annotation was recognized by the module, the callback was invoked, or the stored data contains no extra properties.
 
-Khi đã từng lưu cờ nhầm, thêm `@Transient` không tự xóa trường cũ khỏi mọi bản ghi. Việc dọn schema hoặc dữ liệu cần được xử lý riêng theo kho dữ liệu và yêu cầu tương thích của ứng dụng.
+Once a flag has been saved by mistake, adding `@Transient` does not automatically delete the old field from existing records. Schema or data cleanup must be handled separately according to the datastore and the application's compatibility requirements.
 
-## 15. Bài tập áp dụng
+## 15. Applied Exercise
 
-Một entity `CustomerProfile` triển khai `Persistable<String>`, có field `boolean newProfile = true` và dùng property access. Lớp đã đánh dấu field `newProfile` bằng annotation transient của Commons nhưng chưa đánh dấu `isNew()`. Sau khi đọc lại từ kho dữ liệu, cờ vẫn là true.
+A `CustomerProfile` entity implements `Persistable<String>`, has a field `boolean newProfile = true`, and uses property access. The class marked the `newProfile` field with Commons' transient annotation, yet did not mark `isNew()`. After reloading from the datastore, the flag is still `true`.
 
-Hãy xác định hai vấn đề độc lập và cách sửa:
+Identify the two independent issues and how to fix them:
 
-1. Về mapping, getter `isNew()` vẫn có thể được phát hiện như một property hỗ trợ cần loại.
-2. Về vòng đời, không có cơ chế thiết lập trạng thái đã có sau đọc.
+1. On mapping, the `isNew()` getter can still be detected as a supporting property that needs exclusion.
+2. On lifecycle, there is no mechanism setting existing state after reading.
 
-Một hướng xử lý là đánh dấu đúng cả field hỗ trợ và getter theo metadata thực tế, sau đó dùng creator hoặc callback phù hợp để đánh dấu đối tượng đã đọc là không mới. Bổ sung cơ chế sau lưu nếu mô hình cần chuyển cờ ở đối tượng được lưu thành công.
+One approach is to mark both the supporting field and the getter properly according to the actual metadata, then use a suitable creator or callback to mark loaded objects as not new. Add a post-save mechanism if the model needs to flip the flag on successfully persisted objects.
 
-Cuối cùng, kiểm tra rằng các thao tác tạo mới, đọc lại và cập nhật đều giữ đúng hợp đồng, đồng thời dữ liệu lưu không chứa thuộc tính hỗ trợ. **Loại khỏi mapping và quản lý đúng trạng thái là hai trách nhiệm riêng; @Transient chỉ làm rõ trách nhiệm thứ nhất.**
+Finally, verify that create, reload, and update operations all uphold the contract while stored data contains no supporting properties. **Excluding from mapping and managing state properly are two separate responsibilities; `@Transient` only clarifies the first responsibility.**

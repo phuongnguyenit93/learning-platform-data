@@ -1,22 +1,22 @@
-# API có client chủ động gửi bearer token
+# APIs Where Clients Actively Send Bearer Tokens
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Tích hợp ứng dụng**, người học có thể:
+After completing this lesson in the **Application Integration** chapter, learners can:
 
-- Giải thích mô hình **API nhận bearer access token do client chủ động đưa vào header `Authorization`**, phân biệt nó với credential được trình duyệt tự gửi như session cookie.
-- Xác định **điều kiện cụ thể** khiến CSRF truyền thống dựa trên cookie thường không áp dụng cho một endpoint **thực sự bearer-only**, và nhận diện ngoại lệ khi API vẫn nhận cookie, HTTP Basic, client certificate hoặc credential qua proxy/BFF.
-- Phân biệt **access token**, **refresh token**, **ID token**, **CSRF token**, **OAuth `state`** và **Authorization Code + PKCE**; không dùng các loại token sai mục đích.
-- Thiết kế client **SPA, mobile và CLI** đặt Bearer header, sử dụng HTTPS, kiểm soát nơi lưu token, hết hạn, làm mới, lỗi `401`/`403` và tránh ghi token vào log hoặc URL.
-- Cấu hình **Spring Security OAuth2 Resource Server** trên **Servlet** và **Reactive/WebFlux** để xác thực JWT hoặc opaque token, kiểm tra issuer/audience/expiry và phân quyền dựa trên scopes.
-- Cấu hình **CORS** cho SPA khác origin dùng Authorization header, cho phép preflight OPTIONS mà không cần access token, không nhầm CORS với authentication/CSRF.
-- Chứng minh bằng kiểm thử rằng một nhóm API được miễn CSRF **không chấp nhận credential được browser tự gửi**, không có đường fallback cookie/session ngoài ý muốn.
-- Kết hợp **CSP, HSTS, HTTP firewall, cookie/session security, bảo vệ XSS và quan sát log an toàn** trong module `SPRING_SECURITY_HTTP_PROTECTION`.
-- Thiết kế regression suite bằng `MockMvc`, `WebTestClient` và kiểm thử HTTP/browser thật; giải thích vì sao mock JWT test chưa chứng minh decoder và security chain được cấu hình đúng.
+- Explain the model of an **API accepting a bearer access token actively placed by the client in the `Authorization` header**, distinguishing it from ambient credentials automatically sent by browsers such as session cookies.
+- Identify the **exact conditions** under which traditional cookie-based CSRF generally does not apply to a **genuinely bearer-only** endpoint, and recognize exceptions when an API still accepts cookies, HTTP Basic, client certificates, or proxy/BFF-injected credentials.
+- Distinguish **access tokens**, **refresh tokens**, **ID tokens**, **CSRF tokens**, **OAuth `state`**, and **Authorization Code + PKCE**; avoid misusing token types.
+- Design **SPA, mobile, and CLI** clients that attach Bearer headers, enforce HTTPS, control token storage, expiration, refresh, and `401`/`403` errors, and avoid logging tokens or placing them in URLs.
+- Configure **Spring Security OAuth2 Resource Server** on **Servlet** and **Reactive/WebFlux** to validate JWTs or opaque tokens, verify issuer/audience/expiry, and authorize by scopes.
+- Configure **CORS** for a cross-origin SPA using an `Authorization` header, permitting `OPTIONS` preflight without requiring an access token, without confusing CORS with authentication/CSRF.
+- Prove through testing that an API group exempted from CSRF **does not accept ambient browser credentials**, with no unintended cookie/session fallback paths.
+- Combine **CSP, HSTS, HTTP firewall, cookie/session security, XSS defenses, and safe observability logging** within the `SPRING_SECURITY_HTTP_PROTECTION` module.
+- Design a regression suite with `MockMvc`, `WebTestClient`, and real HTTP/browser tests; explain why mock JWT tests alone do not prove the decoder and security chain are configured properly.
 
-## 1. Bearer token là gì, và “client chủ động gửi” nghĩa là gì?
+## 1. What Is a Bearer Token, and What Does "Client Actively Sends" Mean?
 
-**Bearer token** là token mà bên **sở hữu/đưa ra token** có thể dùng để truy cập tài nguyên theo quyền và điều kiện của token. Trong mô hình OAuth 2.0 Bearer Token Usage (RFC 6750), kiểu vận chuyển phổ biến và được ưu tiên là HTTP authorization header:
+A **bearer token** is a credential where **any party possessing/presenting the token** can access resources according to the token's permissions and constraints. In OAuth 2.0 Bearer Token Usage (RFC 6750), the standard and preferred transport is the HTTP `Authorization` header:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -25,12 +25,12 @@ Authorization: Bearer eyJhbGciOi...
 Accept: application/json
 ~~~
 
-`Authorization: Bearer ...` thường được **mã client chủ động thêm** vào request: JavaScript của SPA, ứng dụng mobile, CLI, server-to-server client, SDK hoặc reverse proxy có chính sách xác thực riêng. Không phải browser tự lục `localStorage` rồi gắn `Authorization` cho mọi request đến API.
+`Authorization: Bearer ...` is typically **explicitly added by client code** to the request: SPA JavaScript, a mobile app, a CLI, a server-to-server client, an SDK, or a reverse proxy enforcing its own auth policy. Browsers do not automatically scan `localStorage` and attach `Authorization` to arbitrary requests to an API.
 
-Ví dụ SPA:
+SPA example:
 
 ~~~javascript
-const token = getCurrentAccessToken(); // Hàm của ứng dụng, không phải browser API.
+const token = getCurrentAccessToken(); // Application helper, not a browser API.
 
 const response = await fetch("/api/orders", {
   method: "GET",
@@ -41,13 +41,13 @@ const response = await fetch("/api/orders", {
 });
 ~~~
 
-Nếu một website bên ngoài ép browser của người dùng mở hoặc gửi form đến `/api/orders`, nó **không tự biết** `token` đang được giữ trong memory của SPA để điền vào `Authorization: Bearer ...`. Đây là khác biệt căn bản so với **cookie session mà browser tự gửi**.
+If an external website forces a user's browser to open a link or submit an HTML form to `/api/orders`, it **does not know** the `token` held in SPA memory to populate `Authorization: Bearer ...`. That is the fundamental difference from **session cookies automatically sent by browsers**.
 
-Tuy nhiên, **“API dùng Bearer” chưa đủ để kết luận “không có CSRF”**. Phải chứng minh API **chỉ** nhận credential client chủ động đặt, và **không có đường xác thực phụ** dựa trên cookie/session/Basic hoặc gateway tự biến cookie thành header. Phần còn lại của bài tập trung vào việc chứng minh điều kiện đó bằng cấu hình và kiểm thử.
+However, **"the API uses Bearer" is not sufficient proof that "there is no CSRF."** You must prove the API accepts **only** explicitly client-placed credentials, with **no secondary auth path** via cookies, sessions, Basic auth, or a gateway converting cookies into headers. The rest of this lesson focuses on proving that condition via configuration and testing.
 
-### 1.1. Ba request nhìn gần giống nhau nhưng mô hình khác nhau
+### 1.1. Three Similar-Looking Requests with Different Threat Models
 
-**A. Session cookie tự gửi:**
+**A. Ambient session cookie:**
 
 ~~~http
 POST /api/profile HTTP/1.1
@@ -58,9 +58,9 @@ Content-Type: application/x-www-form-urlencoded
 displayName=Changed
 ~~~
 
-Browser có thể tự gắn cookie dù attacker không biết session ID. Nếu endpoint chấp nhận cookie session mà thiếu anti-CSRF, một request được kích hoạt từ nơi không tin cậy có thể gây thay đổi.
+The browser can attach the cookie automatically even though the attacker does not know the session ID. If the endpoint accepts the session cookie without anti-CSRF, a request triggered from an untrusted site can cause state changes.
 
-**B. JWT trong cookie HttpOnly:**
+**B. JWT inside an HttpOnly cookie:**
 
 ~~~http
 POST /api/profile HTTP/1.1
@@ -71,9 +71,9 @@ Content-Type: application/x-www-form-urlencoded
 displayName=Changed
 ~~~
 
-JWT có chữ ký và backend không dùng `HttpSession` **không loại CSRF**: JWT vẫn được browser tự gửi trong cookie.
+A signed JWT and a backend without `HttpSession` **do not eliminate CSRF**: the JWT is still sent automatically by the browser in the cookie.
 
-**C. Access token chỉ có trong Bearer header được client tự đặt:**
+**C. Access token exclusively in a client-placed Bearer header:**
 
 ~~~http
 POST /api/profile HTTP/1.1
@@ -84,161 +84,161 @@ Content-Type: application/json
 {"displayName":"Alice"}
 ~~~
 
-Nếu endpoint thực sự **chỉ** chấp nhận header này, một form HTML cross-site thông thường không biết bí mật để gửi header tương đương. Nguy cơ **CSRF cổ điển dựa trên ambient credential** giảm đáng kể. Nhưng kẻ tấn công có token bị đánh cắp vẫn có thể gọi API **trực tiếp**, không cần CSRF.
+If the endpoint genuinely accepts **only** this header, an ordinary cross-site HTML form does not know the secret needed to send an equivalent header. Classic **ambient-credential CSRF** risk drops substantially. Nevertheless, an attacker with a stolen token can still call the API **directly**, without needing CSRF.
 
-### 1.2. Sơ đồ luồng client chủ động đặt token
+### 1.2. Client-Placed Token Flow Diagram
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as SPA / Mobile / CLI
     participant AS as Authorization Server
     participant API as Spring Resource Server
     participant D as Service / Database
 
-    U->>B: Thao tác hoặc đăng nhập theo flow phù hợp
-    B->>AS: Nhận access token qua flow được cấp phép
-    AS-->>B: Access token với audience, scope, expiry
+    U->>B: Act or sign in via appropriate flow
+    B->>AS: Obtain access token via authorized flow
+    AS-->>B: Access token with audience, scope, expiry
     B->>API: POST /api/orders + Authorization Bearer token
-    API->>API: Kiểm chứng token và phân quyền
-    alt Token hợp lệ, đủ scope
-        API->>D: Kiểm tra quyền nghiệp vụ và cập nhật
-        D-->>API: Kết quả
-        API-->>B: 2xx + dữ liệu phù hợp
-    else Không có/không hợp lệ/hết hạn
-        API-->>B: 401 và WWW-Authenticate khi phù hợp
-    else Đã xác thực nhưng không đủ quyền
-        API-->>B: 403 và chi tiết lỗi an toàn
+    API->>API: Verify token and authorize
+    alt Valid token, sufficient scope
+        API->>D: Check business permissions and update
+        D-->>API: Result
+        API-->>B: 2xx + appropriate payload
+    else Missing/invalid/expired
+        API-->>B: 401 and WWW-Authenticate where appropriate
+    else Authenticated but insufficient permissions
+        API-->>B: 403 and safe error details
     end
 ~~~
 
-Sơ đồ tách **Authorization Server** (cấp token) khỏi **Resource Server** (API kiểm tra token). Spring Security `oauth2ResourceServer()` bảo vệ API; nó **không tự triển khai một Authorization Server** để phát token.
+This diagram separates the **Authorization Server** (issuing tokens) from the **Resource Server** (API validating tokens). Spring Security's `oauth2ResourceServer()` protects the API; it **does not implement an Authorization Server** to mint tokens.
 
-## 2. Tách năm khái niệm credential và bằng chứng khác nhau
+## 2. Separating Five Different Credential and Proof Concepts
 
-| Khái niệm | Mục đích | Nơi điển hình sử dụng | Không nên dùng thay |
+| Concept | Purpose | Typical usage | Do not misuse as |
 |---|---|---|---|
-| **Access token** | Cho phép client gọi tài nguyên theo quyền, audience và thời hạn | `Authorization: Bearer ...` | Không mặc nhiên là ID token hay CSRF token |
-| **Refresh token** | Xin access token mới theo chính sách của Authorization Server | Token endpoint, có bảo vệ lưu trữ/rotation | Không nên gửi như access token tới mọi resource API |
-| **ID token (OIDC)** | Chuyển thông tin về sự kiện xác thực/danh tính cho OIDC client | OIDC client xử lý login | Không dùng làm access token API trừ thiết kế giao thức riêng chính thức |
-| **CSRF token** | Bằng chứng chống request giả mạo trong một luồng dùng credential tự gửi | Form parameter, custom header được server so | Không phải credential xác thực user |
-| **OAuth `state`/PKCE** | Chống các lớp tấn công trong authorization redirect/code flow | Client và Authorization Server trong OAuth | Không thay token CSRF cho các POST nghiệp vụ dùng cookie |
+| **Access token** | Authorizes the client to call resources per permissions, audience, and lifetime | `Authorization: Bearer ...` | Not inherently an ID token or CSRF token |
+| **Refresh token** | Obtains fresh access tokens per Authorization Server policy | Token endpoint, protected storage/rotation | Do not send like an access token to every resource API |
+| **ID token (OIDC)** | Conveys authentication event and identity claims to the OIDC client | OIDC client handling sign-in | Do not use as an API Bearer access token unless governed by a formal custom spec |
+| **CSRF token** | Proof against request forgery in flows using ambient credentials | Form parameter or custom header verified by server | Not a user authentication credential |
+| **OAuth `state`/PKCE** | Defends authorization redirect/code flows against attacks | Client and Authorization Server in OAuth | Does not replace CSRF tokens for cookie-authenticated business POSTs |
 
-Một API có thể dùng Bearer access token cho `/api/**` và **vẫn có** endpoint `/auth/refresh` dùng refresh cookie. Hai endpoint khi đó có **mô hình CSRF khác nhau**; không được coi toàn bộ hệ thống là một kiểu bearer-only.
+An API can use Bearer access tokens for `/api/**` while **still having** an `/auth/refresh` endpoint using a refresh cookie. Those two endpoints have **different CSRF models**; never treat the entire system as uniform bearer-only.
 
-### 2.1. JWT và opaque token là hai định dạng triển khai
+### 2.1. JWTs and Opaque Tokens Are Two Token Formats
 
-**JWT** là một định dạng token chứa claims, thường được Resource Server xác minh chữ ký, thuật toán được phép và thông tin chuẩn như `iss`, `aud`, `exp`, `nbf`. Token có thể nhìn như ba phần Base64URL cách nhau bởi dấu chấm khi dùng JWT/JWS compact serialization. **JWT không tự có nghĩa là đã an toàn**; cần kiểm chứng toàn bộ claim và khóa tin cậy.
+A **JWT** is a token format carrying claims, typically verified by the Resource Server for signature, allowed algorithms, and standard claims like `iss`, `aud`, `exp`, and `nbf`. Using JWT/JWS compact serialization, it looks like three dot-separated Base64URL segments. **A JWT is not inherently secure**; all claims and trust anchors must be validated.
 
-**Opaque token** là chuỗi không tự biểu diễn claims theo cách Resource Server đọc trực tiếp. API thường hỏi **introspection endpoint** được Authorization Server cung cấp để biết token có active và scope nào, cùng chính sách caching/revocation thích hợp.
+An **opaque token** is a string that does not expose self-contained claims for direct Resource Server inspection. The API typically queries an **introspection endpoint** hosted by the Authorization Server to check whether the token is active and inspect its scopes, paired with appropriate caching/revocation policies.
 
-Cả JWT lẫn opaque token đều có thể được gửi qua **Bearer header**. Nguy cơ CSRF của **cách vận chuyển** thường giống nhau nếu client là bên tự đặt header và server không chấp nhận credential tự gửi khác.
+Both JWTs and opaque tokens can travel in a **Bearer header**. The CSRF profile of the **transport** is similar as long as the client explicitly attaches the header and the server accepts no ambient credentials.
 
-### 2.2. “Stateless” không phải chứng nhận bearer-only
+### 2.2. "Stateless" Is Not Proof of Bearer-Only
 
-Một security chain dùng `SessionCreationPolicy.STATELESS` thường không tạo/sử dụng `HttpSession` để lưu `SecurityContext` cho các request API. Đây là lớp kiến trúc quan trọng, nhưng **không chứng minh**:
+A security chain configured with `SessionCreationPolicy.STATELESS` generally does not create or use `HttpSession` to persist `SecurityContext` across API requests. That is an important architectural layer, **yet it does not prove**:
 
-- Custom authentication filter không đọc JWT từ cookie;
-- API gateway không nhận session cookie rồi gắn `Authorization` vào upstream;
-- Một security chain khác không được match trước API chain;
-- HTTP Basic/Negotiate không được browser tự gửi;
-- Một refresh/logout endpoint cookie-based không nằm trong `/api/**` đã miễn CSRF.
+- A custom authentication filter does not read a JWT from a cookie;
+- An API gateway does not accept a session cookie and inject `Authorization` upstream;
+- Another security chain does not match before the API chain;
+- HTTP Basic/Negotiate is not sent automatically by the browser;
+- A cookie-based refresh/logout endpoint did not accidentally land inside a CSRF-exempt `/api/**` matcher.
 
-Phải kiểm tra **toàn bộ đường xác thực thực tế**, không chỉ một thuộc tính session policy.
+You must audit **every actual authentication path**, not just a single session policy flag.
 
-## 3. Điều kiện để cân nhắc miễn CSRF truyền thống cho API
+## 3. Conditions for Exempting an API from Traditional Cookie CSRF
 
-Một nhóm endpoint thường có thể được xem là **bearer-only** khi thỏa đồng thời các điều kiện:
+An endpoint group can generally be considered **bearer-only** only when all of these hold simultaneously:
 
-1. **Resource Server chỉ xác thực bằng Bearer header** do client chủ động thêm, không nhận `JSESSIONID`, JWT cookie, Basic auth, mTLS auto-auth hoặc bất kỳ cơ chế ambient credential nào trên cùng route.
-2. **Không có authentication fallback**: request thiếu `Authorization` không được xác thực dù browser vẫn có cookie của ứng dụng khác cùng host hoặc SSO proxy.
-3. **Route và security chain tách rõ** khỏi browser/BFF session endpoints, form login, logout, refresh token cookie và các callback giao thức.
-4. **Client ngoài origin hợp lệ không tự có token**. Website attacker không thể chỉ tạo HTML form hoặc điều hướng và có được header chứa access token của người dùng.
-5. **Chứng minh bằng test**: cookie-only POST bị từ chối; Bearer token hợp lệ và đủ scope mới được chấp nhận; token thiếu/sai/hết hạn không được chấp nhận.
-6. **Không bỏ các lớp bảo vệ khác**: XSS, token storage, scope/audience/issuer, resource authorization, HTTPS, CORS và logging.
+1. **The Resource Server authenticates solely via a client-placed Bearer header**, accepting neither `JSESSIONID`, JWT cookies, Basic auth, auto-presented mTLS, nor any ambient credential on those routes.
+2. **No authentication fallback:** a request lacking `Authorization` is never authenticated even if the browser carries cookies from another app on the same host or an SSO proxy.
+3. **Routes and security chains are cleanly separated** from browser/BFF session endpoints, form login, logout, cookie-based token refresh, and protocol callbacks.
+4. **Clients on untrusted origins cannot automatically supply the token.** An attacker website cannot forge the user's access token header merely with an HTML form or navigation.
+5. **Proven by tests:** cookie-only POSTs are rejected; only a valid Bearer token with sufficient scope succeeds; missing/invalid/expired tokens fail.
+6. **All other defenses remain active:** XSS protection, token storage hygiene, scope/audience/issuer validation, resource authorization, HTTPS, CORS, and safe logging.
 
 ~~~mermaid
 flowchart TD
-    A[Endpoint có thao tác ghi?] -->|Không| B[Kiểm tra authentication, authorization, GET chỉ đọc]
-    A -->|Có| C[Liệt kê tất cả cơ chế xác thực]
-    C --> D{Browser có tự gửi ít nhất một credential được chấp nhận?}
-    D -->|Có| E[Đánh giá và áp CSRF cho đường browser này]
-    D -->|Không| F{Chỉ Bearer do client chủ động gắn?}
-    F -->|Đã chứng minh| G[Có thể miễn CSRF theo route và tiếp tục bảo vệ token]
-    F -->|Chưa rõ| H[Giữ policy phòng vệ, điều tra fallback và test]
-    E --> I[Giữ CSRF/Origin phù hợp và test thao tác ghi]
-    G --> J[Test cookie-only thất bại, Bearer đúng thành công]
+    A[Does the endpoint perform writes?] -->|No| B[Verify authentication, authorization, read-only GET]
+    A -->|Yes| C[List all accepted authentication mechanisms]
+    C --> D{Does the browser automatically send at least one accepted credential?}
+    D -->|Yes| E[Evaluate and enforce CSRF on this browser path]
+    D -->|No| F{Only client-placed Bearer header?}
+    F -->|Proven| G[May exempt route from CSRF while protecting tokens]
+    F -->|Unclear| H[Keep defensive policy, investigate fallbacks and test]
+    E --> I[Keep appropriate CSRF/Origin checks and test writes]
+    G --> J[Test cookie-only fails, valid Bearer succeeds]
 ~~~
 
-**Kết luận có điều kiện:** `csrf.disable()` có thể là quyết định đúng trong một **resource-server chain thuần Bearer**. Nhưng không nên đưa nó vào ví dụ cấu hình session web rồi áp cho mọi route chỉ vì client là SPA hoặc API dùng JWT.
+**Conditional conclusion:** `csrf.disable()` can be the right choice inside a **strictly Bearer-only resource-server chain**. Never drop it into a web-session configuration or apply it globally merely because the client is an SPA or uses JWTs.
 
-### 3.1. Lưu ý không phải mọi Authorization header đều giống nhau
+### 3.1. Note That Not All Authorization Headers Behave Alike
 
-`Authorization: Basic ...` có thể được **browser ghi nhớ và tự gắn** trong một số điều kiện HTTP authentication. Client certificate cũng có thể được browser tự trình tại TLS handshake. Vì vậy câu “có Authorization thì không CSRF” **sai**.
+`Authorization: Basic ...` can be **cached and automatically attached by browsers** under certain HTTP authentication flows. Client certificates can also be presented automatically during TLS handshakes. Therefore, claiming "it uses an `Authorization` header so there is no CSRF" is **false**.
 
-Điểm cần chứng minh là **Bearer token được client tự lấy và chủ động đặt**, không phải **bất kỳ** header Authorization hoặc credential nào mà user agent có thể tự gửi.
+What must be proven is a **Bearer token obtained and explicitly attached by the client**, not **just any** `Authorization` header or user-agent-supplied credential.
 
-### 3.2. API hybrid và BFF
+### 3.2. Hybrid APIs and BFFs
 
 ~~~text
 Browser -- Cookie BFF_SESSION --> BFF -- Authorization Bearer --> Resource API
 ~~~
 
-Resource API phía sau BFF có thể thật sự Bearer-only. Nhưng điểm vào **browser → BFF** vẫn có ambient credential, phải đánh giá CSRF ở BFF. Nếu backend API cũng chấp nhận cookie fallback, cần bảo vệ đường đó hoặc loại bỏ fallback.
+The Resource API behind the BFF can be genuinely Bearer-only. However, the **browser → BFF** leg still relies on an ambient credential and requires CSRF evaluation on the BFF. If the backend API also accepts a cookie fallback, either protect that path or remove the fallback.
 
-Một API khác nhận access token từ Bearer header nhưng refresh token từ cookie có thể cần **CSRF ở refresh endpoint**, dù các endpoint nghiệp vụ không dựa vào cookie.
+Another API accepting Bearer headers for access tokens while accepting a cookie for refresh tokens may need **CSRF protection on the refresh endpoint**, even though business endpoints do not rely on cookies.
 
-## 4. Luồng nhận access token: OAuth2/OIDC cần dùng đúng chỗ
+## 4. Obtaining Access Tokens: Using OAuth2/OIDC in the Right Place
 
-### 4.1. SPA/browser public client: Authorization Code với PKCE
+### 4.1. SPA / Browser Public Clients: Authorization Code with PKCE
 
-Đối với ứng dụng SPA tương tác với Authorization Server, một luồng OAuth2/OIDC hiện đại thường dùng **Authorization Code flow + PKCE**:
+For an SPA interacting with an Authorization Server, modern OAuth2/OIDC typically uses the **Authorization Code flow + PKCE**:
 
-1. SPA tạo code verifier ngẫu nhiên và code challenge tương ứng; tạo `state` để ràng buộc authorization response với request ban đầu.
-2. Browser điều hướng người dùng tới Authorization Server; đăng nhập diễn ra tại môi trường được định nghĩa bởi provider.
-3. Authorization Server redirect về redirect URI đã đăng ký với authorization code và `state`.
-4. Client xác minh `state` và đổi code lấy token bằng code verifier phù hợp.
-5. SPA giữ access token với vòng đời ngắn theo lựa chọn kiến trúc, rồi chủ động gắn Bearer header khi gọi Resource API.
-6. Khi token hết hạn, client đi qua token refresh hoặc authorization flow phù hợp **với loại client và policy provider**, không tự suy đoán mọi browser đều có refresh token.
+1. The SPA generates a random code verifier and derived code challenge, plus `state` to bind the authorization response to the initial request.
+2. The browser navigates the user to the Authorization Server; sign-in occurs inside the provider-controlled environment.
+3. The Authorization Server redirects back to the registered redirect URI with an authorization code and `state`.
+4. The client validates `state` and exchanges the code for tokens using the matching code verifier.
+5. The SPA holds a short-lived access token per architectural choice and explicitly attaches the Bearer header when calling the Resource API.
+6. Upon expiration, the client executes a token refresh or re-authorization flow suitable **for its client type and provider policy**, without assuming every browser context should hold long-lived refresh tokens.
 
-**Không tự viết một giao thức đăng nhập riêng** chỉ vì đã biết cú pháp Bearer. Dùng thư viện OAuth/OIDC phù hợp và cấu hình redirect URI, PKCE, state, token validation, scopes và trusted origins đúng.
+**Never roll a custom login protocol** just because Bearer syntax looks simple. Use a vetted OAuth/OIDC library and configure redirect URIs, PKCE, `state`, token validation, scopes, and trusted origins accurately.
 
-### 4.2. Native mobile client
+### 4.2. Native Mobile Clients
 
-Mobile app dùng **system browser/external user-agent** và OAuth2 Authorization Code + PKCE theo thông lệ, nhận token qua redirect đã đăng ký rồi lưu trong cơ chế an toàn của nền tảng khi phù hợp (ví dụ Keychain/Keystore hoặc SDK được hỗ trợ).
+Mobile apps typically use the **system browser/external user-agent** with OAuth2 Authorization Code + PKCE, receive tokens via a registered redirect, and store them in platform secure storage where appropriate (e.g., Keychain/Keystore or supported SDKs).
 
-Mobile client thường tự đặt `Authorization: Bearer` và không phụ thuộc browser cookie session cho Resource API. Tuy vậy vẫn phải đánh giá:
+Mobile clients explicitly set `Authorization: Bearer` and do not rely on browser cookie sessions for the Resource API. Still evaluate:
 
-- Lộ token qua log/debug build, backup, clipboard, IPC hoặc thiết bị bị xâm nhập;
-- Deep-link/app-link redirect URI spoofing hoặc sai kiểm chứng `state`/PKCE;
-- TLS verification, thời hạn token, refresh rotation và thu hồi;
-- Quyền theo từng tài nguyên ở server, không tin device/client tự khai.
+- Token exposure via logs/debug builds, backups, clipboard, IPC, or compromised devices;
+- Deep-link/app-link redirect URI spoofing or flawed `state`/PKCE validation;
+- TLS verification, token lifetimes, refresh rotation, and revocation;
+- Server-side per-resource authorization, never trusting device/client-asserted claims.
 
-### 4.3. CLI và server-to-server
+### 4.3. CLI and Server-to-Server Clients
 
-CLI có thể dùng device authorization flow, Authorization Code + PKCE hoặc cơ chế provider hỗ trợ. Server-to-server có thể dùng **client credentials grant** nếu đúng mô hình quyền ứng dụng, không phải người dùng cuối.
+CLIs can use device authorization flow, Authorization Code + PKCE, or provider-supported flows. Server-to-server workloads can use the **client credentials grant** when the permission model represents the application rather than an end user.
 
-Ví dụ lệnh gọi resource API:
+Example Resource API call:
 
 ~~~bash
-# Giá trị token dùng trong biến môi trường của quy trình thử nghiệm.
+# Token value stored in an environment variable during testing.
 curl --fail-with-body \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Accept: application/json" \
   https://api.example.com/api/orders
 ~~~
 
-Không chép access token thật vào một lệnh shell được chia sẻ, commit vào repository hay đưa vào query parameter. Biến môi trường cũng cần chính sách bảo vệ phù hợp (process inspection, CI secret handling, logging).
+Never paste real access tokens into shared shell histories, commit them to repositories, or pass them in query parameters. Environment variables also require proper hygiene (process inspection, CI secret masking, logging controls).
 
-### 4.4. Không nhầm access token với OIDC ID token
+### 4.4. Do Not Confuse Access Tokens with OIDC ID Tokens
 
-OIDC ID token thường hướng tới **client** để chứng minh sự kiện authentication, trong khi Resource Server cần **access token được phát cho resource đó**. Dùng ID token như API Bearer access token có thể gây sai audience và mô hình quyền.
+An OIDC ID token is intended for the **client** to attest to the authentication event, whereas a Resource Server requires an **access token minted for that resource**. Presenting an ID token as an API Bearer access token breaks audience boundaries and permission models.
 
-**Yêu cầu bắt buộc:** API xác minh `aud` phù hợp với resource server, issuer tin cậy, chữ ký/active status, expiry và scope/quyền; không chỉ decode payload rồi tin claims.
+**Mandatory requirement:** The API must verify `aud` matches the resource server, a trusted issuer, signature/active status, expiry, and scopes/permissions—never merely decode the payload and trust claims.
 
-## 5. Bearer token trên HTTP: yêu cầu an toàn tối thiểu
+## 5. Bearer Tokens Over HTTP: Minimum Security Requirements
 
-### 5.1. Dùng HTTPS và Authorization header
+### 5.1. Use HTTPS and the Authorization Header
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -249,50 +249,50 @@ Content-Type: application/json
 {"itemId":"book-1","quantity":2}
 ~~~
 
-Sử dụng HTTPS với TLS certificate verification bình thường trên toàn đường client→API. Tránh gửi bearer token qua `http://` trong production; một token bị lộ trên đường truyền có thể bị dùng trực tiếp.
+Use HTTPS with standard TLS certificate verification along the entire client→API path. Avoid sending bearer tokens over `http://` in production; an intercepted token can be replayed directly.
 
-Không gửi token trong URL:
+Never pass tokens in URLs:
 
 ~~~http
 GET /api/orders?access_token=eyJ... HTTP/1.1
 ~~~
 
-Query string dễ lộ qua browser history, proxy logs, analytics, tracing và liên kết; Spring Security Resource Server thông thường nên nhận token từ header theo chính sách nhất quán. Hạn chế các cơ chế token transport fallback không cần thiết.
+Query strings leak via browser history, proxy logs, analytics, tracing, and shared links; a standard Spring Security Resource Server should accept tokens exclusively via headers under a consistent policy. Avoid unnecessary fallback token transports.
 
-### 5.2. Khi token bị lộ, attacker không cần CSRF
+### 5.2. Once a Token Is Stolen, Attackers Do Not Need CSRF
 
-Bearer token thường là credential dạng **proof of possession by presentation**: ai trình đúng chuỗi token hợp lệ có thể được xem là client có quyền trong phạm vi token. Vì vậy nguy cơ chủ yếu khi token bị lộ là **token theft/replay**, không nhất thiết CSRF.
+A bearer token generally acts as a **possession-by-presentation** credential: anyone presenting the valid token string is treated as authorized within the token's scope. Hence, the primary threat upon compromise is **token theft/replay**, not CSRF.
 
-Có thể giảm rủi ro bằng:
+Mitigate exposure via:
 
-- Access token **short-lived**, scopes tối thiểu, audience đúng API;
-- HTTPS, không log token, không đưa token vào URL, tránh rò qua error/reporting;
-- Quy trình thu hồi/rotation phù hợp với opaque/JWT và provider;
-- XSS hardening cho browser, hạn chế script không tin cậy;
-- Với yêu cầu cao, cân nhắc **sender-constrained tokens** như DPoP hoặc mTLS-bound access tokens theo hỗ trợ end-to-end; không tự tuyên bố mọi bearer JWT được bảo vệ replay.
+- **Short-lived** access tokens, least-privilege scopes, and API-specific audiences;
+- HTTPS, zero token logging, no URL tokens, and scrubbing error/telemetry payloads;
+- Revocation/rotation workflows suited to opaque tokens or JWTs and your provider;
+- Browser XSS hardening and restricting untrusted scripts;
+- For high-assurance workloads, evaluate **sender-constrained tokens** such as DPoP or mTLS-bound access tokens where supported end-to-end; never claim ordinary bearer JWTs resist replay on their own.
 
-### 5.3. HTTP 401 và 403: đừng trộn CSRF với permission
+### 5.3. HTTP 401 and 403: Do Not Mix Up CSRF and Permissions
 
-Theo mô hình resource-server:
+In the resource-server model:
 
-| Tình trạng | Kết quả API thường gặp | Ý nghĩa |
+| Condition | Typical API outcome | Meaning |
 |---|---|---|
-| Không có Bearer header trên route bắt buộc | `401 Unauthorized` | Chưa có credential hợp lệ |
-| Header Bearer malformed | `401` | Credential không phù hợp |
-| JWT signature/issuer/expiry không hợp lệ | `401` | Token không được chấp nhận |
-| Opaque token không active | `401` | Token bị từ chối bởi introspection |
-| Token hợp lệ nhưng thiếu scope/authority cần thiết | `403 Forbidden` | Đã xác thực nhưng không đủ quyền |
-| Token hợp lệ và đủ scope nhưng resource thuộc user khác | `403`/`404` theo policy | Kiểm tra quyền theo tài nguyên phải chặn |
-| Browser báo CORS error | Không nhất thiết có status JS đọc được | Kiểm tra preflight/response CORS và network |
-| Cookie-web POST thiếu CSRF token | Thường `403` | CSRF filter chặn request dùng ambient credential |
+| Missing Bearer header on protected route | `401 Unauthorized` | No valid credential provided |
+| Malformed Bearer header | `401` | Invalid credential syntax |
+| Invalid JWT signature/issuer/expiry | `401` | Token rejected |
+| Inactive opaque token | `401` | Rejected by introspection |
+| Valid token lacking required scope/authority | `403 Forbidden` | Authenticated, yet lacks permission |
+| Valid token & scope, resource belongs to another user | `403`/`404` per policy | Resource-level access check must block |
+| Browser reports CORS error | JS may not see any status code | Inspect CORS preflight/response and network |
+| Cookie-web POST missing CSRF token | Typically `403` | CSRF filter rejected ambient-credential request |
 
-Spring Security có thể trả header `WWW-Authenticate: Bearer ...` trên lỗi xác thực/quyền theo RFC 6750. Cần ghi nhận status/header theo policy mà **không đưa token thật hoặc dữ liệu nhạy cảm vào error body**.
+Spring Security can return a `WWW-Authenticate: Bearer ...` header on auth/permission failures per RFC 6750. Log status/headers safely per policy without **leaking raw tokens or sensitive data in error bodies**.
 
-## 6. Spring Security Servlet: một Resource Server thật sự Bearer-only
+## 6. Spring Security Servlet: A Genuinely Bearer-Only Resource Server
 
-### 6.1. Phạm vi và dependency của ví dụ
+### 6.1. Scope and Dependencies of the Example
 
-Ví dụ sau dành cho **Spring MVC/Servlet** dùng Spring Security OAuth2 Resource Server để xác minh access token JWT trên nhóm `/api/**`. Một dự án Spring Boot điển hình có các thành phần tương ứng:
+The following example targets **Spring MVC/Servlet** using Spring Security OAuth2 Resource Server to verify JWT access tokens on `/api/**`. A typical Spring Boot setup includes:
 
 ~~~text
 spring-boot-starter-web
@@ -302,11 +302,11 @@ spring-boot-starter-test              (test)
 spring-security-test                  (test)
 ~~~
 
-**Giả định quan trọng:** Access token do Authorization Server tin cậy phát và được client chủ động đặt vào header `Authorization`. API không tự đọc token từ cookie, không có form login/Basic trên nhóm API và không dựa vào HttpSession để khôi phục authentication.
+**Critical assumption:** Access tokens are minted by a trusted Authorization Server and explicitly placed by clients in the `Authorization` header. The API does not read tokens from cookies, exposes no form login or Basic auth on `/api/**`, and does not rely on `HttpSession` to restore authentication.
 
-Trong kiến trúc có thêm web quản trị dùng cookie session, nên **tách các security chains**. Không đặt cùng một ngoại lệ CSRF cho mọi endpoint chỉ vì phần lớn API dùng Bearer.
+In an architecture that also includes cookie-session web pages, **separate the security chains**. Never apply one blanket CSRF exemption across all endpoints simply because most APIs use Bearer tokens.
 
-### 6.2. Chuỗi Resource Server tách biệt
+### 6.2. Isolated Resource Server Chain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -328,7 +328,7 @@ class ServletResourceServerSecurity {
             throws Exception {
 
         return http
-            // Chain này chỉ áp dụng cho URL đã được đánh giá bearer-only.
+            // This chain applies only to URLs vetted as bearer-only.
             .securityMatcher("/api/**")
 
             .authorizeHttpRequests(auth -> auth
@@ -341,22 +341,22 @@ class ServletResourceServerSecurity {
                 .anyRequest().authenticated()
             )
 
-            // Resource Server không dùng session để duy trì authentication.
+            // Resource Server does not use sessions to maintain authentication.
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
-            // Không bật các cơ chế browser-auth phụ trong API chain.
+            // Disable incidental browser-auth mechanisms in the API chain.
             .formLogin(AbstractHttpConfigurer::disable)
             .httpBasic(AbstractHttpConfigurer::disable)
 
             .oauth2ResourceServer(oauth2 -> oauth2
                 .jwt(Customizer.withDefaults()))
 
-            // Chỉ hợp lệ sau khi xác minh không có ambient credential
-            // hoặc endpoint dùng cookie trong /api/**.
+            // Valid only after verifying no ambient credentials or cookie
+            // endpoints exist under /api/**.
             .csrf(AbstractHttpConfigurer::disable)
 
-            // Chỉ cần khi SPA khác origin gọi API.
+            // Needed only when a cross-origin SPA calls the API.
             .cors(Customizer.withDefaults())
 
             .build();
@@ -364,21 +364,21 @@ class ServletResourceServerSecurity {
 }
 ~~~
 
-**Giải thích từng ranh giới:**
+**Boundary-by-boundary explanation:**
 
-- `securityMatcher("/api/**")` xác định **request nào chọn chain**. Không nhầm nó với `requestMatchers(...)` chỉ dùng để phân quyền **sau khi đã chọn chain**.
-- `SessionCreationPolicy.STATELESS` có nghĩa Resource Server không dùng `HttpSession` để lưu/khôi phục `SecurityContext` qua các request. Nhưng phải kiểm tra thêm **custom filters**, proxy SSO, cookie token resolver hoặc các chain khác.
-- `formLogin(...disable)` và `httpBasic(...disable)` tránh các cơ chế browser-managed authentication không chủ đích ở chain này.
-- `oauth2ResourceServer(...jwt)` kích hoạt xử lý Bearer JWT, dựa trên `JwtDecoder` được cấu hình.
-- `SCOPE_orders:write`/`SCOPE_reports:read` là ví dụ authority tương ứng scopes qua JWT authentication converter mặc định. Nếu issuer ghi scopes theo định dạng/claim riêng, cần map `GrantedAuthority` phù hợp thay vì giả định mọi token có claim `scope` chuẩn.
-- `csrf(...disable)` là một **quyết định theo threat model của chain**, không phải lời khuyên tắt CSRF trên web-session application.
-- `cors(...)` không làm token trở nên hợp lệ; nó chỉ xử lý browser cross-origin request/response. Với mobile/CLI thuần túy, CORS **không phải điều kiện server-side cho HTTP client**.
+- `securityMatcher("/api/**")` determines **which requests enter this chain**. Do not confuse it with `requestMatchers(...)`, which applies authorization rules **after the chain is matched**.
+- `SessionCreationPolicy.STATELESS` means the Resource Server does not use `HttpSession` to save/restore `SecurityContext` across requests. You must still audit **custom filters**, proxy SSO, cookie token resolvers, and sibling chains.
+- `formLogin(...disable)` and `httpBasic(...disable)` prevent unintended browser-managed auth prompts on this chain.
+- `oauth2ResourceServer(...jwt)` enables Bearer JWT validation backed by the configured `JwtDecoder`.
+- `SCOPE_orders:write`/`SCOPE_reports:read` illustrate default scope-to-`GrantedAuthority` mapping. If your issuer uses custom scope claims/formats, configure an explicit converter rather than assuming every token uses the standard `scope` claim.
+- `csrf(...disable)` is a **chain-specific threat-model decision**, not general advice to turn off CSRF on web-session applications.
+- `cors(...)` never validates tokens; it only governs browser cross-origin access. Pure mobile/CLI clients do not depend on server-side CORS.
 
-Nếu dự án thực tế có `/api/auth/refresh` dùng refresh cookie, `/api/logout` dùng session cookie hoặc API chấp nhận JWT-cookie fallback, **không được áp chain trên toàn `/api/**`**. Hãy tách matcher chặt hơn và bảo vệ endpoint cookie bằng anti-CSRF tương ứng hoặc thay đổi hợp đồng kiến trúc.
+If a real project has `/api/auth/refresh` using a refresh cookie, `/api/logout` using a session cookie, or an API accepting a JWT-cookie fallback, **never match this chain across all of `/api/**`**. Narrow the matcher and protect cookie endpoints with anti-CSRF or redesign the contract.
 
-### 6.3. Khi ứng dụng cũng có trang web dùng session cookie
+### 6.3. When the Application Also Serves Cookie-Session Web Pages
 
-Một cấu hình **minh họa** chain web thứ hai:
+An **illustrative** second web chain:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -387,7 +387,7 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 
-// Thêm vào class cấu hình nếu hệ thống có web session thực sự.
+// Add to a configuration class if the system also serves real web sessions.
 @Bean
 @Order(2)
 SecurityFilterChain browserPages(HttpSecurity http) throws Exception {
@@ -401,13 +401,13 @@ SecurityFilterChain browserPages(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đoạn code này **thuộc cấu hình thay thế có hai chains**, không phải file độc lập hoàn chỉnh. Route `/api/**` được chain `@Order(1)` xử lý trước; các route web còn lại sử dụng cookie session và **giữ CSRF**.
+This snippet **belongs to a multi-chain setup**, not a complete standalone file. `/api/**` routes match the `@Order(1)` chain first; remaining web routes use session cookies and **retain CSRF**.
 
-**Cần test thứ tự và phạm vi:** Nếu một endpoint `/api/profile` vô tình được chuyển sang chain web hoặc route mới được tạo dưới `/auth/**`, chính sách Bearer-only/CSRF có thể khác dự kiến. Không dựa vào tên file Java hay class config để suy ra matcher chạy ở production.
+**Test ordering and scope:** If `/api/profile` is accidentally shifted to the web chain or a new route is added under `/auth/**`, Bearer-only/CSRF behavior can differ from expectations. Never infer which matcher runs in production purely from Java filenames or config class names.
 
-### 6.4. Cấu hình JWT issuer tin cậy
+### 6.4. Configuring a Trusted JWT Issuer
 
-Spring Boot có thể cấu hình Resource Server JWT qua issuer URI:
+Spring Boot can configure a JWT Resource Server via issuer URI:
 
 ~~~yaml
 spring:
@@ -418,26 +418,26 @@ spring:
           issuer-uri: https://auth.example.com/realms/training
 ~~~
 
-`issuer-uri` là URI **minh họa**, phải thay bằng issuer thực sự do Authorization Server quản lý. Khi Resource Server được khởi tạo và cấu hình decoder phù hợp, nó có thể dùng metadata/JWKs từ issuer để xác minh chữ ký và các điều kiện token tiêu chuẩn.
+`issuer-uri` here is an **illustrative URI**; replace it with your Authorization Server's real issuer. When initialized with a matching decoder, the Resource Server fetches metadata/JWKs from the issuer to verify signatures and standard token constraints.
 
-**Không chỉ kiểm chữ ký**. Một Resource Server sản xuất cần xác minh:
+**Do not stop at signature checks.** A production Resource Server must verify:
 
-| Kiểm tra | Ý nghĩa |
+| Check | Purpose |
 |---|---|
-| **Signature** | Token thực sự được ký bằng khóa/thuật toán được tin cậy |
-| `iss` | Token đến từ đúng issuer tin cậy |
-| `aud` | Token được cấp để dùng cho **resource API này** |
-| `exp`, `nbf` | Token chưa hết hạn và đủ điều kiện thời gian |
-| `scope`/`scp` | Quyền được cấp cho hành động API |
-| Quyền trên tài nguyên | User hoặc client có được thao tác với bản ghi cụ thể không |
-| Token type/usage | Không nhận ID token hoặc token dành cho resource khác chỉ vì decode thành công |
-| Key rotation/revocation | Chấp nhận khóa mới theo JWK policy và chiến lược thu hồi thực tế |
+| **Signature** | Token was genuinely signed with a trusted key and allowed algorithm |
+| `iss` | Token originated from the expected trusted issuer |
+| `aud` | Token was issued specifically for **this resource API** |
+| `exp`, `nbf` | Token has not expired and is within its valid time window |
+| `scope`/`scp` | Granted permissions for the API action |
+| Resource ownership | Whether the user or client is allowed to act on the specific record |
+| Token type/usage | Reject ID tokens or tokens meant for other resources even if decoding succeeds |
+| Key rotation/revocation | Accept rotated keys per JWK policy and honor real revocation strategy |
 
-Mặc định các phiên bản Spring Security có thể tự kiểm chữ ký và một số claims như issuer/timestamps khi cấu hình `issuer-uri`, nhưng **audience của ứng dụng phải được cấu hình hoặc thêm validator rõ ràng theo phiên bản đang dùng**. Đừng ngầm coi mọi decoder đã kiểm tra audience đúng tài nguyên.
+By default, Spring Security versions may verify signatures and claims like issuer/timestamps when configured with `issuer-uri`, yet **application audience (`aud`) must be explicitly configured or validated for your version**. Never assume every decoder checks the resource audience automatically.
 
-### 6.5. Ví dụ xác minh JWT audience bằng validator
+### 6.5. Example: Validating JWT Audience with a Validator
 
-Đây là một cách **minh họa kỹ thuật** dùng trusted JWK Set URI và validator rõ ràng cho issuer/audience. URI phải được cấu hình bằng metadata đáng tin cậy từ Authorization Server và quản lý theo từng môi trường.
+This demonstrates **the technique** using a trusted JWK Set URI and an explicit issuer/audience validator. URIs must come from trusted Authorization Server metadata and be managed per environment.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -477,7 +477,7 @@ class JwtValidationConfig {
             return OAuth2TokenValidatorResult.failure(
                 new OAuth2Error(
                     "invalid_token",
-                    "Token không dành cho resource API này",
+                    "Token is not intended for this resource API",
                     null));
         };
 
@@ -491,19 +491,19 @@ class JwtValidationConfig {
 }
 ~~~
 
-**Lưu ý:**
+**Notes:**
 
-- Đây là một **lựa chọn thay thế cấu hình decoder tự động bằng properties**: khi đã tạo bean `JwtDecoder` tùy biến, cần hiểu nó thay cách auto-config lựa chọn decoder. Không áp dụng đồng thời nhiều cấu hình cạnh tranh rồi đoán bean nào được dùng.
-- URI/issuer/audience ở đây là **dữ liệu ví dụ**; không dùng chúng trong production. Nên đưa các giá trị này vào cấu hình môi trường được kiểm soát, không viết cứng trong class thật.
-- Bộ validator `JwtValidators.createDefaultWithIssuer(...)` kết hợp các điều kiện mặc định theo phiên bản cùng kiểm tra issuer; audience validator bổ sung kiểm tra resource API.
-- Chỉ bật thuật toán ký đáng tin, khóa JWKS từ issuer tin cậy, chính sách clock skew và key rotation phù hợp. Không chấp nhận JWT có thuật toán `none` hay dùng thông tin khóa do request attacker tự quyết định.
-- Với nhiều issuer hợp lệ, cần cơ chế multi-tenant trusted issuer rõ ràng, không lấy mọi `iss` trong token làm một URL để truy cập tùy tiện (nguy cơ SSRF/trust confusion).
+- This is an **alternative to property-based decoder auto-configuration**: defining a custom `JwtDecoder` bean overrides auto-configured decoder selection. Avoid competing configurations where you have to guess which bean wins.
+- The URI/issuer/audience values here are **sample placeholders**; never use them in production. Externalize them to controlled environment configuration instead of hardcoding in real classes.
+- `JwtValidators.createDefaultWithIssuer(...)` combines version-appropriate default checks with issuer validation; the audience validator adds resource-API targeting.
+- Allow only trusted signing algorithms, JWKS from trusted issuers, bounded clock skew, and proper key rotation. Never accept `alg: none` or fetch key locations supplied inside attacker-controlled tokens.
+- For multi-tenant issuers, maintain an explicit trusted-issuer allowlist rather than treating arbitrary `iss` claims as URLs to fetch (risking SSRF and trust confusion).
 
-### 6.6. Phân quyền scope và quyền trên từng tài nguyên
+### 6.6. Scope Authorization and Per-Resource Permissions
 
-Khi Resource Server đọc `scope` chứa `orders:write`, mặc định JWT authentication converter thường map thành authority `SCOPE_orders:write`. Cấu hình `.hasAuthority("SCOPE_orders:write")` kiểm tra **quyền trên endpoint**.
+When the Resource Server sees `orders:write` in `scope`, the default JWT authentication converter maps it to `SCOPE_orders:write`. `.hasAuthority("SCOPE_orders:write")` checks **endpoint-level capability**.
 
-Nhưng một token có `orders:write` **không mặc nhiên được chỉnh sửa mọi đơn hàng của mọi user**.
+However, a token carrying `orders:write` **must not automatically be allowed to edit every user's orders**.
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -526,8 +526,8 @@ class OrderApi {
             @RequestBody OrderUpdate body,
             org.springframework.security.core.Authentication authentication) {
 
-        // Phải xác định subject/client theo claims đáng tin
-        // và kiểm tra ownership/tenant trong service.
+        // Identify subject/client from trusted claims and verify
+        // ownership/tenant in the service layer.
         orders.updateIfAuthorized(
             authentication.getName(), orderId, body.note());
 
@@ -536,11 +536,11 @@ class OrderApi {
 }
 ~~~
 
-`OrderService` là **service của ứng dụng cần được triển khai**, không phải class Spring Security mặc định. Cần kiểm tra quyền trên resource, tenant isolation, input validation, audit và transaction; có thể dùng method security nhưng không chỉ tin route scope.
+`OrderService` is an **application service you must implement**, not a default Spring Security class. Enforce resource ownership, tenant isolation, input validation, auditing, and transactions; method security can help, yet never rely solely on route scopes.
 
-### 6.7. Opaque token introspection là phương án khác JWT
+### 6.7. Opaque Token Introspection as an Alternative to JWTs
 
-Nếu Authorization Server phát **opaque access tokens** và Resource Server phải introspect chúng, một cấu hình Spring Boot điển hình có thể như sau:
+If the Authorization Server issues **opaque access tokens** requiring Resource Server introspection, a typical Spring Boot configuration looks like:
 
 ~~~yaml
 spring:
@@ -553,22 +553,22 @@ spring:
           client-secret: ${INTROSPECTION_CLIENT_SECRET}
 ~~~
 
-Và trong Resource Server chain thay cấu hình JWT bằng:
+And in the Resource Server chain, replace JWT configuration with:
 
 ~~~java
 .oauth2ResourceServer(oauth2 -> oauth2
     .opaqueToken(Customizer.withDefaults()))
 ~~~
 
-**Hai cấu hình JWT và opaque token là các phương án cho những hợp đồng token khác nhau**, không đặt cùng hai cấu hình và tưởng Spring sẽ tự đọc mọi định dạng theo ý muốn. `Introspection client-secret` phải được lấy từ cơ chế secret management thật; biểu thức YAML ở đây là **placeholder cho cấu hình môi trường**, không phải secret thực.
+**JWT and opaque token configurations target distinct token contracts**—never mix both and expect Spring to auto-detect arbitrarily. `Introspection client-secret` must come from a real secrets manager; the YAML expression above is an **environment configuration placeholder**, not a real secret.
 
-Với introspection, phải xác minh response `active`, audience/resource, scopes, issuer/authorization server trust và khả năng chịu lỗi/caching khi token bị thu hồi. Việc introspection request từ Resource Server đến Authorization Server là **server-to-server**, không phải CORS browser.
+With introspection, verify the `active` flag, audience/resource, scopes, Authorization Server trust, and caching/error behavior when tokens are revoked. Note that the introspection call from Resource Server to Authorization Server is **server-to-server**, not browser CORS.
 
-## 7. CORS cho SPA khác origin khi chỉ dùng Bearer header
+## 7. CORS for Cross-Origin SPAs Using Only Bearer Headers
 
-### 7.1. CORS vẫn cần khi frontend gọi API khác origin
+### 7.1. CORS Is Still Required When Frontend Calls a Cross-Origin API
 
-Giả sử SPA ở `https://spa.example.com`, API ở `https://api.example.com`. SPA gửi:
+Suppose the SPA runs at `https://spa.example.com` and the API at `https://api.example.com`. The SPA sends:
 
 ~~~javascript
 await fetch("https://api.example.com/api/orders", {
@@ -582,9 +582,9 @@ await fetch("https://api.example.com/api/orders", {
 });
 ~~~
 
-`credentials: "omit"` nói browser không tự thêm cookie/HTTP credentials theo credentials mode của fetch cho request này; **header `Authorization` mà client đã tự đặt vẫn được gửi nếu được browser/CORS cho phép**. Đây là lựa chọn minh họa rõ ràng cho API chỉ dùng Bearer.
+`credentials: "omit"` instructs the browser not to automatically attach cookies or ambient HTTP credentials via `fetch`'s credentials mode; **the explicit `Authorization` header placed by the client is still sent if browser/CORS rules allow it**. This cleanly illustrates a Bearer-only API.
 
-Do request có header `Authorization` không thuộc CORS-safelisted request headers, browser thường gửi **preflight OPTIONS**:
+Because `Authorization` is not a CORS-safelisted request header, the browser typically sends an **OPTIONS preflight**:
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -594,9 +594,9 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ~~~
 
-Preflight **không chứa access token** và **không cần authentication**. API phải cho phép origin/method/header hợp lệ trước khi browser gửi actual POST.
+Preflight **contains no access token** and **requires no authentication**. The API must approve the origin, method, and headers before the browser dispatches the actual POST.
 
-### 7.2. Servlet CorsConfigurationSource không dùng cookie
+### 7.2. Servlet CorsConfigurationSource Without Cookies
 
 ~~~java
 import java.util.List;
@@ -620,7 +620,7 @@ class ServletBearerCorsConfig {
         cors.setAllowedHeaders(List.of(
             "Authorization", "Content-Type"));
 
-        // Không cần credentialed CORS cookie cho bearer-only API.
+        // Credentialed CORS cookies are not needed for a bearer-only API.
         cors.setAllowCredentials(false);
         cors.setMaxAge(1800L);
 
@@ -633,25 +633,25 @@ class ServletBearerCorsConfig {
 }
 ~~~
 
-**Phạm vi:** `setAllowCredentials(false)` không hủy/chặn mọi `Authorization: Bearer` do JavaScript chủ động đặt. Mục tiêu là **không cấp quyền CORS cho browser tự dùng cookie/session**; Resource Server vẫn phải kiểm chứng Bearer token được gửi. Với browser/proxy phức tạp, cần test actual request để xác minh.
+**Scope:** `setAllowCredentials(false)` does not block JavaScript from explicitly setting `Authorization: Bearer`. Its goal is to **avoid granting CORS permission for browsers to use ambient cookies/sessions**; the Resource Server still validates every incoming Bearer token. In complex browser/proxy setups, test actual requests to confirm.
 
-- Không phản chiếu mọi `Origin` hoặc dùng allowlist `allowedOriginPatterns("*")` chỉ để bỏ lỗi frontend.
-- Chỉ allowlist origin frontend thật sự tin cậy và các phương thức/header cần dùng.
-- Không xem **CORS allowlist** là authentication/authorization: một client non-browser hoặc token bị đánh cắp vẫn có thể gọi trực tiếp Resource API.
-- Nếu SPA có thêm login/logout/refresh bằng cookie khác site, **phải tách chính sách cho các endpoint đó**, không mặc nhiên dùng policy bearer-only.
-- Với frontend same-origin qua reverse proxy, thường không cần CORS cho fetch cùng origin; vẫn cần bảo vệ access token và authorization.
+- Never reflect arbitrary `Origin` headers or use `allowedOriginPatterns("*")` just to silence frontend errors.
+- Allowlist only genuinely trusted frontend origins and needed methods/headers.
+- Never equate a **CORS allowlist** with authentication or authorization: non-browser clients or attackers with stolen tokens can still call the Resource API directly.
+- If the SPA also uses cookies on another site for login/logout/refresh, **isolate policies for those endpoints** instead of applying bearer-only rules there.
+- With a same-origin frontend behind a reverse proxy, CORS is usually unnecessary for same-origin fetches; access token protection and authorization still apply.
 
-### 7.3. Preflight không có Bearer không nên trả 401
+### 7.3. Cookieless/Tokenless Preflight Must Not Return 401
 
-Spring Security CORS integration cần xử lý CORS **trước khi** chain yêu cầu Bearer authentication. Trong ví dụ `HttpSecurity` ở mục 6.2 đã có:
+Spring Security's CORS integration must run **before** the chain requires Bearer authentication. In Section 6.2's `HttpSecurity`, we configured:
 
 ~~~java
 .cors(Customizer.withDefaults())
 ~~~
 
-và `CorsConfigurationSource` phù hợp.
+alongside the matching `CorsConfigurationSource`.
 
-Một preflight hợp lệ sẽ nhận chính sách CORS, ví dụ:
+A valid preflight receives the CORS policy, for example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -662,11 +662,11 @@ Access-Control-Max-Age: 1800
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-Không bắt buộc `Access-Control-Allow-Credentials: true` vì ví dụ này **không dựa vào browser cookie credentials**. Nếu preflight bị `401`, kiểm tra security/CORS filter order và CORS source path trước khi thay đổi authorization rules. Đừng cho mọi `POST` permitAll để “sửa” OPTIONS.
+`Access-Control-Allow-Credentials: true` is unnecessary because this setup **does not rely on browser cookie credentials**. If preflights return `401`, check security/CORS filter ordering and the CORS source path pattern before altering authorization rules. Never mark all `POST` endpoints `permitAll` to "fix" `OPTIONS`.
 
-### 7.4. Actual request vẫn chịu token và scope
+### 7.4. The Actual Request Still Undergoes Token and Scope Checks
 
-Sau preflight, browser gửi request thực:
+After preflight, the browser sends the actual request:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -678,36 +678,36 @@ Content-Type: application/json
 {"itemId":"book-1"}
 ~~~
 
-Resource Server phải:
+The Resource Server must:
 
-1. Xác minh access token hợp lệ với issuer, audience, expiry, chữ ký/active status.
-2. Kiểm tra authority/scope cho POST.
-3. Kiểm tra permission trên resource và tenant theo nghiệp vụ.
-4. Xác thực/validate payload và thực hiện transaction.
-5. Trả status/bodies cần thiết cùng CORS headers cho trusted SPA origin.
+1. Verify the access token is valid against issuer, audience, expiry, and signature/active status.
+2. Check authorities/scopes for POST.
+3. Enforce resource ownership and tenant permissions in business logic.
+4. Validate payload and execute the transaction.
+5. Return status/body along with CORS headers for the trusted SPA origin.
 
-**CORS thành công không phải bằng chứng Bearer token hợp lệ.** Nếu actual request không mang token, nó phải bị từ chối theo policy kể cả browser đã vượt preflight.
+**Passing CORS is not proof of a valid Bearer token.** If the actual request lacks a token, it must still be rejected per policy even though the browser cleared preflight.
 
-### 7.5. Khi SPA cùng origin nhưng vẫn muốn tách cookie auth
+### 7.5. Same-Origin SPA Still Isolating Cookie Auth
 
-Cùng origin không bắt buộc browser phải gửi cookie cho Resource Server nếu SPA gọi API theo mô hình Bearer-only. Client có thể đặt `credentials:"omit"`, nhưng **server vẫn phải từ chối cookie-only request** để xác nhận không có session fallback.
+Being same-origin does not force an SPA to rely on cookies when calling a Resource Server in Bearer-only mode. The client can pass `credentials:"omit"`, yet **the server must still reject cookie-only requests** to prove no session fallback exists.
 
-Nếu SPA và web form dùng chung hostname, thứ tự security chain, cookie scope và login/logout routes cần được kiểm tra kỹ; đừng chỉ dựa vào frontend đã chọn omit để khẳng định API không bao giờ nhận cookie.
+If the SPA and web forms share one hostname, carefully review security chain ordering, cookie scope, and login/logout routes; never rely solely on frontend `omit` to claim the API never accepts cookies.
 
-## 8. Client SPA: quản lý access token và gọi API
+## 8. SPA Client: Managing Access Tokens and Calling APIs
 
-### 8.1. Token trong memory là một lựa chọn, không phải “miễn nhiễm XSS”
+### 8.1. In-Memory Tokens Are a Storage Choice, Not "XSS Immunity"
 
-Ví dụ client đơn giản:
+Simple client example:
 
 ~~~javascript
-// Token chỉ được cấp qua một luồng OAuth/OIDC đã được thiết kế và xác minh.
-// Không tạo token phía frontend.
+// Tokens are obtained solely through a verified OAuth/OIDC flow.
+// Never mint tokens on the frontend.
 let accessToken = null;
 
 function setAccessToken(token) {
   if (typeof token !== "string" || !token.trim()) {
-    throw new Error("Access token không hợp lệ");
+    throw new Error("Invalid access token");
   }
   accessToken = token;
 }
@@ -718,17 +718,17 @@ function clearAccessToken() {
 
 async function bearerFetch(path, options = {}) {
   if (typeof path !== "string" || !path.startsWith("/api/")) {
-    throw new Error("Resource path phải thuộc /api/");
+    throw new Error("Resource path must belong to /api/");
   }
 
   const url = new URL(path, "https://api.example.com");
   if (url.origin !== "https://api.example.com" ||
       !url.pathname.startsWith("/api/")) {
-    throw new Error("Không được gửi token tới origin khác");
+    throw new Error("Refusing to send token to another origin");
   }
 
   if (!accessToken) {
-    throw new Error("Chưa có access token");
+    throw new Error("Missing access token");
   }
 
   const headers = new Headers(options.headers ?? {});
@@ -744,18 +744,18 @@ async function bearerFetch(path, options = {}) {
 }
 ~~~
 
-**Mã chỉ minh họa vận chuyển token**. Trong ứng dụng production cần tích hợp thư viện OAuth2/OIDC cho token lifecycle, token refresh/rotation, lỗi login/logout và network; không tự phát token, không nhận token trực tiếp từ query string không đáng tin.
+**Code illustrates token transport only.** Production apps should use a vetted OAuth2/OIDC library for token lifecycles, refresh/rotation, login/logout errors, and network handling—never invent tokens or blindly accept tokens from untrusted query strings.
 
-Những điểm an toàn:
+Safety highlights:
 
-- Chỉ gắn access token vào **đúng API origin**; không forward Bearer header theo redirect tới host khác.
-- Không lưu token trong URL, analytics, console log, error-reporting payload.
-- Không đặt header Authorization theo một URL do attacker tùy ý cung cấp.
-- `redirect:"error"` giúp phát hiện/không tự theo redirect bất ngờ ở ví dụ này; nếu API có redirect chính đáng, thiết kế riêng và kiểm thử không rò token.
-- `credentials:"omit"` hạn chế browser thêm cookie không cần thiết, nhưng **không chứng minh backend từ chối cookie fallback**.
-- Script XSS cùng origin có thể đọc hoặc sử dụng token còn trong memory bằng cách gọi các code paths hợp lệ; memory-only không tự chống XSS.
+- Send access tokens only to the **intended API origin**; never forward `Authorization` headers across redirects to another host.
+- Never place tokens in URLs, analytics, console logs, or error-reporting payloads.
+- Never attach an `Authorization` header to an arbitrary attacker-supplied URL.
+- `redirect:"error"` helps catch unexpected redirects here; if an API legitimately redirects, design explicitly and test that tokens do not leak.
+- `credentials:"omit"` keeps the browser from attaching unneeded cookies, **yet does not prove the backend rejects cookie fallbacks**.
+- Same-origin XSS scripts can still read or misuse in-memory tokens by calling legitimate code paths; memory-only storage does not prevent XSS.
 
-### 8.2. Ví dụ API POST JSON
+### 8.2. JSON POST API Example
 
 ~~~javascript
 async function createOrder(itemId) {
@@ -766,81 +766,81 @@ async function createOrder(itemId) {
   });
 
   if (response.status === 401) {
-    throw new Error("Access token thiếu, hết hạn hoặc bị từ chối");
+    throw new Error("Access token missing, expired, or rejected");
   }
 
   if (response.status === 403) {
-    throw new Error("Access token không đủ quyền cho hành động này");
+    throw new Error("Access token lacks permission for this action");
   }
 
   if (!response.ok) {
-    throw new Error("Tạo đơn không thành công: " + response.status);
+    throw new Error("Order creation failed: " + response.status);
   }
 
   return response.json();
 }
 ~~~
 
-Endpoint ở ví dụ cấu hình `/api/orders` cần quyền `SCOPE_orders:write`. Chúng ta **không gửi CSRF token** trong đường bearer-only đã được chứng minh; nhưng các kiểm tra access token, input, authorization và idempotency vẫn bắt buộc.
+In our example configuration, `/api/orders` requires `SCOPE_orders:write`. We **do not send a CSRF token** on the proven bearer-only path, yet access token validation, input validation, authorization, and idempotency remain mandatory.
 
-### 8.3. Không tự động retry POST khi token hết hạn
+### 8.3. Never Blindly Retry POSTs When a Token Expires
 
-Một strategy refresh an toàn cần xét:
+A safe refresh strategy considers:
 
-- Token sắp hết hạn và client có cơ chế refresh phù hợp;
-- Có một lần retry có kiểm soát cho request **an toàn/idempotent** khi hợp lý;
-- Với POST giao dịch, tránh retry mù quáng có thể tạo **đơn hàng trùng**, thanh toán lặp hoặc tác động kép;
-- Sử dụng idempotency key **nếu nghiệp vụ yêu cầu**, do backend triển khai; key này **không phải CSRF token**;
-- Khi refresh token nằm trong cookie của browser, **đường refresh có thể cần anti-CSRF** riêng.
+- Token is nearing expiration and the client holds a valid refresh mechanism;
+- Controlled single retry only for **safe/idempotent** requests where appropriate;
+- For transactional POSTs, avoid blind retries that could cause **duplicate orders**, double charges, or repeated mutations;
+- Implement backend-enforced idempotency keys **when business semantics demand them** (idempotency keys are **not CSRF tokens**);
+- When a refresh token resides in a browser cookie, the **refresh route may need its own anti-CSRF protection**.
 
-Không bắt HTTP client tự lặp lại credential sau mọi `401`, đặc biệt khi token có thể đã bị thu hồi hoặc tài khoản bị khóa.
+Never make an HTTP client loop endlessly retrying credentials on `401`, especially if the token was revoked or the account locked.
 
-### 8.4. Nơi lưu token: đánh đổi có căn cứ
+### 8.4. Token Storage Locations: Grounded Trade-Offs
 
-| Nơi lưu | Browser có tự gửi như cookie? | Điểm mạnh tương đối | Rủi ro cần quản lý |
+| Storage location | Browser sends automatically like a cookie? | Relative strengths | Risks to manage |
 |---|---|---|---|
-| **Memory JavaScript** | Không | Hạn chế lưu lâu trên thiết bị/trang | XSS chạy tại origin vẫn có thể sử dụng token; mất token khi reload |
-| `sessionStorage` | Không | Vòng đời thường gắn với tab/session browsing | Script cùng origin có thể đọc; không tự chống XSS |
-| `localStorage` | Không | Dữ liệu tồn tại qua reload/browser restart | XSS và script dependency có thể đọc, token bị giữ lâu |
-| `IndexedDB` | Không | Phù hợp một số lưu trữ có cấu trúc | Script có quyền cùng origin có thể truy cập |
-| **Cookie HttpOnly chứa access token** | **Có** | Script khó đọc trực tiếp cookie | Trở lại mô hình CSRF/cookie auth; không tự tương đương Bearer-only |
-| **BFF giữ access token phía server** | Browser dùng cookie BFF | Giảm lộ access token trực tiếp cho JS | Cần CSRF ở BFF, bảo vệ session và server-side token |
-| **Mobile Keychain/Keystore** | Không phải browser cookie tự gửi | Cơ chế lưu an toàn theo nền tảng | Thiết bị compromise, backup, debugging, access policy |
+| **JavaScript memory** | No | Limits long-term persistence on disk/page | Same-origin XSS can still use token; lost on reload |
+| `sessionStorage` | No | Scoped roughly to tab/browsing session | Same-origin scripts can read; no inherent XSS defense |
+| `localStorage` | No | Survives reloads and browser restarts | Readable by XSS and third-party scripts; long-lived exposure |
+| `IndexedDB` | No | Suits structured client storage | Accessible by any same-origin script |
+| **HttpOnly cookie holding access token** | **Yes** | Harder for scripts to read directly | Re-enters cookie/CSRF auth model; not Bearer-only |
+| **BFF keeping access tokens server-side** | Browser uses BFF cookie | Keeps access tokens out of JS directly | Requires CSRF on BFF, session store, and server-side token care |
+| **Mobile Keychain/Keystore** | Not a browser ambient cookie | Platform-backed secure storage | Compromised devices, backups, debugging, access policies |
 
-Không có một vị trí lưu duy nhất tốt nhất cho mọi ứng dụng. Hãy chọn theo threat model, yêu cầu UX, loại client và hỗ trợ của Authorization Server.
+No single storage choice fits every application. Pick based on your threat model, UX constraints, client platform, and Authorization Server support.
 
-### 8.5. CORS không bảo vệ token đã bị đánh cắp
+### 8.5. CORS Does Not Protect Stolen Tokens
 
-Một kẻ tấn công có access token thật có thể gửi:
+An attacker holding a valid access token can run:
 
 ~~~bash
 curl -H "Authorization: Bearer $STOLEN_TEST_TOKEN" \
   https://api.example.com/api/orders
 ~~~
 
-HTTP client non-browser **không bị CORS của browser chặn**. Vì vậy CORS là chính sách bảo vệ dữ liệu cho script trong browser, **không phải cơ chế chặn người có token không được phép**. Bảo mật token và kiểm tra scope/authorization vẫn là lớp quyết định.
+Non-browser HTTP clients **are not bound by browser CORS**. Therefore, CORS protects browser scripts' data access, **not unauthorized callers holding a leaked token**. Token confidentiality, scopes, and authorization remain decisive.
 
-## 9. Spring Security Reactive/WebFlux: Resource Server Bearer-only
+## 9. Spring Security Reactive/WebFlux: Bearer-Only Resource Server
 
-### 9.1. Từ Servlet sang Reactive: mô hình đe dọa không đổi
+### 9.1. From Servlet to Reactive: The Threat Model Is Unchanged
 
-WebFlux xử lý request qua **`SecurityWebFilterChain`** và reactive pipelines thay vì Servlet filters, nhưng browser vẫn không tự lấy access token trong memory rồi thêm `Authorization: Bearer ...`.
+WebFlux processes requests via **`SecurityWebFilterChain`** and reactive pipelines instead of Servlet filters, yet browsers still never extract in-memory access tokens and attach `Authorization: Bearer ...` automatically.
 
-| Vai trò | Servlet / Spring MVC | Reactive / Spring WebFlux |
+| Role | Servlet / Spring MVC | Reactive / Spring WebFlux |
 |---|---|---|
 | Security builder | `HttpSecurity` | `ServerHttpSecurity` |
 | Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
-| Kiểm tra Bearer | OAuth2 Resource Server filter | OAuth2 Resource Server WebFilter |
+| Bearer verification | OAuth2 Resource Server filter | OAuth2 Resource Server WebFilter |
 | JWT decoder | `JwtDecoder` | `ReactiveJwtDecoder` |
-| Token opaque | Opaque Token Introspector | Reactive Opaque Token Introspector |
+| Opaque tokens | Opaque Token Introspector | Reactive Opaque Token Introspector |
 | CORS source | `org.springframework.web.cors.UrlBasedCorsConfigurationSource` | `org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource` |
 | CSRF filter | `CsrfFilter` | `CsrfWebFilter` |
 | Stateful session | `HttpSession` | `WebSession` |
-| Kiểm thử | `MockMvc` | `WebTestClient` |
+| Testing | `MockMvc` | `WebTestClient` |
 
-**Quy tắc quan trọng:** Không dùng API `HttpSecurity`/`HttpSessionCsrfTokenRepository` trong WebFlux; không chuyển `ServerHttpSecurity`/`WebSession` sang Servlet một cách máy móc.
+**Golden rule:** Never use `HttpSecurity`/`HttpSessionCsrfTokenRepository` in WebFlux, and never transplant `ServerHttpSecurity`/`WebSession` mechanically into Servlet.
 
-### 9.2. Reactive security chain chỉ nhận Bearer
+### 9.2. Reactive Security Chain Accepting Only Bearer Tokens
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -886,7 +886,7 @@ class ReactiveResourceServerSecurity {
             .oauth2ResourceServer(oauth2 -> oauth2
                 .jwt(Customizer.withDefaults()))
 
-            // Chỉ đúng cho Bearer-only API, không chứa cookie auth.
+            // Valid only for Bearer-only APIs with no cookie auth.
             .csrf(ServerHttpSecurity.CsrfSpec::disable)
 
             .cors(cors -> cors.configurationSource(corsSource))
@@ -896,18 +896,18 @@ class ReactiveResourceServerSecurity {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `securityMatcher` giới hạn chain tới `/api/**`. Các endpoint web dùng cookie/session cần một **chain khác** có CSRF được bật.
-- `NoOpServerSecurityContextRepository` ngăn việc lưu `SecurityContext` qua WebSession trong chuỗi này; access token vẫn được xác minh trên từng request.
-- `formLogin`/`httpBasic` bị tắt để tránh cơ chế browser auth ngoài thiết kế.
-- `oauth2ResourceServer(...jwt)` dùng `ReactiveJwtDecoder` có cấu hình tin cậy.
-- `csrf(...disable)` chỉ được dùng vì **giả định Bearer-only đã được xác minh**, không phải vì WebFlux là reactive hay API trả JSON.
-- `cors(...)` chỉ cần cho SPA cross-origin; nó xử lý preflight trước bước yêu cầu authentication ở chuỗi được tích hợp phù hợp.
+- `securityMatcher` scopes this chain strictly to `/api/**`. Web endpoints using cookies/sessions need a **separate chain** with CSRF enabled.
+- `NoOpServerSecurityContextRepository` prevents storing `SecurityContext` in `WebSession` on this chain; each request validates its access token independently.
+- `formLogin`/`httpBasic` are disabled to avoid unintended browser auth prompts.
+- `oauth2ResourceServer(...jwt)` relies on a trusted `ReactiveJwtDecoder`.
+- `csrf(...disable)` is used solely because **Bearer-only assumptions were verified**, not because WebFlux is reactive or because the API returns JSON.
+- `cors(...)` is needed only for cross-origin SPAs and handles preflights before authentication when wired properly.
 
-**Yêu cầu khi triển khai:** Với ứng dụng nhiều `SecurityWebFilterChain`, cần đặt `@Order` thích hợp và kiểm thử đường request thực tế. Nếu default/fallback chain chưa được định nghĩa, các route ngoài matcher có thể không có policy mong muốn. Không phơi ra endpoint không được bảo vệ chỉ vì chain mẫu giới hạn `/api/**`.
+**Deployment note:** With multiple `SecurityWebFilterChain` beans, assign explicit `@Order` values and test actual routing. Without a proper default/fallback chain, routes outside the matcher may lack expected protections. Never leave other endpoints unprotected simply because this chain restricts itself to `/api/**`.
 
-### 9.3. Reactive CORS source
+### 9.3. Reactive CORS Source
 
 ~~~java
 import java.util.List;
@@ -931,7 +931,7 @@ class ReactiveBearerCorsConfig {
         cors.setAllowedHeaders(List.of(
             "Authorization", "Content-Type"));
 
-        // Client cố ý dùng credentials: omit; không cần browser-cookie CORS.
+        // Client deliberately uses credentials: omit; browser-cookie CORS not needed.
         cors.setAllowCredentials(false);
         cors.setMaxAge(1800L);
 
@@ -944,11 +944,11 @@ class ReactiveBearerCorsConfig {
 }
 ~~~
 
-**Không** import nhầm `org.springframework.web.cors.UrlBasedCorsConfigurationSource` của Servlet. Cần kiểm tra CORS headers trên OPTIONS và actual request; không chỉ dựa vào việc browser JavaScript có nhận một lỗi mạng chung chung hay không.
+**Do not** accidentally import Servlet's `org.springframework.web.cors.UrlBasedCorsConfigurationSource`. Inspect CORS headers on both `OPTIONS` and actual requests rather than just observing generic network errors in browser JavaScript.
 
-### 9.4. Cấu hình JWT Reactive
+### 9.4. Reactive JWT Configuration
 
-Với Spring Boot Resource Server WebFlux, có thể dùng properties issuer URI tương đương:
+In Spring Boot Resource Server WebFlux, equivalent issuer URI properties can be used:
 
 ~~~yaml
 spring:
@@ -959,11 +959,11 @@ spring:
           issuer-uri: https://auth.example.com/realms/training
 ~~~
 
-Resource Server Reactive cần kiểm chứng chữ ký/JWK, issuer, expiry, audience và scope theo policy như Servlet. **Audience có thể cần validator/cấu hình riêng**; không mặc nhiên chấp nhận mọi JWT từ cùng issuer cho mọi resource.
+A Reactive Resource Server must verify signature/JWK, issuer, expiry, audience, and scopes per policy just like Servlet. **Audience may require an explicit validator/configuration**; never accept every JWT from a shared issuer across all resources blindly.
 
-Nếu chuyển sang opaque token, cấu hình Resource Server bằng `.opaqueToken(...)` và Reactive introspector/credentials phù hợp với Authorization Server. Không dùng một JWT decoder để “giải mã” chuỗi opaque hoặc tự phân tích opaque token không có introspection policy.
+If switching to opaque tokens, configure `.opaqueToken(...)` and a Reactive introspector/credentials matching the Authorization Server. Never try to "decode" opaque tokens with a JWT decoder or parse them manually without introspection policy.
 
-### 9.5. Controller Reactive: xác thực ở web filter, phân quyền ở service
+### 9.5. Reactive Controller: Authentication in WebFilter, Authorization in Service
 
 ~~~java
 import java.util.Map;
@@ -1001,7 +1001,7 @@ class ReactiveOrderApi {
 
                 if (itemId == null || itemId.isBlank()) {
                     return Mono.error(new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "itemId bắt buộc"));
+                        HttpStatus.BAD_REQUEST, "itemId is required"));
                 }
 
                 return orders.createIfAuthorized(
@@ -1014,43 +1014,43 @@ class ReactiveOrderApi {
 }
 ~~~
 
-`ReactiveOrderService` là **service giả định của ứng dụng**. Nó phải kiểm tra ownership/tenant/client type, validate dữ liệu và ghi trạng thái qua reactive/non-blocking data access phù hợp. Không gọi JDBC blocking trực tiếp trên event loop để triển khai một API WebFlux không chủ đích.
+`ReactiveOrderService` is a **hypothetical application service**. It must enforce ownership/tenant/client checks, validate inputs, and persist state using reactive/non-blocking data access. Never run blocking JDBC calls directly on the event loop in a WebFlux API.
 
-### 9.6. Khi một ứng dụng WebFlux có cả browser session
+### 9.6. When a WebFlux Application Also Has Browser Sessions
 
-Có thể có hai chain:
+You can define two chains:
 
-- `/api/**`: Bearer-only, không lưu `SecurityContext` vào `WebSession`, CSRF không áp dụng theo threat model đã chứng minh.
-- `/web/**` hoặc các đường browser login/refresh: Dùng WebSession cookie, **giữ `CsrfWebFilter`** và repository phù hợp.
+- `/api/**`: Bearer-only, does not store `SecurityContext` in `WebSession`, CSRF exempted under a verified threat model.
+- `/web/**` or browser login/refresh routes: uses `WebSession` cookies, **retains `CsrfWebFilter`** and an appropriate repository.
 
-Khi có BFF, bản thân BFF nhận cookie và cần CSRF ở đường browser→BFF, dù downstream Resource API dùng Bearer. Cần đặt `@Order`/matcher cho từng chain và kiểm thử cookie-only request không đi nhầm chain.
+When using a BFF, the BFF itself receives cookies and needs CSRF on the browser→BFF leg even though downstream Resource APIs use Bearer tokens. Assign explicit `@Order`/matchers to each chain and test that cookie-only requests never slip into the wrong chain.
 
-## 10. Chặn các đường vận chuyển Bearer token ngoài header
+## 10. Blocking Bearer Token Transports Outside the Header
 
-### 10.1. Tại sao không nhận access token qua query parameter?
+### 10.1. Why Reject Access Tokens in Query Parameters?
 
-Một số client muốn làm đơn giản:
+Some clients try taking a shortcut:
 
 ~~~http
 GET /api/orders?access_token=TEST_VALUE HTTP/1.1
 Host: api.example.com
 ~~~
 
-Đây là đường dễ gây rò token qua access logs, history, analytics, error reports hoặc URLs được chia sẻ. Theo thực hành ưu tiên RFC 6750, nên dùng header `Authorization`.
+This easily leaks tokens through access logs, browser history, analytics, error reports, and shared URLs. Following RFC 6750 best practices, accept tokens via the `Authorization` header.
 
-Spring Security Servlet cho phép cấu hình resolver chặt:
+Spring Security Servlet allows strict resolver configuration:
 
 ~~~java
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 
-// Định nghĩa bean hoặc tạo trong phần cấu hình resource-server chain.
+// Define as a bean or instantiate inside the resource-server chain configuration.
 DefaultBearerTokenResolver resolver = new DefaultBearerTokenResolver();
 
 resolver.setAllowUriQueryParameter(false);
 resolver.setAllowFormEncodedBodyParameter(false);
 ~~~
 
-Và có thể đưa vào chain:
+And wire it into the chain:
 
 ~~~java
 .oauth2ResourceServer(oauth2 -> oauth2
@@ -1058,156 +1058,156 @@ Và có thể đưa vào chain:
     .jwt(Customizer.withDefaults()))
 ~~~
 
-**Chú ý:** Các dòng trên là **trích đoạn tích hợp**, không phải một class Java độc lập. Mặc định thông thường của `DefaultBearerTokenResolver` không cho token qua URI query/form-body nếu không được bật; viết rõ giúp ghi nhớ chính sách.
+**Note:** These lines are an **integration snippet**, not a standalone Java class. `DefaultBearerTokenResolver` disables URI query and form-body parameters by default unless explicitly enabled; stating both explicitly documents the policy.
 
-Bất kỳ khi nào hỗ trợ token từ nơi khác header, phải đánh giá rò rỉ, ambiguity, caching và security filters. Không tự thêm resolver đọc token từ `Cookie` nếu mục tiêu là API Bearer-only.
+Whenever supporting non-header transports, evaluate leakage, ambiguity, caching, and security filters. Never add a custom resolver reading tokens from `Cookie` if your goal is a Bearer-only API.
 
-### 10.2. Kiểm thử header giả và nhiều Bearer credentials
+### 10.2. Testing Forged Headers and Multiple Bearer Credentials
 
-Một Resource Server nên từ chối:
+A Resource Server should reject:
 
-- `Authorization` không có token hoặc token malformed;
-- `Authorization: Basic ...` trên chain không bật Basic;
-- JWT sai chữ ký, sai `iss`, sai `aud`, hết hạn hoặc chưa đến `nbf`;
-- Access token opaque không active;
-- Credentials mơ hồ/đưa đồng thời nhiều nguồn token ngoài thiết kế;
-- Request có session cookie nhưng **thiếu Bearer**.
+- Missing or malformed `Authorization` tokens;
+- `Authorization: Basic ...` on a chain where Basic auth is disabled;
+- JWTs with invalid signatures, wrong `iss`, wrong `aud`, expired `exp`, or premature `nbf`;
+- Inactive opaque access tokens;
+- Ambiguous credentials supplying multiple token sources outside the contract;
+- Requests carrying a session cookie while **missing Bearer**.
 
-**Không viết code tự parse header bằng `split(" ")` rồi bỏ qua mọi kiểm tra chữ ký/expiry/audience.** Dùng authentication filter/decoder/introspector của Spring Security, tùy chỉnh khi thực sự cần và có test.
+**Never hand-roll header parsing with `split(" ")` while skipping signature/expiry/audience checks.** Use Spring Security's authentication filters, decoders, and introspectors, customizing only with strong justification and tests.
 
-### 10.3. API gateway có thể làm thay đổi ranh giới
+### 10.3. API Gateways Can Shift the Security Boundary
 
-Nếu gateway xác thực browser session cookie rồi tự tạo header `Authorization: Bearer ...` cho upstream Spring, **upstream** thấy Bearer nhưng request **browser→gateway** vẫn dựa vào ambient cookie.
+If an API gateway authenticates a browser session cookie and injects `Authorization: Bearer ...` toward the Spring upstream, the **upstream** sees Bearer yet the **browser→gateway** hop still relies on an ambient cookie.
 
-Cần kiểm tra CSRF ở **gateway/BFF hoặc đường browser-entry** đó, không thể tuyên bố hệ thống không có CSRF chỉ vì Resource Server sâu bên trong nhìn thấy Bearer.
+You must enforce CSRF at that **gateway/BFF or browser-entry edge**—never claim the overall system is immune to CSRF just because the inner Resource Server sees Bearer headers.
 
-Nếu gateway chỉ forward token do client chủ động gửi, vẫn cần kiểm chứng proxy không chấp nhận header giả từ mạng không tin cậy hoặc không làm rò `Authorization` sang upstream ngoài allowlist.
+If a gateway merely forwards client-supplied Bearer tokens, also verify the proxy rejects spoofed headers from untrusted networks and never leaks `Authorization` to non-allowlisted upstreams.
 
-## 11. Session, CSRF, CORS và bảo vệ trình duyệt phải đứng đúng chỗ
+## 11. Sessions, CSRF, CORS, and Browser Protections Must Sit at the Right Layer
 
-### 11.1. Bearer-only API không đồng nghĩa tất cả request của hệ thống đều bearer-only
+### 11.1. Bearer-Only APIs Do Not Mean Every System Endpoint Is Bearer-Only
 
-Một hệ thống tổng thể có thể chứa:
+An overall system may include:
 
 ~~~mermaid
 flowchart TD
-    B[Browser SPA] -->|Bearer header do JS gắn| API[Resource Server /api/**]
-    B -->|Cookie phiên tự gửi| WEB[Web app /web/**]
-    B -->|Refresh cookie tự gửi| REFRESH[POST /auth/refresh]
-    API -->|Token claims và scopes| POLICY[Authorization nghiệp vụ]
+    B[Browser SPA] -->|JS-attached Bearer header| API[Resource Server /api/**]
+    B -->|Ambient session cookie| WEB[Web app /web/**]
+    B -->|Ambient refresh cookie| REFRESH[POST /auth/refresh]
+    API -->|Token claims and scopes| POLICY[Business Authorization]
     WEB -->|CSRF token + session auth| POLICY
-    REFRESH -->|Origin/CSRF và rotation policy| POLICY
+    REFRESH -->|Origin/CSRF and rotation policy| POLICY
 ~~~
 
-Quyết định phòng vệ theo **đúng ranh giới**:
+Apply defenses at the **exact boundary**:
 
-| Endpoint | Credential được chấp nhận | CSRF truyền thống |
+| Endpoint | Accepted credential | Traditional CSRF |
 |---|---|---|
-| `POST /api/orders` | Chỉ client Bearer header | Có thể miễn sau khi chứng minh không có ambient auth |
-| `POST /web/profile` | Session cookie | Cần CSRF token |
-| `POST /auth/refresh` | Refresh token HttpOnly cookie | Cần đánh giá CSRF/token abuse riêng |
-| `POST /login` | Form login browser, tạo session | Cần đánh giá login CSRF dù chưa có phiên xác thực |
-| `POST /logout` | Browser session cookie | Thường cần CSRF token |
-| `GET /api/orders` | Bearer header | Không phải request thay đổi trạng thái; vẫn cần auth/quyền |
-| `GET /account/delete` có side effect | Session cookie | Sai HTTP semantics; cần sửa sang phương thức ghi |
+| `POST /api/orders` | Client Bearer header only | May be exempted once zero ambient auth is proven |
+| `POST /web/profile` | Session cookie | CSRF token required |
+| `POST /auth/refresh` | Refresh token `HttpOnly` cookie | Requires dedicated CSRF/token-abuse evaluation |
+| `POST /login` | Browser form login creating session | Evaluate login CSRF even pre-authentication |
+| `POST /logout` | Browser session cookie | Typically requires CSRF token |
+| `GET /api/orders` | Bearer header | Non-mutating; still requires auth/authorization |
+| Side-effecting `GET /account/delete` | Session cookie | Broken HTTP semantics; move to a mutating method |
 
-### 11.2. Cookie với JWT access token không phải mô hình này
+### 11.2. Cookies Carrying JWT Access Tokens Do Not Fit This Model
 
-Nếu một service đọc `ACCESS_TOKEN` từ cookie và xác thực JWT:
+If a service reads `ACCESS_TOKEN` from a cookie and validates the JWT:
 
 ~~~http
 Cookie: ACCESS_TOKEN=jwt...
 ~~~
 
-đó là **cookie authentication**, không phải “client chủ động đặt Bearer header” theo thiết kế bài học. `HttpOnly` không ngăn browser gửi cookie; `SameSite` chỉ giảm các ngữ cảnh cross-site nhất định, nhất là khi có same-site cross-origin subdomains.
+that is **cookie authentication**, not "client actively attaching a Bearer header" as covered in this lesson. `HttpOnly` does not stop the browser from sending the cookie; `SameSite` mitigates only certain cross-site contexts, especially when same-site cross-origin subdomains exist.
 
-**Không** viện dẫn việc API “stateless” để miễn CSRF ở route dùng cookie JWT.
+**Never** cite "stateless" APIs as justification for exempting JWT-cookie routes from CSRF.
 
-### 11.3. CORS và CSP là các lớp bổ trợ, không thay token validation
+### 11.3. CORS and CSP Are Complementary Layers, Not Token Validation Substitutes
 
-| Lớp | Bảo vệ điều gì | Không thay thế điều gì |
+| Layer | What it protects | What it does not replace |
 |---|---|---|
-| **CORS** | Browser origin nào được JS đọc response/call với non-safelisted headers | Không xác thực người dùng, không ngăn cURL dùng stolen token |
-| **CSP** | Hạn chế nguồn script/kết nối và một số hành vi ở SPA origin | Không tự chặn mọi XSS; không thay xác thực access token |
-| **HTTPS/HSTS** | Hạn chế HTTP không an toàn và downgrade trong phạm vi chính sách | Không kiểm tra scope, audience hoặc quyền trên tài nguyên |
-| **CSRF token** | Xác minh request ghi dùng ambient credential | Không thay token Bearer hoặc chống token theft |
-| **HttpOnly/SameSite** | Bảo vệ cookie và điều kiện browser tự gửi | Không tự bảo vệ memory/localStorage Bearer token |
-| **HTTP firewall** | Xử lý/loại URL và HTTP request bất thường theo chính sách | Không xác minh JWT claims/scope |
-| **Authentication** | Xác minh danh tính token hoặc client | Không tự phân quyền mọi object/tenant |
-| **Authorization** | Kiểm tra scope/role và quyền trên resource | Không thay bảo vệ credential khỏi lộ |
+| **CORS** | Which browser origins may read responses or send non-safelisted headers via JS | Does not authenticate users or block `curl` with stolen tokens |
+| **CSP** | Restricts script/connect sources and behaviors on the SPA origin | Does not block all XSS by itself or validate access tokens |
+| **HTTPS/HSTS** | Prevents insecure HTTP transport and downgrades within policy | Does not validate scopes, audience, or resource permissions |
+| **CSRF token** | Verifies state-changing requests using ambient credentials | Does not replace Bearer tokens or stop token theft |
+| **HttpOnly/SameSite** | Protects cookies and controls browser auto-attachment | Does not protect in-memory/`localStorage` Bearer tokens |
+| **HTTP firewall** | Blocks anomalous URLs and HTTP request shapes per policy | Does not validate JWT claims or scopes |
+| **Authentication** | Verifies token or client identity | Does not automatically enforce object/tenant authorization |
+| **Authorization** | Enforces scopes/roles and per-resource permissions | Does not protect credentials from exposure |
 
-### 11.4. CSP trên HTML SPA
+### 11.4. CSP on SPA HTML
 
-Nếu SPA được Nginx/CDN phục vụ, CSP phải có trên **response HTML của SPA**, không chỉ response JSON từ Spring API. Ví dụ một chính sách cơ sở cần được điều chỉnh theo build:
+If the SPA is served by Nginx/CDN, CSP must live on the **SPA HTML response**, not merely on Spring API JSON responses. A baseline policy to tailor per build:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self' https://api.example.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ~~~
 
-- `connect-src` cho biết những origin JavaScript của SPA được phép kết nối; **API vẫn phải cấu hình CORS riêng**.
-- `script-src` cần đủ chặt theo nơi phục vụ script; cân nhắc nonce/hash/Trusted Types và hạn chế script bên thứ ba.
-- Không dùng `innerHTML` với dữ liệu không tin cậy; dùng DOM API như `textContent` và escaping/sanitization phù hợp.
-- **Một script XSS cùng origin có thể dùng access token còn trong memory hoặc gọi API qua code hợp lệ**, dù CORS chỉ allowlist SPA.
+- `connect-src` constrains where SPA JavaScript can connect; **the API still needs its own CORS rules**.
+- `script-src` should tightly constrain script origins; evaluate nonces/hashes/Trusted Types and minimize third-party scripts.
+- Never pass untrusted data into `innerHTML`; use safe DOM APIs like `textContent` alongside escaping/sanitization.
+- **Same-origin XSS can use an in-memory access token or call APIs through legitimate code paths**, even when CORS allowlists only the SPA.
 
-### 11.5. HTTPS và HSTS
+### 11.5. HTTPS and HSTS
 
-Spring Security và reverse proxy có thể thiết lập `Strict-Transport-Security` trên response HTTPS. Khi cấu hình HSTS, xác định rõ ai phát header (API, SPA static host, edge proxy) và phạm vi hostname/subdomains. `includeSubDomains`/preload chỉ dùng khi hạ tầng đáp ứng HTTPS lâu dài cho toàn phạm vi.
+Spring Security and reverse proxies can emit `Strict-Transport-Security` on HTTPS responses. Clarify which layer emits it (API, SPA static host, edge proxy) and which hostnames/subdomains are covered. Enable `includeSubDomains`/preload only when all covered subdomains support HTTPS long-term.
 
-API Bearer header trên kết nối HTTP không an toàn gây nguy cơ lộ credential; hãy dùng HTTPS, xác minh chứng chỉ và không bỏ TLS verification để “fix dev”.
+Sending Bearer headers over unencrypted HTTP in production risks credential theft; enforce HTTPS with valid certificates rather than disabling TLS verification in dev workarounds.
 
-### 11.6. HTTP firewall và route matching
+### 11.6. HTTP Firewall and Route Matching
 
-Spring Security Servlet có `StrictHttpFirewall`/HTTP firewall policy giúp từ chối một số request/path bất thường; WebFlux có cơ chế xử lý đường dẫn và security matching riêng. Các rule path normalization, encoded slash, semicolon, method và proxy rewriting cần được kiểm thử.
+Spring Security Servlet includes `StrictHttpFirewall`/HTTP firewall policies to reject anomalous paths and methods; WebFlux handles path matching and security dispatch in its reactive stack. Test path normalization, encoded slashes, semicolons, HTTP methods, and proxy rewrites.
 
-Nếu securityMatcher dựa trên `/api/**` nhưng proxy rewrite khiến endpoint được xử lý ở path khác, có thể chọn chain sai. **Không tắt HTTP firewall rộng** để khắc phục một đường dẫn frontend/proxy được thiết kế sai; sửa URI contract trước.
+If `securityMatcher` matches `/api/**` while a proxy rewrite shifts the backend path elsewhere, the wrong chain can match. **Never broadly disable the HTTP firewall** to accommodate broken frontend/proxy URLs; fix the URI contract first.
 
-## 12. Kiểm thử Resource Server: đừng chỉ chứng minh JWT mock hợp lệ
+## 12. Testing Resource Servers: Do Not Stop at Mock JWTs
 
-### 12.1. Ma trận test bắt buộc
+### 12.1. Required Test Matrix
 
-| ID | Tình huống | Credential request | Kết quả mong đợi |
+| ID | Scenario | Request credential | Expected outcome |
 |---|---|---|---|
-| **BR-01** | API POST hợp lệ, đủ scope | Bearer token hợp lệ | Thành công theo hợp đồng API |
-| **BR-02** | POST thiếu token | Không Bearer, không cookie | `401`, không side effect |
-| **BR-03** | POST chỉ có session cookie | Cookie đã đăng nhập web, **không Bearer** | **Không** được xác thực qua cookie |
-| **BR-04** | Token malformed/sai chữ ký | Bearer không hợp lệ | `401`, không side effect |
-| **BR-05** | Token sai `iss` | Bearer issuer không tin cậy | `401` |
-| **BR-06** | Token sai `aud` | Bearer dành cho API khác | `401` theo validator |
-| **BR-07** | Token quá `exp` | Bearer hết hạn | `401` |
-| **BR-08** | Token thiếu `SCOPE_orders:write` | Token hợp lệ nhưng không đủ scope | `403` |
-| **BR-09** | Token đủ scope nhưng sai owner | Bearer user A sửa resource B | `403`/`404` theo policy, không side effect |
-| **BR-10** | Preflight từ SPA được phép | `OPTIONS` không có Bearer | CORS permission trả đúng, không đòi login |
-| **BR-11** | Preflight origin ngoài allowlist | `OPTIONS` từ untrusted origin | Không cấp CORS permission |
-| **BR-12** | POST từ SPA origin đúng nhưng không Bearer | Origin được CORS allowlist, thiếu token | Vẫn `401` |
-| **BR-13** | Cookie web route POST thiếu CSRF | Session cookie, không CSRF token | Bị CSRF filter từ chối |
-| **BR-14** | Cookie web route POST đúng CSRF | Session cookie + token đúng | Qua CSRF; vẫn cần authorization |
-| **BR-15** | Refresh cookie endpoint | Refresh cookie, không anti-CSRF | Phải theo chính sách bảo vệ refresh, không lọt vào bearer-only chain |
-| **BR-16** | Query parameter token | `?access_token=...`, không header | Không chấp nhận nếu header-only |
-| **BR-17** | Header Basic trên bearer chain | `Authorization: Basic ...` | Không xác thực theo Basic |
-| **BR-18** | 401/403 response | Token thiếu/sai/quyền thiếu | Status/WWW-Authenticate hợp đồng, không lộ token |
-| **BR-19** | CORS error path | Origin trusted, token sai | Actual response có CORS header phù hợp để SPA đọc lỗi |
-| **BR-20** | GET API chỉ đọc | Bearer hợp lệ | Không có side effect nghiệp vụ |
+| **BR-01** | Valid API POST with required scope | Valid Bearer token | Succeeds per API contract |
+| **BR-02** | POST missing token | No Bearer, no cookie | `401`, zero side effects |
+| **BR-03** | POST with session cookie only | Logged-in web cookie, **no Bearer** | **Must not** authenticate via cookie |
+| **BR-04** | Malformed/bad-signature token | Invalid Bearer | `401`, zero side effects |
+| **BR-05** | Wrong `iss` token | Bearer from untrusted issuer | `401` |
+| **BR-06** | Wrong `aud` token | Bearer meant for another API | `401` per validator |
+| **BR-07** | Expired token past `exp` | Expired Bearer | `401` |
+| **BR-08** | Token missing `SCOPE_orders:write` | Valid token lacking scope | `403` |
+| **BR-09** | Token with scope, wrong owner | User A Bearer editing B's resource | `403`/`404` per policy, zero side effects |
+| **BR-10** | Preflight from allowed SPA | `OPTIONS` without Bearer | Returns CORS permission without requiring login |
+| **BR-11** | Preflight from disallowed origin | `OPTIONS` from untrusted origin | Grants no CORS permission |
+| **BR-12** | POST from allowed SPA origin without Bearer | CORS-allowlisted origin, missing token | Still `401` |
+| **BR-13** | Cookie web route POST missing CSRF | Session cookie, no CSRF token | Rejected by CSRF filter |
+| **BR-14** | Cookie web route POST with valid CSRF | Session cookie + valid token | Passes CSRF; still needs authorization |
+| **BR-15** | Cookie refresh endpoint | Refresh cookie without anti-CSRF | Must enforce refresh protections, never match bearer-only chain |
+| **BR-16** | Query parameter token | `?access_token=...`, no header | Rejected if header-only |
+| **BR-17** | Basic header on bearer chain | `Authorization: Basic ...` | Does not authenticate via Basic |
+| **BR-18** | `401`/`403` response | Missing/invalid token or lacking scope | Contract status/`WWW-Authenticate`, zero token leakage |
+| **BR-19** | CORS error path | Trusted origin, invalid token | Actual response includes CORS headers so SPA can read error |
+| **BR-20** | Read-only GET API | Valid Bearer | Zero business side effects |
 
-**Nhóm BR-03 là quyết định:** Một API có cả bearer và cookie fallback không đáp ứng giả định miễn CSRF. Test chỉ với `jwt()` mà không gửi cookie thực không chứng minh điều này.
+**BR-03 is decisive:** An API accepting both Bearer tokens and a cookie fallback violates the CSRF-exemption premise. Tests using only `jwt()` without real cookies never catch this.
 
-### 12.2. Positive test cần tách Scope và Object-level authorization
+### 12.2. Positive Tests Must Separate Scope from Object-Level Authorization
 
-`SCOPE_orders:write` chứng minh client được cấp khả năng gọi một loại thao tác. Resource-owner check vẫn phải được service kiểm tra. Test cần có:
+`SCOPE_orders:write` proves the client is authorized to invoke that operation class. Resource ownership must still be enforced by the service. Cover:
 
-- User Alice sửa order của Alice: thành công.
-- User Alice sửa order của Bob: bị từ chối.
-- Token dành cho resource API khác: bị từ chối dù signature đúng.
-- Token của client không có user subject: chỉ được dùng trên endpoint chính sách cho phép machine-to-machine.
+- Alice editing Alice's order: succeeds.
+- Alice editing Bob's order: rejected.
+- Token minted for another resource API: rejected despite valid signature.
+- Client token without a user subject: permitted only on endpoints designed for machine-to-machine calls.
 
-Với mọi negative case, xác nhận **database, sự kiện nghiệp vụ và side effects không đổi**. Không dựa hoàn toàn vào HTTP status.
+For every negative case, verify **database rows, domain events, and side effects remain unchanged** rather than relying solely on HTTP status codes.
 
-## 13. Servlet MockMvc: thử Bearer-only và đường cookie fallback
+## 13. Servlet MockMvc: Testing Bearer-Only and Cookie Fallback Paths
 
-### 13.1. Test positive và negative bằng mock JWT
+### 13.1. Positive and Negative Tests with Mock JWT
 
-`spring-security-test` có `SecurityMockMvcRequestPostProcessors.jwt()` để gắn một `JwtAuthenticationToken` vào request test. Nó giúp kiểm tra **authorization rules và controller**, nhưng **không bắt BearerTokenAuthenticationFilter giải mã một access token thật**.
+`spring-security-test` offers `SecurityMockMvcRequestPostProcessors.jwt()` to attach a `JwtAuthenticationToken` to test requests. It exercises **authorization rules and controllers**, yet **does not make `BearerTokenAuthenticationFilter` decode a real access token**.
 
-Giả định ứng dụng có `POST /api/orders` trả `201 Created` khi hợp lệ và service test cho phép Alice tạo đơn:
+Assuming the app has `POST /api/orders` returning `201 Created` when valid and the test service allows Alice to create orders:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1262,19 +1262,19 @@ class BearerOnlyServletTests {
 }
 ~~~
 
-**Đây là mẫu test logic Resource Server** với assumptions được ghi rõ, không phải một project tự chạy độc lập. Nếu API chưa có controller/service, cần triển khai fixture trước. Nếu controller trả status khác `201`, thay assertion theo hợp đồng API.
+**This is a Resource Server logic test template** with explicit assumptions, not a standalone runnable project. Implement controller/service fixtures first, and align status assertions if your contract differs from `201`.
 
-**Điểm cần phân biệt:**
+**Key distinctions:**
 
-- Bài test đầu tiên **không gửi CSRF token**, nhưng request có JWT principal và đúng scope; nó chứng minh route Bearer-only được cấu hình có thể thực hiện POST không cần CSRF.
-- Bài test thiếu token không dùng `with(jwt())` và kỳ vọng `401` nếu chain đã thiết lập Bearer entry point đúng.
-- Bài test không đủ scope dùng principal hợp lệ, kỳ vọng `403` do authorization.
-- `jwt()` tạo authentication trong test, **không xác minh JWT chữ ký, issuer, audience, expiry hay actual Authorization header**.
-- Không dùng test pass này để tự tuyên bố production Bearer decoder đã an toàn.
+- The first test **sends no CSRF token**, yet carries a JWT principal and proper scope; it shows the Bearer-only route accepts POSTs without CSRF.
+- The missing-token test omits `with(jwt())` and expects `401` once the Bearer entry point is configured.
+- The insufficient-scope test supplies a valid principal and expects `403` from authorization.
+- `jwt()` injects an authentication object directly in tests—it **never tests JWT signatures, issuer, audience, expiry, or real `Authorization` header parsing**.
+- Never treat passing `jwt()` tests as proof that the production Bearer decoder is secure.
 
-### 13.2. Test không nhận cookie-only authentication
+### 13.2. Verifying Cookie-Only Requests Do Not Authenticate
 
-Một test bước đầu:
+An initial test:
 
 ~~~java
 import jakarta.servlet.http.Cookie;
@@ -1289,20 +1289,20 @@ void sessionCookieWithoutBearerDoesNotAuthenticateApi() throws Exception {
 }
 ~~~
 
-Đặt test method trong class đã có `MockMvc mvc`. Nó chứng minh một cookie **giả** không tự tạo authentication trên route; **chưa chứng minh** API không chấp nhận một **cookie session hợp lệ** đã login.
+Place this method inside a test class with `MockMvc mvc` configured. It verifies a **fake** cookie creates no authentication on the route, yet **still does not prove** the API rejects a **real logged-in session cookie**.
 
-Để kiểm chứng fallback thực sự:
+To truly test fallback behavior:
 
-1. Khởi tạo **ứng dụng tích hợp** có cả web chain, đăng nhập bằng form/session web thật (và CSRF token khi cần).
-2. Ghi nhận **session cookie được server phát hành** và trạng thái auth trên `/web/me`.
-3. Gửi POST `/api/orders` với **chính cookie hợp lệ ấy** nhưng **không gửi `Authorization`**.
-4. API phải **không thực hiện thao tác dưới danh tính phiên web**, thường `401`.
-5. Gửi `Authorization: Bearer ...` hợp lệ cho Resource Server, không cookie, xác nhận xử lý theo token.
-6. Nếu API lại chấp nhận cookie-only request, điều tra chain/matcher/filter/proxy trước khi miễn CSRF.
+1. Boot the **integrated application** including the web chain, and log in via real web form/session login (with CSRF token as needed).
+2. Capture the **server-issued session cookie** and verify auth on `/web/me`.
+3. Send `POST /api/orders` with **that real valid cookie** and **no `Authorization` header**.
+4. The API must **refuse to act under the web session identity**, typically returning `401`.
+5. Send a valid `Authorization: Bearer ...` token to the Resource Server without cookies and verify token-based execution.
+6. If the API ever accepts the cookie-only request, fix the chain/matcher/filter/proxy before exempting CSRF.
 
-Test này là một trong những bằng chứng mạnh nhất cho quyết định “CSRF không áp dụng cho nhóm bearer-only”.
+This test is among the strongest pieces of evidence supporting a "CSRF does not apply to this bearer-only group" decision.
 
-### 13.3. Test preflight từ SPA không cần bearer token
+### 13.3. Testing SPA Preflight Without a Bearer Token
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1348,13 +1348,13 @@ class BearerCorsServletTests {
 }
 ~~~
 
-`403` cho untrusted preflight là kết quả thường gặp của Spring CORS processor với cấu hình minh họa; nếu tổ chức có custom CORS error handler, kiểm tra theo hợp đồng đã chọn. Điều cốt lõi là **không cấp CORS permission cho untrusted origin**, không phải một status cố định trên mọi môi trường.
+`403` for untrusted preflight is standard for Spring's CORS processor in this illustrative configuration; match assertions if a custom CORS handler uses a different status. The core invariant is **granting zero CORS permission to untrusted origins**, not a specific status code across every setup.
 
-Một preflight hợp lệ **không mang Bearer header thật** và không cần JWT principal, vì browser chỉ hỏi liệu `authorization` là header được phép cho actual POST sau đó hay không.
+A valid preflight **carries no real Bearer header** and requires no JWT principal, because the browser is only asking whether `authorization` is allowed on the subsequent POST.
 
-### 13.4. Test header thật và decoder không dùng jwt() mock
+### 13.4. Testing Real Headers and Decoders Without Mock jwt()
 
-Ở tầng tích hợp cao hơn, gửi header:
+At a higher integration tier, send a real header:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -1364,16 +1364,16 @@ Content-Type: application/json
 {"itemId":"book-1"}
 ~~~
 
-Có hai chiến lược:
+Two strategies:
 
-- **HTTP integration với Authorization Server/test issuer** phát token JWT **được ký thật**, Resource Server dùng JWK tin cậy và validator production-like. Đây là bằng chứng tốt nhất về JWT decoder, issuer, audience, expiry và scope.
-- **Test-only `JwtDecoder` mock/stub** nhận một token fixture xác định và trả `Jwt` tương ứng; sử dụng request HTTP thật để kiểm tra BearerTokenAuthenticationFilter gọi decoder và xử lý kết quả. Cách này kiểm tra wiring nhưng **không chứng minh cryptographic verification thật**.
+- **HTTP integration against a test Authorization Server/issuer** minting **genuinely signed** JWTs while the Resource Server uses trusted JWKs and production-like validators. This provides the strongest evidence for JWT decoding, issuer, audience, expiry, and scopes.
+- **Test-only stub `JwtDecoder`** accepting a deterministic fixture token and returning a `Jwt`; drive real HTTP requests so `BearerTokenAuthenticationFilter` invokes the decoder. This verifies wiring, though **not real cryptographic verification**.
 
-Đối với token sai signature, sai `iss`/`aud`/`exp`, hãy dùng **JWT test issuer ký với khóa test** hoặc mock decoder trả lỗi có chủ đích để kiểm tra response path. Không gửi chuỗi JWT bất kỳ rồi kết luận toàn bộ cơ chế validation đã hoạt động.
+For invalid signatures or wrong `iss`/`aud`/`exp`, use a **test issuer signing with test keys** or an intentionally failing stub decoder to test error response paths. Never send arbitrary strings and assume full validation works.
 
-### 13.5. Giữ riêng test web-cookie CSRF
+### 13.5. Keep Web-Cookie CSRF Tests Separate
 
-Trong hệ thống có cả web chain:
+In systems that also have a web chain:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -1397,13 +1397,13 @@ void webSessionPostWithCsrfMayProceed() throws Exception {
 }
 ~~~
 
-Các method nằm trong class test đã có `mvc`/imports phù hợp; `/web/profile` là **endpoint fixture giả định** trả `204` khi thành công. Mục tiêu là phát hiện việc developer vô tình disable CSRF ở **toàn bộ ứng dụng** khi chỉ muốn thay đổi nhóm API bearer-only.
+These methods assume an enclosing test class with `mvc` and imports; `/web/profile` is a **hypothetical fixture endpoint** returning `204` on success. This catches regressions where a developer accidentally disables CSRF **application-wide** when intending to modify only the bearer-only API group.
 
-## 14. Reactive WebTestClient: kiểm tra WebFlux Resource Server
+## 14. Reactive WebTestClient: Testing WebFlux Resource Servers
 
-### 14.1. Positive, missing token và thiếu scope
+### 14.1. Positive, Missing-Token, and Insufficient-Scope Cases
 
-Dùng `SecurityMockServerConfigurers.mockJwt()` trong Spring Security Test cho WebFlux:
+Use `SecurityMockServerConfigurers.mockJwt()` from Spring Security Test for WebFlux:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1466,9 +1466,9 @@ class BearerOnlyReactiveTests {
 }
 ~~~
 
-`mockJwt()` hỗ trợ kiểm tra reactive authorization, tương tự `jwt()` với Servlet, nhưng nó **không xác minh token thật trên dây HTTP**. Không dùng kết quả này để khẳng định issuer/JWK/audience đã được Resource Server production cấu hình đúng.
+`mockJwt()` verifies reactive authorization similarly to Servlet's `jwt()`, yet **never validates real tokens over the wire**. Never rely on it alone to claim production issuer/JWK/audience settings are correct.
 
-### 14.2. Reactive preflight
+### 14.2. Reactive Preflight
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1517,34 +1517,34 @@ class BearerCorsReactiveTests {
 }
 ~~~
 
-Nếu ứng dụng có custom CORS error handling, điều chỉnh status assertion, nhưng giữ chính sách **không cho untrusted origin đọc response**.
+Adjust status assertions if the app uses custom CORS error handling, while upholding the rule that **untrusted origins are denied response access**.
 
-### 14.3. Reactive integration: xác minh Cookie không trở thành Bearer
+### 14.3. Reactive Integration: Confirming Cookies Never Act as Bearer
 
-Test `WebTestClient` với mockJwt **không đủ** chứng minh không có fallback qua WebSession. Cần có test HTTP integration:
+`WebTestClient` with `mockJwt` **is not enough** to prove no `WebSession` fallback exists. Run HTTP integration tests:
 
 ~~~text
-Client A: login thật vào web-session route -> nhận cookie SESSION=A.
-Client A: POST /api/orders với Cookie: SESSION=A, không Bearer.
-  Kỳ vọng: không authentication qua cookie, không có order mới.
+Client A: real login on web-session route -> receives Cookie: SESSION=A.
+Client A: POST /api/orders with Cookie: SESSION=A, no Bearer.
+  Expected: no authentication via cookie, no order created.
 
-Client B: POST /api/orders với Bearer access token thật, không cookie.
-  Kỳ vọng: issuer/audience/scope đủ -> 201 Created.
+Client B: POST /api/orders with real Bearer access token, no cookie.
+  Expected: valid issuer/audience/scope -> 201 Created.
 
-Client B: POST /api/orders với token hết hạn hoặc sai audience.
-  Kỳ vọng: 401, không ghi dữ liệu.
+Client B: POST /api/orders with expired or wrong-audience token.
+  Expected: 401, no data written.
 
-Client B: POST với token hợp lệ thiếu scope.
-  Kỳ vọng: 403, không ghi dữ liệu.
+Client B: POST with valid token lacking scope.
+  Expected: 403, no data written.
 ~~~
 
-Khi WebFlux có nhiều WebFilterChains, test matcher priority, CORS integration và nơi lưu `SecurityContext`/WebSession. Với BFF hoặc gateway biến cookie thành Bearer, phải kiểm thử **điểm vào browser** nữa.
+When WebFlux has multiple `SecurityWebFilterChain`s, test matcher priority, CORS integration, and `SecurityContext`/`WebSession` persistence. With a BFF or gateway converting cookies to Bearer headers, test the **browser entry edge** as well.
 
-## 15. Browser E2E và HTTP client integration
+## 15. Browser E2E and HTTP Client Integration
 
-### 15.1. Kịch bản SPA khác origin
+### 15.1. Cross-Origin SPA Scenario
 
-Môi trường thử nghiệm:
+Test environment:
 
 ~~~text
 SPA:          https://spa.example.test
@@ -1552,28 +1552,28 @@ Resource API: https://api.example.test
 Issuer:       https://auth.example.test
 ~~~
 
-Các host trên là **tên mô hình**, cần DNS/hosts và certificate test phù hợp; không đưa access token thật vào tài liệu hoặc log.
+These hostnames are **model names** requiring proper DNS/hosts and test certificates; never place real access tokens in documentation or logs.
 
-Quy trình:
+Procedure:
 
-1. **Mở SPA từ origin tin cậy** và kiểm tra CSP trên HTML thực sự cho phép `connect-src` tới API.
-2. **Thực hiện OAuth/OIDC login** theo flow có PKCE/state. Không tự đọc password bằng form giả rồi tạo access token trong JavaScript.
-3. **Nhận access token hợp lệ** từ provider test; kiểm tra client đã xin scope và audience phù hợp.
-4. **Gọi GET /api/reports** với `Authorization: Bearer ...` và `credentials:"omit"`. Browser có thể gửi OPTIONS do Authorization header; kiểm tra preflight.
-5. **Gọi POST /api/orders** với JSON và Bearer. Kiểm tra `201` và dữ liệu mới.
-6. **Gửi cùng POST nhưng xóa Authorization header**; phải bị `401`, dù browser có cookie unrelated ở origin đích.
-7. **Gửi Bearer token không đủ scope**; phải bị `403`, không có tác động.
-8. **Thử token của resource khác** (audience không khớp); API phải từ chối.
-9. **Thử token hết hạn**; API phải từ chối và client theo refresh/reauth policy.
-10. **Kiểm tra untrusted Origin**; browser không được cấp CORS permission đọc response API, dù HTTP client non-browser vẫn có thể gửi request khi có token.
-11. **Kiểm tra cookie-only fallback:** Nếu ứng dụng có web login session hợp lệ, gọi API với cookie đó nhưng **không Bearer**; phải bị từ chối.
-12. **Kiểm tra URL/query:** API không chấp nhận token qua query/form nếu đã quy định chỉ nhận header.
-13. **Thử logout ở OAuth client**: Dọn state, xác định rõ liệu refresh/access token đã thực sự bị thu hồi hay chỉ xóa trong browser, kiểm tra theo provider.
-14. **Xác minh log/proxy**: Không lưu `Authorization` hoặc full JWT, response không cache nhầm dữ liệu riêng tư.
+1. **Open the SPA from a trusted origin** and verify CSP on the actual HTML allows `connect-src` to the API.
+2. **Complete OAuth/OIDC login** using PKCE and `state`. Never build fake password forms that mint access tokens in JavaScript.
+3. **Receive a valid access token** from the test provider; confirm requested scopes and audience match.
+4. **Call `GET /api/reports`** with `Authorization: Bearer ...` and `credentials:"omit"`. Inspect the browser `OPTIONS` preflight triggered by the `Authorization` header.
+5. **Call `POST /api/orders`** with JSON and Bearer. Confirm `201` and newly created data.
+6. **Repeat the POST without the `Authorization` header**; must return `401` even if the browser holds unrelated cookies for the target origin.
+7. **Send a Bearer token lacking scope**; must return `403` with zero side effects.
+8. **Send a token for a different resource** (wrong audience); API must reject it.
+9. **Send an expired token**; API must reject it and the client must follow refresh/re-auth policy.
+10. **Test an untrusted Origin**; browser must withhold CORS permission to read API responses, even though non-browser clients holding a token could still call directly.
+11. **Test cookie-only fallback:** When a valid web login session exists, call the API with that cookie and **no Bearer**; must be rejected.
+12. **Check URL/query parameters:** Confirm the API rejects tokens in query strings or form bodies when configured header-only.
+13. **Verify OAuth client logout:** Clear client state and confirm whether refresh/access tokens are truly revoked or only removed from the browser, per provider behavior.
+14. **Audit logs and proxy:** Confirm neither `Authorization` nor full JWTs are logged, and private responses are never mis-cached.
 
-### 15.2. Đọc Network khi browser báo CORS error
+### 15.2. Reading Network DevTools When the Browser Reports a CORS Error
 
-Với request cross-origin có Bearer header, trình tự thường là:
+For cross-origin requests carrying a Bearer header, the sequence is usually:
 
 ~~~text
 OPTIONS /api/orders
@@ -1581,21 +1581,21 @@ OPTIONS /api/orders
   Access-Control-Request-Method: POST
   Access-Control-Request-Headers: authorization,content-type
 
-=> Preflight OK? Nếu không, browser có thể không gửi actual POST.
+=> Preflight OK? If not, the browser may not send the actual POST.
 
 POST /api/orders
   Origin: https://spa.example.test
   Authorization: Bearer ...
   Content-Type: application/json
 
-=> Resource Server mới xác minh Bearer và scope.
+=> Resource Server then verifies Bearer and scope.
 ~~~
 
-**Đừng sửa 401 Resource Server bằng cách mở CORS cho mọi origin.** Và đừng sửa OPTIONS 401 bằng cách permitAll toàn bộ POST. Hai lỗi nằm ở hai lớp khác nhau.
+**Never "fix" a Resource Server 401 by opening CORS to every origin.** And never "fix" an `OPTIONS` 401 by making all `POST` endpoints `permitAll`. Those are errors on separate layers.
 
-### 15.3. Test bằng curl khác browser E2E
+### 15.3. Curl Tests Differ from Browser E2E
 
-Một HTTP client như cURL có thể gửi Authorization header mà **không tuân theo CORS của browser**:
+An HTTP client like cURL can send `Authorization` headers **without being constrained by browser CORS**:
 
 ~~~bash
 curl --silent --show-error \
@@ -1604,291 +1604,291 @@ curl --silent --show-error \
   https://api.example.test/api/reports
 ~~~
 
-CURL test giúp kiểm tra decoder, status và API contract; nó không chứng minh CORS preflight sẽ cho SPA chạy. Browser test giúp kiểm tra CORS, CSP và cách client gắn Bearer header, nhưng muốn chứng minh JWT signature/audience validation cần thêm integration test với token thật.
+cURL tests validate decoders, status codes, and API contracts; they do not prove CORS preflights will work for an SPA. Browser tests verify CORS, CSP, and client header attachment, yet proving JWT signature/audience checks still requires integration tests with real signed tokens.
 
-### 15.4. Audit các credential đang được gửi
+### 15.4. Auditing Transmitted Credentials
 
-Một test bảo mật nên ghi nhận (không lộ token):
+A security test should verify (without logging secret values):
 
-| Header/thuộc tính | Mong đợi cho Bearer-only resource API |
+| Header/property | Expected for Bearer-only resource API |
 |---|---|
-| `Authorization` | Có Bearer header trên request được phép |
-| `Cookie` | Không cần cookie, server **không xác thực** dựa vào cookie-only request |
-| `Origin` | Có trên cross-origin request phù hợp, khớp allowlist ở browser |
-| Preflight `Access-Control-Request-Headers` | Liệt kê authorization và content-type nếu cần |
-| `WWW-Authenticate` | Có giá trị theo Bearer auth policy khi lỗi phù hợp |
-| `Cache-Control` | Không lưu response chứa dữ liệu cá nhân trên cache công khai |
-| CSP trên SPA HTML | `connect-src` chỉ cho phép đích tin cậy |
-| Logs | Không chứa access token, refresh token hay JWT payload riêng tư |
+| `Authorization` | Contains Bearer header on authorized requests |
+| `Cookie` | Unnecessary; server **does not authenticate** cookie-only requests |
+| `Origin` | Present on cross-origin requests; matches browser allowlist |
+| Preflight `Access-Control-Request-Headers` | Lists `authorization` and `content-type` as needed |
+| `WWW-Authenticate` | Emitted per Bearer auth policy on appropriate failures |
+| `Cache-Control` | Private data responses excluded from public/shared caches |
+| CSP on SPA HTML | `connect-src` restricts destinations to trusted endpoints |
+| Logs | Free of access tokens, refresh tokens, and private JWT payloads |
 
-## 16. Chẩn đoán xung đột bảo mật khi triển khai
+## 16. Diagnosing Security Conflicts During Deployment
 
-| Triệu chứng | Nguyên nhân có thể | Hướng chẩn đoán |
+| Symptom | Likely cause | Diagnostic direction |
 |---|---|---|
-| `OPTIONS /api/orders` trả `401` | CORS xử lý sau Bearer authentication | Cấu hình `http.cors(...)`, CORS source đúng chain, preflight không auth |
-| Browser báo CORS nhưng cURL thành công | CORS policy chỉ ảnh hưởng browser | Xem OPTIONS/ACAO/allowed headers, Origin chính xác |
-| SPA GET thành công nhưng POST có Authorization trả CORS error | Preflight header `authorization` chưa được allow | Thêm header cần thiết vào trusted-origin CORS, không mở wildcard |
-| API trả `401` cho JWT nhìn có vẻ đúng | Sai issuer, signature, audience, expiry, nbf, JWK, token type hoặc không có header | Kiểm tra decoder và claims ở server một cách không lộ token |
-| API trả `403` với token hợp lệ | Thiếu `SCOPE_...` hoặc object-level permission | Kiểm tra authorities và resource authorization |
-| API chấp nhận access token dành cho API khác | Chưa kiểm tra `aud` | Thêm audience validator và test sai audience |
-| Access token JWT có scope nhưng bị `403` | Mapping scope/claim khác quy ước của converter | Kiểm tra JWT claims và `JwtAuthenticationConverter` |
-| Cookie-only POST vẫn thành công dù không Bearer | Có authentication fallback qua session/gateway/filter khác | Loại bỏ fallback hoặc bảo vệ CSRF ở đường browser |
-| `SessionCreationPolicy.STATELESS` nhưng có cookie auth | Custom filter/gateway vẫn đọc cookie | Audit toàn bộ authentication sources và request path |
-| Spring Security tạo redirect login HTML ở API | FormLogin/default entry point/chain không phù hợp | Đặt Resource Server chain/entry point và matcher đúng |
-| SPA gửi Bearer tới host không tin cậy | URL từ input/redirect làm lộ Authorization | Whitelist API origin, reject unexpected redirects, review code |
-| Token nằm trong query string/log | Client transport sai hoặc logging quá rộng | Chỉ dùng header; che token trong logs/tracing |
-| Token hết hạn mà client retry vô hạn | Refresh/reauth flow không có giới hạn | Dừng retry vòng lặp, làm mới có kiểm soát, phân biệt 401/403 |
-| Refresh endpoint dùng cookie nhưng bị miễn CSRF | Matcher /api/** quá rộng | Tách route và áp CSRF/Origin/rotation policy cho cookie refresh |
-| BFF downstream dùng Bearer nhưng browser POST bị CSRF | BFF nhận session cookie và thiếu CSRF token | Giữ anti-CSRF trên browser→BFF |
-| CSP chặn `fetch` tới Resource API | HTML SPA thiếu `connect-src` cho API origin | Cập nhật CSP ở response **SPA HTML**, không chỉ API |
-| Browser HTTPS gọi API HTTP bị chặn | Mixed content hoặc TLS endpoint sai | Dùng HTTPS và certificate tin cậy |
-| API hoạt động local nhưng prod 404/401 | Reverse proxy rewrite/matcher sai | So public/upstream path, forwarded headers, filter chain |
-| API route test `with(jwt())` pass nhưng header thật 401 | Test mock bỏ qua Bearer decoder/JWK | Thêm HTTP integration với JWT ký thật hoặc stub decoder |
-| Request từ untrusted origin bị “CORS blocked” nhưng server vẫn ghi | CORS chỉ cản đọc; endpoint chấp nhận request/credential khác | Kiểm tra auth/CSRF/routing, xác minh no-side-effects |
-| Header `WWW-Authenticate` thiếu hoặc bị proxy sửa | Error handler/proxy override | So response Spring và edge, giữ status/header auth an toàn |
-| Mobile client nhận CORS error? | Native HTTP client thường không bị browser CORS; có thể là WebView hoặc lỗi khác | Xác định loại client thực, không áp browser policy máy móc |
-| WebFlux logout/session behavior khác Servlet | WebSession handler khác hoặc authentication state tồn tại | Kiểm tra từng loại chain/handler, không suy diễn từ MVC |
+| `OPTIONS /api/orders` returns `401` | CORS runs after Bearer authentication | Wire `http.cors(...)` and CORS source on the chain; preflight needs no auth |
+| Browser reports CORS, yet `curl` succeeds | CORS applies only to browsers | Check `OPTIONS`/ACAO/allowed headers and exact `Origin` |
+| SPA GET works, yet POST with `Authorization` hits CORS error | `authorization` header missing from CORS allowlist | Add needed header for trusted origins only; do not open wildcard |
+| API returns `401` for a seemingly valid JWT | Wrong issuer, signature, audience, expiry, `nbf`, JWK, token type, or missing header | Inspect server decoder/claims safely without logging raw tokens |
+| API returns `403` with a valid token | Missing `SCOPE_...` or object-level permission | Check authorities and resource-level authorization |
+| API accepts access tokens meant for another API | `aud` not checked | Add audience validator and negative audience tests |
+| JWT contains scope, yet request fails with `403` | Scope/claim mapping differs from converter expectations | Inspect JWT claims and `JwtAuthenticationConverter` |
+| Cookie-only POST succeeds without Bearer | Fallback via session, gateway, or another filter | Remove fallback or enforce CSRF on the browser path |
+| `SessionCreationPolicy.STATELESS` yet cookie auth works | Custom filter or gateway still reads cookies | Audit every authentication source and request path |
+| Spring Security emits HTML login redirect on API | FormLogin/default entry point/wrong chain matched | Set Resource Server chain, entry point, and matcher properly |
+| SPA leaks Bearer token to untrusted host | Unvalidated URL input or redirect leaks `Authorization` | Allowlist API origin, reject unexpected redirects, review client code |
+| Token appears in query strings or logs | Wrong client transport or overly verbose logging | Use headers exclusively; mask tokens in logs and traces |
+| Client retries infinitely on expired token | Unbounded refresh/re-auth loop | Cap retries, refresh cleanly, and separate `401` vs. `403` |
+| Cookie-based refresh endpoint skips CSRF | `/api/**` matcher too broad | Split routes and apply CSRF/Origin/rotation rules to cookie refresh |
+| BFF uses Bearer downstream, yet browser POST suffers CSRF | BFF accepts session cookie without CSRF token | Keep anti-CSRF on browser→BFF |
+| CSP blocks `fetch` to Resource API | SPA HTML lacks `connect-src` for API origin | Update CSP on **SPA HTML**, not only API responses |
+| HTTPS browser call to HTTP API is blocked | Mixed content or wrong TLS endpoint | Serve API over HTTPS with trusted certificates |
+| API works locally, returns `404`/`401` in production | Reverse proxy path rewrite or wrong matcher | Compare public vs. upstream paths, forwarded headers, and filter chains |
+| Route test with `with(jwt())` passes, yet real header gets `401` | Mock test skips Bearer decoder and JWK validation | Add HTTP integration with real signed JWTs or stub decoders |
+| Untrusted-origin request shows "CORS blocked," yet server mutates data | CORS only blocks reading; endpoint accepted request/other credential | Audit auth/CSRF/routing and assert zero side effects |
+| `WWW-Authenticate` missing or altered by proxy | Error handler or edge proxy override | Compare Spring vs. edge responses; preserve safe auth headers |
+| Mobile client sees a CORS error? | Native HTTP clients ignore browser CORS; likely a WebView or unrelated error | Verify actual client runtime instead of applying browser rules blindly |
+| WebFlux logout/session behavior differs from Servlet | Different `WebSession` handler or lingering auth state | Test each stack's chains/handlers directly instead of assuming MVC behavior |
 
-### 16.1. Quy trình phân biệt 401, 403, CORS và CSRF
+### 16.1. Flowchart for Distinguishing 401, 403, CORS, and CSRF
 
 ~~~text
-Browser gọi API khác origin
+Browser calls cross-origin API
     |
-    +-- Browser gửi OPTIONS?
+    +-- Did the browser send OPTIONS?
     |      |
-    |      +-- Không qua: CORS/preflight/network/config source
-    |      +-- Qua: browser gửi request thật
+    |      +-- Failed: CORS / preflight / network / config source
+    |      +-- Passed: browser sends the actual request
     |
-    +-- Actual request có Authorization: Bearer ...?
+    +-- Does the actual request carry Authorization: Bearer ...?
            |
-           +-- Không: thiếu access token/client không gắn header
-           |         => Resource Server thường 401
+           +-- No: missing access token / client failed to attach header
+           |         => Resource Server typically returns 401
            |
-           +-- Có: Resource Server xác minh token
+           +-- Yes: Resource Server validates token
                      |
                      +-- Invalid/expired/wrong audience => 401
-                     +-- Valid thiếu scope/permission => 403
-                     +-- Valid đủ quyền => controller xử lý
-           
-    Nếu request dựa trên cookie:
-        Đánh giá lại CSRF theo credential tự gửi,
-        không dùng nhánh bearer-only.
+                     +-- Valid, lacking scope/permission => 403
+                     +-- Valid, sufficient permission => controller executes
+
+    If the request relies on cookies:
+        Evaluate CSRF for ambient credentials;
+        never follow the bearer-only branch.
 ~~~
 
-Khi ghi log, chỉ dùng metadata cần thiết: request path/method, chain, loại authentication, JWT claim category đã fail, principal ID đã được khử nhạy cảm và exception type. **Không log raw token hoặc toàn bộ Authorization header**.
+When logging, capture only safe metadata: request path/method, matched chain, authentication type, failed JWT claim category, redacted principal ID, and exception class. **Never log raw tokens or full `Authorization` headers.**
 
-## 17. Các quyết định kiến trúc cần ghi thành tài liệu
+## 17. Architectural Decisions to Document
 
-### 17.1. Khi nào nên dùng Resource Server bearer-only?
+### 17.1. When Is a Bearer-Only Resource Server Appropriate?
 
-| Ngữ cảnh | Bearer-only API có phù hợp không? | Cần chứng minh |
+| Context | Fits Bearer-only API? | What must be proven |
 |---|---|---|
-| **Native mobile app** gọi Resource API | Thường phù hợp | App tự đặt header, token được bảo vệ trên thiết bị, không có cookie auth fallback |
-| **CLI** gọi API bằng token | Thường phù hợp | Token không lộ qua command history/log, scope/audience và expiry đúng |
-| **Server-to-server** theo client credentials | Phù hợp nếu quyền machine-to-machine được thiết kế | Client credentials, TLS, scope/resource authorization, không trộn user ID |
-| **SPA** dùng OAuth access token trong memory | Có thể phù hợp | Authorization Code + PKCE, XSS defense, CORS, token storage/lifecycle, API không nhận cookie |
-| **SPA** lưu access token trong localStorage | Có thể về mặt transport | Token vẫn chịu rủi ro XSS; quyết định lưu token cần threat model riêng |
-| **SPA dùng JWT cookie HttpOnly** | **Không phải bearer-only header** | Browser tự gửi cookie, cần đánh giá CSRF |
-| **Web SSR/form login với JSESSIONID** | Không | Cookie session tự gửi; giữ CSRF cho POST |
-| **BFF nhận cookie, gọi API Bearer** | Resource API phía sau có thể bearer-only | Browser→BFF phải chống CSRF riêng |
-| **SPA Bearer access token + refresh cookie** | Chỉ áp cho route Bearer thực sự | Refresh route cookie phải được đánh giá CSRF riêng |
-| **API vừa nhận JWT header vừa nhận cookie session** | Không đủ điều kiện miễn CSRF chung | Loại fallback hoặc bảo vệ đường cookie |
+| **Native mobile app** calling Resource API | Usually fits | App sets header explicitly, device token storage secured, no cookie auth fallback |
+| **CLI** calling API with tokens | Usually fits | Tokens kept out of command history/logs; scopes/audience/expiry enforced |
+| **Server-to-server** via client credentials | Fits when machine-to-machine permissions are modeled cleanly | Client credentials, TLS, scope/resource authorization, no user-ID confusion |
+| **SPA** holding OAuth access token in memory | Can fit | Authorization Code + PKCE, XSS hardening, CORS, lifecycle management, no cookie auth |
+| **SPA** storing access token in `localStorage` | Works at transport level | Token remains exposed to XSS; storage choice needs explicit threat modeling |
+| **SPA using HttpOnly JWT cookie** | **Not Bearer-only header** | Browser sends cookie automatically; CSRF evaluation required |
+| **Web SSR/form login with JSESSIONID** | No | Ambient session cookie; retain CSRF for POSTs |
+| **BFF accepting cookies, calling API with Bearer** | Downstream Resource API can be bearer-only | Browser→BFF must enforce CSRF separately |
+| **SPA Bearer access token + refresh cookie** | Only the true Bearer routes | Cookie refresh route needs separate CSRF evaluation |
+| **API accepting both JWT header and session cookie** | Not eligible for blanket CSRF exemption | Remove cookie fallback or protect the cookie path |
 
-**Đừng chọn kiến trúc chỉ vì một từ khóa như “stateless”**. Một hệ thống có thể stateless đối với access token nhưng lại stateful ở BFF, refresh token store, rate-limit data hoặc login session.
+**Never choose an architecture based solely on a buzzword like "stateless."** A system can be stateless for access tokens while remaining stateful in a BFF, refresh-token store, rate limiter, or login session.
 
-### 17.2. Khi nào BFF là lựa chọn tốt hơn SPA trực tiếp cầm token?
+### 17.2. When Is a BFF Better Than an SPA Holding Tokens Directly?
 
-BFF có thể phù hợp khi:
+A BFF can be preferable when you:
 
-- Muốn giữ OAuth tokens **khỏi JavaScript browser**;
-- Có thể cung cấp một frontend/backend origin hoặc một session cookie do BFF quản lý;
-- Muốn tập trung OAuth client secrets/refresh token rotation/authorization trên server;
-- Chấp nhận vận hành session store, CSRF cho browser→BFF và lớp proxy API.
+- Want to keep OAuth tokens **out of browser JavaScript**;
+- Can serve frontend and BFF on the same origin or share a BFF-managed session cookie;
+- Want to centralize OAuth client secrets, refresh rotation, and authorization server-side;
+- Accept operating a session store, browser→BFF CSRF protection, and an API proxy layer.
 
-BFF không **tự động** chống mọi XSS: script cùng origin vẫn có thể gọi BFF dưới phiên của user; cần CSP, output encoding, kiểm tra quyền và anti-abuse. Nó cũng không thay việc Resource API kiểm tra Bearer token do BFF gửi.
+A BFF does not **automatically** neutralize all XSS: same-origin script can still invoke the BFF under the user's session, so CSP, output encoding, permission checks, and anti-abuse controls remain vital. Nor does a BFF excuse the downstream Resource API from validating Bearer tokens sent by the BFF.
 
-### 17.3. Khi nào yêu cầu sender-constrained access token?
+### 17.3. When Are Sender-Constrained Access Tokens Warranted?
 
-Với hệ thống nhạy cảm, một token bị đánh cắp có thể bị dùng từ thiết bị/network khác. Có thể xem xét:
+For high-sensitivity workloads, a stolen bearer token could be replayed from another device or network. Consider:
 
-- **mTLS-bound access tokens**: Resource Server xác minh chứng chỉ client gắn với token, đòi mTLS end-to-end/thiết kế proxy đúng.
-- **DPoP (Demonstrating Proof of Possession)**: Client chứng minh quyền giữ khóa riêng qua proof theo request, resource server xác minh ràng buộc DPoP/token theo giao thức; cần thiết kế chống replay/nonce phù hợp.
+- **mTLS-bound access tokens:** The Resource Server verifies a client certificate bound to the token, requiring end-to-end mTLS or careful proxy termination.
+- **DPoP (Demonstrating Proof of Possession):** The client proves possession of a private key via per-request proofs, and the Resource Server validates the DPoP/token binding per spec with replay/nonce protections.
 
-Đây là các cơ chế bổ sung phức tạp và đòi hỗ trợ của Authorization Server/Resource Server. **Không** chỉ thêm custom HTTP header tự đặt rồi tuyên bố bearer token đã thành proof-of-possession. Trong bài học này, mô hình nền tảng vẫn là **Bearer header**.
+These are advanced extensions requiring Authorization Server and Resource Server support. **Never** invent a custom HTTP header and claim a bearer token is now proof-of-possession. In this lesson, the baseline model remains the **Bearer header**.
 
-### 17.4. API cần bảo vệ gì ngoài JWT validation?
+### 17.4. What Must an API Protect Beyond JWT Validation?
 
-- **Scopes/roles:** Chỉ cho action khi có authority phù hợp.
-- **Object-level authorization:** Kiểm tra user/client có được truy cập tài nguyên thuộc tenant/người khác hay không.
-- **Input validation:** JSON schema/field constraints và dữ liệu độc hại.
-- **Rate limiting/abuse detection:** Theo chủ thể thực tế, không chỉ IP; token không miễn kiểm soát lạm dụng.
-- **Idempotency:** Với tạo đơn/thanh toán và retry do mạng, thiết kế idempotency key riêng.
-- **HTTP firewall:** Giữ URL/method/path handling nhất quán với security matcher.
-- **Cache policy:** Không cache dữ liệu riêng tư công khai, chú ý `Authorization` trong upstream/cache key.
-- **Secret hygiene:** Không log `Authorization`, không hardcode access token, không xuất vào URL.
-- **TLS và headers:** HTTPS, HSTS, CSP trên SPA HTML và những response headers cần thiết.
-- **Logging/monitoring:** Báo lỗi theo loại, không đưa JWT nguyên văn vào trace/telemetry.
+- **Scopes/roles:** Permit actions only with matching authorities.
+- **Object-level authorization:** Verify the user/client may access the target tenant or record.
+- **Input validation:** Enforce JSON schemas, field bounds, and sanitize hazardous payloads.
+- **Rate limiting/abuse detection:** Key on real principals, not just IP; holding a token does not prevent abuse.
+- **Idempotency:** For order/payment creation and network retries, use dedicated idempotency keys.
+- **HTTP firewall:** Keep URL/method/path normalization aligned with security matchers.
+- **Cache policy:** Never publicly cache private responses; handle `Authorization` carefully in cache keys.
+- **Secret hygiene:** Never log `Authorization`, hardcode tokens, or pass tokens in URLs.
+- **TLS and headers:** HTTPS, HSTS, CSP on SPA HTML, and standard defensive response headers.
+- **Logging/monitoring:** Categorize failures cleanly without emitting raw JWTs into traces or telemetry.
 
-Đó là lý do nội dung Bearer-only thuộc module **SPRING_SECURITY_HTTP_PROTECTION** chứ không chỉ là một ví dụ bật OAuth Resource Server.
+That is why Bearer-only APIs belong inside **SPRING_SECURITY_HTTP_PROTECTION** rather than being treated as merely toggling an OAuth Resource Server flag.
 
-## 18. Quy trình triển khai và đánh giá thay đổi
+## 18. Implementation and Change-Review Process
 
-### 18.1. Phiếu ghi nhận chính sách theo endpoint
+### 18.1. Per-Endpoint Policy Record
 
-Với mỗi nhóm route, nên có ít nhất các trường:
+For each route group, document at least:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | API | `POST /api/orders` |
-| Client chính | SPA khác origin, mobile, CLI hoặc service-to-service |
-| Credential duy nhất | `Authorization: Bearer access_token` |
-| Token format | JWT đã ký / opaque introspection |
-| Trusted issuer | URI chính xác của Authorization Server |
+| Primary client | Cross-origin SPA, mobile, CLI, or service-to-service |
+| Exclusive credential | `Authorization: Bearer access_token` |
+| Token format | Signed JWT / opaque introspection |
+| Trusted issuer | Exact Authorization Server URI |
 | Expected audience | Resource API identifier |
 | Required scope/authority | `SCOPE_orders:write` |
-| Object-level permission | User/client được tạo đơn cho account/tenant nào |
-| Cookie/session fallback | **Không**; được test bằng cookie-only request |
-| CORS policy | Origin nào được phép đọc response; allowed headers/methods |
-| CSRF policy | Miễn **theo chain bearer-only** do không có ambient credential |
-| Sensitive logging | Mask token và private claims |
-| TLS/proxy | HTTPS public endpoint, forwarding/trust boundary |
-| Security tests | 401/403/201, invalid audience/scope, preflight, cookie-only |
-| Regression trigger | Thêm cookie SSO, refresh endpoint, BFF, auth provider hoặc proxy |
+| Object-level permission | Which accounts/tenants the user/client may create orders for |
+| Cookie/session fallback | **None**; verified by cookie-only negative tests |
+| CORS policy | Allowed origins for reading responses; allowed headers/methods |
+| CSRF policy | Exempt **on the bearer-only chain** due to zero ambient credentials |
+| Sensitive logging | Mask tokens and private claims |
+| TLS/proxy | Public HTTPS endpoint, forwarding/trust boundary |
+| Security tests | `401`/`403`/`201`, invalid audience/scope, preflight, cookie-only |
+| Regression trigger | Adding cookie SSO, refresh endpoint, BFF, auth provider, or proxy changes |
 
-Một ngoại lệ CSRF không nên tồn tại vĩnh viễn ngoài bản thiết kế: **khi đường xác thực thay đổi, phải đánh giá lại ngay**.
+A CSRF exemption must never be treated as permanent outside design governance: **whenever authentication paths change, re-evaluate immediately**.
 
-### 18.2. Quy trình change review
+### 18.2. Change-Review Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất route hoặc auth mới] --> B[Liệt kê mọi credential được chấp nhận]
-    B --> C{Có credential browser tự gửi?}
-    C -->|Có| D[Giữ/thiết kế anti-CSRF và test]
-    C -->|Không| E[Thiết kế Bearer-only chain rõ matcher]
-    E --> F[Issuer, audience, scopes, quyền tài nguyên]
-    F --> G[CORS cho SPA nếu cross-origin]
-    G --> H[Test invalid token, thiếu scope và cookie-only]
+    A[Propose new route or auth change] --> B[List all accepted credentials]
+    B --> C{Any ambient browser-sent credential?}
+    C -->|Yes| D[Retain/design anti-CSRF and test]
+    C -->|No| E[Design Bearer-only chain with strict matcher]
+    E --> F[Issuer, audience, scopes, resource permissions]
+    F --> G[CORS for SPA if cross-origin]
+    G --> H[Test invalid token, missing scope, and cookie-only]
     D --> H
-    H --> I[Kiểm tra HTTPS, headers, proxy, cache và logging]
-    I --> J[Browser/HTTP integration và regression trước release]
+    H --> I[Verify HTTPS, headers, proxy, cache, and logging]
+    I --> J[Browser/HTTP integration and regression before release]
 ~~~
 
-Đặc biệt khi thêm **cookie-based refresh**, **gateway SSO** hoặc **form login** vào cùng host, phải kiểm tra xem route mới có bị match bởi chain với `csrf.disable()` không.
+Specifically, when adding **cookie-based refresh**, **gateway SSO**, or **form login** on the same host, check that new routes never fall into a chain configured with `csrf.disable()`.
 
-## 19. Checklist triển khai Resource Server bearer-only
+## 19. Bearer-Only Resource Server Implementation Checklist
 
-| Hạng mục | Tiêu chí xác minh |
+| Item | Verification criterion |
 |---|---|
-| **Route** | Bearer-only paths được định nghĩa rõ bằng `securityMatcher`; không bao trùm cookie endpoints |
-| **Authentication** | Chỉ Bearer header; form login/Basic/cookie fallback không có trong chain |
-| **Session** | Stateless/no-op SecurityContext persistence theo stack, không dùng web session để xác thực API |
-| **JWT trust** | Chữ ký, JWK, issuer, expiry, nbf, audience được xác minh đúng |
-| **Opaque trust** | Introspection qua TLS tin cậy; client credentials bảo mật và active status được kiểm tra |
-| **Token transport** | Không chấp nhận bearer token trong query string/form nếu đã chọn header-only |
-| **Token type** | Access token dành cho resource API, không dùng ID token thay thế |
-| **Scopes** | Endpoint yêu cầu đúng `SCOPE_...` hoặc mapping authorities phù hợp |
-| **Resource authorization** | Kiểm tra owner, tenant và quyền theo đối tượng |
-| **CORS** | Trusted origins cụ thể; Authorization/Content-Type trong allowed headers |
-| **Preflight** | OPTIONS từ trusted SPA không yêu cầu Bearer token; untrusted origin không có CORS permission |
-| **Client SPA** | Token chủ động gắn trong Authorization; tránh gửi tới origin khác |
-| **Credential mode** | Với bearer-only request có thể dùng `credentials: "omit"`, server vẫn từ chối cookie-only |
-| **Token storage** | Có threat model XSS, token leakage, refresh và logout |
-| **HTTPS/HSTS** | Không truyền token qua HTTP production; HSTS chính sách phù hợp |
-| **CSP** | CSP đặt trên HTML SPA thật, `connect-src` cho API origin |
-| **HTTP firewall/proxy** | Không rewrite path sai security matcher; không log Bearer |
-| **Cache** | Không cache response private ở shared cache; xử lý Authorization đúng |
-| **Tests** | JWT mock + JWT thật/test decoder; audience/scope; cookie-only; CORS/browser E2E |
-| **No side effects** | Mọi 401/403/invalid token không thay đổi dữ liệu |
-| **Change review** | Có trigger đánh giá lại khi thêm cookie, BFF, SSO hoặc refresh flow |
+| **Routes** | Bearer-only paths strictly scoped via `securityMatcher`; excludes cookie endpoints |
+| **Authentication** | Bearer header only; zero form login, Basic auth, or cookie fallbacks in this chain |
+| **Sessions** | Stateless/no-op `SecurityContext` persistence per stack; web sessions never authenticate APIs |
+| **JWT trust** | Signature, JWK, issuer, expiry, `nbf`, and audience strictly validated |
+| **Opaque trust** | Introspection over trusted TLS; client credentials secured and `active` flag checked |
+| **Token transport** | Reject bearer tokens in query strings or forms if header-only |
+| **Token type** | Resource-targeted access tokens only; never accept ID tokens as substitutes |
+| **Scopes** | Endpoints require accurate `SCOPE_...` or mapped authorities |
+| **Resource authorization** | Owner, tenant, and object-level permissions enforced |
+| **CORS** | Specific trusted origins; `Authorization`/`Content-Type` in allowed headers |
+| **Preflight** | `OPTIONS` from trusted SPA requires no Bearer token; untrusted origins denied |
+| **SPA client** | Explicitly attaches `Authorization`; guards against sending tokens to other origins |
+| **Credential mode** | Bearer-only requests can use `credentials: "omit"`; server still rejects cookie-only calls |
+| **Token storage** | Accounts for XSS threat model, leakage, refresh, and logout |
+| **HTTPS/HSTS** | Zero tokens sent over plain HTTP in production; appropriate HSTS policy |
+| **CSP** | CSP set on real SPA HTML with `connect-src` allowing API origin |
+| **HTTP firewall/proxy** | Path rewrites never bypass matchers; `Authorization` never logged |
+| **Cache** | Private responses excluded from shared caches; `Authorization` handled safely |
+| **Tests** | Mock JWT + real JWT/test decoder; audience/scope; cookie-only; CORS/browser E2E |
+| **Zero side effects** | All `401`/`403`/invalid-token failures persist no changes |
+| **Change review** | Triggered whenever adding cookies, BFFs, SSO, or refresh flows |
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-**1.** Vì sao một API nhận Bearer token do client chủ động đặt thường có mô hình CSRF khác API nhận JWT từ cookie?
+**1.** Why does an API accepting client-placed Bearer tokens typically have a different CSRF profile from an API reading JWTs from cookies?
 
-**Đáp án:** Browser có thể **tự gửi** JWT cookie khi request được kích hoạt từ site ngoài; nó **không tự lấy** Bearer token trong memory/localStorage của SPA để chèn vào header. Nếu API chỉ nhận Bearer header và không có ambient auth fallback, điều kiện credential tự gửi của CSRF truyền thống thường không có.
+**Answer:** Browsers **automatically attach** JWT cookies when requests are triggered from external sites; they **do not automatically extract** Bearer tokens from SPA memory/`localStorage` into `Authorization` headers. When an API accepts solely Bearer headers with no ambient-auth fallback, the ambient-credential precondition of classic CSRF generally does not apply.
 
-**2.** Nếu API đặt `SessionCreationPolicy.STATELESS`, đã đủ để tắt CSRF cho toàn bộ ứng dụng chưa?
+**2.** Is setting `SessionCreationPolicy.STATELESS` enough to disable CSRF across the entire application?
 
-**Đáp án:** Chưa. Custom filter/gateway có thể vẫn nhận cookie, BFF/refresh/login có thể dùng ambient credential, và các route có thể rơi vào security chain khác. Phải chứng minh điều kiện theo endpoint.
+**Answer:** No. Custom filters or gateways may still read cookies, BFF/refresh/login endpoints may rely on ambient credentials, and routes may hit different security chains. You must verify the condition per endpoint group.
 
-**3.** `Authorization: Basic ...` có được xem là “client chủ động gửi token” giống mọi Bearer header không?
+**3.** Does `Authorization: Basic ...` count as a "client actively sending a token" like Bearer headers?
 
-**Đáp án:** Không. Browser có thể cache và tự gửi HTTP Basic credential trong những ngữ cảnh nhất định. Đánh giá CSRF dựa vào **ai đưa credential vào request**, không dựa vào tên header.
+**Answer:** No. Browsers can cache and automatically attach HTTP Basic credentials in certain contexts. CSRF analysis depends on **who attaches the credential to the request**, not merely the header name.
 
-**4.** Vì sao JWT có chữ ký hợp lệ nhưng sai `aud` vẫn phải bị Resource Server từ chối?
+**4.** Why must a Resource Server still reject a validly signed JWT with the wrong `aud`?
 
-**Đáp án:** Token có thể được phát cho **một resource khác**. Nếu API không kiểm tra audience, token không dành cho nó có thể bị dùng sai mục tiêu dù chữ ký do issuer tin cậy tạo.
+**Answer:** That token may have been minted for **a different resource**. Without audience validation, a valid token from a trusted issuer intended for another API could be misused against yours.
 
-**5.** SPA khác origin gửi `Authorization: Bearer ...` và `Content-Type: application/json`. OPTIONS có cần access token không?
+**5.** A cross-origin SPA sends `Authorization: Bearer ...` and `Content-Type: application/json`. Does `OPTIONS` need an access token?
 
-**Đáp án:** Không. Browser gửi **CORS preflight** trước actual POST, thường không có credential. CORS xử lý preflight, còn POST sau đó mới được Resource Server kiểm chứng Bearer/scope.
+**Answer:** No. The browser sends a cookieless/tokenless **CORS preflight** before the actual POST. CORS handles the preflight, and the Resource Server validates Bearer/scopes on the subsequent POST.
 
-**6.** CORS chỉ cho phép `spa.example.com` đọc API. Người có token đánh cắp có thể dùng cURL từ máy khác không?
+**6.** CORS allows only `spa.example.com` to read the API. Can someone with a stolen token still call it from another machine using `curl`?
 
-**Đáp án:** Có thể. CORS là chính sách browser; cURL không bị CORS của browser cản. Cần bảo vệ token khỏi lộ, scope/audience, expiry, authorization và các cơ chế sender-constrained nếu phù hợp.
+**Answer:** Yes. CORS is a browser-enforced policy; `curl` is unaffected by browser CORS. You still need token confidentiality, scope/audience checks, short lifetimes, authorization, and sender-constrained tokens where warranted.
 
-**7.** Vì sao `jwt()` helper trong MockMvc/WebTestClient không đủ để kiểm chứng cấu hình decoder?
+**7.** Why aren't `jwt()` helpers in `MockMvc`/`WebTestClient` enough to validate decoder configuration?
 
-**Đáp án:** Helper tạo authentication trực tiếp trong test, không gửi một Bearer token thật qua decoder để kiểm tra signature, issuer, audience, JWK, expiry. Cần test HTTP integration hoặc decoder riêng với token thật/issuer test.
+**Answer:** Those helpers inject authentication directly in tests without sending a real Bearer token through the decoder to verify signature, issuer, audience, JWK, or expiry. You need HTTP integration or decoder tests using real/test-issuer signed tokens.
 
-**8.** Một request không có Bearer header nhưng có cookie web hợp lệ vẫn POST thành công lên `/api/orders`. Điều này nói gì về quyết định miễn CSRF?
+**8.** A request lacking a `Bearer` header yet carrying a valid web cookie still succeeds on `POST /api/orders`. What does that reveal about the CSRF exemption?
 
-**Đáp án:** API **không thực sự bearer-only**, vì có credential browser tự gửi được chấp nhận. Cần loại bỏ cookie fallback hoặc thiết kế CSRF cho đường cookie, kiểm tra lại chain/matcher/gateway.
+**Answer:** The API **is not truly bearer-only** because it accepts ambient browser credentials. Either remove the cookie fallback or enforce CSRF on cookie paths after auditing chains, matchers, and gateways.
 
-**9.** Nếu SPA giữ access token trong memory thì XSS không thể chiếm quyền được nữa, đúng hay sai?
+**9.** True or false: keeping an access token in JavaScript memory makes XSS unable to hijack access.
 
-**Đáp án:** Sai. XSS cùng origin có thể sử dụng khả năng JS hợp lệ để gửi request dưới token đang có hoặc tiếp cận token tùy triển khai. Memory-only thay đổi vòng đời/lưu trữ, không tự chống XSS.
+**Answer:** False. Same-origin XSS can leverage legitimate JS functions to dispatch authenticated requests with the active token or access it depending on implementation. Memory storage alters persistence/lifetime rather than preventing XSS.
 
-**10.** Một SPA có Bearer access token, còn `POST /auth/refresh` dựa trên refresh token cookie HttpOnly. Có thể miễn CSRF cho refresh vì API nghiệp vụ bearer-only không?
+**10.** An SPA uses Bearer access tokens, while `POST /auth/refresh` relies on an `HttpOnly` refresh cookie. Can you exempt refresh from CSRF because business APIs are bearer-only?
 
-**Đáp án:** Không được suy ra như vậy. Refresh endpoint nhận **cookie tự gửi**, cần đánh giá CSRF/Origin/Fetch Metadata, token rotation/abuse và browser policy riêng.
+**Answer:** Never assume that. The refresh endpoint accepts an **ambient cookie**, requiring dedicated evaluation of CSRF/Origin/Fetch Metadata, token rotation/abuse, and browser cookie policy.
 
-**11.** Nếu client đưa token qua `?access_token=...`, vấn đề chính là gì?
+**11.** What is the primary risk when clients pass tokens via `?access_token=...`?
 
-**Đáp án:** Token có thể lộ qua URL history, proxy logs, analytics, caches hoặc liên kết được chia sẻ. Nên dùng header Authorization và không bật query resolver trừ khi có lý do/bảo vệ được đánh giá cụ thể.
+**Answer:** Tokens leak into URL history, proxy logs, analytics, caches, and shared links. Use the `Authorization` header and leave query parameter resolution disabled unless strictly justified and protected.
 
-**12.** API trả `403` với token hợp lệ; có phải do CSRF không?
+**12.** The API returns `403` even with a valid token; must that be CSRF?
 
-**Đáp án:** Không nhất thiết. Với Bearer-only chain đã miễn CSRF, `403` thường có thể là thiếu authority/scope hoặc object-level authorization. Cần xem security chain và exception class, không suy đoán từ status.
+**Answer:** Not necessarily. On a CSRF-exempt Bearer-only chain, `403` commonly means missing scopes/authorities or object-level authorization denial. Inspect the active security chain and exception class instead of guessing from status alone.
 
-**13.** Nên thêm CSP ở API JSON hay HTML SPA để giới hạn mã script của SPA?
+**13.** Where should CSP be attached to constrain SPA scripts—on API JSON responses or SPA HTML?
 
-**Đáp án:** Chính sách CSP chi phối **tài liệu mà browser tải và thực thi**; phải có trên HTML SPA ở origin frontend. API có các response headers riêng nhưng CSP trên JSON không tự bảo vệ HTML do CDN/Nginx cung cấp.
+**Answer:** CSP governs **the document the browser loads and executes**; it must appear on the SPA HTML from the frontend origin. APIs emit their own headers, yet CSP on JSON never protects HTML served by a CDN or Nginx.
 
-**14.** Có cần kiểm tra HTTP firewall và proxy khi một API dùng `securityMatcher("/api/**")` không?
+**14.** Should you test the HTTP firewall and proxy when an API uses `securityMatcher("/api/**")`?
 
-**Đáp án:** Có. Request URI normalization, proxy rewriting và matcher quyết định chain nào được chọn. Nếu path bị viết lại sai, security policy có thể không áp dụng đúng route; cần test URL công khai và upstream.
+**Answer:** Yes. URI normalization, proxy path rewrites, and matchers decide which security chain runs. Bad rewrites can route requests outside intended security policies; test both public and upstream URLs.
 
-**15.** Vì sao có thể chọn BFF thay vì SPA giữ access token?
+**15.** Why might a team choose a BFF instead of letting an SPA hold access tokens directly?
 
-**Đáp án:** BFF có thể giữ access/refresh tokens ở server và browser dùng cookie session cùng origin với BFF, giảm một số rủi ro token lộ trực tiếp cho JS. Nhưng browser→BFF **lại cần CSRF và session security**, cùng chống XSS/authorization.
+**Answer:** A BFF keeps access and refresh tokens server-side while the browser uses a same-origin session cookie with the BFF, reducing direct token exposure to JS. Note that browser→BFF **re-introduces CSRF and session security**, alongside XSS and authorization controls.
 
-## Kết luận
+## Conclusion
 
-**API có client chủ động gửi bearer token** là mô hình bảo vệ tài nguyên trong đó client (SPA, mobile, CLI hoặc backend service) **tự đặt access token** trong header `Authorization: Bearer ...`. Với một **Resource Server thật sự bearer-only**, website attacker thông thường không thể khiến browser tự gắn Bearer token bí mật chỉ bằng form/điều hướng; vì vậy CSRF truyền thống dựa trên ambient credential thường **không phải lớp bảo vệ cần thiết ở chính nhóm endpoint đó**. Đây là một kết luận **có điều kiện**, không phải quy tắc “JWT/REST/SPA thì tắt CSRF”.
+**APIs where clients actively send bearer tokens** protect resources by having clients (SPAs, mobile apps, CLIs, or backend services) **explicitly attach an access token** in `Authorization: Bearer ...`. For a **genuinely bearer-only Resource Server**, an attacker site normally cannot make a browser attach a secret Bearer token via ordinary HTML forms or navigations; hence, traditional ambient-credential CSRF is generally **not needed on those specific endpoints**. This is a **conditional engineering conclusion**, never a blanket rule to "disable CSRF for JWT/REST/SPA."
 
-Spring Security **Servlet** sử dụng `SecurityFilterChain`, `HttpSecurity` và `oauth2ResourceServer()`; **Reactive/WebFlux** dùng `SecurityWebFilterChain`, `ServerHttpSecurity` và reactive decoder. Với cả hai, phải xác minh issuer, signature/active status, audience, expiry, scopes và quyền theo tài nguyên, đồng thời tách chain web session/refresh cookie/BFF có cơ chế anti-CSRF riêng.
+Spring Security **Servlet** uses `SecurityFilterChain`, `HttpSecurity`, and `oauth2ResourceServer()`; **Reactive/WebFlux** uses `SecurityWebFilterChain`, `ServerHttpSecurity`, and reactive decoders. In both stacks, validate issuer, signature/active status, audience, expiry, scopes, and per-resource permissions while keeping web sessions, refresh cookies, and BFFs on separate CSRF-protected chains.
 
-Nếu SPA khác origin gọi API, **CORS** cho phép browser thực hiện/read cross-origin requests và preflight phải được xử lý trước authentication. Nhưng CORS **không chặn người có token bị đánh cắp**, còn CSP/HSTS/HTTP firewall/cookie/session security đảm nhận các rủi ro khác. Giữ Bearer token khỏi log và URL, dùng HTTPS, chống XSS và quản lý vòng đời token là những yêu cầu cơ bản.
+When a cross-origin SPA calls the API, **CORS** governs browser request/response visibility and must run preflights before authentication. Yet CORS **does not stop callers holding stolen tokens**, while CSP, HSTS, the HTTP firewall, and cookie/session security address complementary risks. Keep Bearer tokens out of logs and URLs, enforce HTTPS, harden against XSS, and manage token lifecycles tightly.
 
-**Bằng chứng quan trọng nhất của quyết định miễn CSRF** không phải `csrf.disable()` có trong code, mà là **test request cookie-only không thể xác thực trên API**, cùng test Bearer token đúng/sai, scope, audience, preflight, session-web CSRF và **không có side effect trên request bị từ chối**. Đó là cách tích hợp các lớp phòng vệ của `SPRING_SECURITY_HTTP_PROTECTION` một cách kiểm chứng được.
+**The decisive proof for a CSRF exemption** is never `csrf.disable()` in config—it is **verifying that cookie-only requests fail to authenticate on the API**, alongside testing valid/invalid Bearer tokens, scopes, audiences, preflights, web-session CSRF, and **zero side effects on rejected requests**. That is how the defense layers of `SPRING_SECURITY_HTTP_PROTECTION` integrate verifiably.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — OAuth2 Resource Server JWT (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): bearer JWT validation, issuer, authorities và decoder.
+- [Spring Security — OAuth2 Resource Server JWT (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): bearer JWT validation, issuers, authorities, and decoders.
 - [Spring Security — OAuth2 Resource Server Opaque Tokens (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): token introspection.
-- [Spring Security — OAuth2 Resource Server JWT (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html): Reactive JWT decoder và authentication.
+- [Spring Security — OAuth2 Resource Server JWT (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html): Reactive JWT decoders and authentication.
 - [Spring Security — OAuth2 Resource Server Opaque Tokens (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/opaque-token.html): Reactive opaque token introspection.
-- [Spring Security — CORS Integration (Servlet)](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): CORS filter order và allowlist.
-- [Spring Security — CORS Integration (Reactive)](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): CORS trên WebFlux.
-- [Spring Security — Servlet OAuth2 Resource Server Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()` và kiểm thử Resource Server.
-- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()` với WebTestClient.
-- [Spring Security — CSRF Protection (Servlet)](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): khi nào dùng CSRF, synchronizer token và cookie-based authentication.
-- [Spring Security — CSRF Protection (Reactive)](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` trên WebFlux.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): `Authorization: Bearer`, error response và bảo mật token.
-- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): PKCE trong OAuth.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): các lớp validation và tránh JWT confusion.
-- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): preflight, Origin và credentialed requests.
-- [MDN — Request.credentials](https://developer.mozilla.org/en-US/docs/Web/API/Request/credentials): `omit`, `same-origin` và `include`.
-- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF threat model và token patterns.
-- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): phòng vệ XSS bảo vệ token trong browser.
+- [Spring Security — CORS Integration (Servlet)](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): CORS filter order and allowlists.
+- [Spring Security — CORS Integration (Reactive)](https://docs.spring.io/spring-security/reference/reactive/integrations/cors.html): CORS in WebFlux.
+- [Spring Security — Servlet OAuth2 Resource Server Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): `jwt()` and Resource Server testing.
+- [Spring Security — Reactive OAuth2 Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): `mockJwt()` with `WebTestClient`.
+- [Spring Security — CSRF Protection (Servlet)](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): when to use CSRF, synchronizer tokens, and cookie authentication.
+- [Spring Security — CSRF Protection (Reactive)](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` in WebFlux.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): `Authorization: Bearer`, error responses, and token security.
+- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): PKCE in OAuth.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): validation layers and avoiding JWT confusion.
+- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): preflight, `Origin`, and credentialed requests.
+- [MDN — Request.credentials](https://developer.mozilla.org/en-US/docs/Web/API/Request/credentials): `omit`, `same-origin`, and `include`.
+- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF threat model and token patterns.
+- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): XSS defenses protecting browser-held tokens.

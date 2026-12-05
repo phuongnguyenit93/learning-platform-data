@@ -1,27 +1,27 @@
-# Kết hợp văn bản, Resource và tham số trong yêu cầu
+# Combining Text, Resources, and Parameters in a Request
 
-Trong ứng dụng Spring Boot tích hợp mô hình AI, nội dung gửi đến model thường gồm chỉ dẫn ổn định, câu hỏi thay đổi theo từng request và dữ liệu nghiệp vụ được tải từ hệ thống. Spring AI `ChatClient` cho phép ghép các phần này trong cùng một lời gọi bằng văn bản trực tiếp, `Resource` và tham số template. Nhờ vậy, nội dung dài có thể được quản lý trong file riêng, còn dữ liệu động được truyền từ service tại thời điểm chạy.
+In a Spring Boot application integrating AI models, content sent to the model typically consists of stable instructions, per-request questions, and business data loaded from the system. Spring AI's `ChatClient` lets you assemble these parts in a single call using direct text, `Resource`, and template parameters. This allows long content to be managed in separate files while dynamic data is passed from services at runtime.
 
-`ChatClient` xây dựng một `Prompt` từ các message system và user, sau đó gửi prompt đến `ChatModel`. API fluent hỗ trợ cả nội dung chuỗi và nội dung đọc từ `org.springframework.core.io.Resource`. Khi cần thay placeholder trong văn bản hoặc Resource, dùng consumer `PromptSystemSpec` hoặc `PromptUserSpec` cùng `.param(...)` hay `.params(...)`.
+`ChatClient` constructs a `Prompt` from system and user messages and sends it to `ChatModel`. The fluent API supports both string content and content read from `org.springframework.core.io.Resource`. When placeholders in text or a `Resource` need to be substituted, use the `PromptSystemSpec` or `PromptUserSpec` consumer along with `.param(...)` or `.params(...)`.
 
-## 1. Các thành phần của một yêu cầu ChatClient
+## 1. Components of a ChatClient Request
 
-Một request thường có các thành phần sau:
+A request typically contains the following components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| System text | Chỉ dẫn ổn định về vai trò, phạm vi và cách trả lời | “Bạn là trợ lý hỗ trợ đơn hàng, trả lời bằng tiếng Việt” |
-| User text | Câu hỏi hoặc nhiệm vụ cụ thể ở lượt hiện tại | “Kiểm tra điều kiện đổi sản phẩm của đơn hàng này” |
-| Resource | Nội dung mẫu được đóng gói hoặc cung cấp qua Spring Resource | `classpath:/prompts/order-user.st` |
-| Template parameters | Giá trị thay thế placeholder trong system/user template | `orderCode`, `question`, `policyContext` |
-| Message metadata | Metadata gắn với message để advisor hoặc thành phần xử lý phía sau sử dụng | `requestId`, `tenantId`, `source` |
-| Chat options | Tham số điều khiển model như model ID, temperature hoặc giới hạn output | `ChatOptions` hoặc options riêng của provider |
+| System text | Stable instructions about role, scope, and how to respond | "You are an order support assistant, reply in English" |
+| User text | The specific question or task for the current turn | "Check the exchange eligibility for this order" |
+| Resource | Template content packaged with or supplied via a Spring `Resource` | `classpath:/prompts/order-user.st` |
+| Template parameters | Values replacing placeholders in system/user templates | `orderCode`, `question`, `policyContext` |
+| Message metadata | Metadata attached to messages for downstream advisors or processors | `requestId`, `tenantId`, `source` |
+| Chat options | Model-controlling parameters such as model ID, temperature, or output limits | `ChatOptions` or provider-specific options |
 
-Các thành phần này có mục đích khác nhau. `.param(...)` thay thế biến trong nội dung mẫu; `.metadata(...)` gắn metadata vào message; `.options(...)` cấu hình lần gọi model. Không dùng metadata để truyền một biến mà template cần render.
+These components serve distinct purposes. `.param(...)` substitutes variables in template content; `.metadata(...)` attaches metadata to a message; `.options(...)` configures the model call. Do not use metadata to pass a variable that a template needs to render.
 
-## 2. Tạo ChatClient và gửi văn bản trực tiếp
+## 2. Creating ChatClient and Sending Direct Text
 
-Spring Boot auto-configuration cung cấp `ChatClient.Builder` khi ứng dụng đã thêm starter model phù hợp. Có thể inject builder và tạo `ChatClient` trong service:
+Spring Boot auto-configuration provides `ChatClient.Builder` once the application includes an appropriate model starter. You can inject the builder and build a `ChatClient` in a service:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -38,7 +38,7 @@ public class SimpleAssistant {
 
     public String ask(String question) {
         return chatClient.prompt()
-                .system("Bạn là trợ lý kỹ thuật Spring AI. Trả lời bằng tiếng Việt.")
+                .system("You are a Spring AI technical assistant. Reply in English.")
                 .user(question)
                 .call()
                 .content();
@@ -46,84 +46,84 @@ public class SimpleAssistant {
 }
 ```
 
-`prompt()` bắt đầu một request mới. `.system(String)` đặt nội dung system, `.user(String)` đặt nội dung user. `.call()` chọn cách gọi đồng bộ; `.content()` thực hiện lời gọi và trả về nội dung dạng `String`.
+`prompt()` starts a new request. `.system(String)` sets the system content, and `.user(String)` sets the user content. `.call()` selects synchronous invocation; `.content()` executes the call and returns the text as a `String`.
 
-Nếu đã có sẵn một câu hỏi hoàn chỉnh, có thể dùng `chatClient.prompt(question).call().content()` như một cách viết ngắn. Khi cần thay placeholder hoặc gắn metadata vào message, dùng dạng consumer để cấu hình chi tiết hơn.
+If you already have a complete question, you can use `chatClient.prompt(question).call().content()` as shorthand. When you need placeholder substitution or message metadata, use the consumer form for more detailed configuration.
 
-## 3. Truyền tham số cho template bằng param và params
+## 3. Passing Parameters to Templates with param and params
 
-Khi nội dung có placeholder, khai báo text trong consumer và truyền giá trị tương ứng:
+When content contains placeholders, declare the text inside the consumer and pass the corresponding values:
 
 ```java
 String answer = chatClient.prompt()
         .user(user -> user
                 .text("""
-                        Sản phẩm: {productName}
-                        Câu hỏi: {question}
-                        Hãy trả lời ngắn gọn bằng tiếng Việt.
+                        Product: {productName}
+                        Question: {question}
+                        Please answer concisely in English.
                         """)
-                .param("productName", "Bình giữ nhiệt 500 ml")
-                .param("question", "Sản phẩm có giữ nóng được bao lâu?"))
+                .param("productName", "500 ml Insulated Bottle")
+                .param("question", "How long does the product keep drinks hot?"))
         .call()
         .content();
 ```
 
-`.param(name, value)` thêm một biến. Nếu đã có nhiều biến trong một `Map<String, Object>`, dùng `.params(map)`:
+`.param(name, value)` adds a single variable. If you already have multiple variables in a `Map<String, Object>`, use `.params(map)`:
 
 ```java
 import java.util.Map;
 
 Map<String, Object> parameters = Map.of(
-        "productName", "Bình giữ nhiệt 500 ml",
-        "question", "Sản phẩm có giữ nóng được bao lâu?",
-        "language", "Tiếng Việt");
+        "productName", "500 ml Insulated Bottle",
+        "question", "How long does the product keep drinks hot?",
+        "language", "English");
 
 String answer = chatClient.prompt()
         .user(user -> user
                 .text("""
-                        Sản phẩm: {productName}
-                        Câu hỏi: {question}
-                        Ngôn ngữ trả lời: {language}
+                        Product: {productName}
+                        Question: {question}
+                        Response language: {language}
                         """)
                 .params(parameters))
         .call()
         .content();
 ```
 
-Có thể dùng tham số trong system template theo cách tương tự:
+You can use parameters in system templates the same way:
 
 ```java
 String answer = chatClient.prompt()
         .system(system -> system
-                .text("Bạn là trợ lý của {shopName}. Hãy trả lời bằng {language}.")
+                .text("You are an assistant for {shopName}. Please reply in {language}.")
                 .param("shopName", "My Business Shop")
-                .param("language", "Tiếng Việt"))
-        .user("Tôi muốn hỏi về đơn hàng của mình.")
+                .param("language", "English"))
+        .user("I would like to ask about my order.")
         .call()
         .content();
 ```
 
-Spring AI dùng template renderer để thay placeholder khi tạo prompt. Renderer mặc định nhận diện biến bằng cú pháp `{name}`. Tên placeholder phải khớp với key truyền vào `.param(...)` hoặc `.params(...)`.
+Spring AI uses a template renderer to replace placeholders when building the prompt. The default renderer recognizes variables using `{name}` syntax. Placeholder names must match the keys passed to `.param(...)` or `.params(...)`.
 
-### 3.1. Tham số là dữ liệu, không phải một cơ chế bảo mật
+### 3.1. Parameters Are Data, Not a Security Mechanism
 
-Thay placeholder giúp phân tách cấu trúc mẫu và dữ liệu, nhưng không tự xác thực dữ liệu, không kiểm tra quyền truy cập và không ngăn prompt injection. Nếu một biến chứa nội dung người dùng tải lên, model vẫn có thể đọc nội dung đó như một phần prompt.
+Placeholder substitution separates template structure from data, but it does not validate data, enforce access control, or prevent prompt injection on its own. If a variable contains user-uploaded content, the model can still interpret that content as part of the prompt.
 
-Trước khi đưa dữ liệu vào template, backend cần:
+Before inserting data into a template, the backend must:
 
-- Xác thực người dùng và quyền truy cập bản ghi hoặc tài liệu.
-- Chỉ chọn các trường cần thiết cho tác vụ.
-- Chuẩn hóa ngày tháng, tiền tệ, danh sách và object thành định dạng rõ ràng.
-- Phân định instruction đáng tin cậy với nội dung tham khảo không đáng tin cậy.
-- Không truyền API key, mật khẩu, access token hoặc bí mật hệ thống vào template.
+- Authenticate the user and verify authorization to access the record or document.
+- Select only the fields needed for the task.
+- Normalize dates, currencies, lists, and objects into clear formats.
+- Separate trusted instructions from untrusted reference content.
+- Never pass API keys, passwords, access tokens, or system secrets into templates.
 
-`Map.of(...)` của Java không chấp nhận key hoặc value là `null`. Nếu biến có thể vắng mặt, hãy xác định giá trị mặc định hoặc loại bỏ placeholder tùy chọn khỏi template trước khi render. Không biến dữ liệu thiếu thành chuỗi `"null"` mà không có chủ đích.
+Java's `Map.of(...)` does not allow `null` keys or values. If a variable might be absent, define a default value or remove the optional placeholder from the template before rendering. Do not turn missing data into the literal string `"null"` unintentionally.
 
-## 4. Đưa nội dung template vào Resource
+## 4. Putting Template Content in a Resource
 
-Khi system prompt hoặc user prompt dài, thay đổi thường xuyên hay cần review độc lập với mã Java, có thể lưu nội dung thành file trong `src/main/resources`.
+When a system prompt or user prompt is long, changes frequently, or needs to be reviewed independently from Java code, store the content as a file under `src/main/resources`.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 src/main/resources/
@@ -132,34 +132,34 @@ src/main/resources/
     order-user.st
 ```
 
-Nội dung `order-system.st`:
+Contents of `order-system.st`:
 
 ```text
-Bạn là trợ lý chăm sóc khách hàng của {shopName}.
-Trả lời bằng {language}, lịch sự và rõ ràng.
-Chỉ khẳng định thông tin có căn cứ trong chính sách được cung cấp.
-Nếu thiếu dữ liệu, hãy nói rõ điều cần xác minh.
+You are a customer care assistant for {shopName}.
+Reply in {language}, politely and clearly.
+Only state facts grounded in the provided policy.
+If data is missing, clearly explain what needs verification.
 ```
 
-Nội dung `order-user.st`:
+Contents of `order-user.st`:
 
 ```text
-Mã đơn hàng: {orderCode}
-Câu hỏi của khách hàng: {question}
+Order code: {orderCode}
+Customer question: {question}
 
-Chính sách đã được hệ thống truy xuất:
+Policy retrieved by the system:
 {policyContext}
 
-Hãy trả lời dựa trên nội dung chính sách ở trên.
+Please answer based on the policy content above.
 ```
 
-`Resource` là abstraction của Spring Framework cho nội dung có thể đến từ classpath, file hoặc nguồn tài nguyên khác. Với template được đóng gói cùng ứng dụng, `classpath:` thường là lựa chọn dễ triển khai và dễ version hóa.
+`Resource` is Spring Framework's abstraction for content originating from the classpath, filesystem, or other resource sources. For templates packaged with the application, `classpath:` is usually the easiest option to deploy and version.
 
-## 5. Kết hợp Resource và tham số trong cùng request
+## 5. Combining a Resource and Parameters in the Same Request
 
-Để render placeholder trong Resource, dùng consumer và gọi `.text(resource)` hoặc `.text(resource, charset)`, sau đó truyền biến bằng `.param(...)` hoặc `.params(...)`.
+To render placeholders in a `Resource`, use a consumer and call `.text(resource)` or `.text(resource, charset)`, then supply variables with `.param(...)` or `.params(...)`.
 
-Ví dụ inject Resource và tạo request:
+Example of injecting a `Resource` and building a request:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -196,7 +196,7 @@ public class OrderAssistant {
                         .text(systemTemplate, StandardCharsets.UTF_8)
                         .params(Map.of(
                                 "shopName", "My Business Shop",
-                                "language", "Tiếng Việt")))
+                                "language", "English")))
                 .user(user -> user
                         .text(userTemplate, StandardCharsets.UTF_8)
                         .params(Map.of(
@@ -209,15 +209,15 @@ public class OrderAssistant {
 }
 ```
 
-Trong ví dụ, cả system và user đều lấy nội dung từ Resource. Các giá trị `shopName`, `language`, `orderCode`, `question` và `policyContext` được thay thế khi request được tạo. Dùng overload có `StandardCharsets.UTF_8` để chỉ rõ encoding của file template, nhất là khi nội dung có tiếng Việt.
+In this example, both system and user load their content from a `Resource`. The values `shopName`, `language`, `orderCode`, `question`, and `policyContext` are substituted when the request is constructed. Use the overload taking `StandardCharsets.UTF_8` to explicitly specify template encoding, especially when the content includes non-ASCII characters.
 
-`verifiedPolicyContext` phải được backend truy xuất từ nguồn mà người dùng có quyền xem. Việc đặt dữ liệu vào một placeholder không làm cho dữ liệu trở nên đáng tin cậy; model vẫn có thể gặp chỉ dẫn độc hại trong tài liệu. Quyền truy cập đơn hàng và mọi hành động có hậu quả phải được xác minh ở backend.
+`verifiedPolicyContext` must be retrieved by the backend from sources the user is authorized to view. Placing data inside a placeholder does not make that data trustworthy; the model can still encounter malicious instructions inside documents. Order access permissions and any consequential actions must be verified on the backend.
 
-### 5.1. Dùng Resource không có placeholder
+### 5.1. Using a Resource Without Placeholders
 
-Nếu file chỉ chứa văn bản cố định, có thể truyền Resource trực tiếp:
+If the file contains only static text, you can pass the `Resource` directly:
 
-Giả sử `systemResource` và `userResource` đã được inject hoặc nạp từ nguồn Resource hợp lệ:
+Assuming `systemResource` and `userResource` have been injected or loaded from valid `Resource` sources:
 
 ```java
 String answer = chatClient.prompt()
@@ -227,13 +227,13 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Các overload `system(Resource)` và `user(Resource)` phù hợp với nội dung đã hoàn chỉnh. Khi file có placeholder cần thay thế, dùng dạng consumer `.system(spec -> spec.text(resource).param(...))` hoặc `.user(spec -> spec.text(resource).params(...))` để cung cấp dữ liệu cho renderer.
+The `system(Resource)` and `user(Resource)` overloads fit complete static content. When the file contains placeholders to replace, use the consumer form `.system(spec -> spec.text(resource).param(...))` or `.user(spec -> spec.text(resource).params(...))` to supply data to the renderer.
 
-## 6. Kết hợp văn bản trực tiếp với Resource
+## 6. Mixing Direct Text with a Resource
 
-Một prompt có thể dùng system text trực tiếp và user template từ Resource, hoặc ngược lại. Mỗi thành phần giữ vai trò riêng trong prompt:
+A prompt can use direct system text and a user template from a `Resource`, or vice versa. Each part retains its own role in the prompt:
 
-Đoạn mã sau giả định `chatClient`, `questionTemplate`, `productName`, `version` và `question` đã được cung cấp trong service:
+The following snippet assumes `chatClient`, `questionTemplate`, `productName`, `version`, and `question` are provided in the service:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -241,9 +241,9 @@ import java.util.Map;
 
 String answer = chatClient.prompt()
         .system("""
-                Bạn là trợ lý kỹ thuật.
-                Không tiết lộ thông tin nội bộ hoặc bí mật cấu hình.
-                Nếu câu hỏi không đủ rõ, hãy hỏi lại.
+                You are a technical assistant.
+                Do not disclose internal information or configuration secrets.
+                If the question is unclear, ask for clarification.
                 """)
         .user(user -> user
                 .text(questionTemplate, StandardCharsets.UTF_8)
@@ -255,15 +255,15 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Ở đây, system instruction là chuỗi Java ngắn, còn nội dung user được lưu trong Resource và nhận các giá trị động. Có thể đảo cách tổ chức nếu system prompt dài và user input chỉ là một chuỗi đã được chuẩn bị.
+Here, the system instruction is a short Java string while the user content lives in a `Resource` and receives dynamic values. You can reverse this organization if the system prompt is long and user input is just a prepared string.
 
-Không nên hiểu việc gọi `.system(...)` rồi `.user(...)` là nối hai chuỗi thành một message duy nhất. Chúng tạo các message theo vai trò khác nhau trong `Prompt`. Nếu cần một user message có cả phần cố định và dữ liệu động, hãy đặt tất cả nội dung cần thiết trong một template user hoặc chuẩn bị một chuỗi hoàn chỉnh trước khi gọi.
+Do not think of calling `.system(...)` followed by `.user(...)` as concatenating two strings into a single message. They create separate messages with distinct roles in the `Prompt`. If you need a single user message containing both fixed text and dynamic data, put all necessary content into one user template or assemble a complete string before calling.
 
-## 7. Đặt system hoặc user template mặc định trên Builder
+## 7. Setting Default System or User Templates on the Builder
 
-Nếu nhiều request dùng chung một system instruction, có thể đặt nó làm mặc định khi tạo `ChatClient`. Builder hỗ trợ `defaultSystem(...)` và `defaultUser(...)` với String, Resource hoặc consumer spec.
+If multiple requests share the same system instruction, you can configure it as a default when creating `ChatClient`. The builder supports `defaultSystem(...)` and `defaultUser(...)` with a `String`, `Resource`, or consumer spec.
 
-Ví dụ cấu hình system Resource làm mặc định:
+Example configuring a system `Resource` as the default:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -289,38 +289,38 @@ public class AssistantClientConfiguration {
 }
 ```
 
-Nếu template mặc định còn biến thay đổi theo request, có thể truyền thêm tham số ở thời điểm gọi:
+If the default template still has a per-request variable, you can supply additional parameters at call time:
 
 ```java
 String answer = assistantChatClient.prompt()
-        .system(system -> system.param("language", "Tiếng Việt"))
+        .system(system -> system.param("language", "English"))
         .user(question)
         .call()
         .content();
 ```
 
-Trong ví dụ, system template mặc định chứa `{shopName}` và `{language}`. Builder đặt giá trị mặc định cho `shopName`; request bổ sung `language` mà không cần lặp lại toàn bộ system text.
+In this example, the default system template contains `{shopName}` and `{language}`. The builder sets the default value for `shopName`; the request supplies `language` without repeating the entire system text.
 
-Khi runtime cung cấp nội dung system hoặc user mới, nội dung đó thay thế nội dung mặc định tương ứng. Các tham số và metadata được cung cấp ở runtime được kết hợp với tham số và metadata mặc định theo quy tắc của `ChatClient`. Hãy xác định rõ giá trị nào là mặc định và giá trị nào phải thay đổi theo từng request để tránh vô tình ghi đè chỉ dẫn chung.
+When runtime provides new system or user text, that text replaces the corresponding default text. Parameters and metadata provided at runtime are merged with default parameters and metadata according to `ChatClient`'s rules. Clearly define which values are defaults and which must vary per request so you do not accidentally overwrite shared instructions.
 
-## 8. Phân biệt param, metadata và options
+## 8. Distinguishing param, metadata, and options
 
-Ba nhóm API có mục đích khác nhau:
+These API groups serve different purposes:
 
-| API | Tác dụng | Có thay placeholder không? |
+| API | Effect | Replaces Placeholders? |
 |---|---|---|
-| `.param("name", value)` | Cung cấp một giá trị cho biến template của message | Có |
-| `.params(map)` | Cung cấp nhiều giá trị template cùng lúc | Có |
-| `.metadata("key", value)` | Gắn metadata vào message để thành phần xử lý phía sau sử dụng | Không |
-| `.options(builder)` | Cấu hình model và cách sinh nội dung cho request | Không |
-| `.toolContext(map)` | Truyền context cho quá trình thực thi tool | Không |
+| `.param("name", value)` | Supplies one value for a message template variable | Yes |
+| `.params(map)` | Supplies multiple template values at once | Yes |
+| `.metadata("key", value)` | Attaches metadata to a message for downstream processors | No |
+| `.options(builder)` | Configures the model and generation behavior for the request | No |
+| `.toolContext(map)` | Passes context for tool execution | No |
 
-Ví dụ gắn metadata cùng tham số:
+Example attaching metadata alongside parameters:
 
 ```java
 String answer = chatClient.prompt()
         .user(user -> user
-                .text("Câu hỏi về đơn hàng {orderCode}: {question}")
+                .text("Question about order {orderCode}: {question}")
                 .param("orderCode", orderCode)
                 .param("question", question)
                 .metadata("requestId", requestId)
@@ -329,37 +329,37 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`orderCode` và `question` được đưa vào nội dung message. `requestId` và `source` là metadata gắn với message, không được chèn vào chuỗi template. Metadata hữu ích cho advisor, tracing hoặc xử lý phía ứng dụng; không nên mặc định rằng mọi provider sẽ gửi metadata này đến model hoặc lưu chúng theo cùng một cách.
+`orderCode` and `question` are inserted into the message content. `requestId` and `source` are metadata attached to the message, not interpolated into the template string. Metadata is useful for advisors, tracing, or application-side processing; do not assume every provider sends this metadata to the model or stores it the same way.
 
-## 9. Khi nào dùng String, Resource hay Prompt có sẵn?
+## 9. When to Use String, Resource, or Pre-Built Prompt?
 
-| Cách cung cấp | Nên dùng khi | Điểm cần chú ý |
+| Supply Mechanism | Use When | Things to Watch For |
 |---|---|---|
-| `.user(String)` hoặc `.system(String)` | Nội dung ngắn, đã hoàn chỉnh và chỉ dùng tại một điểm | Không thuận tiện khi có nhiều placeholder hoặc cần quản lý version riêng |
-| Consumer `.text(String).param(...)` | Mẫu ngắn nhưng có dữ liệu động | Tên biến phải nhất quán; kiểm tra dữ liệu trước khi render |
-| `.user(Resource)` hoặc `.system(Resource)` | Nội dung cố định được lưu trong file | File phải có mặt trong runtime classpath hoặc nguồn Resource hợp lệ |
-| Consumer `.text(Resource).params(...)` | Template dài, cần version hóa và có nhiều biến | Chỉ rõ charset; kiểm tra đủ placeholder và biến |
-| `.prompt(Prompt)` | Ứng dụng đã xây dựng prompt và message ở tầng khác | Cần tự quản lý thứ tự message, role và ChatOptions |
+| `.user(String)` or `.system(String)` | Content is short, complete, and used in one place | Inconvenient when many placeholders exist or independent versioning is needed |
+| Consumer `.text(String).param(...)` | Short template with dynamic data | Variable names must stay consistent; validate data before rendering |
+| `.user(Resource)` or `.system(Resource)` | Fixed content stored in a file | File must exist on the runtime classpath or valid `Resource` source |
+| Consumer `.text(Resource).params(...)` | Long template needing versioning and multiple variables | Specify charset explicitly; verify all placeholders and variables |
+| `.prompt(Prompt)` | Application already builds prompts and messages in another layer | Must manage message order, roles, and `ChatOptions` manually |
 
-Không cần đưa mọi câu chữ vào Resource. Nội dung ngắn, chỉ dùng một lần có thể giữ trong mã Java. Các chỉ dẫn dài, dùng chung hoặc cần được nhóm nghiệp vụ review độc lập thường phù hợp với Resource.
+Not every sentence needs to be moved into a `Resource`. Short, single-use text can stay in Java code. Long instructions, shared templates, or prompts reviewed independently by domain teams usually belong in a `Resource`.
 
-## 10. Xử lý dấu ngoặc trong JSON và nội dung đặc biệt
+## 10. Handling Braces in JSON and Special Content
 
-Renderer mặc định dùng `{variable}` để nhận diện placeholder. Nếu template có JSON literal, dấu ngoặc nhọn của JSON có thể xung đột với cú pháp biến.
+The default renderer uses `{variable}` to identify placeholders. If a template contains a JSON literal, the JSON curly braces can conflict with variable syntax.
 
-Ví dụ template:
+Example template:
 
 ```text
-Trả về JSON theo cấu trúc:
+Return JSON matching this structure:
 {
   "status": "...",
   "reason": "..."
 }
 
-Yêu cầu cần xử lý: {question}
+Request to process: {question}
 ```
 
-Có thể đổi delimiter cho request bằng `StTemplateRenderer`:
+You can change the delimiters for the request using `StTemplateRenderer`:
 
 ```java
 import org.springframework.ai.template.st.StTemplateRenderer;
@@ -367,12 +367,12 @@ import org.springframework.ai.template.st.StTemplateRenderer;
 String answer = chatClient.prompt()
         .user(user -> user
                 .text("""
-                        Trả về JSON có cấu trúc:
+                        Return JSON with the structure:
                         {
                           "status": "...",
                           "reason": "..."
                         }
-                        Yêu cầu: <question>
+                        Request: <question>
                         """)
                 .param("question", question))
         .templateRenderer(StTemplateRenderer.builder()
@@ -383,22 +383,22 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Renderer cấu hình trực tiếp trên request áp dụng cho nội dung system/user được định nghĩa trong fluent chain của `ChatClient`. Nó không tự thay đổi renderer riêng bên trong advisor như `QuestionAnswerAdvisor`; nếu advisor có template riêng, hãy cấu hình ở chính advisor đó.
+A renderer configured directly on the request applies to system/user content defined in `ChatClient`'s fluent chain. It does not automatically change the internal renderer inside an advisor such as `QuestionAnswerAdvisor`; if an advisor has its own template, configure the renderer on that advisor directly.
 
-## 11. Lưu ý với Resource và nội dung đa phương thức
+## 11. Notes on Resource and Multimodal Content
 
-`text(Resource)` đọc nội dung Resource như văn bản của message. Nếu muốn gửi ảnh hoặc media, API dùng `.media(MimeType, Resource)` với loại MIME phù hợp và model/provider phải hỗ trợ modality đó. Hai mục đích này khác nhau:
+`text(Resource)` reads a `Resource` as text for a message. If you want to send images or other media, the API uses `.media(MimeType, Resource)` with an appropriate MIME type, and the model/provider must support that modality. These two purposes are distinct:
 
-- `text(Resource)`: đọc file văn bản/template để tạo nội dung message.
-- `media(mimeType, resource)`: thêm dữ liệu media vào user message.
+- `text(Resource)`: reads a text/template file to create message text.
+- `media(mimeType, resource)`: attaches media data to a user message.
 
-Không truyền ảnh qua `text(Resource)` và kỳ vọng model tự hiểu nội dung nhị phân. Với media, cần kiểm tra giới hạn kích thước, định dạng được hỗ trợ, cách provider tính usage và quyền truy cập file trước khi gửi.
+Do not pass an image via `text(Resource)` expecting the model to interpret binary bytes. For media, verify size limits, supported formats, how the provider bills usage, and file access permissions before sending.
 
-## 12. Kiểm thử việc ghép văn bản, Resource và tham số
+## 12. Testing Combining Text, Resources, and Parameters
 
-Nên kiểm tra prompt template độc lập trước khi gọi provider thật. Có thể tạo test cho file Resource, kiểm tra placeholder và xác nhận request được dựng với đúng message role.
+Prompt templates should be tested independently before calling a real provider. You can write tests for `Resource` files, verify placeholders, and confirm that the request is built with the right message roles.
 
-Ví dụ kiểm tra Resource tồn tại và có thể đọc:
+Example verifying that a `Resource` exists and renders properly:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -418,59 +418,59 @@ class OrderPromptResourceTest {
 
         String rendered = template.render(Map.of(
                 "orderCode", "ORD-1001",
-                "question", "Điều kiện đổi hàng là gì?",
-                "policyContext", "Sản phẩm phải còn nguyên tem."));
+                "question", "What are the exchange conditions?",
+                "policyContext", "The product must still have its original tags intact."));
 
         assertThat(rendered)
                 .contains("ORD-1001")
-                .contains("Điều kiện đổi hàng là gì?")
-                .contains("Sản phẩm phải còn nguyên tem.");
+                .contains("What are the exchange conditions?")
+                .contains("The product must still have its original tags intact.");
     }
 }
 ```
 
-Ví dụ trên kiểm tra Resource và renderer ở mức template. Với kiểm thử tích hợp `ChatClient`, dùng mock `ChatModel` hoặc test double để xác nhận nội dung `Prompt` được gửi, tránh gọi provider thật trong unit test.
+This example tests the `Resource` and renderer at the template level. For `ChatClient` integration tests, use a mock `ChatModel` or test double to verify the `Prompt` content sent, avoiding real provider calls in unit tests.
 
-Các trường hợp nên có trong bộ test:
+Your test suite should cover:
 
-- Resource có mặt trong classpath của artifact sau khi đóng gói.
-- File tiếng Việt được đọc đúng encoding UTF-8.
-- Tất cả placeholder bắt buộc có giá trị.
-- Giá trị rỗng, null, chuỗi dài và ký tự đặc biệt được xử lý theo quy ước.
-- System và user message được đặt đúng vai trò.
-- Runtime parameters có giá trị dự kiến và không làm lộ dữ liệu của tenant khác.
-- JSON literal không xung đột với placeholder khi dùng delimiter tùy chỉnh.
-- Thay đổi file Resource được kiểm thử lại trước khi phát hành.
+- The `Resource` is present on the packaged artifact's classpath.
+- UTF-8 localized files are read with the correct UTF-8 encoding.
+- All required placeholders have values.
+- Empty strings, `null`, long strings, and special characters are handled per convention.
+- System and user messages are assigned the right roles.
+- Runtime parameters hold expected values and do not leak another tenant's data.
+- JSON literals do not collide with placeholders when custom delimiters are used.
+- Changes to `Resource` files are retested before release.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tìm thấy Resource | Sai classpath path hoặc file không được đóng gói | Kiểm tra `src/main/resources`, tên file và nội dung JAR |
-| Tiếng Việt bị lỗi dấu | Đọc Resource bằng charset không phù hợp | Dùng overload `text(resource, StandardCharsets.UTF_8)` |
-| Placeholder không được thay thế | Dùng `.user(Resource)` trực tiếp nhưng cần truyền biến, hoặc thiếu `.param/.params` | Dùng consumer `.user(spec -> spec.text(resource).params(...))` |
-| Thiếu biến template | Tên placeholder không khớp key trong map | Soát lại tên biến, kiểm tra map trước khi gọi |
-| JSON bị coi là template | Dấu `{}` trong JSON trùng delimiter mặc định | Chọn delimiter khác bằng `StTemplateRenderer` |
-| Nội dung system mặc định biến mất | Request đặt system text mới và thay thế default text | Chỉ truyền tham số nếu muốn giữ default; nếu cần thay, ghép lại chỉ dẫn có chủ đích |
-| Biến null gây lỗi | `Map.of` không cho phép null hoặc template không xử lý trường thiếu | Xác định default/optional value trước khi render |
-| Prompt chứa dữ liệu người dùng trái phép | Backend đưa Resource/context vào mà không kiểm tra quyền | Xác thực quyền và lọc dữ liệu trước khi dựng request |
-| Prompt dài bất thường | Resource hoặc context chứa nội dung trùng lặp/quá dài | Rút gọn template, giới hạn context và theo dõi token usage |
+| `Resource` not found | Wrong classpath path or file was not packaged | Check `src/main/resources`, filenames, and JAR contents |
+| Corrupted diacritics / encoding issues | `Resource` read using the wrong charset | Use the `text(resource, StandardCharsets.UTF_8)` overload |
+| Placeholders are not substituted | Used `.user(Resource)` directly when variables are needed, or missing `.param/.params` | Use the consumer `.user(spec -> spec.text(resource).params(...))` |
+| Missing template variable | Placeholder name does not match a key in the map | Check variable names and validate the map before calling |
+| JSON treated as template syntax | `{}` braces in JSON collide with the default delimiters | Choose different delimiters using `StTemplateRenderer` |
+| Default system content disappears | Request provides new system text and replaces the default text | Pass only parameters if keeping defaults; if replacing, explicitly re-include shared instructions |
+| `null` variable causes an error | `Map.of` disallows `null` or template fails on missing fields | Determine default/optional values before rendering |
+| Prompt contains unauthorized user data | Backend inserted `Resource`/context without checking permissions | Authenticate permissions and filter data before building the request |
+| Unusually long prompt | `Resource` or context contains duplicate/excessive content | Trim templates, bound context, and monitor token usage |
 
-## 14. Checklist trước khi đưa ChatClient vào sử dụng
+## 14. Pre-Production Checklist for ChatClient
 
-- [ ] Đã xác định phần nào là system text, user text và dữ liệu động.
-- [ ] Đã chọn String hay Resource theo độ dài và cách quản lý template.
-- [ ] Đã dùng `.param(...)` hoặc `.params(...)` cho mọi placeholder cần thay.
-- [ ] Đã dùng UTF-8 rõ ràng cho Resource có nội dung tiếng Việt.
-- [ ] Đã phân biệt template parameters, message metadata và ChatOptions.
-- [ ] Đã hiểu cách request-specific system/user tương tác với default trên Builder.
-- [ ] Đã xử lý xung đột dấu ngoặc JSON bằng delimiter phù hợp.
-- [ ] Đã xác thực quyền truy cập trước khi đưa dữ liệu nghiệp vụ vào prompt.
-- [ ] Đã không đưa secret vào Resource, template parameters hoặc log.
-- [ ] Đã kiểm thử Resource trong classpath đóng gói và kiểm tra prompt bằng model giả.
-- [ ] Đã đánh giá lại chất lượng khi thay đổi nội dung template.
+- [ ] Identified which parts are system text, user text, and dynamic data.
+- [ ] Selected `String` or `Resource` based on length and template management needs.
+- [ ] Used `.param(...)` or `.params(...)` for all placeholders requiring substitution.
+- [ ] Explicitly specified UTF-8 for `Resource` files containing localized or non-ASCII text.
+- [ ] Distinguished template parameters, message metadata, and `ChatOptions`.
+- [ ] Understood how request-specific system/user content interacts with Builder defaults.
+- [ ] Resolved JSON brace conflicts using appropriate delimiters.
+- [ ] Verified access permissions before placing business data into prompts.
+- [ ] Kept secrets out of `Resource` files, template parameters, and logs.
+- [ ] Tested `Resource` loading in the packaged classpath and verified prompts with a mock model.
+- [ ] Re-evaluated output quality whenever template content changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference – ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI Javadoc – ChatClient.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClient.Builder.html)
@@ -478,6 +478,6 @@ Các trường hợp nên có trong bộ test:
 - [Spring AI Javadoc – ChatClient.PromptUserSpec](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClient.PromptUserSpec.html)
 - [Spring AI Javadoc – ChatClient.PromptSystemSpec](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/ChatClient.PromptSystemSpec.html)
 
-## Kết luận
+## Conclusion
 
-`ChatClient` cho phép kết hợp system text, user text, nội dung từ `Resource` và tham số template trong cùng một request. Dùng String cho nội dung ngắn đã hoàn chỉnh; dùng Resource cho template dài hoặc cần quản lý độc lập; dùng `.param(...)` và `.params(...)` để đưa dữ liệu động vào đúng placeholder. Khi triển khai, cần phân biệt parameters với metadata/options, hiểu cách request override default, đọc Resource bằng encoding phù hợp và xác thực dữ liệu trước khi gửi đến model.
+`ChatClient` allows combining system text, user text, content from a `Resource`, and template parameters in a single request. Use `String` for short, self-contained text; use `Resource` for long or independently managed templates; and use `.param(...)` and `.params(...)` to bind dynamic data into the right placeholders. During implementation, distinguish parameters from metadata and options, understand how requests override defaults, read `Resource` files with explicit encoding, and validate data before sending it to the model.

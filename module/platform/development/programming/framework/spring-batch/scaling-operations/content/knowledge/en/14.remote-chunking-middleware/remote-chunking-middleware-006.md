@@ -1,48 +1,48 @@
-# Serializer payload của chunk trong Spring Batch Remote Chunking
+# Chunk Payload Serialization in Spring Batch Remote Chunking
 
-Trong remote chunking, manager của Spring Batch đọc dữ liệu và tạo các chunk, sau đó chuyển từng chunk qua message broker cho worker ở JVM hoặc máy khác xử lý. **Payload phải được serialize (mã hóa thành bytes) ở phía gửi và deserialize (khôi phục dữ liệu) ở phía nhận**. Nếu hai phía không thống nhất cấu trúc, kiểu dữ liệu, phiên bản và message headers, worker có thể không đọc được chunk, manager không nhận diện được reply hoặc job mắc kẹt khi retry/restart.
+In remote chunking, the Spring Batch manager reads data and builds chunks, then sends each chunk over a message broker to workers in other JVMs or machines for processing. **Payloads must be serialized (encoded into bytes) on the sending side and deserialized (reconstructed) on the receiving side.** If both sides do not agree on structure, data types, versions, and message headers, workers may fail to read chunks, the manager may fail to recognize replies, or jobs may get stuck during retries/restarts.
 
-Bài thuộc chương **Middleware remote chunking** của module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu học là hiểu chính xác những gì cần truyền trên đường request/reply, phân biệt Java serialization với JSON/Avro/Protobuf, cấu hình converter an toàn, kiểm soát kích thước chunk, hỗ trợ nâng phiên bản, đo bottleneck và xử lý message trùng/lỗi trong kiến trúc phân tán. Các API minh họa dựa trên **Spring Batch Integration 5.2.x** và Spring AMQP 3.x; khi dùng phiên bản khác, phải kiểm tra lại tương thích.
+This lesson belongs to the **Remote Chunking Middleware** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. Its goal is to understand exactly what must travel over the request/reply path, distinguish Java serialization from JSON/Avro/Protobuf, configure safe converters, control chunk sizes, support version upgrades, measure bottlenecks, and handle duplicate/failed messages in a distributed architecture. Illustrated APIs are based on **Spring Batch Integration 5.2.x** and Spring AMQP 3.x; verify compatibility when using other versions.
 
-## 1. Serializer đứng ở đâu trong remote chunking?
+## 1. Where Does Serialization Sit in Remote Chunking?
 
-Luồng xử lý tóm tắt:
+Summary flow:
 
 ```mermaid
 flowchart LR
-    R["Manager ItemReader"] --> C["Tạo ChunkRequest<Invoice>"]
+    R["Manager ItemReader"] --> C["Create ChunkRequest<Invoice>"]
     C --> S["Serialize / message converter"]
     S --> Q[("Broker request queue")]
-    Q --> D["Deserialize / kiểm tra schema"]
+    Q --> D["Deserialize / validate schema"]
     D --> W["Worker ItemProcessor + ItemWriter"]
-    W --> X["Tạo ChunkResponse"]
+    W --> X["Create ChunkResponse"]
     X --> S2["Serialize reply"]
     S2 --> Q2[("Broker reply queue")]
     Q2 --> D2["Deserialize reply"]
-    D2 --> A["Manager đối chiếu chunk và cập nhật step"]
+    D2 --> A["Manager correlates chunk and updates step"]
 ```
 
-Cần phân biệt hai thứ:
+Distinguish two things:
 
-1. **Spring Messaging `Message<?>`**: chứa `payload` và `headers` trong ứng dụng; `MessageChannel` chuyển message giữa các endpoint Spring Integration.
-2. **Broker message**: có body dạng `byte[]` cùng metadata thuộc giao thức broker (content type, message ID, correlation ID, delivery mode, headers, ...). Adapter/gateway và `MessageConverter` biến payload ứng dụng thành body broker và ngược lại.
+1. **Spring Messaging `Message<?>`**: carries `payload` and `headers` inside the application; `MessageChannel` passes messages between Spring Integration endpoints.
+2. **Broker message**: has a `byte[]` body plus broker-protocol metadata (content type, message ID, correlation ID, delivery mode, headers, etc.). Adapters/gateways and `MessageConverter` convert application payloads to broker bodies and back.
 
-Không phải cứ đổi `MessageChannel` từ `DirectChannel` sang `QueueChannel` là có serialization xuyên máy. Hai channel đó có thể chỉ hoạt động trong cùng JVM. **Ranh giới serialize thường nằm tại adapter/gateway giao tiếp với broker**, hoặc tại transformer được cấu hình rõ trước/sau adapter.
+Switching a `MessageChannel` from `DirectChannel` to `QueueChannel` does not introduce cross-machine serialization. Both channels can operate purely inside the same JVM. **The serialization boundary normally sits at the adapter/gateway communicating with the broker**, or at a transformer explicitly configured before/after the adapter.
 
-## 2. ChunkRequest/ChunkResponse thực sự chứa gì?
+## 2. What Do ChunkRequest/ChunkResponse Actually Contain?
 
-Spring Batch Integration cung cấp các loại message có ngữ nghĩa sẵn:
+Spring Batch Integration provides message types with built-in semantics:
 
-| Kiểu | Trường quan trọng ở bản 5.2.x | Vai trò |
+| Type | Key fields in 5.2.x | Role |
 | --- | --- | --- |
-| `ChunkRequest<T>` | `sequence`, `items: Chunk<? extends T>`, `jobId`, `stepContribution` | Gửi phần dữ liệu manager muốn worker xử lý |
-| `ChunkResponse` | `sequence`, `jobId`, `stepContribution`, `status`/`successful`, `message`, `redelivered` | Báo kết quả xử lý một chunk về manager |
-| `StepContribution` | Các counter và thông tin đóng góp của chunk cho step | Hợp nhất kết quả xử lý với metadata của manager |
-| `MessageHeaders` | Correlation, content type, type ID, trace ID... khi dùng | Định tuyến, giải mã và quan sát message |
+| `ChunkRequest<T>` | `sequence`, `items: Chunk<? extends T>`, `jobId`, `stepContribution` | Sends the slice of data the manager wants a worker to process |
+| `ChunkResponse` | `sequence`, `jobId`, `stepContribution`, `status`/`successful`, `message`, `redelivered` | Reports chunk processing outcome back to the manager |
+| `StepContribution` | Counters and step contribution metadata for the chunk | Merges processing results with manager metadata |
+| `MessageHeaders` | Correlation, content type, type ID, trace ID, etc., when used | Message routing, decoding, and observability |
 
-`ChunkRequest` và `ChunkResponse` trong Spring Batch 5.2 triển khai `java.io.Serializable`; `Chunk` và `StepContribution` cũng thuộc đồ thị đối tượng có khả năng Java-serialize. Nhưng **khả năng implements Serializable không phải một cam kết rằng định dạng byte của Java serialization ổn định qua mọi phiên bản thư viện hoặc an toàn khi nhận từ bên ngoài**.
+`ChunkRequest` and `ChunkResponse` in Spring Batch 5.2 implement `java.io.Serializable`; `Chunk` and `StepContribution` also belong to a Java-serializable object graph. However, **implementing `Serializable` is not a guarantee that Java serialization's byte layout is stable across library versions or safe to accept from external inputs**.
 
-Minh họa logic một request và reply (không phải body mặc định của RabbitMQ/JMS):
+Conceptual illustration of a request and reply (not the default RabbitMQ/JMS wire body):
 
 ```json
 {
@@ -54,7 +54,7 @@ Minh họa logic một request và reply (không phải body mặc định của
     {"invoiceId": 101, "amount": "125000.50"},
     {"invoiceId": 102, "amount": "42000.00"}
   ],
-  "stepContribution": "<du lieu framework duoc ma hoa theo contract>"
+  "stepContribution": "<framework metadata encoded per contract>"
 }
 ```
 
@@ -65,29 +65,29 @@ Minh họa logic một request và reply (không phải body mặc định của
   "jobId": 7821,
   "sequence": 17,
   "successful": true,
-  "stepContribution": "<ket qua chunk cua framework>"
+  "stepContribution": "<framework chunk result>"
 }
 ```
 
-**Lưu ý:** `jobId` và `sequence` không phải thông tin trang trí. Manager cần ghép reply với request để thống kê và biết các chunk nào đã phản hồi. Không được chỉ gửi danh sách item mà bỏ thông tin của giao thức. Tên trường `jobId` ở đây là trường trong `ChunkRequest` bản 5.2, không nên tự suy ra nó luôn tương đương mọi `runId` nghiệp vụ do ứng dụng tạo.
+**Note:** `jobId` and `sequence` are not decorative fields. The manager needs them to match replies to requests, maintain statistics, and know which chunks have responded. Never send only the item list while dropping protocol metadata. The field `jobId` shown here comes from `ChunkRequest` in 5.2; do not assume it always equals every application-defined business `runId`.
 
-## 3. Chọn chiến lược serializer nào?
+## 3. Which Serialization Strategy Should You Choose?
 
-| Cách mã hóa | Ưu điểm | Nhược điểm/rủi ro | Phù hợp |
+| Encoding | Pros | Cons / risks | Best suited for |
 | --- | --- | --- | --- |
-| **Java native serialization** | Có thể serialize trực tiếp đồ thị `ChunkRequest`/`ChunkResponse` khi các thành phần đều hỗ trợ | Coupling theo Java class/version, bytes lớn, rủi ro deserialization, khó debug/interop | Môi trường Java đồng nhất và **được kiểm soát chặt**, demo hoặc hệ thống đã thẩm định |
-| **JSON + DTO versioned** | Dễ quan sát, liên ngôn ngữ, có thể ổn định hợp đồng API | Phải định nghĩa DTO, convert `ChunkRequest/Response` hai chiều, quản lý kiểu/cấu trúc | Dịch vụ cần upgrade độc lập và audit rõ |
-| **Avro + schema registry** | Schema evolution có quy tắc, thường compact hơn JSON | Thêm pipeline schema và adapter; vẫn cần map sang Spring Batch API | Nhiều consumer, dữ liệu lớn, governance tập trung |
-| **Protobuf** | Kích thước nhỏ, trường có tag ổn định và tương thích có kiểm soát | Cần `.proto`, sinh lớp, xử lý null/precision, bridge sang `ChunkRequest/Response` | Mạng/broker hạn chế, hợp đồng định dạng chặt |
-| **Custom binary** | Có thể tối ưu cho nghiệp vụ cụ thể | Dễ bỏ sót metadata, khó bảo trì và bảo mật | Chỉ khi benchmark chứng minh lợi ích và có test compatibility |
+| **Java native serialization** | Can serialize the `ChunkRequest`/`ChunkResponse` graph directly when all items support it | Coupling to Java classes/versions, larger payloads, deserialization risks, hard to debug/interop | Homogeneous and **tightly controlled** Java environments, demos, or vetted systems |
+| **JSON + versioned DTO** | Easy to inspect, cross-language, stable API contracts | Must define DTOs, convert `ChunkRequest/Response` both ways, manage types/schemas | Services needing independent upgrades and clear auditing |
+| **Avro + schema registry** | Disciplined schema evolution, typically more compact than JSON | Adds schema pipeline and adapters; still must map to Spring Batch APIs | Many consumers, high volume, centralized governance |
+| **Protobuf** | Compact size, stable field tags, controlled compatibility | Requires `.proto`, codegen, null/precision handling, bridging to `ChunkRequest/Response` | Constrained networks/brokers, strict format contracts |
+| **Custom binary** | Tunable for specific business payloads | Easy to omit metadata, hard to maintain and secure | Only when benchmarks prove value and compatibility tests exist |
 
-**Điểm quyết định:** một định dạng JSON/Avro/Protobuf thuận tiện cho **DTO riêng của ứng dụng** không đồng nghĩa với việc chỉ cần đặt `Jackson2JsonMessageConverter` là mọi object Spring Batch đều deserialize đúng. `ChunkRequest` chứa `Chunk` và `StepContribution`, vốn có kiểu/lifecycle của framework. Để dùng wire DTO riêng, cần **bộ bridge hai chiều** bảo toàn đúng thông tin mà manager và worker builder sử dụng; nếu không, đó là một giao thức mới, không còn mặc nhiên tương thích với `RemoteChunkingManagerStepBuilder` / `RemoteChunkingWorkerBuilder`.
+**Key decision point:** choosing JSON/Avro/Protobuf for **application DTOs** does not mean dropping in `Jackson2JsonMessageConverter` will automatically deserialize every Spring Batch object properly. `ChunkRequest` holds `Chunk` and `StepContribution`, which carry framework types and lifecycles. To use custom wire DTOs, you need a **bidirectional bridge** that preserves the exact fields expected by the manager and worker builders; otherwise you are building a custom protocol that is no longer natively compatible with `RemoteChunkingManagerStepBuilder` / `RemoteChunkingWorkerBuilder`.
 
-## 4. Java serialization: hiểu giới hạn trước khi dùng
+## 4. Java Serialization: Understand Its Limits Before Using It
 
-`SimpleMessageConverter` của Spring AMQP có thể xử lý `Serializable`; ví dụ object được đổi thành dạng `application/x-java-serialized-object`. Để làm việc, **mọi item trong chunk và các object được tham chiếu phải serialize được**. Nếu có field không serializable, việc gửi có thể ném `NotSerializableException` ngay trên đường outbound.
+Spring AMQP's `SimpleMessageConverter` can handle `Serializable`, encoding objects as `application/x-java-serialized-object`. For this to work, **every item in the chunk and every referenced object must be serializable**. Any non-serializable field can throw `NotSerializableException` right on outbound send.
 
-Một DTO Java phù hợp để minh họa:
+An illustrative Java DTO:
 
 ```java
 import java.io.Serial;
@@ -102,13 +102,13 @@ public record InvoiceItem(long invoiceId, BigDecimal amount)
 }
 ```
 
-Không nên nhét `DataSource`, `Connection`, `EntityManager`, Spring bean, lambda mang closure, transaction context hoặc graph JPA lazy proxy vào `InvoiceItem`. Thứ cần gửi là **dữ liệu cần thiết để worker xử lý**, không phải tài nguyên runtime của manager.
+Never put a `DataSource`, `Connection`, `EntityManager`, Spring bean, capturing lambda, transaction context, or lazy JPA proxy graph inside `InvoiceItem`. Ship **the data workers need to process**, not the manager's runtime resources.
 
-`serialVersionUID` chỉ hỗ trợ kiểm tra tương thích ở tầng Java serialization; nó **không** tự đảm bảo thay đổi field/class/package giữa các lần triển khai là an toàn. Cũng không giải quyết vấn đề lỗ hổng gadget-based deserialization: **không deserialize Java native object từ queue mà bên không đáng tin có thể publish vào**. Cần phân quyền publish/consume, lọc class/giới hạn input và ưu tiên một giao thức dữ liệu an toàn hơn khi có thể.
+`serialVersionUID` only supports Java serialization version checking; it **does not** guarantee that field/class/package changes across deployments are safe. Nor does it mitigate gadget-based deserialization vulnerabilities: **never deserialize native Java objects from queues where untrusted parties can publish**. Enforce publish/consume permissions, class filtering/input restrictions, and prefer a safer data format whenever possible.
 
-### Thí nghiệm nội bộ để phát hiện field không serializable
+### Local Probe to Catch Non-Serializable Fields
 
-Đoạn code sau chỉ minh họa serialize một DTO từ nguồn đáng tin trong JVM (không phải bộ giải mã message đầu vào từ broker):
+The snippet below only illustrates serializing a DTO from a trusted in-JVM source (not decoding untrusted broker messages):
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -130,11 +130,11 @@ public final class LocalSerializationProbe {
 }
 ```
 
-Phép thử này giúp xác định lỗi serialization sớm trước khi triển khai worker, nhưng **không thay thế integration test có broker** và không được dùng làm cơ sở cho phép deserialize tùy ý.
+This probe catches serialization issues early before deploying workers, but **it does not replace broker integration tests** and must never justify unrestricted deserialization.
 
-## 5. Thiết kế JSON envelope có phiên bản
+## 5. Designing a Versioned JSON Envelope
 
-Một phương án dễ vận hành là định nghĩa **wire DTO** cố định, tách khỏi entity JPA và lớp internal của framework. Chẳng hạn manager muốn gửi hai hóa đơn:
+An operationally clean approach is defining a fixed **wire DTO**, decoupled from JPA entities and framework internals. For example, suppose the manager sends two invoices:
 
 ```json
 {
@@ -149,7 +149,7 @@ Một phương án dễ vận hành là định nghĩa **wire DTO** cố định
 }
 ```
 
-Phía worker trả:
+And the worker replies:
 
 ```json
 {
@@ -163,9 +163,9 @@ Phía worker trả:
 }
 ```
 
-Đây là **giao thức minh họa do ứng dụng tự định nghĩa**, chưa phải payload tương thích trực tiếp với Spring Batch Integration. Hai DTO ở trên **chưa chứa đầy đủ `StepContribution` và định danh `jobId` theo framework**. Nếu dùng với builders chuẩn, bắt buộc xây bridge bảo toàn các giá trị tương ứng (hoặc sử dụng converter có thể mã hóa/giải mã toàn bộ object framework an toàn), chứ không thể chỉ đổi converter rồi bỏ trường.
+This is an **illustrative application-defined protocol**, not a payload directly compatible with Spring Batch Integration out of the box. The two DTOs above **omit full `StepContribution` and framework `jobId` metadata**. When using standard builders, you must build a bridge preserving those values (or use a converter that safely encodes/decodes the full framework objects), rather than swapping converters and dropping fields.
 
-### 5.1. DTO rõ kiểu, tránh deserialize theo tên class bên ngoài
+### 5.1. Explicitly Typed DTOs, Avoiding External Class-Name Deserialization
 
 ```java
 package com.example.batch.wire;
@@ -192,9 +192,9 @@ public record InvoiceChunkReplyV1(
         String errorCode) {}
 ```
 
-Để các type `public` cùng tồn tại trong Java, đặt chúng trong **ba file Java** tương ứng với từng record; đoạn trên được gộp vào một block cho dễ theo dõi. `BigDecimal` được dùng nhằm giữ độ chính xác tiền tệ, tránh chuyển qua `double` rồi làm tròn sai.
+For these `public` types to compile in Java, place each record in its **own `.java` file**; they are combined in one block above for readability. `BigDecimal` preserves monetary precision instead of converting through `double` and introducing rounding errors.
 
-### 5.2. Codec JSON với ObjectMapper và validation
+### 5.2. JSON Codec with ObjectMapper and Validation
 
 ```java
 import com.example.batch.wire.InvoiceChunkRequestV1;
@@ -213,7 +213,7 @@ public final class InvoiceChunkJsonCodec {
         validate(request);
         byte[] bytes = mapper.writeValueAsBytes(request);
         if (bytes.length > MAX_PAYLOAD_BYTES) {
-            throw new IllegalArgumentException("Chunk payload quá lớn");
+            throw new IllegalArgumentException("Chunk payload too large");
         }
         return bytes;
     }
@@ -222,7 +222,7 @@ public final class InvoiceChunkJsonCodec {
             throws JsonProcessingException {
         if (bytes == null || bytes.length == 0
                 || bytes.length > MAX_PAYLOAD_BYTES) {
-            throw new IllegalArgumentException("Kích thước payload không hợp lệ");
+            throw new IllegalArgumentException("Invalid payload size");
         }
         InvoiceChunkRequestV1 value =
                 mapper.readValue(bytes, InvoiceChunkRequestV1.class);
@@ -243,55 +243,55 @@ public final class InvoiceChunkJsonCodec {
                 || value.items().stream().anyMatch(item ->
                         item == null || item.invoiceId() <= 0
                                 || item.amount() == null)) {
-            throw new IllegalArgumentException("Chunk envelope không hợp lệ");
+            throw new IllegalArgumentException("Invalid chunk envelope");
         }
     }
 }
 ```
 
-Ví dụ này chạy trên **DTO do ứng dụng định nghĩa**, không phải converter của `ChunkRequest` chuẩn. Đối với một hệ thống thực, cần mở rộng validation cho giá trị tiền, giới hạn chuỗi, trường bắt buộc, giá trị loại message và chống payload lồng sâu; cấu hình Jackson tương thích với kiểu record/version sử dụng. Nếu codec dùng chung nhiều thread, giữ `ObjectMapper` đã cấu hình bất biến trong khi vận hành.
+This example operates on an **application-defined DTO**, not a converter for standard `ChunkRequest`. In production, expand validation for monetary bounds, string lengths, required fields, message-type checks, and nesting depth limits; configure Jackson for the record/version style in use. If the codec is shared across threads, keep the configured `ObjectMapper` immutable during execution.
 
-Giới hạn 1 MiB và 500 item là **ngưỡng minh họa**, không phải giới hạn Spring Batch hay RabbitMQ mặc định. Ngưỡng thực tế phụ thuộc kích thước item, broker, độ trễ mạng và tài nguyên worker. Có thể cần kiểm tra kích thước body **trước** khi broker cấp phát nhiều bộ nhớ, và cấu hình các giới hạn bên broker/reverse proxy tương ứng.
+The 1 MiB and 500-item caps are **illustrative thresholds**, not Spring Batch or RabbitMQ defaults. Actual thresholds depend on item size, broker limits, network latency, and worker resources. Check body size **before** allocating large buffers where possible, and align broker/reverse-proxy limits accordingly.
 
-## 6. Bridge giữa wire DTO và ChunkRequest/ChunkResponse
+## 6. Bridging Wire DTOs and ChunkRequest/ChunkResponse
 
-Nếu muốn dùng trực tiếp `RemoteChunkingManagerStepBuilder` cùng `RemoteChunkingWorkerBuilder`, cần hai phía nhìn thấy **đối tượng framework đúng kiểu** trước/sau network boundary. Thiết kế bridge:
+To use `RemoteChunkingManagerStepBuilder` and `RemoteChunkingWorkerBuilder` directly, both ends must see **properly typed framework objects** inside each process boundary. Bridge design:
 
 ```mermaid
 flowchart TD
-    A["Spring Batch manager tạo ChunkRequest"] --> B["Mapping request: Framework → Wire DTO"]
+    A["Spring Batch manager builds ChunkRequest"] --> B["Map request: Framework → Wire DTO"]
     B --> C["Serializer: JSON bytes + schemaVersion"]
     C --> D[("Message broker")]
     D --> E["Deserializer JSON → Wire DTO"]
-    E --> F["Mapping request: Wire DTO → ChunkRequest"]
+    E --> F["Map request: Wire DTO → ChunkRequest"]
     F --> G["Spring Batch worker ChunkHandler"]
-    G --> H["Mapping reply: ChunkResponse → Wire DTO"]
+    G --> H["Map reply: ChunkResponse → Wire DTO"]
     H --> I["Serialize reply → broker"]
-    I --> J["Deserialize và mapping → ChunkResponse"]
-    J --> K["Manager ghép reply vào step"]
+    I --> J["Deserialize and map → ChunkResponse"]
+    J --> K["Manager merges reply into step"]
 ```
 
-**Các trường cần bảo toàn khi map:**
+**Fields that must be preserved when mapping:**
 
-1. **Mã job/step đúng theo giao thức Spring Batch** và ánh xạ tới job đang chờ reply.
-2. **Sequence của chunk**: không gán lại sequence ngẫu nhiên khi retry.
-3. **Danh sách item và kiểu dữ liệu**: không mất record, không đổi độ chính xác/enum/timezone.
-4. **`StepContribution`** cùng counter, `ExitStatus` và các field mà manager dùng để cập nhật state; không thay nó tùy tiện bằng một số `writtenCount`.
-5. **Kết quả và chi tiết lỗi**: response thành công/thất bại, status, message và thông tin redelivery nếu logic yêu cầu.
-6. **Headers điều khiển transport**: content type, định danh loại message, correlation/tracing, reply routing; có thể được khai báo riêng trong broker properties.
+1. **Job/step identity per Spring Batch protocol**, mapped back to the waiting job.
+2. **Chunk sequence**: never assign a fresh random sequence on retry.
+3. **Item list and data types**: no dropped records, altered numeric precision, enum mismatches, or timezone shifts.
+4. **`StepContribution`** including counters, `ExitStatus`, and fields the manager uses to update state; never replace it arbitrarily with a single `writtenCount`.
+5. **Result and error details**: success/failure flag, status, message, and redelivery metadata if logic depends on it.
+6. **Transport control headers**: content type, message type identifier, correlation/tracing, reply routing; these may live in broker properties.
 
-DTO `InvoiceChunkRequestV1` ở mục 5 chỉ mang thông tin nghiệp vụ nên cần thêm giao thức riêng cho metadata hoặc một cơ chế mã hóa đáng tin của `StepContribution`. Nếu không thể map đúng các class internal, **đừng xem thiết kế JSON ở mục 5 là cấu hình thay thế plug-and-play**. Khi đó nên giữ nguyên giao thức Spring Batch với converter tương thích trong một cụm Java cùng version, hoặc triển khai remote processing tùy chỉnh dựa trên DTO rõ ràng ngoài builders.
+The `InvoiceChunkRequestV1` DTO in Section 5 carries only business fields, so it needs either additional protocol fields for metadata or a reliable encoding of `StepContribution`. If you cannot accurately map those internal classes, **do not treat Section 5's JSON design as a drop-in replacement**. In that case, either keep the standard Spring Batch protocol with compatible converters across a homogeneous Java version, or build custom remote processing around explicit DTOs outside the builders.
 
-## 7. Message converter ở Spring AMQP và Spring Integration
+## 7. Message Converters in Spring AMQP and Spring Integration
 
-Trong luồng RabbitMQ, thường có ít nhất hai tầng chuyển đổi:
+In a RabbitMQ flow, there are typically at least two conversion layers:
 
-- **Spring Messaging ↔ AMQP message**: inbound/outbound adapter của Spring Integration.
-- **Java object ↔ `byte[]`**: `org.springframework.amqp.support.converter.MessageConverter` được adapter/template/container sử dụng.
+- **Spring Messaging ↔ AMQP message**: Spring Integration's inbound/outbound adapters.
+- **Java object ↔ `byte[]`**: `org.springframework.amqp.support.converter.MessageConverter` used by the adapter/template/container.
 
-Spring AMQP 3.2 có `SimpleMessageConverter` hỗ trợ string, bytes và Java serialization; `Jackson2JsonMessageConverter` hỗ trợ JSON với type mapping. Nếu dùng JSON, cần giữ nhất quán converter **ở manager outbound, worker inbound, worker outbound reply và manager inbound reply**. Một chiều decode đúng không chứng minh chiều còn lại đã cấu hình đúng.
+Spring AMQP 3.2 provides `SimpleMessageConverter` supporting strings, bytes, and Java serialization, and `Jackson2JsonMessageConverter` supporting JSON with type mapping. When using JSON, keep converter configuration consistent across **manager outbound, worker inbound, worker outbound reply, and manager inbound reply**. One direction decoding properly does not prove the reverse direction is configured correctly.
 
-Ví dụ cấu hình type alias giới hạn cho **envelope DTO riêng** ở Spring AMQP 3.x:
+Example restricted type-alias configuration for a **custom envelope DTO** in Spring AMQP 3.x:
 
 ```java
 import java.util.Map;
@@ -323,109 +323,109 @@ class InvoiceMessageConverterConfig {
 }
 ```
 
-Trong production, **type mapping chỉ là một lớp bảo vệ**; còn phải giới hạn ai được publish vào queue, TLS, kích thước payload, schema validation và tắt các cơ chế bật polymorphic deserialization quá rộng. Không dùng `trustedPackages("*")` hoặc default typing không giới hạn trên input không tin cậy.
+In production, **type mapping is only one layer of defense**; also restrict who can publish to queues, enforce TLS, cap payload sizes, validate schemas, and disable overly broad polymorphic deserialization. Never use `trustedPackages("*")` or unrestricted default typing on untrusted inputs.
 
-**Điểm quan trọng:** bean converter trên chỉ cấu hình cách chuyển **DTO của ứng dụng**. Muốn nó hoạt động với remote chunking builder, phải nối đúng transformer/bridge ở cả hai đầu như mục 6, và cấu hình converter cho cả `RabbitTemplate` outbound lẫn container/adapter inbound. Đăng ký một bean converter mà không inject vào các endpoint không đủ để bảo đảm nó được sử dụng.
+**Important point:** the converter bean above only configures how **application DTOs** are converted. To use it with remote chunking builders, wire the bidirectional transformer/bridge from Section 6 and configure the converter on both outbound `RabbitTemplate` and inbound containers/adapters. Defining a converter bean without injecting it into the endpoints does not guarantee it is used.
 
-## 8. Headers, content-type và lỗi chuyển kiểu
+## 8. Headers, Content-Type, and Conversion Errors
 
-Giả sử worker nhận một message body JSON hợp lệ nhưng `contentType` lại là `application/x-java-serialized-object`. Adapter có thể thử giải mã sai phương pháp, trả `byte[]` thay vì `ChunkRequest` hoặc ném `MessageConversionException` trước khi vào `ItemProcessor`.
+Suppose a worker receives a valid JSON body whose `contentType` header says `application/x-java-serialized-object`. The adapter may try the wrong decoder, pass `byte[]` instead of `ChunkRequest`, or throw `MessageConversionException` before `ItemProcessor` ever runs.
 
-Các metadata cần quản trị:
+Metadata to govern:
 
-| Thuộc tính | Ví dụ | Vai trò |
+| Attribute | Example | Role |
 | --- | --- | --- |
-| `contentType` | `application/json` hoặc `application/x-java-serialized-object` | Chọn cách giải mã |
-| `type ID` / alias | `invoice-request-v1` | Chọn DTO được phép |
-| `schemaVersion` | `1` | Tách version schema khỏi tên Java class |
-| `correlationId` | `jobRunId + sequence` hoặc giá trị ổn định theo giao thức | Đối chiếu request và reply |
-| `messageId` | UUID cho từng lần publish | Hữu ích cho tracing; không thay business idempotency key |
-| `delivery mode` | Persistent (tùy broker) | Hỗ trợ độ bền của broker; không bảo đảm business commit |
-| `traceId` | Mã vết giữa process | Quan sát độ trễ, lỗi decoder và redelivery |
+| `contentType` | `application/json` or `application/x-java-serialized-object` | Selects the decoder |
+| `type ID` / alias | `invoice-request-v1` | Selects an allowlisted DTO |
+| `schemaVersion` | `1` | Decouples schema versioning from Java class names |
+| `correlationId` | `jobRunId + sequence` or protocol-stable value | Matches replies to requests |
+| `messageId` | Per-publish UUID | Useful for tracing; does not replace a business idempotency key |
+| `delivery mode` | Persistent (broker-dependent) | Supports broker durability; does not guarantee business commit |
+| `traceId` | Cross-process trace ID | Observes latency, decoder failures, and redeliveries |
 
-**Không tự dựng lại các headers nội bộ của Spring Batch nếu không biết contract.** Với bridge tùy chỉnh, quyết định có dùng correlation header riêng hay dựa trên `jobId/sequence` trong payload, rồi kiểm tra cả khi hai request/reply đến sai thứ tự.
+**Do not reinvent Spring Batch's internal headers without knowing the exact contract.** With a custom bridge, decide explicitly whether to rely on dedicated correlation headers or `jobId/sequence` inside the payload, then test out-of-order requests and replies.
 
-Khi dùng Spring Integration AMQP, header mapper có thể không chuyển tất cả header tùy chỉnh. Cần kiểm tra request outbound → broker → worker inbound và reply outbound → broker → manager inbound bằng integration test, không chỉ đọc cấu hình.
+When using Spring Integration AMQP, the default header mapper may not propagate every custom header. Verify manager outbound → broker → worker inbound and worker outbound → broker → manager inbound with integration tests rather than assuming from config files.
 
-## 9. Xử lý lỗi deserialize như một loại lỗi vận hành riêng
+## 9. Treating Deserialization Errors as a Distinct Operational Failure Class
 
-Lỗi message conversion thường phát sinh **trước khi code nghiệp vụ xử lý chunk chạy**. Nếu broker mặc định requeue liên tục cùng payload sai, một message có thể tạo vòng lặp lỗi làm nghẽn cả hệ thống.
+Message conversion errors typically occur **before chunk business code executes**. If the broker infinitely requeues the same malformed payload by default, one message can trap the system in a failure loop.
 
-| Lỗi | Ví dụ | Hướng xử lý |
+| Failure | Example | Handling |
 | --- | --- | --- |
-| `NotSerializableException` | DTO chứa field `EntityManager` hoặc proxy | Chỉ truyền dữ liệu phẳng; test serialization trước khi chạy |
-| Wrong content type | JSON bị gán như Java serialized object | Chuẩn hóa converter và properties ở hai phía |
-| Unknown type ID | Alias worker chưa nhận diện | Giữ type mapping có version và chính sách compatibility |
-| Unknown schema version | Producer v2, consumer chỉ hỗ trợ v1 | Fail có kiểm soát, DLQ/quarantine và triển khai tương thích |
-| Payload vượt kích thước | Chunk quá lớn | Giảm chunk size, giới hạn body và theo dõi memory |
-| Invalid field | Thiếu ID hoặc định dạng amount sai | Validate, reject và lưu diagnostic được khử dữ liệu nhạy cảm |
-| Malicious polymorphic payload | Type metadata yêu cầu class lạ | Chặn type không được phép, khóa quyền publish |
-| Reply không khớp request | Mất sequence/jobId hoặc sai kiểu response | Đối chiếu correlation và bridge hai chiều |
+| `NotSerializableException` | DTO holds an `EntityManager` or proxy field | Send flat data only; test serialization before outbound send |
+| Wrong content type | JSON labeled as Java serialized object | Standardize converters and properties on both sides |
+| Unknown type ID | Alias unrecognized by worker | Maintain versioned type mappings and compatibility policies |
+| Unknown schema version | Producer sends v2 while consumer supports v1 | Fail cleanly, route to DLQ/quarantine, deploy compatibly |
+| Payload exceeds limit | Chunk too large | Reduce chunk size, enforce body caps, monitor memory |
+| Invalid field | Missing ID or bad amount format | Validate, reject, log sanitized diagnostics |
+| Malicious polymorphic payload | Type metadata requests an unexpected class | Block disallowed types, lock down publish permissions |
+| Reply mismatches request | Lost sequence/jobId or wrong response type | Enforce correlation and bidirectional bridge logic |
 
-**Poison message** là message không thể xử lý sau nhiều lần thử vì nội dung sai. Nó khác lỗi mạng/DB tạm thời. Nên phân loại lỗi:
+A **poison message** is a message that fails repeatedly because its content is invalid. It differs from transient network/DB errors. Classify failures accordingly:
 
-- **Không thể khôi phục bằng retry:** schemaVersion không hỗ trợ, payload sai cấu trúc, vi phạm allowlist hoặc bị quá hạn. Reject/quarantine/DLQ, không requeue vô hạn.
-- **Có thể khôi phục:** broker tạm mất kết nối, DB timeout, rate limit. Retry hữu hạn, có backoff và monitoring.
+- **Non-retryable:** unsupported `schemaVersion`, malformed payload, allowlist violation, or expired message. Reject/quarantine/DLQ—never requeue infinitely.
+- **Retryable:** transient broker disconnect, DB timeout, rate limiting. Use bounded retries with backoff and monitoring.
 
-Ở AMQP, xử lý lỗi trong `inboundAdapter`/listener container phụ thuộc `AcknowledgeMode`, `errorChannel` và error handler. Không giả định rằng mọi exception sẽ tự tới DLQ: phải cấu hình dead-letter exchange/queue, retry, giới hạn số lần thử và hành vi ACK/NACK phù hợp.
+In AMQP, error handling in `inboundAdapter`/listener containers depends on `AcknowledgeMode`, `errorChannel`, and error handlers. Never assume every exception automatically lands in a DLQ: configure dead-letter exchanges/queues, retry policies, attempt limits, and ACK/NACK behavior explicitly.
 
-## 10. Serializer ảnh hưởng hiệu năng ra sao?
+## 10. How Does Serialization Affect Performance?
 
-Serialization có thể chiếm đáng kể CPU và heap khi số chunk/giây lớn. Một chunk ít item có overhead request/reply lớn; chunk quá lớn làm tăng latency, time-to-retry và GC.
+Serialization can consume significant CPU and heap at high chunks/sec. Very small chunks incur heavy per-request/reply overhead; overly large chunks raise latency, retry blast radius, and GC pressure.
 
-Ví dụ minh họa:
+Illustrative sizing:
 
 ```text
-Workload:           1.200.000 invoices
-chunkSize=100       => khoảng 12.000 request chunks
-chunkSize=500       => khoảng 2.400 request chunks
-chunkSize=1.000     => khoảng 1.200 request chunks
+Workload:           1,200,000 invoices
+chunkSize=100       => ~12,000 request chunks
+chunkSize=500       => ~2,400 request chunks
+chunkSize=1,000     => ~1,200 request chunks
 ```
 
-Giảm số request không đồng nghĩa throughput tăng vô hạn: mỗi message lớn hơn, worker giữ transaction lâu hơn, redelivery sau lỗi tốn công hơn và broker có thể giới hạn kích thước frame/message.
+Reducing request count does not increase throughput indefinitely: each message grows larger, workers hold longer transactions, redeliveries reprocess more work, and brokers enforce frame/message size limits.
 
-**Các chỉ số nên đo theo từng hướng request/reply:**
+**Metrics to measure in both request and reply directions:**
 
-1. Thời gian encode và decode p50/p95/p99 (ms/message).
-2. Kích thước serialized body trung vị/p95/max (bytes).
-3. CPU, allocation rate, GC pause và heap trong manager/worker.
-4. Queue depth, message age, publish latency, số message unacked và DLQ.
-5. Số item được commit thành công mỗi giây; tỷ lệ lỗi deserialize, retry/redelivery và timeout.
-6. Thời gian từ manager gửi request tới lúc nhận đúng reply (end-to-end).
+1. Encode and decode time p50/p95/p99 (ms/message).
+2. Serialized body size median/p95/max (bytes).
+3. CPU, allocation rate, GC pauses, and heap usage on manager and workers.
+4. Queue depth, message age, publish latency, unacked counts, and DLQ counts.
+5. Successfully committed items/sec; deserialization error, retry/redelivery, and timeout rates.
+6. End-to-end duration from manager request send to matching reply receipt.
 
-**Cách thử công bằng:** giữ nguyên dataset, business logic, number of workers và broker topology; chỉ thay serializer hoặc `chunkSize` trong từng vòng test, sau đó đối chiếu dữ liệu đúng. Đo cả cold start và warm run nếu startup/class loading ảnh hưởng nhiều đến kết quả.
+**Fair benchmarking:** hold dataset, business logic, worker count, and broker topology constant; vary only the serializer or `chunkSize` per run, and verify data correctness afterward. Measure both cold start and warm runs if startup/classloading skews results.
 
-### Có nên nén message?
+### Should You Compress Messages?
 
-Nén JSON/GZIP có thể giảm bytes trên mạng, nhưng tăng CPU, bộ nhớ và chi phí giải nén. Chỉ dùng khi đo thấy network/broker payload là nút thắt. Nếu bật nén, cần gửi metadata `contentEncoding` phù hợp, bảo đảm hai chiều đồng thuận và đặt **giới hạn kích thước sau giải nén** để tránh decompression bomb. Không nén payload nhỏ theo mặc định chỉ vì có thể.
+JSON/GZIP compression reduces network bytes at the cost of extra CPU, memory, and decompression time. Enable it only when measurements show network or broker payload size is the bottleneck. If enabled, send appropriate `contentEncoding` metadata, enforce agreement on both sides, and set a **decompressed size limit** to guard against decompression bombs. Do not compress small payloads by default just because you can.
 
-## 11. Schema evolution và rolling deployment
+## 11. Schema Evolution and Rolling Deployments
 
-Manager và worker thường không được nâng phiên bản cùng một khoảnh khắc. Trong lúc rolling deployment, queue có thể chứa message của bản cũ nhưng worker bản mới đang tiêu thụ (hoặc ngược lại).
+Manager and workers are rarely upgraded at the exact same instant. During a rolling deployment, a queue may hold messages from the old version while a new worker consumes them (or vice versa).
 
-Một nguyên tắc thiết kế:
+Design principles:
 
-| Thay đổi wire schema | Tính tương thích thường gặp | Kiểm soát |
+| Wire schema change | Typical compatibility | Control |
 | --- | --- | --- |
-| Thêm trường tùy chọn với default | Có thể backward-compatible nếu decoder bỏ qua trường lạ và field mới không bắt buộc | Test producer v2 → consumer v1 |
-| Đổi tên `invoiceId` thành `id` | Có thể làm consumer cũ không tìm được khóa | Dùng alias/chuyển đổi có version |
-| Đổi amount từ string decimal sang float | Mất precision và không tương thích ngữ nghĩa | Giữ decimal string hoặc schema decimal chính xác |
-| Bỏ trường `sequence` | Phá correlation | Không được bỏ nếu bridge cần nó |
-| Chuyển enum sang giá trị mới | Consumer cũ có thể reject | Quy định chính sách unknown enum |
-| Thay class Java/package khi dùng native serialization | Dễ phát sinh `ClassNotFoundException`/`InvalidClassException` | Giữ version đồng nhất hoặc chuyển sang wire DTO ổn định |
+| Add optional field with default | Can be backward-compatible if decoders ignore unknown fields and the new field is optional | Test producer v2 → consumer v1 |
+| Rename `invoiceId` to `id` | Can break old consumers looking up the key | Use versioned aliases/transforms |
+| Change amount from decimal string to float | Loses precision and breaks semantics | Keep decimal strings or exact decimal schema |
+| Drop `sequence` field | Breaks correlation | Never drop if the bridge relies on it |
+| Add new enum value | Older consumers may reject it | Define unknown-enum handling policy |
+| Change Java class/package with native serialization | Frequently throws `ClassNotFoundException`/`InvalidClassException` | Keep versions aligned or move to stable wire DTOs |
 
-**Checklist triển khai rolling upgrade:**
+**Rolling upgrade checklist:**
 
-1. Định nghĩa tương thích v1/v2 và test matrix manager cũ ↔ worker mới, manager mới ↔ worker cũ.
-2. Có `schemaVersion` rõ trong body hoặc metadata; reject version không biết một cách có kiểm soát.
-3. Không sửa ý nghĩa trường hiện hữu; nếu đổi breaking, phát hành message type hoặc queue/consumer riêng.
-4. Xác định thời gian tối đa message có thể nằm trong queue và chính sách xóa/replay.
-5. Khi phải chuyển schema, ưu tiên deploy consumer có khả năng đọc cả hai bản trước khi producer phát bản mới.
-6. Chỉ gỡ compatibility của bản cũ khi xác nhận queue/retention của bản cũ đã hết.
+1. Define v1/v2 compatibility and test the matrix: old manager ↔ new worker and new manager ↔ old worker.
+2. Include an explicit `schemaVersion` in the body or metadata; reject unknown versions cleanly.
+3. Never mutate the meaning of existing fields; for breaking changes, introduce a new message type or separate queue/consumer.
+4. Establish maximum message retention in queues and a drain/replay policy.
+5. When changing schemas, deploy consumers capable of reading both versions before producers emit the new version.
+6. Remove legacy version compatibility only after confirming old queues/retention have drained.
 
-## 12. Retry/restart: serializer phải giữ tính đồng nhất của chunk
+## 12. Retry/Restart: Serialization Must Preserve Chunk Determinism
 
-Giả sử worker đã ghi thành công chunk 17 nhưng chết trước khi gửi reply. Broker giao lại request, có thể tới worker khác. Nếu converter/deserializer tạo ra một tập item khác với payload ban đầu (do schema mapping, rounding hoặc timezone), **idempotency key có thể không còn khớp** và dẫn tới dữ liệu trùng hoặc khác kết quả.
+Suppose a worker commits chunk 17 and crashes before sending its reply. The broker redelivers the request, possibly to another worker. If the converter/deserializer produces a slightly different item representation than the original payload (due to schema mapping, rounding, or timezones), **idempotency keys may fail to match**, causing duplicates or altered outputs.
 
 ```mermaid
 sequenceDiagram
@@ -437,38 +437,38 @@ sequenceDiagram
     B->>W: Deliver payload
     W->>W: Decode + validate
     W->>D: Commit business data
-    Note over W: Crash trước reply/ACK
-    B-->>W: Redeliver cùng payload
+    Note over W: Crash before reply/ACK
+    B-->>W: Redeliver same payload
     W->>W: Decode + deduplicate
-    W-->>B: Reply nhất quán / xử lý trùng an toàn
+    W-->>B: Consistent reply / safe duplicate handling
 ```
 
-Do đó:
+Therefore:
 
-- Giữ **cùng schema và ngữ nghĩa** cho một message được gửi lại; không biến đổi số tiền/datetime hoặc tự sinh ID mới trong decoder.
-- Định nghĩa idempotency key dựa trên **định danh nghiệp vụ bền vững**, có thể kết hợp `runId` và item/chunk key theo quy tắc rõ. `messageId` của broker có thể thay khi publish lại nên không phải khóa duy nhất đáng tin.
-- Worker trả response mang đúng sequence/job ID và contribution tương ứng; không dùng response giả “OK” nếu thực tế chỉ reject message.
-- Nếu reply cũ tới sau khi manager restart, phải kiểm tra ngữ cảnh job/execution hiện tại trước khi chấp nhận.
-- Đối với custom wire format, không để bản triển khai mới decode lại cùng message theo cách khác bản trước mà không có migration policy.
-- Ghi diagnostic khi deserialization thất bại nhưng **không log toàn bộ payload chứa PII, token hoặc dữ liệu tài chính**.
+- Keep **the same schema and semantics** on redelivered messages; never mutate monetary values/datetimes or generate fresh IDs inside a decoder.
+- Derive idempotency keys from **durable business identifiers**, optionally combined with `runId` and item/chunk keys under clear rules. A broker `messageId` can change on republish and is not a reliable uniqueness key.
+- Workers must return replies carrying matching sequence/job IDs and contributions; never fake an "OK" response when merely rejecting a message.
+- If stale replies arrive after a manager restart, validate the current job/execution context before accepting them.
+- With custom wire formats, never let a new release decode an old message differently without an explicit migration policy.
+- Log diagnostics on deserialization failure, but **never log full payloads containing PII, tokens, or financial data**.
 
-**Serialization không cung cấp exactly-once.** Broker có thể cung cấp at-least-once delivery; tính đúng end-to-end phụ thuộc transaction boundary, idempotent writer, consumer ACK và manager checkpoint.
+**Serialization does not provide exactly-once.** Brokers can provide at-least-once delivery; end-to-end correctness still relies on transaction boundaries, idempotent writers, consumer ACKs, and manager checkpoints.
 
-## 13. Tích hợp bảo mật của serialization
+## 13. Security Considerations in Serialization
 
-Serialization của dữ liệu batch thường xử lý số lượng lớn thông tin nghiệp vụ, có thể gồm dữ liệu cá nhân. Cần bảo vệ cả trong lúc truyền và khi nằm trong queue:
+Batch serialization handles high volumes of business records, often including personal data. Protect payloads both in transit and at rest in queues:
 
-- **Giảm dữ liệu gửi:** chỉ chứa các field worker cần, tránh gửi entity đầy đủ có quan hệ/lazy proxies và dữ liệu nhạy cảm không sử dụng.
-- **Quyền broker:** phân quyền producer/consumer theo queue và môi trường; không cho dịch vụ không liên quan gửi chunk tùy ý.
-- **Mã hóa khi truyền:** TLS giữa ứng dụng và broker; cân nhắc mã hóa at-rest theo chính sách hạ tầng.
-- **Giới hạn deserializer:** explicit DTO class, allowlist type ID, không bật default typing tùy ý, hạn chế kích thước và độ sâu object.
-- **Kiểm tra tính toàn vẹn:** dùng cơ chế xác thực của transport; nếu cần chống sửa message qua nhiều hệ thống, cân nhắc HMAC/signature với quản lý khóa và canonical encoding thích hợp.
-- **Không lộ payload trên log/DLQ:** mask/giới hạn nội dung lỗi, retention cho message lỗi và phân quyền truy cập DLQ.
-- **Quản lý dependency:** cập nhật Spring AMQP/Jackson phù hợp, giám sát cảnh báo deserialization và lỗi parse bất thường.
+- **Minimize transmitted data:** send only fields workers need; avoid full entities with lazy graphs or unused sensitive fields.
+- **Broker permissions:** enforce per-queue producer/consumer ACLs by environment; block unrelated services from publishing arbitrary chunks.
+- **Encryption in transit:** use TLS between applications and brokers; evaluate encryption at rest per infrastructure policy.
+- **Deserializer hardening:** explicit DTO classes, allowlisted type IDs, no unrestricted default typing, and limits on payload size and object depth.
+- **Integrity checks:** leverage transport authentication; if tampering across untrusted hops is a threat, consider HMAC/signatures with proper key management and canonical encoding.
+- **Avoid leaking payloads in logs/DLQs:** mask/truncate error excerpts, enforce retention on failed messages, and restrict DLQ access.
+- **Dependency hygiene:** keep Spring AMQP/Jackson patched and alert on deserialization or parse anomalies.
 
-## 14. Quy trình kiểm thử serializer trước production
+## 14. Pre-Production Serialization Testing Workflow
 
-**Unit test codec:** kiểm tra round-trip và validate bằng cùng DTO. Ví dụ dùng JUnit 5, với hai record `InvoiceWireItem`/`InvoiceChunkRequestV1` và codec ở mục 5:
+**Codec unit tests:** verify round-trip fidelity and validation with your exact DTOs. JUnit 5 example using `InvoiceWireItem`/`InvoiceChunkRequestV1` and the codec from Section 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -509,63 +509,63 @@ class InvoiceChunkJsonCodecTest {
 }
 ```
 
-Các `import` DTO và codec được lược bỏ theo package thực của dự án; để chạy test, đặt classes ở package phù hợp. Chỉ chạy unit test này **chưa đủ** để chứng minh toàn bộ remote chunking hoạt động; cần cả integration test.
+Package `import` statements for the DTOs and codec are omitted to match your project structure; place the classes in appropriate packages to run. Unit tests alone **are not enough** to prove end-to-end remote chunking works; integration tests are also required.
 
-**Integration test với broker thực hoặc môi trường tương đương:**
+**Integration tests with a real broker or equivalent environment:**
 
-1. Dùng manager và worker thật với cùng adapter/converter; gửi một `ChunkRequest` có item và `StepContribution` đúng kiểu của framework (hoặc bridge đã triển khai đầy đủ).
-2. Kiểm chứng worker nhận đúng số item, ID, amount, date/time và manager nhận `ChunkResponse` tương ứng.
-3. Tạo payload sai `contentType`, unknown type ID, schemaVersion tương lai và body rỗng; kiểm tra reject/DLQ thay vì retry vô hạn.
-4. Gửi message vừa sát ngưỡng kích thước và vượt ngưỡng; kiểm tra memory, GC và broker limit.
-5. Test manager v1/worker v2 và chiều ngược lại trong giai đoạn rolling deployment.
-6. Kill worker sau commit trước reply; bảo đảm duplicate không tạo side effect trùng.
-7. Kill manager sau khi gửi chunk nhưng trước khi nhận reply; xác minh restart, correlation và dọn message cũ.
-8. Đo `serializedBytes`, encode/decode latency, chunk throughput và toàn job duration với dữ liệu đại diện.
+1. Run real manager and worker instances with the same adapters/converters; send a `ChunkRequest` containing properly typed items and `StepContribution` (or a complete bridge).
+2. Verify workers receive exact item counts, IDs, amounts, and datetimes, and that the manager receives matching `ChunkResponse`s.
+3. Inject payloads with wrong `contentType`, unknown type ID, future `schemaVersion`, and empty bodies; verify rejection/DLQ rather than infinite retries.
+4. Send messages right below and above the size threshold; observe memory, GC, and broker limits.
+5. Test manager v1/worker v2 and the reverse combination during rolling deployment simulations.
+6. Kill a worker after commit before reply; confirm duplicates create zero duplicate side effects.
+7. Kill the manager after dispatching chunks before receiving replies; verify restart, correlation, and stale-message cleanup.
+8. Measure `serializedBytes`, encode/decode latency, chunk throughput, and full job runtime on representative data.
 
-## 15. Checklist sự cố serialization
+## 15. Serialization Troubleshooting Checklist
 
-| Triệu chứng | Kiểm tra nhanh | Khắc phục khả thi |
+| Symptom | Quick check | Possible fix |
 | --- | --- | --- |
-| `NotSerializableException` lúc gửi | Class DTO và field tham chiếu | Gửi DTO phẳng, test trước outbound |
-| `ClassCastException` ở worker | Converter trả `byte[]`/`Map` thay `ChunkRequest` | Cấu hình converter phù hợp hoặc bridge có kiểm tra kiểu |
-| `InvalidClassException` sau upgrade | `serialVersionUID` và phiên bản framework/DTO | Giữ binary compatibility hoặc chuyển sang wire DTO/version |
-| Reply về nhưng manager không nhận | `jobId`, `sequence`, header/correlation và response type | Bảo toàn metadata qua mọi adapter |
-| JSON thiếu thông tin đóng góp chunk | Mapper chỉ gửi item, bỏ `StepContribution` | Hoàn thiện bridge hai chiều hoặc dùng protocol chuẩn |
-| Queue bị poison message kẹt | Error handler, requeue, retry count | Reject lỗi không phục hồi, DLQ, phân loại lỗi |
-| CPU/heap tăng khi tăng chunkSize | Body bytes, allocation, compression | Benchmark và chọn chunk size theo budget |
-| Decimal/date sai sau decode | `double`, timezone, format | `BigDecimal`/ISO 8601, contract rõ ràng |
-| Manager và worker khác kết quả khi restart | Schema giữa lần gửi và lần đọc lại | Giữ compatibility, snapshot version và idempotency |
-| Worker deserialize lớp bất thường | Type mapper/deserializer quá rộng | Allowlists, ACL broker, hạn chế class và cập nhật dependency |
+| `NotSerializableException` on send | DTO class and referenced fields | Send flat DTOs; probe serialization before outbound |
+| `ClassCastException` on worker | Converter returns `byte[]`/`Map` instead of `ChunkRequest` | Configure matching converter or strongly typed bridge |
+| `InvalidClassException` after upgrade | `serialVersionUID` and framework/DTO versions | Maintain binary compatibility or adopt versioned wire DTOs |
+| Replies arrive but manager ignores them | `jobId`, `sequence`, headers/correlation, response type | Preserve metadata across every adapter |
+| JSON lacks chunk contribution info | Mapper only sends items, dropping `StepContribution` | Complete the bidirectional bridge or use standard protocol |
+| Queue stalled by poison messages | Error handler, requeue flag, retry count | Reject non-retryable errors, configure DLQ, classify failures |
+| CPU/heap spikes when raising `chunkSize` | Body bytes, allocations, compression | Benchmark and size chunks within budget |
+| Decimals/dates corrupted after decode | `double`, timezone, format | Use `BigDecimal`/ISO 8601 and explicit contracts |
+| Manager and worker diverge on restart | Schema drift between send and replay | Preserve compatibility, version snapshots, and idempotency |
+| Worker deserializes unexpected class | Overly permissive type mapper/deserializer | Enforce allowlists, broker ACLs, class limits, and patch dependencies |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** `InvoiceItem` implements `Serializable`, nhưng có field `Connection` hoặc JPA proxy. Có chắc `ChunkRequest<InvoiceItem>` serialize được không?
+**Question 1.** `InvoiceItem` implements `Serializable`, yet holds a `Connection` or JPA proxy field. Can `ChunkRequest<InvoiceItem>` be serialized reliably?
 
-**Đáp án:** Không. Mọi object được tham chiếu trong đồ thị cần đáp ứng cơ chế serializer. Hãy chỉ truyền DTO thuần có những trường cần thiết.
+**Answer:** No. Every object reachable in the object graph must satisfy the serializer. Send only plain DTOs containing the required data fields.
 
-**Câu 2.** Dùng `Jackson2JsonMessageConverter` với `InvoiceWireItem` nhưng không có bridge mà đưa thẳng vào `RemoteChunkingWorkerBuilder`, liệu worker có tự hiểu thành `ChunkRequest`?
+**Question 2.** If you wire `Jackson2JsonMessageConverter` with `InvoiceWireItem` directly into `RemoteChunkingWorkerBuilder` without a bridge, will the worker automatically interpret it as `ChunkRequest`?
 
-**Đáp án:** Không thể giả định như vậy. Worker builder cần contract `ChunkRequest`/`ChunkResponse`; custom DTO phải được chuyển đổi đầy đủ, bao gồm metadata/counter của framework.
+**Answer:** You cannot assume that. The worker builder expects the `ChunkRequest`/`ChunkResponse` contract; custom DTOs must be translated completely, including framework metadata and counters.
 
-**Câu 3.** Broker redeliver cùng chunk sau khi worker đã commit. Serializer JSON có giúp tránh xử lý trùng không?
+**Question 3.** The broker redelivers the same chunk after a worker already committed. Does JSON serialization prevent duplicate processing?
 
-**Đáp án:** Không. JSON chỉ giải mã dữ liệu. Phải thiết kế idempotency, transaction/ACK và correlation phù hợp.
+**Answer:** No. JSON only decodes data. You must design idempotency, transaction/ACK boundaries, and correlation properly.
 
-**Câu 4.** Có nên dùng `trustedPackages("*")` để sửa nhanh lỗi thiếu class khi deserialize JSON từ queue có nhiều producer?
+**Question 4.** Should you use `trustedPackages("*")` as a quick fix for missing class errors when deserializing JSON from a queue with multiple producers?
 
-**Đáp án:** Không. Nó mở rộng tập lớp có thể được tạo từ input; cần allowlist type, quyền broker, schema validation và mapping rõ ràng.
+**Answer:** No. That widens the set of classes instantiable from input; use explicit type allowlists, broker permissions, schema validation, and explicit mappings.
 
-**Câu 5.** Khi tăng chunk size từ 100 lên 1.000, số request giảm. Có chắc tổng thời gian job giảm 10 lần không?
+**Question 5.** Raising chunk size from 100 to 1,000 cuts the request count by 10x. Does total job runtime necessarily drop by 10x?
 
-**Đáp án:** Không. Payload lớn hơn, encode/decode, transaction dài và retry tốn chi phí hơn. Phải đo throughput end-to-end, kích thước body và độ trễ.
+**Answer:** No. Larger payloads, heavier encode/decode work, longer transactions, and costlier retries offset gains. Measure end-to-end throughput, body size, and latency.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring Batch 5.2 — ChunkRequest API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkRequest.html): `Serializable`, `sequence`, `items`, `jobId` và `StepContribution`.
-- [Spring Batch 5.2 — ChunkResponse API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkResponse.html): `isSuccessful`, `isRedelivered`, `message` và correlation fields.
-- [Spring Batch 5.2 — Remote Chunking](https://docs.spring.io/spring-batch/reference/5.2/scalability.html#remote-chunking): mô hình manager/worker, điều kiện middleware durable.
-- [Spring Batch 5.2 — RemoteChunkingManagerStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingManagerStepBuilder.html): manager writer và request/reply channels.
-- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): Java serialization, JSON, type mapping và trusted packages.
-- [Spring Integration — AMQP Inbound Conversion](https://docs.spring.io/spring-integration/reference/amqp/conversion-inbound.html): converter, errors và ACK/NACK ở inbound.
+- [Spring Batch 5.2 — ChunkRequest API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkRequest.html): `Serializable`, `sequence`, `items`, `jobId`, and `StepContribution`.
+- [Spring Batch 5.2 — ChunkResponse API](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/ChunkResponse.html): `isSuccessful`, `isRedelivered`, `message`, and correlation fields.
+- [Spring Batch 5.2 — Remote Chunking](https://docs.spring.io/spring-batch/reference/5.2/scalability.html#remote-chunking): manager/worker model and durable middleware requirements.
+- [Spring Batch 5.2 — RemoteChunkingManagerStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/integration/chunk/RemoteChunkingManagerStepBuilder.html): manager writer and request/reply channels.
+- [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): Java serialization, JSON, type mapping, and trusted packages.
+- [Spring Integration — AMQP Inbound Conversion](https://docs.spring.io/spring-integration/reference/amqp/conversion-inbound.html): converters, errors, and inbound ACK/NACK behavior.
 
-**Ghi nhớ:** serializer payload của chunk không chỉ là biến object thành bytes. Trong remote chunking cần bảo toàn **item + metadata Spring Batch + correlation + kết quả reply**, quản lý schema và lỗi chuyển đổi, đặt giới hạn message và giữ dữ liệu đúng khi redelivery/restart. **Định dạng wire ổn định, giải mã có giới hạn và writer idempotent** quan trọng hơn việc chọn serializer nhanh nhất trên một micro-benchmark.
+**Key takeaway:** Chunk payload serialization is not merely turning objects into bytes. In remote chunking you must preserve **items + Spring Batch metadata + correlation + reply results**, manage schemas and conversion errors, cap message sizes, and keep data accurate across redeliveries/restarts. **A stable wire format, bounded decoding, and an idempotent writer** matter far more than picking the fastest serializer on a micro-benchmark.

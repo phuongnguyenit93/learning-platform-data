@@ -1,38 +1,38 @@
-# Kiểm thử API Config Server bằng dữ liệu cấu hình đã biết
+# Testing the Config Server API with Known Configuration Data
 
-## 1. Mục tiêu của kiểm thử API Config Server
+## 1. Objective of Config Server API Testing
 
-Config Server cung cấp cấu hình theo tên ứng dụng, profile và label. Một response HTTP `200 OK` chỉ chứng minh request đã nhận được response thành công ở tầng HTTP. Nó chưa chứng minh server trả đúng repository, đúng revision, đúng property source hoặc đúng giá trị mà ứng dụng cần.
+Config Server serves configuration by application name, profile, and label. An HTTP `200 OK` response only proves that the request succeeded at the HTTP layer. It does not prove that the server returned the right repository, right revision, right property sources, or right values required by the application.
 
-Kiểm thử API với dữ liệu cấu hình đã biết giúp xác nhận hợp đồng giữa Config Client và Config Server:
+Testing the API with known configuration data verifies the contract between Config Client and Config Server:
 
-- Đúng application name, profile và label.
-- Đúng revision của Git repository.
-- Có đủ property source dùng chung và property source riêng của ứng dụng.
-- Thứ tự property source phản ánh đúng quy tắc ưu tiên.
-- Giá trị cuối cùng của các khóa kiểm thử khớp fixture đã chuẩn bị.
-- API trả đúng định dạng và bảo vệ quyền truy cập.
-- Các trường hợp cấu hình thiếu, label sai hoặc backend lỗi được xử lý theo hợp đồng của phiên bản đang chạy.
+- Correct application name, profile, and label.
+- Correct Git repository revision.
+- Presence of both shared property sources and application-specific property sources.
+- Property source ordering reflecting the precedence rules.
+- Effective values of the test keys matching the prepared fixture.
+- Proper response format and enforced access control.
+- Missing config, invalid labels, or backend failures handled according to the running version's contract.
 
-Kiểm thử này đặc biệt hữu ích trong CI trước khi phát hành thay đổi repository cấu hình. Thay vì chỉ kiểm tra YAML có parse được, pipeline gọi Config Server với một fixture đã biết và so sánh response với kết quả mong đợi.
+This testing is especially useful in CI before releasing changes to a configuration repository. Instead of merely checking whether YAML parses, the pipeline queries Config Server against a known fixture and compares the response with expected outcomes.
 
-## 2. Phân biệt API test với client integration test
+## 2. Distinguishing API Tests from Client Integration Tests
 
-Config Server API test và Config Client integration test kiểm tra hai ranh giới khác nhau:
+Config Server API tests and Config Client integration tests verify two different boundaries:
 
-| Loại kiểm thử | Thành phần được kiểm tra | Điều có thể kết luận |
+| Test Type | Component Under Test | What Can Be Concluded |
 |---|---|---|
-| Config Server API/contract test | HTTP endpoint của Config Server và Environment response. | Server trả đúng application/profile/label, revision, property sources và dữ liệu. |
-| Config Client integration test | Ứng dụng Spring Boot có Config Client. | Client nạp property sources, bind `@ConfigurationProperties` và áp dụng các nguồn ghi đè local/remote đúng thứ tự. |
-| Refresh test | Client đang chạy và cơ chế refresh. | Client lấy lại cấu hình và bean hỗ trợ refresh nhận giá trị mới. |
+| Config Server API/contract test | Config Server HTTP endpoints and Environment response. | The server returns the expected application/profile/label, revision, property sources, and data. |
+| Config Client integration test | Spring Boot application with Config Client. | The client loads property sources, binds `@ConfigurationProperties`, and applies local/remote overrides in the right order. |
+| Refresh test | Running client and refresh mechanism. | The client re-fetches configuration and refresh-capable beans receive updated values. |
 
-API test không chứng minh bean trong client đã bind thành công, không chứng minh biến môi trường hoặc command-line argument không ghi đè remote property, và không chứng minh `@RefreshScope` đã tạo target mới. Các điều đó cần được kiểm tra ở tầng client riêng.
+An API test does not prove that client beans bound successfully, that environment variables or command-line arguments do not override remote properties, or that `@RefreshScope` recreated its target. Those must be tested separately at the client layer.
 
-## 3. Chuẩn bị fixture Git có dữ liệu xác định
+## 3. Preparing a Git Fixture with Deterministic Data
 
-Một test đáng tin cậy cần biết chính xác nội dung cấu hình và revision mà Config Server sẽ đọc. Nên dùng repository test riêng, branch/tag dành cho kiểm thử và dữ liệu không chứa secret thật.
+A reliable test requires knowing the exact configuration contents and revision Config Server will read. Use a dedicated test repository, dedicated test branches/tags, and data free of real secrets.
 
-Ví dụ cấu trúc repository:
+Example repository structure:
 
 ```text
 config-repo-test/
@@ -42,7 +42,7 @@ config-repo-test/
 └── catalog-service-qa.yml
 ```
 
-Nội dung `application.yml` cung cấp giá trị chung:
+Contents of `application.yml` providing shared values:
 
 ```yaml
 platform.region: ap-southeast-1
@@ -51,79 +51,79 @@ catalog.max-page-size: 100
 catalog.source: shared-default
 ```
 
-`application-qa.yml` ghi đè một giá trị chung theo profile:
+`application-qa.yml` overrides a shared value per profile:
 
 ```yaml
 feature.audit-enabled: true
 ```
 
-`catalog-service.yml` cung cấp cấu hình riêng cho ứng dụng:
+`catalog-service.yml` provides application-specific configuration:
 
 ```yaml
 catalog.max-page-size: 80
 catalog.source: catalog-default
 ```
 
-`catalog-service-qa.yml` ghi đè cấu hình riêng theo profile:
+`catalog-service-qa.yml` overrides application-specific configuration per profile:
 
 ```yaml
 catalog.max-page-size: 40
 catalog.source: catalog-qa
 ```
 
-Với request cho `catalog-service`, profile `qa`, kết quả mong đợi theo các property source của Config Server:
+For a request to `catalog-service` with profile `qa`, expected results across Config Server property sources:
 
-| Property | Giá trị hiệu lực dự kiến | Nguồn ưu tiên cao nhất có khóa |
+| Property | Expected Effective Value | Highest-Priority Source Containing the Key |
 |---|---:|---|
 | `platform.region` | `ap-southeast-1` | `application.yml` |
 | `feature.audit-enabled` | `true` | `application-qa.yml` |
 | `catalog.max-page-size` | `40` | `catalog-service-qa.yml` |
 | `catalog.source` | `catalog-qa` | `catalog-service-qa.yml` |
 
-Các giá trị `80` và `100` vẫn có thể xuất hiện trong các property source có độ ưu tiên thấp hơn. Test cần xác nhận giá trị hiệu lực theo thứ tự property source, không chỉ kiểm tra rằng một giá trị mong đợi xuất hiện ở đâu đó trong response.
+The values `80` and `100` may still appear in lower-priority property sources. Tests must verify the effective value according to property source order, rather than merely checking that an expected value appears somewhere in the response.
 
-## 4. Cố định label và revision để test lặp lại được
+## 4. Pinning Labels and Revisions for Repeatable Tests
 
-Không nên dùng một branch đang được developer cập nhật liên tục làm fixture duy nhất. Nếu nội dung branch đổi giữa hai lần chạy, test có thể thất bại dù code kiểm thử không thay đổi.
+Do not use a branch actively updated by developers as the sole fixture. If the branch contents change between runs, tests can fail even though no test code changed.
 
-Quy trình tạo fixture:
+Fixture creation workflow:
 
-1. Commit các file cấu hình test vào repository riêng.
-2. Tạo tag bất biến, ví dụ `config-fixture-2026-11`.
-3. Lấy commit SHA mà tag trỏ tới.
-4. Cấu hình Config Server trỏ đến repository test và cho phép request dùng tag đó làm label.
-5. Gọi API với label tường minh trong mọi test.
-6. So sánh trường `version` trong response với commit SHA đã ghi nhận.
+1. Commit test configuration files to a dedicated repository.
+2. Create an immutable tag, e.g., `config-fixture-2026-11`.
+3. Capture the commit SHA the tag points to.
+4. Configure Config Server to point to the test repository and allow requests to use that tag as a label.
+5. Call the API with the explicit label in every test.
+6. Compare the `version` field in the response against the recorded commit SHA.
 
-Lấy SHA của tag:
+Get the SHA of the tag:
 
 ```bash
 git rev-parse 'config-fixture-2026-11^{commit}'
 ```
 
-Không giả định `main`, `master` hoặc `HEAD` là fixture ổn định. Nếu phải test branch động, pipeline cần lấy expected SHA tại cùng thời điểm và ghi rõ revision được kiểm thử trong report.
+Do not assume `main`, `master`, or `HEAD` is a stable fixture. If a moving branch must be tested, the pipeline must capture the expected SHA at the same point in time and record the tested revision in the report.
 
-## 5. Endpoint chính cần kiểm thử
+## 5. Primary Endpoint to Test
 
-Endpoint Environment phổ biến có dạng:
+The standard Environment endpoint has the form:
 
 ```text
 GET /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+Example:
 
 ```text
 GET https://config-test.internal/catalog-service/qa/config-fixture-2026-11
 ```
 
-Các thành phần:
+Components:
 
-- `application`: tên ứng dụng, thường tương ứng `spring.application.name`.
-- `profile`: một hoặc nhiều profile mà client yêu cầu.
-- `label`: branch, tag hoặc commit được chọn trong repository backend.
+- `application`: application name, usually corresponding to `spring.application.name`.
+- `profile`: one or more profiles requested by the client.
+- `label`: branch, tag, or commit selected in the backend repository.
 
-Response JSON thường chứa metadata và danh sách property source:
+The JSON response typically contains metadata and a list of property sources:
 
 ```json
 {
@@ -150,11 +150,11 @@ Response JSON thường chứa metadata và danh sách property source:
 }
 ```
 
-Đây là response rút gọn để minh họa cấu trúc; số lượng, tên và thứ tự property source thực tế phụ thuộc backend, profile, search path và phiên bản Spring Cloud Config. Không hardcode toàn bộ tên đường dẫn source nếu chúng chứa thư mục clone tạm hoặc thông tin môi trường thay đổi.
+This is a condensed response to illustrate structure; the actual count, names, and ordering of property sources depend on the backend, profile, search paths, and Spring Cloud Config version. Do not hardcode full source path names if they contain temporary clone directories or changing environment details.
 
-## 6. Kiểm tra nhanh bằng curl và jq
+## 6. Quick Checks with curl and jq
 
-Gọi endpoint và yêu cầu JSON:
+Call the endpoint and request JSON:
 
 ```bash
 curl --fail-with-body \
@@ -162,7 +162,7 @@ curl --fail-with-body \
   "https://config-test.internal/catalog-service/qa/config-fixture-2026-11"
 ```
 
-Nếu Config Server yêu cầu Bearer token:
+If Config Server requires a Bearer token:
 
 ```bash
 curl --fail-with-body \
@@ -171,9 +171,9 @@ curl --fail-with-body \
   "https://config-test.internal/catalog-service/qa/config-fixture-2026-11"
 ```
 
-Không đặt token thật trực tiếp trong command text hoặc URL. Cấp token qua secret store/CI secret và bảo đảm shell trace, process log, CI output không in giá trị đó.
+Do not place real tokens directly in command text or URLs. Provide tokens through a secret store/CI secret and ensure shell traces, process logs, and CI outputs do not print those values.
 
-Kiểm tra metadata:
+Inspect metadata:
 
 ```bash
 curl --silent --show-error \
@@ -182,7 +182,7 @@ curl --silent --show-error \
   | jq '{name, profiles, label, version}'
 ```
 
-Kiểm tra các giá trị trong property sources:
+Inspect values in property sources:
 
 ```bash
 curl --silent --show-error \
@@ -191,19 +191,19 @@ curl --silent --show-error \
   | jq '[.propertySources[] | .source]'
 ```
 
-Lệnh thứ hai hiển thị các source phục vụ debug. Trong pipeline production, nên lọc đúng các khóa không nhạy cảm thay vì in toàn bộ response; Config Server có thể trả property chứa thông tin nội bộ hoặc secret đã được giải mã.
+The second command displays sources for debugging. In production pipelines, filter specifically for non-sensitive keys instead of printing the entire response; Config Server might return properties containing internal information or decrypted secrets.
 
-## 7. Xác định giá trị hiệu lực từ propertySources
+## 7. Determining Effective Values from propertySources
 
-Config Server trả danh sách `propertySources` theo thứ tự ưu tiên: source đứng trước có độ ưu tiên cao hơn source đứng sau. Khi nhiều source cùng chứa một khóa, source đầu tiên chứa khóa đó quyết định giá trị trong Environment của Config Server.
+Config Server returns the `propertySources` list in precedence order: earlier sources take higher priority than later ones. When multiple sources contain the same key, the first source containing that key determines the value in Config Server's Environment.
 
-Với fixture trên:
+With the fixture above:
 
-- `catalog-service-qa.yml` ghi đè `catalog-service.yml`.
-- File riêng của ứng dụng ghi đè file dùng chung `application-qa.yml` hoặc `application.yml` khi có khóa trùng.
-- `application-qa.yml` ghi đè giá trị chung trong `application.yml`.
+- `catalog-service-qa.yml` overrides `catalog-service.yml`.
+- Application-specific files override shared files `application-qa.yml` or `application.yml` when keys overlap.
+- `application-qa.yml` overrides shared values in `application.yml`.
 
-Để kiểm thử tổng quát, hãy viết helper tìm lần xuất hiện đầu tiên của khóa trong danh sách source:
+For general-purpose testing, write a helper to find the first occurrence of a key in the source list:
 
 ```java
 static Object effectiveValue(
@@ -221,13 +221,13 @@ static Object effectiveValue(
 }
 ```
 
-Helper này dùng để kiểm tra thứ tự property source do Config Server trả về. Nó không mô phỏng toàn bộ Spring Boot `Environment` của client, nơi còn có thể có system properties, environment variables, command-line arguments, local config data và các property source khác.
+This helper tests the property source order returned by Config Server. It does not simulate the client's full Spring Boot `Environment`, which may also include system properties, environment variables, command-line arguments, local config data, and other property sources.
 
-## 8. Viết API contract test bằng JUnit và REST Assured
+## 8. Writing API Contract Tests with JUnit and REST Assured
 
-REST Assured giúp gửi HTTP request và kiểm tra JSON response trong JUnit. Test nên nhận URL Config Server, token test và expected commit SHA từ cấu hình môi trường CI.
+REST Assured helps send HTTP requests and assert JSON responses in JUnit. Tests should receive the Config Server URL, test token, and expected commit SHA from CI environment configuration.
 
-Ví dụ test:
+Example test:
 
 ```java
 import io.restassured.http.ContentType;
@@ -289,15 +289,15 @@ class ConfigServerApiTest {
 }
 ```
 
-Ví dụ giả định fixture YAML được nạp thành các key dạng dotted property và JSON parser trả `feature.audit-enabled` dưới dạng Boolean. Nếu backend hoặc phiên bản đang dùng biểu diễn dữ liệu khác, điều chỉnh assertion theo response thực tế thay vì ép kiểu không an toàn.
+The example assumes the YAML fixture is loaded as dotted property keys and the JSON parser returns `feature.audit-enabled` as a Boolean. If the backend or version in use represents data differently, adjust assertions to the actual response instead of making unsafe casts.
 
-Trong dự án thực tế, kiểm tra `baseUrl` và `expectedVersion` không rỗng trước khi chạy test. Có thể truyền Bearer token qua request filter của REST Assured; không hardcode token vào source code.
+In real projects, verify that `baseUrl` and `expectedVersion` are non-empty before running tests. You can pass a Bearer token via a REST Assured request filter; do not hardcode tokens in source code.
 
-## 9. Kiểm tra thứ tự ưu tiên, không chỉ sự tồn tại của giá trị
+## 9. Verifying Precedence Order, Not Just Value Presence
 
-Một assertion kiểu `contains("catalog.max-page-size", 40)` chưa đủ nếu source ưu tiên thấp hơn hoặc cao hơn cũng có khóa đó. Cần kiểm tra giá trị hiệu lực bằng source đầu tiên có property, đồng thời có thể xác nhận các giá trị ở source thấp hơn vẫn hiện diện như dự kiến.
+An assertion like `contains("catalog.max-page-size", 40)` is insufficient if a lower- or higher-priority source also contains that key. You must check the effective value using the first source containing the property, and optionally verify that lower-priority values remain present as expected.
 
-Ví dụ kiểm tra thứ tự hai source có khóa trùng:
+Example verifying the order of two sources with overlapping keys:
 
 ```java
 int appQaIndex = indexOfSourceContaining(sources, "catalog.max-page-size", 40);
@@ -308,7 +308,7 @@ assertTrue(appDefaultIndex > appQaIndex,
         "QA-specific source must have higher precedence than application default");
 ```
 
-Helper minh họa:
+Illustrative helper:
 
 ```java
 static int indexOfSourceContaining(
@@ -324,30 +324,30 @@ static int indexOfSourceContaining(
 }
 ```
 
-Nếu nhiều source chứa cùng một giá trị, hãy xác định source bằng metadata `name` phù hợp với fixture hoặc dùng một giá trị marker riêng cho từng file. Không gắn test vào đường dẫn clone tạm của Config Server nếu đường dẫn đó thay đổi theo môi trường.
+If multiple sources share the same value, identify the source via `name` metadata matching the fixture or use a distinct marker value per file. Do not tie tests to Config Server's temporary clone path if that path varies by environment.
 
-## 10. Kiểm tra application, profile và label riêng biệt
+## 10. Testing Application, Profile, and Label Separately
 
-Mỗi thành phần của endpoint có thể gây ra lỗi cấu hình khác nhau. Tạo các test riêng để biết chính xác lỗi nằm ở đâu.
+Each segment of the endpoint can expose different configuration issues. Create separate tests to pinpoint where a failure lies.
 
-| Test case | Request mẫu | Assertion chính |
+| Test Case | Sample Request | Key Assertion |
 |---|---|---|
-| Đúng application/profile/label | `/catalog-service/qa/config-fixture-2026-11` | Metadata và giá trị khớp fixture. |
-| Application khác | `/billing-service/qa/config-fixture-2026-11` | Không nhận nhầm property riêng của `catalog-service`. |
-| Profile khác | `/catalog-service/dev/config-fixture-2026-11` | Chỉ các property source phù hợp profile `dev` được đưa vào. |
-| Label khác | `/catalog-service/qa/release-previous` | Response phản ánh revision của label cũ đã biết. |
-| Default label | `/catalog-service/qa` | Server dùng default label đã cấu hình; test ghi rõ giá trị mong đợi. |
-| Nhiều profile | `/catalog-service/qa,metrics/config-fixture-2026-11` | Metadata và thứ tự source phù hợp danh sách profile theo hợp đồng phiên bản. |
+| Matching application/profile/label | `/catalog-service/qa/config-fixture-2026-11` | Metadata and values match the fixture. |
+| Different application | `/billing-service/qa/config-fixture-2026-11` | Does not mistakenly receive `catalog-service`-specific properties. |
+| Different profile | `/catalog-service/dev/config-fixture-2026-11` | Only property sources matching the `dev` profile are included. |
+| Different label | `/catalog-service/qa/release-previous` | Response reflects the known revision of the older label. |
+| Default label | `/catalog-service/qa` | Server uses configured default label; test specifies expected value. |
+| Multiple profiles | `/catalog-service/qa,metrics/config-fixture-2026-11` | Metadata and source ordering match the profile list per version contract. |
 
-Đối với profile nhiều giá trị, thứ tự profile có thể ảnh hưởng kết quả. Dùng fixture có khóa trùng giữa hai profile để chứng minh profile nào có ưu tiên cao hơn theo phiên bản Spring Cloud Config đang triển khai.
+With multiple profiles, profile ordering can affect the outcome. Use a fixture with overlapping keys between two profiles to prove which profile takes higher precedence in the deployed Spring Cloud Config version.
 
-Label chứa dấu `/` hoặc ký tự đặc biệt cần được URL-encode theo quy tắc của HTTP client và endpoint. Không nối chuỗi URL thủ công nếu label đến từ input bên ngoài.
+Labels containing `/` or special characters must be URL-encoded according to HTTP client and endpoint rules. Do not manually concatenate URL strings if labels come from external input.
 
-## 11. Kiểm tra content type và định dạng response
+## 11. Verifying Content Type and Response Format
 
-Config Server có thể phục vụ Environment dưới dạng JSON và các endpoint định dạng như YAML hoặc properties. API contract test nên xác nhận đúng media type mà consumer sử dụng.
+Config Server can serve the Environment as JSON as well as formatted endpoints like YAML or properties. API contract tests should confirm the exact media type consumed by clients.
 
-Ví dụ với JSON:
+Example with JSON:
 
 ```bash
 curl --silent --show-error --include \
@@ -355,44 +355,44 @@ curl --silent --show-error --include \
   "${CONFIG_SERVER_URL}/catalog-service/qa/config-fixture-2026-11"
 ```
 
-Kiểm tra:
+Verify:
 
-- HTTP status đúng theo hợp đồng.
-- `Content-Type` là JSON tương thích với client.
-- Body parse được thành Environment response.
-- Các field metadata và property source có mặt.
+- HTTP status matches the contract.
+- `Content-Type` is JSON compatible with the client.
+- The body parses into an Environment response.
+- Metadata and property source fields are present.
 
-Nếu client dùng endpoint YAML/properties thay vì Environment JSON, cần test riêng định dạng tương ứng và parse body bằng parser thực tế mà client sử dụng. Không chỉ kiểm tra response có chứa chuỗi `catalog.max-page-size`; một response HTML từ reverse proxy hoặc trang lỗi cũng có thể chứa chuỗi tương tự.
+If clients use YAML/properties endpoints instead of Environment JSON, test those formats separately and parse the body using the actual parser the client uses. Do not merely check if the response contains the string `catalog.max-page-size`; an HTML response from a reverse proxy or error page could contain the same string.
 
-## 12. Kiểm thử lỗi và response không hợp lệ
+## 12. Testing Errors and Invalid Responses
 
-Test âm giúp phát hiện server trả cấu hình sai hoặc che giấu lỗi backend. Nên bao gồm:
+Negative tests detect when the server returns wrong configuration or masks backend failures. They should cover:
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to Verify |
 |---|---|
-| Application không tồn tại | Status và body theo hợp đồng phiên bản; không trả nhầm cấu hình của application khác. |
-| Profile không có file riêng | Cấu hình chung vẫn được trả theo quy tắc, hoặc phản hồi lỗi đúng khi nguồn bắt buộc thiếu. |
-| Label không tồn tại | Server không âm thầm trả revision khác ngoài chính sách fallback đã định nghĩa. |
-| Git repository unavailable | Timeout/error được quan sát; không trả fixture cũ ngoài ý muốn nếu chính sách không cho phép stale data. |
-| Git authentication thất bại | Server báo lỗi backend; không trả thông tin credential trong response/log. |
-| YAML sai cú pháp | Pipeline/test phát hiện lỗi parse trước khi phát hành cấu hình. |
-| Property bị thiếu | Test phát hiện thiếu key bắt buộc thay vì chỉ xác nhận HTTP 200. |
-| Property source trùng khóa | Test xác nhận source có độ ưu tiên cao nhất thắng. |
+| Non-existent application | Status and body match version contract; does not mistakenly serve another application's config. |
+| Profile without specific file | Shared configuration is still returned per rules, or error returned when required source is missing. |
+| Non-existent label | Server does not silently serve another revision outside defined fallback policy. |
+| Git repository unavailable | Timeout/error is observed; does not unintentionally serve stale fixture if policy forbids stale data. |
+| Git authentication failure | Server reports backend error; does not leak credentials in response/logs. |
+| Invalid YAML syntax | Pipeline/tests catch parse error before releasing configuration. |
+| Missing property | Tests catch missing required key rather than only confirming HTTP 200. |
+| Duplicate key across property sources | Tests verify the highest-priority source wins. |
 
-Status code cụ thể cho application/profile/label không tồn tại hoặc backend failure có thể khác theo endpoint, backend và phiên bản. Trước khi cố định assertion, hãy ghi nhận response thực tế của phiên bản đang triển khai và coi đó là API contract có chủ ý.
+Specific status codes for missing application/profile/label or backend failures can vary by endpoint, backend, and version. Before locking down assertions, record the actual response of the deployed version and treat it as an intentional API contract.
 
-## 13. Kiểm thử bảo mật API
+## 13. Testing API Security
 
-Nếu Config Server yêu cầu authentication, cần test cả request hợp lệ và không hợp lệ:
+If Config Server requires authentication, test both valid and invalid requests:
 
-1. Không có credential: request bị từ chối theo policy.
-2. Token sai/hết hạn: request không được trả cấu hình.
-3. Token hợp lệ nhưng thiếu quyền application: chỉ được phép/không được phép đúng theo authorization policy.
-4. Token đúng scope: chỉ đọc được application/profile/label được cấp.
-5. Request qua HTTPS: certificate chain và hostname được xác minh.
-6. Response/log: không làm lộ token, plaintext secret hoặc private key ngoài phạm vi cho phép.
+1. No credentials: request is rejected according to policy.
+2. Invalid/expired token: request must not receive configuration.
+3. Valid token lacking application permissions: allowed or denied strictly per authorization policy.
+4. Properly scoped token: reads only the granted application/profile/label.
+5. HTTPS requests: certificate chain and hostname are verified.
+6. Responses/logs: do not expose tokens, plaintext secrets, or private keys beyond allowed scope.
 
-Ví dụ kiểm tra request không có token:
+Example testing an unauthenticated request:
 
 ```java
 given()
@@ -404,13 +404,13 @@ given()
     .statusCode(401);
 ```
 
-Ví dụ này giả định endpoint dùng HTTP Basic/Bearer authentication được cấu hình để trả `401` khi thiếu danh tính. Nếu security filter trả `403` hoặc gateway có response riêng, hãy kiểm thử theo policy thực tế. Điều quan trọng là request không được nhận property source được bảo vệ.
+This example assumes the endpoint uses HTTP Basic/Bearer authentication configured to return `401` when identity is missing. If a security filter returns `403` or a gateway has its own response, test against the actual policy. The crucial requirement is that the request must not receive protected property sources.
 
-Không sử dụng secret production trong fixture. Test bảo mật chỉ nên dùng credential ngắn hạn, scope hẹp và dữ liệu giả lập.
+Do not use production secrets in fixtures. Security tests should only use short-lived, narrowly scoped credentials and dummy data.
 
-## 14. Kiểm tra endpoint bằng script shell có assertion
+## 14. Checking Endpoints with a Shell Script Containing Assertions
 
-Một script CI có thể gọi endpoint, lưu response vào file tạm và xác nhận metadata/value bằng `jq`:
+A CI script can call the endpoint, save the response to a temporary file, and verify metadata/values using `jq`:
 
 ```bash
 #!/usr/bin/env bash
@@ -434,15 +434,15 @@ jq -e '[.propertySources[].source["catalog.max-page-size"]] | any(. == 40)' \
   "$response_file" >/dev/null
 ```
 
-Assertion cuối chỉ chứng minh giá trị `40` xuất hiện trong một source. Để chứng minh giá trị hiệu lực, cần kiểm tra thứ tự source hoặc dùng test Java ở phần trước để tìm source đầu tiên có khóa. Khi fixture được thay đổi, cập nhật expected value và commit SHA cùng thay đổi đó.
+The final assertion only proves the value `40` appears in one source. To prove the effective value, check source ordering or use the Java test from earlier to locate the first source containing the key. When the fixture changes, update expected values and the commit SHA alongside it.
 
-Nếu response có thể chứa secret đã giải mã, không upload response làm CI artifact công khai và không in body khi test thất bại. Có thể lưu file tạm với quyền hạn chế và chỉ báo tên assertion thất bại.
+If the response may contain decrypted secrets, do not upload the response as a public CI artifact and do not print the body on test failure. Store temporary files with restricted permissions and report only the name of the failed assertion.
 
-## 15. Test client binding sau khi API contract đã đạt
+## 15. Testing Client Binding After the API Contract Passes
 
-Sau khi API test xác nhận Config Server trả đúng Environment, hãy kiểm tra một ứng dụng Config Client thực tế.
+Once API tests confirm Config Server returns the right Environment, test an actual Config Client application.
 
-Ví dụ client properties:
+Example client properties:
 
 ```java
 @ConfigurationProperties(prefix = "catalog")
@@ -450,122 +450,122 @@ public record CatalogProperties(int maxPageSize, String source) {
 }
 ```
 
-Integration test của client nên xác nhận:
+The client integration test should verify:
 
-- `spring.application.name` đúng với application mà API test đã gọi.
-- Active profile và label đúng fixture.
-- Config Client kết nối đúng Config Server test.
-- `CatalogProperties.maxPageSize()` bằng `40`.
-- `CatalogProperties.source()` bằng `catalog-qa`.
-- Các local/environment/command-line property source không ghi đè fixture ngoài dự kiến.
-- Validation thất bại nếu property bắt buộc thiếu hoặc sai kiểu.
+- `spring.application.name` matches the application called in the API test.
+- Active profile and label match the fixture.
+- Config Client connects to the right test Config Server.
+- `CatalogProperties.maxPageSize()` equals `40`.
+- `CatalogProperties.source()` equals `catalog-qa`.
+- Local/environment/command-line property sources do not unexpectedly override the fixture.
+- Validation fails if a required property is missing or has the wrong type.
 
-Đây là test ở phía client. Không nên cố kết luận binding thành công chỉ từ response JSON của Config Server.
+This is a client-side test. Do not try to conclude binding success solely from Config Server's JSON response.
 
-## 16. Tổ chức test trong CI/CD
+## 16. Organizing Tests in CI/CD
 
-Một pipeline cấu hình có thể chia thành các bước:
+A configuration pipeline can be split into stages:
 
-1. **Static validation**: parse YAML/Properties, kiểm tra schema và quy tắc tên file.
-2. **Fixture validation**: xác nhận branch/tag fixture và commit SHA mong đợi.
-3. **Config Server API test**: gọi endpoint theo application/profile/label, kiểm tra metadata, property sources và effective values.
-4. **Negative/security test**: kiểm tra label sai, application sai, token thiếu quyền và response không hợp lệ.
-5. **Client integration test**: khởi chạy client thử nghiệm với Config Server fixture và kiểm tra binding.
-6. **Promotion gate**: chỉ cho phép phát hành repository cấu hình khi các assertion bắt buộc đạt.
-7. **Post-deploy smoke test**: sau khi phát hành, gọi endpoint của môi trường đích và so sánh revision/label với release record.
+1. **Static validation**: parse YAML/Properties, check schemas and file naming rules.
+2. **Fixture validation**: verify fixture branch/tag and expected commit SHA.
+3. **Config Server API test**: call endpoints by application/profile/label, check metadata, property sources, and effective values.
+4. **Negative/security test**: check invalid labels, wrong applications, unauthorized tokens, and malformed responses.
+5. **Client integration test**: launch a test client against the Config Server fixture and verify binding.
+6. **Promotion gate**: allow releasing the configuration repository only when mandatory assertions pass.
+7. **Post-deploy smoke test**: after release, query the target environment's endpoint and compare revision/label against the release record.
 
-Giữ fixture test tách biệt với production config repository nếu có thể. Nếu dùng cùng repository, dùng tag bất biến, không chứa secret thật và phân quyền để pipeline chỉ đọc.
+Keep test fixtures separate from the production config repository if possible. If using the same repository, use immutable tags, include no real secrets, and restrict the pipeline to read-only access.
 
-## 17. Những lỗi kiểm thử thường gặp
+## 17. Common Testing Pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Test pass dù giá trị ưu tiên sai | Chỉ kiểm tra một giá trị xuất hiện trong bất kỳ source nào. | Tìm source đầu tiên chứa khóa và assert effective value. |
-| Test thay đổi kết quả giữa các lần chạy | Dùng branch/tag mutable hoặc repository fixture bị cập nhật. | Ghim immutable tag và expected commit SHA. |
-| Test đọc nhầm profile | Active profile hoặc URL path không đúng. | Assert `profiles` trong response và dùng URL tường minh. |
-| Test nhận source chung nhưng thiếu source riêng | Sai application name hoặc file naming. | Kiểm tra `spring.application.name` và tên file theo convention. |
-| API trả 200 nhưng body không phải JSON | Reverse proxy/login page/error handler trả HTML. | Assert Content-Type và parse body trước khi kiểm tra field. |
-| `version` không khớp | Label trỏ đến commit khác hoặc server clone/cache chưa cập nhật. | Xác minh tag SHA, backend refresh và response metadata. |
-| Test security pass sai | Assertion status code không khớp gateway/security chain. | Kiểm tra body không chứa property được bảo vệ và dùng status contract của môi trường. |
-| CI log lộ secret | Test in toàn bộ response hoặc request headers. | Lọc output, dùng fixture giả và che credential. |
-| API test pass nhưng client bind sai | Local property source hoặc kiểu dữ liệu khác ghi đè. | Bổ sung Config Client integration test. |
+| Test passes even with wrong priority value | Only checked that a value appears in any source. | Find the first source containing the key and assert the effective value. |
+| Test results change between runs | Using a mutable branch/tag or an updated fixture repo. | Pin an immutable tag and expected commit SHA. |
+| Test reads the wrong profile | Wrong active profile or URL path. | Assert `profiles` in the response and use explicit URLs. |
+| Test gets shared source but misses specific source | Wrong application name or file naming. | Check `spring.application.name` and naming conventions. |
+| API returns 200 but body is not JSON | Reverse proxy/login page/error handler returns HTML. | Assert Content-Type and parse the body before checking fields. |
+| `version` mismatch | Label points to another commit or server clone/cache is stale. | Verify tag SHA, backend refresh, and response metadata. |
+| Security test passes erroneously | Status code assertion does not match gateway/security chain. | Verify the body contains no protected properties and match the environment's status contract. |
+| CI logs leak secrets | Test prints full response or request headers. | Filter output, use dummy fixtures, and mask credentials. |
+| API test passes but client binds wrong value | Local property source or type mismatch overrides it. | Add a Config Client integration test. |
 
-## 18. Checklist kiểm thử API Config Server
+## 18. Config Server API Testing Checklist
 
-- [ ] Fixture chứa dữ liệu xác định, không có secret production.
-- [ ] Repository/branch/tag được cố định và có expected commit SHA.
-- [ ] Test gọi đúng application, profile và label.
-- [ ] Response metadata `name`, `profiles`, `label` và `version` được kiểm tra.
-- [ ] `propertySources` có các source chung và source riêng dự kiến.
-- [ ] Effective value được tính theo thứ tự ưu tiên, không chỉ kiểm tra sự tồn tại.
-- [ ] Content-Type và định dạng body được xác nhận.
-- [ ] Test profile khác, label khác và application khác.
-- [ ] Test missing config, invalid YAML và Git backend failure theo contract.
-- [ ] Test authentication, authorization và TLS nếu môi trường bật bảo vệ.
-- [ ] Response/log không làm lộ token hoặc secret.
-- [ ] Có client integration test riêng cho binding và property source precedence.
-- [ ] Có smoke test sau khi promote cấu hình.
+- [ ] Fixture contains deterministic data with no production secrets.
+- [ ] Repository/branch/tag is pinned with an expected commit SHA.
+- [ ] Tests call the expected application, profile, and label.
+- [ ] Response metadata `name`, `profiles`, `label`, and `version` are verified.
+- [ ] `propertySources` includes the expected shared and specific sources.
+- [ ] Effective values are evaluated by precedence order, not just presence.
+- [ ] Content-Type and body format are verified.
+- [ ] Different profiles, labels, and applications are tested.
+- [ ] Missing config, invalid YAML, and Git backend failures are tested per contract.
+- [ ] Authentication, authorization, and TLS are tested if protection is enabled in the environment.
+- [ ] Responses/logs do not expose tokens or secrets.
+- [ ] Separate client integration tests exist for binding and property source precedence.
+- [ ] Smoke tests run after configuration promotion.
 
-## 19. Bài thực hành
+## 19. Hands-On Exercise
 
-### Bước 1: Tạo fixture repository
+### Step 1: Create the Fixture Repository
 
-Tạo repository test với `application.yml`, `application-qa.yml`, `catalog-service.yml` và `catalog-service-qa.yml` theo ví dụ trong bài. Commit và tạo tag bất biến `config-fixture-2026-11`.
+Create a test repository with `application.yml`, `application-qa.yml`, `catalog-service.yml`, and `catalog-service-qa.yml` following the lesson example. Commit and create the immutable tag `config-fixture-2026-11`.
 
-**Kết quả cần đạt:** ghi nhận commit SHA và bốn giá trị mong đợi.
+**Expected outcome:** record the commit SHA and the four expected values.
 
-### Bước 2: Gọi Environment endpoint
+### Step 2: Call the Environment Endpoint
 
-Gọi `GET /catalog-service/qa/config-fixture-2026-11` bằng curl. Kiểm tra metadata và property sources.
+Call `GET /catalog-service/qa/config-fixture-2026-11` using curl. Inspect metadata and property sources.
 
-**Kết quả cần đạt:** xác nhận server đang đọc đúng application/profile/label/revision.
+**Expected outcome:** confirm the server is reading the right application/profile/label/revision.
 
-### Bước 3: Kiểm tra precedence
+### Step 3: Verify Precedence
 
-Đổi riêng `catalog.max-page-size` trong file chung, file ứng dụng và file profile. Gọi API sau mỗi commit test mới và kiểm tra source đầu tiên có khóa.
+Change `catalog.max-page-size` individually in the shared file, application file, and profile file. Call the API after each test commit and inspect the first source containing the key.
 
-**Kết quả cần đạt:** chứng minh file theo application/profile ghi đè file chung theo quy tắc đang dùng.
+**Expected outcome:** demonstrate that application/profile files override shared files according to the active rules.
 
-### Bước 4: Viết JUnit/REST Assured test
+### Step 4: Write a JUnit/REST Assured Test
 
-Tạo test gọi endpoint, assert metadata, revision và effective values bằng helper. Chạy test trong CI với `CONFIG_SERVER_URL` và `EXPECTED_CONFIG_SHA`.
+Create a test that calls the endpoint and asserts metadata, revision, and effective values using the helper. Run the test in CI with `CONFIG_SERVER_URL` and `EXPECTED_CONFIG_SHA`.
 
-**Kết quả cần đạt:** test thất bại khi sai profile, label, revision hoặc giá trị hiệu lực.
+**Expected outcome:** the test fails when profile, label, revision, or effective value is wrong.
 
-### Bước 5: Thử negative và security cases
+### Step 5: Test Negative and Security Cases
 
-Gọi application không tồn tại, label sai, token thiếu quyền và endpoint HTTPS với certificate không đúng trong môi trường lab.
+Query a non-existent application, invalid label, under-privileged token, and an HTTPS endpoint with an invalid certificate in a lab environment.
 
-**Kết quả cần đạt:** response phù hợp contract, không rò rỉ property được bảo vệ hoặc secret.
+**Expected outcome:** responses match the contract without leaking protected properties or secrets.
 
-### Bước 6: Tạo client integration test
+### Step 6: Create a Client Integration Test
 
-Khởi chạy Config Client thử nghiệm với application name `catalog-service`, profile `qa` và label fixture. Kiểm tra `CatalogProperties` sau binding.
+Start a test Config Client with application name `catalog-service`, profile `qa`, and the fixture label. Inspect `CatalogProperties` after binding.
 
-**Kết quả cần đạt:** phân biệt API response đúng với client thực sự sử dụng giá trị đúng.
+**Expected outcome:** distinguish between a correct API response and the client actually using the right values.
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-1. Vì sao HTTP 200 chưa đủ để kết luận Config Server trả cấu hình đúng?
-2. API Environment endpoint nhận những tham số nào?
-3. Vì sao test nên dùng immutable label và expected commit SHA?
-4. `propertySources` giúp kiểm tra thứ tự ưu tiên như thế nào?
-5. Vì sao kiểm tra giá trị xuất hiện trong một source chưa chứng minh đó là giá trị hiệu lực?
-6. Config Server API test khác Config Client integration test ở đâu?
-7. Cần xác nhận metadata nào trong response?
-8. Làm thế nào kiểm tra nhiều profile và label?
-9. Vì sao cần assert Content-Type trước khi parse body?
-10. Những negative test nào nên có cho application/profile/label và Git backend?
-11. Làm thế nào kiểm tra authorization mà không đưa secret production vào fixture?
-12. Vì sao CI không nên lưu toàn bộ response Config Server thành artifact công khai?
-13. Khi nào cần test client binding và refresh riêng?
+1. Why is HTTP 200 not enough to conclude Config Server returned the right configuration?
+2. What parameters does the Environment API endpoint accept?
+3. Why should tests use an immutable label and expected commit SHA?
+4. How does `propertySources` help verify precedence order?
+5. Why does checking that a value appears in a source not prove it is the effective value?
+6. How does a Config Server API test differ from a Config Client integration test?
+7. What metadata fields in the response should be verified?
+8. How do you test multiple profiles and labels?
+9. Why should you assert Content-Type before parsing the body?
+10. What negative tests should exist for application/profile/label and the Git backend?
+11. How do you test authorization without putting production secrets into fixtures?
+12. Why should CI avoid saving full Config Server responses as public artifacts?
+13. When do client binding and refresh need to be tested separately?
 
-Khi hoàn thành bài thực hành, người học có thể tạo fixture cấu hình xác định, kiểm thử API Config Server theo application/profile/label, xác nhận revision và property precedence, đồng thời phân biệt lỗi của server API với lỗi binding hoặc refresh ở Config Client.
+Upon completing this hands-on exercise, learners can create deterministic configuration fixtures, test the Config Server API across application/profile/label, verify revisions and property precedence, and distinguish server API errors from binding or refresh issues in Config Client.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config – Serving Configuration](https://docs.spring.io/spring-cloud-config/reference/server/serving-configuration.html): Environment endpoint, application/profile/label và các định dạng response.
-- [Spring Cloud Config – Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html): property sources, repository backend và cách tạo Environment.
-- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): branch, tag, commit label và Git repository behavior.
-- [REST Assured – Usage](https://github.com/rest-assured/rest-assured/wiki/Usage): HTTP request, response extraction và JSON assertions.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): tổ chức test và assertions.
+- [Spring Cloud Config – Serving Configuration](https://docs.spring.io/spring-cloud-config/reference/server/serving-configuration.html): Environment endpoint, application/profile/label, and response formats.
+- [Spring Cloud Config – Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html): property sources, repository backends, and Environment construction.
+- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): branches, tags, commit labels, and Git repository behavior.
+- [REST Assured – Usage](https://github.com/rest-assured/rest-assured/wiki/Usage): HTTP requests, response extraction, and JSON assertions.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): organizing tests and assertions.

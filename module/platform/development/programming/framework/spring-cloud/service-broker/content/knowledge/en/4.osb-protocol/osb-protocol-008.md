@@ -1,23 +1,23 @@
-# service_id, plan_id, instance_id và binding_id trong từng loại yêu cầu
+# service_id, plan_id, instance_id, and binding_id Across Request Types
 
-## Vì sao cần phân biệt bốn định danh?
+## Why Distinguish the Four Identifiers?
 
-Open Service Broker API (OSB API) dùng các định danh để liên kết catalog mà broker công bố với những tài nguyên cụ thể do nền tảng yêu cầu tạo và quản lý. Bốn giá trị thường xuất hiện trong các yêu cầu là `service_id`, `plan_id`, `instance_id` và `binding_id`. Chúng có liên quan với nhau nhưng đại diện cho các đối tượng khác nhau.
+The Open Service Broker API (OSB API) uses identifiers to link the catalog advertised by the broker with concrete resources requested and managed by the platform. Four values frequently appear in requests: `service_id`, `plan_id`, `instance_id`, and `binding_id`. They are related, yet represent different entities.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, các định danh này là nền tảng để triển khai catalog, provision, update, deprovision và binding bằng Spring Cloud Open Service Broker. Broker phải hiểu định danh nào đến từ catalog của mình, định danh nào do nền tảng cung cấp, và mỗi định danh xuất hiện ở path, query hay request body của endpoint nào.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, these identifiers form the foundation for implementing the catalog, provisioning, updating, deprovisioning, and binding using Spring Cloud Open Service Broker. The broker must understand which identifiers come from its catalog, which are supplied by the platform, and where each identifier appears—path, query, or request body—for every endpoint.
 
-| Định danh | Đại diện cho | Nơi định nghĩa | Vai trò trong vòng đời |
+| Identifier | Represents | Where Defined | Role in the Lifecycle |
 |---|---|---|---|
-| `service_id` | Một loại dịch vụ broker cung cấp. | Broker công bố trong `services[].id` của catalog. | Cho biết yêu cầu đang thao tác với dịch vụ nào, ví dụ PostgreSQL hoặc Redis. |
-| `plan_id` | Một gói/cấu hình thuộc một service. | Broker công bố trong `services[].plans[].id`. | Xác định cấu hình được chọn cho service instance. |
-| `instance_id` | Một service instance cụ thể được nền tảng yêu cầu quản lý. | Nền tảng cấp và truyền trong path. | Nhận diện tài nguyên xuyên suốt provision, retrieve, update, deprovision và theo dõi thao tác. |
-| `binding_id` | Một binding cụ thể gắn với service instance. | Nền tảng cấp và truyền trong path. | Nhận diện một lần cấp quyền/thông tin kết nối cho một consumer. |
+| `service_id` | A type of service offered by the broker. | Published by the broker in `services[].id` of the catalog. | Indicates which service the request targets, such as PostgreSQL or Redis. |
+| `plan_id` | A tier/configuration belonging to a service. | Published by the broker in `services[].plans[].id`. | Specifies the selected configuration for the service instance. |
+| `instance_id` | A specific service instance requested for management by the platform. | Issued by the platform and passed in the path. | Identifies the resource across provision, retrieve, update, deprovision, and operation tracking. |
+| `binding_id` | A specific binding attached to a service instance. | Issued by the platform and passed in the path. | Identifies a single grant of permissions/connection details to a consumer. |
 
-Có thể hình dung quan hệ của chúng như sau: broker công bố một `service_id`, service có các `plan_id`, nền tảng chọn một cặp service/plan để tạo `instance_id`, rồi có thể tạo một hoặc nhiều `binding_id` bên dưới instance đó.
+Their relationship can be pictured like this: the broker publishes a `service_id`, the service has `plan_id` values, the platform chooses a service/plan pair to create an `instance_id`, and can then create one or more `binding_id` entries beneath that instance.
 
 ```mermaid
 flowchart TD
-    C["Catalog của broker"] --> S["service_id: postgresql"]
+    C["Broker catalog"] --> S["service_id: postgresql"]
     S --> P1["plan_id: small"]
     S --> P2["plan_id: standard"]
     P2 --> I["instance_id: inst-7f21"]
@@ -25,13 +25,13 @@ flowchart TD
     I --> B2["binding_id: bind-worker-b"]
 ```
 
-Các chuỗi trong sơ đồ chỉ là ví dụ. Trong triển khai thực tế, ID có thể là UUID hoặc một chuỗi định danh khác theo quy ước của broker/nền tảng. Hãy xem chúng là giá trị opaque: dùng đúng giá trị đã nhận, không suy diễn ý nghĩa từ cấu trúc chuỗi, không thay bằng tên hiển thị và không tự tạo lại ID của phía còn lại.
+The strings in the diagram are examples only. In real deployments, IDs may be UUIDs or other identifier strings per broker/platform convention. Treat them as opaque values: use the exact received value, do not infer meaning from string structure, do not substitute display names, and never regenerate IDs belonging to the other party.
 
-## `service_id` và `plan_id` bắt nguồn từ catalog
+## `service_id` and `plan_id` Originate from the Catalog
 
-Broker công bố catalog qua `GET /v2/catalog`. Mỗi phần tử trong mảng `services` có `id`; mỗi service chứa mảng `plans`, trong đó mỗi plan cũng có `id`.
+The broker advertises its catalog via `GET /v2/catalog`. Each element in the `services` array has an `id`; each service contains a `plans` array, where each plan also has an `id`.
 
-Ví dụ catalog rút gọn:
+Minimal catalog example:
 
 ```json
 {
@@ -39,18 +39,18 @@ Ví dụ catalog rút gọn:
     {
       "id": "svc-postgresql",
       "name": "postgresql",
-      "description": "Cơ sở dữ liệu PostgreSQL được quản lý",
+      "description": "Managed PostgreSQL database",
       "bindable": true,
       "plans": [
         {
           "id": "plan-standard",
           "name": "standard",
-          "description": "Gói tiêu chuẩn"
+          "description": "Standard plan"
         },
         {
           "id": "plan-ha",
           "name": "high-availability",
-          "description": "Gói có khả năng sẵn sàng cao"
+          "description": "High-availability plan"
         }
       ]
     }
@@ -58,19 +58,19 @@ Ví dụ catalog rút gọn:
 }
 ```
 
-Trong ví dụ này, `svc-postgresql` là `service_id`; `plan-standard` và `plan-ha` là các `plan_id` thuộc service đó. `name` là tên dễ đọc cho con người, còn `id` là khóa giao thức mà nền tảng dùng trong các yêu cầu tiếp theo. Không nên dùng `name` thay cho `id`.
+In this example, `svc-postgresql` is the `service_id`; `plan-standard` and `plan-ha` are the `plan_id` values belonging to that service. `name` is the human-readable name, whereas `id` is the protocol key used by the platform in subsequent requests. Never use `name` in place of `id`.
 
-Broker phải giữ các ID catalog ổn định giữa những lần khởi động và triển khai. Nếu một phiên bản mới đổi ID của service hoặc plan trong khi các instance cũ vẫn tồn tại, những yêu cầu retrieve, update hoặc deprovision có thể không còn ánh xạ được đến đúng tài nguyên. Khi cần ngừng cung cấp một plan, cần có chiến lược tương thích với những instance đã được tạo theo plan đó.
+The broker must keep catalog IDs stable across restarts and deployments. If a new release changes a service or plan ID while old instances still exist, retrieve, update, or deprovision requests may fail to map to the right resources. When retiring a plan, establish a compatibility strategy for instances already created under that plan.
 
-`plan_id` luôn cần được kiểm tra trong ngữ cảnh service tương ứng. Một yêu cầu có thể chứa hai ID đều tồn tại nhưng kết hợp sai, ví dụ plan của Redis đi cùng service PostgreSQL. Broker cần xác thực quan hệ service-plan trước khi thực hiện thay đổi hạ tầng.
+`plan_id` must always be validated within the context of its corresponding service. A request can contain two IDs that both exist independently yet form an invalid combination, such as a Redis plan paired with a PostgreSQL service. The broker must verify the service-plan relationship before making infrastructure changes.
 
-## `instance_id` và `binding_id` do nền tảng truyền vào
+## `instance_id` and `binding_id` Are Passed In by the Platform
 
-Khi nền tảng yêu cầu tạo service instance, nó chọn `service_id` và `plan_id` từ catalog rồi cấp một `instance_id` cho tài nguyên cần tạo. ID này xuất hiện trong path của endpoint. Broker lưu ID đó làm khóa tham chiếu đến bản ghi nội bộ và tài nguyên thực tế ở hệ thống phía sau.
+When the platform requests creation of a service instance, it picks a `service_id` and `plan_id` from the catalog and generates an `instance_id` for the resource to create. This ID appears in the endpoint path. The broker stores that ID as the lookup key linking its internal record to the actual resource in the backing system.
 
-Một service instance có thể có nhiều binding. Mỗi yêu cầu bind mang một `binding_id` riêng, cũng nằm trong path và được nền tảng cấp. Vì vậy, broker nên nhận diện một binding bằng cặp `(instance_id, binding_id)`. Không nên chỉ dùng `binding_id` làm khóa nếu thiết kế lưu trữ không bảo đảm tính duy nhất toàn cục.
+A service instance can have multiple bindings. Each bind request carries its own `binding_id`, also located in the path and issued by the platform. Accordingly, the broker should identify a binding by the `(instance_id, binding_id)` pair. Do not use `binding_id` alone as the key if the storage design does not guarantee global uniqueness.
 
-Ví dụ:
+Example:
 
 ```text
 Service instance:
@@ -79,33 +79,33 @@ Service instance:
   plan_id     = plan-standard
 
 Bindings:
-  (inst-7f21, bind-app-a)     -> ứng dụng web
-  (inst-7f21, bind-worker-b)  -> worker xử lý nền
+  (inst-7f21, bind-app-a)     -> web application
+  (inst-7f21, bind-worker-b)  -> background worker
 ```
 
-Hai binding có thể tạo thông tin xác thực hoặc quyền truy cập riêng, dù cùng trỏ đến một service instance. Khi unbind một binding, broker chỉ thu hồi quyền gắn với binding đó; không được vô tình xóa cả service instance hoặc làm mất binding còn lại.
+Two bindings can produce separate credentials or access permissions even though both point to the same service instance. When unbinding one binding, the broker revokes only the permissions tied to that binding; it must never accidentally delete the service instance or disrupt remaining bindings.
 
-## Vị trí của các ID trong từng loại yêu cầu
+## Location of IDs in Each Request Type
 
-OSB API đặt ID vào path, query string hoặc request body tùy endpoint. Bảng sau tóm tắt các vị trí thường gặp trong vòng đời service instance và binding.
+The OSB API places IDs in the path, query string, or request body depending on the endpoint. The table below summarizes common locations across the service instance and binding lifecycle.
 
-| Loại yêu cầu | Endpoint | Vị trí của định danh |
+| Request Type | Endpoint | Identifier Locations |
 |---|---|---|
-| Đọc catalog | `GET /v2/catalog` | Response chứa `service_id` dưới `services[].id` và `plan_id` dưới `services[].plans[].id`; không cần `instance_id` hay `binding_id`. |
-| Provision | `PUT /v2/service_instances/{instance_id}` | `instance_id` ở path; `service_id` và `plan_id` trong body. |
-| Retrieve service instance | `GET /v2/service_instances/{instance_id}` | `instance_id` ở path; `service_id` và `plan_id` trong query. Dùng khi broker hỗ trợ khả năng retrieve instance. |
-| Update | `PATCH /v2/service_instances/{instance_id}` | `instance_id` ở path; `service_id` và `plan_id` trong body cùng các tham số cập nhật. |
-| Deprovision | `DELETE /v2/service_instances/{instance_id}` | `instance_id` ở path; `service_id` và `plan_id` trong query. |
-| Theo dõi thao tác | `GET /v2/service_instances/{instance_id}/last_operation` | `instance_id` ở path; `service_id`, `plan_id` và `operation` trong query khi có thao tác bất đồng bộ. |
-| Bind | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `instance_id` và `binding_id` ở path; `service_id` và `plan_id` trong body. |
-| Retrieve binding | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `instance_id` và `binding_id` ở path; `service_id` và `plan_id` trong query. Đây là khả năng tùy chọn của broker. |
-| Unbind | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `instance_id` và `binding_id` ở path; `service_id` và `plan_id` trong query. |
+| Read catalog | `GET /v2/catalog` | Response contains `service_id` under `services[].id` and `plan_id` under `services[].plans[].id`; no `instance_id` or `binding_id` needed. |
+| Provision | `PUT /v2/service_instances/{instance_id}` | `instance_id` in path; `service_id` and `plan_id` in body. |
+| Retrieve service instance | `GET /v2/service_instances/{instance_id}` | `instance_id` in path; `service_id` and `plan_id` in query. Used when the broker supports instance retrieval. |
+| Update | `PATCH /v2/service_instances/{instance_id}` | `instance_id` in path; `service_id` and `plan_id` in body alongside update parameters. |
+| Deprovision | `DELETE /v2/service_instances/{instance_id}` | `instance_id` in path; `service_id` and `plan_id` in query. |
+| Poll operation | `GET /v2/service_instances/{instance_id}/last_operation` | `instance_id` in path; `service_id`, `plan_id`, and `operation` in query when an async operation exists. |
+| Bind | `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `instance_id` and `binding_id` in path; `service_id` and `plan_id` in body. |
+| Retrieve binding | `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `instance_id` and `binding_id` in path; `service_id` and `plan_id` in query. This is an optional broker capability. |
+| Unbind | `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` | `instance_id` and `binding_id` in path; `service_id` and `plan_id` in query. |
 
-Các ví dụ endpoint sử dụng tiền tố `/v2` theo cấu trúc OSB API. Những khả năng retrieve instance hoặc retrieve binding chỉ được gọi khi broker công bố hỗ trợ feature tương ứng. Payload chi tiết còn có thể chứa `context`, `parameters`, `previous_values`, `app_guid`, `bind_resource` hoặc các trường khác tùy loại yêu cầu; chúng không thay thế bốn ID đang được giải thích.
+Endpoint examples use the `/v2` prefix per the OSB API structure. Instance retrieval or binding retrieval capabilities are only invoked when the broker advertises support for the corresponding feature. Detailed payloads may also include `context`, `parameters`, `previous_values`, `app_guid`, `bind_resource`, or other fields depending on the request type; they do not replace the four IDs explained here.
 
-### Provision: chọn service và plan để tạo instance
+### Provision: Selecting Service and Plan to Create an Instance
 
-Nền tảng gửi `PUT` đến endpoint service instance. `instance_id` nằm trên URL; `service_id` và `plan_id` nằm trong body:
+The platform sends `PUT` to the service instance endpoint. `instance_id` is in the URL; `service_id` and `plan_id` are in the body:
 
 ```http
 PUT /v2/service_instances/inst-7f21?accepts_incomplete=true HTTP/1.1
@@ -124,19 +124,19 @@ Content-Type: application/json
 }
 ```
 
-Broker dùng `service_id` để tìm service trong catalog, xác nhận `plan_id` thuộc service đó, rồi dùng `instance_id` để tra cứu hoặc tạo bản ghi vòng đời. `organization_guid`, `space_guid` và `parameters` cung cấp ngữ cảnh hoặc cấu hình bổ sung; chúng không phải ID thay thế cho service instance.
+The broker uses `service_id` to look up the service in the catalog, verifies `plan_id` belongs to that service, and uses `instance_id` to look up or create the lifecycle record. `organization_guid`, `space_guid`, and `parameters` provide additional context or configuration; they are not replacement IDs for the service instance.
 
-Nếu nền tảng gửi lại cùng yêu cầu do timeout, broker phải nhận ra `instance_id` đã được xử lý. Nếu cùng ID nhưng service, plan hoặc tham số không tương thích với bản ghi đã lưu, broker cần xử lý theo quy tắc xung đột của giao thức thay vì tạo thêm một tài nguyên khác.
+If the platform resends the same request due to a timeout, the broker must recognize that `instance_id` has already been processed. If the same ID is sent with an incompatible service, plan, or parameters compared to the stored record, the broker must respond according to the protocol's conflict rules rather than creating a second resource.
 
-### Retrieve và update: tiếp tục thao tác trên cùng instance
+### Retrieve and Update: Continuing Operations on the Same Instance
 
-Khi retrieve, `instance_id` vẫn nằm trong path. `service_id` và `plan_id` được truyền qua query để broker xác định ngữ cảnh dịch vụ:
+During retrieve, `instance_id` remains in the path. `service_id` and `plan_id` are passed in the query string so the broker can identify the service context:
 
 ```http
 GET /v2/service_instances/inst-7f21?service_id=svc-postgresql&plan_id=plan-standard HTTP/1.1
 ```
 
-Khi update, nền tảng dùng `PATCH` trên cùng `instance_id`; body chứa `service_id` và plan đích cùng các tham số cập nhật theo hợp đồng:
+During update, the platform uses `PATCH` on the same `instance_id`; the body contains `service_id`, the target plan, and update parameters per the contract:
 
 ```http
 PATCH /v2/service_instances/inst-7f21?accepts_incomplete=true HTTP/1.1
@@ -156,21 +156,21 @@ Content-Type: application/json
 }
 ```
 
-Trong ví dụ, `instance_id` không đổi vì đây vẫn là cùng một service instance. `plan_id` thể hiện plan đích của yêu cầu cập nhật; `previous_values` có thể giúp broker hiểu trạng thái trước cập nhật. Broker cần kiểm tra dịch vụ có hỗ trợ thay đổi plan và tổ hợp cấu hình đó hay không trước khi thực hiện.
+In this example, `instance_id` does not change because it is still the same service instance. `plan_id` represents the target plan of the update request; `previous_values` helps the broker understand the state prior to updating. The broker must verify whether the service supports the plan transition and configuration combination before executing.
 
-### Deprovision: xác định đúng instance cần thu hồi
+### Deprovision: Identifying the Exact Instance to Reclaim
 
-Yêu cầu deprovision sử dụng `DELETE`, với `instance_id` trong path và `service_id`, `plan_id` trong query:
+Deprovision requests use `DELETE`, with `instance_id` in the path and `service_id`, `plan_id` in the query string:
 
 ```http
 DELETE /v2/service_instances/inst-7f21?service_id=svc-postgresql&plan_id=plan-ha&accepts_incomplete=true HTTP/1.1
 ```
 
-Broker tra cứu bản ghi theo `instance_id`, sau đó đối chiếu service và plan với trạng thái đã lưu cùng yêu cầu. Việc đối chiếu giúp tránh thu hồi nhầm tài nguyên khi nền tảng gửi sai ID hoặc một request cũ được phát lại. Theo vòng đời thông thường, các binding liên quan cần được gỡ trước khi service instance bị thu hồi.
+The broker looks up the record by `instance_id`, then cross-checks service and plan against the persisted state along with the request. This verification prevents reclaiming the wrong resource if the platform sends an incorrect ID or replays a stale request. Under the normal lifecycle, associated bindings must be removed before the service instance is deprovisioned.
 
-### Bind: tạo một binding bên dưới instance
+### Bind: Creating a Binding Under an Instance
 
-Bind sử dụng cả `instance_id` và `binding_id` trong path. Body mang `service_id` và `plan_id`, cùng thông tin về consumer hoặc tham số binding nếu cần:
+Bind uses both `instance_id` and `binding_id` in the path. The body carries `service_id` and `plan_id`, along with consumer details or binding parameters if needed:
 
 ```http
 PUT /v2/service_instances/inst-7f21/service_bindings/bind-app-a HTTP/1.1
@@ -191,69 +191,69 @@ Content-Type: application/json
 }
 ```
 
-Broker kiểm tra instance tồn tại, service/plan phù hợp và service cho phép binding. Sau đó broker tạo quyền truy cập hoặc thông tin xác thực cho binding được nhận diện bằng `(inst-7f21, bind-app-a)`. `app_guid` mô tả ứng dụng tiêu thụ nếu có; nó không phải `binding_id` và không nên được dùng thay cho ID trên path.
+The broker verifies that the instance exists, the service/plan match, and the service allows binding. Then the broker creates access permissions or credentials for the binding identified by `(inst-7f21, bind-app-a)`. `app_guid` describes the consuming application if present; it is not `binding_id` and must not be used in place of the path ID.
 
-Một instance có thể có binding cho nhiều ứng dụng hoặc thành phần. Broker cần lưu riêng từng binding để có thể trả lại đúng thông tin khi retrieve (nếu hỗ trợ), và thu hồi đúng quyền khi unbind.
+One instance can have bindings for multiple applications or components. The broker must store each binding separately so it can return the exact details upon retrieval (if supported) and revoke the exact permissions upon unbind.
 
-### Retrieve binding và unbind
+### Retrieve Binding and Unbind
 
-Nếu broker hỗ trợ retrieve binding, nền tảng có thể gọi:
+If the broker supports binding retrieval, the platform can call:
 
 ```http
 GET /v2/service_instances/inst-7f21/service_bindings/bind-app-a?service_id=svc-postgresql&plan_id=plan-ha HTTP/1.1
 ```
 
-Khi unbind, hai ID instance và binding tiếp tục nằm trong path; service và plan nằm trong query:
+When unbinding, both instance and binding IDs remain in the path; service and plan are in the query string:
 
 ```http
 DELETE /v2/service_instances/inst-7f21/service_bindings/bind-app-a?service_id=svc-postgresql&plan_id=plan-ha HTTP/1.1
 ```
 
-Broker tìm đúng bản ghi binding theo cặp ID, xác minh nó thuộc service instance được chỉ định, rồi thu hồi thông tin xác thực hoặc quyền truy cập tương ứng. Nếu yêu cầu unbind được gửi lại, broker cần xử lý lặp an toàn để một binding đã thu hồi không bị tạo lại hoặc ảnh hưởng đến binding khác.
+The broker looks up the exact binding record by the ID pair, verifies it belongs to the specified service instance, and revokes the corresponding credentials or access permissions. If the unbind request is resent, the broker must handle retries safely so an already-revoked binding is not recreated or other bindings affected.
 
-## `operation` không phải là một trong bốn ID
+## `operation` Is Not One of the Four IDs
 
-Khi provision, update hoặc deprovision được xử lý bất đồng bộ, broker có thể trả một giá trị `operation` để nhận diện lần thực hiện đang chạy. Nền tảng dùng giá trị đó khi truy vấn `last_operation`:
+When provision, update, or deprovision is processed asynchronously, the broker may return an `operation` value identifying the running execution. The platform uses that value when polling `last_operation`:
 
 ```http
 GET /v2/service_instances/inst-7f21/last_operation?service_id=svc-postgresql&plan_id=plan-ha&operation=op-2025-04 HTTP/1.1
 ```
 
-Ở đây:
+Here:
 
-- `instance_id` xác định service instance đang được theo dõi.
-- `service_id` và `plan_id` xác định service/plan gắn với thao tác.
-- `operation` xác định lần thao tác bất đồng bộ cụ thể.
+- `instance_id` identifies the service instance being tracked.
+- `service_id` and `plan_id` identify the service/plan associated with the operation.
+- `operation` identifies the specific asynchronous execution.
 
-`operation` không thay thế `instance_id` và cũng không phải `binding_id`. Broker cần lưu quan hệ giữa operation, instance và trạng thái thao tác để có thể trả kết quả nhất quán sau khi ứng dụng khởi động lại hoặc khi nền tảng polling nhiều lần.
+`operation` does not replace `instance_id` and is not `binding_id`. The broker must persist the relationship between operation, instance, and operation status so it can return consistent results across application restarts or repeated platform polls.
 
-## Cách tổ chức tra cứu và lưu trữ trong broker
+## How to Organize Lookups and Storage in the Broker
 
-Một cách tổ chức dữ liệu dễ kiểm soát là tách định nghĩa catalog khỏi dữ liệu vòng đời:
+A manageable way to organize data is separating catalog definitions from lifecycle data:
 
-| Bản ghi | Khóa tra cứu gợi ý | Dữ liệu cần liên kết |
+| Record | Suggested Lookup Key | Data to Associate |
 |---|---|---|
-| Service definition | `service_id` | Tên, mô tả, trạng thái cung cấp và danh sách plan. |
-| Plan definition | `plan_id` trong quan hệ với service | Cấu hình, giới hạn, khả năng update/bind. |
-| Service instance | `instance_id` | `service_id`, `plan_id` hiện tại, ID tài nguyên phía sau, trạng thái và tham số cần thiết. |
-| Binding | `(instance_id, binding_id)` | Service instance cha, consumer, thông tin truy cập và trạng thái binding. |
-| Operation | `operation` trong quan hệ với `instance_id` | Loại thao tác, trạng thái, thời điểm cập nhật và kết quả lỗi an toàn. |
+| Service definition | `service_id` | Name, description, provisioning status, and plan list. |
+| Plan definition | `plan_id` scoped to its service | Configuration, limits, update/bind capabilities. |
+| Service instance | `instance_id` | `service_id`, current `plan_id`, backing resource ID, status, and necessary parameters. |
+| Binding | `(instance_id, binding_id)` | Parent service instance, consumer, access info, and binding status. |
+| Operation | `operation` scoped to `instance_id` | Operation type, status, update timestamp, and safe error outcome. |
 
-Các khóa trên là gợi ý mô hình hóa dữ liệu; cấu trúc bảng hoặc document cụ thể phụ thuộc hệ lưu trữ. Điểm quan trọng là có thể truy ngược từ ID trong request đến đúng bản ghi và tài nguyên phía sau, kể cả khi broker chạy nhiều bản sao.
+The keys above are data modeling suggestions; exact table or document schemas depend on your storage engine. What matters is being able to trace from the IDs in a request to the exact record and backing resource, even when the broker runs multiple replicas.
 
-Quy trình xử lý một request nên theo thứ tự:
+Request processing should follow this order:
 
-1. Đọc ID từ đúng vị trí của endpoint: path, query hoặc body.
-2. Kiểm tra ID bắt buộc có mặt và có định dạng hợp lệ theo giới hạn của ứng dụng.
-3. Tra cứu service/plan trong catalog hoặc trạng thái instance đã lưu.
-4. Xác minh quan hệ giữa service, plan, instance và binding trước khi gọi hạ tầng.
-5. Thực hiện thao tác có kiểm soát idempotency, rồi cập nhật trạng thái bền vững.
-6. Trả phản hồi theo hợp đồng OSB API, giữ nguyên các ID để nền tảng có thể tiếp tục vòng đời.
+1. Read IDs from the proper endpoint locations: path, query, or body.
+2. Verify required IDs are present and validly formatted per application constraints.
+3. Look up service/plan in the catalog or persisted instance state.
+4. Verify relationships among service, plan, instance, and binding before calling infrastructure.
+5. Execute the operation with idempotency control, then persist state durably.
+6. Return responses per the OSB API contract, preserving IDs so the platform can continue the lifecycle.
 
-Ví dụ logic kiểm tra ở mức khái niệm:
+Conceptual validation logic example:
 
 ```java
-// Pseudocode: minh họa thứ tự xác thực, không phải API cụ thể của framework.
+// Pseudocode: illustrates validation order, not a specific framework API.
 ServiceDefinition service = catalog.findService(request.serviceId());
 PlanDefinition plan = service.findPlan(request.planId());
 
@@ -266,43 +266,43 @@ if (instance != null) {
 return createAndPersistInstance(path.instanceId(), service, plan, request);
 ```
 
-Trong ứng dụng Spring Cloud Open Service Broker, phần xử lý request được ánh xạ vào các service/handler tương ứng của framework. Có thể tách `CatalogService`, `ServiceInstanceService`, `ServiceBindingService` và repository để mỗi phần phụ trách đúng loại đối tượng. Tên lớp và chữ ký phương thức thực tế phụ thuộc phiên bản thư viện được dự án sử dụng.
+In a Spring Cloud Open Service Broker application, request handling is mapped to the framework's corresponding services/handlers. You can separate `CatalogService`, `ServiceInstanceService`, `ServiceBindingService`, and repositories so each part owns the right entity types. Exact class names and method signatures depend on the library version used by the project.
 
-## Các lỗi dễ gặp khi xử lý ID
+## Common Mistakes When Handling IDs
 
-- **Dùng tên thay cho ID:** `postgresql` là tên hiển thị; broker phải xử lý `service_id` mà catalog đã công bố.
-- **Tạo lại ID catalog mỗi lần khởi động:** nền tảng có thể gửi các ID cũ của những instance đang tồn tại. ID service và plan cần ổn định.
-- **Nhầm `instance_id` với ID nội bộ của database:** lưu ánh xạ giữa hai giá trị; không giả định chúng giống nhau.
-- **Chỉ dùng `binding_id` để tra cứu:** dùng thêm `instance_id` để xác định binding thuộc instance nào.
-- **Không đối chiếu service và plan:** hai ID hợp lệ riêng lẻ vẫn có thể tạo thành một cặp không hợp lệ.
-- **Nhầm `app_guid` với `binding_id`:** một ID mô tả ứng dụng tiêu thụ, ID còn lại nhận diện binding trong OSB API.
-- **Nhầm `operation` với `instance_id`:** operation chỉ nhận diện lần xử lý bất đồng bộ, không định danh tài nguyên.
-- **Không giữ trạng thái sau retry:** request lặp có thể tạo tài nguyên hoặc thông tin xác thực trùng lặp.
-- **Ghi ID vào log cùng bí mật:** ID thường cần cho truy vết, nhưng credentials và dữ liệu nhạy cảm trong binding phải được che hoặc loại khỏi log.
+- **Using name instead of ID:** `postgresql` is a display name; the broker must process the `service_id` published in the catalog.
+- **Regenerating catalog IDs on every startup:** platforms may send legacy IDs for existing instances. Service and plan IDs must remain stable.
+- **Confusing `instance_id` with internal database IDs:** store a mapping between the two values; never assume they are identical.
+- **Looking up only by `binding_id`:** include `instance_id` to verify which instance the binding belongs to.
+- **Not cross-checking service and plan:** two individually valid IDs can still form an invalid pair.
+- **Confusing `app_guid` with `binding_id`:** one ID describes the consuming application, while the other identifies the binding in the OSB API.
+- **Confusing `operation` with `instance_id`:** operation identifies only an asynchronous execution, not the resource itself.
+- **Not persisting state across retries:** repeated requests can create duplicate resources or credentials.
+- **Logging IDs alongside secrets:** IDs are often needed for tracing, but credentials and sensitive binding data must be masked or excluded from logs.
 
-## Luồng tổng hợp
+## Combined Flow
 
-Chuỗi dưới đây thể hiện cách bốn ID xuất hiện xuyên suốt vòng đời thông thường:
+The sequence below shows how the four IDs appear throughout a typical lifecycle:
 
 ```mermaid
 sequenceDiagram
-    participant P as Nền tảng
+    participant P as Platform
     participant B as Service Broker
-    participant H as Hệ thống phía sau
+    participant H as Backing System
     P->>B: GET /v2/catalog
-    B-->>P: service_id và các plan_id
+    B-->>P: service_id and plan_id values
     P->>B: PUT service_instances/{instance_id}\nbody: service_id, plan_id
-    B->>H: Tạo tài nguyên theo service/plan
-    H-->>B: ID tài nguyên phía sau
-    B-->>P: Provision hoàn tất hoặc operation
+    B->>H: Create resource per service/plan
+    H-->>B: Backing resource ID
+    B-->>P: Provision completed or operation
     P->>B: PUT .../{instance_id}/service_bindings/{binding_id}\nbody: service_id, plan_id
-    B->>H: Tạo quyền truy cập cho binding
-    H-->>B: Thông tin kết nối
+    B->>H: Create access permissions for binding
+    H-->>B: Connection info
     B-->>P: Binding credentials
     P->>B: DELETE .../{instance_id}/service_bindings/{binding_id}
-    B->>H: Thu hồi quyền của binding
+    B->>H: Revoke binding permissions
     P->>B: DELETE service_instances/{instance_id}
-    B->>H: Thu hồi tài nguyên
+    B->>H: Reclaim resource
 ```
 
-Khi đọc hoặc triển khai một endpoint OSB API, hãy xác định trước đối tượng mà endpoint tác động, sau đó kiểm tra ID nào nằm trong path, query và body. Giữ đúng nguồn gốc và quan hệ của từng ID giúp broker xử lý đúng tài nguyên, hỗ trợ retry an toàn và duy trì vòng đời nhất quán giữa nền tảng, ứng dụng Spring và hệ thống hạ tầng phía sau.
+When reading or implementing an OSB API endpoint, first identify which entity the endpoint acts on, then check which IDs belong in the path, query, and body. Preserving the exact origin and relationships of each ID ensures the broker handles the right resources, supports safe retries, and maintains a consistent lifecycle across the platform, Spring application, and backing infrastructure.

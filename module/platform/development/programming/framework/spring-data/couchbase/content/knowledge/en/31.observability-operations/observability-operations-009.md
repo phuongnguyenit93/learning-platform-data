@@ -1,55 +1,55 @@
-# Dừng ứng dụng có kiểm soát và đóng tài nguyên SDK
+# Controlled Application Shutdown and Closing SDK Resources
 
-## 1. Tại sao shutdown là một phần của tính đúng đắn dữ liệu?
+## 1. Why Is Shutdown Part of Data Correctness?
 
-Ứng dụng Spring Boot dùng **Spring Data Couchbase** đang có các yêu cầu đọc/ghi Order, truy vấn SQL++, tác vụ đồng bộ Inventory và các publisher reactive. Khi Kubernetes thực hiện rolling deployment hoặc một process nhận tín hiệu dừng, việc gọi `Cluster.disconnect()` ngay lập tức có thể cắt mất đường truyền của các thao tác vẫn đang chạy.
+A Spring Boot application using **Spring Data Couchbase** has in-flight Order reads/writes, SQL++ queries, Inventory sync tasks, and reactive publishers. When Kubernetes performs a rolling deployment or a process receives a stop signal, calling `Cluster.disconnect()` immediately can sever active operations mid-flight.
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-- `POST /orders` đã gửi mutation tới Couchbase, nhưng process ngắt kết nối trước khi nhận ACK. Client không biết đơn hàng đã tồn tại hay chưa.
-- SQL++ `findByCustomerId` trả danh sách lâu do Index Service bận; web server đang dừng nhưng một worker vẫn cố gửi query mới qua SDK đã đóng.
-- Transaction đang ghi Inventory và Order; shutdown không phối hợp khiến caller chưa nhận được trạng thái commit rõ ràng.
-- WebFlux đã tạo `Mono` nhưng chưa subscribe; nếu tạo metric “đang chạy” ngay lúc tạo Publisher, drain sẽ đếm sai.
-- Một `@Scheduled` task chạy mỗi vài giây vẫn tiếp tục phát sinh SDK requests trong khi HTTP đã ngừng tiếp nhận.
-- Application tự tạo `ClusterEnvironment` riêng nhưng chỉ đóng `Cluster`, để lại resource do ứng dụng sở hữu.
+- `POST /orders` dispatched a mutation to Couchbase, yet the process disconnects before receiving the ACK. The client does not know whether the order exists.
+- SQL++ `findByCustomerId` takes a long time because the Index Service is busy; the web server is stopping, yet a worker tries to send a new query through an already-closed SDK.
+- A transaction is updating Inventory and Order; uncoordinated shutdown leaves callers without a clear commit status.
+- WebFlux created a `Mono` without subscribing yet; if an “in-flight” metric increments at Publisher creation, draining miscounts.
+- A `@Scheduled` task running every few seconds keeps issuing SDK requests while HTTP stopped accepting traffic.
+- The application built a custom `ClusterEnvironment` yet closes only `Cluster`, leaking application-owned resources.
 
-Chương **Quan sát và vận hành** của module **SPRING_DATA_COUCHBASE** cần giải quyết trọn vẹn vòng đời tài nguyên. Module này học xây tầng truy cập bằng **document mapping, Repository, `CouchbaseTemplate`, SQL++**, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để bảo đảm hiệu năng, nhất quán, khả năng vận hành.
+The **Observability and Operations** chapter of the **SPRING_DATA_COUCHBASE** module must address the full resource lifecycle. This module covers building the data access layer with **document mapping, Repositories, `CouchbaseTemplate`, and SQL++**, designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to ensure performance, consistency, and operability.
 
-**Mục tiêu của bài học:**
+**Lesson objectives:**
 
-1. Diễn giải quy trình dừng có kiểm soát ở HTTP, business workers, Repository/Template và Java SDK.
-2. Phân biệt **graceful shutdown**, **forced termination**, crash và network partition.
-3. Xác định ai sở hữu `Cluster`, `ClusterEnvironment`, `Bucket` và `Collection`; tránh đóng trùng hoặc rò rỉ.
-4. Ngừng tiếp nhận tác vụ mới, theo dõi in-flight, chờ hữu hạn, xử lý quá hạn mà không giả báo thành công.
-5. Thiết kế Spring Boot `SmartLifecycle`, Actuator readiness và cấu hình Kubernetes `SIGTERM`/grace period.
-6. Xử lý đúng KV mutations, CAS, durability, SQL++/GSI, transactions, retry, WebFlux cancellation khi shutdown.
-7. Ghi metrics/logs, kiểm thử và vận hành restart/rolling update an toàn.
+1. Explain controlled shutdown across HTTP, business workers, Repositories/Templates, and the Java SDK.
+2. Distinguish **graceful shutdown**, **forced termination**, crashes, and network partitions.
+3. Identify who owns `Cluster`, `ClusterEnvironment`, `Bucket`, and `Collection`, avoiding double-closes or leaks.
+4. Stop accepting new tasks, track in-flight work, wait with a bounded budget, and handle timeouts without falsely reporting success.
+5. Design Spring Boot `SmartLifecycle`, Actuator readiness, and Kubernetes `SIGTERM`/grace-period configuration.
+6. Handle KV mutations, CAS, durability, SQL++/GSI, transactions, retries, and WebFlux cancellation properly during shutdown.
+7. Record metrics/logs, write tests, and operate safe restarts/rolling updates.
 
-> Nguyên tắc: **Không mở công việc mới trên client sắp đóng; không đóng tài nguyên còn được công việc cũ dùng; và không coi việc ngắt kết nối là bằng chứng write đã rollback.**
+> Principle: **Do not start new work on a closing client; do not close resources still used by existing work; and never treat disconnection as proof a write rolled back.**
 
-## 2. Phân biệt dừng bình thường, dừng cưỡng bức và sự cố kết nối
+## 2. Distinguishing Clean Shutdown, Forced Termination, and Connection Failures
 
-| Tình huống | Ứng dụng có cơ hội drain? | Điều đáng chú ý |
+| Situation | Does the App Get a Chance to Drain? | Key Point |
 | --- | --- | --- |
-| **Rolling deployment / SIGTERM** | Thường có, nếu process nhận signal và được cấp grace period | Dừng traffic, chờ in-flight, đóng SDK |
-| **Operator chủ động stop** | Có thể có theo lifecycle của runtime | Cần thực hiện cleanup đúng thứ tự |
-| **Kubernetes grace period hết rồi SIGKILL** | Không còn cơ hội hoàn tất mã cleanup | Các mutation đang chạy có thể ambiguous |
-| **JVM crash, OOM kill, mất điện** | Không bảo đảm callback shutdown chạy | Phải có idempotency/recovery sau restart |
-| **Mất mạng nhưng process sống** | App vẫn chạy nhưng Couchbase requests lỗi/chậm | Timeout/retry/circuit breaker, không phải quy trình đóng tài nguyên |
-| **Couchbase failover/rebalance** | App thường không cần tự shutdown | SDK route/refresh topology, cần resilience |
-| **Admin disable traffic / maintenance** | Có thể chủ động chuyển draining | Không tự restart mọi pod hoặc mất capacity |
+| **Rolling deployment / `SIGTERM`** | Usually yes, if the process receives the signal and gets a grace period | Stop traffic, wait for in-flight, close SDK |
+| **Operator-initiated stop** | Possibly, per runtime lifecycle | Cleanup must run in the right order |
+| **Kubernetes grace period expires then `SIGKILL`** | No remaining chance to finish cleanup code | In-flight mutations may become ambiguous |
+| **JVM crash, OOM kill, power loss** | No guarantee shutdown callbacks run | Must have idempotency/recovery after restart |
+| **Network loss while process lives** | App keeps running while Couchbase requests fail/slow down | Timeout/retry/circuit breaker, not resource shutdown |
+| **Couchbase failover/rebalance** | App usually does not need to shut itself down | SDK reroutes/refreshes topology; needs resilience |
+| **Admin disables traffic / maintenance** | Can proactively enter draining | Do not restart all pods or drop capacity unnecessarily |
 
-**Graceful shutdown** là một kế hoạch *best effort có giới hạn thời gian*, không phải cam kết xử lý xong mọi tác vụ bất kể mất mạng, hết memory hoặc bị SIGKILL. Correctness phải đứng vững cả trong trường hợp shutdown không kịp chạy.
+**Graceful shutdown** is a *time-bounded best-effort* plan, not a guarantee to finish every task regardless of network loss, OOM, or `SIGKILL`. Correctness must still hold even when shutdown hooks never run.
 
-### 2.1. Một process có thể dừng sạch nhưng nghiệp vụ chưa hoàn tất
+### 2.1. A Process Can Exit Cleanly While Business Workflows Remain Unfinished
 
-Nếu Controller đã kết thúc HTTP response 202 nhưng một job gửi email/payments vẫn chạy bên ngoài request lifecycle, HTTP graceful shutdown chưa chứng minh workflow đã hoàn tất. Cần quản lý riêng **background work, message acknowledgements, persistent job state** và recovery.
+If the Controller returned HTTP 202 while an email/payment job continues outside the request lifecycle, HTTP graceful shutdown does not prove the workflow finished. Manage **background work, message acknowledgments, persistent job state**, and recovery separately.
 
-### 2.2. Một timeout không chứng minh mutation bị hủy
+### 2.2. A Timeout Does Not Prove a Mutation Was Canceled
 
-SDK có thể đã gửi `insert`/`replace` tới server, server áp dụng mutation rồi response bị mất khi ứng dụng đóng hoặc mạng gián đoạn. Idempotency key và readback/reconciliation vẫn cần thiết cho đường tạo đơn, bất kể shutdown được tổ chức tốt đến đâu.
+The SDK may have sent `insert`/`replace` to the server, the server applied it, and the response got lost while the app closed or the network cut. Idempotency keys and readback/reconciliation remain mandatory on order creation no matter how tidy shutdown is.
 
-## 3. Toàn cảnh trình tự dừng
+## 3. End-to-End Shutdown Sequence Overview
 
 ~~~mermaid
 sequenceDiagram
@@ -76,59 +76,59 @@ sequenceDiagram
     HTTP-->>K: Process exits
 ~~~
 
-Đây là **thứ tự mục tiêu**. Cách các callback Spring thực thi phụ thuộc phiên bản Spring Boot, phases, bean dependencies và cách tạo client. Không tự kết luận shutdown callbacks luôn chạy cùng thứ tự với sơ đồ nếu chưa kiểm thử thực tế.
+This is a **target sequence**. How Spring callbacks execute depends on Spring Boot version, phases, bean dependencies, and how clients were constructed. Never assume shutdown callbacks run in the exact diagram order without testing.
 
-### 3.1. Ba lớp “ngừng nhận mới”
+### 3.1. Three Layers of “Stop Accepting New Work”
 
-- **Ingress:** load balancer/Kubernetes không gửi request mới đến pod đang kết thúc.
-- **Application gate:** business code từ chối công việc mới ngay cả khi còn request trên kết nối cũ.
-- **Background producers:** scheduler, queue consumer, event listener, retry loop và async executor ngừng tạo DB calls.
+- **Ingress:** load balancer/Kubernetes stops routing new requests to the terminating pod.
+- **Application gate:** business code rejects new work even if requests arrive over existing connections.
+- **Background producers:** schedulers, queue consumers, event listeners, retry loops, and async executors stop issuing DB calls.
 
-Nếu chỉ thực hiện một lớp, SDK vẫn có thể bị gọi sau khi quá trình disconnect bắt đầu.
+If you implement only one layer, the SDK can still be invoked after disconnect starts.
 
-### 3.2. Hai lớp “chờ xong”
+### 3.2. Two Layers of “Wait for Completion”
 
-- **Web server drain:** các HTTP exchanges đang active có thời gian hoàn tất theo runtime.
-- **Business operation drain:** các job/Publisher, transaction callbacks, message handlers và SDK calls do ứng dụng quản lý.
+- **Web server drain:** active HTTP exchanges get time to finish per runtime configuration.
+- **Business operation drain:** application-managed jobs/Publishers, transaction callbacks, message handlers, and SDK calls.
 
-Hai con số này có thể khác nhau; không chỉ dùng HTTP active request count làm thước đo toàn bộ DB in-flight.
+These two counts can differ; never use HTTP active request count alone as the metric for all in-flight DB work.
 
-## 4. Sở hữu tài nguyên: ai có trách nhiệm đóng?
+## 4. Resource Ownership: Who Is Responsible for Closing?
 
-| Tài nguyên | Ai thường tạo | Nguyên tắc đóng |
+| Resource | Typical Creator | Closing Principle |
 | --- | --- | --- |
-| **`Cluster` được Boot auto-configure** | Spring Boot/Spring Data context | Để lifecycle của Spring quản lý, xác minh destroy callback thực |
-| **`Cluster` tự tạo bằng SDK** | Mã ứng dụng/bean factory riêng | Chủ sở hữu chịu trách nhiệm `disconnect()` khi không còn work |
-| **`ClusterEnvironment` tự tạo** | Ứng dụng xây environment riêng | Chủ sở hữu shutdown environment theo SDK version, sau client |
-| **Environment do SDK tạo/ngầm quản lý** | SDK/Cluster configuration | Không tự đóng hai lần qua tham chiếu mượn |
-| **`Bucket`, `Scope`, `Collection` handles** | Lấy từ `Cluster` | Không coi chúng là client/socket pool độc lập phải đóng từng handle |
-| **Spring Data Repository/Template** | Spring container | Không gọi `disconnect()` từ từng repository/service |
-| **Task executors/schedulers riêng** | Application/Framework | Ngừng intake, drain, rồi shutdown theo ownership |
-| **HTTP server/Actuator** | Spring Boot | Server graceful shutdown và lifecycle framework |
-| **Message consumers** | Connector/messaging framework | Pause intake/ack/checkpoint theo contract, tránh mất/replay sai |
+| **Boot auto-configured `Cluster`** | Spring Boot/Spring Data context | Let Spring lifecycle manage it; verify actual destroy callback |
+| **Manually created SDK `Cluster`** | Custom app code/bean factory | Owner must call `disconnect()` once no work remains |
+| **Manually created `ClusterEnvironment`** | App building custom environment | Owner shuts down environment per SDK version, after clients |
+| **SDK/implicitly managed environment** | SDK/Cluster configuration | Never double-close through a borrowed reference |
+| **`Bucket`, `Scope`, `Collection` handles** | Obtained from `Cluster` | Do not treat as independent client/socket pools to close per handle |
+| **Spring Data Repository/Template** | Spring container | Never call `disconnect()` from individual repositories/services |
+| **Custom task executors/schedulers** | Application/Framework | Stop intake, drain, then shut down per ownership |
+| **HTTP server/Actuator** | Spring Boot | Server graceful shutdown and framework lifecycle |
+| **Message consumers** | Connector/messaging framework | Pause intake/ack/checkpoint per contract to avoid loss or bad replays |
 
-### 4.1. Một `Cluster` thường dùng cho nhiều collection
+### 4.1. One `Cluster` Typically Serves Many Collections
 
-Không tạo `Cluster.connect` cho mỗi request, mỗi repository, mỗi health probe hoặc một customer ID. Kết nối mới mỗi request làm tăng bootstrap/TLS, giữ tài nguyên và gây reconnect storm trong rolling deploy. Dùng cluster bean chung với lifecycle được quản lý.
+Never call `Cluster.connect` per request, per repository, per health probe, or per customer ID. Connecting per request inflates bootstrap/TLS overhead, holds resources, and triggers reconnect storms during rolling deploys. Share a lifecycle-managed cluster bean.
 
-### 4.2. Không mượn bean rồi tự đóng
+### 4.2. Never Borrow a Bean and Close It Yourself
 
-Một service tiêm `Cluster` từ Spring Boot không nghiễm nhiên là **chủ sở hữu**. Nếu service tự gọi `cluster.disconnect()` trong `@PreDestroy` của chính nó trong khi những bean khác còn sử dụng client, thứ tự destroy có thể làm hỏng các tác vụ cuối.
+A service injecting `Cluster` from Spring Boot is not automatically its **owner**. If that service calls `cluster.disconnect()` in its own `@PreDestroy` while other beans still use the client, destruction order can break final tasks.
 
-### 4.3. Shared environment cần đếm quyền sở hữu
+### 4.3. Shared Environments Require Ownership Counting
 
-Nếu nhiều SDK Cluster instances cùng dùng một `ClusterEnvironment` do application tạo, environment thường cần tồn tại cho tới khi **mọi cluster dùng nó đã ngừng**. Đừng đóng environment khi chỉ một client kết thúc. Ngược lại, nếu environment được SDK quản lý nội bộ, đừng shutdown nó lần nữa từ wrapper khác.
+If multiple SDK `Cluster` instances share one application-created `ClusterEnvironment`, the environment must outlive **every cluster using it**. Do not shut down the environment when only one client finishes. Conversely, if the SDK created the environment internally, never shut it down separately from another wrapper.
 
-## 5. Ranh giới đóng `Cluster` và `ClusterEnvironment`
+## 5. Closing Boundaries for `Cluster` and `ClusterEnvironment`
 
-Với Java SDK 3.x, một client được ứng dụng sở hữu có thể được giải phóng khi hoàn tất tác vụ:
+In Java SDK 3.x, an application-owned client can be released once tasks finish:
 
 ~~~java
-// Minh họa: chỉ dùng nếu lớp hiện tại sở hữu cluster.
+// Illustration: use only if the current class owns the cluster.
 cluster.disconnect();
 ~~~
 
-Khi app tự cấu hình environment cho SDK, thứ tự khái niệm là:
+When the app builds a custom SDK environment, the conceptual order is:
 
 ~~~text
 Stop new requests / jobs
@@ -138,23 +138,23 @@ Stop new requests / jobs
   -> close remaining owned executors / exporters
 ~~~
 
-**Lưu ý về API cụ thể:** SDK cung cấp cách tạo/đóng environment theo phiên bản. Cần xác minh method như `environment.shutdown()`, semantic shutdown completion và thread resources trên SDK version đang dùng trước khi copy code production. Không trộn hướng dẫn dành cho SDK 2.x với Java SDK 3.x.
+**API note:** The SDK exposes environment creation/shutdown methods per version. Verify methods like `environment.shutdown()`, shutdown completion semantics, and thread resources on your exact SDK version before copying to production. Never mix SDK 2.x instructions with Java SDK 3.x.
 
-### 5.1. Không tự đóng `Bucket` hoặc `Collection` như socket độc lập
+### 5.1. Never Close `Bucket` or `Collection` as Standalone Sockets
 
-Các đối tượng `Bucket`/`Scope`/`Collection` trong Java SDK 3.x là handles qua client/context, không phải nơi phải tự mở/đóng TCP connection cho từng operation. Khi cluster được đóng đúng, các tài nguyên transport gắn với cluster được release theo SDK lifecycle.
+`Bucket`/`Scope`/`Collection` objects in Java SDK 3.x are handles backed by the client/context, not per-operation TCP connections to open and close. When `Cluster` closes properly, associated transport resources are released per the SDK lifecycle.
 
-### 5.2. Kiểm tra Spring Boot auto-configuration
+### 5.2. Verify Spring Boot Auto-Configuration
 
-Nếu project sử dụng `spring-boot-starter-data-couchbase`, Spring context thường tạo các beans SDK/Spring Data. Cần xác minh bean ownership và destroy semantics của phiên bản Spring Boot/Spring Data thực: **không thêm một destroy callback thứ hai chỉ vì thấy code sample gọi `disconnect()`**.
+If a project uses `spring-boot-starter-data-couchbase`, the Spring context creates SDK/Spring Data beans. Verify bean ownership and destroy semantics on your exact Spring Boot/Spring Data version: **do not add a second destroy callback just because a code sample calls `disconnect()`**.
 
-### 5.3. Đóng SDK không phải “flush hết mọi pending mutation”
+### 5.3. Closing the SDK Is Not “Flushing Every Pending Mutation”
 
-`disconnect()` kết thúc vòng đời client; không thể dùng nó làm bằng chứng rằng mọi request đã ACK, mọi transaction đã commit, hay mọi GSI đã bắt kịp. Muốn bảo đảm workflow, phải chờ operation-level results và lưu trạng thái domain trước khi đóng.
+`disconnect()` ends the client lifecycle; it cannot serve as proof that every request was ACKed, every transaction committed, or every GSI caught up. To guarantee workflow state, await operation-level results and persist domain state before closing.
 
-## 6. Spring Boot graceful shutdown: cấu hình đầu tiên cần có
+## 6. Spring Boot Graceful Shutdown: The First Configuration to Have
 
-Với những phiên bản Spring Boot hỗ trợ, cấu hình:
+On supported Spring Boot versions, configure:
 
 ~~~yaml
 server:
@@ -165,54 +165,54 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `server.shutdown=graceful` yêu cầu embedded web server xử lý shutdown theo cơ chế graceful được hỗ trợ, thay vì cắt ngay các exchanges đang hoạt động.
-- `spring.lifecycle.timeout-per-shutdown-phase` đặt ngân sách chờ **mỗi phase** của Spring lifecycle; không phải lời hứa tổng thời gian JVM sẽ dừng trong đúng 30 giây.
-- Việc server ngừng nhận kết nối mới và xử lý các request đang hoạt động có khác biệt theo Tomcat/Jetty/Reactor Netty/Undertow và phiên bản.
-- Background consumers, `@Async` và những task được tự tạo ngoài request lifecycle **không tự động** được tính là toàn bộ HTTP in-flight.
+- `server.shutdown=graceful` instructs the embedded web server to shut down gracefully rather than cutting active exchanges immediately.
+- `spring.lifecycle.timeout-per-shutdown-phase` sets the wait budget **per phase** of the Spring lifecycle; it is not a promise that total JVM shutdown completes in 30 seconds.
+- Exact behavior for stopping new connections and draining active requests varies across Tomcat, Jetty, Reactor Netty, Undertow, and versions.
+- Background consumers, `@Async`, and tasks spawned outside the request lifecycle are **not automatically** counted as HTTP in-flight requests.
 
-### 6.1. Phải đối chiếu với Kubernetes grace period
+### 6.1. Align with the Kubernetes Grace Period
 
-Nếu một phase chờ 30 giây, worker drain cũng 30 giây, SDK close còn cần thời gian, thì `terminationGracePeriodSeconds=30` có thể quá ngắn. Thiết kế **ngân sách tổng** bao gồm preStop, ingress propagation, app drain, SDK cleanup và một biên an toàn.
+If one phase waits 30 seconds, worker drain takes 30 seconds, and SDK close also needs time, `terminationGracePeriodSeconds=30` will be too short. Design a **total budget** covering `preStop`, ingress propagation, app drain, SDK cleanup, and a safety margin.
 
-### 6.2. Không chỉ thêm YAML rồi coi là xong
+### 6.2. Do Not Just Add YAML and Call It Done
 
-Một `@Scheduled` task vẫn phát sinh SQL++ query trong khi server ngừng HTTP, hoặc một class gọi SDK từ shutdown hook tự viết, có thể tạo request mới đúng lúc client đang đóng. Phải xem toàn bộ producers/consumers và ownership.
+A `@Scheduled` task still firing SQL++ queries while the web server stops HTTP, or a custom shutdown hook calling the SDK, can submit fresh requests right as the client closes. Audit all producers, consumers, and ownership.
 
-### 6.3. Không dùng `Thread.sleep` không giới hạn
+### 6.3. Never Use Unbounded `Thread.sleep`
 
-Một lệnh sleep trong `@PreDestroy` không chứng minh mọi tác vụ đã hoàn tất, đồng thời ăn hết shutdown budget. Cần **đếm in-flight và chờ có timeout**, có logs rõ số requests chưa kết thúc.
+Sleeping in `@PreDestroy` does not prove tasks finished and wastes shutdown budget. **Count in-flight operations and wait with a timeout**, logging unfinished counts clearly.
 
-## 7. Trình tự thực hiện ở mức nghiệp vụ
+## 7. Business-Level Execution Sequence
 
-Một stop sequence đề xuất:
+Recommended stop sequence:
 
-1. Công bố trạng thái **DRAINING** có timestamp, instance ID và reason (deployment, maintenance, operator).
-2. Ngừng cấp phát request mới qua readiness/ingress theo thiết kế.
-3. Chặn business DB operations mới tại app admission gate; trả lỗi an toàn nếu cần.
-4. Pause queue/message consumers và tắt phát sinh công việc từ scheduler.
-5. Hạn chế bắt đầu retry mới khi không còn đủ thời gian cho logical operation.
-6. Theo dõi các KV reads, writes, SQL++ queries, transactions và reactive subscriptions đang active.
-7. Chờ chúng hoàn thành trong ngân sách đã định; xử lý outcome thật.
-8. Lưu checkpoint/offset/ack của consumer chỉ sau khi xử lý đạt contract.
-9. Đánh dấu các write/transaction ambiguous cho reconciliation thay vì giả báo rollback.
-10. Dừng background executors theo ownership.
-11. Đóng `Cluster` và `ClusterEnvironment` thuộc quyền sở hữu của ứng dụng; để Spring đóng những beans do Spring quản lý.
-12. Emit các metrics/log shutdown final nếu pipeline còn hoạt động, rồi đóng exporter/logging resources theo framework.
-13. Process exit trước khi orchestrator cần dùng SIGKILL.
+1. Announce **DRAINING** state with timestamp, instance ID, and reason (deployment, maintenance, operator).
+2. Stop routing new requests via readiness/ingress per design.
+3. Reject new business DB operations at the app admission gate; return safe errors if needed.
+4. Pause queue/message consumers and disable new scheduler triggers.
+5. Stop starting new retries when insufficient time remains for the logical operation.
+6. Track active KV reads, writes, SQL++ queries, transactions, and reactive subscriptions.
+7. Wait for them to finish within the defined budget; handle real outcomes.
+8. Save consumer checkpoints/offsets/acks only after processing satisfies contracts.
+9. Mark ambiguous writes/transactions for reconciliation instead of falsely reporting rollback.
+10. Stop background executors according to ownership.
+11. Close application-owned `Cluster` and `ClusterEnvironment`; let Spring close Spring-managed beans.
+12. Emit final shutdown metrics/logs if pipelines remain up, then close exporter/logging resources per framework.
+13. Exit process before the orchestrator resorts to `SIGKILL`.
 
-### 7.1. Cửa sổ nhận request mới không thể tuyệt đối bằng 0
+### 7.1. The Window for New Requests Is Never Literally Zero
 
-Load balancer/kube-proxy/endpoints controller có propagation delay; keep-alive connections cũng có thể còn request in transit. Vì vậy bên cạnh readiness, **application gate** vẫn cần phản hồi có kiểm soát khi DRAINING thay vì tiếp tục tạo DB work tới cuối cùng.
+Load balancers, kube-proxy, and endpoint controllers have propagation delays; keep-alive connections can also carry requests already in transit. Alongside readiness, an **application gate** must respond safely when `DRAINING` rather than accepting new DB work until the very end.
 
-### 7.2. Tránh tạo deadlock trong quá trình drain
+### 7.2. Avoid Deadlocks During Drain
 
-Nếu task A chờ task B được enqueue vào cùng executor đã ngừng chấp nhận việc mới, “chờ mọi task hoàn tất” có thể bế tắc. Quy tắc ngừng producer trước nhưng vẫn cho phép **work continuation cần thiết để hoàn thành in-flight** cho tới khi drain kết thúc; phân biệt top-level new job và child task của job đang chạy.
+If task A waits on task B submitted to the same executor that already refuses all tasks, “wait for all tasks” can deadlock. Stop top-level producers first while still allowing **continuation work needed to finish in-flight tasks** until drain ends; separate new top-level jobs from child tasks of active jobs.
 
-## 8. Code: admission gate đồng bộ đếm in-flight an toàn
+## 8. Code: Synchronous Admission Gate Safely Counting In-Flight Work
 
-Ví dụ Java 17 dưới đây là một **gate của ứng dụng**, không phải SDK pending queue. Nó ngừng nhận operations mới khi `beginDrain()` được gọi, và cung cấp `awaitDrain` có timeout.
+The Java 17 example below is an **application gate**, not an SDK pending queue. It stops accepting new operations once `beginDrain()` is called and provides a bounded `awaitDrain`.
 
 ~~~java
 import java.time.Duration;
@@ -237,7 +237,7 @@ public final class OrderDbGate {
 
         inFlight.incrementAndGet();
 
-        // Kiểm tra lại để khép race với beginDrain().
+        // Double-check to close the race with beginDrain().
         if (!accepting.get()) {
             release();
             throw new DrainingException();
@@ -293,27 +293,27 @@ public final class OrderDbGate {
 }
 ~~~
 
-**Phạm vi và giới hạn:**
+**Scope and limitations:**
 
-- Chỉ đếm operations thực sự chạy **qua gate này**; mọi đường bỏ qua gate vẫn có thể dùng SDK khi shutdown.
-- Double-check sau increment ngăn một task đã đọc `accepting=true` nhưng chưa được tính in-flight truy cập SDK sau khi drain báo rỗng.
-- Nếu drain bắt đầu trước increment, request bị từ chối sau second check và không gọi DB.
-- Một operation đang chạy lúc bắt đầu drain vẫn được phép kết thúc; shutdown chờ nó.
-- `awaitDrain` trả `false` khi timeout; **không tự cancel operation** hay chứng minh server đã rollback.
-- Không bật lại `accepting=true` sau drain trên cùng instance nếu không thiết kế lại lifecycle và future state.
-- Gate này đồng bộ; không dùng `execute(Supplier<Mono<T>>)` để đo reactive I/O, vì nó chỉ đếm lúc tạo Publisher.
+- Only counts operations actually running **through this gate**; any path bypassing the gate can still hit the SDK during shutdown.
+- The double-check after increment prevents a task that read `accepting=true` before being counted as in-flight from hitting the SDK after drain reports empty.
+- If drain started before increment, the request is rejected at the second check without hitting the DB.
+- An operation already running when drain begins is allowed to finish; shutdown waits for it.
+- `awaitDrain` returns `false` on timeout; **it does not cancel the operation** or prove the server rolled back.
+- Never flip `accepting=true` back on after draining on the same instance without redesigning lifecycle and future state.
+- This gate is synchronous; never pass `execute(Supplier<Mono<T>>)` to measure reactive I/O, because it only counts Publisher creation.
 
-### 8.1. Không biến gate thành nơi retry vô hạn
+### 8.1. Do Not Turn the Gate into an Infinite Retry Waiting Room
 
-Nếu `execute` bọc một Repository method có retry 10 phút, gate vẫn thấy nó in-flight nhưng shutdown timeout. Dùng deadline/attempt budget ở tầng thấp và tắt nguồn new retries khi DRAINING theo domain policy.
+If `execute` wraps a Repository method that retries for 10 minutes, the gate keeps seeing it as in-flight while shutdown times out. Enforce lower-level deadline/attempt budgets and stop new retries when `DRAINING` per domain policy.
 
-### 8.2. Map lỗi DrainingException thành response có ý nghĩa
+### 8.2. Map `DrainingException` to a Meaningful Response
 
-Với request mới vừa tới trong cửa sổ drain, có thể trả 503/`Retry-After` theo API contract; riêng mutation timeout/unknown-outcome phải trả thông tin tránh retry mù. Đừng catch `DrainingException` rồi trả HTTP 200 hoặc danh sách rỗng.
+For brand-new requests arriving during the drain window, returning 503/`Retry-After` per API contract is appropriate; for mutation timeouts/unknown outcomes, return details preventing blind retries. Never catch `DrainingException` and return HTTP 200 or an empty list.
 
-## 9. Kết nối gate với Repository/Service
+## 9. Wiring the Gate into Repositories/Services
 
-Giả sử Spring Data Repository trả `Optional<OrderDocument>` theo key:
+Suppose a Spring Data Repository returns `Optional<OrderDocument>` by key:
 
 ~~~java
 import java.util.NoSuchElementException;
@@ -339,21 +339,21 @@ public final class OrderReadService {
 }
 ~~~
 
-Bean `OrderDbGate` phải được đăng ký đúng trong Spring context (ví dụ qua `@Bean` hoặc `@Component`). `OrderRepository` là interface cụ thể do Spring Data tạo với entity phù hợp.
+The `OrderDbGate` bean must be properly registered in the Spring context (e.g., via `@Bean` or `@Component`). `OrderRepository` is a concrete Spring Data interface for the matching entity.
 
-### 9.1. Domain operation lớn hơn một DB call
+### 9.1. A Domain Operation Is Larger Than One DB Call
 
-Nếu tạo Order gồm validate → KV insert → publish event, đặt gate chỉ quanh `insert` chưa chắc drain đã tính thời gian publish/checkpoint; đặt **logical-work gate** quanh toàn bộ operation khi nghiệp vụ cần. Có thể có metric `logicalInFlight` và `dbInFlight` riêng, không dùng chung một số với hai nghĩa khác nhau.
+If creating an Order involves validate → KV insert → publish event, wrapping only `insert` leaves publish/checkpoint time outside drain; wrap the **logical-work gate** around the full operation when required by business rules. You can expose separate `logicalInFlight` and `dbInFlight` metrics rather than sharing one number for two meanings.
 
-### 9.2. Lỗi business không được đếm là shutdown failure
+### 9.2. Business Errors Must Not Be Counted as Shutdown Failures
 
-Một Order không tồn tại và `findById` trả empty có thể là HTTP 404 bình thường. Gate vẫn giảm in-flight qua `finally`, nhưng metric/error classifier nên phân biệt not-found với timeout/SDK unavailable.
+A missing Order where `findById` returns empty can be a normal HTTP 404. The gate still decrements in-flight in `finally`, while metrics/error classifiers should distinguish not-found from timeouts/SDK unavailability.
 
-## 10. `SmartLifecycle` để ngừng work trước khi Spring hủy beans
+## 10. `SmartLifecycle` to Stop Work Before Spring Destroys Beans
 
-Spring cung cấp `SmartLifecycle` để các components quản lý start/stop và **phase**. Khi context đóng, `stop(Runnable callback)` cho phép một component thực hiện shutdown bất đồng bộ, rồi báo callback khi xong; framework có thể chờ trong budget cấu hình.
+Spring provides `SmartLifecycle` so components can manage start/stop and **phases**. When the context closes, `stop(Runnable callback)` lets a component perform asynchronous shutdown and invoke the callback once done; the framework waits within its configured budget.
 
-Ví dụ tối giản dùng `OrderDbGate` ở mục 8:
+Minimal example using `OrderDbGate` from section 8:
 
 ~~~java
 import java.time.Duration;
@@ -383,8 +383,8 @@ public final class OrdersDrainLifecycle implements SmartLifecycle {
             try {
                 boolean clean =
                         gate.awaitDrain(Duration.ofSeconds(20));
-                // Ghi metric/log clean, gate.inFlight()
-                // và shutdown duration trước khi trả callback.
+                // Record clean metric/log, gate.inFlight(),
+                // and shutdown duration before invoking callback.
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             } finally {
@@ -420,26 +420,26 @@ public final class OrdersDrainLifecycle implements SmartLifecycle {
 }
 ~~~
 
-**Các giới hạn triển khai:**
+**Implementation limits:**
 
-- `start` ở đây không mở kết nối: Spring đã tạo/tiêm client theo cấu hình context.
-- `stop(Runnable)` báo callback **sau khi chờ hoặc hết ngân sách**, không block thread lifecycle caller vô hạn.
-- Khi timeout, callback vẫn cần báo để framework không bị treo; **các operation chưa xong vẫn có outcome chưa rõ** và phải có domain recovery.
-- `getPhase=0` chỉ minh họa; SmartLifecycle dừng phase cao trước phase thấp. Cần kiểm thử phase của web server, consumers và SDK-owning beans trên Spring Boot version thật.
-- Đừng tạo nhiều bean cùng cố điều khiển cùng gate mà không thống nhất owner.
-- Đừng dùng giải pháp này làm workaround nếu framework/consumer đã có graceful shutdown management; cần tích hợp để không cạnh tranh/đóng trùng.
+- `start` here does not open connections: Spring already created/injected the client per context config.
+- `stop(Runnable)` invokes the callback **after drain completes or budget expires**, without blocking the lifecycle caller thread indefinitely.
+- On timeout, the callback must still run so the framework does not hang; **unfinished operations remain in an uncertain outcome state** requiring domain recovery.
+- `getPhase=0` is illustrative only; `SmartLifecycle` stops higher phases before lower phases. Test actual phases of the web server, consumers, and SDK-owning beans on your real Spring Boot version.
+- Never let multiple beans independently control the same gate without a single clear owner.
+- Do not use this as a workaround if a framework/consumer already has graceful shutdown management; integrate cleanly to avoid races or double closes.
 
-### 10.1. Phase không thay thế dependency ordering
+### 10.1. Phases Do Not Replace Dependency Ordering
 
-Dù `SmartLifecycle` cho phép dừng sớm một số producers, Java bean destruction và `@PreDestroy` của custom Cluster wrapper vẫn có thứ tự dựa trên dependency/context. Luôn kiểm tra bằng integration test xem **không có DB call nào phát sinh sau khi SDK đóng**.
+Even though `SmartLifecycle` can stop certain producers early, Java bean destruction and `@PreDestroy` on custom `Cluster` wrappers still follow dependency/context ordering. Always verify with integration tests that **zero DB calls occur after the SDK closes**.
 
-### 10.2. Không xây một thread riêng mỗi request
+### 10.2. Never Spawn a Dedicated Thread Per Request
 
-Thread ở ví dụ chỉ được tạo **một lần lúc shutdown**. Không tạo thread cho từng request để “đợi SDK”; việc làm đó tăng resource và làm drain khó kiểm soát. Trong hệ thống lớn, có thể dùng một lifecycle executor được quản lý, với shutdown policy rõ.
+The thread in the example is created **once at shutdown**. Never spawn a thread per request “to wait on the SDK”; that consumes resources and makes draining uncontrollable. In large systems, use a managed lifecycle executor with a clear shutdown policy.
 
-## 11. `@PreDestroy` dùng đúng khi nào?
+## 11. When Is `@PreDestroy` Appropriate?
 
-`@PreDestroy` (Jakarta trên Spring Boot 3+) chạy trong quá trình hủy bean, phù hợp giải phóng tài nguyên **do chính bean sở hữu**.
+`@PreDestroy` (Jakarta in Spring Boot 3+) runs during bean destruction and fits releasing resources **owned by that bean itself**.
 
 ~~~java
 import jakarta.annotation.PreDestroy;
@@ -457,60 +457,60 @@ public final class OwnedResourceCleanup {
     }
 }
 
-// SomeApplicationOwnedResource minh họa một tài nguyên
-// do ứng dụng sở hữu, không phải bean Cluster mượn từ Boot.
+// SomeApplicationOwnedResource illustrates an application-owned
+// resource, not a Cluster bean borrowed from Boot.
 ~~~
 
-Ở ví dụ này, `SomeApplicationOwnedResource` là interface/class do ứng dụng cung cấp, không phải API Couchbase. Mục tiêu là minh họa ownership boundary, **không** bảo rằng mọi `@PreDestroy` nên gọi SDK disconnect.
+Here `SomeApplicationOwnedResource` is an application-supplied interface/class, not a Couchbase API. It illustrates ownership boundaries—**not** that every `@PreDestroy` should call SDK `disconnect()`.
 
-### 11.1. Khi nào không nên gọi `cluster.disconnect()` trong `@PreDestroy` của service?
+### 11.1. When Should a Service Not Call `cluster.disconnect()` in `@PreDestroy`?
 
-Nếu `Cluster` được Spring Boot tạo và shared bởi Repository, Template, health indicator và các workers, một service không nên chủ động đóng cluster khi bean của nó bị destroy. Để bean owner/framework xử lý, với lifecycle drain đã hoàn tất trước đó.
+If `Cluster` is created by Spring Boot and shared by Repositories, Templates, health indicators, and workers, an individual service must not close the cluster when its bean is destroyed. Leave that to the owning bean/framework after lifecycle drain completes.
 
-### 11.2. Callback không được giả định chạy lúc crash/SIGKILL
+### 11.2. Never Assume Callbacks Run During a Crash or `SIGKILL`
 
-`@PreDestroy` hoặc JVM shutdown hook không bảo đảm chạy khi kernel kill, host mất điện, OOM kill hoặc process bị force terminate. Do đó một Order operation phải an toàn với **at-least-once delivery**, duplicate retry hoặc unknown write outcome ngay cả khi không có cleanup.
+`@PreDestroy` and JVM shutdown hooks are not guaranteed to run on kernel kills, host power loss, OOM kills, or forced process termination. Order operations must therefore remain safe under **at-least-once delivery**, duplicate retries, or unknown write outcomes even when cleanup never executes.
 
-### 11.3. Tránh đăng ký cùng cleanup ở nhiều cơ chế
+### 11.3. Avoid Registering the Same Cleanup Across Multiple Mechanisms
 
-Một resource có cả `@PreDestroy`, `DisposableBean.destroy`, `@Bean(destroyMethod=...)` và JVM shutdown hook có thể bị close lặp hoặc sai phase. Chọn **một owner** và một contract đóng; nếu API close idempotent thì vẫn không nên dựa vào đó để che lỗi ownership.
+A resource wired with `@PreDestroy`, `DisposableBean.destroy`, `@Bean(destroyMethod=...)`, and a JVM shutdown hook can get closed repeatedly or in the wrong phase. Pick **one owner** and one closing contract; even if `close` is idempotent, never rely on that to mask ownership bugs.
 
-## 12. Dừng nguồn công việc: scheduler, queue consumer và async worker
+## 12. Stopping Work Sources: Schedulers, Queue Consumers, and Async Workers
 
-HTTP ngừng nhận traffic chỉ ngăn một đường input. Hệ thống thực tế còn:
+Stopping HTTP traffic closes only one input path. Real systems also have:
 
-- `@Scheduled` task quét Orders hết hạn hoặc tổng hợp báo cáo.
-- `@Async`/`ThreadPoolTaskExecutor` chạy tác vụ nền.
-- Kafka/RabbitMQ/queue listener hoặc custom poller xử lý event.
-- Reactor stream liên tục, retry loops, interval timers.
+- `@Scheduled` tasks scanning expired Orders or aggregating reports.
+- `@Async`/`ThreadPoolTaskExecutor` running background tasks.
+- Kafka/RabbitMQ/queue listeners or custom pollers processing events.
+- Continuous Reactor streams, retry loops, and interval timers.
 - Transaction cleanup/reconciliation jobs.
-- Application startup/shutdown listeners kích hoạt workload phụ.
+- Application startup/shutdown listeners triggering auxiliary workloads.
 
-**Trình tự phù hợp:**
+**Proper sequence:**
 
-1. Mark draining, không nhận **top-level jobs** mới.
-2. Pause/stop polling/consumption theo APIs của framework.
-3. Cho phép những subtasks cần thiết của in-flight work kết thúc.
-4. Chờ có timeout; ghi outstanding work, retry/cancel status.
-5. Acknowledge/checkpoint những message đã xử lý đúng contract.
-6. Giữ message chưa xử lý để có thể redeliver, dùng idempotency để chống duplicate.
-7. Shutdown executor/publisher/consumer do app sở hữu, rồi mới đóng SDK.
+1. Mark draining; stop accepting new **top-level jobs**.
+2. Pause/stop polling/consumption using framework APIs.
+3. Allow necessary subtasks of in-flight work to finish.
+4. Wait with a timeout; record outstanding work and retry/cancel statuses.
+5. Acknowledge/checkpoint only messages processed per contract.
+6. Leave unprocessed messages redeliverable and rely on idempotency against duplicates.
+7. Shut down application-owned executors/publishers/consumers before closing the SDK.
 
-### 12.1. Không ack message trước khi write được xác minh
+### 12.1. Never Ack a Message Before the Write Is Verified
 
-Nếu consumer nhận Order event, ack Kafka message trước khi KV write có ACK/durability phù hợp, process có thể chết và mất cơ hội retry. Nếu write đã ACK rồi process chết trước ack, message có thể được xử lý lại; vì vậy **idempotent writes** là thiết kế mặc định đáng tin cậy.
+If a consumer receives an Order event and acks the Kafka message before the KV write obtains proper ACK/durability, a crash loses the retry opportunity. If the write ACKed and the process dies before acking Kafka, the message redelivers; hence **idempotent writes** are the reliable default.
 
-### 12.2. Không chờ mọi `CompletableFuture` mà quên child tasks
+### 12.2. Do Not Wait on Some `CompletableFuture`s While Forgetting Child Tasks
 
-Có thể có future không được quản lý, fire-and-forget `subscribe()` hoặc job chạy trong executor khác. Trước khi cam kết “drain complete”, inventary các luồng tạo công việc và áp dụng structured ownership/ack tracking.
+Unmanaged futures, fire-and-forget `subscribe()` calls, or jobs on separate executors may exist. Before declaring “drain complete”, inventory all work-spawning paths and enforce structured ownership/ack tracking.
 
-### 12.3. Stop retries khi đang drain
+### 12.3. Stop Retries While Draining
 
-Không phát thêm application retries sau khi shutdown deadline đã gần hết; nếu outcome một write chưa rõ, lưu logical command state để recovery thay vì giữ pod sống vô hạn.
+Do not kick off additional application retries once the shutdown deadline is near; if a write's outcome is unknown, persist the logical command state for recovery rather than keeping the pod alive indefinitely.
 
-## 13. Executor shutdown và các nguy cơ deadlock
+## 13. Executor Shutdown and Deadlock Risks
 
-Với Spring `ThreadPoolTaskExecutor` hoặc `TaskScheduler`, configuration về chờ tasks kết thúc có thể phụ thuộc Spring Boot và Spring Framework version. Ví dụ định hướng, cần xác nhận properties/version thực:
+For Spring `ThreadPoolTaskExecutor` or `TaskScheduler`, task-wait properties depend on Spring Boot and Spring Framework versions. Illustrative guidance—verify real properties/version:
 
 ~~~yaml
 spring:
@@ -525,90 +525,90 @@ spring:
         await-termination-period: 20s
 ~~~
 
-**Đừng hiểu** những property này là đảm bảo mọi custom thread/executor do ứng dụng tự `new` đều được Spring quản lý. Khi app tạo `ExecutorService` riêng, app là owner và phải quản lý `shutdown`/`awaitTermination`/`shutdownNow` theo contract.
+**Do not assume** these properties manage custom threads/executors you instantiated directly with `new`. When the app creates its own `ExecutorService`, the app owns it and must manage `shutdown`/`awaitTermination`/`shutdownNow` per contract.
 
-### 13.1. `shutdownNow()` chỉ yêu cầu hủy, không cam kết hủy remote write
+### 13.1. `shutdownNow()` Only Requests Cancellation; It Never Cancels Remote Writes
 
-Interrupt/cancel một thread đang chờ SDK không bảo đảm server chưa áp dụng mutation. Không dùng nó như một rollback primitive. Với transaction, dùng recovery/SDK transaction semantics thực, không tự assert commit đã rollback.
+Interrupting/canceling a thread waiting on the SDK does not guarantee the server has not applied the mutation. Never treat it as a rollback primitive. For transactions, rely on recovery and real SDK transaction semantics rather than asserting commit rolled back.
 
-### 13.2. Phải tránh deadlock khi ngừng executor quá sớm
+### 13.2. Avoid Deadlocks from Shutting Down Executors Too Early
 
-Một request đang xử lý chờ callback được schedule lên executor đã shutdown sẽ không bao giờ hoàn tất. Ngừng nguồn **top-level new work** trước, nhưng giữ tài nguyên phục vụ tasks đang hoạt động đủ lâu để drain xong.
+An in-flight request awaiting a callback scheduled onto an already-shutdown executor will never complete. Stop **top-level new work** first while keeping resources serving active tasks alive long enough to finish draining.
 
-### 13.3. Không để drain vượt quá grace period tổng
+### 13.3. Do Not Let Drain Exceed the Total Grace Period
 
-Chờ 20 giây ở HTTP, tiếp 20 giây ở scheduler, rồi 20 giây ở SDK close có thể vượt Kubernetes grace 30 giây. Mỗi phase có budget riêng nhưng phải tính được **upper bound tổng** và có margin.
+Waiting 20 seconds on HTTP, another 20 seconds on schedulers, and 20 seconds on SDK close easily exceeds a 30-second Kubernetes grace period. Each phase has its own budget, yet you must calculate the **combined upper bound** and leave a margin.
 
-## 14. SQL++ query đang chạy và result materialization lúc shutdown
+## 14. In-Flight SQL++ Queries and Result Materialization at Shutdown
 
-Một `CouchbaseRepository.findByCustomerId` hoặc `CouchbaseTemplate.findByQuery` có thể thực thi SQL++ và mapping ra entity. Cần xác định **khi nào DB operation được coi là hoàn thành**:
+A `CouchbaseRepository.findByCustomerId` or `CouchbaseTemplate.findByQuery` runs SQL++ and maps entities. Define **when the DB operation is considered complete**:
 
-| Mốc | Đã hoàn tất toàn logical request? |
+| Milestone | Is the Full Logical Request Done? |
 | --- | --- |
-| Gửi query tới SDK | Chưa |
-| Query Service bắt đầu chạy | Chưa |
-| SDK nhận một phần rows | Chưa chắc |
-| API trả `QueryResult` nhưng rows chưa materialize theo caller | Phụ thuộc API/cách dùng |
-| Repository đã trả danh sách entities đầy đủ | Có thể hoàn tất DB call, chưa chắc HTTP serialization |
-| HTTP response gửi xong | Hoàn tất request theo web server instrumentation |
+| Query dispatched to SDK | No |
+| Query Service begins running | No |
+| SDK receives partial rows | Not necessarily |
+| API returns `QueryResult`, rows not materialized by caller | Depends on API/usage |
+| Repository returns full entity list | DB call may be done; HTTP serialization may still run |
+| HTTP response write finishes | Request complete per web server instrumentation |
 
-### 14.1. Đừng đóng SDK khi row stream còn active
+### 14.1. Do Not Close the SDK While Row Streams Are Active
 
-Với streaming query/results reactive, một HTTP exchange có thể tiếp tục đọc rows sau khi handler trả Publisher. Gate phải bám **subscription lifecycle**, không chỉ lúc controller method trả về.
+With streaming queries/reactive results, an HTTP exchange keeps reading rows after the controller method returns the Publisher. Gates must follow **the subscription lifecycle**, not just controller return.
 
-### 14.2. Consistency wait không được xem là “connection leak”
+### 14.2. Consistency Waits Are Not “Connection Leaks”
 
-SQL++ `REQUEST_PLUS` có thể chờ GSI cập nhật, đặc biệt sau đợt writes lớn hoặc failover/rebalance. Khi drain timeout, hãy ghi query consistency mode, Index backlog/Query wait nếu có, không gán mọi chậm trễ là SDK không đóng socket.
+SQL++ `REQUEST_PLUS` may wait for GSI catch-up, especially after heavy writes or failover/rebalance. When drain times out, log query consistency mode and Index backlog/Query wait if available—do not blame every delay on the SDK failing to close sockets.
 
-### 14.3. Không chạy DDL hoặc heavy scan trong shutdown hook
+### 14.3. Never Run DDL or Heavy Scans in Shutdown Hooks
 
-Tạo, xóa hay rebuild index khi ứng dụng dừng có thể tốn tải và làm stop chậm. Schema migration thuộc workflow triển khai có kiểm soát, không là nhiệm vụ của `@PreDestroy`.
+Creating, dropping, or rebuilding indexes during app shutdown consumes load and stalls stops. Schema migrations belong to controlled deployment workflows, never `@PreDestroy`.
 
-## 15. Timeout, deadline và ngân sách shutdown
+## 15. Timeouts, Deadlines, and the Shutdown Budget
 
-Tại thời điểm nhận `SIGTERM`, ứng dụng có thể đang xử lý một request với HTTP deadline dài hơn thời gian orchestrator cho phép. Cần xác định nguyên tắc **ngân sách tổng**.
+When `SIGTERM` arrives, the app may be handling a request whose HTTP deadline exceeds what the orchestrator grants. Define a **total budget** rule.
 
 ~~~text
-Kubernetes termination grace window    ví dụ 70s
-  Optional preStop/drain signal          một phần
-  Ingress/endpoints propagation         một phần
-  HTTP graceful stop                    tới giới hạn framework
-  Worker/DB in-flight drain             ví dụ tối đa 25s
-  SDK close / environment shutdown      cần biên dự phòng
-  Final logs/exit                       phần còn lại
+Kubernetes termination grace window    e.g. 70s
+  Optional preStop/drain signal          portion
+  Ingress/endpoints propagation          portion
+  HTTP graceful stop                     up to framework limit
+  Worker/DB in-flight drain              e.g. max 25s
+  SDK close / environment shutdown       needs buffer
+  Final logs/exit                        remainder
 ~~~
 
-Các con số chỉ để minh họa, không phải timeout mặc định chuẩn. Ngân sách có thể **chồng lấn** giữa phases, nhưng không được lấy các cấu hình độc lập rồi giả sử tổng tự vừa termination grace.
+Numbers are illustrative only, not standard defaults. Budgets can **overlap** across phases, yet never configure phases independently and assume the sum fits termination grace.
 
-### 15.1. Quy tắc deadline cho công việc đang chạy
+### 15.1. Deadline Rules for In-Flight Work
 
-- Work mới phải bị từ chối khi draining.
-- Work cũ chỉ tiếp tục nếu còn khả năng hoàn thành trong deadline hợp lý.
-- Retry/backoff phải xét **remaining total budget**, không làm lại full timeout mỗi attempt.
-- Nếu không thể xác minh kết quả write trước deadline, lưu trạng thái uncertain theo workflow đã thiết kế.
-- Khi hết budget, log outstanding count/operation category; không chặn JVM vô hạn.
+- New work must be rejected when draining.
+- Existing work continues only if it can plausibly complete within a reasonable deadline.
+- Retries/backoff must honor **remaining total budget**, not restart a full timeout per attempt.
+- If a write outcome cannot be verified before the deadline, persist uncertain state per workflow design.
+- When budget expires, log outstanding counts/operation categories; never block the JVM forever.
 
-### 15.2. SIGKILL có thể đến sớm hơn dự tính
+### 15.2. `SIGKILL` Can Arrive Earlier Than Expected
 
-Node crash, eviction conditions, operator force-delete hoặc runtime issues có thể cắt thời gian; không có shutdown code nào bảo đảm xử lý mọi trường hợp. Business correctness cần chống duplicate/replay từ đầu.
+Node crashes, pod evictions, operator force-deletes, or runtime failures can cut time short; no shutdown code covers every case. Business correctness must defend against duplicates/replays from the start.
 
-## 16. Reactive WebFlux: phải drain theo subscription, không theo method call
+## 16. Reactive WebFlux: Drain by Subscription, Not by Method Call
 
-Với `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate` hoặc SDK reactive, việc tạo `Mono`/`Flux` chưa chắc thực hiện I/O. Code sau **không đếm đúng**:
+With `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate` or the reactive SDK, creating a `Mono`/`Flux` does not run I/O. The code below **miscounts**:
 
 ~~~java
-// Sai: chỉ đếm lúc tạo Mono, không đếm I/O thực tế.
+// Wrong: counts only Mono creation, not actual I/O.
 inFlight.incrementAndGet();
 Mono<OrderDocument> publisher = repository.findById(id);
 inFlight.decrementAndGet();
 return publisher;
 ~~~
 
-Một subscription có thể xuất hiện sau khi Controller đã trả Publisher, và HTTP client có thể cancel trước khi Server operation hoàn tất. Drain phải bao trùm **thời gian subscription hoạt động**.
+Subscription can happen after the Controller returns the Publisher, and HTTP clients can cancel before the Server operation finishes. Draining must span **the active subscription lifetime**.
 
-### 16.1. Reactive gate tối giản
+### 16.1. Minimal Reactive Gate
 
-Dùng lại cách kiểm soát tương tự `OrderDbGate` nhưng đặt việc nhận/giảm in-flight vào `Mono.defer` và `doFinally`.
+Reuse the same `OrderDbGate` idea, placing in-flight acquisition/release inside `Mono.defer` and `doFinally`.
 
 ~~~java
 import java.time.Duration;
@@ -673,107 +673,107 @@ public final class ReactiveDbGate {
 }
 ~~~
 
-**Giải thích ranh giới:**
+**Boundary explanation:**
 
-- `Mono.defer` kiểm tra gate **mỗi lần subscribe**, không phải khi tạo Publisher.
-- Nếu drain bắt đầu trước subscription, subscriber mới nhận lỗi, không gọi SDK.
-- Một subscription đang active khi drain bắt đầu được cho cơ hội hoàn tất.
-- `doFinally` chạy ở complete, error hoặc cancel để giảm count.
-- Khi downstream cancel, `active` có thể về 0 nhưng không bảo đảm remote write đã rollback hoặc server dừng xử lý ngay.
-- `awaitDrain` dùng blocking wait **chỉ trong thread quản lý shutdown**, không bao giờ gọi trên Reactor Netty event loop.
-- Ví dụ này bao bọc **Mono**. Với `Flux` dùng `Flux.defer` và terminal/cancellation tracking tương tự.
+- `Mono.defer` checks the gate **on each subscription**, not when the Publisher is constructed.
+- If drain started before subscription, new subscribers receive an error without touching the SDK.
+- A subscription already active when drain begins gets a chance to finish.
+- `doFinally` runs on complete, error, or cancel to decrement the count.
+- On downstream cancel, `active` may drop to 0 without guaranteeing the remote write rolled back or the server stopped immediately.
+- `awaitDrain` blocks **only on the shutdown management thread**, never on a Reactor Netty event loop.
+- This example wraps **`Mono`**. For `Flux`, use `Flux.defer` with equivalent terminal/cancellation tracking.
 
-### 16.2. Reactive retry làm thay đổi nghĩa của “active”
+### 16.2. Reactive Retries Change the Meaning of “Active”
 
-Nếu `guard` nằm trong `retryWhen`, mỗi subscription attempt có thể được tính riêng; nếu `guard` nằm ngoài, nó có thể đo cả logical operation và các đợt retry. Phải quyết định drain cần đợi **logical business workflow** hay chỉ một SDK attempt; với write, an toàn nghiệp vụ quan trọng hơn việc gauge về 0 nhanh.
+If `guard` sits inside `retryWhen`, each retry attempt is counted individually; if `guard` wraps outside, it spans the logical operation and its retries. Decide whether drain awaits the **logical business workflow** or a single SDK attempt; for writes, business safety outweighs making a gauge drop to 0 quickly.
 
-### 16.3. Không `block()` để “bảo đảm đã xong”
+### 16.3. Never Call `block()` to “Make Sure It Finished”
 
 ~~~java
-// Phản ví dụ trong WebFlux event loop:
+// Anti-pattern inside a WebFlux event loop:
 OrderDocument order = reactiveRepository.findById(id).block();
 ~~~
 
-Lệnh block không làm transaction/SDK an toàn hơn; nó có thể gây thread starvation, kéo dài shutdown và biến p99 HTTP thành lỗi thứ cấp.
+Blocking neither makes transactions nor the SDK safer; it risks thread starvation, extends shutdown, and turns HTTP p99 into secondary failures.
 
-## 17. Cancellation: khác biệt giữa hủy phía client và outcome phía Couchbase
+## 17. Cancellation: Difference Between Client Cancellation and Couchbase Outcomes
 
-Một HTTP client đóng kết nối trong khi `Mono<MutationResult>` chưa phát result. Reactor có thể phát cancel signal; JVM có thể thôi chờ. Tuy nhiên:
+An HTTP client closes the connection while `Mono<MutationResult>` has not emitted yet. Reactor emits cancel; the JVM stops waiting. However:
 
-1. Request có thể đã được gửi tới Data Service.
-2. Server có thể đã áp dụng mutation.
-3. ACK có thể đang trên đường hoặc đã thất lạc.
-4. SDK/framework có thể có cancellation semantics riêng theo operation.
-5. Application có thể không nhận mutation token/CAS result.
-6. Transaction commit outcome cũng có thể không rõ với caller.
+1. The request may already have been sent to the Data Service.
+2. The server may already have applied the mutation.
+3. The ACK may be in transit or lost.
+4. SDK/framework cancellation semantics vary by operation.
+5. The application may miss the mutation token or CAS result.
+6. Transaction commit outcomes may likewise be unknown to the caller.
 
-**Không diễn giải `doOnCancel` là “mutation không xảy ra”.** Với Order/Inventory/Payment, lưu logical command ID và thực hiện readback/reconciliation khi có thể, kể cả khi request HTTP đã bị hủy.
+**Never interpret `doOnCancel` as “the mutation did not happen”.** For Orders/Inventory/Payments, persist a logical command ID and perform readback/reconciliation whenever possible, even if the HTTP request was canceled.
 
-### 17.1. Streaming SQL++/Query
+### 17.1. Streaming SQL++/Queries
 
-Nếu endpoint stream một `Flux<Row>`, cần theo dõi:
+If an endpoint streams a `Flux<Row>`, track:
 
 - time-to-first-row,
 - total stream duration,
 - rows emitted/consumed,
 - cancel/error/complete,
-- SDK Query result/cursor lifecycle theo API thực,
+- SDK Query result/cursor lifecycle per actual API,
 - downstream HTTP write completion.
 
-Một stream bị client cancel sau 5 rows không có nghĩa Query Service không thực hiện phần còn lại; khi drain, xử lý cancellation theo contract của SDK/version.
+A client canceling a stream after 5 rows does not mean the Query Service did no work on the rest; during drain, handle cancellation per your SDK/version contract.
 
-### 17.2. Fire-and-forget tạo “công việc vô chủ”
+### 17.2. Fire-and-Forget Creates “Orphaned Work”
 
-Code không nên dùng:
+Code to avoid:
 
 ~~~java
 reactiveRepository.save(order).subscribe();
 return Mono.just("saved");
 ~~~
 
-HTTP trả thành công **trước** khi server xác nhận write; drain khó biết Publisher này còn chạy. Trả Publisher đúng lên framework hoặc đưa job vào hệ thống background có ownership/persistent state, không tự `subscribe()` rồi bỏ kết quả.
+HTTP returns success **before** the server confirms the write; drain cannot easily track whether this Publisher is still running. Return the Publisher properly to the framework or hand the job to a background system with ownership/persistent state—never call `subscribe()` and drop the result.
 
-## 18. Retry và circuit breaker trong lúc draining
+## 18. Retries and Circuit Breakers While Draining
 
-Shutdown không phải thời điểm tốt để khởi động một chuỗi retry kéo dài:
+Shutdown is a poor time to launch long retry chains:
 
-| Tình huống | Chính sách nên xem xét |
+| Situation | Policy to Consider |
 | --- | --- |
-| KV read transient failure, còn deadline | Retry hữu hạn nếu budget và operation semantics cho phép |
-| New HTTP request khi draining | Reject ngay, không tạo DB operation mới |
-| In-flight read đã retry nhiều lần | Giới hạn attempts theo remaining shutdown/HTTP deadline |
-| KV insert timeout, outcome ambiguous | Không tạo document ID mới; verify/reconcile |
-| SQL++ `REQUEST_PLUS` chờ GSI | Có thể hết drain budget; không hạ consistency lén lút |
-| Transaction commit unknown | Cần domain-state reconciliation |
-| Breaker mở vì Query outage | Không half-open bằng hàng loạt heavy queries trên pod đang đóng |
-| Queue consumer nhận message cuối | Giữ ack/checkpoint đúng contract, tránh mất việc |
+| KV read transient failure, budget remains | Bounded retry if budget and operation semantics permit |
+| New HTTP request while draining | Reject immediately; start no new DB operations |
+| In-flight read already retried many times | Cap attempts to remaining shutdown/HTTP deadline |
+| KV insert timeout, ambiguous outcome | Never create a new document ID; verify/reconcile |
+| SQL++ `REQUEST_PLUS` waiting on GSI | May exceed drain budget; never silently downgrade consistency |
+| Unknown transaction commit | Requires domain-state reconciliation |
+| Breaker open from Query outage | Never half-open with heavy queries on a terminating pod |
+| Queue consumer receiving final message | Ack/checkpoint strictly per contract to avoid data loss |
 
-### 18.1. Không trộn lỗi draining với outage của database
+### 18.1. Do Not Mix Draining Errors with Database Outages
 
-Một `DrainingException` xuất phát từ app gate có nghĩa ứng dụng **cố ý không nhận công việc mới**. Nó nên có metric riêng như `reason=draining`, không đưa vào thống kê `couchbase_timeout` hay alert “Data node DOWN”.
+A `DrainingException` from the app gate means the application **intentionally refuses new work**. Give it a dedicated metric like `reason=draining`—never lump it into `couchbase_timeout` stats or “Data node DOWN” alerts.
 
-### 18.2. Không hủy idempotency state khi shutdown
+### 18.2. Do Not Destroy Idempotency State on Shutdown
 
-Nếu app lưu idempotency record dạng in-memory map, restart sẽ làm mất dấu lệnh đang chờ ACK. Với workflows quan trọng, cần persistent record/document và TTL phù hợp retention nghiệp vụ, có bảo vệ concurrent update. Dùng IDs ổn định qua cả retries và restarts.
+If the app keeps idempotency records in an in-memory map, restarts erase records of commands awaiting ACKs. For critical workflows, store persistent records/documents with domain-appropriate TTL and concurrency protection. Keep stable IDs across both retries and restarts.
 
-### 18.3. Circuit breaker không thay gate
+### 18.3. Circuit Breakers Do Not Replace Gates
 
-Breaker đóng/mở theo health/error history. Gate DRAINING là quyết định vòng đời pod. Không sử dụng breaker như nguồn chân lý duy nhất cho shutdown, vì breaker có thể half-open trong khi instance đang kết thúc.
+Breakers open/close based on health/error history. A `DRAINING` gate is a pod lifecycle decision. Never use a circuit breaker as the sole shutdown switch, since a breaker might half-open while the instance is terminating.
 
-## 19. KV write, CAS, durability khi kết thúc process
+## 19. KV Writes, CAS, and Durability at Process Exit
 
-Couchbase KV mutation có các lớp bảo đảm khác nhau:
+Couchbase KV mutations carry distinct assurance layers:
 
-| Cơ chế | Giúp điều gì | Không tự bảo đảm điều gì |
+| Mechanism | What It Helps With | What It Does Not Automatically Guarantee |
 | --- | --- | --- |
-| **ACK từ SDK call** | Biết kết quả theo API/mức durability đã chọn | Mọi side effect ngoài database đã hoàn tất |
-| **CAS/`@Version`** | Phát hiện ghi đè cạnh tranh | Không biến network timeout thành rollback |
-| **Durability level** | Ràng buộc acknowledgment/persistence/replication theo cluster/version | Exactly-once business operation |
-| **Idempotency key** | Nhận diện cùng logical command giữa retries | Không thay thế transaction cho nhiều tài nguyên |
-| **Transaction** | Điều phối atomicity/consistency theo phạm vi hỗ trợ | Không tự bao phủ hệ thống payment/email bên ngoài |
-| **GSI consistency** | Điều khiển độ mới khi SQL++ đọc sau mutation | Không làm ứng dụng tiếp tục chạy sau SIGKILL |
+| **ACK from SDK call** | Confirms result per API and chosen durability | That external non-DB side effects finished |
+| **CAS/`@Version`** | Detects concurrent overwrites | Does not turn network timeouts into rollbacks |
+| **Durability level** | Governs persistence/replication ACKs per cluster/version | Exactly-once business operations |
+| **Idempotency key** | Identifies the same logical command across retries | Does not replace multi-resource transactions |
+| **Transaction** | Coordinates atomicity/consistency within supported scope | Does not cover external payment/email systems |
+| **GSI consistency** | Controls freshness on post-mutation SQL++ reads | Does not keep the app running after `SIGKILL` |
 
-### 19.1. Case “ACK mất đúng khi process đóng”
+### 19.1. Case: “ACK Lost Right as the Process Closes”
 
 ~~~mermaid
 sequenceDiagram
@@ -783,68 +783,68 @@ sequenceDiagram
     APP->>SDK: insert stable Order key
     SDK->>KV: mutation
     KV->>KV: apply mutation
-    KV--xSDK: ACK không đến client
+    KV--xSDK: ACK never reaches client
     APP->>APP: termination deadline reached
-    Note over APP,KV: Operation outcome chưa được xác minh
+    Note over APP,KV: Operation outcome unverified
 ~~~
 
-Khi process khởi động lại, một client gửi lại **cùng idempotency key**, ứng dụng nên đọc/xác minh document hoặc retry insert cùng key với chính sách đã thiết kế, không tạo UUID hoàn toàn mới.
+Once restarted, when the client resends **the same idempotency key**, the app should read/verify the document or retry insert with the same key under its designed policy—never generate a brand-new UUID.
 
-### 19.2. CAS conflict sau retry có thể là tín hiệu write trước đã chạy
+### 19.2. A CAS Conflict After Retry May Mean the Prior Write Ran
 
-Một `replace` lần đầu đã thành công nhưng response mất. Retry với CAS cũ có thể báo conflict; đó có thể do lần ghi trước của chính operation hoặc một writer khác. Phải readback state/command fingerprint và phân biệt nghiệp vụ, không tự đổi CAS rồi ghi đè.
+An initial `replace` succeeded while the response was lost. Retrying with the old CAS reports a conflict—either from that same operation's prior write or another writer. Read back state/command fingerprints and resolve by business logic; never overwrite CAS blindly.
 
-### 19.3. Durability không làm `Cluster.disconnect()` trở thành commit
+### 19.3. Durability Does Not Turn `Cluster.disconnect()` into Commit
 
-Đóng client không thay một durability acknowledgment chưa nhận. Các transaction hoặc mutations đã hoàn tất cần được xử lý theo results/contract ở **operation boundary** trước khi đóng tài nguyên.
+Closing the client does not substitute for an unreceived durability acknowledgment. Completed mutations or transactions must be handled via results/contracts at the **operation boundary** before closing resources.
 
-## 20. Transaction đang chạy: callback replay và trạng thái chưa rõ
+## 20. In-Flight Transactions: Callback Replay and Unknown States
 
-Với Couchbase Transactions, SDK có thể tự retry transaction attempt hoặc callback trong những tình huống phù hợp theo API/version. Trong shutdown:
+With Couchbase Transactions, the SDK may retry transaction attempts or callbacks where appropriate per API/version. During shutdown:
 
-1. Không tạo transaction mới khi gate DRAINING.
-2. Cho transaction đang active cơ hội hoàn tất trong bounded budget.
-3. Theo dõi transaction duration, outcome, retry count theo API thực.
-4. Không đặt email, payment charge hoặc external webhook không-idempotent trong callback có thể chạy lại.
-5. Không tự coi exception lúc commit là chắc chắn rollback.
-6. Nếu outcome chưa rõ, giữ persistent command/state để reconcile.
-7. Đừng tắt/đóng SDK khi vẫn còn callback đang chạy nếu còn drain budget.
-8. Nếu deadline hết, ghi rõ unknown outcome chứ không giả tạo kết quả thành công.
+1. Never start new transactions when the gate is `DRAINING`.
+2. Give active transactions a chance to finish within a bounded budget.
+3. Track transaction duration, outcomes, and retry counts per actual API.
+4. Never place non-idempotent emails, card charges, or external webhooks inside a replayable callback.
+5. Never treat commit-time exceptions as guaranteed rollbacks.
+6. If the outcome is unknown, keep persistent command/state for reconciliation.
+7. Do not close/disconnect the SDK while callbacks still run if drain budget remains.
+8. When the deadline expires, log an unknown outcome rather than fabricating success.
 
-### 20.1. Logical operation khác một transaction attempt
+### 20.1. Logical Operation Differs from a Transaction Attempt
 
-Một transaction có thể thực hiện nhiều KV reads/writes và nhiều attempts. Dashboard phải tách logical-order completion, transaction completion, SDK attempts và domain-state confirmation. Đừng báo “đã xử lý 5 Orders” chỉ vì có 5 attempts.
+One transaction can issue multiple KV reads/writes and multiple attempts. Dashboards must separate logical-order completions, transaction completions, SDK attempts, and domain-state confirmations. Never report “processed 5 Orders” simply because 5 attempts occurred.
 
-### 20.2. Outbox và consumer shutdown
+### 20.2. Outboxes and Consumer Shutdown
 
-Nếu Order commit thành công rồi cần publish event, mô hình outbox hoặc state machine có thể để event được gửi lại sau restart. Khi consumer shutdown, chỉ ack sau bước xác nhận phù hợp; consumer bị dừng giữa chừng có thể nhận lại message, phải deduplicate.
+When an Order commits and must publish an event, an outbox or state machine lets the event replay after restart. When a consumer shuts down, ack only after the proper confirmation step; a stopped consumer may receive redeliveries and must deduplicate.
 
-### 20.3. Không chạy cleanup transaction thủ công vô hạn
+### 20.3. Never Run Unbounded Manual Transaction Cleanup
 
-Transaction SDK và server có cơ chế cleanup/metadata riêng. Một `@PreDestroy` tự chạy hàng nghìn queries quét và sửa “transaction pending” có thể gây quá tải và vượt grace period. Dùng workflow recovery được thiết kế có giới hạn sau startup/ngoài request teardown.
+The Transaction SDK and server maintain their own cleanup/metadata mechanisms. A `@PreDestroy` scanning thousands of docs to “fix pending transactions” causes overload and blows past the grace period. Run bounded recovery workflows post-startup outside request teardown.
 
-## 21. TTL, cache và read-after-write quanh thời điểm restart
+## 21. TTL, Caches, and Read-After-Write Around Restarts
 
-Một câu trả lời “Order không có” sau restart không nhất thiết do SDK đóng không sạch:
+An “Order not found” after restart does not always stem from dirty SDK shutdown:
 
-- Document có thể đã hết TTL thật.
-- Query SQL++ `NOT_BOUNDED` có thể tạm chưa thấy mutation trong GSI.
-- Cache Caffeine/Redis/HTTP/frontend có thể trả dữ liệu cũ.
-- Một session có thể đang đọc từ replica với freshness semantics khác.
-- Order ID có thể bị sinh lại sai do retry, dẫn tới tìm nhầm key.
-- RBAC/collection mapping có thể khác giữa hai versions của app trong rolling update.
+- The document's TTL may genuinely have expired.
+- `NOT_BOUNDED` SQL++ queries may temporarily miss the mutation in the GSI.
+- Caffeine/Redis/HTTP/frontend caches may serve stale data.
+- A session may read from a replica with different freshness semantics.
+- An Order ID may have been regenerated on retry, looking up the wrong key.
+- RBAC/collection mapping may differ between two app versions during a rolling update.
 
-### 21.1. Không đổi `REQUEST_PLUS` thành `NOT_BOUNDED` chỉ để drain nhanh
+### 21.1. Never Swap `REQUEST_PLUS` to `NOT_BOUNDED` Just to Drain Faster
 
-Một workflow phải thấy Order vừa ghi trong list không nên hạ consistency vô điều kiện. Nếu query không thể đạt freshness SLO trước deadline, cần trả lỗi/uncertain state đúng contract, không tráo tính đúng đắn lấy response nhanh.
+A workflow requiring newly written Orders to appear in lists must not silently weaken consistency. If a query cannot meet its freshness SLO before the deadline, return a contract-compliant error/uncertain state instead of trading correctness for speed.
 
-### 21.2. Cache invalidation có thể sống qua restart
+### 21.2. Cache Invalidation Can Span Restarts
 
-Nếu shutdown xảy ra giữa mutation và publish event xóa cache, hệ thống sau restart có thể phục vụ cache cũ. Cần transactional/outbox/invalidation replay hoặc TTL/consistency policy rõ, không chỉ đóng SDK đúng.
+If shutdown happens between a mutation and publishing a cache-eviction event, the system may serve stale cache entries post-restart. Use transactional/outbox/invalidation replay or clear TTL/consistency policies—not merely closing the SDK cleanly.
 
-## 22. Kubernetes Deployment: grace period, probes và rolling update
+## 22. Kubernetes Deployment: Grace Period, Probes, and Rolling Updates
 
-Ví dụ một đoạn cấu hình PodSpec có tính minh họa:
+Illustrative PodSpec configuration excerpt:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -887,60 +887,60 @@ spec:
             failureThreshold: 3
 ~~~
 
-**Các con số chỉ là ví dụ**, không phải cấu hình tốt nhất cho mọi pod. Cần kiểm chứng timeoutSeconds, expected startup, HTTP drain, SDK cleanup và traffic conditions.
+**Numbers are examples only**, not optimal settings for every pod. Verify `timeoutSeconds`, expected startup, HTTP drain, SDK cleanup, and traffic patterns.
 
-### 22.1. Điều gì xảy ra khi pod bị terminate?
+### 22.1. What Happens When a Pod Terminates?
 
-Về nguyên tắc, orchestration bắt đầu quá trình termination của pod. Kubernetes có cơ chế lifecycle hooks, SIGTERM cho process và grace period trước khi cưỡng bức kill. Endpoint routing/Ingress/service mesh có thể cập nhật không ngay lập tức; vẫn có các request đã vào hoặc keep-alive connections.
+In principle, orchestration initiates pod termination. Kubernetes runs lifecycle hooks, sends `SIGTERM` to the process, and grants a grace period before forced kill. Endpoint routing/Ingress/service mesh updates are not instantaneous; already-admitted requests and keep-alive connections remain.
 
-### 22.2. `preStop` là tùy chọn, không phải phép màu
+### 22.2. `preStop` Is Optional, Not Magic
 
-Một `preStop` hook có thể báo app bắt đầu draining qua một endpoint **nội bộ được bảo vệ**, nhưng bản thân hook cũng tiêu tốn termination grace period; không nên chỉ `sleep 30` theo thói quen rồi ngầm giả định load balancer đã xóa endpoint.
+A `preStop` hook can signal the app to start draining via a **secured internal** endpoint, yet the hook itself eats into the termination grace period; avoid habitually running `sleep 30` assuming the load balancer dropped the endpoint.
 
-Nếu dùng hook, phải xác minh:
+If using a hook, verify:
 
-- Endpoint có thể được gọi khi process còn sống và đúng địa chỉ/port.
-- Chỉ kubelet/operator có thể kích hoạt, có audit/authorization khi cần.
-- Nó chuyển app gate/readiness sang trạng thái phù hợp **trước** khi task drain.
-- Nó có timeout và trả kết quả nhanh, không chặn SIGTERM vô hạn.
-- Lifecycle/termination semantics tương thích với service mesh và cluster setup.
+- The endpoint is reachable while the process is alive on the right address/port.
+- Only kubelet/operators can invoke it, with auditing/authorization as needed.
+- It flips the app gate/readiness to the appropriate state **before** task drain.
+- It has a timeout and returns quickly without blocking `SIGTERM` forever.
+- Lifecycle/termination semantics align with your service mesh and cluster setup.
 
-### 22.3. Readiness REFUSING_TRAFFIC và gate là hai thứ khác nhau
+### 22.3. Readiness `REFUSING_TRAFFIC` and Gates Are Different Things
 
-Spring Boot có `ApplicationAvailability`/readiness states. Ứng dụng có thể phát sự kiện tương ứng khi bắt đầu draining, chẳng hạn dùng API `AvailabilityChangeEvent` theo Spring Boot version. Nhưng **readiness false không tức khắc ngăn mọi in-flight HTTP calls**, do đó vẫn cần gate và deadline.
+Spring Boot provides `ApplicationAvailability`/readiness states. An app can publish the corresponding event when drain starts, e.g., via `AvailabilityChangeEvent` per Spring Boot version. However, **readiness false does not instantaneously stop all in-flight HTTP calls**, so gates and deadlines remain essential.
 
-### 22.4. Rolling update phải giữ đủ capacity
+### 22.4. Rolling Updates Must Preserve Capacity
 
-Nếu `maxUnavailable` quá cao hoặc các pod mới bootstrap chậm, hệ thống có thể không đủ capacity dù shutdown cũ rất sạch. Cân nhắc rolling strategy, `maxSurge`, resource headroom, dependency startup và readiness của pods mới. Không để tất cả phiên bản cũ dừng trước khi phiên bản mới có thể truy cập Couchbase.
+If `maxUnavailable` is too high or new pods bootstrap slowly, the system can lose capacity even with clean old-pod shutdowns. Tune rolling strategies, `maxSurge`, resource headroom, dependency startup, and new-pod readiness. Never stop all old pods before new pods can reach Couchbase.
 
-## 23. Phân biệt shutdown của process với lỗi node Couchbase
+## 23. Separating Process Shutdown from Couchbase Node Failures
 
-Trong môi trường nhiều pods:
+In multi-pod environments:
 
-| Quan sát | Có thể là | Hành động đầu tiên |
+| Observation | Likely Explanation | First Action |
 | --- | --- | --- |
-| Một pod DRAINING và 503 tăng ngắn khi rollout | Shutdown điều phối | Kiểm tra endpoints/rolling config |
-| Nhiều pods timeout KV dù không rollout | Data/network outage | SDK diagnostics, vBucket/topology, routes |
-| KV khỏe, SQL++ timeout | Query/Index issue | Query Service/Index state/plan |
-| DB calls còn phát sinh sau shutdown bắt đầu | Scheduler/consumer chưa dừng | Tìm nguồn work bị bỏ sót |
-| HTTP requests đã về 0 nhưng in-flight DB > 0 | Background job/transaction | Kiểm tra ownership và deadline |
-| SDK disconnected trước khi workers xong | Sai thứ tự lifecycle | Fix bean phases/ownership |
-| SIGKILL trước cleanup complete | Grace period quá ngắn hoặc work treo | Đo durations/reconcile |
-| Pod NotReady nhưng liveness liên tục restart | Health policy sai | Tách process health khỏi dependency |
-| Outbound network restored, app vẫn lỗi | Endpoint discovery/secret/trust | So pod diagnostics, config |
-| Restart xong thấy Order trùng | Idempotency/retry sai | Kiểm tra logical IDs, DB state |
+| One pod `DRAINING` and brief 503 rise during rollout | Coordinated shutdown | Check endpoints / rolling config |
+| Many pods time out on KV with no rollout | Data/network outage | SDK diagnostics, vBucket/topology, routes |
+| KV healthy, SQL++ times out | Query/Index issue | Query Service/Index state/plans |
+| DB calls still generated after shutdown starts | Unstopped scheduler/consumer | Find overlooked work source |
+| HTTP requests at 0 while DB in-flight > 0 | Background job/transaction | Check ownership and deadlines |
+| SDK disconnected before workers finished | Broken lifecycle order | Fix bean phases/ownership |
+| `SIGKILL` before cleanup finishes | Grace period too short or hung work | Measure durations / reconcile |
+| Pod NotReady while liveness keeps restarting it | Bad health policy | Decouple process health from dependencies |
+| Outbound network restored, app still fails | Endpoint discovery/secrets/trust | Compare pod diagnostics and config |
+| Duplicate Order appears after restart | Broken idempotency/retries | Inspect logical IDs and DB state |
 
-Không tự giải thích mọi timeout trong thời gian deploy là lỗi Couchbase Server. Time window chứa rollout, traffic switch, JVM GC và dependency health cần được xem cùng nhau.
+Do not explain away every timeout during deployment as a Couchbase Server bug. Inspect rollouts, traffic shifts, JVM GC, and dependency health in the same time window.
 
-## 24. Resource ownership với `ClusterEnvironment` tự tạo
+## 24. Resource Ownership with a Custom `ClusterEnvironment`
 
-Một ứng dụng chỉ nên chọn **một mô hình rõ ràng**:
+An application should pick **one clear model**:
 
-**Mô hình A: Spring Boot/Spring Data auto-configure.** Spring container tạo và quản lý SDK client/beans. Không tạo một client phụ trong mỗi service và không gọi `disconnect` từ consumer mượn `Cluster`.
+**Model A: Spring Boot/Spring Data auto-configuration.** The Spring container creates and manages SDK clients/beans. Never create an extra client inside services and never call `disconnect` from a borrowed `Cluster` consumer.
 
-**Mô hình B: ứng dụng tự quản lý SDK cluster/environment.** Chủ sở hữu phải đóng sau khi producer/drain xong.
+**Model B: Application-managed SDK cluster/environment.** The owner closes them only after producers and drain finish.
 
-Ví dụ khái niệm với Java SDK 3.x:
+Conceptual example in Java SDK 3.x:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -958,7 +958,7 @@ Cluster cluster = Cluster.connect(
             .environment(environment));
 
 try {
-    // Chạy application-owned SDK operations.
+    // Run application-owned SDK operations.
 } finally {
     try {
         cluster.disconnect();
@@ -968,26 +968,26 @@ try {
 }
 ~~~
 
-**Giới hạn ví dụ:**
+**Example limits:**
 
-- Đừng đặt password literal trong code production; dùng secret manager.
-- Kiểm tra API tạo/đóng environment trên Java SDK version thực đang dùng; các tên phương thức và lifecycle semantics có thể đổi giữa releases.
-- Mã chỉ minh họa **ownership và thứ tự**; một web server cần lifetime dài và graceful drain trước `finally`, không phải tạo client trong một HTTP request.
-- Nếu môi trường được chia sẻ bởi nhiều `Cluster`, chỉ shutdown environment khi **toàn bộ borrowers đã ngừng**.
-- Nếu SDK/Boot tự tạo environment, đừng đóng nó hai lần.
-- Cần xử lý trường hợp connect/bootstrap fail một phần và phát sinh cleanup tương ứng.
+- Never embed literal passwords in production code; use a secret manager.
+- Verify environment creation/shutdown APIs on your exact Java SDK version; method names and lifecycle semantics can change across releases.
+- The code illustrates **ownership and ordering**; a web server needs a long lifetime and graceful drain before `finally`, not creating a client inside one HTTP request.
+- If an environment is shared by multiple `Cluster`s, shut it down only after **all borrowers have stopped**.
+- If the SDK/Boot created the environment, never close it twice.
+- Handle partial connect/bootstrap failures with matching cleanup.
 
-### 24.1. Một Cluster bean có thể do Spring quản lý qua `@Bean` destroy method
+### 24.1. A `@Bean` Cluster Can Use Spring's Destroy Method
 
-Khi tự cấu hình `@Bean`, có thể khai báo destroy method tương ứng cho SDK client, nhưng phải tránh vừa khai báo destroy method vừa viết `@PreDestroy` trùng. Hãy xác minh behavior của Spring context và connection ownership thay vì nhân đôi callback.
+When defining a custom `@Bean`, you can declare the SDK client's destroy method, while avoiding duplicate `@PreDestroy` hooks. Verify Spring context behavior and connection ownership rather than doubling callbacks.
 
-### 24.2. Không nhầm `Cluster.disconnect()` với ngừng cluster server
+### 24.2. Do Not Confuse `Cluster.disconnect()` with Stopping the Server Cluster
 
-Lời gọi disconnect đóng **SDK client phía ứng dụng**, không tắt Couchbase cluster server, không xóa dữ liệu và không tự làm rebalance/failover. Một SDK client đóng trong pod A không ảnh hưởng trực tiếp đến client connections ở pod B, ngoài việc thay đổi tải chung.
+Calling `disconnect` closes the **application-side SDK client**—it does not shut down Couchbase Server nodes, delete data, or trigger rebalance/failover. Closing an SDK client in pod A does not directly touch pod B's connections beyond shifting aggregate load.
 
-## 25. Logging, metrics và tracing cho quá trình shutdown
+## 25. Logging, Metrics, and Tracing for Shutdown
 
-Nên có các mốc hữu ích:
+Useful landmarks:
 
 ~~~text
 event=shutdown.begin reason=rolling_deploy
@@ -1001,56 +1001,56 @@ event=sdk.disconnect.complete
 event=shutdown.end clean=false
 ~~~
 
-Đây là **format ứng dụng tự thiết kế**, không phải mặc định SDK. Không log customerId, order body, secrets hoặc raw SDK diagnostics trên kênh công khai.
+This is an **application-defined format**, not an SDK default. Never log `customerId`, order bodies, secrets, or raw SDK diagnostics on public channels.
 
-### 25.1. Các chỉ số nên instrument
+### 25.1. Metrics to Instrument
 
-| Metric ứng dụng gợi ý | Loại | Ý nghĩa |
+| Suggested App Metric | Type | Meaning |
 | --- | --- | --- |
-| `app.shutdown.started` | Counter | Số lần bước drain được bắt đầu |
-| `app.shutdown.duration` | Timer | Từ bắt đầu tới hoàn tất cleanup/exit phase |
-| `app.shutdown.clean` | Counter/tag boolean hữu hạn | Clean vs exceeded deadline |
-| `app.db.inflight` | Gauge | Số DB operations đang trong wrapper |
-| `app.workers.active` | Gauge | Jobs/consumers đang xử lý |
-| `app.workers.rejected` | Counter | Công việc bị từ chối khi draining |
-| `app.write.ambiguous` | Counter | Mutations có outcome chưa rõ |
-| `app.reconciliation.pending` | Gauge | Số logical commands chờ xác minh |
-| `app.sdk.disconnect.duration` | Timer | Thời gian client cleanup từ góc app |
+| `app.shutdown.started` | Counter | Number of times drain started |
+| `app.shutdown.duration` | Timer | From start to cleanup/exit phase completion |
+| `app.shutdown.clean` | Counter/finite boolean tag | Clean vs. deadline exceeded |
+| `app.db.inflight` | Gauge | DB operations currently inside wrapper |
+| `app.workers.active` | Gauge | Active jobs/consumers |
+| `app.workers.rejected` | Counter | Work rejected while draining |
+| `app.write.ambiguous` | Counter | Mutations with unclear outcomes |
+| `app.reconciliation.pending` | Gauge | Logical commands awaiting verification |
+| `app.sdk.disconnect.duration` | Timer | Client cleanup duration from app viewpoint |
 
-**Không tự bịa metric name của SDK/Server.** Những tên trên là **đề xuất ứng dụng** và phải đăng ký bằng Micrometer hoặc stack quan sát thực tế.
+**Never invent SDK/Server metric names.** The names above are **application suggestions** to register with Micrometer or your observability stack.
 
-### 25.2. Không đo sai duration khi process bị SIGKILL
+### 25.2. Do Not Misreport Duration When Killed by `SIGKILL`
 
-Nếu process bị kill trước khi callback cuối chạy, metric `shutdown.duration` có thể không được emit. Cần cả **orchestrator events/termination reason**, pod status, startup reconciliation và metrics shutdown incomplete, không suy “không có log lỗi” là dừng sạch.
+If a process is killed before final callbacks run, `shutdown.duration` may never emit. Track **orchestrator events/termination reasons**, pod status, startup reconciliation, and incomplete-shutdown metrics—never take “no error log” as proof of clean shutdown.
 
-### 25.3. Tracing và correlation
+### 25.3. Tracing and Correlation
 
-Một HTTP request có trace ID riêng. Các KV/SQL++ calls có spans hoặc client context IDs nếu instrumentation hỗ trợ. Khi drain, gắn lifecycle state ở log/scope, nhưng không dùng trace ID hoặc Order ID làm Prometheus label vì cardinality/PII.
+An HTTP request carries its own trace ID. KV/SQL++ calls have spans or client context IDs if instrumentation supports them. During drain, attach lifecycle state in logs/scopes, never putting trace IDs or Order IDs into Prometheus labels due to cardinality/PII.
 
-## 26. Bảo vệ log/credentials trong thời điểm shutdown
+## 26. Protecting Logs and Credentials During Shutdown
 
-Ở lúc ứng dụng có lỗi và dừng, developer có thể muốn bật DEBUG toàn SDK hoặc dump `cluster.diagnostics()`. Điều này cần kiểm soát:
+When an app errors and stops, developers may want full SDK `DEBUG` or `cluster.diagnostics()` dumps. Keep controls strict:
 
-1. Không log raw connection string có password/TLS secrets.
-2. Không trả nguyên error context, hostnames/private IPs hoặc `QueryResult` body tới public HTTP.
-3. Không ghi full SQL++ parameters hay document JSON.
-4. Không đưa idempotency key/command fingerprint vào labels.
-5. Chỉ operator có quyền xem deep diagnostics và thay log level.
-6. Bật DEBUG/TRACE có thời hạn, trên pod/category nhỏ với sampling.
-7. Ghi trace/request ID trong hệ thống có RBAC và retention rõ.
-8. Đánh giá observability exporter khi shutdown: không block JVM vô hạn để flush logs.
-9. Không để secret trong Docker image/ConfigMap mà không có quản lý quyền.
-10. Không dùng một endpoint `/internal/drain` không bảo vệ để người ngoài làm pod từ chối traffic.
+1. Never log raw connection strings with passwords/TLS secrets.
+2. Never return raw error contexts, hostnames/private IPs, or `QueryResult` bodies to public HTTP.
+3. Never log full SQL++ parameters or document JSON.
+4. Never put idempotency keys or command fingerprints into metric labels.
+5. Allow only authorized operators to view deep diagnostics or alter log levels.
+6. Keep `DEBUG`/`TRACE` time-boxed, narrowly scoped to a few pods/categories, with sampling.
+7. Store trace/request IDs in systems with RBAC and clear retention.
+8. Audit observability exporters at shutdown: never block the JVM forever flushing logs.
+9. Never bake secrets into Docker images or unprotected ConfigMaps.
+10. Never leave an unprotected `/internal/drain` endpoint that lets outsiders force pods to refuse traffic.
 
-### 26.1. Log cần phản ánh kết quả thật
+### 26.1. Logs Must Reflect Actual Outcomes
 
-Ghi `outcome=shutdown_timeout` nếu deadline hết, không `outcome=success` chỉ vì `finally` có chạy. Việc `Cluster.disconnect()` trả về không chứng minh tất cả mutations/transactions đã hoàn tất.
+Log `outcome=shutdown_timeout` when deadlines expire—never `outcome=success` merely because `finally` ran. `Cluster.disconnect()` returning does not prove all mutations/transactions finished.
 
-## 27. Unit test: admission gate thực sự chờ work đang chạy
+## 27. Unit Tests: Verify the Admission Gate Actually Waits for In-Flight Work
 
-Một gate chỉ có ý nghĩa nếu test được các race quan trọng: không nhận mới sau drain, không báo drained khi vẫn còn work, và luôn giảm in-flight dù có exception.
+A gate is only trustworthy if tests cover critical races: rejecting new work after drain, not reporting drained while work remains, and always decrementing in-flight even on exceptions.
 
-Ví dụ JUnit 5 kiểm thử `OrderDbGate` ở mục 8, không cần Couchbase Server:
+JUnit 5 example testing `OrderDbGate` from section 8, without needing Couchbase Server:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1118,41 +1118,41 @@ class OrderDbGateTest {
 }
 ~~~
 
-**Các assertions đáng bổ sung vào test suite:**
+**Additional assertions worth adding:**
 
-1. `beginDrain()` khi không có work báo drained ngay.
-2. Một operation throw RuntimeException vẫn giảm in-flight trong `finally`.
-3. Nhiều concurrent tasks hoàn thành không làm count âm.
-4. Task bắt đầu sát thời điểm chuyển DRAINING không đi vào SDK nếu nó chưa vượt qua gate.
-5. `awaitDrain` trả false đúng budget, không tự coi tasks đã rollback.
-6. Gọi `beginDrain()` lặp không mở lại gate.
-7. Test không tạo SDK Cluster hoặc network request không cần thiết.
+1. `beginDrain()` with zero active work reports drained immediately.
+2. An operation throwing `RuntimeException` still decrements in-flight in `finally`.
+3. Multiple concurrent tasks completing never push the count negative.
+4. A task starting right at the `DRAINING` transition never enters the SDK if it did not pass the gate.
+5. `awaitDrain` returns `false` on budget expiry without assuming tasks rolled back.
+6. Calling `beginDrain()` repeatedly does not reopen the gate.
+7. Tests create no unnecessary SDK `Cluster` or network calls.
 
-### 27.1. Tránh flaky race tests
+### 27.1. Avoid Flaky Race Tests
 
-Một test dùng `Thread.sleep(500)` rồi giả định worker chắc đã vào gate dễ flaky theo CPU/CI. Dùng `CountDownLatch`, futures và bounded waits để đồng bộ các trạng thái cần assert.
+A test calling `Thread.sleep(500)` and assuming a worker entered the gate flakes under CI CPU load. Use `CountDownLatch`, futures, and bounded waits to synchronize asserted states.
 
-### 27.2. DRAINING là trạng thái một chiều
+### 27.2. `DRAINING` Is a One-Way State
 
-Một instance đang kết thúc không nên tự mở `accepting=true` khi nhận callback muộn. Nếu muốn một admin pause/resume capability độc lập, thiết kế state machine riêng thay vì tái sử dụng future `drained` đã hoàn tất.
+A terminating instance must not flip `accepting=true` upon receiving a late callback. If you need an independent admin pause/resume feature, build a separate state machine instead of reusing a completed `drained` future.
 
-## 28. Unit test reactive: subscribe, cancel và terminal cleanup
+## 28. Reactive Unit Tests: Subscribe, Cancel, and Terminal Cleanup
 
-Với `ReactiveDbGate` ở mục 16, cần kiểm tra các tình huống:
+For `ReactiveDbGate` in section 16, test these cases:
 
-| Test | Outcome mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Tạo `Mono`, không subscribe | `active=0` |
-| Subscribe vào `Mono.never()` | `active=1` cho tới cancel |
-| Gọi `beginDrain()` khi subscription đang active | Không chấp nhận subscription mới |
-| Cancel subscription | `doFinally` giảm active về 0 |
-| Upstream `Mono.error(...)` | Error propagate, active về 0 |
-| Upstream success | Result giữ nguyên, active về 0 |
-| Deadline hết khi subscription chưa hoàn tất | Shutdown ghi drain timeout, không giả success |
-| `retryWhen` resubscribe | Số attempt/logical operation được định nghĩa rõ |
-| Nested service calls | Không nhân đôi logical in-flight tùy tiện |
+| Create `Mono`, do not subscribe | `active=0` |
+| Subscribe to `Mono.never()` | `active=1` until cancel |
+| Call `beginDrain()` while subscription is active | New subscriptions rejected |
+| Cancel subscription | `doFinally` drops `active` back to 0 |
+| Upstream `Mono.error(...)` | Error propagates, `active` returns to 0 |
+| Upstream success | Result preserved, `active` returns to 0 |
+| Deadline expires before subscription finishes | Shutdown logs drain timeout, no fake success |
+| `retryWhen` resubscribes | Attempt vs. logical operation counts clearly defined |
+| Nested service calls | Logical in-flight not arbitrarily double-counted |
 
-Ví dụ với `StepVerifier` (Reactor Test dependency), nếu chỉ dùng publisher giả:
+Example with `StepVerifier` (Reactor Test dependency) using fake publishers:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1186,30 +1186,30 @@ class ReactiveDbGateTest {
 }
 ~~~
 
-**Lưu ý:** Đây là test subscription, không kiểm tra SDK remote cancellation. Muốn chứng minh in-flight writes sau client cancel được reconcile, cần integration/fault tests với stable idempotency key.
+**Note:** This tests subscription gating, not SDK remote cancellation. To prove in-flight writes after client cancel are reconciled, run integration/fault tests with stable idempotency keys.
 
-### 28.1. Reactive gate chỉ bảo vệ Publisher được bọc đúng
+### 28.1. A Reactive Gate Only Protects Properly Wrapped Publishers
 
-Nếu một background service gọi `reactiveRepository.save(order).subscribe()` trực tiếp và không qua gate, metric active có thể báo 0 trong khi SDK operation đang chạy. Không nên dựa vào metric này để cho phép SDK disconnect; cần kiểm kê các luồng tạo I/O.
+If a background service calls `reactiveRepository.save(order).subscribe()` directly without the gate, `active` may read 0 while the SDK operation is running. Never rely on that gauge to allow SDK disconnect without inventorying all I/O-spawning paths.
 
-## 29. Integration test: thứ tự shutdown và SDK close
+## 29. Integration Tests: Shutdown Ordering and SDK Close
 
-Trên Spring Boot **test application** với fake SDK adapter hoặc Testcontainers/test Couchbase cluster có quyền phù hợp, kiểm tra toàn bộ đường shutdown:
+In a Spring Boot **test application** with a fake SDK adapter or authorized Testcontainers / test Couchbase cluster, test the entire shutdown path:
 
-1. Gửi một HTTP request đang chờ có kiểm soát bên trong service.
-2. Xác nhận request đã qua admission gate.
-3. Yêu cầu Spring context đóng/graceful stop.
-4. Xác nhận app từ chối **new top-level work**.
-5. Xác nhận request cũ được hoàn thành khi release latch/fake DB call.
-6. Xác nhận SDK owner `disconnect` **chỉ sau** request cũ hoàn thành.
-7. Xác nhận các schedulers/consumers không phát sinh work mới khi draining.
-8. Xác nhận không có double-close `Cluster`/`ClusterEnvironment`.
-9. Xác nhận shutdown không treo khi một fake operation không bao giờ hoàn thành.
-10. Xác nhận termination reason và clean/timeout metrics theo contract.
+1. Send an HTTP request held inside the service under latch control.
+2. Verify the request passed the admission gate.
+3. Trigger Spring context close / graceful stop.
+4. Verify the app rejects **new top-level work**.
+5. Verify the existing request finishes when the latch/fake DB call releases.
+6. Verify the SDK owner calls `disconnect` **only after** the existing request finishes.
+7. Verify schedulers/consumers produce no new work while draining.
+8. Verify there is no double-close of `Cluster`/`ClusterEnvironment`.
+9. Verify shutdown does not hang if a fake operation never completes.
+10. Verify termination reason and clean/timeout metrics match contracts.
 
-### 29.1. Ghi nhận thứ tự bằng fake resource
+### 29.1. Recording Order with a Fake Resource
 
-Một fake owned resource có thể ghi các event vào list thread-safe:
+A fake owned resource can append events to a thread-safe list:
 
 ~~~text
 shutdown.begin
@@ -1221,305 +1221,305 @@ sdk.disconnect.complete
 shutdown.end
 ~~~
 
-Assert **thứ tự trước–sau** thay vì cố đòi timestamps chính xác tới mili giây. Nếu có callbacks bất đồng bộ, dùng futures/latches và bounded timeout.
+Assert **happens-before order** instead of fragile millisecond timestamps. Use futures/latches and bounded timeouts for async callbacks.
 
-### 29.2. Phân biệt Spring context close và Kubernetes SIGTERM
+### 29.2. Distinguish Spring Context Close from Kubernetes `SIGTERM`
 
-Test gọi `context.close()` kiểm tra lifecycle Spring, nhưng chưa tái hiện đủ kubelet routing, ingress propagation, preStop và SIGKILL. Cần một test end-to-end trong cluster lab để xác minh cấu hình PodSpec/Service thực.
+A test calling `context.close()` tests Spring lifecycle, yet does not reproduce kubelet routing, ingress propagation, `preStop`, and `SIGKILL`. Run an end-to-end test in a lab cluster to verify the real PodSpec/Service config.
 
-### 29.3. Tránh assert một thời gian tuyệt đối không có kiểm soát
+### 29.3. Avoid Uncontrolled Absolute Timing Assertions
 
-Một test “pod phải dừng trong 500 ms” có thể flaky theo CI load/GC. Đặt upper bound dựa trên budget được định nghĩa, ghi shutdown duration và lý do fail nếu vượt ngưỡng; không biến benchmark performance thành unit test.
+A test asserting “pod must stop within 500 ms” flakes under CI load/GC. Set upper bounds from defined budgets, log shutdown duration and failure reasons if exceeded, and never turn performance benchmarks into unit tests.
 
-## 30. Thử nghiệm rolling update và termination trong lab
+## 30. Testing Rolling Updates and Termination in the Lab
 
-Trên môi trường **không phải production** có workload Order test và Couchbase cluster phù hợp:
+In a **non-production** environment with test Order workloads and a suitable Couchbase cluster:
 
-| Pha | Hành động có kiểm soát | Chỉ số/tiêu chí |
+| Phase | Controlled Action | Metric / Criterion |
 | --- | --- | --- |
-| Baseline | Chạy GET/POST/SQL++ với test data | p95/p99, 5xx, inflight, error baseline |
-| Normal drain | Rollout một pod | Pod không nhận new work sau drain |
-| Long KV request | Giữ một KV read/SDK fake call | Drain chờ bounded, không close sớm |
-| Slow SQL++ | Cho một Query test kéo dài | HTTP/server budget, no new queries |
-| Background consumer | Có một message đang xử lý | Pause intake, ack sau đúng state |
-| Reactive cancellation | Client ngắt stream | Không báo write rolled back |
-| Timeout write | Mô phỏng mất ACK | Retry cùng idempotency key, không duplicate |
-| Force kill | Hết grace ở lab | Startup reconciliation xử lý pending |
-| Recovery | Pod mới Ready, traffic ổn định | SLO trở lại, zero unintended duplicates |
+| Baseline | Run GET/POST/SQL++ with test data | Baseline p95/p99, 5xx, in-flight, errors |
+| Normal drain | Roll out a pod | Pod accepts no new work after drain |
+| Long KV request | Hold one KV read/fake SDK call | Drain waits boundedly, no early close |
+| Slow SQL++ | Run a slow test Query | HTTP/server budget honored, no new queries |
+| Background consumer | One message mid-processing | Intake pauses, ack after valid state |
+| Reactive cancellation | Client drops stream | Never reports write rolled back |
+| Write timeout | Simulate lost ACK | Retry with same idempotency key, zero duplicates |
+| Force kill | Grace expires in lab | Startup reconciliation handles pending work |
+| Recovery | New pod Ready, traffic stable | SLOs restored, zero unintended duplicates |
 
-### 30.1. Failure injection phải đúng phạm vi
+### 30.1. Scope Failure Injection Properly
 
-Không kill Couchbase Server, cắt mạng production, chạy synthetic write/delete lớn hoặc gây partition trong môi trường thật để “test shutdown”. Chỉ thử trong cluster lab được phép, có rollback và cleanup fixtures.
+Never kill Couchbase Server, cut production networks, run massive synthetic writes/deletes, or inject partitions in production to “test shutdown”. Run only in authorized lab clusters with rollback and fixture cleanup.
 
-### 30.2. Test không bảo đảm exactly-once chỉ bằng đếm HTTP 2xx
+### 30.2. Never Verify Exactly-Once Merely by Counting HTTP 2xx
 
-Một create command có thể được server ghi hai lần bằng hai keys mà Controller trả một response duy nhất. Kiểm tra **domain state sau recovery**, idempotency records, duplicate detection, inventory/payment side effects, không chỉ HTTP status.
+A create command might be written twice under two keys while the Controller returns one response. Check **post-recovery domain state**, idempotency records, duplicate detection, and inventory/payment side effects—not just HTTP statuses.
 
-### 30.3. Test readiness + ingress propagation
+### 30.3. Test Readiness + Ingress Propagation
 
-Sau khi readiness chuyển false, vẫn có thể tồn tại requests đã in-flight hoặc load balancer giữ connection. Xác minh gate xử lý chúng đúng. Không đặt kỳ vọng rằng một probe fail sẽ ngay lập tức chặn tất cả TCP packets.
+After readiness flips false, in-flight requests or keep-alive connections from load balancers can still arrive. Verify the gate handles them cleanly. Never assume a failed probe instantaneously stops all TCP packets.
 
-## 31. Incident A: rolling deploy đóng SDK trước khi scheduler dừng
+## 31. Incident A: Rolling Deploy Closes the SDK Before Schedulers Stop
 
-**Timeline giả định:**
-
-~~~text
-14:00:00  Pod nhận SIGTERM
-14:00:01  HTTP server bắt đầu graceful stop
-14:00:02  Bean owning Cluster gọi disconnect()
-14:00:03  @Scheduled task còn chạy gọi Repository.findById
-14:00:04  SDK operation fail vì client đã đóng
-14:00:05  Scheduler retry liên tục, làm log noise
-14:00:20  Pod bị SIGKILL khi vẫn còn executor thread
-~~~
-
-**Tại sao xảy ra?**
-
-- Không có thứ tự lifecycle rõ giữa schedulers/workers và SDK owner.
-- Spring web-server drain không bao trùm `@Scheduled` task.
-- Task không kiểm tra gate DRAINING.
-- Có thể có cleanup callback/destroyMethod trùng hoặc quá sớm.
-- Retry loop không biết shutdown deadline.
-
-**Hướng sửa:**
-
-1. Đăng ký gate được mọi DB workloads quan trọng sử dụng.
-2. Khi bắt đầu shutdown, ngừng intake của scheduler/consumer.
-3. Giữ SDK sống cho tới khi in-flight work drain trong budget.
-4. Chỉ owner/framework đóng `Cluster` và environment, một lần.
-5. Test lifecycle ordering với fake client logs và latches.
-6. Đo outstanding tasks, SDK disconnect duration và shutdown timeout.
-7. Nếu một worker không thể hoàn tất, lưu/checkpoint state cho restart thay vì chờ vô hạn.
-
-**Điều kiện phục hồi:** Không còn SDK call mới sau disconnect, không có message bị ack trước xử lý, pod shutdown trong grace và các jobs unfinished được xử lý sau restart theo idempotency contract.
-
-## 32. Incident B: SIGKILL giữa thao tác tạo Order
-
-**Timeline giả định:**
+**Hypothetical timeline:**
 
 ~~~text
-15:10:00  POST /orders với idempotencyKey=K17
-15:10:01  KV insert gửi tới Couchbase
-15:10:02  Server có thể đã lưu Order
-15:10:03  Termination grace hết, process bị kill
-15:10:04  HTTP client không nhận success/ACK
-15:10:10  Client retry cùng command
+14:00:00  Pod receives SIGTERM
+14:00:01  HTTP server begins graceful stop
+14:00:02  Bean owning Cluster calls disconnect()
+14:00:03  Still-running @Scheduled task calls Repository.findById
+14:00:04  SDK operation fails because client is already closed
+14:00:05  Scheduler retries continuously, flooding logs
+14:00:20  Pod gets SIGKILL with executor threads still alive
 ~~~
 
-**Điểm mấu chốt:** Không thể biết từ riêng phía client lúc 15:10:04 rằng Order đã được server tạo hay chưa.
+**Why did it happen?**
 
-Quy trình an toàn:
+- No explicit lifecycle ordering between schedulers/workers and the SDK owner.
+- Spring web-server drain does not cover `@Scheduled` tasks.
+- The task never checked the `DRAINING` gate.
+- Possible duplicate or premature cleanup callback/`destroyMethod`.
+- Retry loop unaware of the shutdown deadline.
 
-1. Dùng `idempotencyKey` ổn định từ logical request.
-2. Resolve document key tương ứng, xác minh state/command fingerprint sau khi app phục hồi.
-3. Nếu document đúng command đã tồn tại, trả thông tin đã xác minh theo API contract.
-4. Nếu chưa có, cân nhắc retry insert với **cùng key** trong policy cho phép.
-5. Nếu có payment/Inventory ngoài Order document, đối chiếu side effects/outbox/transaction.
-6. Nếu trạng thái chưa xác minh được, giữ trạng thái pending/unknown và một cơ chế reconciliation có khả năng lặp.
-7. Theo dõi số pending có tuổi lớn hơn SLO; alert khi không thể xác minh.
+**Fix direction:**
 
-**Không làm:** “Không thấy HTTP 201 nên chắc chắn Order chưa tạo; sinh một UUID mới và gọi charge một lần nữa.”
+1. Register one gate used across all critical DB workloads.
+2. At shutdown start, pause scheduler/consumer intake.
+3. Keep the SDK alive until in-flight work drains within budget.
+4. Let only the owner/framework close `Cluster` and environment, once.
+5. Test lifecycle ordering with fake client logs and latches.
+6. Measure outstanding tasks, SDK disconnect duration, and shutdown timeouts.
+7. If a worker cannot finish, persist/checkpoint state for restart instead of waiting forever.
 
-### 32.1. Vì sao drain có ích nhưng không đủ?
+**Recovery criteria:** Zero SDK calls after disconnect, zero messages acked before processing, pods exit within grace, and unfinished jobs resolve post-restart under the idempotency contract.
 
-Graceful shutdown làm giảm xác suất một write bị cắt giữa chừng khi rolling deploy, nhưng không ngăn OOM/crash/node kill. Idempotency và domain-state verification bảo vệ cả các trường hợp không có `@PreDestroy`.
+## 32. Incident B: `SIGKILL` Mid-Order Creation
 
-## 33. Incident C: SQL++ stream chưa hoàn tất nhưng HTTP đã dừng nhận mới
-
-**Triệu chứng giả định:**
+**Hypothetical timeline:**
 
 ~~~text
-16:00:00  GET /orders/export bắt đầu Flux<Row>
-16:00:01  Pod chuyển DRAINING
-16:00:02  HTTP server từ chối request mới
-16:00:03  Query stream vẫn còn rows chưa đọc
-16:00:04  Cluster.disconnect() được gọi quá sớm
-16:00:05  HTTP response bị cắt, exporter nhận file thiếu
+15:10:00  POST /orders with idempotencyKey=K17
+15:10:01  KV insert sent to Couchbase
+15:10:02  Server may have saved the Order
+15:10:03  Termination grace expires, process killed
+15:10:04  HTTP client never receives success/ACK
+15:10:10  Client retries the same command
 ~~~
 
-**Nguyên nhân có thể:**
+**Crux:** At 15:10:04 the client alone cannot know whether the server created the Order.
 
-- Logic chỉ đếm thời gian controller tạo `Flux`, không đếm subscription.
-- Lifecycle gọi SDK disconnect trước khi reactive stream terminal.
-- Không có giới hạn kích thước/trang/cancellation/error semantics cho export.
-- HTTP graceful shutdown timeout ngắn hơn cần thiết cho export lớn.
-- App không có resumable export/cursor checkpoint, buộc download lại từ đầu.
+Safe workflow:
 
-**Hướng cải thiện:**
+1. Use a stable `idempotencyKey` from the logical request.
+2. Resolve the corresponding document key and verify state/command fingerprint after app recovery.
+3. If the matching document exists, return verified details per the API contract.
+4. If absent, consider retrying insert with **the same key** per policy.
+5. If payment/Inventory sit outside the Order document, reconcile side effects/outbox/transactions.
+6. If state remains unverifiable, keep a pending/unknown status and a repeatable reconciliation job.
+7. Monitor pending counts older than SLO; alert when unverified items linger.
 
-1. Đo time-to-first-row, total stream duration và cancellation.
-2. Đặt reactive gate từ subscription đến complete/error/cancel.
-3. Thiết kế export lớn dưới dạng background job có trạng thái bền vững và file artifact được lưu thay vì giữ HTTP stream rất lâu, khi phù hợp.
-4. Giữ SDK cho tới drain hoặc deadline; không cố bảo đảm mọi export khổng lồ phải xong trước SIGKILL.
-5. Nếu stream bị cắt, response phải được coi thất bại hoặc resumable theo contract, không ghi “export success”.
-6. Test client cancellation và rolling deploy song song với Query/Index load.
+**Never do this:** “Saw no HTTP 201 so the Order definitely wasn't created; generate a new UUID and charge the card again.”
 
-## 34. Runbook vận hành khi dừng ứng dụng không sạch
+### 32.1. Why Is Drain Helpful Yet Insufficient?
+
+Graceful shutdown lowers the odds of cutting a write mid-flight during rolling deploys, yet cannot stop OOMs, crashes, or node kills. Idempotency and domain-state verification protect even when `@PreDestroy` never runs.
+
+## 33. Incident C: SQL++ Stream Unfinished While HTTP Stopped New Requests
+
+**Hypothetical symptoms:**
+
+~~~text
+16:00:00  GET /orders/export starts Flux<Row>
+16:00:01  Pod enters DRAINING
+16:00:02  HTTP server rejects new requests
+16:00:03  Query stream still has unread rows
+16:00:04  Cluster.disconnect() called too early
+16:00:05  HTTP response severed, exporter receives truncated file
+~~~
+
+**Possible causes:**
+
+- Logic counted only controller `Flux` creation, not subscription.
+- Lifecycle closed the SDK before the reactive stream reached terminal state.
+- Export lacked size/page/cancellation/error semantics.
+- HTTP graceful shutdown timeout was shorter than needed for huge exports.
+- App lacked resumable exports/cursor checkpoints, forcing restarts from scratch.
+
+**Improvements:**
+
+1. Measure time-to-first-row, total stream duration, and cancellations.
+2. Place the reactive gate from subscription through complete/error/cancel.
+3. Design large exports as background jobs with persistent state and stored file artifacts instead of holding long HTTP streams when appropriate.
+4. Keep the SDK alive until drain or deadline; do not promise every giant export beats `SIGKILL`.
+5. If a stream is severed, treat the response as failed or resumable per contract—never log “export success”.
+6. Test client cancellations and rolling deploys under concurrent Query/Index load.
+
+## 34. Operational Runbook for Unclean Shutdowns
 
 ~~~mermaid
 flowchart TD
-    A["Pod shutdown có lỗi hoặc bị SIGKILL"] --> B{"Có app draining event?"}
-    B -->|Không| C["Crash/OOM/force kill; kiểm tra pod reason"]
-    B -->|Có| D["Xem intake pause và in-flight counters"]
-    D --> E{"Có DB operations chưa hoàn tất?"}
-    E -->|Có| F["Phân loại KV write, Query, transaction"]
-    E -->|Không| G["Kiểm tra SDK ownership / disconnect"]
+    A["Pod shuts down with errors or SIGKILL"] --> B{"Was there an app draining event?"}
+    B -->|No| C["Crash/OOM/force kill; inspect pod termination reason"]
+    B -->|Yes| D["Check intake pause and in-flight counters"]
+    D --> E{"Any unfinished DB operations?"}
+    E -->|Yes| F["Classify KV write, Query, transaction"]
+    E -->|No| G["Check SDK ownership / disconnect"]
     F --> H["Ambiguous outcome? Verify / reconcile"]
-    G --> I["Phase order, executor, environment cleanup"]
+    G --> I["Phase order, executors, environment cleanup"]
     C --> H
-    H --> J["Khôi phục và kiểm tra dữ liệu/SLO"]
+    H --> J["Recover and verify data/SLOs"]
     I --> J
 ~~~
 
-**Trình tự cho on-call:**
+**On-call sequence:**
 
-1. Xác định pod, rollout revision, lúc bắt đầu terminate và termination reason (`SIGTERM`/`SIGKILL`/OOM/crash).
-2. Đối chiếu `terminationGracePeriodSeconds`, preStop, startup/liveness/readiness và Spring graceful settings.
-3. Tra lifecycle logs: drain begin, HTTP stop, consumer pause, in-flight, SDK disconnect, end.
-4. Kiểm tra có DB requests tạo mới sau drain không; tìm schedulers, message listeners, fire-and-forget Publishers.
-5. Kiểm tra ownership: `Cluster`/`ClusterEnvironment` do Spring quản lý hay custom, có close sớm/đúp?
-6. Phân biệt unfinished **KV read**, **KV write ambiguous**, **Query stream**, **transaction unknown commit**.
-7. Với write, giữ logical command ID, đối chiếu idempotency fingerprint/state; không retry với ID mới.
-8. Với Query, xem Index/Query health, consistency wait và những Publisher chưa terminal.
-9. Kiểm tra shutdown executor/deadlock, quá nhiều retries hoặc task không thể cancel.
-10. So Kubernetes traffic drain và readiness propagation, các HTTP requests đến muộn.
-11. Nếu pod bị force kill, kiểm tra startup reconciliation/outbox và message redelivery.
-12. Điều chỉnh budgets/order/gate theo bằng chứng và thử lại trong lab.
-13. Sau rollout, kiểm tra HTTP SLO, error rate, pending commands, duplicate Orders và data freshness.
-14. Lưu postmortem đã redacted và đo lại các trường hợp tương tự để tránh hồi quy.
+1. Identify pod, rollout revision, termination start time, and termination reason (`SIGTERM`/`SIGKILL`/OOM/crash).
+2. Compare `terminationGracePeriodSeconds`, `preStop`, startup/liveness/readiness, and Spring graceful settings.
+3. Inspect lifecycle logs: drain begin, HTTP stop, consumer pause, in-flight counts, SDK disconnect, end.
+4. Check whether new DB requests fired after drain started; hunt down schedulers, message listeners, and fire-and-forget Publishers.
+5. Verify ownership: Spring-managed vs. custom `Cluster`/`ClusterEnvironment`, premature or double closes.
+6. Separate unfinished **KV reads**, **ambiguous KV writes**, **Query streams**, and **unknown transaction commits**.
+7. For writes, keep logical command IDs and verify idempotency fingerprints/state; never retry with a new ID.
+8. For Queries, inspect Index/Query health, consistency waits, and non-terminal Publishers.
+9. Check executor shutdowns/deadlocks, excessive retries, or non-cancelable tasks.
+10. Compare Kubernetes traffic drain and readiness propagation for late HTTP requests.
+11. If the pod was force-killed, check startup reconciliation/outboxes and message redelivery.
+12. Tune budgets/ordering/gates based on evidence and re-test in the lab.
+13. Post-rollout, verify HTTP SLOs, error rates, pending commands, duplicate Orders, and data freshness.
+14. Archive a redacted postmortem and add regression tests for similar cases.
 
-### 34.1. Hành động tạm thời và giải pháp dài hạn
+### 34.1. Temporary Mitigations vs. Long-Term Fixes
 
-Tăng grace period có thể giảm forced kill nhưng không sửa worker không bao giờ kết thúc, SDK close trùng hoặc retry vô hạn. Một giải pháp tốt cần giới hạn công việc, thứ tự lifecycle và domain reconciliation đúng.
+Raising the grace period reduces forced kills yet cannot fix a worker that never exits, double SDK closes, or infinite retries. A proper fix bounds work, enforces lifecycle order, and reconciles domain state.
 
-### 34.2. Không restart mọi pods để chữa lỗi ở một pod
+### 34.2. Do Not Restart Every Pod to Fix One Pod's Bug
 
-Một rollout có quá nhiều unavailable pods cần xem deployment strategy/capacity. Nếu shared Couchbase outage đang diễn ra, restart toàn bộ ứng dụng có thể tạo bootstrap storm; phân biệt app shutdown bug với dependency outage.
+A rollout leaving too few available pods requires reviewing deployment strategy/capacity. During a shared Couchbase outage, restarting the whole fleet can spark a bootstrap storm; distinguish app shutdown bugs from dependency outages.
 
-## 35. Những sai lầm dễ gặp
+## 35. Common Mistakes
 
-1. Đóng `Cluster` ngay khi nhận `SIGTERM` mà chưa drain in-flight DB operations.
-2. Chỉ bật `server.shutdown=graceful` rồi coi background jobs đã dừng.
-3. Đặt `@PreDestroy` gọi `cluster.disconnect()` trong từng Repository service mượn chung client.
-4. Tự đóng `ClusterEnvironment` mà client khác vẫn dùng.
-5. Không shutdown environment do app tự sở hữu, gây rò rỉ resource.
-6. Tạo mới `Cluster.connect` mỗi request/health probe.
-7. Coi `Bucket`/`Collection` handles là từng socket cần đóng.
-8. Quên ngừng scheduler/consumer nên chúng gửi SQL++ sau khi SDK đóng.
-9. Dùng `Thread.sleep` cố định thay thay in-flight tracking.
-10. Để shutdown đợi vô hạn và bị SIGKILL bất ngờ.
-11. Lấy `HTTP active=0` làm bằng chứng không có background DB operation.
-12. Tạo `Mono` rồi đo “đã hoàn thành” trước subscription.
-13. Gọi `subscribe()` fire-and-forget trong service.
-14. Coi `doOnCancel` là đảm bảo KV write chưa commit.
-15. Coi ambiguous timeout là “server chắc chưa ghi”.
-16. Retry `POST /orders` với UUID mới.
-17. Coi CAS conflict sau retry là chắc chắn một writer khác.
-18. Đưa payment/email vào transaction callback có thể replay.
-19. Ack queue message trước khi kết quả ghi được xác nhận.
-20. Shutdown executor trước khi child tasks cần nó đã hoàn thành.
-21. Gắn `REQUEST_PLUS` query nặng vào readiness.
-22. Đưa Couchbase health vào liveness khiến shared outage tạo restart storm.
-23. Coi readiness false lập tức chặn mọi requests trên keep-alive connections.
-24. Dùng `preStop sleep` dài mà không tính vào Kubernetes grace period.
-25. Đặt grace period ngắn hơn tổng khả năng drain/cleanup.
-26. Đóng SDK từ hai cơ chế `@PreDestroy` và destroyMethod khác nhau.
-27. Không log shutdown stages/outstanding counts.
-28. Ghi raw SDK diagnostics, credentials, customer IDs ra public logs.
-29. Không kiểm tra index freshness/caches sau rolling deploy.
-30. Coi process exit code 0 là bằng chứng không có duplicate hoặc pending Order.
+1. Closing `Cluster` immediately upon `SIGTERM` without draining in-flight DB operations.
+2. Enabling `server.shutdown=graceful` and assuming background jobs stopped too.
+3. Putting `@PreDestroy` calling `cluster.disconnect()` inside every service borrowing the shared client.
+4. Closing a `ClusterEnvironment` while other clients still use it.
+5. Failing to shut down an app-owned environment, leaking resources.
+6. Calling `Cluster.connect` on every request or health probe.
+7. Treating `Bucket`/`Collection` handles as per-handle sockets to close.
+8. Forgetting to stop schedulers/consumers so they fire SQL++ after SDK close.
+9. Using fixed `Thread.sleep` instead of real in-flight tracking.
+10. Waiting indefinitely during shutdown until `SIGKILL` strikes unexpectedly.
+11. Treating `HTTP active = 0` as proof zero background DB operations remain.
+12. Measuring a `Mono` as “completed” before subscription.
+13. Calling fire-and-forget `subscribe()` inside services.
+14. Treating `doOnCancel` as a guarantee the KV write never committed.
+15. Treating ambiguous timeouts as “server definitely didn't write”.
+16. Retrying `POST /orders` with a new UUID.
+17. Assuming a CAS conflict after retry is definitely another writer.
+18. Putting payment/email calls inside replayable transaction callbacks.
+19. Acking queue messages before confirming write outcomes.
+20. Shutting down executors before child tasks they serve finish.
+21. Putting heavy `REQUEST_PLUS` queries into readiness probes.
+22. Binding Couchbase health to liveness so shared outages trigger restart storms.
+23. Assuming readiness false instantly stops requests over keep-alive connections.
+24. Adding a long `preStop sleep` without budgeting it inside Kubernetes grace period.
+25. Setting grace period shorter than total drain + cleanup capacity.
+26. Closing the SDK via both `@PreDestroy` and a separate `destroyMethod`.
+27. Not logging shutdown stages or outstanding counts.
+28. Printing raw SDK diagnostics, credentials, or customer IDs into public logs.
+29. Skipping index freshness/cache checks after rolling deployments.
+30. Treating process exit code 0 as proof there are no duplicate or pending Orders.
 
-## 36. Bài tập thực hành
+## 36. Hands-On Exercises
 
-### A. `Cluster.disconnect()` gọi trước `@Scheduled` task kết thúc
+### A. `Cluster.disconnect()` Called Before `@Scheduled` Task Finishes
 
-**Yêu cầu:** Thiết kế lại lifecycle.
+**Task:** Redesign the lifecycle.
 
-**Hướng giải:** Đưa scheduler/DB operations qua gate, pause new triggers, drain task có giới hạn, rồi owner/framework mới close Cluster; test phase ordering.
+**Solution guide:** Route scheduler/DB operations through the gate, pause new triggers, drain tasks boundedly, and only then let the owner/framework close `Cluster`; test phase ordering.
 
-### B. Reactive `Mono` tạo lúc 10:00 nhưng subscribe lúc 10:01
+### B. Reactive `Mono` Created at 10:00, Subscribed at 10:01
 
-Pod bắt đầu drain lúc 10:00:30. Có nên thực hiện I/O khi subscribe?
+The pod started draining at 10:00:30. Should I/O execute upon subscription?
 
-**Hướng giải:** Nếu gate ở subscription kiểm tra DRAINING, request mới bị từ chối. Đếm in-flight khi subscribe, không khi tạo Mono.
+**Solution guide:** If the subscription-time gate checks `DRAINING`, the new request is rejected. Count in-flight at subscription, not `Mono` creation.
 
-### C. HTTP đã hết requests nhưng `inFlightDb=5`
+### C. HTTP Requests at 0, Yet `inFlightDb = 5`
 
-**Yêu cầu:** Tìm 5 operation đang chạy.
+**Task:** Find the 5 running operations.
 
-**Hướng giải:** Có thể là scheduler, queue consumer, transaction, detached async/Flux. Cần tracking ngoài HTTP, không close SDK chỉ vì web server báo rỗng.
+**Solution guide:** Likely schedulers, queue consumers, transactions, or detached async/`Flux` work. Track work outside HTTP and do not close the SDK just because the web server is empty.
 
-### D. SIGKILL khi insert Order chưa nhận ACK
+### D. `SIGKILL` Before Receiving Order Insert ACK
 
-**Hướng giải:** Không biết server đã ghi chưa; retry cùng idempotency key, readback/fingerprint, reconcile transaction/payment side effects. Không sinh UUID mới.
+**Solution guide:** Unknown whether the server wrote; retry with the same idempotency key, read back/verify fingerprint, and reconcile transaction/payment side effects. Never generate a new UUID.
 
-### E. Hai beans cùng gọi `disconnect()`
+### E. Two Beans Both Call `disconnect()`
 
-**Hướng giải:** Xác định một owner; giữ một destroy method/`@PreDestroy` duy nhất theo Spring context. Test close count.
+**Solution guide:** Establish one owner; keep a single `destroyMethod`/`@PreDestroy` per Spring context. Test close counts.
 
-### F. Kubernetes readiness đã DOWN nhưng vẫn có request mới
+### F. Kubernetes Readiness Is DOWN Yet New Requests Still Arrive
 
-**Hướng giải:** Ingress propagation/keep-alive; application gate cần từ chối DB top-level work mới và có HTTP error contract.
+**Solution guide:** Ingress propagation/keep-alive connections; the application gate must reject new top-level DB work with a proper HTTP error contract.
 
-### G. `preStop sleep 60s`, grace period 30s
+### G. `preStop sleep 60s`, Grace Period 30s
 
-**Hướng giải:** Hook tiêu hết budget, process có thể bị kill trước cleanup. Thiết kế total budget, dùng drain signal có kiểm soát thay vì chờ mù.
+**Solution guide:** The hook burns the entire budget and the process gets killed before cleanup. Design a total budget using a controlled drain signal instead of blind sleep.
 
-### H. Transaction callback gửi email hai lần sau retry
+### H. Transaction Callback Sends Email Twice After Retry
 
-**Hướng giải:** Bỏ external side effect khỏi callback, dùng outbox/job có idempotency và trạng thái commit được xác minh.
+**Solution guide:** Remove external side effects from callbacks; use an outbox/job with idempotency and verified commit state.
 
-### I. Query SQL++ REQUEST_PLUS chờ GSI lâu khi pod shutdown
+### I. SQL++ `REQUEST_PLUS` Waits on GSI During Pod Shutdown
 
-**Hướng giải:** Xem Index backlog/freshness SLO, bounded drain và response errors đúng contract; không đổi consistency lén lút.
+**Solution guide:** Check Index backlog/freshness SLO, use bounded drain, and return contract-compliant errors; never silently weaken consistency.
 
-### J. Test context.close() pass nhưng rollout thật lỗi
+### J. `context.close()` Test Passes, Real Rollout Fails
 
-**Hướng giải:** Integration test trong Kubernetes lab gồm kubelet SIGTERM/preStop/Service endpoint propagation, grace period, ingress, message consumers và SDK ownership.
+**Solution guide:** Run integration tests in a Kubernetes lab covering kubelet `SIGTERM`/`preStop`/Service endpoint propagation, grace periods, ingress, message consumers, and SDK ownership.
 
-## 37. Checklist production: dừng sạch và đóng tài nguyên SDK
+## 37. Production Checklist: Clean Shutdown and Closing SDK Resources
 
-- [ ] Có sơ đồ lifecycle từ ingress → business/workers → SDK → observability/exporters?
-- [ ] Phân biệt graceful shutdown, SIGKILL, crash và network partition?
-- [ ] `server.shutdown=graceful` và phase budget được cấu hình cho Spring Boot version?
-- [ ] Kubernetes termination grace đủ cho total drain/cleanup có margin?
-- [ ] Readiness/ingress routing và application gate phối hợp, không chỉ một probe?
-- [ ] Gate có từ chối new DB operations khi DRAINING?
-- [ ] In-flight work có đếm đúng sync và reactive subscription/Flux terminal?
-- [ ] `@Scheduled`, `@Async`, queue consumers và retry loops ngừng new top-level work?
-- [ ] Child tasks của in-flight work có cơ hội kết thúc trước executor shutdown?
-- [ ] Không có `subscribe()` fire-and-forget trên đường write nghiệp vụ?
-- [ ] Background message ack/checkpoint tuân theo write outcome đã xác minh?
-- [ ] Pending/retry budgets bị giới hạn và xét remaining shutdown deadline?
-- [ ] `Cluster` được Spring Boot quản lý hay custom-owned đã xác định rõ?
-- [ ] Không có hai destroy callbacks đóng cùng một client?
-- [ ] `ClusterEnvironment` tự tạo chỉ shutdown sau mọi borrowers đã disconnect?
-- [ ] Không gọi đóng `Bucket`/`Collection` handle như socket riêng?
-- [ ] Không khởi tạo SDK connection mới cho từng request/shutdown probe?
-- [ ] SDK close chỉ bắt đầu khi drain hoàn tất hoặc deadline đã đạt?
-- [ ] Cleanup không tự tuyên bố mọi writes/transactions đã commit?
-- [ ] KV write ambiguous có stable idempotency key và reconciliation?
-- [ ] CAS/`@Version` xung đột được phân biệt với timeout?
-- [ ] Durability policy được ghi rõ theo business contract/topology?
-- [ ] Transaction callback không chứa external side effect không-idempotent?
-- [ ] Query/Index `REQUEST_PLUS`/freshness không bị hạ khi shutdown?
-- [ ] HTTP deadline, worker drain, SDK cleanup và Kubernetes grace được cân đối?
-- [ ] Client cancellation không được hiểu là rollback mutation?
-- [ ] Kubernetes `preStop` nếu dùng có bảo mật, timeout và tính vào grace period?
-- [ ] Graceful stop làm việc trên serving port, không chỉ management port?
-- [ ] Rolling strategy giữ đủ Ready replicas để tránh mất capacity?
-- [ ] Có log/metrics drain start, in-flight, timed-out work, disconnect duration?
-- [ ] Không log PII, credentials, raw Query parameters hoặc private topology?
-- [ ] Tests có latches để kiểm tra không close trước in-flight completion?
-- [ ] Tests có cancellation, ambiguous write, retry và double-close scenarios?
-- [ ] Lab rollout kiểm tra end-to-end SIGTERM/SIGKILL/traffic drain?
-- [ ] Sau restart có consumer redelivery/idempotent replay/reconciliation?
-- [ ] Runbook xác minh SLO, data freshness và duplicate prevention sau rollout?
+- [ ] Lifecycle diagram covering ingress → business/workers → SDK → observability/exporters?
+- [ ] Distinguished graceful shutdown, `SIGKILL`, crashes, and network partitions?
+- [ ] `server.shutdown=graceful` and phase budgets configured for your Spring Boot version?
+- [ ] Kubernetes termination grace covers total drain/cleanup with margin?
+- [ ] Readiness/ingress routing coordinated with an application gate, not just a probe?
+- [ ] Gate rejects new DB operations when `DRAINING`?
+- [ ] In-flight work counted accurately for both sync calls and reactive subscriptions/`Flux` terminal signals?
+- [ ] `@Scheduled`, `@Async`, queue consumers, and retry loops stop new top-level work?
+- [ ] Child tasks of in-flight work allowed to finish before executor shutdown?
+- [ ] Zero fire-and-forget `subscribe()` calls on business write paths?
+- [ ] Background message acks/checkpoints strictly follow verified write outcomes?
+- [ ] Pending/retry budgets capped and aware of remaining shutdown deadlines?
+- [ ] `Cluster` ownership clearly defined (Spring Boot-managed vs. custom-owned)?
+- [ ] Zero duplicate destroy callbacks closing the same client?
+- [ ] Custom `ClusterEnvironment` shuts down only after all borrowers disconnect?
+- [ ] Never closing `Bucket`/`Collection` handles as standalone sockets?
+- [ ] Never opening new SDK connections per request or shutdown probe?
+- [ ] SDK close starts only after drain finishes or deadline expires?
+- [ ] Cleanup never falsely claims all writes/transactions committed?
+- [ ] Ambiguous KV writes have stable idempotency keys and reconciliation?
+- [ ] CAS/`@Version` conflicts distinguished from timeouts?
+- [ ] Durability policy documented per business contract and topology?
+- [ ] Transaction callbacks free of non-idempotent external side effects?
+- [ ] Query/Index `REQUEST_PLUS`/freshness never downgraded during shutdown?
+- [ ] HTTP deadlines, worker drain, SDK cleanup, and Kubernetes grace balanced?
+- [ ] Client cancellations never treated as mutation rollbacks?
+- [ ] Kubernetes `preStop` (if used) secured, bounded by timeout, and counted in grace period?
+- [ ] Graceful stop verified on the serving port, not only management port?
+- [ ] Rolling strategy keeps enough Ready replicas to prevent capacity loss?
+- [ ] Logs/metrics track drain start, in-flight, timed-out work, and disconnect duration?
+- [ ] Never logging PII, credentials, raw Query parameters, or private topology?
+- [ ] Tests use latches to verify SDK never closes before in-flight completion?
+- [ ] Tests cover cancellation, ambiguous writes, retries, and double-close scenarios?
+- [ ] Lab rollouts test end-to-end `SIGTERM`/`SIGKILL`/traffic drain?
+- [ ] Consumer redelivery/idempotent replay/reconciliation verified post-restart?
+- [ ] Runbook verifies SLOs, data freshness, and duplicate prevention post-rollout?
 
-## 38. Kết luận
+## 38. Conclusion
 
-**Dừng ứng dụng có kiểm soát không chỉ là gọi `Cluster.disconnect()` khi JVM kết thúc.** Đó là trình tự phối hợp giữa HTTP server, readiness/ingress, service admission, scheduler/consumer, các tác vụ đang chạy, transaction/SQL++/KV operations, SDK client và environment do đúng chủ sở hữu quản lý. Mục tiêu là không nhận work mới trên client sắp đóng và cho phép work cũ kết thúc trong một **ngân sách hữu hạn**.
+**Controlled shutdown is far more than calling `Cluster.disconnect()` when the JVM exits.** It is a coordinated sequence across the HTTP server, readiness/ingress, service admission, schedulers/consumers, active tasks, transaction/SQL++/KV operations, SDK clients, and owner-managed environments. The goal is accepting zero new work on a closing client while giving existing work a **bounded budget** to finish.
 
-Với **Spring Data Couchbase**, hãy sử dụng **Spring Boot graceful shutdown** cùng **admission gate/SmartLifecycle**, quản lý reactive operations theo **subscription–terminal signal**, phân biệt Spring-owned với application-owned `Cluster`/`ClusterEnvironment` và tránh double-close. Với ghi dữ liệu, luôn giữ **stable idempotency key, CAS/`@Version`, durability và transaction/outbox semantics**: cancellation, timeout hoặc SIGKILL không chứng minh server chưa áp dụng mutation.
+With **Spring Data Couchbase**, pair **Spring Boot graceful shutdown** with an **admission gate/`SmartLifecycle`**, track reactive work from **subscription to terminal signal**, separate Spring-owned from application-owned `Cluster`/`ClusterEnvironment` lifecycles, and prevent double closes. For writes, always preserve **stable idempotency keys, CAS/`@Version`, durability, and transaction/outbox semantics**: cancellation, timeouts, or `SIGKILL` never prove the server did not apply a mutation.
 
-Một hệ thống sẵn sàng vận hành phải vừa **dừng đúng thứ tự**, vừa **phục hồi đúng dữ liệu và nghiệp vụ khi thứ tự ấy bị phá vỡ bởi sự cố không báo trước**. Chỉ coi một đợt rollout thành công khi khả năng phục vụ, p95/p99, backlog, pending/ambiguous commands và tính đúng đắn của các Order sau restart đều đã được kiểm chứng.
+An operationally ready system both **shuts down in the right order** and **recovers data and business state accurately when an unexpected failure breaks that order**. Consider a rollout successful only after post-restart availability, p95/p99, backlogs, pending/ambiguous commands, and Order correctness are all verified.

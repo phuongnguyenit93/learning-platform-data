@@ -1,12 +1,12 @@
-# Event tối thiểu trong thiết kế Spring Modulith
+# Minimal Events in Spring Modulith Design
 
-## 1. Event tối thiểu là gì?
+## 1. What is a minimal event?
 
-Trong Spring Modulith, application event là cách một module thông báo **một sự thật nghiệp vụ đã xảy ra** để module khác chủ động phản ứng, không cần publisher gọi trực tiếp từng listener. Với module học `SPRING_MODULITH_APPLICATION_EVENTS`, thiết kế event tối thiểu là nền tảng để giảm phụ thuộc, giữ ranh giới nghiệp vụ và tiếp tục xây dựng xử lý sau commit, Event Publication Registry, retry, kiểm thử và quan sát việc giao sự kiện.
+In Spring Modulith, an application event is how a module announces **a business fact that has occurred** so other modules can react autonomously without the publisher calling each listener directly. For the `SPRING_MODULITH_APPLICATION_EVENTS` learning module, minimal event design is the foundation for reducing coupling, preserving business boundaries, and building out post-commit processing, the Event Publication Registry, retries, testing, and delivery observability.
 
-**Event tối thiểu (minimal event)** là một hợp đồng sự kiện chứa **ít dữ liệu nhất nhưng vẫn đủ để các consumer thực hiện đúng trách nhiệm của mình**. “Tối thiểu” không có nghĩa là event luôn chỉ có một ID. Điểm cần tối ưu là mức độ phụ thuộc vào chi tiết nội bộ của publisher, tính rõ ràng của ngữ nghĩa và khả năng xử lý đúng khi event bị giao trễ hoặc giao lại.
+A **minimal event** is an event contract containing **the least data necessary that is still sufficient for consumers to carry out their responsibilities correctly**. “Minimal” does not mean an event always contains only a single ID. What we optimize for is minimal coupling to the publisher's internal details, semantic clarity, and the ability to process accurately when an event is delayed or redelivered.
 
-Ví dụ, đơn hàng được tạo thành công:
+For example, an order is created successfully:
 
 ```java
 package com.example.shop.orders;
@@ -21,69 +21,69 @@ public record OrderPlaced(UUID orderId) {
 }
 ```
 
-Đây có thể là **hợp đồng đủ dùng** nếu tất cả consumer chỉ cần biết đơn hàng nào vừa được đặt, có thể truy vấn trạng thái phù hợp qua API công khai của module `orders` và không cần phân biệt nhiều lần xảy ra của cùng một nghiệp vụ. Tuy nhiên, nếu cần chống xử lý trùng theo từng sự kiện, dựng dữ liệu lịch sử hoặc xử lý đúng thứ tự, payload một ID có thể **quá ít**. Cần xuất phát từ yêu cầu thực tế thay vì áp dụng một mẫu duy nhất.
+This can be a **sufficient contract** if all consumers only need to know which order was just placed, can query the relevant state through the `orders` module's public API, and do not need to distinguish multiple occurrences of the same operation. However, if per-event deduplication, historical data reconstruction, or strict ordering is required, a single-ID payload may be **too little**. Base your choice on real requirements rather than applying a single template.
 
-## 2. Chọn ít field để bảo vệ ranh giới module
+## 2. Choosing fewer fields to protect module boundaries
 
-Giả sử hệ thống có ba module:
+Suppose a system has three modules:
 
-- `orders` lưu đơn hàng và phát `OrderPlaced`.
-- `notifications` gửi thông báo cho khách.
-- `reporting` cập nhật thống kê đơn hàng.
+- `orders` saves orders and publishes `OrderPlaced`.
+- `notifications` sends notifications to customers.
+- `reporting` updates order statistics.
 
-Nếu `orders` phát cả một đối tượng `OrderEntity` chứa quan hệ JPA, dữ liệu thanh toán, địa chỉ và cờ nội bộ, mọi consumer có thể phụ thuộc sâu vào cách `orders` triển khai lưu trữ. Khi repository/entity thay đổi, các module kia cũng phải sửa.
+If `orders` publishes an entire `OrderEntity` object containing JPA relationships, payment data, addresses, and internal flags, every consumer becomes deeply coupled to how `orders` implements persistence. Whenever the repository/entity changes, the other modules must change too.
 
-Với event tối thiểu, `orders` chỉ công bố **dữ liệu có ý nghĩa nghiệp vụ ổn định**; module nhận xử lý bằng API của chính mình hoặc gọi một API công khai được chủ đích thiết kế.
+With a minimal event, `orders` only exposes **data with stable business meaning**; receiving modules process using their own APIs or call an intentionally designed public API.
 
 ```mermaid
 flowchart LR
-  subgraph O["Module orders"]
-    S["Service tạo đơn"]
-    E["API công khai: OrderPlaced(orderId)"]
-    R["Entity / Repository nội bộ"]
+  subgraph O["Orders module"]
+    S["Order creation service"]
+    E["Public API: OrderPlaced(orderId)"]
+    R["Internal Entity / Repository"]
     S --> R
     S -->|"publish"| E
   end
-  subgraph N["Module notifications"]
+  subgraph N["Notifications module"]
     L["Listener"]
   end
-  subgraph P["Module reporting"]
+  subgraph P["Reporting module"]
     Q["Listener"]
   end
   E -->|"event"| L
   E -->|"event"| Q
 ```
 
-**Publisher sở hữu tên và ý nghĩa event.** Consumer không nên import `orders.internal.OrderEntity` hoặc `orders.internal.OrderRepository`. Trong cấu trúc Spring Modulith mặc định, kiểu event chia sẻ nên nằm trong **base package** của module phát, hoặc trong subpackage được công khai bằng **named interface**.
+**The publisher owns the event name and semantics.** Consumers should not import `orders.internal.OrderEntity` or `orders.internal.OrderRepository`. In Spring Modulith's default structure, shared event types should reside in the publishing module's **base package**, or in a subpackage exposed via a **named interface**.
 
-## 3. Ba câu hỏi để tìm payload tối thiểu
+## 3. Three questions to find the minimal payload
 
-Trước khi định nghĩa record, trả lời lần lượt:
+Before defining the record, answer in order:
 
-1. **Điều gì đã xảy ra?** Chẳng hạn “đơn hàng đã được chấp nhận” thay vì “hãy gửi email”.
-2. **Consumer cần nhận diện đối tượng nào?** Ví dụ `orderId`; có thể đủ để cập nhật projection hoặc xóa cache.
-3. **Consumer có cần dữ liệu ngay tại thời điểm xảy ra hay chỉ cần trạng thái hiện tại?** Nếu cần tổng tiền lúc đặt hàng, chỉ gửi `orderId` rồi đọc tổng tiền hiện tại sau vài phút có thể cho kết quả sai.
+1. **What happened?** For example, “the order has been accepted” rather than “please send an email.”
+2. **Which object does the consumer need to identify?** For instance, `orderId`; this may suffice for updating a projection or invalidating a cache.
+3. **Does the consumer need data as of occurrence time, or only the current state?** If it needs the total at order placement time, sending only `orderId` and reading the current total minutes later may yield the wrong result.
 
-Điều này cho thấy thiết kế event phụ thuộc **ý nghĩa và yêu cầu nhất quán** của consumer:
+This shows that event design depends on the consumer's **semantics and consistency requirements**:
 
-| Nhu cầu | Payload tối thiểu có thể đủ | Lý do |
+| Need | Minimal payload that may suffice | Reason |
 | --- | --- | --- |
-| Invalidate cache theo đơn | `orderId` | Consumer chỉ cần biết khóa cần xóa |
-| Tải lại bản đọc hiện tại | `orderId` | Consumer có thể đọc nguồn chuẩn qua API công khai |
-| Ghi nhận doanh thu **tại thời điểm đặt** | `orderId`, `totalAmount`, `currency`; có thể cần ID event | Giá trị hiện tại của đơn có thể đã đổi khi listener chạy |
-| Cập nhật read model trong luồng event có thể đảo thứ tự | `orderId`, `aggregateVersion` hoặc cơ chế đọc lại nguồn chuẩn | Chống event cũ ghi đè event mới |
-| Thực hiện tác vụ ngoài hệ thống có thể bị retry | `eventId`/idempotency key cùng dữ liệu cần thiết | Consumer cần nhận ra sự kiện đã xử lý |
+| Invalidate cache per order | `orderId` | Consumer only needs the key to evict |
+| Reload current read model | `orderId` | Consumer can read the authoritative source via a public API |
+| Record revenue **at placement time** | `orderId`, `totalAmount`, `currency`; possibly an event ID | The order's current value may have changed by the time the listener runs |
+| Update a read model in an out-of-order stream | `orderId`, `aggregateVersion`, or re-reading the authoritative source | Prevents older events from overwriting newer state |
+| Perform an external action subject to retries | `eventId`/idempotency key plus required data | Consumer must recognize already-processed events |
 
-Các ví dụ trong bảng là **thiết kế theo yêu cầu**, không phải danh sách field bắt buộc của Spring Modulith. Bổ sung một field chỉ có giá trị khi làm rõ hành vi xử lý.
+The examples in the table are **requirements-driven designs**, not a mandatory field list from Spring Modulith. Adding a field is only valuable when it clarifies processing behavior.
 
-## 4. Từ event nhiều dữ liệu sang event tối thiểu
+## 4. From an overloaded event to a minimal event
 
-### 4.1. Thiết kế quá tải
+### 4.1. Overloaded design
 
-Ví dụ dưới đây minh họa một hợp đồng không nên công bố giữa các module:
+The example below illustrates a contract that should not be published across modules:
 
 ```java
-// Tránh mô hình hóa event bằng toàn bộ cấu trúc triển khai.
+// Avoid modeling an event with the entire implementation structure.
 public record OrderPlaced(
         OrderEntity order,
         CustomerEntity customer,
@@ -93,17 +93,17 @@ public record OrderPlaced(
 ) {}
 ```
 
-Các kiểu phụ thuộc ORM, request và transaction context tạo ra những rủi ro:
+Types tied to ORM, requests, and transaction contexts introduce risks:
 
-- Consumer biết cấu trúc và package nội bộ của `orders`.
-- Lazy loading có thể thất bại khi listener chạy sau commit.
-- Dữ liệu có thể đã thay đổi kể từ lúc publish; consumer không thấy snapshot cố định.
-- Serializer của cơ chế lưu publication có thể không thể lưu/đọc lại object graph.
-- Payload chứa dữ liệu nhạy cảm hoặc tham chiếu vào đối tượng chỉ tồn tại trong request hiện tại.
+- Consumers learn `orders`' internal structure and packages.
+- Lazy loading can fail when listeners run after commit.
+- Data may have mutated since publication; consumers do not see a fixed snapshot.
+- The publication persistence serializer may be unable to save/reload the object graph.
+- The payload contains sensitive data or references to objects that only exist during the current request.
 
-### 4.2. Thiết kế tối thiểu có chủ đích
+### 4.2. Purposeful minimal design
 
-Khi mục tiêu chỉ là yêu cầu index tải lại trạng thái mới nhất:
+When the goal is simply to tell a search index to reload the latest state:
 
 ```java
 package com.example.shop.orders;
@@ -111,7 +111,7 @@ package com.example.shop.orders;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-Trong code thực tế, vẫn nên giữ kiểm tra `orderId != null` như ví dụ ở mục 1. Khi consumer cần một snapshot:
+In real code, still retain the `orderId != null` check as shown in section 1. When consumers need a snapshot:
 
 ```java
 package com.example.shop.orders;
@@ -126,15 +126,15 @@ public record OrderPlaced(
 ) {}
 ```
 
-Mẫu thứ hai **nhiều field hơn nhưng có thể là tối thiểu đúng** cho báo cáo doanh thu tại thời điểm đặt. Cần định nghĩa chính xác số tiền là trước hay sau giảm giá, tiền tệ theo mã nào và có bao gồm thuế/ship không; tên field đơn giản không thay cho hợp đồng ngữ nghĩa.
+The second pattern has **more fields yet may be the right minimum** for revenue reporting at placement time. You must precisely define whether the amount is pre- or post-discount, which currency code applies, and whether tax/shipping are included; simple field names do not substitute for a semantic contract.
 
-**Nguyên tắc:** Chỉ truyền ID khi consumer thật sự có thể lấy dữ liệu cần thiết sau đó mà vẫn đảm bảo nghĩa của sự kiện. Chọn snapshot bất biến khi dữ liệu lịch sử tại thời điểm phát là một phần kết quả nghiệp vụ.
+**Rule:** Pass only an ID when consumers can genuinely retrieve the required data afterward while preserving event semantics. Choose an immutable snapshot when historical data at publication time is part of the business outcome.
 
-## 5. Demo publisher và listener với một ID
+## 5. Publisher and listener demo with a single ID
 
-Đối với một chức năng tìm kiếm cần **đồng bộ trạng thái mới nhất**, event một ID thường rất phù hợp.
+For a search feature needing **latest-state synchronization**, a single-ID event is often an ideal fit.
 
-### 5.1. Publisher trong module `orders`
+### 5.1. Publisher in the `orders` module
 
 ```java
 package com.example.shop.orders.internal;
@@ -167,9 +167,9 @@ class OrderCreationService {
 }
 ```
 
-`OrderRepository` và `PlaceOrderCommand` ở đây là các kiểu minh họa thuộc phần triển khai; ứng dụng thực tế cần định nghĩa chúng, đồng thời công bố **API gọi tạo đơn** phù hợp ở ranh giới module. Việc phát event trong method `@Transactional` không đồng nghĩa event đã được commit: transaction có thể rollback sau khi `publishEvent(...)` được gọi.
+`OrderRepository` and `PlaceOrderCommand` here are illustrative implementation types; a real application must define them and expose an appropriate **order-creation API** at the module boundary. Publishing an event inside a `@Transactional` method does not mean the event is already committed: the transaction can still roll back after `publishEvent(...)` is called.
 
-### 5.2. Listener trong module nhận
+### 5.2. Listener in the receiving module
 
 ```java
 package com.example.shop.search.internal;
@@ -188,38 +188,38 @@ class OrderSearchListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Giả định projection tải trạng thái hiện tại qua API công khai
-        // rồi upsert theo orderId; xử lý lại không tạo thêm bản ghi.
+        // Assumes projection loads current state via a public API
+        // and then upserts by orderId; reprocessing creates no extra records.
         projection.refreshCurrentOrder(event.orderId());
     }
 }
 ```
 
-`@ApplicationModuleListener` của Spring Modulith hỗ trợ listener bất đồng bộ, được kích hoạt sau commit và xử lý trong transaction riêng. Cách thiết kế này tránh phụ thuộc trực tiếp từ `orders` sang `search`; listener chỉ tham chiếu event công khai.
+Spring Modulith's `@ApplicationModuleListener` supports asynchronous listeners triggered after commit and running in a separate transaction. This design avoids direct dependencies from `orders` to `search`; the listener references only the public event.
 
-`projection.refreshCurrentOrder(...)` là **API minh họa**, chưa phải một implementation hoàn chỉnh: nó phải xác định cách lấy trạng thái mới nhất, tình huống đơn đã bị xóa/hủy và cách cập nhật idempotent. Nếu projection chỉ cập nhật thành trạng thái hiện hành, event cùng `orderId` chạy lại thường không tạo kết quả trùng; nếu nó **tăng bộ đếm**, xử lý lại sẽ có thể làm sai dữ liệu.
+`projection.refreshCurrentOrder(...)` is an **illustrative API**, not a complete implementation: it must specify how to fetch the latest state, handle deleted/cancelled orders, and update idempotently. If the projection simply overwrites with current state, re-running the event with the same `orderId` generally avoids duplicate outcomes; if it **increments a counter**, reprocessing can corrupt data.
 
-## 6. Đừng nhầm payload tối thiểu với bảo đảm giao event
+## 6. Do not confuse a minimal payload with event delivery guarantees
 
-Event `OrderPlaced(orderId)` có ít dữ liệu, nhưng nó **không tự đảm bảo** xử lý sau commit, độ bền, retry hay exactly-once.
+An `OrderPlaced(orderId)` event carries little data, yet it **does not automatically guarantee** post-commit execution, durability, retries, or exactly-once semantics.
 
-| Cơ chế | Hành vi liên quan | Payload một ID có giải quyết được không? |
+| Mechanism | Related behavior | Does a single-ID payload solve it? |
 | --- | --- | --- |
-| `@EventListener` mặc định | Thường chạy đồng bộ ngay khi publish | Không; publisher có thể bị ảnh hưởng bởi listener chậm/lỗi |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Gọi sau khi transaction của publisher commit | Không; cần dùng đúng loại listener và transaction |
-| `@ApplicationModuleListener` | Listener bất đồng bộ, giao sau commit, transaction riêng | Không; còn khả năng lỗi và xử lý lặp |
-| Event Publication Registry | Theo dõi publication chưa hoàn tất với listener/hạ tầng hỗ trợ | Không; cần cấu hình lưu trữ và chính sách phục hồi |
-| Idempotency tại consumer | Ngăn cùng thao tác bị áp dụng nhiều lần | Tùy logic; có thể cần thêm `eventId` hoặc khóa nghiệp vụ ổn định |
+| Default `@EventListener` | Typically runs synchronously on publish | No; publisher can be affected by slow/failing listeners |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Invoked after the publisher's transaction commits | No; requires using the right listener type and transaction |
+| `@ApplicationModuleListener` | Asynchronous listener, delivered post-commit, separate transaction | No; failures and duplicate processing remain possible |
+| Event Publication Registry | Tracks incomplete publications for supported listeners/infrastructure | No; requires configuring persistence and recovery policies |
+| Consumer-side idempotency | Prevents applying the same operation multiple times | Depends on logic; may need an `eventId` or stable business key |
 
-Trong một Spring Modulith có cấu hình Event Publication Registry phù hợp, registry theo dõi publication cho các transactional listener được hỗ trợ. Khi listener thất bại, bản ghi chưa hoàn tất có thể phục vụ xử lý lại theo cơ chế đang cấu hình hoặc vận hành. **Registry không tự biến mỗi side effect bên ngoài thành exactly-once**, và không phải listener nào cũng mặc nhiên được theo dõi.
+In a Spring Modulith setup with an appropriately configured Event Publication Registry, the registry tracks publications for supported transactional listeners. When a listener fails, incomplete records can drive reprocessing per the configured or operational recovery mechanism. **The registry does not automatically make external side effects exactly-once**, and not every listener is tracked by default.
 
-Một event tối thiểu tốt phải vẫn đủ thông tin để **consumer xử lý lại an toàn**. Nếu không thể suy ra một idempotency key từ ý nghĩa nghiệp vụ, hãy bổ sung `eventId` ổn định.
+A good minimal event must still provide enough information for **safe consumer reprocessing**. If an idempotency key cannot be derived from the business semantics, add a stable `eventId`.
 
-## 7. Khi nào phải thêm `eventId`?
+## 7. When must you add `eventId`?
 
-Nếu một đơn chỉ có **một** sự kiện `OrderPlaced` trong toàn bộ vòng đời, `(eventType, orderId)` đôi khi có thể làm khóa nghiệp vụ để tránh xử lý trùng. Nhưng giả định đó cần được kiểm chứng: hệ thống có cho phép đặt lại, sửa, tạo lại cùng ID hoặc phát nhiều sự kiện có ý nghĩa khác nhau trên cùng aggregate không?
+If an order only ever has **one** `OrderPlaced` event across its lifecycle, `(eventType, orderId)` can sometimes serve as a business key to prevent duplicate processing. However, that assumption must be verified: does the system allow reordering, editing, recreating with the same ID, or emitting multiple distinct events of the same kind on one aggregate?
 
-Nếu cần phân biệt **mỗi lần xảy ra sự kiện**, payload có thể thêm `eventId`:
+If you need to distinguish **each event occurrence**, the payload can include `eventId`:
 
 ```java
 package com.example.shop.orders;
@@ -235,9 +235,9 @@ public record OrderPlaced(UUID eventId, UUID orderId) {
 }
 ```
 
-Điều kiện quan trọng: **retry/replay cùng sự kiện phải giữ cùng `eventId`**. Không được tạo một UUID mới bên trong listener mỗi lần chạy lại rồi dùng ID đó để chống trùng.
+Critical condition: **retrying/replaying the same event must keep the same `eventId`**. Never generate a fresh UUID inside the listener on each retry and use it for deduplication.
 
-Ví dụ bảng đánh dấu xử lý cho consumer dùng PostgreSQL:
+Example deduplication table for a consumer using PostgreSQL:
 
 ```sql
 CREATE TABLE processed_event (
@@ -247,17 +247,17 @@ CREATE TABLE processed_event (
 );
 ```
 
-Một consumer có thể ghi dấu đã xử lý và cập nhật dữ liệu nghiệp vụ **trong cùng transaction**. Cần xử lý trường hợp insert xung đột theo quy định của database/ORM. Nếu gọi HTTP hoặc email bên ngoài, khóa trong database của consumer **không đủ để bảo đảm tác dụng phụ bên ngoài chỉ xảy ra một lần**; khi có thể, dùng idempotency key tại phía nhận hoặc cơ chế đối soát.
+A consumer can record that it processed the event and update business data **within the same transaction**. Conflicting inserts must be handled according to the database/ORM rules. When making external HTTP or email calls, a lock in the consumer's database **is not enough to guarantee external side effects happen only once**; where possible, use an idempotency key on the receiving side or a reconciliation mechanism.
 
-**Không thêm `eventId` chỉ để làm đẹp payload.** Hãy thêm khi cần một danh tính sự kiện có giá trị sử dụng rõ ràng: deduplication, đối chiếu log, khôi phục hoặc liên kết kết quả xử lý.
+**Do not add `eventId` merely to decorate the payload.** Add it when an event identity has clear operational value: deduplication, log correlation, recovery, or linking processing outcomes.
 
-## 8. Khi nào phải thêm snapshot, version hoặc thời điểm?
+## 8. When must you add a snapshot, version, or timestamp?
 
-### 8.1. Snapshot: consumer cần sự thật ở thời điểm xảy ra
+### 8.1. Snapshot: consumers need the truth at occurrence time
 
-Ví dụ yêu cầu: “mỗi khi có đơn hàng mới, cộng đúng giá trị được xác nhận **lúc đặt đơn** vào doanh thu theo ngày”. Nếu `reporting` nhận `orderId` và truy vấn tổng tiền hiện tại sau khi khách đã chỉnh đơn, báo cáo có thể dùng sai giá trị lịch sử.
+Example requirement: “whenever a new order is placed, add the exact amount confirmed **at placement time** to daily revenue.” If `reporting` receives `orderId` and queries the current total after the customer has edited the order, the report may record the wrong historical value.
 
-Giải pháp là đưa vào event các dữ liệu **vừa đủ**:
+The solution is to put **just enough** data into the event:
 
 ```java
 public record OrderPlaced(
@@ -268,47 +268,47 @@ public record OrderPlaced(
 ) {}
 ```
 
-Không bắt buộc snapshot tất cả dòng hàng hoặc địa chỉ khách. Chỉ thêm những giá trị cần để consumer tính đúng kết quả. Cần quy định thời điểm chụp dữ liệu và định nghĩa `placedTotal` (đã gồm thuế, phí, giảm giá chưa).
+You do not have to snapshot all line items or customer addresses. Only include values needed for consumers to compute the correct result. Specify when the snapshot is captured and define `placedTotal` (whether taxes, fees, and discounts are included).
 
-### 8.2. Version: consumer có thể nhận event sai thứ tự
+### 8.2. Version: consumers may receive events out of order
 
-Nếu một read model áp dụng `OrderPlaced` rồi `OrderCancelled`, và listener xử lý bất đồng bộ hoặc retry, thứ tự tới đích có thể khác thứ tự phát.
+If a read model applies `OrderPlaced` and then `OrderCancelled`, and listeners process asynchronously or retry, arrival order may differ from publication order.
 
 ```text
-Nguồn: OrderPlaced(version=1) → OrderCancelled(version=2)
-Đích:  OrderCancelled(version=2) → OrderPlaced(version=1)
+Source: OrderPlaced(version=1) → OrderCancelled(version=2)
+Target: OrderCancelled(version=2) → OrderPlaced(version=1)
 ```
 
-Nếu ghi đè trạng thái không kiểm tra, đích có thể trở lại “đã đặt” sau khi đã hủy. Bổ sung `aggregateVersion` hoặc dùng **đọc lại trạng thái mới nhất** tại nguồn có thể là cách giải quyết. Version chỉ hữu ích khi publisher đảm bảo nó được quản lý ổn định và tăng theo thay đổi nghiệp vụ liên quan; không suy diễn rằng mọi `@Version` JPA đều đúng trong mọi thời điểm publish trước khi flush.
+If state is overwritten blindly, the target could revert to “placed” after already being cancelled. Adding `aggregateVersion` or **re-reading the latest state** from the source can solve this. Versions are only useful when the publisher manages them consistently and increments them on relevant business changes; do not assume every JPA `@Version` is accurate at all publication moments before flush.
 
-### 8.3. Thời điểm: dùng khi phục vụ yêu cầu cụ thể
+### 8.3. Timestamp: use when serving a concrete requirement
 
-Trường `occurredAt` có ích cho báo cáo theo thời gian, audit, đo độ trễ và phân tích vận hành. Tuy nhiên, cần phân biệt **thời điểm sự kiện phát sinh theo nghiệp vụ**, **thời điểm publisher tạo object**, **thời điểm commit** và **thời điểm consumer nhận event**.
+An `occurredAt` field helps with time-based reporting, auditing, latency measurement, and operational analytics. However, distinguish **when the event occurred in business terms**, **when the publisher constructed the object**, **when the transaction committed**, and **when the consumer received the event**.
 
-Các thời điểm này có thể khác nhau. `Instant.now()` lấy trong transaction không có nghĩa là dấu thời gian commit; timestamp cũng không thể mặc nhiên thay cho sequence đảm bảo thứ tự, nhất là khi nhiều instance có đồng hồ khác nhau.
+These timestamps can differ. Calling `Instant.now()` inside a transaction is not the commit timestamp; nor can timestamps automatically substitute for sequences to guarantee ordering, especially across multiple instances with different clocks.
 
-### 8.4. Metadata khác có bắt buộc không?
+### 8.4. Is other metadata mandatory?
 
-`correlationId`, `causationId`, `tenantId` và `schemaVersion` đều có thể cần trong những hệ thống cụ thể. Nhưng mỗi field làm contract và trách nhiệm xử lý lớn hơn. Hãy định nghĩa mục đích và cách tạo của từng field trước khi đưa vào payload; tránh copy token xác thực, session hay toàn bộ HTTP request context.
+`correlationId`, `causationId`, `tenantId`, and `schemaVersion` can all be necessary in specific systems. Yet each field expands the contract and processing responsibilities. Define the purpose and generation rule for every field before adding it to the payload; avoid copying auth tokens, sessions, or the entire HTTP request context.
 
-## 9. Event tối thiểu phải rõ nghĩa và có thể tiến hóa
+## 9. Minimal events must be unambiguous and evolvable
 
-Một event nhỏ vẫn là **API giữa các module**. Nếu đổi ý nghĩa của `OrderPlaced` từ “đã nhận yêu cầu” thành “đã thanh toán”, consumer có thể tiếp tục chạy mà thực hiện sai nghiệp vụ dù kiểu dữ liệu không thay đổi.
+Even a small event is an **inter-module API**. If `OrderPlaced` changes meaning from “request received” to “paid,” consumers may keep running yet execute wrong business logic even though the data types did not change.
 
-Quy tắc hợp đồng:
+Contract rules:
 
-1. **Tên event biểu thị sự thật đã xảy ra**, không chỉ tên phương thức hay lệnh muốn consumer thực hiện.
-2. **Các field có ý nghĩa cố định**: `orderId` định danh loại đơn nào, `placedTotal` dùng đơn vị gì, trường nào có thể null.
-3. **Không lộ thực thể nội bộ**: không đưa JPA entity, repository, lazy proxy hoặc request/transaction object vào event.
-4. **Không phụ thuộc vào trạng thái mutable**: dùng `record` chứa các kiểu bất biến và defensive copy nếu có list/map.
-5. **Cân nhắc tương thích khi lưu event**: nếu Event Publication Registry hoặc broker tuần tự hóa event, đổi tên package/class/field có thể khiến publication cũ không đọc lại được.
-6. **Không dùng version number như phép màu**: thêm `schemaVersion` chỉ có tác dụng khi đã có chiến lược chuyển đổi/đọc dữ liệu cũ.
+1. **The event name expresses a fact that occurred**, not a method name or command telling consumers what to do.
+2. **Fields have fixed semantics**: which order `orderId` identifies, which unit `placedTotal` uses, and which fields can be null.
+3. **Never expose internal entities**: do not put JPA entities, repositories, lazy proxies, or request/transaction objects into events.
+4. **Do not depend on mutable state**: use `record`s holding immutable types, with defensive copies if lists/maps are present.
+5. **Consider compatibility when events are persisted**: if the Event Publication Registry or a broker serializes events, renaming packages, classes, or fields can make old publications unreadable.
+6. **Do not treat version numbers as magic**: adding `schemaVersion` helps only when a conversion/legacy-reading strategy already exists.
 
-Nếu consumer ngày càng cần nhiều dữ liệu khác nhau, có thể phải phân biệt sự kiện nghiệp vụ cụ thể hơn hoặc mở một API truy vấn công khai. Tránh dùng một kiểu `EverythingChanged` với payload khổng lồ để thỏa mãn mọi consumer.
+If consumers increasingly need very different data, consider defining more specific business events or exposing a public query API. Avoid creating a single `EverythingChanged` type with a massive payload to appease every consumer.
 
-### Ví dụ hợp đồng có named interface
+### Example contract with a named interface
 
-Nếu dự án tổ chức event trong `orders.events`, có thể công khai chính subpackage đó bằng `@NamedInterface`:
+If a project organizes events in `orders.events`, that subpackage can be exposed via `@NamedInterface`:
 
 ```java
 // File: orders/events/package-info.java
@@ -316,31 +316,31 @@ Nếu dự án tổ chức event trong `orders.events`, có thể công khai ch�
 package com.example.shop.orders.events;
 ```
 
-Mọi event mà module khác cần dùng phải được đặt trong API module công khai theo convention hoặc named interface thích hợp. Module nhận import `orders.events.OrderPlaced`, nhưng không nên import `orders.internal.OrderRepository`.
+Every event needed by other modules must reside in the module's public API according to convention or an appropriate named interface. Receiving modules import `orders.events.OrderPlaced`, but should not import `orders.internal.OrderRepository`.
 
-## 10. Kiểm tra event tối thiểu bằng tình huống cụ thể
+## 10. Testing minimal events with concrete scenarios
 
-Không đánh giá “tối thiểu” chỉ bằng số field. Hãy viết một bảng yêu cầu trước khi chốt contract:
+Do not judge “minimal” solely by field count. Write a requirements matrix before finalizing the contract:
 
-| Consumer | Điều kiện nghiệp vụ | Event một `orderId` có đủ? | Cần bổ sung gì? |
+| Consumer | Business condition | Is a single `orderId` event enough? | What else is needed? |
 | --- | --- | --- | --- |
-| Cache invalidator | Xóa cache của đơn khi nhận thông báo | Có | Không bắt buộc |
-| Search projector | Tải trạng thái đơn mới nhất, upsert theo khóa | Có, nếu API nguồn và cách cập nhật phù hợp | Có thể cần version nếu áp dụng snapshot |
-| Notification sender | Gửi đúng một email xác nhận | Không luôn đủ | Chiến lược chống trùng; eventId khi cần |
-| Revenue projector | Cộng số tiền gốc tại lúc đặt | Thường không | Snapshot tiền tệ/số tiền, kiểm soát trùng |
-| Audit log | Ghi dấu sự kiện với thời điểm và người thực hiện theo yêu cầu | Không luôn đủ | occurredAt, actor phù hợp, có kiểm soát dữ liệu |
+| Cache invalidator | Evict the order's cache on notification | Yes | Nothing mandatory |
+| Search projector | Load latest order state, upsert by key | Yes, if source API and update strategy fit | May need version if applying snapshots |
+| Notification sender | Send exactly one confirmation email | Not always sufficient | Deduplication strategy; `eventId` when needed |
+| Revenue projector | Add original amount at placement time | Usually not | Currency/amount snapshot, duplicate control |
+| Audit log | Record event with timestamp and actor per requirements | Not always sufficient | `occurredAt`, appropriate actor, controlled data |
 
-Sau đó kiểm thử các trường hợp:
+Then test these scenarios:
 
-- **Commit/rollback:** listener sau commit không gây tác dụng phụ khi transaction publisher rollback.
-- **Xử lý lặp:** cùng một event giao hai lần vẫn dẫn tới kết quả đúng.
-- **Trễ:** trạng thái nguồn thay đổi trước khi consumer nhận event; kết quả vẫn đúng với mục tiêu “hiện tại” hay “lịch sử”.
-- **Đảo thứ tự:** nếu event có thể áp dụng sai thứ tự, consumer biết cách tránh ghi đè dữ liệu mới.
-- **Restart/khôi phục:** payload có thể đọc lại từ kho publication thực và vẫn đủ dữ liệu để hoàn thành.
-- **Biên giới module:** consumer không phải import entity/repository nội bộ của publisher.
-- **Dữ liệu nhạy cảm:** payload, log và nơi lưu publication không chứa field vượt nhu cầu.
+- **Commit/rollback:** post-commit listeners produce no side effects when the publisher's transaction rolls back.
+- **Duplicate delivery:** delivering the same event twice still yields the correct outcome.
+- **Delay:** source state changes before the consumer receives the event; the result still matches “current” or “historical” intent.
+- **Out-of-order:** if events can be applied out of order, the consumer knows how to avoid overwriting newer data.
+- **Restart/recovery:** the payload can be read back from the real publication store and still contains enough data to complete.
+- **Module boundaries:** consumers do not need to import the publisher's internal entities/repositories.
+- **Sensitive data:** payloads, logs, and publication stores contain no fields beyond what is required.
 
-Một bài test kiến trúc sử dụng Spring Modulith:
+An architecture test using Spring Modulith:
 
 ```java
 import com.example.shop.ShopApplication;
@@ -355,32 +355,32 @@ class ModuleBoundariesTest {
 }
 ```
 
-Kiểm tra này xác minh quan hệ phụ thuộc giữa các module theo mô hình Spring Modulith. Nó **không** thay thế integration test về transaction, giao event, registry và retry. Đối với giao sự kiện đáng tin cậy, nên đo số publication chưa hoàn tất, tuổi publication cũ nhất, số lần xử lý lại và thời gian hoàn tất listener theo các khả năng giám sát trong hệ thống.
+This test verifies inter-module dependencies according to Spring Modulith's model. It **does not** replace integration tests for transactions, event delivery, the registry, and retries. For reliable event delivery, track incomplete publication counts, oldest publication age, retry counts, and listener completion latency using the system's monitoring capabilities.
 
-## 11. Bài tập thực hành: chọn payload cho ba yêu cầu
+## 11. Practice exercise: choosing payloads for three requirements
 
-Giả sử module `orders` phát `OrderPlaced`. Lần lượt xét:
+Suppose the `orders` module publishes `OrderPlaced`. Examine each case in turn:
 
-**Yêu cầu A — Xóa cache khi đơn mới xuất hiện.** Consumer chỉ cần khóa cache. Đề xuất: `OrderPlaced(UUID orderId)`. Nếu listener chạy lại, thao tác xóa cùng khóa vẫn cho hiệu quả tương tự.
+**Requirement A — Evict cache when a new order appears.** The consumer only needs the cache key. Proposal: `OrderPlaced(UUID orderId)`. If the listener runs again, evicting the same key yields the same effect.
 
-**Yêu cầu B — Gửi email xác nhận với tổng tiền đúng tại thời điểm đặt.** Cần `orderId`, số tiền/số tiền tệ tại thời điểm đặt và chiến lược chống gửi trùng. Đề xuất: `OrderPlaced(UUID eventId, UUID orderId, BigDecimal placedTotal, String currencyCode)`. Địa chỉ email nên được xử lý theo quyền sở hữu dữ liệu và yêu cầu bảo mật, ví dụ tra qua API của module khách hàng hoặc snapshot được phép nếu có yêu cầu lịch sử.
+**Requirement B — Send confirmation email with the exact total at placement time.** Needs `orderId`, amount/currency at placement time, and a duplicate-send prevention strategy. Proposal: `OrderPlaced(UUID eventId, UUID orderId, BigDecimal placedTotal, String currencyCode)`. The email address should be handled per data ownership and security requirements—for instance, looked up via the customer module's API or included as an authorized snapshot if historical accuracy is required.
 
-**Yêu cầu C — Đồng bộ projection trạng thái có thể nhận event trễ.** Nếu consumer chỉ đọc **trạng thái hiện hành**, `orderId` có thể đủ. Nếu consumer dùng dữ liệu snapshot và cập nhật tăng dần, cần định danh/version nghiệp vụ được quản lý đúng, cùng logic bỏ qua event cũ.
+**Requirement C — Sync a state projection that may receive events late.** If the consumer only reads **current state**, `orderId` may suffice. If the consumer relies on snapshot data and incremental updates, a properly managed business identifier/version is required along with logic to ignore stale events.
 
-Ba trường hợp minh họa một nguyên tắc: **cùng một sự thật nghiệp vụ không buộc mọi consumer có cùng cách đọc dữ liệu**, nhưng tất cả phải dựa trên contract nhất quán. Khi thiết kế event dùng chung, cần chọn payload đáp ứng các yêu cầu đã biết với mức coupling thấp nhất có thể chấp nhận.
+These three cases illustrate one principle: **the same business fact does not force every consumer to read data the same way**, yet all must rely on a consistent contract. When designing shared events, choose a payload that meets known requirements with the lowest acceptable coupling.
 
-## 12. Checklist thiết kế event tối thiểu
+## 12. Minimal event design checklist
 
-Trước khi lưu một event dùng liên module, tự kiểm tra:
+Before finalizing an event for inter-module use, check:
 
-1. Event nói rõ **sự thật nghiệp vụ nào đã xảy ra** và module nào sở hữu?
-2. Field nào được **consumer thực sự dùng**? Có thể bỏ field mà vẫn xử lý đúng không?
-3. Với dữ liệu không có trong event, consumer có thể **đọc lại qua API công khai** mà không đổi nghĩa lịch sử không?
-4. Payload có truyền **entity, repository, object mutable, request context hoặc dữ liệu bí mật** không?
-5. Event có đủ **định danh phục vụ idempotency**, và có giữ nguyên ID khi retry/replay không?
-6. Hệ thống có cần **snapshot, version, thời điểm** để tránh sai lệch do xử lý trễ/sai thứ tự không?
-7. Event có thể **đọc lại sau restart** nếu được lưu trong Event Publication Registry hay broker không?
-8. Publisher và consumer có giữ **ranh giới package/API module** khi triển khai listener?
-9. Kiểm thử có bao phủ **sau commit, rollback, xử lý lặp, phục hồi và giám sát** theo yêu cầu không?
+1. Does the event state clearly **which business fact occurred** and which module owns it?
+2. Which fields are **actually used by consumers**? Can any field be removed without breaking correctness?
+3. For data omitted from the event, can consumers **read it via a public API** without altering historical meaning?
+4. Does the payload pass **entities, repositories, mutable objects, request contexts, or secrets**?
+5. Does the event carry sufficient **identity for idempotency**, and does it keep the same ID across retries/replays?
+6. Does the system need a **snapshot, version, or timestamp** to avoid skew from delayed or out-of-order processing?
+7. Can the event be **read back after a restart** if stored in the Event Publication Registry or a broker?
+8. Do publisher and consumers preserve **module package/API boundaries** when implementing listeners?
+9. Do tests cover **post-commit, rollback, duplicate delivery, recovery, and monitoring** as required?
 
-**Ghi nhớ:** Event tối thiểu tốt là event có **đủ thông tin để xử lý đúng và ít ràng buộc nhất với triển khai nội bộ**. Bắt đầu với định danh nghiệp vụ khi nó đã đủ, chỉ thêm snapshot, version, thời điểm hay event ID khi một yêu cầu cụ thể chứng minh sự cần thiết. Spring Modulith giúp tổ chức publisher/listener qua ranh giới module; tính bền vững và đáng tin cậy còn cần transaction sau commit, registry, retry có kiểm soát, idempotency và kiểm thử thực tế.
+**Key takeaway:** A good minimal event has **enough information to process accurately and minimal coupling to internal implementation**. Start with a business identifier when sufficient, and add snapshots, versions, timestamps, or event IDs only when a concrete requirement justifies them. Spring Modulith helps organize publishers and listeners across module boundaries; durability and reliability also require post-commit transactions, the registry, controlled retries, idempotency, and real-world testing.

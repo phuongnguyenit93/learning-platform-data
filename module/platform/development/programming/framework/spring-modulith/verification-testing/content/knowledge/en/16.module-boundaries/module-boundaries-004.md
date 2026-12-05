@@ -1,55 +1,55 @@
-# Chọn module test khi module có nhiều dependency
+# Choosing Module Tests When a Module Has Multiple Dependencies
 
-Trong Spring Modulith, một application module hiếm khi hoạt động hoàn toàn biệt lập. Chẳng hạn, module `checkout` cần kiểm tra sản phẩm của `catalog`, tính giá qua `pricing`, kiểm tra rủi ro qua `risk` rồi phát sự kiện cho `fulfillment`. Khi viết kiểm thử, câu hỏi thường gặp là: **nên nạp bao nhiêu module vào Spring TestContext để kiểm tra checkout vừa đúng hành vi, vừa nhanh và đáng tin?**
+In Spring Modulith, an application module rarely works in complete isolation. For example, a `checkout` module may need to verify products in `catalog`, compute prices via `pricing`, assess risk via `risk`, and emit an event for `fulfillment`. When writing tests, a common question arises: **how many modules should be loaded into Spring TestContext so checkout tests are accurate, fast, and reliable?**
 
-Chỉ sử dụng `@SpringBootTest` để nạp toàn bộ ứng dụng có thể kéo theo database, message listener và bean không liên quan. Ngược lại, luôn dùng `@ApplicationModuleTest` ở chế độ `STANDALONE` rồi mock tất cả dependency khiến ta có rất ít bằng chứng về khả năng phối hợp thật. Cách làm phù hợp là **chọn phạm vi kiểm thử từ hợp đồng cần chứng minh**, không chọn theo số lượng module một cách máy móc.
+Using only `@SpringBootTest` to load the whole application can pull in databases, message listeners, and unrelated beans. Conversely, always using `@ApplicationModuleTest` in `STANDALONE` mode and mocking every dependency gives very little evidence about real collaboration. The right approach is to **choose test scope from the contract you need to prove**, rather than choosing mechanically by module count.
 
-Bài thuộc chương **Module boundaries** của **SPRING_MODULITH_VERIFICATION_TESTING**. Chúng ta sẽ phân biệt ba chế độ bootstrap của `@ApplicationModuleTest`, xây ví dụ có nhiều dependency trực tiếp và bắc cầu, kiểm chứng quan hệ module bằng `ApplicationModules.verify()`, test sự kiện, dữ liệu và tích hợp, rồi tổ chức các lớp test trong **quality gate CI** để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Module boundaries** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will distinguish the three bootstrap modes of `@ApplicationModuleTest`, build an example with multiple direct and transitive dependencies, verify module relationships with `ApplicationModules.verify()`, test events, data, and integration, and organize those test layers in a **CI quality gate** to prevent invalid dependencies and regressions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Vẽ và đọc **đồ thị dependency có hướng** khi một module phụ thuộc nhiều module khác.
-2. Phân biệt **dependency trực tiếp**, **dependency bắc cầu**, **public API/named interface** và dependency nội bộ bị cấm.
-3. Chọn giữa `STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES` theo mục tiêu và chi phí của bài test.
-4. Dùng `@MockitoBean` hoặc test double cho nhiều collaborator ngoài module mà không làm mất trọng tâm test.
-5. Viết `@ApplicationModuleTest` kiểm tra cả happy path, lỗi và event với `PublishedEvents`.
-6. Biết khi nào phải mở rộng sang integration test với bean thật, database, transaction, consumer hoặc API HTTP.
-7. Nhận biết những lỗi khó thấy như **bean thiếu, phụ thuộc bắc cầu kéo thêm hạ tầng, mock che sai hợp đồng và test xanh nhưng kiến trúc sai**.
-8. Thiết lập ma trận bằng chứng và quality gate CI phù hợp với các mức kiểm thử.
+1. Draw and read a **directed dependency graph** when one module depends on several others.
+2. Distinguish **direct dependencies**, **transitive dependencies**, **public APIs/named interfaces**, and forbidden internal dependencies.
+3. Choose among `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES` based on a test's goal and cost.
+4. Use `@MockitoBean` or test doubles for multiple external-module collaborators without losing test focus.
+5. Write `@ApplicationModuleTest` cases covering happy paths, error paths, and events with `PublishedEvents`.
+6. Know when to expand to integration tests with real beans, databases, transactions, consumers, or HTTP APIs.
+7. Recognize subtle failures such as **missing beans, transitive dependencies pulling in infrastructure, mocks hiding contract mismatches, and green tests with broken architecture**.
+8. Establish an evidence matrix and CI quality gate matching each test level.
 
-## 2. Nguyên tắc quyết định: chọn theo câu hỏi, không theo số dependency
+## 2. Decision Principle: Choose by Question, Not by Dependency Count
 
-Giả sử `checkout` có ba dependency trực tiếp. Điều này **không có nghĩa** mọi bài test `checkout` đều phải nạp ba module kia.
+Suppose `checkout` has three direct dependencies. That **does not mean** every `checkout` test must load all three modules.
 
-| Câu hỏi cần trả lời | Điểm khởi đầu phù hợp | Lý do |
+| Question to Answer | Appropriate Starting Point | Reason |
 |---|---|---|
-| Khi catalog báo sản phẩm không tồn tại, checkout xử lý ra sao? | `STANDALONE` + mock `CatalogApi` | Kiểm tra quyết định của checkout, không kiểm tra database catalog |
-| Với giá hợp lệ và risk chấp nhận, event có đúng payload không? | `STANDALONE` + mock ba API | Chạy use case thật, quan sát event thật trong test context |
-| Checkout có nối đúng với bean thật của catalog, pricing, risk không? | `DIRECT_DEPENDENCIES` | Nạp những module trực tiếp liên quan |
-| Bean của risk cần bean thuộc customers và phải kiểm tra chuỗi thật? | `ALL_DEPENDENCIES` hoặc integration test có phạm vi phù hợp | Cần chuỗi dependency bắc cầu |
-| Cần xác minh transaction, schema hoặc query PostgreSQL? | Database integration test với hạ tầng phù hợp | Mock không chứng minh persistence |
-| Cần kiểm tra producer → consumer sau commit? | Event/integration test, có thể dùng `Scenario` | Phải quan sát xử lý và trạng thái cuối |
-| Cần xác minh không có vòng hoặc dùng package nội bộ trái phép? | `ApplicationModules.verify()` | Đây là hợp đồng kiến trúc, không phải hành vi |
-| Cần kiểm tra HTTP endpoint trong ứng dụng hoàn chỉnh? | `@SpringBootTest`/`MockMvc` hoặc HTTP thực | Quan sát luồng từ bên ngoài hệ thống |
+| When catalog reports a missing product, how does checkout handle it? | `STANDALONE` + mock `CatalogApi` | Tests checkout's decision, not catalog's database |
+| With valid pricing and risk approval, does the event have the right payload? | `STANDALONE` + mock the three APIs | Runs real use case and observes real event in test context |
+| Does checkout wire cleanly to real catalog, pricing, and risk beans? | `DIRECT_DEPENDENCIES` | Loads directly related modules |
+| Risk's bean needs customers's bean and the real chain must be verified? | `ALL_DEPENDENCIES` or suitably scoped integration test | Requires transitive dependency chain |
+| Need to verify transactions, schemas, or PostgreSQL queries? | Database integration test with matching infrastructure | Mocks do not prove persistence |
+| Need to test producer → consumer after commit? | Event/integration test, optionally with `Scenario` | Must observe handling and final state |
+| Need to verify no cycles or illegal internal package usage? | `ApplicationModules.verify()` | Architectural contract, not behavioral logic |
+| Need to test HTTP endpoints in the full application? | `@SpringBootTest`/`MockMvc` or live HTTP | Observes flow from outside the system |
 
-Một bộ test tốt thường **kết hợp nhiều phạm vi**, nhưng mỗi bài test có mục đích và bằng chứng cụ thể. “Nạp càng nhiều module càng an toàn” là một ngộ nhận: phạm vi rộng khiến test dễ chậm, khó cô lập lỗi và dễ phụ thuộc hạ tầng không liên quan.
+A solid test suite usually **combines multiple scopes**, with each test serving a clear goal and producing specific evidence. "Loading more modules is always safer" is a misconception: wider scope makes tests slower, harder to isolate on failure, and prone to unrelated infrastructure coupling.
 
-## 3. Ví dụ xuyên suốt: checkout có ba dependency trực tiếp và một dependency bắc cầu
+## 3. Running Example: checkout with Three Direct Dependencies and One Transitive Dependency
 
-Ta sử dụng ứng dụng Spring Boot bán hàng với năm module nghiệp vụ:
+Let us use a retail Spring Boot application with five business modules:
 
-- `catalog`: xác nhận sản phẩm tồn tại.
-- `pricing`: tính tổng giá.
-- `risk`: đánh giá khả năng chấp nhận giao dịch của khách hàng.
-- `customers`: cung cấp hồ sơ khách hàng cho `risk`.
-- `checkout`: điều phối ba kết quả trên và phát `CheckoutAccepted`.
-- `fulfillment`: tiêu thụ event `CheckoutAccepted` sau khi checkout chấp nhận yêu cầu.
+- `catalog`: confirms product existence.
+- `pricing`: calculates total price.
+- `risk`: evaluates whether a customer transaction is acceptable.
+- `customers`: provides customer profiles to `risk`.
+- `checkout`: orchestrates the three checks above and publishes `CheckoutAccepted`.
+- `fulfillment`: consumes `CheckoutAccepted` after checkout accepts the request.
 
-`checkout` chỉ trực tiếp gọi `catalog`, `pricing`, `risk`; nó không cần gọi `customers` hay `fulfillment`.
+`checkout` directly calls only `catalog`, `pricing`, and `risk`; it does not need to call `customers` or `fulfillment`.
 
-### 3.1. Cấu trúc package
+### 3.1. Package Layout
 
 ```text
 com.acme.shop
@@ -83,9 +83,9 @@ com.acme.shop
         └── OnCheckoutAccepted.java
 ```
 
-Với cách nhận diện mặc định, các package con trực tiếp dưới `com.acme.shop` là những ứng viên application module. Dự án có cấu hình nhận diện khác cần đối chiếu với mô hình mà Spring Modulith thực sự xây dựng.
+With default detection, direct subpackages under `com.acme.shop` are candidate application modules. Projects using custom detection configuration should verify against the model Spring Modulith actually builds.
 
-### 3.2. Đồ thị dependency
+### 3.2. Dependency Graph
 
 ```mermaid
 flowchart LR
@@ -96,15 +96,15 @@ flowchart LR
     Fulfillment["fulfillment"] --> Event["checkout::events"]
 ```
 
-Đọc mũi tên theo chiều **module đang tham chiếu type → module sở hữu type**:
+Read arrows in the direction **module referencing a type → module owning the type**:
 
-- **Trực tiếp từ checkout:** `catalog`, `pricing`, `risk`.
-- **Bắc cầu từ checkout:** `customers` qua đường `checkout → risk → customers`.
-- **Không phải dependency của checkout:** `fulfillment`. Module fulfillment phụ thuộc vào event contract do checkout công bố, không ngược lại.
+- **Direct from checkout:** `catalog`, `pricing`, `risk`.
+- **Transitive from checkout:** `customers` along `checkout → risk → customers`.
+- **Not a dependency of checkout:** `fulfillment`. The fulfillment module depends on the event contract published by checkout, not vice versa.
 
-Đồ thị này cho phép ta hiểu chính xác khác biệt giữa ba bootstrap mode. Nếu sơ đồ có thêm cạnh `risk → checkout`, có thể hình thành vòng và phải sửa kiến trúc; việc thay đổi mode test không làm vòng biến mất.
+This graph clarifies the exact difference among the three bootstrap modes. If the diagram gained a `risk → checkout` edge, a cycle could form and must be fixed architecturally; changing test modes will never remove a cycle.
 
-### 3.3. Runtime event flow
+### 3.3. Runtime Event Flow
 
 ```mermaid
 sequenceDiagram
@@ -128,23 +128,23 @@ sequenceDiagram
     Checkout-->>Client: checkoutId
 ```
 
-Sơ đồ runtime cho thấy producer có thể gửi dữ liệu tới consumer fulfillment, nhưng chiều dependency về **type event** lại là `fulfillment → checkout::events`. Nếu fulfillment không nằm trong Spring context của test checkout, producer vẫn có thể publish event; bài test chỉ không chứng minh được consumer đã xử lý.
+The runtime diagram shows the producer sending data to consumer fulfillment, yet the **event type** dependency direction is `fulfillment → checkout::events`. If fulfillment is absent from checkout's test Spring context, the producer can still publish the event; the test simply does not prove the consumer handled it.
 
-**Giới hạn ví dụ:** những đoạn Java dưới đây không lưu đơn hàng hoặc trừ tồn kho. `CheckoutAccepted` chỉ được hiểu là yêu cầu đã qua các điều kiện demo; không thể dùng để chứng minh transaction của một đơn hàng production đã commit.
+**Example scope limit:** the Java snippets below do not save orders or deduct inventory. `CheckoutAccepted` only signifies that the request passed the demo checks; it cannot be used to prove a production order transaction committed.
 
-## 4. Điều kiện kiến trúc phải đúng trước khi chọn bootstrap mode
+## 4. Architectural Conditions Must Be Valid Before Choosing a Bootstrap Mode
 
-Trước khi quyết định mock hay nạp module thật, cần bảo đảm dependency ở **production code** là hợp lệ.
+Before deciding whether to mock or load real modules, ensure **production code** dependencies are valid.
 
-Ba lớp điều kiện:
+Three rule layers:
 
-1. **Java visibility:** type có truy cập được theo quy tắc Java không?
-2. **Module API visibility:** type có thuộc public API hoặc named interface do module đích công bố không?
-3. **Dependency policy và đồ thị:** module nguồn có được phép phụ thuộc module đích và cạnh mới có tạo vòng không?
+1. **Java visibility:** is the type accessible under Java rules?
+2. **Module API visibility:** does the type belong to a public API or named interface exposed by the target module?
+3. **Dependency policy and graph:** is the source module permitted to depend on the target module, and does the new edge create any cycle?
 
-Ví dụ `checkout` nên dùng `catalog.CatalogApi`, không dùng `catalog.internal.JpaCatalogAdapter` hoặc `catalog.internal.ProductRepository`. Dù một class nội bộ là Java `public`, theo mô hình module mặc định nó không tự trở thành API công khai.
+For example, `checkout` should use `catalog.CatalogApi`, not `catalog.internal.JpaCatalogAdapter` or `catalog.internal.ProductRepository`. Even if an internal class is Java `public`, under the default module model it does not automatically become public API.
 
-### 4.1. Khai báo chiều dependency của checkout
+### 4.1. Declaring checkout's Dependency Direction
 
 File `checkout/package-info.java`:
 
@@ -159,9 +159,9 @@ File `checkout/package-info.java`:
 package com.acme.shop.checkout;
 ```
 
-Như vậy `checkout` được phép phụ thuộc ba module trực tiếp đã thiết kế. `customers` **không được phép trở thành dependency trực tiếp** chỉ vì `risk` đang dùng nó; `allowedDependencies` của checkout vẫn cần phản ánh đúng trách nhiệm của checkout.
+Thus `checkout` is permitted to depend on its three designed direct modules. `customers` **must not become a direct dependency** simply because `risk` uses it; checkout's `allowedDependencies` should still mirror checkout's true responsibilities.
 
-### 4.2. Khai báo chiều dependency của risk
+### 4.2. Declaring risk's Dependency Direction
 
 File `risk/package-info.java`:
 
@@ -172,9 +172,9 @@ File `risk/package-info.java`:
 package com.acme.shop.risk;
 ```
 
-`risk` dùng API của `customers` để đánh giá giao dịch. Cạnh `checkout → risk → customers` tạo dependency bắc cầu về mặt đồ thị. Điều đó **không có nghĩa** checkout được phép trực tiếp import `customers.CustomerProfileLookup`.
+`risk` uses `customers`'s API to evaluate transactions. The chain `checkout → risk → customers` creates a transitive graph dependency. That **does not mean** checkout is allowed to directly import `customers.CustomerProfileLookup`.
 
-### 4.3. Công bố event contract
+### 4.3. Exposing the Event Contract
 
 File `checkout/events/package-info.java`:
 
@@ -192,11 +192,11 @@ File `fulfillment/package-info.java`:
 package com.acme.shop.fulfillment;
 ```
 
-Fulfillment được phép dùng event contract; nó không tự được phép dùng `checkout.internal` hoặc truy cập trực tiếp database checkout.
+Fulfillment is permitted to use the event contract; it is not permitted to use `checkout.internal` or access checkout's database directly.
 
-### 4.4. Kiểm chứng architecture độc lập với module test
+### 4.4. Verifying Architecture Independently of Module Tests
 
-Tạo một bài JUnit test ở package gốc:
+Create a JUnit test in the root package:
 
 ```java
 package com.acme.shop;
@@ -213,13 +213,13 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` kiểm tra những quy tắc kiến trúc Spring Modulith hỗ trợ, điển hình là phụ thuộc vòng, truy cập API nội bộ và vi phạm `allowedDependencies`.
+`verify()` validates the architectural rules supported by Spring Modulith, typically dependency cycles, internal API access, and `allowedDependencies` violations.
 
-Một `@ApplicationModuleTest(mode = ALL_DEPENDENCIES)` có thể khởi động bean dù code đang tham chiếu type nội bộ trái quy tắc. **Bootstrap thành công không thay thế `verify()`.** Cả hai phải có trong chiến lược kiểm chứng.
+An `@ApplicationModuleTest(mode = ALL_DEPENDENCIES)` can boot beans even when code references an internal type illegally. **Successful bootstrapping does not replace `verify()`.** Both must be part of the verification strategy.
 
-## 5. Xây các public API dùng cho nhiều collaborator
+## 5. Building Public APIs for Multiple Collaborators
 
-Để module test có thể tập trung vào checkout, hãy định nghĩa các hợp đồng **hẹp và ổn định**.
+To keep module tests focused on checkout, define **narrow, stable contracts**.
 
 ### 5.1. CatalogApi
 
@@ -265,11 +265,11 @@ public interface RiskApi {
 }
 ```
 
-Các interface này nằm tại package gốc của module sở hữu nên thuộc public API mặc định của mô hình Spring Modulith. Implementation có thể nằm ở `internal` và dùng database hoặc service ngoài tùy dự án.
+Because these interfaces sit in their owning module's root package, they belong to the default public API in the Spring Modulith model. Implementations can reside in `internal` and use databases or external services depending on the project.
 
-`RiskApi` có thể được triển khai dựa trên `customers.CustomerProfileLookup`. Nhưng checkout không cần biết cách risk đánh giá, vì nó chỉ nhận kết quả `allows(...)`.
+`RiskApi` can be implemented using `customers.CustomerProfileLookup`. Yet checkout does not need to know how risk evaluates transactions, because it only receives the `allows(...)` result.
 
-### 5.4. Sự kiện đầu ra của checkout
+### 5.4. Checkout's Outbound Event
 
 File `checkout/events/CheckoutAccepted.java`:
 
@@ -288,9 +288,9 @@ public record CheckoutAccepted(
 ) {}
 ```
 
-Ý nghĩa của event trong bài: checkout đã chấp nhận input, catalog, pricing và risk trả kết quả hợp lệ theo các điều kiện demo. Không có database commit hay payment thực trong ví dụ; khi triển khai nghiệp vụ thực, cần xác định lại tên event, transaction và dữ liệu cần công bố.
+Event meaning in this lesson: checkout accepted the input, and catalog, pricing, and risk returned valid results under the demo rules. There is no database commit or real payment in the example; when implementing real business logic, define the event name, transaction boundaries, and published data explicitly.
 
-## 6. CheckoutService: một use case dùng ba dependency
+## 6. CheckoutService: A Use Case Using Three Dependencies
 
 File `checkout/CheckoutService.java`:
 
@@ -359,25 +359,25 @@ public class CheckoutService {
 }
 ```
 
-Phân tích hành vi:
+Behavioral analysis:
 
-- `CatalogApi` trả `false` → từ chối ngay, không gọi pricing/risk.
-- `PricingApi` trả giá `null`, bằng 0 hoặc âm → từ chối, không gọi risk.
-- `RiskApi` trả `false` → từ chối, không publish event.
-- Ba collaborator trả giá trị phù hợp → publish đúng một `CheckoutAccepted` và trả ID.
-- Input không hợp lệ → từ chối trước khi gọi bất kỳ collaborator bên ngoài.
+- `CatalogApi` returns `false` → reject immediately without calling pricing or risk.
+- `PricingApi` returns `null`, zero, or negative → reject without calling risk.
+- `RiskApi` returns `false` → reject without publishing an event.
+- All three collaborators return valid values → publish exactly one `CheckoutAccepted` and return the ID.
+- Invalid input → reject before calling any external collaborator.
 
-Những quyết định trên có thể được kiểm tra tốt bằng **test module độc lập**, không cần database hay bean thật của bốn module còn lại.
+These decisions are well-suited to verification with an **isolated module test**, without needing databases or real beans for the other four modules.
 
-## 7. STANDALONE: mock các collaborator ngoài module
+## 7. STANDALONE: Mocking External-Module Collaborators
 
-### 7.1. Vì sao đây thường là điểm bắt đầu tốt?
+### 7.1. Why Is This Usually a Good Starting Point?
 
-Ở `STANDALONE`, `@ApplicationModuleTest` tập trung vào Spring bean thuộc module checkout. Ba bean implementation của `catalog`, `pricing`, `risk` thông thường không được nạp theo phạm vi application module.
+In `STANDALONE`, `@ApplicationModuleTest` focuses on Spring beans inside the checkout module. Implementation beans for `catalog`, `pricing`, and `risk` are normally not loaded by module scope.
 
-Nếu không có test double, Spring có thể không tạo được `CheckoutService` vì thiếu bean cho ba interface trên. Giải pháp có chủ đích là đăng ký **mock bean theo đúng public API**.
+Without test doubles, Spring cannot construct `CheckoutService` due to missing beans for those three interfaces. The intentional solution is to register **mock beans matching the exact public APIs**.
 
-Với Spring Framework hỗ trợ `@MockitoBean`, ví dụ:
+With Spring Framework versions supporting `@MockitoBean`, for example:
 
 ```java
 package com.acme.shop.checkout;
@@ -483,56 +483,56 @@ class CheckoutModuleTests {
 }
 ```
 
-Trong các dự án dùng phiên bản Spring Boot cũ hơn, `@MockBean` của Spring Boot Test có thể là cơ chế mock bean đang được hỗ trợ. `@MockitoBean` thuộc Spring TestContext từ Spring Framework 6.2; cần chọn **một cơ chế phù hợp phiên bản** và không khai báo chồng hai cơ chế cho cùng bean.
+In older Spring Boot projects, Spring Boot Test's `@MockBean` may be the supported mock-bean mechanism. `@MockitoBean` belongs to Spring TestContext from Spring Framework 6.2 onward; choose **one version-compatible mechanism** and never stack both on the same bean.
 
-### 7.2. Những bằng chứng thu được từ STANDALONE
+### 7.2. Evidence Obtained from STANDALONE
 
-- Bean `CheckoutService` chạy trong Spring TestContext của module checkout.
-- Các nhánh validation, catalog, pricing, risk xử lý đầu vào như assertion mô tả.
-- `CheckoutAccepted` được phát với ID và payload tương ứng.
-- Đường đi từ chối không phát event và không gọi collaborator không cần thiết.
+- The `CheckoutService` bean runs inside checkout's Spring TestContext.
+- Validation, catalog, pricing, and risk branches handle inputs as asserted.
+- `CheckoutAccepted` is published with matching ID and payload.
+- Rejection paths emit no events and skip unnecessary collaborators.
 
-### 7.3. Những điều STANDALONE + mock không chứng minh
+### 7.3. What STANDALONE + Mocks Does Not Prove
 
-- Bean thật của catalog/pricing/risk có khởi tạo được hay không.
-- Giá trong database pricing có được tính đúng hay không.
-- `RiskApi` có tích hợp đúng với `CustomerProfileLookup` và database khách hàng không.
-- Consumer fulfillment đã xử lý `CheckoutAccepted` chưa.
-- Event hoặc bản ghi checkout đã commit thành công.
-- Dependency kiến trúc có hợp lệ không (phải kiểm chứng bằng `verify()` riêng).
+- Whether real beans of catalog/pricing/risk can be constructed.
+- Whether prices in the pricing database are computed accurately.
+- Whether `RiskApi` integrates cleanly with `CustomerProfileLookup` and customer data.
+- Whether consumer fulfillment processed `CheckoutAccepted`.
+- Whether events or checkout records committed successfully.
+- Whether architectural dependencies are valid (must be checked separately with `verify()`).
 
-**Đừng biến “bài test module xanh” thành tuyên bố “mọi module phụ thuộc đã được kiểm chứng”.** Bằng chứng chỉ áp dụng cho hành vi checkout khi các collaborator đưa về kết quả được stub.
+**Never turn "the module test is green" into a claim that "all dependent modules are verified."** The evidence applies solely to checkout's behavior when collaborators return the stubbed outcomes.
 
-## 8. Dùng mock có chọn lọc: không nhất thiết mock toàn bộ module khác
+## 8. Selective Mocking: No Need to Mock Every External Module Uniformly
 
-Có nhiều dependency **không đồng nghĩa tất cả đều cần được mock giống nhau**.
+Having multiple dependencies **does not mean all of them must be mocked identically**.
 
-Ví dụ một bài test cần kiểm tra thuật toán định giá production nhưng chỉ muốn giả lập catalog và risk. Ta có thể chọn:
+For example, a test might need to check production pricing logic while simulating catalog and risk. You can choose:
 
-- Test `pricing` riêng với bean thật (có thể thêm database nếu pricing cần).
-- Test `checkout` với mock ba API để chứng minh orchestration.
-- Test phối hợp `checkout + pricing` qua một integration test được cấu hình có chủ đích.
+- Test `pricing` independently with real beans (plus a database if pricing needs one).
+- Test `checkout` by mocking the three APIs to prove orchestration.
+- Test `checkout + pricing` collaboration via an intentionally configured integration test.
 
-Lựa chọn phụ thuộc vào mức độ tin cậy và đặc điểm collaborator:
+Your choice depends on confidence needs and collaborator characteristics:
 
-| Loại collaborator | Ưu tiên trong checkout module test | Bằng chứng bổ sung |
+| Collaborator Type | Preference in Checkout Module Test | Complementary Evidence |
 |---|---|---|
-| Catalog API phụ thuộc DB | Mock theo hợp đồng | Catalog DB integration test |
-| Pricing service thuần tính toán | Mock khi chỉ test orchestration; test riêng thuật toán thật | Pricing unit/module test |
-| Risk API phụ thuộc customer profile và hệ thống ngoài | Mock các phản hồi rủi ro đặc trưng | Risk module/integration/contract test |
-| ApplicationEventPublisher | Thường để thật để `PublishedEvents` quan sát | Consumer event/integration test |
-| Bean nội bộ checkout | Ưu tiên để thật trong module test | Unit test nhỏ nếu thuật toán phức tạp |
+| DB-backed Catalog API | Mock per contract | Catalog DB integration test |
+| Pure computation Pricing service | Mock when testing orchestration alone; test real algorithm separately | Pricing unit/module test |
+| Risk API backed by customer profile & external systems | Mock representative risk outcomes | Risk module/integration/contract test |
+| ApplicationEventPublisher | Usually keep real so `PublishedEvents` observes | Consumer event/integration test |
+| Checkout internal beans | Prefer keeping real inside module test | Small unit test if algorithm is complex |
 
-Mock càng sâu vào chi tiết nội bộ, test càng có nguy cơ chỉ kiểm tra Mockito tương tác với Mockito thay vì nghiệp vụ đang được thực thi.
+The deeper you mock into internal details, the higher the risk that tests merely verify Mockito interacting with Mockito rather than business execution.
 
-## 9. DIRECT_DEPENDENCIES: nạp toàn bộ module phụ thuộc trực tiếp
+## 9. DIRECT_DEPENDENCIES: Loading All Direct Dependency Modules
 
-Chế độ `DIRECT_DEPENDENCIES` mở rộng context để bao gồm module checkout và các module **checkout trực tiếp phụ thuộc**.
+`DIRECT_DEPENDENCIES` widens the context to include checkout and the modules **checkout directly depends on**.
 
-Trong graph ví dụ:
+In the example graph:
 
 ```text
-Module đang test: checkout
+Module under test: checkout
 
 DIRECT_DEPENDENCIES:
   checkout
@@ -540,11 +540,11 @@ DIRECT_DEPENDENCIES:
   pricing
   risk
 
-Không tự mở rộng theo dependency bắc cầu chỉ vì risk cần customers:
-  customers (đi qua risk)
+Does not automatically expand transitively just because risk needs customers:
+  customers (via risk)
 ```
 
-Cú pháp:
+Syntax:
 
 ```java
 package com.acme.shop.checkout;
@@ -556,56 +556,56 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
     mode = BootstrapMode.DIRECT_DEPENDENCIES
 )
 class CheckoutDirectDependenciesTests {
-    // Cấu hình dữ liệu, bean và các assertion theo hợp đồng phối hợp.
+    // Configure data, beans, and assertions per collaboration contract.
 }
 ```
 
-### 9.1. Bằng chứng mà DIRECT_DEPENDENCIES cung cấp
+### 9.1. Evidence Provided by DIRECT_DEPENDENCIES
 
-Khi các module phụ thuộc được nạp với **bean triển khai thật**, test có thể kiểm tra:
+When dependency modules load with **real implementation beans**, the test can verify:
 
-- Checkout được inject đúng `CatalogApi`, `PricingApi`, `RiskApi` từ các module sở hữu.
-- Một đường đi phối hợp giữa checkout và các module trực tiếp hoạt động với cấu hình test.
-- Các interface và bean configuration tương ứng tạo được context.
-- Những hành vi tích hợp mà test assert thực sự đạt trong môi trường đó.
+- Checkout gets wired with the right `CatalogApi`, `PricingApi`, and `RiskApi` from owning modules.
+- A collaborative path between checkout and direct modules works under the test configuration.
+- Respective interfaces and bean configurations construct a valid context.
+- Asserted integration behaviors actually pass in that environment.
 
-Nhưng **khởi động được context chưa chứng minh tất cả use case đúng**. Phải kích hoạt hành động và assert kết quả; nếu các adapter thật cần DB, contract với API ngoài hoặc container, test phải cung cấp hạ tầng tương ứng.
+However, **booting the context does not prove all use cases work**. You must trigger actions and assert outcomes; if real adapters require DBs, external API contracts, or containers, the test must provision that infrastructure.
 
-### 9.2. Những lỗi thường xuất hiện
+### 9.2. Errors That Commonly Surface
 
-- `catalog.internal.JpaCatalogAdapter` cần `DataSource` mà test không cấu hình.
-- `pricing` có một bean cần property chưa được cấp trong test profile.
-- `risk.internal.RiskEvaluationService` inject `customers.CustomerProfileLookup`; vì customers là module bắc cầu không nằm trong phạm vi trực tiếp, test có thể thiếu bean.
-- Multiple bean implementation của cùng interface dẫn tới ambiguous injection.
-- Một listener được nạp nhưng test không dự liệu side effect hoặc sự kiện async.
+- `catalog.internal.JpaCatalogAdapter` needs a `DataSource` not configured in the test.
+- `pricing` has a bean requiring a property missing from the test profile.
+- `risk.internal.RiskEvaluationService` injects `customers.CustomerProfileLookup`; because customers is a transitive module outside direct scope, the test may miss that bean.
+- Multiple bean implementations of the same interface cause ambiguous injection.
+- A listener gets loaded without the test anticipating its side effects or async events.
 
-Đây có thể là **lỗi bootstrap/test configuration**, không tự động là lỗi kiến trúc. Cần xác định module sở hữu bean, chiều dependency đúng hay không, rồi chọn mở phạm vi, fake hoặc mock ở biên phù hợp.
+These may be **bootstrap/test configuration issues**, not automatically architectural errors. Identify which module owns the bean, whether the dependency direction is sound, and then decide whether to widen scope, use a fake, or mock at the right boundary.
 
-### 9.3. Không tăng phạm vi để che dependency sai
+### 9.3. Never Widen Scope to Mask Invalid Dependencies
 
-Nếu `checkout` import `customers.internal.CustomerRepository` trái `allowedDependencies`, mở lên `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` không biến cạnh sai thành hợp lệ. Dùng `ApplicationModules.verify()` để kiểm tra trước.
+If `checkout` imports `customers.internal.CustomerRepository` in violation of `allowedDependencies`, switching to `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` does not make that edge valid. Run `ApplicationModules.verify()` first to check.
 
-## 10. ALL_DEPENDENCIES: khi cần cả dependency bắc cầu
+## 10. ALL_DEPENDENCIES: When Transitive Dependencies Are Needed
 
-`ALL_DEPENDENCIES` bao gồm module đang kiểm thử và các module trong **bao đóng phụ thuộc bắc cầu** của nó theo mô hình được nhận diện.
+`ALL_DEPENDENCIES` includes the module under test and modules in its **transitive dependency closure** according to the detected model.
 
-Trong ví dụ:
+In the example:
 
 ```text
-Module đang test: checkout
+Module under test: checkout
 
 ALL_DEPENDENCIES:
   checkout
   catalog
   pricing
   risk
-  customers    # bởi vì risk -> customers
+  customers    # because risk -> customers
 
-Không suy ra tự có:
-  fulfillment  # nó phụ thuộc checkout, không phải checkout phụ thuộc nó
+Not automatically included:
+  fulfillment  # it depends on checkout, not checkout on it
 ```
 
-Cú pháp:
+Syntax:
 
 ```java
 package com.acme.shop.checkout;
@@ -617,96 +617,96 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
     mode = BootstrapMode.ALL_DEPENDENCIES
 )
 class CheckoutAllDependenciesTests {
-    // Test khi cần chuỗi checkout -> risk -> customers.
+    // Test when the checkout -> risk -> customers chain is needed.
 }
 ```
 
-### 10.1. Sự khác biệt quan trọng: bắc cầu không cấp quyền import trực tiếp
+### 10.1. Crucial Distinction: Transitive Inclusion Does Not Grant Direct Import Rights
 
-Vì `customers` có thể được nạp trong test `ALL_DEPENDENCIES`, **không có nghĩa** checkout được phép thêm field kiểu `customers.CustomerProfileLookup` vào production code. Checkout vẫn bị giới hạn bởi `allowedDependencies` của nó.
+Just because `customers` can be loaded in an `ALL_DEPENDENCIES` test **does not mean** checkout is allowed to add a field of type `customers.CustomerProfileLookup` in production code. Checkout remains constrained by its own `allowedDependencies`.
 
-Phạm vi context và quyền kiến trúc là hai khái niệm khác nhau:
+Context scope and architectural permission are two distinct concepts:
 
 ```mermaid
 flowchart TB
     Root["checkout test"]
     Root --> Direct["DIRECT_DEPENDENCIES:<br/>catalog, pricing, risk"]
-    Direct --> Transitive["ALL_DEPENDENCIES bổ sung:<br/>customers"]
-    Root --> Rules["Architecture policy checkout:<br/>chỉ catalog, pricing, risk"]
+    Direct --> Transitive["ALL_DEPENDENCIES adds:<br/>customers"]
+    Root --> Rules["Checkout architecture policy:<br/>only catalog, pricing, risk"]
 ```
 
-### 10.2. Chọn ALL khi nào?
+### 10.2. When to Choose ALL?
 
-Nên cân nhắc `ALL_DEPENDENCIES` nếu:
+Consider `ALL_DEPENDENCIES` when:
 
-- Bài test cần chạy **luồng thật** qua nhiều tầng dependency.
-- Hành vi cần chứng minh nằm ở chính tương tác bắc cầu (ví dụ risk dùng hồ sơ khách hàng).
-- Đội ngũ có thể cung cấp dữ liệu, hạ tầng và fixture cho các module liên quan.
-- Chi phí bootstrap/độ ổn định chấp nhận được trong loại test đã chọn.
+- The test must execute a **real flow** across multiple dependency layers.
+- The behavior to prove lies in the transitive interaction itself (such as risk using customer profiles).
+- The team can supply data, infrastructure, and fixtures for all involved modules.
+- Bootstrap cost and stability are acceptable for that test category.
 
-**Không** nên dùng `ALL_DEPENDENCIES` chỉ để “hết lỗi thiếu bean”, vì điều đó có thể kéo vào nhiều module, listener và cơ sở dữ liệu hơn mức cần thiết.
+**Do not** use `ALL_DEPENDENCIES` merely to "make missing-bean errors go away," as it can pull in more modules, listeners, and databases than needed.
 
-### 10.3. Các cách thay thế ALL
+### 10.3. Alternatives to ALL
 
-Nếu chỉ muốn test checkout và risk thật nhưng customers là một adapter phụ thuộc hạ tầng, có thể:
+If you only want to test real checkout and risk while customers is an infrastructure-heavy adapter, you can:
 
-- Test risk riêng, mock `CustomerProfileLookup` của module customers.
-- Dùng một test double có chủ đích cho customer profile trong collaboration test.
-- Tạo integration test nhỏ với risk và customers thật thay vì nâng mọi checkout test lên `ALL_DEPENDENCIES`.
+- Test risk independently, mocking `CustomerProfileLookup` from the customers module.
+- Supply an intentional test double for customer profiles in collaboration tests.
+- Create a small integration test with real risk and customers rather than promoting every checkout test to `ALL_DEPENDENCIES`.
 
-Lựa chọn tối ưu được quyết định bởi **hợp đồng cần kiểm chứng**, không bởi sự tiện lợi ngắn hạn khi cấu hình test.
+The optimal choice is driven by **the contract under verification**, not short-term test configuration convenience.
 
-## 11. Bảng so sánh ba bootstrap mode cho cùng đồ thị
+## 11. Comparison Table of the Three Bootstrap Modes for the Same Graph
 
-| Tiêu chí | STANDALONE | DIRECT_DEPENDENCIES | ALL_DEPENDENCIES |
+| Criterion | STANDALONE | DIRECT_DEPENDENCIES | ALL_DEPENDENCIES |
 |---|---|---|---|
-| Module checkout | Có | Có | Có |
-| Catalog/pricing/risk | Không theo phạm vi module mặc định | Có | Có |
-| Customers qua risk | Không | Không tự bao gồm | Có |
-| Fulfillment là consumer ngược chiều | Không tự bao gồm | Không tự bao gồm | Không tự bao gồm |
-| Cần mock collaborator | Thường có với các API ngoài checkout | Tùy bean và dependency bắc cầu | Ít hơn nếu mọi bean thật được nạp |
-| Chi phí context | Thường thấp | Trung bình hoặc cao hơn | Có thể cao nhất |
-| Khả năng phát hiện lỗi wiring nhiều module | Thấp với dependency bị mock | Tốt cho dependency trực tiếp | Tốt cho chuỗi bắc cầu đã nạp |
-| Khả năng kiểm tra SQL/transaction | Chỉ khi setup phù hợp | Chỉ khi setup phù hợp | Chỉ khi setup phù hợp |
-| Giữ ranh giới module đúng? | Vẫn cần `verify()` | Vẫn cần `verify()` | Vẫn cần `verify()` |
-| Mục tiêu tiêu biểu | Quy tắc nội bộ checkout | Phối hợp checkout với ba module trực tiếp | Luồng checkout–risk–customers |
+| Checkout module | Yes | Yes | Yes |
+| Catalog/pricing/risk | No by default module scope | Yes | Yes |
+| Customers via risk | No | Not automatically included | Yes |
+| Fulfillment (reverse-direction consumer) | Not automatically included | Not automatically included | Not automatically included |
+| Needs collaborator mocks | Usually yes for external checkout APIs | Depends on beans and transitive deps | Fewer if all real beans load |
+| Context cost | Usually low | Medium or higher | Potentially highest |
+| Multi-module wiring bug detection | Low for mocked dependencies | Good for direct dependencies | Good for loaded transitive chain |
+| SQL/transaction verification | Only if properly set up | Only if properly set up | Only if properly set up |
+| Enforces module boundaries? | Still requires `verify()` | Still requires `verify()` | Still requires `verify()` |
+| Typical target | Checkout internal rules | Checkout collaborating with three direct modules | Checkout–risk–customers flow |
 
-**Không có mode nào mặc định “tốt nhất”.** Để bảo vệ một ứng dụng lớn, ta thường dùng nhiều `STANDALONE` test kiểm tra các quyết định cụ thể, một số test phạm vi rộng hơn cho collaboration quan trọng và các integration/system test có hạ tầng phù hợp.
+**No mode is "best" by default.** To protect a large application, we typically combine many `STANDALONE` tests covering specific decisions, selected wider tests for critical collaborations, and integration/system tests with appropriate infrastructure.
 
-## 12. Ma trận lựa chọn theo rủi ro và chi phí
+## 12. Selection Matrix by Risk and Cost
 
-Có thể dùng ma trận sau trong code review trước khi viết test:
+You can use this matrix during code review before writing tests:
 
-| Hợp đồng/rủi ro | Chọn trước | Lý do |
+| Contract / Risk | Pick First | Reason |
 |---|---|---|
-| Quantity = 0 phải bị từ chối trước khi gọi module khác | STANDALONE | Không cần bean khác; mock giúp assert không có tương tác |
-| Catalog trả “không có sản phẩm” | STANDALONE | Điều kiện của checkout, dữ liệu catalog là đầu vào giả lập |
-| Price quote bằng 0/âm phải bị từ chối | STANDALONE | Stub price và assert không gọi risk |
-| Risk từ chối checkout | STANDALONE | Test orchestration và không phát sự kiện |
-| Checkout publish event đúng payload | STANDALONE + `PublishedEvents` | Producer thuộc checkout, consumer không cần chạy |
-| Checkout kết nối đúng bean pricing thật | DIRECT_DEPENDENCIES | Kiểm tra wiring/collaboration |
-| Risk thật tra hồ sơ khách hàng thành công | Risk module/integration test hoặc ALL theo phạm vi | Kiểm tra dependency bắc cầu |
-| Catalog JPA query đúng bảng | Catalog DB integration test | Phải chạy adapter/DB thật |
-| Fulfillment xử lý `CheckoutAccepted` | Fulfillment module test | Consumer nằm ngoài graph dependency của checkout |
-| Hai event trùng không tạo fulfillment trùng | DB/event integration test | Cần idempotency, constraint và transaction |
-| Không có import vào `risk.internal` | `ApplicationModules.verify()` | Phép kiểm chứng kiến trúc |
-| HTTP checkout trả kết quả hợp lệ | System/API test | Từ controller tới kết quả quan sát được |
+| Quantity = 0 must reject before calling other modules | STANDALONE | No other beans needed; mocks assert zero interactions |
+| Catalog returns "unknown product" | STANDALONE | Checkout decision, catalog output is simulated input |
+| Price quote <= 0 must reject | STANDALONE | Stub price and assert risk is not called |
+| Risk declines checkout | STANDALONE | Tests orchestration and no event emission |
+| Checkout publishes event with right payload | STANDALONE + `PublishedEvents` | Producer belongs to checkout; consumer need not run |
+| Checkout wires cleanly to real pricing bean | DIRECT_DEPENDENCIES | Verifies wiring/collaboration |
+| Real risk successfully looks up customer profile | Risk module/integration test or scoped ALL | Verifies transitive dependency |
+| Catalog JPA queries the right table | Catalog DB integration test | Must run real adapter/DB |
+| Fulfillment handles `CheckoutAccepted` | Fulfillment module test | Consumer sits outside checkout's dependency graph |
+| Duplicate events do not create duplicate fulfillments | DB/event integration test | Requires idempotency, constraints, and transactions |
+| No imports into `risk.internal` | `ApplicationModules.verify()` | Architectural verification |
+| HTTP checkout returns valid response | System/API test | End-to-end from controller to observable outcome |
 
-Ma trận là **khung thiết kế test**, không phải báo cáo một suite đã chạy. Với mỗi dự án, cần ghi tên test thực, commit, môi trường, assertion và phần chưa được bao phủ.
+This matrix is a **test-design framework**, not a report of an executed suite. For each project, record actual test names, commit, environment, assertions, and uncovered scope.
 
-## 13. Thiết kế test nhiều dependency mà không thành “rừng mock”
+## 13. Designing Multi-Dependency Tests Without a "Mock Jungle"
 
-Khi module cần năm, bảy hoặc mười collaborator, dễ xuất hiện test với hàng chục lệnh `when(...)`. Đây là lúc nên đánh giá lại trách nhiệm và cách tạo fixture.
+When a module needs five, seven, or ten collaborators, tests easily accumulate dozens of `when(...)` calls. That is a cue to re-evaluate responsibilities and fixture setup.
 
-### 13.1. Chỉ stub điều kiện liên quan đến tình huống
+### 13.1. Stub Only Scenario-Relevant Conditions
 
-Với test `rejectsUnknownProduct`, **không cần** stub pricing và risk vì code từ chối trước khi gọi chúng. Điều này giúp test tự mô tả thứ tự nghiệp vụ cần bảo vệ.
+In `rejectsUnknownProduct`, **do not** stub pricing and risk because the code rejects before calling them. This makes the test self-document the business order being protected.
 
-Tương tự, một test input không hợp lệ nên dùng `verifyNoInteractions(...)` nếu “không gọi các hệ thống ngoài khi input sai” là một yêu cầu có ý nghĩa.
+Likewise, an invalid-input test should use `verifyNoInteractions(...)` when "do not invoke external systems on bad input" is a meaningful requirement.
 
-### 13.2. Dùng fixture builder nếu lặp nhiều dữ liệu
+### 13.2. Use a Fixture Helper When Repeating Setup
 
-Có thể tạo helper trong **chính class test** để chuẩn bị trường hợp hợp lệ:
+You can create a helper inside **the test class itself** to prepare a valid scenario:
 
 ```java
 private void allowCheckout(
@@ -721,49 +721,49 @@ private void allowCheckout(
 }
 ```
 
-Helper này làm giảm lặp trong nhiều happy-path test. Nhưng đừng che giấu các điều kiện khác nhau đằng sau một `setupEverything()` quá rộng; người đọc phải biết test phụ thuộc phản hồi nào.
+This helper reduces repetition across happy-path tests. Still, avoid hiding distinct test conditions behind an overly broad `setupEverything()`; readers must see which responses a test relies on.
 
-### 13.3. Kiểm tra số lần gọi chỉ khi thực sự quan trọng
+### 13.3. Assert Call Counts Only When Truly Important
 
-`verify(catalog).exists(productId)` có giá trị khi việc hỏi đúng sản phẩm là một phần hợp đồng. Tuy nhiên, ép mọi collaborator phải được gọi đúng một số lần và đúng thứ tự nội bộ không cần thiết có thể khiến test dễ vỡ khi refactor hợp lệ.
+`verify(catalog).exists(productId)` is valuable when checking the right product is part of the contract. However, forcing every collaborator to be called an exact number of times in an unnecessary internal order makes tests brittle under valid refactorings.
 
-Ưu tiên:
+Prioritize:
 
-1. Kết quả nghiệp vụ bên ngoài.
-2. Event và trạng thái có thể quan sát.
-3. Những interaction ảnh hưởng side effect hoặc hiệu năng.
-4. Chi tiết thứ tự chỉ khi hợp đồng thật sự yêu cầu.
+1. External business outcomes.
+2. Observable events and state.
+3. Interactions carrying side effects or performance impact.
+4. Ordering details only when the contract truly requires them.
 
-### 13.4. Khi số collaborator quá lớn là dấu hiệu thiết kế
+### 13.4. Too Many Collaborators Is a Design Signal
 
-Nếu một use case phải điều phối quá nhiều module khác, nên xem xét:
+If one use case orchestrates too many other modules, ask:
 
-- Checkout có đang gánh nhiều trách nhiệm không?
-- Một số nghiệp vụ có thể thuộc module pricing hoặc risk thay vì checkout?
-- Public API có đủ hẹp, hay đang lộ repository/implementation?
-- Sự phối hợp này nên được thực hiện ở orchestration layer hoặc qua event?
-- Có vòng phụ thuộc cần tái thiết kế không?
+- Is checkout carrying too many responsibilities?
+- Should some logic live in pricing or risk instead of checkout?
+- Are public APIs narrow enough, or are repositories/implementations leaking?
+- Should this coordination occur in an orchestration layer or via events?
+- Are there dependency cycles needing redesign?
 
-**Không nên chỉ dùng thêm mock để hợp thức hóa một kiến trúc coupling quá rộng.**
+**Do not just add more mocks to normalize overly broad coupling.**
 
-## 14. Vì sao mode rộng hơn không chứng minh database đúng?
+## 14. Why a Wider Mode Does Not Prove Database Correctness
 
-Nếu `DIRECT_DEPENDENCIES` nạp `catalog.internal.JpaCatalogAdapter`, nhưng test vẫn thay DataSource bằng H2 hoặc fake repository, kết quả chỉ phản ánh **hạ tầng test đó**.
+If `DIRECT_DEPENDENCIES` loads `catalog.internal.JpaCatalogAdapter`, yet the test replaces the DataSource with H2 or a fake repository, results reflect **only that test infrastructure**.
 
-Muốn chứng minh:
+To prove:
 
-- migration hoạt động với PostgreSQL;
-- unique constraint thật ngăn duplicate;
-- transaction rollback khi một bước lỗi;
-- concurrent checkout không gây bán vượt tồn;
+- migrations work against PostgreSQL;
+- real unique constraints prevent duplicates;
+- transactions roll back when a step fails;
+- concurrent checkouts do not oversell inventory;
 
-thì cần **database integration test** với engine/schema và transaction boundary phù hợp. Testcontainers có thể cung cấp một DB tương ứng, nhưng việc có container chưa đủ nếu test không assert hành vi cần chứng minh.
+you need **database integration tests** with the matching engine/schema and transaction boundaries. Testcontainers can supply a matching DB, yet spinning up a container is insufficient if tests do not assert the target behavior.
 
-### 14.1. Transaction test có ranh giới riêng
+### 14.1. Transaction Tests Have Distinct Boundaries
 
-Trong Spring Test, `@Transactional` trên phương thức test thường đặt test trong transaction được rollback khi kết thúc. Một listener `@TransactionalEventListener` xử lý `AFTER_COMMIT` hoặc `@ApplicationModuleListener` có thể không chạy như dự kiến nếu event được publish trong một test transaction chưa commit.
+In Spring Test, `@Transactional` on a test method typically wraps the test in a transaction that rolls back at the end. A `@TransactionalEventListener` handling `AFTER_COMMIT` or `@ApplicationModuleListener` may not fire as expected if events are published inside an uncommitted test transaction.
 
-Vì vậy khi kiểm thử chuỗi:
+Therefore when testing the chain:
 
 ```text
 checkout transaction commits
@@ -772,26 +772,26 @@ checkout transaction commits
             -> fulfillment transaction commits
 ```
 
-cần quan sát đúng các ranh giới commit, không chỉ assert trong một persistence context chưa flush/commit. Việc đổi bootstrap mode không tự sửa vấn đề transaction.
+observe real commit boundaries rather than asserting inside an unflushed/uncommitted persistence context. Switching bootstrap modes does not solve transaction lifecycle issues.
 
-### 14.2. Một tình huống khó về idempotency
+### 14.2. A Tricky Idempotency Case
 
-Giả sử `fulfillment` nhận lại cùng `CheckoutAccepted` hai lần. Bộ nhớ in-memory có thể dùng `Set<UUID>` để tránh trùng trong một JVM, nhưng khi service restart hoặc có nhiều tiến trình, hiệu quả đó không được bảo đảm.
+Suppose `fulfillment` receives the same `CheckoutAccepted` twice. In-memory storage can use a `Set<UUID>` to deduplicate within one JVM, yet across service restarts or multiple processes that guarantee does not hold.
 
-Nếu nghiệp vụ yêu cầu không tạo hai shipment bền vững:
+If the business requires never creating two durable shipments:
 
-- định nghĩa khóa idempotency như `checkoutId`;
-- dùng unique constraint hoặc cơ chế tương ứng trong persistence;
-- xử lý race giữa hai consumer;
-- kiểm tra trạng thái dữ liệu cuối sau các lần nhận lặp.
+- define an idempotency key such as `checkoutId`;
+- enforce a unique constraint or equivalent mechanism in persistence;
+- handle races between two consumers;
+- assert final data state after repeated deliveries.
 
-Những bằng chứng này thuộc **consumer/database integration**, không phải STANDALONE producer test checkout.
+This evidence belongs to **consumer/database integration**, not checkout's STANDALONE producer test.
 
-## 15. Sự kiện: consumer không tự nằm trong ALL_DEPENDENCIES
+## 15. Events: Consumers Are Not Automatically Included in ALL_DEPENDENCIES
 
-Một ngộ nhận quan trọng khi module có nhiều dependency là: “`ALL_DEPENDENCIES` sẽ nạp tất cả những module liên quan đến event”.
+A common misconception with multi-dependency modules is: "`ALL_DEPENDENCIES` loads every module connected by events."
 
-Trong đồ thị ví dụ, `fulfillment` **phụ thuộc** `checkout::events`; checkout **không phụ thuộc** fulfillment. Vì vậy không nên giả định `ALL_DEPENDENCIES` của checkout sẽ nạp fulfillment.
+In the example graph, `fulfillment` **depends on** `checkout::events`; checkout **does not depend on** fulfillment. Hence never assume checkout's `ALL_DEPENDENCIES` loads fulfillment.
 
 ```mermaid
 flowchart LR
@@ -800,11 +800,11 @@ flowchart LR
     Risk --> Customers["customers"]
 ```
 
-Nếu mục tiêu là kiểm tra producer, dùng `PublishedEvents` trong module test checkout. Nếu mục tiêu là kiểm tra consumer, viết test **trong module fulfillment**, phát event đầu vào rồi assert kết quả xử lý.
+To test the producer, use `PublishedEvents` in checkout's module test. To test the consumer, write tests **in the fulfillment module**, publish the input event, and assert handling results.
 
-### 15.1. Kiểm tra publisher
+### 15.1. Verifying the Publisher
 
-Ví dụ `CheckoutModuleTests` đã dùng:
+`CheckoutModuleTests` already used:
 
 ```java
 assertThat(events.ofType(CheckoutAccepted.class))
@@ -815,11 +815,11 @@ assertThat(events.ofType(CheckoutAccepted.class))
     });
 ```
 
-Điều này chứng minh event đã được publish trong phạm vi test và payload khớp assertion, **không chứng minh fulfillment đã xử lý**.
+This proves the event was published within the test scope and its payload matches assertions; **it does not prove fulfillment handled it**.
 
-### 15.2. Kiểm tra consumer
+### 15.2. Verifying the Consumer
 
-Giả định fulfillment có API `FulfillmentStatus` và một listener `@EventListener` đồng bộ. Một test dưới package `com.acme.shop.fulfillment` có thể:
+Assuming fulfillment has a `FulfillmentStatus` API and a synchronous `@EventListener`, a test under `com.acme.shop.fulfillment` can look like:
 
 ```java
 package com.acme.shop.fulfillment;
@@ -857,89 +857,89 @@ class FulfillmentModuleTests {
 }
 ```
 
-Đây là ví dụ **có điều kiện**: `FulfillmentStatus`, listener và storage của module fulfillment cần được cài đặt; test chỉ phù hợp khi listener được nạp và xử lý đồng bộ như giả định.
+This example is **conditional**: `FulfillmentStatus`, the listener, and fulfillment's storage must be implemented; the test fits only when the listener is loaded and runs synchronously as assumed.
 
-Nếu listener bất đồng bộ/sau commit, dùng điều kiện chờ trạng thái hoặc event kết quả (chẳng hạn thông qua `Scenario` của Spring Modulith Test) và kiểm tra transaction theo cấu hình thật. Không thay thế bằng `Thread.sleep(...)` cố định.
+If the listener is async/after-commit, wait on an observable state or resulting event condition (for instance via Spring Modulith Test's `Scenario`) and verify transactions against real configuration. Never replace this with a fixed `Thread.sleep(...)`.
 
-### 15.3. Ba cấp bằng chứng về sự kiện
+### 15.3. Three Levels of Event Evidence
 
-| Cấp | Câu hỏi | Test phù hợp |
+| Level | Question | Appropriate Test |
 |---|---|---|
-| **Published** | Checkout phát sự kiện đúng chưa? | `PublishedEvents` trong checkout module test |
-| **Handled** | Fulfillment đã thực thi xử lý theo input event chưa? | Fulfillment module test |
-| **Committed** | Kết quả shipment đã lưu đúng chưa? | Event/database integration test |
+| **Published** | Did checkout emit the right event? | `PublishedEvents` in checkout module test |
+| **Handled** | Did fulfillment execute handling on the input event? | Fulfillment module test |
+| **Committed** | Was the shipment result durably saved? | Event/database integration test |
 
-Chọn mode `ALL_DEPENDENCIES` cho checkout **không bỏ qua** nhu cầu ba loại bằng chứng này.
+Choosing `ALL_DEPENDENCIES` for checkout **does not remove** the need for these three levels of evidence.
 
-## 16. Sự khác biệt giữa Spring bean graph và module graph
+## 16. Difference Between the Spring Bean Graph and the Module Graph
 
-Một module có thể có ba dependency hợp lệ nhưng Spring vẫn báo thiếu bean trong `STANDALONE`. Ngược lại, khi dùng `@SpringBootTest`, ứng dụng có thể inject đầy đủ bean dù có một dependency vào package `internal` trái kiến trúc.
+A module may have three valid dependencies yet Spring still reports missing beans in `STANDALONE`. Conversely, under `@SpringBootTest`, the application can inject every bean cleanly even when there is an architecturally illegal dependency into an `internal` package.
 
-| Khía cạnh | Module graph | Spring bean graph |
+| Aspect | Module Graph | Spring Bean Graph |
 |---|---|---|
-| Đơn vị | Application module/type dependency | Bean/constructor injection |
-| Được hình thành từ | Package, type reference, metadata Modulith | Bean definitions, component scanning, configuration |
-| Kiểm chứng tiêu biểu | `ApplicationModules.verify()` | Spring TestContext bootstrap, bean assertions |
-| Lỗi đặc trưng | Vòng module, internal access, policy violation | NoSuchBeanDefinition, ambiguous bean, missing property |
-| “Test xanh” chứng minh gì? | Cấu trúc tuân thủ những quy tắc đã phân tích | Bean trong phạm vi test đã khởi tạo được |
-| Không tự chứng minh | Tính đúng nghiệp vụ, transaction | Tính đúng ranh giới module |
+| Unit | Application module/type dependency | Bean/constructor injection |
+| Formed from | Packages, type references, Modulith metadata | Bean definitions, component scanning, configuration |
+| Typical verification | `ApplicationModules.verify()` | Spring TestContext bootstrap, bean assertions |
+| Characteristic error | Module cycles, internal access, policy violations | NoSuchBeanDefinition, ambiguous bean, missing property |
+| What does "green test" prove? | Structure obeys analyzed rules | Beans in test scope initialized |
+| Does not prove on its own | Business correctness, transactions | Valid module boundaries |
 
-Khi gặp lỗi bootstrap, hãy chẩn đoán theo thứ tự:
+When hitting a bootstrap error, diagnose in order:
 
-1. Dependency production có hợp lệ theo module API/policy không?
-2. Bean thuộc module nào, là direct hay transitive dependency?
-3. Test mode có bao gồm module ấy không?
-4. Nếu không bao gồm, nên mock/fake hay mở rộng mode theo mục tiêu?
-5. Nếu đã bao gồm, bean cần config, profile, database hay external service nào?
-6. Bài test có assertion về hành vi cần kiểm chứng hay chỉ khởi động context?
+1. Is the production dependency valid under module API/policy?
+2. Which module owns the bean—is it a direct or transitive dependency?
+3. Does the selected test mode include that module?
+4. If not included, should we mock/fake or widen the mode per the goal?
+5. If included, which config, profile, database, or external service does the bean need?
+6. Does the test assert the target behavior, or merely boot the context?
 
-Cách chẩn đoán này tránh dùng `ALL_DEPENDENCIES` như “phương thuốc” mặc định cho mọi lỗi.
+This diagnostic order avoids treating `ALL_DEPENDENCIES` as the default cure-all for every error.
 
-## 17. Những lỗi phổ biến khi chọn phạm vi module test
+## 17. Common Mistakes When Selecting Module Test Scope
 
-### 17.1. Luôn chọn ALL_DEPENDENCIES
+### 17.1. Always Picking ALL_DEPENDENCIES
 
-Nhược điểm: nhiều bean/hạ tầng không liên quan, tăng thời gian, tăng độ phức tạp fixture và dễ xuất hiện lỗi do module bắc cầu thay đổi. Chỉ chọn khi **hành vi bắc cầu** thực sự thuộc mục tiêu test.
+Downsides: unrelated beans/infrastructure, slower runs, complex fixtures, and breakages whenever transitive modules change. Choose it only when **transitive behavior** is genuinely part of the test goal.
 
-### 17.2. Luôn chọn STANDALONE và mock toàn bộ
+### 17.2. Always Picking STANDALONE and Mocking Everything
 
-Nhược điểm: ít bằng chứng về real wiring, persistence, transaction và consumer. Để có độ tin cậy tổng thể, cần một số bài integration test dùng bean thật.
+Downsides: scant evidence for real wiring, persistence, transactions, and consumers. For overall confidence, pair with selected integration tests using real beans.
 
-### 17.3. Mock implementation nội bộ của module khác
+### 17.3. Mocking Another Module's Internal Implementation
 
-Nếu checkout mock `catalog.internal.JpaCatalogAdapter` thay vì `catalog.CatalogApi`, test có thể bootstrap nhưng production dependency đi xuyên ranh giới. Cần sửa API và chạy `verify()` độc lập.
+If checkout mocks `catalog.internal.JpaCatalogAdapter` instead of `catalog.CatalogApi`, tests may bootstrap while production code crosses module boundaries illegally. Fix the API and run `verify()` independently.
 
-### 17.4. Quên dependency bắc cầu
+### 17.4. Forgetting Transitive Dependencies
 
-`DIRECT_DEPENDENCIES` của checkout có `risk` nhưng không nhất thiết có `customers`, nên bean risk có thể không khởi tạo được. Cần hiểu topology trước khi đổi cấu hình hoặc tạo test double.
+Checkout's `DIRECT_DEPENDENCIES` includes `risk` without necessarily including `customers`, so risk's bean may fail to initialize. Understand the topology before changing configuration or writing test doubles.
 
-### 17.5. Nhầm dependency đảo chiều với dependency của module đang test
+### 17.5. Confusing Reverse Dependencies with Test Module Dependencies
 
-Fulfillment tiêu thụ `CheckoutAccepted` không có nghĩa fulfillment là dependency của checkout. Không suy diễn consumer sẽ có mặt trong `ALL_DEPENDENCIES`.
+Fulfillment consuming `CheckoutAccepted` does not make fulfillment a dependency of checkout. Do not expect consumers to appear in `ALL_DEPENDENCIES`.
 
-### 17.6. Test dựa vào Mockito default value
+### 17.6. Relying on Mockito Default Values
 
-Nếu không stub `CatalogApi.exists(...)`, Mockito có thể trả `false` và làm checkout bị từ chối. Test xanh ở nhánh từ chối không chứng minh tester đã chủ đích kiểm tra catalog phản hồi đúng.
+Without stubbing `CatalogApi.exists(...)`, Mockito returns `false` and causes checkout to reject. A passing rejection test does not prove the tester intentionally simulated catalog's response.
 
-Stub rõ ràng những điều kiện có ý nghĩa cho từng scenario; dùng `verifyNoInteractions` khi muốn bảo vệ thứ tự nghiệp vụ.
+Stub meaningful conditions explicitly for each scenario; use `verifyNoInteractions` when protecting business ordering.
 
-### 17.7. Dùng @Mock thay cho Spring mock bean
+### 17.7. Using @Mock Instead of Spring Mock Beans
 
-`@Mock` tạo Mockito object nhưng không tự đưa vào Spring TestContext. Trong `@ApplicationModuleTest`, cần cơ chế mock bean (`@MockitoBean` hoặc API tương thích version), hoặc import test configuration cung cấp fake bean.
+`@Mock` creates a Mockito object without registering it into Spring TestContext. In `@ApplicationModuleTest`, use a mock-bean mechanism (`@MockitoBean` or version-compatible API), or import a test configuration providing a fake bean.
 
-### 17.8. Khởi động context xanh nhưng không có assertion nghiệp vụ
+### 17.8. Green Context Startup Without Business Assertions
 
-Một test chỉ kiểm tra `@Autowired CheckoutService` không null mới chứng minh wiring tối thiểu. Cần assert output, event, trạng thái hoặc ca lỗi cụ thể.
+A test merely asserting `@Autowired CheckoutService` is non-null proves only minimal wiring. Assert outputs, events, state, or specific error cases.
 
-### 17.9. Để test dùng chung trạng thái
+### 17.9. Letting Tests Share State
 
-In-memory state, singleton bean hoặc database fixture giữ dữ liệu qua nhiều test có thể tạo flaky test, nhất là khi mở phạm vi sang nhiều module. Sử dụng ID riêng cho từng case, cleanup/isolation và tránh phụ thuộc thứ tự chạy.
+In-memory state, singleton beans, or database fixtures persisting across tests cause flakiness, especially when widening scope across modules. Use unique IDs per case, proper cleanup/isolation, and avoid execution-order dependence.
 
-## 18. Kiến trúc đúng vẫn là quality gate đầu tiên
+## 18. Sound Architecture Remains the First Quality Gate
 
-Một test `@ApplicationModuleTest` có nhiều mock và đủ assertion có thể xanh trong khi checkout trực tiếp dùng `customers.internal.CustomerRepository` ở một class không được test động tới.
+An `@ApplicationModuleTest` packed with mocks and assertions can pass while checkout directly uses `customers.internal.CustomerRepository` in a class untouched by that test.
 
-Vì vậy cần một architecture gate độc lập:
+Therefore an independent architecture gate is required:
 
 ```java
 @Test
@@ -948,45 +948,45 @@ void moduleDependenciesAreAllowed() {
 }
 ```
 
-Một **thử nghiệm âm tính** khi cấu hình gate:
+A **negative check** when configuring the gate:
 
-- Tạo một tham chiếu type thực sự từ checkout tới `customers.internal.CustomerRepository` (type phải tồn tại và biên dịch được ở mức Java).
-- Kỳ vọng `verify()` báo vi phạm public API hoặc `allowedDependencies`.
-- Xóa tham chiếu sai, khôi phục API hợp lệ.
-- Chạy lại architecture test để xác nhận gate xanh.
+- Add a real type reference from checkout to `customers.internal.CustomerRepository` (the type must exist and compile in Java).
+- Expect `verify()` to report a public API or `allowedDependencies` violation.
+- Remove the invalid reference and restore the valid API.
+- Re-run the architecture test to confirm the gate turns green.
 
-Không chỉ thêm import không được sử dụng: loại import đó có thể không tạo dependency đáng kể trong mã được biên dịch. Không đưa vi phạm có chủ đích vào nhánh chính.
+Do not just add an unused import: unused imports may not produce a meaningful dependency in compiled bytecode. Never commit intentional violations to the main branch.
 
-## 19. Xây chiến lược kiểm thử nhiều tầng cho checkout
+## 19. Building a Multi-Layered Testing Strategy for checkout
 
-Một bộ kiểm chứng có thể phân thành các lớp có mục tiêu khác nhau:
+A verification suite can be organized into layers with distinct goals:
 
-| Tầng | Ví dụ bài test | Mục đích | Mức độ thường thấy |
+| Layer | Example Test | Purpose | Typical Cost |
 |---|---|---|---|
-| 1. Kiến trúc | `ModuleArchitectureTests` | Bảo vệ public API, policy, graph | Nhanh, chạy mọi PR |
-| 2. Unit | `CheckoutPolicyUnitTests` | Logic validation và nhánh quyết định | Nhanh, nhiều case biên |
-| 3. Module cô lập | `CheckoutModuleTests` + mock | Orchestration và event producer | Nhanh/trung bình |
-| 4. Collaboration trực tiếp | `CheckoutDirectDependenciesTests` | Checkout + bean thật catalog/pricing/risk | Trung bình, tùy hạ tầng |
-| 5. Integration bắc cầu | Checkout–risk–customers | Đường đi xuyên chuỗi dependency | Có thể chậm |
-| 6. Consumer event | `FulfillmentModuleTests` | Listener xử lý contract | Theo tính đồng bộ/DB |
-| 7. Database/transaction | JPA/constraint/idempotency tests | Dữ liệu sau commit và lỗi | Tùy container/DB |
-| 8. System/API | HTTP checkout flow | Tích hợp từ điểm vào | Thường chọn ít luồng quan trọng |
+| 1. Architecture | `ModuleArchitectureTests` | Guard public APIs, policies, graph | Fast, run on every PR |
+| 2. Unit | `CheckoutPolicyUnitTests` | Validation logic and decision branches | Fast, many edge cases |
+| 3. Isolated module | `CheckoutModuleTests` + mocks | Orchestration and event producer | Fast/medium |
+| 4. Direct collaboration | `CheckoutDirectDependenciesTests` | Checkout + real catalog/pricing/risk beans | Medium, depends on infra |
+| 5. Transitive integration | Checkout–risk–customers | Path across dependency chain | Can be slow |
+| 6. Consumer event | `FulfillmentModuleTests` | Listener contract handling | Depends on sync/DB |
+| 7. Database/transaction | JPA/constraint/idempotency tests | Post-commit state and failures | Depends on container/DB |
+| 8. System/API | HTTP checkout flow | End-to-end integration from entry point | Typically select key flows |
 
-Không cần tạo tất cả tám tầng cho mọi tính năng. Chọn theo **rủi ro**, giá trị kiểm chứng và tần suất thay đổi.
+You do not need all eight layers for every feature. Choose based on **risk**, verification value, and change frequency.
 
-### 19.1. Bằng chứng nào phù hợp với một pull request?
+### 19.1. What Evidence Fits a Pull Request?
 
-Giả sử PR đổi thuật toán tính giá:
+Suppose a PR modifies the pricing algorithm:
 
-- `pricing` unit/module test bảo vệ phép tính.
-- Checkout STANDALONE test xác minh phản ứng với price quote hợp lệ/bất hợp lệ.
-- Một collaboration/integration test nếu output pricing thực cần khớp event checkout.
-- Architecture test bảo đảm không thêm phụ thuộc ngược.
-- Các test regression liên quan chạy trên **commit của PR**, không chỉ kết quả của nhánh cũ.
+- `pricing` unit/module tests protect the calculation.
+- Checkout STANDALONE tests verify responses to valid/invalid price quotes.
+- A collaboration/integration test if real pricing output must align with checkout events.
+- Architecture test confirms no backward dependencies were added.
+- Relevant regression tests run against **the PR's commit**, not stale branch results.
 
-Nếu PR chỉ đổi tên internal class mà không đổi API, architecture/module tests vẫn quan trọng nhưng không cần tự thêm một end-to-end test mới cho mỗi refactor.
+If a PR merely renames an internal class without altering APIs, architecture and module tests remain essential without requiring a brand-new end-to-end test for every refactor.
 
-## 20. CI quality gate cho các mode và các dependency
+## 20. CI Quality Gate for Modes and Dependencies
 
 ```mermaid
 flowchart TD
@@ -994,164 +994,164 @@ flowchart TD
     PR --> FAST["Unit + STANDALONE tests"]
     FAST --> DIRECT["Selected DIRECT_DEPENDENCIES tests"]
     DIRECT --> DEEP["Selected ALL / DB / event tests"]
-    ARCH --> GATE{"Required checks PASS?<br/>Không skip ngoài kế hoạch?"}
+    ARCH --> GATE{"Required checks PASS?<br/>No unplanned skips?"}
     DEEP --> GATE
-    GATE -->|Có| REVIEW["Đủ điều kiện review/merge"]
-    GATE -->|Không| FIX["Chặn merge và điều tra"]
+    GATE -->|Yes| REVIEW["Eligible for review/merge"]
+    GATE -->|No| FIX["Block merge and investigate"]
 ```
 
-Có thể chạy các job độc lập song song; sơ đồ biểu diễn **chiều tăng phạm vi**, không bắt buộc pipeline tuyến tính.
+Independent jobs can run in parallel; the diagram depicts **increasing scope**, not a mandatory linear pipeline.
 
-### 20.1. Quy tắc vận hành
+### 20.1. Operational Rules
 
-1. **Architecture verification phải được chạy bắt buộc** cho revision cần merge.
-2. **Module tests quan trọng phải chạy** và có assertion cụ thể, không chỉ khởi động context.
-3. **Selected collaboration/integration tests** phải dùng đúng mode/hạ tầng để phản ánh rủi ro.
-4. **Báo cáo test** cần ghi số ca đã chạy, thất bại, bị skip và môi trường.
-5. **Branch protection/merge rule** phải chặn merge khi check bắt buộc thất bại.
+1. **Architecture verification must run as a required check** on the revision to be merged.
+2. **Critical module tests must run** with concrete assertions, not just context startup.
+3. **Selected collaboration/integration tests** must use the proper mode and infrastructure matching the risk.
+4. **Test reports** must record executed, failed, skipped counts, and environment details.
+5. **Branch protection/merge rules** must block merge when required checks fail.
 
-Lệnh ví dụ khi dự án có build wrapper:
+Example commands when the project has build wrappers:
 
 ```bash
-# Maven: chạy những test được cấu hình trong phase test
+# Maven: runs tests configured in the test phase
 ./mvnw test
 
-# Gradle: chạy task test đã cấu hình
+# Gradle: runs the configured test task
 ./gradlew test
 ```
 
-Hai lệnh này không tự chứng minh toàn bộ integration suite đã chạy: Maven có thể tách integration test qua plugin/phase, Gradle có thể có `integrationTest` task. CI phải thực thi **đúng các phase/task được cấu hình**.
+These two commands do not automatically prove the entire integration suite ran: Maven may separate integration tests via plugins/phases, and Gradle may have an `integrationTest` task. CI must invoke **all configured phases/tasks**.
 
-### 20.2. Bảo vệ test không bị bỏ sót
+### 20.2. Guarding Against Missed Tests
 
-Một pipeline có thể xanh vì:
+A pipeline can look green because:
 
-- Architecture test bị exclude.
-- Test integration dùng Testcontainers bị skip do môi trường CI không sẵn sàng.
-- Một test `@Disabled` lâu ngày không được xem lại.
-- Test chỉ bootstrap context nhưng không có assertion.
-- Job xanh ở revision cũ trong khi PR hiện tại đã đổi dependency.
+- The architecture test was excluded.
+- Integration tests using Testcontainers were skipped because CI lacked container runtime support.
+- A long-standing `@Disabled` test was never revisited.
+- Tests only booted the context without assertions.
+- A job passed on an older revision while the current PR modified dependencies.
 
-Hãy liên kết **yêu cầu → test → báo cáo thực thi → commit**, không chỉ lưu ảnh chụp dòng `BUILD SUCCESS`.
+Link **requirement → test → execution report → commit**, rather than merely screenshotting a `BUILD SUCCESS` line.
 
-## 21. Checklist chọn mode khi review một module có nhiều dependency
+## 21. Mode-Selection Review Checklist for Multi-Dependency Modules
 
-Trước khi chấp nhận một bài test, người review có thể hỏi:
+Before approving a test, reviewers can ask:
 
-- **Mục tiêu:** test đang chứng minh logic riêng, bean wiring trực tiếp, luồng bắc cầu, hay dữ liệu sau commit?
-- **Graph:** module có bao nhiêu dependency trực tiếp và bắc cầu; chiều dependency có hợp lệ không?
-- **API:** collaborator dùng public API/named interface hay type nội bộ?
-- **Policy:** `allowedDependencies` có phản ánh các cạnh cần thiết không? Có vòng không?
-- **Mode:** tại sao chọn `STANDALONE`/`DIRECT_DEPENDENCIES`/`ALL_DEPENDENCIES`?
-- **Mock:** collaborator nào được mock, phản hồi mock nào đã stub, có che hợp đồng quan trọng không?
-- **Context:** bean thật nào được nạp, có cần profile, DB, transaction, broker hoặc HTTP stub không?
-- **Assertion:** test quan sát outcome, event, trạng thái cuối và negative case thế nào?
-- **Async:** producer publish khác consumer handle/commit; nếu async có chờ điều kiện phù hợp chưa?
-- **CI:** test được chạy bắt buộc trên commit đang xét chưa, có skip hay flaky test nào không?
+- **Goal:** does the test prove isolated logic, direct bean wiring, a transitive flow, or post-commit persistence?
+- **Graph:** how many direct and transitive dependencies does the module have; are dependency directions valid?
+- **API:** do collaborators use public APIs/named interfaces or internal types?
+- **Policy:** does `allowedDependencies` capture needed edges? Are there any cycles?
+- **Mode:** why was `STANDALONE`/`DIRECT_DEPENDENCIES`/`ALL_DEPENDENCIES` chosen?
+- **Mocks:** which collaborators are mocked, which responses are stubbed, and could they mask important contracts?
+- **Context:** which real beans load, and are profiles, DBs, transactions, brokers, or HTTP stubs required?
+- **Assertions:** how does the test observe outcomes, events, final state, and negative cases?
+- **Async:** producer publishing differs from consumer handling/commit; if async, are proper wait conditions used?
+- **CI:** does the test run as a required check on the target commit, with no unplanned skips or flakiness?
 
-Nếu một câu hỏi chưa có câu trả lời, hãy ghi lại **giới hạn của bằng chứng**, thay vì tự động chọn mode rộng nhất để tạo cảm giác đã bao phủ đủ.
+If a question has no answer yet, document **the limit of the evidence** rather than automatically choosing the widest mode for a false sense of coverage.
 
-## 22. Bài tập thực hành: chọn mode cho nhiều dependency
+## 22. Hands-On Exercise: Choosing Modes for Multiple Dependencies
 
-**Bối cảnh:** triển khai ứng dụng `com.acme.shop` với `checkout`, `catalog`, `pricing`, `risk`, `customers`, `fulfillment`. Chỉ bắt đầu từ các interface và demo code trong bài; các module adapter/database thực tế cần tự cài khi mở rộng.
+**Context:** build `com.acme.shop` with `checkout`, `catalog`, `pricing`, `risk`, `customers`, and `fulfillment`. Start solely from the interfaces and demo code in this lesson; implement real adapters/databases as you extend it.
 
-### Phần A — Nhận diện module và graph
+### Part A — Module Discovery and Graph
 
-1. Đặt `ShopApplication` tại package gốc ứng dụng.
-2. Xác định dependency trực tiếp `checkout → catalog/pricing/risk`.
-3. Bổ sung dependency `risk → customers`, không thêm cạnh trực tiếp từ checkout tới customers.
-4. Công bố `checkout::events`; cho `fulfillment` tiêu thụ `CheckoutAccepted`.
-5. Vẽ hai đồ thị: type dependency và runtime event flow.
-6. Viết architecture test `ApplicationModules.of(ShopApplication.class).verify()`.
+1. Place `ShopApplication` in the application's root package.
+2. Define direct dependencies `checkout → catalog/pricing/risk`.
+3. Add dependency `risk → customers` without adding a direct edge from checkout to customers.
+4. Expose `checkout::events`; have `fulfillment` consume `CheckoutAccepted`.
+5. Draw both graphs: type dependencies and runtime event flow.
+6. Write the architecture test `ApplicationModules.of(ShopApplication.class).verify()`.
 
-### Phần B — STANDALONE với ba mock
+### Part B — STANDALONE with Three Mocks
 
-1. Tạo `CheckoutService` như mục 6.
-2. Tạo `CheckoutModuleTests` đặt trong package checkout với `@ApplicationModuleTest` mặc định.
-3. Dùng `@MockitoBean` cho `CatalogApi`, `PricingApi` và `RiskApi` (hoặc API mock bean tương thích version).
-4. Viết test happy path assert `CheckoutAccepted` có đúng ID, quantity, total.
-5. Viết case unknown product và risk decline; xác nhận **không publish event**.
-6. Viết case invalid input; xác nhận không gọi collaborator ngoài module.
+1. Create `CheckoutService` as in Section 6.
+2. Create `CheckoutModuleTests` inside checkout with default `@ApplicationModuleTest`.
+3. Use `@MockitoBean` for `CatalogApi`, `PricingApi`, and `RiskApi` (or the version-compatible mock-bean API).
+4. Write a happy-path test asserting `CheckoutAccepted` has matching ID, quantity, and total.
+5. Write unknown-product and risk-declined cases; confirm **no event is published**.
+6. Write an invalid-input case; confirm no external-module collaborators are called.
 
-### Phần C — DIRECT_DEPENDENCIES
+### Part C — DIRECT_DEPENDENCIES
 
-1. Tạo implementation bean thật hoặc test fake phù hợp cho catalog, pricing và risk.
-2. Chọn `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)`.
-3. Quan sát các bean được nạp, dependency bị thiếu và vai trò của customers là dependency bắc cầu.
-4. Viết một assertion kết quả phối hợp thực tế, không chỉ kiểm tra context start.
-5. Giải thích vì sao mode này không tự bảo đảm SQL/transaction đúng.
+1. Create real implementation beans or suitable test fakes for catalog, pricing, and risk.
+2. Select `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)`.
+3. Observe which beans load, which dependency is missing, and `customers`'s role as a transitive dependency.
+4. Write an assertion on a real collaborative outcome rather than just context startup.
+5. Explain why this mode does not automatically guarantee SQL/transaction correctness.
 
-### Phần D — ALL_DEPENDENCIES hoặc integration test có mục đích
+### Part D — ALL_DEPENDENCIES or Targeted Integration Test
 
-1. Tạo `RiskApi` implementation cần `customers.CustomerProfileLookup`.
-2. Chọn `ALL_DEPENDENCIES` nếu muốn kiểm tra cả đường bắc cầu checkout–risk–customers.
-3. Chuẩn bị dữ liệu/fixture và hạ tầng tương ứng; ghi những bean/hạ tầng mà test thực sự dùng.
-4. So sánh chi phí/độ ổn định với việc test `risk` riêng và mock customers trong test phối hợp khác.
-5. Nêu vì sao fulfillment không mặc nhiên nằm trong `ALL_DEPENDENCIES` của checkout.
+1. Create a `RiskApi` implementation requiring `customers.CustomerProfileLookup`.
+2. Choose `ALL_DEPENDENCIES` if you want to verify the entire `checkout–risk–customers` chain.
+3. Provision corresponding data/fixtures and infrastructure; note which beans/infrastructure the test actually exercises.
+4. Compare cost and stability against testing `risk` separately and mocking customers in other collaboration tests.
+5. Explain why fulfillment is not automatically included in checkout's `ALL_DEPENDENCIES`.
 
-### Phần E — Event, database và hồi quy CI
+### Part E — Events, Database, and CI Regression
 
-1. Viết `FulfillmentModuleTests` phát trực tiếp `CheckoutAccepted` và assert kết quả xử lý.
-2. Nếu consumer có DB, kiểm tra unique constraint/idempotency cho event trùng.
-3. Nếu listener sau commit, thiết kế test chờ event hoặc trạng thái có thể quan sát và kiểm tra ranh giới transaction.
-4. Đưa architecture, STANDALONE, selected collaboration và integration tests vào CI.
-5. Cố tình tạo type reference từ checkout tới `customers.internal.CustomerRepository`; architecture test phải đỏ. Khôi phục code và xác nhận gate xanh.
-6. Ghi báo cáo: revision, nhóm test, bootstrap mode, môi trường, kết quả và phạm vi chưa kiểm tra.
+1. Write `FulfillmentModuleTests` directly publishing `CheckoutAccepted` and asserting handling results.
+2. If the consumer uses a DB, verify unique constraints/idempotency for duplicate events.
+3. If the listener runs after commit, design tests that wait on observable events/state and verify transaction boundaries.
+4. Put architecture, STANDALONE, selected collaboration, and integration tests into CI.
+5. Intentionally add a type reference from checkout to `customers.internal.CustomerRepository`; the architecture test must fail. Revert the code and confirm the gate passes.
+6. Document the report: revision, test groups, bootstrap modes, environment, results, and untested scope.
 
-**Tiêu chí hoàn thành:** bạn có thể giải thích **vì sao chọn mode** cho từng bài test, test nào có mock, test nào dùng bean thật, những module trực tiếp/bắc cầu nào được nạp; đồng thời `verify()` bảo vệ ranh giới và CI phát hiện được ít nhất một dependency sai có chủ đích.
+**Completion criteria:** you can explain **why each mode was chosen** for every test, which tests mock vs. use real beans, which direct/transitive modules load, while `verify()` guards boundaries and CI catches at least one intentional invalid dependency.
 
-## 23. Câu hỏi ôn tập
+## 23. Review Questions
 
-**1. Module có nhiều dependency thì có nên luôn chọn `ALL_DEPENDENCIES` không?**
+**1. If a module has many dependencies, should you always pick `ALL_DEPENDENCIES`?**
 
-Không. Chọn dựa trên câu hỏi kiểm chứng. `STANDALONE` với mock phù hợp cho logic/orchestration, `DIRECT_DEPENDENCIES` cho phối hợp trực tiếp, `ALL_DEPENDENCIES` cho luồng bắc cầu thực sự cần.
+No. Choose based on the verification question. `STANDALONE` with mocks fits isolated logic/orchestration, `DIRECT_DEPENDENCIES` fits direct collaboration, and `ALL_DEPENDENCIES` fits flows truly needing transitive chains.
 
-**2. `STANDALONE` thiếu bean `CatalogApi` có chứng minh checkout phụ thuộc sai catalog không?**
+**2. Does `STANDALONE` missing the `CatalogApi` bean prove checkout has an invalid dependency on catalog?**
 
-Không. Có thể module catalog không được nạp theo phạm vi test. Cần test double hoặc mode rộng hơn theo mục tiêu, rồi kiểm tra quyền kiến trúc riêng bằng `verify()`.
+No. Catalog may simply not be loaded under that test scope. Use a test double or widen the mode per your goal, and verify architectural permission separately with `verify()`.
 
-**3. `DIRECT_DEPENDENCIES` của checkout có bao gồm customers không?**
+**3. Does `DIRECT_DEPENDENCIES` for checkout include customers?**
 
-Không tự bao gồm theo graph ví dụ. Customers là dependency bắc cầu của checkout qua risk. `ALL_DEPENDENCIES` mới mở rộng tới các dependency bắc cầu.
+Not automatically under the example graph. Customers is a transitive dependency of checkout via risk. `ALL_DEPENDENCIES` is what expands to transitive dependencies.
 
-**4. Vì sao fulfillment không tự xuất hiện trong `ALL_DEPENDENCIES` của checkout?**
+**4. Why doesn't fulfillment automatically appear in checkout's `ALL_DEPENDENCIES`?**
 
-Vì `fulfillment → checkout::events`, không phải checkout phụ thuộc fulfillment. Bootstrap mode đi theo **dependency của module đang test**, không phải mọi consumer sự kiện.
+Because `fulfillment → checkout::events`, not checkout depending on fulfillment. Bootstrap mode follows **dependencies of the module under test**, not every event consumer.
 
-**5. Checkout có được trực tiếp import `customers.CustomerProfileLookup` vì ALL đã nạp customers không?**
+**5. May checkout directly import `customers.CustomerProfileLookup` because ALL loaded customers?**
 
-Không. Dependency policy production của checkout chỉ cho phép catalog/pricing/risk; việc nạp bean không cấp thêm quyền kiến trúc.
+No. Checkout's production dependency policy only allows catalog/pricing/risk; loading beans in tests grants no extra architectural permission.
 
-**6. `@MockitoBean` và `@Mock` khác nhau thế nào?**
+**6. How do `@MockitoBean` and `@Mock` differ?**
 
-`@MockitoBean` là cơ chế Spring TestContext để cung cấp/thay mock bean; `@Mock` của Mockito không tự đăng ký bean trong Spring context.
+`@MockitoBean` is a Spring TestContext mechanism for supplying/replacing mock beans; Mockito's `@Mock` does not automatically register a bean in the Spring context.
 
-**7. Một test dùng ba mock xanh có chứng minh tính đúng của pricing hay risk thật không?**
+**7. Does a passing test using three mocks prove real pricing or risk logic works?**
 
-Không. Nó kiểm tra phản ứng của checkout với các giá trị stub. Cần module/integration test riêng cho pricing và risk.
+No. It tests checkout's reactions to stubbed values. Separate module/integration tests are needed for pricing and risk.
 
-**8. Muốn xác minh event đã phát đúng payload thì nên dùng gì?**
+**8. What should you use to verify that an event was published with the right payload?**
 
-`PublishedEvents` trong `@ApplicationModuleTest` là một lựa chọn phù hợp để quan sát event producer, assert type, số lượng và payload.
+`PublishedEvents` inside `@ApplicationModuleTest` is suitable for observing producer events and asserting type, count, and payload.
 
-**9. Muốn chứng minh fulfillment đã commit shipment thì chỉ cần `PublishedEvents` không?**
+**9. Is `PublishedEvents` enough to prove fulfillment committed a shipment?**
 
-Không. Cần consumer và database/transaction integration test với trạng thái sau commit theo yêu cầu.
+No. You need consumer and database/transaction integration tests verifying post-commit state as required.
 
-**10. Architecture test và test collaboration có thể thay thế nhau không?**
+**10. Can architecture tests and collaboration tests replace each other?**
 
-Không. Architecture test kiểm tra API/policy/cycle; collaboration test kiểm tra bean wiring và hành vi cụ thể. Một bên xanh không chứng minh bên kia đúng.
+No. Architecture tests verify APIs/policies/cycles; collaboration tests verify bean wiring and concrete behavior. One passing does not prove the other is sound.
 
-**11. Nếu risk bean cần CustomerProfileLookup mà DIRECT thiếu, lựa chọn nào hợp lý?**
+**11. If risk's bean needs CustomerProfileLookup and DIRECT lacks it, what are sensible options?**
 
-Kiểm tra graph và mục tiêu: dùng test double cho dependency bắc cầu nếu không cần kiểm tra customers thật; hoặc dùng `ALL_DEPENDENCIES`/integration test khi cần chuỗi thật.
+Inspect the graph and test goal: use a test double for the transitive dependency if real customers is unnecessary, or use `ALL_DEPENDENCIES`/an integration test when the real chain is needed.
 
-**12. Vì sao CI phải chạy cả kiến trúc và module tests?**
+**12. Why must CI run both architecture tests and module tests?**
 
-Một thay đổi có thể làm sai dependency nhưng hành vi mock test vẫn xanh, hoặc giữ dependency đúng nhưng làm sai event/logic. Hai nhóm test bảo vệ các rủi ro khác nhau và phải được thực thi trên đúng revision.
+A change can break dependencies while mocked behavioral tests stay green, or preserve dependencies while breaking event/business logic. The two groups guard different risks and must execute on the exact revision.
 
-## Kết luận
+## Conclusion
 
-**Chọn module test khi module có nhiều dependency** là bài toán chọn **phạm vi bằng chứng**, không phải tìm chế độ nạp nhiều module nhất. `STANDALONE` với mock giúp kiểm tra quyết định riêng của module nhanh và có kiểm soát; `DIRECT_DEPENDENCIES` kiểm tra phối hợp với các module phụ thuộc trực tiếp; `ALL_DEPENDENCIES` mở rộng tới chuỗi bắc cầu khi hợp đồng thật sự cần. Các consumer nằm ở chiều phụ thuộc ngược không tự được nạp chỉ vì có event.
+**Choosing module tests when a module has multiple dependencies** is about selecting the right **scope of evidence**, not picking the mode that loads the most modules. `STANDALONE` with mocks keeps isolated module decision tests fast and controlled; `DIRECT_DEPENDENCIES` tests collaboration with direct dependencies; `ALL_DEPENDENCIES` expands to transitive chains when the contract truly requires it. Reverse-direction consumers are not automatically loaded just because events exist.
 
-Trong **SPRING_MODULITH_VERIFICATION_TESTING**, mọi lựa chọn bootstrap phải đi cùng kiểm chứng ranh giới bằng `ApplicationModules.verify()`, kiểm thử hành vi `@ApplicationModuleTest`, kiểm thử producer/consumer, database và transaction khi cần, cùng **CI quality gate** để tự động phát hiện phụ thuộc sai và hồi quy. Kết luận đáng tin luôn nêu rõ **module nào được nạp, collaborator nào được mock, hành vi nào đã assert, hạ tầng nào đã chạy và giới hạn nào chưa được kiểm chứng**.
+In **SPRING_MODULITH_VERIFICATION_TESTING**, every bootstrap choice must be paired with boundary verification via `ApplicationModules.verify()`, behavioral checks with `@ApplicationModuleTest`, producer/consumer, database, and transaction tests where warranted, and a **CI quality gate** to automatically catch invalid dependencies and regressions. Trustworthy conclusions always state explicitly **which modules loaded, which collaborators were mocked, which behaviors were asserted, which infrastructure ran, and which limits remain unverified**.

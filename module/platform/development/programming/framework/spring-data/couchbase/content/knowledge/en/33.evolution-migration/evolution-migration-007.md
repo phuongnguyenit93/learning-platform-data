@@ -1,36 +1,36 @@
-# Đọc và ghi đồng thời trong giai đoạn chuyển đổi
+# Concurrent Reads and Writes During Transitions
 
-Trong chương **Tiến hóa và di trú** của module **SPRING_DATA_COUCHBASE**, thay đổi dữ liệu không dừng ở việc viết một converter hoặc chạy một job backfill. Một ứng dụng đang phục vụ người dùng thường phải **đọc và ghi trong lúc nhiều thế hệ document, nhiều phiên bản application và nhiều tiến trình di trú cùng tồn tại**. Điều này tạo ra rủi ro khó nhận ra: API vẫn trả `200 OK`, nhưng một writer cũ có thể xóa trường mới, reader mới có thể đọc bản sao chưa cập nhật, hoặc một event trễ có thể khôi phục document đã bị xóa.
+In the **Evolution and Migration** chapter of the **SPRING_DATA_COUCHBASE** module, data evolution goes beyond writing a converter or running a backfill job. A live user-facing application often has to **read and write while multiple document generations, multiple application versions, and active migration processes coexist**. That introduces subtle risks: APIs still return `200 OK`, yet an old writer silently strips new fields, a new reader serves a lagging copy, or a late event resurrects a deleted document.
 
-Ví dụ, hệ thống đang dùng Spring Data Couchbase để đọc `appdata.crm.customers`. Phiên bản mới muốn bổ sung `profile.displayName`, chuyển sang `appdata.identity.profiles` và bảo đảm người dùng **không bị ngừng phục vụ** trong suốt quá trình. Trong vài giờ, cả hai schema và cả hai vị trí dữ liệu có thể cùng tồn tại. Một yêu cầu từ app cũ sửa email, một worker backfill đọc tài liệu đó, một API mới ghi profile, và một consumer gửi lại event cũ — tất cả có thể xảy ra gần như đồng thời.
+For example, a system uses Spring Data Couchbase to read `appdata.crm.customers`. The new version wants to add `profile.displayName`, move data to `appdata.identity.profiles`, and ensure users experience **zero downtime** throughout. For several hours, both schemas and both storage locations may coexist. A request from the old app edits an email, a backfill worker reads that document, a new API writes a profile, and a consumer redelivers an old event—all nearly simultaneously.
 
-Bài học giải quyết trực tiếp câu hỏi: **khi nào đọc nguồn nào, khi nào ghi nguồn nào, dùng điều kiện nào để tránh mất update, và làm sao biết đã đủ an toàn để chuyển quyền sở hữu dữ liệu?**
+This lesson directly answers: **when do we read which store, when do we write which store, what guards prevent lost updates, and how do we know it is safe to hand over data ownership?**
 
-Nội dung kết hợp **document mapping**, `CouchbaseRepository`, `CouchbaseTemplate`, SQL++, bucket/scope/collection, `@Version`/CAS, TTL, Couchbase transactions, reactive access, khả năng vận hành và kiểm thử đồng thời. Các ví dụ về SDK/transaction được đặt trong bối cảnh phiên bản; một cú pháp hay annotation không thay cho việc xác minh API thực tế bằng integration test.
+The material combines **document mapping**, `CouchbaseRepository`, `CouchbaseTemplate`, SQL++, buckets/scopes/collections, `@Version`/CAS, TTL, Couchbase transactions, reactive access, operational practices, and concurrency testing. SDK and transaction examples are version-contextualized; syntax or annotations alone never replace verifying real API behavior via integration tests.
 
-> **Tư tưởng chính:** Đọc song song không tự tạo nhất quán; ghi song song không tự tạo nguyên tử. Một quá trình chuyển đổi an toàn cần **một nguồn sự thật tại mỗi thời điểm**, **giao thức chuyển ownership**, **idempotency/revision guard**, **read routing rõ ràng**, và **bằng chứng đối soát trước/sau cutover**.
+> **Core idea:** Concurrent reads do not automatically produce consistency; concurrent writes do not automatically produce atomicity. A safe transition needs **one source of truth at any moment**, an **ownership handoff protocol**, **idempotency/revision guards**, **explicit read routing**, and **reconciliation evidence before and after cutover**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác biệt giữa **cùng tồn tại hai schema** và **cùng tồn tại hai keyspace** trong thời gian chuyển đổi.
-2. Thiết kế chuỗi **expand → compatibility → backfill → catch-up → canary → cutover → contract** để hạn chế downtime.
-3. Chọn chiến lược **dual-read, fallback-read, shadow-read, dual-field write hoặc dual-write** dựa trên bất biến và mức độ trễ chấp nhận.
-4. Chỉ ra khi nào một writer v1 có thể phá field v2 dù dùng optimistic locking.
-5. Dùng `@Version`/CAS để tránh stale write và biết giới hạn của CAS trong đồng bộ hai bản sao.
-6. Thiết kế **read-repair** có điều kiện mà không ghi đè nguồn mới hơn.
-7. Nhận biết read-your-writes, monotonic read và stale read trong quá trình route giữa hai collection.
-8. Chọn một **single write owner** và cách thay owner khi ứng dụng còn request in-flight.
-9. Phân biệt **dual-write hai thao tác độc lập** với **local Couchbase transaction + outbox**.
-10. Sử dụng ID lệnh, event ID, `aggregateRevision` và tombstone để tránh duplicate/reorder/resurrection.
-11. Lập chính sách TTL, delete propagation, index consistency, type discriminator và quyền truy cập.
-12. Hiểu giới hạn của `@Transactional`, SDK transaction `ctx`, `CouchbaseTransactionalOperator` và reactive `Mono.when`.
-13. Triển khai feature flag, canary, shadow comparison và rollback window có giám sát.
-14. Viết kiểm thử cho race condition giữa old/new writer, backfill, consumer, delete và cutover.
-15. Xác định khi nào rollback application an toàn và khi nào phải forward-fix/reverse-sync.
+1. Distinguish **coexisting schemas** from **coexisting keyspaces** during transitions.
+2. Design the sequence **expand → compatibility → backfill → catch-up → canary → cutover → contract** to minimize downtime.
+3. Choose among **dual-read, fallback-read, shadow-read, dual-field write, or dual-write** based on invariants and acceptable lag.
+4. Explain when a v1 writer can strip v2 fields even while enforcing optimistic locking.
+5. Use `@Version`/CAS to prevent stale writes and understand CAS's limits when syncing two copies.
+6. Design conditional **read-repair** without overwriting newer sources.
+7. Recognize read-your-writes, monotonic reads, and stale reads when routing between two collections.
+8. Establish a **single write owner** and transfer ownership while in-flight requests are running.
+9. Distinguish **two independent dual-write operations** from a **local Couchbase transaction + outbox**.
+10. Use command IDs, event IDs, `aggregateRevision`, and tombstones to prevent duplicates, reordering, and resurrection.
+11. Define policies for TTL, delete propagation, index consistency, type discriminators, and access control.
+12. Understand the boundaries of `@Transactional`, SDK transaction `ctx`, `CouchbaseTransactionalOperator`, and reactive `Mono.when`.
+13. Implement feature flags, canaries, shadow comparisons, and monitored rollback windows.
+14. Write tests for race conditions across old/new writers, backfills, consumers, deletes, and cutovers.
+15. Determine when an application rollback is safe vs. when forward-fix or reverse-sync is required.
 
-## 2. Bài toán xuyên suốt: một khách hàng, hai mô hình
+## 2. Running Problem: One Customer, Two Models
 
 Source v1:
 
@@ -87,121 +87,121 @@ Document:
 }
 ```
 
-Điểm tích lũy `loyaltyPoints` **không tự biến mất hợp lệ** khi tách profile: kiến trúc phải xác định nó vẫn nằm ở nguồn `crm.customers` hay đã được chuyển sang aggregate `loyalty.accounts` riêng. Nếu hệ thống dự kiến xóa source, việc bỏ field này mà không có source of truth thay thế là **mất dữ liệu nghiệp vụ**, dù profile v2 đúng cấu trúc.
+`loyaltyPoints` **does not validly vanish** when splitting profiles: the architecture must decide whether it stays in `crm.customers` or moves to a dedicated `loyalty.accounts` aggregate. If the plan intends to delete the source, dropping this field without an alternative source of truth is **business data loss**, even if v2 profiles are structurally valid.
 
-Bài phân biệt:
+This lesson distinguishes:
 
-- **Tình huống A — một collection:** mở rộng JSON v1 thành JSON chứa cả field legacy và field v2 trong cùng document.
-- **Tình huống B — hai collections:** copy profile sang `identity.profiles` và đồng bộ thay đổi trước khi chuyển read/write owner.
-- **Tình huống C — hai clusters hoặc nhiều datastore:** không có một commit chung được đảm bảo chỉ bởi Spring `@Transactional`; cần reconciliation, stream/outbox và kế hoạch phục hồi.
+- **Scenario A — single collection:** expand v1 JSON so both legacy and v2 fields coexist inside one document.
+- **Scenario B — two collections:** copy profiles to `identity.profiles` and synchronize changes before transferring read/write ownership.
+- **Scenario C — two clusters or multiple datastores:** no single shared commit is guaranteed by Spring `@Transactional` alone; requires reconciliation, streams/outboxes, and recovery plans.
 
-## 3. Tại sao cần cho đọc/ghi hoạt động cùng lúc?
+## 3. Why Allow Concurrent Reads and Writes?
 
-Một migration offline có thể tạm dừng toàn bộ writer, copy, verify và mở lại. Điều này dễ chứng minh hơn, nhưng không phải sản phẩm nào cũng chịu được downtime. Online migration cho phép xử lý traffic liên tục, đổi lại phải đối mặt với:
+An offline migration pauses all writers, copies, verifies, and reopens. That is easier to reason about, yet not every product tolerates downtime. Online migrations keep serving live traffic, at the cost of handling:
 
-- API pods chạy **hai release** trong lúc rolling deployment.
-- Worker batch và consumer chưa được nâng cấp.
-- Document v1/v2 cùng nằm trong một collection hoặc trên hai collections.
-- Người dùng sửa profile trong khi backfill đang copy bản cũ.
-- Delete/TTL xảy ra lúc source đã copy nhưng target chưa được xóa.
-- Query SQL++ còn dùng index chưa bắt kịp dữ liệu mới.
-- Request trước cutover hoàn tất **sau** thời điểm bật flag.
-- Client retry khi timeout, khiến command cũ có thể đến lần hai.
-- Có khả năng rollback, nhưng source có thể stale nếu target đã nhận write.
+- API pods running **two releases** simultaneously during rolling deployments.
+- Batch workers and consumers not yet upgraded.
+- v1 and v2 documents sharing one collection or spanning two collections.
+- Users editing profiles while backfill copies older snapshots.
+- Deletes/TTLs occurring after the source was copied but before the target is deleted.
+- SQL++ queries hitting secondary indexes that lag slightly behind mutations.
+- Pre-cutover requests completing **after** a flag flips.
+- Client retries on timeouts delivering older commands a second time.
+- Rollback expectations where the source turns stale once the target takes writes.
 
-Mục tiêu không phải “mọi bản sao luôn có byte giống nhau”, mà là **mức nhất quán được định nghĩa bằng hợp đồng nghiệp vụ** và có cách kiểm chứng.
+The goal is not “every replica always has identical bytes,” but **a consistency level defined by business contracts** with verifiable proof.
 
-### 3.1. Độ mới của dữ liệu là yêu cầu nghiệp vụ
+### 3.1. Data Freshness Is a Business Requirement
 
-Với trang hồ sơ cá nhân, ứng dụng có thể chấp nhận shadow target trễ vài giây nhưng không được trả email cũ ngay sau khi người dùng vừa sửa email và nhận thông báo thành công.
+For a personal profile page, an app might tolerate a shadow target lagging a few seconds—yet must never display the old email right after a user updated it and saw a success banner.
 
-Với số dư tài khoản hoặc quyền truy cập, **stale read** thậm chí vài giây có thể không chấp nhận được. Mức chịu trễ phải quyết định kiến trúc, không phải sau khi triển khai mới phát hiện.
+For account balances or access permissions, **stale reads** of even a few seconds may be unacceptable. Freshness tolerances must drive architectural choices upfront, not be discovered post-deploy.
 
-## 4. Hai chiều tương thích: backward và forward
+## 4. Two Compatibility Directions: Backward and Forward
 
 | Reader/Writer | Document v1 | Document v2 |
 | --- | --- | --- |
-| **App v1 reader** | Đọc được | Chỉ đọc được khi legacy fields/type contract còn tương thích |
-| **App v2 reader** | Cần compatibility adapter | Đọc theo v2 |
-| **App v1 writer** | Ghi như trước | Có thể xóa field mới nếu full-document save |
-| **App v2 writer** | Cần bảo toàn legacy fields hoặc nâng cấp tại chỗ | Ghi theo chính sách v2 |
-| **Backfill** | Transform idempotent, CAS | No-op/verify |
-| **CDC consumer** | Phải hiểu revision/version | Không được downgrade |
-| **Rollback build** | Phải thử với mixed data | Không được giả định hoạt động |
+| **App v1 reader** | Reads normally | Reads only if legacy fields/type contracts remain compatible |
+| **App v2 reader** | Needs compatibility adapter | Reads natively as v2 |
+| **App v1 writer** | Writes as before | Can strip new fields on full-document saves |
+| **App v2 writer** | Must preserve legacy fields or upgrade in place | Writes under v2 policy |
+| **Backfill** | Idempotent transform, CAS | No-op / verify |
+| **CDC consumer** | Must understand revisions/versions | Must never downgrade |
+| **Rollback build** | Must be tested on mixed data | Never assume compatibility without testing |
 
-**Backward compatibility** thường nghĩa là reader mới hiểu dữ liệu cũ. **Forward compatibility trong rollout** là reader/writer cũ còn an toàn với dữ liệu do phiên bản mới tạo; việc này có thể khó hơn.
+**Backward compatibility** generally means new readers understand old data. **Forward compatibility during rollout** means older readers and writers remain safe around data produced by newer releases—which can be harder.
 
-### 4.1. Một app v1 đọc được v2 không chứng minh v1 ghi được v2
+### 4.1. App v1 Reading v2 Does Not Prove App v1 Can Write v2
 
-Nếu class v1 chỉ chứa `name` và `email`, một `repository.save(entityV1)` trên document có `profile`/`contact` có thể ghi lại toàn bộ JSON và làm mất field mới. CAS hợp lệ chỉ xác nhận document chưa bị sửa từ lúc đọc; **CAS không hiểu rằng field mới phải được bảo toàn**.
+If the v1 Java class declares only `name` and `email`, a `repository.save(entityV1)` against a document holding `profile`/`contact` can overwrite the entire JSON and wipe out the new fields. A matching CAS only confirms nobody modified the document since it was read; **CAS does not know new fields ought to be preserved**.
 
-## 5. Thiết kế migration bằng các pha rõ ràng
+## 5. Designing Transitions Around Explicit Phases
 
 ```mermaid
 flowchart TD
-    A["PREPARE: inventory, backup, target/index"] --> B["EXPAND: reader & writer compatible"]
-    B --> C["BACKFILL: transform/copy có CAS"]
-    C --> D["CATCH_UP: theo dõi create/update/delete"]
-    D --> E["SHADOW + CANARY: đối soát read"]
+    A["PREPARE: inventory, backup, target/index"] --> B["EXPAND: compatible readers & writers"]
+    B --> C["BACKFILL: transform/copy with CAS"]
+    C --> D["CATCH_UP: tail create/update/delete"]
+    D --> E["SHADOW + CANARY: compare reads"]
     E --> F{"Go / No-go"}
-    F -->|"NO-GO"| G["Pause, sửa & verify tiếp"]
-    F -->|"GO"| H["WRITE CUTOVER: đổi write owner"]
+    F -->|"NO-GO"| G["Pause, fix & continue verifying"]
+    F -->|"GO"| H["WRITE CUTOVER: switch write owner"]
     H --> I["READ CUTOVER + STABILIZE"]
-    I --> J["CONTRACT: gỡ legacy sau rollback window"]
+    I --> J["CONTRACT: drop legacy after rollback window"]
 ```
 
-| Pha | Nguồn ghi | Nguồn đọc | Điều kiện chuyển pha |
+| Phase | Write source | Read source | Gate to advance |
 | --- | --- | --- | --- |
 | `PREPARE` | Source | Source | Backup/restore rehearsal, inventory, target capacity |
-| `EXPAND` | Source | Source + compatibility | App mới đọc được v1/v2, app cũ không phá v2 |
-| `BACKFILL` | Source | Source | Copy idempotent, không phá live updates |
-| `CATCH_UP` | Source | Source | Delta backlog giảm, delete/expiry được xử lý |
-| `SHADOW_READ` | Source | Source trả client; target chỉ so sánh | Parity và latency trong SLO |
-| `CANARY_READ` | Source | Target cho cohort đủ điều kiện | Freshness/read-your-writes đạt contract |
-| `WRITE_CUTOVER` | Chuyển Source → Target | Được điều phối theo route version | In-flight writes/barrier/offset xác định |
-| `STABILIZE` | Target | Target | Không còn legacy writes, error/drift ổn định |
-| `CONTRACT` | Target | Target | Hết rollback window, archive/xóa theo policy |
+| `EXPAND` | Source | Source + compatibility | New app reads v1/v2; old app does not break v2 |
+| `BACKFILL` | Source | Source | Idempotent copy without overwriting live updates |
+| `CATCH_UP` | Source | Source | Delta backlog draining; deletes/expiries handled |
+| `SHADOW_READ` | Source | Source served to clients; target compared silently | Parity and latency within SLOs |
+| `CANARY_READ` | Source | Target for eligible cohorts | Freshness / read-your-writes meets contract |
+| `WRITE_CUTOVER` | Switches Source → Target | Coordinated by route version | In-flight writes / barrier / offset settled |
+| `STABILIZE` | Target | Target | Zero legacy writes; errors and drift stable |
+| `CONTRACT` | Target | Target | Rollback window elapsed; archive/clean per policy |
 
-Thứ tự canary read/cutover write có thể điều chỉnh theo hợp đồng. **Không bắt canary đọc target trước khi target đủ tươi** chỉ để tuân theo một sơ đồ.
+The ordering between canary reads and write cutover can adapt to contract needs. **Never route canary reads to the target before the target is fresh enough**, just to follow a generic diagram.
 
-## 6. Trạng thái source of truth cần được công bố
+## 6. Source-of-Truth State Must Be Declared Explicitly
 
-Một chính sách có thể là:
+A clear policy looks like:
 
 ```text
 Phase 1..5:
   writeOwner = SOURCE
-  target = derived copy, có thể trễ
+  target = derived copy, may lag
 
 Phase WRITE_CUTOVER:
-  barrier stops source-new-writes
-  drain source-in-flight
+  barrier stops new source writes
+  drain in-flight source writes
   catch up confirmed deltas
   switch writeOwner = TARGET
 
 Phase STABILIZE:
   writeOwner = TARGET
-  source = stale rollback candidate trừ khi reverse-sync
+  source = stale rollback candidate unless reverse-synced
 ```
 
-**Không bao giờ để hai nơi tự quyết cùng một thuộc tính nghiệp vụ mà không có conflict policy.** Nếu team gọi cả source và target là “source of truth”, cần xác định chính xác quy tắc quyền sở hữu trên **từng field hoặc aggregate**, không thể chỉ dựa vào last-write-wins.
+**Never allow two stores to independently decide the same business attribute without a conflict policy.** If a team calls both source and target “the source of truth,” define ownership explicitly **per field or per aggregate**, rather than falling back to last-write-wins.
 
-### 6.1. Với nhiều field có owner khác nhau
+### 6.1. When Different Fields Have Different Owners
 
-Có thể profile name/email được Identity Service sở hữu, còn loyaltyPoints do Loyalty Service sở hữu. Khi đó migration nên **tách ownership có chủ đích**, không coi việc JSON khác nhau ở hai collections là tự động sai.
+Profile name/email might be owned by Identity Service while `loyaltyPoints` is owned by Loyalty Service. In that case, migration should **split ownership deliberately** rather than treating JSON differences across the two collections as bugs.
 
-Phải lập **canonical projection** chỉ so các field mà hai bên được yêu cầu tương đương.
+Build a **canonical projection** comparing only fields expected to stay equivalent across both sides.
 
-## 7. Chiến lược thứ nhất: dual-read, single-write
+## 7. Strategy 1: Dual-Read, Single-Write
 
-Trong giai đoạn chuyển đổi, một ứng dụng v2 có thể:
+During transition, a v2 application can:
 
-- **Ghi tại source duy nhất.**
-- Đọc source làm nguồn sự thật.
-- Có thể đọc target phục vụ shadow comparison hoặc fallback theo chính sách.
-- Backfill/catch-up cập nhật target ngoài đường xử lý request.
+- **Write solely to the source.**
+- Read the source as the authoritative truth.
+- Optionally read the target for shadow comparisons or policy-governed fallbacks.
+- Have backfill/catch-up update the target asynchronously outside request paths.
 
-Đây thường là mô hình dễ điều phối hơn việc cho cả hai store nhận writes trực tiếp.
+This is generally far easier to coordinate than letting both stores accept direct writes.
 
 ```mermaid
 flowchart LR
@@ -214,21 +214,21 @@ flowchart LR
     D --> T
 ```
 
-### 7.1. Fallback không phải luôn an toàn
+### 7.1. Fallbacks Are Not Always Safe
 
-Nếu target `get` trả not found và source còn dữ liệu, có thể fallback về source. Nhưng nếu target not found vì **khách hàng đã xóa hợp lệ sau write cutover**, fallback sang source stale sẽ **hồi sinh dữ liệu dưới mắt người dùng**.
+If target `get` returns not found while the source still has the document, falling back to the source works—unless target not found happened because **the customer was legitimately deleted after write cutover**, in which case falling back to a stale source **resurrects deleted data**.
 
-Fallback chỉ an toàn khi biết:
+Fallbacks are safe only when you know:
 
-- Route phase và current owner.
-- Source/target tương ứng với cùng tenant/key mapping.
-- Không có tombstone/deletion hoặc revision ở owner mới mà nguồn fallback chưa biết.
-- Client consistency contract cho phép.
-- Lỗi `403`/RBAC, timeout, mapping invalid **không bị nuốt như `404`**.
+- The exact routing phase and current owner.
+- Source and target map to the same tenant and key.
+- No newer tombstone, deletion, or revision exists on the new owner unknown to the fallback store.
+- Client consistency contracts permit it.
+- Errors like `403`/RBAC, timeouts, and invalid mappings **are never swallowed as `404`**.
 
-## 8. Chiến lược thứ hai: dual-field trong cùng document
+## 8. Strategy 2: Dual-Field Inside the Same Document
 
-Giữ field legacy và thêm field v2:
+Retain legacy fields while adding v2 fields:
 
 ```json
 {
@@ -245,35 +245,35 @@ Giữ field legacy và thêm field v2:
 }
 ```
 
-**Lợi ích:** Hai biểu diễn nằm trong **một document**, nên một mutation phù hợp có thể cập nhật cả hai atomically **ở cấp document**, không cần dual-write sang keyspace thứ hai.
+**Benefit:** Both representations live in **one document**, so a single appropriate mutation updates both atomically **at the document level**, eliminating cross-keyspace dual-writes.
 
-**Rủi ro:** Một v1 writer có thể chỉ cập nhật `name` mà không cập nhật `profile.displayName`, tạo **hai giá trị mâu thuẫn** trong cùng JSON; một v1 full save có thể xóa cả nested fields.
+**Risk:** A v1 writer might update only `name` without updating `profile.displayName`, producing **two conflicting values** inside the same JSON; or a v1 full save might strip the nested fields entirely.
 
-### 8.1. Chính sách consistency trong dual-field
+### 8.1. Consistency Policy for Dual-Field Documents
 
-Định nghĩa:
+Define:
 
 ```text
-Invariant khi document còn được dùng bởi cả v1/v2:
+Invariant while document is shared by v1 and v2:
 
 profile.displayName == name
 contact.emailRaw == email
 
-Nếu có chênh lệch:
-  không lấy một bên ngẫu nhiên;
-  dùng write owner / revision / audit policy
-  để xác minh trường nào mới hơn.
+If a discrepancy occurs:
+  do not pick one side at random;
+  use write owner / revision / audit policy
+  to determine which value is authoritative.
 ```
 
-Trong giai đoạn expand, nên nâng cấp **mọi writer** để ghi cả hai field **trong cùng mutation** hoặc giữ writer cũ không được đụng field chịu trách nhiệm của schema mới.
+During the expand phase, either upgrade **every writer** to update both fields **in the same mutation** or keep older writers away from fields owned by the new schema.
 
-### 8.2. Đừng tính đến xóa field cũ ngay
+### 8.2. Never Rush to Delete Old Fields
 
-Việc bỏ `name`/`email` khi còn app v1 trên một pod hoặc job background sẽ khiến app đó lỗi. Thời điểm contract phụ thuộc thực tế rollout, không chỉ tỷ lệ reader v2.
+Dropping `name`/`email` while even one v1 pod or background job remains active will break it. Contraction timing depends on actual rollout state, not just the percentage of v2 readers.
 
-## 9. Viết một document với CAS và bảo toàn JSON
+## 9. Writing One Document With CAS While Preserving JSON
 
-Nếu cần cập nhật đồng thời field legacy và field v2, một mẫu SDK KV có thể:
+When updating legacy and v2 fields together, an SDK KV pattern looks like:
 
 ```java
 package com.example.crm;
@@ -300,7 +300,7 @@ public final class CompatibleProfileWriter {
             String newName) {
 
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
 
         GetResult read = customers.get(key);
@@ -309,7 +309,7 @@ public final class CompatibleProfileWriter {
         if (!Objects.equals(
                 authorizedTenant,
                 original.getString("tenantId"))) {
-            throw new SecurityException("Sai tenant");
+            throw new SecurityException("Wrong tenant");
         }
 
         JsonObject updated =
@@ -335,70 +335,70 @@ public final class CompatibleProfileWriter {
 }
 ```
 
-**Ví dụ tập trung một lần thử ghi**, chưa bao gồm bounded retry. Khi CAS mismatch:
+**This example focuses on a single write attempt** without bounded retries. On a CAS mismatch:
 
-1. **Đọc lại** document hiện tại.
-2. Kiểm tra status/tenant/business policy.
-3. Recompute cả hai biểu diễn từ yêu cầu gốc và dữ liệu mới.
-4. Retry giới hạn với backoff hoặc trả conflict.
-5. Không dùng lại CAS/JSON cũ.
+1. **Re-read** the current document.
+2. Re-check status, tenant, and business policies.
+3. Recompute both representations from the original command and fresh state.
+4. Retry within bounds with backoff, or return a conflict.
+5. Never reuse stale CAS tokens or stale JSON snapshots.
 
-### 9.1. Tại sao clone raw JSON?
+### 9.1. Why Clone Raw JSON?
 
-Một entity Java v1 có thể không ánh xạ nested field mới; full-document `save` có nguy cơ làm mất dữ liệu. Mẫu dùng raw JSON giúp giữ field chưa biết trước trong phạm vi ví dụ. **Nó vẫn cần kiểm thử với nested JSON, kiểu số, custom serialization và dữ liệu sai kiểu**.
+A v1 Java entity may not map new nested fields, risking data loss on full-document `save`. Cloning raw JSON preserves unknown fields within this example's scope. **You still must test with nested JSON, numeric types, custom serialization, and malformed inputs.**
 
-### 9.2. `preserveExpiry(true)` là hợp đồng version-sensitive
+### 9.2. `preserveExpiry(true)` Is a Version-Sensitive Contract
 
-Lệnh giữ expiration khi replace cần được xác minh trên tổ hợp SDK/Server. Không tự bỏ option rồi cho rằng TTL sẽ giữ; cũng không lấy code mẫu này làm bằng chứng xử lý mọi dữ liệu có expiry.
+Verify expiry preservation on `replace` against your exact SDK/Server combination. Never omit the option assuming TTL stays intact, and never treat this snippet as proof for all TTL-bearing datasets without testing.
 
-### 9.3. CAS không thay read policy
+### 9.3. CAS Does Not Solve Read Policies
 
-Một writer tránh lost update chưa đủ nếu reader mới vẫn đọc target shadow copy cũ. **Write correctness** và **read freshness** là hai mục tiêu khác nhau.
+Preventing lost updates on writes is not enough if new readers still hit a stale target shadow copy. **Write correctness** and **read freshness** are distinct goals.
 
-## 10. Phân biệt schemaVersion với CAS và revision
+## 10. Distinguishing schemaVersion From CAS and Revisions
 
-| Giá trị | Ý nghĩa | Có dùng sắp thứ tự sự kiện? |
+| Value | Meaning | Used for event ordering? |
 | --- | --- | --- |
-| `schemaVersion` | Thế hệ JSON, ví dụ 1/2 | Không |
-| Spring Data `@Version Long` | Metadata optimistic locking/CAS | Không |
-| SDK `GetResult.cas()` | Token của document phiên bản hiện tại | Không dùng numeric order |
-| `aggregateRevision` | Số thứ tự nghiệp vụ quản lý theo aggregate | **Có thể**, nếu policy đảm bảo monotonic |
-| `commandId` | Định danh ý định sửa, ổn định khi retry | Dùng dedup |
-| `eventId` | Định danh event logic ổn định khi publish lại | Dùng dedup |
-| `attemptId` | Định danh một lần thử kỹ thuật | Không thay command/event ID |
-| `routeEpoch` | Thế hệ quyền write owner | Dùng fencing/ownership |
-| `backfillRunId` | Một lần chạy job | Không thay business version |
+| `schemaVersion` | JSON generation, e.g. 1/2 | No |
+| Spring Data `@Version Long` | Optimistic locking / CAS metadata | No |
+| SDK `GetResult.cas()` | Current document version token | Never compare numerically for order |
+| `aggregateRevision` | Business sequence managed per aggregate | **Yes**, if policy guarantees monotonicity |
+| `commandId` | Intent identifier, stable across retries | Used for deduplication |
+| `eventId` | Logical event identifier, stable across republishes | Used for deduplication |
+| `attemptId` | Technical attempt identifier | Never replaces command/event IDs |
+| `routeEpoch` | Write-owner generation | Used for fencing/ownership |
+| `backfillRunId` | Single job execution | Never replaces business versions |
 
-CAS có vai trò phát hiện document bị sửa từ lần đọc, **không phải đồng hồ toàn hệ thống**. Nếu cần chống delta đến sai thứ tự, có `aggregateRevision`/`eventSequence` do ứng dụng điều phối.
+CAS detects modifications since read; **it is not a global clock**. To guard against out-of-order deltas, manage `aggregateRevision` or an `eventSequence` explicitly at the application layer.
 
-## 11. Vì sao old writer có thể phá schema mới dù CAS hợp lệ?
+## 11. Why Can an Old Writer Corrupt the New Schema Even With a Valid CAS?
 
 Timeline:
 
 ```text
-T0: Document C001 đã có name + profile.displayName.
-T1: App v1 đọc C001 mới nhất, CAS = B.
-T2: App v1 tạo CustomerEntity chỉ có name/email.
-T3: App v1 save toàn entity với CAS = B.
-T4: C001 nhận CAS = C, nhưng JSON thiếu profile.
+T0: Document C001 holds name + profile.displayName.
+T1: App v1 reads latest C001, CAS = B.
+T2: App v1 builds CustomerEntity with only name/email.
+T3: App v1 saves the whole entity with CAS = B.
+T4: C001 gets CAS = C, yet JSON now lacks profile.
 ```
 
-Không có stale write; CAS B hợp lệ ở T3. Lỗi xảy ra vì **writer serialization không bảo toàn field mới**.
+No stale write occurred; CAS B was valid at T3. The bug happened because **writer serialization failed to preserve newer fields**.
 
-### 11.1. Cách phòng vệ
+### 11.1. Defenses
 
-- Triển khai compatibility writer trước backfill.
-- Tránh v1 full-document save ở field/collection đã mở rộng.
-- Dùng sub-document mutation hoặc mapping có preserve contract trong phạm vi version hỗ trợ.
-- Kiểm thử chính **binary v1 thật** với document v2, gồm update và save.
-- Theo dõi schema regression: v2 → v1, mất nested field hoặc mismatch dual-field.
-- Nếu không thể nâng cấp writer cũ, chọn maintenance barrier hoặc routing chặn những write đó.
+- Deploy compatible writers before backfilling.
+- Avoid v1 full-document saves on expanded fields/collections.
+- Use sub-document mutations or field-preserving mappings where supported.
+- Test the **actual v1 binary** reading, modifying, and saving v2 documents.
+- Monitor for schema regressions: v2 → v1, missing nested fields, or dual-field mismatches.
+- If an old writer cannot be upgraded, use a maintenance barrier or routing to block those writes.
 
-**Chỉ có “reader v2 đọc được v1” chưa đủ cho zero-downtime migration.**
+**“v2 readers can read v1” alone is insufficient for zero-downtime migrations.**
 
-## 12. Spring Data mapping và Repository trong thời gian hai version cùng chạy
+## 12. Spring Data Mapping and Repositories While Two Versions Coexist
 
-Entity ví dụ:
+Sample entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -427,7 +427,7 @@ public class CustomerDocument {
     private Long version;
 
     public CustomerDocument() {}
-    // Constructor, getters/setters và validation.
+    // Constructors, getters/setters, and validation.
 }
 ```
 
@@ -441,23 +441,23 @@ public interface CustomerRepository
 }
 ```
 
-### 12.1. `@Version` và mapping của dữ liệu cũ
+### 12.1. `@Version` and Legacy Data Mapping
 
-Trên Spring Data Couchbase, `@Version` thường gắn với CAS, giúp phát hiện stale save trên document. Không dùng `@Version` như field `schemaVersion` trong JSON. Legacy documents có thể thiếu nested objects, nên **compatibility adapter** phải xử lý thiếu field và invalid shape thay vì dereference `getProfile().getDisplayName()` vô điều kiện.
+In Spring Data Couchbase, `@Version` typically binds to CAS to catch stale entity saves. Never treat `@Version` as the JSON `schemaVersion`. Legacy documents may omit nested objects, so **compatibility adapters** must handle missing fields and invalid shapes rather than unconditionally calling `getProfile().getDisplayName()`.
 
-### 12.2. Type discriminator
+### 12.2. Type Discriminators
 
-Spring Data có thể ghi/type-filter theo metadata như `_class`/type alias tùy cấu hình. Document được copy raw giữa collections hoặc đổi từ `CustomerDocument` sang `ProfileDocument` có thể mang type metadata không phù hợp.
+Spring Data may write and filter by metadata such as `_class`/type aliases depending on configuration. Documents copied raw across collections or converted from `CustomerDocument` to `ProfileDocument` can carry mismatched type metadata.
 
-Kiểm thử **Repository/Template thật** đọc/derived query trên target, không chỉ SDK `collection.get` thành công.
+Test **actual Repositories and Templates** reading and executing derived queries on the target, not just raw SDK `collection.get`.
 
-### 12.3. Repository không là read router tự động
+### 12.3. A Repository Is Not an Automatic Read Router
 
-Đổi `@Collection("profiles")` trên entity v2 sẽ làm thay đổi keyspace truy cập theo mapping, nhưng **không tự đọc lại `crm.customers` khi target thiếu**. Nếu cần dual-read, hãy tạo **application-level router/adapter** với hai data access paths và chính sách lỗi rõ.
+Changing `@Collection("profiles")` on a v2 entity changes which keyspace Spring Data targets, yet **does not automatically fall back to `crm.customers`** when a document is missing in the target. When dual-read is required, build an **application-level router/adapter** orchestrating two data paths with explicit error policies.
 
-## 13. Đọc dữ liệu v1/v2: compatibility adapter và trạng thái phân loại
+## 13. Reading v1/v2 Data: Compatibility Adapters and Classified Outcomes
 
-Một adapter nên trả kết quả đủ ý nghĩa thay vì trả một object có vô số `null`:
+An adapter should return structured outcomes instead of returning an object full of `null`s:
 
 ```text
 readCustomer(source or target):
@@ -471,25 +471,25 @@ readCustomer(source or target):
   ACCESS_DENIED
 ```
 
-Các trường hợp này **không được gộp** thành `Optional.empty()`.
+These distinct cases **must never be collapsed** into `Optional.empty()`.
 
-### 13.1. Dual-read không phải luôn đọc cả hai ở mọi request
+### 13.1. Dual-Read Does Not Mean Reading Both on Every Request
 
-Đọc cả hai bên cho mọi request làm tăng latency/cost và có thể tạo inconsistent response khi một phía update giữa hai lần đọc. Có thể dùng:
+Reading both stores on every request doubles latency/cost and risks inconsistent responses if a write lands between the two reads. Options include:
 
-- Source primary, target shadow sampled.
-- Target primary với fallback có điều kiện.
-- Read based on ownership epoch/revision.
-- Canaries theo tenant/user cohort đã được verify.
-- Diagnostics riêng để so canonical values.
+- Primary from source, sampled shadow reads from target.
+- Primary from target with conditional fallback.
+- Routing driven by ownership epoch/revision.
+- Canaries scoped to verified tenant/user cohorts.
+- Offline/background diagnostics comparing canonical projections.
 
-### 13.2. Dữ liệu thiếu khác với dữ liệu sai
+### 13.2. Missing Data Differs From Corrupt Data
 
-Nếu v2 target tồn tại nhưng `profile.displayName` sai kiểu, fallback về source không nên biến lỗi mapping thành một phản hồi “hoàn toàn bình thường” mà không log/alert; cần chẩn đoán và repair.
+If the v2 target exists yet `profile.displayName` is mistyped, falling back to the source must not turn a mapping bug into a silent “everything looks normal” response without logs or alerts; diagnose and repair it.
 
-## 14. Read fallback: chỉ dùng khi chứng minh được an toàn
+## 14. Read Fallback: Use Only When Proven Safe
 
-Sơ đồ quyết định gợi ý:
+Suggested decision flow:
 
 ```mermaid
 flowchart TD
@@ -506,17 +506,17 @@ flowchart TD
     G -->|"No"| K["Retry/reconcile/known error"]
 ```
 
-### 14.1. Khi nào được fallback?
+### 14.1. When Is Fallback Permitted?
 
-Một số ứng dụng cho phép fallback **trước cutover**, khi source là authoritative và target thiếu do chưa copy. Sau khi target đã nhận writes độc quyền, source có thể stale; fallback chỉ được phép nếu có **reverse-sync hoặc freshness proof** đáp ứng hợp đồng.
+Some applications allow fallback **before cutover**, while the source is authoritative and the target lacks uncopied records. Once the target accepts exclusive writes, the source may turn stale; fallbacks afterward are safe only with verified **reverse-sync or freshness guarantees** satisfying the contract.
 
-### 14.2. Không fallback qua tenant
+### 14.2. Never Fall Back Across Tenants
 
-`profile::tenant-a::C001` không được fallback sang `customer::tenant-b::C001` chỉ vì customerId trùng. Tenant phải từ ngữ cảnh ủy quyền, mapping phải injective trên phạm vi được chuyển.
+`profile::tenant-a::C001` must never fall back to `customer::tenant-b::C001` merely because `customerId` matches. Derive tenant from authenticated context and ensure key mapping is injective across the migrated scope.
 
-## 15. Read-repair: đọc thiếu rồi sửa target có an toàn không?
+## 15. Read-Repair: Is Fixing Missing Targets During Reads Safe?
 
-**Read-repair** nghĩa là khi phát hiện target thiếu/stale trong lúc phục vụ read, ứng dụng có thể kích hoạt cập nhật target từ nguồn sự thật. Mẫu đơn giản nhưng rủi ro:
+**Read-repair** means triggering a target update from the source of truth when a read notices the target is missing or stale. A naive yet risky pattern:
 
 ```java
 if (targetNotFound) {
@@ -525,73 +525,73 @@ if (targetNotFound) {
 }
 ```
 
-Rủi ro:
+Risks:
 
-- Source có thể đã bị xóa sau lần đọc.
-- Target có thể vừa được writer mới tạo sau `targetNotFound`.
-- Payload đang giữ có thể stale.
-- Nhiều read requests cùng race.
-- TTL/expiry bị reset.
-- Request đọc bị kéo dài và gây write amplification.
-- Nếu target đã là owner, đọc source để sửa target có thể **downgrade dữ liệu**.
+- The source may have been deleted right after the read.
+- Another new writer may have created the target right after `targetNotFound`.
+- The held payload may already be stale.
+- Concurrent read requests race with one another.
+- TTL/expiry gets reset.
+- Read requests slow down and trigger write amplification.
+- If the target is already the owner, copying from the source **downgrades data**.
 
-### 15.1. Thiết kế read-repair có điều kiện
+### 15.1. Designing Conditional Read-Repair
 
-Một protocol an toàn hơn:
+A safer protocol:
 
-1. Xác định **current write owner** và routeEpoch.
-2. Chỉ repair khi source vẫn authoritative.
-3. Đọc source với metadata cần thiết, xác minh tenant/key, deletion, schema.
-4. Transform deterministic; giữ original source revision.
-5. Dùng **target insert-only** nếu target chưa có, không `upsert` stale.
-6. Nếu target đã có, so revision/payload; update có điều kiện hoặc enqueue reconciliation.
-7. Không dùng một read request timeout làm lý do xóa hay hồi sinh document.
-8. Ghi metric, giới hạn rate/budget và có circuit breaker.
-9. Không để repair làm thay đổi business fields ngoài chính sách.
-10. Có worker nền xử lý những key quá phức tạp thay vì block API.
+1. Check the **current write owner** and `routeEpoch`.
+2. Repair only while the source remains authoritative.
+3. Read the source with required metadata; verify tenant/key, deletion state, and schema.
+4. Transform deterministically while preserving the original source revision.
+5. Use **target insert-only** if the target is absent—never `upsert` stale payloads.
+6. If the target exists, compare revisions/payloads; update conditionally or enqueue reconciliation.
+7. Never treat a read timeout as reason to delete or resurrect a document.
+8. Emit metrics, enforce rate/budget limits, and add a circuit breaker.
+9. Never let repair alter out-of-policy business fields.
+10. Offload complex keys to a background worker rather than blocking API threads.
 
-**Read-repair có thể cải thiện hội tụ**, nhưng không thay thế change capture hoặc final cutover barrier cho hệ thống yêu cầu độ mới chặt.
+**Read-repair can help convergence**, yet never replaces change capture or a final cutover barrier when tight freshness is required.
 
-## 16. Shadow read: kiểm chứng target mà không ảnh hưởng người dùng
+## 16. Shadow Reads: Verifying the Target Without Impacting Users
 
-Ở pha `SHADOW_READ`, ứng dụng trả source cho client nhưng đọc target **phục vụ so sánh nội bộ**:
+In `SHADOW_READ`, the application returns the source response to clients while reading the target **for internal comparison**:
 
 ```text
 Client request -> Source KV / Repository -> Response
 
                     \--> Target KV / Repository
                          -> canonical compare
-                         -> metric + sampled diagnostics
+                         -> metrics + sampled diagnostics
 ```
 
-### 16.1. So cái gì?
+### 16.1. What to Compare?
 
-| Trường/khía cạnh | Cách kiểm chứng |
+| Field/Aspect | How to verify |
 | --- | --- |
-| Key mapping | Source key tạo đúng target key |
-| Tenant | Tenant ở key/body/caller khớp |
-| Name/email | Chuẩn hóa về cùng canonical business view |
-| Status | Trạng thái có hiệu lực, không bị stale |
-| Revision | Target đã áp tối thiểu revision source đã xác nhận |
-| Delete/TTL | Không xuất hiện document “ma” ở target |
-| Shape/type | Mapping Spring Data v2 hợp lệ |
-| Latency | p50/p95/p99 của target theo cohort |
-| Error | Timeout, RBAC, missing index, invalid data |
-| Privacy | Không log payload nhạy cảm nguyên vẹn |
+| Key mapping | Source key maps to expected target key |
+| Tenant | Key, body, and caller tenants align |
+| Name/email | Normalize into identical canonical business views |
+| Status | Effective status matches without staleness |
+| Revision | Target has applied at least the source's confirmed revision |
+| Deletes/TTLs | Zero “ghost” documents lingering in target |
+| Shape/type | Valid Spring Data v2 entity mapping |
+| Latency | Target p50/p95/p99 per cohort |
+| Errors | Timeouts, RBAC errors, missing indexes, invalid data |
+| Privacy | Never log raw sensitive payloads |
 
-### 16.2. Shadow read bản thân có race
+### 16.2. Shadow Reads Have Their Own Races
 
-Nếu source được đọc tại T1, target tại T2 và một write xảy ra ở giữa, hai value có thể khác nhau **hợp lệ theo thời điểm**. Đừng đánh dấu mismatch là corruption ngay lập tức nếu không có cùng revision/snapshot contract.
+If the source is read at T1, the target at T2, and a write occurs in between, the two values may **legitimately differ**. Do not flag every difference as corruption without a shared revision/snapshot contract.
 
-Dùng `aggregateRevision`/event watermark và chính sách sampling để phân biệt **expected lag** với **unexplained drift**.
+Use `aggregateRevision`/event watermarks and sampling rules to separate **expected lag** from **unexplained drift**.
 
-### 16.3. Không dùng shadow write làm side effect tùy tiện
+### 16.3. Avoid Ad-Hoc Shadow Writes as Side Effects
 
-Một số hệ thống thử “shadow ghi” vào target khi request hoàn tất. Nếu không có outbox/retry/reconciliation, nó tạo **dual-write** và lỗi từng phần. Đọc shadow đơn giản hơn ghi shadow; đừng đánh đồng.
+Some systems try “shadow writing” to the target on request completion. Without outboxes, retries, and reconciliation, that becomes an unguarded **dual-write** prone to partial failures. Shadow reading is much safer than shadow writing; never conflate them.
 
-## 17. Read-your-writes khi đọc qua hai nguồn
+## 17. Read-Your-Writes Across Two Sources
 
-Giả sử user đổi email và API trả `200 OK` từ source, rồi trang profile đọc target replica chưa catch-up:
+Suppose a user updates their email, gets `200 OK` from the source, and the profile page hits a lagging target copy:
 
 ```text
 T0 user updates email -> source revision 18 (COMMITTED)
@@ -600,44 +600,44 @@ T2 user GET profile routed to target revision 17
 T3 user sees old email
 ```
 
-Đó là vi phạm **read-your-writes** nếu API hứa người dùng thấy ngay thay đổi vừa xác nhận.
+That violates **read-your-writes** if the API promises users immediately see confirmed updates.
 
-### 17.1. Các cách bảo vệ
+### 17.1. Protections
 
-- **Giữ read routing về source** khi source vẫn write owner.
-- Trả `aggregateRevision=18` hoặc read token; reader target chỉ phục vụ nếu target revision ≥ 18.
-- Có thời gian **sticky read** từ authoritative source theo session/tenant, dựa trên dữ liệu và policy.
-- Retry/read from source khi target chưa đủ revision **chỉ ở pha source authoritative**.
-- Đợi delta target đã áp revision xác nhận với deadline rõ, có trạng thái pending nếu không kịp.
-- Sau write cutover, đọc target làm owner; không tự fallback sang source stale.
+- **Keep read routing on the source** while the source remains write owner.
+- Return `aggregateRevision=18` or a read token; target readers serve only once target revision ≥ 18.
+- Apply bounded **sticky reads** to the authoritative source per session or tenant based on data and policy.
+- Fall back/retry against the source when the target hasn't reached the required revision **only while the source is authoritative**.
+- Wait for target delta convergence within a tight deadline, surfacing a pending state if exceeded.
+- After write cutover, read from the target as owner—never silently revert to a stale source.
 
-### 17.2. Monotonic read giữa các request
+### 17.2. Monotonic Reads Across Requests
 
-Nếu user đã thấy revision 18, request tiếp theo không nên trả revision 17 dù load balancer chuyển cohort. Một `minimumSeenRevision`/routeEpoch theo session hoặc API contract có thể giảm hiện tượng “đi ngược thời gian”.
+If a user already observed revision 18, subsequent requests must not drop back to revision 17 even if load balancers shift cohorts. Tracking a `minimumSeenRevision`/`routeEpoch` per session or API contract prevents “time travel.”
 
-Không biến token này thành một cơ chế security; tenant/access control vẫn phải được xác minh độc lập.
+Never treat such tokens as security controls; verify tenant and access permissions independently.
 
-## 18. Stale read không chỉ đến từ target collection
+## 18. Stale Reads Do Not Come Only From the Target Collection
 
-Đọc sai hoặc cũ có thể đến từ:
+Stale or wrong reads can also arise from:
 
-- Cache in-memory/Redis chưa invalidate.
-- SQL++ secondary index chưa phản ánh write mới.
-- Read replica/replication lag.
-- App routing flag cũ trên một pod.
-- Client giữ route đến bucket/source cũ.
-- Một worker v1 ghi lại schema legacy.
-- CDC consumer replay event trễ.
-- Derived query Spring Data có discriminator/index khác.
-- TTL/deletion chỉ được xử lý ở một bên.
+- Uninvalidated in-memory or Redis caches.
+- SQL++ secondary indexes lagging behind recent writes.
+- Read-replica or replication lag.
+- An app pod holding a stale routing flag.
+- Clients caching routes to an old bucket/source.
+- A v1 worker rewriting the legacy schema.
+- CDC consumers replaying delayed events.
+- Spring Data derived queries with mismatched discriminators or indexes.
+- TTL/deletions handled on only one side.
 
-Vì vậy khi điều tra read mismatch, hãy truy nguồn **keyspace → read path KV/SQL++ → cache → route epoch → revision → write owner**, không chỉ so JSON hai collections.
+When investigating read mismatches, trace **keyspace → KV/SQL++ read path → cache → route epoch → revision → write owner**, rather than merely comparing JSON in two collections.
 
-## 19. Đường ghi: chọn một owner trước khi chọn dual-write
+## 19. Write Paths: Pick One Owner Before Choosing Dual-Write
 
-**Single write owner** là thiết kế dễ chứng minh nhất khi business semantics cần tính đúng cao.
+**Single write owner** is the simplest architecture to prove correct when business invariants matter.
 
-Trong pha source là owner:
+While the source owns writes:
 
 ```text
 HTTP command
@@ -648,42 +648,42 @@ HTTP command
   -> target becomes eventually consistent
 ```
 
-**Không coi target đã đồng bộ chỉ vì source write trả thành công.** API có thể trả source receipt với revision và trạng thái `TARGET_SYNC_PENDING` riêng nếu giao diện cần biểu diễn.
+**Never assume the target is already synced merely because the source write succeeded.** APIs can return a source receipt with revision plus a `TARGET_SYNC_PENDING` indicator if UI workflows need visibility.
 
-### 19.1. Dual-write như một tối ưu, không phải tính chất miễn phí
+### 19.1. Dual-Write Is an Optimization, Not Free Atomicity
 
-Nếu một request ghi cả source và target, phải hỏi:
+If one request writes both source and target, ask:
 
-- Chúng có thực sự trong **cùng Couchbase transaction context được hỗ trợ** không?
-- Nếu không, chuyện gì xảy ra khi ghi đầu thành công, ghi sau lỗi?
-- Nếu retry command, nó có tạo business effect lần hai?
-- Mỗi bên có version/epoch nào?
-- Khi delete, cả hai có được xóa theo đúng thứ tự không?
-- Nếu target là nơi ghi chuẩn sau cutover, khi nào ngừng ghi source?
+- Do both truly run inside the **same supported Couchbase transaction context**?
+- If not, what happens when the first write succeeds and the second fails?
+- If the command retries, will it apply the business effect twice?
+- Which version/epoch does each side carry?
+- On delete, are both deleted in the right order?
+- Once the target becomes the primary write destination post-cutover, when do source writes stop?
 
-## 20. Dual-write hai KV calls có cửa sổ lỗi
+## 20. Dual-Writing With Two KV Calls Has Failure Windows
 
-Mẫu:
+Pattern:
 
 ```java
 source.replace(sourceKey, newSourceBody);
 target.upsert(targetKey, newTargetBody);
 ```
 
-Có thể xảy ra:
+Failure cases:
 
-| Thời điểm lỗi | Source | Target | Hậu quả |
+| Failure point | Source | Target | Consequence |
 | --- | --- | --- | --- |
-| Trước cả hai writes | Chưa đổi | Chưa đổi | Có thể retry command |
-| Sau source write, trước target write | Đã đổi | Cũ | Target stale |
-| Sau target write, trước source write nếu đảo thứ tự | Cũ | Đã đổi | Source chưa có effect tương ứng |
-| Sau target commit, trước ACK | Đã/chuẩn bị đổi | Outcome chưa rõ | Retry có thể đè target |
-| Sau cả hai writes, HTTP response mất | Đã đổi | Đã đổi | Client retry command |
-| Hai requests xen kẽ | Revision mới có thể ghi sau | Revision cũ có thể đến cuối | Regression |
+| Before both writes | Unchanged | Unchanged | Command can retry safely |
+| After source write, before target write | Updated | Old | Target goes stale |
+| After target write, before source write (if reversed) | Old | Updated | Target reflects uncommitted state |
+| After target commit, before ACK | Updated/pending | Ambiguous outcome | Retries risk overwriting target |
+| After both writes, HTTP response lost | Updated | Updated | Client retries command |
+| Two interleaved requests | Newer rev lands second | Older rev lands last | Regression |
 
-**Đổi thứ tự ghi không làm hai writes độc lập trở thành atomic.**
+**Reordering the two calls does not make two independent writes atomic.**
 
-### 20.1. `@Transactional` không tự kéo hai keyspaces vào cùng commit
+### 20.1. `@Transactional` Does Not Automatically Span Two Keyspaces
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -693,60 +693,60 @@ public void saveBoth() {
 }
 ```
 
-Chỉ được khẳng định atomic khi **đúng Spring Data version, manager, proxy interception, bucket/keyspace và supported operations** đều tham gia transaction. Nếu repository thuộc hai manager/clusters, annotation một manager không tự điều phối cả hai.
+Claim atomicity only if your **exact Spring Data version, transaction manager, proxy interception, buckets/keyspaces, and operations** participate in the same transaction. If repositories belong to different managers or clusters, a single manager annotation cannot coordinate both.
 
-### 20.2. Không gọi HTTP/broker trong transaction callback
+### 20.2. Never Call HTTP or Message Brokers Inside Transaction Callbacks
 
-Một SDK transaction callback có thể được retry; external HTTP, email, Kafka/RabbitMQ và PostgreSQL không tự rollback khi Couchbase abort. Dùng outbox/idempotency/reconciliation phù hợp.
+SDK transaction callbacks can retry; external HTTP calls, emails, Kafka/RabbitMQ publishes, and PostgreSQL writes do not roll back when Couchbase aborts. Use outboxes, idempotency, and reconciliation instead.
 
-## 21. SDK transaction trong cùng Couchbase deployment: phạm vi cần kiểm thử
+## 21. SDK Transactions Within the Same Couchbase Deployment: Scope to Test
 
-Khi cả hai collections nằm trong phạm vi transaction mà Couchbase Server/Java SDK hỗ trợ, có thể tổ chức:
+When both collections reside within the transaction scope supported by Couchbase Server and the Java SDK, you can structure:
 
 ```java
 cluster.transactions().run(ctx -> {
-    // Read source qua ctx.get(...)
-    // Xác minh tenant, status, commandId/revision.
+    // Read source via ctx.get(...)
+    // Validate tenant, status, commandId/revision.
     // ctx.replace(sourceResult, updatedSource);
     // ctx.insert(targetCollection, targetKey, updatedTarget);
-    // Hoặc ctx.replace(targetResult, updatedTarget) có guard.
+    // Or ctx.replace(targetResult, updatedTarget) with guards.
 });
 ```
 
-Đây là **pseudocode về transaction boundary**. Muốn thực thi an toàn cần:
+This is **transaction-boundary pseudocode**. Safe execution requires:
 
-- Transaction-aware `ctx.get`/`ctx.insert`/`ctx.replace`, không trộn `collection.upsert` ngoài context.
-- Xử lý target đã tồn tại và idempotency.
-- Đọc/recompute trong **từng attempt**, callback có thể retry.
-- Quy tắc ownership/revision và TTL riêng cho mỗi document.
-- Metadata/ATR, RBAC, version và durability đúng.
-- Test forced abort sau mutation đầu chứng minh không có commit một phần.
+- Using transaction-aware `ctx.get`/`ctx.insert`/`ctx.replace`—never mix plain `collection.upsert` outside the context.
+- Handling existing target documents and idempotency.
+- Re-reading and recomputing on **every attempt**, since callbacks can retry.
+- Enforcing per-document ownership/revision and TTL policies.
+- Proper ATR/metadata config, RBAC, version compatibility, and durability.
+- Forced-abort tests after the first mutation proving partial commits never persist.
 
-Nếu target ở **cluster khác**, không có một SDK Couchbase transaction thông thường bao được hai clusters độc lập.
+If the target sits on a **different cluster**, standard SDK Couchbase transactions cannot commit across two independent clusters.
 
-### 21.1. Không có “transaction cho cả chiến dịch”
+### 21.1. Never Run a “Campaign-Wide Transaction”
 
-Một transaction cho mỗi aggregate nhỏ có thể phù hợp; không mở một transaction kéo dài nhiều giờ cho cả backfill. Job tổng vẫn cần checkpoint/resume, catch-up, verification, rollback.
+One transaction per small aggregate can be practical; never open a multi-hour transaction for an entire backfill. The broader job still needs checkpoints, resumption, catch-up, verification, and backups.
 
-## 22. Outbox: giữ thay đổi nguồn và ý định đồng bộ cùng commit
+## 22. Outbox: Keep Source Mutations and Sync Intent in One Commit
 
-Một mô hình có thể dùng **local Couchbase transaction** để cập nhật source và insert outbox event:
+A solid pattern uses a **local Couchbase transaction** to update the source and insert an outbox event:
 
 ```mermaid
 flowchart LR
     A["ChangeCustomer command"] --> T["Source Couchbase transaction"]
     T --> S["Update source revision"]
     T --> O["Insert outbox CustomerChanged"]
-    O --> R["Relay at-least-once"]
+    O --> R["At-least-once relay"]
     R --> C["Target sync consumer"]
     C --> D["Target keyspace + inbox/revision guard"]
 ```
 
-**Ý nghĩa:** Nếu source write đã commit, intent đồng bộ cũng tồn tại trong Couchbase; relay có thể xử lý tiếp khi process crash.
+**Strength:** Once the source mutation commits, the sync intent is durably persisted in Couchbase; the relay can resume after crashes.
 
-**Giới hạn:** Việc apply sang target **không cùng atomic commit** với source transaction nếu consumer làm một thao tác riêng; event có thể gửi lặp, đến muộn hoặc out of order.
+**Limitation:** Applying the event to the target is **not in the same atomic commit** as the source transaction when handled asynchronously; events may still arrive duplicated, delayed, or out of order.
 
-### 22.1. Các ID cần phân biệt
+### 22.1. Identifiers to Keep Distinct
 
 ```text
 commandId: cmd::tenant-a::C001::change-email::REQ9001
@@ -757,11 +757,11 @@ routeEpoch: source-owned-v1
 attemptId: delivery-7
 ```
 
-`eventId` và `commandId` **ổn định qua retry**. `attemptId` có thể thay đổi mỗi lần thử. Không tạo event ID ngẫu nhiên trong callback transaction có thể được chạy lại.
+`eventId` and `commandId` stay **stable across retries**. `attemptId` can change per delivery attempt. Never generate random event IDs inside retryable transaction callbacks.
 
-## 23. Ví dụ SDK: cập nhật source và phát intent một cách nguyên tử
+## 23. SDK Example: Atomically Updating Source and Recording Intent
 
-Ví dụ sau giả định document nguồn chứa `aggregateRevision` do ứng dụng sở hữu và đã xác định một `commandId` duy nhất cho ý định sửa email.
+The example below assumes the source document carries an application-managed `aggregateRevision` and an incoming unique `commandId` for the email change.
 
 ```java
 package com.example.migration;
@@ -797,10 +797,10 @@ public final class SourceWriteWithOutbox {
         if (commandId == null || commandId.isBlank()
                 || newEmail == null || newEmail.isBlank()) {
             throw new IllegalArgumentException(
-                    "Command thiếu thông tin");
+                    "Command is missing required information");
         }
 
-        // Id ổn định được cấp từ request, không tạo trong callback.
+        // Stable ID supplied by request, not created inside callback.
         String eventKey = "outbox::"
                 + authorizedTenant + "::" + commandId;
 
@@ -814,14 +814,14 @@ public final class SourceWriteWithOutbox {
                     authorizedTenant,
                     body.getString("tenantId"))) {
                 throw new SecurityException(
-                        "Không được sửa customer khác tenant");
+                        "Not permitted to update another tenant's customer");
             }
 
             Long oldRevision =
                     body.getLong("aggregateRevision");
             if (oldRevision == null || oldRevision < 0) {
                 throw new IllegalStateException(
-                        "Thiếu revision hợp lệ");
+                        "Missing valid revision");
             }
 
             long nextRevision =
@@ -837,7 +837,7 @@ public final class SourceWriteWithOutbox {
                 contact = JsonObject.create();
             }
 
-            // Dual-field trong cùng source JSON.
+            // Dual-field update within the same source JSON.
             next.put("email", newEmail);
             next.put("contact",
                     contact.put("emailRaw", newEmail));
@@ -860,21 +860,21 @@ public final class SourceWriteWithOutbox {
 }
 ```
 
-**Ví dụ chỉ trình bày đường xử lý một command mới**, chưa gồm đầy đủ API idempotent response. Khi retry cùng `commandId`, `ctx.insert` outbox key đã tồn tại phải dẫn tới **đối soát command marker/payload và trả outcome cũ**, không đổi commandId để “cho qua”. Nếu cùng key nhưng payload khác, phải báo conflict.
+**This example demonstrates only the path for a new command**, not full idempotent API responses. When retrying the same `commandId`, `ctx.insert` colliding on the outbox key must trigger **command marker/payload reconciliation returning the prior outcome**, rather than rotating `commandId` to bypass deduplication. If the same key arrives with a different payload, report a conflict.
 
-### 23.1. Chọn dữ liệu event thế nào?
+### 23.1. Choosing Event Payloads
 
-Event có thể chứa bản snapshot canonical, source revision hoặc chỉ reference. Nếu consumer luôn đọc source hiện tại, nó có thể thấy revision **mới hơn** event. Điều đó có thể phù hợp với projection **latest state**, nhưng không phù hợp với hệ thống bắt buộc áp từng transition theo thứ tự.
+Events can carry a canonical snapshot, the source revision, or just a reference. If consumers always re-read the live source, they may observe a revision **newer** than the event. That works for **latest-state projections**, yet fails if consumers must apply every state transition in order.
 
-Hãy định nghĩa contract: **snapshot-of-event** hay **refresh-to-latest**. Không trộn lẫn một cách ngầm định.
+Explicitly contract **snapshot-of-event** vs. **refresh-to-latest**—never mix them implicitly.
 
-### 23.2. Outbox không giải quyết mọi thứ
+### 23.2. Outboxes Do Not Solve Everything
 
-Outbox bảo vệ source mutation + intent; nó không tự cho biết target đã nhận event. Cần relay status, consumer retry, inbox/revision guard, lag metrics và reconciliation. Nếu một app v1 vẫn ghi trực tiếp source nhưng **không tạo outbox**, target có thể mất những thay đổi đó; phải nâng cấp/chặn writer hoặc dùng nguồn change capture bao phủ được nó.
+An outbox guarantees source mutation + sync intent; it does not confirm target delivery. You still need relay tracking, consumer retries, inbox/revision guards, lag metrics, and reconciliation. If a v1 app still mutates the source directly **without writing to the outbox**, the target misses those changes; upgrade/block that writer or use a change-capture mechanism that covers it.
 
-## 24. Target consumer: revision guard và idempotency
+## 24. Target Consumer: Revision Guards and Idempotency
 
-Một event:
+An event:
 
 ```json
 {
@@ -886,28 +886,28 @@ Một event:
 }
 ```
 
-Khi target đang ở revision 17, consumer có thể áp trạng thái revision 18. Nhưng cần xử lý:
+When the target is at revision 17, the consumer applies revision 18. Handle all cases:
 
-| Target | Event | Hành động theo projection latest-state |
+| Target state | Event | Action for latest-state projection |
 | --- | --- | --- |
-| Chưa có | 18 | Tạo target nếu source/payload hợp lệ và không có tombstone mới hơn |
-| Rev 17 | 18 | Update có điều kiện sau validation |
-| Rev 18 | 18 | Duplicate/no-op sau khi so event/payload |
-| Rev 19 | 18 | Event stale/no-op, không hạ về 18 |
-| Deleted rev 19 | Update 18 | Không hồi sinh |
-| Rev 17 | Event 20 bỏ qua 18–19 | Nếu là **delta**, hold/replay gap; nếu snapshot latest-state có contract, có thể refresh latest rồi xác minh |
+| Absent | 18 | Create target if source/payload valid and no newer tombstone exists |
+| Rev 17 | 18 | Conditional update after validation |
+| Rev 18 | 18 | Duplicate / no-op after verifying event/payload |
+| Rev 19 | 18 | Stale event / no-op; never downgrade to 18 |
+| Deleted rev 19 | Update 18 | Never resurrect |
+| Rev 17 | Event 20 skipping 18–19 | If **delta**, hold/replay gap; if latest-state snapshot per contract, refresh latest and verify |
 
-### 24.1. Revision phải được cập nhật atomically với source
+### 24.1. Revisions Must Update Atomically With the Source
 
-Nếu hai source writers cùng đọc revision 17 và tự ghi revision 18 trên các documents khác nhau, sequence có thể trùng. Với mỗi aggregate, cập nhật revision cần được bảo vệ bởi **CAS/transaction-aware conflict** trên cùng guard document hoặc một cơ chế phân phối sequence phù hợp.
+If two source writers concurrently read revision 17 and both write revision 18 across separate steps, sequence numbers collide. For each aggregate, revision increments must be protected by **CAS or transaction-aware conflict detection** on the same guard document or an appropriate sequence allocator.
 
-### 24.2. Không dùng timestamp do từng process tự sinh làm thứ tự tuyệt đối
+### 24.2. Never Use Per-Process Wall Clocks as Global Order
 
-Clock skew, retry và network reorder khiến `updatedAt` từ các pods không nhất thiết tạo total order chính xác. Timestamp giúp audit/monitoring, nhưng `aggregateRevision` hay event sequence có contract rõ thích hợp hơn để chống ghi lùi.
+Clock skew, retries, and network reordering mean `updatedAt` timestamps from different pods do not form a reliable total order. Timestamps help audits and monitoring, whereas `aggregateRevision` or contracted event sequences prevent regressions.
 
-## 25. Không đồng bộ bằng cách upsert mọi event đến
+## 25. Never Synchronize by Unconditionally Upserting Every Incoming Event
 
-Sai:
+Wrong:
 
 ```java
 void onCustomerChanged(Event event) {
@@ -916,50 +916,50 @@ void onCustomerChanged(Event event) {
 }
 ```
 
-Nếu rev 18 đến **sau** rev 19 vì retry, target có thể bị downgrade. Cũng có thể resurrect document đã delete.
+If rev 18 arrives **after** rev 19 due to retries, the target gets downgraded. It can also resurrect deleted documents.
 
-### 25.1. Thao tác có điều kiện trên target
+### 25.1. Conditional Target Application
 
-Một pattern:
+Pattern:
 
 ```text
 read target with CAS
 read event revision + expected payload
 if target revision >= event revision:
-    verify duplicate/stale; no write
-else if tombstone revision newer:
+    verify duplicate/stale; skip write
+else if newer tombstone revision exists:
     ignore stale event
-else if delta needs missing revisions:
+else if delta requires missing intermediate revisions:
     park/reconcile
 else:
     transform/validate
-    replace target with CAS or insert-only if missing
-    on CAS conflict: re-read and compare again
+    replace target with CAS, or insert-only if absent
+    on CAS conflict: re-read and re-evaluate
 ```
 
-Nếu consumer còn ghi inbox marker để dedupe, và inbox + target cùng nằm trong phạm vi transaction Couchbase được hỗ trợ, có thể atomically ghi marker với target mutation. Nếu không, marker update và target mutation có cửa sổ lỗi riêng, nên cần thiết kế **idempotency bằng revision/key** ngay trên target.
+If the consumer also records an inbox deduplication marker, and inbox + target lie within a supported Couchbase transaction boundary, commit marker and target mutation atomically. Otherwise, marker and target writes have their own partial-failure window, making **revision/key-based idempotency directly on the target** essential.
 
-### 25.2. Không ack khi outcome chưa rõ
+### 25.2. Never ACK Ambiguous Outcomes
 
-Nếu mutation target trả timeout/commit ambiguous, consumer không tự khẳng định thất bại hoặc thành công. Đọc lại revision/marker khi hạ tầng cho phép; chỉ ACK khi outcome đủ rõ để xử lý duplicate an toàn.
+If a target mutation times out or has an ambiguous commit outcome, the consumer must not assume success or failure. Re-read the revision/marker once infrastructure allows; ACK only when the outcome is clear enough for safe duplicate handling.
 
-## 26. Delete và expiry: phải bảo vệ khỏi hồi sinh document
+## 26. Deletes and Expiries: Guard Against Document Resurrection
 
-Một source document bị xóa không đơn giản là “source không còn trả JSON”.
+Deleting a source document is not merely “the source stops returning JSON.”
 
 Timeline:
 
 ```text
 T1: Source C001 revision 18 copied to target.
-T2: User xóa C001 với delete operation revision 19.
-T3: Target nhận tombstone/delete rev 19.
-T4: Retry event update rev 18 tới muộn.
-T5: Nếu upsert mù quáng, target hồi sinh C001.
+T2: User deletes C001 via delete operation revision 19.
+T3: Target receives tombstone/delete rev 19.
+T4: Delayed retry of update rev 18 arrives.
+T5: A blind upsert resurrects C001 in target.
 ```
 
-### 26.1. Tombstone chứa thông tin gì?
+### 26.1. What Does a Tombstone Hold?
 
-Một delete marker có thể chứa:
+A delete marker might contain:
 
 ```json
 {
@@ -972,58 +972,58 @@ Một delete marker có thể chứa:
 }
 ```
 
-Chính sách tombstone phải lưu đủ lâu để chống **late events, stream replay, retry và rollback** theo retention. Xóa tombstone quá sớm có thể làm mất tri thức “đã xóa ở revision nào”.
+Tombstones must be retained long enough to outlast **late events, stream replays, retries, and rollbacks** per retention policy. Purging tombstones too early erases knowledge of “deleted at which revision.”
 
-### 26.2. TTL khác explicit delete
+### 26.2. TTL Differs From Explicit Deletes
 
-Khi source document hết hạn theo TTL, nó có thể biến mất mà ứng dụng không phát command `CustomerDeleted`. Nếu dữ liệu chịu TTL, đồng bộ phải có chính sách **expiry propagation** dựa trên metadata, stream hỗ trợ hoặc đối soát; không giả định mọi expiry đi qua outbox ứng dụng.
+When a source document expires via TTL, it can vanish without the application issuing a `CustomerDeleted` command. For TTL-governed data, sync must implement **expiry propagation** via metadata, supported change streams, or reconciliation—never assume all expirations travel through the application outbox.
 
-Nếu target có retention khác source do chính sách được phê duyệt, parity không phải luôn “cùng tồn tại/cùng hết hạn”; cần ghi rõ ngoại lệ.
+If approved policy gives the target a different retention duration from the source, parity does not mean “identical existence/expiry”—document the exception explicitly.
 
-## 27. TTL trong giai đoạn dual-field và dual-store
+## 27. TTL During Dual-Field and Dual-Store Phases
 
-TTL có thể đổi vì:
+TTLs can drift due to:
 
-- Một `replace` không giữ expiry như mong muốn.
-- Target insert không mang expiration metadata từ source.
-- Bucket/collection target có maxTTL/default khác.
-- Document source hết hạn giữa scan và copy.
-- Read-repair vô tình hồi sinh document cũ.
-- Quá trình rollback copy target về source đặt lại TTL từ hiện tại thay vì giữ absolute expiry.
+- A `replace` omitting expiry preservation.
+- A target insert omitting source expiration metadata.
+- Target bucket/collection `maxTTL` or defaults differing.
+- Source documents expiring between scan and copy.
+- Read-repair accidentally resurrecting expired records.
+- Rollback copying target back to source with a fresh relative TTL instead of preserving absolute expiry.
 
-### 27.1. Thử preserve-expiry trên đúng version
+### 27.1. Verify Preserve-Expiry on Your Exact Version
 
-Với Java SDK 3.x, `ReplaceOptions.preserveExpiry(true)` là một lựa chọn trong các phiên bản hỗ trợ; kiểm tra SDK/Server dependency thật và test expiration trước/sau. Đừng giả định tất cả overloads của `save`/`upsert`/Template đều giữ TTL theo cách giống nhau.
+In Java SDK 3.x, `ReplaceOptions.preserveExpiry(true)` is an option on supporting versions; check your actual SDK/Server dependencies and test pre/post expirations. Never assume every overload of `save`/`upsert`/Template preserves TTL identically.
 
-### 27.2. Sự khác biệt giữa TTL và deadline nghiệp vụ
+### 27.2. TTL vs. Business Deadlines
 
-Ví dụ đơn giữ hàng có `reservationExpiresAt`; xóa một document bằng TTL không tự cập nhật các stock documents khác. Nếu migration thay TTL, phải xét **bất biến liên document**, không chỉ độ tồn tại của document.
+For example, inventory holds carry `reservationExpiresAt`; TTL-expiring one document does not automatically update related stock documents. Whenever migrations alter TTLs, check **cross-document invariants**, not just single-document lifetime.
 
-## 28. CAS, `@Version` và lost update ở từng keyspace
+## 28. CAS, `@Version`, and Lost Updates per Keyspace
 
-Một tình huống:
-
-```text
-T1 Backfill đọc C001 source rev 17, CAS=A.
-T2 API source đổi email, source rev 18, CAS=B.
-T3 Backfill định ghi lại source theo CAS=A.
-→ CAS mismatch ngăn overwrite.
-```
-
-Nếu backfill **copy sang target** thay vì replace source:
+Scenario:
 
 ```text
-T1 Copy source rev17 vào target.
-T2 API source rev18.
-T3 Không có delta catch-up.
-→ Target vẫn rev17; CAS nguồn không tự sửa target.
+T1 Backfill reads source C001 rev 17, CAS=A.
+T2 Source API updates email, source rev 18, CAS=B.
+T3 Backfill tries replacing source with CAS=A.
+→ CAS mismatch prevents overwrite.
 ```
 
-**CAS chỉ bảo vệ conditional write trên document/keyspace tương ứng.** Nó không tạo đồng bộ xuyên hai collections. Khi di chuyển dữ liệu, phải có **revision policy và catch-up**, không chuyển CAS nguồn sang `@Version` của target.
+If backfill **copies to the target** instead of replacing the source:
 
-## 29. SQL++ read consistency và giới hạn của một query
+```text
+T1 Copy source rev 17 to target.
+T2 Source API writes rev 18.
+T3 No delta catch-up runs.
+→ Target stays at rev 17; source CAS does not fix target.
+```
 
-Ví dụ query lấy khách hàng:
+**CAS protects conditional writes only within its own document/keyspace.** It does not synchronize two collections. Across keyspaces, rely on **revision policies and catch-up**, never copying source CAS into target `@Version`.
+
+## 29. SQL++ Read Consistency and Single-Query Limits
+
+Source query:
 
 ```sql
 SELECT META(c).id AS documentKey,
@@ -1036,7 +1036,7 @@ WHERE c.tenantId = $tenantId
   AND c.status = "ACTIVE";
 ```
 
-Query target:
+Target query:
 
 ```sql
 SELECT META(p).id AS documentKey,
@@ -1049,25 +1049,25 @@ WHERE p.tenantId = $tenantId
   AND p.status = "ACTIVE";
 ```
 
-Nếu hai queries chạy ở hai thời điểm khác nhau, dữ liệu có thể khác vì write hợp lệ xảy ra giữa chúng.
+If those two queries execute at slightly different instants, results can diverge legitimately due to intervening writes.
 
-### 29.1. `REQUEST_PLUS` giải quyết điều gì?
+### 29.1. What Does `REQUEST_PLUS` Solve?
 
-Query scan consistency có thể điều khiển mức cập nhật index cần đạt trước khi query chạy; `REQUEST_PLUS` giúp query có mức nhất quán chỉ mục phù hợp với thời điểm request theo contract Couchbase. Nhưng:
+Scan consistency controls how caught-up indexes must be before executing a query; `REQUEST_PLUS` provides request-time index visibility per Couchbase contract. However, it:
 
-- Không biến hai queries tách rời thành một snapshot.
-- Không đồng bộ source/target collections.
-- Không tạo Couchbase transaction.
-- Không thay API KV/CAS khi cần conditional update.
-- Có chi phí chờ/index pressure cần đánh giá trên cluster thật.
+- Does not merge two separate queries into one atomic snapshot.
+- Does not synchronize source and target collections.
+- Does not create a Couchbase transaction.
+- Does not replace KV/CAS conditional updates.
+- Adds wait latency and index pressure that must be benchmarked on a real cluster.
 
-### 29.2. Query readiness của target
+### 29.2. Target Query Readiness
 
-Một target KV `get` thành công nhưng Repository derived query thất bại có thể do thiếu index, sai keyspace hoặc type discriminator. Cần kiểm thử **cả KV path và SQL++ path** trước canary read.
+When target KV `get` succeeds yet Repository derived queries fail, check missing indexes, wrong keyspaces, or type discriminators. Test **both KV and SQL++ paths** before canary reads.
 
-## 30. Dual-collection Spring Data config: đừng nhầm bean và keyspace
+## 30. Dual-Collection Spring Data Config: Never Confuse Beans and Keyspaces
 
-Entity source:
+Source entity:
 
 ```java
 @Document
@@ -1089,7 +1089,7 @@ public class LegacyCustomerDocument {
 }
 ```
 
-Entity target:
+Target entity:
 
 ```java
 @Document
@@ -1111,7 +1111,7 @@ public class ProfileDocument {
 }
 ```
 
-Repository được đặt tên theo **mục đích và type**, không dùng cùng một repository để “tự biết” nên đọc nguồn nào:
+Repositories are named by **role and entity type**, never relying on one repository to “guess” which store to read:
 
 ```java
 public interface LegacyCustomerRepository
@@ -1123,19 +1123,19 @@ public interface ProfileRepository
 }
 ```
 
-Các fragment trên giả định imports `org.springframework.data.couchbase.core.mapping.*`, `org.springframework.data.annotation.Id`/`Version` và getter/constructor cần thiết đã được thêm. **Tài liệu chỉ minh họa mapping**, không tự cung cấp đầy đủ dependency/bean configuration.
+These fragments assume imports for `org.springframework.data.couchbase.core.mapping.*`, `org.springframework.data.annotation.Id`/`Version`, and required getters/constructors. **This only illustrates mapping** and is not a complete dependency/bean wiring setup.
 
-### 30.1. Đổi bucket khác đổi scope
+### 30.1. Changing Buckets Differs From Changing Scopes
 
-`@Scope`/`@Collection` hướng dẫn mapping trong bucket mà template/repository infrastructure sử dụng. Nếu target ở bucket mới, phải có template/client/repository wiring đúng; chỉ đổi annotation chưa chắc chuyển bucket. Nếu target ở cluster khác, transaction manager của cluster A không tự quản lý writes của cluster B.
+`@Scope`/`@Collection` route within the bucket bound to the template/repository infrastructure. If the target lives in another bucket, wire the proper template, client, and repository beans explicitly; swapping annotations alone does not switch buckets. Across clusters, cluster A's transaction manager never manages writes on cluster B.
 
-### 30.2. Quản lý version của flag
+### 30.2. Versioning Routing Flags
 
-Feature flags nên mang **routeEpoch/configVersion** để nhận diện pod sử dụng config cũ. Không chỉ lưu `useV2=true` rồi hy vọng mọi instance đổi đồng thời.
+Feature flags should carry a **`routeEpoch`/`configVersion`** so stale pods still running old configs are detectable. Never just toggle `useV2=true` assuming every instance switches simultaneously.
 
-## 31. Read routing như một service riêng
+## 31. Read Routing as an Explicit Service
 
-Một interface có thể tách quyết định route khỏi CRUD:
+An interface separates routing decisions from CRUD:
 
 ```java
 public enum DataOwner {
@@ -1154,24 +1154,24 @@ public interface CustomerReadRouter {
 }
 ```
 
-**Đây là contract ứng dụng minh họa**, `CustomerView` là DTO domain chung. Implementation cần:
+**This is an illustrative application contract**, where `CustomerView` is a shared domain DTO. Implementations should:
 
-1. Xác thực tenant/customer authorization.
-2. Tải routeEpoch/owner từ config nhất quán theo policy.
-3. Chọn source hoặc target KV/Repository.
-4. Parse schema có validation.
-5. Kiểm tra minimum revision/freshness.
-6. Áp fallback **chỉ khi được phép**.
-7. Trả outcome/trace đủ để chẩn đoán.
-8. Không leak raw source/target entity ra API.
+1. Authenticate tenant and customer authorization.
+2. Read `routeEpoch`/owner from consistent config per policy.
+3. Dispatch to source or target KV/Repository.
+4. Parse schemas with strict validation.
+5. Enforce minimum revision/freshness.
+6. Apply fallback **only when permitted**.
+7. Emit diagnostic outcomes and trace context.
+8. Never leak raw source or target persistence entities out of the API.
 
-### 31.1. Vì sao cần canonical CustomerView?
+### 31.1. Why Use a Canonical `CustomerView`?
 
-Không nên trả `LegacyCustomerDocument` cho API v1 rồi trả `ProfileDocument` cho API v2 với những business fields không đồng bộ. Một canonical view giúp xác định rõ: `customerId`, `tenantId`, `displayName`, `emailRaw`, `status`, `aggregateRevision` và trường nào **không thuộc** profile.
+Avoid returning `LegacyCustomerDocument` for v1 APIs and `ProfileDocument` for v2 APIs with divergent field sets. A canonical view explicitly defines `customerId`, `tenantId`, `displayName`, `emailRaw`, `status`, `aggregateRevision`, and which fields **do not belong** to the profile.
 
-## 32. Shadow comparison: so cùng một projection
+## 32. Shadow Comparison: Compare Equivalent Projections
 
-Dữ liệu source:
+Source document:
 
 ```json
 {
@@ -1182,7 +1182,7 @@ Dữ liệu source:
 }
 ```
 
-Target:
+Target document:
 
 ```json
 {
@@ -1196,7 +1196,7 @@ Target:
 }
 ```
 
-Nếu mục tiêu target chỉ chứa profile, **không so raw JSON bằng bytes**; so canonical projection:
+If the target holds only profiles, **do not compare raw JSON bytes**; compare canonical projections:
 
 ```text
 CanonicalProfile {
@@ -1209,80 +1209,80 @@ CanonicalProfile {
 }
 ```
 
-Nhưng `loyaltyPoints` không được bỏ quên: phải có **đối soát riêng** chứng minh trường đó tiếp tục tồn tại ở nơi có ownership hợp lệ.
+Do not forget `loyaltyPoints`: run a **separate reconciliation** proving it continues living under valid ownership elsewhere.
 
-### 32.1. Khóa so sánh phải đúng tenant
+### 32.1. Comparison Keys Must Enforce Tenant Isolation
 
-Hai tài khoản cùng customerId ở hai tenants không được map thành một profile target duy nhất. Key mapper phải bao gồm tenant hoặc có uniqueness rule thay thế được chứng minh.
+Two accounts sharing `customerId` across two tenants must never map onto a single target profile. Key mappers must embed tenant or enforce a proven uniqueness constraint.
 
-### 32.2. Mismatch do revision khác có thể chấp nhận tạm thời
+### 32.2. Revision Mismatches May Be Temporarily Expected
 
-Source revision 19, target 18: nếu phase cho phép lag và watermark chưa bắt kịp, metric nên là `EXPECTED_DELTA_LAG`. Khi đã tới cutover barrier và target vẫn rev 18, đó là `UNEXPLAINED_DRIFT` và phải **NO-GO**.
+Source rev 19 vs. target rev 18: during a lag-permitting phase before watermark catch-up, emit `EXPECTED_DELTA_LAG`. At the cutover barrier, if the target remains at rev 18, classify as `UNEXPLAINED_DRIFT` and fail **NO-GO**.
 
-## 33. Route flag, write barrier và in-flight requests
+## 33. Route Flags, Write Barriers, and In-Flight Requests
 
-Cutover rủi ro nếu chỉ bật feature flag:
-
-```text
-T1 Pod A nhận write source theo config epoch 1.
-T2 Operator bật flag useTarget epoch 2.
-T3 Pod B nhận write target theo epoch 2.
-T4 Pod A hoàn tất source write sau khi cutover.
-T5 Delta offset cuối đã chốt ở T2, nên write T4 bị bỏ.
-```
-
-Một protocol an toàn cần:
-
-1. Chặn/định tuyến những **source writes mới** trước điểm barrier.
-2. Đợi **source writes in-flight** hoàn tất hoặc xác định outcome.
-3. Tiếp tục capture/replay những source commits đã xác nhận.
-4. Chốt **delta watermark/offset** có ý nghĩa.
-5. Verify target đã bắt kịp cùng source revision/deletion.
-6. Bật target write owner theo routeEpoch mới.
-7. Kiểm tra và ngăn các writer epoch cũ, kể cả batch/consumer.
-8. Giữ audit record để phục hồi nếu còn late write.
-
-### 33.1. Có cần dừng toàn hệ thống không?
-
-Không nhất thiết phải downtime dài. Có thể dùng **per-tenant/per-aggregate cutover**, drain ngắn, write queue hoặc giao thức fencing theo epoch. Nhưng càng nhiều writer và data stores, càng cần **state machine được test**, không chỉ một boolean flag.
-
-### 33.2. Không dùng local clock làm write barrier duy nhất
-
-Các process có clock skew. “Mọi write trước 10:00” không tự xác định được những request đã nhận từ trước nhưng commit sau thời điểm đó. Phải dựa vào **ack, route epoch, transaction outcome và stream position** được quản lý rõ.
-
-## 34. Canary rollout: chọn cohort và theo dõi
-
-Một lộ trình ví dụ:
+Cutovers fail if you merely flip a feature flag:
 
 ```text
-0% Target reads  -> tất cả từ source
-1% Shadow-read   -> target chỉ đo
-5% Canary reads  -> tenant/cohort đã verified
-25% Canary reads -> theo dõi cache/latency/lag
-100% Reads       -> sau khi dữ liệu đạt consistency contract
-Write cutover    -> theo protocol ownership được duyệt
+T1 Pod A accepts a source write under config epoch 1.
+T2 Operator toggles useTarget epoch 2.
+T3 Pod B accepts a target write under epoch 2.
+T4 Pod A finishes committing its source write post-cutover.
+T5 Final delta offset closed at T2, dropping T4's write.
 ```
 
-Đây là **minh họa**, không phải tỷ lệ mặc định cần áp cho mọi hệ thống.
+A safe protocol requires:
 
-Chỉ định canary theo **cohort ổn định** (tenant/customer hash), tránh một người dùng luân phiên source/target trong thời gian ngắn gây monotonic-read regression. Đo sample bias: một vài tenant nhỏ chưa chứng minh tenant lớn/hot keys an toàn.
+1. Rejecting or rerouting **new source writes** ahead of the barrier.
+2. Draining **in-flight source writes** until outcomes settle.
+3. Capturing and replaying all confirmed source commits.
+4. Freezing a meaningful **delta watermark/offset**.
+5. Verifying the target caught up to every source revision and deletion.
+6. Enabling target write ownership under the new `routeEpoch`.
+7. Detecting and blocking stale-epoch writers, including batch jobs and consumers.
+8. Retaining audit records to recover any unexpected late writes.
 
-### 34.1. SLO và stop criteria
+### 33.1. Does the Entire System Need to Stop?
 
-- Target p95/p99 read latency vượt baseline/SLO.
-- Source fallback tăng.
-- Target error do mapping/index/RBAC.
-- Revision gap cao hơn ngân sách độ trễ.
-- Mismatch business fields, wrong tenant hoặc deletion resurrection.
-- Legacy writer còn ghi sau barrier.
-- Data service/Query service quá tải do shadow reads.
-- Không có backup/rollback path đã diễn tập.
+Long downtime is not always necessary. You can use **per-tenant or per-aggregate cutovers**, brief drains, write queues, or epoch-based fencing protocols. Still, the more writers and stores involved, the more you need a **tested state machine**, not a single boolean flag.
 
-Bất kỳ **data corruption hay cross-tenant exposure** đều là blocker nghiêm trọng; không cho qua chỉ vì tỷ lệ lỗi nhỏ.
+### 33.2. Never Rely on Wall-Clock Time as the Sole Write Barrier
 
-## 35. Reactive access: Publisher không tạo nhất quán xuyên hai nơi
+Processes suffer clock skew. “All writes before 10:00” fails to account for requests received at 09:59:59 that commit at 10:00:02. Rely on **explicit ACKs, route epochs, transaction outcomes, and stream positions**.
 
-Trong WebFlux, có thể viết:
+## 34. Canary Rollouts: Cohort Selection and Monitoring
+
+Example progression:
+
+```text
+0% Target reads  -> all from source
+1% Shadow-read   -> target measured silently
+5% Canary reads  -> verified tenants/cohorts
+25% Canary reads -> monitor caches/latency/lag
+100% Reads       -> once data satisfies consistency contract
+Write cutover    -> per approved ownership protocol
+```
+
+These percentages are **illustrative**, not universal defaults.
+
+Assign canaries by **stable cohorts** (tenant or customer hash) so one user never bounces back and forth between source and target and suffers monotonic-read regressions. Watch for sample bias: small quiet tenants do not prove safety on giant tenants or hot keys.
+
+### 34.1. SLOs and Stop Criteria
+
+- Target p95/p99 read latency breaches baseline/SLO.
+- Rising source fallback rates.
+- Target mapping, index, or RBAC errors.
+- Revision lag exceeds latency budget.
+- Business-field mismatches, wrong-tenant reads, or resurrection of deleted docs.
+- Legacy writers still mutating past the barrier.
+- Data Service or Query Service overloaded by shadow reads.
+- No rehearsed backup/rollback path ready.
+
+Any **data corruption or cross-tenant exposure** is an immediate hard blocker—never waive it because the percentage looks small.
+
+## 35. Reactive Access: Publishers Do Not Create Cross-Store Consistency
+
+In WebFlux, you might write:
 
 ```java
 Mono<CustomerView> fromSource = readSource(customerId);
@@ -1293,9 +1293,9 @@ return Mono.zip(fromSource, fromTarget)
                 pair.getT1(), pair.getT2()));
 ```
 
-Đoạn này **chỉ là pseudocode logic read**: helper `compareAndSelect` phải xét source of truth, revision và phase. `Mono.zip` không chụp hai source ở cùng một thời điểm.
+This is **read-logic pseudocode only**: `compareAndSelect` must factor in source of truth, revisions, and phase. `Mono.zip` does not snapshot both stores at the exact same instant.
 
-### 35.1. `Mono.when` không atomic dual-write
+### 35.1. `Mono.when` Is Not Atomic Dual-Write
 
 ```java
 return Mono.when(
@@ -1304,49 +1304,49 @@ return Mono.when(
 );
 ```
 
-Hai Publisher có thể chạy đồng thời; một bên thành công, bên kia thất bại hoặc bị cancel. Không tự có Couchbase multi-document transaction chỉ vì đặt trong `Mono.when`.
+Both Publishers execute concurrently; one can succeed while the other fails or cancels. Wrapping two calls in `Mono.when` never creates a Couchbase multi-document transaction.
 
-### 35.2. `CouchbaseTransactionalOperator` có phạm vi cụ thể
+### 35.2. `CouchbaseTransactionalOperator` Has a Specific Scope
 
-Reactive Spring Data Couchbase có integration cho những operations/versions hỗ trợ. Transaction operator chỉ bảo vệ **những Publisher có transaction participation trong đúng context**, không tự điều phối HTTP, Kafka, PostgreSQL hoặc hai Couchbase clusters độc lập.
+Reactive Spring Data Couchbase integrates transactions for supporting operations and versions. The transaction operator protects **only Publishers participating within that transaction context**—it does not coordinate external HTTP calls, Kafka, PostgreSQL, or two separate Couchbase clusters.
 
-### 35.3. Đừng tự `subscribe()` ở nhánh phụ
+### 35.3. Never Call `subscribe()` in a Side Branch
 
 ```java
 return readSource(customerId)
         .doOnNext(source -> {
-            writeTarget(source).subscribe(); // Không an toàn.
+            writeTarget(source).subscribe(); // Unsafe.
         });
 ```
 
-Tự subscribe tách branch khỏi request lifecycle, error handling và context; có thể làm shadow write âm thầm thất bại. Nếu cần phát intent bền, dùng outbox/queue có hợp đồng; nếu cần reactive read/compare, nối Publisher với `flatMap`/`zip` theo chiến lược.
+Fire-and-forget `subscribe()` detaches work from the request lifecycle, error handling, and reactive context, allowing shadow writes to fail silently. For durable intent, use a contracted outbox/queue; for reactive read/compare flows, chain Publishers properly via `flatMap`/`zip`.
 
-### 35.4. Cancellation không có nghĩa mutation đã rollback
+### 35.4. Cancellation Does Not Mean Rollback
 
-`timeout(Duration.ofSeconds(3))` có thể cancel Publisher trước khi caller thấy ACK, trong khi mutation phía server đã áp. Retry toàn workflow bằng `retryWhen` cần **idempotency key, readback và classification** để tránh áp command lần hai.
+`timeout(Duration.ofSeconds(3))` can cancel a Publisher before the caller sees an ACK while Couchbase already committed the mutation. Retrying the workflow with `retryWhen` demands **idempotency keys, readback, and outcome classification** so commands never execute twice.
 
-## 36. Dùng TTL và cache để đo dữ liệu cũ có thể gây ngộ nhận
+## 36. Using TTLs and Caches Can Mask Stale Data Issues
 
-Nếu target read trả bản cũ nhưng source KV đã mới, hãy kiểm tra:
+If target reads return stale data while source KV holds fresh data, inspect:
 
-- Target revision/offset.
-- Cache key có chứa routeEpoch/keyspace hay không.
-- Cache invalidation sau owner switch.
-- Default/max TTL của target.
-- Document TTL có được copy đúng không.
-- Event delete/expiry có được consume không.
-- SQL++ index scan consistency và query plan.
-- Các app pods có dùng config flag khác nhau không.
+- Target revision/offset lag.
+- Whether cache keys include `routeEpoch`/keyspace.
+- Cache invalidation upon ownership handoff.
+- Target bucket/collection default and max TTLs.
+- Whether document TTLs copied cleanly.
+- Whether delete/expiry events are consumed.
+- SQL++ index scan consistency and query plans.
+- Whether app pods run mismatched config flags.
 
-### 36.1. Cache key phải nhận diện nguồn
+### 36.1. Cache Keys Must Identify the Source
 
-Một cache entry chỉ mang `customerId=C001` mà không có tenant/routeEpoch có thể đưa kết quả của source vào target phase hoặc lẫn tenant. Cân nhắc cache key gồm tenant + entity + route epoch (hoặc invalidation policy tương đương).
+A cache key containing only `customerId=C001` without tenant or `routeEpoch` can serve source-phase entries into target-phase reads or leak across tenants. Include tenant + entity + route epoch (or enforce equivalent invalidation policies).
 
-### 36.2. Không dùng TTL làm cơ chế giải quyết data conflict
+### 36.2. Never Use Cache/Document TTL as a Conflict-Resolution Mechanism
 
-Đợi cache/target document tự hết hạn có thể che lỗi routing trong một thời gian; không phải chiến lược hội tụ khi user cần đọc dữ liệu chính xác.
+Waiting for stale caches or target documents to expire merely hides routing bugs temporarily; it is never a convergence strategy when users expect accurate reads.
 
-## 37. Kiểm thử 1: reader v2 hiểu document legacy
+## 37. Test 1: v2 Reader Handles Legacy Documents
 
 Fixture:
 
@@ -1362,14 +1362,14 @@ Fixture:
 
 Assertions:
 
-- Reader v2 trả `CustomerView.displayName="Lê Thu Trang"`.
-- Không NPE khi `profile` MISSING.
-- Không tự gán email sai khi `email=null`.
-- Trường `tenantId` trùng authorized tenant.
-- Future schemaVersion không bị downgrade.
-- Unknown fields được giữ nếu có operation ghi tiếp.
+- v2 reader returns `CustomerView.displayName="Lê Thu Trang"`.
+- No NPE when `profile` is MISSING.
+- No fabricated email when `email=null`.
+- `tenantId` matches the authorized tenant.
+- Future `schemaVersion` values are never downgraded.
+- Unknown fields survive if subsequent writes occur.
 
-### 37.1. Unit test fragment
+### 37.1. Unit Test Fragment
 
 ```java
 @Test
@@ -1386,24 +1386,24 @@ void v2ReaderUsesLegacyNameWhenProfileMissing() {
 }
 ```
 
-Fragment giả định `compatibilityAdapter`/`CustomerView` đã được định nghĩa. Nó chứng minh mapping logic, **không chứng minh CAS, query/index hoặc read routing thực tế**.
+This fragment assumes `compatibilityAdapter` and `CustomerView` exist. It verifies mapping logic—**it does not verify CAS, query indexes, or live read routing**.
 
-## 38. Kiểm thử 2: old writer không được xóa field mới
+## 38. Test 2: Old Writers Must Never Strip New Fields
 
-Một integration test có tính quyết định:
+A decisive integration test:
 
-1. Tạo document v2 chứa `name`, `email`, `profile`, `contact`.
-2. Chạy chính **application v1 build** hoặc serializer v1 thực sự đọc document.
-3. Thay `name`/`email` bằng một request v1.
-4. Đọc lại raw JSON qua SDK, kiểm tra `profile`/`contact` còn và vẫn thống nhất.
-5. Nếu v1 xóa field mới, **compatibility contract fail**.
-6. Không tiếp tục mở rộng rollout khi v1 writer còn tồn tại, trừ khi policy đã chặn hành động đó.
+1. Seed a v2 document holding `name`, `email`, `profile`, and `contact`.
+2. Run the **actual v1 application build** or v1 serializer reading that document.
+3. Update `name`/`email` through a v1 request.
+4. Fetch raw JSON via the SDK and verify `profile`/`contact` remain intact and consistent.
+5. If v1 strips new fields, **the compatibility contract fails**.
+6. Do not widen rollout while such v1 writers remain live unless a policy/barrier blocks them.
 
-### 38.1. Một CAS success không phải test pass
+### 38.1. A Successful CAS Write Is Not a Passing Test
 
-Nếu `@Version` cho phép v1 save thành công nhưng raw JSON mất nested fields, bài test phải fail. Chỉ assert status `200` hoặc CAS update success sẽ bỏ qua lỗi quan trọng nhất.
+If `@Version` lets the v1 save succeed while raw JSON drops nested fields, the test must fail. Asserting only HTTP `200` or CAS success misses the worst bug.
 
-## 39. Kiểm thử 3: hai writers sửa cùng document bằng CAS
+## 39. Test 3: Two Writers Modifying the Same Document With CAS
 
 Fixture:
 
@@ -1415,350 +1415,350 @@ CAS = A
 
 Two-thread scenario:
 
-- Writer A cập nhật name.
-- Writer B cập nhật email.
-- Cả hai đọc CAS=A.
-- Một write thành công, write còn lại phải conflict hoặc được xử lý theo transaction/conditional policy.
-- Writer thua đọc lại CAS mới, recompute **chỉ thay đổi field của command** và giữ update của writer thắng.
-- Sau khi hai commands được chấp nhận, cả name mới và email mới còn tồn tại.
+- Writer A updates `name`.
+- Writer B updates `email`.
+- Both read `CAS=A`.
+- One succeeds; the other hits a conflict or follows transactional/conditional policy.
+- The losing writer re-reads the fresh CAS, recomputes **only its own command's field change**, and preserves the winner's update.
+- Once both commands complete, both the new `name` and new `email` exist in the document.
 
-Nếu retry B bằng **snapshot cũ** và full replace, nó có thể xóa name mới của A. Đây là lỗi lost update cần được integration test phát hiện.
+If B retries using the **old snapshot** and performs a full replace, it erases A's new `name`. Integration tests must catch that lost-update bug.
 
-## 40. Kiểm thử 4: dual-write thất bại một bên
+## 40. Test 4: Partial Failure in Dual-Write
 
-Dựng các lỗi:
+Simulate faults:
 
-| Source write | Target write | Kỳ vọng orchestration |
+| Source write | Target write | Expected orchestration |
 | --- | --- | --- |
-| Thành công | Thành công | Cần xác nhận revision/parity |
-| Thành công | Fail xác định | Delta retry hoặc repair; không báo cả hai atomic |
-| Thành công | Timeout/unknown | Re-read target; không upsert mù quáng |
-| Fail xác định | Thành công | Phân loại orphan target, reconcile |
-| Fail xác định | Fail | Retry/return error theo policy |
-| Thành công | Thành công, HTTP response mất | Client retry **cùng commandId** |
-| Hai requests khác revision đến đảo | Rev mới đã apply | Event cũ không downgrade |
+| Succeeds | Succeeds | Verify revision and parity |
+| Succeeds | Fails deterministically | Delta retry or repair; never claim atomic commit |
+| Succeeds | Timeout/ambiguous | Re-read target; never blindly upsert |
+| Fails deterministically | Succeeds | Flag orphan target and reconcile |
+| Fails deterministically | Fails | Retry or return error per policy |
+| Succeeds | Succeeds, HTTP response lost | Client retries with the **same commandId** |
+| Two out-of-order revisions | Newer rev applied | Older event does not downgrade |
 
-Test phải kiểm tra **dữ liệu sau lỗi**, không chỉ exception. Nếu thiết kế dùng một Couchbase transaction thật cho hai collections, phải có test forced abort để chứng minh hai mutation cùng rollback.
+Tests must assert **post-failure database state**, not just exceptions. If the design uses a Couchbase transaction spanning two collections, include a forced-abort test proving both mutations roll back together.
 
-## 41. Kiểm thử 5: shadow read và read-your-writes
+## 41. Test 5: Shadow Reads and Read-Your-Writes
 
-Tạo source revision 18, target revision 17:
+Seed source rev 18 and target rev 17:
 
-1. GET tại source trả revision 18.
-2. Shadow GET target thấy 17 và ghi **expected lag**, không trả 17 cho user.
-3. Người dùng vừa đổi email, API trả 200 với minimum revision 18.
-4. Một request GET chuyển đến canary target.
-5. Target chưa đạt revision 18 thì route theo consistency policy: chờ bounded, hoặc đọc source khi source là owner, hoặc trả pending.
-6. Khi target revision 18, GET được phục vụ bởi target.
-7. Không cho session sau đó thấy revision 17.
+1. Source GET returns rev 18.
+2. Shadow target GET sees 17 and logs **expected lag**, never returning 17 to the user.
+3. User updates email; API returns 200 with minimum revision 18.
+4. A subsequent GET hits the canary target.
+5. While target is below rev 18, the router follows the consistency policy: bounded wait, source read while source is owner, or pending state.
+6. Once target reaches rev 18, GET is served by target.
+7. Never let the session later regress to rev 17.
 
-Test phải xác định rõ **availability vs consistency trade-off**; không coi fallback source là luôn hợp lệ sau write cutover.
+Tests must explicitly verify **availability vs. consistency trade-offs**—never treat source fallback as unconditionally valid post-cutover.
 
-## 42. Kiểm thử 6: source delete và stale update đến sau
+## 42. Test 6: Source Deletes and Late Stale Updates
 
-Timeline test:
+Test timeline:
 
 ```text
 E18: update C001 email to new@example.test
 E19: delete C001
-E18: redelivery late
+E18: late redelivery
 ```
 
 Assertions:
 
-- Tombstone/revision 19 được duy trì theo policy.
-- Update revision 18 không được tạo lại target.
-- Read router không fallback về source stale sau delete có hiệu lực.
-- Duplicate delete không tạo side effect khác.
-- Nếu tombstone retention hết sớm hơn stream replay window, test phát hiện nguy cơ resurrect.
-- Nếu delete thuộc privacy/compliance request, không giữ PII không cần thiết trong tombstone/log.
+- Tombstone/revision 19 is retained per policy.
+- Replayed update rev 18 never recreates the target document.
+- Read router never falls back to a stale source after an effective delete.
+- Duplicate deletes produce no extra side effects.
+- If tombstone retention expires sooner than stream replay windows, the test flags the resurrection risk.
+- For privacy/compliance deletes, omit unnecessary PII from tombstones and logs.
 
-## 43. Kiểm thử 7: cutover với request đang xử lý dở
+## 43. Test 7: Cutover With In-Flight Requests
 
-Kịch bản:
+Scenario:
 
-1. Writer A bắt đầu update source ở routeEpoch=1, bị giữ ở điểm test barrier.
-2. Operator bắt đầu cutover epoch=2.
-3. Hệ thống phải không công bố target owner hoàn tất cho đến khi source write A đã **commit/abort/unknown được giải quyết theo runbook**.
-4. Delta của A phải được apply hoặc event của A đã được ghi bền và bắt kịp watermark.
-5. Writer B ở epoch=2 ghi target.
-6. A không được tiếp tục một write source không được theo dõi sau khi cutover đã chốt.
-7. GET client thấy outcome của cả A và B theo revision/ordering.
-8. Test rollback read/write chỉ khi reverse-sync hoặc forward-fix plan đáp ứng freshness.
+1. Writer A starts updating source under `routeEpoch=1` and pauses at a test barrier.
+2. Operator initiates cutover to `epoch=2`.
+3. The system must not declare target ownership complete until A's write is **committed, aborted, or resolved per runbook**.
+4. A's delta applies or its durable event catches up to the watermark.
+5. Writer B under `epoch=2` writes to the target.
+6. A cannot sneak an untracked source write in after cutover closes.
+7. Client GETs observe both A's and B's effects in proper revision order.
+8. Test read/write rollback only when reverse-sync or forward-fix plans satisfy freshness guarantees.
 
-**Không giả định pod A ngừng ngay khi config thay đổi.** Route epoch và write barrier phải có cách xử lý stale worker/in-flight operations.
+**Never assume pod A halts instantaneously when config changes.** Route epochs and write barriers must handle stale workers and in-flight operations.
 
-## 44. Kiểm thử 8: SQL++ index, Repository và TTL
+## 44. Test 8: SQL++ Indexes, Repositories, and TTL
 
 Fixture:
 
-- Customer v1 có `_class`/type metadata theo config.
-- Profile v2 nằm trong target collection.
-- Target index `tenantId,status` đã tạo và online.
-- Một document có TTL ngắn, một document không TTL.
-- Một customer không có type discriminator.
-- Một customer bị delete trong lúc index cập nhật.
+- Customer v1 with `_class`/type metadata per config.
+- Profile v2 in the target collection.
+- Target index `(tenantId, status)` created and online.
+- One document with a short TTL and one without TTL.
+- One customer missing a type discriminator.
+- One customer deleted while the index updates.
 
 Assertions:
 
-1. SDK KV `get` đọc target đúng.
-2. `ProfileRepository.findById` ánh xạ entity đúng.
-3. Derived query/`@Query` qua SQL++ trả kết quả đúng theo index/type filter.
-4. Request-plus consistency được dùng khi test cần dữ liệu chỉ mục mới nhất; không tạo giả định snapshot giữa source và target.
-5. TTL được giữ hoặc đổi đúng policy; document hết hạn không được hồi sinh khi read-repair.
-6. Sai RBAC phải báo permission error, không bị diễn giải là source not found.
-7. Spring Data `@Version` trỏ CAS target, không reuse CAS source.
+1. SDK KV `get` reads target accurately.
+2. `ProfileRepository.findById` materializes the entity properly.
+3. Derived queries / `@Query` over SQL++ return expected rows per index and type filters.
+4. `REQUEST_PLUS` consistency is used when tests require immediate index visibility—without assuming a cross-store snapshot between source and target.
+5. TTLs are preserved or transformed per policy; expired documents are never resurrected by read-repair.
+6. Missing RBAC throws permission errors rather than masquerading as not-found.
+7. Spring Data `@Version` reflects target CAS rather than reusing source CAS.
 
-## 45. Kiểm thử 9: reactive cancellation và idempotency
+## 45. Test 9: Reactive Cancellation and Idempotency
 
-Thiết kế một test WebFlux:
+Design a WebFlux test:
 
-1. Client gửi change profile với `commandId` ổn định.
-2. Reactive pipeline đã bắt đầu mutation Couchbase.
-3. Client cancel/timeout trước khi nhận response.
-4. Kiểm tra document thực tế và command/outbox marker.
-5. Gửi lại **cùng commandId**.
-6. Kết quả cuối chỉ có **một business mutation** phù hợp, không nhân đôi một counter.
-7. Không có mutation bị tách bằng `subscribe()`.
-8. Target delta consumer có thể nhận lại event mà không apply hai lần.
+1. Client sends a profile update with a stable `commandId`.
+2. The reactive pipeline starts the Couchbase mutation.
+3. Client cancels/times out before receiving a response.
+4. Inspect the actual document and command/outbox markers.
+5. Resend the **exact same `commandId`**.
+6. Final state reflects **exactly one business mutation**, without double-incrementing counters.
+7. Zero mutations detached via `subscribe()`.
+8. Target delta consumer can receive the event again without applying it twice.
 
-Không dùng một `StepVerifier.expectError` đơn thuần để kết luận transaction rollback; phải đọc lại DB/markers khi outcome đã được xác định hoặc báo unknown.
+Never rely solely on `StepVerifier.expectError` to claim a transaction rolled back; inspect the database/markers directly once outcomes settle or are reported unknown.
 
-## 46. Kiểm thử 10: rollback sau khi target đã ghi độc quyền
+## 46. Test 10: Rollback After Target-Exclusive Writes
 
-Giả sử:
+Suppose:
 
 ```text
 T0 Source owner, profile email=A.
-T1 Cutover Target owner.
-T2 User cập nhật Target email=B.
-T3 Lỗi target index khiến muốn rollback route về source.
-T4 Source vẫn email=A.
+T1 Cutover to Target owner.
+T2 User updates Target email=B.
+T3 Target index bug prompts team to consider rolling routes back to source.
+T4 Source still holds email=A.
 ```
 
-Nếu chỉ bật flag `useSource=true`, user sẽ thấy **A**, mất update đã xác nhận là B.
+Simply flipping `useSource=true` shows users **A**, losing their confirmed update B.
 
-Chỉ được rollback write owner về source khi:
+Roll back write ownership to the source only when:
 
-- Reverse synchronization đưa source tối thiểu đến revision B.
-- Source delete/TTL và các command khác cũng đã được đối soát.
-- Các target writes in-flight được drain hoặc theo dõi.
-- Không có hai writer owners cùng hoạt động mâu thuẫn.
-- Canaries/read-your-writes và invariants đã pass.
+- Reverse synchronization brings the source at least up to revision B.
+- Source deletes, TTLs, and other commands are reconciled.
+- In-flight target writes are drained or tracked.
+- No two conflicting write owners remain active simultaneously.
+- Canaries, read-your-writes, and invariants pass.
 
-Nếu không thể, **forward fix ở target** có thể an toàn hơn rollback binary/route.
+Otherwise, **forward fixing on the target** is safer than rolling back binaries or routes.
 
-## 47. Quan sát và cảnh báo trong giai đoạn hai thế hệ cùng tồn tại
+## 47. Observability and Alerting While Two Generations Coexist
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `migration_source_reads_total` | Reads tại owner source |
-| `migration_target_reads_total` | Reads tại target |
-| `migration_shadow_reads_total` | So sánh ngầm |
-| `migration_fallback_total` | Requests fallback, chia theo reason |
-| `migration_read_regressions_total` | Revision thấp hơn minimumSeen |
-| `migration_shadow_parity_mismatch_total` | Canonical values không khớp |
-| `migration_expected_revision_lag` | Chênh lệch đang được catch-up |
-| `migration_unexplained_drift_total` | Chênh lệch sau watermark |
-| `migration_dual_field_mismatch_total` | name và profile.displayName lệch |
-| `migration_legacy_schema_writes_total` | Writer v1 còn sinh schema cũ |
-| `migration_delta_lag_seconds` | Độ trễ đồng bộ source→target |
-| `migration_outbox_pending_oldest_age` | Intent chưa apply lâu nhất |
-| `migration_duplicate_events_total` | Dedupe event |
-| `migration_stale_event_rejected_total` | Event revision cũ bị từ chối |
-| `migration_tombstone_resurrection_total` | Lỗi hồi sinh document đã xóa |
-| `migration_cas_conflicts_total` | Contention do readers/writers/backfill |
-| `migration_write_owner_epoch` | Epoch owner hiện hành |
-| `migration_stale_writer_attempts_total` | Write theo epoch cũ sau barrier |
-| `migration_target_query_errors_total` | Index/type/RBAC errors |
-| `migration_ttl_mismatches_total` | Expiry khác policy |
-| `migration_commit_unknown_total` | Mutation outcome chưa xác định |
-| `migration_rollback_readiness` | Kết quả diễn tập rollback |
-| `migration_backup_age` | Độ cũ backup/restore drill |
+| `migration_source_reads_total` | Reads served by source |
+| `migration_target_reads_total` | Reads served by target |
+| `migration_shadow_reads_total` | Silent shadow comparisons |
+| `migration_fallback_total` | Fallback requests broken down by reason |
+| `migration_read_regressions_total` | Reads returning revision lower than `minimumSeen` |
+| `migration_shadow_parity_mismatch_total` | Canonical value mismatches |
+| `migration_expected_revision_lag` | Expected catch-up differences |
+| `migration_unexplained_drift_total` | Discrepancies past watermark |
+| `migration_dual_field_mismatch_total` | `name` vs. `profile.displayName` drift |
+| `migration_legacy_schema_writes_total` | v1 writers still producing old schemas |
+| `migration_delta_lag_seconds` | Source → target sync lag |
+| `migration_outbox_pending_oldest_age` | Oldest unapplied outbox intent |
+| `migration_duplicate_events_total` | Deduplicated events |
+| `migration_stale_event_rejected_total` | Out-of-order stale events rejected |
+| `migration_tombstone_resurrection_total` | Deleted-document resurrection faults |
+| `migration_cas_conflicts_total` | Contention across readers, writers, and backfills |
+| `migration_write_owner_epoch` | Active owner epoch |
+| `migration_stale_writer_attempts_total` | Stale-epoch write attempts past barrier |
+| `migration_target_query_errors_total` | Index, type, and RBAC errors |
+| `migration_ttl_mismatches_total` | Expiry deviations from policy |
+| `migration_commit_unknown_total` | Ambiguous mutation outcomes |
+| `migration_rollback_readiness` | Rollback drill status |
+| `migration_backup_age` | Age of latest backup/restore drill |
 
-### 47.1. Không log nguyên profile/PII
+### 47.1. Never Log Raw Profiles or PII
 
-Logs và traces cần `correlationId`, `commandId`, `eventId`, `routeEpoch` và keyspace, nhưng phải xử lý tenant/customer IDs theo chính sách và không ghi access token, email đầy đủ, secret hay bản JSON nhạy cảm ra telemetry công khai.
+Logs and traces need `correlationId`, `commandId`, `eventId`, `routeEpoch`, and keyspace, while handling tenant/customer IDs per policy and never emitting access tokens, full emails, secrets, or sensitive raw JSON to shared telemetry.
 
-## 48. Bảng xử lý lỗi thường gặp
+## 48. Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible cause | Action |
 | --- | --- | --- |
-| App v2 NPE khi đọc v1 | Thiếu compatibility adapter | Parse schemaVersion/shape, validate |
-| App v1 save mất profile | Full-document serialization cũ | Nâng cấp/chặn writer, test binary rollback |
-| Source/target email lệch | Delta lag hoặc missing event | Kiểm tra eventId/offset/revision |
-| Target quay về email cũ | Stale event upsert không guard | Revision guard, CAS, replay |
-| Document đã xóa xuất hiện lại | Fallback/read-repair hoặc late update | Tombstone, route policy, ordering |
-| CAS mismatch liên tục | Hot key và retry không bounded | Backoff/recompute/quarantine |
-| API ghi thành công nhưng GET cũ | Target stale, cache/flag cũ | Read-your-writes/minRevision/sticky routing |
-| Shadow diff nhiều | So hai thời điểm khác nhau | Revision-aware comparison |
-| Count source=target nhưng key sai | Key collision/missing-extra offset | Key mapping manifest, canonical diff |
-| Target KV có nhưng query không thấy | Index lag, thiếu index/type filter | EXPLAIN, REQUEST_PLUS hợp lý, metadata |
-| Request fallback vô hạn | Target permission error bị coi 404 | Phân loại errors, alert |
-| Target TTL bị reset | Copy/upsert thiếu expiry policy | Expiration metadata test/repair |
-| Outbox backlog không giảm | Relay/consumer down hoặc poison event | Retry/DLQ/alert, không xóa intent |
-| Cutover xong source vẫn đổi | In-flight pod/legacy worker | Fencing/barrier/route epoch |
-| Rollback làm mất profile update | Source stale sau target writes | Reverse-sync hoặc forward fix |
-| `@Transactional` vẫn commit một bên | Operations không cùng manager/context | Xác minh API, forced-abort test |
-| Reactive timeout gây duplicate command | Resubscribe không idempotent | Stable command ID, marker/readback |
+| App v2 NPE reading v1 | Missing compatibility adapter | Parse `schemaVersion`/shape and validate |
+| App v1 save drops `profile` | Old full-document serialization | Upgrade/block writer; test rollback binary |
+| Source/target email mismatch | Delta lag or missing event | Inspect `eventId`, offset, and revision |
+| Target reverts to old email | Unguarded upsert of stale event | Add revision guard, CAS, replay |
+| Deleted doc reappears | Fallback, read-repair, or late update | Tombstones, route policies, ordering |
+| Continuous CAS mismatches | Hot key with unbounded retries | Backoff, recompute, or quarantine |
+| Write succeeds yet GET returns old value | Stale target, cache, or stale flag | Read-your-writes, `minRevision`, sticky routing |
+| High shadow diff volume | Comparing two different instants | Revision-aware comparisons |
+| Source=target counts yet wrong keys | Key collisions or offset missing/extra docs | Key mapping manifest, canonical diff |
+| Target KV exists yet query misses | Index lag, missing index, or type filter | `EXPLAIN`, targeted `REQUEST_PLUS`, metadata |
+| Infinite fallback requests | Target permission error treated as 404 | Classify errors and alert |
+| Target TTL reset | Copy/upsert omitted expiry policy | Test and fix expiration metadata |
+| Outbox backlog stalls | Relay/consumer down or poison event | Retry/DLQ/alert without deleting intent |
+| Source mutates after cutover | In-flight pod or legacy worker | Fencing, barrier, `routeEpoch` |
+| Rollback loses profile edits | Source stale after target writes | Reverse-sync or forward fix |
+| `@Transactional` commits one side | Operations lack shared manager/context | Verify APIs and forced-abort tests |
+| Reactive timeout duplicates command | Non-idempotent resubscription | Stable `commandId`, markers, readback |
 
-## 49. Checklist trước production cutover
+## 49. Pre-Cutover Production Checklist
 
-### 49.1. Dữ liệu và compatibility
+### 49.1. Data and Compatibility
 
-- [ ] Xác định rõ source/target keyspace, key mapping và owner của từng business field.
-- [ ] Reader v2 hiểu v1/v2 và phân biệt missing, null, invalid, deleted.
-- [ ] Writer v1 không xóa field v2 hoặc đã bị chặn an toàn.
-- [ ] Dual-field name/profile và email/contact invariant đã test.
-- [ ] CAS/`@Version` không bị nhầm với schemaVersion/revision.
-- [ ] Không có target key collision hoặc cross-tenant mapping.
-- [ ] TTL/expiration và delete/tombstone được xử lý đúng.
+- [ ] Source/target keyspaces, key mappings, and per-field ownership clearly defined.
+- [ ] v2 readers handle v1/v2 and distinguish missing, null, invalid, and deleted.
+- [ ] v1 writers do not strip v2 fields or are safely blocked.
+- [ ] Dual-field `name`/`profile` and `email`/`contact` invariants tested.
+- [ ] CAS/`@Version` never confused with `schemaVersion`/revisions.
+- [ ] Zero target key collisions or cross-tenant mappings.
+- [ ] TTL/expiration and deletes/tombstones handled accurately.
 
-### 49.2. Read path
+### 49.2. Read Path
 
-- [ ] Read routing theo owner/routeEpoch rõ.
-- [ ] Fallback chỉ được phép trong phase/freshness contract phù hợp.
-- [ ] Shadow reads có canonical projection và revision-aware comparison.
-- [ ] Read-your-writes/monotonic read đạt yêu cầu.
-- [ ] Cache invalidation/keying theo tenant/route epoch.
-- [ ] Repository/Template, type metadata và index SQL++ trên target đã sẵn.
+- [ ] Read routing driven cleanly by owner and `routeEpoch`.
+- [ ] Fallbacks permitted only within valid phases and freshness contracts.
+- [ ] Shadow reads use canonical projections and revision-aware comparisons.
+- [ ] Read-your-writes and monotonic reads meet SLAs.
+- [ ] Cache invalidation and keys incorporate tenant and `routeEpoch`.
+- [ ] Target Repositories/Templates, type metadata, and SQL++ indexes ready.
 
-### 49.3. Write path
+### 49.3. Write Path
 
-- [ ] Một owner cho mỗi aggregate hoặc conflict policy đã được chứng minh.
-- [ ] Command/event ID ổn định khi retry.
-- [ ] Target revision guard chống stale/out-of-order.
-- [ ] Outbox/CDC xử lý create/update/delete/expiry theo contract.
-- [ ] Dual-write có failure matrix và recovery.
-- [ ] Transaction operations đúng SDK ctx/manager/proxy/version.
-- [ ] Không có external side effects không idempotent trong retry callback.
-- [ ] Có handling cho timeout/commit ambiguous.
+- [ ] Single owner per aggregate or proven conflict-resolution policy.
+- [ ] Command and event IDs remain stable across retries.
+- [ ] Target revision guards reject stale or out-of-order events.
+- [ ] Outbox/CDC covers creates, updates, deletes, and expiries per contract.
+- [ ] Dual-writes have a documented failure matrix and recovery paths.
+- [ ] Transactional operations use verified SDK `ctx`/managers/proxies/versions.
+- [ ] No non-idempotent external side effects inside retryable callbacks.
+- [ ] Handling defined for timeouts and commit-ambiguous outcomes.
 
-### 49.4. Cutover/rollback/vận hành
+### 49.4. Cutover, Rollback, and Operations
 
-- [ ] Initial copy, catch-up và final verification đã đạt yêu cầu.
-- [ ] In-flight source writers và late commits được barrier/drain.
-- [ ] Delta watermark/revision đã bắt kịp.
-- [ ] Source writer bị khóa/chặn sau route epoch mới.
-- [ ] Canary monitoring và stop criteria đã sẵn.
-- [ ] Backup/restore rehearsal có bằng chứng; RPO/RTO được chấp nhận.
-- [ ] Reverse-sync hoặc forward-fix plan đã được diễn tập cho target-exclusive writes.
-- [ ] Không xóa source/legacy fields trước rollback window.
-- [ ] Có owner xử lý mismatch, quarantine, escalation và incident rollback.
+- [ ] Initial copy, catch-up, and final verification passed.
+- [ ] In-flight source writers and late commits gated by barrier/drain.
+- [ ] Delta watermarks and revisions caught up.
+- [ ] Source writers fenced/blocked under the new `routeEpoch`.
+- [ ] Canary monitoring and stop criteria active.
+- [ ] Backup/restore rehearsal documented; RPO/RTO accepted.
+- [ ] Reverse-sync or forward-fix procedures rehearsed for target-exclusive writes.
+- [ ] Source and legacy fields kept intact throughout the rollback window.
+- [ ] Owners assigned for mismatches, quarantine, escalation, and incident rollback.
 
-## 50. Bài thực hành
+## 50. Hands-On Labs
 
-Dùng Couchbase test với `appdata.crm.customers` và `appdata.identity.profiles`, dữ liệu giả lập, tách khỏi production.
+Use a test Couchbase setup with `appdata.crm.customers` and `appdata.identity.profiles`, synthetic data only, isolated from production.
 
-**Bài 1 — Inventory.** Tạo document v1/v2, MISSING/null/wrong-type, viết query đếm schema, chỉ ra dữ liệu bị `WHERE docType` bỏ sót.
+**Lab 1 — Inventory.** Create v1/v2, MISSING/null/wrong-type documents, write schema-counting queries, and show how `WHERE docType` skips untyped records.
 
-**Bài 2 — Compatibility adapter.** Viết reader trả canonical `CustomerView` từ v1 hoặc v2, phân biệt invalid và deleted.
+**Lab 2 — Compatibility adapter.** Build a reader returning canonical `CustomerView` from v1 or v2, distinguishing invalid from deleted.
 
-**Bài 3 — Dual-field.** Mở rộng source JSON chứa `name` cùng `profile.displayName`; assert một lần update làm cả hai bằng nhau.
+**Lab 3 — Dual-field.** Expand source JSON with both `name` and `profile.displayName`; assert a single update keeps both identical.
 
-**Bài 4 — Old writer.** Chạy serializer/entity v1 thật trên v2; phát hiện mất nested field.
+**Lab 4 — Old writer.** Run the real v1 entity/serializer against a v2 doc; observe nested-field loss.
 
-**Bài 5 — CAS concurrent writes.** Hai clients cùng sửa name/email; retry đọc lại và giữ cả hai thay đổi.
+**Lab 5 — CAS concurrent writes.** Have two clients edit `name` and `email` concurrently; retry with re-reads so both edits survive.
 
-**Bài 6 — TTL.** Thử replace có `preserveExpiry`, đo TTL trước/sau và đối chiếu bucket maxTTL.
+**Lab 6 — TTL.** Test `replace` with `preserveExpiry`, measure pre/post TTLs, and check bucket `maxTTL`.
 
-**Bài 7 — Dual-read.** Source primary, target shadow; target thiếu chỉ log, không ảnh hưởng response.
+**Lab 7 — Dual-read.** Source primary, target shadow; missing target logs metrics without breaking responses.
 
-**Bài 8 — Read fallback.** Cho phép fallback khi source owner, từ chối fallback khi target có tombstone mới hơn.
+**Lab 8 — Read fallback.** Permit fallback while source owns writes; reject fallback once the target holds a newer tombstone.
 
-**Bài 9 — Read-repair.** Target thiếu, source owner; insert-only và từ chối overwrite target do writer khác vừa tạo.
+**Lab 9 — Read-repair.** Target missing while source owns writes; insert-only and refuse to overwrite a target created concurrently by another writer.
 
-**Bài 10 — Shadow parity.** So canonical profile source rev17 và target rev17; báo mismatch khi field khác.
+**Lab 10 — Shadow parity.** Compare canonical profiles for source rev 17 and target rev 17; flag field mismatches.
 
-**Bài 11 — Revision lag.** Target rev17, source rev18; phân loại expected lag, không báo corruption ngay.
+**Lab 11 — Revision lag.** Target rev 17, source rev 18; classify as expected lag instead of immediate corruption.
 
-**Bài 12 — Read-your-writes.** User đổi email được rev18, GET canary không được trả rev17.
+**Lab 12 — Read-your-writes.** User changes email to rev 18; canary GET must not return rev 17.
 
-**Bài 13 — Cache.** Tạo hai route epochs và chứng minh cache entry từ source không lẫn sang target.
+**Lab 13 — Caching.** Run two route epochs and prove cached entries from source never leak into target reads.
 
-**Bài 14 — Dual-write lỗi.** Source commit nhưng target fail, thiết kế retry/reconcile thay vì công bố atomicity.
+**Lab 14 — Dual-write failure.** Source commits while target fails; design retry/reconciliation instead of claiming atomicity.
 
-**Bài 15 — Outbox transaction.** Dùng SDK `ctx.replace` source và `ctx.insert` event; forced abort không được commit một bên.
+**Lab 15 — Outbox transaction.** Use SDK `ctx.replace` on source and `ctx.insert` on outbox event; forced abort must never commit only one side.
 
-**Bài 16 — Consumer dedupe.** Gửi cùng event hai lần; target chỉ áp một effect.
+**Lab 16 — Consumer deduplication.** Deliver the same event twice; target applies the effect only once.
 
-**Bài 17 — Out-of-order.** Gửi rev19 trước rev18; không để event cũ downgrade target.
+**Lab 17 — Out-of-order.** Deliver rev 19 before rev 18; verify stale events never downgrade the target.
 
-**Bài 18 — Tombstone.** Delete rev20 rồi replay update rev19; target không hồi sinh.
+**Lab 18 — Tombstones.** Delete rev 20 then replay update rev 19; verify target stays deleted.
 
-**Bài 19 — SQL++.** Tạo index target, so KV `get` với Repository derived query và kiểm tra `REQUEST_PLUS`.
+**Lab 19 — SQL++.** Create target indexes, compare KV `get` against Repository derived queries, and test `REQUEST_PLUS`.
 
-**Bài 20 — Reactive.** Viết dual-read `zip`/`flatMap`, mô phỏng cancellation, không dùng detached `subscribe()`.
+**Lab 20 — Reactive.** Implement `zip`/`flatMap` dual-reads, simulate cancellation, and avoid detached `subscribe()`.
 
-**Bài 21 — Route flag.** Canary một tenant theo routeEpoch, bảo đảm session không nhảy revision lùi.
+**Lab 21 — Route flags.** Canary one tenant via `routeEpoch`, ensuring sessions never jump backward in revision.
 
-**Bài 22 — Cutover race.** Giữ một source write in-flight, đổi owner, chốt delta watermark và xác minh không mất write.
+**Lab 22 — Cutover race.** Hold a source write in flight, switch owner, close the delta watermark, and verify zero lost writes.
 
-**Bài 23 — Rollback.** Target nhận email=B sau cutover trong khi source=A; chứng minh reverse-sync hoặc forward-fix cần thiết.
+**Lab 23 — Rollback.** Target receives `email=B` post-cutover while source holds `A`; demonstrate why reverse-sync or forward fix is required.
 
-**Bài 24 — Incident drill.** Khi phát hiện target tenant collision hoặc resurrection, pause rollout và đối soát theo runbook.
+**Lab 24 — Incident drill.** Upon detecting a target tenant collision or resurrection, pause rollout and reconcile per runbook.
 
-Không inject network faults, delete metadata, tắt cluster hoặc làm thao tác thanh toán thật trên production. Những bài có crash/cutover phải chạy trên môi trường có thể reset.
+Never inject network faults, delete metadata, shut down clusters, or trigger real payments in production. Run crash and cutover exercises strictly in resettable environments.
 
-## 51. Câu hỏi tự kiểm tra
+## 51. Self-Check Questions
 
-1. Vì sao cần một write owner rõ ràng dù cả source và target cùng chứa document?
-2. Dual-read khác dual-write ở đâu?
-3. Vì sao việc App v2 đọc được v1 chưa chứng minh có thể rolling deploy an toàn?
-4. Một v1 full-document `save` có thể làm mất field v2 dù CAS hợp lệ như thế nào?
-5. Dual-field trong cùng document có ưu thế gì so với dual-write hai collections?
-6. Nếu `name` khác `profile.displayName`, có thể chọn ngẫu nhiên trường nào không?
-7. `schemaVersion` khác CAS và `aggregateRevision` ra sao?
-8. Tại sao không dùng CAS numeric ordering làm event sequence?
-9. `@Scope` và `@Collection` có tự tạo read router giữa hai keyspaces không?
-10. Nếu target ở bucket khác, annotation trên entity có đủ không?
-11. Source `@Version` có thể copy nguyên sang target không?
-12. Fallback từ target sang source an toàn ở những pha nào?
-13. Vì sao không fallback sau tombstone/delete ở target?
-14. Read-repair dùng `upsert` từ snapshot cũ có rủi ro gì?
-15. Tại sao shadow read có thể báo khác dù không có data corruption?
-16. Canonical projection giúp kiểm chứng điều gì?
-17. Read-your-writes có thể bị vi phạm khi route giữa hai collection như thế nào?
-18. Một minimumSeenRevision token giúp bảo đảm gì?
-19. Monotonic read khác read-your-writes ở đâu?
-20. Vì sao `Mono.zip` không chụp snapshot source/target cùng lúc?
-21. `Mono.when` có biến hai writes thành một transaction không?
-22. Khi nào SDK `ctx` có thể giúp atomic update hai collections?
-23. Vì sao một transaction manager không tự điều phối hai clusters độc lập?
-24. Outbox ghi những gì cùng source mutation?
-25. Outbox đã commit có chứng minh target đã cập nhật không?
-26. Vì sao consumer vẫn phải dedupe/revision-guard dù relay có ack?
-27. Nếu consumer nhận rev20 trước rev19, cần làm gì tùy event là delta hay snapshot?
-28. Vì sao timestamp của nhiều pods không luôn có thứ tự đáng tin?
-29. Tombstone giúp chống lỗi nào khi event đến muộn?
-30. TTL expiration có tự phát command delete ứng dụng không?
-31. Vì sao read fallback có thể hồi sinh dữ liệu đã xóa?
-32. `REQUEST_PLUS` có đồng bộ dữ liệu hai collections không?
-33. Vì sao index target có thể thiếu dù index source đã chạy tốt?
-34. Kiểm thử nào bắt được lỗi `_class`/type alias sau copy?
-35. CAS mismatch cần retry thế nào để không lost update?
-36. Tại sao timeout/cancellation không chứng minh Couchbase mutation đã abort?
-37. Sự khác nhau giữa commandId, eventId và attemptId là gì?
-38. Một write barrier cần xử lý những request in-flight nào?
-39. Vì sao chỉ dựa vào mốc giờ tường để chốt cutover có thể thiếu write?
-40. RouteEpoch có vai trò gì khi nhiều app pods dùng flag khác nhau?
-41. Canary cohort nên ổn định hay ngẫu nhiên theo từng request?
-42. Những metric nào phân biệt expected lag với unexplained drift?
-43. Vì sao rollback read về source sau target-exclusive write có thể mất dữ liệu?
-44. Reverse synchronization cần xử lý những delta ngoài update?
-45. Khi nào forward fix an toàn hơn rollback?
-46. Vì sao backup đầy đủ không phải nút Undo không mất dữ liệu?
-47. Một test forced abort chứng minh điều gì mà test happy path không chứng minh?
-48. Tại sao count nguồn/đích bằng nhau chưa đủ để xác nhận cutover?
-49. Khi nào mới có thể gỡ legacy fields và source collection?
-50. Những bằng chứng nào phải có trước khi tuyên bố quá trình đọc/ghi đồng thời đã kết thúc an toàn?
+1. Why is a clear write owner still necessary even when both source and target hold the document?
+2. How does dual-read differ from dual-write?
+3. Why does “App v2 can read v1” not prove rolling deployments are safe?
+4. How can a v1 full-document `save` strip v2 fields even when CAS is valid?
+5. What advantage does dual-field within one document have over dual-writing across two collections?
+6. If `name` differs from `profile.displayName`, can you randomly pick one?
+7. How does `schemaVersion` differ from CAS and `aggregateRevision`?
+8. Why shouldn't you use numeric CAS ordering as an event sequence?
+9. Do `@Scope` and `@Collection` automatically create a cross-keyspace read router?
+10. When the target is in another bucket, are entity annotations sufficient?
+11. Can source `@Version` be copied straight over to the target?
+12. During which phases is falling back from target to source safe?
+13. Why must you never fall back after a target tombstone/delete?
+14. What are the risks of read-repair calling `upsert` from an old snapshot?
+15. Why can shadow reads report differences even with zero data corruption?
+16. What does a canonical projection help verify?
+17. How can read-your-writes break when routing between two collections?
+18. What does a `minimumSeenRevision` token help guarantee?
+19. How do monotonic reads differ from read-your-writes?
+20. Why doesn't `Mono.zip` snapshot source and target at the same instant?
+21. Does `Mono.when` turn two writes into one transaction?
+22. When can SDK `ctx` atomically update two collections?
+23. Why can't one transaction manager automatically coordinate two independent clusters?
+24. What does an outbox record alongside a source mutation?
+25. Does a committed outbox entry prove the target already updated?
+26. Why must consumers still deduplicate and revision-guard even when relays ACK?
+27. If a consumer receives rev 20 before rev 19, how does handling differ for deltas vs. snapshots?
+28. Why don't timestamps across multiple pods establish reliable global ordering?
+29. Which late-event bug do tombstones prevent?
+30. Does TTL expiration automatically emit an application delete command?
+31. How can read fallbacks resurrect deleted data?
+32. Does `REQUEST_PLUS` synchronize data between two collections?
+33. Why can target indexes be missing even when source indexes work fine?
+34. Which test catches `_class`/type-alias bugs after copying?
+35. How must CAS mismatches be retried to avoid lost updates?
+36. Why don't timeouts or cancellations prove a Couchbase mutation aborted?
+37. What is the difference among `commandId`, `eventId`, and `attemptId`?
+38. Which in-flight requests must a write barrier drain?
+39. Why can relying solely on wall-clock time for cutover lose writes?
+40. What role does `routeEpoch` play when app pods hold different flags?
+41. Should canary cohorts be sticky or randomized per request?
+42. Which metrics distinguish expected lag from unexplained drift?
+43. Why can rolling reads back to source after target-exclusive writes lose data?
+44. Which deltas beyond updates must reverse synchronization handle?
+45. When is a forward fix safer than a rollback?
+46. Why aren't full backups a lossless undo button?
+47. What does a forced-abort test prove that a happy-path test misses?
+48. Why are equal source/target counts insufficient to certify cutover?
+49. When can legacy fields and the source collection be safely removed?
+50. What evidence is required before declaring concurrent read/write transition safely finished?
 
-## 52. Ghi nhớ
+## 52. Takeaways
 
-**Đọc và ghi đồng thời trong giai đoạn chuyển đổi là bài toán nhất quán, không chỉ là bài toán routing.** Muốn không dừng dịch vụ, ứng dụng phải hiểu dữ liệu v1/v2, tránh writer cũ xóa field mới, và biết chính xác **source of truth của từng field/aggregate**. CAS/`@Version` ngăn một số stale writes trên một document, nhưng không tự đồng bộ hai copies hay ngăn serializer cũ xóa trường mới bằng một CAS hợp lệ.
+**Concurrent reads and writes during transitions are a consistency problem, not merely a routing problem.** To avoid downtime, applications must understand v1/v2 data, stop legacy writers from stripping new fields, and know the exact **source of truth for every field and aggregate**. CAS/`@Version` stops stale writes on a single document, yet neither syncs two copies nor stops an old serializer from wiping new fields using a fresh CAS.
 
-**Single write owner và điều phối delta thường dễ chứng minh hơn dual-write mù quáng.** Outbox/CDC, commandId/eventId, aggregateRevision, tombstone và consumer idempotency giúp target bắt kịp create–update–delete; những công cụ này vẫn cần checkpoint, retry và reconciliation. `@Transactional`, SDK `ctx`, `Mono.zip`, `Mono.when` hay `CouchbaseTransactionalOperator` chỉ có bảo đảm trong **đúng phạm vi operation/manager/cluster được hỗ trợ**.
+**A single write owner with delta orchestration is far easier to prove correct than blind dual-writes.** Outboxes/CDC, `commandId`/`eventId`, `aggregateRevision`, tombstones, and consumer idempotency let the target catch up on creates, updates, and deletes—while still requiring checkpoints, retries, and reconciliation. `@Transactional`, SDK `ctx`, `Mono.zip`, `Mono.when`, and `CouchbaseTransactionalOperator` hold guarantees only within their **supported operations, managers, and cluster boundaries**.
 
-**Read path cũng cần contract.** Fallback, shadow-read, read-repair và canary chỉ an toàn khi xét owner, revision, delete state, TTL và read-your-writes. Khi chuyển write owner, phải xử lý in-flight requests và chốt delta watermark; một flag đổi giữa lúc request còn chạy chưa phải cutover hoàn chỉnh.
+**Read paths need contracts too.** Fallbacks, shadow reads, read-repair, and canaries are safe only when honoring ownership, revisions, delete state, TTL, and read-your-writes. During write-owner handoffs, drain in-flight requests and close a delta watermark; flipping a flag while requests remain mid-flight is not a complete cutover.
 
-Cuối cùng, **rollback application không tự rollback dữ liệu**. Khi target đã nhận write độc quyền, source có thể stale, nên reverse-sync hoặc forward fix cần được diễn tập. Chỉ contract/xóa dữ liệu legacy sau khi đã có **integration test thực tế, metrics parity, kế hoạch khôi phục và một rollback window rõ ràng**. Một hệ thống chuyển đổi an toàn là hệ thống **không làm mất cập nhật hợp lệ, không hồi sinh dữ liệu đã xóa và không trả dữ liệu cũ trái hợp đồng ngay cả khi nhiều phiên bản cùng hoạt động**.
+Finally, **rolling back an application does not roll back data**. Once the target takes exclusive writes, the source turns stale, requiring rehearsed reverse-sync or forward fixes. Contract or delete legacy data only after **real integration tests, parity metrics, recovery plans, and an elapsed rollback window**. A safe transition system **never drops valid updates, never resurrects deleted data, and never serves stale data violating contracts—even while multiple versions operate concurrently**.

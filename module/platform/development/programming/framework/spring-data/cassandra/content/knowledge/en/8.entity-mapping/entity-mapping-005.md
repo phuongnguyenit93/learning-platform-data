@@ -1,26 +1,26 @@
-# equals, hashCode và tính bất biến của đối tượng khóa trong Spring Data Cassandra
+# equals, hashCode, and Immutability of Key Objects in Spring Data Cassandra
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Trong **Spring Data Cassandra**, một entity Java có thể dùng một thuộc tính `@PrimaryKey` đơn giản hoặc một **đối tượng khóa tổng hợp** được ánh xạ bằng `@PrimaryKeyClass` và `@PrimaryKeyColumn`. Khi khóa gồm nhiều cột, lớp Java biểu diễn khóa phải trả lời chính xác câu hỏi: **hai đối tượng khóa có đại diện cho cùng một hàng Cassandra hay không?**
+In **Spring Data Cassandra**, a Java entity can use a simple `@PrimaryKey` property or a **composite key object** mapped with `@PrimaryKeyClass` and `@PrimaryKeyColumn`. When a key spans multiple columns, the Java class representing the key must accurately answer the question: **do two key objects represent the same Cassandra row?**
 
-Các phương thức `equals()` và `hashCode()` được Java sử dụng để kiểm tra tính bằng nhau theo giá trị và định vị đối tượng trong `HashMap`, `HashSet` hoặc những cấu trúc dựa trên băm. Cassandra lại sử dụng các thành phần **primary key** để định danh hàng, tính token từ **partition key** và sắp xếp hàng theo **clustering columns**. Hai cơ chế ở hai tầng khác nhau, nhưng phải thống nhất về ý nghĩa định danh.
+Java uses `equals()` and `hashCode()` to check value equality and locate objects in `HashMap`, `HashSet`, or other hash-based structures. Cassandra, meanwhile, uses **primary key** components to identify rows, computes tokens from the **partition key**, and sorts rows by **clustering columns**. These two mechanisms live at different layers, yet they must agree on identity semantics.
 
-Nếu một đối tượng khóa thiếu trường trong `equals()`, hai hàng Cassandra khác nhau có thể bị ứng dụng xem như một. Nếu `hashCode()` phụ thuộc vào thuộc tính bị thay đổi sau khi đối tượng được đưa vào `HashSet`, chương trình có thể không tìm lại được khóa đó. Nếu sửa đối tượng khóa rồi gọi `repository.save(...)`, Cassandra có thể ghi **một hàng mới** mà không tự xóa hàng cũ.
+If a key object omits a field from `equals()`, the application may treat two distinct Cassandra rows as one. If `hashCode()` depends on a property mutated after the object was inserted into a `HashSet`, the program may fail to find that key again. If you mutate a key object and call `repository.save(...)`, Cassandra may write **a new row** without automatically deleting the old one.
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt **định danh hàng Cassandra**, **giá trị của đối tượng khóa Java** và **identity của entity Java**.
-2. Viết `equals()` và `hashCode()` đúng hợp đồng Java, bao gồm **tất cả** thành phần khóa.
-3. Xây dựng **đối tượng khóa bất biến**, hiểu cách Spring Data Cassandra tạo đối tượng từ dữ liệu đọc lên.
-4. Nhận diện lỗi từ setter, Lombok, định dạng thời gian, giá trị `null` và tập hợp dựa trên băm.
-5. Kiểm thử sự bằng nhau, round-trip mapping và xử lý đúng trường hợp nghiệp vụ phải đổi partition key hoặc clustering key.
+1. Distinguish **Cassandra row identity**, **Java key object value equality**, and **Java entity identity**.
+2. Write `equals()` and `hashCode()` adhering to the Java contract and including **all** key components.
+3. Build **immutable key objects** and understand how Spring Data Cassandra instantiates objects from read data.
+4. Spot bugs caused by setters, Lombok, timestamp precision, `null` values, and hash-based collections.
+5. Test equality, round-trip mapping, and properly handle business scenarios that require changing a partition key or clustering key.
 
-Bài học thuộc chương **Ánh xạ entity** của mô-đun `SPRING_DATA_CASSANDRA`. Dù ứng dụng dùng repository, `CassandraTemplate` hay truy vấn CQL trực tiếp, thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng phân tán vẫn cần được xem xét riêng.
+This lesson belongs to the **Entity Mapping** chapter of the `SPRING_DATA_CASSANDRA` module. Regardless of whether an application uses repositories, `CassandraTemplate`, or direct CQL queries, query-driven table design, partition keys, consistency, paging, and distributed performance still need separate attention.
 
-## 2. Primary key của Cassandra và đối tượng khóa Java
+## 2. Cassandra Primary Keys and Java Key Objects
 
-Ví dụ ứng dụng cần lấy sự kiện của một người dùng theo từng ngày. Mẫu truy vấn luôn biết tenant, ngày và cần duyệt các sự kiện trong partition đó:
+Suppose an application needs to fetch a user's events per day. The query pattern always knows the tenant, user, and day, and scans events inside that partition:
 
 ~~~sql
 CREATE TABLE events_by_user_day (
@@ -34,65 +34,65 @@ CREATE TABLE events_by_user_day (
 );
 ~~~
 
-| Cột | Vai trò trong khóa | Tác động |
+| Column | Role in Key | Impact |
 | --- | --- | --- |
-| `tenant_id` | Thành phần partition key | Phân biệt dữ liệu giữa các tenant |
-| `user_id` | Thành phần partition key | Phân biệt dữ liệu giữa những người dùng |
-| `event_day` | Thành phần partition key | Giới hạn kích thước partition theo ngày |
-| `occurred_at` | Clustering column thứ nhất | Tham gia định danh và thứ tự các sự kiện trong partition |
-| `event_id` | Clustering column thứ hai | Phân biệt những sự kiện trùng thời điểm |
-| `event_type` | Cột dữ liệu thông thường | Có thể đổi mà không làm đổi primary key |
+| `tenant_id` | Partition key component | Isolates data across tenants |
+| `user_id` | Partition key component | Isolates data across users |
+| `event_day` | Partition key component | Bounds partition size by day |
+| `occurred_at` | First clustering column | Participates in event identity and ordering within the partition |
+| `event_id` | Second clustering column | Distinguishes events with identical timestamps |
+| `event_type` | Regular data column | Can be updated without changing the primary key |
 
-**Khóa chính đầy đủ** gồm cả năm cột đầu. Hai hàng có cùng `tenant_id`, `user_id` và `event_day` nhưng khác `event_id` là **hai hàng khác nhau**. Vì vậy, khi ánh xạ sang Java, đối tượng khóa phải bao gồm cả các cột partition lẫn các clustering columns. Nếu chỉ so sánh ba cột partition, ứng dụng sẽ gộp nhầm mọi sự kiện cùng người dùng trong cùng ngày.
+The **full primary key** consists of all five leading columns. Two rows sharing `tenant_id`, `user_id`, and `event_day` with different `event_id` values are **two different rows**. Therefore, when mapping to Java, the key object must include both the partition columns and the clustering columns. Comparing only the three partition columns would wrongly conflate all events for that user on that day.
 
 ~~~mermaid
 flowchart LR
-    A[EventKey Java] --> B[Partition key]
+    A[Java EventKey] --> B[Partition key]
     A --> C[Clustering key]
     B --> D[tenant_id]
     B --> E[user_id]
     B --> F[event_day]
     C --> G[occurred_at]
     C --> H[event_id]
-    B --> I[Token và replica Cassandra]
-    C --> J[Định danh/thứ tự bên trong partition]
+    B --> I[Cassandra token and replicas]
+    C --> J[Row identity/order inside partition]
 ~~~
 
-**Phân biệt hai loại băm:**
+**Distinguish two kinds of hashing:**
 
-- `EventKey.hashCode()` là giá trị băm **Java**, phục vụ các collection hoặc cấu trúc dữ liệu trong JVM.
-- Cassandra tính **token của partition key** bằng partitioner của cluster để phân bố dữ liệu giữa replica.
+- `EventKey.hashCode()` is a **Java** hash value used by JVM collections or data structures.
+- Cassandra computes the **partition key token** via the cluster's partitioner to distribute data across replicas.
 
-Việc triển khai `hashCode()` trong Java **không điều khiển token Cassandra**, không cải thiện cân bằng partition và không làm thay đổi đường định tuyến CQL. Ngược lại, token Cassandra không thay thế cho quy tắc `equals/hashCode` của Java.
+Implementing `hashCode()` in Java **does not control Cassandra tokens**, does not improve partition balance, and does not alter CQL routing. Conversely, Cassandra tokens do not replace Java's `equals/hashCode` contract.
 
-## 3. Hợp đồng equals và hashCode
+## 3. The equals and hashCode Contract
 
-### 3.1. Hợp đồng của equals
+### 3.1. The equals Contract
 
-Với các đối tượng `a`, `b`, `c` không thay đổi về những giá trị dùng để so sánh:
+For objects `a`, `b`, `c` whose compared state does not change:
 
-| Thuộc tính | Điều kiện cần đúng |
+| Property | Required Condition |
 | --- | --- |
-| **Phản xạ** | `a.equals(a)` luôn là `true` |
-| **Đối xứng** | `a.equals(b)` có cùng kết quả với `b.equals(a)` |
-| **Bắc cầu** | Nếu `a.equals(b)` và `b.equals(c)` thì `a.equals(c)` |
-| **Nhất quán** | Khi trạng thái liên quan không đổi, gọi lại `equals` cho cùng kết quả |
-| **So với null** | `a.equals(null)` phải trả `false` |
+| **Reflexive** | `a.equals(a)` is always `true` |
+| **Symmetric** | `a.equals(b)` returns the same result as `b.equals(a)` |
+| **Transitive** | If `a.equals(b)` and `b.equals(c)`, then `a.equals(c)` |
+| **Consistent** | While relevant state is unchanged, repeated `equals` calls return the same result |
+| **Against null** | `a.equals(null)` must return `false` |
 
-Đối với lớp khóa Cassandra, điều quan trọng nhất là **so sánh theo toàn bộ giá trị primary key**, không theo địa chỉ đối tượng, cột thường hoặc chỉ một phần khóa.
+For a Cassandra key class, the most important rule is **comparing across all primary key values**, not object identity, regular columns, or only a subset of the key.
 
-### 3.2. Hợp đồng của hashCode
+### 3.2. The hashCode Contract
 
-- Nếu `a.equals(b)` là `true` thì **bắt buộc** `a.hashCode() == b.hashCode()`.
-- Hai đối tượng **khác nhau** vẫn **có thể** có cùng hash code; va chạm băm không có nghĩa `equals` được phép trả về `true`.
-- Khi các trường tham gia tính băm không đổi, `hashCode()` phải ổn định trong quá trình dùng đối tượng.
-- `hashCode()` cần sử dụng **cùng tập thuộc tính** để thể hiện định danh như `equals()`. Nếu thêm cột khóa vào `equals` nhưng quên cập nhật `hashCode`, cấu trúc băm có thể hoạt động sai.
+- If `a.equals(b)` is `true`, then `a.hashCode() == b.hashCode()` **must** hold.
+- Two **unequal** objects **may** still share the same hash code; a hash collision does not allow `equals` to return `true`.
+- As long as the fields involved in hashing do not change, `hashCode()` must remain consistent while using the object.
+- `hashCode()` must use the **same set of identity properties** as `equals()`. If you add a key column to `equals` and forget to update `hashCode`, hash-based structures can malfunction.
 
-Các phương thức tiện ích `Objects.equals(...)` và `Objects.hash(...)` giúp xử lý so sánh nhất quán và tránh viết lại logic tính băm thủ công. Với khóa chỉ gồm các giá trị bất biến như `UUID`, `LocalDate`, `Instant`, việc triển khai tương đối trực tiếp.
+The helper methods `Objects.equals(...)` and `Objects.hash(...)` keep comparisons consistent and avoid manual hash arithmetic. When a key consists only of immutable value types like `UUID`, `LocalDate`, and `Instant`, the implementation is straightforward.
 
-## 4. Ví dụ lớp khóa tổng hợp bất biến
+## 4. Example Immutable Composite Key Class
 
-Ví dụ dưới dùng **Spring Data Cassandra với Java driver 4.x**. Lớp khóa được tạo bằng constructor, giữ thuộc tính `final`, không cung cấp setter và dùng constructor binding để Spring Data tạo đối tượng khi đọc dữ liệu.
+The example below uses **Spring Data Cassandra with Java driver 4.x**. The key class is constructed via constructor, keeps `final` fields, exposes no setters, and uses constructor binding so Spring Data can instantiate it when reading data.
 
 ~~~java
 import java.beans.ConstructorProperties;
@@ -176,35 +176,35 @@ public final class EventKey implements Serializable {
 }
 ~~~
 
-### 4.1. Vì sao ví dụ này dùng final và constructor?
+### 4.1. Why Does This Example Use final and Constructors?
 
-Đây là **bất biến ở mức đối tượng Java**:
+This enforces **immutability at the Java object level**:
 
-1. Lớp `final` ngăn subclass làm thay đổi ngữ nghĩa `equals`.
-2. Các thuộc tính `private final` được gán đúng một lần qua constructor.
-3. Không có setter hoặc phương thức “đổi `eventDay`”.
-4. `UUID`, `LocalDate` và `Instant` đều là kiểu bất biến, nên trả về trực tiếp từ getter không làm lộ nội trạng có thể sửa.
-5. Constructor từ chối `null`, vì các thành phần primary key của hàng Cassandra không thể bị bỏ trống.
+1. A `final` class prevents subclasses from altering `equals` semantics.
+2. `private final` fields are assigned exactly once via the constructor.
+3. There are no setters or methods like "change `eventDay`".
+4. `UUID`, `LocalDate`, and `Instant` are all immutable types, so returning them directly from getters does not expose mutable internal state.
+5. The constructor rejects `null`, since primary key components of a Cassandra row cannot be omitted.
 
-**Spring Data cần biết cách tạo đối tượng khi đọc row.** Ví dụ dùng `@PersistenceCreator` và `@ConstructorProperties` để chỉ định constructor và tên thuộc tính. Khi triển khai, hãy kiểm chứng khả năng constructor binding, quy ước đặt tên và hỗ trợ reflection của đúng **phiên bản Spring Data Cassandra**; nếu dự án có cấu hình ánh xạ tùy chỉnh, AOT/native image hoặc cơ chế mapping riêng, cần kiểm tra thêm. Một số dự án dùng lớp khóa có constructor rỗng cùng setter để tương thích framework, nhưng khi đó **phải giữ khóa bất biến về mặt sử dụng** sau khi đã gán giá trị.
+**Spring Data needs to know how to instantiate the object when reading rows.** The example uses `@PersistenceCreator` and `@ConstructorProperties` to designate the constructor and property names. When implementing, verify constructor binding, naming conventions, and reflection support on your exact **Spring Data Cassandra version**; if your project uses custom mapping configurations, AOT/native image, or custom instantiation, test those as well. Some projects use a key class with a no-arg constructor and setters for framework compatibility, in which case **the key must still be treated as immutable in usage** once populated.
 
-### 4.2. Khớp giữa Java class và bảng CQL
+### 4.2. Alignment Between the Java Class and CQL Table
 
-| Annotation/thành phần | Ý nghĩa |
+| Annotation/Component | Meaning |
 | --- | --- |
-| `@PrimaryKeyClass` | Khai báo lớp ánh xạ khóa tổng hợp |
-| `@PrimaryKeyColumn(name = "...")` | Liên kết thuộc tính Java với **tên cột CQL** |
-| `type = PARTITIONED` | Chỉ rõ cột tham gia partition key |
-| `type = CLUSTERED` | Chỉ rõ cột tham gia clustering key |
-| `ordinal` | Thứ tự các thành phần khóa tương ứng với định nghĩa bảng |
-| `@PersistenceCreator` | Chọn constructor cho cơ chế tạo đối tượng của Spring Data |
-| `equals/hashCode` | Định nghĩa bằng nhau của **đối tượng Java**, không thay đổi schema Cassandra |
+| `@PrimaryKeyClass` | Declares the composite key mapping class |
+| `@PrimaryKeyColumn(name = "...")` | Links the Java property to the **CQL column name** |
+| `type = PARTITIONED` | Marks the column as part of the partition key |
+| `type = CLUSTERED` | Marks the column as part of the clustering key |
+| `ordinal` | Order of key components matching the table definition |
+| `@PersistenceCreator` | Selects the constructor for Spring Data object instantiation |
+| `equals/hashCode` | Defines equality for **Java objects**; does not alter Cassandra schema |
 
-Nếu bảng dùng thứ tự clustering hoặc kiểu dữ liệu khác, mapping phải được đối chiếu với **DDL thực tế**. Một đối tượng khóa có `equals` đúng nhưng `ordinal` hoặc `type` sai vẫn có thể gây lỗi truy vấn hoặc ánh xạ.
+If the table uses a different clustering order or data types, the mapping must be checked against the **actual DDL**. A key object with valid `equals` but wrong `ordinal` or `type` can still cause query or mapping failures.
 
-## 5. Đặt đối tượng khóa vào entity
+## 5. Placing the Key Object in an Entity
 
-Entity dùng `@PrimaryKey` để gắn đối tượng khóa và một cột thường `event_type`:
+The entity uses `@PrimaryKey` to attach the key object plus a regular column `event_type`:
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -234,7 +234,7 @@ public class UserEvent {
 }
 ~~~
 
-Repository có thể dùng **toàn bộ lớp khóa** làm kiểu ID:
+The repository can use the **entire key class** as its ID type:
 
 ~~~java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -244,7 +244,7 @@ public interface UserEventRepository
 }
 ~~~
 
-Khi tạo `UserEvent`, ứng dụng cần cấp đủ năm thành phần khóa. Ví dụ:
+When creating a `UserEvent`, the application must provide all five key components. Example:
 
 ~~~java
 UUID tenantId = UUID.randomUUID();
@@ -263,15 +263,15 @@ UserEvent loaded = repository.findById(key).orElseThrow();
 assert key.equals(loaded.getKey());
 ~~~
 
-Ví dụ là trích đoạn trong một service/test đã inject `repository` và import các kiểu Java tương ứng. Cần cluster/keyspace/bảng đã chuẩn bị, và cần kiểm thử tích hợp thay vì giả định tất cả phiên bản Spring Data Cassandra sẽ ánh xạ cùng một constructor giống nhau.
+This snippet comes from a service/test with an injected `repository` and the corresponding Java imports. It assumes a prepared cluster/keyspace/table, and should be verified with integration tests rather than assuming every Spring Data Cassandra version handles constructor binding identically.
 
-Lưu ý: **entity Java** và **đối tượng khóa** không có cùng vai trò. Entity có thể thay đổi cột thường như `eventType`; **khóa** nên giữ nguyên trong suốt vòng đời đối tượng entity đã được lưu. Không tạo `equals/hashCode` của entity chỉ vì muốn “đồng bộ” với khóa nếu chưa xác định rõ cách entity được dùng trong collection, cache và các trạng thái chưa có ID.
+Note: a **Java entity** and a **key object** do not play the same role. An entity can update regular columns like `eventType`; the **key** should remain unchanged throughout the lifecycle of a persisted entity instance. Do not implement `equals/hashCode` on the entity just to "mirror" the key without clearly defining how entities are used in collections, caches, and pre-ID states.
 
-## 6. Điều gì xảy ra nếu đối tượng khóa có thể thay đổi?
+## 6. What Happens If a Key Object Is Mutable?
 
-### 6.1. Lỗi trong HashMap và HashSet
+### 6.1. Bugs in HashMap and HashSet
 
-Giả sử một lớp khóa có setter `setEventDay(...)` và `hashCode()` tính từ `eventDay`. Đoạn mã sau chỉ minh họa **lỗi thiết kế**:
+Suppose a key class has a `setEventDay(...)` setter and `hashCode()` uses `eventDay`. The snippet below illustrates a **design bug**:
 
 ~~~java
 MutableEventKey key = new MutableEventKey(
@@ -282,40 +282,40 @@ MutableEventKey key = new MutableEventKey(
 Set<MutableEventKey> keys = new HashSet<>();
 keys.add(key);
 
-// Sai: thuộc tính dùng trong hashCode thay đổi sau khi đã add.
+// Wrong: property used in hashCode changes after adding.
 key.setEventDay(LocalDate.of(2026, 11, 26));
 
-// keys.contains(key) giờ có thể trả false dù key là chính đối tượng đó.
+// keys.contains(key) can now return false even for the exact same object.
 boolean stillPresent = keys.contains(key);
 ~~~
 
-`MutableEventKey` trong ví dụ là lớp giả định có setter; **không** phải class khuyến nghị triển khai. Khi đưa đối tượng vào `HashSet`, collection chọn bucket theo hash code ở thời điểm thêm. Sau khi sửa thuộc tính, hash code mới có thể dẫn đến bucket khác. Kết quả tìm kiếm/xóa bị sai hoặc không ổn định.
+`MutableEventKey` here is a hypothetical class with setters; it is **not** a recommended implementation. When an object is added to a `HashSet`, the collection picks a bucket using its hash code at insertion time. After mutating a field, the new hash code can point to a different bucket. Lookups and removals behave erratically or fail.
 
-Đối tượng khóa dùng làm key cho `Map`, key cache hoặc phần tử của `Set` phải được xem là **value object bất biến**. Không có setter là một cách cưỡng chế hiệu quả điều này trong code.
+A key object used as a `Map` key, cache key, or `Set` element must be treated as an **immutable value object**. Having no setters is an effective way to enforce this in code.
 
-### 6.2. Lỗi về định danh hàng Cassandra
+### 6.2. Cassandra Row Identity Bugs
 
-Nếu `UserEvent` được lưu tại primary key A, sau đó bạn đổi `eventDay` thành ngày khác và gọi `repository.save(event)`, về mặt lưu trữ đó là **primary key B**. Cassandra có thể tạo/cập nhật hàng B, còn hàng A **vẫn tồn tại**.
+If `UserEvent` was saved at primary key A, and you later change `eventDay` to another date and call `repository.save(event)`, at the storage layer that is **primary key B**. Cassandra creates/updates row B, while row A **remains intact**.
 
 ~~~mermaid
 flowchart TD
-    A[Đã lưu UserEvent với EventKey A] --> B{Nghiệp vụ cần đổi cột nào?}
-    B -->|Cột thường event_type| C[UPDATE hoặc save cùng key A]
-    B -->|Thuộc primary key| D[Tạo EventKey B mới]
-    D --> E[Ghi dữ liệu ở key B]
-    E --> F[Kiểm soát đồng thời, xác minh và xóa key A]
-    F --> G[Đối soát trạng thái cuối]
+    A[Saved UserEvent with EventKey A] --> B{Which column does business logic change?}
+    B -->|Regular column event_type| C[UPDATE or save with same key A]
+    B -->|Part of primary key| D[Create new EventKey B]
+    D --> E[Write data at key B]
+    E --> F[Control concurrency, verify, and delete key A]
+    F --> G[Reconcile final state]
 ~~~
 
-Nếu cần chuyển một sự kiện sang partition/ngày khác, phải **tạo đối tượng khóa mới**, ghi hàng với khóa mới và xử lý xóa hàng ở khóa cũ theo workflow có kiểm soát. Đây là các mutation riêng biệt, đặc biệt khi hai khóa thuộc những partition khác nhau. Không mặc định có transaction nhiều partition với isolation như hệ quan hệ; cần tính đến timeout, retry, ghi trùng tạm thời, mất cập nhật và consistency level.
+If an event must move to another partition/day, you must **construct a new key object**, write the row under the new key, and delete the row under the old key in a controlled workflow. These are separate mutations, especially when the two keys belong to different partitions. Do not assume multi-partition transactions with relational-style isolation; account for timeouts, retries, temporary duplicates, lost updates, and consistency levels.
 
-Việc làm cho lớp `EventKey` bất biến **ngăn lỗi vô ý ở Java**, nhưng không tự bảo đảm hai mutation “ghi mới + xóa cũ” là nguyên tử.
+Making `EventKey` immutable **prevents accidental mistakes in Java**, but it does not automatically make the "insert new + delete old" pair atomic.
 
-## 7. Những lỗi triển khai equals/hashCode thường gặp
+## 7. Common equals/hashCode Implementation Mistakes
 
-### 7.1. Quên clustering key hoặc tenant ID
+### 7.1. Forgetting Clustering Columns or Tenant ID
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 @Override
@@ -327,25 +327,25 @@ public boolean equals(Object other) {
 }
 ~~~
 
-Đoạn này bỏ `tenantId`, `occurredAt` và `eventId`. Hai hàng khác nhau có thể bị coi là cùng một khóa, nhất là khi user ID được sử dụng xuyên tenant hoặc có nhiều sự kiện trong một ngày. **Đúng:** cả `equals` và `hashCode` phải dựa trên **đúng năm thành phần primary key** của bảng.
+This omits `tenantId`, `occurredAt`, and `eventId`. Different rows can be treated as equal, especially when user IDs appear across tenants or when multiple events happen in a day. **Right:** both `equals` and `hashCode` must use **all five primary key components** of the table.
 
-### 7.2. Thêm cột thường vào equals/hashCode của khóa
+### 7.2. Including Regular Columns in Key equals/hashCode
 
-Giả sử `eventType` có thể đổi từ `LOGIN` thành `LOGOUT`. `eventType` không thuộc primary key và cũng **không nên có mặt trong `EventKey`**. Nếu vô tình cho dữ liệu thường vào tính băm, việc sửa thuộc tính nghiệp vụ có thể làm “đổi identity” của đối tượng trong Java dù cùng một hàng Cassandra.
+Suppose `eventType` can change from `LOGIN` to `LOGOUT`. `eventType` is not part of the primary key and **does not belong in `EventKey`**. Accidentally including regular data in hashing would cause a business-attribute edit to "change the identity" of the Java object even though it refers to the same Cassandra row.
 
-**Nguyên tắc:** định nghĩa bằng nhau của khóa dựa trên **primary-key columns**, không dựa trên toàn bộ row hoặc thuộc tính phục vụ hiển thị.
+**Rule:** key equality is defined by **primary-key columns**, not the entire row or display attributes.
 
-### 7.3. Chỉ override equals nhưng không override hashCode
+### 7.3. Overriding equals Without Overriding hashCode
 
-Trong Java, mọi lớp kế thừa `Object` có `hashCode()` mặc định. Nếu override `equals()` theo giá trị nhưng giữ `hashCode()` mặc định theo identity, hai đối tượng cùng khóa có thể mang hash khác nhau, vi phạm hợp đồng và gây lỗi trong `HashMap`/`HashSet`.
+In Java, every class inherits a default identity-based `hashCode()` from `Object`. If you override `equals()` for value equality while leaving `hashCode()` identity-based, two objects with the same key can produce different hashes, breaking the contract and causing bugs in `HashMap`/`HashSet`.
 
-**Quy tắc:** nếu override một trong hai phương thức vì cần value equality thì phải triển khai **cả hai** một cách nhất quán.
+**Rule:** whenever you override one of the two methods for value equality, implement **both** consistently.
 
-### 7.4. Lạm dụng Lombok @Data
+### 7.4. Misusing Lombok @Data
 
-Lombok có thể sinh `equals/hashCode`, nhưng cần kiểm tra chính xác những thuộc tính được đưa vào. Với một **key class** chỉ chứa primary-key columns, `@EqualsAndHashCode` có thể hợp lý; vẫn phải đảm bảo không có trường phụ (cache, trạng thái tạm, cột dữ liệu thường) làm thay đổi ngữ nghĩa.
+Lombok can generate `equals/hashCode`, but you must verify exactly which fields are included. For a **key class** containing only primary-key columns, `@EqualsAndHashCode` can be reasonable; still ensure no auxiliary field (cache, transient state, regular data column) alters its semantics.
 
-Ví dụ minh họa lựa chọn trường rõ ràng:
+Example illustrating explicit field selection:
 
 ~~~java
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
@@ -356,17 +356,17 @@ public final class EventKeyValue {
     @EqualsAndHashCode.Include private final Instant occurredAt;
     @EqualsAndHashCode.Include private final UUID eventId;
 
-    // Constructor và getters; ví dụ này chỉ minh họa Lombok.
+    // Constructor and getters; this example only illustrates Lombok.
 }
 ~~~
 
-Đây là **một value class minh họa**, không phải key mapping đầy đủ của Spring Data Cassandra. Khi dùng Lombok thực sự với `@PrimaryKeyClass`, phải khai báo mapping, constructor và kiểm tra code được Lombok tạo. `@Data` có thể tự sinh setter nếu thuộc tính không `final`, làm khóa trở nên dễ bị sửa ngoài ý muốn.
+This is an **illustrative value class**, not a complete Spring Data Cassandra key mapping. When actually using Lombok with `@PrimaryKeyClass`, declare the mapping annotations, constructor, and inspect the Lombok-generated code. `@Data` can generate setters if fields are non-`final`, exposing the key to accidental mutation.
 
-### 7.5. Dùng kiểu dữ liệu có quy tắc bằng nhau không phù hợp
+### 7.5. Using Data Types with Mismatched Equality Rules
 
-Đặc biệt chú ý **timestamp**: Cassandra lưu CQL `timestamp` ở độ chính xác **mili giây**. Java `Instant` có thể chứa nano giây. Nếu tạo key có `2026-11-25T02:00:00.123456789Z` rồi lưu/đọc lên, dữ liệu lưu có thể chỉ còn `2026-11-25T02:00:00.123Z`. Khi đó `Instant.equals` có thể trả `false` dù bản ghi đọc từ Cassandra là đúng theo độ chính xác của cột.
+Pay special attention to **timestamps**: Cassandra stores CQL `timestamp` at **millisecond** precision. Java `Instant` can carry nanoseconds. If you construct a key with `2026-11-25T02:00:00.123456789Z` and save/read it back, the stored value may become `2026-11-25T02:00:00.123Z`. `Instant.equals` would then return `false` even though the record read from Cassandra matches the column's precision.
 
-Với `occurredAt` là một phần primary key, ứng dụng cần **chuẩn hóa độ chính xác trước khi tạo khóa** và dùng cùng quy tắc ở mọi đường ghi/đọc:
+When `occurredAt` is part of the primary key, the application must **normalize precision before creating the key** and apply the same rule across all read/write paths:
 
 ~~~java
 import java.time.temporal.ChronoUnit;
@@ -379,15 +379,15 @@ EventKey key = new EventKey(
 );
 ~~~
 
-Tránh những loại key có trạng thái nội bộ thay đổi, định dạng tùy vùng thời gian hoặc so sánh không thống nhất. Một ví dụ khác là `BigDecimal.equals` có tính đến scale ở Java trong khi một số phép xử lý dữ liệu có thể coi các biểu diễn số là tương đương; nếu số thập phân tham gia khóa, hãy có quy tắc chuẩn hóa cụ thể và test round-trip. Trong bảng ví dụ, dùng `UUID`/`LocalDate`/`Instant` giúp hạn chế phần lớn vấn đề đó.
+Avoid key types with mutable internal state, locale/timezone-dependent formatting, or inconsistent equality rules. Another example is `BigDecimal.equals`, which considers scale in Java whereas some numeric workflows treat representations as equivalent; if a decimal participates in a key, define an explicit normalization rule and test round-trips. In our example table, using `UUID`/`LocalDate`/`Instant` avoids most of those issues.
 
-### 7.6. Dùng collection hoặc array làm thành phần khóa
+### 7.6. Using Collections or Arrays as Key Components
 
-Nếu một lớp giá trị chứa `byte[]` hoặc danh sách có thể thay đổi, `Objects.equals` mặc định trên array là so sánh tham chiếu, và nội dung array có thể bị chỉnh sửa sau khi gán. Khi bắt buộc cần kiểu như vậy trong value object, phải thực hiện **defensive copy** và dùng so sánh/băm nội dung phù hợp. Đối với khóa Cassandra, nên ưu tiên các kiểu giá trị mà mapper hỗ trợ và có ngữ nghĩa bằng nhau đơn giản.
+If a value class holds a `byte[]` or a mutable list, default `Objects.equals` on arrays checks reference equality, and array contents can be mutated after assignment. When such types are unavoidable in a value object, perform **defensive copies** and use content-based equality/hashing. For Cassandra keys, prefer value types directly supported by the mapper with clean equality semantics.
 
-## 8. Immutable key với Java record hoặc @Value: cân nhắc gì?
+## 8. Immutable Keys with Java record or @Value: What to Consider?
 
-Java `record` có sẵn constructor, `equals`, `hashCode` và accessor theo thành phần, đồng thời các component của record không có setter. Về mặt **Java value object**, record rất phù hợp với ý tưởng khóa bất biến:
+Java `record` provides a constructor, `equals`, `hashCode`, and component accessors out of the box, and record components have no setters. As a **Java value object**, a record fits the immutable key idea very well:
 
 ~~~java
 public record EventIdentity(
@@ -407,15 +407,15 @@ public record EventIdentity(
 }
 ~~~
 
-**Tuy nhiên:** `EventIdentity` ở đây là ví dụ **value object thuần Java**. Không được mặc định rằng thêm `@PrimaryKeyClass` lên mọi record sẽ được Spring Data Cassandra hỗ trợ như lớp khóa có annotation trên field ở mọi phiên bản. Khả năng mapping record, annotation target, constructor binding và AOT cần được xác minh với **bộ Spring Boot/Spring Data Cassandra/Java driver thực tế** bằng test tích hợp.
+**However:** `EventIdentity` here is a **pure Java value object** example. Do not assume that putting `@PrimaryKeyClass` on any record works identically to a field-annotated key class across every version of Spring Data Cassandra. Record mapping, annotation targets, constructor binding, and AOT support must be verified against your **actual Spring Boot/Spring Data Cassandra/Java driver stack** with integration tests.
 
-Tương tự, Lombok `@Value` có thể giúp tạo lớp bất biến, nhưng annotation mapping và đường tạo đối tượng vẫn phải được khai báo đúng. **Tính bất biến của Java** và **khả năng ánh xạ của framework** là hai điều kiện cần kiểm tra riêng.
+Similarly, Lombok `@Value` helps create immutable classes, yet mapping annotations and instantiation paths must still be declared properly. **Java immutability** and **framework mapping support** are two separate requirements to verify.
 
-## 9. Kiểm thử equals/hashCode và mapping
+## 9. Testing equals/hashCode and Mapping
 
-### 9.1. Unit test kiểm tra hợp đồng Java
+### 9.1. Unit Tests for the Java Contract
 
-Các bài test tối thiểu:
+Minimum tests:
 
 ~~~java
 @Test
@@ -461,75 +461,75 @@ void eachPrimaryKeyComponentAffectsEquality() {
 }
 ~~~
 
-Các đoạn test cần import JUnit 5, `java.util.Set`, `HashSet`, `UUID`, `LocalDate`, `Instant` và các assertion thích hợp. Chúng kiểm tra **logic value object** nhưng chưa chứng minh Spring Data Cassandra ánh xạ đúng thành phần khóa.
+These tests need JUnit 5 imports, `java.util.Set`, `HashSet`, `UUID`, `LocalDate`, `Instant`, and the corresponding assertions. They verify **value object logic** but do not yet prove that Spring Data Cassandra maps the key components properly.
 
-### 9.2. Test tích hợp đọc/ghi Cassandra
+### 9.2. Integration Tests Reading/Writing Cassandra
 
-Tạo keyspace/bảng `events_by_user_day` theo schema đã khai báo, dùng Cassandra thật trong môi trường thử nghiệm hoặc môi trường test tương đương. Sau đó:
+Create the `events_by_user_day` keyspace/table using the declared schema on a real Cassandra instance in a test or equivalent environment. Then:
 
-1. Khởi tạo `EventKey` với timestamp đã chuẩn hóa đến mili giây.
-2. Lưu entity qua repository hoặc `CassandraTemplate`.
-3. Đọc lại bằng `findById(key)`; kiểm tra `equals` và `hashCode` của khóa trước/sau đọc.
-4. Truy vấn trực tiếp CQL bằng đầy đủ thành phần khóa để xác thực mapping `PARTITIONED`/`CLUSTERED`, `ordinal` và tên cột.
-5. Ghi sự kiện thứ hai có cùng partition key nhưng khác `event_id`; kiểm tra cả hai cùng tồn tại và hai đối tượng khóa **không bằng nhau**.
-6. Thử timestamp có nano giây, quan sát vòng chuyển đổi rồi áp dụng quy tắc chuẩn hóa thống nhất.
-7. Đảm bảo thay đổi `eventType` không làm đổi khóa hoặc khiến logic tìm kiếm theo ID thất bại.
+1. Construct an `EventKey` with a millisecond-normalized timestamp.
+2. Save the entity via the repository or `CassandraTemplate`.
+3. Read it back with `findById(key)`; verify `equals` and `hashCode` of the key before and after reading.
+4. Query directly via CQL using all key components to verify `PARTITIONED`/`CLUSTERED` mapping, `ordinal`, and column names.
+5. Write a second event with the same partition key but a different `event_id`; verify both coexist and the two key objects are **not equal**.
+6. Test a nanosecond timestamp, observe the conversion round-trip, and apply consistent normalization.
+7. Confirm that updating `eventType` neither changes the key nor breaks ID lookups.
 
-Test với **mock repository** không kiểm tra được tính tương thích constructor binding, codec Cassandra, độ chính xác timestamp, mapping cột hay hành vi upsert. Đây là lý do test tích hợp cần có đối với cấu trúc khóa tổng hợp.
+Testing with a **mock repository** cannot validate constructor binding, Cassandra codecs, timestamp precision, column mapping, or upsert behavior. That is why integration tests are essential for composite key structures.
 
-### 9.3. Bảng kiểm tra nhanh
+### 9.3. Quick Verification Table
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| Hai instance khác địa chỉ nhưng cùng đủ thành phần khóa | `equals == true` và `hashCode` bằng nhau |
-| Khác một thành phần partition key | `equals == false` |
-| Khác một clustering column | `equals == false` |
-| So sánh với `null` hoặc loại đối tượng khác | `equals == false` |
-| Lưu khóa trong `HashSet` và truy vấn lại bằng instance cùng giá trị | Tìm thấy |
-| Đổi cột thường của entity | Khóa không đổi |
-| Đổi khóa nghiệp vụ | Tạo key mới, xử lý chuyển và xóa hàng cũ theo quy trình |
-| Lưu/đọc từ Cassandra | Giá trị khóa đọc lại bằng giá trị khóa đầu vào đã chuẩn hóa |
+| Two distinct instances with identical full key components | `equals == true` and equal `hashCode` |
+| One partition key component differs | `equals == false` |
+| One clustering column differs | `equals == false` |
+| Compared against `null` or another type | `equals == false` |
+| Stored in a `HashSet` and queried with an equal-value instance | Found |
+| Regular column of entity changes | Key stays unchanged |
+| Business key must change | Create new key, handle move and deletion of old row by workflow |
+| Saved/read back from Cassandra | Read-back key equals normalized input key |
 
-## 10. Liên hệ với thiết kế dữ liệu phân tán
+## 10. Connection to Distributed Data Design
 
-Một đối tượng khóa có `equals/hashCode` đúng **không đủ** để bảo đảm một hệ thống Cassandra hiệu quả. Khi thiết kế bảng theo truy vấn vẫn cần:
+A key object with correct `equals/hashCode` is **not sufficient** to guarantee an efficient Cassandra system. Query-driven table design still requires:
 
-- **Partition key:** chọn đủ độ phân tán, không tạo hot partition, không để partition tăng không giới hạn.
-- **Clustering key:** phản ánh thứ tự dữ liệu thực sự cần đọc, phù hợp với truy vấn CQL và paging.
-- **Tính nhất quán:** hiểu số replica được yêu cầu theo consistency level và nguy cơ timeout/kết quả chưa chắc chắn.
-- **Đổi khóa:** nếu một thuộc tính nghiệp vụ thay đổi thường xuyên, cân nhắc có nên dùng nó làm partition key hay phải có bảng tra cứu theo ID ổn định và các bảng phục vụ truy vấn riêng.
-- **Paging:** paging state gắn với truy vấn; khóa và thứ tự cần được thiết kế ổn định để phân trang có ý nghĩa.
-- **Hiệu năng:** ghi/xóa khi đổi khóa có chi phí và sinh tombstone; khóa bất biến trong Java giúp tránh thao tác sai nhưng không xóa được chi phí hệ phân tán.
+- **Partition key:** ensure enough cardinality/distribution, avoid hot partitions, and prevent unbounded partition growth.
+- **Clustering key:** reflect the actual read ordering required, aligned with CQL queries and paging.
+- **Consistency:** understand the replica count required by your consistency level and the risk of timeouts or stale/uncertain reads.
+- **Key changes:** if a business attribute changes frequently, evaluate whether it belongs in the partition key or whether you should use a lookup table keyed by a stable ID plus separate query tables.
+- **Paging:** paging state is bound to a query; keys and sort orders must remain stable for pagination to make sense.
+- **Performance:** writing/deleting when moving keys incurs overhead and creates tombstones; an immutable key in Java prevents coding mistakes, not distributed-system costs.
 
-Chẳng hạn, nếu người dùng thường xuyên đổi `event_day` hoặc chuyển sự kiện sang user khác, việc dùng các thuộc tính đó trong partition key có thể gây nhiều lần ghi mới/xóa cũ. Hãy đánh giá **access pattern** và thiết kế đường tra cứu phù hợp thay vì cố “cho phép setter” lên `EventKey`.
+For example, if users frequently change `event_day` or reassign events to another user, placing those attributes in the partition key will cause frequent inserts and deletes. Evaluate the **access pattern** and design appropriate lookup paths instead of trying to "enable setters" on `EventKey`.
 
-## 11. Những hiểu nhầm phổ biến
+## 11. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Hai đối tượng khóa Java khác nhau luôn là hai hàng Cassandra khác nhau.” | Hai instance có **cùng toàn bộ primary key** mô tả cùng định danh hàng |
-| “Chỉ cần so sánh partition key.” | **Clustering columns** cũng góp phần định danh hàng |
-| “Có `equals` là đủ, không cần `hashCode`.” | Hai phương thức phải tuân theo hợp đồng nhất quán để collection hoạt động đúng |
-| “Hash code của Java giúp Cassandra chọn replica.” | Cassandra tính **partition token** bằng thuật toán của cluster, độc lập với Java `hashCode` |
-| “Thay setter của khóa rồi save sẽ tự xóa hàng cũ.” | Khóa mới dẫn tới hàng mới; cần xử lý xóa hàng cũ riêng |
-| “`@Data` luôn là lựa chọn tốt nhất cho key class.” | Setter và trường phát sinh có thể phá bất biến/ngữ nghĩa định danh |
-| “Record Java luôn mapping tốt trên mọi phiên bản Spring Data Cassandra.” | Khả năng mapping phải xác minh theo phiên bản và test tích hợp |
-| “`Instant` nano giây đọc lại vẫn bằng nguyên giá trị khóa.” | CQL timestamp lưu ở độ chính xác mili giây, cần chuẩn hóa |
-| “Dùng khóa bất biến bảo đảm transaction xuyên partition.” | Bất biến giải quyết hành vi đối tượng; transaction phân tán là vấn đề khác |
+| "Two distinct Java key instances always mean two distinct Cassandra rows." | Two instances with the **exact same full primary key** represent the same row identity |
+| "Only comparing the partition key is enough." | **Clustering columns** also contribute to row identity |
+| "Implementing `equals` alone is enough; `hashCode` isn't needed." | Both methods must follow a consistent contract for collections to work properly |
+| "Java's hash code helps Cassandra pick replicas." | Cassandra computes **partition tokens** using the cluster partitioner, independent of Java `hashCode` |
+| "Calling a key setter and then `save` automatically deletes the old row." | A new key writes a new row; the old row must be deleted explicitly |
+| "`@Data` is always the best choice for key classes." | Generated setters and extra fields can break immutability or identity semantics |
+| "Java records always map cleanly on every Spring Data Cassandra version." | Mapping support must be verified per version with integration tests |
+| "Nanosecond `Instant` reads back equal to the original key value." | CQL timestamps store millisecond precision, requiring normalization |
+| "Using immutable keys guarantees cross-partition transactions." | Immutability governs Java object behavior; distributed transactions are a separate concern |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Trong bảng `events_by_user_day`, năm thành phần primary key là gì? Thành phần nào là partition key, thành phần nào là clustering key?
-2. Vì sao hai `EventKey` khác instance nhưng cùng giá trị cần có cùng `hashCode()`?
-3. Vì sao không được bỏ `event_id` khỏi `equals()` dù `event_id` không tham gia tính partition token?
-4. Điều gì xảy ra khi đổi `eventDay` của một key đã được thêm vào `HashSet`?
-5. `@PrimaryKeyClass` và `@PrimaryKeyColumn` chịu trách nhiệm gì, còn `equals/hashCode` chịu trách nhiệm gì?
-6. Lớp `final` với field `final` và constructor binding có lợi ích gì đối với đối tượng khóa?
-7. Khi nào cần `@PersistenceCreator` hoặc kiểm tra constructor binding theo phiên bản Spring Data?
-8. Vì sao `@Data` hoặc việc thêm thuộc tính thường vào lớp khóa có thể nguy hiểm?
-9. Vì sao khóa chứa `Instant` cần quy tắc chuẩn hóa mili giây trước khi lưu vào cột `timestamp`?
-10. Vì sao cần cả unit test value equality và test tích hợp đọc/ghi Cassandra?
-11. Nếu nghiệp vụ cần đổi `user_id` của một sự kiện, lệnh `save` với khóa mới có tự xóa hàng cũ không?
-12. Khóa Java bất biến giúp giảm lỗi nào, và **không** giải quyết được những vấn đề phân tán nào?
+1. In `events_by_user_day`, what are the five primary key components? Which are partition key components and which are clustering key components?
+2. Why must two distinct `EventKey` instances with identical values produce the same `hashCode()`?
+3. Why must `event_id` not be omitted from `equals()`, even though `event_id` does not participate in partition token calculation?
+4. What happens if you change `eventDay` on a key after adding it to a `HashSet`?
+5. What are `@PrimaryKeyClass` and `@PrimaryKeyColumn` responsible for, versus what are `equals/hashCode` responsible for?
+6. What are the benefits of a `final` class with `final` fields and constructor binding for a key object?
+7. When do you need `@PersistenceCreator` or to verify constructor binding for your Spring Data version?
+8. Why can `@Data` or adding regular attributes to a key class be dangerous?
+9. Why does a key containing an `Instant` need a millisecond normalization rule before storing into a `timestamp` column?
+10. Why are both unit tests for value equality and Cassandra integration tests needed?
+11. If business logic must change an event's `user_id`, does calling `save` with the new key automatically delete the old row?
+12. Which bugs does an immutable Java key help prevent, and which distributed problems does it **not** solve?
 
-**Ghi nhớ:** đối tượng khóa trong Spring Data Cassandra nên được xem là **value object bất biến**, với `equals()` và `hashCode()` dựa trên **toàn bộ primary key**. Điều đó giữ cho Java collection, mapping và logic định danh nhất quán. Cassandra vẫn lưu trữ, định tuyến và cập nhật dữ liệu theo quy tắc của partition key, clustering key và các bảo đảm phân tán của chính nó.
+**Key takeaway:** treat a key object in Spring Data Cassandra as an **immutable value object**, with `equals()` and `hashCode()` based on the **full primary key**. This keeps Java collections, mapping, and identity logic consistent. Meanwhile, Cassandra continues to store, route, and update rows according to its own partition key, clustering key, and distributed guarantees.

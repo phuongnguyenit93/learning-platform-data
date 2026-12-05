@@ -1,37 +1,37 @@
-# type của link
+# Link type
 
-Trong một REST API có hypermedia, link không chỉ chứa URI để client truy cập. Link còn có thể mang metadata giúp client hiểu đích đến. Một metadata hữu ích là `type`: gợi ý media type của representation mà client có thể nhận khi đi theo link. Với Spring HATEOAS, có thể đặt giá trị này bằng `withType(...)` khi tạo `Link`.
+In a REST API with hypermedia, a link does not only contain a URI for the client to access. A link can also carry metadata that helps the client understand the target. One useful piece of metadata is `type`: a hint about the media type of the representation the client may receive when following the link. With Spring HATEOAS, this value can be set using `withType(...)` when creating a `Link`.
 
-Ví dụ, một đơn hàng có thể cung cấp link `download` đến file hóa đơn. Relation `download` cho biết mục đích của link; `type: application/pdf` gợi ý rằng đích link trả về tài liệu PDF. Client có thể dùng thông tin này để chọn biểu tượng, cách mở hoặc quyết định có hỗ trợ định dạng đó hay không.
+For example, an order might provide a `download` link to an invoice file. The `download` relation indicates the purpose of the link; `type: application/pdf` hints that the link target returns a PDF document. The client can use this information to choose an icon, decide how to open it, or determine whether that format is supported.
 
-## `type` mô tả điều gì?
+## What does `type` describe?
 
-Trong mô hình link của Web Linking, `type` là một media-type hint cho tài nguyên ở đích của link. Giá trị thường là một media type như:
+In the Web Linking model, `type` is a media-type hint for the resource at the link target. The value is typically a media type such as:
 
-| Giá trị `type` | Representation được gợi ý |
+| `type` value | Suggested representation |
 | --- | --- |
-| `application/hal+json` | Tài nguyên JSON theo định dạng HAL. |
-| `application/json` | Dữ liệu JSON. |
-| `application/pdf` | Tài liệu PDF. |
-| `text/html` | Trang HTML. |
-| `image/png` | Hình ảnh PNG. |
+| `application/hal+json` | JSON resource in HAL format. |
+| `application/json` | JSON data. |
+| `application/pdf` | PDF document. |
+| `text/html` | HTML page. |
+| `image/png` | PNG image. |
 
-`type` có ý nghĩa khi client muốn biết sơ bộ loại nội dung ở đích mà chưa cần tải tài nguyên. Chẳng hạn, giao diện có thể hiển thị nút tải PDF cho link có type `application/pdf`, hoặc dùng một trình xem phù hợp với media type được công bố.
+`type` is meaningful when the client wants a preliminary idea of the content kind at the target without fetching the resource first. For instance, a UI can show a PDF download button for a link with type `application/pdf`, or choose a viewer suited to the advertised media type.
 
-Đây là thông tin gợi ý, không phải cam kết bất biến rằng server chắc chắn sẽ trả về đúng media type đó trong mọi hoàn cảnh. Đích có thể phụ thuộc vào content negotiation, quyền truy cập, trạng thái tài nguyên hoặc cấu hình server. Client vẫn cần kiểm tra `Content-Type` thực tế trong HTTP response.
+This is advisory information, not an immutable guarantee that the server will definitely return that exact media type under all circumstances. The target may depend on content negotiation, access permissions, resource state, or server configuration. The client still needs to inspect the actual `Content-Type` in the HTTP response.
 
-## Phân biệt `type`, `rel`, `Accept` và `Content-Type`
+## Distinguishing `type`, `rel`, `Accept`, and `Content-Type`
 
-Các khái niệm này xuất hiện gần nhau nhưng trả lời những câu hỏi khác nhau:
+These concepts appear close together but answer different questions:
 
-| Thành phần | Câu hỏi được trả lời | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| `rel` | Link này có quan hệ hoặc mục đích gì với tài nguyên hiện tại? | `self`, `next`, `download`, `invoice` |
-| `type` của link | Đích link có thể cung cấp representation thuộc media type nào? | `application/pdf` |
-| HTTP `Accept` | Client muốn server trả về những media type nào cho request này? | `Accept: application/pdf` |
-| HTTP `Content-Type` | Body của response hiện tại thực tế có định dạng nào? | `Content-Type: application/pdf` |
+| `rel` | What relationship or purpose does this link have with the current resource? | `self`, `next`, `download`, `invoice` |
+| Link `type` | What media type of representation can the link target provide? | `application/pdf` |
+| HTTP `Accept` | Which media types does the client want the server to return for this request? | `Accept: application/pdf` |
+| HTTP `Content-Type` | What format does the current response body actually have? | `Content-Type: application/pdf` |
 
-Ví dụ, response HAL có thể công bố một link như sau:
+For example, a HAL response might advertise a link like this:
 
 ```json
 {
@@ -45,21 +45,21 @@ Ví dụ, response HAL có thể công bố một link như sau:
     "download": {
       "href": "https://shop.example/api/orders/7d3d5f70-8fcb-4d5d-9b3c-7c52b2a10042/invoice",
       "type": "application/pdf",
-      "title": "Tải hóa đơn PDF"
+      "title": "Download PDF invoice"
     }
   }
 }
 ```
 
-Ở đây `rel` là tên relation nằm trong `_links` (`self` và `download`). Thuộc tính `type` mô tả media type của representation ở URI đích. Nó không mô tả định dạng JSON của toàn bộ response HAL hiện tại. Response HAL được xác định bởi media type HTTP của chính response, thường là `application/hal+json`.
+Here `rel` is the relation name under `_links` (`self` and `download`). The `type` attribute describes the media type of the representation at the target URI. It does not describe the JSON format of the current HAL response as a whole. The HAL response itself is identified by the HTTP media type of the response, typically `application/hal+json`.
 
-Khi client theo link `download`, client có thể gửi `Accept: application/pdf`. Server trả file và đặt `Content-Type: application/pdf` nếu nội dung thực tế là PDF. `type` trong link giúp client chuẩn bị request, còn `Accept` và `Content-Type` vẫn thực hiện vai trò thương lượng và xác nhận định dạng HTTP.
+When the client follows the `download` link, it can send `Accept: application/pdf`. The server returns the file and sets `Content-Type: application/pdf` if the actual content is PDF. `type` in the link helps the client prepare the request, while `Accept` and `Content-Type` still perform HTTP format negotiation and confirmation.
 
-## Đặt type bằng Spring HATEOAS
+## Setting type with Spring HATEOAS
 
-Spring HATEOAS cung cấp `withType(String)` trên link/link builder. Giá trị truyền vào là media type dạng chuỗi, thường lấy từ các hằng của Spring như `MediaType.APPLICATION_PDF_VALUE` hoặc `MediaTypes.HAL_JSON_VALUE`.
+Spring HATEOAS provides `withType(String)` on links and link builders. The argument is a media type string, commonly taken from Spring constants such as `MediaType.APPLICATION_PDF_VALUE` or `MediaTypes.HAL_JSON_VALUE`.
 
-Ví dụ, assembler tạo self link đến representation HAL và link tải hóa đơn PDF:
+For example, an assembler creates a self link to the HAL representation and a link to download the PDF invoice:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -86,14 +86,14 @@ class OrderModelAssembler {
                         .downloadInvoice(order.getId()))
                         .withRel("download")
                         .withType(MediaType.APPLICATION_PDF_VALUE)
-                        .withTitle("Tải hóa đơn PDF"));
+                        .withTitle("Download PDF invoice"));
     }
 }
 ```
 
-`withType(...)` gắn metadata vào link. Nó không cấu hình `produces` cho controller và cũng không tự chuyển đổi response thành PDF. Endpoint đích phải tự trả đúng nội dung và media type.
+`withType(...)` attaches metadata to the link. It does not configure `produces` on the controller and does not convert responses to PDF automatically. The target endpoint must itself return the proper content and media type.
 
-Ví dụ controller công bố hai representation với media type riêng:
+Example controller publishing two representations with separate media types:
 
 ```java
 import java.util.UUID;
@@ -138,9 +138,9 @@ class OrderController {
 }
 ```
 
-`OrderService.createInvoicePdf` đại diện cho logic tạo hoặc lấy file PDF trong ứng dụng. Controller khai báo `produces = MediaType.APPLICATION_PDF_VALUE` và trả `Content-Type` phù hợp. Link assembler dùng cùng method `downloadInvoice` để tạo URI từ mapping, rồi đặt `type` là `application/pdf` để mô tả representation ở đích.
+`OrderService.createInvoicePdf` represents the application logic to generate or retrieve the PDF file. The controller declares `produces = MediaType.APPLICATION_PDF_VALUE` and returns the corresponding `Content-Type`. The link assembler uses the same `downloadInvoice` method to build the URI from the mapping, and sets `type` to `application/pdf` to describe the target representation.
 
-Nếu tạo link từ một URI đã biết mà không cần suy ra từ controller, có thể dùng `Link.of(...)`:
+If creating a link from a known URI without deriving it from a controller, you can use `Link.of(...)`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -150,14 +150,14 @@ Link documentation = Link.of(
         "https://docs.example.com/orders",
         "documentation")
         .withType(MediaType.TEXT_HTML_VALUE)
-        .withTitle("Tài liệu về đơn hàng");
+        .withTitle("Order documentation");
 ```
 
-Đối với URI nội bộ, link builder từ controller thường an toàn hơn vì URI được tạo theo mapping hiện hành. Với URI ngoài, `Link.of` phù hợp khi địa chỉ là một phần cấu hình hoặc được cung cấp từ nguồn dữ liệu đáng tin cậy.
+For internal URIs, a controller link builder is generally safer because the URI is generated from the active mapping. For external URIs, `Link.of` is suitable when the address comes from configuration or a trusted data source.
 
-## HAL serialize type như thế nào?
+## How does HAL serialize type?
 
-Trong HAL, metadata của link được serialize bên trong object của relation. Ví dụ:
+In HAL, link metadata is serialized inside the relation's object. Example:
 
 ```json
 {
@@ -165,37 +165,37 @@ Trong HAL, metadata của link được serialize bên trong object của relati
     "download": {
       "href": "https://shop.example/api/orders/42/invoice",
       "type": "application/pdf",
-      "title": "Tải hóa đơn PDF"
+      "title": "Download PDF invoice"
     }
   }
 }
 ```
 
-`href` là URI đích; `type` là media-type hint; `title` là nhãn dễ đọc cho người dùng hoặc công cụ. Client có thể đọc các thuộc tính này để trình bày liên kết phù hợp. `type` là metadata tùy chọn: nếu server không biết rõ media type đích hoặc endpoint hỗ trợ nhiều representation qua content negotiation, có thể bỏ qua thuộc tính này thay vì công bố một giá trị gây hiểu nhầm.
+`href` is the target URI; `type` is the media-type hint; `title` is a human-readable label for users or tools. Clients can read these attributes to present the link appropriately. `type` is optional metadata: if the server does not know the target media type or the endpoint supports multiple representations via content negotiation, this attribute can be omitted instead of advertising a misleading value.
 
-Một relation có thể có nhiều link. Nếu các link cùng relation nhưng trỏ đến các loại nội dung khác nhau, mỗi link có thể mang `type` riêng. Tuy nhiên, hãy đặt relation sao cho ý nghĩa chung vẫn nhất quán và client có thể chọn link phù hợp dựa trên metadata.
+A relation can have multiple links. If links under the same relation point to different content types, each link can carry its own `type`. However, keep the relation naming such that the overall meaning remains consistent and clients can select the appropriate link based on metadata.
 
-## Khi nào nên đặt `type`?
+## When should `type` be set?
 
-Nên đặt `type` khi server biết tương đối chắc chắn media type mà URI đích cung cấp và thông tin này giúp client ra quyết định trước khi truy cập. Ví dụ:
+Set `type` when the server knows with reasonable certainty what media type the target URI provides and that information helps clients make decisions before accessing it. For example:
 
-- Link `download` trỏ đến file PDF ổn định.
-- Link `image` trỏ đến ảnh PNG hoặc JPEG.
-- Link `self` trỏ đến resource HAL JSON có media type đã xác định.
-- Link `documentation` trỏ đến trang HTML.
+- A `download` link pointing to a stable PDF file.
+- An `image` link pointing to a PNG or JPEG image.
+- A `self` link pointing to a HAL JSON resource with an established media type.
+- A `documentation` link pointing to an HTML page.
 
-Có thể bỏ `type` trong các trường hợp sau:
+You can omit `type` in the following cases:
 
-- Đích hỗ trợ nhiều media type và server không biết client sẽ chọn loại nào.
-- Media type có thể thay đổi theo trạng thái hoặc cấu hình nhưng response không công bố rõ.
-- Thông tin chỉ được suy đoán từ phần mở rộng của URI.
-- Link trỏ đến một endpoint không kiểm soát được và không có metadata đáng tin cậy.
+- The target supports multiple media types and the server does not know which one the client will choose.
+- The media type may vary by state or configuration without the response publishing it explicitly.
+- The information is merely guessed from a URI file extension.
+- The link points to an uncontrolled endpoint without reliable metadata.
 
-Không nên dùng `type` để thay thế `rel`. `rel` cho biết client đang theo quan hệ nào; `type` cho biết loại representation được gợi ý ở đích. Một link `invoice` có thể có type `application/pdf`; relation `invoice` vẫn cần được giữ nguyên ngay cả khi hệ thống thay cách lưu file hoặc URI đích.
+Do not use `type` to replace `rel`. `rel` indicates which relationship the client is following; `type` indicates the suggested representation type at the target. An `invoice` link can have type `application/pdf`; the `invoice` relation must still remain consistent even if the system changes how files are stored or changes the target URI.
 
-## Kiểm thử metadata type
+## Testing type metadata
 
-Kiểm thử response HAL giúp bảo vệ metadata của link như một phần hợp đồng API. Với MockMvc, có thể kiểm tra relation, URI và type:
+Testing HAL responses helps protect link metadata as part of the API contract. With MockMvc, you can verify the relation, URI, and type:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -242,25 +242,25 @@ class OrderLinkTypeTest {
 }
 ```
 
-Test cần có fixture với đơn hàng tương ứng và dữ liệu hóa đơn có thể tạo được. Test đầu xác minh metadata `type` mà client nhìn thấy trong HAL; test thứ hai xác minh endpoint thực sự trả PDF. Hai kiểm tra này bổ sung cho nhau: một kiểm tra lời gợi ý trong link, một kiểm tra media type HTTP thực tế.
+The tests require fixtures with the corresponding order and generatable invoice data. The first test verifies the `type` metadata that clients see in HAL; the second test verifies that the endpoint actually returns PDF. These two checks complement each other: one verifies the hint in the link, and the other verifies the actual HTTP media type.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Nhầm `type` với `rel` | Client hiểu sai mục đích link. | Dùng `rel` cho quan hệ và `type` cho media type đích. |
-| Đặt `type` nhưng endpoint trả định dạng khác | Client chọn sai trình xử lý nội dung. | Đồng bộ metadata với `produces` và kiểm thử `Content-Type`. |
-| Nghĩ `withType` tự cấu hình controller | Endpoint không thực sự trả representation được gợi ý. | Cấu hình `produces` và response body riêng tại endpoint. |
-| Dùng phần mở rộng URL làm type | Media type có thể sai hoặc lỗi thời. | Dùng media type do server kiểm soát và xác minh. |
-| Dùng `type` thay cho content negotiation | Client không thương lượng được định dạng cần nhận. | Gửi `Accept` và đọc `Content-Type` của response. |
+| Confusing `type` with `rel` | Clients misunderstand the link's purpose. | Use `rel` for the relationship and `type` for the target media type. |
+| Setting `type` while the endpoint returns another format | Clients pick the wrong content handler. | Keep metadata aligned with `produces` and test `Content-Type`. |
+| Thinking `withType` configures the controller automatically | The endpoint does not actually return the hinted representation. | Configure `produces` and the response body separately on the endpoint. |
+| Using URL file extensions as `type` | Media type may be wrong or outdated. | Use a server-controlled and verified media type. |
+| Using `type` instead of content negotiation | Clients cannot negotiate the desired format. | Send `Accept` and read the response `Content-Type`. |
 
-## Nguyên tắc thiết kế
+## Design principles
 
-- Dùng `withType(String)` để thêm media-type hint vào link khi biết loại representation ở đích.
-- Dùng giá trị media type chuẩn như `application/pdf`, `text/html` hoặc `application/hal+json`.
-- Giữ `rel` để mô tả ý nghĩa quan hệ; không dùng `type` làm tên hành động.
-- Đồng bộ type hint với `produces` và `Content-Type` của endpoint đích.
-- Xem `type` là gợi ý và luôn xử lý response dựa trên HTTP headers thực tế.
-- Kiểm thử cả thuộc tính `type` trong HAL và media type thực tế của endpoint.
+- Use `withType(String)` to add a media-type hint to a link when the target representation kind is known.
+- Use standard media type values such as `application/pdf`, `text/html`, or `application/hal+json`.
+- Keep `rel` to describe relationship semantics; do not use `type` as an action name.
+- Align the type hint with `produces` and the `Content-Type` of the target endpoint.
+- Treat `type` as a hint and always handle responses based on actual HTTP headers.
+- Test both the `type` attribute in HAL and the actual media type of the endpoint.
 
-Thuộc tính `type` giúp client hiểu sơ bộ nội dung ở đích link và chuẩn bị cách xử lý phù hợp. Khi được công bố chính xác, nó bổ sung thông tin có ích cho hypermedia mà không làm thay đổi vai trò của relation, content negotiation hoặc HTTP response headers.
+The `type` attribute helps clients understand the content at a link target in advance and prepare appropriate handling. When published accurately, it adds useful information to hypermedia without altering the role of relations, content negotiation, or HTTP response headers.

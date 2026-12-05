@@ -1,97 +1,97 @@
-# Tên cookie SESSION, JSESSIONID và tương tác với phiên container
+# SESSION, JSESSIONID Cookie Names and Interaction with Container Sessions
 
-Cookie session thường chỉ mang một mã định danh để trình duyệt gửi lại ở request tiếp theo. Dữ liệu phiên như trạng thái đăng nhập, giỏ hàng hoặc các attributes khác được lưu ở phía máy chủ. Vì vậy, nhìn thấy cookie `JSESSIONID` hay `SESSION` trong trình duyệt chưa đủ để kết luận session được lưu ở đâu. Điều cần xác định là thành phần nào đọc cookie đó và dùng mã bên trong để tìm dữ liệu phiên.
+A session cookie typically carries only an identifier for the browser to send back on the next request. Session data such as login status, shopping cart, or other attributes is stored on the server side. Therefore, seeing a `JSESSIONID` or `SESSION` cookie in the browser is not enough to conclude where the session is stored. What needs to be determined is which component reads that cookie and uses the ID inside to look up the session data.
 
-Trong ứng dụng Servlet, `JSESSIONID` thường là tên cookie mặc định của servlet container. Khi tích hợp Spring Session, tên cookie mặc định thường là `SESSION`. Cả hai mô hình vẫn có thể cung cấp API `HttpSession` cho controller, nhưng session manager của container và `SessionRepository` của Spring Session là hai cơ chế quản lý dữ liệu khác nhau.
+In Servlet applications, `JSESSIONID` is typically the servlet container's default cookie name. When integrating Spring Session, the default cookie name is typically `SESSION`. Both models can still expose the `HttpSession` API to controllers, but the container's session manager and Spring Session's `SessionRepository` are two different data management mechanisms.
 
-## 1. Cookie mang session ID, không mang toàn bộ session
+## 1. The Cookie Carries the Session ID, Not the Entire Session
 
-HTTP là giao thức không lưu trạng thái giữa các request. Để liên kết nhiều request thành một phiên làm việc, máy chủ tạo một session ID và gửi ID đó cho client. Trình duyệt lưu ID trong cookie và tự động gửi cookie phù hợp ở những request tiếp theo.
+HTTP is a stateless protocol between requests. To link multiple requests into a single working session, the server generates a session ID and sends that ID to the client. The browser stores the ID in a cookie and automatically sends the appropriate cookie on subsequent requests.
 
-Ví dụ một response có thể chứa:
+Example of a response that may contain:
 
 ```http
 Set-Cookie: SESSION=abc123; Path=/; HttpOnly; Secure; SameSite=Lax
 ```
 
-Request tiếp theo có thể gửi:
+The subsequent request may send:
 
 ```http
 Cookie: SESSION=abc123
 ```
 
-Giá trị `abc123` trong ví dụ chỉ minh họa một mã định danh. Cookie không cần chứa attributes của session. Khi nhận request, máy chủ lấy ID từ cookie, tra cứu session trong nơi lưu trữ tương ứng, rồi cung cấp dữ liệu cho ứng dụng.
+The value `abc123` in the example merely illustrates an identifier. The cookie does not need to contain the session attributes. When receiving a request, the server extracts the ID from the cookie, looks up the session in the corresponding store, and provides the data to the application.
 
-Tách ID khỏi dữ liệu phiên có một số lợi ích:
+Separating the ID from the session data has several benefits:
 
-- Dữ liệu phiên có thể được lưu trong bộ nhớ container, Redis, JDBC hoặc repository khác.
-- Client chỉ giữ một định danh ngắn, không phải toàn bộ dữ liệu phiên.
-- Máy chủ có thể thu hồi session bằng cách xóa hoặc vô hiệu hóa dữ liệu phía máy chủ.
-- Nhiều instance có thể cùng khôi phục một phiên nếu chúng dùng chung repository và cấu hình tương thích.
+- Session data can be stored in container memory, Redis, JDBC, or another repository.
+- The client holds only a short identifier, not the entire session data.
+- The server can revoke a session by deleting or invalidating the server-side data.
+- Multiple instances can restore the same session if they share a repository and compatible configuration.
 
-Session ID là thông tin nhạy cảm. Người khác có được ID còn hiệu lực có thể có khả năng sử dụng phiên của người dùng. Không ghi giá trị cookie session vào log công khai, URL hoặc hệ thống phân tích không được bảo vệ.
+The session ID is sensitive information. Someone who obtains an active ID may be able to use the user's session. Do not log session cookie values into public logs, URLs, or unprotected analytics systems.
 
-## 2. JSESSIONID và SESSION đến từ đâu?
+## 2. Where Do JSESSIONID and SESSION Come From?
 
-### JSESSIONID: cookie thường gặp của servlet container
+### JSESSIONID: The Common Cookie of Servlet Containers
 
-Khi ứng dụng dùng session manager mặc định của Tomcat, Jetty hoặc một servlet container khác, container thường tạo cookie có tên `JSESSIONID`. Container đọc ID này để tìm session trong cơ chế quản lý của nó. Trong cấu hình phổ biến, session được lưu trong bộ nhớ của tiến trình container; cơ chế lưu bền hoặc clustering tùy nhà cung cấp và cấu hình.
+When an application uses the default session manager of Tomcat, Jetty, or another servlet container, the container typically creates a cookie named `JSESSIONID`. The container reads this ID to find the session in its management mechanism. In common configurations, sessions are stored in the container process's memory; persistence or clustering mechanisms depend on the vendor and configuration.
 
-### SESSION: cookie mặc định của Spring Session
+### SESSION: The Default Cookie of Spring Session
 
-Khi ứng dụng Servlet dùng Spring Session với `CookieHttpSessionIdResolver`, `DefaultCookieSerializer` thường sử dụng tên cookie `SESSION`. Resolver đọc cookie, chuyển ID cho Spring Session và dùng ID đó để tìm session qua `SessionRepository`. Repository có thể kết nối tới Redis hoặc JDBC.
+When a Servlet application uses Spring Session with `CookieHttpSessionIdResolver`, `DefaultCookieSerializer` typically uses the cookie name `SESSION`. The resolver reads the cookie, passes the ID to Spring Session, and uses that ID to look up the session via `SessionRepository`. The repository can connect to Redis or JDBC.
 
-| Đặc điểm | `JSESSIONID` trong mô hình container | `SESSION` trong mô hình Spring Session |
+| Characteristic | `JSESSIONID` in the container model | `SESSION` in the Spring Session model |
 |---|---|---|
-| Thành phần thường tạo cookie | Servlet container | Spring Session cookie resolver/serializer |
-| Thành phần tìm session | Session manager của container | `SessionRepository` |
-| Nơi lưu phổ biến | Bộ nhớ container hoặc cơ chế clustering riêng | Redis, JDBC hoặc repository được hỗ trợ |
-| API ứng dụng | `HttpSession` | `HttpSession` qua `SessionRepositoryFilter` |
-| Phạm vi chia sẻ | Theo khả năng clustering của container | Các instance dùng chung repository và cấu hình tương thích |
+| Component that typically creates the cookie | Servlet container | Spring Session cookie resolver/serializer |
+| Component that looks up the session | Container's session manager | `SessionRepository` |
+| Common storage location | Container memory or vendor clustering mechanism | Redis, JDBC, or a supported repository |
+| Application API | `HttpSession` | `HttpSession` via `SessionRepositoryFilter` |
+| Sharing scope | According to container clustering capabilities | Instances sharing a repository and compatible configuration |
 
-Tên cookie là mặc định phổ biến, không phải định danh bắt buộc của loại session. Container có thể được cấu hình đổi tên `JSESSIONID`; Spring Session cũng có thể đổi `SESSION` thành một tên khác. Việc đổi tên cookie không thay đổi nơi lưu dữ liệu phiên.
+Cookie names are common defaults, not mandatory identifiers of session type. A container can be configured to rename `JSESSIONID`; Spring Session can also change `SESSION` to another name. Changing the cookie name does not change where session data is stored.
 
-## 3. Spring Session đọc và ghi cookie như thế nào?
+## 3. How Does Spring Session Read and Write Cookies?
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` bọc request và response. Theo mặc định, Spring Session dùng `CookieHttpSessionIdResolver` để nhận và gửi session ID. Resolver sử dụng `CookieSerializer` để chuyển ID thành cookie trong response và đọc cookie từ request.
+In a Servlet application, `SessionRepositoryFilter` wraps the request and response. By default, Spring Session uses `CookieHttpSessionIdResolver` to receive and send the session ID. The resolver uses `CookieSerializer` to turn the ID into a cookie in the response and read the cookie from the request.
 
-Luồng request điển hình:
+Typical request flow:
 
-1. Trình duyệt gửi cookie `SESSION` kèm session ID.
-2. `SessionRepositoryFilter` nhận request trước các thành phần ứng dụng truy cập session.
-3. `CookieHttpSessionIdResolver` đọc cookie và cung cấp ID cho Spring Session.
-4. `SessionRepository` tìm session theo ID trong Redis, JDBC hoặc repository đã cấu hình.
-5. Request wrapper cung cấp API `HttpSession` cho controller và các thành phần Servlet.
-6. Khi session được tạo hoặc thay đổi, Spring Session lưu dữ liệu theo chính sách flush/save của cấu hình.
-7. Resolver ghi cookie session ID vào response khi cần.
+1. The browser sends the `SESSION` cookie along with the session ID.
+2. `SessionRepositoryFilter` receives the request before application components access the session.
+3. `CookieHttpSessionIdResolver` reads the cookie and provides the ID to Spring Session.
+4. `SessionRepository` finds the session by ID in Redis, JDBC, or the configured repository.
+5. The request wrapper provides the `HttpSession` API to controllers and Servlet components.
+6. When the session is created or modified, Spring Session saves data according to the configuration's flush/save policy.
+7. The resolver writes the session ID cookie to the response when needed.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant F as SessionRepositoryFilter
     participant I as CookieHttpSessionIdResolver
     participant R as SessionRepository
     participant D as Redis/JDBC
-    participant A as Ứng dụng
-    B->>F: Request với Cookie: SESSION=id
-    F->>I: Phân giải session ID
+    participant A as Application
+    B->>F: Request with Cookie: SESSION=id
+    F->>I: Resolve session ID
     I-->>F: id
     F->>R: findById(id)
-    R->>D: Đọc session
-    D-->>R: Dữ liệu phiên
+    R->>D: Read session
+    D-->>R: Session data
     R-->>F: Session
     F->>A: Request wrapper / HttpSession
-    A-->>F: Thay đổi attributes
+    A-->>F: Modify attributes
     F->>R: save(session)
-    R->>D: Ghi dữ liệu
-    F-->>B: Response và Set-Cookie khi cần
+    R->>D: Write data
+    F-->>B: Response and Set-Cookie when needed
 ```
 
-Cookie resolver chỉ xử lý việc trao đổi ID qua HTTP. Repository chịu trách nhiệm lưu và khôi phục dữ liệu. Vì vậy, đổi cookie name không làm Spring Session tự động đọc session trong bộ nhớ của container.
+The cookie resolver only handles exchanging the ID over HTTP. The repository is responsible for storing and restoring data. Therefore, changing the cookie name does not make Spring Session automatically read sessions from container memory.
 
-## 4. Đổi tên cookie Spring Session
+## 4. Renaming the Spring Session Cookie
 
-Có thể cấu hình `DefaultCookieSerializer` thành một bean để đổi tên cookie và điều chỉnh các thuộc tính bảo mật. Ví dụ:
+You can configure `DefaultCookieSerializer` as a bean to change the cookie name and adjust security attributes. For example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -114,15 +114,15 @@ class SessionCookieConfiguration {
 }
 ```
 
-Trong ví dụ, tên cookie được đặt tường minh là `SESSION`, cũng là mặc định thường gặp của Spring Session. `HttpOnly` hạn chế JavaScript đọc cookie; `Secure` yêu cầu trình duyệt chỉ gửi cookie qua HTTPS; `SameSite` kiểm soát việc gửi cookie trong một số ngữ cảnh cross-site. Chọn `SameSite` theo luồng đăng nhập, chuyển hướng từ nhà cung cấp định danh và yêu cầu tích hợp của ứng dụng.
+In this example, the cookie name is explicitly set to `SESSION`, which is also Spring Session's common default. `HttpOnly` restricts JavaScript from reading the cookie; `Secure` instructs the browser to send the cookie only over HTTPS; `SameSite` controls cookie transmission in certain cross-site contexts. Choose `SameSite` based on login flows, redirects from identity providers, and the application's integration requirements.
 
-Chỉ bật `Secure` khi ứng dụng được truy cập bằng HTTPS. Nếu ứng dụng chạy sau reverse proxy hoặc load balancer kết thúc TLS, cần cấu hình forwarded headers và chỉ tin proxy được kiểm soát để ứng dụng nhận biết scheme gốc chính xác. Nếu ứng dụng nghĩ request là HTTP, serializer có thể tạo cookie không có thuộc tính Secure dù client bên ngoài truy cập qua HTTPS.
+Only enable `Secure` when the application is accessed over HTTPS. If the application runs behind a reverse proxy or load balancer that terminates TLS, configure forwarded headers and trust only controlled proxies so the application recognizes the original scheme accurately. If the application thinks the request is HTTP, the serializer may generate cookies without the Secure attribute even though external clients connect via HTTPS.
 
-Có thể tùy chỉnh thêm cookie path, domain và max-age qua `DefaultCookieSerializer`. Chỉ đặt domain rộng khi thực sự cần chia sẻ cookie giữa các subdomain; phạm vi càng rộng thì càng nhiều ứng dụng có thể nhận cookie đó. Cookie path nên giới hạn trong phạm vi ứng dụng khi có nhiều ứng dụng trên cùng host. Max-age của cookie điều khiển thời gian trình duyệt giữ cookie, còn timeout của session điều khiển thời gian session được xem là không hoạt động ở phía máy chủ.
+You can further customize cookie path, domain, and max-age via `DefaultCookieSerializer`. Only set a broad domain when truly needing to share cookies across subdomains; the wider the scope, the more applications can receive that cookie. Cookie path should be restricted to the application's scope when multiple applications share a host. Cookie max-age controls how long the browser keeps the cookie, while session timeout controls how long the session is considered inactive on the server side.
 
-## 5. Có thể dùng JSESSIONID cho Spring Session không?
+## 5. Can JSESSIONID Be Used for Spring Session?
 
-Có. Spring Session có thể được cấu hình dùng tên cookie `JSESSIONID`:
+Yes. Spring Session can be configured to use the cookie name `JSESSIONID`:
 
 ```java
 @Bean
@@ -136,43 +136,43 @@ CookieSerializer cookieSerializer() {
 }
 ```
 
-Điều này hữu ích khi một hệ thống cần giữ tên cookie đã được client hoặc một lớp tích hợp kỳ vọng. Tuy nhiên, sau khi cấu hình như vậy, `JSESSIONID` do Spring Session phát vẫn chứa ID được Spring Session phân giải và tìm trong repository. Tên giống cookie mặc định của container không biến session Redis/JDBC thành session do container quản lý.
+This is useful when a system needs to keep a cookie name already expected by clients or an integration layer. However, after configuring it this way, the `JSESSIONID` issued by Spring Session still contains an ID resolved by Spring Session and looked up in the repository. Having the same name as the container's default cookie does not turn a Redis/JDBC session into a container-managed session.
 
-Nếu container cũng phát `JSESSIONID`, hai cơ chế có thể xung đột. Cần bảo đảm chỉ một thành phần quản lý cookie đó trong phạm vi domain/path tương ứng, đồng thời bảo đảm `SessionRepositoryFilter` chạy trước filter hoặc code khác có thể tạo session native.
+If the container also issues `JSESSIONID`, the two mechanisms may conflict. Ensure only one component manages that cookie within the corresponding domain/path scope, and ensure `SessionRepositoryFilter` runs before any other filter or code that could create a native session.
 
-## 6. Khi JSESSIONID và SESSION cùng xuất hiện
+## 6. When JSESSIONID and SESSION Appear Together
 
-Một ứng dụng có thể phát cả `JSESSIONID` và `SESSION` nếu container tạo session native và Spring Session tạo session riêng. Điều này có thể xảy ra khi một filter, listener hoặc thành phần tích hợp gọi `request.getSession()` trước khi request được bọc bởi `SessionRepositoryFilter`, hoặc khi ứng dụng cố ý dùng hai cơ chế độc lập.
+An application can issue both `JSESSIONID` and `SESSION` if the container creates a native session and Spring Session creates its own session. This can happen when a filter, listener, or integration component calls `request.getSession()` before the request is wrapped by `SessionRepositoryFilter`, or when the application intentionally uses two independent mechanisms.
 
-Hai cookie có tên khác nhau có thể cùng tồn tại trong trình duyệt. Khi request gửi cả hai, container có thể dùng `JSESSIONID` để liên kết session native, còn Spring Session dùng `SESSION` để tra cứu repository. Khi đó một request có thể mang theo hai định danh phiên khác nhau. Controller thông qua request wrapper của Spring Session thường thao tác trên session do Spring Session cung cấp; thành phần chạy trước filter có thể đã tạo hoặc dùng session container.
+Two cookies with different names can coexist in the browser. When a request sends both, the container may use `JSESSIONID` to bind the native session, while Spring Session uses `SESSION` to query the repository. A single request can then carry two distinct session identifiers. Controllers using Spring Session's request wrapper normally operate on the session provided by Spring Session; a component running before the filter may have created or used the container session.
 
-Các dấu hiệu cần điều tra:
+Signs that warrant investigation:
 
-- Response có hai header `Set-Cookie` cho `JSESSIONID` và `SESSION`.
-- Một session xuất hiện trong bộ nhớ container nhưng không có bản ghi tương ứng trong Redis/JDBC.
-- Controller nhìn thấy attribute đã đặt ở request trước, nhưng một filter khác lại không nhìn thấy attribute đó.
-- Đăng xuất xong mà một cookie vẫn còn hoặc một session vẫn được lưu ở một nơi.
+- The response contains two `Set-Cookie` headers for `JSESSIONID` and `SESSION`.
+- A session appears in container memory with no corresponding record in Redis/JDBC.
+- A controller sees an attribute set in a previous request, but another filter does not see that attribute.
+- After logging out, one cookie remains or a session stays stored in one place.
 
-Không phải mọi response có hai cookie đều sai. Điều quan trọng là xác định ứng dụng có chủ đích dùng hai session hay không. Nếu chỉ muốn Spring Session quản lý session Servlet, hãy kiểm tra thứ tự filter và mọi vị trí tạo session trước filter để loại bỏ session container không cần thiết.
+Not every response with two cookies is wrong. What matters is determining whether the application intentionally uses two sessions. If you only want Spring Session to manage Servlet sessions, check filter ordering and every place creating a session before the filter to eliminate unnecessary container sessions.
 
-## 7. Domain, path và trùng tên cookie
+## 7. Domain, Path, and Duplicate Cookie Names
 
-Trình duyệt xác định cookie theo các thuộc tính như tên, domain và path. Hai cookie cùng tên có thể tồn tại nếu phạm vi domain hoặc path khác nhau. Khi gửi request, header `Cookie` chỉ mang tên và giá trị; thông tin path/domain không được gửi kèm. Nếu request phù hợp với nhiều cookie trùng tên, server có thể nhận nhiều cặp cùng tên và cách thư viện phân giải có thể không như ứng dụng mong đợi.
+Browsers identify cookies by attributes such as name, domain, and path. Two cookies with the same name can exist if their domain or path scopes differ. When sending a request, the `Cookie` header carries only names and values; path/domain metadata is not included. If a request matches multiple cookies with the same name, the server may receive multiple pairs with the same name, and how the library resolves them may not match what the application expects.
 
-Ví dụ, hai ứng dụng cùng host có thể đặt cookie `SESSION` với path `/app-a` và `/app-b`. Nếu cấu hình path quá rộng hoặc các ứng dụng cùng đặt path `/`, cookie có thể được gửi đến nhiều endpoint. Tránh tạo nhiều cookie cùng tên, domain và path nhưng do các session manager khác nhau quản lý.
+For example, two applications on the same host might set a `SESSION` cookie with paths `/app-a` and `/app-b`. If path configuration is too broad or both applications set path `/`, cookies may be sent to multiple endpoints. Avoid creating multiple cookies with the same name, domain, and path managed by different session managers.
 
-Khi triển khai nhiều ứng dụng hoặc nhiều subdomain:
+When deploying multiple applications or multiple subdomains:
 
-- Đặt cookie name riêng nếu các ứng dụng có session độc lập.
-- Chọn path đúng với context path của ứng dụng.
-- Chỉ đặt domain chung khi thật sự cần chia sẻ cookie và đã thiết kế cơ chế xác thực/chia sẻ session phù hợp.
-- Không dùng chung tên cookie như một cách giả định chia sẻ session; các ứng dụng còn phải dùng chung repository, namespace, cách serialization và quy tắc xác thực.
+- Set distinct cookie names if the applications have independent sessions.
+- Choose a path matching the application's context path.
+- Set a shared domain only when cookie sharing is genuinely needed and an appropriate authentication/session-sharing mechanism is designed.
+- Do not use a shared cookie name as an assumption for session sharing; applications must also share the repository, namespace, serialization format, and authentication rules.
 
-## 8. Resolver có thể dùng header thay cho cookie
+## 8. Resolvers Can Use Headers Instead of Cookies
 
-Mặc định trong ứng dụng Servlet, Spring Session thường dùng cookie resolver. Với client API hoặc một hệ thống không sử dụng cookie trình duyệt, có thể chọn `HeaderHttpSessionIdResolver` để nhận session ID qua HTTP header.
+By default in Servlet applications, Spring Session typically uses a cookie resolver. For API clients or systems that do not use browser cookies, you can choose `HeaderHttpSessionIdResolver` to receive the session ID via an HTTP header.
 
-Ví dụ cấu hình resolver dùng header `X-Auth-Token`:
+Example configuring a resolver using the `X-Auth-Token` header:
 
 ```java
 @Bean
@@ -181,28 +181,28 @@ HttpSessionIdResolver httpSessionIdResolver() {
 }
 ```
 
-Khi dùng header resolver, client gửi ID trong header tương ứng thay vì cookie; response cũng trả ID qua header. Đây là lựa chọn cần cân nhắc cho API client có cơ chế lưu token riêng. Không nên gửi session ID qua URL vì URL thường xuất hiện trong lịch sử trình duyệt, access log, referrer và hệ thống giám sát.
+When using a header resolver, the client sends the ID in the corresponding header instead of a cookie; the response also returns the ID via the header. This is an option to consider for API clients with their own token storage mechanisms. Do not send session IDs via URLs because URLs frequently appear in browser history, access logs, referrers, and monitoring systems.
 
-Cookie resolver và header resolver là hai cách vận chuyển ID. Chúng không thay đổi repository lưu session. Nếu đổi resolver khi hệ thống đã hoạt động, client cũ có thể tiếp tục gửi cookie trong khi server mới chỉ đọc header; cần có kế hoạch chuyển đổi và kiểm thử tương thích.
+Cookie resolvers and header resolvers are two transport methods for the ID. They do not change the repository storing sessions. If you switch resolvers while a system is already live, old clients may continue sending cookies while the new server only reads headers; plan the transition and compatibility testing carefully.
 
-## 9. Chuyển từ cookie JSESSIONID của container sang SESSION của Spring Session
+## 9. Migrating from Container JSESSIONID Cookies to Spring Session SESSION
 
-Khi thêm Spring Session vào ứng dụng đang dùng session mặc định của container, các session đang nằm trong bộ nhớ container không tự động được sao chép sang Redis hoặc JDBC. Nếu Spring Session chuyển sang cookie `SESSION`, trình duyệt sẽ bắt đầu gửi ID mới do Spring Session phát. Session cũ được nhận diện bằng `JSESSIONID` có thể vẫn còn trong container cho đến khi hết hạn hoặc bị xóa, nhưng không trở thành dữ liệu trong repository mới.
+When adding Spring Session to an application using the container's default sessions, existing sessions in container memory are not automatically copied to Redis or JDBC. If Spring Session switches to the `SESSION` cookie, browsers will begin sending the new ID issued by Spring Session. Old sessions identified by `JSESSIONID` may remain in the container until they expire or are deleted, but they do not become data in the new repository.
 
-Một kế hoạch chuyển đổi đơn giản có thể chấp nhận người dùng đăng nhập lại:
+A simple migration plan may accept requiring users to log in again:
 
-1. Chọn thời điểm triển khai và thông báo nếu việc đăng nhập lại ảnh hưởng đến người dùng.
-2. Cấu hình repository Spring Session và kiểm tra tất cả instance cùng kết nối đến kho dùng chung.
-3. Để Spring Session sử dụng cookie `SESSION` hoặc chọn tên riêng đã thống nhất.
-4. Bảo đảm filter Spring Session chạy trước mọi thành phần truy cập `HttpSession`.
-5. Kiểm thử đăng nhập, request tiếp theo, chuyển instance và đăng xuất.
-6. Theo dõi số lượng session container cũ và dọn chúng theo chính sách của container.
+1. Choose a deployment window and notify users if re-authentication impacts them.
+2. Configure the Spring Session repository and verify all instances connect to the shared store.
+3. Let Spring Session use the `SESSION` cookie or choose an agreed-upon distinct name.
+4. Ensure Spring Session's filter runs before any component accessing `HttpSession`.
+5. Test login, subsequent requests, instance switching, and logout.
+6. Monitor the count of old container sessions and clean them up according to container policy.
 
-Nếu cần giữ phiên hiện có, phải xây dựng cơ chế di trú có kiểm soát: đọc session cũ, ánh xạ attributes, tạo session mới trong repository, quyết định ID mới hay giữ ID, và xử lý thời hạn cùng bảo mật. Chỉ đổi cookie name sang `JSESSIONID` không thực hiện được quá trình di trú đó. Khi dùng lại tên cookie, Spring Session sẽ coi giá trị nhận được là ID để tra trong repository của nó; nếu không có bản ghi tương ứng, session sẽ không được khôi phục từ container.
+If you need to preserve active sessions, you must build a controlled migration mechanism: read the old session, map attributes, create a new session in the repository, decide whether to issue a new ID or keep the ID, and handle expiration and security. Simply changing the cookie name to `JSESSIONID` does not perform that migration. When reusing the cookie name, Spring Session treats the received value as an ID to look up in its repository; if no matching record exists, the session will not be restored from the container.
 
-## 10. Đăng xuất và thu hồi cookie
+## 10. Logout and Cookie Revocation
 
-Đăng xuất phải thu hồi dữ liệu session ở phía máy chủ. Với API Servlet, `HttpSession.invalidate()` là cách quen thuộc:
+Logout must revoke session data on the server side. With the Servlet API, `HttpSession.invalidate()` is the standard approach:
 
 ```java
 @PostMapping("/logout")
@@ -215,47 +215,47 @@ public String logout(HttpServletRequest request) {
 }
 ```
 
-Khi Spring Session quản lý request, thao tác invalidate được chuyển đến repository để xóa session. Resolver cũng gửi chỉ thị xóa cookie theo tên và phạm vi cookie đã cấu hình. Nếu cookie name hoặc path thay đổi giữa lúc tạo và lúc xóa, trình duyệt có thể giữ cookie cũ; khi đó cần bảo đảm cấu hình expire cookie khớp với cookie đã phát.
+When Spring Session manages the request, the invalidate operation is forwarded to the repository to delete the session. The resolver also sends a cookie deletion directive matching the configured cookie name and scope. If the cookie name or path changed between creation and deletion, the browser may retain the old cookie; ensure cookie expiration configuration matches the issued cookie.
 
-Nếu ứng dụng từng phát cả `JSESSIONID` và `SESSION`, đăng xuất cần xem xét cả hai nguồn session. Vô hiệu hóa session Spring Session không tự động xóa session native của container nếu session đó đã được tạo riêng. Tương tự, xóa session container không tự động xóa dữ liệu trong Redis/JDBC.
+If the application previously issued both `JSESSIONID` and `SESSION`, logout needs to account for both session sources. Invalidating the Spring Session session does not automatically delete the container's native session if it was created separately. Similarly, deleting the container session does not automatically delete data in Redis/JDBC.
 
-## 11. Bảo mật cookie session
+## 11. Session Cookie Security
 
-Các thuộc tính cookie cần được chọn theo mô hình triển khai:
+Cookie attributes should be chosen according to the deployment model:
 
-| Thuộc tính | Ý nghĩa | Khuyến nghị thực tế |
+| Attribute | Meaning | Practical Recommendation |
 |---|---|---|
-| `Secure` | Chỉ gửi cookie qua HTTPS | Bật trong môi trường production dùng HTTPS |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua API trình duyệt | Bật cho session cookie thông thường |
-| `SameSite` | Kiểm soát gửi cookie trong một số request cross-site | Chọn `Lax`, `Strict` hoặc `None` theo luồng xác thực; `None` cần `Secure` trên trình duyệt hiện đại |
-| `Path` | Giới hạn đường dẫn nhận cookie | Đặt trong phạm vi ứng dụng nếu cần tách các ứng dụng trên cùng host |
-| `Domain` | Quyết định host/subdomain có thể nhận cookie | Tránh đặt domain rộng nếu không cần chia sẻ |
-| `Max-Age` / `Expires` | Thời hạn cookie ở phía trình duyệt | Phân biệt với thời hạn không hoạt động của session phía máy chủ |
+| `Secure` | Send cookie only over HTTPS | Enable in production environments using HTTPS |
+| `HttpOnly` | Prevent JavaScript from reading cookie via browser APIs | Enable for standard session cookies |
+| `SameSite` | Control cookie sending in certain cross-site requests | Choose `Lax`, `Strict`, or `None` per authentication flow; `None` requires `Secure` in modern browsers |
+| `Path` | Restrict paths receiving the cookie | Scope to the application if separating apps on the same host |
+| `Domain` | Determine hosts/subdomains that can receive the cookie | Avoid broad domains if sharing is unnecessary |
+| `Max-Age` / `Expires` | Browser-side cookie lifetime | Distinguish from server-side session inactivity timeout |
 
-Cookie an toàn không thay thế HTTPS, CSRF protection hoặc xác thực. `HttpOnly` không ngăn mã độc sử dụng trình duyệt gửi request; `SameSite` cũng không phải cơ chế chống CSRF duy nhất cho mọi kiến trúc. Với ứng dụng có luồng đăng nhập qua domain khác, hãy kiểm thử hành vi redirect và callback khi thay đổi `SameSite`.
+Secure cookies do not replace HTTPS, CSRF protection, or authentication. `HttpOnly` does not stop malicious scripts from using the browser to send requests; `SameSite` is also not the sole CSRF defense for every architecture. For applications with cross-domain login flows, test redirect and callback behavior when changing `SameSite`.
 
-## 12. Kiểm thử tên cookie và tương tác với container
+## 12. Testing Cookie Names and Container Interaction
 
-Để xác nhận ứng dụng dùng đúng cơ chế session, hãy kiểm thử ở cấp HTTP và kiểm tra repository:
+To verify the application uses the intended session mechanism, test at the HTTP level and inspect the repository:
 
-1. Xóa cookie cũ của domain/path thử nghiệm để bắt đầu trạng thái sạch.
-2. Gửi request tạo session và xem header `Set-Cookie`: container thường phát `JSESSIONID`, Spring Session mặc định thường phát `SESSION`.
-3. Gửi request tiếp theo kèm cookie và xác nhận attribute được khôi phục.
-4. Xác nhận session được ghi trong Redis/JDBC khi dùng Spring Session.
-5. Gửi request đến instance khác và xác nhận cùng session ID vẫn truy xuất được dữ liệu.
-6. Gọi logout, xác nhận repository đã thu hồi session và response expire đúng cookie.
-7. Kiểm tra response không phát thêm cookie container ngoài dự kiến; rà soát thứ tự filter nếu có cả `JSESSIONID` và `SESSION`.
-8. Thử cookie cùng tên với path/domain khác nhau trong môi trường tích hợp để phát hiện trùng phạm vi.
+1. Clear old cookies for the test domain/path to start from a clean state.
+2. Send a session-creating request and inspect the `Set-Cookie` header: containers typically issue `JSESSIONID`, while default Spring Session typically issues `SESSION`.
+3. Send a subsequent request with the cookie and confirm attributes are restored.
+4. Confirm the session is written in Redis/JDBC when using Spring Session.
+5. Send a request to another instance and confirm the same session ID still retrieves the data.
+6. Call logout, confirm the repository revoked the session, and verify the response expires the right cookie.
+7. Verify the response does not issue unexpected container cookies; review filter order if both `JSESSIONID` and `SESSION` appear.
+8. Test cookies with the same name and different paths/domains in an integration environment to detect scope overlaps.
 
-Khi debug, dùng Developer Tools của trình duyệt hoặc HTTP client để xem `Set-Cookie` và `Cookie`. Không chia sẻ giá trị session ID trong báo cáo hoặc ảnh chụp màn hình không được che. Log phía máy chủ nên ghi nhận sự kiện và kết quả xử lý nhưng không ghi mã phiên dạng rõ.
+When debugging, use browser Developer Tools or an HTTP client to inspect `Set-Cookie` and `Cookie`. Do not share raw session ID values in reports or unredacted screenshots. Server-side logs should record events and processing outcomes without logging plaintext session IDs.
 
-## 13. Những điều cần ghi nhớ
+## 13. Key Takeaways
 
-- `JSESSIONID` thường gắn với session manager của servlet container; `SESSION` thường là cookie mặc định của Spring Session.
-- Cả hai cơ chế có thể cung cấp `HttpSession`, nhưng nguồn dữ liệu và thành phần phân giải ID khác nhau.
-- Spring Session dùng `HttpSessionIdResolver` và `CookieSerializer` để trao đổi ID; `SessionRepository` lưu dữ liệu phiên.
-- Có thể đổi tên cookie Spring Session thành `JSESSIONID`, nhưng đổi tên không di trú session cũ và không làm repository trở thành container manager.
-- Nếu cả container và Spring Session cùng tạo session, cần kiểm tra filter order, cookie name/path/domain và luồng logout.
-- Muốn chia sẻ session giữa nhiều instance, các instance phải dùng cùng repository và cấu hình tương thích; chỉ dùng cùng tên cookie là chưa đủ.
+- `JSESSIONID` is typically associated with the servlet container's session manager; `SESSION` is typically Spring Session's default cookie.
+- Both mechanisms can provide `HttpSession`, but the data source and ID-resolution components differ.
+- Spring Session uses `HttpSessionIdResolver` and `CookieSerializer` to exchange the ID; `SessionRepository` stores session data.
+- Spring Session's cookie name can be changed to `JSESSIONID`, but renaming does not migrate old sessions and does not turn the repository into the container manager.
+- If both the container and Spring Session create sessions, inspect filter order, cookie name/path/domain, and logout flows.
+- To share sessions across multiple instances, instances must use the same repository and compatible configuration; using the same cookie name alone is not enough.
 
-Khi phân tích một cookie session, hãy lần theo ba bước: ai phát cookie, ai đọc session ID và kho nào chứa dữ liệu phiên. Ba câu trả lời này cho biết request đang sử dụng session của container hay session do Spring Session quản lý, đồng thời giúp phát hiện xung đột khi hai cơ chế cùng tồn tại.
+When analyzing a session cookie, trace three steps: who issued the cookie, who reads the session ID, and which store holds the session data. Those three answers reveal whether the request is using a container session or a Spring Session-managed session, while also exposing conflicts when both mechanisms coexist.

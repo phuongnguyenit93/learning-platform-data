@@ -1,76 +1,76 @@
-# Đường dẫn, URL, UUID và các kiểu cần đối chiếu khả năng chuyển đổi
+# Paths, URLs, UUIDs, and Types Requiring Conversion Capability Verification
 
-Command Spring Shell nhận dữ liệu từ dòng lệnh dưới dạng token văn bản, sau đó chuyển các token thành kiểu Java của tham số method. Những kiểu quen thuộc như số, boolean và enum thường có converter sẵn. Với các kiểu như `Path`, `URI`, `URL` hoặc `UUID`, cần biết Spring ConversionService hỗ trợ theo cách nào và kiểm tra trên đúng cấu hình Spring Shell của ứng dụng.
+Spring Shell commands receive command-line input as text tokens, then convert those tokens into the Java types of method parameters. Familiar types such as numbers, booleans, and enums typically have built-in converters. For types such as `Path`, `URI`, `URL`, or `UUID`, you need to know how Spring `ConversionService` supports them and verify against the exact Spring Shell configuration of your application.
 
-Điểm quan trọng là không suy luận rằng mọi lớp Java có constructor hoặc factory method đều chắc chắn chuyển đổi được. Spring Framework có một số converter tường minh và một converter theo quy ước; một kiểu như `Path` có thể cần converter riêng. Bài này tập trung vào cách phân biệt, kiểm tra và bổ sung conversion cho các giá trị thường gặp khi viết CLI quản lý file, tài nguyên và định danh.
+The key point is not to infer that every Java class with a constructor or factory method is guaranteed to be convertible. Spring Framework provides a number of explicit converters plus a convention-based converter; a type like `Path` may require a dedicated converter. This article focuses on how to distinguish, verify, and add conversion for types commonly used when writing CLIs that manage files, resources, and identifiers.
 
-## 1. Conversion diễn ra ở đâu trong luồng xử lý command?
+## 1. Where Does Conversion Occur in the Command Flow?
 
-Khi người dùng nhập:
+When a user enters:
 
 ```text
 artifact inspect "./reports/monthly report.csv" --id 9f3d7a2e-5b6c-4a10-8d91-1b2c3d4e5f60 --endpoint https://api.example.com/v1/items
 ```
 
-Spring Shell xử lý theo các bước tổng quát:
+Spring Shell processes it through these general steps:
 
-1. Parser tách dòng lệnh thành command path, argument và option. Dấu nháy giữ đường dẫn có dấu cách thành một token.
-2. Command adapter xác định token nào được bind vào tham số `@Argument` hoặc `@Option`.
-3. ConversionService chuyển chuỗi sang kiểu Java được khai báo trên method.
-4. Nếu chuyển đổi thành công, Spring Shell gọi method command với các giá trị đã chuyển đổi.
-5. Nếu conversion thất bại, command không nhận được giá trị hợp lệ; lỗi được báo cho người dùng.
+1. The parser splits the command line into command path, arguments, and options. Quotes keep paths with spaces as a single token.
+2. The command adapter determines which token binds to each `@Argument` or `@Option` parameter.
+3. `ConversionService` converts the string into the Java type declared on the method.
+4. If conversion succeeds, Spring Shell invokes the command method with the converted values.
+5. If conversion fails, the command does not receive valid values; an error is reported to the user.
 
-Conversion chỉ biến đổi biểu diễn dữ liệu. Chuyển một chuỗi thành `Path` không có nghĩa file tồn tại; chuyển thành `URI` hoặc `URL` không có nghĩa máy chủ đang truy cập được; chuyển thành `UUID` không có nghĩa bản ghi mang ID đó tồn tại trong database.
+Conversion only transforms the data representation. Converting a string into a `Path` does not mean the file exists; converting into a `URI` or `URL` does not mean the server is reachable; converting into a `UUID` does not mean a record with that ID exists in the database.
 
-## 2. Phân biệt `Path`, `URI`, `URL` và `UUID`
+## 2. Distinguishing `Path`, `URI`, `URL`, and `UUID`
 
-Các kiểu này biểu diễn những khái niệm khác nhau:
+These types represent different concepts:
 
-| Kiểu Java | Mục đích | Ví dụ biểu diễn |
+| Java Type | Purpose | Representation Example |
 |---|---|---|
-| `java.nio.file.Path` | Đường dẫn file hoặc thư mục trên hệ thống file | `./reports/monthly.csv` |
-| `java.net.URI` | Định danh tài nguyên theo cú pháp URI; có thể là tương đối hoặc tuyệt đối | `https://example.com/api/items`, `urn:isbn:...` |
-| `java.net.URL` | Địa chỉ tài nguyên có giao thức và khả năng mở kết nối theo protocol handler | `https://example.com/manual.pdf` |
-| `java.util.UUID` | Định danh duy nhất 128-bit | `9f3d7a2e-5b6c-4a10-8d91-1b2c3d4e5f60` |
+| `java.nio.file.Path` | File or directory path on the filesystem | `./reports/monthly.csv` |
+| `java.net.URI` | Resource identifier following URI syntax; may be relative or absolute | `https://example.com/api/items`, `urn:isbn:...` |
+| `java.net.URL` | Resource address with a protocol capable of opening a connection via a protocol handler | `https://example.com/manual.pdf` |
+| `java.util.UUID` | 128-bit unique identifier | `9f3d7a2e-5b6c-4a10-8d91-1b2c3d4e5f60` |
 
-Không dùng các kiểu này thay thế cho nhau. `Path` phụ thuộc hệ điều hành và hệ thống file. `URI` mô tả một định danh; `URL` hướng tới vị trí có thể truy cập bằng một giao thức. `UUID` là định danh dữ liệu, không phải đường dẫn hay địa chỉ mạng.
+Do not use these types interchangeably. `Path` depends on the operating system and filesystem. `URI` describes an identifier; `URL` points to a location accessible via a protocol. `UUID` is a data identifier, not a filesystem path or network address.
 
-## 3. Spring ConversionService cung cấp những gì?
+## 3. What Does Spring `ConversionService` Provide?
 
-Spring Framework cung cấp `ConversionService` để chuyển đổi kiểu tại runtime. API cho phép kiểm tra khả năng chuyển đổi và thực hiện chuyển đổi:
+Spring Framework provides `ConversionService` to perform type conversion at runtime. Its API lets you check convertibility and execute conversion:
 
 ```java
 boolean canConvert(Class<?> sourceType, Class<?> targetType);
 <T> T convert(Object source, Class<T> targetType);
 ```
 
-`DefaultConversionService` đăng ký các converter phổ biến, bao gồm converter cho số, boolean, enum, collection và `UUID`. Nó cũng đăng ký `ObjectToObjectConverter`, một converter theo quy ước. Converter này có thể tìm:
+`DefaultConversionService` registers common converters, including converters for numbers, booleans, enums, collections, and `UUID`. It also registers `ObjectToObjectConverter`, a convention-based converter. This converter can locate:
 
-- Method không static trên source có tên `to` cộng với tên kiểu đích, ví dụ `toTargetType()`.
-- Factory method static `valueOf(sourceType)`, `of(sourceType)` hoặc `from(sourceType)` trên kiểu đích.
-- Constructor của kiểu đích nhận đúng một tham số có kiểu bằng kiểu source.
+- A non-static method on the source named `to` followed by the target type name, e.g., `toTargetType()`.
+- A static factory method `valueOf(sourceType)`, `of(sourceType)`, or `from(sourceType)` on the target type.
+- A constructor on the target type taking exactly one parameter of the source type.
 
-Quy tắc theo quy ước giúp một số kiểu Java chuyển đổi được mà không cần viết converter riêng. Tuy nhiên, nó không tự hiểu mọi API factory của JDK. Chẳng hạn, một factory có tham số varargs không tương đương một factory nhận đúng một `String` theo quy tắc tìm method này.
+Convention-based rules allow some Java types to be converted without writing a dedicated converter. However, they do not automatically understand every JDK factory API. For instance, a factory method with a varargs parameter is not equivalent to a factory taking a single `String` under this method-lookup rule.
 
-## 4. Đối chiếu khả năng chuyển đổi của từng kiểu
+## 4. Comparing Conversion Capability for Each Type
 
-Với Spring Framework 7 đi cùng dòng Spring Boot 4 và Spring Shell 4, có thể dùng bảng sau làm điểm xuất phát. Kết quả cuối cùng vẫn cần kiểm tra trên shell ConversionService thực tế của ứng dụng, vì ứng dụng có thể bổ sung hoặc thay thế converter.
+With Spring Framework 7 paired with the Spring Boot 4 and Spring Shell 4 lines, you can use the following table as a starting point. The final answer still needs to be verified against the application's actual shell `ConversionService`, because an application may add or replace converters.
 
-| Kiểu đích | Cơ chế có thể dùng | Kết luận thực hành |
+| Target Type | Available Mechanism | Practical Conclusion |
 |---|---|---|
-| `UUID` | Converter tường minh `StringToUUIDConverter` | Có hỗ trợ mặc định trong `DefaultConversionService`; chuỗi phải hợp lệ với `UUID.fromString` |
-| `URI` | Constructor `URI(String)` được `ObjectToObjectConverter` phát hiện | Có thể chuyển đổi theo quy ước; chuỗi phải đúng cú pháp URI |
-| `URL` | Constructor `URL(String)` có thể được `ObjectToObjectConverter` phát hiện | Có thể chuyển đổi theo quy ước, nhưng constructor này deprecated từ JDK 20; ưu tiên parse `URI` rồi gọi `toURL()` |
-| `Path` | `Path.of(String, String...)` là factory varargs trên interface `Path` | Không nên giả định converter mặc định chuyển `String` sang `Path`; đăng ký converter riêng để có hành vi rõ ràng |
-| `File` | Constructor `File(String)` | Có thể chuyển đổi theo quy ước; việc file có tồn tại hay không là kiểm tra riêng |
+| `UUID` | Explicit converter `StringToUUIDConverter` | Supported by default in `DefaultConversionService`; string must be valid for `UUID.fromString` |
+| `URI` | Constructor `URI(String)` discovered by `ObjectToObjectConverter` | Convertible by convention; string must obey URI syntax |
+| `URL` | Constructor `URL(String)` may be discovered by `ObjectToObjectConverter` | Convertible by convention, but this constructor is deprecated since JDK 20; prefer parsing `URI` and calling `toURL()` |
+| `Path` | `Path.of(String, String...)` is a varargs factory on the `Path` interface | Do not assume a default converter converts `String` to `Path`; register a dedicated converter for explicit behavior |
+| `File` | Constructor `File(String)` | Convertible by convention; whether the file exists is a separate check |
 
-Đặc biệt, `UUID` được hỗ trợ bằng converter cụ thể, trong khi `URI` có thể dựa vào constructor theo quy ước. `URL` cũng có thể khớp constructor theo quy ước, nhưng JDK đã deprecated các constructor `URL` từ Java 20 và khuyến nghị dùng `URI` để parse rồi gọi `URI.toURL()`. `Path` là interface và factory `Path.of` nhận `String` cùng một mảng varargs, nên không khớp quy tắc tìm factory nhận đúng một tham số `String` của `ObjectToObjectConverter`.
+Specifically, `UUID` is backed by a dedicated converter, whereas `URI` can rely on a convention-based constructor. `URL` can also match a convention-based constructor, but the JDK deprecated `URL` constructors in Java 20 and recommends parsing with `URI` and calling `URI.toURL()`. `Path` is an interface and its `Path.of` factory accepts a `String` plus a varargs array, so it does not match `ObjectToObjectConverter`'s rule for locating a factory taking a single `String` parameter.
 
-Không nên chỉ nhìn bảng để kết luận converter đang có trong ứng dụng. Hãy gọi `canConvert(String.class, TargetType.class)` trên conversion service mà Spring Shell đang dùng và thử thực thi command. Điều này phát hiện được cả converter bổ sung, cấu hình custom và khác biệt phiên bản dependency.
+Do not rely solely on a table to conclude which converters are active in your application. Call `canConvert(String.class, TargetType.class)` on the conversion service Spring Shell uses and try executing a command. That catches additional converters, custom configuration, and dependency version differences.
 
-## 5. Kiểm tra khả năng chuyển đổi trong Spring Shell
+## 5. Checking Conversion Capability in Spring Shell
 
-Spring Shell 4 có `ShellConversionServiceSupplier` để cung cấp ConversionService dành riêng cho shell. Có thể inject supplier này vào một bean chẩn đoán và kiểm tra các kiểu đích trước khi đưa command vào sử dụng:
+Spring Shell 4 provides `ShellConversionServiceSupplier` to supply the `ConversionService` dedicated to the shell. You can inject this supplier into a diagnostic bean to inspect target types before putting commands into service:
 
 ```java
 import java.net.URI;
@@ -101,9 +101,9 @@ class ConversionDiagnostics {
 }
 ```
 
-`canConvert` chỉ trả lời service có converter phù hợp cho cặp kiểu source/target hay không. Nó không xác nhận một chuỗi đầu vào cụ thể có hợp lệ. Ví dụ, service có thể chuyển `String` sang `URI`, nhưng chuỗi `"not a uri with spaces"` vẫn thất bại khi thực thi conversion.
+`canConvert` only answers whether the service has a suitable converter for the source/target type pair. It does not confirm whether a specific input string is valid. For example, the service may be able to convert `String` to `URI`, yet `"not a uri with spaces"` still fails when conversion runs.
 
-Nếu cần kiểm tra một giá trị cụ thể, có thể gọi `convert` và xử lý lỗi:
+If you need to check a specific value, you can call `convert` and handle errors:
 
 ```java
 try {
@@ -111,15 +111,15 @@ try {
             "https://example.com/api/items",
             URI.class);
 } catch (RuntimeException ex) {
-    // Ghi nhận giá trị không chuyển đổi được và hướng dẫn người dùng.
+    // Record the unconvertible value and guide the user.
 }
 ```
 
-Khi kiểm tra command, hãy chạy ứng dụng thật với cùng starter và dependency như môi trường triển khai. Một `DefaultConversionService` được tạo thủ công trong unit test có thể không chứa đúng những converter đã đăng ký cho Spring Shell.
+When testing commands, run the real application with the same starters and dependencies as the deployment environment. A manually instantiated `DefaultConversionService` in a unit test might not contain the exact converters registered for Spring Shell.
 
-## 6. Bổ sung converter cho `Path`
+## 6. Adding a Converter for `Path`
 
-Khi command cần nhận đường dẫn dưới dạng `Path`, hãy đăng ký converter rõ ràng. Ví dụ dưới đây kiểm tra chuỗi rỗng và chuyển chuỗi còn lại bằng `Path.of`:
+When a command needs to receive paths as `Path`, register an explicit converter. The example below rejects blank strings and converts remaining strings via `Path.of`:
 
 ```java
 import java.nio.file.Path;
@@ -140,13 +140,13 @@ class StringToPathConverter implements Converter<String, Path> {
 }
 ```
 
-Đặt converter trong package được component scan của ứng dụng Spring Boot phát hiện để nó trở thành bean. Spring Shell dùng ConversionService riêng cho việc bind tham số command; hãy xác minh converter đã được đưa vào service đó bằng `canConvert` và bằng một command thử nghiệm. Nếu ứng dụng tự cung cấp shell ConversionService, cần đăng ký converter vào service tùy chỉnh ấy.
+Place the converter in a package discovered by the Spring Boot application's component scan so it becomes a bean. Spring Shell uses a dedicated `ConversionService` for binding command parameters; verify the converter is included in that service using `canConvert` and a test command. If the application supplies its own shell `ConversionService`, register the converter into that custom service.
 
-Converter trên chỉ tạo đối tượng `Path`. Nó không gọi `Files.exists`, không kiểm tra quyền đọc/ghi và không tạo thư mục. Tách các bước kiểm tra filesystem khỏi conversion để converter giữ đúng một trách nhiệm.
+The converter above only constructs a `Path` object. It does not call `Files.exists`, check read/write permissions, or create directories. Keep filesystem checks separate from conversion so the converter maintains a single responsibility.
 
-## 7. Dùng `Path` trong command
+## 7. Using `Path` in Commands
 
-Sau khi đăng ký converter, có thể khai báo `Path` trực tiếp trên command:
+After registering the converter, you can declare `Path` directly on commands:
 
 ```java
 import java.nio.file.Files;
@@ -159,42 +159,42 @@ import org.springframework.stereotype.Component;
 @Component
 class FileCommands {
 
-    @Command(name = "file inspect", description = "Kiểm tra file")
+    @Command(name = "file inspect", description = "Inspect file")
     public String inspect(
-            @Argument(index = 0, description = "Đường dẫn file") Path path) {
+            @Argument(index = 0, description = "File path") Path path) {
         if (!Files.exists(path)) {
-            return "Không tìm thấy: " + path;
+            return "Not found: " + path;
         }
         if (!Files.isRegularFile(path)) {
-            return "Đường dẫn không phải file thường: " + path;
+            return "Path is not a regular file: " + path;
         }
         if (!Files.isReadable(path)) {
-            return "Không có quyền đọc: " + path;
+            return "Not readable: " + path;
         }
-        return "File hợp lệ: " + path.toAbsolutePath();
+        return "Valid file: " + path.toAbsolutePath();
     }
 }
 ```
 
-Gọi command với đường dẫn tương đối:
+Invoke the command with a relative path:
 
 ```text
 file inspect ./reports/monthly.csv
 ```
 
-Nếu đường dẫn có khoảng trắng, bao toàn bộ giá trị bằng dấu nháy:
+If the path contains spaces, wrap the entire value in quotes:
 
 ```text
 file inspect "./reports/monthly report.csv"
 ```
 
-`Path.of` tạo đường dẫn theo quy tắc của hệ điều hành hiện tại. Đường dẫn tương đối được hiểu theo working directory của tiến trình; có thể dùng `toAbsolutePath()` để xem đường dẫn tuyệt đối tương ứng. `normalize()` chỉ chuẩn hóa thành phần `.` và `..` theo cú pháp, không xác minh đường dẫn tồn tại và không truy cập filesystem.
+`Path.of` constructs paths according to the rules of the current operating system. Relative paths are resolved against the process working directory; you can use `toAbsolutePath()` to inspect the corresponding absolute path. `normalize()` only cleans up `.` and `..` segments syntactically; it does not verify that the path exists and does not touch the filesystem.
 
-## 8. Dùng `URI` và `URL` đúng mục đích
+## 8. Using `URI` and `URL` Appropriately
 
-`URI` thích hợp khi cần lưu hoặc phân tích một định danh tài nguyên. Nó có thể là URI tương đối, URI opaque hoặc URI tuyệt đối. `URL` biểu diễn địa chỉ gắn với một giao thức có khả năng truy cập tài nguyên. Từ Java 20, các constructor `URL` đã deprecated; API JDK khuyến nghị dùng `URI` để parse/construct rồi gọi `URI.toURL()` khi cần đối tượng URL.
+`URI` is appropriate when you need to store or parse a resource identifier. It can be a relative URI, an opaque URI, or an absolute URI. `URL` represents an address tied to a protocol capable of accessing a resource. Since Java 20, `URL` constructors have been deprecated; the JDK API recommends parsing/constructing via `URI` and calling `URI.toURL()` when a `URL` object is needed.
 
-Ví dụ command nhận URI:
+Example command accepting a URI:
 
 ```java
 import java.net.URI;
@@ -202,20 +202,20 @@ import java.net.URI;
 import org.springframework.shell.core.command.annotation.Command;
 import org.springframework.shell.core.command.annotation.Option;
 
-@Command(name = "endpoint inspect", description = "Phân tích endpoint")
+@Command(name = "endpoint inspect", description = "Inspect endpoint")
 public String inspectEndpoint(
-        @Option(longName = "uri", description = "URI cần kiểm tra") URI uri) {
+        @Option(longName = "uri", description = "URI to inspect") URI uri) {
     return "Scheme=" + uri.getScheme() + ", host=" + uri.getHost();
 }
 ```
 
-Lệnh:
+Command:
 
 ```text
 endpoint inspect --uri https://api.example.com/v1/items
 ```
 
-Nếu method nghiệp vụ bắt buộc nhận `URL`, hãy đăng ký converter rõ ràng để tránh dựa vào constructor đã deprecated:
+If a business method strictly requires a `URL`, register an explicit converter to avoid relying on the deprecated constructor:
 
 ```java
 import java.net.MalformedURLException;
@@ -233,13 +233,13 @@ class StringToUrlConverter implements Converter<String, URL> {
         try {
             return URI.create(source).toURL();
         } catch (IllegalArgumentException | MalformedURLException ex) {
-            throw new IllegalArgumentException("URL không hợp lệ: " + source, ex);
+            throw new IllegalArgumentException("Invalid URL: " + source, ex);
         }
     }
 }
 ```
 
-Sau khi converter được đăng ký vào shell ConversionService, command có thể nhận `URL`:
+Once the converter is registered in the shell `ConversionService`, the command can accept `URL`:
 
 ```java
 import java.net.URL;
@@ -247,20 +247,20 @@ import java.net.URL;
 import org.springframework.shell.core.command.annotation.Command;
 import org.springframework.shell.core.command.annotation.Option;
 
-@Command(name = "endpoint open", description = "Kiểm tra địa chỉ endpoint")
+@Command(name = "endpoint open", description = "Inspect endpoint address")
 public String inspectUrl(
-        @Option(longName = "url", description = "URL cần kiểm tra") URL url) {
+        @Option(longName = "url", description = "URL to inspect") URL url) {
     return "Protocol=" + url.getProtocol() + ", host=" + url.getHost();
 }
 ```
 
-Hãy kiểm tra URL có scheme và host phù hợp với nghiệp vụ. Conversion thành công chỉ chứng minh chuỗi có thể tạo thành URL; nó không gửi HTTP request, không xác minh DNS, TLS hoặc trạng thái máy chủ. Nếu cần gọi endpoint, hãy thực hiện trong service nghiệp vụ bằng HTTP client có timeout, xử lý lỗi mạng và chính sách bảo mật phù hợp.
+Verify that the URL has a scheme and host appropriate for your domain. Successful conversion only proves the string can form a URL; it does not send an HTTP request or verify DNS, TLS, or server availability. If you need to call the endpoint, do so in the business service using an HTTP client with timeouts, network error handling, and proper security policies.
 
-Đối với URL đầu vào, cân nhắc dùng `URI` làm kiểu biên để kiểm tra cú pháp và scheme trước, sau đó gọi `toURL()` khi thực sự cần một URL. URI có thể tương đối, trong khi chuyển URI thành URL cần một URI tuyệt đối có scheme hợp lệ.
+For input URLs, consider using `URI` as the boundary type to validate syntax and scheme first, then calling `toURL()` when an actual `URL` is required. A URI can be relative, whereas converting a URI to a URL requires an absolute URI with a valid scheme.
 
-## 9. Dùng `UUID` để nhận định danh
+## 9. Using `UUID` for Identifiers
 
-Spring Framework có converter mặc định từ `String` sang `UUID`. Ví dụ:
+Spring Framework provides a default converter from `String` to `UUID`. Example:
 
 ```java
 import java.util.UUID;
@@ -268,117 +268,117 @@ import java.util.UUID;
 import org.springframework.shell.core.command.annotation.Argument;
 import org.springframework.shell.core.command.annotation.Command;
 
-@Command(name = "user show", description = "Xem người dùng theo ID")
+@Command(name = "user show", description = "Show user by ID")
 public String showUser(
-        @Argument(index = 0, description = "UUID người dùng") UUID userId) {
+        @Argument(index = 0, description = "User UUID") UUID userId) {
     return "User ID: " + userId;
 }
 ```
 
-Gọi command:
+Invoke the command:
 
 ```text
 user show 9f3d7a2e-5b6c-4a10-8d91-1b2c3d4e5f60
 ```
 
-Nếu chuỗi không phải UUID hợp lệ, conversion thất bại trước khi method command chạy. Đừng tự parse UUID bằng `substring` hoặc tách chuỗi theo dấu gạch nối; dùng converter chuẩn để xử lý định dạng và nhận lỗi nhất quán.
+If the string is not a valid UUID, conversion fails before the command method runs. Do not parse UUIDs manually using `substring` or splitting on hyphens; use the standard converter to validate formatting and produce consistent errors.
 
-Sau khi conversion thành công, vẫn cần kiểm tra ID có tồn tại trong hệ thống hay không:
+After conversion succeeds, you still need to check whether the ID exists in the system:
 
 ```java
 User user = userService.findById(userId)
         .orElseThrow(() -> new UserNotFoundException(userId));
 ```
 
-UUID hợp lệ về cú pháp không đồng nghĩa có bản ghi tương ứng trong database.
+A syntactically valid UUID does not mean a corresponding record exists in the database.
 
-## 10. Phân biệt conversion, validation và truy cập tài nguyên
+## 10. Separating Conversion, Validation, and Resource Access
 
-Ba bước này giải quyết các vấn đề khác nhau:
+These three steps address different concerns:
 
-| Bước | Câu hỏi | Ví dụ |
+| Step | Question | Example |
 |---|---|---|
-| Conversion | Chuỗi có chuyển thành kiểu Java được không? | `"..."` có parse thành `UUID` không? |
-| Validation | Giá trị sau conversion có thỏa quy tắc đầu vào không? | Path có nằm trong thư mục được phép không? URI có scheme `https` không? |
-| Kiểm tra tài nguyên/nghiệp vụ | Tài nguyên có tồn tại hoặc thao tác có được phép không? | File có đọc được không? UUID có thuộc về user hiện tại không? URL có phản hồi không? |
+| Conversion | Can the string become the Java type? | Can `"..."` parse into a `UUID`? |
+| Validation | Does the converted value satisfy input rules? | Is the path inside an allowed directory? Does the URI have scheme `https`? |
+| Resource/business check | Does the resource exist or is the operation permitted? | Is the file readable? Does the UUID belong to the current user? Does the URL respond? |
 
-Ví dụ, một chuỗi có thể chuyển thành `Path` nhưng trỏ tới file không tồn tại. Một URI có thể hợp lệ về cú pháp nhưng dùng scheme mà ứng dụng không cho phép. Một UUID có thể parse thành công nhưng không tìm thấy người dùng. Không gộp các kiểm tra này vào một converter duy nhất.
+For example, a string may convert to `Path` yet point to a non-existent file. A URI may be syntactically valid yet use a scheme forbidden by the application. A UUID may parse cleanly yet match no user. Do not lump all of these checks into a single converter.
 
-Với dữ liệu không tin cậy, kiểm tra thêm giới hạn nghiệp vụ. Đặc biệt với file path, nếu command chỉ được phép thao tác trong một thư mục gốc, hãy chuẩn hóa và xác minh đường dẫn sau khi resolve với thư mục gốc. Chỉ kiểm tra `startsWith` trên chuỗi chưa chuẩn hóa có thể bỏ sót đường dẫn chứa `..`.
+With untrusted input, enforce additional business boundaries. Especially with file paths, if a command is only allowed to operate inside a root directory, normalize and verify the path after resolving it against that root. Checking `startsWith` on an unnormalized string alone can miss paths containing `..`.
 
-## 11. Xử lý lỗi conversion thân thiện
+## 11. Handling Conversion Errors Gracefully
 
-Khi converter từ chối giá trị, thông báo nên cho người dùng biết kiểu dữ liệu hoặc định dạng cần nhập. Với converter tự viết, ném `IllegalArgumentException` có thông điệp cụ thể thay vì trả `null` cho dữ liệu không hợp lệ.
+When a converter rejects a value, the message should tell the user what data type or format is expected. In custom converters, throw `IllegalArgumentException` with a specific message instead of returning `null` for invalid input.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
 public Path convert(String source) {
     if (source == null || source.isBlank()) {
-        throw new IllegalArgumentException("Hãy nhập đường dẫn file không rỗng");
+        throw new IllegalArgumentException("Please enter a non-blank file path");
     }
     try {
         return Path.of(source);
     } catch (RuntimeException ex) {
-        throw new IllegalArgumentException("Đường dẫn không hợp lệ: " + source, ex);
+        throw new IllegalArgumentException("Invalid path: " + source, ex);
     }
 }
 ```
 
-Không nên bắt mọi exception rồi trả `null`. `null` có thể khiến lỗi bị đẩy xuống tầng nghiệp vụ và làm nguyên nhân khó xác định. Giữ exception gốc làm cause để log và chẩn đoán khi cần.
+Do not catch every exception and return `null`. Returning `null` pushes the error down into the business layer and obscures the root cause. Preserve the original exception as the cause for logging and diagnostics when needed.
 
-Đối với URL/URI, thông báo có thể yêu cầu scheme cụ thể, ví dụ `https`. Đối với UUID, có thể hướng dẫn nhập dạng UUID chuẩn. Đối với Path, có thể nêu ví dụ đường dẫn tương đối hoặc tuyệt đối theo hệ điều hành.
+For URL/URI values, the message can ask for a specific scheme such as `https`. For UUIDs, it can instruct users to enter the standard UUID format. For `Path`, it can provide an example relative or absolute path matching the operating system.
 
-## 12. Kiểm thử khả năng chuyển đổi
+## 12. Testing Conversion Capabilities
 
-Hãy kiểm thử hai cấp:
+Test at two levels:
 
-**Kiểm thử converter:** xác nhận chuỗi hợp lệ tạo đúng đối tượng, chuỗi rỗng hoặc sai định dạng bị từ chối, và dữ liệu biên được xử lý như dự kiến.
+**Converter tests:** verify that valid strings produce the expected object, blank or malformed strings are rejected, and boundary inputs behave as intended.
 
-**Kiểm thử tích hợp Spring Shell:** khởi chạy ứng dụng với cùng starter và cấu hình như production, gọi command bằng chuỗi đầu vào thực tế, rồi xác nhận method nhận đúng kiểu và đúng giá trị. Kiểm thử tích hợp sẽ phát hiện converter chưa được đăng ký vào shell ConversionService dù unit test converter riêng lẻ đã thành công.
+**Spring Shell integration tests:** boot the application with the same starters and configuration as production, invoke the command using realistic input strings, and verify the method receives the right types and values. Integration tests catch converters that were not registered into the shell `ConversionService` even when standalone converter unit tests pass.
 
-Bảng ca kiểm thử gợi ý:
+Suggested test cases:
 
-| Kiểu | Input hợp lệ | Input cần từ chối hoặc kiểm tra riêng |
+| Type | Valid Input | Input to Reject or Check Separately |
 |---|---|---|
-| `Path` | `./reports/monthly.csv` | Chuỗi rỗng; đường dẫn có dấu cách; file không tồn tại; đường dẫn vượt thư mục gốc được phép |
-| `URI` | `https://example.com/api` | URI sai cú pháp; URI tương đối nếu nghiệp vụ yêu cầu tuyệt đối; scheme không được phép |
-| `URL` | `https://example.com/file.csv` | URL sai cú pháp; protocol không hỗ trợ; host không truy cập được (kiểm tra mạng riêng) |
-| `UUID` | UUID có dạng chuẩn | Chuỗi thiếu nhóm ký tự hoặc chứa ký tự không hợp lệ; UUID hợp lệ nhưng không có bản ghi |
+| `Path` | `./reports/monthly.csv` | Blank string; path with spaces; non-existent file; path escaping allowed root directory |
+| `URI` | `https://example.com/api` | Malformed URI; relative URI if domain requires absolute; disallowed scheme |
+| `URL` | `https://example.com/file.csv` | Malformed URL; unsupported protocol; unreachable host (separate network check) |
+| `UUID` | Standard UUID format | String missing character groups or containing invalid characters; valid UUID with no matching record |
 
-Đừng kiểm tra khả năng truy cập mạng trong unit test converter. Converter nên thực hiện chuyển đổi xác định, không tạo side effect như mở kết nối hoặc đọc file.
+Do not check network reachability in converter unit tests. Converters should perform deterministic conversion without side effects such as opening connections or reading files.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Xây dựng command `artifact inspect` cho một công cụ quản trị. Command nhận đường dẫn file, endpoint API và ID của artifact.
+Build the `artifact inspect` command for an administration tool. The command takes a file path, an API endpoint, and an artifact ID.
 
-1. Khai báo positional argument `Path artifactPath`.
-2. Khai báo option `URI endpoint`.
-3. Khai báo option `UUID artifactId`.
-4. Dùng `ShellConversionServiceSupplier` để kiểm tra `canConvert` cho `String` sang `Path`, `URI` và `UUID`.
-5. Đăng ký `Converter<String, Path>` và xác nhận shell ConversionService nhận converter.
-6. Gọi command với đường dẫn có khoảng trắng, endpoint HTTPS và UUID hợp lệ.
-7. Thử UUID sai định dạng và URI có khoảng trắng không được quote/encode đúng.
-8. Kiểm tra file tồn tại, quyền đọc và quy tắc thư mục gốc ở tầng nghiệp vụ.
-9. Ghi rõ trường hợp nào là lỗi conversion, validation hay truy cập tài nguyên.
+1. Declare positional argument `Path artifactPath`.
+2. Declare option `URI endpoint`.
+3. Declare option `UUID artifactId`.
+4. Use `ShellConversionServiceSupplier` to inspect `canConvert` for `String` to `Path`, `URI`, and `UUID`.
+5. Register `Converter<String, Path>` and confirm the shell `ConversionService` picks up the converter.
+6. Invoke the command with a path containing spaces, an HTTPS endpoint, and a valid UUID.
+7. Try a malformed UUID and a URI containing unquoted/unencoded spaces.
+8. Check file existence, read permissions, and root directory rules in the business layer.
+9. Document which cases belong to conversion errors, validation errors, or resource access errors.
 
-**Kết quả cần nộp:** source code command, converter cho `Path`, kết quả `canConvert`, các lệnh thử nghiệm và bảng phân loại lỗi theo ba tầng.
+**Deliverables:** command source code, `Path` converter, `canConvert` output, test commands, and a table classifying errors across the three layers.
 
-## 14. Checklist trước khi dùng kiểu dữ liệu đặc biệt
+## 14. Checklist Before Using Special Data Types
 
-- [ ] Đã xác định kiểu Java phản ánh đúng khái niệm dữ liệu: `Path`, `URI`, `URL` hay `UUID`.
-- [ ] Đã kiểm tra `canConvert(String.class, TargetType.class)` trên shell ConversionService thực tế.
-- [ ] Đã phân biệt converter tường minh với conversion theo quy ước constructor/factory.
-- [ ] Đã đăng ký converter riêng cho `Path` nếu service không hỗ trợ.
-- [ ] Converter từ chối input rỗng hoặc sai định dạng bằng thông báo rõ ràng.
-- [ ] Đã quote giá trị dòng lệnh có khoảng trắng.
-- [ ] Đã kiểm tra scheme/host của URI hoặc URL theo yêu cầu nghiệp vụ.
-- [ ] Đã tách conversion khỏi kiểm tra file tồn tại, quyền truy cập và kết nối mạng.
-- [ ] Đã kiểm tra UUID có bản ghi tương ứng ở tầng nghiệp vụ.
-- [ ] Đã chạy kiểm thử tích hợp bằng đúng Spring Shell starter và cấu hình runtime.
+- [ ] Chosen a Java type that accurately reflects the data concept: `Path`, `URI`, `URL`, or `UUID`.
+- [ ] Checked `canConvert(String.class, TargetType.class)` on the actual shell `ConversionService`.
+- [ ] Distinguished explicit converters from convention-based constructor/factory conversion.
+- [ ] Registered a dedicated converter for `Path` if not already supported by the service.
+- [ ] Converter rejects blank or malformed input with a clear message.
+- [ ] Command-line values containing spaces are properly quoted.
+- [ ] Checked URI or URL scheme/host against business requirements.
+- [ ] Separated conversion from file existence, permission checks, and network calls.
+- [ ] Verified in the business layer that a corresponding record exists for the UUID.
+- [ ] Ran integration tests using the exact Spring Shell starter and runtime configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference Documentation — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell API — `ShellConversionServiceSupplier`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/config/ShellConversionServiceSupplier.html)

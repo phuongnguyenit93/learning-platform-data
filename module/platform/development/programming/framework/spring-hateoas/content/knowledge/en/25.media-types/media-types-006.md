@@ -1,45 +1,45 @@
 # HAL-FORMS media type
 
-HAL-FORMS là một hypermedia media type mở rộng cách biểu diễn HAL bằng khả năng mô tả các thao tác có thể thực hiện tại runtime. Ngoài dữ liệu tài nguyên, link và embedded resource, một tài liệu HAL-FORMS có thể chứa mục `_templates` để công bố các mẫu thao tác. Mỗi template mô tả HTTP method, target, content type và những property mà client gửi khi thực hiện thao tác.
+HAL-FORMS is a hypermedia media type that extends the HAL representation with the ability to describe operations executable at runtime. In addition to resource data, links, and embedded resources, a HAL-FORMS document can contain a `_templates` section to advertise operation templates. Each template describes the HTTP method, target, content type, and properties that the client sends when performing the operation.
 
-Trong Spring HATEOAS, media type này có định danh `application/prs.hal-forms+json`. Client yêu cầu nó qua HTTP header `Accept`; server trả representation với `Content-Type` tương ứng. Các template được tạo từ affordance gắn trên link và metadata của input model. Nhờ vậy, client có thể khám phá cách tạo hoặc cập nhật tài nguyên mà không cần tự suy ra mọi endpoint và trường request từ mã nguồn.
+In Spring HATEOAS, this media type has the identifier `application/prs.hal-forms+json`. The client requests it via the HTTP `Accept` header; the server returns the representation with the corresponding `Content-Type`. Templates are generated from affordances attached to links and input model metadata. As a result, clients can discover how to create or update resources without having to infer every endpoint and request field from source code.
 
-Bài học này tập trung vào hợp đồng ở mức HTTP và JSON: định danh media type, content negotiation, cấu trúc tài liệu, ý nghĩa `_templates`, cấu hình Spring HATEOAS, cách controller công bố affordance, metadata của property, options, quốc tế hóa và kiểm thử representation được serialize.
+This lesson focuses on the HTTP and JSON level contract: media type identifier, content negotiation, document structure, meaning of `_templates`, Spring HATEOAS configuration, how controllers expose affordances, property metadata, options, internationalization, and testing the serialized representation.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện định danh `application/prs.hal-forms+json` và phân biệt nó với `application/hal+json`.
-- Phân biệt vai trò của `Accept`, `Content-Type` response và `contentType` trong một template.
-- Đọc cấu trúc HAL-FORMS gồm dữ liệu tài nguyên, `_links` và `_templates`.
-- Giải thích các thuộc tính `method`, `target`, `contentType`, `title` và `properties`.
-- Kích hoạt HAL-FORMS trong Spring HATEOAS.
-- Gắn affordance vào link controller để tạo template.
-- Hiểu cách input model và validation annotation tạo property metadata.
-- Cấu hình options, prompt, placeholder và template title.
-- Kiểm thử media type, template và request được mô tả bằng MockMvc.
+- Recognize the `application/prs.hal-forms+json` identifier and distinguish it from `application/hal+json`.
+- Distinguish the roles of `Accept`, response `Content-Type`, and `contentType` inside a template.
+- Read a HAL-FORMS structure consisting of resource data, `_links`, and `_templates`.
+- Explain the `method`, `target`, `contentType`, `title`, and `properties` attributes.
+- Enable HAL-FORMS in Spring HATEOAS.
+- Attach affordances to controller links to generate templates.
+- Understand how input models and validation annotations generate property metadata.
+- Configure options, prompts, placeholders, and template titles.
+- Test media types, templates, and described requests using MockMvc.
 
-## 1. Định danh của HAL-FORMS
+## 1. The HAL-FORMS identifier
 
-Định danh media type mà HAL-FORMS sử dụng là:
+The media type identifier used by HAL-FORMS is:
 
 ~~~http
 application/prs.hal-forms+json
 ~~~
 
-Spring HATEOAS cung cấp các hằng số tương ứng trong `MediaTypes`:
+Spring HATEOAS provides corresponding constants in `MediaTypes`:
 
 ~~~java
 MediaTypes.HAL_FORMS_JSON
 MediaTypes.HAL_FORMS_JSON_VALUE
 ~~~
 
-`HAL_FORMS_JSON` có kiểu `org.springframework.http.MediaType`; `HAL_FORMS_JSON_VALUE` là chuỗi tương ứng, tiện dùng trong annotation hoặc cấu hình.
+`HAL_FORMS_JSON` has type `org.springframework.http.MediaType`; `HAL_FORMS_JSON_VALUE` is the corresponding string, convenient for annotations or configuration.
 
 ~~~java
 import org.springframework.hateoas.MediaTypes;
 ~~~
 
-Ví dụ dùng trong kiểm thử:
+Example usage in tests:
 
 ~~~java
 mvc.perform(get("/customers")
@@ -49,43 +49,43 @@ mvc.perform(get("/customers")
     ));
 ~~~
 
-Phần `+json` cho biết cú pháp biểu diễn dựa trên JSON. Tuy nhiên, không nên chỉ xem HAL-FORMS là JSON thông thường có thêm một vài trường tùy ý. Các tên dành riêng như `_links` và `_templates` có ngữ nghĩa theo media type, và client cần hiểu các quy tắc đó để điều hướng cũng như gửi request đúng cách.
+The `+json` portion indicates the representation syntax is JSON-based. However, HAL-FORMS should not be treated merely as plain JSON with a few arbitrary extra fields. Reserved names such as `_links` and `_templates` carry semantics defined by the media type, and clients must understand those rules to navigate and submit requests properly.
 
-### 1.1. HAL-FORMS và HAL là hai media type khác nhau
+### 1.1. HAL-FORMS and HAL are two distinct media types
 
-HAL dùng định danh:
+HAL uses the identifier:
 
 ~~~http
 application/hal+json
 ~~~
 
-HAL-FORMS dùng:
+HAL-FORMS uses:
 
 ~~~http
 application/prs.hal-forms+json
 ~~~
 
-HAL tập trung vào resource, link relation và embedded resource. HAL-FORMS giữ cách biểu diễn tài nguyên tương tự HAL, đồng thời thêm `_templates` để mô tả thao tác có thể gửi.
+HAL focuses on resources, link relations, and embedded resources. HAL-FORMS retains a similar resource representation to HAL, while adding `_templates` to describe submittable operations.
 
-Hai media type có hình thức gần nhau nhưng không thể dùng thay thế tùy ý. Client yêu cầu HAL không được mặc định rằng response sẽ chứa form template. Client yêu cầu HAL-FORMS cần biết cách đọc `_templates`, xác định method và properties rồi gửi request theo template.
+Although the two media types look similar, they cannot be substituted arbitrarily. A client requesting HAL must not assume the response will contain form templates. A client requesting HAL-FORMS needs to know how to read `_templates`, identify the method and properties, and submit requests per the template.
 
-| Khả năng | HAL | HAL-FORMS |
+| Capability | HAL | HAL-FORMS |
 |---|---|---|
-| Dữ liệu tài nguyên | Có | Có |
-| `_links` | Có | Có |
-| `_embedded` | Có | Có |
-| `_templates` | Không thuộc cấu trúc HAL cơ bản | Có |
-| Mô tả HTTP method của thao tác | Không qua form template | Có |
-| Mô tả input properties | Không qua form template | Có |
-| Client cần hỗ trợ | HAL | HAL-FORMS |
+| Resource data | Yes | Yes |
+| `_links` | Yes | Yes |
+| `_embedded` | Yes | Yes |
+| `_templates` | Not part of basic HAL structure | Yes |
+| Describing operation HTTP method | Not via form template | Yes |
+| Describing input properties | Not via form template | Yes |
+| Client must support | HAL | HAL-FORMS |
 
-HAL-FORMS không thay thế link. Template thường được gắn với một link và mở rộng ý nghĩa của thao tác mà client có thể thực hiện tại target đó.
+HAL-FORMS does not replace links. Templates are typically tied to a link and extend the semantics of the operations a client can perform at that target.
 
-## 2. Content negotiation qua HTTP
+## 2. Content negotiation over HTTP
 
-Media type được chọn thông qua cơ chế content negotiation của HTTP. Client dùng `Accept` để cho server biết loại representation mà nó muốn nhận.
+The media type is selected through HTTP content negotiation. The client uses `Accept` to tell the server which kind of representation it wants to receive.
 
-Yêu cầu một tài liệu HAL-FORMS:
+Requesting a HAL-FORMS document:
 
 ~~~http
 GET /customers HTTP/1.1
@@ -93,14 +93,14 @@ Host: api.example.com
 Accept: application/prs.hal-forms+json
 ~~~
 
-Nếu server hỗ trợ và chọn HAL-FORMS, response có dạng:
+If the server supports and selects HAL-FORMS, the response looks like:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: application/prs.hal-forms+json
 ~~~
 
-Khi client yêu cầu HAL:
+When the client requests HAL:
 
 ~~~http
 GET /customers HTTP/1.1
@@ -108,31 +108,31 @@ Host: api.example.com
 Accept: application/hal+json
 ~~~
 
-server có thể trả:
+the server can return:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: application/hal+json
 ~~~
 
-### 2.1. Phân biệt Accept và Content-Type
+### 2.1. Distinguishing Accept and Content-Type
 
-Ba vị trí sau có ý nghĩa khác nhau:
+The following three places have different meanings:
 
-| Header hoặc thuộc tính | Hướng dữ liệu | Ý nghĩa |
+| Header or property | Data direction | Meaning |
 |---|---|---|
-| `Accept` | Client gửi đến server | Client muốn nhận representation nào |
-| `Content-Type` của response | Server gửi đến client | Media type thực tế của representation |
-| `contentType` trong `_templates` | Metadata do server công bố | Media type mà client cần gửi khi submit template |
+| `Accept` | Client to server | Which representation the client wants to receive |
+| Response `Content-Type` | Server to client | Actual media type of the representation |
+| `contentType` in `_templates` | Metadata advertised by server | Media type the client needs to send when submitting the template |
 
-Ví dụ, client đọc collection dưới dạng HAL-FORMS nhưng template tạo khách hàng yêu cầu JSON:
+For example, a client reads a collection as HAL-FORMS while the customer-creation template requires JSON:
 
 ~~~http
 GET /customers
 Accept: application/prs.hal-forms+json
 ~~~
 
-Response có thể chứa:
+The response may contain:
 
 ~~~json
 {
@@ -151,7 +151,7 @@ Response có thể chứa:
 }
 ~~~
 
-Khi submit template, client gửi request body bằng JSON:
+When submitting the template, the client sends a JSON request body:
 
 ~~~http
 POST /customers
@@ -159,13 +159,13 @@ Content-Type: application/json
 Accept: application/hal+json
 ~~~
 
-`Content-Type` của request POST được hướng dẫn bởi `contentType` trong template. Nó không phải `application/prs.hal-forms+json`, vì client đang gửi payload tạo khách hàng chứ không gửi lại tài liệu mô tả form.
+The POST request's `Content-Type` is guided by `contentType` in the template. It is not `application/prs.hal-forms+json`, because the client is sending a customer creation payload rather than sending back the form description document.
 
-### 2.2. Không nhầm contentType của template với produces
+### 2.2. Do not confuse template contentType with produces
 
-`@RequestMapping(consumes = "...")` mô tả media type mà endpoint chấp nhận làm request body. Thông tin này có thể được đưa vào thuộc tính `contentType` của template.
+`@RequestMapping(consumes = "...")` describes the media type the endpoint accepts as a request body. This information can be populated into the template's `contentType` property.
 
-`produces` mô tả media type mà endpoint có thể trả về. `Accept` của client tham gia chọn representation response. Hai cơ chế này có vai trò riêng:
+`produces` describes the media types the endpoint can return. The client's `Accept` participates in selecting the response representation. These two mechanisms serve distinct roles:
 
 ~~~java
 @PostMapping(
@@ -178,7 +178,7 @@ public EntityModel<CustomerRepresentation> create(
 }
 ~~~
 
-Các import cho ví dụ:
+Imports for the example:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -188,17 +188,17 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 ~~~
 
-Trong ví dụ, JSON là định dạng request body. HAL JSON là định dạng response được endpoint công bố. Một request GET khác có thể yêu cầu representation HAL-FORMS để khám phá template POST.
+In the example, JSON is the request body format. HAL JSON is the response format advertised by the endpoint. Another GET request can ask for a HAL-FORMS representation to discover the POST template.
 
-## 3. Cấu trúc tài liệu HAL-FORMS
+## 3. Structure of a HAL-FORMS document
 
-Một tài liệu HAL-FORMS có thể chứa ba nhóm thành phần:
+A HAL-FORMS document can contain three groups of components:
 
-1. Các thuộc tính dữ liệu của tài nguyên.
-2. `_links` chứa các link relation và href.
-3. `_templates` chứa các template thao tác.
+1. Data properties of the resource.
+2. `_links` containing link relations and hrefs.
+3. `_templates` containing operation templates.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -250,21 +250,21 @@ Ví dụ:
 }
 ~~~
 
-Trong tài liệu này:
+In this document:
 
-- Dữ liệu ở cấp cao nhất mô tả employee hiện tại.
-- `self` trỏ đến employee.
-- `employees` trỏ đến collection.
-- `default` mô tả thao tác PUT thay thế employee.
-- `partiallyUpdateEmployee` mô tả thao tác PATCH.
+- Top-level data describes the current employee.
+- `self` points to the employee.
+- `employees` points to the collection.
+- `default` describes the PUT operation replacing the employee.
+- `partiallyUpdateEmployee` describes the PATCH operation.
 
-Client có thể dùng dữ liệu hiện tại để điền trước các trường, dùng `self` làm target khi template không chỉ định target riêng, rồi gửi request theo method được mô tả.
+The client can use the current data to prefill fields, use `self` as the target when a template specifies no separate target, and send the request using the described method.
 
-### 3.1. _links vẫn giữ ngữ nghĩa HAL
+### 3.1. _links retains HAL semantics
 
-HAL-FORMS không loại bỏ link relation. `_links` vẫn là nơi công bố quan hệ điều hướng giữa tài nguyên hiện tại và các tài nguyên liên quan.
+HAL-FORMS does not remove link relations. `_links` remains the place to advertise navigational relationships between the current resource and related resources.
 
-Ví dụ:
+Example:
 
 ~~~json
 "_links": {
@@ -277,15 +277,15 @@ Ví dụ:
 }
 ~~~
 
-Link `self` có thể mang affordance PUT và PATCH. Link `employees` có thể mang affordance POST để tạo employee mới. Client cần đọc relation và href thay vì tự ghép URL từ ID hoặc tên controller.
+The `self` link can carry PUT and PATCH affordances. The `employees` link can carry a POST affordance to create a new employee. Clients should read relations and hrefs rather than assembling URLs from IDs or controller names.
 
-### 3.2. _templates là một map theo tên thao tác
+### 3.2. _templates is a map keyed by operation name
 
-`_templates` là một object JSON, trong đó mỗi key là tên template và value là mô tả form.
+`_templates` is a JSON object in which each key is a template name and the value is the form description.
 
-Nếu chỉ có một template, tên được dùng là `default` theo quy ước của HAL-FORMS. Khi có nhiều affordance, các template có thể được đặt tên theo tên affordance hoặc tên phương thức được trỏ tới. Có thể đặt tên rõ ràng trong quá trình xây affordance để client có một định danh ổn định.
+If there is only one template, the name used is `default` per HAL-FORMS convention. When multiple affordances exist, templates can be named after the affordance name or the target method name. You can assign explicit names when building affordances so clients have a stable identifier.
 
-Ví dụ:
+Example:
 
 ~~~json
 "_templates": {
@@ -300,25 +300,25 @@ Ví dụ:
 }
 ~~~
 
-Tên template không phải HTTP method và cũng không phải link relation. Nó định danh một mẫu thao tác trong tài liệu.
+A template name is neither an HTTP method nor a link relation. It identifies an operation template within the document.
 
-## 4. Các thuộc tính của template
+## 4. Template properties
 
-Một template HAL-FORMS có thể chứa các thuộc tính sau:
+A HAL-FORMS template can contain the following properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `method` | HTTP method dùng khi submit template |
-| `target` | URI nhận request |
-| `contentType` | Media type của request body |
-| `title` | Tiêu đề hiển thị cho template |
-| `properties` | Danh sách trường mà client gửi |
+| `method` | HTTP method used when submitting the template |
+| `target` | URI receiving the request |
+| `contentType` | Media type of the request body |
+| `title` | Display title for the template |
+| `properties` | List of fields the client sends |
 
 ### 4.1. method
 
-`method` cho biết client cần dùng HTTP method nào khi thực hiện thao tác.
+`method` indicates which HTTP method the client needs to use when performing the operation.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -327,17 +327,17 @@ Ví dụ:
 }
 ~~~
 
-Giá trị này thường được suy ra từ mapping của controller method, chẳng hạn `@PostMapping`, `@PutMapping`, `@PatchMapping` hoặc `@DeleteMapping`.
+This value is usually inferred from the controller method mapping, such as `@PostMapping`, `@PutMapping`, `@PatchMapping`, or `@DeleteMapping`.
 
-Client không nên tự thay method bằng một giá trị khác vì nó có thể làm thay đổi ngữ nghĩa thao tác và không còn khớp với endpoint.
+Clients should not replace the method with another value because doing so can alter operation semantics and fail to match the endpoint.
 
 ### 4.2. target
 
-`target` cho biết URI mà client gửi form đến. Nếu target của affordance giống link mà affordance được gắn vào, thuộc tính này có thể được lược bỏ. Khi đó client dùng href của link.
+`target` indicates the URI to which the client sends the form. If the affordance's target matches the link to which the affordance is attached, this property can be omitted. In that case, the client uses the link's href.
 
-Nếu affordance trỏ đến một URI khác, `target` được đưa vào template để chỉ rõ địa chỉ submit.
+If the affordance points to a different URI, `target` is included in the template to specify the submission address.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -347,15 +347,15 @@ Ví dụ:
 }
 ~~~
 
-Điều này cho phép một representation đơn hàng công bố thao tác hủy ở endpoint riêng, trong khi link self của đơn hàng vẫn trỏ đến `/orders/42`.
+This allows an order representation to advertise a cancellation operation at a separate endpoint while the order's `self` link still points to `/orders/42`.
 
 ### 4.3. contentType
 
-`contentType` cho biết media type mà server mong đợi trong request body khi client submit template.
+`contentType` indicates the media type the server expects in the request body when the client submits the template.
 
-Thuộc tính này được đưa vào khi controller method có khai báo `consumes`, hoặc media type đầu vào được cấu hình tường minh khi xây affordance.
+This property is included when the controller method declares `consumes`, or when the input media type is explicitly configured while building the affordance.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -365,7 +365,7 @@ public EntityModel<CustomerRepresentation> create(
 }
 ~~~
 
-Template được tạo từ method này có thể chứa:
+A template generated from this method may contain:
 
 ~~~json
 {
@@ -374,13 +374,13 @@ Template được tạo từ method này có thể chứa:
 }
 ~~~
 
-Nếu endpoint không khai báo `consumes` và affordance cũng không cấu hình media type đầu vào tường minh, template có thể không có thuộc tính `contentType`. Client khi đó phải tuân theo hợp đồng endpoint hoặc metadata khác được công bố.
+If the endpoint does not declare `consumes` and the affordance does not configure an explicit input media type, the template may omit the `contentType` property. The client must then follow the endpoint contract or other advertised metadata.
 
 ### 4.4. title
 
-`title` là tên thân thiện với người dùng, có thể được client hiển thị khi tạo giao diện. Giá trị có thể được khai báo thông qua resource bundle `rest-messages`.
+`title` is a user-friendly name that the client can display when rendering a UI. The value can be declared through the `rest-messages` resource bundle.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -390,13 +390,13 @@ Ví dụ:
 }
 ~~~
 
-Title không thay thế tên template. Tên template là key trong `_templates`; title là nhãn dành cho người dùng.
+Title does not replace the template name. The template name is the key in `_templates`; title is a human-facing label.
 
 ### 4.5. properties
 
-`properties` là danh sách trường client có thể gửi khi submit template. Mỗi phần tử mô tả một property của input model.
+`properties` is the list of fields the client can send when submitting the template. Each element describes a property of the input model.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -415,34 +415,34 @@ Ví dụ:
 }
 ~~~
 
-Tên property phải khớp với hợp đồng request mà endpoint nhận. Client dùng metadata này để xây dựng dữ liệu gửi đi. Server vẫn phải xác thực request độc lập.
+Property names must match the request contract accepted by the endpoint. Clients use this metadata to construct outgoing data. The server must still validate requests independently.
 
-## 5. Metadata của property
+## 5. Property metadata
 
-Spring HATEOAS có thể tạo property metadata từ kiểu Java, validation annotation, Jackson annotation và cấu hình HAL-FORMS.
+Spring HATEOAS can generate property metadata from Java types, validation annotations, Jackson annotations, and HAL-FORMS configuration.
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-| Metadata | Ý nghĩa | Nguồn có thể dùng trong Spring HATEOAS |
+| Metadata | Meaning | Possible source in Spring HATEOAS |
 |---|---|---|
-| `name` | Tên property | Tên thuộc tính input model |
-| `readOnly` | Trường chỉ đọc | Không có setter hoặc Jackson `READ_ONLY` |
-| `regex` | Mẫu định dạng | `@Pattern` |
-| `required` | Trường bắt buộc | `@NotNull` |
-| `min`, `max` | Giới hạn giá trị | `@Size`, `@Range`, `@Min`, `@Max`, `@DecimalMin`, `@DecimalMax` |
-| `minLength`, `maxLength` | Giới hạn độ dài chuỗi | Hibernate Validator `@Length` |
-| `options` | Danh sách lựa chọn | `HalFormsConfiguration` |
-| `prompt` | Nhãn hoặc hướng dẫn | Resource bundle `rest-messages` |
-| `placeholder` | Ví dụ định dạng | Resource bundle `rest-messages` |
-| `type` | Kiểu control đầu vào | `@InputType`, validation annotation hoặc kiểu Java |
+| `name` | Property name | Input model property name |
+| `readOnly` | Read-only field | No setter or Jackson `READ_ONLY` |
+| `regex` | Format pattern | `@Pattern` |
+| `required` | Required field | `@NotNull` |
+| `min`, `max` | Value bounds | `@Size`, `@Range`, `@Min`, `@Max`, `@DecimalMin`, `@DecimalMax` |
+| `minLength`, `maxLength` | String length bounds | Hibernate Validator `@Length` |
+| `options` | List of choices | `HalFormsConfiguration` |
+| `prompt` | Label or guidance | `rest-messages` resource bundle |
+| `placeholder` | Format example | `rest-messages` resource bundle |
+| `type` | Input control type | `@InputType`, validation annotation, or Java type |
 
-Một số thuộc tính có giá trị mặc định theo đặc tả nên được lược bỏ khi serialize. Ví dụ, `required` mặc định là `false`; Spring HATEOAS không cần phát ra `required: false` trong mọi property. Với template PATCH, các property được xem là không bắt buộc theo cách diễn giải của template.
+Some attributes have default values per the specification and are omitted during serialization. For instance, `required` defaults to `false`; Spring HATEOAS does not need to emit `required: false` on every property. For PATCH templates, properties are treated as optional per template interpretation rules.
 
 ### 5.1. readOnly
 
-`readOnly` cho biết property không nên được client gửi như một giá trị có thể chỉnh sửa. Spring HATEOAS có thể nhận biết thuộc tính không có setter. Có thể dùng Jackson `@JsonProperty(access = JsonProperty.Access.READ_ONLY)` để đánh dấu tường minh.
+`readOnly` indicates the property should not be sent by the client as an editable value. Spring HATEOAS can detect properties without setters. Jackson's `@JsonProperty(access = JsonProperty.Access.READ_ONLY)` can be used to mark this explicitly.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class CustomerInput {
@@ -465,7 +465,7 @@ public class CustomerInput {
 }
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import java.util.UUID;
@@ -473,11 +473,11 @@ import java.util.UUID;
 import com.fasterxml.jackson.annotation.JsonProperty;
 ~~~
 
-Không nên đưa trường server quản lý như ID, thời điểm tạo hoặc trạng thái nội bộ vào request model chỉ để hiển thị chúng trong form. Tốt hơn là tách input model khỏi response representation.
+Do not include server-managed fields such as ID, creation timestamp, or internal status in a request model merely to show them in a form. It is better to separate the input model from the response representation.
 
-### 5.2. required và validation
+### 5.2. required and validation
 
-Spring HATEOAS có thể suy ra `required` từ `@NotNull`.
+Spring HATEOAS can infer `required` from `@NotNull`.
 
 ~~~java
 public class CreateCustomerRequest {
@@ -493,14 +493,14 @@ public class CreateCustomerRequest {
 }
 ~~~
 
-Import validation:
+Validation imports:
 
 ~~~java
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotNull;
 ~~~
 
-Template có thể mô tả:
+The template can describe:
 
 ~~~json
 {
@@ -510,11 +510,11 @@ Template có thể mô tả:
 }
 ~~~
 
-Metadata giúp client kiểm tra sơ bộ trước khi gửi request. Nó không thay thế Bean Validation, kiểm tra quyền hoặc quy tắc nghiệp vụ ở server.
+Metadata helps clients perform preliminary checks before sending requests. It does not replace Bean Validation, authorization checks, or business rules on the server.
 
-### 5.3. regex và giới hạn
+### 5.3. regex and bounds
 
-`@Pattern` có thể cung cấp `regex`:
+`@Pattern` can provide `regex`:
 
 ~~~java
 @Pattern(regexp = "[A-Z]{2}[0-9]{6}")
@@ -527,15 +527,15 @@ Import:
 import jakarta.validation.constraints.Pattern;
 ~~~
 
-Các giới hạn số hoặc kích thước có thể được suy ra từ annotation validation tương ứng. Ví dụ `@Min`, `@Max`, `@DecimalMin`, `@DecimalMax`, `@Size` hoặc Hibernate Validator `@Range`.
+Numeric or size bounds can be inferred from corresponding validation annotations. Examples include `@Min`, `@Max`, `@DecimalMin`, `@DecimalMax`, `@Size`, or Hibernate Validator's `@Range`.
 
-Với chuỗi, Hibernate Validator `@Length` có thể cung cấp `minLength` và `maxLength`. Hãy kiểm tra metadata thực tế được serialize theo phiên bản validation provider mà ứng dụng sử dụng.
+For strings, Hibernate Validator's `@Length` can provide `minLength` and `maxLength`. Check the actual serialized metadata for the validation provider version your application uses.
 
-### 5.4. type và @InputType
+### 5.4. type and @InputType
 
-Kiểu input có thể được suy ra từ kiểu Java hoặc validation annotation. Ví dụ `String` thường trở thành `text`, `LocalDate` có thể trở thành `date`, còn `@Email` có thể được diễn giải thành kiểu `email`.
+The input type can be inferred from the Java type or validation annotations. For example, `String` usually becomes `text`, `LocalDate` can become `date`, and `@Email` can be interpreted as type `email`.
 
-Khi cần chỉ định rõ kiểu control, dùng `@InputType`:
+When you need to explicitly specify the control type, use `@InputType`:
 
 ~~~java
 @InputType("email")
@@ -548,13 +548,13 @@ Import:
 import org.springframework.hateoas.InputType;
 ~~~
 
-`@InputType` cho phép ghi đè kiểu được suy ra tự động. Giá trị này hướng dẫn client cách hiển thị input; nó không thay đổi kiểu Java và cũng không thay thế validation.
+`@InputType` allows overriding the automatically inferred type. This value guides the client on how to render the input; it does not alter the Java type and does not replace validation.
 
-## 6. Tạo template từ affordance của controller
+## 6. Generating templates from controller affordances
 
-Trong Spring HATEOAS, template HAL-FORMS thường được tạo từ affordance gắn vào link. Affordance mô tả một thao tác mà endpoint hỗ trợ. Khi serialize bằng HAL-FORMS, affordance được chuyển thành template.
+In Spring HATEOAS, HAL-FORMS templates are usually created from affordances attached to links. An affordance describes an operation supported by an endpoint. When serialized with HAL-FORMS, the affordance is transformed into a template.
 
-Ví dụ controller quản lý khách hàng:
+Example customer management controller:
 
 ~~~java
 @RestController
@@ -596,18 +596,18 @@ public class CustomerController {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `GET /customers` trả về collection.
-- Link self của collection được tạo từ mapping `all()`.
-- `andAffordance(...)` gắn thao tác tạo khách hàng vào link self.
-- `create(...)` được ánh xạ bằng POST.
-- `@RequestBody` cho Spring HATEOAS biết kiểu input model.
-- `consumes` cung cấp media type của request body.
+- `GET /customers` returns the collection.
+- The collection's self link is built from the `all()` mapping.
+- `andAffordance(...)` attaches the create-customer operation to the self link.
+- `create(...)` is mapped with POST.
+- `@RequestBody` informs Spring HATEOAS of the input model type.
+- `consumes` supplies the media type of the request body.
 
-Lời gọi `methodOn(...).create(null)` chỉ mô tả phương thức controller cho link builder; nó không gọi logic tạo khách hàng.
+The call `methodOn(...).create(null)` only describes the controller method to the link builder; it does not execute customer creation logic.
 
-Các import chính:
+Key imports:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -627,9 +627,9 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-### 6.1. Tách input model khỏi response model
+### 6.1. Separating input models from response models
 
-Input model định nghĩa dữ liệu client được phép gửi:
+The input model defines the data the client is permitted to send:
 
 ~~~java
 public class CreateCustomerRequest {
@@ -660,7 +660,7 @@ public class CreateCustomerRequest {
 }
 ~~~
 
-Response representation có thể có cấu trúc khác:
+The response representation can have a different structure:
 
 ~~~java
 public record CustomerRepresentation(
@@ -671,7 +671,7 @@ public record CustomerRepresentation(
 ) {}
 ~~~
 
-Import validation và định danh:
+Validation and identifier imports:
 
 ~~~java
 import java.util.UUID;
@@ -681,11 +681,11 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 ~~~
 
-Tách hai kiểu giúp template chỉ công bố các trường request hợp lệ. ID và trạng thái do server quản lý không cần xuất hiện trong form tạo mới.
+Separating the two types ensures templates only expose valid request fields. Server-managed IDs and statuses do not need to appear in the creation form.
 
-### 6.2. Một link có thể mang nhiều affordance
+### 6.2. A single link can carry multiple affordances
 
-Một representation employee có thể gắn PUT và PATCH vào link self:
+An employee representation can attach PUT and PATCH to its self link:
 
 ~~~java
 Link self = linkTo(
@@ -699,13 +699,13 @@ Link self = linkTo(
  );
 ~~~
 
-Khi trả HAL-FORMS, mỗi affordance có thể trở thành một template riêng. Client có thể chọn template PUT để thay thế tài nguyên hoặc PATCH để cập nhật một phần.
+When returning HAL-FORMS, each affordance can become a separate template. The client can pick the PUT template to replace the resource or PATCH for a partial update.
 
-Nếu cần tên thao tác ổn định, hãy đặt tên affordance tường minh trong quá trình xây dựng thay vì phụ thuộc hoàn toàn vào tên method Java.
+If stable operation names are needed, specify affordance names explicitly during construction rather than relying entirely on Java method names.
 
-## 7. Cấu hình HAL-FORMS trong Spring HATEOAS
+## 7. Configuring HAL-FORMS in Spring HATEOAS
 
-Với Spring MVC, kích hoạt HAL-FORMS bằng `@EnableHypermediaSupport`:
+With Spring MVC, enable HAL-FORMS using `@EnableHypermediaSupport`:
 
 ~~~java
 @Configuration
@@ -716,54 +716,54 @@ public class HypermediaConfiguration {
 }
 ~~~
 
-Import:
+Imports:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
 import org.springframework.hateoas.config.EnableHypermediaSupport;
 ~~~
 
-Annotation này đăng ký hạ tầng cần thiết để serialize representation model theo media type được chọn, bao gồm các Jackson module và hỗ trợ link discovery tương ứng khi dependency cần thiết có trên classpath.
+This annotation registers the infrastructure needed to serialize representation models in the selected media type, including the corresponding Jackson modules and link discovery support when required dependencies are on the classpath.
 
-Trong ứng dụng Spring Boot, hãy kiểm tra cấu hình hypermedia hiện có trước khi thêm cấu hình khác. Tránh đăng ký lặp các converter hoặc module không cần thiết.
+In a Spring Boot application, inspect existing hypermedia configuration before adding another configuration class. Avoid duplicate registration of unnecessary converters or modules.
 
-### 7.1. MediaTypes và converter
+### 7.1. MediaTypes and converters
 
-Spring HATEOAS có các thành phần liên quan:
+Spring HATEOAS includes related components:
 
-- `MediaTypes.HAL_FORMS_JSON` và `HAL_FORMS_JSON_VALUE`: định danh media type.
-- `HalFormsJacksonModule`: serialize và deserialize các thành phần HAL-FORMS.
-- `HalFormsHttpMessageConverter`: converter HTTP cho HAL-FORMS.
-- `HalFormsLinkDiscoverer`: tìm link trong tài liệu HAL-FORMS.
-- `HalFormsConfiguration`: tùy chỉnh metadata và options.
+- `MediaTypes.HAL_FORMS_JSON` and `HAL_FORMS_JSON_VALUE`: media type identifiers.
+- `HalFormsJacksonModule`: serializes and deserializes HAL-FORMS elements.
+- `HalFormsHttpMessageConverter`: HTTP converter for HAL-FORMS.
+- `HalFormsLinkDiscoverer`: finds links in HAL-FORMS documents.
+- `HalFormsConfiguration`: customizes metadata and options.
 
-Converter HAL-FORMS kiểm tra representation được trả về. Nếu không có template nào được đăng ký, nó có thể chuyển media type được render về HAL JSON. Vì vậy, chỉ bật HAL-FORMS hoặc gửi `Accept` HAL-FORMS không bảo đảm mọi response đều có `_templates`; representation cần có affordance để tạo template.
+The HAL-FORMS converter inspects the returned representation. If no templates are registered, it may switch the rendered media type back to HAL JSON. Therefore, merely enabling HAL-FORMS or sending HAL-FORMS `Accept` does not guarantee every response will contain `_templates`; the representation must have affordances to generate templates.
 
-### 7.2. Không ép produces nếu muốn content negotiation
+### 7.2. Do not force produces if you want content negotiation
 
-Nếu muốn endpoint hỗ trợ nhiều dạng representation, hãy để `Accept` tham gia chọn media type. Việc cố định `produces` vào một media type duy nhất có thể khiến client không yêu cầu được dạng khác.
+If you want an endpoint to support multiple representation formats, let `Accept` participate in selecting the media type. Fixing `produces` to a single media type can prevent clients from requesting other formats.
 
-Ví dụ client HAL-FORMS:
+HAL-FORMS client example:
 
 ~~~http
 GET /customers
 Accept: application/prs.hal-forms+json
 ~~~
 
-Client HAL:
+HAL client:
 
 ~~~http
 GET /customers
 Accept: application/hal+json
 ~~~
 
-Cấu hình converter và hypermedia support quyết định representation nào có thể được trả về.
+Converter configuration and hypermedia support determine which representations can be returned.
 
-## 8. Options cho property
+## 8. Options for properties
 
-Một property có tập giá trị hợp lệ có thể công bố `options`. Ví dụ, đơn hàng chỉ cho phép hai phương thức giao hàng: STANDARD và EXPRESS.
+A property with a set of valid values can advertise `options`. For example, an order allows only two shipping methods: STANDARD and EXPRESS.
 
-Cấu hình:
+Configuration:
 
 ~~~java
 @Configuration
@@ -786,7 +786,7 @@ public class HalFormsOptionsConfiguration {
 }
 ~~~
 
-Các import:
+Imports:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -795,7 +795,7 @@ import org.springframework.hateoas.mediatype.hal.forms.HalFormsConfiguration;
 import org.springframework.hateoas.mediatype.hal.forms.HalFormsOptions;
 ~~~
 
-Options inline có thể được serialize thành một cấu trúc tương tự:
+Inline options can serialize into a structure like:
 
 ~~~json
 {
@@ -810,9 +810,9 @@ Options inline có thể được serialize thành một cấu trúc tương t�
 }
 ~~~
 
-### 8.1. Options từ một tài nguyên từ xa
+### 8.1. Options from a remote resource
 
-Khi danh sách lựa chọn thay đổi theo dữ liệu, có thể tham chiếu đến một resource chứa các lựa chọn:
+When the list of choices changes dynamically with data, you can reference a resource containing the options:
 
 ~~~java
 configuration.withOptions(
@@ -830,28 +830,28 @@ Import:
 import org.springframework.hateoas.Link;
 ~~~
 
-Client có thể đọc nguồn options để lấy danh sách giá trị và nhãn. Cấu trúc dữ liệu của resource options cần tuân theo quy ước mà client HAL-FORMS hỗ trợ.
+Clients can read the options source to obtain the list of values and labels. The data structure of the options resource should follow conventions supported by HAL-FORMS clients.
 
-Options giúp client hiển thị lựa chọn hợp lệ, nhưng server vẫn phải kiểm tra giá trị được gửi có hợp lệ trong ngữ cảnh request hiện tại hay không.
+Options help clients display valid choices, yet the server must still verify that the submitted value is valid in the current request context.
 
-## 9. Quốc tế hóa title, prompt và placeholder
+## 9. Internationalizing title, prompt, and placeholder
 
-Một số thuộc tính HAL-FORMS được thiết kế để hiển thị cho người dùng. Spring HATEOAS hỗ trợ resource bundle `rest-messages` để định nghĩa và quốc tế hóa các giá trị này.
+Several HAL-FORMS attributes are designed for user-facing display. Spring HATEOAS supports the `rest-messages` resource bundle to define and internationalize these values.
 
 ### 9.1. Template title
 
-Có thể đặt title cho template theo key:
+A title can be set for templates by key:
 
 ~~~properties
 _templates.default.title=Create customer
 _templates.createCustomer.title=Create customer
 ~~~
 
-Nếu chỉ có một template, tên template là `default`. Nếu có nhiều template, key có thể sử dụng tên affordance. Key theo tên affordance được ưu tiên khi khớp.
+If there is only one template, the template name is `default`. If there are multiple templates, keys can use the affordance name. Keys matching the affordance name take precedence.
 
-### 9.2. Property prompt và placeholder
+### 9.2. Property prompt and placeholder
 
-Ví dụ:
+Example:
 
 ~~~properties
 CreateCustomerRequest.name._prompt=Customer name
@@ -859,24 +859,24 @@ CreateCustomerRequest.email._prompt=Email address
 CreateCustomerRequest.email._placeholder=name@example.com
 ~~~
 
-`_prompt` cung cấp nhãn hoặc hướng dẫn cho field; `_placeholder` cung cấp ví dụ định dạng. Có thể định nghĩa key toàn cục, theo tên kiểu hoặc theo tên kiểu đầy đủ.
+`_prompt` provides a label or instruction for the field; `_placeholder` provides a format example. Keys can be defined globally, by simple type name, or by fully qualified type name.
 
-Nếu request có `Accept-Language`, Spring có thể chọn thông điệp theo locale đã cấu hình. Khi cache response theo ngôn ngữ, cần tính đến header này để không trả nhầm prompt hoặc title.
+If the request includes `Accept-Language`, Spring can select messages according to the configured locale. When caching responses by language, account for this header so you do not return the wrong locale's prompt or title.
 
-## 10. Luồng trao đổi giữa client và server
+## 10. Client-server interaction flow
 
-Một client HAL-FORMS thường thực hiện các bước sau:
+A HAL-FORMS client typically follows these steps:
 
-1. Gửi GET với `Accept: application/prs.hal-forms+json`.
-2. Đọc dữ liệu tài nguyên và `_links`.
-3. Đọc `_templates` để tìm thao tác phù hợp.
-4. Chọn template theo tên hoặc ngữ cảnh giao diện.
-5. Xác định target từ thuộc tính `target`; nếu không có, dùng href của link mang affordance.
-6. Tạo input theo `properties`, `required`, `type`, `options` và các ràng buộc khác.
-7. Gửi request bằng `method` và `contentType` được mô tả.
-8. Đọc response mới và tiếp tục điều hướng theo link được công bố.
+1. Send GET with `Accept: application/prs.hal-forms+json`.
+2. Read resource data and `_links`.
+3. Read `_templates` to locate the appropriate operation.
+4. Select a template by name or UI context.
+5. Determine the target from the `target` attribute; if absent, use the href of the link carrying the affordance.
+6. Build input data according to `properties`, `required`, `type`, `options`, and other constraints.
+7. Send the request using the described `method` and `contentType`.
+8. Read the new response and continue navigating via advertised links.
 
-Ví dụ chuỗi HTTP:
+Example HTTP sequence:
 
 ~~~http
 GET /customers HTTP/1.1
@@ -890,7 +890,7 @@ HTTP/1.1 200 OK
 Content-Type: application/prs.hal-forms+json
 ~~~
 
-Client chọn template `default`, điền dữ liệu và gửi:
+The client picks the `default` template, fills in data, and sends:
 
 ~~~http
 POST /customers HTTP/1.1
@@ -903,25 +903,25 @@ Accept: application/hal+json
 }
 ~~~
 
-Server xử lý request theo controller, validation và quy tắc nghiệp vụ. Response có thể trả tài nguyên mới cùng link self.
+The server processes the request through its controller, validation, and business rules. The response can return the newly created resource along with its self link.
 
-### 10.1. Template không phải HTML form
+### 10.1. Templates are not HTML forms
 
-HAL-FORMS mô tả thao tác và property. Nó không chứa bố cục trang, màu sắc, thứ tự nhóm field hoặc mã JavaScript. Client có thể tạo HTML form từ metadata, nhưng đó là trách nhiệm của client.
+HAL-FORMS describes operations and properties. It does not contain page layout, colors, field group ordering, or JavaScript code. Clients can render HTML forms from metadata, but that is the client's responsibility.
 
-Client cũng phải có khả năng gửi HTTP method được mô tả. HTML form thuần chỉ hỗ trợ GET và POST; PUT, PATCH hoặc DELETE thường cần JavaScript hoặc HTTP client.
+Clients must also be able to send the described HTTP method. Plain HTML forms only support GET and POST; PUT, PATCH, or DELETE typically require JavaScript or an HTTP client.
 
-### 10.2. Template không cấp quyền
+### 10.2. Templates do not grant permissions
 
-Server có thể chỉ công bố affordance khi thao tác khả dụng với trạng thái tài nguyên hoặc người dùng hiện tại. Điều đó giúp client hiển thị đúng các hành động có thể thực hiện.
+The server can advertise an affordance only when the operation is available for the current resource state or user. That helps the client display only actionable operations.
 
-Tuy nhiên, việc ẩn template không bảo vệ endpoint. Client có thể tự gửi request. Server vẫn phải xác thực quyền, kiểm tra dữ liệu và áp dụng quy tắc nghiệp vụ khi nhận request.
+However, hiding a template does not secure an endpoint. Clients can still send requests directly. The server must always enforce authorization, validate data, and apply business rules upon receiving requests.
 
-## 11. Kiểm thử media type HAL-FORMS
+## 11. Testing the HAL-FORMS media type
 
-Kiểm thử cần xác nhận cả header HTTP lẫn nội dung template.
+Tests should verify both HTTP headers and template content.
 
-Ví dụ:
+Example:
 
 ~~~java
 @WebMvcTest(CustomerController.class)
@@ -959,9 +959,9 @@ class CustomerControllerTest {
 }
 ~~~
 
-Ví dụ giả định controller công bố affordance POST như mục 6. Tùy phiên bản Spring Boot, có thể dùng `@MockitoBean` thay cho `@MockBean`.
+The example assumes the controller exposes the POST affordance as in section 6. Depending on the Spring Boot version, `@MockitoBean` may be used instead of `@MockBean`.
 
-Các import thường dùng:
+Common imports:
 
 ~~~java
 import java.util.List;
@@ -984,9 +984,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-### 11.1. Kiểm thử HAL và HAL-FORMS riêng
+### 11.1. Testing HAL and HAL-FORMS separately
 
-Nếu endpoint hỗ trợ cả hai media type, kiểm tra HAL:
+If the endpoint supports both media types, test HAL:
 
 ~~~java
 mvc.perform(get("/customers")
@@ -997,7 +997,7 @@ mvc.perform(get("/customers")
     .andExpect(jsonPath("$._templates").doesNotExist());
 ~~~
 
-Kiểm tra HAL-FORMS:
+Test HAL-FORMS:
 
 ~~~java
 mvc.perform(get("/customers")
@@ -1009,11 +1009,11 @@ mvc.perform(get("/customers")
     .andExpect(jsonPath("$._templates.default.method").exists());
 ~~~
 
-Nếu representation không có affordance, converter HAL-FORMS có thể trả về HAL JSON. Vì vậy, test phải chuẩn bị một model có affordance thực sự và kiểm tra cả `Content-Type` lẫn `_templates`.
+If the representation has no affordances, the HAL-FORMS converter may fall back to HAL JSON. Therefore, tests must prepare a model that actually contains affordances and check both `Content-Type` and `_templates`.
 
-### 11.2. Kiểm thử request được mô tả
+### 11.2. Testing the described request
 
-Template chỉ mô tả thao tác. Cần kiểm thử riêng endpoint nhận request:
+A template only describes an operation. Separately test the endpoint receiving the request:
 
 ~~~java
 mvc.perform(post("/customers")
@@ -1028,68 +1028,67 @@ mvc.perform(post("/customers")
     .andExpect(status().isCreated());
 ~~~
 
-Kiểm thử này xác nhận endpoint xử lý request thực tế. Kiểm thử HAL-FORMS xác nhận template mô tả đúng endpoint. Hai phần cần được kiểm tra độc lập để tránh trường hợp template công bố sai method hoặc field.
+This test confirms the endpoint handles the actual request. The HAL-FORMS test confirms the template accurately describes the endpoint. Both parts should be tested independently to avoid situations where a template advertises the wrong method or fields.
 
-## 12. Caching và tương thích
+## 12. Caching and compatibility
 
-Một URI có thể trả HAL hoặc HAL-FORMS tùy header `Accept`. Nếu title và prompt được quốc tế hóa, response còn phụ thuộc `Accept-Language`.
+A URI can return HAL or HAL-FORMS depending on the `Accept` header. If titles and prompts are internationalized, the response also depends on `Accept-Language`.
 
-Khi dùng cache dùng chung, cần bảo đảm các biến thể representation được phân biệt theo header liên quan. Với response thay đổi theo `Accept`, cấu hình cache và `Vary` phù hợp để cache không trả HAL cho client yêu cầu HAL-FORMS hoặc ngược lại. Nếu response thay đổi theo locale, cũng cần tính đến `Accept-Language`.
+When using shared caches, ensure representation variants are distinguished by the relevant headers. For responses varying by `Accept`, configure caching and `Vary` properly so caches do not serve HAL to a client requesting HAL-FORMS or vice versa. If responses vary by locale, also account for `Accept-Language`.
 
-Template là một phần của hợp đồng API. Các thay đổi sau có thể ảnh hưởng client:
+Templates are part of the API contract. The following changes can affect clients:
 
-- Đổi tên template.
-- Đổi tên property.
-- Thay đổi HTTP method hoặc target.
-- Thay đổi content type của request.
-- Thay đổi `required`, `type`, `options` hoặc ràng buộc field.
-- Loại bỏ affordance mà client đang sử dụng.
+- Renaming a template.
+- Renaming a property.
+- Changing the HTTP method or target.
+- Changing the request content type.
+- Changing `required`, `type`, `options`, or field constraints.
+- Removing an affordance clients rely on.
 
-Hãy kiểm thử template quan trọng như kiểm thử response body và quản lý các thay đổi tương thích như với bất kỳ hợp đồng API công khai nào.
+Test critical templates just as you test response bodies, and manage compatibility changes as with any public API contract.
 
-## 13. Lỗi thường gặp khi làm việc với HAL-FORMS
+## 13. Common mistakes when working with HAL-FORMS
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Dùng `application/hal+json` nhưng mong có `_templates` | Client không nhận metadata form | Yêu cầu `application/prs.hal-forms+json` |
-| Nghĩ HAL và HAL-FORMS có thể thay thế nhau | Client diễn giải sai representation | Xử lý hai media type riêng |
-| Nhầm `contentType` trong template với Content-Type response | Client gửi body sai định dạng | Phân biệt media type response và request body |
-| Không gắn affordance vào link | Không có template để serialize | Dùng `andAffordance(...)` hoặc API affordance tương ứng |
-| Dùng response DTO làm input model | Form chứa trường server quản lý | Tạo request DTO riêng |
-| Nghĩ `required` thay thế validation | Request không hợp lệ vẫn có thể đến server | Validate ở server |
-| Coi template là HTML | Client không biết cách tạo giao diện | Xây client diễn giải HAL-FORMS |
-| Cho rằng converter luôn trả HAL-FORMS | Có thể nhận HAL khi không có template | Kiểm tra affordance và `Content-Type` |
-| Bỏ qua `Accept-Language` trong cache | Prompt hoặc title sai locale | Cache theo locale |
-| Ẩn affordance để bảo vệ endpoint | Request trực tiếp vẫn có thể được gửi | Kiểm tra quyền ở server |
+| Using `application/hal+json` while expecting `_templates` | Client does not receive form metadata | Request `application/prs.hal-forms+json` |
+| Thinking HAL and HAL-FORMS are interchangeable | Client misinterprets the representation | Handle the two media types separately |
+| Confusing `contentType` in a template with response Content-Type | Client sends body in the wrong format | Distinguish response media type from request body media type |
+| Not attaching affordances to links | No templates to serialize | Use `andAffordance(...)` or the corresponding affordance API |
+| Using a response DTO as an input model | Form exposes server-managed fields | Create a dedicated request DTO |
+| Thinking `required` replaces validation | Invalid requests can still reach the server | Validate on the server |
+| Treating templates as HTML | Client does not know how to build UI | Build a HAL-FORMS-aware client |
+| Assuming the converter always returns HAL-FORMS | May receive HAL when there are no templates | Verify affordances and `Content-Type` |
+| Ignoring `Accept-Language` in cache | Prompts or titles have the wrong locale | Cache by locale |
+| Hiding affordances to secure an endpoint | Direct requests can still be sent | Enforce authorization on the server |
 
-## 14. Quy trình triển khai HAL-FORMS
+## 14. Workflow for adopting HAL-FORMS
 
-Khi thêm HAL-FORMS vào một API Spring HATEOAS, có thể thực hiện theo trình tự:
+When adding HAL-FORMS to a Spring HATEOAS API, you can follow this sequence:
 
-1. Xác định client cần nhận HAL-FORMS và hỗ trợ media type này.
-2. Kích hoạt `HypermediaType.HAL_FORMS` trong cấu hình.
-3. Tạo request DTO riêng cho mỗi thao tác nhận dữ liệu.
-4. Khai báo mapping và `consumes` phù hợp với request body.
-5. Gắn affordance của controller method vào link thích hợp.
-6. Thêm validation annotation hoặc `@InputType` cho các property cần mô tả.
-7. Cấu hình options, prompt, placeholder và title nếu cần.
-8. Yêu cầu representation bằng `Accept: application/prs.hal-forms+json`.
-9. Kiểm tra `Content-Type`, `_links` và `_templates` trong response.
-10. Kiểm thử request thực tế, quyền truy cập và validation ở server.
-11. Kiểm tra cache theo `Accept` và `Accept-Language`.
-12. Quản lý thay đổi template như thay đổi hợp đồng API.
+1. Identify clients that need HAL-FORMS and support this media type.
+2. Enable `HypermediaType.HAL_FORMS` in configuration.
+3. Create a separate request DTO for each operation that accepts data.
+4. Declare mappings and `consumes` matching the request body.
+5. Attach controller method affordances to appropriate links.
+6. Add validation annotations or `@InputType` for properties to describe.
+7. Configure options, prompts, placeholders, and titles if needed.
+8. Request the representation with `Accept: application/prs.hal-forms+json`.
+9. Verify `Content-Type`, `_links`, and `_templates` in the response.
+10. Test actual requests, permissions, and validation on the server.
+11. Verify caching behavior for `Accept` and `Accept-Language`.
+12. Manage template changes as API contract changes.
 
-## 15. Kết luận
+## 15. Conclusion
 
-HAL-FORMS là media type `application/prs.hal-forms+json`, mở rộng cách biểu diễn HAL bằng `_templates`. Template mô tả HTTP method, target, content type và các property mà client gửi. Spring HATEOAS tạo template từ affordance gắn trên link và metadata của input model, sau đó serialize qua hạ tầng HAL-FORMS khi client yêu cầu đúng media type.
+HAL-FORMS is the `application/prs.hal-forms+json` media type, extending the HAL representation with `_templates`. Templates describe the HTTP method, target, content type, and properties the client submits. Spring HATEOAS generates templates from affordances attached to links and input model metadata, then serializes them via HAL-FORMS infrastructure when clients request the appropriate media type.
 
-Cần phân biệt `Accept` của client, `Content-Type` của representation response và `contentType` trong template. HAL-FORMS vẫn dùng `_links` để điều hướng; `_templates` bổ sung mô tả thao tác. Metadata giúp client chuẩn bị request nhưng không thay thế giao diện, validation hoặc phân quyền. Khi cấu hình content negotiation đúng, công bố affordance rõ ràng và kiểm thử cả template lẫn request thật, API có thể cung cấp một hợp đồng hypermedia giàu khả năng khám phá hơn.
+Distinguish the client's `Accept`, the response representation's `Content-Type`, and `contentType` within a template. HAL-FORMS still uses `_links` for navigation; `_templates` adds operation descriptions. Metadata helps clients prepare requests but does not replace UI rendering, validation, or authorization. When content negotiation is properly configured, affordances are clearly declared, and both templates and actual requests are tested, the API can offer a much more discoverable hypermedia contract.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference — HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms): định danh media type, cấu hình, cấu trúc tài liệu và template.
-- [Spring HATEOAS Reference — Defining HAL-FORMS metadata](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms.metadata): metadata của template, property, options và quốc tế hóa.
-- [Spring HATEOAS API — MediaTypes](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/MediaTypes.html): các hằng số `HAL_FORMS_JSON` và `HAL_FORMS_JSON_VALUE`.
-- [Spring HATEOAS API — HalFormsOptions](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/forms/HalFormsOptions.html): options inline và remote.
-- [HAL-FORMS specification](https://rwcbook.github.io/hal-forms/): cấu trúc media type và `_templates`.
-
+- [Spring HATEOAS Reference — HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms): media type identifier, configuration, document structure, and templates.
+- [Spring HATEOAS Reference — Defining HAL-FORMS metadata](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms.metadata): template, property, options metadata, and internationalization.
+- [Spring HATEOAS API — MediaTypes](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/MediaTypes.html): `HAL_FORMS_JSON` and `HAL_FORMS_JSON_VALUE` constants.
+- [Spring HATEOAS API — HalFormsOptions](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/hal/forms/HalFormsOptions.html): inline and remote options.
+- [HAL-FORMS specification](https://rwcbook.github.io/hal-forms/): media type structure and `_templates`.

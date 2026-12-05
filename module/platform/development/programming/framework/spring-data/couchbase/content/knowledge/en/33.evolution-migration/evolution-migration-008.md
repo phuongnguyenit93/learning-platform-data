@@ -1,10 +1,10 @@
-# Nâng Spring Boot, Spring Data Couchbase và Java SDK theo ma trận tương thích
+# Upgrading Spring Boot, Spring Data Couchbase, and the Java SDK Using a Compatibility Matrix
 
-## 1. Tình huống: nâng một dependency nhưng hệ thống Couchbase lỗi khi chạy
+## 1. Scenario: Upgrading One Dependency Breaks Couchbase at Runtime
 
-Một dịch vụ đăng ký khóa học dùng **Spring Boot**, **Spring Data Couchbase** và **Couchbase Java SDK**. Dịch vụ lưu enrollment qua `CouchbaseRepository`, chạy truy vấn SQL++ bằng `CouchbaseTemplate`, gọi KV SDK khi cần CAS và có một luồng reactive xử lý sự kiện đăng ký.
+A course-enrollment service uses **Spring Boot**, **Spring Data Couchbase**, and the **Couchbase Java SDK**. It stores enrollments through `CouchbaseRepository`, runs SQL++ queries via `CouchbaseTemplate`, calls the KV SDK when CAS is needed, and runs a reactive stream handling enrollment events.
 
-Nhóm phát triển phát hiện phiên bản Java SDK cũ có bản vá quan trọng. Một pull request chỉ thay:
+The team discovers a critical patch in a newer Java SDK version. A pull request changes only:
 
 ```xml
 <dependency>
@@ -14,36 +14,36 @@ Nhóm phát triển phát hiện phiên bản Java SDK cũ có bản vá quan tr
 </dependency>
 ```
 
-Build có thể chạy qua, nhưng runtime gặp lỗi như `NoSuchMethodError`, `ClassNotFoundException`, query không hoạt động đúng, hoặc transaction/connection timeout sau khi deploy. Một nhóm khác lại nâng Spring Boot nhưng giữ cứng phiên bản Spring Data Couchbase cũ, khiến classpath chứa các thành phần thuộc nhiều release train khác nhau.
+The build passes, yet at runtime the service hits `NoSuchMethodError`, `ClassNotFoundException`, broken queries, or transaction/connection timeouts after deployment. Another team upgrades Spring Boot while pinning an older Spring Data Couchbase version, leaving the classpath with artifacts from different release trains.
 
-Vấn đề không nằm ở việc **một dependency có phiên bản mới hơn**. Vấn đề là toàn bộ tập thư viện, Java runtime và Couchbase Server phải tạo thành **một tổ hợp tương thích đã được kiểm chứng**.
+The issue is not whether **one dependency has a newer version**. The issue is that the entire set of libraries, the Java runtime, and Couchbase Server must form **a verified compatible combination**.
 
-Bài học trong chương **Tiến hóa và di trú** của module `SPRING_DATA_COUCHBASE` hướng tới việc xây dựng tầng truy cập Couchbase có thể vận hành lâu dài: document mapping, repository, `CouchbaseTemplate`, SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch, reactive và observability.
+This lesson in the **Evolution and Migration** chapter of `SPRING_DATA_COUCHBASE` focuses on building a long-lived, maintainable Couchbase access layer: document mapping, repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection design, indexes, TTL, CAS, transactions, reactive APIs, and observability.
 
-> **Nguyên tắc cốt lõi:** bắt đầu từ phiên bản Spring Boot được chọn, để BOM của Boot quản lý Spring Data release train và Couchbase Java SDK; chỉ override khi có lý do rõ, sau khi kiểm tra matrix nhà phát hành, dependency graph thực tế và integration test.
+> **Core principle:** start from your chosen Spring Boot version, let Boot's BOM manage the Spring Data release train and Couchbase Java SDK; override only with explicit justification after checking vendor matrices, the resolved dependency graph, and integration tests.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định các lớp phụ thuộc tạo nên một **compatibility matrix** hoàn chỉnh.
-2. Đọc đúng Spring Boot managed dependency coordinates, Spring Data release train và tài liệu tương thích Couchbase SDK/Server.
-3. Phân biệt version được **khai báo**, được **quản lý** và thực sự **resolved trên runtimeClasspath**.
-4. Nâng cấp bằng Maven/Gradle mà không tự trộn các nhóm library không tương thích.
-5. Phân loại mức độ thay đổi patch/minor/major và ảnh hưởng lên Java, Boot, Spring Data, SDK, Reactor, Netty và Jackson.
-6. Kiểm thử mapping, Repository, Template, SQL++, KV CAS, TTL, transaction, reactive, TLS và query plan.
-7. Triển khai canary, rollback theo hướng không làm mất dữ liệu và ghi lại bằng chứng release.
+1. Identify the dependency layers that make up a complete **compatibility matrix**.
+2. Read Spring Boot managed dependency coordinates, Spring Data release trains, and Couchbase SDK/Server compatibility docs accurately.
+3. Distinguish **declared**, **managed**, and **actually resolved** versions on `runtimeClasspath`.
+4. Upgrade using Maven or Gradle without mixing incompatible library trains.
+5. Classify patch/minor/major changes and their impact across Java, Boot, Spring Data, SDK, Reactor, Netty, and Jackson.
+6. Test mapping, Repositories, Templates, SQL++, KV CAS, TTL, transactions, reactive flows, TLS, and query plans.
+7. Execute canaries, non-destructive rollbacks, and archive release evidence.
 
-## 2. Sáu trục tương thích cần xem như một hệ thống
+## 2. Six Compatibility Axes to Treat as One System
 
-Một service có thể được mô tả bằng tuple:
+A service can be described by the tuple:
 
 ```text
 (JDK, Spring Boot, Spring Framework, Spring Data train,
  Spring Data Couchbase, Couchbase Java SDK, Couchbase Server)
 ```
 
-Thực tế còn có Reactor, Netty, Jackson, Micrometer, TLS/native transports, build tools, JUnit/Testcontainers và thư viện tích hợp khác.
+In practice, it also includes Reactor, Netty, Jackson, Micrometer, TLS/native transports, build tools, JUnit/Testcontainers, and other integration libraries.
 
 ```mermaid
 flowchart TD
@@ -60,150 +60,150 @@ flowchart TD
     MAP --> SERVER
 ```
 
-Đây là sơ đồ **quan hệ trách nhiệm và tương thích**, không phải dependency graph Maven/Gradle chính xác của mọi phiên bản.
+This diagram shows **responsibility and compatibility relationships**, not the exact Maven/Gradle dependency graph of every release.
 
-| Trục | Câu hỏi phải trả lời | Nơi kiểm chứng |
+| Axis | Question to answer | Where to verify |
 | --- | --- | --- |
-| JDK | Boot và SDK có hỗ trợ cùng JVM/runtime version không? | Spring Boot System Requirements; Couchbase SDK Compatibility |
-| Spring Boot | Starter, auto-configuration và BOM nào đang áp dụng? | Boot documentation; dependency coordinates |
-| Spring Framework | Framework version có nằm trong release train không? | Boot BOM và Spring Data docs |
-| Spring Data train | Commons, Couchbase và các module khác cùng thế hệ không? | Spring Data release train/BOM |
-| Spring Data Couchbase | Repository, converter, Template, transaction và reactive API còn phù hợp? | Spring Data Couchbase reference/migration notes |
-| Couchbase Java SDK | Version SDK và các transitives có khớp stack không? | Boot managed versions; SDK release notes |
-| Couchbase Server | Server hỗ trợ protocol và tính năng service sử dụng không? | Couchbase Server/SDK compatibility matrix |
-| Reactor/Netty/Jackson | Dependency conflict hoặc thay đổi API/transport có xảy ra? | Resolved dependency graph, release notes, tests |
+| JDK | Do Boot and the SDK support the same JVM/runtime version? | Spring Boot System Requirements; Couchbase SDK Compatibility |
+| Spring Boot | Which starters, auto-configurations, and BOM apply? | Boot documentation; dependency coordinates |
+| Spring Framework | Is the framework version aligned with the release train? | Boot BOM and Spring Data docs |
+| Spring Data train | Are Commons, Couchbase, and sibling modules from the same generation? | Spring Data release train/BOM |
+| Spring Data Couchbase | Are Repository, converter, Template, transaction, and reactive APIs compatible? | Spring Data Couchbase reference/migration notes |
+| Couchbase Java SDK | Do the SDK version and transitives fit the stack? | Boot managed versions; SDK release notes |
+| Couchbase Server | Does the server support the protocol and features the service uses? | Couchbase Server/SDK compatibility matrix |
+| Reactor/Netty/Jackson | Are there dependency conflicts or API/transport changes? | Resolved dependency graph, release notes, tests |
 
-### 2.1. Kết nối thành công không chứng minh mọi feature tương thích
+### 2.1. Connecting Successfully Does Not Prove Full Feature Compatibility
 
-`Cluster.connect(...)` thành công chỉ kiểm tra được một phần bootstrap/TLS/auth. Nó không chứng minh:
+A successful `Cluster.connect(...)` checks only part of bootstrap, TLS, and authentication. It does not prove:
 
-- SQL++ trên bucket/scope/collection hiện tại chạy được.
-- Index đang online và query plan ổn.
-- Custom converters, `@TypeAlias` và `@Version` còn giữ metadata.
-- Transaction, CAS và durability có đúng semantics.
-- Reactive publisher có đúng retry/backpressure.
-- SDK feature mới được Couchbase Server hiện tại hỗ trợ.
-- Khi timeout sau commit, application đã xử lý ambiguous outcome đúng.
+- SQL++ runs cleanly on the target bucket/scope/collection.
+- Indexes are online and query plans are healthy.
+- Custom converters, `@TypeAlias`, and `@Version` preserve metadata.
+- Transactions, CAS, and durability enforce the expected semantics.
+- Reactive publishers preserve retry and backpressure behavior.
+- New SDK features are supported by the deployed Couchbase Server.
+- Commit-ambiguous timeouts are reconciled properly.
 
-**Tương thích có nhiều mức:** build, binary link, startup, protocol, feature và business correctness.
+**Compatibility has multiple layers:** build, binary linkage, startup, protocol, features, and business correctness.
 
-## 3. Ma trận tham chiếu Spring Boot → Spring Data Couchbase → Java SDK
+## 3. Reference Matrix: Spring Boot → Spring Data Couchbase → Java SDK
 
-### 3.1. Ví dụ các tổ hợp được Spring Boot BOM quản lý
+### 3.1. Examples of Combinations Managed by the Spring Boot BOM
 
-Bảng dưới đây tổng hợp **những phiên bản được ghi trong tài liệu managed dependencies tại các nhánh Boot được nêu**, không phải lời hứa rằng có thể phối tùy ý các ô. Với mỗi release thực tế, phải kiểm tra đúng BOM theo patch release mà bạn định sử dụng.
+The table below summarizes **versions documented in managed dependencies for the stated Boot branches**, not a promise that cells can be mixed arbitrarily. For every real release, check the exact BOM for the specific patch release you intend to adopt.
 
-| Spring Boot release được đối chiếu | Spring Data Couchbase do Boot quản lý | Couchbase Java SDK `java-client` do Boot quản lý | Ý nghĩa |
+| Referenced Spring Boot release | Boot-managed Spring Data Couchbase | Boot-managed Couchbase Java SDK `java-client` | Notes |
 | --- | --- | --- | --- |
-| **3.4.13** | **5.4.x** | **3.7.9** | Một tổ hợp trong nhánh Boot 3.4 |
-| **3.5.16** | **5.5.13** | **3.8.3** | Một tổ hợp trong nhánh Boot 3.5 |
-| **4.0.10** | **6.0.9** | **3.9.3** | Một tổ hợp trong nhánh Boot 4.0 |
-| **4.1.3** | **6.1.3** | **3.11.4** | Một tổ hợp trong nhánh Boot 4.1 |
+| **3.4.13** | **5.4.x** | **3.7.9** | A combination from the Boot 3.4 line |
+| **3.5.16** | **5.5.13** | **3.8.3** | A combination from the Boot 3.5 line |
+| **4.0.10** | **6.0.9** | **3.9.3** | A combination from the Boot 4.0 line |
+| **4.1.3** | **6.1.3** | **3.11.4** | A combination from the Boot 4.1 line |
 
-Nguồn cho việc đối chiếu theo nhánh:
+Reference sources per branch:
 
 - [Spring Boot 3.4 managed dependency coordinates](https://docs.spring.io/spring-boot/3.4/appendix/dependency-versions/coordinates.html).
 - [Spring Boot 3.5 managed dependency coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html).
 - [Spring Boot 4.0 managed dependency coordinates](https://docs.spring.io/spring-boot/4.0/appendix/dependency-versions/coordinates.html).
 - [Spring Boot 4.1 managed dependency coordinates](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html).
 
-**Lưu ý:** Trang tài liệu theo nhánh có thể cập nhật khi Spring phát hành bản bảo trì mới. Vì vậy các giá trị là **ví dụ cụ thể tại thời điểm tra cứu**, không phải matrix bất biến theo thời gian; một bản 3.5.5 có thể quản lý SDK patch khác 3.5.16. Nếu muốn dùng phiên bản khác, hãy tra BOM/coordinates của **đúng release** và ghi resolved graph trong hồ sơ thay đổi.
+**Note:** branch documentation pages update as Spring ships maintenance releases. Therefore these numbers are **point-in-time examples**, not a static eternal matrix; a `3.5.5` patch may manage a different SDK patch than `3.5.16`. Always inspect the BOM/coordinates for your **exact release** and record the resolved graph in your change log.
 
-### 3.2. Các nhánh cũ để hiểu quan hệ major/minor
+### 3.2. Older Lines to Illustrate Major/Minor Relationships
 
-Tài liệu compatibility của Spring Data Couchbase liệt kê các ví dụ:
+The Spring Data Couchbase compatibility docs list examples:
 
-| Spring Boot | Spring Data Couchbase | Java SDK mà Spring Data Couchbase công bố phụ thuộc trong nhánh đó |
+| Spring Boot | Spring Data Couchbase | Java SDK declared by Spring Data Couchbase in that branch |
 | --- | --- | --- |
-| 3.2.x | 5.2.x | 3.3.x theo tài liệu nhánh |
+| 3.2.x | 5.2.x | 3.3.x per branch docs |
 | 3.3.x | 5.3.x | 3.6.x |
 | 3.4.x | 5.4.x | 3.7.x |
 
-Nguồn: [Spring Data Couchbase — Installation & Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html).
+Source: [Spring Data Couchbase — Installation & Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html).
 
-**Không kết hợp tùy tiện** Boot 3.2 với Spring Data Couchbase 6.1 chỉ vì cả hai đều là Maven artifacts hợp lệ. Các release train liên kết Spring Framework, Data Commons và API tương ứng. Một SDK phiên bản mới hơn có thể hỗ trợ Server mới, nhưng điều đó **không chứng minh** Spring Data đời cũ hoạt động với mọi phương thức mới hoặc mọi dependency bị override.
+**Never mix arbitrarily**—such as pairing Boot 3.2 with Spring Data Couchbase 6.1 merely because both exist on Maven Central. Release trains tie together Spring Framework, Data Commons, and matching APIs. A newer SDK may support newer Servers, yet that **does not prove** an older Spring Data version works with all new SDK methods or overridden transitives.
 
-### 3.3. Phân biệt “compile dependency” của Spring Data và “managed version” của Boot
+### 3.3. Distinguish Spring Data's “Compile Dependency” From Boot's “Managed Version”
 
-Có ít nhất ba nguồn phiên bản:
+At least three version sources exist:
 
-1. **Spring Data Couchbase POM:** khai báo SDK và các dependency mà module được phát triển/biên dịch cùng.
-2. **Spring Boot dependency management/BOM:** có thể quản lý phiên bản SDK được chọn trong ứng dụng Boot.
-3. **Dependency resolution thực tế:** Gradle/Maven cuối cùng resolve artifact nào khi có direct dependencies, constraints, BOMs, exclusions và overrides.
+1. **Spring Data Couchbase POM:** declares the SDK and dependencies that the module was built and tested against.
+2. **Spring Boot dependency management/BOM:** can override/manage the SDK version chosen in a Boot application.
+3. **Actual dependency resolution:** what Gradle/Maven ultimately resolves given direct dependencies, constraints, BOMs, exclusions, and overrides.
 
-Do đó, câu hỏi chính xác không phải “Spring Data 5.5 yêu cầu SDK nào?” rồi chỉ đọc một trang; còn phải hỏi **“Ứng dụng đang chạy với java-client và core-io nào?”**.
+Consequently, the right question is not merely “Which SDK does Spring Data 5.5 require?” from one doc page; also ask **“Which `java-client` and `core-io` versions is the application actually running with?”**.
 
-Nếu nâng cấp theo Spring Boot starter và **không chỉ định version SDK riêng**, thông thường Boot BOM là điểm bắt đầu ổn định nhất.
+When upgrading via a Spring Boot starter without **explicitly overriding the SDK version**, Boot's BOM is normally the safest starting point.
 
-## 4. Ma trận không chỉ có ba thư viện: thêm JDK và Couchbase Server
+## 4. The Matrix Includes More Than Three Libraries: Add JDK and Couchbase Server
 
-### 4.1. JVM là điều kiện tối thiểu chung
+### 4.1. The JVM Is a Shared Baseline Constraint
 
-Chẳng hạn Spring Boot 4.0 đặt yêu cầu Java tối thiểu 17 theo [Spring Boot 4.0 System Requirements](https://docs.spring.io/spring-boot/4.0/system-requirements.html). Couchbase Java SDK 3.x ở một số nhánh còn có thể hỗ trợ JDK thấp hơn, nhưng **không vì SDK chạy được trên Java 8 mà ứng dụng Boot 4 có thể chạy trên Java 8**.
+For example, Spring Boot 4.0 requires at least Java 17 per [Spring Boot 4.0 System Requirements](https://docs.spring.io/spring-boot/4.0/system-requirements.html). Couchbase Java SDK 3.x may still support older JDKs in some lines, yet **just because the SDK runs on Java 8 does not mean a Boot 4 app can run on Java 8**.
 
-Version JVM cho production phải thỏa mãn:
+The production JVM must satisfy:
 
 ```text
 JDK runtime
-  ∈ (JDK được Boot hỗ trợ)
-  ∩ (JDK được Spring Framework/Data hỗ trợ)
-  ∩ (JDK được Java SDK hỗ trợ)
-  ∩ (JDK được container/build plugins/agents hỗ trợ)
+  ∈ (JDKs supported by Boot)
+  ∩ (JDKs supported by Spring Framework/Data)
+  ∩ (JDKs supported by Java SDK)
+  ∩ (JDKs supported by containers/build plugins/agents)
 ```
 
-Một tập giao rỗng nghĩa là không có tổ hợp được duyệt.
+An empty intersection means no valid combination exists.
 
-**Chú ý:** “SDK chạy trên Java 8” chỉ là thông tin riêng của SDK, không phải khuyến nghị dùng Java 8 cho ứng dụng Spring Boot thế hệ mới.
+**Caution:** “SDK runs on Java 8” is a property of the SDK alone, not a recommendation to run modern Spring Boot apps on Java 8.
 
-### 4.2. Couchbase Server/Capella là một trục độc lập
+### 4.2. Couchbase Server / Capella Is an Independent Axis
 
-Couchbase Java SDK có compatibility matrix xác định các mức như **supported**, **compatible** và **unsupported** cho các nhánh Server/SDK. Một tính năng có thể yêu cầu:
+The Couchbase Java SDK compatibility matrix defines **supported**, **compatible**, and **unsupported** statuses for Server/SDK pairs. A feature may require:
 
-- Couchbase Server và SDK cùng hỗ trợ scopes/collections.
-- SDK hỗ trợ tính năng query mới nhưng Server hiện tại chưa triển khai.
-- Server 7.6/8.0 hỗ trợ khả năng mới mà SDK cũ chưa biết cách gọi.
-- Capella có phiên bản Server/quyền/tính năng khác cluster tự quản lý.
+- Both Couchbase Server and the SDK supporting scopes/collections.
+- An SDK supporting a query feature that an older Server has not implemented yet.
+- Server 7.6/8.0 supporting capabilities an older SDK does not know how to invoke.
+- Capella differing in Server versions, permissions, or features from self-managed clusters.
 
-Nguồn: [Couchbase Java SDK — Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html).
+Source: [Couchbase Java SDK — Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html).
 
-Không phát biểu “SDK 3.x tương thích mọi Server 7.x/8.x” một cách bao quát. Cần kiểm tra **cặp phiên bản thực tế và feature đang dùng**. Tình trạng EOL của Server cũng là yếu tố quyết định support, ngay cả khi một kết nối kỹ thuật còn thành công.
+Never make blanket statements like “SDK 3.x is compatible with every Server 7.x/8.x.” Verify the **actual version pair and features in use**. Server End-of-Life status also governs supportability, even if basic socket connections still succeed.
 
-### 4.3. Tính năng mới có ngưỡng phiên bản riêng
+### 4.3. Features Have Their Own Version Thresholds
 
-Một SDK có thể kết nối Server nhưng API mới yêu cầu ngưỡng feature cụ thể:
+An SDK may connect to a Server while newer APIs require specific feature thresholds:
 
-| Tính năng | Tầng cần kiểm tra | Test phải có |
+| Feature | Layer to check | Mandatory test |
 | --- | --- | --- |
-| KV CRUD/CAS | SDK API, Server KV protocol | Insert/Get/Replace với CAS |
-| SQL++ query | Query service, SDK, index | Parameterized query, consistency, EXPLAIN |
-| Scopes/collections | Server/keyspace, Spring Data mapping | CRUD đúng scope/collection |
-| Sub-document | SDK KV API, path rules | Multi-spec, CAS, type mismatch |
-| TTL/expiry | SDK option, Server retention | Expiry còn đúng sau mutation |
-| Durability | Server capabilities, SDK API | Write durability theo SLA |
-| Distributed transactions | Server/SDK/Spring Data transaction support | Atomic update đa document, retry |
+| KV CRUD/CAS | SDK API, Server KV protocol | Insert/Get/Replace with CAS |
+| SQL++ queries | Query Service, SDK, indexes | Parameterized queries, consistency, `EXPLAIN` |
+| Scopes/collections | Server/keyspace, Spring Data mapping | CRUD in exact scope/collection |
+| Sub-document | SDK KV API, path rules | Multi-spec, CAS, type mismatches |
+| TTL/expiry | SDK options, Server retention | Expiry preserved after mutations |
+| Durability | Server capabilities, SDK API | Write durability per SLA |
+| Distributed transactions | Server/SDK/Spring Data transaction support | Multi-document atomic updates, retries |
 | Reactive APIs | Reactor, SDK reactive bridge, Spring Data reactive | Subscription/error/backpressure tests |
-| Vector/search-specific features | Server feature, SDK release, service/index | Integration test feature thực |
+| Vector/search-specific features | Server feature, SDK release, service/index | Real feature integration test |
 
-Không đưa tất cả feature vào một chữ “compatible” rồi tin rằng mọi behavior đều được bảo đảm.
+Never lump every feature under one word “compatible” and assume all semantics hold automatically.
 
-## 5. Phân biệt loại nâng cấp và mức rủi ro
+## 5. Classifying Upgrade Types and Risk Levels
 
-| Thay đổi | Ví dụ | Rủi ro thường gặp |
+| Change | Example | Common risks |
 | --- | --- | --- |
-| Patch Boot cùng nhánh | 3.5.a → 3.5.b | Version transitive/auto-config đổi, cần regression |
-| Minor Java SDK 3.x | 3.8.x → 3.9.x | API/behavior/feature/Netty và core-io thay đổi |
-| Spring Data Couchbase minor | 5.4 → 5.5 | Converter, repository query, data commons |
-| Boot major | 3.x → 4.x | Spring Framework/Data train, auto-config, starters, Jakarta/Jackson/testing changes |
-| JDK LTS upgrade | 17 → 21/25 trong phạm vi hỗ trợ | JVM flags, TLS, native transports, toolchain |
-| Couchbase Server upgrade | 7.x → 8.x khi được hỗ trợ | Index/query plan, security, cluster features |
-| Migration SDK major | 2.x → 3.x | API/client config và semantics khác nhiều, kế hoạch riêng |
-| Override SDK vì security fix | Boot-managed 3.a → 3.b | Mất cân bằng version ở runtime graph |
+| Boot patch on same line | 3.5.a → 3.5.b | Transitives/auto-config shift; run regressions |
+| Java SDK 3.x minor | 3.8.x → 3.9.x | API/behavior/feature, Netty, and `core-io` changes |
+| Spring Data Couchbase minor | 5.4 → 5.5 | Converters, repository queries, Data Commons |
+| Boot major | 3.x → 4.x | Spring Framework/Data train, auto-config, starters, Jakarta/Jackson/testing shifts |
+| JDK LTS upgrade | 17 → 21/25 within support | JVM flags, TLS, native transports, toolchains |
+| Couchbase Server upgrade | 7.x → 8.x when supported | Index/query plans, security, cluster features |
+| SDK major migration | 2.x → 3.x | Major API/client config/semantics overhaul; dedicated plan |
+| SDK override for security fix | Boot-managed 3.a → 3.b | Version skew in the runtime dependency graph |
 
-Rủi ro là **theo tổ hợp và workload**, không thể chỉ xếp bằng semantic version number. Một patch thay Netty transport có thể ảnh hưởng TLS/network; một major Boot upgrade có thể compile dễ nếu code ít nhưng runtime thay cách auto-config.
+Risk depends on **combination and workload**, not merely semantic version digits. A patch bumping Netty transport can affect TLS/networking; a major Boot upgrade may compile easily in small apps yet alter auto-configuration at runtime.
 
-### 5.1. Đừng nhảy cả JDK, Boot, SDK và Server trong một pull request
+### 5.1. Do Not Jump JDK, Boot, SDK, and Server in One Pull Request
 
-Một đợt nâng:
+An all-at-once jump:
 
 ```text
 JDK 17 -> JDK 25
@@ -213,54 +213,54 @@ SDK 3.7 -> 3.11
 Server 7.2 -> 8.0
 ```
 
-có thể hợp về ý tưởng nhưng khó chẩn đoán khi lỗi. Nếu có thể, tách thành các bước đã có bằng chứng; mỗi bước đo version graph, tests, latency và khả năng rollback.
+may sound tidy in theory yet is painful to diagnose when anything breaks. Whenever possible, split into evidence-backed stages; at each stage measure the dependency graph, tests, latency, and rollback readiness.
 
-Không nên tách nâng cấp theo cách tạo ra **tổ hợp không được hỗ trợ tạm thời**. Thứ tự luôn phải tuân matrix: ví dụ nếu nâng Boot major cần đồng bộ Spring Data release train, hãy thay chúng trong **cùng một bước được quản lý bởi BOM**, rồi test.
+Do not split upgrades in a way that creates **unsupported intermediate combinations**. Follow the matrix order: for example, when upgrading a Boot major version that shifts the Spring Data release train, upgrade them together in **one BOM-managed step**, then test thoroughly.
 
-## 6. Quy trình xác nhận ma trận thay vì chép danh sách version
+## 6. Matrix Verification Process Instead of Copying Static Version Lists
 
-Một chu trình có thể lặp lại:
+A repeatable cycle:
 
 ```mermaid
 flowchart TD
-    A["Inventory actual JDK/Boot/Data/SDK/Server versions"] --> B["Chọn Boot target release có support"]
-    B --> C["Đọc Boot managed dependency coordinates"]
-    C --> D["Đọc Spring Data release train + SDC migration notes"]
-    D --> E["Đọc Java SDK release notes + Server compatibility"]
-    E --> F{"Tuple có hỗ trợ và đủ feature?"}
-    F -->|Không| G["Chọn target khác hoặc chia giai đoạn"]
+    A["Inventory actual JDK/Boot/Data/SDK/Server versions"] --> B["Select supported target Boot release"]
+    B --> C["Check Boot managed dependency coordinates"]
+    C --> D["Read Spring Data release train + SDC migration notes"]
+    D --> E["Read Java SDK release notes + Server compatibility"]
+    E --> F{"Tuple supported with required features?"}
+    F -->|No| G["Pick another target or split phases"]
     G --> B
-    F -->|Có| H["Resolve dependency graph từ build thực"]
-    H --> I{"Runtime graph sạch và đúng kỳ vọng?"}
-    I -->|Không| J["Sửa BOM/override/exclusion, resolve lại"]
+    F -->|Yes| H["Resolve dependency graph from real build"]
+    H --> I{"Runtime graph clean and as expected?"}
+    I -->|No| J["Fix BOM/overrides/exclusions and re-resolve"]
     J --> H
-    I -->|Có| K["Integration + concurrency + performance tests"]
-    K --> L["Canary, quan sát, rollout"]
+    I -->|Yes| K["Integration + concurrency + performance tests"]
+    K --> L["Canary, monitor, roll out"]
 ```
 
-### 6.1. Bản ghi ma trận theo môi trường
+### 6.1. Per-Environment Matrix Record
 
-Ví dụ worksheet phục vụ code review:
+Sample review worksheet:
 
-| Thành phần | Baseline | Target | Bằng chứng |
+| Component | Baseline | Target | Evidence |
 | --- | --- | --- | --- |
 | JDK runtime | 17 | 21 | Boot + SDK requirements |
 | Spring Boot | 3.4.x | 3.5.x | Exact Boot BOM |
 | Spring Framework | Managed by Boot | Managed by Boot | Effective dependency graph |
-| Spring Data train | Do Boot quản lý | Do Boot quản lý | Boot/Spring Data docs |
+| Spring Data train | Boot-managed | Boot-managed | Boot/Spring Data docs |
 | Spring Data Couchbase | 5.4.x | 5.5.x | Resolved dependency graph |
 | Couchbase Java SDK | 3.7.x | 3.8.x | Resolved `java-client` |
-| Couchbase Server | Version đang vận hành | Giữ nguyên trong bước này | SDK/Server compatibility |
-| Reactor/Netty/Jackson | Baseline resolved | Target resolved | Diff dependency tree |
-| Query indexes & data | Existing | Không đổi ở bước library-only | Query smoke/EXPLAIN |
+| Couchbase Server | Running version | Unchanged in this step | SDK/Server compatibility |
+| Reactor/Netty/Jackson | Baseline resolved | Target resolved | Dependency tree diff |
+| Query indexes & data | Existing | Unchanged in library-only step | Query smoke/`EXPLAIN` |
 
-**Các phiên bản có hậu tố x chỉ là ví dụ về nhánh**. Thay bằng patch release và artifact version thực tế. Không copy worksheet thành approval matrix mà chưa đối chiếu BOM, Server, tính năng và dependency graph của dự án.
+**Versions with `.x` suffixes denote branch examples only.** Substitute exact patch releases and artifact versions. Never copy a worksheet into an approval record without verifying your project's BOM, Server, features, and resolved dependency graph.
 
-## 7. Maven: để Spring Boot quản lý phiên bản
+## 7. Maven: Let Spring Boot Manage Versions
 
-### 7.1. Ví dụ dự án Spring Boot 3.5.x
+### 7.1. Spring Boot 3.5.x Project Example
 
-Một `pom.xml` mẫu theo mô hình starter:
+Starter-based `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -301,13 +301,13 @@ Một `pom.xml` mẫu theo mô hình starter:
 </project>
 ```
 
-Mẫu này dùng **một Spring Boot parent** để chọn các phiên bản tương ứng. Artifact SDK có thể đến từ starter; nếu code trực tiếp import SDK, có thể khai báo dependency trực tiếp `com.couchbase.client:java-client` **không có version**, để version vẫn do BOM quản lý.
+This layout uses **one Spring Boot parent** to align versions. SDK artifacts arrive transitively via the starter; if your code imports SDK classes directly, declare `com.couchbase.client:java-client` **without a `<version>`**, letting the BOM govern it.
 
-Cần đối chiếu target Boot release và JDK supported trước khi sử dụng; version trong mẫu không phải chỉ thị bắt buộc nâng đến 3.5.16.
+Verify your target Boot release and supported JDK before adopting; the version in the snippet is illustrative, not a directive requiring 3.5.16.
 
-### 7.2. Maven khi không dùng Boot parent
+### 7.2. Maven Without the Boot Parent
 
-Trong dự án có corporate parent, có thể import BOM trong `dependencyManagement`:
+In projects using a corporate parent, import the BOM inside `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -323,16 +323,16 @@ Trong dự án có corporate parent, có thể import BOM trong `dependencyManag
 </dependencyManagement>
 ```
 
-Phần cấu hình plugin/build, Java toolchain và dependency overrides không được tự suy ra từ việc import BOM. Dùng corporate policy, Spring Boot documentation và kiểm tra `effective-pom` để chắc chắn dependency management đã áp dụng đúng.
+Plugin configurations, Java toolchains, and dependency overrides are not automatically inferred solely from importing the BOM. Follow corporate policy, Spring Boot docs, and inspect `effective-pom` to confirm dependency management took effect as intended.
 
-**Không import nhiều Spring Data/Boot BOM xung đột mà không hiểu thứ tự ưu tiên trong Maven.**
+**Never import multiple conflicting Spring Data/Boot BOMs without understanding Maven's precedence rules.**
 
-### 7.3. Không pin ba phiên bản độc lập theo cảm tính
+### 7.3. Never Pin Three Independent Versions by Guesswork
 
 Anti-pattern:
 
 ```xml
-<!-- Ví dụ cố tình sai về chiến lược, không nên sao chép. -->
+<!-- Intentionally wrong strategy example; do not copy. -->
 <dependency>
     <groupId>org.springframework.data</groupId>
     <artifactId>spring-data-couchbase</artifactId>
@@ -345,13 +345,13 @@ Anti-pattern:
 </dependency>
 ```
 
-Nếu dự án dùng Spring Boot 4.x, việc ép Spring Data 5.3.0 là một lựa chọn lệch release train cần xem xét nghiêm túc. SDK 3.11.4 là một artifact hợp lệ nhưng **không biến tổ hợp lệch phiên bản trở thành hợp lệ**.
+If a project runs Spring Boot 4.x, pinning Spring Data 5.3.0 breaks release-train alignment severely. SDK 3.11.4 is a valid Maven artifact, yet **does not make a mismatched stack combination valid**.
 
-Tùy mục đích (security hotfix, bug fix), override SDK có thể được phép theo tài liệu; nhưng phải có kế hoạch rõ thay vì chọn số cao nhất.
+Depending on purpose (security hotfix, bug fix), overriding the SDK may be permitted per documentation, but requires a deliberate plan rather than picking the highest version number.
 
-## 8. Gradle: dependency management và resolved graph
+## 8. Gradle: Dependency Management and Resolved Graphs
 
-Với Gradle Kotlin DSL, một cấu hình ví dụ:
+Example Gradle Kotlin DSL configuration:
 
 ```kotlin
 plugins {
@@ -373,7 +373,7 @@ repositories {
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-couchbase")
 
-    // Nếu code sử dụng trực tiếp Couchbase Java SDK API:
+    // If application code calls Couchbase Java SDK APIs directly:
     implementation("com.couchbase.client:java-client")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -384,23 +384,23 @@ tasks.test {
 }
 ```
 
-Ví dụ trên áp dụng cho mô hình Boot 3.5 + dependency-management plugin; khi chuyển Boot major, kiểm tra plugin/Gradle compatibility và **không copy bất biến** plugin versions từ ví dụ. Một dự án có thể dùng Gradle native `platform(...)` của Boot BOM thay cho plugin quản lý phụ thuộc; quan trọng là chỉ có một chiến lược BOM rõ ràng, không có phiên bản xung đột âm thầm.
+This example fits a Boot 3.5 + dependency-management plugin setup; when crossing Boot major versions, verify plugin and Gradle compatibility rather than **copying plugin versions blindly**. Projects may use Gradle's native `platform(...)` with the Boot BOM instead of the plugin; what matters is having one clear BOM strategy with no silent version clashes.
 
-### 8.1. Phân biệt declared, managed, resolved
+### 8.1. Distinguish Declared, Managed, and Resolved
 
-Trong Gradle:
+In Gradle:
 
 ```kotlin
 implementation("com.couchbase.client:java-client")
 ```
 
-không có version cụ thể. BOM quyết định version được ưu tiên trong quá trình resolve. Nếu một module khác mang constraint/version khác, kết quả cuối cùng có thể đổi.
+declares no explicit version. The BOM supplies the preferred version during resolution. If another module introduces a stricter constraint or version, the resolved result can shift.
 
-**Điều cần kiểm chứng là runtimeClasspath**, không chỉ nội dung trong `build.gradle.kts`.
+**Always verify `runtimeClasspath`**, not just the text of `build.gradle.kts`.
 
-### 8.2. Kiểm tra dependency graph bằng lệnh
+### 8.2. Inspect the Dependency Graph via CLI
 
-Các lệnh sau là **ví dụ để chạy trong dự án thực tế**, không được thực thi trong bước viết bài:
+The commands below are **examples to run inside a real project**, not executed while authoring this lesson:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -422,11 +422,11 @@ Các lệnh sau là **ví dụ để chạy trong dự án thực tế**, không
   --configuration runtimeClasspath
 ```
 
-Trên Windows dùng `gradlew.bat` và cú pháp dòng lệnh phù hợp PowerShell/cmd; ví dụ dấu `\` nối dòng ở trên là cách trình bày kiểu POSIX.
+On Windows, invoke `gradlew.bat` using PowerShell/cmd line-continuation syntax; the `\` continuations above follow POSIX shell formatting.
 
-Mục tiêu: xác định version **đã chọn**, lý do chọn (BOM/constraint/conflict resolution) và module nào kéo một bản khác tới.
+Goal: see the **resolved version**, why it won (BOM/constraint/conflict resolution), and which module pulled in any competing version.
 
-### 8.3. Maven tương ứng
+### 8.3. Maven Equivalents
 
 ```bash
 mvn help:effective-pom
@@ -444,22 +444,22 @@ mvn dependency:tree \
   -Dincludes=io.projectreactor:reactor-core
 ```
 
-Ở một số dependency-plugin version, cách filter hoặc cách in transitive graph có thể khác; khi cần, xuất full dependency tree và tìm artifact chính xác.
+Across `maven-dependency-plugin` versions, `-Dincludes` filtering or tree output formatting can vary; when needed, dump the full dependency tree and search for exact artifacts.
 
-### 8.4. Không chỉ nhìn compileClasspath
+### 8.4. Do Not Check `compileClasspath` Alone
 
-Một lỗi kinh điển:
+Classic failure:
 
 ```text
 Compile: com.couchbase.client:java-client 3.A
 Runtime: com.couchbase.client:java-client 3.B
 ```
 
-có thể tạo linkage error dù CI compile PASS. Kiểm tra cả `runtimeClasspath`, testRuntimeClasspath, container build, shaded/fat-jar và artifact thực được deploy. Với Maven, kiểm tra scope, dependency mediation và `effective-pom`.
+produces linkage errors at runtime even when CI compiles cleanly. Inspect `runtimeClasspath`, `testRuntimeClasspath`, container builds, shaded/fat JARs, and the deployed artifact itself. In Maven, verify scopes, dependency mediation, and `effective-pom`.
 
-## 9. Override Java SDK: ngoại lệ có điều kiện, không phải chiến lược mặc định
+## 9. Overriding the Java SDK: Conditional Exception, Not Default Strategy
 
-Tài liệu Spring Data Couchbase mô tả khả năng nâng SDK 3.x mới hơn phiên bản compile dependency trong một số trường hợp cần vá lỗi. Tuy vậy, việc override:
+Spring Data Couchbase documentation notes that upgrading SDK 3.x beyond the module's compile dependency is supported in certain bug-fix scenarios. Even so, adding an override:
 
 ```xml
 <dependency>
@@ -469,105 +469,105 @@ Tài liệu Spring Data Couchbase mô tả khả năng nâng SDK 3.x mới hơn 
 </dependency>
 ```
 
-**không đồng nghĩa tổ hợp đó tự được xác nhận chỉ vì Maven resolve thành công**.
+**does not mean the combination is certified simply because Maven resolved it.**
 
-### 9.1. Checklist trước khi override
+### 9.1. Pre-Override Checklist
 
-- Tại sao phải override: CVE, bug fix, feature hay yêu cầu Server?
-- Spring Data Couchbase và Boot version đang chạy có khuyến nghị gì?
-- SDK release notes có breaking/deprecated APIs liên quan không?
-- Java runtime có được SDK/Boot hỗ trợ đồng thời không?
-- `core-io`, Netty, Reactor và các dependency khác resolve ra phiên bản nào?
-- Có dependency constraint đang kéo `java-client` cũ vào classpath không?
-- Có SDK API gọi trực tiếp bằng custom application code không?
-- Có integration tests trên Couchbase Server mục tiêu, kể cả TLS/KV/SQL++/transaction/reactive không?
-- Đã có canary/rollback và CVE acceptance/approval chưa?
+- Why override: CVE, bug fix, feature, or Server requirement?
+- What do your running Spring Data Couchbase and Boot versions recommend?
+- Do SDK release notes mention relevant breaking or deprecated APIs?
+- Is the Java runtime jointly supported by both SDK and Boot?
+- Which versions do `core-io`, Netty, Reactor, and other transitives resolve to?
+- Does any dependency constraint pull an older `java-client` back onto the classpath?
+- Does custom application code call SDK APIs directly?
+- Do integration tests pass against the target Couchbase Server across TLS, KV, SQL++, transactions, and reactive flows?
+- Are canary/rollback plans and CVE approvals documented?
 
-### 9.2. Không ép `core-io` độc lập để vá một lỗi không hiểu nguyên nhân
+### 9.2. Never Force `core-io` Independently to Patch an Unexplained Bug
 
-Các SDK JVM artifacts có quan hệ chặt chẽ. Nếu force `core-io` từ một release khác trong khi `java-client` vẫn cũ, có thể gặp binary incompatibility.
+Couchbase JVM artifacts are tightly coupled. Forcing `core-io` from a different release while leaving `java-client` older invites binary incompatibilities.
 
-Không đoán rằng tăng Reactor/Netty tự do là phương án tốt. Chỉ thay transitive versions khi theo khuyến cáo chính thức và đã kiểm chứng dependency alignment.
+Never assume arbitrarily bumping Reactor or Netty is harmless. Only alter transitive versions per official guidance and after verifying dependency alignment.
 
-### 9.3. Nếu upgrade SDK không đủ: cân nhắc nâng Boot/SDC theo BOM
+### 9.3. When an SDK Override Is Insufficient: Upgrade Boot/SDC via BOM
 
-Nếu SDK mới chỉ được hỗ trợ ổn định với Spring Data mới hoặc cần tính năng Server mới, nâng cả **Boot + Spring Data release train** theo matrix có thể ít rủi ro hơn việc duy trì nhiều exclusions/overrides khó hiểu.
+If the newer SDK is only cleanly supported alongside a newer Spring Data train or required for new Server features, upgrading the whole **Boot + Spring Data release train** per matrix is often safer than maintaining fragile exclusions and overrides.
 
-Ngược lại, một security patch SDK có thể được áp dụng có chọn lọc với test tốt nếu nhà phát hành xác nhận tương thích. **Quyết định dựa trên evidence, không dựa trên số phiên bản lớn nhất.**
+Conversely, a targeted SDK security patch can be applied selectively with thorough testing when vendor guidance confirms compatibility. **Base decisions on evidence, not the largest version number.**
 
-## 10. Nâng cấp theo pha với quality gates rõ ràng
+## 10. Phased Upgrades With Explicit Quality Gates
 
-Không nâng JDK, Spring Boot, Spring Data, SDK và Couchbase Server cùng lúc nếu có thể tránh. Nhưng cũng **không** tách một đợt nâng Spring Boot major thành tổ hợp tạm thời lệch BOM. Chọn mỗi mốc là một bộ phiên bản có tương thích đã được kiểm tra.
+Avoid upgrading JDK, Spring Boot, Spring Data, SDK, and Couchbase Server simultaneously if avoidable. Equally, **never** split a Spring Boot major upgrade into a temporary combination misaligned with its BOM. Make every milestone a tested, compatible version tuple.
 
 ```mermaid
 flowchart TD
-    A["Chốt baseline: runtime graph + Server + fixtures"] --> B["Chọn Boot target và dependency BOM"]
-    B --> C["Kiểm tra JDK, SDK, Spring Data, feature support"]
-    C --> D{"Matrix hợp lệ?"}
-    D -->|Không| E["Chọn nhánh/pha khác"]
+    A["Lock baseline: runtime graph + Server + fixtures"] --> B["Pick target Boot release and BOM"]
+    B --> C["Verify JDK, SDK, Spring Data, feature support"]
+    C --> D{"Matrix valid?"}
+    D -->|No| E["Pick another branch/phase"]
     E --> B
-    D -->|Có| F["Sửa build, config, source code"]
+    D -->|Yes| F["Update build, config, source code"]
     F --> G["Convergence + compile + unit tests"]
     G --> H["Integration KV, mapping, query, reactive, transaction"]
-    H --> I{"SLA và correctness đạt?"}
-    I -->|Không| F
-    I -->|Có| J["Staging + canary + giám sát"]
+    H --> I{"SLAs and correctness pass?"}
+    I -->|No| F
+    I -->|Yes| J["Staging + canary + monitoring"]
 ```
 
-### 10.1. Baseline có thể tái hiện
+### 10.1. Reproducible Baseline
 
-Ghi đủ trước khi sửa:
+Capture before editing anything:
 
-- JDK vendor/patch/runtime image và Java toolchain trong CI.
+- JDK vendor/patch/runtime image and CI Java toolchain.
 - Spring Boot, Spring Framework, Spring Data train, Spring Data Couchbase.
-- Resolved versions của `java-client`, `core-io`, Netty, Reactor, Jackson.
-- Couchbase Server/Capella version, edition, scopes/collections và feature requirements.
-- Connection string mode/TLS/certificates, RBAC, timeout/retry configuration.
-- Indexes, query plans, CAS conflict/timeout rates, P95/P99.
-- Các đường SDK trực tiếp, Repository, Template, SQL++, reactive, transaction.
-- Legacy JSON fixtures, `schemaVersion`, `@TypeAlias`, TTL và auditing behavior.
+- Resolved versions of `java-client`, `core-io`, Netty, Reactor, Jackson.
+- Couchbase Server/Capella version, edition, scopes/collections, and feature needs.
+- Connection string mode, TLS/certificates, RBAC, timeout/retry configs.
+- Indexes, query plans, CAS conflict/timeout rates, P95/P99 latency.
+- Direct SDK paths, Repositories, Templates, SQL++, reactive, transactions.
+- Legacy JSON fixtures, `schemaVersion`, `@TypeAlias`, TTL, and auditing behavior.
 
-Một file build có version đúng **không chứng minh** fat JAR/container đang chạy version đó. Cần fingerprint của artifact cuối và image tag được rollout.
+A build file listing the right versions **does not prove** the fat JAR or container runs those versions. Record final artifact fingerprints and deployed image tags.
 
-### 10.2. Chọn một target đã được quản lý
+### 10.2. Pick a Managed Target
 
-Ưu tiên Spring Boot release được hỗ trợ và lấy Spring Data/Couchbase Java SDK từ BOM. Kiểm tra các thư viện ngoài Couchbase như Spring Cloud, Security hoặc tracing nếu service dùng chúng. Chỉ override SDK khi đã có bằng chứng tương thích và regression suite.
+Prefer a supported Spring Boot release and inherit Spring Data and Couchbase Java SDK versions from its BOM. Check sibling libraries such as Spring Cloud, Security, or tracing if used. Override the SDK only with compatibility proof and regression suites.
 
-### 10.3. Tách thay library khỏi đổi dữ liệu
+### 10.3. Separate Library Upgrades From Data Schema Changes
 
-Nếu nâng Spring Data Couchbase buộc đổi converter, làm rõ đọc được JSON cũ trước khi bật writer mới. Đừng đồng thời đổi document key, alias, schemaVersion, collection và TTL mà không có quy trình expand–migrate–contract riêng.
+If upgrading Spring Data Couchbase necessitates converter adjustments, verify reading legacy JSON before enabling new writers. Never change document keys, aliases, `schemaVersion`, collections, and TTLs at the same time without a dedicated expand–migrate–contract plan.
 
-### 10.4. Triển khai có thể quay lại
+### 10.4. Reversible Deployments
 
-Chạy thử trên staging đúng Server/keyspace, sau đó canary với metrics baseline. Nếu lỗi, rollback binary/feature trước; không xóa data hoặc thay schema theo phản xạ.
+Validate in staging against a production-like Server and keyspace, then canary against baseline metrics. If regressions appear, roll back binaries/feature flags first—never delete data or alter schemas reflexively.
 
-## 11. Spring Boot major: kiểm tra JDK, starter và auto-configuration
+## 11. Spring Boot Major Upgrades: Check JDK, Starters, and Auto-Configuration
 
-Nâng từ Boot 3.x lên 4.x có thể liên quan Spring Framework/Data generation, build tool minimum, auto-configuration, testing modules và transitive dependencies. Không coi đây là thay một version trong `pom.xml`.
+Upgrading Boot 3.x → 4.x spans Spring Framework/Data generations, build tool minimums, auto-configuration, test modules, and transitives. Never treat it as editing one line in `pom.xml`.
 
-Các nhóm cần rà soát:
+Areas to audit:
 
-- JDK và Maven/Gradle plugin versions.
-- Spring Framework/Data Commons, starters Couchbase và reactive.
-- `spring.couchbase.*`, `spring.data.couchbase.*` và configuration binding.
-- Jackson, Reactor/Netty, Micrometer và Actuator.
+- JDK and Maven/Gradle plugin versions.
+- Spring Framework, Data Commons, Couchbase starters, and reactive starters.
+- `spring.couchbase.*`, `spring.data.couchbase.*`, and property binding.
+- Jackson, Reactor/Netty, Micrometer, and Actuator.
 - Custom `Cluster`/`CouchbaseClientFactory`/template beans.
-- Entity scanning, custom conversions, query macros và transactions.
-- Spring Cloud, Spring Security và AOT/native nếu có.
+- Entity scanning, custom conversions, query macros, and transactions.
+- Spring Cloud, Spring Security, and AOT/native images if used.
 
-Nếu gặp `NoSuchMethodError`, `NoClassDefFoundError`, `BeanCreationException`, hãy kiểm tra **resolved runtime graph** trước khi cố thêm dependency riêng.
+If you encounter `NoSuchMethodError`, `NoClassDefFoundError`, or `BeanCreationException`, inspect the **resolved runtime graph** before blindly adding extra dependencies.
 
-### 11.1. Java trong CI khác Java trong image
+### 11.1. CI Java vs. Container Runtime Java
 
-Boot 4.0 yêu cầu Java tối thiểu 17, nhưng cần chọn một JDK mà Boot, SDK, build plugins, container và monitoring agents **đều hỗ trợ**. Java toolchain build không đảm bảo runtime image chứa đúng bytecode-compatible JVM; kiểm tra cả hai.
+Boot 4.0 requires at least Java 17, yet choose a JDK supported jointly by Boot, the SDK, build plugins, container images, and monitoring agents. A CI build toolchain does not guarantee the runtime container image ships the matching JVM; verify both.
 
-### 11.2. Starters không tương đương Java SDK standalone
+### 11.2. Starters Are Not Equivalent to Standalone Java SDK
 
-`spring-boot-starter-data-couchbase` đưa vào Spring Data mapping/repositories/auto-configuration. Artifact `com.couchbase.client:java-client` chỉ cung cấp Java SDK API. Bỏ starter để “tránh conflict” có thể khiến Repository/Template beans biến mất. Hãy xác định kiến trúc trước khi đổi dependencies.
+`spring-boot-starter-data-couchbase` pulls in Spring Data mapping, repositories, and auto-configuration. `com.couchbase.client:java-client` provides only the Java SDK API. Dropping the starter to “avoid conflicts” can make Repository/Template beans vanish. Confirm your architecture before altering dependencies.
 
-## 12. Kết nối, TLS và vòng đời client sau upgrade
+## 12. Connectivity, TLS, and Client Lifecycle After Upgrading
 
-Cấu hình Boot minh họa:
+Illustrative Boot config:
 
 ```yaml
 spring:
@@ -580,25 +580,25 @@ spring:
       bucket-name: learning
 ```
 
-Đây là placeholder, không phải credentials thật. Property names và cách cấu hình trust store cần kiểm tra theo target Boot/SDK. Không commit secrets hoặc in token/password trong logs.
+These are placeholders, not real credentials. Check exact property names and trust-store config against your target Boot/SDK versions. Never commit secrets or log tokens/passwords.
 
-Các bài test cần có:
+Checks to run:
 
-1. Auto-configured `Cluster` được tạo chính xác.
-2. Đọc/ghi đúng bucket, scope, collection; không nhầm `_default`.
-3. Có quyền KV/Query/transaction cần thiết, không cấp DDL admin quá rộng.
-4. TLS chain/hostname verification hợp lệ trên base image.
-5. DNS SRV, firewall/port và private endpoints phù hợp cluster.
-6. Đo lại bootstrap/connection/kv/query timeouts.
-7. Không tạo hai SDK `Cluster.connect(...)` bên cạnh auto-configured cluster ngoài ý muốn.
-8. Shutdown giải phóng client threads/connections.
-9. Actuator health, tracing/metrics không bị nhân đôi.
+1. Auto-configured `Cluster` initializes cleanly.
+2. Reads/writes hit the right bucket, scope, and collection—not `_default` by mistake.
+3. Holds necessary KV/Query/transaction privileges without excessive DDL admin rights.
+4. TLS chain and hostname verification pass on the container base image.
+5. DNS SRV, firewall ports, and private endpoints match cluster topology.
+6. Re-measure bootstrap, connection, KV, and query timeouts.
+7. No duplicate SDK `Cluster.connect(...)` instances created alongside the auto-configured cluster.
+8. Graceful shutdown closes client threads and connections.
+9. Actuator health, tracing, and metrics are not duplicated.
 
-Một Spring context khởi động thành công không chứng minh index online, query đúng quyền hoặc transaction hoạt động.
+A Spring context booting cleanly proves nothing about online indexes, query permissions, or working transactions.
 
-## 13. Mapping regression với `@Document`, `@TypeAlias` và `@Version`
+## 13. Mapping Regressions With `@Document`, `@TypeAlias`, and `@Version`
 
-Một entity tối giản:
+Minimal entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -638,26 +638,26 @@ public class EnrollmentDocument {
 }
 ```
 
-- `@Id` là document key.
-- `@TypeAlias` quy định stored type identity khi converter/type mapper hỗ trợ.
-- `schemaVersion` là phiên bản cấu trúc JSON của ứng dụng.
-- `@Version` là Couchbase CAS metadata; **không** phải schemaVersion.
+- `@Id` is the document key.
+- `@TypeAlias` sets stored type identity when supported by the converter/type mapper.
+- `schemaVersion` is the application's JSON structure version.
+- `@Version` holds Couchbase CAS metadata; it is **not** `schemaVersion`.
 
-Sau upgrade, dùng fixtures JSON cũ để assert:
+After upgrading, use legacy JSON fixtures to assert:
 
-- Entity materialize đúng ID, CAS, type alias/root-nested metadata.
-- `@Version` không null khi entity đã persisted và được đọc để update.
-- Custom reading/writing converters giữ `Instant`, enum, nullable fields.
-- Auditing callbacks và TTL policy không đổi ngoài chủ đích.
-- Không mất unknown fields khi ghi lại entity trong rolling deployment.
-- Không tự đổi schemaVersion/type key vì chỉ nâng library.
-- Entity stale bị từ chối khi một writer khác cập nhật trước.
+- Entities materialize exact ID, CAS, and root/nested type metadata.
+- `@Version` is non-null on persisted entities loaded for updates.
+- Custom reading/writing converters preserve `Instant`, enums, and nullable fields.
+- Auditing callbacks and TTL policies remain unchanged unless intended.
+- Unknown fields are preserved if re-saving entities during rolling deployments.
+- `schemaVersion` and type keys do not change unexpectedly just from a library bump.
+- Stale entities are rejected when another writer updates first.
 
-Nếu đổi serializer/mapping behavior, coi đó là thay đổi storage contract cần compatibility reader/migration, không phải bug có thể “fix” bằng reset CAS.
+If serializer/mapping behavior changed across versions, treat it as a storage-contract change needing a compatibility reader or migration—not a bug to “fix” by clearing CAS.
 
-## 14. Repository query, `CouchbaseTemplate` và SQL++ cần test riêng
+## 14. Repository Queries, `CouchbaseTemplate`, and SQL++ Need Dedicated Tests
 
-`findById` có thể dùng KV theo document key. Nhưng derived queries, custom `@Query` và một số Template operations dựa trên SQL++, query planner, index, type filter và converter.
+`findById` can use KV by document key. Derived queries, custom `@Query` methods, and several Template operations depend on SQL++, the query planner, indexes, type filters, and converters.
 
 ```java
 import java.util.List;
@@ -674,18 +674,18 @@ public interface EnrollmentRepository
 }
 ```
 
-Đây là ví dụ dùng SpEL trong những phiên bản hỗ trợ; xác minh syntax, parameter binding, SQL++ output và metadata projection với Spring Data Couchbase target.
+This illustrates SpEL usage in supporting versions; verify exact syntax, parameter binding, SQL++ output, and metadata projection on your target Spring Data Couchbase release.
 
 Checklist:
 
-- So sánh `findById` với `findByTenantId`/custom query.
-- Kiểm tra generated SQL++ và `@TypeAlias`/type filter có nhận legacy documents không.
-- Kiểm tra `@Id`/CAS của entity trả từ custom query.
-- Query đúng scope/collection, tenant và index; không thiếu authorization predicate.
-- `EXPLAIN` có dùng index như dự tính không?
-- Paging/count query, sorting và projections còn đúng?
-- `CouchbaseTemplate`/SDK `cluster.query(...)` chạy đúng từng access pattern?
-- Scan consistency có phù hợp read-after-write requirements?
+- Test both `findById` and `findByTenantId`/custom queries.
+- Check generated SQL++ and confirm `@TypeAlias`/type filters still match legacy documents.
+- Check `@Id`/CAS on entities returned by custom queries.
+- Confirm scope/collection, tenant predicates, and indexes—never drop authorization predicates.
+- Check `EXPLAIN` to confirm expected index usage.
+- Verify paging/count queries, sorting, and projections.
+- Test `CouchbaseTemplate` and SDK `cluster.query(...)` per access pattern.
+- Verify scan consistency matches read-after-write needs.
 
 ```sql
 EXPLAIN
@@ -695,11 +695,11 @@ WHERE e.tenantId = $tenantId
   AND e.status = "PENDING";
 ```
 
-**Một query chậm sau upgrade** có thể do index/planner, không nhất thiết do SDK KV. Đừng tạo primary index để che thiếu secondary index hoặc thay query filter khiến rò rỉ tenant.
+**A slow query after upgrading** may stem from indexes or planner changes rather than KV SDK latency. Never add a primary index to mask a missing secondary index or alter query filters in ways that leak tenant data.
 
-## 15. SDK KV: CAS, sub-document, TTL và durability
+## 15. SDK KV: CAS, Sub-Document, TTL, and Durability
 
-Sau khi nâng Java SDK, cần kiểm thử các đường KV quan trọng bằng fixture trên Couchbase thực:
+After bumping the Java SDK, test critical KV paths with fixtures on real Couchbase:
 
 ```java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -714,36 +714,36 @@ collection.replace(
     replaceOptions().cas(observed.cas()));
 ```
 
-Giả định `collection`/`key` thuộc integration-test fixture.
+Assumes `collection` and `key` come from an integration test fixture.
 
-Các kiểm tra:
+Checks:
 
-1. `get/insert/replace/remove` theo key vẫn hoạt động.
-2. CAS đúng ghi thành công; stale CAS bị từ chối và không mất update.
-3. `mutateIn/lookupIn` xử lý nested path/type, multi-spec và CAS đúng.
-4. Counter atomic không tự thay business invariant “remainingSeats không âm”.
-5. TTL/expiry được preserve hoặc thay đổi đúng policy.
-6. Durability options phù hợp Server/SLA.
-7. Document đã xóa/expired không bị SDK fallback sang `upsert` vô điều kiện.
-8. Lỗi not-found, path mismatch, CAS mismatch, auth và timeout được phân loại đúng.
+1. Key-based `get/insert/replace/remove` work properly.
+2. Matching CAS writes succeed; stale CAS writes fail without losing updates.
+3. `mutateIn/lookupIn` handle nested paths/types, multi-spec calls, and CAS cleanly.
+4. Atomic counters never substitute for business invariants like “remainingSeats non-negative.”
+5. TTL/expiry is preserved or updated per policy.
+6. Durability options match Server capabilities and SLAs.
+7. Deleted/expired documents never fall back to unconditional `upsert`.
+8. Not-found, path mismatch, CAS mismatch, auth, and timeout errors classify cleanly.
 
-**CAS là opaque token** để so phiên bản document, không phải số thứ tự tăng 1, không phải schemaVersion. Một SDK upgrade không tự sửa lost update nếu writer vẫn dùng `upsert` body stale.
+**CAS is an opaque token** comparing document revisions—not an incrementing counter and not `schemaVersion`. An SDK upgrade will not prevent lost updates if writers still `upsert` stale bodies.
 
-### 15.1. Timeout không rõ commit không được retry mù
+### 15.1. Never Blindly Retry Commit-Ambiguous Timeouts
 
-Khi write có thể đã áp dụng nhưng response bị mất, client không biết chắc outcome. Nếu cứ retry một business command trừ capacity, có thể trừ hai lần. Cần stable operation ID, idempotency/reconciliation; không gộp ambiguous timeout vào cùng nhánh retry CAS mismatch.
+When a write may have applied on the server yet the response dropped, the client does not know the outcome. Blindly retrying a business command that decrements capacity can double-decrement. Use stable operation IDs, idempotency, and reconciliation; never lump ambiguous timeouts into the CAS-mismatch retry loop.
 
-### 15.2. Ghi theo SDK ngoài Repository cần thống nhất concurrency contract
+### 15.2. SDK Writes Outside Repositories Must Share the Concurrency Contract
 
-Nếu Repository dùng `@Version` và SDK ghi body không CAS, một writer có thể phá hợp đồng optimistic locking. Hãy test Repository–Template–SDK cùng sửa một key; kiểm tra JSON cuối, CAS và dữ liệu các field khác còn đúng.
+If a Repository relies on `@Version` while an SDK writer writes without CAS, that writer breaks optimistic locking. Test Repository, Template, and SDK mutating the same key together; verify final JSON, CAS, and preserved sibling fields.
 
-### 15.3. Phân loại lỗi SDK sau khi đổi phiên bản
+### 15.3. Re-Verify SDK Exception Classification After Version Changes
 
-Ví dụ các lỗi có ý nghĩa khác nhau: `CasMismatchException` phản ánh CAS của mutation đã cũ, `DocumentNotFoundException` có thể phản ánh document đã bị xóa/hết TTL, còn timeout có thể là kết quả chưa biết nếu request đã tới Server. Khi nâng SDK, phải xác minh exception hierarchy và hành vi retry qua integration test của **phiên bản đích**. Không bắt tất cả thành một lỗi chung rồi retry vô hạn; với CAS mismatch, đọc lại body và đánh giá lại business rule trước mutation tiếp theo.
+Different errors carry distinct meanings: `CasMismatchException` signals a stale CAS, `DocumentNotFoundException` may mean deleted or TTL-expired, and a timeout may mean an ambiguous commit if the request reached the Server. When upgrading the SDK, verify the exact exception hierarchy and retry behavior via integration tests on the **target version**. Never catch everything under one generic handler and retry forever; on CAS mismatch, re-read the body and re-evaluate business rules before the next mutation.
 
-## 16. Reactive API: nâng SDK/Boot cũng thay môi trường Reactor
+## 16. Reactive APIs: Upgrading SDK/Boot Also Changes the Reactor Environment
 
-Hệ thống có thể dùng `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`, `Collection.reactive()` và Reactor.
+Systems may use `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`, `Collection.reactive()`, and Reactor.
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -766,9 +766,9 @@ public final class ReactiveEnrollmentService {
 }
 ```
 
-Cần test subscription, cancellation, timeout/deadline, Reactor context/tracing, bounded concurrency, backpressure, error signal và connection disposal. Không gọi blocking SDK GET trên event-loop trong `Mono.map`.
+Test subscription lifecycle, cancellation, timeouts/deadlines, Reactor context/tracing, bounded concurrency, backpressure, error signals, and connection cleanup. Never call blocking SDK GET on an event-loop thread inside `Mono.map`.
 
-### 16.1. Retry toàn chu trình trên version mới
+### 16.1. Full-Cycle Retries on the New Version
 
 ```java
 import java.time.Duration;
@@ -784,118 +784,118 @@ public Mono<EnrollmentDocument> retryFullCycle(String id) {
 }
 ```
 
-`readValidateAndSave` là placeholder nghiệp vụ trong service. Retry này bao quanh GET–validate–CAS save, không chỉ `save(staleEntity)`. Vẫn cần budget/deadline, không áp dụng cho ambiguous commit hoặc side effect không idempotent.
+`readValidateAndSave` represents a business workflow placeholder in the service. This retry wraps the full GET–validate–CAS save cycle, not just `save(staleEntity)`. Still enforce a retry budget/deadline, and never apply it to ambiguous commits or non-idempotent side effects.
 
-### 16.2. Không `onErrorResume` mọi lỗi thành mặc định
+### 16.2. Never Default All Errors via `onErrorResume`
 
-Nếu nâng SDK làm thay exception class, việc bắt toàn bộ error rồi trả empty result có thể che lỗi permission, mapping hoặc Query service. Test phân biệt not-found, optimistic conflict, timeout, rejected schema và authorization.
+If an SDK upgrade changes exception classes, catching all errors and returning empty results masks authorization, mapping, or Query Service faults. Test distinguishing not-found, optimistic conflicts, timeouts, rejected schemas, and authorization failures.
 
-## 17. Giao dịch: version tương thích chỉ là điều kiện đầu tiên
+## 17. Transactions: Compatible Versions Are Only Step One
 
-Couchbase transactions còn phụ thuộc Server features, SDK transaction API và Spring Data transaction manager/context. Sau upgrade phải chứng minh:
+Couchbase transactions also depend on Server features, SDK transaction APIs, and Spring Data transaction managers/contexts. After upgrading, prove:
 
-- Trừ capacity và tạo enrollment **cùng một transaction**.
-- Khi một thao tác fail, không commit một nửa.
-- Hai transaction tranh chỗ cuối không gây overbooking.
-- Callback retry không phát email/payment hai lần.
-- Các thao tác cần atomic dùng đúng transaction-aware context.
-- Timeout không rõ commit được đối soát bằng operation ID.
-- Durability, RBAC và transaction timeout phù hợp SLA.
-- Reactive transaction context không bị mất qua subscription.
+- Decrementing capacity and creating enrollment commit in **one transaction**.
+- Failures roll back cleanly with zero partial commits.
+- Two transactions racing for the last seat never cause overbooking.
+- Callback retries never send emails or charge payments twice.
+- Operations requiring atomicity use the transaction-aware context properly.
+- Commit-ambiguous timeouts reconcile via operation IDs.
+- Durability, RBAC, and transaction timeouts match SLAs.
+- Reactive transaction context is preserved across subscriptions.
 
-SDK pseudocode minh họa:
+Illustrative SDK pseudocode:
 
 ```java
 cluster.transactions().run(ctx -> {
     var current = ctx.get(collection, capacityKey);
 
-    // Validate business rule.
-    // ctx.replace(...) và ctx.insert(...) trong transaction context.
-    // Không dùng collection.upsert(...) bên ngoài ctx và
-    // giả định nó sẽ rollback cùng transaction.
+    // Validate business rules.
+    // Call ctx.replace(...) and ctx.insert(...) inside the transaction context.
+    // Never call collection.upsert(...) outside ctx and
+    // assume it rolls back with the transaction.
 });
 ```
 
-Không copy API `@Transactional`/transaction manager từ phiên bản Spring Data khác mà không xác minh target docs. Một SDK KV call ngoài transaction không tự join Spring-managed transaction chỉ vì nằm trong cùng Java method.
+Never copy `@Transactional` or transaction-manager code from a different Spring Data version without checking target docs. A plain SDK KV call outside the transaction context does not join a Spring-managed transaction just by sitting in the same Java method.
 
-## 18. Tương thích Server, TLS, Capella và topology
+## 18. Server Compatibility, TLS, Capella, and Topology
 
-SDK có thể hoạt động với Server version cũ ở mức KV nhưng không hỗ trợ một tính năng SQL++/Search/transaction mới. Phải dùng [Couchbase SDK Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html) để xác nhận cặp Server–SDK và feature.
+An SDK may talk KV to an older Server while lacking support for a newer SQL++, Search, or transaction feature. Check [Couchbase SDK Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html) to verify the exact Server–SDK pair and features.
 
-Kiểm tra:
+Verify:
 
-- Server version, edition, feature flags và tình trạng EOL/support.
-- Capella/private endpoints, connection string, TLS certificates/trust store.
+- Server version, edition, feature flags, and EOL/support status.
+- Capella/private endpoints, connection strings, TLS certificates/trust stores.
 - DNS SRV/bootstrap, IPv4/IPv6, network/firewall ports.
-- Index/Query/Search services khả dụng theo workload.
-- Các bước upgrade SDK không làm thay timeout/retry/network assumptions.
-- Kiểm tra container base image, CA bundle, JDK security providers.
-- JVM CPU, heap/direct memory, Netty IO threads và backpressure.
-- Metrics/health readiness của KV/Query/transaction, không chỉ `Cluster.connect`.
+- Availability of Index/Query/Search services needed for your workload.
+- SDK upgrade defaults haven't altered timeout/retry/network assumptions.
+- Container base image, CA bundle, and JDK security providers.
+- JVM CPU, heap/direct memory, Netty I/O threads, and backpressure.
+- Health/readiness of KV/Query/transactions, not only `Cluster.connect`.
 
-Staging dùng Couchbase local container không đại diện đầy đủ cho TLS/topology production; canary phải kiểm tra đường kết nối thật.
+Staging on a local Couchbase container does not replicate production TLS or topology; canaries must exercise real production connectivity.
 
-## 19. Data contract không nên đổi âm thầm vì library upgrade
+## 19. Data Contracts Must Not Silently Change During a Library Upgrade
 
-Một nâng cấp Spring Data Couchbase có thể kéo thay đổi converter, default mapping hoặc query generation. Không nên đồng thời đổi:
+Upgrading Spring Data Couchbase can shift converters, default mappings, or query generation. Avoid changing at the same time:
 
-- `schemaVersion`, tên/trật tự field hoặc numeric/time formats.
-- `@TypeAlias` và stored `_class`.
-- Document key/prefix hoặc scope/collection.
-- TTL/expiry policy.
-- Index definition/query semantics.
-- Transaction boundary hoặc side effects.
+- `schemaVersion`, field names/order, or numeric/date formats.
+- `@TypeAlias` and stored `_class`.
+- Document key/prefix or scope/collection.
+- TTL/expiry policies.
+- Index definitions or query semantics.
+- Transaction boundaries or side effects.
 
-Nếu cần đổi storage schema, dùng quy trình expand–migrate–contract:
+When storage schemas must change, follow expand–migrate–contract:
 
 ```mermaid
 flowchart TD
-    A["Reader hỗ trợ old/new JSON"] --> B["Library upgrade với fixtures legacy"]
-    B --> C["Bật writer format mới theo feature flag"]
-    C --> D["Backfill có CAS + TTL + checkpoint"]
-    D --> E{"Còn legacy documents/writers?"}
-    E -->|Có| D
-    E -->|Không| F["Contract sau rollback window"]
+    A["Readers support old/new JSON"] --> B["Library upgrade tested on legacy fixtures"]
+    B --> C["Enable new-format writers behind feature flag"]
+    C --> D["Backfill with CAS + TTL + checkpoints"]
+    D --> E{"Remaining legacy docs or writers?"}
+    E -->|Yes| D
+    E -->|No| F["Contract after rollback window"]
 ```
 
-Library binary compatibility khác data compatibility. SDK mới có thể kết nối Server nhưng converter mới làm mất field. Reader mới hiểu legacy JSON không bảo đảm app cũ hiểu JSON do writer mới tạo.
+Library binary compatibility differs from data compatibility. A new SDK may connect cleanly while a new converter drops fields. New readers understanding legacy JSON do not guarantee old apps understand JSON written by new writers.
 
-## 20. Ma trận kiểm thử từ dependency graph tới business correctness
+## 20. Test Matrix From Dependency Graph to Business Correctness
 
-| Tầng | Kiểm thử | Điều kiện PASS |
+| Layer | Test | Pass criteria |
 | --- | --- | --- |
-| Build | Clean compile/package | Không lỗi compile/linkage |
-| Runtime | Effective dependency graph | Version đúng với target BOM |
-| Startup | Spring context và auto-config | Cluster/Repository/Template beans đúng |
-| Network | TLS, DNS, RBAC | Kết nối đúng cluster/keyspace |
-| KV | Insert/Get/Replace/Remove | Body/CAS/errors đúng |
-| Mapping | Legacy JSON → entity → JSON | Giữ ID, CAS, type metadata, fields |
-| Repository | KV findById, derived/custom query | Đúng tenant/type/rows |
-| Template/SDK | Fluent/query/custom KV | Đúng semantics từng API |
-| SQL++ | Parameterized query, consistency, EXPLAIN | Đúng index, result và latency |
-| Subdoc | mutateIn/lookupIn/counters | Đúng path, CAS, invariants |
-| TTL/Durability | Expiry sau mutation | Đúng retention và SLA |
-| Transaction | Commit, abort, conflict, retry | Không partial business operation |
-| Reactive | Mono/Flux/error/cancel | Không block, leak hoặc duplicate |
-| Security | CVE scan, TLS, authorization | Không regression bảo mật |
-| Rollback | Old binary đọc dữ liệu mới | Có đường khôi phục an toàn |
+| Build | Clean compile/package | Zero compile/linkage errors |
+| Runtime | Effective dependency graph | Exact versions match target BOM |
+| Startup | Spring context and auto-config | Cluster/Repository/Template beans healthy |
+| Network | TLS, DNS, RBAC | Connects to exact cluster/keyspace |
+| KV | Insert/Get/Replace/Remove | Body, CAS, and errors accurate |
+| Mapping | Legacy JSON → entity → JSON | Preserves ID, CAS, type metadata, fields |
+| Repository | KV `findById`, derived/custom queries | Accurate tenant/type/rows |
+| Template/SDK | Fluent/query/custom KV | Semantics verified per API |
+| SQL++ | Parameterized queries, consistency, `EXPLAIN` | Proper index, results, and latency |
+| Subdoc | `mutateIn`/`lookupIn`/counters | Accurate paths, CAS, invariants |
+| TTL/Durability | Expiry after mutation | Matches retention and SLA |
+| Transaction | Commit, abort, conflict, retry | Zero partial business operations |
+| Reactive | `Mono`/`Flux`/errors/cancellation | No blocking, leaks, or duplicates |
+| Security | CVE scan, TLS, authorization | Zero security regressions |
+| Rollback | Old binary reads new data | Safe recovery path verified |
 
-### 20.1. Test failure modes không kém happy path
+### 20.1. Test Failure Modes as Thoroughly as Happy Paths
 
-Một smoke test chỉ thấy `repository.save` thành công không chứng minh:
+A smoke test showing `repository.save` succeeded does not prove:
 
-- Stale CAS bị từ chối.
-- Timeout sau commit được đối soát đúng.
-- Unknown `@TypeAlias` và legacy JSON được xử lý an toàn.
-- SQL++ query không bỏ sót tenant hoặc schemaVersion cũ.
-- Transaction retry không gửi email hai lần.
-- Reactive cancellation không để tài nguyên treo.
+- Stale CAS writes are rejected.
+- Post-commit timeouts reconcile properly.
+- Unknown `@TypeAlias` and legacy JSON are handled safely.
+- SQL++ queries never drop tenants or old `schemaVersion`s.
+- Transaction retries never send duplicate emails.
+- Reactive cancellations leave no leaked resources.
 
-Đây là lý do integration tests với Couchbase thật cần thiết; mock Repository không thay thế semantics của Server/SDK.
+This is why integration tests against real Couchbase are mandatory; mocked Repositories never exercise Server/SDK semantics.
 
-## 21. JUnit 5: kiểm thử optimistic locking sau nâng cấp
+## 21. JUnit 5: Testing Optimistic Locking After an Upgrade
 
-Test phải tạo hai snapshot **trước khi** writer đầu tiên save:
+Tests must capture both snapshots **before** the first writer saves:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -915,7 +915,7 @@ class EnrollmentUpgradeIT {
     void staleSaveMustNotOverrideFreshUpdate() {
         String id = "enrollment::test::upgrade-001";
 
-        // Fixture phải bảo đảm key mới và cleanup riêng.
+        // Fixture must ensure a fresh key and isolated cleanup.
         repository.save(new EnrollmentDocument(
             id, 1, "test", "PENDING"));
 
@@ -940,21 +940,21 @@ class EnrollmentUpgradeIT {
 }
 ```
 
-Đây là **khung integration test** cần Couchbase test, cấu hình Spring Boot đúng version target và fixture setup/cleanup; không chạy trên production.
+This is an **integration test skeleton** requiring a test Couchbase instance, Spring Boot configured at the target version, and fixture setup/cleanup; never run it against production.
 
-### 21.1. Test Repository và SDK cùng ghi
+### 21.1. Testing Repository and SDK Writing Concurrently
 
-1. Repository GET K với CAS c0.
-2. SDK GET K và replace có CAS c0 → c1.
-3. Repository save entity cũ phải gặp optimistic conflict.
-4. Đọc JSON cuối, xác nhận business update của SDK và metadata còn nguyên.
-5. Test đối chứng SDK upsert không CAS để nhận diện đường ghi nguy hiểm (chỉ trên dữ liệu test).
+1. Repository GETs K with CAS c0.
+2. SDK GETs K and replaces with CAS c0 → c1.
+3. Repository saving the stale entity must throw an optimistic conflict.
+4. Read the final JSON and verify both the SDK's business update and metadata survived.
+5. Run a control test with CAS-less SDK upsert to flag unsafe write paths (on test data only).
 
-Nếu nâng version khiến test stale CAS bất ngờ PASS, phải điều tra `@Version` mapping và đường ghi chứ không tắt test.
+If a version bump causes a stale-CAS test to suddenly pass without throwing, investigate `@Version` mapping and write paths immediately—never disable the test.
 
-## 22. Reactive, Query và transaction tests
+## 22. Reactive, Query, and Transaction Tests
 
-### 22.1. Test reactive publisher
+### 22.1. Testing Reactive Publishers
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -968,7 +968,7 @@ class ReactiveEnrollmentUpgradeIT {
     @Test
     void reactiveGetKeepsCasMetadata() {
         String id = "enrollment::test::reactive-upgrade-001";
-        // Fixture insert document trước test.
+        // Fixture inserts document before test.
 
         StepVerifier.create(service.findById(id))
             .assertNext(doc -> {
@@ -980,11 +980,11 @@ class ReactiveEnrollmentUpgradeIT {
 }
 ```
 
-Khung test trên cần inject service/fixture. Thêm test cho cancel, timeout, error signal, retry budget, bounded concurrency và không duplicate side effects. `reactor-test` phải thuộc dependency graph được quản lý tương ứng.
+This skeleton requires injecting the service and fixture. Add tests for cancellation, timeouts, error signals, retry budgets, bounded concurrency, and zero duplicate side effects. Ensure `reactor-test` aligns with the managed dependency graph.
 
-### 22.2. Query và index
+### 22.2. Queries and Indexes
 
-Dùng fixture v1/v2, tenant đúng/sai, NULL/MISSING, nhiều giá trị type alias. Chạy:
+Use fixtures spanning v1/v2, valid/wrong tenants, NULL/MISSING, and multiple type aliases. Run:
 
 ```sql
 EXPLAIN
@@ -994,15 +994,15 @@ WHERE e.tenantId = $tenantId
   AND e.status = "PENDING";
 ```
 
-Phải kiểm tra result set và plan, không chỉ syntax. Index có thể online nhưng query không chọn nó vì predicate/type filter thay đổi sau nâng Spring Data.
+Verify both result sets and plans, not just syntax. An index can be online yet skipped because predicates or type filters shifted after upgrading Spring Data.
 
-### 22.3. Transaction test
+### 22.3. Transaction Tests
 
-Tạo hai request đặt chỗ cuối, bảo đảm chỉ một enrollment được commit; test abort không trừ capacity dở, callback retry không gửi email/payment hai lần, timeout không rõ commit có reconciliation. Nếu logic transactional dùng cả Spring Data và SDK, test từng transaction boundary đúng API.
+Race two requests for the last remaining seat and ensure only one enrollment commits; test aborts so capacity isn't partially deducted, callback retries so emails/payments don't fire twice, and commit-ambiguous timeouts for proper reconciliation. If transactional logic blends Spring Data and SDK calls, test every boundary with the exact API used.
 
-## 23. Lưu bằng chứng resolved graph và SBOM
+## 23. Archiving Resolved Graph Evidence and SBOM
 
-Một hồ sơ release có thể dùng mẫu:
+A release record template:
 
 ```text
 releaseCandidate         = enrollment-service-2026-11
@@ -1020,98 +1020,98 @@ compatibilityEvidence    = <links to BOM / SDK matrix>
 testEvidence             = <CI run and integration reports>
 ```
 
-Lưu dependency report, lockfile khi dùng Gradle, SBOM và image digest theo quy trình tổ chức. Version “đã khai báo” chưa chắc là version “đang chạy”; container/shaded JAR và transitive constraints có thể khác.
+Archive dependency reports, Gradle lockfiles if used, SBOMs, and container image digests per organization policy. “Declared” versions do not guarantee “running” versions; containers, shaded JARs, and transitive constraints can differ.
 
-### 23.1. CVE không phải lý do override mọi transitive tùy tiện
+### 23.1. CVEs Are Not License to Override Every Transitive Blindly
 
-Khi security scanner báo lỗ hổng trong Netty/Reactor:
+When security scanners flag Netty or Reactor vulnerabilities:
 
-1. Xác minh version và code path thực bị ảnh hưởng.
-2. Kiểm tra Spring Boot/SDK patch release đã cập nhật dependency chưa.
-3. Ưu tiên BOM-aligned upgrade nếu phù hợp support.
-4. Nếu override có điều kiện, test binary/runtime graph và TLS/network.
-5. Ghi lý do/rủi ro/chấp thuận nếu chưa thể nâng.
+1. Verify whether the vulnerable version and code path are actually reachable.
+2. Check whether a Spring Boot or SDK patch release already updated the dependency.
+3. Prefer a BOM-aligned upgrade when supportable.
+4. If overriding conditionally, validate the binary/runtime graph and TLS/network behavior.
+5. Document rationale, risk, and sign-off if immediate upgrades aren't feasible.
 
-Không ép `core-io` của SDK mới vào `java-client` cũ khi không có hướng dẫn hỗ trợ.
+Never force a newer SDK's `core-io` under an older `java-client` without vendor support guidance.
 
-## 24. Chẩn đoán lỗi sau nâng cấp theo triệu chứng
+## 24. Post-Upgrade Symptom Diagnosis Table
 
-| Triệu chứng | Nguyên nhân có thể | Bước điều tra đúng |
+| Symptom | Likely cause | Proper investigation |
 | --- | --- | --- |
-| `NoSuchMethodError` | Binary mismatch compile/runtime | Runtime graph, dependency mediation, shaded JAR |
-| `NoClassDefFoundError` | Class bị chuyển/xóa hoặc jar thiếu | Boot/Data migration guide, resolved artifacts |
-| `BeanCreationException` | Auto-configuration, property hoặc factory thay | Condition evaluation, bean definitions |
-| Thiếu Repository/Template bean | Starter, package scan, config | `@Document`/repository scanning, Boot config |
-| SDK connect được, Query fail | Index/Query service/RBAC | `system:indexes`, `EXPLAIN`, scopes |
-| `findById` được, `findByStatus` không | KV khác SQL++ | Query plan, type filter, index |
-| DTO thiếu field legacy | Converter/schema mismatch | Raw JSON, schemaVersion, custom converters |
-| Entity thiếu CAS sau read | Metadata mapping/projection sai | `@Version` và entity selection |
-| Stale write bị ghi đè | SDK upsert không CAS hoặc mapping sai | Mixed writers, CAS integration test |
-| TTL bị reset | SDK expiry/mapper path đổi | Preserve expiry/TTL test |
-| Transaction rollback không đúng | Lệnh ngoài context hoặc config khác | Transaction-aware API, contention test |
-| Reactive P99 tăng | Blocking trên event-loop hoặc IO config | Traces, thread metrics, Netty/Reactor |
-| TLS handshake lỗi | JDK trust store/hostname/CA | Image/certificates, connection string |
-| Timeout nhiều hơn | Network/SDK retry settings/tải | Latency + timeout policy, cluster health |
-| Duplicate enrollment sau retry | Không có idempotency | Stable operation ID, reconciliation |
-| Staging PASS, production FAIL | Server/topology/index/dữ liệu khác | Matrix theo môi trường, canary |
-| Spring Data release train lệch | Explicit override hoặc nhiều BOM | `effective-pom`/`dependencyInsight` |
+| `NoSuchMethodError` | Compile/runtime binary mismatch | Runtime graph, dependency mediation, shaded JAR |
+| `NoClassDefFoundError` | Class moved/removed or missing JAR | Boot/Data migration guides, resolved artifacts |
+| `BeanCreationException` | Auto-config, property, or factory changed | Condition evaluation report, bean definitions |
+| Missing Repository/Template bean | Starter, package scan, or config | `@Document`/repository scanning, Boot config |
+| SDK connects, Query fails | Index/Query Service/RBAC | `system:indexes`, `EXPLAIN`, scopes |
+| `findById` works, `findByStatus` fails | KV differs from SQL++ | Query plan, type filter, index |
+| DTO missing legacy fields | Converter/schema mismatch | Raw JSON, `schemaVersion`, custom converters |
+| Entity lacks CAS after read | Broken metadata mapping/projection | `@Version` and entity selection |
+| Stale write overwrites newer data | CAS-less SDK upsert or broken mapping | Mixed writers, CAS integration tests |
+| TTL resets unexpectedly | SDK expiry or mapper path changed | Preserve-expiry / TTL tests |
+| Transaction fails to roll back | Calls outside transaction context or misconfig | Transaction-aware API, contention tests |
+| Reactive P99 spikes | Blocking on event-loop or I/O config | Traces, thread metrics, Netty/Reactor |
+| TLS handshake error | JDK trust store, hostname, or CA | Image/certificates, connection string |
+| Higher timeouts | Network, SDK retry config, or load | Latency + timeout policy, cluster health |
+| Duplicate enrollments after retry | Missing idempotency | Stable operation IDs, reconciliation |
+| Staging PASS, production FAIL | Server/topology/index/data differences | Per-environment matrix, canary |
+| Spring Data release train skew | Explicit override or multiple BOMs | `effective-pom` / `dependencyInsight` |
 
-### 24.1. Phân loại lỗi trước khi thay phiên bản tiếp
+### 24.1. Classify the Error Before Bumping More Versions
 
-Một lỗi linkage thường cần sửa dependency graph. Một lỗi mapping có thể cần converter/compatibility read. Một query chậm cần kiểm tra index/plan. Một lỗi mạng cần xem TLS/DNS/timeout. Đừng thay ngẫu nhiên ba phiên bản để “thử may mắn” — nó làm mất khả năng xác định nguyên nhân.
+Linkage errors call for fixing the dependency graph. Mapping errors may need converters or compatibility reads. Slow queries call for checking indexes and plans. Network errors point to TLS, DNS, or timeouts. Never swap three random library versions “to try your luck”—that destroys root-cause clarity.
 
-### 24.2. Đừng làm lỗi timeout trông như kết quả rỗng
+### 24.2. Never Turn Timeout Errors Into Empty Results
 
-Sai:
+Wrong:
 
 ```java
 return repository.findById(id)
     .onErrorResume(error -> Mono.empty());
 ```
 
-Mẫu này có thể biến permission/mapping/timeout thành “không tìm thấy”. Khi nâng SDK, exception classification có thể cần được kiểm tra lại. Chỉ chuyển lỗi sang fallback có ý nghĩa nghiệp vụ, và phải log/measure đúng loại lỗi.
+This turns permission, mapping, and timeout failures into “not found.” When upgrading the SDK, re-check exception classification. Map errors to fallbacks only when semantically valid, and log/meter exact error classes accurately.
 
-## 25. Canary rollout, quality gates và rollback
+## 25. Canary Rollout, Quality Gates, and Rollback
 
-Một deployment an toàn:
+A safe deployment flow:
 
-1. Chốt build artifact và container digest baseline.
-2. Xác nhận exact version tuple trên cluster target.
-3. Deploy binary mới trên staging có Server/keyspace/index gần production.
-4. Chạy smoke/integration tests và đo P95/P99, CAS conflicts, transaction retries.
-5. Canary một nhóm instance/traffic có thể kiểm soát.
-6. Quan sát KV/SQL++/reactive/transaction errors và TLS/Netty resources.
-7. So sánh domain invariants, không chỉ performance.
-8. Tăng traffic từng bước khi gates đạt.
-9. Nếu bất thường, dừng rollout, rollback binary/feature theo runbook.
-10. Không xóa old compatibility path hoặc old index trước khi hết rollback window.
+1. Lock baseline build artifacts and container digests.
+2. Confirm exact version tuples against the target cluster.
+3. Deploy the new binary to staging with production-like Server, keyspace, and indexes.
+4. Run smoke/integration tests and measure P95/P99, CAS conflicts, and transaction retries.
+5. Canary a small, controlled subset of instances or traffic.
+6. Monitor KV/SQL++/reactive/transaction errors and TLS/Netty resources.
+7. Verify domain invariants, not only latency.
+8. Ramp traffic incrementally as gates pass.
+9. On anomalies, halt rollout and roll back binaries/features per runbook.
+10. Keep legacy compatibility paths and old indexes intact until the rollback window closes.
 
-### 25.1. Binary rollback không tự rollback dữ liệu
+### 25.1. Binary Rollback Does Not Roll Back Data
 
-Khi app mới ghi JSON/schemaVersion/type alias khác, app cũ có thể không đọc được. **Rollback target** phải được kiểm chứng đọc format hiện hành hoặc có bridge reader; một data down-migration có thể mất thông tin và không được mặc định chạy.
+Once the new app writes altered JSON, `schemaVersion`, or type aliases, the old app might fail to read it. **Rollback targets** must be verified to read current data or run a bridge reader; automated data down-migrations risk losing information and should not run blindly.
 
-Transaction đã commit không bị undo khi chuyển image. Không tự upsert body cũ để “khôi phục” nếu có thay đổi do user khác phát sinh sau đó.
+Committed transactions do not undo when swapping container images. Never blindly upsert old snapshots to “restore” if users made subsequent updates.
 
-### 25.2. KPI quan sát sau upgrade
+### 25.2. Post-Upgrade KPIs to Watch
 
-- P50/P95/P99 KV, SQL++ và transaction duration.
-- Error rate theo operation: auth, timeout, CAS mismatch, not-found, path failure.
-- Retry attempts và retry exhausted.
-- Query plan/index scans và count query latency.
-- SDK connection bootstrap/TLS failures.
-- JVM heap/direct memory, Netty IO threads, event-loop blocking.
-- Reactor subscribers/cancellations/queues nếu có.
-- Number of active SDK clients/connection pools.
-- Durability timeout, ambiguous outcome reconciliation.
-- Business invariants: không overbooking, không double enrollment.
-- Reader schemaVersion/type alias failures.
-- Service health và rollback/feature flag state.
+- P50/P95/P99 latencies for KV, SQL++, and transactions.
+- Error rates by operation: auth, timeout, CAS mismatch, not-found, path failure.
+- Retry attempts and exhausted retries.
+- Query plans, index scans, and count query latencies.
+- SDK connection bootstrap and TLS errors.
+- JVM heap/direct memory, Netty I/O threads, event-loop blocking.
+- Reactor subscribers, cancellations, and queue depths if reactive.
+- Active SDK client and connection-pool counts.
+- Durability timeouts and ambiguous-outcome reconciliations.
+- Business invariants: zero overbooking, zero double enrollments.
+- Reader `schemaVersion` and type-alias failure rates.
+- Service health and rollback/feature flag states.
 
-Không đưa PII, raw JSON hay credentials vào logs. Dùng correlation ID và operation category.
+Never emit PII, raw JSON, or credentials into logs. Use correlation IDs and operation categories.
 
-## 26. Tình huống thực hành: nâng hệ thống đăng ký khóa học
+## 26. Practical Exercise: Upgrading the Course Enrollment Service
 
-Dịch vụ `enrollment-service` có:
+`enrollment-service` has:
 
 ```text
 Baseline:
@@ -1119,140 +1119,140 @@ Baseline:
   Spring Boot 3.4.x
   Spring Data Couchbase 5.4.x
   Couchbase Java SDK 3.7.x
-  Couchbase Server 7.x (cần kiểm tra patch/support)
+  Couchbase Server 7.x (verify patch/support)
 
 Features:
   - @Document / @Version repository
-  - CouchbaseTemplate custom query
+  - CouchbaseTemplate custom queries
   - SDK collection.mutateIn(...)
   - ReactiveCouchbaseRepository
-  - Transaction cập nhật capacity + insert enrollment
-  - SQL++ trên learning.training.enrollments
+  - Transaction updating capacity + inserting enrollment
+  - SQL++ on learning.training.enrollments
 ```
 
-Nhóm muốn nâng lên một bản Boot 3.5.x theo BOM vì yêu cầu security maintenance; đồng thời cân nhắc Boot 4.x nếu vòng đời support và khả năng vận hành phù hợp.
+The team wants to upgrade to a Boot 3.5.x release via the BOM for security maintenance, while also evaluating Boot 4.x if support lifecycles and operations align.
 
-### 26.1. Bảng quyết định cần điền
+### 26.1. Decision Worksheet to Complete
 
-| Thành phần | Baseline | Target đề xuất | Cần xác minh |
+| Component | Baseline | Proposed target | Needs verification |
 | --- | --- | --- | --- |
 | JDK | 17 | 21 | Boot/SDK/toolchain/agent support |
 | Boot | 3.4.x | 3.5.x | Exact supported patch |
 | Spring Data Couchbase | 5.4.x | 5.5.x | Boot BOM + resolved graph |
 | Java SDK | 3.7.x | 3.8.x | Boot BOM + Server matrix |
-| Spring Framework | Boot-managed | Boot-managed | Không override trái train |
-| Reactor/Netty | Baseline resolved | Target resolved | No linkage conflict |
-| Couchbase Server | Actual 7.x | Chưa đổi ở pha này | SDK/Server support, feature needs |
-| JSON/index/TTL | Theo contract cũ | Giữ ổn định | Regression tests |
-| Rollback target | Baseline | Binary hiểu persisted data | Canary/runbook |
+| Spring Framework | Boot-managed | Boot-managed | No off-train overrides |
+| Reactor/Netty | Baseline resolved | Target resolved | Zero linkage conflicts |
+| Couchbase Server | Actual 7.x | Unchanged in this phase | SDK/Server support, feature needs |
+| JSON/indexes/TTL | Existing contract | Keep stable | Regression tests |
+| Rollback target | Baseline | Binary reading persisted data | Canary/runbook |
 
-Các dòng trên là **kế hoạch ví dụ**, không phải chứng nhận nhánh 7.x bất kỳ đều còn supported hoặc một target phù hợp cho mọi dự án. Cần ghi actual patch versions, Server edition, lifecycle/support và dependency graph trước approval.
+These rows form an **example plan**, not certification that any arbitrary `7.x` line remains supported or that one target fits every project. Record exact patch versions, Server editions, lifecycle/support dates, and the resolved dependency graph before sign-off.
 
-### 26.2. Câu hỏi thực hành
+### 26.2. Practice Questions
 
-1. Nếu Boot BOM quản lý SDK khác POM compile dependency của Spring Data, phải dùng version nào để đánh giá runtime?
-2. Tại sao build Gradle PASS nhưng `NoSuchMethodError` trong container vẫn có thể xảy ra?
-3. Vì sao không nên nâng `core-io` độc lập với `java-client`?
-4. Kể các nguồn xác nhận Java SDK hỗ trợ Server version và feature transaction.
-5. Nếu `@Version` sau upgrade bị null khi query entity, cần kiểm tra gì?
-6. Vì sao Repository `findById` PASS không chứng minh custom `@Query` còn đúng?
-7. Nếu v1 writer vẫn đang chạy mà converter mới đổi `@TypeAlias`, cần chiến lược gì?
-8. Nêu khác biệt giữa retry CAS mismatch và retry timeout không rõ commit.
-9. Vì sao `Mono.defer` có thể cần khi retry toàn read–validate–save?
-10. SQL++ query plan/index cần kiểm tra trước và sau upgrade ra sao?
-11. Nếu canary có P99 tăng nhưng error rate bằng 0, đã đủ để promote chưa?
-12. Nếu rollback Boot binary sau khi app mới đã ghi schema mới, rủi ro gì?
-13. Hãy chọn ít nhất năm integration tests bắt buộc cho service có Repository, Template, SDK, reactive và transaction.
-14. Làm sao chứng minh production thật sự dùng SDK patch mà release ticket ghi?
-15. Nếu Server cũ đã EOL nhưng vẫn kết nối được, có nên coi matrix PASS?
+1. If Boot's BOM manages a different SDK version than Spring Data's compile POM, which version should govern runtime evaluation?
+2. Why can a Gradle build pass while a container throws `NoSuchMethodError`?
+3. Why shouldn't `core-io` be upgraded independently from `java-client`?
+4. Name the sources used to verify Java SDK support for a Server version and transaction features.
+5. If `@Version` returns null after upgrading when querying entities, what should you inspect?
+6. Why does Repository `findById` passing not prove custom `@Query` methods still work?
+7. If v1 writers remain active while a new converter alters `@TypeAlias`, what strategy is needed?
+8. Explain the difference between retrying a CAS mismatch and retrying a commit-ambiguous timeout.
+9. Why might `Mono.defer` be needed when retrying a full read–validate–save cycle?
+10. How must SQL++ query plans and indexes be verified before and after upgrading?
+11. If a canary shows rising P99 latency with a 0% error rate, is it ready to promote?
+12. If rolling back the Boot binary after the new app wrote a new schema, what are the risks?
+13. Choose at least five mandatory integration tests for a service using Repository, Template, SDK, reactive, and transactions.
+14. How do you prove production actually runs the exact SDK patch listed in the release ticket?
+15. If an old Server reached EOL yet still accepts connections, should the matrix be marked PASS?
 
-**Gợi ý:** BOM là nguồn quản lý khởi đầu, dependency graph là bằng chứng runtime; feature matrix Server/SDK là một bước riêng. Compatibility chỉ hoàn chỉnh khi build, runtime, protocol, query, mapping và domain correctness đều qua kiểm thử.
+**Hints:** Boot's BOM is the managed starting point, the dependency graph is runtime proof, and the Server/SDK feature matrix is a separate verification step. Compatibility is complete only when build, runtime, protocol, queries, mapping, and domain correctness all pass testing.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-**Sai lầm 1 — chọn “latest” cho mọi thư viện.** Spring Boot, Spring Data release train và SDK không được lắp ráp tùy ý; hãy dùng BOM rồi kiểm tra Server.
+**Mistake 1 — picking “latest” for every library.** Spring Boot, Spring Data release trains, and the SDK cannot be assembled piecemeal; start with the BOM and verify against the Server.
 
-**Sai lầm 2 — tin version khai báo hơn version resolved.** Transitive constraints, multiple BOMs và shaded JAR có thể khiến runtime khác source.
+**Mistake 2 — trusting declared versions over resolved versions.** Transitive constraints, multiple BOMs, and shaded JARs can make runtime diverge from build files.
 
-**Sai lầm 3 — coi Java SDK hỗ trợ JDK 8 nghĩa là Spring Boot 4 chạy được trên JDK 8.** Phải lấy giao các yêu cầu, không chỉ yêu cầu thấp nhất của một thành phần.
+**Mistake 3 — thinking “Java SDK supports JDK 8” means Spring Boot 4 runs on JDK 8.** Take the intersection of requirements across all layers, not the lowest requirement of one library.
 
-**Sai lầm 4 — pass compile là pass production.** Không phát hiện query plan, TLS, CAS, transactions, active readers và TTL.
+**Mistake 4 — treating compile pass as production pass.** Compilers never catch query plans, TLS, CAS, transactions, active readers, or TTLs.
 
-**Sai lầm 5 — sửa mismatch bằng forcing Netty/Reactor/core-io theo cảm tính.** Cần guidance từ BOM/release notes, không phải nâng số lớn nhất.
+**Mistake 5 — fixing mismatches by randomly forcing Netty/Reactor/`core-io`.** Follow BOM and release-note guidance rather than bumping to the highest version number.
 
-**Sai lầm 6 — dùng `upsert` để né optimistic locking conflict.** Gây lost updates, không phải sửa compatibility.
+**Mistake 6 — using `upsert` to bypass optimistic locking conflicts.** That introduces lost updates rather than fixing compatibility.
 
-**Sai lầm 7 — đổi data schema và library cùng lúc.** Làm rollback khó, dễ làm mất khả năng đọc JSON legacy.
+**Mistake 7 — changing data schemas and libraries together.** This complicates rollbacks and risks breaking legacy JSON reads.
 
-**Sai lầm 8 — rollback code đồng nghĩa rollback dữ liệu.** Các mutations đã commit vẫn ở Server; version cũ phải hiểu format hiện hành.
+**Mistake 8 — equating code rollback with data rollback.** Committed mutations remain on the Server; older binaries must still read current data.
 
-**Sai lầm 9 — chỉ test SDK KV, bỏ Repository và query.** Type filter/converter/index có thể khác hẳn KV.
+**Mistake 9 — testing only SDK KV while skipping Repositories and queries.** Type filters, converters, and indexes behave very differently from raw KV.
 
-**Sai lầm 10 — tăng retry không giới hạn khi timeout.** Có thể gây replay effect và retry storm.
+**Mistake 10 — adding unbounded retries on timeouts.** That risks duplicate business effects and retry storms.
 
-## 28. Checklist release theo ma trận tương thích
+## 28. Compatibility-Matrix Release Checklist
 
-1. Đã xác định chính xác phiên bản hiện tại của JDK, Boot, SDC, SDK và Server?
-2. Đã chọn target Boot release còn support theo policy tổ chức?
-3. Đã xem System Requirements của Boot target?
-4. JDK trong CI và container runtime tương thích, có patch thích hợp?
-5. Đã đối chiếu Spring Data train và Spring Framework do Boot quản lý?
-6. Đã xem Spring Data Couchbase configuration/migration notes?
-7. Đã xem Boot managed dependency coordinates **đúng release**?
-8. Đã xem Couchbase Java SDK release notes/compatibility matrix?
-9. Có xác nhận cặp Server/SDK và những feature đang dùng?
-10. Không trộn Spring Data Commons từ release train khác?
-11. Không có override `java-client`/`core-io` không giải thích được?
-12. Đã kiểm tra runtimeClasspath/effective-pom và transitive dependencies?
-13. Có dependency lockfile/SBOM và image digest nếu quy trình yêu cầu?
-14. Có giải quyết CVEs bằng tổ hợp được kiểm chứng?
-15. Gradle/Maven plugins và toolchain đủ yêu cầu target?
-16. Couchbase starter và reactive starter đúng nhánh Boot?
-17. Không tạo `Cluster` beans trùng/lifecycle leak?
-18. Cấu hình kết nối/TLS/credentials/timeout đã được test?
-19. Bucket/scope/collection/RBAC đúng trong production?
-20. `@Document`/`@Id`/`@TypeAlias` mapping ổn định?
-21. `schemaVersion` tách khỏi CAS/`@Version`?
-22. Entity legacy JSON và nested polymorphic fields được đọc đúng?
-23. Custom converters/auditing không làm mất dữ liệu?
-24. Repository KV read và derived/custom SQL++ query đều được test?
-25. `CouchbaseTemplate` operations, SDK KV và SDK Query được test riêng?
-26. Index đã online và `EXPLAIN`/latency đạt yêu cầu?
-27. Kiểm tra CAS stale write conflict với hai snapshot?
-28. Không có SDK writer bypass optimistic locking ngoài chủ đích?
-29. TTL/preserveExpiry và durability đúng với SLA?
-30. Sub-document operations và counter constraints được kiểm thử?
-31. Transaction commit/rollback/conflict/retry/ambiguous outcome được test?
-32. Reactive publishers, retries, cancellation và backpressure được test?
-33. Không có blocking SDK call trên event-loop?
-34. Idempotency và outbox bảo vệ side effects ngoài Couchbase?
-35. Có integration test trên Server version/topology mục tiêu?
-36. Có smoke test startup/TLS/auth/Query/Index trên staging và canary?
-37. Có baseline và ngưỡng P95/P99/error rate/timeout?
-38. Có feature flag, canary và phương án dừng rollout?
-39. Rollback binary có đọc được dữ liệu được app mới ghi?
-40. Không xóa data/index/compatibility cũ trước khi hết rollback window?
-41. Có audit trail về phiên bản, matrix, CI reports và người duyệt?
-42. Có runbook chẩn đoán binary mismatch vs data/Server/network lỗi?
+1. Have exact current versions of JDK, Boot, SDC, SDK, and Server been identified?
+2. Is the target Boot release actively supported under organizational policy?
+3. Have you reviewed the target Boot release's System Requirements?
+4. Are CI and container runtime JDKs aligned and appropriately patched?
+5. Have Boot-managed Spring Data train and Spring Framework versions been verified?
+6. Have Spring Data Couchbase configuration and migration notes been reviewed?
+7. Did you check Boot managed dependency coordinates for the **exact release**?
+8. Have Couchbase Java SDK release notes and the compatibility matrix been reviewed?
+9. Is the Server/SDK pair verified for all features in active use?
+10. Are Spring Data Commons modules free from mixed release-train versions?
+11. Are there no unexplained overrides of `java-client` or `core-io`?
+12. Have `runtimeClasspath`/`effective-pom` and transitives been inspected?
+13. Are dependency lockfiles, SBOMs, and image digests archived if required?
+14. Are CVEs addressed using verified compatible combinations?
+15. Do Gradle/Maven plugins and toolchains meet target requirements?
+16. Do Couchbase and reactive starters match the Boot branch?
+17. Are duplicate `Cluster` beans and lifecycle leaks avoided?
+18. Have connection settings, TLS, credentials, and timeouts been tested?
+19. Are bucket, scope, collection, and RBAC accurate in production?
+20. Are `@Document`, `@Id`, and `@TypeAlias` mappings stable?
+21. Is `schemaVersion` kept separate from CAS/`@Version`?
+22. Are legacy JSON documents and nested polymorphic fields deserialized accurately?
+23. Do custom converters and auditing preserve all data?
+24. Were both Repository KV reads and derived/custom SQL++ queries tested?
+25. Were `CouchbaseTemplate`, SDK KV, and SDK Query operations tested separately?
+26. Are indexes online with `EXPLAIN` and latency meeting targets?
+27. Was stale-write CAS conflict protection tested with two snapshots?
+28. Are there no SDK writers unintentionally bypassing optimistic locking?
+29. Do TTL/`preserveExpiry` and durability match SLAs?
+30. Were sub-document operations and counter constraints tested?
+31. Were transaction commits, aborts, conflicts, retries, and ambiguous outcomes tested?
+32. Were reactive publishers, retries, cancellations, and backpressure tested?
+33. Are blocking SDK calls kept off event-loop threads?
+34. Do idempotency and outboxes protect side effects outside Couchbase?
+35. Do integration tests run against the target Server version and topology?
+36. Do startup, TLS, auth, Query, and Index smoke tests pass on staging and canary?
+37. Are baselines and thresholds set for P95/P99, error rates, and timeouts?
+38. Are feature flags, canary steps, and rollout halts prepared?
+39. Can the rollback binary read data written by the new app?
+40. Are legacy data, indexes, and compatibility paths retained until the rollback window closes?
+41. Is there an audit trail of versions, matrices, CI reports, and approvals?
+42. Is there a runbook distinguishing binary mismatches from data, Server, or network faults?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Managed Dependency Coordinates 3.4](https://docs.spring.io/spring-boot/3.4/appendix/dependency-versions/coordinates.html): managed versions theo Boot 3.4.
-- [Spring Boot — Managed Dependency Coordinates 3.5](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html): managed versions theo Boot 3.5.
-- [Spring Boot — Managed Dependency Coordinates 4.0](https://docs.spring.io/spring-boot/4.0/appendix/dependency-versions/coordinates.html): managed versions theo Boot 4.0.
-- [Spring Boot — Managed Dependency Coordinates 4.1](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html): managed versions theo Boot 4.1.
-- [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/4.0/system-requirements.html): JDK/build tool minimum.
-- [Spring Boot — Couchbase auto-configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): starter, configuration, Repository và Template.
-- [Spring Data Couchbase — Installation & Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): phiên bản module, SDK compatibility, cách cài và override.
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): mapping, Repository, Template, query, transaction và reactive.
-- [Spring Data — Dependencies & BOM](https://docs.spring.io/spring-data/couchbase/reference/data-commons/dependencies.html): Spring Data release train/BOM và Boot dependency management.
-- [Couchbase Java SDK — Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html): JDK, SDK/Server, Capella và feature matrix.
-- [Couchbase Java SDK — Release Notes](https://docs.couchbase.com/java-sdk/current/project-docs/sdk-release-notes.html): thay đổi, fixes, deprecations và security releases.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): GET/REPLACE/CAS/expiry.
-- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction context và error/retry semantics.
-- [Couchbase SQL++ Documentation](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): query/index và scan consistency.
-- [Project Reactor Reference](https://projectreactor.io/docs/core/release/reference/): reactive error/retry/backpressure.
+- [Spring Boot — Managed Dependency Coordinates 3.4](https://docs.spring.io/spring-boot/3.4/appendix/dependency-versions/coordinates.html): managed versions for Boot 3.4.
+- [Spring Boot — Managed Dependency Coordinates 3.5](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html): managed versions for Boot 3.5.
+- [Spring Boot — Managed Dependency Coordinates 4.0](https://docs.spring.io/spring-boot/4.0/appendix/dependency-versions/coordinates.html): managed versions for Boot 4.0.
+- [Spring Boot — Managed Dependency Coordinates 4.1](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html): managed versions for Boot 4.1.
+- [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/4.0/system-requirements.html): minimum JDK and build tool requirements.
+- [Spring Boot — Couchbase auto-configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html): starters, configuration, Repositories, and Templates.
+- [Spring Data Couchbase — Installation & Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): module versions, SDK compatibility, setup, and overrides.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): mapping, Repositories, Templates, queries, transactions, and reactive support.
+- [Spring Data — Dependencies & BOM](https://docs.spring.io/spring-data/couchbase/reference/data-commons/dependencies.html): Spring Data release trains/BOMs and Boot dependency management.
+- [Couchbase Java SDK — Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html): JDK, SDK/Server, Capella, and feature matrix.
+- [Couchbase Java SDK — Release Notes](https://docs.couchbase.com/java-sdk/current/project-docs/sdk-release-notes.html): changes, fixes, deprecations, and security releases.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `GET`/`REPLACE`/CAS/expiry.
+- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction contexts and error/retry semantics.
+- [Couchbase SQL++ Documentation](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): queries, indexes, and scan consistency.
+- [Project Reactor Reference](https://projectreactor.io/docs/core/release/reference/): reactive errors, retries, and backpressure.
 
-## Kết luận
+## Conclusion
 
-**Nâng Spring Boot, Spring Data Couchbase và Couchbase Java SDK theo ma trận tương thích là một quy trình kiểm soát toàn bộ runtime, không phải cập nhật ba dòng version.** Hãy bắt đầu từ Boot BOM và phiên bản thực sự resolve, đối chiếu JDK và Server/SDK feature matrix, rồi kiểm thử cả Repository, Template, SDK KV/SQL++, CAS, TTL, transaction và reactive. Không tự trộn release trains hoặc force transitive dependencies để vượt lỗi build. Triển khai theo các pha có thể kiểm chứng, dùng canary/metrics để đánh giá và giữ khả năng rollback đọc được dữ liệu đã ghi. **Một bản nâng cấp hoàn thành khi tuple thư viện–JVM–Server được hỗ trợ, artifact đang chạy đúng phiên bản, và các bất biến nghiệp vụ vẫn đúng trên môi trường thực tế.**
+**Upgrading Spring Boot, Spring Data Couchbase, and the Couchbase Java SDK via a compatibility matrix means governing the entire runtime stack, not editing three version lines.** Start from the Boot BOM and the actually resolved versions, cross-check JDK and Server/SDK feature matrices, then test Repositories, Templates, SDK KV/SQL++, CAS, TTL, transactions, and reactive flows. Never mix release trains or force transitive dependencies just to clear build errors. Roll out in verifiable stages, evaluate with canaries and metrics, and keep rollback binaries capable of reading newly written data. **An upgrade is complete only when the library–JVM–Server tuple is supported, running artifacts carry the exact resolved versions, and business invariants continue holding in live production.**

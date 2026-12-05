@@ -1,172 +1,172 @@
-# Thử lại có giới hạn, khoảng chờ tăng dần và giới hạn tốc độ
+# Bounded Retries, Exponential Backoff, and Rate Limiting
 
-Service broker thường phải gọi nhiều hệ thống bên ngoài để provision, update, bind hoặc deprovision tài nguyên. Những hệ thống này có thể tạm thời quá tải, trả lỗi giới hạn tốc độ, mất kết nối hoặc phản hồi chậm. Thử lại (retry) giúp vượt qua một số lỗi tạm thời, nhưng nếu retry vô hạn hoặc nhiều client cùng retry liên tục, broker có thể làm provider quá tải hơn và khiến sự cố lan rộng.
+A service broker frequently calls external systems to provision, update, bind, or deprovision resources. Those systems may become temporarily overloaded, return rate-limit errors, drop connections, or respond slowly. Retrying helps overcome transient failures, but if retries are unbounded or many clients retry continuously at once, the broker can overload the provider further and amplify an outage.
 
-Một chính sách retry an toàn cần giới hạn số lần thử, tổng thời gian, tốc độ gọi và số operation đồng thời. Khoảng chờ tăng dần (exponential backoff) cùng jitter giúp giảm việc nhiều worker gọi lại cùng lúc. Rate limiting kiểm soát lượng request đi vào broker và lượng lời gọi đi ra provider. Idempotency bảo đảm việc gửi lại cùng một ý định không tạo thêm tài nguyên hoặc lặp side effect ngoài mong muốn.
+A safe retry policy must bound attempt counts, total elapsed time, call rates, and concurrent operations. Exponential backoff with jitter reduces the chance that many workers call again at the exact same instant. Rate limiting controls inbound traffic to the broker and outbound calls to providers. Idempotency ensures that resending the same intent does not create extra resources or repeat unintended side effects.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, các cơ chế này cần phối hợp với hợp đồng Open Service Broker API (OSB API), operation store và xử lý reactive bằng Spring. Bài học tập trung vào cách chọn lỗi có thể retry, thiết kế backoff có giới hạn, tôn trọng `Retry-After`, áp dụng rate limit công bằng và triển khai retry an toàn khi kết quả của provider chưa rõ.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, these mechanisms must work alongside the Open Service Broker API (OSB API) contract, the operation store, and Spring reactive processing. This lesson focuses on selecting retryable failures, designing bounded backoff, honoring `Retry-After`, applying fair rate limits, and implementing safe retries when the provider's outcome is unknown.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt retry của platform, retry nội bộ broker và polling operation.
-- Phân loại lỗi tạm thời, lỗi vĩnh viễn và lỗi có kết quả chưa xác định.
-- Thiết kế số lần retry, timeout, tổng deadline và retry budget.
-- Tính exponential backoff có giới hạn và thêm jitter.
-- Xử lý `Retry-After` và HTTP `429 Too Many Requests`/`503 Service Unavailable`.
-- Áp dụng rate limiting và giới hạn concurrency theo tenant, provider và loại thao tác.
-- Kết hợp retry với idempotency key, operation state và reconciliation.
-- Dùng Reactor `Retry` trong Spring mà không retry mù quáng các side effect.
+- Distinguish platform retries, internal broker retries, and operation polling.
+- Classify transient errors, permanent errors, and unknown-outcome errors.
+- Design retry counts, per-attempt timeouts, total deadlines, and retry budgets.
+- Calculate bounded exponential backoff and add jitter.
+- Handle `Retry-After` and HTTP `429 Too Many Requests`/`503 Service Unavailable`.
+- Apply rate limiting and concurrency limits by tenant, provider, and operation type.
+- Combine retries with idempotency keys, operation state, and reconciliation.
+- Use Reactor `Retry` in Spring without blindly retrying side effects.
 
-## 1. Retry trong service broker diễn ra ở những tầng nào?
+## 1. At Which Layers Do Retries Occur in a Service Broker?
 
-Một luồng OSB có thể có nhiều nơi phát sinh retry. Cần xác định rõ tầng nào chịu trách nhiệm để tránh cùng một request bị retry nhiều lần ở nhiều lớp.
+An OSB flow can have retries triggered at several places. Clearly define which layer owns retries for each concern so the same request is not multiplied across layers.
 
-| Tầng | Ai retry? | Ví dụ | Điều cần kiểm soát |
+| Layer | Who Retries? | Example | What to Control |
 |---|---|---|---|
-| Platform → broker | Cloud Foundry hoặc platform gửi lại request khi mất response/lỗi tạm thời | Gửi lại `PUT` provision cho cùng `instance_id` | Broker phải xử lý idempotent và nhận diện operation hiện có. |
-| Broker → provider | Provider adapter gọi lại API của database/cloud | Provider trả `429` hoặc `503` | Phân loại lỗi, backoff, retry budget và idempotency ở provider. |
-| Worker/queue | Worker nhận lại message sau restart hoặc visibility timeout | Message provision được giao lại | Atomic claim, lease và bước xử lý idempotent. |
-| Platform polling | Platform gọi `last_operation` để đọc trạng thái | Poll operation đang `in progress` | Đây là truy vấn trạng thái, không phải chạy lại provision/update. |
-| Người dùng/automation | Người dùng khởi tạo một yêu cầu mới sau khi thấy lỗi | Thử lại tạo binding sau khi sửa cấu hình | Phân biệt ý định mới với retry của operation cũ. |
+| Platform → broker | Cloud Foundry or platform resending a request after lost response/transient error | Resending `PUT` provision for the same `instance_id` | The broker must handle idempotently and recognize the existing operation. |
+| Broker → provider | Provider adapter re-calling a database/cloud API | Provider returns `429` or `503` | Error classification, backoff, retry budget, and provider-side idempotency. |
+| Worker/queue | Worker re-receiving a message after restart or visibility timeout | Provision message redelivered | Atomic claim, lease, and idempotent step execution. |
+| Platform polling | Platform calling `last_operation` to read status | Polling an operation that is `in progress` | This is a state query, not re-running provision/update. |
+| User/automation | User initiating a new request after seeing an error | Retrying binding creation after fixing configuration | Distinguish a new intent from a retry of an old operation. |
 
-Một request có thể đi qua nhiều tầng. Ví dụ, platform gửi provision, broker trả `202 Accepted`, worker gọi provider và nhận `503`, sau đó worker retry. Trong lúc đó platform polling `last_operation`. Polling không được kích hoạt thêm lệnh tạo database; worker mới là thành phần thực hiện retry provider.
+A single request can cross multiple layers. For example, the platform sends a provision request, the broker returns `202 Accepted`, the worker calls the provider and receives `503`, and then the worker retries. Meanwhile, the platform polls `last_operation`. Polling must never trigger additional database creation commands; the worker is the component responsible for provider retries.
 
-### 1.1. Không retry cùng một công việc ở mọi lớp
+### 1.1. Do Not Retry the Same Work at Every Layer
 
-Nếu WebClient retry ba lần, worker retry ba lần và platform cũng gửi lại request ba lần, một lỗi có thể tạo ra số lần gọi lớn hơn dự kiến. Cần xác định một tầng sở hữu retry cho mỗi loại thao tác, công bố deadline cho tầng gọi bên ngoài và truyền idempotency identity xuyên suốt.
+If `WebClient` retries three times, the worker retries three times, and the platform also resends the request three times, one failure can generate far more calls than intended. Assign one layer to own retries for each operation type, publish deadlines to external callers, and propagate idempotency identity end-to-end.
 
-Ví dụ, worker sở hữu retry provider trong operation async. Platform chỉ polling trạng thái và chỉ gửi lại request provision nếu mất response ban đầu; khi gửi lại, broker tra cứu `instance_id` và trả lời nhất quán với operation đã lưu.
+For example, the worker owns provider retries in an async operation. The platform only polls status and only resends the initial provision request if the original response was lost; when it resends, the broker looks up `instance_id` and answers consistently with the persisted operation.
 
-## 2. Phân loại lỗi trước khi quyết định retry
+## 2. Classifying Errors Before Deciding to Retry
 
-Không phải lỗi nào cũng có thể khắc phục bằng cách gửi lại request. Retry chỉ hữu ích khi nguyên nhân có khả năng tạm thời và thao tác có thể thực hiện lại an toàn.
+Not every error can be resolved by resending the request. Retries help only when the cause is likely transient and the operation can be re-executed safely.
 
-| Nhóm lỗi | Ví dụ | Hành động |
+| Error Category | Examples | Action |
 |---|---|---|
-| Lỗi request/vĩnh viễn | JSON sai, parameters vượt giới hạn, service/plan không hợp lệ | Không retry tự động; trả lỗi để client sửa request. |
-| Lỗi xác thực/phân quyền | Credential sai, token hết quyền, tenant không được phép | Không retry liên tục; sửa credential hoặc quyền. |
-| Xung đột trạng thái | Instance đang update, binding ID gắn với cấu hình khác | Đọc lại trạng thái hoặc trả conflict; không retry ngay theo vòng lặp. |
-| Lỗi tạm thời có thể nhận diện | HTTP `429`, `502`, `503`, `504`, connection refused trước khi gửi request | Retry có giới hạn, backoff và tuân thủ rate limit. |
-| Timeout/kết quả không rõ | Provider có thể đã thực hiện lệnh nhưng response bị mất | Reconcile hoặc tra cứu resource/operation trước khi retry. |
-| Lỗi lập trình/cấu hình | Null mapping, sai endpoint, thiếu cấu hình cố định | Dừng retry, ghi nhận lỗi và sửa nguyên nhân. |
+| Request / permanent error | Malformed JSON, parameters out of bounds, invalid service/plan | Do not auto-retry; return error so client fixes the request. |
+| Authentication / authorization error | Wrong credentials, expired token, unauthorized tenant | Do not hammer with retries; fix credentials or permissions. |
+| State conflict | Instance currently updating, binding ID bound to different config | Re-read state or return conflict; do not loop-retry immediately. |
+| Identifiable transient error | HTTP `429`, `502`, `503`, `504`, connection refused before sending request | Bounded retry with backoff and rate-limit compliance. |
+| Timeout / unknown outcome | Provider may have executed command but response was lost | Reconcile or look up resource/operation before retrying. |
+| Programming / config bug | Null mapping, wrong endpoint, missing static config | Halt retries, record error, and fix root cause. |
 
-### 2.1. HTTP status chỉ là tín hiệu, không phải toàn bộ quyết định
+### 2.1. HTTP Status Is Only a Signal, Not the Entire Decision
 
-Một bảng định hướng khi gọi provider:
+A guiding table when calling providers:
 
-| Status/lỗi | Thường có thể retry? | Điều kiện |
+| Status / Error | Usually Retryable? | Condition |
 |---|---|---|
-| `408 Request Timeout` | Có thể | Chỉ khi thao tác idempotent hoặc đã xác minh kết quả lần trước. |
-| `429 Too Many Requests` | Có thể | Tôn trọng `Retry-After`, giới hạn tốc độ và retry budget. |
-| `500 Internal Server Error` | Có thể trong một số trường hợp | Cần hiểu provider có thể đã thực hiện side effect hay chưa. |
-| `502 Bad Gateway` | Có thể | Backoff; xác minh kết quả nếu request có side effect. |
-| `503 Service Unavailable` | Có thể | Tôn trọng `Retry-After` nếu có. |
-| `504 Gateway Timeout` | Có thể nhưng kết quả thường chưa rõ | Tra cứu trạng thái trước khi gửi lại lệnh tạo/cập nhật. |
-| `400 Bad Request` | Không | Request cần được sửa. |
-| `401 Unauthorized` / `403 Forbidden` | Không theo retry tự động thông thường | Xử lý credential/quyền; retry dồn dập không khắc phục được. |
-| `404 Not Found` | Phụ thuộc thao tác | Có thể là lỗi cấu hình hoặc trạng thái mong đợi; phải xét hợp đồng provider. |
-| `409 Conflict` | Không retry ngay | Đọc trạng thái mới, giải quyết xung đột rồi mới quyết định. |
+| `408 Request Timeout` | Possibly | Only when the operation is idempotent or the prior outcome was verified. |
+| `429 Too Many Requests` | Yes | Honor `Retry-After`, rate limits, and retry budget. |
+| `500 Internal Server Error` | Possibly in some cases | Must understand whether the provider may have already executed the side effect. |
+| `502 Bad Gateway` | Possibly | Backoff; verify outcome if the request carries a side effect. |
+| `503 Service Unavailable` | Yes | Honor `Retry-After` if present. |
+| `504 Gateway Timeout` | Possibly, but outcome often unknown | Look up status before resending create/update commands. |
+| `400 Bad Request` | No | The request must be fixed. |
+| `401 Unauthorized` / `403 Forbidden` | No under normal auto-retry | Fix credentials/permissions; rapid retries will not help. |
+| `404 Not Found` | Depends on operation | Could be a config error or expected state; must check provider contract. |
+| `409 Conflict` | Do not retry immediately | Read latest state, resolve conflict, then decide. |
 
-Không áp dụng bảng này một cách máy móc cho mọi provider. Một số API có thể dùng `409` cho một trạng thái tạm thời, hoặc trả `500` sau khi side effect đã hoàn tất. Adapter cần ánh xạ lỗi theo tài liệu provider và loại thao tác.
+Do not apply this table mechanically to every provider. Some APIs use `409` for a transient state, or return `500` after a side effect has already completed. Adapters must map errors according to provider documentation and operation type.
 
-### 2.2. Phân biệt lỗi chắc chắn và kết quả chưa xác định
+### 2.2. Distinguishing Definite Failures from Unknown Outcomes
 
-Giả sử broker gửi lệnh tạo database và chờ provider phản hồi. Kết nối bị ngắt sau khi request đã được gửi. Có ít nhất hai khả năng:
+Suppose the broker sends a database creation command and waits for the provider response. The connection drops after the request was sent. There are at least two possibilities:
 
-1. Provider chưa nhận hoặc chưa thực hiện lệnh.
-2. Provider đã tạo database nhưng response bị mất.
+1. The provider never received or executed the command.
+2. The provider created the database, but the response was lost.
 
-Nếu broker gửi lại một lệnh tạo mới mà provider không hỗ trợ idempotency, có thể tạo tài nguyên trùng. Vì vậy, timeout sau khi gửi request phải được xem là `outcome unknown` cho đến khi broker tra cứu theo resource name, provider request ID hoặc idempotency key.
+If the broker sends a new create command when the provider does not support idempotency, it can create a duplicate resource. Therefore, a timeout after sending a request must be treated as `outcome unknown` until the broker looks up by resource name, provider request ID, or idempotency key.
 
-Với kết quả chưa xác định, chuyển operation sang trạng thái nội bộ như `RECONCILING`; không đánh dấu `FAILED` ngay và không retry mù quáng.
+For unknown outcomes, transition the operation to an internal state such as `RECONCILING`; do not mark it `FAILED` immediately and do not retry blindly.
 
-## 3. Giới hạn số lần thử và tổng thời gian
+## 3. Bounding Attempt Counts and Total Time
 
-Retry phải có điểm dừng. Nếu không giới hạn, worker có thể giữ tài nguyên, queue và connection vô thời hạn, trong khi platform chờ một operation không bao giờ kết thúc.
+Retries must have a stopping point. Without bounds, workers can hold resources, queues, and connections indefinitely while the platform waits on an operation that never finishes.
 
-Một chính sách thường cần các giới hạn sau:
+A policy typically needs the following bounds:
 
-- **Số lần thử tối đa:** bao gồm số retry sau lần gọi ban đầu hay chỉ số lần retry; phải định nghĩa rõ.
-- **Timeout mỗi lần gọi:** thời gian tối đa chờ một lần provider request.
-- **Tổng deadline:** thời gian tối đa cho toàn bộ operation hoặc nhóm retry.
-- **Backoff tối đa:** khoảng chờ không vượt quá một ngưỡng.
-- **Retry budget:** giới hạn tổng lượng retry trong một khoảng thời gian hoặc trên một nhóm operation.
-- **Concurrency limit:** giới hạn số lần gọi provider đồng thời.
+- **Maximum attempts:** whether it counts retries after the initial call or total attempts; must be explicitly defined.
+- **Per-call timeout:** maximum wait time for a single provider request.
+- **Total deadline:** maximum elapsed time for the entire operation or retry group.
+- **Maximum backoff:** wait interval capped at a threshold.
+- **Retry budget:** limit on total retries within a time window or across a group of operations.
+- **Concurrency limit:** limit on simultaneous provider calls.
 
-Ví dụ chính sách minh họa cho một lời gọi provider:
+Illustrative policy parameters for a provider call:
 
-| Tham số | Giá trị ví dụ |
+| Parameter | Example Value |
 |---|---:|
-| Timeout mỗi lần gọi | 4 giây |
-| Số retry tối đa | 3 |
-| Backoff ban đầu | 250 ms |
-| Backoff tối đa | 4 giây |
+| Per-call timeout | 4 seconds |
+| Max retries | 3 |
+| Initial backoff | 250 ms |
+| Max backoff | 4 seconds |
 | Jitter | 50% |
-| Tổng deadline của operation | 30 giây |
+| Total operation deadline | 30 seconds |
 
-Đây chỉ là giá trị khởi đầu để minh họa, không phải mặc định phù hợp cho mọi service. Provision database có thể cần deadline dài hơn một lần đọc catalog; một thao tác đồng bộ cũng không nên giữ HTTP request mở trong thời gian dài chỉ để chờ retry.
+These are only illustrative starting values, not defaults suitable for every service. Provisioning a database may require a longer deadline than reading a catalog; likewise, a synchronous operation should not hold an HTTP request open for a long duration just to wait out retries.
 
-### 3.1. Phân biệt attempt và retry
+### 3.1. Distinguishing Attempt vs. Retry
 
-Nếu cấu hình tối đa 3 retry, tổng số lần gọi có thể là 4: một lần ban đầu và ba lần thử lại. Tài liệu, metric và code cần dùng cùng một cách đếm. Ví dụ, field `attempt=1` có thể chỉ lần đầu; `retry_count=0` biểu thị chưa retry. Tránh dùng một biến tên `maxAttempts` nhưng lại hiểu nó là tổng số lần gọi ở nơi khác.
+If configured with a maximum of 3 retries, the total number of calls can be 4: one initial call plus three retries. Documentation, metrics, and code must use the same counting convention. For example, `attempt=1` can denote the initial call while `retry_count=0` indicates no retries yet. Avoid naming a variable `maxAttempts` in one place while interpreting it as retry count elsewhere.
 
-### 3.2. Tổng deadline phải bao gồm cả thời gian chờ
+### 3.2. Total Deadline Must Include Wait Time
 
-Giả sử ba retry có backoff 1, 2 và 4 giây, cộng thời gian chờ provider mỗi lần. Tổng operation có thể vượt deadline dù từng request đều có timeout riêng. Broker phải tính cả thời gian gọi, thời gian backoff và thời gian reconcile.
+Suppose three retries have backoffs of 1, 2, and 4 seconds, plus provider wait time on each call. The total operation can exceed the deadline even if each individual request has its own timeout. The broker must account for call time, backoff time, and reconciliation time together.
 
-Khi hết deadline, không nhất thiết có thể kết luận provider thất bại. Nếu request cuối đã gửi và timeout, operation có thể cần reconciliation để xác định trạng thái cuối trước khi trả `failed`.
+When the deadline expires, you cannot necessarily conclude the provider failed. If the final request was sent and timed out, the operation may still need reconciliation to determine its final state before returning `failed`.
 
-## 4. Exponential backoff và jitter
+## 4. Exponential Backoff and Jitter
 
-Exponential backoff tăng thời gian chờ sau mỗi lần thất bại. Một công thức cơ bản:
+Exponential backoff increases the wait duration after each failure. A basic formula:
 
 `d_n = min(d_max, d_0 * 2^n)`
 
-Trong đó:
+Where:
 
-- `d_0` là khoảng chờ ban đầu.
-- `n` là số lần retry đã xảy ra, bắt đầu từ 0.
-- `d_max` là giới hạn khoảng chờ tối đa.
-- `d_n` là khoảng chờ trước lần retry kế tiếp.
+- `d_0` is the initial wait interval.
+- `n` is the number of retries already performed, starting from 0.
+- `d_max` is the maximum wait cap.
+- `d_n` is the wait interval before the next retry.
 
-Ví dụ với `d_0 = 500 ms`, `d_max = 8 s`:
+Example with `d_0 = 500 ms`, `d_max = 8 s`:
 
-| Lần retry | Backoff chưa có jitter |
+| Retry Attempt | Backoff Without Jitter |
 |---:|---:|
 | 1 | 500 ms |
-| 2 | 1 giây |
-| 3 | 2 giây |
-| 4 | 4 giây |
-| 5 | 8 giây |
-| 6 trở đi | 8 giây |
+| 2 | 1 second |
+| 3 | 2 seconds |
+| 4 | 4 seconds |
+| 5 | 8 seconds |
+| 6 onward | 8 seconds |
 
-Backoff giảm áp lực lên provider vì request không được gửi lại liên tục. Tuy nhiên, nếu nhiều worker cùng thất bại ở một thời điểm, tất cả có thể cùng thức dậy sau 1 giây, rồi 2 giây, rồi 4 giây. Hiện tượng này gọi là synchronized retry hoặc thundering herd.
+Backoff reduces pressure on the provider because requests are not resent continuously. However, if many workers fail at the same instant, all of them may wake up together after 1 second, then 2 seconds, then 4 seconds. This phenomenon is known as synchronized retries or a thundering herd.
 
-### 4.1. Thêm jitter
+### 4.1. Adding Jitter
 
-Jitter thêm độ ngẫu nhiên vào khoảng chờ để các worker không retry cùng một thời điểm. Một cách dùng full jitter:
+Jitter adds randomness to the wait interval so workers do not retry at the exact same moment. One approach uses full jitter:
 
 `d_n_jitter = random(0, min(d_max, d_0 * 2^n))`
 
-Trong đó `random(0, x)` là một giá trị ngẫu nhiên phân bố đều từ 0 đến `x`. Một cách khác là dùng jitter quanh giá trị backoff cơ sở. Điều quan trọng là khoảng chờ cuối vẫn phải tuân thủ giới hạn và deadline.
+Where `random(0, x)` is a uniformly distributed random value between 0 and `x`. Another approach applies jitter around the base backoff value. What matters is that the final wait interval still respects caps and deadlines.
 
-Ví dụ, nếu backoff cơ sở là 4 giây với full jitter, worker có thể chờ ngẫu nhiên từ 0 đến 4 giây. Một worker khác có thể chờ 1,3 giây, worker khác 3,7 giây; các lần gọi được phân tán theo thời gian.
+For example, if the base backoff is 4 seconds with full jitter, one worker might wait randomly between 0 and 4 seconds—say 1.3 seconds, while another waits 3.7 seconds; calls are spread out over time.
 
-### 4.2. Chọn backoff phù hợp
+### 4.2. Choosing Appropriate Backoff
 
-- Với lỗi rate limit, ưu tiên `Retry-After` của provider nếu có, sau đó áp dụng giới hạn chính sách nội bộ.
-- Với lỗi quá tải, dùng backoff và jitter đủ lớn để giảm áp lực.
-- Với lỗi mạng ngắn hạn, backoff nhỏ có thể phù hợp nhưng vẫn cần giới hạn.
-- Với thao tác dài chạy nền, lưu `next_attempt_at` và để scheduler/worker xử lý; không giữ thread ngủ trong thời gian backoff.
-- Với lỗi không retry được, không áp dụng backoff vì không có lần thử tiếp theo.
+- For rate-limit errors, prioritize the provider's `Retry-After` if present, then apply internal policy bounds.
+- For overload errors, use sufficiently large backoff and jitter to relieve pressure.
+- For brief network blips, a smaller backoff may fit, while still remaining bounded.
+- For long-running background operations, persist `next_attempt_at` and let a scheduler/worker handle it; do not keep a thread sleeping during backoff.
+- For non-retryable errors, apply no backoff because there is no next attempt.
 
-## 5. `Retry-After` và HTTP 429/503
+## 5. `Retry-After` and HTTP 429/503
 
-Provider có thể trả `429 Too Many Requests` hoặc `503 Service Unavailable` cùng header `Retry-After` để hướng dẫn client chờ trước khi gửi request tiếp theo.
+Providers may return `429 Too Many Requests` or `503 Service Unavailable` with a `Retry-After` header instructing the client to wait before sending the next request.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -179,75 +179,75 @@ Content-Type: application/json
 }
 ```
 
-Giá trị `10` biểu thị số giây cần chờ. `Retry-After` cũng có thể mang một HTTP-date. Client cần parse cả hai dạng theo HTTP semantics và xử lý giá trị không hợp lệ bằng chính sách backoff nội bộ.
+The value `10` denotes the number of seconds to wait. `Retry-After` can also carry an HTTP-date. Clients must parse both formats per HTTP semantics and fall back to internal backoff policy for invalid values.
 
-### 5.1. Kết hợp Retry-After với backoff nội bộ
+### 5.1. Combining `Retry-After` with Internal Backoff
 
-Nếu provider yêu cầu chờ 10 giây nhưng backoff nội bộ đang là 2 giây, broker không nên gọi lại sau 2 giây. Thời điểm retry phải tôn trọng hướng dẫn provider, đồng thời vẫn nằm trong tổng deadline và retry budget. Nếu `Retry-After` vượt quá deadline hiện tại, broker có thể hoãn operation hoặc kết thúc attempt theo chính sách; không được bỏ qua header rồi tiếp tục gây tải.
+If the provider asks to wait 10 seconds while internal backoff is 2 seconds, the broker must not call again after 2 seconds. The retry timestamp must honor the provider's guidance while staying within the total deadline and retry budget. If `Retry-After` exceeds the remaining deadline, the broker may defer the operation or end the attempt per policy; it must not ignore the header and continue adding load.
 
-Một quy tắc thực tế là chọn khoảng chờ không nhỏ hơn `Retry-After`, rồi thêm jitter phù hợp nếu chính sách cho phép mà không làm retry sớm hơn thời điểm provider yêu cầu. Với HTTP-date, tính khoảng chênh lệch so với thời gian hiện tại và xử lý sai lệch đồng hồ một cách thận trọng.
+A practical rule is to pick a wait interval no shorter than `Retry-After`, then add appropriate jitter if policy permits without retrying earlier than the provider requested. For an HTTP-date, compute the delta against current time and handle clock skew cautiously.
 
-### 5.2. Hai chiều Retry-After khác nhau
+### 5.2. Two Distinct Directions of `Retry-After`
 
-Trong broker có hai luồng riêng:
+Within a broker there are two separate flows:
 
-1. **Provider → broker:** provider trả `Retry-After` trong response `429`/`503`; broker dùng nó để lên lịch lần gọi provider tiếp theo.
-2. **Broker → platform:** broker trả `Retry-After` khi platform polling `last_operation` hoặc khi broker giới hạn tốc độ request; platform dùng nó để biết nên chờ bao lâu.
+1. **Provider → broker:** the provider returns `Retry-After` in a `429`/`503` response; the broker uses it to schedule the next provider call.
+2. **Broker → platform:** the broker returns `Retry-After` when the platform polls `last_operation` or when the broker rate-limits requests; the platform uses it to know how long to wait.
 
-Không sao chép nguyên header từ provider sang platform nếu ý nghĩa và thời điểm không còn phù hợp. Broker cần tạo response theo hợp đồng OSB API và chính sách polling của chính mình.
+Do not blindly copy the provider's header directly to the platform if its meaning and timing no longer fit. The broker must construct responses conforming to the OSB API contract and its own polling policy.
 
-## 6. Retry budget: ngăn retry khuếch đại sự cố
+## 6. Retry Budgets: Preventing Retries from Amplifying Outages
 
-Giới hạn retry trên từng operation vẫn có thể tạo ra tải rất lớn khi hàng nghìn operation cùng thất bại. Retry budget giới hạn tổng lượng retry của một hệ thống trong một khoảng thời gian.
+Per-operation retry limits can still generate massive load when thousands of operations fail simultaneously. A retry budget caps the total volume of retries in a system over a time window.
 
-Ví dụ, broker có thể cho phép tối đa một số retry bổ sung trên mỗi 100 request gốc trong một cửa sổ thời gian. Khi ngân sách cạn, request mới không được retry tự động cho đến khi budget hồi phục. Tùy mức độ quan trọng, broker có thể chuyển operation sang `RETRY_WAIT`, `RECONCILING` hoặc `FAILED` sau khi xác định không còn cách xử lý an toàn.
+For example, a broker might allow at most a certain number of extra retries per 100 original requests within a sliding window. When the budget is exhausted, new requests are not automatically retried until the budget recovers. Depending on criticality, the broker can transition the operation to `RETRY_WAIT`, `RECONCILING`, or `FAILED` once no safe retry path remains.
 
-Retry budget có thể được chia theo:
+Retry budgets can be partitioned by:
 
-- Provider hoặc tài khoản cloud, để một dependency quá tải không ảnh hưởng toàn hệ thống.
-- Loại thao tác, vì provision có thể có chi phí khác catalog read.
-- Tenant hoặc service plan, để một tenant không tiêu thụ hết ngân sách của tenant khác.
-- Toàn broker, để bảo vệ tài nguyên tổng thể.
+- Provider or cloud account, so one overloaded dependency does not affect the entire system.
+- Operation type, since provision carries a different cost than catalog reads.
+- Tenant or service plan, so one tenant does not consume the entire budget of other tenants.
+- Entire broker, to protect overall system resources.
 
-Không xem retry budget là giới hạn số request đầu vào. Request gốc và request retry cần được thống kê riêng để nhìn thấy mức độ khuếch đại do lỗi.
+Do not treat a retry budget as an inbound request limit. Original requests and retry requests must be tracked separately to expose failure-driven amplification.
 
-## 7. Rate limiting: giới hạn tốc độ request
+## 7. Rate Limiting: Controlling Request Rates
 
-Rate limiting quyết định một client hoặc nhóm client được phép gửi bao nhiêu request trong một khoảng thời gian. Mục đích là bảo vệ broker, provider và các tenant khác khỏi lưu lượng quá cao.
+Rate limiting determines how many requests a client or group of clients may send within a time interval. Its goal is to protect the broker, providers, and other tenants from excessive traffic.
 
-Broker thường cần giới hạn ở hai hướng:
+Brokers typically need limits in two directions:
 
-- **Inbound rate limit:** kiểm soát request từ platform tới broker, ví dụ catalog, provision, binding và polling.
-- **Outbound rate limit:** kiểm soát lời gọi từ broker tới provider, ví dụ API quản trị database hoặc cloud account.
+- **Inbound rate limit:** controls requests from platforms to the broker, such as catalog, provision, binding, and polling.
+- **Outbound rate limit:** controls calls from the broker to providers, such as database management APIs or cloud accounts.
 
-Hai hướng có thể dùng giới hạn khác nhau. Platform có thể gửi nhiều request polling nhưng provider chỉ cho phép một số ít thao tác tạo tài nguyên mỗi giây.
+Both directions can use different limits. A platform may send many polling requests while a provider allows only a handful of resource-creation operations per second.
 
-### 7.1. Các thuật toán phổ biến
+### 7.1. Common Algorithms
 
-| Thuật toán | Cách hoạt động | Ưu điểm | Lưu ý |
+| Algorithm | How It Works | Pros | Notes |
 |---|---|---|---|
-| Fixed window | Đếm request trong từng cửa sổ cố định, ví dụ mỗi phút. | Đơn giản, dễ triển khai. | Có thể tạo burst ở ranh giới hai cửa sổ. |
-| Sliding window | Tính số request trong cửa sổ trượt theo thời gian. | Giới hạn mượt hơn fixed window. | Cần lưu/ước lượng dữ liệu theo thời gian. |
-| Token bucket | Token được nạp đều; mỗi request tiêu thụ token. | Cho phép burst có giới hạn và kiểm soát tốc độ trung bình. | Cần đồng bộ bucket nếu nhiều replica. |
-| Leaky bucket | Request được xử lý theo tốc độ đều qua hàng đợi. | Làm phẳng burst và ổn định tải. | Hàng đợi cần giới hạn; độ trễ có thể tăng. |
+| Fixed window | Counts requests in fixed intervals, e.g., per minute. | Simple, easy to implement. | Can allow bursts at window boundaries. |
+| Sliding window | Counts requests in a rolling time window. | Smoother limiting than fixed window. | Requires storing/estimating timestamped counts. |
+| Token bucket | Tokens refill steadily; each request consumes a token. | Allows bounded bursts while controlling average rate. | Requires synchronizing buckets across multiple replicas. |
+| Leaky bucket | Requests drain at a steady rate through a queue. | Smooths bursts and stabilizes load. | Queue must be bounded; latency can increase. |
 
-Token bucket thường phù hợp để minh họa rate limit cho broker. Giả sử bucket có dung lượng 20 token và được nạp 5 token mỗi giây. Một burst tối đa 20 request có thể được chấp nhận nếu bucket đầy; về lâu dài tốc độ trung bình vẫn bị giới hạn quanh 5 request/giây.
+Token bucket is often well-suited for illustrating broker rate limits. Suppose a bucket has a capacity of 20 tokens and refills at 5 tokens per second. A burst of up to 20 requests can be accepted when the bucket is full; over the long run, the average rate remains capped around 5 requests/second.
 
-### 7.2. Phạm vi áp dụng rate limit
+### 7.2. Rate Limit Scoping
 
-Không nên chỉ giới hạn theo IP nếu nhiều tenant hoặc nhiều platform client dùng chung proxy. Có thể kết hợp các khóa:
+Do not limit solely by IP if multiple tenants or platform clients share a proxy. You can combine keys:
 
-- Danh tính platform/client đã xác thực.
-- Tenant hoặc organization.
-- Service ID và plan ID.
-- Provider account hoặc endpoint.
-- Loại thao tác: read, provision, update, bind, deprovision, polling.
+- Authenticated platform/client identity.
+- Tenant or organization.
+- Service ID and plan ID.
+- Provider account or endpoint.
+- Operation type: read, provision, update, bind, deprovision, polling.
 
-Ví dụ, catalog `GET` có thể có quota lớn hơn provision vì catalog không tạo tài nguyên. Polling có thể được giới hạn riêng để một operation không tạo quá nhiều request đọc trạng thái. Deprovision cần được ưu tiên đủ để người dùng có thể giải phóng tài nguyên khi hệ thống đang chịu tải.
+For instance, catalog `GET` can have a higher quota than provision because catalog reads do not create resources. Polling can be limited separately so a single operation does not generate excessive status-read requests. Deprovision should receive sufficient priority so users can still release resources when the system is under load.
 
-### 7.3. Phản hồi khi vượt rate limit
+### 7.3. Responding When Rate Limits Are Exceeded
 
-Khi broker từ chối request do rate limit, response thường dùng `429 Too Many Requests` và có thể kèm `Retry-After` để client biết thời điểm thử lại. Response nên có error code ổn định và mô tả an toàn.
+When the broker rejects a request due to rate limiting, the response typically uses `429 Too Many Requests` and may include `Retry-After` to tell the client when to try again. The response should contain a stable error code and safe description.
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -256,51 +256,51 @@ Content-Type: application/json
 
 {
   "error": "RateLimitExceeded",
-  "description": "Đã vượt giới hạn request; hãy thử lại sau"
+  "description": "Request limit exceeded; please try again later"
 }
 ```
 
-Ví dụ này minh họa response rate limit của broker. Khi áp dụng vào OSB API, cần bảo đảm status và error body phù hợp với endpoint cùng phiên bản giao thức. Không trả `202 Accepted` nếu broker chưa thực sự tiếp nhận operation.
+This example illustrates a broker rate-limit response. When applying it to the OSB API, ensure the status and error body match the endpoint and protocol version. Do not return `202 Accepted` if the broker has not actually accepted the operation.
 
-### 7.4. Rate limit phân tán
+### 7.4. Distributed Rate Limiting
 
-Nếu broker chạy nhiều replica, rate limiter lưu bucket trong bộ nhớ từng JVM sẽ tạo ra giới hạn tổng cao hơn dự kiến. Ví dụ, 4 replica mỗi replica cho 10 request/giây có thể cho phép gần 40 request/giây.
+If a broker runs multiple replicas, rate limiters keeping buckets in each JVM's local memory allow a higher aggregate limit than intended. For example, 4 replicas each allowing 10 requests/second can permit nearly 40 requests/second.
 
-Để có quota toàn cục, dùng kho trạng thái dùng chung hoặc một gateway/rate-limit service có khả năng điều phối phân tán. Cập nhật token phải nguyên tử để hai replica không cùng tiêu thụ một token. Nếu rate limiter phụ thuộc Redis hoặc database, cần xác định hành vi khi chính kho này không khả dụng: fail-open có thể bảo vệ tính sẵn sàng nhưng tăng rủi ro quá tải; fail-closed bảo vệ quota nhưng có thể từ chối request hợp lệ. Quyết định phải theo mức độ quan trọng và được quan sát.
+For a global quota, use a shared state store or a gateway/rate-limit service capable of distributed coordination. Token updates must be atomic so two replicas do not consume the same token. If the rate limiter depends on Redis or a database, define behavior when that store itself is unavailable: fail-open preserves availability at the risk of overload; fail-closed protects quotas at the risk of rejecting valid requests. Decide based on criticality and monitor it closely.
 
-## 8. Giới hạn concurrency và bảo vệ provider
+## 8. Concurrency Limits and Protecting Providers
 
-Rate limit giới hạn tốc độ request trong thời gian; concurrency limit giới hạn số thao tác đang chạy cùng lúc. Hai cơ chế bổ sung cho nhau.
+Rate limits cap request rate over time; concurrency limits cap how many operations run simultaneously. The two mechanisms complement each other.
 
-Ví dụ, provider cho phép 10 request/giây nhưng mỗi thao tác provision mất 30 giây. Nếu broker không giới hạn concurrency, số request đang chạy có thể tăng nhanh và chiếm hết connection, thread hoặc quota provider.
+For example, a provider permits 10 requests/second, yet each provision takes 30 seconds. If the broker does not bound concurrency, in-flight requests can accumulate rapidly and exhaust connections, threads, or provider quotas.
 
-Broker có thể dùng:
+A broker can use:
 
-- Semaphore/bulkhead theo provider hoặc loại thao tác.
-- Giới hạn concurrency trong reactive pipeline.
-- Hàng đợi bền vững với số worker cố định.
-- Giới hạn số operation đang active theo tenant.
-- Circuit breaker để tạm ngừng gọi dependency khi tỷ lệ lỗi vượt ngưỡng.
+- Semaphores/bulkheads per provider or operation type.
+- Concurrency caps within reactive pipelines.
+- Durable queues with a fixed worker pool.
+- Limits on active operations per tenant.
+- Circuit breakers to temporarily pause calls to a dependency when failure rates cross a threshold.
 
-Circuit breaker không giống retry hoặc rate limit. Retry gửi lại một request sau lỗi; rate limit kiểm soát lượng request; concurrency limit kiểm soát số việc đang chạy; circuit breaker tạm ngăn lời gọi tới dependency đang có dấu hiệu lỗi để hệ thống phục hồi.
+A circuit breaker is not the same as retries or rate limiting. Retries resend a request after failure; rate limits control request rate; concurrency limits control active work; a circuit breaker temporarily blocks calls to an unhealthy dependency so the system can recover.
 
-Không giữ một semaphore permit trong thời gian backoff nếu worker không thực hiện I/O. Có thể giải phóng slot khi operation chuyển sang `RETRY_WAIT`, sau đó claim lại slot khi tới `next_attempt_at`.
+Do not hold a semaphore permit during backoff when the worker is not performing I/O. Release the slot when transitioning the operation to `RETRY_WAIT`, then re-claim a slot when `next_attempt_at` arrives.
 
-## 9. Kết hợp retry với idempotency
+## 9. Combining Retries with Idempotency
 
-Retry chỉ an toàn khi cùng một ý định không tạo ra side effect trùng lặp. Đây là lý do retry và idempotency phải được thiết kế cùng nhau.
+Retries are safe only when repeating the same intent does not produce duplicate side effects. That is why retries and idempotency must be designed together.
 
-### 9.1. Dùng định danh ổn định
+### 9.1. Use Stable Identifiers
 
-Với OSB API, `instance_id` và `binding_id` là định danh do platform cung cấp cho tài nguyên. Broker có thể kết hợp chúng với loại thao tác và fingerprint request để nhận diện yêu cầu tương đương.
+In the OSB API, `instance_id` and `binding_id` are platform-supplied resource identifiers. The broker can combine them with the operation type and request fingerprint to recognize equivalent requests.
 
-Với provider API, nếu hỗ trợ idempotency key, broker nên tạo key ổn định cho operation và dùng lại key đó qua mọi lần retry. Không sinh key mới ở mỗi attempt, vì khi đó provider có thể coi mỗi lần thử là một yêu cầu tạo tài nguyên độc lập.
+For provider APIs, if idempotency keys are supported, the broker should derive a stable key for the operation and reuse that exact key across every retry. Do not generate a new key on each attempt, as the provider could treat each attempt as an independent resource-creation request.
 
-### 9.2. Lưu trạng thái trước side effect
+### 9.2. Persist State Before Side Effects
 
-Trước khi gọi provider, broker nên lưu operation và idempotency identity trong kho bền vững. Khi worker restart hoặc queue redelivery, worker tra cứu operation để biết đã thực hiện tới bước nào.
+Before calling the provider, the broker should save the operation and idempotency identity in a durable store. On worker restart or queue redelivery, the worker queries the operation to see how far execution has progressed.
 
-Một bản ghi nội bộ có thể chứa:
+An internal record may contain:
 
 ```json
 {
@@ -314,58 +314,58 @@ Một bản ghi nội bộ có thể chứa:
 }
 ```
 
-Đây là ví dụ dữ liệu nội bộ, không phải response OSB API. Không lưu secret thô vào idempotency record hoặc log.
+This is an example of internal data, not an OSB API response. Never store raw secrets in idempotency records or logs.
 
-### 9.3. Timeout phải reconcile trước khi retry side effect
+### 9.3. Timeouts Must Reconcile Before Retrying Side Effects
 
-Nếu provider timeout sau khi nhận lệnh tạo resource, broker tra cứu theo idempotency key, provider operation ID hoặc resource name ổn định. Chỉ khi xác nhận provider chưa thực hiện hoặc thao tác trước đã kết thúc mới gửi lại lệnh. Nếu resource đã tồn tại và khớp yêu cầu, broker tiếp tục cập nhật trạng thái thay vì tạo lại.
+If the provider times out after receiving a resource creation command, the broker looks up by idempotency key, provider operation ID, or stable resource name. Resend the command only after confirming the provider has not executed it or the prior operation has ended. If the resource already exists and matches the request, the broker proceeds to update state instead of recreating it.
 
-### 9.4. Không retry lỗi nghiệp vụ
+### 9.4. Do Not Retry Business Errors
 
-Ví dụ, plan không cho phép tăng dung lượng từ 100 GB lên 2 TB. Retry cùng request không làm plan có thêm capacity. Broker trả lỗi phù hợp, lưu mã lỗi và dừng retry. Người dùng phải thay đổi request hoặc chọn plan khác.
+For instance, a plan does not permit scaling storage from 100 GB to 2 TB. Retrying the same request will not magically give the plan more capacity. The broker returns an appropriate error, persists the error code, and stops retrying. The user must modify the request or select a different plan.
 
-## 10. Thiết kế worker retry cho operation bất đồng bộ
+## 10. Designing Worker Retries for Asynchronous Operations
 
-Với provision/update/deprovision kéo dài, broker nên lưu thời điểm retry kế tiếp thay vì dùng `Thread.sleep` hoặc giữ request HTTP mở.
+For long-running provision/update/deprovision operations, the broker should persist the next retry timestamp instead of calling `Thread.sleep` or keeping an HTTP request open.
 
-Một quy trình worker tham khảo:
+A reference worker workflow:
 
-1. Claim operation `QUEUED` bằng cập nhật nguyên tử.
-2. Đọc attempt, deadline, idempotency key và `next_attempt_at`.
-3. Nếu chưa tới thời điểm retry, trả operation về hàng đợi có lịch hoặc nhường worker.
-4. Gọi provider trong timeout mỗi attempt.
-5. Nếu thành công, xác minh kết quả, lưu provider resource ID và chuyển operation sang terminal state.
-6. Nếu lỗi tạm thời, kiểm tra retry budget, tính backoff/jitter và lưu `RETRY_WAIT` cùng `next_attempt_at`.
-7. Nếu timeout hoặc kết quả không rõ, chuyển `RECONCILING` và tra cứu provider trước khi quyết định.
-8. Nếu lỗi vĩnh viễn hoặc hết retry budget, kết thúc operation theo chính sách và cập nhật trạng thái instance chính xác.
+1. Claim a `QUEUED` operation via an atomic update.
+2. Read `attempt`, deadline, idempotency key, and `next_attempt_at`.
+3. If the retry timestamp has not arrived yet, return the operation to a scheduled queue or yield the worker.
+4. Call the provider within the per-attempt timeout.
+5. On success, verify the result, save the provider resource ID, and transition the operation to a terminal state.
+6. On a transient error, check the retry budget, compute backoff/jitter, and persist `RETRY_WAIT` with `next_attempt_at`.
+7. On timeout or unknown outcome, transition to `RECONCILING` and query the provider before deciding.
+8. On a permanent error or exhausted retry budget, terminate the operation per policy and update the instance state accurately.
 
 ```mermaid
 flowchart TD
-    A[Claim operation] --> B[Kiểm tra deadline và retry budget]
-    B --> C[Gọi provider với timeout]
-    C --> D{Kết quả?}
-    D -->|Thành công| E[Xác minh và lưu kết quả]
+    A[Claim operation] --> B[Check deadline and retry budget]
+    B --> C[Call provider with timeout]
+    C --> D{Outcome?}
+    D -->|Succeeded| E[Verify and save result]
     E --> F[SUCCEEDED]
-    D -->|Lỗi tạm thời| G{Còn retry budget?}
-    G -->|Có| H[Tính backoff + jitter / Retry-After]
-    H --> I[Lưu next_attempt_at]
+    D -->|Transient error| G{Retry budget left?}
+    G -->|Yes| H[Compute backoff + jitter / Retry-After]
+    H --> I[Save next_attempt_at]
     I --> J[RETRY_WAIT]
     J --> A
-    G -->|Không| K[FAILED hoặc cần can thiệp]
-    D -->|Timeout không rõ| L[RECONCILING]
-    L --> M[Tra cứu provider]
-    M -->|Đã hoàn tất| E
-    M -->|Chưa thực hiện, có thể retry| G
-    M -->|Không thể xác định| N[Cảnh báo và giữ trạng thái cần đối soát]
+    G -->|No| K[FAILED or intervention needed]
+    D -->|Unknown timeout| L[RECONCILING]
+    L --> M[Look up provider]
+    M -->|Already completed| E
+    M -->|Not executed, retryable| G
+    M -->|Cannot determine| N[Alert and keep reconciliation-required state]
 ```
 
-Nếu platform đã nhận `202 Accepted`, broker cập nhật `last_operation` thành `in progress` trong khi worker đang retry hoặc reconcile. Khi operation đã kết thúc, broker trả `succeeded` hoặc `failed`. Không để platform polling kích hoạt lại worker.
+If the platform already received `202 Accepted`, the broker reports `in progress` in `last_operation` while the worker is retrying or reconciling. Once the operation ends, the broker returns `succeeded` or `failed`. Never let platform polling re-trigger workers.
 
-## 11. Tích hợp retry bằng Reactor trong Spring
+## 11. Integrating Retries with Reactor in Spring
 
-Reactor cung cấp `Retry` và `retryWhen` để cấu hình retry cho một publisher. Cần đặt retry quanh đúng lời gọi có thể retry, giới hạn số lần và lọc loại exception.
+Reactor provides `Retry` and `retryWhen` to configure retries on a publisher. Place retries around the exact retryable call, bound the count, and filter exception types.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import java.time.Duration;
@@ -386,13 +386,13 @@ public Mono<ProviderResult> provision(ProvisionCommand command) {
 }
 ```
 
-Ví dụ dùng tối đa ba lần retry sau lần gọi đầu, backoff từ 250 ms tới 4 giây và jitter 50%. `isRetryableProviderFailure` phải chỉ cho phép lỗi đã được phân loại an toàn; không đưa mọi exception vào retry. `Mono.defer` tạo lời gọi mới cho mỗi subscription/retry.
+The example uses at most three retries after the initial call, backing off from 250 ms to 4 seconds with 50% jitter. `isRetryableProviderFailure` must permit only safely classified failures; do not pass every exception into retries. `Mono.defer` creates a fresh invocation on every subscription/retry.
 
-Đoạn code chỉ minh họa một lời gọi provider có thể retry. Trong hệ thống thực tế, `providerClient.create(command)` phải truyền cùng idempotency key ổn định ở mọi attempt. Nếu lỗi timeout khiến kết quả không rõ, predicate không nên retry trực tiếp; hãy chuyển sang bước reconciliation. Cũng cần có deadline tổng cho operation bên ngoài timeout từng attempt.
+This snippet only illustrates a single retryable provider call. In a real system, `providerClient.create(command)` must pass the same stable idempotency key on every attempt. If a timeout makes the outcome unknown, the predicate should not retry directly; transition to reconciliation instead. A total operation deadline is also needed outside the per-attempt timeout.
 
-### 11.1. Ví dụ bộ lọc lỗi
+### 11.1. Example Error Filter
 
-Một predicate có thể kiểm tra loại exception đã được adapter chuẩn hóa:
+A predicate can inspect normalized exception types produced by the adapter:
 
 ```java
 private boolean isRetryableProviderFailure(Throwable error) {
@@ -403,131 +403,131 @@ private boolean isRetryableProviderFailure(Throwable error) {
         return true;
     }
     if (error instanceof ProviderOutcomeUnknownException) {
-        return false; // Chuyển sang reconciliation, không gửi lại mù quáng.
+        return false; // Route to reconciliation; do not blindly resend.
     }
     return false;
 }
 ```
 
-Adapter nên chuyển response HTTP và lỗi mạng thành exception có ngữ nghĩa rõ ràng. Ví dụ `ProviderRateLimitedException` có thể chứa thời điểm retry từ `Retry-After`; scheduler cần sử dụng thời điểm đó thay vì chỉ áp dụng backoff mặc định.
+Adapters should translate HTTP responses and network errors into exceptions with clear semantics. For instance, `ProviderRateLimitedException` can carry the retry timestamp from `Retry-After`; the scheduler must honor that timestamp instead of relying purely on default backoff.
 
-### 11.2. Không block trong thời gian backoff
+### 11.2. Do Not Block During Backoff
 
-Không dùng `Thread.sleep()` hoặc `block()` trong reactive request path để chờ retry. Reactor điều phối delay mà không cần giữ thread xử lý request ngủ. Với operation kéo dài qua nhiều giây/phút, cách tốt hơn là lưu `next_attempt_at` trong operation store và để worker scheduler thực hiện lần thử kế tiếp.
+Do not call `Thread.sleep()` or `block()` on reactive request paths to wait out retries. Reactor schedules delays without parking request-handling threads. For operations spanning many seconds or minutes, persisting `next_attempt_at` in the operation store and letting a worker scheduler execute the next attempt is a much better approach.
 
-### 11.3. Retry không thay thế rate limiter
+### 11.3. Retries Do Not Replace Rate Limiters
 
-`Retry.backoff` điều chỉnh thời gian thử lại của một publisher; nó không giới hạn tổng số request từ tất cả publisher hoặc tất cả replica. Cần kết hợp với rate limiter, concurrency limiter và retry budget ở cấp hệ thống.
+`Retry.backoff` governs retry timing for a single publisher; it does not bound the total request count across all publishers or all replicas. Combine it with system-wide rate limiters, concurrency limiters, and retry budgets.
 
-## 12. Phân biệt retry operation và polling OSB
+## 12. Distinguishing Operation Retries from OSB Polling
 
-OSB API hỗ trợ xử lý bất đồng bộ khi platform gửi `accepts_incomplete=true` và broker trả `202 Accepted`. Platform sử dụng endpoint `last_operation` để đọc trạng thái operation.
+The OSB API supports asynchronous processing when the platform sends `accepts_incomplete=true` and the broker returns `202 Accepted`. The platform uses the `last_operation` endpoint to read operation status.
 
-| Hoạt động | Mục đích | Có thực hiện side effect không? |
+| Activity | Purpose | Causes Side Effects? |
 |---|---|---|
-| Retry provider call | Thực hiện lại một bước gọi provider sau lỗi tạm thời | Có thể có; cần idempotency. |
-| Worker retry operation | Tiếp tục operation đang lưu | Có thể có; phải kiểm tra state và bước đã hoàn thành. |
-| Platform polling `last_operation` | Đọc trạng thái operation | Không; chỉ đọc trạng thái. |
-| Platform retry request ban đầu | Khôi phục khi mất response từ broker | Broker tra cứu `instance_id`/`binding_id` và operation hiện có trước. |
+| Retry provider call | Re-run a provider call step after a transient failure | Possibly; requires idempotency. |
+| Worker retry operation | Resume a persisted operation | Possibly; must check state and completed steps. |
+| Platform polling `last_operation` | Read operation status | No; read-only status lookup. |
+| Platform retrying initial request | Recover when broker response is lost | Broker looks up `instance_id`/`binding_id` and existing operation first. |
 
-Broker có thể trả `Retry-After` trong response polling để hướng dẫn platform chờ lâu hơn giữa các lần hỏi. Giá trị này không phải số lần worker sẽ retry provider. Hai chính sách cần được theo dõi riêng.
+The broker can return `Retry-After` in polling responses to advise the platform to wait longer between checks. This value is unrelated to how many times the worker will retry the provider. Both policies must be tracked separately.
 
-Nếu thao tác bắt buộc phải chạy bất đồng bộ nhưng platform không gửi `accepts_incomplete=true`, broker phải tuân thủ hợp đồng OSB API, thường từ chối bằng `422 Unprocessable Entity` với lỗi `AsyncRequired`. Không giữ kết nối đồng bộ mở trong thời gian dài để thử đi thử lại.
+If an operation must run asynchronously yet the platform did not send `accepts_incomplete=true`, the broker must follow the OSB API contract—typically rejecting with `422 Unprocessable Entity` and the `AsyncRequired` error. Do not hold a synchronous connection open for long periods just to retry repeatedly.
 
-## 13. Ví dụ tổng hợp: provider trả 429 khi provision
+## 13. Combined Example: Provider Returns 429 During Provision
 
-Platform yêu cầu provision một PostgreSQL instance và chấp nhận async. Broker xác thực request, kiểm tra plan/parameters, ghi instance và operation rồi trả `202 Accepted` cùng operation ID.
+The platform requests provisioning a PostgreSQL instance and accepts async execution. The broker authenticates the request, validates the plan/parameters, writes the instance and operation, and returns `202 Accepted` with an operation ID.
 
-Worker gọi provider. Provider trả `429 Too Many Requests` với `Retry-After: 8`.
+The worker calls the provider. The provider returns `429 Too Many Requests` with `Retry-After: 8`.
 
-Broker thực hiện:
+The broker executes:
 
-1. Phân loại lỗi là rate limit tạm thời.
-2. Kiểm tra operation còn deadline và retry budget.
-3. Tính thời điểm retry không sớm hơn 8 giây, có jitter nếu chính sách cho phép.
-4. Lưu attempt, `next_attempt_at` và mã lỗi; chuyển operation sang `RETRY_WAIT`.
-5. Giải phóng concurrency slot trong lúc chờ.
-6. Trả `in progress` khi platform gọi `last_operation`.
-7. Đến thời điểm retry, worker claim operation và gọi provider với cùng idempotency key.
-8. Nếu provider tạo resource thành công, broker lưu resource ID và chuyển operation sang `SUCCEEDED`.
-9. Nếu tiếp tục bị rate limit đến khi hết budget, broker dừng retry tự động, phát cảnh báo và kết thúc operation theo chính sách sau khi xác định trạng thái provider.
+1. Classifies the error as a transient rate limit.
+2. Verifies the operation still has remaining deadline and retry budget.
+3. Computes a retry time no earlier than 8 seconds later, with jitter if policy allows.
+4. Saves the attempt, `next_attempt_at`, and error code; transitions the operation to `RETRY_WAIT`.
+5. Releases the concurrency slot while waiting.
+6. Returns `in progress` when the platform calls `last_operation`.
+7. When the retry time arrives, a worker claims the operation and calls the provider with the same idempotency key.
+8. If the provider creates the resource successfully, the broker saves the resource ID and transitions the operation to `SUCCEEDED`.
+9. If rate-limited until the budget is exhausted, the broker stops automatic retries, raises an alert, and terminates the operation per policy after determining provider state.
 
-Nếu request provider đầu tiên timeout thay vì trả 429, broker phải tra cứu provider trước khi retry vì database có thể đã được tạo. Không dùng cùng một quy tắc cho mọi lỗi chỉ vì chúng đều làm lời gọi hiện tại thất bại.
+If the first provider request timed out instead of returning `429`, the broker must query the provider before retrying because the database may already have been created. Do not apply the same rule to every failure simply because they all caused the current call to fail.
 
-## 14. Quan sát và vận hành retry/rate limit
+## 14. Observability and Operations for Retries/Rate Limits
 
-Các metric cần theo dõi:
+Metrics to monitor:
 
-- Số request gốc và số retry, tách theo provider, endpoint và loại operation.
-- Tỷ lệ lỗi tạm thời, lỗi vĩnh viễn và kết quả chưa xác định.
-- Số lần retry trung bình và p95 trên mỗi operation.
-- Tổng thời gian operation và thời gian nằm trong `RETRY_WAIT`.
-- Số lần nhận `429`, `503` và thời gian `Retry-After` được áp dụng.
-- Token bucket còn lại, số request bị rate limit và mức sử dụng quota.
-- Số operation đang chạy, số worker active và độ dài queue.
-- Retry budget còn lại và số operation phải chuyển sang xử lý thủ công.
-- Số operation `RECONCILING` quá lâu.
+- Original requests vs. retry counts, broken down by provider, endpoint, and operation type.
+- Rates of transient errors, permanent errors, and unknown outcomes.
+- Mean and p95 retry counts per operation.
+- Total operation duration and time spent in `RETRY_WAIT`.
+- Counts of `429` and `503` responses and applied `Retry-After` durations.
+- Remaining token bucket capacity, rate-limited request counts, and quota utilization.
+- In-flight operations, active workers, and queue depth.
+- Remaining retry budget and operations escalated to manual handling.
+- Operations stuck in `RECONCILING` for too long.
 
-Log nên có `operation_id`, `instance_id`, provider request ID, attempt, delay, mã lỗi đã chuẩn hóa và thời điểm retry tiếp theo. Không log password, token hoặc toàn bộ parameters có chứa secret. Dùng correlation ID để nối request platform, operation worker và provider call.
+Logs should include `operation_id`, `instance_id`, provider request ID, attempt number, delay, normalized error code, and next retry timestamp. Never log passwords, tokens, or full parameters containing secrets. Use correlation IDs to link platform requests, worker operations, and provider calls.
 
-Cảnh báo nên kích hoạt khi tỷ lệ retry tăng bất thường, retry budget cạn, provider liên tục trả 429/503, queue tăng nhanh hoặc operation nằm trong `RETRY_WAIT`/`RECONCILING` quá deadline. Khi provider đang quá tải, có thể giảm concurrency, mở circuit breaker hoặc tạm dừng các loại thao tác ít ưu tiên.
+Alerts should fire when retry rates spike abnormally, retry budgets deplete, providers continuously return `429`/`503`, queues grow rapidly, or operations remain in `RETRY_WAIT`/`RECONCILING` past their deadlines. When a provider is overloaded, you can lower concurrency, trip circuit breakers, or pause lower-priority operation types.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-- **Retry vô hạn:** worker không bao giờ kết thúc và giữ tài nguyên lâu dài.
-- **Không có jitter:** nhiều worker cùng retry theo nhịp và tạo thundering herd.
-- **Retry mọi exception:** lỗi request, credential hoặc code bug bị lặp vô ích.
-- **Bỏ qua `Retry-After`:** broker tiếp tục gọi provider trước thời điểm provider yêu cầu.
-- **Mỗi attempt tạo idempotency key mới:** provider coi mỗi lần thử là một thao tác mới và có thể tạo tài nguyên trùng.
-- **Retry timeout mù quáng:** provider có thể đã hoàn tất side effect trước khi response bị mất.
-- **Chỉ rate limit trong bộ nhớ từng replica:** tổng quota tăng theo số replica và vượt giới hạn provider.
-- **Không giới hạn concurrency:** request rate có vẻ hợp lệ nhưng số operation đang chạy vẫn quá lớn.
-- **Giữ worker/thread trong lúc backoff:** giảm throughput và chiếm tài nguyên không cần thiết.
-- **Nhầm polling với retry:** mỗi lần platform hỏi `last_operation` lại kích hoạt provider call.
-- **Không tách request gốc và retry trong metric:** khó phát hiện retry storm và mức khuếch đại tải.
-- **Không có deadline hoặc retry budget:** một dependency lỗi làm queue tích tụ vô hạn.
+- **Infinite retries:** workers never terminate and hold resources indefinitely.
+- **No jitter:** many workers retry in lockstep and create a thundering herd.
+- **Retrying every exception:** request errors, bad credentials, or code bugs repeat pointlessly.
+- **Ignoring `Retry-After`:** the broker keeps calling the provider earlier than requested.
+- **Generating a new idempotency key on every attempt:** the provider treats each try as a new operation and may create duplicate resources.
+- **Blindly retrying timeouts:** the provider may have completed the side effect before the response was lost.
+- **Rate limiting only in each replica's local memory:** total quota scales with replica count and exceeds provider limits.
+- **No concurrency limits:** request rate looks compliant while simultaneous in-flight operations overwhelm capacity.
+- **Holding workers/threads during backoff:** lowers throughput and ties up resources unnecessarily.
+- **Confusing polling with retries:** every `last_operation` poll from the platform triggers another provider call.
+- **Not separating original requests from retries in metrics:** hides retry storms and load amplification.
+- **No deadline or retry budget:** a failing dependency causes unbounded queue buildup.
 
-## 16. Checklist xây dựng chính sách retry
+## 16. Retry Policy Checklist
 
-- [ ] Xác định tầng chịu trách nhiệm retry cho từng lời gọi.
-- [ ] Phân loại lỗi tạm thời, vĩnh viễn và outcome unknown.
-- [ ] Xác định rõ tổng số attempt và số retry.
-- [ ] Đặt timeout mỗi lần gọi và deadline toàn operation.
-- [ ] Dùng exponential backoff có giới hạn và jitter.
-- [ ] Tôn trọng `Retry-After` của provider.
-- [ ] Có retry budget ở cấp operation và hệ thống.
-- [ ] Dùng idempotency key ổn định xuyên suốt các attempt.
-- [ ] Reconcile provider state trước khi retry side effect có kết quả chưa rõ.
-- [ ] Áp dụng rate limit theo client/tenant/provider và loại thao tác.
-- [ ] Dùng concurrency limit, bulkhead hoặc circuit breaker khi cần.
-- [ ] Lưu `attempt`, `next_attempt_at` và operation state bền vững.
-- [ ] Không dùng `Thread.sleep()`/`block()` trong reactive request path.
-- [ ] Tách polling `last_operation` khỏi worker retry.
-- [ ] Có metric, log và cảnh báo cho retry storm, budget cạn và operation treo.
-- [ ] Kiểm thử queue redelivery, provider 429/503, timeout và request lặp.
+- [ ] Identify the layer responsible for retries on every call.
+- [ ] Classify transient, permanent, and unknown-outcome errors.
+- [ ] Explicitly define total attempts vs. retry counts.
+- [ ] Set per-call timeouts and total operation deadlines.
+- [ ] Use bounded exponential backoff with jitter.
+- [ ] Honor the provider's `Retry-After`.
+- [ ] Enforce retry budgets at both operation and system levels.
+- [ ] Use a stable idempotency key across all attempts.
+- [ ] Reconcile provider state before retrying side effects with unknown outcomes.
+- [ ] Apply rate limits by client/tenant/provider and operation type.
+- [ ] Use concurrency limits, bulkheads, or circuit breakers where needed.
+- [ ] Durably persist `attempt`, `next_attempt_at`, and operation state.
+- [ ] Never use `Thread.sleep()`/`block()` on reactive request paths.
+- [ ] Separate `last_operation` polling from worker retries.
+- [ ] Have metrics, logs, and alerts for retry storms, exhausted budgets, and stuck operations.
+- [ ] Test queue redelivery, provider `429`/`503`, timeouts, and repeated requests.
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-### Bài tập 1: Tính backoff
+### Exercise 1: Calculate Backoff
 
-Một provider adapter dùng backoff ban đầu 300 ms, hệ số nhân 2 và giới hạn 5 giây. Hãy tính khoảng chờ cơ sở cho năm lần retry đầu tiên. Sau đó mô tả jitter giúp giảm thundering herd như thế nào.
+A provider adapter uses an initial backoff of 300 ms, multiplier 2, and cap of 5 seconds. Calculate the base wait interval for the first five retries. Then describe how jitter helps reduce a thundering herd.
 
-### Bài tập 2: Phân loại timeout
+### Exercise 2: Classify Timeouts
 
-Broker gửi lệnh tạo database, provider đã nhận request nhưng response bị timeout. Hãy giải thích vì sao không nên gửi lại lệnh tạo ngay, và dữ liệu nào cần dùng để reconciliation.
+The broker sends a database creation command; the provider receives the request, but the response times out. Explain why the creation command should not be resent immediately, and which data should be used for reconciliation.
 
-### Bài tập 3: Xử lý Retry-After
+### Exercise 3: Handle `Retry-After`
 
-Provider trả `429` cùng `Retry-After: 12`, trong khi backoff nội bộ của operation đang là 2 giây. Broker nên chọn thời điểm retry như thế nào? Nếu tổng deadline chỉ còn 5 giây thì cần xử lý ra sao?
+The provider returns `429` with `Retry-After: 12`, while the operation's internal backoff is 2 seconds. How should the broker choose the retry timestamp? What should happen if only 5 seconds remain in the total deadline?
 
-### Bài tập 4: Thiết kế rate limit
+### Exercise 4: Design Rate Limits
 
-Broker có 3 tenant dùng chung một provider account. Hãy đề xuất cách phân bổ token bucket sao cho một tenant không chiếm hết quota và vẫn giữ được giới hạn tổng của provider.
+A broker has 3 tenants sharing a single provider account. Propose a token bucket allocation strategy so one tenant cannot exhaust the entire quota while still respecting the provider's overall limit.
 
-### Bài tập 5: Reactor retry
+### Exercise 5: Reactor Retry
 
-Viết một pipeline `Mono` dùng `Retry.backoff` tối đa ba lần, có jitter, timeout mỗi attempt và predicate chỉ cho phép retry lỗi rate limit hoặc provider unavailable. Giải thích cách xử lý riêng cho lỗi outcome unknown.
+Write a `Mono` pipeline using `Retry.backoff` with at most three retries, jitter, per-attempt timeout, and a predicate that only allows retrying rate-limit or provider-unavailable errors. Explain how unknown-outcome errors are handled separately.
 
-## Kết luận
+## Conclusion
 
-Retry có ích khi lỗi tạm thời và thao tác có thể lặp an toàn, nhưng phải có giới hạn số lần, timeout, tổng deadline và retry budget. Exponential backoff cùng jitter phân tán thời điểm thử lại; `Retry-After` giúp broker tôn trọng khả năng của provider; rate limiting và concurrency limit bảo vệ broker lẫn backing service. Khi kết hợp các cơ chế này với idempotency key, operation state bền vững và reconciliation, Spring Cloud Service Broker có thể phục hồi sau lỗi mà không tạo retry storm hoặc nhân đôi tài nguyên.
+Retries are helpful when failures are transient and operations can be repeated safely, provided they are bounded by attempt counts, per-call timeouts, total deadlines, and retry budgets. Exponential backoff with jitter spreads retry timing; `Retry-After` lets the broker respect provider capacity; rate limiting and concurrency limits protect both the broker and backing services. Combining these mechanisms with idempotency keys, durable operation state, and reconciliation allows Spring Cloud Service Broker to recover from failures without causing retry storms or duplicating resources.

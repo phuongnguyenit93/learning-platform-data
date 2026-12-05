@@ -1,23 +1,23 @@
-# Cấu hình client từ môi trường, file cấu hình và thông tin trong Pod
+# Configuring the Client from Environment, Config Files, and Pod Information
 
-## 1. Client cần những thông tin nào?
+## 1. What Information Does the Client Need?
 
-Một Kubernetes client không thể gọi API server chỉ bằng tên namespace. Nó cần ghép nhiều mảnh cấu hình:
+A Kubernetes client cannot call the API server using just a namespace name. It needs to assemble several pieces of configuration:
 
-- Địa chỉ API server và cổng kết nối.
-- Cơ chế xác thực, thường là token hoặc thông tin từ kubeconfig.
-- CA hoặc trust configuration để xác minh máy chủ TLS.
-- Namespace mặc định khi thư viện cần phạm vi namespaced.
-- Chính sách timeout, proxy, retry và watch.
-- Cách đọc lại token hoặc chứng thư khi chúng được thay mới.
+- API server address and connection port.
+- Authentication mechanism, typically a token or credentials from kubeconfig.
+- CA or trust configuration to verify the TLS server.
+- Default namespace when the library needs a namespaced scope.
+- Timeout, proxy, retry, and watch policies.
+- How to reload tokens or certificates when they are rotated.
 
-Trong ứng dụng Spring Cloud Kubernetes, các mảnh này thường được client Java và lớp auto-configuration thu thập từ một trong ba nguồn:
+In a Spring Cloud Kubernetes application, these pieces are typically collected by the Java client and auto-configuration layer from one of three sources:
 
-1. **Kubeconfig hoặc file cấu hình bên ngoài**, thường dùng khi chạy local hoặc ngoài cluster.
-2. **Biến môi trường và property của ứng dụng**, dùng để truyền endpoint, namespace hoặc tùy chọn client.
-3. **Thông tin được cấp trong Pod**, gồm địa chỉ API server, CA, token ServiceAccount và namespace hiện tại.
+1. **Kubeconfig or external configuration files**, usually used when running locally or outside the cluster.
+2. **Environment variables and application properties**, used to pass endpoints, namespaces, or client options.
+3. **Information provisioned inside the Pod**, including API server address, CA, ServiceAccount token, and current namespace.
 
-Luồng khái quát:
+High-level flow:
 
 ```text
 Spring Cloud Kubernetes
@@ -25,28 +25,28 @@ Spring Cloud Kubernetes
         v
 Kubernetes client configuration
         |
-        +-- property/environment
+        +-- properties/environment
         +-- kubeconfig
         '-- in-cluster service account
         |
         v
-API server qua TLS
+API server over TLS
 ```
 
-Mục tiêu không phải là ép mọi môi trường dùng cùng một file. Mục tiêu là xác định nguồn cấu hình được phép, thứ tự ưu tiên của thư viện đang dùng và cách bảo vệ dữ liệu xác thực.
+The goal is not to force every environment to use the exact same file. The goal is to define allowed configuration sources, understand the precedence order of the library in use, and protect authentication data.
 
-## 2. Chạy ngoài cluster: kubeconfig và property
+## 2. Running Outside the Cluster: Kubeconfig and Properties
 
-Khi chạy ứng dụng trên máy lập trình viên, container local hoặc một máy CI, tiến trình thường không có volume ServiceAccount của Pod. Client có thể dùng kubeconfig do người dùng chỉ định hoặc kubeconfig ở vị trí mặc định của công cụ Kubernetes.
+When running the application on a developer machine, a local container, or a CI runner, the process typically lacks a Pod ServiceAccount volume. The client can use a user-specified kubeconfig or the kubeconfig in the default location used by Kubernetes tooling.
 
-Một kubeconfig thường mô tả:
+A kubeconfig typically describes:
 
-- Một hoặc nhiều cluster với server URL và CA.
-- User hoặc credential để xác thực.
-- Context ghép cluster, user và namespace.
-- Context hiện tại.
+- One or more clusters with a server URL and CA.
+- Users or credentials for authentication.
+- Contexts binding cluster, user, and namespace.
+- The current context.
 
-Cấu trúc khái quát:
+High-level structure:
 
 ```yaml
 apiVersion: v1
@@ -69,11 +69,11 @@ users:
       token: <credential>
 ```
 
-Không commit kubeconfig chứa token hoặc certificate nhạy cảm vào repository. Không đưa kubeconfig quản trị vào image. Trong CI, dùng credential ngắn hạn và quyền tối thiểu; dọn file tạm sau job theo chính sách của hệ thống.
+Never commit a kubeconfig containing sensitive tokens or certificates to a repository. Never bake an administrative kubeconfig into a container image. In CI, use short-lived, least-privilege credentials and clean up temporary files after the job according to system policy.
 
-Các biến môi trường phổ biến trong hệ sinh thái client có thể chỉ đường dẫn kubeconfig hoặc chọn context, nhưng tên và precedence cụ thể phụ thuộc thư viện. Một số client cũng hỗ trợ property của Spring hoặc system property. Không giả định rằng mọi client đều đọc cùng một biến.
+Common environment variables in the client ecosystem can point to a kubeconfig path or select a context, though exact names and precedence depend on the library. Some clients also support Spring properties or system properties. Do not assume every client reads the same variables.
 
-Ví dụ nguyên tắc cấu hình theo profile:
+Example of profile-based configuration principles:
 
 ```yaml
 spring:
@@ -86,20 +86,20 @@ spring:
         enabled: false
 ```
 
-Ví dụ này chỉ minh họa việc tắt discovery khi local; property chính xác và tên profile phải khớp release train của dự án. Nếu local cần thử discovery, hãy dùng kubeconfig có quyền tương đương production thay vì tài khoản quản trị cá nhân.
+This example only illustrates disabling discovery locally; exact property keys and profile names must match the project's release train. If local testing requires discovery, use a kubeconfig with permissions equivalent to production rather than a personal admin account.
 
-## 3. Chạy trong cluster: in-cluster configuration
+## 3. Running Inside the Cluster: In-Cluster Configuration
 
-Khi Pod chạy trong Kubernetes, client thường có thể dùng thông tin ServiceAccount được gắn cho Pod. Nền tảng cung cấp:
+When a Pod runs in Kubernetes, the client can typically use the ServiceAccount information attached to the Pod. The platform provides:
 
-- Địa chỉ API server hoặc thông tin để client suy ra địa chỉ đó.
-- CA của cluster qua volume được mount.
-- Token của ServiceAccount.
-- Namespace hiện tại qua file namespace được mount hoặc cấu hình tương ứng.
+- The API server address or information enabling the client to derive it.
+- The cluster CA via a mounted volume.
+- The ServiceAccount token.
+- The current namespace via a mounted namespace file or corresponding configuration.
 
-Một số môi trường cũng đưa các biến như `KUBERNETES_SERVICE_HOST` và `KUBERNETES_SERVICE_PORT` vào Pod. Đây là tín hiệu môi trường thường được client Kubernetes sử dụng để nhận biết API server nội bộ, nhưng không nên viết logic ứng dụng phụ thuộc cứng vào tên biến nếu thư viện đã có cơ chế in-cluster riêng.
+Some environments also inject variables such as `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT` into the Pod. These are environment signals commonly used by Kubernetes clients to discover the internal API server, though application logic should not hardcode variable names when the library already provides an in-cluster mechanism.
 
-Cấu hình Pod khái quát:
+High-level Pod configuration:
 
 ```yaml
 apiVersion: v1
@@ -114,53 +114,53 @@ spec:
       image: example/order-service:1.0
 ```
 
-Việc có `serviceAccountName` chỉ thiết lập danh tính gắn với Pod. Nó không tự cấp quyền đọc Service, EndpointSlice, ConfigMap hoặc Secret. RBAC quyết định request nào được phép.
+Setting `serviceAccountName` only establishes the identity attached to the Pod. It does not automatically grant permission to read Services, EndpointSlices, ConfigMaps, or Secrets. RBAC determines which requests are permitted.
 
-Client cần tin cậy CA khi kết nối TLS tới API server. Không tắt xác minh TLS để vượt qua lỗi chứng thư. Nếu ứng dụng không cần Kubernetes API, cân nhắc tắt tự gắn token cho Pod sau khi kiểm tra chắc chắn rằng không có thành phần nào trong Pod cần token.
+The client must trust the CA when establishing TLS to the API server. Never disable TLS verification to bypass certificate errors. If the application does not need the Kubernetes API, consider disabling automatic token mounting on the Pod after confirming nothing in the Pod needs a token.
 
-## 4. Ba lớp: endpoint, xác thực và phạm vi
+## 4. Three Layers: Endpoint, Authentication, and Scope
 
-Khi lỗi client, tách ba lớp trước khi thay đổi cấu hình:
+When a client fails, separate three layers before changing configuration:
 
-| Lớp | Câu hỏi | Dấu hiệu lỗi thường gặp |
+| Layer | Question | Common Error Symptoms |
 |---|---|---|
-| Endpoint/mạng | Có kết nối được tới API server không? | DNS, timeout, connection refused |
-| TLS/xác thực | Client có xác minh server và trình bày credential hợp lệ không? | Chứng thư, `401 Unauthorized` |
-| Phạm vi/RBAC | Danh tính có được phép thao tác không? | `403 Forbidden` |
+| Endpoint/network | Can it reach the API server? | DNS, timeout, connection refused |
+| TLS/authentication | Does the client verify the server and present valid credentials? | Certificate errors, `401 Unauthorized` |
+| Scope/RBAC | Is the identity allowed to perform the operation? | `403 Forbidden` |
 
-Ví dụ:
+Examples:
 
-- API URL sai thường không được sửa bằng cách thêm Role.
-- Token hợp lệ nhưng thiếu RoleBinding vẫn nhận `403`.
-- CA sai có thể làm TLS fail trước khi RBAC được đánh giá.
-- Kết nối thành công không chứng minh tài nguyên yêu cầu tồn tại trong namespace đúng.
+- A wrong API URL is rarely fixed by adding a Role.
+- A valid token without a RoleBinding still receives `403`.
+- A wrong CA can cause TLS to fail before RBAC is ever evaluated.
+- A successful connection does not prove the requested resource exists in the right namespace.
 
-Sơ đồ điều tra:
+Diagnostic diagram:
 
 ```text
-Không gọi được Kubernetes API
+Cannot call Kubernetes API
     |
-    +-- Không mở được kết nối? -> URL, DNS, mạng, proxy, timeout
-    +-- TLS fail?              -> server URL, CA, hostname verification
-    +-- 401?                  -> token/credential và thời hạn
-    +-- 403?                  -> ServiceAccount, Role, RoleBinding, namespace
-    '-- Gọi được nhưng dữ liệu sai? -> resource, selector, cache, filter
+    +-- Cannot open connection? -> URL, DNS, network, proxy, timeout
+    +-- TLS failure?           -> server URL, CA, hostname verification
+    +-- 401?                   -> token/credentials and expiration
+    +-- 403?                   -> ServiceAccount, Role, RoleBinding, namespace
+    '-- Call succeeds, wrong data? -> resource, selector, cache, filter
 ```
 
-Cách tách lớp này đặc biệt quan trọng khi Spring Cloud Kubernetes khởi động trong Pod. Một bean được tạo thành công chỉ chứng minh cấu hình ứng dụng đủ để tạo bean; request đầu tiên mới cho biết endpoint, TLS và quyền có hoạt động.
+Separating these layers is especially important when Spring Cloud Kubernetes boots in a Pod. Successful bean creation only proves the application configuration was sufficient to construct the bean; the first actual request reveals whether the endpoint, TLS, and permissions work.
 
-## 5. Namespace được xác định như thế nào?
+## 5. How Is the Namespace Determined?
 
-Nhiều tài nguyên Kubernetes có phạm vi namespace. Client có thể nhận namespace từ:
+Many Kubernetes resources are namespace-scoped. A client can obtain the namespace from:
 
-- Property hoặc biến môi trường của ứng dụng.
-- Context trong kubeconfig khi chạy ngoài cluster.
-- File namespace được mount vào Pod.
-- Giá trị mặc định của thư viện hoặc namespace được cấu hình trong integration.
+- Application properties or environment variables.
+- The kubeconfig context when running outside the cluster.
+- The namespace file mounted into the Pod.
+- A library default or a namespace configured in the integration.
 
-Không nên giả định namespace của process Windows/Linux hay thư mục làm việc là namespace Kubernetes. Cũng không nên dựa vào namespace mặc định nếu ứng dụng cần đọc dữ liệu ở namespace cụ thể.
+Do not assume a Windows/Linux process name or working directory is a Kubernetes namespace. Neither should you rely on a default namespace when the application needs data from a specific namespace.
 
-Một thiết kế rõ ràng khai báo namespace theo profile hoặc manifest:
+A clear design declares the namespace per profile or manifest:
 
 ```yaml
 spring:
@@ -170,24 +170,24 @@ spring:
         namespace: shop
 ```
 
-Tên property chỉ là ví dụ theo cách đặt cấu hình của từng dòng. Hãy kiểm tra property metadata và tài liệu đúng phiên bản. Nếu integration hỗ trợ nhiều namespace, cần đánh giá lại RBAC: Role trong một namespace không tự cho phép đọc namespace khác.
+Property names are illustrative of each release line's configuration style. Check property metadata and documentation for your exact version. If the integration supports multiple namespaces, re-evaluate RBAC: a Role in one namespace does not grant access to another namespace.
 
-Bảng tình huống:
+Scenario table:
 
-| Môi trường | Nguồn namespace nên kiểm tra | Rủi ro |
+| Environment | Namespace Source to Check | Risk |
 |---|---|---|
-| Local | kubeconfig context hoặc property profile | Context cá nhân có thể trỏ nhầm cluster |
-| CI | property/secret của job và kubeconfig tạm | Credential có thể quá rộng |
-| Pod trong `shop` | file namespace, manifest và property | Client đọc nhầm namespace mặc định |
-| Nhiều namespace | cấu hình integration và binding tương ứng | Vô tình cấp ClusterRoleBinding |
+| Local | kubeconfig context or profile property | Personal context may point to the wrong cluster |
+| CI | job properties/secrets and temporary kubeconfig | Credentials may be overly broad |
+| Pod in `shop` | namespace file, manifest, and properties | Client reads the wrong default namespace |
+| Multiple namespaces | integration configuration and corresponding bindings | Accidentally granting ClusterRoleBinding |
 
-Khi discovery không trả dữ liệu, namespace sai là một nguyên nhân phổ biến bên cạnh selector, endpoint và RBAC.
+When discovery returns no data, the wrong namespace is a common culprit alongside selectors, endpoints, and RBAC.
 
-## 6. Biến môi trường và property Spring
+## 6. Environment Variables and Spring Properties
 
-Biến môi trường phù hợp để truyền giá trị triển khai không nhạy cảm hoặc credential được quản lý bởi nền tảng. Spring Boot có thể ánh xạ nhiều biến sang property theo quy tắc relaxed binding, nhưng property cụ thể của Spring Cloud Kubernetes vẫn phụ thuộc phiên bản.
+Environment variables are suitable for passing non-sensitive deployment values or platform-managed credentials. Spring Boot can map many variables to properties via relaxed binding rules, though exact Spring Cloud Kubernetes property names still depend on the version.
 
-Ví dụ khái quát:
+High-level example:
 
 ```yaml
 env:
@@ -197,17 +197,17 @@ env:
     value: "shop"
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Ghi rõ biến nào là của Spring Boot, biến nào là của Kubernetes client.
-- Không giả định biến `KUBERNETES_...` và `SPRING_CLOUD_...` có cùng ý nghĩa.
-- Kiểm tra giá trị sau khi binding mà không log Secret.
-- Dùng profile cho khác biệt local/cluster, tránh sửa image.
-- Không đưa token trực tiếp vào `Deployment` dạng plaintext nếu có cơ chế Secret hoặc ServiceAccount phù hợp.
+- Document which variables belong to Spring Boot and which belong to the Kubernetes client.
+- Do not assume `KUBERNETES_...` and `SPRING_CLOUD_...` variables share the same meaning.
+- Verify bound values without logging Secrets.
+- Use profiles for local/cluster differences instead of modifying container images.
+- Never place tokens directly in a `Deployment` as plaintext when Secrets or ServiceAccounts are available.
 
-Property có thể override file cấu hình, environment hoặc command-line tùy thứ tự PropertySource của Spring Boot. Với các property nhạy cảm, điều quan trọng là biết nguồn nào có precedence cao nhất trong ứng dụng cụ thể. Không đặt cùng một endpoint ở nhiều nguồn mà không ghi lại quy tắc ưu tiên.
+Properties can override config files, environment variables, or command-line arguments depending on Spring Boot's PropertySource precedence order. For sensitive or critical properties, know which source has highest precedence in your specific application. Do not define the same endpoint in multiple sources without documenting precedence rules.
 
-Ví dụ kiểm tra an toàn:
+Safe inspection example:
 
 ```text
 Log:
@@ -215,63 +215,63 @@ Log:
   kubernetes.namespace=shop
   kubernetes.token.present=true
 
-Không log:
-  token đầy đủ
+Do not log:
+  full token
   certificate key
-  nội dung Secret
-  toàn bộ Environment
+  Secret contents
+  entire Environment
 ```
 
-## 7. Token, CA và vòng đời credential trong Pod
+## 7. Tokens, CAs, and Credential Lifecycle in a Pod
 
-ServiceAccount token là credential. Client phải dùng nó theo cách không làm lộ dữ liệu và có thể thích ứng với vòng đời token.
+A ServiceAccount token is a credential. The client must handle it without leaking data and adapt to the token lifecycle.
 
-Cần quan tâm:
+Key concerns:
 
-- Token được mount ở đâu và client đọc từ đâu?
-- Token có được thay mới trong quá trình Pod chạy không?
-- Client mở file một lần hay đọc lại khi request mới?
-- CA có được thay đổi khi cluster thay chứng thư không?
-- Log exception có in header Authorization hoặc đường dẫn nhạy cảm không?
-- Khi token hết hạn, ứng dụng retry, refresh hay cần restart?
+- Where is the token mounted and where does the client read it from?
+- Is the token rotated while the Pod is running?
+- Does the client read the file once or re-read it on new requests?
+- Can the CA change when the cluster rotates certificates?
+- Do exception logs print the Authorization header or sensitive paths?
+- When a token expires, does the application retry, refresh, or require a restart?
 
-Không tự copy token từ một Pod vào image hoặc ConfigMap. Không lưu token trong repository. Không đưa token vào query string.
+Never copy a token from a Pod into an image or ConfigMap. Never store tokens in a repository. Never place tokens in query strings.
 
-Khi client hỗ trợ token rotation, giữ cấu hình mặc định phù hợp và kiểm thử việc thay token trong môi trường an toàn. Nếu thư viện cũ chỉ đọc token một lần, đây là giới hạn vận hành cần biết trước khi triển khai dài ngày. Không kết luận client có hỗ trợ rotation chỉ vì token được mount dưới dạng file.
+When the client supports token rotation, preserve appropriate defaults and test token replacement in a safe environment. If an older library reads the token only once, recognize that operational constraint before long-running deployments. Do not conclude a client supports rotation solely because the token is mounted as a file.
 
-CA và token phục vụ hai mục đích khác:
+The CA and token serve two different purposes:
 
 ```text
 CA
-  -> xác minh API server là máy chủ tin cậy
+  -> verifies the API server is a trusted server
 
 Token/credential
-  -> xác định client là ai
-  -> RBAC quyết định được làm gì
+  -> identifies who the client is
+  -> RBAC decides what it may do
 ```
 
-Có CA đúng nhưng token không hợp lệ vẫn nhận lỗi xác thực. Có token đúng nhưng CA sai vẫn không thiết lập được TLS.
+A valid CA with an invalid token still results in authentication failure. A valid token with the wrong CA fails to establish TLS.
 
-## 8. Kubeconfig không phải cấu hình in-cluster
+## 8. Kubeconfig Is Not In-Cluster Configuration
 
-Kubeconfig và in-cluster configuration phục vụ hai bối cảnh khác nhau:
+Kubeconfig and in-cluster configuration serve two different contexts:
 
-| Đặc điểm | Kubeconfig | In-cluster |
+| Characteristic | Kubeconfig | In-Cluster |
 |---|---|---|
-| Môi trường chính | Local, CI, ngoài cluster | Pod đang chạy trong cluster |
-| Endpoint | Trường `server` trong cluster entry | Service/API endpoint được cluster cung cấp |
-| Credential | User, exec plugin, certificate hoặc token | ServiceAccount token |
-| Namespace | Context hoặc property | File namespace/property/giá trị integration |
-| Rủi ro | Dùng nhầm context hoặc quyền quá rộng | Binding sai hoặc token bị lộ |
-| Kiểm tra | Context hiện tại và file credential | serviceAccountName, volume, RBAC |
+| Primary environment | Local, CI, outside cluster | Pod running inside cluster |
+| Endpoint | `server` field in cluster entry | Cluster-provided Service/API endpoint |
+| Credentials | User, exec plugin, certificate, or token | ServiceAccount token |
+| Namespace | Context or property | Mounted namespace file/property/integration value |
+| Risk | Using the wrong context or overly broad permissions | Misconfigured binding or leaked token |
+| Verification | Current context and credential file | serviceAccountName, volumes, RBAC |
 
-Không đưa kubeconfig local vào Pod như cách “sửa nhanh” lỗi in-cluster. Làm vậy có thể bỏ qua ServiceAccount, tạo credential quá rộng và khiến hành vi Pod khác production. Hãy sửa cơ chế in-cluster hoặc cấp property cần thiết qua secret/configuration được quản lý đúng.
+Never inject a local kubeconfig into a Pod as a "quick fix" for an in-cluster failure. Doing so can bypass the ServiceAccount, introduce overly broad credentials, and make Pod behavior diverge from production. Fix the in-cluster mechanism or supply required properties via properly managed secrets/configuration.
 
-Ngược lại, khi local dùng kubeconfig quản trị, việc discovery thành công chưa chứng minh Pod production có quyền tương ứng. Phải kiểm thử bằng ServiceAccount và Role thực tế hoặc một danh tính có phạm vi tương đương.
+Conversely, when running locally with an admin kubeconfig, successful discovery does not prove production Pods have matching permissions. Always test with the real ServiceAccount and Role or an identity with equivalent scope.
 
-## 9. Cấu hình client trong Spring Cloud Kubernetes
+## 9. Client Configuration in Spring Cloud Kubernetes
 
-Các integration Spring Cloud Kubernetes thường nhận cấu hình qua Spring Environment. Một số nhóm property có thể liên quan:
+Spring Cloud Kubernetes integrations typically receive configuration via the Spring Environment. Related property groups may look like:
 
 ```yaml
 spring:
@@ -285,64 +285,64 @@ spring:
         enabled: true
 ```
 
-Tên nhóm, property và cơ chế phát hiện in-cluster có thể thay đổi giữa các release. Hãy xem property metadata của dependency đã chọn, Condition Evaluation Report và log startup để biết property nào thực sự được bind.
+Group names, property keys, and in-cluster detection mechanisms can vary between releases. Check the selected dependency's property metadata, the Condition Evaluation Report, and startup logs to confirm which properties actually bound.
 
-Khi cấu hình discovery và config cùng lúc, đừng giả định chúng dùng đúng cùng một namespace hoặc cùng một client bean. Kiểm tra:
+When configuring discovery and config together, do not assume they share the exact same namespace or the same client bean. Verify:
 
-- Discovery đang đọc Service/EndpointSlice nào?
-- Config đang đọc ConfigMap/Secret nào?
-- Hai capability có dùng cùng ServiceAccount không?
-- Quyền cần thiết có bị gộp rộng hơn mức cần thiết không?
-- Có property nào bị profile cluster override bởi environment không?
+- Which Services/EndpointSlices is discovery reading?
+- Which ConfigMaps/Secrets is config reading?
+- Do both capabilities use the same ServiceAccount?
+- Are required permissions bundled more broadly than necessary?
+- Are any cluster-profile properties overridden by environment variables?
 
-Một ứng dụng có thể dùng DNS cho discovery nghiệp vụ nhưng vẫn dùng ConfigMap qua API. Khi đó không cần cấp quyền discovery chỉ vì đã bật config integration.
+An application might use DNS for service-to-service discovery while still reading ConfigMaps via the API. In that case, do not grant discovery permissions simply because config integration is enabled.
 
-## 10. Proxy, timeout và retry
+## 10. Proxies, Timeouts, and Retries
 
-API server có thể nằm sau proxy hoặc mạng private. Client cần cấu hình proxy, connect timeout, read timeout và backoff theo môi trường. Không dùng timeout cực dài cho request khởi động nếu điều đó làm readiness treo vô hạn.
+The API server may sit behind a proxy or private network. Clients need environment-appropriate proxy settings, connect timeouts, read timeouts, and backoff. Do not configure excessively long timeouts on startup requests if that leaves readiness hanging indefinitely.
 
-Nguyên tắc:
+Principles:
 
-- Connect timeout giới hạn thời gian mở kết nối.
-- Read timeout giới hạn thời gian chờ phản hồi.
-- Backoff giảm retry dồn dập khi API server hoặc mạng gặp sự cố.
-- Jitter giúp nhiều Pod không retry cùng một thời điểm.
-- Retry request đọc thường an toàn hơn retry thao tác ghi, nhưng vẫn cần giới hạn.
-- Watch cần cơ chế nối lại và đồng bộ lại cache khi phiên bản resource không còn phù hợp.
+- Connect timeout bounds how long connection establishment waits.
+- Read timeout bounds how long waiting for a response takes.
+- Backoff dampens retry storms when the API server or network struggles.
+- Jitter prevents all Pods from retrying at the exact same instant.
+- Retrying read requests is generally safer than retrying writes, though still needs bounds.
+- Watches need reconnect logic and cache resyncing when resource versions become invalid.
 
-Không dùng retry để che URL sai, CA sai hoặc `403`. Retry liên tục trong các lỗi cấu hình cố định chỉ làm log và tải tăng.
+Never use retries to mask a wrong URL, wrong CA, or `403`. Continuous retries on permanent configuration errors only inflate logs and load.
 
-Khi Spring Cloud Kubernetes dùng client để discovery hoặc watch, đánh giá tải tổng thể:
+When Spring Cloud Kubernetes uses a client for discovery or watches, evaluate total load:
 
 ```text
-Số Pod
-  x số watch/list
-  x tần suất reconnect
-  x retry khi lỗi
-  -> tải lên API server và mạng
+Pod count
+  x watches/lists per Pod
+  x reconnect frequency
+  x retries on error
+  -> load on API server and network
 ```
 
-Cache và watch có thể giảm polling, nhưng không xóa nhu cầu timeout, backoff và quan sát.
+Caching and watches can reduce polling, but they do not eliminate the need for timeouts, backoff, and observability.
 
-## 11. Luồng cấu hình theo môi trường
+## 11. Environment-Based Configuration Flow
 
-Một cách tổ chức rõ ràng:
+A clean organization looks like:
 
 ```text
-Profile local
-  -> kubeconfig/context được chỉ định
-  -> namespace dev
-  -> quyền giới hạn cho developer/test
+Local profile
+  -> designated kubeconfig/context
+  -> dev namespace
+  -> scoped permissions for developer/testing
 
-Profile cluster
+Cluster profile
   -> in-cluster ServiceAccount
-  -> namespace từ manifest hoặc property đã kiểm soát
-  -> Role/RoleBinding production
+  -> namespace from controlled manifest or property
+  -> production Role/RoleBinding
 ```
 
-Không nhúng credential vào image. Không dùng cùng một file cấu hình chứa token cho local, CI và production. Đặt các giá trị môi trường-specific ở lớp triển khai, Secret manager hoặc cơ chế credential phù hợp.
+Never embed credentials in images. Never reuse a single config file containing tokens across local, CI, and production. Place environment-specific values in the deployment layer, a Secret manager, or an appropriate credential provider.
 
-Ví dụ manifest truyền một property không nhạy cảm:
+Example manifest passing a non-sensitive property:
 
 ```yaml
 env:
@@ -352,71 +352,71 @@ env:
         fieldPath: metadata.namespace
 ```
 
-Cách dùng Downward API có thể giúp Pod lấy namespace của chính mình mà không cần hard-code. Tuy nhiên, property mapping phải khớp với integration đang dùng. Không suy luận rằng mọi client tự đọc biến này nếu chưa kiểm tra binding.
+Using the Downward API lets a Pod read its own namespace without hardcoding it. However, the property mapping must match the integration in use. Do not assume every client reads this variable automatically without verifying binding.
 
-## 12. Kiểm tra khi client không khởi động
+## 12. Troubleshooting When the Client Fails to Start
 
-Khi ứng dụng fail startup, thu thập theo lớp:
+When an application fails startup, gather facts layer by layer:
 
-1. Dependency và auto-configuration có đúng họ client không?
-2. Property đã bind đúng tên và profile chưa?
-3. Ứng dụng có đang nhận nhầm kubeconfig hoặc context không?
-4. Trong Pod, `serviceAccountName` là gì?
-5. API endpoint có phân giải và kết nối được không?
-6. CA có được đọc đúng và TLS hostname có khớp không?
-7. Token có hiện diện, hợp lệ và không hết hạn không?
-8. Role/RoleBinding có cho phép request đầu tiên không?
-9. Namespace và resource có đúng không?
-10. Timeout hoặc retry có làm startup kéo dài không?
+1. Do dependencies and auto-configurations match the chosen client family?
+2. Did properties bind under the right names and active profiles?
+3. Is the application picking up an unintended kubeconfig or context?
+4. Inside the Pod, what is `serviceAccountName`?
+5. Does the API endpoint resolve and accept connections?
+6. Is the CA loaded properly and does the TLS hostname match?
+7. Is the token present, valid, and unexpired?
+8. Do the Role/RoleBinding allow the initial request?
+9. Are the namespace and resource name accurate?
+10. Are timeouts or retries dragging out startup?
 
-Bảng chẩn đoán:
+Diagnostic table:
 
-| Biểu hiện | Nên kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Không tìm thấy kubeconfig khi local | Đường dẫn, context, profile và quyền đọc file |
-| Trong Pod nhưng client dùng local config | Cấu hình override, biến môi trường, classpath resource |
-| Connection refused/timeout | Endpoint, DNS, network policy, proxy, API server |
-| TLS handshake fail | CA, server URL, hostname verification |
-| `401 Unauthorized` | Token, credential source, thời hạn |
+| Kubeconfig not found locally | File path, context, active profile, and file permissions |
+| Inside Pod but client uses local config | Override config, environment variables, classpath resources |
+| Connection refused/timeout | Endpoint, DNS, network policies, proxy, API server |
+| TLS handshake failure | CA, server URL, hostname verification |
+| `401 Unauthorized` | Token, credential source, expiration |
 | `403 Forbidden` | ServiceAccount, RoleBinding, resource, verb, namespace |
-| Discovery rỗng | Service, EndpointSlice, filter, namespace, cache |
-| Config không thấy | ConfigMap/Secret name, label, namespace, RBAC |
-| Startup treo lâu | Timeout, retry, phụ thuộc từ xa trong startup |
+| Empty discovery | Service, EndpointSlice, filters, namespace, cache |
+| Config not found | ConfigMap/Secret name, labels, namespace, RBAC |
+| Startup hangs | Timeouts, retries, remote dependencies during startup |
 
-Không xóa TLS verification hoặc cấp `cluster-admin` để làm lỗi biến mất. Cần sửa đúng lớp gây lỗi và giữ nguyên ranh giới bảo mật.
+Never remove TLS verification or grant `cluster-admin` to make errors vanish. Fix the exact failing layer while keeping security boundaries intact.
 
-## 13. Cấu hình không nên bị ghi đè ngoài ý muốn
+## 13. Preventing Unintended Configuration Overrides
 
-Spring có nhiều nguồn property: file, profile, environment, command-line và nguồn động. Khi Kubernetes client không kết nối được, đôi khi nguyên nhân không phải API server mà là property bị override.
+Spring has many property sources: files, profiles, environment variables, command-line arguments, and dynamic sources. When a Kubernetes client cannot connect, the root cause is sometimes an overridden property rather than the API server.
 
-Một checklist nhỏ:
+A quick checklist:
 
-- In tên profile đang hoạt động.
-- Kiểm tra endpoint đã được chọn nhưng che credential.
-- Kiểm tra namespace sau binding.
-- Kiểm tra cờ discovery/config đã bật chưa.
-- Ghi nguồn property nếu framework hỗ trợ mà không in giá trị Secret.
-- Tránh đặt cùng property ở ConfigMap, biến môi trường và command-line nếu không có lý do.
-- Đọc Condition Evaluation Report để biết auto-configuration nhìn thấy điều gì.
+- Log the active profile names.
+- Verify the selected endpoint while masking credentials.
+- Check the resolved namespace after binding.
+- Check whether discovery/config flags are enabled.
+- Record property sources if the framework supports it without printing Secret values.
+- Avoid setting the same property in a ConfigMap, environment variable, and command-line without reason.
+- Read the Condition Evaluation Report to see what auto-configuration observed.
 
-Nếu dùng ConfigMap để cấu hình chính Kubernetes client, cần nghĩ về vòng đời: client phải kết nối để đọc ConfigMap, nhưng cấu hình kết nối ban đầu lại phụ thuộc ConfigMap. Những giá trị bootstrap như API server, CA hoặc credential không nên tạo vòng phụ thuộc mà ứng dụng không thể phá vỡ khi khởi động.
+If using a ConfigMap to configure the Kubernetes client itself, think through the lifecycle: the client must connect to read the ConfigMap, yet initial connection configuration depends on that ConfigMap. Bootstrap settings like API server address, CA, or credentials must not create a circular dependency that prevents startup.
 
-## 14. Checklist triển khai
+## 14. Deployment Checklist
 
-Trước khi đưa Spring Cloud Kubernetes lên cluster:
+Before deploying Spring Cloud Kubernetes to a cluster:
 
-- Đã xác định chạy local bằng kubeconfig hay chạy Pod bằng in-cluster config?
-- Kubeconfig local/CI có context và quyền tối thiểu không?
-- Pod có `serviceAccountName` riêng không?
-- CA và token được cấp qua cơ chế an toàn không?
-- Client có hỗ trợ cách token/CA được thay mới trong môi trường không?
-- Endpoint, namespace và property có cùng một nguồn rõ ràng không?
-- Có phân biệt `401`, `403`, TLS và timeout không?
-- Role có đúng resource/verb của discovery hoặc config integration không?
-- Secret có bị log hoặc đưa vào biến plaintext ngoài ý muốn không?
-- Timeout, backoff và watch reconnect có giới hạn không?
-- Liveness/readiness có tránh phụ thuộc quá chặt vào API server không?
-- Local test có đang dùng quyền rộng hơn production không?
-- Có log/metric đủ để biết nguồn cấu hình mà không lộ credential không?
+- Is it clear whether local runs use kubeconfig and Pods use in-cluster config?
+- Does local/CI kubeconfig use scoped context and least-privilege permissions?
+- Does the Pod have a dedicated `serviceAccountName`?
+- Are CA and tokens provided through secure mechanisms?
+- Does the client support how tokens/CAs are rotated in the environment?
+- Do endpoints, namespaces, and properties come from a single clear source?
+- Are `401`, `403`, TLS, and timeout errors clearly distinguished?
+- Does the Role match the exact resources/verbs used by discovery or config integration?
+- Are Secrets prevented from leaking into logs or accidental plaintext variables?
+- Are timeouts, backoff, and watch reconnects bounded?
+- Do liveness/readiness probes avoid overly tight coupling to the API server?
+- Do local tests avoid running with broader permissions than production?
+- Do logs and metrics reveal configuration sources without exposing credentials?
 
-Cấu hình Kubernetes client là bài toán về nguồn dữ liệu và vòng đời, không chỉ là điền một URL. Khi tách rõ kubeconfig, property, thông tin in-cluster, TLS, token và RBAC, ứng dụng Spring Cloud Kubernetes sẽ dễ khởi động đúng trong từng môi trường, dễ chẩn đoán khi lỗi và tránh mang credential hoặc quyền thừa từ local vào production.
+Configuring a Kubernetes client is a data-source and lifecycle problem, not just filling in a URL. By cleanly separating kubeconfig, properties, in-cluster metadata, TLS, tokens, and RBAC, Spring Cloud Kubernetes applications boot reliably across environments, diagnose failures quickly, and avoid carrying local credentials or excessive privileges into production.

@@ -1,168 +1,168 @@
-# Đặt timeout, giới hạn retry và ngân sách khởi động
+# Setting Timeouts, Retry Limits, and Startup Budgets
 
-Một Pod Spring có thể giữ tiến trình sống nhưng không bao giờ sẵn sàng: nó đang chờ Kubernetes API, thử đọc lại ConfigMap, đợi một connection pool hoặc làm ấm cache không có giới hạn. Ngược lại, một Pod có thể bị Kubernetes khởi động lại ngay trước khi hoàn tất công việc hợp lệ vì cửa sổ startup probe quá ngắn.
+A Spring Pod can keep its process alive yet never become ready: it sits waiting on the Kubernetes API, retrying ConfigMap reads, waiting on a connection pool, or warming caches without bounds. Conversely, a Pod can be restarted by Kubernetes right before completing legitimate work because the startup probe window is too short.
 
-Trong chương **Hiệu năng và độ bền** của module **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn thiết kế các giới hạn đó thành một chính sách có thể đo và vận hành. Phạm vi gồm nạp ConfigMap/Secret, sử dụng DiscoveryClient và Spring Cloud LoadBalancer, cập nhật cấu hình qua Configuration Watcher và theo dõi sức khỏe Pod.
+In the **Performance and Resilience** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you in designing those limits into a measurable, operable policy. Scope covers loading ConfigMaps/Secrets, using DiscoveryClient and Spring Cloud LoadBalancer, updating configuration via Configuration Watcher, and monitoring Pod health.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt timeout của một thao tác, deadline của cả chuỗi và ngân sách khởi động.
-- Tính tổng thời gian retry thay vì chỉ chọn một số lần thử.
-- Đặt chính sách nạp cấu hình bắt buộc và xử lý lỗi quyền khác lỗi tạm thời.
-- Phối hợp thời gian khởi động của ứng dụng với startup, readiness, liveness và việc theo dõi rollout.
-- Chứng minh bằng quan sát rằng ứng dụng dừng chờ, báo lỗi hoặc sẵn sàng theo đúng thiết kế.
+- Distinguish a single operation timeout, an end-to-end chain deadline, and a startup budget.
+- Calculate total retry duration instead of picking only an attempt count.
+- Set mandatory config-loading policies and handle permission errors differently from transient errors.
+- Align application startup time with startup, readiness, liveness, and rollout tracking.
+- Prove through observation that the application stops waiting, reports errors, or becomes ready as designed.
 
-Các con số trong bài là giả định thực hành, không phải giá trị tối ưu cho mọi cụm. Những phần ghi **mã giả**, **thiết kế tùy biến** hoặc **ngân sách đề xuất** cần được triển khai hoặc đo kiểm riêng; chúng không trở thành tính năng tự động khi thêm starter.
+Numbers in this lesson are lab assumptions, not optimal values for every cluster. Sections labeled **pseudocode**, **custom design**, or **proposed budget** require dedicated implementation or verification; they do not appear automatically simply by adding a starter.
 
-## 1. Ba loại giới hạn cần đặt cùng nhau
+## 1. Three Limits That Must Be Set Together
 
-### 1.1. Timeout: một lần chờ được phép kéo dài bao lâu?
+### 1.1. Timeout: How Long Can One Wait Last?
 
-Timeout giới hạn một hoạt động cụ thể: mở kết nối, lấy một kết nối từ pool, chờ dữ liệu trả về hoặc thực hiện một lần đọc nguồn cấu hình.
+A timeout bounds a specific activity: opening a connection, acquiring a connection from a pool, waiting for returned data, or performing a single read of a config source.
 
-Không nên dùng từ “timeout HTTP” mà bỏ qua phạm vi của nó:
+Do not say "HTTP timeout" without specifying its scope:
 
-| Giới hạn | Khoảng thời gian được kiểm soát | Điều có thể vẫn nằm ngoài |
+| Limit | Time span controlled | What may remain outside |
 |---|---|---|
-| Connection timeout | Thiết lập kết nối theo định nghĩa của client | Chờ pool, một số bước phân giải tên hoặc xử lý phản hồi |
-| Pool acquire timeout | Chờ lấy một kết nối rảnh | Thời gian gọi sau khi đã có kết nối |
-| Read/response timeout | Chờ đọc hoặc nhận phản hồi theo client | Có thể không bao phủ toàn bộ body hoặc mọi bước trước đó |
-| Timeout của cả attempt | Toàn bộ một lần thử ở tầng đã bọc | Các lần retry và backoff tiếp theo |
-| Deadline tổng | Cả chuỗi thao tác nằm trong phạm vi được giám sát | Công việc trước khi bắt đầu đo hoặc sau khi thoát khỏi phạm vi |
+| Connection timeout | Establishing the connection as defined by the client | Pool wait, some name-resolution steps, or response processing |
+| Pool acquire timeout | Waiting to borrow an idle connection | Call duration after acquiring the connection |
+| Read/response timeout | Waiting to read or receive response per client | May not cover full body or preceding steps |
+| Per-attempt timeout | One entire attempt at the wrapped layer | Subsequent retries and backoffs |
+| Overall deadline | Entire operation chain within the monitored scope | Work before measurement starts or after leaving scope |
 
-Semantics cụ thể phụ thuộc HTTP client. Ví dụ, “không có dữ liệu trong hai giây” khác với “toàn bộ thao tác kết thúc trong hai giây”: một máy chủ gửi từng phần nhỏ đều đặn có thể tránh idle timeout mà vẫn làm tổng thời gian kéo dài.
+Exact semantics depend on the HTTP client. For example, "no data for two seconds" differs from "entire operation finishes in two seconds": a server trickling small chunks steadily can evade idle timeouts while stretching total duration.
 
-Đối với Kubernetes client, cần xác định rõ đang dùng Fabric8 hay Kubernetes Java Client và client đó áp dụng timeout ở đâu. Không lấy property dành cho WebClient rồi giả định nó cũng kiểm soát lần nạp ConfigMap trước khi Spring context được tạo.
+For the Kubernetes client, identify explicitly whether Fabric8 or Kubernetes Java Client is used and where that client applies timeouts. Do not take a WebClient property and assume it also governs ConfigMap loading before the Spring context is created.
 
-### 1.2. Retry limit: cho phép thêm bao nhiêu lần thử?
+### 1.2. Retry Limit: How Many Extra Attempts Are Allowed?
 
-Retry cho lỗi tạm thời thêm cơ hội phục hồi. Mỗi lần thử cũng tiêu thụ thời gian và năng lực của dịch vụ đích.
+Retrying transient errors adds a chance of recovery. Each attempt also consumes time and target service capacity.
 
-Quy ước cần ghi rõ:
-
-```text
-maxAttempts = 3  → 1 lần đầu + tối đa 2 lần thử lại
-maxRetries  = 3  → thường là 1 lần đầu + tối đa 3 lần thử lại
-```
-
-Tên property và thư viện quyết định semantics thực tế. Khi ghi chính sách vận hành, nên ghi cả “tổng số lần thử” để tránh nhầm.
-
-Giới hạn số lần mà không giới hạn thời gian một attempt vẫn có thể treo rất lâu. Timeout từng attempt mà không có deadline tổng lại có thể tạo một chuỗi quá dài.
-
-### 1.3. Ngân sách khởi động: bao lâu để đạt trạng thái phục vụ hợp lệ?
-
-Ngân sách khởi động là giới hạn cho một phạm vi đã định nghĩa, chẳng hạn từ lúc tiến trình JVM bắt đầu đến lúc ứng dụng đủ điều kiện nhận yêu cầu.
-
-Cần nói rõ phạm vi đo:
+Conventions to state explicitly:
 
 ```text
-Từ tạo Pod đến container chạy:
-  scheduling + image pull + chuẩn bị volume + init containers + ...
-
-Từ container chạy đến ứng dụng sẵn sàng:
-  JVM + nạp cấu hình + tạo context + khởi tạo bắt buộc + ...
-
-Từ bắt đầu phát hành đến rollout hoàn tất:
-  các đợt tạo Pod + chờ availability + điều kiện triển khai + ...
+maxAttempts = 3  → 1 initial attempt + up to 2 retries
+maxRetries  = 3  → usually 1 initial attempt + up to 3 retries
 ```
 
-Ba khoảng này không có cùng điểm bắt đầu hoặc kết thúc. Startup probe của container ứng dụng không tính thời gian Pod còn Pending để chờ node hay chờ một init container hoàn tất.
+Property names and libraries dictate actual semantics. When documenting an operational policy, also state "total attempts" to avoid ambiguity.
 
-## 2. Lập bản đồ đường khởi động trước khi chọn con số
+Bounding attempt count without bounding per-attempt duration can still hang for a very long time. Bounding each attempt without an overall deadline can still create an overly long chain.
 
-Một ứng dụng ví dụ có đường khởi động sau:
+### 1.3. Startup Budget: How Long to Reach Valid Serving State?
+
+A startup budget is the limit for a defined scope, such as from when the JVM process starts until the application qualifies to accept requests.
+
+State the measurement scope explicitly:
+
+```text
+From Pod creation to running container:
+  scheduling + image pull + volume prep + init containers + ...
+
+From running container to ready application:
+  JVM + config loading + context creation + mandatory initialization + ...
+
+From release start to rollout completion:
+  Pod creation waves + availability wait + deployment conditions + ...
+```
+
+These three intervals do not share the same start or end points. The application container's startup probe does not count time the Pod spends Pending for a node or waiting for an init container to finish.
+
+## 2. Map the Startup Path Before Choosing Numbers
+
+An example application has the following startup path:
 
 ```mermaid
 flowchart TD
-    A[Container bắt đầu chạy] --> B[JVM và cấu hình local]
-    B --> C[Nạp ConfigMap hoặc Secret]
-    C --> D[Validate cấu hình và tạo Spring context]
-    D --> E[Khởi tạo tài nguyên bắt buộc]
-    E --> F[Hoàn thành tác vụ startup bắt buộc]
-    F --> G[Ứng dụng chấp nhận lưu lượng]
-    G --> H[Tác vụ nền và làm ấm bổ sung]
-    C --> I{Lỗi nạp nguồn}
-    I -->|Lỗi tạm thời, còn thời gian| C
-    I -->|Hết ngân sách hoặc lỗi không phục hồi| J[Kết thúc hoặc trạng thái lỗi theo chính sách]
+    A[Container starts running] --> B[JVM and local config]
+    B --> C[Load ConfigMap or Secret]
+    C --> D[Validate config and create Spring context]
+    D --> E[Initialize mandatory resources]
+    E --> F[Complete mandatory startup tasks]
+    F --> G[Application accepts traffic]
+    G --> H[Background tasks and extra warm-up]
+    C --> I{Source load error}
+    I -->|Transient error, time remains| C
+    I -->|Budget exhausted or non-recoverable error| J[Exit or error state per policy]
 ```
 
-Với mỗi bước, ghi lại bốn thông tin:
+For each step, document four facts:
 
-1. Nó có thật sự bắt buộc trước khi phục vụ không?
-2. Nó gọi mạng, chờ khóa, chờ pool hoặc chờ một vòng retry nào?
-3. Tầng nào sở hữu timeout và retry của nó?
-4. Khi hết thời gian, ứng dụng thoát hay tiếp tục ở trạng thái hạn chế nào?
+1. Is it genuinely mandatory before serving traffic?
+2. Does it make network calls, wait on locks, wait on pools, or enter a retry loop?
+3. Which layer owns its timeout and retries?
+4. When time runs out, does the application exit or continue in what restricted state?
 
-Ví dụ:
+Example:
 
-| Công việc | Bắt buộc trước Ready? | Hành vi khi không hoàn tất |
+| Task | Mandatory before Ready? | Behavior if incomplete |
 |---|---|---|
-| Đọc khóa cấu hình xác định tenant hoặc môi trường | Có | Dừng khởi động nếu không có giá trị hợp lệ |
-| Đọc credential bắt buộc để phục vụ chức năng chính | Có | Dừng hoặc từ chối phục vụ theo thiết kế rõ ràng |
-| Làm ấm toàn bộ cache gợi ý sản phẩm | Thường không | Chuyển nền, dùng đường truy vấn chậm có giới hạn |
-| Chờ service tùy chọn xuất hiện trong discovery | Không nhất thiết | Khởi động với tính năng đó chưa khả dụng |
-| Kiểm tra một schema tối thiểu cần dùng | Tùy ứng dụng | Chờ hữu hạn rồi báo lỗi rõ ràng |
+| Read config key identifying tenant or environment | Yes | Fail startup if no valid value exists |
+| Read mandatory credentials for core functionality | Yes | Stop or reject serving per explicit design |
+| Warm entire product recommendation cache | Usually no | Move to background, use bounded slow-query fallback |
+| Wait for optional service to appear in discovery | Not necessarily | Start with that feature unavailable |
+| Verify a minimum required schema | App-dependent | Bounded wait then clear error |
 
-Việc gỡ một tác vụ không cần thiết khỏi đường bắt buộc có thể hiệu quả hơn tăng mọi timeout. Tuy nhiên, chuyển sang chạy nền cần giới hạn concurrency và có cơ chế bảo đảm kết quả khi người dùng gọi chức năng chưa được chuẩn bị.
+Removing an unnecessary task from the critical path can be more effective than raising every timeout. However, moving work to the background requires bounding concurrency and handling user requests arriving before preparation finishes.
 
-## 3. Tính ngân sách retry bằng thời gian thực sự tiêu thụ
+## 3. Compute Retry Budgets from Actual Time Consumed
 
-### 3.1. Công thức cho một chuỗi tuần tự
+### 3.1. Formula for a Sequential Chain
 
-Với tổng cộng `N` lần thử:
+For `N` total attempts:
 
 ```text
-T_retry ≤ tổng thời gian tối đa của N attempt
-          + tổng thời gian chờ giữa N attempt
-          + phần chi phí điều phối
+T_retry ≤ sum of max durations of N attempts
+          + sum of waits between N attempts
+          + coordination overhead
 
-Nếu mọi attempt bị chặn ở cùng mức a:
+If every attempt is capped at the same value a:
 T_retry ≤ N × a + d1 + d2 + ... + d(N-1) + overhead
 ```
 
-Nếu dùng exponential backoff không có jitter:
+If using exponential backoff without jitter:
 
 ```text
 dk = min(maxInterval, initialInterval × multiplier^(k - 1))
 k  = 1, 2, ..., N - 1
 ```
 
-Chỉ được xem đây là một giới hạn đáng tin khi `a` thật sự bao phủ toàn bộ attempt. Nếu attempt còn chứa nhiều lần gọi API, retry nội bộ hoặc một bước chờ không có timeout, phép tính chưa đủ.
+Treat this as a reliable bound only when `a` truly covers the entire attempt. If an attempt internally performs multiple API calls, hidden retries, or an untimed wait, this calculation is insufficient.
 
-### 3.2. Ví dụ nạp một nguồn cấu hình
+### 3.2. Example Loading One Config Source
 
-Giả sử đã kiểm soát được một attempt nạp nguồn trong tối đa 1.500 ms, không có retry ẩn bên trong, và chính sách có:
+Suppose a single source-load attempt is bounded to at most 1,500 ms with no hidden internal retries, and the policy specifies:
 
 ```text
-Tổng số lần thử:       3
+Total attempts:       3
 Initial interval:     400 ms
 Multiplier:           2
-Max interval:         1.000 ms
+Max interval:         1,000 ms
 
-Các khoảng chờ:       400 ms, 800 ms
-Thời gian các attempt: 3 × 1.500 = 4.500 ms
-Tổng danh định tối đa: 4.500 + 400 + 800 = 5.700 ms
+Wait intervals:       400 ms, 800 ms
+Attempt durations:    3 × 1,500 = 4,500 ms
+Nominal max total:    4,500 + 400 + 800 = 5,700 ms
 ```
 
-Nếu dành 7 giây cho giai đoạn này, còn 1,3 giây cho chi phí điều phối và sai số. Con số đó chỉ có ý nghĩa sau khi xác nhận tầng client thực sự kết thúc một attempt đúng giới hạn.
+Allocating 7 seconds for this phase leaves 1.3 seconds for coordination overhead and variance. That figure is meaningful only once you confirm the client layer truly terminates an attempt within the bound.
 
-Chỉ đặt connection timeout bằng 1.500 ms không chứng minh cả attempt kết thúc trong 1.500 ms. Việc đọc nhiều ConfigMap/Secret tuần tự cũng có thể làm một attempt dài hơn một lần gọi mạng.
+Setting only connection timeout to 1,500 ms does not prove the entire attempt finishes in 1,500 ms. Reading multiple ConfigMaps/Secrets sequentially can also make an attempt last longer than one network call.
 
-### 3.3. Tác vụ song song và retry lồng nhau
+### 3.3. Parallel Tasks and Nested Retries
 
-Nếu hai tác vụ độc lập chạy song song, đường tới hạn gần với thời gian tác vụ chậm hơn, nhưng còn phụ thuộc CPU, pool kết nối và hàng đợi. Không cộng chúng như tuần tự, cũng không mặc định chúng hoàn toàn không tranh chấp tài nguyên.
+If two independent tasks run in parallel, the critical path tracks the slower task, yet still depends on CPU, connection pools, and queues. Neither add them sequentially nor assume zero resource contention.
 
-Nếu tầng ngoài thử ba lần và mỗi lần HTTP client bên trong thử ba lần, một thao tác có thể gửi tới chín lần gọi mạng. Thời gian của attempt tầng ngoài phải bao gồm toàn bộ vòng thử của tầng trong.
+If an outer layer tries three times and an inner HTTP client tries three times per outer attempt, one operation can send up to nine network calls. The outer attempt duration must encompass the entire inner retry loop.
 
-Chọn một tầng sở hữu retry cho mỗi chặng. Ghi rõ retry nào còn tồn tại trong Kubernetes client, HTTP client, LoadBalancer, gateway hoặc SDK. Không chỉ nhìn annotation hoặc operator mà ứng dụng tự thêm.
+Pick one layer to own retries per hop. Document any retries remaining inside the Kubernetes client, HTTP client, LoadBalancer, gateway, or SDK. Do not look only at annotations or operators added by application code.
 
-## 4. Thiết lập nạp ConfigMap/Secret có giới hạn
+## 4. Configuring Bounded ConfigMap/Secret Loading
 
-### 4.1. Cấu hình retry phải có sẵn trước lần đọc từ xa
+### 4.1. Retry Config Must Be Available Before Remote Reads
 
-Chính sách dùng để kết nối và đọc một ConfigMap không nên chỉ nằm trong chính ConfigMap mà nó cần đọc thành công. Đặt các tham số thiết yếu ở cấu hình local, biến môi trường hoặc nguồn được xử lý trước giai đoạn đó.
+The policy used to connect to and read a ConfigMap should not live exclusively inside that same ConfigMap. Place essential parameters in local configuration, environment variables, or a source processed prior to that phase.
 
-Đoạn sau là **phần cấu hình local minh họa** cho ConfigMap PropertySource; không phải một cấu hình bootstrap hoàn chỉnh:
+The snippet below is an **illustrative local config excerpt** for ConfigMap PropertySource, not a complete bootstrap configuration:
 
 ```yaml
 spring:
@@ -178,134 +178,134 @@ spring:
           max-interval: 1000
 ```
 
-Nhóm `spring.cloud.kubernetes.config.retry.*` cung cấp các giới hạn thử và backoff; các interval ở ví dụ có đơn vị mili giây. Để dùng cơ chế này cần `fail-fast` và dependency retry phù hợp phiên bản. Xem [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+The `spring.cloud.kubernetes.config.retry.*` group provides attempt and backoff bounds; intervals in the example are in milliseconds. Using this mechanism requires `fail-fast` and the retry dependency matching your version. See [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Ví dụ, [tài liệu nhánh 3.1](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html) yêu cầu `spring-retry` và `spring-boot-starter-aop`; tài liệu các nhánh mới có thể nêu starter khác. Chọn dependency theo Spring Boot, Spring Cloud release train và Spring Cloud Kubernetes đang dùng, không trộn ví dụ giữa các nhánh.
+For instance, [3.1 branch docs](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html) require `spring-retry` and `spring-boot-starter-aop`; newer branches may specify different starters. Pick dependencies according to your Spring Boot, Spring Cloud release train, and Spring Cloud Kubernetes versions—do not mix examples across branches.
 
-Import Config Data hoặc bootstrap cũng phải được cấu hình đúng với phiên bản đã chọn. Thêm các property trên không tự tạo một Kubernetes client hợp lệ, không cấp RBAC và không giới hạn mọi lời gọi HTTP trong ứng dụng.
+Config Data import or bootstrap must also be configured properly for the chosen version. Adding the properties above does not by itself create a valid Kubernetes client, grant RBAC, or bound every HTTP call in the application.
 
-Đoạn này giới hạn retry nạp nguồn; nó chưa đặt deadline tổng 7 giây cho giai đoạn và chưa đặt timeout toàn attempt 1.500 ms. Hai giới hạn đó cần được thực thi ở tầng tương ứng, theo khả năng của loader/client hoặc tích hợp tùy biến đã chọn.
+This snippet bounds source-loading retries; it does not enforce a 7-second phase deadline or a 1,500 ms per-attempt timeout. Those two bounds must be enforced at the corresponding layer based on the chosen loader/client or custom integration.
 
-### 4.2. Fail-fast và validation giải quyết hai vấn đề khác nhau
+### 4.2. Fail-Fast and Validation Solve Different Problems
 
-`fail-fast` quyết định cách phản ứng với lỗi nạp nguồn. Validation quyết định cấu hình cuối cùng có đủ và hợp lệ để phục vụ hay không.
+`fail-fast` governs how to react to source loading failures. Validation determines whether the final configuration is complete and valid for serving.
 
-Một hệ thống vẫn có thể nhận nguồn rỗng, chọn sai profile hoặc thiếu một khóa mà không biểu hiện đúng như lỗi kết nối. Vì vậy, validate các thuộc tính bắt buộc sau khi hợp nhất cấu hình; không mặc định bật fail-fast sẽ kiểm tra toàn bộ yêu cầu nghiệp vụ.
+A system can still receive an empty source, pick the wrong profile, or miss a key without manifesting as a connection error. Therefore, validate mandatory properties after merging configuration; do not assume enabling fail-fast checks all business requirements.
 
-Ví dụ, ứng dụng xử lý nhiều tenant cần từ chối khởi động nếu không xác định được tenant mục tiêu. Không dùng giá trị mặc định tiện lợi nhưng có thể dẫn đến ghi vào sai môi trường.
+For example, a multi-tenant application must refuse to start if the target tenant cannot be determined. Never supply a convenient default that could write into the wrong environment.
 
-Với Secret PropertySource, có nhóm `spring.cloud.kubernetes.secrets.retry.*` và `spring.cloud.kubernetes.secrets.fail-fast` riêng. Chỉ bật đường API khi cần và cấp quyền phù hợp. Xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html). Không suy rằng cấu hình retry của ConfigMap tự bao phủ việc nạp Secret.
+For Secret PropertySource, there are separate `spring.cloud.kubernetes.secrets.retry.*` and `spring.cloud.kubernetes.secrets.fail-fast` properties. Enable the API path only when needed and grant appropriate permissions. See [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html). Do not assume ConfigMap retry settings automatically cover Secret loading.
 
-Nếu chọn mount Secret thành tệp, xác định cách ứng dụng đọc và validate tệp đó. Không thêm retry gọi Kubernetes API vào Pod chỉ để giải quyết một đường cấu hình vốn không cần API.
+If choosing to mount Secrets as files, define how the application reads and validates those files. Do not add Kubernetes API retries to a Pod just to handle a config path that never needed the API.
 
-### 4.3. Phân loại nguyên nhân trước khi tăng số lần thử
+### 4.3. Classify Root Causes Before Increasing Attempt Counts
 
-| Dấu hiệu | Hướng đánh giá | Chính sách cần cân nhắc |
+| Symptom | Assessment direction | Policy to consider |
 |---|---|---|
-| Kubernetes API timeout hoặc lỗi máy chủ tạm thời | Có thể là lỗi chuyển tiếp | Retry ít lần, có backoff, còn deadline |
-| HTTP 403 | ServiceAccount/RBAC hoặc namespace không đúng | Sửa quyền/phạm vi; chờ lâu hơn thường không giúp |
-| HTTP 401 hoặc lỗi TLS cố định | Credential, trust hoặc danh tính không hợp lệ | Kiểm tra cấu hình, không che lỗi bằng vòng thử dài |
-| Nguồn không tồn tại | Sai tên hoặc thứ tự triển khai | Chỉ chờ ngắn nếu thứ tự tạo nguồn đã được chủ ý thiết kế |
-| Payload sai kiểu hoặc thiếu khóa bắt buộc | Lỗi nội dung cấu hình | Báo lỗi validation; thử lại cùng payload không sửa được nó |
+| Kubernetes API timeout or transient server error | Likely transient failure | Few retries with backoff while deadline remains |
+| HTTP 403 | Wrong ServiceAccount/RBAC or namespace | Fix permissions/scope; waiting longer usually will not help |
+| HTTP 401 or persistent TLS error | Invalid credentials, trust store, or identity | Fix config; do not mask errors with long retry loops |
+| Source does not exist | Wrong name or deployment ordering | Wait briefly only if source creation order is intentionally staggered |
+| Wrong payload type or missing required key | Config content error | Report validation failure; retrying identical payload fixes nothing |
 
-Đây là chính sách phân loại nên thiết kế, không phải cam kết rằng bộ retry mặc định của mọi phiên bản đã phân loại lỗi theo bảng. Nếu cần dừng ngay với một nhóm lỗi, phải kiểm tra khả năng tùy biến và hành vi của loader thực tế.
+This is a classification policy to design, not a promise that every version's default retryer categorizes errors per this table. If you need immediate failure on a class of errors, verify customization hooks and actual loader behavior.
 
-Không cấp quyền rộng hơn chỉ để một startup “hết lỗi”. Xác minh đúng ServiceAccount, namespace và loại tài nguyên trước. Lỗi phải được ghi bằng loại, nguồn và giai đoạn, không bằng nội dung Secret.
+Do not grant broader permissions just to make startup "stop failing." Verify exact ServiceAccount, namespace, and resource types first. Log failures by error kind, source, and phase—never Secret contents.
 
-## 5. Chia ngân sách khởi động thành các giai đoạn
+## 5. Split the Startup Budget into Phases
 
-Giả sử chọn mục tiêu thực hành: ứng dụng đạt trạng thái phục vụ trong **45 giây kể từ lúc container ứng dụng bắt đầu chạy**, dưới điều kiện tài nguyên đã định.
+Suppose we choose a lab target: the application reaches serving state within **45 seconds from when the application container begins running**, under defined resource allocations.
 
-Một bảng phân bổ minh họa:
+An illustrative allocation table:
 
-| Giai đoạn | Phân bổ tối đa |
-|---|---:|
-| JVM và chuẩn bị cấu hình local | 4 giây |
-| Nạp các nguồn cấu hình bắt buộc | 7 giây |
-| Validate và tạo Spring context | 10 giây |
-| Khởi tạo kết nối/tài nguyên bắt buộc | 8 giây |
-| Làm ấm tối thiểu bắt buộc | 6 giây |
-| Dự phòng cho điều phối và hoàn tất trạng thái | 5 giây |
-| **Tổng phân bổ** | **40 giây** |
+| Phase | Max allocation |
+|---|---|
+| JVM and local config preparation | 4 seconds |
+| Load mandatory configuration sources | 7 seconds |
+| Validate and create Spring context | 10 seconds |
+| Initialize mandatory connections/resources | 8 seconds |
+| Mandatory minimum warm-up | 6 seconds |
+| Headroom for coordination and state finalization | 5 seconds |
+| **Total allocation** | **40 seconds** |
 
-Còn 5 giây đệm so với mục tiêu 45 giây. Đây là bảng thiết kế; để biến nó thành giới hạn cứng phải có cơ chế thực thi và hủy tác vụ phù hợp.
+This leaves 5 seconds of buffer against the 45-second target. This is a design table; turning it into hard caps requires proper enforcement and task cancellation mechanisms.
 
-Những giai đoạn như class loading hoặc tạo bean đồng bộ không phải lúc nào cũng có một API an toàn để ngắt đúng thời điểm. Có thể cần tối ưu đường khởi động, giảm công việc bắt buộc, giám sát tiến trình hoặc dùng cơ chế kết thúc phù hợp. Không gắn nhãn “deadline cứng” cho một tác vụ chỉ ghi cảnh báo sau khi đã chạy quá lâu.
+Phases such as class loading or synchronous bean creation do not always have a safe API to interrupt at an exact instant. You may need to optimize the startup path, trim mandatory work, monitor progress, or use an appropriate termination mechanism. Do not label something a "hard deadline" if it only logs a warning after running too long.
 
-Nếu có nhiều nguồn cấu hình bắt buộc, 7 giây là tổng cho cả giai đoạn. Không cấp lại 7 giây riêng cho từng nguồn rồi vẫn tuyên bố tổng khởi động nằm trong 45 giây.
+If multiple mandatory config sources exist, 7 seconds is the total for the entire phase. Do not re-grant 7 seconds separately to each source and still claim total startup stays within 45 seconds.
 
-### 5.1. Ngân sách còn lại phải được truyền xuống
+### 5.1. Remaining Budget Must Be Passed Down
 
-Khi một bước chuẩn bị gọi tiếp dịch vụ khác, tính:
+When a step prepares to call another service, compute:
 
 ```text
 remaining = budget - elapsed
-attemptTimeout = min(timeoutCấuHình, remaining - reserve)
+attemptTimeout = min(configuredTimeout, remaining - reserve)
 ```
 
-Nếu phần thời gian còn lại không đủ cho một attempt có ích và phần dự phòng, dừng tại đó. Không bắt đầu retry chỉ vì bộ đếm vẫn còn một lần.
+If remaining time is insufficient for a useful attempt plus reserve, stop there. Do not start a retry simply because the attempt counter has one left.
 
-**Mã giả cho một giai đoạn có retry tùy biến:**
+**Pseudocode for a phase with custom retries:**
 
 ```text
-bắt đầu đồng hồ đơn điệu cho phạm vi ngân sách
+start monotonic clock for budget scope
 
-cho từng attempt, tối đa N lần:
-    tính thời gian còn lại của giai đoạn và của startup
-    nếu không đủ cho công việc tối thiểu và phần dự phòng:
-        báo hết ngân sách
+for each attempt, up to N times:
+    compute remaining time for phase and startup
+    if insufficient for minimum work and reserve:
+        report budget exhausted
 
-    gọi thao tác với timeout hữu hạn nằm trong thời gian còn lại
-    nếu thành công:
-        kết thúc giai đoạn
+    invoke operation with finite timeout within remaining time
+    if succeeded:
+        finish phase
 
-    nếu lỗi không phù hợp retry hoặc đây là attempt cuối:
-        báo lỗi với nguyên nhân
+    if error is non-retryable or this is the final attempt:
+        fail with root cause
 
-    tính backoff có giới hạn, thêm jitter theo chính sách
-    nếu có Retry-After:
-        không lên lịch sớm hơn thời điểm được yêu cầu
-    nếu thời gian chờ và công việc tối thiểu vượt phần còn lại:
-        dừng, không retry
+    compute bounded backoff, add jitter per policy
+    if Retry-After present:
+        do not schedule earlier than requested time
+    if wait time plus minimum work exceeds remaining time:
+        stop, do not retry
 
-    chờ theo lịch có thể bị hủy
+    perform cancelable scheduled wait
 
-sau mỗi giai đoạn:
-    chuyển phần ngân sách còn lại cho giai đoạn kế tiếp
+after each phase:
+    pass remaining budget to next phase
 ```
 
-Nếu dùng property retry của loader có sẵn, mã giả này không tự bọc được toàn bộ quá trình chỉ nhờ thêm một bean. Nạp cấu hình có thể xảy ra trước khi bean điều phối được tạo.
+When using built-in loader retry properties, this pseudocode cannot wrap the whole process merely by adding a bean. Config loading may occur before coordinator beans are constructed.
 
-### 5.2. Đồng hồ đo thời gian và vị trí bắt đầu đo
+### 5.2. Clocks and Where Measurement Starts
 
-Dùng đồng hồ đơn điệu để đo khoảng thời gian trong cùng tiến trình; ví dụ `System.nanoTime()` trong Java. Đồng hồ lịch phục vụ dấu thời gian log, có thể bị điều chỉnh và không phù hợp làm phép trừ ngân sách nội bộ.
+Use a monotonic clock to measure intervals within the same process, such as `System.nanoTime()` in Java. Wall-clock time serves log timestamps, can jump on adjustments, and is unsuitable for internal budget subtraction.
 
-Nếu chỉ bắt đầu đếm trong `ApplicationRunner`, phần JVM, nạp cấu hình và tạo context trước đó đã nằm ngoài ngân sách của runner. Có thể dùng runner để chặn thời gian tác vụ startup của nó, nhưng không gọi đó là giới hạn từ lúc container bắt đầu chạy.
+If you start counting only inside `ApplicationRunner`, JVM startup, config loading, and context creation already happened outside the runner's budget. You can use a runner to bound its own startup tasks, but do not call that a bound from container start.
 
-Nếu bắt đầu đếm ngay đầu `main`, bạn cũng chưa tính phần khởi tạo JVM trước khi vào `main`. Khi mục tiêu bao phủ container, cần đối chiếu với mốc quan sát ở runtime/container và dành dự phòng tương ứng.
+Even starting at the top of `main` omits JVM initialization prior to `main`. When the goal covers the container, correlate against runtime/container timestamps and reserve headroom accordingly.
 
-Không truyền giá trị thô của `System.nanoTime()` sang Pod khác. Các tiến trình không chia sẻ cùng một gốc đồng hồ đơn điệu. Với deadline xuyên dịch vụ, thiết kế giao thức truyền thời gian còn lại hoặc thời hạn có kiểm soát, tính đến độ trễ và độ lệch đồng hồ.
+Never pass raw `System.nanoTime()` values to another Pod. Separate processes do not share the same monotonic clock origin. For cross-service deadlines, design a protocol passing remaining time or controlled deadlines, accounting for network latency and clock skew.
 
-## 6. Retry lúc phục vụ cần ngân sách riêng
+## 6. Serving-Time Retries Need a Separate Budget
 
-Ngân sách startup 45 giây không phải quyền giữ một yêu cầu người dùng trong 45 giây. Sau Ready, mỗi chặng gọi cần thời gian và chính sách phù hợp với SLO của yêu cầu đó.
+A 45-second startup budget is not permission to hold a user request for 45 seconds. Once Ready, each call hop needs timings and policies matching that request's SLO.
 
-Giả sử một chặng GET chỉ đọc có ngân sách **1.200 ms**. Dành 150 ms cho hàng đợi, chọn đích và xử lý kết quả, còn 1.050 ms cho các attempt và backoff.
+Suppose a read-only GET hop has a **1,200 ms** budget. Reserve 150 ms for queuing, target selection, and result handling, leaving 1,050 ms for attempts and backoff.
 
-Một phương án minh họa:
+An illustrative plan:
 
 ```text
-Tối đa 2 attempt, mỗi attempt không quá 400 ms
-Backoff có jitter nhưng bị chặn tối đa 150 ms
-Chi phí dự phòng 150 ms
+At most 2 attempts, each at most 400 ms
+Jittered backoff capped at max 150 ms
+Overhead reserve 150 ms
 
-Tổng tính toán: 2 × 400 + 150 + 150 = 1.100 ms
-Khoảng đệm còn lại so với 1.200 ms: 100 ms
+Calculated total: 2 × 400 + 150 + 150 = 1,100 ms
+Remaining buffer against 1,200 ms: 100 ms
 ```
 
-Giới hạn này chỉ đúng nếu các bước thực tế được bao phủ như đã tính. Nếu còn thời gian chờ pool, DNS hoặc retry tầng dưới nằm ngoài, phải đưa chúng vào ngân sách.
+This bound holds only if actual steps are covered as calculated. If pool waits, DNS, or lower-layer retries sit outside, include them in the budget.
 
-Spring Cloud LoadBalancer có thể là một lớp retry trong đường gọi. Nếu tầng ứng dụng đã sở hữu retry, có thể tắt retry của LoadBalancer:
+Spring Cloud LoadBalancer can act as a retry layer in the call path. If the application layer already owns retries, you can disable LoadBalancer retries:
 
 ```yaml
 spring:
@@ -315,29 +315,29 @@ spring:
         enabled: false
 ```
 
-Property trên không tắt retry của gateway, proxy hay SDK. Xem [tài liệu Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+This property does not disable retries in gateways, proxies, or SDKs. See [Spring Cloud LoadBalancer documentation](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Một lần thử mới nên chọn đích qua đường discovery/load balancing đã thiết kế. Việc thấy một instance trong DiscoveryClient không bảo đảm nó sẵn sàng hoặc đủ năng lực tại thời điểm gọi; vẫn cần timeout, chính sách readiness/cache phù hợp và xử lý lỗi.
+A new attempt should choose a target via the designed discovery/load-balancing path. Seeing an instance in DiscoveryClient does not guarantee it is ready or has capacity at call time; timeouts, appropriate readiness/cache policies, and error handling are still required.
 
-Với thao tác tạo đơn hoặc thanh toán, timeout không chứng minh máy chủ chưa thực hiện tác dụng phụ. Chỉ retry khi hợp đồng idempotency và cơ chế chống thực hiện trùng phía máy chủ đủ chặt; giữ cùng idempotency key qua mọi attempt của cùng thao tác.
+For order creation or payments, a timeout does not prove the server executed no side effects. Retry only when idempotency contracts and server-side deduplication are sufficiently strict; keep the same idempotency key across all attempts of the same operation.
 
-Ngoài trần trên mỗi yêu cầu, cần tính tải toàn dịch vụ. Hai retry mỗi yêu cầu vẫn có thể tạo đợt tải lớn khi hàng trăm Pod cùng gặp lỗi. Retry budget theo cửa sổ, giới hạn concurrency và backoff có jitter giải quyết các mặt khác nhau của vấn đề.
+Beyond per-request caps, account for service-wide load. Even two retries per request can cause a large surge when hundreds of Pods hit errors simultaneously. Windowed retry budgets, concurrency caps, and jittered backoff address different dimensions of the problem.
 
-## 7. Phối hợp startup, readiness và liveness
+## 7. Coordinating Startup, Readiness, and Liveness
 
-### 7.1. Mỗi probe có một câu hỏi khác nhau
+### 7.1. Each Probe Asks a Different Question
 
-| Probe | Câu hỏi vận hành | Khi thất bại đến ngưỡng |
+| Probe | Operational question | When failure reaches threshold |
 |---|---|---|
-| Startup | Container đã vượt giai đoạn khởi động được chọn chưa? | Container bị xử lý để restart theo chính sách |
-| Readiness | Instance có đủ điều kiện nhận lưu lượng lúc này không? | Pod bị đánh dấu không sẵn sàng |
-| Liveness | Tiến trình có đang ở trạng thái cần restart để phục hồi không? | Container bị xử lý để restart theo chính sách |
+| Startup | Has the container cleared its designated startup phase? | Container is scheduled for restart per policy |
+| Readiness | Is the instance eligible to receive traffic right now? | Pod is marked unready |
+| Liveness | Is the process in a state requiring a restart to recover? | Container is scheduled for restart per policy |
 
-Khi có startup probe, Kubernetes chưa thực hiện liveness/readiness probe cho container cho đến khi startup probe thành công. Xem [khái niệm probes của Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+When a startup probe is configured, Kubernetes delays running liveness/readiness probes for that container until the startup probe succeeds. See [Kubernetes probe concepts](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Không dùng một endpoint “mọi thứ đều tốt” cho cả ba mà không xem thành phần nào trong đó gọi mạng. Nếu probe phải gọi dịch vụ ngoài, probe cũng có timeout riêng và có thể làm tăng tải trong lúc sự cố.
+Do not point all three at an "everything is fine" endpoint without checking which components inside it make network calls. If a probe calls external services, the probe also has its own timeouts and can add load during outages.
 
-Spring Boot Actuator cung cấp các nhóm liveness/readiness. Có thể bật các đường bổ sung trên cổng chính:
+Spring Boot Actuator provides liveness/readiness groups. You can expose additional paths on the main port:
 
 ```yaml
 management:
@@ -348,17 +348,17 @@ management:
         add-additional-paths: true
 ```
 
-Các đường tương ứng là `/livez` và `/readyz`. Cần có Actuator, cấu hình health thích hợp và cho kubelet truy cập endpoint. Xem [Kubernetes Probes trong Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+The corresponding paths are `/livez` and `/readyz`. This requires Actuator, proper health configuration, and kubelet access to the endpoints. See [Kubernetes Probes in Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Giữ liveness tập trung vào khả năng sống của tiến trình. Đưa một dependency dùng chung vào liveness có thể khiến nhiều Pod cùng restart khi dependency đó hỏng. Readiness cần phản ánh khả năng phục vụ thực tế và phương án giảm chức năng đã thiết kế.
+Keep liveness focused on process vitality. Including a shared dependency in liveness can cause many Pods to restart together when that dependency fails. Readiness should reflect real serving ability and any designed graceful degradation.
 
-### 7.2. Chọn endpoint startup theo điểm kết thúc muốn bảo vệ
+### 7.2. Choose the Startup Probe Endpoint by Which End Milestone Needs Protection
 
-Dùng `/livez` cho startup có thể bảo vệ quá trình tạo context nhưng thành công trước một số tác vụ startup bắt buộc ở giai đoạn tiếp theo. Nếu cần bảo vệ đến khi các tác vụ đó hoàn tất, thiết kế một startup marker riêng hoặc dùng `/readyz` với semantics readiness đã được kiểm soát.
+Using `/livez` for startup can protect context creation yet succeed before subsequent mandatory startup tasks finish. If protection is needed until those tasks finish, build a dedicated startup marker or use `/readyz` with controlled readiness semantics.
 
-Trong ví dụ dưới đây, `/readyz` chỉ thành công sau phần startup bắt buộc; nó không bị buộc phải đợi một dependency tùy chọn phục hồi vô hạn. Trạng thái readiness của ứng dụng được cập nhật độc lập với việc kubelet đã chạy readiness probe, nên việc kiểm tra endpoint đó bằng startup probe không tự tạo vòng chờ.
+In the example below, `/readyz` succeeds only after mandatory startup completes; it is not forced to wait indefinitely for an optional dependency to recover. Application readiness state updates independently of whether kubelet has started running the readiness probe, so checking that endpoint with the startup probe does not create a circular wait.
 
-**Đoạn ghép vào container ứng dụng đã có image và cấu hình:**
+**Snippet added to an application container that already has its image and configuration:**
 
 ```yaml
 ports:
@@ -393,15 +393,15 @@ livenessProbe:
   successThreshold: 1
 ```
 
-Cửa sổ startup được ước lượng theo `18 × 5 = 90 giây`. Đây là phép tính vận hành gần đúng, không phải bộ đếm deadline tuyệt đối chính xác đến mili giây; lịch chạy probe, thời điểm kiểm tra đầu tiên và thời gian xử lý có ảnh hưởng. Cách chọn cửa sổ được minh họa trong [hướng dẫn cấu hình startup probe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+The startup window is estimated as `18 × 5 = 90 seconds`. This is an approximate operational calculation, not a millisecond-exact deadline timer; probe scheduling, initial delay, and response handling time all play a part. Choosing windows is illustrated in [startup probe configuration guide](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Ở ví dụ này, mục tiêu ứng dụng là 45 giây và probe cho cửa sổ rộng hơn để tránh giết nhầm trong dao động đã dự liệu. Nếu ứng dụng tự phát hiện hết ngân sách và thoát sớm, nó không cần chờ probe thất bại đủ 90 giây. Nếu đường startup bị kẹt mà cơ chế nội bộ không kết thúc được, probe là một lớp bảo vệ bên ngoài.
+In this example, the application target is 45 seconds and the probe allows a wider window to avoid false kills during expected variance. If the application detects budget exhaustion and exits early, it does not wait out the full 90 seconds of probe failures. If startup hangs and internal mechanisms fail to exit, the probe acts as an outer safeguard.
 
-Cửa sổ probe dài hơn không làm một vòng retry vô hạn trở nên hợp lý. Nó chỉ trì hoãn lần restart tiếp theo.
+A longer probe window does not justify an infinite retry loop. It merely delays the next restart.
 
-## 8. Ngân sách rollout và thời gian restart không phải ngân sách ứng dụng
+## 8. Rollout Budgets and Restart Durations Are Not Application Budgets
 
-**Đoạn trích ở cấp Deployment:**
+**Deployment-level excerpt:**
 
 ```yaml
 spec:
@@ -415,55 +415,55 @@ spec:
       maxSurge: 1
 ```
 
-`progressDeadlineSeconds` giúp phát hiện Deployment không tiến triển trong khoảng quy định; nó không phải deadline 300 giây từ lúc bắt đầu đến lúc toàn bộ rollout xong. Khi vượt giới hạn, Kubernetes báo điều kiện `ProgressDeadlineExceeded`; bản thân điều kiện đó không tự rollback. Xem [tài liệu Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+`progressDeadlineSeconds` detects when a Deployment stops making progress within the specified window; it is not a 300-second deadline from rollout start to full completion. When exceeded, Kubernetes reports `ProgressDeadlineExceeded`; that condition itself does not trigger automatic rollback. See [Deployment documentation](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-`minReadySeconds` là khoảng duy trì Ready để được tính available, không phải thời gian để tạo context. Rollout có thể gồm nhiều đợt Pod, chờ tài nguyên, kéo image và thời gian drain.
+`minReadySeconds` is how long a Pod stays Ready to count as available, not time to build the context. A rollout may span multiple Pod waves, resource waits, image pulls, and drain periods.
 
-Ví dụ, lệnh theo dõi:
+For example, a watch command:
 
 ```bash
 kubectl -n resilience-lab rollout status deployment/order-service --timeout=360s
 ```
 
-`--timeout=360s` giới hạn thời gian lệnh chờ. Nó không thay đổi retry trong ứng dụng và không tự hủy rollout khi lệnh ngừng chờ.
+`--timeout=360s` limits how long the CLI command waits. It does not change application retries and does not cancel the rollout when the command stops waiting.
 
-Bốn con số trong một cấu hình minh họa có thể cùng tồn tại:
+Four numbers in an illustrative configuration can coexist:
 
-| Giới hạn | Ví dụ | Phạm vi |
-|---|---:|---|
-| Mục tiêu/giới hạn nội bộ startup | 45 giây | Phạm vi ứng dụng đã định nghĩa và thực thi |
-| Cửa sổ startup probe | Khoảng 90 giây | Từ lúc container ứng dụng chạy đến probe đạt yêu cầu |
-| Deadline phát hiện không tiến triển | 300 giây | Tiến triển của Deployment |
-| Thời gian chờ công cụ theo dõi | 360 giây | Một phiên lệnh theo dõi |
+| Limit | Example | Scope |
+|---|---|---|
+| Internal startup target/cap | 45 seconds | Defined and enforced application scope |
+| Startup probe window | ~90 seconds | From application container running until probe passes |
+| No-progress detection deadline | 300 seconds | Deployment progress |
+| Monitoring command wait timeout | 360 seconds | One monitoring CLI session |
 
-Không suy ra một công thức tổng chỉ bằng cách so sánh các số này, vì phạm vi và cách cập nhật đồng hồ khác nhau.
+Do not derive a composite formula simply by comparing these numbers, since scopes and clock resets differ.
 
-Ngoài ra, một lần khởi động bị chặn ở 45 giây không có nghĩa Deployment chỉ thử trong 45 giây. Kubernetes có thể restart container nhiều lần với cơ chế backoff. Muốn có trần cho một đợt phát hành cần chính sách ở tầng điều phối phát hành và người chịu trách nhiệm xử lý khi không đạt tiến triển.
+Additionally, one startup failing at 45 seconds does not mean the Deployment tries for only 45 seconds. Kubernetes can restart the container multiple times with backoff. Bounding a release requires policy at the release orchestration layer and clear ownership when progress stalls.
 
-Init container chờ dependency cũng cần timeout và số lần thử riêng. Nếu nó chờ vô hạn, startup probe của container Spring chưa bắt đầu và không cứu được tình trạng đó.
+Init containers waiting on dependencies also need their own timeouts and attempt caps. If an init container waits forever, the Spring container's startup probe has not even started and cannot rescue that hang.
 
-## 9. Khi cập nhật cấu hình sau Ready
+## 9. When Updating Configuration After Ready
 
-Configuration Watcher tác động tới ứng dụng đang chạy, nên cần ngân sách apply/refresh riêng. Không tái sử dụng một cách máy móc ngân sách startup cho mỗi thông báo thay đổi.
+Configuration Watcher affects already-running applications, so it needs a separate apply/refresh budget. Do not mechanically reuse the startup budget for every change notification.
 
-Một thiết kế refresh có thể tách:
+A refresh design can separate:
 
-1. Đọc và validate snapshot mới trong thời gian hữu hạn.
-2. Chuẩn bị client hoặc tài nguyên thay thế với hạn mức đồng thời.
-3. Công bố cấu hình mới khi chuẩn bị thành công.
-4. Drain tài nguyên cũ theo thời gian đã định.
+1. Read and validate the new snapshot within a finite timeout.
+2. Prepare replacement clients or resources under concurrency limits.
+3. Publish the new config once preparation succeeds.
+4. Drain old resources within a defined period.
 
-Nếu bước chuẩn bị thất bại, không công bố revision mới là đã áp dụng. Giữ cấu hình tốt gần nhất khi nghiệp vụ cho phép; với thông tin xác thực đã bị thu hồi hoặc sự kiện bảo mật bắt buộc, cần hành vi từ chối phục vụ theo chính sách riêng.
+If preparation fails, do not report the new revision as applied. Keep the last known good config where business rules allow; for revoked credentials or mandatory security events, deny service per a dedicated policy.
 
-Refresh có thể xảy ra đồng thời ở nhiều Pod. Backoff có jitter, gộp sự kiện và kiểm soát tác vụ nặng giúp giảm đỉnh tải; vẫn phải có trần thời gian của từng đợt xử lý. Việc tăng khoảng chờ trước thông báo không thay thế timeout bên trong hành động refresh.
+Refreshes can happen concurrently across many Pods. Jittered backoff, event coalescing, and bounded heavy work reduce load peaks; each processing pass still needs a time cap. Increasing pre-notification wait delays does not replace timeouts inside the refresh action itself.
 
-Nếu chọn chiến lược thay Pod để áp dụng cấu hình, chi phí quay lại đường startup và rollout. Tính cả thời gian đọc cấu hình, làm ấm và tài nguyên dư trong lúc hai thế hệ Pod cùng tồn tại.
+If choosing Pod replacement to apply configuration, cost returns to the startup and rollout path. Include config read time, warm-up, and extra capacity consumed while two Pod generations coexist.
 
-Chỉ dùng Watcher, DiscoveryClient hoặc client-side load balancing khi chúng phục vụ nhu cầu cụ thể. Nếu cấu hình chỉ thay lúc phát hành và Kubernetes Service/DNS đã đủ định tuyến, một kiến trúc ít thành phần hơn có thể giảm số điểm chờ và số quyền API cần quản lý.
+Use Watcher, DiscoveryClient, or client-side load balancing only when they serve concrete needs. If config changes only on releases and Kubernetes Services/DNS cover routing, a leaner architecture cuts wait points and API permissions to manage.
 
-## 10. Đo đúng giai đoạn để điều chỉnh đúng giới hạn
+## 10. Measure the Right Phases to Tune the Right Limits
 
-Ghi dấu thời gian hoặc span cho các mốc quan trọng:
+Record timestamps or spans for key milestones:
 
 ```text
 container_started
@@ -475,9 +475,9 @@ readiness_accepting
 startup_failed
 ```
 
-Không phải mọi mốc đều có sẵn trong ứng dụng; mốc container lấy từ hạ tầng, các mốc còn lại có thể cần instrumentation. Những tên trên là đề xuất, không phải tên sự kiện mặc định của Spring Cloud Kubernetes.
+Not every milestone is built into the application; container timestamps come from infrastructure, while the rest may need instrumentation. These names are suggestions, not default Spring Cloud Kubernetes event names.
 
-Một log lỗi hữu ích có thể chứa:
+A useful error log might include:
 
 ```text
 phase=config-load
@@ -489,67 +489,67 @@ outcome=failed
 reason=api-timeout
 ```
 
-Không log giá trị Secret, access token hoặc nội dung credential. Revision cấu hình an toàn có thể giúp tương quan log, nhưng không đưa từng revision/request ID thành label metric có số giá trị không giới hạn.
+Never log Secret values, access tokens, or credential contents. Safe config revisions help correlate logs, but do not put unbounded revision/request IDs into metric labels.
 
-Các chỉ số nên quan sát:
+Metrics to observe:
 
-| Chỉ số đề xuất | Điều cần phân tích |
+| Suggested metric | What to analyze |
 |---|---|
-| Thời gian từ container chạy đến Ready | Có tính đúng cả giai đoạn trước `main` không? |
-| Thời gian nạp cấu hình và số attempt | Tầng nào đang tiêu thụ phần lớn ngân sách? |
-| Thời gian từng tác vụ startup bắt buộc | Có tác vụ không cần thiết hoặc không có timeout không? |
-| Số lần restart theo nguyên nhân | Probe quá ngắn, lỗi ứng dụng, OOM hay lỗi cấu hình? |
-| Số lần gọi ban đầu và retry | Có retry lồng hoặc khuếch đại tải không? |
-| Thời gian chờ pool và mức CPU throttling | Timeout do thiếu tài nguyên hay do dịch vụ đích? |
+| Time from container start to Ready | Does it properly capture pre-`main` phases? |
+| Config load duration and attempt count | Which layer consumes most of the budget? |
+| Duration of each mandatory startup task | Are any tasks unnecessary or missing timeouts? |
+| Restart counts by cause | Probe too short, app error, OOM, or bad config? |
+| Initial vs. retry call counts | Are nested retries or load amplification occurring? |
+| Pool wait times and CPU throttling | Are timeouts due to resource starvation or target services? |
 
-Đo ở điều kiện gần môi trường thật: cache lạnh, image chưa có sẵn, CPU request/limit thực tế, nhiều Pod khởi động cùng lúc và dịch vụ phụ thuộc đang có tải.
+Measure under near-production conditions: cold caches, uncached images, realistic CPU requests/limits, concurrent Pod startups, and dependent services under load.
 
-Không cộng đơn giản các percentile p99 của từng giai đoạn rồi coi đó là p99 của tổng. Đo cả phân phối tổng thời gian, xem sự tương quan giữa các bước và dùng giới hạn từng bước để lập phương án bảo vệ.
+Do not simply sum per-phase p99 percentiles and treat that as the total p99. Measure the total duration distribution, examine correlations across steps, and use per-step limits to build guardrails.
 
-## 11. Thực hành kiểm chứng chính sách
+## 11. Hands-On Policy Verification
 
-Thực hiện trong namespace thử nghiệm với dữ liệu không nhạy cảm. Chuẩn bị ứng dụng có Actuator, một nguồn cấu hình bắt buộc, một dịch vụ phụ thuộc có thể điều khiển độ trễ và khả năng xem log/metrics của các attempt.
+Practice in a test namespace using non-sensitive data. Prepare an application with Actuator, one mandatory config source, a dependent service with controllable latency, and access to attempt logs/metrics.
 
-### 11.1. Lượt cơ sở: khởi động bình thường
+### 11.1. Baseline Run: Normal Startup
 
-Đặt chính sách thử nghiệm như các ví dụ: tối đa ba attempt nạp ConfigMap, backoff 400/800 ms, mục tiêu startup 45 giây và cửa sổ startup probe khoảng 90 giây.
+Set test policy per the examples: max three ConfigMap load attempts, 400/800 ms backoff, 45-second startup target, and ~90-second startup probe window.
 
-Xác nhận thời gian nạp nguồn, tạo context và startup task được ghi riêng. Kiểm tra Ready chỉ được công bố sau các bước bắt buộc. Xác nhận đường probe dùng đúng cổng/path và không thất bại chỉ vì cơ chế xác thực chặn kubelet.
+Confirm source loading time, context creation time, and startup task times are recorded separately. Verify Ready is published only after mandatory steps finish. Verify probe paths use the right port/path and do not fail merely because auth blocks kubelet.
 
-### 11.2. Lỗi tạm thời có phục hồi
+### 11.2. Transient Error with Recovery
 
-Mô phỏng Kubernetes API hoặc đường đọc cấu hình có lỗi tạm thời trong một môi trường kiểm thử được kiểm soát, chẳng hạn qua client stub hoặc fault injection phù hợp; không gây lỗi lên API server dùng chung.
+Simulate transient errors on the Kubernetes API or config read path inside a controlled test environment, such as via a client stub or appropriate fault injection; never induce faults on a shared API server.
 
-Kiểm tra:
+Verify:
 
-- Số attempt quan sát được khớp chính sách, bao gồm lần đầu.
-- Thời gian chờ không bị nhân bởi một vòng retry tầng dưới ngoài dự kiến.
-- Khởi động thành công khi nguồn phục hồi trong phần ngân sách còn lại.
-- Khi không còn thời gian, không bắt đầu một attempt mới chỉ để dùng hết bộ đếm.
+- Observed attempt count matches policy, including the first attempt.
+- Wait durations are not multiplied by an unexpected lower-layer retry loop.
+- Startup succeeds when the source recovers within remaining budget.
+- When no time remains, no new attempt starts merely to burn the remaining counter.
 
-### 11.3. Lỗi quyền và lỗi payload
+### 11.3. Permission Errors and Payload Errors
 
-Cho ServiceAccount thử nghiệm thiếu quyền đọc đúng nguồn, rồi kiểm tra thông báo lỗi phân biệt được RBAC với timeout. Sau đó dùng một payload sai kiểu hoặc thiếu khóa bắt buộc.
+Deny the test ServiceAccount read permission on the target source, and confirm error logs distinguish RBAC failures from timeouts. Next, supply a wrong-typed payload or miss a required key.
 
-Không đặt tiêu chí rằng mọi loader phải dừng ngay sau một attempt với 403: nếu chính sách mặc định không phân loại như vậy, ghi nhận đúng số lần thực tế và tùy biến nếu cần. Tiêu chí bắt buộc là chuỗi có giới hạn, nguyên nhân rõ ràng và ứng dụng không Ready với cấu hình không hợp lệ.
+Do not set a requirement that every loader must stop after one attempt on 403: if the default policy does not classify that way, record the actual attempt count and customize if needed. Mandatory criteria are a bounded chain, clear root cause, and the application staying unready with invalid configuration.
 
-Khôi phục quyền và payload đúng, xác nhận ứng dụng phục hồi theo quy trình triển khai đã chọn.
+Restore proper permissions and valid payload, and confirm the application recovers through the chosen deployment workflow.
 
-### 11.4. Một tác vụ startup bị chậm
+### 11.4. One Slow Startup Task
 
-Mô phỏng một bước làm ấm bắt buộc mất nhiều thời gian hơn phần phân bổ. Kiểm tra tầng ứng dụng có kết thúc bước đó, hủy công việc và báo lỗi đúng cách không.
+Simulate a mandatory warm-up step exceeding its allocated budget. Verify the application layer terminates the step, cancels work, and reports failure cleanly.
 
-Nếu tác vụ không hỗ trợ hủy, phải thấy rõ giới hạn nội bộ chưa phải trần cứng và lớp bảo vệ ngoài nào sẽ xử lý. Quan sát startup probe để bảo đảm nó không bị endpoint thành công quá sớm rồi nhường quyền cho liveness trước khi công việc cần bảo vệ hoàn tất.
+If the task does not support cancellation, verify clearly that the internal bound is not a hard cap and identify which outer safeguard handles it. Observe the startup probe to ensure no endpoint succeeds prematurely and hands control to liveness before protected work finishes.
 
-### 11.5. Không có endpoint hoặc dependency chỉ là tùy chọn
+### 11.5. Missing Endpoints or Optional Dependency
 
-Cho một dịch vụ tùy chọn không có instance trong discovery. Ứng dụng không nên chờ vô hạn trên đường startup chỉ để chờ dịch vụ đó xuất hiện.
+Leave an optional service with zero discovery instances. The application should not block forever on the startup path waiting for that service to appear.
 
-Kiểm tra đường nghiệp vụ bị ảnh hưởng trả lỗi có kiểm soát hoặc dùng fallback được chấp nhận. Nếu dependency thực sự bắt buộc cho mọi yêu cầu, thiết kế readiness và thời gian chờ phải phản ánh đúng sự phụ thuộc đó.
+Verify the affected business path returns controlled errors or uses an approved fallback. If the dependency is genuinely required for every request, readiness and wait budgets must reflect that dependency accurately.
 
-### 11.6. Thu thập bằng chứng
+### 11.6. Collect Evidence
 
-Các lệnh sau chỉ là ví dụ cho người thực hành; thay tên Pod theo môi trường:
+The commands below are examples for the practitioner; substitute Pod names for your environment:
 
 ```bash
 kubectl -n resilience-lab get pods -l app=order-service -w
@@ -559,20 +559,20 @@ kubectl -n resilience-lab logs <pod-name> -c order-service --previous --timestam
 kubectl -n resilience-lab describe deployment order-service
 ```
 
-Đối chiếu Events, trạng thái container, log lần chạy trước và trace attempt. Dòng log “application started” riêng lẻ chưa đủ chứng minh Pod đã nhận lưu lượng hợp lệ qua đường phục vụ thật.
+Correlate Events, container statuses, previous-run logs, and attempt traces. A single "application started" log line is insufficient proof that the Pod is receiving valid traffic through the live serving path.
 
-## 12. Các sai lầm cần nhận ra khi vận hành
+## 12. Operational Mistakes to Spot
 
-| Cách đặt giới hạn | Vấn đề gây ra | Điều chỉnh |
+| Limit configuration | Problem caused | Adjustment |
 |---|---|---|
-| Chỉ tăng `max-attempts` khi startup lỗi | Tăng thời gian chờ và tải API mà chưa biết nguyên nhân | Phân loại lỗi, đo attempt, tính lại ngân sách |
-| Đặt retry policy trong chính nguồn đang không đọc được | Chính sách không có sẵn lúc cần | Đưa phần kết nối/đọc thiết yếu vào nguồn local sớm |
-| Chỉ đặt read timeout | Bỏ sót chờ pool, DNS hoặc các vòng retry | Bao phủ toàn attempt và deadline tổng |
-| Tính 3 attempt nhưng triển khai 3 retry bổ sung | Tổng thời gian và số lần gọi vượt thiết kế | Ghi rõ tổng attempt và xác minh trace |
-| Đếm startup từ runner rồi báo là từ container | Bỏ qua phần nạp cấu hình và tạo context | Đặt mốc đúng và quan sát cả giai đoạn trước runner |
-| Dùng liveness để kiểm tra dependency dùng chung | Restart lan rộng khi dependency gặp sự cố | Tách sức sống tiến trình và khả năng phục vụ |
-| Cho startup probe thành công khi còn việc bắt buộc cần bảo vệ | Mất cửa sổ bảo vệ quá sớm | Chọn endpoint/marker có semantics phù hợp |
-| Xem timeout của lệnh rollout là timeout ứng dụng | Dừng theo dõi nhưng workload vẫn tiếp tục | Thiết kế chính sách ở đúng tầng |
-| Chờ vô hạn trong init container | Container Spring chưa chạy để probe xử lý | Đặt giới hạn riêng cho init container |
+| Increasing only `max-attempts` when startup fails | Increases wait time and API load without knowing root cause | Classify errors, measure attempts, recalculate budget |
+| Placing retry policy inside the unreachable source itself | Policy unavailable when needed | Move essential connection/read settings to early local config |
+| Setting only read timeout | Misses pool waits, DNS, or retry loops | Cover full attempts and overall deadline |
+| Planning 3 attempts but configuring 3 extra retries | Total duration and call count exceed design | Specify total attempts explicitly and verify traces |
+| Measuring startup from runner and reporting from container | Ignores config loading and context creation | Set accurate milestones and observe pre-runner phases |
+| Using liveness to check a shared dependency | Cascading restarts when dependency degrades | Separate process vitality from serving readiness |
+| Allowing startup probe to pass while mandatory work remains | Loses protection window too early | Choose an endpoint/marker with matching semantics |
+| Treating rollout CLI timeout as application timeout | Monitoring stops while workload keeps running | Design policies at the proper layer |
+| Waiting infinitely in an init container | Spring container has not started for probes to act | Set explicit limits on init containers |
 
-Một cấu hình có thể vận hành được cần trả lời rõ: thao tác nào được chờ, tối đa bao nhiêu lần, tổng thời gian là bao lâu và ai hành động khi hết thời gian. Với Spring Cloud Kubernetes, câu trả lời phải nối được từ lần đọc ConfigMap/Secret đầu tiên, qua trạng thái Ready của Pod, đến các lần gọi dịch vụ và thay đổi cấu hình sau khi ứng dụng đã chạy.
+An operable configuration must answer clearly: which operation is waited on, at most how many attempts, for what total duration, and who acts when time expires. With Spring Cloud Kubernetes, those answers must connect seamlessly from the very first ConfigMap/Secret read, through Pod Ready state, to service calls and post-startup configuration changes.

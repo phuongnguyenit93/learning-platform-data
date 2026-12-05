@@ -1,45 +1,45 @@
-# Concurrent update trên JobRepository
+# Concurrent Updates on JobRepository
 
-## 1. Bối cảnh: càng mở rộng batch, metadata càng dễ bị tranh chấp
+## 1. Context: as batch scales, metadata becomes more prone to contention
 
-Trong chương **JobRepository** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta học cách mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán phù hợp. Để job có thể theo dõi tiến độ, dừng, retry và restart, Spring Batch không chỉ xử lý dữ liệu nghiệp vụ: nó còn phải **ghi metadata thực thi** vào `JobRepository`.
+In the **JobRepository** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we learn how to scale Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and appropriate distributed models. To track progress, stop, retry, and restart jobs, Spring Batch does more than process business data: it must also **write execution metadata** to `JobRepository`.
 
-Khi chỉ có một step chạy tuần tự, những lần cập nhật metadata thường ít xảy ra đồng thời. Khi tăng số thread, số partition hoặc số worker ở nhiều JVM, nhiều transaction có thể cùng truy cập các bảng `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION` và các bảng `ExecutionContext`. Có hai tình huống đặc biệt cần phân biệt:
+When only a single step runs sequentially, metadata updates rarely overlap. When you increase the number of threads, partitions, or workers across multiple JVMs, many transactions can concurrently access `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION`, and the `ExecutionContext` tables. Two specific scenarios must be distinguished:
 
-1. **Cùng một dòng metadata bị cập nhật đồng thời**, ví dụ hai tác nhân cùng ghi một `StepExecution` dựa trên cùng phiên bản đã đọc trước đó. Cơ chế **optimistic locking** của repository có thể từ chối một lần ghi để tránh mất cập nhật.
-2. **Nhiều dòng metadata khác nhau cùng được ghi**, ví dụ 16 partition có `StepExecution` riêng. Không nhất thiết có xung đột phiên bản trên cùng dòng, nhưng chúng vẫn có thể gây **lock contention, connection pool exhaustion, transaction log I/O** và tải lớn lên database metadata.
+1. **The same metadata row is updated concurrently**, e.g., two actors write to the same `StepExecution` based on the same previously read version. The repository's **optimistic locking** mechanism can reject one write to prevent lost updates.
+2. **Many different metadata rows are written simultaneously**, e.g., 16 partitions each with its own `StepExecution`. There may not be version conflicts on the same row, yet they can still cause **lock contention, connection pool exhaustion, transaction log I/O**, and heavy load on the metadata database.
 
-Bài học này hướng tới việc hiểu nguyên nhân thật sự của **concurrent update trên JobRepository**, không chỉ tìm cách “tắt lỗi” để job tiếp tục.
+This lesson focuses on understanding the true causes of **concurrent updates on JobRepository**, rather than just looking for ways to "suppress the error" so the job keeps running.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `JobInstance`, `JobExecution`, `StepExecution` và hai cấp `ExecutionContext` trong các trường hợp chạy đồng thời.
-- Giải thích optimistic locking qua trường `VERSION`, vì sao cập nhật stale state bị từ chối và cách xử lý an toàn.
-- Nhận diện race khi hai process launch cùng một `JobInstance`.
-- Phân biệt metadata contention trong multi-threaded step, parallel steps và partitioning.
-- Thiết kế writer/reader, tên partition, checkpoint, retry/restart và giao thức request có tính idempotent.
-- Đo số lần commit, lock wait, connection wait và thời gian cập nhật repository trước khi tăng concurrency.
+- Distinguish `JobInstance`, `JobExecution`, `StepExecution`, and both scopes of `ExecutionContext` under concurrent execution.
+- Explain optimistic locking via the `VERSION` field, why stale-state updates are rejected, and how to handle them safely.
+- Identify race conditions when two processes launch the same `JobInstance`.
+- Distinguish metadata contention in multi-threaded steps, parallel steps, and partitioning.
+- Design idempotent readers/writers, partition names, checkpoints, retry/restart logic, and request protocols.
+- Measure commit counts, lock waits, connection waits, and repository update latency before increasing concurrency.
 
-> **Nguyên tắc cốt lõi:** `JobRepository` bảo vệ **metadata thực thi** của Spring Batch, không phải distributed lock cho mọi dữ liệu nghiệp vụ. **Optimistic locking** giúp phát hiện cập nhật dựa trên trạng thái cũ; nó không bảo đảm writer an toàn luồng, không rollback HTTP call đã thực hiện và không tự biến request gửi lại thành đúng-một-lần.
+> **Core principle:** `JobRepository` protects Spring Batch's **execution metadata**, not acting as a distributed lock for all business data. **Optimistic locking** detects updates based on stale state; it does not guarantee writer thread safety, does not roll back executed HTTP calls, and does not automatically turn retried requests into exactly-once execution.
 
-## 2. JobRepository thực sự lưu những gì?
+## 2. What does JobRepository actually store?
 
-Một job có nhiều lớp danh tính và trạng thái:
+A job has multiple layers of identity and state:
 
-| Thành phần | Ý nghĩa | Vị trí metadata JDBC thông dụng |
+| Component | Meaning | Common JDBC metadata location |
 | --- | --- | --- |
-| `JobInstance` | Một công việc logic: tên job và **identifying JobParameters** | `BATCH_JOB_INSTANCE` |
-| `JobExecution` | Một lần thực thi hoặc restart của một `JobInstance` | `BATCH_JOB_EXECUTION` |
-| `StepExecution` | Một lần thực thi step, gồm status, counters, version | `BATCH_STEP_EXECUTION` |
-| Job `ExecutionContext` | Dữ liệu trạng thái được lưu ở cấp job execution | `BATCH_JOB_EXECUTION_CONTEXT` |
-| Step `ExecutionContext` | Trạng thái reader/writer/checkpoint của step hoặc partition | `BATCH_STEP_EXECUTION_CONTEXT` |
-| Job parameters | Những tham số gắn với một lần thực thi và định danh instance | `BATCH_JOB_EXECUTION_PARAMS` |
+| `JobInstance` | A logical job: job name and **identifying JobParameters** | `BATCH_JOB_INSTANCE` |
+| `JobExecution` | One execution or restart attempt of a `JobInstance` | `BATCH_JOB_EXECUTION` |
+| `StepExecution` | One step execution, including status, counters, version | `BATCH_STEP_EXECUTION` |
+| Job `ExecutionContext` | State data stored at the job execution level | `BATCH_JOB_EXECUTION_CONTEXT` |
+| Step `ExecutionContext` | Reader/writer/checkpoint state of a step or partition | `BATCH_STEP_EXECUTION_CONTEXT` |
+| Job parameters | Parameters attached to an execution and instance identity | `BATCH_JOB_EXECUTION_PARAMS` |
 
-`JobRepository` cung cấp API thao tác metadata như tạo `JobExecution`, lưu `StepExecution`, lưu execution context và cập nhật status. Các reader/writer nghiệp vụ vẫn làm việc với database, file hoặc API riêng; chúng **không tự được bảo vệ** bởi optimistic lock trên `StepExecution`.
+`JobRepository` provides metadata operations such as creating `JobExecution`, saving `StepExecution`, persisting execution context, and updating status. Business readers/writers still interact with their own databases, files, or APIs; they are **not automatically protected** by optimistic locking on `StepExecution`.
 
-### 2.1. Một job partitioning có nhiều StepExecution
+### 2.1. A partitioned job has multiple StepExecution records
 
-Giả sử manager chia một triệu giao dịch thành bốn vùng:
+Suppose a manager splits one million transactions into four regions:
 
 ```mermaid
 flowchart TD
@@ -49,42 +49,42 @@ flowchart TD
     M --> W1["worker:partition1<br/>StepExecution #902"]
     M --> W2["worker:partition2<br/>StepExecution #903"]
     M --> W3["worker:partition3<br/>StepExecution #904"]
-    W0 --> C0["Step ExecutionContext riêng"]
-    W1 --> C1["Step ExecutionContext riêng"]
-    W2 --> C2["Step ExecutionContext riêng"]
-    W3 --> C3["Step ExecutionContext riêng"]
+    W0 --> C0["Dedicated Step ExecutionContext"]
+    W1 --> C1["Dedicated Step ExecutionContext"]
+    W2 --> C2["Dedicated Step ExecutionContext"]
+    W3 --> C3["Dedicated Step ExecutionContext"]
 ```
 
-Bốn worker execution có **ID và dòng metadata khác nhau**, nên chúng có thể cập nhật `READ_COUNT`, `WRITE_COUNT` và checkpoint của mình mà không nhất thiết cùng sửa **một dòng**. Manager có thể tổng hợp kết quả của chúng vào `StepExecution` riêng của manager. Các con số ID là minh họa, không phải giá trị dự đoán từ framework.
+The four worker executions have **different IDs and metadata rows**, so they can update their own `READ_COUNT`, `WRITE_COUNT`, and checkpoints without competing to edit **a single row**. The manager can aggregate their outcomes into its own manager `StepExecution`. These ID numbers are illustrative, not predicted framework values.
 
-Ngược lại, một **multi-threaded chunk step** vẫn có thể chỉ có **một `StepExecution`** được nhiều chunk thread tham chiếu. Vì vậy, bài toán chia sẻ state khác hẳn partitioning.
+By contrast, a **multi-threaded chunk step** can still have only **one `StepExecution`** referenced by multiple chunk threads. Therefore, its state-sharing problem is completely different from partitioning.
 
-## 3. Optimistic locking: cơ chế chống mất cập nhật
+## 3. Optimistic locking: preventing lost updates
 
-### 3.1. Vì sao có cột VERSION?
+### 3.1. Why is there a VERSION column?
 
-Trong schema JDBC chuẩn của Spring Batch, `BATCH_JOB_EXECUTION` và `BATCH_STEP_EXECUTION` có cột `VERSION`. Repository dùng số phiên bản này để phát hiện tác nhân đang cố cập nhật một đối tượng **đã bị thay đổi bởi tác nhân khác**.
+In Spring Batch's standard JDBC schema, `BATCH_JOB_EXECUTION` and `BATCH_STEP_EXECUTION` have a `VERSION` column. The repository uses this version number to detect when an actor attempts to update an object **that has already been modified by another actor**.
 
-Ví dụ hai luồng cùng có snapshot `StepExecution #901` phiên bản 7:
+Consider two threads holding a snapshot of `StepExecution #901` at version 7:
 
 ```mermaid
 sequenceDiagram
-    participant A as Luồng A
-    participant B as Luồng B
+    participant A as Thread A
+    participant B as Thread B
     participant JR as JobRepository / DB
-    A->>JR: đọc StepExecution #901 (VERSION=7)
-    B->>JR: đọc StepExecution #901 (VERSION=7)
+    A->>JR: read StepExecution #901 (VERSION=7)
+    B->>JR: read StepExecution #901 (VERSION=7)
     A->>JR: UPDATE ... WHERE VERSION=7
-    JR-->>A: thành công, VERSION=8
+    JR-->>A: success, VERSION=8
     B->>JR: UPDATE ... WHERE VERSION=7
-    JR-->>B: không còn khớp, optimistic lock failure
+    JR-->>B: no match, optimistic lock failure
 ```
 
-Ý tưởng của câu SQL tương đương:
+Conceptual equivalent SQL:
 
 ```sql
--- SQL mô tả nguyên lý; KHÔNG phải câu SQL nội bộ
--- chính xác của mọi Spring Batch DAO hoặc mọi DB.
+-- Conceptual SQL describing the principle; NOT the exact internal SQL
+-- of every Spring Batch DAO or every DB.
 UPDATE BATCH_STEP_EXECUTION
 SET VERSION = :expected_version + 1,
     STATUS = :new_status,
@@ -93,56 +93,56 @@ WHERE STEP_EXECUTION_ID = :step_execution_id
   AND VERSION = :expected_version;
 ```
 
-Nếu hàng đã được nâng phiên bản từ 7 lên 8, câu lệnh dùng `expected_version=7` không cập nhật được dòng nào. Spring Batch coi đây là dấu hiệu **stale update** và có thể phát sinh `OptimisticLockingFailureException` thay vì ghi đè trạng thái mới.
+If the row was already bumped from version 7 to 8, the statement with `expected_version=7` updates zero rows. Spring Batch treats this as a **stale update** and can raise `OptimisticLockingFailureException` instead of overwriting newer state.
 
-**Điều optimistic locking bảo đảm:** nhận biết một số cập nhật xung đột dựa trên phiên bản. **Điều nó không bảo đảm:** thứ tự xử lý item đúng, ghi dữ liệu nghiệp vụ exactly once, loại bỏ deadlock trong DB hoặc bảo vệ mọi object Java mutable.
+**What optimistic locking guarantees:** detection of certain conflicting updates based on version. **What it does not guarantee:** item processing order, exactly-once business data writes, elimination of DB deadlocks, or protection of arbitrary mutable Java objects.
 
-### 3.2. Optimistic locking khác database row lock
+### 3.2. Optimistic locking vs. database row locks
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 | --- | --- | --- |
-| **Optimistic locking** | Phát hiện một cập nhật sử dụng phiên bản cũ | `VERSION` không còn khớp khi update |
-| **Row-level locking** | Database điều phối giao dịch cùng đọc/ghi những dòng bị khóa | Transaction B phải đợi transaction A |
-| **Transaction isolation** | Quy định mức quan sát dữ liệu đồng thời giữa transaction | Hai transaction cùng tạo job execution |
-| **Unique constraint** | Chặn hai bản ghi có khóa duy nhất trùng nhau | Cùng tên job và `JOB_KEY` |
-| **Ứng dụng đồng bộ hóa/thread safety** | Bảo vệ state chung trong JVM | Reader có cursor và counters mutable |
+| **Optimistic locking** | Detect an update using a stale version | `VERSION` no longer matches during update |
+| **Row-level locking** | Database coordinates transactions reading/writing locked rows | Transaction B waits for transaction A |
+| **Transaction isolation** | Defines concurrent data visibility across transactions | Two transactions concurrently creating a job execution |
+| **Unique constraint** | Blocks two rows with duplicate unique keys | Same job name and `JOB_KEY` |
+| **Application synchronization/thread safety** | Protects shared state inside the JVM | Reader with mutable cursor and counters |
 
-Một lỗi `OptimisticLockingFailureException` **không đồng nghĩa** SQL deadlock hay timeout kết nối. Phân loại sai lỗi có thể khiến đội vận hành tăng pool/timeout mà vẫn giữ nguyên race condition.
+An `OptimisticLockingFailureException` is **not synonymous** with a SQL deadlock or connection timeout. Misclassifying the error can lead operations teams to increase pool sizes/timeouts while leaving the race condition intact.
 
-### 3.3. Chỗ nào có VERSION, chỗ nào không?
+### 3.3. Where does VERSION exist, and where does it not?
 
-Cột `VERSION` thường xuất hiện trên các hàng `JOB_INSTANCE`, `JOB_EXECUTION` và `STEP_EXECUTION` tùy schema chuẩn của phiên bản. **Không giả định `BATCH_STEP_EXECUTION_CONTEXT` có cùng một cột `VERSION` riêng để xử lý mọi xung đột checkpoint.** State trong `ExecutionContext` vẫn cần quản lý theo vòng đời step và quy tắc transaction của repository.
+The `VERSION` column typically appears on `JOB_INSTANCE`, `JOB_EXECUTION`, and `STEP_EXECUTION` rows depending on the version's standard schema. **Do not assume `BATCH_STEP_EXECUTION_CONTEXT` has a matching `VERSION` column that resolves every checkpoint conflict.** State in `ExecutionContext` must still be managed within the step lifecycle and repository transaction rules.
 
-Không truy cập/sửa các hàng `BATCH_*` bằng SQL tự viết để “chữa” version mismatch. Thay `VERSION` hoặc `STATUS` trực tiếp có thể phá quan hệ giữa dữ liệu đang nằm trong bộ nhớ của framework và metadata đã commit.
+Do not run ad-hoc SQL against `BATCH_*` rows to "fix" version mismatches. Directly altering `VERSION` or `STATUS` can break consistency between the framework's in-memory state and committed metadata.
 
-## 4. Concurrent launch: hai tác nhân yêu cầu chạy cùng JobInstance
+## 4. Concurrent launch: two actors request the same JobInstance
 
-Một nguồn cạnh tranh rất dễ gặp **không nằm ở chunk worker** mà ở việc nhận request khởi chạy job.
+A very common source of contention lies **not in chunk workers**, but in receiving job launch requests.
 
-Giả sử scheduler và message consumer cùng nhận yêu cầu chạy:
+Suppose a scheduler and a message consumer receive the same launch request:
 
 ```text
 jobName      = settlementJob
 businessDate = 2026-11-26 (identifying parameter)
 ```
 
-Hai request được gửi gần như đồng thời. Nếu không có kiểm soát repository, cả hai có thể nghĩ job chưa chạy và cố tạo `JobExecution` cho **cùng `JobInstance`**.
+Two requests arrive nearly simultaneously. Without repository controls, both might assume the job is not running and try to create a `JobExecution` for **the same `JobInstance`**.
 
-### 4.1. Repository giải quyết race như thế nào?
+### 4.1. How does the repository resolve this race?
 
-Trong Spring Batch JDBC, quá trình tạo `JobExecution` sử dụng transaction và mức isolation cấu hình riêng cho các phương thức `create*`; tài liệu Spring Batch 5.x mô tả mặc định `ISOLATION_SERIALIZABLE` nhằm tránh hai tiến trình cùng tạo job execution không hợp lệ. Database còn có các ràng buộc khóa/uniqueness của metadata.
+In Spring Batch JDBC, `JobExecution` creation uses a dedicated transaction and isolation level configured for `create*` methods; Spring Batch 5.x documentation specifies a default of `ISOLATION_SERIALIZABLE` to prevent two processes from concurrently creating invalid job executions. The database also enforces key/uniqueness constraints on metadata.
 
-Tùy lịch sử job, trạng thái và race thực tế, lệnh launch có thể:
+Depending on job history, status, and exact timing, a launch call may:
 
-- Tạo execution thành công nếu chưa có execution đang chạy và điều kiện restart cho phép.
-- Bị từ chối vì một execution cùng JobInstance đã chạy: `JobExecutionAlreadyRunningException`.
-- Bị từ chối vì instance đã hoàn tất: `JobInstanceAlreadyCompleteException`.
-- Bị từ chối vì chính sách restart: `JobRestartException`.
-- Gặp lỗi transaction/DB khi hai yêu cầu tranh chấp mạnh hoặc hạ tầng không phù hợp.
+- Create an execution successfully if none is currently running and restart conditions allow.
+- Be rejected because an execution for the same JobInstance is already running: `JobExecutionAlreadyRunningException`.
+- Be rejected because the instance has already completed: `JobInstanceAlreadyCompleteException`.
+- Be rejected due to restart policy: `JobRestartException`.
+- Hit a transaction/DB error under heavy contention or misconfigured infrastructure.
 
-**Không tự áp dụng cùng một diễn giải cho mọi ngoại lệ.** Cần quan sát trạng thái trong `JobRepository` để xác định job đang chạy, đã hoàn tất, có thể restart hay thực sự có lỗi DB.
+**Do not apply a single blanket interpretation to every exception.** Inspect the state in `JobRepository` to determine whether the job is running, completed, restartable, or encountering a genuine DB error.
 
-### 4.2. Ví dụ gọi JobLauncher với identifying parameters ổn định
+### 4.2. Example invoking JobLauncher with stable identifying parameters
 
 ```java
 import org.springframework.batch.core.Job;
@@ -164,64 +164,64 @@ class DailySettlementRequestHandler {
         try {
             launcher.run(settlementJob, params);
         } catch (JobExecutionAlreadyRunningException ex) {
-            // Đã có execution chạy: không tự tạo JobInstance mới.
-            // Trả cho caller trạng thái "already running" theo contract.
+            // An execution is already running: do not create a new JobInstance.
+            // Return an "already running" status to the caller per contract.
         } catch (JobInstanceAlreadyCompleteException ex) {
-            // Cùng JobInstance đã hoàn tất: không chạy lại.
+            // Same JobInstance already completed: do not rerun.
         } catch (JobRestartException | JobParametersInvalidException ex) {
-            throw new IllegalStateException("Không thể launch job", ex);
+            throw new IllegalStateException("Unable to launch job", ex);
         }
     }
 }
 ```
 
-Đây là mã minh họa cho **Spring Batch 5.x** và một nghiệp vụ mà cùng ngày chỉ nên có một `JobInstance`. Trong ứng dụng thật cần logging, audit, quyền gọi job, phản hồi có ID execution và kiểm tra trạng thái từ `JobExplorer`.
+This illustrates **Spring Batch 5.x** for a use case where only one `JobInstance` should exist per date. Real applications also need logging, auditing, authorization checks, returning the execution ID, and querying status from `JobExplorer`.
 
-**Không chữa concurrent launch bằng cách thêm `run.id=System.currentTimeMillis()` ở mọi request:** tham số identifying mới có thể tạo **JobInstance khác**, khiến hai job xử lý cùng một kỳ dữ liệu đồng thời. Nếu broker redeliver một request sau khi execution trước đã `FAILED`, Spring Batch có thể xét restart; nếu nghiệp vụ không muốn tự restart chỉ vì message gửi lại, cần thêm **request-level deduplication** riêng.
+**Do not work around concurrent launches by adding `run.id=System.currentTimeMillis()` to every request:** a new identifying parameter creates a **different JobInstance**, allowing two jobs to process the same data period concurrently. If a broker redelivers a request after the prior execution became `FAILED`, Spring Batch may consider a restart; if business rules prohibit auto-restarting solely due to message redelivery, add separate **request-level deduplication**.
 
-### 4.3. Isolation khi tạo execution không phải isolation của mọi chunk
+### 4.3. Isolation on execution creation is not the isolation of every chunk
 
-Việc cấu hình `isolationLevelForCreate` chỉ liên quan transaction tạo metadata tương ứng, **không làm mọi transaction đọc/ghi dữ liệu nghiệp vụ chuyển thành SERIALIZABLE**.
+Configuring `isolationLevelForCreate` only applies to the corresponding metadata creation transaction; **it does not turn every business read/write transaction into SERIALIZABLE**.
 
-Giữ mức isolation phù hợp DB, cân nhắc deadlock/chi phí khóa và đảm bảo schema/repository nhất quán giữa các node. Không tự giảm isolation chỉ vì có contention mà chưa kiểm thử race launch trên chính DB, driver và mức tải thực.
+Maintain a DB-appropriate isolation level, watch lock costs and deadlocks, and keep schema/repository configuration consistent across nodes. Do not lower isolation merely due to contention without testing launch races on your real DB, driver, and load profile.
 
-## 5. Multi-threaded step: nhiều thread chia sẻ một StepExecution
+## 5. Multi-threaded step: multiple threads share one StepExecution
 
-Multi-threaded chunk step có thể cấu hình một `TaskExecutor` để các chunk chạy đồng thời trong **cùng một logical step**. Cách tổ chức này cần đặc biệt quan tâm tới:
+A multi-threaded chunk step can configure a `TaskExecutor` so chunks execute concurrently within **the same logical step**. This arrangement requires close attention to:
 
-1. **Reader/writer:** nhiều chunk thread có thể cùng truy cập instance được inject vào step.
-2. **ExecutionContext:** trạng thái checkpoint có thể không ánh xạ đơn giản tới tiền tố dữ liệu đã commit khi các chunk hoàn tất ngoài thứ tự.
-3. **Counters và metadata:** `StepExecution` là trạng thái cấp step; nhiều hoạt động đồng thời có thể làm tăng tần suất cập nhật và tranh chấp nếu ứng dụng hoặc extension sử dụng sai đối tượng/lifecycle.
-4. **Transaction:** mỗi chunk cần có ranh giới giao dịch thích hợp; không được chia sẻ kết nối/cursor mutable một cách tùy tiện.
+1. **Reader/writer:** multiple chunk threads can concurrently access the instances injected into the step.
+2. **ExecutionContext:** checkpoint state may not map cleanly to a committed data prefix when chunks finish out of order.
+3. **Counters and metadata:** `StepExecution` is step-level state; heavy concurrent activity can increase update frequency and contention if the application or extensions misuse lifecycle objects.
+4. **Transactions:** each chunk needs its own proper transaction boundary; mutable connections/cursors must not be shared carelessly.
 
 ```mermaid
 flowchart TD
-    S["Một multi-threaded StepExecution"] --> T1["Chunk thread A"]
+    S["One multi-threaded StepExecution"] --> T1["Chunk thread A"]
     S --> T2["Chunk thread B"]
     S --> T3["Chunk thread C"]
-    T1 --> READER["Reader / Writer / state được chia sẻ?"]
+    T1 --> READER["Shared Reader / Writer / state?"]
     T2 --> READER
     T3 --> READER
-    READER --> JR["JobRepository<br/>metadata chung của step"]
+    READER --> JR["JobRepository<br/>shared step metadata"]
 ```
 
-**Không khẳng định rằng Spring Batch luôn gọi `updateStepExecution` đồng thời, không đồng bộ, cho mỗi chunk:** framework có cơ chế điều phối và đồng bộ nội bộ tùy implementation/version. Tuy nhiên việc tự tạo thread, tự gọi repository, chia sẻ state không an toàn hoặc viết listener/extension cập nhật cùng execution là nguồn lỗi thực tế. Cần quan sát stack trace và implementation thay vì suy từ sơ đồ.
+**Do not claim that Spring Batch always invokes `updateStepExecution` concurrently and unsynchronized on every chunk:** the framework has internal coordination and synchronization depending on implementation/version. However, spawning your own threads, calling the repository directly, sharing unsafe state, or writing listeners/extensions that update the same execution are real sources of bugs. Inspect stack traces and the actual implementation rather than guessing from a diagram.
 
-### 5.1. @StepScope không bảo vệ theo thread
+### 5.1. @StepScope does not isolate per thread
 
-`@StepScope` tạo target bean theo **`StepExecution`**. Nếu có ba chunk thread của cùng execution, chúng có thể cùng dùng **một** reader step-scoped.
+`@StepScope` scopes target beans to **`StepExecution`**. If three chunk threads run within the same execution, they can all share **one** step-scoped reader.
 
-Với reader trạng thái không thread-safe:
+For non-thread-safe stateful readers:
 
-- Dùng mô hình xử lý khác nếu tính restart/order quan trọng.
-- Khi phù hợp, dùng wrapper đồng bộ reader và kiểm tra checkpoint; việc serialize `read()` có thể làm giảm throughput.
-- Cân nhắc **partitioning** nếu dữ liệu có thể chia thành những vùng có reader/`ExecutionContext` riêng.
+- Use a different processing model if restartability/ordering is critical.
+- Where suitable, wrap/synchronize the reader and verify checkpoints; serializing `read()` may reduce throughput.
+- Consider **partitioning** if the data can be split into regions with dedicated readers and `ExecutionContext` instances.
 
-**Không sửa lỗi optimistic locking bằng cách gắn `synchronized` tùy tiện lên toàn bộ `JobRepository`.** Điều đó không giải quyết tranh chấp qua nhiều JVM và có thể làm nghẽn throughput. Phải sửa nơi đang dùng stale state hoặc chia lại đơn vị công việc.
+**Do not fix optimistic locking errors by slapping `synchronized` onto the entire `JobRepository`.** That does not resolve contention across multiple JVMs and can bottleneck throughput. Fix the component holding stale state or restructure the unit of work.
 
-## 6. Partitioning: giảm cạnh tranh bằng cách tách StepExecution
+## 6. Partitioning: reducing contention by separating StepExecution records
 
-Trong local/remote partitioning, manager tạo nhiều worker `StepExecution`, mỗi execution có tên partition và `ExecutionContext` riêng. Thay vì nhiều thread dùng chung một cursor và một checkpoint, **mỗi partition đọc/ghi một phạm vi dữ liệu riêng**.
+In local/remote partitioning, the manager creates multiple worker `StepExecution` records, each with its own partition name and `ExecutionContext`. Instead of multiple threads sharing one cursor and checkpoint, **each partition reads/writes its own data range**.
 
 ```text
 Manager StepExecution
@@ -232,19 +232,19 @@ Manager StepExecution
     +-- workerStep:partition3 -> StepExecution #104 -> context 3
 ```
 
-Điều này giúp tránh nhiều worker cùng cập nhật **một dòng worker StepExecution**, miễn mỗi partition thực sự được thực thi một lần tại một thời điểm. Nhưng vẫn có các nguồn cạnh tranh:
+This prevents multiple workers from updating **a single worker StepExecution row**, provided each partition truly executes only once at a time. Still, other sources of contention remain:
 
-- Các worker cùng dùng **một database metadata**, gây áp lực connection pool/transaction log.
-- Manager tổng hợp status và counters, cập nhật metadata **manager StepExecution**.
-- Các worker cùng ghi vào một bảng nghiệp vụ có unique index/lock nóng.
-- Hai lần giao request cho **cùng một partition execution** có thể dẫn tới tác nhân trùng.
-- Các job/flow khác nhau có thể chia sẻ state nghiệp vụ hoặc `JobExecutionContext` không được điều phối đúng.
+- Workers share **one metadata database**, putting pressure on the connection pool and transaction log.
+- The manager aggregates statuses and counters, updating the **manager StepExecution** metadata.
+- Workers write to the same business table with hot unique indexes/locks.
+- Dispatching **the same partition execution** twice can cause duplicate actors.
+- Different jobs/flows may share uncoordinated business state or `JobExecutionContext`.
 
-**Partitioning giảm tranh chấp state theo cấp execution, không làm database metadata hay dữ liệu đích thành vô hạn throughput.**
+**Partitioning reduces execution-level state contention; it does not give the metadata database or target tables infinite throughput.**
 
-### 6.1. Ví dụ Java Spring Batch 5.x: partition an toàn theo vùng ID
+### 6.1. Spring Batch 5.x Java example: safe ID-range partitioning
 
-Ví dụ sau chia các hóa đơn ID từ 1 đến 1.000.000 thành tối đa tám vùng. Mỗi worker dùng `@StepScope` tạo `JdbcCursorItemReader` riêng, ghi vào bảng đích với unique key `invoice_id`. Ví dụ tập trung vào ranh giới metadata; datasource, transaction manager và schema cần được chuẩn bị riêng.
+The following example partitions invoices with IDs from 1 to 1,000,000 into up to eight regions. Each worker uses `@StepScope` to create its own `JdbcCursorItemReader` and writes to a target table with a unique key on `invoice_id`. The example focuses on metadata boundaries; datasource, transaction manager, and schema must be provisioned separately.
 
 ```java
 import java.math.BigDecimal;
@@ -389,23 +389,23 @@ class InvoicePartitionMetadataConfiguration {
 }
 ```
 
-### 6.2. Tại sao ví dụ này giảm nguy cơ concurrent update?
+### 6.2. Why does this example reduce concurrent update risk?
 
-1. `Partitioner` tạo context riêng với `fromId`/`toId`; mỗi context thuộc một worker `StepExecution` riêng.
-2. `@StepScope` giúp mỗi execution có reader riêng, tránh chia sẻ cùng một cursor.
-3. `.gridSize(8)` chỉ gợi ý cho partitioner tạo tám vùng; `ThreadPoolTaskExecutor` ở ví dụ cho tối đa bốn worker chạy đồng thời. **Không phải tám thread**.
-4. Mỗi worker commit chunk của mình và cập nhật metadata riêng; manager tổng hợp kết quả khi handler trả các worker executions.
-5. Tên partition và miền ID ổn định khi restart **nếu giữ nguyên identifying parameters, gridSize và snapshot nguồn**.
+1. `Partitioner` creates dedicated contexts with `fromId`/`toId`; each context belongs to a separate worker `StepExecution`.
+2. `@StepScope` gives each execution its own reader, avoiding cursor sharing.
+3. `.gridSize(8)` only hints the partitioner to create eight regions; the `ThreadPoolTaskExecutor` in the example runs at most four workers concurrently. **Not eight threads**.
+4. Each worker commits its chunks and updates its own metadata; the manager aggregates results once the handler returns the worker executions.
+5. Partition names and ID ranges stay stable on restart **if identifying parameters, gridSize, and source snapshot remain unchanged**.
 
-**Các giới hạn:** SQL `INSERT` không tự idempotent; unique key giúp phát hiện ghi trùng nhưng có thể làm retry/restart lỗi. Trong production cần chính sách upsert/dedup phù hợp với dữ liệu nghiệp vụ, không âm thầm bỏ qua bản ghi thay đổi. Cấu hình mẫu chưa có tạo schema, snapshot đầu vào, datasource/metadata pool, alert và fault injection.
+**Limitations:** SQL `INSERT` is not inherently idempotent; a unique key catches duplicates but can fail retries/restarts. Production systems need an upsert/deduplication policy aligned with business semantics rather than silently ignoring modified records. This sample omits schema creation, input snapshotting, datasource/metadata pools, alerting, and fault injection.
 
-## 7. Concurrent update trên ExecutionContext
+## 7. Concurrent updates on ExecutionContext
 
-`ExecutionContext` là một bản đồ key–value phục vụ checkpoint và trạng thái. Nó **không phải một concurrent map nghiệp vụ** dùng cho mọi worker cùng chỉnh sửa.
+`ExecutionContext` is a key–value map for checkpoints and state. It is **not a general-purpose concurrent business map** for multiple workers to mutate together.
 
-### 7.1. StepExecutionContext của mỗi partition
+### 7.1. StepExecutionContext per partition
 
-Ví dụ:
+Example:
 
 ```text
 worker:partition0
@@ -419,102 +419,102 @@ worker:partition1
   reader checkpoint = ...
 ```
 
-Tách context theo partition giúp trạng thái reader/writer không bị ghi đè nhau. Với reader/writer có `ItemStream`, framework gọi `open`, `update`, `close` phù hợp để quản lý checkpoint.
+Separating context by partition prevents reader/writer state from overwriting each other. For `ItemStream` readers/writers, the framework calls `open`, `update`, and `close` properly to manage checkpoints.
 
-Nhưng nếu bạn **tự khởi chạy nhiều thread trong cùng một StepExecution** rồi cùng ghi một key `ExecutionContext`, `@StepScope` không tạo context mới cho từng thread. Hãy tránh cập nhật state tùy tiện, bảo vệ vòng đời và kiểm thử tính restart khi chunk commit ngoài thứ tự.
+However, if you **manually spawn multiple threads inside one StepExecution** and write to the same `ExecutionContext` key, `@StepScope` does not create a new context per thread. Avoid ad-hoc state updates, respect lifecycle boundaries, and test restarts when chunks commit out of order.
 
-### 7.2. JobExecutionContext là vùng dùng chung — cẩn thận với promotion
+### 7.2. JobExecutionContext is shared space — be careful with promotion
 
-Hai parallel steps có thể cần báo số liệu về job:
+Two parallel steps may need to report metrics back to the job:
 
 ```text
 flow A / step A -> countA
 flow B / step B -> countB
-join -> reconcile step -> đọc countA + countB
+join -> reconcile step -> read countA + countB
 ```
 
-Không dùng chung một key `lastProcessedId` để cả hai step liên tục cập nhật ở cấp job rồi kỳ vọng không mất update. Hãy để từng step lưu trạng thái ở `StepExecutionContext` của mình, sau đó **tổng hợp có kiểm soát** ở step sau join. Nếu dùng `ExecutionContextPromotionListener` để promote keys lên job context, phải kiểm soát key namespace, điều kiện promotion và khả năng xảy ra race giữa các step song song.
+Do not share a single `lastProcessedId` key updated continuously by both steps at job scope and expect zero lost updates. Let each step store state in its own `StepExecutionContext`, then **aggregate in a controlled manner** in a post-join step. If using `ExecutionContextPromotionListener` to promote keys to job context, control key namespaces, promotion conditions, and potential races between parallel steps.
 
-**Ghi nhớ:** việc repository có version cho một số execution row không biến mọi thao tác đọc/sửa một key trong `ExecutionContext` thành atomic compare-and-set.
+**Remember:** having versioned execution rows in the repository does not turn arbitrary key reads/writes in `ExecutionContext` into atomic compare-and-set operations.
 
-## 8. Retry sau optimistic lock failure: vì sao không được retry mù?
+## 8. Retrying after an optimistic lock failure: why blind retries are dangerous
 
-Giả sử worker A đã ghi dữ liệu nghiệp vụ cho chunk X, sau đó một extension lỗi khi cập nhật `StepExecution` vì nó giữ bản snapshot/version cũ. Nếu ứng dụng bắt exception rồi **chạy lại toàn bộ chunk** mà không biết transaction nào đã commit, kết quả có thể bị ghi trùng.
+Suppose worker A writes business data for chunk X, and then an extension fails while updating `StepExecution` because it holds a stale snapshot/version. If the application catches the exception and **re-executes the entire chunk** without knowing which transaction committed, results can be written twice.
 
-Không coi `OptimisticLockingFailureException` là lỗi “mạng tạm thời” mà chỉ cần tăng `retryLimit(100)`. Cần phân loại:
+Do not treat `OptimisticLockingFailureException` as a "transient network blip" solved by raising `retryLimit(100)`. Classify it instead:
 
-| Trạng thái | Câu hỏi phải trả lời | Hướng xử lý |
+| Condition | Question to answer | Remediation |
 | --- | --- | --- |
-| Stale `StepExecution` | Có hai tác nhân sửa **cùng execution** hay không? | Sửa ownership/lifecycle, không ghi lại snapshot cũ |
-| Hai launch cùng `JobInstance` | Cả hai dùng cùng identifying parameters? | Xử lý already-running/completed, dedup request |
-| SQL deadlock hoặc lock timeout | DB báo lỗi gì, hàng/bảng nào bị khóa? | Kiểm tra index, thứ tự lock, transaction, retry có giới hạn |
-| Connection pool hết | Có bao nhiêu worker/chunk/job cùng dùng datasource? | Giới hạn concurrency, điều chỉnh pool dựa trên metric |
-| Repo update chậm | `ExecutionContext` quá lớn, commit quá thường xuyên? | Giảm state, điều chỉnh chunk/partition, đo DB |
-| Remote worker nhận lại request | Worker cũ còn đang chạy/đã commit? | Dedupe/fencing/idempotency, kiểm tra repository và DB đích |
+| Stale `StepExecution` | Are two actors editing **the same execution**? | Fix ownership/lifecycle; do not rewrite stale snapshots |
+| Two launches for same `JobInstance` | Do both use the same identifying parameters? | Handle already-running/completed; deduplicate requests |
+| SQL deadlock or lock timeout | What DB error occurred and which row/table was locked? | Check indexes, lock order, transactions, bounded retries |
+| Connection pool exhausted | How many workers/chunks/jobs share the datasource? | Cap concurrency; size pool from metrics |
+| Slow repo updates | Is `ExecutionContext` huge or are commits too frequent? | Shrink state, adjust chunk/partition size, profile DB |
+| Remote worker receives duplicate request | Is the old worker still running or already committed? | Dedupe/fencing/idempotency; inspect repository and target DB |
 
-Nếu retry thực sự cần thiết ở tầng transaction/DAO, phải **đọc lại trạng thái hiện hành**, thực hiện lại thao tác **còn an toàn** và đảm bảo side effect không bị lặp. Không tự sửa `VERSION` bằng SQL và không bắt lỗi rồi ép `BatchStatus.COMPLETED`.
+If a retry at the transaction/DAO layer is truly required, you must **re-read current state**, replay only operations that remain **safe**, and ensure side effects do not duplicate. Never edit `VERSION` with SQL and never catch the error and force `BatchStatus.COMPLETED`.
 
-### 8.1. Các trường hợp lỗi ở ranh giới transaction
+### 8.1. Failure modes at transaction boundaries
 
-| Sự cố | Metadata | Dữ liệu nghiệp vụ | Rủi ro |
+| Incident | Metadata | Business data | Risk |
 | --- | --- | --- | --- |
-| Chunk rollback trong cùng transaction với metadata | Checkpoint rollback theo | Ghi DB của chunk rollback theo | Có thể làm lại phần chưa commit |
-| Dữ liệu đích dùng transaction manager độc lập với repository | Hai lần commit có thể lệch | Một phía có thể đã commit | Replay gây duplicate hoặc bỏ sót |
-| Worker gửi message sau DB commit rồi mất ACK | Repository có thể đã hoàn tất | DB đã có dữ liệu | Broker redelivery, tác dụng phụ lặp |
-| Extension sửa cùng StepExecution bằng bản stale | Optimistic lock failure | Có thể đã có side effect | Không biết chính xác nếu thiếu tracing/transaction |
-| Job manager timeout khi worker remote vẫn chạy | Trạng thái chưa chắc đã ổn định | Worker có thể tiếp tục commit | Nguy cơ hai worker chạy cùng partition |
+| Chunk rollback in same transaction as metadata | Checkpoint rolls back too | Chunk DB writes roll back too | Uncommitted portion can be redone |
+| Target data uses a separate transaction manager from repository | Two commits can diverge | One side may commit | Replay causes duplicates or skips |
+| Worker sends message after DB commit then loses ACK | Repository may be finished | DB already has data | Broker redelivery, duplicate side effects |
+| Extension edits same StepExecution with stale copy | Optimistic lock failure | Side effects may already have happened | Hard to trace without correlation/transactions |
+| Job manager times out while remote worker still runs | Status may not be settled | Worker may still commit | Risk of two workers running the same partition |
 
-Điểm then chốt là **hợp đồng transaction phải được xác nhận trên đúng datasource và transaction manager**. Việc repository tồn tại không biến mọi HTTP, file write hoặc transaction khác database thành một giao dịch nguyên tử.
+The key point is that **transaction contracts must be verified on the exact datasource and transaction manager**. The mere presence of a repository does not turn HTTP calls, file writes, or cross-database transactions into a single atomic unit.
 
-## 9. JobRepository database: isolation, connection pool và throughput
+## 9. JobRepository database: isolation, connection pool, and throughput
 
-### 9.1. Metadata database cũng là một tài nguyên chia sẻ
+### 9.1. The metadata database is also a shared resource
 
-Khi tăng số worker, metadata có thể trở thành nút thắt ngay cả khi reader và writer nghiệp vụ đủ nhanh. Mỗi worker ghi `StepExecution`/checkpoint, manager tổng hợp status, đồng thời job launcher tạo execution mới.
+As worker count increases, metadata can become the bottleneck even when business readers and writers are fast. Every worker writes `StepExecution`/checkpoints, the manager aggregates status, and job launchers create new executions.
 
-Ví dụ gần đúng với một triệu item, commit interval 100:
+Approximate example for one million items at commit interval 100:
 
 ```text
-1.000.000 item / 100 item/chunk
-    = khoảng 10.000 chunk chứa dữ liệu
+1,000,000 items / 100 items/chunk
+    = roughly 10,000 data-bearing chunks
 
-Khi chia thành 20 partition:
-    mỗi partition nhiều lần commit/checkpoint
-    + metadata tạo/hoàn tất StepExecution
-    + manager tổng hợp
+When split into 20 partitions:
+    each partition performs multiple commits/checkpoints
+    + metadata creates/completes StepExecutions
+    + manager aggregation
 ```
 
-`10.000` là **ước lượng số chunk chứa dữ liệu** trong tình huống không lỗi/filter. `COMMIT_COUNT` thực có thể khác do EOF, retry/rollback, và số câu SQL metadata không đơn giản bằng một câu cho mỗi chunk. Mục đích là hiểu khi commit interval giảm mạnh, tần suất giao dịch metadata có thể tăng.
+`10,000` is an **estimate of data-bearing chunks** without errors or filtering. Actual `COMMIT_COUNT` may differ due to EOF, retries/rollbacks, and metadata SQL statements do not map 1-to-1 to chunks. The point is to recognize that shrinking the commit interval dramatically increases metadata transaction frequency.
 
-### 9.2. Các nút thắt có thể gặp
+### 9.2. Potential bottlenecks
 
-| Nút thắt | Dấu hiệu | Hướng kiểm tra |
+| Bottleneck | Symptom | What to inspect |
 | --- | --- | --- |
-| Connection pool metadata cạn | Thread chờ lấy connection; launch/update chậm | Pool active/pending/timeout, tổng số worker |
-| Row lock/transaction contention | DB lock waits, deadlocks | Truy vấn chậm, lock graph, isolation |
-| Optimistic lock conflict | `VERSION` mismatch | Nhiều tác nhân cùng sửa execution? |
-| Metadata quá lớn | `ExecutionContext` serialize/ghi lâu | Kích thước context và tần suất update |
-| Database disk/log I/O | WAL/redo cao, commit latency tăng | Storage và transaction commit metrics |
-| Quá nhiều partition | Nhiều dòng `StepExecution`, startup/finish chậm | `gridSize` và actual partition count |
-| Retry storm | Job/worker lặp lỗi, số update tăng | Retry budget, backoff và root cause |
+| Metadata connection pool exhausted | Threads wait for connections; slow launch/updates | Pool active/pending/timeouts, total workers |
+| Row lock/transaction contention | DB lock waits, deadlocks | Slow queries, lock graphs, isolation |
+| Optimistic lock conflicts | `VERSION` mismatches | Are multiple actors editing the same execution? |
+| Oversized metadata | Slow `ExecutionContext` serialization/writes | Context size and update frequency |
+| Database disk/log I/O | High WAL/redo, rising commit latency | Storage and transaction commit metrics |
+| Too many partitions | Many `StepExecution` rows, slow startup/finish | `gridSize` and actual partition count |
+| Retry storm | Jobs/workers repeat failures, updates surge | Retry budgets, backoff, and root causes |
 
-Với remote partitioning, nhiều JVM có thể chia sẻ **cùng một repository database**, nên tăng số node không làm database metadata tự động tăng công suất. Tránh sử dụng một repository in-memory không chia sẻ trong hệ phân tán: các node sẽ không thống nhất JobExecution/StepExecution.
+In remote partitioning, multiple JVMs may share **the same repository database**, so adding nodes does not automatically scale metadata DB capacity. Avoid unshared in-memory repositories in distributed setups: nodes will not agree on `JobExecution`/`StepExecution` state.
 
-### 9.3. Sắp xếp tài nguyên cho ổn định
+### 9.3. Resource sizing for stability
 
-- Dùng database và schema metadata **phù hợp phiên bản** Spring Batch.
-- Chọn transaction manager/repository wiring nhất quán trên manager và worker.
-- Giới hạn số worker/chunk đang hoạt động theo CPU, I/O, connection pool và database metadata.
-- Đo thời gian `JobRepository` cập nhật và DB wait trước khi nâng thread pool.
-- Giữ `ExecutionContext` nhỏ; lưu **key/offset/checkpoint**, không nhét hàng triệu item vào context.
-- Tận dụng partition execution riêng để giảm tranh chấp state, không lạm dụng update một execution chung.
-- Không chạy batch schema migration trong khi job lớn đang cập nhật metadata nếu chưa có quy trình tương thích/đình chỉ chạy.
+- Use a database and metadata schema **matching your Spring Batch version**.
+- Keep transaction manager/repository wiring consistent across manager and workers.
+- Cap active workers/chunks based on CPU, I/O, connection pools, and metadata DB capacity.
+- Measure `JobRepository` update latency and DB waits before increasing thread pools.
+- Keep `ExecutionContext` small; store **keys/offsets/checkpoints**, never millions of items.
+- Leverage separate partition `StepExecution` records to reduce state contention instead of hammering one shared execution.
+- Never run batch schema migrations while large jobs are updating metadata without compatibility/maintenance windows.
 
-**Không tăng kích thước connection pool vô hạn:** database có giới hạn kết nối/lock/IOPS. Pool lớn có thể làm tranh chấp nặng hơn thay vì tăng throughput.
+**Do not grow the connection pool unboundedly:** databases have limits on connections, locks, and IOPS. An oversized pool can worsen contention instead of increasing throughput.
 
-## 10. Truy vấn SQL để chẩn đoán concurrent update
+## 10. SQL queries to diagnose concurrent updates
 
-### 10.1. Xem version và trạng thái step execution
+### 10.1. Viewing StepExecution versions and statuses
 
 ```sql
 SELECT
@@ -536,9 +536,9 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-**Cách đọc:** Nếu step `worker:partition0` có nhiều `StepExecution` lịch sử, hãy xác định chúng thuộc `JobExecution` nào, có restart hay không; không kết luận duplicate chỉ từ việc thấy nhiều ID khác nhau.
+**How to read:** If `worker:partition0` has multiple historical `StepExecution` rows, check which `JobExecution` each belongs to and whether restarts occurred; do not conclude duplication solely from seeing different IDs.
 
-### 10.2. Xem JobExecution và VERSION
+### 10.2. Viewing JobExecution and VERSION
 
 ```sql
 SELECT
@@ -556,9 +556,9 @@ WHERE JOB_INSTANCE_ID = ?
 ORDER BY JOB_EXECUTION_ID;
 ```
 
-Trong Spring Batch 5.x, cột `VERSION` là tín hiệu hữu ích để biết metadata đã thay đổi. Nhưng việc một version tăng nhiều lần **không tự chứng minh** đã có xung đột; repository cập nhật hợp lệ trong suốt vòng đời execution cũng làm version tăng.
+In Spring Batch 5.x, the `VERSION` column is a useful indicator that metadata changed. However, a version incrementing many times **does not by itself prove** a conflict occurred; valid repository updates throughout the execution lifecycle also increment version.
 
-### 10.3. Theo dõi partition qua nhiều lần restart
+### 10.3. Tracking partitions across multiple restarts
 
 ```sql
 SELECT
@@ -579,120 +579,120 @@ WHERE je.JOB_INSTANCE_ID = ?
 ORDER BY je.JOB_EXECUTION_ID, se.STEP_NAME;
 ```
 
-Các truy vấn trên dành cho **quan sát**, không sửa dữ liệu. Nếu cần đọc nội dung `ExecutionContext`, ưu tiên `JobExplorer`/API hỗ trợ của framework; `SHORT_CONTEXT` hoặc `SERIALIZED_CONTEXT` có format phụ thuộc serializer/phiên bản, không nên sửa trực tiếp trong DB.
+These queries are for **observation**, not editing data. If you need to read `ExecutionContext` contents, prefer `JobExplorer`/framework APIs; `SHORT_CONTEXT` or `SERIALIZED_CONTEXT` formats depend on serializer/version and should not be edited directly in the DB.
 
-### 10.4. Kết hợp với log, metrics và tracing
+### 10.4. Combining with logs, metrics, and tracing
 
-| Metric | Nguồn | Mục tiêu |
+| Metric | Source | Purpose |
 | --- | --- | --- |
-| Số optimistic lock failures theo phút | Application logs / tracing | Phát hiện xung đột metadata |
-| Tên `JobInstance`, `JobExecutionId`, `StepExecutionId` | Logging có context | Xác định hai tác nhân cùng sửa object nào |
-| `VERSION` mong đợi và thực tế | Lỗi DAO/log có kiểm soát | Hiểu stale update |
-| Transaction/commit latency | DB, APM, transaction manager | Tìm chi phí metadata |
-| DB lock wait/deadlocks | Database metrics | Tách lỗi lock khỏi version mismatch |
-| Pool active/pending/timeout | Datasource metrics | Phát hiện cạn connection |
-| Số worker, partition duration | Executor/JobRepository | Correlation với concurrency |
-| Read/write/commit/rollback counts | `BATCH_STEP_EXECUTION` | Đánh giá tiến độ/retry |
-| Duplicate/missing business keys | Database nghiệp vụ | Kiểm chứng restart có an toàn |
+| Optimistic lock failures per minute | Application logs / tracing | Detect metadata conflicts |
+| `JobInstance` name, `JobExecutionId`, `StepExecutionId` | Contextual logging | Identify which two actors edited which object |
+| Expected vs. actual `VERSION` | DAO errors/controlled logs | Understand stale updates |
+| Transaction/commit latency | DB, APM, transaction manager | Measure metadata overhead |
+| DB lock waits/deadlocks | Database metrics | Separate lock issues from version mismatches |
+| Pool active/pending/timeouts | Datasource metrics | Detect connection exhaustion |
+| Worker count, partition duration | Executor/JobRepository | Correlate with concurrency |
+| Read/write/commit/rollback counts | `BATCH_STEP_EXECUTION` | Assess progress/retries |
+| Duplicate/missing business keys | Business database | Verify restart safety |
 
-Không log toàn bộ `ExecutionContext` hoặc payload chứa PII/token. Định danh và các count kỹ thuật thường đã đủ để liên kết triệu chứng.
+Do not log entire `ExecutionContext` payloads or data containing PII/tokens. Identifiers and technical counters are normally sufficient to correlate symptoms.
 
-## 11. Restart và khôi phục sau lỗi cập nhật metadata
+## 11. Restart and recovery after metadata update failures
 
-### 11.1. Đừng tự sửa VERSION rồi chạy lại
+### 11.1. Do not manually edit VERSION and rerun
 
-Một lần lỗi optimistic locking có thể để lại trạng thái cần đối chiếu:
+An optimistic locking failure can leave state that needs reconciliation:
 
-1. Ghi lại `JobExecutionId`, `StepExecutionId`, tên partition và exception.
-2. Kiểm tra worker có đang chạy hoặc đang chờ transaction không.
-3. Kiểm tra repository: `BatchStatus`, `ExitStatus`, `VERSION` và checkpoint hiện tại.
-4. Kiểm tra database nghiệp vụ: business key nào đã commit, có side effect ngoài transaction không.
-5. Chỉ restart theo API Spring Batch khi job/execution ở trạng thái cho phép và worker cũ đã thực sự dừng.
-6. Giữ identifying parameters và ranh giới dữ liệu ổn định; bảo vệ ghi lặp/idempotency.
+1. Record `JobExecutionId`, `StepExecutionId`, partition name, and the exception.
+2. Check whether the worker is still running or waiting on a transaction.
+3. Inspect the repository: `BatchStatus`, `ExitStatus`, `VERSION`, and current checkpoint.
+4. Inspect the business database: which business keys committed, and whether out-of-transaction side effects occurred.
+5. Restart via Spring Batch APIs only when the job/execution is in a restartable state and the old worker has genuinely stopped.
+6. Keep identifying parameters and data boundaries stable; enforce duplicate-write protection/idempotency.
 
-Việc sửa `STATUS` thành `FAILED` hoặc nâng `VERSION` bằng SQL để “bỏ qua optimistic locking” khi worker vẫn còn chạy là rất rủi ro: đối tượng Java cũ có thể tiếp tục cập nhật, còn job mới có thể xử lý cùng dữ liệu.
+Setting `STATUS` to `FAILED` or bumping `VERSION` via SQL to "bypass optimistic locking" while a worker is still alive is very dangerous: the old Java instance can keep updating, while the new job processes the same data.
 
-### 11.2. Một partition đã hoàn thành khác một partition còn lỗi
+### 11.2. A completed partition differs from a failed partition
 
-Giả sử bốn partition, ba đã `COMPLETED`, một `FAILED`. Khi restart **cùng `JobInstance`**, những partition hoàn thành thường được bỏ qua theo chính sách mặc định và phần lỗi được xem xét chạy lại theo checkpoint.
+Suppose four partitions exist: three are `COMPLETED`, one is `FAILED`. When restarting **the same `JobInstance`**, completed partitions are normally skipped under default policy while the failed one is considered for rerun from its checkpoint.
 
-Không thay đổi partition key hoặc `gridSize` khiến cùng tên `partition2` đại diện dải ID mới trong khi metadata cũ vẫn tồn tại. `ExecutionContext` checkpoint cần mô tả **cùng miền dữ liệu** mới có giá trị.
+Do not change partition keys or `gridSize` so that the same name `partition2` maps to a new ID range while old metadata still exists. The `ExecutionContext` checkpoint must describe **the same data domain** to remain valid.
 
-### 11.3. Worker remote nhận request trùng
+### 11.3. Remote worker receives duplicate requests
 
-Một worker đã commit chunk rồi mất kết nối trước khi báo kết quả. Broker có thể redeliver `StepExecutionRequest`. Nếu hai worker xử lý trùng một `StepExecution`, rủi ro không chỉ là version mismatch mà còn là **ghi trùng dữ liệu nghiệp vụ**.
+A worker commits a chunk and then loses connectivity before reporting its result. The broker may redeliver `StepExecutionRequest`. If two workers execute the same `StepExecution` simultaneously, the risk is not just a version mismatch—it is **duplicate business data writes**.
 
-Giảm rủi ro bằng:
+Mitigate the risk by:
 
-- Định danh partition/step execution ổn định, correlation request và kiểm soát worker đang sở hữu phần việc.
-- Chống xử lý đồng thời cùng một partition bằng ownership/fencing khi cần.
-- Idempotent writer/unique business key, giới hạn retry và theo dõi redelivery.
-- Đối chiếu `JobRepository` với dữ liệu đích trước khi phát lại khi trạng thái mơ hồ.
+- Stable partition/step execution identity, request correlation, and tracking which worker owns the work.
+- Preventing concurrent execution of the same partition using ownership/fencing where needed.
+- Idempotent writers/unique business keys, bounded retries, and redelivery monitoring.
+- Reconciling `JobRepository` with target data before replaying when state is ambiguous.
 
-**Optimistic locking trên StepExecution không phải distributed lease cho một partition.** Nó phát hiện một số cập nhật metadata xung đột, nhưng không ngăn hai request cùng gọi hệ thống ngoài trước khi cập nhật version.
+**Optimistic locking on StepExecution is not a distributed lease for a partition.** It catches some conflicting metadata updates, but it does not stop two requests from calling external systems before the version update runs.
 
-## 12. Quy trình chẩn đoán theo loại lỗi
+## 12. Diagnostic workflow by error type
 
 ```mermaid
 flowchart TD
-    E["JobRepository update hoặc launch gặp lỗi"] --> Q{"Lỗi gì?"}
-    Q -->|"OptimisticLockingFailureException"| O["Kiểm tra StepExecutionId + VERSION<br/>ai đang cập nhật cùng execution?"]
-    Q -->|"AlreadyRunning / AlreadyComplete"| L["Kiểm tra identifying JobParameters<br/>và request duplicate"]
-    Q -->|"Deadlock / lock timeout"| D["Kiểm tra DB lock graph,<br/>transaction và retry budget"]
-    Q -->|"Pool timeout"| P["Đo connection pending,<br/>worker concurrency"]
-    Q -->|"Mất reply / worker không rõ"| R["Đối chiếu worker, broker,<br/>repository, dữ liệu đích"]
-    O --> S["Sửa ownership/state, không replay mù"]
+    E["JobRepository update or launch error"] --> Q{"What error?"}
+    Q -->|"OptimisticLockingFailureException"| O["Check StepExecutionId + VERSION<br/>who else is updating this execution?"]
+    Q -->|"AlreadyRunning / AlreadyComplete"| L["Check identifying JobParameters<br/>and duplicate requests"]
+    Q -->|"Deadlock / lock timeout"| D["Check DB lock graph,<br/>transactions, and retry budget"]
+    Q -->|"Pool timeout"| P["Measure pending connections,<br/>worker concurrency"]
+    Q -->|"Lost reply / unknown worker"| R["Reconcile worker, broker,<br/>repository, and target data"]
+    O --> S["Fix ownership/state, no blind replay"]
     L --> S
     D --> S
     P --> S
     R --> S
-    S --> V["Kiểm thử lỗi + restart<br/>và độ đúng business keys"]
+    S --> V["Test failure + restart<br/>and business key accuracy"]
 ```
 
-### Checklist trước khi tăng số worker
+### Checklist before increasing worker count
 
-- [ ] Reader/writer có thread-safe không, có giữ mutable state hay cursor dùng chung không?
-- [ ] Mỗi partition có `StepExecution` và `ExecutionContext` riêng không?
-- [ ] Một partition có thể bị hai worker cùng thực thi do timeout/redelivery không?
-- [ ] `JobRepository` và business database có dùng transaction manager đúng thiết kế không?
-- [ ] `JobInstance` có identifying parameters ổn định, chống duplicate launch không?
-- [ ] Datasource metadata có đủ connection, database có chịu được commit/sec không?
-- [ ] Có metric optimistic lock failures, DB deadlocks và pool pending riêng biệt không?
-- [ ] Checkpoint, retry/restart, idempotent write và data reconciliation đã được kiểm thử chưa?
+- [ ] Are readers/writers thread-safe, with no shared mutable state or cursor?
+- [ ] Does each partition have its own `StepExecution` and `ExecutionContext`?
+- [ ] Can two workers execute the same partition concurrently due to timeouts/redeliveries?
+- [ ] Do `JobRepository` and the business database use properly designed transaction managers?
+- [ ] Does `JobInstance` use stable identifying parameters preventing duplicate launches?
+- [ ] Does the metadata datasource have enough connections, and can the DB sustain commits/sec?
+- [ ] Are there separate metrics for optimistic lock failures, DB deadlocks, and pool pending waits?
+- [ ] Have checkpoints, retry/restart, idempotent writes, and data reconciliation been tested?
 
-## 13. Bài thực hành: mô phỏng concurrent update và tối ưu
+## 13. Hands-on exercise: simulating concurrent updates and optimizing
 
-**Tình huống:** Job tổng hợp 8 triệu hóa đơn, cần chạy với 12 worker. Khi chuyển từ hai lên 12 worker, ứng dụng bắt đầu xuất hiện `OptimisticLockingFailureException`, truy vấn metadata chậm và đôi lúc cùng kỳ dữ liệu bị khởi chạy hai lần từ scheduler và message consumer.
+**Scenario:** A job aggregates 8 million invoices and needs to run with 12 workers. When scaling from 2 to 12 workers, the application starts throwing `OptimisticLockingFailureException`, metadata queries slow down, and occasionally the same data period is launched twice from the scheduler and a message consumer.
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. **Baseline:** chạy một chunk step tuần tự, lưu thời gian job, `commitCount`, repository update latency và connection pool metrics.
-2. **Launch race:** gửi hai yêu cầu `JobLauncher.run(...)` đồng thời với cùng identifying `businessDate`. Quan sát `JobInstance` và kết quả/exceptions; không tự thêm timestamp định danh mới để né lỗi.
-3. **Version concept:** mô phỏng hai actor đọc cùng `VERSION=7`, actor đầu update thành 8; giải thích vì sao actor thứ hai không được ghi đè row bằng state cũ.
-4. **Multi-threaded chunk:** thử dùng `TaskExecutor` cùng reader/writer stateful trong môi trường cô lập; xác định rủi ro thread safety và checkpoint, kiểm tra thời điểm lỗi nếu có.
-5. **Partitioning:** chuyển sang 12 partition với `@StepScope` reader riêng; kiểm tra mỗi partition tạo một worker `StepExecution` khác nhau, tên ổn định và không chồng lấn ID.
-6. **Metadata load:** thử `chunkSize` 20, 100, 500 và pool 4, 8, 12. Ghi lại repository commit latency, DB lock wait, connection pending, tổng thời gian job và số execution.
-7. **Redelivery:** giả lập gửi trùng một request thực thi partition; kiểm chứng không cho hai worker viết cùng dữ liệu mà không có fencing/idempotency.
-8. **Failure/restart:** làm một partition lỗi sau vài chunk, xác nhận các partition hoàn thành không bị chạy lại sai cách khi restart cùng `JobInstance`.
-9. **Đối soát:** so sánh tập business keys duy nhất nguồn/đích; không chỉ cộng `READ_COUNT`/`WRITE_COUNT` của manager và worker, hoặc mọi execution lịch sử.
-10. **Báo cáo:** phân biệt ba nhóm nguyên nhân — stale metadata update, database lock/pool contention, duplicate job launch — rồi đề xuất thay đổi riêng cho từng nhóm.
+1. **Baseline:** run a sequential chunk step, recording job duration, `commitCount`, repository update latency, and connection pool metrics.
+2. **Launch race:** send two concurrent `JobLauncher.run(...)` calls with the same identifying `businessDate`. Observe `JobInstance` and outcomes/exceptions; do not inject a new identifying timestamp to dodge the error.
+3. **Version concept:** simulate two actors reading `VERSION=7`, with the first updating to 8; explain why the second actor must not overwrite the row with stale state.
+4. **Multi-threaded chunk:** test a `TaskExecutor` with a stateful reader/writer in an isolated environment; identify thread-safety and checkpoint risks and observe when failures occur.
+5. **Partitioning:** switch to 12 partitions with separate `@StepScope` readers; verify each partition creates a distinct worker `StepExecution`, stable names, and non-overlapping IDs.
+6. **Metadata load:** test `chunkSize` values of 20, 100, 500 and pools of 4, 8, 12. Record repository commit latency, DB lock waits, connection pending counts, total job time, and execution counts.
+7. **Redelivery:** simulate duplicate delivery of a partition execution request; verify two workers cannot write the same data without fencing/idempotency.
+8. **Failure/restart:** fail one partition after a few chunks and confirm completed partitions are not improperly rerun when restarting the same `JobInstance`.
+9. **Reconciliation:** compare distinct source/target business keys; do not simply sum manager and worker `READ_COUNT`/`WRITE_COUNT`, or sum across all historical executions.
+10. **Report:** distinguish three root-cause groups — stale metadata updates, database lock/pool contention, and duplicate job launches — and propose targeted fixes for each.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. `VERSION` trong `BATCH_STEP_EXECUTION` giúp phát hiện điều gì?
-2. Vì sao optimistic locking khác row-level lock và database isolation?
-3. Khi nào hai request `JobLauncher.run(...)` thuộc cùng `JobInstance`?
-4. Vì sao thêm identifying `run.id` ngẫu nhiên có thể làm duplicate launch trở nên nguy hiểm hơn?
-5. Multi-threaded step và partitioning khác nhau thế nào về số `StepExecution` và scope của reader?
-6. `@StepScope` có tạo bean riêng cho từng chunk thread không?
-7. Vì sao không thể retry mù `OptimisticLockingFailureException` bằng cách ghi lại stale `StepExecution`?
-8. Tại sao nhiều partition có execution riêng vẫn gây áp lực lên database metadata?
-9. Nếu metadata đã update nhưng side effect HTTP chưa/đã commit ngoài transaction, repository có bảo đảm exactly once không?
-10. Khi manager remote partitioning timeout, vì sao phải kiểm tra worker cũ trước khi gửi lại request?
-11. Để đánh giá contention, nên đo những chỉ số nào ngoài `VERSION` và `BatchStatus`?
-12. Khi restart, vì sao partition key và nguồn dữ liệu phải ổn định?
+1. What does `VERSION` in `BATCH_STEP_EXECUTION` help detect?
+2. Why does optimistic locking differ from row-level locks and database isolation?
+3. When do two `JobLauncher.run(...)` requests belong to the same `JobInstance`?
+4. Why can adding a random identifying `run.id` make duplicate launches more dangerous?
+5. How do a multi-threaded step and partitioning differ in `StepExecution` count and reader scope?
+6. Does `@StepScope` create a separate bean for each chunk thread?
+7. Why can't you blindly retry `OptimisticLockingFailureException` by rewriting a stale `StepExecution`?
+8. Why do multiple partitions with separate executions still put pressure on the metadata database?
+9. If metadata updated while an out-of-transaction HTTP side effect did or didn't commit, does the repository guarantee exactly-once?
+10. When a remote partitioning manager times out, why must you check the old worker before re-dispatching the request?
+11. To evaluate contention, what metrics should be measured besides `VERSION` and `BatchStatus`?
+12. On restart, why must partition keys and source data remain stable?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Spring Batch 5.2 — Domain Language of Batch](https://docs.spring.io/spring-batch/reference/5.2/domain.html).
 - [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html).
@@ -702,4 +702,4 @@ Thực hiện theo trình tự:
 - [Spring Batch 5.2 API — JobRepository](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/repository/JobRepository.html).
 - [Spring Batch 5.2 API — StepExecution](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/StepExecution.html).
 
-**Ghi nhớ:** Concurrent update trên `JobRepository` có thể là **stale update của cùng một metadata row**, **race khi launch cùng `JobInstance`**, hoặc **quá tải database** dù các partition cập nhật những row khác nhau. `VERSION`/optimistic locking phát hiện xung đột nhưng không giải quyết thread safety, transaction nghiệp vụ hoặc duplicate request. Hãy tách `StepExecution` theo partition khi phù hợp, giữ checkpoint/identifying parameters ổn định, giới hạn concurrency theo tài nguyên và chỉ restart sau khi đã xác minh trạng thái thực tế của worker lẫn dữ liệu đích.
+**Remember:** Concurrent updates on `JobRepository` can involve **stale updates to the same metadata row**, **launch races on the same `JobInstance`**, or **database overload** even when partitions update distinct rows. `VERSION`/optimistic locking detects conflicts but does not solve thread safety, business transactions, or duplicate requests. Separate `StepExecution` records by partition when appropriate, keep checkpoints/identifying parameters stable, cap concurrency to match resources, and restart only after verifying actual worker state and target data.

@@ -1,12 +1,12 @@
-# Relation cho domain
+# Domain Relations
 
-Trong REST API dùng hypermedia, một link có `href` để chỉ ra đích điều hướng và `rel` để mô tả mối quan hệ giữa resource hiện tại với đích đó. Các relation chuẩn như `self`, `next`, `collection` hoặc `search` đã có ngữ nghĩa được cộng đồng thống nhất. Tuy nhiên, domain của một hệ thống thường có những quan hệ riêng: đơn hàng có thể liên kết đến khoản thanh toán, phiếu giao hàng, hóa đơn hoặc lịch sử phê duyệt. Khi không có relation chuẩn phù hợp, API có thể định nghĩa **custom relation** để diễn đạt chính xác các mối quan hệ nghiệp vụ này.
+In a hypermedia-driven REST API, a link has an `href` to indicate the navigation target and a `rel` to describe the relationship between the current resource and that target. Standard relations such as `self`, `next`, `collection`, or `search` already have community-agreed semantics. However, a system's domain often has its own relationships: an order may link to payments, delivery notes, invoices, or approval history. When no standard relation fits, the API can define a **custom relation** to express these business relationships accurately.
 
-Spring HATEOAS biểu diễn relation bằng `LinkRelation`, gắn relation vào `Link` và hỗ trợ namespace custom relation trong HAL thông qua CURIE. Một vocabulary được thiết kế ổn định giúp client hiểu ý nghĩa link mà không phải phân tích URL, tên controller hay cấu trúc database của server.
+Spring HATEOAS represents relations with `LinkRelation`, attaches relations to `Link` objects, and supports namespacing custom relations in HAL via CURIEs. A stably designed vocabulary helps clients understand link semantics without parsing URLs, controller names, or the server's database schema.
 
-## 1. Link relation diễn tả điều gì?
+## 1. What Does a Link Relation Express?
 
-Relation mô tả mối quan hệ giữa resource chứa link và resource ở đích `href`. Ví dụ, một đơn hàng có link đến collection các khoản thanh toán:
+A relation describes the relationship between the resource containing the link and the resource at `href`. For example, an order has a link to a collection of payments:
 
 ```json
 {
@@ -22,13 +22,13 @@ Relation mô tả mối quan hệ giữa resource chứa link và resource ở �
 }
 ```
 
-Relation `payments` cho client biết link dẫn đến tập payment gắn với đơn hàng hiện tại. Nó không nói rằng đích được triển khai bởi `PaymentController`, bảng `order_payment` hay một microservice cụ thể. Những chi tiết đó thuộc implementation của server.
+The `payments` relation tells the client that the link leads to the set of payments associated with the current order. It does not say that the target is implemented by `PaymentController`, the `order_payment` table, or a specific microservice. Those details belong to the server's implementation.
 
-Relation nên trả lời câu hỏi: “Đích này có ý nghĩa gì đối với resource hiện tại?”. Tên relation không nên chỉ mô tả cách server lưu trữ dữ liệu hoặc tên một hàm nội bộ.
+A relation should answer the question: "What does this target mean for the current resource?" A relation name should not merely describe how the server stores data or the name of an internal function.
 
-## 2. Dùng relation chuẩn khi đã có ngữ nghĩa phù hợp
+## 2. Using Standard Relations When Semantics Fit
 
-IANA duy trì registry các link relation chuẩn. Spring HATEOAS cung cấp `IanaLinkRelations` để tham chiếu một số relation thường dùng mà không phải gõ chuỗi thủ công:
+IANA maintains a registry of standard link relations. Spring HATEOAS provides `IanaLinkRelations` to reference commonly used relations without typing strings manually:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -41,31 +41,31 @@ Link collection = Link.of("https://api.acme.example/orders",
         IanaLinkRelations.COLLECTION);
 ```
 
-Chỉ dùng relation chuẩn khi ý nghĩa link khớp với định nghĩa của relation đó. Không dùng `next` cho một link đến khoản thanh toán hoặc dùng `item` chỉ vì đích là một object. Việc tái sử dụng relation chuẩn sai ngữ nghĩa khiến client hiểu nhầm và làm hợp đồng API khó tiến hóa.
+Only use a standard relation when the link's meaning matches that relation's definition. Do not use `next` for a link to a payment, or `item` merely because the target is an object. Misusing standard relations causes clients to misinterpret links and makes the API contract harder to evolve.
 
-Nếu một quan hệ domain không có trong registry, hãy định nghĩa extension relation riêng. Không cần tạo custom relation cho mọi link: ưu tiên relation chuẩn khi chúng đã diễn đạt đúng ý nghĩa.
+If a domain relationship is not in the registry, define your own extension relation. There is no need to create custom relations for every link: prefer standard relations when they already express the right meaning.
 
-## 3. Khi nào cần custom relation?
+## 3. When Are Domain Custom Relations Needed?
 
-Custom relation hữu ích khi API cần mô tả một quan hệ đặc thù của domain mà relation chuẩn không bao phủ. Ví dụ:
+Custom relations are useful when an API needs to describe a domain-specific relationship not covered by standard relations. Examples:
 
-| Resource hiện tại | Custom relation | Resource đích |
+| Current Resource | Custom Relation | Target Resource |
 | --- | --- | --- |
-| Order | `payments` | Các khoản thanh toán của đơn hàng |
-| Order | `invoice` | Hóa đơn được phát hành cho đơn hàng |
-| Order | `shipment` | Thông tin giao hàng |
-| Payment | `refunds` | Các khoản hoàn tiền liên quan |
-| Approval | `reviewer` | Người phụ trách phê duyệt |
+| Order | `payments` | The order's payments |
+| Order | `invoice` | The invoice issued for the order |
+| Order | `shipment` | Delivery information |
+| Payment | `refunds` | Related refunds |
+| Approval | `reviewer` | Person responsible for approval |
 
-Tên relation cần có ngữ nghĩa rõ ràng, ổn định và được dùng nhất quán trong mọi representation. Ví dụ, nếu `payments` luôn có nghĩa là collection khoản thanh toán của order, không nên lúc khác dùng nó cho một payment đơn lẻ.
+Relation names should have clear, stable semantics and be used consistently across all representations. For instance, if `payments` always means the collection of payments for an order, do not use it elsewhere for a single payment.
 
-Hãy chọn số ít hoặc số nhiều theo loại resource đích và convention của API. Quan trọng nhất là duy trì một ý nghĩa nhất quán, không phải chọn một quy tắc đặt tên duy nhất cho mọi hệ thống.
+Choose singular or plural according to the target resource type and API conventions. Most importantly, maintain a consistent meaning rather than forcing a single naming rule across unrelated systems.
 
-## 4. Extension relation và URI định danh
+## 4. Extension Relations and Identifying URIs
 
-Theo quy tắc Web Linking, relation extension nên được định danh bằng URI tuyệt đối để tránh xung đột tên với relation của hệ thống khác. URI đó là định danh ngữ nghĩa, không nhất thiết phải là endpoint API thực thi thao tác.
+Under Web Linking rules, an extension relation should be identified by an absolute URI to avoid name collisions with relations from other systems. That URI is a semantic identifier, not necessarily the API endpoint executing an operation.
 
-Ví dụ vocabulary của Acme:
+Example Acme vocabulary:
 
 ```text
 https://api.acme.example/rels/payments
@@ -73,19 +73,19 @@ https://api.acme.example/rels/invoice
 https://api.acme.example/rels/shipment
 ```
 
-URI relation nên ổn định theo thời gian. Nếu có thể, hãy để URI mở được một trang tài liệu giải thích:
+Relation URIs should remain stable over time. If possible, let the URI resolve to a documentation page explaining:
 
-- Ý nghĩa của quan hệ giữa resource nguồn và resource đích.
-- Kiểu resource mà link thường trỏ đến.
-- Cardinality dự kiến: một resource hay một collection.
-- Các điều kiện nghiệp vụ làm link xuất hiện hoặc biến mất.
-- Cách client nên sử dụng link và media type liên quan.
+- The meaning of the relationship between the source resource and target resource.
+- The resource type the link typically points to.
+- Expected cardinality: a single resource or a collection.
+- Business conditions under which the link appears or disappears.
+- How clients should use the link and related media types.
 
-Không dùng URL có chứa phiên bản implementation, hostname nội bộ hoặc tên database. Nếu đổi hạ tầng, định danh relation vẫn phải giữ nguyên vì client có thể đã phụ thuộc vào ngữ nghĩa đó.
+Do not use URLs containing implementation versions, internal hostnames, or database names. If infrastructure changes, the relation identifier must stay the same because clients may already rely on those semantics.
 
-## 5. Khai báo vocabulary trong Java
+## 5. Declaring the Vocabulary in Java
 
-Tập trung các relation của domain trong một class giúp tránh typo và tạo một nơi tra cứu ý nghĩa:
+Centralizing domain relations in one class prevents typos and provides a single place to look up meanings:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -106,13 +106,13 @@ public final class OrderRelations {
 }
 ```
 
-`LinkRelation.of(...)` tạo đối tượng relation từ tên hoặc URI relation. Dùng hằng số thay cho string literal ở nhiều assembler giúp thay đổi vocabulary có kiểm soát và dễ rà soát.
+`LinkRelation.of(...)` creates a relation object from a relation name or URI. Using constants instead of string literals across multiple assemblers keeps vocabulary changes controlled and easy to audit.
 
-Có thể tách vocabulary theo bounded context nếu hệ thống lớn, ví dụ `OrderRelations`, `PaymentRelations` và `CustomerRelations`. Tránh tạo một class chứa hàng trăm relation không liên quan hoặc định nghĩa cùng một relation nhiều lần với các URI khác nhau.
+You can split vocabularies by bounded context in larger systems, such as `OrderRelations`, `PaymentRelations`, and `CustomerRelations`. Avoid creating one class holding hundreds of unrelated relations or defining the same relation multiple times with different URIs.
 
-## 6. Gắn custom relation vào Link
+## 6. Attaching Custom Relations to a Link
 
-Spring HATEOAS cho phép gắn một `LinkRelation` vào link bằng `withRel(...)` hoặc tạo link trực tiếp bằng `Link.of(...)`:
+Spring HATEOAS lets you attach a `LinkRelation` to a link via `withRel(...)` or construct a link directly via `Link.of(...)`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -125,9 +125,9 @@ Link paymentsLink = linkTo(methodOn(PaymentController.class)
         .withRel(OrderRelations.PAYMENTS);
 ```
 
-`methodOn(...)` tham chiếu handler để Spring HATEOAS suy ra URI từ mapping controller. `withRel(OrderRelations.PAYMENTS)` gắn ngữ nghĩa domain vào link. Khi route thay đổi, link builder vẫn dựa vào mapping thay vì một chuỗi URL tự ghép.
+`methodOn(...)` references the handler so Spring HATEOAS derives the URI from the controller mapping. `withRel(OrderRelations.PAYMENTS)` attaches domain semantics to the link. When routes change, the link builder relies on the mapping instead of a hardcoded concatenated URL string.
 
-Nếu chỉ có sẵn URI đích, có thể tạo link trực tiếp:
+If only the target URI is available, you can create the link directly:
 
 ```java
 Link invoiceLink = Link.of(
@@ -135,11 +135,11 @@ Link invoiceLink = Link.of(
         OrderRelations.INVOICE);
 ```
 
-Trong cả hai trường hợp, relation vẫn là hợp đồng ngữ nghĩa. Client nên theo `href` do server trả về và sử dụng relation để nhận biết loại quan hệ.
+In both cases, the relation remains the semantic contract. Clients should follow the `href` returned by the server and use the relation to identify the type of relationship.
 
-## 7. Ví dụ domain: Order liên kết Payments và Invoice
+## 7. Domain Example: Order Linking to Payments and Invoice
 
-Giả sử một đơn hàng có thể có nhiều khoản thanh toán và tối đa một hóa đơn. Controller khai báo các endpoint liên quan:
+Suppose an order can have multiple payments and at most one invoice. The controller declares the relevant endpoints:
 
 ```java
 import java.util.UUID;
@@ -164,13 +164,13 @@ class PaymentController {
     @GetMapping("/{orderId}/payments")
     CollectionModel<EntityModel<PaymentRepresentation>> allForOrder(
             @PathVariable("orderId") UUID orderId) {
-        // Trả về các khoản thanh toán của đơn hàng.
+        // Return the payments for the order.
         return paymentService.findAllForOrder(orderId);
     }
 }
 ```
 
-Ví dụ này minh họa mapping endpoint; kiểu trả về thực tế có thể được xây bằng `RepresentationModelAssembler` tương ứng. Trong assembler của Order, thêm các link theo điều kiện nghiệp vụ:
+This example illustrates the endpoint mapping; the actual return value can be constructed with a corresponding `RepresentationModelAssembler`. In the Order assembler, add links conditionally based on business rules:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -199,27 +199,27 @@ EntityModel<OrderRepresentation> toModel(Order order) {
 }
 ```
 
-Link `payments` xuất hiện khi đơn hàng có khoản thanh toán; link `invoice` xuất hiện khi hóa đơn đã được phát hành. Điều kiện công bố link là một phần của trạng thái nghiệp vụ mà API muốn client khám phá. Client không cần biết quy tắc nội bộ để quyết định có nên hiển thị khả năng xem khoản thanh toán hay hóa đơn.
+The `payments` link appears when the order has payments; the `invoice` link appears when an invoice has been issued. Link publication conditions are part of the business state that the API exposes for client discovery. Clients do not need to know internal rules to decide whether to show options for viewing payments or invoices.
 
-`OrderController`, `Order`, `OrderRepresentation` và `PaymentService` trong ví dụ là các kiểu miền/ứng dụng giả định. Khi tích hợp, giữ assembler và controller của dự án theo cấu trúc thực tế.
+`OrderController`, `Order`, `OrderRepresentation`, and `PaymentService` in this example are illustrative domain/application types. When integrating, follow your project's actual assembler and controller structure.
 
-`Order.getInvoiceHref()` trong ví dụ trả về URL hóa đơn dưới dạng `String`; nếu domain model đang giữ `URI`, hãy chuyển sang biểu diễn URI phù hợp với overload `Link.of(...)` mà ứng dụng sử dụng.
+`Order.getInvoiceHref()` in the example returns the invoice URL as a `String`; if your domain model holds a `URI`, convert it to a representation compatible with the `Link.of(...)` overload used by your application.
 
-## 8. CURIE: rút gọn custom relation trong HAL
+## 8. CURIE: Shortening Custom Relations in HAL
 
-Một extension relation được định danh bằng URI tuyệt đối có thể khá dài. HAL hỗ trợ CURIE (Compact URI) để biểu diễn relation có namespace ngắn hơn. Ví dụ URI relation:
+An extension relation identified by an absolute URI can be fairly long. HAL supports CURIEs (Compact URIs) to represent relations with a shorter namespace. For example, the relation URI:
 
 ```text
 https://api.acme.example/rels/payments
 ```
 
-có thể được serialize dưới dạng:
+can be serialized as:
 
 ```text
 acme:payments
 ```
 
-Response HAL có thể chứa khai báo CURIE và link đã được rút gọn:
+The HAL response can include a CURIE declaration and the shortened link:
 
 ```json
 {
@@ -241,11 +241,11 @@ Response HAL có thể chứa khai báo CURIE và link đã được rút gọn:
 }
 ```
 
-CURIE không thay đổi ngữ nghĩa của relation. Nó chỉ cung cấp cách viết gọn trong representation HAL. Client có thể mở rộng `acme:payments` dựa vào CURIE declaration để tìm URI relation đầy đủ và tài liệu mô tả.
+CURIEs do not change the semantics of a relation. They simply provide a compact notation in HAL representations. Clients can expand `acme:payments` using the CURIE declaration to obtain the full relation URI and its documentation.
 
-## 9. Cấu hình CurieProvider trong Spring HATEOAS
+## 9. Configuring CurieProvider in Spring HATEOAS
 
-Spring HATEOAS cung cấp `CurieProvider` và `DefaultCurieProvider` để tạo CURIE cho custom relation khi dùng HAL. Có thể đăng ký provider như một bean:
+Spring HATEOAS provides `CurieProvider` and `DefaultCurieProvider` to generate CURIEs for custom relations when using HAL. You can register the provider as a bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -266,67 +266,67 @@ class HypermediaConfiguration {
 }
 ```
 
-Tên namespace `acme` được dùng trước dấu hai chấm. URI template `{rel}` xác định cách mở rộng tên relation thành URI đầy đủ. Khi HAL được cấu hình trong Spring HATEOAS, provider cho phép serializer tạo phần `curies` và rút gọn custom relation phù hợp.
+The namespace name `acme` is placed before the colon. The URI template `{rel}` defines how to expand the relation name into the full URI. When HAL is configured in Spring HATEOAS, the provider enables the serializer to emit the `curies` section and shorten matching custom relations.
 
-Chỉ cấu hình CURIE khi media type HAL được dùng và hypermedia support HAL đã được bật. Với Spring Boot starter, phần hỗ trợ HAL thường được auto-configure; trong cấu hình thủ công, hãy bật hypermedia type HAL tương ứng. Các media type khác có thể biểu diễn relation URI đầy đủ hoặc áp dụng quy tắc riêng. Không giả định JSON thông thường tự hiểu CURIE.
+Only configure CURIEs when the HAL media type is used and HAL hypermedia support is enabled. With the Spring Boot starter, HAL support is typically auto-configured; in manual configuration, enable the corresponding HAL hypermedia type. Other media types may emit full relation URIs or apply their own rules. Do not assume plain JSON automatically understands CURIEs.
 
-## 10. Chọn tên relation và namespace
+## 10. Choosing Relation Names and Namespaces
 
-Một vocabulary tốt giúp client hiểu quan hệ mà không cần biết implementation. Khi thiết kế, nên thống nhất các nguyên tắc:
+A good vocabulary helps clients understand relationships without knowing the implementation. When designing, follow these consistent guidelines:
 
-- Dùng danh từ hoặc cụm danh từ diễn tả resource đích/quan hệ, ví dụ `payments`, `invoice`, `shipment`.
-- Dùng cùng một relation cho cùng ngữ nghĩa ở mọi endpoint.
-- Không tái sử dụng một relation cho các đích khác loại chỉ vì chúng có cùng URI pattern.
-- Ưu tiên relation chuẩn nếu định nghĩa chuẩn khớp hoàn toàn.
-- Dùng URI tuyệt đối ổn định cho extension relation.
-- Chọn một CURIE prefix ngắn, duy nhất trong representation, ví dụ `acme`.
-- Viết tài liệu cho từng relation để consumer hiểu semantics và cardinality.
+- Use nouns or noun phrases describing the target resource or relationship, such as `payments`, `invoice`, `shipment`.
+- Use the same relation for the same semantics across all endpoints.
+- Do not reuse one relation for different kinds of targets just because they share a URI pattern.
+- Prefer standard relations if a standard definition matches completely.
+- Use stable absolute URIs for extension relations.
+- Pick a short, unique CURIE prefix within the representation, such as `acme`.
+- Document each relation so consumers understand its semantics and cardinality.
 
-Không dùng relation như `getPayment`, `loadInvoice` hoặc `clickToShip` nếu mục đích là mô tả quan hệ đến resource. Tên như vậy trộn lẫn quan hệ dữ liệu với hành động hoặc chi tiết giao diện. Nếu cần mô tả hành động, dùng affordance cùng HTTP method và input metadata.
+Avoid relations like `getPayment`, `loadInvoice`, or `clickToShip` when the goal is to describe a relationship to a resource. Such names mix data relationships with actions or UI details. When you need to describe actions, use affordances along with HTTP methods and input metadata.
 
-## 11. Relation khác affordance như thế nào?
+## 11. How Do Relations Differ from Affordances?
 
-Relation và affordance có liên quan nhưng không thay thế nhau:
+Relations and affordances are related, but they do not replace each other:
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 | --- | --- | --- |
-| Link relation | Ý nghĩa quan hệ giữa resource nguồn và resource đích | `acme:payments` |
-| Affordance | Thao tác client có thể thực hiện, gồm method và dữ liệu đầu vào/đầu ra | `GET`, `POST` hoặc `DELETE` với metadata tương ứng |
-| URI template | Các biến có thể mở rộng trong URI | `{?status,page,size}` |
+| Link relation | Semantic relationship between the source resource and target resource | `acme:payments` |
+| Affordance | Operation a client can perform, including method and input/output data | `GET`, `POST`, or `DELETE` with corresponding metadata |
+| URI template | Variables that can be expanded in a URI | `{?status,page,size}` |
 
-Một link `acme:payments` có thể chỉ dẫn đến collection payment. Nếu collection đó có thao tác tạo payment, affordance có thể mô tả `POST` và request body. Relation vẫn nói link trỏ đến khoản thanh toán; affordance nói client có thể tương tác với endpoint bằng cách nào.
+An `acme:payments` link may point to a payments collection. If that collection supports creating a payment, an affordance can describe `POST` and the request body. The relation still says the link points to payments; the affordance tells the client how it can interact with the endpoint.
 
-Không mã hóa HTTP method vào tên relation. Cùng một resource đích có thể hỗ trợ nhiều thao tác và các thao tác có thể thay đổi theo trạng thái hoặc quyền của caller.
+Do not encode HTTP methods into relation names. The same target resource may support multiple operations, and available operations may change depending on state or caller permissions.
 
-## 12. Client nên tiêu thụ custom relation ra sao?
+## 12. How Should Clients Consume Custom Relations?
 
-Client hypermedia nên xem relation là một định danh ngữ nghĩa. Ví dụ, client nhận `acme:payments` thì có thể:
+Hypermedia clients should treat a relation as a semantic identifier. For example, a client receiving `acme:payments` can:
 
-1. Đọc CURIE declaration để mở rộng tên relation thành URI đầy đủ.
-2. Tra tài liệu relation nếu cần hiểu sâu hơn về semantics.
-3. Dùng `href` trong link để điều hướng đến collection payment.
-4. Đọc link và affordance trong response mới để khám phá khả năng tiếp theo.
+1. Read the CURIE declaration to expand the relation name into the full URI.
+2. Consult relation documentation if deeper understanding of semantics is needed.
+3. Use `href` in the link to navigate to the payments collection.
+4. Read links and affordances in the new response to discover subsequent capabilities.
 
-Client không nên phân tích `href` để đoán rằng `/orders/{id}/payments` là endpoint payment. Server có thể chuyển route sang một service khác hoặc thay đổi cấu trúc URI nhưng giữ relation và semantics ổn định.
+Clients should not parse `href` to guess that `/orders/{id}/payments` is the payment endpoint. The server may move the route to another service or change the URI structure while keeping the relation and semantics stable.
 
-Client tổng quát không nhất thiết phải hiểu mọi custom relation. Nó vẫn có thể lưu hoặc hiển thị link như một quan hệ chưa biết, trong khi client chuyên biệt có thể hiểu URI relation đã được tài liệu hóa và cung cấp trải nghiệm phù hợp.
+Generic clients do not necessarily need to understand every custom relation. They can still store or display the link as an unrecognized relation, while specialized clients can recognize documented relation URIs and deliver a tailored experience.
 
-## 13. Quản lý thay đổi vocabulary
+## 13. Managing Vocabulary Changes
 
-Custom relation là một phần của hợp đồng công khai. Khi đã phát hành, client có thể phụ thuộc vào tên và ngữ nghĩa của nó. Vì vậy:
+Custom relations are part of the public contract. Once released, clients may depend on their names and semantics. Therefore:
 
-- Không đổi URI relation chỉ vì đổi tên class hoặc package.
-- Không thay đổi semantics hiện có để phù hợp với một tính năng mới.
-- Nếu cần ngữ nghĩa khác, tạo relation mới và duy trì relation cũ trong giai đoạn tương thích.
-- Cập nhật tài liệu relation và ví dụ representation.
-- Kiểm thử các consumer quan trọng khi thay đổi cách serialize relation.
-- Dùng cùng một CURIE prefix và URI template trong toàn bộ API.
+- Do not change a relation URI just because a class or package was renamed.
+- Do not alter existing semantics to fit a new feature.
+- If different semantics are needed, create a new relation and retain the old one during a compatibility period.
+- Update relation documentation and representation examples.
+- Test key consumers when changing how relations are serialized.
+- Use the same CURIE prefix and URI template across the entire API.
 
-Nếu chỉ muốn thay đổi URL đích, có thể cập nhật `href` mà vẫn giữ relation. Đây là lợi ích quan trọng của việc tách semantics khỏi địa chỉ tài nguyên.
+If you only want to change the target URL, update `href` while keeping the relation. This is a major benefit of decoupling semantics from resource addresses.
 
-## 14. Kiểm thử custom relation
+## 14. Testing Custom Relations
 
-Unit test có thể kiểm tra relation được gắn đúng vào model:
+Unit tests can verify that relations are properly attached to the model:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -351,9 +351,9 @@ class OrderModelAssemblerTest {
 }
 ```
 
-`OrderFixtures` là fixture test giả định. Assertion `href` ở đây chỉ xác nhận route hiện tại của ví dụ; kiểm thử hợp đồng quan trọng nhất vẫn là relation đúng và link có đích hợp lệ.
+`OrderFixtures` is an assumed test fixture. The `href` assertion here only checks the example's current route; the most important contract test remains verifying the right relation and that the link has a valid target.
 
-Với HAL, kiểm tra response đã serialize để xác nhận CURIE và tên relation:
+With HAL, test the serialized response to verify CURIEs and relation names:
 
 ```java
 import java.util.UUID;
@@ -390,54 +390,54 @@ class OrderCustomRelationTest {
 }
 ```
 
-`ORDER_ID` cần được chuẩn bị trong dữ liệu test với một đơn hàng có khoản thanh toán để assembler thêm link. Nếu ứng dụng có nhiều CURIE provider hoặc thứ tự CURIE không cố định, nên kiểm tra bằng JSONPath lọc theo `name` thay vì cố định chỉ số `[0]`.
+`ORDER_ID` needs to be prepared in test data with an order that has payments so the assembler adds the link. If the application has multiple CURIE providers or CURIE ordering is not fixed, test using a JSONPath filter by `name` instead of hardcoding index `[0]`.
 
-Nên kiểm tra thêm:
+Additional checks to consider:
 
-- Relation chuẩn được dùng đúng semantics.
-- Custom relation URI là tuyệt đối và ổn định.
-- CURIE prefix không trùng với prefix khác trong representation.
-- URI template của CURIE mở rộng thành đúng relation URI.
-- Link xuất hiện và biến mất theo trạng thái domain như hợp đồng quy định.
-- Client vẫn theo `href` nếu route đích thay đổi.
-- Relation không bị nhầm với affordance hoặc HTTP method.
+- Standard relations are used with accurate semantics.
+- Custom relation URIs are absolute and stable.
+- CURIE prefixes do not collide with other prefixes in the representation.
+- CURIE URI templates expand to the exact relation URI.
+- Links appear and disappear according to domain state as specified by the contract.
+- Clients still follow `href` if the target route changes.
+- Relations are not confused with affordances or HTTP methods.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-**Dùng relation tùy ý như một label giao diện:** tên relation cần diễn tả semantics ổn định của liên kết, không phải câu chữ nút bấm.
+**Using arbitrary relation names as UI labels:** relation names must express stable link semantics, not button text.
 
-**Dùng relation chuẩn sai ngữ nghĩa:** client có thể hiểu nhầm link. Chỉ dùng IANA relation khi ý nghĩa khớp định nghĩa.
+**Misusing standard relations:** clients may misinterpret the link. Only use IANA relations when the meaning matches their definition.
 
-**Đặt extension relation bằng tên ngắn không namespace:** tên có thể va chạm với relation của API khác. Dùng URI tuyệt đối và CURIE trong HAL khi cần viết gọn.
+**Defining extension relations with un-namespaced short names:** names can collide with relations from other APIs. Use absolute URIs, and CURIEs in HAL when compact forms are needed.
 
-**Nhúng method vào relation:** relation không thay thế affordance. Dùng metadata affordance để mô tả thao tác.
+**Embedding methods in relations:** relations do not replace affordances. Use affordance metadata to describe operations.
 
-**Đổi semantics của relation đã phát hành:** client cũ có thể xử lý sai. Tạo relation mới khi ngữ nghĩa thay đổi.
+**Changing the semantics of an already published relation:** older clients may handle it incorrectly. Create a new relation when semantics change.
 
-**Cho rằng CURIE là một URL endpoint:** CURIE mở rộng tên relation thành URI định danh ngữ nghĩa; nó không nhất thiết là URL của resource đích.
+**Assuming a CURIE is an endpoint URL:** a CURIE expands a relation name into a semantic identifier URI; it is not necessarily the target resource's URL.
 
-**Cấu hình CURIE nhưng trả JSON thường:** CURIE là quy ước serialize của HAL. Client chỉ hiểu nó khi response dùng media type và cấu trúc hỗ trợ.
+**Configuring CURIEs while returning plain JSON:** CURIEs are a HAL serialization convention. Clients only understand them when the response uses a supporting media type and structure.
 
-**Kiểm thử chỉ dựa trên `href`:** route có thể đổi mà semantics vẫn giữ nguyên. Kiểm thử relation và cấu trúc hypermedia bên cạnh đích link.
+**Testing solely based on `href`:** routes can change while semantics stay the same. Test relations and hypermedia structure alongside link targets.
 
-## 16. Checklist thiết kế custom relation
+## 16. Custom Relation Design Checklist
 
-- Kiểm tra IANA registry trước khi định nghĩa relation mới.
-- Chọn tên relation mô tả ngữ nghĩa domain rõ ràng.
-- Dùng URI tuyệt đối ổn định cho extension relation.
-- Tập trung hằng số relation trong vocabulary class.
-- Gắn relation bằng `LinkRelation` khi tạo link trong Spring HATEOAS.
-- Dùng `WebMvcLinkBuilder` hoặc method mapping để tạo `href`.
-- Cấu hình `DefaultCurieProvider` nếu cần namespace relation trong HAL.
-- Giữ semantics relation độc lập với route và implementation.
-- Dùng affordance để mô tả method và input thay vì nhồi chúng vào tên relation.
-- Tài liệu hóa semantics, cardinality và điều kiện xuất hiện của link.
-- Kiểm thử relation, CURIE serialization và điều kiện nghiệp vụ.
-- Quản lý thay đổi vocabulary theo nguyên tắc tương thích ngược.
+- Check the IANA registry before defining a new relation.
+- Choose a relation name that clearly describes domain semantics.
+- Use stable absolute URIs for extension relations.
+- Centralize relation constants in a vocabulary class.
+- Attach relations with `LinkRelation` when building links in Spring HATEOAS.
+- Use `WebMvcLinkBuilder` or method mappings to construct `href`.
+- Configure `DefaultCurieProvider` if relation namespacing is needed in HAL.
+- Keep relation semantics independent of routes and implementation.
+- Use affordances to describe methods and inputs instead of stuffing them into relation names.
+- Document semantics, cardinality, and link appearance conditions.
+- Test relations, CURIE serialization, and business conditions.
+- Manage vocabulary changes with backward compatibility in mind.
 
-Custom relation giúp API mô tả những mối quan hệ đặc thù của domain bằng một vocabulary có thể mở rộng. Khi relation được định danh ổn định, gắn đúng vào `Link` và serialize bằng CURIE trong HAL khi cần, client có thể hiểu ý nghĩa của liên kết mà không phụ thuộc vào cấu trúc URL hay implementation nội bộ của Spring application.
+Custom relations allow an API to describe domain-specific relationships using an extensible vocabulary. When relations are stably identified, properly attached to `Link` objects, and serialized with CURIEs in HAL when needed, clients can understand link meanings without depending on URL structures or the internal implementation of the Spring application.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – HAL support and CURIEs](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)
 - [Spring HATEOAS API – LinkRelation](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/LinkRelation.html)

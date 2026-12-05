@@ -1,72 +1,72 @@
-# Đối chiếu trạng thái đã lưu với trạng thái thực của nhà cung cấp
+# Reconciling Stored State with Actual Provider State
 
-Service broker quản lý service instance thông qua Open Service Broker API (OSB API), nhưng tài nguyên thật thường nằm trong một hệ thống khác: database service, Kubernetes cluster, storage provider hoặc nền tảng SaaS. Broker lưu ID, plan, cấu hình và trạng thái operation trong repository của mình; provider lại quản lý trạng thái runtime của tài nguyên. Hai hệ thống có thể lệch nhau khi request timeout, worker bị dừng, provider xử lý chậm hoặc người vận hành thay đổi tài nguyên trực tiếp.
+A service broker manages service instances via the Open Service Broker API (OSB API), yet actual resources typically reside in an external system: a database service, Kubernetes cluster, storage provider, or SaaS platform. The broker persists IDs, plans, configurations, and operation states in its own repository; the provider manages the runtime state of those resources. The two systems can diverge when requests time out, workers crash, providers process slowly, or operators modify resources directly.
 
-**Reconciliation** là quá trình đối chiếu trạng thái broker đã lưu với trạng thái provider đang quan sát được, phân loại sai lệch và đưa hệ thống về trạng thái nhất quán theo chính sách. Mục tiêu không phải là ghi đè một bên bằng dữ liệu của bên kia trong mọi trường hợp. Broker cần phân biệt trạng thái mong muốn, trạng thái đã ghi nhận, trạng thái provider quan sát được và operation đang chạy trước khi quyết định sửa chữa.
+**Reconciliation** is the process of comparing the state persisted by the broker against the state observed at the provider, classifying discrepancies, and bringing the system back into a consistent state according to policy. The goal is not to blindly overwrite one side with the other in every scenario. The broker must distinguish desired state, recorded state, observed provider state, and active operations before deciding on remediation.
 
-Ví dụ: broker lưu instance `pg-orders-01` ở trạng thái `ACTIVE`, provider resource ID là `db-93a1`. Một lần worker gọi provider để mở rộng database đã thành công, nhưng broker bị restart trước khi ghi kết quả. Lần đối chiếu tiếp theo thấy database vẫn tồn tại và dung lượng đã tăng. Broker có thể cập nhật metadata sau khi xác minh operation; không nên tạo database mới hoặc đánh dấu instance mất chỉ vì bản ghi nội bộ chưa phản ánh thay đổi.
+For example, the broker stores instance `pg-orders-01` in `ACTIVE` state with provider resource ID `db-93a1`. A worker calls the provider to expand the database and succeeds, but the broker restarts before recording the outcome. The next reconciliation finds that the database still exists with increased capacity. The broker can update metadata after verifying the operation; it should not create a new database or mark the instance lost merely because its internal record has not yet reflected the change.
 
-## 1. Vì sao trạng thái broker và provider có thể khác nhau?
+## 1. Why Can Broker and Provider States Diverge?
 
-Broker và provider không chia sẻ một transaction database. Khi broker gọi API provider, hai hệ thống có thể hoàn thành ở các thời điểm khác nhau. Một số nguyên nhân thường gặp:
+The broker and provider do not share a single database transaction. When the broker calls the provider API, the two systems may complete work at different times. Common causes include:
 
-1. **Mất response:** provider đã tạo tài nguyên nhưng response bị mất trên đường truyền. Broker không biết thao tác đã thành công hay chưa.
-2. **Broker restart:** provider hoàn thành operation, nhưng tiến trình broker dừng trước khi cập nhật repository.
-3. **Operation bất đồng bộ:** provider trả job ID trước; broker hoặc worker chưa kịp cập nhật trạng thái cuối cùng.
-4. **Event đến trễ hoặc bị mất:** webhook/event từ provider không được nhận hoặc được xử lý ngoài thứ tự.
-5. **Thay đổi ngoài broker:** operator sửa, xóa, pause hoặc resize tài nguyên trực tiếp trên provider.
-6. **Eventual consistency:** API đọc provider chưa thấy kết quả vừa ghi dù lệnh tạo hoặc cập nhật đã được chấp nhận.
-7. **Lỗi đồng bộ dữ liệu:** mapping ID, plan, tenant hoặc parameters trong repository không được cập nhật cùng operation.
-8. **Tài nguyên mồ côi:** provider còn tài nguyên nhưng broker không có bản ghi tương ứng, hoặc broker còn bản ghi nhưng provider resource đã biến mất.
+1. **Lost response:** the provider created the resource, but the response was lost in transit. The broker does not know whether the operation succeeded.
+2. **Broker restart:** the provider finished the operation, but the broker process stopped before updating its repository.
+3. **Asynchronous operation:** the provider returned a job ID upfront; the broker or worker has not yet recorded the final state.
+4. **Delayed or lost events:** webhooks/events from the provider were missed or arrived out of order.
+5. **Out-of-band changes:** an operator modified, deleted, paused, or resized the resource directly at the provider.
+6. **Eventual consistency:** the provider read API does not yet reflect a recent write even though creation or update was accepted.
+7. **Data sync bugs:** ID mappings, plans, tenants, or parameters in the repository were not updated alongside the operation.
+8. **Orphaned resources:** the provider retains a resource without a corresponding broker record, or the broker retains a record after the provider resource has vanished.
 
-Một broker chỉ đọc trạng thái trong repository sẽ không phát hiện được tài nguyên bị xóa ngoài luồng. Ngược lại, một broker chỉ truy vấn provider cũng không thể biết tài nguyên đó thuộc instance OSB nào, platform nào hoặc operation nào nếu thiếu mapping bền vững.
+A broker that only reads its own repository will miss out-of-band resource deletions. Conversely, a broker that only queries the provider cannot tell which OSB instance, platform, or operation a resource belongs to without durable mappings.
 
-## 2. Phân biệt trạng thái mong muốn, trạng thái đã lưu và trạng thái quan sát
+## 2. Distinguishing Desired, Recorded, and Observed State
 
-Không nên dùng một cột `status` để đại diện cho tất cả thông tin. Ít nhất cần phân biệt ba khái niệm:
+Do not use a single `status` column to represent all information. Distinguish at least three concepts:
 
-| Khái niệm | Nguồn | Ví dụ | Câu hỏi được trả lời |
+| Concept | Source | Examples | Question Answered |
 |---|---|---|---|
-| Desired state | Request OSB và chính sách broker | `PRESENT`, `ABSENT`, plan `standard` | Broker/platform muốn tài nguyên ở trạng thái nào? |
-| Recorded state | Repository và operation store của broker | `PROVISIONING`, `ACTIVE`, `DELETING` | Broker đã ghi nhận điều gì? |
-| Observed state | API hoặc inventory của provider | `AVAILABLE`, `CREATING`, `DELETED`, `UNKNOWN` | Provider đang báo tài nguyên ở trạng thái nào? |
+| Desired state | OSB requests and broker policies | `PRESENT`, `ABSENT`, plan `standard` | What state do the broker/platform want the resource to be in? |
+| Recorded state | Broker's repository and operation store | `PROVISIONING`, `ACTIVE`, `DELETING` | What has the broker recorded so far? |
+| Observed state | Provider API or inventory | `AVAILABLE`, `CREATING`, `DELETED`, `UNKNOWN` | What state is the provider reporting for the resource? |
 
-Desired state thể hiện ý định. Recorded state thể hiện tiến trình nghiệp vụ mà broker đã lưu. Observed state là ảnh chụp trạng thái provider tại một thời điểm, có thể cũ hoặc chưa đầy đủ. Kết quả reconciliation được tạo ra bằng cách so sánh cả ba thông tin, không phải chỉ so sánh hai chuỗi trạng thái.
+Desired state expresses intent. Recorded state expresses the business progress persisted by the broker. Observed state is a point-in-time snapshot of provider state, which may be stale or incomplete. Reconciliation decisions come from comparing all three values, not just comparing two status strings.
 
-Ví dụ, nếu desired state là `ABSENT` vì platform đã gửi deprovision, recorded state là `DELETING`, còn provider báo `AVAILABLE`, đây có thể là operation xóa chưa hoàn tất. Broker không được đổi recorded state trở lại `ACTIVE` chỉ vì provider vẫn báo tài nguyên tồn tại. Ngược lại, nếu desired state là `PRESENT`, recorded state là `ACTIVE`, provider báo `DELETED`, đây là drift cần điều tra hoặc xử lý theo chính sách mất tài nguyên.
+For instance, if desired state is `ABSENT` because the platform sent a deprovision, recorded state is `DELETING`, and the provider reports `AVAILABLE`, this may simply be an unfinished deletion. The broker must not revert recorded state back to `ACTIVE` just because the provider still sees the resource. Conversely, if desired state is `PRESENT`, recorded state is `ACTIVE`, and the provider reports `DELETED`, that is drift requiring investigation or handling under the lost-resource policy.
 
-### 2.1. Mỗi hệ thống là nguồn chuẩn cho dữ liệu nào?
+### 2.1. Which System Is Authoritative for Which Data?
 
-Không có một nguồn chuẩn duy nhất cho mọi field:
+No single source is authoritative for every field:
 
-- Platform sở hữu ID service instance và binding mà nó gửi cho broker, cùng trạng thái quản lý ở phía platform.
-- Broker sở hữu mapping giữa OSB ID, service definition, plan, tenant, operation và provider resource ID.
-- Provider sở hữu trạng thái runtime của tài nguyên do provider quản lý, ví dụ database còn tồn tại, cluster đang ready hay volume đã bị xóa.
-- Broker policy quyết định cách chuyển đổi khi dữ liệu giữa các hệ thống không nhất quán.
+- The platform owns the service instance and binding IDs it sends to the broker, along with platform-side management state.
+- The broker owns the mapping among OSB IDs, service definitions, plans, tenants, operations, and provider resource IDs.
+- The provider owns the runtime state of provider-managed resources, such as whether a database exists, a cluster is ready, or a volume was deleted.
+- Broker policy governs transitions when data across systems is inconsistent.
 
-Vì vậy, provider báo `AVAILABLE` không tự chứng minh platform vẫn muốn giữ instance. Broker cần kiểm tra desired state và delete intent. Tương tự, repository ghi `ACTIVE` không chứng minh database còn tồn tại; broker cần đối chiếu provider khi có tín hiệu hoặc theo lịch.
+Thus, a provider reporting `AVAILABLE` does not prove the platform still wants to keep the instance. The broker must check desired state and delete intent. Likewise, a repository showing `ACTIVE` does not prove the database still exists; the broker must reconcile with the provider on signals or on a schedule.
 
-## 3. Những loại drift thường gặp
+## 3. Common Types of Drift
 
-Drift là khác biệt giữa trạng thái được broker mong đợi/ghi nhận và trạng thái quan sát từ provider. Có thể phân loại như sau:
+Drift is a discrepancy between the state expected/recorded by the broker and the state observed from the provider. It can be classified as follows:
 
-| Tình huống | Recorded state | Observed state | Cách hiểu ban đầu |
+| Situation | Recorded State | Observed State | Initial Interpretation |
 |---|---|---|---|
-| Tài nguyên bình thường | `ACTIVE` | `AVAILABLE` | Nhất quán |
-| Provider đang tạo | `PROVISIONING` | `CREATING` | Operation đang tiến triển |
-| Provider tạo xong nhưng broker chưa cập nhật | `PROVISIONING` hoặc `UNKNOWN` | `AVAILABLE` | Có thể là create thành công nhưng response/state update bị mất |
-| Broker ghi active nhưng provider không tìm thấy | `ACTIVE` | `NOT_FOUND` | Tài nguyên có thể đã bị xóa ngoài luồng hoặc mapping sai |
-| Broker ghi deleting nhưng provider vẫn available | `DELETING` | `AVAILABLE` | Deprovision đang chờ hoặc provider chưa hoàn tất |
-| Broker ghi deleted nhưng provider còn tài nguyên | `DELETED` | `AVAILABLE` | Có thể còn resource mồ côi hoặc provider trả dữ liệu cũ |
-| Không có bản ghi broker nhưng provider có resource mang tag broker | Không có | `AVAILABLE` | Ứng viên orphan cần xác minh ownership |
-| Plan/config trong broker khác provider | `ACTIVE`, plan A | `AVAILABLE`, plan B | Thay đổi ngoài luồng hoặc broker chưa ghi nhận update |
-| Provider không trả lời | Bất kỳ | `UNKNOWN` | Chưa đủ dữ liệu để kết luận drift |
+| Normal resource | `ACTIVE` | `AVAILABLE` | Consistent |
+| Provider still creating | `PROVISIONING` | `CREATING` | Operation in progress |
+| Provider finished creating, broker not updated | `PROVISIONING` or `UNKNOWN` | `AVAILABLE` | Likely succeeded creation with lost response/state update |
+| Broker shows active, provider cannot find | `ACTIVE` | `NOT_FOUND` | Resource may have been deleted out-of-band or mapping is wrong |
+| Broker shows deleting, provider still available | `DELETING` | `AVAILABLE` | Deprovision pending or provider unfinished |
+| Broker shows deleted, provider retains resource | `DELETED` | `AVAILABLE` | Possible orphaned resource or stale provider read |
+| No broker record, provider has broker-tagged resource | None | `AVAILABLE` | Orphan candidate requiring ownership verification |
+| Plan/config in broker differs from provider | `ACTIVE`, plan A | `AVAILABLE`, plan B | Out-of-band modification or broker missed update |
+| Provider unresponsive | Any | `UNKNOWN` | Insufficient evidence to conclude drift |
 
-Phân loại chỉ là bước đầu. Trước khi sửa, cần kiểm tra operation gần nhất, thời điểm cập nhật, provider request ID, resource tag, tenant và trạng thái consistency của provider.
+Classification is only the first step. Before remediating, check the latest operation, update timestamps, provider request IDs, resource tags, tenant, and provider consistency behavior.
 
-## 4. Kiến trúc reconciliation
+## 4. Reconciliation Architecture
 
-Một thiết kế phổ biến tách reconciliation thành các thành phần:
+A common design separates reconciliation into distinct components:
 
 ```mermaid
 flowchart TD
@@ -98,149 +98,149 @@ flowchart TD
     UPDATE --> REPO
 ```
 
-Các thành phần có trách nhiệm riêng:
+Each component has a clear responsibility:
 
-- **Candidate selector:** chọn instance cần kiểm tra, ví dụ instance active lâu chưa đối chiếu hoặc operation quá thời hạn.
-- **Lease/lock:** ngăn nhiều worker cùng sửa một instance trong cùng thời điểm.
-- **Repository:** cung cấp desired state, recorded state, version và provider resource ID.
-- **Provider adapter:** gọi API provider và chuyển response riêng của provider thành mô hình quan sát chung.
-- **Drift classifier:** xác định nhất quán, đang tiến triển, thiếu dữ liệu hoặc sai lệch thực sự.
-- **Repair policy:** quyết định cập nhật metadata, tiếp tục polling, retry, cleanup, đánh dấu lost hay chuyển sang manual review.
-- **Audit/metrics:** ghi lại quan sát, quyết định và kết quả sửa chữa.
+- **Candidate selector:** chooses instances to inspect, such as active instances overdue for reconciliation or timed-out operations.
+- **Lease/lock:** prevents multiple workers from mutating the same instance simultaneously.
+- **Repository:** supplies desired state, recorded state, version, and provider resource ID.
+- **Provider adapter:** calls provider APIs and normalizes provider-specific responses into a common observation model.
+- **Drift classifier:** determines consistency, in-progress work, missing data, or actual discrepancy.
+- **Repair policy:** decides whether to update metadata, continue polling, retry, clean up, mark lost, or escalate to manual review.
+- **Audit/metrics:** records observations, decisions, and remediation outcomes.
 
-Không nên để scheduler gọi trực tiếp API provider rồi tự sửa entity. Đưa logic vào use case giúp có thể gọi cùng một quy trình từ scheduled job, webhook, thao tác vận hành hoặc luồng fetch khi cần.
+Do not let a scheduler call provider APIs directly and mutate entities inline. Encapsulating logic in a use case allows the same workflow to run from scheduled jobs, webhooks, operational actions, or fetch paths when needed.
 
-## 5. Chọn thời điểm và phạm vi đối chiếu
+## 5. Choosing When and What to Reconcile
 
-Reconciliation có thể được kích hoạt theo ba cách:
+Reconciliation can be triggered in three ways:
 
-| Cách kích hoạt | Khi phù hợp | Điểm cần lưu ý |
+| Trigger | When Appropriate | Considerations |
 |---|---|---|
-| Theo lịch (periodic) | Kiểm tra định kỳ instance active, operation quá hạn và cleanup pending | Phải giới hạn tải provider và tránh nhiều replica chạy trùng |
-| Theo sự kiện (event-driven) | Provider gửi webhook khi resource đổi trạng thái | Event có thể trễ, trùng hoặc sai thứ tự; vẫn cần đối chiếu lại với provider |
-| Theo yêu cầu (on-demand) | Operator hoặc luồng nghiệp vụ cần kiểm tra một instance cụ thể | Không để request người dùng tạo ra hàng loạt lời gọi provider không giới hạn |
+| Scheduled (periodic) | Periodically checks active instances, overdue operations, and pending cleanups | Must limit provider load and avoid duplicate runs across replicas |
+| Event-driven | Provider sends webhooks on resource state changes | Events may be delayed, duplicated, or out-of-order; still verify against provider |
+| On-demand | Operator or business flow needs to inspect a specific instance | Prevent user requests from triggering unbounded provider calls |
 
-Một chiến lược thực tế là kết hợp event-driven với periodic sweep. Event giúp phát hiện thay đổi nhanh; sweep xử lý event bị mất và trạng thái chưa được đồng bộ. On-demand reconciliation hữu ích khi điều tra một instance cụ thể.
+A practical strategy combines event-driven triggers with periodic sweeps. Events detect changes quickly; sweeps catch missed events and unsynchronized states. On-demand reconciliation is useful when investigating a specific instance.
 
-Không nên gọi API provider cho mọi request fetch nếu không cần thiết. Fetch thường nên đọc trạng thái broker đã lưu để có độ trễ ổn định. Reconciliation có thể chạy riêng, cập nhật trạng thái, rồi fetch trả dữ liệu đã được kiểm chứng gần nhất. Nếu sản phẩm yêu cầu fetch phải xác minh provider trực tiếp, cần đặt timeout rõ ràng và xử lý trạng thái provider không sẵn sàng.
+Avoid calling provider APIs on every fetch request unnecessarily. Fetch should generally read the broker's persisted state for predictable latency. Reconciliation can run separately, update state, and let fetch serve the latest verified data. If the product requires fetch to verify the provider directly, enforce strict timeouts and handle provider unavailability gracefully.
 
-### 5.1. Lập lịch có giới hạn
+### 5.1. Bounded Scheduling
 
-Khi có nhiều instance, không thể kiểm tra tất cả cùng lúc. Candidate selector có thể ưu tiên:
+When managing many instances, you cannot inspect all of them at once. The candidate selector can prioritize:
 
-1. Operation `PROVISIONING`, `UPDATING` hoặc `DELETING` đã quá thời hạn dự kiến.
-2. Instance `ACTIVE` có `last_reconciled_at` cũ hơn ngưỡng cấu hình.
-3. Instance vừa nhận provider event.
-4. Bản ghi `CLEANUP_PENDING` hoặc `DRIFTED` cần retry.
-5. Resource được operator yêu cầu kiểm tra.
+1. `PROVISIONING`, `UPDATING`, or `DELETING` operations past their expected deadline.
+2. `ACTIVE` instances whose `last_reconciled_at` is older than a configured threshold.
+3. Instances that just received a provider event.
+4. `CLEANUP_PENDING` or `DRIFTED` records needing retries.
+5. Resources flagged for inspection by an operator.
 
-Dùng batch size và concurrency giới hạn. Phân tán thời điểm kiểm tra bằng jitter để tránh tất cả worker gọi provider vào cùng một thời điểm. Với provider có quota API, cần rate limit theo account/region/tenant.
+Use bounded batch sizes and concurrency. Spread check times with jitter so workers do not hit the provider in synchronized bursts. For providers with API quotas, rate-limit per account/region/tenant.
 
-## 6. Quy trình đối chiếu từng instance
+## 6. Per-Instance Reconciliation Flow
 
-Một lần reconciliation nên thực hiện các bước theo thứ tự:
+A reconciliation run should execute the following steps in order:
 
-1. **Đọc bản ghi broker:** lấy platform scope, instance ID, provider resource ID, desired state, recorded state, plan, version và operation gần nhất.
-2. **Kiểm tra điều kiện:** bỏ qua bản ghi đã bị xóa hoàn toàn, bản ghi đang có operation chưa hết hạn hoặc bản ghi đang bị worker khác giữ lease.
-3. **Đọc provider:** gọi adapter bằng provider resource ID hoặc correlation tag đã được lưu.
-4. **Chuẩn hóa kết quả:** chuyển response provider thành `AVAILABLE`, `CREATING`, `UPDATING`, `DELETING`, `DELETED`, `NOT_FOUND`, `UNKNOWN` hoặc trạng thái tương đương.
-5. **Phân loại drift:** so sánh desired, recorded, observed và operation intent.
-6. **Áp dụng policy:** cập nhật trạng thái, tiếp tục polling, retry, phát cảnh báo hoặc tạo cleanup operation.
-7. **Ghi kết quả nguyên tử:** dùng optimistic version hoặc transaction để không ghi đè thay đổi mới hơn.
-8. **Ghi audit và metric:** lưu thời điểm, provider request ID, loại drift, policy được áp dụng và kết quả.
+1. **Read broker record:** fetch platform scope, instance ID, provider resource ID, desired state, recorded state, plan, version, and latest operation.
+2. **Check eligibility:** skip fully purged records, records with non-expired active operations, or records currently leased by another worker.
+3. **Query provider:** invoke the adapter using the persisted provider resource ID or correlation tags.
+4. **Normalize outcome:** map provider responses to `AVAILABLE`, `CREATING`, `UPDATING`, `DELETING`, `DELETED`, `NOT_FOUND`, `UNKNOWN`, or equivalents.
+5. **Classify drift:** compare desired, recorded, observed, and operation intent.
+6. **Apply policy:** update state, continue polling, retry, raise an alert, or enqueue a cleanup operation.
+7. **Persist atomically:** use optimistic versioning or transactions to avoid overwriting newer mutations.
+8. **Record audit and metrics:** persist timestamp, provider request ID, drift type, applied policy, and outcome.
 
 ```mermaid
 flowchart TD
-    START[Chọn instance]
-    READ[Đọc desired, recorded, version, operation]
-    ELIGIBLE{Có thể reconcile?}
-    SKIP[Bỏ qua / thử lại sau]
-    INSPECT[Gọi provider inspect]
-    RESULT{Kết quả provider}
-    UNKNOWN[UNKNOWN / lỗi tạm thời]
-    COMPARE[So sánh ba trạng thái]
-    REPAIR{Policy repair}
-    SAFE[Update metadata hoặc state]
-    RETRY[Retry có backoff]
+    START[Select instance]
+    READ[Read desired, recorded, version, operation]
+    ELIGIBLE{Eligible to reconcile?}
+    SKIP[Skip / retry later]
+    INSPECT[Call provider inspect]
+    RESULT{Provider result}
+    UNKNOWN[UNKNOWN / transient error]
+    COMPARE[Compare all three states]
+    REPAIR{Repair policy}
+    SAFE[Update metadata or state]
+    RETRY[Retry with backoff]
     MANUAL[Manual review / alert]
     SAVE[CAS update + audit]
-    END[Hoàn tất]
+    END[Done]
 
     START --> READ --> ELIGIBLE
-    ELIGIBLE -->|Không| SKIP
-    ELIGIBLE -->|Có| INSPECT --> RESULT
+    ELIGIBLE -->|No| SKIP
+    ELIGIBLE -->|Yes| INSPECT --> RESULT
     RESULT -->|Timeout / 429 / 5xx| UNKNOWN --> RETRY
-    RESULT -->|Quan sát hợp lệ| COMPARE --> REPAIR
-    REPAIR -->|Sửa an toàn| SAFE --> SAVE --> END
-    REPAIR -->|Chờ provider| RETRY
-    REPAIR -->|Không đủ căn cứ| MANUAL --> SAVE
+    RESULT -->|Valid observation| COMPARE --> REPAIR
+    REPAIR -->|Safe repair| SAFE --> SAVE --> END
+    REPAIR -->|Wait for provider| RETRY
+    REPAIR -->|Insufficient evidence| MANUAL --> SAVE
 ```
 
-Nếu provider trả lỗi mạng, rate limit hoặc server error, kết quả phải được xem là `UNKNOWN`, không phải `NOT_FOUND`. Một lần kiểm tra không thành công không đủ căn cứ để đánh dấu instance đã mất hoặc xóa tài nguyên.
+If the provider returns a network error, rate limit, or server error, treat the result as `UNKNOWN`, not `NOT_FOUND`. A single failed inspection is not sufficient evidence to mark an instance lost or delete resources.
 
-## 7. Chính sách xử lý theo từng loại sai lệch
+## 7. Remediation Policies by Discrepancy Type
 
-Không phải drift nào cũng nên tự động sửa. Bảng dưới đây là chính sách tham khảo; mỗi broker cần quyết định dựa trên loại tài nguyên, mức độ quan trọng và khả năng khôi phục.
+Not all drift should be repaired automatically. The table below is a reference policy; each broker must decide based on resource type, criticality, and recoverability.
 
-| Drift | Hành động an toàn ban đầu | Hành động cần tránh |
+| Drift | Safe Initial Action | Action to Avoid |
 |---|---|---|
-| `PROVISIONING` nhưng provider đã `AVAILABLE` | Xác minh provider operation ID và resource mapping; nếu khớp, hoàn tất operation và cập nhật `ACTIVE` | Tạo thêm tài nguyên mới |
-| `ACTIVE` nhưng provider `NOT_FOUND` ổn định | Kiểm tra tenant, resource ID, operation gần nhất và xác nhận qua lần đọc thứ hai; đánh dấu `LOST` hoặc chuyển manual review | Tự tạo lại database và ghi đè dữ liệu cũ |
-| `DELETING` nhưng provider vẫn `AVAILABLE` | Kiểm tra delete job; tiếp tục hoặc khởi chạy lại delete theo operation idempotent | Chuyển instance về `ACTIVE` chỉ vì provider còn thấy resource |
-| `DELETED` nhưng provider còn resource | Xác minh ownership tag và tombstone; tạo cleanup task nếu chắc chắn thuộc instance đã xóa | Xóa mọi resource cùng tên hoặc cùng tenant |
-| Provider tồn tại nhưng broker không có record | Đưa vào orphan candidate/quarantine; kiểm tra tag, tenant và tuổi resource | Xóa ngay khi chỉ thấy resource không có mapping |
-| Plan hoặc parameters khác | Phân biệt update đã hoàn tất, thay đổi ngoài luồng và khác biệt do provider chuẩn hóa | Ghi đè parameters hoặc hạ cấp plan tự động |
-| Provider `UPDATING` lâu hơn SLA | Kiểm tra operation/job, retry polling và cảnh báo nếu quá hạn | Gửi update thứ hai song song |
-| Provider trả `UNKNOWN` | Giữ nguyên recorded state, tăng lần lỗi và retry có backoff | Đánh dấu `DELETED` hoặc `FAILED` chỉ từ lỗi truy vấn |
+| `PROVISIONING` yet provider is `AVAILABLE` | Verify provider operation ID and resource mapping; if matched, complete operation and update to `ACTIVE` | Creating another new resource |
+| `ACTIVE` yet provider consistently `NOT_FOUND` | Check tenant, resource ID, latest operation, and confirm via a second read; mark `LOST` or escalate to manual review | Recreating a fresh database and overwriting old data |
+| `DELETING` yet provider still `AVAILABLE` | Check delete job; resume or re-trigger idempotent deletion | Reverting instance to `ACTIVE` just because provider still sees resource |
+| `DELETED` yet provider retains resource | Verify ownership tags and tombstone; schedule cleanup task if confirmed to belong to deleted instance | Deleting all resources sharing the same name or tenant |
+| Provider resource exists with no broker record | Move to orphan candidate/quarantine; inspect tags, tenant, and resource age | Immediately deleting any unmapped resource |
+| Plan or parameters differ | Distinguish completed updates, out-of-band changes, and provider normalization differences | Automatically overwriting parameters or downgrading plans |
+| Provider `UPDATING` longer than SLA | Inspect operation/job, retry polling, and alert if overdue | Sending a second concurrent update |
+| Provider returns `UNKNOWN` | Keep recorded state, increment error count, and retry with backoff | Marking `DELETED` or `FAILED` solely from query errors |
 
-### 7.1. Khi provider không tìm thấy resource
+### 7.1. When the Provider Cannot Find the Resource
 
-`NOT_FOUND` cần được phân biệt với lỗi xác thực, sai region, sai account hoặc API chưa đồng bộ. Trước khi kết luận tài nguyên mất, broker nên:
+`NOT_FOUND` must be distinguished from authentication errors, wrong regions, wrong accounts, or unsynchronized APIs. Before concluding a resource is lost, the broker should:
 
-- Xác minh provider account và region được lưu trong instance record.
-- Xác minh resource ID không bị thay đổi hoặc mapping sai.
-- Kiểm tra operation gần nhất có đang tạo, restore hoặc chuyển region hay không.
-- Nếu provider có eventual consistency, đợi grace period và đọc lại.
-- Dùng inventory/tag query nếu provider hỗ trợ để tìm resource theo correlation ID.
-- Chỉ đánh dấu `LOST` hoặc tạo incident khi có đủ bằng chứng.
+- Verify the provider account and region stored in the instance record.
+- Verify the resource ID was not altered or mismapped.
+- Check whether the latest operation is creating, restoring, or migrating regions.
+- If the provider has eventual consistency, wait a grace period and re-read.
+- Use inventory/tag queries if supported by the provider to locate resources by correlation ID.
+- Only mark `LOST` or raise an incident once sufficient evidence exists.
 
-Không nên tự động provision resource mới để thay thế resource đã mất nếu dữ liệu cũ có thể không khôi phục được. Với database, việc tạo database rỗng có cùng instance ID có thể khiến platform tưởng rằng dữ liệu ban đầu vẫn còn. Quyết định restore, recreate hoặc báo lỗi phải theo chính sách recovery của service.
+Do not automatically provision a replacement resource for a lost one if prior data cannot be recovered. With a database, creating an empty database under the same instance ID can trick the platform into believing original data remains intact. Decisions to restore, recreate, or fail must follow the service's recovery policy.
 
-### 7.2. Khi provider còn resource sau deprovision
+### 7.2. When the Provider Retains a Resource After Deprovision
 
-Nếu desired state đã là `ABSENT` nhưng provider vẫn báo `AVAILABLE`, broker cần kiểm tra delete operation. Nếu operation chưa chạy hoặc thất bại tạm thời, tạo lại cleanup task bằng cùng resource ID. Nếu provider xác nhận resource đã được chuyển sang tài khoản khác hoặc ownership không rõ, chuyển manual review.
+If desired state is already `ABSENT` yet the provider still reports `AVAILABLE`, the broker must inspect the delete operation. If the operation never ran or failed transiently, recreate a cleanup task using the same resource ID. If the provider indicates the resource was transferred to another account or ownership is unclear, escalate to manual review.
 
-Một resource có tag do broker tạo, ví dụ `broker-instance-id`, `platform-id` và `tenant-id`, giúp xác minh ownership. Tag chỉ là bằng chứng hỗ trợ; cần kiểm tra cả account, region và mapping lưu trong repository.
+Broker-applied tags such as `broker-instance-id`, `platform-id`, and `tenant-id` help verify ownership. Tags are supporting evidence only; also verify account, region, and repository mappings.
 
-## 8. Mô hình dữ liệu hỗ trợ reconciliation
+## 8. Data Model Supporting Reconciliation
 
-Một bản ghi instance có thể lưu các field sau:
+An instance record can store the following fields:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `platform_instance_id` | Phân vùng dữ liệu theo platform nếu broker phục vụ nhiều platform |
-| `service_instance_id` | ID do platform cấp trong OSB API |
-| `service_definition_id`, `plan_id` | Offering và plan đã chọn |
-| `provider_account_id`, `provider_region` | Phạm vi gọi API provider |
-| `provider_resource_id` | ID tài nguyên thật ở provider |
-| `desired_state` | `PRESENT` hoặc `ABSENT` theo intent đã chấp nhận |
-| `recorded_state` | Trạng thái nội bộ gần nhất của broker |
-| `provider_observed_state` | Trạng thái provider ở lần đối chiếu gần nhất |
-| `provider_observed_at` | Thời điểm đọc provider thành công |
-| `last_reconciled_at` | Thời điểm reconciliation gần nhất |
-| `reconcile_version` | Version dùng cho optimistic locking |
-| `last_operation_id` | Operation đang chạy hoặc gần nhất |
-| `last_reconcile_error` | Mã lỗi đã chuẩn hóa, không chứa secret |
+| `platform_instance_id` | Partitions data by platform if the broker serves multiple platforms |
+| `service_instance_id` | Platform-assigned ID in OSB API |
+| `service_definition_id`, `plan_id` | Selected offering and plan |
+| `provider_account_id`, `provider_region` | Scope for provider API calls |
+| `provider_resource_id` | Actual resource ID at the provider |
+| `desired_state` | `PRESENT` or `ABSENT` per accepted intent |
+| `recorded_state` | Latest internal broker state |
+| `provider_observed_state` | Provider state from the most recent reconciliation |
+| `provider_observed_at` | Timestamp of the last successful provider read |
+| `last_reconciled_at` | Timestamp of the latest reconciliation |
+| `reconcile_version` | Version used for optimistic locking |
+| `last_operation_id` | Currently running or latest operation |
+| `last_reconcile_error` | Normalized error code, containing no secrets |
 
-Không nhất thiết phải lưu `provider_observed_state` nếu có thể truy xuất từ audit/observation table. Tuy nhiên, lưu thời điểm quan sát và kết quả gần nhất giúp operator biết dữ liệu hiện tại mới đến đâu. Không ghi đè `recorded_state` bằng `provider_observed_state` nếu hai state có ý nghĩa khác nhau.
+Persisting `provider_observed_state` is not strictly required if it can be read from an audit/observation table. However, storing the latest observation timestamp and outcome helps operators assess data freshness. Do not overwrite `recorded_state` with `provider_observed_state` when the two states carry different semantics.
 
-Với binding, có thể áp dụng mô hình tương tự, bổ sung `binding_id`, `consumer_id`, provider credential ID hoặc secret reference, volume/log resource ID và desired state riêng. Một instance có thể còn `ACTIVE` trong khi một binding bị `LOST`; không gộp trạng thái hai loại tài nguyên.
+A similar model applies to bindings, adding `binding_id`, `consumer_id`, provider credential ID or secret reference, volume/log resource ID, and a separate desired state. An instance may remain `ACTIVE` while a binding becomes `LOST`; never conflate the states of both resource types.
 
-## 9. Cài đặt provider adapter
+## 9. Implementing the Provider Adapter
 
-Provider adapter che giấu khác biệt API của từng nhà cung cấp và trả về một mô hình quan sát chung. Use case reconciliation không nên chứa logic riêng của AWS, Kubernetes, PostgreSQL hoặc một SaaS cụ thể.
+The provider adapter hides API differences across providers and returns a unified observation model. The reconciliation use case should not contain logic specific to AWS, Kubernetes, PostgreSQL, or a particular SaaS.
 
-Ví dụ các kiểu dữ liệu do ứng dụng định nghĩa:
+Example application-defined types:
 
 ```java
 public enum ProviderResourceState {
@@ -267,9 +267,9 @@ public interface ProviderResourceClient {
 }
 ```
 
-Các type `ProviderObservation`, `ProviderResourceClient` và enum trên là model của ứng dụng, không phải class được OSB hoặc Spring Cloud Open Service Broker cung cấp. Adapter cụ thể chuyển mã trạng thái provider sang enum chung, chuẩn hóa lỗi và không để lộ credential trong exception.
+The `ProviderObservation`, `ProviderResourceClient`, and enum types above are application models, not classes provided by OSB or Spring Cloud Open Service Broker. Specific adapters map provider status codes to the common enum, normalize errors, and avoid exposing credentials in exceptions.
 
-Ví dụ adapter cần phân biệt lỗi:
+Example adapter distinguishing errors:
 
 ```java
 public Mono<ProviderObservation> inspect(String resourceId) {
@@ -284,11 +284,11 @@ public Mono<ProviderObservation> inspect(String resourceId) {
 }
 ```
 
-`providerApi`, `toObservation()` và các exception là abstraction minh họa. Nếu provider trả `403`, broker cần phân biệt credential hết hạn, thiếu permission hoặc resource không thuộc account hiện tại; không ánh xạ `403` thành `NOT_FOUND`.
+`providerApi`, `toObservation()`, and the exceptions are illustrative abstractions. If the provider returns `403`, the broker must distinguish expired credentials, missing permissions, or resources belonging to another account; never map `403` to `NOT_FOUND`.
 
-## 10. Ví dụ use case reconciliation với Reactor
+## 10. Example Reconciliation Use Case with Reactor
 
-Use case đọc snapshot từ repository, gọi provider adapter, phân loại drift và cập nhật theo version. Các abstraction trong ví dụ do ứng dụng xây dựng.
+The use case reads a snapshot from the repository, invokes the provider adapter, classifies drift, and updates conditionally by version. Abstractions in the example are application-defined.
 
 ```java
 @Service
@@ -336,20 +336,20 @@ public class InstanceReconciliationService {
 }
 ```
 
-`InstanceRepository`, `ReconciliationPolicy`, `ReconciliationResult`, `ResourceAbsentException` và `ProviderTemporarilyUnavailableException` là thành phần tùy biến. `applyIfVersionMatches()` cần cập nhật có điều kiện theo version; nếu version đã thay đổi do request OSB mới, quyết định cũ phải bị từ chối và reconciliation chạy lại với snapshot mới.
+`InstanceRepository`, `ReconciliationPolicy`, `ReconciliationResult`, `ResourceAbsentException`, and `ProviderTemporarilyUnavailableException` are custom components. `applyIfVersionMatches()` must perform conditional updates by version; if the version changed due to a newer OSB request, the stale decision must be rejected and reconciliation rerun against the fresh snapshot.
 
-Trong code production, cần bổ sung:
+In production code, add:
 
-- Lease hoặc distributed lock theo platform/instance để giảm xử lý trùng.
-- Timeout cho provider API và retry có giới hạn.
-- Phân biệt provider not found chắc chắn với lỗi account, region, permission hoặc eventual consistency.
-- Audit record cho cả kết quả nhất quán và drift đã sửa.
-- Giới hạn concurrency khi xử lý batch.
-- Không dùng `.block()` trong reactive request path.
+- Per-platform/instance leases or distributed locks to reduce duplicate work.
+- Provider API timeouts and bounded retries.
+- Clear distinction between confirmed provider not-found and account, region, permission, or eventual-consistency errors.
+- Audit records for both consistent results and remediated drift.
+- Concurrency limits during batch processing.
+- Zero `.block()` calls on reactive request paths.
 
-### 10.1. Chạy reconciliation theo batch
+### 10.1. Running Batch Reconciliation
 
-Một batch job có thể lấy danh sách candidate từ repository rồi xử lý với concurrency giới hạn:
+A batch job can fetch candidates from the repository and process them with bounded concurrency:
 
 ```java
 public Mono<Void> reconcileBatch(int batchSize, int concurrency) {
@@ -361,21 +361,21 @@ public Mono<Void> reconcileBatch(int batchSize, int concurrency) {
 }
 ```
 
-`findReconciliationCandidates()` cần sắp xếp theo mức ưu tiên và `last_reconciled_at`, đồng thời dùng lease/claim nguyên tử để các replica không lấy cùng một candidate. Scheduler hoặc job runner gọi phương thức này theo cadence cấu hình. Không chạy một vòng lặp không giới hạn trên toàn bộ bảng instance.
+`findReconciliationCandidates()` should order by priority and `last_reconciled_at` while using atomic leases/claims so replicas do not pick up the same candidate. A scheduler or job runner calls this method on a configured cadence. Never run an unbounded scan across the entire instance table.
 
-## 11. Tránh race condition và ghi đè trạng thái mới
+## 11. Avoiding Race Conditions and Overwriting Newer State
 
-Trong khi reconciliation đang gọi provider, platform có thể gửi update hoặc deprovision. Snapshot đọc lúc bắt đầu có thể đã cũ khi provider trả kết quả. Nếu worker ghi thẳng trạng thái từ snapshot cũ, nó có thể ghi `ACTIVE` đè lên `DELETING`.
+While reconciliation is calling the provider, the platform might submit an update or deprovision. The snapshot read at the start may already be stale by the time the provider responds. If the worker writes state directly from the stale snapshot, it could overwrite `DELETING` with `ACTIVE`.
 
-Các biện pháp bảo vệ:
+Safeguards:
 
-1. **Optimistic locking:** mỗi instance có `version`; update chỉ thành công khi version hiện tại bằng version snapshot.
-2. **Lease theo resource:** một worker giữ lease trong thời gian ngắn, có expiration và owner ID.
-3. **Operation intent:** nếu có operation mới hơn hoặc desired state đổi, bỏ quyết định sửa từ snapshot cũ.
-4. **Idempotent provider call:** các lệnh inspect không tạo side effect; lệnh repair/delete phải có correlation ID hoặc idempotency key nếu provider hỗ trợ.
-5. **Recheck trước khi repair:** nếu hành động có tính phá hủy, đọc lại desired state và ownership ngay trước khi thực hiện.
+1. **Optimistic locking:** every instance has a `version`; updates succeed only when the current version matches the snapshot version.
+2. **Per-resource leases:** a worker holds a short-lived lease with expiration and owner ID.
+3. **Operation intent:** if a newer operation exists or desired state changed, discard decisions derived from the stale snapshot.
+4. **Idempotent provider calls:** inspect calls produce no side effects; repair/delete calls carry correlation IDs or idempotency keys when supported by the provider.
+5. **Recheck before repair:** if an action is destructive, re-read desired state and ownership immediately before execution.
 
-Ví dụ race:
+Example race condition:
 
 ```mermaid
 sequenceDiagram
@@ -384,159 +384,159 @@ sequenceDiagram
     participant DB as Broker repository
     participant V as Provider
 
-    R->>DB: Đọc version=12, desired=PRESENT, state=ACTIVE
+    R->>DB: Read version=12, desired=PRESENT, state=ACTIVE
     R->>V: Inspect resource
     P->>DB: Deprovision, desired=ABSENT, state=DELETING, version=13
     V-->>R: Provider state=AVAILABLE
-    R->>DB: CAS update theo version=12
+    R->>DB: CAS update with version=12
     DB-->>R: Conflict, current version=13
-    R->>R: Bỏ quyết định cũ và không ghi ACTIVE
+    R->>R: Discard stale decision and do not write ACTIVE
 ```
 
-Không giữ database transaction mở trong lúc gọi network provider. Thay vào đó, đọc snapshot, gọi provider ngoài transaction, rồi cập nhật bằng CAS/transaction ngắn. Nếu cần lock, dùng lease bền vững có timeout để tránh khóa bị kẹt khi worker chết.
+Do not hold a database transaction open while making network calls to the provider. Instead, read the snapshot, call the provider outside any transaction, and commit via CAS/short transaction. If locking is needed, use durable leases with timeouts to avoid stuck locks if a worker dies.
 
-## 12. Retry, eventual consistency và circuit breaker
+## 12. Retries, Eventual Consistency, and Circuit Breakers
 
-Provider có thể chưa phản ánh ngay thao tác vừa hoàn thành. Nếu broker đọc ngay sau khi nhận response create, provider có thể vẫn báo `CREATING` hoặc tạm thời `NOT_FOUND`. Vì vậy, reconciliation cần grace period và retry phù hợp.
+Providers may not immediately reflect recently completed operations. If the broker reads right after receiving a create response, the provider might still report `CREATING` or temporarily `NOT_FOUND`. Hence, reconciliation requires appropriate grace periods and retries.
 
-- Dùng exponential backoff và jitter cho lỗi tạm thời.
-- Tôn trọng `Retry-After` hoặc rate limit signal nếu provider trả.
-- Đặt timeout cho từng API call và deadline cho toàn bộ lần reconciliation.
-- Dùng circuit breaker để tránh tiếp tục gọi provider khi đang có sự cố diện rộng.
-- Không retry vô hạn một lỗi cấu hình vĩnh viễn như credential sai hoặc thiếu quyền.
-- Tăng khoảng cách giữa các lần kiểm tra đối với instance ổn định; giảm khoảng cách với operation đang chạy nhưng chưa quá deadline.
-- Ghi `last_reconcile_error` dạng mã chuẩn hóa, không lưu access token hoặc response chứa secret.
+- Use exponential backoff and jitter for transient failures.
+- Honor `Retry-After` or rate-limit signals returned by the provider.
+- Enforce timeouts on individual API calls and deadlines on the full reconciliation run.
+- Use circuit breakers to avoid hammering a provider experiencing a widespread outage.
+- Never infinitely retry permanent configuration errors such as invalid credentials or insufficient permissions.
+- Increase intervals between checks for stable instances; shorten intervals for in-progress operations that have not exceeded their deadline.
+- Record `last_reconcile_error` as a normalized code without storing access tokens or responses containing secrets.
 
-`NOT_FOUND` cũng cần grace period nếu provider có eventual consistency hoặc resource đang được chuyển vùng. Chỉ sau khi đã kiểm tra đúng account, region và mapping, broker mới kết luận tài nguyên thực sự vắng mặt.
+`NOT_FOUND` also warrants a grace period if the provider is eventually consistent or the resource is undergoing migration. Only after verifying account, region, and mapping should the broker conclude the resource is truly absent.
 
-## 13. Reconciliation với Spring Cloud Open Service Broker
+## 13. Reconciliation with Spring Cloud Open Service Broker
 
-Reconciliation là logic nội bộ của broker, không phải endpoint OSB bắt buộc. Spring Cloud Open Service Broker cung cấp service interface cho các thao tác OSB như provision, update, deprovision, fetch instance và binding. Ứng dụng có thể gọi cùng repository/use case từ những service đó và từ reconciliation job.
+Reconciliation is internal broker logic, not a mandatory OSB endpoint. Spring Cloud Open Service Broker provides service interfaces for OSB operations such as provision, update, deprovision, fetch instance, and binding. The application can share the same repositories/use cases across those services and reconciliation jobs.
 
-Một cách phân chia trách nhiệm:
+One way to divide responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ServiceInstanceService` | Nhận provision/update/deprovision/fetch request OSB và gọi use case tương ứng |
-| `ServiceInstanceBindingService` | Quản lý binding và trạng thái credentials/volume/log binding |
-| Reconciliation service | Đối chiếu recorded state với provider observation |
-| Provider adapter | Đọc trạng thái thật và thực hiện operation trên provider |
-| Repository/operation store | Lưu desired state, recorded state, resource mapping, operation và version |
-| Scheduler/event handler | Kích hoạt reconciliation theo lịch hoặc sự kiện |
+| `ServiceInstanceService` | Receives OSB provision/update/deprovision/fetch requests and invokes the corresponding use case |
+| `ServiceInstanceBindingService` | Manages bindings and credential/volume/log binding state |
+| Reconciliation service | Compares recorded state against provider observations |
+| Provider adapter | Reads actual state and executes provider operations |
+| Repository/operation store | Stores desired state, recorded state, resource mappings, operations, and versions |
+| Scheduler/event handler | Triggers reconciliation on schedule or events |
 
-Ví dụ, `getServiceInstance()` có thể đọc snapshot gần nhất từ repository, trả `GetServiceInstanceResponse` theo dữ liệu đã được broker xác minh và không nhất thiết phải gọi provider mỗi lần. Nếu snapshot quá cũ hoặc instance đang drift, service có thể yêu cầu reconciliation theo chính sách; cần tránh kéo dài request fetch bằng một operation provider không giới hạn thời gian.
+For instance, `getServiceInstance()` can read the latest snapshot from the repository and return `GetServiceInstanceResponse` from broker-verified data without calling the provider every time. If the snapshot is too stale or the instance is drifting, the service can trigger policy-driven reconciliation; avoid prolonging fetch requests with unbounded provider operations.
 
-Khi reconciliation phát hiện instance đã mất, broker không nên trả response thành công với dữ liệu stale như thể tài nguyên vẫn hoạt động. Tùy chính sách và trạng thái operation, broker có thể đánh dấu instance `LOST`, trả lỗi phù hợp cho fetch hoặc yêu cầu operator phục hồi. Việc đánh dấu `LOST` không đồng nghĩa với việc OSB platform đã xóa instance; platform vẫn có thể cần thực hiện deprovision để hoàn tất vòng đời.
+When reconciliation detects that an instance is lost, the broker should not return a successful response with stale data as if the resource were still operational. Depending on policy and operation state, the broker can mark the instance `LOST`, return an appropriate fetch error, or alert an operator for recovery. Marking `LOST` does not mean the OSB platform has deleted the instance; the platform may still need to issue deprovision to complete the lifecycle.
 
-## 14. Reconciliation cho service binding
+## 14. Reconciliation for Service Bindings
 
-Binding cũng có tài nguyên phía provider riêng: database user, token, ACL, log drain endpoint, volume attachment hoặc route registration. Vì vậy, không chỉ reconcile service instance.
+Bindings also have provider-side resources: database users, tokens, ACLs, log drain endpoints, volume attachments, or route registrations. Therefore, do not reconcile only service instances.
 
-Ví dụ:
+Examples:
 
-| Recorded binding | Provider observation | Hành động |
+| Recorded Binding | Provider Observation | Action |
 |---|---|---|
-| `ACTIVE` | User/token còn tồn tại | Giữ trạng thái |
-| `ACTIVE` | User/token bị thu hồi ngoài luồng | Đánh dấu binding `LOST` hoặc cần tái tạo theo policy |
-| `CREATING` | Credential đã tạo | Xác minh binding ID/consumer rồi hoàn tất operation |
-| `DELETING` | Credential vẫn còn | Tiếp tục revoke |
-| `DELETED` | Credential vẫn hợp lệ | Cleanup candidate; xác minh ownership trước khi revoke |
-| Không có binding record | Provider có token gắn binding tag | Orphan candidate; quarantine trước khi cleanup |
+| `ACTIVE` | User/token still exists | Retain state |
+| `ACTIVE` | User/token revoked out-of-band | Mark binding `LOST` or schedule regeneration per policy |
+| `CREATING` | Credential already created | Verify binding ID/consumer and complete operation |
+| `DELETING` | Credential still exists | Continue revocation |
+| `DELETED` | Credential still valid | Cleanup candidate; verify ownership before revoking |
+| No binding record | Provider has token carrying binding tag | Orphan candidate; quarantine before cleanup |
 
-Khi instance đang `DELETING` hoặc `LOST`, không nên tạo binding mới. Nếu volume được chia sẻ giữa nhiều binding, reconciliation cần kiểm tra ownership/reference count trước khi detach hoặc xóa physical volume. Một binding bị mất không có nghĩa instance cha cũng bị mất.
+While an instance is `DELETING` or `LOST`, do not create new bindings. If a volume is shared across multiple bindings, reconciliation must verify ownership/reference counts before detaching or deleting the physical volume. A lost binding does not imply the parent instance is also lost.
 
-## 15. Bảo mật khi đối chiếu provider
+## 15. Security When Reconciling Providers
 
-Reconciliation thường có quyền đọc metadata và đôi khi có quyền sửa/xóa tài nguyên. Cần giới hạn quyền rõ ràng:
+Reconciliation often holds read metadata permissions and sometimes modify/delete permissions. Restrict privileges carefully:
 
-1. Dùng service account hoặc credential riêng cho broker; chỉ cấp quyền inspect cần thiết và quyền repair theo phạm vi account/region.
-2. Kiểm tra provider account, tenant, region và ownership tag trước khi sửa hoặc xóa.
-3. Không dùng tên resource làm khóa duy nhất; ưu tiên provider resource ID và correlation ID bất biến.
-4. Không ghi credential, secret, connection string hoặc dữ liệu người dùng vào log/audit.
-5. Bảo vệ webhook bằng xác thực chữ ký, timestamp và chống replay.
-6. Phân quyền riêng cho thao tác manual repair; ghi audit actor, lý do và resource ID.
-7. Với cleanup phá hủy dữ liệu, có thể yêu cầu phê duyệt vận hành hoặc policy rõ ràng nếu ownership không chắc chắn.
+1. Use dedicated service accounts or credentials for the broker; grant only required inspect permissions and repair permissions scoped by account/region.
+2. Verify provider account, tenant, region, and ownership tags before modifying or deleting anything.
+3. Never use resource names as the sole key; prefer immutable provider resource IDs and correlation IDs.
+4. Never write credentials, secrets, connection strings, or user data to logs/audits.
+5. Protect webhooks with signature verification, timestamps, and anti-replay checks.
+6. Require separate authorization for manual repair actions; audit actor, reason, and resource ID.
+7. For data-destructive cleanups, require operational approval or explicit policy checks if ownership is uncertain.
 
-## 16. Quan sát và vận hành
+## 16. Observability and Operations
 
-Một reconciliation system cần cho operator biết dữ liệu nào mới, drift nào đang tồn tại và cleanup nào bị kẹt. Các metric hữu ích:
+A reconciliation system must show operators how fresh data is, what drift exists, and which cleanups are stuck. Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `reconciliation_runs_total` | Số lần reconciliation theo kết quả |
-| `reconciliation_drift_total` | Số drift theo loại và mức độ |
-| `reconciliation_errors_total` | Lỗi provider/API theo mã chuẩn hóa |
-| `reconciliation_duration_seconds` | Thời gian xử lý mỗi lần đối chiếu |
-| `reconciliation_candidates` | Số bản ghi đang chờ đối chiếu |
-| `reconciliation_oldest_unchecked_seconds` | Tuổi của candidate chưa được kiểm tra |
-| `reconciliation_conflicts_total` | Số lần CAS/lease conflict do request đồng thời |
-| `reconciliation_repairs_total` | Số hành động repair theo policy |
+| `reconciliation_runs_total` | Count of reconciliation runs by outcome |
+| `reconciliation_drift_total` | Count of drift detections by type and severity |
+| `reconciliation_errors_total` | Provider/API errors by normalized code |
+| `reconciliation_duration_seconds` | Processing duration per reconciliation run |
+| `reconciliation_candidates` | Number of records awaiting reconciliation |
+| `reconciliation_oldest_unchecked_seconds` | Age of the oldest unchecked candidate |
+| `reconciliation_conflicts_total` | Count of CAS/lease conflicts from concurrent requests |
+| `reconciliation_repairs_total` | Count of repair actions by policy |
 
-Audit record nên lưu resource ID, platform/tenant scope, recorded state trước đó, observed state, desired state, decision, operation ID, provider request ID và thời điểm. Tránh lưu toàn bộ provider response vì có thể chứa dữ liệu nhạy cảm.
+Audit records should capture resource ID, platform/tenant scope, prior recorded state, observed state, desired state, decision, operation ID, provider request ID, and timestamp. Avoid storing entire provider responses as they may contain sensitive data.
 
-Operator cần phân biệt:
+Operators need to distinguish:
 
-- **Healthy:** lần kiểm tra gần nhất thành công và trạng thái nhất quán.
-- **Stale:** chưa có lần kiểm tra thành công trong khoảng thời gian quy định.
-- **Drifted:** quan sát thành công nhưng trạng thái khác mong đợi.
-- **Unknown:** provider không trả đủ thông tin để kết luận.
-- **Repair pending:** đã có quyết định sửa nhưng chưa hoàn tất.
-- **Manual review:** ownership hoặc cách khôi phục chưa rõ.
+- **Healthy:** latest check succeeded and state is consistent.
+- **Stale:** no successful check within the defined threshold window.
+- **Drifted:** observation succeeded, yet state differs from expectations.
+- **Unknown:** provider did not supply sufficient information to conclude.
+- **Repair pending:** repair decision made, not yet completed.
+- **Manual review:** ownership or recovery path is unclear.
 
-## 17. Kiểm thử reconciliation
+## 17. Testing Reconciliation
 
-Nên dùng provider adapter giả lập để tạo các trạng thái và lỗi có thể lặp lại. Một số test case quan trọng:
+Use mock/stub provider adapters to deterministically reproduce states and failures. Key test cases:
 
-| Test case | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Broker `ACTIVE`, provider `AVAILABLE` | Kết quả `CONSISTENT`, không sửa resource |
-| Broker `PROVISIONING`, provider `AVAILABLE`, operation ID khớp | Hoàn tất operation và cập nhật state nếu version còn hợp lệ |
-| Broker `ACTIVE`, provider `NOT_FOUND` một lần | Ghi nhận quan sát; chờ grace period hoặc xác minh lại |
-| Broker `ACTIVE`, provider `NOT_FOUND` ổn định và mapping hợp lệ | Đánh dấu drift/`LOST` theo policy; không tự tạo database mới |
-| Provider timeout hoặc 5xx | `UNKNOWN`, giữ recorded state và retry |
-| Provider 403 | Báo lỗi quyền/account, không đánh dấu resource missing |
-| Provider 429 | Tôn trọng rate limit/backoff |
-| Broker `DELETING`, provider `AVAILABLE` | Tiếp tục hoặc retry deprovision, không đổi thành `ACTIVE` |
-| Broker `DELETED`, provider còn resource có ownership tag khớp | Tạo cleanup candidate và xử lý theo policy |
-| Resource provider không có broker record | Quarantine, không xóa nếu chưa xác minh ownership |
-| Platform update trong khi reconcile đang chạy | CAS thất bại; không ghi đè version mới |
-| Hai worker reconcile cùng instance | Lease/claim bảo đảm chỉ một worker sửa tại một thời điểm |
-| Event provider trùng hoặc đến sai thứ tự | Reconcile lại từ provider state, không áp dụng event mù quáng |
-| Broker restart giữa provider call và state update | Lần reconcile tiếp theo khôi phục từ operation/mapping đã lưu |
+| Broker `ACTIVE`, provider `AVAILABLE` | Result `CONSISTENT`, no resource mutation |
+| Broker `PROVISIONING`, provider `AVAILABLE`, matching operation ID | Completes operation and updates state if version remains valid |
+| Broker `ACTIVE`, single provider `NOT_FOUND` | Records observation; waits grace period or re-verifies |
+| Broker `ACTIVE`, consistent provider `NOT_FOUND` with valid mapping | Marks drift/`LOST` per policy; does not recreate database |
+| Provider timeout or 5xx | `UNKNOWN`, preserves recorded state and retries |
+| Provider 403 | Reports permission/account error, does not mark resource missing |
+| Provider 429 | Honors rate limit/backoff |
+| Broker `DELETING`, provider `AVAILABLE` | Continues or retries deprovision, does not revert to `ACTIVE` |
+| Broker `DELETED`, provider retains resource with matching ownership tag | Creates cleanup candidate and handles per policy |
+| Provider resource with no broker record | Quarantines, does not delete without verified ownership |
+| Platform update arrives mid-reconciliation | CAS fails; does not overwrite newer version |
+| Two workers reconcile the same instance | Lease/claim ensures only one worker mutates at a time |
+| Duplicate or out-of-order provider events | Reconciles from provider state rather than blindly applying events |
+| Broker crashes between provider call and state update | Next reconciliation recovers from persisted operation/mapping |
 
-Ngoài unit test, nên có integration test với repository thật hoặc test container để kiểm tra optimistic locking, transaction và lease expiration. Không chỉ kiểm tra rằng provider API được gọi; cần xác minh state sau cùng và side effect có idempotent.
+Beyond unit tests, run integration tests against real repositories or Testcontainers to verify optimistic locking, transactions, and lease expiration. Do not assert merely that the provider API was called; verify final state and idempotency of side effects.
 
-## 18. Lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi repository là nguồn chuẩn cho trạng thái runtime | Không phát hiện tài nguyên bị thay đổi hoặc xóa ngoài luồng | Đối chiếu provider theo lịch/sự kiện |
-| Coi provider là nguồn chuẩn cho desired state | Có thể đưa instance về ACTIVE dù platform đã yêu cầu deprovision | Giữ desired state và operation intent riêng |
-| Ánh xạ timeout/5xx thành NOT_FOUND | Đánh dấu nhầm tài nguyên mất và có thể tạo trùng | Dùng trạng thái UNKNOWN cho lỗi truy vấn |
-| Tạo lại database ngay khi provider trả 404 | Mất dữ liệu hoặc tạo tài nguyên khác với instance ban đầu | Xác minh nhiều lần, đánh dấu LOST và theo recovery policy |
-| Xóa resource không có broker record ngay lập tức | Xóa nhầm tài nguyên do người khác sở hữu | Quarantine và xác minh ownership tag/scope |
-| Ghi kết quả từ snapshot cũ | Ghi đè DELETING bằng ACTIVE | Dùng version/CAS và kiểm tra desired state mới nhất |
-| Gọi provider cho mọi fetch request | Tăng latency và phụ thuộc uptime provider | Dùng snapshot gần nhất, reconcile theo policy |
-| Chạy sweep không giới hạn | Quá tải provider và database | Batch, concurrency, rate limit và jitter |
-| Không lưu operation ID/provider resource ID | Không thể tiếp tục sau restart hoặc timeout | Lưu mapping và operation bền vững |
-| Chỉ reconcile instance, bỏ qua binding | Token, user hoặc volume attachment bị bỏ sót | Reconcile binding độc lập với instance |
+| Treating the repository as authoritative for runtime state | Fails to detect out-of-band modifications or deletions | Reconcile against provider on schedule/events |
+| Treating the provider as authoritative for desired state | Might revert an instance to ACTIVE even after platform requested deprovision | Maintain desired state and operation intent separately |
+| Mapping timeout/5xx to NOT_FOUND | Falsely marks resources lost and risks duplicates | Use UNKNOWN state for query failures |
+| Recreating database immediately upon provider 404 | Loses data or creates a different resource than original instance | Verify multiple times, mark LOST, and follow recovery policy |
+| Deleting unmapped provider resources immediately | Risk of deleting resources owned by others | Quarantine and verify ownership tags/scope |
+| Writing outcomes from stale snapshots | Overwrites DELETING with ACTIVE | Use version/CAS and check latest desired state |
+| Calling provider on every fetch request | Increases latency and couples availability to provider uptime | Serve recent snapshot, reconcile per policy |
+| Running unbounded sweeps | Overloads provider and database | Apply batching, concurrency limits, rate limits, and jitter |
+| Not persisting operation ID/provider resource ID | Cannot resume after restart or timeout | Persist mappings and operations durably |
+| Reconciling instances while ignoring bindings | Leaves orphaned tokens, users, or volume attachments | Reconcile bindings independently of instances |
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-- [ ] Tách desired state, recorded state và provider observed state.
-- [ ] Lưu mapping platform ID, service instance ID và provider resource ID.
-- [ ] Provider adapter chuẩn hóa trạng thái và lỗi theo một mô hình chung.
-- [ ] Phân biệt `NOT_FOUND` với `UNKNOWN`, timeout, 403, 429 và 5xx.
-- [ ] Có candidate selector, batch size, concurrency và cadence cấu hình.
-- [ ] Có lease hoặc optimistic locking để tránh ghi đè operation mới.
-- [ ] Kiểm tra operation intent trước khi áp dụng repair hoặc cleanup.
-- [ ] Dùng grace period cho provider eventual consistency.
-- [ ] Không tự recreate hoặc delete tài nguyên khi ownership chưa được xác minh.
-- [ ] Reconcile cả instance và binding.
-- [ ] Ghi audit, metric và lỗi chuẩn hóa; không ghi secret.
-- [ ] Kiểm thử drift, provider outage, race condition, retry và broker restart.
+- [ ] Separate desired state, recorded state, and provider observed state.
+- [ ] Persist mappings of platform ID, service instance ID, and provider resource ID.
+- [ ] Provider adapter normalizes states and errors into a common model.
+- [ ] Distinguish `NOT_FOUND` from `UNKNOWN`, timeouts, 403, 429, and 5xx.
+- [ ] Configure candidate selector, batch size, concurrency, and cadence.
+- [ ] Use leases or optimistic locking to avoid overwriting newer operations.
+- [ ] Verify operation intent before applying repairs or cleanups.
+- [ ] Apply a grace period for provider eventual consistency.
+- [ ] Never recreate or delete resources when ownership is unverified.
+- [ ] Reconcile both instances and bindings.
+- [ ] Emit audits, metrics, and normalized errors without logging secrets.
+- [ ] Test drift, provider outages, race conditions, retries, and broker restarts.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
 - [Open Service Broker API v2.17 Specification](https://github.com/openservicebrokerapi/servicebroker/blob/v2.17/spec.md)
 - [Spring Cloud Open Service Broker 4.4.1 — Reference Guide](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/)
@@ -544,4 +544,4 @@ Ngoài unit test, nên có integration test với repository thật hoặc test 
 - [Kubernetes — Controllers and Reconciliation](https://kubernetes.io/docs/concepts/architecture/controller/)
 - [Kubernetes API Concepts — Resource Versions and Optimistic Concurrency](https://kubernetes.io/docs/reference/using-api/api-concepts/)
 
-Các interface `ProviderResourceClient`, repository, policy và state trong ví dụ là abstraction do ứng dụng định nghĩa. Spring Cloud Open Service Broker cung cấp lớp giao tiếp OSB; reconciliation loop và cách sửa drift là trách nhiệm nghiệp vụ của broker, cần được thiết kế theo đặc tính nhất quán, API và quyền hạn của từng provider.
+The `ProviderResourceClient`, repository, policy, and state interfaces in these examples are application-defined abstractions. Spring Cloud Open Service Broker provides the OSB communication layer; the reconciliation loop and drift remediation are broker business responsibilities that must be designed around each provider's consistency guarantees, APIs, and permissions.

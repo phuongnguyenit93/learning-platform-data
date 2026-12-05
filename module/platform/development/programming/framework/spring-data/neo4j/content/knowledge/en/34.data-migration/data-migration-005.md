@@ -1,22 +1,22 @@
-# Backfill ID, version và thuộc tính mới
+# Backfilling IDs, Versions, and New Properties
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập kế hoạch backfill dữ liệu cũ khi bổ sung ID nghiệp vụ, trường `@Version` hoặc property mới cho node và relationship.
-- Phân biệt business ID với internal ID/element ID do Neo4j quản lý.
-- Viết Cypher backfill có điều kiện để chạy lại an toàn.
-- Chia dữ liệu lớn thành các batch transaction và tiếp tục sau khi một batch thất bại.
-- Khởi tạo version cho entity cũ trước khi bật optimistic locking trong Spring Data Neo4j (SDN).
-- Tính giá trị mặc định hoặc property dẫn xuất từ dữ liệu hiện có mà không ghi đè giá trị hợp lệ.
-- Kiểm tra dữ liệu sau backfill, tạo constraint và triển khai thay đổi theo từng giai đoạn.
+- Plan backfills for legacy data when adding business IDs, `@Version` fields, or new properties to nodes and relationships.
+- Distinguish business IDs from internal IDs/element IDs managed by Neo4j.
+- Write conditional Cypher backfills that are safe to re-run.
+- Split large datasets into batched transactions and resume after a batch failure.
+- Initialize versions for legacy entities before enabling optimistic locking in Spring Data Neo4j (SDN).
+- Compute default values or derived properties from existing data without overwriting valid values.
+- Verify data after backfilling, create constraints, and roll out changes in phases.
 
-## 1. Vì sao cần backfill?
+## 1. Why Is Backfilling Needed?
 
-Neo4j là cơ sở dữ liệu đồ thị có schema linh hoạt. Node và relationship có thể được bổ sung property mà không cần khai báo trước cấu trúc cột như trong cơ sở dữ liệu quan hệ. Tuy vậy, ứng dụng Spring Data Neo4j vẫn có thể cần chuyển đổi dữ liệu khi domain model thay đổi.
+Neo4j is a graph database with a flexible schema. Nodes and relationships can gain properties without pre-declaring column structures as in relational databases. Nevertheless, a Spring Data Neo4j application may still need data transformations when the domain model evolves.
 
-Ví dụ, phiên bản đầu của ứng dụng có node:
+For example, the initial version of the application has nodes like:
 
 ```cypher
 (:Person {
@@ -26,28 +26,28 @@ Ví dụ, phiên bản đầu của ứng dụng có node:
 })
 ```
 
-Phiên bản mới cần thêm:
+The new version needs to add:
 
-- `publicId`: ID nghiệp vụ ổn định để dùng trong API và trao đổi giữa các hệ thống.
-- `version`: trường optimistic locking của SDN.
-- `normalizedEmail`: email đã chuẩn hóa để tìm kiếm.
-- `status`: trạng thái nghiệp vụ mới.
+- `publicId`: a stable business ID used in APIs and inter-system integration.
+- `version`: SDN's optimistic locking field.
+- `normalizedEmail`: a normalized email for searching.
+- `status`: a new business status.
 
-Nếu chỉ sửa Java entity rồi triển khai, các node cũ vẫn thiếu property. Khi SDN đọc và ghi dữ liệu, ứng dụng có thể gặp null ngoài dự kiến, không nhận diện đúng entity mới/cũ hoặc không có version cần thiết để kiểm soát cập nhật đồng thời.
+If you only update the Java entity and deploy, existing nodes will still lack these properties. When SDN reads and writes data, the application may encounter unexpected nulls, misidentify new versus existing entities, or lack the version required to control concurrent updates.
 
-Backfill là quá trình cập nhật dữ liệu đã tồn tại để phù hợp với mô hình mới. Với Neo4j, phần lớn công việc được thực hiện bằng Cypher trên node và relationship.
+Backfilling is the process of updating existing data to fit the new model. With Neo4j, most of this work is performed using Cypher on nodes and relationships.
 
-## 2. Phân biệt business ID với ID nội bộ của Neo4j
+## 2. Distinguishing Business IDs from Neo4j Internal IDs
 
-Neo4j tự cấp internal ID cho node và relationship. Trong SDN, `@Id` kết hợp `@GeneratedValue` có thể dùng ID nội bộ hoặc `elementId` tùy kiểu và cơ chế sinh ID. Các ID này phục vụ việc định vị graph element trong mapping.
+Neo4j assigns internal IDs to nodes and relationships automatically. In SDN, `@Id` combined with `@GeneratedValue` can use the internal ID or `elementId` depending on the type and ID generation strategy. These IDs serve to locate graph elements during mapping.
 
-Không nên dùng `id()` hoặc `elementId()` làm khóa nghiệp vụ lâu dài. Neo4j không bảo đảm ánh xạ internal ID với graph element ổn định qua mọi transaction; internal ID có thể được tái sử dụng sau khi node hoặc relationship bị xóa. Neo4j khuyến nghị dùng application-generated ID cho định danh nghiệp vụ. <https://neo4j.com/docs/cypher-manual/current/functions/scalar/>
+Do not use `id()` or `elementId()` as long-lived business keys. Neo4j does not guarantee that internal IDs remain stably mapped to graph elements across all transactions; internal IDs may be reused after nodes or relationships are deleted. Neo4j recommends using application-generated IDs for business identifiers. <https://neo4j.com/docs/cypher-manual/current/functions/scalar/>
 
-Một business ID thường là UUID hoặc mã nghiệp vụ do hệ thống kiểm soát. Nó được lưu như một property của node, ví dụ `publicId`.
+A business ID is typically a UUID or a system-controlled business code. It is stored as a node property, such as `publicId`.
 
-Khi entity dùng business ID do ứng dụng gán, SDN yêu cầu trường `@Version` để phân biệt entity mới với entity đã được persist. <https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html>
+When an entity uses an application-assigned business ID, SDN requires a `@Version` field to distinguish new entities from already-persisted ones. <https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html>
 
-Ví dụ entity sau khi chuyển sang business ID:
+Example entity after switching to a business ID:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -76,15 +76,15 @@ public class Person {
 }
 ```
 
-Ở đây `publicId` là property được lưu trên node vì `@Id` không đi kèm `@GeneratedValue`. Nếu dùng `@GeneratedValue` mặc định, SDN có thể dùng ID nội bộ hoặc `elementId`, không phải property business ID vừa backfill.
+Here `publicId` is the property stored on the node because `@Id` is not paired with `@GeneratedValue`. If the default `@GeneratedValue` were used, SDN could use the internal ID or `elementId`, rather than the newly backfilled business ID property.
 
-Nếu chỉ cần thêm ID nghiệp vụ mà chưa muốn thay đổi định danh repository, có thể giữ `@Id` hiện tại và thêm field `publicId` riêng. Chỉ chuyển `@Id` sau khi đã kiểm tra các quan hệ tham chiếu, API, repository và các hệ thống tích hợp.
+If you only need to add a business ID without changing the repository identifier yet, you can keep the current `@Id` and add a separate `publicId` field. Switch `@Id` only after checking referencing relationships, APIs, repositories, and integrated systems.
 
-### 2.1. ID của relationship
+### 2.1. Relationship IDs
 
-Relationship có thể mang property riêng. SDN dùng `@RelationshipId` để nhận diện internal relationship ID khi ánh xạ `@RelationshipProperties`. Giá trị này là định danh kỹ thuật do SDN/Neo4j quản lý, không phải business ID.
+Relationships can carry their own properties. SDN uses `@RelationshipId` to identify the internal relationship ID when mapping `@RelationshipProperties`. This value is a technical identifier managed by SDN/Neo4j, not a business ID.
 
-Nếu nghiệp vụ cần một mã ổn định cho quan hệ, hãy thêm property riêng như `membershipKey`:
+If the domain needs a stable identifier for a relationship, add a dedicated property such as `membershipKey`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -106,24 +106,24 @@ public class Membership {
 }
 ```
 
-Backfill `membershipKey` nếu cần định danh nghiệp vụ cho relationship. Không tự điền `@RelationshipId` bằng UUID.
+Backfill `membershipKey` if a business identifier is needed for the relationship. Do not manually populate `@RelationshipId` with a UUID.
 
-## 3. Chuẩn bị trước khi backfill
+## 3. Preparing Before Backfilling
 
-Trước khi cập nhật dữ liệu thật, cần biết chính xác tập graph bị ảnh hưởng.
+Before updating live data, you must know the exact subset of the graph affected.
 
-Một quy trình chuẩn bị nên gồm:
+A preparation checklist should include:
 
-1. Xác định label node và relationship type cần thay đổi.
-2. Đếm số node/relationship đang tồn tại.
-3. Đếm số phần tử thiếu property sẽ backfill.
-4. Kiểm tra nguồn dữ liệu để tạo ID hoặc tính property mới.
-5. Tìm giá trị trùng trước khi tạo unique constraint.
-6. Chụp backup hoặc xác nhận khả năng khôi phục theo quy trình vận hành.
-7. Xác định các phiên bản ứng dụng nào đang ghi vào cùng graph.
-8. Chọn cách chạy migration và batch size phù hợp.
+1. Identify the node labels and relationship types to update.
+2. Count existing nodes/relationships.
+3. Count elements missing the properties to backfill.
+4. Inspect data sources used to generate IDs or compute new properties.
+5. Find duplicate values before creating unique constraints.
+6. Take a backup or verify recoverability according to operational procedures.
+7. Identify which application versions are currently writing to the same graph.
+8. Choose an appropriate migration runner and batch size.
 
-Ví dụ đếm node Person thiếu business ID:
+Example counting `Person` nodes missing a business ID:
 
 ```cypher
 MATCH (p:Person)
@@ -131,7 +131,7 @@ WHERE p.publicId IS NULL
 RETURN count(p) AS missingPublicId
 ```
 
-Kiểm tra các giá trị legacy ID có bị trùng không:
+Check whether `legacyId` values contain duplicates:
 
 ```cypher
 MATCH (p:Person)
@@ -142,13 +142,13 @@ RETURN legacyId, occurrences
 ORDER BY occurrences DESC
 ```
 
-Không tạo unique constraint trước khi hiểu và xử lý dữ liệu trùng. Nếu có nhiều node cùng một legacy ID, việc chuyển trực tiếp legacy ID thành business ID sẽ làm migration thất bại hoặc tạo ra định danh không đáng tin cậy.
+Do not create unique constraints before understanding and resolving duplicate data. If multiple nodes share the same legacy ID, converting the legacy ID directly into the business ID will cause the migration to fail or yield unreliable identifiers.
 
-## 4. Thiết kế backfill có thể chạy lại
+## 4. Designing Re-Runnable Backfills
 
-Một migration tốt cần có tính idempotent: chạy lại không làm thay đổi những record đã được xử lý thành công.
+A good migration needs to be idempotent: re-running it does not alter records that were already processed successfully.
 
-Mẫu quan trọng là chỉ cập nhật phần tử đang thiếu property:
+A key pattern is updating only elements that are still missing the property:
 
 ```cypher
 MATCH (p:Person)
@@ -156,9 +156,9 @@ WHERE p.publicId IS NULL
 SET p.publicId = randomUUID()
 ```
 
-Nếu query bị gián đoạn sau khi một số node đã được cập nhật, lần chạy tiếp theo chỉ chọn các node vẫn thiếu `publicId`. UUID đã tạo không bị sinh lại.
+If the query is interrupted after some nodes have been updated, the next run selects only nodes still missing `publicId`. Already-generated UUIDs are not regenerated.
 
-Nếu có legacy ID ổn định và duy nhất, có thể ưu tiên dùng nó:
+If a stable, unique legacy ID exists, you can prefer it:
 
 ```cypher
 MATCH (p:Person)
@@ -169,21 +169,21 @@ SET p.publicId = coalesce(
 )
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Nếu `legacyId` có giá trị, chuyển nó thành chuỗi.
-- Nếu `legacyId` là null, tạo UUID mới.
-- Chỉ node thiếu `publicId` mới được cập nhật.
+- If `legacyId` has a value, convert it to a string.
+- If `legacyId` is null, generate a new UUID.
+- Only nodes missing `publicId` are updated.
 
-Trước khi dùng legacy ID làm business ID, cần xác nhận nó không trùng và không thay đổi theo thời gian. Nếu không có khóa nguồn đáng tin cậy, UUID ngẫu nhiên là lựa chọn phù hợp hơn.
+Before using a legacy ID as a business ID, verify that it has no duplicates and does not change over time. If no reliable source key exists, a random UUID is the better choice.
 
-Không nên viết query không có điều kiện rồi gán lại UUID cho mọi node mỗi lần chạy. Điều đó sẽ thay đổi ID đã được API hoặc relationship khác tham chiếu.
+Do not write an unconditional query that reassigns UUIDs to every node on every run. That would change IDs already referenced by APIs or other relationships.
 
-## 5. Backfill dữ liệu lớn theo batch transaction
+## 5. Backfilling Large Data via Batched Transactions
 
-Một câu lệnh cập nhật toàn bộ graph trong một transaction có thể giữ nhiều transaction state trong bộ nhớ, chạy lâu và khó phục hồi khi lỗi. Neo4j hỗ trợ `CALL { ... } IN TRANSACTIONS` để chia các hàng đầu vào thành những transaction con có commit độc lập.
+A single statement updating the entire graph in one transaction can hold a large amount of transaction state in memory, run for a long time, and be hard to recover on failure. Neo4j supports `CALL { ... } IN TRANSACTIONS` to split input rows into independently committed sub-transactions.
 
-Ví dụ backfill business ID theo batch 500 node:
+Example backfilling business IDs in batches of 500 nodes:
 
 ```cypher
 MATCH (p:Person)
@@ -197,21 +197,21 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Các bước thực hiện:
+Execution steps:
 
-1. `MATCH` và `WHERE` ở bên ngoài chọn những node cần xử lý.
-2. Mỗi node được đưa vào subquery.
-3. Subquery gán ID cho node.
-4. Sau mỗi 500 hàng, transaction con commit.
-5. Các batch tiếp theo tiếp tục cho đến khi hết dữ liệu.
+1. The outer `MATCH` and `WHERE` select nodes to process.
+2. Each node is passed into the subquery.
+3. The subquery assigns the ID to the node.
+4. After every 500 rows, the sub-transaction commits.
+5. Subsequent batches continue until no matching data remains.
 
-Nếu không chỉ định batch size, Neo4j mặc định nhóm 1.000 hàng cho mỗi transaction con. Batch size cần được điều chỉnh theo số thao tác trên mỗi hàng, dung lượng transaction state, lock contention và thời gian xử lý. <https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/>
+If no batch size is specified, Neo4j defaults to grouping 1,000 rows per sub-transaction. Batch size should be tuned based on operations per row, transaction state size, lock contention, and processing time. <https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/>
 
-### 5.1. Lưu ý về implicit transaction
+### 5.1. Note on Implicit Transactions
 
-`CALL { ... } IN TRANSACTIONS` chỉ được phép chạy trong implicit transaction. Không chạy query này bên trong explicit transaction, ví dụ một method SDN đang được bao bởi `@Transactional` hoặc một transaction function như `executeWrite()`.
+`CALL { ... } IN TRANSACTIONS` is only allowed to run inside an implicit transaction. Do not run this query inside an explicit transaction, such as an SDN method wrapped in `@Transactional` or a transaction function like `executeWrite()`.
 
-Trong Neo4j Browser, cần dùng `:auto` trước câu query:
+In Neo4j Browser, prepend `:auto` before the query:
 
 ```text
 :auto
@@ -223,7 +223,7 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Với Neo4j Java Driver, có thể gửi query bằng `Session.run()` ở chế độ auto-commit và tiêu thụ kết quả:
+With the Neo4j Java Driver, you can submit the query using `Session.run()` in auto-commit mode and consume the result:
 
 ```java
 try (var session = driver.session()) {
@@ -240,13 +240,13 @@ try (var session = driver.session()) {
 }
 ```
 
-Không bọc lời gọi này trong transaction tường minh. Nếu migration runner tự mở explicit transaction cho mỗi script, hãy tách bước backfill batch ra và chạy qua cơ chế auto-commit phù hợp. Neo4j Migrations có thể quản lý, theo dõi và áp dụng các migration Cypher; cần kiểm tra cách runner thực thi script trước khi dùng nó cho câu lệnh có `IN TRANSACTIONS`. <https://neo4j.com/labs/neo4j-migrations/>
+Do not wrap this call inside an explicit transaction. If your migration runner automatically opens an explicit transaction for each script, separate out the batched backfill step and execute it through an appropriate auto-commit mechanism. Neo4j Migrations can manage, track, and apply Cypher migrations; check how the runner executes scripts before using it with statements containing `IN TRANSACTIONS`. <https://neo4j.com/labs/neo4j-migrations/>
 
-## 6. Backfill version cho entity cũ
+## 6. Backfilling Versions for Legacy Entities
 
-SDN hỗ trợ optimistic locking bằng field kiểu `Long` được đánh dấu `@Version`. Giá trị khởi tạo là 0 và SDN tự tăng version khi cập nhật thành công. Không tự tăng version trong logic nghiệp vụ. <https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html>
+SDN supports optimistic locking via a `Long` field annotated with `@Version`. The initial value is 0, and SDN automatically increments the version upon successful updates. Do not increment the version manually in business logic. <https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html>
 
-Khi thêm `@Version` vào entity đã có dữ liệu, các node cũ cần có property version. Có thể khởi tạo các node chưa có version:
+When adding `@Version` to an entity that already has data, legacy nodes need the version property. You can initialize nodes that do not yet have a version:
 
 ```cypher
 MATCH (p:Person)
@@ -257,27 +257,27 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Sau backfill, entity cũ có version 0. Lần cập nhật tiếp theo qua SDN sẽ kiểm tra version và tăng nó tự động.
+After backfilling, legacy entities have version 0. The next update through SDN will check the version and increment it automatically.
 
-### 6.1. Vì sao phải backfill trước khi bật @Version?
+### 6.1. Why Must Backfilling Happen Before Enabling @Version?
 
-Nếu code mới đã ánh xạ `@Version` nhưng node cũ vẫn thiếu property, SDN không có version đã lưu để đối chiếu khi persist. Đặc biệt với business ID, version còn được dùng để phân biệt entity mới và entity đã tồn tại.
+If new code already maps `@Version` while legacy nodes still lack the property, SDN has no stored version to compare when persisting. Especially with business IDs, the version is also used to distinguish new entities from existing ones.
 
-Vì vậy, cần điều phối các writer trong lúc chuyển đổi:
+Therefore, writers must be coordinated during the transition:
 
-- Bảo đảm các luồng tạo mới đã ghi version theo chính sách mới.
-- Tạm dừng writer cũ không biết đến version, hoặc dùng một giai đoạn tương thích có kiểm soát.
-- Backfill version cho toàn bộ node hiện hữu.
-- Kiểm tra không còn node thuộc tập entity cần quản lý bị thiếu version.
-- Sau đó mới triển khai mapping `@Version` cho toàn bộ writer.
+- Ensure new-creation paths already write the version per the new policy.
+- Pause old writers unaware of the version, or run a controlled compatibility phase.
+- Backfill version across all existing nodes.
+- Verify no nodes in the managed entity set are still missing a version.
+- Only then deploy the `@Version` mapping to all writers.
 
-Không để phiên bản ứng dụng cũ tiếp tục ghi đè entity theo cách bỏ qua version trong lúc phiên bản mới đang dựa vào optimistic locking.
+Do not allow old application versions to keep overwriting entities in a way that ignores versions while the new version relies on optimistic locking.
 
-### 6.2. Custom Cypher cũng phải tôn trọng version
+### 6.2. Custom Cypher Must Also Respect Versions
 
-Optimistic locking của SDN được áp dụng trong các thao tác persist entity có `@Version`. Một custom Cypher cập nhật trực tiếp node không tự chạy cơ chế version của repository.
+SDN's optimistic locking applies during entity persistence operations that have `@Version`. Custom Cypher updating a node directly does not automatically execute repository version checks.
 
-Nếu custom query cần cập nhật entity có version, hãy kiểm tra version mong đợi và tăng version trong cùng câu lệnh:
+If a custom query needs to update a versioned entity, check the expected version and increment the version in the same statement:
 
 ```cypher
 MATCH (p:Person {publicId: $publicId})
@@ -287,13 +287,13 @@ SET p.status = $status,
 RETURN p
 ```
 
-Nếu không có node phù hợp với version mong đợi, ứng dụng cần phân biệt xung đột version với trường hợp không tìm thấy node. Không để một writer bỏ qua version trong khi writer khác dùng optimistic locking.
+If no node matches the expected version, the application must distinguish a version conflict from a missing node. Never let one writer bypass versions while another uses optimistic locking.
 
-## 7. Backfill property mới với giá trị mặc định
+## 7. Backfilling New Properties with Default Values
 
-Khi thêm property mới, trước tiên cần xác định ý nghĩa của giá trị mặc định. Không nên gán một trạng thái như `ACTIVE` cho mọi node nếu dữ liệu cũ không đủ căn cứ để kết luận chúng đang hoạt động.
+When adding a new property, first clarify the semantics of the default value. Do not assign a status like `ACTIVE` to every node if legacy data lacks sufficient evidence to conclude they are active.
 
-Ví dụ, ứng dụng bổ sung `status` và muốn đánh dấu các node cũ chưa được phân loại:
+For example, the application adds `status` and wants to mark unclassified legacy nodes:
 
 ```cypher
 MATCH (p:Person)
@@ -304,13 +304,13 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Chỉ property đang null được gán giá trị. Những node đã có status sẽ được giữ nguyên.
+Only null properties are assigned values. Nodes that already have a status remain untouched.
 
-Nếu nghiệp vụ thực sự quy định mọi node cũ mặc định là `ACTIVE`, có thể thay giá trị trong query. Tuy nhiên, hãy xác nhận quy tắc đó với chủ sở hữu dữ liệu trước khi chạy.
+If the domain genuinely dictates that all legacy nodes default to `ACTIVE`, you can replace the value in the query. However, confirm that rule with the data owner before executing.
 
-## 8. Backfill property dẫn xuất từ dữ liệu hiện có
+## 8. Backfilling Derived Properties from Existing Data
 
-Property mới đôi khi được tính từ các property cũ. Ví dụ `normalizedEmail` được tạo bằng cách bỏ khoảng trắng ở hai đầu và chuyển email thành chữ thường:
+New properties are sometimes computed from existing properties. For example, `normalizedEmail` is produced by trimming leading/trailing whitespace and lowercasing the email:
 
 ```cypher
 MATCH (p:Person)
@@ -322,20 +322,20 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Query bỏ qua node không có email. Đây là lựa chọn có chủ đích: dữ liệu thiếu nguồn không nên tự động biến thành một giá trị giả.
+The query skips nodes without an email. This is intentional: missing source data should not be automatically turned into a synthetic value.
 
-Sau backfill, cần quyết định cách xử lý node không có email:
+After backfilling, decide how to handle nodes without an email:
 
-- Cho phép `normalizedEmail` tiếp tục null.
-- Yêu cầu người dùng bổ sung email.
-- Đánh dấu node ở trạng thái cần rà soát.
-- Loại node khỏi nhóm dữ liệu cần tính năng mới.
+- Allow `normalizedEmail` to remain null.
+- Prompt users to supply an email.
+- Flag the node as needing review.
+- Exclude the node from datasets requiring the new feature.
 
-Nếu muốn chuẩn hóa toàn bộ dữ liệu, phải xác định rõ quy tắc với null, chuỗi rỗng, ký tự Unicode và dữ liệu sai định dạng.
+If you want to normalize all data, clearly define rules for nulls, empty strings, Unicode characters, and malformed data.
 
-### 8.1. Backfill nhiều property trong cùng batch
+### 8.1. Backfilling Multiple Properties in the Same Batch
 
-Nếu các property thuộc cùng một node và có cùng phạm vi xử lý, có thể cập nhật chúng trong cùng một subquery:
+If multiple properties belong to the same node and share the same processing scope, you can update them in a single subquery:
 
 ```cypher
 MATCH (p:Person)
@@ -358,13 +358,13 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Cách này giảm số lần quét node. Các biểu thức `coalesce()` giữ lại giá trị đã có và chỉ bổ sung giá trị khi property còn null.
+This reduces the number of node scans. The `coalesce()` expressions preserve existing values and only populate a property when it is still null.
 
-Nếu property dẫn xuất có quy tắc tính toán phức tạp hoặc cần xử lý lỗi riêng, nên tách thành migration riêng để dễ kiểm tra và chạy lại.
+If a derived property has complex computation rules or requires separate error handling, split it into a separate migration for easier testing and re-running.
 
-## 9. Backfill property trên relationship
+## 9. Backfilling Properties on Relationships
 
-Relationship cũng có thể thiếu property sau khi domain model được mở rộng. Ví dụ, ứng dụng cần thêm `membershipKey` cho relationship `MEMBER_OF`:
+Relationships can also lack properties after the domain model expands. For example, the application needs to add `membershipKey` to `MEMBER_OF` relationships:
 
 ```cypher
 MATCH ()-[r:MEMBER_OF]-()
@@ -375,7 +375,7 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Nếu relationship có property mới như `roleStatus`, có thể backfill theo quy tắc nghiệp vụ:
+If the relationship gains a new property such as `roleStatus`, it can be backfilled according to business rules:
 
 ```cypher
 MATCH ()-[r:MEMBER_OF]-()
@@ -386,13 +386,13 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Với SDN, các property này có thể được ánh xạ trong class `@RelationshipProperties`. Hãy phân biệt property nghiệp vụ như `membershipKey` với `@RelationshipId` là internal relationship identifier.
+With SDN, these properties can be mapped in a `@RelationshipProperties` class. Distinguish business properties like `membershipKey` from `@RelationshipId`, which is the internal relationship identifier.
 
-## 10. Kiểm tra dữ liệu sau backfill
+## 10. Verifying Data After Backfilling
 
-Không nên coi việc query chạy thành công là bằng chứng dữ liệu đã đúng. Cần xác minh số lượng thiếu, trùng và giá trị dẫn xuất.
+Do not treat a query completing without errors as proof that the data is correct. Verify missing counts, duplicate counts, and derived values.
 
-### 10.1. Kiểm tra property bắt buộc đã được điền
+### 10.1. Verify Mandatory Properties Are Populated
 
 ```cypher
 MATCH (p:Person)
@@ -402,7 +402,7 @@ WHERE p.publicId IS NULL
 RETURN count(p) AS incompletePeople
 ```
 
-Nếu `normalizedEmail` là bắt buộc với mọi node có email:
+If `normalizedEmail` is required for every node that has an email:
 
 ```cypher
 MATCH (p:Person)
@@ -411,7 +411,7 @@ WHERE p.email IS NOT NULL
 RETURN count(p) AS missingNormalizedEmail
 ```
 
-### 10.2. Kiểm tra business ID bị trùng
+### 10.2. Check for Duplicate Business IDs
 
 ```cypher
 MATCH (p:Person)
@@ -422,9 +422,9 @@ RETURN publicId, occurrences
 ORDER BY occurrences DESC
 ```
 
-Nếu kết quả còn dòng, cần xử lý trùng trước khi tạo uniqueness constraint. Không tự động đổi ID của các node trùng mà chưa xác định các quan hệ và hệ thống bên ngoài đang tham chiếu ID nào.
+If any rows are returned, resolve duplicates before creating a uniqueness constraint. Do not automatically reassign IDs of duplicate nodes without determining which relationships and external systems reference which ID.
 
-### 10.3. Kiểm tra property dẫn xuất
+### 10.3. Verify Derived Properties
 
 ```cypher
 MATCH (p:Person)
@@ -434,11 +434,11 @@ RETURN p.publicId, p.email, p.normalizedEmail
 LIMIT 50
 ```
 
-Truy vấn này giúp phát hiện các giá trị không khớp quy tắc chuẩn hóa đã thống nhất.
+This query helps catch values that do not match the agreed normalization rule.
 
-### 10.4. Tạo constraint sau khi dữ liệu hợp lệ
+### 10.4. Create Constraints Once Data Is Valid
 
-Sau khi xác nhận ID không null và không trùng, có thể tạo uniqueness constraint:
+After confirming IDs are non-null and duplicate-free, you can create the uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT person_public_id_unique
@@ -447,13 +447,13 @@ FOR (p:Person)
 REQUIRE p.publicId IS UNIQUE
 ```
 
-Uniqueness constraint bảo đảm giá trị đã có không trùng nhau; nó không tự bắt buộc mọi node phải có property. Nếu cần cả tồn tại và duy nhất, cân nhắc node key constraint hoặc existence constraint phù hợp với phiên bản và edition Neo4j đang triển khai.
+A uniqueness constraint ensures existing values do not duplicate one another; it does not require every node to carry the property. If both existence and uniqueness are needed, consider a node key constraint or existence constraint supported by your deployed Neo4j version and edition.
 
-## 11. Tính idempotent và khả năng tiếp tục sau lỗi
+## 11. Idempotency and Resuming After Failures
 
-Với `CALL { ... } IN TRANSACTIONS`, mỗi batch có transaction riêng và commit độc lập. Nếu một batch sau thất bại, các batch đã commit trước đó vẫn được giữ lại. Điều này cho phép chạy lại query nếu điều kiện backfill chỉ chọn dữ liệu còn thiếu.
+With `CALL { ... } IN TRANSACTIONS`, each batch has its own transaction and commits independently. If a later batch fails, previously committed batches are preserved. This allows re-running the query if the backfill filter selects only remaining un-migrated data.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (p:Person)
@@ -464,95 +464,95 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-Lần chạy đầu có thể cập nhật 10.000 node rồi thất bại ở batch tiếp theo. Khi chạy lại, những node đã có `publicId` không được chọn nữa; query tiếp tục xử lý node còn thiếu.
+The first run might update 10,000 nodes and fail on the next batch. When re-run, nodes that already have `publicId` are no longer selected; the query continues processing the remaining nodes.
 
-Tính idempotent cần được bảo đảm trong cả logic dữ liệu:
+Idempotency must be ensured throughout the data logic:
 
-- Chỉ chọn record chưa được xử lý.
-- Không sinh lại ID đã tồn tại.
-- Không ghi đè property mới đã có giá trị hợp lệ.
-- Giá trị mặc định phải có ý nghĩa ổn định.
-- Không tạo relationship hoặc node trùng bằng `CREATE` mỗi lần chạy lại.
-- Nếu migration dùng dữ liệu ngoài, phải có khóa nguồn ổn định để nhận diện từng hàng.
+- Select only unprocessed records.
+- Do not regenerate IDs that already exist.
+- Do not overwrite new properties that already hold valid values.
+- Default values must have stable semantics.
+- Do not create duplicate relationships or nodes with `CREATE` on re-runs.
+- If the migration uses external data, have a stable source key to identify each row.
 
-Neo4j Data Ingestion Guide mô tả cách dùng batch transaction và trạng thái xử lý để xác định điểm tiếp tục sau lỗi. <https://neo4j.com/docs/data-ingestion-guide/best-practices/resuming-failed-ingestions/>
+The Neo4j Data Ingestion Guide describes using batched transactions and processing state to determine how to resume after failures. <https://neo4j.com/docs/data-ingestion-guide/best-practices/resuming-failed-ingestions/>
 
-## 12. Chọn batch size và kiểm soát tác động vận hành
+## 12. Choosing Batch Size and Controlling Operational Impact
 
-Batch size quá lớn có thể làm transaction state tăng, giữ lock lâu và vượt giới hạn thời gian hoặc bộ nhớ. Batch quá nhỏ tạo nhiều commit, làm tăng overhead và transaction log.
+A batch size that is too large can bloat transaction state, hold locks too long, and exceed time or memory limits. Batches that are too small create many commits, increasing overhead and transaction log volume.
 
-Có thể bắt đầu với 500 hoặc 1.000 node mỗi batch, sau đó đo đạc trên môi trường staging với dữ liệu gần production.
+You can start with 500 or 1,000 nodes per batch, then measure in a staging environment with production-like data.
 
-Theo dõi:
+Monitor:
 
-- Thời gian của từng batch.
-- Số node/relationship được cập nhật.
-- Transaction state và heap usage.
-- Lock wait và deadlock.
-- Dung lượng transaction log.
-- Tải CPU và I/O của database.
-- Số lượng record còn thiếu sau mỗi lần chạy.
+- Duration of each batch.
+- Number of nodes/relationships updated.
+- Transaction state and heap usage.
+- Lock waits and deadlocks.
+- Transaction log size.
+- Database CPU and I/O load.
+- Remaining missing record count after each run.
 
-Không nên bật `IN CONCURRENT TRANSACTIONS` ngay từ đầu. Backfill relationship hoặc node có nhiều liên kết có thể khiến nhiều batch tranh chấp cùng node đầu mút và phát sinh deadlock. Chỉ tăng concurrency khi các batch thực sự độc lập hoặc đã có chiến lược phân vùng dữ liệu.
+Do not enable `IN CONCURRENT TRANSACTIONS` right away. Backfilling relationships or highly connected nodes can cause multiple batches to contend for the same endpoint nodes and trigger deadlocks. Increase concurrency only when batches are genuinely independent or a data partitioning strategy is in place.
 
-## 13. Triển khai theo mô hình expand, migrate, contract
+## 13. Rolling Out with Expand, Migrate, Contract
 
-Thay đổi dữ liệu và ứng dụng nên được triển khai theo từng giai đoạn để giảm thời gian hệ thống ở trạng thái không tương thích.
+Data and application changes should be rolled out in phases to minimize the time the system spends in an incompatible state.
 
-| Giai đoạn | Công việc |
+| Phase | Work |
 | --- | --- |
-| 1. Inventory | Đếm dữ liệu cũ, kiểm tra null, duplicate và nguồn ID |
-| 2. Expand | Thêm mapping/property mới theo hướng tương thích; writer mới bắt đầu ghi property mới |
-| 3. Backfill | Chạy Cypher theo batch để điền ID, version và property mới |
-| 4. Validate | Kiểm tra null, duplicate, giá trị dẫn xuất và relationship |
-| 5. Constrain | Tạo uniqueness/key/existence constraint phù hợp |
-| 6. Switch | Chuyển ứng dụng đọc và ghi theo model mới |
-| 7. Contract | Loại bỏ field cũ sau khi không còn phiên bản ứng dụng phụ thuộc |
+| 1. Inventory | Count legacy data, check nulls, duplicates, and ID sources |
+| 2. Expand | Add new mappings/properties compatibly; new writers start writing new properties |
+| 3. Backfill | Run batched Cypher to populate IDs, versions, and new properties |
+| 4. Validate | Check nulls, duplicates, derived values, and relationships |
+| 5. Constrain | Create appropriate uniqueness/key/existence constraints |
+| 6. Switch | Switch the application to read and write using the new model |
+| 7. Contract | Remove old fields once no dependent application versions remain |
 
-Riêng với `@Version`, phải bảo đảm dữ liệu đã có version trước khi code mới dựa vào optimistic locking. Nếu còn writer cũ không ghi hoặc không kiểm tra version, hãy dừng writer đó trong giai đoạn backfill hoặc triển khai một bước tương thích được kiểm soát.
+Specifically for `@Version`, ensure data already has versions before new code relies on optimistic locking. If old writers remain that neither write nor check versions, stop those writers during the backfill phase or deploy a controlled compatibility step.
 
-Không xóa field cũ ngay sau khi backfill. Giữ nó trong thời gian rollback và xác minh các consumer đã chuyển sang property mới.
+Do not remove old fields immediately after backfilling. Keep them during the rollback window and verify consumers have switched to the new properties.
 
-## 14. Quản lý migration có phiên bản
+## 14. Managing Versioned Migrations
 
-Migration cần được lưu dưới dạng script có version và được áp dụng có kiểm soát giữa môi trường local, test, staging và production.
+Migrations should be stored as versioned scripts and applied under control across local, test, staging, and production environments.
 
-Neo4j Migrations là một lựa chọn để theo dõi và áp dụng thay đổi schema/data bằng Cypher script hoặc Java migration. Công cụ này tích hợp với Spring Boot và Neo4j Java Driver. <https://neo4j.com/labs/neo4j-migrations/>
+Neo4j Migrations is an option for tracking and applying schema/data changes via Cypher scripts or Java migrations. It integrates with Spring Boot and the Neo4j Java Driver. <https://neo4j.com/labs/neo4j-migrations/>
 
-Nên tách migration thành các bước có mục đích rõ:
+Split migrations into steps with clear responsibilities:
 
-- Thêm constraint hoặc index.
-- Backfill business ID.
-- Backfill version.
-- Tính property mới.
-- Xác minh và tạo constraint cuối cùng.
+- Add constraints or indexes.
+- Backfill business IDs.
+- Backfill versions.
+- Compute new properties.
+- Verify and create final constraints.
 
-Với batch query dùng `CALL ... IN TRANSACTIONS`, phải bảo đảm migration runner gửi query bằng implicit transaction. Nếu runner bao toàn bộ script trong explicit transaction, câu lệnh sẽ không hợp lệ; hãy chạy batch backfill qua auto-commit execution riêng.
+For batch queries using `CALL ... IN TRANSACTIONS`, ensure the migration runner submits the query in an implicit transaction. If the runner wraps the entire script in an explicit transaction, the statement will be invalid; run batched backfills via separate auto-commit execution.
 
-Mỗi migration nên có mô tả về tập node/relationship tác động, điều kiện lọc, batch size, cách kiểm tra sau khi chạy và cách tiếp tục khi thất bại.
+Each migration should document the affected node/relationship set, filter predicates, batch size, post-run verification checks, and how to resume on failure.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 | --- | --- | --- |
-| Dùng `elementId()` làm business ID | Internal element ID không có bảo đảm ổn định ngoài transaction | Backfill application-generated ID |
-| Gán UUID cho mọi node mỗi lần chạy | Query không lọc node thiếu ID | Dùng `WHERE publicId IS NULL` |
-| Dùng legacy ID mà chưa kiểm tra trùng | Dữ liệu nguồn không bảo đảm uniqueness | Kiểm tra duplicate trước khi chuyển |
-| Thêm `@Version` nhưng node cũ chưa có version | SDN không có giá trị version đã lưu để đối chiếu | Backfill version trước khi bật mapping mới |
-| Tự tăng version trong service | Can thiệp vào cơ chế optimistic locking của SDN | Để SDN quản lý; custom Cypher phải kiểm tra và tăng version có chủ đích |
-| Chạy backfill lớn trong một transaction | Transaction state lớn, khó tiếp tục sau lỗi | Dùng `CALL ... IN TRANSACTIONS` |
-| Bọc `CALL ... IN TRANSACTIONS` bằng `@Transactional` | Câu lệnh chỉ chạy trong implicit transaction | Gửi bằng auto-commit |
-| Gán default cho mọi node | Ghi đè giá trị hoặc tạo dữ liệu sai nghĩa nghiệp vụ | Chỉ cập nhật property null và chọn default đúng |
-| Tạo unique constraint khi còn duplicate | Constraint không thể được tạo | Làm sạch và xác minh dữ liệu trước |
-| Chỉ kiểm tra query chạy thành công | Không phát hiện record còn thiếu hoặc giá trị sai | Chạy các query validate sau migration |
-| Backfill relationship bằng `@RelationshipId` | Nhầm internal ID với business property | Tạo property riêng nếu relationship cần business key |
-| Xóa field cũ ngay sau migration | Phiên bản ứng dụng cũ có thể còn sử dụng | Dùng expand-contract và giữ rollback window |
+| Using `elementId()` as a business ID | Internal element IDs have no stability guarantee across transactions | Backfill an application-generated ID |
+| Assigning UUIDs to all nodes on every run | Query does not filter nodes missing IDs | Use `WHERE publicId IS NULL` |
+| Using legacy IDs without checking for duplicates | Source data does not guarantee uniqueness | Check for duplicates before migrating |
+| Adding `@Version` when legacy nodes lack versions | SDN has no stored version value to compare | Backfill version before enabling the new mapping |
+| Incrementing version manually in services | Interferes with SDN's optimistic locking mechanism | Let SDN manage it; custom Cypher must explicitly check and increment version |
+| Running large backfills in a single transaction | Large transaction state, difficult to resume on failure | Use `CALL ... IN TRANSACTIONS` |
+| Wrapping `CALL ... IN TRANSACTIONS` in `@Transactional` | Statement only runs in an implicit transaction | Submit via auto-commit |
+| Assigning defaults to every node | Overwrites values or creates semantically wrong data | Update only null properties and pick valid defaults |
+| Creating a unique constraint while duplicates exist | Constraint cannot be created | Clean and verify data first |
+| Only checking that the query succeeded | Misses remaining missing records or bad values | Run validation queries after migration |
+| Backfilling relationships using `@RelationshipId` | Confuses internal ID with a business property | Create a separate property if the relationship needs a business key |
+| Deleting old fields immediately after migration | Older application versions may still use them | Use expand-contract and preserve a rollback window |
 
-## 16. Quy trình thực hành
+## 16. Hands-On Workflow
 
-Giả sử cần chuyển node Person từ `legacyId` sang `publicId`, thêm version, status và normalized email.
+Suppose you need to migrate `Person` nodes from `legacyId` to `publicId`, adding version, status, and normalized email.
 
-**Bước 1: Kiểm tra dữ liệu hiện tại**
+**Step 1: Inspect existing data**
 
 ```cypher
 MATCH (p:Person)
@@ -564,7 +564,7 @@ RETURN
     count(p.normalizedEmail) AS withNormalizedEmail
 ```
 
-**Bước 2: Kiểm tra legacy ID**
+**Step 2: Check legacy IDs**
 
 ```cypher
 MATCH (p:Person)
@@ -574,7 +574,7 @@ WHERE occurrences > 1
 RETURN legacyId, occurrences
 ```
 
-**Bước 3: Backfill theo batch**
+**Step 3: Backfill in batches**
 
 ```cypher
 MATCH (p:Person)
@@ -597,7 +597,7 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ```
 
-**Bước 4: Xác minh dữ liệu**
+**Step 4: Verify data**
 
 ```cypher
 MATCH (p:Person)
@@ -607,7 +607,7 @@ WHERE p.publicId IS NULL
 RETURN count(p) AS incompletePeople
 ```
 
-**Bước 5: Tìm business ID trùng**
+**Step 5: Find duplicate business IDs**
 
 ```cypher
 MATCH (p:Person)
@@ -617,9 +617,9 @@ WHERE occurrences > 1
 RETURN publicId, occurrences
 ```
 
-**Bước 6: Tạo uniqueness constraint**
+**Step 6: Create uniqueness constraint**
 
-Chỉ chạy sau khi dữ liệu đã hợp lệ:
+Run only after data is valid:
 
 ```cypher
 CREATE CONSTRAINT person_public_id_unique
@@ -628,37 +628,37 @@ FOR (p:Person)
 REQUIRE p.publicId IS UNIQUE
 ```
 
-**Bước 7: Chuyển mapping SDN**
+**Step 7: Switch the SDN mapping**
 
-Sau khi xác nhận dữ liệu đã được backfill và writer tương thích, ánh xạ entity bằng `@Id`, `@Version` và các property mới. Đọc thử các entity cũ, tạo entity mới và cập nhật một entity đã tồn tại để xác minh mapping.
+After confirming data is backfilled and writers are compatible, map the entity with `@Id`, `@Version`, and the new properties. Read existing legacy entities, create a new entity, and update an existing entity to verify the mapping.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao không nên dùng internal ID hoặc `elementId()` làm business ID lâu dài?
-2. Khi nào nên backfill một property ID riêng thay vì thay đổi `@Id` hiện tại?
-3. Vì sao business ID trong SDN yêu cầu trường `@Version`?
-4. Giá trị khởi tạo của `@Version Long` là bao nhiêu?
-5. Vì sao không được tự tăng version trong service?
-6. Điều kiện `WHERE p.publicId IS NULL` giúp migration có tính idempotent như thế nào?
-7. `CALL { ... } IN TRANSACTIONS OF 500 ROWS` chia công việc thành những đơn vị nào?
-8. Vì sao câu lệnh `CALL ... IN TRANSACTIONS` không được chạy bên trong `@Transactional`?
-9. Khi batch sau thất bại, các batch đã commit trước đó có bị rollback không?
-10. Vì sao cần kiểm tra duplicate trước khi tạo uniqueness constraint?
-11. Khi backfill property dẫn xuất, nên xử lý node thiếu dữ liệu nguồn thế nào?
-12. `@RelationshipId` khác business property của relationship ra sao?
-13. Vì sao cần kiểm tra writer cũ trước khi bật `@Version`?
-14. Expand-migrate-contract giúp giảm rủi ro triển khai như thế nào?
+1. Why should internal IDs or `elementId()` not be used as long-term business IDs?
+2. When should you backfill a separate ID property instead of changing the existing `@Id`?
+3. Why does a business ID in SDN require a `@Version` field?
+4. What is the initial value of `@Version Long`?
+5. Why should version not be incremented manually in a service?
+6. How does `WHERE p.publicId IS NULL` help make a migration idempotent?
+7. Into what units does `CALL { ... } IN TRANSACTIONS OF 500 ROWS` split work?
+8. Why cannot `CALL ... IN TRANSACTIONS` run inside `@Transactional`?
+9. When a later batch fails, are previously committed batches rolled back?
+10. Why is checking for duplicates necessary before creating a uniqueness constraint?
+11. When backfilling derived properties, how should nodes missing source data be handled?
+12. How does `@RelationshipId` differ from a relationship business property?
+13. Why is checking old writers necessary before enabling `@Version`?
+14. How does expand-migrate-contract reduce deployment risk?
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual – CALL subqueries in transactions](https://neo4j.com/docs/cypher-manual/current/subqueries/subqueries-in-transactions/)
 - [Neo4j Data Ingestion Guide – Resuming a failed ingestion](https://neo4j.com/docs/data-ingestion-guide/best-practices/resuming-failed-ingestions/)
-- [Neo4j Cypher Manual – Scalar functions: elementId() và randomUUID()](https://neo4j.com/docs/cypher-manual/current/functions/scalar/)
-- [Spring Data Neo4j – Metadata-based Mapping và @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
+- [Neo4j Cypher Manual – Scalar functions: elementId() and randomUUID()](https://neo4j.com/docs/cypher-manual/current/functions/scalar/)
+- [Spring Data Neo4j – Metadata-based Mapping and @Version](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Neo4j Migrations](https://neo4j.com/labs/neo4j-migrations/)
 
-## Kết luận
+## Conclusion
 
-Backfill ID, version và property mới là bước chuyển đổi dữ liệu cần được lập kế hoạch trước khi ứng dụng sử dụng domain model mới. Với SDN, business ID cần được quản lý ổn định và entity dùng business ID phải có `@Version`; version của dữ liệu cũ cần được khởi tạo trước khi bật optimistic locking.
+Backfilling IDs, versions, and new properties is a data transformation step that must be planned before the application adopts the new domain model. With SDN, business IDs must be managed stably and entities using business IDs must have `@Version`; legacy data versions must be initialized before enabling optimistic locking.
 
-Hãy viết Cypher backfill theo điều kiện, chỉ cập nhật property còn thiếu và chia dữ liệu lớn thành các batch transaction. Sau khi chạy, kiểm tra null, duplicate, dữ liệu dẫn xuất và constraint trước khi chuyển ứng dụng sang mapping mới. Kết hợp migration có phiên bản, writer tương thích và quy trình expand-migrate-contract sẽ giúp thay đổi dữ liệu đồ thị có thể tiếp tục sau lỗi và dễ kiểm soát trong quá trình triển khai.
+Write conditional Cypher backfills that update only missing properties and split large datasets into batched transactions. After running, check nulls, duplicates, derived data, and constraints before switching the application to the new mapping. Combining versioned migrations, compatible writers, and the expand-migrate-contract workflow keeps graph data changes resumable after errors and easy to control during deployment.

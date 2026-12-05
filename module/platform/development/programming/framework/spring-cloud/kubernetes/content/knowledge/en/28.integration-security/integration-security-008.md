@@ -1,97 +1,97 @@
-# Quản lý Secret bằng công cụ ngoài và ranh giới tích hợp
+# Managing Secrets with External Tools and Integration Boundaries
 
-Trong chương **Bảo mật tích hợp** của **SPRING_CLOUD_KUBERNETES**, bài học này làm rõ cách dùng công cụ ngoài để quản lý bí mật và đưa chúng tới ứng dụng Spring trên Kubernetes. Trọng tâm là xác định ai cấp credential, ai vận chuyển, ai được đọc và ai chịu trách nhiệm khi credential thay đổi.
+In the **Integration Security** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson clarifies how to use external tools to manage secrets and deliver them to Spring applications on Kubernetes. The focus is determining who provisions credentials, who transports them, who is allowed to read them, and who is responsible when credentials change.
 
-Spring Cloud Kubernetes có thể giúp ứng dụng đọc Kubernetes Secret và phối hợp cập nhật cấu hình. Việc đó không tự biến nó thành một hệ thống quản lý vòng đời bí mật bên ngoài. Một thiết kế đầy đủ phải nối được nguồn bí mật, cơ chế xác thực, cách phân phối và hành vi sử dụng thực tế của ứng dụng.
+Spring Cloud Kubernetes can help applications read Kubernetes Secrets and coordinate configuration updates. That does not automatically turn it into an external secret lifecycle management system. A complete design must connect the secret source, authentication mechanism, delivery method, and the application's actual consumption behavior.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt External Secrets Operator, Secrets Store CSI Driver, tích hợp trực tiếp và bí mật mã hóa trong Git.
-- Chọn ranh giới giữa secret manager, Kubernetes và Spring.
-- Thiết kế quyền đọc tối thiểu, quy trình rotation và xử lý lỗi mà không làm lộ dữ liệu.
-- Thực hành xác minh đồng bộ và áp dụng credential bằng trạng thái cùng kết quả xác thực, thay vì in giá trị bí mật.
+- Distinguish External Secrets Operator, Secrets Store CSI Driver, direct integration, and encrypted secrets in Git.
+- Choose boundaries between secret managers, Kubernetes, and Spring.
+- Design least-privilege read access, rotation workflows, and error handling without leaking data.
+- Practice verifying credential synchronization and application via status and authentication results instead of printing secret values.
 
-## 1. Tách nguồn quản lý, bản phân phối và nơi sử dụng
+## 1. Separating Source of Truth, Delivery Copy, and Consumption Point
 
-Ví dụ xuyên suốt bài: ứng dụng `orders` cần username/password để truy cập PostgreSQL. Nhóm vận hành muốn quản lý credential trong một secret manager bên ngoài và không đưa mật khẩu vào repository, image hay ConfigMap.
+Ongoing scenario: the `orders` application needs a username/password to access PostgreSQL. The operations team wants to manage credentials in an external secret manager and keep passwords out of repositories, images, and ConfigMaps.
 
-Ba lớp cần phân biệt:
+Three layers to distinguish:
 
-| Lớp | Ví dụ | Trách nhiệm |
+| Layer | Example | Responsibility |
 | --- | --- | --- |
-| Nguồn quản lý | Vault hoặc dịch vụ secret manager của nền tảng | Quản lý giá trị, phiên bản, chính sách truy cập và vòng đời theo khả năng của backend |
-| Cơ chế phân phối | Operator, CSI driver, agent hoặc thư viện client | Xác thực với nguồn, lấy dữ liệu và đưa tới nơi tiêu thụ |
-| Nơi sử dụng | Spring Environment, DataSource, HTTP client, TLS context | Đọc giá trị đúng, áp dụng đúng lúc và ngừng dùng credential hết hiệu lực |
+| Management source | Vault or platform secret manager service | Manages values, versions, access policies, and lifecycle per backend capabilities |
+| Delivery mechanism | Operator, CSI driver, agent, or client library | Authenticates to source, fetches data, and delivers it to consumers |
+| Consumption point | Spring Environment, DataSource, HTTP client, TLS context | Reads values accurately, applies them on time, and stops using expired credentials |
 
-Đưa một mật khẩu mới vào secret manager chưa chắc đã đổi được mật khẩu của PostgreSQL. Với credential tĩnh, cần một quy trình cập nhật đồng bộ hệ thống đích và nguồn phân phối. Với credential động, backend cấp phát có thể quản lý việc tạo và thu hồi tài khoản theo cơ chế riêng.
+Putting a new password into a secret manager does not automatically change the password in PostgreSQL. For static credentials, you need a workflow synchronizing the target system and the delivery source. For dynamic credentials, the provisioning backend can manage account creation and revocation via its own mechanism.
 
-Kubernetes Secret là một loại tài nguyên chứa dữ liệu nhạy cảm. Base64 trong trường `data` là biểu diễn dữ liệu, không phải cơ chế mã hóa bảo mật. Khi dùng Secret làm bản phân phối, vẫn phải kiểm tra mã hóa lưu trữ, RBAC và quyền truy cập workload. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+A Kubernetes Secret is a resource type holding sensitive data. Base64 in the `data` field is a data representation encoding, not a security encryption mechanism. When using a Secret as a delivery copy, still verify encryption at rest, RBAC, and workload access permissions. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Trong ví dụ, secret manager là nơi quản lý giá trị. Kubernetes Secret, file mount và giá trị trong bộ nhớ Java là các bản được phân phối tới runtime; chúng vẫn cần được bảo vệ.
+In this example, the secret manager is where values are managed. The Kubernetes Secret, mounted files, and values in Java memory are copies delivered to the runtime; they still need protection.
 
-## 2. Bốn cách tích hợp phổ biến
+## 2. Four Common Integration Approaches
 
-| Cách | Luồng dữ liệu chính | Có cần Kubernetes Secret chứa dữ liệu không? | Ranh giới với Spring |
+| Approach | Main Data Flow | Does It Require a Kubernetes Secret Holding the Data? | Boundary with Spring |
 | --- | --- | --- | --- |
-| External Secrets Operator, viết tắt ESO | Secret manager → controller → Kubernetes Secret | Có, với luồng ExternalSecret thông thường | Spring đọc Secret qua volume, biến môi trường hoặc API đã chọn |
-| Secrets Store CSI Driver | Secret manager → provider/driver → volume của Pod | Không bắt buộc; có thể bật đồng bộ thêm | Spring đọc file; phải có cơ chế áp dụng thay đổi phù hợp |
-| Tích hợp trực tiếp hoặc agent | Secret manager → client/agent → ứng dụng hoặc file | Không bắt buộc | Client/agent quản lý kết nối và xác thực; ứng dụng quản lý việc sử dụng |
-| SOPS hoặc Sealed Secrets trong GitOps | Dữ liệu mã hóa → bên giải mã được cấp quyền → cấu hình runtime | Phụ thuộc quy trình; thường có Secret ở đích | Spring vẫn nhận dữ liệu sau khi giải mã, không tự giải mã vì có Spring Cloud Kubernetes |
+| External Secrets Operator, abbreviated ESO | Secret manager → controller → Kubernetes Secret | Yes, for standard ExternalSecret flows | Spring reads the Secret via volume, env vars, or chosen API |
+| Secrets Store CSI Driver | Secret manager → provider/driver → Pod volume | Not mandatory; optional sync can be enabled | Spring reads files; needs an appropriate change-application mechanism |
+| Direct integration or agent | Secret manager → client/agent → app or files | Not mandatory | Client/agent manages connection and auth; app manages usage |
+| SOPS or Sealed Secrets in GitOps | Encrypted data → authorized decryptor → runtime config | Depends on workflow; typically has a Secret at target | Spring still receives data after decryption; does not decrypt just because Spring Cloud Kubernetes is present |
 
-Đây là các hướng kiến trúc, không phải bốn tính năng cần bật cùng lúc.
+These are architectural options, not four features to enable simultaneously.
 
-SOPS bảo vệ nội dung cấu hình bằng mã hóa với các danh tính được phép giải mã. Sealed Secrets cung cấp công cụ và controller để đưa dữ liệu đã mã hóa tới Kubernetes Secret. Đổi khóa mã hóa hoặc mã hóa lại file không đồng nghĩa đổi credential ở database. [SOPS](https://getsops.io/), [Sealed Secrets](https://github.com/bitnami/sealed-secrets).
+SOPS protects configuration contents via encryption for identities authorized to decrypt. Sealed Secrets provides tooling and a controller to turn encrypted data into Kubernetes Secrets. Rotating encryption keys or re-encrypting files does not mean rotating database credentials. [SOPS](https://getsops.io/), [Sealed Secrets](https://github.com/bitnami/sealed-secrets).
 
-Tiêu chí chọn cần gắn với nhu cầu: có chấp nhận bản sao trong Kubernetes API không, có cần credential động theo lease không, ứng dụng đọc file được không và ai vận hành cơ chế rotation.
+Selection criteria should align with needs: whether copies in the Kubernetes API are acceptable, whether dynamic lease-based credentials are needed, whether the app can read files, and who operates the rotation workflow.
 
-## 3. Vẽ rõ đường dữ liệu và đường cấp quyền
+## 3. Mapping Data Paths and Permission Paths Clearly
 
-Với ESO và Secret volume:
+With ESO and a Secret volume:
 
 ```mermaid
 flowchart LR
-    P[Secret manager] -->|Dữ liệu được cấp quyền đọc| E[ESO controller]
-    X[ExternalSecret và SecretStore] -->|Khai báo ánh xạ| E
-    E -->|Tạo hoặc cập nhật| K[Kubernetes Secret]
-    K -->|Volume cho container đích| F[File trong Pod]
-    F -->|Đọc cấu hình| S[Ứng dụng Spring]
-    S -->|Xác thực bằng credential| D[PostgreSQL]
+    P[Secret manager] -->|Data permitted for reading| E[ESO controller]
+    X[ExternalSecret and SecretStore] -->|Mapping declaration| E
+    E -->|Create or update| K[Kubernetes Secret]
+    K -->|Volume for target container| F[Files in Pod]
+    F -->|Read config| S[Spring application]
+    S -->|Authenticate with credentials| D[PostgreSQL]
 ```
 
-Đường dữ liệu không đồng nhất với danh tính thực hiện:
+Data paths are not identical to the identities performing each step:
 
-| Tác vụ | Danh tính hoặc quyền cần xác định |
+| Task | Identity or Permission to Identify |
 | --- | --- |
-| Tạo credential trong PostgreSQL | Chủ thể quản trị hoặc backend cấp phát được giao trách nhiệm |
-| Đọc secret manager | Danh tính mà cấu hình provider/SecretStore chọn |
-| Ghi Kubernetes Secret | ServiceAccount và RBAC của controller |
-| Mount Secret vào Pod | Cơ chế Kubernetes/kubelet và quyền tạo hoặc sửa workload |
-| Đọc file trong container | User/group, volume mount và quyền runtime |
-| Gọi Kubernetes API từ ứng dụng | ServiceAccount của ứng dụng, nếu ứng dụng thật sự cần gọi |
-| Kết nối database | Credential nghiệp vụ được phân phối |
+| Creating credentials in PostgreSQL | Assigned administrative principal or provisioning backend |
+| Reading secret manager | Identity selected by provider/SecretStore config |
+| Writing Kubernetes Secret | Controller's ServiceAccount and RBAC |
+| Mounting Secret into Pod | Kubernetes/kubelet mechanism and workload creation/modification rights |
+| Reading files in container | User/group, volume mount, and runtime permissions |
+| Calling Kubernetes API from app | App's ServiceAccount, if the app genuinely needs to call it |
+| Connecting to database | Delivered business credentials |
 
-Không dùng một tài khoản quyền rộng cho mọi hàng. Danh tính mà ESO hoặc CSI dùng để truy cập backend có thể dựa trên workload identity hoặc cơ chế xác thực khác, tùy provider. Cần kiểm tra chủ thể thực tế trong cấu hình và audit của backend, không suy ra chỉ từ tên Pod.
+Do not use one over-privileged account across all rows. The identity ESO or CSI uses to access the backend may rely on workload identity or another auth mechanism, depending on the provider. Check the actual principal in configuration and backend audit logs rather than inferring from the Pod name alone.
 
-Ứng dụng chỉ nhận credential qua volume không cần được cấp `get/list/watch secrets` cho việc đọc file đó. Nếu ứng dụng đồng thời dùng DiscoveryClient, chỉ cấp các quyền API cần cho discovery theo implementation; nhu cầu discovery không tự tạo ra nhu cầu đọc Secret.
+An application receiving credentials solely via volumes does not need `get/list/watch secrets` granted for reading those files. If the application also uses DiscoveryClient, grant only the API permissions required for discovery per its implementation; needing discovery does not automatically create a need to read Secrets.
 
-## 4. Ví dụ ESO: đồng bộ có giới hạn tới một Secret
+## 4. ESO Example: Scoped Sync to a Single Secret
 
-### 4.1. Điều kiện của ví dụ
+### 4.1. Example Preconditions
 
-Giả sử môi trường thực hành đã có:
+Suppose the lab environment already has:
 
-- ESO và CRD hỗ trợ `external-secrets.io/v1`.
-- Namespace `secret-lab` và ServiceAccount ứng dụng `orders`.
-- SecretStore `orders-store` do nhóm nền tảng quản lý trong namespace này.
-- Provider hỗ trợ đọc một đối tượng có các thuộc tính `username`, `password`, `revision`.
-- Danh tính provider chỉ được đọc nguồn thử nghiệm `training/orders/database`.
-- Credential trong nguồn khớp với credential hợp lệ của PostgreSQL thử nghiệm.
+- ESO and CRDs supporting `external-secrets.io/v1`.
+- Namespace `secret-lab` and application ServiceAccount `orders`.
+- SecretStore `orders-store` managed by the platform team in this namespace.
+- A provider capable of reading an object with properties `username`, `password`, and `revision`.
+- Provider identity allowed to read only the test source `training/orders/database`.
+- Credentials in the source matching valid credentials on the test PostgreSQL instance.
 
-Bài không giả định một cấu hình IAM dùng chung cho mọi nhà cung cấp. SecretStore phải được cấu hình và kiểm chứng theo backend được chọn; không đặt access key quản trị dài hạn trong manifest ví dụ.
+This lesson does not assume a universal IAM config across all providers. SecretStore must be configured and verified for your chosen backend; do not place long-lived admin access keys in example manifests.
 
-`revision` là mã phiên bản do bài thực hành đặt ra, chẳng hạn `r1`, không phải mật khẩu hoặc hash của mật khẩu. Nó hỗ trợ quan sát, không tự chứng minh xác thực thành công.
+`revision` is a version tag defined by the lab exercise, such as `r1`, not a password or password hash. It aids observation and does not by itself prove authentication succeeds.
 
-### 4.2. Khai báo ánh xạ
+### 4.2. Declaring the Mapping
 
 ```yaml
 apiVersion: external-secrets.io/v1
@@ -124,26 +124,26 @@ spec:
         property: revision
 ```
 
-`ExternalSecret` mô tả dữ liệu cần lấy và Secret đích. Với `Periodic` và khoảng thời gian dương, controller định kỳ đồng bộ theo chính sách đó. Khoảng một phút là lựa chọn của bài, không phải cam kết rằng ứng dụng sẽ dùng credential mới trong đúng một phút. [ExternalSecret API](https://external-secrets.io/latest/api/externalsecret/).
+`ExternalSecret` describes the data to fetch and the target Secret. With `Periodic` and a positive interval, the controller periodically syncs per that policy. One minute is a lab choice, not a guarantee the application will adopt new credentials in exactly one minute. [ExternalSecret API](https://external-secrets.io/latest/api/externalsecret/).
 
-Lưu ý hai loại xóa khác nhau:
+Note two distinct deletion concepts:
 
-- `creationPolicy: Owner` gắn quan hệ sở hữu; xóa ExternalSecret có thể dẫn tới thu gom Secret đích.
-- `deletionPolicy: Retain` mô tả cách giữ bản đích khi dữ liệu nguồn bị xóa theo hành vi provider được hỗ trợ; nó không vô hiệu hóa quan hệ sở hữu trên.
+- `creationPolicy: Owner` establishes ownership; deleting the ExternalSecret can lead to garbage collection of the target Secret.
+- `deletionPolicy: Retain` describes retaining the target Secret when source data is deleted per supported provider behavior; it does not disable the ownership relation above.
 
-Trước khi dùng chính sách xóa, kiểm tra hỗ trợ của provider và thử trong môi trường riêng. [Vòng đời và chính sách sở hữu của ESO](https://external-secrets.io/latest/guides/ownership-deletion-policy/).
+Before relying on deletion policies, check provider support and test in an isolated environment. [ESO Lifecycle and Ownership/Deletion Policies](https://external-secrets.io/latest/guides/ownership-deletion-policy/).
 
-### 4.3. Quyền tạo ExternalSecret cũng là quyền nhạy cảm
+### 4.3. Permission to Create ExternalSecrets Is Also Sensitive
 
-Người được sửa `remoteRef` có thể yêu cầu controller lấy một đường dẫn khác mà danh tính provider đọc được. Vì thế, quyền sửa ExternalSecret và SecretStore phải được xem cùng quyền của backend.
+Anyone allowed to edit `remoteRef` can instruct the controller to fetch another path readable by the provider identity. Therefore, permissions to edit ExternalSecret and SecretStore must be reviewed alongside backend permissions.
 
-SecretStore có phạm vi namespace không tự thu hẹp IAM của nhà cung cấp. Với mô hình nhiều nhóm, có thể quản lý SecretStore riêng từng namespace và danh tính provider có tập khóa nhỏ. Không chia sẻ một danh tính đọc toàn bộ bí mật chỉ vì mỗi nhóm có namespace riêng. [Mô hình nhiều tenant của ESO](https://external-secrets.io/latest/guides/multi-tenancy/).
+A namespace-scoped SecretStore does not automatically narrow provider IAM. In multi-team models, you can manage separate SecretStores per namespace and provider identities with small key scopes. Do not share a single identity that reads all secrets just because each team has its own namespace. [ESO Multi-Tenancy Model](https://external-secrets.io/latest/guides/multi-tenancy/).
 
-## 5. Đưa Secret tới Spring bằng volume
+## 5. Delivering Secrets to Spring via Volumes
 
-### 5.1. Mount đúng key cho đúng container
+### 5.1. Mounting the Exact Keys to the Exact Container
 
-Đoạn sau là **phần PodSpec để ghép vào Deployment đã có**, không phải một Deployment hoàn chỉnh. Ví dụ giả định container Linux của ứng dụng chạy với UID/GID `10001`.
+The snippet below is a **PodSpec section to merge into an existing Deployment**, not a complete Deployment. The example assumes the application's Linux container runs with UID/GID `10001`.
 
 ```yaml
 serviceAccountName: orders
@@ -172,13 +172,13 @@ volumes:
           path: app.credentials.revision
 ```
 
-Tên file được chọn để khớp tên property. Chỉ mount vào container cần sử dụng và kiểm tra quyền truy cập bằng user runtime thật. Không coi `readOnly` là cơ chế ngăn tiến trình đọc bí mật; nó chỉ hạn chế ghi qua mount đó.
+Filenames are chosen to match property names. Mount only into the containers needing them and verify access permissions using the actual runtime user. Do not treat `readOnly` as preventing the process from reading secrets; it only blocks writes through that mount.
 
-Không dùng `subPath` nếu thiết kế dựa vào việc cập nhật nội dung volume Secret. Đồng thời, ứng dụng không nên giữ một file descriptor cũ vô hạn rồi giả định luôn đọc được nội dung mới.
+Do not use `subPath` if the design relies on Secret volume content updates. Likewise, the application should not hold an old file descriptor open indefinitely and expect to read updated contents.
 
-### 5.2. Import configuration tree
+### 5.2. Importing the Configuration Tree
 
-Cấu hình ứng dụng minh họa:
+Illustrative application configuration:
 
 ```yaml
 spring:
@@ -194,27 +194,27 @@ spring:
         enabled: false
 ```
 
-Spring Boot hỗ trợ `configtree:` để ánh xạ tên file thành property và nội dung file thành giá trị. Ví dụ này nạp username/password mà không cần ứng dụng đọc Secret bằng Kubernetes API. Không có `optional:` vì thư mục credential là nguồn bắt buộc của luồng thử. [Configuration trees của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtrees).
+Spring Boot supports `configtree:` to map filenames to properties and file contents to values. This example loads username/password without the app reading Secrets via the Kubernetes API. There is no `optional:` prefix because the credential directory is a required source for the test flow. [Spring Boot Configuration Trees](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.configtrees).
 
-`spring.cloud.kubernetes.secrets.enabled=false` tắt đường Secrets PropertySource của Spring Cloud Kubernetes trong ví dụ, tránh vô tình tạo thêm một đường đọc Secret. Nó không tắt mọi tính năng Kubernetes của ứng dụng. Nếu dùng nhiều nguồn import, phải khai báo danh sách nhất quán với ứng dụng thực tế.
+`spring.cloud.kubernetes.secrets.enabled=false` disables Spring Cloud Kubernetes' Secrets PropertySource path in this example, avoiding accidentally creating an extra Secret read path. It does not disable all Kubernetes features in the application. If using multiple import sources, declare a list consistent with the real application.
 
-Thư mục tồn tại chưa bảo đảm đủ key hoặc credential hợp lệ. Ứng dụng cần kiểm tra dữ liệu bắt buộc và xác thực kết nối trước khi nhận lưu lượng nghiệp vụ phụ thuộc database.
+The directory existing does not guarantee all keys or valid credentials are present. The application must validate required data and verify connectivity before accepting database-dependent business traffic.
 
-Configuration tree là cách nạp cấu hình; chỉ thêm dòng import không tạo ra một cơ chế tự thay DataSource đang chạy khi file đổi. Luồng áp dụng sau cập nhật được thiết kế riêng ở phần rotation.
+Configuration tree is a loading mechanism; adding the import line alone does not create a mechanism to swap a running DataSource when files change. The post-update application flow is designed separately in the rotation section.
 
-### 5.3. Đừng tạo hai nguồn cho cùng một property
+### 5.3. Do Not Create Two Sources for the Same Property
 
-Nếu mật khẩu đồng thời xuất hiện trong file mount, biến môi trường, Secret PropertySource và tham số JVM, ứng dụng có thể dùng nguồn khác với nguồn bạn vừa cập nhật.
+If a password simultaneously appears in a mounted file, an environment variable, a Secret PropertySource, and JVM arguments, the application may use a different source than the one you just updated.
 
-Trong hồ sơ triển khai, ghi rõ một đường có thẩm quyền cho mỗi credential. Kiểm tra precedence theo đúng cơ chế cấu hình của Spring và release đang dùng. Đổi file mà một biến môi trường ưu tiên cao hơn vẫn ghi đè sẽ không tạo ra kết quả mong muốn.
+In the deployment profile, specify one authoritative path for each credential. Check precedence according to Spring's exact configuration rules and the release in use. Updating a file while a higher-precedence environment variable overrides it will not yield the expected result.
 
-Ví dụ trên chọn file mount cho credential. ConfigMap có thể chứa cấu hình không bí mật như tên database hoặc timeout, nhưng không dùng làm nơi “dự phòng” mật khẩu.
+The example above chooses mounted files for credentials. A ConfigMap can hold non-secret settings like database name or timeouts, but should not be used as a "fallback" place for passwords.
 
-## 6. Nhánh CSI: mount trực tiếp từ secret manager
+## 6. CSI Branch: Mounting Directly from the Secret Manager
 
-Với Secrets Store CSI Driver, ứng dụng tham chiếu một `SecretProviderClass` đã được cấu hình cho provider. Đường dữ liệu có thể đi tới file trong Pod mà không tạo bản Kubernetes Secret.
+With Secrets Store CSI Driver, the application references a `SecretProviderClass` configured for the provider. Data can reach files inside the Pod without creating a Kubernetes Secret copy.
 
-Trích đoạn volume và mount:
+Volume and mount snippet:
 
 ```yaml
 containers:
@@ -232,93 +232,93 @@ volumes:
         secretProviderClass: orders-db-files
 ```
 
-Điều kiện: driver/provider đã cài, SecretProviderClass `orders-db-files` ở namespace của Pod, danh tính đã được giới hạn và tên file được ánh xạ phù hợp với ứng dụng. Các tham số provider không giống nhau, nên đoạn volume trên không thay thế cấu hình provider. [Sử dụng Secrets Store CSI Driver](https://secrets-store-csi-driver.sigs.k8s.io/getting-started/usage).
+Preconditions: driver/provider installed, SecretProviderClass `orders-db-files` in the Pod's namespace, identity restricted, and filenames mapped appropriately for the application. Provider parameters vary, so the volume snippet above does not replace provider configuration. [Using Secrets Store CSI Driver](https://secrets-store-csi-driver.sigs.k8s.io/getting-started/usage).
 
-Hai lựa chọn cần phân biệt:
+Distinguish two options:
 
-1. **Chỉ mount file:** không có Secret tương ứng trong Kubernetes API cho Spring Cloud Kubernetes theo dõi.
-2. **Mount và đồng bộ thêm Kubernetes Secret:** có thêm bản sao cùng các quyền và vòng đời phải quản lý.
+1. **File mount only:** no corresponding Secret exists in the Kubernetes API for Spring Cloud Kubernetes to watch.
+2. **Mount plus sync to Kubernetes Secret:** creates an additional copy with permissions and lifecycle that must also be managed.
 
-Đồng bộ Secret là tính năng tùy chọn. Theo tài liệu driver, nó gắn với Pod mount nội dung; không nên thiết kế một consumer chỉ chờ Secret được đồng bộ mà bỏ qua vòng đời Pod mount. [Đồng bộ CSI thành Kubernetes Secret](https://secrets-store-csi-driver.sigs.k8s.io/topics/sync-as-kubernetes-secret).
+Secret syncing is an optional feature. Per driver docs, it is tied to a Pod mounting the content; do not design a consumer that merely waits for the synced Secret while ignoring Pod mount lifecycle. [CSI Sync as Kubernetes Secret](https://secrets-store-csi-driver.sigs.k8s.io/topics/sync-as-kubernetes-secret).
 
-Auto rotation cũng cần được bật và cấu hình theo phiên bản driver/provider. Nó cập nhật nội dung phân phối; driver không tự restart ứng dụng. File đổi cần cơ chế đọc lại, còn biến môi trường của container đang chạy không tự đổi theo. [Rotation của CSI Driver](https://secrets-store-csi-driver.sigs.k8s.io/topics/secret-auto-rotation).
+Auto rotation must also be enabled and configured per driver/provider version. It updates delivered content; the driver does not automatically restart the application. Changed files require a reload mechanism, while environment variables of running containers do not update automatically. [CSI Driver Rotation](https://secrets-store-csi-driver.sigs.k8s.io/topics/secret-auto-rotation).
 
-Nếu dùng CSI thuần file, không thêm một Kubernetes Secret chứa cùng dữ liệu chỉ để “cho watcher thấy” khi kiến trúc không cần nó. Trước tiên chọn cơ chế áp dụng file phù hợp với ứng dụng.
+If using file-only CSI, do not add a Kubernetes Secret holding the same data just "for the watcher to see" when the architecture does not need it. Choose a file-application mechanism suitable for the application first.
 
-## 7. Nhánh tích hợp trực tiếp: client hoặc agent quản lý phiên riêng
+## 7. Direct Integration Branch: Client or Agent Managing Its Own Session
 
-Ứng dụng có thể đọc secret manager qua thư viện phù hợp, hoặc nhận file từ một agent được cấu hình. Khi đó, phải chỉ định rõ bên nào quản lý:
+The application can read from the secret manager via an appropriate library, or receive files from a configured agent. In that case, define clearly who manages:
 
-- Xác thực ban đầu và làm mới token.
-- Lease, TTL, gia hạn và thu hồi nếu backend có các khái niệm này.
-- Cache, timeout, retry và giới hạn tần suất gọi.
-- Giao dữ liệu mới cho ứng dụng và xử lý khi không lấy được bản tiếp theo.
-- Dọn phiên hoặc credential được cấp phát khi workload kết thúc.
+- Initial authentication and token renewal.
+- Leases, TTLs, renewals, and revocation if the backend has those concepts.
+- Caching, timeouts, retries, and call rate limits.
+- Delivering new data to the application and handling failures to retrieve the next version.
+- Cleaning up sessions or issued credentials when the workload terminates.
 
-Spring Cloud Vault là một tích hợp riêng dành cho Vault. Nó có cơ chế quản lý vòng đời token và lease theo loại backend, cấu hình và phiên bản. Chỉ thêm Spring Cloud Kubernetes không tự cung cấp các cơ chế đó. [Vòng đời lease và phiên của Spring Cloud Vault](https://docs.spring.io/spring-cloud-vault/reference/advanced-topics.html#lease-lifecycle-management-renewal-and-revocation).
+Spring Cloud Vault is a dedicated integration for Vault. It manages token and lease lifecycles according to backend type, configuration, and version. Adding Spring Cloud Kubernetes alone does not provide those mechanisms. [Spring Cloud Vault Lease Lifecycle](https://docs.spring.io/spring-cloud-vault/reference/advanced-topics.html#lease-lifecycle-management-renewal-and-revocation).
 
-Với credential động có thời hạn, một Secret tĩnh chứa username/password không đủ mô tả ai đang gia hạn lease. Phải kiểm tra công cụ đang dùng có hỗ trợ đúng vòng đời backend hay không, ai giữ lease và điều gì xảy ra khi chủ thể đó dừng.
+With time-bound dynamic credentials, a static Secret holding username/password does not adequately describe who is renewing the lease. Verify whether your tooling supports the backend's exact lifecycle, who holds the lease, and what happens when that holder stops.
 
-Ví dụ thiết kế: nếu mỗi replica được cấp một credential động riêng, đừng vô tình đưa tất cả replica về cùng một Secret mà một replica khác có thể thu hồi khi shutdown. Nếu chọn credential dùng chung, phải có một chủ sở hữu vòng đời phù hợp với mô hình đó.
+Design example: if each replica is issued its own dynamic credential, avoid accidentally pointing all replicas at the same Secret where one replica might revoke it on shutdown. If choosing a shared credential, ensure a lifecycle owner matching that model exists.
 
-Đường trực tiếp làm giảm một số bản sao trung gian nhưng tăng trách nhiệm của client hoặc agent. Không gọi secret manager trên từng request nghiệp vụ nếu thiết kế có thể dùng một cơ chế cache và gia hạn phù hợp.
+Direct paths reduce intermediate copies but increase client or agent responsibilities. Do not call the secret manager on every business request when the design can use proper caching and renewal.
 
-## 8. Spring Cloud Kubernetes bắt đầu và kết thúc ở đâu?
+## 8. Where Does Spring Cloud Kubernetes Start and End?
 
-| Thành phần | Có thể đảm nhiệm | Không tự bảo đảm |
+| Component | What It Can Handle | What It Does Not Guarantee Automatically |
 | --- | --- | --- |
-| Secrets PropertySource | Đưa dữ liệu Secret được chọn vào cấu hình Spring | Tạo tài khoản database, đặt IAM hoặc thu hồi credential ở backend |
-| Configuration Watcher | Quan sát nguồn Kubernetes theo cấu hình và phát thông báo refresh | Nhận event từ mọi file CSI hoặc mọi secret manager |
-| Refresh của ứng dụng | Kích hoạt cơ chế nạp lại được hỗ trợ | Mọi bean, pool và kết nối đang chạy đều thay credential đúng |
-| DiscoveryClient | Cung cấp thông tin Service/instance theo implementation | Phân quyền truy cập dữ liệu bí mật |
-| Spring Cloud LoadBalancer | Chọn instance theo nguồn và chính sách | Xác thực database hoặc quản lý vòng đời token của secret manager |
+| Secrets PropertySource | Brings selected Secret data into Spring config | Creating DB accounts, setting IAM, or revoking backend credentials |
+| Configuration Watcher | Watches configured Kubernetes sources and sends refresh signals | Receiving events from arbitrary CSI files or arbitrary secret managers |
+| Application refresh | Triggers supported reload mechanisms | That every running bean, pool, and connection swaps credentials cleanly |
+| DiscoveryClient | Provides Service/instance info per implementation | Authorizing access to secret data |
+| Spring Cloud LoadBalancer | Selects instances per source and policy | Authenticating to databases or managing secret manager token lifecycles |
 
-Secrets PropertySource của Spring Cloud Kubernetes có các cách chọn nguồn và đường đọc khác nhau. Nếu bật đọc qua Kubernetes API, cần cấp quyền theo hành vi thực tế của client; đọc theo nhãn có thể dẫn tới quyền trên một tập Secret rộng hơn mong muốn. [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+Spring Cloud Kubernetes Secrets PropertySource supports different source selection and read paths. If enabling reads via the Kubernetes API, grant permissions matching actual client behavior; reading by label can result in permissions over a broader set of Secrets than intended. [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-Trong nhánh ESO, controller cập nhật Kubernetes Secret nên một watcher được cấu hình phù hợp có thể quan sát thay đổi ở lớp này. Điều đó chỉ chứng minh có đường phát thông báo; còn phải kiểm tra ứng dụng đọc lại đúng nguồn và áp dụng được giá trị mới.
+In the ESO branch, the controller updates the Kubernetes Secret, so a suitably configured watcher can observe changes at that layer. That only proves a notification path exists; you must still verify the application reloads the right source and applies the new values.
 
-Trong nhánh CSI thuần file, không có Secret tương ứng để watcher Kubernetes theo dõi. Có thể chọn rollout có kiểm soát, cơ chế quan sát file hoặc tích hợp reload riêng của ứng dụng. Không cấu hình watcher theo tên một Secret không tồn tại rồi chờ nó phát hiện thay đổi file.
+In the file-only CSI branch, there is no corresponding Secret for the Kubernetes watcher to observe. You can choose controlled rollouts, file-watching mechanisms, or custom reload integration in the application. Do not configure the watcher for a non-existent Secret name expecting it to detect file changes.
 
-Nếu chọn Configuration Watcher, kiểm tra tài liệu đúng release về bật theo dõi Secret, namespace, nhãn chọn nguồn và cách gửi refresh. Bật đọc Secrets PropertySource và bật theo dõi thay đổi là hai việc cần xác minh riêng. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+If choosing Configuration Watcher, verify release-matching documentation for enabling Secret watching, namespaces, label selectors, and refresh delivery. Enabling Secrets PropertySource reading and enabling change watching are two separate things to verify. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Một thông báo refresh không nên mang toàn bộ credential. Đích của thông báo là yêu cầu bên được phép đọc lại nguồn, không phải phát tán mật khẩu qua payload log, HTTP hoặc bus.
+A refresh notification should not carry full credentials. Its purpose is to tell an authorized recipient to re-read its source, not to broadcast passwords via log payloads, HTTP, or a message bus.
 
-## 9. Rotation là một quy trình đầu cuối
+## 9. Rotation Is an End-to-End Process
 
-Cần phân biệt ba mốc:
+Distinguish three milestones:
 
 ```text
-Published:   nguồn quản lý đã có bản mới
-Delivered:   Secret hoặc file runtime đã nhận bản mới
-Applied:     ứng dụng dùng bản mới và xác thực thành công
+Published:   management source has the new version
+Delivered:   runtime Secret or file received the new version
+Applied:     application uses the new version and authenticates successfully
 ```
 
-Không đánh dấu hoàn tất rotation chỉ vì ExternalSecret có `Ready=True`, Secret đổi `resourceVersion` hoặc file đổi timestamp. Mốc Applied phải có bằng chứng từ nơi sử dụng credential.
+Do not mark rotation complete merely because ExternalSecret shows `Ready=True`, the Secret's `resourceVersion` incremented, or the file timestamp changed. The Applied milestone requires evidence from where the credential is consumed.
 
-### 9.1. Quy trình có khoảng chồng lấn
+### 9.1. Workflow with an Overlap Window
 
-Nếu backend cho phép hai credential hợp lệ đồng thời, quy trình minh họa là:
+If the backend allows two credentials to be valid simultaneously, an illustrative workflow is:
 
-1. Chuẩn bị credential mới tại hệ thống đích với quyền tối thiểu.
-2. Xuất bản bộ giá trị tương ứng vào secret manager.
-3. Đợi cơ chế phân phối nhận bản mới và xác minh nguồn dữ liệu đầy đủ.
-4. Áp dụng vào từng replica bằng cơ chế đã chọn.
-5. Mở phiên xác thực mới để kiểm tra credential mới hoạt động.
-6. Dừng cấp công việc mới cho kết nối cũ và drain theo thời hạn.
-7. Thu hồi credential cũ khi đủ điều kiện.
-8. Kiểm tra hệ thống vẫn phục vụ được sau thu hồi.
+1. Provision the new credential at the target system with minimal privileges.
+2. Publish the corresponding value set to the secret manager.
+3. Wait for the delivery mechanism to receive the new version and verify completeness of the data source.
+4. Apply it to each replica via the chosen mechanism.
+5. Open a new authenticated session to verify the new credential works.
+6. Stop assigning new work to old connections and drain within a deadline.
+7. Revoke the old credential once safe conditions are met.
+8. Verify the system continues serving after revocation.
 
-Nếu backend không hỗ trợ khoảng chồng lấn, cần thiết kế chuyển đổi phối hợp với ngân sách gián đoạn cụ thể. Không hứa rotation không gián đoạn chỉ dựa vào việc có operator.
+If the backend does not support an overlap window, design a coordinated cutover with an explicit downtime budget. Do not promise zero-downtime rotation solely because an operator is present.
 
-### 9.2. Đọc một bộ credential nhất quán
+### 9.2. Reading a Consistent Credential Set
 
-Username, password và revision phải đại diện cho cùng một lần chuyển đổi. Không đọc username mới rồi ghép với password cũ trong lúc nguồn đang cập nhật.
+Username, password, and revision must represent the same cutover version. Do not read a new username and pair it with an old password while the source is mid-update.
 
-Ví dụ ESO sử dụng cùng một đối tượng nguồn để biểu đạt bộ dữ liệu. Tuy vậy, không suy ra mọi provider thực hiện nhiều `remoteRef` trong một transaction. Kiểm tra khả năng pin version, cách đọc và bảo đảm nhất quán của backend; sau đó xác minh toàn bộ candidate trước khi áp dụng.
+The ESO example uses a single source object to represent the dataset. Even so, do not assume every provider executes multiple `remoteRef` lookups in a single transaction. Check version pinning, read semantics, and consistency guarantees of the backend; then validate the entire candidate set before applying it.
 
-### 9.3. Áp dụng vào tài nguyên đang sống
+### 9.3. Applying to Live Resources
 
-Pseudocode dưới mô tả trách nhiệm ứng dụng, không phải API có sẵn của Spring:
+The pseudocode below describes application responsibilities, not a built-in Spring API:
 
 ```text
 onCredentialCandidateAvailable:
@@ -337,109 +337,109 @@ onCredentialCandidateAvailable:
         applyCurrentCredentialValidityPolicy()
 ```
 
-Cần thiết kế đồng bộ giữa các thread và hợp đồng đóng tài nguyên theo loại client/pool. Nếu dùng rollout thay vì thay pool trong tiến trình, Pod mới phải kiểm tra credential và readiness trước khi thay thế năng lực của Pod cũ.
+Design thread synchronization and resource-closing contracts tailored to the client/pool type. If using rollouts instead of in-process pool replacement, new Pods must verify credentials and readiness before replacing old Pods' capacity.
 
-Đọc được `app.credentials.revision=r2` không đủ nếu ứng dụng vẫn giữ một DataSource tạo từ bản `r1`. Một health check mượn kết nối cũ đã xác thực cũng chưa chứng minh có thể tạo kết nối mới bằng `r2`.
+Reading `app.credentials.revision=r2` is insufficient if the application still holds a DataSource built from `r1`. A health check borrowing an already-authenticated old connection also fails to prove new connections can be opened with `r2`.
 
-Tương tự, thu hồi quyền đăng nhập không luôn cắt ngay mọi phiên database đã mở. Phải kiểm tra hành vi của database và quy trình thu hồi để xác định lúc nào kết nối cũ không còn được phép hoạt động.
+Similarly, revoking login privileges does not always terminate every already-open database session immediately. Check database behavior and revocation procedures to determine when old connections are no longer allowed to operate.
 
-## 10. Thiết kế hành vi khi nguồn hoặc credential gặp lỗi
+## 10. Designing Behavior When Sources or Credentials Fail
 
-Bảng sau là chính sách đề xuất để thảo luận cho ứng dụng `orders`, không phải mặc định của mọi thư viện.
+The following table is a proposed policy for discussing the `orders` application, not a universal default across all libraries.
 
-| Tình huống | Cách xử lý cần thiết kế |
+| Scenario | Behavior to Design |
 | --- | --- |
-| Lần khởi động đầu chưa có Secret bắt buộc | Chờ có giới hạn hoặc không nhận lưu lượng phụ thuộc database |
-| Secret manager tạm mất kết nối nhưng credential hiện tại còn hợp lệ | Tiếp tục trong ngân sách được duyệt, retry có backoff và báo trạng thái đồng bộ lỗi |
-| Credential hiện tại đã hết hạn hoặc bị thu hồi | Ngừng dùng cho công việc cần xác thực; readiness hoặc đường lỗi nghiệp vụ phải phản ánh khả năng phục vụ |
-| Candidate thiếu key hoặc không xác thực được | Không áp dụng một phần; giữ trạng thái hiện tại chỉ khi nó còn hợp lệ |
-| ESO hoặc provider bị từ chối quyền | Sửa danh tính/policy; không retry nóng hoặc mở rộng quyền toàn kho để chữa nhanh |
-| CSI không mount được khi tạo Pod | Điều tra driver, provider, danh tính và sự kiện volume trước khi sửa ứng dụng |
-| Secret đích bị sửa tay | Đối chiếu chủ sở hữu dữ liệu; reconcile có thể ghi lại từ nguồn |
-| Secret nguồn bị xóa | Áp dụng chính sách xóa/giữ đã chọn; đồng thời kiểm tra credential ở hệ thống đích |
+| Initial startup missing required Secret | Wait boundedly or refuse database-dependent traffic |
+| Secret manager temporarily unreachable while current credential remains valid | Continue within approved budget, retry with backoff, and report sync failure status |
+| Current credential expired or revoked | Stop using it for authenticated work; readiness or business error paths must reflect capability |
+| Candidate missing keys or fails auth | Do not partially apply; keep current state only if still valid |
+| ESO or provider permission denied | Fix identity/policy; do not hot-retry or widen store-wide permissions as a quick fix |
+| CSI fails to mount during Pod creation | Investigate driver, provider, identity, and volume events before changing app code |
+| Target Secret edited manually | Reconcile data ownership; reconciliation may overwrite from source |
+| Source Secret deleted | Apply chosen deletion/retention policy; also check credentials at target system |
 
-Giữ được bản cũ không có nghĩa được dùng vô thời hạn. Xác định điều kiện chấm dứt dùng bản cũ bằng thời hạn credential, trạng thái thu hồi và yêu cầu nghiệp vụ.
+Keeping the old version does not mean indefinite use. Define termination criteria for using the old version based on credential lifetime, revocation status, and business requirements.
 
-Nếu đang dùng credential động, thời gian đồng bộ định kỳ phải phù hợp với lease và khoảng an toàn. Một vòng retry kéo dài vượt TTL có thể khiến ứng dụng hết quyền truy cập dù file vẫn còn.
+When using dynamic credentials, periodic sync intervals must align with leases and safety margins. A retry loop extending past TTL can leave the application without access even while files remain on disk.
 
-Trong thiết kế của bài, liveness phản ánh tiến trình có vận hành được, còn readiness phản ánh khả năng nhận công việc cần credential. Không biến mọi sự cố secret manager thành lệnh restart đồng loạt các replica; restart có thể làm mất bản đang dùng và tạo thêm yêu cầu lấy bí mật.
+In this lesson's design, liveness reflects whether the process is operational, while readiness reflects ability to accept credential-dependent work. Do not turn every secret manager outage into a synchronized restart of all replicas; restarts can discard currently valid credentials and generate extra secret fetch load.
 
-Rollback cũng là thay đổi có kiểm soát tại nguồn hoặc quy trình chuyển phiên bản. Không sửa tay Secret do ESO quản lý rồi coi đó là rollback bền vững; controller có thể ghi đè lại.
+Rollbacks are also controlled changes at the source or versioned transition flows. Do not manually edit an ESO-managed Secret and treat that as a durable rollback; the controller can overwrite it.
 
-## 11. Kiểm soát quyền ở từng ranh giới
+## 11. Controlling Permissions at Each Boundary
 
-### 11.1. Kubernetes RBAC và quyền sửa workload
+### 11.1. Kubernetes RBAC and Workload Modification Rights
 
-Với nhánh volume, ServiceAccount ứng dụng không cần quyền đọc Secret qua API cho việc mount. Tuy nhiên, người có quyền tạo hoặc sửa Pod/Deployment có thể đưa một Secret trong namespace vào workload họ kiểm soát. Quyền `exec`, thêm container gỡ lỗi và quyền quản trị node cũng cần được xem trong mô hình truy cập.
+In the volume branch, the application ServiceAccount needs no API Secret read permissions for mounting. However, anyone permitted to create or modify Pods/Deployments can attach a Secret in the namespace to a workload they control. `exec` permissions, adding debug containers, and node admin rights must also be factored into the access model.
 
-Quyền `list` Secret cho phép lấy cả dữ liệu, không chỉ danh sách tên. Không cấp quyền rộng đó chỉ để tạo dashboard hoặc chọn vài nguồn bằng nhãn. [Thực hành bảo vệ Kubernetes Secret](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+Secret `list` permission allows retrieving full data, not just a list of names. Do not grant such broad access just to build dashboards or pick a few sources by label. [Kubernetes Secret Security Practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Kiểm tra đầy đủ RoleBinding/ClusterRoleBinding đang áp dụng. Một Role hạn chế không “phủ định” quyền rộng đã được cấp từ nơi khác.
+Inspect all active RoleBindings/ClusterRoleBindings. A restrictive Role does not "negate" broad permissions granted elsewhere.
 
-### 11.2. SecretStore, namespace và IAM backend
+### 11.2. SecretStore, Namespaces, and Backend IAM
 
-Giới hạn cả người sửa store lẫn người sửa mapping. Với ClusterSecretStore, cân nhắc điều kiện namespace được phép sử dụng và ai được thay nhãn namespace. Điều kiện chọn namespace không tự tạo policy đọc theo từng khóa tại backend.
+Restrict both store editors and mapping editors. For ClusterSecretStore, evaluate namespace eligibility conditions and who can change namespace labels. Namespace selection conditions do not automatically enforce per-key read policies at the backend.
 
-ESO có các cơ chế giới hạn tài nguyên theo namespace và lựa chọn triển khai phù hợp. Với môi trường nhiều tenant, cần kết hợp chúng với quyền của provider và chính sách admission khi cần kiểm soát mapping hoặc đích ghi. [Ranh giới bảo mật của ESO](https://external-secrets.io/latest/guides/security-best-practices/).
+ESO provides namespace-scoping mechanisms and deployment options. In multi-tenant environments, combine them with provider permissions and admission policies when mappings or target Secrets must be controlled. [ESO Security Best Practices](https://external-secrets.io/latest/guides/security-best-practices/).
 
-Ví dụ chính sách của bài:
+Example policy for this lesson:
 
 ```text
-Nhóm ứng dụng:
-    được tham chiếu orders-store trong secret-lab
-    chỉ ánh xạ nguồn training/orders/database
-    chỉ ghi Secret đích orders-db
-    không tự sửa danh tính provider hoặc ClusterSecretStore
+Application team:
+    may reference orders-store in secret-lab
+    may only map source training/orders/database
+    may only write target Secret orders-db
+    cannot edit provider identity or ClusterSecretStore
 
-Danh tính provider:
-    chỉ có quyền đọc nguồn đã duyệt
-    không có quyền quản trị, đổi policy hoặc đọc nhóm khác
+Provider identity:
+    has read access only to approved source
+    has no admin rights, policy changes, or reads for other teams
 
-Ứng dụng orders:
-    đọc volume được mount
-    không có get/list/watch secrets qua API
-    quyền discovery, nếu có, được đánh giá riêng
+Orders application:
+    reads mounted volume
+    has no get/list/watch secrets via API
+    discovery permissions, if any, are evaluated separately
 ```
 
-Đây là mục tiêu phân quyền; cần triển khai bằng các cơ chế thật của Kubernetes, provider và nền tảng. Một dòng mô tả trong Git không tự thực thi policy.
+This is an authorization goal; enforce it with actual Kubernetes, provider, and platform mechanisms. A comment in Git does not enforce policy by itself.
 
-### 11.3. Danh tính khởi tạo và đường mạng
+### 11.3. Bootstrap Identity and Network Paths
 
-Ưu tiên cơ chế danh tính workload được nền tảng hỗ trợ thay cho việc nhúng một credential quản trị dài hạn để đọc credential khác. Kiểm tra liên kết ServiceAccount, namespace, role, audience và thời hạn token theo provider.
+Prefer platform-supported workload identity mechanisms over embedding a long-lived admin credential to read other credentials. Verify ServiceAccount, namespace, role, audience, and token lifetime bindings per provider.
 
-Không tắt xác minh TLS để làm cho secret manager “kết nối được”. Cấu hình trust và đường mạng phù hợp; giới hạn egress theo khả năng của môi trường mà vẫn cho phép DNS, endpoint danh tính và backend cần thiết.
+Do not disable TLS verification just to make the secret manager "connect." Configure proper trust and network paths; restrict egress per environment capabilities while still allowing DNS, identity endpoints, and required backends.
 
-Nếu ứng dụng chỉ mount Secret và không gọi bất kỳ API nào cần ServiceAccount token, có thể đánh giá tắt automount. Nếu dùng DiscoveryClient hoặc xác thực backend cần token, phải cung cấp đúng token và audience cần thiết; không áp dụng tắt token một cách máy móc.
+If the application only mounts Secrets and calls no APIs needing a ServiceAccount token, consider disabling automount. If using DiscoveryClient or backend auth needing a token, supply the right token and audience; do not disable tokens mechanically.
 
-### 11.4. Một chủ sở hữu dữ liệu
+### 11.4. Single Owner of Data
 
-Với ví dụ, GitOps quản lý khai báo ExternalSecret, ESO quản lý dữ liệu Secret đích, ứng dụng chỉ tiêu thụ. Tránh để GitOps, CSI sync và ESO cùng ghi một Secret chứa credential.
+In this example, GitOps manages ExternalSecret declarations, ESO manages target Secret data, and the application only consumes. Avoid having GitOps, CSI sync, and ESO simultaneously write to the same credential Secret.
 
-Nếu cần Secret bất biến, phải thiết kế tên theo phiên bản và cập nhật tham chiếu workload phù hợp. Không kỳ vọng Secret đã đánh dấu immutable vẫn được operator cập nhật tại chỗ cho rotation.
+If immutable Secrets are needed, design versioned naming and update workload references accordingly. Do not expect a Secret marked immutable to be updated in-place by an operator for rotation.
 
-Bảo vệ cả các bản sao ngoài đường phân phối chính: backup, log, heap dump, bản chẩn đoán, cache và dữ liệu trên node. Secret manager bên ngoài không tự xóa credential đã bị sao chép sang các nơi này.
+Protect copies outside the primary delivery path too: backups, logs, heap dumps, diagnostic bundles, caches, and node-level storage. An external secret manager will not automatically delete credentials copied to those places.
 
-## 12. Thực hành xác minh mà không in dữ liệu bí mật
+## 12. Hands-On Verification Without Printing Secret Values
 
-Bài thực hành chọn **ESO → Secret volume → configuration tree → rollout có kiểm soát**. Không yêu cầu Configuration Watcher cho nhánh này. Một vòng thực hành khác có thể đánh giá refresh trong tiến trình nếu ứng dụng đã hỗ trợ đầy đủ.
+The exercise chooses **ESO → Secret volume → configuration tree → controlled rollout**. Configuration Watcher is not required for this branch. Another practice round can evaluate in-process refresh if the application fully supports it.
 
-### 12.1. Chuẩn bị và kiểm tra điều kiện
+### 12.1. Preparation and Preconditions
 
-Dùng môi trường riêng với credential thử nghiệm có quyền hẹp. Chuẩn bị source `training/orders/database`, SecretStore đã phê duyệt, PostgreSQL và Deployment `orders` có hai replica.
+Use an isolated environment with narrowly scoped test credentials. Prepare source `training/orders/database`, approved SecretStore, PostgreSQL, and Deployment `orders` with two replicas.
 
-Ứng dụng thử cần:
+The test application must:
 
-- Đọc các file theo phần 5.
-- Kiểm tra key bắt buộc và xác thực database trước khi sẵn sàng.
-- Có cách quan sát revision đã áp dụng.
-- Có phép thử tạo một phiên kết nối mới, không chỉ tái dùng kết nối cũ.
-- Không in credential trong log hoặc thông báo lỗi.
+- Read files per Section 5.
+- Validate required keys and authenticate to the database before becoming ready.
+- Provide a way to observe the applied revision.
+- Include a check opening a new connection session, not only reusing old connections.
+- Never print credentials in logs or error messages.
 
-Không đặt mật khẩu thật vào `--from-literal`, lệnh shell, tham số JVM hay ví dụ commit vào Git. Dùng luồng nhập và cập nhật bí mật đã được phê duyệt của backend.
+Do not place real passwords in `--from-literal`, shell commands, JVM args, or examples committed to Git. Use the backend's approved secret entry and update workflow.
 
-### 12.2. Xác minh quyền API của ứng dụng
+### 12.2. Verifying Application API Permissions
 
-Tài khoản vận hành có quyền impersonate có thể chạy:
+An operations account with impersonation permission can run:
 
 ```powershell
 kubectl auth can-i get secret/orders-db -n secret-lab --as=system:serviceaccount:secret-lab:orders
@@ -447,13 +447,13 @@ kubectl auth can-i list secrets -n secret-lab --as=system:serviceaccount:secret-
 kubectl auth can-i watch secrets -n secret-lab --as=system:serviceaccount:secret-lab:orders
 ```
 
-Kỳ vọng với thiết kế chỉ dùng volume là `no` cho các quyền trên. Ứng dụng vẫn phải sử dụng được file đã mount.
+Expected results for the volume-only design are `no` for all three permissions above. The application must still be able to use mounted files.
 
-`can-i` kiểm tra quyền Kubernetes của danh tính được hỏi. Nó không xác minh IAM tại secret manager, quyền đọc file trong container hoặc khả năng người sửa Deployment gắn Secret vào workload khác. Các kiểm tra đó là những nhánh riêng.
+`can-i` tests Kubernetes permissions for the queried identity. It does not verify IAM at the secret manager, file read permissions inside the container, or whether someone editing Deployments can attach the Secret to another workload. Those checks are separate branches.
 
-### 12.3. Đợi đồng bộ ban đầu
+### 12.3. Waiting for Initial Synchronization
 
-Áp dụng manifest ExternalSecret của phần 4 theo quy trình môi trường thực hành, rồi quan sát:
+Apply the Section 4 ExternalSecret manifest via your test environment's deployment workflow, then observe:
 
 ```powershell
 kubectl -n secret-lab wait --for=condition=Ready externalsecret/orders-db --timeout=120s
@@ -463,35 +463,35 @@ kubectl -n secret-lab get externalsecret orders-db -o "custom-columns=NAME:.meta
 kubectl -n secret-lab get pods -l app=orders -o wide
 ```
 
-Kết quả Ready và thời gian refresh là tín hiệu của controller. Cần tiếp tục xác minh ứng dụng đã đọc và xác thực thành công với revision ban đầu.
+Ready status and refresh timestamps are controller signals. You must still verify the application loaded and authenticated successfully with the initial revision.
 
-Nếu cần xem metadata của Secret đích, chỉ người đã có quyền phù hợp thực hiện và không xuất `data`. Ngay cả lệnh chỉ in metadata vẫn có thể dùng một yêu cầu đọc Secret đầy đủ ở phía API; không cấp thêm quyền cho ứng dụng chỉ để chạy lệnh chẩn đoán này.
+If inspecting target Secret metadata is needed, only personnel with proper permissions should do so without outputting `data`. Even a command printing only metadata may issue a full Secret read request at the API; do not grant extra permissions to the application just to run diagnostic commands.
 
-### 12.4. Chuyển từ r1 sang r2
+### 12.4. Transitioning from r1 to r2
 
-Thực hiện quy trình có khoảng chồng lấn nếu backend hỗ trợ:
+Follow the overlap-window procedure if supported by the backend:
 
-1. Tạo credential mới hợp lệ tại database thử nghiệm.
-2. Cập nhật bộ dữ liệu trong secret manager cùng revision `r2` qua luồng bảo mật của backend.
-3. Đối chiếu lần reconcile sau thời điểm thay đổi và xác nhận bản phân phối đã được cập nhật.
-4. Chạy rollout sau khi dữ liệu đích sẵn sàng.
-5. Xác minh từng replica mới dùng r2 và mở phiên xác thực mới thành công.
-6. Thu hồi r1 theo quy trình đã chọn, rồi xác nhận nghiệp vụ vẫn chạy.
+1. Create a valid new credential in the test database.
+2. Update the dataset in the secret manager with revision `r2` via the backend's secure workflow.
+3. Check the reconciliation timestamp after the change and confirm the delivery copy updated.
+4. Run rollout once target data is ready.
+5. Verify each new replica uses r2 and successfully opens a new authenticated session.
+6. Revoke r1 per the chosen workflow, then confirm business operations continue working.
 
-Lệnh rollout trong môi trường thực hành:
+Rollout commands in the test environment:
 
 ```powershell
 kubectl -n secret-lab rollout restart deployment/orders
 kubectl -n secret-lab rollout status deployment/orders --timeout=180s
 ```
 
-`rollout status` thành công chỉ là một phần bằng chứng. Readiness, revision và phép xác thực mới phải cùng đáp ứng điều kiện.
+`rollout status` succeeding is only partial evidence. Readiness, revision, and new-session authentication must all pass together.
 
-Một trạng thái `Ready=True` của ExternalSecret từ trước không tự chứng minh r2 đã được lấy. Đối chiếu thời điểm refresh, đường phân phối và revision mà ứng dụng xác nhận; nếu cần, kiểm tra phiên bản nguồn theo khả năng của provider mà không xuất giá trị bí mật.
+A pre-existing `Ready=True` status on ExternalSecret does not prove r2 was fetched. Cross-check refresh timestamp, delivery path, and the revision confirmed by the application; if needed, check source version per provider capabilities without printing secret values.
 
-### 12.5. Tạo bằng chứng ở nơi tiêu thụ
+### 12.5. Producing Evidence at the Consumption Point
 
-Có thể xây endpoint nội bộ `/internal/credential-status` trả về dữ liệu giới hạn như:
+You can build an internal endpoint `/internal/credential-status` returning bounded data such as:
 
 ```json
 {
@@ -501,66 +501,66 @@ Có thể xây endpoint nội bộ `/internal/credential-status` trả về dữ
 }
 ```
 
-Đây là endpoint do ứng dụng thực hành tự xây, không phải endpoint mặc định của Spring. Chỉ báo thành công sau khi phép thử thực sự tạo phiên xác thực mới. Hạn chế quyền truy cập endpoint và không trả username, password, token, connection string có credential hoặc toàn bộ Environment.
+This is a custom endpoint built by the lab application, not a built-in Spring endpoint. Report success only after the check actually opens a new authenticated session. Restrict endpoint access and never return usernames, passwords, tokens, connection strings with credentials, or the full Environment.
 
-Không dùng hash mật khẩu làm mã phiên bản công khai. Dùng revision riêng không nhạy cảm, và xem revision là thông tin chẩn đoán cần kiểm soát theo ngữ cảnh.
+Do not use password hashes as public version identifiers. Use a separate non-sensitive revision tag, and still treat revision as diagnostic info controlled per context.
 
-### 12.6. Kiểm tra các nhánh thất bại
+### 12.6. Testing Failure Branches
 
-| Phép thử trong môi trường riêng | Bằng chứng mong đợi |
+| Test in Isolated Environment | Expected Evidence |
 | --- | --- |
-| Tạm từ chối quyền đọc nguồn thử nghiệm | Controller báo lỗi quyền; không xuất payload |
-| Tạo candidate thiếu password | Ứng dụng không áp dụng một phần hoặc không nhận lưu lượng khi chưa có bản hợp lệ |
-| Tạm ngắt kết nối backend | Có retry được giới hạn và tín hiệu đồng bộ trễ |
-| Xuất bản r2 có dữ liệu không khớp database | Phép xác thực mới thất bại; r2 chưa được báo Applied |
-| Thu hồi r1 sau khi r2 đã áp dụng | Các replica tiếp tục mở được phiên mới |
-| Đổi nguồn trong khi ứng dụng chỉ nạp lúc khởi động | Dữ liệu phân phối đổi nhưng ứng dụng chưa đổi cho tới cơ chế áp dụng đã chọn |
-| Thử mapping ngoài tập nguồn đã duyệt | Policy chặn ở lớp được thiết kế; không đọc dữ liệu nhóm khác |
+| Temporarily deny read access to test source | Controller reports permission error; does not print payload |
+| Create candidate missing password | Application does not partially apply or refuses traffic until valid version exists |
+| Temporarily disconnect backend | Bounded retries and delayed sync signal appear |
+| Publish r2 with data mismatching database | New authentication fails; r2 is not reported as Applied |
+| Revoke r1 after r2 is applied | Replicas continue opening new sessions |
+| Change source while app loads only at startup | Delivered data changes, yet app does not switch until chosen apply mechanism runs |
+| Attempt mapping outside approved source set | Policy blocks at designed layer; other team's data is not read |
 
-Chỉ thay quyền và nguồn thử nghiệm thuộc phạm vi thực hành. Không dùng secret của nhóm khác làm dữ liệu kiểm tra âm.
+Modify only test permissions and sources within the exercise scope. Do not use another team's secrets as negative test data.
 
-## 13. Quan sát trạng thái, không quan sát giá trị
+## 13. Observing Status, Not Values
 
-Các chỉ số dưới là gợi ý cho thiết kế; tên cụ thể của metric có sẵn phụ thuộc công cụ và phiên bản.
+The metrics below are design suggestions; exact available metric names depend on tools and versions.
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| Lần đồng bộ thành công gần nhất | Biết controller hoặc provider đã hoạt động gần đây |
-| Tuổi dữ liệu phân phối | Phát hiện vượt ngân sách đồng bộ |
-| Số lỗi xác thực/quyền theo nhóm | Phân biệt mất quyền với lỗi mạng |
-| Revision đã áp dụng theo replica | Tìm replica chưa chuyển phiên bản |
-| Lần xác thực mới thành công gần nhất | Xác minh credential tại nơi sử dụng |
-| Thời gian tới hết hạn | Chủ động xử lý lease hoặc credential sắp hết hiệu lực |
-| Lỗi áp dụng, queue hoặc số lần rollout | Nhận ra vòng cập nhật lặp và gián đoạn |
+| Last successful sync time | Confirms controller or provider ran recently |
+| Age of delivered data | Detects exceeding sync budget |
+| Auth/permission error count by category | Distinguishes lost permissions from network faults |
+| Applied revision per replica | Spots replicas that have not transitioned versions |
+| Last successful new-auth time | Verifies credentials at the consumption point |
+| Time to expiration | Proactively handles expiring leases or credentials |
+| Apply failures, queue depth, or rollout count | Detects update loops and disruption |
 
-Không đưa token, giá trị Secret hoặc đường dẫn bí mật chi tiết không cần thiết vào nhãn metric. Revision có thể tạo số lượng giá trị lớn nếu gắn làm label lâu dài; chọn cách lưu trạng thái hoặc log được kiểm soát phù hợp.
+Do not include tokens, Secret values, or unnecessary detailed secret paths in metric labels. Revision can create high cardinality if kept as a long-term label; choose appropriate status storage or controlled logs.
 
-Log lỗi nên ghi lớp lỗi, tên nguồn theo quy ước cho phép, thời điểm và trạng thái, thay vì dump response body của provider. Khi rà soát audit, bảo đảm chính sách không ghi nội dung nhạy cảm ngoài nhu cầu đã duyệt.
+Error logs should record error layer, allowed normalized source name, timestamp, and status rather than dumping provider response bodies. When reviewing audit logs, ensure policies do not capture sensitive payloads beyond approved needs.
 
-Endpoint Actuator và cơ chế che giá trị cũng cần cấu hình, kiểm thử và hạn chế truy cập. Không coi sanitization là lý do để công khai `/env`, `/configprops` hoặc heap dump.
+Actuator endpoints and value-masking mechanisms also require configuration, testing, and access restrictions. Do not treat sanitization as a reason to expose `/env`, `/configprops`, or heap dumps publicly.
 
-Một phép đo rotation hữu ích bao gồm thời gian xuất bản, thời gian phân phối, replica áp dụng chậm nhất và thời điểm thu hồi bản cũ. Số liệu “ESO đồng bộ trong 10 giây” chưa mô tả đầy đủ vòng đời đó.
+A useful rotation measurement includes publish time, delivery time, slowest-applying replica, and old-version revocation time. Saying "ESO synced in 10 seconds" does not describe that full lifecycle.
 
-## 14. Chọn ranh giới phù hợp cho triển khai
+## 14. Choosing the Right Deployment Boundary
 
-| Nhu cầu chính | Hướng cần đánh giá | Điều kiện phải kiểm chứng |
+| Primary Requirement | Direction to Evaluate | Preconditions to Verify |
 | --- | --- | --- |
-| Ứng dụng hiện có chỉ nhận Kubernetes Secret | ESO hoặc cơ chế đồng bộ tương đương | RBAC, mã hóa lưu trữ, quyền controller và vòng đời Secret |
-| Muốn nhận file mà không tạo Secret dữ liệu trong API | CSI hoặc agent thích hợp | Mount, quyền runtime, cơ chế cập nhật và áp dụng |
-| Credential động cần lease theo phiên ứng dụng | Client/agent hỗ trợ backend | Gia hạn, thu hồi, ownership và thay client đang sử dụng |
-| Quy trình GitOps quản lý dữ liệu mã hóa | SOPS hoặc Sealed Secrets theo kiến trúc chọn | Quyền giải mã, lưu giữ khóa, phục hồi và rotation credential riêng |
-| Chỉ cần discovery hoặc LoadBalancer | Giữ tích hợp cần thiết cho discovery | Không cấp quyền Secret khi không có nhu cầu đọc |
+| Existing app only accepts Kubernetes Secrets | ESO or equivalent sync mechanism | RBAC, encryption at rest, controller rights, and Secret lifecycle |
+| Want files without creating data Secrets in API | CSI or suitable agent | Mounts, runtime permissions, update and apply mechanisms |
+| Dynamic credentials needing per-session leases | Backend-supporting client/agent | Renewal, revocation, ownership, and swapping live clients |
+| GitOps workflow managing encrypted data | SOPS or Sealed Secrets per chosen architecture | Decryption rights, key custody, recovery, and separate credential rotation |
+| Only need discovery or LoadBalancer | Keep required integration for discovery | Do not grant Secret rights when no read need exists |
 
-Ví dụ `orders` của bài chọn ESO và volume vì ứng dụng cần cấu hình database khi khởi động, chấp nhận bản sao Kubernetes Secret và sử dụng rollout để áp dụng. Spring Cloud Kubernetes vẫn có thể phục vụ discovery với quyền riêng; không cần bật Secrets PropertySource hoặc Configuration Watcher chỉ để đọc các file đó.
+The `orders` example in this lesson chooses ESO and volumes because the application needs database config at startup, accepts a Kubernetes Secret copy, and uses rollouts to apply changes. Spring Cloud Kubernetes can still serve discovery with separate permissions; there is no need to enable Secrets PropertySource or Configuration Watcher just to read those files.
 
-Nếu yêu cầu đổi thành credential động theo từng replica hoặc không chấp nhận dữ liệu trong Kubernetes API, phải đánh giá lại đường phân phối và chủ sở hữu vòng đời. Thay công cụ kéo theo thay đổi trách nhiệm, không chỉ đổi một manifest.
+If requirements change to per-replica dynamic credentials or disallowing data in the Kubernetes API, re-evaluate the delivery path and lifecycle owner. Changing tools changes responsibilities, not merely one manifest.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Secret manager có bản mới nhưng PostgreSQL chưa chấp nhận credential đó: hệ thống đã rotation thành công chưa?
-- Vì sao ServiceAccount không được `get secrets` vẫn có thể đọc Secret được mount?
-- Vì sao quyền sửa ExternalSecret có thể nhạy cảm dù manifest không chứa mật khẩu?
-- Khi dùng CSI thuần file, Configuration Watcher sẽ quan sát tài nguyên Kubernetes nào để biết file đã đổi?
-- Làm thế nào chứng minh DataSource đang dùng r2 thay vì chỉ đọc được property revision r2?
-- Ai chịu trách nhiệm gia hạn và thu hồi một credential động khi replica dừng?
-- Xóa Secret nguồn, xóa ExternalSecret và thu hồi credential tại database khác nhau như thế nào?
+- Secret manager has a new version, yet PostgreSQL does not accept that credential yet: has the system completed rotation?
+- Why can a ServiceAccount without `get secrets` still read a mounted Secret?
+- Why can permission to edit ExternalSecrets be sensitive even though the manifest contains no passwords?
+- When using file-only CSI, which Kubernetes resource would Configuration Watcher observe to know files changed?
+- How do you prove the DataSource is actually using r2 rather than merely reading the revision r2 property?
+- Who is responsible for renewing and revoking a dynamic credential when a replica stops?
+- How do deleting the source secret, deleting the ExternalSecret, and revoking the credential at the database differ?

@@ -1,57 +1,57 @@
-# Thêm starter theo nhà cung cấp bằng Maven hoặc Gradle
+# Adding Provider Starters with Maven or Gradle
 
-Spring AI tích hợp các mô hình AI vào ứng dụng Spring Boot thông qua những API như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`. Để kết nối một nhà cung cấp cụ thể, dự án cần thêm starter tương ứng vào hệ thống build. Starter đưa các thư viện tích hợp và cấu hình tự động cần thiết vào classpath, giúp ứng dụng khởi tạo model mà không phải tự viết toàn bộ mã kết nối HTTP.
+Spring AI integrates AI models into Spring Boot applications through APIs such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`. To connect to a specific provider, the project must add the corresponding starter to the build system. The starter brings the required integration libraries and auto-configuration onto the classpath, allowing the application to initialize the model without writing all the HTTP client code manually.
 
-Mỗi nhà cung cấp có starter và nhóm cấu hình riêng. Ví dụ, ứng dụng có thể dùng OpenAI qua API từ xa hoặc Ollama chạy trong môi trường phát triển. Maven và Gradle đều quản lý dependency của Spring AI theo BOM để các thành phần cùng một release train sử dụng phiên bản tương thích.
+Each provider has its own starter and configuration group. For example, an application might use OpenAI via a remote API or Ollama running in a development environment. Both Maven and Gradle manage Spring AI dependencies via a BOM so components within the same release train use compatible versions.
 
-## 1. Hiểu vai trò của starter và BOM
+## 1. Understand the Role of Starters and the BOM
 
-Một dependency starter thường đảm nhiệm các phần sau:
+A starter dependency typically handles the following:
 
-- Đưa adapter của Spring AI cho một provider vào classpath.
-- Kéo theo SDK hoặc thư viện cần thiết để giao tiếp với provider.
-- Cung cấp Spring Boot auto-configuration để tạo bean model khi điều kiện cấu hình phù hợp.
-- Đưa các thuộc tính cấu hình chuẩn của provider vào hệ thống cấu hình Spring.
+- Brings the Spring AI adapter for a provider onto the classpath.
+- Pulls in the SDK or libraries required to communicate with the provider.
+- Provides Spring Boot auto-configuration to create model beans when configuration conditions match.
+- Exposes standard provider configuration properties into Spring's configuration system.
 
-Starter không tự cấp quyền truy cập dịch vụ. Ứng dụng vẫn cần cấu hình endpoint, model hoặc deployment phù hợp và thông tin xác thực nếu provider yêu cầu.
+A starter does not automatically grant service access. The application still needs to configure the appropriate endpoint, model or deployment, and credentials if required by the provider.
 
-**BOM (Bill of Materials)** là một tập quản lý phiên bản dependency. Spring AI cung cấp BOM `org.springframework.ai:spring-ai-bom`. Khi import BOM, dự án có thể khai báo các starter Spring AI mà không lặp lại version cho từng dependency. Điều này giảm nguy cơ trộn các module Spring AI từ những phiên bản khác nhau.
+A **BOM (Bill of Materials)** is a dependency version management set. Spring AI provides the BOM `org.springframework.ai:spring-ai-bom`. By importing the BOM, a project can declare Spring AI starters without repeating the version for each dependency. This reduces the risk of mixing Spring AI modules from different versions.
 
-Hãy chọn một release Spring AI tương thích với phiên bản Spring Boot và Java của dự án. Tra cứu bảng tương thích và hướng dẫn nâng cấp của chính release đó trước khi chọn version; không mặc định mọi phiên bản Spring Boot đều tương thích với mọi release Spring AI. Giữ các module Spring AI trong cùng release train, trừ khi tài liệu chính thức hướng dẫn rõ cách ghi đè.
+Choose a Spring AI release compatible with your project's Spring Boot and Java versions. Consult the compatibility matrix and upgrade guide for that exact release before choosing a version; do not assume every Spring Boot version is compatible with every Spring AI release. Keep Spring AI modules in the same release train unless official documentation explicitly instructs how to override them.
 
-## 2. Chọn starter theo nhà cung cấp
+## 2. Choose a Starter by Provider
 
-Các artifact phổ biến có group ID `org.springframework.ai`:
+Common artifacts share the group ID `org.springframework.ai`:
 
-| Nhà cung cấp hoặc runtime | Artifact starter | Trường hợp sử dụng |
+| Provider or runtime | Starter artifact | Use case |
 |---|---|---|
-| OpenAI | `spring-ai-starter-model-openai` | Gọi các model chat qua API OpenAI |
-| Azure OpenAI | `spring-ai-starter-model-azure-openai` | Dùng deployment model được triển khai trên Azure OpenAI |
-| Anthropic | `spring-ai-starter-model-anthropic` | Gọi model Claude qua dịch vụ Anthropic |
-| Ollama | `spring-ai-starter-model-ollama` | Kết nối model được phục vụ bởi Ollama, thường dùng trong môi trường local hoặc hạ tầng tự quản lý |
-| Google Vertex AI Gemini | `spring-ai-starter-model-vertex-ai-gemini` | Gọi Gemini thông qua Vertex AI |
-| Google GenAI | `spring-ai-starter-model-google-genai` | Tích hợp API Google GenAI |
-| Amazon Bedrock Converse | `spring-ai-starter-model-bedrock-converse` | Gọi model thông qua API Bedrock Converse |
-| Mistral AI | `spring-ai-starter-model-mistral-ai` | Gọi model của Mistral AI |
+| OpenAI | `spring-ai-starter-model-openai` | Call chat models via the OpenAI API |
+| Azure OpenAI | `spring-ai-starter-model-azure-openai` | Use model deployments hosted on Azure OpenAI |
+| Anthropic | `spring-ai-starter-model-anthropic` | Call Claude models via the Anthropic service |
+| Ollama | `spring-ai-starter-model-ollama` | Connect to models served by Ollama, commonly used locally or in self-managed infrastructure |
+| Google Vertex AI Gemini | `spring-ai-starter-model-vertex-ai-gemini` | Call Gemini through Vertex AI |
+| Google GenAI | `spring-ai-starter-model-google-genai` | Integrate with the Google GenAI API |
+| Amazon Bedrock Converse | `spring-ai-starter-model-bedrock-converse` | Call models via the Bedrock Converse API |
+| Mistral AI | `spring-ai-starter-model-mistral-ai` | Call Mistral AI models |
 
-Danh sách và tên artifact có thể thay đổi giữa các release. Hãy kiểm tra tài liệu starter của đúng phiên bản Spring AI mà dự án sử dụng. Trong ví dụ bên dưới, OpenAI được dùng làm provider minh họa cho dịch vụ từ xa và Ollama làm ví dụ cho endpoint tự quản lý.
+Artifact lists and names can change between releases. Check the starter documentation for the exact Spring AI version your project uses. In the examples below, OpenAI is used to illustrate a remote service provider and Ollama as an example of a self-managed endpoint.
 
-## 3. Chuẩn bị dự án
+## 3. Prepare the Project
 
-Trước khi thêm starter, kiểm tra dự án đã có:
+Before adding a starter, verify that the project has:
 
-1. JDK đáp ứng yêu cầu của phiên bản Spring Boot và Spring AI đã chọn.
-2. Spring Boot parent hoặc plugin và dependency management đang được cấu hình nhất quán.
-3. Một hệ thống build đang được dùng: Maven hoặc Gradle.
-4. Thông tin model, endpoint và thông tin xác thực của provider (nếu cần).
+1. A JDK meeting the requirements of the selected Spring Boot and Spring AI versions.
+2. A consistently configured Spring Boot parent or plugin and dependency management setup.
+3. One build system in use: Maven or Gradle.
+4. Provider model, endpoint, and credential details (if required).
 
-Không cần thêm đồng thời cấu hình Maven và Gradle cho cùng một dự án. Hãy dùng hệ thống build hiện có để tránh hai nguồn dependency khác nhau.
+Do not add both Maven and Gradle configurations simultaneously to the same project. Use the existing build system to avoid two conflicting dependency sources.
 
-## 4. Thêm starter bằng Maven
+## 4. Add a Starter with Maven
 
-### 4.1. Import Spring AI BOM
+### 4.1. Import the Spring AI BOM
 
-Trong `pom.xml`, khai báo version Spring AI dưới dạng property và import BOM trong `dependencyManagement`. Ví dụ dưới đây minh họa các phần cần thêm vào một dự án Spring Boot đã có parent hoặc cấu hình quản lý dependency:
+In `pom.xml`, declare the Spring AI version as a property and import the BOM under `dependencyManagement`. The example below illustrates the sections to add to a Spring Boot project that already has a parent or dependency management configuration:
 
 ```xml
 <properties>
@@ -72,13 +72,13 @@ Trong `pom.xml`, khai báo version Spring AI dưới dạng property và import 
 </dependencyManagement>
 ```
 
-Thay `YOUR_SPRING_AI_VERSION` bằng release Spring AI tương thích với Spring Boot của dự án. Ví dụ `java.version` cũng phải đáp ứng yêu cầu thực tế của release; không hạ phiên bản Java của một dự án chỉ để khớp đoạn minh họa.
+Replace `YOUR_SPRING_AI_VERSION` with a Spring AI release compatible with your project's Spring Boot version. The example `java.version` must also meet the release's actual requirements; do not downgrade a project's Java version just to match the snippet.
 
-Nếu dự án đã import Spring AI BOM ở parent POM hoặc một BOM nội bộ, không khai báo BOM lần thứ hai một cách tùy tiện. Kiểm tra dependency management hiện có trước khi thêm.
+If the project already imports the Spring AI BOM in a parent POM or an internal BOM, do not arbitrarily declare the BOM a second time. Inspect existing dependency management before adding it.
 
-### 4.2. Thêm starter OpenAI
+### 4.2. Add the OpenAI Starter
 
-Thêm dependency sau vào phần `dependencies` của `pom.xml`:
+Add the following dependency to the `dependencies` section of `pom.xml`:
 
 ```xml
 <dependencies>
@@ -89,21 +89,21 @@ Thêm dependency sau vào phần `dependencies` của `pom.xml`:
 </dependencies>
 ```
 
-Vì BOM đã quản lý version, dependency không cần khai báo `<version>`. Nếu muốn chuyển sang Ollama, có thể thay artifact bằng `spring-ai-starter-model-ollama` và cấu hình endpoint cùng model Ollama. Không thêm cả hai starter chỉ để thử cho nhanh nếu ứng dụng chưa có chủ đích cấu hình nhiều model.
+Because the BOM manages the version, the dependency does not need a `<version>` tag. To switch to Ollama, you can replace the artifact with `spring-ai-starter-model-ollama` and configure the Ollama endpoint and model. Do not add both starters just for quick testing unless the application intentionally configures multiple models.
 
-### 4.3. Kiểm tra dependency
+### 4.3. Inspect Dependencies
 
-Chạy lệnh sau ở thư mục có `pom.xml`:
+Run the following command in the directory containing `pom.xml`:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework.ai
 ```
 
-Trên Windows có thể dùng `mvnw.cmd` thay cho `./mvnw`. Kết quả giúp xác nhận starter và các module Spring AI được phân giải. Nếu thấy nhiều version của các module Spring AI, hãy kiểm tra BOM, dependency được khai báo trực tiếp và các dependency transitively kéo vào.
+On Windows, you can use `mvnw.cmd` instead of `./mvnw`. The output confirms the starter and resolved Spring AI modules. If you see multiple versions of Spring AI modules, check the BOM, directly declared dependencies, and transitively pulled dependencies.
 
-## 5. Thêm starter bằng Gradle
+## 5. Add a Starter with Gradle
 
-Gradle cũng có thể import BOM thông qua `platform`. Ví dụ sau dùng Groovy DSL trong `build.gradle`:
+Gradle can also import a BOM via `platform`. The example below uses Groovy DSL in `build.gradle`:
 
 ```groovy
 ext {
@@ -116,9 +116,9 @@ dependencies {
 }
 ```
 
-Thay placeholder bằng release tương thích với Spring Boot và Java của dự án. Nếu dự án dùng Spring Dependency Management plugin thay cho native Gradle platform, hãy theo cách import BOM mà dự án đang chuẩn hóa; không cấu hình hai cơ chế quản lý version chồng chéo nếu không có lý do rõ ràng.
+Replace the placeholder with a release compatible with your project's Spring Boot and Java versions. If the project uses the Spring Dependency Management plugin instead of native Gradle platforms, follow the BOM import approach standardized by the project; do not configure two overlapping version management mechanisms without a clear reason.
 
-Với Gradle Kotlin DSL trong `build.gradle.kts`, cú pháp tương ứng là:
+With Gradle Kotlin DSL in `build.gradle.kts`, the equivalent syntax is:
 
 ```kotlin
 val springAiVersion = "YOUR_SPRING_AI_VERSION"
@@ -129,21 +129,21 @@ dependencies {
 }
 ```
 
-Kiểm tra dependency runtime bằng lệnh:
+Inspect runtime dependencies with:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Trên Windows có thể dùng `gradlew.bat`. Nếu chỉ muốn lọc dependency, dùng `dependencyInsight` với tên module cần kiểm tra, chẳng hạn `spring-ai-starter-model-openai`.
+On Windows, you can use `gradlew.bat`. If you only want to filter a specific dependency, use `dependencyInsight` with the module name to inspect, such as `spring-ai-starter-model-openai`.
 
-## 6. Cấu hình thông tin kết nối provider
+## 6. Configure Provider Connection Details
 
-Thêm starter chỉ cung cấp phần tích hợp. Ứng dụng vẫn cần các thuộc tính runtime.
+Adding a starter only provides the integration. The application still requires runtime properties.
 
-### 6.1. Ví dụ với OpenAI
+### 6.1. OpenAI Example
 
-Đặt cấu hình trong `application.yml`:
+Place the configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -155,11 +155,11 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ```
 
-Thiết lập biến môi trường `OPENAI_API_KEY` và `OPENAI_CHAT_MODEL` trong môi trường chạy ứng dụng hoặc secret manager của nền tảng triển khai. Giá trị model phải là model mà tài khoản và endpoint hiện tại được phép sử dụng. Không commit API key thật vào Git, không đưa key vào Docker image và không in key ra log.
+Set the `OPENAI_API_KEY` and `OPENAI_CHAT_MODEL` environment variables in the application runtime environment or the deployment platform's secret manager. The model value must be one that your current account and endpoint are permitted to use. Never commit real API keys to Git, never bake keys into Docker images, and never print keys to logs.
 
-### 6.2. Ví dụ với Ollama
+### 6.2. Ollama Example
 
-Nếu đã cài và khởi chạy Ollama, cấu hình endpoint cùng tên model đã được tải:
+If Ollama is installed and running, configure the endpoint along with a pulled model name:
 
 ```yaml
 spring:
@@ -171,13 +171,13 @@ spring:
           model: ${OLLAMA_CHAT_MODEL}
 ```
 
-Đảm bảo model được tải và Ollama có thể truy cập từ tiến trình Spring Boot. Khi ứng dụng chạy trong Docker, `localhost` thường trỏ về chính container ứng dụng; hãy dùng hostname hoặc service name mà container có thể truy cập thay vì mặc định dùng `localhost`.
+Ensure the model is pulled and Ollama is reachable from the Spring Boot process. When the application runs inside Docker, `localhost` usually points to the application container itself; use a hostname or service name reachable by the container instead of defaulting to `localhost`.
 
-Tên thuộc tính và tùy chọn có thể khác theo provider hoặc release. Đối chiếu trang cấu hình của starter tương ứng nếu Spring không nhận thuộc tính hoặc provider báo thiếu cấu hình.
+Property names and options may vary by provider or release. Consult the corresponding starter's configuration page if Spring does not recognize a property or the provider reports missing configuration.
 
-## 7. Sử dụng ChatClient sau khi thêm starter
+## 7. Using ChatClient After Adding a Starter
 
-Với một model được auto-configure, Spring AI có thể cung cấp `ChatClient.Builder` để tạo client phục vụ nghiệp vụ:
+With an auto-configured model, Spring AI can provide `ChatClient.Builder` to create a client for business logic:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -200,64 +200,64 @@ public class AssistantService {
 }
 ```
 
-Ví dụ giả định starter, thông tin xác thực và model đã được cấu hình đúng, đồng thời ứng dụng chỉ có một model chat mặc định phù hợp. `ChatClient` xây dựng prompt và gọi model thông qua API của Spring AI; starter của provider chịu trách nhiệm tích hợp cụ thể.
+The example assumes the starter, credentials, and model are configured properly, and that the application has only one appropriate default chat model. `ChatClient` builds the prompt and calls the model via the Spring AI API; the provider starter handles the concrete integration.
 
-Nếu ứng dụng cần nhiều provider hoặc nhiều model cùng lúc, không nên giả định chỉ cần thêm nhiều starter là Spring sẽ tự chọn đúng model. Nhiều bean `ChatModel` có thể gây xung đột khi inject theo kiểu. Hãy cấu hình bean model một cách tường minh, đặt tên hoặc dùng `@Qualifier`, rồi tạo `ChatClient` từ model được chọn. Quy tắc định tuyến cũng cần được kiểm thử để yêu cầu chứa dữ liệu nhạy cảm không vô tình chuyển sang provider chưa được phê duyệt.
+If the application needs multiple providers or models simultaneously, do not assume that merely adding multiple starters will let Spring automatically pick the right model. Multiple `ChatModel` beans can cause type-injection conflicts. Configure model beans explicitly, name them or use `@Qualifier`, and build `ChatClient` from the chosen model. Routing rules must also be tested so requests containing sensitive data are not accidentally sent to an unapproved provider.
 
-## 8. Kiểm tra tích hợp theo từng bước
+## 8. Verify Integration Step by Step
 
-Sau khi khai báo dependency và cấu hình provider, kiểm tra theo trình tự:
+After declaring the dependency and configuring the provider, verify in this order:
 
-1. **Build dependency:** chạy Maven hoặc Gradle để xác nhận artifact tồn tại và version được phân giải đúng.
-2. **Khởi động ứng dụng:** kiểm tra Spring Boot tạo được các bean cần thiết, không có lỗi cấu hình hoặc xung đột bean.
-3. **Xác minh kết nối:** kiểm tra endpoint, DNS, chứng chỉ TLS, proxy và quyền truy cập mạng từ đúng môi trường chạy ứng dụng.
-4. **Gửi yêu cầu nhỏ:** gọi một prompt ngắn đến model đã cấu hình, xác nhận nhận được nội dung phản hồi.
-5. **Kiểm tra usage và lỗi:** quan sát metadata nếu provider trả về, đồng thời kiểm tra hành vi khi thiếu key, sai model hoặc provider không sẵn sàng.
-6. **Chạy kiểm thử ứng dụng:** kiểm tra service và luồng nghiệp vụ; dùng mock hoặc test double khi không muốn phụ thuộc mạng và chi phí của provider trong unit test.
+1. **Build dependencies:** run Maven or Gradle to confirm the artifact exists and versions resolve cleanly.
+2. **Start the application:** verify Spring Boot creates the required beans without configuration errors or bean conflicts.
+3. **Verify connectivity:** check the endpoint, DNS, TLS certificates, proxy, and network access from the exact environment running the application.
+4. **Send a small request:** send a short prompt to the configured model and confirm a response payload is returned.
+5. **Check usage and errors:** observe metadata if returned by the provider, and test behavior when keys are missing, the model is wrong, or the provider is unavailable.
+6. **Run application tests:** test services and business flows; use mocks or test doubles when you want to avoid network dependencies and provider costs in unit tests.
 
-Không nên coi việc build thành công là bằng chứng API key, endpoint hoặc model đã hoạt động. Build chỉ xác nhận dependency có thể được phân giải và biên dịch theo cấu hình hiện tại.
+Do not treat a successful build as proof that the API key, endpoint, or model works. A build only confirms that dependencies can be resolved and compiled under the current configuration.
 
-## 9. Các lỗi thường gặp
+## 9. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | How to check and resolve |
 |---|---|---|
-| Không tìm thấy artifact starter | Sai artifact ID, release chưa có artifact đó hoặc repository không truy cập được | Đối chiếu tên starter trong tài liệu đúng phiên bản, kiểm tra repository và proxy Maven/Gradle |
-| Các module Spring AI có nhiều version | BOM không được import, version bị ghi đè hoặc dependency khác kéo phiên bản không tương thích | Xem dependency tree/insight, bỏ version khai báo riêng nếu BOM quản lý và căn chỉnh release train |
-| Không tạo được `ChatClient.Builder` hoặc `ChatModel` | Starter chưa có trên runtime classpath, auto-configuration bị loại trừ hoặc thiếu cấu hình cần thiết | Kiểm tra dependency runtime, điều kiện auto-configuration và log khởi động |
-| `NoUniqueBeanDefinitionException` | Có nhiều bean model cùng kiểu nhưng điểm inject không xác định được bean cần dùng | Dùng `@Qualifier`, cấu hình bean tường minh hoặc chọn model rõ ràng khi tạo `ChatClient` |
-| Lỗi xác thực 401 hoặc 403 | API key sai, hết hạn, thiếu quyền hoặc tài khoản không được phép dùng model | Kiểm tra secret trong môi trường chạy và quyền của tài khoản; không ghi key vào log |
-| Không tìm thấy model hoặc deployment | Tên model/deployment sai, model chưa được cấp quyền hoặc endpoint thuộc môi trường khác | Kiểm tra model ID, deployment name, vùng và endpoint theo provider |
-| Connection refused hoặc timeout | Provider chưa chạy, URL sai, DNS/proxy/firewall hoặc dịch vụ không sẵn sàng | Kiểm tra kết nối từ máy/container chạy ứng dụng và trạng thái dịch vụ |
-| Ollama không truy cập được trong container | `localhost` trỏ về container ứng dụng thay vì máy hoặc container Ollama | Dùng hostname/service name đúng trong network và xác minh cổng Ollama |
-| `NoSuchMethodError` hoặc lỗi class | Các thư viện Spring Boot, Spring AI hoặc SDK provider không tương thích | Kiểm tra BOM và dependency tree, loại bỏ version override ngoài ý muốn |
+| Starter artifact not found | Wrong artifact ID, release does not include that artifact, or repository is unreachable | Cross-check the starter name in the exact version's documentation; verify Maven/Gradle repositories and proxy |
+| Spring AI modules have multiple versions | BOM is not imported, version is overridden, or another dependency pulls an incompatible version | Inspect dependency tree/insight, remove explicit versions if managed by BOM, and align the release train |
+| Cannot create `ChatClient.Builder` or `ChatModel` | Starter is missing from runtime classpath, auto-configuration is excluded, or required config is missing | Check runtime dependencies, auto-configuration conditions, and startup logs |
+| `NoUniqueBeanDefinitionException` | Multiple model beans of the same type exist and the injection point cannot disambiguate | Use `@Qualifier`, explicit bean configuration, or explicitly select a model when building `ChatClient` |
+| 401 or 403 authentication error | Wrong API key, expired key, insufficient permissions, or account lacks access to the model | Check secrets in the runtime environment and account permissions; never log keys |
+| Model or deployment not found | Wrong model/deployment name, model not provisioned, or endpoint belongs to another environment | Verify model ID, deployment name, region, and endpoint per provider |
+| Connection refused or timeout | Provider is not running, wrong URL, DNS/proxy/firewall issue, or service unavailable | Test connectivity from the host/container running the app and check service status |
+| Ollama unreachable inside a container | `localhost` resolves to the application container instead of the Ollama host or container | Use the proper network hostname/service name and verify the Ollama port |
+| `NoSuchMethodError` or class errors | Incompatible Spring Boot, Spring AI, or provider SDK libraries | Check the BOM and dependency tree; remove unintended version overrides |
 
-Khi xử lý lỗi, giữ lại mã trạng thái, mã lỗi provider và correlation ID cần thiết. Che API key, access token, prompt nhạy cảm và dữ liệu người dùng trong log cũng như báo cáo sự cố.
+When handling errors, preserve status codes, provider error codes, and necessary correlation IDs. Mask API keys, access tokens, sensitive prompts, and user data in both logs and incident reports.
 
-## 10. Thực hành: chuyển từ OpenAI sang Ollama
+## 10. Hands-on: Switching from OpenAI to Ollama
 
-Giả sử service đang sử dụng `ChatClient` được tạo từ `ChatClient.Builder`. Để thử Ollama trong môi trường phát triển:
+Suppose a service uses `ChatClient` built from `ChatClient.Builder`. To try Ollama in a development environment:
 
-1. Chọn release Spring AI tương thích và giữ nguyên BOM.
-2. Thay dependency starter OpenAI bằng `spring-ai-starter-model-ollama` trong cấu hình build.
-3. Đặt `OLLAMA_BASE_URL` và `OLLAMA_CHAT_MODEL` theo môi trường.
-4. Khởi động Ollama, tải model cần dùng và xác nhận endpoint truy cập được.
-5. Chạy lại ứng dụng và gửi cùng bộ prompt kiểm thử.
-6. So sánh chất lượng, độ trễ, tài nguyên và hành vi lỗi trên cùng dữ liệu.
+1. Select a compatible Spring AI release and keep the BOM unchanged.
+2. Replace the OpenAI starter dependency with `spring-ai-starter-model-ollama` in the build configuration.
+3. Set `OLLAMA_BASE_URL` and `OLLAMA_CHAT_MODEL` for the environment.
+4. Start Ollama, pull the required model, and verify the endpoint is reachable.
+5. Restart the application and send the same suite of test prompts.
+6. Compare quality, latency, resource usage, and error behavior on the same inputs.
 
-Vì `ChatClient` giữ cách gọi ở tầng ứng dụng, service đơn giản có thể tiếp tục dùng cùng kiểu API. Tuy nhiên, kết quả, giới hạn ngữ cảnh, hỗ trợ tính năng, cấu hình và hiệu năng của model thay đổi theo provider. Hãy kiểm thử lại structured output, streaming, tool calling và usage nếu ứng dụng sử dụng các tính năng đó.
+Because `ChatClient` preserves the application-level call interface, simple services can keep using the same API style. However, outputs, context limits, feature support, configuration, and model performance vary by provider. Re-test structured output, streaming, tool calling, and usage tracking if the application relies on those features.
 
-## 11. Checklist hoàn tất thiết lập
+## 11. Setup Completion Checklist
 
-- [ ] Đã chọn release Spring AI tương thích với Spring Boot và Java của dự án.
-- [ ] Đã import `spring-ai-bom` trong Maven hoặc Gradle platform.
-- [ ] Đã thêm đúng starter cho provider cần sử dụng.
-- [ ] Đã xác nhận các module Spring AI dùng cùng release train.
-- [ ] Đã cấu hình endpoint, model/deployment và thông tin xác thực qua biến môi trường hoặc secret manager.
-- [ ] Đã khởi động ứng dụng và xác nhận các bean model/client được tạo đúng.
-- [ ] Đã gửi thử một prompt và nhận phản hồi từ provider.
-- [ ] Đã kiểm tra lỗi kết nối, xác thực, model không tồn tại và cấu hình nhiều bean nếu có.
-- [ ] Đã bảo vệ API key và dữ liệu nhạy cảm trong cấu hình, log và quy trình triển khai.
+- [ ] Selected a Spring AI release compatible with the project's Spring Boot and Java versions.
+- [ ] Imported `spring-ai-bom` in Maven or Gradle platform.
+- [ ] Added the correct starter for the provider in use.
+- [ ] Confirmed all Spring AI modules belong to the same release train.
+- [ ] Configured endpoint, model/deployment, and credentials via environment variables or a secret manager.
+- [ ] Started the application and verified model/client beans are created properly.
+- [ ] Sent a test prompt and received a response from the provider.
+- [ ] Checked connection failures, authentication errors, missing models, and multi-bean setups if applicable.
+- [ ] Protected API keys and sensitive data across configuration, logs, and deployment workflows.
 
-## Kết luận
+## Conclusion
 
-Thêm starter là bước kết nối Spring AI với một nhà cung cấp model. Maven import `spring-ai-bom` qua `dependencyManagement`, còn Gradle dùng `platform`; sau đó khai báo starter đúng provider và cấu hình endpoint, model cùng thông tin xác thực ở runtime. Khi build và khởi động thành công, hãy gửi prompt thử nghiệm để xác nhận tích hợp thực sự hoạt động. Nếu dùng nhiều provider, cấu hình model và định tuyến tường minh để ứng dụng chọn đúng dịch vụ cho từng yêu cầu.
+Adding a starter is the step that connects Spring AI to a model provider. Maven imports `spring-ai-bom` via `dependencyManagement`, while Gradle uses `platform`; then you declare the provider-specific starter and configure the endpoint, model, and credentials at runtime. Once the build and startup succeed, send a test prompt to confirm the integration actually works. When using multiple providers, configure models and routing explicitly so the application selects the right service for each request.

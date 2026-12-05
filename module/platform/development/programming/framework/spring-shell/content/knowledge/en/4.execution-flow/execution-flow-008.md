@@ -1,62 +1,62 @@
-# Luồng xử lý lỗi và ánh xạ sang trạng thái kết thúc
+# Error Handling Flow and Mapping to Exit Status
 
-Một CLI đáng tin cậy cần cho người dùng biết lệnh đã thành công hay thất bại, vì sao thất bại và bước tiếp theo nên làm gì. Khi chạy trong terminal, kết quả còn phải được thể hiện bằng mã thoát để script hoặc hệ thống CI quyết định có tiếp tục hay dừng. Với Spring Shell, cần phân biệt lỗi của một command, lỗi của phiên shell và trạng thái kết thúc của toàn bộ tiến trình. Ba phạm vi này liên quan với nhau nhưng không đồng nhất.
+A reliable CLI must tell users whether a command succeeded or failed, why it failed, and what to do next. When run in a terminal, the result must also be conveyed via an exit code so scripts or CI systems can decide whether to continue or halt. With Spring Shell, you need to distinguish a single command error, a shell session error, and the exit status of the entire process. These three scopes are related, yet not identical.
 
-Bài học này theo dõi một lệnh hoàn thành công việc trong ứng dụng Spring Shell. Bạn sẽ phân loại lỗi từ lúc nhận tham số đến khi gọi nghiệp vụ, tổ chức exception handler, chuẩn hóa thông báo, thiết kế mã thoát và kiểm thử hành vi ở cả chế độ tương tác lẫn chạy tự động.
+This lesson traces a command through its lifecycle in a Spring Shell application. You will classify errors from parameter reception through business invocation, organize exception handlers, standardize messages, design exit codes, and test behavior in both interactive and automated modes.
 
-## 1. Nhìn toàn bộ luồng thực thi
+## 1. Looking at the Full Execution Flow
 
-Khi người dùng nhập một dòng lệnh, ứng dụng phải đi qua nhiều bước trước khi tạo ra kết quả:
+When a user enters a command line, the application goes through several steps before producing an outcome:
 
-1. Spring Shell đọc dòng lệnh và xác định command.
-2. Bộ phân tích cú pháp nhận diện option, đối số và giá trị được truyền.
-3. Cơ chế chuyển đổi chuyển giá trị văn bản thành kiểu Java tương ứng.
-4. Các điều kiện đầu vào được kiểm tra.
-5. Phương thức command gọi service thực hiện nghiệp vụ.
-6. Kết quả hoặc exception được xử lý và chuyển thành output.
-7. Runner quyết định tiếp tục chờ lệnh tiếp theo hay kết thúc tiến trình.
+1. Spring Shell reads the command line and identifies the command.
+2. The parser recognizes options, arguments, and supplied values.
+3. The conversion mechanism transforms text values into corresponding Java types.
+4. Input preconditions are validated.
+5. The command method invokes the service to execute business logic.
+6. The result or exception is processed and turned into output.
+7. The runner decides whether to wait for the next command or terminate the process.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
-    A[Người dùng hoặc script gọi command] --> B[Phân tích cú pháp và option]
-    B --> C[Chuyển đổi kiểu]
+    A[User or script invokes command] --> B[Parse syntax and options]
+    B --> C[Convert types]
     C --> D[Validation]
-    D --> E[Command gọi service]
-    E --> F[Thực hiện nghiệp vụ]
-    F --> G[Kết quả hoặc exception]
-    G --> H[Xử lý lỗi và tạo output]
-    H --> I{Runner đang ở chế độ nào?}
-    I -->|Tương tác| J[Hiển thị kết quả và quay lại prompt]
-    I -->|Không tương tác| K[Ánh xạ kết quả sang exit code]
-    K --> L[Kết thúc tiến trình]
+    D --> E[Command calls service]
+    E --> F[Execute business logic]
+    F --> G[Result or exception]
+    G --> H[Handle error and generate output]
+    H --> I{Which mode is the runner in?}
+    I -->|Interactive| J[Display result and return to prompt]
+    I -->|Non-interactive| K[Map result to exit code]
+    K --> L[Terminate process]
 ```
 
-Lỗi có thể xuất hiện ở bất kỳ bước nào. Ví dụ, tên command sai được phát hiện trước khi phương thức command chạy; chuỗi `abc` không chuyển được thành `long` cũng có thể bị từ chối trước khi vào thân phương thức; còn lỗi không tìm thấy công việc chỉ xuất hiện khi service tra cứu dữ liệu.
+Errors can appear at any step. For example, an unknown command name is caught before the command method runs; the string `abc` failing to convert to `long` may also be rejected before entering the method body; whereas a task-not-found error appears only when the service queries data.
 
-Vì vậy, không nên xử lý mọi lỗi tại một `try/catch` duy nhất trong command. Hãy để mỗi tầng chịu trách nhiệm cho loại lỗi mà nó hiểu rõ, rồi chuẩn hóa kết quả tại ranh giới giao tiếp với người dùng.
+Therefore, do not handle every error in a single `try/catch` inside the command. Let each layer handle the category of errors it understands best, then normalize the result at the user-facing boundary.
 
-## 2. Phân loại lỗi theo nguyên nhân
+## 2. Classifying Errors by Root Cause
 
-Phân loại lỗi giúp quyết định thông báo, mức log và mã thoát. Một bảng quy ước ban đầu có thể như sau:
+Classifying errors determines the message, log level, and exit code. An initial convention table might look like this:
 
-| Nhóm lỗi | Ví dụ | Phản hồi phù hợp |
+| Error category | Example | Appropriate response |
 | --- | --- | --- |
-| Cú pháp | Tên command không tồn tại, thiếu option bắt buộc | Hiển thị cách dùng hoặc trợ giúp liên quan |
-| Chuyển đổi | Truyền `abc` cho option kiểu số | Nêu option sai và kiểu giá trị mong đợi |
-| Validation | Mức ưu tiên nằm ngoài khoảng cho phép | Nêu quy tắc và giá trị hợp lệ |
-| Nghiệp vụ | Công việc không tồn tại hoặc đã hoàn thành | Giải thích trạng thái nghiệp vụ và cách xử lý |
-| Xác thực/phân quyền | Người dùng chưa đăng nhập hoặc không có quyền | Hướng dẫn đăng nhập hoặc yêu cầu quyền phù hợp |
-| Phụ thuộc | Cơ sở dữ liệu hoặc dịch vụ từ xa không khả dụng | Nêu dịch vụ gặp lỗi; chỉ đề xuất thử lại khi phù hợp |
-| Hệ thống không dự kiến | Lỗi lập trình, trạng thái dữ liệu bất thường | Thông báo chung, ghi log để điều tra |
-| Khởi động/cấu hình | Thiếu biến môi trường hoặc cấu hình sai | Dừng khởi động với thông tin cấu hình cần sửa |
+| Syntax | Command name does not exist, missing required option | Display usage or relevant help |
+| Conversion | Passing `abc` for a numeric option | Name the invalid option and expected value type |
+| Validation | Priority level outside allowed range | State the rule and valid values |
+| Business | Task does not exist or is already completed | Explain the business state and how to proceed |
+| Authentication/authorization | User is not logged in or lacks permission | Guide login or require proper permissions |
+| Dependency | Database or remote service is unavailable | Identify the failing service; suggest retrying only when appropriate |
+| Unexpected system | Programming bug, inconsistent data state | Generic message, log details for investigation |
+| Startup/configuration | Missing environment variable or invalid configuration | Abort startup with configuration details to fix |
 
-Không phải mọi trường hợp “không tìm thấy” đều là lỗi. Ví dụ, `task-list` trả về danh sách rỗng có thể là kết quả thành công; `task-done --id 42` không tìm thấy công việc thường là yêu cầu không thể thực hiện. Hãy xác định ý nghĩa theo hợp đồng của từng command thay vì chỉ dựa vào tên exception.
+Not every "not found" case is an error. For example, `task-list` returning an empty list can be a successful outcome; `task-done --id 42` not finding the task is usually an unfulfillable request. Determine the semantics from each command's contract rather than relying solely on the exception name.
 
-## 3. Kiểm tra đầu vào trước khi gọi nghiệp vụ
+## 3. Checking Input Before Invoking Business Logic
 
-Spring Shell nhận option và chuyển đổi giá trị theo kiểu tham số được khai báo. Ví dụ, một command nhận mã công việc dạng số:
+Spring Shell accepts options and converts values according to the declared parameter types. For example, a command accepting a numeric task ID:
 
 ```java
 @ShellComponent
@@ -68,44 +68,44 @@ public class TaskCommands {
         this.taskService = taskService;
     }
 
-    @ShellMethod(key = "task-done", value = "Đánh dấu công việc đã hoàn thành")
+    @ShellMethod(key = "task-done", value = "Mark a task as completed")
     public String complete(
             @ShellOption(value = "--id") long id) {
         Task task = taskService.complete(id);
-        return "Đã hoàn thành công việc " + task.getId();
+        return "Completed task " + task.getId();
     }
 }
 ```
 
-Nếu người dùng truyền giá trị không thể chuyển thành `long`, Spring Shell có thể từ chối ngay ở bước binding và command không được gọi. Điều này khác với trường hợp `id` hợp lệ về kiểu nhưng không tồn tại trong hệ thống.
+If the user passes a value that cannot be converted to `long`, Spring Shell can reject it at the binding step and the command is never called. This differs from a type-valid `id` that does not exist in the system.
 
-Validation nên diễn ra ở nơi có đủ thông tin để kiểm tra:
+Validation should happen where sufficient information is available:
 
-- **Cú pháp và kiểu dữ liệu:** để Spring Shell xử lý thông qua khai báo option và cơ chế chuyển đổi.
-- **Quy tắc của giao diện command:** kiểm tra những ràng buộc gắn với cách gọi, chẳng hạn `--from` phải trước `--to`.
-- **Quy tắc nghiệp vụ:** kiểm tra trong service hoặc domain, chẳng hạn công việc đã hoàn thành thì không thể hoàn thành lần nữa.
-- **Quyền truy cập:** kiểm tra ở tầng nghiệp vụ hoặc security phù hợp, không chỉ ẩn command khỏi phần trợ giúp.
+- **Syntax and data types:** let Spring Shell handle these via option declarations and the conversion mechanism.
+- **Command-interface rules:** check constraints tied to invocation, such as `--from` must precede `--to`.
+- **Business rules:** check in the service or domain, such as a completed task cannot be completed again.
+- **Access permissions:** check in the appropriate business or security layer, not merely by hiding the command from help.
 
-Nếu sử dụng Jakarta Bean Validation, có thể khai báo constraint trên DTO hoặc tham số và cấu hình method validation. Cần xác minh validator thực sự được kích hoạt trong application context; chỉ thêm annotation không bảo đảm mọi đường gọi đều tự động được kiểm tra.
+If using Jakarta Bean Validation, you can declare constraints on DTOs or parameters and configure method validation. Verify that the validator is actually active in the application context; adding annotations alone does not guarantee every call path is automatically validated.
 
-Thông báo validation nên chỉ ra tên option, giá trị hoặc quy tắc bị vi phạm. Tránh hiển thị stack trace cho lỗi nhập liệu thông thường.
+Validation messages should identify the option name, value, or violated rule. Avoid showing stack traces for ordinary input mistakes.
 
-## 4. Dùng exception có ý nghĩa nghiệp vụ
+## 4. Using Exceptions with Business Meaning
 
-Service nên biểu diễn những tình huống thất bại mà tầng nghiệp vụ hiểu được. Ví dụ:
+Services should represent failure scenarios understood by the business layer. Example:
 
 ```java
 public class TaskNotFoundException extends RuntimeException {
 
     public TaskNotFoundException(long id) {
-        super("Không tìm thấy công việc có mã " + id);
+        super("Task not found with ID " + id);
     }
 }
 
 public class TaskAlreadyCompletedException extends RuntimeException {
 
     public TaskAlreadyCompletedException(long id) {
-        super("Công việc " + id + " đã hoàn thành");
+        super("Task " + id + " is already completed");
     }
 }
 
@@ -117,7 +117,7 @@ public class CliAuthorizationException extends RuntimeException {
 }
 ```
 
-Service ném exception phù hợp với trạng thái dữ liệu:
+The service throws exceptions matching the data state:
 
 ```java
 @Service
@@ -143,19 +143,19 @@ public class TaskService {
 }
 ```
 
-Nhờ vậy, service không cần biết người gọi là Spring Shell, REST API hay một tác vụ nền. Lớp command nhận exception và quyết định cách trình bày phù hợp với CLI. Nếu có nhiều giao diện gọi chung nghiệp vụ, mỗi giao diện có thể chuyển cùng exception thành thông báo hoặc mã trạng thái riêng.
+As a result, the service does not need to know whether the caller is Spring Shell, a REST API, or a background job. The command layer catches the exception and decides how to present it for the CLI. If multiple interfaces invoke the same business logic, each interface can translate the same exception into its own message or status code.
 
-Không dùng một exception chung như `RuntimeException("Error")` cho mọi tình huống. Tên và loại exception nên giúp người xử lý phân biệt được lỗi có thể dự đoán với lỗi bất ngờ.
+Do not use a generic exception such as `RuntimeException("Error")` for everything. Exception names and types should help handlers distinguish predictable failures from unexpected faults.
 
-## 5. Xử lý exception ở ranh giới Spring Shell
+## 5. Handling Exceptions at the Spring Shell Boundary
 
-Spring Shell có cơ chế xử lý exception của command. Với mô hình annotation có hỗ trợ `@ExceptionHandler`, có thể khai báo handler trong component command để chuyển một số exception đã biết thành thông báo dễ hiểu. Ví dụ minh họa:
+Spring Shell provides a mechanism for handling command exceptions. In annotation models that support `@ExceptionHandler`, you can declare handlers inside the command component to turn known exceptions into understandable messages. Illustrative example:
 
 ```java
 @ShellComponent
 public class TaskCommands {
 
-    // Các command gọi TaskService được khai báo tại đây.
+    // Commands calling TaskService are declared here.
 
     @ExceptionHandler
     public String handleTaskNotFound(TaskNotFoundException exception) {
@@ -169,52 +169,52 @@ public class TaskCommands {
 }
 ```
 
-Đây là ví dụ theo mô hình annotation có `@ShellComponent` và `@ExceptionHandler`. Spring Shell có các mô hình khai báo command và API khác nhau giữa những thế hệ phiên bản; package import, phạm vi tìm handler, cách chọn handler và cách render giá trị trả về cần khớp với phiên bản dự án. Nếu dự án dùng mô hình `@Command` mới, hãy dùng cơ chế exception handling tương ứng của phiên bản đó thay vì trộn annotation từ hai mô hình.
+This example follows the annotation model using `@ShellComponent` and `@ExceptionHandler`. Spring Shell has different command declaration models and APIs across version generations; package imports, handler lookup scope, handler selection, and return value rendering must match your project's version. If your project uses the newer `@Command` model, use that version's exception-handling mechanism instead of mixing annotations from two models.
 
-Nên ưu tiên handler cụ thể cho exception đã biết và có một cách xử lý cuối cùng cho lỗi không dự kiến. Khi xử lý lỗi không dự kiến:
+Prefer specific handlers for known exceptions and have a fallback handler for unexpected errors. When handling unexpected errors:
 
-- Ghi log exception đầy đủ ở phía ứng dụng để có stack trace và thông tin chẩn đoán.
-- Hiển thị thông báo ngắn, không tiết lộ SQL, đường dẫn nội bộ, token, mật khẩu hoặc dữ liệu nhạy cảm.
-- Gắn mã tham chiếu cho lỗi nếu hệ thống có cơ chế correlation ID để người vận hành tra log.
-- Không chuyển exception thành thông báo thành công hoặc tiếp tục nghiệp vụ trong trạng thái không nhất quán.
+- Log the full exception on the application side so stack traces and diagnostic details are preserved.
+- Display a brief message without exposing SQL, internal paths, tokens, passwords, or sensitive data.
+- Attach a reference code if the system uses correlation IDs so operators can look up logs.
+- Do not turn an exception into a success message or continue business logic in an inconsistent state.
 
-Không ghi log cùng một exception ở mọi tầng. Hãy chọn một tầng chịu trách nhiệm log đầy đủ; tầng khác có thể bổ sung ngữ cảnh rồi ném tiếp để tránh log trùng nhiều lần.
+Do not log the same exception at every layer. Designate one layer responsible for full logging; other layers may enrich context and rethrow to avoid duplicate log entries.
 
-## 6. Phân biệt lỗi command, lỗi phiên shell và lỗi tiến trình
+## 6. Distinguishing Command Errors, Shell Session Errors, and Process Errors
 
-Đây là ranh giới quan trọng nhất khi thiết kế CLI:
+This is the most critical boundary in CLI design:
 
-**Lỗi command** xảy ra trong lúc thực hiện một lệnh. Trong phiên tương tác, người dùng thường cần nhận thông báo rồi tiếp tục nhập lệnh khác. Ví dụ, `task-done --id 404` không tìm thấy dữ liệu nhưng shell vẫn có thể quay lại prompt.
+**Command error** occurs while executing a single command. In an interactive session, the user typically expects an error message and then continues entering other commands. For example, `task-done --id 404` fails to find data, yet the shell can still return to the prompt.
 
-**Lỗi phiên shell** ảnh hưởng đến khả năng tiếp tục sử dụng shell, chẳng hạn lỗi nghiêm trọng trong thành phần tương tác hoặc terminal không còn khả dụng. Ứng dụng có thể cần kết thúc phiên thay vì tiếp tục nhận lệnh.
+**Shell session error** affects the ability to keep using the shell, such as a severe failure in an interactive component or the terminal becoming unavailable. The application may need to terminate the session rather than continuing to accept commands.
 
-**Lỗi tiến trình** là kết quả cuối cùng mà hệ điều hành và script nhận được khi chương trình kết thúc. Nó được biểu diễn bằng exit code. Một lỗi command đã được handler bắt và hiển thị không tự động có nghĩa tiến trình phải kết thúc với mã khác `0`; điều đó phụ thuộc runner và chính sách của ứng dụng.
+**Process error** is the final outcome received by the operating system and scripts when the program terminates. It is represented by the exit code. A command error caught and displayed by a handler does not automatically mean the process must exit with a non-`0` code; that depends on the runner and application policy.
 
-| Tình huống | Phiên tương tác | Chạy một lệnh bằng script |
+| Scenario | Interactive session | One-shot script invocation |
 | --- | --- | --- |
-| Nhập sai tham số | Báo lỗi và trở lại prompt | Kết thúc với mã lỗi cú pháp theo quy ước |
-| Lỗi nghiệp vụ có thể dự đoán | Báo lỗi, cho phép nhập lệnh khác | Trả mã lỗi nghiệp vụ nếu script cần phân biệt |
-| Dịch vụ phụ thuộc tạm thời không khả dụng | Báo lỗi; phiên có thể tiếp tục | Trả mã lỗi để script quyết định thử lại hoặc dừng |
-| Lỗi hệ thống nghiêm trọng | Có thể phải kết thúc shell | Kết thúc với mã lỗi hệ thống |
+| Invalid parameter input | Report error and return to prompt | Exit with convention-defined syntax error code |
+| Predictable business error | Report error, allow entering another command | Return business error code if scripts need to distinguish it |
+| Dependent service temporarily unavailable | Report error; session may continue | Return error code so scripts decide whether to retry or abort |
+| Severe system error | May have to terminate the shell | Exit with system error code |
 
-Không nên để một command gọi `System.exit(...)` trực tiếp. Lệnh đó có thể đang chạy bên trong một phiên shell dài hạn; gọi `System.exit` sẽ đóng toàn bộ ứng dụng và có thể làm mất cơ hội xử lý các lệnh tiếp theo. Hãy để runner hoặc lớp điều phối tiến trình quyết định khi nào kết thúc ứng dụng.
+Do not let an individual command call `System.exit(...)` directly. That command may be running inside a long-lived shell session; calling `System.exit` shuts down the entire application and removes the chance to run subsequent commands. Let the runner or process orchestrator decide when to terminate the application.
 
-## 7. Thiết kế quy ước exit code
+## 7. Designing an Exit Code Convention
 
-Mã thoát là một phần của hợp đồng CLI. Quy ước tối thiểu thường dùng `0` cho thành công và số khác `0` cho thất bại. Với công cụ có nhiều loại lỗi, có thể thống nhất một bảng mã riêng:
+Exit codes are part of the CLI contract. The minimal convention typically uses `0` for success and non-`0` for failure. For tools with multiple error categories, you can establish a dedicated code table:
 
-| Mã | Tên quy ước | Ý nghĩa |
+| Code | Convention name | Meaning |
 | --- | --- | --- |
-| `0` | `SUCCESS` | Command hoặc kịch bản hoàn tất thành công |
-| `1` | `GENERAL_ERROR` | Lỗi không dự kiến hoặc lỗi thực thi chung |
-| `2` | `USAGE_ERROR` | Cú pháp, option hoặc giá trị đầu vào không hợp lệ |
-| `3` | `BUSINESS_ERROR` | Yêu cầu không thể thực hiện theo trạng thái nghiệp vụ |
-| `4` | `DEPENDENCY_ERROR` | Dịch vụ hoặc tài nguyên phụ thuộc không khả dụng |
-| `5` | `AUTHORIZATION_ERROR` | Chưa xác thực hoặc không đủ quyền |
+| `0` | `SUCCESS` | Command or script completed successfully |
+| `1` | `GENERAL_ERROR` | Unexpected error or general execution failure |
+| `2` | `USAGE_ERROR` | Invalid syntax, option, or input value |
+| `3` | `BUSINESS_ERROR` | Request cannot be fulfilled given business state |
+| `4` | `DEPENDENCY_ERROR` | Dependent service or resource is unavailable |
+| `5` | `AUTHORIZATION_ERROR` | Unauthenticated or insufficient permissions |
 
-Đây là quy ước do ứng dụng chọn, không phải bộ mã bắt buộc của Spring Shell hay hệ điều hành. Hãy giữ bảng mã nhỏ, ổn định và ghi rõ trong README. Tránh thay đổi ý nghĩa một mã giữa các phiên bản vì script bên ngoài có thể đang phụ thuộc vào nó.
+This is an application-chosen convention, not a mandatory code set imposed by Spring Shell or the operating system. Keep the table small, stable, and clearly documented in the README. Avoid changing the meaning of a code across versions because external scripts may depend on it.
 
-Có thể biểu diễn mã trong Java bằng enum:
+You can represent the codes in Java with an enum:
 
 ```java
 public enum CliExitCode {
@@ -237,7 +237,7 @@ public enum CliExitCode {
 }
 ```
 
-Một hàm ánh xạ tập trung giúp tránh việc mỗi command tự chọn mã tùy ý:
+A centralized mapping function avoids each command picking arbitrary codes:
 
 ```java
 public final class CliExitCodes {
@@ -264,18 +264,18 @@ public final class CliExitCodes {
 }
 ```
 
-Các exception trong ví dụ là kiểu do ứng dụng định nghĩa hoặc chọn từ thư viện phù hợp. Trong code thực tế, cần kiểm tra cả nguyên nhân lồng bên trong (`cause`) nếu thư viện bọc exception, đồng thời tránh ánh xạ quá rộng khiến lỗi lập trình bị hiểu nhầm là lỗi đầu vào.
+The exceptions in this example are application-defined or chosen from appropriate libraries. In real code, also inspect nested causes (`cause`) when libraries wrap exceptions, while avoiding overly broad mappings that could misclassify programming bugs as user input errors.
 
-## 8. Ánh xạ kết quả command thành trạng thái kết thúc ứng dụng
+## 8. Mapping Command Results to Application Exit Status
 
-Có hai lớp điều phối cần quan tâm:
+There are two orchestration layers to consider:
 
-- **Spring Shell runner:** điều phối phiên tương tác hoặc thực thi command không tương tác. Runner có thể xử lý exception của command và quyết định tiếp tục hay kết thúc tùy chế độ.
-- **Spring Boot/application lifecycle:** quản lý khởi động và đóng application context. Spring Boot cung cấp các cơ chế như `ExitCodeGenerator`, `ExitCodeExceptionMapper` và `SpringApplication.exit(...)` để tạo mã thoát khi ứng dụng kết thúc.
+- **Spring Shell runner:** orchestrates the interactive session or non-interactive command execution. The runner can handle command exceptions and decide whether to continue or exit depending on the mode.
+- **Spring Boot/application lifecycle:** manages starting and closing the application context. Spring Boot provides mechanisms such as `ExitCodeGenerator`, `ExitCodeExceptionMapper`, and `SpringApplication.exit(...)` to generate an exit code when the application shuts down.
 
-Không nên giả định `ExitCodeExceptionMapper` của Spring Boot sẽ tự động nhìn thấy mọi exception của command. Nếu Spring Shell đã bắt exception để hiển thị rồi tiếp tục phiên, exception đó không còn thoát ra ngoài vòng đời `SpringApplication` để mapper xử lý. Muốn script nhận mã khác `0`, ứng dụng cần nối kết quả thất bại của runner hoặc command không tương tác với chính sách exit code của tiến trình.
+Do not assume Spring Boot's `ExitCodeExceptionMapper` automatically sees every command exception. If Spring Shell already caught the exception to display it and continue the session, that exception no longer escapes the `SpringApplication` lifecycle for the mapper to process. For scripts to receive a non-`0` code, the application must connect failures from the runner or non-interactive command to the process exit-code policy.
 
-Ở mức khái niệm, luồng điều phối một lần chạy có thể được tổ chức như sau:
+Conceptually, a single-run orchestration flow can be structured like this:
 
 ```java
 public int runOneShotCommand(CommandInvocation invocation) {
@@ -290,61 +290,61 @@ public int runOneShotCommand(CommandInvocation invocation) {
 }
 ```
 
-Đây là pseudocode minh họa ranh giới điều phối, không phải API runner có sẵn của Spring Shell. Khi triển khai, dùng extension point hoặc runner phù hợp với phiên bản Spring Shell của dự án để thu nhận kết quả thực thi. Nếu command đã được xử lý bởi `@ExceptionHandler` và handler chỉ trả về một chuỗi thông báo, cần có một kết quả có cấu trúc hoặc một chính sách khác để runner vẫn biết command thất bại.
+This is pseudocode illustrating the orchestration boundary, not a built-in Spring Shell runner API. When implementing, use the extension point or runner appropriate for your project's Spring Shell version to capture the execution outcome. If a command was handled by `@ExceptionHandler` and the handler only returned a message string, you need a structured result or another policy so the runner still knows the command failed.
 
-Với lỗi xảy ra trong lúc khởi động, ví dụ cấu hình bắt buộc thiếu hoặc không thể tạo application context, có thể cấu hình `ExitCodeExceptionMapper` hoặc exception triển khai `ExitCodeGenerator` theo cơ chế Spring Boot. Với kết thúc chủ động, `SpringApplication.exit(context, ...)` có thể tạo mã thoát dựa trên các `ExitCodeGenerator` được cung cấp. Việc gọi `System.exit` nên nằm ở điểm vào tiến trình sau khi đã đóng context và xác định mã cuối cùng, không nằm trong service hay command.
+For errors occurring during startup, such as missing required configuration or failure to build the application context, you can configure `ExitCodeExceptionMapper` or an exception implementing `ExitCodeGenerator` via Spring Boot's mechanism. For intentional shutdown, `SpringApplication.exit(context, ...)` can compute the exit code from provided `ExitCodeGenerator` beans. Calling `System.exit` should sit at the process entry point after the context has been closed and the final code determined, not inside services or commands.
 
-## 9. Chính sách khi chạy nhiều command trong script
+## 9. Policy When Running Multiple Commands in a Script
 
-Nếu ứng dụng hỗ trợ chạy nhiều lệnh theo một kịch bản, cần quy định rõ điều gì xảy ra khi một lệnh thất bại. Ba chính sách thường gặp:
+If the application supports running multiple commands in a scripted flow, clearly define what happens when one command fails. Three common policies are:
 
-| Chính sách | Hành vi | Khi phù hợp |
+| Policy | Behavior | When appropriate |
 | --- | --- | --- |
-| Fail fast | Dừng ngay ở command lỗi đầu tiên và trả mã lỗi đó | Các bước phụ thuộc tuần tự, lỗi trước khiến bước sau không an toàn |
-| Continue | Ghi nhận lỗi rồi tiếp tục các command độc lập | Báo cáo nhiều mục hoặc tác vụ có thể xử lý riêng |
-| Aggregate | Tiếp tục theo quy tắc nhưng tổng hợp kết quả cuối cùng | Batch cần xử lý hết đầu vào và trả một trạng thái tổng |
+| Fail fast | Stop immediately at the first failing command and return its error code | Sequential dependent steps where an earlier failure makes later steps unsafe |
+| Continue | Record the error and proceed with independent commands | Reporting on multiple items or tasks that can be processed independently |
+| Aggregate | Proceed according to rules while aggregating the final status | Batch jobs that must process all inputs and return one combined status |
 
-Nếu chọn aggregate, hãy xác định cách chọn mã cuối: mã lỗi đầu tiên, lỗi nghiêm trọng nhất hay một mã tổng hợp riêng. Đừng dùng “mã của command cuối cùng” một cách ngẫu nhiên vì một command thành công ở cuối có thể che mất lỗi trước đó.
+If you choose aggregate, define how the final code is selected: the first error code, the most severe error, or a dedicated composite code. Never blindly take "the code of the last command" because a succeeding command at the end would mask an earlier failure.
 
-Một script gọi CLI có thể kiểm tra mã thoát và quyết định hành động tiếp theo:
+A script calling the CLI can inspect the exit code and decide the next action:
 
 ```bash
 java -jar task-cli.jar task-done --id 42
 status=$?
 
 if [ "$status" -eq 0 ]; then
-    echo "Hoàn tất"
+    echo "Completed"
 elif [ "$status" -eq 3 ]; then
-    echo "Không thể thực hiện do trạng thái nghiệp vụ"
+    echo "Cannot execute due to business state"
 else
-    echo "CLI thất bại với mã $status" >&2
+    echo "CLI failed with exit code $status" >&2
     exit "$status"
 fi
 ```
 
-Mã thoát chỉ nên truyền những thông tin hữu ích cho chương trình gọi. Chi tiết lỗi, nguyên nhân kỹ thuật và mã tham chiếu nên nằm trong output hoặc log phù hợp.
+Exit codes should convey only information useful to the calling program. Detailed error messages, technical causes, and reference codes belong in appropriate output or logs.
 
-## 10. Output lỗi, logging và bảo mật
+## 10. Error Output, Logging, and Security
 
-Thông báo cho người dùng và log cho người vận hành phục vụ hai mục đích khác nhau. Thông báo CLI cần ngắn gọn, có thể hành động; log cần đủ ngữ cảnh để điều tra.
+User messages and operator logs serve two different audiences. CLI messages should be concise and actionable; logs need enough context for investigation.
 
-Ví dụ thông báo tốt:
+Example of a good message:
 
 ```text
-Không tìm thấy công việc có mã 42. Kiểm tra mã bằng lệnh task-list.
+Task with ID 42 was not found. Check the ID with the task-list command.
 ```
 
-Ví dụ log nội bộ có thể chứa loại exception, mã công việc, correlation ID và stack trace. Không ghi token, mật khẩu, dữ liệu cá nhân không cần thiết hoặc toàn bộ nội dung đầu vào nhạy cảm.
+Example internal logs may include the exception type, task ID, correlation ID, and stack trace. Do not log tokens, passwords, unnecessary personal data, or full sensitive inputs.
 
-Khi command xuất dữ liệu máy đọc được như JSON hoặc CSV, giữ stdout dành cho dữ liệu theo hợp đồng. Gửi thông báo lỗi và chẩn đoán sang stderr/log theo cấu hình. Nếu shell tương tác, có thể dùng renderer hoặc terminal writer của Spring Shell để hiển thị thông báo; tránh trộn nội dung trình bày vào luồng dữ liệu mà script đang đọc.
+When a command outputs machine-readable data such as JSON or CSV, reserve stdout for contract data. Send error and diagnostic messages to stderr/logs per configuration. In an interactive shell, you can use Spring Shell's renderer or terminal writer to display messages; avoid mixing presentation text into data streams parsed by scripts.
 
-Không trả stack trace đầy đủ cho lỗi validation hoặc lỗi nghiệp vụ có thể dự đoán. Với lỗi hệ thống không mong đợi, cung cấp thông báo chung và mã tham chiếu; stack trace nằm trong log có kiểm soát quyền truy cập.
+Do not return full stack traces for validation errors or predictable business failures. For unexpected system errors, provide a generic message and reference code; keep stack traces in access-controlled logs.
 
-## 11. Kiểm thử luồng lỗi và exit code
+## 11. Testing the Error Flow and Exit Codes
 
-Kiểm thử cần xác nhận cả thông báo lẫn trạng thái tiến trình. Chia thành các phạm vi:
+Testing must verify both output messages and process status. Divide tests into scopes:
 
-**Unit test cho service** kiểm tra exception được ném đúng theo trạng thái nghiệp vụ:
+**Service unit tests** verify that the right exception is thrown for the business state:
 
 ```java
 @Test
@@ -355,7 +355,7 @@ void throwsWhenTaskDoesNotExist() {
 }
 ```
 
-**Unit test cho bộ ánh xạ** kiểm tra từng loại exception trả đúng mã:
+**Mapper unit tests** verify each exception type maps to the expected code:
 
 ```java
 @Test
@@ -366,52 +366,52 @@ void mapsTaskNotFoundToBusinessError() {
 }
 ```
 
-**Integration test với Spring Shell** khởi động application context và thực thi command qua test support của phiên bản đang dùng, chẳng hạn `ShellTestClient` khi có trong release đó. Xác nhận command được đăng ký, handler chọn đúng exception, thông báo hiển thị phù hợp và shell tương tác vẫn nhận lệnh tiếp theo sau một lỗi có thể phục hồi.
+**Spring Shell integration tests** start the application context and execute commands via the test support of the version in use, such as `ShellTestClient` when available in that release. Verify that commands are registered, handlers select the right exceptions, messages render appropriately, and the interactive shell continues accepting subsequent commands after a recoverable error.
 
-**End-to-end test** chạy executable JAR như một tiến trình con bằng `ProcessBuilder`. Thu thập stdout, stderr và exit code; kiểm tra một command thành công trả `0`, một lỗi nghiệp vụ trả mã đã quy định, lỗi cú pháp trả mã riêng và lỗi khởi động trả mã cấu hình phù hợp. Cần test riêng chế độ interactive và non-interactive vì hai runner có thể có hành vi kết thúc khác nhau.
+**End-to-end tests** launch the executable JAR as a child process with `ProcessBuilder`. Capture stdout, stderr, and the exit code; verify that a succeeding command returns `0`, a business error returns the defined code, a syntax error returns its own code, and a startup error returns the configured code. Test interactive and non-interactive modes separately because the two runners may have different termination behaviors.
 
-Ma trận kiểm thử nên bao gồm:
+The test matrix should include:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Command không tồn tại | Trợ giúp/cách dùng phù hợp và trạng thái lỗi đúng |
-| Option thiếu hoặc sai kiểu | Command không chạy; thông báo chỉ rõ đầu vào |
-| Validation thất bại | Không ghi dữ liệu; mã lỗi theo quy ước |
-| Không tìm thấy dữ liệu | Exception nghiệp vụ được xử lý đúng |
-| Người dùng không có quyền | Không tiết lộ tài nguyên; mã quyền truy cập phù hợp |
-| Dịch vụ phụ thuộc lỗi | Có log chẩn đoán; script nhận mã lỗi phụ thuộc |
-| Lỗi không dự kiến | Không lộ stack trace ra output người dùng; có log điều tra |
-| Command lỗi trong shell tương tác | Shell tiếp tục nếu chính sách cho phép |
-| Command lỗi ở chế độ một lần | Tiến trình kết thúc với exit code khác `0` |
-| Nhiều command trong script | Chính sách fail-fast/continue/aggregate được tuân thủ |
+| Command does not exist | Appropriate help/usage and correct error status |
+| Missing or wrong-type option | Command does not execute; message identifies the input |
+| Validation failure | No data is mutated; error code follows convention |
+| Data not found | Business exception is handled properly |
+| Unauthorized user | Resources are not leaked; appropriate authorization code |
+| Dependent service failure | Diagnostic log emitted; script receives dependency error code |
+| Unexpected error | Stack trace is not leaked to user output; investigation log recorded |
+| Command error in interactive shell | Shell continues if policy permits |
+| Command error in one-shot mode | Process terminates with a non-`0` exit code |
+| Multiple commands in script | Fail-fast/continue/aggregate policy is respected |
 
-Không chỉ assert rằng có chuỗi “Error” trong output. Hãy xác minh dữ liệu không bị thay đổi khi validation thất bại, stdout/stderr được dùng đúng, và tiến trình trả đúng mã mà script sẽ nhận.
+Do not merely assert that the string "Error" appears in output. Verify that data remains unchanged when validation fails, stdout/stderr are used properly, and the process returns the exact code a script will receive.
 
-## 12. Bài thực hành tổng hợp
+## 12. Comprehensive Practice Exercise
 
-Hoàn thiện luồng lỗi cho CLI quản lý công việc:
+Complete the error flow for a task-management CLI:
 
-1. Tạo `TaskNotFoundException`, `TaskAlreadyCompletedException` và một exception biểu diễn dịch vụ phụ thuộc không khả dụng.
-2. Đảm bảo `TaskService` ném đúng exception khi không tìm thấy công việc hoặc công việc đã hoàn thành.
-3. Thêm exception handler của Spring Shell theo mô hình annotation và phiên bản dự án; hiển thị thông báo tiếng Việt dễ hiểu.
-4. Định nghĩa bảng exit code ổn định cho thành công, lỗi cú pháp, lỗi nghiệp vụ, lỗi phụ thuộc và lỗi hệ thống.
-5. Nối kết quả thất bại của chế độ non-interactive với exit code của tiến trình. Xác minh lỗi command đã được handler hiển thị không bị biến thành mã thành công ngoài ý muốn.
-6. Quy định cách xử lý khi một script chạy nhiều command: dừng ngay, tiếp tục hay tổng hợp.
-7. Viết unit test cho service và bộ ánh xạ, integration test cho shell handler, end-to-end test cho exit code.
-8. Ghi bảng mã thoát và ví dụ sử dụng trong README.
+1. Create `TaskNotFoundException`, `TaskAlreadyCompletedException`, and an exception representing an unavailable dependent service.
+2. Ensure `TaskService` throws the right exception when a task is not found or is already completed.
+3. Add Spring Shell exception handlers following your project's annotation model and version; display clear, easy-to-understand messages.
+4. Define a stable exit code table for success, syntax errors, business errors, dependency errors, and system errors.
+5. Connect non-interactive failure outcomes to the process exit code. Verify that command errors already rendered by a handler are not accidentally turned into a success code.
+6. Specify how a script running multiple commands behaves: fail fast, continue, or aggregate.
+7. Write unit tests for the service and mapper, integration tests for shell handlers, and end-to-end tests for exit codes.
+8. Document the exit code table and usage examples in the README.
 
-Khi hoàn thành, hãy chạy một command thành công và một command thất bại từ terminal. Kiểm tra thông báo, log, stdout, stderr và mã thoát của tiến trình. Sau đó chạy lại trong shell tương tác để xác nhận một lỗi command không làm đóng phiên ngoài ý muốn.
+Once finished, run one succeeding command and one failing command from the terminal. Inspect the messages, logs, stdout, stderr, and process exit code. Then run them again in the interactive shell to confirm a single command error does not unexpectedly terminate the session.
 
-## 13. Tiêu chí hoàn thành
+## 13. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Phân loại lỗi | Phân biệt lỗi cú pháp, chuyển đổi, validation, nghiệp vụ, phụ thuộc và hệ thống |
-| Exception | Service ném exception có ý nghĩa; command chuyển thành phản hồi phù hợp |
-| Xử lý trong shell | Handler không che giấu lỗi và không làm lộ thông tin nhạy cảm |
-| Phạm vi kết thúc | Phân biệt command failure, session failure và process exit |
-| Exit code | Có bảng mã ổn định và ánh xạ tập trung |
-| Script | Chính sách nhiều command và trạng thái cuối được định nghĩa rõ |
-| Kiểm thử | Kiểm tra thông báo, dữ liệu, streams và exit code ở cấp tiến trình |
+| Error classification | Distinguishes syntax, conversion, validation, business, dependency, and system errors |
+| Exceptions | Service throws meaningful exceptions; commands convert them into appropriate responses |
+| Shell handling | Handlers neither mask errors nor leak sensitive data |
+| Termination scope | Distinguishes command failure, session failure, and process exit |
+| Exit codes | Uses a stable code table and centralized mapping |
+| Scripting | Multi-command policy and final status are clearly defined |
+| Testing | Verifies messages, data integrity, streams, and process-level exit codes |
 
-Khi luồng lỗi được thiết kế rõ, người dùng có thể sửa đầu vào hoặc tiếp tục phiên shell, còn script có thể dựa vào exit code để điều phối công việc. Đó là điều giúp CLI Spring Shell hoạt động dự đoán được trong cả terminal tương tác lẫn quy trình tự động hóa.
+When the error flow is clearly designed, users can fix input or continue their shell session, while scripts can rely on exit codes to orchestrate workflows. This is what makes a Spring Shell CLI predictable in both interactive terminals and automation pipelines.

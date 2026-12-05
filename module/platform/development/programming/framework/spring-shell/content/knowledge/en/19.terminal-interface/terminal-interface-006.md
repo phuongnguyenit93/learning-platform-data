@@ -1,25 +1,25 @@
-# Kích thước terminal, xuống dòng và bố trí thích ứng
+# Terminal Size, Line Wrapping, and Responsive Layout
 
-Terminal không có kích thước cố định. Người dùng có thể mở cửa sổ rộng 140 cột, thu nhỏ còn 60 cột, kết nối qua SSH với một terminal thấp hoặc chạy command trong môi trường không có TTY. Nếu CLI luôn in bảng với các cột cố định, nội dung có thể bị tràn, cắt mất hoặc khó đọc.
+Terminals do not have a fixed size. A user might open a 140-column window, shrink it to 60 columns, connect over SSH with a short terminal, or run a command in a non-TTY environment. If a CLI always prints tables with fixed column widths, content can overflow, get truncated, or become hard to read.
 
-Spring Shell dùng JLine để làm việc với terminal trong chế độ tương tác. JLine cung cấp kích thước hiện tại, tín hiệu thay đổi kích thước và các tiện ích xử lý văn bản theo số ô hiển thị. Spring Shell cũng có API dựng bảng nhận chiều rộng khả dụng để tính kích thước cột và xuống dòng. Bài học này hướng dẫn cách dùng những khả năng đó để hiển thị gọn trên terminal rộng lẫn hẹp.
+Spring Shell uses JLine to work with the terminal in interactive mode. JLine provides the current size, resize signals, and utilities for handling text by display cell count. Spring Shell also provides a table-building API that takes available width to compute column sizes and wrap text. This lesson guides you through using those capabilities to display cleanly on both wide and narrow terminals.
 
-## 1. Terminal được đo bằng cột và dòng
+## 1. Terminals Are Measured in Columns and Rows
 
-Kích thước terminal được biểu diễn bằng hai giá trị:
+Terminal dimensions are represented by two values:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 | --- | --- | --- |
-| Columns | Số ô ký tự theo chiều ngang | `120` cột |
-| Rows | Số dòng hiển thị theo chiều dọc | `30` dòng |
+| Columns | Number of character cells horizontally | `120` columns |
+| Rows | Number of display lines vertically | `30` rows |
 
-Một terminal có kích thước `120 x 30` nghĩa là cửa sổ hiển thị có 120 cột và 30 dòng. Cột là đơn vị ô hiển thị, không phải số byte UTF-8 hay số phần tử `char` của Java.
+A terminal of size `120 x 30` means the display window has 120 columns and 30 rows. A column is a display cell unit, not the number of UTF-8 bytes or Java `char` elements.
 
-Chiều rộng ảnh hưởng đến cách bố trí bảng, tiêu đề và văn bản dài. Chiều cao ảnh hưởng đến số dòng có thể hiển thị cùng lúc, kích thước menu và cách phân trang. Không nên giả định mọi người dùng đều có terminal 80 cột x 24 dòng.
+Width affects how tables, headings, and long text are laid out. Height affects how many lines can be shown at once, menu sizes, and pagination. You should not assume every user has an 80-column by 24-row terminal.
 
-## 2. Đọc kích thước terminal bằng JLine
+## 2. Reading Terminal Size with JLine
 
-Trong Spring Shell 4.0.3, cấu hình JLine cung cấp bean `org.jline.terminal.Terminal` cho shell tương tác. Có thể inject bean này vào command hoặc service trình bày để lấy kích thước hiện tại:
+In Spring Shell 4.0.3, the JLine configuration provides an `org.jline.terminal.Terminal` bean for the interactive shell. You can inject this bean into a command or presentation service to read the current dimensions:
 
 ```java
 import org.jline.terminal.Size;
@@ -39,19 +39,19 @@ public class TerminalCommands {
     @Command(name = "terminal-size")
     public String terminalSize() {
         Size size = terminal.getSize();
-        return "Kích thước terminal: " + size.getColumns()
-                + " cột x " + size.getRows() + " dòng";
+        return "Terminal size: " + size.getColumns()
+                + " columns x " + size.getRows() + " rows";
     }
 }
 ```
 
-`Terminal.getSize()` trả về `Size`; dùng `getColumns()` và `getRows()` để đọc số cột và số dòng. Spring Shell 4.0.3 tạo terminal thông qua `JLineShellAutoConfiguration`/`DefaultJLineShellConfiguration`. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/JLineShellAutoConfiguration.html" title="JLineShellAutoConfiguration API — Spring Shell 4.0.3"/> · <Link url="https://jline.org/versions/3.x/docs/terminal/" title="JLine 3 — Terminal API"/>.
+`Terminal.getSize()` returns a `Size`; use `getColumns()` and `getRows()` to read the column and row counts. Spring Shell 4.0.3 creates the terminal via `JLineShellAutoConfiguration`/`DefaultJLineShellConfiguration`. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/JLineShellAutoConfiguration.html" title="JLineShellAutoConfiguration API — Spring Shell 4.0.3"/> · <Link url="https://jline.org/versions/3.x/docs/terminal/" title="JLine 3 — Terminal API"/>.
 
-Ví dụ trên dành cho ứng dụng có JLine terminal bean. Nếu ứng dụng còn chạy bằng runner không dùng JLine hoặc chạy non-interactive, hãy dùng `ObjectProvider<Terminal>` hoặc một cấu hình chiều rộng riêng để tránh phụ thuộc bắt buộc vào terminal tương tác.
+The example above is for applications that have a JLine terminal bean. If the application also runs with a non-JLine runner or in non-interactive mode, use `ObjectProvider<Terminal>` or a separate width configuration to avoid a hard dependency on an interactive terminal.
 
-## 3. Xử lý khi kích thước không xác định
+## 3. Handling Unknown Dimensions
 
-Trong terminal giả lập, pipe hoặc môi trường không có TTY, kích thước có thể bằng `0` hoặc không được phát hiện đúng. Không dùng trực tiếp giá trị đó để tính chiều rộng cột hoặc chia trang.
+In emulated terminals, pipes, or non-TTY environments, dimensions may be `0` or fail to be detected accurately. Do not pass those raw values directly into column width calculations or pagination.
 
 ```java
 Size size = terminal.getSize();
@@ -67,29 +67,29 @@ if (rows <= 0) {
 }
 ```
 
-80 cột và 24 dòng là giá trị fallback thông dụng, không phải kích thước bắt buộc của mọi terminal. Nếu ứng dụng có cấu hình `cli.output.width`, có thể ưu tiên cấu hình đó khi không phát hiện được terminal. Với output dành cho máy đọc như JSON, nên giữ cấu trúc dữ liệu ổn định và không chèn line wrap theo chiều rộng terminal.
+80 columns and 24 rows are common fallback values, not mandatory dimensions for every terminal. If the application has a `cli.output.width` property, you can prefer that setting when a terminal cannot be detected. For machine-readable output such as JSON, keep the data structure stable and do not insert line wraps based on terminal width.
 
-JLine lưu ý size detection có thể không hoạt động trong non-interactive terminal; khi xây dựng giao diện tương tác, cần có fallback hợp lý và thông báo nếu terminal quá nhỏ cho một màn hình đặc biệt. <Link url="https://jline.org/docs/troubleshooting/" title="JLine Troubleshooting — Terminal Size"/>.
+JLine notes that size detection may not work in non-interactive terminals; when building interactive interfaces, provide sensible fallbacks and inform the user if the terminal is too small for a specialized screen. <Link url="https://jline.org/docs/troubleshooting/" title="JLine Troubleshooting — Terminal Size"/>.
 
-## 4. Dùng chiều rộng để chọn bố cục
+## 4. Using Width to Choose a Layout
 
-Thay vì ép mọi terminal dùng cùng một bảng, hãy xác định một vài ngưỡng bố cục. Các ngưỡng này là quyết định thiết kế của ứng dụng, không phải giới hạn của Spring Shell.
+Instead of forcing every terminal to use the same table, define a few layout thresholds. These thresholds are application design choices, not Spring Shell limitations.
 
-| Chiều rộng | Bố cục gợi ý | Cách trình bày |
+| Width | Suggested Layout | Presentation |
 | ---: | --- | --- |
-| Dưới 60 cột | Compact | Mỗi bản ghi thành nhóm key-value theo chiều dọc |
-| 60–99 cột | Medium | Bảng rút gọn, chỉ giữ cột quan trọng |
-| Từ 100 cột | Wide | Bảng nhiều cột và mô tả chi tiết |
+| Under 60 columns | Compact | Each record as a vertical key-value group |
+| 60–99 columns | Medium | Condensed table keeping only essential columns |
+| 100+ columns | Wide | Multi-column table with detailed descriptions |
 
-Ví dụ, danh sách dự án có thể hiển thị bảng `ID | Tên | Trạng thái | Cập nhật` ở terminal rộng. Khi terminal hẹp, bỏ cột cập nhật và trình bày từng dự án thành ba dòng. Người dùng vẫn đọc được thông tin chính mà không phải cuộn ngang.
+For example, a project list can display a table `ID | Name | Status | Updated` on a wide terminal. On a narrow terminal, drop the updated column and render each project across three lines. Users can still read the core information without horizontal scrolling.
 
-Đừng chọn ngưỡng chỉ dựa trên một máy phát triển. Hãy thử trên terminal 60, 80, 100 và 140 cột để biết cách bố trí có hoạt động trong điều kiện thực tế hay không.
+Do not pick thresholds based solely on one development machine. Test on 60, 80, 100, and 140 column terminals to see whether the layout works under real conditions.
 
-## 5. Dựng bảng theo chiều rộng khả dụng
+## 5. Building Tables for Available Width
 
-Spring Shell 4.0.3 có `TableModel`, `TableBuilder` và `Table`. `Table.render(int totalAvailableWidth)` nhận tổng chiều rộng được phép sử dụng. `TableBuilder` mặc định áp dụng chiến lược tự tính kích thước cột, cố gắng tận dụng không gian và xuống dòng tại dấu cách khi cần.
+Spring Shell 4.0.3 includes `TableModel`, `TableBuilder`, and `Table`. `Table.render(int totalAvailableWidth)` accepts the total width permitted. By default, `TableBuilder` applies an automatic column-sizing strategy, trying to make use of available space and wrapping at spaces when needed.
 
-Ví dụ sau dựng bảng danh sách dự án và truyền chiều rộng terminal vào renderer:
+The following example builds a project list table and passes the terminal width to the renderer:
 
 ```java
 import java.util.List;
@@ -115,8 +115,8 @@ public String renderProjects(List<ProjectSummary> projects, int terminalColumns)
             if (row == 0) {
                 return switch (column) {
                     case 0 -> "ID";
-                    case 1 -> "Tên dự án";
-                    default -> "Trạng thái";
+                    case 1 -> "Project Name";
+                    default -> "Status";
                 };
             }
 
@@ -135,31 +135,31 @@ public String renderProjects(List<ProjectSummary> projects, int terminalColumns)
 }
 ```
 
-`ProjectSummary` là kiểu dữ liệu của ứng dụng, có các accessor `id()`, `name()` và `status()`. Hàng đầu tiên trong ví dụ là tiêu đề. Hai cột trừ đi dành cho lề trái và phải; hãy điều chỉnh theo border hoặc prefix mà ứng dụng thêm vào output.
+`ProjectSummary` is an application data type with `id()`, `name()`, and `status()` accessors. The first row in the example is the header. Two subtracted columns reserve left and right margins; adjust according to any borders or prefixes your application adds to output.
 
-API `Table` áp dụng formatter, giới hạn kích thước cột, chính sách wrap và căn lề theo từng cell. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html" title="Table API — Spring Shell 4.0.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html" title="TableBuilder API — Spring Shell 4.0.3"/>.
+The `Table` API applies formatters, column size constraints, wrapping policies, and per-cell alignment. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html" title="Table API — Spring Shell 4.0.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html" title="TableBuilder API — Spring Shell 4.0.3"/>.
 
-## 6. Chọn bảng hay bố cục key-value
+## 6. Choosing Table vs. Key-Value Layout
 
-Bảng phù hợp khi người dùng cần so sánh nhiều bản ghi theo cùng một tập thuộc tính. Bố cục key-value phù hợp khi terminal hẹp hoặc mỗi bản ghi có nhiều nội dung không đồng đều.
+Tables work best when users need to compare multiple records across the same set of attributes. Key-value layouts work best when the terminal is narrow or each record has uneven amounts of content.
 
 ```text
 ID: PRJ-102
-Tên: Cổng quản lý đơn hàng
-Trạng thái: Đang triển khai
+Name: Order Management Portal
+Status: Deploying
 
 ID: PRJ-103
-Tên: Đồng bộ kho hàng
-Trạng thái: Chờ xử lý
+Name: Inventory Sync
+Status: Pending
 ```
 
-Ví dụ chọn layout trong command:
+Example of choosing a layout inside a command:
 
 ```java
 import java.util.List;
 import org.springframework.shell.core.command.annotation.Command;
 
-// Giả sử class đã inject Terminal và ProjectService.
+// Assume the class already has Terminal and ProjectService injected.
 @Command(name = "projects")
 public String projects() {
     List<ProjectSummary> values = projectService.findAll();
@@ -175,37 +175,37 @@ public String projects() {
 }
 ```
 
-`renderKeyValue` và `renderProjects` là các phương thức trình bày riêng. Cách tách này giúp command không phải chứa nhiều logic định dạng và dễ kiểm thử từng layout.
+`renderKeyValue` and `renderProjects` are separate presentation methods. Separating them keeps formatting logic out of the command and makes each layout easier to test.
 
-## 7. Xuống dòng tại ranh giới từ
+## 7. Wrapping Lines at Word Boundaries
 
-Khi một đoạn văn dài hơn chiều rộng cột, nên ngắt ở dấu cách gần nhất để giữ nguyên từ. `TableBuilder` mặc định dùng cách wrap tại dấu cách. Spring Shell cũng cung cấp `DelimiterTextWrapper`, một `TextWrapper` ngắt theo delimiter; mặc định delimiter là dấu cách.
+When a paragraph exceeds the column width, wrap at the nearest space to keep words intact. `TableBuilder` defaults to wrapping at spaces. Spring Shell also provides `DelimiterTextWrapper`, a `TextWrapper` that breaks on a delimiter; the default delimiter is a space.
 
-Với bảng, có thể áp dụng wrapper cho một cell hoặc một nhóm cell bằng `TableBuilder.CellMatcherStub.addWrapper(...)`. `TextWrapper.wrap(...)` nhận nội dung gốc và chiều rộng cột, rồi trả về các dòng đã căn theo độ rộng đó. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/DelimiterTextWrapper.html" title="DelimiterTextWrapper API — Spring Shell 4.0.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TextWrapper.html" title="TextWrapper API — Spring Shell 4.0.3"/>.
+For tables, you can apply a wrapper to a cell or group of cells using `TableBuilder.CellMatcherStub.addWrapper(...)`. `TextWrapper.wrap(...)` takes the original content and column width, returning lines fitted to that width. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/DelimiterTextWrapper.html" title="DelimiterTextWrapper API — Spring Shell 4.0.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TextWrapper.html" title="TextWrapper API — Spring Shell 4.0.3"/>.
 
-Không nên ngắt tùy tiện giữa các từ khi hiển thị câu mô tả. Với URL, đường dẫn file, UUID hoặc chuỗi không có dấu cách, cần chọn chính sách riêng: wrap theo ký tự, rút gọn có dấu `…`, hoặc in nguyên chuỗi trên dòng riêng để người dùng có thể sao chép.
+Avoid arbitrarily splitting mid-word when displaying descriptive sentences. For URLs, file paths, UUIDs, or strings without spaces, choose a dedicated policy: character wrapping, truncation with `…`, or printing the full string on its own line so users can copy it.
 
-## 8. Xử lý chuỗi dài không có dấu cách
+## 8. Handling Long Strings Without Spaces
 
-Chiến lược wrap theo dấu cách không thể chia một token dài như:
+A space-based wrapping strategy cannot split a long token such as:
 
 ```text
 https://example.internal/api/v1/deployments/very-long-resource-identifier
 ```
 
-Nếu giữ nguyên chuỗi trong một cell hẹp, nó có thể tràn khỏi bảng. Có ba cách xử lý thường gặp:
+If kept intact inside a narrow cell, it can overflow the table. There are three common ways to handle this:
 
-| Cách xử lý | Khi nên dùng | Ví dụ |
+| Approach | When to Use | Example |
 | --- | --- | --- |
-| Truncate | Cột chỉ để nhận diện nhanh | `https://example...` |
-| Break token | Người dùng cần đọc toàn bộ giá trị | Ngắt theo `/`, `-` hoặc ký tự an toàn |
-| Dòng riêng | Giá trị cần sao chép chính xác | In URL ở dòng dưới nhãn `URL:` |
+| Truncate | The column is only for quick identification | `https://example...` |
+| Break token | The user needs to read the entire value | Break at `/`, `-`, or safe characters |
+| Separate line | The value needs to be copied accurately | Print the URL on a line under a `URL:` label |
 
-Nếu rút gọn, đừng làm mất dữ liệu gốc. Có thể hiển thị giá trị ngắn trong bảng và cung cấp command `show <id>` để xem đầy đủ. Với output JSON hoặc CSV, luôn giữ giá trị gốc; không truncate dữ liệu máy đọc chỉ vì terminal hẹp.
+If truncating, do not lose the original data. You can show the shortened value in the table and provide a `show <id>` command to view it in full. For JSON or CSV output, always keep the original value; do not truncate machine-readable data just because a terminal is narrow.
 
-## 9. Chiều cao terminal và phân trang
+## 9. Terminal Height and Pagination
 
-Rows cho biết số dòng hiển thị theo chiều dọc. Khi in danh sách dài, có thể dùng chiều cao để xác định số bản ghi mỗi trang:
+Rows indicate the number of vertical display lines. When printing long lists, you can use height to determine the number of records per page:
 
 ```java
 int rows = terminal.getSize().getRows();
@@ -213,19 +213,19 @@ if (rows <= 0) {
     rows = 24;
 }
 
-int reservedRows = 5; // tiêu đề, trạng thái, prompt và khoảng trống
+int reservedRows = 5; // header, status, prompt, and spacing
 int pageSize = Math.max(1, rows - reservedRows);
 ```
 
-`pageSize` chỉ là số dòng dự kiến cho mỗi trang; nếu một bản ghi tự wrap thành nhiều dòng, cần tính số dòng thực tế thay vì số bản ghi. Với danh sách lớn, nên hỗ trợ tham số `--limit`/`--offset`, `--page` hoặc command lọc để người dùng không phải in toàn bộ dữ liệu.
+`pageSize` is only an expected line count per page; if a single record wraps across multiple lines, count actual rendered lines rather than records. For large lists, support `--limit`/`--offset`, `--page`, or filter options so users do not have to print everything.
 
-Trong interactive mode, có thể dùng component selector hoặc pager phù hợp. Trong non-interactive mode, không chờ phím người dùng để chuyển trang; hãy in dữ liệu theo giới hạn rõ ràng hoặc xuất file.
+In interactive mode, you can use an appropriate selector or pager component. In non-interactive mode, do not wait for user keypresses to advance pages; print data with clear limits or export to a file.
 
-## 10. Phản ứng khi người dùng thay đổi kích thước cửa sổ
+## 10. Responding When the User Resizes the Window
 
-JLine phát tín hiệu `WINCH` khi kích thước terminal thay đổi. Ứng dụng có giao diện toàn màn hình hoặc màn hình tự vẽ có thể đăng ký signal handler, đọc lại `terminal.getSize()` và render lại theo kích thước mới.
+JLine emits a `WINCH` signal when the terminal size changes. Applications with full-screen or self-drawn interfaces can register a signal handler, re-read `terminal.getSize()`, and re-render to match the new dimensions.
 
-Ví dụ tối giản đánh dấu cần render lại:
+Minimal example flagging a re-render:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -237,20 +237,20 @@ AtomicBoolean resizeRequested = new AtomicBoolean(false);
 terminal.handle(Terminal.Signal.WINCH,
         signal -> resizeRequested.set(true));
 
-// Trong event loop của giao diện:
+// In the UI event loop:
 if (resizeRequested.getAndSet(false)) {
     Size newSize = terminal.getSize();
     renderScreen(newSize.getColumns(), newSize.getRows());
 }
 ```
 
-Không nên thực hiện render phức tạp trực tiếp trong signal handler. Hãy đặt một cờ hoặc gửi event về event loop của giao diện rồi vẽ lại ở luồng phù hợp. Nếu tự đăng ký handler trong một component, cần giữ và khôi phục handler trước đó khi component kết thúc để không ghi đè cách JLine đang quản lý tín hiệu. <Link url="https://jline.org/docs/advanced/terminal-size/" title="JLine — Terminal Size and Resize Events"/>.
+Do not perform complex rendering directly inside the signal handler. Set a flag or dispatch an event to the UI event loop and redraw on the appropriate thread. If registering a handler yourself in a component, save and restore the previous handler when the component finishes so you do not overwrite how JLine manages signals. <Link url="https://jline.org/docs/advanced/terminal-size/" title="JLine — Terminal Size and Resize Events"/>.
 
-Với command thông thường chỉ in kết quả một lần, không cần tự xử lý resize signal. Chỉ cần đọc chiều rộng ngay trước khi render. Resize listener phù hợp với TUI, dashboard hoặc màn hình liên tục cập nhật.
+For regular commands that only print a result once, you do not need to handle resize signals yourself. Simply read the width right before rendering. Resize listeners are suited for TUIs, dashboards, or continuously updating screens.
 
-## 11. Component UI có thể nhận `terminalWidth`
+## 11. UI Components Can Receive `terminalWidth`
 
-Trong Spring Shell 4.0.3, `ComponentContext` có thuộc tính `terminalWidth` kiểu `Integer`; giá trị có thể là `null` nếu chưa được thiết lập. Renderer dùng context này để điều chỉnh layout:
+In Spring Shell 4.0.3, `ComponentContext` has an `Integer` property named `terminalWidth`; the value may be `null` if not set. Renderers use this context to adjust layout:
 
 ```java
 Integer width = context.getTerminalWidth();
@@ -262,116 +262,116 @@ if (availableWidth < 60) {
 return renderWide(context, availableWidth);
 ```
 
-Trong renderer thực tế, `context` là kiểu context cụ thể của component, ví dụ `StringInputContext` hoặc context do ứng dụng định nghĩa. Tài liệu render mô tả `terminalWidth` là chiều rộng terminal và có thể không được thiết lập. <Link url="https://docs.spring.io/spring-shell/reference/components/ui/render.html" title="Component Render — Spring Shell 4.0.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/context/ComponentContext.html" title="ComponentContext API — Spring Shell 4.0.3"/>.
+In an actual renderer, `context` is the component's concrete context type, such as `StringInputContext` or an application-defined context. The render documentation describes `terminalWidth` as the terminal width and notes that it may be unset. <Link url="https://docs.spring.io/spring-shell/reference/components/ui/render.html" title="Component Render — Spring Shell 4.0.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/context/ComponentContext.html" title="ComponentContext API — Spring Shell 4.0.3"/>.
 
-## 12. Độ rộng Unicode khác `String.length()`
+## 12. Unicode Width Differs from `String.length()`
 
-Java `String.length()` đếm UTF-16 code unit, không đếm số ô hiển thị trên terminal. Một ký tự CJK thường chiếm hai cột; dấu kết hợp có thể chiếm không cột; emoji có thể gồm nhiều code point nhưng được terminal hiển thị thành một grapheme cluster.
+Java's `String.length()` counts UTF-16 code units, not terminal display cells. A CJK character typically occupies two columns; combining marks can occupy zero columns; emoji may consist of multiple code points yet render as a single grapheme cluster on the terminal.
 
-Ví dụ:
+Example:
 
 ```java
 import org.jline.utils.WCWidth;
 
-int latinWidth = WCWidth.wcwidth('A');       // 1 cột
-int cjkWidth = WCWidth.wcwidth(0x4F60);      // thường là 2 cột
-int combiningWidth = WCWidth.wcwidth(0x0301); // 0 cột
+int latinWidth = WCWidth.wcwidth('A');       // 1 column
+int cjkWidth = WCWidth.wcwidth(0x4F60);      // usually 2 columns
+int combiningWidth = WCWidth.wcwidth(0x0301); // 0 columns
 ```
 
-`WCWidth.wcwidth(int)` nhận Unicode code point và trả độ rộng ô hiển thị. Spring Shell 4.0.3 dùng JLine 3.30.13. Với chuỗi có emoji ghép, cờ hoặc ký tự kết hợp, không nên chỉ cộng độ rộng từng `char`; cần xử lý grapheme cluster và kiểm tra cách terminal mục tiêu hiển thị. <Link url="https://www.javadoc.io/doc/org.jline/jline/3.30.13/org/jline/utils/WCWidth.html" title="WCWidth API — JLine 3.30.13"/> · <Link url="https://jline.org/versions/3.x/docs/advanced/unicode-support/" title="JLine 3 — Unicode Support"/>.
+`WCWidth.wcwidth(int)` takes a Unicode code point and returns its display cell width. Spring Shell 4.0.3 uses JLine 3.30.13. For strings containing composite emoji, flags, or combining characters, do not merely sum the width of each `char`; handle grapheme clusters and test how target terminals display them. <Link url="https://www.javadoc.io/doc/org.jline/jline/3.30.13/org/jline/utils/WCWidth.html" title="WCWidth API — JLine 3.30.13"/> · <Link url="https://jline.org/versions/3.x/docs/advanced/unicode-support/" title="JLine 3 — Unicode Support"/>.
 
-Khi căn cột thủ công, đừng dùng `String.length()` để thêm dấu cách cho nội dung tiếng Việt, tiếng Nhật hoặc emoji. Hãy dùng renderer hiểu display width, hoặc để Table/JLine xử lý căn chỉnh. Luôn thử trên terminal và font mà người dùng mục tiêu sử dụng.
+When aligning columns manually, do not use `String.length()` to pad spaces for Vietnamese, Japanese, or emoji content. Use a display-width-aware renderer, or let Table/JLine handle alignment. Always test on the terminals and fonts used by your target audience.
 
-## 13. Màu sắc và chuỗi điều khiển không chiếm cột hiển thị
+## 13. Colors and Control Sequences Occupy Zero Display Columns
 
-ANSI escape sequence dùng để đổi màu, in đậm hoặc di chuyển con trỏ. Các byte điều khiển đó không phải ký tự hiển thị. Nếu đo độ dài chuỗi ANSI thô bằng `String.length()`, kết quả sẽ lớn hơn độ rộng thực tế và làm lệch cột.
+ANSI escape sequences change colors, make text bold, or move the cursor. Those control bytes are not visible characters. If you measure the raw ANSI string length with `String.length()`, the result will exceed the true display width and misalign columns.
 
-Trong JLine, dùng `AttributedString` và `AttributedStyle` để gắn style vào nội dung thay vì tự nối escape sequence vào chuỗi rồi tính độ dài. Khi in, JLine có thể chuyển attributed string thành ANSI phù hợp với terminal. <Link url="https://jline.org/docs/advanced/attributed-strings/" title="JLine — Attributed Strings"/>.
+In JLine, use `AttributedString` and `AttributedStyle` to attach styles to content instead of manually concatenating escape sequences into strings and measuring length. When printing, JLine converts attributed strings into ANSI sequences appropriate for the terminal. <Link url="https://jline.org/docs/advanced/attributed-strings/" title="JLine — Attributed Strings"/>.
 
-Luôn có phương án hiển thị không màu. Terminal có thể không hỗ trợ màu hoặc người dùng có thể tắt màu trong môi trường automation. Không dùng màu làm tín hiệu duy nhất để phân biệt thành công, cảnh báo và lỗi; hãy thêm nhãn văn bản như `OK`, `WARN` hoặc `ERROR`.
+Always provide a colorless display option. Terminals may lack color support or users may disable colors in automation environments. Do not use color as the sole signal to distinguish success, warnings, and errors; include text labels such as `OK`, `WARN`, or `ERROR`.
 
-## 14. Interactive output và non-interactive output
+## 14. Interactive Output vs. Non-Interactive Output
 
-Chiều rộng terminal chỉ nên ảnh hưởng đến cách trình bày cho con người. Khi command được gọi trong script hoặc CI, output cần ổn định và dễ phân tích.
+Terminal width should only affect presentation for humans. When commands are invoked in scripts or CI, output needs to be stable and easy to parse.
 
-| Chế độ | Cách trình bày phù hợp |
+| Mode | Appropriate Presentation |
 | --- | --- |
-| JLine interactive | Bảng co giãn, wrap, màu sắc và phân trang |
-| Terminal không xác định được size | Fallback width, bố cục compact, không vẽ màn hình toàn phần |
-| Script/CI | Dòng output rõ ràng, mã thoát ổn định, không chờ phím |
-| JSON/CSV | Schema cố định, không chèn border, màu hoặc line wrap phụ thuộc terminal |
+| JLine interactive | Flexible tables, wrapping, colors, and pagination |
+| Terminal with unknown size | Fallback width, compact layout, no full-screen drawing |
+| Script/CI | Clear output lines, stable exit codes, no keypress prompts |
+| JSON/CSV | Fixed schema, no terminal-dependent borders, colors, or line wrapping |
 
-Có thể cung cấp `--format table|json|csv`. `table` dùng chiều rộng terminal; `json` và `csv` giữ cấu trúc ổn định để chương trình khác đọc. Không nên tự động đổi output thành JSON chỉ vì không phát hiện TTY nếu điều đó phá vỡ hợp đồng CLI đã công bố.
+You can provide `--format table|json|csv`. `table` uses terminal width; `json` and `csv` preserve a stable structure for other programs to consume. Do not automatically switch output to JSON simply because no TTY is detected if doing so breaks your published CLI contract.
 
-## 15. Kiểm thử bố cục với nhiều kích thước
+## 15. Testing Layouts Across Multiple Sizes
 
-Một lần chạy trên terminal phát triển không đủ để chứng minh layout thích ứng. Hãy kiểm thử nhiều kích thước và dữ liệu có độ rộng khác nhau.
+One run on a development terminal is not enough to prove a layout is responsive. Test across multiple dimensions and varying data widths.
 
-| Kích thước giả lập | Trường hợp cần kiểm tra |
+| Simulated Size | Cases to Check |
 | --- | --- |
-| 40 x 12 | Compact layout, không tràn ngang, ít dòng |
-| 60 x 20 | Bảng rút gọn và wrap mô tả |
-| 80 x 24 | Layout mặc định |
-| 120 x 30 | Bảng rộng và cột bổ sung |
-| 0 x 0 hoặc unknown | Fallback cho non-TTY |
+| 40 x 12 | Compact layout, no horizontal overflow, few lines |
+| 60 x 20 | Condensed table and wrapped descriptions |
+| 80 x 24 | Default layout |
+| 120 x 30 | Wide table and extra columns |
+| 0 x 0 or unknown | Fallback for non-TTY |
 
-Kiểm tra thêm:
+Additional checks:
 
-- Tên dự án rất dài, URL, đường dẫn và UUID không có dấu cách.
-- Tiếng Việt có dấu, ký tự CJK, emoji và dấu kết hợp.
-- Terminal được thu nhỏ rồi mở rộng trong lúc TUI đang hiển thị.
-- Nội dung dài hơn số dòng terminal và hành vi phân trang.
-- Terminal không hỗ trợ màu hoặc ký tự vẽ khung.
-- Output JSON/CSV không thay đổi theo chiều rộng terminal.
+- Very long project names, URLs, paths, and UUIDs without spaces.
+- Accented Vietnamese, CJK characters, emoji, and combining marks.
+- Shrinking and expanding the terminal while a TUI is displayed.
+- Content longer than terminal height and pagination behavior.
+- Terminals without color or box-drawing character support.
+- JSON/CSV output remaining unchanged across terminal widths.
 
-Spring Shell có `ShellTestClient` để kiểm tra command output và hành vi command. Để xác nhận resize signal, số cột thực tế và cách terminal vẽ Unicode, nên chạy thêm integration test với pseudo-terminal hoặc terminal emulator; unit test thuần không mô phỏng đầy đủ mọi đặc tính terminal. <Link url="https://docs.spring.io/spring-shell/reference/testing.html" title="Spring Shell — Testing"/>.
+Spring Shell provides `ShellTestClient` to test command output and behavior. To verify resize signals, actual column counts, and how a terminal renders Unicode, also run integration tests with a pseudo-terminal or terminal emulator; pure unit tests do not fully simulate all terminal characteristics. <Link url="https://docs.spring.io/spring-shell/reference/testing.html" title="Spring Shell — Testing"/>.
 
-## 16. Lỗi thường gặp
+## 16. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| Bảng tràn sang phải | Dùng chiều rộng cố định hoặc không trừ lề/border | Đọc `getSize().getColumns()` và truyền width vào `Table.render` |
-| Bảng quá chật | Quá nhiều cột hoặc cột có min width lớn | Bỏ cột phụ, chuyển sang key-value layout |
-| Nội dung bị cắt giữa từ | Dùng substring theo số ký tự | Dùng word wrapping hoặc `TextWrapper` |
-| URL/UUID vẫn tràn | Wrapper chỉ ngắt tại dấu cách | Truncate, break theo delimiter hoặc in dòng riêng |
-| Căn cột tiếng Việt bị lệch | Dùng `String.length()` | Tính display width bằng JLine hoặc dùng renderer hỗ trợ Unicode |
-| Resize không cập nhật | Không đọc lại terminal size hoặc không xử lý `WINCH` trong TUI | Đánh dấu redraw và render lại từ event loop |
-| Giao diện vỡ khi chạy qua pipe | Không có TTY hoặc size bằng 0 | Dùng fallback và chế độ output không tương tác |
-| Màu làm lệch căn cột | Đo chuỗi có ANSI escape thô | Dùng `AttributedString` của JLine |
-| Output CI thay đổi theo máy | Dùng layout tương tác làm output máy đọc | Cung cấp JSON/CSV hoặc định dạng ổn định |
+| Table overflows to the right | Using fixed width or failing to subtract margins/borders | Read `getSize().getColumns()` and pass width to `Table.render` |
+| Table is too cramped | Too many columns or large minimum column widths | Drop secondary columns, switch to a key-value layout |
+| Content split mid-word | Using substring by character count | Use word wrapping or `TextWrapper` |
+| URL/UUID still overflows | Wrapper only breaks at spaces | Truncate, break on delimiters, or print on a separate line |
+| Vietnamese column alignment is off | Using `String.length()` | Compute display width with JLine or use a Unicode-aware renderer |
+| Resize does not update UI | Not re-reading terminal size or not handling `WINCH` in TUI | Flag redraw and re-render from the event loop |
+| UI breaks when piped | No TTY or size equals 0 | Use fallback dimensions and non-interactive output mode |
+| Colors misalign columns | Measuring raw strings containing ANSI escapes | Use JLine's `AttributedString` |
+| CI output varies by machine | Using interactive layout for machine-readable output | Provide JSON/CSV or a stable format |
 
-## 17. Bài thực hành tổng hợp
+## 17. Comprehensive Hands-On Exercise
 
-Tạo command `projects` hiển thị danh sách dự án thích ứng với terminal:
+Create a `projects` command that displays a project list responsively for the terminal:
 
-1. Inject `org.jline.terminal.Terminal` trong ứng dụng Spring Shell chạy JLine.
-2. Đọc `columns` và `rows` từ `terminal.getSize()`; đặt fallback khi size không xác định.
-3. Dùng `TableModel` và `TableBuilder` để render danh sách ở terminal rộng.
-4. Khi terminal hẹp hơn 60 cột, chuyển sang bố cục key-value theo chiều dọc.
-5. Giới hạn chiều rộng bảng bằng `Table.render(totalAvailableWidth)` và kiểm tra lề.
-6. Thử mô tả dài, URL, UUID và tên dự án tiếng Việt; chọn wrap hoặc truncate phù hợp.
-7. Nếu xây dựng TUI, xử lý `WINCH` để render lại khi terminal đổi kích thước.
-8. Thêm `--format json` để output máy đọc không phụ thuộc terminal width.
-9. Kiểm thử trên 40, 60, 80, 120 cột và một môi trường không có TTY.
+1. Inject `org.jline.terminal.Terminal` in a Spring Shell application running JLine.
+2. Read `columns` and `rows` from `terminal.getSize()`; set fallbacks when dimensions are unknown.
+3. Use `TableModel` and `TableBuilder` to render the list on wide terminals.
+4. When the terminal is narrower than 60 columns, switch to a vertical key-value layout.
+5. Constrain table width with `Table.render(totalAvailableWidth)` and verify margins.
+6. Test long descriptions, URLs, UUIDs, and Vietnamese project names; choose appropriate wrapping or truncation.
+7. If building a TUI, handle `WINCH` to re-render when the terminal resizes.
+8. Add `--format json` so machine-readable output does not depend on terminal width.
+9. Test at 40, 60, 80, and 120 columns as well as in a non-TTY environment.
 
-Sau bài thực hành, bạn cần giải thích được vì sao terminal dùng columns/rows, cách chọn layout theo width, vì sao `String.length()` không phải display width, và vì sao output cho CI cần tách khỏi giao diện tương tác.
+After the exercise, you should be able to explain why terminals use columns/rows, how to choose layouts by width, why `String.length()` is not display width, and why CI output needs to be separated from interactive UI.
 
-## 18. Tiêu chí hoàn thành
+## 18. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Terminal geometry | Đọc đúng số cột và số dòng bằng JLine `Terminal` |
-| Fallback | Xử lý size không xác định hoặc non-TTY |
-| Responsive layout | Chọn được bảng rộng, bảng rút gọn và key-value layout |
-| Table rendering | Truyền chiều rộng khả dụng cho `Table.render(...)` |
-| Wrapping | Ngắt theo từ và xử lý token không có dấu cách |
-| Resize | Render lại TUI khi nhận tín hiệu thay đổi kích thước |
-| Unicode | Phân biệt code unit, code point và display cell width |
-| Styling | Không để ANSI escape sequence làm sai phép đo chiều rộng |
-| Automation | Giữ output JSON/CSV ổn định, không phụ thuộc terminal |
-| Testing | Kiểm tra nhiều kích thước và terminal không tương tác |
+| Terminal geometry | Correctly read columns and rows using JLine `Terminal` |
+| Fallback | Handle unknown sizes or non-TTY environments |
+| Responsive layout | Choose among wide table, condensed table, and key-value layout |
+| Table rendering | Pass available width to `Table.render(...)` |
+| Wrapping | Break at word boundaries and handle tokens without spaces |
+| Resize | Re-render TUI when receiving resize signals |
+| Unicode | Distinguish code units, code points, and display cell width |
+| Styling | Prevent ANSI escape sequences from skewing width measurements |
+| Automation | Keep JSON/CSV output stable and terminal-independent |
+| Testing | Test multiple sizes and non-interactive terminals |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — JLineShellAutoConfiguration](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/JLineShellAutoConfiguration.html)
 - [Spring Shell 4.0.3 — Table API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html)

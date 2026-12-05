@@ -1,14 +1,14 @@
-# Hiển thị bảng kết quả có thể thích ứng độ rộng terminal
+# Displaying a Result Table That Adapts to Terminal Width
 
-Một command liệt kê bản phát hành có thể chạy trên nhiều môi trường: terminal rộng của lập trình viên, cửa sổ terminal hẹp trong IDE, SSH session, container hoặc pipeline CI. Nếu luôn in cùng một bảng với sáu cột, kết quả có thể bị tràn dòng, mất cột hoặc khó đọc khi terminal chỉ rộng 60 ký tự. Nếu chỉ hiển thị ba cột, người dùng terminal rộng lại thiếu thông tin cần thiết.
+A command that lists releases may run in many environments: a developer's wide terminal, a narrow terminal pane inside an IDE, an SSH session, a container, or a CI pipeline. Always printing the same six-column table can cause line wrapping, cut-off columns, or unreadable output when the terminal is only 60 characters wide. Showing only three columns, on the other hand, deprives wide-terminal users of useful information.
 
-Trong bài thực hành này, ta xây dựng command deployment list để hiển thị danh sách bản phát hành. Bảng sẽ thay đổi số cột theo chiều rộng terminal: terminal rộng hiển thị đầy đủ thông tin, terminal vừa ẩn cột ít quan trọng, terminal hẹp chỉ giữ thông tin chính và terminal rất hẹp chuyển sang dạng tóm tắt từng dòng.
+In this practice exercise, we build a deployment list command to display recent releases. The table adjusts its column count based on terminal width: wide terminals show full details, medium terminals hide less critical columns, narrow terminals keep only core fields, and very narrow terminals switch to a single-line summary per release.
 
-Ứng dụng dùng Spring Shell 4.0.4 và JLine. Ta đọc chiều rộng từ JLine Terminal, cho phép người dùng ghi đè bằng option --width, tạo dữ liệu bảng bằng TableModelBuilder và render bằng TableBuilder.
+The application uses Spring Shell 4.0.4 and JLine. We read the width from JLine Terminal, allow users to override it via the --width option, build the table data with TableModelBuilder, and render it with TableBuilder.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcome
 
-Command sau khi hoàn thành có thể được gọi như sau:
+Once complete, the command can be invoked as follows:
 
 ~~~text
 deployment list
@@ -17,20 +17,20 @@ deployment list --width 80
 deployment list --width 45
 ~~~
 
-Kết quả thay đổi theo chiều rộng:
+The output adapts to width:
 
-| Chiều rộng | Cách trình bày |
+| Width | Presentation |
 |---:|---|
-| Từ 120 cột | ID, ứng dụng, trạng thái, môi trường, người triển khai và revision |
-| 90–119 cột | ID, ứng dụng, trạng thái và môi trường |
-| 60–89 cột | ID, ứng dụng và trạng thái |
-| Dưới 60 cột | Mỗi bản phát hành thành một dòng tóm tắt |
+| 120 columns or more | ID, application, status, environment, deployer, and revision |
+| 90–119 columns | ID, application, status, and environment |
+| 60–89 columns | ID, application, and status |
+| Under 60 columns | One summary line per deployment |
 
-Người dùng vẫn chạy cùng một command. Logic chọn layout nằm trong renderer, không rải điều kiện độ rộng khắp command handler.
+Users still invoke the exact same command. Layout selection logic lives inside the renderer instead of scattering width conditionals across command handlers.
 
-## 2. Kiến trúc của bài thực hành
+## 2. Architecture of the Practice Exercise
 
-Tách phần truy vấn dữ liệu, quyết định layout và tích hợp terminal thành các trách nhiệm riêng:
+Separate data querying, layout decisions, and terminal integration into distinct responsibilities:
 
 ~~~mermaid
 flowchart LR
@@ -47,20 +47,20 @@ flowchart LR
     J --> K["Command output"]
 ~~~
 
-- DeploymentQuery lấy dữ liệu nghiệp vụ.
-- DeploymentCommands nhận option và lấy chiều rộng terminal.
-- DeploymentTableRenderer chọn số cột và dựng bảng.
-- TableModelBuilder tạo các hàng dữ liệu.
-- TableBuilder cấu hình border và quy tắc hiển thị.
-- Table.render(width) tạo chuỗi cuối cùng theo chiều rộng đã chọn.
+- DeploymentQuery fetches business data.
+- DeploymentCommands receives options and reads terminal width.
+- DeploymentTableRenderer chooses the column set and builds the table.
+- TableModelBuilder constructs the data rows.
+- TableBuilder configures borders and rendering rules.
+- Table.render(width) produces the final string at the chosen width.
 
-Cách chia này giúp có thể kiểm thử renderer mà không cần khởi động terminal hoặc kết nối database.
+This separation allows testing the renderer without starting a terminal or connecting to a database.
 
-## 3. Chuẩn bị dependency Spring Shell 4.0.4
+## 3. Preparing Spring Shell 4.0.4 Dependencies
 
-Trong Spring Shell 4, phần tích hợp JLine được tách khỏi core. API bảng ASCII của phiên bản này nằm trong package org.springframework.shell.jline.tui.table và được cung cấp qua module spring-shell-jline.
+In Spring Shell 4, JLine integration is separated from core. The ASCII table API in this version resides in the org.springframework.shell.jline.tui.table package and is provided by the spring-shell-jline module.
 
-Nếu ứng dụng đã dùng starter có JLine thì không cần thêm dependency trùng. Nếu ứng dụng chỉ dùng spring-shell-core, hãy thêm module JLine:
+If your application already uses a starter that includes JLine, do not add duplicate dependencies. If your application only includes spring-shell-core, add the JLine module:
 
 ~~~groovy
 dependencies {
@@ -69,15 +69,15 @@ dependencies {
 }
 ~~~
 
-Sử dụng dependency management hoặc BOM tương ứng với Spring Shell 4.0.4 để các module có cùng phiên bản.
+Use the dependency management or BOM matching Spring Shell 4.0.4 so all modules share the same version.
 
-Không trộn package bảng cũ org.springframework.shell.table với API 4.x trong org.springframework.shell.jline.tui.table. Migration guide của Spring Shell 4 ghi rõ module table đã được gộp vào module JLine.
+Do not mix the legacy table package org.springframework.shell.table with the 4.x API in org.springframework.shell.jline.tui.table. The Spring Shell 4 migration guide notes that the table module was merged into the JLine module.
 
-## 4. Đọc chiều rộng terminal bằng JLine
+## 4. Reading Terminal Width with JLine
 
-JLine cung cấp interface org.jline.terminal.Terminal. Spring Shell JLine auto-configuration đăng ký một bean Terminal để command có thể inject qua constructor.
+JLine provides the org.jline.terminal.Terminal interface. Spring Shell JLine auto-configuration registers a Terminal bean that commands can inject via constructor.
 
-Terminal cung cấp getWidth() và getHeight(). Đối với bài này, ta cần getWidth() để biết số cột đang hiển thị.
+Terminal exposes getWidth() and getHeight(). For this exercise, we use getWidth() to determine how many columns are visible.
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -94,25 +94,25 @@ class DeploymentCommands {
 }
 ~~~
 
-Nếu ứng dụng chỉ dùng Spring Shell core mà không có JLine module, bean Terminal không có sẵn. Hãy kiểm tra dependency trước khi điều tra lỗi injection.
+If an application uses only Spring Shell core without the JLine module, the Terminal bean will not be available. Check dependencies before investigating injection errors.
 
-Không dùng System.console() để thay thế JLine Terminal trong ứng dụng đã chọn JLine. Hai API này thuộc hai mô hình nhập xuất khác nhau.
+Do not use System.console() as a substitute for JLine Terminal in an application configured with JLine. Those two APIs belong to different I/O models.
 
-## 5. Xác định chiều rộng hiệu lực
+## 5. Determining the Effective Width
 
-Chiều rộng có thể lấy từ terminal hoặc được truyền trực tiếp bằng option. Option hữu ích khi:
+Width can come from the terminal or be passed directly via an option. The option is useful when:
 
-- Người dùng muốn ép bảng hiển thị ở một kích thước cụ thể.
-- Test cần kiểm tra layout 45, 70, 90 hoặc 120 cột một cách lặp lại.
-- CI hoặc script không có terminal tương tác.
-- Log được lưu vào artifact và cần kết quả có chiều rộng cố định.
+- The user wants to force the table to render at a specific size.
+- Tests need to verify 45-, 70-, 90-, or 120-column layouts deterministically.
+- CI or scripts lack an interactive terminal.
+- Logs are saved to artifacts and require a fixed-width layout.
 
-Quy tắc chọn chiều rộng:
+Width resolution rules:
 
-1. Nếu người dùng truyền --width, dùng giá trị đó.
-2. Nếu không, lấy Terminal.getWidth().
-3. Nếu terminal trả về giá trị không hợp lệ, dùng fallback 100.
-4. Giới hạn giá trị trong khoảng hợp lý để tránh layout bất thường.
+1. If the user passes --width, use that value.
+2. Otherwise, read Terminal.getWidth().
+3. If the terminal returns an invalid value, fall back to 100.
+4. Clamp the value within a sensible range to prevent broken layouts.
 
 ~~~java
 private static final int DEFAULT_WIDTH = 100;
@@ -122,7 +122,7 @@ private static final int MAX_WIDTH = 200;
 private int resolveWidth(int requestedWidth) {
     if (requestedWidth != -1 && requestedWidth < MIN_WIDTH) {
         throw new IllegalArgumentException(
-                "Chiều rộng phải từ 24 cột trở lên.");
+                "Width must be 24 columns or more.");
     }
 
     int width = requestedWidth > 0
@@ -137,11 +137,11 @@ private int resolveWidth(int requestedWidth) {
 }
 ~~~
 
-Giá trị -1 có nghĩa là tự lấy từ terminal. Giá trị 0 hoặc nhỏ hơn -1 là input không hợp lệ. Nếu terminal không báo được kích thước, ứng dụng dùng fallback thay vì tạo bảng với chiều rộng bằng 0.
+A value of -1 means read automatically from the terminal. Values of 0 or less than -1 are invalid input. If the terminal cannot report its size, the application uses the fallback rather than trying to render a zero-width table.
 
-## 6. Tạo model cho dữ liệu bản phát hành
+## 6. Creating the Release Data Model
 
-Ví dụ một dòng dữ liệu có các trường:
+Example data row with fields:
 
 ~~~java
 record DeploymentRow(
@@ -154,7 +154,7 @@ record DeploymentRow(
 }
 ~~~
 
-Một service truy vấn trả về danh sách mới nhất:
+A query service returns the latest list:
 
 ~~~java
 import java.util.List;
@@ -165,9 +165,9 @@ interface DeploymentQuery {
 }
 ~~~
 
-Trong ứng dụng thực tế, implementation có thể gọi repository, REST API hoặc database. Renderer chỉ nhận danh sách DeploymentRow và không cần biết dữ liệu đến từ đâu.
+In a real application, the implementation might call a repository, REST API, or database. The renderer receives only a list of DeploymentRow and does not need to know where the data comes from.
 
-Ví dụ dữ liệu:
+Sample data:
 
 ~~~java
 List<DeploymentRow> rows = List.of(
@@ -183,32 +183,32 @@ List<DeploymentRow> rows = List.of(
 );
 ~~~
 
-## 7. Thiết kế các profile hiển thị
+## 7. Designing Display Profiles
 
-Không nên chỉ thu nhỏ mọi cột bằng một tỷ lệ cố định. Khi terminal hẹp, người dùng cần giữ thông tin quan trọng nhất.
+Do not simply shrink every column by a fixed ratio. When the terminal is narrow, users need the most critical information preserved.
 
-Ta dùng bốn profile:
+We use four profiles:
 
-| Profile | Cột | Lý do |
+| Profile | Columns | Rationale |
 |---|---|---|
-| Full | ID, ứng dụng, trạng thái, môi trường, người triển khai, revision | Dành cho terminal rộng |
-| Medium | ID, ứng dụng, trạng thái, môi trường | Ẩn người triển khai và revision |
-| Compact table | ID, ứng dụng, trạng thái | Giữ ba trường cốt lõi |
-| Single-line | ID, ứng dụng rút gọn, trạng thái | Dành cho terminal rất hẹp |
+| Full | ID, application, status, environment, deployer, revision | For wide terminals |
+| Medium | ID, application, status, environment | Hides deployer and revision |
+| Compact table | ID, application, status | Keeps the three core fields |
+| Single-line | ID, clipped application, status | For very narrow terminals |
 
-Thứ tự ưu tiên cột:
+Column priority order:
 
-1. ID: xác định bản ghi.
-2. Ứng dụng: xác định đối tượng.
-3. Trạng thái: biết kết quả.
-4. Môi trường: biết nơi triển khai.
-5. Người triển khai và revision: thông tin bổ sung.
+1. ID: identifies the record.
+2. Application: identifies the target service.
+3. Status: shows the outcome.
+4. Environment: shows where it was deployed.
+5. Deployer and revision: supplementary details.
 
-Khi chiều rộng giảm, bỏ các cột bổ sung trước. Không bỏ trạng thái hoặc ID vì đây là hai trường quan trọng khi điều tra sự cố.
+As width shrinks, drop supplementary columns first. Do not drop status or ID because those are the two critical fields during incident investigation.
 
-## 8. Xây dựng DeploymentTableRenderer
+## 8. Building DeploymentTableRenderer
 
-Renderer nhận danh sách và chiều rộng. Nó chọn profile, tạo model rồi render.
+The renderer accepts the list and width. It picks a profile, builds the model, and renders it.
 
 ~~~java
 import java.util.List;
@@ -231,7 +231,7 @@ class DeploymentTableRenderer {
         int width = Math.max(24, Math.min(terminalWidth, 200));
 
         if (rows.isEmpty()) {
-            return "Không có bản phát hành nào.";
+            return "No deployments found.";
         }
 
         if (width < TABLE_WIDTH) {
@@ -263,15 +263,15 @@ class DeploymentTableRenderer {
 
         model.addRow()
                 .addValue("ID")
-                .addValue("Ứng dụng")
-                .addValue("Trạng thái");
+                .addValue("Application")
+                .addValue("Status");
 
         if (includeEnvironment) {
-            model.addValue("Môi trường");
+            model.addValue("Environment");
         }
 
         if (includeDetails) {
-            model.addValue("Người triển khai")
+            model.addValue("Deployer")
                     .addValue("Revision");
         }
     }
@@ -332,21 +332,21 @@ class DeploymentTableRenderer {
 }
 ~~~
 
-Đây là renderer dùng cho một bảng kết quả có cấu trúc ổn định. Nếu thêm cột mới, hãy cập nhật cả header và dữ liệu theo cùng một điều kiện để số cột luôn khớp nhau.
+This renderer targets a table with a stable structure. If you add a new column, update both the header and data rows under the exact same condition so column counts always match.
 
-## 9. Hiểu TableModelBuilder và TableBuilder
+## 9. Understanding TableModelBuilder and TableBuilder
 
-TableModelBuilder tạo model theo từng hàng. Mỗi lần gọi addRow() bắt đầu một hàng; các lần addValue() tiếp theo thêm giá trị cho các cột của hàng đó.
+TableModelBuilder builds a model row by row. Each call to addRow() starts a row; subsequent addValue() calls populate cells for that row's columns.
 
-Ví dụ:
+Example:
 
 ~~~java
 TableModelBuilder<Object> model = new TableModelBuilder<>();
 
 model.addRow()
         .addValue("ID")
-        .addValue("Ứng dụng")
-        .addValue("Trạng thái");
+        .addValue("Application")
+        .addValue("Status");
 
 model.addRow()
         .addValue(1042)
@@ -358,23 +358,23 @@ Table table = new TableBuilder(model.build())
         .build();
 ~~~
 
-TableBuilder cấu hình cách bảng được vẽ. Các API thường dùng:
+TableBuilder configures how the table is drawn. Commonly used APIs:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| TableBuilder(TableModel) | Tạo builder từ model |
-| addHeaderBorder(style) | Viền ngoài và đường viền dưới header |
-| addOutlineBorder(style) | Chỉ vẽ viền ngoài |
-| addFullBorder(style) | Vẽ viền quanh từng ô |
-| on(CellMatcher) | Chọn các ô cần áp dụng formatter, sizer hoặc wrapper |
-| build() | Tạo Table |
-| Table.render(width) | Render với tổng chiều rộng được cung cấp |
+| TableBuilder(TableModel) | Creates a builder from a model |
+| addHeaderBorder(style) | Outer border and line below the header |
+| addOutlineBorder(style) | Outer border only |
+| addFullBorder(style) | Borders around every cell |
+| on(CellMatcher) | Selects cells to apply formatters, sizers, or wrappers |
+| build() | Creates the Table |
+| Table.render(width) | Renders within the supplied total width |
 
-Mặc định, TableBuilder dùng toString() để chuyển giá trị thành text, cố gắng phân bổ tối đa chiều rộng cho các ô và wrap nội dung tại dấu cách. Điều này phù hợp với các cột chứa mô tả bằng câu hoặc cụm từ.
+By default, TableBuilder uses toString() to convert values to text, tries to distribute maximum width to cells, and wraps content at spaces. This works well for columns containing prose descriptions or phrases.
 
-## 10. Render theo chiều rộng thực tế
+## 10. Rendering at the Actual Width
 
-Sau khi có Table, gọi render(width) với chiều rộng đã xác định. API nhận tổng chiều rộng có thể sử dụng và trả về chuỗi kết quả.
+Once you have a Table, call render(width) with the resolved width. The API accepts the total usable width and returns the rendered string.
 
 ~~~java
 Table table = new TableBuilder(model.build())
@@ -384,13 +384,13 @@ Table table = new TableBuilder(model.build())
 String output = table.render(terminalWidth);
 ~~~
 
-Không cần tự tính độ rộng từng cột trong trường hợp thông thường. Table xử lý size constraints, wrapping và alignment.
+You do not need to calculate individual column widths manually in standard cases. Table handles size constraints, wrapping, and alignment.
 
-Tuy nhiên, renderer vẫn cần chọn số cột hợp lý. Một bảng có tám cột không thể trở nên dễ đọc chỉ bằng cách thu nhỏ từng cột xuống vài ký tự.
+However, the renderer still needs to choose a reasonable number of columns. An eight-column table cannot become readable simply by shrinking each column down to a few characters.
 
-## 11. Tích hợp renderer vào command Spring Shell
+## 11. Integrating the Renderer into a Spring Shell Command
 
-Command nhận option width, lấy dữ liệu và gọi renderer.
+The command accepts the width option, fetches data, and calls the renderer.
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -416,17 +416,17 @@ class DeploymentCommands {
 
     @Command(
             name = "deployment list",
-            description = "Liệt kê các bản phát hành gần đây")
+            description = "List recent deployments")
     public String list(
             @Option(
                     longName = "width",
                     defaultValue = "-1",
-                    description = "Ép chiều rộng bảng; -1 dùng chiều rộng terminal")
+                    description = "Force table width; -1 uses terminal width")
             int requestedWidth) {
 
         if (requestedWidth != -1 && requestedWidth < 24) {
             throw new IllegalArgumentException(
-                    "Option width phải bằng -1 hoặc từ 24 trở lên.");
+                    "Option width must be -1 or 24 or greater.");
         }
 
         int width = requestedWidth > 0
@@ -442,47 +442,47 @@ class DeploymentCommands {
 }
 ~~~
 
-Command method trả về String. Spring Shell xử lý kết quả command và in chuỗi ra terminal. Renderer không tự ghi trực tiếp vào System.out, nên có thể kiểm thử độc lập và không phụ thuộc stream toàn cục.
+The command method returns a String. Spring Shell handles the command result and prints the string to the terminal. The renderer never writes directly to System.out, so it can be tested independently without relying on global streams.
 
-## 12. Quan sát kết quả ở các kích thước khác nhau
+## 12. Observing Output Across Different Sizes
 
-Ví dụ với terminal rộng 130 cột:
-
-~~~text
-+------+----------------+------------+-------------+------------------+------------+
-| ID   | Ứng dụng       | Trạng thái | Môi trường  | Người triển khai | Revision   |
-+------+----------------+------------+-------------+------------------+------------+
-| 1042 | api-gateway    | SUCCESS    | production  | release-bot      | a13f9c2d   |
-| 1041 | billing-worker | FAILED     | staging     | nguyen-an        | e82b710a   |
-| 1040 | customer-portal| SUCCESS    | production  | tran-minh        | 8c0b51ef   |
-+------+----------------+------------+-------------+------------------+------------+
-~~~
-
-Ở 100 cột, renderer bỏ hai cột phụ:
+Example with a 130-column terminal:
 
 ~~~text
-+------+----------------+------------+-------------+
-| ID   | Ứng dụng       | Trạng thái | Môi trường  |
-+------+----------------+------------+-------------+
-| 1042 | api-gateway    | SUCCESS    | production  |
-| 1041 | billing-worker | FAILED     | staging     |
-| 1040 | customer-portal| SUCCESS    | production  |
-+------+----------------+------------+-------------+
++------+-----------------+---------+-------------+-------------+----------+
+| ID   | Application     | Status  | Environment | Deployer    | Revision |
++------+-----------------+---------+-------------+-------------+----------+
+| 1042 | api-gateway     | SUCCESS | production  | release-bot | a13f9c2d |
+| 1041 | billing-worker  | FAILED  | staging     | nguyen-an   | e82b710a |
+| 1040 | customer-portal | SUCCESS | production  | tran-minh   | 8c0b51ef |
++------+-----------------+---------+-------------+-------------+----------+
 ~~~
 
-Ở 70 cột, bảng chỉ giữ ba cột quan trọng:
+At 100 columns, the renderer drops the two supplementary columns:
 
 ~~~text
-+------+----------------+------------+
-| ID   | Ứng dụng       | Trạng thái |
-+------+----------------+------------+
-| 1042 | api-gateway    | SUCCESS    |
-| 1041 | billing-worker | FAILED     |
-| 1040 | customer-portal| SUCCESS    |
-+------+----------------+------------+
++------+-----------------+---------+-------------+
+| ID   | Application     | Status  | Environment |
++------+-----------------+---------+-------------+
+| 1042 | api-gateway     | SUCCESS | production  |
+| 1041 | billing-worker  | FAILED  | staging     |
+| 1040 | customer-portal | SUCCESS | production  |
++------+-----------------+---------+-------------+
 ~~~
 
-Ở 45 cột, chuyển sang một dòng cho mỗi bản phát hành:
+At 70 columns, the table keeps only the three core columns:
+
+~~~text
++------+-----------------+---------+
+| ID   | Application     | Status  |
++------+-----------------+---------+
+| 1042 | api-gateway     | SUCCESS |
+| 1041 | billing-worker  | FAILED  |
+| 1040 | customer-portal | SUCCESS |
++------+-----------------+---------+
+~~~
+
+At 45 columns, it switches to one line per deployment:
 
 ~~~text
 #1042 api-gateway [SUCCESS]
@@ -490,126 +490,126 @@ Ví dụ với terminal rộng 130 cột:
 #1040 customer-portal [SUCCESS]
 ~~~
 
-Các ví dụ trên minh họa layout mong muốn. Độ rộng thực tế từng cột còn phụ thuộc dữ liệu và quy tắc sizing/wrapping của Table.
+The examples above illustrate the intended layouts. Actual column widths also depend on data values and Table sizing/wrapping rules.
 
-## 13. Xử lý ô có nội dung dài
+## 13. Handling Cells with Long Content
 
-TableBuilder mặc định wrap text ở dấu cách. Ví dụ mô tả:
+By default, TableBuilder wraps text at spaces. For example, a description:
 
 ~~~text
 This deployment includes the latest security patches
 ~~~
 
-có thể được chia thành nhiều dòng trong cùng một ô khi cột hẹp.
+can wrap across multiple lines inside the same cell when the column is narrow.
 
-Nhưng chuỗi không có dấu cách như commit hash, URL hoặc UUID không thể wrap theo ranh giới từ thông thường. Có ba cách xử lý:
+However, unspaced strings such as commit hashes, URLs, or UUIDs cannot wrap at normal word boundaries. There are three ways to handle them:
 
-- Rút gọn giá trị trong cột, ví dụ chỉ hiển thị 12 ký tự đầu của revision.
-- Dùng cột riêng và cho phép người dùng xem chi tiết bằng command khác.
-- Cấu hình TextWrapper riêng nếu nghiệp vụ cần chia một chuỗi dài thành nhiều đoạn.
+- Truncate values inside the column, such as displaying only the first 12 characters of a revision.
+- Use dedicated columns and let users inspect full details with another command.
+- Configure a custom TextWrapper if business requirements need splitting a long string into multiple lines.
 
-Trong ví dụ, hàm clip rút gọn application, owner và revision trước khi đưa vào model. Hàm dùng code point để không cắt giữa một surrogate pair của Unicode.
+In the example, clip truncates application, owner, and revision before inserting them into the model. It uses code points so it never splits in the middle of a Unicode surrogate pair.
 
-Lưu ý: code point không đồng nghĩa với độ rộng hiển thị terminal. Ký tự CJK, emoji và combining mark có thể chiếm số cột khác nhau. Nếu ứng dụng phải tính chiều rộng thủ công cho nhiều ngôn ngữ, hãy dùng API đo cột hiển thị của JLine thay vì chỉ dùng String.length().
+Note: code points do not equal terminal display columns. CJK characters, emojis, and combining marks can occupy different column counts. If an application must measure display width manually across multiple scripts, use JLine's display-width measurement API rather than relying solely on String.length().
 
-## 14. Chọn border phù hợp với terminal
+## 14. Choosing a Border Style Suitable for the Terminal
 
-Spring Shell cung cấp nhiều BorderStyle:
+Spring Shell offers several BorderStyle options:
 
-| BorderStyle | Đặc điểm |
+| BorderStyle | Characteristics |
 |---|---|
-| oldschool | Ký tự ASCII đơn giản, tương thích rộng |
-| fancy_light | Ký tự box-drawing Unicode mảnh |
-| fancy_heavy | Ký tự box-drawing Unicode đậm |
-| fancy_double | Đường viền kép |
-| air | Khoảng cách giữa cột, ít đường viền |
+| oldschool | Plain ASCII characters, broadly compatible |
+| fancy_light | Thin Unicode box-drawing characters |
+| fancy_heavy | Bold Unicode box-drawing characters |
+| fancy_double | Double-line borders |
+| air | Spacing between columns, minimal lines |
 
-Trong ví dụ, dùng oldschool để output dễ đọc trong terminal cũ, log và môi trường không đảm bảo font Unicode.
+The example uses oldschool so output stays readable in legacy terminals, logs, and environments where Unicode fonts are not guaranteed.
 
-Nếu sản phẩm yêu cầu giao diện đẹp hơn và môi trường triển khai hỗ trợ Unicode, có thể chuyển sang fancy_light. Hãy kiểm tra font, encoding và terminal emulator trên các hệ điều hành được hỗ trợ.
+If a product wants cleaner visuals and deployment environments support Unicode, you can switch to fancy_light. Verify fonts, encoding, and terminal emulators on all supported operating systems.
 
-## 15. Chạy command trong CI hoặc không có TTY
+## 15. Running the Command in CI or Without a TTY
 
-Một CI runner có thể không cung cấp terminal tương tác. JLine Terminal vẫn có thể tồn tại nhưng chiều rộng trả về không phải lúc nào cũng có giá trị hữu ích.
+A CI runner may not provide an interactive terminal. JLine Terminal may still exist, yet its reported width is not always meaningful.
 
-Đó là lý do command có hai cơ chế:
+That is why the command has two mechanisms:
 
-- Đọc chiều rộng từ Terminal.getWidth() khi có kích thước hợp lệ.
-- Cho phép truyền --width để ép chiều rộng khi chạy script hoặc test.
+- Read width from Terminal.getWidth() when a valid size is present.
+- Allow passing --width to force a width when running scripts or tests.
 
-Ví dụ:
+Example:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 java -jar deployment-cli.jar deployment list --width 100
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:SPRING_SHELL_INTERACTIVE_ENABLED = "false"
 java -jar deployment-cli.jar deployment list --width 100
 ~~~
 
-Không nên giả định CI luôn có chiều rộng 80. Cũng không nên dùng bảng trình bày làm định dạng trao đổi dữ liệu giữa các job. Nếu bước tiếp theo cần đọc dữ liệu, hãy cung cấp JSON hoặc CSV riêng.
+Do not assume CI always has a width of 80. Likewise, do not use a presentation table as a data-exchange format between jobs. If a downstream step needs to parse data, provide dedicated JSON or CSV output.
 
-## 16. Giữ output bảng ổn định trong script
+## 16. Keeping Table Output Stable in Scripts
 
-Bảng là output dành cho con người. Để script chạy ổn định:
+Tables are human-facing output. For stable scripting:
 
-- Chỉ dùng một width đã chọn trước.
-- Dùng profile CI để tắt interactive mode.
-- Không để prompt hoặc animation xen vào kết quả.
-- Giữ border style và thứ tự cột nhất quán.
-- Không dùng nội dung bảng làm input cho bước xử lý tiếp theo.
-- Ghi log diagnostics ra stderr hoặc logging system phù hợp.
+- Always specify an explicit width.
+- Use a CI profile to disable interactive mode.
+- Prevent prompts or animations from interleaving with results.
+- Keep border style and column order consistent.
+- Do not feed table output as input to downstream processing steps.
+- Send diagnostic logs to stderr or a proper logging system.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -jar deployment-cli.jar deployment list --width 100 > deployment-list.txt
 ~~~
 
-Nếu cần output có thể parse:
+If machine-parseable output is needed:
 
 ~~~text
 deployment export --format json > deployment-list.json
 ~~~
 
-Hãy tạo một command export chuyên biệt hoặc một output mode có schema được tài liệu hóa. Không yêu cầu consumer tách cột từ ASCII table.
+Create a dedicated export command or a documented structured output mode. Do not require consumers to parse columns out of an ASCII table.
 
-## 17. Xử lý danh sách rỗng và dữ liệu lớn
+## 17. Handling Empty Lists and Large Datasets
 
-Nếu không có bản ghi, trả về thông báo ngắn thay vì dựng một bảng không có hàng:
+When there are no records, return a short message instead of rendering a header-only table:
 
 ~~~text
-Không có bản phát hành nào.
+No deployments found.
 ~~~
 
-Nếu có hàng nghìn bản ghi, không nên đưa tất cả vào một bảng duy nhất. Cần thêm pagination hoặc giới hạn số kết quả:
+When there are thousands of records, do not put all of them into a single table. Add pagination or limit result counts:
 
 ~~~text
 deployment list --page 1 --size 20
 deployment list --page 2 --size 20
 ~~~
 
-Bảng nên hiển thị thông tin phân trang:
+The output should display pagination info:
 
 ~~~text
-Trang 1/12 — 20 bản ghi trong tổng số 231
+Page 1/12 — 20 records out of 231 total
 ~~~
 
-Có thể cung cấp command xem chi tiết một bản ghi:
+You can provide a command to inspect details of a single record:
 
 ~~~text
 deployment show --id 1042
 ~~~
 
-Cách này giữ bảng gọn và cho phép người dùng xem dữ liệu dài khi cần.
+This keeps tables compact while letting users inspect full details when needed.
 
-## 18. Kiểm thử renderer theo chiều rộng
+## 18. Testing the Renderer Across Widths
 
-Vì renderer nhận width như một tham số, có thể kiểm thử layout mà không cần terminal thật.
+Because the renderer takes width as a parameter, layouts can be tested without a real terminal.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -633,8 +633,8 @@ class DeploymentTableRendererTests {
         String output = renderer.render(rows, 130);
 
         assertThat(output)
-                .contains("Môi trường")
-                .contains("Người triển khai")
+                .contains("Environment")
+                .contains("Deployer")
                 .contains("Revision");
     }
 
@@ -643,8 +643,8 @@ class DeploymentTableRendererTests {
         String output = renderer.render(rows, 100);
 
         assertThat(output)
-                .contains("Môi trường")
-                .doesNotContain("Người triển khai")
+                .contains("Environment")
+                .doesNotContain("Deployer")
                 .doesNotContain("Revision");
     }
 
@@ -654,9 +654,9 @@ class DeploymentTableRendererTests {
 
         assertThat(output)
                 .contains("ID")
-                .contains("Ứng dụng")
-                .contains("Trạng thái")
-                .doesNotContain("Môi trường");
+                .contains("Application")
+                .contains("Status")
+                .doesNotContain("Environment");
     }
 
     @Test
@@ -672,11 +672,11 @@ class DeploymentTableRendererTests {
 }
 ~~~
 
-Các test này xác nhận quyết định layout. Nếu thay đổi ngưỡng width, test sẽ báo khi một cột bị ẩn hoặc xuất hiện sai profile.
+These tests verify layout decisions. If width thresholds change, tests will flag when a column is hidden or shown in the wrong profile.
 
-## 19. Kiểm thử command qua ShellTestClient
+## 19. Testing the Command via ShellTestClient
 
-Unit test của renderer chưa xác nhận option được bind đúng hoặc command gọi đúng service. Có thể thêm shell integration test:
+Unit tests for the renderer do not confirm that options bind properly or that the command invokes the service. Add a shell integration test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -704,86 +704,86 @@ class DeploymentCommandsTests {
 }
 ~~~
 
-Test này chạy command qua Spring context và ShellTestClient. Vì width được truyền tường minh, kết quả không phụ thuộc kích thước terminal của máy chạy test.
+This test runs the command through the Spring context and ShellTestClient. Because width is passed explicitly, the result does not depend on the test runner machine's terminal size.
 
-Trong test suite thực tế, cấu hình DeploymentQuery bằng fixture hoặc test bean để output có thể lặp lại.
+In a real test suite, configure DeploymentQuery with fixtures or a test bean so output remains deterministic.
 
-## 20. Kiểm thử terminal thật và nhiều hệ điều hành
+## 20. Testing Real Terminals and Multiple Operating Systems
 
-Ngoài test tự động, cần smoke test trên các môi trường triển khai:
+Beyond automated tests, run smoke tests across deployment environments:
 
-| Môi trường | Điều cần kiểm tra |
+| Environment | What to Verify |
 |---|---|
-| Terminal Linux 120 cột | Hiển thị đầy đủ các cột |
-| Terminal macOS 80 cột | Tự bỏ các cột phụ |
-| Windows Terminal | Unicode và border không bị lỗi |
-| Terminal trong IDE 60 cột | Bảng compact vẫn đọc được |
-| SSH session hẹp | Không tràn ngang ngoài dự kiến |
-| Docker/CI không TTY | Fallback width hoạt động |
-| Script với --width | Output có layout lặp lại |
+| Linux 120-column terminal | All columns display cleanly |
+| macOS 80-column terminal | Supplementary columns drop automatically |
+| Windows Terminal | Unicode and borders render without corruption |
+| IDE 60-column terminal pane | Compact table remains readable |
+| Narrow SSH session | No unexpected horizontal overflow |
+| Docker/CI without TTY | Fallback width works properly |
+| Script with --width | Output produces repeatable layout |
 
-Thay đổi kích thước cửa sổ rồi chạy lại command để xác nhận renderer lấy width mới. Bảng đã in ra không tự vẽ lại khi người dùng thay đổi kích thước terminal; command cần được gọi lại.
+Resize the window and re-run the command to verify the renderer picks up the new width. Already-printed tables do not redraw themselves when the user resizes the terminal; the command must be invoked again.
 
-## 21. Các lỗi thường gặp
+## 21. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không inject được Terminal | Thiếu spring-shell-jline hoặc JLine auto-configuration không hoạt động | Kiểm tra dependency và starter |
-| Bảng luôn có cùng kích thước | Renderer dùng width cố định | Đọc Terminal.getWidth() hoặc nhận --width |
-| Bảng tràn terminal | Quá nhiều cột hoặc chuỗi dài không có dấu cách | Chọn profile ít cột hơn và clip token dài |
-| Header không khớp dữ liệu | Điều kiện thêm cột giữa header và row khác nhau | Dùng chung điều kiện includeEnvironment/includeDetails |
-| Terminal trả width bằng 0 | Môi trường không có kích thước khả dụng | Dùng fallback và cho phép --width |
-| Test chạy khác nhau giữa máy | Phụ thuộc width terminal thật | Truyền --width hoặc gọi renderer trực tiếp |
-| Unicode border hiển thị sai | Font hoặc encoding không hỗ trợ box-drawing | Dùng BorderStyle.oldschool |
-| Dữ liệu lớn làm output dài | Không có pagination hoặc limit | Thêm page/size và command show |
-| Script không parse được output | ASCII table được dùng như dữ liệu máy đọc | Cung cấp JSON hoặc CSV riêng |
+| Cannot inject Terminal | Missing spring-shell-jline or JLine auto-configuration inactive | Check dependencies and starter |
+| Table always has the same width | Renderer uses a fixed width | Read Terminal.getWidth() or accept --width |
+| Table overflows terminal | Too many columns or long unspaced strings | Pick a profile with fewer columns and clip long tokens |
+| Header does not match data rows | Column conditions differ between header and rows | Share the same includeEnvironment/includeDetails flags |
+| Terminal returns width 0 | Environment has no usable dimensions | Apply fallback and allow --width |
+| Tests behave differently across machines | Depending on actual terminal width | Pass --width or invoke renderer directly |
+| Unicode borders render incorrectly | Font or encoding lacks box-drawing support | Use BorderStyle.oldschool |
+| Large dataset bloats output | Missing pagination or limit | Add page/size and a show command |
+| Scripts fail to parse output | ASCII table used as machine-readable data | Provide dedicated JSON or CSV output |
 
-## 22. Bài tập thực hành tích hợp
+## 22. Integrated Practice Exercise
 
-Mở rộng command deployment list với các yêu cầu:
+Extend the deployment list command with these requirements:
 
-1. Thêm filter --environment để lọc theo môi trường.
-2. Thêm --status để lọc theo trạng thái.
-3. Thêm --page và --size để phân trang.
-4. Giữ bốn profile hiển thị theo chiều rộng.
-5. Ở terminal rộng, thêm cột thời điểm triển khai.
-6. Ở terminal vừa, chỉ giữ ID, ứng dụng, trạng thái và môi trường.
-7. Ở terminal hẹp, chuyển sang một dòng cho mỗi bản ghi.
-8. Khi không có dữ liệu, hiển thị thông báo thay vì bảng rỗng.
-9. Cho phép --width để test và chạy CI có kết quả ổn định.
-10. Thêm command deployment show --id để xem đầy đủ chi tiết một bản ghi.
-11. Thêm output JSON riêng cho pipeline.
-12. Kiểm thử renderer ở các chiều rộng 45, 70, 100 và 130.
+1. Add a --environment filter to filter by environment.
+2. Add --status to filter by status.
+3. Add --page and --size for pagination.
+4. Keep four responsive display profiles by width.
+5. On wide terminals, add a deployment timestamp column.
+6. On medium terminals, keep only ID, application, status, and environment.
+7. On narrow terminals, switch to one line per record.
+8. When no data matches, display a message instead of an empty table.
+9. Allow --width for deterministic tests and CI runs.
+10. Add a deployment show --id command to inspect full details of one record.
+11. Add dedicated JSON output for pipelines.
+12. Test the renderer at widths 45, 70, 100, and 130.
 
-**Kết quả cần nộp:**
+**Deliverables:**
 
-- DeploymentQuery và dữ liệu mẫu.
+- DeploymentQuery and sample data.
 - DeploymentTableRenderer.
-- DeploymentCommands với option width.
-- Unit tests cho bốn profile.
-- Shell test cho command.
-- Bảng kết quả ở ít nhất ba kích thước terminal.
-- Giải thích cách xử lý terminal không có TTY và output máy đọc.
+- DeploymentCommands with the width option.
+- Unit tests for all four profiles.
+- Shell test for the command.
+- Rendered tables at least across three terminal sizes.
+- Explanation of how non-TTY terminals and machine-readable output are handled.
 
-## 23. Checklist trước khi hoàn thành
+## 23. Pre-Completion Checklist
 
-- [ ] Đã thêm spring-shell-jline nếu ứng dụng cần JLine table API.
-- [ ] Đã dùng package org.springframework.shell.jline.tui.table của Spring Shell 4.
-- [ ] Terminal được inject từ JLine auto-configuration.
-- [ ] Chiều rộng terminal được kiểm tra trước khi render.
-- [ ] Có fallback khi width không hợp lệ hoặc không khả dụng.
-- [ ] Có option --width để ép kích thước trong test và CI.
-- [ ] Header và row luôn có cùng số cột.
-- [ ] Các profile rộng, vừa, hẹp và compact được kiểm thử.
-- [ ] Nội dung dài được wrap hoặc rút gọn có chủ đích.
-- [ ] Border style phù hợp với terminal mục tiêu.
-- [ ] Danh sách rỗng có thông báo rõ ràng.
-- [ ] Dữ liệu lớn có pagination hoặc giới hạn.
-- [ ] Output máy đọc có JSON/CSV riêng.
-- [ ] Test không phụ thuộc terminal thật của máy chạy.
-- [ ] Đã smoke test trên Windows, Linux, macOS hoặc môi trường triển khai thực tế.
+- [ ] Added spring-shell-jline if the application needs the JLine table API.
+- [ ] Used Spring Shell 4's org.springframework.shell.jline.tui.table package.
+- [ ] Terminal is injected from JLine auto-configuration.
+- [ ] Terminal width is checked before rendering.
+- [ ] A fallback exists when width is invalid or unavailable.
+- [ ] A --width option is provided to force size in tests and CI.
+- [ ] Headers and rows always have the same number of columns.
+- [ ] Wide, medium, narrow, and compact profiles are tested.
+- [ ] Long cell content is intentionally wrapped or clipped.
+- [ ] Border style matches target terminals.
+- [ ] Empty lists show a clear message.
+- [ ] Large datasets have pagination or limits.
+- [ ] Machine-readable output uses dedicated JSON/CSV.
+- [ ] Tests do not depend on the host machine's real terminal.
+- [ ] Smoke-tested on Windows, Linux, macOS, or actual deployment environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.4 — Table API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html)
 - [Spring Shell 4.0.4 — TableBuilder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html)

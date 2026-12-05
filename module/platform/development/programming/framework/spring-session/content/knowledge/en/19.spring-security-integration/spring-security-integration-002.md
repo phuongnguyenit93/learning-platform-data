@@ -1,101 +1,101 @@
-# Thứ tự tích hợp Spring Session với chuỗi filter bảo mật
+# Integration Order Between Spring Session and the Security Filter Chain
 
-Trong ứng dụng Spring chạy trên Servlet, Spring Session thay thế nơi lưu trữ `HttpSession` mặc định bằng repository như Redis hoặc JDBC. Spring Security cũng cần truy cập phiên để khôi phục `SecurityContext`, lưu request cần chuyển hướng sau đăng nhập, quản lý CSRF token và vô hiệu hóa phiên khi logout. Để các thành phần này dùng cùng một phiên, `SessionRepositoryFilter` phải chạy trước `springSecurityFilterChain` và trước mọi Servlet filter khác có thể gọi `request.getSession()`.
+In a Spring application running on Servlet, Spring Session replaces the default `HttpSession` storage with a repository such as Redis or JDBC. Spring Security also needs access to the session to restore `SecurityContext`, save requests for post-login redirection, manage CSRF tokens, and invalidate the session on logout. For these components to share the same session, `SessionRepositoryFilter` must run before `springSecurityFilterChain` and before any other Servlet filter that might call `request.getSession()`.
 
-Điểm dễ nhầm là có hai lớp thứ tự filter. Servlet container sắp xếp các filter bên ngoài ứng dụng; bên trong một filter proxy của Spring Security, `FilterChainProxy` lại sắp xếp các security filter riêng. `SessionRepositoryFilter` nằm ở lớp container. Các API như `HttpSecurity.addFilterBefore(...)` chỉ thay đổi thứ tự trong security chain, không thể sửa vị trí của `SessionRepositoryFilter` ở lớp container.
+A common point of confusion is that there are two filter order layers. The Servlet container orders filters outside the application; inside Spring Security's filter proxy, `FilterChainProxy` orders its own security filters. `SessionRepositoryFilter` sits at the container layer. APIs such as `HttpSecurity.addFilterBefore(...)` only change the order within the security chain and cannot fix the position of `SessionRepositoryFilter` at the container layer.
 
-## 1. Vì sao thứ tự filter ảnh hưởng tới session?
+## 1. Why Does Filter Order Affect the Session?
 
-Servlet container gọi các filter theo thứ tự đăng ký trước khi chuyển request tới servlet đích, thường là `DispatcherServlet`. Filter có thể đọc hoặc bọc request/response rồi gọi `chain.doFilter(...)` để chuyển tiếp.
+The Servlet container invokes filters in their registration order before passing the request to the target servlet, usually `DispatcherServlet`. A filter can read or wrap the request/response and then call `chain.doFilter(...)` to forward it.
 
-Spring Session tích hợp với Servlet API bằng `SessionRepositoryFilter`. Filter này đọc session ID từ request qua `HttpSessionIdResolver`, tải phiên từ `SessionRepository`, sau đó bọc request/response để những thành phần phía sau vẫn dùng `HttpSession` như bình thường. Khi request hoàn tất, các thay đổi phiên được lưu qua repository theo chính sách đã cấu hình.
+Spring Session integrates with the Servlet API via `SessionRepositoryFilter`. This filter reads the session ID from the request via `HttpSessionIdResolver`, loads the session from `SessionRepository`, and then wraps the request/response so downstream components continue using `HttpSession` normally. When the request finishes, session changes are saved via the repository according to the configured policy.
 
-Nếu một filter chạy trước `SessionRepositoryFilter` gọi `request.getSession()` hoặc `getSession(true)`, request chưa được Spring Session bọc. Filter đó có thể tạo hoặc truy cập phiên của Servlet container thay vì phiên được lưu trong Redis/JDBC. Hệ quả là dữ liệu có thể chỉ nằm trong bộ nhớ của một instance, session ID không nhất quán hoặc trạng thái đăng nhập không được khôi phục ở node khác.
+If a filter running before `SessionRepositoryFilter` calls `request.getSession()` or `getSession(true)`, the request has not yet been wrapped by Spring Session. That filter may create or access the Servlet container's session instead of the session stored in Redis/JDBC. As a result, data may exist only in the memory of a single instance, session IDs may become inconsistent, or login state may fail to be restored on another node.
 
-Vì vậy, nguyên tắc tích hợp là:
+Therefore, the integration rules are:
 
-- `SessionRepositoryFilter` chạy trước `springSecurityFilterChain`.
-- Mọi Servlet filter cần đọc, tạo hoặc cập nhật `HttpSession` chạy sau `SessionRepositoryFilter`.
-- Spring Security dùng `HttpSession` thông qua request wrapper của Spring Session.
-- Filter chỉ cần `Authentication` đã được thiết lập nên được đặt bên trong security chain tại vị trí phù hợp, thay vì cố điều chỉnh thứ tự container một cách tùy tiện.
+- `SessionRepositoryFilter` runs before `springSecurityFilterChain`.
+- Any Servlet filter that needs to read, create, or update `HttpSession` runs after `SessionRepositoryFilter`.
+- Spring Security uses `HttpSession` through Spring Session's request wrapper.
+- A filter that only needs `Authentication` already established should be placed inside the security chain at an appropriate position, rather than trying to arbitrarily adjust container order.
 
-## 2. Hai lớp thứ tự filter
+## 2. Two Layers of Filter Order
 
-Một request thường đi qua hai lớp:
+A request typically passes through two layers:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Servlet container]
-    B --> C[Servlet filter chạy sớm, không dùng session]
+    B --> C[Early Servlet filter, not using session]
     C --> D[SessionRepositoryFilter]
     D --> E[DelegatingFilterProxy: springSecurityFilterChain]
     E --> F[FilterChainProxy]
-    F --> G[Security filters theo thứ tự nội bộ]
-    G --> H[Custom security filter nếu có]
+    F --> G[Security filters in internal order]
+    G --> H[Custom security filter if any]
     H --> I[DispatcherServlet]
-    I --> J[Controller và service]
-    J --> K[Response đi ngược qua filter]
+    I --> J[Controller and service]
+    J --> K[Response travels back through filters]
 ```
 
-**Lớp container:** chứa `SessionRepositoryFilter`, `DelegatingFilterProxy` và các Servlet filter khác. Thứ tự ở đây được điều khiển bởi Servlet registration, `FilterRegistrationBean` hoặc cấu hình deployment như `web.xml`.
+**Container layer:** contains `SessionRepositoryFilter`, `DelegatingFilterProxy`, and other Servlet filters. Order here is controlled by Servlet registration, `FilterRegistrationBean`, or deployment configuration such as `web.xml`.
 
-**Lớp Spring Security:** `DelegatingFilterProxy` chuyển request tới bean `springSecurityFilterChain`, thường là `FilterChainProxy`. `FilterChainProxy` chọn `SecurityFilterChain` phù hợp và chạy các security filter theo thứ tự nội bộ. `HttpSecurity.addFilterBefore`, `addFilterAfter` và `addFilterAt` hoạt động trong lớp này.
+**Spring Security layer:** `DelegatingFilterProxy` delegates the request to the `springSecurityFilterChain` bean, typically `FilterChainProxy`. `FilterChainProxy` selects the matching `SecurityFilterChain` and runs security filters in their internal order. `HttpSecurity.addFilterBefore`, `addFilterAfter`, and `addFilterAt` operate within this layer.
 
-Hai lớp có thể cùng chứa filter tùy chỉnh, nhưng ý nghĩa của order khác nhau. Một filter được thêm vào `HttpSecurity` không tự động chạy sau `SessionRepositoryFilter` nếu nó đồng thời được đăng ký như một Servlet filter riêng ở container. Cần chọn đúng nơi thực thi.
+Both layers can contain custom filters, but the meaning of order differs. A filter added to `HttpSecurity` does not automatically run after `SessionRepositoryFilter` if it is simultaneously registered as a separate Servlet filter in the container. You must choose the right execution layer.
 
-## 3. Vai trò của SessionRepositoryFilter
+## 3. Role of SessionRepositoryFilter
 
-`SessionRepositoryFilter` là ranh giới giữa Servlet API và Spring Session. Các thành phần phía sau không cần biết phiên nằm trong Redis hay JDBC. Chúng chỉ sử dụng `HttpServletRequest.getSession()`, `HttpSession.getAttribute()` và các API Servlet quen thuộc.
+`SessionRepositoryFilter` is the boundary between the Servlet API and Spring Session. Downstream components do not need to know whether the session resides in Redis or JDBC. They simply use `HttpServletRequest.getSession()`, `HttpSession.getAttribute()`, and familiar Servlet APIs.
 
-Quy trình ở mức khái quát:
+High-level process:
 
-1. Filter đọc session ID từ cookie hoặc resolver được cấu hình.
-2. Nếu có ID, filter gọi repository để tìm phiên.
-3. Filter bọc request để lời gọi `getSession()` phía sau trả về phiên do Spring Session quản lý.
-4. Spring Security khôi phục `SecurityContext` từ phiên nếu ứng dụng dùng xác thực dựa trên session.
-5. Controller và service sử dụng các thuộc tính phiên qua Servlet API.
-6. Khi response hoàn tất, Spring Session lưu thay đổi theo repository và flush/save mode.
+1. The filter reads the session ID from the cookie or configured resolver.
+2. If an ID is present, the filter queries the repository to find the session.
+3. The filter wraps the request so downstream `getSession()` calls return the session managed by Spring Session.
+4. Spring Security restores `SecurityContext` from the session if the application uses session-based authentication.
+5. Controllers and services use session attributes via the Servlet API.
+6. When the response finishes, Spring Session persists changes according to the repository and flush/save mode.
 
-Spring Boot và Spring Session có thể tự đăng ký filter khi dependency và repository được cấu hình phù hợp. `SessionRepositoryFilter` có hằng số `DEFAULT_ORDER` để biểu thị thứ tự mặc định rất sớm trong Servlet chain. Trong cấu hình thông thường, nó được đặt trước Spring Security.
+Spring Boot and Spring Session can auto-register the filter when dependencies and the repository are properly configured. `SessionRepositoryFilter` defines the `DEFAULT_ORDER` constant to represent a very early default order in the Servlet chain. In a standard configuration, it is placed before Spring Security.
 
-Không tự tạo thêm `SessionRepositoryFilter` nếu auto-configuration đã tạo filter. Hai filter quản lý cùng request có thể tạo nhiều lớp wrapper, gây khó hiểu về session ID, cookie và thời điểm lưu. Khi cần tùy chỉnh, trước hết xác minh filter registration hiện tại và repository bean thực tế.
+Do not create an extra `SessionRepositoryFilter` if auto-configuration already creates one. Two filters managing the same request can create multiple wrapper layers, causing confusion around session IDs, cookies, and save timing. When customization is needed, first verify the existing filter registration and the actual repository bean.
 
-## 4. Spring Security cần thấy phiên đã được bọc
+## 4. Spring Security Needs to See the Wrapped Session
 
-Trong ứng dụng form login hoặc xác thực dựa trên session, Spring Security có thể dùng `HttpSessionSecurityContextRepository` để lưu và khôi phục `SecurityContext`. Repository này gọi Servlet session API. Do đó, nó phải chạy sau `SessionRepositoryFilter` để thao tác trên phiên Spring Session.
+In form login or session-based authentication applications, Spring Security may use `HttpSessionSecurityContextRepository` to save and restore `SecurityContext`. This repository calls the Servlet session API. Hence, it must run after `SessionRepositoryFilter` to operate on the Spring Session-managed session.
 
-Luồng request đã đăng nhập:
+Authenticated request flow:
 
 ```mermaid
 sequenceDiagram
-    participant Client as Trình duyệt
+    participant Client as Browser
     participant SRF as SessionRepositoryFilter
     participant Sec as Spring Security
     participant Store as Redis/JDBC
-    Client->>SRF: Request kèm session cookie
-    SRF->>Store: Tải session theo ID
-    Store-->>SRF: Session và attributes
-    SRF->>Sec: Chuyển request đã được bọc
-    Sec->>Sec: Khôi phục SecurityContext từ HttpSession
-    Sec->>Sec: Kiểm tra authentication và authorization
+    Client->>SRF: Request with session cookie
+    SRF->>Store: Load session by ID
+    Store-->>SRF: Session and attributes
+    SRF->>Sec: Forward wrapped request
+    Sec->>Sec: Restore SecurityContext from HttpSession
+    Sec->>Sec: Check authentication and authorization
     Sec-->>Client: Response
 ```
 
-Nếu `springSecurityFilterChain` chạy trước `SessionRepositoryFilter`, security context repository có thể tạo hoặc đọc một `HttpSession` không do Spring Session quản lý. Một request có thể trông như đã xác thực trên node A nhưng request tiếp theo tới node B lại trở thành anonymous vì session không được lưu trong kho chia sẻ.
+If `springSecurityFilterChain` runs before `SessionRepositoryFilter`, the security context repository may create or read an `HttpSession` not managed by Spring Session. A request might appear authenticated on node A, while the next request to node B becomes anonymous because the session was not stored in the shared store.
 
-Các thành phần bảo mật thường có thể cần session gồm:
+Security components that commonly need the session include:
 
-- `HttpSessionSecurityContextRepository` để lưu `SecurityContext`.
-- Request cache để giữ request ban đầu và chuyển hướng sau đăng nhập.
-- CSRF token repository nếu token được lưu trong session.
-- Cơ chế remember-me hoặc các tính năng bảo mật khác có cấu hình lưu trạng thái vào session.
-- Logout handler cần invalidate phiên và xóa cookie session.
+- `HttpSessionSecurityContextRepository` to store `SecurityContext`.
+- Request cache to retain the original request and redirect after login.
+- CSRF token repository if tokens are stored in the session.
+- Remember-me mechanisms or other security features configured to store state in the session.
+- Logout handlers that need to invalidate the session and delete the session cookie.
 
-`permitAll()` chỉ cho phép request truy cập endpoint. Nó không bảo đảm request không tạo session: CSRF, request cache hoặc mã ứng dụng vẫn có thể cần phiên.
+`permitAll()` only allows a request to access an endpoint. It does not guarantee the request will not create a session: CSRF, request cache, or application code may still require a session.
 
-## 5. Cấu hình session và security chain
+## 5. Configuring the Session and Security Chain
 
-Với Spring Boot, Spring Session có thể tự cấu hình repository và filter. Ví dụ cấu hình một ứng dụng Servlet dùng Redis:
+With Spring Boot, Spring Session can auto-configure the repository and filter. Example configuration for a Servlet application using Redis:
 
 ```yaml
 spring:
@@ -109,9 +109,9 @@ spring:
       namespace: portal:sessions
 ```
 
-Các property kết nối Redis và Spring Session có thể thay đổi theo phiên bản Spring Boot. Hãy dùng đúng prefix của phiên bản dự án và xác nhận repository được tạo thực tế. Điều quan trọng đối với thứ tự filter là ứng dụng phải có đúng một `SessionRepositoryFilter` gắn với repository mong muốn.
+Redis and Spring Session connection properties may vary across Spring Boot versions. Use the exact prefix for your project version and confirm the repository actually created. What matters for filter ordering is that the application has exactly one `SessionRepositoryFilter` bound to the desired repository.
 
-Ví dụ Spring Security cho ứng dụng session-based:
+Spring Security example for a session-based application:
 
 ```java
 @Bean
@@ -136,13 +136,13 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Ví dụ giả định cookie Spring Session có tên `SESSION`. Nếu ứng dụng dùng tên khác hoặc resolver tùy chỉnh, hãy điều chỉnh cấu hình xóa cookie tương ứng. `IF_REQUIRED` cho phép Spring Security tạo session khi cần; `changeSessionId()` đổi định danh sau xác thực để chống session fixation. Những hành vi này đều cần request đã đi qua `SessionRepositoryFilter`.
+The example assumes the Spring Session cookie is named `SESSION`. If the application uses a different name or a custom resolver, adjust the cookie deletion configuration accordingly. `IF_REQUIRED` allows Spring Security to create a session when needed; `changeSessionId()` changes the identifier after authentication to prevent session fixation. These behaviors all require the request to have passed through `SessionRepositoryFilter`.
 
-## 6. Thứ tự container trong Spring Boot
+## 6. Container Ordering in Spring Boot
 
-Trong Spring Boot, `FilterRegistrationBean` cho phép đăng ký Servlet filter, URL pattern và thứ tự container. Giá trị order nhỏ hơn chạy sớm hơn. `SessionRepositoryFilter.DEFAULT_ORDER` có thể dùng làm mốc để đặt filter tùy chỉnh cần truy cập session ở phía sau.
+In Spring Boot, `FilterRegistrationBean` lets you register a Servlet filter, URL patterns, and container order. Lower order values run earlier. `SessionRepositoryFilter.DEFAULT_ORDER` can serve as a reference point for placing custom filters that need session access after it.
 
-Ví dụ filter tùy chỉnh chỉ cần kiểm tra xem request đã có session hay chưa:
+Example of a custom filter that only needs to check whether the request already has a session:
 
 ```java
 import java.io.IOException;
@@ -188,13 +188,13 @@ class ServletFilterConfiguration {
 }
 ```
 
-`getSession(false)` chỉ đọc phiên hiện có và không tạo phiên mới. Filter được đặt sau thứ tự mặc định của Spring Session nên có thể quan sát phiên đã được bọc. Order `DEFAULT_ORDER + 10` chỉ là ví dụ; cần kiểm tra toàn bộ filter registrations của ứng dụng để bảo đảm vị trí thực tế phù hợp. Trong cấu hình Boot thông thường, Spring Security proxy nằm sau Spring Session, nhưng filter tùy chỉnh và cấu hình container khác có thể làm thay đổi quan hệ này.
+`getSession(false)` only reads an existing session and does not create a new one. The filter is placed after Spring Session's default order so it can observe the wrapped session. Order `DEFAULT_ORDER + 10` is only an example; inspect all filter registrations in the application to ensure the actual position is appropriate. In a standard Boot setup, the Spring Security proxy sits after Spring Session, but custom filters and other container configurations can alter this relationship.
 
-Nếu filter không cần session, có thể đặt nó trước `SessionRepositoryFilter` để xử lý sớm. Nhưng phải xác minh cả các helper mà filter gọi không âm thầm gọi `getSession()`.
+If a filter does not need a session, you can place it before `SessionRepositoryFilter` for early processing. However, you must also verify that any helpers the filter invokes do not silently call `getSession()`.
 
-## 7. Đặt filter cần Authentication bên trong Spring Security
+## 7. Placing Filters Requiring Authentication Inside Spring Security
 
-Một filter cần principal hoặc authorities đã xác thực thường nên nằm bên trong `SecurityFilterChain`. Ví dụ, filter audit cần chạy sau bước xác thực username/password có thể được thêm bằng `addFilterAfter`:
+A filter that needs the authenticated principal or authorities should usually reside inside `SecurityFilterChain`. For example, an audit filter that needs to run after username/password authentication can be added with `addFilterAfter`:
 
 ```java
 @Bean
@@ -212,17 +212,17 @@ SecurityFilterChain securityFilterChain(
 }
 ```
 
-Vị trí `UsernamePasswordAuthenticationFilter` chỉ phù hợp với luồng form login truyền thống. Nếu ứng dụng dùng bearer token, custom authentication filter hoặc cơ chế khác, hãy đặt filter sau filter thực sự thiết lập `Authentication`. Không sao chép vị trí này nếu security chain không có filter đó.
+The `UsernamePasswordAuthenticationFilter` position is only suitable for traditional form login flows. If the application uses bearer tokens, a custom authentication filter, or another mechanism, place the filter after the filter that actually establishes `Authentication`. Do not copy this position if that filter is not present in the security chain.
 
-Nếu filter chỉ cần biết request đã có `Authentication` hay chưa, cần phân biệt anonymous authentication với người dùng đã đăng nhập. Không chỉ kiểm tra `authentication.isAuthenticated()` vì `AnonymousAuthenticationToken` cũng có thể trả về `true`. Có thể dùng `AuthenticationTrustResolver` hoặc quy tắc authorization thích hợp.
+If the filter only needs to know whether the request has an `Authentication`, distinguish anonymous authentication from a logged-in user. Do not just check `authentication.isAuthenticated()` because `AnonymousAuthenticationToken` can also return `true`. You can use `AuthenticationTrustResolver` or appropriate authorization rules.
 
-`addFilterBefore` và `addFilterAfter` không thay đổi thứ tự container. Chúng chỉ sắp xếp filter bên trong Spring Security. `SessionRepositoryFilter` vẫn phải được đăng ký trước `DelegatingFilterProxy` ở lớp container.
+`addFilterBefore` and `addFilterAfter` do not change container order. They only order filters inside Spring Security. `SessionRepositoryFilter` must still be registered before `DelegatingFilterProxy` at the container layer.
 
-## 8. Tránh đăng ký custom filter hai lần
+## 8. Avoiding Double Registration of Custom Filters
 
-Spring Boot có thể tự đăng ký một bean kiểu `Filter` vào Servlet container. Nếu cùng filter đó được thêm vào `HttpSecurity`, filter có thể chạy hai lần: một lần ở container và một lần bên trong `FilterChainProxy`.
+Spring Boot can automatically register a bean of type `Filter` into the Servlet container. If the same filter is also added to `HttpSecurity`, the filter can run twice: once at the container level and once inside `FilterChainProxy`.
 
-Điều này thường xảy ra khi filter được khai báo `@Component` hoặc `@Bean`, rồi lại truyền vào `http.addFilterBefore(...)`/`addFilterAfter(...)`. Nếu filter chỉ nên chạy trong security chain, tắt đăng ký container:
+This commonly happens when a filter is declared with `@Component` or `@Bean`, and also passed into `http.addFilterBefore(...)`/`addFilterAfter(...)`. If the filter should only run inside the security chain, disable container registration:
 
 ```java
 @Bean
@@ -235,91 +235,91 @@ disableContainerRegistration(AuthenticatedRequestAuditFilter filter) {
 }
 ```
 
-Khi đó filter chỉ chạy ở vị trí đã chỉ định trong `HttpSecurity`. Kiểm tra không có thêm registration qua `web.xml`, `FilterRegistrationBean` khác hoặc component scan.
+The filter will then run only at the specified position in `HttpSecurity`. Verify there are no additional registrations via `web.xml`, another `FilterRegistrationBean`, or component scanning.
 
-Với `SessionRepositoryFilter`, cũng tránh đăng ký trùng giữa auto-configuration và cấu hình thủ công. Nếu cần tự cấu hình Spring Session, hãy làm theo một đường cấu hình nhất quán và xác minh bean/filter thực tế sau khi context khởi động.
+For `SessionRepositoryFilter`, also avoid duplicate registration between auto-configuration and manual configuration. If you need to configure Spring Session manually, follow one consistent configuration path and verify the actual beans/filters after context startup.
 
-## 9. Session fixation, lưu SecurityContext và logout
+## 9. Session Fixation, Saving SecurityContext, and Logout
 
-Thứ tự đúng bảo đảm các thao tác bảo mật tác động lên phiên được quản lý bởi Spring Session.
+Proper ordering ensures that security operations affect the session managed by Spring Session.
 
-**Sau đăng nhập:** Spring Security xác thực credentials, áp dụng session fixation protection và lưu `SecurityContext` theo `SecurityContextRepository`. Trên Servlet 3.1 trở lên, chiến lược mặc định thường dùng `changeSessionId()`. ID mới được gửi qua resolver/cookie; dữ liệu session được lưu trong repository chung.
+**After login:** Spring Security verifies credentials, applies session fixation protection, and saves `SecurityContext` according to `SecurityContextRepository`. On Servlet 3.1 and later, the default strategy typically uses `changeSessionId()`. The new ID is sent via the resolver/cookie; session data is stored in the shared repository.
 
-**Request tiếp theo:** `SessionRepositoryFilter` tải phiên bằng ID mới trước khi Spring Security khôi phục `SecurityContext`. Nếu request tới instance khác, node đó cũng đọc cùng session từ Redis/JDBC.
+**Subsequent request:** `SessionRepositoryFilter` loads the session using the new ID before Spring Security restores `SecurityContext`. If the request reaches another instance, that node also reads the same session from Redis/JDBC.
 
-**Logout:** Spring Security xóa `SecurityContext`, vô hiệu hóa `HttpSession` theo cấu hình logout và xử lý cookie. Vì `SessionRepositoryFilter` bọc request/response, thao tác invalidate được chuyển tới repository và các instance khác không còn khôi phục phiên cũ.
+**Logout:** Spring Security clears `SecurityContext`, invalidates `HttpSession` according to the logout configuration, and handles the cookie. Because `SessionRepositoryFilter` wraps the request/response, the invalidation is forwarded to the repository and other instances can no longer restore the old session.
 
-Nếu custom authentication filter tự xác thực mà không dùng cơ chế dựng sẵn, cần kiểm tra cách lưu `SecurityContext` theo phiên bản Spring Security. Ở các cấu hình hiện đại, việc đặt context vào `SecurityContextHolder` trong request không nhất thiết tự động lưu nó cho request tiếp theo; custom flow cần lưu qua `SecurityContextRepository` theo cách được hỗ trợ.
+If a custom authentication filter performs authentication itself without using built-in mechanisms, check how `SecurityContext` is saved in your Spring Security version. In modern configurations, setting the context on `SecurityContextHolder` during a request does not necessarily save it automatically for the next request; custom flows need to save via `SecurityContextRepository` in a supported manner.
 
-## 10. Chính sách tạo session ảnh hưởng đến filter
+## 10. Session Creation Policy Affects Filters
 
-Spring Security cung cấp `SessionCreationPolicy` để điều khiển cách security chain sử dụng phiên:
+Spring Security provides `SessionCreationPolicy` to control how the security chain uses sessions:
 
-| Chính sách | Ý nghĩa |
+| Policy | Meaning |
 | --- | --- |
-| `ALWAYS` | Luôn tạo `HttpSession` |
-| `IF_REQUIRED` | Tạo session khi cần; thường dùng với form login |
-| `NEVER` | Không chủ động tạo session nhưng vẫn sử dụng session đã tồn tại |
-| `STATELESS` | Spring Security không dùng `HttpSession` để lưu `SecurityContext` cho xác thực |
+| `ALWAYS` | Always create an `HttpSession` |
+| `IF_REQUIRED` | Create a session when needed; commonly used with form login |
+| `NEVER` | Do not proactively create a session, but still use an existing session |
+| `STATELESS` | Spring Security does not use `HttpSession` to store `SecurityContext` for authentication |
 
-`STATELESS` không cấm mọi mã ứng dụng gọi `request.getSession()` cho mục đích riêng. Nếu endpoint API được thiết kế stateless, hãy kiểm tra CSRF, request cache, custom filter và controller không vô tình tạo session. `SessionRepositoryFilter` có thể vẫn được cài vì ứng dụng còn dùng `HttpSession` cho chức năng khác.
+`STATELESS` does not forbid all application code from calling `request.getSession()` for its own purposes. If an API endpoint is designed to be stateless, check that CSRF, request cache, custom filters, and controllers do not inadvertently create a session. `SessionRepositoryFilter` may still be installed because the application uses `HttpSession` for other features.
 
-Không chọn `STATELESS` chỉ để giảm số session mà không đánh giá luồng xác thực. Ngược lại, nếu dùng session-based authentication mà cấu hình `STATELESS`, Spring Security sẽ không khôi phục `SecurityContext` từ phiên như mong đợi.
+Do not choose `STATELESS` just to reduce session counts without evaluating the authentication flow. Conversely, if using session-based authentication while configuring `STATELESS`, Spring Security will not restore `SecurityContext` from the session as expected.
 
-## 11. Async dispatch và thứ tự filter
+## 11. Async Dispatch and Filter Order
 
-Servlet request có thể đi qua `REQUEST`, `ASYNC`, `ERROR`, `FORWARD` hoặc `INCLUDE` dispatch. Filter registration và `OncePerRequestFilter` có quy tắc riêng cho từng loại dispatch. Nếu một custom filter cần session trong async/error dispatch, phải kiểm tra filter có được map cho dispatcher type đó và request wrapper được duy trì đúng cách hay không.
+A Servlet request can go through `REQUEST`, `ASYNC`, `ERROR`, `FORWARD`, or `INCLUDE` dispatches. Filter registration and `OncePerRequestFilter` have specific rules for each dispatch type. If a custom filter needs the session during an async/error dispatch, you must check whether the filter is mapped for that dispatcher type and whether the request wrapper is properly preserved.
 
-Không giữ tham chiếu `HttpServletRequest`, `HttpSession` mutable hoặc tài nguyên request trong một tác vụ nền vượt quá vòng đời request. Nếu cần chuyển thông tin sang async worker, trích xuất dữ liệu cần thiết thành DTO nhỏ. Không dùng thứ tự filter để thay thế cơ chế truyền security context hoặc context propagation dành cho async processing.
+Do not hold references to `HttpServletRequest`, mutable `HttpSession`, or request resources in a background task beyond the request lifecycle. If you need to pass information to an async worker, extract the required data into a small DTO. Do not use filter order to replace security context propagation or context propagation mechanisms designed for async processing.
 
-Với async request, kiểm tra response commit và thời điểm Spring Session lưu phiên. Không giả định controller trả về hoặc thread ban đầu kết thúc là mọi thao tác lưu đã hoàn tất nếu async lifecycle vẫn đang chạy.
+For async requests, check response commit timing and when Spring Session saves the session. Do not assume that the controller returning or the initial thread finishing means all save operations have completed if the async lifecycle is still running.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and Diagnosis
 
-**Spring Security không khôi phục đăng nhập ở request sau.** Kiểm tra `SessionRepositoryFilter` có chạy trước `springSecurityFilterChain`, cookie có được gửi lại, repository có lưu session và `SecurityContextRepository` có lưu context không. Với custom login flow, xác minh context được lưu tường minh.
+**Spring Security does not restore login on the next request.** Check whether `SessionRepositoryFilter` runs before `springSecurityFilterChain`, whether the cookie is sent back, whether the repository saves the session, and whether `SecurityContextRepository` saves the context. For custom login flows, verify the context is explicitly saved.
 
-**Phiên chỉ tồn tại ở một instance.** Tìm filter chạy trước Spring Session gọi `getSession()`. So sánh repository, Redis/JDBC endpoint, namespace và serializer giữa các node. Xác minh request tới node khác có cùng cookie ID.
+**Session exists only on one instance.** Look for a filter running before Spring Session that calls `getSession()`. Compare the repository, Redis/JDBC endpoint, namespace, and serializer across nodes. Verify that requests to another node carry the same cookie ID.
 
-**Custom filter không thấy session.** Kiểm tra filter đang ở lớp container hay security chain, order thực tế và có chạy trước `SessionRepositoryFilter` không. Nếu chỉ cần session, đăng ký sau Spring Session. Nếu cần authentication, đặt bên trong security chain sau filter xác thực phù hợp.
+**Custom filter does not see the session.** Check whether the filter is in the container layer or security chain, its actual order, and whether it runs before `SessionRepositoryFilter`. If it only needs the session, register it after Spring Session. If it needs authentication, place it inside the security chain after the appropriate authentication filter.
 
-**Custom filter chạy hai lần.** Kiểm tra filter vừa được Boot đăng ký ở container vừa được thêm vào `HttpSecurity`, hoặc được đăng ký qua nhiều cơ chế. Tắt registration container nếu filter chỉ thuộc security chain.
+**Custom filter runs twice.** Check whether the filter is both registered in the container by Boot and added to `HttpSecurity`, or registered via multiple mechanisms. Disable container registration if the filter belongs only to the security chain.
 
-**Logout xong cookie cũ vẫn truy cập được ở node khác.** Kiểm tra logout có invalidate session phía server hay chỉ xóa cookie. Gửi cookie cũ trực tiếp tới instance khác và xác minh repository không còn trả phiên hợp lệ.
+**After logout, old cookie still grants access on another node.** Check whether logout invalidates the session on the server or only deletes the cookie. Send the old cookie directly to another instance and verify the repository no longer returns a valid session.
 
-**Session được tạo trên endpoint công khai ngoài dự kiến.** Kiểm tra filter gọi `getSession()`, CSRF token repository, request cache và controller. Dùng `getSession(false)` khi chỉ cần kiểm tra phiên hiện có.
+**Session created unexpectedly on public endpoints.** Check filters calling `getSession()`, the CSRF token repository, the request cache, and controllers. Use `getSession(false)` when only checking for an existing session.
 
-**Thay đổi `addFilterBefore` không sửa được thứ tự SessionRepositoryFilter.** Đây là hai lớp thứ tự khác nhau. Dùng Servlet registration/`FilterRegistrationBean` cho container order; dùng `HttpSecurity` cho security chain order.
+**Changing `addFilterBefore` does not fix `SessionRepositoryFilter` order.** These are two different order layers. Use Servlet registration/`FilterRegistrationBean` for container order; use `HttpSecurity` for security chain order.
 
-## 13. Kiểm thử thứ tự tích hợp
+## 13. Testing Integration Order
 
-Kiểm thử nên chứng minh filter phía sau Spring Session thấy đúng session được repository quản lý, Spring Security khôi phục được context và node khác có thể đọc cùng phiên.
+Tests should demonstrate that filters after Spring Session see the repository-managed session, Spring Security restores the context, and another node can read the same session.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Request chưa có cookie | `getSession(false)` không tạo phiên mới |
-| Request tạo session | Cookie và dữ liệu phiên được lưu qua repository |
-| Filter tùy chỉnh cần session | Filter chạy sau `SessionRepositoryFilter` và đọc đúng thuộc tính |
-| Đăng nhập thành công | Session fixation protection đổi ID theo cấu hình |
-| Request tiếp theo | Spring Security khôi phục `SecurityContext` từ session |
-| Logout | Session bị invalidate trong repository và cookie được xóa |
-| Filter nằm trong `HttpSecurity` | Chạy một lần tại vị trí nội bộ dự kiến |
-| Request tới node khác | Node thứ hai khôi phục cùng session từ kho chia sẻ |
-| Async/error dispatch | Filter được gọi theo dispatcher mapping và lifecycle mong muốn |
+| Request without cookie | `getSession(false)` does not create a new session |
+| Request creating a session | Cookie and session data are persisted via the repository |
+| Custom filter needing session | Filter runs after `SessionRepositoryFilter` and reads attributes properly |
+| Successful login | Session fixation protection rotates the ID as configured |
+| Subsequent request | Spring Security restores `SecurityContext` from the session |
+| Logout | Session is invalidated in the repository and cookie is deleted |
+| Filter inside `HttpSecurity` | Runs once at the expected internal position |
+| Request to another node | Second node restores the same session from the shared store |
+| Async/error dispatch | Filter is invoked according to dispatcher mapping and desired lifecycle |
 
-`MockMvc` hữu ích để kiểm tra security behavior và controller. Tuy nhiên, khi cần xác minh thứ tự registration thực tế của Servlet container, nên có integration test với embedded container hoặc môi trường triển khai tương đương. Dùng Redis/JDBC thật hoặc Testcontainers để xác minh session persistence, logout và chia sẻ giữa hai application context.
+`MockMvc` is useful for testing security behavior and controllers. However, when you need to verify the actual Servlet container registration order, include integration tests with an embedded container or equivalent deployment environment. Use real Redis/JDBC or Testcontainers to verify session persistence, logout, and sharing across two application contexts.
 
-Có thể thêm log tạm ở đầu các filter để ghi tên filter và dispatcher type nhằm kiểm tra thứ tự. Không ghi session ID, cookie, token hoặc nội dung `SecurityContext` vào log. Sau khi xác minh, bỏ log chẩn đoán chi tiết hoặc thay bằng metrics an toàn.
+You can temporarily add logging at the start of filters to record the filter name and dispatcher type to inspect order. Do not log session IDs, cookies, tokens, or `SecurityContext` contents. After verification, remove detailed diagnostic logs or replace them with safe metrics.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- Xác nhận ứng dụng đang chạy Servlet stack và có đúng một `SessionRepositoryFilter`.
-- Đặt `SessionRepositoryFilter` trước `springSecurityFilterChain` và mọi filter dùng `HttpSession`.
-- Dùng `FilterRegistrationBean` hoặc cơ chế container phù hợp để đặt custom Servlet filter.
-- Dùng `HttpSecurity.addFilterBefore/After` chỉ cho thứ tự bên trong Spring Security chain.
-- Nếu filter cần `Authentication`, đặt sau filter xác thực thực tế và phân biệt anonymous với authenticated.
-- Tránh đăng ký filter trùng giữa container và security chain.
-- Cấu hình `SecurityContextRepository`, session fixation, creation policy và logout phù hợp.
-- Kiểm tra request công khai không tạo session ngoài ý muốn.
-- Kiểm thử login, request tiếp theo, logout, ID cũ, nhiều instance và async dispatch.
+- Confirm the application runs on the Servlet stack and has exactly one `SessionRepositoryFilter`.
+- Place `SessionRepositoryFilter` before `springSecurityFilterChain` and any filter using `HttpSession`.
+- Use `FilterRegistrationBean` or an appropriate container mechanism to position custom Servlet filters.
+- Use `HttpSecurity.addFilterBefore/After` only for ordering inside the Spring Security chain.
+- If a filter needs `Authentication`, place it after the actual authentication filter and distinguish anonymous from authenticated.
+- Avoid duplicate filter registration between the container and the security chain.
+- Configure `SecurityContextRepository`, session fixation, creation policy, and logout appropriately.
+- Verify public requests do not create sessions unintentionally.
+- Test login, subsequent requests, logout, old IDs, multiple instances, and async dispatches.
 
-Khi `SessionRepositoryFilter` chạy trước chuỗi Spring Security, các filter bảo mật và controller cùng nhìn thấy một `HttpSession` do Spring Session quản lý. Việc đặt custom filter đúng lớp—container hoặc security chain—giúp trạng thái xác thực được khôi phục, session fixation và logout được xử lý đúng, đồng thời dữ liệu phiên được chia sẻ nhất quán giữa các instance dùng Redis hoặc JDBC.
+When `SessionRepositoryFilter` runs before the Spring Security chain, security filters and controllers together see a single `HttpSession` managed by Spring Session. Placing custom filters in the right layer—container or security chain—ensures authentication state is restored, session fixation and logout are handled properly, and session data is shared consistently across instances using Redis or JDBC.

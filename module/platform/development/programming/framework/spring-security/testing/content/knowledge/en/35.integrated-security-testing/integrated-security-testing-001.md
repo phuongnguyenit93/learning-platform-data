@@ -1,70 +1,70 @@
-# Lập ma trận quyền cho API có người dùng thường, quản trị và truy cập ẩn danh
+# Building an Authorization Matrix for APIs with Regular Users, Admins, and Anonymous Access
 
-Một ứng dụng có ba loại người truy cập — **ẩn danh**, **người dùng thường** và **quản trị viên** — không thể được bảo vệ chỉ bằng một test xác nhận admin gọi API thành công. Nếu một endpoint vô tình chuyển từ `hasRole("ADMIN")` thành `permitAll()`, bài test admin nhận HTTP 200 vẫn xanh, trong khi người ẩn danh có thể đọc dữ liệu quản trị.
+An application with three types of callers — **anonymous**, **regular users**, and **administrators** — cannot be protected by a single test verifying that an admin can call an API successfully. If an endpoint is accidentally changed from `hasRole("ADMIN")` to `permitAll()`, the admin test expecting HTTP 200 will still pass, while anonymous callers can read administrative data.
 
-Trong chương **Thực hành tổng hợp** của module `SPRING_SECURITY_TESTING`, chúng ta xây dựng **ma trận quyền (authorization matrix)** trước, rồi biến từng ô trong bảng thành một trường hợp kiểm thử. Ví dụ sử dụng `MockMvc`, `spring-security-test`, `@WithMockUser`, HTTP Basic thật và `WebTestClient` để chứng minh các quyết định **cho phép hoặc từ chối** trên Spring Security Servlet và Reactive.
+In the **Integrated Practice** chapter of the `SPRING_SECURITY_TESTING` module, we build an **authorization matrix** first, then turn each cell in the table into a test case. The examples use `MockMvc`, `spring-security-test`, `@WithMockUser`, real HTTP Basic, and `WebTestClient` to prove **allow or deny** decisions across Spring Security Servlet and Reactive stacks.
 
-Mục tiêu không phải chỉ học cú pháp `roles("ADMIN")`. Người học cần trả lời được:
+The goal is not merely to memorize the `roles("ADMIN")` syntax. Learners should be able to answer:
 
-- **Ai** gửi request: anonymous, user có `ROLE_USER`, hay admin có `ROLE_ADMIN`?
-- **Hành động nào** đang được thực hiện: GET dữ liệu công khai, đọc thông tin cá nhân, truy cập dữ liệu thành viên, xem báo cáo quản trị hay POST tạo báo cáo?
-- **Điều kiện bảo mật nào** áp dụng: authentication, role/authority và CSRF?
-- **HTTP status nào** được mong đợi, và điều gì thực sự được chứng minh khi test xanh?
-- **Ranh giới nào** được kiểm tra: authorization với principal giả lập, provider xác thực credentials, hay header/cookie đi qua HTTP server thực?
+- **Who** sends the request: anonymous, a user with `ROLE_USER`, or an admin with `ROLE_ADMIN`?
+- **What action** is being performed: GET public data, read personal profile info, access member data, view an admin summary, or POST to create a report?
+- **Which security conditions** apply: authentication, role/authority, and CSRF?
+- **Which HTTP status** is expected, and what is actually proven when the test passes?
+- **Which boundary** is being tested: authorization with a mock principal, a provider verifying real credentials, or headers/cookies passing through a live HTTP server?
 
-**Nguyên tắc cốt lõi:** Một ma trận có giá trị khi có cả các ô **ALLOW** lẫn **DENY**. Đối với API quan trọng, negative cases ngăn việc quyền bị mở rộng ngoài ý muốn.
+**Core principle:** A matrix is valuable when it contains both **ALLOW** and **DENY** cells. For critical APIs, negative cases prevent unintended privilege expansion.
 
-## 1. Xác định ba nhóm chủ thể và ý nghĩa của quyền
+## 1. Defining Three Principal Groups and the Meaning of Roles
 
-Ta thiết kế một ứng dụng minh họa theo mô hình RBAC (*Role-Based Access Control*) với ba nhóm.
+We design a sample application following the RBAC (*Role-Based Access Control*) model with three groups.
 
-| Chủ thể | Authentication | Authorities được cấp | Ý nghĩa |
+| Principal | Authentication | Granted Authorities | Meaning |
 | --- | --- | --- | --- |
-| **Anonymous** | Không có tài khoản đăng nhập; Spring Security có thể tạo anonymous token nội bộ | Không có `ROLE_USER`/`ROLE_ADMIN` | Chỉ truy cập nội dung công khai |
-| **USER — Linh** | Đã xác thực | `ROLE_USER` | Xem dữ liệu cá nhân và nội dung dành cho thành viên |
-| **ADMIN — Root** | Đã xác thực | `ROLE_ADMIN` | Xem thông tin cá nhân và nội dung quản trị; được phép xem phần thành viên qua rule tường minh |
+| **Anonymous** | No signed-in account; Spring Security may create an internal anonymous token | No `ROLE_USER`/`ROLE_ADMIN` | Can only access public content |
+| **USER — Linh** | Authenticated | `ROLE_USER` | Can view personal info and member-only content |
+| **ADMIN — Root** | Authenticated | `ROLE_ADMIN` | Can view personal info and administrative content; permitted into the member area via an explicit rule |
 
-Hai quyết định thiết kế đáng chú ý:
+Two design decisions are worth noting:
 
-1. **Admin không tự động kế thừa USER.** Spring Security không mặc định suy ra `ROLE_ADMIN` bao hàm `ROLE_USER`. Nếu ứng dụng muốn cả hai truy cập khu vực thành viên, có thể viết `hasAnyRole("USER", "ADMIN")`, cấp cả hai authorities cho admin hoặc định nghĩa role hierarchy một cách rõ ràng.
-2. **Anonymous không phải “một user có username anonymousUser”.** Spring Security có thể dựng `AnonymousAuthenticationToken` để xử lý thống nhất nhưng `authenticated()` không xem anonymous như người dùng đã đăng nhập. Không tự kiểm tra riêng `isAuthenticated()` của anonymous token rồi cho phép truy cập.
+1. **Admin does not automatically inherit USER.** Spring Security does not assume by default that `ROLE_ADMIN` implies `ROLE_USER`. If the application wants both to access the member area, it can use `hasAnyRole("USER", "ADMIN")`, grant both authorities to admin, or explicitly define a role hierarchy.
+2. **Anonymous is not "a user with username anonymousUser".** Spring Security may build an `AnonymousAuthenticationToken` for uniform handling, but `authenticated()` does not treat anonymous as a signed-in user. Do not manually check `isAuthenticated()` on an anonymous token and grant access based on that.
 
-Trong bài này, tài khoản admin chỉ cần `ROLE_ADMIN`; rule dành cho thành viên cho phép **cả USER và ADMIN**. Cách thiết kế này giúp kiểm tra chính xác khác biệt giữa “được phép vì rule” và “được phép vì kế thừa role”.
+In this lesson, the admin account only needs `ROLE_ADMIN`; the member rule permits **both USER and ADMIN**. This design clearly tests the difference between "allowed by rule" and "allowed by role inheritance".
 
-### 1.1. Role name khác authority string
+### 1.1. Role Names Differ from Authority Strings
 
-Trong cấu hình phổ biến của Spring Security:
+In standard Spring Security configuration:
 
-- `hasRole("ADMIN")` kỳ vọng authority `ROLE_ADMIN`.
-- `hasAuthority("ROLE_ADMIN")` kiểm tra chính xác chuỗi `ROLE_ADMIN`.
-- `hasAuthority("ADMIN")` kiểm tra chuỗi `ADMIN`, **khác** `ROLE_ADMIN`.
-- `@WithMockUser(roles = "ADMIN")` tạo authority `ROLE_ADMIN`.
-- `@WithMockUser(authorities = "ROLE_ADMIN")` sử dụng authority đúng như khai báo.
-- `roles("ROLE_ADMIN")` không phải cách dùng đúng của những helper thêm sẵn tiền tố.
+- `hasRole("ADMIN")` expects the `ROLE_ADMIN` authority.
+- `hasAuthority("ROLE_ADMIN")` checks the exact string `ROLE_ADMIN`.
+- `hasAuthority("ADMIN")` checks the string `ADMIN`, which is **different** from `ROLE_ADMIN`.
+- `@WithMockUser(roles = "ADMIN")` creates the `ROLE_ADMIN` authority.
+- `@WithMockUser(authorities = "ROLE_ADMIN")` uses the authority exactly as declared.
+- `roles("ROLE_ADMIN")` is not the proper usage for helpers that automatically add the prefix.
 
-Nếu API sử dụng JWT Resource Server, scope `reports.read` thường ánh xạ sang `SCOPE_reports.read` chứ **không** tự trở thành `ROLE_ADMIN`. Ma trận phải ghi rõ mình dùng role/authority nào, không chỉ viết nhãn “đã có quyền”.
+If an API uses a JWT Resource Server, the `reports.read` scope typically maps to `SCOPE_reports.read` and does **not** automatically become `ROLE_ADMIN`. The matrix must specify exactly which role/authority is used, rather than just writing a generic "authorized" label.
 
-## 2. Định nghĩa tài nguyên và hợp đồng truy cập
+## 2. Defining Resources and Access Contracts
 
-Chúng ta chọn năm endpoint có ý nghĩa độc lập:
+We choose five endpoints with distinct purposes:
 
-| Mã chính sách | HTTP method và URL | Quy tắc | Kết quả thành công |
+| Policy ID | HTTP Method and URL | Rule | Success Outcome |
 | --- | --- | --- | --- |
 | `P-PUBLIC` | `GET /api/public/catalog` | `permitAll()` | **200 OK** |
-| `P-ME` | `GET /api/me` | `authenticated()` | **200 OK**, hiển thị tên người gọi |
+| `P-ME` | `GET /api/me` | `authenticated()` | **200 OK**, returns the caller's name |
 | `P-MEMBER` | `GET /api/member/home` | `hasAnyRole("USER", "ADMIN")` | **200 OK** |
 | `P-ADMIN-READ` | `GET /api/admin/summary` | `hasRole("ADMIN")` | **200 OK** |
-| `P-ADMIN-WRITE` | `POST /api/admin/reports` | `hasRole("ADMIN")` **và CSRF hợp lệ** trong cấu hình session/browser bảo vệ CSRF | **201 Created** |
+| `P-ADMIN-WRITE` | `POST /api/admin/reports` | `hasRole("ADMIN")` **and valid CSRF** in a CSRF-protected session/browser setup | **201 Created** |
 
-Giữ một quy tắc dự phòng `anyRequest().denyAll()` để đường dẫn chưa được liệt kê không trở thành tài nguyên công khai chỉ vì thiếu matcher.
+Keep a fallback `anyRequest().denyAll()` rule so that unlisted paths do not accidentally become public resources simply due to a missing matcher.
 
-Trong ví dụ Servlet bên dưới, ứng dụng bật **HTTP Basic** để entry point của request chưa xác thực trả 401 thay vì redirect form login. Spring Security vẫn bật **CSRF protection** mặc định cho request thay đổi trạng thái như POST. Vì vậy, ma trận cho POST sẽ **gắn CSRF token hợp lệ ở mọi actor**, kể cả anonymous, nhằm đo riêng kết quả authentication/authorization.
+In the Servlet examples below, the application enables **HTTP Basic** so that the entry point for unauthenticated requests returns 401 instead of a form login redirect. Spring Security still enables **CSRF protection** by default for state-changing requests such as POST. Therefore, the POST row in the matrix **includes a valid CSRF token for every actor**, including anonymous, in order to isolate and measure authentication/authorization results.
 
-Sau đó, ta có một ma trận thứ hai kiểm tra trường hợp **không có CSRF**. Nếu bỏ qua điều này, một POST bị 403 do CSRF có thể bị hiểu sai thành “user thiếu role”.
+Afterward, we include a second matrix testing the **missing CSRF** scenario. Skipping this could cause a 403 caused by CSRF on a POST to be misinterpreted as "the user lacks the required role".
 
-## 3. Ma trận quyền chuẩn: actor × endpoint
+## 3. Standard Authorization Matrix: Actor × Endpoint
 
-Với các điều kiện đã xác định (HTTP Basic entry point, POST có CSRF token hợp lệ), ma trận là:
+Under the defined conditions (HTTP Basic entry point, POST with a valid CSRF token), the matrix is:
 
 | Request | ANONYMOUS | USER | ADMIN |
 | --- | --- | --- | --- |
@@ -72,67 +72,67 @@ Với các điều kiện đã xác định (HTTP Basic entry point, POST có CS
 | `GET /api/me` | **401** DENY | **200** ALLOW | **200** ALLOW |
 | `GET /api/member/home` | **401** DENY | **200** ALLOW | **200** ALLOW |
 | `GET /api/admin/summary` | **401** DENY | **403** DENY | **200** ALLOW |
-| `POST /api/admin/reports` + CSRF hợp lệ | **401** DENY | **403** DENY | **201** ALLOW |
+| `POST /api/admin/reports` + valid CSRF | **401** DENY | **403** DENY | **201** ALLOW |
 
-### 3.1. Vì sao POST của anonymous được kỳ vọng 401 thay vì 403?
+### 3.1. Why Is an Anonymous POST Expected to Return 401 Instead of 403?
 
-Khi gửi **CSRF token hợp lệ**, request không bị `CsrfFilter` chặn do thiếu token. Nó tiếp tục tới authorization rule yêu cầu `ROLE_ADMIN`. Vì anonymous chưa được xác thực, entry point HTTP Basic của ví dụ trả 401. **Nếu không gửi CSRF**, request có thể bị chặn sớm bằng 403 bất kể actor là ai. Test không được dùng 403 thiếu CSRF làm bằng chứng rule `hasRole("ADMIN")` đã chạy.
+When sending a **valid CSRF token**, the request is not blocked by `CsrfFilter` for a missing token. It proceeds to the authorization rule requiring `ROLE_ADMIN`. Since anonymous is unauthenticated, the example's HTTP Basic entry point returns 401. **Without CSRF**, the request may be blocked early with 403 regardless of the actor. Tests must not use a 403 from missing CSRF as proof that the `hasRole("ADMIN")` rule executed.
 
-### 3.2. Vì sao cần đủ cả 15 ô?
+### 3.2. Why Are All 15 Cells Necessary?
 
-- Ba ô public khẳng định endpoint thực sự **công khai** cho mọi actor, không vô tình bắt đăng nhập.
-- Các ô anonymous ở tài nguyên bảo vệ phát hiện rule vô tình bị đổi thành `permitAll()`.
-- Các ô USER ở khu vực admin phát hiện việc quyền quản trị được nới rộng thành `authenticated()` hoặc `hasRole("USER")`.
-- Các ô ADMIN xác nhận người đủ quyền thực sự sử dụng được API.
-- Các ô POST có CSRF xác minh role mà không nhầm với phản hồi 403 từ CSRF filter.
+- The three public cells confirm the endpoint is truly **public** for all actors, without accidentally requiring login.
+- The anonymous cells on protected resources detect if a rule was accidentally changed to `permitAll()`.
+- The USER cells on admin routes detect if administrative permissions were broadened to `authenticated()` or `hasRole("USER")`.
+- The ADMIN cells confirm authorized callers can actually use the API.
+- The POST cells with CSRF verify the role without confusing it with a 403 response from the CSRF filter.
 
-Một bài test “admin vào được summary” chỉ bao phủ **1/15 ô**. Nó không phải đại diện đáng tin cậy cho toàn bộ chính sách.
+A single test verifying "admin can access summary" covers only **1/15 cells**. It is not a reliable proxy for the overall policy.
 
-### 3.3. Bổ sung ma trận bảo vệ CSRF
+### 3.3. Supplementing the Matrix with CSRF Protection
 
-Đối với `POST /api/admin/reports` trong cấu hình CSRF mặc định:
+For `POST /api/admin/reports` under the default CSRF configuration:
 
-| Chủ thể | CSRF token | Kỳ vọng | Điều chứng minh |
+| Principal | CSRF Token | Expected | What It Proves |
 | --- | --- | --- | --- |
-| ADMIN | Hợp lệ | **201** | Đúng role và CSRF |
-| ADMIN | Thiếu | **403** | CSRF filter không bỏ qua admin |
-| ADMIN | Sai | **403** | Invalid token bị chặn |
-| USER | Hợp lệ | **403** | Có token không tạo ra quyền admin |
-| ANONYMOUS | Hợp lệ | **401** | Có token không tạo ra authentication |
-| ANONYMOUS | Thiếu | **403** | CSRF có thể chặn trước authentication |
+| ADMIN | Valid | **201** | Correct role and CSRF |
+| ADMIN | Missing | **403** | CSRF filter does not exempt admin |
+| ADMIN | Invalid | **403** | Invalid token is blocked |
+| USER | Valid | **403** | Having a token does not grant admin permission |
+| ANONYMOUS | Valid | **401** | Having a token does not establish authentication |
+| ANONYMOUS | Missing | **403** | CSRF may block before authentication |
 
-Các số trạng thái trên là **kỳ vọng của fixture đang được xây**. Với form login, OAuth2 Login, Bearer-only stateless APIs hoặc CSRF policy tùy biến, có thể có các kết quả khác. Không sao chép nguyên ma trận HTTP status sang ứng dụng khác mà không kiểm tra entry point và security chains.
+These status codes are **expectations for the fixture being built**. For form login, OAuth2 Login, Bearer-only stateless APIs, or custom CSRF policies, results may differ. Do not copy an HTTP status matrix verbatim to another application without inspecting its entry point and security chains.
 
-## 4. Biến ma trận thành kiến trúc kiểm thử
+## 4. Turning the Matrix into a Testing Architecture
 
-Một ma trận nên trải qua ba lớp kiểm thử, không dùng một helper để thay thế tất cả:
+A matrix should span three testing layers rather than relying on one helper to substitute for everything:
 
 ```mermaid
 flowchart TB
-    P["Định nghĩa policy: actor × HTTP request × điều kiện"]
+    P["Define policy: actor × HTTP request × conditions"]
     P --> M["Policy matrix: ALLOW / DENY"]
     M --> A["Authorization tests: MockMvc / WebTestClient + mock principal"]
-    M --> B["Authentication tests: Basic / JWT / OAuth2 credentials thật"]
-    M --> C["Live HTTP tests: header, cookie và server boundary"]
-    A --> V["Kiểm tra rule và authorities"]
+    M --> B["Authentication tests: real Basic / JWT / OAuth2 credentials"]
+    M --> C["Live HTTP tests: headers, cookies, and server boundary"]
+    A --> V["Verify rules and authorities"]
     B --> V
     C --> V
-    V --> R["CI regression: ma trận tiếp tục đúng"]
+    V --> R["CI regression: matrix continues to hold"]
 ```
 
-**Tầng 1 — Authorization matrix:** dùng `@WithMockUser`, `with(user(...))` hoặc `mockUser()`. Nhanh, ổn định, chủ đích bỏ qua password verification.
+**Layer 1 — Authorization matrix:** uses `@WithMockUser`, `with(user(...))`, or `mockUser()`. Fast, deterministic, and intentionally skips password verification.
 
-**Tầng 2 — Authentication boundary:** gửi HTTP Basic credentials hoặc Bearer JWT thật vào filter chain để bảo đảm người dùng thực tế được chuyển thành authorities đúng; credentials sai không được chấp nhận. Đây là bước khác với gắn principal test.
+**Layer 2 — Authentication boundary:** sends real HTTP Basic credentials or a Bearer JWT into the filter chain to ensure real users are resolved into the right authorities; invalid credentials must be rejected. This is distinct from injecting a test principal.
 
-**Tầng 3 — Live HTTP boundary:** mở server ở random port, gửi header/cookie qua TCP tới server thật. Chỉ cần một số hành trình đại diện nếu phần lớn ma trận đã được phủ bởi tầng 1.
+**Layer 3 — Live HTTP boundary:** starts a server on a random port and sends headers/cookies over TCP to a real server. Only a few representative journeys are needed if the bulk of the matrix is covered by Layer 1.
 
-Với module `SPRING_SECURITY_TESTING`, cả Servlet MockMvc và Reactive WebTestClient đều có thể diễn tả các policy trên; chọn đúng công cụ theo application type.
+Within the `SPRING_SECURITY_TESTING` module, both Servlet MockMvc and Reactive WebTestClient can express these policies; choose the appropriate tool based on the application type.
 
-## 5. Cấu hình ứng dụng Spring MVC/Servlet cho bài tập
+## 5. Configuring the Spring MVC/Servlet Application for the Exercise
 
-Các đoạn code trong mục 5–9 tạo thành **một ứng dụng mẫu** dựa trên Java 17+, Spring Boot 3.x và Spring Security 6.x. Khi sử dụng phiên bản khác, kiểm tra lại package/import và migration guide tương ứng; đặc biệt các phiên bản Spring Boot lớn có thể thay đổi package test auto-configuration.
+The code snippets in sections 5–9 form **one sample application** based on Java 17+, Spring Boot 3.x, and Spring Security 6.x. When using other versions, verify the corresponding packages/imports and migration guides; in particular, major Spring Boot releases may change test auto-configuration packages.
 
-### 5.1. Dependencies Gradle
+### 5.1. Gradle Dependencies
 
 ```groovy
 dependencies {
@@ -144,9 +144,9 @@ dependencies {
 }
 ```
 
-Ưu tiên dependency management do Spring Boot cung cấp thay vì pin một `spring-security-test` không tương thích với runtime Security. Khi project sử dụng Maven, chọn những starter tương đương và cùng release train.
+Prefer dependency management provided by Spring Boot rather than pinning a `spring-security-test` version incompatible with the Security runtime. When a project uses Maven, select the equivalent starters from the same release train.
 
-### 5.2. SecurityFilterChain theo đúng bảng
+### 5.2. SecurityFilterChain Matching the Table
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -189,21 +189,21 @@ class MatrixSecurityConfig {
 }
 ```
 
-**Điểm cần hiểu:**
+**Key points to understand:**
 
-- Matcher được xét theo thứ tự khai báo; mỗi URL/method phải khớp với policy tương ứng.
-- `GET /api/public/catalog` công khai, nhưng **POST cùng path không tự được công khai** vì matcher giới hạn theo HTTP method.
-- `hasRole("ADMIN")` yêu cầu authority `ROLE_ADMIN` theo quy ước mặc định.
-- `hasAnyRole("USER","ADMIN")` thể hiện rõ việc cả hai nhóm được vào khu vực thành viên.
-- `anyRequest().denyAll()` phòng tránh đường dẫn mới vô tình bị mở.
-- `httpBasic()` tạo entry point API; tắt form login giúp các test anonymous GET trong ví dụ có kết quả 401 nhất quán.
-- `csrf()` vẫn bảo vệ POST. Cấp role admin **không** là lý do để miễn CSRF.
+- Matchers are evaluated in declaration order; each URL/method must align with its corresponding policy.
+- `GET /api/public/catalog` is public, but **POST on the same path is not automatically public** because the matcher is restricted by HTTP method.
+- `hasRole("ADMIN")` requires the `ROLE_ADMIN` authority by default convention.
+- `hasAnyRole("USER","ADMIN")` explicitly expresses that both groups can enter the member area.
+- `anyRequest().denyAll()` prevents newly added paths from being accidentally exposed.
+- `httpBasic()` establishes an API entry point; disabling form login gives the anonymous GET tests in this example a consistent 401 outcome.
+- `csrf()` still protects POST. Granting the admin role **is not** a reason to exempt CSRF.
 
-Nếu ứng dụng có nhiều `SecurityFilterChain`, các URL có thể bị xử lý bởi chain khác; cần kiểm tra `securityMatcher(...)` và thứ tự chain thay vì chỉ xem một bean.
+If the application has multiple `SecurityFilterChain` beans, URLs may be handled by a different chain; inspect `securityMatcher(...)` and chain ordering rather than checking only one bean.
 
-### 5.3. Cấu hình user thật cho test Basic
+### 5.3. Configuring Real Users for Basic Tests
 
-Để phân biệt “mock principal” và “credentials được kiểm tra thật”, tạo hai user fixture:
+To distinguish between a "mock principal" and "actively verified credentials", create two fixture users:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -239,11 +239,11 @@ class MatrixTestUsersConfig {
 }
 ```
 
-Cấu hình này chỉ dùng **tài khoản và mật khẩu ví dụ**. Không đưa password hoặc API credential production vào source test. Với user store thực, role mapping có thể nằm trong `UserDetailsService` hoặc IdP claims converter: bài test trong bộ nhớ chỉ mô phỏng authorities, còn test authentication phải kiểm tra mapping thật.
+This configuration uses **example accounts and passwords only**. Never place production passwords or API credentials in test sources. With a real user store, role mapping may live in `UserDetailsService` or an IdP claims converter: in-memory tests only simulate authorities, whereas authentication tests must verify the real mapping.
 
-Ở đây root **không có `ROLE_USER`**. Root vẫn vào được `/api/member/home` vì rule cố ý sử dụng `hasAnyRole("USER", "ADMIN")`. Điều này loại bỏ suy đoán “admin tự nhiên thừa hưởng role user”.
+Here root **does not have `ROLE_USER`**. Root can still access `/api/member/home` because the rule intentionally uses `hasAnyRole("USER", "ADMIN")`. This eliminates the assumption that "admin naturally inherits the user role".
 
-### 5.4. Controller với output rõ ràng
+### 5.4. Controller with Clear Output
 
 ```java
 import java.util.Map;
@@ -287,15 +287,15 @@ class MatrixApiController {
 }
 ```
 
-Controller không tự kiểm tra `if (username.equals("root"))`; việc phân quyền nằm ở Spring Security. Kết quả `/api/me` giúp khẳng định handler nhận đúng principal name, nhưng không nên trả toàn bộ authorities, password, session ID hoặc Bearer token trong API production.
+The controller does not manually check `if (username.equals("root"))`; access control belongs to Spring Security. The `/api/me` output confirms the handler receives the expected principal name, though production APIs should not expose full authorities, passwords, session IDs, or Bearer tokens.
 
-## 6. Chuyển 15 ô thành một bài kiểm thử bảng với MockMvc
+## 6. Turning 15 Cells into a Table-Driven Test with MockMvc
 
-Cách kiểm thử dễ mở rộng là dùng JUnit 5 `@ParameterizedTest`, mỗi hàng dữ liệu biểu diễn **actor, HTTP method, path, expected status**.
+A scalable testing approach uses JUnit 5 `@ParameterizedTest`, where each row represents **actor, HTTP method, path, expected status**.
 
-Test sử dụng `with(user(...))` của `spring-security-test` để chủ động cấp một principal giả lập, tách mục tiêu kiểm tra **authorization** khỏi Basic password verification.
+The test uses `with(user(...))` from `spring-security-test` to explicitly supply a mock principal, separating **authorization** verification from Basic password verification.
 
-### 6.1. Lớp test có đủ ba loại actor
+### 6.1. Test Class Covering All Three Actor Types
 
 ```java
 import java.util.stream.Stream;
@@ -344,7 +344,7 @@ class AuthorizationMatrixMvcTest {
 
     static Stream<Arguments> permissionMatrix() {
         return Stream.of(
-            // GET public: cả ba nhóm được phép.
+            // GET public: all three groups are allowed.
             new Case("P-PUBLIC", Actor.ANONYMOUS,
                 Verb.GET, "/api/public/catalog", 200),
             new Case("P-PUBLIC", Actor.USER,
@@ -352,7 +352,7 @@ class AuthorizationMatrixMvcTest {
             new Case("P-PUBLIC", Actor.ADMIN,
                 Verb.GET, "/api/public/catalog", 200),
 
-            // GET me: chỉ cần đã xác thực.
+            // GET me: authentication required.
             new Case("P-ME", Actor.ANONYMOUS,
                 Verb.GET, "/api/me", 401),
             new Case("P-ME", Actor.USER,
@@ -360,7 +360,7 @@ class AuthorizationMatrixMvcTest {
             new Case("P-ME", Actor.ADMIN,
                 Verb.GET, "/api/me", 200),
 
-            // GET member: USER hoặc ADMIN.
+            // GET member: USER or ADMIN.
             new Case("P-MEMBER", Actor.ANONYMOUS,
                 Verb.GET, "/api/member/home", 401),
             new Case("P-MEMBER", Actor.USER,
@@ -368,7 +368,7 @@ class AuthorizationMatrixMvcTest {
             new Case("P-MEMBER", Actor.ADMIN,
                 Verb.GET, "/api/member/home", 200),
 
-            // GET admin: chỉ ADMIN.
+            // GET admin: ADMIN only.
             new Case("P-ADMIN-READ", Actor.ANONYMOUS,
                 Verb.GET, "/api/admin/summary", 401),
             new Case("P-ADMIN-READ", Actor.USER,
@@ -376,7 +376,7 @@ class AuthorizationMatrixMvcTest {
             new Case("P-ADMIN-READ", Actor.ADMIN,
                 Verb.GET, "/api/admin/summary", 200),
 
-            // POST admin: các hàng này đều có CSRF hợp lệ.
+            // POST admin: all these rows include valid CSRF.
             new Case("P-ADMIN-WRITE", Actor.ANONYMOUS,
                 Verb.POST, "/api/admin/reports", 401),
             new Case("P-ADMIN-WRITE", Actor.USER,
@@ -407,22 +407,22 @@ class AuthorizationMatrixMvcTest {
 }
 ```
 
-Phần quan trọng ở cấu trúc test là các kiểu `MockMvc`, `MockHttpServletRequestBuilder` và JUnit Jupiter parameterized test.
+The important parts of the test structure are `MockMvc`, `MockHttpServletRequestBuilder`, and the JUnit Jupiter parameterized test.
 
-**Tính chất đáng chú ý:**
+**Notable characteristics:**
 
-- Không tạo principal cho `Actor.ANONYMOUS`, để Spring Security xử lý request chưa đăng nhập.
-- Chỉ gắn `ROLE_USER` hoặc `ROLE_ADMIN` khi scenario yêu cầu, không dùng `@WithMockUser(roles="ADMIN")` ở **cấp class** vì sẽ làm sai những ô anonymous.
-- Với POST, test luôn gửi `csrf()` hợp lệ để 403 (nếu có) xuất phát từ **authorization** chứ không chỉ do thiếu CSRF.
-- Dùng `.andExpect(status().is(...))` theo từng case; failure message của parameterized test chứa actor, path và policy.
-- Không dùng `@AutoConfigureMockMvc(addFilters = false)`; test phải giữ Spring Security filter chain thật.
-- Không tái sử dụng session/authentication giữa các case. Mỗi lần `mvc.perform(...)` dùng một request được xây mới.
+- No principal is created for `Actor.ANONYMOUS`, allowing Spring Security to handle the unauthenticated request.
+- `ROLE_USER` or `ROLE_ADMIN` is attached only when the scenario requires it; avoid placing `@WithMockUser(roles="ADMIN")` at the **class level** because it would corrupt the anonymous cells.
+- For POST, the test always sends a valid `csrf()` so that any 403 comes from **authorization** rather than merely a missing CSRF token.
+- Uses `.andExpect(status().is(...))` per case; the failure message of the parameterized test includes the actor, path, and policy.
+- Does not use `@AutoConfigureMockMvc(addFilters = false)`; the test must retain the real Spring Security filter chain.
+- Does not reuse sessions or authentication across cases. Each `mvc.perform(...)` uses a freshly constructed request.
 
-**Giới hạn:** `with(user(...))` cung cấp sẵn authentication. Các ca này không chứng minh mật khẩu “reader-only” hoặc “admin-only” đã được `AuthenticationManager` kiểm tra. Chúng chứng minh **ma trận authorization** khi chủ thể đã có authorities đúng.
+**Limitation:** `with(user(...))` pre-populates authentication. These cases do not prove that the passwords `"reader-only"` or `"admin-only"` were checked by `AuthenticationManager`. They prove the **authorization matrix** when the principal already holds the right authorities.
 
-### 6.2. Nếu không dùng ParameterizedTest
+### 6.2. Without Using ParameterizedTest
 
-Có thể bắt đầu với một class đơn giản dùng `@WithMockUser` ở cấp method:
+You can start with a simpler class using method-level `@WithMockUser`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -443,13 +443,13 @@ void adminCanReadAdminSummary() throws Exception {
 }
 ```
 
-Những method này được đặt trong một test class có `MockMvc` và context như phần trước. `@WithMockUser` tiện cho một vài case riêng lẻ, nhưng với ma trận lớn, dữ liệu tách khỏi code giúp giảm việc copy/paste và dễ audit coverage.
+These methods belong in a test class configured with `MockMvc` and the context shown earlier. `@WithMockUser` is convenient for a few individual cases, but for large matrices, separating data from code reduces copy/paste and makes coverage easier to audit.
 
-Không cần vừa dùng `@WithMockUser` vừa thêm `with(user(...))` cho cùng một scenario nếu không có chủ đích; hai cách setup identity có thể làm test khó hiểu.
+There is no need to combine `@WithMockUser` with `with(user(...))` in the same scenario unless intentional; two ways of setting up identity can make tests harder to follow.
 
-## 7. Kiểm tra nội dung response, không chỉ HTTP status
+## 7. Asserting Response Content, Not Just HTTP Status
 
-Một status 200 có thể xuất hiện vì endpoint khác được match hoặc filter chain bị bỏ qua. Với vài ca quan trọng, nên assert thêm dữ liệu controller trả về.
+A 200 status can occur if another endpoint matched or if the filter chain was bypassed. For key cases, assert the payload returned by the controller as well.
 
 ```java
 import static org.springframework.test.web.servlet.result
@@ -483,9 +483,9 @@ void authorizedAdminCreatesReport() throws Exception {
 }
 ```
 
-Ở hệ thống có database thật, còn cần assert tác dụng phụ: báo cáo đã được tạo **đúng tenant/owner** hay chưa, data không bị ghi khi request bị từ chối. Một 201 không tự chứng minh dữ liệu domain hợp lệ.
+In systems with a real database, also assert side effects: was the report created under the **right tenant/owner**, and was no data written when a request was denied? A 201 alone does not prove domain data validity.
 
-### 7.1. Kiểm tra tài nguyên công khai đúng nghĩa
+### 7.1. Verifying Public Resources Are Truly Public
 
 ```java
 @Test
@@ -496,11 +496,11 @@ void publicCatalogIsAvailableWithoutCredentials() throws Exception {
 }
 ```
 
-Nếu toàn bộ test đều gửi `with(user())`, có thể không phát hiện public endpoint vô tình bị bảo vệ bởi `authenticated()`. Hãy giữ ít nhất một test anonymous thành công ở từng nhóm tài nguyên công khai quan trọng.
+If all tests send `with(user())`, you might miss a public endpoint accidentally locked behind `authenticated()`. Keep at least one passing anonymous test for each important group of public resources.
 
-### 7.2. Kiểm tra route lạ không trở thành public
+### 7.2. Verifying Unlisted Routes Do Not Become Public
 
-Với `anyRequest().denyAll()`, request tới một URL chưa được liệt kê không được phép đi qua authorization. Tuy nhiên, **status HTTP cụ thể** phụ thuộc trạng thái authentication và entry point; với anonymous có thể là 401, còn với principal đã xác thực thường là 403.
+With `anyRequest().denyAll()`, a request to an unlisted URL cannot pass authorization. However, the **exact HTTP status** depends on authentication state and the entry point; for anonymous it may be 401, whereas for an authenticated principal it is typically 403.
 
 ```java
 @Test
@@ -512,11 +512,11 @@ void unknownApiIsDeniedForAuthenticatedUser()
 }
 ```
 
-Khi thay đổi matchers, ca này hữu ích để ngăn một `anyRequest().permitAll()` vô tình mở rộng bề mặt API. Nếu ứng dụng chủ đích trả 404 cho URL không tồn tại, cần thiết kế contract phù hợp và phân biệt HTTP routing với authorization.
+When modifying matchers, this case helps prevent an `anyRequest().permitAll()` from accidentally widening the API surface. If the application intentionally returns 404 for nonexistent URLs, design an appropriate contract and distinguish HTTP routing from authorization.
 
-## 8. CSRF là một chiều kiểm thử riêng, không phải role mới
+## 8. CSRF Is a Separate Testing Dimension, Not a New Role
 
-Với Spring Security Servlet khi CSRF mặc định được bật, POST/PUT/PATCH/DELETE thường bị bảo vệ. Người có role ADMIN **không** tự được miễn CSRF.
+In Spring Security Servlet with default CSRF enabled, POST/PUT/PATCH/DELETE requests are generally protected. Holding the ADMIN role **does not** automatically exempt a caller from CSRF.
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -547,23 +547,23 @@ void csrfTokenDoesNotGrantUserAdminPermission()
 }
 ```
 
-Cả ba trường hợp trả 403 nhưng **lý do khác nhau**:
+All three scenarios return 403, yet for **different reasons**:
 
-- Admin thiếu token: CSRF chặn.
-- Admin gửi token sai: CSRF chặn.
-- USER gửi token hợp lệ: CSRF cho qua nhưng authorization `hasRole("ADMIN")` từ chối.
+- Admin missing token: blocked by CSRF.
+- Admin sending invalid token: blocked by CSRF.
+- USER sending valid token: passes CSRF, then denied by `hasRole("ADMIN")` authorization.
 
-Đừng khẳng định một POST trả 403 chứng minh rule role đang hoạt động nếu request còn thiếu CSRF. Ngược lại, không tắt CSRF toàn ứng dụng để làm test của USER trở nên “dễ đọc” hơn; nên bổ sung token hợp lệ vào những trường hợp muốn đo **chỉ role**.
+Do not claim a 403 on a POST proves the role rule is working if the request lacks CSRF. Conversely, do not disable CSRF application-wide just to make USER tests "easier to read"; add a valid token to cases meant to measure **role alone**.
 
-**Với API stateless chỉ nhận Bearer token từ Authorization header**, chính sách CSRF có thể khác. Nếu tắt CSRF theo một threat model đã review, ma trận cần cập nhật điều kiện đó và có test bảo vệ phù hợp. Đừng dùng ví dụ này làm quy tắc tắt/bật CSRF cho mọi hệ thống.
+**For stateless APIs that only accept Bearer tokens from the Authorization header**, the CSRF policy may differ. If CSRF is disabled based on a reviewed threat model, update the matrix condition accordingly and include appropriate protective tests. Do not treat this example as a blanket rule for enabling or disabling CSRF across all systems.
 
-## 9. Kiểm tra role mapping thực tế bằng HTTP Basic
+## 9. Verifying Real Role Mapping with HTTP Basic
 
-Các case dùng `with(user())` tạo principal kiểm thử. Nếu cấu hình user store bị sai, chẳng hạn tài khoản root trong `UserDetailsService` không có `ROLE_ADMIN`, ma trận vẫn có thể xanh.
+Cases using `with(user())` fabricate a test principal. If the user store is misconfigured — for example, the root account in `UserDetailsService` lacks `ROLE_ADMIN` — the matrix could still pass.
 
-Bởi vậy cần một nhóm **authentication integration** gửi credentials qua HTTP Basic, đi qua filter và provider thật.
+Therefore, we need an **authentication integration** group that sends credentials via HTTP Basic through the real filter and provider.
 
-### 9.1. Test password đúng/sai cho USER
+### 9.1. Testing Valid/Invalid Passwords for USER
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -622,18 +622,18 @@ class BasicCredentialBoundaryMvcTest {
 }
 ```
 
-Khác biệt so với `with(user(...))`:
+How this differs from `with(user(...))`:
 
-- `httpBasic("linh", "reader-only")` tạo **HTTP Authorization header** của request MockMvc.
-- `BasicAuthenticationFilter` (hoặc cấu hình tương ứng) và `AuthenticationManager`/`UserDetailsService`/`PasswordEncoder` phải kiểm tra credentials.
-- Authorities được lấy từ user store fixture, **không** do test post-processor cấp sẵn.
-- Kết quả xác thực sai password phải bị từ chối.
+- `httpBasic("linh", "reader-only")` constructs the **HTTP Authorization header** of the MockMvc request.
+- `BasicAuthenticationFilter` (or equivalent configuration) and `AuthenticationManager`/`UserDetailsService`/`PasswordEncoder` must verify the credentials.
+- Authorities come from the fixture user store, **not** injected by a test post-processor.
+- Authentication with a wrong password must be rejected.
 
-Tuy nhiên, `MockMvc` vẫn chạy trong JVM, **không mở TCP socket**. Với yêu cầu kiểm tra header đi qua proxy hoặc cookie/network, phải dùng live HTTP test.
+However, `MockMvc` still runs inside the JVM and **does not open a TCP socket**. When you need to test headers traversing proxies or cookies/networking, use a live HTTP test.
 
-### 9.2. Không dùng @WithMockUser trong credential-boundary test
+### 9.2. Do Not Use @WithMockUser in Credential-Boundary Tests
 
-Ví dụ **không có giá trị để chứng minh password verification**:
+Example that has **no value in proving password verification**:
 
 ```java
 @WithMockUser(roles = "ADMIN")
@@ -644,21 +644,21 @@ void notARealPasswordTest() throws Exception {
 }
 ```
 
-Kết quả 200 chỉ có ý nghĩa đối với authorization với principal đã được dựng sẵn. Test mật khẩu cần request mang credentials thực và không cài trước authentication được tin cậy.
+The 200 result is meaningful only for authorization with a pre-constructed principal. Password tests require a request carrying real credentials without pre-installing a trusted authentication.
 
-## 10. Kiểm tra ma trận qua HTTP server thật
+## 10. Verifying the Matrix Over a Live HTTP Server
 
-Khi acceptance criterion yêu cầu “client gửi header đến server và server áp dụng policy”, có thể chạy Spring Boot trên cổng ngẫu nhiên với `WebTestClient.bindToServer()`.
+When an acceptance criterion requires "a client sends headers to the server and the server enforces the policy", you can run Spring Boot on a random port with `WebTestClient.bindToServer()`.
 
-Thêm WebTestClient vào test classpath của ứng dụng MVC theo dependency được quản lý tương thích; một cách phổ biến ở Boot 3.x là:
+Add `WebTestClient` to the MVC application's test classpath using a compatible managed dependency; a common option in Boot 3.x is:
 
 ```groovy
 testImplementation 'org.springframework.boot:spring-boot-starter-webflux'
 ```
 
-Thêm starter này cho **test** không có nghĩa phải chuyển ứng dụng Servlet sang Reactive. Hãy xác nhận application type thực tế, nhất là ở project có nhiều starters.
+Adding this starter for **tests** does not mean switching the Servlet application to Reactive. Always confirm the actual application type, especially in projects with multiple starters.
 
-### 10.1. Live HTTP smoke tests
+### 10.1. Live HTTP Smoke Tests
 
 ```java
 import java.time.Duration;
@@ -728,15 +728,15 @@ class LiveAuthorizationMatrixTest {
 }
 ```
 
-Đây là phép kiểm tra **địa chỉ URL, HTTP headers, server port và filter chain thật**, nhưng vẫn không bao gồm reverse proxy, TLS termination, API gateway hay browser. Nếu những thành phần đó là ranh giới cần kiểm thử, base URL phải đi qua chúng.
+This tests **real URLs, HTTP headers, server ports, and the filter chain**, though it still excludes reverse proxies, TLS termination, API gateways, or browsers. If those components are part of the boundary under test, the base URL must go through them.
 
-Với POST có CSRF trong một live HTTP session, test phải lấy token hợp lệ từ server và gửi kèm cookie/session tương ứng. Không thể dùng `with(csrf())` của MockMvc như một “CSRF header” tự truyền qua mạng.
+For a POST with CSRF in a live HTTP session, the test must retrieve a valid token from the server and send it along with the matching cookie/session. You cannot use MockMvc's `with(csrf())` as a "CSRF header" transmitted over the network.
 
-## 11. WebFlux: áp dụng cùng ma trận với WebTestClient
+## 11. WebFlux: Applying the Same Matrix with WebTestClient
 
-Nếu ứng dụng được triển khai bằng WebFlux, **bảng quyền không thay đổi chỉ vì framework Reactive**; điều thay đổi là security pipeline và công cụ test.
+If the application is built with WebFlux, **the permission table does not change simply because the framework is Reactive**; what changes are the security pipeline and the testing tools.
 
-### 11.1. Reactive SecurityWebFilterChain tương ứng
+### 11.1. Corresponding Reactive SecurityWebFilterChain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -778,9 +778,9 @@ class ReactiveMatrixSecurityConfig {
 }
 ```
 
-Trong một project **Reactive thuần**, dùng `spring-boot-starter-webflux` và `spring-boot-starter-security`; không sao chép Servlet SecurityFilterChain vào đó. Các endpoint tương đương phải tồn tại để kiểm tra đúng status, response và principal.
+In a **pure Reactive** project, use `spring-boot-starter-webflux` and `spring-boot-starter-security`; do not copy a Servlet `SecurityFilterChain` into it. Equivalent endpoints must exist to verify the proper status, response, and principal.
 
-### 11.2. WebTestClient với mockUser()
+### 11.2. WebTestClient with mockUser()
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -863,27 +863,27 @@ class ReactiveMatrixWebTest {
 }
 ```
 
-Các helper WebFlux được thiết kế cho **mock-server WebTestClient**, nơi Spring Security Test có thể thiết lập authentication trong Reactive security context của request. Chúng không “gửi mock principal qua mạng” tới ứng dụng khác. Với live `bindToServer()`, phải gửi Basic/Bearer credentials hoặc session cookie qua HTTP.
+The WebFlux helpers are designed for **mock-server WebTestClient**, where Spring Security Test can populate authentication in the request's Reactive security context. They do not "send a mock principal over the network" to another application. With live `bindToServer()`, you must send Basic/Bearer credentials or session cookies over HTTP.
 
-Lưu ý `Reactor Context` khác với `SecurityContextHolder` dựa trên ThreadLocal của Servlet. Khi chẩn đoán một test WebFlux trả 403, cần phân biệt thiếu authority và không có authentication trong subscriber context.
+Note that `Reactor Context` differs from Servlet's ThreadLocal-based `SecurityContextHolder`. When diagnosing a 403 in a WebFlux test, distinguish between a missing authority and missing authentication in the subscriber context.
 
-## 12. JWT/OAuth2/OIDC: không lấy scope thay thế role khi chưa thiết kế
+## 12. JWT/OAuth2/OIDC: Do Not Substitute Scopes for Roles Without Design
 
-Một hệ thống có thể nhận danh tính từ nhiều cơ chế:
+A system may receive identity from multiple mechanisms:
 
-- HTTP Basic từ `UserDetailsService`.
-- Session sau form login hoặc OAuth2 Login.
-- JWT Bearer từ Resource Server.
-- OIDC user sau login.
-- Opaque access token qua introspection.
+- HTTP Basic from `UserDetailsService`.
+- Session after form login or OAuth2 Login.
+- JWT Bearer from a Resource Server.
+- OIDC user after login.
+- Opaque access token via introspection.
 
-**Ma trận quyền là một đặc tả policy chung**, nhưng mỗi authentication mechanism phải ánh xạ principal/authorities vào cùng ngôn ngữ quyền của ứng dụng một cách có chủ đích.
+**An authorization matrix is a shared policy specification**, but each authentication mechanism must intentionally map principals/authorities into the application's common permission vocabulary.
 
-Ví dụ token JWT có `scope=reports.read` thường tạo `SCOPE_reports.read`, không tạo `ROLE_ADMIN`. Nếu policy quản trị dùng `hasRole("ADMIN")`, một token chỉ có scope đó không đủ quyền. Đừng chuyển rule thành `permitAll()` hoặc tự cho mọi Bearer token role admin để test xanh.
+For example, a JWT token with `scope=reports.read` typically produces `SCOPE_reports.read`, not `ROLE_ADMIN`. If the admin policy uses `hasRole("ADMIN")`, a token carrying only that scope is insufficient. Do not change the rule to `permitAll()` or grant admin roles to every Bearer token just to make tests pass.
 
-### 12.1. Mock JWT chỉ dùng để kiểm tra authorization
+### 12.1. Mock JWT Only for Testing Authorization
 
-Ví dụ Servlet Resource Server **trong một cấu hình test riêng có endpoint/policy phù hợp**:
+Servlet Resource Server example **within a separate test configuration with matching endpoints/policies**:
 
 ```java
 mvc.perform(get("/api/admin/summary")
@@ -897,52 +897,52 @@ mvc.perform(get("/api/admin/summary")
     .andExpect(status().isForbidden());
 ```
 
-Ở đây `jwt()` tạo principal/JWT authentication giả lập, không kiểm tra chữ ký, `iss`, `aud` hoặc `exp`. Các ca hữu ích để kiểm tra **quy tắc ADMIN**, nhưng chưa phải integration test của JWT decoder. Nếu cần xác minh token thật, gửi `Authorization: Bearer <signedToken>` với một JWT đã ký bằng test key và decoder/validators thật.
+Here `jwt()` creates a mock principal/JWT authentication without verifying signature, `iss`, `aud`, or `exp`. These cases are useful for verifying the **ADMIN rule**, but they are not integration tests of the JWT decoder. To verify a real token, send `Authorization: Bearer <signedToken>` with a JWT signed by a test key and validated by real decoders/validators.
 
-### 12.2. OAuth2/OIDC Login và authorized client
+### 12.2. OAuth2/OIDC Login and Authorized Clients
 
-Các helper `oauth2Login()`, `oidcLogin()` và các biến thể Reactive có thể cung cấp OAuth2/OIDC principal để test authorization với authorities được ánh xạ. Chúng **không** tự chạy redirect, kiểm tra `state`, Authorization Code + PKCE, token exchange hoặc validation ID token.
+The `oauth2Login()`, `oidcLogin()`, and Reactive variants supply an OAuth2/OIDC principal to test authorization with mapped authorities. They **do not** run redirects, verify `state`, execute Authorization Code + PKCE, perform token exchange, or validate ID tokens.
 
-Với một ma trận quyền dựa trên người dùng đăng nhập qua OIDC, có hai nhóm test:
+For an authorization matrix based on OIDC logins, there are two test groups:
 
-1. **Mapping/authorization:** OIDC principal đã xác thực giả lập với/không có `ROLE_ADMIN`; kiểm tra 200/403.
-2. **Protocol integration:** dùng IdP test hoặc local stub để chứng minh callback/claims được ứng dụng xác minh và chuyển thành authorities đúng, rồi truy cập tài nguyên bảo vệ.
+1. **Mapping/authorization:** mock authenticated OIDC principal with/without `ROLE_ADMIN`; verify 200/403.
+2. **Protocol integration:** use a test IdP or local stub to prove callbacks/claims are verified by the application and mapped to the right authorities, then access protected resources.
 
-Không coi `OAuth2AuthorizedClient` — đối tượng mang access token để gọi downstream — là bằng chứng tự động rằng browser request hiện tại có `ROLE_ADMIN`.
+Do not treat `OAuth2AuthorizedClient` — the object carrying an access token for downstream calls — as automatic proof that the current browser request holds `ROLE_ADMIN`.
 
-## 13. Role/authority không thay thế quy tắc sở hữu tài nguyên
+## 13. Roles/Authorities Do Not Replace Resource Ownership Rules
 
-Ma trận USER/ADMIN/ANONYMOUS là **điểm bắt đầu**, không đủ cho mọi chính sách sản phẩm. Ví dụ hai người dùng đều có `ROLE_USER`, nhưng Linh không được đọc hóa đơn riêng của Nam.
+A USER/ADMIN/ANONYMOUS matrix is a **starting point**, not sufficient for every product policy. For example, two users both hold `ROLE_USER`, yet Linh must not read Nam's private invoices.
 
-Nếu API mở rộng thành:
+If the API expands to:
 
 ```http
 GET /api/users/{userId}/invoices/{invoiceId}
 ```
 
-thì phải bổ sung trục **quyền sở hữu**:
+then an **ownership** axis must be added:
 
-| Actor | Tài nguyên của mình | Tài nguyên người khác |
+| Actor | Own Resource | Someone Else's Resource |
 | --- | --- | --- |
-| ANONYMOUS | Không được | Không được |
-| USER | Được nếu domain policy cho phép | Không được, trừ khi được chia sẻ hợp lệ |
-| ADMIN | Theo quyền quản trị được phê duyệt | Theo policy audit/privacy, không mặc nhiên được mọi thứ |
+| ANONYMOUS | Not allowed | Not allowed |
+| USER | Allowed if domain policy permits | Not allowed, unless explicitly shared |
+| ADMIN | According to approved admin privileges | According to audit/privacy policy, not unconditionally everything |
 
-Một test chỉ kiểm tra `hasRole("USER")` có thể bỏ sót **IDOR/BOLA** khi người dùng đổi `userId` hoặc `invoiceId` trong URL. Khi API có dữ liệu theo tenant, thêm trục tenant isolation; khi có trạng thái nghiệp vụ, thêm trục ownership/state. Đừng thay chúng bằng việc mặc định mọi admin đều được đọc mọi dữ liệu riêng tư.
+A test checking only `hasRole("USER")` can miss **IDOR/BOLA** when a user changes `userId` or `invoiceId` in the URL. When the API holds multi-tenant data, add a tenant isolation axis; when domain states apply, add an ownership/state axis. Do not bypass these by letting every admin read all private data by default.
 
-## 14. Bảo đảm test thực sự đi qua security filters
+## 14. Ensuring Tests Actually Traverse Security Filters
 
-Một nguyên nhân “xanh giả” phổ biến là setup test bypass chính cơ chế cần xác minh.
+A common cause of "false greens" is a test setup that bypasses the very mechanism it needs to verify.
 
-### 14.1. Sai khi dùng MockMvc không có security
+### 14.1. Mistake: Using MockMvc Without Security
 
 ```java
 @AutoConfigureMockMvc(addFilters = false)
 ```
 
-Với thiết lập này, các test controller có thể trả 200 dù security rules trong ứng dụng không chạy. Không dùng nó để kết luận ma trận đã được bảo vệ.
+With this setting, controller tests can return 200 even when the application's security rules do not run. Do not use it to conclude the matrix is protected.
 
-Khi tự dựng `MockMvc` bằng `MockMvcBuilders.webAppContextSetup(...)`, nên tích hợp Spring Security:
+When building `MockMvc` manually with `MockMvcBuilders.webAppContextSetup(...)`, integrate Spring Security:
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -951,40 +951,40 @@ MockMvc mvc = MockMvcBuilders
     .build();
 ```
 
-`springSecurity()` ở đây là `SecurityMockMvcConfigurers.springSecurity()`. Khi dùng `@SpringBootTest + @AutoConfigureMockMvc` với filters bật, Spring Boot thường tự tích hợp filter chain.
+Here `springSecurity()` is `SecurityMockMvcConfigurers.springSecurity()`. When using `@SpringBootTest + @AutoConfigureMockMvc` with filters enabled, Spring Boot typically integrates the filter chain automatically.
 
-### 14.2. Không chỉ dùng status 200
+### 14.2. Do Not Rely Only on Status 200
 
-Nếu một đường dẫn bị đổi thành `permitAll()`, ô ADMIN nhận 200 vẫn xanh. Các ô USER nhận 403 và ANONYMOUS nhận 401 phải thất bại, cảnh báo regression.
+If a route is changed to `permitAll()`, the ADMIN 200 cell still passes. The USER 403 and ANONYMOUS 401 cells must fail to alert on the regression.
 
-Nếu một đường dẫn bị đổi thành `authenticated()`, ô ADMIN và USER đều có thể nhận 200; ô USER cho route admin sẽ phát hiện policy bị nới.
+If a route is changed to `authenticated()`, both ADMIN and USER may receive 200; the USER cell on the admin route will catch the relaxed policy.
 
-Nếu một đường dẫn bị đổi thành `denyAll()`, cả USER và ADMIN bị chặn; các ô positive sẽ phát hiện policy bị thắt sai.
+If a route is changed to `denyAll()`, both USER and ADMIN are blocked; the positive cells will catch the overly strict policy.
 
-Ma trận có cả allow/deny phát hiện hai hướng lỗi: **nới quyền ngoài ý muốn** và **khóa nhầm người có quyền hợp lệ**.
+A matrix with both allow and deny cases catches regressions in both directions: **unintended privilege expansion** and **accidentally locking out authorized callers**.
 
-### 14.3. Chẩn đoán 401, 403, 302
+### 14.3. Diagnosing 401, 403, 302
 
-| Kết quả | Khả năng thường gặp | Kiểm tra đầu tiên |
+| Result | Common Cause | Check First |
 | --- | --- | --- |
-| **401** | Không có credentials hoặc authentication thất bại tại API entry point | Header, provider/decoder, authentication |
-| **403** | Authenticated nhưng thiếu quyền, hoặc CSRF từ chối | Authorities, URL/method rules, CSRF |
-| **302/303** | Login redirect hoặc success/failure handler | Header `Location`, cơ chế session/login |
-| **200/201 ngoài mong đợi** | Rule quá rộng, principal bị cấp sai, filters bị tắt | Matcher, chain, test fixture |
+| **401** | Missing credentials or authentication failed at API entry point | Headers, provider/decoder, authentication |
+| **403** | Authenticated but lacking permission, or rejected by CSRF | Authorities, URL/method rules, CSRF |
+| **302/303** | Login redirect or success/failure handler | `Location` header, session/login configuration |
+| **Unexpected 200/201** | Overly broad rule, wrong principal injected, filters disabled | Matchers, chains, test fixtures |
 
-Đừng sửa expected 401 thành 403 “cho test xanh” nếu nguyên nhân là CSRF chặn trước authorization. Cũng không đổi `hasRole("ADMIN")` thành `hasAuthority("ADMIN")` chỉ vì một helper đã tạo sai authority string.
+Do not change an expected 401 to 403 "to make the test pass" if the root cause is CSRF blocking before authorization. Likewise, do not change `hasRole("ADMIN")` to `hasAuthority("ADMIN")` merely because a test helper created the wrong authority string.
 
-## 15. Tạo ma trận có thể duy trì trong CI
+## 15. Making the Matrix Maintainable in CI
 
-Ma trận quyền không nên là bảng tĩnh bị bỏ quên sau lần đầu viết test. Khi thêm endpoint hoặc vai trò mới, cập nhật:
+An authorization matrix should not be a static table forgotten after initial test creation. Whenever a new endpoint or role is added, update:
 
-1. **Policy ID:** Tài nguyên, method, role/authority, CSRF, ownership, cơ chế login.
-2. **Allow cases:** Ai được truy cập?
-3. **Deny cases:** Anonymous, thiếu quyền, sai credentials/token và tài nguyên không thuộc sở hữu.
+1. **Policy ID:** Resource, method, role/authority, CSRF, ownership, login mechanism.
+2. **Allow cases:** Who is allowed access?
+3. **Deny cases:** Anonymous, insufficient privileges, wrong credentials/token, and non-owned resources.
 4. **Test boundary:** MockMvc/WebTestClient mock principal, real provider, live HTTP, OAuth2/IdP stub.
-5. **CI gate:** Suite nào chạy trên mọi pull request? Suite nào cần môi trường ngoài?
+5. **CI gate:** Which suite runs on every pull request? Which suite requires external environments?
 
-Ví dụ tổ chức lớp test:
+Example test class organization:
 
 ```text
 src/test/java/com/example/security/
@@ -1000,9 +1000,9 @@ src/test/java/com/example/security/
     ReactiveMatrixWebTest.java
 ```
 
-Nếu một project chỉ dùng Servlet, không bắt buộc tạo thêm Reactive test. Những class trên minh họa **cách phân tầng có mục đích**, không phải yêu cầu phải chạy mọi lớp cùng lúc trong một module.
+If a project uses Servlet only, adding Reactive tests is not required. The classes above illustrate **purposeful layering**, not a requirement to run every layer simultaneously in a single module.
 
-### 15.1. JUnit tags và PR gate
+### 15.1. JUnit Tags and PR Gates
 
 ```java
 @Tag("web")
@@ -1014,39 +1014,38 @@ class AuthorizationMatrixMvcTest { /* ... */ }
 class LiveAuthorizationMatrixTest { /* ... */ }
 ```
 
-Có thể cấu hình Gradle tasks chạy unit/web trên mỗi PR và live HTTP/protocol tests theo chính sách CI của đội. Nếu dùng `includeTags`, phải bảo đảm các test không có tier tag không bị **loại khỏi việc phát hiện** mà không ai biết.
+Gradle tasks can be configured to run unit/web tests on every PR and live HTTP/protocol tests according to the team's CI policy. If using `includeTags`, ensure tests without a tier tag are not **silently excluded from discovery**.
 
-Ma trận phải được review khi thay đổi `SecurityFilterChain`, `SecurityWebFilterChain`, `@PreAuthorize`, mappers từ JWT/OIDC claims hoặc cách browser session hoạt động.
+The matrix must be reviewed whenever changing `SecurityFilterChain`, `SecurityWebFilterChain`, `@PreAuthorize`, JWT/OIDC claim mappers, or browser session behavior.
 
-### 15.2. Không dựa vào thứ tự test hoặc state chung
+### 15.2. Do Not Rely on Test Ordering or Shared State
 
-Mỗi scenario nên tự tạo request/credentials/session cần thiết, tránh phụ thuộc bài test chạy trước đã đăng nhập. Với live HTTP integration, các thay đổi database/session store có thể nằm ở server thread khác; `@Transactional` trong test method không mặc nhiên rollback side effects của live server. Hãy dùng dữ liệu test cô lập và cleanup có kiểm soát.
+Each scenario should construct its own required request/credentials/session, avoiding reliance on a previous test having logged in. With live HTTP integration, database/session store mutations may occur on another server thread; `@Transactional` on a test method does not automatically roll back live server side effects. Use isolated test data and controlled cleanup.
 
-Nếu bật parallel test execution, đừng dùng một singleton mutable chứa “current user” hoặc một cookie/session chung cho mọi actor. Bộ ma trận sẽ mất giá trị nếu một case USER vô tình kế thừa authentication của ADMIN.
+If parallel test execution is enabled, do not use a mutable singleton holding a "current user" or a shared cookie/session across actors. The matrix loses its value if a USER case accidentally inherits ADMIN authentication.
 
-## 16. Bài thực hành tổng hợp
+## 16. Integrated Hands-On Exercise
 
-Bắt đầu với ứng dụng có năm endpoint và bảng 15 ô ở mục 3. Thực hiện theo thứ tự:
+Start with an application having the five endpoints and the 15-cell table from section 3. Execute in order:
 
-1. **Đặc tả:** Ghi lại ba actor `ANONYMOUS`, `USER`, `ADMIN`; năm URL/method; rules `permitAll`, `authenticated`, `hasAnyRole`, `hasRole`; condition CSRF cho POST.
-2. **Cấu hình:** Viết `SecurityFilterChain` có các matcher tường minh và `anyRequest().denyAll()`. Giữ HTTP Basic để test unauthenticated trả 401 và bật CSRF cho POST.
-3. **Ma trận MockMvc:** Dùng `@ParameterizedTest` hoặc một test method cho mỗi ô. Với USER/ADMIN, tạo mock principal với roles chính xác. Với POST, gửi CSRF hợp lệ để đo role; đối chiếu tất cả 15 status mong đợi.
-4. **CSRF riêng:** Test admin POST thiếu CSRF, token sai và USER có token đúng. Giải thích vì sao cả ba có thể nhận 403 nhưng do các nguyên nhân khác nhau.
-5. **Authentication thật:** Gửi `httpBasic("linh","reader-only")` và `httpBasic("root","admin-only")`; kiểm tra identities và role mapping. Thử password sai; không dùng `@WithMockUser` cho ca này.
-6. **Live HTTP:** Khởi động cổng ngẫu nhiên và dùng `WebTestClient.bindToServer()`; xác nhận anonymous vẫn vào public, USER không được vào admin, ADMIN được vào admin.
-7. **Negative regression:** Tạm sửa rule `/api/admin/summary` thành `permitAll()` trong nhánh thực hành. Chạy lại ma trận, quan sát ô USER/ANONYMOUS thất bại, rồi **hoàn nguyên cấu hình**.
-8. **Mở rộng:** Nếu API có JWT, OIDC hoặc WebFlux, giữ ma trận **policy** nhưng thay cách cung cấp authentication cho đúng ranh giới; thêm các test decoder/callback/authority mapping khi cần.
-9. **CI:** Đặt authorization matrix và CSRF tests vào PR gate. Kiểm tra báo cáo failed tests có actor, URL, HTTP method và policy ID dễ tra cứu.
+1. **Specification:** Document the three actors `ANONYMOUS`, `USER`, `ADMIN`; the five URL/methods; rules `permitAll`, `authenticated`, `hasAnyRole`, `hasRole`; and the CSRF condition for POST.
+2. **Configuration:** Write `SecurityFilterChain` with explicit matchers and `anyRequest().denyAll()`. Keep HTTP Basic so unauthenticated tests return 401 and keep CSRF enabled for POST.
+3. **MockMvc Matrix:** Use `@ParameterizedTest` or one test method per cell. For USER/ADMIN, create mock principals with exact roles. For POST, send valid CSRF to isolate role checks; verify all 15 expected statuses.
+4. **Dedicated CSRF:** Test admin POST without CSRF, with an invalid token, and USER with a valid token. Explain why all three may receive 403 for different reasons.
+5. **Real Authentication:** Send `httpBasic("linh","reader-only")` and `httpBasic("root","admin-only")`; verify identities and role mapping. Test a wrong password; do not use `@WithMockUser` for this case.
+6. **Live HTTP:** Start on a random port and use `WebTestClient.bindToServer()`; confirm anonymous still reaches public, USER cannot reach admin, and ADMIN can reach admin.
+7. **Negative Regression:** Temporarily change the `/api/admin/summary` rule to `permitAll()` on a practice branch. Re-run the matrix, observe the USER/ANONYMOUS cells fail, then **revert the configuration**.
+8. **Extension:** If the API uses JWT, OIDC, or WebFlux, keep the **policy** matrix while swapping how authentication is supplied to match the right boundary; add decoder/callback/authority-mapping tests where needed.
+9. **CI:** Put authorization matrix and CSRF tests into the PR gate. Ensure failed test reports display actor, URL, HTTP method, and policy ID clearly.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao ma trận có 15 ô thay vì chỉ có “admin được truy cập”?
-- Vì sao POST admin không gửi CSRF có thể nhận 403 ngay cả khi đã có `ROLE_ADMIN`?
-- Vì sao `@WithMockUser(roles="ADMIN")` không kiểm tra mật khẩu của admin?
-- Vì sao root có thể truy cập `/api/member/home` dù không có `ROLE_USER`?
-- Một JWT có `SCOPE_reports.read` có tự vượt qua `hasRole("ADMIN")` không?
-- Vì sao sau khi bỏ security filters một số test 200 vẫn có thể xanh, nhưng bộ negative tests phải báo lỗi?
-- Khi có tài nguyên thuộc từng user/tenant, cần bổ sung trục nào ngoài ba actor?
+- Why does the matrix have 15 cells instead of only testing "admin can access"?
+- Why might an admin POST without CSRF receive 403 even when holding `ROLE_ADMIN`?
+- Why does `@WithMockUser(roles="ADMIN")` not verify the admin's password?
+- Why can root access `/api/member/home` despite not having `ROLE_USER`?
+- Does a JWT with `SCOPE_reports.read` automatically pass `hasRole("ADMIN")`?
+- Why can some 200 tests still pass after disabling security filters, while the negative test suite must fail?
+- When resources belong to individual users/tenants, what additional axis is needed beyond the three actors?
 
-**Tiêu chí hoàn thành:** Người học xây được **ma trận quyền có thể chạy thành test** với ba nhóm chủ thể, năm tài nguyên và các trường hợp allow/deny; phân biệt đúng 401 (chưa xác thực), 403 (thiếu quyền hoặc bị CSRF chặn) và 200/201; chứng minh rule qua `MockMvc`/`WebTestClient`, và xác nhận ít nhất một ranh giới credentials thật. Quan trọng nhất, khi ai đó vô tình mở một tài nguyên admin cho USER hoặc ANONYMOUS, **bộ test phải thất bại** — đó mới là bằng chứng ma trận đang bảo vệ chính sách.
-
+**Completion criteria:** Learners have built an **executable authorization matrix** covering three principal groups, five resources, and allow/deny cases; properly distinguished 401 (unauthenticated), 403 (insufficient permissions or blocked by CSRF), and 200/201; proven the rules via `MockMvc`/`WebTestClient`; and verified at least one real credential boundary. Most importantly, if someone accidentally exposes an admin resource to USER or ANONYMOUS, **the test suite must fail** — that is the proof that the matrix is protecting the policy.

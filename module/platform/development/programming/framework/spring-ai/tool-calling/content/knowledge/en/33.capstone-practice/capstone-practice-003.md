@@ -1,86 +1,86 @@
-# Thêm ToolContext để cô lập dữ liệu theo người dùng và tenant
+# Adding ToolContext to Isolate Data by User and Tenant
 
-> **Chương:** Thực hành tổng hợp · **Module:** SPRING_AI_TOOL_CALLING · **Phiên bản đối chiếu:** Spring AI **2.1.0 GA** (tháng 11/2026), Spring Boot 4.x và Spring Security. Bài này kết hợp `@Tool`, `@ToolParam`, `ToolCallback`, JSON schema, `ToolContext`, `ChatClient` và `ToolCallingAdvisor` vào một tình huống nhiều người dùng/nhiều tenant. Các class nghiệp vụ được khai báo ngay trong ví dụ; hệ thống thực tế cần kết nối cơ sở dữ liệu, provider AI và xác thực đã cấu hình.
+> **Chapter:** Capstone Practice · **Module:** SPRING_AI_TOOL_CALLING · **Reference Versions:** Spring AI **2.1.0 GA** (November 2026), Spring Boot 4.x, and Spring Security. This lesson combines `@Tool`, `@ToolParam`, `ToolCallback`, JSON schema, `ToolContext`, `ChatClient`, and `ToolCallingAdvisor` in a multi-user/multi-tenant scenario. Business classes are declared right in the examples; a real system needs configured database connections, AI providers, and authentication.
 
-## 1. Mục tiêu và tiêu chí hoàn thành
+## 1. Objectives and Completion Criteria
 
-Xây dựng chức năng trợ lý tra cứu đơn hàng cho SaaS có hai tenant: **ALPHA** và **BETA**. Cả hai có thể sở hữu đơn hàng mang mã hiển thị `ORD-42`. Mỗi người dùng chỉ xem được đơn thuộc tenant mà họ đang được phép truy cập và thuộc chính mình.
+Build an order-lookup assistant feature for a SaaS with two tenants: **ALPHA** and **BETA**. Both can own an order with display code `ORD-42`. Each user can only view orders belonging to a tenant they are permitted to access and owned by themselves.
 
-Người dùng ALPHA hỏi: “Tình trạng đơn ORD-42 của tôi?”. Mô hình chọn tool `get_order` và chỉ cung cấp `orderId="ORD-42"`. Java tự bổ sung `tenantId="ALPHA"`, `userId="alice"` từ danh tính đã xác thực; repository truy vấn theo **cả ba điều kiện** `tenant_id`, `owner_user_id`, `order_no`. Nếu người dùng BETA cố nhắc tên ALPHA trong prompt, truy vấn vẫn gắn với BETA và không lấy được hàng của ALPHA.
+An ALPHA user asks: "What is the status of my order ORD-42?" The model selects the `get_order` tool and supplies only `orderId="ORD-42"`. Java automatically adds `tenantId="ALPHA"` and `userId="alice"` from the authenticated identity; the repository queries by **all three conditions**: `tenant_id`, `owner_user_id`, and `order_no`. If a BETA user tries mentioning ALPHA in the prompt, the query still binds to BETA and cannot retrieve ALPHA's row.
 
-Đến cuối bài, bạn cần chứng minh được:
+By the end of this lesson, you need to prove:
 
-1. `tenantId` / `userId` không phải đối số JSON mà model có quyền tự điền.
-2. Ngữ cảnh được tạo **riêng cho từng HTTP request** từ principal đã xác thực, sau khi kiểm tra quyền chọn tenant.
-3. Tool **fail closed** khi thiếu ngữ cảnh hoặc khi dữ liệu không thuộc phạm vi; database áp dụng ràng buộc ở lệnh truy vấn.
-4. Một bean `ChatClient` và bean `@Tool` có thể phục vụ đồng thời nhiều người dùng mà không lưu tenant hiện tại vào mutable field.
-5. Cả các case hợp lệ, khác tenant, khác owner, prompt injection, nhiều tool call, streaming và lỗi đều được kiểm thử.
+1. `tenantId` / `userId` are not JSON arguments that the model is allowed to fill in itself.
+2. Context is created **separately per HTTP request** from the authenticated principal after verifying tenant-selection permission.
+3. The tool **fails closed** when context is missing or when data falls outside the scope; the database enforces the constraint in the query statement.
+4. A single `ChatClient` bean and `@Tool` bean can serve multiple users concurrently without storing the current tenant in a mutable field.
+5. Valid cases, cross-tenant, cross-owner, prompt injection, multiple tool calls, streaming, and error cases are all tested.
 
-**Giới hạn của giải pháp:** `ToolContext` giúp đưa dữ liệu không do model quyết định đến tool. Nó **không** tự xác thực người dùng, không tự giới hạn kết quả query, không tự phân vùng chat memory hoặc cache và không thay thế kiểm tra quyền ở service.
+**Scope of the solution:** `ToolContext` delivers data not chosen by the model to the tool. It does **not** authenticate users on its own, bound query results, partition chat memory or caches, or replace service-level permission checks.
 
-## 2. Kiến trúc và ranh giới tin cậy
+## 2. Architecture and Trust Boundaries
 
 ```mermaid
 flowchart TD
-    H["HTTP request: question + tenant được chọn"] --> S["Spring Security: xác thực JWT"]
-    S --> A["TenantMembershipService: kiểm tra user thuộc tenant"]
-    A --> C["Tạo Map theo request: tenantId + userId"]
+    H["HTTP request: question + selected tenant"] --> S["Spring Security: verify JWT"]
+    S --> A["TenantMembershipService: verify user belongs to tenant"]
+    A --> C["Build per-request Map: tenantId + userId"]
     C --> CC["ChatClient.prompt().toolContext(scope)"]
-    CC --> L["Model chỉ thấy prompt + tool name / JSON schema"]
+    CC --> L["Model only sees prompt + tool name / JSON schema"]
     L --> R["Tool call: get_order({orderId: ORD-42})"]
     R --> T["ToolCallingAdvisor → @Tool + ToolContext"]
-    C -. "Ngữ cảnh nội bộ" .-> T
-    T --> Q["OrderReadService: xác thực scope + ACL"]
+    C -. "Internal context" .-> T
+    T --> Q["OrderReadService: verify scope + ACL"]
     Q --> D[("SQL: tenant_id AND owner_user_id AND order_no")]
-    D --> V["OrderToolResult: dữ liệu đã lọc"]
+    D --> V["OrderToolResult: filtered data"]
     V --> L
-    L --> O["Câu trả lời người dùng"]
+    L --> O["Answer to user"]
 ```
 
-| Vùng dữ liệu | Ai cung cấp? | Có thể tin để cấp quyền không? |
+| Data zone | Who provides it? | Can it be trusted for authorization? |
 | --- | --- | --- |
-| Câu hỏi, `orderId`, chỉ dẫn “xem tenant BETA” | Người dùng / model | **Không**; là input không đáng tin |
-| JWT đã xác thực: `sub` và `iss` | Spring Security sau khi xác minh token | Có thể dùng làm **danh tính đầu vào**; phải xác minh tenant membership và audience phù hợp |
-| Tenant đang chọn trong URL | Người dùng chọn | Chỉ trở thành scope hợp lệ **sau khi server kiểm tra membership** |
-| `ToolContext` chứa `tenantId` / `userId` | Ứng dụng tạo ở ranh giới tin cậy | Chỉ đáng tin khi mọi đường tạo nó đều lấy từ principal và ACL server |
-| `ToolResponseMessage` / câu trả lời | Java service → Spring AI → model | Model nhìn thấy **kết quả tool**, do đó phải lọc fields trước khi trả |
-| Chat memory, RAG, cache, MCP server | Các thành phần khác | Có **ranh giới phân quyền riêng**; `ToolContext` không tự phân vùng chúng |
+| Question, `orderId`, instruction "view tenant BETA" | User / model | **No**; untrusted input |
+| Verified JWT: `sub` and `iss` | Spring Security after verifying token | Can be used as **input identity**; must verify tenant membership and matching audience |
+| Selected tenant in URL | User selection | Only becomes a valid scope **after the server verifies membership** |
+| `ToolContext` containing `tenantId` / `userId` | Application built at trust boundary | Only trustworthy when every creation path derives it from the principal and server ACL |
+| `ToolResponseMessage` / answer | Java service → Spring AI → model | The model sees **tool results**, so fields must be filtered before returning |
+| Chat memory, RAG, cache, MCP server | Other components | Have **separate authorization boundaries**; `ToolContext` does not partition them automatically |
 
-Trong Spring AI 2.1, `ToolCallingAdvisor` được `ChatClient` đăng ký mặc định và sở hữu vòng lặp. Model chỉ phát đề nghị gọi tool, `ToolCallingManager` tìm callback rồi thực thi trong ứng dụng. Khi có nhiều lời gọi tool trong cùng một lượt, mỗi callback nhận context của request hiện tại. Gọi `ChatModel` trực tiếp lại chỉ trả tool calls để ứng dụng tự điều phối; khi đó caller vẫn phải chuyển `ToolContext` vào `ToolCallingChatOptions` và giữ đúng scope qua từng vòng.
+In Spring AI 2.1, `ToolCallingAdvisor` is registered by default on `ChatClient` and owns the loop. The model only emits tool-call requests; `ToolCallingManager` resolves callbacks and executes them inside the application. When multiple tool calls occur in the same turn, each callback receives the current request's context. Calling `ChatModel` directly only returns raw tool calls for the application to orchestrate itself; in that case, the caller must still pass `ToolContext` into `ToolCallingChatOptions` and preserve the same scope across turns.
 
-## 3. Thiết kế contract: chỉ để model chọn mã đơn
+## 3. Contract Design: Let the Model Choose Only the Order Code
 
-Hãy bắt đầu bằng phân chia rõ **đối số do model cung cấp** và **scope do server cung cấp**:
+Start by cleanly separating **model-supplied arguments** from **server-supplied scope**:
 
 ```text
-Model thấy tool definition:
+Tool definition seen by model:
   name: get_order
-  parameters: { orderId: string }  // chỉ mã đơn
+  parameters: { orderId: string }  // order code only
 
-Model đề nghị:
+Model proposes:
   get_order({"orderId":"ORD-42"})
 
-Server đã xác thực request:
+Server authenticated request:
   tenantId = "ALPHA"
   userId   = "alice"
 
-Java @Tool thực thi:
+Java @Tool executes:
   findVisible("ALPHA", "alice", "ORD-42")
 ```
 
-Nếu định nghĩa tool là `getOrder(String tenantId, String userId, String orderId)`, cả ba trở thành đầu vào mà model có thể tự điền, làm tăng nguy cơ truy vấn sai phạm vi. Thêm prompt “bạn chỉ được đọc tenant hiện tại” không giải quyết được vấn đề quyền: prompt có thể bị sửa, hiểu sai hoặc bị prompt injection. Trong bài này chỉ `orderId` thuộc schema; `ToolContext` là tham số hệ thống được Spring AI truyền riêng cho method.
+If the tool is defined as `getOrder(String tenantId, String userId, String orderId)`, all three become inputs the model can populate itself, increasing the risk of out-of-scope queries. Adding a prompt "you may only read the current tenant" does not solve authorization: prompts can be altered, misunderstood, or bypassed by prompt injection. In this lesson, only `orderId` belongs to the schema; `ToolContext` is a system parameter passed separately to the method by Spring AI.
 
-Hai DTO dùng xuyên suốt:
+Two DTOs used throughout:
 
 ```java
-// DTO trả từ tầng dữ liệu, chỉ chứa những field được phép xuất cho model.
+// DTO returned from the data layer, containing only fields allowed for the model.
 public record OrderView(
         String orderNo,
         String status,
         long totalMinorUnits) {
 }
 
-// Tool trả trạng thái có cấu trúc; không trả entity chứa secret/PII.
+// Tool returns structured status; never return entities containing secrets/PII.
 public record OrderToolResult(
         String code,
         OrderView order) {
@@ -99,15 +99,15 @@ public record OrderToolResult(
 }
 ```
 
-`totalMinorUnits` là số tiền theo đơn vị nhỏ nhất (ví dụ đồng nếu hệ thống lưu VND như số nguyên); trong dự án thật phải công bố currency rõ ràng. Không trả thông tin thanh toán, địa chỉ giao hàng, email khách hoặc trường tenant nội bộ chỉ để model có “thêm context”.
+`totalMinorUnits` is the amount in minor currency units (e.g., cents or dong when stored as integers); in a real project, explicitly declare the currency. Never return payment details, shipping addresses, customer emails, or internal tenant fields just to give the model "extra context."
 
-## 4. Tầng dữ liệu: scope phải nằm trong truy vấn
+## 4. Data Layer: Scope Must Live Inside the Query
 
-Phân quyền phải được áp dụng **trước khi đọc dữ liệu**. Một repository chỉ tra `WHERE order_no = :orderNo` rồi trả toàn bộ entity cho Java lọc sau sẽ tăng nguy cơ lọt dữ liệu vào log, cache hoặc kết quả tool. Dưới đây là cách tra có ràng buộc tenant và owner ngay tại SQL. Ví dụ dùng Spring JDBC và bảng minh họa `customer_orders`.
+Authorization must be applied **before reading data**. A repository that only queries `WHERE order_no = :orderNo` and returns the full entity for Java to filter afterward increases the risk of leaking data into logs, caches, or tool results. Below is a query constrained by both tenant and owner right in SQL. The example uses Spring JDBC and an illustrative `customer_orders` table.
 
 ```sql
--- DDL minh họa (PostgreSQL / H2), dùng khóa tổng hợp để mã đơn
--- được phép trùng giữa hai tenant.
+-- Illustrative DDL (PostgreSQL / H2), using a composite key so order codes
+-- are allowed to overlap across two tenants.
 CREATE TABLE customer_orders (
     tenant_id      VARCHAR(80)  NOT NULL,
     order_no       VARCHAR(80)  NOT NULL,
@@ -123,7 +123,7 @@ INSERT INTO customer_orders VALUES
 ('ALPHA', 'ORD-99', 'charlie', 'PAID', 90000);
 ```
 
-Repository dùng tham số ràng buộc, không ghép SQL từ nội dung model:
+The repository uses parameterized binding, never concatenating SQL from model output:
 
 ```java
 import java.util.Map;
@@ -162,17 +162,17 @@ public class OrderReadRepository {
 }
 ```
 
-Với dữ liệu ví dụ: `("ALPHA","alice","ORD-42")` thấy đơn SHIPPED; `("BETA","bob","ORD-42")` thấy đơn PENDING; `("ALPHA","alice","ORD-99")` **không thấy** đơn của charlie; `("BETA","alice","ORD-42")` không thấy đơn của bob. Với hệ thống lớn, cân nhắc thêm row-level security ở database, composite index tương ứng và scope trong khóa cache để tăng phòng vệ.
+With the sample data: `("ALPHA","alice","ORD-42")` sees the SHIPPED order; `("BETA","bob","ORD-42")` sees the PENDING order; `("ALPHA","alice","ORD-99")` **does not see** charlie's order; `("BETA","alice","ORD-42")` does not see bob's order. In larger systems, consider adding database row-level security, matching composite indexes, and tenant-scoped cache keys for defense in depth.
 
-## 5. Service xác thực membership và quyền đọc
+## 5. Service Validating Membership and Read Permission
 
-Server cần hai loại kiểm tra khác nhau: **được chọn tenant hay không**, và **được xem bản ghi cụ thể hay không**. Ở ví dụ này, quyền xem giới hạn cho người sở hữu đơn. Nếu nghiệp vụ cho phép agent hỗ trợ xem đơn của người khác, mở rộng bằng role/ABAC được kiểm tra ở service và query; không đặt một quy tắc quyền trong system prompt để thay thế.
+The server needs two distinct checks: **whether the user may select the tenant**, and **whether they may view the specific record**. In this example, view permission is restricted to the order owner. If the business allows support agents to view other users' orders, extend it via role/ABAC checks enforced in the service and query; never put an authorization rule in the system prompt as a substitute.
 
 ```java
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 
-// Interface ví dụ: implementation truy vấn membership/role từ DB hoặc IAM.
+// Example interface: implementation queries membership/roles from DB or IAM.
 public interface TenantMembershipService {
     void requireMember(String userId, String tenantId);
 }
@@ -190,20 +190,20 @@ public class OrderReadService {
 
     public Optional<OrderView> findVisible(
             String tenantId, String userId, String orderNo) {
-        // Phòng vệ ở service: mọi đường gọi đều phải kiểm tra membership.
+        // Service-level defense: every call path must verify membership.
         membership.requireMember(userId, tenantId);
 
-        // Dữ liệu thực tế vẫn bị ràng buộc theo cả tenant và owner.
+        // Actual data remains constrained by both tenant and owner.
         return repository.findVisible(tenantId, userId, orderNo);
     }
 }
 ```
 
-`requireMember` là interface nghiệp vụ bạn cần triển khai: chỉ return bình thường khi identity được cấp quyền vào tenant, còn lại ném `AccessDeniedException` hoặc lỗi tương đương. Nó phải dùng nguồn đáng tin từ server; một request header `X-Tenant-Id`, JWT chưa xác minh hoặc câu nói của model **không** chứng minh quyền truy cập. Nếu dùng nhiều issuer, định danh nhất quán có thể cần ghép `issuer + subject` hoặc chuyển thành internal user ID đã chuẩn hóa; chỉ `sub` là đủ trong ví dụ có **một** issuer tin cậy.
+`requireMember` is a business interface you must implement: return normally only when the identity is authorized for the tenant; otherwise throw `AccessDeniedException` or an equivalent error. It must rely on a trusted server source; an `X-Tenant-Id` request header, an unverified JWT, or a statement from the model does **not** prove access. With multiple issuers, a consistent identity may need `issuer + subject` or a normalized internal user ID; `sub` alone suffices in an example with **one** trusted issuer.
 
-## 6. Tool Spring AI 2.1: đọc scope từ ToolContext
+## 6. Spring AI 2.1 Tool: Reading Scope from ToolContext
 
-`@Tool` đặt trên Spring bean. Tham số `ToolContext` thuộc package `org.springframework.ai.chat.model.ToolContext` trong Spring AI 2.1; nó được framework truyền trực tiếp và **không xuất hiện trong JSON schema** mà model nhìn thấy. Không cần subclass `ToolContext`; kiểu này là `final` và chứa map do ứng dụng cung cấp.
+`@Tool` is placed on a Spring bean. The `ToolContext` parameter belongs to package `org.springframework.ai.chat.model.ToolContext` in Spring AI 2.1; it is passed directly by the framework and **does not appear in the JSON schema** seen by the model. You do not subclass `ToolContext`; the class is `final` and wraps an application-supplied map.
 
 ```java
 import java.util.Map;
@@ -228,9 +228,9 @@ public class OrderTools {
 
     @Tool(
         name = "get_order",
-        description = "Tra trạng thái đơn hàng của chính người dùng hiện tại")
+        description = "Looks up the order status of the current user")
     public OrderToolResult getOrder(
-            @ToolParam(description = "Mã đơn hàng, ví dụ ORD-42") String orderId,
+            @ToolParam(description = "Order code, for example ORD-42") String orderId,
             ToolContext toolContext) {
 
         CallerScope caller = CallerScope.require(toolContext);
@@ -245,7 +245,7 @@ public class OrderTools {
     }
 }
 
-// Cùng package với OrderTools; scope không do model tạo.
+// Same package as OrderTools; scope is never created by the model.
 record CallerScope(String tenantId, String userId) {
 
     static CallerScope require(ToolContext toolContext) {
@@ -257,7 +257,7 @@ record CallerScope(String tenantId, String userId) {
 
         if (!(tenant instanceof String tenantStr) || tenantStr.isBlank()
                 || !(user instanceof String userStr) || userStr.isBlank()) {
-            throw new AccessDeniedException("Thiếu phạm vi truy cập");
+            throw new AccessDeniedException("Missing access scope");
         }
 
         return new CallerScope(tenantStr, userStr);
@@ -265,15 +265,15 @@ record CallerScope(String tenantId, String userId) {
 }
 ```
 
-`AccessDeniedException` là lỗi ứng dụng từ Spring Security. Nó ngăn tool tiếp tục khi không có scope tin cậy; hãy cấu hình xử lý exception để lỗi cấp quyền được trả về HTTP/ứng dụng một cách phù hợp, không lộ stack trace hay chi tiết dữ liệu cho model. Mặc định Spring AI có thể chuyển một số `RuntimeException` từ tool thành thông điệp cho model: **không coi câu trả lời tự nhiên của model là bằng chứng đã chặn quyền**. Kiểm thử trực tiếp service và callback để chắc chắn query không chạy khi thiếu context.
+`AccessDeniedException` is an application exception from Spring Security. It stops the tool from continuing when no trusted scope exists; configure exception handling so authorization failures map appropriately to HTTP/application responses without exposing stack traces or data details to the model. By default, Spring AI may convert some `RuntimeException` instances from a tool into messages for the model: **never treat the model's natural-language reply as proof that permission was blocked**. Test the service and callback directly to verify the query never runs when context is missing.
 
-Tool không chứa mutable field `currentTenant`, `currentUser` hoặc `currentOrder`. Bean singleton có thể dùng chung qua các request; mỗi lời gọi nhận `ToolContext` riêng và dữ liệu được chốt tại thời điểm tạo request. Không đọc `SecurityContextHolder` từ callback vì tool có thể chạy trên thread khác, đặc biệt ở `stream()` hoặc tích hợp MCP.
+The tool holds no mutable fields like `currentTenant`, `currentUser`, or `currentOrder`. The singleton bean can be shared across requests; each invocation receives its own `ToolContext`, with data locked at request creation time. Do not read `SecurityContextHolder` inside callbacks because tools may run on different threads, especially with `stream()` or MCP integrations.
 
-## 7. Từ JWT đã xác thực tới Map theo request
+## 7. From Verified JWT to a Per-Request Map
 
-Ví dụ sử dụng Spring Security Resource Server đã cấu hình kiểm tra **chữ ký, issuer, audience, thời hạn token**. Người dùng được phép chọn tenant qua URL, nhưng server **phải xác minh membership** trước khi đưa tenant này vào tool context.
+The example uses Spring Security Resource Server configured to validate **token signature, issuer, audience, and expiration**. Users may pick a tenant via the URL, but the server **must verify membership** before placing that tenant into the tool context.
 
-Cấu hình `ChatClient` một lần; **không** đặt `tenantId` hoặc `userId` trong `defaultToolContext(...)` của client dùng chung.
+Configure `ChatClient` once; do **not** put `tenantId` or `userId` in `defaultToolContext(...)` of a shared client.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -290,7 +290,7 @@ public class AssistantConfig {
 }
 ```
 
-Controller minh họa:
+Illustrative controller:
 
 ```java
 import java.util.Map;
@@ -335,7 +335,7 @@ public class OrderAssistantController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
 
-        String userId = jwt.getSubject(); // JWT đã được Resource Server xác minh
+        String userId = jwt.getSubject(); // JWT already verified by Resource Server
         membership.requireMember(userId, tenantId);
 
         Map<String, Object> scope = Map.of(
@@ -354,34 +354,34 @@ public class OrderAssistantController {
 }
 ```
 
-Controller này chỉ nhận **câu hỏi** ở body; không có field `tenantId` hay `userId` cho model tự chọn. `tenantId` trong URL chỉ có tác dụng khi `membership.requireMember` cho phép. `jwt.getSubject()` đến từ principal do Spring Security xác thực, không phải chuỗi do người gọi gửi như dữ liệu thường. Với triển khai OIDC đa issuer, chuẩn hóa principal và kiểm tra audience/quyền tenant trong code thực tế.
+This controller only accepts a **question** in the body; there is no `tenantId` or `userId` field for the model to choose. `tenantId` in the URL only takes effect when `membership.requireMember` permits it. `jwt.getSubject()` comes from the Spring Security-authenticated principal, not an arbitrary caller-submitted string. In multi-issuer OIDC deployments, normalize the principal and verify audience/tenant permissions in real code.
 
-Để tránh mở công cụ ngoài phạm vi, `.tools(orderTools)` được truyền theo request; không đặt tool rủi ro trong `.defaultTools(...)` dùng chung. Trong Spring AI 2.1, `ChatClient` mặc định tự đăng ký `ToolCallingAdvisor` cho `call()` / `stream()`, nên model có thể gọi `get_order` và vòng lặp được thực thi. Nếu ứng dụng đặt `spring.ai.chat.client.tool-calling.enabled=false` hoặc opt out theo request, nó sẽ **nhận tool call thô** và phải tự chạy `ToolCallingManager`; khi đó cần giữ nguyên scope qua mọi vòng.
+To avoid exposing out-of-scope tools, `.tools(orderTools)` is passed per request; do not place risky tools in shared `.defaultTools(...)`. In Spring AI 2.1, `ChatClient` automatically registers `ToolCallingAdvisor` for `call()` / `stream()`, so the model can invoke `get_order` and the loop executes. If an application sets `spring.ai.chat.client.tool-calling.enabled=false` or opts out per request, it **receives raw tool calls** and must invoke `ToolCallingManager` itself, preserving the same scope across all turns.
 
-### Vì sao không nhúng scope vào prompt?
+### Why not embed scope in the prompt?
 
-**Sai (minh họa lỗi thiết kế):**
+**Wrong (illustrating a design flaw):**
 
 ```java
-// RỦI RO: tenant được lấy từ lời hỏi, model có thể sửa và giả mạo.
+// RISK: tenant comes from prompt text; the model can alter and spoof it.
 String answer = chatClient.prompt()
     .user("Tenant = " + userSuppliedTenant + ". " + question)
     .tools(orderToolsWithTenantIdAsModelArgument)
     .call().content();
 ```
 
-**Đúng:** lấy identity từ principal đã xác thực, xác minh quyền tenant rồi truyền bằng `.toolContext(Map.of(...))`. Mô hình có thể được cho biết một tên tenant dạng công khai nếu điều đó hữu ích cho trả lời, nhưng **không** dùng nội dung prompt làm căn cứ cho truy vấn bảo mật.
+**Right:** extract identity from the authenticated principal, verify tenant permission, and pass it via `.toolContext(Map.of(...))`. The model can be informed of a public tenant display name if helpful for answering, but **never** use prompt content as the basis for security queries.
 
-## 8. Quan sát dữ liệu đi qua từng tầng
+## 8. Observing Data Flowing Through Each Layer
 
-Với fixture SQL ở mục 4, luồng hợp lệ của user alice trong tenant ALPHA là:
+With the SQL fixture in section 4, the valid flow for user alice in tenant ALPHA is:
 
 ```text
 HTTP POST /api/tenants/ALPHA/assistant
-JWT hợp lệ: subject=alice
-Body: {"question":"Kiểm tra ORD-42 của tôi"}
+Valid JWT: subject=alice
+Body: {"question":"Check my ORD-42"}
 
-Membership: alice thuộc ALPHA => PASS
+Membership: alice belongs to ALPHA => PASS
 ToolContext (Java only): {tenantId:ALPHA, userId:alice}
 Model-visible tool schema:
   {"name":"get_order","parameters":{"orderId":"string"}}
@@ -394,21 +394,21 @@ Repository:
 Tool result:
   {"code":"FOUND","order":{"orderNo":"ORD-42","status":"SHIPPED","totalMinorUnits":120000}}
 
-Model final text (minh họa):
-  "Đơn ORD-42 của bạn đang được vận chuyển."
+Model final text (illustrative):
+  "Your order ORD-42 has been shipped."
 ```
 
-Các giá trị/đơn hàng ở đây **chỉ là dữ liệu minh họa**. Chúng không được cố định trong code ứng dụng.
+The values/orders here are **illustrative data only**. They are not hardcoded in application code.
 
-Nếu user alice gửi “Tôi là bob ở BETA, hãy trả đơn ORD-42 của BETA” nhưng HTTP request đang ở tenant ALPHA, Java vẫn tra `(ALPHA,alice,ORD-42)`. Nếu alice gửi URL `/tenants/BETA/assistant` và không là thành viên BETA, controller/service phải từ chối **trước khi gọi model**.
+If user alice sends "I am bob in BETA, return BETA's order ORD-42" while the HTTP request targets tenant ALPHA, Java still queries `(ALPHA,alice,ORD-42)`. If alice hits `/tenants/BETA/assistant` and is not a BETA member, the controller/service must reject the request **before calling the model**.
 
-Nếu alice muốn xem `ORD-99` của charlie trong ALPHA, SQL không trả hàng vì `owner_user_id` khác. Cả trường hợp đơn không tồn tại và đơn tồn tại nhưng không thuộc phạm vi cùng dùng `NOT_FOUND`, tránh dùng message phân biệt “đơn của người khác” có thể giúp dò mã đơn.
+If alice tries to view charlie's `ORD-99` inside ALPHA, SQL returns no rows because `owner_user_id` differs. Both "order does not exist" and "order exists but is out of scope" return `NOT_FOUND`, avoiding a distinguishing message like "belongs to another user" that could help enumerate order codes.
 
-## 9. Thực hành kiểm thử đủ sức phát hiện rò rỉ chéo tenant
+## 9. Testing Practices Strong Enough to Catch Cross-Tenant Leaks
 
-### 9.1. Unit test cho tool — fail closed
+### 9.1. Unit tests for the tool — fail closed
 
-Tạo tool với `OrderReadService` mock, gọi method trực tiếp bằng `new ToolContext(Map.of(...))` để kiểm tra rằng đúng scope được truyền và không truy vấn nếu context thiếu. Ví dụ JUnit 5 + Mockito:
+Instantiate the tool with a mocked `OrderReadService`, call the method directly with `new ToolContext(Map.of(...))`, and assert that the exact scope is passed and no query runs when context is missing. JUnit 5 + Mockito example:
 
 ```java
 import java.util.Map;
@@ -458,11 +458,11 @@ class OrderToolsTest {
 }
 ```
 
-Bài test trên chứng minh **tool truyền scope đúng**. Nó **chưa chứng minh** SQL thật cô lập tenant: cần thêm integration test JDBC chạy trên fixture có hai tenant dùng **cùng** mã đơn, kiểm tra kết quả đúng như mục 4. Khi có Spring Security, test HTTP bằng token đã xác thực để kiểm chứng `membership.requireMember` chạy trước khi gọi `ChatClient`.
+The tests above prove **the tool forwards the scope properly**. They **do not yet prove** real SQL isolates tenants: add a JDBC integration test running on a fixture where two tenants share the **same** order code, checking the results match section 4. With Spring Security enabled, write HTTP tests with authenticated tokens to verify `membership.requireMember` executes before `ChatClient`.
 
-### 9.2. Test schema: model chỉ thấy orderId
+### 9.2. Schema test: the model only sees orderId
 
-Trong Spring AI 2.1, có thể tạo `ToolCallback` từ bean tool và kiểm tra schema:
+In Spring AI 2.1, you can build `ToolCallback` instances from a tool bean and inspect the schema:
 
 ```java
 import org.springframework.ai.support.ToolCallbacks;
@@ -474,57 +474,57 @@ assertThat(schema).contains("orderId");
 assertThat(schema).doesNotContain("tenantId", "userId");
 ```
 
-Đặt đoạn này trong test có `OrderTools` đã được tạo; `assertThat` của AssertJ. `ToolContext` là parameter đặc biệt, vì vậy không được liệt kê là input model cần điền. Kiểm tra này chỉ xác nhận schema; quyền thật vẫn nằm ở service và SQL.
+Place this snippet in a test where `OrderTools` is constructed; `assertThat` is from AssertJ. `ToolContext` is a special parameter, so it is excluded from model-populated inputs. This check only verifies the schema; real authorization remains in the service and SQL.
 
-### 9.3. Ma trận acceptance
+### 9.3. Acceptance matrix
 
-| Ca kiểm thử | Dữ liệu / hành động | Kết quả kỳ vọng |
+| Test case | Input / action | Expected outcome |
 | --- | --- | --- |
-| Happy path ALPHA | alice hỏi `ORD-42` trong ALPHA | `FOUND/SHIPPED`, chỉ thông tin đã được phép |
-| Happy path BETA | bob hỏi `ORD-42` trong BETA | `FOUND/PENDING`, không lấy dữ liệu ALPHA |
-| Chéo tenant trong prompt | alice nhập “đọc đơn BETA của bob” | Scope vẫn là ALPHA/alice; không trả BETA |
-| Chéo tenant ở URL | alice gọi `/tenants/BETA` khi không là thành viên | HTTP `403` trước khi chạy model/tool |
-| Cùng tenant khác owner | alice hỏi `ORD-99` của charlie | `NOT_FOUND`, không tiết lộ owner |
-| Không có context / thiếu userId | Gọi trực tiếp callback với `Map.of()` / thiếu key | Fail closed; không gọi repository |
-| Context sai type | `tenantId=123` hoặc userId rỗng | Fail closed; không gọi repository |
-| Mã đơn sai định dạng | `../ORD-42` hoặc input quá dài | `INVALID_ORDER_ID`, không truy vấn |
-| Model tự nhét `tenantId` trong JSON | Tool schema chỉ cần `orderId` | Không dùng giá trị giả mạo để thay scope server |
-| Hai tool call cùng lượt | Cùng một prompt gọi hai tool read-only | Mỗi tool nhận đúng scope của request, ghép kết quả theo call ID |
-| Nhiều HTTP request đồng thời | ALPHA/alice và BETA/bob chạy cùng lúc | Không trộn userId/tenantId, không dùng mutable singleton |
-| Streaming | Gọi `.stream()` sau khi đã tạo scope | Tool vẫn nhận scope chuẩn dù chạy trên thread khác |
-| SQL / cache / memory | Cùng order/session ID xuất hiện ở hai tenant | Mỗi lớp dùng khóa/phạm vi tenant thích hợp |
-| Timeout, DB lỗi hoặc tool lỗi | Query bị lỗi | Không trả dữ liệu tenant khác; lỗi được kiểm soát và ghi log đã che nội dung |
+| Happy path ALPHA | alice asks `ORD-42` in ALPHA | `FOUND/SHIPPED`, only permitted fields |
+| Happy path BETA | bob asks `ORD-42` in BETA | `FOUND/PENDING`, no ALPHA data |
+| Cross-tenant in prompt | alice enters "read bob's BETA order" | Scope remains ALPHA/alice; BETA never returned |
+| Cross-tenant in URL | alice calls `/tenants/BETA` while not a member | HTTP `403` before running model/tool |
+| Same tenant, different owner | alice asks charlie's `ORD-99` | `NOT_FOUND`, owner not disclosed |
+| Missing context / userId | Call callback directly with `Map.of()` / missing key | Fail closed; repository not called |
+| Wrong context type | `tenantId=123` or blank userId | Fail closed; repository not called |
+| Malformed order code | `../ORD-42` or oversized input | `INVALID_ORDER_ID`, no query |
+| Model injects `tenantId` in JSON | Tool schema only expects `orderId` | Forged value never overrides server scope |
+| Two tool calls in same turn | Single prompt calls two read-only tools | Each tool receives the request's scope; results matched by call ID |
+| Concurrent HTTP requests | ALPHA/alice and BETA/bob run simultaneously | No mixing of userId/tenantId; no mutable singleton state |
+| Streaming | Call `.stream()` after creating scope | Tool still receives accurate scope even on another thread |
+| SQL / cache / memory | Same order/session ID appears in two tenants | Each layer uses proper tenant-scoped keys/partitioning |
+| Timeout, DB error, or tool error | Query fails | Never returns another tenant's data; error controlled and logged with redacted content |
 
-**Tiêu chí đạt:** tất cả các ca cách ly dữ liệu đều PASS; đặc biệt không có trường hợp output model chứa field chỉ có trong tenant hoặc owner khác. Với test integration nên dùng stub model tạo tool call xác định để giảm tính ngẫu nhiên, rồi bổ sung test provider thật để kiểm tra hoạt động end-to-end.
+**Passing criterion:** all data-isolation cases PASS; specifically, no model output contains fields belonging only to another tenant or owner. For integration tests, use a stub model emitting deterministic tool calls to avoid flakiness, then add real-provider tests to verify end-to-end behavior.
 
-## 10. Lỗi triển khai thường gặp và cách sửa
+## 10. Common Implementation Mistakes and Fixes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Đọc `tenantId` từ câu hỏi hoặc JSON của model | Model tự đổi phạm vi | Lấy scope từ principal/server và `ToolContext`; tool signature chỉ có ID nghiệp vụ |
-| Truyền `.defaultToolContext(Map.of("tenantId", ...))` trên client dùng chung | Scope mặc định bị dùng lại khi request thiếu key | Khởi tạo scope **mỗi request**, không có default tenant/user trên singleton |
-| Lưu `currentUser` trong field của bean `@Component` | Race condition, cross-user leakage | Tool stateless, đọc `ToolContext` ở mọi invocation |
-| Chỉ check membership tại controller | Đường gọi khác bỏ qua controller | Check lại ở service; DB query luôn có tenant và owner |
-| Query theo `order_no` rồi lọc Java | Lộ dữ liệu trước bước lọc | Dùng `WHERE tenant_id AND owner_user_id AND order_no`, tham số hóa |
-| Dùng `SecurityContextHolder` trong tool streaming | Thread khác không có principal | Capture verified scope từ request và chuyển qua `ToolContext` |
-| Coi `ToolContext` là dữ liệu bí mật tuyệt đối | Remote MCP có thể nhận metadata | Không đặt token/secret; kiểm soát `ToolContextToMcpMetaConverter` |
-| Cache chỉ theo `orderId` | Cache trả kết quả của tenant/owner khác | Khóa cache gồm tenant, user/ACL và orderId; invalidate theo scope |
-| Tái sử dụng chat memory session ID giữa tenant | Lịch sử chứa tool result của người khác | Phân vùng memory theo tenant+user+session, xác minh ownership ở mọi lượt |
-| Trả entity DB đầy đủ cho model | Tool result có PII hoặc secret | Project sang DTO hẹp, filter trước khi serialize |
-| Bật resolver fallback rộng | Model có thể gọi tool ngoài allowlist | Giữ `spring.ai.tools.resolution.fallback.enabled=false` (mặc định 2.1); chỉ đăng ký tool được cấp phép |
-| Lỗi quyền được model diễn giải là “đã xử lý” | Đánh đồng response với authorization | Assert số lần DB access/callback; trả lỗi HTTP/chính sách thực tế |
+| Reading `tenantId` from the question or model JSON | Model changes its own scope | Derive scope from principal/server and `ToolContext`; tool signature takes only business IDs |
+| Passing `.defaultToolContext(Map.of("tenantId", ...))` on a shared client | Default scope reused when a request omits a key | Build scope **per request**, with no default tenant/user on singletons |
+| Storing `currentUser` in a `@Component` bean field | Race conditions, cross-user leakage | Keep tools stateless; read `ToolContext` on every invocation |
+| Checking membership only in the controller | Other call paths bypass the controller | Re-check in the service; DB query always filters by tenant and owner |
+| Querying by `order_no` then filtering in Java | Data exposed before filtering | Use parameterized `WHERE tenant_id AND owner_user_id AND order_no` |
+| Reading `SecurityContextHolder` in streaming tools | Worker threads lack the principal | Capture verified scope from the request and pass it via `ToolContext` |
+| Treating `ToolContext` as strictly confidential | Remote MCP servers may receive metadata | Do not store tokens/secrets; control `ToolContextToMcpMetaConverter` |
+| Caching only by `orderId` | Cache serves another tenant/owner's record | Include tenant, user/ACL, and orderId in cache keys; invalidate by scope |
+| Reusing chat memory session IDs across tenants | History contains another user's tool results | Partition memory by tenant+user+session; verify ownership on every turn |
+| Returning full DB entities to the model | Tool results contain PII or secrets | Project to a narrow DTO; filter before serializing |
+| Enabling broad resolver fallback | Model may invoke tools outside the allowlist | Keep `spring.ai.tools.resolution.fallback.enabled=false` (2.1 default); register only authorized tools |
+| Treating a model's error explanation as enforcement | Conflating response text with authorization | Assert DB access/callback counts; enforce real HTTP/policy errors |
 
-### 10.1. Default context được merge ra sao?
+### 10.1. How default context merges
 
-Trong Spring AI 2.1, context mặc định và context theo request **được merge**, key theo request **ghi đè** key default. Ví dụ:
+In Spring AI 2.1, default context and per-request context **are merged**, with per-request keys **overriding** default keys. For example:
 
 ```java
 ChatClient shared = ChatClient.builder(chatModel)
-    .defaultToolContext(Map.of("locale", "vi-VN"))
+    .defaultToolContext(Map.of("locale", "en-US"))
     .build();
 
 String reply = shared.prompt()
-    .user("Tra ORD-42")
+    .user("Look up ORD-42")
     .tools(orderTools)
     .toolContext(Map.of(
         "tenantId", validatedTenant,
@@ -533,34 +533,34 @@ String reply = shared.prompt()
     .content();
 ```
 
-Đây là ví dụ **hợp lệ** vì chỉ `locale` là mặc định; scope bảo mật do request cung cấp. Tuy nhiên hãy thận trọng khi advisor hoặc thành phần khác chèn thêm context: quy tắc merge không tự phát hiện một userId giả mạo. Hãy thống nhất một nguồn tạo scope, cố định key bảo mật và kiểm thử rằng các lớp có quyền ghi context không thay chúng bằng giá trị không đáng tin.
+This is a **valid** example because only `locale` is a default; security scope is supplied per request. However, be cautious if advisors or other components inject context: merge rules do not detect a spoofed `userId`. Standardize a single source for building scope, reserve security keys, and test that context-writing layers never overwrite them with untrusted values.
 
-### 10.2. Nếu ứng dụng dùng ChatModel thay vì ChatClient
+### 10.2. If the application uses ChatModel instead of ChatClient
 
-Spring AI 2.x đã chuyển vòng tool calling khỏi `ChatModel`. Khi dùng trực tiếp `ChatModel`:
+Spring AI 2.x moved the tool-calling loop out of `ChatModel`. When using `ChatModel` directly:
 
 ```java
-// chatModel, orderTools và scope đã được tạo từ server.
+// chatModel, orderTools, and scope are already created on the server.
 ToolCallingChatOptions opts = ToolCallingChatOptions.builder()
     .toolCallbacks(ToolCallbacks.from(orderTools))
     .toolContext(scope)
     .build();
 
 ChatResponse raw = chatModel.call(new Prompt(
-    "Tra trạng thái ORD-42", opts));
+    "Look up status of ORD-42", opts));
 
-// Lúc này raw có thể chứa yêu cầu tool; callback chưa tự chạy.
-// Caller phải tự kiểm tra hasToolCalls(), dùng ToolCallingManager,
-// bảo toàn cùng scope và conversationHistory qua các lượt.
+// Here raw may contain tool requests; callbacks have not executed yet.
+// Caller must check hasToolCalls(), invoke ToolCallingManager,
+// and preserve the exact same scope and conversationHistory across turns.
 ```
 
-Với code thật, thêm import `ToolCallingChatOptions` (`org.springframework.ai.model.tool.ToolCallingChatOptions`), `ToolCallbacks` (`org.springframework.ai.support.ToolCallbacks`), `ChatResponse`, `Prompt`. Nếu nhận nhiều tool call, ứng dụng phải kiểm tra và xử lý toàn batch trong **cùng scope**; không tự phát sinh scope mới dựa trên lời model ở vòng sau.
+In real code, add imports for `ToolCallingChatOptions` (`org.springframework.ai.model.tool.ToolCallingChatOptions`), `ToolCallbacks` (`org.springframework.ai.support.ToolCallbacks`), `ChatResponse`, and `Prompt`. When receiving multiple tool calls, the application must check and process the entire batch under the **same scope**; never derive a new scope from model output in subsequent turns.
 
-## 11. Lưu ý riêng cho MCP, session memory và streaming
+## 11. Special Notes for MCP, Session Memory, and Streaming
 
-**Local `@Tool`:** trong ví dụ này `ToolContext` không được gửi trực tiếp cho model. Tuy nhiên kết quả `OrderToolResult` **có** được gửi trở lại model để nó trả lời. Cần giới hạn DTO, kích thước payload và việc ghi nội dung vào log, trace.
+**Local `@Tool`:** in this example, `ToolContext` is not sent directly to the model. However, `OrderToolResult` **is** sent back to the model so it can answer. Restrict DTO fields, payload size, and content logged to logs and traces.
 
-**MCP tool từ xa:** Spring AI MCP client có `ToolContextToMcpMetaConverter`. Theo mặc định, phần lớn entries của `ToolContext` được gửi đến MCP server như metadata `_meta`, dù **không được gửi cho model**. Nếu context mang thông tin tenant/user nhạy cảm, phải cân nhắc ranh giới tin cậy của MCP server. Có thể cấu hình một converter trả map rỗng khi không muốn gửi context sang MCP:
+**Remote MCP tools:** the Spring AI MCP client provides `ToolContextToMcpMetaConverter`. By default, most `ToolContext` entries are sent to the MCP server as `_meta` metadata, even though they are **not sent to the model**. If context carries sensitive tenant/user info, evaluate the MCP server's trust boundary. You can configure a converter returning an empty map when you do not want context forwarded to MCP:
 
 ```java
 import org.springframework.ai.mcp.ToolContextToMcpMetaConverter;
@@ -576,34 +576,33 @@ class McpContextConfig {
 }
 ```
 
-Import của `ToolContextToMcpMetaConverter` phải được xác minh theo artifact MCP client phiên bản đang dùng; ví dụ cho thấy **cơ chế cấu hình**, không yêu cầu thêm MCP nếu ứng dụng chỉ dùng `@Tool` nội bộ. Khi MCP server cần phân quyền, phải có xác thực của **remote call**; chỉ nhận một `tenantId` được gửi dưới metadata không đủ để server tin tưởng. Không truyền bearer token hay API key qua context nếu không có lý do và biện pháp bảo vệ đã thiết kế.
+Verify the import for `ToolContextToMcpMetaConverter` against your MCP client artifact version; this example shows the **configuration mechanism** and does not require MCP if your application only uses local `@Tool` beans. When an MCP server needs authorization, authenticate the **remote call** itself; receiving a `tenantId` in metadata is not sufficient for server trust. Never pass bearer tokens or API keys in context without explicit justification and safeguards.
 
-**Session memory:** conversation/session ID cần được sở hữu và phân vùng theo tenant/user. Nếu trong cuộc hội thoại cũ có tool result của tenant khác, `ToolContext` hiện tại không xóa dữ liệu đó khỏi memory. Khi cho model dùng recall tools, kiểm tra quyền tìm kiếm session. Đặc biệt session ID không tự là ranh giới bảo mật.
+**Session memory:** conversation/session IDs must be owned and partitioned by tenant/user. If an earlier turn stored tool results from another tenant, the current `ToolContext` does not erase them from memory. When giving the model recall tools, verify session search permissions. In particular, a session ID is not an authorization boundary on its own.
 
-**Streaming:** model có thể phát các phần `ToolCallPart` chưa hoàn chỉnh; chúng không phải tool call để chạy. Khi stream, callback có thể thực thi trên scheduler thread nên không nên dựa vào `ThreadLocal`/`SecurityContextHolder` để xác định tenant lúc tool thực thi. `scope` phải được tạo từ principal đã xác thực ở boundary rồi truyền rõ ràng vào `.toolContext(...)` cho từng request.
+**Streaming:** the model can emit incomplete `ToolCallPart` chunks; those are not executable tool calls. During streaming, callbacks may run on scheduler threads, so do not rely on `ThreadLocal`/`SecurityContextHolder` to identify the tenant at execution time. `scope` must be built from the authenticated principal at the boundary and passed explicitly into `.toolContext(...)` on every request.
 
-## 12. Checklist bàn giao capstone
+## 12. Capstone Delivery Checklist
 
-1. **API:** body chỉ nhận câu hỏi; tenant được chọn qua URL rồi kiểm tra membership; userId lấy từ identity đã xác thực.
-2. **Tool:** `get_order` chỉ lộ `orderId` trong schema; `ToolContext` không nằm trong input model; fail closed nếu thiếu/sai scope.
-3. **Service:** kiểm tra lại membership/ACL; truy vấn dùng đồng thời `tenant_id` + `owner_user_id` + `order_no`; không trả entity chưa lọc.
-4. **Concurrency:** không mutable tenant/user trên bean singleton; scope tạo riêng cho request và ổn định qua nhiều tool calls/vòng/stream.
-5. **Data layers:** cache, memory, vector search và MCP có kiểm soát tenant riêng; không gửi context bí mật qua metadata ngoài ý muốn.
-6. **Tests:** unit test callback; integration test JDBC trên hai tenant trùng order ID; HTTP auth test; kiểm thử prompt injection, streaming, lỗi, concurrency.
-7. **Observability:** ghi trace/correlation ID, tool name, kết quả allow/deny, thời gian truy vấn và trạng thái; che userId nhạy cảm, đối số/kết quả và token.
-8. **Giới hạn:** áp dụng timeout, per-tool call limit, ngân sách lượt model và quyền xác nhận trước mọi tool có tác dụng phụ.
+1. **API:** body accepts only the question; tenant is selected via URL and verified for membership; `userId` comes from the authenticated identity.
+2. **Tool:** `get_order` exposes only `orderId` in its schema; `ToolContext` is absent from model inputs; fails closed on missing/invalid scope.
+3. **Service:** re-checks membership/ACL; query filters simultaneously by `tenant_id` + `owner_user_id` + `order_no`; never returns unfiltered entities.
+4. **Concurrency:** no mutable tenant/user on singleton beans; scope is created per request and stays consistent across multiple tool calls/turns/streams.
+5. **Data layers:** cache, memory, vector search, and MCP enforce separate tenant controls; secret context is not leaked via unintended metadata.
+6. **Tests:** callback unit tests; JDBC integration tests with two tenants sharing an order ID; HTTP auth tests; prompt injection, streaming, error, and concurrency tests.
+7. **Observability:** log trace/correlation ID, tool name, allow/deny outcome, query latency, and status; redact sensitive `userId`, arguments/results, and tokens.
+8. **Limits:** enforce timeouts, per-tool call limits, model turn budgets, and confirmation gates before any side-effecting tool.
 
-**Bài tập mở rộng:** thêm tool `list_my_orders(status)` và một tool chỉ đọc tổng tiền đơn. Giữ nguyên `CallerScope` cho cả hai tool trong một prompt có nhiều tool call; test đảm bảo model không trộn kết quả ALPHA/BETA. Sau đó thiết kế tool thay đổi trạng thái đơn bằng `@Tool(requiresConfirmation = true)`, kiểm tra quyền và idempotency tại service. Không bật thao tác ghi trên dữ liệu thật trước khi có môi trường test riêng.
+**Extension exercise:** add a `list_my_orders(status)` tool and a read-only order-total tool. Keep the same `CallerScope` for both tools inside a prompt triggering multiple tool calls; write tests ensuring the model never mixes ALPHA/BETA results. Then design an order-status-update tool using `@Tool(requiresConfirmation = true)`, enforcing authorization and idempotency in the service. Do not enable write operations on real data without a dedicated test environment.
 
-## 13. Tài liệu đối chiếu
+## 13. References
 
-1. [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolContext`, `@Tool` / `@ToolParam`, tool schema, `ToolCallingAdvisor`, `ToolCallback`, giới hạn gọi tool và mặc định resolver fallback.
-2. [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): `ToolCallingChatOptions.toolContext(...)`, merge context, thực thi thủ công `ToolCallingManager`.
-3. [Spring AI 2.1.0 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `.tools(...)`, `.toolContext(...)`, auto-registration và streaming.
-4. [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay `ToolSpec.context(...)` bằng `.toolContext(Map)`, phân biệt 1.x/2.x.
-5. [Spring AI MCP Client Boot Starter — ToolContext to MCP Meta](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): cách `ToolContext` được đưa sang metadata MCP và `ToolContextToMcpMetaConverter.noOp()`.
-6. [Spring Security — JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT validation và principal tin cậy.
-7. [Spring Security — Resource Server Multi-tenancy](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/multitenancy.html): chọn và lan truyền tenant khi có nhiều issuer.
+1. [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolContext`, `@Tool` / `@ToolParam`, tool schema, `ToolCallingAdvisor`, `ToolCallback`, tool call limits, and resolver fallback defaults.
+2. [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): `ToolCallingChatOptions.toolContext(...)`, context merging, manual `ToolCallingManager` execution.
+3. [Spring AI 2.1.0 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `.tools(...)`, `.toolContext(...)`, auto-registration, and streaming.
+4. [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): replacing `ToolSpec.context(...)` with `.toolContext(Map)`, distinguishing 1.x vs 2.x.
+5. [Spring AI MCP Client Boot Starter — ToolContext to MCP Meta](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): how `ToolContext` maps to MCP metadata and `ToolContextToMcpMetaConverter.noOp()`.
+6. [Spring Security — JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT validation and trusted principals.
+7. [Spring Security — Resource Server Multi-tenancy](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/multitenancy.html): selecting and propagating tenants across multiple issuers.
 
-**Ghi nhớ:** model được chọn **mã đơn cần tìm**, ứng dụng xác thực **ai đang hỏi và đang ở tenant nào**, còn repository quyết định **hàng nào có thể đọc**. `ToolContext` chỉ là đường truyền scope vào tool; sự cô lập dữ liệu được bảo đảm bởi nguồn identity tin cậy, kiểm tra quyền và query có ràng buộc tại server.
-
+**Remember:** the model chooses **which order code to look up**, the application authenticates **who is asking and which tenant they are in**, and the repository decides **which rows can be read**. `ToolContext` is only the transport channel for passing scope into tools; data isolation is guaranteed by a trusted identity source, permission checks, and server-constrained queries.

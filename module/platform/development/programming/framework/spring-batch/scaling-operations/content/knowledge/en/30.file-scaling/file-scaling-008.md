@@ -1,47 +1,47 @@
-# Đọc file lớn theo chunk trong Spring Batch: streaming, checkpoint và mở rộng an toàn
+# Chunked Reading of Large Files in Spring Batch: Streaming, Checkpoints, and Safe Scaling
 
-## 1. Bài toán và mục tiêu học tập
+## 1. Problem Statement and Learning Objectives
 
-Trong chương **File scaling** của module **SPRING_BATCH_SCALING_OPERATIONS**, ta muốn xử lý file dữ liệu lớn mà **không nạp toàn bộ nội dung vào RAM**, đồng thời vẫn giữ khả năng **retry/restart**, kiểm soát lỗi bản ghi và mở rộng throughput bằng tài nguyên thực tế. Đây là nền tảng trước khi chuyển từ một reader tuần tự sang nhiều worker xử lý các file/shard độc lập.
+In the **File scaling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we want to process large data files **without loading the entire contents into RAM**, while preserving **retry/restart** capability, record-level error handling, and throughput scaling within real resource limits. This forms the foundation before moving from a single sequential reader to multiple workers processing independent files/shards.
 
-Giả sử hệ thống nhận một file CSV thanh toán kích thước 80 GB với hàng chục triệu bản ghi. Yêu cầu:
+Suppose the system receives an 80 GB settlement CSV file with tens of millions of records. Requirements:
 
-- Đọc tuần tự đúng từng bản ghi logic, không cần lưu cả file vào `List`.
-- Xử lý theo chunk hữu hạn, ghi kết quả bằng transaction và commit định kỳ.
-- Khi lỗi ở giữa file, restart **cùng JobInstance** từ checkpoint phù hợp, không xử lý lại từ đầu một cách thiếu kiểm soát.
-- Không bỏ sót, nhân đôi hoặc thay đổi thứ tự nghiệp vụ vì chia file sai ranh giới byte/dòng.
-- Quan sát throughput, memory, file I/O, parse errors, retry, rollback và thời gian resume.
-- Khi một reader đơn không đủ nhanh, chia workload thành các file shard có manifest cố định rồi dùng partitioning, không vội chia một file nén bằng offset ngẫu nhiên.
+- Read each logical record sequentially without storing the whole file in a `List`.
+- Process in bounded chunks, write results transactionally, and commit periodically.
+- On mid-file failure, restart **the same `JobInstance`** from a valid checkpoint rather than reprocessing blindly from the start.
+- Never drop, duplicate, or reorder business records due to splitting files across bad byte/line boundaries.
+- Observe throughput, memory, file I/O, parse errors, retries, rollbacks, and resume time.
+- When a single reader is not fast enough, split the workload into file shards backed by a fixed manifest and use partitioning—never rush into splitting a compressed file at arbitrary byte offsets.
 
-Sau bài học, bạn cần giải thích và áp dụng được `FlatFileItemReader`, `ItemStream`, `chunk(size, transactionManager)`, `@StepScope`, `ExecutionContext`, `MultiResourceItemReader` và phân vùng file theo worker `StepExecution`.
+After this lesson, you should be able to explain and apply `FlatFileItemReader`, `ItemStream`, `chunk(size, transactionManager)`, `@StepScope`, `ExecutionContext`, `MultiResourceItemReader`, and file sharding across worker `StepExecution`s.
 
-> **Phiên bản minh họa:** Java 17+, Spring Batch **5.2.x**, Spring Framework 6 và PostgreSQL. Ví dụ là những đoạn cấu hình và test tham khảo; chưa phải project chạy độc lập vì cần application context, imports, hạ tầng database, schema và dữ liệu test. Với Spring Batch 6 hoặc object storage SDK khác, cần kiểm tra API và lifecycle đúng phiên bản.
+> **Reference version:** Java 17+, Spring Batch **5.2.x**, Spring Framework 6, and PostgreSQL. Examples are reference configurations and tests—not a standalone runnable project, as they require an application context, imports, database infrastructure, schema, and test data. For Spring Batch 6 or other object storage SDKs, verify the exact API and lifecycle of your target version.
 
-## 2. “Đọc theo chunk” có ba nghĩa cần tách rõ
+## 2. "Chunked Reading" Has Three Distinct Meanings to Separate
 
-| Thuật ngữ | Phạm vi | Ví dụ | Có bảo đảm restart không? |
+| Term | Scope | Example | Guarantees restart? |
 | --- | --- | --- | --- |
-| **Streaming read** | Cách đọc nguồn | Reader trả **một item** từ `InputStream`/file mỗi lần `read()` | Chỉ khi có reader/`ItemStream` và input phù hợp |
-| **Spring Batch chunk processing** | Đơn vị commit | Gom tối đa khoảng 500 item để processor/writer rồi commit | Có thể, nếu checkpoint và transaction đúng |
-| **File sharding / partitioning** | Đơn vị song song | 80 GB được chuẩn bị thành 32 file độc lập | Cần manifest, tên partition và checkpoint riêng |
+| **Streaming read** | How the source is read | Reader returns **one item** from `InputStream`/file per `read()` call | Only with a compliant reader/`ItemStream` and suitable input |
+| **Spring Batch chunk processing** | Commit unit | Accumulates up to ~500 items for processor/writer, then commits | Yes, when checkpoints and transactions align |
+| **File sharding / partitioning** | Parallelism unit | 80 GB prepared as 32 independent files | Requires manifest, stable partition names, and per-worker checkpoints |
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
-    F[("File CSV lớn")] --> R["FlatFileItemReader<br/>read() từng item"]
-    R --> P["ItemProcessor<br/>xử lý từng item"]
-    P --> C["Chunk buffer hữu hạn<br/>ví dụ 500 input items"]
-    C --> W["ItemWriter<br/>ghi cả chunk"]
+    F[("Large CSV file")] --> R["FlatFileItemReader<br/>read() one item at a time"]
+    R --> P["ItemProcessor<br/>process each item"]
+    P --> C["Bounded chunk buffer<br/>e.g. 500 input items"]
+    C --> W["ItemWriter<br/>write entire chunk"]
     W --> D[("Business DB")]
-    D --> T["Commit transaction<br/>lưu checkpoint"]
+    D --> T["Commit transaction<br/>save checkpoint"]
 ```
 
-**Điều rất dễ nhầm:** `chunk(500)` **không** yêu cầu hệ điều hành đọc 500 dòng trong một lệnh I/O, **không** tạo 500 thread và **không** nghĩa file được chia thành 500 byte/record cố định. Nó cấu hình **commit interval** và cách framework gom các input items của một chunk-oriented step.
+**Common misconception:** `chunk(500)` **does not** tell the OS to read 500 lines in one I/O call, **does not** spawn 500 threads, and **does not** mean the file is cut into fixed 500-byte/record blocks. It configures the **commit interval** and how the framework groups input items in a chunk-oriented step.
 
-Trong một chunk step tuần tự, `read()` và `process()` được thực thi theo vòng đời của chunk; `ItemReader.read()` thường trả một item, hoặc `null` khi EOF. Writer nhận `Chunk<? extends T>` sau khi processor hoàn tất/loại bỏ những item filter.
+In a sequential chunk step, `read()` and `process()` execute within the chunk lifecycle; `ItemReader.read()` typically returns one item, or `null` at EOF. The writer receives `Chunk<? extends T>` after the processor completes/removes any filtered items.
 
-### Ví dụ logic với chunk size 3
+### Logical Trace with Chunk Size 3
 
 ```text
 Input: A B C D E F G
@@ -67,14 +67,14 @@ Chunk 3:
   COMMIT / step completion
 ```
 
-Đây là mô hình đơn giản khi không filter/skip/retry. Nếu processor trả `null`, item **bị filter** nên chunk output có thể ít hơn số input. Nếu một transaction rollback, cùng item có thể được đọc/xử lý lại theo semantics của reader và fault-tolerance policy.
+This is the happy-path model without filtering, skipping, or retrying. If the processor returns `null`, the item is **filtered**, so chunk output may hold fewer items than input. If a transaction rolls back, the same items may be re-read/reprocessed per reader semantics and fault-tolerance policy.
 
-## 3. Vì sao `Files.readAllLines` dễ làm job hết bộ nhớ?
+## 3. Why `Files.readAllLines` Easily Exhausts Memory
 
-Không nên viết:
+Never write:
 
 ```java
-// Anti-pattern: toàn bộ file được giữ trong bộ nhớ.
+// Anti-pattern: the entire file is held in memory.
 List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
 
 for (String line : lines) {
@@ -82,9 +82,9 @@ for (String line : lines) {
 }
 ```
 
-Với file hàng chục GB, các đối tượng `String`, `List`, dữ liệu parser và GC overhead có thể lớn hơn nhiều kích thước file trên disk. Thậm chí chưa chạy processor, JVM đã có nguy cơ `OutOfMemoryError`.
+For files tens of GB in size, `String` objects, `List` overhead, parser structures, and GC overhead can far exceed the raw on-disk file size. Even before running the processor, the JVM risks `OutOfMemoryError`.
 
-Một ví dụ Java streaming cơ bản:
+A basic Java streaming example:
 
 ```java
 try (BufferedReader reader = Files.newBufferedReader(
@@ -97,13 +97,13 @@ try (BufferedReader reader = Files.newBufferedReader(
 }
 ```
 
-Cách thứ hai giới hạn lượng dữ liệu lưu trong RAM tại một thời điểm, **nhưng vẫn thiếu** nhiều chức năng Spring Batch: tracking `JobExecution`, checkpoint per commit, skip/retry policy, listener, metrics, transaction coordination và khả năng restart bằng `JobRepository`.
+The second approach bounds RAM usage at any instant, **yet still lacks** core Spring Batch capabilities: `JobExecution` tracking, per-commit checkpoints, skip/retry policies, listeners, metrics, transaction coordination, and restartability via `JobRepository`.
 
-Vì vậy, trong ứng dụng Spring Batch, hãy ưu tiên **`FlatFileItemReader`** hoặc reader có giao ước `ItemStream` phù hợp thay vì tự dựng vòng lặp bên ngoài step.
+Therefore, in Spring Batch applications, prefer **`FlatFileItemReader`** or an `ItemStream`-compliant reader rather than hand-rolling loops outside a step.
 
-### Bộ nhớ không hoàn toàn là O(1)
+### Memory Is Not Strictly O(1)
 
-Một cách đánh giá gần đúng khi chunk-oriented step tuần tự:
+An approximate working-set estimate for a sequential chunk-oriented step:
 
 ```text
 RAM working set ≈
@@ -114,13 +114,13 @@ RAM working set ≈
   + framework + application objects
 ```
 
-Nếu một item có kích thước trung bình sau parse là `s` byte và chunk size là `B`, phần chunk phụ thuộc vào khoảng `O(B × s)` (có thể thêm nhiều bản sao/overhead). **Không phụ thuộc trực tiếp vào tổng số dòng của file**, nhưng vẫn có thể tăng mạnh khi `B` quá lớn hoặc một bản ghi duy nhất cực dài.
+If a parsed item averages `s` bytes and the chunk size is `B`, chunk memory scales roughly as `O(B × s)` (plus copies/overhead). It is **independent of total file line count**, yet can spike if `B` is huge or a single record is enormous.
 
-Giới hạn record length, payload size, nested data và memory của writer phải được xác định bằng profiling. Streaming một file 80 GB **không đồng nghĩa** an toàn nếu một dòng chứa chuỗi 500 MB.
+Determine record length limits, payload sizes, nested structures, and writer memory through profiling. Streaming an 80 GB file **is not automatically safe** if one line carries a 500 MB string.
 
-## 4. File CSV mẫu và hợp đồng dữ liệu
+## 4. Sample CSV File and Data Contract
 
-Ví dụ mỗi file shard hoặc file đơn bắt đầu bằng header:
+For example, each shard or single file starts with a header:
 
 ```csv
 payment_id,amount,currency
@@ -129,38 +129,38 @@ payment_id,amount,currency
 1003,300.25,VND
 ```
 
-Hợp đồng:
+Contract:
 
-- `payment_id` là business key **duy nhất trong một run**. Nếu domain cho phép trùng ID có chủ đích, phải đổi khóa idempotency thành `(runKey, sourceFileId, recordId)` hoặc khóa nghiệp vụ phù hợp.
-- `amount` là số thập phân parse bằng `BigDecimal`; không dùng `double` cho tiền.
-- `currency` được validate theo danh mục nghiệp vụ, không chỉ kiểm tra có ba ký tự.
-- Encoding là UTF-8, delimiter là dấu phẩy, newline được parser hỗ trợ đúng.
-- Header, thứ tự cột và phiên bản schema được **khóa theo manifest** của input.
-- File **bất biến** trong suốt các lần chạy/restart của cùng JobInstance.
+- `payment_id` is a business key **unique within a run**. If the domain intentionally permits duplicate IDs, change the idempotency key to `(runKey, sourceFileId, recordId)` or an appropriate business key.
+- `amount` is a decimal parsed as `BigDecimal`; never use `double` for money.
+- `currency` is validated against a business catalog, not merely checked for three characters.
+- Encoding is UTF-8, delimiter is comma, and newlines are handled properly by the parser.
+- Header, column order, and schema version are **locked in the input manifest**.
+- The file remains **immutable** across all runs/restarts of the same `JobInstance`.
 
-### File format có thể phức tạp hơn CSV đơn giản
+### File Formats Can Be More Complex Than Simple CSV
 
-Phải xác định rõ:
+Explicitly specify:
 
-| Đặc điểm | Rủi ro nếu bỏ qua |
+| Characteristic | Risk if ignored |
 | --- | --- |
-| UTF-8 BOM | Header đầu tiên bị thêm ký tự BOM, đọc sai tên cột |
-| CRLF/LF | Đếm dòng và parsing khác với raw byte offset |
-| Quoted comma | `"A,B"` không phải hai cột |
-| Quoted newline | Một **record logic** có thể chiếm nhiều dòng vật lý |
-| Escaped quotes | Tokenizer phải hiểu `""` trong quoted field |
-| Empty/null representation | Chuỗi rỗng khác null/0 trong nhiều nghiệp vụ |
-| Invalid encoding | Decoder có thể lỗi hoặc thay ký tự theo policy |
-| Truncated file | Restart có thể gặp EOF sớm hơn |
-| Duplicate header | Reader có thể đọc header giữa file như data |
-| Schema version | Parser phiên bản mới có thể đọc khác bản cũ |
-| Compression | `.gz` thường không thể random-seek hiệu quả |
+| UTF-8 BOM | First header column absorbs BOM character, breaking column name matching |
+| CRLF/LF | Line counts and parsing diverge from raw byte offsets |
+| Quoted comma | `"A,B"` is one column, not two |
+| Quoted newline | One **logical record** spans multiple physical lines |
+| Escaped quotes | Tokenizer must handle `""` inside quoted fields |
+| Empty/null representation | Empty string differs from null/0 in many domains |
+| Invalid encoding | Decoder may throw or silently substitute replacement chars per policy |
+| Truncated file | Restart may hit EOF earlier than expected |
+| Duplicate header | Reader may parse a mid-file header as data |
+| Schema version | Newer parser version may read differently from older version |
+| Compression | `.gz` usually cannot random-seek efficiently |
 
-**Không tách file CSV thành shard bằng cách cắt tùy tiện tại byte offset**: byte đó có thể nằm giữa một ký tự UTF-8 hoặc trong một field chứa newline đã được quote.
+**Never split a CSV file into shards at arbitrary byte offsets**: an offset can land inside a multi-byte UTF-8 character or inside a quoted field containing a newline.
 
-## 5. Cấu hình `FlatFileItemReader` đọc dạng luồng
+## 5. Configuring `FlatFileItemReader` for Streaming
 
-Một reader điển hình với Spring Batch 5.2:
+A typical reader in Spring Batch 5.2:
 
 ```java
 public record PaymentCsvRow(
@@ -196,30 +196,30 @@ FlatFileItemReader<PaymentCsvRow> paymentCsvReader(
 }
 ```
 
-**Các quyết định quan trọng:**
+**Key decisions:**
 
-- `@StepScope` cho phép bind tham số **khi step thực thi**. Nó **không** tự biến reader thành thread-safe cho nhiều chunk threads của **cùng một StepExecution**.
-- `ResourceLoader.getResource(inputUri)` hỗ trợ resource schemes mà ứng dụng có cấu hình (ví dụ `file:`, `classpath:`); **không mặc định hỗ trợ mọi object-store URI** như `s3:` hoặc `gs:`.
-- `strict(true)` giúp fail khi resource không tồn tại thay vì âm thầm coi input rỗng; vẫn phải kiểm tra file trống/cut-off khi nghiệp vụ yêu cầu.
-- `linesToSkip(1)` bỏ header; **không tự kiểm tra header có đúng schema**. Cần header callback/validator riêng trong production.
-- `.delimited()` sử dụng tokenizer cho format có dấu phân cách. Cấu hình delimiter, quote, field set mapping và record separator theo định dạng nguồn thực.
-- `name("paymentCsvReader")` xác định key namespace trong `ExecutionContext`; giữ ổn định khi restart.
-- `saveState(true)` bật lưu state cần thiết. Nếu tắt, step không thể dựa vào state reader này để resume đúng vị trí.
-- `read()` trả một `PaymentCsvRow` rồi tiếp tục; không tạo `List` chứa toàn bộ file.
+- `@StepScope` enables parameter binding **when the step executes**. It does **not** automatically make the reader thread-safe across multiple chunk threads inside **the same `StepExecution`**.
+- `ResourceLoader.getResource(inputUri)` supports schemes configured in the application (such as `file:`, `classpath:`); it **does not support all object-store URIs** like `s3:` or `gs:` by default.
+- `strict(true)` fails when the resource is missing rather than treating it as empty; still check for empty/truncated files when business rules require it.
+- `linesToSkip(1)` skips the header; it **does not validate that the header matches the schema**. Use a dedicated header callback/validator in production.
+- `.delimited()` configures a tokenizer for delimited formats. Set delimiter, quoting, field-set mapping, and record separator according to the real source format.
+- `name("paymentCsvReader")` sets the `ExecutionContext` key namespace; keep it stable across restarts.
+- `saveState(true)` enables state persistence. If disabled, the step cannot rely on this reader's state to resume at the exact position.
+- `read()` returns one `PaymentCsvRow` at a time and moves on—never building a `List` of the whole file.
 
-### Không chấp nhận mọi đường dẫn từ request
+### Do Not Accept Arbitrary Paths from Requests
 
-Nếu inputUri do client gửi, cần **allowlist nguồn và path normalization**. Không cho request tự do đọc `file:/etc/...`, đường dẫn tuyệt đối ngoài kho dữ liệu, hoặc object URI tùy ý. Input được chọn từ **manifest đã đăng ký** của một work order; credentials/ACL và checksum phải được kiểm tra ở tầng lưu trữ.
+If `inputUri` comes from a client, enforce a **source allowlist and path normalization**. Never allow requests to freely read `file:/etc/...`, absolute paths outside the data repository, or arbitrary object URIs. Select inputs from a **registered manifest** for a work order; enforce credentials/ACLs and checksums at the storage layer.
 
-### Về CSV có newline bên trong dấu nháy kép
+### On CSVs with Embedded Newlines Inside Quotes
 
-Nếu format CSV cho phép record kéo dài nhiều dòng vật lý, cần `RecordSeparatorPolicy` phù hợp hoặc parser chuyên dụng có **khả năng kiểm thử restart/checkpoint**. Không giả định mỗi `readLine()` của `BufferedReader` là một record; `linesToSkip(1)` và line-number errors cũng cần hiểu theo logical/physical lines.
+If the CSV format allows records spanning multiple physical lines, use a suitable `RecordSeparatorPolicy` or dedicated parser **tested for restart/checkpointing**. Never assume every `BufferedReader.readLine()` call is one record; `linesToSkip(1)` and line-number errors must also distinguish logical versus physical lines.
 
-Khi format quá phức tạp, ưu tiên chuyển đổi đầu vào sang **shard định dạng chuẩn** với validation và manifest trước khi chạy bước xử lý chính.
+When the format is overly complex, prefer normalizing inputs into **standard-format shards** with validation and a manifest before the main processing step.
 
-## 6. Processor stateless và writer giao dịch
+## 6. Stateless Processor and Transactional Writer
 
-Giả sử job chỉ chuẩn hóa giá trị currency và ghi PostgreSQL. Mã không phụ thuộc vào state mutable chia sẻ giữa các item:
+Suppose the job only normalizes currency values and writes to PostgreSQL. The code relies on no shared mutable state across items:
 
 ```java
 public record NormalizedPayment(
@@ -255,9 +255,9 @@ ItemProcessor<PaymentCsvRow, NormalizedPayment> paymentProcessor(
 }
 ```
 
-`InvalidPaymentException` là exception do ứng dụng định nghĩa; đoạn code chưa cho phép skip nó, nên lỗi sẽ khiến job fail theo policy mặc định. Một hệ thống thật có thể dùng quarantine nếu hợp đồng nghiệp vụ cho phép, nhưng **không được tùy tiện skip payment bắt buộc**.
+`InvalidPaymentException` is an application-defined exception; this snippet does not configure skipping for it, so throwing it fails the job by default. Real systems can route to quarantine if business contracts allow, yet **must never arbitrarily skip mandatory payments**.
 
-### Bảng kết quả và unique key
+### Target Table and Unique Key
 
 ```sql
 CREATE TABLE normalized_payment (
@@ -269,7 +269,7 @@ CREATE TABLE normalized_payment (
 );
 ```
 
-`runKey` là khóa logic bất biến của work order/JobInstance, **không** lấy từ `JobExecutionId` (ID này đổi giữa các lần restart).
+`runKey` is the immutable logical key of the work order/`JobInstance`—**never** derived from `JobExecutionId` (which changes on every restart).
 
 ```java
 @Bean("paymentWriter")
@@ -295,11 +295,11 @@ JdbcBatchItemWriter<NormalizedPayment> paymentWriter(
 }
 ```
 
-`ON CONFLICT DO NOTHING` giúp replay một record không tạo row thứ hai; `assertUpdates(false)` cho phép SQL ảnh hưởng 0 row khi key đã tồn tại. Nhưng đây là **first-write-wins**, có nguy cơ che kết quả khác nhau của cùng key. Production cần so `payload hash/version` hoặc fail khi replay không khớp, tránh ghi dữ liệu cũ sai.
+`ON CONFLICT DO NOTHING` ensures replaying a record does not insert a second row; `assertUpdates(false)` allows SQL statements affecting 0 rows when the key already exists. However, this is **first-write-wins**, risking silently masking differing payloads for the same key. In production, compare `payload hash/version` or fail on mismatched replays to avoid keeping stale wrong data.
 
-**Điều kiện:** PostgreSQL writer dùng cùng transaction manager phù hợp với datasource và checkpoint khi có thể. Với DB nghiệp vụ khác repository transaction, hoặc với API/file output, **không mặc định có một transaction nguyên tử xuyên các tài nguyên**.
+**Condition:** the PostgreSQL writer should share the same transaction manager as the datasource and checkpoints whenever possible. When the business DB uses a separate transaction from the repository, or with API/file outputs, **never assume a single atomic transaction spans all resources**.
 
-## 7. Định nghĩa chunk step và job
+## 7. Defining the Chunk Step and Job
 
 ```java
 @Bean("importPaymentsStep")
@@ -333,72 +333,72 @@ Job importPaymentsJob(
 }
 ```
 
-Một file lớn có thể được xử lý **trong một StepExecution** mà không cần partitioning. Đó nên là baseline đầu tiên vì checkpoint và data flow đơn giản hơn.
+A large file can be processed **inside a single `StepExecution`** without partitioning. That should be your first baseline because checkpointing and data flow are simpler.
 
-### Vì sao bắt đầu với chunk 500?
+### Why Start with Chunk Size 500?
 
-`500` chỉ là giá trị thí nghiệm. Phải benchmark theo kích thước record, thời gian DB transaction, API quota và retry cost. Nếu một row có payload 1 MB thì 500 items có thể tiêu RAM lớn; nếu mỗi row vài chục byte, chunk 500 có thể chưa đủ để tối ưu JDBC batching.
+`500` is purely a starting experimental value. Benchmark against record size, DB transaction duration, API quotas, and retry cost. If one row carries a 1 MB payload, 500 items consume substantial RAM; if each row is a few dozen bytes, chunk 500 may still underutilize JDBC batching.
 
-| Chunk size | Điểm mạnh | Đổi lại |
+| Chunk size | Strengths | Trade-offs |
 | --- | --- | --- |
-| Rất nhỏ, ví dụ 10 | Rollback ít item, commit thường xuyên | Overhead DB transaction/JobRepository cao |
-| Vừa, ví dụ 100–1.000 | Điểm xuất phát benchmark phổ biến | Phụ thuộc workload thật |
-| Rất lớn, ví dụ 50.000 | Giảm số commit nếu sink đủ capacity | RAM/lock time, rollback work và retry latency tăng |
+| Very small, e.g. 10 | Few items rolled back; frequent commits | High DB transaction/`JobRepository` overhead |
+| Medium, e.g. 100–1,000 | Common benchmarking starting point | Depends on real workload |
+| Very large, e.g. 50,000 | Fewer commits if sink has capacity | Higher RAM/lock duration, bigger rollbacks, higher retry latency |
 
-**Không** nên suy từ kích thước file (80 GB) ra chunk size. Chọn theo **item footprint, per-item latency, transaction cost và giới hạn nguồn/đích**, không theo tổng bytes.
+**Never** derive chunk size from total file size (80 GB). Choose it based on **item footprint, per-item latency, transaction cost, and source/sink limits**, not total bytes.
 
-## 8. Vòng đời checkpoint của `ItemStream`
+## 8. Checkpoint Lifecycle of `ItemStream`
 
-Một `ItemStreamReader` có vòng đời:
+An `ItemStreamReader` lifecycle:
 
 ```text
 open(ExecutionContext)
   -> read()
   -> read()
   -> ...
-  -> update(ExecutionContext) ở checkpoint boundary
-  -> commit / persist state theo lifecycle transaction
+  -> update(ExecutionContext) at checkpoint boundary
+  -> commit / persist state per transaction lifecycle
   -> ...
 close()
 ```
 
-`FlatFileItemReader` quản lý vị trí/đếm item đã đọc trong `ExecutionContext` của StepExecution. Khi một JobInstance bị FAILED rồi restart hợp lệ, framework tạo **JobExecution mới** và có thể khôi phục state reader từ lần trước.
+`FlatFileItemReader` tracks read position/item count in the `StepExecution`'s `ExecutionContext`. When a `JobInstance` ends `FAILED` and is validly restarted, the framework creates a **new `JobExecution`** and restores reader state from the previous run.
 
-### Ví dụ: fail khi đã commit nhiều chunk
+### Example: Failure After Committing Multiple Chunks
 
-File có các record ID 1–10, `chunk(3)`. Lần đầu:
+File holds record IDs 1–10 with `chunk(3)`. First run:
 
-| Thời điểm | Reader đã trả item | Business output đã commit | Checkpoint bền vững |
+| Stage | Items returned by reader | Committed business output | Durable checkpoint |
 | --- | --- | --- | --- |
-| Bắt đầu | Chưa đọc | Trống | Đầu file |
-| Chunk 1 commit | 1, 2, 3 | 1–3 | Sau 3 |
-| Chunk 2 commit | 4, 5, 6 | 1–6 | Sau 6 |
-| Chunk 3 lỗi trước commit | 7, 8, 9 | Vẫn 1–6 | Vẫn sau 6 |
-| Restart | Reader khôi phục state | Giữ 1–6 | Tiếp tục xử lý chưa commit |
-| Hoàn thành | 7–10 | Đủ 1–10 | Cuối file |
+| Start | None yet | Empty | Start of file |
+| Chunk 1 commit | 1, 2, 3 | 1–3 | After 3 |
+| Chunk 2 commit | 4, 5, 6 | 1–6 | After 6 |
+| Chunk 3 fails before commit | 7, 8, 9 | Still 1–6 | Still after 6 |
+| Restart | Reader restores state | Preserves 1–6 | Continues uncommitted work |
+| Complete | 7–10 | Full 1–10 | End of file |
 
-Bảng minh họa trường hợp writer DB và checkpoint được điều phối đúng với transaction. Nếu worker commit ngoại vi nhưng metadata không commit cùng transaction, **cùng record có thể được xử lý lại**. Vì vậy idempotent writer vẫn cần thiết.
+This table assumes the DB writer and checkpoints coordinate properly within transactions. If a worker commits external side effects while metadata fails to commit in the same transaction, **the same records may be reprocessed**. Hence an idempotent writer remains essential.
 
-### File phải không đổi qua restart
+### The File Must Remain Unchanged Across Restarts
 
-Nếu sau failure file bị sửa:
+If the file is modified after a failure:
 
-- Thêm một dòng trước vị trí checkpoint: item ở checkpoint cũ có thể trỏ sang item khác.
-- Xóa một dòng: có thể bỏ sót record.
-- Đổi encoding/newline hoặc parser version: item index chưa chắc còn tương đương.
-- Đổi URI sang file khác dù cùng tên: checkpoint cũ không còn dùng được.
+- Inserting a line before the checkpoint: the saved index points to the wrong item.
+- Deleting a line: a record can be silently skipped.
+- Changing encoding/newlines or parser version: item indices may no longer align.
+- Pointing the URI to a different file with the same name: the old checkpoint becomes invalid.
 
-**Không coi timestamp của file là bằng chứng đủ rằng byte content không thay đổi**. Dùng manifest chứa size, checksum đáng tin cậy, storage version ID/immutable object key và schema/parser version.
+**Never treat a file's timestamp as proof that its bytes did not change**. Use a manifest recording size, reliable checksum, storage version ID/immutable object key, and schema/parser version.
 
-### Restart có thể cần quét lại đoạn đầu file
+### Restarts May Need to Scan Past the Beginning of the File
 
-`FlatFileItemReader` dựa trên vị trí item được lưu; khi mở lại một file tuần tự, việc khôi phục vị trí có thể cần **đọc/skip qua các record trước checkpoint**, thay vì seek tức thì tới byte offset. Với file rất lớn, **resume time** có thể đáng kể dù lượng item cần xử lý còn ít.
+`FlatFileItemReader` tracks logical item count; when reopening a sequential file, restoring position can require **reading/skipping through records prior to the checkpoint** rather than seeking instantly to a byte offset. For huge files, **resume time** can be significant even when few items remain.
 
-Đo `time_to_first_resumed_item`. Nếu restart tại 90% của file 80 GB quá chậm, cân nhắc upstream sharding, checkpoint byte offset được thiết kế cẩn thận hoặc format có chỉ mục/block-seek; không sửa nội bộ `ExecutionContext` bằng SQL để nhảy nhanh hơn.
+Measure `time_to_first_resumed_item`. If restarting at 90% of an 80 GB file is too slow, consider upstream sharding, carefully designed byte-offset checkpointing, or an indexed/block-seekable format—never edit `ExecutionContext` internals via raw SQL to jump ahead.
 
-## 9. JobInstance identity và immutable file manifest
+## 9. `JobInstance` Identity and Immutable File Manifests
 
-Một job xử lý một file logic nên có bộ identifying parameters ổn định, ví dụ:
+A job processing one logical file should use stable identifying parameters, such as:
 
 ```java
 JobParameters params = new JobParametersBuilder()
@@ -410,45 +410,45 @@ JobParameters params = new JobParametersBuilder()
         .toJobParameters();
 ```
 
-`inputUri` trong ví dụ cố định như một resource được quản lý; trong production có thể chỉ dùng **manifest ID đã xác thực** làm identifying key và resolve URI từ registry. Đừng thêm `System.currentTimeMillis()` hay UUID identifying khi chỉ muốn restart.
+`inputUri` here is fixed as a managed resource; in production, you can pass only the **validated manifest ID** as an identifying key and resolve the URI from a registry. Never add `System.currentTimeMillis()` or random UUIDs as identifying parameters when you intend restarts.
 
-### Manifest nên chứa gì?
+### What Should a Manifest Contain?
 
-| Trường | Tác dụng |
+| Field | Purpose |
 | --- | --- |
-| `manifestId` / `runKey` | Danh tính work order đã chốt |
-| `resourceUri` | Nơi file thực sự được lưu |
-| `storageVersionId` | Bảo vệ chống object bị thay thế |
-| `sizeBytes` | Phát hiện file cắt thiếu và capacity planning |
-| `checksumAlgorithm` / `checksum` | Xác nhận nội dung |
-| `encoding` | Giải mã đúng |
-| `formatVersion` / `headerSchema` | Parser không âm thầm đổi semantics |
-| `expectedRecordCount` | Kiểm tra độ phủ sau job |
-| `createdAt` | Audit/provenance, không phải ID của mỗi attempt |
-| `shardNo` và `totalShards` nếu đã chia file | Lập partition plan ổn định |
+| `manifestId` / `runKey` | Identity of the locked work order |
+| `resourceUri` | Where the file is actually stored |
+| `storageVersionId` | Guards against object replacement |
+| `sizeBytes` | Detects truncation and aids capacity planning |
+| `checksumAlgorithm` / `checksum` | Verifies content integrity |
+| `encoding` | Ensures accurate decoding |
+| `formatVersion` / `headerSchema` | Prevents silent parser semantic drift |
+| `expectedRecordCount` | Validates post-job coverage |
+| `createdAt` | Audit/provenance, not a per-attempt ID |
+| `shardNo` and `totalShards` if split | Builds a stable partition plan |
 
-Không bắt buộc tính checksum toàn file **trong mỗi `read()`**; nó sẽ biến read thành bottleneck. Tính/kiểm tra lúc staging, preflight hoặc theo chính sách trust của immutable storage; nếu cần kiểm tra toàn bộ bytes, phải dự trù thêm một lượt I/O.
+You do not need to recompute a full-file checksum **inside every `read()`**; that would turn reading into a bottleneck. Compute/verify during staging, preflight, or per immutable storage trust policies; if full-byte verification is mandatory, budget for the extra I/O pass.
 
-## 10. Xử lý lỗi đọc: parse, skip, retry khác nhau
+## 10. Handling Read Errors: Parse, Skip, and Retry Differ
 
-Một file lớn thường có vài dòng xấu, nhưng chính sách recovery phụ thuộc nghiệp vụ.
+Large files often contain a few bad lines, yet recovery policy depends on business requirements.
 
-### Nhóm lỗi
+### Error Categories
 
-| Lỗi | Ví dụ | Phản ứng hợp lý |
+| Error | Example | Appropriate response |
 | --- | --- | --- |
-| **Malformed record** | Thiếu cột, sai quote/number | Fail hoặc skip/quarantine có giới hạn |
-| **Domain-invalid item** | Amount âm, currency không hỗ trợ | Validation, quarantine/skip khi được phép |
-| **Transient storage I/O** | Network share tạm mất | Retry có giới hạn nếu reader state an toàn; có thể phải restart step |
-| **File truncated/replaced** | EOF đến sớm hoặc checksum mismatch | **Fail**, không coi là completed input |
-| **DB deadlock** | Writer commit lỗi | Retry transaction/chunk có giới hạn |
-| **OutOfMemoryError** | Dòng/chunk quá lớn | Thiết kế lại memory/backpressure; không skip toàn bộ lỗi JVM |
-| **Poison record** | Record luôn lỗi khi retry | Retry vô hạn là sai; quarantine hoặc fail có audit |
-| **Parser version incompatible** | Logic CSV quote/encoding thay đổi | Migration/reprocess version, không ép checkpoint cũ |
+| **Malformed record** | Missing column, bad quotes/number | Fail or bounded skip/quarantine |
+| **Domain-invalid item** | Negative amount, unsupported currency | Validate, quarantine/skip when permitted |
+| **Transient storage I/O** | Brief network share drop | Bounded retry if reader state is safe; may need step restart |
+| **File truncated/replaced** | Early EOF or checksum mismatch | **Fail**; never treat as completed input |
+| **DB deadlock** | Writer commit failure | Bounded transaction/chunk retry |
+| **OutOfMemoryError** | Oversized line/chunk | Redesign memory/backpressure; never skip JVM errors |
+| **Poison record** | Record fails deterministically on every retry | Infinite retry is wrong; quarantine or fail with audit |
+| **Parser version incompatible** | CSV quoting/encoding logic changed | Versioned migration/reprocess; never force old checkpoint |
 
-### Chỉ skip lỗi đã được duyệt
+### Skip Only Approved Errors
 
-Ví dụ một worker được phép bỏ qua tối đa 10 dòng malformed trong một StepExecution:
+Example allowing a worker to skip up to 10 malformed lines in one `StepExecution`:
 
 ```java
 new StepBuilder("importPayments", jobRepository)
@@ -465,26 +465,26 @@ new StepBuilder("importPayments", jobRepository)
         .build();
 ```
 
-**Đoạn code là cấu hình policy minh họa**, không dùng để thay thế step đã khai báo ở trên mà không thống nhất beans. Một exception do tokenizer/field mapper có thể được bọc khác nhau; test phải xác nhận exception thực tế để skip đúng class.
+**This snippet illustrates policy configuration**, not a drop-in replacement for the step declared above without reconciling bean wiring. Exceptions from tokenizers or field mappers may be wrapped differently; test to confirm the exact exception class to skip.
 
-- `skipLimit` không phải retry limit.
-- `skip` không tự ghi một quarantine record bền vững.
-- `FlatFileParseException` có thể chứa nội dung dòng gây lỗi; đừng log nguyên bản nếu chứa dữ liệu cá nhân.
-- Với file thanh toán bắt buộc không được thiếu record, **không** nên skip để job COMPLETED mà bỏ qua đối soát.
-- `retry` lỗi DB transient không bảo đảm tất cả side effects ngoài DB transaction đều có thể lặp lại an toàn.
+- `skipLimit` is not retry limit.
+- `skip` does not automatically persist a durable quarantine record.
+- `FlatFileParseException` may embed raw offending line text; never log it verbatim if it contains personal data.
+- For mandatory payment files where missing records are forbidden, **never** skip errors just to make the job `COMPLETED` while bypassing reconciliation.
+- `retry` on transient DB errors does not guarantee external non-DB side effects are safe to repeat.
 
-### Log lỗi có thể vi phạm yêu cầu dữ liệu
+### Error Logging Can Violate Data Policies
 
 ```java
-// Không nên log mọi dòng CSV nguyên văn vào file tập trung.
+// Do not log every raw CSV line verbatim to centralized log files.
 log.warn("Invalid line: {}", rawLine);
 ```
 
-Ưu tiên ghi **run key, file ID, dòng/record index, error category, hash/tokenized identifier** và một reference vào vùng quarantine bảo mật nếu cần điều tra. Đặt retention và access controls rõ ràng.
+Prefer logging **run key, file ID, line/record index, error category, and a hashed/tokenized identifier**, storing any raw payload in a secured quarantine store if investigation requires it, with strict retention and access controls.
 
-## 11. Backpressure: streaming không phải queue vô hạn
+## 11. Backpressure: Streaming Is Not an Unbounded Queue
 
-Trong chunk step **tuần tự**, reader thường **chỉ đọc khi pipeline cần item tiếp theo**. Nếu writer/DB commit chậm, reader cũng chậm lại. Điều này tự nhiên giới hạn số item đang được giữ trong bộ nhớ.
+In a **sequential** chunk step, the reader normally **reads only when the pipeline requests the next item**. If the writer/DB commits slowly, the reader naturally slows down. This inherently bounds how many items sit in memory.
 
 ```mermaid
 sequenceDiagram
@@ -493,82 +493,82 @@ sequenceDiagram
     participant W as JDBC ItemWriter
     participant DB as Database
     R-->>P: item 1
-    P-->>W: output tích lũy
+    P-->>W: accumulated output
     R-->>P: item 2
-    P-->>W: output tích lũy
-    Note over R,W: Chunk đạt giới hạn hữu hạn
+    P-->>W: accumulated output
+    Note over R,W: Chunk reaches finite limit
     W->>DB: batch write
     DB-->>W: commit
-    Note over R,W: Chỉ sau đó tiếp tục chunk mới
+    Note over R,W: Only then start next chunk
 ```
 
-Nếu tự thêm prefetch queue, hãy xác định:
+If you add an explicit prefetch queue, specify:
 
-1. Queue capacity tính theo **items và bytes**, không chỉ số message.
-2. Ai sở hữu item đã dequeue nhưng chưa commit?
-3. Khi JVM crash, có thể replay từ file/checkpoint mà không mất/trùng không?
-4. Có còn một transaction boundary rõ giữa reader position và writer commit không?
-5. Khi queue đầy, producer block, reject hay drop? Với dữ liệu tài chính, **silent drop không chấp nhận được**.
+1. Queue capacity measured in **both items and bytes**, not just message count.
+2. Who owns items that were dequeued but not yet committed?
+3. On a JVM crash, can you replay from file/checkpoint without loss or duplication?
+4. Is there still a clean transaction boundary tying reader position to writer commit?
+5. When the queue fills, does the producer block, reject, or drop? For financial data, **silent dropping is unacceptable**.
 
-Không ghép một `ArrayBlockingQueue` vào reader rồi lưu offset **khi enqueue**, vì enqueue không có nghĩa business sink đã commit. Đây là một dạng sai lệch checkpoint phổ biến.
+Never attach an `ArrayBlockingQueue` to a reader and save offsets **at enqueue time**, because enqueued does not mean committed at the business sink. That is a common source of checkpoint drift.
 
-## 12. Khi một file đơn trở thành nút thắt
+## 12. When a Single File Becomes the Bottleneck
 
-Trước khi chia shard, đo **bottleneck thật**:
+Before sharding, measure the **real bottleneck**:
 
-| Triệu chứng | Giả thuyết | Cách kiểm chứng |
+| Symptom | Hypothesis | How to verify |
 | --- | --- | --- |
-| `read()` p95 cao | Storage I/O hoặc parser nặng | Disk/network latency, CPU parse, kích thước record |
-| `process()` p95 cao | CPU-heavy hoặc external API | CPU profile, quota, thread blocking |
-| Writer/commit chậm | DB pool/index/locks | JDBC batch latency, transaction duration, lock waits |
-| `readCount` tăng chậm nhưng reader latency thấp | Downstream đang chặn | Process/write/commit time |
-| GC dày, heap tăng | Chunk/item/buffering quá lớn | Heap histogram, GC logs, live object sizes |
-| Restart mất nhiều phút trước khi có output | Reader phải skip phần đầu file | Time-to-first-item sau restart |
-| CPU một core bão hòa dù máy còn nhiều core | Pipeline xử lý tuần tự | CPU samples, wall-clock stage fractions |
-| Nhiều shard rảnh, một shard rất chậm | Data skew/record size lệch | Per-shard record count, bytes và latency |
+| High `read()` p95 | Slow storage I/O or heavy parsing | Disk/network latency, parse CPU, record size |
+| High `process()` p95 | Heavy CPU or external API calls | CPU profile, quotas, thread blocking |
+| Slow writer/commit | DB pool, indexes, or locks | JDBC batch latency, transaction duration, lock waits |
+| Slow `readCount` rise despite low reader latency | Downstream blocking | Process/write/commit timings |
+| Heavy GC, rising heap | Oversized chunks, items, or buffers | Heap histogram, GC logs, live object sizes |
+| Restart takes minutes before producing output | Reader scanning past start of file | Time-to-first-item after restart |
+| One CPU core saturated while others sit idle | Sequential pipeline | CPU samples, wall-clock stage fractions |
+| Most shards idle while one shard drags | Data skew / uneven record sizes | Per-shard record count, bytes, and latency |
 
-### Throughput metrics
+### Throughput Metrics
 
 ```text
-input_record_rate     = delta(successful_read_items) / delta_seconds
-processed_attempt_rate= delta(process_calls) / delta_seconds
-business_commit_rate  = delta(committed_business_keys) / delta_seconds
-file_byte_rate        = delta(bytes_read) / delta_seconds
+input_record_rate      = delta(successful_read_items) / delta_seconds
+processed_attempt_rate = delta(process_calls) / delta_seconds
+business_commit_rate   = delta(committed_business_keys) / delta_seconds
+file_byte_rate         = delta(bytes_read) / delta_seconds
 
-Đơn vị phải được ghi rõ: records/s, attempts/s, bytes/s.
+Units must be stated explicitly: records/s, attempts/s, bytes/s.
 ```
 
-Không lấy `StepExecution.readCount` rồi chia cho một khoảng 10 giây tùy ý nếu counter là tích lũy cả job. Sử dụng delta ở **cùng cửa sổ**. `readCount` không bằng số dòng vật lý khi file có header, multiline CSV, skip hoặc retry.
+Never take cumulative `StepExecution.readCount` and divide by an arbitrary 10-second window. Use deltas over **the exact same measurement window**. `readCount` also differs from physical line counts when files have headers, multiline CSVs, skips, or retries.
 
-## 13. Multi-threaded step không phải cách chia một reader file đơn an toàn
+## 13. Multi-Threaded Steps Are Not Safe for Sharing One File Reader
 
-Với `TaskExecutor` ở chunk step, nhiều chunk có thể chạy đồng thời, nhưng **reader state được chia sẻ trong một StepExecution** nếu cấu hình không tách reader. `FlatFileItemReader` có cursor và `ExecutionContext` mutable, không mặc định thread-safe.
+With a `TaskExecutor` on a chunk step, multiple chunks can execute concurrently while **reader state is shared inside one `StepExecution`** unless readers are isolated. `FlatFileItemReader` holds mutable cursors and `ExecutionContext` state, and is not thread-safe by default.
 
-**Điểm dễ hiểu sai:** `@StepScope` nghĩa là scope theo **StepExecution**, không phải “một reader cho mỗi thread”.
+**Common pitfall:** `@StepScope` scopes beans per **`StepExecution`**, not "one reader per thread."
 
-Có thể đồng bộ hóa các thao tác `read()` qua wrapper như `SynchronizedItemStreamReader` trong một số tình huống, nhưng điều đó **không chứng minh restart an toàn** khi nhiều chunk hoàn tất và commit **không theo thứ tự item được đọc**. State offset tuyến tính có thể tiến qua những item có transaction chưa commit.
+You can synchronize `read()` calls via wrappers like `SynchronizedItemStreamReader` in some cases, yet that **does not guarantee safe restarts** when multiple chunks finish and commit **out of read order**. Linear offset state can advance past items whose transactions have not committed.
 
-Vì vậy, để scale file lớn, thường an toàn hơn khi:
+Thus, to scale large files, it is generally safer to:
 
-1. Duy trì một step tuần tự cho một file đơn nếu throughput đáp ứng SLA.
-2. Chia nguồn **thành nhiều file độc lập** tại bước staging, có manifest.
-3. Dùng local/remote partitioning: **mỗi worker StepExecution có reader riêng** trên một file.
-4. Bảo vệ kết quả bằng business idempotency và kiểm thử restart sau một partition FAILED.
+1. Keep a single sequential step for one file if throughput already meets SLAs.
+2. Pre-split the source **into multiple independent files** during staging with a manifest.
+3. Use local/remote partitioning: **each worker `StepExecution` owns its own reader** on one file.
+4. Guard outputs with business idempotency and test restarting after a `FAILED` partition.
 
-Không nhầm việc manager có 4 partition threads với worker tự có 4 chunk threads: hai tầng concurrency khác nhau và phải kiểm toán riêng.
+Do not confuse a manager running 4 partition threads with a worker running 4 chunk threads: those are two distinct concurrency layers that must be audited separately.
 
-## 14. Chia file thành shard: ranh giới phải theo record logic
+## 14. Splitting Files into Shards: Boundaries Must Follow Logical Records
 
-Một file 80 GB không có nghĩa có thể cắt tại 8 offset cách đều 10 GB để được 8 CSV files hợp lệ. Nếu cắt giữa một quoted field, giữa ký tự UTF-8 hoặc sau một dấu escape, hai shard có thể parse sai.
+An 80 GB file cannot simply be sliced at eight even 10 GB offsets to yield eight valid CSVs. Cutting mid-quoted field, mid-UTF-8 character, or right after an escape character corrupts parsing in adjacent shards.
 
-### Hai lựa chọn
+### Two Options
 
-**Lựa chọn A — Split upstream có kiểm soát:**
+**Option A — Controlled Upstream Splitting:**
 
 ```mermaid
 flowchart LR
     F[("Original CSV 80 GB")] --> V["Preflight + streaming CSV parser"]
-    V --> S["Split theo logical records<br/>header + định dạng chuẩn"]
+    V --> S["Split by logical records<br/>header + standard format"]
     S --> F1[("shard-000.csv")]
     S --> F2[("shard-001.csv")]
     S --> F3[("shard-002.csv")]
@@ -578,24 +578,24 @@ flowchart LR
     M --> P["Spring Batch PartitionStep"]
 ```
 
-Bước staging phải:
+The staging step must:
 
-- Đọc theo record logic, không cắt raw byte mù.
-- Giữ header/charset/parser version được chốt.
-- Đảm bảo **mỗi input record xuất hiện đúng một lần** trong các shard.
-- Ghi shard vào tên tạm, flush/sync theo yêu cầu storage, xác nhận checksum và **atomic publish/manifest** sau khi thành công.
-- Nếu staging crash, không publish manifest trỏ đến các shard chưa hoàn tất; retry staging theo run key an toàn.
-- Freeze danh sách shard, thứ tự và checksums cho cùng JobInstance.
+- Parse by logical records—never slice raw bytes blindly.
+- Preserve the pinned header, charset, and parser version.
+- Guarantee **every input record appears exactly once** across the shards.
+- Write shards to temp names, flush/sync per storage requirements, verify checksums, and **atomically publish the manifest** upon completion.
+- If staging crashes, never publish a manifest pointing to incomplete shards; retry staging cleanly by run key.
+- Freeze the shard list, ordering, and checksums for the same `JobInstance`.
 
-**Lựa chọn B — Byte-range reader chuyên dụng:**
+**Option B — Dedicated Byte-Range Reader:**
 
-Có thể cần cho file rất lớn trên storage hỗ trợ seek/range reads, nhưng phải biết boundary logical record, UTF-8 decoder state, multiline CSV, semantics `endOffset` và checkpoint theo **byte offset đã commit**. Đây là **bài toán reader riêng**, không phải cấu hình `startByte/endByte` đơn giản vào `FlatFileItemReader`.
+Useful for massive files on storage supporting seek/range reads, provided you handle logical record boundaries, UTF-8 decoder state, multiline CSVs, `endOffset` semantics, and checkpointing by **committed byte offset**. This is a **dedicated reader engineering problem**, not simply passing `startByte/endByte` to `FlatFileItemReader`.
 
-Với file có gzip nguyên khối, offset trong dữ liệu nén không tương ứng trực tiếp với ranh giới record giải nén; **không** dùng random HTTP range như cách chia gzip stream tùy ý. Ưu tiên upstream tạo nhiều `.gz` shards hoặc format splittable có index phù hợp.
+For monolithic gzip files, offsets in compressed bytes do not map cleanly to uncompressed record boundaries; **never** use arbitrary HTTP byte ranges to split a gzip stream. Prefer generating multiple `.gz` shards upstream or using a splittable indexed format.
 
-## 15. Manifest và naming cho nhiều file
+## 15. Manifests and Naming for Multiple Files
 
-Một manifest đã freeze có thể chứa:
+A frozen manifest might look like:
 
 ```json
 {
@@ -613,21 +613,21 @@ Một manifest đã freeze có thể chứa:
 }
 ```
 
-JSON chỉ minh họa dữ liệu, không phải schema Spring Batch. Trong production bổ sung `sizeBytes`, checksum, storage object version, header/schema hash, thời điểm publish và trạng thái validation. Một `manifestId` có thể được xác định bằng versioned database row/object registry thay vì tin input JSON từ client.
+This JSON is illustrative data only, not a Spring Batch schema. In production, add `sizeBytes`, checksums, storage object versions, header/schema hashes, publication timestamp, and validation state. Look up `manifestId` from a versioned database row/object registry rather than trusting raw client JSON.
 
-### Quy tắc đặt tên
+### Naming Rules
 
-- `part-000` phải tiếp tục chỉ **cùng shard bytes** khi job restart.
-- Không dùng `UUID.randomUUID()` hay `JobExecutionId` để sinh partition name.
-- Không lấy thứ tự của một `HashMap` hoặc kết quả glob không sort làm thứ tự ổn định.
-- Không tự chia lại shard số 0 thành dữ liệu khác khi đổi worker count.
-- Một file manifest đã publish thì **không được append/overwrite** shards đang được dùng.
+- `part-000` must continue pointing to **the exact same shard bytes** on job restart.
+- Never use `UUID.randomUUID()` or `JobExecutionId` to name partitions.
+- Never rely on `HashMap` iteration order or unsorted glob results as a stable order.
+- Never reshuffle what shard 0 contains when changing worker counts.
+- Once a manifest is published, **never append to or overwrite** its active shards.
 
-Lợi ích: Spring Batch có thể dựa vào **tên worker StepExecution** và context đã persist để phân biệt shard đã `COMPLETED` với shard `FAILED`.
+Benefit: Spring Batch can rely on **worker `StepExecution` names** and persisted contexts to distinguish `COMPLETED` shards from `FAILED` shards.
 
-## 16. Lập partition plan từ manifest đã xác nhận
+## 16. Building a Partition Plan from a Verified Manifest
 
-Dùng một bảng ứng dụng chứa các file shard; đây **không phải** bảng mặc định của `JobRepository`:
+Use an application table storing shard files; this is **not** a default `JobRepository` table:
 
 ```sql
 CREATE TABLE payment_file_shard (
@@ -642,21 +642,21 @@ CREATE TABLE payment_file_shard (
 );
 ```
 
-Một manifest phải bất biến sau khi được đưa vào job. Unique key chỉ ngăn trùng `shard_no` và URI trong một manifest, **không tự chứng minh** shard byte content không bị thay hoặc input record không xuất hiện hai lần.
+A manifest must stay immutable once handed to a job. Unique keys prevent duplicate `shard_no` or URIs within a manifest, yet **do not prove on their own** that shard bytes were not altered or that an input record never appeared twice.
 
-### Tính đúng trước khi tạo JobExecution
+### Preconditions Before Creating a `JobExecution`
 
-- Manifest phải tồn tại và có đúng các shards đã publish.
-- Mỗi resource URI có version/checksum đúng.
-- Không có shard trùng cùng nội dung vô tình.
-- Tổng `record_count` của shards khớp `expectedRecords` nếu hợp đồng yêu cầu.
-- Mỗi shard header/schema hợp lệ.
-- Một business key không xuất hiện ở hai shards nếu pipeline yêu cầu uniqueness, hoặc writer/aggregation phải xử lý duplicates theo policy.
-- Nếu một shard rỗng, vẫn biết có cho phép worker zero-row hay không.
+- The manifest exists and contains all published shards.
+- Each resource URI carries a matching version/checksum.
+- No two shards accidentally duplicate the same content.
+- Sum of shard `record_count` matches `expectedRecords` when required by contract.
+- Every shard's header/schema is valid.
+- No business key spans two shards if the pipeline requires uniqueness—or writers/aggregators explicitly handle duplicates per policy.
+- If a shard is empty, confirm whether zero-row worker completion is permitted.
 
-## 17. Java `Partitioner`: một StepExecution cho một file shard
+## 17. Java `Partitioner`: One `StepExecution` per Shard File
 
-Ví dụ ứng dụng có `JdbcTemplate` và một bảng `payment_file_shard` đã được freeze.
+Example using `JdbcTemplate` and a frozen `payment_file_shard` table.
 
 ```java
 public record ShardInfo(int number, String resourceUri) {}
@@ -710,9 +710,9 @@ public final class FileShardPartitioner implements Partitioner {
 }
 ```
 
-`partition(int gridSize)` ở đây cố ý không chia lại manifest theo grid size. **Số worker StepExecution có thể nhiều hơn số thread chạy đồng thời**; `gridSize` không được dùng để thay đổi shard identity trong một restart.
+`partition(int gridSize)` intentionally does not repartition the manifest to match `gridSize`. **Worker `StepExecution` count can exceed concurrent thread count**; never use `gridSize` to alter shard identity during a restart.
 
-### Late binding manifest tại manager
+### Late-Binding the Manifest on the Manager
 
 ```java
 @Bean("fileShardPartitioner")
@@ -725,11 +725,11 @@ Partitioner fileShardPartitioner(
 }
 ```
 
-Đây là manager-scoped partitioner tạo context theo file; reader thực tế nằm ở **worker StepExecution**. `@StepScope` không phải bằng chứng có thể gọi tùy tiện bean này từ một thread không có StepContext; để framework resolve nó trong lifecycle step quản lý.
+This is a manager-scoped partitioner creating per-file contexts; actual readers live inside **worker `StepExecution`s**. `@StepScope` does not allow calling this bean arbitrarily from threads lacking a `StepContext`; let the framework resolve it within the managed step lifecycle.
 
-## 18. Worker reader theo `StepExecutionContext`
+## 18. Worker Reader Bound to `StepExecutionContext`
 
-Một file shard có cùng schema CSV như file ban đầu:
+Each shard file follows the original CSV schema:
 
 ```java
 @Bean("shardCsvReader")
@@ -757,11 +757,11 @@ FlatFileItemReader<PaymentCsvRow> shardCsvReader(
 }
 ```
 
-**Quan trọng:** Mỗi worker có `StepExecutionContext` riêng nên các reader `@StepScope` được tạo theo worker step. Cùng `name("shardCsvReader")` **không làm checkpoint va chạm** khi context của từng worker tách biệt.
+**Important:** each worker receives its own `StepExecutionContext`, so `@StepScope` creates a dedicated reader per worker step. Sharing the same `name("shardCsvReader")` **does not cause checkpoint collisions** because each worker's context is isolated.
 
-Trong local partitioning, bốn worker có thể đọc bốn files trên cùng filesystem. Trong remote partitioning, **mỗi worker host phải truy cập URI tương ứng**, hoặc có downloader/cache kiểm chứng checksum/version. `file:/data/shards/...` ở manager **không mặc định tồn tại** ở host remote khác.
+In local partitioning, four workers can read four files on the same filesystem. In remote partitioning, **every worker host must have access to the matching URI**, or use a downloader/cache that checks checksums/versions. `file:/data/shards/...` on the manager **does not exist by default** on other remote hosts.
 
-## 19. Worker Step và manager PartitionStep
+## 19. Worker Step and Manager `PartitionStep`
 
 ```java
 @Bean("fileWorker")
@@ -821,28 +821,28 @@ Job shardedImportJob(
 }
 ```
 
-Đây là **local partitioning** với `TaskExecutorPartitionHandler` được Spring Batch quản lý qua partition DSL; không phải remote chunking. Cấu hình hạ tầng và worker beans giả định đã được đăng ký như các đoạn trước.
+This is **local partitioning** using `TaskExecutorPartitionHandler` wired via Spring Batch's partition DSL—not remote chunking. Infrastructure and worker beans are assumed registered as shown earlier.
 
-### Điều kiện để scale thật
+### Conditions for True Scaling
 
-- Storage có đủ I/O bandwidth cho nhiều readers đồng thời.
-- DB sink có connection pool/lock capacity phù hợp.
-- File descriptors và heap/direct memory không bị bão hòa.
-- Chunks/transactions và worker StepExecutions không tạo quá nhiều metadata writes.
-- Shard sizes tương đối cân bằng; không để một shard chiếm 80% workload.
-- Bắt đầu với 2–4 workers, tăng theo kết quả đo, không mặc định `maxPoolSize=32` tốt hơn.
+- Storage provides enough I/O bandwidth for concurrent readers.
+- DB sink has sufficient connection pool and lock capacity.
+- File descriptors and heap/direct memory are not saturated.
+- Chunks/transactions and worker `StepExecution`s do not overload metadata writes.
+- Shard sizes are reasonably balanced—never let one shard hold 80% of the workload.
+- Start with 2–4 workers and scale based on measurements rather than assuming `maxPoolSize=32` is better.
 
-**Không** thêm `taskExecutor` vào worker chunk step cùng lúc với partition manager nếu reader/StepExecution checkpoint chưa được audit hoàn chỉnh. Mỗi partition có reader riêng đã đủ để khai thác song song qua file shards.
+**Do not** add a `taskExecutor` to the worker chunk step alongside the partition manager unless reader/`StepExecution` checkpointing has been fully audited. Having one reader per partition already unlocks parallelism across file shards.
 
-## 20. `MultiResourceItemReader`: đọc nhiều file tuần tự hay partition?
+## 20. `MultiResourceItemReader`: Sequential Multi-File Reading or Partitioning?
 
-Nếu có nhiều file nhưng chưa cần song song, Spring Batch có `MultiResourceItemReader` để đọc lần lượt một danh sách `Resource` bằng một delegate reader. Nó thích hợp khi:
+When you have multiple files without needing parallel execution, Spring Batch provides `MultiResourceItemReader` to read a list of `Resource`s sequentially through a delegate reader. Useful when:
 
-- Tổng throughput một worker đủ SLA.
-- Muốn một StepExecution kiểm soát thứ tự file rõ ràng.
-- Muốn checkpoint theo resource và vị trí reader delegate.
+- Single-worker throughput already meets SLAs.
+- One `StepExecution` must enforce strict file order.
+- You want checkpoints tracking both current resource and delegate reader position.
 
-Dạng cấu hình minh họa:
+Illustrative configuration:
 
 ```java
 @Bean("multiFileReader")
@@ -867,139 +867,139 @@ MultiResourceItemReader<PaymentCsvRow> multiFileReader(
 }
 ```
 
-`csvDelegateReader` và `orderedInputResources` là các beans/cấu hình **ứng dụng phải cung cấp**; delegate cần hỗ trợ `ResourceAwareItemReaderItemStream`, có tên, tokenizer và checkpoint hợp lệ. Không coi snippet là một bean tự chạy nếu thiếu wiring.
+`csvDelegateReader` and `orderedInputResources` are beans/configurations **the application must provide**; the delegate must implement `ResourceAwareItemReaderItemStream` with a valid name, tokenizer, and checkpointing. Do not treat this snippet as self-contained without wiring.
 
-**Cảnh báo quan trọng:** Comparator theo `Resource.getDescription()` chỉ là minh họa cho **thứ tự deterministic**, không phải hợp đồng bất biến mạnh. Trong production, dùng **thứ tự shardNo từ manifest**, hoặc prefix thứ tự cố định trong URI và test comparator. Nếu resource order thay đổi giữa restarts, vị trí resource được lưu có thể trỏ nhầm file.
+**Critical warning:** comparing by `Resource.getDescription()` only illustrates **deterministic ordering**, not a strong immutability contract. In production, sort by **manifest `shardNo`** or a fixed ordering prefix in the URI and unit-test the comparator. If resource ordering changes between restarts, the persisted resource index can point to the wrong file.
 
-### So sánh hai cách
+### Comparing Approaches
 
-| Phương án | Cách thực thi | Ưu điểm | Giới hạn |
+| Approach | Execution model | Pros | Limitations |
 | --- | --- | --- | --- |
-| `MultiResourceItemReader` | Nhiều file **tuần tự** trong một step | Đơn giản, giữ một pipeline và một checkpoint logic | Không tăng throughput bằng nhiều worker |
-| `MultiResourcePartitioner` hoặc custom `Partitioner` | Một hoặc nhiều file per worker StepExecution | Song song, checkpoint riêng, cô lập shard FAILED | Cần stable partition names/manifest và resource availability |
-| Tự chia byte-range từ một file | Nhiều readers vào các vị trí trong file | Không cần lưu nhiều bản sao file nếu hạ tầng hỗ trợ | Khó đúng với quoted CSV, compression, charset, restart |
+| `MultiResourceItemReader` | Multiple files **sequentially** in one step | Simple; single pipeline and checkpoint flow | Cannot scale throughput with multiple workers |
+| `MultiResourcePartitioner` or custom `Partitioner` | One or more files per worker `StepExecution` | Parallel; isolated checkpoints; isolates `FAILED` shards | Requires stable partition names/manifest and resource access |
+| Custom byte-range splitting on one file | Multiple readers seeking into one file | Avoids storing file copies if storage supports it | Hard to get right with quoted CSV, compression, charsets, restarts |
 
-`MultiResourcePartitioner` là một lựa chọn có sẵn khi **mỗi resource là một partition**; custom partitioner như phần 17 dễ mở rộng hơn khi cần manifest, storage version, audit và kế hoạch restart bất biến.
+`MultiResourcePartitioner` is available out of the box when **each resource is one partition**; a custom partitioner as in section 17 is easier to extend for manifests, storage versions, auditing, and immutable restart plans.
 
-## 21. File nén và object storage: tối ưu khác nhau
+## 21. Compressed Files and Object Storage: Different Optimizations
 
-### 21.1. Gzip một file nguyên khối
+### 21.1. Monolithic Gzip Files
 
-Một `.gz` lớn thường cần giải nén tuần tự; đọc file nén dưới dạng stream giúp **tiết kiệm disk/network** nhưng restart/seek giữa file có thể tốn thời gian. Chunk size 500 **không khiến gzip trở thành splittable**.
+A large `.gz` file must usually be decompressed sequentially; streaming it **saves disk/network space**, yet restarting/seeking mid-file can be costly. Chunk size 500 **does not make gzip splittable**.
 
-Các hướng:
+Approaches:
 
-- Chia thành nhiều shards **trước khi nén**, tạo nhiều file `part-000.csv.gz` độc lập.
-- Tạo format chứa nhiều block có index/seek support nếu hạ tầng phù hợp.
-- Lập kế hoạch staging/checksum và đo chi phí decompress CPU.
-- Khi worker restart, có thể phải giải nén lại phần đầu shard để đến checkpoint; shard nhỏ hơn giảm thời gian resume.
+- Split into multiple shards **before compressing**, producing independent `part-000.csv.gz` files.
+- Use a multi-block format with index/seek support if your infrastructure supports it.
+- Plan staging/checksums and measure decompression CPU cost.
+- On restart, workers may need to re-decompress from the start of a shard to reach the checkpoint; smaller shards shorten resume time.
 
-### 21.2. Object storage và HTTP ranges
+### 21.2. Object Storage and HTTP Ranges
 
-Trên object storage, phải xem:
+On object storage, account for:
 
-- Resource API có hỗ trợ stream và mở lại hay không.
-- Storage object version/immutability, không chỉ URI.
-- Network bandwidth, request/GET costs, throttling, retry và timeout.
-- Việc tải lại bytes khi restart.
-- Multipart/range semantics so với logical CSV record boundaries.
-- Worker local cache và checksum verification.
-- Không đưa access keys vào JobParameters, logs hoặc YAML.
+- Whether the `Resource` API supports clean streaming and reopening.
+- Storage object versions/immutability, not just URIs.
+- Network bandwidth, GET request costs, throttling, retries, and timeouts.
+- Re-downloading bytes on restart.
+- Multipart/range semantics relative to logical CSV record boundaries.
+- Worker local caches and checksum verification.
+- Never placing access keys in `JobParameters`, logs, or YAML.
 
-Spring `ResourceLoader` thông thường **không tự hỗ trợ mọi cloud storage scheme**. Nếu cần `s3:`/`gs:`/`azure:`, dùng Resource implementation/SDK adapter phù hợp và test reopen behavior trước khi dựa vào `FlatFileItemReader`.
+Standard Spring `ResourceLoader` **does not natively support every cloud storage scheme**. For `s3:`/`gs:`/`azure:`, use an appropriate `Resource` implementation/SDK adapter and test reopen behavior before relying on `FlatFileItemReader`.
 
-### 21.3. CSV, JSONL, Parquet và splittability
+### 21.3. CSV, JSONL, Parquet, and Splittability
 
-CSV dòng đơn giản hoặc JSON Lines có khả năng chia theo record boundary nếu parser/encoding đảm bảo; quoted multiline CSV làm điều này khó hơn. Parquet/Avro container có block/row group hỗ trợ parallel reads, nhưng cần reader/library tương thích để tích hợp Spring Batch.
+Simple line-oriented CSVs or JSON Lines can be split along record boundaries if parser/encoding rules hold; quoted multiline CSVs make this much harder. Parquet/Avro containers have blocks/row groups supporting parallel reads, though they require compatible reader libraries integrated with Spring Batch.
 
-Không nhất thiết mọi workload phải được xử lý bằng `FlatFileItemReader`; ưu tiên **định dạng dữ liệu và reader phù hợp** thay vì ép một file CSV nén nguyên khối vào nhiều thread.
+Not every workload belongs on `FlatFileItemReader`; prefer **choosing a suitable data format and reader** rather than forcing a single monolithic compressed CSV onto multiple threads.
 
-## 22. Throughput, memory và tài nguyên khi scale file
+## 22. Throughput, Memory, and Resources When Scaling Files
 
-### Ví dụ phép tính
+### Calculation Example
 
-Giả sử file chứa 12 triệu records, job đọc/ghi hoàn tất trong 40 phút:
-
-```text
-T = 40 × 60 = 2.400 giây
-Business throughput = 12.000.000 / 2.400
-                    = 5.000 records/giây
-```
-
-Nếu file 24 GB theo cách tính thập phân, tốc độ end-to-end trung bình theo file size khoảng `24.000 MB / 2.400 s = 10 MB/s`. Đây là **tốc độ tương đương dữ liệu input**, không phải đo raw disk I/O: cache, compression, multiple passes và bytes đọc thực tế có thể khác.
-
-Khi 4 shard workers chạy đồng thời và hoàn thành trong 13 phút, speedup minh họa:
+Suppose a file holds 12 million records and the job finishes in 40 minutes:
 
 ```text
-Speedup = 40 / 13 ≈ 3,08 lần
-Parallel efficiency (4 workers) ≈ 3,08 / 4 ≈ 77%
+T = 40 × 60 = 2,400 seconds
+Business throughput = 12,000,000 / 2,400
+                    = 5,000 records/sec
 ```
 
-Các con số chỉ để luyện tính, **không phải benchmark của Spring Batch 5.2**.
+If the file is 24 GB (decimal), average end-to-end input-equivalent rate is `24,000 MB / 2,400 s = 10 MB/s`. This is **input-equivalent throughput**, not raw disk I/O: caching, compression, multiple passes, and actual bytes read may differ.
 
-### Nên đo gì?
+When 4 shard workers run concurrently and finish in 13 minutes, illustrative speedup:
 
-| Nhóm | Chỉ số |
+```text
+Speedup = 40 / 13 ≈ 3.08x
+Parallel efficiency (4 workers) ≈ 3.08 / 4 ≈ 77%
+```
+
+These numbers are for practicing calculations only—**not a Spring Batch 5.2 benchmark**.
+
+### What Should You Measure?
+
+| Group | Metrics |
 | --- | --- |
-| Batch | `readCount`, `writeCount`, `filterCount`, skip counts, commit/rollback, elapsed time |
+| Batch | `readCount`, `writeCount`, `filterCount`, skip counts, commits/rollbacks, elapsed time |
 | File | bytes read, records/s, reopen time, decode errors, time-to-first-item after restart |
-| JVM | heap used, live records, allocation rate, GC pause, direct buffers |
+| JVM | heap used, live records, allocation rate, GC pauses, direct buffers |
 | Storage | read latency, throughput, file descriptors, network GET requests/bytes |
-| Processor | p50/p95/p99 process time, CPU %, external API wait/quota |
+| Processor | p50/p95/p99 process time, CPU %, external API wait/quotas |
 | Writer | batch insert time, transaction latency, DB pool active/pending, lock waits |
 | Partition | per-shard duration, bytes/records, slowest partition, work skew |
-| Recovery | checkpoint age, restart duration, replay attempts, business duplicate conflicts |
-| Correctness | expected keys, committed unique keys, missing/extra keys, payload mismatch |
+| Recovery | checkpoint age, restart duration, replay attempts, duplicate business conflicts |
+| Correctness | expected keys, committed unique keys, missing/extra keys, payload mismatches |
 
-**Không** suy từ `readCount` rằng file đã đọc đúng từng dòng vật lý: header, multiline records, skips/retries và filter có semantics khác. Đừng đếm `ItemWriter.write` calls như số row committed khi writer có UPSERT hoặc transaction rollback.
+**Never** infer from `readCount` that physical lines matched 1:1: headers, multiline records, skips/retries, and filters alter semantics. Never count `ItemWriter.write` calls as newly inserted rows when the writer uses `UPSERT` or experiences transaction rollbacks.
 
-## 23. Kịch bản benchmark có kiểm soát
+## 23. Controlled Benchmarking Plan
 
-### Baseline — Một file, một worker
+### Baseline — Single File, Single Worker
 
-- Input immutable, ví dụ 5 triệu CSV records.
-- Chunk sizes: 100, 500, 1.000.
-- Dùng cùng processor và JDBC writer.
-- Đo wall-clock, peak heap/GC, read/process/write p95 và business rows commit.
+- Immutable input, e.g. 5 million CSV records.
+- Chunk sizes: 100, 500, 1,000.
+- Same processor and JDBC writer.
+- Measure wall-clock time, peak heap/GC, read/process/write p95, and committed business rows.
 
-### Bước 2 — Nhiều files tuần tự
+### Step 2 — Multiple Sequential Files
 
-- Split input thành 8 shards đúng record boundaries.
-- Dùng `MultiResourceItemReader` theo thứ tự manifest.
-- So overhead file open/close, checkpoint và thời gian resume khi lỗi giữa shard cuối.
+- Split input into 8 shards cleanly along record boundaries.
+- Use `MultiResourceItemReader` in manifest order.
+- Compare file open/close overhead, checkpointing, and resume time when failing inside the final shard.
 
-### Bước 3 — Local partitioning
+### Step 3 — Local Partitioning
 
-- Dùng 2 rồi 4 workers, mỗi worker một file/shard.
-- Tăng DB connections đủ cho transaction + JobRepository, không vượt ngân sách chung.
-- Đo per-shard skew: cùng bytes không bảo đảm cùng CPU parse cost.
-- Kiểm tra restart sau khi một worker FAILED.
+- Run 2 then 4 workers, one file/shard per worker.
+- Size DB connections for transactions + `JobRepository` within overall capacity budgets.
+- Measure per-shard skew: equal byte counts do not guarantee equal CPU parsing cost.
+- Test restarting after one worker finishes `FAILED`.
 
-### Bước 4 — Remote partitioning khi thực sự cần
+### Step 4 — Remote Partitioning Only When Truly Needed
 
-- Chỉ chuyển remote nếu local JVM/host/IO không đủ và tài nguyên phân tán giúp giải quyết bottleneck.
-- Dùng resource URIs mọi worker có thể truy cập hoặc tải staging local có checksum.
-- Bổ sung broker/manager/worker lifecycle, in-flight ownership, retries và metrics.
-- Test worker crash khi file shard đang xử lý, không chỉ happy path.
+- Move to remote only if one JVM/host/IO subsystem lacks capacity and distributed resources resolve the bottleneck.
+- Provide shard URIs accessible to every worker, or download to checksum-verified local staging.
+- Add broker/manager/worker lifecycles, in-flight ownership, retries, and metrics.
+- Test killing workers mid-shard—not just the happy path.
 
-### Bảng kết quả giả định
+### Hypothetical Results Table
 
-| Cấu hình | Workers | Chunk | Duration | Peak heap/worker | Kết luận sơ bộ |
+| Configuration | Workers | Chunk | Duration | Peak heap/worker | Preliminary finding |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Một file tuần tự | 1 | 100 | 52 phút | 240 MB | Baseline |
-| Một file tuần tự | 1 | 500 | 40 phút | 280 MB | Giảm commit overhead |
-| Một file tuần tự | 1 | 5.000 | 43 phút | 650 MB | Chunk quá lớn, rollback đắt |
-| 8 shards, đọc tuần tự | 1 | 500 | 41 phút | 285 MB | Phù hợp restart theo resource |
-| 8 shards, partitioning | 4 | 500 | 13 phút | 300 MB | Tăng throughput |
-| 8 shards, partitioning | 8 | 500 | 14 phút | 310 MB | DB pool/storage bão hòa |
+| Single file, sequential | 1 | 100 | 52 min | 240 MB | Baseline |
+| Single file, sequential | 1 | 500 | 40 min | 280 MB | Reduced commit overhead |
+| Single file, sequential | 1 | 5,000 | 43 min | 650 MB | Chunk too large; costly rollbacks |
+| 8 shards, sequential read | 1 | 500 | 41 min | 285 MB | Good per-resource restartability |
+| 8 shards, partitioning | 4 | 500 | 13 min | 300 MB | Higher throughput |
+| 8 shards, partitioning | 8 | 500 | 14 min | 310 MB | DB pool/storage saturated |
 
-Số liệu trên **chỉ minh họa**, không dùng như thông số mặc định. Nếu concurrency cao làm transaction failures hoặc business output sai, cấu hình đó phải bị loại dù nhanh hơn.
+These figures are **illustrative only**, never default tuning targets. If higher concurrency triggers transaction failures or corrupts business output, reject that configuration even if it runs faster.
 
-## 24. Kiểm thử reader và checkpoint trên một file nhỏ
+## 24. Testing Reader and Checkpointing on a Small File
 
-Một unit test cho `FlatFileItemReader` có thể dùng `ByteArrayResource` và `ExecutionContext` để kiểm tra reader trả item tuần tự và có thể reopen từ checkpoint.
+A unit test for `FlatFileItemReader` can use `ByteArrayResource` and `ExecutionContext` to verify sequential reads and reopening from a saved checkpoint.
 
-### Reader factory cho test
+### Reader Factory for Tests
 
 ```java
 private FlatFileItemReader<PaymentCsvRow> newReader(
@@ -1012,6 +1012,7 @@ private FlatFileItemReader<PaymentCsvRow> newReader(
             .strict(true)
             .linesToSkip(1)
             .delimited()
+            .delimiter(",")
             .names("payment_id", "amount", "currency")
             .fieldSetMapper(fields -> new PaymentCsvRow(
                     fields.readLong("payment_id"),
@@ -1022,7 +1023,7 @@ private FlatFileItemReader<PaymentCsvRow> newReader(
 }
 ```
 
-### Test đọc lại từ state đã lưu
+### Testing Resume from Persisted State
 
 ```java
 @Test
@@ -1042,7 +1043,7 @@ void readerResumesAfterSavedCheckpoint() throws Exception {
     first.open(persisted);
     assertEquals(1001L, first.read().paymentId());
 
-    // Minh họa checkpoint sau khi item đầu đã xử lý thành công.
+    // Illustrate checkpoint after the first item was processed successfully.
     first.update(persisted);
     first.close();
 
@@ -1057,31 +1058,31 @@ void readerResumesAfterSavedCheckpoint() throws Exception {
 }
 ```
 
-Test này dùng **chính cùng ExecutionContext object** để mô phỏng state đã được persist. Nó **không phải** integration test của `JobRepository`, rollback hay database transaction; Spring Batch sẽ quản lý thời điểm persist context trong step thực.
+This test reuses **the exact same `ExecutionContext` object** to simulate persisted state. It is **not** an integration test of `JobRepository`, rollbacks, or database transactions; Spring Batch governs when context persistence occurs inside a real step.
 
-### Trường hợp test cần bổ sung
+### Additional Test Cases Needed
 
-| Test | Điều cần chứng minh |
+| Test | What to prove |
 | --- | --- |
-| File 0 bản ghi nhưng có header | Reader trả EOF; business policy quyết định có chấp nhận |
-| File không tồn tại và `strict(true)` | Step fail; không coi là zero records thành công |
-| Số cột sai hoặc amount không parse được | `FlatFileParseException`/mapping failure đúng policy |
-| UTF-8 BOM/CRLF | Header/parser xử lý đúng |
-| Quoted comma/multiline record | Một logical record không bị tách sai |
-| File bị thay sau checkpoint | Preflight/version/checksum phát hiện |
-| Restart sau chunk đã commit | Reader tiếp tục đúng, output không thiếu/trùng |
-| Restart gần cuối file rất lớn | Đo resume latency/skip cost |
-| Lỗi writer DB tạm thời | Retry không nhân đôi business side effects |
-| Skip record xấu | Có quarantine/audit; tổng số input được đối soát |
-| Tạo file shard rồi crash trước publish manifest | Manifest chưa tham chiếu shard dang dở |
-| Chạy 4 shards, một worker FAILED | Restart không xử lý lại tùy tiện các shard COMPLETED |
-| Đổi tên/thứ tự shard giữa restart | Bị chặn bởi immutable manifest/validation |
+| 0-record file with header | Reader returns EOF; business policy decides whether valid |
+| Missing file with `strict(true)` | Step fails; never treated as zero-record success |
+| Wrong column count or unparseable amount | `FlatFileParseException`/mapping failure follows policy |
+| UTF-8 BOM/CRLF | Header/parser handles cleanly |
+| Quoted comma / multiline record | One logical record is never split wrongly |
+| File modified after checkpoint | Preflight/version/checksum catches it |
+| Restart after committed chunk | Reader resumes accurately; zero missing/duplicate output |
+| Restart near end of huge file | Measures resume latency / skip cost |
+| Transient DB writer failure | Retry does not duplicate business side effects |
+| Skipping bad records | Persists quarantine/audit; input total reconciles |
+| Create shards then crash before manifest publish | Manifest never references incomplete shards |
+| 4 shards, one worker `FAILED` | Restart does not needlessly re-run `COMPLETED` shards |
+| Shard name/order mutated between restarts | Blocked by immutable manifest/validation |
 
-## 25. Integration test: FAILED → restart → COMPLETED
+## 25. Integration Test: `FAILED` → Restart → `COMPLETED`
 
-Để chứng minh restart thực, dùng `@SpringBatchTest`, datasource test bền qua **hai lần launch**, input immutable và writer có fault injector.
+To verify real restarts, use `@SpringBatchTest`, a test datasource durable across **two launches**, immutable inputs, and a fault-injecting writer.
 
-### Tiêm lỗi một lần trước write của chunk thứ hai
+### Injecting a One-Time Failure Before Writing the Second Chunk
 
 ```java
 public final class FailOnceWriter
@@ -1114,11 +1115,11 @@ public final class FailOnceWriter
 }
 ```
 
-Với `chunk(3)` và input IDs 1001–1007, lần đầu có thể commit 1001–1003 rồi FAIL ở chunk chứa 1004. Restart cùng JobInstance tiếp tục 1004–1007, writer idempotent chịu được replay nếu có.
+With `chunk(3)` and input IDs 1001–1007, the first run commits 1001–1003 and `FAILED` on the chunk containing 1004. Restarting the same `JobInstance` processes 1004–1007, while an idempotent writer handles any replay cleanly.
 
-**Không dùng `chunk(500)` với chỉ bảy test items rồi kỳ vọng một chunk đã commit trước khi lỗi**. Test profile phải cấu hình `chunk(3)` hoặc seed đủ dữ liệu. `FailOnceWriter` phải được **wiring** vào worker step ở test profile; class tự đứng một mình không tạo lỗi.
+**Never use `chunk(500)` with only seven test items and expect a prior chunk to have committed before the failure**. The test profile must set `chunk(3)` or seed enough rows. `FailOnceWriter` must also be **wired** into the worker step under the test profile—a standalone class won't trigger failures.
 
-### Skeleton integration assertions
+### Integration Assertion Skeleton
 
 ```java
 @Test
@@ -1149,21 +1150,21 @@ void failedCsvStepRestartsSameJobInstance() throws Exception {
 }
 ```
 
-Đây là **skeleton** cần `@SpringBatchTest`, `@SpringBootTest`, `JobLauncherTestUtils` chọn đúng job, fixture immutable CSV thực sự tồn tại, bảng DB, transaction manager và writer fail-once đã được inject. Các ví dụ/test **chưa được chạy**; không coi là test production-ready.
+This is a **skeleton** requiring `@SpringBatchTest`, `@SpringBootTest`, a configured `JobLauncherTestUtils`, an existing immutable CSV fixture, DB tables, a transaction manager, and the injected fail-once writer. These code/test snippets **have not been executed**; do not treat them as copy-paste production-ready tests.
 
-**Không xóa repository giữa lần FAILED và restart**. Nếu cleanup metadata trước lần hai, bạn đã tạo JobInstance mới và không còn kiểm tra đúng cơ chế checkpoint.
+**Never wipe the repository between the `FAILED` run and the restart**. Clearing metadata before the second launch creates a brand-new `JobInstance` and no longer tests checkpoint recovery.
 
-## 26. Đối soát dữ liệu sau khi đọc xong file
+## 26. Data Reconciliation After Reading the File
 
-Giả sử manifest ghi `expectedRecordCount` và các record có business key duy nhất. Sau khi job COMPLETED, cần kiểm tra:
+Suppose the manifest records `expectedRecordCount` and records have unique business keys. Once the job reaches `COMPLETED`, verify:
 
-- Đủ các `payment_id` hợp lệ được ghi.
-- Không có payment ID ngoài manifest/snapshot.
-- Amount/currency khớp transformation version.
-- Những record được skip/quarantine đã được phân loại hợp lệ, có audit.
-- Không có shard nào FAILED hoặc đang in-flight, nhất là remote workers.
+- Every valid `payment_id` was written.
+- Zero payment IDs outside the manifest/snapshot exist.
+- Amounts and currencies match the transformation version.
+- Skipped/quarantined records are properly classified and audited.
+- No shard remains `FAILED` or in-flight, especially with remote workers.
 
-SQL cơ bản:
+Basic SQL:
 
 ```sql
 SELECT run_key,
@@ -1173,9 +1174,9 @@ WHERE run_key = :runKey
 GROUP BY run_key;
 ```
 
-**`COUNT(*) = expectedRecordCount` chưa đủ để chứng minh correctness** nếu key có duplicates, source filter, record bị thiếu nhưng output thừa, hoặc overwrite sai payload. Nên đưa file records đã được chuẩn hóa vào staging/source-of-truth table có checksum rồi dùng `LEFT JOIN`/set comparison theo keys.
+**`COUNT(*) = expectedRecordCount` is insufficient to prove correctness** if keys can collide, sources filter, missing rows are masked by extra rows, or payloads were overwritten wrongly. Stage normalized source records into a source-of-truth/staging table with checksums and run key-based `LEFT JOIN`/set comparisons.
 
-Ví dụ nếu đã có `payment_staging` với `(manifest_id,payment_id)`:
+For example, given `payment_staging` keyed by `(manifest_id, payment_id)`:
 
 ```sql
 SELECT s.payment_id
@@ -1188,117 +1189,117 @@ WHERE s.manifest_id = :manifestId
 ORDER BY s.payment_id;
 ```
 
-Query phải trả 0 hàng khi mọi record hợp lệ bắt buộc có output. `payment_staging` là bảng **ứng dụng minh họa**, không phải metadata Spring Batch. Nếu nghiệp vụ cho phép duplicates hay nhiều outputs/item, cần sửa join key và phép đối soát theo business contract.
+This query must return 0 rows when every valid record requires an output row. `payment_staging` is an **illustrative application table**, not Spring Batch metadata. If business rules permit duplicates or 1-to-many outputs per item, adapt join keys and reconciliation queries to match your contract.
 
-### Đừng cộng `writeCount` mọi JobExecution thành số item duy nhất
+### Do Not Sum `writeCount` Across `JobExecution`s as Unique Item Count
 
-Một JobInstance có thể FAILED rồi restart, một số chunk/item được replay. `StepExecution.writeCount` phản ánh số item framework ghi nhận ở step attempt, **không nhất thiết là số row INSERT mới** khi writer dùng `ON CONFLICT DO NOTHING`. Đối soát bằng unique business keys đã commit.
+A `JobInstance` may fail and restart, replaying some chunks/items. `StepExecution.writeCount` reflects items passed to the writer per step attempt—**not necessarily newly inserted rows** when the writer uses `ON CONFLICT DO NOTHING`. Reconcile against committed unique business keys instead.
 
-## 27. Runbook khi file lớn thất bại giữa chừng
+## 27. Runbook When a Large File Fails Mid-Run
 
-1. **Khoanh danh tính:** job name, identifying parameters, `runKey`, manifest ID, file/storage version, format/encoding.
-2. **Kiểm tra source:** có đổi size/checksum/version, bị truncate, xóa hoặc chưa publish hết không?
-3. **Đọc `JobRepository`:** trạng thái JobExecution/StepExecution, `readCount`, `writeCount`, skip/rollback/commit counts và checkpoint.
-4. **Phân loại lỗi:** parse/encoding, bad record, transient DB, storage I/O, timeout, OOM, worker thread safety hay resource exhaustion.
-5. **Kiểm tra downstream:** business rows đã commit, API/outbox side effects, duplicates, missing/extra keys.
-6. **Kiểm tra in-flight:** với partitioning/remote, tìm worker/transaction cũ còn chạy; không coi manager timeout nghĩa worker đã dừng.
-7. **Chặn lịch trùng:** không tự thêm identifying `run.id`/timestamp để launch instance mới, gây đọc lại toàn bộ file.
-8. **Khắc phục đúng tầng:** sửa DB pool, chunk size, file format, permission, parser hoặc bad input theo business policy.
-9. **Bảo toàn manifest và checkpoint:** không sửa `ExecutionContext` bằng SQL; nếu file/rules thật sự thay đổi, lập reprocess version mới có chủ đích.
-10. **Restart cùng JobInstance** khi metadata và worker lifecycle đủ điều kiện; theo dõi thời gian reader reopen/skip.
-11. **Đối soát hoàn tất:** coverage theo manifest, data quality, bad records/quarantine, checksum/amount, duplicate và downstream publish.
-12. **Ghi audit:** nguồn lỗi, số records đã commit, thời gian resume, shard failures, các thay đổi cấu hình và bằng chứng không mất item.
+1. **Scope identity:** job name, identifying parameters, `runKey`, manifest ID, file/storage version, format/encoding.
+2. **Inspect source:** did size/checksum/version change, or was the file truncated, deleted, or partially published?
+3. **Inspect `JobRepository`:** `JobExecution`/`StepExecution` status, `readCount`, `writeCount`, skip/rollback/commit counts, and checkpoints.
+4. **Classify failure:** parse/encoding, bad record, transient DB, storage I/O, timeout, OOM, worker thread safety, or resource exhaustion.
+5. **Inspect downstream:** committed business rows, API/outbox side effects, duplicates, missing/extra keys.
+6. **Check in-flight work:** in partitioning/remote setups, find lingering workers/transactions; never assume a manager timeout means workers stopped.
+7. **Prevent duplicate runs:** never tack on identifying `run.id`/timestamps to spawn a fresh instance that re-reads the whole file.
+8. **Fix the right layer:** adjust DB pool, chunk size, file format, permissions, parser, or bad inputs per business policy.
+9. **Preserve manifest and checkpoints:** never edit `ExecutionContext` via SQL; if files/rules genuinely changed, launch an intentional new reprocess version.
+10. **Restart the same `JobInstance`** once metadata and worker lifecycles are clean; monitor reader reopen/skip latency.
+11. **Reconcile upon completion:** manifest coverage, data quality, bad records/quarantine, checksums/amounts, duplicates, and downstream publication.
+12. **Record audit:** root cause, committed record count, resume time, shard failures, config changes, and proof of zero data loss.
 
-### Metadata `STARTED` sau process crash
+### Lingering `STARTED` Metadata After Process Crash
 
-Nếu JVM bị kill, JobRepository có thể còn `STARTED` dù process không còn. Không UPDATE `BATCH_JOB_EXECUTION.STATUS` bằng SQL tùy tiện. Phải xác minh worker đã thực sự dừng, giải quyết broker/in-flight và thực hiện runbook recovery đã được kiểm chứng.
+If a JVM is killed, `JobRepository` may still show `STARTED` even though the process is gone. Never arbitrarily `UPDATE BATCH_JOB_EXECUTION.STATUS` via raw SQL. Verify the worker truly stopped, resolve broker/in-flight work, and follow a tested recovery runbook.
 
-## 28. Các anti-pattern thường gặp
+## 28. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `Files.readAllLines` cho file 80 GB | Heap/GC/OOM | `FlatFileItemReader` streaming |
-| “`chunk(500)` = đọc 500 byte/lệnh I/O” | Hiểu sai commit interval | Phân biệt item/chunk/byte |
-| Chunk thật lớn để “nhanh hơn” | OOM, lock lâu, rollback đắt | Benchmark theo item footprint/transaction |
-| `saveState(false)` mà vẫn kỳ vọng resume | Reader có thể bắt đầu lại | Checkpoint hoặc process-indicator thay thế |
-| Đổi file sau khi job FAILED | Offset/item count trỏ sai | Immutable manifest + version/checksum |
-| Dùng `@StepScope` như mỗi thread có reader riêng | Cursor race trong multi-threaded step | Partition một reader per worker StepExecution |
-| Cắt UTF-8 CSV theo raw offset | Ký tự/record bị chia giữa shard | Split theo logical record/format splittable |
-| Dùng gzip nguyên khối rồi chia random range | Không giải nén/seek đúng | Pre-split nhiều compressed shards |
-| File shard order không ổn định | MultiResource restart sai resource | Frozen ordered manifest |
-| Tạo partition name theo JobExecutionId | Restart mất identity worker | Deterministic name theo shardNo |
-| Writer append một file chung từ nhiều workers | Output interleave/duplicate | Per-partition outputs + atomic merge/publish |
-| Bỏ qua `FlatFileParseException` không audit | Mất dữ liệu nghiệp vụ | Skip có policy + quarantine |
-| Checkpoint offset được update khi enqueue | Có thể skip item chưa commit | Persist theo successful transaction |
-| Dùng `JobExecutionId` làm dedupe key | ID đổi sau restart | Stable runKey/business ID |
-| Tin `COUNT(*)` là đủ | Thiếu item/bù bằng extra hoặc mismatch | Coverage + checksum/value comparison |
-| Đọc nhiều workers trên cùng volume đã bão hòa | Throughput giảm, I/O contention | Đo bandwidth, giảm concurrency/cân bằng shards |
-| Dùng object URI không hỗ trợ bởi ResourceLoader | Reader không mở được | Resource implementation/SDK adapter |
-| Ghi inputUri tự do từ HTTP request | Đọc trái phép file/data | Allowlist + work-order manifest validation |
-| Tắt validation khi file bị truncate | Job có thể COMPLETED với output thiếu | Manifest/checksum/record-count verification |
-| Benchmark happy path không test restart | Tăng tốc nhưng resume sai | Fault injection & reconciliation |
+| `Files.readAllLines` on an 80 GB file | Heap/GC/OOM crash | Streaming `FlatFileItemReader` |
+| "`chunk(500)` = read 500 bytes/I/O call" | Misunderstands commit interval | Distinguish item/chunk/byte |
+| Oversized chunks to "go faster" | OOM, long locks, expensive rollbacks | Benchmark by item footprint and transaction cost |
+| `saveState(false)` while expecting resume | Reader restarts from scratch | Checkpoints or process-indicator alternative |
+| Modifying file after job `FAILED` | Offsets/item counts point wrongly | Immutable manifest + version/checksum |
+| Treating `@StepScope` as per-thread readers | Cursor races in multi-threaded step | Partition one reader per worker `StepExecution` |
+| Slicing UTF-8 CSV at raw offsets | Characters/records split across shards | Split by logical records or splittable formats |
+| Splitting monolithic gzip by random ranges | Cannot decompress/seek cleanly | Pre-split into multiple compressed shards |
+| Unstable shard ordering | `MultiResource` restart picks wrong resource | Frozen ordered manifest |
+| Naming partitions with `JobExecutionId` | Loses worker identity on restart | Deterministic naming by `shardNo` |
+| Multiple workers appending to one shared file | Interleaved/duplicated output | Per-partition outputs + atomic merge/publish |
+| Skipping `FlatFileParseException` without audit | Silent business data loss | Policy-driven skip + quarantine |
+| Updating checkpoint offset on enqueue | Can skip uncommitted items | Persist only with successful transactions |
+| Using `JobExecutionId` as dedup key | ID changes on restart | Stable `runKey`/business ID |
+| Trusting `COUNT(*)` alone | Missing/extra keys cancel out or payloads wrong | Coverage + checksum/value comparison |
+| Adding concurrent readers on saturated volume | Throughput drops; I/O contention rises | Measure bandwidth, throttle concurrency, balance shards |
+| Passing unsupported object URI to `ResourceLoader` | Reader fails to open | Appropriate `Resource`/SDK adapter |
+| Accepting arbitrary `inputUri` from HTTP requests | Unauthorized file/data reads | Allowlist + work-order manifest validation |
+| Skipping validation on truncated files | Job marks `COMPLETED` with missing output | Manifest/checksum/record-count checks |
+| Benchmarking only happy path without restarts | Fast runs that corrupt data on resume | Fault injection & reconciliation |
 
-## 29. Checklist production
+## 29. Production Checklist
 
-- [ ] File được đọc dạng streaming, không giữ toàn bộ records trong `List`/heap.
-- [ ] Phân biệt **streaming read**, **chunk commit** và **file sharding/partitioning**.
-- [ ] Chunk size được chọn theo memory, transaction, write cost và rollback cost đã đo.
-- [ ] `FlatFileItemReader` có `name`, `saveState` và `strict` phù hợp.
-- [ ] Charset, newline, delimiter, quoting, escape, header và schema version có hợp đồng và tests.
-- [ ] Input resource/manifest **bất biến** qua mọi JobExecution restart cùng JobInstance.
-- [ ] Reader không bị dùng chung không an toàn giữa các chunk threads.
-- [ ] Source URI được allowlist và resolve qua registry/manifest, không nhận đường dẫn tùy ý.
-- [ ] `ItemProcessor` không lưu shared mutable state hoặc đã được audit thread safety.
-- [ ] Writer giao dịch/idempotent theo business key ổn định; detect replay payload mismatch.
-- [ ] Parse/data errors có skip/retry/quarantine policy hợp lệ, không silently drop.
-- [ ] Theo dõi `readCount`, `writeCount`, skip, commit/rollback và business committed keys.
-- [ ] Đã test FAILED → restart cùng JobInstance với output đầy đủ/không trùng.
-- [ ] Đã đo `time_to_first_resumed_item` với file lớn, nhất là khi gần cuối.
-- [ ] Nếu chia file, shard boundaries dựa trên **logical records**, không raw byte tùy tiện.
-- [ ] Shards được publish atomically cùng **ordered manifest** và checksums.
-- [ ] Worker partition name gắn cố định với shardNo; mapping không thay đổi trong restart.
-- [ ] MultiResourceItemReader có thứ tự resources deterministic và delegate hỗ trợ ItemStream.
-- [ ] Remote workers thực sự truy cập được immutable shard URI và xác minh storage version.
-- [ ] Với gzip, đã xác định seek/restart cost và chiến lược pre-split nếu cần.
-- [ ] Có capacity budget cho filesystem/object store throughput, DB pool, CPU/GC và executor.
-- [ ] Không nâng concurrency quá mức khi bottleneck nằm ở writer/DB hoặc storage bandwidth.
-- [ ] Có business reconciliation về record coverage và payload correctness trước publish.
-- [ ] Có runbook khi JobRepository `STARTED` tồn dư, file bị thay hoặc worker cũ còn in-flight.
+- [ ] Files are read via streaming, never held whole in `List`/heap.
+- [ ] Clearly separated **streaming reads**, **chunk commits**, and **file sharding/partitioning**.
+- [ ] Chunk size tuned against measured memory, transaction, write, and rollback costs.
+- [ ] `FlatFileItemReader` configures appropriate `name`, `saveState`, and `strict`.
+- [ ] Charset, newlines, delimiter, quoting, escaping, header, and schema version have contracts and tests.
+- [ ] Input resources/manifest remain **immutable** across all `JobExecution` restarts of a `JobInstance`.
+- [ ] Reader is never shared unsafely across chunk threads.
+- [ ] Source URIs are allowlisted and resolved via registry/manifest—never arbitrary raw paths.
+- [ ] `ItemProcessor` holds no shared mutable state or is audited for thread safety.
+- [ ] Writer is transactional/idempotent on stable business keys and detects replay payload mismatches.
+- [ ] Parse/data errors follow valid skip/retry/quarantine policies without silent drops.
+- [ ] Tracked `readCount`, `writeCount`, skips, commits/rollbacks, and committed business keys.
+- [ ] Tested `FAILED` → restart on same `JobInstance` yielding complete, duplicate-free output.
+- [ ] Measured `time_to_first_resumed_item` on large files, especially near EOF.
+- [ ] When splitting files, shard boundaries align to **logical records**, never arbitrary raw bytes.
+- [ ] Shards are published atomically alongside an **ordered manifest** and checksums.
+- [ ] Worker partition names bind deterministically to `shardNo`; mappings never shift on restart.
+- [ ] `MultiResourceItemReader` uses deterministic resource ordering and an `ItemStream`-capable delegate.
+- [ ] Remote workers can genuinely access immutable shard URIs and verify storage versions.
+- [ ] For gzip, evaluated seek/restart costs and pre-splitting strategy if needed.
+- [ ] Capacity budgets defined for filesystem/object store throughput, DB pools, CPU/GC, and executors.
+- [ ] Never raise concurrency blindly when the bottleneck is the writer/DB or storage bandwidth.
+- [ ] Business reconciliation verifies record coverage and payload correctness before publishing.
+- [ ] Runbook covers lingering `STARTED` metadata in `JobRepository`, mutated files, and in-flight old workers.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**1. `chunk(1.000)` nghĩa Spring Batch sẽ đọc 1.000 dòng CSV vào RAM một lần rồi mới chạy processor?** Không theo nghĩa I/O block. `ItemReader.read()` trả từng item; framework gom input theo commit interval và writer nhận một chunk. Thời điểm process theo từng item phụ thuộc chunk provider/processor pipeline.
+**1. Does `chunk(1000)` mean Spring Batch loads 1,000 CSV lines into RAM at once before calling the processor?** Not as a single I/O block. `ItemReader.read()` returns one item at a time; the framework groups inputs by commit interval and passes chunks to the writer. Exact per-item processing order depends on the chunk provider/processor pipeline.
 
-**2. Dùng `FlatFileItemReader` có chắc chắn không bao giờ OOM không?** Không. Chunk quá lớn, record cực dài, parser/writer buffers, downstream caches hoặc leaks vẫn có thể tiêu hết memory.
+**2. Does using `FlatFileItemReader` guarantee zero OOM errors?** No. Oversized chunks, huge single records, parser/writer buffers, downstream caches, or leaks can still exhaust memory.
 
-**3. Vì sao `saveState(true)` vẫn chưa đủ để restart an toàn nếu file bị sửa?** Vì checkpoint tham chiếu vị trí logic trên nội dung cũ; khi input đổi, cùng vị trí có thể là record khác.
+**3. Why is `saveState(true)` insufficient for safe restarts if the file is modified?** Because checkpoints reference logical positions against the old content; when inputs change, the same position points to a different record.
 
-**4. Vì sao không cắt CSV tại offset byte chia đều?** Có thể cắt giữa ký tự UTF-8, quoted field hoặc logical record nhiều dòng.
+**4. Why shouldn't you slice a CSV at evenly spaced byte offsets?** You can split mid-UTF-8 character, mid-quoted field, or mid-multiline logical record.
 
-**5. Vì sao `@StepScope` không tự cho phép multi-threaded step đọc một file an toàn?** Scope là theo StepExecution; nhiều chunk threads của cùng StepExecution vẫn có thể chia sẻ reader state và commit out of order.
+**5. Why doesn't `@StepScope` automatically make multi-threaded reads of a single file safe?** Scope is per `StepExecution`; multiple chunk threads inside one `StepExecution` still share the reader's state and commit out of order.
 
-**6. `MultiResourceItemReader` có làm nhiều file chạy đồng thời không?** Không, nó đọc các resources tuần tự trong một reader; muốn song song cần partitioning hoặc kiến trúc khác.
+**6. Does `MultiResourceItemReader` process multiple files in parallel?** No, it reads resources sequentially inside one reader; parallelism requires partitioning or another concurrency pattern.
 
-**7. Vì sao tạo nhiều `.gz` shards thường dễ restart hơn một `.gz` nguyên khối?** Mỗi worker chỉ phải mở/giải nén lại một shard nhỏ hơn; một gzip stream nguyên khối thường không hỗ trợ random seek hiệu quả.
+**7. Why are multiple `.gz` shards easier to restart than one monolithic `.gz` file?** Each worker only reopens/decompresses a smaller shard; a monolithic gzip stream does not support efficient random seeking.
 
-**8. Nếu reader đã đọc item 1004 rồi writer rollback, được coi item đã hoàn tất chưa?** Chưa. Chỉ state bền vững phù hợp transaction và output đã commit mới quyết định tiến độ.
+**8. If the reader already read item 1004 and the writer rolls back, is that item considered complete?** No. Only durable transaction-aligned state and committed outputs determine progress.
 
-**9. Tăng worker từ 4 lên 16 nhưng throughput giảm, nên kiểm tra gì?** Storage bandwidth, DB pool/locks, heap/GC, executor queue, file handle limit và shard skew.
+**9. Increasing workers from 4 to 16 lowered throughput—what should you check?** Storage bandwidth, DB pool/locks, heap/GC, executor queues, file descriptor limits, and shard skew.
 
-**10. Job `COMPLETED`, `writeCount=10.000` có đủ chứng minh 10.000 records CSV đúng không?** Không. Cần so expected keys/manifest với business output, filter/skip records và payload/version.
+**10. Job `COMPLETED` with `writeCount=10,000`—is that proof all 10,000 CSV records are right?** No. Reconcile expected keys/manifest against business outputs, filtered/skipped records, and payload/version integrity.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): mô hình read/process/write và commit interval.
-- [Spring Batch 5.2 — Flat File Item Readers](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/flat-files/file-item-reader.html): `FlatFileItemReader`, line mapper, tokenizer và file records.
-- [Spring Batch 5.2 — ItemStream](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-stream.html): `open/update/close`, checkpoint và restart.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded step, partitioning và worker execution.
-- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): trạng thái step, reader checkpoint và restart policy.
-- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest` và Job/Step integration tests.
-- [Spring Batch 5.2 API — FlatFileItemReader](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/FlatFileItemReader.html): streaming line read và ItemStream implementation.
-- [Spring Batch 5.2 API — FlatFileItemReaderBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/builder/FlatFileItemReaderBuilder.html): fluent builder và line tokenizer configuration.
-- [Spring Batch 5.2 API — MultiResourceItemReader](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/MultiResourceItemReader.html): đọc nhiều resources và lưu state.
-- [Spring Batch 5.2 API — MultiResourcePartitioner](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/MultiResourcePartitioner.html): chia resource thành partition contexts.
-- [Spring Framework — Resource Abstraction](https://docs.spring.io/spring-framework/reference/core/resources.html): `Resource`, `ResourceLoader` và supported schemes.
+- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): read/process/write model and commit intervals.
+- [Spring Batch 5.2 — Flat File Item Readers](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/flat-files/file-item-reader.html): `FlatFileItemReader`, line mappers, tokenizers, and file records.
+- [Spring Batch 5.2 — ItemStream](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-stream.html): `open/update/close`, checkpoints, and restarts.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, partitioning, and worker execution.
+- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): step status, reader checkpoints, and restart policies.
+- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest` and Job/Step integration tests.
+- [Spring Batch 5.2 API — FlatFileItemReader](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/FlatFileItemReader.html): streaming line reading and `ItemStream` implementation.
+- [Spring Batch 5.2 API — FlatFileItemReaderBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/builder/FlatFileItemReaderBuilder.html): fluent builder and line tokenizer configuration.
+- [Spring Batch 5.2 API — MultiResourceItemReader](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/file/MultiResourceItemReader.html): reading multiple resources and persisting state.
+- [Spring Batch 5.2 API — MultiResourcePartitioner](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/partition/support/MultiResourcePartitioner.html): splitting resources into partition contexts.
+- [Spring Framework — Resource Abstraction](https://docs.spring.io/spring-framework/reference/core/resources.html): `Resource`, `ResourceLoader`, and supported schemes.
 
-**Điều cần nhớ:** **Đọc file lớn theo chunk không có nghĩa tải toàn bộ file, và chunk size không phải kích thước byte của lần đọc I/O.** Spring Batch dùng reader trả từng item, chunk-oriented step gom item để commit theo transaction và `ItemStream` lưu checkpoint. Muốn scale vượt khả năng một file reader, hãy chia dữ liệu theo **logical record** thành các shards bất biến, freeze manifest, cấp **mỗi worker StepExecution một reader** và giữ mapping ổn định qua restart. Mọi tối ưu phải được kiểm chứng bằng **throughput, memory, transaction metrics và đối soát business output**, không chỉ dựa vào số thread hoặc `readCount`.
+**Key takeaway:** **chunked reading of large files does not mean loading the entire file into memory, and chunk size is not an I/O read byte size.** Spring Batch uses a streaming reader returning one item at a time, a chunk-oriented step grouping items for transactional commits, and `ItemStream` for checkpoints. To scale beyond a single file reader, split data along **logical records** into immutable shards, freeze a manifest, give **each worker `StepExecution` its own reader**, and keep mappings stable across restarts. Every optimization must be verified via **throughput, memory, transaction metrics, and business output reconciliation**—never by thread count or `readCount` alone.

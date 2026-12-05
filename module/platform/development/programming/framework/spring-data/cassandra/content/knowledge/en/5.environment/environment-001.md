@@ -1,48 +1,48 @@
-# Chọn bộ phiên bản Java, Spring Boot, Spring Data, Driver và Cassandra tương thích
+# Choosing a Compatible Set of Java, Spring Boot, Spring Data, Driver, and Cassandra Versions
 
-## 1. Vì sao phải chọn **cả bộ** phiên bản?
+## 1. Why Must You Choose an **Entire Set** of Versions?
 
-Khi xây dựng ứng dụng **Spring Data Cassandra**, chúng ta thường viết entity, repository, dùng `CassandraTemplate` và thực hiện truy vấn CQL. Tuy nhiên, giữa mã Java và dữ liệu trong Apache Cassandra có nhiều lớp phụ thuộc nhau:
+When building a **Spring Data Cassandra** application, we typically write entities, repositories, use `CassandraTemplate`, and execute CQL queries. However, between Java code and data in Apache Cassandra, there are several interdependent layers:
 
 ```mermaid
 flowchart TD
-    A["JDK chạy ứng dụng"] --> B["Spring Boot + Spring Framework"]
+    A["JDK running the application"] --> B["Spring Boot + Spring Framework"]
     B --> C["Spring Data Cassandra"]
     C --> D["Apache Cassandra Java Driver"]
-    D --> E["Native protocol / CQL qua mạng"]
-    E --> F["Cụm Apache Cassandra"]
-    G["JDK chạy Cassandra Server"] --> F
-    H["Maven hoặc Gradle + BOM"] --> B
+    D --> E["Native protocol / CQL over network"]
+    E --> F["Apache Cassandra cluster"]
+    G["JDK running Cassandra Server"] --> F
+    H["Maven or Gradle + BOM"] --> B
     H --> C
     H --> D
 ```
 
-Các lớp này có **hai kiểu tương thích khác nhau**:
+These layers have **two different types of compatibility**:
 
-1. **Tương thích build/runtime của ứng dụng:** phiên bản Java chạy Spring Boot, thế hệ Spring Framework và Spring Data, API của Java Driver, phiên bản Maven/Gradle. Nếu lệch nhau, ứng dụng có thể không biên dịch hoặc gặp `NoSuchMethodError`, `ClassNotFoundException`, lỗi khởi tạo Spring context.
-2. **Tương thích kết nối với máy chủ:** Java Driver kết nối Cassandra qua native protocol, mã hóa, authentication, topology và CQL. Ứng dụng có thể khởi động nhưng thất bại khi mở `CqlSession`, hoặc chỉ hỏng khi dùng một kiểu dữ liệu/tính năng CQL mới.
+1. **Application build/runtime compatibility:** the Java version running Spring Boot, the Spring Framework and Spring Data generations, the Java Driver API, and the Maven/Gradle versions. If mismatched, the application may fail to compile or encounter `NoSuchMethodError`, `ClassNotFoundException`, or Spring context initialization errors.
+2. **Server connection compatibility:** the Java Driver connects to Cassandra via the native protocol, encryption, authentication, topology, and CQL. The application may start up but fail when opening `CqlSession`, or only break when using a new CQL data type or feature.
 
-**JDK của ứng dụng và JDK chạy Cassandra là hai việc riêng.** Ví dụ, một API chạy Java 21 không bắt buộc Cassandra server cũng chạy Java 21: Cassandra có chính sách hỗ trợ Java của chính phiên bản máy chủ. Nếu Cassandra chạy bằng Docker, JDK bên trong image cũng khác JDK dùng để build API.
+**The application's JDK and the JDK running Cassandra are two separate concerns.** For example, an API running on Java 21 does not require the Cassandra server to also run Java 21: Cassandra has its own Java support policy for each server version. If Cassandra runs in Docker, the JDK inside the image also differs from the JDK used to build the API.
 
-Không nên chọn từng thành phần theo tiêu chí "bản mới nhất" rồi ghép tùy ý. Điểm xuất phát an toàn là **chọn một bản Spring Boot ổn định trước**, để cơ chế quản lý dependency của Boot xác định Spring Data và Driver; sau đó chọn JDK và phiên bản Cassandra phù hợp với hệ thống cần triển khai.
+Do not pick each component based on "the latest version" and combine them arbitrarily. A safe starting point is to **choose a stable Spring Boot version first**, letting Boot's dependency management determine Spring Data and the Driver; then select the JDK and Cassandra version suited to the target deployment environment.
 
-## 2. Nguyên tắc xác định độ tương thích
+## 2. Principles for Determining Compatibility
 
-| Thành phần | Phải kiểm tra gì? | Nguồn quyết định |
+| Component | What must be checked? | Authoritative source |
 | --- | --- | --- |
-| Java/JDK ứng dụng | Phiên bản thấp nhất, cao nhất được Boot hỗ trợ; JDK được tổ chức cho phép sử dụng | **Spring Boot System Requirements** của đúng nhánh phát hành |
-| Spring Boot | Phiên bản ổn định và nhánh hỗ trợ; thay đổi khi nâng major | Release notes, tài liệu tham chiếu Boot |
-| Spring Framework | Thế hệ framework đi cùng Boot | BOM/dependency management của Boot |
-| Spring Data Cassandra | Phiên bản phù hợp với Spring Framework và Spring Data Commons | Spring Boot BOM và release train Spring Data |
-| Java Driver | Version, Maven coordinates, API và native protocol có thể dùng | Spring Boot BOM; tài liệu Apache Cassandra Java Driver |
-| Cassandra Server | Nhánh phát hành và patch; tính năng CQL, topology, bảo mật; JDK riêng của server | Tài liệu chính thức Apache Cassandra và hướng dẫn nâng cấp |
-| Maven/Gradle | Toolchain có chạy được plugin Boot đã chọn không? | Spring Boot System Requirements |
+| Application Java/JDK | Minimum and maximum versions supported by Boot; JDK approved by the organization | **Spring Boot System Requirements** for the exact release branch |
+| Spring Boot | Stable version and supported branch; changes when upgrading major versions | Release notes, Boot reference documentation |
+| Spring Framework | Framework generation bundled with Boot | Boot BOM / dependency management |
+| Spring Data Cassandra | Version aligned with Spring Framework and Spring Data Commons | Spring Boot BOM and Spring Data release train |
+| Java Driver | Version, Maven coordinates, API, and usable native protocol | Spring Boot BOM; Apache Cassandra Java Driver documentation |
+| Cassandra Server | Release branch and patch; CQL features, topology, security; server's own JDK | Official Apache Cassandra documentation and upgrade guides |
+| Maven/Gradle | Can the toolchain run the chosen Boot plugin? | Spring Boot System Requirements |
 
-### 2.1. BOM là gì và vì sao nên dùng?
+### 2.1. What is a BOM and Why Should You Use It?
 
-**BOM (Bill of Materials)** là danh sách phiên bản dependency đã được căn chỉnh. Khi dùng `spring-boot-starter-parent` với Maven hoặc plugin Spring Boot và dependency management phù hợp với Gradle, ta thường chỉ cần khai báo starter, **không ghi version thủ công cho Spring Data Cassandra và driver**.
+A **BOM (Bill of Materials)** is a curated list of aligned dependency versions. When using `spring-boot-starter-parent` with Maven or the appropriate Spring Boot and dependency management plugins with Gradle, you usually only need to declare the starter, **without manually specifying versions for Spring Data Cassandra and the driver**.
 
-Ví dụ:
+Example:
 
 ```xml
 <dependency>
@@ -51,56 +51,56 @@ Ví dụ:
 </dependency>
 ```
 
-Starter đưa vào Spring Data Cassandra, Cassandra Java Driver và các thành phần liên quan theo dependency management của Spring Boot. Người học nên đọc cây dependency thực tế của dự án, vì BOM cho biết **phiên bản được quản lý**, còn cây dependency cho biết **phiên bản thực sự đã giải quyết** sau các khai báo, exclusions hoặc overrides của dự án.
+The starter brings in Spring Data Cassandra, the Cassandra Java Driver, and related components according to Spring Boot's dependency management. Learners should inspect the project's actual dependency tree, because the BOM specifies **managed versions**, while the dependency tree shows the **actually resolved versions** after project declarations, exclusions, or overrides.
 
-Khi dự án thêm trực tiếp `spring-data-cassandra` hay `java-driver-core` với một phiên bản khác, có thể vô tình phá sự căn chỉnh mà starter đã thiết lập. Chỉ override khi thực sự cần, kiểm tra cả release notes, compatibility và integration tests.
+When a project directly adds `spring-data-cassandra` or `java-driver-core` with a different version, it can accidentally break the alignment established by the starter. Only override when truly necessary, and check release notes, compatibility, and integration tests.
 
-### 2.2. Native protocol không đồng nhất với phiên bản Cassandra
+### 2.2. Native Protocol Is Not Identical to Cassandra Version
 
-Java Driver trao đổi với Cassandra qua **native protocol**. Driver 4.x có cơ chế thương lượng phiên bản protocol với cụm; các thế hệ Cassandra 3.x và 4.x có thể dùng phiên bản protocol khác nhau. Điều này giúp một driver phục vụ nhiều phiên bản server, nhưng **không bảo đảm mọi tính năng mới của Cassandra đều được driver cũ hiểu đầy đủ**.
+The Java Driver communicates with Cassandra via the **native protocol**. Driver 4.x negotiates the protocol version with the cluster; Cassandra 3.x and 4.x generations can use different protocol versions. This allows a single driver to serve multiple server versions, but **does not guarantee that every new Cassandra feature is fully understood by an older driver**.
 
-Ví dụ, với Cassandra 5.0, tính năng hoặc kiểu dữ liệu mới cần được kiểm tra riêng về mức hỗ trợ của driver và Spring Data. Cũng cần kiểm tra quá trình rolling upgrade khi cluster có các node ở phiên bản khác nhau. Không tự ép `advanced.protocol.version` nếu chưa có lý do và ma trận hỗ trợ cụ thể; ưu tiên cơ chế thương lượng mặc định của driver.
+For example, with Cassandra 5.0, new features or data types must be checked individually for driver and Spring Data support. You also need to verify rolling upgrades when a cluster has nodes on different versions. Do not force `advanced.protocol.version` without a specific reason and support matrix; prefer the driver's default negotiation mechanism.
 
-## 3. Hai bộ phiên bản tham khảo
+## 3. Two Reference Version Sets
 
-Bảng dưới đây ghi lại **hai ví dụ phiên bản cụ thể được đối chiếu với tài liệu dependency management chính thức ngày 25/11/2026**. Đây là các mốc học tập và kiểm chứng cấu hình, không phải lời cam kết rằng mọi cặp môi trường, mọi tính năng và mọi topology đã được kiểm thử.
+The table below records **two concrete version examples cross-checked against official dependency management documentation on 25/11/2026**. These are learning and configuration-verification baselines, not a guarantee that every environment pair, feature, and topology has been tested.
 
-| Thành phần | Nhánh 3.5 để duy trì ứng dụng đã có | Nhánh 4.2 cho dự án mới |
+| Component | 3.5 branch for maintaining existing apps | 4.2 branch for new projects |
 | --- | --- | --- |
-| Java chạy API | **Java 21** | **Java 21** |
+| Java running API | **Java 21** | **Java 21** |
 | Spring Boot | **3.5.16** | **4.2.0** |
-| Spring Framework | **6.2.x** do Boot quản lý | **7.1.x** do Boot quản lý |
-| Spring Data Cassandra | **4.5.13** do Boot quản lý | **5.2.0** do Boot quản lý |
-| Apache Cassandra Java Driver | **4.19.3** do Boot quản lý | **4.19.4** do Boot quản lý |
-| Cassandra server để học và kiểm thử | **4.1.x** hoặc **5.0.x** sau kiểm thử tính năng | **5.0.x** sau kiểm thử tích hợp |
-| Maven/Gradle | Dùng các bản được Boot 3.5 hỗ trợ | Dùng các bản được Boot 4.2 hỗ trợ |
+| Spring Framework | **6.2.x** managed by Boot | **7.1.x** managed by Boot |
+| Spring Data Cassandra | **4.5.13** managed by Boot | **5.2.0** managed by Boot |
+| Apache Cassandra Java Driver | **4.19.3** managed by Boot | **4.19.4** managed by Boot |
+| Cassandra server for learning & testing | **4.1.x** or **5.0.x** after feature testing | **5.0.x** after integration testing |
+| Maven/Gradle | Use versions supported by Boot 3.5 | Use versions supported by Boot 4.2 |
 
-Theo tài liệu yêu cầu hệ thống tại thời điểm đối chiếu, cả Boot 3.5 và Boot 4.2 đều yêu cầu tối thiểu **Java 17**. Việc chọn **Java 21** trong bảng là lựa chọn cho ứng dụng học tập có JDK LTS phổ biến và phù hợp hai nhánh; đây **không phải** tuyên bố Boot yêu cầu Java 21.
+According to the system requirements documentation at the time of comparison, both Boot 3.5 and Boot 4.2 require at least **Java 17**. Choosing **Java 21** in the table is a choice for a learning application using a common LTS JDK that fits both branches; this is **not** a claim that Boot requires Java 21.
 
-**Cách đọc bảng:**
+**How to read the table:**
 
-- Một hàng Spring Data hoặc Driver nói **"do Boot quản lý"** nghĩa là không cần khai báo trực tiếp version đó trong Maven/Gradle khi đang dùng đúng BOM.
-- Dòng Cassandra server là **đích triển khai cần kiểm chứng**, vì phiên bản database server không phải là thư viện do Spring Boot quản lý.
-- Các số patch có thể thay đổi khi Spring phát hành bản sửa lỗi. Khi triển khai thật, mở đúng trang **Managed Dependency Coordinates** ứng với phiên bản Spring Boot đang dùng để xem các phiên bản chính xác.
-- Một nhánh Spring Boot mới có thể thay đổi cấu trúc module/starter và API được sử dụng ở nơi khác trong ứng dụng. Không nâng major chỉ bằng việc sửa số version trong `pom.xml`.
+- A Spring Data or Driver row stating **"managed by Boot"** means you do not need to declare that version directly in Maven/Gradle when using the proper BOM.
+- The Cassandra server row is a **deployment target to be verified**, because the database server version is not a library managed by Spring Boot.
+- Patch numbers may change as Spring releases bug-fix versions. In real deployments, open the exact **Managed Dependency Coordinates** page corresponding to your Spring Boot version to see exact versions.
+- A new Spring Boot branch may change module/starter structure and APIs used elsewhere in the application. Do not perform a major upgrade simply by editing the version number in `pom.xml`.
 
-Nguồn để kiểm tra lại các mốc:
+Sources to re-verify these baselines:
 
 - [Spring Boot 3.5 – System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html)
 - [Spring Boot 3.5 – Managed Dependency Coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html)
-- [Spring Boot – System Requirements (nhánh hiện hành)](https://docs.spring.io/spring-boot/system-requirements.html)
-- [Spring Boot – Managed Dependency Coordinates (nhánh hiện hành)](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
+- [Spring Boot – System Requirements (current branch)](https://docs.spring.io/spring-boot/system-requirements.html)
+- [Spring Boot – Managed Dependency Coordinates (current branch)](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
 - [Apache Cassandra Java Driver – Native Protocol](https://apache.github.io/cassandra-java-driver/4.19.0/core/native_protocol/)
 
-### Khi nào chọn nhánh nào?
+### When to Choose Which Branch?
 
-Với **dự án đang chạy Boot 3.5**, thông thường tiếp tục dùng nhánh 3.5 và nâng các bản patch theo kế hoạch bảo trì. Nếu chuyển lên Boot 4.2, cần xem migration guide của Boot 4, Spring Data 5.x, các thay đổi Spring Framework, thư viện bên thứ ba và chạy lại toàn bộ test tích hợp.
+For **projects already running Boot 3.5**, you typically stay on the 3.5 branch and apply patch upgrades according to your maintenance plan. If migrating to Boot 4.2, review the Boot 4 migration guide, Spring Data 5.x, Spring Framework changes, third-party libraries, and re-run the entire integration test suite.
 
-Với **dự án học mới**, có thể chọn Boot 4.2 + Java 21 + Cassandra 5.0.x để tiếp cận thế hệ mới; nếu hệ thống mẫu hay thư viện đi kèm chỉ hỗ trợ Boot 3.5, nên ưu tiên một bộ đồng nhất với môi trường đó.
+For **new learning projects**, you can choose Boot 4.2 + Java 21 + Cassandra 5.0.x to explore the newer generation; if sample systems or companion libraries only support Boot 3.5, prefer a consistent set aligned with that environment.
 
-## 4. Tạo ứng dụng Maven theo một bộ phiên bản
+## 4. Creating a Maven Application Around a Version Set
 
-Ví dụ sau chọn **Java 21 + Spring Boot 4.2.0**; Spring Data và driver lấy version từ BOM của Boot.
+The following example selects **Java 21 + Spring Boot 4.2.0**; Spring Data and the driver take their versions from Boot's BOM.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -148,9 +148,9 @@ Ví dụ sau chọn **Java 21 + Spring Boot 4.2.0**; Spring Data và driver lấ
 </project>
 ```
 
-Không cần thêm `com.datastax.oss:java-driver-core` bằng tay. Với các bản driver 4.18 trở lên được Apache tiếp quản, **Maven coordinates được quản lý có thể mang groupId `org.apache.cassandra`**, trong khi các Java package công khai như `com.datastax.oss.driver.api.core.CqlSession` vẫn dùng namespace quen thuộc. Phân biệt **groupId trong dependency** với **package import trong Java** để tránh kết luận sai rằng có hai driver khác nhau.
+You do not need to add `com.datastax.oss:java-driver-core` manually. With driver versions 4.18 and later taken over by Apache, **the managed Maven coordinates may carry the groupId `org.apache.cassandra`**, while public Java packages such as `com.datastax.oss.driver.api.core.CqlSession` still use the familiar namespace. Distinguish between the **dependency groupId** and the **Java import package** to avoid mistakenly concluding there are two different drivers.
 
-Nếu dùng **Gradle**, ý tưởng tương đương:
+If using **Gradle**, the equivalent idea is:
 
 ```groovy
 dependencies {
@@ -159,9 +159,9 @@ dependencies {
 }
 ```
 
-Phải cấu hình phiên bản plugin Spring Boot, Java toolchain và cơ chế dependency management/BOM trong file build của dự án; đoạn trên chỉ minh họa **không ghi version riêng** cho starter. Lựa chọn Gradle tương ứng phải thỏa trang System Requirements của đúng phiên bản Boot.
+You must configure the Spring Boot plugin version, Java toolchain, and dependency management/BOM mechanism in the project's build file; the snippet above only illustrates **omitting explicit versions** for the starters. The corresponding Gradle version must satisfy the System Requirements page for the exact Boot version.
 
-### Xác minh dependency thực sự được dùng
+### Verifying the Actually Resolved Dependencies
 
 ```bash
 java -version
@@ -169,7 +169,7 @@ mvn -version
 mvn dependency:tree
 ```
 
-Trong kết quả, tìm:
+In the output, look for:
 
 ```text
 org.springframework.boot:spring-boot-starter-data-cassandra
@@ -177,18 +177,18 @@ org.springframework.data:spring-data-cassandra
 org.apache.cassandra:java-driver-core
 ```
 
-Ở dự án Gradle, có thể dùng:
+In a Gradle project, you can run:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-data-cassandra --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency java-driver-core --configuration runtimeClasspath
 ```
 
-Nếu kết quả khác BOM dự kiến, kiểm tra parent/BOM thực tế, version được override, dependency transitives và dependency resolution. Khi có nhiều version xung đột, sửa ở cấu hình quản lý dependency thay vì thêm tiếp một version khác để "ép" biên dịch.
+If the result differs from the expected BOM, inspect the actual parent/BOM, overridden versions, transitive dependencies, and dependency resolution. When multiple versions conflict, fix them in the dependency management configuration instead of adding yet another version to "force" compilation.
 
-## 5. Chuẩn bị Cassandra Server đúng nhánh
+## 5. Preparing the Right Cassandra Server Branch
 
-Để thử local, có thể chạy **Cassandra 5.0.x bằng Docker**. Chọn một patch version cụ thể có sẵn và cố định image digest trong CI/production để tránh thay đổi ngầm. Lệnh dưới dùng tag nhánh `5.0` cho môi trường học; hãy thay bằng tag patch đã được kiểm chứng khi cần tái lập chính xác.
+To test locally, you can run **Cassandra 5.0.x with Docker**. Pick an available specific patch version and pin the image digest in CI/production to prevent silent changes. The command below uses the `5.0` branch tag for a learning environment; replace it with a verified patch tag when exact reproducibility is needed.
 
 ```bash
 docker run --name cassandra-lab \
@@ -196,7 +196,7 @@ docker run --name cassandra-lab \
   -d cassandra:5.0
 ```
 
-Sau khi Cassandra sẵn sàng, kiểm tra từ container:
+Once Cassandra is ready, inspect it from the container:
 
 ```bash
 docker exec cassandra-lab nodetool status
@@ -204,24 +204,24 @@ docker exec cassandra-lab cqlsh -e "SELECT release_version FROM system.local;"
 docker exec cassandra-lab cqlsh -e "SELECT data_center FROM system.local;"
 ```
 
-`nodetool status` cần cho thấy node ở trạng thái **UN (Up/Normal)**. Giá trị `release_version` là phiên bản **Cassandra Server thực sự đang chạy**; `data_center` cần khớp với cấu hình driver phía Spring Boot. Với Docker local đơn node, tên datacenter thường là `datacenter1`, nhưng phải kiểm tra thay vì giả định trong mọi môi trường.
+`nodetool status` should show the node in the **UN (Up/Normal)** state. The `release_version` value is the **actual running Cassandra Server version**; `data_center` must match the driver configuration on the Spring Boot side. With a local single-node Docker setup, the datacenter name is typically `datacenter1`, but you must verify it rather than assuming in every environment.
 
-Lưu ý:
+Notes:
 
-- Máy chủ Cassandra có quy định riêng về JDK hỗ trợ. Đối với nhánh Cassandra 5.0, tài liệu Apache nêu Java 11 và Java 17 cho quy trình cài đặt/chạy; kiểm tra hướng dẫn của bản server cụ thể nếu tự cài ngoài Docker. **Không suy ra** Cassandra server được hỗ trợ trên Java 21 chỉ vì ứng dụng Spring Boot dùng Java 21.
-- Đối với cụm thật, kiểm tra release/patch, topology, replication, bảo mật, tài nguyên và kế hoạch nâng cấp; một node Docker chỉ dùng để học, không đại diện cho hành vi phân tán khi node lỗi.
-- Native port mặc định thường là **9042**; không nhầm với cổng giao diện web hoặc cổng internode.
+- Cassandra Server has its own supported JDK requirements. For the Cassandra 5.0 branch, Apache documentation lists Java 11 and Java 17 for installation/runtime; check the specific server version's guide if installing outside Docker. **Do not assume** Cassandra Server is supported on Java 21 just because the Spring Boot application uses Java 21.
+- For real clusters, check release/patch, topology, replication, security, resources, and upgrade plans; a single Docker node is for learning only and does not represent distributed behavior when a node fails.
+- The default native port is usually **9042**; do not confuse it with web UI ports or internode communication ports.
 
-### Tạo keyspace và bảng thử nghiệm
+### Creating a Test Keyspace and Table
 
 ```bash
 docker exec -it cassandra-lab cqlsh
 ```
 
-Trong `cqlsh`, chạy:
+Inside `cqlsh`, run:
 
 ```sql
--- Chỉ dùng cho Cassandra local một node.
+-- For single-node local Cassandra only.
 CREATE KEYSPACE IF NOT EXISTS spring_demo
 WITH replication = {
   'class': 'SimpleStrategy',
@@ -240,11 +240,11 @@ SELECT id, title FROM spring_demo.books_by_id
 WHERE id = 11111111-1111-1111-1111-111111111111;
 ```
 
-`SimpleStrategy` với replication factor 1 chỉ phù hợp ví dụ local đơn node. Trong production nhiều datacenter/nodes, lựa chọn replication theo topology thực tế và sử dụng **`NetworkTopologyStrategy`**. Không lấy nguyên cấu hình minh họa cho môi trường production.
+`SimpleStrategy` with replication factor 1 is only suitable for local single-node examples. In multi-datacenter/multi-node production environments, choose replication based on actual topology and use **`NetworkTopologyStrategy`**. Do not copy illustrative configurations directly to production.
 
-## 6. Cấu hình Spring Boot và kiểm tra kết nối
+## 6. Configuring Spring Boot and Testing the Connection
 
-Đặt trong `src/main/resources/application.yml` của ứng dụng:
+Place in the application's `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -255,11 +255,11 @@ spring:
     schema-action: none
 ```
 
-Các property `spring.cassandra.*` là cơ chế cấu hình tự động do Spring Boot cung cấp. Với Cassandra thật, thay contact points, datacenter, credential và TLS theo môi trường. `schema-action: none` thể hiện việc **không tự thay đổi schema khi khởi động**; các câu CQL tạo keyspace/bảng nên được quản lý chủ động.
+The `spring.cassandra.*` properties are auto-configuration provided by Spring Boot. For real Cassandra deployments, adjust contact points, datacenter, credentials, and TLS per environment. `schema-action: none` indicates **not automatically altering the schema on startup**; CQL statements creating keyspaces and tables should be managed explicitly.
 
-Nếu ứng dụng chạy trong **một container khác trên cùng Docker network**, `127.0.0.1` sẽ là chính container của ứng dụng, không phải container Cassandra. Khi đó dùng tên dịch vụ/hostname có thể phân giải trên network, ví dụ `cassandra-lab:9042`, và bảo đảm hai container cùng network.
+If the application runs in **another container on the same Docker network**, `127.0.0.1` refers to the application container itself, not the Cassandra container. In that case, use a service name or hostname resolvable on the network, such as `cassandra-lab:9042`, and ensure both containers share the same network.
 
-### Kiểm tra ánh xạ entity và repository
+### Verifying Entity and Repository Mapping
 
 ```java
 import java.util.UUID;
@@ -301,9 +301,9 @@ public interface BookRepository extends CassandraRepository<Book, UUID> {
 }
 ```
 
-Khi ứng dụng đã cấu hình đúng keyspace, Spring Data Cassandra có thể ánh xạ `Book` vào `spring_demo.books_by_id`. Một integration test hữu ích là gọi `repository.findById(...)` với UUID đã chèn từ `cqlsh` và xác nhận title; sau đó lưu một UUID mới bằng `save` và đọc lại bằng CQL.
+Once the application is configured with the right keyspace, Spring Data Cassandra can map `Book` to `spring_demo.books_by_id`. A useful integration test is calling `repository.findById(...)` with the UUID inserted via `cqlsh` and asserting the title; then saving a new UUID using `save` and reading it back via CQL.
 
-Ngoài repository, có thể inject `CqlSession`, `CqlTemplate` hoặc `CassandraTemplate` vào Spring bean để kiểm tra đường truy cập thấp hơn. Ví dụ:
+In addition to repositories, you can inject `CqlSession`, `CqlTemplate`, or `CassandraTemplate` into a Spring bean to test the lower-level access path. Example:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -313,89 +313,89 @@ public String cassandraVersion(CqlSession session) {
         "SELECT release_version FROM system.local"
     ).one();
     if (row == null) {
-        throw new IllegalStateException("Không đọc được system.local");
+        throw new IllegalStateException("Unable to read system.local");
     }
     return row.getString("release_version");
 }
 ```
 
-Phương thức trên chỉ là đoạn minh họa gọi driver, không phải một endpoint production. Nó giúp xác nhận **phiên bản server mà kết nối thực sự đi tới**, tránh chỉ đọc version mong muốn trong file cấu hình Docker.
+The method above is only a driver-call illustration, not a production endpoint. It helps verify the **actual server version the connection reaches**, rather than just reading the intended version from a Docker config file.
 
-### Nếu repository không hoạt động, cô lập lỗi theo lớp
+### If the Repository Does Not Work, Isolate Errors by Layer
 
-1. **`cqlsh` không kết nối:** kiểm tra server đã sẵn sàng, port/network, DNS, TLS hoặc authentication.
-2. **`cqlsh` kết nối nhưng Spring Boot không tạo `CqlSession`:** kiểm tra `spring.cassandra.contact-points`, `local-datacenter`, credential, driver và thông báo khởi tạo context.
-3. **Session có nhưng query lỗi:** kiểm tra keyspace, tên bảng/cột, quyền truy cập và CQL; không quy ngay cho version.
-4. **Query đơn giản chạy nhưng tính năng mới lỗi:** đối chiếu phiên bản Cassandra, driver, CQL native protocol và mức hỗ trợ kiểu dữ liệu/tính năng.
-5. **Lỗi `NoSuchMethodError` hoặc `ClassNotFoundException`:** xem lại `dependency:tree`, các dependency trực tiếp và xung đột phiên bản Spring Data/driver.
+1. **`cqlsh` cannot connect:** check whether the server is ready, port/network, DNS, TLS, or authentication.
+2. **`cqlsh` connects but Spring Boot fails to create `CqlSession`:** check `spring.cassandra.contact-points`, `local-datacenter`, credentials, driver, and context startup logs.
+3. **Session exists but query fails:** check keyspace, table/column names, permissions, and CQL; do not immediately blame versions.
+4. **Simple queries work but new features fail:** cross-check Cassandra version, driver, CQL native protocol, and data-type/feature support.
+5. **`NoSuchMethodError` or `ClassNotFoundException`:** review `dependency:tree`, direct dependencies, and Spring Data/driver version conflicts.
 
-## 7. Một ma trận kiểm thử tối thiểu trước khi chốt bộ phiên bản
+## 7. A Minimum Test Matrix Before Locking a Version Set
 
-Không thể chỉ dựa vào việc **ứng dụng khởi động thành công** để kết luận cả bộ tương thích. Hãy kiểm tra những đường đọc/ghi và tính năng cụ thể sẽ dùng:
+You cannot rely solely on **the application starting up successfully** to conclude the entire set is compatible. Test the specific read/write paths and features you plan to use:
 
-| Phép kiểm | Thao tác | Kết quả mong đợi |
+| Check | Action | Expected Result |
 | --- | --- | --- |
-| Toolchain | `java -version`, `mvn -version` hoặc `gradle --version` | JDK và build tool thuộc phạm vi Boot hỗ trợ |
-| Dependency | In cây dependency | Đúng Spring Data/Driver được BOM quản lý; không có bản lạ chen vào |
-| Cassandra Server | `SELECT release_version FROM system.local` | Đúng nhánh/patch server dự kiến |
-| Topology | `SELECT data_center FROM system.local` | Khớp `local-datacenter` |
-| Kết nối | Khởi tạo `CqlSession` qua Boot | Không lỗi contact points, protocol, auth, TLS |
-| CQL cơ bản | `INSERT`, `SELECT` theo partition key | Đọc/ghi đúng kiểu dữ liệu và schema |
-| Entity mapping | Repository `save` và `findById` | Round trip không sai UUID, kiểu dữ liệu hay tên cột |
-| Template | Đọc CQL qua `CassandraTemplate` | Ánh xạ kết quả đúng với entity |
-| Paging | Truy vấn đủ nhiều hàng để qua nhiều trang | Không bỏ sót/đọc trùng khi phân trang đúng cách |
-| Consistency | Kiểm thử consistency level theo topology thật | Thời gian đáp ứng và hành vi khi replica lỗi đúng kỳ vọng |
-| Tính năng mới | SAI, vector, kiểu dữ liệu hoặc CQL đặc thù nếu dùng | Driver và server đều hỗ trợ, kiểm thử đúng workload |
-| Tải và lỗi | Đọc/ghi đồng thời, restart node, timeout | Có retry chính sách phù hợp, quan sát p95/p99 |
+| Toolchain | `java -version`, `mvn -version` or `gradle --version` | JDK and build tool within Boot's supported range |
+| Dependencies | Print dependency tree | Exact Spring Data/Driver managed by BOM; no unexpected versions injected |
+| Cassandra Server | `SELECT release_version FROM system.local` | Expected server branch/patch |
+| Topology | `SELECT data_center FROM system.local` | Matches `local-datacenter` |
+| Connection | Initialize `CqlSession` via Boot | No contact points, protocol, auth, or TLS errors |
+| Basic CQL | `INSERT`, `SELECT` by partition key | Read/write with accurate data types and schema |
+| Entity mapping | Repository `save` and `findById` | Round trip preserves UUIDs, data types, and column names |
+| Template | Read CQL via `CassandraTemplate` | Results map properly to entity |
+| Paging | Query enough rows to span multiple pages | No skipped or duplicate rows when paging properly |
+| Consistency | Test consistency levels under realistic topology | Response times and replica-failure behavior match expectations |
+| New features | SAI, vector, specific data types or CQL if used | Both driver and server support them; tested under realistic workload |
+| Load and faults | Concurrent reads/writes, node restarts, timeouts | Appropriate retry policy; monitor p95/p99 |
 
-**Paging và consistency có mặt trong bài toán phiên bản** vì API của driver hoặc cách xử lý của Spring Data có thể thay đổi giữa các thế hệ. Bản thân việc nâng version không làm một partition key kém phù hợp trở nên tốt: vẫn cần thiết kế bảng theo truy vấn, giới hạn partition, chọn consistency theo yêu cầu và giám sát hiệu năng.
+**Paging and consistency belong in the versioning discussion** because driver APIs or Spring Data handling can change across generations. Upgrading versions alone does not make an ill-suited partition key good: you still need query-driven table design, bounded partitions, appropriate consistency levels, and performance monitoring.
 
-### Quy tắc nâng cấp không phá tương thích
+### Rules for Non-Breaking Upgrades
 
-1. **Ghi lại bộ version đang chạy** từ JDK, Spring Boot, cây dependency và `system.local`. Thêm trạng thái môi trường, bộ CQL tính năng sử dụng và kết quả kiểm thử hiện tại.
-2. **Nâng patch trong cùng nhánh trước**, ưu tiên các bản sửa lỗi/bảo mật, xem release notes và kiểm thử.
-3. **Nâng major có kế hoạch:** ví dụ Boot 3.5 → 4.2 kéo theo thay đổi Spring Framework 6 → 7 và Spring Data Cassandra 4.x → 5.x; kiểm tra tài liệu migration và các API bị thay đổi.
-4. **Tách nâng server Cassandra khỏi nâng ứng dụng** khi có thể; đọc hướng dẫn rolling upgrade, native protocol và hỗ trợ tính năng mới. Đừng nâng đồng thời mọi thành phần nếu không có chiến lược rollback.
-5. **Kiểm thử integration trên server thật/cluster đại diện** trước khi rollout. Ghi lại phiên bản thành một compatibility matrix trong dự án và cập nhật mỗi lần nâng cấp.
+1. **Document the currently running version set** from the JDK, Spring Boot, dependency tree, and `system.local`. Include environment state, CQL features in use, and current test results.
+2. **Upgrade patches within the same branch first**, prioritizing bug/security fixes, reviewing release notes, and testing.
+3. **Plan major upgrades carefully:** for example, Boot 3.5 → 4.2 brings changes from Spring Framework 6 → 7 and Spring Data Cassandra 4.x → 5.x; review migration guides and changed APIs.
+4. **Decouple Cassandra server upgrades from application upgrades** whenever possible; review rolling upgrade guides, native protocol, and new feature support. Do not upgrade every component simultaneously without a rollback strategy.
+5. **Run integration tests against a real/representative server or cluster** before rollout. Maintain the versions as a compatibility matrix in the project and update it on every upgrade.
 
-## 8. Những sai lầm phổ biến
+## 8. Common Mistakes
 
-| Sai lầm | Hậu quả có thể gặp | Cách tránh |
+| Mistake | Potential Consequence | How to Avoid |
 | --- | --- | --- |
-| Gắn Java 21 cho cả API và máy chủ Cassandra chỉ vì API chạy Java 21 | Cassandra Server có thể không hỗ trợ JDK đó | Đọc yêu cầu Java của **hai tiến trình** riêng |
-| Chọn Spring Data Cassandra mới nhất nhưng giữ Boot cũ | Xung đột Spring Framework/Spring Data Commons | Dùng BOM của đúng Boot |
-| Khai báo driver bằng một version không khớp BOM | Lỗi runtime hoặc hành vi khác kỳ vọng | Đọc dependency tree, chỉ override có kiểm thử |
-| Nhầm package `com.datastax.oss` với groupId Maven | Thêm dependency sai hoặc trùng | Phân biệt Java import và Maven coordinates |
-| Dùng tag `latest` cho mọi môi trường | Kết quả build/test khó tái lập | Pin patch image/library và cập nhật có kiểm soát |
-| Chỉ thấy CQL cơ bản chạy là coi mọi tính năng đều được hỗ trợ | Lỗi khi dùng vector/SAI hoặc khi nâng server | Kiểm thử từng tính năng và protocol cần dùng |
-| Chỉ kiểm tra startup | Không phát hiện lỗi mapping, paging, consistency hay tải | Thêm integration tests và kiểm thử workload thật |
-| Đổi contact-points thành `127.0.0.1` trong môi trường container | Driver kết nối nhầm container | Cấu hình DNS/network đúng môi trường |
+| Applying Java 21 to both API and Cassandra Server just because the API runs Java 21 | Cassandra Server may not support that JDK | Check Java requirements of **both processes** separately |
+| Choosing the newest Spring Data Cassandra while keeping an older Boot | Spring Framework / Spring Data Commons conflicts | Use the BOM of the chosen Boot version |
+| Declaring a driver with a version mismatching the BOM | Runtime errors or unexpected behavior | Inspect dependency tree; only override with testing |
+| Confusing `com.datastax.oss` package with Maven groupId | Adding wrong or duplicate dependencies | Distinguish Java imports from Maven coordinates |
+| Using `latest` tag across all environments | Non-reproducible build/test results | Pin patch image/library versions and update under control |
+| Assuming basic CQL working means all features are supported | Failures when using vector/SAI or upgrading servers | Test each required feature and protocol |
+| Only checking startup | Missing mapping, paging, consistency, or load bugs | Add integration tests and test realistic workloads |
+| Setting contact-points to `127.0.0.1` in container environments | Driver connects to the wrong container | Configure DNS/network properly for the environment |
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-**Tình huống 1 – Nâng ứng dụng cũ:** Một dịch vụ đang dùng Java 17, Boot 3.5, Spring Data Cassandra 4.5 và Cassandra 4.1. Nhóm muốn nâng Spring Data Cassandra lên 5.2 mà không đổi Boot. Hãy giải thích vì sao cần kiểm tra Spring Framework, BOM và migration guide trước khi quyết định, rồi nêu thứ tự nâng cấp hợp lý.
+**Scenario 1 – Upgrading a Legacy App:** A service runs Java 17, Boot 3.5, Spring Data Cassandra 4.5, and Cassandra 4.1. The team wants to upgrade Spring Data Cassandra to 5.2 without changing Boot. Explain why Spring Framework, the BOM, and migration guides must be checked before deciding, then outline a sensible upgrade sequence.
 
-**Tình huống 2 – Docker:** API chạy Java 21 trong container, Cassandra 5.0 chạy container khác. Ứng dụng dùng `127.0.0.1:9042` và báo không kết nối được. Hãy phân biệt lỗi mạng với lỗi version, đề xuất cách sửa `contact-points` và xác minh `local-datacenter`.
+**Scenario 2 – Docker:** The API runs Java 21 in one container, and Cassandra 5.0 runs in another container. The application uses `127.0.0.1:9042` and fails to connect. Distinguish network errors from version errors, suggest how to fix `contact-points`, and verify `local-datacenter`.
 
-**Tình huống 3 – Ma trận hỗ trợ:** Dự án dùng paging bằng `Slice`, repository với khóa phức hợp và truy vấn CQL cho một tính năng mới của Cassandra 5.0. Hãy xây bảng version, xác nhận các thư viện thực tế từ Maven/Gradle, viết integration tests cho cả ba chức năng và mô tả tín hiệu cho phép nâng cấp.
+**Scenario 3 – Support Matrix:** A project uses paging with `Slice`, repositories with composite keys, and CQL queries for a new Cassandra 5.0 feature. Build a version table, confirm actual libraries from Maven/Gradle, write integration tests for all three features, and describe the go-ahead criteria for upgrading.
 
-**Tự kiểm tra:**
+**Self-Check:**
 
-1. Vì sao Spring Boot BOM nên là nguồn chọn phiên bản Spring Data Cassandra và Java Driver?
-2. Java chạy ứng dụng có phải đúng bằng Java chạy Cassandra Server không?
-3. Điều gì khác nhau giữa tương thích native protocol và tương thích API Spring Data?
-4. Vì sao `CqlSession` kết nối thành công vẫn chưa đủ chứng minh paging hoặc tính năng CQL mới hoạt động?
-5. Khi nâng Boot major, những thành phần nào phải kiểm tra lại ngoài số version trong build file?
+1. Why should the Spring Boot BOM be the source for choosing Spring Data Cassandra and Java Driver versions?
+2. Must the Java version running the application be identical to the Java version running Cassandra Server?
+3. What is the difference between native protocol compatibility and Spring Data API compatibility?
+4. Why is a successful `CqlSession` connection insufficient to prove paging or new CQL features work?
+5. When upgrading Boot to a major version, what components must be re-verified besides the version number in the build file?
 
-## Tổng kết
+## Summary
 
-Chọn bộ phiên bản Spring Data Cassandra phù hợp là quyết định **có thể kiểm chứng bằng tài liệu và thử nghiệm**. Bắt đầu từ một bản Spring Boot ổn định, dùng BOM để căn chỉnh Spring Data và Java Driver, chọn JDK nằm trong phạm vi Boot hỗ trợ, rồi xác minh Cassandra Server bằng native protocol, schema, CQL, mapping, paging và các điều kiện vận hành thực tế. Giữ JDK của API và JDK của Cassandra Server như hai yêu cầu riêng. Một bộ version chỉ được coi là phù hợp với dự án khi **các truy vấn và tính năng dự án cần đã được kiểm thử trên đúng môi trường triển khai**.
+Choosing a compatible Spring Data Cassandra version set is a decision **verifiable through documentation and testing**. Start with a stable Spring Boot release, use its BOM to align Spring Data and the Java Driver, select a JDK within Boot's supported range, and then verify Cassandra Server across native protocol, schema, CQL, mapping, paging, and real operational conditions. Treat the API JDK and Cassandra Server JDK as separate requirements. A version set is only considered fit for the project once **all queries and features the project relies on have been tested against the actual deployment environment**.
 
-### Tài liệu chính thức để tra cứu
+### Official Reference Documentation
 
 - [Spring Boot – Cassandra auto-configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Spring Boot 3.5 – Dependency versions](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html)
-- [Spring Boot – Dependency versions hiện hành](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
+- [Spring Boot – Current dependency versions](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
 - [Spring Data Cassandra – Reference](https://docs.spring.io/spring-data/cassandra/reference/)
 - [Apache Cassandra Java Driver – Native Protocol](https://apache.github.io/cassandra-java-driver/4.19.0/core/native_protocol/)
 - [Apache Cassandra – Installing](https://cassandra.apache.org/doc/stable/cassandra/installing/installing.html)
